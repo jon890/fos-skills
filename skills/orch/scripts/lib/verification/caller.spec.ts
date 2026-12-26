@@ -143,11 +143,34 @@ describe("메인이 끊긴 저장소에 worker 를 띄운 Run", () => {
     assert.equal((await read(w, "term_x")).ok, true)
   })
 
-  test("메인이 앞서 띄운 옛 기록이 나중에 다시 쓰여도 답이 바뀌지 않고, 끊긴 메인 자신은 다시 묶게 한다", async (t) => {
+  test("다른 Run 이 함께 띄운 브랜치는 이력의 시각으로 마지막에 띄운 Run 만 받고, 앞뒤를 모르면 거절한다", async (t) => {
+    const cases: [string, { mine?: number; theirs?: number; branch?: string | null }, boolean][] = [
+      ["메인이 앞서 띄웠다", { mine: 2, theirs: 1 }, true],
+      ["메인이 나중에 이어받았다", { mine: 1, theirs: 2 }, false],
+      ["같은 시각이다", { mine: 1, theirs: 1 }, false],
+      ["메인의 기록이 이력에 없다", { mine: 1 }, false],
+      ["내 기록이 이력에 없다", { theirs: 1 }, false],
+      ["같은 워크트리에 브랜치를 모르는 나중 기록이 있다", { mine: 1, theirs: 2, branch: null }, false],
+    ]
+    for (const [name, { mine, theirs, branch = BRANCH }, ok] of cases) {
+      const w = launchedByOther(t)
+      const worktree = join(w.root, "impl")
+      w.launch({ dispatch: "ctx_main", terminal: "term_m", worktree, branch, run: "run_main" })
+      // 파일 수정 시각은 답과 반대로 둔다
+      utimesSync(launchFile(w, ok ? "ctx_impl" : "ctx_main"), 1, 1)
+      for (const [dispatch, run, day, of] of [
+        ["ctx_impl", "run_other", mine, BRANCH],
+        ["ctx_main", "run_main", theirs, branch],
+      ] as const)
+        if (day) recordHistory(w.repo, { dispatch, terminal: null, worktree, branch: of, run, at: `2026-12-0${day}T00:00:00.000Z`, title: null, row: null, retry_of: null })
+      if (ok) assert.deepEqual(await read(w, "term_x"), { ok: true, caller: { kind: "coordinator", run: "run_other" } }, name)
+      else await refused(w, "term_x", /Run run_main 이 나중에 이어받았거나\(ctx_main\)/)
+    }
+  })
+
+  test("끊긴 등록의 Run 자신과 띄우지 않은 Run 은 거절하고 다시 묶는 명령을 준다", async (t) => {
     const w = launchedByOther(t)
-    utimesSync(launchFile(w, "ctx_impl"), 1, 1)
-    w.launch({ dispatch: "ctx_old", terminal: "term_old", worktree: join(w.root, "impl"), branch: BRANCH, run: "run_main" })
-    assert.deepEqual(await read(w, "term_x"), { ok: true, caller: { kind: "coordinator", run: "run_other" } })
+    w.launch({ dispatch: "ctx_main", terminal: "term_m", worktree: join(w.root, "impl"), branch: BRANCH, run: "run_main" })
     w.orca.current = "run_third"
     await refused(w, "term_y", /끊겨 있다\. feat\/x 의 worker 를 띄운 Run\(.*run_main.*\)도 이 터미널의 Run\(run_third\)이 아니다/)
     w.orca.current = "run_main"
@@ -157,14 +180,8 @@ describe("메인이 끊긴 저장소에 worker 를 띄운 Run", () => {
 
   test("띄우기 기록이 없거나 읽지 못하면 까닭과 다시 묶는 명령을 함께 낸다", async (t) => {
     const w = launchedByOther(t)
-    writeFileSync(launchFile(w, "ctx_unrelated"), "{")
-    assert.equal((await read(w, "term_x")).ok, true, "띄운 기록을 읽었으면 다른 깨진 기록은 막지 않는다")
-    const alone = registered(t)
-    alone.orca.terminals = []
-    alone.orca.current = "run_other"
-    alone.launch({ dispatch: "ctx_impl", branch: BRANCH, run: "run_other" })
-    writeFileSync(launchFile(alone, "ctx_impl"), "{")
-    const broken = await refused(alone, "term_x", /끊겨 있다\. 띄우기 기록 ctx_impl 을 읽지 못해/)
+    writeFileSync(launchFile(w, "ctx_broken"), "{")
+    const broken = await refused(w, "term_x", /끊겨 있다\. 띄우기 기록 ctx_broken 을 읽지 못해/)
     assert.equal(broken.rebind, "orca orchestration run-use --id run_main")
     const empty = registered(t)
     empty.orca.terminals = []
