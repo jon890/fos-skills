@@ -544,6 +544,28 @@ describe("띄우는 순간에 던진 오류", () => {
   })
 })
 
+describe("파일을 더 열 수 없어 띄우지 못한 자식", () => {
+  // Node 의 spawn 은 EMFILE 이면 던지지 않고 pid 와 파이프가 없는 자식을 돌려준 뒤, 다음 틱에 error 와 close 를 낸다
+  const starved = () => {
+    const child = new EventEmitter()
+    process.nextTick(() => {
+      child.emit("error", errno("EMFILE", "spawn EMFILE"))
+      child.emit("close", -24, null)
+    })
+    return child as ChildProcess
+  }
+
+  test("runAsync 는 예외 없이 동기 실행과 같은 결과를 내고, 실패를 보는 함수를 한 번만 부른다", async () => {
+    const proc = await freshProc()
+    const seen: unknown[] = []
+    proc.watchFailures({ bin: () => ARGV[0], seen: (args, result) => void seen.push([args, result.code]) })
+    const sync = syncResult(ARGV, { status: null, signal: null, error: errno("EMFILE", "spawn EMFILE") }, 1024)
+    assert.deepEqual(await proc.runAsyncWith(starved, ARGV, { group: true, input: "i", signal: new AbortController().signal }, false), sync)
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.deepEqual(seen, [[["x"], 1]])
+  })
+})
+
 describe("run 의 결과 읽기(syncResult)", () => {
   test("자식의 종료 코드와 stdout, stderr 를 낸다", () => {
     assert.deepEqual(syncResult(ARGV, { status: 3, signal: null, stdout: "out", stderr: "err" }, 1024), { code: 3, stdout: "out", stderr: "err", timedOut: false })

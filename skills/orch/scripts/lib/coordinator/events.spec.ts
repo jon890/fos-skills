@@ -3,6 +3,8 @@
 // 시간 제한의 그룹 신호(TERM, KILL 유예)와 파이프를 쥔 손자 정리는 executeWith 에 가짜 자식과 가짜 시계를 넣어 본다. 실제 신호는 보내지 않는다.
 
 import assert from "node:assert/strict"
+import type { ChildProcess } from "node:child_process"
+import { EventEmitter } from "node:events"
 import fs, { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs"
 import { syncBuiltinESMExports } from "node:module"
 import { tmpdir } from "node:os"
@@ -592,6 +594,20 @@ describe("핸들러의 그룹 끝내기", () => {
       assert.deepEqual(outcome, { timedOut: false, code: exit, error: `/bin/node 를 실행하지 못했다: spawn ${code}`, lastLine: "" })
     })
   }
+
+  // Node 의 spawn 은 EMFILE 이면 던지지 않고 pid 와 파이프가 없는 자식을 돌려준 뒤, 다음 틱에 error 와 close 를 낸다
+  test("파일을 더 열 수 없어 파이프 없는 자식을 받아도(EMFILE) 예외가 아니라 1 과 이유로 낸다", async () => {
+    const starved = () => {
+      const child = new EventEmitter()
+      process.nextTick(() => {
+        child.emit("error", errno("EMFILE", "spawn EMFILE"))
+        child.emit("close", -24, null)
+      })
+      return child as ChildProcess
+    }
+    const outcome = await executeWith(starved, ["/bin/node", "h.ts"], options(300))
+    assert.deepEqual(outcome, { timedOut: false, code: 1, error: "/bin/node 를 실행하지 못했다: spawn EMFILE", lastLine: "" })
+  })
 })
 
 describe("잠금", () => {
