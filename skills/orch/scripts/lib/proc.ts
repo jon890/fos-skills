@@ -272,7 +272,7 @@ export function stoppedReason(argv: string[], signal: NodeJS.Signals): string {
 }
 
 // 띄우지 못한 자식의 결과. 실행 파일이 없으면(ENOENT) 127, 그 밖은 1 이고 이유를 stderr 끝에 붙인다.
-// Node 의 spawn 은 ENOENT, EACCES 같은 몇 가지만 error 이벤트로 알리고 E2BIG, ENOTDIR 같은 나머지는 그 자리에서 던진다. 띄우는 함수는 둘 다 받는다
+// Node 의 spawn 은 ENOENT, EACCES, EMFILE 같은 몇 가지만 error 이벤트로 알리고 E2BIG, ENOTDIR 같은 나머지는 그 자리에서 던진다. 띄우는 함수는 둘 다 받는다
 export function spawnFailure(argv: string[], err: NodeJS.ErrnoException, stdout: string, stderr: string): RunResult {
   const reason = `${argv[0]} 를 실행하지 못했다: ${err.code ?? ""} ${err.message}`.trim()
   return { code: err.code === "ENOENT" ? 127 : 1, stdout, stderr: stderr ? `${stderr}\n${reason}` : reason, timedOut: false }
@@ -533,12 +533,6 @@ export function runAsyncWith(start: Start, argv: string[], opts: RunOptions, sto
       chunks.push(chunk)
     }
 
-    child.stdout!.on("data", collect(out, "out"))
-    child.stderr!.on("data", collect(err, "err"))
-    // 자식이 stdin 을 읽기 전에 끝나면 EPIPE 가 난다. 결과는 종료 코드로 판정하므로 무시한다.
-    child.stdin!.on("error", () => {})
-    child.stdin!.end(opts.input ?? "")
-
     child.on("error", (e: NodeJS.ErrnoException) => {
       // 띄우지 못한 경우만 여기서 끝낸다. 띄운 뒤의 오류(kill 실패 등)는 close 에서 판정한다.
       if (child.pid === undefined) {
@@ -546,6 +540,15 @@ export function runAsyncWith(start: Start, argv: string[], opts: RunOptions, sto
         finish(launch.failure(e, stdout, stderr))
       }
     })
+    // 파일을 더 열 수 없으면(EMFILE, ENFILE) spawn 은 던지지 않고 파이프가 없는 자식을 돌려준 뒤 error 를 낸다. 띄우지 못한 자식의 파이프는 건드리지 않는다
+    if (child.pid === undefined) return
+
+    child.stdout!.on("data", collect(out, "out"))
+    child.stderr!.on("data", collect(err, "err"))
+    // 자식이 stdin 을 읽기 전에 끝나면 EPIPE 가 난다. 결과는 종료 코드로 판정하므로 무시한다.
+    child.stdin!.on("error", () => {})
+    child.stdin!.end(opts.input ?? "")
+
     // 자식이 끝났는데 손자가 출력 파이프를 쥐고 있으면 close 가 오지 않는다. 시간 초과나 한도 초과로 끝낸 경우에는 바로,
     // 스스로 끝난 경우에는 PIPE_GRACE_MS 뒤에 파이프를 닫아 close 를 부른다. 바로 닫지 않는 것은 파이프에 남은 출력을 받기 위해서다.
     // 끝난 자식에 시간 제한 타이머가 뒤늦게 돌아 124 를 내지 않게 여기서 지운다.

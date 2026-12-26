@@ -533,16 +533,19 @@ export function executeWith(start: Start, argv: string[], opts: ExecuteOptions):
       done({ ...outcome, lastLine })
     }
 
+    child.on("error", (e: NodeJS.ErrnoException) => {
+      // 띄우지 못한 경우만 여기서 끝낸다(node 가 없거나 작업 디렉터리가 없다). 띄운 뒤의 오류는 close 에서 판정한다.
+      if (child.pid === undefined) finish(spawnFailed(argv[0], e))
+    })
+    // 파일을 더 열 수 없으면(EMFILE, ENFILE) spawn 은 던지지 않고 파이프가 없는 자식을 돌려준 뒤 error 를 낸다. 띄우지 못한 자식의 파이프는 건드리지 않는다
+    if (child.pid === undefined) return
+
     child.stdout!.on("data", (chunk: Buffer) => outLines.push(chunk))
     child.stderr!.on("data", (chunk: Buffer) => errLines.push(chunk))
     // 핸들러가 stdin 을 읽기 전에 끝나면 EPIPE 가 난다. 결과는 종료 코드로 판정하므로 무시한다. 무시하지 않으면 코어가 죽는다.
     child.stdin!.on("error", () => {})
     child.stdin!.end(opts.input)
 
-    child.on("error", (e: NodeJS.ErrnoException) => {
-      // 띄우지 못한 경우만 여기서 끝낸다(node 가 없거나 작업 디렉터리가 없다). 띄운 뒤의 오류는 close 에서 판정한다.
-      if (child.pid === undefined) finish(spawnFailed(argv[0], e))
-    })
     // 끝 판정은 exit 가 아니라 close 로 한다. exit 직후에는 파이프에 남은 출력이 아직 out 으로 오지 않았을 수 있다.
     // 핸들러가 백그라운드 자식에게 stdout 을 넘기면 close 가 그 자식이 끝날 때까지 늦어진다.
     //   핸들러가 스스로 끝났으면 시간 제한 타이머를 지우고, PIPE_GRACE_MS 안에 close 가 없으면 그룹에 TERM 을 보낸다.
@@ -550,7 +553,7 @@ export function executeWith(start: Start, argv: string[], opts: ExecuteOptions):
     //   시간 제한으로 끝낸 경우는 시간 제한 경로가 TERM, KILL 을 보내고 파이프를 닫는다. close 가 먼저 오면 남은 그룹은 cutter 가 뒤에서 끝낸다.
     // 그룹을 벗어난 손자(setsid)가 파이프를 쥐고 있어도 마지막에 파이프를 닫으므로 close 가 온다.
     child.on("exit", (status: number | null, signal: NodeJS.Signals | null) => {
-      if (timedOut || child.pid === undefined) return
+      if (timedOut) return
       exited = { status, signal }
       clearTimeout(timer)
       pipeTimer = setTimeout(() => {
@@ -564,7 +567,6 @@ export function executeWith(start: Start, argv: string[], opts: ExecuteOptions):
     child.on("close", (status: number | null, signal: NodeJS.Signals | null) => finish(closedOutcome(timedOut, exited, { status, signal })))
 
     timer = setTimeout(() => {
-      if (child.pid === undefined) return
       timedOut = true
       cut.terminate(closePipes)
     }, opts.timeoutMs)

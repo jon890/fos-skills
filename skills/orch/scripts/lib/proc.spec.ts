@@ -354,7 +354,7 @@ describe("runAsync 로 끊은 그룹에 남은 손자", () => {
   function world(t: TestContext, proc: Proc, grandchild: Grandchild, opts: WorldOptions = {}) {
     const w = groupWorld(t, grandchild, opts)
     let result: RunResult | null = null
-    const run = (given: RunOptions) => void proc.runAsyncWith(w.start, ARGV, given, false).then((r) => (result = r))
+    const run = (given: RunOptions, stopAtDeadline = false) => void proc.runAsyncWith(w.start, ARGV, given, stopAtDeadline).then((r) => (result = r))
     return { ...w, run, result: () => result }
   }
 
@@ -387,6 +387,7 @@ describe("runAsync 로 끊은 그룹에 남은 손자", () => {
     assert.equal(w.result(), null)
     await w.pass(50)
     assert.deepEqual(w.result(), { code: 124, stdout: "", stderr: "", timedOut: true })
+    assert.equal(w.holding(), 0, "KILL 유예 타이머가 남아 부른 명령이 늦게 끝난다")
     assert.equal(w.exitHandlers().length, 0)
     const asked = w.asked()
     await w.pass(20_000)
@@ -465,6 +466,29 @@ describe("runAsync 로 끊은 그룹에 남은 손자", () => {
     assert.deepEqual(w.sent, [TERM, KILL], "기다리지 않고 잊었다")
   })
 
+  test("출력 한도를 넘어 끊은 뒤 시간 제한이 겹쳐도 TERM 을 다시 보내지 않고, KILL 은 처음 끊은 때부터 유예를 센다", async (t) => {
+    const w = world(t, await freshProc(), "stubborn", { ignoresTerm: true })
+    w.run({ group: true, timeoutMs: 300, maxBuffer: 4 })
+    await w.pass(100)
+    w.child.stdout.emit("data", Buffer.from("12345"))
+    await w.pass(9_950)
+    assert.deepEqual(w.sent, [TERM])
+    await w.pass(50)
+    assert.deepEqual(w.sent, [TERM, KILL])
+    await w.pass(20_000)
+    assert.deepEqual(w.sent, [TERM, KILL])
+  })
+
+  test("함께 쓰는 한도로 끊을 때(stopAtDeadline)는 유예 없이 마감 시각에 바로 KILL 을 보낸다", async (t) => {
+    const w = world(t, await freshProc(), "stubborn", { ignoresTerm: true })
+    w.run({ group: true, timeoutMs: 300 }, true)
+    await w.pass(250)
+    assert.deepEqual(w.sent, [])
+    await w.pass(50)
+    assert.deepEqual(w.sent, [KILL])
+    assert.deepEqual(w.result(), { code: 124, stdout: "", stderr: "", timedOut: true })
+  })
+
   test("KILL 뒤에도 그룹이 남아 보이면 더 확인하지 않고 잊는다", async (t) => {
     const proc = await freshProc()
     const w = world(t, proc, "stuck")
@@ -541,6 +565,28 @@ describe("띄우는 순간에 던진 오류", () => {
 
   test("launchDetached 는 ok: false 와 이유를 낸다", async () => {
     assert.deepEqual(await launchDetachedWith(throwing("ENOTDIR"), ARGV, "/w", 1), { ok: false, error: "spawn ENOTDIR" })
+  })
+})
+
+describe("파일을 더 열 수 없어 띄우지 못한 자식", () => {
+  // Node 의 spawn 은 EMFILE 이면 던지지 않고 pid 와 파이프가 없는 자식을 돌려준 뒤, 다음 틱에 error 와 close 를 낸다
+  const starved = () => {
+    const child = new EventEmitter()
+    process.nextTick(() => {
+      child.emit("error", errno("EMFILE", "spawn EMFILE"))
+      child.emit("close", -24, null)
+    })
+    return child as ChildProcess
+  }
+
+  test("runAsync 는 예외 없이 동기 실행과 같은 결과를 내고, 실패를 보는 함수를 한 번만 부른다", async () => {
+    const proc = await freshProc()
+    const seen: unknown[] = []
+    proc.watchFailures({ bin: () => ARGV[0], seen: (args, result) => void seen.push([args, result.code]) })
+    const sync = syncResult(ARGV, { status: null, signal: null, error: errno("EMFILE", "spawn EMFILE") }, 1024)
+    assert.deepEqual(await proc.runAsyncWith(starved, ARGV, { group: true, input: "i", signal: new AbortController().signal }, false), sync)
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.deepEqual(seen, [[["x"], 1]])
   })
 })
 
