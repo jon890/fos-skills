@@ -82,6 +82,8 @@ lib 는 조건을 더하거나 빼지 않고 표를 따로 돌지 않는다. 호
 | 머지 큐: `before-merge` 까지 마친 머지 직전 | `full`, 조건은 `ci`, `migration`, `plan`, `review`, `public`, `verification` 만. 체크는 캐시 없이 읽는다(`fresh`) |
 | 머지 큐: 머지 명령 바로 앞 | `full`, 조건은 `draft`, `verification`, `local` 만 |
 | `orch queue batch-check` | `full`, `batchMember`. PR 마다 한 번 묻는다 |
+| 묶어서 머지: 구성 PR 을 맡을 때, 합치기 전, 머지 직전 | `full`, `batchMember`. 머지 직전에는 체크를 캐시 없이 읽는다(`fresh`) |
+| 묶어서 머지: 묶음 PR 의 체크를 기다리기 전과 통과한 뒤 | `full`, 조건은 `ci`, `conflict` 만(`BATCH_PR_ASK`). 통과한 뒤에는 `fresh` 다 |
 | 루프 자동 머지 | `light`, `auto`, 첫 이유에서 멈춤(`stopAtFirst`), `migration` 조건은 뺀다 |
 
 - **`orch queue gate --wait`**: 이미 충돌했으면 기다리지 않고 바로 실패한다. 체크 대기가 실패하면 `ci` 를 빼고 물어 다른 이유도 함께 낸다. 봇 리뷰도 기다린다.
