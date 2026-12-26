@@ -271,8 +271,8 @@ export class MemoryGit {
     }
     if (peeled === "HEAD") return this.headSha(repo, tree)
     if (peeled === "FETCH_HEAD") return tree?.fetchHead
-    // 40자리 해시는 같은 이름의 참조보다 먼저다(실제 git 과 같다)
-    if (/^[0-9a-f]{40}$/.test(peeled) && repo.objects.has(peeled)) return peeled
+    // 40자리 해시는 늘 해시로 읽는다. 그 커밋이 없어도 같은 이름의 참조를 보지 않는다
+    if (/^[0-9a-f]{40}$/.test(peeled)) return repo.objects.has(peeled) ? peeled : undefined
     const ref = this.findRef(repo, peeled)
     if (ref) return this.refSha(repo, ref)
     if (/^[0-9a-f]{4,40}$/.test(peeled)) {
