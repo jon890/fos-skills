@@ -104,6 +104,15 @@ describe("이미지와 빌드 캐시 삭제", () => {
 })
 
 describe("이 맥 밖의 엔진은 거부한다", () => {
+  test("맥 안이라는 표시와 종류 가운데 하나만 원격이어도 5 이고 docker 를 부르지 않는다", () => {
+    const { box, docker, file } = setup()
+    for (const change of [{ local: false }, { kind: "remote" }]) {
+      write(file, JSON.stringify({ runtimes: [{ ...ROWS[0], ...change }] }))
+      assert.equal(box.run("docker_cleanup", ["--runtime", "docker-desktop", "--apply", file, "builder-prune"]).code, 5, JSON.stringify(change))
+    }
+    assert.deepEqual(docker.calls(), [])
+  })
+
   test("조사 파일에서 원격인 런타임은 dry-run 도 --apply 도 5 이고 docker 를 부르지 않는다", () => {
     const { run, docker } = setup()
     for (const rest of [
@@ -146,6 +155,7 @@ describe("입력 오류는 docker 를 부르기 전에 2 다", () => {
     const { run, docker } = setup()
     const cases: [string, string[], string][] = [
       ["nope", ["builder-prune"], "런타임 nope 가 조사 파일에 없다"],
+      ["nope", ["rmi", "a:1"], "런타임 nope 가 조사 파일에 없다"],
       ["docker-desktop-x", ["builder-prune"], "context 가 없어 대상 엔진을 정할 수 없다"],
       ["orbstack", ["prune"], "동작은 builder-prune, rmi 중 하나다"],
       ["orbstack", ["rmi"], "rmi 는 --class 와 REF 가운데 하나만 준다"],
@@ -221,6 +231,8 @@ describe("이미지 조사 파일로 rmi", () => {
       [{ stdout: `sha256:${"9".repeat(64)}\n` }, `조사 뒤 다른 이미지를 가리킨다(조사 ${"b".repeat(12)}, 지금 ${"9".repeat(12)})`],
       [{ stderr: "daemon gone", code: 1 }, "지금 이미지 ID 를 확인하지 못함: daemon gone"],
       [{ stdout: "" }, "지금 이미지 ID 를 확인하지 못함"],
+      [{ stdout: `sha256:${"b".repeat(65)}\n` }, "지금 이미지 ID 를 확인하지 못함"],
+      [{ stdout: `x sha256:${"b".repeat(64)}\n` }, "지금 이미지 ID 를 확인하지 못함"],
     ] as const) {
       const s = setup(undefined, [{ args: ["image", "inspect", "old:1.0"], ...rule }])
       const file = write(join(s.box.root, "images.json"), JSON.stringify({ context: "desktop-linux", images: IMAGES }))
@@ -234,6 +246,26 @@ describe("이미지 조사 파일로 rmi", () => {
       }
       assert.deepEqual(s.sent(), [["--context", "desktop-linux", "rmi", D]])
     }
+  })
+
+  test("조사 파일에 이미지 ID 가 비었으면 지우지 않고, 합계에는 행마다 더한다", () => {
+    const row = { class: "미사용", size_bytes: 10_000_000 }
+    const { runFile, docker, sent } = withFile("desktop-linux", [
+      { ...row, rmi: "a:1", id: null },
+      { ...row, rmi: "good:1", id: "" },
+      { ...row, rmi: "bad:1" },
+      { class: "미사용", rmi: "old:1.0", id: "b".repeat(12), size_bytes: null },
+      { class: "미사용", rmi: "mine:dev", id: "c".repeat(12) },
+    ])
+    const done = runFile("docker-desktop", "미사용", ["--apply"])
+    assert.equal(done.code, 0, done.stderr)
+    assert.ok(done.stdout.includes("미사용 5개, 합계 최대 30.0MB\n"), done.stdout)
+    assert.equal(done.stdout.split("조사 파일에 이미지 ID 가 없다\n").length, 4, done.stdout)
+    assert.deepEqual(sent(), [
+      ["--context", "desktop-linux", "rmi", "old:1.0"],
+      ["--context", "desktop-linux", "rmi", "mine:dev"],
+    ])
+    assert.deepEqual(docker.calls().find((c) => c.argv[2] === "image")?.argv, ["--context", "desktop-linux", "image", "inspect", "--format", "{{.Id}}", "old:1.0"])
   })
 
   test("--class 를 거듭 주면 두 분류를 한 번에 지운다", () => {
@@ -291,13 +323,24 @@ describe("이미지 조사 파일로 rmi", () => {
       [["--images-json", imagesFile, "--class", "사용 중"], ["rmi"], "invalid choice"],
       [["--images-json", broken, "--class", "미사용"], ["rmi"], "docker_images.ts --json-out 형식이 아니다"],
       [["--images-json", join(box.root, "none.json"), "--class", "미사용"], ["rmi"], "입력을 읽을 수 없다"],
+      [["--images-json", imagesFile], ["builder-prune"], "builder-prune 은 REF"],
+      [["--class", "미사용"], ["builder-prune"], "builder-prune 은 REF"],
     ]
+    // 값 하나만 꼴이 틀린 파일. 나머지 이미지까지 지우지 않는다
+    for (const [i, change] of [{ class: 1 }, { rmi: 1 }, { size_bytes: "1" }, { id: 1 }].entries()) {
+      const wrong = write(join(box.root, `wrong${i}.json`), JSON.stringify({ context: "desktop-linux", images: [IMAGES[1], { ...IMAGES[3], ...change }] }))
+      cases.push([["--apply", "--images-json", wrong, "--class", "미사용"], ["rmi"], "docker_images.ts --json-out 형식이 아니다"])
+    }
+    const context = write(join(box.root, "context.json"), JSON.stringify({ context: 1, images: IMAGES }))
+    cases.push([["--images-json", context, "--class", "미사용"], ["rmi"], "docker_images.ts --json-out 형식이 아니다"])
     for (const [opts, rest, message] of cases) {
       const done = runOpts("docker-desktop", opts, rest)
       const label = [...opts, ...rest].join(" ")
       assert.equal(done.code, 2, `${label}: ${done.stderr}`)
       assert.ok(done.stderr.includes(message), `${label}: ${done.stderr}`)
     }
+    const none = box.run("docker_cleanup", ["--runtime", "docker-desktop", join(box.root, "none.json"), "builder-prune"])
+    assert.equal(none.code, 2, none.stderr)
     assert.deepEqual(docker.calls(), [])
   })
 })
@@ -332,6 +375,26 @@ describe("builder prune 의 시간 제한", () => {
     }
     assert.deepEqual(settleBuilderPrune(SHOWN, { ...timeout, code: 0, failure: null, stdout: "Total: 1GB\n" }, never), [true, `[삭제] ${SHOWN}\nTotal: 1GB\n`])
     assert.deepEqual(settleBuilderPrune(SHOWN, { ...timeout, code: 1, failure: null, stderr: "boom\n" }, never), [false, `[실패] ${SHOWN}  boom\n`])
+  })
+
+  test("명령이 시간 제한에 걸리면 같은 context 의 빌드 캐시를 다시 읽어, 0B 일 때만 0 으로 끝난다", () => {
+    for (const [prune, size, code, shown] of [
+      [{ timeout: true }, "0B", 0, "[삭제]"],
+      [{ timeout: true }, "1.2GB", 1, "[실패]"],
+      [{ code: 1, stderr: "boom" }, "0B", 1, "[실패]"],
+    ] as const) {
+      const s = setup()
+      const calls: string[][] = []
+      s.box.builtin("docker", ({ args }) => {
+        calls.push(args)
+        if (args.includes("prune")) return prune
+        return { stdout: args.includes("df") ? `\n${df(size)()}` : `${LOCAL}\n` }
+      })
+      const done = s.run("docker-desktop", ["--apply", "builder-prune"])
+      assert.equal(done.code, code, done.stdout + done.stderr)
+      assert.ok(done.stdout.includes(`${shown} ${SHOWN}`), done.stdout)
+      assert.deepEqual(calls.slice(2), "timeout" in prune ? [["--context", "desktop-linux", "system", "df", "--format", "{{json .}}"]] : [])
+    }
   })
 
   test("buildCacheBytes 는 Build Cache 줄의 크기를 바이트로 읽는다", () => {
