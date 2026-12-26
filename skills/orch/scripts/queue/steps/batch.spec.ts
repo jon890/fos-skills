@@ -1292,6 +1292,73 @@ test("머지 뒤 한도를 기다리는 동안 차례 기록에는 머지한 구
   for (const n of [5, 6]) assert.match(seen.get(n) ?? "", /다시 건다/, `${n}`)
 })
 
+test("머지 직전에 본 실패가 바로 사라졌으면 같은 묶음 PR 을 다시 봐 머지하고, 실패 없이 건너뛴 필수 체크로 막혔으면 다시 보지 않는다", async (t) => {
+  const failed = batchWorld(t, { prs: [1, 2] })
+  atLastLook(failed, 2, (nth, pull) => {
+    if (nth === 1) failed.pr(pull).statusCheckRollup = FAILED
+  })
+  // 머지 직전의 확인 바로 다음에 실패한 체크를 다시 읽을 때는 통과해 있다
+  failed.github.onEveryCall((method, args) => {
+    if (method === "checks.rollup" && (args[2] as { cache?: boolean }).cache === false) failed.pr(Number(args[0])).statusCheckRollup = PASSED
+  })
+  const r = await failed.run("--batch", "1", "2")
+  assert.equal(r.code, 0, r.text)
+  assert.equal(failed.opened.length, 1, r.text)
+  assert.deepEqual(states(failed, 1, 2), ["MERGED", "MERGED"], r.text)
+
+  const skipped = batchWorld(t, { prs: [1, 2], config: { queue: { batch: { enabled: true, risky_paths: "deploy/**" }, required: ["Tests"], block_skipped_required: true } } })
+  let rereads = 0
+  atLastLook(skipped, 2, (nth, pull) => {
+    if (nth === 1) skipped.pr(pull).statusCheckRollup = [{ ...PASSED[0], conclusion: "SKIPPED" }]
+  })
+  skipped.github.onEveryCall((method, args) => {
+    if (method === "checks.rollup" && (args[2] as { cache?: boolean }).cache === false) rereads += 1
+  })
+  const no = await skipped.run("--batch", "1", "2")
+  assert.equal(rereads, 1, no.text)
+  assert.equal(no.code, 1, no.text)
+  for (const n of [1, 2]) assert.match(no.stdout, new RegExp(`^STOP ${n} .*어느 PR 때문인지는 모른다`, "m"))
+})
+
+test("머지 요청의 한도를 기다리는 동안 필수 체크가 늘었으면 새 체크가 나타나기를 기다려 머지한다", async (t) => {
+  const required_rules = [{ when: { label: "full" }, require: "e2e" }]
+  const w = batchWorld(t, { prs: [1, 2], config: { queue: { batch: { enabled: true, risky_paths: ["src/auth/**"] }, required: ["Tests"], required_rules } } })
+  w.checks = (pr) => {
+    pr.labels = []
+    return PASSED
+  }
+  let labeled = false
+  let reads = 0
+  const asked = limitMerges(w, 1, (_nth, pull) => {
+    w.pr(pull).labels = [{ name: "full" }]
+    labeled = true
+  })
+  w.github.onEveryCall((method, args) => {
+    if (labeled && method === "checks.rollup" && args[0] === String(w.opened[0]) && ++reads === 3) w.pr(w.opened[0]).statusCheckRollup = [...PASSED, { ...PASSED[0], name: "e2e" }]
+  })
+  const r = await w.run("--batch", "--poll-min-sec", "1", "--check-timeout", "5", "1", "2")
+  assert.equal(r.code, 0, r.text)
+  assert.equal(asked(), 2, r.text)
+  assert.equal(w.opened.length, 1, r.text)
+  assert.deepEqual(states(w, 1, 2), ["MERGED", "MERGED"], r.text)
+})
+
+test("한도로 거절된 머지 요청이 늦게 반영돼도 로컬 변경을 넘긴 이유를 머지 기록에 남긴다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2] })
+  const tree = join(w.dir, "worker")
+  w.git("fetch", "-q", "origin")
+  w.git("worktree", "add", "-q", "-b", "feat/1", tree, "origin/feat/1")
+  writeFileSync(join(tree, "src", "base.ts"), "고치는 중\n")
+  const refused = await w.run("--batch", "1", "2")
+  const allow = /상태 ([0-9a-f]{12})/.exec(refused.stdout)?.[1]
+  assert.ok(allow, refused.text)
+  const late = landLate(w, (method, args) => method === "pulls.view" && args[0] === String(w.opened[0]))
+  const r = await w.run("--batch", "--allow-local", `1:${allow}:메모만 고쳤다`, "1", "2")
+  assert.deepEqual(late, { asked: 1, landed: true }, r.text)
+  assert.equal(r.code, 0, r.text)
+  assert.match(readFileSync(join(w.orch, "queue", "merge-1.log"), "utf8"), /LOCAL-WORK-ACK #1 [0-9a-f]{12} 메모만 고쳤다/)
+})
+
 // 신호는 프로세스에 남는다. 이 파일의 마지막 테스트로 둔다
 test("머지 직전에 끝내는 신호를 받으면 머지하지 않고, 이어 갈 수 있게 묶음을 그대로 남긴 채 모두 알린다", async (t) => {
   const w = batchWorld(t, { prs: [1, 2, 3, 4, 5, 6] })
