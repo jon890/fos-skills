@@ -15,7 +15,6 @@
 //     lostCommit         지우면 잃을 수 있는 커밋. 없으면 null
 //     listedWorktrees    저장소의 워크트리와 HEAD
 //     noteOverlaps       HEAD 가 겹친 검증 워크트리를 찾아 기록의 shared 에 적는다. 만들 때, 지우기 전, 정리를 시작할 때 부른다
-//     noteShellClosed    빈 셸을 닫기 전에 그 사실을 기록의 shellClosed 에 적는다. 정리가 부른다
 //     innerWorktree      안쪽에 있는 다른 워크트리. 없으면 null
 //     trackedChanges     git 이 추적하는 파일에 변경이 있는지. 읽지 못하면 있다고 보지 않고 오류의 첫 줄을 돌려준다
 //     verifyName         이름이 쓸 수 있는 꼴이면 null, 아니면 이유
@@ -63,15 +62,6 @@ export function writeVerifyRecord(repo: string, record: VerifyRecord): void {
     mkdirSync(dirname(file), { recursive: true })
     writeFileAtomic(file, `${JSON.stringify({ ...record, path: realPath(record.path) })}\n`)
   })
-}
-
-// 기록을 고쳐 쓴다. 쓰기 바로 앞에서 다시 읽고, 그 사이 지워진 기록은 되살리지 않고 null 을 낸다. change 가 받은 것을 그대로 내면 쓰지 않는다. 쓰지 못하면 던진다
-function amendVerifyRecord(repo: string, name: string, change: (now: VerifyRecord) => VerifyRecord): VerifyRecord | null {
-  const now = readVerifyRecord(repo, name)
-  if (!now) return null
-  const next = change(now)
-  if (next !== now) writeVerifyRecord(repo, next)
-  return next
 }
 
 export function readVerifyRecord(repo: string, name: string): VerifyRecord | null {
@@ -183,21 +173,14 @@ export function noteOverlaps(repo: string, listed: ListedWorktree[], save: boole
     paths.add(path)
     if (!save) continue
     try {
-      amendVerifyRecord(repo, name, (now) => (now.shared?.includes(sha) ? now : { ...now, shared: [...(now.shared ?? []), sha] }))
+      // 쓰기 바로 앞에서 다시 읽는다. 그 사이 지워진 기록은 되살리지 않는다
+      const now = readVerifyRecord(repo, name)
+      if (now && !now.shared?.includes(sha)) writeVerifyRecord(repo, { ...now, shared: [...(now.shared ?? []), sha] })
     } catch {
       saved = false
     }
   }
   return { paths, saved }
-}
-
-// 정리가 빈 셸을 닫는다는 사실을 기록에 적고 고친 기록을 낸다. 적지 못했거나 기록이 없어졌으면 null 이고 부르는 쪽이 셸을 닫지 않는다
-export function noteShellClosed(repo: string, name: string): VerifyRecord | null {
-  try {
-    return amendVerifyRecord(repo, name, (now) => (now.shellClosed ? now : { ...now, shellClosed: true }))
-  } catch {
-    return null
-  }
 }
 
 // path 안쪽에 있는 다른 워크트리. git 이 무시하는 폴더에 있으면 status 에 보이지 않고 함께 지워진다

@@ -8,6 +8,8 @@ import { basename, dirname, join } from "node:path"
 import { beforeEach, describe } from "node:test"
 import { test } from "../../tests/helpers/repo-path-test.ts"
 import { type Row, calls, exists, fx, git, gone, has, idleShell, inWorld, lacks, runSweep, runSweepFull, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
+import { orchWord } from "../lib/commands.ts"
+import { shQuote } from "../lib/py.ts"
 import { stateFile } from "../lib/state-layout.ts"
 import { recordLaunch } from "../lib/launch/launched.ts"
 import { withVerificationLock, verificationFile } from "../lib/verification/store.ts"
@@ -23,6 +25,8 @@ beforeEach(() => {
   headLog.clear()
   const git = fx.git
   const run = git.run.bind(git)
+  // reflog 의 시각은 읽을 때마다 같아야 한다
+  const now = Date.now()
   git.run = (args, call) => {
     if (!args.includes("--format=%H %gd"))
       return run(
@@ -30,10 +34,13 @@ beforeEach(() => {
         call,
       )
     const log = headLog.get(args[1])
-    const lines = (log ?? []).map(([sha, ago]) => `${sha} HEAD@{${Math.floor((Date.now() - ago) / 1000)}}\n`)
+    const lines = (log ?? []).map(([sha, ago]) => `${sha} HEAD@{${Math.floor((now - ago) / 1000)}}\n`)
     return { code: log ? 0 : 128, stdout: lines.join(""), stderr: "", timedOut: false }
   }
 })
+
+// 남긴다는 줄이 알리는, 직접 지우는 명령
+const removeWord = (name: string) => `${orchWord()} worktree verify-remove --name ${name} --repo ${shQuote(fx.repo)}`
 
 // 검증 워크트리를 만든다. ageMs 가 있으면 그만큼 전에 만든 기록을 남긴다. null 이면 기록 없이 만든다(옛 워크트리)
 function verifyWorktree(name: string, ageMs: number | null): string {
@@ -284,27 +291,49 @@ describe("기록한 검증 워크트리에 열린 Orca 터미널", () => {
       gone(path, await runSweep(["--apply"]))
     })
 
-  test("셸을 닫은 사실을 생성 기록에 적지 못하면 닫지 않고 남긴다. dry-run 은 적지 않는다", async () => {
-    const path = expired("unmarked")
-    openShell(path)
-    await runSweep()
-    assert.equal(readVerifyRecord(fx.repo, "unmarked")?.shellClosed, undefined)
-    // 원자적 쓰기의 임시 파일 자리를 폴더로 막아 기록을 쓰지 못하게 한다
-    stateFile(fx.repo, "verify-worktrees", "unmarked.json").write((file) => mkdirSync(`${file}.${process.pid}.tmp`))
-    await keeps(path, "빈 셸을 닫는다는 사실을 생성 기록에 적지 못했다")
-  })
+  // 워크트리에서 어느 브랜치에도 없는 커밋을 만든다
+  function commitInside(path: string): void {
+    git("-C", path, "commit", "-q", "--allow-empty", "-m", "확인하는 사이의 커밋")
+    headLog.set(path, [[git("-C", path, "rev-parse", "HEAD"), 0], ...headLog.get(path)!])
+  }
 
-  test("셸을 닫은 사실은 겹친 커밋을 더 적어도 남는다", async () => {
-    const path = expired("marked")
-    const record = readVerifyRecord(fx.repo, "marked")!
-    writeVerifyRecord(fx.repo, { ...record, shellClosed: true })
-    const other = expired("marked-other")
-    stage(path)
-    const out = await runSweep(["--apply"])
-    exists(path, out)
-    gone(other, out)
-    assert.deepEqual(readVerifyRecord(fx.repo, "marked"), { ...record, shared: [record.sha], shellClosed: true })
-  })
+  // 확인하는 사이 셸이 끝나고 그 전에 work 를 남긴 꼴. checked 면 정리가 변경을 확인한 다음, 아니면 확인을 시작하며 터미널 목록을 읽을 때 일어난다
+  function shellEnds(path: string, work: (path: string) => void, checked: boolean): () => boolean {
+    const file = join(fx.tmp, "state.json")
+    const run = fx.git.run.bind(fx.git)
+    let statusRead = false
+    let listed = 0
+    let ended = false
+    fx.git.run = (args, call) => {
+      if (args[1] === path && args.includes("status")) statusRead = true
+      return run(args, call)
+    }
+    fx.answers.set(join(fx.bin, "orca"), (args) => {
+      // 첫 목록은 정리를 시작할 때 읽는다
+      if (ended || args[0] !== "terminal" || args[1] !== "list" || ++listed < 2 || (checked && !statusRead)) return null
+      ended = true
+      work(path)
+      writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), terminals: [], processes: [] }))
+      return null
+    })
+    return () => ended
+  }
+
+  for (const [checked, when] of [
+    [false, "겹친 다른 정리가 먼저 셸을 닫았고"],
+    [true, "변경이 없는 것을 확인한 뒤 사용자가 셸을 끝냈고"],
+  ] as const)
+    for (const [what, work, reason] of [
+      ["변경이", stage, "git 이 추적하는 파일에 변경이 있다"],
+      ["커밋이", commitInside, "확인하는 사이 HEAD 를 옮겼다"],
+    ] as const)
+      test(`${when} 그사이 ${what} 생겼으면 남긴다`, async () => {
+        const path = expired("raced")
+        openShell(path)
+        const ended = shellEnds(path, work, checked)
+        await keeps(path, reason)
+        assert.ok(ended(), "셸이 끝나는 순서까지 가야 한다")
+      })
 
   test("끝난 것이 확인된 터미널은 열린 것으로 세지 않고, 끊겼지만 끝났는지 모르면 남긴다", async () => {
     const path = expired("exited-shell")
@@ -390,12 +419,6 @@ describe("기록한 검증 워크트리에 열린 Orca 터미널", () => {
     symlinkSync(dirname(path), join(fx.tmp, "alias"))
     openShell(path, { worktreePath: join(fx.tmp, "alias", basename(path)) })
     await keeps(path, "worker 의 것인지 확인하지 못했다 (term_shell). 다음: 쓰지 않는 터미널이면 닫는다. 닫으면 다음 실행에서 다시 보고 치운다")
-    // 사용자가 닫으면 6시간이 지난 워크트리의 변경은 보지 않고 지운다
-    stage(path)
-    await keeps(
-      path,
-      "(term_shell). git 이 추적하는 파일에 변경이 있다. 다음: 남길 변경이면 먼저 커밋해 브랜치에 두거나 다른 곳으로 옮긴다. 터미널을 닫으면 다음 실행에서 이 변경을 확인하지 않고 지운다",
-    )
   })
 
   test("경로가 빈 터미널은 정리를 실행한 폴더의 터미널로 세지 않는다", async () => {
@@ -523,14 +546,13 @@ describe("6시간을 기다리지 않는 정리", () => {
     has(out, "로 움직였다")
   })
 
-  test("일찍 지우거나 HEAD 가 움직였으면 추적 파일 변경은 남기고 산출물은 막지 않는다", async () => {
+  test("추적 파일 변경은 만든 지 얼마나 됐든, HEAD 가 움직였든 남기고 산출물은 막지 않는다", async () => {
     const early = branchVerify("dirty-early", 10 * MINUTE)
     recordRound(early.sha, MINUTE)
     const moved = branchVerify("dirty-moved", VERIFY_TTL_MS + HOUR)
     move(moved.path, "dirty-moved", true, VERIFY_TTL_MS + MINUTE)
     const built = branchVerify("built-early", 10 * MINUTE)
     recordRound(built.sha, MINUTE)
-    // 6시간이 지났고 움직이지 않은 것은 예전처럼 추적 파일 변경도 막지 않는다
     const expired = branchVerify("dirty-expired", VERIFY_TTL_MS + HOUR)
     writeFileSync(join(early.path, "feat-dirty-early0.txt"), "고침")
     writeFileSync(join(moved.path, "next-dirty-moved0.txt"), "고침")
@@ -541,8 +563,13 @@ describe("6시간을 기다리지 않는 정리", () => {
     exists(moved.path, out)
     has(out, `남김 검증 워크트리 ${early.path} (기록 dirty-early): git 이 추적하는 파일에 변경이 있다`)
     has(out, `남김 검증 워크트리 ${moved.path} (기록 dirty-moved): git 이 추적하는 파일에 변경이 있다`)
+    has(
+      out,
+      `남김 검증 워크트리 ${expired.path} (기록 dirty-expired): git 이 추적하는 파일에 변경이 있다. 다음: 남길 변경은 커밋해 브랜치에 두거나 옮긴다. 남길 것이 없으면 ${removeWord("dirty-expired")} 로 지운다`,
+    )
+    has(out, `(기록 dirty-moved): git 이 추적하는 파일에 변경이 있다. 다음: 남길 변경은 커밋해 브랜치에 두거나 옮긴다. 남길 것이 없으면 변경을 되돌린 뒤 ${removeWord("dirty-moved")} 로 지운다`)
     gone(built.path, out)
-    gone(expired.path, out)
+    exists(expired.path, out)
   })
 
   test("일찍 지울 검증 워크트리의 추적 변경을 읽지 못하면 변경이 있다고 하지 않고 오류 첫 줄과 함께 남긴다", async () => {
@@ -562,11 +589,21 @@ describe("6시간을 기다리지 않는 정리", () => {
     lacks(out, "둘째 줄")
   })
 
-  test("6시간이 지났고 HEAD 가 그대로면 추적 변경을 읽지 못해도 지운다", async () => {
+  test("6시간이 지났고 HEAD 가 그대로여도 추적 변경을 읽지 못하면 남긴다", async () => {
     const path = verifyWorktree("unread-expired", VERIFY_TTL_MS + HOUR)
     const run = fx.git.run.bind(fx.git)
     fx.git.run = (args, call) => (args[0] === "-C" && args[1] === path && args.includes("status") ? { code: 128, stdout: "", stderr: "fatal: index file corrupt\n", timedOut: false } : run(args, call))
-    gone(path, await runSweep(["--apply"]))
+    const out = await runSweep(["--apply"])
+    exists(path, out)
+    has(out, "git 이 추적하는 파일의 변경을 읽지 못했다 (fatal: index file corrupt)")
+  })
+
+  test("지우다 끊겨 파일이 일부 없어진 워크트리는 남기고 직접 지우는 명령을 알린다", async () => {
+    const { path } = branchVerify("cut-remove", VERIFY_TTL_MS + HOUR)
+    rmSync(join(path, "feat-cut-remove0.txt"))
+    const out = await runSweep(["--apply"])
+    exists(path, out)
+    has(out, `남길 것이 없으면 ${removeWord("cut-remove")} 로 지운다`)
   })
 
   test("결과가 있어도 그 경로를 쓰는 프로세스가 있으면 남긴다", async () => {

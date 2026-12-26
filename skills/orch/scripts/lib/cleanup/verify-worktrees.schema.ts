@@ -20,17 +20,14 @@ export type VerifyRecord = {
   session: string | null
   // HEAD 가 다른 검증 워크트리나 detached 워크트리와 겹친 적이 있는 커밋. 상대가 먼저 지워져도 그 커밋의 검증 결과가 누구 것인지 모른다는 사실을 남긴다. 겹친 적이 없으면 없다
   shared?: string[]
-  // 정리가 이 워크트리의 빈 셸 터미널을 닫았거나 닫으려 했다. 그 셸에서 고친 것이 있을 수 있어, 다음 정리도 나이와 관계없이 변경과 멈춘 작업을 본다. 그런 적이 없으면 없다
-  shellClosed?: true
 }
 
-// name, path, sha, at 이 문자열이 아니거나 shared 가 문자열 배열이 아니면 null 이고, 정리는 기록이 없는 것으로 본다. shared 가 없으면 빈 목록이다.
-// shellClosed 는 무엇이든 적혀 있으면 닫은 것으로 본다
+// name, path, sha, at 이 문자열이 아니거나 shared 가 문자열 배열이 아니면 null 이고, 정리는 기록이 없는 것으로 본다. shared 가 없으면 빈 목록이다
 export function parseVerifyRecord(value: unknown): VerifyRecord | null {
   if (typeof value !== "object" || value === null) return null
   const r = value as Record<string, unknown>
   if (typeof r.name !== "string" || typeof r.path !== "string" || typeof r.sha !== "string" || typeof r.at !== "string") return null
   const shared = r.shared ?? []
   if (!Array.isArray(shared) || !shared.every((sha) => typeof sha === "string")) return null
-  return { name: r.name, path: r.path, sha: r.sha, at: r.at, session: typeof r.session === "string" ? r.session : null, shared, ...(r.shellClosed ? { shellClosed: true } : {}) }
+  return { name: r.name, path: r.path, sha: r.sha, at: r.at, session: typeof r.session === "string" ? r.session : null, shared }
 }

@@ -154,7 +154,6 @@
 //       - 그 경로나 하위 폴더를 작업 디렉터리로 쓰는 프로세스가 없고, 지우기 직전에 읽은 목록에 그 경로의 Orca 터미널이 없다.
 //         터미널이 모두 닫아도 되는 빈 셸이면 나머지 조건을 다 본 뒤 닫고 처음부터 다시 본다. Orca 가 다시 연 셸 때문에 계속 쌓이지 않게 하려는 것이다.
 //         닫기 직전에 터미널과 프로세스를 다시 읽는다. 다른 것을 조회하는 사이 그 셸에서 명령을 시작했거나 터미널이 더 열렸으면 남긴다.
-//         닫기 전에 그 사실을 생성 기록에 적는다(noteShellClosed). 적지 못하면 닫지 않고 남긴다.
 //         끝난 것이 확인된 터미널은 열린 것으로 세지 않는다(terminals.ts 의 terminalExited).
 //         닫아도 되는지는 주인 없는 워크트리의 정리(orphan-collect.ts 의 terminalCheck)와 같게 본다: idleShellVerdict 를 통과하고, Orca 가 띄운 셸이고,
 //         마지막 출력이 1시간보다 오래됐고, 살아 있는 dispatch 나 사용자가 가진 터미널이 아니다. 다른 표기의 경로로 열린 터미널은 닫지 않는다
@@ -163,8 +162,9 @@
 //       - HEAD reflog 에 나온 커밋이 모두 로컬 브랜치나 원격 추적 브랜치에 있다. 워크트리에서 커밋하고 다른 커밋으로 옮겼으면
 //         reflog 만 그 커밋을 가리키고, 워크트리와 함께 사라진다. 처음 만든 커밋은 보지 않는다
 //       - 안쪽에 다른 워크트리가 없다
-//       - 6시간 전에 지우거나, HEAD 가 옮겨졌거나, 빈 셸이 열려 있거나 정리가 닫은 적이 있으면 git 이 추적하는 파일에 변경이 없고, 멈춘 rebase, git am, merge, cherry-pick, revert, bisect 가 없다.
-//         변경을 읽지 못하면 그 이유를 내고 남긴다. 사용자가 셸을 닫은 6시간 지난 워크트리의 변경은 보지 않으므로, 닫으라고 안내할 때 변경이 있으면 함께 알린다
+//       - git 이 추적하는 파일에 변경이 없고, 멈춘 rebase, git am, merge, cherry-pick, revert, bisect 가 없다.
+//         변경을 읽지 못하면 그 이유를 내고 남긴다. 만든 지 얼마나 됐든, 셸이 있든 없든 지우기 직전에 본다. 셸이 있으면 닫기 전에도 본다.
+//         그 사이 HEAD 를 옮겼으면 다음 실행에서 다시 본다
 //     같은 경로에 이 정리가 읽은 worker 행이나 띄우기 기록이 있으면 낡은 기록으로 보고 보통 판정을 따른다.
 //     그 밖의 커밋 안 된 변경, 추적하지 않는 파일, 무시된 설정 파일은 막지 않는다. 검증은 의존성 설치와 빌드 산출물을 남기는 것이 보통이고 코드를 고치지 않는다.
 //     출력은 `검증 워크트리를 지울 것 <경로> (기록 <이름>)`, `검증 워크트리 삭제 …`, `남김 검증 워크트리 <경로> (기록 <이름>): <이유>` 다.
@@ -319,14 +319,16 @@ import { liveReviewPrs, liveVerify, originBranch, reviewPrState, verifyOriginKep
 import { blocker as ownershipBlocker, LookupError, rowHandles, sessionBase, workerWorktree } from "../../lib/cleanup/ownership.ts"
 import { realPath } from "../../lib/fs.ts"
 import { dockerWorktreeBlocker, finishedReclaims, reclaimCandidates, sharedProjects } from "../../lib/cleanup/docker.ts"
+import { jsonEqual } from "../../core/json.ts"
 import { ConfigError, loadConfig } from "../../lib/config.ts"
 import type { Reclaim } from "../../lib/cleanup/docker.ts"
 import { cwdHolders } from "../../lib/process.ts"
 import { launchWaits } from "../../lib/launch/launch-queue.ts"
 import { relaunchHoldAt } from "../../lib/launch/relaunch-hold.ts"
 import { scriptCommand } from "../../lib/proc.ts"
-import { scriptPath } from "../../lib/commands.ts"
-import { splitNext, withNext } from "../../lib/help/next.ts"
+import { shQuote } from "../../lib/py.ts"
+import { orchWord, scriptPath } from "../../lib/commands.ts"
+import { withNext } from "../../lib/help/next.ts"
 import {
   VERIFY_MERGED_MS,
   VERIFY_TTL_MS,
@@ -335,7 +337,6 @@ import {
   listedWorktrees,
   lostCommit,
   noteOverlaps,
-  noteShellClosed,
   trackedChanges,
   verifyHead,
   verifyRecordAt,
@@ -568,11 +569,14 @@ async function verifyShellOwner(args: Args, path: string, handles: string[]): Pr
   return ownershipBlocker(path, new Set(), async () => fresh)
 }
 
-// 그 검증 워크트리에 남은 추적 파일의 변경이나 멈춘 작업. 없으면 null 이다. 읽지 못한 것도 이유로 낸다
-function verifyLeft(path: string): string | null {
+// 그 검증 워크트리에 남은 추적 파일의 변경이나 멈춘 작업. 없으면 null 이다. 읽지 못한 것도 이유로 낸다.
+// 지우다 끊겨 없어진 파일도 변경으로 보이므로 직접 지우는 명령을 함께 알린다. verify-remove 는 HEAD 가 움직였으면 변경이 있을 때 거부한다
+function verifyLeft(repo: string, path: string, name: string, moved: boolean): string | null {
   const changes = trackedChanges(path)
   if (changes.kind === "unread") return `git 이 추적하는 파일의 변경을 읽지 못했다 (${changes.line})`
-  return changes.kind === "dirty" ? "git 이 추적하는 파일에 변경이 있다" : stoppedWork(path)
+  if (changes.kind === "clean") return stoppedWork(path)
+  const remove = `${orchWord()} worktree verify-remove --name ${name} --repo ${shQuote(repo)}`
+  return withNext("git 이 추적하는 파일에 변경이 있다", `남길 변경은 커밋해 브랜치에 두거나 옮긴다. 남길 것이 없으면 ${moved ? "변경을 되돌린 뒤 " : ""}${remove} 로 지운다`)
 }
 
 // 기록한 검증 워크트리를 지운다. 조건은 머리 주석의 「기록한 검증 워크트리」 가 정한다. closed 는 빈 셸을 닫고 다시 보는 것이라는 뜻이다
@@ -595,16 +599,8 @@ async function sweepRecordedVerify(s: Sweep, path: string, record: VerifyRecord,
   const shared = overlaps.paths.has(record.path) || Boolean(record.shared?.includes(head.sha))
   const unfinished = early ? verifyUnfinished(repo, head.sha, since, shared, args.base) : null
   if (unfinished) return keep(unfinished)
-  // 셸을 닫은 적이 있으면 그 셸에서 고친 것이 있을 수 있어, 셸이 없는 다음 실행에서도 본다
-  const guarded = head.moved || Boolean(record.shellClosed)
-  // 닫으라고 안내할 때는 닫은 뒤 잃을 변경을 함께 알린다
-  const keepOpen = ({ keep: reason, next }: { keep: string; next: string | null }) => {
-    const left = next && verifyLeft(path)
-    if (!left) return keep(reason, next)
-    return keep(`${reason}. ${splitNext(left).head}`, guarded ? next : "남길 변경이면 먼저 커밋해 브랜치에 두거나 다른 곳으로 옮긴다. 터미널을 닫으면 다음 실행에서 이 변경을 확인하지 않고 지운다")
-  }
   const seen = verifyShells(path)
-  if ("keep" in seen) return keepOpen(seen)
+  if ("keep" in seen) return keep(seen.keep, seen.next)
   if (closed && seen.close.length) return keep(`빈 셸을 닫은 뒤에도 Orca 터미널이 있다(${seen.close.join(", ")})`)
   // 소유 조회는 오래 걸릴 수 있어 먼저 한다. 그사이 바뀐 것은 아래에서 다시 본다
   const owner = seen.close.length ? await verifyShellOwner(args, path, seen.close) : ""
@@ -617,21 +613,24 @@ async function sweepRecordedVerify(s: Sweep, path: string, record: VerifyRecord,
     path,
   )
   if (inner) return keep(`안에 다른 워크트리가 있다(${inner})`)
-  const left = early || guarded || seen.close.length ? verifyLeft(path) : null
+  // 셸을 닫기 전에 본다. 셸이 없으면 아래에서 지우기 직전에 한 번만 본다
+  const left = seen.close.length ? verifyLeft(repo, path, record.name, head.moved) : null
   if (left) return keep(left)
   const shells = verifyShells(path)
-  if ("keep" in shells) return keepOpen(shells)
+  if ("keep" in shells) return keep(shells.keep, shells.next)
   const opened = shells.close.filter((handle) => !seen.close.includes(handle))
   if (opened.length) return keep(`확인하는 사이 터미널이 열렸다(${opened.join(", ")})`)
-  // 닫은 뒤에는 셸이 있었다는 것을 알 수 없어 먼저 적는다
-  const marked = args.apply && shells.close.length ? noteShellClosed(repo, record.name) : record
-  if (!marked) return keep("빈 셸을 닫는다는 사실을 생성 기록에 적지 못했다")
   closeTerminals(shells.close, args.apply, log, "유휴 셸 터미널")
   if (args.apply && shells.close.length) {
     // 닫고 기다리는 사이 커밋이나 터미널이 생길 수 있어 처음부터 다시 본다
     await waitFree(path, args.wait, args.pollInterval)
-    return sweepRecordedVerify(s, path, marked, true)
+    return sweepRecordedVerify(s, path, record, true)
   }
+  // 겹친 다른 정리가 셸을 닫았거나 사용자가 셸을 끝냈으면 셸이 없어도 그 전에 고친 것이 있을 수 있다. 그래서 나이나 셸과 관계없이 지우기 직전에 언제나 본다.
+  // 커밋하면 변경이 없어지므로 HEAD 를 나중에 읽는다
+  const late = verifyLeft(repo, path, record.name, head.moved)
+  if (late) return keep(late)
+  if (!jsonEqual(verifyHead(path, record), head)) return keep("확인하는 사이 HEAD 를 옮겼다")
   if (!args.apply) {
     log(`검증 워크트리를 지울 것 ${path} (${tag})`)
     planRemoval(report, path)
