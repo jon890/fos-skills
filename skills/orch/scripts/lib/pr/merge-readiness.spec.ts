@@ -27,7 +27,7 @@ import { emptyMemoryState, MemoryGitHub } from "../../../tests/fixtures/github-m
 import type { PrFacts } from "../github/port.ts"
 import { withRun } from "../proc.ts"
 import type { Runner, RunResult } from "../proc.ts"
-import { assign, pass, putRecord, recordFile, request } from "../../../tests/fixtures/verification-events.ts"
+import { assign, choice, pass, putRecord, recordFile, request } from "../../../tests/fixtures/verification-events.ts"
 import { BOT_SETTING, receipt } from "../../../tests/fixtures/codex-review.ts"
 import { diffNameStatusArgs, GITHUB_PR_FILES_MAX, parseDiffNameStatus } from "./pr-files.ts"
 
@@ -1069,6 +1069,50 @@ test("이유와 알림 줄에 옮긴 글의 비공개 낱말은 가려서 돌려
   assert.match(reason.text, /\/work\/\*\*\*\/wt/)
   const { notes } = await ask({ allowLocal: [{ state: "abc", reason: "secretbox 메모만 고쳤다" }] })
   assert.deepEqual(notes, ["LOCAL-WORK-ACK #7 abc *** 메모만 고쳤다"])
+})
+
+// 낱말 목록만 바꿔 같은 물음을 두 번 판정한다. plain 은 목록이 없을 때, masked 는 words 를 적었을 때다
+async function withAndWithoutWords(t: Parameters<typeof tempDir>[1], words: string[], ask: Parameters<typeof checkReadiness>[1], known: Known, config: object = {}) {
+  const repo = migrationRepo(t)
+  writeFileSync(join(repo, ".orch", "config.json"), JSON.stringify(config))
+  const judge = () => readiness(github(), gitOnly(), () => checkReadiness(target(repo), ask, { known }))
+  const plain = await judge()
+  process.env.ORCH_PRIVATE_WORDS = join(repo, "words.txt")
+  writeFileSync(process.env.ORCH_PRIVATE_WORDS, words.map((word) => `${word}\n`).join(""))
+  return { plain, masked: await judge() }
+}
+
+test("자동 머지가 기다리는 문구에서도 비공개 낱말을 가리고, 낱말이 없으면 문구를 그대로 둔다", async (t) => {
+  const known: Known = { verification: { ok: true, value: [choice(7)] }, localWork: { ok: true, value: { path: "/work/secretbox/wt", state: "abc", ahead: 1, files: 0 } } }
+  const ask = { scope: "light", auto: { attempted: false }, only: ["local"] } as const
+  const { plain, masked } = await withAndWithoutWords(t, ["secretbox"], { ...ask, only: [...ask.only] }, known)
+  const text = "PR #7 의 로컬 워크트리에 PR 에 없는 커밋 1개가 있다(상태 abc, /work/secretbox/wt)"
+  assert.deepEqual(plain.reasons, [{ code: "local-work", kind: "local", stage: "ready", text, wait: text }])
+  const shown = text.replace("secretbox", "***")
+  assert.deepEqual(masked.reasons, [{ code: "local-work", kind: "local", stage: "ready", text: shown, wait: shown }])
+})
+
+test("이유의 할 일에서도 비공개 낱말을 가리되 코드가 비교하는 code, kind, stage 는 그대로 둔다", async (t) => {
+  const known: Known = { verification: { ok: false, error: "/work/secretbox/7.json 을 읽지 못했다" } }
+  const { plain, masked } = await withAndWithoutWords(t, ["secretbox", "verification"], { scope: "light", only: ["verification"] }, known)
+  const [before, after] = [plain.reasons[0], masked.reasons[0]]
+  assert.equal(before.next, "`orch verification status 7`")
+  assert.deepEqual(after, {
+    code: "verification-lookup",
+    kind: "verification",
+    stage: "merge",
+    text: "/work/***/7.json 을 읽지 못했다",
+    wait: "/work/***/7.json 을 읽지 못했다",
+    next: "`orch *** status 7`",
+  })
+  assert.deepEqual([after.code, after.kind, after.stage], [before.code, before.kind, before.stage])
+})
+
+test("루프가 로그에 적는 리뷰 통과 근거에서도 비공개 낱말을 가린다", async (t) => {
+  const known: Known = { reviewRollup: { ok: true, value: [{ __typename: "CheckRun", name: "secretbox-review", status: "COMPLETED", conclusion: "SUCCESS" }] } }
+  const { plain, masked } = await withAndWithoutWords(t, ["secretbox"], { scope: "light", only: ["review"] }, known, { queue: { auto_review: { review_checks: ["secretbox-review"] } } })
+  assert.match(String(plain.basis), /secretbox-review/)
+  assert.deepEqual([masked.reasons, masked.basis], [[], plain.basis?.replaceAll("secretbox", "***")])
 })
 
 test("규칙이 더할 필수 체크는 라벨이나 바뀐 파일을 읽지 못하면 빈 목록이 아니라 실패로 알린다", async (t) => {

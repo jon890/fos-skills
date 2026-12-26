@@ -4,7 +4,7 @@
 // 읽는 순서는 READ_ORDER 다. 머지 전 검사의 gh 호출 순서와 같다. core 가 달라는 값 가운데 이 순서로 가장 앞의 값 하나를 읽고 다시 묻는다.
 // 그래서 앞 값에 따라 생기는 값(영수증, 인정 커밋, base 마이그레이션)이 지금 자리에서 읽히고, HEAD 가 다른 값을 읽으면 뒤 값을 읽지 않는다.
 // gh 와 git 의 인자, cwd, 캐시 옵션은 옮기기 전 호출과 같다. 테스트의 가짜 실행기가 인자로 응답을 고른다.
-// 이유와 알림 줄은 돌려주기 직전에 비공개 낱말을 가린다(mask).
+// 이유의 글 칸, 알림 줄, 리뷰 통과 근거는 돌려주기 직전에 비공개 낱말을 가린다(maskReason). snapshot 은 판정에 쓰는 원문이라 가리지 않는다.
 
 import { existsSync } from "node:fs"
 import { join } from "node:path"
@@ -42,6 +42,7 @@ import { callerGitSshEnv, git as repoGit, mainCheckout } from "../git.ts"
 import { orcaJson } from "../orca.ts"
 import { oneLine } from "../output.ts"
 import { findingsText, mask, readPrivateWords, repoVisibility, textFindings } from "../private-words.ts"
+import type { PrivateWord } from "../private-words.ts"
 import { NO_LIMIT_MS, run } from "../proc.ts"
 import type { RunResult } from "../proc.ts"
 import { botCommitsOnly, headsBeforeBaseMerges } from "../queue/bot-commits.ts"
@@ -935,6 +936,14 @@ export function readAcceptedHeads(target: PrTarget): { ok: true; heads: string[]
   }
 }
 
+// 이유의 글 칸을 모두 가린다. code, kind, stage 는 코드가 비교하는 값이라 그대로 둔다.
+// 가릴 칸을 하나씩 적지 않고 나머지를 모두 가린다. Reason 에 글이 아닌 칸이 생기면 아래 texts 의 타입이 맞지 않아 tsc 가 실패한다
+function maskReason({ code, kind, stage, ...rest }: Reason, words: PrivateWord[]): Reason {
+  const texts: Record<string, string | undefined> = rest
+  const masked = Object.fromEntries(Object.entries(texts).map(([name, text]) => [name, text === undefined ? text : mask(text, words)]))
+  return { code, kind, stage, ...(masked as typeof rest) }
+}
+
 // PR 하나가 질문(ask)의 범위에서 막히는 이유를 모두 돌려준다. 판단은 core 의 judgeReadiness 가 한다
 export async function checkReadiness(target: PrTarget, ask: ReadinessAsk, read: ReadOptions = {}): Promise<Readiness> {
   const policy = readinessPolicy(target.repo, read)
@@ -951,10 +960,14 @@ export async function checkReadiness(target: PrTarget, ask: ReadinessAsk, read: 
       ;(snapshot.facts as Record<string, Fact<unknown>>)[name] = name === "boardItems" ? withoutIgnoring(c, fact as Fact<Facts["boardItems"]>) : fact
       continue
     }
-    // 이유와 알림 줄에는 PR 본문에서 옮긴 글(통합 테스트 생략 이유)이 섞인다. 출력으로 나가기 전에 비공개 낱말을 가린다
+    // 이유, 알림 줄, 근거에는 PR 본문에서 옮긴 글(통합 테스트 생략 이유), 파일 경로, 체크 이름이 섞인다. 출력으로 나가기 전에 비공개 낱말을 가린다
     const words = readPrivateWords()
-    const reasons = words.length === 0 ? judged.reasons : judged.reasons.map((r) => ({ ...r, text: mask(r.text, words) }))
-    const notes = words.length === 0 ? judged.notes : judged.notes.map((note) => mask(note, words))
-    return { reasons, notes, summary: judged.summary, basis: judged.basis, snapshot }
+    return {
+      reasons: judged.reasons.map((reason) => maskReason(reason, words)),
+      notes: judged.notes.map((note) => mask(note, words)),
+      summary: judged.summary,
+      basis: judged.basis === null ? null : mask(judged.basis, words),
+      snapshot,
+    }
   }
 }
