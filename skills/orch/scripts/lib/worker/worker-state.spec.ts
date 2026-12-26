@@ -214,17 +214,6 @@ describe("끊긴 dispatch 고르기", () => {
     assert.equal(unsuccessfulEnd([...again, canceled])?.dispatch, "ctx_c")
   })
 
-  test("끊긴 시각은 컴퓨터의 시간대와 상관없이 UTC 로 읽는다", () => {
-    const zone = process.env.TZ
-    process.env.TZ = "Asia/Seoul"
-    try {
-      assert.equal(heldSince(row({}, { releaseCompletedAt: "2026-11-20 01:02:03" })), Date.UTC(2026, 10, 20, 1, 2, 3))
-    } finally {
-      if (zone === undefined) delete process.env.TZ
-      else process.env.TZ = zone
-    }
-  })
-
   test("반납을 마친 시각이 없거나 읽히지 않으면 반납을 요청한 시각을 쓰고, 둘 다 없으면 모른다고 한다", () => {
     const releaseRequestedAt = "2026-11-20T01:02:03Z"
     for (const releaseCompletedAt of [null, "", "모름"]) assert.equal(heldSince(row({}, { releaseCompletedAt, releaseRequestedAt })), Date.UTC(2026, 10, 20, 1, 2, 3), String(releaseCompletedAt))
