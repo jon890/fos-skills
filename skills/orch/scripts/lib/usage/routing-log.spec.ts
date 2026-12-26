@@ -1313,7 +1313,7 @@ test("크기 등급만 있고 지적 표가 없는 댓글은 지적 0건짜리 �
   assert.equal((await collected()).review_observations, null, "출처를 정하지 않았으면 관측 0건이 아니라 모르는 것이다")
 })
 
-test("배지 출처는 설정한 「문제 없음」 문구와 그 작성자의 리뷰만 회차로 세고 여러 출처의 관측을 시각 순서로 남긴다", async () => {
+test("배지 출처는 설정한 문제 없음 문구와 그 작성자의 리뷰만 회차로 세고 여러 출처의 관측을 시각 순서로 남긴다", async () => {
   writeFileSync(join(f.dir, ".orch/config.json"), JSON.stringify({ routing: { review_sources: [{ author: "codex[bot]", kind: "badges", clean_pattern: "^지적 없음$" }, { author: "review-bot" }] } }))
   const comment = (login: string, body: string, created_at: string) => ({ user: { login }, body, created_at })
   f.state.comments.push(
@@ -1735,7 +1735,7 @@ test("앞 실행을 찾지 못하는 재시도는 처음 맡긴 것으로 적지
   assert.equal(continuedFrom(chain, chain[1]).dispatch, "b", "찾을 수 있는 가장 앞 실행까지만 거슬러 간다")
 })
 
-test("리뷰와 견줄 제공자는 PR 을 열기 전 마지막 실행이 실제로 쓴 모델로 정하고 모르는 모델은 미상으로 둔다", async () => {
+test("리뷰와 비교할 제공자는 PR 을 열기 전 마지막 실행이 실제로 쓴 모델로 정하고 모르는 모델은 미상으로 둔다", async () => {
   writeFileSync(join(f.dir, ".orch/config.json"), JSON.stringify({ routing: { review_sources: ["codex", "claude", "grok"].map((provider) => ({ author: `${provider}-review`, provider })) } }))
   const entry = f.state.comments[0]
   f.state.comments = ["codex-review", "claude-review", "grok-review"].map((login) => ({ ...entry, user: { login } }))
@@ -1909,7 +1909,7 @@ test("교대 배정 표시, 지시서 크기, 모델마다 쓴 토큰을 dispatc
   assert.deepEqual([row.alternation, row.spec_todos, row.spec_files, row.models], [true, 3, 2, ["claude-sonnet-5-5"]])
 })
 
-test("에이전트나 모델이 빠진 1등 기록은 추천을 따랐는지 견줄 수 없어 null 로 둔다", () => {
+test("에이전트나 모델이 빠진 1등 기록은 추천을 따랐는지 비교할 수 없어 null 로 둔다", () => {
   const noted = (recommended: unknown) => launchNote(launch({ recommended } as Parameters<typeof launch>[0])).recommended
   assert.equal(noted({ agent: "codex", effort: "low" }), null)
   assert.equal(noted({ model: "gpt-6.2-sol", effort: "low" }), null)
