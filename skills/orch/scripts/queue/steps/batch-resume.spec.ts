@@ -100,6 +100,23 @@ for (const place of PLACES) {
   })
 }
 
+test("꺼진 사이 새 커밋을 받은 구성 PR 은 첫 묶음 PR 을 만들기 전에 빼서 그 PR 에 넣지 않는다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2, 3] })
+  w.killAt((method) => method === "git" && w.records()[0]?.phase === "waiting")
+  const first = await w.run("--batch", "1", "2", "3")
+  assert.match(first.stderr, /큐가 죽었다/, first.text)
+  assert.equal(w.opened.length, 0, first.text)
+  w.push(2, { "modules/m2/b.ts": "더\n" })
+  const second = await w.run("--batch-resume", w.records()[0].id)
+  assert.equal(second.code, 1, second.text)
+  const files = w.git("ls-tree", "-r", "--name-only", String(w.pr(w.opened[0]).headRefOid)).split("\n")
+  assert.equal(files.includes("modules/m2/a.ts"), false, second.text)
+  assert.equal(files.includes("modules/m1/a.ts"), true, second.text)
+  assert.equal(files.includes("modules/m3/a.ts"), true, second.text)
+  assert.equal(String(w.pr(2).state), "OPEN", second.text)
+  assert.deepEqual(states(w, 1, 3), ["MERGED", "MERGED"], second.text)
+})
+
 test("앞 묶음을 머지한 직후 꺼지면 뒤처리를 마친 뒤 남은 PR 을 새 기준 브랜치에서 묶어 검사한다", async (t) => {
   const { w, record, before, after, second, text } = await resumed(t, [1, 2, 3, 4, 5, 6], (w) => (method, args, when) => isMerge(w, method, args) && when === "after")
   assert.deepEqual(record.pending, [[5, 6]])

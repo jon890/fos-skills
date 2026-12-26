@@ -1,12 +1,39 @@
-// 묶음이 통과하지 못했을 때(steps/batch-failure.ts)를 큐 하나로 본다. 아무 PR 도 머지하지 않고 묶음 PR 과 임시 브랜치를 치우며, PR 을 원래 상태로 남긴다.
+// 묶음이 통과하지 못했을 때(steps/batch-failure.ts)를 큐 하나로 본다.
+// CI 가 실패하면 실패한 잡을 한 번 다시 돌리고, 그래도 실패하면 반으로 나눠 원인 PR 만 뺀다.
+// 묶음 PR 을 열지 못하거나 머지를 거절하면 나누지 않고 PR 을 원래 상태로 남긴다.
 
 import assert from "node:assert/strict"
 import { test } from "node:test"
+import { putBatch } from "../../../tests/fixtures/batch-record.ts"
 import { batchWorld, FAILED, PASSED } from "../../../tests/helpers/batch-world.ts"
 
 type World = ReturnType<typeof batchWorld>
 const states = (w: World, ...prs: number[]) => prs.map((n) => String(w.pr(n).state))
 const heads = (w: World, ...prs: number[]) => prs.map((n) => [w.pr(n).headRefOid, w.pr(n).isDraft, w.remote(`feat/${n}`)])
+const FAILED_RUN = [{ ...FAILED[0], detailsUrl: "https://github.com/owner/repo/actions/runs/55/job/1" }]
+
+const names = (w: World, oid: string): string[] => w.git("ls-tree", "-r", "--name-only", oid).split("\n").filter(Boolean)
+// 기준 브랜치에 이미 있는 구성 파일은 세지 않는다. 앞 절반을 머지한 뒤의 묶음은 그 파일을 트리에 그대로 가진다
+const addedMembers = (w: World, oid: string): string[] => {
+  const base = new Set(names(w, w.remote("main")))
+  return names(w, oid).filter((file) => /^modules\/m\d+\/a\.ts$/u.test(file) && !base.has(file))
+}
+
+function baseRuns(w: World, runs: { id: number; status?: string; conclusion: string | null }[]): void {
+  const sha = w.remote("main")
+  w.github.state.rest[`repos/owner/repo/commits/${sha}/check-runs?per_page=100`] = {
+    total_count: runs.length,
+    check_runs: runs.map((run) => ({ id: run.id, name: "Tests", status: run.status ?? "completed", conclusion: run.conclusion })),
+  }
+}
+
+function baseChecks(w: World, conclusion: string): void {
+  baseRuns(w, [{ id: 1, conclusion }])
+}
+
+function failsOn(w: World, file: string): void {
+  w.checks = (pr) => (names(w, String(pr.headRefOid)).includes(file) ? FAILED : PASSED)
+}
 
 // 아무 PR 도 머지되지 않았고 묶음의 흔적이 없는가
 function assertUntouched(w: World, before: unknown, main: string, text: string, ...prs: number[]): void {
@@ -25,7 +52,7 @@ function assertUntouched(w: World, before: unknown, main: string, text: string, 
   )
 }
 
-test("묶음 PR 의 CI 가 실패하면 아무 PR 도 머지하지 않고 묶음 PR 과 임시 브랜치를 치운 뒤 이유를 알린다", async (t) => {
+test("증거가 없는 CI 실패는 혼자 실패한 PR 이 둘이 되면 멈추고 어느 PR 때문인지 적지 않는다", async (t) => {
   const w = batchWorld(t, { prs: [1, 2, 3, 4, 5, 6], facts: { 1: { isDraft: true } } })
   const before = heads(w, 1, 2, 3, 4, 5, 6)
   const main = w.remote("main")
@@ -38,29 +65,21 @@ test("묶음 PR 의 CI 가 실패하면 아무 PR 도 머지하지 않고 묶음
   const r = await w.run("--batch", "1", "2", "3", "4", "5", "6")
   assert.equal(r.code, 1, r.text)
   assertUntouched(w, before, main, r.text, 1, 2, 3, 4, 5, 6)
-  assert.equal(w.opened.length, 1, "실패한 뒤 묶음을 다시 만들었다")
+  assert.equal(w.opened.length, 4, r.text)
   assert.deepEqual(w.calls("pulls.merge"), [])
   assert.deepEqual(after, [])
-  for (const n of [1, 2, 3, 4])
-    assert.match(r.stdout, new RegExp(`^STOP ${n} 묶음 \\S+ 에서 뺐다: #1, #2, #3, #4 를 함께 검사한 묶음이 통과하지 못했다\\. .*Tests.*다음: \`orch queue merge ${n}\``, "m"))
-  for (const n of [5, 6]) assert.match(r.stdout, new RegExp(`^STOP ${n} 묶음 \\S+ 에서 뺐다: 앞 묶음이 끝나지 못해 검사하지 않았다`, "m"))
+  assert.match(r.stdout, /^STOP 1 묶음 \S+ 에서 뺐다: #1 을 혼자 검사해도 실패했지만 기본 브랜치가 정상이라는 증거는 없다/m)
+  for (const n of [2, 3, 4, 5, 6]) assert.match(r.stdout, new RegExp(`^STOP ${n} 묶음 \\S+ 에서 뺐다: 혼자 실패한 PR 이 둘이고`, "m"))
+  assert.doesNotMatch(r.stdout, /이 PR 의 변경 때문이다/)
   assert.match(r.stdout, /^QUEUE-HELD 1 2 3 4 5 6$/m)
-  // 이유를 알린 때를 적고, 상주 루프가 같은 HEAD 를 건드리지 않게 기록을 남긴다
   const [record] = w.records()
-  assert.deepEqual(
-    record.members.map((one) => [one.pr, one.removed?.cause, one.removed?.notifiedAt !== null]),
-    [
-      [1, "ci", true],
-      [2, "ci", true],
-      [3, "ci", true],
-      [4, "ci", true],
-      [5, "other", true],
-      [6, "other", true],
-    ],
+  assert.equal(
+    record.members.every((one) => one.removed?.cause === "ci" && one.removed.notifiedAt !== null),
+    true,
   )
+  assert.equal(record.stopped?.notifiedAt !== null, true)
   assert.deepEqual([record.phase, record.owner, record.pending, record.current], ["waiting", null, [], null])
 
-  // 빠진 PR 이 모두 닫히거나 HEAD 가 바뀌면 다음 큐가 기록을 지운다
   w.checks = () => PASSED
   w.push(1, { "modules/m1/b.ts": "고침\n" })
   for (const n of [3, 4, 5, 6]) w.pr(n).state = "CLOSED"
@@ -69,6 +88,681 @@ test("묶음 PR 의 CI 가 실패하면 아무 PR 도 머지하지 않고 묶음
   w.pr(2).state = "CLOSED"
   await w.run("6")
   assert.deepEqual(w.records(), [])
+})
+
+test("실패한 잡을 다시 돌려 통과하면 나누지 않고 모두 머지한다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2, 3, 4] })
+  w.checks = () => FAILED_RUN
+  const checks = w.github.checks
+  const rerunFailed = checks.rerunFailed.bind(checks)
+  checks.rerunFailed = (ref, run, read) => {
+    const result = rerunFailed(ref, run, read)
+    const n = w.opened.at(-1)
+    if (n) w.pr(n).statusCheckRollup = PASSED
+    return result
+  }
+  const r = await w.run("--batch", "1", "2", "3", "4")
+  assert.equal(r.code, 0, r.text)
+  assert.deepEqual(states(w, 1, 2, 3, 4), ["MERGED", "MERGED", "MERGED", "MERGED"], r.text)
+  assert.equal(w.opened.length, 1, r.text)
+  assert.deepEqual(w.github.state.reruns, ["55"])
+  assert.doesNotMatch(r.stdout, /BATCH-SPLIT/)
+})
+
+test("다시 돌린 잡이 진행 중이면 옛 실패로 나누지 않고 새 시도가 통과하면 모두 머지한다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2, 3, 4] })
+  w.checks = () => FAILED_RUN
+  const checks = w.github.checks
+  const readRun = checks.run.bind(checks)
+  let seen = 0
+  checks.run = (ref, id, read) => {
+    seen += 1
+    const attempt = seen < 2 ? 1 : 2
+    const status = seen === 1 ? "completed" : seen === 2 ? "in_progress" : "completed"
+    w.github.state.runs[String(id)] = { status, run_attempt: attempt }
+    if (seen >= 3) {
+      const n = w.opened.at(-1)
+      if (n) w.pr(n).statusCheckRollup = PASSED
+    }
+    return readRun(ref, id, read)
+  }
+  const r = await w.run("--batch", "--poll-min-sec", "1", "--check-timeout", "5", "1", "2", "3", "4")
+  assert.equal(r.code, 0, r.text)
+  assert.ok(seen >= 3, r.text)
+  assert.deepEqual(states(w, 1, 2, 3, 4), ["MERGED", "MERGED", "MERGED", "MERGED"], r.text)
+  assert.equal(w.opened.length, 1, r.text)
+  assert.deepEqual(w.github.state.reruns, ["55"])
+  assert.deepEqual(w.github.state.cancelled, [])
+  assert.doesNotMatch(r.stdout, /BATCH-SPLIT/)
+})
+
+test("묶음 PR 의 체크를 한 번 읽지 못해도 옛 실패로 나누지 않고 새 시도가 통과하면 모두 머지한다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2, 3, 4] })
+  w.checks = () => FAILED_RUN
+  const checks = w.github.checks
+  const readRun = checks.run.bind(checks)
+  const rollup = checks.rollup.bind(checks)
+  let seen = 0
+  let missed = false
+  checks.run = (ref, id, read) => {
+    seen += 1
+    const attempt = seen < 2 ? 1 : 2
+    const status = seen === 1 ? "completed" : seen === 2 ? "in_progress" : "completed"
+    w.github.state.runs[String(id)] = { status, run_attempt: attempt }
+    if (seen >= 3) {
+      const n = w.opened.at(-1)
+      if (n) w.pr(n).statusCheckRollup = PASSED
+    }
+    return readRun(ref, id, read)
+  }
+  checks.rollup = (n, head, opts) => {
+    if (!missed && w.github.state.reruns.length > 0 && n === String(w.opened.at(-1))) {
+      missed = true
+      return { ok: false, failure: { kind: "exit", code: 1, stdout: "", stderr: "일시 오류\n", command: "gh pr view" } }
+    }
+    return rollup(n, head, opts)
+  }
+  const r = await w.run("--batch", "--poll-min-sec", "1", "--check-timeout", "5", "1", "2", "3", "4")
+  assert.equal(r.code, 0, r.text)
+  assert.equal(missed, true, r.text)
+  assert.ok(seen >= 3, r.text)
+  assert.deepEqual(states(w, 1, 2, 3, 4), ["MERGED", "MERGED", "MERGED", "MERGED"], r.text)
+  assert.equal(w.opened.length, 1, r.text)
+  assert.deepEqual(w.github.state.reruns, ["55"])
+  assert.doesNotMatch(r.stdout, /BATCH-SPLIT/)
+})
+
+test("다시 돌린 잡이 이미 실패로 끝났으면 한도까지 기다리지 않고 원인 PR 만 뺀다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2, 3, 4] })
+  w.checks = (pr) => (names(w, String(pr.headRefOid)).includes("modules/m1/a.ts") ? FAILED_RUN : PASSED)
+  const checks = w.github.checks
+  const readRun = checks.run.bind(checks)
+  const reads = new Map<string, number>()
+  checks.run = (ref, id, read) => {
+    const key = String(id)
+    const nth = (reads.get(key) ?? 0) + 1
+    reads.set(key, nth)
+    // 홀수 조회는 다시 돌리기 직전이다. 짝수는 그 사이 이미 실패로 끝난 다음 시도다. 나뉜 묶음도 같은 실행 번호를 쓴다
+    w.github.state.runs[key] = { status: "completed", run_attempt: nth % 2 === 1 ? 1 : 2 }
+    return readRun(ref, id, read)
+  }
+  const r = await w.run("--batch", "--poll-min-sec", "1", "--check-timeout", "5", "1", "2", "3", "4")
+  assert.equal(r.code, 1, r.text)
+  assert.deepEqual(states(w, 1, 2, 3, 4), ["OPEN", "MERGED", "MERGED", "MERGED"], r.text)
+  assert.doesNotMatch(r.stdout, /새 시도를 기다린다/)
+  assert.match(r.stdout, /이 PR 의 변경 때문이다/)
+})
+
+test("기준 브랜치를 합친 새 커밋이 실패하면 그 커밋의 실패한 잡을 한 번 더 돌린다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2, 3, 4] })
+  w.checks = () => FAILED_RUN
+  const repos = w.github.repos
+  const behindBy = repos.behindBy.bind(repos)
+  let moved = false
+  repos.behindBy = (ref, base, head) => {
+    const batchPr = w.opened.at(-1)
+    if (!moved && batchPr !== undefined && w.pr(batchPr).headRefOid === head) {
+      moved = true
+      w.pushMain({ "src/later.ts": "나중\n" })
+    }
+    w.git("fetch", "-q", "origin", base)
+    w.github.state.behind[`${base}...${head}`] = w.git("rev-list", "--count", `${head}..origin/${base}`)
+    return behindBy(ref, base, head)
+  }
+  const checks = w.github.checks
+  const rerunFailed = checks.rerunFailed.bind(checks)
+  checks.rerunFailed = (ref, run, read) => {
+    const result = rerunFailed(ref, run, read)
+    const n = w.opened.at(-1)
+    if (n) w.pr(n).statusCheckRollup = PASSED
+    return result
+  }
+  const r = await w.run("--batch", "--require-up-to-date", "--poll-min-sec", "1", "--check-timeout", "5", "1", "2", "3", "4")
+  assert.equal(r.code, 0, r.text)
+  assert.equal(moved, true, r.text)
+  assert.deepEqual(w.github.state.reruns, ["55", "55"], r.text)
+  assert.deepEqual(states(w, 1, 2, 3, 4), ["MERGED", "MERGED", "MERGED", "MERGED"], r.text)
+  assert.equal(w.opened.length, 1, r.text)
+})
+
+test("기준 커밋도 같은 체크가 실패하면 원인으로 적지 않고 멈춘다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2, 3, 4] })
+  const before = heads(w, 1, 2, 3, 4)
+  const main = w.remote("main")
+  baseChecks(w, "failure")
+  w.checks = () => FAILED
+  const r = await w.run("--batch", "1", "2", "3", "4")
+  assert.equal(r.code, 1, r.text)
+  assertUntouched(w, before, main, r.text, 1, 2, 3, 4)
+  assert.equal(w.opened.length, 1, r.text)
+  assert.match(r.stdout, /기본 브랜치가 깨졌다/)
+  assert.doesNotMatch(r.stdout, /이 PR 의 변경 때문이다/)
+  assert.match(w.records()[0].stopped?.reason ?? "", /기본 브랜치가 깨졌다/)
+})
+
+for (const bad of [1, 2, 3, 4]) {
+  test(`네 PR 가운데 #${bad} 만 CI 를 깨면 그 PR 만 남고 나머지는 머지된다`, async (t) => {
+    const w = batchWorld(t, { prs: [1, 2, 3, 4] })
+    failsOn(w, `modules/m${bad}/a.ts`)
+    const r = await w.run("--batch", "1", "2", "3", "4")
+    assert.equal(r.code, 1, r.text)
+    assert.deepEqual(
+      states(w, 1, 2, 3, 4),
+      [1, 2, 3, 4].map((n) => (n === bad ? "OPEN" : "MERGED")),
+      r.text,
+    )
+    assert.deepEqual(w.batchBranches(), [], r.text)
+  })
+}
+
+test("따로는 통과하고 함께면 실패하면 앞 PR 을 머지하고 뒤 PR 이유에 앞 번호를 적는다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2] })
+  w.checks = (pr) => {
+    const files = names(w, String(pr.headRefOid))
+    return files.includes("modules/m1/a.ts") && files.includes("modules/m2/a.ts") ? FAILED : PASSED
+  }
+  const r = await w.run("--batch", "1", "2")
+  assert.deepEqual(states(w, 1, 2), ["MERGED", "OPEN"], r.text)
+  assert.match(r.stdout, /^STOP 2 묶음 \S+ 에서 뺐다: #1 과 함께 있으면 실패한다\. #2 을 혼자 검사해도 실패했다\. #1 은 먼저 머지했다/m)
+  assert.match(r.stdout, /이 PR 의 변경 때문이다/)
+})
+
+test("기준 커밋이 체크를 통과했을 때만 그 PR 의 변경 때문이라고 적는다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2] })
+  baseChecks(w, "success")
+  failsOn(w, "modules/m1/a.ts")
+  const r = await w.run("--batch", "1", "2")
+  assert.deepEqual(states(w, 1, 2), ["OPEN", "MERGED"], r.text)
+  assert.match(r.stdout, /^STOP 1 .*이 PR 의 변경 때문이다/m)
+})
+
+test("기준 커밋의 체크가 건너뛰기면 그 체크만으로는 PR 의 변경 때문이라고 적지 않는다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2] })
+  baseChecks(w, "skipped")
+  w.checks = () => FAILED
+  const r = await w.run("--batch", "1", "2")
+  assert.equal(r.code, 1, r.text)
+  assert.deepEqual(states(w, 1, 2), ["OPEN", "OPEN"], r.text)
+  assert.match(r.stdout, /^STOP 1 .*증거는 없다/m)
+  assert.doesNotMatch(r.stdout, /이 PR 의 변경 때문이다/)
+  assert.doesNotMatch(r.stdout, /기준 커밋에서도 같은 체크가 실패했다/)
+})
+
+test("기준 커밋의 최신 체크가 성공이면 옛 실패로 멈추지 않고 원인 PR 만 뺀다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2, 3, 4] })
+  baseRuns(w, [
+    { id: 1, conclusion: "failure" },
+    { id: 2, conclusion: "success" },
+  ])
+  failsOn(w, "modules/m1/a.ts")
+  const r = await w.run("--batch", "1", "2", "3", "4")
+  assert.equal(r.code, 1, r.text)
+  assert.deepEqual(states(w, 1, 2, 3, 4), ["OPEN", "MERGED", "MERGED", "MERGED"], r.text)
+  assert.match(r.stdout, /^STOP 1 .*이 PR 의 변경 때문이다/m)
+  assert.doesNotMatch(r.stdout, /기본 브랜치가 깨졌다/)
+})
+
+test("기준 커밋의 최신 체크가 실패면 옛 성공이 있어도 멈춘다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2, 3, 4] })
+  const before = heads(w, 1, 2, 3, 4)
+  const main = w.remote("main")
+  baseRuns(w, [
+    { id: 1, conclusion: "success" },
+    { id: 2, conclusion: "failure" },
+  ])
+  w.checks = () => FAILED
+  const r = await w.run("--batch", "1", "2", "3", "4")
+  assert.equal(r.code, 1, r.text)
+  assertUntouched(w, before, main, r.text, 1, 2, 3, 4)
+  assert.equal(w.opened.length, 1, r.text)
+  assert.match(r.stdout, /기본 브랜치가 깨졌다/)
+})
+
+test("기준 커밋의 최신 체크가 아직 돌고 있으면 옛 실패로 멈추지 않는다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2, 3, 4] })
+  baseRuns(w, [
+    { id: 1, conclusion: "failure" },
+    { id: 2, status: "in_progress", conclusion: "failure" },
+  ])
+  w.checks = () => FAILED
+  const r = await w.run("--batch", "1", "2", "3", "4")
+  assert.equal(r.code, 1, r.text)
+  assert.ok(w.opened.length > 1, r.text)
+  assert.doesNotMatch(r.stdout, /기준 커밋에서도 같은 체크가 실패했다/)
+})
+
+test("뒤 묶음이 같은 기준 커밋을 통과하면 빼는 이유에 그 PR 의 변경이라고 적는다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2, 3, 4] })
+  failsOn(w, "modules/m1/a.ts")
+  const r = await w.run("--batch", "1", "2", "3", "4")
+  assert.equal(r.code, 1, r.text)
+  assert.deepEqual(states(w, 1, 2, 3, 4), ["OPEN", "MERGED", "MERGED", "MERGED"], r.text)
+  assert.match(r.stdout, /^STOP 1 .*이 PR 의 변경 때문이다/m)
+})
+
+test("실행이 끝나기 전에는 실패한 잡을 다시 돌리지 않고, 끝난 뒤 다시 돌려 통과하면 모두 머지한다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2, 3, 4] })
+  w.checks = () => FAILED_RUN
+  w.github.state.runs["55"] = { status: "in_progress", run_attempt: 1 }
+  const checks = w.github.checks
+  const readRun = checks.run.bind(checks)
+  const rerunFailed = checks.rerunFailed.bind(checks)
+  let polls = 0
+  checks.run = (ref, id, read) => {
+    polls += 1
+    if (polls >= 3) w.github.state.runs[String(id)] = { status: "completed", run_attempt: 1 }
+    return readRun(ref, id, read)
+  }
+  checks.rerunFailed = (ref, run, read) => {
+    const row = w.github.state.runs[String(run)] as { status?: string } | undefined
+    if (row?.status !== "completed") return { ok: false, failure: { kind: "exit", code: 1, stdout: "", stderr: "This workflow is already running (HTTP 403)\n", command: "gh" } }
+    const result = rerunFailed(ref, run, read)
+    w.github.state.runs[String(run)] = { status: "completed", run_attempt: 2 }
+    const n = w.opened.at(-1)
+    if (n) w.pr(n).statusCheckRollup = PASSED
+    return result
+  }
+  const r = await w.run("--batch", "--poll-min-sec", "1", "--check-timeout", "5", "1", "2", "3", "4")
+  assert.equal(r.code, 0, r.text)
+  assert.ok(polls >= 3, r.text)
+  assert.deepEqual(states(w, 1, 2, 3, 4), ["MERGED", "MERGED", "MERGED", "MERGED"], r.text)
+  assert.deepEqual(w.github.state.reruns, ["55"], r.text)
+  assert.doesNotMatch(r.stdout, /BATCH-SPLIT/)
+  assert.match(r.stdout, /실행이 끝나기를 기다린다/)
+})
+
+test("실행이 끝나는 동안 실패가 사라지면 다시 돌리지 않고 머지한다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2, 3, 4] })
+  w.checks = () => FAILED_RUN
+  w.github.state.runs["55"] = { status: "in_progress", run_attempt: 1 }
+  const checks = w.github.checks
+  const readRun = checks.run.bind(checks)
+  let polls = 0
+  checks.run = (ref, id, read) => {
+    polls += 1
+    if (polls >= 2) {
+      w.github.state.runs[String(id)] = { status: "completed", run_attempt: 1 }
+      const n = w.opened.at(-1)
+      if (n) w.pr(n).statusCheckRollup = PASSED
+    }
+    return readRun(ref, id, read)
+  }
+  const r = await w.run("--batch", "--poll-min-sec", "1", "--check-timeout", "5", "1", "2", "3", "4")
+  assert.equal(r.code, 0, r.text)
+  assert.deepEqual(states(w, 1, 2, 3, 4), ["MERGED", "MERGED", "MERGED", "MERGED"], r.text)
+  assert.deepEqual(w.github.state.reruns, [], r.text)
+  assert.match(r.stdout, /실행이 끝나기를 기다린다/)
+})
+
+test("재실행 기록은 요청 전에 남고, 요청 직전에 꺼져도 같은 잡을 다시 돌리지 않는다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2, 3, 4] })
+  w.checks = () => FAILED_RUN
+  w.github.state.runs["55"] = { status: "completed", run_attempt: 1 }
+  w.killAt((method, _args, when) => method === "checks.rerunFailed" && when === "before")
+  const first = await w.run("--batch", "--poll-min-sec", "1", "--check-timeout", "5", "1", "2", "3", "4")
+  assert.match(first.stderr, /큐가 죽었다/, first.text)
+  const rerun = w.records()[0]?.current?.rerun
+  assert.deepEqual(rerun?.runs, [55], first.text)
+  assert.deepEqual(w.github.state.reruns, [], first.text)
+  const second = await w.run("--batch-resume", w.records()[0].id, "--poll-min-sec", "1", "--check-timeout", "1")
+  // 꺼진 묶음 PR 은 같은 잡을 또 돌리지 않는다. 나눈 뒤의 새 묶음은 각자 한 번 다시 돌릴 수 있다
+  const splitAt = second.stdout.indexOf("BATCH-SPLIT")
+  assert.ok(splitAt >= 0, second.text)
+  assert.equal(second.stdout.slice(0, splitAt).includes("한 번 다시 돌린다"), false, second.text)
+  assert.match(second.stdout, /새 시도를 기다린다/)
+})
+
+test("다시 돌리기 전에 구성 PR 이 빠지면 다시 돌리지 않고 남은 PR 을 묶는다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2, 3, 4] })
+  w.checks = () => FAILED_RUN
+  w.github.state.runs["55"] = { status: "in_progress", run_attempt: 1 }
+  const checks = w.github.checks
+  const readRun = checks.run.bind(checks)
+  let polls = 0
+  checks.run = (ref, id, read) => {
+    polls += 1
+    if (polls === 1) {
+      const record = w.records()[0]
+      const members = record.members.map((one) =>
+        one.pr === 2 ? { ...one, removed: { reason: "수정 요청을 받았다", at: record.createdAt, notifiedAt: null, cause: "other" as const, after: [] } } : one,
+      )
+      putBatch(w.orch, { ...record, members })
+      w.checks = () => PASSED
+    }
+    return readRun(ref, id, read)
+  }
+  const r = await w.run("--batch", "--poll-min-sec", "1", "--check-timeout", "5", "1", "2", "3", "4")
+  assert.deepEqual(w.github.state.reruns, [], r.text)
+  assert.equal(String(w.pr(2).state), "OPEN", r.text)
+  assert.deepEqual(states(w, 1, 3, 4), ["MERGED", "MERGED", "MERGED"], r.text)
+})
+
+const RUNNING = [{ ...FAILED_RUN[0], status: "IN_PROGRESS", conclusion: null }]
+
+test("실패가 안 보인 재확인은 재실행 한 번으로 세지 않고, 실패가 다시 보이면 한 번 다시 돌린다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2, 3, 4] })
+  w.checks = () => FAILED_RUN
+  w.github.state.runs["55"] = { status: "completed", run_attempt: 1 }
+  const checks = w.github.checks
+  const rollup = checks.rollup.bind(checks)
+  const readRun = checks.run.bind(checks)
+  const rerunFailed = checks.rerunFailed.bind(checks)
+  let sawRun = false
+  let blanked = false
+  checks.run = (ref, id, read) => {
+    sawRun = true
+    return readRun(ref, id, read)
+  }
+  checks.rollup = (n, head, opts) => {
+    if (sawRun && !blanked && n === String(w.opened.at(-1))) {
+      blanked = true
+      return { ok: true, value: { statusCheckRollup: RUNNING, headRefOid: head } }
+    }
+    return rollup(n, head, opts)
+  }
+  checks.rerunFailed = (ref, run, read) => {
+    const result = rerunFailed(ref, run, read)
+    const opened = w.opened.at(-1)
+    if (opened) w.pr(opened).statusCheckRollup = PASSED
+    return result
+  }
+  const r = await w.run("--batch", "--poll-min-sec", "1", "--check-timeout", "1", "1", "2", "3", "4")
+  assert.equal(blanked, true, r.text)
+  assert.equal(r.code, 0, r.text)
+  assert.deepEqual(states(w, 1, 2, 3, 4), ["MERGED", "MERGED", "MERGED", "MERGED"], r.text)
+  assert.deepEqual(w.github.state.reruns, ["55"], r.text)
+  assert.doesNotMatch(r.stdout, /한 번보다 더 다시 돌리려 했다/)
+})
+
+test("다시 돌리기 직전 롤업을 한 번 못 읽어도 알고 있는 실패를 다시 돌린다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2, 3, 4] })
+  w.checks = () => FAILED_RUN
+  w.github.state.runs["55"] = { status: "completed", run_attempt: 1 }
+  const checks = w.github.checks
+  const rollup = checks.rollup.bind(checks)
+  const readRun = checks.run.bind(checks)
+  const rerunFailed = checks.rerunFailed.bind(checks)
+  let sawRun = false
+  let missed = false
+  checks.run = (ref, id, read) => {
+    sawRun = true
+    return readRun(ref, id, read)
+  }
+  checks.rollup = (n, head, opts) => {
+    if (sawRun && !missed && n === String(w.opened.at(-1))) {
+      missed = true
+      return { ok: false, failure: { kind: "exit", code: 1, stdout: "", stderr: "일시 오류\n", command: "gh pr view" } }
+    }
+    return rollup(n, head, opts)
+  }
+  checks.rerunFailed = (ref, run, read) => {
+    const result = rerunFailed(ref, run, read)
+    const opened = w.opened.at(-1)
+    if (opened) w.pr(opened).statusCheckRollup = PASSED
+    return result
+  }
+  const r = await w.run("--batch", "--poll-min-sec", "1", "--check-timeout", "1", "1", "2", "3", "4")
+  assert.equal(missed, true, r.text)
+  assert.equal(r.code, 0, r.text)
+  assert.deepEqual(states(w, 1, 2, 3, 4), ["MERGED", "MERGED", "MERGED", "MERGED"], r.text)
+  assert.deepEqual(w.github.state.reruns, ["55"], r.text)
+})
+
+test("기다리는 동안 기준 커밋이 성공하면 기다리기 전의 실패로 멈추지 않는다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2] })
+  baseChecks(w, "failure")
+  w.checks = () => FAILED_RUN
+  w.github.state.runs["55"] = { status: "in_progress", run_attempt: 1 }
+  const repos = w.github.repos
+  const rest = repos.rest.bind(repos)
+  let reads = 0
+  repos.rest = ((host, apiPath, read, refresh) => {
+    if (String(apiPath).includes("/check-runs")) {
+      reads += 1
+      if (reads >= 2) baseChecks(w, "success")
+    }
+    return rest(host, apiPath, read, refresh)
+  }) as typeof repos.rest
+  const r = await w.run("--batch", "--poll-min-sec", "1", "--check-timeout", "1", "1", "2")
+  assert.ok(reads >= 2, r.text)
+  assert.doesNotMatch(r.stdout, /기본 브랜치가 깨졌다/, r.text)
+  assert.match(r.stdout, /BATCH-SPLIT|이 PR 의 변경 때문이다/)
+})
+
+test("재실행 요청이 모두 거절되면 새 시도를 기다리지 않고 나눈다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2, 3, 4] })
+  w.checks = () => FAILED_RUN
+  w.github.state.runs["55"] = { status: "completed", run_attempt: 1 }
+  w.github.checks.rerunFailed = () => ({ ok: false, failure: { kind: "exit", code: 1, stdout: "", stderr: "HTTP 403\n", command: "gh" } })
+  const r = await w.run("--batch", "--poll-min-sec", "1", "--check-timeout", "5", "1", "2", "3", "4")
+  assert.equal(r.code, 1, r.text)
+  assert.match(r.stdout, /BATCH-SPLIT/)
+  assert.doesNotMatch(r.stdout, /새 시도를 기다린다/)
+  assert.deepEqual(w.github.state.reruns, [], r.text)
+  // 요청 전에 남긴 기록은 거절 뒤에도 남는다. 지워지면 다음 큐가 같은 잡을 또 돌린다
+  const noted = w.records()[0]?.past.find((pull) => pull.rerun)
+  assert.deepEqual(noted?.rerun?.runs, [55], r.text)
+  assert.equal((noted?.rerun as { before?: Record<string, number> } | undefined)?.before?.["55"], 1, r.text)
+})
+
+test("재실행 응답을 못 받아도 시도 번호가 올라가면 새 시도를 기다린다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2, 3, 4] })
+  w.checks = () => FAILED_RUN
+  w.github.state.runs["55"] = { status: "completed", run_attempt: 1 }
+  const checks = w.github.checks
+  const readRun = checks.run.bind(checks)
+  let higherReads = 0
+  checks.run = (ref, id, read) => {
+    const row = w.github.state.runs[String(id)] as { status?: string; run_attempt?: number } | undefined
+    if (row?.run_attempt === 2) {
+      higherReads += 1
+      if (higherReads >= 3) {
+        w.github.state.runs[String(id)] = { status: "completed", run_attempt: 2 }
+        const n = w.opened.at(-1)
+        if (n) w.pr(n).statusCheckRollup = PASSED
+      }
+    }
+    return readRun(ref, id, read)
+  }
+  checks.rerunFailed = () => {
+    w.github.state.runs["55"] = { status: "in_progress", run_attempt: 2 }
+    return { ok: false, failure: { kind: "exit", code: 1, stdout: "", stderr: "HTTP 502\n", command: "gh" } }
+  }
+  const r = await w.run("--batch", "--poll-min-sec", "1", "--check-timeout", "5", "1", "2", "3", "4")
+  assert.equal(r.code, 0, r.text)
+  assert.match(r.stdout, /새 시도를 기다린다/)
+  assert.doesNotMatch(r.stdout, /BATCH-SPLIT/)
+  assert.deepEqual(w.github.state.reruns, [], r.text)
+  assert.deepEqual(states(w, 1, 2, 3, 4), ["MERGED", "MERGED", "MERGED", "MERGED"], r.text)
+})
+
+test("일부 실행만 다시 돌렸으면 거절된 실행의 새 시도는 기다리지 않는다", async (t) => {
+  const both = [
+    { ...FAILED[0], name: "Tests", detailsUrl: "https://github.com/owner/repo/actions/runs/55/job/1" },
+    { ...FAILED[0], name: "Lint", detailsUrl: "https://github.com/owner/repo/actions/runs/66/job/2" },
+  ]
+  const w = batchWorld(t, { prs: [1, 2] })
+  w.checks = () => both
+  w.github.state.runs["55"] = { status: "completed", run_attempt: 1 }
+  w.github.state.runs["66"] = { status: "completed", run_attempt: 1 }
+  const checks = w.github.checks
+  const readRun = checks.run.bind(checks)
+  const rerunFailed = checks.rerunFailed.bind(checks)
+  let polls = 0
+  checks.run = (ref, id, read) => {
+    polls += 1
+    return readRun(ref, id, read)
+  }
+  checks.rerunFailed = (ref, run, read) => {
+    if (run === 66) return { ok: false, failure: { kind: "exit", code: 1, stdout: "", stderr: "HTTP 403\n", command: "gh" } }
+    const result = rerunFailed(ref, run, read)
+    const row = w.github.state.runs["55"] as { run_attempt?: number } | undefined
+    w.github.state.runs["55"] = { status: "completed", run_attempt: (row?.run_attempt ?? 1) + 1 }
+    const n = w.opened.at(-1)
+    if (n) w.pr(n).statusCheckRollup = [both[1]]
+    return result
+  }
+  const r = await w.run("--batch", "--poll-min-sec", "1", "--check-timeout", "1", "1", "2")
+  assert.ok(polls < 40, `${polls} ${r.text}`)
+  assert.doesNotMatch(r.stdout, /끝나지 않았다/)
+  assert.equal(w.github.state.reruns.includes("66"), false, r.text)
+  assert.equal(w.github.state.reruns.includes("55"), true, r.text)
+  assert.deepEqual((w.records()[0]?.past[0]?.rerun as { skipped?: number[] } | null)?.skipped, [66], r.text)
+})
+
+test("실행을 읽지 못한 재실행 거절은 바로 나누지 않고 실행이 끝난 뒤에 다시 돌린다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2, 3, 4] })
+  w.checks = () => FAILED_RUN
+  const checks = w.github.checks
+  const readRun = checks.run.bind(checks)
+  const rerunFailed = checks.rerunFailed.bind(checks)
+  let rejected = false
+  checks.run = (ref, id, read) => {
+    if (!rejected) return { ok: false, failure: { kind: "exit", code: 1, stdout: "", stderr: "HTTP 502\n", command: "gh" } }
+    if (!w.github.state.runs[String(id)]) w.github.state.runs[String(id)] = { status: "completed", run_attempt: 1 }
+    return readRun(ref, id, read)
+  }
+  checks.rerunFailed = (ref, run, read) => {
+    rejected = true
+    const row = w.github.state.runs[String(run)] as { status?: string } | undefined
+    if (row?.status !== "completed") return { ok: false, failure: { kind: "exit", code: 1, stdout: "", stderr: "HTTP 403\n", command: "gh" } }
+    const result = rerunFailed(ref, run, read)
+    w.github.state.runs[String(run)] = { status: "completed", run_attempt: 2 }
+    const n = w.opened.at(-1)
+    if (n) w.pr(n).statusCheckRollup = PASSED
+    return result
+  }
+  const r = await w.run("--batch", "--poll-min-sec", "1", "--check-timeout", "1", "1", "2", "3", "4")
+  assert.equal(r.code, 0, r.text)
+  assert.doesNotMatch(r.stdout, /BATCH-SPLIT/)
+  assert.deepEqual(w.github.state.reruns, ["55"], r.text)
+  assert.deepEqual(w.github.state.cancelled, [], r.text)
+  assert.deepEqual(states(w, 1, 2, 3, 4), ["MERGED", "MERGED", "MERGED", "MERGED"], r.text)
+})
+
+test("실패가 사라졌다가 다른 체크가 실패해도 재실행 한 번을 넘겼다고 멈추지 않는다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2] })
+  w.checks = () => FAILED_RUN
+  w.github.state.runs["55"] = { status: "in_progress", run_attempt: 1 }
+  const checks = w.github.checks
+  const readRun = checks.run.bind(checks)
+  const rollup = checks.rollup.bind(checks)
+  const rerunFailed = checks.rerunFailed.bind(checks)
+  let polls = 0
+  let passedReads = 0
+  checks.run = (ref, id, read) => {
+    polls += 1
+    if (polls === 2) {
+      w.github.state.runs[String(id)] = { status: "completed", run_attempt: 1 }
+      const n = w.opened.at(-1)
+      if (n) w.pr(n).statusCheckRollup = PASSED
+    }
+    return readRun(ref, id, read)
+  }
+  checks.rollup = (...args) => {
+    if (polls >= 2) {
+      passedReads += 1
+      const n = w.opened.at(-1)
+      if (passedReads === 2 && n) w.pr(n).statusCheckRollup = [{ ...FAILED[0], name: "Lint", detailsUrl: "https://github.com/owner/repo/actions/runs/55/job/1" }]
+    }
+    return rollup(...args)
+  }
+  checks.rerunFailed = (ref, run, read) => {
+    const result = rerunFailed(ref, run, read)
+    w.github.state.runs[String(run)] = { status: "completed", run_attempt: 2 }
+    const n = w.opened.at(-1)
+    if (n) w.pr(n).statusCheckRollup = PASSED
+    return result
+  }
+  const r = await w.run("--batch", "--poll-min-sec", "1", "--check-timeout", "1", "1", "2")
+  assert.equal(r.code, 0, r.text)
+  assert.doesNotMatch(r.stdout, /한 번보다 더 다시 돌리려 했다/)
+  assert.deepEqual(w.github.state.reruns, ["55"], r.text)
+  assert.deepEqual(states(w, 1, 2), ["MERGED", "MERGED"], r.text)
+})
+
+test("실패한 체크가 없어졌다 나타나기를 한도보다 더 반복하면 큐가 멈춘다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2] })
+  w.checks = () => FAILED_RUN
+  w.github.state.runs["55"] = { status: "completed", run_attempt: 1 }
+  const checks = w.github.checks
+  const rollup = checks.rollup.bind(checks)
+  const readRun = checks.run.bind(checks)
+  let arm = false
+  let blanks = 0
+  checks.run = (ref, id, read) => {
+    arm = true
+    return readRun(ref, id, read)
+  }
+  checks.rollup = (n, head, opts) => {
+    if (arm && n === String(w.opened.at(-1))) {
+      arm = false
+      blanks += 1
+      return { ok: true, value: { statusCheckRollup: PASSED, headRefOid: head } }
+    }
+    return rollup(n, head, opts)
+  }
+  const r = await w.run("--batch", "--poll-min-sec", "1", "--check-timeout", "1", "1", "2")
+  assert.ok(blanks > 2 && blanks < 8, `${blanks}\n${r.text}`)
+  assert.match(r.text, /없어졌다 나타나기를 한도보다 더 반복했다/)
+})
+
+test("나누기 직전 기준 커밋을 다시 읽지 못하면 기다리기 전에 본 실패로 멈춘다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2] })
+  baseChecks(w, "failure")
+  w.checks = () => FAILED_RUN
+  w.github.state.runs["55"] = { status: "in_progress", run_attempt: 1 }
+  const baseSha = w.remote("main")
+  const repos = w.github.repos
+  const rest = repos.rest.bind(repos)
+  let reads = 0
+  repos.rest = ((host, apiPath, read, refresh) => {
+    if (String(apiPath).includes(`/commits/${baseSha}/check-runs`)) {
+      reads += 1
+      if (reads >= 2) return { ok: false, failure: { kind: "exit", code: 1, stdout: "", stderr: "HTTP 502\n", command: "gh" } }
+    }
+    return rest(host, apiPath, read, refresh)
+  }) as typeof repos.rest
+  const r = await w.run("--batch", "--poll-min-sec", "1", "--check-timeout", "1", "1", "2")
+  assert.ok(reads >= 2, r.text)
+  assert.match(r.stdout, /기본 브랜치가 깨졌다/, r.text)
+  assert.doesNotMatch(r.stdout, /BATCH-SPLIT/)
+})
+
+test("#2 와 #4 만 CI 를 깨면 나머지 넷은 머지되고 둘은 이 PR 의 변경 때문이라고 적는다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2, 3, 4, 5, 6] })
+  w.checks = (pr) => {
+    const files = names(w, String(pr.headRefOid))
+    return files.includes("modules/m2/a.ts") || files.includes("modules/m4/a.ts") ? FAILED : PASSED
+  }
+  const r = await w.run("--batch", "1", "2", "3", "4", "5", "6")
+  assert.equal(r.code, 1, r.text)
+  assert.deepEqual(states(w, 1, 2, 3, 4, 5, 6), ["MERGED", "OPEN", "MERGED", "OPEN", "MERGED", "MERGED"], r.text)
+  assert.match(r.stdout, /^STOP 2 .*이 PR 의 변경 때문이다/m)
+  assert.match(r.stdout, /^STOP 4 .*이 PR 의 변경 때문이다/m)
+  assert.match(r.stdout, /과 함께 있으면 실패한다/)
+  assert.doesNotMatch(r.stdout, /기본 브랜치가 깨졌을 수 있다/)
+})
+
+test("나눈 뒤 앞 절반을 머지하고 꺼져도 이어 가면 뒤 절반을 머지한다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2, 3, 4] })
+  // 앞 절반이 머지되면 그 파일이 기준 브랜치에 남는다. 묶음 트리 전체를 세면 뒤 절반도 네 파일을 가진 것으로 보여 실패한다
+  w.checks = (pr) => (addedMembers(w, String(pr.headRefOid)).length >= 3 ? FAILED : PASSED)
+  w.killAt((method, args, when) => method === "pulls.merge" && when === "after" && w.opened.includes(Number(args[0])))
+  const first = await w.run("--batch", "1", "2", "3", "4")
+  assert.match(first.stderr, /큐가 죽었다/, first.text)
+  assert.deepEqual(w.records()[0]?.pending, [[3, 4]], first.text)
+  const second = await w.run("--batch-resume", w.records()[0].id)
+  assert.equal(second.code, 0, second.text)
+  assert.deepEqual(states(w, 1, 2, 3, 4), ["MERGED", "MERGED", "MERGED", "MERGED"], second.text)
+})
+
+test("앞 절반을 머지한 직후에 꺼져도 뒤 절반은 남은 순서에 남는다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2, 3, 4] })
+  w.checks = (pr) => (names(w, String(pr.headRefOid)).filter((file) => /^modules\/m\d+\/a\.ts$/u.test(file)).length >= 3 ? FAILED : PASSED)
+  w.killAt((method, args, when) => method === "pulls.merge" && when === "after" && w.opened.includes(Number(args[0])))
+  await w.run("--batch", "1", "2", "3", "4")
+  assert.deepEqual(w.records()[0]?.pending, [[3, 4]])
 })
 
 test("합친 사본의 검사가 실패해도 CI 실패처럼 묶음을 치운다", async (t) => {
@@ -107,6 +801,7 @@ test("GitHub 가 머지를 거절하면 구성 PR 의 검증 기록에 실패를
 
 test("치우지 못한 일은 남기고 다음 머지 큐가 마저 한다", async (t) => {
   const w = batchWorld(t, { prs: [1, 2] })
+  baseChecks(w, "failure")
   w.checks = () => FAILED
   w.github.failNext("pulls.close", { kind: "exit", code: 1, stderr: "HTTP 502" })
   const r = await w.run("--batch", "1", "2")
