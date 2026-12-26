@@ -142,6 +142,57 @@ const DENIED: Record<string, string[]> = {
     // x 가 참이면 break 뒤에 30초를 자고 다시 묻는다
     "while :; do while a; do gh pr view 5; if x; then gh pr view 5; break; fi; exit; done; sleep 30; done",
   ],
+  "gh api 의 옵션과 그 값이 경로보다 앞에 있어도 경로를 찾아 막는다": [
+    "--cache 1h",
+    "--header a:b",
+    "--hostname github.com",
+    "--jq .a",
+    "--method GET",
+    "--preview p",
+    "--template t",
+    "-p p",
+    "-q .a",
+    "-q.a",
+    "-t t",
+    "--field a=b -X GET",
+    "--raw-field a=b -X GET",
+    "--input f -X GET",
+    "-F a=b -X GET",
+    "-f a=b -X GET",
+  ].map((options) => `while true; do gh api ${options} repos/o/r/commits/main/status; sleep 60; done`),
+  "조회를 다른 꼴로 적어도 막는다": [
+    "while true; do gh run ls; sleep 60; done",
+    "while true; do gh api check-suites/5; sleep 60; done",
+    "while true; do gh api repos/o/r/pulls/`cat pr.txt`; sleep 60; done",
+    "while true; do gh --repo o/r pr view 5; sleep 60; done",
+    "while true; do gh pr --repo=o/r view 5; sleep 60; done",
+    "while true; do /usr/bin/gh pr view 5; sleep 60; done",
+    "gh pr checks 5 --watch=true",
+  ],
+  "sleep 의 시간과 날 단위도 초로 바꿔 짧으면 막는다": ["while true; do gh pr checks 5; sleep 0.01h; done", "while true; do gh pr checks 5; sleep 0.001d; done"],
+  "제어문 앞에 `!` 나 time 이 있어도 막는다": [
+    "! while true; do gh pr checks 5; sleep 30; done",
+    "time until gh pr checks 5; do sleep 30; done",
+    "until if gh pr view 5; then exit; fi; do sleep 30; done",
+  ],
+  "stdbuf 의 옵션마다 띄어 쓴 값을 건너뛰고 막는다": ["stdbuf -i 0 gh run watch 5", "stdbuf -e 0 -o L gh run watch 5"],
+  "case 의 이름표를 따옴표나 공백과 함께 적어도 갈래마다 자는 시간을 더하지 않고 막는다": ['"b")', "'b c')", "b )", "b|c )", "b|c\t)"].map(
+    (label) => `while true; do gh pr checks 5; case $s in a) sleep 60;; ${label} sleep 70;; esac; done`,
+  ),
+  "`b*)` 는 모든 값을 받는 갈래가 아니라 남은 값으로 되풀이할 수 있어 막는다": ["while true; do gh pr checks 5; case $s in a) exit 0;; b*) exit 1;; esac; sleep 5; done"],
+  "sh -c 의 글에 든 명령 치환의 조회도 막는다": [
+    'while true; do bash -c "$(gh pr view 5)"; sleep 30; done',
+    'bash -c "while a; do $(sleep 30); gh pr view 5; done"',
+    'bash -c "echo $()"; gh run watch 5',
+    'bash -c "x=$(gh pr view 5); echo $x"; gh run watch 5',
+  ],
+  "명령이 변수이거나 실행 도구 뒤에 명령이 없어도 그 옆의 조회를 막는다": ["$CMD a; gh run watch 5", "setsid; gh run watch 5", "gh; gh run watch 5"],
+  // `$( )` 안의 case 는 이름표의 `)` 에서 끝난 것으로 읽혀, 남은 done 이 바깥에 나타난다
+  "명령 치환 안의 case 때문에 done 만 남아도 그 뒤의 조회를 막는다": ["x=$(for i in 1 2; do case $i in 1) echo a;; esac; done); gh run watch 5"],
+  "잔 시간을 다음 묶음의 `||` 에서 빼지 않고 바퀴마다 자는 시간을 세어 막는다": [
+    "while true; do gh pr checks 5 || sleep 0; done",
+    "while true; do gh pr checks 5; a && sleep 100 || b && sleep 10 || sleep 20; done",
+  ],
 }
 
 const PASSED: Record<string, string[]> = {
@@ -216,6 +267,23 @@ const PASSED: Record<string, string[]> = {
     "cat <<'EOF'\nwhile true; do gh pr checks 27; sleep 5; done\nEOF",
     "while true; do echo 'gh pr checks 27'; sleep 5; done",
   ],
+  "본문을 붙여 POST 로 보내는 gh api": ["--field a=b", "--field=a=b", "--raw-field a=b", "--input f", "-Fa=b"].map((body) => `for p in 1 2; do gh api repos/o/r/pulls/$p ${body}; sleep 5; done`),
+  "값을 붙여 적은 120초 이상의 watch 간격과, 도움말": ["gh pr checks 5 --watch --interval=200", "gh run watch 5 -i=120", "gh run watch 5 -i200", "gh run watch -h"],
+  "숫자 옆에 변수를 붙여 알 수 없는 간격": ["while true; do gh pr checks 5; sleep ${T}0; done", "while true; do gh pr checks 5; sleep 5$UNIT; done"],
+  "이름이 비슷한 다른 명령": ["ghx run watch 5", "setsidx gh run watch 5", "xsetsid gh run watch 5"],
+  "자지 않고 PR 마다 한 번씩 묻는 for 와, 사람이 고르기를 기다리는 select": ["for p in 1 2; do if [ -f $p ]; then gh pr view $p; ls; fi; done", "select p in 1 2; do gh pr view $p; sleep 5; done"],
+  "갈래와 `||` 의 뒤가 더 짧아도 한 바퀴에 120초 이상 자는 반복": [
+    "while true; do if a; then gh pr checks 5; sleep 130; else sleep 5; fi; done",
+    "while true; do gh pr checks 5; if sleep 100; then break; fi; sleep 30; done",
+    "while true; do gh pr checks 5; sleep 60; [ -f a ] || sleep 70; done",
+    "while true; do gh pr checks 5; sleep 130 || sleep 30; done",
+  ],
+  "안쪽 반복문만 이어 가고 바깥 반복문은 끝나는 조회": ["while true; do sleep 5; for p in 1 2; do gh pr view $p && continue; echo x; done; exit 0; done"],
+  "조회한 뒤 함수나 `* )` 갈래로 반드시 끝나는 반복": [
+    "poll() { while true; do if [ -f d ]; then gh pr view 5; return; fi; sleep 5; done; }; poll",
+    "while true; do [ -f d ] || { sleep 5; continue; }; gh pr checks 5; case $? in 0) exit 0;; * ) exit 1;; esac; done",
+    "while true; do [ -f d ] || { sleep 5; continue; }; gh pr checks 5; case $? in 0) exit 0;; *\t) exit 1;; esac; done",
+  ],
   "셸도 돌리지 못할 글": ["while true; do gh pr checks 27; sleep 5; echo 'x; done"],
 }
 
@@ -275,6 +343,24 @@ describe("PR 과 CI 상태의 반복 조회", () => {
     assert.notEqual(await denial(inputOf(`cd plink; ${watch}; cd ..; ${watch}`, orch), orch), null)
     assert.equal(await denial(inputOf(`cd plink; ${watch}`, orch), orch), null)
     assert.equal(await denial(inputOf(`${watch}; cd sub; ${watch}`, plain), plain), null)
+  })
+
+  test("파이프, `&`, 옵션이 붙은 cd 도 셸이 실제로 옮긴 폴더의 저장소로 본다", async (t) => {
+    const [plain, orch] = [makeRepo(t, false), makeRepo(t)]
+    const watch = "gh pr checks 27 --watch"
+    for (const [text, cwd] of [
+      [`cat a | cd ${plain} && ${watch}`, orch],
+      [`cd ${plain} & ${watch}`, orch],
+      [`cd ${plain}; cd none; ${watch}`, orch],
+      ...["-P", "-L", "-e", "-@", "--"].map((option) => [`cd ${option} ${orch}; ${watch}`, plain]),
+    ])
+      assert.notEqual(await denial(inputOf(text, cwd), cwd), null, text)
+    assert.equal(await denial(inputOf(`cd ${orch} && cd .orch && ls & ${watch}`, plain), plain), null)
+  })
+
+  test("git 저장소 밖에서 도는 조회는 오류 없이 통과한다", async (t) => {
+    const outside = tempDir("gh-poll-outside-", t)
+    assert.equal(await denial(inputOf("gh run watch 5", outside), outside), null)
   })
 
   // 사전 확인이 이 판정을 훅 프로세스에서 부르므로 멈추면 다른 규칙의 거절까지 사라진다
