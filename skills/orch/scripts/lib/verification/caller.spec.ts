@@ -139,6 +139,9 @@ describe("메인이 끊긴 저장소에 worker 를 띄운 Run", () => {
     await refused(w, "term_x", /메인이 없을 때 띄운 것으로 확인되지 않아 메인이 맡는다/)
     w.launch({ ...impl, main_guard: { ...stamp, main: 1 } as never })
     await refused(w, "term_x", /메인이 없을 때 띄운 것으로 확인되지 않아 메인이 맡는다/)
+    // 메인이 없을 때 띄운 worker 를 우회해 이어 띄우면 앞 기록의 main=null 을 물려받는다
+    w.launch({ ...impl, main_guard: { ...stamp, main: null }, not_main: "급하다" })
+    await refused(w, "term_x", /메인이 없을 때 띄운 것으로 확인되지 않아 메인이 맡는다/)
     w.launch({ ...impl, main_guard: { ...stamp, main: null } })
     assert.equal((await read(w, "term_x")).ok, true)
   })
