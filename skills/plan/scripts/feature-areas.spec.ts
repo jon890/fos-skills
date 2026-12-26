@@ -213,6 +213,21 @@ describe("기능 영역 검사", () => {
     assert.equal(check(bom).code, 0, check(bom).err)
   })
 
+  test("areas 가 객체면 열쇠를 영역 이름으로 읽고 값은 보지 않는다", () => {
+    const files = {
+      ".claude/plan-overlay.md": placed("`docs/areas.json`"),
+      "docs/areas.json": '{"areas":{"board":"보드 화면","merge":{"name":"billing"}}}\n',
+      "docs/features/board/login/spec.md": "# 스펙\n",
+      "docs/features/merge/queue/spec.md": "# 스펙\n",
+    }
+    const known = check(repo(files))
+    assert.equal(known.code, 0, [...known.out, known.err].join("\n"))
+
+    const unknown = check(repo({ ...files, "docs/features/billing/pay/spec.md": "# 스펙\n" }))
+    assert.equal(unknown.code, 1)
+    assert.deepEqual(feature(unknown.out), ["docs/features/billing:1: FEATURE_AREA 목록에 없는 영역 폴더다"])
+  })
+
   test("주석 안의 기능 영역 행은 읽지 않는다", () => {
     const root = repo({
       ".claude/plan-overlay.md": "<!--\n| 기능 폴더 배치 | `영역` |\n| 기능 영역 | `billing` |\n-->\n| ADR 색인 생성 | 한다 |\n",
@@ -237,6 +252,9 @@ describe("기능 영역 검사", () => {
       ["목록 아님", { ".claude/plan-overlay.md": placed("`docs/areas.json`"), "docs/areas.json": '{"areas":"board"}\n' }, /이름 목록이 아니다/],
       ["빈 목록", { ".claude/plan-overlay.md": placed("`docs/areas.json`"), "docs/areas.json": "[]\n" }, /비어 있다/],
       ["이름 없는 객체", { ".claude/plan-overlay.md": placed("`docs/areas.json`"), "docs/areas.json": '{"areas":[{}]}\n' }, /name 칸이 아니다/],
+      ["빈 객체", { ".claude/plan-overlay.md": placed("`docs/areas.json`"), "docs/areas.json": '{"areas":{}}\n' }, /비어 있다/],
+      ["객체의 틀린 이름", { ".claude/plan-overlay.md": placed("`docs/areas.json`"), "docs/areas.json": '{"areas":{"board/x":"보드"}}\n' }, /이름이 아니다/],
+      ["areas 없는 객체", { ".claude/plan-overlay.md": placed("`docs/areas.json`"), "docs/areas.json": '{"board":"보드"}\n' }, /이름 목록이 아니다/],
       ["상위 경로", { ".claude/plan-overlay.md": placed("`../areas.json`") }, /저장소 루트 아래/],
       ["json 이 아닌 경로", { ".claude/plan-overlay.md": placed("`docs/areas`") }, /\.json 경로/],
       ["제외 중복", { ".claude/plan-overlay.md": placed("`board`", "| 기능 폴더 제외 | `INDEX.md` `INDEX.md` |\n") }, /기능 폴더 제외가 중복/],

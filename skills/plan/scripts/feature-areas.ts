@@ -9,8 +9,8 @@
 //   `<폴더> 영역` 이면 그 폴더가 기능 루트다. 폴더는 저장소 루트 기준의 구체적 경로다.
 // 기능 영역
 //   배치가 영역이면 필요하다. 백틱으로 감싼 이름을 나열하거나, .json 파일 경로 하나만 적는다.
-//   JSON 은 ["이름"] 이거나 { "areas": ["이름"] } 이거나 { "areas": [{ "name": "이름" }] } 이다.
-//   이름 옆의 holds 같은 다른 칸은 설명이라 읽지 않는다.
+//   JSON 은 ["이름"], { "areas": ["이름"] }, { "areas": [{ "name": "이름" }] }, { "areas": { "이름": "설명" } } 가운데 하나다.
+//   이름 옆의 holds 같은 다른 칸과 areas 객체의 값은 설명이라 읽지 않는다.
 // 기능 폴더 제외
 //   행이 없으면 보지 않는다. 백틱으로 감싼 파일 이름이나 저장소 루트 기준 경로다.
 //   슬래시가 없으면 기능 폴더 안 파일의 이름과 맞추고, 있으면 그 경로와 맞춘다.
@@ -147,7 +147,8 @@ function areaList(data: unknown): unknown[] | null {
   if (Array.isArray(data)) return data
   if (!data || typeof data !== "object" || Array.isArray(data)) return null
   const areas = (data as { areas?: unknown }).areas
-  return Array.isArray(areas) ? areas : null
+  if (Array.isArray(areas)) return areas
+  return areas && typeof areas === "object" ? Object.keys(areas) : null
 }
 
 function uniqueNames(names: string[]): string[] {
