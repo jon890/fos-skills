@@ -558,6 +558,20 @@ describe("worker-report", () => {
     assert.deepEqual([flags.get("subject"), flags.get("body")], ["화면 검증", "검증 요청: #42\n\n- 화면을 본다"])
   })
 
+  test("첫 줄이 빈 본문은 비어 있지 않은 첫 줄을 제목으로 쓰고 본문은 그대로 보낸다", async () => {
+    const file = join(tmp, "body.md")
+    writeFileSync(file, "\n  \r\n검증 요청: #42\n- 화면을 본다\n")
+    for (const [args, body] of [
+      [["--body-file", file], "\n  \r\n검증 요청: #42\n- 화면을 본다"],
+      [["--body", "\n검증 요청: #42"], "\n검증 요청: #42"],
+    ] as const) {
+      const r = await report([...args])
+      assert.equal(r.status, 0, r.stderr)
+      const { flags } = readOrcaArgs(orcaArgv.at(-1)!)
+      assert.deepEqual([flags.get("subject"), flags.get("body")], ["검증 요청: #42", body])
+    }
+  })
+
   test("본문 파일이 없거나 빈 줄뿐이거나 --body 와 겹치면, 보고할 글을 잃은 채 보내지 않고 2 다", async () => {
     const blank = join(tmp, "blank.md")
     const file = join(tmp, "body.md")

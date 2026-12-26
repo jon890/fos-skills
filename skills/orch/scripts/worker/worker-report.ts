@@ -29,7 +29,7 @@
 //   HEAD 와 계획 폴더를 확인한 뒤, 메시지를 보내기 전에 선택을 저장한다. needed 면 검증도 등록해 통과할 때까지 머지를 막는다.
 //   저장하지 못하면 보내지 않고 1 이다. 저장한 뒤 전송이 실패하면 기록은 남고, 같은 명령을 다시 실행해도 검증이 늘지 않는다.
 //   막힌 검증이 있으면 `VERIFICATION-HOLD` 한 줄로 그 사실과 할 일을 낸다.
-// --subject: 없으면 본문 첫 줄이다.
+// --subject: 없으면 본문의 비어 있지 않은 첫 줄이다.
 // Orca 응답이 진행 메모(passive)면 보내지 못한 것으로 보고 4 로 끝난다. 메일로 갔다는 근거는 응답의 메시지 ID 다.
 // 확인된 메일 뒤 수정 요청의 Draft 를 해제한다. 새 커밋과 같은 요청의 기록이 있어야 해제한다.
 // 종료: 0 보냈다(`REPORTED <메시지 id>`), 1 수정 요청 Draft 처리나 독립 검증 선택의 저장 실패, 2 사용법 오류나 send 실패, 4 진행 메모로만 남았다(`PASSIVE`).
@@ -430,7 +430,7 @@ export function main(argv: string[]): number {
     err(`${USAGE}\nworker-report: --ready, --body, --body-file 중 하나가 필요하다`)
     return 2
   }
-  const subject = (values.subject as string) || body.split(/\r?\n/)[0].trim()
+  const subject = (values.subject as string) || body.trim().split(/\r?\n/)[0].trim()
   const type = values.ready !== undefined ? "merge_ready" : "question"
   const sent = run([
     orcaBin(),
