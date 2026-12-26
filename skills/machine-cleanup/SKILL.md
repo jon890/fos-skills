@@ -61,12 +61,12 @@ node "$SKILL_DIR/scripts/overlay_path.ts"
 | 4 | 실행 | 승인한 묶음의 명령만 돌렸고 각 명령의 종료 코드와 확보량을 기록했다. 승인한 런타임만 켰다 | `references/targets.md`, `references/git-and-sessions.md` |
 | 5 | 재측정과 보고 | 정리 전후 표가 있고, 정리하지 않은 런타임과 사용자가 직접 할 일을 따로 적었다 | `references/runtimes.md` |
 
-1단계에서 `survey_docker.ts` 와 `survey_gradle.ts` 의 종료 코드 1 은 통과로 본다. 앞의 것은 실패한 런타임을, 뒤의 것은 Gradle 을 조사하지 않았다고 적는다.
+1단계에서 `survey_docker.ts`, `survey_gradle.ts`, `survey_agent_tmp.ts` 의 종료 코드 1 은 통과로 본다. 첫째는 실패한 런타임을, 둘째는 Gradle 을, 셋째는 끝난 세션의 임시 폴더를 조사하지 못했다고 적는다.
 
 ## 1. 조사
 
 `$DOCKER_DIR` 은 런타임별 이미지와 volume 조사 파일을 둘 폴더이고, 아래의 나머지 대문자 변수는 조사 JSON 을 저장할 파일 경로다. 4단계의 삭제 스크립트가 이 파일을 입력으로 받으므로, 사용자에게 보인 목록과 지우는 목록이 같다.
-`survey_system.ts` 는 1분에서 5분 걸리므로 백그라운드로 돌린다.
+`survey_system.ts` 는 1분에서 5분, `survey_agent_tmp.ts` 는 길면 10분 넘게 걸리므로 백그라운드로 돌린다.
 
 ```bash
 node "$SKILL_DIR/scripts/survey_system.ts" --trash-json-out "$TRASH"
@@ -76,6 +76,7 @@ node "$SKILL_DIR/scripts/survey_sessions.ts" --json-out "$ORPHANS" --process-jso
 node "$SKILL_DIR/scripts/survey_git.ts" --json-out "$SURVEY"
 node "$SKILL_DIR/scripts/survey_gradle.ts"
 node "$SKILL_DIR/scripts/survey_plugin_cache.ts" --json-out "$PLUGINS"
+node "$SKILL_DIR/scripts/survey_agent_tmp.ts" --json-out "$AGENT_TMP"
 ```
 
 - 정리 전 수치는 `survey_system.ts` 앞쪽 절의 디스크 여유, 스왑 사용량, `memory_pressure` 의 여유 비율이다. 5단계에서 같은 값을 다시 읽으므로 지금 적어 둔다.
@@ -95,7 +96,7 @@ node "$SKILL_DIR/scripts/survey_plugin_cache.ts" --json-out "$PLUGINS"
 구조화 질문 도구가 있으면 여러 개를 고르는 방식으로 묶음 단위로 묻고, 권장 묶음을 첫째에 둔다.
 각 선택지에 확보 예상량과 되돌릴 수 있는지를 적는다.
 
-묶음 예: 안전한 도구 캐시, Docker 정리(켜진 런타임마다 따로 한 묶음, 이름에 런타임 id 를 붙인다), 「켜서 조사하기」(꺼진 런타임마다 따로 한 묶음, 런타임 id 와 VM 디스크 크기를 적는다), Gradle 미사용 버전, 머지된 워크트리와 브랜치, 오래된 대화 기록, 사용자가 직접 닫을 세션.
+묶음 예: 안전한 도구 캐시, Docker 정리(켜진 런타임마다 따로 한 묶음, 이름에 런타임 id 를 붙인다), 「켜서 조사하기」(꺼진 런타임마다 따로 한 묶음, 런타임 id 와 VM 디스크 크기를 적는다), Gradle 미사용 버전, Gradle 빌드 캐시, 끝난 세션의 임시 폴더, 머지된 워크트리와 브랜치, 오래된 대화 기록, 사용자가 직접 닫을 세션.
 
 - 런타임은 묶음을 합치지 않고 하나씩 묻는다. 승인하지 않은 런타임은 켜지도 지우지도 않는다. 켜는 명령이 없는 알 수 없는 런타임은 「켜서 조사하기」 에 넣지 않고, 이 맥 밖의 엔진은 어떤 묶음에도 넣지 않는다.
 - 워크트리 묶음의 질문에는 「워크트리를 지운 뒤 그 브랜치가 기준 브랜치에 포함되고 원격에 없는 커밋이 0 이면 같은 승인으로 브랜치도 지운다」 를 적는다.

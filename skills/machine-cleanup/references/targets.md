@@ -236,6 +236,31 @@ node "$SKILL_DIR/scripts/delete_artifacts.ts" "$ARTIFACTS"             # dry-run
 node "$SKILL_DIR/scripts/delete_artifacts.ts" "$ARTIFACTS" --apply
 ```
 
+## 끝난 세션의 임시 폴더
+
+Claude Code 는 세션마다 `/private/tmp/claude-<uid>` 아래에 임시 폴더를 만들고 세션이 끝나도 지우지 않는다. 에이전트가 만든 저장소 사본과 빌드 결과가 남아 커진다.
+
+| 대상 | 등급 | 정리 |
+| --- | --- | --- |
+| `survey_agent_tmp.ts` 가 `[후보]` 로 낸 폴더 | 확인 필요 | 아래 명령으로 지운다. 그 세션을 이어서 열어도 임시 파일은 되살아나지 않는다 |
+| `[유지]` 로 낸 폴더 | 유지 | 지금 세션이거나 살아 있는 세션이거나, 쓰는 프로세스가 있거나, 하루 안에 바뀌었거나, 확인하지 못했다. 이유가 줄 끝에 있다 |
+| 「모르는 모양」 절의 항목 | 유지 | 무엇인지 확인되지 않은 배치다. 크기만 보고하고 지우지 않는다 |
+
+- 승인 질문에 폴더마다 경로, 크기, 마지막으로 바뀐 시각을 적는다. 폴더가 많으면 큰 것부터 적고 나머지는 개수와 합계로 적는다. 일부만 승인받았으면 `--path` 로 그 경로만 넘긴다.
+- 조사와 삭제 모두 쓰는 프로세스를 `ps` 와 `lsof` 로 확인하지 못하면 종료 코드 1 로 끝나고 후보를 만들거나 지우지 않는다.
+- 세션 번호로 살아 있는 세션을 찾는 공식 명령은 없다. 스크립트는 Claude Code 가 `~/.claude/sessions` 에 남기는 실행 중 세션 기록과, 세션 id 로 계산한 번호를 쓴다. 둘 다 공식 문서에 없는 내부 형식이다. 지금 세션으로 번호 계산이 맞는지 먼저 확인하고, 맞지 않으면 번호 폴더(`s/<번호>`)를 모두 남긴다.
+- 폴더의 크기를 정한 시간 안에 다 재지 못하면 확인하지 못한 것으로 남긴다.
+
+`$AGENT_TMP` 는 `survey_agent_tmp.ts --json-out "$AGENT_TMP"` 가 쓴 후보 파일이다.
+
+```bash
+node "$SKILL_DIR/scripts/delete_agent_tmp.ts" "$AGENT_TMP"             # dry-run
+node "$SKILL_DIR/scripts/delete_agent_tmp.ts" "$AGENT_TMP" --apply
+node "$SKILL_DIR/scripts/delete_agent_tmp.ts" "$AGENT_TMP" --apply --path "$DIR"   # 일부만 승인받았을 때
+```
+
+지우기 직전에 폴더마다 조건을 다시 확인하므로, 조사 뒤 다시 쓰기 시작한 폴더는 `[유지]` 로 남는다. 이유를 보고에 적는다.
+
 ## 대화 기록과 계정
 
 | 대상 | 등급 | 이유 |
