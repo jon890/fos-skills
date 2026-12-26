@@ -8,6 +8,9 @@
 //   이어 맡기지 못하면 이유와 `orch worker continue --dispatch <id>` 를 DONE-SUSPECT 에 적는다. 전송 기록은 되돌린 직후에 남겨 다음 틱이 다시 보내지 않는다.
 //   되돌리는 지시가 갔는지 모르면(continueWorker 의 unsure) 되돌린 것과 같이 기록하고 DONE-SUSPECT 로 확인할 일을 알린다. 그 알림이 실패하면 다음 틱이 알림만 다시 보낸다.
 //   returned 의 `unsure:<dispatch>` 가 returnNotes 의 글을 DONE-SUSPECT 로 보낼 표시다. 보내지 못한 것이 분명한 실패는 기록하지 않아, 알림이 실패하면 다음 틱이 다시 되돌린다.
+//   준비됨 뒤 PR 이 열린 채 온 보고를 되돌릴 대상이 아니라며 건너뛰어도(지시서 없음, dispatch 가 아직 살아 있음, 브랜치에 다른 PR 이 열려 있음 등) 이유를 붙여 DONE-SUSPECT 로 한 번 알린다.
+//   PR 을 조회한 뒤 되돌리기 전에 머지됐으면 알리지 않는다. 건너뛴 종류가 no-open-pr 이고 찾아본 브랜치가 그 PR 의 브랜치일 때다.
+//   PR 을 맡지 않는 dispatch(리뷰, PR 없는 일, 다른 저장소의 일)와 다른 저장소의 루프가 맡은 dispatch 도 알리지 않는다. PR 번호가 다른 저장소의 것일 수 있다.
 // PR 을 열기 전에 온 완료 보고: 근거 없는 worker_done 인데 브랜치에 열린 PR 도, 띄운 뒤 머지된 PR 도 없으면 같은 워크트리의 worker 에게
 //   한 번 되돌리고 DONE-RETURNED 를 알린다(사용자 결정 2026-12-05). 같은 브랜치는 한 번만 되돌린다(state 의 returned: `branch:<브랜치>`).
 //   그 기능에 끝나지 않은 맥 사이 인계 기록(준비 표시 포함)이 있으면 되돌리지 않고 DONE-HANDOFF 를 한 번 알린다(lib/distribution/handoff-hold.ts).
@@ -187,6 +190,11 @@ export async function watchCompletions(repo: string, run: string, base: string, 
       }
     },
   }
+  // 준비 보고의 PR 을 이 저장소에서 맡은 dispatch 인지. 띄운 기록이 없으면 Orca 의 워크트리로 다른 저장소의 루프가 맡은 것인지 본다
+  const ownsPr = (dispatch: string, launched: boolean) => {
+    if (isReview(dispatch) || options.isNoPr(dispatch) === true) return false
+    return launched || !foreignDispatch(repo, run, dispatch, orcaJson<Json>(["orchestration", "worker-show", "--dispatch", dispatch]))
+  }
   let classified = classify(fresh, statuses, options)
   if (classified.some((m) => m.type === "suspicious_worker_done")) {
     const inbox = messages(["inbox", "--terminal", `run:${run}`, "--limit", "3000"])
@@ -320,9 +328,11 @@ export async function watchCompletions(repo: string, run: string, base: string, 
           notice = `${notice || "PR 이 열린 채 완료 보고가 왔다"} (이어 맡기지 못했다: ${back.reason}. 고친 뒤 orch worker continue --dispatch ${dispatch})`
         } else if (verified.status === "suspicious" && branchMerged(repo, launch, launchedAt(historyByDispatch, dispatch) ?? launchRecordedAt(repo, dispatch))) {
           notice = ""
-        } else if (back.reason.includes("이미 한 번 되돌렸다")) {
+        } else if (back.why === "returned") {
           // 준비됨 뒤의 두 번째 조기 완료도 알린다. 근거 없는 보고의 이유가 없으면 PR 이 열려 있다는 사실이 이유다
           notice = `${notice || "PR 이 열린 채 완료 보고가 왔다"} (${back.reason})`
+        } else if (pr && prState === "OPEN" && !(back.why === "no-open-pr" && back.branch === pr.branch) && ownsPr(dispatch, launch !== undefined)) {
+          notice = `PR #${pr.number}(${pr.branch}) 이 열린 채 완료 보고가 왔다 (되돌리지 못했다: ${back.reason})`
         }
       }
       const pending = seen.returnNotes?.[dispatch]

@@ -13,6 +13,7 @@
 //     dispatch 가 아직 살아 있으면(pending, dispatched, running) worker_done 이 정리되기 전이라 보내지 않는다.
 //     exclude 에 든 PR 은 대상에서 뺀다. 루프가 같은 PR 을 되돌린 뒤 이어 맡은 worker 가 또 일찍 끝내도 끝없이 되돌리지 않으려는 것이다.
 // 결과(Continued): ok 면 새 dispatch 와 PR, skip 이면 이어 맡길 대상이 아닌 이유, fail 이면 실패한 이유다.
+//     skip 의 why 는 부르는 쪽이 문구를 읽지 않고 이유를 가르는 종류다(SkipKind). branch 는 열린 PR 을 찾아본 브랜치다.
 //     fail 의 unsure 는 지시가 worker 에게 갔을 수 있지만 결과를 확인하지 못한 까닭이다(lib/pr/conflicts.ts 의 sentVerdict 와 같은 기준). 다시 띄운 뒤 확인하다가
 //     실패한 것도 든다. 이때 다시 보내면 같은 지시로 worker 가 둘이 될 수 있어 부르는 쪽은 자동으로 다시 보내지 않는다. unsure 가 없는 fail 은 보내지 못한 것이다.
 //
@@ -57,9 +58,12 @@ import { sendToWorker } from "../../worker/send-to-worker.ts"
 
 export type OpenPr = { number: number; title: string; url: string; branch: string }
 export type Target = { dispatch: string; run: string | null; spec: string; branch: string; pr: OpenPr | null }
+// returned 는 이미 한 번 되돌린 PR 이나 브랜치, no-open-pr 은 그 브랜치에 열린 PR 이 없음(머지됐거나 아직 열지 않음), other 는 그 밖의 이유다
+export type SkipKind = "returned" | "no-open-pr" | "other"
+type Skip = { skip: string; why: SkipKind; branch?: string }
 export type Continued =
   | { kind: "ok"; target: Target; dispatch: string; task: string; line: string; tries?: number }
-  | { kind: "skip"; reason: string }
+  | { kind: "skip"; reason: string; why: SkipKind; branch?: string }
   | { kind: "fail"; reason: string; target?: Target; unsure?: string }
 
 // 보내기를 기다리는 한도. send-to-worker 는 새 터미널을 띄우므로 조회보다 오래 걸린다
@@ -170,23 +174,23 @@ export function continueTarget(
   exclude: readonly number[] = [],
   noPr = false,
   excludeBranches: readonly string[] = [],
-): { target: Target } | { skip: string } | { error: string } {
+): { target: Target } | Skip | { error: string } {
   const spec = specOf(repo, dispatch)
-  if (typeof spec === "string") return { skip: spec }
+  if (typeof spec === "string") return { skip: spec, why: "other" }
   const open = openPrOf(repo, spec.branch)
   if (!open.ok) return { error: open.error }
   if (!open.pr && noPr) {
     const merged = mergedPrOf(repo, spec.branch, launchedSince(repo, spec.spec, spec.branch))
     if (!merged.ok) return { error: merged.error }
-    if (merged.merged) return { skip: `${spec.branch} 의 PR 이 이 worker 를 띄운 뒤 이미 머지됐다` }
+    if (merged.merged) return { skip: `${spec.branch} 의 PR 이 이 worker 를 띄운 뒤 이미 머지됐다`, why: "no-open-pr", branch: spec.branch }
     if (excludeBranches.includes(spec.branch)) {
-      return { skip: `${spec.branch} 은 PR 을 열기 전에 이미 한 번 되돌렸다. 또 되돌리지 않는다. 이어 맡기려면 orch worker continue --dispatch ${dispatch}` }
+      return { skip: `${spec.branch} 은 PR 을 열기 전에 이미 한 번 되돌렸다. 또 되돌리지 않는다. 이어 맡기려면 orch worker continue --dispatch ${dispatch}`, why: "returned" }
     }
     return { target: { dispatch, run: spec.run, spec: spec.spec, branch: spec.branch, pr: null } }
   }
-  if (!open.pr) return { skip: `${spec.branch} 의 열린 PR 이 없다(머지됐거나 아직 열지 않았다)` }
-  if (exclude.includes(open.pr.number)) return { skip: `PR #${open.pr.number} 은 이미 한 번 되돌렸다. 또 되돌리지 않는다` }
-  if (knownPr !== null && open.pr.number !== knownPr) return { skip: `준비 보고의 PR #${knownPr} 이 아니라 #${open.pr.number} 이 열려 있다` }
+  if (!open.pr) return { skip: `${spec.branch} 의 열린 PR 이 없다(머지됐거나 아직 열지 않았다)`, why: "no-open-pr", branch: spec.branch }
+  if (exclude.includes(open.pr.number)) return { skip: `PR #${open.pr.number} 은 이미 한 번 되돌렸다. 또 되돌리지 않는다`, why: "returned" }
+  if (knownPr !== null && open.pr.number !== knownPr) return { skip: `준비 보고의 PR #${knownPr} 이 아니라 #${open.pr.number} 이 열려 있다`, why: "other" }
   return { target: { dispatch, run: spec.run, spec: spec.spec, branch: spec.branch, pr: open.pr } }
 }
 
@@ -237,19 +241,19 @@ export async function continueWorker(
   const stopped = options.stopped === true
   const early = options.early === true && !stopped
   const found = continueTarget(repo, dispatch, options.knownPr ?? null, options.exclude ?? [], stopped || early, options.excludeBranches ?? [])
-  if ("skip" in found) return { kind: "skip", reason: found.skip }
+  if ("skip" in found) return { kind: "skip", reason: found.skip, why: found.why, branch: found.branch }
   if ("error" in found) return { kind: "fail", reason: `PR 상태를 읽지 못했다: ${found.error}` }
   const target = found.target
   const status = dispatchStatus(dispatch)
   if (!status.ok) return { kind: "fail", reason: `dispatch 상태를 읽지 못했다: ${status.error}`, target }
   const live = LIVE_DISPATCH.has(status.status)
-  if (live && !(stopped && status.turnEnded)) return { kind: "skip", reason: `${dispatch} 는 아직 살아 있다(${status.status}). 끝난 뒤에 다시 한다` }
+  if (live && !(stopped && status.turnEnded)) return { kind: "skip", reason: `${dispatch} 는 아직 살아 있다(${status.status}). 끝난 뒤에 다시 한다`, why: "other" }
   // 상한을 세는 길: 멈춘 채 살아 있는 dispatch 와 PR 없는 브랜치. 머지 전 worker_done 을 되돌리는 길은 루프의 exclude 가 막는다
   const counted = live || (stopped && target.pr === null)
   const key = stopKey(target)
   const before = counted ? (readStops(repo)[key] ?? 0) : 0
   if (counted && before >= STOP_LIMIT) {
-    return { kind: "skip", reason: `${target.branch} 에 이미 ${before}번 이어 보냈다(상한 ${STOP_LIMIT}). 화면과 지시서를 코디네이터가 직접 보고 새 worker 로 이어받을지 정한다` }
+    return { kind: "skip", reason: `${target.branch} 에 이미 ${before}번 이어 보냈다(상한 ${STOP_LIMIT}). 화면과 지시서를 코디네이터가 직접 보고 새 worker 로 이어받을지 정한다`, why: "other" }
   }
   const run = options.run ?? target.run
   const note = counted ? stoppedNote(target.pr?.number ?? null) : target.pr ? continueNote(target.pr.number) : earlyNote()
