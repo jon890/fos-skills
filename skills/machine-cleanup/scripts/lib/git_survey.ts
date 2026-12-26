@@ -3,9 +3,11 @@
 // 이 모듈은 orca 와 lsof 를 부르지 않는다. 워크트리 사용 여부(cwd 목록)와 Orca 정보는 부르는 쪽이 인자로 넘긴다.
 // cwd 목록이 null 이면 사용 여부를 확인하지 못한 것이고, 워크트리의 in_use 는 '확인하지 못함' 이 되어 제거 후보에서 빠진다.
 
+import { realpathSync } from "node:fs"
 import { gitRun, runText, write } from "../io.ts"
 import { pyHead, pySplitLines, pyStrCompare, pyStrip } from "../kit/py.ts"
 import { nestedGitProblem } from "./nested_git.ts"
+import { under } from "./owned_paths.ts"
 import { expanduser, isDir, loadJson, osJoin, parsePyInt, pyResolve, pyTime, walk } from "../pylike.ts"
 
 export const DEFAULT_GH_TIMEOUT = 20
@@ -183,10 +185,19 @@ export function baseRef(repo: string): string | null {
   return null
 }
 
-export function inUse(path: string, cwds: Set<string>): boolean {
-  const real = pyResolve(path)
-  for (const c of cwds) if (c === real || c.startsWith(`${real}/`)) return true
-  return false
+// 미커밋 변경을 읽는 명령. 저장소가 status.showUntrackedFiles=no 로 새 파일을 숨겨도 보게 한다
+export const STATUS = ["status", "--porcelain", "--untracked-files=normal"]
+
+// 워크트리 안에서 도는 프로세스가 있는지. 프로세스의 작업 폴더는 실제 경로인데 워크트리는 링크를 거쳐 적혔을 수 있어 둘 다 비교한다.
+// 실제 경로를 읽지 못하면 쓰는지 알 수 없어 UNKNOWN 이다
+export function inUse(path: string, cwds: Set<string>): boolean | typeof UNKNOWN {
+  let real: string
+  try {
+    real = realpathSync.native(path)
+  } catch {
+    return UNKNOWN
+  }
+  return [...cwds].some((c) => under(c, path) || under(c, real))
 }
 
 const BRANCH_FORMAT = "%(refname:short)\t%(upstream:track)\t%(committerdate:unix)\t%(worktreepath)\t%(upstream)\t%(objectname)"
@@ -237,7 +248,7 @@ export function surveyRepo(repo: string, cwds: Set<string> | null, orca: Set<str
   for (const wt of wts.slice(1)) {
     const entry: Json = { path: wt.path, branch: wt.branch, tip: wt.head, prunable: wt.prunable, orca: orca === null ? null : orca.has(pyResolve(wt.path)) }
     if (!wt.prunable) {
-      const status = git(wt.path, "status", "--porcelain")
+      const status = git(wt.path, ...STATUS)
       entry.dirty = status.code === 0 ? pySplitLines(status.stdout).filter((l) => l).length : UNKNOWN
       entry.stash = stashes === null ? UNKNOWN : wt.branch ? (stashes.get(wt.branch) ?? 0) : 0
       entry.in_use = cwds === null ? UNKNOWN : inUse(wt.path, cwds)

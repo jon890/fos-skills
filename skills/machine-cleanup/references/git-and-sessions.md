@@ -11,7 +11,7 @@
 - 그 세션의 cwd 워크트리에 미커밋 변경이 있으면 종료 전에 같이 알린다.
 
 ```bash
-git -C "$WT" status --short | wc -l
+git -C "$WT" status --short --untracked-files=normal | wc -l
 ```
 
 반복 helper 묶음은 부모 앱이 다시 띄우는 것이면 승인 뒤 종료해도 된다. 조사 출력의 `묶음 N` 번호와 PID 를 승인 질문에 적는다. `[묶음에서 뺌]` 으로 나온 프로세스는 `--group` 으로 끝나지 않는다.
@@ -62,10 +62,10 @@ git -C "$REPO" worktree prune
 ```
 
 ```bash
-git -C "$REPO" worktree remove "$WT"
+git -C "$REPO" -c status.showUntrackedFiles=normal worktree remove "$WT"
 ```
 
-- `--force` 는 쓰지 않는다. 미커밋 변경이 있으면 거절되는 것이 맞다.
+- `--force` 는 쓰지 않는다. 미커밋 변경이 있으면 거절되는 것이 맞다. `-c` 는 빼지 않는다. 새 파일을 숨기도록 설정한 저장소에서는 git 이 거절하지 않고 새 파일까지 지운다.
 - "기록만 남음"(prunable)은 디렉터리가 이미 없는 기록이므로 `git -C "$REPO" worktree prune` 만 돌린다.
 - `worktree prune` 은 저장소의 기록을 모두 지운다. `-n -v` 출력이 승인한 워크트리뿐일 때만 돌린다.
 - "PR 확인 필요"는 upstream 이 사라졌지만 머지 판정이 안 된 것이다. squash 머지일 수 있으므로 아래 「PR 확인 필요 브랜치 점검」 으로 확인한 뒤에만 제거한다.

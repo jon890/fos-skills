@@ -146,6 +146,19 @@ describe("설정이 없는 서버", () => {
     assert.deepEqual(f.json("clearance.json").images, [])
   })
 
+  test("npm 캐시가 후보일 때만 실제 폴더를 묻고, 로그를 쓰거나 지우지 않게 묻는다", async () => {
+    const f = new Flow()
+    f.server.tools.add("pnpm")
+    await f.classify()
+    const asked = () => [...f.server.text("npm config"), ...f.server.text("pnpm store"), ...f.server.text("pnpm config")]
+    assert.deepEqual([f.json("survey.json").tool_caches, asked()], [{}, []])
+    f.server.files.set(`${f.server.home}/.npm/x`, "x")
+    f.server.npmCache = "/data/npm"
+    await f.classify()
+    assert.deepEqual(f.json("survey.json").tool_caches, { npm: { places: ["/data/npm", "/data/npm/_cacache"] } })
+    assert.deepEqual(asked(), ["timeout 60 npm config get cache --logs-dir=/dev/null --no-update-notifier"])
+  })
+
   test("npm 명령을 찾지 못하면 ~/.npm 을 지울 수 있는 항목에 넣지 않고, 옮긴 시각이 없는 휴지통 항목은 남긴다", async () => {
     const f = new Flow()
     f.server.tools.delete("npm")

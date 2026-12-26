@@ -22,7 +22,7 @@ import { join } from "node:path"
 import { parseArgs } from "node:util"
 import { isMain, write, type RunResult } from "./io.ts"
 import { sendScript } from "./remote.ts"
-import { snapPlaces, TRASH, WHOLE } from "./server_classify.ts"
+import { type CachePlaces, snapPlaces, TOOL_CACHES, TRASH, WHOLE } from "./server_classify.ts"
 import { foreignEngine, isConfigured, parseRef, recentPulls, taggedAt } from "./lib/image_refs.ts"
 import type { OwnedLinks, RealPaths } from "./lib/owned_paths.ts"
 import { needsNode, type Json } from "./lib/server_config.ts"
@@ -379,6 +379,12 @@ export class Surveyor {
     return items.flatMap((item, i) => (sizes[i] ? [{ ...item, ...sizes[i] }] : [])).sort((a, b) => (b.size ?? 0) - (a.size ?? 0))
   }
 
+  // 정리 후보인 도구 캐시가 실제로 있는 폴더. 후보가 아니면 묻지 않는다. 묻기만 해도 도구가 기본 폴더를 만들 수 있다
+  async toolCaches(paths: Json[]): Promise<Record<string, CachePlaces>> {
+    const tools = TOOL_CACHES.filter(([tool, path]) => this.tools.has(tool) && paths.some((p) => p.path === path && !p.owner)).map(([tool]) => tool)
+    return Object.fromEntries(await Promise.all(tools.map(async (tool) => [tool, await cachePlaces((argv) => this.slow(argv, 60), tool)])))
+  }
+
   // 폴더 바로 아래의 이름. 폴더가 없으면 빈 목록이다
   private async children(dir: string, ...only: string[]): Promise<string[]> {
     if ((await this.s.run(["test", "-d", dir])).code !== 0) return []
@@ -452,6 +458,38 @@ export class Surveyor {
 
 const expandIn = (target: Target, path: string): string => (path === "~" ? target.home : path.startsWith("~/") ? `${target.home}/${path.slice(2)}` : path)
 
+// 적지 않았을 때 pnpm 이 쓰는 캐시 폴더
+export const PNPM_CACHE = 'printf %s "${XDG_CACHE_HOME:-$HOME/.cache}/pnpm"'
+
+// 도구의 정리 명령이 실제로 비우는 폴더를 도구에 물어 읽는다. 설정 파일이나 환경 변수로 옮겼을 수 있다.
+// npm 은 캐시 폴더의 _cacache 를 비운다. pnpm 은 store 와, 따로 있는 캐시 폴더의 metadata* 와 dlx 를 비운다.
+// npm 은 설정을 묻기만 해도 로그를 쓰고 오래된 로그를 지운다. 로그 폴더를 쓸 수 없는 곳으로 두어 막는다
+export async function cachePlaces(run: (argv: string[]) => Promise<RunResult>, tool: string): Promise<CachePlaces> {
+  const read = async (...argv: string[]): Promise<string> => {
+    const done = await run(argv)
+    if (done.failure || done.code !== 0) throw new SectionError(why(done))
+    return done.stdout.replace(/\n$/, "")
+  }
+  // 상대 경로나 여러 줄, UTF-8 이 아닌 이름이면 어느 폴더인지 알 수 없다
+  const folder = (text: string): string => {
+    if (!text.startsWith("/") || /[\n\uFFFD]/.test(text)) throw new SectionError(`경로가 아닌 답이다: ${text.slice(0, 80) || "빈 답"}`)
+    return text
+  }
+  try {
+    if (tool === "npm") {
+      const cache = folder(await read("npm", "config", "get", "cache", "--logs-dir=/dev/null", "--no-update-notifier"))
+      return { places: [cache, `${cache}/_cacache`] }
+    }
+    const store = folder(await read("pnpm", "store", "path"))
+    const set = await read("pnpm", "config", "get", "cache-dir")
+    const cache = folder(set === "undefined" ? await read("sh", "-c", PNPM_CACHE) : set)
+    return { places: [store, cache, `${cache}/dlx`] }
+  } catch (error) {
+    if (!(error instanceof SectionError)) throw error
+    return { error: error.message }
+  }
+}
+
 // 링크를 따라간 실제 경로. 확인하지 못했으면 null. 아직 없는 경로면 readlink 가 답하는 상위 폴더까지 올라가 나머지를 붙인다
 async function realOf(s: Session, path: string): Promise<string | null> {
   for (let at = path; at; at = at.slice(0, at.lastIndexOf("/"))) {
@@ -472,13 +510,15 @@ const plainIn = (target: Target, path: string): string =>
     .replace(/(.)\/$/, "$1")
 
 // 설정의 owned_paths 와 정리할 자리의 실제 경로. 확인하지 못한 것은 null 이다.
+// caches 는 도구가 답한 실제 캐시 폴더다(cachePlaces).
 // 볼 권한이 없는 다른 사용자의 홈은 구하지 않고 적힌 자리만 비교한다. 모두 null 이면 snap 이 늘 남는다
-export async function realPaths(s: Session, target: Target, snaps: Json[] = []): Promise<RealPaths> {
+export async function realPaths(s: Session, target: Target, snaps: Json[] = [], caches: string[] = []): Promise<RealPaths> {
   const paths = [
     "~",
     "~/.cache",
     ...SYSTEM_PATHS,
     ...Object.values(WHOLE).flat(),
+    ...caches,
     ...snaps.flatMap((snap) => snapPlaces({ ...snap, unseen_homes: [] })),
     ...target.config!.owned_paths.map((o: Json) => o.path),
   ]
@@ -554,9 +594,16 @@ export async function survey(target: Target, digest: string, opts: { args: strin
     if (data.docker?.pulls_unknown && !(config?.configured_images && config.lock && !data.lock_missing))
       skip("이미지를 받은 기록", "docker events 를 읽지 못해 방금 받은 이미지가 후보에 있을 수 있다. 삭제할 때 다시 읽고, 그때도 읽지 못하면 남긴다")
     data.paths = await section(() => s.paths())
+    const caches = await s.toolCaches(Array.isArray(data.paths) ? data.paths : [])
+    data.tool_caches = caches
     if (config && s.tools.has("snap")) data.snaps = await section(() => s.snaps())
     if (config?.owned_paths) {
-      data.real_paths = await realPaths(session, target, Array.isArray(data.snaps) ? data.snaps : [])
+      data.real_paths = await realPaths(
+        session,
+        target,
+        Array.isArray(data.snaps) ? data.snaps : [],
+        Object.values(caches).flatMap((c) => ("places" in c ? c.places : [])),
+      )
       if (!hasNode(target)) data.owned_links = straightOnly(target, data.real_paths)
     }
     data.trash = await section(() => s.trash())

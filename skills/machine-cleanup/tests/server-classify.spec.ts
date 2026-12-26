@@ -283,6 +283,7 @@ function sampleSurvey(root: string) {
   return {
     target_digest: "",
     tools: ["flock", "npm"],
+    tool_caches: { npm: { places: ["/home/example-user/.npm"] } } as object | undefined,
     now: PRUNE + 7200,
     last_daily_prune: PRUNE,
     home: "/home/example-user",
@@ -406,6 +407,15 @@ describe("승인 후보", () => {
     }
   })
 
+  test("실행 중인 다른 버전이 있어도 다시 받을 수 있는 이미지만 그렇게 알린다", () => {
+    const other = { ...image, running_other_version: true }
+    const reason = (img: object, engine = {}) => cleared({ docker: { containerd: false, unused_images: [img], ...engine } }, {}, { names: ["registry.example.com"] }).c.images[0].reason
+    assert.equal(reason(other), "실행 중인 다른 버전이 있다. 레지스트리에서 다시 받을 수 있다")
+    const lost = "실행 중인 다른 버전이 있다. 다시 받을 수 없거나 확인하지 못했다"
+    for (const digests of [[], undefined, ["registry.example.com:5000/app@sha256:1"]]) assert.equal(reason({ ...other, digests }), lost)
+    assert.equal(reason(other, { containerd: true }), `${lost}(이 엔진은 직접 빌드한 이미지에도 digest 를 붙인다)`)
+  })
+
   test("소유한 이미지가 규칙보다 많이 남았으면 묻지 않고 원인을 확인하게 한다", () => {
     const imgs = ["a", "b", "c"].map((n) => ({ ...image, tags: [`recovery/app-${n}:1`] }))
     assert.deepEqual(cleared(docker(...imgs)).c.image_over, [{ pattern: "recovery/app-*", count: 3, keep: 2, verdict: "원인 확인 필요: recovery/app-*" }])
@@ -489,6 +499,12 @@ describe("경로와 관리자 명령", () => {
     assert.deepEqual(c.sudo, ["ssh -t example-host 'sudo apt-get clean'"])
     const bare = cleared({ paths, tools: ["flock"], journal: { error: "x" }, snaps: [] })
     assert.deepEqual([bare.clearance.caches, bare.c.sudo], [[], ["ssh -t example-host 'sudo apt-get clean'"]])
+  })
+
+  test("실제 캐시 폴더를 조사하지 않은 옛 조사 파일이면 캐시를 후보로 내지 않는다", () => {
+    const { c, clearance } = cleared({ paths: [at("~/.npm")], tool_caches: undefined })
+    assert.deepEqual([clearance.caches, c.paths[0].grade, c.paths[0].command], [[], "유지", undefined])
+    assert.equal(c.paths[0].reason, "npm 캐시가 실제로 어느 폴더인지 확인하지 못했다(조사 결과가 없다)")
   })
 
   test("홈 아래 지킬 경로가 든 캐시, 패키지 사본의 바깥쪽, snap 이 지우는 다른 사용자의 홈을 남긴다", () => {

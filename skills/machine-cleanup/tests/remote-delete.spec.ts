@@ -1,12 +1,12 @@
 // remote_delete.ts 가 승인한 것만, 지우기 직전에 다시 확인한 뒤 지우는지 본다(스펙 REQ7, REQ9, REQ10).
 
 import assert from "node:assert/strict"
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, realpathSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, realpathSync } from "node:fs"
 import { DatabaseSync } from "node:sqlite"
 import { join } from "node:path"
 import { describe, test } from "node:test"
 import { backupPlan, oldEntries } from "../scripts/remote_delete.ts"
-import { memoryGit, Repo, Sandbox, withGhost, withUndeletable, withUnreadable, write } from "./helpers.ts"
+import { memoryGit, Repo, Sandbox, withGhost, withoutRealpath, withUndeletable, withUnreadable, write } from "./helpers.ts"
 import { applyArgs, DAY, dryArgs, fakeProc, hermesDb, nowSec, okClearance, sampleConfig } from "./server-samples.ts"
 
 const LOCKED = { MACHINE_CLEANUP_LOCK_HELD: "1" }
@@ -932,6 +932,77 @@ describe("워크트리 하나하나의 재확인", () => {
       assert.deepEqual([r.code, r.stdout], [0, `남김 ${s.at("w1")}: ${why}\n`])
       assert.equal(s.changes(), 0)
     }
+  })
+
+  // w1 이 든 폴더를 옮기고 옛 자리에 링크를 둔다. 조사 파일과 git 의 기록에는 옛 자리가 적혀 있다
+  function relocated() {
+    const box = new Sandbox("hsd-")
+    const at = (path: string) => join(realpathSync.native(box.root), path)
+    const repo = new Repo(at("ops"))
+    const tip = repo.commit("init", 1_700_000_000)
+    repo.git("branch", "w1")
+    repo.git("worktree", "add", "-q", at("old/w1"), "w1")
+    renameSync(at("old"), at("data"))
+    symlinkSync(at("data"), at("old"))
+    fakeProc(box.root, [{ pid: 20, uid: process.getuid!(), cwd: box.home }])
+    // 메모리 git 은 링크를 풀어 워크트리를 찾는다. 옛 자리로 만든 워크트리를 찾게 저장소에서 답하고, 지우기는 폴더만 지운다
+    box.builtin("git", ({ args, cwd, env }) => {
+      if (args.includes("rev-parse")) return { stdout: `${tip}\n` }
+      if (args.includes("remove")) rmSync(at("data/w1"), { recursive: true })
+      return args.includes("status") || args.includes("--ignored") || args.includes("remove") ? {} : memoryGit.run(args, { cwd, env })
+    })
+    const survey = write(at("git.json"), JSON.stringify([{ repo: repo.dir, base: "origin/main", worktrees: [{ path: at("old/w1"), class: "제거 후보", tip }], branches: [] }]))
+    const run = () => box.run("remote_delete", ["worktrees", ...from(box, survey), ...applyArgs(box, at("old/w1"))], { env: box.env({ ...LOCKED, HS_ROOT: box.root }) })
+    return { box, at, run }
+  }
+
+  test("링크를 거쳐 적힌 워크트리도 실제 폴더나 그 아래에서 프로세스가 돌면 남기고, 돌지 않으면 지운다", () => {
+    for (const cwd of ["data/w1", "data/w1/src", "old/w1/src"]) {
+      const s = relocated()
+      startProc(s.box.root, 77, s.at(cwd))
+      const r = s.run()
+      assert.deepEqual([r.code, r.stdout], [0, `남김 ${s.at("old/w1")}: 안에서 도는 프로세스가 있다\n`], cwd)
+      assert.ok(existsSync(s.at("data/w1")))
+    }
+    const free = relocated()
+    // 이름만 비슷한 옆 폴더의 프로세스는 막지 않는다
+    startProc(free.box.root, 77, free.at("data/w1-2"))
+    assert.equal(free.run().stdout, `지움 ${free.at("old/w1")}\n`)
+    assert.ok(!existsSync(free.at("data/w1")))
+  })
+
+  test("워크트리의 실제 경로를 읽지 못하면 남긴다", () => {
+    const s = setup()
+    const r = withoutRealpath(s.at("w1"), () => s.run([], applyArgs(s.box, s.at("w1"), s.at("w2"))))
+    assert.equal(r.stdout, `남김 ${s.at("w1")}: 사용 여부를 확인하지 못함(실제 경로를 읽지 못함)\n지움 ${s.at("w2")}\n`)
+    assert.ok(existsSync(s.at("w1")) && !existsSync(s.at("w2")))
+  })
+
+  // 실제 git(2.43.0)의 worktree remove 는 저장소가 새 파일을 숨기면 거절하지 않는다. 메모리 git 은 늘 거절하므로 여기서 흉내 낸다
+  function hiding(onRemove: (path: string) => void = () => {}) {
+    const s = setup((args) => {
+      if (!args.includes("remove")) return undefined
+      onRemove(args.at(-1)!)
+      return memoryGit.run(args.includes("status.showUntrackedFiles=normal") ? args : [...args, "--force"], { cwd: s.repo.dir })
+    })
+    s.repo.git("config", "status.showUntrackedFiles", "no")
+    return s
+  }
+
+  test("새 파일을 숨기도록 설정한 저장소에서도 커밋하지 않은 새 파일이 든 워크트리는 남기고, 깨끗하면 지운다", () => {
+    const s = hiding()
+    write(join(s.at("w1"), "notes.txt"), "x")
+    const r = s.run([], applyArgs(s.box, s.at("w1"), s.at("w2")))
+    assert.deepEqual([r.code, r.stdout], [0, `남김 ${s.at("w1")}: 미커밋 변경 1개\n지움 ${s.at("w2")}\n`])
+    assert.ok(existsSync(join(s.at("w1"), "notes.txt")))
+  })
+
+  test("새 파일을 숨기도록 설정한 저장소에서 확인한 뒤에 새 파일이 생기면 git 이 거절하게 한다", () => {
+    const s = hiding((path) => write(join(path, "late.txt"), "x"))
+    const r = s.run([], applyArgs(s.box, s.at("w1")))
+    assert.equal(r.code, 1, r.stdout)
+    assert.match(r.stderr, /^실패 .*w1: /)
+    assert.ok(existsSync(join(s.at("w1"), "late.txt")))
   })
 
   test("미리 보기는 워크트리와 기록을 지우는 명령을 부르지 않는다", () => {
