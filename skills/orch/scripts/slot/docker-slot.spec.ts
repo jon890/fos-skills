@@ -21,28 +21,32 @@ const room = (diskGb: number, memGb: number) =>
     `Filesystem           1024-blocks    Used Available Capacity Mounted on\noverlay              102624184  68256636  ${diskGb * GIB_KB}  70% /\nMemTotal:       16342464 kB\nMemAvailable:    ${memGb * GIB_KB} kB\n`,
   )
 
-// rooms 와 ps 는 차례로 낼 답이다. 마지막 값은 계속 낸다
+// rooms 와 ps 는 차례로 낼 답이다. 마지막 값은 계속 낸다. sleep 은 쉴 때마다 낼 답이다
 // onRun 은 명령을 부를 때마다 그 이름으로 부른다
 async function gate({
   rooms = [room(30, 8)],
   ps = [""],
+  sleep = ok(""),
   settings = {},
   onRun = () => {},
-}: { rooms?: RunResult[]; ps?: string[]; settings?: Partial<GateSettings>; onRun?: (name: string) => void } = {}) {
+}: { rooms?: RunResult[]; ps?: (string | RunResult)[]; sleep?: RunResult; settings?: Partial<GateSettings>; onRun?: (name: string) => void } = {}) {
   const probes: string[][] = []
   let sleeps = 0
   const next = <T>(queue: T[]): T => (queue.length > 1 ? (queue.shift() as T) : queue[0])
   const result = await inProcess(() => dockerGate(JSON.stringify({ minDiskGb: 20, minMemGb: 2, waitSec: 60, globals: [], ...settings })), {
     runner: (argv, _opts, refuse) => {
       onRun(argv[0])
-      if (argv[0] === "ps") return ok(next(ps))
+      if (argv[0] === "ps") {
+        const listed = next(ps)
+        return typeof listed === "string" ? ok(listed) : listed
+      }
       if (argv[0] === "docker") {
         probes.push(argv)
         return next(rooms)
       }
       if (argv[0] === "sleep") {
         sleeps += 1
-        return ok("")
+        return sleep
       }
       return refuse(argv)
     },
@@ -102,6 +106,34 @@ describe("docker-gate: 빌드를 시작하기 전에 공유 Docker VM 의 여유
     assert.match(r.stderr, /디스크 여유 0\.0GB, 메모리 여유 모름/)
   })
 
+  test("기준을 0 으로 낮춰도 디스크가 가득 차 여유를 재지 못했으면 기다린다", async () => {
+    const r = await gate({ rooms: [fail("no space left on device"), room(1, 1)], settings: { minDiskGb: 0, minMemGb: 0 } })
+    assert.deepEqual([r.code, r.sleeps], [0, 1], r.stderr)
+  })
+
+  test("프로세스 목록을 읽지 못하면 다른 빌드가 없다고 보지 않고 실패한다", async () => {
+    const r = await gate({ ps: [fail("ps: broken")] })
+    assert.deepEqual([r.code, r.probes], [1, []])
+    assert.match(r.stderr, /프로세스 목록을 읽지 못했다\(ps 종료 코드 125\)/)
+  })
+
+  test("sleep 이 실패하면 쉬지 않은 채 다시 보지 않고 실패한다", async () => {
+    const r = await gate({ rooms: [room(4, 8), room(30, 8)], sleep: fail("sleep: broken") })
+    assert.deepEqual([r.code, r.probes.length], [1, 1], r.stderr)
+  })
+
+  for (const [name, waitSec, took] of [
+    ["쉰 시간이 60초까지 늦으면 바쁜 것이라 실제로 쉰 시간을 세어", 90, { sleep: 90_000, docker: 0 }],
+    ["여유를 재는 데 걸린 시간은 180초까지 세어", 210, { sleep: 30_000, docker: 180_000 }],
+  ] as const) {
+    test(`${name} --wait 를 넘기지 않는다`, async (t) => {
+      let clock = 0
+      t.mock.method(performance, "now", () => clock)
+      const r = await gate({ rooms: [room(5, 8)], settings: { waitSec }, onRun: (program) => (clock += program === "sleep" ? took.sleep : program === "docker" ? took.docker : 0) })
+      assert.deepEqual([r.code, r.sleeps], [124, 1], r.stderr)
+    })
+  }
+
   test("데몬에 연결하지 못하면 여유를 짐작하지 않고 이유를 내며 실패한다", async () => {
     const r = await gate({ rooms: [fail("Cannot connect to the Docker daemon")] })
     assert.equal(r.code, 1)
@@ -152,6 +184,7 @@ describe("docker-gate: 빌드를 시작하기 전에 공유 Docker VM 의 여유
       "/x/cli-plugins/docker-buildx bake --file - --progress rawjson",
       "docker --context c compose --project-name p build",
       "/x/docker-compose compose -f a.yml build api",
+      "docker compose --compatibility build api",
     ]) {
       assert.equal(isBuild(line), true, line)
     }
@@ -212,13 +245,23 @@ describe("orch slot docker: 이미지 빌드를 머신 전체에서 하나씩 �
     assert.match(r.stderr, /모르는 docker 전역 옵션/)
   })
 
+  test("빌드 스크립트의 인자는 docker 전역 옵션으로 읽지 않고 지금 환경의 데몬을 본다", async () => {
+    const r = await slot(["--", "./build.sh", "--context", "other"])
+    assert.deepEqual(JSON.parse(r.slots[0].env.ORCH_DOCKER_GATE ?? "").globals, [])
+  })
+
+  test("빌드를 이 머신에서만 돌리고, 명령에 빌드 자리를 쥐었다고 물려 안에서 다시 부른 빌드가 자기 자리를 기다리지 않게 한다", async () => {
+    const r = await slot(["--", "docker", "build", "."], { HEAVY_LOCAL: undefined })
+    assert.deepEqual([r.slots[0].env.ORCH_DOCKER_SLOT_HELD, r.slots[0].env.HEAVY_LOCAL], ["1", "1"])
+  })
+
   test("이미 빌드 자리를 쥔 명령 안에서 다시 부르면 자기 자리를 기다리지 않고 바로 실행한다", async () => {
     const r = await slot(["--", "docker", "build", "."], { ORCH_DOCKER_SLOT_HELD: "1" })
     assert.deepEqual([r.execs, r.slots], [[["docker", "build", "."]], []])
   })
 
   test("명령이 없거나 기준값이 틀리면 대기열에 서지 않고 2 로 끝난다", async () => {
-    for (const args of [[], ["--"], ["docker", "build", "."], ["--min-disk", "many", "--", "x"], ["--min-mem"]]) {
+    for (const args of [[], ["--"], ["docker", "build", "."], ["--min-disk", "many", "--", "x"], ["--min-mem"], ["--min-dsk", "40", "--", "x"]]) {
       const r = await slot(args)
       assert.deepEqual([r.code, r.slots], [2, []], args.join(" "))
     }
