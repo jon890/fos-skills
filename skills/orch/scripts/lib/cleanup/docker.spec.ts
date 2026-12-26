@@ -1036,6 +1036,8 @@ describe("라벨 회수", () => {
       ["빈 줄만 낸 실패", fail("\n")],
       ["시간 초과", { ...fail(gone), timedOut: true }],
       ["없는 대상과 섞인 다른 오류", fail(`${gone}\nError response from daemon: context deadline exceeded`)],
+      ["사라진 볼륨과 섞인 다른 오류", fail("Error response from daemon: get v2: no such volume\nError response from daemon: get v1: context deadline exceeded")],
+      ["볼륨을 찾다가 난 다른 오류", fail("Error response from daemon: get v1: plugin lookup failed: no such volume driver")],
       ["깨진 출력", ok("[{")],
     ]
     for (const head of ["image inspect", "volume inspect"]) {
@@ -1096,6 +1098,62 @@ describe("라벨 회수", () => {
     const index = fakeIndex([d1])
     run(fail("Error response from daemon: get v1: no such volume"), index, d1)
     assert.equal(index.store.get("d1"), null)
+  })
+
+  test("볼륨을 조회하는 사이 하나가 사라져도 나머지 볼륨을 지우고 인덱스와 요약까지 끝낸다", () => {
+    for (const reason of ["get v2: no such volume", "No such volume: v2"]) {
+      const { runner, calls } = fakeDocker({ containers: [], volumes: [{ name: "v1", labels: { "orch.dispatch": "d1", "com.docker.compose.project": "app" } }] })
+      const d1 = reclaimOf("d1", { volumes: ["v1", "v2"] })
+      const index = fakeIndex([d1])
+      const { lines, log } = collect()
+      const vanishing = answering(answering(runner, "volume ls", ok("v1\nv2\n")), "volume inspect", (args) => ({ ...fail(`Error response from daemon: ${reason}`), stdout: runner(args).stdout }))
+      dockerCleanup({ apply: true, log, runner: vanishing, reclaim: [d1], updateIndex: index.update, gone: () => true })
+      assert.deepEqual(removals(calls), ["volume rm v1"], `${reason}: ${lines.join("\n")}`)
+      assert.match(lines.at(-1) ?? "", /^Docker 회수 요약: .*볼륨 1 /)
+      assert.equal(index.store.get("d1"), null)
+    }
+  })
+
+  // c1 과 c2 는 저마다 이미지, 볼륨, 네트워크를 쓴다. c1 의 삭제만 reply 로 답하고 c2 는 늘 다른 이유로 실패한다
+  const removeWith = (reply: RunResult) => {
+    const own = (n: number) => compose(`c${n}`, `app${n}`, `${GONE}-d1`, { image: `sha256:i${n}`, volumes: [`v${n}`] })
+    const { runner, calls } = fakeDocker({
+      containers: [own(1), own(2)],
+      infos: [1, 2].map((n) => ({ id: `sha256:i${n}`, tags: [`app${n}:d1`], labels: { "orch.dispatch": "d1" } })),
+      volumes: [1, 2].map((n) => ({ name: `v${n}`, labels: { "orch.dispatch": "d1", "com.docker.compose.project": `app${n}` } })),
+      networks: [1, 2].map((n) => ({ id: `n${n}`, name: `app${n}_default`, project: `app${n}` })),
+    })
+    const d1 = reclaimOf("d1", { containers: ["c1", "c2"], images: ["sha256:i1", "sha256:i2"], volumes: ["v1", "v2"] })
+    const index = fakeIndex([d1])
+    const { lines, log } = collect()
+    const failing = answering(answering(runner, "rm -f -v c1", reply), "rm -f -v c2", fail("Error response from daemon: device or resource busy"))
+    dockerCleanup({ apply: true, log, runner: failing, reclaim: [d1], updateIndex: index.update, gone: () => true })
+    return { lines, removed: removals(calls), left: index.store.get("d1")?.resources }
+  }
+
+  test("이미 사라진 컨테이너는 지운 것으로 보아 쓰던 자원까지 지우고, 다른 이유로 지우지 못한 컨테이너의 자원은 남긴다", () => {
+    for (const reply of [fail("Error response from daemon: No such container: c1"), fail("Error: No such container: c1")]) {
+      const { lines, removed, left } = removeWith(reply)
+      assert.deepEqual(removed, ["network rm n1", "image rm -f sha256:i1", "volume rm v1"], lines.join("\n"))
+      assert.match(lines.find((line) => line.includes("(c1)")) ?? "", /^Docker 컨테이너 삭제 /)
+      assert.match(lines.find((line) => line.includes("(c2)")) ?? "", /^Docker 컨테이너 남김 .*삭제 실패 \(.*busy\)$/)
+      assert.deepEqual(left, { containers: ["c2"], images: ["sha256:i2"], volumes: ["v2"] })
+    }
+  })
+
+  test("컨테이너가 없다는 응답이 아니거나 다른 오류가 섞였으면 지운 것으로 보지 않고 쓰던 자원을 모두 남긴다", () => {
+    const missing = "Error response from daemon: No such container: c1"
+    const replies = [
+      fail(`${missing}\nError response from daemon: device or resource busy`),
+      { ...fail(missing), timedOut: true },
+      fail("Error response from daemon: get v1: no such volume"),
+      fail("Error response from daemon: removal of container c1 is already in progress"),
+      fail(""),
+    ]
+    for (const reply of replies) {
+      const { removed, left } = removeWith(reply)
+      assert.deepEqual([removed, left], [[], { containers: ["c1", "c2"], images: ["sha256:i1", "sha256:i2"], volumes: ["v1", "v2"] }], reply.stderr)
+    }
   })
 
   test("Docker 데몬이 다르거나 ID 조회가 실패하면 같은 라벨의 자원이 보여도 지우지 않는다", () => {
