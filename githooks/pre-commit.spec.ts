@@ -9,13 +9,14 @@ import { captureOutput } from "../modules/testkit/capture.ts"
 import { MemoryGit } from "../modules/testkit/git-memory.ts"
 import { inProcessSpawn, type Command } from "../modules/testkit/inproc.ts"
 import { tempDir } from "../modules/testkit/temp.ts"
-import { main } from "./pre-commit.ts"
+import { layoutPluginRoots, main } from "./pre-commit.ts"
 
 const FRAGMENT = "skills/example/changes/update.patch.md"
 let repo = ""
 let memory: MemoryGit
 let tool: "oxlint" | "oxfmt" | "layout" | undefined
 let layoutRuns: string[][] = []
+let oxlintBroken = false
 
 function git(args: string[], cwd = repo): string {
   const done = memory.run(args, { cwd })
@@ -69,6 +70,7 @@ function installPlugin(root: string) {
 
 // 빈 줄 규칙을 돌리는 Oxlint 를 흉내 낸다. 플러그인은 실제처럼 설정 파일의 자리부터 찾고, 출력의 꼴은 1.97.0 을 실제로 돌려 받은 것이다
 const layoutOxlint: Command = (args, { cwd }) => {
+  if (oxlintBroken) return { status: 3, stderr: "깨진 설치\n" }
   if (args[0] === "--version") return { status: 0, stdout: "Version: 1.97.0\n" }
   if (args[1] !== LAYOUT) return { status: 0 }
   assert.deepEqual(args.slice(0, 7), ["--config", LAYOUT, "--format", "json", "--deny-warnings", "--no-error-on-unmatched-pattern", "--"])
@@ -90,8 +92,8 @@ const layoutOxlint: Command = (args, { cwd }) => {
   return { status: diagnostics.length ? 1 : 0, stdout: JSON.stringify({ diagnostics }) }
 }
 
-// 커밋하는 워크트리(cwd)와 빈 줄 규칙의 플러그인을 찾을 체크아웃. 훅은 원본 체크아웃 repo 의 것이다
-function checkCommit(cwd = repo) {
+// 워크트리 cwd 에서 커밋한다. 훅은 원본 체크아웃 repo 의 것으로 보고, pluginRoots 가 null 이면 훅의 기본값을 쓴다
+function checkCommit(cwd = repo, pluginRoots: string[] | null = [cwd, repo]) {
   const commands: Record<string, Command> = {
     git(args) {
       if (args[0] === "diff") {
@@ -109,7 +111,7 @@ function checkCommit(cwd = repo) {
   if (tool === "layout") commands.oxlint = layoutOxlint
   else if (tool) commands[tool] = tool === "oxlint" ? oxlint : oxfmt
   const run = inProcessSpawn(commands) as typeof spawnSync
-  return captureOutput(() => main([], run, [cwd, repo]))
+  return captureOutput(() => main([], run, pluginRoots ?? undefined))
 }
 
 describe("pre-commit 훅", () => {
@@ -118,6 +120,7 @@ describe("pre-commit 훅", () => {
     memory = new MemoryGit()
     tool = undefined
     layoutRuns = []
+    oxlintBroken = false
     git(["init", "-q", "-b", "main"])
     write("base.txt", "base\n")
     git(["commit", "-q", "-m", "init"])
@@ -283,6 +286,39 @@ describe("pre-commit 훅", () => {
       const done = checkCommit(tree)
       assert.equal(done.result, 1)
       assert.ok(done.stderr.endsWith(`: ${FIX} bad.ts\n`), done.stderr)
+    })
+
+    test("플러그인은 훅을 부른 워크트리, 훅이 있는 체크아웃 순서로 찾는다", () => {
+      assert.deepEqual(layoutPluginRoots(), [process.cwd(), dirname(import.meta.dirname)])
+    })
+
+    test("훅을 부른 폴더의 플러그인을 기본으로 쓰고, JavaScript 만 스테이징해도 검사한다", () => {
+      installPlugin(repo)
+      write(LAYOUT, LAYOUT_JSON)
+      write("bad.mjs", TIGHT)
+      const before = process.cwd()
+      process.chdir(repo)
+      try {
+        const done = checkCommit(repo, null)
+        assert.equal(done.result, 1)
+        assert.ok(done.stderr.endsWith(`: ${FIX} bad.mjs\n`), done.stderr)
+      } finally {
+        process.chdir(before)
+      }
+    })
+
+    test("Oxlint 가 고장 났으면 빈 줄 규칙에만 필요한 커밋은 이유를 알리고 커밋하고, TypeScript 커밋은 전과 같이 막는다", () => {
+      installPlugin(repo)
+      oxlintBroken = true
+      write(LAYOUT, LAYOUT_JSON)
+      write("bad.mjs", TIGHT)
+      const script = checkCommit()
+      assert.equal(script.result, 0, script.stderr)
+      assert.equal(script.stderr, "pre-commit: 빈 줄 규칙을 검사하지 못해 건너뛴다. Oxlint 실행에 실패했다. 깨진 설치\n")
+      write("good.ts", SPACED)
+      const typescript = checkCommit()
+      assert.equal(typescript.result, 1)
+      assert.equal(typescript.stderr, "pre-commit: Oxlint 실행에 실패했다. 깨진 설치\n")
     })
 
     test("플러그인을 읽지 못하거나 규칙이 실행 중에 죽으면 위반으로 보지 않고 이유를 알리고 커밋한다", () => {
