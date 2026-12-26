@@ -250,6 +250,9 @@ function audit(repo: string, file: string, reader: Reader, now: Date): { report:
 
     // 동기화가 먼저 할 것
     const waiting: string[] = []
+    const linking = new Set<string>()
+    // 동기화가 먼저 할 것이 동기화한 뒤에도 남을 때 푸는 명령
+    const unsure = new Set<string>()
     for (const target of targets) {
       const prs = reader.heads.get(target.branch) ?? null
       if (prs === null) {
@@ -261,21 +264,62 @@ function audit(repo: string, file: string, reader: Reader, now: Date): { report:
         continue
       }
       const found = prToLink(item, target, { opened: prs.filter((pr) => pr.state === "OPEN"), merged: () => prs.find((pr) => pr.state === "MERGED"), skipPrs, ignored, jobs: () => cloudRecords(repo) })
-      if (found) waiting.push(`브랜치 ${target.branch} 의 PR #${found.number} 이 연결되지 않았다`)
+      if (!found) continue
+      waiting.push(`브랜치 ${target.branch} 의 PR #${found.number} 이 연결되지 않았다`)
+      if (target.row?.["feature-steps"] || target.row?.["pr-row"]) {
+        linking.add(String(found.number))
+        // 연결하는 차례에 단계를 정하지 못하면 동기화는 연결도 저장하지 않는다
+        if (found.state === "MERGED") unsure.add(skippedNext(id))
+      }
     }
     const stateFor = (pr: string): string | null => {
       const ref = refs.get(Number(pr))
       return ref?.kind === "pr" ? ref.state : null
     }
+    // 연결된 머지와 상관없이 동기화가 끝낼 단계
+    const happened: string[] = []
+    const ending = new Set<number>()
+    for (const { step, pr, event } of own ? tagged : []) {
+      const ref = refs.get(pr)
+      if ((event === "merge" && prNumbers(item["auto-undone"]).has(String(pr))) || ref?.kind !== "pr") continue
+      if (tagReached(event, ref.state)) {
+        happened.push(`${step.number}번 단계의 사건(#${pr} ${event})이 일어났다`)
+        ending.add(step.number)
+      } else if (ref.state === "CLOSED") suggest("ended", `기다리는 ${endedText(pr, ref)}`, step)
+    }
+    for (const step of own ? plain : []) {
+      const mark = parseStepMark(step.text)
+      const at = mark?.mark === "wait" ? waitTimeMs(mark.condition) : null
+      if (at === null || at > now.getTime()) continue
+      happened.push(`${step.number}번 단계가 기다리던 시각이 지났다`)
+      ending.add(step.number)
+    }
     const turn = own
-      ? syncTurn(item, { skipPrs, ignored, stateFor, branchFor: (pr) => refs.get(Number(pr))?.head ?? "", held: (pr) => requests.has(id) || finishRunning(repo, pr), rules, doneAfter })
+      ? syncTurn(item, {
+          skipPrs,
+          ignored,
+          stateFor,
+          branchFor: (pr) => refs.get(Number(pr))?.head ?? "",
+          held: (pr) => requests.has(id) || finishRunning(repo, pr),
+          rules,
+          doneAfter,
+          linking,
+          ending,
+        })
       : null
     const merges = turn?.kind === "merge" ? turn.merges : []
     // 확실히 반영할 머지만 그 PR 을 가리키는 단계를 후보에서 뺀다
     const merged = new Set(merges.flatMap(({ pr, reflects }) => (reflects === "yes" ? [Number(pr)] : [])))
-    waiting.push(...merges.flatMap(({ pr, reflects }) => (reflects === "no" ? [] : [`연결된 PR #${pr} 의 머지를 동기화가 반영할 차례다`])))
-    for (const merge of merges)
-      if (merge.reflects === "no") suggest("stuck", `연결된 PR #${merge.pr} 가 머지됐지만 ${STUCK_WHY[merge.why!]} 동기화가 반영하지 않는다`, null, null, title, mergeNext(item, merge))
+    waiting.push(...merges.flatMap(({ pr, reflects }) => (reflects === "no" || linking.has(pr) ? [] : [`연결된 PR #${pr} 의 머지를 동기화가 반영할 차례다`])))
+    for (const { prs, behind, reason, next } of stuckMerges(item, merges))
+      suggest(
+        "stuck",
+        `연결된 PR ${numbered(prs)} 가 머지됐지만 ${reason} 동기화가 반영하지 않는다${behind.length ? `. 그동안 뒤 번호의 PR ${numbered(behind)} 머지도 반영되지 않는다` : ""}`,
+        null,
+        null,
+        title,
+        next,
+      )
     // 머지가 끝낼 단계인데 동기화가 끝내지 않거나 끝낼지 모르는 것
     const passed = new Set(merges.flatMap(({ steps }) => steps))
     for (const { pr, steps } of merges) for (const step of open.filter(({ number }) => steps.includes(number))) suggest("ended", `PR #${pr} 머지됨. 그 머지가 끝낼 단계다`, step)
@@ -283,19 +327,9 @@ function audit(repo: string, file: string, reader: Reader, now: Date): { report:
       const closes = (pr: string) => openPrOps(id, item, itemSteps(item), pr, doneAfter).map((op) => (op.kind === "step" ? op.number : ""))
       for (const pr of linked.filter((one) => stateFor(one) === "OPEN")) waiting.push(...closes(pr).map((number) => `열린 PR #${pr} 가 끝낼 ${number}번 단계가 남았다`))
     }
-    for (const { step, pr, event } of own ? tagged : []) {
-      const ref = refs.get(pr)
-      if ((event === "merge" && prNumbers(item["auto-undone"]).has(String(pr))) || ref?.kind !== "pr") continue
-      if (tagReached(event, ref.state)) waiting.push(`${step.number}번 단계의 사건(#${pr} ${event})이 일어났다`)
-      else if (ref.state === "CLOSED") suggest("ended", `기다리는 ${endedText(pr, ref)}`, step)
-    }
-    for (const step of own ? plain : []) {
-      const mark = parseStepMark(step.text)
-      const at = mark?.mark === "wait" ? waitTimeMs(mark.condition) : null
-      if (at !== null && at <= now.getTime()) waiting.push(`${step.number}번 단계가 기다리던 시각이 지났다`)
-    }
-    const unsure = merges.flatMap((merge) => (merge.reflects === "maybe" ? [mergeNext(item, merge)] : []))
-    if (waiting.length) suggest("sync", waiting.join(", "), null, null, title, unsure.length ? `동기화한 뒤에도 남으면 ${unsure.join(" ")}` : null)
+    waiting.push(...happened)
+    for (const merge of merges) if (merge.reflects === "maybe" && merge.why !== "linking") unsure.add(mergeNext(item, merge))
+    if (waiting.length) suggest("sync", waiting.join(", "), null, null, title, unsure.size ? `동기화한 뒤에도 남으면 ${[...unsure].join(" ")}` : null)
 
     const ops: BoardOp[] = []
     const fixes: Fix[] = []
@@ -418,29 +452,39 @@ function audit(repo: string, file: string, reader: Reader, now: Date): { report:
   return { report, plans }
 }
 
-const STUCK_WHY: Record<NonNullable<MergeTurn["why"]>, string> = {
-  unlinked: "어느 PR 줄에도 걸리지 않아",
-  unpicked: "걸 PR 줄을 고를 근거가 없어",
-  feature: "끝낼 기능 단계를 정하지 못해",
-  unjudged: "마지막 PR 인지 판정할 수 없어",
-  tagged: "어느 worker 줄에도 걸리지 않아",
-}
+const numbered = (prs: string[]): string => prs.map((pr) => `#${pr}`).join(", ")
+const boardSet = (id: string): string => `node <플러그인 폴더>/extensions/work-board/bin/board.ts set ${id}`
+const skippedNext = (id: string): string => `orch board sync 가 낸 BOARD-SYNC-SKIP ${id} 줄대로 단계나 PR 줄을 고친다.`
+const mergedWith = (item: BoardItem, prs: string[]): string => [...new Set([...prNumbers(item["merged-pr"]), ...prs])].join(", ")
 
-// 동기화가 반영하지 않는 머지를 사람이 푸는 명령
+// 머지 하나를 사람이 푸는 명령. tagged 와 blocked 는 항목마다 한 명령으로 풀어 아래 stuckMerges 가 낸다
 function mergeNext(item: BoardItem, { pr, why, steps }: MergeTurn): string {
   const id = String(item.id)
-  const merged = [...new Set([...prNumbers(item["merged-pr"]), pr])].join(", ")
-  const record = `node <플러그인 폴더>/extensions/work-board/bin/board.ts set ${id}`
   if (why === "unjudged") {
     const close = steps.map((number) => `orch board step ${id} ${number} done`).join(", ")
-    return `${close ? `${close} 으로 머지 단계를 끝내고, ` : ""}${record} --merged-pr "${merged}" 로 머지를 적는다.`
+    return `${close ? `${close} 으로 머지 단계를 끝내고, ` : ""}${boardSet(id)} --merged-pr "${mergedWith(item, [pr])}" 로 머지를 적는다.`
   }
-  if (why === "tagged") {
-    const rest = [...prNumbers(item.pr)].filter((one) => one !== pr).join(", ")
-    return `이 PR 로 끝난 단계는 orch board step ${id} <번호> done 으로 끝내고, ${record} --pr "${rest}" --merged-pr "${merged}" 로 머지를 적는다.`
-  }
-  if (why === "feature") return `orch board sync 가 낸 BOARD-SYNC-SKIP ${id} 줄대로 단계나 PR 줄을 고친다.`
+  if (why === "feature") return skippedNext(id)
   return `맞는 줄에 orch board pr-row ${id} <번호> --move ${pr} --merged 로 건다. 이 항목과 관계없는 PR 이면 orch board ignore ${id} ${pr} 로 뺀다.`
+}
+
+// 동기화가 반영하지 않는 머지와 푸는 명령. worker 줄에 걸리지 않은 머지는 pr 칸을 통째로 고쳐 풀므로 한 명령으로 묶는다. PR 마다 내면 뒤 명령이 앞 명령을 되돌린다.
+// behind 는 그 머지를 풀어야 차례가 오는 뒤 번호의 머지다
+function stuckMerges(item: BoardItem, merges: MergeTurn[]): { prs: string[]; behind: string[]; reason: string; next: string }[] {
+  const id = String(item.id)
+  const of = (why: MergeTurn["why"]) => merges.filter((one) => one.why === why).map(({ pr }) => pr)
+  const [tagged, behind] = [of("tagged"), of("blocked")]
+  const single = merges.flatMap((merge) => {
+    if (merge.reflects !== "no" || (merge.why !== "unlinked" && merge.why !== "unjudged")) return []
+    const reason = merge.why === "unlinked" ? "어느 PR 줄에도 걸리지 않아" : "마지막 PR 인지 판정할 수 없어"
+    return [{ prs: [merge.pr], behind: [], reason, next: mergeNext(item, merge) }]
+  })
+  if (tagged.length === 0) return single
+  const rest = [...prNumbers(item.pr)].filter((one) => !tagged.includes(one)).join(", ")
+  const next =
+    `이 PR 로 끝난 단계는 orch board step ${id} <번호> done 으로 끝내고, ${boardSet(id)} --pr "${rest}" --merged-pr "${mergedWith(item, tagged)}" 로 머지를 적는다.` +
+    (behind.length ? ` 그다음 orch board sync 로 PR ${numbered(behind)} 을 반영한다.` : "")
+  return [...single, { prs: tagged, behind, reason: "어느 worker 줄에도 걸리지 않아", next }]
 }
 
 function overwritten(item: Item): AuditReport["overwrites"] {
@@ -475,9 +519,9 @@ const STATE_TEXT: Record<string, string> = { OPEN: "열림", MERGED: "머지됨"
 const FIX_TEXT: Record<FixKind, string> = { interim: "중간 과정 끝냄", wait: "대기 풀림", status: "상태" }
 const AUTO_TEXT: Record<string, string> = { merge: "머지 반영", link: "PR 연결", check: "확인 통과" }
 const CANDIDATE_NEXT: Record<CandidateKind, [name: string, next: string | null]> = {
-  sync: ["동기화 전", "orch board sync 로 반영한 뒤 orch board audit 를 다시 부른다"],
-  // 푸는 명령은 후보마다 다르다(mergeNext)
+  // 푸는 명령은 후보마다 다르다(stuckMerges). 지금의 칸 값으로 만든 명령이라 동기화보다 먼저 안내한다. 동기화가 먼저 칸을 바꾸면 그 값을 되돌린다
   stuck: ["반영되지 않는 머지", null],
+  sync: ["동기화 전", "orch board sync 로 반영한 뒤 orch board audit 를 다시 부른다"],
   ended: ["끝난 번호", "일이 끝났으면 orch board step <항목> <번호> done, 할 일이 남았으면 text 로 글을 고친다. 번호 없는 줄은 board.ts mark <항목> <줄>"],
   wait: ["풀리지 않는 대기", '풀렸으면 orch board step <항목> <번호> done, 아니면 wait "<조건>" 으로 PR 머지, 시각, 사건을 적는다'],
   old: ["오래된 항목", "실제로 하고 있는지 확인해 상태와 단계를 고친다"],

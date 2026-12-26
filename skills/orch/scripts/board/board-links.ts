@@ -163,8 +163,9 @@ export type MergeTurn = {
   pr: string
   reflects: "yes" | "maybe" | "no"
   // 반영하지 않거나 모르는 까닭. unlinked 어느 PR 줄에도 걸리지 않았다, unpicked 걸 PR 줄의 근거가 없다, feature 기능 단계를 읽어야 한다,
-  // unjudged 마지막 PR 인지 모른다, tagged 꼬리표가 있는 기능 항목인데 어느 worker 줄에도 걸리지 않았다
-  why: "unlinked" | "unpicked" | "feature" | "unjudged" | "tagged" | null
+  // unjudged 마지막 PR 인지 모른다, tagged 꼬리표가 있는 기능 항목인데 어느 worker 줄에도 걸리지 않았다,
+  // blocked 앞 번호의 tagged 를 풀어야 차례가 온다, linking 동기화가 이번에 worker 줄에 연결한다
+  why: "unlinked" | "unpicked" | "feature" | "unjudged" | "tagged" | "blocked" | "linking" | null
   // 이 머지가 끝낼 마일스톤 단계의 번호. unjudged 만 채운다
   steps: number[]
 }
@@ -179,11 +180,15 @@ type TurnInput = {
   held: (pr: string) => boolean
   rules: LastPrRules | null
   doneAfter: BoardSettings["doneAfter"] | null
+  // 동기화가 이번에 기능 단계나 PR 줄을 맡은 worker 줄에 연결할 PR
+  linking: ReadonlySet<string>
+  // 동기화가 머지와 상관없이 먼저 끝낼 단계(지난 시각 대기, 일어난 사건의 꼬리표)
+  ending: ReadonlySet<number>
 }
 
 // 연결된 PR 을 보고 동기화가 이번에 할 일. hold 는 반영하지 않고 상태와 대기 표시도 정하지 않는다. null 이면 상태를 정한다.
 // 이미 반영한 번호도 다시 반영할 수 있다. 마일스톤과 기능이 아닌 항목은 pr 칸에 남은 머지 PR 을 merged-pr 과 견주지 않는다
-export function syncTurn(item: BoardItem, { skipPrs, ignored, stateFor, branchFor, held, rules, doneAfter }: TurnInput): SyncTurn {
+export function syncTurn(item: BoardItem, { skipPrs, ignored, stateFor, branchFor, held, rules, doneAfter, linking, ending }: TurnInput): SyncTurn {
   const feature = isFeatureItem(item)
   const tagged = taggedItemSteps(item).length > 0
   const sure = (pr: string): MergeTurn => ({ pr, reflects: "yes", why: null, steps: [] })
@@ -194,7 +199,7 @@ export function syncTurn(item: BoardItem, { skipPrs, ignored, stateFor, branchFo
   const steps = itemSteps(item)
   const own = linkedPrs(item, skipPrs)
   const reflected = reflectedPrs(item)
-  const unlinked = (pr: string): boolean => hasPrRows(item) && !hasFeaturePr(item, pr)
+  const unlinked = (pr: string): boolean => hasPrRows(item) && !hasFeaturePr(item, pr) && !linking.has(pr)
   // 바뀐 파일을 읽지 않으므로 걸린 단계와 어긋난 PR 도 여기 든다. 그래서 반영하지 않는다고 단정하지 않는다
   const unpicked = (pr: string): boolean => hasPrRows(item) && rowUnpicked(item, steps, pr) && mergeStageHold(item, steps, pr, () => null) === null
   const { numbers, states, pending, num, state } = prToReflect(item, own, stateFor, (prs) => prs.filter((pr) => !unlinked(pr) && !unpicked(pr)))
@@ -206,6 +211,7 @@ export function syncTurn(item: BoardItem, { skipPrs, ignored, stateFor, branchFo
     if (stagesOf(item)) return null
   }
   const turnOf = (pr: string): MergeTurn => {
+    if (linking.has(pr)) return { pr, reflects: "maybe", why: "linking", steps: [] }
     if (unlinked(pr)) return { pr, reflects: "no", why: "unlinked", steps: [] }
     if (unpicked(pr)) return { pr, reflects: "maybe", why: "unpicked", steps: [] }
     if (hasFeaturePr(item, pr)) return { pr, reflects: "maybe", why: "feature", steps: [] }
@@ -218,14 +224,18 @@ export function syncTurn(item: BoardItem, { skipPrs, ignored, stateFor, branchFo
     // 판정하지 못한 머지는 모든 단계가 끝날 때만 반영한다(lib/pr/last-pr.ts 의 closeUnjudged). 배포와 worker 는 읽지 않으므로 끝날 수 있으면 maybe 다
     const opts = { doneAfter, note: null, kinds: eventKinds(item) }
     const closing = (reached: "merge" | "deploy", last: boolean) => {
-      const got = mergedOps(item, steps, stages, pr, reached, { ...opts, last })
+      const left = last ? steps.map((step) => (ending.has(step.number) ? { ...step, done: true } : step)) : steps
+      const got = mergedOps(item, left, stages, pr, reached, { ...opts, last })
       return { done: got.done, steps: got.ops.flatMap((op) => (op.kind === "step" ? [Number(op.number)] : [])) }
     }
     const most = closing("deploy", true)
     const noted = detailLines(item.details as Parameters<typeof detailLines>[0]).some((line) => line.replace(/^✓\s*/, "").startsWith(NOTE))
-    const closes = rules !== null && !noted && most.done && steps.every((step) => step.done || most.steps.includes(step.number))
+    const closes = rules !== null && !noted && most.done && steps.every((step) => step.done || ending.has(step.number) || most.steps.includes(step.number))
     return { pr, reflects: known === "maybe" || closes ? "maybe" : "no", why: "unjudged", steps: closing("merge", false).steps }
   }
-  const merges = (pending.length > 0 ? pending : [num]).map(turnOf)
-  return { kind: "merge", merges, settles: merges.every(({ why }) => why === "tagged") }
+  // 한 번에 가장 앞 번호의 머지 하나만 본다. 그 머지를 반영하지 못하면 뒤 머지의 차례가 오지 않는다
+  const turns = (pending.length > 0 ? pending : [num]).map(turnOf)
+  const stuck = turns.findIndex(({ why }) => why === "tagged")
+  const merges = turns.map((turn, i): MergeTurn => (stuck >= 0 && i > stuck && turn.why !== "tagged" ? { pr: turn.pr, reflects: "no", why: "blocked", steps: [] } : turn))
+  return { kind: "merge", merges, settles: stuck === 0 }
 }
