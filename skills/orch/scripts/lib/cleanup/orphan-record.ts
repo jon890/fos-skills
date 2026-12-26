@@ -21,8 +21,9 @@ export const STALL_MS = 60 * 60 * 1000
 // 판정할 대상 하나. cleanup/steps/orphan-collect.ts 의 Target 에서 뽑는다
 export type Judged = OrphanInfo & { key: string; verdict: Verdict; fingerprint: string; stuck?: string[]; temp?: JudgedTemp }
 
-// 임시 워크트리의 판정. finished 는 생성 기록의 조건이 끝나 유예가 없다는 것이고, busy 는 사용 중인 것을 확인했다는 것이다
-export type JudgedTemp = TempInfo & { finished: boolean; busy: boolean }
+// 임시 워크트리의 판정. finished 는 생성 기록의 조건이 끝나 유예가 없다는 것이고, busy 는 사용 중인 것을 확인했다는 것이다.
+// cut 은 그 워크트리에서 끊기거나 실패한 dispatch 다(TempTimes 의 cut). 읽지 못했으면 null
+export type JudgedTemp = TempInfo & { finished: boolean; busy: boolean; cut: string[] | null }
 
 export function updateEntries(before: Entries, targets: readonly Judged[], now: number, cycleMs = 0): { entries: Entries; history: OrphanHistory[] } {
   const entries: Entries = {}
@@ -34,9 +35,10 @@ export function updateEntries(before: Entries, targets: readonly Judged[], now: 
     // 같은 자리에서 브랜치를 꺼내거나 놓았으면 다른 대상이다. 시각을 이어 세지 않는다
     const old = previous && (previous.temp === undefined) === (target.temp === undefined) ? previous : undefined
     const { key, verdict, fingerprint, stuck, temp: judgedTemp, ...info } = target
-    const { finished = false, busy = false, ...facts } = judgedTemp ?? {}
+    const { finished = false, busy = false, cut: seenCut = null, ...facts } = judgedTemp ?? {}
     const temp = judgedTemp && { ...(facts as TempInfo), unowned_since: old?.temp?.unowned_since ?? at }
     const usedAt = temp ? old?.temp?.used_at : old?.first_seen
+    const cut = seenCut ?? old?.temp?.cut ?? []
     const reason = verdict.reasons.join(", ")
     const dropped = (event: "owner" | "changed") => {
       if (previous?.would_delete_at) history.push({ at, event, key, branch: target.branch, tip: target.tip, reason })
@@ -52,7 +54,7 @@ export function updateEntries(before: Entries, targets: readonly Judged[], now: 
       const { stuck: _, ...rest } = old ?? { branch: target.branch, path: target.path }
       entries[key] = {
         ...rest,
-        ...(temp && { temp: { ...temp, ...(usedAt && { used_at: usedAt }), ...(old?.temp?.ended && { ended: true }) } }),
+        ...(temp && { temp: { ...temp, ...(usedAt && { used_at: usedAt }), ...(old?.temp?.ended && { ended: true }), ...(old?.temp?.cut && { cut: old.temp.cut }) } }),
         ...(stuck?.length && { stuck }),
         verdict: verdict.kind,
         reasons: verdict.reasons,
@@ -63,7 +65,9 @@ export function updateEntries(before: Entries, targets: readonly Judged[], now: 
     const edited = fingerprint !== "" && old?.fingerprint !== undefined && old.fingerprint !== "" && old.fingerprint !== fingerprint
     // 끝난 dispatch 를 확인 사이에 이어 띄웠다가 그것이 끊겼으면 쓴 것이다. 유예 없이 적은 지울 예정도 거둔다
     const ended = finished || (verdict.unknown && old?.temp?.ended === true)
-    const changed = edited || (old?.temp?.ended === true && !ended)
+    // 끊긴 dispatch 를 처음 봤으면 곧 이어 띄울 수 있다. 생성 기록의 조건이 끝났어도 그때부터 하루를 기다린다
+    const cutNow = old !== undefined && cut.some((id) => !old.temp?.cut?.includes(id))
+    const changed = edited || cutNow || (old?.temp?.ended === true && !ended)
     const fresh = !usedAt || changed || busy
     const since = fresh ? at : usedAt
     const stalled = !fresh && old?.checked_at !== undefined && now - Date.parse(old.checked_at) > stall
@@ -71,7 +75,7 @@ export function updateEntries(before: Entries, targets: readonly Judged[], now: 
       ...info,
       verdict: verdict.kind,
       reasons: verdict.reasons,
-      ...(temp ? { temp: { ...temp, used_at: since, ...(ended && { ended: true as const }) } } : { first_seen: since }),
+      ...(temp ? { temp: { ...temp, used_at: since, ...(ended && { ended: true as const }), ...(cut.length && { cut }) } } : { first_seen: since }),
       ...(stuck?.length && { stuck }),
       fingerprint: fingerprint || (old?.fingerprint ?? ""),
     }
@@ -81,7 +85,7 @@ export function updateEntries(before: Entries, targets: readonly Judged[], now: 
     const resumed = stalled ? at : fresh ? undefined : old?.resumed_at
     if (resumed) next.resumed_at = resumed
     if (old?.notified_at) next.notified_at = old.notified_at
-    const due = verdict.kind === "delete" && (finished || now - Date.parse(since) >= GRACE_MS) && (!next.resumed_at || now - Date.parse(next.resumed_at) >= STALL_MS)
+    const due = verdict.kind === "delete" && ((finished && !cut.length) || now - Date.parse(since) >= GRACE_MS) && (!next.resumed_at || now - Date.parse(next.resumed_at) >= STALL_MS)
     if (verdict.kind === "delete" && !changed && old?.would_delete_at) next.would_delete_at = old.would_delete_at
     else if (due) next.would_delete_at = at
     if (changed || verdict.kind !== "delete") dropped("changed")

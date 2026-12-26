@@ -46,6 +46,20 @@ function dispatchEnding(repo: string, start: string, workers: Workers): Ending {
   return { check: PASS, finished: rows.at(-1)?.dispatchStatus === "completed" }
 }
 
+// 그 워크트리에서 일하던 dispatch(ids) 가운데 끊겼거나, 실패나 포기로 닫혔거나, Orca 목록에 없는 것.
+// 이어받은 새 dispatch 가 completed 로 끝났으면 뺀다. 이어 띄운 기록을 읽지 못하면 이어받은 것을 몰라 빼지 않는다
+export function cutDispatches(repo: string, ids: Iterable<string>, rows: readonly WorkerRow[]): string[] {
+  const completed = (id: string | undefined) => rows.find((row) => row.dispatchId === id)?.dispatchStatus === "completed"
+  const takenUp = (id: string) => {
+    try {
+      return completed(followDispatch(repo, id).at(-1))
+    } catch {
+      return false
+    }
+  }
+  return [...new Set(ids)].filter((id) => !completed(id) && !takenUp(id)).sort()
+}
+
 export function endingOf(repo: string, record: TempRecord, workers: Workers): Ending {
   return "pr" in record.until ? pullEnding(repo, record.until.pr) : dispatchEnding(repo, record.until.dispatch, workers)
 }

@@ -95,7 +95,7 @@ describe("주인 없는 대상의 기록", () => {
 })
 
 describe("임시 워크트리의 기록", () => {
-  const facts = { run: null, reason: null, left: [], rest: 0, why: null, finished: false, busy: false }
+  const facts = { run: null, reason: null, left: [], rest: 0, why: null, finished: false, busy: false, cut: null as string[] | null }
   const temp = (kind: Verdict["kind"] = "delete", over: Partial<typeof facts> = {}, unknown = false, more: Partial<Judged> = {}) =>
     target(kind, { branch: "", temp: { ...facts, ...over }, ...more }, unknown)
   const iso = (ms: number) => new Date(ms).toISOString()
@@ -150,6 +150,20 @@ describe("임시 워크트리의 기록", () => {
       ["changed"],
     )
     assert.ok(updateEntries(unsure, [temp("delete", { finished: true })], now).entries["/w/a"].would_delete_at)
+  })
+
+  test("끊긴 dispatch 를 새로 봤으면 지울 예정을 거두고 하루를 세며, 읽지 못한 차례에는 본 것을 잊지 않는다", () => {
+    const done = (cut: string[] | null) => temp("delete", { finished: true, cut })
+    const start = updateEntries({}, [done([])], START).entries
+    assert.ok(start["/w/a"].would_delete_at)
+    const seen = START + 2 * GRACE_MS
+    const cut = updateEntries(start, [done(["ctx_1"])], seen).entries
+    assert.deepEqual([cut["/w/a"].would_delete_at, cut["/w/a"].temp?.used_at, cut["/w/a"].temp?.cut], [undefined, iso(seen), ["ctx_1"]])
+    const unread = updateEntries(cut, [temp("keep", {}, true)], seen + MINUTE).entries
+    const almost = run(unread, seen + 30 * MINUTE, seen + GRACE_MS - 30 * MINUTE, done(["ctx_1"]))
+    assert.deepEqual([almost["/w/a"].would_delete_at, almost["/w/a"].temp?.used_at], [undefined, iso(seen)])
+    assert.ok(run(almost, seen + GRACE_MS, seen + GRACE_MS, done(["ctx_1"]))["/w/a"].would_delete_at)
+    assert.ok(updateEntries(cut, [done([])], seen + MINUTE).entries["/w/a"].would_delete_at, "이어받은 dispatch 가 끝났으면 기다리지 않는다")
   })
 
   test("컴퓨터를 껐다 켜면 하루가 지났어도 1시간을 더 지켜본다", () => {

@@ -50,6 +50,8 @@ export type TempTimes = {
   used_at?: string
   // 생성 기록의 PR 이나 dispatch 가 끝난 것을 확인했으면 true. 뒤에 끝나지 않은 것이 되면 그 사이 이어 띄운 것이라 하루를 다시 센다
   ended?: true
+  // 끊겼거나, 실패나 포기로 닫혔거나, Orca 목록에 없는, 그 워크트리의 dispatch. 새것을 처음 보면 하루를 다시 센다. 이 가운데 하나라도 있으면 ended 여도 하루를 기다린다
+  cut?: string[]
 }
 
 // 대상 하나. 처음부터 주인을 확인하지 못한 대상은 branch, path, verdict, reasons 만 있다

@@ -22,7 +22,16 @@ export function judged(target: Target): Judged {
   return {
     ...facts,
     ...(temp && {
-      temp: { run: made?.run ?? null, reason: made?.reason ?? null, left: temp.left, rest: temp.rest.length, why: keptWhy(checks, verdict), finished: temp.finished, busy: busyNow(checks) },
+      temp: {
+        run: made?.run ?? null,
+        reason: made?.reason ?? null,
+        left: temp.left,
+        rest: temp.rest.length,
+        why: keptWhy(checks, verdict),
+        finished: temp.finished,
+        busy: busyNow(checks),
+        cut: temp.cut,
+      },
     }),
   }
 }

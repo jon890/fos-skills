@@ -16,7 +16,7 @@ import { dedicatedFolder } from "../../lib/cleanup/orphan-repos.ts"
 import { block, CHECKS, judge, PASS, unknown, worst, type Check, type CheckName, type Checks, type Verdict } from "../../lib/cleanup/orphan-judge.ts"
 import { blocker, listedTerminals, LookupError, rowHandles, workerWorktree, type WorkerRow } from "../../lib/cleanup/ownership.ts"
 import { fetchRemoteHeads, lastMove, LEFT_MAX, localCommits } from "../../lib/cleanup/temp-commits.ts"
-import { endingOf, type Ending } from "../../lib/cleanup/temp-judge.ts"
+import { cutDispatches, endingOf, type Ending } from "../../lib/cleanup/temp-judge.ts"
 import { tempRecordAt } from "../../lib/cleanup/temp-records.ts"
 import type { TempRecord } from "../../lib/cleanup/temp-worktrees.schema.ts"
 import { throwawayOf } from "../../lib/cleanup/throwaway.ts"
@@ -48,6 +48,8 @@ export type TempFacts = {
   record: TempRecord | null
   // 생성 기록의 PR 이나 dispatch 가 끝나, 모두 통과하면 하루를 기다리지 않는다
   finished: boolean
+  // 이 워크트리에서 일하던, 끊기거나 실패한 dispatch(temp-judge.ts 의 cutDispatches). worker 목록을 읽지 못했으면 null
+  cut: string[] | null
   // 지우면 되찾을 수 없는 커밋과, 원격에 있는지 확인하지 못한 커밋(temp-commits.ts 의 LocalCommits)
   left: string[]
   rest: string[]
@@ -333,7 +335,7 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
       path,
       branch,
       tip,
-      temp: candidate.temp ? { record: null, finished: false, left: [], rest: [], autostash: null, unread: null } : null,
+      temp: candidate.temp ? { record: null, finished: false, cut: null, left: [], rest: [], autostash: null, unread: null } : null,
       heads: [],
       stuck: [],
       checks,
@@ -377,6 +379,7 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
         if (!matched.ok) checks.liveWorker = unknown(matched.reason)
         else {
           mine = matched.value
+          if (temp) temp.cut = cutDispatches(repo, [...dispatches, ...mine.map((row) => String(row.dispatchId ?? "?"))], workers.value)
           const live = mine.filter(isLive)
           checks.liveWorker = live.length ? block(`살아 있는 dispatch (${live.map((row) => String(row.dispatchId ?? "?")).join(", ")})`) : PASS
         }

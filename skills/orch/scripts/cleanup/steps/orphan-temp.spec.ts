@@ -133,6 +133,44 @@ describe("REQ10: 생성 기록이 있는 임시 워크트리", () => {
     assert.ok((await kept()).would_delete_at)
   })
 
+  for (const [ending, until] of Object.entries({ "PR 이 머지됐어도": { pr: 7 }, "dispatch 가 completed 여도": { dispatch: "ctx_made" } })) {
+    test(`${ending}, 그 자리의 다른 dispatch 가 끊기거나 실패, 포기로 닫혔으면 처음 본 때부터 하루를 기다린다`, async () => {
+      const here = (dispatch: string, over: Row = {}) => row(dispatch, { resource: { worktreeId: `x::${PATH()}` }, ...over })
+      const completed = { dispatchStatus: "completed", workerState: "succeeded", projection: {} }
+      fx.prViews["7"] = { state: "MERGED" }
+      const path = recordTemp(plainTemp(), until)
+      const made = row("ctx_made", completed)
+      fx.allWorkers = [made, here("ctx_ok", completed)]
+      assert.ok((await kept()).would_delete_at, "끝난 worker 만 있으면 기다리지 않는다")
+      for (const detail of ["terminal_missing", "process_exited", "settled", "process_stopped", "abandoned"]) {
+        ageTemps()
+        fx.allWorkers = [here(`ctx_${detail}`, { workerState: "stopped", projection: { stage: { detail } } }), made]
+        const first = await kept()
+        assert.deepEqual([first.verdict, first.would_delete_at], ["delete", undefined], detail)
+        assert.equal((await kept()).would_delete_at, undefined, "하루가 지나기 전에는 다시 봐도 같다")
+        ageTemps()
+        assert.ok((await kept()).would_delete_at, detail)
+      }
+      // 띄운 기록은 있는데 Orca 목록에 없는 것도 끝난 것인지 모른다
+      fx.allWorkers = [made]
+      inWorld(() => recordLaunch(fx.repo, { dispatch: "ctx_gone", terminal: null, worktree: path, run: null, branch: "" }))
+      assert.equal((await kept()).would_delete_at, undefined)
+    })
+  }
+
+  test("끊긴 dispatch 를 새 dispatch 가 이어받아 completed 로 끝났으면 기다리지 않고, 이어받은 것도 끊겼으면 기다린다", async () => {
+    recordTemp(plainTemp())
+    fx.prViews["7"] = { state: "MERGED" }
+    const here = (dispatch: string, over: Row = {}) => row(dispatch, { resource: { worktreeId: `x::${PATH()}` }, ...over })
+    inWorld(() => recordDispatchLink(fx.repo, "ctx_1", "ctx_2"))
+    fx.allWorkers = [here("ctx_2", { dispatchStatus: "completed", workerState: "succeeded", projection: {} }), here("ctx_1")]
+    assert.ok((await kept()).would_delete_at)
+    fx.allWorkers = [here("ctx_2"), here("ctx_1")]
+    assert.equal((await kept()).would_delete_at, undefined)
+    fx.allWorkers = [here("ctx_2", working), here("ctx_1")]
+    assert.equal(await judge(), undefined, "살아 있으면 주인이다")
+  })
+
   test("이어 띄운 dispatch 가 살아 있으면 하루가 지나도 남기고, 이어 띄운 기록을 읽지 못하면 모름이다", async () => {
     recordTemp(plainTemp(), { dispatch: "ctx_1" })
     fx.allWorkers = [row("ctx_1"), row("ctx_2"), row("ctx_3", working)]
