@@ -5,6 +5,7 @@
 | ID | 원칙 | 주제 |
 | --- | --- | --- |
 | [REFACTORING_001](REFACTORING_001.md) | 준비를 위한 리팩터링 (Preparatory Refactoring) | 다음 변경을 쉽게 만드는 선행 구조 개선 |
+| [REFACTORING_002](REFACTORING_002.md) | 닫힌 종류는 enum으로 두기 (Enums for Closed Sets of Values) | 여러 곳에 흩어져 함께 바뀌는 글자 상수를 타입으로 모으기 |
 
 ## 등록 규칙
 
