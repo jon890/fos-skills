@@ -87,8 +87,9 @@ const OPEN_ANSWERS = new Set(["", "미정", "tbd", "?", "-"])
 const UNDECIDED =
   /^(?:아직\s*)?(?:(?:미정|미결정|미확정|tbd)(?:이다|임|입니다)?|(?:추후|차후|이후|나중)에?\s*(?:결정|확정|논의|협의|정)(?:한다|함|합니다|하기로\s*(?:함|한다)|할\s*예정|\s*예정|\s*필요)?|아직\s*(?:정|결정|확정)하지\s*(?:않음|않았다|못함|못했다))$/i
 const PENDING = /^(.*?)(?:(?:논의|검토|협의|확인|조율|조사|문의|결정|확정|답변)\s*(?:중|필요|대기|예정)|(?<=에서|후|후에|뒤|뒤에)\s*(?:결정|확정|논의|협의|정))(?:이다|임|입니다|한다|함)?$/
-// 정하는 중이라는 메모 앞에 임시로 쓸 값이 있으면(`200 으로 두고 출시 후 확정`) 그 값이 답이다
-const INTERIM = /(?:고|며|되|면|을|를|로|은|는)(?=\s|$)|(?<![0-9-])[0-9]+(?![0-9]*[-월일년])|유지|기본|우선|일단|임시|현행|그대로/
+// 메모의 앞부분이 누가, 언제, 어디서 정하는지만 말할 때 정하는 중으로 본다. `지금처럼 출시 후 확정` 처럼 다른 말이 있으면 임시로 쓸 답이다
+const PROCESS_WORD =
+  /^(?:(?:다음|이번|추후|차후|이후|나중|아직|현재|주|달|분기|회의|미팅|리뷰|검토|논의|협의|확인|조율|조사|답변|결과|일정|기획|디자인|디자이너|정책|법무|보안|운영|개발|사용자|고객|담당|작성자|팀|PM|PO|출시|배포|오픈|릴리스|내일|모레|[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]+[년월일])(?:팀|자)?(?:에서|에게|에|와|과|랑|의|까지|후에?|뒤에?|때)?|후에?|뒤에?|때)$/i
 const CONFIRMED = pyre(/^확인:\s*(\p{Nd}{4}-\p{Nd}{2}-\p{Nd}{2})\s*$/u)
 const NO_DECISION = pyre(/^-?\s*없음:\s*\S[^\n]*$/)
 const SOURCE_PATH = /(?<![\p{L}\p{N}_/])src\/|(?<![\p{L}\p{N}_.-])[\p{L}\p{N}_.-]+\.(?:[cm]?[jt]sx?|java|kt|kts|py|go|rs|rb|cs|cpp|c|h|css|scss|vue|svelte|sql)(?![\p{L}\p{N}_.-])/u
@@ -152,7 +153,7 @@ function openAnswer(answer: string): boolean {
     .map(pyStrip)
   const pending = (note: string) => {
     const lead = PENDING.exec(note)?.[1]
-    return lead !== undefined && !INTERIM.test(lead)
+    return lead !== undefined && lead.split(/\s+/).every((word) => word === "" || PROCESS_WORD.test(word))
   }
   // `미정 논의 중` 처럼 구두점 없이 이어 쓴 메모다
   const joined = /^(?:미정|미결정|미확정|tbd)\s+(.+)$/i.exec(first)?.[1]
@@ -549,26 +550,19 @@ export function checkSpec(rawText: string, draft = false, warnings?: string[], p
   const requirements = found.get("요구사항과 인수 조건") ?? ""
   problems.push(...tableShapeProblems(text, "spec", scope))
   problems.push(...badIdRows(requirements, REQ_LIKE, ID, "REQ1", "REQ9", scope))
-  let columns = [1, 2]
+  let columns: number[] | undefined
   for (const cells of tableRows(requirements)) {
     if (cells.length === 0 || !ID.test(cells[0])) {
       // 우선순위 같은 열을 사이에 둔 표도 있어 머리 행의 이름으로 칸을 찾는다
-      const acceptance = cells.findIndex((cell, i) => i > 0 && cell.includes("인수 조건"))
-      if (acceptance > 0)
-        columns = [
-          Math.max(
-            1,
-            cells.findIndex((cell, i) => i > 0 && cell.startsWith("요구")),
-          ),
-          acceptance,
-        ]
+      const named = ["요구사항", "인수 조건"].map((name) => cells.findIndex((cell, i) => i > 0 && plainCell(cell).endsWith(name))).filter((column) => column > 0)
+      if (named.length) columns = named
       continue
     }
     const rid = cells[0]
     if (ids.includes(rid)) problems.push(`요구사항 ID 중복: ${rid}`)
     ids.push(rid)
     if (cells.length < 3 || !cells[1] || !cells[2]) problems.push(`${rid}: 요구사항과 인수 조건이 필요하다`)
-    for (const cell of new Set(columns.map((column) => cells[column] ?? "")))
+    for (const cell of new Set((columns ?? (cells.length === 3 ? [1, 2] : [])).map((column) => cells[column] ?? "")))
       if (/^(?:미정|tbd)$/i.test(cell)) problems.push(`${rid}: 요구사항이나 인수 조건을 정하지 않았다(${cell}). 사용자에게 묻고 확인할 수 있는 동작으로 적는다`)
   }
   if (ids.length === 0) problems.push("요구사항 표에 REQ1 같은 ID 와 인수 조건이 필요하다")

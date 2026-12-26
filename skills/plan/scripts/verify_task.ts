@@ -1116,7 +1116,7 @@ function unclearCwds(numbered: { line: number; command: Command; group: string }
       if (target === undefined || command[0] === "pushd" || /^[/~]|[$`]/.test(target)) unclear = true
       else cwd = posixNormpath(posixJoin(cwd, target))
       if (cwd.startsWith("..")) unclear = true
-    }
+    } else if (command.some((word) => word === "cd" || word === "pushd")) unclear = true // `{ cd web`, `then cd web`, `do cd $d` 다
     return unclear
   })
 }
@@ -1178,18 +1178,24 @@ function positionalFilter(command: Command, cwd: string, unclear: boolean): RunF
   return (rel) => paths.some((path) => (program === "pytest" ? pathCovers(rel, path, unclear) : patternCovers(rel, path, program === "jest")) || globOverlaps(rel, path))
 }
 
+// 되풀이하는 묶음과 별표가 많은 패턴은 끝나지 않을 수 있다. 맞춰 보지 않고 받는다
+const tooManyRepeats = (pattern: string) => /\)[*+?{]/.test(pattern) || (pattern.match(/\*+|\+/g)?.length ?? 0) > 3
+
 // 셸이 푼 `src/a*` 는 파일일 수도 폴더일 수도 있어 경로의 앞부분과도 맞춰 본다
-const globCovers = (rel: string, path: string) => isGlob(path) && rel.split("/").some((_, i, parts) => matches(parts.slice(0, i + 1).join("/"), path))
+const globCovers = (rel: string, path: string) => isGlob(path) && (tooManyRepeats(path) || rel.split("/").some((_, i, parts) => matches(parts.slice(0, i + 1).join("/"), path)))
 const pathCovers = (rel: string, path: string, anywhere: boolean) => `${rel}/`.startsWith(`${path}/`) || globCovers(rel, path) || (anywhere && `/${rel}/`.includes(`/${path}/`))
 
 // 정규식은 jest 만 받는다. vitest 는 글자 그대로 비교한다
 function patternCovers(rel: string, pattern: string, regex: boolean): boolean {
   if (rel.toLowerCase().includes(pattern.toLowerCase()) || globCovers(rel, pattern)) return true
   if (!regex) return false
-  // 읽지 못한 패턴은 막는 근거가 되지 않는다. 되풀이하는 묶음과 별표가 많은 패턴은 끝나지 않을 수 있어 돌리지 않는다
-  if (/\)[*+?{]/.test(pattern) || (pattern.match(/[*+]/g)?.length ?? 0) > 4) return true
+  // 읽지 못한 패턴은 막는 근거가 되지 않는다
+  if (tooManyRepeats(pattern)) return true
   try {
-    return new RegExp(pattern, "i").test(`/${rel}`)
+    // jest 30 은 rootDir 기준 상대 경로에도 맞춰 본다. rootDir 를 모르므로 `^src/auth` 를 모든 폴더 경계에서 본다
+    const regexp = new RegExp(pattern, "i")
+    const parts = rel.split("/")
+    return regexp.test(`/${rel}`) || parts.some((_, i) => regexp.test(parts.slice(i).join("/")))
   } catch {
     return true
   }
@@ -1207,9 +1213,27 @@ function globOverlaps(rel: string, path: string): boolean {
 function scriptFilter(command: Command, cwd: string, entries: Entry[], repo: string, depth = 0): RunFilter | null {
   const inner = scriptCall(command, repo, cwd, depth)
   if (inner === null || !testCommand(inner, entries, repo, cwd)) return null
-  const paths = testSubcommandPaths(inner, cwd, entries, repo)?.paths ?? []
-  if (paths.length) return (rel) => paths.some((path) => pathCovers(rel, path, false))
+  const { paths = [], unresolved = [] } = testSubcommandPaths(inner, cwd, entries, repo) ?? {}
+  if (unresolved.length) return null
+  // Playwright 와 bun 의 인자는 경로의 일부만 맞아도 되는 패턴이라 옮긴 폴더를 뗀 꼴로도 맞춰 본다
+  const pattern = (path: string) => (cwd && path.startsWith(`${cwd}/`) ? path.slice(cwd.length + 1) : path).replace(/(?::\d+)+$/, "")
+  if (paths.length) return (rel) => paths.some((path) => pathCovers(rel, path, false) || patternCovers(rel, pattern(path), true))
   return positionalFilter(unwrap(inner), cwd, false) ?? scriptFilter(inner, cwd, entries, repo, depth + 1)
+}
+
+// 테스트를 돌리지 않는 것이 분명한 도구나 스크립트 이름이다
+const CHORE = /^(?:(?:lint|format|fmt|type-?check|types|build)(?:[:.-].*)?|install|i|ci|tsc|eslint|prettier|stylelint|oxlint|oxfmt|biome)$/
+
+// 테스트 실행으로 읽지 못했지만 테스트를 돌릴 수도 있는 명령이면 true 다. `just test`, `timeout 600 pnpm test`, `make ci` 가 그 예다
+function mayRunTests(command: Command, cwd: string, repo: string): boolean {
+  const direct = unwrap(command)
+  if (!direct.length || skipsExecution(direct, repo, cwd)) return false
+  const program = pathName(direct[0])
+  if (program === "docker" || program === "kubectl") return true
+  if (NON_TEST.has(program)) return false
+  if (!VALUE_OPTIONS.has(program)) return !CHORE.test(program)
+  const rest = positional(program, direct.slice(1)).filter((arg) => !["run", "run-script", "exec"].includes(arg))
+  return rest.length > 0 && !CHORE.test(rest[0])
 }
 
 // bun 1.3.5 실측이다. `./`, `../`, `/` 로 시작하지 않는 인자는 경로가 아니라 파일 이름 필터다.
@@ -1489,6 +1513,17 @@ const FAILING = new Set(["exit", "return", "false", "test", "[", "[[", "set", "s
 // stops 는 테스트가 실패하면 `exit 1` 로 셸을 끝낸다는 뜻이고, records 는 결과를 변수나 break 로 남겨 뒤에서 볼 수 있다는 뜻이다
 type Outcome = { test: boolean; ok: boolean; quiet: boolean; blank: boolean; stops: boolean; records: boolean }
 const QUIET: Outcome = { test: false, ok: false, quiet: true, blank: false, stops: false, records: false }
+// 실패나 성공을 뒤에서 볼 수 있게 남기는 명령이다. `ok=1`, `errors+=1`, `((failed++))`, `export FAILED=1`, `touch .failed` 가 그 예다
+const recordsResult = (command: Command) =>
+  ["break", "continue", "touch", "tee", "let"].includes(command[0]) ||
+  /^[A-Za-z_]\w*(?:\[[^\]]*\])?(?:\+\+|--|[-+]?=)/.test(command[0]) ||
+  (["export", "declare", "local", "readonly", "typeset"].includes(command[0]) && command.some((word) => word.includes("=")))
+// 테스트가 실패한 자리에서 셸이 멈추게 하는 명령이다
+const stopsOnError = (command: Command) => (command.includes("set") && command.some((word) => /^-[A-Za-z]*e[A-Za-z]*$|^errexit$/.test(word))) || (command.includes("trap") && command.includes("ERR"))
+// 앞의 테스트를 다시 돌리는 명령이다. 마지막 실행이 결과를 정한다
+const LAST_FAILED = new Set(["--lf", "--last-failed", "--onlyFailures"])
+const rerunOf = (earlier: Command, later: Command) =>
+  earlier.join(" ") === later.join(" ") || (runnerCall(unwrap(earlier))[0] === runnerCall(unwrap(later))[0] && later.some((word) => LAST_FAILED.has(word)))
 const failingExit = (command: Command) => ["exit", "return"].includes(command[0]) && command[1] !== "0"
 
 // 한 줄에서 테스트의 실패가 줄의 종료 코드에 남지 않는지 본다.
@@ -1496,7 +1531,7 @@ const failingExit = (command: Command) => ["exit", "return"].includes(command[0]
 // `테스트 || 늘 성공하는 명령` 과 `테스트; true` 를 찾는다. 괄호와 중괄호 묶음, 앞에 다른 명령이 있는 줄도 읽는다.
 // `|| { echo 실패; exit 1; }`, `|| failed=1`, 뒤에 `exit 1` 이 이어지는 줄은 실패를 알리므로 막지 않는다.
 // `; echo` 는 `echo $?` 로 결과를 보여 주는 때가 많아 막지 않는다. 읽지 못한 줄은 막지 않는다
-function hidesFailure(line: string, isTestRun: (command: Command, cwd: string) => boolean, errexit: boolean): boolean {
+function hidesFailure(line: string, isTestRun: (command: Command, cwd: string) => boolean, errexit: boolean, later: Command[]): boolean {
   if (!/\|\||;/.test(line)) return false
   let words: string[]
   try {
@@ -1513,6 +1548,7 @@ function hidesFailure(line: string, isTestRun: (command: Command, cwd: string) =
 
   const list = (close: string): Outcome => {
     const result: Outcome = { ...QUIET }
+    let recorded = false
     while (at < words.length && words[at] !== close) {
       if ([";", "&", ";;"].includes(words[at])) {
         at++
@@ -1525,14 +1561,16 @@ function hidesFailure(line: string, isTestRun: (command: Command, cwd: string) =
       result.test = part.blank ? false : result.test || part.test
       result.records = result.test && (result.records || part.records)
       result.stops ||= part.stops
+      recorded ||= part.records
       result.ok = part.ok
       result.quiet &&= part.quiet
       result.blank = part.blank
     }
     at++
     // 괄호 묶음의 exit 는 묶음만 끝내므로 묶음의 실패로 남는다
+    if (close === ")" && result.stops) recorded = false
     if (close === ")") Object.assign(result, { test: result.test || result.stops, stops: false })
-    return { ...result, ok: result.ok && result.quiet, blank: false }
+    return { ...result, ok: result.ok && result.quiet, blank: false, records: recorded }
   }
 
   const chain = (): Outcome => {
@@ -1548,7 +1586,8 @@ function hidesFailure(line: string, isTestRun: (command: Command, cwd: string) =
         quiet: left.quiet && right.quiet,
         blank: false,
         stops: left.stops || right.stops,
-        records: left.records || right.records,
+        // `|| 알림` 처럼 실패했을 때 따로 하는 일이 있으면 그 명령이 실패를 남길 수 있다
+        records: left.records || right.records || (or && !right.ok && !right.test),
       }
     }
     return left
@@ -1590,15 +1629,18 @@ function hidesFailure(line: string, isTestRun: (command: Command, cwd: string) =
     const blank = ok && !["echo", "printf"].includes(command[0])
     const test = isTestRun(command, commandCwds(commands).at(-1)!)
     if (test) tests.add(commands.length - 1)
+    // 성공하면 끝내는 `테스트 && exit 0 || echo 재시도` 는 다음 줄이 실패를 알릴 수 있다
+    const records = recordsResult(command) || (later.length > 0 && ["exit", "return"].includes(command[0]))
     const quiet = ok || (NON_TEST.has(pathName(command[0])) && !FAILING.has(command[0]))
-    return { test, ok, quiet, blank, stops: failingExit(command), records: ["break", "continue"].includes(command[0]) }
+    return { test, ok, quiet, blank, stops: failingExit(command), records }
   }
 
   list("")
   // 같은 테스트를 다시 돌리는 줄은 마지막 실행이 결과를 정한다
   const ends = commands.findLastIndex(
-    (command, i) => command[0] === "false" || failingExit(command) || (tests.has(i) && [...tests].some((earlier) => earlier < i && commands[earlier].join(" ") === command.join(" "))),
+    (command, i) => command[0] === "false" || failingExit(command) || (tests.has(i) && [...tests].some((earlier) => earlier < i && rerunOf(commands[earlier], command))),
   )
+  if ([...tests].some((i) => later.some((command) => rerunOf(commands[i], command)))) return false
   return hidden.some((index) => index > ends)
 }
 
@@ -2333,10 +2375,12 @@ export function checkPhasePrompt(
   for (const { language, body } of codeBlocks(validation)) {
     if (!SHELL.has(language)) continue
     warnings.push(...exitCodeMasking(path, body))
-    const errexit = ERREXIT.test(body)
+    const lines = logicalLines(body)
+    const block = lines.map((line) => commandsOf(`\`\`\`bash\n${line}\n\`\`\``))
+    const errexit = block.flat().some(stopsOnError)
     const pipefail = pyre(/set\s+-[A-Za-z]*o\s+pipefail/).test(body)
-    for (const line of logicalLines(body)) {
-      if ((pyre(/\|\|\s*(?:true|:|exit\s+0)(?:\s|;|$)/).test(line) && runs(line.split("||")[0])) || hidesFailure(line, isTestRun, errexit))
+    for (const [i, line] of lines.entries()) {
+      if ((pyre(/\|\|\s*(?:true|:|exit\s+0)(?:\s|;|$)/).test(line) && runs(line.split("||")[0])) || hidesFailure(line, isTestRun, errexit, block.slice(i + 1).flat()))
         out.push(`${path} — 테스트 실패를 무시하는 명령: ${pyStrip(line)} (테스트가 실패하면 줄도 실패하게 테스트 뒤의 \`|| true\`, \`|| echo\`, \`; true\` 같은 꼬리를 뺀다)`)
       const pipes = line.split(/(?<!\|)\|(?!\|)/)
       if (!pipefail && pipes.length > 1 && pyre(/^\s*tee(?![\p{L}\p{N}_])/u).test(pipes.at(-1)!) && runs(pipes[0])) {
@@ -2392,7 +2436,8 @@ export function checkPhasePrompt(
   // 실행기를 바로 부르거나 옮긴 폴더의 스크립트로 부른 명령이 위치 인자로 정한 범위다. 범위를 정하지 않은 명령은 null 이다
   const unclear = unclearCwds(numbered)
   const filters = commands.flatMap((command, i) => {
-    if (!testCommand(command, entries, repo, cwds[i])) return []
+    // 테스트를 돌릴 수도 있는 다른 명령이 있으면 작업 항목의 테스트를 실행하지 않는다고 단정하지 않는다
+    if (!testCommand(command, entries, repo, cwds[i])) return mayRunTests(command, cwds[i], repo) ? [null] : []
     if (!testCommand(command, entries, repo)) return [unclear[i] ? null : scriptFilter(command, cwds[i], entries, repo)]
     const direct = unwrap(command)
     if (VALUE_OPTIONS.has(pathName(direct[0]))) return [null]

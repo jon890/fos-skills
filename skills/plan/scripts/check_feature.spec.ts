@@ -439,6 +439,7 @@ test("정하지 않았다는 말로 시작하고 다른 답이 없는 결정의 
     "미정(다음 회의에서 결정)",
     "미정(2026-12-30 결정 예정)",
     "미정(배포 후 결정)",
+    "미정(사용자 확인 뒤 정함)",
     "미정(답변 대기)",
     "미정 [논의 중]",
     "*미정*",
@@ -470,6 +471,9 @@ test("정하지 않았다는 말로 시작하고 다른 답이 없는 결정의 
     "미정 - 우선 200 을 쓰고 추후 확정",
     "추후 결정(출시 때는 200 으로 두고 검토 예정)",
     "미정 항목 확인 필요",
+    "미정(알림 없이 출시 후 확정)",
+    "미정(지금처럼 출시 후 확정)",
+    "미정(관리자만 허용 후 확정)",
   ])
     assert.equal(answered(answer).code, 0, `${answer}\n${answered(answer).stdout}`)
 })
@@ -487,6 +491,9 @@ test("칸 전체가 미정인 요구사항과 인수 조건만 막는다", () =>
   const table = (header: string, cells: string) => check(edited(VALID_REQ, /\| ID \| 요구사항[\s\S]*?부작용 없음 \|\n/, `${header}\n|${" --- |".repeat(header.split("|").length - 2)}\n${cells}\n`))
   refused(table("| ID | 요구사항 | 순서 | 인수 조건 |", "| REQ1 | 취소 | 1 | 미정 |"), /REQ1: 요구사항이나 인수 조건을 정하지 않았다/)
   assert.equal(table("| ID | 요구사항 | 순서 | 인수 조건 |", "| REQ1 | 취소 | 미정 | 멈춘다 |").code, 0)
+  refused(table("| ID | 우선순위 | **기능 요구사항** | 인수 조건 |", "| REQ1 | 1 | 미정 | 멈춘다 |"), /REQ1: 요구사항이나 인수 조건을 정하지 않았다/)
+  for (const header of ["| ID | 우선순위 | 기능 요구사항 | 인수 조건 |", "| ID | 우선순위 | **요구사항** | 인수 조건 |"]) assert.equal(table(header, "| REQ1 | 미정 | 취소 | 멈춘다 |").code, 0, header)
+  assert.equal(table("| ID | 요구사항 | 우선순위 | 완료 조건 |", "| REQ1 | 취소 | 미정 | 멈춘다 |").code, 0)
   assert.equal(table("| ID | 요구사항 | 인수 조건 | 담당 |", "| REQ1 | 취소 | 멈춘다 | 미정 |").code, 0)
 })
 
