@@ -9,12 +9,15 @@
 // 실행 설정은 새 dispatch 의 실제 값, 앞 기록 순으로 물려받고 보드와 worker-launched 이벤트도 갱신한다.
 // delivered 영수증은 새 Task 없이 전달된 것으로 0 이다. 다른 불완전 영수증은 전송 사실과 값을 알리고 5 다.
 // 새 터미널 조회나 기록 쓰기 실패는 경고만 내며 이미 전달된 일을 다시 띄우지 않는다.
-// 보내는 동안 이어 띄우기와 다시 띄우기의 잠금을 쥔다(lib/launch/resume-lock.ts). 그 명령이 돌고 있거나 같은 Task 나 앞서 보낸 후속 지시의 Task 를 다른 dispatch 가 이어받아 살아 있으면 보내지 않고 5 다. 지시서 없이 본문만 보낼 때도 같다.
+// 보내는 동안 이어 띄우기와 다시 띄우기의 잠금을 쥔다(lib/launch/resume-lock.ts). 그 명령이 돌고 있거나 같은 Task 나 앞서 보낸 글로 이어진 dispatch 의 Task 를 다른 dispatch 가 이어받아 살아 있으면 보내지 않고 5 다. 지시서 없이 본문만 보낼 때도 같다.
+// 이어진 dispatch 는 띄우기 이력(launch-history)과 연결 기록(dispatch-links)을 함께 따라가 찾는다. 짧은 글로 생긴 dispatch 는 연결 기록에만 있다.
+// 활성 worker 에게 보내는 사이 그 worker 가 끝나 새 dispatch 가 생겨도 영수증을 보고 연결을 기록한다.
+// 잠금과 기록은 worker 워크트리의 저장소에 두고, 워크트리를 모르거나 없어졌으면 부른 쪽의 저장소에 둔다(recordPlace).
 // 그 지시서가 띄우기를 기다리고 있었으면 전달을 확인한 뒤 대기 항목을 뺀다(클라우드를 켰거나 도는 작업이 있는 저장소). 확인하지 못하면 그대로 둔다.
 // 후속 지시가 갔는지 모르면(4, 보내기 시작한 뒤의 시한, 읽지 못한 응답, 불완전한 영수증) 같은 지시서의 대기 항목을 남긴 채 자동으로 띄우지 않게 하고(대기 항목의 held), 확인한 뒤 버리거나 띄우는 명령을 한 번 알린다(holdWaits). 거절당한 지시의 항목은 그대로 둔다. 전달을 확인하면 앞서 붙잡은 항목을 뺀다.
 // send 거절 때만 launch-worker 로 내려간다. 재사용 터미널의 agent_unconfigured 는 소유 확인 뒤 새 터미널로 복구한다.
 // --spec 없이 끝난 dispatch 에 보내는 본문은 질문 답이 아니면 작업 중인 화면에만 send 한다.
-// 이 경로는 후속 Task 가 되지만 지시서가 없어 띄우기 기록을 남기지 못한다는 경고를 stderr 에 낸다.
+// 이 경로는 후속 Task 가 되지만 지시서가 없어 띄우기 기록을 남기지 못한다는 경고를 stderr 에 낸다. 영수증에 메시지 id 와 dispatch 가 모두 없으면 갔는지 몰라 SENT 없이 5 다.
 // 보낼 Run 은 worker-show 가 알려 준 dispatch 의 Run 이다. --run 과 다르면 dispatch 의 Run 으로 보내고 알린다(Orca 는 다른 Run 이면 dispatch_run_mismatch 로 거절한다).
 // 코디네이터의 Run(run-current)이 dispatch 의 Run 과 다르면 다른 세션의 worker 다. 이때는 `--from run:<run>` 을 붙이지 않고,
 // 그 Run 에 묶여야 읽는 `check --run` 대신 inbox 로 후보를 읽는다. check 가 consumer_fenced 로 막혀도 같은 방법으로 내려간다.
@@ -89,7 +92,7 @@ import { sendOrder } from "../lib/cloud/resend.ts"
 import { launchHistory, recordHistory } from "../lib/launch/launch-history.ts"
 import { artifactBoardId, registerBoard, specItemId } from "../lib/board/board.ts"
 import { launchBoardNotice } from "../lib/board/board-window.ts"
-import { recordDispatchLink } from "../lib/board/dispatch-links.ts"
+import { dispatchLinks, recordDispatchLink } from "../lib/board/dispatch-links.ts"
 import { fire } from "../lib/coordinator/events.ts"
 import { defaultBase, git, mainCheckout } from "../lib/git.ts"
 import { recipientOf, senderOf, threadOf } from "../core/message-fields.ts"
@@ -282,7 +285,39 @@ function describe(dispatchId: string): Described {
   return { status: dispatch.status, handle, worktree, runId: String(dispatch.runId || ""), taskId: String(dispatch.taskId || ""), settings }
 }
 
-// 같은 Task 나, 이 dispatch 에 보낸 후속 지시의 Task 를 이어받아 살아 있는 다른 dispatch. 없으면 null.
+// start 와 한 worker 로 이어진 dispatch 들. 후속 지시와 다시 띄우기는 띄우기 이력의 retry_of 에, 짧은 글로 생긴 dispatch 와 이어 띄우기는 연결 기록에 남아 함께 따라간다.
+// tasks 는 이력이 아는 dispatch 의 Task 다. unread 는 빠진 것이 있을 수 있는 이유다
+type Line = { dispatches: Set<string>; tasks: Map<string, string>; unread: string[] }
+
+function workerLine(repo: string, start: string): Line {
+  const line: Line = { dispatches: new Set([start]), tasks: new Map(), unread: [] }
+  const steps: { before: string; after: string }[] = []
+  try {
+    for (const row of launchHistory(repo)) {
+      if (row.task) line.tasks.set(row.dispatch, row.task)
+      if (row.retry_of) steps.push({ before: row.retry_of, after: row.dispatch })
+    }
+  } catch (e) {
+    line.unread.push(`띄우기 이력을 읽지 못해 앞서 보낸 후속 지시가 아직 도는지는 확인하지 못했다: ${(e as Error).message}`)
+  }
+  let broken: (string | null)[] = []
+  try {
+    const saved = dispatchLinks(repo)
+    steps.push(...saved.links)
+    broken = saved.broken
+  } catch (e) {
+    line.unread.push(`이어 띄운 기록을 읽지 못해 이어진 dispatch 가 아직 도는지는 확인하지 못했다: ${(e as Error).message}`)
+  }
+  const { dispatches } = line
+  for (let size = 0; size !== dispatches.size;) {
+    size = dispatches.size
+    for (const { before, after } of steps) if (dispatches.has(before)) dispatches.add(after)
+  }
+  if (broken.some((before) => before === null || dispatches.has(before))) line.unread.push("이어 띄운 기록에 손상된 줄이 있어 이어진 dispatch 를 모두 확인하지는 못했다")
+  return line
+}
+
+// 같은 Task 나, 이 dispatch 에 보낸 글로 이어진 dispatch 의 Task 를 이어받아 살아 있는 다른 dispatch. 없으면 null.
 // 끝난 dispatch 에 후속 지시를 보내면 Orca 가 그 세션을 새 터미널에서 다시 연다. 이미 이어 띄운 worker 가 있으면 한 세션이 두 터미널에서 돈다
 function newerDispatch(repo: string, dispatchId: string, task: string): string | null {
   const live = (of: string): string | null => {
@@ -291,19 +326,25 @@ function newerDispatch(repo: string, dispatchId: string, task: string): string |
   }
   const own = task ? live(task) : null
   if (own) return own
-  // 후속 지시마다 새 Task 가 생긴다. 띄우기 이력은 시간순이라 한 번 훑으면 후속의 후속까지 모인다
-  const line = new Set([dispatchId])
+  // 후속 지시마다 새 Task 가 생긴다
+  const line = workerLine(repo, dispatchId)
+  for (const reason of line.unread) err(`경고: ${reason}`)
   const tasks = new Set<string>()
-  let history: ReturnType<typeof launchHistory> = []
-  try {
-    history = launchHistory(repo)
-  } catch (e) {
-    err(`경고: 띄우기 이력을 읽지 못해 앞서 보낸 후속 지시가 아직 도는지는 확인하지 못했다: ${(e as Error).message}`)
-  }
-  for (const row of history) {
-    if (!row.retry_of || !line.has(row.retry_of)) continue
-    line.add(row.dispatch)
-    if (row.task && row.task !== task) tasks.add(row.task)
+  for (const dispatch of line.dispatches) {
+    if (dispatch === dispatchId) continue
+    let of = line.tasks.get(dispatch)
+    // 짧은 글로 생긴 dispatch 는 이력에 없어 Task 를 모른다. Orca 에 묻는다
+    if (!of) {
+      try {
+        const shown = describe(dispatch)
+        if (ACTIVE.has(String(shown.status))) return dispatch
+        of = shown.taskId
+      } catch (e) {
+        if (!(e instanceof OrcaFailed)) throw e
+        if (!e.rejected) err(`경고: 이어 띄운 ${dispatch} 를 읽지 못해 아직 도는지는 확인하지 못했다: ${oneLine(e.message)}`)
+      }
+    }
+    if (of && of !== task) tasks.add(of)
   }
   for (const of of tasks) {
     try {
@@ -535,9 +576,7 @@ function acknowledgeDecision(id: string, run: string, dispatch: string, handle: 
 }
 
 // reply 할 곳이 없을 때 그 dispatch 에 새 메시지로 보낸다. 제목은 본문 첫 줄이다
-const sendNew = (dispatchId: string, body: string, run: string): string => sentId(sendNewResult(dispatchId, body, run))
-
-function sendNewResult(dispatchId: string, body: string, run: string): Json {
+function sendNew(dispatchId: string, body: string, run: string): Json {
   const subject = Array.from(body.split("\n")[0].trim()).slice(0, SUBJECT_MAX).join("") || "코디네이터 후속 지시"
   const base = ["orchestration", "send", ...(run ? ["--run", run] : []), "--to", `dispatch:${dispatchId}`, "--subject", subject, "--body", body]
   return sendAsResult(base, run)
@@ -624,13 +663,17 @@ function followUpSpec(file: string, repo: string, note = ""): { text: string; li
 type FollowUpVerification = { repo: string; branch: string; number: string }
 
 function registerFollowUp(a: Args, prior: Described, text: string): FollowUpVerification | null {
-  const repo = prior.worktree || current().cwd
+  const repo = recordPlace(prior.worktree)
   const number = randomUUID()
   const done = registerSpec(repo, a.spec!, text, number, prior.worktree ? { terminal: prior.handle || null, worktree: prior.worktree } : undefined)
   if (!done) return null
   for (const warning of oldQueueWarnings(repo, done.branch, done.pr)) err(withNext(warning.text, warning.next))
   return done.verify ? { repo, branch: done.branch, number } : null
 }
+
+// 잠금과 기록을 둘 저장소의 폴더. 워크트리를 모르거나 없어졌으면 그 경로 아래에 쓸 수 없어 부른 쪽의 저장소를 쓴다.
+// 잠금과 기록이 갈리면 다음 보내기가 앞서 보낸 지시를 찾지 못한다
+const recordPlace = (worktree: string): string => (existsSync(worktree) ? worktree : current().cwd)
 
 // 워크트리가 지금 연 브랜치. 브랜치를 적지 않은 검증 지시서의 기록에 쓴다. 비워 두면 어느 브랜치의 일이었는지 몰라 그 worker 의 결과를 받지 못한다
 const workingBranch = (worktree: string): string => (worktree ? git(worktree, ["branch", "--show-current"]).stdout.trim() : "")
@@ -676,6 +719,14 @@ function linkFollowUp(repo: string, from: string, dispatch: string): void {
   }
 }
 
+// 지시서 없이 보낸 글의 영수증에 새 dispatch 가 있으면 앞 dispatch 에 잇고, 맡고 있던 검증도 넘긴다
+function followReceipt(from: string, receipt: Json, described: Described): void {
+  const repo = recordPlace(described.worktree)
+  const dispatch = String(receipt.dispatchId || "")
+  linkFollowUp(repo, from, dispatch)
+  keepVerifier(from, dispatch, described.handle, repo)
+}
+
 async function recordFollowUp(a: Args, prior: Described, run: string, receipt: Json, spec: ReturnType<typeof followUpSpec>, verification: FollowUpVerification | null): Promise<number> {
   if (receipt.delivery === "delivered") {
     // 끝난 dispatch 의 터미널이 이어서 일한다. 그 dispatch 는 Orca 에서 계속 끝나 있어 표시를 붙인다
@@ -693,7 +744,7 @@ async function recordFollowUp(a: Args, prior: Described, run: string, receipt: J
     )
     return 5
   }
-  const repo = prior.worktree || current().cwd
+  const repo = recordPlace(prior.worktree)
   linkFollowUp(repo, a.dispatch, dispatch)
   const inherited = readLaunch(repo, a.dispatch)
   const actual: Effective = { agent: null, model: null, effort: null }
@@ -1021,7 +1072,10 @@ async function send(argv: string[]): Promise<number> {
         wake = replied.sent || replied.target
       } else {
         // 답할 곳이 없다. worker 의 질문이 모두 이미 답해졌거나 worker 가 아직 아무것도 보내지 않았다
-        const sent = sendNew(a.dispatch, body, run)
+        const receipt = sendNew(a.dispatch, body, run)
+        const sent = sentId(receipt)
+        // 보내는 사이 worker 가 끝났으면 Orca 가 후속 Task 로 만든다
+        followReceipt(a.dispatch, receipt, described)
         const why = a.noReply ? "--no-reply 로" : targets.length === 0 ? "보낸 메시지가 없어" : "후보가 모두 이미 답한 question 이라"
         out(`sent: ${why} reply 대신 dispatch:${a.dispatch} 에 새 메시지로 보냈다 (${sent || "None"})`)
         if (!sent) {
@@ -1083,8 +1137,7 @@ async function send(argv: string[]): Promise<number> {
     // --spec 경로는 터미널이 닫혀 있어도 Orca 가 새 터미널로 다시 연다.
     if (a.spec && spec) {
       if (body) out("note: 끝난 dispatch 에는 --body 가 가지 않는다. 후속 지시는 --spec 지시서에 적어야 한다")
-      // 워크트리가 없어졌으면 그 경로 아래에 잠금을 만들 수 없다. 부른 쪽의 저장소에서 잡는다
-      const repo = mainCheckout(existsSync(described.worktree) ? described.worktree : current().cwd)
+      const repo = mainCheckout(recordPlace(described.worktree))
       const release = holdEnded(repo, a.dispatch, described.taskId)
       if (!release) return 5
       try {
@@ -1146,17 +1199,22 @@ async function send(argv: string[]): Promise<number> {
     try {
       const screen = workerOrcaJson(["terminal", "read", "--terminal", handle, "--screen"])
       if (classify(screenLines(screen)) === "working") {
-        const release = holdEnded(mainCheckout(existsSync(worktree) ? worktree : current().cwd), a.dispatch, described.taskId)
+        const release = holdEnded(mainCheckout(recordPlace(worktree)), a.dispatch, described.taskId)
         if (!release) return 5
-        let receipt: Json
+        let sent: string
         try {
-          receipt = sendNewResult(a.dispatch, body, run)
+          const receipt = sendNew(a.dispatch, body, run)
+          sent = sentId(receipt)
+          if (!sent && !receipt.dispatchId) {
+            // SENT 줄을 내면 부른 쪽(lib/distribution/relay.ts)이 전한 것으로 적는다
+            out(`send-to-worker: 새 메시지 id 를 받지 못해 끝난 ${a.dispatch} 에 갔는지 모른다. worker 화면을 확인한 뒤 필요할 때만 다시 보낸다`)
+            return 5
+          }
+          // 잠금을 풀기 전에 이어야 다음 보내기가 새 dispatch 를 본다
+          followReceipt(a.dispatch, receipt, described)
         } finally {
           release()
         }
-        const sent = sentId(receipt)
-        linkFollowUp(worktree || current().cwd, a.dispatch, String(receipt.dispatchId || ""))
-        keepVerifier(a.dispatch, String(receipt.dispatchId || ""), handle, worktree || current().cwd)
         err(`send-to-worker: 지시서 없이 후속 Task 로 보냈으므로 띄우기 기록에 남지 않는다: ${a.dispatch}`)
         out(`sent: 닫힌 dispatch:${a.dispatch} 에 새 메시지로 보냈다 (${sent || "None"})`)
         return 0

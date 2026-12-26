@@ -201,9 +201,10 @@ const SHOWN_FILES = 10
 const RELAUNCHED = /^LAUNCHED \S/m
 // 시작은 성공했지만 확인 시간이 넘은 경우도 자동 재전송하지 않는다. 살아 있는 worker 일 수 있다.
 const STALLED_START = /^STALLED-START \S+ \S+ .+/m
-// send-to-worker 의 5 가운데 Orca 가 보내기를 받아들였지만 영수증이 모자란 두 줄이다. 메시지 id 가 없거나(살아 있는 dispatch) 후속 Task 를 확인하지 못했다(끝난 dispatch).
+// send-to-worker 의 5 가운데 Orca 가 보내기를 받아들였지만 영수증이 모자란 두 줄이다. 메시지 id 가 없거나 후속 Task 를 확인하지 못했다(끝난 dispatch 의 --spec).
+// 앞 줄은 짧은 출력(FAIL)으로 부르는 lib/distribution/relay.ts 도 읽는다
 // 5 의 나머지(Orca 의 거절, 다른 dispatch 가 이어받음)와 종료 코드로는 가리지 못해 문구로 가린다
-const NO_RECEIPT = /^(?:send-to-worker: 새 메시지 id 를 받지 못해|note: 전송은 성공했지만 후속 Task 영수증을 확인하지 못했다)/m
+const NO_RECEIPT = /^(?:(?:send-to-worker:|FAIL) 새 메시지 id 를 받지 못해|note: 전송은 성공했지만 후속 Task 영수증을 확인하지 못했다)/m
 // send-to-worker 의 5 가운데 보내기 명령이 깨진 응답을 낸 것이다. 메시지는 이미 갔을 수 있다. 시간 초과와 Orca 가 이미 반영됐을 수 있다고 답한 것은 send-to-worker 가 4 로 알린다.
 // Orca 의 거절은 이유가 `runtime_unavailable: …` 처럼 밑줄이 든 오류 코드로 시작한다. `error: …` 같은 일반 글은 코드로 보지 않는다.
 const SEND_UNREAD = /^send-to-worker: orca orchestration send 실패:(?! [a-z][a-z0-9]*(?:_[a-z0-9]+)+(?:[: ]|$))/m

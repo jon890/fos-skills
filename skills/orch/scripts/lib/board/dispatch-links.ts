@@ -19,6 +19,18 @@ export function recordDispatchLink(repo: string, before: string, after: string):
 
 type Links = { links: Partial<DispatchLink>[]; broken: string[] }
 
+const BROKEN_BEFORE = /"before":"([^"]*)"/
+
+// 기록의 연결과 손상된 줄. 손상된 줄은 앞 dispatch 만 내고, 그것도 읽지 못했으면 null 이다. 파일을 읽지 못하면 던진다.
+// 띄우기 이력과 함께 따라가는 worker/send-to-worker.ts 가 쓴다
+export function dispatchLinks(repo: string): { links: { before: string; after: string }[]; broken: (string | null)[] } {
+  const { links, broken } = linksOf(savedText(stateFile(repo, FILE)) ?? "")
+  return {
+    links: links.flatMap(({ before, after }) => (before === undefined || after === undefined ? [] : [{ before, after }])),
+    broken: broken.map((line) => BROKEN_BEFORE.exec(line)?.[1] ?? null),
+  }
+}
+
 function linksOf(text: string): Links {
   const found: Links = { links: [], broken: [] }
   for (const line of text.split("\n")) {
@@ -45,7 +57,7 @@ export function followDispatch(repo: string, start: string): string[] {
     }
   }
   for (const line of broken) {
-    const before = /"before":"([^"]*)"/.exec(line)?.[1]
+    const before = BROKEN_BEFORE.exec(line)?.[1]
     if (before === undefined || chain.includes(before)) throw new Error(`이어 띄운 기록에 손상된 줄이 있다: ${stateFile(repo, FILE)}`)
   }
   return chain

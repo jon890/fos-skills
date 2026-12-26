@@ -39,6 +39,7 @@ import { assign, pass, putRecord, recordEvents, recordFile, request, stopped } f
 import { verifySpec, workSpec } from "../../tests/fixtures/verification-specs.ts"
 import { verificationState } from "../core/verification.ts"
 import type { VerificationEvent } from "../core/verifications.schema.ts"
+import { lostReason } from "../lib/pr/conflicts.ts"
 import { cliMain, sendToWorker, withInherit } from "./send-to-worker.ts"
 import type { SentResult } from "./send-to-worker.ts"
 import { splitNext } from "../lib/help/next.ts"
@@ -2695,6 +2696,180 @@ describe("Orca 후속 일과 기록", () => {
     assert.match(r.stdout, /^SENT ctx_1 msg_follow$/m)
   })
 
+  const busy = { terminals: [{ handle: "term_w" }], screen: ["✻ Cooking… (12s · esc to interrupt)"] }
+  const sentOnce = { message: { id: "msg_follow" }, delivery: "follow_up", dispatchId: "ctx_new", taskId: "task_new" }
+
+  test("짧은 글로 생긴 새 dispatch 가 살아 있으면 옛 dispatch 에 또 보내지 않고, 끝났으면 보낸다", async () => {
+    follow("follow_up", { ...busy, receipt: sentOnce })
+    assert.equal((await send("--body", "main 을 합쳐라")).code, 0)
+    for (const args of [
+      ["--body", "main 을 합쳐라"],
+      ["--spec", join(tmp, "next.md")],
+    ]) {
+      const again = await send(...args)
+      assert.equal(again.code, 5, both(again))
+      assert.match(again.stdout, /ctx_new 가 이어받아 일하고 있다/)
+    }
+    assert.equal(sent().length, 1)
+    const st = readState()
+    st.dispatches.ctx_new.dispatch.status = "completed"
+    state(st)
+    const ended = await send("--body", "main 을 합쳐라")
+    assert.equal(ended.code, 0, both(ended))
+    assert.equal(ended.stderr.match(/경고/), null, ended.stderr)
+    assert.equal(sent().length, 2)
+  })
+
+  // 연결 기록과 띄우기 이력에 나뉘어 적힌 것을 함께 따라간다
+  function linkedBefore(links: [string, string][], retries: [string, string][] = []): void {
+    mkdirSync(join(tmp, "orch/state"), { recursive: true })
+    writeFileSync(join(tmp, "orch/state/dispatch-links.jsonl"), links.map(([before, after]) => JSON.stringify({ at: "2026-12-01T00:00:00Z", before, after })).join("\n") + "\n")
+    const row = ([retry_of, dispatch]: [string, string]) => JSON.stringify({ dispatch, retry_of, task: `task_${dispatch.slice(4)}`, worktree: "/w/feat", run: "run_x", at: "2026-12-01T00:00:00Z" })
+    writeFileSync(join(tmp, "orch/state/launch-history.jsonl"), retries.map((pair) => `${row(pair)}\n`).join(""))
+  }
+  const shown = (id: string, status: string) => ({ [id]: { dispatch: { id, status, taskId: `task_${id.slice(4)}` } } })
+
+  test("짧은 글과 후속 지시서로 번갈아 이어진 뒤의 dispatch 가 살아 있어도 보내지 않는다", async () => {
+    for (const [links, retries, live] of [
+      [[["ctx_1", "ctx_a"]], [["ctx_a", "ctx_b"]], "ctx_b"],
+      [[["ctx_a", "ctx_b"]], [["ctx_1", "ctx_a"]], "ctx_b"],
+      // 이력은 앞의 이력이 아니라 나중에 읽은 연결로 이어질 수 있다
+      [
+        [["ctx_1", "ctx_b"]],
+        [
+          ["ctx_a", "ctx_c"],
+          ["ctx_b", "ctx_a"],
+        ],
+        "ctx_c",
+      ],
+    ] as [[string, string][], [string, string][], string][]) {
+      follow("follow_up", { latest_of: { [`task_${live.slice(4)}`]: { id: live, status: "running" } } })
+      const st = readState()
+      for (const id of ["ctx_a", "ctx_b", "ctx_c"]) Object.assign(st.dispatches, shown(id, id === live ? "running" : "completed"))
+      state(st)
+      linkedBefore(links, retries)
+      const r = await send("--spec", join(tmp, "next.md"))
+      assert.equal(r.code, 5, both(r))
+      assert.match(r.stdout, new RegExp(`${live} 가 이어받아 일하고 있다`))
+    }
+    assert.deepEqual(sent(), [])
+  })
+
+  test("짧은 글로 생긴 dispatch 가 끝났어도 그 Task 를 이어받은 dispatch 가 살아 있으면 보내지 않는다", async () => {
+    follow("follow_up", { latest_of: { task_a: { id: "ctx_again", status: "running" } } })
+    const st = readState()
+    Object.assign(st.dispatches, shown("ctx_a", "failed"))
+    state(st)
+    linkedBefore([["ctx_1", "ctx_a"]])
+    const r = await send("--spec", join(tmp, "next.md"))
+    assert.equal(r.code, 5, both(r))
+    assert.match(r.stdout, /ctx_again 가 이어받아 일하고 있다/)
+    assert.deepEqual(sent(), [])
+  })
+
+  test("상관없는 연결은 보내기를 막지 않고, 연결 기록이나 이어진 dispatch 를 읽지 못하면 알리고 보낸다", async () => {
+    follow()
+    const st = readState()
+    Object.assign(st.dispatches, shown("ctx_z", "running"))
+    state(st)
+    linkedBefore([
+      ["ctx_9", "ctx_z"],
+      ["ctx_z", "ctx_1"],
+    ])
+    const clean = await send("--spec", join(tmp, "next.md"))
+    assert.equal(clean.code, 0, both(clean))
+    assert.doesNotMatch(clean.stderr, /경고: /)
+    linkedBefore([["ctx_1", "ctx_lost"]])
+    const lost = await send("--spec", join(tmp, "next.md"))
+    assert.equal(lost.code, 0, both(lost))
+    assert.match(lost.stderr, /경고: 이어 띄운 ctx_lost 를 읽지 못해/)
+    rmSync(join(tmp, "orch/state/dispatch-links.jsonl"))
+    mkdirSync(join(tmp, "orch/state/dispatch-links.jsonl"))
+    const unread = await send("--spec", join(tmp, "next.md"))
+    assert.equal(unread.code, 0, both(unread))
+    assert.match(unread.stderr, /경고: 이어 띄운 기록을 읽지 못해/)
+    assert.equal(sent().length, 3)
+  })
+
+  test("연결 기록의 한 줄이 손상돼도 읽은 연결의 dispatch 가 살아 있으면 보내지 않는다", async () => {
+    follow()
+    linkedBefore([["ctx_1", "ctx_new"]])
+    writeFileSync(join(tmp, "orch/state/dispatch-links.jsonl"), '\n{"at":"2026-', { flag: "a" })
+    const r = await send("--spec", join(tmp, "next.md"))
+    assert.equal(r.code, 5, both(r))
+    assert.match(r.stderr, /경고: 이어 띄운 기록에 손상된 줄이 있어/)
+    assert.deepEqual(sent(), [])
+  })
+
+  test("끝난 worker 에 보낸 짧은 글의 영수증에 메시지 id 와 dispatch 가 모두 없으면 보냈다고 하지 않고 5 다", async () => {
+    for (const receipt of [{ message: {} }, { delivery: "follow_up" }]) {
+      follow("follow_up", { ...busy, receipt })
+      for (const short of [false, true]) {
+        const r = await sendCalled(short, "--body", "main 을 합쳐라")
+        assert.equal(r.code, 5, both(r))
+        assert.doesNotMatch(r.stdout, /^(?:sent:|SENT)/m)
+        // 이미 갔을 수 있어 부르는 쪽이 자동으로 다시 보내지 않는다
+        assert.equal(lostReason(r), "영수증 확인 실패, 종료 코드 5", r.stdout)
+      }
+    }
+    // 하나라도 있으면 전처럼 보낸 것이다
+    for (const receipt of [{ message: { id: "msg_a" } }, { dispatchId: "ctx_new" }]) {
+      rmSync(join(tmp, "orch"), { recursive: true, force: true })
+      follow("follow_up", { ...busy, receipt })
+      assert.equal((await send("--body", "main 을 합쳐라")).code, 0)
+    }
+  })
+
+  test("보내는 사이 worker 가 끝나 새 dispatch 가 생기면 그 연결을 기록해 같은 세션에 또 보내지 않는다", async () => {
+    for (const receipt of [sentOnce, { ...sentOnce, message: {} }]) {
+      rmSync(join(tmp, "orch"), { recursive: true, force: true })
+      rmSync(log, { force: true })
+      follow("follow_up", { ...busy, receipt })
+      const st = readState()
+      st.dispatches.ctx_1.dispatch.status = "dispatched"
+      state(st)
+      const r = await send("--body", "main 을 합쳐라")
+      assert.equal(r.code, receipt === sentOnce ? 0 : 5, both(r))
+      assert.deepEqual(linked(), ["ctx_1 ctx_new"])
+      st.dispatches.ctx_1.dispatch.status = "completed"
+      state(st)
+      assert.equal((await send("--body", "main 을 합쳐라")).code, 5)
+      assert.equal(sent().length, 1)
+    }
+  })
+
+  test("살아 있는 worker 에게 그대로 전달됐으면 연결을 기록하지 않는다", async () => {
+    follow("delivered", { receipt: { delivery: "delivered", dispatchId: "ctx_1", message: { id: "msg_live" } } })
+    const st = readState()
+    st.dispatches.ctx_1.dispatch.status = "running"
+    state(st)
+    assert.equal((await send("--body", "main 을 합쳐라")).code, 0)
+    assert.equal(existsSync(join(tmp, "orch/state/dispatch-links.jsonl")), false)
+  })
+
+  test("워크트리가 없어진 worker 의 후속 기록은 잠금과 같은 부른 쪽 저장소에 남아 같은 지시가 또 가지 않는다", async () => {
+    env.ORCH_DIR = undefined
+    const records = ["launched-workers/ctx_new.json", "launch-history.jsonl", "dispatch-links.jsonl"]
+    for (const [args, kept] of [
+      [["--spec", join(tmp, "next.md")], records],
+      [["--body", "main 을 합쳐라"], ["dispatch-links.jsonl"]],
+    ] as const) {
+      rmSync(join(tmp, ".orch"), { recursive: true, force: true })
+      rmSync(log, { force: true })
+      follow("follow_up", { ...busy, latest_of: { task_new: { id: "ctx_new", status: "dispatched" } } })
+      const first = await send(...args)
+      assert.equal(first.code, 0, both(first))
+      assert.doesNotMatch(first.stderr, /남기지 못했다|쓰지 못했다|바꾸지 못했다/)
+      assert.deepEqual(
+        records.filter((name) => existsSync(join(tmp, ".orch/state", name))),
+        kept,
+      )
+      const again = await send(...args)
+      assert.equal(again.code, 5, both(again))
+      assert.equal(sent().length, 1)
+    }
+  })
+
   test("worker 의 워크트리가 없어졌어도 그 경로에 폴더를 만들려다 멈추지 않고 후속 지시를 보낸다", async () => {
     follow()
     delete env.ORCH_DIR
@@ -2855,6 +3030,28 @@ describe("Orca 후속 일과 기록", () => {
       assert.deepEqual([record("ctx_new").terminal, record("ctx_new").verification], ["term_w", "ctx_1"])
     })
 
+    test("보내는 사이 검증 worker 가 끝나 새 dispatch 가 생겨도 진행 중인 검증을 이어 맡는다", async () => {
+      working()
+      const st = readState()
+      st.dispatches.ctx_1.dispatch.status = "dispatched"
+      state({ ...st, receipt: { ...st.receipt, message: { id: "msg_follow" } } })
+      verifier()
+      put(...running())
+      const r = await send("--body", "이어서 확인해 주세요")
+      assert.equal(r.code, 0, both(r))
+      assert.deepEqual([state1().round, holder()], ["r1", "ctx_new"])
+    })
+
+    test("워크트리가 없어진 worker 의 검증은 잠금과 같은 부른 쪽 저장소에 등록하고 이어 맡는다", async () => {
+      env.ORCH_DIR = undefined
+      const at = () => verificationState(recordEvents(join(tmp, ".orch"), BRANCH), null)
+      follow()
+      const r = await send("--spec", verifier())
+      assert.equal(r.code, 0, both(r))
+      const { assignee } = at()
+      assert.deepEqual([at().status, assignee?.kind === "worker" && assignee.dispatch], ["running", "ctx_new"])
+    })
+
     test("짧은 메시지가 이어 맡는 검증은 worker 워크트리의 저장소에서, 워크트리를 모르면 부른 저장소에서 찾는다", async () => {
       env.ORCH_DIR = undefined
       const main = join(tmp, "main")
@@ -2902,6 +3099,8 @@ describe("Orca 후속 일과 기록", () => {
 
     test("짧은 메시지는 끝난 검증을 바꾸지 않고 기록도 만들지 않는다", async () => {
       for (const end of [pass(1, COMMIT), stopped(1, "r1", "ctx_1")]) {
+        // 앞 회차가 남긴 연결의 ctx_new 가 살아 있으면 보내지 않는다
+        rmSync(join(orch(), "state", "dispatch-links.jsonl"), { force: true })
         working()
         verifier()
         put(...running(), end)
