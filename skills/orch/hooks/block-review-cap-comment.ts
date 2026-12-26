@@ -4,6 +4,11 @@
 // 회차를 읽지 못하거나 worker 인지 확인하지 못하면 막지 않는다(fail-open).
 // 훅 프로세스가 시간을 넘겨 죽으면 Claude Code 도 명령을 실행한다. gh 조회는 그 전에 끊는다.
 //
+// 읽는 명령: `gh pr comment`, `gh pr review <번호> --comment --body ...`, `gh api` 의 댓글 POST. `gh pr -R o/r comment` 처럼 저장소 옵션이 사이에 와도,
+// `timeout 5 gh ...` 로 감싸도 읽는다.
+// 읽지 못하는 것: `gh issue comment`, `gh pr review -c`, `env -u X gh`, 따옴표로 감싼 gh, `bash -c` 의 글, timeout 이 아닌 실행 도구 뒤의 gh,
+// `cd ~/repo` 로 옮긴 폴더. 실수를 막는 장치이고 일부러 피하는 것은 막지 않는다.
+//
 // 요청 댓글이나 확인 표지로 확정되기 전에는 설정만 본다. orca 와 gh 는 그 뒤에, worker 로 확인된 뒤에만 부른다.
 import { readFileSync } from "node:fs"
 import { isAbsolute, resolve } from "node:path"
@@ -20,8 +25,9 @@ import { enterFolder } from "./lib/worktree-path.ts"
 
 const COMMENT_PATH = /(?:^|\/)repos\/([^/]+)\/([^/]+)\/(?:issues|pulls)\/(\d+)\/comments\/?$/
 const PULL_URL = /^https?:\/\/([^/]+)\/([^/]+)\/([^/]+)\/pull\/(\d+)\/?$/
-const FIELD_FLAG = /^(?:-f|-F|--field|--raw-field)(?:=(.*))?$/
-const BODY_FLAG = /^(?:--body|--body-file|-b|-F)(?:=(.*))?$/
+// 붙여 쓴 값에는 줄바꿈도 든다
+const FIELD_FLAG = /^(?:-f|-F|--field|--raw-field)(?:=([^]*))?$/
+const BODY_FLAG = /^(?:--body|--body-file|-b|-F)(?:=([^]*))?$/
 const LOOKUP_MS = 4000
 const WORKER_MS = 3000
 const BUDGET_MS = 8000
@@ -87,8 +93,14 @@ function tokensOf(original: string, masked: string, start: number, end: number):
 }
 
 function findGh(tokens: Token[]): number {
+  let timed = false
   for (let i = 0; i < tokens.length; i++) {
     const word = tokens[i].raw
+    if (word === "timeout") timed = true
+    if (timed && /^(?:timeout$|-|[\d.]+[smhd]?$)/.test(word)) {
+      if (word === "-s" || word === "--signal") i++
+      continue
+    }
     if (/^\w+=\S+$/.test(word) || word === "command" || word === "env") continue
     return /(?:^|\/)gh$/.test(word) ? i : -1
   }
@@ -131,8 +143,8 @@ function commentTarget(token: string, hostname: string | null): Located | null {
   return { pr: match[3], repo: slugOf(match[1], match[2], host) }
 }
 
-function fieldBody(token: string, cwd: string | null, file: boolean): string | null | undefined {
-  const word = unquoteWord(token)
+// word 는 따옴표를 푼 글이다. 한 번 더 풀면 본문의 아포스트로피와 `$` 를 셸 글자로 읽는다
+function fieldBody(word: string | null, cwd: string | null, file: boolean): string | null | undefined {
   if (word === null) return null
   if (!word.startsWith("body=")) return undefined
   const value = word.slice("body=".length)
@@ -171,10 +183,10 @@ function collectBodies(tokens: Token[], from: number, cwd: string | null, api: b
         keep(path === null ? null : inputBody(path, cwd))
         continue
       }
-      const gluedRaw = /^-fbody=(.*)$/.exec(word)
-      const gluedFile = /^-Fbody=(.*)$/.exec(word)
+      const gluedRaw = /^-f(body=[^]*)$/.exec(word)
+      const gluedFile = /^-F(body=[^]*)$/.exec(word)
       if (gluedRaw || gluedFile) {
-        keep(fieldBody(`body=${(gluedRaw ?? gluedFile)![1]}`, cwd, Boolean(gluedFile)) ?? null)
+        keep(fieldBody((gluedRaw ?? gluedFile)![1], cwd, Boolean(gluedFile)) ?? null)
         continue
       }
       const field = FIELD_FLAG.exec(word)
@@ -189,24 +201,32 @@ function collectBodies(tokens: Token[], from: number, cwd: string | null, api: b
         uncertain = true
         continue
       }
-      const parsed = fieldBody(next.raw, cwd, file)
+      const parsed = fieldBody(unquoteWord(next.raw), cwd, file)
       if (parsed !== undefined) keep(parsed)
       continue
     }
-    const gluedBody = /^-b(.+)$/.exec(word)
+    const gluedBody = /^-b([^]+)$/.exec(word)
     if (gluedBody && !word.startsWith("-b=")) {
-      keep(unquoteWord(gluedBody[1]))
+      keep(gluedBody[1])
       continue
     }
     const bodyFlag = BODY_FLAG.exec(word)
     if (!bodyFlag) continue
     const file = word.startsWith("--body-file") || word.startsWith("-F")
     const attached = bodyFlag[1]
-    const value = attached !== undefined ? unquoteWord(attached) : tokens[++i] ? unquoteWord(tokens[i].raw) : null
+    const value = attached !== undefined ? attached : tokens[++i] ? unquoteWord(tokens[i].raw) : null
     if (file) keep(value === null ? null : readLiteralFile(value, cwd))
     else keep(value)
   }
   return { bodies, uncertain }
+}
+
+// `gh pr comment` 의 comment 나 `gh pr review --comment` 의 review 의 자리. 아니면 -1 이다. 사이에는 저장소 옵션 하나만 온다
+function verbAt(tokens: Token[], pr: number, reviewComment: boolean): number {
+  const option = tokens[pr + 1]?.raw ?? ""
+  const at = pr + (option === "-R" || option === "--repo" ? 3 : /^(?:-R|--repo=)/.test(option) ? 2 : 1)
+  const verb = tokens[at]?.raw
+  return verb === "comment" || (verb === "review" && reviewComment) ? at : -1
 }
 
 // gh pr comment 의 대상 PR 과 저장소를 읽는다. PR URL 이 저장소를 정하고, 없으면 --repo 를 쓴다.
@@ -269,10 +289,12 @@ export function reviewCommentPosts(command: string, cwd: string): ReviewCommentP
     }
     const ghAt = findGh(tokens)
     if (ghAt < 0) continue
-    const prAt = tokens.findIndex((token, index) => index > ghAt && token.raw === "pr" && tokens[index + 1]?.raw === "comment")
+    const reviewComment = tokens.some((token) => token.raw === "--comment")
+    const prAt = tokens.findIndex((token, index) => index > ghAt && token.raw === "pr" && verbAt(tokens, index, reviewComment) >= 0)
     if (prAt >= 0) {
-      const located = prFromComment(tokens, prAt + 2)
-      const collected = collectBodies(tokens, prAt + 2, dir, false)
+      const args = tokens.toSpliced(verbAt(tokens, prAt, reviewComment), 1)
+      const located = prFromComment(args, prAt + 1)
+      const collected = collectBodies(args, prAt + 1, dir, false)
       if (collected.bodies.length === 0 && !collected.uncertain) continue
       posts.push({ ...located, cwd: dir ?? cwd, ...collected })
       continue

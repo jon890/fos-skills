@@ -197,6 +197,84 @@ describe("요청 댓글을 다는 명령을 읽는 조건", () => {
     ])
   })
 
+  test("줄바꿈, 따옴표, $ 가 든 본문을 옵션에 붙여 써도 그대로 읽는다", () => {
+    const api = "gh api repos/o/r/issues/12/comments"
+    const lines = `${REQUEST}\n\n이유`
+    const quoted = `it's "a" $b\n${REQUEST}`
+    reads([
+      [`gh pr comment 12 --body="${lines}"`, { bodies: [lines] }],
+      [`gh pr comment 12 --body='${lines}'`, { bodies: [lines] }],
+      [`gh pr comment 12 -b"${lines}"`, { bodies: [lines] }],
+      [`gh pr comment 12 -b="${lines}"`, { bodies: [lines] }],
+      [`gh pr comment 12 --body="it's \\"a\\" \\$b\n${REQUEST}"`, { bodies: [quoted] }],
+      [`gh pr comment 12 -b"it's \\"a\\" \\$b\n${REQUEST}"`, { bodies: [quoted] }],
+      [`gh pr comment 12 --body="$(cat <<'EOF'\n${quoted}\nEOF\n)"`, { bodies: [quoted] }],
+      ...["-f body=", "-fbody=", "-F body=", "-Fbody=", "--field=body=", "--raw-field=body="].flatMap((field): [string, Partial<ReviewCommentPost>][] => [
+        // -F 와 --field 는 @ 로 시작하는 값을 파일로 읽는다
+        [`${api} ${field}"x\n${lines}"`, { repo: "o/r", bodies: [`x\n${lines}`] }],
+        [`${api} ${field}"it's \\"a\\" \\$b\n${REQUEST}"`, { repo: "o/r", bodies: [quoted] }],
+      ]),
+      // 값을 모르는 붙여 쓴 본문은 전처럼 읽지 않는다
+      ['gh pr comment 12 --body="$BODY"', null],
+    ])
+  })
+
+  test("pr 과 comment 사이의 저장소 옵션, 리뷰로 다는 댓글, timeout 으로 감싼 gh 를 읽는다", () => {
+    const other = { repo: "other/repo" }
+    const body = `--body '${REQUEST}'`
+    reads([
+      [`gh pr -R other/repo comment 12 ${body}`, other],
+      [`gh pr --repo other/repo comment 12 ${body}`, other],
+      [`gh pr --repo=other/repo comment 12 ${body}`, other],
+      [`gh pr -Rother/repo comment 12 ${body}`, other],
+      [`gh pr review 12 --comment ${body}`, {}],
+      [`gh pr review --comment -b '${REQUEST}' 12`, {}],
+      [`gh pr review ${body} --comment 12 -R other/repo`, other],
+      [`gh pr -R other/repo review 12 --comment ${body}`, other],
+      [`gh pr review 12 --comment --body-file ${join(cwd, "repo", "req.txt")}`, {}],
+      [`timeout 5 gh pr comment 12 ${body}`, {}],
+      [`timeout 1.5m gh pr comment 12 ${body}`, {}],
+      [`timeout -k 5s -s KILL --foreground 30 gh pr comment 12 ${body}`, {}],
+      [`cd repo && GH_TOKEN=x timeout 5 gh pr review 12 --comment ${body}`, { cwd: join(cwd, "repo") }],
+      [`timeout 5 gh api repos/o/r/issues/12/comments -f body='${REQUEST}'`, { repo: "o/r" }],
+    ])
+  })
+
+  test("비슷하지만 댓글을 달지 않거나 인용한 글은 읽지 않는다", () => {
+    const comment = `gh pr comment 12 --body '${REQUEST}'`
+    reads([
+      [`gh pr review 12 --approve --body '${REQUEST}'`, null],
+      [`gh pr review 12 --approve --body '--comment'`, null],
+      ["gh pr review 12 --comment", null],
+      [`gh pr -R comment view 12 --body '${REQUEST}'`, null],
+      [`gh pr edit 12 --body="comment\n${REQUEST}"`, null],
+      [`timeout 5 echo ${comment}`, null],
+      [`echo timeout 5 ${comment}`, null],
+      [`5 ${comment}`, null],
+      [`echo "timeout 5 ${comment}"`, null],
+      [`git commit -m "gh pr review 12 --comment --body '${REQUEST}'"`, null],
+      [`cat > spec.md <<'EOF'\ntimeout 5 ${comment}\nEOF`, null],
+    ])
+  })
+
+  test("되풀이한 긴 명령도 제한 시간 안에 읽는다", () => {
+    // 10만 자 안팎이다. 다른 프로세스 때문에 잠깐 느려진 것은 다시 재어 거른다
+    for (const command of [
+      `gh ${"pr review ".repeat(10_000)}--comment`,
+      `gh ${"pr -R ".repeat(17_000)}`,
+      `timeout ${"5 ".repeat(50_000)}gh`,
+      `gh pr comment 12 --body="${`${REQUEST}\n`.repeat(7_000)}"`,
+    ]) {
+      const spent: number[] = []
+      do {
+        const started = performance.now()
+        reviewCommentPosts(command, cwd)
+        spent.push(performance.now() - started)
+      } while (spent.at(-1)! >= 1_000 && spent.length < 3)
+      assert.ok(spent.at(-1)! < 1_000, `${command.slice(0, 20)}: ${spent.map(Math.round).join(", ")}ms`)
+    }
+  })
+
   test("본문이 따옴표 없는 변수나 명령 치환이면 본문을 모른다고 남긴다", () =>
     reads([
       ["gh pr comment 12 --body $BODY", unknown],
@@ -347,6 +425,17 @@ test("훅은 상한에 닿은 PR의 요청 댓글을 막는다", async (t) => {
     bin.gh.calls().some((call) => call.startsWith("pulls.reviews ")),
     bin.gh.calls().join("\n"),
   )
+})
+
+test("훅은 붙여 쓴 여러 줄 본문, 저장소 옵션을 앞에 둔 댓글, 리뷰 댓글, timeout 으로 감싼 요청도 막는다", async (t) => {
+  const bin = harness(t, 4)
+  for (const command of [
+    `gh pr comment 12 --body="${REQUEST}\n\nit's ready"`,
+    `gh pr -R o/r comment 12 --body '${REQUEST}'`,
+    `gh pr review 12 --comment --body '${REQUEST}'`,
+    `timeout 5 gh pr comment 12 --body '${REQUEST}'`,
+  ])
+    assert.match(await invoke(command, bin), /재리뷰 4\/4회차/, command)
 })
 
 test("훅은 다른 저장소에 다는 요청 댓글이면 그 저장소의 PR 회차를 조회한다", async (t) => {

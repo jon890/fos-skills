@@ -101,7 +101,13 @@ const CASES: Record<string, { deny: string[]; pass: string[] }> = {
     pass: ["git commit -m '제목을 고친다'", "git log --oneline"],
   },
   "block-worker-terminal-send.ts": {
-    deny: [`orca terminal send --terminal ${HANDLE} --text hi`, 'orca terminal send --terminal "$T" --enter', "orca terminal send --text hi"],
+    deny: [
+      `orca terminal send --terminal ${HANDLE} --text hi`,
+      'orca terminal send --terminal "$T" --enter',
+      "orca terminal send --text hi",
+      "$ORCA terminal send --text hi",
+      `"or"ca 'terminal' send --text hi`,
+    ],
     pass: ["echo 'orca terminal send --text hi'", "orca terminal list"],
   },
   "block-worker-done.ts": {
