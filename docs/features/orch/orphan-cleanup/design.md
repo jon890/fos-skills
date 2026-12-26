@@ -210,7 +210,7 @@ Orca 조회에 실패하면 보내지 않고 알린 시각도 적지 않는다. 
 - `git merge --squash --autostash` 를 한쪽으로 풀면 `MERGE_HEAD` 도 없다. 치워 둔 변경을 가리키는 `MERGE_AUTOSTASH` 로 본다.
 - cherry-pick 과 revert 는 `CHERRY_PICK_HEAD`, `REVERT_HEAD`, `sequencer` 가운데 하나라도 있는지 본다. 여러 커밋의 차례에서 하나를 커밋한 뒤에는 `sequencer` 만 남는다. rebase 를 멈춘 사이에 한 것도 센다. rebase 가 스스로 둔 `CHERRY_PICK_HEAD` 는 `REBASE_HEAD` 와 같아서 뺀다.
 - 세 `_HEAD` 와 `MERGE_AUTOSTASH` 는 reftable 저장소에 파일로 없어 `git rev-parse` 로 읽고, 읽지 못하면 모름이다. `MERGE_HEAD` 는 reftable 저장소에서도 파일이다.
-- `MERGE_AUTOSTASH` 라는 이름의 태그나 브랜치는 치워 둔 변경으로 세지 않는다.
+- `MERGE_AUTOSTASH` 라는 이름의 태그나 브랜치는 치워 둔 변경으로 세지 않는다. 둘이 함께 있어도 같다.
 
 **열린 PR** 은 upstream, `branch.<b>.merge`, 로컬 이름으로 찾는다. 로컬 커밋이 PR 과 달라도 센다. 이름이 조금 다른 후보는 한쪽 끝 커밋이 다른 쪽의 조상일 때만 센다. 기준 브랜치나 `release/*` 를 가리키는 upstream 과 fork 의 PR 은 세지 않는다.
 
@@ -567,7 +567,7 @@ REQ8 의 인수 조건은 PR 마다 나눠 확인한다.
 - REQ4: 커밋 안 된 변경과 남은 프로세스가 함께 있으면 알리고 지우지 않는다.
 - REQ4: 상태가 깨끗해도 merge, bisect, rebase, `git am` 이 멈춘 브랜치 워크트리는 알리고 지우지 않는다. 끝내면 지문이 멈추기 전과 같다.
 - REQ4: `git merge --squash --autostash` 를 한쪽으로 풀어 `MERGE_HEAD` 가 없어도 치워 둔 변경이 남았으면 알린다. reftable 저장소와 임시 워크트리도 같다.
-- REQ4: `discard` 는 멈춘 merge 가 치워 둔 파일을 보인다. 치워 둔 변경을 읽지 못하면 거부한다.
+- REQ4: `discard` 는 멈춘 merge 가 치워 둔 파일을 보인다. rebase 를 멈춘 사이에 merge 도 멈췄으면 둘 다 보인다. 치워 둔 변경을 읽지 못하면 거부한다.
 - REQ7: `--remove-kept` 는 남김 표시를 넘지 않는다.
 - REQ7: 표시한 끊긴 worker 는 `orch doctor` 가 지우라고 안내하지 않는다.
 

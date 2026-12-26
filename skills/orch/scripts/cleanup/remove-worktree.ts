@@ -331,10 +331,12 @@ type StoppedName = "am" | "rebase" | "merge" | "cherry-pick" | "revert" | "bisec
 
 export type StoppedGit = {
   name: StoppedName | null
-  // 멈춘 rebase 나 merge 가 치워 둔 변경의 커밋
-  autostash: string | null
+  // 멈춘 rebase 나 merge 가 치워 둔 변경의 커밋. rebase 를 멈춘 사이에 merge 도 멈추면 둘이다
+  autostash: string[]
   // 멈춘 cherry-pick 이나 revert 와 그 차례. 처음부터 끝까지가 아니라 지금 멈춘 것부터다. 커밋 하나면 한 줄이다
   sequence: { name: "cherry-pick" | "revert"; steps: string[] } | null
+  // merge 가 멈췄는데 MERGE_HEAD 가 없는지. `git merge --squash --autostash` 가 그렇고, --continue 와 --abort 가 실패한다
+  headless: boolean
   // 멈춘 작업의 파일 가운데 읽지 못한 것
   unread: string | null
 }
@@ -364,14 +366,20 @@ export function stoppedGit(target: string): StoppedGit | { failed: string } {
     if (done.code !== 1 || sha || has(name)) unread = `멈춘 작업의 커밋(${name})을 읽지 못했다${done.stderr.trim() ? ` (${done.stderr.trim().split("\n")[0]})` : ""}`
     return null
   }
-  const stash = ["rebase-merge/autostash", "rebase-apply/autostash", "MERGE_AUTOSTASH"].find(has)
-  // MERGE_AUTOSTASH 도 참조다. 같은 이름의 태그나 브랜치만 있으면 git 이 그 커밋을 내므로 가려낸다.
-  // 참조와 태그가 함께 있으면 앞의 값은 참조의 것이고 뒤의 출력은 비어 있다
-  const mergeStash = () => {
+  // MERGE_AUTOSTASH 도 참조다. 같은 이름의 태그나 브랜치만 있으면 git 이 그 커밋을 내므로 이름으로 가려낸다.
+  // 여러 참조가 이 이름에 맞으면 git 은 이름을 내지 않는다. core.warnAmbiguousRefs 를 끄면 값을 고른 참조의 이름을 낸다
+  const mergeStash = (): string | null => {
     const sha = ref("MERGE_AUTOSTASH")
-    return sha && git(target, ["rev-parse", "--symbolic-full-name", "MERGE_AUTOSTASH"]).stdout.startsWith("refs/") ? null : sha
+    if (!sha) return null
+    const name = git(target, ["-c", "core.warnAmbiguousRefs=false", "rev-parse", "--symbolic-full-name", "MERGE_AUTOSTASH"]).stdout.trim()
+    if (name === "MERGE_AUTOSTASH") return sha
+    if (!name.startsWith("refs/")) unread = "멈춘 작업이 치워 둔 변경(MERGE_AUTOSTASH)인지 확인하지 못했다"
+    return null
   }
-  const autostash = stash ? text(stash, "멈춘 작업이 치워 둔 변경") : mergeStash()
+  const stashed = "멈춘 작업이 치워 둔 변경"
+  const rebaseStash = ["rebase-merge/autostash", "rebase-apply/autostash"].find(has)
+  const merged = has("MERGE_AUTOSTASH") ? text("MERGE_AUTOSTASH", stashed) : mergeStash()
+  const autostash = [rebaseStash ? text(rebaseStash, stashed) : null, merged].filter((sha) => sha !== null)
   const rebase = has("rebase-merge") || has("rebase-apply")
   // rebase 가 스스로 둔 CHERRY_PICK_HEAD 는 REBASE_HEAD 와 같다. 다르면 rebase 를 멈춘 사이에 사람이 한 cherry-pick 이다
   const picked = ref("CHERRY_PICK_HEAD")
@@ -389,21 +397,23 @@ export function stoppedGit(target: string): StoppedGit | { failed: string } {
     ? "am"
     : rebase
       ? "rebase"
-      : autostash !== null || has("MERGE_AUTOSTASH") || has("MERGE_HEAD")
+      : merged !== null || has("MERGE_AUTOSTASH") || has("MERGE_HEAD")
         ? "merge"
         : (sequence?.name ?? (has("BISECT_LOG") ? "bisect" : null))
-  return { name, autostash, sequence, unread }
+  return { name, autostash, sequence, headless: name === "merge" && !has("MERGE_HEAD"), unread }
 }
 
 // 멈춘 git 작업 때문에 지울 수 없는 이유. 없으면 null 이다. cleanup/steps/worktrees.ts 도 부른다
 export function stoppedWork(target: string): string | null {
   const found = stoppedGit(target)
   if ("failed" in found) return `커밋 안 된 변경이 있는지 확인하지 못했다(${found.failed})`
-  const { name, unread } = found
+  const { name, headless, unread } = found
   if (name === null) return unread && `커밋 안 된 변경이 있는지 확인하지 못했다(${unread})`
   // 바뀐 내용이 없는 차례에서 --continue 는 실패하고 --skip 을 쓰라고 한다
   const skip = name === "cherry-pick" || name === "revert" ? `(바뀐 내용이 없는 차례는 \`git ${name} --skip\` 으로)` : ""
-  const finish = name === "bisect" ? "`git bisect reset` 으로" : `\`git ${name} --continue\` 나 \`git ${name} --abort\` 로${skip}`
+  // --quit 은 치워 둔 변경을 stash 목록으로 옮긴다
+  const finish =
+    name === "bisect" ? "`git bisect reset` 으로" : headless ? "`git merge --quit` 으로(치워 둔 변경은 stash 목록에 남는다)" : `\`git ${name} --continue\` 나 \`git ${name} --abort\` 로${skip}`
   return `진행 중인 ${name === "am" ? "git am 이" : name === "cherry-pick" ? "cherry-pick 이" : `${name} 가`} 있다. 다음: ${finish} 끝낸 뒤 다시 실행한다`
 }
 

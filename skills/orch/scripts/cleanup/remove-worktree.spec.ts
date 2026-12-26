@@ -1648,21 +1648,31 @@ describe("git status 에 안 보이는 진행 중인 일", () => {
   test("reftable 저장소처럼 MERGE_AUTOSTASH 가 파일로 없어도 지우지 않고, 같은 이름의 태그뿐이면 막지 않는다", async () => {
     git("-C", wt, "checkout", "-q", "--detach", "origin/main")
     const run = memoryGit.run
-    // 참조와 태그가 함께 있으면 실제 git(2.43, 2.51)은 --symbolic-full-name 에 표준 출력 없이 0 으로 끝난다
-    const answer = (code: number, fullName: string) =>
+    // 여러 참조가 이 이름에 맞으면 실제 git(2.43, 2.51)은 core.warnAmbiguousRefs 를 꺼야 첫 참조의 이름을 낸다. 켜 두면 출력 없이 0 으로 끝난다
+    const answer = (code: number, fullName: string, ambiguous = false) =>
       (memoryGit.run = (args, call) => {
         if (args.at(-1) !== "MERGE_AUTOSTASH") return run.call(memoryGit, args, call)
-        return { code, stdout: code ? "" : args.includes("--verify") ? `${"1".repeat(40)}\n` : fullName, stderr: "", timedOut: false }
+        return {
+          code,
+          stdout: code ? "" : args.includes("--verify") ? `${"1".repeat(40)}\n` : ambiguous && !args.includes("core.warnAmbiguousRefs=false") ? "" : fullName,
+          stderr: "",
+          timedOut: false,
+        }
       })
-    for (const fullName of ["MERGE_AUTOSTASH\n", ""]) {
-      answer(0, fullName)
+    for (const ambiguous of [false, true]) {
+      answer(0, "MERGE_AUTOSTASH\n", ambiguous)
       const r = await removeWorktree({}, ["--delete-branch"])
       assert.equal(r.code, 1, r.out)
       has(r.out, `거부: ${wt} 에 진행 중인 merge`)
+      // MERGE_HEAD 가 없으면 --continue 와 --abort 는 실패한다
+      has(r.out, "`git merge --quit`")
     }
+    answer(0, "")
+    has((await removeWorktree({}, ["--delete-branch"])).out, "MERGE_AUTOSTASH)인지 확인하지 못했다")
     answer(128, "")
     has((await removeWorktree({}, ["--delete-branch"])).out, "MERGE_AUTOSTASH)을 읽지 못했다")
-    answer(0, "refs/tags/MERGE_AUTOSTASH\n")
+    // 태그와 브랜치가 함께 있어도 치워 둔 변경이 아니다
+    answer(0, "refs/tags/MERGE_AUTOSTASH\n", true)
     const tagged = await removeWorktree({}, [])
     assert.equal(tagged.code, 0, tagged.out)
   })

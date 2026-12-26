@@ -128,6 +128,13 @@ describe("orch cleanup discard", () => {
     const again = (await discard(path)).out
     has(again, "남은 작업: 진행 중인 merge\n")
     has(again, `멈춘 작업이 치워 둔 변경: autostash ${stash}\n치워 둔 파일 2개:\n  draft.txt\n  staged.txt`)
+    // rebase 를 멈춘 사이에 merge 도 멈추면 치워 둔 변경이 둘이다
+    mkdirSync(join(dir, "rebase-merge"))
+    writeFileSync(join(dir, "rebase-merge", "autostash"), `${git("-C", path, "commit-tree", tree, "-p", base, "-p", base, "-m", "autostash")}\n`)
+    const both = (await discard(path)).out
+    has(both, "치워 둔 파일 1개:\n  draft.txt\n멈춘 작업이 치워 둔 변경")
+    has(both, "치워 둔 파일 2개:\n  draft.txt\n  staged.txt")
+    assert.notEqual(fingerprint(both), fingerprint(again))
     writeFileSync(join(dir, "MERGE_AUTOSTASH"), "")
     const broken = await discard(path)
     assert.equal(broken.code, 1, broken.out)

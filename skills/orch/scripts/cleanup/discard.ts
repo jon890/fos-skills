@@ -149,7 +149,7 @@ function commitLines(repo: string, shas: readonly string[]): string[] {
 // 유예를 세는 지문에 넣으면 조회 결과가 달라질 때마다 하루를 다시 센다
 function confirmation({ fingerprint, temp, autostash, stuck, checks, droppedDirs }: Target): string {
   if (!temp) return fingerprint
-  const seen = [fingerprint, temp.left, temp.rest, autostash, stuck, checks.changes, droppedDirs]
+  const seen = [fingerprint, temp.left, temp.rest, autostash.length ? autostash : null, stuck, checks.changes, droppedDirs]
   return createHash("sha256").update(JSON.stringify(seen)).digest("hex").slice(0, 16)
 }
 
@@ -167,11 +167,11 @@ function preview(repo: string, base: string, target: Target, given: string): voi
   listed(temp ? "원격에 없는 커밋" : "기준에 없는 커밋", commits)
   listed("원격에 있는지 확인하지 못한 커밋", unchecked)
   // 빈 값도 치워 둔 변경이 있다는 뜻이라, 아래에서 읽지 못해 거부하게 둔다
-  if (autostash !== null) {
+  for (const stash of autostash) {
     // 둘째 부모는 index 다. git add 한 뒤 작업 파일만 되돌린 변경은 거기에만 있다
-    const changed = (to: string) => rows(shown("멈춘 작업이 치워 둔 변경", repo, "-c", "core.quotePath=false", "diff", "--name-only", `${autostash}^1`, to))
-    out(`멈춘 작업이 치워 둔 변경: autostash ${autostash}`)
-    listed("치워 둔 파일", [...new Set([...changed(autostash), ...changed(`${autostash}^2`)])])
+    const changed = (to: string) => rows(shown("멈춘 작업이 치워 둔 변경", repo, "-c", "core.quotePath=false", "diff", "--name-only", `${stash}^1`, to))
+    out(`멈춘 작업이 치워 둔 변경: autostash ${stash}`)
+    listed("치워 둔 파일", [...new Set([...changed(stash), ...changed(`${stash}^2`)])])
   }
   if (target.path) {
     listed(
