@@ -318,6 +318,35 @@ describe("pre-commit 훅", () => {
       assert.equal(typescript.stderr, "pre-commit: Oxlint 실행에 실패했다. 깨진 설치\n")
     })
 
+    test("전역 Oxlint 도 npx 도 없으면 설정과 플러그인이 있어도 이유를 알리고 커밋한다", () => {
+      tool = undefined
+      installPlugin(repo)
+      write(LAYOUT, LAYOUT_JSON)
+      write("bad.mjs", TIGHT)
+      const done = checkCommit()
+      assert.equal(done.result, 0, done.stderr)
+      assert.match(done.stderr, /^pre-commit: 빈 줄 규칙을 검사하지 못해 건너뛴다\. .*npx.*ENOENT.*\n$/)
+    })
+
+    test("node_modules/ 의 파일을 강제로 스테이징하면 이유를 알리고 이 검사만 건너뛴다", () => {
+      installPlugin(repo)
+      write(LAYOUT, LAYOUT_JSON)
+      write("node_modules/forced/index.js", TIGHT)
+      const done = checkCommit()
+      assert.equal(done.result, 0, done.stderr)
+      assert.equal(done.stderr, "pre-commit: 빈 줄 규칙을 검사하지 못해 건너뛴다. 스테이징한 파일에 node_modules/ 의 파일이 있다\n")
+      assert.deepEqual(layoutRuns, [])
+    })
+
+    test("이름이 - 로 시작하는 파일은 옵션으로 읽히지 않게 ./ 를 붙여 고칠 명령을 낸다", () => {
+      installPlugin(repo)
+      write(LAYOUT, LAYOUT_JSON)
+      write("./--bad.ts", TIGHT)
+      const done = checkCommit()
+      assert.equal(done.result, 1)
+      assert.ok(done.stderr.endsWith(`: ${FIX} ./--bad.ts\n`), done.stderr)
+    })
+
     test("플러그인을 읽지 못하거나 규칙이 실행 중에 죽으면 위반으로 보지 않고 이유를 알리고 커밋한다", () => {
       installPlugin(repo)
       write(LAYOUT, LAYOUT_JSON)
