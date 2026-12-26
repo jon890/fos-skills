@@ -160,7 +160,7 @@ describe("Hermes 후보(REQ10)", () => {
     for (const linked of [undefined, "a"]) assert.deepEqual(hermesCandidates({ ...hermes([], sessions), linked }, now), { error: "assistant 연결 세션 목록이 없다" })
   })
 
-  test("연결 목록이 세션과 하나도 맞지 않으면 후보를 내지 않고, 견줄 세션이 없으면 오류가 아니다", () => {
+  test("연결 목록이 세션과 하나도 맞지 않으면 후보를 내지 않고, 비교할 세션이 없으면 오류가 아니다", () => {
     const wrong = hermesCandidates(hermes(["ID", "----"], [["a", null, "cron", old]]), now)
     assert.match((wrong as { error: string }).error, /하나도 맞지 않는다/)
     assert.deepEqual(hermesCandidates(hermes(["a"], []), now), { candidates: [] })

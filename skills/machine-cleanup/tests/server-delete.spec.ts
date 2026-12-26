@@ -242,7 +242,7 @@ describe("이미지", () => {
     }
     const r = await f.delete("images", "--apply", item("app:0", "a"), item("app:2", "b"))
     assert.match(r.stdout, /지움 app:0\n남김 app:2: 컨테이너가 쓰는 중/)
-    // 컨테이너의 ID 가 아니라 그 이미지의 ID 와 견준다
+    // 컨테이너의 ID 가 아니라 그 이미지의 ID 와 비교한다
     assert.deepEqual(f.server.text("docker inspect").at(-1), "docker inspect --format {{.Image}} c0")
   })
 
