@@ -44,6 +44,7 @@ export const HELP: Record<string, HelpDoc> = {
   "queue run": queue.RUN,
   "queue finish": queue.FINISH,
   "queue gate": queue.GATE,
+  "queue batch-check": queue.BATCH_CHECK,
   "queue review-request": queue.REVIEW_REQUEST,
   "queue stop": queue.STOP,
   "queue conflicts": queue.CONFLICTS,

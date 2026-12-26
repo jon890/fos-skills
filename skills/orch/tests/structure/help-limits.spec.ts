@@ -301,6 +301,7 @@ const SCRIPT_OPTIONS: Record<string, object> = {
     "declined-bot",
     "review-cap-ack",
   ]),
+  "queue batch-check": flags(parsed("queue/batch-check.ts")),
   "queue review-request": flags(parsed("queue/review-request.ts")),
   "queue stop": flags(parsed("queue/queue-stop.ts")),
   "queue conflicts": flags(parsed("queue/notify-conflicts.ts")),
