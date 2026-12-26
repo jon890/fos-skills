@@ -17,6 +17,8 @@
 // 답 대조: 블록이 둘 이상인 결정 질문의 답은 블록 순서대로 `D1=<고른 답>` 한 줄씩이다. 바로 받은 답(`answer: `)은 이 명령이 줄을 세고,
 // 빠진 번호가 있으면 stderr 로 알린다(종료 코드는 그대로 0). 깨운 뒤 `check` 로 읽은 답은 `--check-answer <답 본문>` 에 보낸 질문
 // (`--question` 이나 `--question-file`)을 함께 줘서 대조한다. 모두 있으면 `ANSWER-OK <블록 수>` 와 0, 빠졌으면 `MISSING D3,D4` 와 2 다.
+// 빈 답은 블록 수와 관계없이 모든 결정이 빠진 것이다. 블록이 하나거나 없으면 `MISSING D1` 이다.
+// 사용자에게 올렸다는 수락 답(core/decisions.ts 의 DECISION_ACK)이면 `ANSWER-PENDING` 과 4 다. 사용자 답이 아직 오지 않은 것이라 다시 묻지 않고 턴을 끝내 기다린다.
 // 없어진 옵션: `--resume` 은 orca 를 부르지 않고 안내 한 줄과 2 로 끝난다. `--timeout-ms`, `--max-wait` 는 값을 보지 않고
 // 안내 한 줄만 내고 무시한다. 옛 규칙대로 도는 worker 가 어떤 값을 넘겨도 멈추지 않게 하려는 것이다.
 // 세션 임시 폴더 경로(`$TMPDIR` 값 아래, `/var/folders/`, `/private/tmp/claude-`, `/tmp/claude-`, 글자 그대로의 `$TMPDIR/`)가 질문 본문에 있으면
@@ -30,7 +32,7 @@
 // 시각을 읽지 못하거나 이미 지났으면 보내지 않고 2 다. 바쁨 재시도와 Run 메일함으로 대신 보내기 앞에서도 다시 보고, 그사이 지났으면 2 다. ask 는 비동기라 코디네이터를 거치는 동안 값이 만료된다(2026-11-28 기기 코드 다섯 개가 모두 만료).
 // 그래서 시간 제한이 있는 값은 먼저 「준비되면 답해 달라」 는 준비 신호를 묻고, 답을 받은 뒤 새 값을 내 이 옵션과 함께 보낸다.
 // 종료: 0 보냈다(`ASKED <질문 id>`) 또는 바로 답을 받았다(`answer: `), 2 사용법·실행 오류(--decision 형식 위반, --resume, 다시 불러도 바쁜 Orca,
-// 끝난 dispatch 가 아닌 ask 실패 포함), 3 Run 메일함으로 대신 보냄, 5 읽지 않은 코디네이터 메시지가 있어 묻지 않음.
+// 끝난 dispatch 가 아닌 ask 실패 포함), 3 Run 메일함으로 대신 보냄, 4 --check-answer 의 답이 수락 답이라 사용자 답을 더 기다림, 5 읽지 않은 코디네이터 메시지가 있어 묻지 않음.
 // 2 에는 질문이 닿았는지 확인하지 못한 경우도 든다. ask 가 0 으로 끝났는데 답도 질문 ID 도 없거나, 시간 초과인데 질문 ID 가 없거나,
 // Run 메일함으로 대신 보낸 send 가 메시지 ID 를 내지 않은 경우다. 답 없이 0 을 내면 worker 가 물었다고 믿고 넘어간다.
 // ORCA로 CLI, ORCH_ASK_SEEN으로 읽은 메시지 기록 경로를 바꾼다.
@@ -269,13 +271,24 @@ export async function main(argv: string[]): Promise<number> {
       err(`${USAGE}\nworker-ask: --check-answer 는 보낸 질문(--question 이나 --question-file)과 함께 준다`)
       return 2
     }
+    if (isDecisionAck(checked)) {
+      process.stdout.write("ANSWER-PENDING\n")
+      err("worker-ask: 사용자에게 올렸다는 알림이고 사용자 답은 아직 오지 않았다. 정하거나 다시 묻지 않고 턴을 끝낸다. 사용자의 답은 같은 질문에 다시 온다")
+      return 4
+    }
+    const count = decisionBlocks(decisionLines(question)).length
+    if (!checked.trim()) {
+      process.stdout.write(`MISSING ${Array.from({ length: Math.max(count, 1) }, (_, i) => `D${i + 1}`).join(",")}\n`)
+      err("worker-ask: 대조할 답이 비었다. orca orchestration check 로 답 본문을 다시 읽어 준다. 온 답이 정말 비었을 때만 코디네이터에게 다시 묻는다")
+      return 2
+    }
     const missing = missingAnswers(question, checked)
     if (missing.length) {
       process.stdout.write(`MISSING ${missing.join(",")}\n`)
       err(`worker-ask: 답에 빠진 결정이 있다(${missing.join(", ")}). 빠진 결정만 코디네이터에게 다시 묻는다`)
       return 2
     }
-    process.stdout.write(`ANSWER-OK ${decisionBlocks(decisionLines(question)).length}\n`)
+    process.stdout.write(`ANSWER-OK ${count}\n`)
     return 0
   }
   const sender = values.from || process.env.ORCA_TERMINAL_HANDLE?.trim() || undefined

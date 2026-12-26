@@ -15,6 +15,7 @@ import { readOrcaArgs } from "../../tests/fixtures/orca-args.ts"
 import { inProcess } from "../../tests/helpers/in-process.ts"
 import { repoGit } from "../../tests/helpers/repo-git.ts"
 import { DECISION_ACK } from "../core/decisions.ts"
+import { withFollowUpTurn } from "../core/follow-up-turn.ts"
 import type { RunOptions, RunResult, Runner } from "../lib/proc.ts"
 
 const ORCA = "orca-fake"
@@ -507,6 +508,43 @@ describe("--check-answer", () => {
   test("보낸 질문 없이 주면 사용법 오류 2 다", async () => {
     fake("{}", 0)
     assert.equal((await ask("--check-answer", "D1=A")).code, 2)
+  })
+
+  // 수락 답을 진짜 답으로 읽으면 worker 가 사용자 답 없이 일을 잇거나, 이미 올린 결정을 다시 묻는다
+  for (const [shape, answer] of [
+    ["수락 답", DECISION_ACK],
+    ["할 일 줄이 붙은 수락 답", withFollowUpTurn(DECISION_ACK)],
+  ]) {
+    for (const [count, question] of [
+      ["하나일", DECISION],
+      ["여럿일", four],
+    ]) {
+      test(`${shape}은 블록이 ${count} 때 ANSWER-PENDING 과 4 이고 다시 물으라고 하지 않는다`, async () => {
+        fake("{}", 0)
+        const r = await ask("--check-answer", answer, "--question", question)
+        assert.deepEqual([r.code, r.stdout], [4, "ANSWER-PENDING\n"])
+        assert.match(r.stderr, /사용자 답은 아직 오지 않았다/)
+        assert.doesNotMatch(r.stderr, /빠진 결정/)
+        assert.deepEqual(r.calls, [])
+      })
+    }
+  }
+
+  test("블록이 하나거나 형식이 없는 질문도 빈 답이면 ANSWER-OK 가 아니라 MISSING 과 2 다", async () => {
+    fake("{}", 0)
+    for (const question of [DECISION, "이대로 갈까"]) {
+      for (const answer of ["", " \n\t\n"]) {
+        const r = await ask("--check-answer", answer, "--question", question)
+        assert.deepEqual([r.code, r.stdout], [2, "MISSING D1\n"], JSON.stringify([question, answer]))
+        assert.match(r.stderr, /대조할 답이 비었다/)
+      }
+    }
+  })
+
+  test("블록이 하나면 형식 없는 답도 받은 답으로 본다", async () => {
+    fake("{}", 0)
+    const r = await ask("--check-answer", "둔다", "--question", DECISION)
+    assert.deepEqual([r.code, r.stdout], [0, "ANSWER-OK 1\n"])
   })
 })
 

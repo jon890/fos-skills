@@ -120,13 +120,13 @@ export const ASK: HelpDoc = {
     ["--question, --question-file", "질문"],
     ["--decision", "사용자 결정 질문"],
     ["--expires-at", "값의 만료 시각(ISO 8601). 기기 코드는 준비 신호를 먼저 묻고, 답을 받은 뒤 새 값을 보낸다"],
-    ["--check-answer", "받은 답에 블록마다 답이 있는지 본다"],
+    ["--check-answer", "받은 답에 블록마다 답이 있는지 본다. 보낸 질문과 함께 준다"],
     ["--temp-ok", "질문의 임시 폴더 경로는 기록용이다"],
     ["--force", "읽지 않은 메시지가 있어도 묻는다"],
     ["--options", "쉼표로 나눈 선택지"],
     ["--from, --run", "보내는 터미널, Run"],
   ],
-  exit: "0 보냈거나 답을 받았다, 2 오류 안내를 따른다, 3 SENT-RUN, 5 출력된 메시지를 읽고 아직 필요하면 다시 묻는다",
+  exit: "0 보냈거나 답을 받았다, 2 오류 안내를 따른다, 3 SENT-RUN, 4 ANSWER-PENDING. 사용자 답이 아직 없으니 정하거나 다시 묻지 않고 턴을 끝낸다, 5 출력된 메시지를 읽고 아직 필요하면 다시 묻는다",
 }
 
 export const ADOPT: HelpDoc = {
