@@ -174,7 +174,7 @@ describe("감싸지 않은 무거운 명령", () => {
   })
 
   // `orch slot heavy -- setsid -f 명령` 은 setsid 가 먼저 끝나 명령이 도는 동안 자리가 빈다
-  test("setsid 로 띄우면 대기열을 setsid 바로 안쪽에 끼운다", () => {
+  test("setsid 로 띄우면 대기열을 setsid 바로 안쪽에 끼운다", async () => {
     for (const [front, command] of [
       ["setsid", "./gradlew test"],
       ["setsid -f", "./gradlew test > a.log 2>&1"],
@@ -187,6 +187,7 @@ describe("감싸지 않은 무거운 명령", () => {
     }
     // 앞 도구의 시간 제한이나 환경이 대기열에도 걸린다
     for (const front of ["env PATH=/x", "env -i", "timeout 600", 'nohup timeout "$T"', "sudo"]) assert.equal(wrappedOf(`${front} setsid ./gradlew test`), null)
+    for (const front of ["env CI=1", "timeout 600"]) assert.match((await reasonOf(`${front} setsid -f ./gradlew test`)) ?? "", /`setsid -f orch slot heavy -- <나머지 명령>`/)
   })
 
   test("if 와 until 의 어느 자리에 있어도 막는다", () => {
