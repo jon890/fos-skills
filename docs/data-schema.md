@@ -131,7 +131,7 @@
 | `store/board/board-checks.json` | 보드 단계에 붙인 배포 뒤 확인마다 배포를 본 시각과 마지막 실행 결과, 알림과 통과 여부를 적는다. | [`board-checks.schema.ts`](../skills/orch/scripts/lib/advance/board-checks.schema.ts) |
 | `store/board/board-follow.json` | 다른 세션이 머지한 PR 을 보드 항목에 연결할지 판정한 결과를 항목과 PR 마다 적는다. | [`board-follow.schema.ts`](../skills/orch/scripts/lib/board/board-follow.schema.ts) |
 | `store/board/board-tidy.json` | 아침 보드 정리가 합치고 닫은 항목의 전후 사본과 사용자에게 보인 묶음 제안을 적는다. | [`board-tidy.schema.ts`](../skills/orch/scripts/lib/board/board-tidy.schema.ts) |
-| `store/board/board-unmatched.json` | 머지됐지만 보드 단계에 맞추지 못한 PR 과, 단계가 머지를 기다리는데 머지 없이 닫힌 PR 을 항목마다 적고 알린 시각을 남긴다. | [`board-unmatched.schema.ts`](../skills/orch/scripts/lib/board/board-unmatched.schema.ts) |
+| `store/board/board-unmatched.json` | 머지됐지만 보드 단계에 맞추지 못한 PR 과, 단계가 기다리는데 머지 없이 닫혔거나 머지됐는데 wait 표시를 떼지 못한 PR 을 항목마다 적고 알린 시각을 남긴다. | [`board-unmatched.schema.ts`](../skills/orch/scripts/lib/board/board-unmatched.schema.ts) |
 | `store/board/distribute.json` | 상주 루프의 분배 단계가 저장소마다 기억하는 마지막으로 알린 설정 문제와 맞춘 넘김 장부를 적는다. | [`distribute.schema.ts`](../skills/orch/scripts/lib/distribution/distribute.schema.ts) |
 | `store/board/fix-drafts.json` | `orch worker send --fix-pr` 가 수정이 끝날 때까지 Draft 로 둔 PR 을 적는다. | [`fix-drafts.schema.ts`](../skills/orch/scripts/lib/board/fix-drafts.schema.ts) |
 | `store/board/followups.json` | 옛 마무리가 옮긴 기능 PR 의 배포 뒤 할 일과 배포 확인, 알림, 끝남을 적는다. | [`followups.schema.ts`](../skills/orch/scripts/core/followups.schema.ts) |

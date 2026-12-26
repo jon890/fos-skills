@@ -217,13 +217,20 @@ describe("동기화가 넘기는 값", () => {
 describe("itemActivity", () => {
   const work = [step("1. 구현", false)]
   // 워크트리는 wt 하나만 남아 있다. asked 는 상태를 물은 PR 이다
-  function look(item: Json, input: Partial<ActivityInput> = {}, prs: Record<string, PrSnapshot> = {}, autoAdvance: boolean | null = true, clouds: ReadonlySet<string> | null = new Set()) {
+  function look(
+    item: Json,
+    input: Partial<ActivityInput> = {},
+    prs: Record<string, PrSnapshot> = {},
+    autoAdvance: boolean | null = true,
+    clouds: ReadonlySet<string> | null = new Set(),
+    launched: "own" | "mixed" | "others" = "own",
+  ) {
     const asked: string[] = []
     const snapshot = (pr: string): PrSnapshot => {
       asked.push(pr)
       return prs[pr] ?? { state: null, draft: false }
     }
-    const repo = { branches: new Map<string, string[]>(), checkedOut: new Set(["feat/a"]), gone: (name: string) => name !== "wt", autoAdvance, clouds }
+    const repo = { branches: new Map<string, string[]>(), checkedOut: new Set(["feat/a"]), gone: (name: string) => name !== "wt", autoAdvance, clouds, rowsOf: () => launched }
     return { ...itemActivity(repo, item, { skipPrs: new Set(), snapshot, ...input }), asked }
   }
 
@@ -354,6 +361,44 @@ describe("itemActivity", () => {
           }
   })
 
+  // 저장소마다 자기 워크트리와 PR 만 안다. 한 저장소가 본 사실이 무엇이든 두 저장소가 서로의 결정을 되돌리지 않아야 한다
+  test("저장소 둘이 함께 쓰는 항목은 worker 줄의 주인, 단계 종류, 저장소마다 본 PR 과 worker 와 자동 진행 설정의 모든 조합에서 번갈아 바뀌지 않는다", () => {
+    const views = [undefined, "open", "closed"].flatMap((pr) => flags.flatMap((alive) => flags.map((autoAdvance) => ({ pr, alive, autoAdvance }))))
+    const owners = [
+      ["mixed", "mixed"],
+      ["own", "others"],
+    ] as const
+    for (const kinds of combos.filter((one) => one.length < 3)) {
+      const details = kinds.map((kind, index) => step(`${index + 1}. ${KINDS[kind].text}`, false))
+      for (const launched of owners) {
+        // 저장소가 본 사실마다 [doing 에서, wait 에서] 바꿀 상태
+        const decided = launched.map((owner) =>
+          views.map(({ pr, alive, autoAdvance }) => {
+            const facts = { progress: "0/3", details, pr: pr ? 5 : undefined, ...(alive ? { worktree: "wt" } : {}) }
+            return ["doing", "wait"].map((status) => look(ask("a", { ...facts, status }), {}, pr ? { 5: PRS[pr]! } : {}, autoAdvance, new Set(), owner).status)
+          }),
+        )
+        const lowers = decided.map((rows) => rows.map(([fromDoing]) => fromDoing === "wait"))
+        const raises = decided.map((rows) => rows.map(([, fromWait]) => fromWait === "doing"))
+        for (const [a, b] of [
+          [0, 1],
+          [1, 0],
+        ])
+          assert.ok(!(lowers[a].includes(true) && raises[b].includes(true)), `번갈아 바뀐다: ${kinds.join(",")} ${launched.join("/")}`)
+      }
+    }
+  })
+
+  test("다른 저장소가 띄운 worker 줄이 있는 항목은 내리지 않고, 줄이 모두 다른 저장소의 것이면 단계 글로만 올린다", () => {
+    const of = (item: Json, launched: "own" | "mixed" | "others", prs = {}) => look(ask("a", item), {}, prs, true, new Set(), launched).status
+    const open = { 5: { state: "OPEN", draft: false } }
+    assert.deepEqual([of({ status: "doing" }, "own"), of({ status: "doing" }, "mixed"), of({ status: "doing" }, "others")], ["wait", null, null])
+    assert.deepEqual([of({ worktree: "wt" }, "mixed"), of({ worktree: "wt" }, "others")], ["doing", null])
+    assert.deepEqual([of({ pr: 5 }, "mixed", open), of({ pr: 5 }, "others", open)], ["doing", null])
+    assert.equal(of({ details: work }, "others"), "doing")
+    assert.equal(of({ pr: 5, "feature-repo": "/repo" }, "others", open), "doing", "항목의 저장소가 적혀 있으면 그 저장소만 상태를 정한다")
+  })
+
   test("클라우드 작업 기록을 읽지 못하면 wait 로 내리지 않고, 합친 항목의 클라우드 작업도 센다", () => {
     const item = ask("a", { status: "doing", absorbed: ["b"] })
     assert.deepEqual(
@@ -383,8 +428,8 @@ describe("itemActivity", () => {
   test("이번에 wait 표시를 떼어 작업 단계가 된 줄이 있으면 첫 단계가 사람 차례여도 doing 으로 올린다", () => {
     const item = ask("a", { details: [step("1. [ask] 확인", false), step("2. [wait: PR #9 머지] 이어서", false), step("3. [wait: PR #9 머지] 배포 (#9 deploy)", false)] })
     assert.equal(look(item).status, null)
-    assert.equal(look(item, { unmarked: new Set([2]) }).status, "doing")
-    assert.equal(look(item, { unmarked: new Set([3]) }).status, null, "표시를 떼도 다른 PR 의 사건이 남은 줄은 계속 기다린다")
+    assert.equal(look(item, { unmarked: new Map([[2, "2. 이어서"]]) }).status, "doing")
+    assert.equal(look(item, { unmarked: new Map([[3, "3. 배포 (#9 deploy)"]]) }).status, null, "표시를 떼도 다른 PR 의 사건이 남은 줄은 계속 기다린다")
   })
 
   test("이번에 마지막 열린 단계를 끝낸 wait 항목만 doing 으로 올린다", () => {

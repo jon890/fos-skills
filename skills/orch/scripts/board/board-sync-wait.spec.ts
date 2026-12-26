@@ -5,7 +5,7 @@ import assert from "node:assert/strict"
 import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
-import { states, step, sync, tmp, worker, type Json } from "../../tests/helpers/board-sync-world.ts"
+import { board, git, gitRepo, load, run, states, step, sync, tmp, worker, type Json } from "../../tests/helpers/board-sync-world.ts"
 import { repoRunner } from "../../tests/helpers/repo-git.ts"
 import { setRecord, updateFollowState } from "../lib/board/board-follow-state.ts"
 import { notifyUnmatched, unmatchedRecords } from "../lib/board/board-unmatched.ts"
@@ -115,7 +115,56 @@ describe("[wait: PR #N 머지]", () => {
     states["9"] = "MERGED"
     const got = await sync([{ id: "a", status: "wait", details: open("1. [wait: PR #9 머지]") }])
     assert.equal(got.code, 0, got.result.stderr)
-    assert.deepEqual([texts(got.board.a), got.board.a.status], [["1. PR #9 머지 뒤 할 일"], "doing"])
+    assert.deepEqual([texts(got.board.a), got.board.a.status], [["1. 기다리던 PR 이 머지된 뒤 할 일"], "doing"])
+    assert.doesNotMatch((await sync(all(got.board))).result.stdout, /갱신 필요/)
+  })
+
+  test("뒤에 다른 표시가 있으면 wait 표시만 떼어 그 표시를 남기고, 같은 묶음의 worker 줄도 저장한다", async () => {
+    states["9"] = "MERGED"
+    const rows = { workers: [worker("impl", "w1", "d1")] }
+    const items = [
+      { id: "auto", status: "doing", ...rows, details: open("1. [wait: PR #9 머지] [auto] 구현") },
+      { id: "ask", status: "doing", details: open("1. [wait: PR #9 머지] [ask] 확인") },
+      { id: "again", status: "doing", details: open("1. [wait: PR #9 머지] [wait: PR #8 머지] 배포") },
+    ]
+    const got = await sync(items, ["--worker-ends", '{"d1":"done"}'])
+    assert.doesNotMatch(got.result.stdout, /BOARD-SYNC-SKIP/)
+    assert.deepEqual(
+      all(got.board).map((item) => [item.status, ...texts(item)]),
+      [
+        ["doing", "1. [auto] 구현"],
+        ["wait", "1. [ask] 확인"],
+        ["wait", "1. [wait: PR #8 머지] 배포"],
+      ],
+    )
+    assert.equal((got.board.auto.workers as Json[])[0].status, "done")
+  })
+
+  test("표시를 뗄 수 없는 줄은 그 줄만 두고 한 번 알리며, 같은 묶음의 worker 줄과 다른 줄은 저장한다", async () => {
+    states["9"] = "MERGED"
+    const long = "가".repeat(90)
+    const items = [
+      { id: "twice", status: "doing", workers: [worker("impl", "w1", "d1")], details: open("1. [wait: PR #9 머지] 구현", "1. 다른 일", "2. [wait: PR #9 머지] 배포") },
+      { id: "long", status: "doing", workers: [worker("impl", "w2", "d2")], details: open(`1. [wait: PR #9 머지] [auto] ${long}`) },
+    ]
+    const got = await sync(items, ["--worker-ends", '{"d1":"done","d2":"done"}'])
+    assert.doesNotMatch(got.result.stdout, /BOARD-SYNC-SKIP/)
+    assert.deepEqual(all(got.board).map(texts), [["1. [wait: PR #9 머지] 구현", "1. 다른 일", "2. 배포"], [`1. [wait: PR #9 머지] [auto] ${long}`]])
+    assert.deepEqual(
+      all(got.board).map((item) => (item.workers as Json[])[0].status),
+      ["done", "done"],
+    )
+    const stuck = /^BOARD-UNMATCHED (twice|long) PR #9: 머지됐는데 이 PR 을 기다리던 단계의 wait 표시를 떼지 못했다/gm
+    assert.deepEqual(
+      [...got.result.stdout.matchAll(stuck)].map((found) => found[1]),
+      ["twice", "long"],
+    )
+    const next = await sync(all(got.board))
+    assert.doesNotMatch(next.result.stdout, /BOARD-UNMATCHED|BOARD-SYNC-SKIP/)
+    assert.deepEqual(all(next.board).map(texts), all(got.board).map(texts))
+    // 번호를 고치면 표시가 떨어지고 기록이 없어진다
+    const fixed = await sync([{ ...next.board.twice, details: open("1. [wait: PR #9 머지] 구현", "3. 다른 일", "2. 배포") }])
+    assert.deepEqual([texts(fixed.board.twice)[0], unmatchedRecords(tmp).twice], ["1. 구현", undefined])
   })
 
   test("상태를 읽지 못했거나 되돌린 PR 이거나 어느 저장소의 번호인지 모르면 바꾸지 않는다", async () => {
@@ -174,4 +223,109 @@ describe("[wait: PR #N 머지]", () => {
     await tick([{ ...got.board.a, details: open("1. [wait: 사용자] 이어서 배포한다") }])
     assert.deepEqual(unmatchedRecords(tmp), {})
   })
+})
+
+describe("줄 끝 꼬리표로 기다리는 다른 항목의 PR", () => {
+  test("머지 없이 닫히면 [wait: PR #N 머지] 와 같은 알림을 PR 마다 한 번 내고, 자기 PR 이나 제외한 PR 이면 내지 않는다", async () => {
+    Object.assign(states, { 8: "CLOSED", 9: "CLOSED", 5: "CLOSED" })
+    withRun(repoRunner, () => updateFollowState(tmp, (state) => setRecord(state, "ignored", "9", { state: "ignored", mergedAt: "", stages: [], notified: null })))
+    const items = [
+      { id: "tag", status: "doing", details: open("1. 앞 작업 머지 (#9 merge)") },
+      { id: "many", status: "doing", details: open("1. 앞 작업 머지 (#9 merge)", "2. 앞 작업 배포 (#9 deploy)", "3. [wait: PR #9 머지] 이어서", "4. 다른 머지 (#8 merge)") },
+      { id: "own", status: "doing", pr: 5, details: open("1. 머지 (#5 merge)") },
+      { id: "ignored", status: "doing", details: open("1. 앞 작업 머지 (#9 merge)") },
+    ]
+    const got = await sync(items)
+    assert.equal(got.code, 0, got.result.stderr)
+    const notices = [...got.result.stdout.matchAll(/^BOARD-UNMATCHED (\S+) PR #(\d+): 머지 없이 닫혔는데/gm)].map((found) => `${found[1]} ${found[2]}`)
+    assert.deepEqual(notices, ["tag 9", "many 9", "many 8"])
+    assert.deepEqual(
+      all(got.board).map((item) => item.status),
+      ["wait", "wait", "doing", "wait"],
+    )
+    const again = await sync(all(got.board))
+    assert.doesNotMatch(again.result.stdout, /BOARD-UNMATCHED/)
+    // 다시 열리면 기록을 지우고, 머지되면 줄이 끝난다
+    states["9"] = "OPEN"
+    await sync(all(again.board))
+    assert.deepEqual(unmatchedRecords(tmp).tag, undefined)
+  })
+
+  // 단계 종류 둘씩의 모든 조합을 항목으로 만들어 한 보드에서 함께 돌린다
+  test("단계 종류와 기다리는 PR 상태의 모든 조합에서 바꾼 상태를 되돌리지 않고, 닫힌 PR 은 항목마다 한 번 알린다", async () => {
+    const kinds = [
+      "[ask] 확인",
+      "[wait: 2099-01-01 00:00] 확인",
+      "[wait: 사건 dev-eval] 확인",
+      "[wait: PR #9 머지] 이어서",
+      "앞 작업 머지 (#9 merge)",
+      "[wait] 앞 작업 배포 (#9 deploy)",
+      "[auto] 구현",
+      "구현",
+    ]
+    const items = kinds.flatMap((a, i) =>
+      [[a], ...kinds.map((b) => [a, b])].map((texts, j) => ({ id: `i${i}-${j}`, status: j % 2 ? "wait" : "doing", details: open(...texts.map((text, n) => `${n + 1}. ${text}`)) })),
+    )
+    const waiting = items.filter((item) => JSON.stringify(item.details).includes("#9")).map(({ id }) => id)
+    for (const state of ["OPEN", "CLOSED", "MERGED", null]) {
+      if (state === null) delete states["9"]
+      else states["9"] = state
+      const seen = new Map(items.map((item) => [item.id, [item.status]]))
+      const noticed: string[] = []
+      let rows: Json[] = items
+      for (let tick = 0; tick < 4; tick++) {
+        const got = await sync(rows)
+        assert.doesNotMatch(got.result.stdout, /BOARD-SYNC-SKIP/)
+        noticed.push(...[...got.result.stdout.matchAll(/^BOARD-UNMATCHED (\S+) PR #9/gm)].map((found) => found[1]))
+        rows = all(got.board)
+        for (const item of rows) if (item.status !== "done" && seen.get(String(item.id))!.at(-1) !== item.status) seen.get(String(item.id))!.push(String(item.status))
+      }
+      assert.deepEqual(noticed, state === "CLOSED" ? waiting : [], String(state))
+      const back = [...seen].filter(([, statuses]) => statuses.length > 2)
+      assert.deepEqual(back, [], `${state}: 바꾼 상태를 되돌렸다`)
+    }
+  })
+})
+
+describe("저장소 둘이 함께 쓰는 보드", () => {
+  // 저장소마다 git 목록과 띄우기 이력이 따로다. 이력은 ORCH_DIR 로 나눈다
+  function repoWith(name: string, worktree: string | null): { repo: string; env: Record<string, string> } {
+    const repo = join(tmp, name)
+    mkdirSync(join(repo, "orch/state"), { recursive: true })
+    gitRepo(repo)
+    if (worktree) git(repo, "worktree", "add", "-q", "-b", `feat/${name}`, join(repo, "wt", worktree))
+    writeFileSync(join(repo, "orch/state/launch-history.jsonl"), JSON.stringify({ at: "2026-01-01T00:00:00Z", dispatch: `d-${name}`, worktree: join(repo, "wt", name), spec: join(repo, "x.md") }))
+    return { repo, env: { ORCH_DIR: join(repo, "orch") } }
+  }
+  const row = (name: string, worktree = name, pr: number | null = null) => worker("impl", worktree, `d-${name}`, { status: "done", endedAt: "2026-01-01T01:00:00Z", branch: `feat/${name}`, pr })
+  const LINES = ["1. [wait: 2099-01-01 00:00] 확인", "1. [wait: 사건 dev-eval] 확인", "1. 앞 작업 머지 (#9 merge)", "1. [wait: 사용자] 답", "1. [wait: PR #9 머지] 이어서"]
+  // 저장소 a 에 워크트리가 남은 항목, a 의 PR 이 닫힌 채 pr 칸에 남은 항목, 두 저장소의 워크트리 이름이 같은 항목, b 의 줄만 있는 항목
+  const SHARED: Record<string, { a: string | null; item: Json }> = {
+    "대표 워크트리가 남았다": { a: "a", item: { worktree: "a", branch: "feat/a", workers: [row("a"), row("b")] } },
+    "PR 이 닫힌 채 남았다": { a: null, item: { pr: "7", workers: [row("a", "a", 7), row("b")] } },
+    "워크트리 이름이 같다": { a: "same", item: { worktree: "same", branch: "feat/a", workers: [row("a", "same"), row("b", "same")] } },
+    "한 저장소의 줄만 있고 그 PR 이 닫혔다": { a: null, item: { pr: "7", workers: [row("b", "b", 7)] } },
+  }
+  for (const [name, { a, item }] of Object.entries(SHARED))
+    test(`두 저장소가 번갈아 맞춰도 상태가 오가지 않는다: ${name}`, async () => {
+      const repos = [repoWith("a", a), repoWith("b", null)]
+      for (const { repo } of repos) writeFileSync(join(repo, "state.json"), JSON.stringify({ 7: "CLOSED", 9: "OPEN" }))
+      writeFileSync(join(tmp, "state.json"), "{}")
+      for (const status of ["doing", "wait"]) {
+        writeFileSync(board, JSON.stringify({ items: LINES.map((line, index) => ({ id: `i${index}`, status, ...item, details: open(line) })) }))
+        const seen: string[] = []
+        for (let tick = 0; tick < 6; tick++) {
+          const { repo, env } = repos[tick % 2]
+          const got = await run(["--board", board, "--repo", repo, "--open-prs", "[]"], { env })
+          assert.equal(got.code, 0, got.stderr)
+          seen.push(
+            all(load())
+              .map((one) => one.status)
+              .join(" "),
+          )
+        }
+        assert.deepEqual(seen.slice(2), Array(4).fill(seen[1]), `${status} 에서 시작`)
+        if (name !== "한 저장소의 줄만 있고 그 PR 이 닫혔다" && status === "doing") assert.deepEqual(seen, Array(6).fill(LINES.map(() => "doing").join(" ")))
+      }
+    })
 })

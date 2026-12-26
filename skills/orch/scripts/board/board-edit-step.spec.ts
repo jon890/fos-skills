@@ -96,7 +96,12 @@ test("step 과 add-step 은 단계를 쓴 뒤 상태를 동기화와 같은 규�
   save([item({ details: ["1. 끝난 일"], status: "wait" })])
   await ok(["add-step", "x", "구현"], "BOARD-STEP-ADD x 2 status=doing")
   save([item({ details: [{ text: "1. 끝난 일", done: true }] })])
-  await ok(["add-step", "x", "앞 작업 머지", "--on", "12 merge"], "BOARD-STEP-ADD x 2 status=wait")
+  await ok(["add-step", "x", "앞 작업 머지", "--on", "12 merge"], "BOARD-STEP-ADD x 2")
+  assert.equal(status(), "doing", "add-step 은 내리지 않는다")
+  save([item({ details: [], progress: "0/2" })])
+  await ok(["add-step", "x", "[ask] 답"], "BOARD-STEP-ADD x 1")
+  await ok(["add-step", "x", "[auto] 구현"], "BOARD-STEP-ADD x 2")
+  assert.equal(status(), "doing", "기다리는 줄 뒤에 할 일을 더하는 동안 wait 로 내려가지 않는다")
 })
 test("상태를 정하려면 PR 이나 worker 를 알아야 하는 항목은 단계 명령이 상태를 두고 다음 동기화에 맡긴다", async () => {
   const waits = { details: ["1. 확인"] }

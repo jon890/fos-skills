@@ -7,7 +7,7 @@
 // 없는 항목에 add-step 하면 거절 이유 뒤에 항목을 만드는 명령을 알린다.
 // 경고(stderr)는 board.ts 가 낸다: 단계 줄이 progress 의 전체 값을 넘으면 progress 를 지우고, 글에 #번호 와 머지 낱말이 있는데 --on 이 없으면 알린다.
 // doing 으로 바뀌고 다음 단계가 [auto] 또는 기능 단계이면 worker 를 띄울지 stderr 에 한 줄 안내한다.
-// step 과 add-step 은 단계를 쓴 뒤 항목 상태를 보드 동기화와 같은 규칙으로 바로 맞춘다(board-activity.ts 의 「기다리는 단계」). 상태가 바뀌면 BOARD-STEP, BOARD-STEP-ADD 줄 끝에 status=<상태> 를 붙인다.
+// step 과 add-step 은 단계를 쓴 뒤 항목 상태를 보드 동기화와 같은 규칙으로 바로 맞춘다(board-activity.ts 의 「기다리는 단계」). add-step 은 올리기만 한다. 줄을 차례로 더하는 중에 내리면 뒤에 할 일을 더해도 wait 로 남는다. 상태가 바뀌면 BOARD-STEP, BOARD-STEP-ADD 줄 끝에 status=<상태> 를 붙인다.
 //   GitHub 를 부르지 않는다. PR 상태를 알아야 정할 수 있는 항목은 그대로 두고 다음 동기화가 맞춘다.
 // add-step 의 글이 기능 단계를 적으려 한 것 같은데 단계로 읽히지 않으면(core/feature-stages.ts 의 unreadFeatureStageLine) 저장은 하고 STEP-FORM-WARN <항목> <번호>: <안내> 를 stderr 에 낸다.
 // 쓴 보드가 이 세션의 /board 창이 보는 파일과 다르면 BOARD-OTHER 한 줄을 stderr 에 낸다(lib/board/board-window.ts). 쓰기와 종료 코드는 그대로다.
@@ -619,7 +619,7 @@ export async function main(argv: string[]): Promise<number> {
   }
   const pending = (view: View, records: ReturnType<typeof unmatchedRecords>) =>
     Object.entries(records[String(view.id)] ?? {})
-      .filter(([pr, entry]) => entry.unpicked || entry.closed || !unmatchedResolved(view.lines.filter((line) => line.number !== null) as { number: number; done: boolean; text: string }[], pr))
+      .filter(([pr, entry]) => entry.unpicked || entry.waiting || !unmatchedResolved(view.lines.filter((line) => line.number !== null) as { number: number; done: boolean; text: string }[], pr))
       .map(([pr, entry]) => ({ pr, line: unmatchedLine(String(view.id), pr, entry) }))
   if (verb === "list") {
     if (values.json) {
@@ -706,7 +706,7 @@ function settledPlan(repo: string, file: string, id: string, op: BoardOp): PureP
     if (!applyOp(op, board).ok) return [op]
     const item = findItem(board, id)
     const status = item ? statusOf(item, op.kind === "step" && !op.undo) : null
-    return status ? [op, { kind: "set", id, status }] : [op]
+    return status && !(op.kind === "step-add" && status === "wait") ? [op, { kind: "set", id, status }] : [op]
   }
 }
 

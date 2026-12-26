@@ -22,6 +22,8 @@
 //     이번에 단계를 끝내(emptied) 열린 단계가 없어진 wait 항목도 되돌린다. doing 이어야 단계를 모두 끝낸 항목으로 닫힌다(board-sync.ts).
 //     진행률이 없으면 doing 으로 바꾸지 않는다(board.ts 가 거절한다). doing 과 wait 가 아닌 항목은 바꾸지 않는다.
 //     사건 단계만 열린 wait 항목은 doing 으로 올리지 않는다.
+//     다른 저장소가 띄운 worker 줄이 있는 항목은 내리지 않는다. 저장소마다 자기 워크트리와 PR 만 알아서, 한쪽이 내리면 다른 쪽이 올려 틱마다 번갈아 바뀐다.
+//     줄이 모두 다른 저장소의 것이면 그 저장소가 내릴 수 있으므로, worker 와 PR 로는 올리지 않고 두 저장소가 똑같이 읽는 단계 글로만 올린다.
 //
 // 두 명령의 다른 점: 부르는 쪽이 인자(ActivityInput)로 정하고, worker 를 읽는 방법의 차이는 결과(WorkerActivity)의 이름으로 나뉜다.
 //     skipPrs       동기화는 다른 저장소의 PR 과 되돌린 PR(stages 가 있거나 기능인 항목은 빼지 않는다)을, 정리는 이미 반영한 PR 과 되돌린 PR 을 뺀다
@@ -33,7 +35,7 @@
 
 import { basename } from "node:path"
 import { parseEventTag, stageTag } from "../../../../extensions/work-board/hooks/event-tags.js"
-import { parseStepMark, withStepMark } from "../../../../extensions/work-board/hooks/step-marks.js"
+import { parseStepMark } from "../../../../extensions/work-board/hooks/step-marks.js"
 import { autoAdvanceOf } from "../core/auto-advance.ts"
 import { boardWorkerRows, type WorkerRow } from "../core/board-workers.ts"
 import { absorbedIds, isWorkerReportStep, reflectedPrs, type BoardItem, type BoardStep } from "../core/board.ts"
@@ -102,6 +104,9 @@ export type ActivityRepo = {
   ownItems: Set<string>
   // 다른 저장소가 띄운 worker 줄인지
   foreign: (row: WorkerRow) => boolean
+  // 항목의 worker 줄을 띄운 저장소. own 은 모두 이 저장소이거나 줄이 없다, mixed 는 다른 저장소의 줄이 섞였다, others 는 모두 다른 저장소다.
+  // foreign 과 달리 워크트리 이름이 겹쳐도 dispatch 로 가린다. 띄우기 이력이 없거나 읽지 못하면 own 이다
+  rowsOf: (item: Record<string, unknown>) => "own" | "mixed" | "others"
   // 워크트리가 사라졌는지. 목록을 읽지 못했거나 다른 저장소의 worker 면 사라졌다고 보지 않는다
   gone: (worktree: string) => boolean
   // null 이면 설정을 읽지 못해 상태를 바꾸지 않는다. 그 이유는 autoAdvanceError 다. 파일이 없으면 자동 진행은 켜져 있다
@@ -118,7 +123,7 @@ export function activityRepo(repo: string, items: Record<string, unknown>[]): Ac
   const opened = new Map([...paths].map(([branch, path]) => [path, branch]))
   const branches = new Map<string, string[]>()
   for (const path of folders ?? []) branches.set(basename(path), [...(branches.get(basename(path)) ?? []), opened.get(path) ?? ""])
-  const { ownItems, foreignWorktrees } = boardOwnership(repo, items)
+  const { ownItems, foreignWorktrees, dispatches } = boardOwnership(repo, items)
   let autoAdvance: boolean | null = null
   let autoAdvanceError: string | null = null
   try {
@@ -140,6 +145,12 @@ export function activityRepo(repo: string, items: Record<string, unknown>[]): Ac
     checkedOut: new Set(paths.keys()),
     ownItems,
     foreign: (row) => foreignWorktrees.has(row.worktree),
+    rowsOf: (item) => {
+      if (dispatches.size === 0) return "own"
+      const rows = boardWorkerRows(item)
+      const theirs = rows.filter((row) => (row.dispatch ? !dispatches.has(row.dispatch) : foreignWorktrees.has(row.worktree)))
+      return theirs.length === 0 ? "own" : theirs.length === rows.length ? "others" : "mixed"
+    },
     gone: (worktree) => folders !== null && !branches.has(worktree) && !foreignWorktrees.has(worktree),
     autoAdvance,
     autoAdvanceError,
@@ -196,7 +207,7 @@ export function linkedPrs(item: Record<string, unknown>, skip: ReadonlySet<strin
 }
 
 // 이 항목의 것으로 적힌 PR. pr, merged-pr, auto-undone 칸과 worker 줄의 번호에서 제외한 PR 을 뺀다
-function ownPrs(item: Record<string, unknown>, ignored: ReadonlySet<string>): Set<string> {
+export function ownPrs(item: Record<string, unknown>, ignored: ReadonlySet<string>): Set<string> {
   const found = [...prNumbers(item.pr), ...reflectedPrs(item), ...boardWorkerRows(item).flatMap((row) => [...prNumbers(row.pr)])]
   return new Set(found.filter((pr) => !ignored.has(pr)))
 }
@@ -253,8 +264,8 @@ export type ActivityInput = WorkerInput & {
   elsewhere?: string[]
   // 이번에 닫는 단계 번호
   closing?: ReadonlySet<number>
-  // 이번에 wait 표시를 떼는 단계 번호
-  unmarked?: ReadonlySet<number>
+  // 이번에 wait 표시를 떼는 단계의 번호와 떼고 남는 글
+  unmarked?: ReadonlyMap<number, string>
   // 이번에 단계를 끝냈다. 주지 않으면 closing 이 있는지로 본다
   emptied?: boolean
   // 항목에서 제외한 PR. 이 항목의 PR 로 보지 않는다
@@ -271,8 +282,8 @@ export type ItemActivity = {
   status: "wait" | "doing" | null
 }
 
-export function itemActivity(repo: WorkerRepo & Pick<ActivityRepo, "autoAdvance" | "clouds">, item: Record<string, unknown>, input: ActivityInput): ItemActivity {
-  const { skipPrs, snapshot, elsewhere = [], closing = new Set<number>(), unmarked = new Set<number>(), emptied = closing.size > 0, ignored = new Set<string>() } = input
+export function itemActivity(repo: WorkerRepo & Pick<ActivityRepo, "autoAdvance" | "clouds" | "rowsOf">, item: Record<string, unknown>, input: ActivityInput): ItemActivity {
+  const { skipPrs, snapshot, elsewhere = [], closing = new Set<number>(), unmarked = new Map<number, string>(), emptied = closing.size > 0, ignored = new Set<string>() } = input
   const { autoAdvance } = repo
   const worker = workerActivity(repo, item, input)
   const prs = linkedPrs(item, skipPrs).map((pr) => ({ pr, ...snapshot(pr) }))
@@ -282,26 +293,29 @@ export function itemActivity(repo: WorkerRepo & Pick<ActivityRepo, "autoAdvance"
   const steps = itemSteps(item)
   const events = eventNumbers(item)
   const own = ownPrs(item, ignored)
+  const launched = repo.rowsOf(item)
+  // 이 항목을 맡은 것은 다른 저장소뿐이다. 항목의 저장소가 적혀 있으면 그 저장소만 상태를 정하므로 해당하지 않는다
+  const others = launched === "others" && !item["feature-repo"]
   const rows = steps
     .filter((step) => !step.done && !closing.has(step.number))
     .sort((a, b) => a.number - b.number)
     .map((step) => {
-      const freed = unmarked.has(step.number)
-      const text = freed ? (withStepMark(step.text, null) ?? step.text) : step.text
-      return { freed, text, kind: stepKind({ ...step, text }, events, autoAdvance, own) }
+      const text = unmarked.get(step.number) ?? step.text
+      // 두 저장소의 자동 진행 설정이 다를 수 있어, 다른 저장소의 항목은 [ask] 를 작업 단계로 보지 않는다
+      return { freed: unmarked.has(step.number), text, kind: stepKind({ ...step, text }, events, autoAdvance || others, own) }
     })
   const next = nextStatus({
     status: String(item.status),
     kinds: rows.map(({ kind }) => kind),
-    alive: worker.alive,
-    prOpen: open.length > 0 || elsewhere.length > 0,
+    alive: worker.alive && !others,
+    prOpen: !others && (open.length > 0 || elsewhere.length > 0),
     // 다른 저장소 PR 과 draft 를 못 읽은 PR 은 draft 가 아니다
     openDraft: elsewhere.length === 0 && open.length > 0 && open.every(({ draft }) => draft),
     freed: rows.some(({ freed, kind }) => freed && kind === "work"),
     emptied: emptied && steps.length > 0,
   })
   if (next === "wait") {
-    if (repo.clouds === null || [String(item.id), ...absorbedIds(item)].some((id) => repo.clouds!.has(id))) return result
+    if (launched !== "own" || repo.clouds === null || [String(item.id), ...absorbedIds(item)].some((id) => repo.clouds!.has(id))) return result
     // 꼬리표가 있는 항목에는 PR 이 저절로 이어지지 않는다. 자기 브랜치에서 올린 열린 PR 의 꼬리표면 자기 일이다
     const tags = new Set(rows.flatMap(({ text }) => parseEventTag(text)?.pr ?? []).filter((pr) => !own.has(pr) && !ignored.has(pr)))
     const heads = new Set([item, ...boardWorkerRows(item)].map((one) => currentBranch(repo, one)).filter(Boolean))
