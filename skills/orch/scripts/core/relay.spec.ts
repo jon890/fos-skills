@@ -36,6 +36,57 @@ describe("질문 전달 메시지 꼴", () => {
     assert.equal(isRelaySubject("[orch 인계] ho-1"), false)
   })
 
+  test("보내는 쪽이 쓰는 종류, 결과, 닫은 쪽은 모두 그대로 읽는다", () => {
+    const [question, , ack, closed] = messages
+    const all = [
+      { ...question, kind: "confirm" },
+      { ...question, kind: "notice" },
+      ...["answer", "closed"].flatMap((of) => ["applied", "already-closed", "stale"].map((result) => ({ ...ack, of, result }))),
+      ...["session", "worker"].map((by) => ({ ...closed, by })),
+    ] as RelayMessage[]
+    for (const m of all) {
+      const text = formatRelay(m)
+      assert.deepEqual(parseRelay(text.subject, text.body), m, text.body)
+    }
+  })
+
+  test("칸이 빠졌거나 모르는 값이 든 메시지는 답이나 질문으로 적용하지 않는다", () => {
+    const [question, answer, ack, closed, pull] = messages
+    const other = "ho-20261212010101-zz99"
+    for (const [name, m, from, to] of [
+      ["모르는 종류의 답", answer, "type: followup", "type: other"],
+      ["종류가 빠진 답", answer, "type: followup\n", ""],
+      ["본문이 없는 답", answer, "\n---\nD1=1시간", ""],
+      ["본문이 없는 질문", question, `\n---\n${body}`, ""],
+      ["이슈가 빠진 질문", question, /issue: .*\n/, ""],
+      ["번호와 다른 인계의 질문", question, `handoff: ${HO}`, `handoff: ${other}`],
+      ["버전이 음수인 답", answer, "rev: 2", "rev: -2"],
+      ["받는 맥이 빠진 받음", ack, "to: env-b\n", ""],
+      ["보낸 맥이 빠진 받음", ack, "from: env-a\n", ""],
+      ["무엇의 받음인지 모르는 받음", ack, "of: question", "of: other"],
+      ["누가 닫았는지 모르는 닫힘 알림", closed, "by: pull", "by: other"],
+      ["받는 원격이 빠진 가져오기", pull, "\nto: env-b", ""],
+    ] as Array<[string, RelayMessage, string | RegExp, string]>) {
+      const text = formatRelay(m)
+      const broken = text.body.replace(from, to)
+      assert.notEqual(broken, text.body, name)
+      assert.equal(parseRelay(text.subject, broken), null, name)
+    }
+  })
+
+  test("번호는 기록 파일의 이름이 되므로, 앞뒤에 다른 글이 붙은 번호의 메시지는 읽지 않는다", () => {
+    const [, answer, , , pull] = messages
+    for (const id of [`../${ID}`, `${ID}/../x`, `${ID}x`, HO]) {
+      const text = formatRelay({ ...answer, id })
+      assert.equal(parseRelay(text.subject, text.body), null, id)
+      assert.equal(splitRelayId(id), null, id)
+    }
+    for (const id of [`../${HO}`, `${HO}/../x`, ID]) {
+      const text = formatRelay({ ...pull, id })
+      assert.equal(parseRelay(text.subject, text.body), null, id)
+    }
+  })
+
   test("질문 번호는 인계 번호 뒤의 순번이고 가장 큰 순번 다음을 쓴다", () => {
     assert.deepEqual(splitRelayId(ID), { handoff: HO, seq: 1 })
     assert.equal(nextSeq([], HO), 1)
@@ -50,6 +101,7 @@ describe("받은 메시지 판정", () => {
     assert.equal(questionVerdict(rec(), { rev: 3, hash: "b" }), "newer")
     assert.equal(questionVerdict(rec(), { rev: 2, hash: "aaaaaaaaaaaa" }), "duplicate")
     assert.equal(questionVerdict(rec(), { rev: 1, hash: "c" }), "stale")
+    assert.equal(questionVerdict(rec(), { rev: 2, hash: "c" }), "stale", "같은 버전인데 본문이 다르면 이미 받은 질문이라고 답하지 않는다")
     assert.equal(questionVerdict(rec({ state: "closed" }), { rev: 3, hash: "b" }), "closed")
     assert.equal(questionVerdict(rec({ state: "answered" }), { rev: 3, hash: "b" }), "newer", "맥이 옛 버전에 답한 뒤 온 새 버전은 다시 연다")
   })
@@ -88,6 +140,11 @@ describe("보내기 전 질문 검사", () => {
     assert.match(askProblems("confirm", "스펙을 확인해 달라. /Users/me/spec.md").join("\n"), /이 머신의 경로/)
     assert.match(askProblems("confirm", "스펙을 확인해 달라.").join("\n"), /https:\/\/github\.com\/ 주소가 없다/)
     assert.deepEqual(askProblems("confirm", "스펙: https://github.com/o/r/blob/feat/x/docs/spec.md 목표와 범위 요약"), [])
+  })
+
+  test("맥이 시안 파일을 읽지 못하므로 화면 결정 질문에 시안이 없어도 보내게 한다", () => {
+    const screen = "결정: 버튼 자리\n종류: 화면\n배경: 정해야 한다\n선택지:\n- 위: 먼저 보인다\n- 아래: 손이 닿는다\n권장: 위. 이유"
+    assert.deepEqual(askProblems("decision", screen), [])
   })
 })
 
