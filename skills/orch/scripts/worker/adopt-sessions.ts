@@ -141,7 +141,13 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
       "--json",
     ])
     if (result.code !== 0) throw new Error(`${result.stdout}\n${result.stderr}\n이어받기 지시서: ${file}. 자동 재시도하지 않고 receipt 를 확인한다`)
-    const receipt = JSON.parse(result.stdout)
+    // 읽지 못한 응답도 아래에서 확인하지 못한 결과로 알린다. 연결은 이미 됐을 수 있다
+    let receipt
+    try {
+      receipt = JSON.parse(result.stdout)
+    } catch {
+      receipt = null
+    }
     if (receipt?.ok !== true || !receipt.result) throw new Error(`연결 결과를 확인하지 못했다: ${result.stdout}. 자동 재시도하지 않는다. 지시서: ${file}`)
     linkPrevious(repo, selected.previous, receipt.result)
     emit(short() ? `ADOPTED ${selected.terminal} ${spec}` : `ADOPTED ${selected.terminal} ${file}\n${JSON.stringify(receipt.result)}`)
