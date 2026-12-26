@@ -550,10 +550,16 @@ describe("살아 있는 dispatch", () => {
   })
 
   test("보내기가 Orca 오류 코드로 거절됐거나 보내기 전의 조회가 실패한 5 는 갔는지 모르는 것이 아니다", () => {
-    const failed = (command: string, detail: string) => lostReason({ code: 5, stdout: `note: 앞줄\nsend-to-worker: orca orchestration ${command} 실패: ${detail}\n` })
-    for (const detail of ["runtime_unavailable: offline", "send_failed", "dispatch_run_mismatch: 다른 Run 이다 stderr 글"]) assert.equal(failed("send", detail), null, detail)
-    for (const detail of ["", "error: socket hang up", "orca orchestration send 의 출력이 JSON 이 아니다: boom"]) assert.equal(failed("send", detail), "보내기 응답을 읽지 못함, 종료 코드 5", detail)
-    assert.equal(failed("worker-show", ""), null)
+    // 뒤의 것은 짧은 출력의 앞머리다
+    for (const [note, head] of [
+      ["note:", "send-to-worker:"],
+      ["NOTE", "FAIL"],
+    ]) {
+      const failed = (command: string, detail: string) => lostReason({ code: 5, stdout: `${note} 앞줄\n${head} orca orchestration ${command} 실패: ${detail}`.trimEnd() + "\n" })
+      for (const detail of ["runtime_unavailable: offline", "send_failed", "dispatch_run_mismatch: 다른 Run 이다 stderr 글"]) assert.equal(failed("send", detail), null, detail)
+      for (const detail of ["", "error: socket hang up", "orca orchestration send 의 출력이 JSON 이 아니다: boom"]) assert.equal(failed("send", detail), "보내기 응답을 읽지 못함, 종료 코드 5", detail)
+      assert.equal(failed("worker-show", ""), null)
+    }
     assert.equal(lostReason({ code: 5, stdout: "send-to-worker: d1 의 Task 를 d2 가 이어받아 일하고 있다\n" }), null)
   })
 

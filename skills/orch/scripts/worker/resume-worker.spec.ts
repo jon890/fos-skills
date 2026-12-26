@@ -73,7 +73,7 @@ else if (has('terminal', 'list')) say({ terminals: s.terminals.map((t) => t.hand
 else if (has('terminal', 'read')) {
   const h = val('--terminal')
   if (s.fail.read) fail('read failed')
-  say({ terminal: { source: 'screen', tail: h === s.newHandle ? (go ? s.newScreen : ['$']) : (s.screens[h] || []) } })
+  say({ terminal: { source: 'screen', tail: s.sendEnded && s.latest === 'ctx_new' ? ['✻ Working… (12s · esc to interrupt)'] : h === s.newHandle ? (go ? s.newScreen : ['$']) : (s.screens[h] || []) } })
 } else if (has('terminal', 'close')) {
   const h = val('--terminal')
   if (s.fail.close && h !== s.newHandle) fail('close failed')
@@ -85,14 +85,14 @@ else if (has('terminal', 'read')) {
   if (s.twinSettled) { say({ state: 'succeeded', alreadySettled: true }); process.exit(0) }
   s.twins = s.twins.filter((w) => w.dispatchId !== val('--dispatch')); save(); say({})
 } else if (has('task-update')) { if (s.fail.cancel) fail('update failed'); say({}) }
-else if (has('orchestration', 'send')) { if (s.fail.send) fail(s.fail.send === 'lost' ? 'the request may already have taken effect' : 'send failed'); say({ message: { id: 'msg_1' } }) }
+else if (has('orchestration', 'send')) { if (s.sendEnded) { say({}); process.exit(0) } if (s.fail.send) fail(s.fail.send === 'lost' ? 'the request may already have taken effect' : 'send failed'); say({ message: { id: 'msg_1' } }) }
 else if (has('run-current')) say({ run: null })
 else if (has('worker-abandon')) {
   if (s.fail.abandon) fail('abandon failed')
   s.dispatch.status = 'abandoned'; save(); say({ dispatch: s.dispatch })
 } else if (has('worker-show') && val('--dispatch') !== s.dispatch.id) {
   if (s.fail.showTwin) fail('show failed')
-  say(val('--dispatch') === 'ctx_new' ? { dispatch: { id: 'ctx_new', status: 'running', runId: 'run_a' }, worker: { worktreeId: 'ws::' + s.worktree } } : { dispatch: { id: val('--dispatch'), followUpOf: s.followUpOf }, worker: {} })
+  say(val('--dispatch') === 'ctx_new' ? { dispatch: { id: 'ctx_new', status: s.sendEnded ? 'completed' : 'running', runId: 'run_a' }, worker: { worktreeId: 'ws::' + s.worktree, ...(s.sendEnded ? { agentTerminalHandle: 'term_twin' } : {}) } } : { dispatch: { id: val('--dispatch'), followUpOf: s.followUpOf }, worker: {} })
 } else if (has('worker-show')) { if (s.fail.show) fail('show failed'); say({ dispatch: s.dispatch, worker: s.worker, terminal: s.shownTerminal }) }
 else if (has('task-list')) { if (s.fail.tasks || (s.fail.tasksAfterGo && go)) fail('tasks failed'); say({ tasks: s.tasks }) }
 else if (has('dispatch-show')) say({ dispatch: { id: s.latest, status: s.dispatch.status } })
@@ -1080,14 +1080,19 @@ test("이미 돌던 터미널을 이으면 후속 dispatch 가 받았던 지시�
   assert.doesNotMatch(failed.stdout, /갔는지 모른다/)
 })
 
-test("후속 지시서가 갔는지 모르면 worker 화면을 확인하고 받지 않았을 때만 보내라고 한다", async () => {
-  revived((s) => (s.fail.send = "lost"))
-  const r = await run()
-  assert.equal(r.status, 0, r.stdout + r.stderr)
-  assert.match(r.stdout, /^RESUME-WARN .*갔는지 모른다.*화면을 확인하고 받지 않았을 때만.*\/specs\/next\.md.* worker send --dispatch ctx_new/m)
-  assert.doesNotMatch(r.stdout, /전하지 못했다/)
-  for (const dispatch of ["ctx_old", "ctx_new"]) assert.equal(readLaunch(repo, dispatch)!.undelivered, undefined)
-})
+for (const [name, patch] of [
+  ["이미 반영됐을 수 있다는 답", (s) => (s.fail.send = "lost")],
+  // 이은 worker 가 그사이 끝나 터미널만 일한다
+  ["메시지 id 와 dispatch 가 없는 답", (s) => (s.sendEnded = true)],
+] as [string, (s: State) => void][])
+  test(`후속 지시서가 갔는지 모르면 worker 화면을 확인하고 받지 않았을 때만 보내라고 한다: ${name}`, async () => {
+    revived(patch)
+    const r = await run()
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.match(r.stdout, /^RESUME-WARN .*갔는지 모른다.*화면을 확인하고 받지 않았을 때만.*\/specs\/next\.md.* worker send --dispatch ctx_new/m)
+    assert.doesNotMatch(r.stdout, /전하지 못했다/)
+    for (const dispatch of ["ctx_old", "ctx_new"]) assert.equal(readLaunch(repo, dispatch)!.undelivered, undefined)
+  })
 
 test("이미 돌던 터미널의 Task 연결이 실패하면 터미널을 닫지 않고 후속 지시서 경로를 알린다", async () => {
   revived((s) => (s.fail.start = true))
