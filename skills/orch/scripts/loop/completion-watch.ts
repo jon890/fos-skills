@@ -30,7 +30,7 @@
 //   머지된 PR 의 완료 보고를 DONE-SUSPECT 로 알렸다(2026-12-07 nhncloud-cli).
 //   머지 알림으로 열린 후속 Task 는 Orca 의 followUpOf 로 이전 준비 보고를 찾고, PR 의 브랜치·head·머지 커밋을 대조한다.
 import { existsSync, readFileSync, statSync } from "node:fs"
-import { join } from "node:path"
+import { isAbsolute, join } from "node:path"
 import { writeFileAtomic } from "../../../../modules/kit/atomic-write.ts"
 import { classify, context, isReport, noPrInstruction, payload, priorReadyOf, REPORT_TYPES } from "../lib/spec/completion.ts"
 import { senderOf } from "../core/message-fields.ts"
@@ -93,14 +93,18 @@ function foreignDispatch(repo: string, run: string, dispatch: string, shown: Ret
   return isRegistered(owner, run) && loopStatus(owner, Date.now()).alive
 }
 
-// dispatch 의 워크트리가 다른 저장소의 것으로 확인됐는지. 저장소를 알 수 없으면 false 다.
-// 띄운 기록이 있고 워크트리가 지워졌으면 dispatchRepo 는 기록을 가진 이 저장소로 답한다. 그래서 Orca 저장소 id 를 먼저 본다.
-// 기록을 쓰지 못하면 git 없이 남은 워크트리 폴더로도 답한다. 저장소가 아니면 모르는 것으로 본다
-function inOtherRepo(repo: string, dispatch: string): boolean {
+// dispatch 가 다른 저장소의 일로 확인됐는지. 저장소를 알 수 없으면 false 다. recorded 는 띄운 기록의 워크트리다.
+// Orca 저장소 id 로 찾은 답을 먼저 쓰고, 없으면 `.git` 이 있는 워크트리의 저장소를 쓴다.
+// 폴더만 남은 워크트리에 git 을 부르면 그 폴더나 바깥의 상관없는 저장소가 나와 쓰지 않는다
+function inOtherRepo(repo: string, dispatch: string, recorded: string | undefined): boolean {
   const shown = orcaJson<Json>(["orchestration", "worker-show", "--dispatch", dispatch])
-  const owner = orcaRepoOf(shown) ?? dispatchRepo(repo, dispatch, shown)
+  const worker = shown.ok ? shown.data?.worker : null
+  const id = String(worker?.worktreeId ?? worker?.startOptions?.resolvedWorktreeId ?? worker?.startOptions?.worktree ?? "")
+  const path = id.includes("::") ? id.slice(id.indexOf("::") + 2) : id.replace(/^path:/, "")
+  const checkout = [path, recorded ?? ""].find((dir) => isAbsolute(dir) && existsSync(join(dir, ".git")))
+  const owner = orcaRepoOf(shown) ?? (checkout ? mainCheckout(checkout) : null)
   const mine = mainCheckout(repo)
-  return owner !== null && owner !== mine && !owner.startsWith(`${mine}/`) && existsSync(join(owner, ".git"))
+  return owner !== null && owner !== mine && !owner.startsWith(`${mine}/`)
 }
 
 // dispatch 의 브랜치에 열린 PR 이 없고 MERGED PR 이 있는지. 브랜치를 모르거나 조회가 실패하면 false.
@@ -186,6 +190,15 @@ export async function watchCompletions(repo: string, run: string, base: string, 
     const [current, target] = [repo, worktree].map((path) => git(path, ["rev-parse", "--show-toplevel"]))
     return current.code === 0 && target.code === 0 && mainCheckout(repo) !== mainCheckout(worktree)
   }
+  const specNoPr = (dispatch: string): boolean | "unreadable" => {
+    const spec = launchOf(dispatch)?.spec
+    if (!spec) return false
+    try {
+      return noPrInstruction(readFileSync(spec, "utf8"))
+    } catch {
+      return "unreadable"
+    }
+  }
   const options = {
     isReview,
     isNoPr: (dispatch: string): boolean | "unreadable" => {
@@ -193,16 +206,11 @@ export async function watchCompletions(repo: string, run: string, base: string, 
       const launch = launchOf(dispatch)
       if (launch?.completion === "none") return true
       if (launch?.worktree && launchedInOtherRepo(launch.worktree)) return true
-      if (!launch?.spec) return false
-      try {
-        return noPrInstruction(readFileSync(launch.spec, "utf8"))
-      } catch {
-        return "unreadable"
-      }
+      return specNoPr(dispatch)
     },
   }
-  // 준비 보고의 PR 을 이 저장소에서 맡은 dispatch 인지. isNoPr 은 띄운 워크트리의 git 을 읽을 때만 다른 저장소인지 알아서, 지워졌거나 폴더만 남은 워크트리는 Orca 에 묻는다
-  const ownsPr = (dispatch: string) => !isReview(dispatch) && options.isNoPr(dispatch) !== true && !inOtherRepo(repo, dispatch)
+  // 준비 보고의 PR 을 이 저장소에서 맡은 dispatch 인지
+  const ownsPr = (dispatch: string) => !isReview(dispatch) && specNoPr(dispatch) !== true && !inOtherRepo(repo, dispatch, launchOf(dispatch)?.worktree)
   let classified = classify(fresh, statuses, options)
   if (classified.some((m) => m.type === "suspicious_worker_done")) {
     const inbox = messages(["inbox", "--terminal", `run:${run}`, "--limit", "3000"])
