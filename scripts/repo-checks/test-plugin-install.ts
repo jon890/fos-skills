@@ -18,6 +18,7 @@ import { accessSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, 
 import { basename, delimiter, dirname, join } from "node:path"
 import { isDir } from "../lib/skill_paths.ts"
 import { isMain } from "../../modules/kit/is-main.ts"
+import { skillName } from "../../modules/kit/skill-name.ts"
 
 const REPO_DIR = join(import.meta.dirname, "..", "..")
 const FAKE_URL = "https://marketplace.test/fos-skills.git"
@@ -145,11 +146,15 @@ function check(T: string): number {
     fails++
   }
 
-  // 기대하는 스킬 이름은 매니페스트의 skills 배열에서 읽는다
+  // 매니페스트에서 경로를 찾고 SKILL.md 의 name 으로 호출 이름을 확인한다
   const manifest = JSON.parse(readFileSync(join(src, ".claude-plugin/plugin.json"), "utf8"))
   const strip = (skill: string) => (skill.startsWith("./") ? skill.slice(2) : skill)
   const skills: string[] = manifest.skills.map(strip).filter(Boolean)
   const expected = skills.length
+  const commandNames = skills.map((dir) => {
+    const name = skillName(readFileSync(join(src, dir, "SKILL.md"), "utf8")) ?? basename(dir)
+    return `${manifest.name}:${name}`
+  })
 
   // 스킬 디렉터리와 매니페스트의 일치를 설치 전에 잡는다
   let r = run([process.execPath, "--test", join(src, "scripts/repo-checks/plugin-manifest.spec.ts")], { cwd: src, env })
@@ -159,16 +164,25 @@ function check(T: string): number {
   // 검증: 매니페스트 오류와 경고가 없어야 한다
   r = run(["claude", "plugin", "validate", ".", "--json"], { cwd: src, env })
   let valid = false
+  let provided: string[] | undefined
   try {
     const result = JSON.parse(r.out)
     const m = result.manifest ?? {}
     const paths = (m.warnings ?? []).map((w: { path?: string }) => w.path)
     valid = r.rc === 0 && result.success === true && !(m.errors && m.errors.length) && paths.length === 0
+    provided = result.provides?.skills
   } catch {
     valid = false
   }
   if (valid) ok("claude plugin validate 가 오류와 경고 없이 통과한다")
   else fail("claude plugin validate 결과가 기대와 다르다", r.out)
+  // 2.1.309 의 validate JSON 에는 provides 가 없다
+  if (provided) {
+    const names = new Set(provided)
+    const missing = commandNames.filter((name) => !names.has(name))
+    if (names.size === expected && missing.length === 0) ok(`호출 이름: ${provided.join(", ")}`)
+    else fail(`호출 이름: 기대 ${expected}개, 인식 ${names.size}개, 빠진 이름: ${missing.join(", ")}`)
+  }
 
   r = run(["claude", "plugin", "marketplace", "add", FAKE_URL], { env })
   if (r.rc !== 0) fail(`마켓플레이스 등록이 실패했다 (종료 코드 ${r.rc})`, r.out)
@@ -180,14 +194,13 @@ function check(T: string): number {
   if (r.rc === 0 && r.out.includes(PLUGIN_ID) && r.out.includes("enabled")) ok(`설치 상태: ${PLUGIN_ID} 가 enabled 이다`)
   else fail(`설치 상태: claude plugin list 에 ${PLUGIN_ID} 와 enabled 가 없다`, r.out)
 
-  // 스킬 인식
+  // details 의 이름 표시는 호출 이름과 다를 수 있어 설치된 항목 수만 대조한다
   r = run(["claude", "plugin", "details", PLUGIN_ID], { env })
   const skillsLine = r.out.split("\n").find((line) => /Skills \([0-9]+\)/.test(line)) ?? ""
   // 옛 sed 의 탐욕 매칭처럼 줄의 마지막 Skills (N) 을 고른다
   const count = /.*Skills \(([0-9]+)\)/.exec(skillsLine)?.[1] ?? ""
-  const missing = skills.filter((name) => !skillsLine.includes(basename(name)))
-  if (r.rc === 0 && count === String(expected) && missing.length === 0) ok(`스킬 인식: ${count}개가 모두 인식된다`)
-  else fail(`스킬 인식: 기대 ${expected}개, 인식 ${count || "없음"}개, 빠진 이름:${missing.length ? missing.map((n) => ` ${n}`).join("") : " 없음"}`, r.out)
+  if (r.rc === 0 && count === String(expected)) ok(`스킬 인식: ${skillsLine.trim()}`)
+  else fail(`스킬 인식: 기대 ${expected}개, 인식 ${count || "없음"}개`, r.out)
 
   // 캐시 디렉터리
   const cacheRoot = join(config, "plugins/cache/fos-skills/fos-skills")

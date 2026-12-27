@@ -12,7 +12,7 @@
 - `implementation`: 계획대로 코드를 고치고 테스트해요
 - `verify`: 스펙대로 동작하는지 실제로 돌려 확인해요
 - `docs-consolidate`: 기능 문서를 맞추고 공통으로 뺄 규칙을 찾아요
-- `orch`: 위 단계를 worker 에게 맡기고 PR 머지와 정리까지 이어 가요
+- `foreman`(작업반장): 위 단계를 worker 에게 맡기고 PR 머지와 정리까지 이어 가요
 
 단계마다 넘어가는 기준과 문서 배치는 [기능 개발 흐름](docs/features/repo/feature-development/flow.md) 에 있어요.
 
@@ -21,7 +21,7 @@
 
 ```mermaid
 flowchart TD
-    A["orch · 요청과 변경 의미 분류"] --> B{"동작·도메인 의미·계약 변경?"}
+    A["foreman · 요청과 변경 의미 분류"] --> B{"동작·도메인 의미·계약 변경?"}
     B -->|있음| S["spec · 요구와 규칙 확정"]
     S --> T["technical-design · 책임과 적용 위치"]
     T --> P["plan · 작업과 인수 검증 계획"]
@@ -37,7 +37,7 @@ flowchart TD
     D --> PR["PR · 증거 보존과 CI"]
     PR --> R["독립 코드 리뷰 · 사전 검토 또는 PR 자동 리뷰"]
     R -->|수정 필요| I
-    R --> G["orch · 현재 변경의 완료 근거 확인"]
+    R --> G["foreman · 현재 변경의 완료 근거 확인"]
     G --> M["머지와 필요한 배포"]
     M --> Q{"필수 후속 검증이 남았나?"}
     Q -->|있음| E["후속 검증 · 결과 보존"]
@@ -75,7 +75,7 @@ flowchart TD
 | [`implementation`](skills/implementation/README.md) | 계획대로 구현하고 개발 테스트를 돌릴 때 |
 | [`verify`](skills/verify/README.md) | 구현이 스펙대로 동작하는지 실제로 돌려 확인할 때 |
 | [`docs-consolidate`](skills/docs-consolidate/README.md) | 검증한 기능의 문서를 맞추고 공통 규칙 후보를 찾을 때 |
-| [`orch`](skills/orch/README.md) | 일을 worker 여럿에게 맡기고 PR 머지와 정리까지 맡길 때 |
+| [`foreman`](skills/orch/README.md) | 일을 worker 여럿에게 맡기고 PR 머지와 정리까지 맡길 때 |
 | [`pr-review`](skills/pr-review/README.md) | 다른 사람의 PR 에 리뷰를 쓰거나, 내 PR 을 리뷰해 고치거나, 달린 리뷰를 코드에 반영할 때 |
 | [`docs-audit`](skills/docs-audit/README.md) | 저장소 문서가 코드와 맞는지 점검할 때 |
 | [`harness-cleanup`](skills/harness-cleanup/README.md) | CLAUDE.md 와 스킬 같은 에이전트 지침을 정리할 때 |
@@ -101,7 +101,7 @@ claude plugin update fos-skills@fos-skills   # 새 버전 받기
 스킬은 `fos-skills:` 접두사로 불러요. 이름을 몰라도 하려는 일을 말하면 맞는 스킬이 떠요.
 
 ```text
-/fos-skills:orch 작업 취소 기능을 스펙부터 구현·검증까지 진행해 줘
+/fos-skills:foreman 작업 취소 기능을 스펙부터 구현·검증까지 진행해 줘
 ```
 
 worker 에게 나눠 맡기려면 Orca 앱과 `gh` 로그인이 필요해요. 준비물은 [`skills/orch/README.md`](skills/orch/README.md) 의 "준비" 에 있어요.

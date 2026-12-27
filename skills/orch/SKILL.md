@@ -1,8 +1,8 @@
 ---
-name: orch
+name: foreman
 description: |
-  사용자가 맡긴 일을 Orca worker 에게 나눠 맡기고, 사용자가 정할 것만 묻고, PR 머지와 흔적 정리까지 코디네이터가 책임지는 절차다.
-  "/orch", "worker 띄워", "worker 로 맡겨", "병렬로 맡겨", "코디네이터", "머지 큐",
+  foreman(작업반장)은 사용자가 맡긴 일을 Orca worker 에게 나눠 맡기고, 사용자가 정할 것만 묻고, PR 머지와 흔적 정리까지 코디네이터가 책임지는 절차다.
+  "/foreman", "/orch", "worker 띄워", "worker 로 맡겨", "병렬로 맡겨", "코디네이터", "머지 큐",
   "worker_done 확인", "PR 머지하고 정리" 같은 요청이면 이 스킬을 쓴다.
   다른 저장소의 일은 worker 를 직접 띄우지 않고 그 저장소 메인 세션에 `orch request send` 로 요청한다.
   orca 명령 문법과 lifecycle 은 Orca 의 `orchestration` 스킬이 소유한다.
@@ -10,7 +10,7 @@ metadata:
   version: "0.251.0"
 ---
 
-# orch
+# foreman
 
 **목표: 사용자가 맡긴 일이 worker 의 PR 로 머지되고, 사용자는 자기가 정할 것에만 답하며, 머지 뒤 워크트리와 브랜치, 프로세스가 남지 않는다.**
 

@@ -1,0 +1,1 @@
+- 작업을 나눠 맡기는 스킬을 `/fos-skills:foreman` 으로 부를 수 있다. 예전 `/fos-skills:orch` 호출도 이어 받는다.

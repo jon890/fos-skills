@@ -90,7 +90,7 @@ const STRUCTURAL_CHECKS: StructuralCheck[] = [
     tests: ["scripts/release/check-skill-docs.spec.ts"],
   },
   // 스킬 폴더 목록과 매니페스트를 대조하는 검사. 스킬을 더하거나 지우면 깨질 수 있다.
-  { path: /^(?:skills|export-only-skills)\/[^/]+\/SKILL\.md$/, tests: ["scripts/repo-checks/plugin-manifest.spec.ts"] },
+  { path: /^(?:(?:skills|export-only-skills)\/[^/]+|extensions\/orch-compat)\/SKILL\.md$/, tests: ["scripts/repo-checks/plugin-manifest.spec.ts"] },
   // 폴더의 훅 진입 파일을 걸어 본다.
   { path: /^githooks\//, tests: ["githooks/install.spec.ts"] },
   // 매니페스트가 가리키는 훅 설정의 명령과 루트 bin/ 의 파일 목록을 읽는다.
