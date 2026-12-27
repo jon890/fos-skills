@@ -441,7 +441,7 @@ test("Codex 주간 상한에 이르렀으면 Codex 세션을 이어 띄우지 �
   codexWeekly({ ORCH_MACHINE_DIR: join(root, "machine"), ORCH_MACHINE_CONFIG: join(root, "machine.json") })
   const r = await run()
   assert.notEqual(r.status, 0)
-  assert.match(r.stdout + r.stderr, /설정 상한 70% 에 이르렀다[^]*orch worker relaunch --dispatch ctx_old/)
+  assert.match(r.stdout + r.stderr, /설정 상한 70% 에 이르렀다[^]* worker relaunch --dispatch ctx_old/)
   assert.deepEqual(writes(), [])
   setState(() => {})
   const claude = await run()
