@@ -11,9 +11,11 @@ import {
   checkEvents,
   checkOrchCommands,
   checkPaths,
+  checkLoopFigure,
   checkReadmeOutline,
   README_OUTLINE,
   checkSkillList,
+  SKILL_LIST_HIDDEN,
   pathBases,
   targetDocs,
   eventSpecs,
@@ -47,6 +49,25 @@ describe("스킬 목록", () => {
     )
     assert.match(out[0].message, /skills\/c/)
     assert.match(out[1].message, /skills\/b/)
+  })
+
+  test("호환 스킬은 목록에 없어도 되고, 있어도 어긋남으로 보지 않는다", () => {
+    const manifest = ["./skills/a", "./skills/b", "./extensions/orch-compat"]
+    assert.deepEqual(checkSkillList(readme, manifest), [])
+    const listed = `${readme}| [\`orch\`](extensions/orch-compat/README.md) | 예전 이름을 잇는다 |\n`
+    assert.deepEqual(checkSkillList(listed, manifest), [])
+    assert.deepEqual(SKILL_LIST_HIDDEN, ["extensions/orch-compat"])
+  })
+
+  test("매니페스트에 없는 호환 스킬이 표에 있어도 남는 행으로 보지 않는다", () => {
+    const listed = `${readme}| [\`orch\`](extensions/orch-compat/README.md) | 예전 이름을 연결한다 |\n`
+    assert.deepEqual(checkSkillList(listed, ["./skills/a", "./skills/b"]), [])
+  })
+
+  test("숨긴 목록을 비우면 호환 스킬도 빠졌다고 알린다", () => {
+    const out = checkSkillList(readme, ["./skills/a", "./skills/b", "./extensions/orch-compat"], [])
+    assert.equal(out.length, 1)
+    assert.match(out[0].message, /extensions\/orch-compat/)
   })
 })
 
@@ -222,10 +243,10 @@ describe("README 뼈대", () => {
   })
 
   test("하위 절, 뼈대 밖 절, 빠진 절을 알린다", () => {
-    const md = ok.replace("## 화면\n", "## 만든 이유\n").replace("## 기여\n\n본문\n", "## 기여\n\n### 고치는 동안\n")
+    const md = ok.replace("## 흐름\n", "## 만든 이유\n").replace("## 기여\n\n본문\n", "## 기여\n\n### 고치는 동안\n")
     assert.deepEqual(
       checkReadmeOutline(md).map((d) => d.message),
-      ["하위 절 「고치는 동안」 을 두지 않는다. 상세는 docs/ 로 옮긴다", "절 「만든 이유」 이 README 뼈대에 없다. 상세는 docs/ 로 옮긴다", "README 뼈대의 절 「화면」 이 없다"],
+      ["하위 절 「고치는 동안」 을 두지 않는다. 상세는 docs/ 로 옮긴다", "절 「만든 이유」 이 README 뼈대에 없다. 상세는 docs/ 로 옮긴다", "README 뼈대의 절 「흐름」 이 없다"],
     )
   })
 
@@ -238,6 +259,27 @@ describe("README 뼈대", () => {
       checkReadmeOutline(md).map((d) => d.line),
       [1],
     )
+  })
+})
+
+describe("흐름 그림", () => {
+  const readme = '# x\n## 흐름\n\n```mermaid\nflowchart TD\n    A["foreman · 요청"] --> B{"동작 변경?"}\n    B -->|있음| A\n```\n'
+
+  test("줄이 나뉘거나 조각으로 든 SVG 글자도 노드와 화살표 글로 본다", () => {
+    const svg = `<svg><style>.t{content:"foreman · 요청"}</style>
+<text>fore
+man</text><tspan> · </tspan><tspan>요청</tspan>
+<div>동작</div>
+<div>변경?</div>
+<span>있</span>
+<span>음</span>
+</svg>`
+    assert.deepEqual(checkLoopFigure(readme, svg), [])
+  })
+
+  test("한 칸의 이름만 다르면 그 칸을 알린다", () => {
+    const svg = `<svg><style>.t{content:"foreman · 요청"}</style><text>orch · 요청</text><text>동작 변경?</text><text>있음</text></svg>`
+    assert.deepEqual(checkLoopFigure(readme, svg), [{ line: 6, message: "흐름 그림에 「foreman · 요청」 이 없다. docs/images/development-loop.svg 를 다시 그린다" }])
   })
 })
 
