@@ -373,6 +373,7 @@ export function idPattern(kinds: Set<AdrKind>): string | null {
   if (kinds.has("date")) parts.push(String.raw`ADR-\d{8}(?:\s*/\s*[A-Za-z0-9][A-Za-z0-9_-]*)?`)
   if (kinds.has("area")) parts.push(String.raw`ADR-[A-Za-z]+\d+`)
   if (kinds.has("number")) parts.push(String.raw`ADR-\d+`)
+  else if (kinds.has("prefixed-number")) parts.push(String.raw`ADR-(?!\d{8}(?!\d))\d+`)
   if (parts.length === 0) return null
   return String.raw`(?<![\w-])(?:${parts.join("|")})(?![A-Za-z0-9])`
 }

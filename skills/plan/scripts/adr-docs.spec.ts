@@ -1022,6 +1022,16 @@ test("인용문에서 줄을 접은 링크의 위반을 원문의 시작 줄에 
   assert.deepEqual([r.code, r.out], [1, ["a.md:3: BROKEN_LINK missing.md", "a.md:6: BROKEN_LINK other.md"]])
 })
 
+test("접두사가 있는 숫자형 ADR만 쓰면 다른 저장소의 날짜형 참조를 건너뛴다", () => {
+  const r = check(
+    repo({
+      "docs/adr/ADR-001-a.md": adr("ADR-001", "가"),
+      "a.md": "다른 저장소의 ADR-20261007 을 참고한다.\n",
+    }),
+  )
+  assert.deepEqual([r.code, r.out], [0, []])
+})
+
 test("ADR을 옮길 때 인용문 표시와 줄 바꿈을 보존하고 링크 대상만 고친다", () => {
   const original = "> [옛\r\n> 결정](\n>   docs/adr/001-a.md\r\n> )\n"
   const root = repo({ [OLD]: adr("ADR-001", "가"), [NEXT]: next, "a.md": original })
