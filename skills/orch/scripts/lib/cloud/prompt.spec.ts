@@ -7,7 +7,7 @@ import { commonTemplate } from "../spec/common-document.ts"
 import { RULE_NAMES, topItems } from "../spec/common-rules.ts"
 import { readSpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import type { FeatureDocs } from "./gate.ts"
-import { actualOf, CLOUD_RULES, cloudMark, cloudPrompt, cloudRules, PLUGIN_REPOSITORY, STAGE_RULES } from "./prompt.ts"
+import { actualOf, CLOUD_RULES, cloudMark, cloudPrompt, cloudRules, codexPrompt, PLUGIN_REPOSITORY, STAGE_RULES } from "./prompt.ts"
 
 let world: CloudWorld
 beforeEach(() => {
@@ -233,4 +233,24 @@ test("작은 작업의 본문은 구현 단계를 받기 전과 같다", () => {
 - 한 줄을 고친다.
 `,
   )
+})
+
+test("Codex는 기준 브랜치를 받은 뒤 시작 커밋이 그 이력에 있을 때만 작업 브랜치를 만든다", () => {
+  const document = readSpecFrontmatter(readFileSync(cloudSpec(world.repo, "a", { lines: ["cloud: true"], body: "" }), "utf8"))
+  assert.ok(document.format === "frontmatter")
+  const start = "a".repeat(40)
+  const text = codexPrompt({ id: "id-1", meta: document.meta, title: "", body: "", common: "", base: "release/v1" }, "octo/app", start)
+  assert.ok(text.indexOf("/workspace") < text.indexOf("git fetch origin"))
+  assert.deepEqual(
+    text.split("\n").filter((line) => line.startsWith("git ")),
+    [
+      "git fetch origin +refs/heads/release/v1:refs/remotes/origin/release/v1",
+      `git cat-file -e '${start}^{commit}'`,
+      `git merge-base --is-ancestor ${start} refs/remotes/origin/release/v1`,
+      `git switch -c ${document.meta.branch} ${start}`,
+    ],
+  )
+  assert.match(text, /어느 명령이든 실패하면 다음 명령을 실행하지 않고 중단/)
+  assert.match(text, /lockfile.*다시 설치/)
+  assert.match(text, /decision과 stopped.*reason/)
 })
