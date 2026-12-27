@@ -46,8 +46,7 @@
 //
 // 선택 창(choicePrompt): 사람이 번호나 y/n 으로 골라야 하는 창이 화면 맨 아래에 떠 있는지다. 이때 글을 보내면 글자가 선택으로 먹힐 수 있다.
 //     화면 아래 BLOCK_LIMIT 줄(설명이 붙은 긴 선택지도 첫 번호까지 든다)에서 아래 둘 가운데 하나를 찾고, 찾은 줄을 낸다. 없으면 null 이다. 화면 상태(readScreen)는 바꾸지 않는다.
-//     문구    권한 확인 문구(PERMISSION), Codex 의 한도 증액 요청(「Request a limit increase」 로 시작하는 줄),
-//             Grok 의 허락 창(「A permission rule may apply to this action」 이나 「No, reject」 선택지). Grok 선택지에 번호가 붙는지는 확인하지 못해 문구로 찾는다
+//     문구    권한 확인 문구(PERMISSION)나 Codex 의 한도 증액 요청(「Request a limit increase」 로 시작하는 줄)
 //     번호    1 부터 차례로 이어지는 번호 줄이 둘 이상이고, 그 가운데 커서(❯, ›)가 앞에 있거나 (y), (n) 으로 끝나는 줄이 있다
 //     찾은 줄 아래에 빈 입력란이나 새 메시지(⏺, ●, •, ■), 상태 줄(✻ 따위)이 있으면 이미 지나간 창이거나 답변 본문이라 세지 않는다.
 //     입력란에 쓰다 만 번호 목록은 선택 창과 구분되지 않아 선택 창으로 본다. 보내면 그 글과 섞이므로 보내지 않는 쪽이 맞다.
@@ -56,6 +55,10 @@
 //     화면 상태로는 커서가 앞에 붙은 선택지가 입력란의 글로 읽혀 draft 다. 화면 상태는 바꾸지 않고 따로 낸다. 기다려도 풀리지 않으므로 resume 이 멈추는 데 쓴다.
 //     확인한 문구는 OTHER_ACCOUNT 하나다. 선택지 글과 창의 나머지 모양은 확인하지 못해 판정에 쓰지 않는다. 문구가 바뀌면 draft 로 남는다.
 //     선택 창(choicePrompt)과 같이, 문구 아래에 빈 입력란이나 새 메시지, 상태 줄이 있으면 지나간 창이거나 답변 본문이라 세지 않는다. 좁은 화면에서 나뉜 줄은 이어서 본다.
+//
+// Grok 의 허락 창(grokPermission): 「A permission rule may apply to this action」 문구나 「No, reject」 선택지가 화면 맨 아래에 떠 있는지다.
+//     선택지에 번호가 붙는지 확인하지 못해 번호로 찾는 선택 창과 따로 둔다. 선택 창에 넣으면 창 안의 글에 한도 문구가 있을 때
+//     사용 한도 화면(lib/worker/sessions.ts 의 limitedScreen)으로 읽힌다. 지나간 창과 답변 본문은 선택 창과 같이 뺀다.
 //
 // 멈춤 해시(stallHash): 마지막 메시지 묶음과, 입력란 위 화면에 있는 오류 줄의 수로 만든다. Codex 의 오류 묶음은 「■ 」 한 줄뿐이라,
 //     이어 가게 한 worker 가 같은 오류로 다시 끝나면 묶음이 앞과 같다. 그때 화면에 오류 줄이 하나 늘어 해시가 바뀐다.
@@ -232,10 +235,15 @@ export function otherAccountPrompt(raw: string[]): boolean {
   return OTHER_ACCOUNT.test(openPrompt(raw).join(" ").replace(/\s+/gu, " "))
 }
 
+// 머리 주석의 「Grok 의 허락 창」
+export function grokPermission(raw: string[]): boolean {
+  return openPrompt(raw).some((line) => GROK_PERMISSION.test(line))
+}
+
 // 머리 주석의 「선택 창」. 찾은 줄, 없으면 null
 export function choicePrompt(raw: string[]): string | null {
   const lines = openPrompt(raw)
-  const phrase = lines.find((line) => PERMISSION.test(line) || LIMIT_REQUEST.test(line) || GROK_PERMISSION.test(line))
+  const phrase = lines.find((line) => PERMISSION.test(line) || LIMIT_REQUEST.test(line))
   if (phrase) return phrase.trim()
   let options: string[] = []
   for (const line of lines) {
