@@ -46,7 +46,8 @@
 //
 // 선택 창(choicePrompt): 사람이 번호나 y/n 으로 골라야 하는 창이 화면 맨 아래에 떠 있는지다. 이때 글을 보내면 글자가 선택으로 먹힐 수 있다.
 //     화면 아래 BLOCK_LIMIT 줄(설명이 붙은 긴 선택지도 첫 번호까지 든다)에서 아래 둘 가운데 하나를 찾고, 찾은 줄을 낸다. 없으면 null 이다. 화면 상태(readScreen)는 바꾸지 않는다.
-//     문구    권한 확인 문구(PERMISSION)나 Codex 의 한도 증액 요청(「Request a limit increase」 로 시작하는 줄)
+//     문구    권한 확인 문구(PERMISSION), Codex 의 한도 증액 요청(「Request a limit increase」 로 시작하는 줄),
+//             Grok 의 허락 창(「A permission rule may apply to this action」 이나 「No, reject」 선택지). Grok 선택지에 번호가 붙는지는 확인하지 못해 문구로 찾는다
 //     번호    1 부터 차례로 이어지는 번호 줄이 둘 이상이고, 그 가운데 커서(❯, ›)가 앞에 있거나 (y), (n) 으로 끝나는 줄이 있다
 //     찾은 줄 아래에 빈 입력란이나 새 메시지(⏺, ●, •, ■), 상태 줄(✻ 따위)이 있으면 이미 지나간 창이거나 답변 본문이라 세지 않는다.
 //     입력란에 쓰다 만 번호 목록은 선택 창과 구분되지 않아 선택 창으로 본다. 보내면 그 글과 섞이므로 보내지 않는 쪽이 맞다.
@@ -74,6 +75,7 @@ const BLOCK_LIMIT = 40
 
 const PERMISSION = /Do you want to (proceed|make this edit|create)|Would you like to (run|make|apply)|Allow command\?/u
 const LIMIT_REQUEST = /^\s*Request a limit increase\b/u
+const GROK_PERMISSION = /\bA permission rule may apply to this action\b|^\s*(?:[❯›>]\s*)?(?:\d+\.\s+)?No, reject\b/u
 const OTHER_ACCOUNT = /\bThis session belongs to another account\b/u
 const OPTION = /^\s*([❯›]\s*)?(\d+)\.\s+\S/u
 const YES_NO = /\((?:y|n)\)\s*$/u
@@ -233,7 +235,7 @@ export function otherAccountPrompt(raw: string[]): boolean {
 // 머리 주석의 「선택 창」. 찾은 줄, 없으면 null
 export function choicePrompt(raw: string[]): string | null {
   const lines = openPrompt(raw)
-  const phrase = lines.find((line) => PERMISSION.test(line) || LIMIT_REQUEST.test(line))
+  const phrase = lines.find((line) => PERMISSION.test(line) || LIMIT_REQUEST.test(line) || GROK_PERMISSION.test(line))
   if (phrase) return phrase.trim()
   let options: string[] = []
   for (const line of lines) {
