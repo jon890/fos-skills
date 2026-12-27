@@ -22,11 +22,12 @@ import { readLaunch as readLaunchRecord, recordLaunch as writeLaunchRecord } fro
 import { recordHistory } from "../lib/launch/launch-history.ts"
 import { ownMark } from "../lib/spec/common-document.ts"
 import { fixedSelectionLine, main } from "./relaunch-worker.ts"
-import { claudeProfile, codexUsage, CREATOR } from "../../tests/fixtures/usage-limits.ts"
+import { claudeProfile, codexUsage, CREATOR, rollout, session, token, turn, window } from "../../tests/fixtures/usage-limits.ts"
 import { workerPathWithOrch } from "../../tests/fixtures/worker-orch.ts"
 import { fakePs } from "../../tests/helpers/fake-ps.ts"
 import { FAKE_LINT_ENV, fakeLintValue } from "../../tests/fixtures/fake-spec-lint.ts"
 import { WORKER_HELP } from "../lib/help/worker.ts"
+import { recordLimitReset, recordWorkerLimited } from "../lib/worker/worker-limited.ts"
 
 const LAUNCH = fileURLToPath(new URL("./launch-worker.ts", import.meta.url))
 
@@ -49,7 +50,7 @@ function opt(name) {
   return at >= 0 ? args[at + 1] : null
 }
 const is = (a, b) => args[0] === a && args[1] === b
-if (is('account', 'list') && state.accounts) out(state.accounts[opt('--agent')] ?? { ...state.accounts, rateLimits: { claude: state.accounts.claude?.rateLimits } })
+if (is('account', 'list') && state.accounts) out(state.accounts[opt('--agent')] ?? { ...state.accounts, rateLimits: { claude: state.accounts.claude?.rateLimits, codex: state.accounts.codex?.rateLimits } })
 if (is('worktree', 'list')) out({ worktrees: [{ path: state.worktree }] })
 if (is('orchestration', 'run-list')) out({ runs: [] })
 if (is('orchestration', 'worker-list')) out({ workers: [] })
@@ -1487,6 +1488,51 @@ describe("옛 worker 를 멈춘 뒤 새 worker 를 띄우기까지", () => {
     }
   })
 })
+
+for (const [title, account, hoursAgo, expectedAgent] of [
+  ["같은 계정의 주간 한도가 일찍 풀리면 이전 경보를 건너뛰고 Codex 로 다시 띄운다", "system-default", 1, "codex"],
+  ["하루가 넘은 기간 경보도 사전 검사와 실제 재실행에서 같은 시각으로 비교한다", "system-default", 4 * 24, "codex"],
+  ["경보가 어느 계정의 것인지 모르면 새 기간 조회가 정상이더라도 Claude 로 다시 띄운다", undefined, 1, "claude"],
+] as const) {
+  test(title, async () => {
+    writeSpec("codex", "gpt-6.2-sol", "medium")
+    env.ORCH_SYSTEM_CODEX_HOME = join(tmp, "codex-home")
+    const now = Date.now()
+    const at = now - hoursAgo * 3_600_000
+    const reset = Math.floor(now / 1000) + 3600
+    rollout(env.ORCH_SYSTEM_CODEX_HOME, "early-reset", [
+      session(),
+      turn("task_started"),
+      token(new Date(at).toISOString(), { limit_id: "codex", primary: window(99, reset) }),
+      token(new Date(at + 1).toISOString(), { limit_id: "premium", primary: null, secondary: null, rate_limit_reached_type: "workspace_member_credits_depleted" }),
+    ])
+    const history = readLaunch(repo, "ctx_old")!
+    withRepo(() => recordHistory(repo, { ...history, account, at: new Date(at).toISOString(), title: null, row: null, retry_of: null }))
+    await inRelaunch(async () => {
+      recordWorkerLimited(at + 2, { run: "run_1", provider: "codex", dispatch: "ctx_old" })
+      recordLimitReset("run_1", "ctx_old", reset * 1000, at + 2)
+      return 0
+    })
+    state({
+      accounts: {
+        claude: claudeProfile(env.ORCA_CLAUDE_PROFILES!, 0),
+        codex: {
+          activeAccountId: null,
+          systemDefault: { providerAccountId: CREATOR },
+          rateLimits: {
+            status: "ok",
+            updatedAt: now - 1000,
+            weekly: { usedPercent: 0, windowMinutes: 10080, resetsAt: (reset + 3600) * 1000 },
+            usageMetadata: { readingAccount: { accountId: null, runtime: "host" } },
+          },
+        },
+      },
+    })
+    const r = await relaunch([], [])
+    assert.equal(r.code, 0, r.out)
+    assert.match(orcaCalls().find((line) => line.startsWith("orca orchestration worker-start ")) ?? "", new RegExp(`--agent ${expectedAgent} `))
+  })
+}
 
 describe("사용법", () => {
   test("필요한 값이 없거나 형식이 틀리면 Orca 를 부르지 않고 2 로 끝난다", async () => {

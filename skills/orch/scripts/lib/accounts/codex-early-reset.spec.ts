@@ -13,6 +13,7 @@ const ACCOUNT = "test-codex"
 const PICK = "# 일\n허락: push\nworker 선택: `codex` `gpt-6.2-sol` effort `medium`. 행: impl-explore. 이유: 테스트."
 const WEEKLY = 10080
 const MINUTE = 60_000
+const CREDITS = "workspace_member_credits_depleted"
 const readingFor = (accountId: string) => ({ readingAccount: { accountId, runtime: "host", wslDistro: null } })
 
 function prepare(
@@ -24,19 +25,32 @@ function prepare(
     used = 100,
     minutes = WEEKLY,
     inactive = false,
-  }: { recordAge?: number; reachedType?: string; cap?: number; used?: number; minutes?: number; inactive?: boolean } = {},
+  }: { recordAge?: number; reachedType?: string; cap?: number; used?: number | null; minutes?: number; inactive?: boolean } = {},
 ) {
   const now = Date.now()
   const recordedAt = now - recordAge
-  const resetAt = now + 60 * MINUTE
+  const resetAt = Math.floor((now + 60 * MINUTE) / 1000) * 1000
   env.ORCA_CODEX_ACCOUNTS = join(tmp, "codex-accounts")
   const home = join(env.ORCA_CODEX_ACCOUNTS, ACCOUNT, "home")
   if (cap !== undefined) writeFileSync(env.ORCH_MACHINE_CONFIG!, JSON.stringify({ limits: { codex_weekly: cap } }))
   rollout(home, "depleted", [
     session(),
     turn("task_started"),
-    token(new Date(recordedAt).toISOString(), { limit_id: "codex", primary: window(used, Math.floor(resetAt / 1000), minutes) }),
-    ...(reachedType ? [token(new Date(recordedAt + 1).toISOString(), { limit_id: "premium", limit_name: null, primary: null, secondary: null, rate_limit_reached_type: reachedType })] : []),
+    ...(used === null
+      ? []
+      : [token(new Date(recordedAt).toISOString(), { limit_id: "codex", primary: window(used, resetAt / 1000, minutes), credits: { has_credits: false, unlimited: false, balance: null } })]),
+    ...(reachedType
+      ? [
+          token(new Date(recordedAt + 1).toISOString(), {
+            limit_id: "premium",
+            limit_name: null,
+            primary: null,
+            secondary: null,
+            rate_limit_reached_type: reachedType,
+            credits: { has_credits: false, unlimited: false, balance: null },
+          }),
+        ]
+      : []),
   ])
   const codex = { activeAccountId: ACCOUNT, accounts: [{ id: ACCOUNT, providerAccountId: CREATOR }] }
   const claude = claudeProfile(env.ORCA_CLAUDE_PROFILES!, 0)
@@ -140,12 +154,20 @@ for (const [title, change, recordAge] of keepDepleted) {
   })
 }
 
-for (const [label, reachedType] of [
-  ["크레딧", "workspace_member_credits_depleted"],
-  ["지출 한도", "workspace_member_usage_limit_reached"],
+test("같은 세션에서 주간 99% 직후 크레딧 소진이 찍혀도 Orca 가 0%를 읽으면 Codex 로 띄운다", async () => {
+  prepare((snapshot) => snapshot, { used: 99, reachedType: CREDITS, recordAge: 4 * 24 * 60 * MINUTE })
+  const r = await launch(["--worktree", worktree], false)
+  assert.equal(r.code, 0, both(r))
+  assert.match(lines("orca orchestration worker-start")[0] ?? "", /--agent codex /)
+})
+
+for (const [title, used, reachedType] of [
+  ["기간 창에 여유가 있으면 크레딧 소진을 유지한다", 98, CREDITS],
+  ["앞선 기간 창을 모르면 크레딧 소진을 유지한다", null, CREDITS],
+  ["기간 창이 거의 찼어도 지출 한도 소진은 유지한다", 99, "workspace_member_usage_limit_reached"],
 ] as const) {
-  test(`Orca 의 사용률 창이 여유 있어도 ${label} 소진은 유지한다`, async () => {
-    prepare((snapshot) => snapshot, { reachedType })
+  test(title, async () => {
+    prepare((snapshot) => snapshot, { reachedType, used })
     const r = await launch(["--worktree", worktree], false)
     assert.equal(r.code, 0, both(r))
     assert.match(r.stdout, /^USAGE-DEPLETED codex /m)

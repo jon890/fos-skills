@@ -300,7 +300,7 @@ import { limitRowOf } from "../lib/accounts/limit-table.ts"
 import { gradeOf } from "../lib/accounts/model-grade.ts"
 import { launchLimits, type LimitReading } from "../lib/accounts/launch-limits.ts"
 import { terminalRows } from "../lib/worker/sessions.ts"
-import { limitResetAt } from "../lib/worker/worker-limited.ts"
+import { limitCheckFor, limitResetAt } from "../lib/worker/worker-limited.ts"
 import { isPolicyCandidate, type PolicyCandidate, type StoredRow as RoutingPolicyRow } from "../lib/usage/routing-policy.schema.ts"
 import { readRoutingSnapshot, snapshotTop } from "../lib/usage/routing-snapshot.ts"
 import { normalizePolicyCandidate } from "../lib/usage/routing-policy.ts"
@@ -994,6 +994,7 @@ export function decideSettings(
     selected?: Candidate
     policyRow?: RoutingPolicyRow | null
     limitedProviders?: readonly string[]
+    run?: string
     belowFloor?: (candidate: Candidate) => string | null
     // 여러 조합을 한 번에 확인할 때 같은 한도 조회를 함께 쓴다
     usage?: ReturnType<typeof launchLimits>
@@ -1056,6 +1057,7 @@ export function decideSettings(
 
   const unknown = new Set<string>()
   const depleted = new Set<string>()
+  let codexAlert: ReturnType<typeof readCodexAlert> | undefined
   let codexWeeklyCap: number | null | undefined
   const evidenceOf = ({ agent, model }: Candidate): LimitEvidence => {
     if ((agent !== "codex" && agent !== "claude" && agent !== "grok") || !model) return { windows: [] }
@@ -1078,7 +1080,12 @@ export function decideSettings(
       depleted.add(agent)
     }
     // 실행 중 한도에 걸린 제공자다. 한도 기록이 시각까지 알면 그 값을 쓰고, 모르면 이번 띄우기에서만 소진으로 본다
-    if (opts.limitedProviders?.includes(agent)) {
+    if (agent === "codex" && opts.run && opts.limitedProviders?.includes(agent) && found.earlyResets && codexAlert === undefined) {
+      codexAlert = readCodexAlert(repo, opts.run, usage.account("codex"))
+    }
+    const recovered =
+      agent === "codex" && found.earlyResets?.some(({ recordedAt, resetAt, observedAt }) => codexAlert && codexAlert.until === resetAt && codexAlert.at >= recordedAt && codexAlert.at < observedAt)
+    if (opts.limitedProviders?.includes(agent) && !recovered) {
       if (exhaustedWindows(evidence.windows, now).length) return evidence
       if (!depleted.has(agent)) {
         notices.push(`USAGE-DEPLETED ${agent} 이 Run 의 worker 가 실행 중 한도에 걸렸다. ${when} 한도가 풀린 것을 확인했으면 ${orchWord()} worker limit-clear ${agent} 로 푼다`)
@@ -1235,6 +1242,18 @@ function alertedReset(agent: string, now: number): number | undefined {
     return limitResetAt(agent, now) ?? undefined
   } catch {
     return undefined
+  }
+}
+
+function readCodexAlert(repo: string, run: string, account: string | null) {
+  if (!account) return null
+  try {
+    const check = limitCheckFor(run, "codex")
+    if (!check?.dispatches?.length || !check.until) return null
+    const accounts = new Map(launchHistory(repo).map((row) => [row.dispatch, row.account]))
+    return check.dispatches.every((dispatch) => accounts.get(dispatch) === account) ? check : null
+  } catch {
+    return null
   }
 }
 
@@ -2048,7 +2067,7 @@ async function executeMain(given: string[], execute: typeof runAsync, admission:
   const deferDecision = !a.preflight && (mayDraw || (!!savedSelection && !sameCandidate(savedSelection, requested)))
   const decide = (selected?: Candidate, usage?: ReturnType<typeof launchLimits>) => {
     passthru.splice(0, passthru.length, ...originalArgs)
-    return decideSettings(a.spec, passthru, retryRepo, { retry: !!a.task, continuation, selected, policyRow: policyRow ?? null, limitedProviders: a.limitedProviders, belowFloor, usage })
+    return decideSettings(a.spec, passthru, retryRepo, { retry: !!a.task, continuation, selected, policyRow: policyRow ?? null, limitedProviders: a.limitedProviders, run: a.run, belowFloor, usage })
   }
   const firstDecision = deferDecision ? null : decide(a.preflight ? selectedFor(saved) : undefined)
   let decided = firstDecision

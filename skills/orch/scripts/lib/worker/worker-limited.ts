@@ -162,8 +162,12 @@ export function limitedProviders(run: string, now: number, switched: (provider: 
 
 // 그 dispatch 가 걸린 한도의 초기화 시각이 지났는지. 기록이 없거나 시각을 모르면 false 다
 export function limitResetPassed(run: string, provider: string, dispatch: string, now: number): boolean {
-  const check = readLimited()?.checks?.[JSON.stringify([run, provider])]
+  const check = limitCheckFor(run, provider)
   return !!check?.dispatches?.includes(dispatch) && resetPassed(check, now)
+}
+
+export function limitCheckFor(run: string, provider: string): Check | undefined {
+  return readLimited()?.checks?.[JSON.stringify([run, provider])]
 }
 
 // 해제를 확인한 코디네이터가 자기 Run의 제공자 알림만 끝낸다. at는 기존 자동 진행 기준이라 보존한다.

@@ -18,9 +18,12 @@ const DEPLETED_LABELS = new Map([
   ["workspace_owner_usage_limit_reached", "지출 한도"],
 ])
 const DEPLETED = "depleted"
+// 실측에서는 주간 사용률 99% 바로 뒤에 창 없는 크레딧 소진이 왔다.
+const CREDITS_FALLBACK_PERCENT = 99
 
 type Observation = LimitWindow & { id: string; model: string | null; minutes: number; at: number }
 type CandidateFile = { file: string; modified: number }
+export type CodexLimitEvidence = LimitEvidence & { earlyResets?: { recordedAt: number; resetAt: number; observedAt: number }[] }
 
 class ScanLimit extends Error {}
 
@@ -117,9 +120,10 @@ function observations(limits: Record<string, unknown>, at: number): Observation[
   })
 }
 
-function readFirstTurn(source: Iterable<string>, creatorId: string, found: Map<string, Observation>, now: number): void {
+function readFirstTurn(source: Iterable<string>, creatorId: string, found: Map<string, Observation>, now: number, clearedAt: number | null): void {
   let first = true
   let started = false
+  let previousWindows: Observation[] = []
   for (const line of source) {
     const event = parseLine(line)
     if (first) {
@@ -138,10 +142,20 @@ function readFirstTurn(source: Iterable<string>, creatorId: string, found: Map<s
     if (type !== "token_count" || !isObject(rate_limits) || typeof event.timestamp !== "string") continue
     const at = Date.parse(event.timestamp)
     if (!Number.isFinite(at) || at > now) continue
-    for (const value of observations(rate_limits, at)) {
+    const current = observations(rate_limits, at)
+    const creditDepleted = current[0]?.id === DEPLETED && current[0].label === "크레딧"
+    const periods =
+      creditDepleted && at > (clearedAt ?? -Infinity)
+        ? previousWindows.filter(
+            (window) => window.id === "codex" && window.at <= at && window.used !== null && window.used >= CREDITS_FALLBACK_PERCENT && window.resetsAt !== null && window.resetsAt > at,
+          )
+        : []
+    previousWindows = current
+    const values = periods.length ? periods.map((window) => ({ ...window, at, reached: true })) : current
+    for (const value of values) {
       const key = `${value.id}:\0${value.minutes}`
       const previous = found.get(key)
-      if (!previous || previous.at < at) found.set(key, value)
+      if (!previous || previous.at < at || (previous.at === at && value.reached && !previous.reached)) found.set(key, value)
     }
   }
 }
@@ -156,7 +170,7 @@ export function readCodexLimits(
   limits = { milliseconds: 3000, bytes: 64 * 1024 * 1024 },
   clearedAt: number | null = null,
   orca: CodexOrcaLimits | null = null,
-): (model: string) => LimitEvidence {
+): (model: string) => CodexLimitEvidence {
   const deadline = performance.now() + limits.milliseconds
   const budget = {
     left: limits.bytes,
@@ -173,7 +187,7 @@ export function readCodexLimits(
       if (modified < now - WEEK_MS && [...found.values()].some((window) => !window.model && window.at >= modified)) break
       reading = modified
       try {
-        readFirstTurn(lines(file, budget), creatorId, found, now)
+        readFirstTurn(lines(file, budget), creatorId, found, now, clearedAt)
       } catch (error) {
         // 목록을 읽은 뒤 사라진 파일 하나 때문에 다른 파일에서 찾은 소진을 버리지 않는다
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
@@ -189,17 +203,21 @@ export function readCodexLimits(
   // 소진 뒤의 기록에 공통 한도 창이 보이면 크레딧이 다시 찬 것이다
   const seen = [...found.values()]
   const usableAt = Math.max(clearedAt ?? -Infinity, ...seen.filter((window) => window.id !== DEPLETED && !window.model).map((window) => window.at))
-  const current = seen
-    .filter((window) => (window.id === DEPLETED ? window.at > usableAt : window.at >= now - WEEK_MS))
-    .map((window) => {
-      // Orca 는 계정 공통 사용률만 알려 준다. 크레딧, 지출 한도, 모델 전용 창은 세션 기록을 따른다.
-      const newer = orca && orca.at > window.at && window.id === "codex" ? orca.windows.get(window.minutes) : undefined
-      return newer && exhaustedWindows([window], now).length > 0 ? { ...window, ...newer, reached: false } : window
-    })
+  const current = seen.filter((window) => (window.id === DEPLETED ? window.at > usableAt : window.at >= now - WEEK_MS))
   return (model) => {
+    const earlyResets: NonNullable<CodexLimitEvidence["earlyResets"]> = []
     const windows = current
       .filter((window) => (window.model ? model === window.model : commonModel(model)))
-      .map(({ label, used, resetsAt, reached, id }) => ({ label, used, resetsAt, reached, limit: id }))
-    return windows.length ? { windows } : { windows, unknown: "이 계정과 모델에 적용할 한도 창이 없다" }
+      .map((window) => {
+        const { label, used, resetsAt, reached, id, at, minutes } = window
+        const recorded = { label, used, resetsAt, reached, limit: id }
+        if (!orca || orca.at <= at || id !== "codex" || resetsAt === null || !exhaustedWindows([window], now).length) return recorded
+        const newer = orca.windows.get(minutes)
+        if (!newer) return recorded
+        earlyResets.push({ recordedAt: at, resetAt: resetsAt, observedAt: orca.at })
+        return { ...recorded, ...newer, reached: false }
+      })
+    if (!windows.length) return { windows, unknown: "이 계정과 모델에 적용할 한도 창이 없다" }
+    return earlyResets.length ? { windows, earlyResets } : { windows }
   }
 }
