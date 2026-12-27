@@ -99,7 +99,7 @@ DECISION22의 적용 범위를 추가했다. 작성자(위임) 2026-12-28, 사�
 
 저장소 루트의 `docs/`는 설정 없이도 적용한다. 하위 폴더의 `docs/`는 `queue.docs_glob`에 맞는 경로에 적용한다. 두 경우 모두 허용된 문서와 그림 확장자만 포함한다.
 
-`AGENTS.md`, `CLAUDE.md`, `SKILL.md`와 `skills/`, `.claude/`, `.agents/` 또는 `SKILL.md`가 있는 폴더 아래 파일은 지침으로 본다. 검증 뒤 붙인 문서 커밋(DECISION9)과 기준 브랜치의 겹침에 이 범위를 함께 적용한다.
+`AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md`, `GEMINI.md`, `SKILL.md`, `*.local.md`는 지침으로 본다. `skills/`, `.claude/`, `.agents/`, `.codex/`와 `SKILL.md`가 있는 폴더 아래 파일도 같다. 이름의 대소문자를 구분하지 않으며, 검증 뒤 붙인 문서 커밋과 기준 브랜치의 겹침에 이 범위를 함께 적용한다.
 
 DECISION22를 정한 까닭: 기준 브랜치의 문서 한 문장 때문에 통과가 무효가 되어 기준 브랜치를 합치고 CI를 처음부터 다시 돌렸다. PR의 문서 커밋은 이미 통과를 유지한다. 문서를 스킬 폴더로 옮기면 병합이 다른 쪽의 수정을 스킬 지침에 넣는다.
 

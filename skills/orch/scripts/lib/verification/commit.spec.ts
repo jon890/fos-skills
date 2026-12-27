@@ -70,20 +70,13 @@ function world(t: TestContext) {
         assert.equal(argv[0], "git", "git 밖의 명령을 부르지 않는다")
         if (broken && argv.includes(broken)) return { code: brokenCode, stdout: "", stderr: "깨졌다\n", timedOut: false }
         if (argv[3] === "--literal-pathspecs" && argv[4] === "ls-tree" && argv[5] === "-z") {
-          // 메모리 git 의 전체 트리 목록에서 요청한 경로의 항목만 돌려준다.
+          // 메모리 git 의 전체 트리 목록에서 요청한 폴더 바로 밑의 blob 만 돌려준다.
           const tree = memory.run(["-C", argv[2], "ls-tree", "-r", "-z", argv[6]], { cwd: opts.cwd })
           if (tree.code !== 0) return tree
-          const blobs = new Map(
-            tree.stdout
-              .split("\0")
-              .filter(Boolean)
-              .map((entry) => [entry.slice(entry.indexOf("\t") + 1), entry]),
-          )
-          const entries = argv.slice(8).flatMap((file) => {
-            const blob = blobs.get(file)
-            if (blob) return [blob]
-            const isFolder = [...blobs.keys()].some((name) => name.startsWith(`${file}/`))
-            return isFolder ? [`040000 tree ${"0".repeat(40)}\t${file}`] : []
+          const folder = argv[8] ?? ""
+          const entries = tree.stdout.split("\0").filter((entry) => {
+            const file = entry.slice(entry.indexOf("\t") + 1)
+            return file && file.startsWith(folder) && !file.slice(folder.length).includes("/")
           })
           return { ...tree, stdout: entries.map((entry) => `${entry}\0`).join("") }
         }
@@ -492,6 +485,21 @@ describe("검증한 뒤 바뀐 기준 브랜치", () => {
   })
 
   test("겹쳐서 막으면 기준 브랜치를 합친 커밋으로 검증해야 풀린다고 알리고, 그렇게 검증하면 유효하다", (t) => {
+    test("대소문자가 다른 지침과 코덱스 지침, 로컬 지침, 스킬 폴더의 문서도 겹치면 다시 검증한다", (t) => {
+      for (const file of ["agents.md", "Claude.md", "skill.md", "AGENTS.Override.md", "GEMINI.md", "guide.local.md", ".CoDeX/guide.md", "guide.md"]) {
+        const w = world(t)
+        const path = `pkg/docs/${file}`
+        w.docsGlobs = ["**/docs/**"]
+        if (file === "guide.md") {
+          w.base({ "pkg/sKiLl.md": "지침\n" })
+          w.mergeBoth()
+        }
+        const verified = w.commit({ [path]: guide("PR 첫 줄") })
+        w.base({ [path]: guide("기준 첫 줄") })
+        w.stale(verified, OVERLAP)
+      }
+    })
+
     const w = world(t)
     const verified = w.commit({ "src/a.ts": "a\n2\n3\n" })
     w.base({ "src/a.ts": "1\n2\n바꿈\n" })

@@ -33,7 +33,7 @@ import { oneLine } from "../output.ts"
 export type CommitTarget = { repo: string; head: string; base: string; verified: string; carry?: VerificationCarryOver | null }
 
 const DOCUMENT = /(?:^|\/)docs\/.+\.(?:md|mdx|txt|png|jpg|jpeg|gif|svg|webp|pdf)$/
-const INSTRUCTIONS = /(?:^|\/)(?:(?:skills|\.claude|\.agents)\/|(?:AGENTS|CLAUDE|SKILL)\.md$)/
+const INSTRUCTIONS = /(?:^|\/)(?:(?:skills|\.claude|\.agents|\.codex)\/|(?:agents(?:\.override)?|claude|gemini|skill|[^/]+\.local)\.md$)/i
 
 class GitFailed extends Error {}
 
@@ -48,28 +48,31 @@ const lines = (text: string): string[] => text.split("\n").filter(Boolean)
 const changed = (repo: string, from: string, to: string): string[] => read(repo, "diff", "--no-renames", "-z", "--name-only", from, to).split("\0").filter(Boolean)
 const under = (repo: string, commit: string, folder: string): string[] => lines(read(repo, "-c", "core.quotepath=false", "ls-tree", "-r", "--name-only", commit, "--", folder))
 
+// 대소문자가 다른 SKILL.md 도 같은 폴더의 지침으로 본다.
+const skillFolder = (file: string): string | undefined => (/(?:^|\/)skill\.md$/i.test(file) ? file.slice(0, Math.max(0, file.lastIndexOf("/"))) : undefined)
+
 function documentCheck(repo: string, refs: readonly string[]): (file: string, mergedPaths?: ReadonlySet<string>) => boolean {
   const docsGlobs = splitGlobs(readKeys(loadConfig(repo), "queue", ["docs_glob"]).docs_glob ?? "")
-  const folders = new Map<string, { markers: string[]; hasSkill: boolean }>()
+  const folders = new Map<string, boolean>()
+  const hasSkill = (folder: string): boolean => {
+    const known = folders.get(folder)
+    if (known !== undefined) return known
+    const found = refs.some((ref) =>
+      // ls-tree 의 경로로 폴더를 한 단계만 읽고, 그 폴더에 있는 blob 만 확인한다.
+      read(repo, "--literal-pathspecs", "ls-tree", "-z", ref, ...(folder ? ["--", `${folder}/`] : []))
+        .split("\0")
+        .some((entry) => /^\d+ blob [0-9a-f]+\t/.test(entry) && skillFolder(entry.slice(entry.indexOf("\t") + 1)) === folder),
+    )
+    folders.set(folder, found)
+    return found
+  }
   return (file, mergedPaths) => {
     if (!DOCUMENT.test(file) || INSTRUCTIONS.test(file)) return false
     if (!file.startsWith("docs/") && !isDoc(file, docsGlobs)) return false
-    const folder = file.slice(0, file.lastIndexOf("/"))
-    let check = folders.get(folder)
-    if (!check) {
-      const parts = folder.split("/")
-      const markers = ["SKILL.md", ...parts.map((_, i) => `${parts.slice(0, i + 1).join("/")}/SKILL.md`)]
-      // ls-tree 는 폴더도 반환할 수 있어 blob 인 지침 파일만 고른다.
-      const hasSkill = refs.some((ref) =>
-        read(repo, "--literal-pathspecs", "ls-tree", "-z", ref, "--", ...markers)
-          .split("\0")
-          .some((entry) => /^\d+ blob [0-9a-f]+\t/.test(entry)),
-      )
-      check = { markers, hasSkill }
-      folders.set(folder, check)
-    }
+    const parts = file.split("/").slice(0, -1)
+    const ancestors = ["", ...parts.map((_, i) => parts.slice(0, i + 1).join("/"))]
     // 작업 디렉터리의 상태와 관계없이, 비교하는 트리 중 어디서든 스킬에 속하면 검증한다.
-    return !check.hasSkill && !check.markers.some((marker) => mergedPaths?.has(marker))
+    return !ancestors.some((folder) => hasSkill(folder) || mergedPaths?.has(folder))
   }
 }
 
@@ -135,7 +138,7 @@ function judge(target: CommitTarget, fetchCommit: (sha: string) => void): string
   if (merged.code === 1) return stale("와 충돌하는 파일이 있다", conflicted)
   const unverified = new Set(changed(repo, verified, tree))
   // 병합이 폴더 이름 변경을 따라가면서 SKILL.md 를 새 위치에 놓을 수 있다.
-  const mergedPaths = new Set([...unverified].filter((file) => file.endsWith("/SKILL.md") || file === "SKILL.md"))
+  const mergedPaths = new Set([...unverified].map(skillFolder).filter((folder) => folder !== undefined))
   if (mergedPaths.size > 0) overlap = shared.filter((file) => !document(file, mergedPaths))
   const code = (files: string[]): string[] => files.filter((file) => !document(file, mergedPaths) && !removed.has(file))
   const own = new Set(code(changed(repo, bases[0], verified)))
