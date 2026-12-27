@@ -9,6 +9,8 @@
 // 임시 워크트리(브랜치 없는 워크트리에서 리뷰와 검증 워크트리를 뺀 것)도 받는다. 커밋은 기준 대신 원격에 없는 것을 보이고, 브랜치는 지울 것이 없다.
 // 기다려도 풀리지 않는 모름(빈 reflog, 깨진 기록, 표식만 남음)은 그 사실을 보이고 확인을 받아 지운다. 다른 모름과 끝나지 않은 생성 기록의 조건은 거부한다.
 //
+// --ended 는 PR 이 끝난 임시 워크트리를 모은다(discard-ended.ts). 판정, 지문, 삭제는 이 파일의 것을 함께 쓴다.
+//
 // 종료 코드: 0 미리 보였거나 지웠다, 1 거부했거나 못 지웠다, 2 사용법 오류
 
 import { createHash } from "node:crypto"
@@ -22,7 +24,7 @@ import { closeTerminal, holderRows, idleShellVerdict, orcaTerminals } from "../l
 import { CHECKS, type CheckName } from "../lib/cleanup/orphan-judge.ts"
 import { dropTempRecord } from "../lib/cleanup/temp-records.ts"
 import { appendHistory, loadEntries, saveEntries, withOrphanLock } from "../lib/cleanup/orphan-record.ts"
-import { allWorkers, LookupError, rowHandles, sessionBase } from "../lib/cleanup/ownership.ts"
+import { allWorkers, LookupError, rowHandles, sessionBase, type WorkerRow } from "../lib/cleanup/ownership.ts"
 import { fire } from "../lib/coordinator/events.ts"
 import { github } from "../lib/github/port.ts"
 import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
@@ -37,6 +39,7 @@ import { shQuote } from "../lib/py.ts"
 import { LIVE_DISPATCH } from "../lib/worker/workers.ts"
 import { collectOrphans, countsAsOwn, hiddenFiles, ownCandidates, statusEntries, unread, type Target } from "./steps/orphan-collect.ts"
 import { stoppedContent } from "./remove-worktree.ts"
+import { discardEnded } from "./discard-ended.ts"
 import { forgetLookups, hasCommit, lookupOf } from "./steps/prs.ts"
 import { worktrees, type Pr } from "./steps/shared.ts"
 import { releaseDispatches } from "./steps/terminals.ts"
@@ -46,6 +49,7 @@ const OPTIONS = {
   repo: { type: "string" },
   base: { type: "string" },
   confirm: { type: "string" },
+  ended: { type: "boolean" },
   help: { type: "boolean", short: "h" },
 } as const
 
@@ -59,14 +63,14 @@ const err = (line: string) => process.stderr.write(`${line}\n`)
 const git = (repo: string, ...args: string[]) => gitIn(repo, args, { timeoutMs: NO_LIMIT_MS })
 const rows = (text: string) => text.split("\n").filter(Boolean)
 
-class Refused extends Error {}
+export class Refused extends Error {}
 
 type Where = { path: string } | { branch: string }
 
 // content 는 멈춘 git 작업의 내용(stoppedContent). 없으면 null 이다
-type Seen = Target & { content: string | null }
+export type Seen = Target & { content: string | null }
 
-function isDir(target: string): boolean {
+export function isDir(target: string): boolean {
   try {
     return statSync(target).isDirectory()
   } catch {
@@ -90,8 +94,9 @@ function locate(repo: string, given: string): Where {
   return using ? { path: using[0] } : { branch: given }
 }
 
-// 지금 상태를 새로 읽는다. 버리면 안 되는 이유가 있으면 Refused 를 던진다
-async function inspect(repo: string, base: string, where: Where): Promise<Seen> {
+// 지금 상태를 새로 읽는다. 버리면 안 되는 이유가 있으면 Refused 를 던진다.
+// workers 는 모든 Run 의 worker 행이다. 여럿을 미리 볼 때만 cached(allWorkers) 를 넘기고, 지울 때는 늘 새로 읽는다
+export async function inspect(repo: string, base: string, where: Where, workers: () => Promise<WorkerRow[]> = allWorkers): Promise<Seen> {
   forgetLookups()
   const branch = "branch" in where ? where.branch : git(where.path, "branch", "--show-current").stdout.trim()
   // 브랜치가 없으면 임시 워크트리다. 브랜치를 지우지 않으므로 기준과 열린 PR 의 base 를 보지 않는다
@@ -99,7 +104,7 @@ async function inspect(repo: string, base: string, where: Where): Promise<Seen> 
   const bases = branch ? lookupOf(repo).openBases() : new Set<string>()
   if (!bases) throw new Refused("열린 PR 의 base 를 읽지 못했다")
   if (bases.has(branch)) throw new Refused(`열린 PR 의 base 브랜치다: ${branch}`)
-  const collected = await collectOrphans({ repo, base, allWorkers, only: where })
+  const collected = await collectOrphans({ repo, base, allWorkers: workers, only: where })
   if (!collected.ok) throw new Refused(collected.reason)
   const target = collected.targets[0]
   if (!target) throw new Refused(branch ? "대상을 찾지 못했다" : "리뷰나 검증 워크트리는 대상이 아니다. 끝나면 orch cleanup sweep 이 지운다")
@@ -124,23 +129,25 @@ async function inspect(repo: string, base: string, where: Where): Promise<Seen> 
   return { ...target, content: content.value }
 }
 
-function listed(title: string, items: string[]): void {
+type Emit = (line: string) => void
+
+function listed(emit: Emit, title: string, items: string[]): void {
   if (!items.length) return
-  out(`${title} ${items.length}개:`)
+  emit(`${title} ${items.length}개:`)
   // 이름을 보지 못한 것이 지워지지 않게 모두 낸다
-  for (const item of items) out(`  ${item}`)
+  for (const item of items) emit(`  ${item}`)
 }
 
 // 이름만으로 버리는 판단이 틀렸으면 지우기 전에 알 수 있게 폴더를 한 줄로 낸다
-function droppedLine(dirs: string[]): void {
+function droppedLine(emit: Emit, dirs: string[]): void {
   if (!dirs.length) return
   const shown = dirs.slice(0, DROPPED_SHOWN).map((dir) => `${dir}/`)
   const rest = dirs.length - shown.length
-  out(`다시 만들 수 있어 버리는 폴더: ${shown.join(", ")}${rest ? ` 외 ${rest}개` : ""}`)
+  emit(`다시 만들 수 있어 버리는 폴더: ${shown.join(", ")}${rest ? ` 외 ${rest}개` : ""}`)
 }
 
 // 미리 보기에 낼 git 출력. 읽지 못한 것을 "사라질 것이 없다" 로 보이지 않게 거부한다
-function shown(what: string, dir: string, ...args: string[]): string {
+export function shown(what: string, dir: string, ...args: string[]): string {
   const done = git(dir, ...args)
   if (done.code !== 0) throw new Refused(withNext(`${what}을 읽지 못했다 (${done.stderr.trim().split("\n")[0]})`, "같은 명령을 다시 실행한다"))
   return done.stdout
@@ -154,42 +161,48 @@ function commitLines(repo: string, shas: readonly string[]): string[] {
 // 미리 보기를 확인했다는 값. 임시 워크트리는 미리 보기의 내용이 원격의 상태로도 달라지므로 그것을 섞는다.
 // 멈춘 git 작업이 있으면 그 내용도 섞는다. 이름이 같은 다른 작업으로 바뀐 것을 모르고 지우지 않으려는 것이다.
 // 유예를 세는 지문에 넣으면 조회 결과나 작업의 내용이 달라질 때마다 하루를 다시 센다
-function confirmation({ fingerprint, temp, autostash, stuck, checks, droppedDirs, content }: Seen): string {
+export function confirmation({ fingerprint, temp, autostash, stuck, checks, droppedDirs, content }: Seen): string {
   if (!temp && content === null) return fingerprint
   const seen: unknown[] = temp ? [fingerprint, temp.left, temp.rest, autostash.length ? autostash : null, stuck, checks.changes, droppedDirs] : [fingerprint]
   if (content !== null) seen.push(content)
   return createHash("sha256").update(JSON.stringify(seen)).digest("hex").slice(0, 16)
 }
 
-function preview(repo: string, base: string, target: Seen, given: string): void {
+// 무엇이 사라지는지 한 줄씩 낸다
+export function describe(repo: string, base: string, target: Seen, emit: Emit): void {
   const { temp, autostash } = target
   const commits = temp ? commitLines(repo, temp.left) : rows(shown("기준에 없는 커밋", repo, "log", "--format=%h %s", `origin/${base}..refs/heads/${target.branch}`))
   const unchecked = temp ? commitLines(repo, temp.rest) : []
   const status = target.path ? shown("커밋 안 된 파일", target.path, "--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=all", "--ignore-submodules=none") : ""
   const flagged = target.path ? shown("status 에 안 보이게 표시한 파일", target.path, "ls-files", "-v", "-z") : ""
   const name = temp ? `${target.path} (임시 워크트리${temp.record ? `, ${temp.record.reason}` : ""})` : target.path ? `${target.path} (브랜치 ${target.branch})` : `브랜치 ${target.branch}`
-  out(`버릴 대상: ${name}, 끝 커밋 ${target.tip.slice(0, 12)}`)
-  for (const reason of target.stuck) out(`확인할 수 없는 것: ${reason}`)
-  if ((temp || target.stopped) && target.checks.changes?.state === "block") out(`남은 작업: ${target.checks.changes.reason}`)
-  if (target.sequence) listed(`멈춘 ${target.sequence.name} 의 차례`, target.sequence.steps)
-  listed(temp ? "원격에 없는 커밋" : "기준에 없는 커밋", commits)
-  listed("원격에 있는지 확인하지 못한 커밋", unchecked)
+  emit(`버릴 대상: ${name}, 끝 커밋 ${target.tip.slice(0, 12)}`)
+  for (const reason of target.stuck) emit(`확인할 수 없는 것: ${reason}`)
+  if ((temp || target.stopped) && target.checks.changes?.state === "block") emit(`남은 작업: ${target.checks.changes.reason}`)
+  if (target.sequence) listed(emit, `멈춘 ${target.sequence.name} 의 차례`, target.sequence.steps)
+  listed(emit, temp ? "원격에 없는 커밋" : "기준에 없는 커밋", commits)
+  listed(emit, "원격에 있는지 확인하지 못한 커밋", unchecked)
   // 빈 값도 치워 둔 변경이 있다는 뜻이라, 아래에서 읽지 못해 거부하게 둔다
   for (const stash of autostash) {
     // 둘째 부모는 index 다. git add 한 뒤 작업 파일만 되돌린 변경은 거기에만 있다
     const changed = (to: string) => rows(shown("멈춘 작업이 치워 둔 변경", repo, "-c", "core.quotePath=false", "diff", "--name-only", `${stash}^1`, to))
-    out(`멈춘 작업이 치워 둔 변경: autostash ${stash}`)
-    listed("치워 둔 파일", [...new Set([...changed(stash), ...changed(`${stash}^2`)])])
+    emit(`멈춘 작업이 치워 둔 변경: autostash ${stash}`)
+    listed(emit, "치워 둔 파일", [...new Set([...changed(stash), ...changed(`${stash}^2`)])])
   }
   if (target.path) {
     listed(
+      emit,
       "커밋 안 된 파일",
       statusEntries(status).map((entry) => entry.line),
     )
-    listed("status 에 안 보이게 표시한 파일", hiddenFiles(flagged))
-    listed("함께 지워지는 남길 무시 파일", target.keptIgnored)
-    droppedLine(target.droppedDirs)
+    listed(emit, "status 에 안 보이게 표시한 파일", hiddenFiles(flagged))
+    listed(emit, "함께 지워지는 남길 무시 파일", target.keptIgnored)
+    droppedLine(emit, target.droppedDirs)
   }
+}
+
+function preview(repo: string, base: string, target: Seen, given: string): void {
+  describe(repo, base, target, out)
   out("stash 는 지우지 않는다")
   out(`버리려면: ${orchWord()} cleanup discard ${shQuote(target.path ?? target.branch)} --repo ${shQuote(repo)} --confirm ${confirmation(target)}${given}`)
 }
@@ -288,11 +301,29 @@ function record(repo: string, target: Target, deleted: boolean): void {
   }
 }
 
-async function remove(repo: string, base: string, where: Where, confirm: string): Promise<number> {
+// 지운 워크트리를 저장소 핸들러에 알린다. 지우기는 끝났으므로 실패해도 결과를 바꾸지 않는다
+export async function announce(repo: string, base: string, removed: string[], skipped: { path: string; reason: string }[] = []): Promise<void> {
+  try {
+    await fire("after-cleanup", { removed, skipped }, { repo, base, run: null, out })
+  } catch (e) {
+    err(`cleanup discard: after-cleanup 을 내지 못했다: ${(e as Error).message}`)
+  }
+}
+
+export type RemoveSteps = {
+  // 지문 말고 더 볼 것. 저장소 핸들러를 부르기 전과 지우기 직전에 부르고, 지우면 안 되면 Refused 를 던진다
+  recheck?: (target: Seen) => void
+  // 워크트리를 지운 뒤에 한 번 부른다
+  removed: (path: string) => Promise<void>
+}
+
+// 지문이 confirm 과 같을 때만 하나를 지운다. 막히면 Refused 를 던진다. 돌려주는 값은 종료 코드다
+export async function remove(repo: string, base: string, where: Where, confirm: string, { recheck = () => {}, removed: announced }: RemoveSteps): Promise<number> {
   readableRecord(repo)
   const again = async () => unchanged(await inspect(repo, base, where), confirm)
   let target = await again()
   const path = target.path
+  recheck(target)
   if (path) {
     const verdict = await fire("before-cleanup", { worktree: path, branch: target.branch }, { repo, base, run: null, out })
     if (verdict.result !== "pass" && verdict.result !== "none") throw new Refused("저장소 핸들러 거부")
@@ -300,6 +331,7 @@ async function remove(repo: string, base: string, where: Where, confirm: string)
     await closeShells(path)
     // gh 를 부르는 동안 생긴 파일을 잃지 않게, 상태를 읽는 확인을 삭제 바로 앞에 둔다
     freshOpenPr(repo, base, target)
+    recheck(target)
     target = await again()
     // --force 한 번은 남김 표시(lock)한 워크트리를 지우지 않는다
     const removed = git(repo, "worktree", "remove", "--force", path)
@@ -315,13 +347,7 @@ async function remove(repo: string, base: string, where: Where, confirm: string)
 
   record(repo, target, deleted)
 
-  if (path) {
-    try {
-      await fire("after-cleanup", { removed: [path], skipped: [] }, { repo, base, run: null, out })
-    } catch (e) {
-      err(`cleanup discard: after-cleanup 을 내지 못했다: ${(e as Error).message}`)
-    }
-  }
+  if (path) await announced(path)
   if (target.lost.length) {
     try {
       releaseDispatches(
@@ -338,6 +364,13 @@ async function remove(repo: string, base: string, where: Where, confirm: string)
   return deleted ? 0 : 1
 }
 
+// 루프의 판정과 겹치지 않게 잠금을 잡고 지운다
+export async function locked(repo: string, work: () => Promise<number>): Promise<number> {
+  const done = await withOrphanLock(repo, work)
+  if (!done) throw new Refused("다른 실행이 주인 없는 대상을 판정하고 있다. 잠시 뒤 다시 한다")
+  return done.value
+}
+
 export async function main(argv: string[]): Promise<number> {
   let parsed
   try {
@@ -351,13 +384,23 @@ export async function main(argv: string[]): Promise<number> {
     out(renderHelp(DISCARD))
     return 0
   }
-  if (positionals.length !== 1 || values.confirm === "") {
-    err(usageError(DISCARD, "discard: 워크트리 경로나 브랜치 하나가 필요하다"))
+  if (values.ended && positionals.length) {
+    err(usageError(DISCARD, "discard: --ended 는 끝난 것을 스스로 모으므로 워크트리 경로나 브랜치와 함께 쓰지 않는다"))
+    return 2
+  }
+  if ((positionals.length !== 1 && !values.ended) || values.confirm === "") {
+    err(usageError(DISCARD, values.ended ? "discard: --confirm 에 미리 보기가 낸 지문을 준다" : "discard: 워크트리 경로나 브랜치 하나가 필요하다"))
     return 2
   }
   const [given] = positionals
-  const repo = mainCheckout(values.repo ?? (isDir(given) ? given : process.cwd()))
+  // 준 옵션을 안내하는 명령에도 그대로 붙인다
+  const carried = [values.base ? ` --base ${shQuote(values.base)}` : "", values["not-main"] ? ` --not-main ${shQuote(values["not-main"])}` : ""].join("")
+  const repo = mainCheckout(values.repo ?? (given !== undefined && isDir(given) ? given : process.cwd()))
   try {
+    if (values.ended) {
+      const guard = guardWrite(repo, "cleanup discard", values["not-main"], {})
+      return guard.code !== 0 ? guard.code : await discardEnded(repo, values.base || (defaultBase(repo) ?? "main"), values.confirm, carried)
+    }
     const where = locate(repo, given)
     const path = "path" in where ? where.path : undefined
     const guard = guardWrite(repo, "cleanup discard", values["not-main"], path ? { worktree: path } : {})
@@ -366,14 +409,10 @@ export async function main(argv: string[]): Promise<number> {
     if (session) throw new Refused(session)
     const base = values.base || (defaultBase(repo) ?? "main")
     if (values.confirm === undefined) {
-      // 준 옵션을 안내하는 명령에도 그대로 붙인다
-      const given = [values.base ? ` --base ${shQuote(values.base)}` : "", values["not-main"] ? ` --not-main ${shQuote(values["not-main"])}` : ""].join("")
-      preview(repo, base, await inspect(repo, base, where), given)
+      preview(repo, base, await inspect(repo, base, where), carried)
       return 0
     }
-    const done = await withOrphanLock(repo, () => remove(repo, base, where, values.confirm!))
-    if (!done) throw new Refused("다른 실행이 주인 없는 대상을 판정하고 있다. 잠시 뒤 다시 한다")
-    return done.value
+    return await locked(repo, () => remove(repo, base, where, values.confirm!, { removed: (path) => announce(repo, base, [path]) }))
   } catch (e) {
     if (!(e instanceof Refused || e instanceof LookupError)) throw e
     out(`거부: ${e.message}`)

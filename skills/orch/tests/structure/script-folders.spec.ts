@@ -136,6 +136,7 @@ describe("스크립트 폴더", () => {
     const helpers: Record<string, string> = {
       "board/board-activity.ts": "board-sync 와 board-tidy 가 항목의 worker, 열린 PR, 바꿀 상태를 함께 정하는 모듈이다. 직접 실행하지 않는다",
       "board/board-links.ts": "board-sync 와 board-audit 이 이을 PR 과 반영할 PR 을 같은 규칙으로 고르는 모듈이다. 직접 실행하지 않는다",
+      "cleanup/discard-ended.ts": "discard 가 --ended 를 받으면 부르는 모듈이다. 직접 실행하지 않는다",
       "cleanup/legacy-notices.ts": "cleanup-sweep 가 옛 알림을 이전할 때 부르는 단계다. 직접 실행하지 않는다",
       "dashboard/task-tokens.ts": "orch-dashboard 가 작업과 코디네이터 토큰을 별도 스레드에서 읽을 때 부른다. 직접 실행하지 않는다",
       "loop/completion-watch.ts": "orch-loop 가 완료 보고를 확인할 때 부르는 단계다. 직접 실행하지 않는다",
