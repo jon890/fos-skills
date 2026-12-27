@@ -96,6 +96,15 @@
 | `launch-history.schema.ts` | `LaunchHistory.spec` | 예 | 아니오 | `recordHistory` | `launchHistory`, `launchedBefore`, `claimAssignment` |
 | `launch-history.schema.ts` | `first_input.spec` | 아니오 | 아니오 | 지금 쓰는 함수 없음 | `restoreFirstInput` |
 | `relaunch-hold.schema.ts` | `RelaunchHold.spec` | 예 | 아니오 | `holdRelaunch` | `parseRelaunchHold` |
+| `loop-runs.schema.ts` | `RunEntry.specs_dir` | 둘 다 | 아니오 | `fillContext`, `context`, `registerRun` | `registeredRuns`, `tickRuns` |
+| `auto-merge.schema.ts` | `queue.log` | 예 | 아니오 | `openQueueLog`, `autoMergeStep` | `queueEndLine`, `forgetUndecided`, `readView`, `activeAutoLog` |
+| `auto-merge.schema.ts` | `joins[].log` | 예 | 아니오 | `openQueueLog`, `joinRunning` | `joinEndLine`, `endJoins` |
+| `bot-prs.schema.ts` | `entries[].log` | 예 | 아니오 | `botPrStep` | `settle`, `announce` |
+| `followups.schema.ts` | `pid_file` | 예 | 아니오 | 지금 쓰는 함수 없음 | `restartFinish` |
+| `followups.schema.ts` | `finish_args` | 보드와 지시서만 | 아니오 | 지금 쓰는 함수 없음 | `restartFinish`, `boardOptionsOf` |
+| `launch-history.schema.ts` | `first_input.plan[].path` | 아니오 | 아니오 | 지금 쓰는 함수 없음 | `restoreFirstInput` |
+| `work-assignments.schema.ts` | `InputSize.sources.plan[].path` | 아니오 | 아니오 | `measureInput` | `workAssignments` |
+| `batches.schema.ts` | `members[].finishArgs` | pid 파일만 | 아니오 | `finishBaseArgs`, `openBatch` | `keepFinish` |
 
 `finish.board` 와 `cleanup.board` 는 상대 경로일 수도 있다. `boardPath` 가 `finish.board` 를 읽고, `cleanupSettings` 가 `cleanup.board` 를 읽어 `handoff-cleanup.ts` 의 `main` 이 `boardPath` 에 넘긴다.
 
@@ -109,25 +118,29 @@
 
 `overlay.md` 는 절차 글이라 경로 키가 없다. `hooks` 절은 `timeouts` 만 있다. `hooks/` 는 이벤트 스크립트라 경로 키가 없다.
 
-`htmlPreview` 는 HTML 경로를 `Preview.path` 에 넣는다. 지식 카드는 `saveCardPreview` 의 반환을 `preview.path` 에 넣는다. `resume-worker` 가 받은 지시서 경로를 `undelivered.spec` 에 넣고 `saveUndelivered` 가 저장한다. `resume-twins` 가 그 `spec` 을 읽는다.
+`resume-twins` 가 `undelivered.spec` 을 읽는다.
 
 `claimAssignment` 은 지시서 실경로를 저장소 기준 상대 경로로 `WorkAssignment.spec` 에 넣는다. `recoverAssignment` 도 그 값으로 같은 작업을 찾는다.
 
 `executeMain` 은 저장한 상대 경로와 지금 지시서 경로를 키와 같은 폴더 꼴로 맞춘 뒤에 비교한다.
 
-`measureInput` 은 같은 상대 경로를 `input_size.sources.spec.path` 에 넣는다. 그 경로를 다시 여는 함수는 없다.
+`measureInput` 은 같은 상대 경로를 `input_size.sources.spec.path` 와 `InputSize.sources.plan[].path` 에 넣는다. 그 경로를 다시 여는 함수는 없다.
 
 `registerFrom` 은 출처가 spec 일 때만 지시서 실경로를 `RequestEvent.key` 에 넣는다. 다른 출처의 키는 경로가 아니다. `requestsOf` 가 spec 키로 이미 요청했는지 본다.
 
-`registerSpecChoice` 는 지시서 경로를 `ChoiceEvent.spec.path` 에 넣는다. `eventProblem` 이 그 칸이 글자인지 본다.
-
-`recordHistory` 는 띄우기 기록의 `spec` 을 이력에 복사한다. `launchHistory` 가 읽고, `launchedBefore` 가 `realPath` 로 이미 띄웠는지 본다.
+`launchedBefore` 는 이력의 `spec` 을 `realPath` 로 풀어 이미 띄웠는지 본다.
 
 `claimAssignment` 은 이력의 절대 경로를 상대 경로로 바꿔 `WorkAssignment.spec` 과 비교한다. 그 비교도 키 꼴로 맞춘다. 파일을 열 때는 지금 폴더로 바꾼다.
 
-`holdRelaunch` 는 그 지시서 경로를 `RelaunchHold.spec` 에 복사한다. `relaunchHoldAt` 은 worktree 로 맞추고, spec 은 기록에 남는다.
+`relaunchHoldAt` 은 worktree 로 맞추고, `RelaunchHold.spec` 은 기록에 남는다.
 
-`LaunchHistory.first_input.spec` 은 옛 이력에만 있다. 지금 쓰는 함수는 없다. `restoreFirstInput` 이 `readHistorical` 로 그 경로를 연다.
+`LaunchHistory.first_input.spec` 과 `first_input.plan[].path` 는 옛 이력에만 있다. 지금 쓰는 함수는 없다. `restoreFirstInput` 이 `readHistorical` 로 그 경로를 연다.
+
+`RunEntry.specs_dir` 는 `fillContext` 가 `pathOf("specs")` 나 주 checkout 기준으로 푼 절대 경로이거나, 인자가 없을 때 `context` 가 그대로 둔 설정 문자열이다.
+
+`queue.log`, `joins[].log`, `entries[].log` 는 `stateFile` 이 만든 절대 경로다. `pid_file` 과 `finish_args` 는 옛 항목에만 있다. `members[].finishArgs` 의 `--pid-file` 은 `pathOf("queue")` 아래이고, 로그 폴더를 지정하면 그 경로가 대신 들어간다.
+
+스키마의 경로, 로그, 인자 칸을 열었다. 체크아웃, 워크트리, 로그 본문, 대화 기록 경로는 작업 폴더를 가리키지 않아 행으로 두지 않았다.
 
 `launched-workers.schema.ts` 의 `worktree` 와 `remote-runs.schema.ts` 의 `worktree` 는 워크트리 경로다. 작업 폴더 조각이 없어 행으로 두지 않았다.
 
