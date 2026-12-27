@@ -27,6 +27,7 @@ function world(t: TestContext) {
     git,
     // .gitattributes 에서 -diff 를 준 파일. 가짜는 이 속성을 다루지 않아 패치의 줄 자리에 실제 git 의 답을 넣는다
     noDiff: "",
+    docsGlobs: undefined as string[] | undefined,
     // 값이 null 이면 지운다
     commit(files: Record<string, string | null>, message = "작업"): string {
       for (const [file, text] of Object.entries(files)) {
@@ -72,7 +73,13 @@ function world(t: TestContext) {
         if (!w.noDiff || !argv.includes("-U0") || !argv.includes(w.noDiff)) return done
         return { ...done, stdout: done.stdout.replace(/^--- [^]*$/m, `Binary files a/${w.noDiff} and b/${w.noDiff} differ\n`) }
       }
+      const configFile = join(dir, ".orch", "config.json")
+      if (w.docsGlobs) {
+        mkdirSync(dirname(configFile), { recursive: true })
+        writeFileSync(configFile, JSON.stringify({ queue: { docs_glob: w.docsGlobs } }))
+      }
       const got = withRun(runner, () => judgeVerifiedCommit({ repo: dir, head: git("rev-parse", "feat"), base, verified, carry }, (sha) => fetched.push(sha)))
+      if (w.docsGlobs) rmSync(configFile)
       return { ...got, fetched }
     },
     valid(verified: string, base?: string): void {
@@ -282,6 +289,80 @@ describe("검증한 뒤 바뀐 기준 브랜치", () => {
     after.commit({ "docs/guide.md": guide("PR 이 고친 줄") })
     after.base({ "docs/guide.md": guide("줄 1", "기준 브랜치가 고친 줄") })
     after.valid(verified)
+  })
+
+  const nested = "backend/docs/guide.md"
+
+  function nestedOverlap(t: TestContext, files: Record<string, string> = {}, baseText = guide("줄 1", "기준 브랜치")) {
+    const w = world(t)
+    w.docsGlobs = ["backend/docs/*"]
+    w.base({ [nested]: guide(), ...files })
+    w.merge()
+    const verified = w.commit({ [nested]: guide("PR"), "src/auth/token.ts": "검증한 변경\n" })
+    w.base({ [nested]: baseText })
+    return { w, verified }
+  }
+
+  test("설정에 맞는 하위 문서만 겹치면 다시 검증할 경로를 고친 PR 도 통과를 유지한다", (t) => {
+    const { w, verified } = nestedOverlap(t)
+    assert.deepEqual(w.judge(verified, "main", "", CARRY), { ok: true, value: null, fetched: [] })
+    w.mergeBoth()
+    w.valid(verified)
+  })
+
+  test("검증 뒤에 추가한 하위 문서 커밋에도 같은 문서 판정을 쓴다", (t) => {
+    const w = world(t)
+    w.docsGlobs = ["backend/docs/*"]
+    w.base({ [nested]: guide() })
+    w.merge()
+    const verified = w.commit({ "src/a.ts": "검증한 변경\n" })
+    w.commit({ [nested]: guide("PR") })
+    w.base({ [nested]: guide("줄 1", "기준 브랜치") })
+    w.valid(verified)
+  })
+
+  test("하위 문서와 코드가 함께 겹치면 코드 경로를 들어 다시 검증한다", (t) => {
+    const { w, verified } = nestedOverlap(t)
+    w.base({ "src/auth/token.ts": "기준 브랜치 변경\n" })
+    w.stale(verified, /바꿨다: src\/auth\/token\.ts\. /)
+  })
+
+  test("하위 문서에서 같은 줄을 바꿔 충돌하면 다시 검증한다", (t) => {
+    const { w, verified } = nestedOverlap(t, {}, guide("기준 브랜치"))
+    w.stale(verified, /충돌하는 파일이 있다: backend\/docs\/guide\.md/)
+  })
+
+  test("하위 문서가 설정에 맞지 않거나 문서 설정이 없으면 다시 검증한다", (t) => {
+    const { w, verified } = nestedOverlap(t)
+    for (const globs of [["other/docs/*"], undefined]) {
+      w.docsGlobs = globs
+      w.stale(verified, OVERLAP)
+    }
+  })
+
+  test("하위 문서의 상위 폴더에 스킬 지침이 있으면 다시 검증한다", (t) => {
+    const { w, verified } = nestedOverlap(t, { "backend/SKILL.md": "스킬 지침\n" })
+    w.stale(verified, OVERLAP)
+  })
+
+  test("설정과 일치해도 에이전트 지침이나 문서 확장자가 아닌 파일이 겹치면 다시 검증한다", (t) => {
+    for (const file of [
+      "docs/AGENTS.md",
+      "backend/docs/CLAUDE.md",
+      "backend/docs/init.ts",
+      "backend/docs/.agents/setup.md",
+      "backend/.claude/docs/setup.md",
+      "backend/skills/docs/setup.md",
+      "backend/manual/guide.md",
+    ]) {
+      const w = world(t)
+      w.docsGlobs = ["*"]
+      w.base({ [file]: guide() })
+      w.merge()
+      const verified = w.commit({ [file]: guide("PR") })
+      w.base({ [file]: guide("줄 1", "기준 브랜치") })
+      w.stale(verified, OVERLAP)
+    }
   })
 
   // 병합은 이름 변경을 따라가, 옛 경로에 한 수정을 옮긴 파일에 넣는다
