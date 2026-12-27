@@ -55,9 +55,17 @@ function get(state: StepState, path: string, read: CallRead): unknown {
   }
 }
 
+type QueueRestPr = RestPr & { labelNames?: string[] }
+
 // PR 의 지금 값. 공유 캐시는 쓰지 않는다
-export function restPr(state: StepState, n: string): RestPr | null {
-  return parsePr(get(state, `pulls/${n}`, { cache: false }), n)
+export function restPr(state: StepState, n: string): QueueRestPr | null {
+  const raw = get(state, `pulls/${n}`, { cache: false })
+  const pr = parsePr(raw, n)
+  if (!pr) return null
+  // parsePr 은 라벨이 빠진 응답에도 빈 배열을 채운다. 판정에는 실제로 읽은 목록만 쓴다.
+  const labels = isObject(raw) ? raw.labels : undefined
+  const names = Array.isArray(labels) ? labels.map((label: unknown) => (isObject(label) ? str(label.name) : "")) : undefined
+  return { ...pr, labelNames: names?.every(Boolean) ? names : undefined }
 }
 
 // 쉼표로 이은 gh 필드를 REST 응답 하나에서 골라 낸다. REST 로 읽지 못하는 필드가 들었으면 null 이다
@@ -312,7 +320,7 @@ function restCommits(state: StepState, n: string, pr: RestPr, count: number): { 
 }
 
 // 부르는 쪽이 방금 읽은 값. 체크 롤업은 캐시를 건너뛰는 조회(refresh)에는 쓰지 않는다
-export type Seen = { pr?: RestPr; rollup?: CheckSnapshot }
+export type Seen = { pr?: QueueRestPr; rollup?: CheckSnapshot }
 
 // 판정 한 번에 쓸 값. PR 은 처음 필요할 때 한 번 읽어 여러 칸이 나눠 쓰고, 모든 값에 읽은 HEAD 를 붙인다.
 // 판정하는 HEAD 와 다르면 core 가 head 이유를 내고 부르는 쪽은 이 값을 버린 뒤 다시 읽는다.
@@ -320,25 +328,18 @@ export type Seen = { pr?: RestPr; rollup?: CheckSnapshot }
 export function restReads(state: StepState, wait: (seconds: number) => Promise<void>, countsThreads: boolean, seen: Seen = {}): Pick<ReadOptions, "known" | "rest"> {
   if (!restRepo(state)) return {}
   const { n, ph } = state.p
-  let pr: RestPr | null | undefined = seen.pr
+  let pr: QueueRestPr | null | undefined = seen.pr
   let rollup: CheckSnapshot | null = null
-  let labels: unknown = seen.pr?.labels
-  const current = () => {
-    if (pr !== undefined) return pr
-    const raw = get(state, `pulls/${n}`, { cache: false })
-    // parsePr 은 라벨이 빠진 응답에도 빈 배열을 채운다. 판정에는 실제로 읽은 목록만 쓴다.
-    labels = isObject(raw) ? raw.labels : undefined
-    return (pr = parsePr(raw, n))
-  }
+  const current = () => (pr === undefined ? (pr = restPr(state, n)) : pr)
   const again = () => (pr = restPr(state, n))
-  const fact = <T>(pick: (pr: RestPr) => T | undefined) => {
+  const fact = <T>(pick: (pr: QueueRestPr) => T | undefined) => {
     const found = current()
     const value = found ? pick(found) : undefined
     return found && value !== undefined ? { ok: true as const, value, head: found.headRefOid } : undefined
   }
   return {
     known: {
-      labels: () => fact(() => (Array.isArray(labels) && labels.every((label) => isObject(label) && str(label.name)) ? labels.map((label) => str(label.name)) : undefined)),
+      labels: () => fact((one) => one.labelNames),
       // 코드 줄 댓글이 하나도 없으면 리뷰 스레드도 없다. 하나라도 있으면 해결 여부가 REST 에 없어 GraphQL 로 센다
       threads: () => fact((one) => (countsThreads && one.reviewComments === 0 ? "0" : undefined)),
       // 계산 중이면 20초 간격으로 네 번까지 다시 읽는다. 그래도 모르면 UNKNOWN 이고 판정이 막는다
