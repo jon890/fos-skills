@@ -67,6 +67,9 @@ async function preview(): Promise<{ out: string; groups: ReturnType<typeof secti
 
 const events = () => (existsSync(fx.hookLog) ? readFileSync(fx.hookLog, "utf8").trim().split("\n") : []).filter(Boolean).map((line) => JSON.parse(line))
 
+// GitHub 가 그 커밋이 들었다고 답할 PR
+const answerPulls = (sha: string, numbers: number[]) => (fx.rest[`repos/owner/repo/commits/${sha}/pulls?per_page=100`] = [numbers.map((number) => ({ number }))])
+
 // origin 의 theirs 브랜치에 있는 커밋을 꺼낸, 기록 없는 임시 워크트리. PR 번호마다 그 커밋이 head 이력에 있는지를 준다
 function pulled(name: string, pulls: Record<number, boolean>): string {
   const maker = temp(`${name}-maker`)
@@ -76,7 +79,8 @@ function pulled(name: string, pulls: Record<number, boolean>): string {
   git("-C", fx.repo, "fetch", "-q", "origin")
   const main = git("-C", fx.repo, "rev-parse", "origin/main")
   for (const [n, holds] of Object.entries(pulls)) git("-C", `${fx.repo}-origin.git`, "update-ref", `refs/pull/${n}/head`, holds ? sha : main)
-  fx.rest[`repos/owner/repo/commits/${sha}/pulls?per_page=100`] = [Object.keys(pulls).map((n) => ({ number: Number(n) }))]
+  answerPulls(sha, Object.keys(pulls).map(Number))
+  answerPulls(main, [])
   fx.ghFailOn = []
   return temp(name, sha)
 }
@@ -175,6 +179,30 @@ describe("REQ14: 묶음으로 나누기", () => {
     for (const path of [deep, bare]) has(groups["사용자에게 물을 것"], path)
     has(groups["사용자에게 물을 것"], "안에 든 다른 git 저장소 1개: build/a/site/")
     has(groups["사용자에게 물을 것"], "안에 든 다른 git 저장소 1개: dist/")
+  })
+
+  test("추적하는 파일이 있는 폴더 안의 저장소도 사용자에게 묻는다", async () => {
+    const seed = temp("seed")
+    mkdirSync(join(seed, "sample", "deep"), { recursive: true })
+    writeFileSync(join(seed, "sample", "deep", "app.js"), "x")
+    git("-C", seed, "push", "-q", "origin", `${commitIn(seed, "conf.txt")}:refs/heads/main`)
+    git("-C", fx.repo, "worktree", "remove", "--force", seed)
+    git("-C", fx.repo, "fetch", "-q", "origin")
+    const [plain, inner, bare] = [made("temp-plain"), made("temp-inner"), made("temp-renamed")]
+    mkdirSync(join(inner, "sample", ".git"))
+    for (const dir of ["objects", "refs"]) mkdirSync(join(bare, "sample", "deep", dir))
+    writeFileSync(join(bare, "sample", "deep", "HEAD"), "ref: refs/heads/main\n")
+    // git 은 추적하는 파일이 있는 폴더를 안의 저장소로 내지 않는다
+    const run = fx.git.run.bind(fx.git)
+    fx.git.run = (args, call) => {
+      const done = run(args, call)
+      return args.includes("status") ? { ...done, stdout: done.stdout.replace(/\?\? sample[^\0\n]*[\0\n]/g, "") } : done
+    }
+    const { groups } = await preview()
+    has(groups["함께 버릴 수 있음"], plain)
+    for (const path of [inner, bare]) has(groups["사용자에게 물을 것"], path)
+    has(groups["사용자에게 물을 것"], "안에 든 다른 git 저장소 1개: sample/. ")
+    has(groups["사용자에게 물을 것"], "안에 든 다른 git 저장소 1개: sample/deep/. ")
   })
 
   test("이 세션의 기준 폴더와 브랜치를 rebase 하다 멈춘 것은 건드리지 않는다", async () => {
@@ -322,7 +350,73 @@ describe("REQ14: 연결된 PR", () => {
     has((await preview()).groups["PR 을 찾지 못함"], `${path}: 만든 기록의 끝나는 조건이 PR 이 아니고`)
   })
 
-  test("기록이 없으면 처음 꺼낸 커밋이 head 이력에 있는 PR 만 본다. 그 뒤에 옮긴 커밋은 보지 않는다", async () => {
+  // 열린 PR #9 의 head 로 옮겨 일하는 워크트리
+  function movedTo9(...paths: string[]): void {
+    const sha = pushed("nine")
+    git("-C", `${fx.repo}-origin.git`, "update-ref", "refs/pull/9/head", sha)
+    answerPulls(sha, [9])
+    for (const path of paths) git("-C", path, "checkout", "-q", "--detach", sha)
+    fx.prViews["9"] = { state: "OPEN" }
+  }
+
+  for (const [what, make] of [
+    ["처음 꺼낸 커밋", () => pulled("temp-a", { 8: true })],
+    ["만든 기록", () => (pulled("temp-z", { 8: true }), made("temp-a"))],
+  ] as const) {
+    test(`${what}의 PR 이 끝났어도 지금 HEAD 가 든 PR 이 열려 있거나 조회에 실패하면 건드리지 않는다`, async () => {
+      fx.prViews["8"] = { state: "MERGED" }
+      const path = make()
+      movedTo9(path)
+      const { groups } = await preview()
+      has(groups["건드리지 않음"], `${path}: 지금 HEAD 가 든 PR #9 이 열려 있다`)
+      delete fx.rest[`repos/owner/repo/commits/${git("-C", path, "rev-parse", "HEAD")}/pulls?per_page=100`]
+      has((await preview()).groups["건드리지 않음"], `${path}: 지금 HEAD 가 든 PR 을 확인하지 못했다 (커밋이 든 PR 을 조회하지 못했다`)
+    })
+  }
+
+  test("지금 HEAD 가 든 PR 이 끝난 것은 연결된 PR 로 세지 않고, 지우기 직전에 다시 열렸으면 남긴다", async () => {
+    const plain = pulled("temp-b", { 8: false })
+    const path = pulled("temp-a", { 8: true })
+    movedTo9(plain, path)
+    Object.assign(fx.prViews, { 8: { state: "MERGED" }, 9: { state: "CLOSED" } })
+    hook("before-cleanup", 0)
+    const { groups, confirm } = await preview()
+    has(groups["PR 을 찾지 못함"], `${plain}: 만든 기록이 없고`)
+    has(groups["함께 버릴 수 있음"], "연결된 PR: #8 MERGED\n")
+    fx.hooks.set(join(fx.repo, ".orch/hooks/before-cleanup.ts"), () => {
+      Object.assign(github().pulls, { viewJson: (n: number) => ({ ok: true, value: { state: n === 9 ? "OPEN" : "MERGED" } }) })
+      return { code: 0 }
+    })
+    const { code, out } = await ended("--confirm", confirm)
+    assert.equal(code, 1, out)
+    exists(path, out)
+    has(out, `남김 ${path}: 지금 HEAD 가 든 PR #9 이 열려 있다`)
+  })
+
+  for (const [what, spoil, reason] of [
+    ["PR 의 head 를 받지 못해", () => (fx.prs["feat-w"] = ["MERGED", "f".repeat(40)]), "PR #1 의 head 를 받지 못했다"],
+    [
+      "원격 브랜치를 읽지 못해",
+      () => {
+        const run = fx.git.run.bind(fx.git)
+        fx.git.run = (args, call) => (args.includes("for-each-ref") && args.includes("--contains") ? { code: 128, stdout: "", stderr: "fatal: 읽지 못했다\n", timedOut: false } : run(args, call))
+      },
+      "PR #1 과 커밋 관계를 확인하지 못했다",
+    ],
+  ] as const) {
+    test(`${what} worker 의 PR 인지 모르면 건드리지 않는다`, async () => {
+      const at = pushed("feat-w")
+      const path = temp("temp-a", at)
+      launched(path)
+      fx.prs["feat-w"] = ["MERGED", pushed("feat-w", at)]
+      fx.prViews["1"] = { state: "MERGED" }
+      has((await preview()).groups["함께 버릴 수 있음"], path)
+      spoil()
+      has((await preview()).groups["건드리지 않음"], `${path}: 연결된 PR 을 확인하지 못했다 (${reason})`)
+    })
+  }
+
+  test("기록이 없으면 처음 꺼낸 커밋이 head 이력에 있는 PR 만 센다", async () => {
     const path = pulled("temp-a", { 8: true, 9: false })
     Object.assign(fx.prViews, { 8: { state: "MERGED" }, 9: { state: "OPEN" } })
     git("-C", path, "checkout", "-q", "--detach", "origin/main")

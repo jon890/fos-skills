@@ -98,25 +98,41 @@ function linkedNumbers(repo: string, base: string, path: string, { heads, tip: n
   return holding.numbers.length ? holding : { none: `만든 기록이 없고, 처음 꺼낸 커밋 ${first.slice(0, 12)} 가 든 PR 도 없다` }
 }
 
-// 하나라도 열려 있거나 상태를 모르면 끝난 것이 아니다. 상태는 늘 캐시 없이 읽는다
+// PR 하나가 끝났는지. 상태는 늘 캐시 없이 읽는다. what 은 까닭에 적을 PR 의 이름이다
+function endState(repo: string, n: number, what: string): { state: string } | { why: string } {
+  const view = github().pulls.viewJson(n, "state", { cwd: repo, cache: false })
+  if (!view.ok) return { why: `${what} #${n} 조회 실패 (${oneLine(failureText(view.failure), 200)})` }
+  const state = String(view.value?.state)
+  if (state === "OPEN") return { why: `${what} #${n} 이 열려 있다` }
+  return state === "MERGED" || state === "CLOSED" ? { state } : { why: `${what} #${n} 의 상태를 알 수 없다 (${state})` }
+}
+
+// 하나라도 열려 있거나 상태를 모르면 끝난 것이 아니다.
+// 지금 HEAD 가 든 PR 은 막는 근거로만 쓴다. 다른 PR 의 커밋으로 옮겨 일하고 있을 수 있어서다. 끝났어도 연결된 PR 로 세지 않는다
 function linkedPr(repo: string, base: string, path: string, target: Seen, workerHere: boolean): Linked {
   const found = linkedNumbers(repo, base, path, target, workerHere)
-  if ("none" in found) return { kind: "none", why: found.none }
   if ("failed" in found) return { kind: "blocked", why: `연결된 PR 을 확인하지 못했다 (${found.failed})` }
+  const numbers = "none" in found ? [] : found.numbers
   const states: string[] = []
-  for (const n of found.numbers) {
-    const view = github().pulls.viewJson(n, "state", { cwd: repo, cache: false })
-    if (!view.ok) return { kind: "blocked", why: `연결된 PR #${n} 조회 실패 (${oneLine(failureText(view.failure), 200)})` }
-    const state = String(view.value?.state)
-    if (state === "OPEN") return { kind: "blocked", why: `연결된 PR #${n} 이 열려 있다` }
-    if (state !== "MERGED" && state !== "CLOSED") return { kind: "blocked", why: `연결된 PR #${n} 의 상태를 알 수 없다 (${state})` }
-    states.push(`#${n} ${state}`)
+  for (const n of numbers) {
+    const end = endState(repo, n, "연결된 PR")
+    if ("why" in end) return { kind: "blocked", why: end.why }
+    states.push(`#${n} ${end.state}`)
   }
+  const here = pullsHolding(repo, target.tip)
+  if ("why" in here) return { kind: "blocked", why: `지금 HEAD 가 든 PR 을 확인하지 못했다 (${here.why})` }
+  for (const n of here.numbers.filter((other) => !numbers.includes(other))) {
+    const end = endState(repo, n, "지금 HEAD 가 든 PR")
+    if ("why" in end) return { kind: "blocked", why: end.why }
+  }
+  if ("none" in found) return { kind: "none", why: found.none }
   return { kind: "ended", prs: states.join(", ") }
 }
 
 // 작업 폴더가 없는(bare) git 저장소인지. 이름을 바꾼 .git 도 여기에 걸린다
 const bareRepo = (dir: string) => existsSync(join(dir, "HEAD")) && isDir(join(dir, "objects")) && isDir(join(dir, "refs"))
+
+const isRepo = (dir: string) => existsSync(join(dir, ".git")) || bareRepo(dir)
 
 // 폴더 안에서 git 저장소를 찾는다. 찾은 저장소의 안은 더 보지 않고, 심볼릭 링크는 따라가지 않는다
 function reposUnder(root: string, top: string): string[] {
@@ -124,21 +140,26 @@ function reposUnder(root: string, top: string): string[] {
   for (const queue = [top]; queue.length;) {
     const dir = queue.pop()!
     const at = join(root, dir)
-    if (existsSync(join(at, ".git")) || bareRepo(at)) found.push(`${dir}/`)
+    if (isRepo(at)) found.push(`${dir}/`)
     else for (const entry of readdirSync(at, { withFileTypes: true })) if (entry.isDirectory()) queue.push(join(dir, entry.name))
   }
   return found
 }
 
 // 안에 든 다른 git 저장소. status 는 그 폴더 이름만 내고 안의 커밋은 알리지 않는다. bare 저장소는 파일로 나온다.
-// 이름으로 통째로 버리는 무시 폴더(droppedDirs)는 status 에 나오지 않아 직접 찾는다
+// 이름으로 통째로 버리는 무시 폴더(droppedDirs)와 추적하는 파일이 있는 폴더의 저장소는 status 에 나오지 않아 직접 찾는다
 function nestedRepos(path: string, { droppedDirs }: Seen): string[] {
   const status = shown("커밋 안 된 파일", path, "--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=all", "--ignore-submodules=none")
   const listed = statusEntries(status).flatMap(({ path: file }) => {
     if (file.endsWith("/")) return [file]
     return basename(file) === "HEAD" && bareRepo(join(path, dirname(file))) ? [`${dirname(file)}/`] : []
   })
-  return [...listed, ...droppedDirs.flatMap((dir) => reposUnder(path, dir))]
+  const tracked = new Set<string>()
+  for (const file of shown("추적하는 파일", path, "ls-files", "-z").split("\0")) {
+    for (let dir = dirname(file); dir !== "." && !tracked.has(dir); dir = dirname(dir)) tracked.add(dir)
+  }
+  const inside = [...tracked].filter((dir) => isRepo(join(path, dir))).map((dir) => `${dir}/`)
+  return [...new Set([...listed, ...inside, ...droppedDirs.flatMap((dir) => reposUnder(path, dir))])]
 }
 
 // 사라질 것이 커밋 안 된 변경과 추적하지 않는 파일뿐인지. status 에 안 보이게 표시한 파일은 일부러 고쳐 둔 것일 수 있어 사용자에게 묻는다
