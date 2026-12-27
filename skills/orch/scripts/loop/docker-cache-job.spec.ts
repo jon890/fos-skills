@@ -32,8 +32,16 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
 
-type Engine = { endpoint: string; up?: boolean; cache?: number | "broken"; help?: string; prune?: (args: string[]) => Partial<RunResult> | null; floor?: number }
-type Setup = { limit?: unknown; engines?: Record<string, Engine>; colima?: { disk: number; used: number; trim?: "fail" | "stuck" }; ps?: () => string; run?: string | null }
+// info 는 켜졌는지 물었을 때의 실패다
+type Engine = { endpoint: string; up?: boolean; info?: Partial<RunResult>; cache?: number | "broken"; help?: string; prune?: (args: string[]) => Partial<RunResult> | null; floor?: number }
+type Setup = {
+  limit?: unknown
+  engines?: Record<string, Engine>
+  colima?: { disk: number; used: number; trim?: "fail" | "stuck" }
+  ps?: () => string
+  docker?: Partial<RunResult>
+  run?: string | null
+}
 
 const sock = (home: string) => `unix://${home}/.colima/default/docker.sock`
 
@@ -59,6 +67,7 @@ function machine(given: Setup | ((home: string) => Setup) = {}) {
   const fail = (stderr: string): Partial<RunResult> => ({ code: 1, stderr })
 
   function docker(args: string[]): Partial<RunResult> {
+    if (setup.docker) return setup.docker
     if (args[0] === "context" && args[1] === "ls") {
       return ok(
         Object.entries(engines)
@@ -70,8 +79,9 @@ function machine(given: Setup | ((home: string) => Setup) = {}) {
     assert.equal(args[0], "--context", `context 를 지정하지 않은 명령: ${args.join(" ")}`)
     const engine = engines[args[1]] as Engine | undefined
     const rest = args.slice(2)
-    if (!engine || engine.up === false) return fail("Cannot connect to the Docker daemon")
-    if (rest[0] === "info") return ok()
+    if (!engine) return fail(`Failed to initialize: unable to resolve docker endpoint: context "${args[1]}": context not found: open /x/meta.json: no such file or directory`)
+    if (engine.up === false) return fail(`Cannot connect to the Docker daemon at ${engine.endpoint}. Is the docker daemon running?`)
+    if (rest[0] === "info") return engine.info ?? ok()
     if (rest[0] === "system") {
       if (engine.cache === "broken") return ok("not json\n")
       const size = `${((engine.cache ?? 0) / GB).toFixed(2)}GB`
@@ -310,7 +320,7 @@ describe("대상", () => {
     )
     assert.deepEqual(
       r.calls.filter((argv) => argv.includes("colima")).map((argv) => argv.join(" ")),
-      ["docker --context colima info"],
+      ["docker --context colima info", "docker --context colima info"],
     )
     assert.equal(r.calls.some(isTrim), false, "회수 명령이 없는 런타임은 넘어간다")
     assert.deepEqual(m.notices(), ["DOCKER-CACHE Docker Desktop: 빌드 캐시 30.0GB 를 지웠다, 알 수 없는 런타임: 빌드 캐시 20.0GB 를 지웠다"])
@@ -338,6 +348,29 @@ describe("대상", () => {
     assert.equal(m.state(), null)
     m.engines.colima.up = true
     assert.equal((await m.go({ now: NOW + 60_000 })).prunes.length, 1)
+  })
+
+  test("docker 를 부르지 못하면 꺼진 것으로 넘기지 않고 실패로 남긴다", async () => {
+    const m = machine({ docker: { code: 127, stderr: "spawn docker ENOENT" } })
+    const r = await m.go()
+    assert.deepEqual(r.lines, ["DOCKER-CACHE-FAIL docker context 목록을 읽지 못했다: spawn docker ENOENT"])
+    assert.equal(m.state().failed_days, 1)
+  })
+
+  test("켜졌는지 확인하지 못한 런타임은 실패로 남기고, 켜진 다른 런타임은 줄인다", async () => {
+    const infos: [Partial<RunResult>, RegExp][] = [
+      [{ code: 124, timedOut: true }, /Colima 프로필 default: 켜져 있는지 확인하지 못했다: 시간 안에 끝나지 않았다/],
+      [{ code: 1, stderr: "permission denied while trying to connect to the Docker daemon socket" }, /확인하지 못했다: permission denied/],
+    ]
+    for (const [info, line] of infos) {
+      const m = machine((home) => ({
+        engines: { colima: { endpoint: sock(home), info, cache: 90 * GB }, orbstack: { endpoint: `unix://${home}/.orbstack/run/docker.sock`, cache: 30 * GB } },
+      }))
+      const r = await m.go()
+      assert.deepEqual(r.prunes, [expected("orbstack")])
+      assert.match(r.lines.join("\n"), line)
+      assert.equal(m.state().failed_days, 1)
+    }
   })
 
   test("한 런타임이 실패해도 다음 런타임을 줄인다", async () => {
@@ -372,6 +405,19 @@ describe("이미지 빌드", () => {
     assert.deepEqual(r.prunes, [])
     assert.equal(r.calls.some(isTrim), false)
     assert.equal(m.state(), null)
+  })
+
+  test("한 런타임이 실패하고 다른 런타임은 빌드 때문에 미뤘으면 그날은 끝내 실패를 틱마다 되풀이하지 않는다", async () => {
+    const m = machine((home) => ({
+      engines: { "desktop-linux": { endpoint: `unix://${home}/.docker/run/docker.sock`, cache: "broken" }, orbstack: { endpoint: `unix://${home}/.orbstack/run/docker.sock`, cache: 30 * GB } },
+    }))
+    let looked = 0
+    m.setup.ps = () => (++looked === 1 ? "" : BUILD)
+    const r = await m.go()
+    assert.deepEqual(r.prunes, [])
+    assert.match(r.lines.join("\n"), /DOCKER-CACHE-SKIP .*다음 날 다시 본다/)
+    assert.equal(m.state().failed_days, 1)
+    assert.deepEqual((await m.go({ now: NOW + 60_000 })).calls, [])
   })
 
   test("orch 의 Docker 빌드 자리를 다른 빌드가 쥐었으면 기다리지 않고 미룬다", async () => {

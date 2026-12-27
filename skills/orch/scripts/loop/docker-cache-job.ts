@@ -10,9 +10,9 @@
 //        잡은 뒤 상한과 끝낸 시각을 다시 본다
 //     2. 이미지 빌드가 돌면(lib/machine/docker-build.ts) DOCKER-CACHE-SKIP 을 남기고 끝낸 시각을 적지 않는다. 다음 느린 틱이 다시 본다
 //     3. 이 컴퓨터 안에서 이미 켜진 런타임만 고른다(targets). 런타임을 켜거나 context 를 바꾸지 않고, 이 맥 밖의 엔진에는 연결하지 않는다.
-//        하나도 없으면 로그도 시각도 남기지 않는다. 나중에 켜면 그날 본다
+//        모두 꺼져 있으면 로그도 시각도 남기지 않는다. 나중에 켜면 그날 본다. docker 를 부르지 못했거나 응답이 없어 꺼졌는지 모르는 것은 실패로 센다(unknownState)
 //     4. 런타임마다 크기를 보고 상한을 넘으면 줄인다(cutCache). 그 뒤 빈 공간을 돌려준다(returnSpace). 하나가 실패해도 다음 런타임을 이어서 한다
-//     5. 끝낸 시각을 적는다. 실패해도 적어 다음 날 다시 한다. 틱마다 다시 하면 몇십 분짜리 실패가 하루 종일 이어진다
+//     5. 끝낸 시각을 적는다. 실패가 있으면 빌드 때문에 미룬 런타임이 있어도 적어 다음 날 다시 한다. 틱마다 다시 하면 몇십 분짜리 실패가 하루 종일 이어진다
 //
 // 줄이기:
 //     크기는 `docker system df` 의 Build Cache 줄 RECLAIMABLE 이다. 이미지와 나눠 쓰는 캐시가 빠져 BuildKit 이 상한과 비교하는 값과 같다. 읽지 못하면 지우지 않는다.
@@ -60,6 +60,8 @@ const PRUNE_MS = 30 * 60_000
 // `system df` 는 이미지와 볼륨의 크기도 함께 재서 느릴 수 있다
 const DF_MS = 3 * 60_000
 const HELP_MS = 30_000
+// container_runtimes.ts 가 켜졌는지 물을 때의 시간 제한과 같다
+const INFO_MS = 15_000
 const MEASURE_SEC = 60
 const TRIM_SEC = 5 * 60
 const TRIM_MAX_SEC = 5 * 60
@@ -72,6 +74,9 @@ const TOLD_DAYS = 3
 export const LIMIT_OPTIONS = ["--max-used-space", "--reserved-space", "--keep-storage"] as const
 
 export type LimitOption = (typeof LIMIT_OPTIONS)[number]
+
+// 엔진이 꺼져 있을 때 `docker info` 가 내는 글. 소켓이 없거나, 소켓만 남았거나, 아직 없는 context 다(Docker 29.10 실측)
+const ENGINE_OFF = /Cannot connect to the Docker daemon|no such file or directory|connection refused|context not found/i
 
 const NEEDS_NEWER = /is required for max-used-space/
 
@@ -108,6 +113,17 @@ function firstLine(done: RunResult): string {
 // 이 컴퓨터 안에서 이미 켜져 있는 런타임
 export function targets(runtimes: Runtime[]): (Runtime & { context: string })[] {
   return runtimes.filter((rt): rt is Runtime & { context: string } => rt.local && rt.state === "running" && rt.context !== null && isLocalEndpoint(rt.endpoint))
+}
+
+// 켜진 것으로 보이지 않는 로컬 런타임 가운데 꺼졌는지 확인하지 못한 것의 이유. detectRuntimes 는 시간 초과나 권한 오류도 꺼진 것으로 낸다.
+// 그대로 넘기면 줄이지 못하는 날이 이어져도 아무 기록이 없다
+function unknownState(runtimes: Runtime[], io: JobIo): string[] {
+  return runtimes.flatMap((rt) => {
+    if (!rt.local || rt.state === "running" || rt.context === null) return []
+    const done = io.docker(["--context", rt.context, "info"], INFO_MS)
+    if (!done.timedOut && (done.code === 0 || ENGINE_OFF.test(done.stderr))) return []
+    return [`${rt.label}: 켜져 있는지 확인하지 못했다: ${firstLine(done)}`]
+  })
 }
 
 // `docker system df --format '{{json .}}'` 의 Build Cache 줄 RECLAIMABLE(바이트). 읽지 못하면 null
@@ -152,6 +168,13 @@ function prune(context: string, limitBytes: number, options: ReturnType<typeof p
     if (at + 1 < options.limits.length && NEEDS_NEWER.test(done.stderr)) continue
     throw new Error(`builder prune 이 실패했다: ${firstLine(done)}`)
   }
+}
+
+// detectRuntimes 는 context 목록을 읽지 못하면 런타임이 없는 것처럼 낸다. 먼저 읽어 보고 실패면 이유를 던진다
+function findRuntimes(io: JobIo): Runtime[] {
+  const done = io.docker(["context", "ls", "--format", "{{json .}}"], HELP_MS)
+  if (done.code !== 0) throw new Error(`docker context 목록을 읽지 못했다: ${firstLine(done)}`)
+  return io.runtimes()
 }
 
 type Outcome = { cut: number; returned: number; failures: string[]; busy: boolean }
@@ -249,8 +272,10 @@ async function work(io: JobIo): Promise<void> {
   let busy = false
   try {
     busy = io.building()
-    const found = busy ? [] : targets(io.runtimes())
-    if (!busy && found.length === 0) return
+    const runtimes = busy ? [] : findRuntimes(io)
+    const found = targets(runtimes)
+    failures.push(...unknownState(runtimes, io))
+    if (!busy && found.length === 0 && failures.length === 0) return
     for (const rt of found) {
       const out = await shrinkRuntime(rt, Math.floor(limitGb * GB), io)
       busy ||= out.busy
@@ -266,8 +291,10 @@ async function work(io: JobIo): Promise<void> {
     io.log(`DOCKER-CACHE ${texts.join(", ")}`)
     io.notify("DOCKER-CACHE", texts.join(", "))
   }
-  if (busy) io.log("DOCKER-CACHE-SKIP 이미지 빌드가 돌고 있다. 다음 느린 틱이 다시 본다")
-  else finish(limitGb, failures, io)
+  // 실패가 있으면 미룬 런타임이 있어도 그날은 끝낸다. 적지 않으면 몇십 분짜리 실패를 틱마다 되풀이한다
+  const again = busy && failures.length === 0
+  if (busy) io.log(`DOCKER-CACHE-SKIP 이미지 빌드가 돌고 있다. ${again ? "다음 느린 틱이" : "다른 실패가 있어 다음 날"} 다시 본다`)
+  if (!again) finish(limitGb, failures, io)
 }
 
 export async function runDockerCacheJob(io: JobIo): Promise<void> {
