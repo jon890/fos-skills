@@ -6,10 +6,15 @@ import { createHash } from "node:crypto"
 import { statSync } from "node:fs"
 import { deleteBranch } from "../../lib/cleanup/delete-branch.ts"
 import { closeTerminal, holderRows, idleShellVerdict, orcaTerminals } from "../../lib/cleanup/idle-shells.ts"
+import { lookAt } from "../../lib/cleanup/last-look.ts"
+import { otherRepos } from "../../lib/cleanup/nested-repos.ts"
 import { CHECKS, type CheckName } from "../../lib/cleanup/orphan-judge.ts"
 import { appendHistory, loadEntries, saveEntries, withOrphanLock } from "../../lib/cleanup/orphan-record.ts"
 import { allWorkers, LookupError, rowHandles, type WorkerRow } from "../../lib/cleanup/ownership.ts"
+import { sideCommits } from "../../lib/cleanup/side-commits.ts"
+import { commitOnRemote, fetchRemoteHeads } from "../../lib/cleanup/temp-commits.ts"
 import { dropTempRecord } from "../../lib/cleanup/temp-records.ts"
+import { worktreeRefs } from "../../lib/cleanup/worktree-refs.ts"
 import { fire } from "../../lib/coordinator/events.ts"
 import { realPath } from "../../lib/fs.ts"
 import { git as gitIn } from "../../lib/git.ts"
@@ -18,9 +23,9 @@ import { withNext } from "../../lib/help/next.ts"
 import { NO_LIMIT_MS, run } from "../../lib/proc.ts"
 import { cwdHolders } from "../../lib/process.ts"
 import { LIVE_DISPATCH } from "../../lib/worker/workers.ts"
-import { stoppedContent } from "../remove-worktree.ts"
+import { rewrittenInto, stoppedContent } from "../remove-worktree.ts"
 import { collectOrphans, countsAsOwn, hiddenFiles, ownCandidates, statusEntries, unread, type Target } from "./orphan-collect.ts"
-import { forgetLookups, hasCommit, lookupOf } from "./prs.ts"
+import { forgetLookups, hasCommit, isAncestor, lookupOf } from "./prs.ts"
 import type { Pr } from "./shared.ts"
 import { releaseDispatches } from "./terminals.ts"
 
@@ -38,8 +43,10 @@ export class Refused extends Error {}
 
 export type Where = { path: string } | { branch: string }
 
-// content 는 멈춘 git 작업의 내용(stoppedContent). 없으면 null 이다
-export type Seen = Target & { content: string | null }
+type WorktreeLoss = { repos: string[]; refs: { name: string; sha: string; line: string }[]; side: { sha: string; line: string }[] }
+
+// content 는 멈춘 git 작업의 내용(stoppedContent). loss 는 워크트리와 함께 사라지는 저장소와 refs, 브랜치 밖의 커밋이다.
+export type Seen = Target & { content: string | null; loss: WorktreeLoss | null }
 
 export function isDir(target: string): boolean {
   try {
@@ -51,7 +58,7 @@ export function isDir(target: string): boolean {
 
 // 지금 상태를 새로 읽는다. 버리면 안 되는 이유가 있으면 Refused 를 던진다.
 // workers 는 모든 Run 의 worker 행이다. 여럿을 미리 볼 때만 cached(allWorkers) 를 넘기고, 지울 때는 늘 새로 읽는다
-export async function inspect(repo: string, base: string, where: Where, workers: () => Promise<WorkerRow[]> = allWorkers): Promise<Seen> {
+export async function inspect(repo: string, base: string, where: Where, workers: () => Promise<WorkerRow[]> = allWorkers, lossSeen?: WorktreeLoss): Promise<Seen> {
   forgetLookups()
   const branch = "branch" in where ? where.branch : git(where.path, "branch", "--show-current").stdout.trim()
   // 브랜치가 없으면 임시 워크트리다. 브랜치를 지우지 않으므로 기준과 열린 PR 의 base 를 보지 않는다
@@ -81,7 +88,8 @@ export async function inspect(repo: string, base: string, where: Where, workers:
   if (target.branch !== branch) throw new Refused("워크트리의 브랜치가 바뀌었다. 다시 실행한다")
   const content = target.path ? stoppedContent(target.path) : { value: null }
   if ("failed" in content) throw new Refused(withNext(`멈춘 git 작업의 내용을 읽지 못했다 (${content.failed})`, "같은 명령을 다시 실행한다"))
-  return { ...target, content: content.value }
+  const loss = target.path ? (lossSeen ?? worktreeLoss(repo, base, target.path, !!target.temp)) : null
+  return { ...target, content: content.value, loss }
 }
 
 type Emit = (line: string) => void
@@ -109,25 +117,55 @@ export function shown(what: string, dir: string, ...args: string[]): string {
 }
 
 // 임시 워크트리의 커밋을 제목과 함께 준 차례대로 낸다
-function commitLines(repo: string, shas: readonly string[]): string[] {
-  return shas.flatMap((sha) => rows(shown("원격에 없는 커밋", repo, "log", "-1", "--format=%h %s", sha)))
+function commitLine(repo: string, sha: string, what: string): string {
+  return shown(what, repo, "log", "-1", "--format=%h %s", sha).trimEnd()
+}
+
+function worktreeLoss(repo: string, base: string, path: string, temp: boolean): WorktreeLoss {
+  const nested = otherRepos(path)
+  if (!nested.ok) throw new Refused(nested.reason)
+  const own = worktreeRefs(repo, path, false)
+  if (!own.ok) throw new Refused(own.reason)
+  const refs = own.refs.map(({ name, sha, type }) => ({
+    name,
+    sha,
+    line: type === "commit" ? commitLine(repo, sha, `워크트리 전용 ref ${name} 의 커밋`) : `${sha.slice(0, 12)} (${type})`,
+  }))
+  // 임시 워크트리의 HEAD 기록은 collectOrphans 의 원격에 없는 커밋에서 이미 읽는다.
+  if (temp) return { repos: nested.found, refs, side: [] }
+  let fetchError: string | null | undefined
+  const kept = (sha: string) => {
+    if (isAncestor(repo, sha, `refs/remotes/origin/${base}`) === true) return { on: true as const }
+    if (fetchError === undefined) fetchError = fetchRemoteHeads(repo)
+    return fetchError === null ? commitOnRemote(repo, sha) : { on: null, why: fetchError }
+  }
+  const side = sideCommits(repo, path, kept, (sha, tips) => rewrittenInto(repo, sha, tips))
+  if (side.unread) throw new Refused(side.unread)
+  return {
+    repos: nested.found,
+    refs,
+    side: side.lost.map((sha) => ({ sha, line: commitLine(repo, sha, "브랜치 밖에서 만든 커밋") })),
+  }
 }
 
 // 미리 보기를 확인했다는 값. 임시 워크트리는 미리 보기의 내용이 원격의 상태로도 달라지므로 그것을 섞는다.
 // 멈춘 git 작업이 있으면 그 내용도 섞는다. 이름이 같은 다른 작업으로 바뀐 것을 모르고 지우지 않으려는 것이다.
 // 유예를 세는 지문에 넣으면 조회 결과나 작업의 내용이 달라질 때마다 하루를 다시 센다
-export function confirmation({ fingerprint, temp, autostash, stuck, checks, droppedDirs, content }: Seen): string {
-  if (!temp && content === null) return fingerprint
+export function confirmation({ fingerprint, temp, autostash, stuck, checks, droppedDirs, content, loss }: Seen): string {
+  const hasLoss = loss && (loss.repos.length || loss.refs.length || loss.side.length)
+  if (!temp && content === null && !hasLoss) return fingerprint
   const seen: unknown[] = temp ? [fingerprint, temp.left, temp.rest, autostash.length ? autostash : null, stuck, checks.changes, droppedDirs] : [fingerprint]
   if (content !== null) seen.push(content)
+  if (hasLoss) seen.push({ repos: loss.repos, refs: loss.refs.map(({ name, sha }) => [name, sha]), side: loss.side.map(({ sha }) => sha) })
   return createHash("sha256").update(JSON.stringify(seen)).digest("hex").slice(0, 16)
 }
 
 // 무엇이 사라지는지 한 줄씩 낸다
 export function describe(repo: string, base: string, target: Seen, emit: Emit): void {
-  const { temp, autostash } = target
-  const commits = temp ? commitLines(repo, temp.left) : rows(shown("기준에 없는 커밋", repo, "log", "--format=%h %s", `origin/${base}..refs/heads/${target.branch}`))
-  const unchecked = temp ? commitLines(repo, temp.rest) : []
+  const { temp, autostash, loss } = target
+  const remoteLines = (shas: string[]) => shas.map((sha) => commitLine(repo, sha, "원격에 없는 커밋"))
+  const commits = temp ? remoteLines(temp.left) : rows(shown("기준에 없는 커밋", repo, "log", "--format=%h %s", `origin/${base}..refs/heads/${target.branch}`))
+  const unchecked = temp ? remoteLines(temp.rest) : []
   const status = target.path ? shown("커밋 안 된 파일", target.path, "--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=all", "--ignore-submodules=none") : ""
   const flagged = target.path ? shown("status 에 안 보이게 표시한 파일", target.path, "ls-files", "-v", "-z") : ""
   const name = temp ? `${target.path} (임시 워크트리${temp.record ? `, ${temp.record.reason}` : ""})` : target.path ? `${target.path} (브랜치 ${target.branch})` : `브랜치 ${target.branch}`
@@ -137,6 +175,19 @@ export function describe(repo: string, base: string, target: Seen, emit: Emit): 
   if (target.sequence) listed(emit, `멈춘 ${target.sequence.name} 의 차례`, target.sequence.steps)
   listed(emit, temp ? "원격에 없는 커밋" : "기준에 없는 커밋", commits)
   listed(emit, "원격에 있는지 확인하지 못한 커밋", unchecked)
+  if (loss) {
+    if (loss.repos.length) emit(`안에 든 다른 git 저장소 ${loss.repos.length}개: ${loss.repos.map((dir) => `${dir}/`).join(", ")}. 그 안의 커밋이 원격에 있는지는 보지 않았다`)
+    listed(
+      emit,
+      "워크트리 전용 ref",
+      loss.refs.map(({ name, line }) => `${name} ${line}`),
+    )
+    listed(
+      emit,
+      "브랜치 밖에서 만든 커밋",
+      loss.side.map(({ line }) => line),
+    )
+  }
   // 빈 값도 치워 둔 변경이 있다는 뜻이라, 아래에서 읽지 못해 거부하게 둔다
   for (const stash of autostash) {
     // 둘째 부모는 index 다. git add 한 뒤 작업 파일만 되돌린 변경은 거기에만 있다
@@ -194,6 +245,12 @@ async function closeShells(path: string): Promise<void> {
 function unchanged(target: Seen, confirm: string): Seen {
   if (confirmation(target) !== confirm) throw new Refused("미리 본 뒤 내용이 바뀌었다. --confirm 없이 다시 보고 확인한다")
   return target
+}
+
+function readLastLook(repo: string, path: string): string {
+  const look = lookAt(repo, path)
+  if (!look.ok) throw new Refused(look.reason)
+  return look.value
 }
 
 // 삭제 직전에는 캐시 없이 열린 PR 을 다시 본다. 읽지 못했거나 이 브랜치의 것인지 모르는 PR 이 있어도 남긴다.
@@ -278,10 +335,13 @@ export async function remove(repo: string, base: string, where: Where, confirm: 
     if (verdict.result !== "pass" && verdict.result !== "none") throw new Refused("저장소 핸들러 거부")
     await again()
     await closeShells(path)
-    // gh 를 부르는 동안 생긴 파일을 잃지 않게, 상태를 읽는 확인을 삭제 바로 앞에 둔다
+    // 원격 조회를 끝내고 파일을 읽는다. 그동안 전용 ref 나 HEAD 기록이 바뀌었는지도 확인한다.
     freshOpenPr(repo, base, target)
     recheck(target)
-    target = await again()
+    const before = readLastLook(repo, path)
+    const loss = worktreeLoss(repo, base, path, !!target.temp)
+    target = unchanged(await inspect(repo, base, where, allWorkers, loss), confirm)
+    if (readLastLook(repo, path) !== before) throw new Refused("지우기 직전에 워크트리의 저장소나 Git 기록이 바뀌었다. 다시 보고 확인한다")
     // --force 한 번은 남김 표시(lock)한 워크트리를 지우지 않는다
     const removed = git(repo, "worktree", "remove", "--force", path)
     if (removed.code !== 0) throw new Refused(removed.stderr.trim().split("\n")[0])

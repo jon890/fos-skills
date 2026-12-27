@@ -1,0 +1,148 @@
+import assert from "node:assert/strict"
+import { mkdirSync } from "node:fs"
+import { join } from "node:path"
+import { beforeEach, describe } from "node:test"
+import { callIn, exists, fx, git, save, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
+import { orphanGit } from "../../tests/fixtures/orphan-git.ts"
+import { answerNotPushed, commitIn, plainTemp, plantRepo, recordTemp } from "../../tests/fixtures/temp-worktrees.ts"
+import { test } from "../../tests/helpers/repo-path-test.ts"
+import { dedicatedFolder } from "../lib/cleanup/orphan-repos.ts"
+
+const SCRIPT = join(import.meta.dirname, "discard.ts")
+const BRANCH = "discard-loss"
+let world: ReturnType<typeof orphanGit>
+
+beforeEach(() => {
+  world = orphanGit(fx.git)
+  fx.wts = dedicatedFolder(fx.repo)
+  fx.answers.set(join(fx.bin, "docker"), () => ({ code: 0, stdout: "", stderr: "", timedOut: false }))
+  answerNotPushed()
+})
+
+async function discard(...argv: string[]): Promise<{ code: number; out: string }> {
+  save()
+  const done = await callIn(SCRIPT, [...argv, "--repo", fx.repo])
+  return { code: done.status, out: `${done.stdout}${done.stderr}` }
+}
+
+function confirmation(out: string): string {
+  return /--confirm ([0-9a-f]{16})/.exec(out)?.[1] ?? assert.fail(out)
+}
+
+function trackedFolder(): string {
+  const path = worktree(BRANCH, { commits: 0, push: false })
+  mkdirSync(join(path, "sample"))
+  commitIn(path, "sample/app.js")
+  return path
+}
+
+function commitWithoutCheckout(path: string, title: string): string {
+  const head = git("-C", path, "rev-parse", "HEAD")
+  const tree = git("-C", path, "rev-parse", "HEAD^{tree}")
+  return git("-C", path, "commit-tree", tree, "-p", head, "-m", title)
+}
+
+const cases = [
+  {
+    name: "안에 든 다른 저장소",
+    add: (path: string) => {
+      plantRepo(join(path, "sample"))
+      return /안에 든 다른 git 저장소.*sample\//
+    },
+    fail: (args: string[], path: string) => args.includes(path) && args.includes("worktree") && args.includes("list"),
+    reason: /안에 든 다른 git 저장소를 확인하지 못했다/,
+  },
+  {
+    name: "워크트리 전용 ref",
+    add: (path: string) => {
+      const sha = commitWithoutCheckout(path, "private-ref.txt")
+      world.ownRefs.set(path, { "refs/worktree/keep": `${sha} commit` })
+      return new RegExp(`refs/worktree/keep.*${sha.slice(0, 7)}.*private-ref\\.txt`)
+    },
+    fail: (args: string[]) => args.includes("refs/worktree/"),
+    reason: /워크트리 전용 ref 를 읽지 못했다/,
+  },
+  {
+    name: "브랜치 밖에서 만든 커밋",
+    add: (path: string) => {
+      git("-C", path, "checkout", "-q", "--detach")
+      const sha = commitIn(path, "side-commit.txt")
+      git("-C", path, "checkout", "-q", BRANCH)
+      return new RegExp(`브랜치 밖에서 만든 커밋[^\\n]*\\n +${sha.slice(0, 7)}.*side-commit\\.txt`)
+    },
+    fail: (args: string[]) => args.includes("reflog") && args.includes("--format=%gs"),
+    reason: /HEAD 를 옮긴 기록\(reflog\)을 확인하지 못했다/,
+  },
+]
+
+describe("버리기 전에 사라지는 작업을 확인한다", () => {
+  for (const { name, add, fail, reason } of cases) {
+    test(`${name} 확인. 미리 보기에 나오고 미리 본 뒤에 생기면 옛 확인값으로 지우지 않는다`, async () => {
+      const path = trackedFolder()
+      const before = await discard(path)
+      assert.equal(before.code, 0, before.out)
+      const expected = add(path)
+      const preview = await discard(path)
+      assert.equal(preview.code, 0, preview.out)
+      assert.match(preview.out, expected)
+      const done = await discard(path, "--confirm", confirmation(before.out))
+      assert.equal(done.code, 1, done.out)
+      assert.match(done.out, /내용이 바뀌었다/)
+      exists(path, done.out)
+      const confirmed = await discard(path, "--confirm", confirmation(preview.out))
+      assert.equal(confirmed.code, 0, confirmed.out)
+    })
+
+    test(`${name} 읽기 실패. 미리 보기와 이전 확인값을 모두 거부한다`, async () => {
+      const path = trackedFolder()
+      add(path)
+      const before = await discard(path)
+      const run = fx.git.run.bind(fx.git)
+      fx.git.run = (args, call) => (fail(args, path) ? { code: 128, stdout: "", stderr: "fatal: 읽기 실패\n", timedOut: false } : run(args, call))
+      for (const args of [[], ["--confirm", confirmation(before.out)]]) {
+        const done = await discard(path, ...args)
+        assert.equal(done.code, 1, done.out)
+        assert.match(done.out, reason)
+        assert.doesNotMatch(done.out, /--confirm [0-9a-f]{16}/)
+        exists(path, done.out)
+      }
+    })
+  }
+
+  test("미리 본 전용 ref 이름이 같아도 가리키는 커밋이 바뀌면 지우지 않는다", async () => {
+    const path = trackedFolder()
+    const setRef = (title: string) => world.ownRefs.set(path, { "refs/worktree/keep": `${commitWithoutCheckout(path, title)} commit` })
+    setRef("first")
+    const before = await discard(path)
+    setRef("second")
+    const done = await discard(path, "--confirm", confirmation(before.out))
+    assert.equal(done.code, 1, done.out)
+    assert.match(done.out, /내용이 바뀌었다/)
+    exists(path, done.out)
+  })
+
+  for (const kind of ["전용 ref", "HEAD 기록"]) {
+    test(`끝난 임시 워크트리에서 ${kind}에만 커밋이 남으면 사용자에게 묻는다`, async () => {
+      fx.prViews["7"] = { state: "MERGED" }
+      const path = recordTemp(plainTemp())
+      const title = "left-behind.txt"
+      let expected: RegExp
+      if (kind === "전용 ref") {
+        const sha = commitWithoutCheckout(path, title)
+        world.ownRefs.set(path, { "refs/worktree/keep": `${sha} commit` })
+        expected = new RegExp(`refs/worktree/keep ${sha.slice(0, 7)}.*${title}`)
+      } else {
+        const head = git("-C", path, "rev-parse", "HEAD")
+        const sha = commitIn(path, title)
+        git("-C", path, "reset", "--hard", head)
+        expected = new RegExp(`원격에 없는 커밋[^\\n]*\\n +${sha.slice(0, 7)}.*${title}`)
+      }
+      const done = await discard("--ended")
+      assert.equal(done.code, 0, done.out)
+      const asks = done.out.split("사용자에게 물을 것")[1]?.split("PR 을 찾지 못함")[0] ?? ""
+      assert.ok(asks.includes(path), done.out)
+      assert.match(asks, expected)
+      assert.doesNotMatch(done.out, /--confirm [0-9a-f]{16}/)
+    })
+  }
+})
