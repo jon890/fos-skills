@@ -382,6 +382,14 @@ const ROWS: Row[] = [
     usage:
       "orch board handoff <항목> --on <환경> (--summary <글> | --prepare [--cancel]) | orch board handoff <항목> --return | orch board handoff --pull <인계 번호> | orch board handoff --sync [--relay-only]",
   },
+  {
+    group: "board",
+    verb: "refresh",
+    script: "board/board-refresh.ts",
+    context: ["repo"],
+    readOnly: (args) => hasFlag(args, "show") || hasFlag(args, "dry-run"),
+    usage: "orch board refresh [--dry-run | --show] [--json]",
+  },
   { group: "board", verb: "sync", script: "board/board-sync.ts", context: ["repo"], legacy: { name: "board-sync", flags: [] }, usage: "orch board sync" },
   {
     group: "board",

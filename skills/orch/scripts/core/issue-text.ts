@@ -156,6 +156,45 @@ export function sharedCloseDecision(decisions: CloseDecision[]): { reason: "comp
   return { reason: "completed", prs: [...prs].sort((a, b) => Number(a) - Number(b)) }
 }
 
+// 자동으로 닫지 않는 완료 후보도 예시 코드와 인용 글은 근거로 삼지 않는다.
+function evidenceLines(body: string, marker: string): string[] | null {
+  const lines = body.replaceAll("\r\n", "\n").split("\n")
+  let fence = "",
+    start = -1
+  for (const [i, line] of lines.entries()) {
+    if (fence) {
+      if (line.trim().startsWith(fence) && !line.trim().slice(fence.length).replaceAll(fence[0], "")) fence = ""
+      continue
+    }
+    const opening = /^ {0,3}(`{3,}|~{3,})/.exec(line)
+    if (opening) {
+      fence = opening[1]
+      continue
+    }
+    if (line.trimEnd() === marker) {
+      if (start !== -1) return null
+      start = i + 1
+    }
+  }
+  return start < 0 ? null : lines.slice(start)
+}
+
+export function completedChecklist(body: string): boolean {
+  const lines = evidenceLines(body, "<!-- orch-completion-checklist -->")
+  if (!lines || !/^[-*+] \[[xX]\] \S/.test(lines[0] ?? "") || /^\s*(?:[-*+]|\d+[.)])\s+\[ \]/m.test(body)) return false
+  for (const line of lines) {
+    if (!line.trim()) break
+    if (!/^ *[-*+] \[[xX]\] \S/.test(line)) return false
+  }
+  return true
+}
+
+export function completesIssue(body: string, repo: string): string | null {
+  const line = evidenceLines(body, "<!-- orch-completes-issue -->")?.[0]
+  const issue = parseIssueAddress(line)
+  return issue && sameRepo(issue.repo, repo) && line === issue.url ? issueKey(line) : null
+}
+
 // ---- PR 본문 ----
 
 const CLOSING = "close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved"
