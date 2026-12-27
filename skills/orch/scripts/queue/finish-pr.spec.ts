@@ -1852,17 +1852,26 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
     writeFileSync(spec, "# 지시서\n브랜치: `feat/x`\n## 할 일\n루프를 쓴다(스펙: 새로 쓴다)\n")
     writeFileSync(launch, JSON.stringify({ dispatch: "ctx_old", worktree: c.wt, terminal: null, run: null, spec }))
     hook(c, () => ({ code: 1 }))
-    const real = c.memory.run.bind(c.memory)
-    c.memory.run = (args, call) => {
-      if (args[0] === "-C" && args.slice(-3).join(" ") === "worktree list --porcelain") return { code: 128, stdout: "", stderr: "fatal: 조회 실패", timedOut: false }
-      return real(args, call)
-    }
-    for (const attempt of ["처음", "다시 실행"]) {
-      const r = await c.finish([...COMPLETE, "--board", file])
-      assert.equal(lastLine(r), "FINISH-FAIL", both(r))
-      assert.equal(existsSync(c.wt), false)
-      assert.deepEqual(JSON.parse(readFileSync(file, "utf8")).items, items, attempt)
-    }
+    const r = await c.finish([...COMPLETE, "--board", file])
+    assert.equal(lastLine(r), "FINISH-FAIL", both(r))
+    assert.equal(existsSync(c.wt), false)
+    assert.deepEqual(JSON.parse(readFileSync(file, "utf8")).items, items)
+  })
+
+  test("계획 전용 옛 지시서가 남은 일반 PR 은 배포 뒤 처리 실패를 알리면서 보드는 닫는다", async (t) => {
+    const c = setup(t)
+    const file = join(c.tmp, "board.json")
+    const spec = join(c.tmp, "old-plan-spec.md")
+    const launch = join(c.repo, ".orch/state/launched-workers/ctx_old.json")
+    const items = [{ id: "a", status: "doing", pr: 77, details: ["1. PR #77"] }]
+    mkdirSync(dirname(launch), { recursive: true })
+    writeFileSync(file, JSON.stringify({ items }))
+    writeFileSync(spec, "# 지시서\n브랜치: `feat/x`\n## 할 일\n루프를 쓴다(스펙: 새로 쓴다)\n이 지시서는 계획까지만 맡는다.\n")
+    writeFileSync(launch, JSON.stringify({ dispatch: "ctx_old", worktree: c.wt, terminal: null, run: null, spec }))
+    hook(c, () => ({ code: 1 }))
+    const r = await c.finish([...COMPLETE, "--board", file])
+    assert.equal(lastLine(r), "FINISH-FAIL", both(r))
+    assert.equal(JSON.parse(readFileSync(file, "utf8")).items[0].status, "done", both(r))
   })
 
   test("실행 기록의 지시서를 읽지 못해도 워크트리를 정리하고 배포 뒤 처리를 실행한다", async (t) => {

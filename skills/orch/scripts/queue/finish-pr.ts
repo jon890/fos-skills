@@ -169,7 +169,7 @@ import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts
 import { gitBin } from "../lib/git.ts"
 import { mergeNotice } from "../core/merge-notice.ts"
 import { recordRouting } from "../lib/usage/routing-log.ts"
-import { existsSync, readFileSync, realpathSync, unlinkSync } from "node:fs"
+import { existsSync, realpathSync, unlinkSync } from "node:fs"
 import { basename, dirname, isAbsolute, join } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
 import { fileURLToPath } from "node:url"
@@ -211,8 +211,7 @@ import { github } from "../lib/github/port.ts"
 import { outside } from "../lib/github/outside.ts"
 import { mainCheckout, repoArgProblem } from "../lib/git.ts"
 import { pollSeconds } from "../lib/github/gh-budget.ts"
-import { featureBranch, featureLoopRequested } from "../lib/pr/feature-evidence.ts"
-import { allLaunches } from "../lib/launch/launched.ts"
+import { featureBranch } from "../lib/pr/feature-evidence.ts"
 import { pathOf, requireMigrated } from "../lib/paths.ts"
 import { restReleasing } from "../lib/state-layout.ts"
 import { peekFollowups } from "../lib/advance/followups.ts"
@@ -519,19 +518,7 @@ function localBranchExists(repo: string, branch: string): boolean | undefined {
 function holdBoardOnHookFailure(args: Args, repo: string, branch: string, worktree: string | null | undefined): boolean {
   if (worktree === undefined) return true
   try {
-    if (featureBranch(repo, branch, args.specsDir ?? undefined)) return true
-    // 옛 실행 기록에 브랜치가 없다. 재실행 때는 워크트리가 이미 없을 수 있어 지시서에 적힌 브랜치를 본다
-    return allLaunches(repo).some((launch) => {
-      if (launch.branch || !launch.spec || (worktree && launch.worktree !== worktree)) return false
-      let spec: string
-      try {
-        spec = readFileSync(launch.spec, "utf8")
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "ENOENT") return false
-        throw error
-      }
-      return branchesOf(spec).includes(branch) && featureLoopRequested(spec)
-    })
+    return featureBranch(repo, branch, args.specsDir ?? undefined)
   } catch (error) {
     log(`기능 PR 인지 확인하지 못했다: ${oneLine((error as Error).message)}`)
     return true
