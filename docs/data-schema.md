@@ -45,7 +45,7 @@
 
 | 경로 | 담는 것 | 형식 |
 | --- | --- | --- |
-| `store/workers/cloud-sessions.json` | 클라우드 세션에서 도는 작업과 끝난 작업마다 상태, 세션 주소, PR, 보낸 알림과 지시를 적는다. | [`cloud-sessions.schema.ts`](../skills/orch/scripts/lib/cloud/cloud-sessions.schema.ts) |
+| `store/workers/cloud-sessions.json` | 클라우드 작업의 제공자, 상태, PR과 알림, Claude 세션 주소와 추가 지시, Codex 실행 결과와 PR 생성 시도, 인계를 기록한다. | [`cloud-sessions.schema.ts`](../skills/orch/scripts/lib/cloud/cloud-sessions.schema.ts) |
 | `store/workers/continue-stops.json` | `orch worker continue` 가 보고 없이 턴을 끝낸 worker 에게 이어 하라고 보낸 횟수를 브랜치와 단계마다 적는다. | [`continue-stops.schema.ts`](../skills/orch/scripts/lib/worker/continue-stops.schema.ts) |
 | `store/workers/dispatch-links.jsonl` | worker 를 이어 띄우거나 다른 Run 으로 옮겨 dispatch 가 바뀐 기록을 한 줄에 하나씩 적는다. | [`dispatch-links.schema.ts`](../skills/orch/scripts/lib/board/dispatch-links.schema.ts) |
 | `store/workers/launched-workers/<dispatch>.json` | 코디네이터가 띄운 worker 의 터미널, 워크트리, 지시서, 실행 설정을 dispatch 마다 적는다. | [`launched-workers.schema.ts`](../skills/orch/scripts/lib/launch/launched-workers.schema.ts) |
@@ -110,6 +110,7 @@
 | `store/notices/notice-digest/<Run>.json` | 바로 보내지 않는 루프 알림을 Run 마다 모아 두었다가 주기마다 `DIGEST` 하나로 보내는 대기 목록이다. | [`notice-digest.schema.ts`](../skills/orch/scripts/lib/coordinator/notice-digest.schema.ts) |
 | `store/notices/notice-digest/<Run>.network.json` | GitHub 조회가 연결 장애로 실패하고 있는 호스트를 적어 `NETWORK-DOWN` 과 `NETWORK-UP` 을 장애마다 한 번만 알리게 한다. | [`network-outages.schema.ts`](../skills/orch/scripts/lib/coordinator/network-outages.schema.ts) |
 | `store/notices/notify-conflicts.json` | base 와 충돌한다고 이미 알린 PR 을 HEAD 와 충돌 파일마다 적어 같은 충돌을 두 번 알리지 않게 한다. | [`notify-conflicts.schema.ts`](../skills/orch/scripts/lib/pr/notify-conflicts.schema.ts) |
+| `store/notices/orphan-removed.json` | 루프가 꺼진 저장소에서 다른 저장소의 루프가 지운 것 가운데, 그 저장소의 메인 코디네이터에게 아직 알리지 못한 것을 적는다. | [`orphan-removed.schema.ts`](../skills/orch/scripts/lib/cleanup/orphan-removed.schema.ts) |
 | `store/notices/orphans.json` | 주인 없이 남은 워크트리와 브랜치, 임시 워크트리마다 판정과, 처음 본 시각, 알린 시각, 지울 예정 시각을 적는다. | [`orphans.schema.ts`](../skills/orch/scripts/lib/cleanup/orphans.schema.ts) |
 | `store/notices/orphans.lock` | 루프와 수동 정리가 `orphans.json` 을 동시에 쓰지 않게 하는 잠금이다. | [`orphans-lock.schema.ts`](../skills/orch/scripts/lib/cleanup/orphans-lock.schema.ts) |
 | `store/notices/questions-closed.json` | dispatch 가 끝나 답할 곳이 없는 질문을 판정 근거와 함께 적어 다시 알리지 않게 한다. | [`questions-closed.schema.ts`](../skills/orch/scripts/lib/coordinator/questions-closed.schema.ts) |
@@ -204,6 +205,7 @@
 | `~/.cache/orch/capacity/samples.json` | 맥 상태를 판단할 때 CPU 여유를 세는 최근 3분의 CPU 누적 시간 표본이다. | [`capacity-samples.schema.ts`](../skills/orch/scripts/lib/machine/capacity-samples.schema.ts) |
 | `~/.cache/orch/capacity/state.json` | 이 맥이 새 검사를 받을 수 있는지(열림과 닫힘) 마지막으로 판단한 상태다. | [`capacity-state.schema.ts`](../skills/orch/scripts/lib/machine/capacity-state.schema.ts) |
 | `~/.cache/orch/cloud/active/<해시>.json` | 동시 수에 셀 클라우드 작업이 있는 orch 루트 하나를 적어, 이 맥의 모든 저장소가 그 수를 함께 센다. | [`cloud-active.schema.ts`](../skills/orch/scripts/lib/cloud/cloud-active.schema.ts) |
+| `~/.cache/orch/cloud/codex/<저장소 해시>/<작업 번호>.json` | 맥에만 Codex 스레드 식별자를 두고 저장소의 Codex 작업이 모두 끝나면 다음 동기화에서 폴더째 지운다. | [`codex-thread.schema.ts`](../skills/orch/scripts/lib/cloud/codex-thread.schema.ts) |
 | `~/.cache/orch/cloud/jobs/<작업 id>.json` | 클라우드 세션을 시작하는 스크립트에 넘기는 실행 폴더, 계정 폴더, claude 인자다. | [`cloud-job.schema.ts`](../skills/orch/scripts/lib/cloud/cloud-job.schema.ts) |
 | `~/.cache/orch/cloud/launch.lock` | 이 맥의 모든 저장소가 클라우드 동시 수를 세고 자리를 잡는 일을 한 번에 하나씩 하게 하는 잠금이다. | [`cloud-launch-lock.schema.ts`](../skills/orch/scripts/lib/cloud/cloud-launch-lock.schema.ts) |
 | `~/.cache/orch/cloud/limits.json` | 클라우드용 계정의 사용 한도를 마지막으로 읽은 값이라, Orca 가 그 계정의 값을 잊었을 때 대신 쓴다. | [`cloud-limits.schema.ts`](../skills/orch/scripts/lib/cloud/cloud-limits.schema.ts) |

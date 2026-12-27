@@ -15,13 +15,15 @@ worker, dispatch, Orca 같은 말은 [스펙](spec.md#이-문서에서-쓰는-�
 
 | ID | 해결 방법 |
 | --- | --- |
-| REQ1 | `cleanup/steps/worktrees.ts` 가 `heldDispatch` 를 보고, 터미널 닫기와 dispatch 반납보다 먼저 `남김` 줄을 낸다. 브랜치가 남으므로 지시서 단계도 그 지시서를 지우지 않는다 |
+| REQ1 | `cleanup/steps/worktrees.ts` 가 `heldDispatch` 를 보고, 터미널 닫기와 dispatch 반납보다 먼저 `남김` 줄을 낸다. 브랜치가 남으므로 지시서 단계도 그 지시서를 지우지 않는다. |
 | REQ2 | `heldDispatch` 는 Run 마다 가장 최근 행만 본다. 같은 Run 에 새 dispatch 가 뜨면 그 행이 가장 앞에 와서 보통 규칙을 따른다 |
 | REQ3 | 2026-11-24 에 없앴다. 처음에는 PR 본문의 완료 근거를 읽어 문제가 있으면 워크트리째 남겼다 |
-| REQ4 | `failedKind` 가 `error` 면 `heldDispatch` 가 비어 전처럼 정리한다 |
+| REQ4 | `failedKind` 가 `error` 면 `heldDispatch` 가 비어 보통 규칙으로 정리한다 |
 | REQ5 | `orch cleanup sweep --remove-kept <경로>` 가 그 경로만 REQ1 의 남김을 넘는다. 지시서도 함께 지운다 |
 | REQ6 | `orch doctor` 가 `KEPT-LOST <경로> <dispatch> <끊긴 시각>` 과 고칠 명령을 낸다. REQ5 의 명령이고, PR 이 열려 있으면 `orch worker resume` 이다 |
 | REQ7 | `failedKind` 가 `unknown` 이면 `heldDispatch` 가 `lost` 처럼 남긴다 |
+
+REQ1 로 남긴 것 가운데 남은 작업이 없는 것은 `cleanup/steps/orphan-delete.ts` 가 유예 뒤 지운다([주인 없는 것의 정리 설계](../orphan-cleanup/design.md)).
 
 `--remove-kept` 는 끊겼거나 끊김인지 몰라서 남긴 것만 넘어선다. 다음은 그대로 막는다.
 

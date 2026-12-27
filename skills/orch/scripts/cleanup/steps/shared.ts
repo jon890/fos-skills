@@ -41,6 +41,10 @@ export type Args = {
   otherRepo: boolean
   // --other-repo 의 알림을 받을 메인이 없을 때 받을 Run
   noticeRun: string | null
+  // --other-repo 에서 삭제를 새로 시작하지 않을 시각(epoch 밀리초). 없으면 null 이다
+  until: number | null
+  // 기한이 지났어도 주인 없는 것 하나를 지울 때까지는 이어 간다. 늘 기한에 걸리는 저장소를 앞 차례에서 미뤘을 때 준다
+  atLeastOne: boolean
   trash: string
   apply: boolean
   wait: number

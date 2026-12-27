@@ -6,16 +6,17 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { beforeEach, describe, test } from "node:test"
 import {
-  type Row,
   branches,
   calls,
   exists,
   fx,
   git,
   gone,
+  handedOver,
   has,
   hook,
   idleShell,
+  inWorld,
   lacks,
   mergedWorkerWithTerminal,
   remoteBranches,
@@ -23,7 +24,9 @@ import {
   runSweepFull,
   squashMerge,
   worktree,
+  type Row,
 } from "../../tests/fixtures/cleanup-sweep.ts"
+import { withOrphanLock } from "../lib/cleanup/orphan-record.ts"
 import { tagFirst } from "../../tests/helpers/tag-first-git.ts"
 
 type TakeOver = { row?: Row; entry?: Row; child?: boolean; otherRun?: boolean; command?: string }
@@ -193,6 +196,17 @@ describe("before-cleanup 과 after-cleanup 이벤트", () => {
     assert.equal(inputs.length, 1, JSON.stringify(inputs))
     assert.deepEqual(inputs[0].removed, [])
     assert.deepEqual(inputs[0].skipped, [])
+  })
+
+  // 이벤트는 정리 한 번에 하나다. 주인 없는 것의 잠금을 얻었는지와 상관없다
+  test("다른 정리가 주인 없는 것의 잠금을 쥐고 있어도 after-cleanup 을 빈 목록으로 한 번 낸다", async () => {
+    hook("after-cleanup", 0)
+    const out = await inWorld(() => withOrphanLock(fx.repo, () => runSweep(["--orphans", "--apply"])))
+    has(out!.value, "주인 없음 건너뜀: 다른 실행이 판정하고 있다")
+    assert.deepEqual(
+      hookInputs("after-cleanup").map(({ removed, skipped }) => [removed, skipped]),
+      [[[], []]],
+    )
   })
 
   test("after-cleanup 이 실패해도 종료 코드는 0 이다", async () => {
@@ -546,15 +560,14 @@ describe("머지 없이 CLOSED 가 된 PR 의 터미널", () => {
     lacks(calls(), "worker-release")
   })
 
-  test("cherry 판정을 통과한 CLOSED PR 은 한 번 실행에 터미널을 닫고 워크트리를 지운다", async () => {
+  test("cherry 판정을 통과한 CLOSED PR 은 터미널을 닫고 워크트리는 유예에 맡긴다", async () => {
     const path = closedWorktree("closed-folded", { intoBase: true })
     const out = await runSweep(["--run", "run_x", "--apply"])
-    gone(path, out)
-    has(out, `정리 ${path} (closed-folded, upstream gone, base 에 없는 커밋 0 개)`)
+    handedOver(path, out)
+    has(out, "upstream gone, base 에 없는 커밋 0 개")
     has(calls(), "orca terminal close --terminal term_c")
     has(calls(), "orca orchestration worker-release --dispatch ctx_c")
-    lacks(calls(), "--merged-head")
-    assert.ok(!branches().has("closed-folded"))
+    assert.ok(branches().has("closed-folded"))
   })
 
   test("upstream 이 남은 CLOSED PR 은 터미널만 닫고 워크트리를 남긴다", async () => {
@@ -572,7 +585,7 @@ describe("머지 없이 CLOSED 가 된 PR 의 터미널", () => {
   test("before-cleanup 이 거부하면 CLOSED PR 의 터미널도 닫지 않는다", async () => {
     const path = closedWorktree("closed-hook", { intoBase: true })
     hook("before-cleanup", 10, "저장소가 남긴다")
-    const out = await runSweep(["--run", "run_x", "--apply"])
+    const out = await runSweep(["--run", "run_x", "--remove-kept", path, "--apply"])
     exists(path, out)
     has(out, `남김 ${path}: 저장소 핸들러 거부`)
     lacks(calls(), "terminal close")

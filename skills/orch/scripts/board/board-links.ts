@@ -5,6 +5,7 @@
 //   반영      prToReflect 가 연결된 PR 가운데 이번에 볼 하나를, followUpPrs 가 꼬리표를 다 끝낸 항목의 후속 PR 을 정한다
 //   사건      tagReached 가 줄 끝 꼬리표의 사건이 일어났는지, openPrOps 가 열린 PR 이 끝낼 [pr] 단계를 정한다
 //   차례      syncTurn 은 위 규칙을 모아 동기화가 어느 머지를 반영하는지(merge), 상태를 정하지 않고 넘어갈지(hold)를 낸다. 조사만 쓴다
+import { blocksCodexPr } from "../lib/cloud/records.ts"
 import { join } from "node:path"
 import type { BoardOp } from "../../../../modules/work-board/ops.ts"
 import { hasPrRows } from "../../../../modules/work-board/pr-rows.ts"
@@ -69,23 +70,30 @@ type LinkInput<P> = {
   ignored: ReadonlySet<string>
   // 클라우드 작업의 기록. null 이면 읽지 못한 것이고 그 작업의 줄에는 잇지 않는다
   jobs: () => CloudRecord[] | null
+  mayHaveCodexJobs?: () => boolean
 }
 
 // 그 자리에 이을 PR. 없으면 undefined 다.
 // 목록이 낡으면 이미 반영했거나 되돌린 PR 도 열린 것으로 나온다. 그 PR 과 항목에서 제외한 PR 은 다시 잇지 않고, 더 옛 머지도 찾지 않는다.
 // 항목 pr 칸에 이미 있는 번호라도 기능 단계를 맡은 줄과, PR 줄을 맡았는데 아직 이 PR 이 없는 worker 줄에는 걸어야 한다. 빠지면 머지돼도 그 단계나 줄이 끝나지 않는다
-export function prToLink<P extends { number: number }>(item: Record<string, unknown>, { branch, row }: LinkTarget, { opened, merged, skipPrs, ignored, jobs }: LinkInput<P>): P | undefined {
+export function prToLink<P extends { number: number }>(
+  item: Record<string, unknown>,
+  { branch, row }: LinkTarget,
+  { opened, merged, skipPrs, ignored, jobs, mayHaveCodexJobs }: LinkInput<P>,
+): P | undefined {
   const reflected = reflectedPrs(item)
   const settled = (pr: P): boolean => reflected.has(String(pr.number)) || ignored.has(String(pr.number))
   const latest = opened.length === 0 ? merged() : undefined
   const found = opened.length > 0 ? opened.find((pr) => !settled(pr)) : latest && !settled(latest) ? latest : undefined
   if (!found) return undefined
   const number = String(found.number)
+  const records = jobs()
+  if (!records && mayHaveCodexJobs?.() !== false) return undefined
+  if (records?.some((r) => blocksCodexPr(r, branch, found.number))) return undefined
   if (linkedPrs(item, skipPrs).includes(number) && !row?.["feature-steps"] && !(row?.["pr-row"] && !prNumbers(row.pr).has(number))) return undefined
   // 클라우드 작업의 줄이면 그 작업의 PR 이 아닌 것을 걸지 않는다
   if (row && isStageRow(row)) {
-    const records = jobs()
-    if (records === null || otherJobPr(records, [String(item.id), ...absorbedIds(item)], row, branch, found.number)) return undefined
+    if (!records || otherJobPr(records, [String(item.id), ...absorbedIds(item)], row, branch, found.number)) return undefined
   }
   return found
 }

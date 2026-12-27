@@ -2,6 +2,8 @@
 //   worktree lock, unlock 과 list --porcelain 의 locked 줄
 //   ls-files --others --ignored --directory, ls-files -v
 //   stash list --format=%gs
+//   워크트리 전용 ref(refs/worktree/ 와 그 이웃)의 for-each-ref. 그 워크트리나 그 등록 자리에서 부를 때만 보인다
+//   log -g --branches --format=%H. 브랜치의 끝이었던 커밋을 모두 낸다
 //   전역 --no-optional-locks, status 의 --ignore-submodules=none
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs"
 import { basename, isAbsolute, join, relative, sep } from "node:path"
@@ -20,6 +22,8 @@ export type OrphanGit = {
   gitlinks: Map<string, string[]>
   // 워크트리 실경로에서 색인의 해시를 바꿔 둔 경로. 없으면 0 으로 채운 값이다
   staged: Map<string, Record<string, string>>
+  // 워크트리 실경로나 등록 자리(.git/worktrees/<이름>)에서 전용 ref 의 이름과 `<해시> <종류>`
+  ownRefs: Map<string, Record<string, string>>
 }
 
 type Result = { code: number; stdout: string; stderr: string }
@@ -34,9 +38,33 @@ const quoted = (text: string): string => {
 }
 const failed = (code: number, stderr: string) => ({ code, stdout: "", stderr, timedOut: false })
 
+const WRITES = new Set(["commit", "reset", "merge", "rebase", "cherry-pick", "revert", "branch", "checkout", "switch", "update-ref", "worktree", "pull"])
+
 export function orphanGit(fake: MemoryGit): OrphanGit {
-  const state: OrphanGit = { locks: new Map(), stashes: [], marks: new Map(), tagged: new Set(), gitlinks: new Map(), staged: new Map() }
-  const base = fake.run.bind(fake)
+  const state: OrphanGit = { locks: new Map(), stashes: [], marks: new Map(), tagged: new Set(), gitlinks: new Map(), staged: new Map(), ownRefs: new Map() }
+  const plain = fake.run.bind(fake)
+  // 저장소와 브랜치마다 끝이었던 커밋
+  const tips = new Map<string, Map<string, Set<string>>>()
+  const tipsIn = (lead: string[], call?: Parameters<typeof plain>[1]) => {
+    const key = plain([...lead, "rev-parse", "--path-format=absolute", "--git-common-dir"], call).stdout.trim()
+    if (!tips.has(key)) tips.set(key, new Map())
+    return tips.get(key)!
+  }
+  // 브랜치의 끝이 될 수 있는 명령 뒤마다 끝 커밋을 적어 둔다. 실제 git 처럼 지운 브랜치의 것은 버리고, 이름을 바꾸면 옮긴다
+  const base: typeof plain = (args, call) => {
+    const done = plain(args, call)
+    const at = args.findIndex((a, i) => !a.startsWith("-") && args[i - 1] !== "-C" && args[i - 1] !== "-c")
+    if (!WRITES.has(args[at])) return done
+    const lead = args.slice(0, at)
+    const known = tipsIn(lead, call)
+    const rows = plain([...lead, "for-each-ref", "--format=%(objectname) %(refname)", "refs/heads/"], call).stdout.split("\n").filter(Boolean)
+    const now = new Map(rows.map((row) => [row.slice(row.indexOf(" ") + 1), row.split(" ")[0]]))
+    const lostNames = [...known.keys()].filter((name) => !now.has(name))
+    const renamed = args[at] === "branch" && /^(?:-m|-M|--move)$/.test(args[at + 1]) && lostNames.length === 1 ? known.get(lostNames[0]) : undefined
+    for (const name of lostNames) known.delete(name)
+    for (const [name, sha] of now) known.set(name, (known.get(name) ?? new Set(renamed)).add(sha))
+    return done
+  }
 
   const run = (args: string[], call: Parameters<MemoryGit["run"]>[1] = {}): Result => {
     let cwd = call.cwd ?? process.cwd()
@@ -55,7 +83,12 @@ export function orphanGit(fake: MemoryGit): OrphanGit {
       const done = passed()
       return { ...done, stdout: done.stdout.split("\n").map((name) => (state.tagged.has(name) ? `heads/${name}` : name)).join("\n") }
     }
+    if (command === "for-each-ref" && rest.includes("refs/worktree/")) {
+      const refs = state.ownRefs.get(real(cwd)) ?? {}
+      return ok(Object.entries(refs).map(([name, object]) => `${object} ${name}\n`).join(""))
+    }
     if (command === "check-ignore" && verb === "-q" && rest.length === 3) return checkIgnore(cwd, rest[2], passed)
+    if (command === "log" && verb === "-g" && rest.includes("--branches")) return ok([...tipsIn(lead, call).values()].flatMap((shas) => [...shas].map((sha) => `${sha}\n`)).join(""))
     if (command === "stash" && verb === "list") return ok(state.stashes.map((title) => `${title}\n`).join(""))
 
     if (command === "worktree" && (verb === "lock" || verb === "unlock")) {
@@ -82,6 +115,8 @@ export function orphanGit(fake: MemoryGit): OrphanGit {
       const given = rest.at(-1)!
       const target = real(isAbsolute(given) ? given : join(cwd, given))
       if (state.locks.has(target)) return failed(128, "fatal: cannot remove a locked working tree\n")
+      // 폴더가 이미 없으면 실제 git 은 상태를 보지 않고 등록만 지운다(2.43 으로 확인). 가짜는 추적 파일이 모두 지워진 것으로 본다
+      if (!existsSync(target)) return base([...lead, "worktree", "remove", "--force", given], call)
       return passed()
     }
 

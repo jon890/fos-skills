@@ -8,6 +8,7 @@ import { basename, dirname, join } from "node:path"
 import { beforeEach, describe } from "node:test"
 import { test } from "../../tests/helpers/repo-path-test.ts"
 import { type Row, calls, exists, fx, git, gone, has, idleShell, inWorld, lacks, runSweep, runSweepFull, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
+import { breakLaunch } from "../../tests/fixtures/temp-worktrees.ts"
 import { orchWord } from "../lib/commands.ts"
 import { shQuote } from "../lib/py.ts"
 import { stateFile } from "../lib/state-layout.ts"
@@ -112,6 +113,15 @@ describe("기록한 검증 워크트리", () => {
     exists(path, out)
     lacks(out, `검증 워크트리 삭제 ${path}`)
     lacks(out, `옛 검증 워크트리 ${path}`)
+  })
+
+  test("띄우기 기록을 읽지 못하면 그 경로를 쓰는 worker 가 있는지 몰라 지우지 않는다", async () => {
+    const path = verifyWorktree("broken", VERIFY_TTL_MS + HOUR)
+    recordLaunch(fx.repo, { dispatch: "ctx_v", terminal: null, worktree: path, run: null, spec: null })
+    const file = breakLaunch("ctx_v")
+    const out = await runSweep(["--apply"])
+    exists(path, out)
+    has(out, file)
   })
 
   test("같은 경로를 쓰는 worker 가 살아 있으면 6시간이 지났어도 지우지 않는다", async () => {
@@ -813,6 +823,15 @@ describe("워크트리 자리에 남은 폴더", () => {
     gone(path, out.stdout)
     has(out.stdout, `남은 폴더 옮김 ${path} -> `)
     assert.deepEqual(readdirSync(join(trash, "worktree-residue")), ["verify-memory-pr1a"], "휴지통의 worktree-residue 아래로 옮겨야 한다")
+  })
+
+  test("띄우기 기록을 읽지 못하면 폴더를 옮기지 않는다", async () => {
+    const path = residue("verify-unread", ["build/x"])
+    inWorld(() => recordLaunch(fx.repo, { dispatch: "ctx_v", terminal: null, worktree: path, run: null, spec: null }))
+    const file = breakLaunch("ctx_v")
+    const out = await runSweep(["--apply"])
+    exists(path, out)
+    has(out, file)
   })
 
   test("dry-run 은 옮길 것만 내고 폴더를 남긴다", async () => {

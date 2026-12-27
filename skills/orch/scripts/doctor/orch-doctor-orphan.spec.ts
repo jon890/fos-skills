@@ -5,9 +5,9 @@ import { chmodSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { beforeEach, describe } from "node:test"
 import { test } from "../../tests/helpers/repo-path-test.ts"
-import { fx, git, has, inWorld, lacks, runSweep, squashMerge, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
+import { fx, git, has, hook, inWorld, lacks, launched, runSweep, squashMerge, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
 import { orphanGit } from "../../tests/fixtures/orphan-git.ts"
-import { ageTemps, breakTempRecord, plainTemp, recordTemp } from "../../tests/fixtures/temp-worktrees.ts"
+import { ageTemps, breakLaunch, breakTempRecord, plainTemp, recordTemp } from "../../tests/fixtures/temp-worktrees.ts"
 import { dedicatedFolder } from "../lib/cleanup/orphan-repos.ts"
 import { followupsFile } from "../lib/advance/followups.ts"
 import { GRACE_MS, loadEntries, saveEntries } from "../lib/cleanup/orphan-record.ts"
@@ -96,7 +96,23 @@ describe("doctor 의 ORPHAN-KEPT", () => {
     has(text, broken)
   })
 
-  test("남김 표시한 끊긴 worker 는 지우라고 안내하지 않는다", async () => {
+  test("띄우기 기록을 읽지 못하면 그 파일 경로를 알린다", async () => {
+    const path = await leftover("broken")
+    const file = breakLaunch("ctx_launched_broken")
+    has(lines(), `ORPHAN-KEPT 확인 불가: 읽지 못한 worker 기록 ${file}`)
+    const waited = () => lines(Date.now() + 2 * GRACE_MS)
+    const kept = waited()
+    has(kept, `ORPHAN-KEPT ${path}`)
+    lacks(kept, "cleanup discard")
+    const temp = plainTemp()
+    writeFileSync(join(temp, "note.txt"), "x")
+    await runSweep(["--orphans", "--apply"])
+    const temps = waited()
+    has(temps, `ORPHAN-KEPT ${temp}`)
+    lacks(temps, "cleanup discard")
+  })
+
+  test("남김 표시했거나 띄우기 기록을 읽지 못하면 끊긴 worker 를 지우라고 안내하지 않는다", async () => {
     const path = worktree("lost-held")
     const lost = [
       {
@@ -109,6 +125,11 @@ describe("doctor 의 ORPHAN-KEPT", () => {
       },
     ]
     has(lines(Date.now(), lost), `KEPT-LOST ${path} ctx_lost`)
+    has(lines(Date.now(), lost), "--remove-kept")
+    launched(path)
+    breakLaunch("ctx_launched_lost-held")
+    has(lines(Date.now(), lost), `KEPT-LOST ${path} ctx_lost`)
+    lacks(lines(Date.now(), lost), "--remove-kept")
     world.locks.set(path, "보관")
     lacks(lines(Date.now(), lost), "KEPT-LOST")
   })
@@ -132,6 +153,9 @@ describe("REQ13: doctor 의 임시 워크트리", () => {
     await judge()
     has(lines(), `ORPHAN-KEPT ${clean}`)
     has(lines(), "지울 예정")
+    hook("before-cleanup", 10, "배포 확인 전이다")
+    await judge()
+    has(lines(), "지워도 되는 상태인데 지우지 못했다(저장소 핸들러 거부 (배포 확인 전이다))")
   })
 
   test("브랜치를 꺼낸 임시 워크트리의 생성 기록이 깨졌으면 기다려도 풀리지 않으므로 그 파일을 알린다", async () => {

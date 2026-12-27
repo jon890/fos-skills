@@ -1,9 +1,9 @@
-// 주인 없이 남은 워크트리와 브랜치를 판정해 기록한다(--orphans). 아무것도 지우거나 닫지 않는다.
-// 임시 워크트리(브랜치 없는 워크트리)도 여기서 판정한다. 지울 예정으로 적기만 하고 지우지 않는다.
+// 주인 없이 남은 워크트리와 브랜치를 판정해 기록하고(--orphans), 앞 차례에 지울 예정으로 적은 것을 지운다(orphan-delete.ts).
+// 임시 워크트리(브랜치 없는 워크트리)도 여기서 판정한다. 설정 cleanup.orphan.delete 가 거짓이면 기록만 한다.
 // --apply 가 없으면 기록을 쓰지 않고 판정만 낸다. 알림은 상주 루프가 기록을 읽어 보낸다(lib/cleanup/orphan-notice.ts).
 // 루프가 꺼진 다른 저장소(--other-repo)에서는 알릴 루프가 없으므로 이 단계가 판정 뒤에 알림까지 보낸다.
 
-import { appendHistory, loadEntries, saveEntries, updateEntries, withOrphanLock, type Judged } from "../../lib/cleanup/orphan-record.ts"
+import { appendHistory, deletable, loadEntries, saveEntries, updateEntries, withOrphanLock, type Judged } from "../../lib/cleanup/orphan-record.ts"
 import { busyNow, keptWhy } from "../../lib/cleanup/orphan-judge.ts"
 import { sendOtherRepoNotice } from "../../lib/cleanup/orphan-notice.ts"
 import { loopPresent, OTHER_REPO_CYCLE_MS } from "../../lib/cleanup/orphan-repos.ts"
@@ -12,6 +12,7 @@ import { loadConfig } from "../../lib/config.ts"
 import { defaultBase } from "../../lib/git.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import { collectOrphans, type Target } from "./orphan-collect.ts"
+import { deleteOrphans, deletionOff } from "./orphan-delete.ts"
 
 const LABEL = { delete: "지울 대상", notify: "알림 대상", keep: "남김" } as const
 
@@ -42,7 +43,7 @@ function cycleMs(repo: string, otherRepo: boolean): number {
   return (readKeys(loadConfig(repo), "pipeline", ["slow_sec"]).slow_sec ?? 0) * 1000
 }
 
-export async function cleanupOrphans(ctx: StepContext, _state: StepState): Promise<StepResult> {
+export async function cleanupOrphans(ctx: StepContext, state: StepState): Promise<StepResult> {
   const { repo, args, log } = ctx
   if (!args.orphans) return {}
   const work = async () => {
@@ -55,7 +56,8 @@ export async function cleanupOrphans(ctx: StepContext, _state: StepState): Promi
     const collected = await collectOrphans({ repo, base, allWorkers: args.allWorkers, missingAsBranch: args.otherRepo, skipVerify: args.otherRepo, cutBefore: (key) => before[key]?.temp?.cut ?? [] })
     if (!collected.ok) return log(`주인 없음 건너뜀: ${collected.reason}`)
     const targets = collected.targets
-    const update = updateEntries(before, targets.map(judged), Date.now(), cycleMs(repo, args.otherRepo))
+    const now = Date.now()
+    const update = updateEntries(before, targets.map(judged), now, cycleMs(repo, args.otherRepo))
     const count = { delete: 0, notify: 0, keep: 0, owned: 0, marked: 0 }
     let unsure = 0
     for (const { key, verdict } of targets) {
@@ -69,6 +71,11 @@ export async function cleanupOrphans(ctx: StepContext, _state: StepState): Promi
     if (!args.apply) return
     saveEntries(repo, update.entries)
     appendHistory(repo, update.history)
+    const ready = targets.filter(({ key }) => deletable(before[key], update.entries[key], now))
+    if (!ready.length) return
+    const off = deletionOff(repo)
+    if (off) return log(`주인 없음 지우지 않고 기록만 한다: ${off}`)
+    await deleteOrphans(ctx, state, base, ready, update.entries)
   }
   try {
     // 기록을 쓰지 않는 실행은 잠금 파일도 만들지 않는다

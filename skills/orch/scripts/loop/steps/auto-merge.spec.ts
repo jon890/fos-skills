@@ -9,6 +9,8 @@ import { tempDir } from "../../../../../modules/testkit/temp.ts"
 import { MemoryGitHub } from "../../../tests/fixtures/github-memory-model.ts"
 import { batchMember, batchRecord, putBatch } from "../../../tests/fixtures/batch-record.ts"
 import { choice, putRecord } from "../../../tests/fixtures/verification-events.ts"
+import { cloudRow } from "../../../tests/helpers/cloud-world.ts"
+import { editCloudRecords } from "../../lib/cloud/records.ts"
 import { noticeHead } from "../../../tests/helpers/notice-head.ts"
 import { verificationWorld } from "../../../tests/helpers/verification-world.ts"
 import { autoMergeConfig } from "../../core/auto-merge.ts"
@@ -212,6 +214,18 @@ describe("걸 PR 고르기", () => {
     const w = step(t, [own(1)])
     const { error, threads } = await w.tick()
     assert.deepEqual([error, w.queued(), threads?.get(1)], [null, [["1"]], 0])
+  })
+
+  test("인계한 Codex 작업의 PR은 모든 검사를 통과해도 자동 머지 큐에 넣지 않는다", async (t) => {
+    const pr = own(1)
+    const w = step(t, [pr])
+    await w.as(null, () =>
+      editCloudRecords(w.repo, (rows) => {
+        rows.push(cloudRow("job", w.repo, { branch: pr.branch, state: "pr-open", pr: pr.number, base: "main", provider: "codex", codex: { slug: "o/r", start: HEAD_B, handoff: "인계" } }))
+      }),
+    )
+    const { error } = await w.tick()
+    assert.deepEqual([error, w.queued()], [null, []])
   })
 
   test("이번 틱에 필수 체크 이름을 읽지 못한 PR 은 롤업이 모두 통과여도 걸지 않는다", async (t) => {

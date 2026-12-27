@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs"
+import { mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { beforeEach, describe, test } from "node:test"
 import { MemoryGit } from "../../../../../modules/testkit/git-memory.ts"
@@ -147,6 +147,33 @@ describe("무시 파일 분류", () => {
     write(tree, "cfg/secret", "x")
     symlinkSync(join(tree, "cfg"), join(main, "cfg"))
     assert.deepEqual(keep(), ["cfg/secret"])
+  })
+
+  test("상위 폴더가 무시됐거나 규칙의 끝이 * 뿐이면 산출물 이름이어도 남긴다", () => {
+    writeFileSync(join(main, ".git", "info", "exclude"), "data/\ncache/*\n", { flag: "a" })
+    for (const rel of ["data/build/result.csv", "data/deep/out/result.csv", "cache/build/result.csv"]) write(tree, rel, "x")
+    assert.deepEqual(keep().sort(), ["cache/build/result.csv", "data/build/result.csv", "data/deep/out/result.csv"])
+  })
+
+  test("규칙이 경로로 직접 가리킨 산출물 폴더는 안쪽에 있어도 버린다", () => {
+    writeFileSync(join(main, ".git", "info", "exclude"), "app/build/\n", { flag: "a" })
+    write(tree, "app/build/out.js", "x")
+    write(tree, "packages/a/node_modules/b/index.js", "x")
+    assert.deepEqual(keep(), [])
+  })
+
+  test("orch 가 건 설정 링크는 버리고, 그 자리가 실제 파일로 바뀌어 내용이 다르면 남긴다", () => {
+    write(main, ".env.local", "A=1")
+    write(main, "local/settings.json", "{}")
+    symlinkSync(join(main, ".env.local"), join(tree, ".env.local"))
+    symlinkSync(join(main, "local"), join(tree, "local"))
+    writeFileSync(join(main, ".git", "info", "exclude"), "local\n", { flag: "a" })
+    assert.deepEqual(keep(), [])
+    rmSync(join(tree, ".env.local"))
+    write(tree, ".env.local", "A=2")
+    rmSync(join(tree, "local"))
+    write(tree, "local/settings.json", '{"mine":1}')
+    assert.deepEqual(keep(), [".env.local", "local/settings.json"])
   })
 
   test("설정에 더한 산출물 이름은 무시하는 폴더일 때 버린다", () => {

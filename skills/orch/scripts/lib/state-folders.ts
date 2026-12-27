@@ -68,6 +68,7 @@ export const STATE_FOLDERS = {
     "merged-notified.json",
     "orphans.json",
     "orphans.lock",
+    "orphan-removed.json",
     "notify-conflicts.json",
     "queue-dropped.json",
     "queue-stuck.json",

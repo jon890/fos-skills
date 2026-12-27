@@ -176,6 +176,9 @@ export const NOTICE_NEXT: NextRule[] = [
   [/^BOARD-UNMATCHED (\S+) PR #(\d+)/, (m) => unmatchedNext(m[1], m[2])],
   [/^BOARD-UNMATCHED /, "`orch board show <항목>` 으로 이 머지가 끝낸 단계를 찾아 맞춘다. 이 알림에서 항목이나 PR 번호를 읽지 못해 관계없는 PR 을 빼는 명령은 내지 못했다"],
   // 클라우드 작업
+  [/^CLOUD-(?:HANDOFF|LATE) (\S+)/, (m) => `Codex 대화에서 종료와 결과를 확인한다. 끝난 뒤에만 \`orch worker cloud-done --id ${m[1]}\` 로 추적을 끝낸다`],
+  [/^CLOUD-(?:CONFLICT|REVIEW) /, "PR의 충돌이나 리뷰를 확인하고 맥에서 이어받는다"],
+  [/^CLOUD-PR-CI (\S+) Codex[\s\S]*CI 실패/, (m) => `실패를 확인한다. 직접 고치려면 \`orch worker cloud-done --id ${m[1]}\` 로 추적을 끝내고 맥에서 이어받는다`],
   [/^CLOUD-PR-CI [\s\S]*?이미 닫혔거나 머지됐다/, "PR 이 머지됐는지 닫혔는지 본다. 머지됐으면 할 일이 없고, 닫혔으면 다시 맡길지 정한다"],
   [
     /^CLOUD-PR-CI (\S+)[\s\S]*?\n세션에 고치라고 보냈다/,
@@ -230,12 +233,13 @@ export const NOTICE_NEXT: NextRule[] = [
   [/^HOOK-FAIL /, "loop.log 의 `[hook tick]` 줄에서 예외를 찾아 저장소의 tick 핸들러를 고친다"],
   [
     /^ORPHAN-KEPT /,
-    "본문의 이어 가기 명령으로 이어 간다. 버리는 것은 `orch cleanup discard` 로 사라질 것을 보고 사용자에게 확인받은 뒤에만 `--confirm` 을 붙인다. 남길 것은 `orch cleanup keep <경로> --reason <이유>` 로 표시한다",
+    "worker 의 기록을 읽지 못했다고 적혀 있으면 그 파일부터 되살리거나 치우고, 그때까지 아무것도 버리지 않는다. 본문의 이어 가기 명령으로 이어 간다. 버리는 것은 `orch cleanup discard` 로 사라질 것을 보고 사용자에게 확인받은 뒤에만 `--confirm` 을 붙인다. 남길 것은 `orch cleanup keep <경로> --reason <이유>` 로 표시한다",
   ],
   [
     /^TEMP-WORKTREE-KEPT /,
     "먼저 `orch cleanup discard --ended --repo <본문의 저장소>` 로 PR 이 끝난 것을 모아 본다. 확인용 파일만 남은 묶음(함께 버릴 수 있음)은 메인 세션이 목록을 읽고 `--confirm` 으로 버린다. 원격에 없는 커밋이나 다시 만들 수 없는 파일이 있는 것은 버려도 되는지 사용자에게 묻는다. 나머지 가운데 쓰지 않는 것은 본문의 버리기 명령으로 사라질 것을 보고 사용자에게 확인받은 뒤에만 `--confirm` 을 붙인다. 계속 쓸 것은 남기기 명령으로 표시한다. 그대로 두면 하루 뒤 다시 온다",
   ],
+  [/^ORPHAN-REMOVED /, "이 저장소의 루프가 꺼진 동안 다른 저장소의 루프가 지웠다. 필요한 브랜치면 본문의 되살리기 명령을 실행한다. 스스로 지우지 않게 하려면 `cleanup.orphan.delete` 를 false 로 둔다"],
   [/^LEGACY-NOTICE /, "옛 루프가 전하지 못한 알림이다. 아직 유효한 것만 처리한다"],
   // 기록과 모델
   [/^NIGHT-LOG /, "`orch night morning`"],

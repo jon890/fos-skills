@@ -171,7 +171,7 @@ export const SAMPLES: Record<string, Record<string, Sample>> = {
     folder_days: days,
     data_days: days,
     apply: flag,
-    orphan: { good: [null, {}, { rebuildable: [] }, { rebuildable: ['.turbo'] }], bad: ['x', [], { rebuildable: 'x' }, { rebuildable: [1] }, { no_such: [] }] },
+    orphan: { good: [null, {}, { rebuildable: [] }, { rebuildable: ['.turbo'] }, { delete: true }, { rebuildable: [], delete: false }], bad: ['x', [], { rebuildable: 'x' }, { rebuildable: [1] }, { delete: 'false' }, { delete: 0 }, { delete: null }, { no_such: [] }] },
   },
   worker: {
     common: {
@@ -214,6 +214,7 @@ export const SAMPLES: Record<string, Record<string, Sample>> = {
     deps: { good: [[], ['web'], ['.', 'apps/web', '.config/x', '..a']], bad: ['web', ['/web'], ['web/'], ['../web'], ['a/../b'], ['a//b'], ['./web'], ['-C'], ['a b'], [''], [1], null] },
   },
   cloud: {
+    codex: { good: [{enabled:true},{enabled:false}], bad: [true,{enabled:1},null] },
     enabled: { good: [true, false], bad: ['true', 1, null] },
   },
 }

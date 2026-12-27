@@ -54,6 +54,7 @@ export const nudge = (repo: string, row: CloudRecord): string => sendText(repo, 
 
 // 추가 지시를 보낸다. 보내기 전에 기록하고 결과를 뒤에 채운다. 기록에는 본문을 남기지 않는다
 export function sendOrder(repo: string, row: CloudRecord, kind: OrderKind, text: string): SendResult {
+  if (row.codex) return failed("Codex 클라우드에는 추가 지시를 보내지 않는다")
   let at: number | undefined
   updateCloudRecord(repo, row.id, (entry) => void (at = startOrder(entry, kind, INTERRUPTED, Date.now())))
   const sent = sendText(repo, row, `${ORDER_HEAD}\n\n${text}`)
@@ -65,6 +66,7 @@ export function sendOrder(repo: string, row: CloudRecord, kind: OrderKind, text:
 }
 
 function sendText(repo: string, row: CloudRecord, text: string): SendResult {
+  if (row.codex) return failed("Codex 클라우드에는 추가 지시를 보내지 않는다")
   let sent: SendResult
   try {
     sent = send(repo, row, text)

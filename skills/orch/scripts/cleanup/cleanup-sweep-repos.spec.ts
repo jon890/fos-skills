@@ -6,9 +6,8 @@ import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:
 import { join } from "node:path"
 import { describe, test } from "node:test"
 import {
-  REMOVE,
-  callIn,
   branches,
+  callIn,
   calls,
   exists,
   finishedVerify,
@@ -19,8 +18,10 @@ import {
   idleShell,
   inWorld,
   lacks,
+  launched as launchedAt,
   makeRepo,
   remoteBranches,
+  REMOVE,
   renamedWorktree,
   runSweep,
   save,
@@ -50,7 +51,7 @@ describe("저장소 여러 개, 남은 브랜치, 이름만 같은 PR", () => {
   test("저장소 여러 개를 한 번에 정리한다", async () => {
     const second = makeRepo("second")
     const a = worktree("feat-s1")
-    const b = worktree("feat-s2", { repo: second })
+    const b = launchedAt(worktree("feat-s2", { repo: second }), second)
     squashMerge("feat-s1", a)
     git("-C", second, "push", "-q", "origin", "--delete", "feat-s2")
     fx.prs["feat-s2"] = ["MERGED", git("-C", b, "rev-parse", "HEAD")]
@@ -121,7 +122,7 @@ describe("저장소 여러 개, 남은 브랜치, 이름만 같은 PR", () => {
 
   test("PR HEAD 가 브랜치 끝인 merge commit PR 은 정리한다", async () => {
     // 일반 merge 는 브랜치 커밋이 base 에 들어가 base 위 커밋이 0 개가 된다. 끝 커밋이 PR HEAD 와 같으면 머지로 본다
-    const path = worktree("feat-v")
+    const path = launchedAt(worktree("feat-v"))
     const head = git("-C", path, "rev-parse", "HEAD")
     git("-C", fx.repo, "merge", "-q", "--no-ff", "-m", "merge v", "feat-v")
     git("-C", fx.repo, "push", "-q", "origin", "main")
@@ -355,7 +356,7 @@ describe("지시서, PR 본문, 기준 브랜치", () => {
     assert.ok(existsSync(join(trash, ".orch", "specs", "spec-conflict-9-abc.md")), out)
     // 기록에 없는 지시서는 건드리지 않는다
     exists(other, out)
-    assert.deepEqual(readdirSync(join(fx.repo, ".orch/state/launched-workers")).sort(), ["ctx_a.json", "ctx_b.json", "ctx_c.json"])
+    assert.deepEqual(readdirSync(join(fx.repo, ".orch/state/launched-workers")).sort(), ["ctx_a.json", "ctx_b.json", "ctx_c.json", "ctx_launched_feat-rec.json"])
   })
 
   test("기록된 지시서도 살아 있는 dispatch 가 쓰면 남긴다", async () => {

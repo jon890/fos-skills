@@ -1,0 +1,154 @@
+// 완료한 작업은 PR 조회가 먼저다. 의도를 기록한 뒤에는 생성 응답을 잃어도 조회만 한다.
+import { isObject } from "../../core/json.ts"
+import { repoIdentity } from "../distribution/multi-mac-policy.ts"
+import { git } from "../git.ts"
+import { ghRepoFacts } from "../github/gh.ts"
+import { github } from "../github/port.ts"
+import { withOwnerLock } from "../owner-lock.ts"
+import { specMeta } from "../spec/spec-frontmatter.ts"
+import { cloudSettings } from "../machine/machine-config.ts"
+import { STALL_MS } from "./confirm.ts"
+import { cloudMark } from "./prompt.ts"
+import { prBaseOf } from "./gate.ts"
+import { cloudFile, cloudRecords, foundPr, endCloud, movedHead, PR_GONE, updateCloudRecord, type CloudRecord } from "./records.ts"
+
+type Remote = string | null | undefined
+
+function remoteHead(repo: string, row: CloudRecord): Remote {
+  if (repoIdentity(repo) !== row.codex?.slug) return undefined
+  const ref = "refs/heads/" + row.branch
+  const result = git(repo, ["ls-remote", "--exit-code", "--heads", "origin", ref])
+  if (result.code === 2) return null
+  const [head, name] = result.stdout.trim().split("\t")
+  return result.code === 0 && name === ref && /^[a-f0-9]{40}$/.test(head) ? head : undefined
+}
+
+function changed(repo: string, row: CloudRecord, head: string) {
+  const start = row.codex!.start
+  if (start === head) return false
+  const ok = (...args: string[]) => git(repo, args).code === 0
+  return ok("fetch", "--no-tags", "origin", "refs/heads/" + row.branch) && ok("merge-base", "--is-ancestor", start, head) && git(repo, ["diff", "--quiet", start, head, "--"]).code === 1
+}
+
+function find(repo: string, row: CloudRecord) {
+  const got = github().pulls.list({ state: "all", head: row.branch, limit: 100, fields: "number,url,headRefName,headRefOid,baseRefName,body,state,isCrossRepository" }, { cwd: repo, cache: false })
+  if (!got.ok || !Array.isArray(got.value)) return null
+  if (!got.value.length) return "absent"
+  const [pr] = got.value
+  if (
+    got.value.length !== 1 ||
+    !isObject(pr) ||
+    typeof pr.number !== "number" ||
+    !Number.isSafeInteger(pr.number) ||
+    pr.isCrossRepository !== false ||
+    pr.url !== "https://github.com/" + row.codex!.slug + "/pull/" + pr.number ||
+    pr.headRefName !== row.branch ||
+    pr.headRefOid !== row.codex!.head ||
+    pr.baseRefName !== row.base ||
+    typeof pr.body !== "string" ||
+    pr.body
+      .split(/\r?\n/)
+      .filter((line) => line.includes("<!-- orch-cloud "))
+      .join("\n") !== cloudMark(row.id) ||
+    !["OPEN", "CLOSED", "MERGED"].includes(String(pr.state))
+  )
+    return "different"
+  return { number: pr.number, state: pr.state }
+}
+
+function permitted(repo: string, row: CloudRecord) {
+  const meta = specMeta(row.spec)
+  return meta?.branch === row.branch && meta.permissions.includes("pr-create") && (prBaseOf(meta) ?? ghRepoFacts(repo, row.codex!.slug).defaultBranch) === row.base
+}
+
+function create(repo: string, row: CloudRecord) {
+  const c = row.codex!
+  const body = [
+    cloudMark(row.id),
+    "",
+    "## 변경",
+    `Codex 클라우드에서 작업한 \`${row.branch}\` 브랜치를 \`${row.base}\`에 반영합니다.`,
+    "",
+    "## 확인",
+    `맥에서 시작 커밋 ${c.start}과 원격 작업 커밋 ${c.head}의 관계와 변경을 확인했습니다.`,
+  ].join("\n")
+  github().pulls.create({ host: "github.com", slug: c.slug }, { head: row.branch, base: row.base!, title: row.title, body }, { cwd: repo })
+}
+
+const io = { remoteHead, changed, find, permitted, create }
+
+export function reconcileCodex(repo: string, id: string, now = Date.now(), deps = io) {
+  const lock = cloudFile(repo).beside(".codex-" + encodeURIComponent(id) + ".lock")
+  return withOwnerLock(lock, () => {
+    const row = cloudRecords(repo).find((r) => r.id === id)
+    if (!row?.codex || row.state !== "running" || row.codex.handoff) return
+    const c = row.codex
+    const deadline = (row.launchedAt ?? row.startedAt) + cloudSettings().deadlineMin * 60000
+    const save = (edit: (entry: CloudRecord) => void) =>
+      updateCloudRecord(repo, id, (r) => {
+        if (r.state === "running" && r.codex && !r.codex.handoff) edit(r)
+      })
+    const pass = (reason: string, remote = deps.remoteHead(repo, row)) =>
+      save((r) => {
+        if (r.codex!.finishedAt !== c.finishedAt) return
+        r.codex!.handoff = reason
+        r.codex!.remote = remote === undefined ? "미확인" : remote === null ? "없음" : "있음"
+      })
+    if (c.result !== "done") {
+      const remote = deps.remoteHead(repo, row)
+      if (c.finishedAt !== undefined) return pass(c.result === "decision" ? "결정 필요" : c.result === "stopped" ? "작업 중단" : "종료 답 확인 실패", remote)
+      if (now >= deadline) return pass("종료 확인 기한 초과", remote)
+      if (remote && row.branchHead?.sha !== remote) save((r) => movedHead(r, remote, now))
+      else if (remote && row.branchHead && now - row.branchHead.at >= STALL_MS) pass("첫 push 뒤 새 커밋 없음", remote)
+      return
+    }
+    const recover = () => {
+      let pr: ReturnType<typeof find>
+      try {
+        pr = deps.find(repo, row)
+      } catch {
+        pr = null
+      }
+      if (pr === "absent") return false
+      if (pr === null) {
+        if (now >= deadline) pass("PR 조회 실패")
+      } else if (pr === "different") pass("PR의 저장소, 작업 표시, 브랜치 또는 커밋 불일치")
+      else
+        save((r) => {
+          foundPr(r, { number: pr.number, branch: r.branch }, now, "mark")
+          if (pr.state !== "OPEN") {
+            r.codex!.merged = pr.state === "MERGED"
+            endCloud(r, PR_GONE, now)
+          }
+        })
+      return true
+    }
+    if (repoIdentity(repo) !== c.slug) return pass("원격 저장소 불일치")
+    if (recover()) return
+    if (c.finishedAt !== undefined && c.finishedAt >= deadline && c.intentAt === undefined) return pass("종료 확인 기한 초과")
+    if (c.intentAt !== undefined) {
+      if (now >= deadline) pass("PR 생성 결과 미확인")
+      return
+    }
+    if (!deps.permitted(repo, row)) return pass("PR 생성 허락 또는 지시서 확인 실패")
+    const head = deps.remoteHead(repo, row)
+    if (!head || head !== c.head || !deps.changed(repo, row, head)) return pass("원격 커밋이나 변경 확인 실패", head)
+    let claimed = false
+    save((r) => {
+      if (r.codex!.intentAt === undefined) {
+        r.codex!.intentAt = now
+        claimed = true
+      }
+    })
+    if (!claimed) return
+    if (deps.remoteHead(repo, row) !== head || !deps.permitted(repo, row)) return pass("PR 생성 직전 브랜치 또는 허락 변경")
+    const current = cloudRecords(repo).find((r) => r.id === id)
+    if (current?.state !== "running" || current.codex?.handoff) return
+    try {
+      deps.create(repo, row)
+    } catch {
+      /* 요청이 도착했을 수 있으므로 다시 만들지 않는다 */
+    }
+    recover()
+  })
+}

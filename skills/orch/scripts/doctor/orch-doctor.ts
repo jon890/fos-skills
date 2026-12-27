@@ -328,6 +328,7 @@ import type { Config } from "../lib/config.ts"
 import { fire, unknownHandlers } from "../lib/coordinator/events.ts"
 import { isFile, real, realPath } from "../lib/fs.ts"
 import { peekFollowups } from "../lib/advance/followups.ts"
+import { brokenOwnerRecords } from "../lib/cleanup/owner-records.ts"
 import { tempKept } from "../lib/cleanup/orphan-notice.ts"
 import { GRACE_MS, loadEntries } from "../lib/cleanup/orphan-record.ts"
 import type { Entry } from "../lib/cleanup/orphans.schema.ts"
@@ -1411,10 +1412,14 @@ function branchPr(repo: string, branch: string): ReturnType<typeof merged>["pr"]
   }
 }
 
+// 읽지 못한 주인 기록이 있으면 살아 있는 worker 의 것일 수 있어 버리는 명령 대신 낸다
+const UNREAD_OWNER = "읽지 못한 worker 기록이 있어 버리는 명령을 적지 않는다"
+
 function heldLost(runId: string | null, repo: string, now: number, marked: (path: string) => boolean, listed: Set<string>): string[] {
   const got = workerRows(runId, { timeoutMs: WORKERS_TIMEOUT_MS })
   if (!got.ok) return []
   const lines: string[] = []
+  const unread = brokenOwnerRecords(repo).length > 0
   for (const [path, branch] of linkedWorktrees(repo)) {
     const target = realPath(path)
     if (target === realPath(repo) || marked(target)) continue
@@ -1441,22 +1446,30 @@ function heldLost(runId: string | null, repo: string, now: number, marked: (path
     const resume = `${orchWord()} worker resume --dispatch ${shQuote(held.dispatch)}${repoOption(repo)}`
     lines.push(
       `KEPT-LOST ${path} ${held.dispatch} ${new Date(since).toISOString().replace(/\.\d{3}Z$/, "Z")}`,
-      ...(pr?.state === "OPEN"
-        ? [`  고칠 명령: ${resume}`, `  안내: PR #${pr.number} 이 열려 있어 정리 명령은 이 워크트리를 지우지 않는다. 다시 띄우지 않을 것이면 PR 을 머지하거나 닫은 뒤 정리한다: ${sweep}`]
-        : [`  고칠 명령: ${sweep}`, `  안내: 다시 띄우려면 ${resume}. 다시 띄우지 않을 것이면 위 명령으로 지운다`]),
+      ...(unread
+        ? [`  고칠 명령: ${resume}`, `  안내: ${UNREAD_OWNER}. 그 파일은 ORPHAN-KEPT 줄에 있다`]
+        : pr?.state === "OPEN"
+          ? [`  고칠 명령: ${resume}`, `  안내: PR #${pr.number} 이 열려 있어 정리 명령은 이 워크트리를 지우지 않는다. 다시 띄우지 않을 것이면 PR 을 머지하거나 닫은 뒤 정리한다: ${sweep}`]
+          : [`  고칠 명령: ${sweep}`, `  안내: 다시 띄우려면 ${resume}. 다시 띄우지 않을 것이면 위 명령으로 지운다`]),
     )
   }
   return lines
 }
 
+// 지울 예정이거나 남긴 이유
+function plannedOr(entry: Entry): string {
+  if (entry.verdict !== "delete") return entry.reasons.join(", ")
+  return entry.blocked ? `지워도 되는 상태인데 지우지 못했다(${entry.blocked}). 다음 차례에 다시 지운다` : "지워도 되는 상태라 지울 예정이다"
+}
+
 // 임시 워크트리 하나의 줄. 유예가 끝나지 않은 것은 부르는 쪽이 뺀다
-function tempLines(repo: string, path: string, entry: Entry): string[] {
+function tempLines(repo: string, path: string, entry: Entry, unread: boolean): string[] {
   const made = entry.temp!.reason ? `임시 워크트리(${entry.temp!.reason})` : "임시 워크트리"
-  const state = entry.verdict === "delete" ? "지워도 되는 상태라 지울 예정이다" : entry.reasons.join(", ")
+  const state = plannedOr(entry)
   return [
     `ORPHAN-KEPT ${path} ${entry.temp!.unowned_since}`,
-    `  고칠 명령: ${orchWord()} cleanup discard ${shQuote(path)} --repo ${shQuote(repo)}`,
-    `  안내: ${made}. ${state}. 위 명령은 사라질 것만 보인다. 남기려면 ${orchWord()} cleanup keep ${shQuote(path)} --reason <이유>${repoOption(repo)}`,
+    ...(unread ? [] : [`  고칠 명령: ${orchWord()} cleanup discard ${shQuote(path)} --repo ${shQuote(repo)}`]),
+    `  안내: ${made}. ${state}. ${unread ? UNREAD_OWNER : "위 명령은 사라질 것만 보인다"}. 남기려면 ${orchWord()} cleanup keep ${shQuote(path)} --reason <이유>${repoOption(repo)}`,
   ]
 }
 
@@ -1468,6 +1481,12 @@ function orphanLines(repo: string, now: number, skip: (path: string) => boolean)
   } catch (e) {
     lines.push(`ORPHAN-KEPT 확인 불가: ${(e as Error).message}`, "  안내: 그 파일을 확인해 내용을 되살리거나 치운 뒤 다시 본다. 그동안 주인 없는 것은 지우지 않는다")
   }
+  const broken = brokenOwnerRecords(repo)
+  if (broken.length)
+    lines.push(
+      `ORPHAN-KEPT 확인 불가: 읽지 못한 worker 기록 ${broken.join(", ")}`,
+      "  안내: 내용을 되살리거나, 그 worker 가 끝났으면 파일을 치운다. 그동안 워크트리와 주인 없는 브랜치를 스스로 지우지 않는다",
+    )
   let entries: ReturnType<typeof loadEntries>
   try {
     entries = loadEntries(repo)
@@ -1476,7 +1495,7 @@ function orphanLines(repo: string, now: number, skip: (path: string) => boolean)
   }
   for (const [key, entry] of Object.entries(entries)) {
     if (entry.temp) {
-      if (entry.path && !skip(entry.path) && existsSync(entry.path) && (tempKept(entry, now) || entry.would_delete_at)) lines.push(...tempLines(repo, entry.path, entry))
+      if (entry.path && !skip(entry.path) && existsSync(entry.path) && (tempKept(entry, now) || entry.would_delete_at)) lines.push(...tempLines(repo, entry.path, entry, broken.length > 0))
       continue
     }
     const vanished = entry.path != null && !existsSync(entry.path)
@@ -1490,8 +1509,8 @@ function orphanLines(repo: string, now: number, skip: (path: string) => boolean)
     const moved = vanished ? `. 워크트리 폴더 ${entry.path} 가 없다. 저장소를 옮겼으면 위 명령 대신 git worktree repair 로 되살린다` : ""
     lines.push(
       `ORPHAN-KEPT ${path ?? key} ${entry.first_seen ?? "처음 본 때 모름"}`,
-      `  고칠 명령: ${unregister}${orchWord()} cleanup discard ${shQuote(name)} --repo ${shQuote(repo)}`,
-      `  안내: ${entry.verdict === "delete" ? "지워도 되는 상태라 지울 예정이다" : entry.reasons.join(", ")}. 위 명령은 사라질 것만 보인다${moved}${path ? `. 남기려면 ${orchWord()} cleanup keep ${shQuote(path)} --reason <이유>${repoOption(repo)}` : ""}`,
+      ...(broken.length ? [] : [`  고칠 명령: ${unregister}${orchWord()} cleanup discard ${shQuote(name)} --repo ${shQuote(repo)}`]),
+      `  안내: ${plannedOr(entry)}. ${broken.length ? UNREAD_OWNER : `위 명령은 사라질 것만 보인다${moved}`}${path ? `. 남기려면 ${orchWord()} cleanup keep ${shQuote(path)} --reason <이유>${repoOption(repo)}` : ""}`,
     )
   }
   return lines

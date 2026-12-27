@@ -13,6 +13,8 @@ export type RepoTurn = {
   checked_at: string
   // 그때 건너뛴 이유. 건너뛰지 않았으면 없다
   skipped?: string
+  // 삭제가 기한에 걸려 다음 틱에 30분을 기다리지 않고 먼저 볼 것이면 true. 그렇게 본 차례에는 다시 적지 않는다
+  deferred?: true
 }
 
 // 열쇠는 주 checkout 의 실제 경로다

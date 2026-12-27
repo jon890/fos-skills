@@ -10,7 +10,7 @@ import { test } from "../../../tests/helpers/repo-path-test.ts"
 import { branches, exists, finishedVerify, freshGoneBranch, fx, git, has, inWorld, lacks, runSweep, worktree, type Row } from "../../../tests/fixtures/cleanup-sweep.ts"
 import { CleanupGitHub } from "../../../tests/fixtures/cleanup-github.ts"
 import { orphanGit, type OrphanGit } from "../../../tests/fixtures/orphan-git.ts"
-import { ageTemps, answerNotPushed, breakTempRecord, commitIn, dropTempRecordFile, emptyReflog, plainTemp, recordTemp } from "../../../tests/fixtures/temp-worktrees.ts"
+import { ageTemps, answerNotPushed, breakTempRecord, commitIn, dropTempRecordFile, emptyReflog, orphanConfig, plainTemp, recordTemp } from "../../../tests/fixtures/temp-worktrees.ts"
 import { recordDispatchLink } from "../../lib/board/dispatch-links.ts"
 import { dedicatedFolder } from "../../lib/cleanup/orphan-repos.ts"
 import { GRACE_MS, loadEntries } from "../../lib/cleanup/orphan-record.ts"
@@ -30,6 +30,8 @@ beforeEach(() => {
   fx.answers.set(join(fx.bin, "docker"), () => ({ code: 0, stdout: "", stderr: "", timedOut: false }))
   fx.prViews["7"] = { state: "OPEN" }
   answerNotPushed()
+  // 판정과 기록만 본다. 지우는 것은 orphan-delete.spec.ts 가 본다
+  orphanConfig({ delete: false })
 })
 
 const entries = () => inWorld(() => loadEntries(fx.repo))
