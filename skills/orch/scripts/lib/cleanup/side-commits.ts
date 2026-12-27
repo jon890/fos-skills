@@ -10,10 +10,10 @@ import { MISS_MAX, type RemoteCheck } from "./temp-commits.ts"
 type Move = { sha: string; text: string }
 
 // 다른 자리로 옮긴 줄. `git rebase <기준> <브랜치>` 는 checkout 줄 없이 옮기고, 이미 최신이면 `rebase: checkout <브랜치>` 하나만 남긴다.
-// 커밋 제목은 `commit: ` 같은 말 뒤에 오므로 줄의 처음부터 맞춰 본다
-const LEFT = /^checkout: moving from |^(?:rebase|pull)\b.*\(start\): |^(?:rebase|pull)\b.*: checkout /
+// 글은 `<동작>: <커밋 제목>` 이다. 제목이 옮긴 줄처럼 보여도 걸리지 않게 첫 `: ` 앞의 동작만 본다
+const LEFT = /^checkout: moving from |^(?:rebase|pull)[^(:]*\(start\): |^rebase[^(:]*: checkout /
 // HEAD 를 옮기기만 하고 커밋을 만들지 않는 줄. 모르는 글은 만든 것으로 본다
-const MOVE_ONLY = /^$|^(?:checkout|reset|clone|branch|Branch)\b|^(?:rebase|pull)\b.*\((?:finish|abort)\): |^(?:merge|pull|cherry-pick)\b.*: fast-forward$/i
+const MOVE_ONLY = /^$|^(?:checkout|reset|clone|branch|Branch)\b|^(?:rebase|pull)[^(:]*\((?:finish|abort)\): |^(?:merge|pull) [^:]*: Fast-forward$/
 
 // 커밋을 만든 뒤 다른 자리로 옮기며 두고 간 끝 커밋. moves 는 최근 것부터다.
 // 그 앞의 커밋은 끝 커밋의 이력에 있고, 그 자리에서 되돌리거나 고쳐 쓴 커밋은 사용자가 뺀 것이다.
@@ -53,9 +53,12 @@ function onBranches(repo: string): Set<string> {
 }
 
 // at 은 워크트리나 그 등록 자리다. kept 는 그 커밋이 기준이나 원격에 있는지다.
+// rewritten 은 그 커밋의 이력이 rebase 로 해시만 바뀌어 tips 에 모두 있는지다. 함께 작업한 브랜치가 머지되어 지워지면 rebase 전 커밋이 어느 기록에도 없다
 // 옮긴 기록이 비었으면 볼 것이 없어 통과한다. 오래되어 git 이 비운 기록은 워크트리를 남겨도 되찾을 길이 없다
-export function sideCheck(repo: string, at: string, kept: (sha: string) => RemoteCheck): Check {
+export function sideCheck(repo: string, at: string, kept: (sha: string) => RemoteCheck, rewritten: (sha: string, tips: string[]) => boolean): Check {
   let missed = 0
+  const safe: string[] = []
+  const lost: string[] = []
   let unsure: Check = PASS
   try {
     const left = sideShas(movesOf(at))
@@ -64,14 +67,16 @@ export function sideCheck(repo: string, at: string, kept: (sha: string) => Remot
       if (logged.has(sha)) continue
       const local = git(repo, ["for-each-ref", "--contains", sha, "--format=%(refname)", "refs/heads/", "refs/tags/"])
       if (local.code !== 0) throw new Error(oneLine(local.stderr) || `종료 코드 ${local.code}`)
-      if (local.stdout.trim()) continue
-      const seen = kept(sha)
-      if (seen.on) continue
-      if (seen.on !== null) return block(`브랜치 밖에서 만든 커밋이 원격에 없다: ${sha.slice(0, 12)}`)
+      const seen: RemoteCheck = local.stdout.trim() ? { on: true } : kept(sha)
+      if (seen.on) safe.push(sha)
+      else if (seen.on === false) lost.push(sha)
+      if (seen.on !== null) continue
       unsure = unknown(`브랜치 밖에서 만든 커밋 ${sha.slice(0, 12)} 이 원격에 있는지 확인하지 못했다: ${seen.why}`)
       // GitHub 가 죽었을 때 커밋마다 묻지 않는다
       if (++missed >= MISS_MAX) break
     }
+    const gone = lost.find((sha) => !safe.length || !rewritten(sha, safe))
+    if (gone) return block(`브랜치 밖에서 만든 커밋이 원격에 없다: ${gone.slice(0, 12)}`)
   } catch (e) {
     return unknown(`HEAD 를 옮긴 기록(reflog)을 확인하지 못했다: ${oneLine((e as Error).message)}`)
   }

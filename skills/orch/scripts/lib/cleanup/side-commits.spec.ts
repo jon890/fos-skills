@@ -14,7 +14,7 @@ const left = (...lines: string[]) => sideShas(moves(lines).map((line) => ({ sha:
 const rebase = (tip: string, back: string) => ["m rebase (start): checkout origin/main", "p rebase (pick): p", `${tip} rebase (finish): returning to refs/heads/${back}`]
 
 // logged 는 로컬 브랜치의 기록에 있는 커밋이고 local 은 로컬 브랜치나 태그의 이력에 있는 커밋이다
-function check(lines: string[], { local = [] as string[], logged = [] as string[], fail = "" } = {}) {
+function check(lines: string[], { local = [] as string[], logged = [] as string[], rewritten = [] as string[], fail = "" } = {}) {
   const asked: string[] = []
   const kept = (sha: string): RemoteCheck => (asked.push(sha), sha.startsWith("on") ? { on: true } : sha.startsWith("u") ? { on: null, why: "조회 실패" } : { on: false })
   const got = withRun(
@@ -31,7 +31,7 @@ function check(lines: string[], { local = [] as string[], logged = [] as string[
         .join("")
       return { code: 0, stdout, stderr: "", timedOut: false }
     },
-    () => sideCheck("/repo", "/wt", kept),
+    () => sideCheck("/repo", "/wt", kept, (sha, tips) => rewritten.includes(sha) && tips.every((tip) => tip.startsWith("on"))),
   )
   return { state: got.state, asked }
 }
@@ -61,8 +61,11 @@ describe("두고 간 끝 커밋", () => {
   }
 
   test("제목이 옮긴 줄처럼 보이는 커밋도 만든 것이다", () => {
-    for (const title of ["always fast-forward", "merge: fast-forward", "checkout: moving from a to b", "rebase (finish): x"]) {
-      assert.deepEqual(left("a checkout: moving from feat to HEAD", `x commit: ${title}`, `a checkout: moving from ${D} to feat`), ["x"], title)
+    for (const made of ["commit", "commit (amend)", "cherry-pick", "rebase (pick)", "rebase (continue)", "pull --rebase origin main (pick)", "revert"]) {
+      for (const title of ["always fast-forward", "merge x: Fast-forward", "fast-forward", "ci: checkout 을 v5 로", "checkout: moving from a to b", "a (start): b", "rebase (finish): x"]) {
+        const text = `${made}: ${title}`
+        assert.deepEqual(left("a checkout: moving from feat to HEAD", `x ${text}`, `a checkout: moving from ${D} to feat`), ["x"], text)
+      }
     }
   })
 
@@ -98,6 +101,13 @@ describe("브랜치 밖의 커밋의 판정", () => {
     assert.deepEqual(check(visits("on1", "off1"), { local: ["off1"] }), { state: "pass", asked: ["on1"] })
     assert.equal(check(visits("u1", "off1")).state, "block")
     assert.equal(check(visits("on1", "u1")).state, "unknown")
+  })
+
+  test("rebase 로 해시만 바뀌어 원격에 있는 커밋에 모두 든 것은 통과한다", () => {
+    assert.equal(check(visits("off1", "on1"), { rewritten: ["off1"] }).state, "pass")
+    assert.equal(check(visits("off1", "off2", "on1"), { rewritten: ["off1"] }).state, "block")
+    assert.equal(check(visits("off1"), { rewritten: ["off1"] }).state, "block")
+    assert.equal(check(visits("off1", "on1", "u1"), { rewritten: ["off1"] }).state, "unknown")
   })
 
   test("확인에 거듭 실패하면 나머지 커밋은 묻지 않는다", () => {

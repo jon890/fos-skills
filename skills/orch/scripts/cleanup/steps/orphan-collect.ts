@@ -36,7 +36,7 @@ import { git as gitExact } from "../../lib/git.ts"
 import { run } from "../../lib/proc.ts"
 import { branchesOf } from "../../lib/spec/spec.ts"
 import { heldDispatches, isLive } from "../../lib/worker/worker-state.ts"
-import { stoppedGit, type StoppedGit } from "../remove-worktree.ts"
+import { rewrittenInto, stoppedGit, type StoppedGit } from "../remove-worktree.ts"
 import { startedOutsideOrca } from "./processes.ts"
 import { ensureCommit, hasCommit, isAncestor, longLivedReason, lookupOf, prCandidates, prList, type Belongs } from "./prs.ts"
 import { fetchBase, git, lines, readText, truthy, unquoteGit, type Pr, type Terminal } from "./shared.ts"
@@ -493,7 +493,11 @@ export async function collectOrphans({
           place = gitPlace(repo, path, missing)
           seenMove = place ? lastMove(place) : ""
           // 직전 확인은 원격에 다시 묻지 않는다. 그 사이 HEAD 가 움직였으면 지문이 다르다
-          if (place && !recheck) checks.commits = worst(checks.commits, sideCheck(repo, place, kept))
+          if (place && !recheck)
+            checks.commits = worst(
+              checks.commits,
+              sideCheck(repo, place, kept, (sha, tips) => rewrittenInto(repo, sha, tips)),
+            )
         }
       }
       const at = git(repo, "log", "-1", "--format=%ct", tip)

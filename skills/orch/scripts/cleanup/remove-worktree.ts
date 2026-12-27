@@ -529,6 +529,12 @@ function onRemoteByChange(target: string, commit: string, refs: string[]): boole
   })
 }
 
+// commit 의 이력 가운데 tips 에 없는 것이 모두 rebase 로 해시만 바뀌어 tips 에 있는지. 확인하지 못하면 false 다
+export function rewrittenInto(target: string, commit: string, tips: string[]): boolean {
+  const commits = git(target, ["rev-list", commit, "--not", ...tips])
+  return commits.code === 0 && commits.stdout.split("\n").every((sha) => !sha || onRemoteByChange(target, sha, tips))
+}
+
 // 원격에 없는 커밋이 있거나 있는지 모르는 이유. 없으면 null 이다. count 는 그 ref 들에 없는 커밋 수이고, 세지 못하면 -1 이다
 function unpushedReason(proof: RemoteProof, count: (refs: string[]) => number): string | null {
   const lost = proof.lost((refs) => count(refs) || null)

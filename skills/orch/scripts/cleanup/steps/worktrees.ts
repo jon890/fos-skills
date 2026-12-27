@@ -283,7 +283,7 @@ import {
   worktrees,
 } from "./shared.ts"
 import { HolderLookupError, REAL_HOST, describe, holderPids, holdersOf, onlyIdleShells, sessionEndHooks, startedOutsideOrca, stopHolders, waitFree } from "./processes.ts"
-import { remoteLoss, stoppedWork, unsaved } from "../remove-worktree.ts"
+import { remoteLoss, rewrittenInto, stoppedWork, unsaved } from "../remove-worktree.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import type { Verdict } from "../../lib/worker/worker-state.ts"
 import type { WorkerRow } from "../../lib/cleanup/ownership.ts"
@@ -1089,7 +1089,7 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
   const kept = (sha: string) => ({ on: onRemote(repo, args.base, sha) || (m.mergedHead !== null && git(repo, "merge-base", "--is-ancestor", sha, m.mergedHead).code === 0) })
   const refs = own.ok ? ownRefsCheck(own.refs, kept) : own
   if ("reason" in refs) return keep(refs.reason, `건너뜀 ${path}: ${refs.reason}`)
-  const side = sideCheck(repo, path, kept)
+  const side = sideCheck(repo, path, kept, (sha, tips) => rewrittenInto(repo, sha, tips))
   if ("reason" in side) return keep(side.reason, `건너뜀 ${path}: ${side.reason}`)
   // remove-worktree.ts 에 넘겨 워크트리마다 다시 받지 않게 한다. 머지된 PR 로 확인했으면 그 명령이 원격을 보지 않는다
   const received = m.mergedHead === null ? receivedRefs(repo, args.base) : []
