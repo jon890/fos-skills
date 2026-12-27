@@ -2102,7 +2102,7 @@ describe("옛 경로", () => {})
 describe("정리 명령(cleanup-sweep)이 직접 지우는 워크트리", () => {
   const { fx, runSweep, exists, gone } = sweep
 
-  // 메모리 git 은 커밋과 시각을 담은 reflog, 서브모듈 옵션을 모른다. 검증 워크트리마다 HEAD 가 거쳐 간 커밋을 최근 것부터 둔다
+  // 메모리 git 은 서브모듈 옵션을 모른다. 검증 워크트리의 reflog 는 시각이 오래된 것이어야 해서 HEAD 가 거쳐 간 커밋을 최근 것부터 둔다
   const headLog = new Map<string, string[]>()
 
   beforeEach(() => {
@@ -2111,12 +2111,13 @@ describe("정리 명령(cleanup-sweep)이 직접 지우는 워크트리", () => 
     const at = Math.floor((Date.now() - VERIFY_TTL_MS - 60_000) / 1000)
     const run = fx.git.run.bind(fx.git)
     fx.git.run = (args, call) => {
-      if (!args.includes("--format=%H %gd"))
+      const log = args.includes("--format=%H %gd") ? headLog.get(args[1]) : undefined
+      if (!log)
         return run(
           args.filter((arg) => arg !== "--ignore-submodules=none"),
           call,
         )
-      return { code: 0, stdout: (headLog.get(args[1]) ?? []).map((sha) => `${sha} HEAD@{${at}}\n`).join(""), stderr: "", timedOut: false }
+      return { code: 0, stdout: log.map((sha) => `${sha} HEAD@{${at}}\n`).join(""), stderr: "", timedOut: false }
     }
   })
 

@@ -190,6 +190,7 @@ function preview(repo: string, base: string, target: Seen, given: string): void 
     listed("함께 지워지는 남길 무시 파일", target.keptIgnored)
     droppedLine(target.droppedDirs)
   }
+  for (const reason of target.unseen) out(`함께 사라지는 것: ${reason}`)
   out("stash 는 지우지 않는다")
   out(`버리려면: ${orchWord()} cleanup discard ${shQuote(target.path ?? target.branch)} --repo ${shQuote(repo)} --confirm ${confirmation(target)}${given}`)
 }

@@ -290,7 +290,8 @@ export async function deleteOrphans(ctx: StepContext, state: StepState, base: st
       const entry = entries[target.key]
       if (!entry) continue
       entry.tried_at = new Date().toISOString()
-      // 뜻밖의 오류도 지우지 못한 것이다. 조회 실패는 다음 차례에 풀릴 수 있어 적지 않는다
+      // 뜻밖의 오류도 지우지 못한 것이다. 조회 실패는 다음 차례에 풀릴 수 있어 적지 않고, 앞에 막혔던 까닭도 지운다
+      delete entry.blocked
       if (e instanceof Kept ? e.blocked : !(e instanceof LookupError)) entry.blocked = reason
       saveEntries(repo, entries)
     }

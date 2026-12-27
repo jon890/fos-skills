@@ -323,10 +323,11 @@ describe("주인 없는 대상의 수집", () => {
     assert.equal(await kind("assume"), "notify")
   })
 
-  test("멈춘 작업이 없는 브랜치 워크트리의 지문은 끝 커밋, 상태, 색인만 섞은 값이다", async () => {
+  test("멈춘 작업이 없는 브랜치 워크트리의 지문은 끝 커밋, 상태, 색인, HEAD reflog 의 마지막 줄만 섞은 값이다", async () => {
     // 여기에 무엇이든 더 섞으면 이미 세던 유예가 모두 처음부터 다시 간다
     const path = merged("steady")
     const seen = ["rev-parse HEAD", "status --porcelain -z", "ls-files --stage -z"].map((command) => `${git("-C", path, ...command.split(" "))}\0`)
+    seen.push(`${git("-C", path, "reflog", "show", "--format=%H %gd", "--date=unix", "HEAD").split("\n")[0]}\0`)
     assert.equal((await of("steady")).fingerprint, createHash("sha256").update(seen.join("")).digest("hex").slice(0, 16))
   })
 

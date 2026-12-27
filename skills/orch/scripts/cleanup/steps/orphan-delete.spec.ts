@@ -56,6 +56,17 @@ function branch(name: string): string {
   return name
 }
 
+// reflog 의 시각이 앞의 것과 다르게 10초 뒤에 한 일로 적는다
+const later = (path: string, ...args: string[]) => void fx.git.run(["-C", path, ...args], { env: { GIT_COMMITTER_DATE: `${Math.floor(Date.now() / 1000) + 10} +0000` } })
+
+// 브랜치를 떠나 커밋하고 돌아온다. 끝 커밋과 상태는 그대로이고 HEAD reflog 만 그 커밋을 가리킨다
+function aside(path: string, name: string): string {
+  git("-C", path, "checkout", "-q", "--detach")
+  const sha = commitIn(path)
+  later(path, "checkout", "-q", name)
+  return sha
+}
+
 // 하루가 지나 지울 예정으로 적힌 데까지. 다음 정리가 지운다
 async function planned(...keys: string[]): Promise<void> {
   await sweep()
@@ -269,9 +280,16 @@ describe("직전 확인 사이에 생긴 변화", () => {
     "커밋하고 돌아온 것": (path) => {
       const start = git("-C", path, "rev-parse", "HEAD")
       commitIn(path)
-      fx.git.run(["-C", path, "checkout", "-q", "--detach", start], { env: { GIT_COMMITTER_DATE: `${Math.floor(Date.now() / 1000) + 10} +0000` } })
+      later(path, "checkout", "-q", "--detach", start)
     },
   }
+  Object.assign(forWorktree, {
+    "브랜치 밖에서 커밋하고 돌아온 것": (path: string) => aside(path, "kept"),
+    "커밋하고 되돌린 것": (path: string) => {
+      commitIn(path)
+      later(path, "reset", "-q", "--hard", "HEAD~1")
+    },
+  })
   const forBranch: Record<string, Change> = {
     커밋: () => {
       const tree = git("-C", fx.repo, "rev-parse", "refs/heads/kept^{tree}")
@@ -394,6 +412,17 @@ describe("git 의 마지막 방어", () => {
 })
 
 describe("지우지 않는 것", () => {
+  test("막혔던 것이 다음 차례에는 다른 까닭으로 남으면 옛 까닭을 지운다", async () => {
+    const path = merged("hooked")
+    await planned(path)
+    hook("before-cleanup", 10, "배포 확인 전이다")
+    await sweep()
+    assert.ok(entries()[path].blocked)
+    beforeConfirm(1, () => (fx.held = [path]))
+    exists(path, await sweep())
+    assert.equal(entries()[path].blocked, undefined)
+  })
+
   test("before-cleanup 이 거절하면 남기고 까닭을 적는다. 다음에 허락하면 지우고 까닭도 지운다", async () => {
     for (const make of [() => merged("hooked"), () => plainTemp()]) {
       const path = make()
@@ -492,6 +521,20 @@ describe("워크트리와 함께 사라지는 다른 저장소와 전용 ref", (
       assert.ok(branches().has("kept"))
     })
   }
+
+  test("브랜치 밖에서 만든 커밋이 원격에 없으면 남기고 알린다. 원격에 있으면 지운다", async () => {
+    const path = merged("kept")
+    const sha = aside(path, "kept")
+    await sweep()
+    ageOrphans()
+    await sweep()
+    exists(path, await sweep())
+    assert.deepEqual([entries()[path].verdict, entries()[path].reasons], ["notify", [`브랜치 밖에서 만든 커밋이 원격에 없다: ${sha.slice(0, 12)}`]])
+    git("-C", path, "push", "-q", "origin", `${sha}:refs/heads/saved`)
+    exists(path, await sweep())
+    assert.ok(entries()[path].would_delete_at)
+    gone(path, await sweep())
+  })
 
   test("전용 ref 의 커밋이 원격에 없으면 남기고 알린다. 원격에 있으면 지운다", async () => {
     const lonely = git("-C", fx.repo, "commit-tree", git("-C", fx.repo, "rev-parse", "origin/main^{tree}"), "-p", "origin/main", "-m", "나만 있다")

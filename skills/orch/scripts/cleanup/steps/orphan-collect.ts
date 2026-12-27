@@ -22,7 +22,8 @@ import { tempRecordAt } from "../../lib/cleanup/temp-records.ts"
 import type { TempRecord } from "../../lib/cleanup/temp-worktrees.schema.ts"
 import { throwawayOf } from "../../lib/cleanup/throwaway.ts"
 import { brokenVerifyRecord, verifyRecordAt } from "../../lib/cleanup/verify-records.ts"
-import { ownRefsCheck, worktreeRefs } from "../../lib/cleanup/worktree-refs.ts"
+import { sideCheck } from "../../lib/cleanup/side-commits.ts"
+import { gitPlace, ownRefsCheck, worktreeRefs } from "../../lib/cleanup/worktree-refs.ts"
 import { readKeys } from "../../core/config-zone.ts"
 import { loadConfig } from "../../lib/config.ts"
 import { inside, realPath } from "../../lib/fs.ts"
@@ -90,6 +91,8 @@ export type Target = {
   lost: string[]
   // 이 워크트리에만 있는 ref 와 그 커밋(lib/cleanup/worktree-refs.ts). 없으면 빈 글이다
   refs: string
+  // 워크트리와 함께 사라지지만 git status 와 브랜치 이력에는 보이지 않는 것. discard 의 미리 보기가 낸다
+  unseen: string[]
   fingerprint: string
 }
 
@@ -361,6 +364,7 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
       sequence: null,
       lost: [],
       refs: "",
+      unseen: [],
       fingerprint: "",
     }
     targets.push(target)
@@ -444,6 +448,7 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
       }
 
       let seenMove: string | null = null
+      let place = path
       if (temp) {
         // stash 는 저장소에 남아 워크트리를 지워도 사라지지 않는다
         checks.stash = PASS
@@ -473,7 +478,17 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
           return got.ok ? commitOnRemote(repo, sha) : { on: null, why: got.reason }
         }
         const same = recheck && (target.refs === recheck.refs ? PASS : unknown("판정한 뒤 이 워크트리에만 있는 ref 가 바뀌었다"))
-        checks.commits = worst(checks.commits!, !own.ok ? unknown(own.reason) : (same ?? ownRefsCheck(own.refs, kept)))
+        const lose = (check: Check) => {
+          if (check.state === "block") target.unseen.push(check.reason)
+          checks.commits = worst(checks.commits!, check)
+        }
+        lose(!own.ok ? unknown(own.reason) : (same ?? ownRefsCheck(own.refs, kept)))
+        if (!temp) {
+          place = gitPlace(repo, path, missing)
+          seenMove = place ? lastMove(place) : ""
+          // 직전 확인은 원격에 다시 묻지 않는다. 그 사이 HEAD 가 움직였으면 지문이 다르다
+          if (place && !recheck) lose(sideCheck(repo, place, branch, kept))
+        }
       }
       const at = git(repo, "log", "-1", "--format=%ct", tip)
       target.lastCommitAt = at.code === 0 && Number(at.out) ? new Date(Number(at.out) * 1000).toISOString() : null
@@ -503,7 +518,10 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
 
         // 폴더를 모두 훑어 오래 걸리므로 파일 상태보다 먼저 본다
         checks.repos = nestedReposCheck(path)
-        if (checks.repos.state === "block") mark(checks.repos.reason)
+        if (checks.repos.state === "block") {
+          mark(checks.repos.reason)
+          target.unseen.push(checks.repos.reason)
+        }
 
         // 커밋 안 된 변경
         // 첫 항목의 앞 공백이 잘리면 경로가 어긋나므로 trim 하지 않는 git 으로 읽는다
@@ -568,6 +586,10 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
       } else {
         const mineStash = stashes()
         if (mineStash.ok) for (const title of mineStash.value) if (stashOf(title, branch)) mark(title)
+        // 브랜치 밖에서 커밋하거나 커밋을 되돌리고 오면 끝 커밋이 같다. 그것도 쓴 것이다
+        const move = place ? lastMove(place) : ""
+        if (seenMove !== null && move !== seenMove) checks.commits = unknown("확인하는 동안 HEAD 가 움직였다")
+        if (move) mark(move)
       }
       target.fingerprint = traced ? hash.digest("hex").slice(0, 16) : ""
       settle()

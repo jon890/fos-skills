@@ -25,7 +25,7 @@ import {
   worktree,
 } from "../../tests/fixtures/cleanup-sweep.ts"
 import { orphanGit } from "../../tests/fixtures/orphan-git.ts"
-import { plantRepo } from "../../tests/fixtures/temp-worktrees.ts"
+import { commitIn, plantRepo } from "../../tests/fixtures/temp-worktrees.ts"
 import { test } from "../../tests/helpers/repo-path-test.ts"
 import { recordLaunch } from "../lib/launch/launched.ts"
 import { withCleanupGitHub } from "../../tests/fixtures/cleanup-github.ts"
@@ -76,6 +76,18 @@ describe("워크트리와 함께 사라지는 다른 저장소와 전용 ref 가
     const out = await runSweep(["--run", "run_x", "--apply"])
     exists(path, out)
     has(out, `건너뜀 ${path}: 안에 다른 git 저장소가 있다: dist/mine`)
+    lacks(calls(), "terminal close")
+  })
+
+  test("브랜치 밖에서 만든 커밋이 원격에 없으면 남긴다", async () => {
+    orphanGit(fx.git)
+    const path = done("feat-aside")
+    git("-C", path, "checkout", "-q", "--detach")
+    const sha = commitIn(path)
+    git("-C", path, "checkout", "-q", "feat-aside")
+    const out = await runSweep(["--run", "run_x", "--apply"])
+    exists(path, out)
+    has(out, `건너뜀 ${path}: 브랜치 밖에서 만든 커밋이 원격에 없다: ${sha.slice(0, 12)}`)
     lacks(calls(), "terminal close")
   })
 

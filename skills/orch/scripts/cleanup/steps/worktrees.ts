@@ -93,7 +93,7 @@
 // 건너뜀 (이유를 낸다):
 //     - 커밋 안 된 변경이 있다
 //     - 주 checkout 에 같은 내용이 없는 설정 파일(`.env` 류, `*.local.*`)이 있다(remove-worktree.ts 파일 맨 위 설명의 「무시된 설정 파일」)
-//     - 원격에도 머지된 PR HEAD 에도 없는 커밋이 있다. 이 워크트리에만 있는 ref(lib/cleanup/worktree-refs.ts)의 커밋도 본다
+//     - 원격에도 머지된 PR HEAD 에도 없는 커밋이 있다. 이 워크트리에만 있는 ref(lib/cleanup/worktree-refs.ts)와 브랜치 밖에서 만든 커밋(side-commits.ts)도 본다
 //     - 안에 다른 git 저장소가 있다(lib/cleanup/nested-repos.ts)
 //     - 진행 중인 rebase, git am, merge, cherry-pick, revert, bisect 가 있다(remove-worktree.ts 파일 맨 위 설명의 「진행 중인 rebase」)
 //     - 안에 다른 워크트리가 있다. git 이 무시하는 폴더에 있으면 `git worktree remove` 가 막지 않고 함께 지운다.
@@ -349,6 +349,7 @@ import type { VerifyRecord } from "../../lib/cleanup/verify-worktrees.schema.ts"
 import { endingOf } from "../../lib/cleanup/temp-judge.ts"
 import { dropTempRecord, registeredMarkers, tempRecordAt, tempRecords, writeTempRecord } from "../../lib/cleanup/temp-records.ts"
 import { throwawayOf, type Throwaway } from "../../lib/cleanup/throwaway.ts"
+import { sideCheck } from "../../lib/cleanup/side-commits.ts"
 import { ownRefsCheck, worktreeRefs } from "../../lib/cleanup/worktree-refs.ts"
 import { verificationRecords } from "../../lib/verification/store.ts"
 import { verificationState } from "../../core/verification.ts"
@@ -1088,6 +1089,8 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
   const kept = (sha: string) => ({ on: onRemote(repo, args.base, sha) || (m.mergedHead !== null && git(repo, "merge-base", "--is-ancestor", sha, m.mergedHead).code === 0) })
   const refs = own.ok ? ownRefsCheck(own.refs, kept) : own
   if ("reason" in refs) return keep(refs.reason, `건너뜀 ${path}: ${refs.reason}`)
+  const side = sideCheck(repo, path, branch, kept)
+  if ("reason" in side) return keep(side.reason, `건너뜀 ${path}: ${side.reason}`)
   // remove-worktree.ts 에 넘겨 워크트리마다 다시 받지 않게 한다. 머지된 PR 로 확인했으면 그 명령이 원격을 보지 않는다
   const received = m.mergedHead === null ? receivedRefs(repo, args.base) : []
   if (m.mergedHead === null) {

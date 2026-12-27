@@ -39,10 +39,14 @@ function registration(repo: string, path: string): string | null {
   return null
 }
 
-// missing 이면 폴더가 사라지고 등록만 남은 워크트리다
+// 그 워크트리의 ref 와 reflog 를 읽을 자리. missing 이면 폴더가 사라지고 등록만 남은 워크트리다. 등록도 없으면 null 이고, 읽지 못하면 던진다
+export function gitPlace(repo: string, path: string, missing: boolean): string | null {
+  return missing ? registration(repo, path) : path
+}
+
 export function worktreeRefs(repo: string, path: string, missing: boolean): OwnRefs {
   try {
-    const at = missing ? registration(repo, path) : path
+    const at = gitPlace(repo, path, missing)
     if (at === null) return { ok: true, refs: [] }
     const listed = git(at, ["for-each-ref", "--format=%(objectname) %(objecttype) %(refname)", ...OWN])
     if (listed.code !== 0) throw new Error(oneLine(listed.stderr) || `종료 코드 ${listed.code}`)
