@@ -33,6 +33,9 @@ import { oneLine } from "../output.ts"
 export type CommitTarget = { repo: string; head: string; base: string; verified: string; carry?: VerificationCarryOver | null }
 
 const DOCUMENT = /(?:^|\/)docs\/.+\.(?:md|mdx|txt|png|jpg|jpeg|gif|svg|webp|pdf)$/
+// docs/ 밖에서는 queue.docs_glob 에 맞는 Markdown 만 문서로 본다. 숨은 폴더와 에이전트가 지침으로 읽는 폴더, 파일은 뺀다
+const OUTSIDE_DOCUMENT = /\.md$/
+const OUTSIDE_INSTRUCTIONS = /(?:^|\/)(?:\.[^/]+\/|(?:agents|commands|rules|prompts|instructions)\/|[^/]*instructions\.md$)/i
 const INSTRUCTIONS = /(?:^|\/)(?:(?:skills|\.claude|\.agents|\.codex)\/|(?:agents(?:\.override)?|claude|gemini|skill|[^/]+\.local)\.md$)/i
 
 class GitFailed extends Error {}
@@ -67,7 +70,8 @@ function documentCheck(repo: string, refs: readonly string[]): (file: string, me
     return found
   }
   return (file, mergedPaths) => {
-    if (!DOCUMENT.test(file) || INSTRUCTIONS.test(file)) return false
+    if (INSTRUCTIONS.test(file)) return false
+    if (!DOCUMENT.test(file) && (!OUTSIDE_DOCUMENT.test(file) || OUTSIDE_INSTRUCTIONS.test(file))) return false
     if (!file.startsWith("docs/") && !isDoc(file, docsGlobs)) return false
     const parts = file.split("/").slice(0, -1)
     const ancestors = ["", ...parts.map((_, i) => parts.slice(0, i + 1).join("/"))]

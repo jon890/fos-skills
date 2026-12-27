@@ -386,7 +386,15 @@ describe("검증한 뒤 바뀐 기준 브랜치", () => {
       "backend/docs/.agents/setup.md",
       "backend/.claude/docs/setup.md",
       "backend/skills/docs/setup.md",
-      "backend/manual/guide.md",
+      "backend/AGENTS.md",
+      "backend/setup.local.md",
+      "skills/x/README.md",
+      ".github/README.md",
+      "agents/reviewer.md",
+      "backend/prompts/system.md",
+      "backend/copilot-instructions.md",
+      "backend/manual/guide.mdx",
+      "backend/manual/guide.txt",
     ]) {
       const w = world(t)
       w.docsGlobs = ["*"]
@@ -399,6 +407,29 @@ describe("검증한 뒤 바뀐 기준 브랜치", () => {
   })
 
   // 병합은 이름 변경을 따라가, 옛 경로에 한 수정을 옮긴 파일에 넣는다
+  test("설정에 맞으면 docs 밖의 README 와 Markdown 도 문서로 보고, 맞지 않거나 스킬 폴더에 있으면 다시 검증한다", (t) => {
+    for (const file of ["README.md", "backend/README.md", "backend/manual/guide.md"]) {
+      const w = world(t)
+      w.docsGlobs = ["*.md"]
+      w.base({ [file]: guide() })
+      w.merge()
+      const verified = w.commit({ [file]: guide("PR") })
+      w.base({ [file]: guide("줄 1", "기준 브랜치") })
+      w.valid(verified)
+      w.docsGlobs = ["docs/*"]
+      w.stale(verified, OVERLAP)
+      w.docsGlobs = undefined
+      w.stale(verified, OVERLAP)
+    }
+    const w = world(t)
+    w.docsGlobs = ["*.md"]
+    w.base({ "tool/SKILL.md": "지침\n", "tool/README.md": guide() })
+    w.merge()
+    const verified = w.commit({ "tool/README.md": guide("PR") })
+    w.base({ "tool/README.md": guide("줄 1", "기준 브랜치") })
+    w.stale(verified, OVERLAP)
+  })
+
   test("한쪽이 문서를 스킬로 옮기고 다른 쪽이 고쳤으면 다시 검증한다", (t) => {
     const mine = world(t)
     mine.base({ "docs/guide.md": guide() })
