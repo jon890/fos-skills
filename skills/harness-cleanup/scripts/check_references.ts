@@ -166,15 +166,15 @@ function run(argv: string[]): number {
   function installedSkills(): Set<string> {
     const names = new Set<string>()
     const h = home()
-    function register(dir: string): void {
+    function register(dir: string, dirs: Map<string, string[]>): void {
       const hasSkill = isFile(pjoin(dir, "SKILL.md"))
       for (const name of namesIn(dir)) {
         names.add(name)
-        if (hasSkill) installedDirs.set(name, [...(installedDirs.get(name) ?? []), dir])
+        if (hasSkill) dirs.set(name, [...(dirs.get(name) ?? []), dir])
       }
     }
     for (const base of [pjoin(h, ".claude/skills"), pjoin(h, ".codex/skills"), pjoin(h, ".agents/skills"), pjoin(root, ".claude/skills"), pjoin(root, ".agents/skills"), pjoin(root, "skills")]) {
-      if (isDir(base)) for (const folder of readdirSync(base)) register(pjoin(base, folder))
+      if (isDir(base)) for (const folder of readdirSync(base)) register(pjoin(base, folder), standaloneDirs)
     }
     for (const skillFile of iterTargets(root)) {
       if (pathName(skillFile) === "SKILL.md" && isRelativeTo(pyResolve(skillFile), root)) {
@@ -188,7 +188,7 @@ function run(argv: string[]): number {
           // 플러그인 루트. `skills/<이름>/...` 백틱 경로를 이 폴더 기준으로 찾는다
           if (exists(pjoin(step.current, ".claude-plugin/plugin.json"))) pluginRoots.add(step.current)
           if (exists(pjoin(step.current, "SKILL.md"))) {
-            register(step.current)
+            register(step.current, installedDirs)
             if (pathName(pathParent(step.current)) === "skills") pluginRoots.add(pathParent(pathParent(step.current)))
           }
         }
@@ -341,11 +341,12 @@ function run(argv: string[]): number {
   // 같은 줄이 이름으로 부른 스킬 폴더에 그 경로가 있는지.
   // `plugin:skill` 꼴은 앞쪽이 알려진 플러그인 이름일 때만 스킬 지명으로 받는다
   function inSiblingSkill(line: string, bare: string, siblings: Map<string, string[]>, plugins: Set<string>): boolean {
-    const named = new Set<string>()
+    const unqualified = new Set(findall(SKILL_REF, line).map((match) => match[1]))
+    const named = new Set(unqualified)
     for (const m of findall(QUALIFIED_SKILL, line)) if (plugins.has(m[1])) named.add(m[2])
-    for (const m of findall(SKILL_REF, line)) named.add(m[1])
     return [...named].some((name) => {
       const dirs = [...(siblings.get(name) ?? []), ...(installedDirs.get(name) ?? [])]
+      if (unqualified.has(name)) dirs.push(...(standaloneDirs.get(name) ?? []))
       return dirs.some((dir) => exists(pjoin(dir, bare)))
     })
   }
@@ -420,6 +421,7 @@ function run(argv: string[]): number {
 
   const tracked = trackedTextFiles()
   const installedDirs = new Map<string, string[]>()
+  const standaloneDirs = new Map<string, string[]>()
   const pluginRoots = new Set<string>()
   const skills = installedSkills()
   const plugins = pluginNames()
@@ -429,11 +431,7 @@ function run(argv: string[]): number {
     const bare = name.replace(/^\.\//, "")
     if (!match || !BUNDLE_DIRS.some((dir) => bare.startsWith(dir))) return false
     const skill = match[1]
-    const dirs = [
-      ...(siblings.get(skill) ?? []),
-      ...(installedDirs.get(skill) ?? []),
-      ...[pjoin(home(), ".claude/skills"), pjoin(home(), ".codex/skills"), pjoin(home(), ".agents/skills")].map((base) => pjoin(base, skill)),
-    ]
+    const dirs = [...(siblings.get(skill) ?? []), ...(installedDirs.get(skill) ?? []), ...(standaloneDirs.get(skill) ?? [])]
     return dirs.some((dir) => isFile(pjoin(dir, "SKILL.md")) && exists(pyResolve(pjoin(dir, bare))) && isRelativeTo(pyResolve(pjoin(dir, bare)), pyResolve(dir)))
   }
 

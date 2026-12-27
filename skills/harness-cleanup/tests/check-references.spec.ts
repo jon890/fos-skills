@@ -166,6 +166,20 @@ describe("스킬 참조", () => {
 })
 
 describe("형제 스킬의 파일 참조", () => {
+  test("플러그인을 지정한 스킬 참조에는 같은 이름의 독립 설치본을 쓰지 않는다", () => {
+    const c = new Case()
+    c.doc(".claude-plugin/plugin.json", '{"name":"team"}')
+    c.repoSkill("skills/orch")
+    c.doc("skills/orch/SKILL.md", "---\nname: foreman\n---\n")
+    const standalone = join(c.home, ".claude/skills/orch")
+    write(join(standalone, "SKILL.md"), "---\nname: foreman\n---\n")
+    write(join(standalone, "references/installed.md"), "# 독립 설치본\n")
+    c.claude("`team:foreman` 스킬의 `references/installed.md` 를 읽는다.\n")
+    const done = c.check()
+    broken(done)
+    assert.match(done.stdout, /\[경로\] references\/installed\.md/)
+  })
+
   test("저장소에 스킬 원본이 없어도 설치된 스킬의 문서를 찾는다", () => {
     const c = new Case()
     const installed = "cache/fos-skills/fos-skills/1/orch"
