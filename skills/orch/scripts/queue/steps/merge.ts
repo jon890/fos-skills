@@ -353,20 +353,22 @@ async function judgeOnce(stepContext: StepContext, state: StepState, n: string, 
       if ((await startPr(stepContext, state, n)) === "merged") return null
       continue
     }
-    const { events, needsBase } = await refuseMergeHold(stepContext, state, "merge")
+    const { events, needsBase, carriedBase } = await refuseMergeHold(stepContext, state, "merge")
     if (needsBase.length > 0) {
       if (judged >= REJUDGE_LIMIT) holdWith(state, needsBase)
       log(`${n} 판정한 뒤 기준 브랜치가 PR 과 같은 파일을 바꿨다. 기준 브랜치를 합치고 다시 판정한다`)
       continue
     }
-    // 마지막 대조와 여기 사이의 조회 동안에도 base 가 움직일 수 있어 머지 바로 앞에서 다시 본다
-    if (state.p.judgedBase && remoteBase(stepContext, state) !== state.p.judgedBase) {
+    // 최신화에 쓴 기준과 이어 쓰기에 쓴 기준이 다르면 둘 다 다시 판정한다.
+    const { judgedBase } = state.p
+    const baseMoved = judgedBase && (carriedBase ?? remoteBase(stepContext, state)) !== judgedBase
+    if (!baseMoved) turn(stepContext, state, TURN_PHASES.merge)
+    const output = baseMoved ? "base-moved" : mergeLocked(stepContext, state, events, kind, carriedBase)
+    if (output === "base-moved") {
       if (judged >= REJUDGE_LIMIT) stop(`${n} 다시 판정을 ${REJUDGE_LIMIT}번 했는데도 base(${state.p.base}) 가 계속 움직인다`)
       log(`${n} 머지 직전에 base(${state.p.base}) 가 움직였다. 새로 들어온 변경으로 다시 판정한다`)
       continue
     }
-    turn(stepContext, state, TURN_PHASES.merge)
-    const output = mergeLocked(state, events, kind)
     if (output) {
       const merged: Merged = { pr: state.p, kind, declined }
       resume.asked = merged
@@ -492,14 +494,16 @@ export const mergeEvent = (pr: { n: string; ph: string; carried?: string | null 
 })
 
 // 검증 기록을 잠근 채 머지한다. 판정에 쓴 사건(events)이 바뀌었으면 머지하지 않고 null 이다.
+// 기준 브랜치를 합치지 않고 이어 쓸 때는 잠금을 얻은 뒤 기준 커밋을 다시 대조한다.
 // 잠금을 기다린 등록은 여기서 적은 merge 사건을 보고 이미 머지된 PR 인지 안다(lib/verification/store.ts 의 registerVerification).
 // attempt 를 적지 못하면 머지하지 않는다. 머지를 부른 뒤의 기록 실패는 경고만 낸다. 그때 보류로 끝내면 머지된 PR 의 정리가 빠진다
-function mergeLocked(state: StepState, events: VerificationEvent[] | null, kind: Merged["kind"]): MergeOutput | null {
+function mergeLocked(stepContext: StepContext, state: StepState, events: VerificationEvent[] | null, kind: Merged["kind"], carriedBase?: string): MergeOutput | "base-moved" | null {
   const { n, ph, branch } = state.p
   let called = false
   try {
     return withVerificationLock(state.repoDir, branch, (record) => {
       if (!sameEvents(record.events, events)) return null
+      if (carriedBase && remoteBase(stepContext, state) !== carriedBase) return "base-moved"
       record.append(mergeEvent(state.p, "attempt"))
       called = true
       // 머지 호출 중에 큐가 끝나도 다음 큐가 머지됐는지 보고 after-queue 를 이어 한다
@@ -515,7 +519,7 @@ function mergeLocked(state: StepState, events: VerificationEvent[] | null, kind:
       return output
     })
   } catch (error) {
-    if (called) throw error
+    if (called || error instanceof Stop) throw error
     return holdWith(state, [verificationReason(state.p.n, `독립 검증 기록을 잠그거나 쓰지 못해 머지하지 않았다: ${(error as Error).message}`)])
   }
 }

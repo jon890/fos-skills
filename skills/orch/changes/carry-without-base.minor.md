@@ -1,0 +1,1 @@
+- `queue.verification_carry_over.without_base_merge`를 켜면 충돌과 재검증 조건을 확인한 뒤, 기준 브랜치를 합치지 않고 PR의 CI 통과로 앞 독립 검증을 이어 써요.

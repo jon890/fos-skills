@@ -1,7 +1,7 @@
 // 통과한 검증이 지금 HEAD 와 기준 브랜치에서도 유효한지 본다. 이력은 git 메모리 가짜로 만들고, 가짜가 실제 git 과 같은지는 그 계약 테스트가 본다.
 import assert from "node:assert/strict"
 import { chmodSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs"
-import { dirname, join } from "node:path"
+import { dirname, join, relative } from "node:path"
 import { describe, test } from "node:test"
 import type { TestContext } from "node:test"
 import { MemoryGit } from "../../../../../modules/testkit/git-memory.ts"
@@ -9,6 +9,7 @@ import { tempDir } from "../../../../../modules/testkit/temp.ts"
 import { withRun } from "../proc.ts"
 import type { Runner } from "../proc.ts"
 import { judgeVerifiedCommit } from "./commit.ts"
+import type { CommitTarget } from "./commit.ts"
 
 const PLAN = "docs/features/x/tasks/plan-x"
 const CARRY = { paths: [/^src\/auth\//], labels: [] }
@@ -25,6 +26,7 @@ function world(t: TestContext) {
   const w = {
     dir,
     git,
+    invocationDir: dir,
     // .gitattributes 에서 -diff 를 준 파일. 가짜는 이 속성을 다루지 않아 패치의 줄 자리에 실제 git 의 답을 넣는다
     noDiff: "",
     docsGlobs: undefined as string[] | undefined,
@@ -64,32 +66,27 @@ function world(t: TestContext) {
       git("update-ref", "refs/heads/feat", git("commit-tree", git("rev-parse", "HEAD^{tree}"), "-p", ours, "-p", theirs, "-m", "main 을 합친다"))
     },
     // broken 이 든 git 명령을 종료 코드 brokenCode 로 끝낸다
-    judge(verified: string, base = "main", broken = "", carry: { paths: RegExp[]; labels: string[] } | null = null, brokenCode = 1) {
+    judge(verified: string, base = "main", broken = "", carry: CommitTarget["carry"] = null, brokenCode = 1) {
       const fetched: string[] = []
       const runner: Runner = (argv, opts = {}) => {
         assert.equal(argv[0], "git", "git 밖의 명령을 부르지 않는다")
         if (broken && argv.includes(broken)) return { code: brokenCode, stdout: "", stderr: "깨졌다\n", timedOut: false }
-        if (argv[3] === "--literal-pathspecs" && argv[4] === "ls-tree" && argv[5] === "-z") {
-          // 메모리 git 의 전체 트리 목록에서 요청한 경로의 항목만 돌려준다.
-          const tree = memory.run(["-C", argv[2], "ls-tree", "-r", "-z", argv[6]], { cwd: opts.cwd })
+        if (argv[3] === "--literal-pathspecs" && argv[4] === "ls-tree") {
+          // 메모리 git 의 전체 트리 목록에서 요청한 폴더 바로 아래의 파일과 폴더를 만든다.
+          const refAt = argv.indexOf("-z") + 1
+          const tree = memory.run(["-C", dir, "ls-tree", "-r", "-z", argv[refAt]], { cwd: opts.cwd })
           if (tree.code !== 0) return tree
-          const blobs = new Map(
-            tree.stdout
-              .split("\0")
-              .filter(Boolean)
-              .map((entry) => [entry.slice(entry.indexOf("\t") + 1), entry]),
-          )
-          const markers = argv.slice(8)
-          const entries = markers.flatMap((file) => {
-            const blob = blobs.get(file)
-            if (blob) return [blob]
-            const children = [...blobs].filter(([name]) => name.startsWith(`${file}/`))
-            if (children.length === 0) return []
-            // 하위 경로를 함께 조회하면 Git 은 이 폴더를 열어 안쪽 파일도 내보낸다.
-            if (markers.some((marker) => marker.startsWith(`${file}/`))) return children.map(([, entry]) => entry)
-            return [`040000 tree ${"0".repeat(40)}\t${file}`]
-          })
-          return { ...tree, stdout: entries.map((entry) => `${entry}\0`).join("") }
+          const prefix = argv.includes("--full-tree") ? "" : relative(dir, argv[2])
+          const folder = [prefix, argv[refAt + 2]?.replace(/\/$/, "")].filter(Boolean).join("/")
+          const rootFolder = folder ? `${folder}/` : ""
+          const entries = new Map<string, string>()
+          for (const entry of tree.stdout.split("\0")) {
+            const file = entry.slice(entry.indexOf("\t") + 1)
+            if (!file || !file.startsWith(rootFolder)) continue
+            const child = rootFolder + file.slice(rootFolder.length).split("/")[0]
+            entries.set(child, child === file ? entry : `040000 tree ${"0".repeat(40)}\t${child}`)
+          }
+          return { ...tree, stdout: [...entries.values()].map((entry) => `${entry}\0`).join("") }
         }
         const done = memory.run(argv.slice(1), { cwd: opts.cwd, env: opts.env })
         if (!w.noDiff || !argv.includes("-U0") || !argv.includes(w.noDiff)) return done
@@ -100,7 +97,7 @@ function world(t: TestContext) {
         mkdirSync(dirname(configFile), { recursive: true })
         writeFileSync(configFile, JSON.stringify({ queue: { docs_glob: w.docsGlobs } }))
       }
-      const got = withRun(runner, () => judgeVerifiedCommit({ repo: dir, head: git("rev-parse", "feat"), base, verified, carry }, (sha) => fetched.push(sha)))
+      const got = withRun(runner, () => judgeVerifiedCommit({ repo: w.invocationDir, head: git("rev-parse", "feat"), base, verified, carry }, (sha) => fetched.push(sha)))
       if (w.docsGlobs) rmSync(configFile)
       return { ...got, fetched }
     },
@@ -504,6 +501,31 @@ describe("검증한 뒤 바뀐 기준 브랜치", () => {
     }
   })
 
+  test("대소문자가 다른 지침과 코덱스 지침, 로컬 지침, 스킬 폴더의 문서도 겹치면 다시 검증한다", (t) => {
+    for (const file of ["agents.md", "Claude.md", "skill.md", "AGENTS.Override.md", "GEMINI.md", "guide.local.md", ".CoDeX/guide.md", "guide.md"]) {
+      const w = world(t)
+      const path = `pkg/docs/${file}`
+      w.docsGlobs = ["**/docs/**"]
+      if (file === "guide.md") {
+        w.base({ "pkg/sKiLl.md": "지침\n" })
+        w.mergeBoth()
+      }
+      const verified = w.commit({ [path]: guide("PR 첫 줄") })
+      w.base({ [path]: guide("기준 첫 줄") })
+      w.stale(verified, OVERLAP)
+    }
+  })
+
+  test("저장소 하위 폴더에서 검증 상태를 물어도 다른 폴더의 스킬 지침을 찾아 재검증한다", (t) => {
+    const w = world(t)
+    w.base({ "docs/pkg/skill.md": "지침\n", "other/a.ts": "1\n" })
+    w.mergeBoth()
+    const verified = w.commit({ "docs/pkg/guide.md": guide("PR 첫 줄") })
+    w.base({ "docs/pkg/guide.md": guide("기준 첫 줄") })
+    w.invocationDir = join(w.dir, "other")
+    w.stale(verified, OVERLAP)
+  })
+
   test("겹쳐서 막으면 기준 브랜치를 합친 커밋으로 검증해야 풀린다고 알리고, 그렇게 검증하면 유효하다", (t) => {
     const w = world(t)
     const verified = w.commit({ "src/a.ts": "a\n2\n3\n" })
@@ -568,6 +590,23 @@ describe("검증한 뒤 바뀐 기준 브랜치", () => {
 describe("앞 통과를 이어 쓰는 설정", () => {
   const DIFFERS = /앞 통과를 이어 쓰지 못한다\. PR 이 더하고 뺀 줄이 검증한 때와 다르거나 글로 비교할 수 없다: /
   const PATHS = /앞 통과를 이어 쓰지 못한다\. 합친 결과에서 PR 이 바꾸는 파일이 검증한 때와 다르다: /
+
+  test("기준 브랜치를 합치지 않는 설정도 위험 경로와 줄 변경, 충돌을 막는다", (t) => {
+    const carry = { ...CARRY, withoutBaseMerge: true } as const
+    for (const [file, pr, base, expected] of [
+      ["src/auth/login.ts", guide("PR 첫 줄"), guide("줄 1", "기준 끝 줄"), /다시 검증하도록 정한 경로/],
+      ["src/a.ts", guide("PR 첫 줄", "PR 끝 줄"), guide("PR 첫 줄"), DIFFERS],
+      ["src/a.ts", guide("PR 첫 줄"), guide("기준 첫 줄"), /충돌하는 파일이 있다/],
+    ] as const) {
+      const w = world(t)
+      w.base({ [file]: guide() })
+      w.mergeBoth()
+      const verified = w.commit({ [file]: pr })
+      w.base({ [file]: base })
+      const got = w.judge(verified, "main", "", carry)
+      assert.ok(got.ok && typeof got.value === "string" && expected.test(got.value), JSON.stringify(got))
+    }
+  })
 
   test("기준 브랜치가 같은 파일의 다른 줄을 바꾸면 합치기 전에는 합치라고 하고, 합친 뒤에는 이어 쓴다", (t) => {
     const w = world(t)

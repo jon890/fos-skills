@@ -20,7 +20,7 @@ import {
 } from "./merge-readiness.ts"
 import { waitText } from "../../../../extensions/work-board/hooks/register.js"
 import { assign, cancel, choice, fail, pass as verified, request, stopped } from "../../tests/fixtures/verification-events.ts"
-import type { FactValues, ReadinessAsk, ReadinessPolicy, ReadinessSnapshot } from "./merge-readiness.ts"
+import type { Facts, FactValues, ReadinessAsk, ReadinessPolicy, ReadinessSnapshot } from "./merge-readiness.ts"
 import type { VerificationEvent } from "./verifications.schema.ts"
 
 const HEAD = "a".repeat(40)
@@ -755,8 +755,11 @@ test("조건 3: 이어 쓸 때는 체크 없는 HEAD, 실패를 허용한 체크
     [[row("claude-review", "SUCCESS")], /success 로 끝난 CI 체크가 없다/],
     [[pass, row("flaky", "FAILURE")], /실패를 허용한 체크가 실패했다\(flaky\)/],
   ] as const) {
-    for (const needsBase of [false, true]) {
-      const snapshot = carriedWith({ checks: { ok: true, value: [...value], head: HEAD } }, needsBase)
+    for (const flags of [{ needsBase: false }, { needsBase: true }, { needsBase: true, withoutBase: OTHER }]) {
+      const snapshot = carriedWith({
+        checks: { ok: true, value: [...value], head: HEAD },
+        verificationCommit: { ok: true, value: { base: "main", files: ["src/a.ts"], ...flags } },
+      })
       const [reason, ...rest] = judgeReadiness(snapshot, { ...CARRY, allowFail: ["flaky"] }, { ...full, mergesBase: true }).reasons
       assert.deepEqual([reason?.code, rest], ["verification-stale", []], JSON.stringify(value))
       assert.match(reason.text, why)
@@ -770,6 +773,43 @@ test("조건 3: 이어 쓸 때는 체크 없는 HEAD, 실패를 허용한 체크
 test("조건 3: CI 가 실패했거나 아직 돌면 재검증을 안내하지 않고 CI 이유만 낸다", () => {
   assert.deepEqual(codes(carriedWith({ checks: { ok: true, value: [{ ...pass, conclusion: "FAILURE" }], head: HEAD } })), ["ci-failed"])
   assert.deepEqual(codes(carriedWith({ checks: { ok: true, value: [{ name: "Tests", status: "IN_PROGRESS", conclusion: null }], head: HEAD } })), ["ci-pending"])
+})
+
+test("기준 브랜치를 합치지 않는 판정은 PR HEAD 의 CI 가 통과했을 때만 이어 썼다고 알린다", () => {
+  const only: ReadinessAsk = { scope: "light", only: ["verification"] }
+  const snapshot = (checks: Facts["checks"]) =>
+    carriedWith({
+      checks: { ok: true, value: checks, head: HEAD },
+      verificationCommit: { ok: true, value: { base: "main", files: ["src/a.ts"], needsBase: true, withoutBase: "a".repeat(40) } },
+    })
+  assert.match(judgeReadiness(snapshot([pass]), CARRY, only).notes[0], /PR HEAD 의 CI 가 통과했다\. 기준 브랜치를 합친 커밋의 CI 는 확인하지 않았다/)
+  for (const row of [
+    { ...pass, conclusion: "FAILURE" },
+    { ...pass, status: "IN_PROGRESS", conclusion: null },
+  ]) {
+    const judged = judgeReadiness(snapshot([row]), CARRY, only)
+    assert.deepEqual([judged.reasons.map((reason) => reason.code), judged.notes], [["verification-ci"], []])
+  }
+})
+
+test("필수 체크 규칙도 라벨을 보더라도 머지 가능 여부를 확인한 뒤 최신 라벨로 이어 쓰기를 판정한다", () => {
+  const withRules: ReadinessPolicy = {
+    ...CARRY,
+    carryOver: { paths: [], labels: ["security"], withoutBaseMerge: true },
+    requiredRules: [{ label: "full", paths: null, require: ["e2e"] }],
+  }
+  const snapshot = carriedWith({
+    labels: undefined,
+    mergeable: undefined,
+    verificationCommit: { ok: true, value: { base: "main", files: ["src/a.ts"], needsBase: true, withoutBase: "b".repeat(40) } },
+  })
+  const ask: ReadinessAsk = { scope: "full", only: ["ci", "conflict", "verification"] }
+  assert.deepEqual(judgeReadiness(snapshot, withRules, ask).need, ["mergeable"])
+  snapshot.facts.mergeable = { ok: true, value: "MERGEABLE" }
+  assert.deepEqual(judgeReadiness(snapshot, withRules, ask).need, ["labels"])
+  snapshot.facts.labels = { ok: true, value: ["security"], head: HEAD }
+  const judged = judgeReadiness(snapshot, withRules, ask)
+  assert.deepEqual([judged.reasons.map((reason) => reason.code), judged.notes], [["verification-stale"], []])
 })
 
 test("조건 3: 필수 체크가 나타나지 않았거나 건너뛰어 막혔으면 재검증을 안내하지 않고 CI 이유만 낸다", () => {

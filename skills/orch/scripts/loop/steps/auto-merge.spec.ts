@@ -8,7 +8,8 @@ import { MemoryGit } from "../../../../../modules/testkit/git-memory.ts"
 import { tempDir } from "../../../../../modules/testkit/temp.ts"
 import { MemoryGitHub } from "../../../tests/fixtures/github-memory-model.ts"
 import { batchMember, batchRecord, putBatch } from "../../../tests/fixtures/batch-record.ts"
-import { choice, putRecord } from "../../../tests/fixtures/verification-events.ts"
+import { assign, choice, pass, putRecord, request } from "../../../tests/fixtures/verification-events.ts"
+import { overlapGit } from "../../../tests/fixtures/verification-overlap.ts"
 import { cloudRow } from "../../../tests/helpers/cloud-world.ts"
 import { editCloudRecords } from "../../lib/cloud/records.ts"
 import { noticeHead } from "../../../tests/helpers/notice-head.ts"
@@ -210,6 +211,32 @@ function step(t: TestContext, open: OwnPr[], extra: Record<string, unknown> = {}
 }
 
 describe("걸 PR 고르기", () => {
+  test("기준 브랜치를 합치지 않는 설정은 현재 HEAD 의 CI 를 통과하고 위험 라벨이 없는 PR 만 자동 머지 큐에 건다", async (t) => {
+    const build = { ...PASSED[0], name: "build" }
+    for (const { row, labels, queued } of [
+      { row: build, labels: [], queued: [["1"]] },
+      { row: { ...build, conclusion: "FAILURE" }, labels: [], queued: [] },
+      { row: { ...build, status: "IN_PROGRESS", conclusion: null }, labels: [], queued: [] },
+      { row: build, labels: [{ name: "security" }], queued: [] },
+      { row: build, labels: undefined, queued: [] },
+    ]) {
+      const pr = own(1, { rollup: [...PASSED, row] })
+      const w = step(t, [pr], {
+        queue: {
+          auto_merge: true,
+          auto_review: { review_checks: ["test"] },
+          verification_carry_over: { enabled: true, reverify_paths: ["src/auth/**"], reverify_labels: ["security"], without_base_merge: true },
+        },
+      })
+      w.github.state.prs[1].labels = labels
+      putRecord(w.orch, pr.branch, [choice(1), request(1), assign(1), pass(1, HEAD)])
+      w.answerGit(overlapGit(HEAD))
+      await w.tick({ ciNames: new Map([[1, ["test", "build"]]]) })
+      assert.deepEqual(w.queued(), queued, JSON.stringify({ row, labels, queued }))
+      assert.equal(w.github.calls.filter((call) => call.method === "pulls.updateBranch").length, 0)
+    }
+  })
+
   test("통과한 PR 을 걸고 읽은 미해결 스레드 수를 뒤 단계에 넘긴다", async (t) => {
     const w = step(t, [own(1)])
     const { error, threads } = await w.tick()
