@@ -6,7 +6,7 @@ import { utimesSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
 import type { VerificationEvent } from "../core/verifications.schema.ts"
-import { type Row, branches, calls, exists, fx, gone, has, lacks, runSweep, squashMerge, sweepCalls, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
+import { calls, exists, fx, gone, handedOver, has, lacks, runSweep, squashMerge, sweepCalls, worktree, type Row } from "../../tests/fixtures/cleanup-sweep.ts"
 import { assign, cancel, merge, pass, putRecord, request, stopped } from "../../tests/fixtures/verification-events.ts"
 
 const WORKING = ["⏺ 테스트를 고친다.", "✳ Thinking… (12s · esc to interrupt)"]
@@ -56,7 +56,7 @@ describe("끝난 worker 의 남은 프로세스와 PR 없는 워크트리 (사�
     gone(path, out)
   })
 
-  test("PR 이 없고 main 에 없는 커밋이 0 이면 빈 셸 터미널 둘을 닫고 치운다", async () => {
+  test("PR 이 없고 main 에 없는 커밋이 0 이면 사용자가 볼 수 있는 빈 셸은 두고 유예에 맡긴다", async () => {
     const path = worktree("server-economy-followups", { commits: 0 })
     fx.workers = [{ dispatchId: "ctx_e", dispatchStatus: "completed", workerState: "succeeded", agentTerminalHandle: "term_gone", resource: { worktreeId: `x::${path}` } }]
     fx.terminals = [
@@ -69,10 +69,8 @@ describe("끝난 worker 의 남은 프로세스와 PR 없는 워크트리 (사�
     ]
     const out = await runSweep(["--run", "run_x", "--apply"])
     has(out, "PR 없음, 끝난 dispatch")
-    has(calls(), "orca terminal close --terminal term_sh1")
-    has(calls(), "orca terminal close --terminal term_sh2")
-    gone(path, out)
-    assert.ok(!branches().has("server-economy-followups"))
+    lacks(calls(), "terminal close")
+    handedOver(path, out)
   })
 
   test("PR 이 없어도 끝난 worker 의 터미널 화면이 작업 중이면 남긴다", async () => {

@@ -127,15 +127,6 @@ export function specsKept(s: Sweep, pr: Pr | null): boolean {
   return pending !== null
 }
 
-// PR 이 머지되지 않은 워크트리의 가장 최근 dispatch 가 성공으로 끝나지 않았으면(띄우기 실패, 멈춤, 실패 보고, 버림) 지시서를 남긴다. 남기면 true 다.
-// 같은 지시서로 다시 띄우게 하려는 것이다. 워크트리가 없어진 뒤에는 「워크트리 없는 지시서」 의 기한(cleanup.specs_days)을 따른다
-export function unsuccessfulKept(s: Sweep, rows: WorkerRow[]): boolean {
-  if (!s.specsDir) return false
-  const ended = unsuccessfulEnd(rows)
-  if (ended) s.log(`  지시서 남김: dispatch ${ended.dispatch} 가 ${ended.why}(${ended.detail}). 워크트리는 치우고, 다시 띄울 때 같은 지시서를 쓴다`)
-  return ended !== null
-}
-
 function followupPending(repo: string, pr: Pr): string | null {
   try {
     return peekFollowups(repo).some((f) => f.pr === Number(pr.number) && !f.done_at) ? `PR #${pr.number} 의 배포 뒤 할 일이 남았다` : null

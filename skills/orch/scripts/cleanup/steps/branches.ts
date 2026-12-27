@@ -3,7 +3,7 @@ import type { StepContext, StepResult, StepState } from "./context.ts"
 import { deleteBranch } from "../../lib/cleanup/delete-branch.ts"
 import { branchTip, deleteRemote, longLivedReason, mergeCommits, merged, openHeadReason, openHeadsNow, protectedReason, remotePlan, unpushed } from "./prs.ts"
 import type { RemotePlan } from "./prs.ts"
-import { git, lines } from "./shared.ts"
+import { BY_PR, git, lines } from "./shared.ts"
 import { allLaunches } from "../../lib/launch/launched.ts"
 
 // 브랜치를 지우고 결과를 낸다. 남겼으면 false 다. git 이 거절한 것은 `git branch -D` 를 쓸 때처럼 실패 줄로 낸다
@@ -44,6 +44,11 @@ function sweepBranches(repo: string, args: Args, checkedOut: Set<string>, worker
     }
     const m = merged(repo, branch, args.base)
     if (!m.ok) continue
+    // 유예 없이 지우는 것은 기준 브랜치로 머지한 PR 의 브랜치뿐이다. 나머지는 주인 없는 것의 판정(orphans.ts)이 하루를 기다렸다 지운다
+    if (m.why !== BY_PR || m.pr?.baseRefName !== args.base) {
+      if (!args.orphans) log(`건너뜀 브랜치 ${branch}: ${m.why}. 바로 지우지 않고 주인 없는 것의 판정(--orphans)에 맡긴다`)
+      continue
+    }
     const lost = unpushed(repo, branch, args.base, m.mergedHead, m.mergedHead === null)
     if (lost) {
       log(`건너뜀 브랜치 ${branch}: 원격에 없는 커밋 ${lost > 0 ? lost : "확인 실패"}`)

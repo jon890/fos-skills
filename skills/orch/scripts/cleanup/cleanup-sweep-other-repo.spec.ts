@@ -1,18 +1,19 @@
-// 루프가 꺼진 다른 저장소의 정리(cleanup sweep --other-repo)를 본다. 판정하고 기록하고 알리기만 하고 아무것도 지우지 않는다.
+// 루프가 꺼진 다른 저장소의 정리(cleanup sweep --other-repo)를 본다. 판정하고 기록하고, 지울 예정으로 적은 것을 다음 차례에 지우고, 알린다.
 // fx.repo 가 루프가 꺼진 저장소다. 실제 Orca, gh, lsof, Docker 와 다른 저장소는 건드리지 않는다.
 
 import assert from "node:assert/strict"
-import { rmSync, writeFileSync } from "node:fs"
+import { renameSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { beforeEach, describe } from "node:test"
 import { test } from "../../tests/helpers/repo-path-test.ts"
-import { branches, calls, exists, fx, git, has, inWorld, lacks, makeRepo, runSweep, runSweepFull, squashMerge, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
+import { REMOVE, branches, callIn, calls, exists, fx, git, has, hook, inWorld, lacks, makeRepo, runSweep, runSweepFull, squashMerge, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
 import { OrcaRuns } from "../../tests/fixtures/orca-runs.ts"
 import { orphanGit } from "../../tests/fixtures/orphan-git.ts"
 import { ProcessTable } from "../../tests/fixtures/process-table.ts"
-import { ageTemps, answerNotPushed, commitIn, plainTemp } from "../../tests/fixtures/temp-worktrees.ts"
-import { GRACE_MS, loadEntries, saveEntries } from "../lib/cleanup/orphan-record.ts"
-import { loopFile } from "../lib/coordinator/loop.ts"
+import { ageOrphans, ageTemps, answerNotPushed, beforeConfirm, commitIn, orphanConfig, plainTemp } from "../../tests/fixtures/temp-worktrees.ts"
+import { loadEntries } from "../lib/cleanup/orphan-record.ts"
+import { loopFile, registerRun } from "../lib/coordinator/loop.ts"
+import { sendRemovedNotice } from "../lib/cleanup/orphan-removed.ts"
 import { saveText } from "../lib/fs.ts"
 import { dedicatedFolder } from "../lib/cleanup/orphan-repos.ts"
 
@@ -45,7 +46,7 @@ const loopIn = (repo: string, pid: number) =>
 
 function merged(name: string): string {
   const path = worktree(name)
-  squashMerge(name, path)
+  squashMerge(name, path, false)
   return path
 }
 
@@ -56,22 +57,13 @@ function leftover(name: string): string {
   return path
 }
 
-// 기록의 처음 시각을 유예 앞으로 당긴다
-function age(): void {
-  inWorld(() => {
-    const all = loadEntries(fx.repo)
-    for (const entry of Object.values(all)) entry.first_seen = new Date(Date.now() - GRACE_MS - 1000).toISOString()
-    saveEntries(fx.repo, all)
-  })
-}
-
 describe("루프가 꺼진 다른 저장소의 정리", () => {
-  test("유예가 지난 깨끗한 워크트리는 지울 예정으로 적기만 하고 워크트리, 브랜치, 등록을 남긴다", async () => {
+  test("유예가 지난 깨끗한 워크트리는 그 차례에는 지울 예정으로 적기만 하고 워크트리, 브랜치, 등록을 남긴다", async () => {
     const path = merged("done")
     const before = git("-C", fx.repo, "worktree", "list", "--porcelain")
     await sweep()
     assert.equal(entries()[path].would_delete_at, undefined)
-    age()
+    ageOrphans()
     const out = await sweep()
     has(out, `주인 없음 지울 예정 ${path}`)
     assert.ok(entries()[path].would_delete_at)
@@ -90,7 +82,7 @@ describe("루프가 꺼진 다른 저장소의 정리", () => {
     const path = leftover("left")
     await sweep()
     assert.deepEqual(orca.sent, [])
-    age()
+    ageOrphans()
     has(await sweep(), "주인 없음 알림: 1개")
     assert.equal(orca.sent.length, 1)
     assert.equal(orca.sent[0].run, "run_loop")
@@ -183,7 +175,7 @@ describe("--other-repo 의 거절과 멈춤", () => {
   test("판정과 알림 사이에 대상의 루프가 켜지면 알리지 않고, 처음 본 시각과 알린 시각은 그 루프가 이어 쓴다", async () => {
     const path = leftover("left")
     await sweep()
-    age()
+    ageOrphans()
     const seen = entries()[path].first_seen
     // 알림을 보낼 곳을 찾는 조회 사이에 루프가 켜진다
     const answer = fx.answers.get(join(fx.bin, "orca"))!
@@ -204,7 +196,7 @@ describe("폴더가 사라진 워크트리 등록", () => {
     const path = merged("gone")
     rmSync(path, { recursive: true, force: true })
     await sweep()
-    age()
+    ageOrphans()
     const out = await sweep()
     has(out, "주인 없음 지울 예정 branch:gone")
     has(git("-C", fx.repo, "worktree", "list", "--porcelain"), path)
@@ -214,7 +206,7 @@ describe("폴더가 사라진 워크트리 등록", () => {
     const path = worktree("gone")
     rmSync(path, { recursive: true, force: true })
     await sweep()
-    age()
+    ageOrphans()
     await sweep()
     assert.equal(orca.sent.length, 1)
     has(orca.sent[0].body, `worktree remove ${path} || true; } && `)
@@ -233,10 +225,187 @@ describe("폴더가 사라진 워크트리 등록", () => {
   test("대상의 루프가 켜져 등록을 prune 해도 처음 본 시각이 이어진다", async () => {
     rmSync(worktree("gone"), { recursive: true, force: true })
     await sweep()
-    age()
+    ageOrphans()
     const seen = entries()["branch:gone"].first_seen
     await runSweep(["--orphans", "--apply"])
     lacks(git("-C", fx.repo, "worktree", "list", "--porcelain"), "gone")
     assert.equal(entries()["branch:gone"].first_seen, seen)
+  })
+})
+
+describe("루프가 꺼진 저장소의 삭제", () => {
+  // 하루가 지나 지울 예정으로 적힌 데까지. 다음 차례가 지운다
+  async function planned(...keys: string[]): Promise<void> {
+    await sweep()
+    ageOrphans()
+    ageTemps()
+    await sweep()
+    for (const key of keys) assert.ok(entries()[key]?.would_delete_at, `${key} ${JSON.stringify(entries()[key])}`)
+  }
+  const registered = () => git("-C", fx.repo, "worktree", "list", "--porcelain")
+  // 멈춘 루프가 남긴 loop.json. 루프는 없고 메인만 살아 있는 저장소다
+  const stoppedLoop = (state: Record<string, unknown>) => inWorld(() => saveText(loopFile(fx.repo), JSON.stringify({ pid: 999, alive_at: "2026-12-01T00:00:00Z", ...state })))
+  const removedNotices = () => orca.sent.filter((message) => message.subject.includes("ORPHAN-REMOVED"))
+  const plainBranch = (name: string) => (git("-C", fx.repo, "branch", name, "origin/main"), `branch:${name}`)
+
+  test("메인이 없으면 알리지 않고 워크트리와 브랜치를 지운다. 메인이 아니라고 거절하지 않는다", async () => {
+    const path = merged("done")
+    await planned(path)
+    const out = await sweep()
+    has(out, `주인 없음 지움 ${path}`)
+    lacks(out, "NOT-MAIN")
+    lacks(registered(), path)
+    assert.ok(!branches().has("done"))
+    assert.deepEqual(removedNotices(), [])
+    // 받을 곳이 없던 것을 뒤에 온 메인에게 보내지 않는다
+    stoppedLoop({ bound_run: orca.coordinator("run_main") })
+    await sweep()
+    assert.deepEqual(removedNotices(), [])
+  })
+
+  for (const [name, set] of Object.entries({
+    "루프가 죽었고 메인이 등록돼 있으면": () => inWorld(() => registerRun(fx.repo, orca.coordinator("run_main"), null)),
+    "loop stop 으로 등록이 지워졌어도 남은 loop.json 의 메인이 살아 있으면": () => stoppedLoop({ bound_run: "run_ended", run: orca.coordinator("run_main") }),
+  })) {
+    test(`${name} 지운 것을 되살리는 명령과 함께 한 번 알린다`, async () => {
+      const path = merged("done")
+      const tip = git("-C", fx.repo, "rev-parse", "refs/heads/done")
+      const key = plainBranch("plain")
+      set()
+      await planned(path, key)
+      await sweep()
+      assert.equal(removedNotices().length, 1)
+      const [{ run, body }] = removedNotices()
+      assert.equal(run, "run_main")
+      has(body, `저장소 ${fx.repo}\n`)
+      has(body, path)
+      has(body, `branch done ${tip}`)
+      has(body, "branch plain ")
+      await sweep()
+      assert.equal(removedNotices().length, 1)
+    })
+  }
+
+  test("루프가 멈췄고 메인도 끝났으면 알리지 않고 지운다", async () => {
+    const key = plainBranch("plain")
+    stoppedLoop({ bound_run: "run_ended", run: "run_ended" })
+    await planned(key)
+    await sweep()
+    assert.ok(!branches().has("plain"))
+    assert.deepEqual(removedNotices(), [])
+  })
+
+  test("메인이 살아 있는지 조회하지 못하면 지우지 않는다", async () => {
+    const key = plainBranch("plain")
+    stoppedLoop({ bound_run: "run_main" })
+    await planned(key)
+    orca.runListFails = true
+    has(await sweep(), "주인 없음 삭제 멈춤: 지운 것을 알릴 메인 코디네이터를 확인하지 못했다")
+    assert.ok(branches().has("plain"))
+    orca.runListFails = false
+    await sweep()
+    assert.ok(!branches().has("plain"))
+  })
+
+  test("지운 것을 보내지 못했으면 다음 차례가 한 번만 다시 보낸다", async () => {
+    const key = plainBranch("plain")
+    stoppedLoop({ bound_run: orca.coordinator("run_main") })
+    await planned(key)
+    orca.refuses.add("run_main")
+    has(await sweep(), "주인 없음 알림 실패")
+    assert.ok(!branches().has("plain"))
+    assert.deepEqual(removedNotices(), [])
+    orca.refuses.clear()
+    await sweep()
+    await sweep()
+    assert.equal(removedNotices().length, 1)
+    has(removedNotices()[0].body, "branch plain ")
+  })
+
+  test("보내지 못한 채 그 저장소의 루프가 켜지면 그 루프의 Run 이 이어 받는다", async () => {
+    const key = plainBranch("plain")
+    stoppedLoop({ bound_run: orca.coordinator("run_main") })
+    await planned(key)
+    orca.refuses.add("run_main")
+    await sweep()
+    const sent: (string | null)[] = []
+    const send = (_kind: string, _pr: unknown, body: string, run: string | null) => {
+      has(body, "branch plain ")
+      sent.push(run)
+    }
+    const notify = () => inWorld(() => sendRemovedNotice(fx.repo, "run_own", send as Parameters<typeof sendRemovedNotice>[2]))
+    assert.deepEqual([await notify(), await notify()], [1, 0])
+    assert.deepEqual(sent, ["run_own"])
+  })
+
+  for (const nth of [1, 2, 3]) {
+    test(`${nth}번째 직전 확인 앞에 그 저장소의 루프가 켜지면 멈춘다`, async () => {
+      const path = merged("done")
+      await planned(path)
+      const confirms = beforeConfirm(nth, () => loopIn(fx.repo, 900_004_300))
+      const out = await sweep()
+      assert.equal(confirms(), nth, out)
+      has(out, "주인 없음 삭제 멈춤: 루프가 돈다")
+      exists(path, out)
+      assert.ok(branches().has("done"))
+    })
+  }
+
+  test("그 저장소의 cleanup.orphan.delete 가 거짓이면 지우지 않고 기록만 한다", async () => {
+    const path = merged("done")
+    await planned(path)
+    orphanConfig({ delete: false })
+    const out = await sweep()
+    exists(path, out)
+    has(out, "주인 없음 지우지 않고 기록만 한다: 설정 cleanup.orphan.delete 가 false 다")
+  })
+
+  test("그 저장소의 before-cleanup 이 거절하면 남긴다", async () => {
+    const path = merged("done")
+    await planned(path)
+    hook("before-cleanup", 10, "저장소가 남긴다")
+    const out = await sweep()
+    exists(path, out)
+    assert.match(entries()[path].blocked!, /저장소가 남긴다/)
+  })
+
+  test("기한이 지났으면 넘겼다고 내고, --at-least-one 이면 하나는 지운다", async () => {
+    const keys = [plainBranch("one"), plainBranch("two")]
+    await planned(...keys)
+    const late = [...OPTIONS, "--until", String(Date.now() - 1)]
+    const left = () => ["one", "two"].filter((name) => branches().has(name)).length
+    has(await table.within(() => runSweep(late)), `ORPHAN-DEFERRED ${fx.repo}: `)
+    assert.equal(left(), 2)
+    has(await table.within(() => runSweep([...late, "--at-least-one"])), `ORPHAN-DEFERRED ${fx.repo}: `)
+    assert.equal(left(), 1)
+  })
+
+  test("폴더만 지워 등록이 남은 워크트리는 그 등록과 브랜치만 지운다. 옮긴 저장소의 옛 등록은 남아 되살릴 수 있다", async () => {
+    const path = merged("gone")
+    const moved = worktree("moved")
+    const aside = join(fx.tmp, "aside")
+    renameSync(moved, aside)
+    rmSync(path, { recursive: true, force: true })
+    await planned("branch:gone")
+    has(await sweep(), "주인 없음 지움 branch:gone")
+    assert.ok(!branches().has("gone"))
+    lacks(registered(), path)
+    has(registered(), moved)
+    assert.ok(branches().has("moved"))
+    assert.deepEqual(
+      fx.gitCalls.filter((call) => call.includes("worktree prune")),
+      [],
+    )
+    renameSync(aside, moved)
+    assert.equal(git("-C", moved, "rev-parse", "--abbrev-ref", "HEAD"), "moved")
+  })
+
+  test("remove-worktree 의 --other-repo 는 다른 저장소를 맡은 루프가 부르지 않으면 거절한다", async () => {
+    const path = merged("done")
+    table.add(process.pid, "node remove-worktree.ts", 1)
+    const done = await table.within(() => callIn(REMOVE, [path, "--other-repo"]))
+    assert.notEqual(done.status, 0)
+    has(done.stderr, "다른 저장소를 맡은 루프만 부른다")
+    exists(path)
   })
 })

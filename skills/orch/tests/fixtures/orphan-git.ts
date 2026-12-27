@@ -82,6 +82,8 @@ export function orphanGit(fake: MemoryGit): OrphanGit {
       const given = rest.at(-1)!
       const target = real(isAbsolute(given) ? given : join(cwd, given))
       if (state.locks.has(target)) return failed(128, "fatal: cannot remove a locked working tree\n")
+      // 폴더가 이미 없으면 실제 git 은 상태를 보지 않고 등록만 지운다(2.43 으로 확인). 가짜는 추적 파일이 모두 지워진 것으로 본다
+      if (!existsSync(target)) return base([...lead, "worktree", "remove", "--force", given], call)
       return passed()
     }
 

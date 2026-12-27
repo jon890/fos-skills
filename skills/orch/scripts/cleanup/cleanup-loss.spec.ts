@@ -17,6 +17,7 @@ import {
   has,
   inWorld,
   lacks,
+  launched,
   remoteBranches,
   runSweep,
   save,
@@ -348,7 +349,8 @@ describe("머지된 PR 과 열린 PR 이 함께 쓰는 브랜치", () => {
   function mergedBranch(name: string, keepWorktree: boolean): string {
     const path = worktree(name)
     fx.prs[name] = ["MERGED", git("-C", path, "rev-parse", "HEAD")]
-    if (!keepWorktree) git("-C", fx.repo, "worktree", "remove", path)
+    if (keepWorktree) launched(path)
+    else git("-C", fx.repo, "worktree", "remove", path)
     return path
   }
 

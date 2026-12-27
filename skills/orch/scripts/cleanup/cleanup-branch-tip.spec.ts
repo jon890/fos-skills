@@ -6,7 +6,7 @@ import assert from "node:assert/strict"
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe } from "node:test"
-import { branches, callIn, fx, git, has, inWorld, lacks, remoteBranches, runSweep, save, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
+import { branches, callIn, fx, git, has, inWorld, lacks, launched, remoteBranches, runSweep, save, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
 import { orphanGit } from "../../tests/fixtures/orphan-git.ts"
 import { test } from "../../tests/helpers/repo-path-test.ts"
 import { deleteBranch } from "../lib/cleanup/delete-branch.ts"
@@ -156,7 +156,7 @@ describe("로컬 브랜치를 지우지 못한 정리", () => {
   })
 
   test("워크트리를 지우면서 남긴 브랜치도 원격 브랜치를 남긴다", async () => {
-    const path = worktree("feat-tree")
+    const path = launched(worktree("feat-tree"))
     fx.prs["feat-tree"] = ["MERGED", git("-C", path, "rev-parse", "HEAD")]
     const made = lateCommit("feat-tree", "after", (args) => args.includes("worktree") && args.includes("remove") && args.includes(path))
     const out = await runSweep(["--apply"])

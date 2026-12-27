@@ -74,8 +74,15 @@ export type Entry = Partial<OrphanInfo> & {
   fingerprint?: string
   // ORPHAN-KEPT 로 알린 시각. 있으면 다시 알리지 않는다
   notified_at?: string
-  // 지울 예정으로 적은 시각
+  // 지울 예정으로 적은 시각. auto_since 가 없으면 지우지 않던 버전이 적은 것이라 쓰지 않는다
   would_delete_at?: string
+  // 스스로 지우는 버전이 모름이 아닌 판정으로 처음 본 시각. 유예는 이때보다 일찍 시작하지 않는다.
+  // 지우지 않던 버전은 이 칸을 모르고 항목을 새로 써서 떨어뜨린다. 그러면 유예를 다시 센다
+  auto_since?: string
+  // 마지막으로 지우려 한 시각. 오래 막힌 것이 다른 것의 차례를 막지 않게 순서를 정할 때 쓴다
+  tried_at?: string
+  // 지우려다 막힌 이유(저장소 핸들러의 거부, 삭제 실패). 다음 시도가 막히지 않으면 지운다
+  blocked?: string
 }
 
 // 열쇠는 워크트리의 실경로나 `branch:<이름>`

@@ -15,8 +15,6 @@ import { recordLaunch } from "../lib/launch/launched.ts"
 import { queuedSpecPaths } from "./steps/specs.ts"
 import { ownMark } from "../lib/spec/common-document.ts"
 import {
-  type Fixture,
-  type Row,
   branches,
   callIn,
   calls,
@@ -24,6 +22,7 @@ import {
   fx,
   git,
   gone,
+  handedOver,
   has,
   hook,
   inWorld,
@@ -33,6 +32,8 @@ import {
   save,
   squashMerge,
   worktree,
+  type Fixture,
+  type Row,
 } from "../../tests/fixtures/cleanup-sweep.ts"
 
 type Own = { record?: boolean | Row; status?: string; state?: string; otherTerminal?: boolean; detail?: string }
@@ -277,21 +278,30 @@ describe("resume 으로 이은 끝난 worker 의 터미널", () => {
 })
 
 describe("PR 없이 끝난 워크트리", () => {
-  test("앞선 커밋과 변경이 없으면 워크트리, 로컬과 원격 브랜치를 치운다", async () => {
+  test("앞선 커밋과 변경이 없으면 worker 의 터미널을 닫고 dispatch 를 반납한 뒤 유예에 맡긴다", async () => {
     const path = worktree("meas-1", { commits: 0 })
     ownTerminal(path)
     const out = await runSweep(["--run", "run_x", "--apply"])
-    gone(path, out)
-    assert.ok(!branches().has("meas-1"))
+    handedOver(path, out)
+    assert.ok(branches().has("meas-1"))
     has(calls(), "orca terminal close --terminal term_o")
+    has(calls(), "worker-release --dispatch ctx_o")
   })
 
-  test("터미널이 없어도 치운다", async () => {
+  test("유예를 기다리는 동안 사용자가 연 셸은 닫지 않는다", async () => {
+    const path = worktree("meas-shell", { commits: 0 })
+    ownTerminal(path)
+    fx.terminals.push({ handle: "term_user", worktreePath: path })
+    handedOver(path, await runSweep(["--run", "run_x", "--apply"]))
+    lacks(calls(), "terminal close --terminal term_user")
+  })
+
+  test("터미널이 없어도 유예에 맡긴다", async () => {
     const path = worktree("meas-2", { commits: 0, push: false })
     ownTerminal(path)
     fx.terminals = []
     const out = await runSweep(["--run", "run_x", "--apply"])
-    gone(path, out)
+    handedOver(path, out)
   })
 
   test("base 보다 앞선 커밋이 있으면 남기고 이유를 낸다", async () => {
@@ -363,11 +373,11 @@ describe("PR 없이 끝난 워크트리", () => {
     lacks(calls(), 'headRefName: "meas-5"')
   })
 
-  test("failed dispatch 도 끝난 것으로 보고 치운다", async () => {
+  test("failed dispatch 도 끝난 것으로 보고 터미널을 닫는다", async () => {
     const path = worktree("meas-6", { commits: 0, push: false })
     ownTerminal(path, { status: "failed", state: "fenced" })
     const out = await runSweep(["--run", "run_x", "--apply"])
-    gone(path, out)
+    handedOver(path, out)
     has(calls(), "orca terminal close --terminal term_o")
   })
 
@@ -392,7 +402,7 @@ describe("PR 없이 끝난 워크트리", () => {
     exists(path, pending)
     has(pending, "worker 띄우기 대기 중 (resume-wait)")
     writeFileSync(file, JSON.stringify([{ ...row, outcome: { kind: "LAUNCH-WAIT-FAILED", text: "시작 실패" } }]))
-    gone(path, await runSweep(["--run", "run_x", "--apply"]))
+    handedOver(path, await runSweep(["--run", "run_x", "--apply"]))
   })
 
   test("worker 띄우기를 기다리는 워크트리는 터미널을 닫지 않고, 정리하는 사이에 기다리기 시작했거나 detached 여도 남긴다", async () => {
@@ -449,35 +459,22 @@ describe("PR 없이 끝난 워크트리", () => {
     })
   })
 
-  // 성공으로 끝나지 않은 dispatch(띄우기 실패, worker-stop 으로 멈춤, 실패 보고, 버림)는 같은 지시서로 다시 띄운다.
-  // 성공으로 끝난(completed) dispatch 의 지시서만 휴지통으로 옮긴다
-  const ends = [
-    ["agent_readiness", "failed", "failed", "띄우기에 실패했다(agent_readiness)"],
-    ["dispatch_input", "failed", "failed", "띄우기에 실패했다(dispatch_input)"],
-    ["process_stopped", "failed", "stopped", "멈췄다(process_stopped)"],
-    ["settled", "failed", "fenced", "성공으로 끝나지 않았다(settled)"],
-    [undefined, "canceled", "abandoned", "성공으로 끝나지 않았다(canceled/abandoned)"],
-    [undefined, "completed", "succeeded", null],
-  ] as const
-  for (const [detail, status, state, kept] of ends) {
-    test(`커밋 없이 끝난 워크트리는 치우고 성공하지 않은 dispatch 면 지시서를 남긴다: ${status} ${detail ?? state}`, async () => {
-      const name = `meas-end-${status}-${(detail ?? state).replace("_", "-")}`
+  // 이어 띄울 수 있는 동안 지시서도 함께 남긴다. 끝난 지시서는 cleanup.specs_days 뒤에 옮긴다(steps/specs.ts)
+  for (const [status, state] of [
+    ["failed", "stopped"],
+    ["completed", "succeeded"],
+  ]) {
+    test(`커밋 없이 끝난 워크트리를 유예에 맡기면 지시서도 남긴다: ${status}`, async () => {
+      const name = `meas-end-${status}`
       const path = worktree(name, { commits: 0, push: false })
       const specs = join(fx.repo, ".orch/specs")
       mkdirSync(specs, { recursive: true })
       const spec = join(specs, `spec-${name}.md`)
       writeFileSync(spec, `브랜치: \`${name}\`\n`)
-      ownTerminal(path, { status, state, ...(detail ? { detail } : {}), record: { spec } })
-      const trash = join(fx.tmp, `trash-${name}`)
-      const out = await runSweep(["--run", "run_x", "--specs-dir", ".orch/specs", "--trash", trash, "--apply"])
-      gone(path, out)
-      assert.equal(existsSync(spec), kept !== null, out)
-      if (kept) has(out, `지시서 남김: dispatch ctx_o 가 ${kept}`)
-      else {
-        lacks(out, "지시서 남김")
-        // 지시서는 바로 지우지 않고 휴지통으로 옮긴다
-        assert.ok(existsSync(join(trash, ".orch", "specs", `spec-${name}.md`)), out)
-      }
+      ownTerminal(path, { status, state, record: { spec } })
+      const out = await runSweep(["--run", "run_x", "--specs-dir", ".orch/specs", "--apply"])
+      handedOver(path, out)
+      exists(spec, out)
     })
   }
 
@@ -542,11 +539,11 @@ describe("PR 없이 끝난 워크트리", () => {
     const path = worktree("meas-13", { commits: 0, push: false })
     ownTerminal(path, { status: "abandoned", state: "fenced" })
     relaunchHold(`${path}-other`, new Date())
-    gone(path, await runSweep(["--run", "run_x", "--apply"]))
+    handedOver(path, await runSweep(["--run", "run_x", "--apply"]))
     const broken = worktree("meas-14", { commits: 0, push: false })
     ownTerminal(broken, { status: "abandoned", state: "fenced" })
     relaunchHold(broken, new Date(), '{"dispatch": "ctx_o", "worktree":')
-    gone(broken, await runSweep(["--run", "run_x", "--apply"]))
+    handedOver(broken, await runSweep(["--run", "run_x", "--apply"]))
   })
 
   test("24시간이 지난 보존 표시는 듣지 않는다", async () => {
@@ -554,15 +551,15 @@ describe("PR 없이 끝난 워크트리", () => {
     ownTerminal(path, { status: "abandoned", state: "fenced" })
     relaunchHold(path, new Date(Date.now() - 25 * 60 * 60 * 1000))
     const out = await runSweep(["--run", "run_x", "--apply"])
-    gone(path, out)
+    handedOver(path, out)
   })
 
-  test("dry-run 은 치울 것만 낸다", async () => {
+  test("dry-run 은 터미널을 닫지 않는다", async () => {
     const path = worktree("meas-10", { commits: 0, push: false })
     ownTerminal(path)
     const out = await runSweep(["--run", "run_x"])
-    exists(path, out)
-    has(out, "worktree 와 로컬 브랜치를 지울 것 meas-10")
+    handedOver(path, out)
+    has(out, "터미널을 닫을 것 term_o")
     lacks(calls(), "terminal close")
   })
 })

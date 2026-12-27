@@ -24,6 +24,7 @@ import { prepareSession } from "./steps/cli.ts"
 import { forgetLookups } from "./steps/prs.ts"
 import { forgetReleased } from "./steps/terminals.ts"
 import { withRun } from "../lib/proc.ts"
+import { defaultBase } from "../lib/git.ts"
 import { allLaunches } from "../lib/launch/launched.ts"
 import { writeFileSync } from "node:fs"
 import { join } from "node:path"
@@ -58,6 +59,7 @@ async function sweepRepo(repo: string, args: Args, workers: WorkerRow[], termina
   if (args.otherRepo) {
     markStage("orphans")
     Object.assign(state, await cleanupOrphans(ctx, state))
+    if (state.report.removed.length) await fireAfterCleanup(ctx, state, defaultBase(repo) ?? args.base, null)
     return
   }
   markStage("prepare")
@@ -81,11 +83,14 @@ async function sweepRepo(repo: string, args: Args, workers: WorkerRow[], termina
   Object.assign(state, await cleanupFeedback(ctx, state))
   markStage("docker")
   Object.assign(state, await cleanupDocker(ctx, state))
-  if (!ctx.args.apply) return
+  if (ctx.args.apply) await fireAfterCleanup(ctx, state, args.base, args.run)
+}
+
+async function fireAfterCleanup({ repo, log }: StepContext, { report }: StepState, base: string, run: string | null): Promise<void> {
   markStage("after-cleanup")
   try {
     // 실패와 시간 초과는 HOOK-FAIL 줄만 남긴다. 정리의 2 는 사용법 오류와 저장소 조회 실패를 뜻한다.
-    await fire("after-cleanup", { removed: state.report.removed, skipped: state.report.skipped }, { repo, base: ctx.args.base, run: args.run, out: log })
+    await fire("after-cleanup", { removed: report.removed, skipped: report.skipped }, { repo, base, run, out: log })
   } catch (e) {
     process.stderr.write(`cleanup-sweep: after-cleanup 을 내지 못했다: ${(e as Error)?.message ?? String(e)}\n`)
   }

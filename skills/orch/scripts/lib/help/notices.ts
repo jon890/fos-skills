@@ -235,6 +235,7 @@ export const NOTICE_NEXT: NextRule[] = [
     /^TEMP-WORKTREE-KEPT /,
     "까닭마다 묶인 임시 워크트리를 하나씩 본다. 쓰지 않는 것은 본문의 버리기 명령으로 사라질 것을 보고 사용자에게 확인받은 뒤에만 `--confirm` 을 붙인다. 계속 쓸 것은 남기기 명령으로 표시한다. 그대로 두면 하루 뒤 다시 온다",
   ],
+  [/^ORPHAN-REMOVED /, "이 저장소의 루프가 꺼진 동안 다른 저장소의 루프가 지웠다. 필요한 브랜치면 본문의 되살리기 명령을 실행한다. 스스로 지우지 않게 하려면 `cleanup.orphan.delete` 를 false 로 둔다"],
   [/^LEGACY-NOTICE /, "옛 루프가 전하지 못한 알림이다. 아직 유효한 것만 처리한다"],
   // 기록과 모델
   [/^NIGHT-LOG /, "`orch night morning`"],

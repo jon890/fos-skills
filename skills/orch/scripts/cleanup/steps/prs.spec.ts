@@ -21,9 +21,11 @@ import {
   fx,
   git,
   gone,
+  handedOver,
   has,
   inWorld,
   lacks,
+  launched,
   remoteBranches,
   route,
   runSweep,
@@ -242,12 +244,12 @@ describe("기준 브랜치를 받지 못한 회차", () => {
     has(out, "origin/main 을 받지 못해")
   })
 
-  test("다음 회차에 받으면 다시 판단해 지운다", async () => {
+  test("다음 회차에 받으면 다시 판단해 유예에 맡긴다", async () => {
     const path = freshGoneBranch("feat-next")
     const restore = failFetch(() => true)
     exists(path, await runSweep(["--apply"]))
     restore()
-    gone(path, await runSweep(["--apply"]))
+    handedOver(path, await runSweep(["--apply"]))
   })
 
   test("전체 fetch 만 실패하고 기준 브랜치는 받았으면 그 회차에 판단한다", async () => {
@@ -255,11 +257,11 @@ describe("기준 브랜치를 받지 못한 회차", () => {
     failFetch((args) => args.at(-1) !== BASE_REF)
     const out = await runSweep(["--apply"])
     lacks(out, STALE)
-    gone(path, out)
+    handedOver(path, out)
   })
 
   test("PR 로 머지를 확인한 워크트리는 지금처럼 지운다", async () => {
-    const path = worktree("feat-pr")
+    const path = launched(worktree("feat-pr"))
     fx.prs["feat-pr"] = ["MERGED", git("-C", path, "rev-parse", "HEAD")]
     failFetch(() => true)
     gone(path, await runSweep(["--apply"]))
@@ -487,14 +489,14 @@ describe("열린 PR 의 base 목록이 잘린 저장소", () => {
     fx.ghFailOn = ["baseRefName,headRefName,headRefOid"]
   })
 
-  test("이름마다 물어 열린 PR 의 base 면 남기고 아니면 치운다", async () => {
+  test("이름마다 물어 열린 PR 의 base 면 그 이유로 남긴다", async () => {
     const parent = freshGoneBranch("parent")
     const plain = freshGoneBranch("plain")
     fx.openBases = ["parent"]
     const out = await runSweep(["--apply"])
     exists(parent, out)
     has(out, "다른 열린 PR 의 base 이거나 조회 실패 (parent)")
-    gone(plain, out)
+    handedOver(plain, out)
   })
 
   test("이름마다 묻는 조회도 실패하면 남긴다", async () => {

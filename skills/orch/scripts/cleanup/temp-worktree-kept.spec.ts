@@ -130,6 +130,22 @@ describe("REQ13: TEMP-WORKTREE-KEPT", () => {
     assert.equal(await notify([]), 0)
   })
 
+  test("before-cleanup 이 거절해 지우지 못한 것은 하루 뒤 까닭과 함께 알린다", async () => {
+    const path = recordTemp(temp("temp-a"))
+    fx.prViews["7"] = { state: "MERGED" }
+    hook("before-cleanup", 10, "배포 확인 전이다")
+    await judge()
+    await judge()
+    const sent: Sent[] = []
+    assert.equal(await notify(sent), 0)
+    ageTemps()
+    await judge()
+    assert.equal(await notify(sent), 1)
+    has(sent[0].text, "[지우려다 막혔다]")
+    has(sent[0].text, `- ${path}`)
+    has(sent[0].text, "저장소 핸들러 거부 (배포 확인 전이다)")
+  })
+
   test("하루 넘게 사용 중인 것은 알린다", async () => {
     fx.held = [temp("temp-a")]
     await judge()

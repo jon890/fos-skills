@@ -98,8 +98,11 @@ export type CollectInput = {
   now?: number
   // 앞 판정에서 끊긴 것으로 본 dispatch. Orca 목록에서 사라져도 이어받아 끝난 것으로 보지 않게 함께 확인한다
   cutBefore?: (key: string) => readonly string[]
-  // 이 대상만 본다(cleanup discard)
+  // 이 대상만 본다(cleanup discard, orphan-delete.ts)
   only?: { path?: string; branch?: string }
+  // 판정한 뒤 지우기 직전의 확인(orphan-delete.ts). only 와 함께 쓴다. 커밋이 어디에 있는지는 원격에 다시 묻지 않고 끝 커밋이 판정 때와 같은지만 본다.
+  // 오래 쓰는 브랜치는 only 여도 뺀다
+  recheck?: { tip: string }
   // 폴더가 사라진 워크트리의 브랜치를 워크트리 없는 브랜치의 조건으로 판정한다. prune 하지 않는 다른 저장소(--other-repo)에서 쓴다
   missingAsBranch?: boolean
   // 저장소 폴더 안의 `verify-` 워크트리를 건너뛴다. 쓰는 중인지 알 수 없는 다른 저장소(--other-repo)에서 쓴다
@@ -224,7 +227,7 @@ export function statusEntries(out: string): { line: string; path: string }[] {
   return entries
 }
 
-export async function collectOrphans({ repo, base, allWorkers, now = Date.now(), cutBefore = () => [], only, missingAsBranch = false, skipVerify = false }: CollectInput): Promise<Collected> {
+export async function collectOrphans({ repo, base, allWorkers, now = Date.now(), cutBefore = () => [], only, recheck, missingAsBranch = false, skipVerify = false }: CollectInput): Promise<Collected> {
   const worktrees = listWorktrees(repo)
   if (!worktrees?.length) return { ok: false, reason: "git worktree 목록을 읽지 못했다" }
   const [main, ...others] = worktrees
@@ -232,7 +235,7 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
   const branches = git(repo, "for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads")
   if (branches.code !== 0) return { ok: false, reason: "로컬 브랜치 목록을 읽지 못했다" }
 
-  const excluded = (branch: string) => branch === base || branch.startsWith("release/") || (!only && longLivedReason(repo, branch, base) !== null)
+  const excluded = (branch: string) => branch === base || branch.startsWith("release/") || ((!only || recheck !== undefined) && longLivedReason(repo, branch, base) !== null)
   const used = new Set(worktrees.map((w) => w.branch))
   // rebase 중인 워크트리는 detached 로 보이지만 그 브랜치를 쓰고 있다
   const rebasing = new Set<string>()
@@ -439,8 +442,9 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
       if (temp) {
         // stash 는 저장소에 남아 워크트리를 지워도 사라지지 않는다
         checks.stash = PASS
-        const got = heads()
-        if (!got.ok) checks.commits = unknown(got.reason)
+        const got = recheck ? null : heads()
+        if (!got) checks.commits = tipCheck(tip, recheck!.tip)
+        else if (!got.ok) checks.commits = unknown(got.reason)
         else {
           const local = localCommits(repo, path!, temp.record?.on_remote ? temp.record.sha : null)
           Object.assign(temp, { left: local.left, rest: local.rest })
@@ -451,7 +455,7 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
         }
       } else {
         checks.stash = stashCheck(stashes, branch)
-        checks.commits = commitsCheck(repo, base, branch, tip, prs, fetched)
+        checks.commits = recheck ? tipCheck(tip, recheck.tip) : commitsCheck(repo, base, branch, tip, prs, fetched)
         const ahead = git(repo, "rev-list", "--count", `origin/${base}..refs/heads/${branch}`)
         target.ahead = ahead.code === 0 ? Number(ahead.out) : null
       }
@@ -681,6 +685,11 @@ function stashCheck(stashes: Once<string[]>, branch: string): Check {
   const listed = stashes()
   if (!listed.ok) return unknown(listed.reason)
   return listed.value.some((title) => stashOf(title, branch)) ? block("이 브랜치의 stash 가 있다") : PASS
+}
+
+// 판정한 커밋 그대로인지. 그렇다면 그 커밋이 기준이나 원격에 있다는 판정도 그대로다
+function tipCheck(tip: string, judged: string): Check {
+  return tip !== "" && tip === judged ? PASS : unknown("판정한 뒤 끝 커밋이 바뀌었다")
 }
 
 // 커밋이 모두 기준에 있는지. 셋 중 하나다: 조상, 기준으로 MERGED 된 PR 의 head 가 끝을 포함, 머지 커밋 없이 cherry 가 모두 `-`

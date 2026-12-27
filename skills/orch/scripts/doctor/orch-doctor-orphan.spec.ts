@@ -5,7 +5,7 @@ import { chmodSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { beforeEach, describe } from "node:test"
 import { test } from "../../tests/helpers/repo-path-test.ts"
-import { fx, git, has, inWorld, lacks, runSweep, squashMerge, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
+import { fx, git, has, hook, inWorld, lacks, runSweep, squashMerge, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
 import { orphanGit } from "../../tests/fixtures/orphan-git.ts"
 import { ageTemps, breakTempRecord, plainTemp, recordTemp } from "../../tests/fixtures/temp-worktrees.ts"
 import { dedicatedFolder } from "../lib/cleanup/orphan-repos.ts"
@@ -132,6 +132,9 @@ describe("REQ13: doctor 의 임시 워크트리", () => {
     await judge()
     has(lines(), `ORPHAN-KEPT ${clean}`)
     has(lines(), "지울 예정")
+    hook("before-cleanup", 10, "배포 확인 전이다")
+    await judge()
+    has(lines(), "지워도 되는 상태인데 지우지 못했다(저장소 핸들러 거부 (배포 확인 전이다))")
   })
 
   test("브랜치를 꺼낸 임시 워크트리의 생성 기록이 깨졌으면 기다려도 풀리지 않으므로 그 파일을 알린다", async () => {

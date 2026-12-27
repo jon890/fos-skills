@@ -36,6 +36,10 @@ export class CleanupGitHub extends MemoryGitHub {
     }
   }
 
+  reload(st: Json): void {
+    Object.assign(this.st, st)
+  }
+
   protected override failureOf(method: MemoryMethod, call: Invocation): MemoryFailure | undefined {
     if (this.st.gh_fail) return FAIL
     const line = call.args.join(' ')
@@ -93,11 +97,21 @@ export class CleanupGitHub extends MemoryGitHub {
   }
 }
 
+let live: CleanupGitHub | null = null
+
+// 도는 중인 모델이 FAKE_STATE 를 다시 읽는다. 정리가 도는 사이 PR 이 바뀌는 것을 본뜬다
+export function reloadCleanupGitHub(file: string): void {
+  live?.reload(JSON.parse(readFileSync(file, 'utf8')) as Json)
+}
+
 // FAKE_STATE 가 있으면 그 상태의 정리 메모리 모델로 action 을 돌리고, 끝나면 포트 호출을 FAKE_LOG 에 붙인다
 export function withCleanupGitHub<T>(env: NodeJS.ProcessEnv, action: () => Promise<T>): Promise<T> {
   if (!env.FAKE_STATE || !existsSync(env.FAKE_STATE)) return action()
   const memory = new CleanupGitHub(JSON.parse(readFileSync(env.FAKE_STATE, 'utf8')) as Json)
+  const outer = live
+  live = memory
   return withGitHub(memory, action).finally(() => {
+    live = outer
     if (env.FAKE_LOG && memory.calls.length) appendFileSync(env.FAKE_LOG, memory.calls.map((call) => portCallLine(call) + '\n').join(''))
   })
 }

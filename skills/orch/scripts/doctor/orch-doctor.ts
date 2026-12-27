@@ -1446,10 +1446,16 @@ function heldLost(runId: string | null, repo: string, now: number, marked: (path
   return lines
 }
 
+// 지울 예정이거나 남긴 이유
+function plannedOr(entry: Entry): string {
+  if (entry.verdict !== "delete") return entry.reasons.join(", ")
+  return entry.blocked ? `지워도 되는 상태인데 지우지 못했다(${entry.blocked}). 다음 차례에 다시 지운다` : "지워도 되는 상태라 지울 예정이다"
+}
+
 // 임시 워크트리 하나의 줄. 유예가 끝나지 않은 것은 부르는 쪽이 뺀다
 function tempLines(repo: string, path: string, entry: Entry): string[] {
   const made = entry.temp!.reason ? `임시 워크트리(${entry.temp!.reason})` : "임시 워크트리"
-  const state = entry.verdict === "delete" ? "지워도 되는 상태라 지울 예정이다" : entry.reasons.join(", ")
+  const state = plannedOr(entry)
   return [
     `ORPHAN-KEPT ${path} ${entry.temp!.unowned_since}`,
     `  고칠 명령: ${orchWord()} cleanup discard ${shQuote(path)} --repo ${shQuote(repo)}`,
@@ -1488,7 +1494,7 @@ function orphanLines(repo: string, now: number, skip: (path: string) => boolean)
     lines.push(
       `ORPHAN-KEPT ${path ?? key} ${entry.first_seen ?? "처음 본 때 모름"}`,
       `  고칠 명령: ${unregister}${orchWord()} cleanup discard ${shQuote(name)} --repo ${shQuote(repo)}`,
-      `  안내: ${entry.verdict === "delete" ? "지워도 되는 상태라 지울 예정이다" : entry.reasons.join(", ")}. 위 명령은 사라질 것만 보인다${moved}${path ? `. 남기려면 ${orchWord()} cleanup keep ${shQuote(path)} --reason <이유>${repoOption(repo)}` : ""}`,
+      `  안내: ${plannedOr(entry)}. 위 명령은 사라질 것만 보인다${moved}${path ? `. 남기려면 ${orchWord()} cleanup keep ${shQuote(path)} --reason <이유>${repoOption(repo)}` : ""}`,
     )
   }
   return lines

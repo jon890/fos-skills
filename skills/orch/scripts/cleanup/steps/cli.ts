@@ -21,7 +21,7 @@
 //     --remove-kept 커밋 안 된 변경, 원격에 없는 커밋, 살아 있는 worker, 터미널 소유 확인은 그대로 막는다.
 //                   다른 정리 대상도 평소처럼 함께 정리한다(worktrees.ts 파일 맨 위 설명의 「남기는 워크트리」)
 //     --remote-branches  remote-branches.ts 파일 맨 위 설명의 「원격 브랜치 삭제」
-//     --orphans          orphans.ts 파일 맨 위 설명. 주인 없이 남은 것을 판정해 기록한다
+//     --orphans          orphans.ts 파일 맨 위 설명. 주인 없이 남은 것을 판정해 기록하고, 유예가 지난 것을 지운다
 //     --trash       기한이 지난 큐 로그와 상태 파일, 기록된 지시서(--specs-dir)를 옮길 휴지통 폴더
 //
 // worker 목록과 터미널 소유는 `orca orchestration ... --full` 로 읽는다(lib/orca.ts 의 withFull). Orca 1.4.246 의 줄인 보기에는
@@ -101,9 +101,11 @@ export const SWEEP_OPTIONS = {
   "remove-kept": { type: "string", multiple: true },
   "remote-branches": { type: "boolean", default: false },
   orphans: { type: "boolean", default: false },
-  // 아래 둘은 루프(loop/steps/orphan-repos.ts)만 쓴다. 도움말에 적지 않는다
+  // 아래 넷은 루프(loop/steps/orphan-repos.ts)만 쓴다. 도움말에 적지 않는다
   "other-repo": { type: "boolean", default: false },
   "notice-run": { type: "string" },
+  until: { type: "string" },
+  "at-least-one": { type: "boolean", default: false },
   trash: { type: "string" },
   apply: { type: "boolean", default: false },
   wait: { type: "string", default: "5" },
@@ -114,7 +116,7 @@ export const SWEEP_OPTIONS = {
 export async function prepareSession(argv: string[]): Promise<Session | { code: number }> {
   let values
   try {
-    const expanded = expandArgs(argv, SWEEP_OPTIONS, ["repo", "base", "run", "specs-dir", "agent-glob", "remove-kept", "trash", "wait", "poll-interval", "notice-run"])
+    const expanded = expandArgs(argv, SWEEP_OPTIONS, ["repo", "base", "run", "specs-dir", "agent-glob", "remove-kept", "trash", "wait", "poll-interval", "notice-run", "until"])
     ;({ values } = parseArgs({ args: expanded, options: SWEEP_OPTIONS, allowPositionals: false }))
   } catch (e) {
     err(usageError(SWEEP, `cleanup-sweep: ${(e as Error).message}`))
@@ -136,6 +138,14 @@ export async function prepareSession(argv: string[]): Promise<Session | { code: 
   }
   if (!(wait >= 0 && wait < Infinity) || !(pollInterval > 0 && pollInterval < Infinity)) {
     err("cleanup-sweep: --wait 는 0 이상, --poll-interval 은 0 초과의 유한한 수다")
+    return { code: 2 }
+  }
+  if ((values.until !== undefined || values["at-least-one"]) && !values["other-repo"]) {
+    err("cleanup-sweep: --until 과 --at-least-one 은 --other-repo 와 함께 쓴다")
+    return { code: 2 }
+  }
+  if (values.until !== undefined && !/^\d+$/.test(values.until)) {
+    err("cleanup-sweep: --until 은 epoch 밀리초다")
     return { code: 2 }
   }
   let run = values.run || null
@@ -255,6 +265,8 @@ export async function prepareSession(argv: string[]): Promise<Session | { code: 
     orphans: values.orphans,
     otherRepo: values["other-repo"],
     noticeRun: values["notice-run"] || null,
+    until: values.until === undefined ? null : Number(values.until),
+    atLeastOne: values["at-least-one"],
     trash: trashDir(values.trash),
     apply: values.apply,
     wait,

@@ -1,11 +1,12 @@
 // 정리 테스트의 임시 워크트리. 세계(fx)는 fixtures/cleanup-sweep.ts 가 소유한다.
-import { rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { GRACE_MS, loadEntries, saveEntries } from "../../scripts/lib/cleanup/orphan-record.ts"
 import { writeMarker, writeTempRecord } from "../../scripts/lib/cleanup/temp-records.ts"
 import type { TempRecord } from "../../scripts/lib/cleanup/temp-worktrees.schema.ts"
 import { stateFile } from "../../scripts/lib/state-layout.ts"
-import { fx, git, inWorld } from "./cleanup-sweep.ts"
+import { reloadCleanupGitHub } from "./cleanup-github.ts"
+import { fx, git, inWorld, save } from "./cleanup-sweep.ts"
 
 // push 한 적 없는 커밋이 든 PR 을 물으면 GitHub 가 422 를 낸다
 export function answerNotPushed(): void {
@@ -51,7 +52,27 @@ export function commitIn(path: string, file = "mine.txt"): string {
   return git("-C", path, "rev-parse", "HEAD")
 }
 
-// 임시 워크트리를 처음 본 때와 마지막으로 쓴 때를 하루 앞으로 당긴다. checked 면 마지막으로 확인한 때도 당긴다
+// 이 저장소의 cleanup.orphan 설정
+export function orphanConfig(orphan: unknown): void {
+  mkdirSync(join(fx.repo, ".orch"), { recursive: true })
+  writeFileSync(join(fx.repo, ".orch", "config.json"), JSON.stringify({ cleanup: { orphan } }))
+}
+
+// 브랜치의 대상을 처음 본 때와 새 버전이 처음 본 때를 하루 앞으로 당긴다
+export function ageOrphans(): void {
+  const past = new Date(Date.now() - GRACE_MS - 1000).toISOString()
+  inWorld(() => {
+    const all = loadEntries(fx.repo)
+    for (const entry of Object.values(all)) {
+      if (entry.temp) continue
+      entry.first_seen = past
+      if (entry.auto_since) entry.auto_since = past
+    }
+    saveEntries(fx.repo, all)
+  })
+}
+
+// 임시 워크트리를 처음 본 때와 마지막으로 쓴 때, 새 버전이 처음 본 때를 하루 앞으로 당긴다. checked 면 마지막으로 확인한 때도 당긴다
 export function ageTemps(checked = false): void {
   const past = new Date(Date.now() - GRACE_MS - 1000).toISOString()
   inWorld(() => {
@@ -59,8 +80,41 @@ export function ageTemps(checked = false): void {
     for (const entry of Object.values(all)) {
       if (!entry.temp) continue
       Object.assign(entry.temp, { unowned_since: past, ...(entry.temp.used_at && { used_at: past }) })
+      if (entry.auto_since) entry.auto_since = past
       if (checked && entry.checked_at) entry.checked_at = past
     }
     saveEntries(fx.repo, all)
   })
+}
+
+// 도는 중인 가짜가 바뀐 세계를 보게 한다
+export function saveNow(): void {
+  save()
+  reloadCleanupGitHub(fx.env.FAKE_STATE!)
+}
+
+// 삭제 직전 확인 가운데 nth 번째가 대상을 다시 모으기 바로 앞에 act 를 끼워 넣는다. 부른 확인의 수를 돌려주는 함수를 낸다.
+// 모으기는 워크트리 목록을 읽고 바로 브랜치 목록을 읽는다. 첫 모으기는 판정이다
+export function beforeConfirm(nth: number, act: () => void): () => number {
+  const run = fx.git.run
+  let collected = 0
+  let armed = false
+  let done = false
+  fx.git.run = (args, call) => {
+    const line = args.join(" ")
+    if (line.includes("worktree list --porcelain") && armed) {
+      armed = false
+      if (collected === nth && !done) {
+        done = true
+        act()
+        saveNow()
+      }
+    }
+    if (line.includes("for-each-ref --format=%(refname:lstrip=2) refs/heads")) {
+      collected += 1
+      armed = true
+    }
+    return run.call(fx.git, args, call)
+  }
+  return () => collected - 1
 }

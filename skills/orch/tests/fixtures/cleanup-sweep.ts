@@ -465,11 +465,19 @@ export function worktree(name: string, opts: { push?: boolean; commits?: number;
   return path
 }
 
+// worker 를 띄운 기록을 둔다. 정리가 MERGED PR 의 워크트리를 유예 없이 지우려면 띄우기 기록이나 worker 행이 있어야 한다
+export function launched(path: string, repo = fx.repo): string {
+  inWorld(() => recordLaunch(repo, { dispatch: `ctx_launched_${basename(path)}`, terminal: null, worktree: path, run: null, spec: null }))
+  return path
+}
+
 // 원격에서 squash 머지하고 브랜치를 지운 것처럼 만든다. 로컬 커밋은 원격 어디에도 없게 된다.
-export function squashMerge(name: string, path: string): string {
+// 띄우기 기록도 함께 둔다. 기록 없는 워크트리를 보는 테스트는 record 를 거짓으로 준다
+export function squashMerge(name: string, path: string, record = true): string {
   const head = git('-C', path, 'rev-parse', 'HEAD')
   git('-C', fx.repo, 'push', '-q', 'origin', '--delete', name)
   fx.prs[name] = ['MERGED', head]
+  if (record) launched(path)
   return head
 }
 
@@ -522,6 +530,13 @@ export function exists(path: string, out: string): void {
 
 export function gone(path: string, out: string): void {
   assert.ok(!existsSync(path), `${path} 가 지워져야 한다:\n${out}`)
+}
+
+// 바로 지우지 않고 주인 없는 것의 판정에 넘긴 워크트리다
+export function handedOver(path: string, out: string): void {
+  exists(path, out)
+  const kept = out.split('\n').filter((line) => line.startsWith(`남김 ${path}: `) && line.includes('바로 지우지 않고 주인 없는 것의 판정(--orphans)에 맡긴다'))
+  assert.equal(kept.length, 1, out)
 }
 
 // 막 만든 브랜치. base 와 같고 커밋 0 이며 upstream 이 gone 이라 cherry 판정을 통과한다.

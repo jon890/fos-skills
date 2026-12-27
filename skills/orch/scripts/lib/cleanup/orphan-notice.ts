@@ -5,8 +5,7 @@
 
 import { existsSync } from "node:fs"
 import { orchWord } from "../commands.ts"
-import { readLoop } from "../coordinator/loop.ts"
-import { findMain, findReceivingMain, runAlive } from "../coordinator/main-coordinator.ts"
+import { findReceivingMain } from "../coordinator/main-coordinator.ts"
 import { legacyOwned } from "../coordinator/main-guard.ts"
 import { sendNotice } from "../coordinator/run-notice.ts"
 import { realPath } from "../fs.ts"
@@ -15,6 +14,7 @@ import type { Launch } from "../launch/launched-workers.schema.ts"
 import { shQuote } from "../py.ts"
 import type { KeptWhy } from "./orphan-judge.ts"
 import { GRACE_MS, loadEntries, loadOrphans, saveEntries, withOrphanLock } from "./orphan-record.ts"
+import { aliveRuns, memo, ReceiverUnknown, recordedMain, registeredMain, sendRemovedNotice } from "./orphan-removed.ts"
 import { loopPresent } from "./orphan-repos.ts"
 import type { Entries, Entry, Orphans } from "./orphans.schema.ts"
 
@@ -63,18 +63,19 @@ const TEMP_NOTICE_MS = 24 * 60 * 60 * 1000
 
 const daysPast = (since: string | undefined, now: number, ms: number): boolean => since === undefined || !(now - Date.parse(since) < ms)
 
-// 하루가 지나도록 남긴 임시 워크트리인지. 유예만 기다리는 것과 지울 예정인 것은 뺀다.
+// 하루가 지나도록 남긴 임시 워크트리인지. 유예만 기다리는 것과 지울 예정인 것은 빼고, 지우려다 막힌 것은 넣는다.
 // 확인하지 못한 것은 마지막으로 확인한 때부터 하루를 센다. 조회가 한 번 실패했다고 모두 알리지 않으려는 것이다. orch doctor 도 부른다
 export function tempKept(entry: Entry, now: number): boolean {
-  if (!entry.temp?.why || !daysPast(entry.temp.unowned_since, now, GRACE_MS)) return false
+  if (!entry.temp || !(entry.temp.why || entry.blocked) || !daysPast(entry.temp.unowned_since, now, GRACE_MS)) return false
   return entry.temp.why !== "unsure" || daysPast(entry.checked_at ?? entry.temp.unowned_since, now, GRACE_MS)
 }
 
-const WHY_TITLE: Record<KeptWhy, string> = {
+const WHY_TITLE: Record<KeptWhy | "blocked", string> = {
   work: "남은 작업이 있다",
   outside: "orch 전용 폴더 밖이라 스스로 지우지 않는다",
   busy: "사용 중이다",
   unsure: "하루 넘게 확인하지 못했다",
+  blocked: "지우려다 막혔다",
 }
 
 function tempItem(repo: string, path: string, entry: Entry): string {
@@ -84,7 +85,7 @@ function tempItem(repo: string, path: string, entry: Entry): string {
   const target = `${shQuote(path)} --repo ${shQuote(repo)}`
   return [
     `- ${path}${made.length ? `: ${made.join(", ")}` : ""}`,
-    `  이유: ${entry.reasons.join(", ")}`,
+    `  이유: ${[...entry.reasons, ...(entry.blocked ? [entry.blocked] : [])].join(", ")}`,
     ...(commits.length ? [`  원격에 없는 커밋: ${commits.join(", ")}`] : []),
     `  버리기: ${orchWord()} cleanup discard ${target}`,
     `  남기기: ${orchWord()} cleanup keep ${target} --reason <이유>`,
@@ -95,8 +96,8 @@ function tempItem(repo: string, path: string, entry: Entry): string {
 function tempNotice(repo: string, { entries, temp_notified_at }: Orphans, now: number): { text: string; count: number } | null {
   const kept = Object.entries(entries).filter(([, entry]) => tempKept(entry, now))
   if (!kept.length || !daysPast(temp_notified_at, now, TEMP_NOTICE_MS)) return null
-  const groups = (Object.keys(WHY_TITLE) as KeptWhy[]).flatMap((why) => {
-    const items = kept.filter(([, entry]) => entry.temp!.why === why)
+  const groups = (Object.keys(WHY_TITLE) as (keyof typeof WHY_TITLE)[]).flatMap((why) => {
+    const items = kept.filter(([, entry]) => (entry.temp!.why ?? "blocked") === why)
     return items.length ? [`[${WHY_TITLE[why]}]`, ...items.map(([key, entry]) => tempItem(repo, entry.path ?? key, entry))] : []
   })
   return { text: [`임시 워크트리 ${kept.length}개를 하루 넘게 지우지 못하고 남겼다.`, ...groups].join("\n"), count: kept.length }
@@ -131,17 +132,6 @@ export async function sendOrphanNotice(repo: string, run: string | null, now = D
   return done?.value ?? 0
 }
 
-// Orca 를 읽지 못해 받을 Run 을 정하지 못했다
-class ReceiverUnknown extends Error {}
-
-function memo<K, V>(read: (key: K) => V): (key: K) => V {
-  const seen = new Map<K, V>()
-  return (key) => {
-    if (!seen.has(key)) seen.set(key, read(key))
-    return seen.get(key)!
-  }
-}
-
 function lazy<V>(read: () => V): () => V {
   const only = memo<true, V>(read)
   return () => only(true)
@@ -151,38 +141,24 @@ function lazy<V>(read: () => V): () => V {
 //   1. 그 워크트리를 띄운 Run. 코디네이터가 살아 있고 메인이 없던 저장소에 띄운 기록일 때
 //   2. 저장소의 메인. 없으면 설정 pipeline.main_repos 로 그 저장소를 맡은 메인
 //   3. 지금 도는 루프의 주 Run(noticeRun)
-// 루프를 멈추면 Run 등록이 지워져 findMain 이 없다고 하므로, 남은 loop.json 과 띄우기 기록에 적힌 메인도 본다.
 // entry 가 null 이면 저장소 하나의 알림을 받을 Run 이다. 1번을 건너뛰고, 2번의 띄우기 기록은 저장소의 것을 최신순으로 모두 본다
 function receiverOf(repo: string, noticeRun: string | null): (entry: Entry | null) => string | null {
-  const alive = memo((run: string) => {
-    const live = runAlive(run)
-    if (live === null) throw new ReceiverUnknown("Orca 에서 코디네이터를 조회하지 못했다")
-    return live
-  })
-  const known = lazy(() => {
-    const main = findMain(repo)
-    if (main.kind === "unknown") throw new ReceiverUnknown(main.error)
-    return main.kind === "main" ? main.run : null
-  })
+  const alive = aliveRuns()
+  const known = lazy(() => registeredMain(repo))
   const covering = lazy(() => {
     const { main } = findReceivingMain(repo, process.cwd())
     if (main.kind === "unknown") throw new ReceiverUnknown(main.error)
     return main.kind === "main" ? main.run : null
   })
   const launches = allLaunches(repo)
-  const loop = readLoop(repo)
   return (entry) => {
     const launch: Launch | undefined = entry === null ? undefined : launches.find((row) => (entry.path ? realPath(row.worktree) === entry.path : row.branch === entry.branch))
     if (launch?.run && legacyOwned(launch, launch.run) && alive(launch.run)) return launch.run
-    const main = known()
-    if (main) return main
-    const mains = entry === null ? launches.map((row) => row.main_guard?.main) : [launch?.main_guard?.main]
-    for (const run of [loop?.bound_run, loop?.run, ...mains]) if (typeof run === "string" && run && alive(run)) return run
-    return covering() ?? noticeRun
+    return known() ?? recordedMain(repo, entry === null ? launches : [launch], alive) ?? covering() ?? noticeRun
   }
 }
 
-// 루프가 꺼진 다른 저장소의 남은 작업을 알린다. 보낸 것은 바로 적어, 한 Run 에 보내지 못해도 다른 Run 의 것은 다시 보내지 않는다.
+// 루프가 꺼진 다른 저장소의 남은 작업과 지운 것을 알린다. 보낸 것은 바로 적어, 한 Run 에 보내지 못해도 다른 Run 의 것은 다시 보내지 않는다.
 // 받을 Run 을 정하지 못했거나 보내지 못한 것은 알린 시각을 적지 않아 다음 차례가 다시 정한다
 export async function sendOtherRepoNotice(repo: string, noticeRun: string | null, now = Date.now(), send: typeof sendNotice = sendNotice): Promise<{ notified: number; failed: string[] }> {
   const failed = new Set<string>()
@@ -238,5 +214,11 @@ export async function sendOtherRepoNotice(repo: string, noticeRun: string | null
     }
     return notified
   })
-  return { notified: done?.value ?? 0, failed: [...failed] }
+  let removed = 0
+  try {
+    removed = await sendRemovedNotice(repo, null, send)
+  } catch (e) {
+    failed.add((e as Error).message.split("\n")[0])
+  }
+  return { notified: (done?.value ?? 0) + removed, failed: [...failed] }
 }

@@ -72,6 +72,7 @@ import { orchWord } from "../lib/commands.ts"
 import { fire } from "../lib/coordinator/events.ts"
 import { deleteBranch } from "../lib/cleanup/delete-branch.ts"
 import { dockerCleanup, dockerShortLine, finishedReclaims, reclaimCandidates, sharedProjects } from "../lib/cleanup/docker.ts"
+import { otherRepoProblem } from "../lib/cleanup/orphan-repos.ts"
 import { innerWorktree, listedWorktrees } from "../lib/cleanup/verify-records.ts"
 import { loadConfig } from "../lib/config.ts"
 import type { Reclaim } from "../lib/cleanup/docker.ts"
@@ -665,6 +666,8 @@ export const OPTIONS = {
   "merged-head": { type: "string", default: "" },
   fetched: { type: "string", multiple: true, default: [] as string[] },
   "skip-event": { type: "boolean", default: false },
+  // 루프가 꺼진 다른 저장소의 정리(cleanup/steps/orphan-delete.ts)만 쓴다. 도움말에 적지 않는다
+  "other-repo": { type: "boolean", default: false },
   wait: { type: "string", default: "0" },
   help: { type: "boolean", short: "h" },
 } as const
@@ -714,7 +717,13 @@ async function executeMain(argv: string[]): Promise<number> {
     return 1
   }
   const repo = dirname(common.stdout.trim())
-  const mainGuard = guardWrite(repo, "cleanup worktree", values["not-main"], { worktree: target })
+  // 메인만 살아 있고 루프가 꺼진 저장소에도 써야 해서 메인인지 대신 다른 저장소를 맡은 루프가 불렀는지 본다
+  const problem = values["other-repo"] ? otherRepoProblem(repo) : null
+  if (problem) {
+    err(`remove-worktree: ${problem}`)
+    return 1
+  }
+  const mainGuard = values["other-repo"] ? { code: 0 as const, worktrees: undefined } : guardWrite(repo, "cleanup worktree", values["not-main"], { worktree: target })
   if (mainGuard.code !== 0) return mainGuard.code
   const base = sessionBase(target)
   if (base) {
@@ -804,12 +813,14 @@ async function executeMain(argv: string[]): Promise<number> {
     out(`거부: ${target} 의 HEAD 가 확인한 뒤 바뀌었다. 다음: 다시 실행한다`)
     return 1
   }
-  const removed = git(repo, ["worktree", "remove", target])
+  // 사용자의 설정이 추적하지 않는 파일을 숨겨도, 확인한 뒤 생긴 파일이 있으면 git 이 거부하게 한다
+  const removed = git(repo, ["-c", "status.showUntrackedFiles=all", "worktree", "remove", target])
   if (removed.code !== 0) {
     err(withNext(removed.stderr.trim(), "`git worktree list` 와 `git worktree lock` 상태를 확인하고 다시 실행한다"))
     return 1
   }
-  if (!mainGuard.worktrees) git(repo, ["worktree", "prune"])
+  // 다른 저장소에서는 옮긴 저장소의 옛 등록이 남아 있을 수 있다. prune 은 git worktree repair 로 되살릴 등록까지 지운다
+  if (!mainGuard.worktrees && !values["other-repo"]) git(repo, ["worktree", "prune"])
   out(`removed ${target}`)
   if (values["delete-branch"] && branch) {
     const kept = attachedBranchKept(repo, branch)
