@@ -10,6 +10,7 @@ import { test } from "../../../tests/helpers/repo-path-test.ts"
 import { branches, calls, exists, fx, git, gone, has, hook, idleShell, inWorld, lacks, remoteBranches, runSweep, squashMerge, worktree, type Row } from "../../../tests/fixtures/cleanup-sweep.ts"
 import { orphanGit, type OrphanGit } from "../../../tests/fixtures/orphan-git.ts"
 import {
+  afterLastConfirm,
   ageOrphans,
   ageTemps,
   answerNotPushed,
@@ -435,6 +436,17 @@ describe("마지막 확인 뒤 삭제 명령이 도는 사이에 생긴 변화",
       })
     }
   }
+})
+
+test("마지막 확인이 이미 읽은 뒤에 생긴 전용 ref 도 삭제 명령의 비교에 걸린다", async () => {
+  const path = merged("late")
+  await planned(path)
+  const sha = git("-C", fx.repo, "commit-tree", git("-C", fx.repo, "rev-parse", "origin/main^{tree}"), "-p", "origin/main", "-m", "나만 있다")
+  const changed = afterLastConfirm(() => void world.ownRefs.set(path, { "refs/worktree/late": `${sha} commit` }))
+  const out = await sweep()
+  assert.ok(changed())
+  exists(path, out)
+  has(out, "마지막 확인 뒤에")
 })
 
 describe("읽지 못한 주인 기록", () => {

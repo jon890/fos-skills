@@ -2,7 +2,7 @@
 // fx.repo 가 루프가 꺼진 저장소다. 실제 Orca, gh, lsof, Docker 와 다른 저장소는 건드리지 않는다.
 
 import assert from "node:assert/strict"
-import { renameSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { beforeEach, describe } from "node:test"
 import { test } from "../../tests/helpers/repo-path-test.ts"
@@ -10,7 +10,7 @@ import { REMOVE, branches, callIn, calls, exists, fx, git, has, hook, inWorld, l
 import { OrcaRuns } from "../../tests/fixtures/orca-runs.ts"
 import { orphanGit } from "../../tests/fixtures/orphan-git.ts"
 import { ProcessTable } from "../../tests/fixtures/process-table.ts"
-import { ageOrphans, ageTemps, answerNotPushed, beforeConfirm, commitIn, orphanConfig, plainTemp } from "../../tests/fixtures/temp-worktrees.ts"
+import { afterLastConfirm, ageOrphans, ageTemps, answerNotPushed, beforeConfirm, commitIn, orphanConfig, plainTemp } from "../../tests/fixtures/temp-worktrees.ts"
 import { loadEntries, withOrphanLock } from "../lib/cleanup/orphan-record.ts"
 import { loopFile, registerRun } from "../lib/coordinator/loop.ts"
 import { sendRemovedNotice } from "../lib/cleanup/orphan-removed.ts"
@@ -20,9 +20,10 @@ import { dedicatedFolder } from "../lib/cleanup/orphan-repos.ts"
 const LOOP = 900_004_100
 let table: ProcessTable
 let orca: OrcaRuns
+let world: ReturnType<typeof orphanGit>
 
 beforeEach(() => {
-  orphanGit(fx.git)
+  world = orphanGit(fx.git)
   fx.wts = dedicatedFolder(fx.repo)
   fx.env.ORCH_MACHINE_DIR = fx.tmp
   fx.answers.set(join(fx.bin, "docker"), () => ({ code: 0, stdout: "", stderr: "", timedOut: false }))
@@ -399,6 +400,33 @@ describe("루프가 꺼진 저장소의 삭제", () => {
     renameSync(aside, moved)
     assert.equal(git("-C", moved, "rev-parse", "--abbrev-ref", "HEAD"), "moved")
   })
+
+  for (const [what, why, change] of [
+    ["폴더가 다시 생기면", "없던 워크트리 폴더가 다시 생겼다", (path: string) => mkdirSync(path)],
+    [
+      "등록에 전용 ref 가 생기면",
+      "마지막 확인 뒤에 등록에 남은",
+      (_path: string, place: string) => {
+        const sha = git("-C", fx.repo, "commit-tree", git("-C", fx.repo, "rev-parse", "origin/main^{tree}"), "-p", "origin/main", "-m", "나만 있다")
+        world.ownRefs.set(place, { "refs/worktree/late": `${sha} commit` })
+      },
+    ],
+  ] as const)
+    test(`폴더 없는 등록도 마지막 확인 뒤에 ${what} 남긴다`, async () => {
+      const path = merged("gone")
+      // 가짜 git 은 등록 자리를 디스크에 두지 않는다
+      const place = join(fx.repo, ".git", "worktrees", "gone")
+      mkdirSync(place, { recursive: true })
+      writeFileSync(join(place, "gitdir"), join(path, ".git"))
+      rmSync(path, { recursive: true, force: true })
+      await planned("branch:gone")
+      const changed = afterLastConfirm(() => change(path, place))
+      const out = await sweep()
+      assert.ok(changed(), out)
+      has(out, why)
+      has(registered(), path)
+      assert.ok(branches().has("gone"))
+    })
 
   test("지운 것이 없으면 after-cleanup 을 내지 않는다. 다른 정리가 잠금을 쥐고 있을 때도 같다", async () => {
     hook("after-cleanup", 0)

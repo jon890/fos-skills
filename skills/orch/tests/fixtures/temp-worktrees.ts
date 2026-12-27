@@ -126,6 +126,24 @@ export function breakLaunch(dispatch: string): string {
   })
 }
 
+// 세 번째 확인이 전용 ref 를 읽은 바로 뒤에 act 를 끼워 넣는다. 확인은 그 뒤의 변화를 보지 못한다
+export function afterLastConfirm(act: () => void): () => boolean {
+  let armed = false
+  let done = false
+  beforeConfirm(3, () => (armed = true))
+  const run = fx.git.run
+  fx.git.run = (args, call) => {
+    const answer = run.call(fx.git, args, call)
+    if (armed && !done && args.includes("refs/worktree/")) {
+      done = true
+      act()
+      saveNow()
+    }
+    return answer
+  }
+  return () => done
+}
+
 // 삭제 직전 확인 가운데 nth 번째가 대상을 다시 모으기 바로 앞에 act 를 끼워 넣는다. 부른 확인의 수를 돌려주는 함수를 낸다.
 // 모으기는 워크트리 목록을 읽고 바로 브랜치 목록을 읽는다. 첫 모으기는 판정이다
 export function beforeConfirm(nth: number, act: () => void): () => number {
