@@ -1886,6 +1886,35 @@ describe("ADR 예약", () => {
     )
   })
 
+  test("같은 이름의 Java 예약이 남은 뒤 같은 SQL 명령을 다시 불러도 Java 예약은 남는다", async () => {
+    checkoutAtHead("feat-a")
+    const mergedAt = "2026-06-01T00:00:00Z"
+    const sqlPath = "db/api/V4__old.sql"
+    const javaPath = "src/main/java/db/migration/V6__add_index.java"
+    const sqlKept = "db/api/V7__add_index.sql"
+    seed([
+      { ...entry("feat-a", "V4", OLD), path: sqlPath },
+      { ...entry("feat-a", "V6", "2026-07-01T00:00:00Z"), name: "add_index", path: javaPath },
+    ])
+    write(join(repo, sqlPath), "-- V4\n")
+    write(join(repo, javaPath), "// keep\n")
+    git(["add", sqlPath, javaPath])
+    git(["commit", "-q", "-m", "migrations"])
+    github({ heads: { "feat-a": prs({ state: "MERGED", mergedAt, closedAt: mergedAt }) } })
+    const args = ["--module", "api", "--name", "add_index", "--branch", "feat-a"]
+    assert.equal(ok(await reserve([...args, "--again", "--rename"], { cwd: repo })), `PRUNED api V4 feat-a\nRESERVED api V7 ${sqlKept} new V4\nRENAMED ${sqlPath} ${sqlKept}\n`)
+    assert.equal(ok(await reserve(args, { cwd: repo })), `RESERVED api V7 ${sqlKept} reused\n`)
+    assert.equal(ok(await reserve([...args, "--again", "--rename"], { cwd: repo })), `RESERVED api V7 ${sqlKept} same\nRENAME-NONE 같은 번호를 다시 받아 바꿀 것이 없다\n`)
+    assert.equal(readFileSync(join(repo, javaPath), "utf8"), "// keep\n")
+    assert.equal(readFileSync(join(repo, sqlKept), "utf8"), "-- V4\n")
+    assert.deepEqual(
+      reservations()
+        .map((r) => `${r.label} ${r.name} ${r.path}`)
+        .sort(),
+      [`V6 add_index ${javaPath}`, `V7 add_index ${sqlKept}`].sort(),
+    )
+  })
+
   test("같은 브랜치에 살아 있는 SQL 과 Java 예약이 있으면 --again 은 여럿으로 거절하고 둘 다 남긴다", async () => {
     checkoutAtHead("feat-a")
     const sqlPath = "db/api/V4__old.sql"

@@ -32,7 +32,8 @@
 //               여럿인지는 정리하고 남은 예약으로 센다. 끝난 예약이 파일에 남아 있어도 살아 있는 예약이 하나면 그 예약을 다시 정한다.
 //               정리로 빠지는 예약이 하나뿐이면 그 파일을 이름 바꾸기 대상으로 둔다.
 //               요청과 다른 종류만 남았고 정리 전에 예약이 둘 이상이면, 그 예약을 이번 요청으로 바꾸지 않고 새 번호를 받는다.
-//               이름이 같아도 같다. 그 예약을 대상으로 삼으면 저장 목록에서 빠지고 그 번호를 새 종류가 다시 받기 때문이다
+//               이름이 같아도 같다. 저장 목록에 이번 종류와 다른 종류가 함께 있으면 이번 종류만 다시 정한다.
+//               같은 명령을 다시 불러도 다른 종류는 남는다. 그 예약을 대상으로 삼으면 저장 목록에서 빠지고 그 번호를 새 종류가 다시 받기 때문이다
 //     --rename  --again 과 함께만 준다. --again 이 다시 정한 이 브랜치의 옛 예약 파일을 새 경로로 바꾼다.
 //               설명만 바뀌어 번호가 그대로면 파일 이름의 설명만 바뀐다. 번호를 새로 받았으면 그 번호의 이름으로 바꾼다.
 //               부른 디렉터리가 --repo 와 같은 저장소에서 예약 브랜치를 체크아웃한 워크트리일 때만, 그리고 그 파일이 기준 브랜치에 없을 때만 바꾼다.
@@ -727,10 +728,9 @@ async function lookup(argv: string[]): Promise<number> {
             reservations: decision.reservations,
           })
           // 고르는 동안 이름을 바꾼 사본은 저장하지 않는다. 원래 예약을 목록에 되돌린다.
-          if (decision.hidden && decision.survivor) {
-            const hidden = decision.hidden
-            const survivor = decision.survivor
-            picked = { ...picked, list: picked.list.map((reservation) => (reservation === hidden ? survivor : reservation)) }
+          if (decision.pairs.length > 0) {
+            const survivors = new Map(decision.pairs.map((pair) => [pair.hidden, pair.survivor]))
+            picked = { ...picked, list: picked.list.map((reservation) => survivors.get(reservation) ?? reservation) }
           }
         } catch (e) {
           if (e instanceof ReserveRejected) {
@@ -793,32 +793,43 @@ function branchSlot(list: Reservation[], target: Target): Reservation[] {
 // 요청과 다른 종류만 남았고 정리 전에 예약이 둘 이상이면 그 예약을 이번 요청의 대상으로 삼지 않는다.
 // 대상으로 삼으면 그 예약이 저장 목록에서 빠지고, 그 번호를 새 종류가 다시 받는다.
 // ownReservation 은 종류를 보지 않고 이름이 같으면 그 예약을 고른다. again 을 꺼도 같다.
-// 고르는 동안만 그 예약의 이름을 다르게 두고, 저장 목록에는 원래 예약을 되돌린다.
+// 이름이 같은 다른 종류는 고르는 동안만 이름을 다르게 두고, 저장 목록에는 원래 예약을 되돌린다.
+// 이번 종류가 함께 있으면 그 예약을 다시 정한다. 같은 명령을 다시 불러도 다른 종류는 남는다.
 function againDecision(
   current: Reservation[],
   kept: Reservation[],
   target: Target,
   name: string,
-): { previous: Reservation | null; again: boolean; reservations: Reservation[]; hidden: Reservation | null; survivor: Reservation | null } {
+): { previous: Reservation | null; again: boolean; reservations: Reservation[]; pairs: { hidden: Reservation; survivor: Reservation }[] } {
   const keptSlot = branchSlot(kept, target)
   const currentSlot = branchSlot(current, target)
   const sameKept = keptSlot.filter((reservation) => reservationKind(reservation.path) === target.kind)
   const otherSurvivor = target.again && target.againLabel === undefined && sameKept.length === 0 && keptSlot.length === 1 && currentSlot.length > 1 && reservationKind(keptSlot[0].path) !== target.kind
-  if (!otherSurvivor) return { previous: renameSource(current, kept, target, name), again: target.again, reservations: kept, hidden: null, survivor: null }
-  const survivor = keptSlot[0]
+  const cloaked = cloakSameName(kept, target, name)
+  if (!otherSurvivor) return { previous: renameSource(current, kept, target, name), again: target.again, ...cloaked }
   const dropped = currentSlot.filter((reservation) => reservationKind(reservation.path) === target.kind && !kept.includes(reservation))
-  const hidden = { ...survivor, name: `${survivor.name}\u0000` }
-  return {
-    previous: dropped.length === 1 ? dropped[0] : null,
-    again: false,
-    reservations: kept.map((reservation) => (reservation === survivor ? hidden : reservation)),
-    hidden,
-    survivor,
-  }
+  return { previous: dropped.length === 1 ? dropped[0] : null, again: false, ...cloaked }
+}
+
+// 이번 요청과 이름이 같은 다른 종류만 가린다. 이름이 다르면 ownReservation 이 그 예약을 고르지 않는다.
+function cloakSameName(kept: Reservation[], target: Target, name: string): { reservations: Reservation[]; pairs: { hidden: Reservation; survivor: Reservation }[] } {
+  const pairs: { hidden: Reservation; survivor: Reservation }[] = []
+  const reservations = kept.map((reservation) => {
+    if (reservation.branch !== target.branch || reservation.module !== target.module) return reservation
+    if (reservationKind(reservation.path) === target.kind || reservation.name !== name) return reservation
+    const hidden = { ...reservation, name: `${reservation.name}\u0000` }
+    pairs.push({ hidden, survivor: reservation })
+    return hidden
+  })
+  return { reservations, pairs }
 }
 
 function renameSource(current: Reservation[], kept: Reservation[], target: Target, name: string): Reservation | null {
   const alive = ownReservation(kept, target.branch, target.module, name, target.again, target.againLabel)
+  if (alive && reservationKind(alive.path) !== target.kind) {
+    const same = branchSlot(kept, target).filter((reservation) => reservationKind(reservation.path) === target.kind && reservation.name === name)
+    if (same.length === 1) return same[0]
+  }
   if (alive || !target.again) return alive
   const slot = branchSlot(current, target)
   const dropped = slot.filter((reservation) => !kept.includes(reservation))
