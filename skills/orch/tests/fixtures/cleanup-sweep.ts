@@ -73,6 +73,8 @@ export type Fixture = {
   tasks: Row[]
   tasksFail: boolean
   prCommits: Record<string, string[]>
+  // GitHub REST 주소에서 답으로. 없는 주소는 404 다
+  rest: Record<string, unknown>
   // Run 마다 worker 행. null 이면 run-list 가 실패하고 worker-list --run 은 workers 를 준다
   runs: Record<string, Row[] | null> | null
   pageSize: number
@@ -246,6 +248,7 @@ beforeEach(() => {
   fx.tasks = []
   fx.tasksFail = false
   fx.prCommits = {}
+  fx.rest = {}
   fx.runs = null
   fx.pageSize = 100
   fx.closedPrs = []
@@ -424,6 +427,7 @@ export function save(): void {
       tasks: fx.tasks,
       tasks_fail: fx.tasksFail,
       pr_commits: fx.prCommits,
+      rest: fx.rest,
       runs: fx.runs,
       page_size: fx.pageSize,
       closed_prs: fx.closedPrs,

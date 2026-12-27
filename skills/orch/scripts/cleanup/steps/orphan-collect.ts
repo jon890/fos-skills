@@ -91,8 +91,6 @@ export type Target = {
   lost: string[]
   // 이 워크트리에만 있는 ref 와 그 커밋(lib/cleanup/worktree-refs.ts). 없으면 빈 글이다
   refs: string
-  // 워크트리와 함께 사라지지만 git status 와 브랜치 이력에는 보이지 않는 것. discard 의 미리 보기가 낸다
-  unseen: string[]
   fingerprint: string
 }
 
@@ -114,6 +112,8 @@ export type CollectInput = {
   missingAsBranch?: boolean
   // 저장소 폴더 안의 `verify-` 워크트리를 건너뛴다. 쓰는 중인지 알 수 없는 다른 저장소(--other-repo)에서 쓴다
   skipVerify?: boolean
+  // 안에 든 다른 저장소, 워크트리 전용 ref, 브랜치 밖의 커밋을 보지 않는다. 사람이 보고 버리는 discard 만 쓴다. 그 확인값과 거부하는 조건은 이것들에 달라지지 않는다
+  skipUnseen?: boolean
 }
 
 type Listed = { path: string; branch: string; head: string; locked: string | null }
@@ -234,7 +234,18 @@ export function statusEntries(out: string): { line: string; path: string }[] {
   return entries
 }
 
-export async function collectOrphans({ repo, base, allWorkers, now = Date.now(), cutBefore = () => [], only, recheck, missingAsBranch = false, skipVerify = false }: CollectInput): Promise<Collected> {
+export async function collectOrphans({
+  repo,
+  base,
+  allWorkers,
+  now = Date.now(),
+  cutBefore = () => [],
+  only,
+  recheck,
+  missingAsBranch = false,
+  skipVerify = false,
+  skipUnseen = false,
+}: CollectInput): Promise<Collected> {
   const worktrees = listWorktrees(repo)
   if (!worktrees?.length) return { ok: false, reason: "git worktree 목록을 읽지 못했다" }
   const [main, ...others] = worktrees
@@ -364,7 +375,6 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
       sequence: null,
       lost: [],
       refs: "",
-      unseen: [],
       fingerprint: "",
     }
     targets.push(target)
@@ -469,7 +479,7 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
         const ahead = git(repo, "rev-list", "--count", `origin/${base}..refs/heads/${branch}`)
         target.ahead = ahead.code === 0 ? Number(ahead.out) : null
       }
-      if (path !== null) {
+      if (path !== null && !skipUnseen) {
         const own = worktreeRefs(repo, path, missing)
         target.refs = own.ok ? own.refs.map(({ sha, name }) => `${sha} ${name}`).join("\n") : ""
         const kept = (sha: string) => {
@@ -478,16 +488,12 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
           return got.ok ? commitOnRemote(repo, sha) : { on: null, why: got.reason }
         }
         const same = recheck && (target.refs === recheck.refs ? PASS : unknown("판정한 뒤 이 워크트리에만 있는 ref 가 바뀌었다"))
-        const lose = (check: Check) => {
-          if (check.state === "block") target.unseen.push(check.reason)
-          checks.commits = worst(checks.commits!, check)
-        }
-        lose(!own.ok ? unknown(own.reason) : (same ?? ownRefsCheck(own.refs, kept)))
+        checks.commits = worst(checks.commits!, !own.ok ? unknown(own.reason) : (same ?? ownRefsCheck(own.refs, kept)))
         if (!temp) {
           place = gitPlace(repo, path, missing)
           seenMove = place ? lastMove(place) : ""
           // 직전 확인은 원격에 다시 묻지 않는다. 그 사이 HEAD 가 움직였으면 지문이 다르다
-          if (place && !recheck) lose(sideCheck(repo, place, branch, kept))
+          if (place && !recheck) checks.commits = worst(checks.commits, sideCheck(repo, place, branch, kept))
         }
       }
       const at = git(repo, "log", "-1", "--format=%ct", tip)
@@ -517,11 +523,8 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
         }
 
         // 폴더를 모두 훑어 오래 걸리므로 파일 상태보다 먼저 본다
-        checks.repos = nestedReposCheck(path)
-        if (checks.repos.state === "block") {
-          mark(checks.repos.reason)
-          target.unseen.push(checks.repos.reason)
-        }
+        checks.repos = skipUnseen ? PASS : nestedReposCheck(path)
+        if (checks.repos.state === "block") mark(checks.repos.reason)
 
         // 커밋 안 된 변경
         // 첫 항목의 앞 공백이 잘리면 경로가 어긋나므로 trim 하지 않는 git 으로 읽는다
@@ -587,7 +590,7 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
         const mineStash = stashes()
         if (mineStash.ok) for (const title of mineStash.value) if (stashOf(title, branch)) mark(title)
         // 브랜치 밖에서 커밋하거나 커밋을 되돌리고 오면 끝 커밋이 같다. 그것도 쓴 것이다
-        const move = place ? lastMove(place) : ""
+        const move = place && !skipUnseen ? lastMove(place) : ""
         if (seenMove !== null && move !== seenMove) checks.commits = unknown("확인하는 동안 HEAD 가 움직였다")
         if (move) mark(move)
       }

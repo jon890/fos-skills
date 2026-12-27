@@ -7,7 +7,7 @@ import { join } from "node:path"
 import { afterEach, beforeEach, describe } from "node:test"
 import { test } from "../../../tests/helpers/repo-path-test.ts"
 import { TempWorld } from "../../../tests/helpers/temp-worktree-world.ts"
-import { commitOnRemote, fetchRemoteHeads, LEFT_MAX, localCommits, MISS_MAX, type LocalCommits, type RemoteCheck } from "./temp-commits.ts"
+import { commitOnRemote, fetchRemoteHeads, LEFT_MAX, localCommits, MISS_MAX, pullsHolding, type LocalCommits, type RemoteCheck } from "./temp-commits.ts"
 
 let world: TempWorld
 
@@ -142,6 +142,42 @@ describe("임시 워크트리 커밋의 원격 확인", () => {
     world.remoteRef("refs/pull/8/head", sha)
     world.pullsOf(sha, [7, 8])
     assert.deepEqual(await check(sha), { on: true })
+  })
+})
+
+describe("커밋이 지금 head 이력에 있는 PR 찾기", () => {
+  async function holding(sha: string): Promise<ReturnType<typeof pullsHolding>> {
+    let found: ReturnType<typeof pullsHolding> = { why: "부르지 않았다" }
+    await world.run(() => ((found = pullsHolding(world.repo, sha)), 0))
+    return found
+  }
+
+  // PR 7 의 head 이력에는 있고 PR 8 의 head 이력에는 없는 커밋
+  function split(): string {
+    const other = world.git(["rev-parse", "HEAD"])
+    const sha = world.commit()
+    world.remoteRef("refs/pull/7/head", world.commit())
+    world.remoteRef("refs/pull/8/head", other)
+    return sha
+  }
+
+  test("head 이력에 있는 PR 만 낸다", async () => {
+    const sha = split()
+    world.pullsOf(sha, [7, 8])
+    assert.deepEqual(await holding(sha), { numbers: [7] })
+  })
+
+  test("PR 하나라도 head 를 확인하지 못하면 다른 PR 을 찾았어도 그 이유를 낸다", async () => {
+    const sha = split()
+    world.pullsOf(sha, [7, 9])
+    assert.deepEqual(await holding(sha), { why: "원격에 refs/pull/9/head 가 없다" })
+  })
+
+  test("얕은 클론이면 head 이력에 없다는 답을 믿지 않는다", async () => {
+    const sha = split()
+    world.pullsOf(sha, [7, 8])
+    world.intercept = (args) => (args.includes("--is-shallow-repository") ? { code: 0, stdout: "true\n", stderr: "", timedOut: false } : null)
+    assert.deepEqual(await holding(sha), { why: "얕은 클론이라 PR #8 에 그 커밋이 있는지 확인하지 못했다" })
   })
 })
 

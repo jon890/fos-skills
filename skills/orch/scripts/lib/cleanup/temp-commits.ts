@@ -90,6 +90,21 @@ function inAnyPull(repo: string, sha: string): RemoteCheck {
   return missed
 }
 
+// 지금 head 이력에 그 커밋이 있는 PR 의 번호. 하나라도 확인하지 못하면 그 이유다.
+// 얕은 클론은 이력이 끊겨 있어 들어 있는데도 없다고 답할 수 있으므로, 없다는 답을 믿지 않는다
+export function pullsHolding(repo: string, sha: string): { numbers: number[] } | { why: string } {
+  const pulls = pullsWith(repo, sha)
+  if ("why" in pulls) return { why: `커밋이 든 PR 을 조회하지 못했다: ${pulls.why}` }
+  const numbers: number[] = []
+  for (const n of pulls.numbers) {
+    const seen = inPullHead(repo, sha, n)
+    if (seen.on === null) return { why: seen.why }
+    if (seen.on) numbers.push(n)
+    else if (git(repo, ["rev-parse", "--is-shallow-repository"]).stdout.trim() !== "false") return { why: `얕은 클론이라 PR #${n} 에 그 커밋이 있는지 확인하지 못했다` }
+  }
+  return { numbers }
+}
+
 // 남은 커밋으로 적는 수. 하나만 있어도 지우지 않으므로 더 찾느라 커밋마다 GitHub 에 묻지 않는다
 export const LEFT_MAX = 10
 // 이만큼 확인에 실패하면 나머지 커밋은 묻지 않고 확인하지 못한 것으로 둔다. 남은 커밋을 덜 찾을 수 있지만 남기는 것은 같다. GitHub 가 죽었을 때 커밋마다 물으면 정리의 제한 시간을 넘긴다

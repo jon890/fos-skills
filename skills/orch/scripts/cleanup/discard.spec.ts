@@ -8,7 +8,7 @@ import { beforeEach, describe } from "node:test"
 import { test } from "../../tests/helpers/repo-path-test.ts"
 import { branches, callIn, exists, calls, fx, git, gone, has, hook, idleShell, inWorld, lacks, runSweep, save, squashMerge, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
 import { orphanGit } from "../../tests/fixtures/orphan-git.ts"
-import { answerNotPushed, plainTemp, plantRepo } from "../../tests/fixtures/temp-worktrees.ts"
+import { commitIn, plainTemp, plantRepo } from "../../tests/fixtures/temp-worktrees.ts"
 import { COMPARE_MAX_FILES } from "../lib/cleanup/disposable.ts"
 import { loadEntries } from "../lib/cleanup/orphan-record.ts"
 import { stateFile } from "../lib/state-layout.ts"
@@ -72,20 +72,20 @@ describe("orch cleanup discard", () => {
     has(history, tip)
   })
 
-  test("git status 에 보이지 않지만 함께 사라지는 다른 저장소와 전용 ref 를 보인다", async () => {
-    answerNotPushed()
-    const paths = [worktree("inner", { commits: 0, push: false }), plainTemp()]
+  test("자동 삭제만 보는 안쪽 저장소, 전용 ref, 브랜치 밖의 커밋은 확인값과 거부하는 조건을 바꾸지 않는다", async () => {
     writeFileSync(join(fx.repo, ".git", "info", "exclude"), "dist/\n")
-    const lonely = git("-C", fx.repo, "commit-tree", git("-C", fx.repo, "rev-parse", "origin/main^{tree}"), "-p", "origin/main", "-m", "나만 있다")
-    for (const path of paths) {
-      lacks((await discard(path)).out, "함께 사라지는 것")
-      plantRepo(join(path, "dist", "mine"))
-      world.ownRefs.set(path, { "refs/worktree/keep": `${lonely} commit` })
-      const { out } = await discard(path)
-      has(out, "함께 사라지는 것: 안에 다른 git 저장소가 있다: dist/mine")
-      has(out, "함께 사라지는 것: 이 워크트리에만 있는 ref 의 커밋이 원격에 없다: refs/worktree/keep")
-      fingerprint(out)
-    }
+    const path = worktree("inner", { commits: 0, push: false })
+    mkdirSync(join(path, "dist"))
+    const before = fingerprint((await discard(path)).out)
+    plantRepo(join(path, "dist", "mine"))
+    world.ownRefs.set(path, { "refs/worktree/keep": `${"a".repeat(40)} commit` })
+    git("-C", path, "checkout", "-q", "--detach")
+    commitIn(path)
+    git("-C", path, "checkout", "-q", "inner")
+    assert.equal(fingerprint((await discard(path)).out), before)
+    const done = await discard(path, "--confirm", before)
+    assert.equal(done.code, 0, done.out)
+    gone(path, done.out)
   })
 
   test("미리 본 뒤 파일이 바뀌면 지우지 않는다", async () => {
@@ -121,7 +121,6 @@ describe("orch cleanup discard", () => {
   })
 
   test("브랜치 워크트리에서 멈춘 merge 가 치워 둔 파일을 보이고, 미리 본 뒤 멈췄거나 치워 둔 변경을 읽지 못하면 지우지 않는다", async () => {
-    answerNotPushed()
     const path = worktree("merging", { commits: 0, push: false })
     // autostash 는 부모가 HEAD 와 index 인 커밋이다. staged.txt 는 index 에만 있다
     const base = git("-C", path, "rev-parse", "HEAD")
@@ -277,11 +276,12 @@ describe("orch cleanup discard", () => {
       })
   }
 
-  test("멈춘 작업이 없으면 브랜치 워크트리의 확인값은 유예를 세는 지문이고, 임시 워크트리의 확인값은 섞는 것이 전과 같다", async () => {
+  test("멈춘 작업이 없으면 브랜치와 임시 워크트리의 확인값은 섞는 것이 전과 같다", async () => {
     const [branch, temp] = [clean("브랜치"), clean("임시")]
     const short = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 16)
     for (const { path, expected } of [
-      { path: branch.path, expected: (grace: string) => grace },
+      // 유예를 세는 지문에는 HEAD reflog 의 마지막 줄이 더 들어 있다
+      { path: branch.path, expected: () => short([git("-C", branch.path, "rev-parse", "HEAD"), "", git("-C", branch.path, "ls-files", "--stage", "-z"), ""].join("\0")) },
       { path: temp.path, expected: (grace: string) => short(JSON.stringify([grace, [], [], null, [], { state: "pass" }, []])) },
     ]) {
       const value = expected(await recorded(path))

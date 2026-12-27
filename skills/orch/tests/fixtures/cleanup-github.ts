@@ -3,6 +3,7 @@
 //   prs        head 이름마다 [state, headRefOid, isCrossRepository?]. 번호는 늘 1 이다
 //   gh_raw     head 이름마다 pr list --head 의 출력 글. 묶음 조회에서는 그 이름을 빼서 이름마다 다시 읽게 한다
 //   pr_views   PR 번호마다 pr view 의 사실. 번호 묶음 조회의 state, headRefName 도 여기서 준다
+//   rest       REST 주소마다의 답
 //   pr_commits PR 번호마다 커밋 해시 목록(pr view --json commits)
 //   open_bases, open_heads  열린 PR 의 base 와 head. closed_prs 는 작성자로 고르는 닫힌 PR 이다
 //   late_open  head 이름. 열린 PR 만 head 로 다시 묻는 조회(삭제 직전 확인)에만 열린 PR 이 보인다
@@ -26,7 +27,7 @@ export class CleanupGitHub extends MemoryGitHub {
   private readonly st: Json
 
   constructor(st: Json) {
-    super({ user: st.gh_user || null, repo: { url: 'https://github.example/owner/repo' } })
+    super({ user: st.gh_user || null, repo: { url: 'https://github.example/owner/repo' }, rest: st.rest ?? {} })
     this.st = st
     // 처리 기록 훑기의 닫힌 PR 묶음 조회. 옛 가짜 gh 는 별칭에 쪽 정보(pageInfo)를 담지 않아, 부르는 쪽이 이름마다 --head 로 다시 읽었다
     this.pulls = {
