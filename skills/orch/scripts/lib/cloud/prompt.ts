@@ -235,9 +235,9 @@ export function codexPrompt(input: Pick<PromptInput, "id" | "title" | "meta" | "
     [
       "다음 git 명령을 순서대로 실행한다. 얕은 저장소라면 fetch에 `--unshallow`를 추가한다. 어느 명령이든 실패하면 다음 명령을 실행하지 않고 중단한다.",
       "```sh",
-      `git fetch origin ${shQuote(`+refs/heads/${base}:refs/remotes/origin/${base}`)}`,
-      `git cat-file -e ${shQuote(`${start}^{commit}`)}`,
-      `git merge-base --is-ancestor ${shQuote(start)} ${shQuote(`refs/remotes/origin/${base}`)}`,
+      `git fetch origin ${shQuote(`+refs/heads/${base}:refs/remotes/origin/${base}`)} &&`,
+      `git cat-file -e ${shQuote(`${start}^{commit}`)} &&`,
+      `git merge-base --is-ancestor ${shQuote(start)} ${shQuote(`refs/remotes/origin/${base}`)} &&`,
       `git switch -c ${shQuote(meta.branch!)} ${shQuote(start)}`,
       "```",
     ].join("\n"),

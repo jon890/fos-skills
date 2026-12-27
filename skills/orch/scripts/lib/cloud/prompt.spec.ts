@@ -244,9 +244,9 @@ test("Codex는 기준 브랜치를 받은 뒤 시작 커밋이 그 이력에 있
   assert.deepEqual(
     text.split("\n").filter((line) => line.startsWith("git ")),
     [
-      "git fetch origin +refs/heads/release/v1:refs/remotes/origin/release/v1",
-      `git cat-file -e '${start}^{commit}'`,
-      `git merge-base --is-ancestor ${start} refs/remotes/origin/release/v1`,
+      "git fetch origin +refs/heads/release/v1:refs/remotes/origin/release/v1 &&",
+      `git cat-file -e '${start}^{commit}' &&`,
+      `git merge-base --is-ancestor ${start} refs/remotes/origin/release/v1 &&`,
       `git switch -c ${document.meta.branch} ${start}`,
     ],
   )
