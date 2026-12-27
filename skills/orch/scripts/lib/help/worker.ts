@@ -59,7 +59,7 @@ export const LAUNCH: HelpDoc = {
 export const SEND: HelpDoc = {
   command: "orch worker send",
   purpose:
-    "worker 에게 답이나 지시를 보내고 깨운다. 사용자가 정할 질문은 사용자에게 먼저 묻고, 고른 답을 그대로 보낸다. 질문의 답은 --reply-to, 무관한 지시는 --no-reply. 끝난 worker 에게는 --spec 으로 새 일만 준다. 끝난 worker 의 막힘에는 답하지 않는다. orca orchestration worker-release 로 닫는다.",
+    "worker 에게 답이나 지시를 보내고 깨운다. 사용자가 정할 질문은 사용자에게 먼저 묻고, 고른 답을 그대로 보낸다. 질문의 답은 --reply-to, 무관한 지시는 --no-reply. 끝난 worker 에게는 --spec 으로 새 일만 준다. 끝난 worker 의 막힘에는 답하지 않는다. orca orchestration worker-release 로 닫는다. Codex 주간 사용량이 머신 설정 limits.codex_weekly 에 이르렀으면 Codex worker 에게 보내지 않는다.",
   args: "--dispatch <id> (--body <글> | --body-file <파일> | --spec <지시서>) [옵션]",
   options: [
     ["--dispatch", "대상 dispatch 나 클라우드 작업 id"],
@@ -75,7 +75,7 @@ export const SEND: HelpDoc = {
     RUN,
     NOT_MAIN,
   ],
-  exit: "0 전달했다, 1 거절이나 띄우기 실패, 2 사용법, 지시서 오류, 3 끝난 worker, 4 갔는지 모름, 5 Orca 오류, 이어 띄우는 중이거나 다른 dispatch 가 이어받음, 다른 worker 의 질문, 6 한도 화면이나 선택 창",
+  exit: "0 전달했다, 1 거절이나 띄우기 실패, 2 사용법, 지시서 오류, 3 끝난 worker, 4 갔는지 모름, 5 Orca 오류, 이어 띄우는 중이거나 다른 dispatch 가 이어받음, 다른 worker 의 질문, 6 한도 화면이나 선택 창, Codex 주간 상한(출력이 할 일을 알린다)",
 }
 
 export const SCREEN: HelpDoc = {
@@ -165,7 +165,7 @@ export const UNPAUSE: HelpDoc = {
 export const RESUME: HelpDoc = {
   command: "orch worker resume",
   purpose:
-    "끊기거나 한도로 멈춘 worker 의 앞 세션을 같은 워크트리에서 이어 띄운다. 앞 대화가 남아 지시서를 고치지 않는다. claude 와 codex 만 되고, Codex 는 같은 계정에서만 이어진다. 2분 넘게 걸릴 수 있으니 Bash 도구의 timeout 을 300000 으로 주고 전경으로 부른다. 실패하면 같은 명령을 되풀이하지 말고 출력의 NEXT 를 따른다. 같은 세션이 이미 다른 터미널에서 돌면 두 번째를 띄우지 않는다. 한도 때문에 계정을 바꿔 달라고 하지 않는다. 제공자를 바꾸려면 orch worker relaunch.",
+    "끊기거나 한도로 멈춘 worker 의 앞 세션을 같은 워크트리에서 이어 띄운다. 앞 대화가 남아 지시서를 고치지 않는다. claude 와 codex 만 되고, Codex 는 같은 계정에서만 이어진다. 2분 넘게 걸릴 수 있으니 Bash 도구의 timeout 을 300000 으로 주고 전경으로 부른다. 실패하면 같은 명령을 되풀이하지 말고 출력의 NEXT 를 따른다. 같은 세션이 이미 다른 터미널에서 돌면 두 번째를 띄우지 않는다. 한도 때문에 계정을 바꿔 달라고 하지 않는다. 제공자를 바꾸려면 orch worker relaunch. Codex 주간 상한(limits.codex_weekly)에 이르렀으면 Codex 세션은 이어 띄우지 않는다.",
   args: "--dispatch <id> [옵션]",
   options: [DISPATCH, ["--timeout-ms", "세션이 뜨기를 기다릴 시간(기본 100000)"], ["--run", "Run(기본 그 dispatch 의 Run)"], REPO, NOT_MAIN],
   exit: "0 이어 띄웠거나 대기 목록에 넣었다, 2 사용법 오류, 그 밖은 이어지지 않았다",
