@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, test as nodeTest } from "node:test"
 import { MemoryGit } from "../../../../../modules/testkit/git-memory.ts"
 import { withGitExec } from "../../../../../modules/kit/git-exec.ts"
 import { ConfigError } from "../config.ts"
-import { cloudFile, editCloudRecords, newCloudRecord, updateCloudRecord } from "../cloud/records.ts"
+import { cloudFile, cloudRecords, editCloudRecords, newCloudRecord, updateCloudRecord } from "../cloud/records.ts"
 import { saveText } from "../fs.ts"
 import { withRun, type RunOptions, type RunResult } from "../proc.ts"
 import {
@@ -88,6 +88,10 @@ test("클라우드 작업의 두 알림은 현재 연결된 항목에서만 막�
     return [got.stages.map((row) => row.id), got.idleItems?.map((row) => row.id)]
   }
   assert.deepEqual(noticedIds(), [["formerly-combined"], ["formerly-combined"]])
+  const runningRecords = cloudRecords(tmp)
+  saveText(cloudFile(tmp), "[{")
+  assert.deepEqual(noticedIds(), [["formerly-combined"], undefined])
+  saveText(cloudFile(tmp), JSON.stringify(runningRecords))
   for (const id of ["direct", "old"]) {
     updateCloudRecord(tmp, id, (row) => {
       row.state = "pr-open"

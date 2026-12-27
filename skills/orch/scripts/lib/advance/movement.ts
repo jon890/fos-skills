@@ -270,6 +270,9 @@ export function collectWorkers(input: {
 
 type BoardMovementContext = { openPrs?: StageOptions["openPrs"]; dispatches?: ReadonlySet<string>; branches?: Map<string, string> }
 
+// 기록을 잠시 읽지 못해도 앞 조회에서 확인한 클라우드 항목은 멈춘 것으로 보지 않는다.
+const lastCloudItems = new Map<string, Set<string>>()
+
 // 보드의 멈춘 단계. idleMin 이 0 이거나 보드 파일이 없으면 빈 목록이고, 읽지 못하면 Error 다
 export function collectStages(repo: string, live: ReadonlySet<string>, settings: MovementSettings, now: number, context: BoardMovementContext = {}): StageVerdict[] {
   if (settings.idleMin === 0) return []
@@ -312,15 +315,17 @@ export function collectBoardMovement(
         ignored: ignoredPrs(repo, { ...item, id: String(item.id) }, links),
       })
   }
-  let withoutClouds = items
   let cloudError: string | undefined
   try {
     // 클라우드 작업에는 worker 줄이 없다. 기한 지남은 CLOUD-OVERDUE 가 따로 알린다.
-    const clouded = new Set(unfinishedClouds(repo).map((row) => itemById(rows, row.item)))
-    withoutClouds = items.filter((item) => !clouded.has(item))
+    const ids = new Set(unfinishedClouds(repo).flatMap((row) => (row.item ? [row.item] : [])))
+    if (ids.size > 0) lastCloudItems.set(root, ids)
+    else lastCloudItems.delete(root)
   } catch (e) {
     cloudError = (e as Error).message
   }
+  const clouded = new Set([...(lastCloudItems.get(root) ?? [])].map((id) => itemById(rows, id)))
+  const withoutClouds = items.filter((item) => !clouded.has(item))
   const stages =
     settings.idleMin === 0
       ? []
