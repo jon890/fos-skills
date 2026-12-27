@@ -33,7 +33,8 @@
 //               정리로 빠지는 예약이 하나뿐이면 그 파일을 이름 바꾸기 대상으로 둔다.
 //               요청과 다른 종류만 남았고 정리 전에 예약이 둘 이상이면, 그 예약을 이번 요청으로 바꾸지 않고 새 번호를 받는다.
 //               이름이 같아도 같다. 저장 목록에 이번 종류와 다른 종류가 함께 있으면 이번 종류만 다시 정한다.
-//               같은 명령을 다시 불러도 다른 종류는 남는다. 다른 종류만 그 이름이면 --again 에 준 설명으로도 그 예약을 고른다.
+//               같은 명령을 다시 불러도 다른 종류는 남는다. 설명 없이 부르면 다른 종류를 대상으로 삼지 않는다.
+//               다른 종류만 그 이름이면 --again 에 준 값으로 그 예약을 고른다.
 //               그 예약을 대상으로 삼으면 저장 목록에서 빠지고 그 번호를 새 종류가 다시 받기 때문이다
 //     --rename  --again 과 함께만 준다. --again 이 다시 정한 이 브랜치의 옛 예약 파일을 새 경로로 바꾼다.
 //               설명만 바뀌어 번호가 그대로면 파일 이름의 설명만 바뀐다. 번호를 새로 받았으면 그 번호의 이름으로 바꾼다.
@@ -794,8 +795,8 @@ function branchSlot(list: Reservation[], target: Target): Reservation[] {
 // 요청과 다른 종류만 남았고 정리 전에 예약이 둘 이상이면 그 예약을 이번 요청의 대상으로 삼지 않는다.
 // 대상으로 삼으면 그 예약이 저장 목록에서 빠지고, 그 번호를 새 종류가 다시 받는다.
 // ownReservation 은 종류를 보지 않고 이름이 같으면 그 예약을 고른다. again 을 꺼도 같다.
-// 이름이 같은 다른 종류는, 이번 종류가 그 이름으로 함께 있을 때만 고르는 동안 이름을 다르게 둔다.
-// 다른 종류만 그 이름이면 가리지 않아, --again 에 준 설명으로도 그 예약을 고른다.
+// 이름이 같은 다른 종류는 고르는 동안 이름을 다르게 둔다. 설명 없는 호출이 그 예약을 대상으로 삼지 않게 하려는 것이다.
+// --again 에 값이 있고 이번 종류가 그 이름으로 없으면 가리지 않는다. 그 값으로 다른 종류를 고른다.
 // 저장 목록에는 원래 이름을 되돌린다. 이번 종류가 함께 있으면 그 예약만 다시 정한다.
 function againDecision(
   current: Reservation[],
@@ -813,11 +814,11 @@ function againDecision(
   return { previous: dropped.length === 1 ? dropped[0] : null, again: false, ...cloaked }
 }
 
-// 이번 종류가 같은 이름으로 함께 있거나, 정리 뒤에 다른 종류만 남은 경우에만 가린다.
-// 다른 종류만 그 이름이면 가리지 않는다. --again 에 준 설명이 가린 이름과는 맞지 않기 때문이다.
+// 설명 없는 호출은 이름이 같은 다른 종류를 가린다. 이름 비교가 그 예약을 집지 않게 하려는 것이다.
+// --again 에 값이 있고 이번 종류가 그 이름으로 없으면 가리지 않는다. 그 값으로 다른 종류를 고른다.
 function cloakSameName(kept: Reservation[], target: Target, name: string, force: boolean): { reservations: Reservation[]; pairs: { hidden: Reservation; survivor: Reservation }[] } {
   const companion = branchSlot(kept, target).some((reservation) => reservationKind(reservation.path) === target.kind && reservation.name === name)
-  if (!force && !companion) return { reservations: kept, pairs: [] }
+  if (!force && !companion && target.again && target.againLabel !== undefined) return { reservations: kept, pairs: [] }
   const pairs: { hidden: Reservation; survivor: Reservation }[] = []
   const reservations = kept.map((reservation) => {
     if (reservation.branch !== target.branch || reservation.module !== target.module) return reservation

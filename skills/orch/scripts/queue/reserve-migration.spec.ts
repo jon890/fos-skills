@@ -1962,4 +1962,36 @@ describe("ADR 예약", () => {
     assert.match(done.stderr, /후보: V4 db\/api\/V4__old\.sql, V6 src\/main\/java\/db\/migration\/V6__Keep\.java/)
     assert.equal(readFileSync(stateFile("migration-reservations.json"), "utf8"), before)
   })
+
+  test("Java 예약만 있을 때 --again 없이 부르면 Java 예약은 남고 SQL 번호를 새로 받는다", async () => {
+    checkoutAtHead("feat-a")
+    github()
+    const javaPath = "src/main/java/db/migration/V6__add_index.java"
+    seed([{ ...entry("feat-a", "V6", LATER), name: "add_index", path: javaPath }])
+    const done = await reserve(["--module", "api", "--name", "add_index", "--branch", "feat-a"], { cwd: repo })
+    assert.equal(ok(done), "RESERVED api V7 db/api/V7__add_index.sql\n")
+    assert.deepEqual(
+      reservations()
+        .map((r) => `${r.label} ${r.name} ${r.path}`)
+        .sort(),
+      [`V6 add_index ${javaPath}`, "V7 add_index db/api/V7__add_index.sql"].sort(),
+    )
+  })
+
+  test("다른 이름의 SQL 이 있을 때 값 없는 --again 은 여럿으로 거절하고 Java 예약을 남긴다", async () => {
+    checkoutAtHead("feat-a")
+    github()
+    const javaPath = "src/main/java/db/migration/V6__add_index.java"
+    const sqlPath = "db/api/V4__other.sql"
+    seed([
+      { ...entry("feat-a", "V4", LATER), name: "other", path: sqlPath },
+      { ...entry("feat-a", "V6", LATER), name: "add_index", path: javaPath },
+    ])
+    const before = readFileSync(stateFile("migration-reservations.json"), "utf8")
+    const done = await reserve(["--module", "api", "--name", "add_index", "--branch", "feat-a", "--again"], { cwd: repo })
+    assert.equal(done.status, 2, done.stdout + done.stderr)
+    assert.equal(done.stdout, "")
+    assert.match(done.stderr, /이 브랜치의 api 예약이 여럿이라/)
+    assert.equal(readFileSync(stateFile("migration-reservations.json"), "utf8"), before)
+  })
 })
