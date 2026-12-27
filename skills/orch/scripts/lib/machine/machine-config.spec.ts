@@ -13,7 +13,7 @@ import { withInprocReference } from "../../../tests/helpers/reference-inproc.ts"
 import { repoGit } from "../../../tests/helpers/repo-git.ts"
 import type { RunOptions, RunResult, Runner } from "../proc.ts"
 import { MACHINE_SECTIONS, machineProblems } from "../../core/machine-config.ts"
-import { cloudSettings, diskFreeGb, distributeSettings, loadMachineConfig, sessionKeepDays, unattended, workerMax } from "./machine-config.ts"
+import { cloudSettings, diskFreeGb, dockerCacheGb, distributeSettings, loadMachineConfig, sessionKeepDays, unattended, workerMax } from "./machine-config.ts"
 
 let dir: string, repo: string, file: string, env: Record<string, string | undefined>
 beforeEach(() => {
@@ -70,6 +70,8 @@ test("--machine 은 범위를 벗어난 값과 모르는 키를 거절하고 파
     [["set", "capacity.worker_max", "many", "--machine"], /양의 정수/],
     [["set", "capacity.min_mem", "0", "--machine"], /capacity\.min_mem: 5 이상 100 이하의 수/],
     [["set", "capacity.min_mem", "101", "--machine"], /capacity\.min_mem: 5 이상 100 이하의 수/],
+    [["set", "machine.docker_cache_gb", "0", "--machine"], /machine\.docker_cache_gb: 1 이상의 수이거나 false/],
+    [["set", "machine.docker_cache_gb", "20GB", "--machine"], /machine\.docker_cache_gb: 1 이상의 수이거나 false/],
     [["set", "capacity.nope", "1", "--machine"], /모르는 키: capacity\.nope/],
     [["set", "heavy.slots", "1", "--machine"], /모르는 키: heavy\.slots/],
   ] as const) {
@@ -205,7 +207,7 @@ test("사람 없는 인스턴스로 적은 머신은 worker 상한 기본값이 
   assert.equal(unattended(), false, "JSON 이 깨졌으면 읽을 값이 없다")
   assert.deepEqual(machineProblems({ machine: { unattended: "yes", other: 1 } }), [
     "machine.unattended: true 나 false 여야 한다",
-    "machine.other: 모르는 키다. unattended, session_keep_days, disk_free_gb 중 하나다",
+    "machine.other: 모르는 키다. unattended, session_keep_days, disk_free_gb, docker_cache_gb 중 하나다",
   ])
 })
 
@@ -230,6 +232,28 @@ test("보관을 끄면 false 를 돌려주고, 디스크 기준 0 은 그대로 
   writeFileSync(file, JSON.stringify({ machine: { session_keep_days: false, disk_free_gb: 0 } }))
   assert.equal(sessionKeepDays(), false)
   assert.equal(diskFreeGb(), 0)
+})
+
+test("빌드 캐시 상한은 기본이 꺼짐이고, 1 이상의 수와 false 만 받는다", (t) => {
+  useMachineFile(t)
+  assert.equal(dockerCacheGb(), false, "설정 파일이 없으면 꺼져 있다")
+  mkdirSync(join(dir, "conf"), { recursive: true })
+  for (const [value, expected] of [
+    [undefined, false],
+    [false, false],
+    [1, 1],
+    [20, 20],
+    [20.5, 20.5],
+  ]) {
+    writeFileSync(file, JSON.stringify({ machine: { docker_cache_gb: value } }))
+    assert.equal(dockerCacheGb(), expected)
+    assert.deepEqual(machineProblems(JSON.parse(readFileSync(file, "utf8"))), [])
+  }
+  for (const value of [0, -1, 0.5, true, "20", null]) {
+    writeFileSync(file, JSON.stringify({ machine: { docker_cache_gb: value } }))
+    assert.throws(() => dockerCacheGb(), /docker_cache_gb: 1 이상의 수이거나 false 여야 한다/, String(value))
+    assert.deepEqual(machineProblems({ machine: { docker_cache_gb: value } }), ["machine.docker_cache_gb: 1 이상의 수이거나 false 여야 한다"], String(value))
+  }
 })
 
 test("보관 일수 0 과 true, 디스크 기준 음수와 false 는 거절하고 허용 값은 문제를 내지 않는다", () => {

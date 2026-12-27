@@ -5,8 +5,8 @@
 // loadMachineConfig 는 파일이 없으면 {} 이고, 깨졌거나 검사에 걸리면 ConfigError 를 던진다. `orch config --machine` 이 쓴다.
 // 값을 읽는 쪽은 loadMachineSection 으로 자기 절만 검사한다. distribute 절이 틀려도 capacity 를 읽는 쪽(workerMax 등)은 그대로 돈다.
 // machine.unattended 는 unattended() 로 읽는다. 같은 절의 다른 값이 틀려도 참으로 적혀 있으면 참이다.
-// machine.session_keep_days 는 sessionKeepDays() 로, machine.disk_free_gb 는 diskFreeGb() 로 읽는다.
-// 그 두 키는 절이 틀리면 ConfigError 를 그대로 던진다. unattended() 처럼 넘어가지 않는다.
+// machine.session_keep_days 는 sessionKeepDays() 로, machine.disk_free_gb 는 diskFreeGb() 로, machine.docker_cache_gb 는 dockerCacheGb() 로 읽는다.
+// 그 세 키는 절이 틀리면 ConfigError 를 그대로 던진다. unattended() 처럼 넘어가지 않는다.
 
 import { existsSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
@@ -96,6 +96,11 @@ export function sessionKeepDays(): number | false {
 // 홈 폴더 여유 알림 기준(GB). 키가 없으면 기본 GB 다. 0 이면 알림이 나가지 않는다. 절이 틀리면 ConfigError 를 던진다
 export function diskFreeGb(): number {
   return loadMachineSection("machine")?.disk_free_gb ?? DEFAULT_DISK_FREE_GB
+}
+
+// Docker 빌드 캐시의 상한(GB). 키가 없거나 JSON false 면 false 이고 줄이지 않는다. 절이 틀리면 ConfigError 를 던진다
+export function dockerCacheGb(): number | false {
+  return loadMachineSection("machine")?.docker_cache_gb ?? false
 }
 
 // 이 머신이 사람 없는 원격 인스턴스인지. 절을 검사하지 않고 이 값만 본다. 다른 값의 오타 때문에 사람이 있는 장비로 보면 상한이 늘고 전송 전 확인을 건너뛴다.

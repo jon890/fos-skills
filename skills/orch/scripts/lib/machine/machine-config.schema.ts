@@ -34,7 +34,7 @@ export type Capacity = {
   grow_interval_sec?: number
 }
 
-// 상주 루프의 대화 기록 정리와 디스크 알림은 이 절만 읽는다. 저장소 설정에는 같은 키가 없다
+// 상주 루프의 대화 기록 정리, 디스크 알림, Docker 빌드 캐시 줄이기는 이 절만 읽는다. 저장소 설정에는 같은 키가 없다
 export type Machine = {
   // 이 머신이 사람이 없는 원격 인스턴스인지. 기본 false. `orch config set machine.unattended true --machine` 으로 적는다.
   // 참이면 capacity.worker_max 의 기본값이 3 이고, 코디네이터는 `orch relay --help` 대로 사용자 결정 질문과 확인 요청을 `orch relay ask` 로 그 기능을 넘긴 맥에 전한다.
@@ -45,6 +45,10 @@ export type Machine = {
   session_keep_days?: number | false
   // 홈 폴더 여유 알림 기준(GB, 1024^3). 0 이상의 유한한 수, 기본 50. 0 이면 여유가 음수가 될 수 없어 알림이 나가지 않는다. 음수와 false 는 거절한다
   disk_free_gb?: number
+  // 상주 루프가 하루 한 번 Docker 빌드 캐시를 줄일 상한(GB, 1000^3). 1 이상의 유한한 수나 JSON false, 기본 false(끔). 켤 때 권하는 값은 20 이다.
+  // 이미지와 나눠 쓰지 않는 캐시가 이 값을 넘을 때만 오래 쓰지 않은 것부터 줄이고, 회수 명령이 있는 런타임이면 VM 디스크의 빈 공간을 맥으로 돌려준다.
+  // false 거나 없으면 Docker 명령을 부르지 않는다. 0 에 가까운 값은 캐시를 모두 비우므로 1 보다 작은 값은 거절한다
+  docker_cache_gb?: number | false
 }
 
 // 클라우드 세션의 시작(lib/cloud/gate.ts)과 알림(loop/steps/cloud-notices.ts)이 읽는다

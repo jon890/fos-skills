@@ -14,7 +14,7 @@ export const DEFAULT_SLOT_MAX = 4
 export const DEFAULT_WORKER_MAX = 10
 // 사람이 없는 인스턴스의 worker 안전 상한 기본값(스펙 instance-distribution DECISION19)
 export const DEFAULT_UNATTENDED_WORKER_MAX = 3
-export const MACHINE_KEYS: readonly string[] = ["unattended", "session_keep_days", "disk_free_gb"]
+export const MACHINE_KEYS: readonly string[] = ["unattended", "session_keep_days", "disk_free_gb", "docker_cache_gb"]
 export const CLOUD_KEYS: readonly string[] = ["account", "max", "waiting_max", "weekly_limit", "deadline_min", "codex"]
 export const DEFAULT_CLOUD_MAX = 2
 export const DEFAULT_CLOUD_WAITING_MAX = 12
@@ -110,7 +110,7 @@ export function machineSectionProblems(raw: unknown, section: string): string[] 
   return found
 }
 
-// machine 절의 키 하나. 통과면 null. unattended 만 boolean 이고, 나머지 두 키는 서로 다른 끔 값을 받는다
+// machine 절의 키 하나. 통과면 null. unattended 만 boolean 이고, 나머지 키는 서로 다른 끔 값을 받는다
 function machineKeyProblem(key: string, value: unknown): string | null {
   if (key === "unattended") return typeof value === "boolean" ? null : "machine.unattended: true 나 false 여야 한다"
   if (key === "session_keep_days") {
@@ -120,6 +120,11 @@ function machineKeyProblem(key: string, value: unknown): string | null {
   if (key === "disk_free_gb") {
     const free = typeof value === "number" && Number.isFinite(value) && value >= 0
     return free ? null : "machine.disk_free_gb: 0 이상의 수여야 한다"
+  }
+  if (key === "docker_cache_gb") {
+    // 0 에 가까운 상한은 빌드 캐시를 모두 비운다
+    const limit = value === false || (typeof value === "number" && Number.isFinite(value) && value >= 1)
+    return limit ? null : "machine.docker_cache_gb: 1 이상의 수이거나 false 여야 한다"
   }
   return null
 }
