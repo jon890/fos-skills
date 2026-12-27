@@ -59,11 +59,11 @@ function documentCheck(repo: string, refs: readonly string[]): (file: string, me
     if (!check) {
       const parts = folder.split("/")
       const markers = ["SKILL.md", ...parts.map((_, i) => `${parts.slice(0, i + 1).join("/")}/SKILL.md`)]
-      // ls-tree 는 폴더도 반환할 수 있어 blob 인 지침 파일만 고른다.
+      // ls-tree 가 폴더와 그 아래 파일도 내보낼 수 있어 타입과 경로를 함께 확인한다.
       const hasSkill = refs.some((ref) =>
         read(repo, "--literal-pathspecs", "ls-tree", "-z", ref, "--", ...markers)
           .split("\0")
-          .some((entry) => /^\d+ blob [0-9a-f]+\t/.test(entry)),
+          .some((entry) => /^\d+ blob [0-9a-f]+\t/.test(entry) && markers.includes(entry.slice(entry.indexOf("\t") + 1))),
       )
       check = { markers, hasSkill }
       folders.set(folder, check)

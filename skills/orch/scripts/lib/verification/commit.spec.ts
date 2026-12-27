@@ -79,11 +79,15 @@ function world(t: TestContext) {
               .filter(Boolean)
               .map((entry) => [entry.slice(entry.indexOf("\t") + 1), entry]),
           )
-          const entries = argv.slice(8).flatMap((file) => {
+          const markers = argv.slice(8)
+          const entries = markers.flatMap((file) => {
             const blob = blobs.get(file)
             if (blob) return [blob]
-            const isFolder = [...blobs.keys()].some((name) => name.startsWith(`${file}/`))
-            return isFolder ? [`040000 tree ${"0".repeat(40)}\t${file}`] : []
+            const children = [...blobs].filter(([name]) => name.startsWith(`${file}/`))
+            if (children.length === 0) return []
+            // 하위 경로를 함께 조회하면 Git 은 이 폴더를 열어 안쪽 파일도 내보낸다.
+            if (markers.some((marker) => marker.startsWith(`${file}/`))) return children.map(([, entry]) => entry)
+            return [`040000 tree ${"0".repeat(40)}\t${file}`]
           })
           return { ...tree, stdout: entries.map((entry) => `${entry}\0`).join("") }
         }
@@ -366,6 +370,15 @@ describe("검증한 뒤 바뀐 기준 브랜치", () => {
   test("스킬 지침과 같은 이름의 폴더만 있으면 하위 문서가 겹쳐도 통과를 유지한다", (t) => {
     const { w, verified } = nestedOverlap(t, { "backend/SKILL.md/example.txt": "예시\n" })
     w.valid(verified)
+
+    const inside = world(t)
+    const file = "backend/SKILL.md/docs/guide.md"
+    inside.docsGlobs = ["backend/SKILL.md/docs/*"]
+    inside.base({ [file]: guide(), "backend/SKILL.md/example.txt": "예시\n" })
+    inside.merge()
+    const edited = inside.commit({ [file]: guide("PR") })
+    inside.base({ [file]: guide("줄 1", "기준 브랜치") })
+    inside.valid(edited)
   })
 
   test("설정과 일치해도 에이전트 지침이나 문서 확장자가 아닌 파일이 겹치면 다시 검증한다", (t) => {
