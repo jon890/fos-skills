@@ -174,7 +174,9 @@ function judge(repo: string, file: string, slug: string, now: Date, data: Return
     if (snapshot.kind !== "issue" || snapshot.state !== "OPEN") continue
     const connected = data.items.filter((item) => issueKey(item.issue) === key)
     if (connected.some((i) => !valid(i.id))) continue
-    const sources = Object.entries(state.results).filter(([, r]) => r.status === "ok" && r.last?.completes === key)
+    // 읽지 못한 근거 PR 을 빼고 알리면 다음에 그 PR 을 읽었을 때 같은 이슈를 또 알린다
+    const sources = Object.entries(state.results).filter(([, r]) => r.last?.completes === key)
+    if (sources.some(([, r]) => r.status !== "ok")) continue
     const evidence = [...new Set([...(snapshot.evidence ?? []), ...sources.flatMap(([, r]) => r.last!.evidence ?? [])])]
     if (snapshot.checklist) evidence.push("완료 목록")
     const decision = issueAssessment(repo, key, data.records)?.decision
