@@ -165,11 +165,11 @@ type RepoData = {
   assignments?: Map<string, WorkAssignment>
 }
 
-function dispatchOrigin(dispatch: string, boundaries: Set<string>, resumes: Map<string, string>): string | undefined {
+function dispatchOrigin(dispatch: string, boundaries: Set<string>, resumes: Map<string, string>): { dispatch: string; links: number } | undefined {
   const seen = new Set<string>()
   let current: string | undefined = dispatch
   while (current && !seen.has(current)) {
-    if (boundaries.has(current)) return current
+    if (boundaries.has(current)) return { dispatch: current, links: seen.size }
     seen.add(current)
     current = resumes.get(current)
   }
@@ -260,24 +260,23 @@ function loadRepo(repo: Repo): RepoData {
       .filter((l) => l.completion !== "none" && !failed.has(l.dispatch))
       .flatMap((l) => {
         const origin = dispatchOrigin(l.dispatch, boundaries, resumes)
-        if (origin && recorded.has(origin)) return []
-        const anchor = activeAnchor(l, history, origin, resumes.get(l.dispatch), launched)
+        if (origin && recorded.has(origin.dispatch)) return []
+        const anchor = activeAnchor(l, history, origin?.dispatch, resumes.get(l.dispatch), launched)
         if (!anchor || recorded.has(anchor.dispatch)) return []
         const rows = history.filter((h) => h.worktree === l.worktree && Date.parse(h.at) <= Date.parse(anchor.at) && !recorded.has(h.dispatch) && (!l.branch || !h.branch || h.branch === l.branch))
-        return [{ launch: l, rows: rows.length ? rows : [anchor], anchor }]
+        return [{ launch: l, rows: rows.length ? rows : [anchor], anchor, links: origin?.links ?? 0 }]
       })
     // 같은 워크트리의 이어 띄우기는 가장 최근 dispatch 하나로 묶는다
-    const latest = new Map<string, Active>()
+    const latest = new Map<string, Active & { links: number }>()
     for (const a of active) {
       const prev = latest.get(a.launch.worktree)
       // 배정이 없는 옛 기록에서도 같은 실행과 터미널로 뒤늦게 연결된 시작 실패가 먼저 이어받은 작업을 덮지 않게 한다.
+      const sameExecution = prev && prev.anchor === a.anchor && prev.launch.terminal === a.launch.terminal
+      // 두 번 이상 옮긴 실행은 원래 이력에 바로 붙은 시작 실패보다 인수 관계가 더 구체적으로 남는다.
+      const longerChain = sameExecution && prev.links > 0 && a.links > prev.links
       const earlierLink =
-        prev &&
-        prev.anchor === a.anchor &&
-        prev.launch.run === a.launch.run &&
-        prev.launch.terminal === a.launch.terminal &&
-        (linkOrder.get(a.launch.dispatch) ?? Infinity) < (linkOrder.get(prev.launch.dispatch) ?? Infinity)
-      if (!prev || Date.parse(prev.anchor.at) < Date.parse(a.anchor.at) || earlierLink) latest.set(a.launch.worktree, a)
+        sameExecution && prev.links === a.links && prev.launch.run === a.launch.run && (linkOrder.get(a.launch.dispatch) ?? Infinity) < (linkOrder.get(prev.launch.dispatch) ?? Infinity)
+      if (!prev || Date.parse(prev.anchor.at) < Date.parse(a.anchor.at) || longerChain || earlierLink) latest.set(a.launch.worktree, a)
     }
     const factor = readCodexFactor(repo.path)?.factor ?? null
     return {
@@ -286,7 +285,7 @@ function loadRepo(repo: Repo): RepoData {
       corrupt,
       active: [...latest.values()],
       checks: parseLocalChecks(textOf(stateFile(repo.path, "local-checks.jsonl")) ?? ""),
-      stops: new Set(parseLimitStops(textOf(stateFile(repo.path, "limit-stops.jsonl")) ?? "").flatMap((s) => dispatchOrigin(s.dispatch, boundaries, resumes) ?? [])),
+      stops: new Set(parseLimitStops(textOf(stateFile(repo.path, "limit-stops.jsonl")) ?? "").flatMap((s) => dispatchOrigin(s.dispatch, boundaries, resumes)?.dispatch ?? [])),
       cycles: readLimitCycles(repo.path),
       factor,
       hasRecords: records.length > 0 || active.length > 0,

@@ -1168,10 +1168,16 @@ test("메인이 두 번 바뀐 뒤 원래 실행에 연결된 시작 실패가 �
   ])
   launched(moved, NOW - 1000)
   launched(failed)
-  assert.deepEqual(
-    activeOf().map((r) => r.key),
-    [moved.dispatch],
-  )
+  const failedAfterMove = activeOf().map((r) => r.key)
+  const firstMove = { before: original.dispatch, after: "first-move", at: iso(NOW - HOUR / 2 - 1000) }
+  const secondMove = { before: "first-move", after: moved.dispatch, at: iso(NOW - HOUR / 2) }
+  const failedLink = { before: original.dispatch, after: failed.dispatch, at: iso(NOW - HOUR / 2 - 500) }
+  write(b, "dispatch-links.jsonl", [firstMove, failedLink, secondMove])
+  const failedBeforeMove = activeOf().map((r) => r.key)
+  write(b, "dispatch-links.jsonl", [firstMove, secondMove, failedLink])
+  launched({ ...failed, run: "other-run" })
+  const failedInAnotherRun = activeOf().map((r) => r.key)
+  assert.deepEqual({ failedAfterMove, failedBeforeMove, failedInAnotherRun }, { failedAfterMove: [moved.dispatch], failedBeforeMove: [moved.dispatch], failedInAnotherRun: [moved.dispatch] })
 })
 
 test("다시 띄운 작업은 띄우기 기록이 둘 다 남아 있어도 한 줄이고 두 실행의 비용을 한 번씩 더한다", () => {
