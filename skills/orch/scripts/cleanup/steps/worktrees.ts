@@ -348,6 +348,7 @@ import {
 import type { VerifyRecord } from "../../lib/cleanup/verify-worktrees.schema.ts"
 import { endingOf } from "../../lib/cleanup/temp-judge.ts"
 import { dropTempRecord, registeredMarkers, tempRecordAt, tempRecords, writeTempRecord } from "../../lib/cleanup/temp-records.ts"
+import { lookAt } from "../../lib/cleanup/last-look.ts"
 import { inAnyPull } from "../../lib/cleanup/temp-commits.ts"
 import { throwawayOf, type Throwaway } from "../../lib/cleanup/throwaway.ts"
 import { sideCheck } from "../../lib/cleanup/side-commits.ts"
@@ -1086,15 +1087,20 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
     const reason = `원격에 없는 커밋 ${lost > 0 ? lost : "확인 실패"}`
     return keep(reason, `건너뜀 ${path}: ${reason}`)
   }
-  const own = worktreeRefs(repo, path, false)
   const kept = (sha: string) => {
     const near = onRemote(repo, args.base, sha) || (m.mergedHead !== null && git(repo, "merge-base", "--is-ancestor", sha, m.mergedHead).code === 0)
     return near ? { on: true as const } : inAnyPull(repo, sha)
   }
-  const refs = own.ok ? ownRefsCheck(own.refs, kept) : own
-  if ("reason" in refs) return keep(refs.reason, `건너뜀 ${path}: ${refs.reason}`)
-  const side = sideCheck(repo, path, kept, (sha, tips) => rewrittenInto(repo, sha, tips))
-  if ("reason" in side) return keep(side.reason, `건너뜀 ${path}: ${side.reason}`)
+  // 전용 ref 와 브랜치 밖에서 만든 커밋이 원격에 없는 이유. 없으면 null 이다
+  const unseen = (): string | null => {
+    const own = worktreeRefs(repo, path, false)
+    const refs = own.ok ? ownRefsCheck(own.refs, kept) : own
+    if ("reason" in refs) return refs.reason
+    const side = sideCheck(repo, path, kept, (sha, tips) => rewrittenInto(repo, sha, tips))
+    return "reason" in side ? side.reason : null
+  }
+  const hidden = unseen()
+  if (hidden) return keep(hidden, `건너뜀 ${path}: ${hidden}`)
   // remove-worktree.ts 에 넘겨 워크트리마다 다시 받지 않게 한다. 머지된 PR 로 확인했으면 그 명령이 원격을 보지 않는다
   const received = m.mergedHead === null ? receivedRefs(repo, args.base) : []
   if (m.mergedHead === null) {
@@ -1184,6 +1190,7 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
   if (byPr && m.pr && !finishStarted(repo, String(m.pr.number))) {
     log(`FINISH-MISSING #${m.pr.number} ${branch}: 머지 뒤 마무리(finish-pr)가 돈 적이 없다. 배포 확인, 업무 완료, 보드 done 이 빠졌을 수 있다`)
   }
+  let look = ""
   if (args.apply) {
     // 터미널을 닫고 dispatch 를 반납한 뒤에 거부되면 터미널 없는 워크트리가 남으므로 그 앞에서 묻는다
     const input: Json = { worktree: path, branch }
@@ -1192,6 +1199,11 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
     if (worker) input.worker = workerInput(worker, path)
     const verdict = await fire("before-cleanup", input, { repo, base: args.base, run: args.run, out: log })
     if (verdict.result !== "pass" && verdict.result !== "none") return keep(KEPT_BY_HOOK, `남김 ${path}: ${KEPT_BY_HOOK}`)
+    // 핸들러가 이 워크트리에만 남는 커밋을 만들었을 수 있다. 이 뒤에 생긴 것은 삭제 명령이 look 으로 알아본다
+    const now = lookAt(repo, path)
+    const late = now.ok ? unseen() : now.reason
+    if (late) return keep(late, `남김 ${path}: ${late}`)
+    if (now.ok) look = now.value
   }
   const plan = remotePlan(repo, branch, m.pr)
   // 경로의 터미널은 끝난 워크트리(PR MERGED, PR 없이 끝남)일 때만 모두 닫는다. cherry 로만 판정한 브랜치는 막 만든 브랜치일 수 있다.
@@ -1269,7 +1281,7 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
   if (orphan && !(await checkOrphanUse())) return
   if (nestedWorktrees(repo, path).length) return keep("안에 다른 워크트리가 있다", `건너뜀 ${path}: 안에 다른 워크트리가 있다`)
   // after-cleanup 은 저장소의 정리가 끝난 뒤 cleanup-sweep.ts 가 한 번 낸다. 워크트리마다 또 나지 않게 한다
-  const removeArgs = [path, "--delete-branch", "--skip-event", ...(m.mergedHead ? ["--merged-head", m.mergedHead] : [])]
+  const removeArgs = [path, "--delete-branch", "--skip-event", "--look", look, ...(m.mergedHead ? ["--merged-head", m.mergedHead] : [])]
   if (args.notMain !== undefined) removeArgs.push("--not-main", args.notMain)
   for (const ref of received) removeArgs.push("--fetched", ref)
   // remove-worktree.ts 는 OMC session-end hook 이 끝나기를 ORCH_HOOK_WAIT 초(기본 180)까지 기다린다

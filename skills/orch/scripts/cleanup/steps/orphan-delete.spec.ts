@@ -3,18 +3,33 @@
 // 루프가 꺼진 저장소의 삭제는 cleanup-sweep-other-repo.spec.ts 가 본다. 실제 Orca, gh, lsof, Docker 와 워크트리는 건드리지 않는다.
 
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { beforeEach, describe } from "node:test"
 import { test } from "../../../tests/helpers/repo-path-test.ts"
 import { branches, calls, exists, fx, git, gone, has, hook, idleShell, inWorld, lacks, remoteBranches, runSweep, squashMerge, worktree, type Row } from "../../../tests/fixtures/cleanup-sweep.ts"
 import { orphanGit, type OrphanGit } from "../../../tests/fixtures/orphan-git.ts"
-import { ageOrphans, ageTemps, answerNotPushed, beforeConfirm, commitIn, orphanConfig, plainTemp, plantRepo, recordTemp, saveNow } from "../../../tests/fixtures/temp-worktrees.ts"
+import {
+  ageOrphans,
+  ageTemps,
+  answerNotPushed,
+  beforeConfirm,
+  breakLaunch,
+  commitIn,
+  onRemover,
+  orphanConfig,
+  plainTemp,
+  plantRepo,
+  recordTemp,
+  saveNow,
+} from "../../../tests/fixtures/temp-worktrees.ts"
 import { loadEntries, saveEntries } from "../../lib/cleanup/orphan-record.ts"
 import type { OrphanHistory } from "../../lib/cleanup/orphan-history.schema.ts"
 import { dedicatedFolder } from "../../lib/cleanup/orphan-repos.ts"
 import type { Entry } from "../../lib/cleanup/orphans.schema.ts"
 import { savedText } from "../../lib/fs.ts"
+import { recordLaunch } from "../../lib/launch/launched.ts"
+import { holdRelaunch, HOLD_MS } from "../../lib/launch/relaunch-hold.ts"
 import { stateFile } from "../../lib/state-layout.ts"
 import { DELETE_LIMIT } from "./orphan-delete.ts"
 import { sweepLine } from "./output.ts"
@@ -374,6 +389,108 @@ describe("직전 확인 사이에 생긴 변화", () => {
     const out = await sweep()
     exists(path, out)
     has(out, "판정한 뒤 끊긴 dispatch 가 생겼다")
+  })
+})
+
+// 확인이 모두 끝나고 삭제 명령이 돌기 시작한 뒤에 생긴 것. git 은 이것들을 막지 않는다
+describe("마지막 확인 뒤 삭제 명령이 도는 사이에 생긴 변화", () => {
+  const lonely = () => git("-C", fx.repo, "commit-tree", git("-C", fx.repo, "rev-parse", "origin/main^{tree}"), "-p", "origin/main", "-m", "나만 있다")
+  const CHANGES: Record<string, (path: string, name: string) => void> = {
+    "남길 무시 파일": (path) => {
+      mkdirSync(join(path, "data"))
+      writeFileSync(join(path, "data", "local-notes.txt"), "x")
+    },
+    "전용 ref": (path) => void world.ownRefs.set(path, { "refs/worktree/late": `${lonely()} commit` }),
+    "브랜치 밖의 커밋": (path, name) => {
+      const start = git("-C", path, "rev-parse", "HEAD")
+      git("-C", path, "checkout", "-q", "--detach")
+      commitIn(path)
+      later(path, "checkout", "-q", ...(name ? [name] : ["--detach", start]))
+    },
+    "안쪽 저장소": (path) => plantRepo(join(path, "node_modules", "mine")),
+    커밋: (path) => void commitIn(path),
+  }
+
+  const refused = ["안쪽 저장소", "커밋"]
+
+  beforeEach(() => writeFileSync(join(fx.repo, ".git", "info", "exclude"), "node_modules/\ndata/\n"))
+
+  for (const [what, change] of Object.entries(CHANGES)) {
+    for (const [kind, make] of [
+      ["워크트리", () => merged("late")],
+      ["임시 워크트리", () => plainTemp()],
+    ] as const) {
+      test(`${kind}: ${what} 이 생기면 남기고, 다음 차례에 다시 판정한다`, async () => {
+        const path = make()
+        await planned(path)
+        const changed = onRemover(path, () => change(path, kind === "워크트리" ? "late" : ""))
+        const out = await sweep()
+        assert.ok(changed())
+        exists(path, out)
+        has(out, `주인 없음 지우지 않음 ${path}: `)
+        // 삭제 명령의 첫 확인도 아는 것은 거부하고, 나머지는 마지막 확인이 바뀐 것으로 알아본다
+        assert.equal(entries()[path].blocked === undefined, !refused.includes(what), out)
+        exists(path, await sweep())
+        assert.equal(entries()[path].would_delete_at, undefined)
+      })
+    }
+  }
+})
+
+describe("읽지 못한 주인 기록", () => {
+  // worker 목록의 행에는 경로가 없고 띄우기 기록에만 있다
+  const LIVE: Row = { dispatchId: "ctx_live", runId: "run_a", ...working }
+
+  function launchedAt(path: string): void {
+    inWorld(() => recordLaunch(fx.repo, { dispatch: "ctx_live", terminal: null, worktree: path, run: null, spec: null }))
+    fx.allWorkers = [LIVE]
+  }
+
+  test("띄우기 기록이 깨지면 그 저장소에서 아무것도 지우지 않고 파일 경로를 낸다. 고치면 다시 지운다", async () => {
+    // 머지된 PR 의 워크트리는 앞 단계가 다르게 다루므로 PR 이 없는 것으로 본다
+    const paths = [worktree("mine", { commits: 0, push: false }), merged("other"), plainTemp()]
+    branch("plain")
+    await planned(...paths, "branch:plain")
+    launchedAt(paths[0])
+    const file = breakLaunch("ctx_live")
+    const out = await sweep()
+    for (const path of paths) exists(path, out)
+    assert.ok(branches().has("plain"))
+    has(out, file)
+    has(out, "적힌 파일의 내용을 되살리거나")
+    lacks(out, "주인 없음 지움")
+    launchedAt(paths[0])
+    const fixed = await sweep()
+    exists(paths[0], fixed)
+    assert.equal(entries()[paths[0]], undefined, "주인이 있다")
+    for (const path of paths.slice(1)) gone(path, fixed)
+  })
+
+  test("판정한 뒤 직전 확인 사이에 깨져도 남긴다", async () => {
+    const path = merged("mine")
+    await planned(path)
+    launchedAt(join(fx.wts, "elsewhere"))
+    beforeConfirm(3, () => {
+      launchedAt(path)
+      breakLaunch("ctx_live")
+    })
+    const out = await sweep()
+    exists(path, out)
+    has(out, `주인 없음 지우지 않음 ${path}: 띄우기 기록 조회 실패`)
+  })
+
+  test("다시 띄우는 동안의 표시가 깨져도 지우지 않는다. 24시간이 지난 표시는 막지 않는다", async () => {
+    const path = merged("mine")
+    await planned(path)
+    inWorld(() => holdRelaunch(fx.repo, { dispatch: "ctx_old", worktree: path, spec: null }))
+    const file = inWorld(() => stateFile(fx.repo, "relaunch-hold", "ctx_old.json"))
+    inWorld(() => file.write((at) => writeFileSync(at, "{")))
+    const out = await sweep()
+    exists(path, out)
+    has(out, `${file}`)
+    const past = new Date(Date.now() - HOLD_MS - 1000)
+    inWorld(() => file.write((at) => utimesSync(at, past, past)))
+    gone(path, await sweep())
   })
 })
 

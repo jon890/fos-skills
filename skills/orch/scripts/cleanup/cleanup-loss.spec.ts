@@ -12,6 +12,7 @@ import {
   finishedVerify,
   freshGoneBranch,
   fx,
+  hook,
   git,
   gone,
   has,
@@ -25,7 +26,7 @@ import {
   worktree,
 } from "../../tests/fixtures/cleanup-sweep.ts"
 import { orphanGit } from "../../tests/fixtures/orphan-git.ts"
-import { answerNotPushed, commitIn, plantRepo } from "../../tests/fixtures/temp-worktrees.ts"
+import { answerNotPushed, commitIn, onRemover, plantRepo } from "../../tests/fixtures/temp-worktrees.ts"
 import { test } from "../../tests/helpers/repo-path-test.ts"
 import { recordLaunch } from "../lib/launch/launched.ts"
 import { withCleanupGitHub } from "../../tests/fixtures/cleanup-github.ts"
@@ -90,6 +91,42 @@ describe("워크트리와 함께 사라지는 다른 저장소와 전용 ref 가
     exists(path, out)
     has(out, `건너뜀 ${path}: 브랜치 밖에서 만든 커밋이 원격에 없다: ${sha.slice(0, 12)}`)
     lacks(calls(), "terminal close")
+  })
+
+  test("before-cleanup 핸들러나 삭제 명령이 도는 사이에 원격에 없는 커밋이 생기면 남긴다", async () => {
+    const world = orphanGit(fx.git)
+    answerNotPushed()
+    const lonely = git("-C", fx.repo, "commit-tree", git("-C", fx.repo, "rev-parse", "origin/main^{tree}"), "-p", "origin/main", "-m", "나만 있다")
+    const make: Record<string, (path: string, name: string) => void> = {
+      ref: (path) => void world.ownRefs.set(path, { "refs/worktree/hook-work": `${lonely} commit` }),
+      aside: (path, name) => {
+        git("-C", path, "checkout", "-q", "--detach")
+        commitIn(path)
+        git("-C", path, "checkout", "-q", name)
+      },
+    }
+    for (const [what, act] of Object.entries(make)) {
+      const closed = () => calls().split("terminal close").length
+      const before = closed()
+      const hooked = done(`hook-${what}`)
+      hook("before-cleanup", 0)
+      const file = [...fx.hooks.keys()].at(-1)!
+      fx.hooks.set(file, () => (act(hooked, `hook-${what}`), { code: 0, stdout: "" }))
+      const out = await runSweep(["--run", "run_x", "--apply"])
+      exists(hooked, out)
+      has(out, `남김 ${hooked}: `)
+      assert.equal(closed(), before, "터미널을 닫기 전에 남긴다")
+      fx.hooks.set(file, () => ({ code: 0, stdout: "" }))
+      git("-C", fx.repo, "worktree", "remove", "--force", hooked)
+
+      const late = done(`late-${what}`)
+      const changed = onRemover(late, () => act(late, `late-${what}`))
+      const again = await runSweep(["--run", "run_x", "--apply"])
+      assert.ok(changed())
+      exists(late, again)
+      has(again, "마지막 확인 뒤에")
+      git("-C", fx.repo, "worktree", "remove", "--force", late)
+    }
   })
 
   test("브랜치 밖에서 만든 커밋이 다른 PR 의 head 에만 있으면 지우고, PR 을 조회하지 못하면 남긴다", async () => {

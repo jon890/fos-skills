@@ -1,6 +1,6 @@
 // 지울 예정으로 적은 주인 없는 워크트리, 브랜치, 임시 워크트리를 지운다. orphans.ts 가 판정을 적은 뒤 같은 잠금 안에서 부른다.
 // 순서와 규칙은 docs/features/orch/orphan-cleanup/design.md 의 "자동 삭제의 순서" 가 갖는다.
-//   확인 -> before-cleanup -> 확인 -> 빈 셸 닫기 -> 확인 -> 워크트리 -> 브랜치 -> 기록 -> dispatch 반납
+//   확인 -> before-cleanup -> 확인 -> 빈 셸 닫기 -> 확인 -> 워크트리(삭제 명령이 지우기 바로 앞에서 다시 본다) -> 브랜치 -> 기록 -> dispatch 반납
 // 확인마다 모든 조건을 캐시 없이 다시 모으고, 판정 때와 하나라도 다르거나 모르는 것이 있으면 남긴다.
 // 프로세스를 끄지 않고, --force 로 지우지 않고, 원격 브랜치를 지우지 않는다.
 
@@ -8,6 +8,7 @@ import { existsSync } from "node:fs"
 import { readKeys } from "../../core/config-zone.ts"
 import { deleteBranch } from "../../lib/cleanup/delete-branch.ts"
 import { closeTerminal, holderRows, idleShellVerdict, orcaTerminals } from "../../lib/cleanup/idle-shells.ts"
+import { lookAt } from "../../lib/cleanup/last-look.ts"
 import { appendHistory, saveEntries } from "../../lib/cleanup/orphan-record.ts"
 import { liveRepoMain, noteRemoved, pendingRemoved } from "../../lib/cleanup/orphan-removed.ts"
 import { loopPresent } from "../../lib/cleanup/orphan-repos.ts"
@@ -166,9 +167,18 @@ async function closeShells(path: string, log: (line: string) => void): Promise<v
   }
 }
 
-async function dropWorktree({ ctx }: Job, { path, tip, branch }: Target, missing: boolean): Promise<void> {
+function lookNow(repo: string, path: string, missing: boolean): string {
+  const look = lookAt(repo, path, missing)
+  if (!look.ok) throw new Kept(look.reason)
+  return look.value
+}
+
+// look 은 마지막 확인을 시작하기 전에 읽은 값이다(lib/cleanup/last-look.ts)
+async function dropWorktree({ ctx }: Job, { path, tip, branch }: Target, missing: boolean, look: string): Promise<void> {
   const { repo, args, log } = ctx
   if (missing) {
+    if (existsSync(path!)) throw new Kept("없던 워크트리 폴더가 다시 생겼다")
+    if (look !== lookNow(repo, path!, true)) throw new Kept("마지막 확인 뒤에 등록에 남은 커밋의 기록이 바뀌었다")
     // 폴더 없이 남은 등록 하나만 지운다. prune 은 옮긴 저장소에서 되살릴 다른 등록까지 지운다
     const done = git(repo, ["-c", "status.showUntrackedFiles=all", "worktree", "remove", path!], { timeoutMs: NO_LIMIT_MS })
     if (done.code !== 0) throw new Kept(oneLine(done.stderr) || "워크트리 등록을 지우지 못했다", true)
@@ -177,13 +187,23 @@ async function dropWorktree({ ctx }: Job, { path, tip, branch }: Target, missing
   }
   // 이 명령은 프로세스가 끝나기를 오래 기다린다. 하나도 없을 때만 부른다
   if (cwdUsers(path!).length) throw new Kept("그 경로를 쓰는 프로세스가 있다")
-  const given = [path!, "--skip-event", "--merged-head", tip, ...(args.otherRepo ? ["--other-repo"] : []), ...(args.notMain === undefined ? [] : ["--not-main", args.notMain])]
+  const given = [
+    path!,
+    "--skip-event",
+    "--merged-head",
+    tip,
+    "--look",
+    look,
+    "--keep-ignored",
+    ...(args.otherRepo ? ["--other-repo"] : []),
+    ...(args.notMain === undefined ? [] : ["--not-main", args.notMain]),
+  ]
   const done = await removeWorktree(given, args.removeTimeoutSec)
   const said = (done.out || done.err).split("\n").filter(Boolean)
   // 지운 뒤에 시간을 넘긴 것은 지운 것이다
   if (done.code !== 0 && existsSync(path!)) {
     const why = oneLine(said.at(-1) ?? `종료 코드 ${done.code}`)
-    // `남김:` 은 터미널의 주인이나 남김 표시를 보고 남긴 것이고, 그 밖은 지우지 못한 것이다
+    // `남김:` 은 터미널의 주인, 남김 표시, 마지막 확인 뒤의 변화를 보고 남긴 것이고, 그 밖은 지우지 못한 것이다
     throw new Kept(why, !why.startsWith("남김:"))
   }
   // 워크트리를 지웠다는 줄은 settle 이 브랜치와 함께 한 번 낸다
@@ -246,9 +266,11 @@ async function deleteOne(job: Job, target: Target): Promise<void> {
   }
   await confirm(job, target)
   if (path && !missing) await closeShells(path, log)
+  // 확인이 보지 못한 뒤의 변화는 지우는 쪽이 이 값으로 알아본다. 그래서 확인보다 먼저 읽는다
+  const look = path ? lookNow(repo, path, missing) : ""
   const main = await confirm(job, target)
 
-  if (path) await dropWorktree(job, target, missing)
+  if (path) await dropWorktree(job, target, missing, look)
   const done = branch ? deleteBranch(repo, branch, tip) : null
   const left = done && done.kind !== "deleted" && done.kind !== "gone" ? done.reason : null
   // 브랜치만 있던 대상이면 지운 것이 없다
