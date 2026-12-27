@@ -509,6 +509,19 @@ export function codexEnabled(repo: string): boolean {
   return cloudEnabled(repo) && readKeys(loadConfig(repo), "cloud", ["codex"]).codex?.enabled === true
 }
 
+// 저장소에서 꺼도 앞서 시작한 작업이 남을 수 있다. 기록을 못 읽을 때만 확인한다.
+export function mayHaveCodexJobs(repo: string): boolean {
+  try {
+    if (codexEnabled(repo)) return true
+    const repos = loadMachineSection("cloud")?.codex?.repos
+    if (!repos) return false
+    const slug = repoIdentity(repo)
+    return !slug || !!repos[slug]
+  } catch {
+    return true
+  }
+}
+
 export type CodexTarget = { env: string; home: string; slug: string }
 
 export function codexRoom(repo: string, slug: string, model: string, now: number, data?: unknown): Verdict<{ target: CodexTarget }> {

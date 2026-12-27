@@ -439,6 +439,19 @@ test("클라우드 작업 기록이 깨졌어도 이름이 cloud- 로 시작하�
   assert.equal(workerPr(), 3)
 })
 
+test("Codex 작업 기록을 읽지 못하면 설정을 끈 뒤에도 같은 브랜치의 다른 PR을 잇지 않는다", () => {
+  saveBoard(plain())
+  prs = [other()]
+  world.run(() => saveText(stateFile(world.repo, "cloud-sessions.json"), "깨진 글"))
+  world.config({ cloud: { enabled: true, codex: { enabled: true } } })
+  sync()
+  assert.equal(item().pr, undefined)
+  world.machine({ cloud: { codex: { repos: { "octo/app": { env: "fixture", account: "system-default" } } } } })
+  world.config({})
+  sync()
+  assert.equal(item().pr, undefined)
+})
+
 test("클라우드 작업 기록이 깨졌어도 보드 동기화는 번호를 잇는다", () => {
   saveBoard(plain())
   prs = [other()]

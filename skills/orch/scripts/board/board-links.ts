@@ -70,12 +70,17 @@ type LinkInput<P> = {
   ignored: ReadonlySet<string>
   // 클라우드 작업의 기록. null 이면 읽지 못한 것이고 그 작업의 줄에는 잇지 않는다
   jobs: () => CloudRecord[] | null
+  mayHaveCodexJobs?: () => boolean
 }
 
 // 그 자리에 이을 PR. 없으면 undefined 다.
 // 목록이 낡으면 이미 반영했거나 되돌린 PR 도 열린 것으로 나온다. 그 PR 과 항목에서 제외한 PR 은 다시 잇지 않고, 더 옛 머지도 찾지 않는다.
 // 항목 pr 칸에 이미 있는 번호라도 기능 단계를 맡은 줄과, PR 줄을 맡았는데 아직 이 PR 이 없는 worker 줄에는 걸어야 한다. 빠지면 머지돼도 그 단계나 줄이 끝나지 않는다
-export function prToLink<P extends { number: number }>(item: Record<string, unknown>, { branch, row }: LinkTarget, { opened, merged, skipPrs, ignored, jobs }: LinkInput<P>): P | undefined {
+export function prToLink<P extends { number: number }>(
+  item: Record<string, unknown>,
+  { branch, row }: LinkTarget,
+  { opened, merged, skipPrs, ignored, jobs, mayHaveCodexJobs }: LinkInput<P>,
+): P | undefined {
   const reflected = reflectedPrs(item)
   const settled = (pr: P): boolean => reflected.has(String(pr.number)) || ignored.has(String(pr.number))
   const latest = opened.length === 0 ? merged() : undefined
@@ -83,6 +88,7 @@ export function prToLink<P extends { number: number }>(item: Record<string, unkn
   if (!found) return undefined
   const number = String(found.number)
   const records = jobs()
+  if (!records && mayHaveCodexJobs?.() !== false) return undefined
   if (records?.some((r) => blocksCodexPr(r, branch, found.number))) return undefined
   if (linkedPrs(item, skipPrs).includes(number) && !row?.["feature-steps"] && !(row?.["pr-row"] && !prNumbers(row.pr).has(number))) return undefined
   // 클라우드 작업의 줄이면 그 작업의 PR 이 아닌 것을 걸지 않는다
