@@ -56,6 +56,15 @@ describe("안에 든 다른 git 저장소 찾기", () => {
     assert.deepEqual(found(), ["dist/mine.git", "docs/.git-보관", "emptied", "node_modules/@a/b", "pkg/new", "src"])
   })
 
+  test("맨 위의 bare 저장소와, 찾은 저장소에 든 저장소도 찾는다", () => {
+    plantRepo(tree, true)
+    plantRepo(join(tree, "src"))
+    plantRepo(join(tree, "src", "in"))
+    plantRepo(join(tree, "src", ".git", "modules", "sub"), true)
+    assert.deepEqual(found(), [".", "src", "src/in"])
+    assert.deepEqual(check(), { state: "block", reason: "안에 다른 git 저장소가 있다: ., src, src/in" })
+  })
+
   test(".git 이 파일이거나 링크여도 저장소다", () => {
     mkdirSync(join(tree, "file"))
     writeFileSync(join(tree, "file", ".git"), "gitdir: ../elsewhere\n")

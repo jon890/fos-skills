@@ -17,7 +17,8 @@ const BARE = ["HEAD", "objects", "refs"]
 // 이유에 이름을 적는 수
 const SHOWN = 3
 
-// 찾은 저장소의 안은 더 보지 않고 심볼릭 링크는 따라가지 않는다. 폴더 하나라도 읽지 못하면 모르는 것이다
+// 맨 위의 `.git` 은 이 워크트리의 것이라 세지 않고, 맨 위가 bare 저장소면 `.` 이다. 찾은 저장소에 든 저장소도 찾되 `.git` 과 bare 의 안은 보지 않는다.
+// 심볼릭 링크는 따라가지 않는다. 폴더 하나라도 읽지 못하면 모르는 것이다
 export function nestedRepos(worktree: string): NestedRepos {
   const found: string[] = []
   for (const queue = [""]; queue.length;) {
@@ -29,11 +30,11 @@ export function nestedRepos(worktree: string): NestedRepos {
       return { ok: false, reason: `안에 든 다른 git 저장소를 찾지 못했다: ${(e as Error).message}` }
     }
     const names = new Set(entries.map((entry) => entry.name))
-    if (dir && (names.has(".git") || BARE.every((name) => names.has(name)))) {
-      found.push(dir)
-      continue
-    }
-    for (const entry of entries) if (entry.isDirectory() && (dir || entry.name !== ".git")) queue.push(dir ? `${dir}/${entry.name}` : entry.name)
+    const bare = BARE.every((name) => names.has(name))
+    if (bare || (dir && names.has(".git"))) found.push(dir || ".")
+    // 맨 위에는 bare 저장소와 다른 폴더가 섞여 있을 수 있다
+    if (bare && dir) continue
+    for (const entry of entries) if (entry.isDirectory() && entry.name !== ".git") queue.push(dir ? `${dir}/${entry.name}` : entry.name)
   }
   return { ok: true, found: found.sort() }
 }
@@ -47,7 +48,7 @@ export function otherRepos(worktree: string): NestedRepos {
   if (trees.code !== 0) return failed(trees.stderr)
   const lines = trees.stdout.split("\n").filter((line) => line.startsWith("worktree "))
   const registered = new Set(lines.map((line) => realPath(line.slice("worktree ".length))))
-  const found = listed.found.filter((rel) => !registered.has(realPath(join(worktree, rel))))
+  const found = listed.found.filter((rel) => rel === "." || !registered.has(realPath(join(worktree, rel))))
   if (!found.length) return { ok: true, found }
   const staged = git(worktree, ["ls-files", "--stage", "-z"])
   if (staged.code !== 0) return failed(staged.stderr)
