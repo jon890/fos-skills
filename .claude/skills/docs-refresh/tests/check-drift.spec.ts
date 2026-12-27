@@ -58,6 +58,11 @@ describe("스킬 목록", () => {
     assert.deepEqual(SKILL_LIST_HIDDEN, ["extensions/orch-compat"])
   })
 
+  test("매니페스트에 없는 호환 스킬이 표에 있어도 남는 행으로 보지 않는다", () => {
+    const listed = `${readme}| [\`orch\`](extensions/orch-compat/README.md) | 예전 이름을 연결한다 |\n`
+    assert.deepEqual(checkSkillList(listed, ["./skills/a", "./skills/b"]), [])
+  })
+
   test("숨긴 목록을 비우면 호환 스킬도 빠졌다고 알린다", () => {
     const out = checkSkillList(readme, ["./skills/a", "./skills/b", "./extensions/orch-compat"], [])
     assert.equal(out.length, 1)
