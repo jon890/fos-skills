@@ -160,7 +160,7 @@ function readFirstTurn(source: Iterable<string>, creatorId: string, found: Map<s
   }
 }
 
-const commonModel = (model: string) => /^gpt-\d+(?:\.\d+)*(?:-(?:sol|astra|terra|luna|codex|max|mini|nano|pro))?$/.test(model)
+export const commonModel = (model: string): boolean => /^gpt-\d+(?:\.\d+)*(?:-(?:sol|astra|terra|luna|codex|max|mini|nano|pro))?$/.test(model)
 
 // clearedAt 은 `orch worker limit-clear codex` 를 부른 시각이다. 그 시각까지의 크레딧 소진은 풀린 것으로 본다
 export function readCodexLimits(

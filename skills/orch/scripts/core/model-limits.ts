@@ -3,7 +3,48 @@
 // resetsAt 이 null 이면 풀리는 시각을 모르는 소진이다(크레딧 소진). reached 가 true 일 때만 소진이고, 읽는 쪽이 풀린 것을 확인하면 창을 빼서 넘긴다
 // alertedAt 은 풀리는 시각을 모르는 소진에 Orca 경보가 알린 초기화 시각이다. 그때 실제로 풀리는지는 확인하지 못해 안내에만 쓰고 판정에는 쓰지 않는다
 export type LimitWindow = { label: string; used: number | null; resetsAt: number | null; reached?: boolean; limit?: string; alertedAt?: number; usageCap?: number }
-export type LimitEvidence = { windows: LimitWindow[]; unknown?: string }
+// weekly 는 세션 기록 밖에서 읽은 Codex 공통 주간 사용량이다(Orca 의 조회). 설정 상한과 비교할 때만 쓰고 제공자의 소진 판정에는 쓰지 않는다
+export type LimitEvidence = { windows: LimitWindow[]; unknown?: string; weekly?: WeeklyUsage }
+export type WeeklyUsage = { used: number; resetsAt: number }
+
+const WEEKLY_LABEL = "주간"
+const CODEX_LIMIT = "codex"
+// 초기화 시각은 읽을 때마다 몇 초씩 다르다. 이보다 크게 다르면 다른 주기다
+const SAME_CYCLE_MS = 60 * 60 * 1000
+
+export const sameCycle = (a: number, b: number): boolean => Math.abs(a - b) <= SAME_CYCLE_MS
+
+// Codex 공통 주간 사용량. 세션 기록의 창, Orca 의 조회, recent 가운데 가장 늦은 주기의 가장 큰 값이다. 한 주기 안에서 사용량은 늘기만 한다.
+// 초기화 시각이 지난 값도 그대로 낸다. 지났는지는 blockedWindows 가 본다. 아는 값이 없으면 null 이다
+export function weeklyUsage(evidence: LimitEvidence, recent: WeeklyUsage | null = null): WeeklyUsage | null {
+  const recorded = evidence.windows.flatMap(({ label, limit, used, resetsAt }) => (label === WEEKLY_LABEL && limit === CODEX_LIMIT && used !== null && resetsAt !== null ? [{ used, resetsAt }] : []))
+  const all = [...recorded, ...(evidence.weekly ? [evidence.weekly] : []), ...(recent ? [recent] : [])]
+  return all.reduce<WeeklyUsage | null>((best, one) => {
+    if (!best) return one
+    if (!sameCycle(best.resetsAt, one.resetsAt)) return one.resetsAt > best.resetsAt ? one : best
+    return one.used > best.used ? one : best
+  }, null)
+}
+
+// 설정 상한을 붙인 Codex 주간 창
+export const cappedWeekly = ({ used, resetsAt }: WeeklyUsage, usageCap: number): LimitWindow => ({ label: WEEKLY_LABEL, limit: CODEX_LIMIT, used, resetsAt, usageCap })
+
+// Codex 의 한도에 설정 상한(limits.codex_weekly)을 붙인다. 공통 주간 창에는 weeklyUsage 가 고른 값 하나에만 붙인다. 옛 주기의 창이 새 주기를 막지 않게 한다.
+// 상한이 없으면 그대로 돌려준다
+export function withUsageCap(evidence: LimitEvidence, usageCap: number | null, recent: WeeklyUsage | null = null): LimitEvidence {
+  if (usageCap === null) return evidence
+  const weekly = weeklyUsage(evidence, recent)
+  let shown = false
+  const windows = evidence.windows.map((window) => {
+    if (window.label !== WEEKLY_LABEL || window.resetsAt === null) return window
+    if (window.limit === CODEX_LIMIT && weekly) {
+      if (shown || window.used !== weekly.used || window.resetsAt !== weekly.resetsAt) return window
+      shown = true
+    }
+    return { ...window, usageCap }
+  })
+  return { ...evidence, windows: weekly && !shown ? [...windows, cappedWeekly(weekly, usageCap)] : windows }
+}
 
 export function exhaustedWindows(windows: readonly LimitWindow[], now: number): LimitWindow[] {
   return windows.filter((w) => exhausted(w, now))
