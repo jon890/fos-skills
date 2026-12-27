@@ -337,8 +337,9 @@ import {
 import { ghTransient, gitTransient, retryLine, type LaunchRetry } from "../lib/launch/launch-retry.ts"
 import { resolveRepoArg } from "../lib/coordinator/main-coordinator.ts"
 import type { WorkerLease } from "../lib/machine/machine-capacity.ts"
+import { loadMachineSection } from "../lib/machine/machine-config.ts"
 import { releaseRelaunchesAt } from "../lib/launch/relaunch-hold.ts"
-import { chooseWithinLimits, exhaustedWindows, refusalLines, type LimitEvidence } from "../core/model-limits.ts"
+import { blockedWindows, chooseWithinLimits, exhaustedWindows, refusalLines, type LimitEvidence } from "../core/model-limits.ts"
 import { keepHookTrust, pendingSummary, type HookTrust } from "../lib/accounts/codex-hook-trust.ts"
 import type { Candidate } from "../lib/spec/spec.ts"
 import { reservedLine, reserveRequestsOf, withReservedBlock } from "../lib/spec/spec-reserve.ts"
@@ -1052,11 +1053,22 @@ export function decideSettings(
 
   const unknown = new Set<string>()
   const depleted = new Set<string>()
+  let codexWeeklyCap: number | null | undefined
   const evidenceOf = ({ agent, model }: Candidate): LimitEvidence => {
     if ((agent !== "codex" && agent !== "claude" && agent !== "grok") || !model) return { windows: [] }
     const found = usage.read(agent, model)
+    if (agent === "codex" && !remote && codexWeeklyCap === undefined) codexWeeklyCap = loadMachineSection("limits")?.codex_weekly ?? null
     const alertedAt = found.windows.some((window) => window.resetsAt === null) || opts.limitedProviders?.includes(agent) ? alertedReset(agent, now) : undefined
-    const evidence = alertedAt ? { ...found, windows: found.windows.map((window) => (window.resetsAt === null ? { ...window, alertedAt } : window)) } : found
+    // 한도 주기 기록에 넘기는 조회값은 그대로 두고 띄우기 판정에만 설정 상한을 붙인다.
+    const usageCap = agent === "codex" ? codexWeeklyCap : null
+    const evidence = {
+      ...found,
+      windows: found.windows.map((window) => {
+        if (window.resetsAt === null && alertedAt) return { ...window, alertedAt }
+        if (window.label === "주간" && typeof usageCap === "number") return { ...window, usageCap }
+        return window
+      }),
+    }
     const when = alertedAt ? `Orca 경보의 초기화 시각은 ${new Date(alertedAt).toISOString()} 다.` : "풀리는 시각을 모른다."
     if (!depleted.has(agent) && evidence.windows.some((window) => window.resetsAt === null)) {
       notices.push(`USAGE-DEPLETED ${agent} ${when} 한도가 풀린 것을 확인했으면 ${orchWord()} worker limit-clear ${agent} 로 푼다. 정상 한도가 적힌 새 기록이 생겨도 풀린다`)
@@ -1069,7 +1081,7 @@ export function decideSettings(
         notices.push(`USAGE-DEPLETED ${agent} 이 Run 의 worker 가 실행 중 한도에 걸렸다. ${when} 한도가 풀린 것을 확인했으면 ${orchWord()} worker limit-clear ${agent} 로 푼다`)
         depleted.add(agent)
       }
-      return { windows: [{ label: "실행 중 한도", used: null, resetsAt: null, reached: true, ...(alertedAt ? { alertedAt } : {}) }] }
+      return { windows: [...evidence.windows, { label: "실행 중 한도", used: null, resetsAt: null, reached: true, ...(alertedAt ? { alertedAt } : {}) }] }
     }
     if (evidence.unknown && !unknown.has(agent)) {
       notices.push(`USAGE-UNKNOWN ${agent} ${evidence.unknown}`)
@@ -1107,7 +1119,7 @@ export function decideSettings(
       }
     }
     // Grok 은 두 제공자를 모두 쓸 수 없을 때(한도, 또는 Codex 의 hook 승인 대기)만 쓴다. 등급이 낮아 뺀 조합이라도 쓸 수 있으면 Grok 을 내지 않는다
-    const usable = (candidate: Prepared) => !exhaustedWindows(evidenceOf(candidate).windows, now).length && !hooksPending(candidate)
+    const usable = (candidate: Prepared) => !blockedWindows(evidenceOf(candidate).windows, now).length && !hooksPending(candidate)
     if (late.length && !lower.some((candidate) => candidate.agent !== "grok" && usable(candidate))) yield* late
   }
   // Codex 는 신뢰를 기다리는 hook 이 있으면 시작 화면에서 멈춘다. 믿을 출처의 hook 은 먼저 신뢰로 기록하고(lib/accounts/codex-hook-trust.ts 의 keepHookTrust),
@@ -1149,10 +1161,10 @@ export function decideSettings(
     notices.push(...refusalLines(choice.blocked))
     const none = security
       ? "보안 리뷰는 Claude 로만 하는데 사용 한도가 남은 Claude 모델이 없다"
-      : initial.agent === "grok"
+      : initial.agent === "grok" && !choice.blocked.some(({ windows }) => windows.some((w) => w.usageCap !== undefined))
         ? `Grok 과 행 ${selection.row} 의 다른 후보 모두 사용 한도가 남지 않았다`
         : "한도 표의 순서에서 고를 수 있는 모델이 모두 사용 한도에 걸렸다"
-    // 한 모델은 소진된 창이 모두 풀려야 쓸 수 있다
+    // 한 모델은 띄우기를 막는 창이 모두 풀려야 쓸 수 있다
     const retryAt = Math.min(...choice.blocked.map((entry) => Math.max(...entry.windows.map((window) => window.resetsAt ?? Infinity))))
     return {
       ...result,

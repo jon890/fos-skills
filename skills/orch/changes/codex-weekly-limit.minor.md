@@ -1,0 +1,1 @@
+- `orch config set limits.codex_weekly 70 --machine` 으로 Codex 주간 사용량 상한을 정해요. 상한에 이르면 새 작업과 다시 띄우는 작업에 다른 모델을 골라요.

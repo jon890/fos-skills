@@ -84,4 +84,9 @@ export type MachineConfig = {
   machine?: Machine
   cloud?: Cloud
   distribute?: Distribute
+  limits?: {
+    // 새로 띄우거나 다시 띄울 때 Codex 주간 사용량(%)이 이 값 이상이면 다른 모델을 고른다.
+    // 0 이상 100 이하의 수. 없으면 제공자의 소진만 판단한다.
+    codex_weekly?: number
+  }
 }
