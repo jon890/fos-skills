@@ -13,7 +13,8 @@ export type Result = {
   at?: number
   detailAt?: number
   progress?: Snapshot
-  status: "ok" | "failed" | "deferred"
+  // unsupported 는 읽었지만 비교할 수 없는 연결이다. 실패로 세지 않는다
+  status: "ok" | "failed" | "deferred" | "unsupported"
   reason?: string
 }
 export type Finding = { peer?: string; key: string; reason: string; revision: string }

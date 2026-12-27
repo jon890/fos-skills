@@ -3,7 +3,7 @@ import type { Page } from "./refresh-budget.ts"
 
 type Pr = { number: number; state: string; headRefName: string }
 export type Snapshot = {
-  kind: "issue" | "pr" | "branch"
+  kind: "issue" | "pr" | "branch" | "project"
   state: string
   stamp: string
   draft?: boolean
@@ -15,6 +15,13 @@ export type Snapshot = {
   evidence?: string[]
   reopened?: string
   cursor?: string
+  // 이 이슈가 들어 있는 Project 마다의 칸. 끝난 칸을 알 수 없는 Project 는 빼고, 비교할 것이 하나도 없으면 unsupported 다
+  columns?: { url: string; column: string | null; done: boolean }[]
+  unsupported?: boolean
+}
+type Card = {
+  project: { url: string; closed: boolean; field: { options?: { name: string }[] } | null } | null
+  fieldValueByName: { name?: string } | null
 }
 type Node = {
   __typename: string
@@ -30,7 +37,8 @@ type Node = {
   timelineItems: Connection<{ __typename: string; createdAt: string; source?: Node }>
 }
 type Connection<T> = { nodes: T[]; pageInfo: { hasNextPage: boolean; endCursor: string | null }; totalCount: number }
-export type Target = { key: string; repo: string; number?: number; branch?: string }
+// project 는 이슈의 본문과 상태가 아니라 그 이슈가 놓인 Project 칸을 읽는 대상이다
+export type Target = { key: string; repo: string; number?: number; branch?: string; project?: boolean }
 export type Read = { target: Target; previous?: Snapshot }
 // 요약을 읽은 번호는 본문과 연결까지 읽는다. 브랜치는 요약과 상세가 같다
 export const isDetail = ({ target, previous }: Read) => !!previous && target.branch === undefined
@@ -38,6 +46,10 @@ const pageInfo = "totalCount pageInfo{hasNextPage endCursor}"
 const prFields = "number state headRefName"
 const bodyFields = "body lastEditedAt"
 const timeline = "itemTypes:[CROSS_REFERENCED_EVENT,REOPENED_EVENT]"
+const status = 'field(name:"Status"){... on ProjectV2SingleSelectField{options{name}}}'
+const cards = `projectItems(first:20,includeArchived:false){${pageInfo} nodes{project{url closed ${status}} fieldValueByName(name:"Status"){... on ProjectV2ItemFieldSingleSelectValue{name}}}}`
+// GitHub 는 어느 칸이 끝난 칸인지 알려주지 않는다. 기본 이름과 한국어 이름만 끝난 칸으로 본다
+const isDoneColumn = (name: string) => /^(done|완료)$/i.test(name.trim())
 const quote = JSON.stringify
 
 function field(row: Read) {
@@ -48,8 +60,9 @@ function field(row: Read) {
   const events = detail
     ? `timelineItems(first:25,${timeline}${after}){${pageInfo} nodes{__typename ... on ReopenedEvent{createdAt} ... on CrossReferencedEvent{source{... on PullRequest{number state mergedAt repository{nameWithOwner} ${bodyFields}}}}}}`
     : `timelineItems(last:1,${timeline}){${pageInfo}}`
-  const value =
-    t.branch !== undefined
+  const value = t.project
+    ? `issue(number:${t.number}){number ${cards}}`
+    : t.branch !== undefined
       ? `pullRequests(first:50,headRefName:${quote(t.branch)},orderBy:{field:UPDATED_AT,direction:DESC}${after}){${pageInfo} nodes{${prFields}}}`
       : `issueOrPullRequest(number:${t.number}){__typename ... on PullRequest{${prFields} updatedAt isDraft ${detail ? bodyFields + " mergedAt" : ""}} ... on Issue{number state updatedAt ${events} ${detail ? bodyFields : ""}}}`
   return `repository(owner:${quote(owner)},name:${quote(name)}){value:${value}}`
@@ -69,7 +82,22 @@ function explicit(pr: Node, repo: string) {
   return completesIssue(pr.body, repo) ?? undefined
 }
 
+function parseCards(value: unknown, number: number | undefined): Snapshot {
+  const n = value as { number: number; projectItems: Connection<Card> }
+  if (!n || n.number !== number) throw new Error("이슈 미확인")
+  // 20개를 넘는 이슈는 다 읽지 못한 것으로 본다
+  if (next(n.projectItems) || n.projectItems.nodes.some((card) => !card?.project)) throw new Error("Project 미확인")
+  const open = n.projectItems.nodes.filter((card) => !card.project!.closed)
+  const columns = open.flatMap((card) => {
+    if (!card.project!.field?.options?.some((option) => isDoneColumn(option.name))) return []
+    const column = card.fieldValueByName?.name ?? null
+    return [{ url: card.project!.url, column, done: column !== null && isDoneColumn(column) }]
+  })
+  return { kind: "project", state: "checked", stamp: JSON.stringify(columns), columns, unsupported: open.length > 0 && !columns.length }
+}
+
 function parse(value: unknown, row: Read): Snapshot {
+  if (row.target.project) return parseCards(value, row.target.number)
   const { target: t, previous } = row
   const detail = isDetail(row)
   if (t.branch !== undefined) {
@@ -104,7 +132,8 @@ function parse(value: unknown, row: Read): Snapshot {
 
 export async function readBatch(rows: Read[], query: (text: string, shape: string, connections: number) => Promise<Page>) {
   const fields = rows.map((row, i) => "r" + i + ":" + field(row))
-  const page = await query("query{rateLimit{cost limit remaining resetAt} " + fields.join(" ") + "}", rows.some(isDetail) ? "detail" : "metadata", rows.length)
+  const shape = rows.some((row) => row.target.project) ? "project" : rows.some(isDetail) ? "detail" : "metadata"
+  const page = await query("query{rateLimit{cost limit remaining resetAt} " + fields.join(" ") + "}", shape, rows.length)
   return rows.map((row, i) => {
     const key = "r" + i
     if (page.errors?.some((e) => !e.path?.length || e.path[0] === key)) return null

@@ -368,7 +368,8 @@ for (const scenario of ["조회 거절", "조회 중 항목 변경", "연결 이
         ),
     })
     assert.equal(result.code, 0, result.stderr)
-    assert.equal(calls, 1)
+    // 거절당하지 않으면 PR, 이슈 뒤에 Project 칸을 따로 한 번 더 읽는다
+    assert.equal(calls, scenario === "조회 거절" ? 1 : 2)
     assert.equal(readFileSync(file, "utf8"), expected)
     const state = refreshStore(file, tmp, tmp).read()
     assert.deepEqual(state.delivery, {})
@@ -475,7 +476,7 @@ test("이슈를 완료한다고 적은 PR 을 다시 읽지 못하면 후보를 
     if (round === 2) assert.deepEqual(asked, [[99, 1]])
     const state = refreshStore(file, tmp, tmp).read()
     reasons.push(state.candidates.find((c) => c.key === repo + "#99")?.reason)
-    if (round === 2) assert.deepEqual([...state.pending].sort(), [repo + "#1", repo + "#99"])
+    if (round === 2) assert.deepEqual([...state.pending].sort(), [repo + "#1", repo + "#99", repo + "#99/project"])
   })
   assert.deepEqual(reasons.slice(0, 2), [undefined, undefined])
   assert.match(reasons[2], /example\/app#1@.*완료 목록/)
@@ -562,4 +563,72 @@ test("이슈 판정만 반복하면 삭제 횟수와 인계를 그대로 두고 
     },
   })
   assert.equal(result.code, 0, result.stderr)
+})
+
+// 이슈마다 Project 하나에 놓인 칸을 답한다. column 이 null 이면 칸이 비어 있다
+const card = (number: number, column: string | null, options = ["Todo", "Done"]) => ({
+  value: {
+    number,
+    projectItems: {
+      totalCount: 1,
+      pageInfo: { hasNextPage: false, endCursor: null },
+      nodes: [
+        {
+          project: { url: "https://github.com/orgs/example/projects/1", closed: false, field: { options: options.map((name) => ({ name })) } },
+          fieldValueByName: column === null ? null : { name: column },
+        },
+      ],
+    },
+  },
+})
+
+const linked = (n: number, status: string) => ({ id: "item-" + n, title: "일", status, details: ["1. 남은 일"], issue: "https://github.com/example/app/issues/" + n })
+
+const projectAnswer =
+  (cards: (n: number) => unknown): Answer =>
+  (numbers, q) =>
+    Object.fromEntries(numbers.map((n, i) => ["r" + i, q.includes("projectItems") ? cards(n) : plainIssue(n)]))
+
+test("보드와 Project 칸이 다르면 어느 쪽이 먼저 끝났든 후보로 내고 보드와 칸은 옮기지 않는다", async () => {
+  const file = setup([linked(1, "done"), linked(2, "doing"), linked(3, "done"), linked(4, "doing"), linked(5, "done")])
+  const before = readFileSync(file, "utf8")
+  const columns = new Map([
+    [1, "In Progress"],
+    [2, "Done"],
+    [3, "done"],
+    [4, "Todo"],
+    [5, null],
+  ])
+  await rounds(file, 5000, [projectAnswer((n) => card(n, columns.get(n)!))], (_, r) => {
+    assert.equal(r.error, undefined)
+    const found = r.state.candidates.map((c) => [c.key, c.reason.split(",")[0]])
+    assert.deepEqual(found, [
+      [repo + "#1/project", "보드는 끝났지만 Project 는 끝난 칸이 아니다(현재 In Progress)"],
+      [repo + "#2/project", "Project 칸은 Done 인데 보드 항목이 열려 있다: item-2"],
+      [repo + "#5/project", "보드는 끝났지만 Project 는 끝난 칸이 아니다(현재 칸 없음)"],
+    ])
+  })
+  assert.equal(readFileSync(file, "utf8"), before)
+})
+
+test("Status 칸에 Done 이 없는 Project 는 조회 미지원으로 남기고 실패로 세지 않는다", async () => {
+  const file = setup([linked(1, "done")])
+  await rounds(file, 5000, [projectAnswer((n) => card(n, "확인", ["대기", "확인"]))], (_, r) => {
+    assert.equal(r.error, undefined)
+    assert.equal(r.state.results[repo + "#1/project"].status, "unsupported")
+    assert.match(r.state.results[repo + "#1/project"].reason, /조회 미지원/)
+    assert.deepEqual(r.state.candidates, [])
+  })
+})
+
+test("Project 조회가 거절돼도 같은 회차의 PR 대조는 보드를 고치고 Project 는 그 대상만 실패로 남긴다", async () => {
+  const file = setup([{ ...interim(1), issue: "https://github.com/example/app/issues/2" }])
+  // 권한이 없으면 GitHub 는 data 없이 오류만 돌려준다
+  const noScope: Answer = (numbers, q) => (q.includes("projectItems") ? null : Object.fromEntries(numbers.map((n, i) => ["r" + i, n === 1 ? pr(1) : plainIssue(n)])))
+  await rounds(file, 5000, [noScope], (_, r) => {
+    assert.equal(r.error, undefined)
+    assert.equal(r.state.results[repo + "#2/project"].status, "failed")
+    assert.match(r.state.results[repo + "#2/project"].reason, /read:project/)
+  })
+  assert.deepEqual(interimDone(file), [true])
 })

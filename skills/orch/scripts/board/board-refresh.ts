@@ -15,8 +15,8 @@ import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/ma
 import { registeredRuns } from "../lib/coordinator/loop.ts"
 import type { Peer } from "../lib/distribution/handoff-records.ts"
 import { repoIdentity } from "../lib/distribution/multi-mac-policy.ts"
-import { refreshBudget, Busy, BUSY_EXIT, Deferred, lockBefore } from "../lib/github/refresh-budget.ts"
-import { isDetail, readBatch, type Read, type Target } from "../lib/github/refresh-query.ts"
+import { refreshBudget, Busy, BUSY_EXIT, Deferred, Refused, lockBefore } from "../lib/github/refresh-budget.ts"
+import { isDetail, readBatch, type Read, type Snapshot, type Target } from "../lib/github/refresh-query.ts"
 import { boardHelp } from "../lib/help/board.ts"
 import { withRunDeadline } from "../lib/proc.ts"
 import { ownPrs } from "./board-activity.ts"
@@ -64,10 +64,20 @@ function collect(repo: string, file: string, slug: string, now: Date) {
     for (const n of ownPrs(item, ignored.get(item.id)!)) number(item.id, Number(n))
   }
   for (const rec of Object.values(records.items)) if (!rec.detached && !records.closures[issueKey(rec.issue) ?? ""]?.closed) issue(rec.item ?? "", rec.issue)
+  // Project 칸은 끝난 항목의 이슈까지 본다. 이 대상은 PR 과 이슈 판정을 막지 않게 links 에 넣지 않는다
+  const cards = new Map<string, string[]>()
+  for (const item of local) {
+    const parsed = parseIssueAddress(item.issue)
+    if (!parsed) continue
+    const key = issueKey(item.issue)! + "/project"
+    targets.set(key, { key, repo: parsed.repo.toLowerCase(), number: parsed.number, project: true })
+    cards.set(key, [...(cards.get(key) ?? []), String(item.id)])
+  }
   const bindings = new Map<string, string[]>()
   for (const [id, keys] of links) for (const key of keys) bindings.set(key, [...(bindings.get(key) ?? []), id])
+  for (const [key, ids] of cards) bindings.set(key, ids)
   const revisions = new Map([...bindings].map(([key, ids]) => [key, hash([key, ids.sort()])]))
-  return { targets, links, records, items, revisions }
+  return { targets, links, cards, records, items, revisions }
 }
 
 type Query = Parameters<typeof readBatch>[1]
@@ -84,10 +94,13 @@ function together(groups: Iterable<Iterable<string>>, results: State["results"])
 }
 
 // 앞에서부터 담되 함께 읽을 대상은 같은 묶음에 넣는다. 따로 읽으면 한 번만 조회할 수 있는 회차에 아무 항목도 끝까지 읽지 못한다
-function nextBatch(pending: string[], sibling: (key: string) => Iterable<string>) {
+function nextBatch(pending: string[], sibling: (key: string) => Iterable<string>, targets: Map<string, Target>) {
   const waiting = new Set(pending)
   const batch = new Set<string>()
+  // Project 질의는 권한이 없으면 통째로 거절되므로 PR, 이슈와 섞지 않는다
+  const project = targets.get(pending[0])!.project
   for (const key of pending) {
+    if (targets.get(key)!.project !== project) continue
     const unit = [...new Set([key, ...sibling(key)])].filter((k) => waiting.has(k) && !batch.has(k))
     if (batch.size && batch.size + unit.length > 30) break
     for (const k of unit.slice(0, 30 - batch.size)) batch.add(k)
@@ -121,7 +134,8 @@ export async function checkTargets(
   for (const key of state.pending) for (const other of sibling(key)) left.add(other)
   const keys = [...new Set([...left, ...priority.keys(), ...targets.keys()])].filter((k) => targets.has(k))
   const prior = state.results
-  const completed = new Set(left.size ? keys.filter((k) => !left.has(k) && prior[k]?.status === "ok" && prior[k].lastRevision === revisionOf(k)) : [])
+  const readBefore = (k: string) => (prior[k]?.status === "ok" || prior[k]?.status === "unsupported") && prior[k].lastRevision === revisionOf(k)
+  const completed = new Set(left.size ? keys.filter((k) => !left.has(k) && readBefore(k)) : [])
   state.pending = keys.filter((k) => !completed.has(k))
   state.results = Object.fromEntries(
     keys.map((k) => [
@@ -137,8 +151,21 @@ async function readPending(state: State, targets: Map<string, Target>, query: Qu
   const resumed = new Set(state.pending.filter((k) => state.results[k].progress && targets.get(k)!.branch !== undefined))
   try {
     while (state.pending.length) {
-      const batch: Read[] = nextBatch(state.pending, together(groups, state.results)).map((key) => ({ target: targets.get(key)!, previous: state.results[key].progress }))
-      const results = await readBatch(batch, query)
+      const batch: Read[] = nextBatch(state.pending, together(groups, state.results), targets).map((key) => ({ target: targets.get(key)!, previous: state.results[key].progress }))
+      let results: Awaited<ReturnType<typeof readBatch>>
+      try {
+        results = await readBatch(batch, query)
+      } catch (error) {
+        // Project 는 gh 토큰에 read:project 가 없으면 질의가 거절된다. 그 실패가 PR 과 이슈 대조를 막지 않게 한다
+        if (!batch[0].target.project || error instanceof Deferred || error instanceof Refused) throw error
+        for (const { target } of batch) {
+          state.results[target.key].status = "failed"
+          state.results[target.key].reason = "Project 조회 실패. gh 토큰의 read:project 권한을 확인한다"
+        }
+        state.pending = state.pending.filter((k) => !batch.some(({ target }) => target.key === k))
+        save()
+        continue
+      }
       for (const [i, row] of batch.entries()) {
         const key = row.target.key
         const result = state.results[key]
@@ -167,7 +194,15 @@ async function readPending(state: State, targets: Map<string, Target>, query: Qu
           continue
         }
         if (!resumed.has(key)) fresh.add(key)
-        state.results[key] = { revision: result.revision, lastRevision: result.revision, status: "ok", at: Date.now(), detailAt: deep ? Date.now() : result.detailAt, last: next }
+        state.results[key] = {
+          revision: result.revision,
+          lastRevision: result.revision,
+          status: next.unsupported ? "unsupported" : "ok",
+          reason: next.unsupported ? "조회 미지원: Project 의 Status 칸에 Done 이 없다" : undefined,
+          at: Date.now(),
+          detailAt: deep ? Date.now() : result.detailAt,
+          last: next,
+        }
       }
       // 상세만 남은 대상을 앞에 둔다. 다음 조회에서 함께 걸린 대상과 읽으면 그 항목을 판정할 수 있다
       state.pending = [...state.pending.filter((k) => state.results[k].progress), ...state.pending.filter((k) => !state.results[k].progress)]
@@ -186,6 +221,16 @@ async function readPending(state: State, targets: Map<string, Target>, query: Qu
 // 판정마다 근거로 쓴 대상(keys)을 함께 낸다. 이 대상을 모두 이번 회차에 읽었을 때만 고치거나 알린다
 type Based<T> = { keys: string[]; value: T }
 
+// 보드 항목이 모두 끝났는지와 Project 의 끝난 칸이 다르면 알린다. 칸은 옮기지 않는다
+function cardFindings(key: string, ids: string[], items: Map<unknown, Record<string, unknown>>, columns: NonNullable<Snapshot["columns"]>): Based<Finding>[] {
+  const open = ids.filter((id) => items.get(id)?.status !== "done")
+  return columns.flatMap(({ url, column, done }) => {
+    if (done === !open.length) return []
+    const reason = done ? `Project 칸은 ${column} 인데 보드 항목이 열려 있다: ${open.join(" ")}` : `보드는 끝났지만 Project 는 끝난 칸이 아니다(현재 ${column ?? "칸 없음"})`
+    return [{ keys: [key], value: { key, reason: reason + ", " + url, revision: hash([url, column, open]) } }]
+  })
+}
+
 function judge(repo: string, file: string, slug: string, now: Date, data: ReturnType<typeof collect>, state: State) {
   const input = reader()
   const candidates: Based<Finding>[] = []
@@ -194,7 +239,7 @@ function judge(repo: string, file: string, slug: string, now: Date, data: Return
   const items = new Map(data.items.map((i) => [i.id, i]))
   for (const [key, target] of data.targets) {
     const result = state.results[key]
-    if (result.status !== "ok" || !result.last) continue
+    if (target.project || result.status !== "ok" || !result.last) continue
     const snapshot = result.last
     if (target.repo === slug) {
       if (snapshot.kind === "branch") input.heads.set(target.branch!, snapshot.prs ?? null)
@@ -223,6 +268,10 @@ function judge(repo: string, file: string, slug: string, now: Date, data: Return
         revision: hash([reason, snapshot.edited, snapshot.reopened, evidence.sort(), held]),
       },
     })
+  }
+  for (const [key, ids] of data.cards) {
+    const result = state.results[key]
+    if (result.status === "ok") candidates.push(...cardFindings(key, ids, items, result.last?.columns ?? []))
   }
   const { report, plans } = audit(repo, file, input, now)
   const usable = (id: string) => valid(id) && !report.skipped.includes(id)
