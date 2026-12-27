@@ -26,6 +26,7 @@ import { prRowsOf, rowMerged, rowReady } from "../../../../../modules/work-board
 import { boardWorkerRows } from "../../core/board-workers.ts"
 import { followStageLine } from "../../core/feature-stages.ts"
 import { parseEvidence } from "../../core/evidence.ts"
+import { keyPath, livePath } from "../folder-paths.ts"
 
 export type LiveSteps = { paths: Set<string>; dispatches: Set<string> }
 export type OpenStepPrs = Array<{ number: string; branch: string }>
@@ -109,11 +110,21 @@ function rowNotices(item: BoardItem): ReadyStep[] {
 const legacyFile = (repo: string) => stateFile(repo, "step-ready.json")
 export const readyFile = (): string => join(machineDir(), "step-ready.json")
 
+// 보드 하나의 기록을 찾는 키. 폴더 이름이 바뀌어도 같은 보드면 같다
 export function boardKey(board: string): string {
   try {
-    return realpathSync(board)
+    return keyPath(realpathSync(board))
   } catch {
-    return resolve(board)
+    return keyPath(resolve(board))
+  }
+}
+
+// 키가 가리키는 보드가 아직 있는지. 그 저장소의 폴더를 정하지 못하면 있는 것으로 보아 기록을 지우지 않는다
+export function boardKept(key: string): boolean {
+  try {
+    return existsSync(livePath(key))
+  } catch {
+    return true
   }
 }
 
@@ -146,7 +157,7 @@ export function withBoardNotices(repo: string, board: string, work: (previous: N
       const records = work(boards[key] ?? (useLegacy ? readLegacyNotices(repo) : {}))
       const kept = Object.fromEntries(
         Object.entries(boards)
-          .filter(([one]) => one !== key && existsSync(one))
+          .filter(([one]) => one !== key && boardKept(one))
           .map(([one, notices]) => [one, { notices }]),
       )
       writeFileAtomic(file, JSON.stringify({ boards: { ...kept, [key]: { notices: records } } } satisfies StepReadyRecords) + "\n")

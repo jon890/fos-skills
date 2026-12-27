@@ -61,6 +61,7 @@ import { linkRequestIssue, requestOfItem } from "../coordinator/requests.ts"
 import { boardNoneOf, featureFolderOf } from "../spec/spec.ts"
 import { readSpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import { stateFile, type StateFile } from "../state-layout.ts"
+import { fileKey } from "../folder-paths.ts"
 
 // failure 는 이슈 붙이기와 맡음이 GitHub 호출의 실패로 멈췄을 때의 실패 종류다. 띄우기가 다시 시도할지 정할 때 쓴다(lib/launch/launch-retry.ts)
 // refused 는 다른 쪽이 맡아 거절된 것이고, stopped 는 맡기 전에 끝나 기록을 바꾸지 않은 것이다
@@ -1017,7 +1018,7 @@ export async function prepareIssue(repo: string, input: LaunchInput): Promise<Pr
   const key =
     input.item ??
     ((input.taskRef?.length || (all && !input.ref)) && input.specFile
-      ? JSON.stringify(["spec", repoKey(input.featureRepo), realPath(input.specFile)])
+      ? JSON.stringify(["spec", repoKey(input.featureRepo), fileKey(input.specFile)])
       : input.folder
         ? featureKey(input.featureRepo, input.folder)
         : `issue:${repoKey(input.featureRepo)}#${input.ref}`)

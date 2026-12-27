@@ -17,6 +17,7 @@ import { alive } from "../../lib/process.ts"
 import type { StepState } from "./model.ts"
 import { runArg } from "./options.ts"
 import { parseJoinEntry, type JoinEntry, type JoinOutcome, type JoinStatus } from "./queue-join.schema.ts"
+import { livePathOr } from "../../lib/folder-paths.ts"
 
 export const JOIN_DIR_ENV = "ORCH_QUEUE_JOIN_DIR"
 
@@ -94,7 +95,8 @@ export function settleJoin(state: StepState, entry: JoinEntry, status: Exclude<J
   const settled: JoinEntry = { ...entry, status, ...(reason ? { reason } : {}), ...outcome }
   try {
     // 넘긴 쪽이 기다리는 자리를 먼저 쓴다. 넘긴 쪽이 끝나 폴더가 없으면 만들지 않는다
-    if (entry.reply && existsSync(dirname(entry.reply))) writeFileAtomic(entry.reply, `${JSON.stringify(settled)}\n`)
+    const reply = livePathOr(entry.reply)
+    if (reply && existsSync(dirname(reply))) writeFileAtomic(reply, `${JSON.stringify(settled)}\n`)
     writeJoin(joinFile(state.joinDir, entry.pr), settled)
   } catch (e) {
     process.stderr.write(`경고: 넘긴 PR ${entry.pr} 의 결과를 쓰지 못했다: ${(e as Error)?.message ?? String(e)}\n`)

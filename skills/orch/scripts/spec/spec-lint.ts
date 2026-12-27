@@ -242,7 +242,7 @@ import { apiTarget } from "../lib/github/gh.ts"
 import { github } from "../lib/github/port.ts"
 import { GITHUB_PR_FILES_MAX } from "../lib/pr/pr-files.ts"
 import { orchDir, pathOf, requireMigrated } from "../lib/paths.ts"
-import { workFolderName, workFolderNamePattern } from "../lib/work-folder.ts"
+import { WORK_FOLDER_NAMES, workFolderNamePattern } from "../lib/work-folder.ts"
 import { readMoves } from "../lib/cleanup/legacy-handoff.ts"
 import { reviewPrOf, reviewPrOfSpec, verifySpecOf } from "../lib/review/review.ts"
 import { prDecisionOf } from "../lib/spec/completion.ts"
@@ -409,8 +409,8 @@ function orchRootPrefix(repoRoot: string): string {
 }
 
 function orchHandoffPrefix(prefix: string, repoRoot: string): boolean {
-  const slash = `${workFolderName()}/`
-  if (prefix === "" || prefix === slash || prefix.endsWith(`/${slash}`) || ORCH_HANDOFF_PREFIX.test(prefix)) return true
+  const slashes = WORK_FOLDER_NAMES.map((name) => `${name}/`)
+  if (prefix === "" || slashes.some((slash) => prefix === slash || prefix.endsWith(`/${slash}`)) || ORCH_HANDOFF_PREFIX.test(prefix)) return true
   const root = orchRootPrefix(repoRoot)
   return prefix === root || prefix.endsWith(root)
 }

@@ -5,6 +5,7 @@ import { dirname, join } from "node:path"
 import { describe, test } from "node:test"
 import type { TestContext } from "node:test"
 import { batchMember, batchRecord, putBatch } from "../../../tests/fixtures/batch-record.ts"
+import { moveFolder } from "../../../tests/helpers/moved-folder.ts"
 import { noticeHead } from "../../../tests/helpers/notice-head.ts"
 import { verificationWorld } from "../../../tests/helpers/verification-world.ts"
 import { autoMergeConfig } from "../../core/auto-merge.ts"
@@ -133,6 +134,16 @@ describe("앞서 넣은 큐", () => {
       await w.tick()
       assert.deepEqual([w.said(), w.queues], [["BOT-PR-HELD 1 STOP 1 리뷰가 없다"], []])
     })
+
+  test("큐를 띄운 뒤 작업 폴더를 옮겨도 그 큐의 로그를 읽어, 로그가 없다고 보류로 알리지 않는다", async (t) => {
+    const w = step(t, [botPr(1)])
+    w.record({ [`1@${HEAD}`]: { log: w.log("q", "MERGED 1\nQUEUE-DONE 1\n") } })
+    moveFolder(w.repo)
+    await w.tick()
+    assert.deepEqual(w.said(), [])
+    const saved = JSON.parse(readFileSync(join(w.repo, ".foreman/state/bot-prs.json"), "utf8")) as BotPrState
+    assert.equal(saved.entries[`1@${HEAD}`].end, "merged")
+  })
 
   test("큐의 로그가 없으면 머지했다고 보지 않고 보류로 알린다", async (t) => {
     const w = step(t, [botPr(1)])

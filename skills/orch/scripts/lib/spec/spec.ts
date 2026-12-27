@@ -17,6 +17,7 @@ import { orchDir } from "../paths.ts"
 import { parseFeatureStages } from "../../core/feature-stages.ts"
 import { outsideFences } from "./common-rules.ts"
 import { allows, readSpecFrontmatter, specDiagnostics, specOutputPaths, type Permission } from "./spec-frontmatter.ts"
+import { livePath } from "../folder-paths.ts"
 
 // 줄 머리의 `브랜치: \`x\``. 목록 기호(-, *)와 굵은 글씨(**브랜치:**, **브랜치**:)를 모두 받는다.
 // 어느 꼴이라도 놓치면 그 지시서가 지워지지 않거나 워크트리가 만들어지지 않는다.
@@ -152,8 +153,9 @@ export function experimentOf(text: string): Experiment | null {
 // spec 줄에서 / 로 시작하고 .md 로 끝나는 경로. 뒤에 글자나 점이 이어지면 경로의 끝이 아니다.
 // u 플래그로 글자를 유니코드로 본다. 옮기기 전 Python 의 \w 가 한글도 글자로 보았다.
 const SPEC_PATH = /(\/[^\s`'"]+?\.md)(?![\p{L}\p{N}\p{M}_.])/gu
-// 첫 지시 줄에는 합친 공통 지시서의 경로도 있다. 작업 지시서가 아니라서 뺀다
-const specPaths = (text: string): string[] => [...text.matchAll(SPEC_PATH)].filter((m) => basename(m[1]) !== "spec-common.md").map((m) => realPath(m[1]))
+// 첫 지시 줄에는 합친 공통 지시서의 경로도 있다. 작업 지시서가 아니라서 뺀다.
+// Orca 의 작업 글에는 띄울 때의 경로가 남는다. 폴더를 옮긴 뒤에도 살아 있는 worker 의 지시서로 알아보게 지금 자리로 바꾼다
+const specPaths = (text: string): string[] => [...text.matchAll(SPEC_PATH)].filter((m) => basename(m[1]) !== "spec-common.md").map((m) => realPath(livePath(m[1], { soft: true })))
 
 const ACTIVE = new Set(["pending", "dispatched", "running"])
 const PAGE_LIMIT = "100"

@@ -56,6 +56,7 @@ import { branchesOf, launchBranch } from "../spec/spec.ts"
 import { cloudOnlySpec, readSpecFrontmatter, specMeta, type SpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import { identity, sameIdentity } from "../process.ts"
 import { shQuote } from "../py.ts"
+import { liveWait } from "../folder-paths.ts"
 
 export const REPLAY_ID = "ORCH_LAUNCH_WAIT_ID"
 export const REPLAY_RUN = "ORCH_LAUNCH_WAIT_RUN"
@@ -115,7 +116,7 @@ function list(file: string): LaunchWait[] {
     }
     // cloudFirst 를 모르는 옛 버전의 루프는 cloud 만 지우고 cloudFirst 를 남긴다. 그대로 두면 맥과 클라우드가 모두 건너뛴다
     for (const row of rows) if (!row.cloud || row.cloudReturned !== undefined) delete row.cloudFirst
-    return rows
+    return rows.map((row: LaunchWait) => liveWait(row))
   } catch (e) {
     const code = (e as NodeJS.ErrnoException).code
     if (code === "ENOENT" || code === "ENOTDIR") return []

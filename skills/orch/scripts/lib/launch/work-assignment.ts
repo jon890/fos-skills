@@ -22,6 +22,7 @@ import { launchHistory, recordHistory } from "./launch-history.ts"
 import type { DocumentVersion, HistoricalDocument, LaunchHistory } from "./launch-history.schema.ts"
 import { launchesAt, readLaunch } from "./launched.ts"
 import { INPUT_SIZE_VERSION, parseWorkAssignments, type InputSize, type PendingStart, type RoutingAllocation, type SizeBucket, type WorkAssignment } from "./work-assignments.schema.ts"
+import { livePath } from "../folder-paths.ts"
 
 export function unmeasured(reason: string): InputSize {
   return { version: INPUT_SIZE_VERSION, todo_count: null, owned_file_count: null, planned_file_count: null, bucket: null, sources: {}, reason }
@@ -71,7 +72,7 @@ function planFiles(root: string, dir: string, read: (path: string) => string): {
 }
 
 function readDocument(root: string, path: string): string {
-  return readFileSync(resolve(root, path.startsWith("~/") ? join(homedir(), path.slice(2)) : path), "utf8")
+  return readFileSync(livePath(resolve(root, path.startsWith("~/") ? join(homedir(), path.slice(2)) : path)), "utf8")
 }
 
 export function measureInput(
@@ -192,7 +193,7 @@ export type AssignmentClaim = { work_id: string; token: string; allocation?: Rou
 
 function requestedWork(repo: string, request: Request) {
   const { text, branch, task, previous } = request
-  const spec = relative(realPath(repo), realPath(request.spec))
+  const spec = specKey(repo, request.spec)
   const item = boardIdOf(text)?.id ?? request.boardItem
   const board = item ? { item, step: autoStepNumberOf(text), pr_row: prRowOf(text) } : null
   const same = (row: WorkAssignment) => row.branch === branch && row.spec === spec && JSON.stringify(row.board) === JSON.stringify(board)
@@ -206,10 +207,12 @@ function requestedWork(repo: string, request: Request) {
   return { spec, board, continuation, find }
 }
 
+// 배정 기록이 지시서를 가리키는 키. 저장소 기준 상대 경로이고 작업 폴더는 늘 .orch 로 적는다. 폴더를 옮겨도 같은 작업을 찾는다
+const specKey = (repo: string, spec: string): string => workFolderKey(relative(realPath(repo), realPath(livePath(spec))))
+
 // 저장한 지시서 키와 지금 경로가 같은 작업인지. 비교 전에 양쪽을 키 꼴로 맞춘다.
 export function sameSpecKey(repo: string, storedSpec: string, specPath: string): boolean {
-  const root = realPath(repo)
-  return workFolderKey(normalize(storedSpec)) === workFolderKey(relative(root, realPath(specPath)))
+  return workFolderKey(normalize(storedSpec)) === specKey(repo, specPath)
 }
 
 // 다른 지시서를 같은 워크트리에 지금 띄우는 중인 작업. 터미널이 열리기 전이라 남은 터미널 검사가 보지 못한다.
@@ -574,7 +577,7 @@ export async function recoverAssignment(
     })
   }
   if (!match.spec || !match.branch || !match.task) return undefined
-  const spec = relative(realPath(repo), realPath(match.spec))
+  const spec = specKey(repo, match.spec)
   const candidates = workAssignments(repo).filter(
     (row) =>
       row.branch === match.branch &&

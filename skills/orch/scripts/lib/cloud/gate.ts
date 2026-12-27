@@ -46,6 +46,7 @@ import { parseCloudActive, type CloudActive } from "./cloud-active.schema.ts"
 import { startPhase, unconfirmed } from "./confirm.ts"
 import { memoryNote, recallLimits, rememberLimits } from "./limit-memory.ts"
 import { ACCOUNT_FIX, cloudEnabled, cloudRecords, counted, ENABLE_FIX, unfinished, type CloudRecord } from "./records.ts"
+import { keyPath, livePath } from "../folder-paths.ts"
 
 export { cloudEnabled } from "./records.ts"
 
@@ -292,7 +293,8 @@ export const mayHaveCodexJobs = (repo: string) => existsSync(codexDir(repo))
 const activeDir = () => join(cloudDir(), "active")
 // 이 저장소의 기록 폴더. 실제 경로를 읽지 못하면 적힌 경로다
 const activeRoot = (repo: string) => real(orchDir(repo))
-const lineOf = (root: string) => join(activeDir(), `${createHash("sha1").update(root).digest("hex").slice(0, 16)}.json`)
+// 파일 이름은 폴더를 옮겨도 같은 저장소면 같다
+const lineOf = (root: string) => join(activeDir(), `${createHash("sha1").update(keyPath(root)).digest("hex").slice(0, 16)}.json`)
 
 export function withCloudLock<T>(work: () => T): Promise<Awaited<T>> {
   mkdirSync(activeDir(), { recursive: true })
@@ -305,10 +307,11 @@ export function noteActive(repo: string): void {
   writeFileAtomic(lineOf(root), JSON.stringify({ root } satisfies CloudActive), { mode: 0o600 })
 }
 
-// 읽지 못했거나 형식이 다르면 null 이다
+// 읽지 못했거나 형식이 다르거나, 그 저장소의 작업 폴더를 정하지 못하면 null 이다. 루트는 지금 자리로 바꿔 낸다
 function readActive(file: string): CloudActive | null {
   try {
-    return parseCloudActive(JSON.parse(readFileSync(file, "utf8")))
+    const active = parseCloudActive(JSON.parse(readFileSync(file, "utf8")))
+    return active && { root: livePath(active.root) }
   } catch {
     return null
   }

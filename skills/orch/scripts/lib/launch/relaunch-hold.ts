@@ -27,6 +27,7 @@ import { namesIn, realPath, textOf } from "../fs.ts"
 import { holderAlive, LEFTOVER, LEFTOVER_MS, modifiedAt, peek, reclaimDead, release, tryTake } from "../owner-lock.ts"
 import { stateFile, type StateFile } from "../state-layout.ts"
 import { parseRelaunchHold, type RelaunchHold } from "./relaunch-hold.schema.ts"
+import { livePathOr } from "../folder-paths.ts"
 
 const DIR = "relaunch-hold"
 export const HOLD_MS = 24 * 60 * 60 * 1000
@@ -88,7 +89,7 @@ export function relaunchHoldAt(repo: string, worktree: string, now = Date.now())
     const at = Date.parse(hold.at)
     if (!Number.isFinite(at) || now - at > HOLD_MS) continue
     if (hold.worktree !== target && hold.worktree !== worktree) continue
-    return hold
+    return { ...hold, spec: livePathOr(hold.spec) }
   }
   return null
 }

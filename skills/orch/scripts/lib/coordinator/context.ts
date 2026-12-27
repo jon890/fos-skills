@@ -23,6 +23,7 @@ import { orcaJson } from "../orca.ts"
 import { pathOf } from "../paths.ts"
 import { run } from "../proc.ts"
 import { missingRun } from "./run-guidance.ts"
+import { liveArgs } from "../folder-paths.ts"
 
 // sources 는 채운 인자마다 출처(cwd, run-current, config, default, registered)다
 export type Filled = { args: string[]; note: string | null; sources: Partial<Record<ContextName, string>> }
@@ -67,7 +68,9 @@ function explicit(command: Command, args: string[], name: ContextName): boolean 
   return (command.explicit[name] ?? []).some((re) => joined.some((a) => re.test(a)))
 }
 
-export function fillContext(command: Command, args: string[], cwd: string, opts: { orcaTimeoutMs?: number } = {}): Filled | { error: string } {
+// 세션이 폴더를 옮기기 전에 받은 경로를 인자로 넘길 수 있다. 진입점의 새 꼴은 모두 이 함수를 지나므로 여기서 지금 자리로 바꾼다
+export function fillContext(command: Command, given: string[], cwd: string, opts: { orcaTimeoutMs?: number } = {}): Filled | { error: string } {
+  const args = liveArgs(given, cwd)
   const wanted = command.context.filter((c) => !command.skip(args).includes(c))
   if (command.passthrough || wanted.length === 0) return { args, note: null, sources: {} }
   for (const token of beforeDashes(args)) {

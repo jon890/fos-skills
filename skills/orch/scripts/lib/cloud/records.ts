@@ -21,6 +21,7 @@ import { cloudOnlySpec } from "../spec/spec-frontmatter.ts"
 import { stateFile, type StatePlace } from "../state-layout.ts"
 import { parseCloudRecords, type CloudRecord, type CloudState, type OrderKind, type OrderOutcome, type PrBasis } from "./cloud-sessions.schema.ts"
 import { orderText, startText } from "./confirm.ts"
+import { livePathOr, liveWait } from "../folder-paths.ts"
 
 export type { CloudCi, CloudRecord, CloudState, PrBasis } from "./cloud-sessions.schema.ts"
 
@@ -41,7 +42,8 @@ function parse(raw: string | null, where: string): CloudRecord[] {
   }
   const rows = parseCloudRecords(value)
   if (!rows) throw new CloudRecordsError(`클라우드 작업 기록의 형식이 틀렸다(${where})`)
-  return rows
+  // 만든 뒤 폴더를 옮겼으면 지시서와 돌려보낼 대기 줄의 경로가 옛 이름이다
+  return rows.map((row) => ({ ...row, spec: livePathOr(row.spec), row: liveWait(row.row) }))
 }
 
 export function cloudRecords(place: StatePlace): CloudRecord[] {
