@@ -1,1 +1,0 @@
-- `orch board audit`에서 다른 worker 줄에 이미 연결된 머지 PR 때문에 동기화가 건너뛴 항목도 `BOARD-SYNC-SKIP` 줄대로 고치라고 안내해요.
