@@ -105,6 +105,10 @@
 | `launch-history.schema.ts` | `first_input.plan[].path` | 아니오 | 아니오 | 지금 쓰는 함수 없음 | `restoreFirstInput` |
 | `work-assignments.schema.ts` | `InputSize.sources.plan[].path` | 아니오 | 아니오 | `measureInput` | `workAssignments` |
 | `batches.schema.ts` | `members[].finishArgs` | pid 파일만 | 아니오 | `finishBaseArgs`, `openBatch` | `keepFinish` |
+| `queue-join.schema.ts` | `JoinEntry.reply` | 예 | 아니오 | `reply` | `settleJoin` |
+| `hooks-log.schema.ts` | `HookLogLine.handler` | 작업 폴더만 | 아니오 | `fire` | 지금 쓰는 함수 없음 |
+| `from-workers-moves.schema.ts` | `Move.from` | 예 | 아니오 | `migrateLegacyHandoff` | `legacyHandoffRefusal` |
+| `from-workers-moves.schema.ts` | `Move.to` | 작업 폴더와 휴지통 | 아니오 | `migrateLegacyHandoff` | `pruneMoves`, `legacyHandoffRefusal` |
 
 `finish.board` 와 `cleanup.board` 는 상대 경로일 수도 있다. `boardPath` 가 `finish.board` 를 읽고, `cleanupSettings` 가 `cleanup.board` 를 읽어 `handoff-cleanup.ts` 의 `main` 이 `boardPath` 에 넘긴다.
 
@@ -140,11 +144,19 @@
 
 `queue.log`, `joins[].log`, `entries[].log` 는 `stateFile` 이 만든 절대 경로다. `pid_file` 과 `finish_args` 는 옛 항목에만 있다. `members[].finishArgs` 의 `--pid-file` 은 `pathOf("queue")` 아래이고, 로그 폴더를 지정하면 그 경로가 대신 들어간다.
 
+`JoinEntry.reply` 는 직접 건 큐가 적는다. `reply` 가 `handOverStatePath` 로 만든 `queue-join` 폴더 아래 `reply.json` 의 절대 경로를 넣는다. `settleJoin` 이 그 파일에 결과를 쓴다.
+
+`HookLogLine.handler` 는 `fire` 가 작업 폴더의 `hooks` 파일로 적는다. `decision-pending` 만 그 파일이 없으면 묶음 스크립트 경로가 들어간다. 이 경로를 다시 여는 함수는 없다.
+
+`Move.from` 은 `orchDir` 의 `handoff` 아래 절대 경로다. `Move.to` 는 `pathOf("from-workers")` 아래이거나 휴지통이다. `pruneMoves` 는 `to` 가 있는 항목만 남긴다. `legacyHandoffRefusal` 는 `from` 과 비교한다.
+
 스키마의 경로, 로그, 인자 칸을 열었다. 체크아웃, 워크트리, 로그 본문, 대화 기록 경로는 작업 폴더를 가리키지 않아 행으로 두지 않았다.
 
 `launched-workers.schema.ts` 의 `worktree` 와 `remote-runs.schema.ts` 의 `worktree` 는 워크트리 경로다. 작업 폴더 조각이 없어 행으로 두지 않았다.
 
 지시서 본문의 절대 경로는 저장 레코드가 아니다. `copyWorkerSpec` 이 사본을 만들 때 바꾼다.
+
+정리 표시의 보관한 원본은 그 바꾸기에 들어가지 않는다. `applyMigration` 이 `stateFile("common-rules")` 경로를 `ownMark` 로 본문에 넣는다. `receivedCommon` 이 `keptOriginal` 로 그 파일을 연다. `docs/features/orch/state-layout/state-paths.md` 는 이 글을 폴더와 함께 고치지 않는다고 적는다. 폴더를 옮기면 그 경로는 옛 자리를 가리킨다.
 
 `orch_paths.ts` 의 `main`, `launch-worker.ts` 의 `launchWaitRequest`, `orch-config.ts` 의 `main` 을 열었다. 경로만인 인자의 폴더 이름을 바꾸는 진입점은 아직 없다.
 
