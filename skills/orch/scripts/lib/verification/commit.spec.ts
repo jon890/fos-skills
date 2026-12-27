@@ -10,6 +10,7 @@ import { withRun } from "../proc.ts"
 import type { Runner } from "../proc.ts"
 import { judgeVerifiedCommit } from "./commit.ts"
 import type { CommitTarget } from "./commit.ts"
+import type { LandedCommit } from "./landed-commits.schema.ts"
 
 const PLAN = "docs/features/x/tasks/plan-x"
 const CARRY = { paths: [/^src\/auth\//], labels: [] }
@@ -29,6 +30,9 @@ function world(t: TestContext) {
     invocationDir: dir,
     // .gitattributes 에서 -diff 를 준 파일. 가짜는 이 속성을 다루지 않아 패치의 줄 자리에 실제 git 의 답을 넣는다
     noDiff: "",
+    // 기준 브랜치의 커밋을 넣은 PR 의 답. 없는 커밋은 PR 없이 push 한 것이다. asked 는 물은 커밋이다
+    landed: new Map<string, LandedCommit>(),
+    asked: [] as string[],
     docsGlobs: undefined as string[] | undefined,
     // 값이 null 이면 지운다
     commit(files: Record<string, string | null>, message = "작업"): string {
@@ -92,12 +96,17 @@ function world(t: TestContext) {
         if (!w.noDiff || !argv.includes("-U0") || !argv.includes(w.noDiff)) return done
         return { ...done, stdout: done.stdout.replace(/^--- [^]*$/m, `Binary files a/${w.noDiff} and b/${w.noDiff} differ\n`) }
       }
+      const landed = (sha: string) => {
+        w.asked.push(sha)
+        const value = w.landed.get(sha)
+        return value ? { ok: true as const, value } : { ok: false as const, error: "머지된 PR 이 없다" }
+      }
       const configFile = join(dir, ".orch", "config.json")
       if (w.docsGlobs) {
         mkdirSync(dirname(configFile), { recursive: true })
         writeFileSync(configFile, JSON.stringify({ queue: { docs_glob: w.docsGlobs } }))
       }
-      const got = withRun(runner, () => judgeVerifiedCommit({ repo: w.invocationDir, head: git("rev-parse", "feat"), base, verified, carry }, (sha) => fetched.push(sha)))
+      const got = withRun(runner, () => judgeVerifiedCommit({ repo: w.invocationDir, head: git("rev-parse", "feat"), base, verified, carry, landed }, (sha) => fetched.push(sha)))
       if (w.docsGlobs) rmSync(configFile)
       return { ...got, fetched }
     },
@@ -868,5 +877,183 @@ describe("앞 통과를 이어 쓰는 설정", () => {
     w.base({ "src/a.ts": "1\n2\nc\n" })
     const got = w.judge(verified, "main", "--literal-pathspecs", CARRY)
     assert.deepEqual([got.ok, !got.ok && got.error], [false, "독립 검증한 커밋을 판정하지 못했다: git diff 실패: 깨졌다"])
+  })
+})
+
+describe("봇만 바꾼 겹침", () => {
+  const BOT = "app/release-bot"
+  const FILE = "api/contract.json"
+  const LOGIN = "src/auth/login.ts"
+  const RULE = { ...CARRY, withoutBaseMerge: true, botOverlap: { paths: [/^api\/contract\.json$/], bots: [BOT] } } as const
+
+  // PR 은 다시 검증할 경로(login.ts)와 계약 파일의 첫 줄을 고쳐 검증을 통과했다
+  function botWorld(t: TestContext) {
+    const w = world(t)
+    w.base({ [FILE]: guide(), [LOGIN]: "1\n", "src/other.ts": guide() })
+    w.merge()
+    const verified = w.commit({ [FILE]: guide("PR"), [LOGIN]: "PR\n", "src/other.ts": guide("PR") })
+    let pr = 10
+    return {
+      w,
+      verified,
+      // 기준 브랜치에 PR 하나를 머지한다. merge 면 합치기 커밋, 아니면 squash 다. over 는 GitHub 의 답에서 바꿀 칸, touched 는 들어온 커밋에만 더한 내용이다
+      land(
+        files: Record<string, string>,
+        { merge = false, author = BOT, over = {}, touched = {} }: { merge?: boolean; author?: string; over?: Partial<LandedCommit>; touched?: Record<string, string> } = {},
+      ): string {
+        w.git("checkout", "-q", "-b", `bot-${++pr}`, "main")
+        const head = w.commit(files, "버전")
+        w.git("checkout", "-q", "main")
+        let sha = w.commit({ ...files, ...touched }, "버전")
+        if (merge) {
+          sha = w.git("commit-tree", w.git("rev-parse", "HEAD^{tree}"), "-p", w.git("rev-parse", "HEAD^"), "-p", head, "-m", "합친다")
+          w.git("checkout", "-q", "feat")
+          w.git("update-ref", "refs/heads/main", sha)
+        }
+        w.git("update-ref", "refs/remotes/origin/main", sha)
+        w.git("checkout", "-q", "feat")
+        w.landed.set(sha, { pr, head, opener: BOT, commits: [{ sha: head, author, committer: author }], ...over })
+        return sha
+      },
+      judge: (carry: CommitTarget["carry"] = RULE) => w.judge(verified, "main", "", carry),
+    }
+  }
+
+  const refused = (got: ReturnType<ReturnType<typeof world>["judge"]>, why: RegExp) => {
+    assert.ok(got.ok && typeof got.value === "string", JSON.stringify(got))
+    assert.match(got.value, why)
+    assert.match(got.value, /다시 검증하도록 정한 경로를 고쳤다: src\/auth\/login\.ts/)
+  }
+
+  test("정한 파일을 정한 봇의 PR 만 바꿨으면 위험한 경로를 고친 PR 도 이어 쓰고, 예외를 적지 않으면 지금처럼 GitHub 에 묻지 않고 막는다", (t) => {
+    for (const merge of [false, true]) {
+      const b = botWorld(t)
+      b.land({ [FILE]: guide("줄 1", "버전 2") }, { merge })
+      b.land({ [FILE]: guide("줄 1", "버전 3") }, { merge })
+      b.w.base({ "src/unrelated.ts": "사람\n" })
+      const got = b.judge()
+      assert.ok(got.ok && got.value !== null && typeof got.value === "object", JSON.stringify(got))
+      assert.deepEqual([got.value.botOnly, got.value.files, got.value.withoutBase], [true, [FILE], b.w.git("rev-parse", "main")])
+      assert.equal(b.w.asked.length, 2, "겹친 파일을 바꾼 커밋만 묻는다")
+      b.w.asked.length = 0
+      const off = b.judge({ ...CARRY, withoutBaseMerge: true })
+      refused(off, /앞 통과를 이어 쓰지 못한다\. 다시 검증하도록/)
+      assert.deepEqual(b.w.asked, [])
+    }
+  })
+
+  test("겹친 파일이 없으면 GitHub 에 묻지 않는다", (t) => {
+    const b = botWorld(t)
+    b.w.base({ "src/unrelated.ts": "사람\n" })
+    const got = b.judge()
+    assert.deepEqual([got.ok && got.value, b.w.asked], [null, []])
+  })
+
+  test("봇이 정한 경로 밖의 파일도 겹치게 바꿨으면 GitHub 에 묻지 않고 다시 검증한다", (t) => {
+    const b = botWorld(t)
+    b.land({ [FILE]: guide("줄 1", "버전 2"), "src/other.ts": guide("줄 1", "봇") })
+    refused(b.judge(), /봇이 바꿔도 되는 경로가 아니다: src\/other\.ts/)
+    assert.deepEqual(b.w.asked, [])
+  })
+
+  test("봇과 사람이 같은 파일을 바꿨으면 순서와 관계없이 다시 검증한다. 사람이 바꾼 것을 되돌렸어도 같다", (t) => {
+    const human: Partial<LandedCommit> = { opener: "worker" }
+    for (const steps of [
+      [
+        ["사람", human],
+        ["버전 2", {}],
+      ],
+      [
+        ["버전 2", {}],
+        ["사람", human],
+      ],
+      [
+        ["사람", human],
+        ["줄 12", human],
+        ["버전 2", {}],
+      ],
+    ] as [string, Partial<LandedCommit>][][]) {
+      const b = botWorld(t)
+      for (const [last, over] of steps) b.land({ [FILE]: guide("줄 1", last) }, { over })
+      refused(b.judge(), /연 계정\(worker\)이 정한 봇이 아니다/)
+    }
+  })
+
+  test("봇 이름만 흉내 낸 커밋, 직접 push 한 커밋, 여러 커밋이 든 PR, 계정을 읽지 못한 커밋은 다시 검증한다", (t) => {
+    const forged = botWorld(t)
+    forged.land({ [FILE]: guide("줄 1", "버전 2") }, { author: "worker" })
+    refused(forged.judge(), /커밋을 다른 계정\(worker\)이 만들었다/)
+
+    const pushed = botWorld(t)
+    pushed.w.base({ [FILE]: guide("줄 1", "버전 2") })
+    refused(pushed.judge(), /넣은 PR 을 확인하지 못했다: 머지된 PR 이 없다/)
+
+    const many = botWorld(t)
+    const row = { sha: "c".repeat(40), author: BOT, committer: BOT }
+    many.land({ [FILE]: guide("줄 1", "버전 2") }, { over: { commits: [row, row] } })
+    refused(many.judge(), /커밋이 여럿이다/)
+  })
+
+  test("봇의 PR 을 합치는 커밋에 봇의 커밋에 없던 변경이 들었으면 다시 검증한다", (t) => {
+    for (const merge of [false, true]) {
+      const b = botWorld(t)
+      b.land({ [FILE]: guide("줄 1", "버전 2") }, { merge, touched: { [FILE]: guide("줄 1", "버전 2").replace("줄 9", "사람") } })
+      refused(b.judge(), /든 변경이 PR #11 의 커밋과 다르다: api\/contract\.json/)
+    }
+  })
+
+  test("봇만 바꿨어도 PR 과 충돌하거나 PR 의 줄이 검증한 때와 달라지면 GitHub 에 묻지 않고 다시 검증한다", (t) => {
+    for (const [text, expected] of [
+      [guide("버전 2"), /충돌하는 파일이 있다/],
+      [guide("PR", "버전 2"), /합친 결과에서 PR 이 바꾸는 파일이 검증한 때와 다르다/],
+    ] as const) {
+      const b = botWorld(t)
+      b.land({ [FILE]: text })
+      const got = b.judge()
+      assert.ok(got.ok && typeof got.value === "string" && expected.test(got.value), JSON.stringify(got))
+      assert.deepEqual(b.w.asked, [])
+    }
+  })
+
+  test("병합이 PR 의 문서를 다시 검증할 경로로 옮기면 봇만 겹쳐도 다시 검증한다", (t) => {
+    const w = world(t)
+    w.base({ [FILE]: guide(), "docs/a.md": guide() })
+    w.merge()
+    const verified = w.commit({ [FILE]: guide("PR"), "docs/a.md": guide("PR") })
+    w.base({ "docs/a.md": null, "docs/auth/a.md": guide() })
+    const carry = { ...RULE, paths: [/^docs\/auth\//], labels: [] }
+    w.base({ [FILE]: guide("줄 1", "버전 2") })
+    const got = w.judge(verified, "main", "", carry)
+    assert.ok(got.ok && typeof got.value === "string" && /앞 통과를 이어 쓰지 못한다\. 다시 검증하도록 정한 경로를 고쳤다: docs\/auth\/a\.md/.test(got.value), JSON.stringify(got))
+    assert.deepEqual(w.asked, [])
+  })
+
+  test("PR 이 기준 브랜치가 아닌 브랜치에서 갈라져 공통 조상이 첫 부모 이력에 없으면 GitHub 에 묻지 않고 다시 검증한다", (t) => {
+    const w = world(t)
+    w.base({ [FILE]: guide(), [LOGIN]: "1\n" })
+    w.git("checkout", "-q", "-b", "side", "main")
+    const side = w.commit({ "src/side.ts": "옆\n" })
+    w.git("checkout", "-q", "main")
+    w.commit({ "src/main.ts": "기준\n" })
+    w.git("merge", "-q", "--no-ff", "-m", "side 를 합친다", "side")
+    w.git("update-ref", "refs/heads/feat", side)
+    w.git("checkout", "-q", "feat")
+    const verified = w.commit({ [FILE]: guide("PR"), [LOGIN]: "PR\n" })
+    w.base({ [FILE]: guide("줄 1", "버전 2") })
+    refused(w.judge(verified, "main", "", RULE), /공통 조상이 기준 브랜치의 첫 부모 이력에 없다/)
+    assert.deepEqual(w.asked, [])
+  })
+
+  test("라벨 설정만 있으면 막지 않고, 봇만 바꿨는지와 아닌 이유를 답에 적는다", (t) => {
+    const carry = { ...RULE, paths: [/^none$/], labels: ["security"] }
+    const bot = botWorld(t)
+    bot.land({ [FILE]: guide("줄 1", "버전 2") })
+    const passed = bot.judge(carry)
+    assert.ok(passed.ok && passed.value !== null && typeof passed.value === "object" && passed.value.botOnly, JSON.stringify(passed))
+    const human = botWorld(t)
+    human.land({ [FILE]: guide("줄 1", "사람") }, { over: { opener: "worker" } })
+    const got = human.judge(carry)
+    assert.ok(got.ok && got.value !== null && typeof got.value === "object", JSON.stringify(got))
+    assert.deepEqual([got.value.botOnly, /정한 봇이 아니다/.test(got.value.botRefused ?? "")], [undefined, true])
   })
 })

@@ -740,6 +740,21 @@ test("조건 3: 기준 브랜치를 합치기 전이면 CI 가 통과했어도 �
   }
 })
 
+test("다시 검증할 라벨이 있어도 정한 봇만 바꾼 겹침이면 이어 쓰고, 아니면 봇 예외에 맞지 않는 이유와 함께 막는다", () => {
+  const labels: FactValues["labels"] = { ok: true, value: ["Security"], head: HEAD }
+  const commit = (over: object): FactValues => ({ labels, verificationCommit: { ok: true, value: { base: "main", files: ["src/a.ts"], needsBase: false, ...over } } })
+  const passed = judgeReadiness(carriedWith(commit({ botOnly: true })), CARRY, full)
+  assert.deepEqual(passed.reasons, [])
+  assert.match(passed.notes[0], /정한 봇만 바꿨다/)
+  const [held] = judgeReadiness(carriedWith(commit({ botRefused: "PR #9 에 커밋이 여럿이다" })), CARRY, full).reasons
+  assert.equal(held.code, "verification-stale")
+  assert.match(held.text, /봇만 바꾼 겹침이 아니고\(PR #9 에 커밋이 여럿이다\) 다시 검증하도록 정한 라벨이 있어/)
+  assert.deepEqual(codes(carriedWith(commit({}))), ["verification-stale"])
+  // 라벨을 읽지 못했거나 CI 를 통과하지 못했으면 봇 예외에 맞아도 막는다
+  assert.deepEqual(codes(carriedWith({ ...commit({ botOnly: true }), labels: { ok: false, error: "실패" } })), ["verification-lookup"])
+  assert.deepEqual(codes(carriedWith({ ...commit({ botOnly: true }), checks: { ok: true, value: [], head: HEAD } }), full, { ...CARRY, allowNoChecks: true }), ["verification-stale"])
+})
+
 test("기준 브랜치만 합치면 풀리는 PR 은 걸린 이유가 그것뿐일 때다. 이유가 없거나 다른 이유가 섞이면 아니다", () => {
   const reasons = (over: FactValues) => judgeReadiness(carriedWith(over, true), CARRY, full).reasons
   assert.equal(onlyNeedsBase(reasons({})), true)

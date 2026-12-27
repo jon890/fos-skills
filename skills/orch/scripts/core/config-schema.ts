@@ -252,7 +252,7 @@ export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = 
     verify_merged_when: z.enum(["overlap", "code", "always"]),
     docs_glob: null,
     method: z.enum(["merge", "squash", "rebase"]),
-    up_to_date_when: z.enum(["always", "overlap"]),
+    up_to_date_when: z.enum(["always", "overlap", "risky"]),
     shared_paths: null,
     shared_groups: null,
     unit_prefix: null,
@@ -460,7 +460,17 @@ export const PAIRS: Readonly<Partial<Record<Section, readonly Pair[]>>> = {
   queue: [
     {
       keys: ["up_to_date_when", "require_up_to_date"],
-      check: (body) => (body.up_to_date_when === "overlap" && body.require_up_to_date !== true ? "up_to_date_when 이 overlap 이면 require_up_to_date 가 true 여야 한다" : null),
+      check: (body) =>
+        (body.up_to_date_when === "overlap" || body.up_to_date_when === "risky") && body.require_up_to_date !== true
+          ? `up_to_date_when 이 ${body.up_to_date_when} 이면 require_up_to_date 가 true 여야 한다`
+          : null,
+    },
+    {
+      keys: ["up_to_date_when", "verification_carry_over"],
+      check: (body) =>
+        body.up_to_date_when === "risky" && (body.verification_carry_over as { enabled?: unknown } | undefined)?.enabled !== true
+          ? "up_to_date_when 이 risky 이면 verification_carry_over 를 켜고 reverify_paths 를 적어야 한다"
+          : null,
     },
     {
       keys: ["shared_paths", "unit_groups", "up_to_date_when"],
