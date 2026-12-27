@@ -166,8 +166,15 @@ function run(argv: string[]): number {
   function installedSkills(): Set<string> {
     const names = new Set<string>()
     const h = home()
+    function register(dir: string): void {
+      const hasSkill = isFile(pjoin(dir, "SKILL.md"))
+      for (const name of namesIn(dir)) {
+        names.add(name)
+        if (hasSkill) installedDirs.set(name, [...(installedDirs.get(name) ?? []), dir])
+      }
+    }
     for (const base of [pjoin(h, ".claude/skills"), pjoin(h, ".codex/skills"), pjoin(h, ".agents/skills"), pjoin(root, ".claude/skills"), pjoin(root, ".agents/skills"), pjoin(root, "skills")]) {
-      if (isDir(base)) for (const folder of readdirSync(base)) for (const name of namesIn(pjoin(base, folder))) names.add(name)
+      if (isDir(base)) for (const folder of readdirSync(base)) register(pjoin(base, folder))
     }
     for (const skillFile of iterTargets(root)) {
       if (pathName(skillFile) === "SKILL.md" && isRelativeTo(pyResolve(skillFile), root)) {
@@ -181,10 +188,7 @@ function run(argv: string[]): number {
           // 플러그인 루트. `skills/<이름>/...` 백틱 경로를 이 폴더 기준으로 찾는다
           if (exists(pjoin(step.current, ".claude-plugin/plugin.json"))) pluginRoots.add(step.current)
           if (exists(pjoin(step.current, "SKILL.md"))) {
-            for (const name of namesIn(step.current)) {
-              names.add(name)
-              installedDirs.set(name, [...(installedDirs.get(name) ?? []), step.current])
-            }
+            register(step.current)
             if (pathName(pathParent(step.current)) === "skills") pluginRoots.add(pathParent(pathParent(step.current)))
           }
         }

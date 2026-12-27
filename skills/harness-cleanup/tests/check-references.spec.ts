@@ -51,21 +51,32 @@ describe("스킬 참조", () => {
 
   test("폴더와 다른 이름으로도 저장소와 설치본의 같은 스킬 문서를 찾는다", () => {
     const c = new Case()
-    c.repoSkill("skills/orch", "templates/example.md")
+    c.repoSkill("skills/orch", "references/example.md")
     c.doc("skills/orch/SKILL.md", "---\nname: foreman\n---\n")
     const installed = join(c.home, ".codex/plugins/cache/fos-skills/1/skills/orch")
     write(join(installed, "SKILL.md"), "---\nname: foreman\n---\n")
-    write(join(installed, "templates/installed.md"), "# 설치본\n")
+    write(join(installed, "references/installed.md"), "# 설치본\n")
     c.claude(
       [
-        "`foreman` 스킬의 `templates/example.md` 를 읽는다.",
-        "`orch` 스킬의 `templates/example.md` 를 읽는다.",
-        "`foreman` 스킬의 `templates/installed.md` 를 읽는다.",
-        "`orch` 스킬의 `templates/installed.md` 를 읽는다.",
+        "`foreman` 스킬의 `references/example.md` 를 읽는다.",
+        "`orch` 스킬의 `references/example.md` 를 읽는다.",
+        "`foreman` 스킬의 `references/installed.md` 를 읽는다.",
+        "`orch` 스킬의 `references/installed.md` 를 읽는다.",
       ].join("\n"),
     )
     ok(c.check())
   })
+
+  for (const dir of [".claude", ".codex", ".agents"]) {
+    test(`${dir} 에 직접 설치한 스킬의 문서를 두 이름으로 찾는다`, () => {
+      const c = new Case()
+      const installed = join(c.home, dir, "skills/orch")
+      write(join(installed, "SKILL.md"), "---\nname: foreman\n---\n")
+      write(join(installed, "references/installed.md"), "# 설치본\n")
+      c.claude("`foreman` 스킬의 `references/installed.md` 를 읽는다.\n`orch` 스킬의 `references/installed.md` 를 읽는다.\n")
+      ok(c.check())
+    })
+  }
 
   test("루트에 놓인 플러그인의 스킬을 찾는다", () => {
     const c = new Case()
