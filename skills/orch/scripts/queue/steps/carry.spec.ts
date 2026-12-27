@@ -1,7 +1,7 @@
 // 머지 큐가 앞 독립 검증을 이어 쓰는 길을 본다(queue.verification_carry_over, 스펙 verify-before-merge 의 DECISION23).
 // 이력은 git 메모리 가짜, GitHub 는 메모리 모델이 답한다. 줄 비교와 조건 표의 규칙은 lib/verification/commit.spec.ts 와 core/merge-readiness.spec.ts 가 본다.
 import assert from "node:assert/strict"
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
 import type { TestContext } from "node:test"
@@ -9,6 +9,7 @@ import { MemoryGit } from "../../../../../modules/testkit/git-memory.ts"
 import { tempDir } from "../../../../../modules/testkit/temp.ts"
 import { assign, pass, putRecord, recordEvents, request } from "../../../tests/fixtures/verification-events.ts"
 import { readUnreadHolds } from "../../lib/queue/unread-hold.ts"
+import { verificationFile } from "../../lib/verification/store.ts"
 import { joinFile, JOIN_DIR_ENV, readJoin, writeJoin } from "./join.ts"
 import { queueIn, shell } from "../../../tests/helpers/queue-world.ts"
 import type { Bins, Done, HookFake } from "../../../tests/helpers/queue-world.ts"
@@ -217,7 +218,10 @@ describe("앞 독립 검증을 이어 쓰는 큐", () => {
 
   test("이어 쓰기로 판정한 직후 기준 브랜치가 PR 과 충돌하는 줄을 바꾸면 다시 판정하고 보류한다", async (t) => {
     const w = world(t, WITHOUT_BASE)
-    w.beforeRemoteBase = w.showConflict
+    w.beforeRemoteBase = () => {
+      assert.ok(verificationFile(w.repo, "feat").beside(".lock").read(existsSync), "검증 기록을 잠근 뒤 기준 브랜치를 마지막으로 대조한다")
+      w.showConflict()
+    }
     const r = await w.run({}, "1")
     assert.match(r.stdout, /머지 직전에 base\(main\) 가 움직였다/, both(r))
     assert.match(r.stdout, /충돌하는 파일이 있다: a\.ts/, both(r))

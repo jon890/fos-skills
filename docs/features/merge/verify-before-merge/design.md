@@ -299,7 +299,7 @@ orch worker report --ready <PR> --verification <needed 또는 not-needed>
 | `orch queue gate` | `GATE-OK` 와 `HOLD` |
 
 라벨은 경로와 줄 비교를 통과한 PR 에서만 읽는다. 읽지 못하면 `verification-lookup` 으로 보류한다. 머지 직전에도 다시 읽어, 그 사이 붙은 라벨을 지킨다.
-기준 브랜치를 합치지 않고 이어 쓰면 판정에 쓴 기준 커밋을 머지 직전 원격 값과 비교하고, 바뀌었으면 다시 판정한다.
+기준 브랜치를 합치지 않고 이어 쓰면 검증 기록을 잠근 뒤 판정에 쓴 기준 커밋을 원격 값과 비교한다. 값이 바뀌었으면 머지 요청 전에 다시 판정한다.
 `merge` 사건의 `carried` 와 `orch verification status <PR>`, 큐 출력에 이어 쓴 이유를 적는다. 합친 커밋의 CI 를 확인하지 않았으면 함께 알린다.
 
 ### PR 연결
