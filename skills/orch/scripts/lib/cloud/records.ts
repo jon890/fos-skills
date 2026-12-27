@@ -327,7 +327,7 @@ function onlyRefusal(repo: string, spec: string | null): string | null {
   const meta = cloudOnlySpec(spec)
   if (!meta) return null
   const no = (reason: string, fix: string) => `클라우드에서만 시작하는 지시서(cloud: only)인데 ${reason}. ${fix}`
-  if (meta.worker.agent === "codex") return no("Codex 전용 대기는 지원하지 않는다", "cloud: true 로 바꾼다")
+  if (meta.worker.agent === "codex") return no("Codex 전용 대기는 지원하지 않는다", meta.loop.none === undefined ? "구현 단계는 cloud 표시를 지우고 맥에서 시작한다" : "cloud: true 로 바꾼다")
   if (!cloudEnabled(repo)) return no("이 저장소의 cloud.enabled 가 꺼져 있다", ENABLE_FIX)
   try {
     if (!cloudSettings().account) return no("머신 설정 cloud.account 가 없다", ACCOUNT_FIX)
