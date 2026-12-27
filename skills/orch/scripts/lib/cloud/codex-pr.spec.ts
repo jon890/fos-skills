@@ -11,6 +11,8 @@ let world: CloudWorld
 const head = "b".repeat(40)
 const start = "a".repeat(40)
 let remote: string | null | undefined
+let ancestor: boolean
+let different: boolean
 let requests: number
 let prs: unknown[]
 const row = () => cloudRecords(world.repo)[0]
@@ -32,6 +34,8 @@ beforeEach(() => {
   world.config({})
   const { repo } = world
   remote = head
+  ancestor = true
+  different = true
   requests = 0
   prs = []
   world.github.pulls.list = () => ({ ok: true, value: prs })
@@ -45,8 +49,9 @@ beforeEach(() => {
   world.extra = (argv) => {
     const reply = (stdout = "", code = 0) => ({ stdout, code, stderr: "", timedOut: false })
     if (argv.includes("ls-remote")) return remote === undefined ? reply("", 128) : remote ? reply(remote + "\trefs/heads/feat/a") : reply("", 2)
-    if (argv.includes("fetch") || argv.includes("merge-base")) return reply()
-    if (argv.includes("diff")) return reply("", 1)
+    if (argv.includes("fetch")) return reply()
+    if (argv.includes("merge-base")) return reply("", ancestor && argv.includes("--is-ancestor") && argv.at(-2) === start && argv.at(-1) === remote ? 0 : 1)
+    if (argv.includes("diff")) return reply("", different ? 1 : 0)
     return null
   }
   const spec = cloudSpec(repo, "a")
@@ -119,6 +124,18 @@ test("같은 브랜치의 다른 작업이나 다른 저장소, 바뀐 head와 b
   }
   assert.equal(requests, 0)
 })
+
+for (const [name, prepare] of [
+  ["원격 커밋이 완료 답과 다르면", () => (remote = "c".repeat(40))],
+  ["시작 커밋에서 이어지지 않으면", () => (ancestor = false)],
+  ["시작 커밋과 파일 차이가 없으면", () => (different = false)],
+] as const)
+  test(name + " PR을 열지 않고 인계한다", async () => {
+    prepare()
+    await tick()
+    assert.equal(requests, 0)
+    assert.match(row().codex.handoff, /원격 커밋/)
+  })
 
 test("생성 직전 커밋이 바뀌거나 조회가 실패하면 PR을 열지 않는다", () => {
   let reads = 0
