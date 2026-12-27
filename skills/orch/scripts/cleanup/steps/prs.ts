@@ -45,6 +45,7 @@ import { github, jsonResult } from "../../lib/github/port.ts"
 import { isObject } from "../../core/json.ts"
 import { defaultBase } from "../../lib/git.ts"
 import { withNext } from "../../lib/help/next.ts"
+import { rewrittenInto } from "../remove-worktree.ts"
 
 const MAX_VARIANTS = 4
 
@@ -258,17 +259,35 @@ export function merged(repo: string, branch: string, base: string, orphan = fals
   if (track !== "[gone]") return { ok: false, mergedHead: null, why: `PR ${state}, upstream 이 남아 있다`, pr, noPr: !pr && !failed }
   // 원격 브랜치가 없어도 이 브랜치의 열린 PR 이 있을 수 있다
   if (pr?.state === "OPEN" || blocked) return { ok: false, mergedHead: null, why: `upstream gone, PR ${state}`, pr }
-  const cherry = git(repo, "cherry", `origin/${base}`, branch)
-  if (cherry.code !== 0) return { ok: false, mergedHead: null, why: "git cherry 실패", pr }
-  const plus = lines(cherry.out).filter((line) => line.startsWith("+")).length
-  if (plus) return { ok: false, mergedHead: null, why: `upstream gone 이지만 base 에 없는 커밋 ${plus} 개`, pr }
-  const merges = mergeCommits(repo, branch, base)
-  if (merges) return { ok: false, mergedHead: null, why: merges > 0 ? `upstream gone 이지만 base 에 없는 머지 커밋 ${merges} 개` : "머지 커밋 확인 실패", pr }
+  const change = sameChangesInBase(repo, branch, base)
+  if (change.kind !== "same") {
+    const why = change.kind === "missing" ? `upstream gone 이지만 ${change.why}` : change.kind === "unverified" ? `upstream gone, ${change.why}` : change.why
+    return { ok: false, mergedHead: null, why, pr }
+  }
   return { ok: true, mergedHead: null, why: "upstream gone, base 에 없는 커밋 0 개", pr }
 }
 
+type BaseChanges = { kind: "same" } | { kind: "cherry-failed" | "merge-count-failed" | "missing" | "unverified"; why: string }
+
+// cherry 로 후보를 거른 뒤 커밋을 다시 얹은 트리까지 확인한다. cherry 만으로는 공백과 고친 위치의 차이를 놓친다.
+export function sameChangesInBase(repo: string, branch: string, base: string): BaseChanges {
+  const tip = `refs/heads/${branch}`
+  const baseRef = `refs/remotes/origin/${base}`
+  const cherry = git(repo, "cherry", baseRef, tip)
+  if (cherry.code !== 0) return { kind: "cherry-failed", why: "git cherry 실패" }
+  const rows = lines(cherry.out)
+  const plus = rows.filter((line) => line.startsWith("+")).length
+  if (plus) return { kind: "missing", why: `base 에 없는 커밋 ${plus} 개` }
+  if (!rows.every((line) => line.startsWith("-"))) return { kind: "cherry-failed", why: "git cherry 결과를 읽지 못했다" }
+  const merges = mergeCommits(repo, branch, base)
+  if (merges < 0) return { kind: "merge-count-failed", why: "머지 커밋 확인 실패" }
+  if (merges > 0) return { kind: "missing", why: `base 에 없는 머지 커밋 ${merges} 개` }
+  if (rows.length && !rewrittenInto(repo, tip, [baseRef])) return { kind: "unverified", why: "같은 변경으로 보이지만 확인하지 못했다" }
+  return { kind: "same" }
+}
+
 // base 에 없는 머지 커밋 수. git cherry 는 머지 커밋을 보지 않아, 충돌을 풀며 고친 내용처럼 거기에만 있는 변경을 놓친다. 확인하지 못하면 -1 이다.
-export function mergeCommits(repo: string, branch: string, base: string): number {
+function mergeCommits(repo: string, branch: string, base: string): number {
   const range = `refs/remotes/origin/${base}..refs/heads/${branch}`
   const all = git(repo, "rev-list", "--count", range)
   const plain = git(repo, "rev-list", "--count", "--no-merges", range)

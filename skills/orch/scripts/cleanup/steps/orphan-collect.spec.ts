@@ -679,13 +679,31 @@ describe("주인 없는 대상의 수집", () => {
   }
 
   test("기준에 없는 머지 커밋이 있으면 나머지 커밋이 모두 기준에 있어도 남은 작업으로 알린다", async () => {
-    worktree("merge-only")
-    gitAnswers(["cherry"], answer(0, `- ${"a".repeat(40)}\n`))
+    const name = "merge-only"
+    const path = worktree(name, { push: false })
+    const head = git("-C", path, "rev-parse", "HEAD")
+    const subject = git("-C", path, "log", "-1", "--format=%s", head)
+    writeFileSync(join(fx.repo, "base.txt"), "base.txt")
+    git("-C", fx.repo, "add", "base.txt")
+    git("-C", fx.repo, "commit", "-q", "-m", "기준의 다른 변경")
+    const baseParent = git("-C", fx.repo, "rev-parse", "HEAD")
+    writeFileSync(join(fx.repo, `${name}0.txt`), name)
+    git("-C", fx.repo, "add", `${name}0.txt`)
+    git("-C", fx.repo, "commit", "-q", "-m", subject)
+    git("-C", fx.repo, "push", "-q", "origin", "main")
     assert.equal(await kind("merge-only"), "delete", await reasons("merge-only"))
-    // git cherry 는 머지 커밋을 내지 않는다
-    gitAnswers(["rev-list", "--no-merges"], answer(0, "0\n"))
-    assert.equal(await kind("merge-only"), "notify")
-    assert.match(await reasons("merge-only"), /base 에 없는 커밋이 있다/)
+
+    writeFileSync(join(path, "base.txt"), "base.txt")
+    writeFileSync(join(path, "only-in-merge.txt"), "only-in-merge.txt")
+    git("-C", path, "add", "base.txt", "only-in-merge.txt")
+    git("-C", path, "commit", "-q", "-m", "머지할 파일을 색인에 담는다")
+    const tree = git("-C", path, "rev-parse", "HEAD^{tree}")
+    const merge = git("-C", path, "commit-tree", tree, "-p", head, "-p", baseParent, "-m", "머지할 때 변경을 더한다")
+    git("-C", path, "reset", "-q", "--hard", merge)
+    assert.equal(git("-C", fx.repo, "cherry", "origin/main", name), `- ${head}`)
+    const target = await of(name)
+    assert.equal(target.verdict.kind, "notify", target.verdict.reasons.join(" / "))
+    assert.match(target.verdict.reasons.join(" / "), /base 에 없는 커밋이 있다/)
   })
 
   test("머지 없이 닫은 PR 의 커밋은 기준에 들어간 것으로 보지 않는다", async () => {

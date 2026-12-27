@@ -101,7 +101,7 @@ describe("확인한 뒤 브랜치에 생긴 커밋을 자동 정리가 잃지 �
     git("-C", fx.repo, "push", "-q", "origin", "feat-scratch-clean:main")
     git("-C", fx.repo, "worktree", "remove", path)
     recordLaunch(fx.repo, { dispatch: "ctx_s", branch: "feat-scratch", worktree: fx.repo, terminal: null, run: null })
-    const made = lateCommit("feat-scratch-clean", "after", (args) => args.includes("--is-ancestor") && args.includes("feat-scratch-clean"))
+    const made = lateCommit("feat-scratch-clean", "after", (args) => args.includes("--is-ancestor") && args.includes("refs/heads/feat-scratch-clean"))
     const out = await runSweep(["--apply"])
     has(out, `브랜치 남김 feat-scratch-clean: ${MOVED}`)
     kept("feat-scratch-clean", made, out)

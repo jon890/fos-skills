@@ -49,7 +49,7 @@
 //
 // 정리 대상 (브랜치마다):
 //     - 그 브랜치의 PR 이 MERGED 다
-//     - PR 이 없거나 MERGED 가 아니면, upstream 이 gone 이고 `git cherry` 로 base 에 없는 커밋이 0 개다
+//     - PR 이 없거나 MERGED 가 아니면, upstream 이 gone 이고 모든 변경이 기준에 있다. `git cherry` 로 거른 뒤 다시 얹은 커밋의 트리까지 확인한다
 //     - 머지 없이 CLOSED 가 된 PR 의 터미널(파일 맨 위 설명의 「머지 없이 CLOSED 가 된 PR 의 터미널」). 워크트리는 위 판정을 따른다
 //     - PR 없이 끝난 워크트리(아래 「PR 없이 끝난 워크트리」)
 //
