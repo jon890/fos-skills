@@ -101,6 +101,7 @@
 //     RENAMED <옛 경로> <새 경로>           --rename 이 파일 이름을 바꿨다. RESERVED 줄 바로 뒤에 낸다. 경로는 저장소 루트 기준이다.
 //                                           옛 번호를 이름에 가진 경로를 함께 옮겼으면 그 경로마다 한 줄씩 더 낸다
 //     RENAME-NONE <사유>                    예약은 저장했고 파일 이름은 바꾸지 않았다. 종료 코드는 0 이다
+//     RENAME-PARTIAL <사유>                 예약은 저장했다. 짝 설정 파일을 옮기지 못했고 SQL 이동도 되돌리지 못했다. 종료 코드는 5 다
 //     PRUNED <module> <label> <branch>      정리로 지운 항목마다. 아래 끝 줄보다 앞에 낸다
 //     RESERVED <module> <label> <path>      예약했다. path 는 저장소 루트 기준이다. 다시 준 예약이면 끝에 ` reused`,
 //                                           번호가 무효가 되어 새로 정했으면 ` renewed` 를 붙인다. --again 은 그 둘 대신
@@ -120,7 +121,8 @@
 //     ADR 예약 파일이면 `예약` 을 `ADR 예약` 으로 쓴다.
 //
 // 종료 코드: 0 예약함(reused, renewed 포함)이나 PRUNE-DONE, 1 LOOKUP-FAIL(그 밖의 예기치 않은 오류도 LOOKUP-FAIL 줄을 낸다),
-//     2 사용법 오류(설정 파일 오류 포함), 4 LOCK-TIMEOUT 이나 LOCK-LOST
+//     2 사용법 오류(설정 파일 오류 포함), 4 LOCK-TIMEOUT 이나 LOCK-LOST,
+//     5 RENAME-PARTIAL. 커밋하기 전에 RESERVED 의 SQL 경로에 맞춰 RENAME-PARTIAL 에 나온 짝 설정 파일을 옮긴다
 //
 // 환경 변수:
 //     RESERVE_LOCK_WAIT_MS  잠금을 기다리는 최대 시간(밀리초). 기본 10000. 0 이상의 정수가 아니면 기본값을 쓴다
@@ -360,19 +362,20 @@ function moveReservationFile(root: string, from: string, to: string, tracked: bo
 // 바꿀 파일은 --again 이 다시 정한 옛 예약의 경로 하나다. 옛 번호를 주면 그 예약, 설명이 달라도 그 브랜치와 모듈의 예약이 하나면 그 경로다.
 // 예약이 여럿이면 파일을 고르지 않는다.
 // 부른 디렉터리가 --repo 와 같은 저장소의 예약 브랜치 워크트리가 아니거나, 그 파일이 기준 브랜치에 이미 있으면 바꾸지 않는다(이미 나간 마이그레이션이다)
-function renameForReservation(repo: string, target: Target, reservation: Reservation, previous: Reservation | null): string[] {
-  if (!previous) return ["RENAME-NONE 이 브랜치의 옛 예약이 없어 바꿀 파일을 정하지 못했다"]
+function renameForReservation(repo: string, target: Target, reservation: Reservation, previous: Reservation | null): { lines: string[]; code: 0 | 5 } {
+  const unchanged = (reason: string) => ({ lines: [`RENAME-NONE ${reason}`], code: 0 as const })
+  if (!previous) return unchanged("이 브랜치의 옛 예약이 없어 바꿀 파일을 정하지 못했다")
   const oldPath = previous.path
   const top = git(process.cwd(), ["rev-parse", "--show-toplevel"])
-  if (top.code !== 0) return ["RENAME-NONE 부른 디렉터리가 git 작업 트리가 아니다"]
+  if (top.code !== 0) return unchanged("부른 디렉터리가 git 작업 트리가 아니다")
   const root = top.stdout.trim()
   const common = (dir: string) => git(dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).stdout.trim()
-  if (!common(root) || realpathSync(common(root)) !== realpathSync(common(repo))) return ["RENAME-NONE 부른 디렉터리가 --repo 와 다른 저장소다"]
+  if (!common(root) || realpathSync(common(root)) !== realpathSync(common(repo))) return unchanged("부른 디렉터리가 --repo 와 다른 저장소다")
   const current = git(root, ["branch", "--show-current"]).stdout.trim()
-  if (current !== target.branch) return [`RENAME-NONE 부른 디렉터리의 브랜치(${current || "없음"})가 예약 브랜치(${target.branch})와 다르다`]
+  if (current !== target.branch) return unchanged(`부른 디렉터리의 브랜치(${current || "없음"})가 예약 브랜치(${target.branch})와 다르다`)
   const newPath = reservation.path
-  if (oldPath === newPath) return ["RENAME-NONE 같은 번호를 다시 받아 바꿀 것이 없다"]
-  if (extname(oldPath) !== extname(newPath)) return [`RENAME-NONE 옛 파일과 새 경로의 확장자가 다르다: ${oldPath}, ${newPath}`]
+  if (oldPath === newPath) return unchanged("같은 번호를 다시 받아 바꿀 것이 없다")
+  if (extname(oldPath) !== extname(newPath)) return unchanged(`옛 파일과 새 경로의 확장자가 다르다: ${oldPath}, ${newPath}`)
   const oldConf = `${oldPath}.conf`
   const newConf = `${newPath}.conf`
   // 인덱스에 있는 파일만 git mv 다. 예약 직후 아직 커밋하지 않은 새 파일은 이름만 바꾼다
@@ -384,29 +387,29 @@ function renameForReservation(repo: string, target: Target, reservation: Reserva
   let hasConf = false
   try {
     const blocked = renameBlocked(root, target.base, oldPath, newPath)
-    if (blocked) return [`RENAME-NONE ${blocked}`]
+    if (blocked) return unchanged(blocked)
     if (target.kind === "sql") {
-      if (isTracked(newConf) || pathEntryExists(root, newConf)) return [`RENAME-NONE 새 이름의 파일이 이미 있다: ${newConf}`]
+      if (isTracked(newConf) || pathEntryExists(root, newConf)) return unchanged(`새 이름의 파일이 이미 있다: ${newConf}`)
       hasConf = confTracked || pathEntryExists(root, oldConf)
       if (hasConf) {
         const blockedConf = renameBlocked(root, target.base, oldConf, newConf)
-        if (blockedConf) return [`RENAME-NONE ${blockedConf}`]
+        if (blockedConf) return unchanged(blockedConf)
       }
     }
   } catch (e) {
-    return [`RENAME-NONE 파일 경로를 확인하지 못했다: ${oneLine(e instanceof Error ? e.message : String(e))}`]
+    return unchanged(`파일 경로를 확인하지 못했다: ${oneLine(e instanceof Error ? e.message : String(e))}`)
   }
   const tracked = isTracked(oldPath)
   const failed = moveReservationFile(root, oldPath, newPath, tracked)
-  if (failed) return [`RENAME-NONE ${failed}`]
+  if (failed) return unchanged(failed)
   const renamed = [`RENAMED ${oldPath} ${newPath}`]
   if (hasConf) {
     const failedConf = moveReservationFile(root, oldConf, newConf, confTracked)
     if (failedConf) {
       const rollback = existsSync(join(root, oldPath)) ? `${oldPath} 가 이미 있다` : moveReservationFile(root, newPath, oldPath, tracked)
-      if (!rollback) return [`RENAME-NONE ${oldConf}: ${failedConf}`]
-      process.stderr.write(`경고: ${oldConf} 를 ${newConf} 로 옮기지 못했다: ${failedConf}. ${newPath} 도 되돌리지 못했다: ${rollback}. SQL 을 커밋하기 전에 설정 파일을 새 경로로 옮긴다\n`)
-      return renamed
+      if (!rollback) return unchanged(`${oldConf}: ${failedConf}`)
+      renamed.push(`RENAME-PARTIAL ${oldConf} 를 ${newConf} 로 옮기지 못했다: ${failedConf}. ${newPath} 도 되돌리지 못했다: ${rollback}. SQL 을 커밋하기 전에 설정 파일을 새 경로로 옮긴다`)
+      return { lines: renamed, code: 5 }
     }
     renamed.push(`RENAMED ${oldConf} ${newConf}`)
   }
@@ -434,7 +437,7 @@ function renameForReservation(repo: string, target: Target, reservation: Reserva
       process.stderr.write(`경고: 이름 바꾸기는 인덱스에 있는데 본문 수정은 올리지 못했다: ${reason}\n`)
     }
   }
-  return [...renamed, ...moveRelatedPaths(root, target, previous.label, reservation.label, newPath)]
+  return { lines: [...renamed, ...moveRelatedPaths(root, target, previous.label, reservation.label, newPath)], code: 0 }
 }
 
 // 옛 번호를 다른 경로와 문자열에서 찾을 만큼 긴 번호만 본다. V13 같은 짧은 번호는 상관없는 경로와 겹친다
@@ -774,8 +777,10 @@ async function lookup(argv: string[]): Promise<number> {
     const { reservation } = chosen
     const suffix = chosen.reused ? " reused" : chosen.renewed ? " renewed" : target?.again ? againSuffix(previous, reservation) : ""
     say(`RESERVED ${reservation.module} ${reservation.label} ${reservation.path}${suffix}`)
-    if (target?.rename) for (const line of renameForReservation(repo, target, reservation, previous)) say(line)
-    return 0
+    if (!target?.rename) return 0
+    const renamed = renameForReservation(repo, target, reservation, previous)
+    for (const line of renamed.lines) say(line)
+    return renamed.code
   } finally {
     // 5. 예외가 나도 내 잠금은 푼다
     releaseLock(lock)

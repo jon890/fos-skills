@@ -1739,7 +1739,7 @@ describe("ADR 예약", () => {
     assert.equal(existsSync(join(repo, v5 + ".conf")), false)
   })
 
-  test("짝 설정 파일 이동과 SQL 복구가 모두 실패하면 남은 경로를 경고한다", async () => {
+  test("짝 설정 파일 이동과 SQL 복구가 모두 실패하면 예약과 남은 경로를 출력하고 코드 5로 멈춘다", async () => {
     renameSetup()
     write(join(repo, v3 + ".conf"), "old\n")
     git(["add", v3, v3 + ".conf"])
@@ -1747,9 +1747,11 @@ describe("ADR 예약", () => {
       cwd: repo,
       answer: (verb, flags) => (verb === "mv" && flags[1] !== v3 ? { code: 128, stdout: "", stderr: "fatal: index.lock\n", timedOut: false } : null),
     })
-    assert.equal(ok(done), `RESERVED api V5 ${v5} new V3\nRENAMED ${v3} ${v5}\n`)
-    assert.ok(done.stderr.includes(`${v3}.conf 를 ${v5}.conf 로 옮기지 못했다`), done.stderr)
-    assert.ok(done.stderr.includes(`${v5} 도 되돌리지 못했다`), done.stderr)
+    assert.equal(done.status, 5, done.stdout + done.stderr)
+    assert.ok(done.stdout.startsWith(`RESERVED api V5 ${v5} new V3\nRENAMED ${v3} ${v5}\nRENAME-PARTIAL `), done.stdout)
+    assert.ok(done.stdout.includes(`${v3}.conf 를 ${v5}.conf 로 옮기지 못했다`), done.stdout)
+    assert.ok(done.stdout.includes(`${v5} 도 되돌리지 못했다`), done.stdout)
+    assert.ok(done.stdout.includes("SQL 을 커밋하기 전에 설정 파일을 새 경로로 옮긴다"), done.stdout)
     assert.equal(git(["ls-files", "--", v3, v3 + ".conf", v5, v5 + ".conf"]), `${v3}.conf\n${v5}\n`)
     assert.equal(reservations().find((r) => r.branch === "feat-a")?.path, v5)
   })

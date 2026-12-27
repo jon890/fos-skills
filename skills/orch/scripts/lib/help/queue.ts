@@ -203,7 +203,7 @@ export const RESERVE: HelpDoc = {
     REPO,
     NOT_MAIN,
   ],
-  exit: "0 예약함, 1 LOOKUP-FAIL, 2 사용법이나 설정 오류, 4 잠금 실패. 1 이나 4 면 한 번 다시 부르고, 또 실패하거나 2 면 출력과 함께 ask 한다",
+  exit: "0 예약함, 1 조회 실패, 2 사용법이나 설정 오류, 4 잠금 실패, 5 RENAME-PARTIAL. 1 이나 4 면 한 번 다시 부르고, 또 실패하거나 2 면 출력과 함께 ask 한다. 5 면 커밋 전에 출력에 나온 SQL 설정 파일을 옮긴다",
 }
 
 export const RESERVE_PRUNE: HelpDoc = {

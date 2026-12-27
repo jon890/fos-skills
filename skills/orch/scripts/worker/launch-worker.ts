@@ -122,6 +122,7 @@
 //        줄마다 `RESERVED-FOR-SPEC <종류> <모듈> <label> <경로>` 를 낸다. 같은 브랜치, 모듈, 이름이면 다시 띄워도 같은 번호다(reused).
 //        줄 꼴이 틀리거나 브랜치 줄이 없거나 예약이 2(사용법 오류, 모르는 모듈 같은 것)로 끝나면 워크트리를 만들기 전에 2 로 멈춘다.
 //        1(조회 실패)이나 4(잠금)면 경고만 내고 그 줄은 적지 않는다. worker 가 공통 지시서대로 직접 예약한다.
+//        5(예약은 저장했으나 파일 일부를 옮긴 채 되돌리지 못함)면 예약 명령의 출력을 그대로 내고 실행 실패(1)로 멈춘다.
 //        잡은 번호는 지금 예약처럼 PR 이 머지되거나 브랜치가 없어지면(지시서 정리와 워크트리 정리가 지운다) 다음 예약의 정리가 푼다.
 //        RESERVE_MIGRATION 으로 예약 명령을 바꾼다
 //     2. 워크트리를 만들거나 확인한다
@@ -1542,11 +1543,16 @@ async function reserveNumbers(a: Args, repo: string, execute: typeof runAsync): 
     const args = ["--repo", repo, "--kind", request.kind, "--module", request.module, "--name", request.name, "--branch", branch]
     if (base) args.push("--base", base)
     const done = await execute(scriptCommand(reserve, args), { timeoutMs: LONG_MS })
-    const line = reservedLine(done.stdout)
+    if (done.code === 5) {
+      process.stdout.write(done.stdout)
+      process.stderr.write(done.stderr)
+      return 1
+    }
     if (done.code === 2) {
       err(`거부: 번호 예약이 사용법 오류로 끝났다(${request.kind} ${request.module} ${request.name}): ${oneLine(done.stderr || done.stdout)}`)
       return 2
     }
+    const line = reservedLine(done.stdout)
     if (done.code !== 0 || !line) {
       err(`경고: 번호를 잡지 못했다(${request.kind} ${request.module} ${request.name}, 종료 코드 ${done.code}): ${oneLine(done.stdout || done.stderr)}. worker 가 직접 예약한다`)
       continue
