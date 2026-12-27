@@ -107,7 +107,7 @@ test("작업 항목은 줄이 모두 끝나도 지우지 않는다", async () =>
     question(Q2, "1. 색을 정한다", "2. [auto] 구현"),
   ]
   save(work)
-  const result = await orch(["answer", "x", "2", "task", Q1, Q2, "--text", "파랑"])
+  const result = await orch(["answer", "x", "2", "task", Q1, Q2, "1", "2", "--text", "파랑"])
   assert.equal(result.code, 0, result.out + result.err)
   assert.deepEqual(result.out.trim().split("\n"), [
     "BOARD-ANSWER x 2 status=doing left=0",
@@ -116,6 +116,60 @@ test("작업 항목은 줄이 모두 끝나도 지우지 않는다", async () =>
     `BOARD-ANSWER ${Q2} 1,2 status=done left=0`,
   ])
   assert.deepEqual(ids(), ["x", "task", Q1, Q2])
+})
+
+test("작업 항목에서 줄을 주지 않으면 하나뿐인 줄이나 하나뿐인 [ask] 줄에만 답한다", async () => {
+  save([
+    item({ details: [line("1. [ask] 지난 질문", true), line("2. 구현"), line("3. [ask] 색을 정한다"), line("4. 배포")] }),
+    item({ id: "one", details: [line("1. 구현", true), line("2. 색을 정한다")] }),
+  ])
+  const result = await orch(["answer", "x", "one", "--text", "파랑"])
+  assert.equal(result.code, 0, result.out)
+  assert.deepEqual(result.out.trim().split("\n"), ["BOARD-ANSWER x 3 status=doing left=2", "BOARD-ANSWER one 2 status=doing left=0"])
+  assert.deepEqual(
+    items()[0].details!.map((row) => row.done),
+    [true, false, true, false],
+  )
+})
+
+test("작업 항목에서 답할 줄이 하나로 정해지지 않으면 그 항목만 거절하고 고를 줄을 낸다", async () => {
+  const work = item({ status: "decide", details: [line("1. 끝난 일", true), line("2. 색을 정한다"), line("3. 구현"), line("3. 배포"), line("크기를 정한다")] })
+  const asks = item({ id: "asks", details: [line("1. [ask] 색"), line("2. [ask] 글꼴"), line("3. 구현")] })
+  // 작업이 붙은 night-decide 항목도 작업 항목이다
+  const attached = { ...question(Q2, "1. 색을 정한다", "2. 글꼴을 정한다"), pr: ["7"] }
+  save([work, asks, attached, question(Q1, "1. 가", "2. 나")])
+  const before = items().slice(0, 3)
+  const result = await orch(["answer", "x", "asks", Q2, Q1, "--text", "파랑"])
+  assert.equal(result.code, 1)
+  const lines = result.out.trim().split("\n")
+  assert.equal(lines[0], "BOARD-ANSWER-REFUSED x: 작업 항목은 답할 줄을 고른다. 끝나지 않은 줄: 2. 색을 정한다 | L3 3. 구현 | L4 3. 배포 | L5 크기를 정한다")
+  assert.equal(lines[1], "BOARD-ANSWER-REFUSED asks: 작업 항목은 답할 줄을 고른다. 끝나지 않은 줄: 1. [ask] 색 | 2. [ask] 글꼴 | 3. 구현")
+  assert.match(lines[2], new RegExp(`^BOARD-ANSWER-REFUSED ${Q2}: `))
+  assert.equal(lines[3], `BOARD-ANSWER ${Q1} 1,2 deleted`)
+  assert.match(lines[4], new RegExp(`^BOARD-ANSWER-LEFT x, asks, ${Q2}\\. 다음: `))
+  assert.deepEqual(items(), before)
+  assert.deepEqual(handled(), [`사용자 답: 파랑 (항목 ${Q1}: 1. 가 / 2. 나)`])
+})
+
+test("작업 항목에 줄 없이 답한 명령을 다시 불러도 남은 할 일을 끝내지 않는다", async () => {
+  save([item({ details: [line("1. [ask] 색을 정한다"), line("2. 구현")] })])
+  await ok(["answer", "x", "--text", "파랑"], "BOARD-ANSWER x 1 status=doing left=1")
+  const again = await orch(["answer", "x", "--text", "파랑"])
+  assert.equal(again.code, 1)
+  assert.match(again.out, /^BOARD-ANSWER-REFUSED x: 오늘 같은 답으로 끝낸 줄이 이미 있다.*: 2\. 구현\n$/)
+  assert.equal(items()[0].details![1].done, false)
+  assert.equal(handled().length, 1)
+})
+
+test("작업 항목에 줄 없이 답하다 보드 저장 앞에서 끊겨도 다시 부르면 이어 간다", async () => {
+  save([item({ details: [line("1. [ask] 색을 정한다"), line("2. 구현")] })])
+  boardWriteSeam.before = () => {
+    throw new Error("끊김")
+  }
+  assert.equal((await orch(["answer", "x", "--text", "파랑"])).code, 1)
+  delete boardWriteSeam.before
+  await ok(["answer", "x", "--text", "파랑"], "BOARD-ANSWER x 1 status=doing left=1")
+  assert.equal(handled().length, 1)
 })
 
 test("줄이 없는 결정 항목은 제목에 답한 것으로 끝내고, 다시 부르면 넘어간다", async () => {
