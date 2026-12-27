@@ -98,7 +98,7 @@ export function reconcileCodex(repo: string, id: string, now = Date.now(), deps 
       if (c.finishedAt !== undefined) return pass(c.result === "decision" ? "결정 필요" : c.result === "stopped" ? "작업 중단" : "종료 답 확인 실패", remote)
       if (now >= deadline) return pass("종료 확인 기한 초과", remote)
       if (remote && row.branchHead?.sha !== remote) save((r) => movedHead(r, remote, now))
-      else if (row.branchHead && now - row.branchHead.at >= STALL_MS) pass("첫 push 뒤 새 커밋 없음", remote)
+      else if (remote && row.branchHead && now - row.branchHead.at >= STALL_MS) pass("첫 push 뒤 새 커밋 없음", remote)
       return
     }
     const recover = () => {

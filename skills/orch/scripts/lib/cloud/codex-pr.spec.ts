@@ -10,7 +10,7 @@ import { linkCloudPrs } from "../../loop/steps/cloud-prs.ts"
 let world: CloudWorld
 const head = "b".repeat(40)
 const start = "a".repeat(40)
-let remote: string | null
+let remote: string | null | undefined
 let requests: number
 let prs: unknown[]
 const row = () => cloudRecords(world.repo)[0]
@@ -44,7 +44,7 @@ beforeEach(() => {
   }
   world.extra = (argv) => {
     const reply = (stdout = "", code = 0) => ({ stdout, code, stderr: "", timedOut: false })
-    if (argv.includes("ls-remote")) return remote ? reply(remote + "\trefs/heads/feat/a") : reply("", 2)
+    if (argv.includes("ls-remote")) return remote === undefined ? reply("", 128) : remote ? reply(remote + "\trefs/heads/feat/a") : reply("", 2)
     if (argv.includes("fetch") || argv.includes("merge-base")) return reply()
     if (argv.includes("diff")) return reply("", 1)
     return null
@@ -83,6 +83,19 @@ for (const base of ["main", "release/one"])
     assert.equal(row().codex.handoff, undefined)
     assert.equal(requests, 1)
   })
+
+test("정체 확인 때 원격 조회가 실패하면 다음 조회에서 새 커밋을 확인한다", async () => {
+  updateCloudRecord(world.repo, "a", (r) => {
+    r.codex = { slug: "octo/app", start }
+    r.branchHead = { sha: start, at: Date.now() - 1800000 }
+  })
+  remote = undefined
+  await tick()
+  assert.equal(row().codex.handoff, undefined)
+  remote = head
+  await tick()
+  assert.equal(row().branchHead?.sha, head)
+})
 
 test("완료 전 push는 시작이나 PR의 근거가 아니며 정체 뒤의 완료는 인계만 한다", async () => {
   updateCloudRecord(world.repo, "a", (r) => {
