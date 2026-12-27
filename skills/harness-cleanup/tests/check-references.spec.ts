@@ -36,6 +36,24 @@ const ok = (done: Result) => assert.equal(done.code, 0, done.stdout + done.stder
 const broken = (done: Result) => assert.equal(done.code, 1, done.stdout + done.stderr)
 
 describe("스킬 참조", () => {
+  test("폴더와 다른 이름으로도 저장소와 설치본의 같은 스킬 문서를 찾는다", () => {
+    const c = new Case()
+    c.repoSkill("skills/orch", "templates/example.md")
+    c.doc("skills/orch/SKILL.md", "---\nname: foreman\n---\n")
+    const installed = join(c.home, ".codex/plugins/cache/fos-skills/1/skills/orch")
+    write(join(installed, "SKILL.md"), "---\nname: foreman\n---\n")
+    write(join(installed, "templates/installed.md"), "# 설치본\n")
+    c.claude(
+      [
+        "`foreman` 스킬의 `templates/example.md` 를 읽는다.",
+        "`orch` 스킬의 `templates/example.md` 를 읽는다.",
+        "`foreman` 스킬의 `templates/installed.md` 를 읽는다.",
+        "`orch` 스킬의 `templates/installed.md` 를 읽는다.",
+      ].join("\n"),
+    )
+    ok(c.check())
+  })
+
   test("루트에 놓인 플러그인의 스킬을 찾는다", () => {
     const c = new Case()
     c.homeSkill("cache/fos-skills/fos-skills/0123456789ab/plan")

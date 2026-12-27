@@ -50,6 +50,7 @@ import { homedir } from "node:os"
 import { isMain, readTextReplace, spawn, write } from "./io.ts"
 import { lineKinds } from "../../../modules/kit/code-fence.ts"
 import { PY_SPACE, pySplitLines, pyStrip } from "../../../modules/kit/py.ts"
+import { skillName } from "../../../modules/kit/skill-name.ts"
 import { exists, isDir, isFile, isRelativeTo, isSymlink, pathName, pathParent, pathParents, pjoin, pyPath, pyResolve, pyre, relativeTo, walk, WORD } from "./pylike.ts"
 import { iterTargets, resolveScope, takeScope, ValueError } from "./target_files.ts"
 
@@ -147,15 +148,24 @@ function run(argv: string[]): number {
 
   const targets = () => iterTargets(root, false, scope).filter((path) => isRelativeTo(pyResolve(path), root))
 
+  function namesIn(dir: string): string[] {
+    const folder = pathName(dir)
+    const file = pjoin(dir, "SKILL.md")
+    const name = isFile(file) ? skillName(readTextReplace(file)) : undefined
+    return name && name !== folder ? [folder, name] : [folder]
+  }
+
   // 설치된 스킬 이름 — 홈과 repo 양쪽
   function installedSkills(): Set<string> {
     const names = new Set<string>()
     const h = home()
     for (const base of [pjoin(h, ".claude/skills"), pjoin(h, ".codex/skills"), pjoin(h, ".agents/skills"), pjoin(root, ".claude/skills"), pjoin(root, ".agents/skills"), pjoin(root, "skills")]) {
-      if (isDir(base)) for (const name of readdirSync(base)) names.add(name)
+      if (isDir(base)) for (const folder of readdirSync(base)) for (const name of namesIn(pjoin(base, folder))) names.add(name)
     }
     for (const skillFile of iterTargets(root)) {
-      if (pathName(skillFile) === "SKILL.md" && isRelativeTo(pyResolve(skillFile), root)) names.add(pathName(pathParent(skillFile)))
+      if (pathName(skillFile) === "SKILL.md" && isRelativeTo(pyResolve(skillFile), root)) {
+        for (const name of namesIn(pathParent(skillFile))) names.add(name)
+      }
     }
     // 플러그인 스킬. 스킬을 skills/ 아래에 두지 않는 플러그인도 있어 SKILL.md 로 찾는다.
     for (const plug of [pjoin(h, ".claude/plugins"), pjoin(h, ".codex/plugins")])
@@ -164,8 +174,10 @@ function run(argv: string[]): number {
           // 플러그인 루트. `skills/<이름>/...` 백틱 경로를 이 폴더 기준으로 찾는다
           if (exists(pjoin(step.current, ".claude-plugin/plugin.json"))) pluginRoots.add(step.current)
           if (exists(pjoin(step.current, "SKILL.md"))) {
-            names.add(pathName(step.current))
-            installedDirs.set(pathName(step.current), [...(installedDirs.get(pathName(step.current)) ?? []), step.current])
+            for (const name of namesIn(step.current)) {
+              names.add(name)
+              installedDirs.set(name, [...(installedDirs.get(name) ?? []), step.current])
+            }
             if (pathName(pathParent(step.current)) === "skills") pluginRoots.add(pathParent(pathParent(step.current)))
           }
         }
@@ -196,8 +208,8 @@ function run(argv: string[]): number {
     const dirs = new Map<string, string[]>()
     for (const skillFile of iterTargets(root)) {
       if (pathName(skillFile) === "SKILL.md" && isRelativeTo(pyResolve(skillFile), root)) {
-        const name = pathName(pathParent(skillFile))
-        dirs.set(name, [...(dirs.get(name) ?? []), pathParent(skillFile)])
+        const dir = pathParent(skillFile)
+        for (const name of namesIn(dir)) dirs.set(name, [...(dirs.get(name) ?? []), dir])
       }
     }
     return dirs
