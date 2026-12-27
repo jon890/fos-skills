@@ -1674,6 +1674,18 @@ describe("ADR 예약", () => {
     assert.equal(existsSync(join(repo, v5)), false)
   })
 
+  test("새 경로의 설정 파일이 인덱스에만 남아 있으면 SQL 을 옮기지 않는다", async () => {
+    renameSetup()
+    write(join(repo, v5 + ".conf"), "executeInTransaction=false\n")
+    git(["add", v5 + ".conf"])
+    rmSync(join(repo, v5 + ".conf"))
+    const out = ok(await reserve(again, { cwd: repo }))
+    assert.ok(out.startsWith(`RESERVED api V5 ${v5} new V3\nRENAME-NONE 새 이름의 파일이 이미 있다: ${v5}.conf`), out)
+    assert.equal(git(["ls-files", "--", v5, v5 + ".conf"]), `${v5}.conf\n`)
+    assert.equal(readFileSync(join(repo, v3), "utf8"), "-- V3__add_index\n")
+    assert.equal(existsSync(join(repo, v5)), false)
+  })
+
   test("추적 중인 짝 설정 파일이 작업 트리에 없으면 SQL 을 옮기지 않는다", async () => {
     renameSetup()
     write(join(repo, v3 + ".conf"), "old\n")
@@ -1765,6 +1777,20 @@ describe("ADR 예약", () => {
     assert.equal(reservations().find((r) => r.branch === "feat-a")?.path, newPath)
     assert.equal(readFileSync(join(repo, oldPath), "utf8"), "class V3__Backfill {}\n")
     assert.equal(existsSync(join(repo, newPath)), false)
+  })
+
+  test("옛 Java 파일이 끊어진 링크면 링크를 남기고 새 예약만 저장한다", async () => {
+    renameSetup()
+    const oldPath = "src/java/V3__Backfill.java"
+    const newPath = "src/java/V5__Backfill.java"
+    seed([{ ...entry("feat-a", "V3", OLD), name: "Backfill", path: oldPath }, entry("feat-c", "V4", OLD)])
+    write(join(repo, ".orch", "config.json"), JSON.stringify({ migrations: { dirs: { api: "db/api" }, watch: { api: ["src/java"] } } }))
+    mkdirSync(join(repo, "src/java"), { recursive: true })
+    symlinkSync("없는-Java-파일", join(repo, oldPath))
+    const done = await reserve([...again, "--name", "Backfill", "--kind", "java"], { cwd: repo })
+    assert.ok(ok(done).startsWith(`RESERVED api V5 ${newPath} new V3\nRENAME-NONE 옛 파일이 없다: ${oldPath}`), done.stdout)
+    assert.equal(reservations().find((r) => r.branch === "feat-a")?.path, newPath)
+    assert.equal(readlinkSync(join(repo, oldPath)), "없는-Java-파일")
   })
 
   for (const { name, reason, own, prepare, cwd, answer } of [

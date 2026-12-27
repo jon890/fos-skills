@@ -331,7 +331,7 @@ function escapeRegExp(text: string): string {
 
 function renameBlocked(root: string, base: string, oldPath: string, newPath: string): string | null {
   if (git(root, ["cat-file", "-e", `origin/${base}:${oldPath}`]).code === 0) return `${oldPath} 는 origin/${base} 에 이미 있어 바꾸지 않는다`
-  if (!pathEntryExists(root, oldPath)) return `옛 파일이 없다: ${oldPath}`
+  if (!existsSync(join(root, oldPath))) return `옛 파일이 없다: ${oldPath}`
   if (pathEntryExists(root, newPath)) return `새 이름의 파일이 이미 있다: ${newPath}`
   return null
 }
@@ -383,12 +383,11 @@ function renameForReservation(repo: string, target: Target, reservation: Reserva
     const blocked = renameBlocked(root, target.base, oldPath, newPath)
     if (blocked) return [`RENAME-NONE ${blocked}`]
     if (target.kind === "sql") {
+      if (isTracked(newConf) || pathEntryExists(root, newConf)) return [`RENAME-NONE 새 이름의 파일이 이미 있다: ${newConf}`]
       hasConf = confTracked || pathEntryExists(root, oldConf)
       if (hasConf) {
         const blockedConf = renameBlocked(root, target.base, oldConf, newConf)
         if (blockedConf) return [`RENAME-NONE ${blockedConf}`]
-      } else if (pathEntryExists(root, newConf)) {
-        return [`RENAME-NONE 새 이름의 파일이 이미 있다: ${newConf}`]
       }
     }
   } catch (e) {
