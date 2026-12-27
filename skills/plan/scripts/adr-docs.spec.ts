@@ -1012,3 +1012,20 @@ test("목록 표시 뒤에 공백만 있어도 다음 문단의 링크를 검사
   const r = check(repo({ "a.md": "-   \n  첫째 문단\n\n  <!-- 메모 -->\n    [실제 링크](missing.md)\n" }))
   assert.deepEqual([r.code, r.out], [1, ["a.md:5: BROKEN_LINK missing.md"]])
 })
+
+test("인용문에서 줄을 접은 링크의 위반을 원문의 시작 줄에 알린다", () => {
+  const r = check(
+    repo({
+      "a.md": "# 문서\n\n> [긴\n> 글](missing.md)\n>\n>> [경로](\n>> other.md\n>> )\n\n> [나뉜\n>\n> 문단](무시.md)\n",
+    }),
+  )
+  assert.deepEqual([r.code, r.out], [1, ["a.md:3: BROKEN_LINK missing.md", "a.md:6: BROKEN_LINK other.md"]])
+})
+
+test("ADR을 옮길 때 인용문 표시와 줄 바꿈을 보존하고 링크 대상만 고친다", () => {
+  const original = "> [옛\r\n> 결정](\n>   docs/adr/001-a.md\r\n> )\n"
+  const root = repo({ [OLD]: adr("ADR-001", "가"), [NEXT]: next, "a.md": original })
+  const r = replace(root)
+  assert.equal(r.code, 0, r.out.join("\n") + r.err)
+  assert.equal(read(join(root, "a.md")), original.replace(OLD, MOVED))
+})

@@ -84,15 +84,20 @@ function commentFacts(lines: string[]): CommentFacts {
     offset += line.length + 1
     return start
   })
-  for (const { text, line, definition } of markdownBlocks(lines)) {
+  for (const block of markdownBlocks(lines)) {
+    const { text, definition } = block
     if (!text.includes("<!--")) continue
-    const base = offsets[line]
+    const address = blockAddress(block)
+    const rawPosition = (offset: number) => {
+      const { row, column } = address(offset)
+      return offsets[row] + column
+    }
     const ticks = [...text.matchAll(/`+/g)]
     const nextTick = new Map<number, number>()
     for (const tick of ticks.reverse()) {
       const size = tick[0].length
       const close = nextTick.get(size)
-      if (close !== undefined) codeEnds.set(base + tick.index, base + close + size)
+      if (close !== undefined) codeEnds.set(rawPosition(tick.index), rawPosition(close) + size)
       nextTick.set(size, tick.index)
     }
     const ranges = [...scanLinks(text)].map((link) => ({ start: link.targetStart, end: link.end }))
@@ -101,7 +106,7 @@ function commentFacts(lines: string[]): CommentFacts {
     let i = 0
     for (const { index } of text.matchAll(/<!--|`+/g)) {
       while (i < ranges.length && ranges[i].end <= index) i++
-      if (ranges[i]?.start <= index) linkStarts.set(base + index, base + ranges[i].start)
+      if (ranges[i]?.start <= index) linkStarts.set(rawPosition(index), rawPosition(ranges[i].start))
     }
   }
   return { codeEnds, linkStarts }
@@ -317,26 +322,50 @@ export function anchorInfo(text: string): { found: Set<string>; ambiguous: Set<s
 
 export type Link = { line: number; text: string | null; target: string }
 
-type MarkdownBlock = { text: string; line: number; definition?: RegExpExecArray }
+type MarkdownBlock = { text: string; line: number; columns: number[]; definition?: RegExpExecArray }
 
 function* markdownBlocks(lines: string[]): Generator<MarkdownBlock> {
   let paragraph: string[] = []
+  let columns: number[] = []
   let start = 0
-  for (const [i, line] of lines.entries()) {
+  let quoteDepth = 0
+  for (const [i, raw] of lines.entries()) {
+    // 인용 표시만 떼고 같은 깊이의 줄을 잇는다. 대상의 칸은 원문 위치로 되돌릴 수 있게 남긴다.
+    const quote = /^(?:\uFEFF)?(?: {0,3}>[ \t]?)+/.exec(raw)?.[0] ?? ""
+    const depth = quote.replace(/[^>]/g, "").length
+    const line = raw.slice(quote.length)
     const def = REFERENCE_DEF.exec(line)
     const blank = line.trim() === ""
-    const block = HEADING.test(line) || LIST_ITEM.test(line) || /^ {0,3}>/.test(line)
+    const block = HEADING.test(line) || LIST_ITEM.test(line) || depth !== quoteDepth
     if ((blank || def || block) && paragraph.length > 0) {
-      yield { text: paragraph.join("\n"), line: start }
+      yield { text: paragraph.join("\n"), line: start, columns }
       paragraph = []
+      columns = []
     }
-    if (def) yield { text: line, line: i, definition: def }
+    if (def) yield { text: line, line: i, columns: [quote.length], definition: def }
     else if (!blank) {
       if (paragraph.length === 0) start = i
       paragraph.push(line)
+      columns.push(quote.length)
     }
+    quoteDepth = depth
   }
-  if (paragraph.length > 0) yield { text: paragraph.join("\n"), line: start }
+  if (paragraph.length > 0) yield { text: paragraph.join("\n"), line: start, columns }
+}
+
+function blockAddress(block: MarkdownBlock) {
+  const starts = [0]
+  for (let i = block.text.indexOf("\n"); i >= 0; i = block.text.indexOf("\n", i + 1)) starts.push(i + 1)
+  return (offset: number) => {
+    let lo = 0
+    let hi = starts.length
+    while (hi - lo > 1) {
+      const mid = Math.floor((lo + hi) / 2)
+      if (starts[mid] <= offset) lo = mid
+      else hi = mid
+    }
+    return { row: block.line + lo, column: offset - starts[lo] + block.columns[lo] }
+  }
 }
 
 export function linksOf(lines: string[]): Link[] {
@@ -348,33 +377,16 @@ export function* linkSpansOf(lines: string[]): Generator<Link & { targetLine: nu
     const firstLine = block.line + 1
     if (block.definition) {
       const def = block.definition
-      const targetColumn = def[0].lastIndexOf(def[2]) + Number(def[2].startsWith("<"))
+      const targetColumn = block.columns[0] + def[0].lastIndexOf(def[2]) + Number(def[2].startsWith("<"))
       yield { line: firstLine, text: null, target: definitionTarget(def), targetLine: firstLine, targetColumn }
       continue
     }
     if (!block.text.includes("](")) continue
-    const starts = [0]
-    for (let i = block.text.indexOf("\n"); i >= 0; i = block.text.indexOf("\n", i + 1)) starts.push(i + 1)
-    const rowOf = (offset: number) => {
-      let lo = 0
-      let hi = starts.length
-      while (hi - lo > 1) {
-        const mid = Math.floor((lo + hi) / 2)
-        if (starts[mid] <= offset) lo = mid
-        else hi = mid
-      }
-      return lo
-    }
+    const address = blockAddress(block)
     for (const link of scanLinks(block.text)) {
       if (!link.target) continue
-      const row = rowOf(link.targetStart)
-      yield {
-        line: firstLine + rowOf(link.start),
-        text: link.text,
-        target: link.target,
-        targetLine: firstLine + row,
-        targetColumn: link.targetStart - starts[row],
-      }
+      const { row, column } = address(link.targetStart)
+      yield { line: address(link.start).row + 1, text: link.text, target: link.target, targetLine: row + 1, targetColumn: column }
     }
   }
 }
