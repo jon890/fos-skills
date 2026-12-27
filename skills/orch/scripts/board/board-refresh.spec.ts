@@ -93,15 +93,18 @@ test("남은 페이지부터 복구하고 한도에 막힌 뒷번호는 새 대�
   assert.deepEqual(s.pending, [repo + "#31"])
   await checkTargets(
     s,
-    targets(1, 31),
+    many,
     "rev",
     [],
     async (q) => {
-      assert.ok(q.indexOf("number:31") < q.indexOf("number:1"))
+      assert.match(q, /number:31/)
+      assert.doesNotMatch(q, /number:1\)/)
       return { data: { r0: pr(31), r1: pr(1) } }
     },
     noop,
   )
+  assert.deepEqual(s.pending, [])
+  assert.ok(Object.values(s.results).every((r) => r.status === "ok"))
 })
 
 test("영수증 저장 전에 죽으면 미확인으로 남기고 거절이 확실할 때만 다시 보낸다", () => {

@@ -64,10 +64,11 @@ function collect(repo: string, file: string, slug: string, now: Date) {
 // 완료한 묶음만 대기열에서 뺀다. 페이지가 남은 대상은 같은 개정에서만 이어 읽는다.
 export async function checkTargets(state: State, targets: Map<string, Target>, revision: string, priority: string[], query: Parameters<typeof readBatch>[2], save: () => void) {
   const keys = [...new Set([...state.pending, ...priority, ...targets.keys()])].filter((k) => targets.has(k))
-  state.pending = keys
   const prior = state.results
+  const completed = new Set(state.pending.length ? keys.filter((k) => prior[k]?.status === "ok" && prior[k].revision === revision && !priority.includes(k)) : [])
+  state.pending = keys.filter((k) => !completed.has(k))
   state.results = Object.fromEntries(
-    keys.map((k) => [k, { ...prior[k], progress: prior[k]?.revision === revision ? prior[k].progress : undefined, revision, status: "deferred", reason: "조회 미완료" }]),
+    keys.map((k) => [k, completed.has(k) ? prior[k] : { ...prior[k], progress: prior[k]?.revision === revision ? prior[k].progress : undefined, revision, status: "deferred", reason: "조회 미완료" }]),
   )
   let details: Read[] = []
   try {
