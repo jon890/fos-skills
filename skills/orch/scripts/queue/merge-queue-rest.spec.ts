@@ -15,6 +15,10 @@ import { withGitHub } from "../lib/github/port.ts"
 import type { RunResult } from "../lib/proc.ts"
 import { main as gateMain } from "./gate.ts"
 import { main as queueMain } from "./merge_queue.ts"
+import { StepState } from "./steps/model.ts"
+import type { GhPr } from "./steps/model.ts"
+import { parseArgs } from "./steps/options.ts"
+import { restPr, restReads } from "./steps/rest.ts"
 
 type Json = Record<string, unknown>
 // run 은 Actions 실행 번호다. hidden 은 GitHub 가 체크 롤업에서 빼는 실행이다(REST 에만 있다). dynamic 은 GitHub 가 띄웠지만 롤업에 드는 실행이다.
@@ -591,6 +595,35 @@ describe("검사하는 사이 바뀐 PR", () => {
 })
 
 describe("REST 값을 통과로 잘못 읽지 않는다", () => {
+  test("PR 상세의 라벨 목록 누락을 빈 목록으로 보지 않고, 충돌 상태를 다시 읽을 때 붙은 라벨을 함께 읽는다", async () => {
+    const world = new World({ "1": pr("1", { mergeable: null }) })
+    const state = new StepState(parseArgs(["1"]))
+    state.restRepo = { host: "git.example.com", slug: REF }
+    const row = world.rows.get("1")!
+    state.pr = { n: "1", ph: row.head } as GhPr
+    world.rest = (endpoint, data) => {
+      if (endpoint !== `repos/${REF}/pulls/1`) return data
+      return { ...(data as Json), labels: row.mergeable === null ? undefined : [{ name: "security" }] }
+    }
+    await withGitHub(world, async () => {
+      const reads = restReads(
+        state,
+        async () => {
+          row.mergeable = true
+        },
+        false,
+        { pr: restPr(state, "1") ?? undefined },
+      )
+      const labels = reads.known?.labels
+      const mergeable = reads.known?.mergeable
+      assert.equal(typeof labels, "function")
+      assert.equal(typeof mergeable, "function")
+      assert.equal(await labels(), undefined)
+      assert.deepEqual(await mergeable(), { ok: true, value: "MERGEABLE", head: row.head })
+      assert.deepEqual(await labels(), { ok: true, value: ["security"], head: row.head })
+    })
+  })
+
   for (const [name, over] of Object.entries<Partial<Pr>>({
     "mergeable 이 null": { mergeable: null },
     "mergeable_state 가 unknown": { mergeable: true, mergeState: "unknown" },

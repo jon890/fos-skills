@@ -32,7 +32,7 @@ export const CONFIG_DETAILS: Readonly<Record<string, string>> = {
   "queue.block_skipped_required": "필수가 아닌 체크의 SKIPPED 는 늘 통과다",
   "queue.required_rules":
     '타입: [{"when":{"label"?: 문자열,"paths"?: glob 이나 그 목록},"require": 체크 이름이나 그 목록}]. when 에는 하나 이상 두고 둘 다 두면 둘 다 맞아야 한다. paths 는 바뀐 파일(옛 경로 포함)에 맞추고 glob 은 **, *, ? 를 쓴다',
-  "queue.verification_carry_over": `타입: {"enabled": 참거짓, "reverify_paths": glob 이나 그 목록, "reverify_labels"?: 라벨 이름이나 그 목록}. 아래를 모두 만족할 때만 이어 쓴다. 충돌 없이 합쳐진다, PR 이 더하고 뺀 줄이 검증한 때와 같다, 기준 브랜치를 합친 커밋의 CI 가 통과한다, reverify_paths 의 파일을 고치지 않았고 reverify_labels 의 라벨도 없다. 같은 파일의 다른 줄이 바뀌어 동작이 달라지는 것은 CI 만 확인한다. 어느 경로가 로그인, 결제, 권한인지는 저장소가 적는다. glob 은 저장소 최상위 기준이고 **, *, ? 를 쓰며 대소문자를 구분한다. 폴더를 적으면 그 아래가 모두 맞는다. ${NEW_BUNDLE}`,
+  "queue.verification_carry_over": `타입: {"enabled": 참거짓, "reverify_paths": glob 이나 그 목록, "reverify_labels"?: 라벨 이름이나 그 목록, "without_base_merge"?: 참거짓}. 충돌 없이 합쳐지고 PR 이 더하고 뺀 줄이 검증한 때와 같아야 한다. reverify_paths 의 파일을 고쳤거나 reverify_labels 의 라벨이 있으면 다시 검증한다. 기본값인 false 에서는 기준 브랜치를 합친 커밋의 CI 가 통과해야 한다. without_base_merge 가 true 면 현재 PR HEAD 의 CI 가 통과했을 때 이어 쓰고, 합친 결과의 CI 는 머지 뒤 기준 브랜치에서 돈다. queue.require_up_to_date 와 queue.up_to_date_when 이 요구하는 최신화를 먼저 따른다. 어느 경로가 로그인, 결제, 권한인지는 저장소가 적는다. glob 은 저장소 최상위 기준이고 **, *, ? 를 쓰며 대소문자를 구분한다. 폴더를 적으면 그 아래가 모두 맞는다. ${NEW_BUNDLE}`,
   "queue.batch": `타입: {"enabled": 참거짓, "risky_paths": glob 이나 그 목록}. 켜도 코디네이터가 시작하기 전에는 묶지 않는다. 묶을 수 있는 PR 인지는 orch queue batch-check 가 보여 준다. 사람의 승인이 필수이거나 머지 커밋을 막은 저장소에서는 켜도 묶지 않는다. glob 은 저장소 최상위 기준이고 **, *, ? 를 쓰며 대소문자를 구분한다. 폴더를 적으면 그 아래가 모두 맞는다. ${NEW_BUNDLE}`,
   "queue.auto_merge": "queue.auto_review 에 review_checks 도 trusted_bots 도 없으면 루프는 어떤 PR 도 걸지 않는다. pipeline.enabled 와 무관하다",
   "queue.auto_review":

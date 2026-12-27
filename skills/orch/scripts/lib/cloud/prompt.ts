@@ -5,6 +5,7 @@
 // 이름 없는 저장소 규칙과 표에 없는 이름은 그대로 보낸다.
 import { issueLine } from "../../core/issue-text.ts"
 import { parseModel } from "../../core/model-names.ts"
+import { shQuote } from "../py.ts"
 import { withoutEmptyHeadings } from "../spec/common-document.ts"
 import { splitRuleLines, topItems } from "../spec/common-rules.ts"
 import type { SpecFrontmatter } from "../spec/spec-frontmatter.ts"
@@ -230,10 +231,20 @@ export function codexPrompt(input: Pick<PromptInput, "id" | "title" | "meta" | "
   const { id, title, meta, body, common, base } = input
   return [
     `작업 ${id}. 아래 지시보다 이 실행 조건이 우선한다.`,
-    `origin이 github.com/${slug}인지, origin/${base}가 ${start}인지 확인하고 다르거나 확인할 수 없으면 중단한다.`,
-    `그 커밋에서 새 브랜치 ${meta.branch}를 만들고 다음 경로 안에서만 고친다. ${JSON.stringify(meta.paths)}`,
+    `/workspace 아래의 대상 저장소 폴더로 이동한다. origin이 github.com/${slug}인지 확인하고 다르거나 확인할 수 없으면 중단한다.`,
+    [
+      "다음 git 명령을 순서대로 실행한다. 얕은 저장소라면 fetch에 `--unshallow`를 추가한다. 어느 명령이든 실패하면 다음 명령을 실행하지 않고 중단한다.",
+      "```sh",
+      `git fetch origin ${shQuote(`+refs/heads/${base}:refs/remotes/origin/${base}`)} &&`,
+      `git cat-file -e ${shQuote(`${start}^{commit}`)} &&`,
+      `git merge-base --is-ancestor ${shQuote(start)} ${shQuote(`refs/remotes/origin/${base}`)} &&`,
+      `git switch -c ${shQuote(meta.branch!)} ${shQuote(start)}`,
+      "```",
+    ].join("\n"),
+    "기존 의존성을 설치할 때 쓴 lockfile과 시작 커밋의 lockfile이 다르거나 일치하는지 확인할 수 없으면 저장소의 설치 명령으로 다시 설치한다. 설치 실패로 검사를 돌릴 수 없으면 중단한다.",
+    `다음 경로 안에서만 고친다. ${JSON.stringify(meta.paths)}`,
     "검사를 통과하면 커밋하고 지정한 브랜치만 강제 옵션 없이 push한다. PR과 댓글은 만들지 않는다. 결정을 대신 내리지 않는다.",
-    `마지막 답은 JSON 하나다. 완료는 ${JSON.stringify({ id, branch: meta.branch, result: "done", head: "push한 전체 커밋 해시" })}, 결정 필요는 result를 decision, 중단은 stopped로 바꾸고 head를 뺀다.`,
+    `마지막 답은 JSON 하나다. 완료는 ${JSON.stringify({ id, branch: meta.branch, result: "done", head: "push한 전체 커밋 해시" })}, 결정 필요는 result를 decision, 중단은 stopped로 바꾸고 head를 뺀다. decision과 stopped에는 환경 값, 계정, 스레드 식별자를 빼고 한 문장으로 이유를 reason에 적는다.`,
     cloudRules(common, false, true),
     title,
     body,

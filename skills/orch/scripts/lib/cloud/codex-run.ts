@@ -1,7 +1,7 @@
 // 루프가 끝나도 실행기는 살아 있어야 한다. 작업 입력은 파이프로만 받고 원본 이벤트와 오류는 출력하지 않는다.
 import { spawn } from "node:child_process"
 import type { EventEmitter } from "node:events"
-import { mkdirSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { basename, join } from "node:path"
 import { createInterface } from "node:readline"
@@ -9,7 +9,7 @@ import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { isObject } from "../../core/json.ts"
 import { machineDir } from "../machine/machine.ts"
 import type { CodexThread } from "./codex-thread.schema.ts"
-import { failCloud, updateCloudRecord } from "./records.ts"
+import { editCloudRecords, failCloud, updateCloudRecord, type CloudRecord } from "./records.ts"
 import { codexDir, type CodexTarget } from "./gate.ts"
 
 export type CodexJob = CodexTarget & { id: string; branch: string; repo: string; prompt: string; model: string; effort: string | null }
@@ -39,7 +39,7 @@ function answer(text: unknown, job: Pick<CodexJob, "id" | "branch">) {
     const a: unknown = JSON.parse(String(text))
     if (isObject(a) && a.id === job.id && a.branch === job.branch) {
       if (a.result === "done" && typeof a.head === "string" && /^[0-9a-f]{40}$/.test(a.head)) return { result: "done" as const, head: a.head }
-      if (a.result === "decision" || a.result === "stopped") return { result: a.result as "decision" | "stopped" }
+      if (a.result === "decision" || a.result === "stopped") return { result: a.result, reason: a.reason } as const
     }
   } catch {
     /* 원문은 남기지 않는다 */
@@ -48,13 +48,14 @@ function answer(text: unknown, job: Pick<CodexJob, "id" | "branch">) {
 }
 
 // 한 실행의 한 턴만 인정한다. 연결이 끊긴 것만으로는 원격 종료를 알 수 없다.
-export async function consumeCodex(job: Pick<CodexJob, "repo" | "id" | "branch">, lines: AsyncIterable<string>, exit: Promise<number | null>) {
+export async function consumeCodex(job: Pick<CodexJob, "repo" | "id" | "branch"> & Partial<Pick<CodexJob, "env" | "home">>, lines: AsyncIterable<string>, exit: Promise<number | null>) {
   const { repo, id } = job
   let session = false,
     turn = false,
     completed = false,
     bad = false,
     sawOutput = false
+  let thread: string | undefined
   let last: unknown
   for await (const line of lines) {
     sawOutput = true
@@ -76,6 +77,7 @@ export async function consumeCodex(job: Pick<CodexJob, "repo" | "id" | "branch">
         continue
       }
       session = true
+      thread = event.thread_id
       const dir = codexDir(repo)
       writeFileSync(join(dir, encodeURIComponent(id) + ".json"), JSON.stringify({ thread: event.thread_id } satisfies CodexThread), { mode: 0o600, flag: "wx" })
       updateCloudRecord(repo, id, (row) => {
@@ -99,10 +101,16 @@ export async function consumeCodex(job: Pick<CodexJob, "repo" | "id" | "branch">
   if (!session) return { code, sawOutput }
   if (!completed) return
   const value = bad || code !== 0 ? { result: "invalid" as const } : answer(last, job)
-  updateCloudRecord(repo, id, (row) => {
-    const progress = row.codex
+  editCloudRecords(repo, (rows) => {
+    const progress = rows.find((row) => row.id === id)?.codex
     if (!progress || progress.finishedAt !== undefined) return
-    Object.assign(progress, value, { finishedAt: Date.now() })
+    progress.result = value.result
+    if (value.result === "done") progress.head = value.head
+    progress.finishedAt = Date.now()
+    if ("reason" in value && saveResultReason(repo, id, value.reason, [job.env, job.home, thread])) {
+      progress.hasDiagnostic = true
+      pruneResultReasons(repo, id, rows)
+    }
     if (progress.handoff) progress.late = true
   })
 }
@@ -119,13 +127,77 @@ const PRE_REQUEST_ERRORS = new Map([
   ["Error: Not inside a trusted directory and --skip-git-repo-check was not specified.", "Codex CLI가 실행 폴더를 신뢰하지 않았다"],
 ])
 
+const RESULT_REASON_LIMIT = 512
+const RESULT_REASON_FILES = 5
+
+const resultReasonDir = (repo: string) => join(machineDir(), "cloud", "codex-result-reasons", basename(codexDir(repo)))
+const resultReasonFile = (dir: string, id: string) => join(dir, encodeURIComponent(id) + ".log")
+
+function pruneResultReasons(repo: string, current: string, rows: CloudRecord[]): void {
+  const dir = resultReasonDir(repo)
+  try {
+    const currentFile = resultReasonFile(dir, current)
+    const older = readdirSync(dir, { withFileTypes: true })
+      .filter((entry) => entry.isFile() && entry.name.endsWith(".log"))
+      .map((entry) => join(dir, entry.name))
+      .filter((file) => file !== currentFile)
+      .map((file) => ({ file, at: statSync(file).mtimeMs }))
+      .sort((a, b) => b.at - a.at)
+    for (const { file } of older.slice(RESULT_REASON_FILES - 1)) {
+      rmSync(file, { force: true })
+    }
+  } catch {
+    // 다음 사유를 저장할 때 다시 정리한다.
+  }
+  for (const row of rows) {
+    if (row.codex?.hasDiagnostic && !existsSync(resultReasonFile(dir, row.id))) delete row.codex.hasDiagnostic
+  }
+}
+
+function saveResultReason(repo: string, id: string, reason: unknown, privateValues: (string | undefined)[]): boolean {
+  if (typeof reason !== "string") return false
+  const line = redactValues(reason, privateValues)
+    .trim()
+    .replace(/[\r\n\u2028\u2029]+/g, " ")
+  if (!line || /[\p{Cc}\p{Cf}]/u.test(line)) return false
+  const text = redactIdentifiers(line)
+  const dir = resultReasonDir(repo)
+  try {
+    mkdirSync(dir, { recursive: true, mode: 0o700 })
+    writeFileAtomic(resultReasonFile(dir, id), text.slice(0, RESULT_REASON_LIMIT) + "\n", { mode: 0o600 })
+    return true
+  } catch {
+    return false
+  }
+}
+
+// 서로 겹치는 값도 원문에서 범위를 찾아 한 번에 가린다.
+function redactValues(text: string, values: (string | undefined)[]): string {
+  const matches: { start: number; end: number }[] = []
+  for (const value of values) {
+    if (!value) continue
+    for (let start = text.indexOf(value); start !== -1; start = text.indexOf(value, start + 1)) {
+      matches.push({ start, end: start + value.length })
+    }
+  }
+
+  let masked = ""
+  let end = 0
+  for (const match of matches.sort((a, b) => a.start - b.start)) {
+    if (match.start >= end) masked += text.slice(end, match.start) + "[가림]"
+    end = Math.max(end, match.end)
+  }
+  return masked + text.slice(end)
+}
+
+function redactIdentifiers(text: string): string {
+  return text.replace(/(\bthread[_ ]id["']?\s*[:=]\s*["']?)[\w-]+/gi, "$1[식별자]").replace(/\b(?:thread[_-][\w-]+|[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})\b/gi, "[식별자]")
+}
+
 function saveStartError(job: CodexJob, stderr: string) {
   const sessionDir = codexDir(job.repo)
   const dir = join(machineDir(), "cloud", "codex-start-errors")
-  const text = stderr
-    .replaceAll(job.env, "[환경 값]")
-    .replace(/(\bthread[_ ]id["']?\s*[:=]\s*["']?)[\w-]+/gi, "$1[식별자]")
-    .replace(/\b(?:thread[_-][\w-]+|[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})\b/gi, "[식별자]")
+  const text = redactIdentifiers(stderr.replaceAll(job.env, "[환경 값]"))
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 })
     writeFileAtomic(join(dir, basename(sessionDir) + ".log"), text, { mode: 0o600 })
