@@ -33,7 +33,8 @@
 //               정리로 빠지는 예약이 하나뿐이면 그 파일을 이름 바꾸기 대상으로 둔다.
 //               요청과 다른 종류만 남았고 정리 전에 예약이 둘 이상이면, 그 예약을 이번 요청으로 바꾸지 않고 새 번호를 받는다.
 //               이름이 같아도 같다. 저장 목록에 이번 종류와 다른 종류가 함께 있으면 이번 종류만 다시 정한다.
-//               같은 명령을 다시 불러도 다른 종류는 남는다. 그 예약을 대상으로 삼으면 저장 목록에서 빠지고 그 번호를 새 종류가 다시 받기 때문이다
+//               같은 명령을 다시 불러도 다른 종류는 남는다. 다른 종류만 그 이름이면 --again 에 준 설명으로도 그 예약을 고른다.
+//               그 예약을 대상으로 삼으면 저장 목록에서 빠지고 그 번호를 새 종류가 다시 받기 때문이다
 //     --rename  --again 과 함께만 준다. --again 이 다시 정한 이 브랜치의 옛 예약 파일을 새 경로로 바꾼다.
 //               설명만 바뀌어 번호가 그대로면 파일 이름의 설명만 바뀐다. 번호를 새로 받았으면 그 번호의 이름으로 바꾼다.
 //               부른 디렉터리가 --repo 와 같은 저장소에서 예약 브랜치를 체크아웃한 워크트리일 때만, 그리고 그 파일이 기준 브랜치에 없을 때만 바꾼다.
@@ -793,8 +794,9 @@ function branchSlot(list: Reservation[], target: Target): Reservation[] {
 // 요청과 다른 종류만 남았고 정리 전에 예약이 둘 이상이면 그 예약을 이번 요청의 대상으로 삼지 않는다.
 // 대상으로 삼으면 그 예약이 저장 목록에서 빠지고, 그 번호를 새 종류가 다시 받는다.
 // ownReservation 은 종류를 보지 않고 이름이 같으면 그 예약을 고른다. again 을 꺼도 같다.
-// 이름이 같은 다른 종류는 고르는 동안만 이름을 다르게 두고, 저장 목록에는 원래 예약을 되돌린다.
-// 이번 종류가 함께 있으면 그 예약을 다시 정한다. 같은 명령을 다시 불러도 다른 종류는 남는다.
+// 이름이 같은 다른 종류는, 이번 종류가 그 이름으로 함께 있을 때만 고르는 동안 이름을 다르게 둔다.
+// 다른 종류만 그 이름이면 가리지 않아, --again 에 준 설명으로도 그 예약을 고른다.
+// 저장 목록에는 원래 이름을 되돌린다. 이번 종류가 함께 있으면 그 예약만 다시 정한다.
 function againDecision(
   current: Reservation[],
   kept: Reservation[],
@@ -805,14 +807,17 @@ function againDecision(
   const currentSlot = branchSlot(current, target)
   const sameKept = keptSlot.filter((reservation) => reservationKind(reservation.path) === target.kind)
   const otherSurvivor = target.again && target.againLabel === undefined && sameKept.length === 0 && keptSlot.length === 1 && currentSlot.length > 1 && reservationKind(keptSlot[0].path) !== target.kind
-  const cloaked = cloakSameName(kept, target, name)
+  const cloaked = cloakSameName(kept, target, name, otherSurvivor)
   if (!otherSurvivor) return { previous: renameSource(current, kept, target, name), again: target.again, ...cloaked }
   const dropped = currentSlot.filter((reservation) => reservationKind(reservation.path) === target.kind && !kept.includes(reservation))
   return { previous: dropped.length === 1 ? dropped[0] : null, again: false, ...cloaked }
 }
 
-// 이번 요청과 이름이 같은 다른 종류만 가린다. 이름이 다르면 ownReservation 이 그 예약을 고르지 않는다.
-function cloakSameName(kept: Reservation[], target: Target, name: string): { reservations: Reservation[]; pairs: { hidden: Reservation; survivor: Reservation }[] } {
+// 이번 종류가 같은 이름으로 함께 있거나, 정리 뒤에 다른 종류만 남은 경우에만 가린다.
+// 다른 종류만 그 이름이면 가리지 않는다. --again 에 준 설명이 가린 이름과는 맞지 않기 때문이다.
+function cloakSameName(kept: Reservation[], target: Target, name: string, force: boolean): { reservations: Reservation[]; pairs: { hidden: Reservation; survivor: Reservation }[] } {
+  const companion = branchSlot(kept, target).some((reservation) => reservationKind(reservation.path) === target.kind && reservation.name === name)
+  if (!force && !companion) return { reservations: kept, pairs: [] }
   const pairs: { hidden: Reservation; survivor: Reservation }[] = []
   const reservations = kept.map((reservation) => {
     if (reservation.branch !== target.branch || reservation.module !== target.module) return reservation

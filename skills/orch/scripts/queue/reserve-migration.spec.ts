@@ -1915,6 +1915,37 @@ describe("ADR 예약", () => {
     )
   })
 
+  test("Java 예약만 있을 때 --again 에 그 설명을 주면 그 예약을 SQL 로 바꾼다", async () => {
+    checkoutAtHead("feat-a")
+    github()
+    const javaPath = "src/main/java/db/migration/V6__add_index.java"
+    seed([{ ...entry("feat-a", "V6", LATER), name: "add_index", path: javaPath }])
+    const done = await reserve(["--module", "api", "--name", "add_index", "--branch", "feat-a", "--again", "add_index"], { cwd: repo })
+    assert.equal(ok(done), "RESERVED api V3 db/api/V3__add_index.sql new V6\n")
+    assert.deepEqual(
+      reservations().map((r) => `${r.label} ${r.name} ${r.path}`),
+      ["V3 add_index db/api/V3__add_index.sql"],
+    )
+  })
+
+  test("다른 이름의 SQL 이 있어도 --again 에 Java 설명을 주면 그 Java 예약을 SQL 로 바꾼다", async () => {
+    checkoutAtHead("feat-a")
+    github()
+    const javaPath = "src/main/java/db/migration/V6__add_index.java"
+    seed([
+      { ...entry("feat-a", "V4", LATER), name: "other", path: "db/api/V4__other.sql" },
+      { ...entry("feat-a", "V6", LATER), name: "add_index", path: javaPath },
+    ])
+    const done = await reserve(["--module", "api", "--name", "add_index", "--branch", "feat-a", "--again", "add_index"], { cwd: repo })
+    assert.equal(ok(done), "RESERVED api V5 db/api/V5__add_index.sql new V6\n")
+    assert.deepEqual(
+      reservations()
+        .map((r) => `${r.label} ${r.name} ${r.path}`)
+        .sort(),
+      ["V4 other db/api/V4__other.sql", "V5 add_index db/api/V5__add_index.sql"].sort(),
+    )
+  })
+
   test("같은 브랜치에 살아 있는 SQL 과 Java 예약이 있으면 --again 은 여럿으로 거절하고 둘 다 남긴다", async () => {
     checkoutAtHead("feat-a")
     const sqlPath = "db/api/V4__old.sql"
