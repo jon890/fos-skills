@@ -13,6 +13,7 @@ import { defaultBase } from "../../lib/git.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import { collectOrphans, type Target } from "./orphan-collect.ts"
 import { deleteOrphans, deletionOff } from "./orphan-delete.ts"
+import { folderDoubt } from "../../lib/folder-place.ts"
 
 const LABEL = { delete: "지울 대상", notify: "알림 대상", keep: "남김" } as const
 
@@ -73,7 +74,8 @@ export async function cleanupOrphans(ctx: StepContext, state: StepState): Promis
     appendHistory(repo, update.history)
     const ready = targets.filter(({ key }) => deletable(before[key], update.entries[key], now))
     if (!ready.length) return
-    const off = deletionOff(repo)
+    // 판정하는 사이 폴더 이름을 바꾸기 시작했으면 읽은 기록이 비어 있을 수 있다
+    const off = folderDoubt(repo) ?? deletionOff(repo)
     if (off) return log(`주인 없음 지우지 않고 기록만 한다: ${off}`)
     await deleteOrphans(ctx, state, base, ready, update.entries)
   }

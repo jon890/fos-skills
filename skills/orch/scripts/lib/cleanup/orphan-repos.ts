@@ -18,7 +18,7 @@ import { defaultBase, mainCheckout } from "../git.ts"
 import { machineDir } from "../machine/machine.ts"
 import { oneLine } from "../output.ts"
 import { legacyPaths } from "../paths.ts"
-import { workFolderName } from "../work-folder.ts"
+import { folderDoubt, usesWorkFolder } from "../folder-place.ts"
 import { processes, repoArgOf } from "../queue/queue-process.ts"
 import { stateFile } from "../state-layout.ts"
 import { parseTurns, type OrphanRepos, type RepoTurns } from "./orphan-repos.schema.ts"
@@ -65,6 +65,9 @@ export function loopPresent(repo: string): string | null {
 // 이 저장소를 볼 수 없는 이유. 볼 수 있으면 null.
 // 기준 브랜치를 main 으로 짐작하지 않는다. 틀리면 실제 기준 브랜치가 지울 후보가 된다
 export function skipReason(repo: string): string | null {
+  // 폴더를 정하지 못한 채 읽으면 살아 있는 worker 의 워크트리가 주인 없는 것으로 보인다
+  const doubt = folderDoubt(repo)
+  if (doubt !== null) return doubt
   if (legacyPaths(repo).length > 0) return "orch 폴더의 옛 위치가 남아 있다"
   try {
     loadConfig(repo)
@@ -102,7 +105,7 @@ export async function withReposLock(work: () => Promise<void>): Promise<boolean>
 
 // orch 로 워크트리를 만든 흔적. 없으면 그 저장소의 브랜치는 사용자의 것이라 보지 않는다
 function hasTrace(repo: string): boolean {
-  if (!existsSync(join(repo, workFolderName()))) return false
+  if (!usesWorkFolder(repo)) return false
   if (existsSync(dedicatedFolder(repo))) return true
   try {
     return namesIn(stateFile(repo, "launched-workers")).some((name) => name.endsWith(".json")) || stateFile(repo, "launch-history.jsonl").read((path) => existsSync(path))

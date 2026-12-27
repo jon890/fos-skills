@@ -1,10 +1,11 @@
 import assert from "node:assert/strict"
-import { readFileSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { test } from "../../tests/helpers/repo-path-test.ts"
 import { fakeBin } from "../../../../modules/testkit/fake-bin.ts"
+import { moveFolder } from "../../tests/helpers/moved-folder.ts"
 import { recordLaunch } from "../lib/launch/launched.ts"
-import { calls, exists, fx, git, gone, handedOver, has, lacks, runSweep, squashMerge, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
+import { calls, exists, fx, git, gone, handedOver, has, lacks, runSweep, runSweepFull, squashMerge, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
 
 function launch(name: string, directory: string): void {
   recordLaunch(fx.repo, { dispatch: `dispatch-${name}`, branch: name, worktree: directory, run: "old", terminal: null })
@@ -25,6 +26,18 @@ test("끝난 Run 의 머지 워크트리는 미리 보기에 나오고 적용하
   const directory = orphan("squashed")
   has(await runSweep(scoped), "worktree 와 로컬 브랜치를 지울 것 squashed")
   exists(directory, "미리 보기 뒤에 경로가 남는다")
+  gone(directory, await runSweep(apply))
+})
+
+test("작업 폴더의 이름을 바꾸는 중이면 끝난 Run 의 머지 워크트리도 지우지 않고, 끝난 뒤에는 옮긴 폴더의 기록을 읽어 지운다", async () => {
+  const directory = orphan("moving")
+  const record = join(fx.repo, ".orch/store-gate/folder-move.json")
+  mkdirSync(dirname(record), { recursive: true })
+  writeFileSync(record, "{}")
+  has((await runSweepFull(apply, { code: 1 })).stderr, "작업 폴더의 이름을 바꾸는 중이다")
+  exists(directory, "이름을 바꾸는 동안에는 남긴다")
+  rmSync(record)
+  moveFolder(fx.repo)
   gone(directory, await runSweep(apply))
 })
 
