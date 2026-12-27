@@ -287,6 +287,7 @@ import {
   claimAssignment,
   releaseStalePending,
   rememberAssignmentReceipt,
+  sameSpecKey,
   settleAssignment,
   STALE_START_MS,
   workAssignments,
@@ -2015,7 +2016,7 @@ async function executeMain(given: string[], execute: typeof runAsync, admission:
   try {
     const key = continuing ? assignedWorkId(retryRepo, previous, a.task || null) : undefined
     const work = workAssignments(retryRepo).find((row) =>
-      continuing ? row.work_id === key : row.allocation && !sameCandidate(row.allocation.selected, requested) && resolve(realPath(retryRepo), row.spec) === realPath(a.spec),
+      continuing ? row.work_id === key : row.allocation && !sameCandidate(row.allocation.selected, requested) && sameSpecKey(retryRepo, row.spec, a.spec),
     )
     saved = work?.allocation
     // 시작에 실패한 실행만 있으면 first_dispatch 가 없어 가장 앞 dispatch 를 본다

@@ -17,3 +17,17 @@ export function isWorkFolderName(segment: string): boolean {
 export function workFolderNamePattern(): string {
   return "\\.orch"
 }
+
+// 기록 키에 남기는 폴더 이름. 지금 폴더 이름과 같은 글자지만, 폴더를 옮긴 뒤에도 키는 이 글자다.
+export function workFolderKeyName(): string {
+  return ".orch"
+}
+
+// 경로를 비교하기 전에 쓴다. 작업 폴더 구간만 키 이름으로 바꾼다. 파일을 열 때는 쓰지 않는다.
+// liveName 을 생략하면 지금 폴더 이름이다. 그 구간이 이미 키와 같으면 글자가 바뀌지 않는다.
+export function workFolderKey(pathValue: string, liveName: string = workFolderName()): string {
+  const key = workFolderKeyName()
+  if (!liveName) return pathValue
+  const escaped = liveName.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")
+  return pathValue.replace(new RegExp(`(^|[/\\\\])${escaped}(?=$|[/\\\\])`, "g"), `$1${key}`)
+}

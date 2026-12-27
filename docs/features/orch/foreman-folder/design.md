@@ -113,7 +113,7 @@
 
 `claimAssignment` 은 지시서 실경로를 저장소 기준 상대 경로로 `WorkAssignment.spec` 에 넣는다. `recoverAssignment` 도 그 값으로 같은 작업을 찾는다.
 
-`executeMain` 은 그 상대 경로를 저장소에 붙여 지금 지시서의 실경로와 비교한다. 그 비교는 저장 글자를 그대로 붙이지 않고, 키와 같은 폴더 꼴로 맞춘 뒤에 한다.
+`executeMain` 은 저장한 상대 경로와 지금 지시서 경로를 키와 같은 폴더 꼴로 맞춘 뒤에 비교한다.
 
 `measureInput` 은 같은 상대 경로를 `input_size.sources.spec.path` 에 넣는다. 그 경로를 다시 여는 함수는 없다.
 
