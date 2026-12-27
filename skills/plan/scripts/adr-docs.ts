@@ -168,6 +168,7 @@ import {
   linksOf,
   prose,
   REFERENCE_DEF,
+  referenceKey,
   replaceLinks,
   splitLocal,
   unescapeMarkdown,
@@ -567,6 +568,20 @@ function metaOf(repo: Repo, adr: AdrFile, byPath: Map<string, AdrFile>): AdrMeta
   let areaLine = 1
   const replacedBy: { adr: AdrFile; text: string }[] = []
   let inReplaced = false
+  const replaced: string[] = []
+  const flushReplaced = () => {
+    if (replaced.length === 0) return
+    // 코드 스팬 안 링크는 링크가 아니다. 링크 글은 문단 안에서 여러 줄일 수 있다.
+    const visible = replaced.join("\n").replace(/(`+)[\s\S]*?\1/g, (all) => all.replace(/[^\n]/g, ""))
+    for (const l of inlineLinks(visible)) {
+      if (!/ADR-[A-Za-z]*\d/.test(l.text)) continue
+      const local = splitLocal(l.target)
+      if (!local || !local[0]) continue
+      const target = byPath.get(rel(repo.root, resolve(repo.root, posix.dirname(adr.path), local[0])))
+      if (target && !replacedBy.some((x) => x.adr === target)) replacedBy.push({ adr: target, text: l.text.replace(/\s+/g, " ").trim() })
+    }
+    replaced.length = 0
+  }
   lines.forEach((line, i) => {
     if (title === null) {
       const h = /^ {0,3}#{1,2}\s+ADR-[^:]*:\s*(.+?)\s*$/.exec(line)
@@ -608,17 +623,13 @@ function metaOf(repo: Repo, adr: AdrFile, byPath: Map<string, AdrFile>): AdrMeta
     else if (line.startsWith("- ") || /^#{1,6}\s/.test(line)) inReplaced = false
     // 빈 줄 뒤 들여쓰지 않은 문단은 목록 항목 밖이다
     else if (i > 0 && lines[i - 1].trim() === "" && /^\S/.test(line)) inReplaced = false
-    if (!inReplaced) return
-    // 코드 스팬 안 링크는 링크가 아니다
-    const visible = line.replace(/(`+)[\s\S]*?\1/g, "")
-    for (const l of inlineLinks(visible)) {
-      if (!/ADR-[A-Za-z]*\d/.test(l.text)) continue
-      const local = splitLocal(l.target)
-      if (!local || !local[0]) continue
-      const target = byPath.get(rel(repo.root, resolve(repo.root, posix.dirname(adr.path), local[0])))
-      if (target && !replacedBy.some((x) => x.adr === target)) replacedBy.push({ adr: target, text: l.text.trim() })
+    if (!inReplaced || line.trim() === "") {
+      flushReplaced()
+      return
     }
+    replaced.push(line)
   })
+  flushReplaced()
   return { title: title ?? "제목 확인 필요", titleLine, area, areaLine, status: status ?? "accepted", statusLine, decision, decisionLine, decisionType, decisionTypeLine, replacedBy }
 }
 
@@ -788,13 +799,6 @@ function commonDepth(a: string, b: string) {
   return n
 }
 
-function refKey(label: string) {
-  return label
-    .trim()
-    .replace(/[ \t]+/g, " ")
-    .toLowerCase()
-}
-
 // 문단 안의 바깥 인라인 링크를 지운다. 줄 수와 줄바꿈은 남긴다. 안쪽 링크는 바깥을 지울 때 함께 빠진다.
 function blankOuterLinks(lines: string[]) {
   const out: string[] = []
@@ -821,6 +825,44 @@ function blankOuterLinks(lines: string[]) {
   return out
 }
 
+// 정의가 있는 참조 링크를 문단 전체에서 지운다. 줄이 나뉜 라벨도 정의와 같은 키로 본다.
+// 정의 줄의 대괄호는 링크가 아니다. 지우면 경로의 ADR 번호가 링크 없는 번호로 남는다.
+function blankDefinedRefs(lines: string[], defs: Set<string>): string[] {
+  const out: string[] = []
+  let i = 0
+  while (i < lines.length) {
+    if (lines[i].trim() === "" || REFERENCE_DEF.exec(lines[i])) {
+      out.push(lines[i])
+      i++
+      continue
+    }
+    let j = i
+    while (j + 1 < lines.length && lines[j + 1].trim() !== "" && !REFERENCE_DEF.exec(lines[j + 1])) j++
+    const text = lines.slice(i, j + 1).join("\n")
+    const ends = bracketEnds(text)
+    const spans: [number, number][] = []
+    for (const [start, end] of [...ends].sort((a, b) => a[0] - b[0])) {
+      if (spans.some(([from, to]) => start >= from && start < to) || text[end + 1] === "(") continue
+      const suffixEnd = text[end + 1] === "[" ? ends.get(end + 1) : undefined
+      const suffix = suffixEnd === undefined ? "" : text.slice(end + 2, suffixEnd)
+      const label = suffixEnd !== undefined && suffix.trim() ? suffix : text.slice(start + 1, end)
+      if (!defs.has(referenceKey(label))) continue
+      spans.push([start, suffixEnd === undefined ? end + 1 : suffixEnd + 1])
+    }
+    spans.sort((a, b) => a[0] - b[0])
+    let blank = ""
+    let at = 0
+    for (const [from, to] of spans) {
+      if (from < at) continue
+      blank += text.slice(at, from) + text.slice(from, to).replace(/[^\n]/g, "")
+      at = to
+    }
+    out.push(...(blank + text.slice(at)).split("\n"))
+    i = j + 1
+  }
+  return out
+}
+
 function checkUnlinked(repo: Repo, path: string, lines: string[], pattern: string): Violation[] {
   if (inPlanDir(path)) return []
   const out: Violation[] = []
@@ -838,18 +880,12 @@ function checkUnlinked(repo: Repo, path: string, lines: string[], pattern: strin
     lines
       .map((line) => REFERENCE_DEF.exec(line)?.[1])
       .filter((label): label is string => !!label)
-      .map(refKey),
+      .map(referenceKey),
   )
-  const linked = blankOuterLinks(lines)
+  const linked = blankDefinedRefs(blankOuterLinks(lines), defs)
   linked.forEach((line, i) => {
     if (i <= frontmatterEnd || heading.test(lines[i] ?? "")) return
-    const outside = line
-      .replace(/\[([^\]\n]*)\]\[([^\]\n]*)\]/g, (all, text: string, label: string) => {
-        const key = refKey(label.trim() ? label : text)
-        return key && defs.has(key) ? "" : all
-      })
-      .replace(REFERENCE_DEF, "")
-      .replace(/\[([^\]\n]+)\]/g, (all, name: string) => (defs.has(refKey(name)) ? "" : all))
+    const outside = line.replace(REFERENCE_DEF, "")
     for (const m of outside.matchAll(find)) {
       const id = normalizeId(m[0])
       const candidates = repo.adrs
@@ -1636,38 +1672,32 @@ function linkTo(fromFile: string, toFile: string, suffix: string): string {
   return encoded + (dir && !encoded.endsWith("/") ? "/" : "") + suffix
 }
 
-function rewriteVisibleLine(raw: string, shown: string, map: (target: string) => string | null): string {
-  const def = REFERENCE_DEF.exec(raw)
-  if (def) {
-    const at = def.index + def[0].lastIndexOf(def[2])
-    if (shown[at] === undefined || shown[at] === " ") return raw
-    const next = map(def[2].replace(/^<|>$/g, ""))
-    if (next === null) return raw
-    const wrapped = def[2].startsWith("<") ? `<${next}>` : next
-    return raw.slice(0, at) + wrapped + raw.slice(at + def[2].length)
-  }
-  // 이미지를 감싼 링크([![글](그림)](대상))는 바깥과 안쪽 대상을 모두 본다
-  const spans: { at: number; target: string }[] = []
+// 이미지를 감싼 링크는 바깥과 안쪽 대상을 모두 본다. 대상 앞의 공백과 줄바꿈도 건너뛴다.
+function rewriteVisibleLine(raw: string, shown: string, map: (target: string) => string | null): { text: string; edits: { at: number; target: string }[] } {
+  const spans: { at: number; target: string; next: string }[] = []
   for (const [start, end] of bracketEnds(raw)) {
     if (shown[start] !== "[" || raw[end + 1] !== "(") continue
     const destination = inlineDestination(raw, end + 2)
     if (!destination?.target) continue
     let at = end + 2
-    while (raw[at] === " ") at++
+    while (at < raw.length && /\s/.test(raw[at])) at++
     if (raw[at] === "<") at++
-    if (raw.slice(at, at + destination.target.length) === destination.target) spans.push({ at, target: destination.target })
+    if (raw.slice(at, at + destination.target.length) !== destination.target) continue
+    const next = map(destination.target)
+    if (next === null) continue
+    spans.push({ at, target: destination.target, next })
   }
   spans.sort((x, y) => x.at - y.at)
   let out = ""
   let cursor = 0
+  const edits: { at: number; target: string }[] = []
   for (const span of spans) {
     if (span.at < cursor) continue
-    const next = map(span.target)
-    if (next === null) continue
-    out += raw.slice(cursor, span.at) + next
+    out += raw.slice(cursor, span.at) + span.next
     cursor = span.at + span.target.length
+    edits.push({ at: span.at, target: span.next })
   }
-  return out + raw.slice(cursor)
+  return { text: out + raw.slice(cursor), edits }
 }
 
 function rewriteDocument(text: string, map: (target: string) => string | null): { text: string; edits: LinkEdit[] } {
@@ -1675,15 +1705,41 @@ function rewriteDocument(text: string, map: (target: string) => string | null): 
   const hidden = hiddenFlags(lines)
   const shown = maskedLines(lines, hidden)
   const edits: LinkEdit[] = []
-  const out = lines.map((line, index) => {
-    if (hidden[index]) return line
-    return rewriteVisibleLine(line, shown[index] ?? "", (target) => {
+  const out = lines.slice()
+  let i = 0
+  while (i < lines.length) {
+    if (hidden[i] || lines[i].trim() === "") {
+      i++
+      continue
+    }
+    let j = i
+    while (j + 1 < lines.length && !hidden[j + 1] && lines[j + 1].trim() !== "") j++
+    const raw = lines.slice(i, j + 1).join("\n")
+    const rewritten = rewriteVisibleLine(raw, shown.slice(i, j + 1).join("\n"), (target) => {
       const next = map(target)
-      if (next === null || next === target) return null
-      edits.push({ line: index + 1, target: next })
-      return next
+      return next === null || next === target ? null : next
     })
-  })
+    const parts = rewritten.text.split("\n")
+    if (parts.length === j - i + 1) {
+      for (let n = 0; n < parts.length; n++) out[i + n] = parts[n]
+      for (const edit of rewritten.edits) edits.push({ line: i + raw.slice(0, edit.at).split("\n").length, target: edit.target })
+    }
+    i = j + 1
+  }
+  for (let index = 0; index < out.length; index++) {
+    if (hidden[index] || out[index] !== lines[index]) continue
+    const def = REFERENCE_DEF.exec(out[index])
+    if (!def) continue
+    const at = def.index + def[0].lastIndexOf(def[2])
+    const shownLine = shown[index] ?? ""
+    if (shownLine[at] === undefined || shownLine[at] === " ") continue
+    const bare = def[2].replace(/^<|>$/g, "")
+    const next = map(bare)
+    if (next === null || next === bare) continue
+    const wrapped = def[2].startsWith("<") ? `<${next}>` : next
+    out[index] = out[index].slice(0, at) + wrapped + out[index].slice(at + def[2].length)
+    edits.push({ line: index + 1, target: next })
+  }
   return { text: joinLines(out, endings), edits }
 }
 
@@ -1715,17 +1771,27 @@ function linksToFile(text: string, fromFile: string, targetFile: string): LinkEd
     if (hidden[index]) return
     const shownLine = shown[index] ?? ""
     const def = REFERENCE_DEF.exec(raw)
-    if (def) {
-      const at = def.index + def[0].lastIndexOf(def[2])
-      if (shownLine[at] !== undefined && shownLine[at] !== " ") see(index + 1, def[2].replace(/^<|>$/g, ""))
-      return
-    }
-    for (const [start, end] of bracketEnds(raw)) {
-      if (shownLine[start] !== "[" || raw[end + 1] !== "(") continue
-      const destination = inlineDestination(raw, end + 2)
-      if (destination?.target) see(index + 1, destination.target)
-    }
+    if (!def) return
+    const at = def.index + def[0].lastIndexOf(def[2])
+    if (shownLine[at] !== undefined && shownLine[at] !== " ") see(index + 1, def[2].replace(/^<|>$/g, ""))
   })
+  let i = 0
+  while (i < lines.length) {
+    if (hidden[i] || lines[i].trim() === "") {
+      i++
+      continue
+    }
+    let j = i
+    while (j + 1 < lines.length && !hidden[j + 1] && lines[j + 1].trim() !== "") j++
+    const raw = lines.slice(i, j + 1).join("\n")
+    const shownPara = shown.slice(i, j + 1).join("\n")
+    for (const [start, end] of bracketEnds(raw)) {
+      if (shownPara[start] !== "[" || raw[end + 1] !== "(") continue
+      const destination = inlineDestination(raw, end + 2)
+      if (destination?.target) see(i + raw.slice(0, start).split("\n").length, destination.target)
+    }
+    i = j + 1
+  }
   return found
 }
 
@@ -1786,8 +1852,21 @@ function markerPointsAt(text: string, fromFile: string, targetPath: string): boo
   const hidden = hiddenFlags(lines)
   const shown = maskedLines(lines, hidden)
   let inReplaced = false
+  let found = false
+  const buf: string[] = []
+  const flush = () => {
+    if (!found) {
+      for (const link of inlineLinks(buf.join("\n"))) {
+        if (!/ADR-[A-Za-z]*\d/.test(link.text)) continue
+        const local = splitLinkTarget(link.target)
+        if (local && resolveRepo(fromFile, local.path) === targetPath) found = true
+      }
+    }
+    buf.length = 0
+  }
   for (let i = 0; i < lines.length; i++) {
     if (hidden[i]) {
+      flush()
       inReplaced = false
       continue
     }
@@ -1795,17 +1874,14 @@ function markerPointsAt(text: string, fromFile: string, targetPath: string): boo
     if (REPLACED_PART.test(line)) inReplaced = true
     else if (line.startsWith("- ") || /^#{1,6}\s/.test(line)) inReplaced = false
     else if (i > 0 && (shown[i - 1] ?? "").trim() === "" && /^\S/.test(line)) inReplaced = false
-    if (!inReplaced) continue
-    for (const link of inlineLinks(line)) {
-      const bracket = line.indexOf("[", link.start)
-      if (bracket < 0 || line[bracket] !== "[") continue
-      // 색인(metaOf)은 링크 글에 ADR 식별자가 있어야 대체 관계로 읽는다
-      if (!/ADR-[A-Za-z]*\d/.test(link.text)) continue
-      const local = splitLinkTarget(link.target)
-      if (local && resolveRepo(fromFile, local.path) === targetPath) return true
+    if (!inReplaced || line.trim() === "") {
+      flush()
+      continue
     }
+    buf.push(line)
   }
-  return false
+  flush()
+  return found
 }
 
 function insertMarker(text: string, fromFile: string, adr: AdrFile): { text: string; line: number } {

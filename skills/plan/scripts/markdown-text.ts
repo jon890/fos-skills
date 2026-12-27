@@ -212,11 +212,9 @@ export function linksOf(lines: string[]): Link[] {
   return links
 }
 
-function referenceKey(label: string) {
-  return label
-    .trim()
-    .replace(/[ \t]+/g, " ")
-    .toLowerCase()
+// CommonMark 는 라벨의 줄바꿈과 연속 공백을 공백 하나로 본다.
+export function referenceKey(label: string) {
+  return label.trim().replace(/\s+/g, " ").toLowerCase()
 }
 
 // 여는 대괄호마다 닫는 위치를 찾는다. 이미지를 감싼 링크에서 바깥 대괄호도 짝을 이루어야 한다.
@@ -264,11 +262,17 @@ export function* documentLinkTargets(lines: string[]): Generator<string> {
         continue
       }
       const suffixEnd = paragraph[next] === "[" ? ends.get(next) : undefined
-      const suffix = suffixEnd === undefined ? "" : paragraph.slice(next + 1, suffixEnd)
-      // 뒤에 라벨이 붙으면 그 라벨로 찾는다. 빈 라벨이면 앞 글을 라벨로 쓴다.
-      const target = definitions.get(referenceKey(suffix || paragraph.slice(start + 1, end)))
-      if (suffixEnd !== undefined) consumed.push([start, suffixEnd + 1])
-      if (target) yield target
+      if (suffixEnd !== undefined) {
+        // 정의가 없는 라벨은 링크가 아니다. 안쪽 인라인 링크를 지우지 않는다.
+        const suffix = paragraph.slice(next + 1, suffixEnd)
+        const target = definitions.get(referenceKey(suffix || paragraph.slice(start + 1, end)))
+        if (!target) continue
+        consumed.push([start, suffixEnd + 1])
+        yield target
+        continue
+      }
+      const shortcut = definitions.get(referenceKey(paragraph.slice(start + 1, end)))
+      if (shortcut) yield shortcut
     }
     i = j + 1
   }

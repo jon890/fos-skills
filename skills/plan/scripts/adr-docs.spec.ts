@@ -938,3 +938,37 @@ test("supersede 는 고치지 않은 줄의 줄바꿈을 바꾸지 않는다", (
   assert.match(moved, /- \*\*status\*\*: `superseded`\r\n/)
   assert.match(moved, /- \*\*결정\*\*: 본문\n\[밖\]\(\.\.\/\.\.\/b\.md\)\r\n끝\n/)
 })
+
+test("문단 안에서 줄이 나뉜 링크도 보관 뒤 같은 파일을 가리키고 대체 표시를 거듭 넣지 않는다", () => {
+  const body = `${adr("ADR-001", "가", "- **대체된 부분**: [ADR-002\n이름](002-b.md)\n")}[옆](\n../b.md)\n[탭](\t../b.md)\n`
+  const root = repo({ [OLD]: body, [NEXT]: next, "docs/b.md": "글\n" })
+  check(root, ["write-index"])
+  assert.match(read(join(root, "docs/adr/INDEX.md")), /\| \[ADR-001\]\(001-a\.md\) \| 가 \| accepted \| \[ADR-002\]\(002-b\.md\) \|/)
+  const r = replace(root)
+  assert.equal(r.code, 0, r.out.join("\n") + r.err)
+  const moved = read(join(root, MOVED))
+  assert.equal(moved.split("**대체된 부분**").length - 1, 1, moved)
+  assert.match(moved, /\[ADR-002\n이름\]\(\.\.\/002-b\.md\)/)
+  assert.match(moved, /\[옆\]\(\n\.\.\/\.\.\/b\.md\)/)
+  assert.match(moved, /\[탭\]\(\t\.\.\/\.\.\/b\.md\)/)
+})
+
+test("줄이 나뉜 참조 링크의 ADR 번호는 정의가 있으면 링크한 번호다", () => {
+  const root = repo({
+    "docs/adr/001-a.md": adr("ADR-001", "가"),
+    "a.md": "[ADR-001\n본문][]\n\n[ADR-001 본문]: docs/adr/001-a.md\n",
+  })
+  assert.deepEqual(check(root).out, [])
+})
+
+test("정의가 없는 참조로 감싼 인라인 링크도 들어오는 링크다", () => {
+  const root = repo({
+    "docs/README.md": "[목록](other.md)\n",
+    "docs/other.md": "[see [guide](guide.md)][nope]\n",
+    "docs/guide.md": "안내\n",
+    ".claude/docs-audit-overlay.md": "| 고아 문서 검사 | `켜기` |\n",
+  })
+  const r = check(root, ["check", "--docs-audit"])
+  assert.equal(r.code, 0, r.out.join("\n") + r.err)
+  assert.ok(!r.out.some((line) => line.includes("ORPHAN_DOC")), r.out.join("\n"))
+})
