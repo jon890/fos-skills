@@ -7,7 +7,7 @@ import { branches, fx, git, inWorld, runSweep, save } from "../../tests/fixtures
 import { orphanGit } from "../../tests/fixtures/orphan-git.ts"
 import { ageOrphans, orphanConfig } from "../../tests/fixtures/temp-worktrees.ts"
 import { test } from "../../tests/helpers/repo-path-test.ts"
-import { loadEntries } from "../lib/cleanup/orphan-record.ts"
+import { deletable, GRACE_MS, loadEntries, updateEntries, type Judged } from "../lib/cleanup/orphan-record.ts"
 import { recordLaunch } from "../lib/launch/launched.ts"
 import { merged } from "./steps/prs.ts"
 
@@ -87,4 +87,30 @@ describe("자동 정리의 같은 변경 판정", () => {
       if (!scenario.same) assert.match(out, reason)
     })
   }
+})
+
+test("시계가 뒤로 가 지울 예정 시각이 미래가 되면 유예를 다시 센다", () => {
+  const now = Date.parse("2026-01-01T00:00:00Z")
+  const first = new Date(now - GRACE_MS).toISOString()
+  const future = new Date(now + 1000).toISOString()
+  const target: Judged = {
+    key: "branch:work",
+    branch: "work",
+    path: null,
+    tip: "tip",
+    ahead: 0,
+    dirty: null,
+    lastCommitAt: null,
+    kept: [],
+    lost: [],
+    verdict: { kind: "delete", unknown: false, reasons: [] },
+    fingerprint: "same",
+  }
+  const { key, verdict, ...info } = target
+  const before = { ...info, verdict: verdict.kind, reasons: [], first_seen: first, auto_since: first, would_delete_at: future }
+  const next = updateEntries({ [key]: before }, [target], now).entries[key]
+  assert.equal(next.would_delete_at, undefined)
+  assert.equal(next.first_seen, new Date(now).toISOString())
+  assert.equal(deletable(before, next, now), false)
+  assert.equal(updateEntries({ [key]: next }, [target], now + GRACE_MS - 1).entries[key].would_delete_at, undefined)
 })

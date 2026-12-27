@@ -34,7 +34,12 @@ export function updateEntries(before: Entries, targets: readonly Judged[], now: 
   for (const target of targets) {
     const previous = before[target.key]
     // 같은 자리에서 브랜치를 꺼내거나 놓았으면 다른 대상이다. 시각을 이어 세지 않는다
-    const old = previous && (previous.temp === undefined) === (target.temp === undefined) ? previous : undefined
+    const recorded = previous && (previous.temp === undefined) === (target.temp === undefined) ? previous : undefined
+    // 시계가 뒤로 가 지울 예정 시각이 미래가 됐으면 유예를 다시 센다.
+    const old =
+      recorded?.would_delete_at && Date.parse(recorded.would_delete_at) > now
+        ? { ...recorded, first_seen: at, auto_since: at, would_delete_at: undefined, ...(recorded.temp && { temp: { ...recorded.temp, used_at: at } }) }
+        : recorded
     const { key, verdict, fingerprint, stuck, temp: judgedTemp, ...info } = target
     const { finished = false, busy = false, cut: seenCut = null, ...facts } = judgedTemp ?? {}
     const temp = judgedTemp && { ...(facts as TempInfo), unowned_since: old?.temp?.unowned_since ?? at }
