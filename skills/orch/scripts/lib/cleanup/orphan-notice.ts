@@ -12,8 +12,9 @@ import { realPath } from "../fs.ts"
 import { allLaunches } from "../launch/launched.ts"
 import type { Launch } from "../launch/launched-workers.schema.ts"
 import { shQuote } from "../py.ts"
+import { brokenOwnerRecords } from "./owner-records.ts"
 import type { KeptWhy } from "./orphan-judge.ts"
-import { GRACE_MS, loadEntries, loadOrphans, saveEntries, withOrphanLock } from "./orphan-record.ts"
+import { GRACE_MS, loadOrphans, saveEntries, withOrphanLock } from "./orphan-record.ts"
 import { aliveRuns, memo, ReceiverUnknown, recordedMain, registeredMain, sendRemovedNotice } from "./orphan-removed.ts"
 import { loopPresent } from "./orphan-repos.ts"
 import type { Entries, Entry, Orphans } from "./orphans.schema.ts"
@@ -58,6 +59,19 @@ function dueEntries(entries: Entries, now: number): [string, Entry][] {
 
 function noticeText(repo: string, due: readonly [string, Entry][]): string {
   return [`주인 없이 남은 워크트리와 브랜치 ${due.length}개가 24시간 넘게 남아 있다.`, ...due.map(([key, entry]) => orphanItem(repo, key, entry))].join("\n")
+}
+
+// 읽지 못한 주인 기록 때문에 이 저장소에서 지우지 않는다는 글. 알릴 것이 없거나 하루가 지나지 않았으면 null 이다.
+// 읽지 못한 기록이 살아 있는 worker 의 것일 수 있어 버리는 명령은 적지 않는다
+function recordsNotice(repo: string, { entries, records_notified_at }: Orphans, now: number): string | null {
+  if (!Object.keys(entries).length || !daysPast(records_notified_at, now, TEMP_NOTICE_MS)) return null
+  const broken = brokenOwnerRecords(repo)
+  if (!broken.length) return null
+  return [
+    "worker 의 기록을 읽지 못해 이 저장소에서 주인 없는 워크트리와 브랜치를 지우지 않는다. 살아 있는 worker 의 자리를 가릴 수 없다.",
+    ...broken.map((path) => `- ${path}`),
+    "내용을 되살리거나, 그 worker 가 끝났으면 파일을 치운다.",
+  ].join("\n")
 }
 
 // 한 저장소의 임시 워크트리를 다시 알릴 때까지의 시간
@@ -123,13 +137,16 @@ export async function sendTempNotice(repo: string, run: string | null, now = Dat
 export async function sendOrphanNotice(repo: string, run: string | null, now = Date.now(), send: typeof sendNotice = sendNotice): Promise<number> {
   if (!run) return 0
   const done = await withOrphanLock(repo, async () => {
-    const entries = loadEntries(repo)
+    const saved = loadOrphans(repo)
+    const { entries } = saved
     const due = dueEntries(entries, now)
-    if (!due.length) return 0
-    send("ORPHAN-KEPT", null, noticeText(repo, due), run, repo)
-    for (const [, entry] of due) entry.notified_at = new Date(now).toISOString()
-    saveEntries(repo, entries)
-    return due.length
+    const records = recordsNotice(repo, saved, now)
+    if (!due.length && !records) return 0
+    send("ORPHAN-KEPT", null, [...(records ? [records] : []), ...(due.length ? [noticeText(repo, due)] : [])].join("\n"), run, repo)
+    const at = new Date(now).toISOString()
+    for (const [, entry] of due) entry.notified_at = at
+    saveEntries(repo, entries, records ? { records_notified_at: at } : {})
+    return due.length + (records ? 1 : 0)
   })
   return done?.value ?? 0
 }
@@ -169,7 +186,8 @@ export async function sendOtherRepoNotice(repo: string, noticeRun: string | null
     const { entries } = saved
     const due = dueEntries(entries, now)
     const temp = tempNotice(repo, saved, now)
-    if (!due.length && !temp) return 0
+    const records = recordsNotice(repo, saved, now)
+    if (!due.length && !temp && !records) return 0
     const receiver = receiverOf(repo, noticeRun)
     const byRun = new Map<string, [string, Entry][]>()
     for (const row of due) {
@@ -200,15 +218,20 @@ export async function sendOtherRepoNotice(repo: string, noticeRun: string | null
       saveEntries(repo, entries)
       notified += rows.length
     }
-    if (temp) {
+    // 저장소 하나의 알림
+    const whole = [
+      ...(records ? [{ kind: "ORPHAN-KEPT" as const, text: records, count: 1, mark: "records_notified_at" as const }] : []),
+      ...(temp ? [{ kind: "TEMP-WORKTREE-KEPT" as const, ...temp, mark: "temp_notified_at" as const }] : []),
+    ]
+    for (const { kind, text, count, mark } of whole) {
       try {
         const run = receiver(null)
         const present = loopPresent(repo)
         if (!run || present) failed.add(present ?? "받을 코디네이터가 없다")
         else {
-          send("TEMP-WORKTREE-KEPT", null, `저장소 ${repo}\n${temp.text}`, run)
-          saveEntries(repo, entries, { temp_notified_at: new Date(now).toISOString() })
-          notified += temp.count
+          send(kind, null, `저장소 ${repo}\n${text}`, run)
+          saveEntries(repo, entries, { [mark]: new Date(now).toISOString() })
+          notified += count
         }
       } catch (e) {
         failed.add((e as Error).message.split("\n")[0])

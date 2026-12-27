@@ -128,6 +128,7 @@ export const CLEANUP_NEXT: NextRule[] = [
     /(?:Docker |^KEPT docker )(?:(?:컨테이너|이미지|볼륨) (?:목록을|정보를) 읽지|\S+ 를 실행하지) 못|^KEPT docker:\S+ 목록을 읽지 못|Docker 데몬의 ID 를 읽지 못/,
     "Docker 가 켜져 있는지 확인하고 다시 실행한다",
   ],
+  [/읽지 못한 기록이 있다: /, "적힌 파일의 내용을 되살리거나, 그 worker 가 끝났으면 파일을 치운다"],
   [/조회 실패|읽지 못/, "Orca 와 GitHub 조회가 되는지 확인하고 다시 실행한다"],
   [/(?:^|\s)(?:없음:|ABSENT |git worktree 가 아니다|NOT-WORKTREE )/, "`git worktree list` 로 경로를 확인한다"],
 ]

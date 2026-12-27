@@ -5,13 +5,14 @@ import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { beforeEach, describe } from "node:test"
 import { test } from "../../../tests/helpers/repo-path-test.ts"
+import { breakLaunch } from "../../../tests/fixtures/temp-worktrees.ts"
 import { fx, inWorld, makeRepo, save } from "../../../tests/fixtures/cleanup-sweep.ts"
 import { OrcaRuns } from "../../../tests/fixtures/orca-runs.ts"
 import { ProcessTable } from "../../../tests/fixtures/process-table.ts"
 import { loopFile, registerRun } from "../coordinator/loop.ts"
 import { saveText } from "../fs.ts"
 import { recordLaunch } from "../launch/launched.ts"
-import { sendOtherRepoNotice } from "./orphan-notice.ts"
+import { sendOrphanNotice, sendOtherRepoNotice } from "./orphan-notice.ts"
 import { GRACE_MS, loadEntries, saveEntries } from "./orphan-record.ts"
 import type { Entries } from "./orphans.schema.ts"
 
@@ -86,6 +87,26 @@ describe("알릴 것 고르기", () => {
 })
 
 describe("다른 저장소의 알림을 받을 코디네이터", () => {
+  test("띄우기 기록을 읽지 못하면 지우지 않는다고 파일 경로와 함께 하루에 한 번 알린다", async () => {
+    due("left")
+    world(() => {
+      const all = loadEntries(fx.repo)
+      Object.assign(all[at("left")], { verdict: "keep", reasons: ["띄우기 기록 조회 실패"] })
+      saveEntries(fx.repo, all)
+    })
+    launched("left", "run_loop")
+    const file = breakLaunch("ctx_left")
+    const own: string[] = []
+    const send = (now: number) => world(() => sendOrphanNotice(fx.repo, "run_loop", now, (_kind, _pr, text) => void own.push(text)))
+    const now = Date.now()
+    assert.deepEqual([await send(now), await send(now + 1000), await send(now + GRACE_MS + 1000)], [1, 0, 1])
+    assert.ok(own[0].includes(file) && !own[0].includes("cleanup discard"), own[0])
+    world(() => saveEntries(fx.repo, loadEntries(fx.repo), { records_notified_at: undefined }))
+    assert.equal((await notify()).notified, 1)
+    assert.ok(orca.sent[0].body.includes(file))
+    assert.equal((await notify()).notified, 0)
+  })
+
   test("메인이 없던 저장소에 띄운 Run 이 살아 있으면 그 Run 이 받는다", async () => {
     launched("a", orca.coordinator("run_owner"), null)
     stoppedLoop({ bound_run: orca.coordinator("run_main") })

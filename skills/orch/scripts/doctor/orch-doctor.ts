@@ -328,6 +328,7 @@ import type { Config } from "../lib/config.ts"
 import { fire, unknownHandlers } from "../lib/coordinator/events.ts"
 import { isFile, real, realPath } from "../lib/fs.ts"
 import { peekFollowups } from "../lib/advance/followups.ts"
+import { brokenOwnerRecords } from "../lib/cleanup/owner-records.ts"
 import { tempKept } from "../lib/cleanup/orphan-notice.ts"
 import { GRACE_MS, loadEntries } from "../lib/cleanup/orphan-record.ts"
 import type { Entry } from "../lib/cleanup/orphans.schema.ts"
@@ -1471,6 +1472,9 @@ function orphanLines(repo: string, now: number, skip: (path: string) => boolean)
   } catch (e) {
     lines.push(`ORPHAN-KEPT 확인 불가: ${(e as Error).message}`, "  안내: 그 파일을 확인해 내용을 되살리거나 치운 뒤 다시 본다. 그동안 주인 없는 것은 지우지 않는다")
   }
+  const broken = brokenOwnerRecords(repo)
+  if (broken.length)
+    lines.push(`ORPHAN-KEPT 확인 불가: 읽지 못한 worker 기록 ${broken.join(", ")}`, "  안내: 내용을 되살리거나, 그 worker 가 끝났으면 파일을 치운다. 그동안 주인 없는 것은 지우지 않는다")
   let entries: ReturnType<typeof loadEntries>
   try {
     entries = loadEntries(repo)

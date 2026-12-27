@@ -92,6 +92,8 @@ export type Orphans = {
   entries: Entries
   // TEMP-WORKTREE-KEPT 를 마지막으로 보낸 시각(ISO 8601 UTC). 저장소에서 하루에 한 번만 보낸다
   temp_notified_at?: string
+  // 읽지 못한 주인 기록(owner-records.ts) 때문에 지우지 않는다고 마지막으로 알린 시각(ISO 8601 UTC). 하루에 한 번만 보낸다
+  records_notified_at?: string
 }
 
 // 형식이 다르면 던진다. 빈 기록으로 보고 덮으면 이미 알린 것을 다시 알린다

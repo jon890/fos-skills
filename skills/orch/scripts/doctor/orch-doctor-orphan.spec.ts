@@ -7,7 +7,7 @@ import { beforeEach, describe } from "node:test"
 import { test } from "../../tests/helpers/repo-path-test.ts"
 import { fx, git, has, hook, inWorld, lacks, runSweep, squashMerge, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
 import { orphanGit } from "../../tests/fixtures/orphan-git.ts"
-import { ageTemps, breakTempRecord, plainTemp, recordTemp } from "../../tests/fixtures/temp-worktrees.ts"
+import { ageTemps, breakLaunch, breakTempRecord, plainTemp, recordTemp } from "../../tests/fixtures/temp-worktrees.ts"
 import { dedicatedFolder } from "../lib/cleanup/orphan-repos.ts"
 import { followupsFile } from "../lib/advance/followups.ts"
 import { GRACE_MS, loadEntries, saveEntries } from "../lib/cleanup/orphan-record.ts"
@@ -94,6 +94,12 @@ describe("doctor 의 ORPHAN-KEPT", () => {
     const text = lines()
     has(text, "ORPHAN-KEPT 확인 불가")
     has(text, broken)
+  })
+
+  test("띄우기 기록을 읽지 못하면 그 파일 경로를 알린다", async () => {
+    await leftover("broken")
+    const file = breakLaunch("ctx_launched_broken")
+    has(lines(), `ORPHAN-KEPT 확인 불가: 읽지 못한 worker 기록 ${file}`)
   })
 
   test("남김 표시한 끊긴 worker 는 지우라고 안내하지 않는다", async () => {

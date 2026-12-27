@@ -11,6 +11,7 @@ import { basename, join } from "node:path"
 import { peekFollowups } from "../../lib/advance/followups.ts"
 import { classifyIgnored, ignoresFolder, inScratch, REBUILDABLE_DIRS, REBUILDABLE_FILE } from "../../lib/cleanup/disposable.ts"
 import { defaultRunner, finishedReclaims, orphanContainers, reclaimCandidates, sharedProjects } from "../../lib/cleanup/docker.ts"
+import { brokenOwnerRecords } from "../../lib/cleanup/owner-records.ts"
 import { nestedReposCheck } from "../../lib/cleanup/nested-repos.ts"
 import { holderRows, idleShellVerdict, loginShell } from "../../lib/cleanup/idle-shells.ts"
 import { dedicatedFolder } from "../../lib/cleanup/orphan-repos.ts"
@@ -112,7 +113,7 @@ export type CollectInput = {
   missingAsBranch?: boolean
   // 저장소 폴더 안의 `verify-` 워크트리를 건너뛴다. 쓰는 중인지 알 수 없는 다른 저장소(--other-repo)에서 쓴다
   skipVerify?: boolean
-  // 안에 든 다른 저장소, 워크트리 전용 ref, 브랜치 밖의 커밋을 보지 않는다. 사람이 보고 버리는 discard 만 쓴다. 그 확인값과 거부하는 조건은 이것들에 달라지지 않는다
+  // 안에 든 다른 저장소, 워크트리 전용 ref, 브랜치 밖의 커밋, 읽지 못한 주인 기록을 보지 않는다. 사람이 보고 버리는 discard 만 쓴다. 그 확인값과 거부하는 조건은 이것들에 달라지지 않는다
   skipUnseen?: boolean
 }
 
@@ -268,7 +269,12 @@ export async function collectOrphans({
 
   let workersRead: ReturnType<typeof attempt<WorkerRow[]>> | null = null
   const readWorkers = () => (workersRead ??= attempt("worker 목록", allWorkers))
-  const launches = once<Launch[]>("띄우기 기록", () => allLaunches(repo))
+  const launches = once<Launch[]>("띄우기 기록", () => {
+    // 읽지 못한 기록이 살아 있는 worker 의 자리를 가리킬 수 있어, 모든 대상의 주인을 모르는 것으로 본다
+    const broken = skipUnseen ? [] : brokenOwnerRecords(repo)
+    if (broken.length) throw new Error(`읽지 못한 기록이 있다: ${broken.join(", ")}`)
+    return allLaunches(repo)
+  })
 
   // 임시 워크트리로 볼지. 낡지 않은 검증 기록이 있는 것은 worktrees.ts 가 맡는다. 같은 경로를 worker 가 다시 썼으면 그 기록은 낡았다
   const isTemp = async (path: string): Promise<boolean> => {

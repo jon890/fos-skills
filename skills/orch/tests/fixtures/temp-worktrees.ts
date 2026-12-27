@@ -101,6 +101,31 @@ export function saveNow(): void {
   reloadCleanupGitHub(fx.env.FAKE_STATE!)
 }
 
+// 삭제 명령이 path 를 받아 첫 git 을 부르기 바로 앞에 act 를 끼워 넣는다. 끼워 넣었는지 돌려주는 함수를 낸다
+export function onRemover(path: string, act: () => void): () => boolean {
+  const run = fx.git.run
+  let done = false
+  fx.git.run = (args, call) => {
+    // 이 명령이 저장소를 찾는 호출이다. 다른 곳은 이것을 워크트리에서 부르지 않는다
+    if (!done && args.join(" ") === `-C ${path} rev-parse --path-format=absolute --git-common-dir`) {
+      done = true
+      act()
+      saveNow()
+    }
+    return run.call(fx.git, args, call)
+  }
+  return () => done
+}
+
+// 띄우기 기록의 내용을 깨뜨리고 그 경로를 준다
+export function breakLaunch(dispatch: string): string {
+  return inWorld(() => {
+    const file = stateFile(fx.repo, "launched-workers", `${dispatch}.json`)
+    file.write((at) => writeFileSync(at, "{"))
+    return `${file}`
+  })
+}
+
 // 삭제 직전 확인 가운데 nth 번째가 대상을 다시 모으기 바로 앞에 act 를 끼워 넣는다. 부른 확인의 수를 돌려주는 함수를 낸다.
 // 모으기는 워크트리 목록을 읽고 바로 브랜치 목록을 읽는다. 첫 모으기는 판정이다
 export function beforeConfirm(nth: number, act: () => void): () => number {
