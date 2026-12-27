@@ -50,6 +50,9 @@
 // 같은 때 그 워크트리를 쓰던 끝난 dispatch 의 라벨 자원(컨테이너, 이미지, 볼륨)도 회수한다. 모든 Run 의 worker 목록을 읽지 못하면
 // 라벨 회수만 건너뛰고 `Docker 정리 건너뜀: <이유>` 를 낸다. 회수하지 못한 자원은 다음 cleanup sweep 이 다시 회수한다.
 // Docker 를 쓸 수 없으면 `Docker 정리 건너뜀: <이유>` 한 줄만 내고 종료 코드는 그대로 0 이다. 환경 변수 DOCKER 로 docker 실행 파일을 바꾼다.
+// 이벤트: 워크트리를 지웠으면 Docker 정리와 출력이 끝난 뒤 after-cleanup 을 한 번 낸다. 입력은 discard.ts 와 같은 모양이고 removed 는 지운 경로 하나다.
+//     거부했거나 남겼거나 없는 경로면 내지 않는다. 핸들러의 실패와 시간 초과는 `HOOK-FAIL` 줄만 내고 종료 코드를 바꾸지 않는다.
+//     --skip-event 를 주면 내지 않는다. cleanup sweep 은 워크트리마다 이 명령을 부르고 저장소의 정리가 끝난 뒤 스스로 한 번 내므로 이 옵션을 넘긴다.
 // 환경 변수 ORCA 로 orca 실행 파일을 바꾼다. PATH 의 lsof, ps, sleep 을 부르고 git 2.31 이상이 필요하다.
 //
 // 옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts).
@@ -64,13 +67,14 @@ import { dirname, isAbsolute, join, resolve } from "node:path"
 import { parseArgs } from "node:util"
 import { expandArgs } from "../lib/args.ts"
 import { orchWord } from "../lib/commands.ts"
+import { fire } from "../lib/coordinator/events.ts"
 import { deleteBranch } from "../lib/cleanup/delete-branch.ts"
 import { dockerCleanup, dockerShortLine, finishedReclaims, reclaimCandidates, sharedProjects } from "../lib/cleanup/docker.ts"
 import { innerWorktree, listedWorktrees } from "../lib/cleanup/verify-records.ts"
 import { loadConfig } from "../lib/config.ts"
 import type { Reclaim } from "../lib/cleanup/docker.ts"
 import { realPath } from "../lib/fs.ts"
-import { git as gitIn } from "../lib/git.ts"
+import { defaultBase, git as gitIn } from "../lib/git.ts"
 import { github } from "../lib/github/port.ts"
 import { closeTerminal, holderRows, idleShellVerdict, orcaTerminals } from "../lib/cleanup/idle-shells.ts"
 import { LookupError, allWorkers, blocker, rowHandles, sessionBase } from "../lib/cleanup/ownership.ts"
@@ -657,6 +661,7 @@ export const OPTIONS = {
   "delete-branch": { type: "boolean", default: false },
   "merged-head": { type: "string", default: "" },
   fetched: { type: "string", multiple: true, default: [] as string[] },
+  "skip-event": { type: "boolean", default: false },
   wait: { type: "string", default: "0" },
   help: { type: "boolean", short: "h" },
 } as const
@@ -822,6 +827,13 @@ async function executeMain(argv: string[]): Promise<number> {
     dockerCleanup({ worktrees: [...new Set([target, resolve(positionals[0])])], sharedProjects: shared, apply: true, log: out, reclaim: await reclaimAt(repo, target) })
   } catch (e) {
     out(`Docker 정리 건너뜀: ${(e as Error)?.message ?? String(e)}`)
+  }
+  if (!values["skip-event"]) {
+    try {
+      await fire("after-cleanup", { removed: [target], skipped: [] }, { repo, base: defaultBase(repo) ?? "main", run: null, out })
+    } catch (e) {
+      err(`remove-worktree: after-cleanup 을 내지 못했다: ${(e as Error)?.message ?? String(e)}`)
+    }
   }
   return 0
 }
