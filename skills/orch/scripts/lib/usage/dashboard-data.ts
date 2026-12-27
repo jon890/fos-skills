@@ -276,7 +276,6 @@ function loadRepo(repo: Repo): RepoData {
         prev.anchor === a.anchor &&
         prev.launch.run === a.launch.run &&
         prev.launch.terminal === a.launch.terminal &&
-        resumes.get(a.launch.dispatch) === resumes.get(prev.launch.dispatch) &&
         (linkOrder.get(a.launch.dispatch) ?? Infinity) < (linkOrder.get(prev.launch.dispatch) ?? Infinity)
       if (!prev || Date.parse(prev.anchor.at) < Date.parse(a.anchor.at) || earlierLink) latest.set(a.launch.worktree, a)
     }

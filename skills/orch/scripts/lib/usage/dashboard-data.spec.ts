@@ -1155,6 +1155,25 @@ test("옛 이력에 터미널과 브랜치가 없어도 메인이 넘겨받은 �
   )
 })
 
+test("메인이 두 번 바뀐 뒤 원래 실행에 연결된 시작 실패가 진행 중 작업을 가리지 않는다", () => {
+  rmSync(join(state(b), "launched-workers", "live1.json"))
+  const original = live("original", NOW - HOUR, "claude", { run: "first-run" })
+  const moved = live("moved-twice", NOW - HOUR / 2, "claude", { run: "current-run" })
+  const failed = live("failed", NOW - HOUR / 4, "claude", { run: "current-run" })
+  write(b, "launch-history.jsonl", [original])
+  write(b, "dispatch-links.jsonl", [
+    { before: original.dispatch, after: "first-move", at: iso(NOW - HOUR / 2 - 1000) },
+    { before: "first-move", after: moved.dispatch, at: iso(NOW - HOUR / 2) },
+    { before: original.dispatch, after: failed.dispatch, at: iso(NOW - HOUR / 4) },
+  ])
+  launched(moved, NOW - 1000)
+  launched(failed)
+  assert.deepEqual(
+    activeOf().map((r) => r.key),
+    [moved.dispatch],
+  )
+})
+
 test("다시 띄운 작업은 띄우기 기록이 둘 다 남아 있어도 한 줄이고 두 실행의 비용을 한 번씩 더한다", () => {
   const first = live("live0", NOW - HOUR, "claude")
   const second = live("live1", NOW - HOUR / 2, "claude", { retry_of: "live0" })
