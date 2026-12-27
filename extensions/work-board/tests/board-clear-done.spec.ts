@@ -9,6 +9,30 @@ import { itemOf, kindOf, seed, tx, valueOf } from "./board-tx.ts"
 const json = (stdout: string) => JSON.parse(stdout)
 const row = (file: string, id: string) => itemOf(file, id) as Record<string, any>
 
+test("보드 확장에서도 다른 항목의 다음 단계에 적힌 대기 번호를 같은 저장에서 옮긴다", () => {
+  const t = tempBoard()
+  try {
+    seed(
+      t.file,
+      {
+        id: "a",
+        status: "doing",
+        details: [
+          { text: "1. 준비", done: true },
+          { text: "3. 작업", done: false },
+        ],
+      },
+      { id: "b", status: "wait", next: [{ text: "1. [wait: a 3번 완료] 검토", done: false }] },
+    )
+    const result = runIn(t.file, ["clear-done", "a"])
+    assert.equal(result.code, 0, result.stderr)
+    assert.deepEqual(row(t.file, "b").next, [{ text: "1. [wait: a 1번 완료] 검토", done: false }])
+    assert.deepEqual(row(`${t.file}.bak`, "b").next, [{ text: "1. [wait: a 3번 완료] 검토", done: false }])
+  } finally {
+    t.cleanup()
+  }
+})
+
 test("끝난 단계를 지우고 남은 단계를 1번부터 다시 매기며 stages 와 worker 줄 stages 를 새 번호로 바꾼다", () => {
   const t = tempBoard()
   try {

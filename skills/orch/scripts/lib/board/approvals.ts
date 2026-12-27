@@ -60,6 +60,24 @@ export function updateApprovals<T>(
   change: (file: ApprovalFile, now: Date) => { file: ApprovalFile; result: T },
   options: { recoverBroken?: boolean; onBroken?: (path: string) => void } = {},
 ): T {
+  return withApprovalUpdate(
+    repo,
+    (file, now, save) => {
+      const next = change(file, now)
+      if (next.file !== file) save(next.file)
+      return next.result
+    },
+    options,
+  )
+}
+
+// 보드의 거절 처리가 쓰는 순서와 같이 승인 파일을 먼저 잠근다.
+// 보드 단계 번호를 재사용하기 직전에 완료된 카드만 닫을 수 있게 저장 시점을 부르는 쪽에 맡긴다.
+export function withApprovalUpdate<T>(
+  repo: string,
+  work: (file: ApprovalFile, now: Date, save: (next: ApprovalFile) => void) => T,
+  options: { recoverBroken?: boolean; onBroken?: (path: string) => void } = {},
+): T {
   refuseRealHome(repo)
   const target = approvalsFile(repo)
   return withStateLock(target, (path, lock) => {
@@ -75,14 +93,13 @@ export function updateApprovals<T>(
       options.onBroken?.(moved)
       file = { seq: now.getTime(), entries: [] }
     }
-    const next = change(file, now)
-    if (next.file === file) return next.result
-    writeFileAtomic(path, JSON.stringify(prune(next.file, now), null, 2) + "\n", {
-      beforeRename: () => {
-        if (!lock.held()) throw new Error(`승인 파일 잠금을 잃었다: ${target}`)
-      },
+    return work(file, now, (next) => {
+      writeFileAtomic(path, JSON.stringify(prune(next, now), null, 2) + "\n", {
+        beforeRename: () => {
+          if (!lock.held()) throw new Error(`승인 파일 잠금을 잃었다: ${target}`)
+        },
+      })
     })
-    return next.result
   })
 }
 

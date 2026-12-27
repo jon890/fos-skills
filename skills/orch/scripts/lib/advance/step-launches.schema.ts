@@ -6,7 +6,7 @@ export const STORED = {
 }
 
 // 보드에 항목을 연결하는 쓰기와 따로 남긴다. 그 쓰기가 실패해도 "한 번만" 과 멈춤 알림을 잃지 않게 하려는 것이다.
-// 보드를 정리해 단계 글이 바뀌면(board/board-edit.ts 의 clearDone) 옛 글의 줄을 새 글로 한 줄 더 적는다
+// 보드를 정리해 단계 글이 바뀌면 새 글로 한 줄 더 적는다. 다른 단계가 옛 글을 다시 쓰게 되면 그 글의 기록은 새 글로 옮긴다
 export type StepLaunch = {
   // 띄운 시각(ISO 8601 UTC)
   at: string

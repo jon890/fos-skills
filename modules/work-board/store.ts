@@ -42,7 +42,8 @@ export type Plan = BoardOp[] | { refuse: Refusal }
 // 같은 트랜잭션에서 여러 번 불릴 수 있다. 바깥 상태를 바꾸지 않는다(머리 주석)
 export type PurePlan = (board: Board) => Plan
 // pause 는 잠금을 기다리는 함수다(modules/file-lock.ts 의 LockOptions.pause). 테스트가 잠금 다툼을 한 프로세스 안에서 재현하는 자리다
-export type TxOptions = { waitMs?: number; recompute?: boolean; now?: () => Date; pause?: (ms: number) => void }
+// beforeSave 는 잠금과 사본을 확인한 뒤 보드 파일을 교체하기 직전에 부른다. 보드 교체 실패와 재시도를 견디는 쓰기만 한다.
+export type TxOptions = { waitMs?: number; recompute?: boolean; now?: () => Date; pause?: (ms: number) => void; beforeSave?: (outcomes: readonly OpOutcome[]) => void }
 export type OpOutcome = { op: BoardOp; changed: boolean; value?: OpValue }
 export type TxResult = { ok: true; saved: boolean; outcomes: OpOutcome[]; warnings: Warning[] } | { ok: false; refusal: Refusal; warnings: Warning[] }
 
@@ -84,7 +85,7 @@ export function transact(file: string, plan: PurePlan, opts: TxOptions = {}): Tx
     for (let attempt = 0; ; attempt++) {
       let result: TxResult | typeof AGAIN
       try {
-        result = withFileLock(file, (lock) => once(file, lock, plan, recompute, now), { waitMs: opts.waitMs ?? 5000, ...(opts.pause ? { pause: opts.pause } : {}) })
+        result = withFileLock(file, (lock) => once(file, lock, plan, recompute, now, opts.beforeSave), { waitMs: opts.waitMs ?? 5000, ...(opts.pause ? { pause: opts.pause } : {}) })
       } catch (error) {
         if (!(error instanceof LockTimeout)) throw error
         return { ok: false, refusal: { kind: "busy", message: error.message }, warnings: [] }
@@ -114,7 +115,7 @@ export function transact(file: string, plan: PurePlan, opts: TxOptions = {}): Tx
 }
 
 // 잠금 안의 시도 하나. 저장 직전에 파일이나 잠금이 바뀌었으면 AGAIN 이다
-function once(file: string, lock: Lock, plan: PurePlan, recompute: boolean, now: () => Date): TxResult | typeof AGAIN {
+function once(file: string, lock: Lock, plan: PurePlan, recompute: boolean, now: () => Date, beforeSave: TxOptions["beforeSave"]): TxResult | typeof AGAIN {
   const bytes = bytesOf(file)
   const hash = hashOf(bytes)
   const board: Board = bytes === null ? { items: [] } : parseBoard(bytes.toString("utf8"), file)
@@ -143,7 +144,7 @@ function once(file: string, lock: Lock, plan: PurePlan, recompute: boolean, now:
   const onWarning = (warning: Warning) => {
     warnings.push(warning)
   }
-  if (!saveBoard(file, board, lock, backup, onWarning)) {
+  if (!saveBoard(file, board, lock, backup, onWarning, () => beforeSave?.(outcomes))) {
     if (recompute) return AGAIN
     return { ok: false, refusal: { kind: "lost", message: `보드 잠금을 다른 프로세스가 넘겨받아 쓰지 않았다: ${lock.file}` }, warnings }
   }
@@ -152,7 +153,7 @@ function once(file: string, lock: Lock, plan: PurePlan, recompute: boolean, now:
 
 // 임시 파일에 쓰고 이름을 바꾼다. 쓰기 직전에 잠금의 표지를 확인한다. 표지가 없으면 쓰지 않고 false 다.
 // 사본(backup)은 이름을 바꾸기 전 파일을 <보드 파일>.bak 으로 남긴다. 사본 옮기기 실패는 저장을 막지 않고 경고로 알린다
-export function saveBoard(path: string, board: unknown, lock: { held(): boolean }, backup = false, onWarning: (warning: Warning) => void = () => {}): boolean {
+export function saveBoard(path: string, board: unknown, lock: { held(): boolean }, backup = false, onWarning: (warning: Warning) => void = () => {}, beforeRename?: () => void): boolean {
   const backupTmp = `${path}.bak.${process.pid}.tmp`
   try {
     let hasBackup = false
@@ -161,6 +162,8 @@ export function saveBoard(path: string, board: unknown, lock: { held(): boolean 
         if (!lock.held()) return false
         hasBackup = backup && existsSync(path)
         if (hasBackup) copyFileSync(path, backupTmp)
+        beforeRename?.()
+        return lock.held()
       },
     })
     if (!saved) return false

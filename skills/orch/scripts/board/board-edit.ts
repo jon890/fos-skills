@@ -40,7 +40,7 @@ import { FEATURE_STAGE_FORM, featureStageOfLine, unreadFeatureStageLine } from "
 import { expandArgs } from "../lib/args.ts"
 import { GET_FIELDS, itemSteps, itemTitle, prNumbers, readBoard, taggedItemSteps } from "../lib/board/board.ts"
 import { mergePrSteps, stepPrs } from "../lib/board/board-ops.ts"
-import { applyOp, find as findItem, STATUSES, type BoardOp, type Fields, type GetField } from "../../../../modules/work-board/ops.ts"
+import { applyOp, find as findItem, STATUSES, stepsOf, uniqueStep, type BoardOp, type ClearDoneResult, type Fields, type GetField } from "../../../../modules/work-board/ops.ts"
 import { sortBoardItems } from "../../../../modules/work-board/priority.ts"
 import { fieldOf, itemObject, itemView, readBoardOrEmpty, type Item, type PurePlan } from "../../../../modules/work-board/store.ts"
 import { createBoardIssue, featureRepoOf, noteBeforeBoardCreate, noteDeleting } from "../lib/board/issues.ts"
@@ -50,9 +50,12 @@ import { otherBoardNotice } from "../lib/board/board-window.ts"
 import { prRowsOf, rowText } from "../../../../modules/work-board/pr-rows.ts"
 import { mainCheckout } from "../lib/git.ts"
 import { fullAsked } from "../lib/output.ts"
-import { readApprovals } from "../lib/board/approvals.ts"
-import { isPending, latest, stateReason, type Approval } from "../core/approvals.ts"
-import { appendStepLaunch, stepLaunches } from "../lib/advance/step-launches.ts"
+import { withApprovalUpdate } from "../lib/board/approvals.ts"
+import { isDeclined, isPending, latest, stateReason, type Approval } from "../core/approvals.ts"
+import { copyStepLaunches } from "../lib/advance/step-launches.ts"
+import { boardKey, remapReadyNotices } from "../lib/advance/step-ready.ts"
+import { remapWaitEventNotices } from "../lib/advance/wait-events.ts"
+import { withWorkAssignments } from "../lib/launch/work-assignment.ts"
 import { hideEventTag, parseEventTag } from "../../../../extensions/work-board/hooks/event-tags.js"
 import { parseStepMark } from "../../../../extensions/work-board/hooks/step-marks.js"
 import { checkCommand } from "../core/step-check.ts"
@@ -453,28 +456,7 @@ export async function main(argv: string[]): Promise<number> {
       return 1
     }
   }
-  // clear-done 이 고치지 않을 항목과 그 카드
-  const held = new Map<string, Approval[]>()
-  if (verb === "clear-done") {
-    // 승인 카드는 단계 번호를 담는다. 번호를 다시 매기면 다른 단계를 가리키므로, 아직 처리하지 않은 카드가 있는 항목은 종류와 상관없이 고치지 않는다.
-    // 같은 id 로 다시 올리면 옛 버전이 고치기나 승인됨으로 남으므로 id 마다 최신 버전만 본다
-    try {
-      const cards = readApprovals(values.repo ?? process.cwd())
-      for (const row of cards.entries) {
-        if (row.step === null || row.item === null || !isPending(row) || latest(cards, row.id) !== row) continue
-        held.set(String(row.item), [...(held.get(String(row.item)) ?? []), row])
-      }
-    } catch (e) {
-      process.stderr.write(`승인 대기 파일을 읽지 못해 끝난 단계를 지우지 않았다: ${(e as Error).message}\n`)
-      return 1
-    }
-    const cards = held.get(id)
-    if (!values.all && cards) {
-      process.stderr.write(`${id} 의 끝난 단계를 지우지 않았다. 번호를 다시 매기면 카드가 다른 단계를 가리킨다. ${heldReason(cards)}\n`)
-      return 1
-    }
-    if (values.all && held.size && "op" in call && call.op.kind === "clear-done") call.op.except = [...held.keys()]
-  }
+  if ("op" in call && call.op.kind === "clear-done") return clearDone(repo, file, call.op, values.board)
   // 오늘 아침 정리가 닫은 항목은 되돌릴 수 있게 다음 날까지 남긴다(orch board tidy undo)
   let kept: string[] = []
   if (verb === "del" && values.done && "op" in call && call.op.kind === "del-done") {
@@ -609,7 +591,6 @@ export async function main(argv: string[]): Promise<number> {
     console.log(deleted.length ? deleted.map((id) => `BOARD-DEL ${String(id)}`).join("\n") : "BOARD-NONE")
     return 0
   }
-  if (verb === "clear-done") return clearDone(values.repo ?? process.cwd(), result.stdout, held)
   if (verb === "get") {
     if (values.json) process.stdout.write(result.stdout)
     else {
@@ -759,34 +740,126 @@ function createHint(verb: string, id: string, title: string | undefined, stderr:
   return null
 }
 
-type Cleared = { id: string; removed: number; progress: [number, number] | null; renumbered: { from: number; to: number; was: string; now: string }[] }
-
-// 카드의 상태마다 다음 할 일이 다르다. 누른 카드는 approval list 에 보이지 않고 cancel 로도 닫히지 않는다
-function heldReason(cards: Approval[]): string {
-  return cards
-    .map((card) => {
-      const id = card.id
-      const reason = stateReason(card)
-      if (reason === null) return `승인됐지만 아직 쓰지 않은 카드가 있다: orch board approval check ${id} 로 확인하고 승인한 일을 한다`
-      if (reason === "고쳐 달라") return `고쳐 달라고 한 카드가 있다: 고쳐서 orch board approval add ${id} 로 다시 올린다. 필요 없어졌으면 다시 올린 뒤 orch board approval cancel ${id} 로 거둔다`
-      return `열린 단계 승인이 있다: 답을 받아 처리하거나 orch board approval cancel ${id} 로 거둔다`
-    })
-    .join(". ")
+// 누른 카드에는 열린 대기를 거두는 cancel 이 통하지 않는다.
+function heldReason(card: Approval): string {
+  const id = card.id
+  const reason = stateReason(card)
+  if (reason === null) {
+    return card.press
+      ? `승인됐지만 아직 쓰지 않은 카드가 있다: 카드를 올린 Run 에서 승인 신호를 확인해 orch board approval check ${id} 로 처리한다. 신호를 찾을 수 없으면 새 카드에서 다시 승인받는다`
+      : `승인됐지만 아직 쓰지 않은 카드가 있다: ${id} 의 승인 신호가 없어 새 카드에서 다시 승인받는다`
+  }
+  if (reason === "고쳐 달라") return `고쳐 달라고 한 카드가 있다: 내용과 필요한 인자를 갖춰 orch board approval add ${id} 로 새 버전을 올린다`
+  if (isDeclined(card)) return `아직 마무리하지 않은 게시 거절이 있다: 카드를 올린 Run 에서 ${id} 의 거절을 먼저 처리한다`
+  return `열린 단계 승인이 있다: 답을 받아 처리하거나 orch board approval cancel ${id} 로 거둔다`
 }
 
-// board.ts clear-done 의 결과를 짧게 내고, 단계 글을 열쇠로 쓰는 띄운 기록을 새 글로 잇는다.
-// 자동 진행은 띄운 기록을 단계 글(번호 포함)로 찾는다. 이어 두지 않으면 이미 띄운 [auto] 단계를 다시 띄울 수 있다.
-// 기록 파일은 덧붙이기만 하므로 옛 글의 줄을 새 글로 한 줄 더 적는다. 다음 단계 알림 기록은 고치지 않아 같은 단계를 한 번 더 알릴 수 있다
-function clearDone(repo: string, stdout: string, held: ReadonlyMap<string, Approval[]>): number {
-  const { cleared, skipped } = JSON.parse(stdout) as { cleared: Cleared[]; skipped: { id: string; reason: string }[] }
-  for (const row of skipped) process.stderr.write(`${row.id}: ${held.has(row.id) ? heldReason(held.get(row.id)!) : row.reason}\n`)
-  for (const row of cleared) {
-    for (const step of row.renumbered) {
-      const [was, now] = [hideEventTag(step.was), hideEventTag(step.now)]
-      for (const launch of stepLaunches(repo, String(row.id), was)) appendStepLaunch(repo, { item: String(row.id), number: step.to, step: now, ...launch })
-    }
+async function clearDone(repo: string, file: string, op: Extract<BoardOp, { kind: "clear-done" }>, explicit: string | undefined): Promise<number> {
+  const held = new Map<string, string[]>()
+  const hold = (id: string, reason: string) => held.set(id, [...(held.get(id) ?? []), reason])
+  const retired = new Set<Approval>()
+  let updatedRecords = false
+  let result: ReturnType<typeof writeBoard>
+  let matchesRepoBoard = true
+  try {
+    // 저장소 기록의 항목 id 는 그 저장소가 설정한 보드 안에서만 유일하다.
+    matchesRepoBoard = !explicit || boardKey(file) === boardKey(boardPath(repo))
+    result = !matchesRepoBoard
+      ? writeBoard(file, [op])
+      : await withWorkAssignments(repo, (assignments) =>
+          withApprovalUpdate(repo, (cards, now, saveCards) => {
+            const current = cards.entries.filter(
+              (card) => card.item !== null && (card.step !== null || card.kind === "step") && (isPending(card) || (isDeclined(card) && !card.declineHandledAt)) && latest(cards, card.id) === card,
+            )
+            const starting = assignments.filter((one) => one.pending && one.board?.step != null)
+            let before = new Map<string, ReturnType<typeof stepsOf>["steps"]>()
+            let restoreLaunches: (() => void) | undefined
+            const written = writeBoard(
+              file,
+              (board) => {
+                held.clear()
+                retired.clear()
+                before = new Map(board.items.map((item) => [item.id, stepsOf(item).steps]))
+                for (const card of current) {
+                  const id = card.item!
+                  const item = findItem(board, id)
+                  if (!item) continue
+                  if (isPending(card) && uniqueStep(item, card.step)?.done) retired.add(card)
+                  else hold(id, heldReason(card))
+                }
+                for (const work of starting) hold(work.board!.item, "단계를 맡은 worker 를 띄우는 중이라 번호 연결을 확인할 수 없다. 띄우기가 끝난 뒤 다시 실행한다")
+                if (!op.all && op.id && held.has(op.id)) {
+                  return { refuse: { kind: "condition", message: `${op.id} 의 끝난 단계를 지우지 않았다. ${held.get(op.id)!.join(". ")}` } }
+                }
+                return [op.all ? { ...op, except: [...held.keys()] } : op]
+              },
+              {
+                beforeSave: (outcomes) => {
+                  restoreLaunches?.()
+                  restoreLaunches = undefined
+                  const { cleared } = outcomes[0].value as ClearDoneResult
+                  const ids = new Set(cleared.map((row) => row.id))
+                  const changes = cleared.flatMap((row) =>
+                    row.renumbered.flatMap((step) => {
+                      const was = hideEventTag(step.was)
+                      const next = hideEventTag(step.now)
+                      if (parseStepMark(was)?.mark !== "auto" || was === next) return []
+                      const occupied = before.get(row.id)?.some((one) => hideEventTag(one.text) === next) ?? false
+                      return [{ item: row.id, number: step.to, was, now: next, occupied }]
+                    }),
+                  )
+                  restoreLaunches = copyStepLaunches(repo, changes)
+                  const closing = [...retired].filter((card) => ids.has(card.item!))
+                  if (closing.length) {
+                    saveCards({
+                      ...cards,
+                      entries: cards.entries.map((card) => (closing.includes(card) ? { ...card, state: "cancelled", closedAt: now.toISOString(), reason: "끝난 단계 정리" } : card)),
+                    })
+                  }
+                  updatedRecords = changes.length > 0 || closing.length > 0
+                },
+              },
+            )
+            if ((!written.result.ok || !written.result.saved) && restoreLaunches) {
+              try {
+                restoreLaunches()
+              } catch (error) {
+                written.stderr += `띄운 기록을 되돌리지 못했다: ${(error as Error).message}\n`
+              }
+            }
+            return written
+          }),
+        )
+  } catch (e) {
+    process.stderr.write(`끝난 단계를 지우지 않았다: ${(e as Error).message}\n`)
+    return 1
   }
-  console.log(cleared.length ? cleared.map((row) => `BOARD-CLEAR ${row.id} ${row.removed} ${row.progress ? row.progress.join("/") : "진행률 없음"}`).join("\n") : "BOARD-NONE")
+  process.stderr.write(result.stderr)
+  if (!result.result.ok) {
+    if (updatedRecords) process.stderr.write("보드는 저장하지 못했다. 끝난 카드가 닫혔거나 옛 글을 보존한 띄운 기록이 더해졌을 수 있다. 원인을 고친 뒤 다시 실행할 수 있다\n")
+    return result.code
+  }
+  noteOtherBoard(repo, file, explicit)
+  const { cleared, skipped, waits } = result.result.outcomes[0].value as ClearDoneResult
+  for (const row of skipped) process.stderr.write(`${row.id}: ${held.get(row.id)?.join(". ") ?? row.reason}\n`)
+  for (const { id, step, removed } of waits ?? []) {
+    if (removed) process.stderr.write(`${id} ${step.to}번이 기다리던 ${removed.item} ${removed.number}번은 끝나서 지웠다. 대기 표시는 남겼다\n`)
+  }
+  if (!cleared.length) console.log("BOARD-NONE")
+  for (const row of cleared) {
+    console.log(`BOARD-CLEAR ${row.id} ${row.removed} ${row.progress ? row.progress.join("/") : "진행률 없음"}`)
+    const changes = row.renumbered.filter(({ from, to }) => from !== to)
+    if (changes.length) console.log(`BOARD-RENUMBER ${row.id} ${changes.map(({ from, to }) => `${from}->${to}`).join(" ")}`)
+    if (row.undoDropped) process.stderr.write(`${row.id}: 지운 줄이 필요한 자동 반영의 되돌리기 기록은 보드 사본에 남겼다\n`)
+    if (matchesRepoBoard) for (const pr of row.mergedPrs ?? []) clearUnmatched(repo, row.id, pr, { onlyMerge: true })
+  }
+  const changes = cleared.flatMap(({ id, renumbered }) => renumbered.map((step) => ({ id, step })))
+  try {
+    remapReadyNotices(repo, file, changes, matchesRepoBoard)
+    remapWaitEventNotices(file, changes)
+  } catch (e) {
+    process.stderr.write(`보드는 저장했지만 알림 기록을 잇지 못해 같은 단계가 다시 알림에 나올 수 있다: ${(e as Error).message}\n`)
+  }
   return 0
 }
 

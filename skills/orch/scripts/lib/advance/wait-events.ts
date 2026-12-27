@@ -33,7 +33,7 @@ import type { WaitEvent, WaitFailure, WaitVerdict } from "../../core/wait-events
 import { boardOwnership, boardSteps, readBoard } from "../board/board.ts"
 import { writeBoard, boardPath } from "../board/board-file.ts"
 import { dispatchUnknown } from "../board/dispatch-owner.ts"
-import { find, stepsOf, type BoardOp } from "../../../../../modules/work-board/ops.ts"
+import { find, stepsOf, type BoardOp, type ClearWaitChange } from "../../../../../modules/work-board/ops.ts"
 import { loadConfig } from "../config.ts"
 import { mainCheckout } from "../git.ts"
 import { machineDir } from "../machine/machine.ts"
@@ -120,6 +120,26 @@ function readRecords(file: string): WaitEventRecords["boards"] {
     throw error
   }
   return parseWaitEventRecords(body)
+}
+
+export function remapWaitEventNotices(board: string, changes: readonly ClearWaitChange[]): void {
+  const events = changes.filter(({ step }) => waitEventOf(parseStepMark(step.was)?.condition ?? null) !== null)
+  const file = waitEventsFile()
+  if (!events.length || !existsSync(file)) return
+  withFileLock(file, () => {
+    const boards = readRecords(file)
+    const key = boardKey(board)
+    const before = boards[key]
+    if (!before) return
+    const next = { ...before }
+    for (const { id, step } of events) delete next[recordKey({ id, text: step.was })]
+    for (const { id, step } of events) {
+      const failure = before[recordKey({ id, text: step.was })]
+      if (failure !== undefined) next[recordKey({ id, text: step.now })] ??= failure
+    }
+    boards[key] = next
+    writeFileAtomic(file, JSON.stringify({ boards } satisfies WaitEventRecords) + "\n")
+  })
 }
 
 // 이름마다 명령을 돌린 판정. 이번 틱에 돌리지 않은 이름은 없다
