@@ -1,14 +1,16 @@
 // 생산 코드가 작업 폴더 이름을 글자로 만들거나 비교하면 실패한다.
 // 주석과 테스트, 한글이 든 리터럴은 대상이 아니다. paths.ts 의 상수를 글자로 되돌리면 저장소 검사가 실패한다.
 import assert from "node:assert/strict"
-import { existsSync, readdirSync, readFileSync } from "node:fs"
-import { extname, join, relative, sep } from "node:path"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { dirname, extname, join, relative, sep } from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 
 const repo = join(fileURLToPath(new URL(".", import.meta.url)), "../../../..")
 const ROOTS = ["extensions", "modules", "scripts", "skills", "githooks"]
-const SKIP_DIR = new Set(["tests", "docs", "node_modules"])
+// docs 는 저장소 바로 아래만 건너뛴다. scripts/docs 같은 코드 폴더는 본다.
+const SKIP_DIR = new Set(["tests", "node_modules"])
 const CODE = new Set([".ts", ".js", ".mjs"])
 const HANGUL = /[\uAC00-\uD7A3]/
 // `/` 앞에 이 글자가 있으면 나눗셈이 아니라 정규식이다. `[` 는 배열 원소의 정규식이다.
@@ -163,12 +165,13 @@ function hitLines(source: string): number[] {
   return folderHits(source).map((index) => source.slice(0, index).split("\n").length)
 }
 
-function filesUnder(dir: string): string[] {
+function filesUnder(dir: string, root = repo): string[] {
   if (!existsSync(dir)) return []
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    if (entry.name === "docs" && relative(root, dir) === "") return []
     if (SKIP_DIR.has(entry.name)) return []
     const path = join(dir, entry.name)
-    if (entry.isDirectory()) return filesUnder(path)
+    if (entry.isDirectory()) return filesUnder(path, root)
     if (!entry.isFile() || !CODE.has(extname(entry.name))) return []
     if (/\.(?:spec|test)\.(?:ts|js|mjs)$/.test(entry.name)) return []
     return [path]
@@ -201,6 +204,22 @@ test("생산 코드의 폴더 글자는 모듈과 예외 셋에만 있다", () =
     return folderHits(source).map((index) => `${rel}:${source.slice(0, index).split("\n").length}`)
   })
   assert.deepEqual(found, [])
+})
+
+test("저장소 바로 아래 docs 만 건너뛰고 scripts/docs 의 폴더 글자는 잡는다", () => {
+  const root = mkdtempSync(join(tmpdir(), "work-folder-"))
+  const caught = join(root, "scripts/docs/board-shot/demo.ts")
+  const skipped = join(root, "docs/keep.ts")
+  mkdirSync(dirname(caught), { recursive: true })
+  mkdirSync(dirname(skipped), { recursive: true })
+  writeFileSync(caught, 'const dir = ".orch"\n')
+  writeFileSync(skipped, 'const dir = ".orch"\n')
+  try {
+    const found = filesUnder(root, root).map((path) => relative(root, path).split(sep).join("/"))
+    assert.deepEqual(found, ["scripts/docs/board-shot/demo.ts"])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })
 
 test("예외로 남긴 파일은 폴더 글자를 갖고 있다", () => {
