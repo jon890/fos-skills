@@ -440,7 +440,7 @@ test("한 회차에 다 읽지 못하는 보드도 예산을 지키며 이번에
     // 이번에 읽지 않은 항목은 고치지 않는다
     assert.ok(done.at(-1) - before <= new Set(asked.flat()).size)
   })
-  assert.deepEqual(done, [0, 35, 95])
+  assert.deepEqual(done, [60, 95, 95])
   assert.deepEqual(refreshStore(file, tmp, tmp).read().pending, [])
 })
 
@@ -452,7 +452,7 @@ test("한 회차에 한 번만 조회할 수 있어도 PR 과 이슈가 함께 �
     assert.equal(asked.length, 1)
     done.push(interimDone(file)[0])
   })
-  assert.deepEqual(done, [false, false, true])
+  assert.deepEqual(done, [false, true, true])
 })
 
 test("이슈를 완료한다고 적은 PR 을 다시 읽지 못하면 후보를 미루고 둘 다 읽은 회차에 한 번에 낸다", async () => {
@@ -472,13 +472,52 @@ test("이슈를 완료한다고 적은 PR 을 다시 읽지 못하면 후보를 
   const all: Answer = (numbers) => Object.fromEntries(numbers.map((n, i) => ["r" + i, one(n)]))
   const reasons: (string | undefined)[] = []
   await rounds(file, 300, [all, (numbers, q) => (numbers.includes(1) ? null : all(numbers, q)), all], (round, r, asked) => {
-    if (round === 2) assert.deepEqual(asked, [[99], [1]])
+    if (round === 2) assert.deepEqual(asked, [[99, 1]])
     const state = refreshStore(file, tmp, tmp).read()
     reasons.push(state.candidates.find((c) => c.key === repo + "#99")?.reason)
     if (round === 2) assert.deepEqual([...state.pending].sort(), [repo + "#1", repo + "#99"])
   })
   assert.deepEqual(reasons.slice(0, 2), [undefined, undefined])
   assert.match(reasons[2], /example\/app#1@.*완료 목록/)
+})
+
+for (const count of [16, 20, 25, 46]) {
+  test("항목 " + count + "개에 PR 과 열린 이슈가 하나씩 걸리고 한 회차에 한 번만 조회할 수 있어도 모두 고친다", async () => {
+    const items = Array.from({ length: count }, (_, i) => ({ ...interim(i + 1), issue: "https://github.com/example/app/issues/" + (i + 101) }))
+    const file = setup(items)
+    const both: Answer = (numbers) => Object.fromEntries(numbers.map((n, i) => ["r" + i, n > 100 ? plainIssue(n) : pr(n)]))
+    await rounds(
+      file,
+      200,
+      Array.from({ length: 10 }, () => both),
+      (_, r, asked) => assert.ok(asked.length <= 1),
+    )
+    assert.equal(interimDone(file).filter(Boolean).length, count)
+  })
+}
+
+test("알린 이슈 후보는 근거 PR 을 읽지 못한 회차에 목록에서 빼고 다시 읽으면 되돌린다", async () => {
+  const file = setup([
+    { id: "one", title: "일", pr: 1, status: "done", "feature-repo": tmp },
+    { id: "x", title: "일", status: "doing", details: ["1. 남은 일"], issue: "https://github.com/example/app/issues/99" },
+  ])
+  const merged = {
+    ...pr(1).value,
+    state: "MERGED",
+    mergedAt: "2026-10-01T00:00:00Z",
+    body: "<!-- orch-completes-issue -->\nhttps://github.com/example/app/issues/99",
+  }
+  const all: Answer = (numbers) => Object.fromEntries(numbers.map((n, i) => ["r" + i, n === 1 ? { value: merged } : { value: { ...issue().value, number: n } }]))
+  const lost: Answer = (numbers, q) => Object.fromEntries(Object.entries(all(numbers, q)).map(([k, v], i) => [k, numbers[i] === 1 ? null : v]))
+  const listed: boolean[] = []
+  await rounds(file, 5000, [all, lost, all], () => {
+    listed.push(
+      refreshStore(file, tmp, tmp)
+        .read()
+        .candidates.some((c) => c.key === repo + "#99"),
+    )
+  })
+  assert.deepEqual(listed, [true, false, true])
 })
 
 test("앞 회차부터 이어 읽은 브랜치는 이번 회차에 읽은 것으로 치지 않는다", async () => {

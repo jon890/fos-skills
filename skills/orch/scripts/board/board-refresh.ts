@@ -72,6 +72,29 @@ function collect(repo: string, file: string, slug: string, now: Date) {
 
 type Query = Parameters<typeof readBatch>[1]
 
+// 함께 읽어야 판정할 수 있는 대상을 찾는다. 한 항목에 걸린 대상과, 이슈를 완료한다고 적은 PR 과 그 이슈다
+function together(groups: Iterable<Iterable<string>>, results: State["results"]) {
+  const map = new Map<string, Set<string>>()
+  const join = (keys: string[]) => {
+    for (const key of keys) map.set(key, new Set([...(map.get(key) ?? []), ...keys]))
+  }
+  for (const group of groups) join([...group])
+  for (const [key, result] of Object.entries(results)) if (result.last?.completes) join([key, result.last.completes])
+  return (key: string) => map.get(key) ?? []
+}
+
+// 앞에서부터 담되 함께 읽을 대상은 같은 묶음에 넣는다. 따로 읽으면 한 번만 조회할 수 있는 회차에 아무 항목도 끝까지 읽지 못한다
+function nextBatch(pending: string[], sibling: (key: string) => Iterable<string>) {
+  const waiting = new Set(pending)
+  const batch = new Set<string>()
+  for (const key of pending) {
+    const unit = [...new Set([key, ...sibling(key)])].filter((k) => waiting.has(k) && !batch.has(k))
+    if (batch.size && batch.size + unit.length > 30) break
+    for (const k of unit.slice(0, 30 - batch.size)) batch.add(k)
+  }
+  return [...batch]
+}
+
 // 완료한 묶음만 대기열에서 뺀다. 페이지가 남은 대상은 같은 개정에서만 이어 읽는다.
 // 앞 회차가 남긴 대상이 있으면 그때 성공한 대상은 다시 읽지 않는다. fresh 에는 이번 회차에 읽은 대상만 넣는다.
 export async function checkTargets(
@@ -82,6 +105,7 @@ export async function checkTargets(
   query: Query,
   save: () => void,
   fresh = new Set<string>(),
+  groups: Iterable<Iterable<string>> = [],
 ) {
   // 예약 파일은 머지마다 고유하다. 중단 중 새 예약이 들어오면 해당 이슈만 처음부터 읽는다.
   const priority = new Map<string, string[]>()
@@ -92,6 +116,9 @@ export async function checkTargets(
     return files ? hash([rev, files.sort()]) : rev
   }
   const left = new Set(state.pending)
+  // 함께 판정할 대상 하나가 남았으면 앞 회차에 읽은 나머지도 다시 읽는다
+  const sibling = together(groups, state.results)
+  for (const key of state.pending) for (const other of sibling(key)) left.add(other)
   const keys = [...new Set([...left, ...priority.keys(), ...targets.keys()])].filter((k) => targets.has(k))
   const prior = state.results
   const completed = new Set(left.size ? keys.filter((k) => !left.has(k) && prior[k]?.status === "ok" && prior[k].lastRevision === revisionOf(k)) : [])
@@ -102,15 +129,15 @@ export async function checkTargets(
       completed.has(k) ? prior[k] : { ...prior[k], progress: prior[k]?.revision === revisionOf(k) ? prior[k].progress : undefined, revision: revisionOf(k), status: "deferred", reason: "조회 미완료" },
     ]),
   )
-  await readPending(state, targets, query, save, fresh)
+  await readPending(state, targets, query, save, fresh, groups)
 }
 
-async function readPending(state: State, targets: Map<string, Target>, query: Query, save: () => void, fresh: Set<string>) {
+async function readPending(state: State, targets: Map<string, Target>, query: Query, save: () => void, fresh: Set<string>, groups: Iterable<Iterable<string>>) {
   // 브랜치의 앞 페이지에는 그때의 PR 상태가 있다. 앞 회차부터 이어 읽은 브랜치는 이번에 읽은 것으로 치지 않는다
   const resumed = new Set(state.pending.filter((k) => state.results[k].progress && targets.get(k)!.branch !== undefined))
   try {
     while (state.pending.length) {
-      const batch: Read[] = state.pending.slice(0, 30).map((key) => ({ target: targets.get(key)!, previous: state.results[key].progress }))
+      const batch: Read[] = nextBatch(state.pending, together(groups, state.results)).map((key) => ({ target: targets.get(key)!, previous: state.results[key].progress }))
       const results = await readBatch(batch, query)
       for (const [i, row] of batch.entries()) {
         const key = row.target.key
@@ -142,6 +169,8 @@ async function readPending(state: State, targets: Map<string, Target>, query: Qu
         if (!resumed.has(key)) fresh.add(key)
         state.results[key] = { revision: result.revision, lastRevision: result.revision, status: "ok", at: Date.now(), detailAt: deep ? Date.now() : result.detailAt, last: next }
       }
+      // 상세만 남은 대상을 앞에 둔다. 다음 조회에서 함께 걸린 대상과 읽으면 그 항목을 판정할 수 있다
+      state.pending = [...state.pending.filter((k) => state.results[k].progress), ...state.pending.filter((k) => !state.results[k].progress)]
       save()
     }
   } catch (error) {
@@ -229,12 +258,18 @@ export async function refresh(repo: string, file: string, auto: boolean, preview
       save()
     })
     const fresh = new Set<string>()
+    const groups = [...data.links].filter(([id]) => id).map(([, keys]) => keys)
+    let error: string | undefined
     try {
-      await checkTargets(state, data.targets, data.revisions, requests, budget.query, save, fresh)
+      await checkTargets(state, data.targets, data.revisions, requests, budget.query, save, fresh, groups)
     } catch (e) {
-      state.finished = Date.now()
-      save()
-      return { state, stats: budget.stats, error: (e as Error).message, busy: e instanceof Busy }
+      // 예산이나 시한으로 끊겼으면 이번에 다 읽은 항목은 판정한다. 거절과 응답 오류는 회차를 그만둔다
+      if (!(e instanceof Deferred) || !fresh.size) {
+        state.finished = Date.now()
+        save()
+        return { state, stats: budget.stats, error: (e as Error).message, busy: e instanceof Busy }
+      }
+      error = e.message
     }
     const run = registeredRuns(repo)[0]?.run ?? null
     const peers = new Map<string, Peer>()
@@ -256,12 +291,11 @@ export async function refresh(repo: string, file: string, auto: boolean, preview
     const postpone = (rows: Based<unknown>[]) => (state.pending = [...new Set([...state.pending, ...rows.flatMap((f) => f.keys)])])
     // 앞 회차에서 이어받은 결과로 나온 판정은 근거를 다시 읽고 새로 판정한다. 읽지 못한 판정만 묶음째 다음 회차로 미룬다
     let found = assess()
-    let error: string | undefined
     for (let stale = found.todo.filter((f) => !read(f)); stale.length && !error; stale = found.todo.filter((f) => !read(f))) {
       state.pending = [...new Set(stale.flatMap((f) => f.keys))].filter((k) => !fresh.has(k))
       for (const k of state.pending) state.results[k] = { ...state.results[k], progress: undefined, status: "deferred", reason: "다시 확인 대기" }
       try {
-        await readPending(state, data.targets, budget.query, save, fresh)
+        await readPending(state, data.targets, budget.query, save, fresh, groups)
       } catch (e) {
         error = (e as Error).message
         postpone(stale)
