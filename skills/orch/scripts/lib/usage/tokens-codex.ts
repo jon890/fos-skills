@@ -14,6 +14,20 @@ import { readSessionFile, type SessionFileReader } from "./session-files.ts"
 
 const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0)
 
+type CodexCounts = { input: number; output: number; cache_read: number }
+export const ZERO_CODEX_COUNTS: Readonly<CodexCounts> = { input: 0, output: 0, cache_read: 0 }
+
+export function codexCounts(usage: { input_tokens?: unknown; output_tokens?: unknown; cached_input_tokens?: unknown }): CodexCounts {
+  const cached = num(usage.cached_input_tokens)
+  return { input: Math.max(0, num(usage.input_tokens) - cached), output: num(usage.output_tokens), cache_read: cached }
+}
+
+export function codexTokenDelta(before: CodexCounts, now: CodexCounts): CodexCounts & { cache_write: 0 } {
+  // 0 으로 되돌릴 때만 처음부터 쌓는다. 그 밖의 감소분은 그대로 빼야 다음 증가분을 겹쳐 세지 않는다.
+  const previous = !now.input && !now.output && !now.cache_read ? ZERO_CODEX_COUNTS : before
+  return { input: now.input - previous.input, output: now.output - previous.output, cache_read: now.cache_read - previous.cache_read, cache_write: 0 }
+}
+
 const names = (dir: string): string[] => {
   try {
     return readdirSync(dir)
@@ -40,7 +54,7 @@ function parseRollout(text: string) {
   const cwd = meta?.payload?.cwd
   const start = Date.parse(meta?.payload?.timestamp ?? meta?.timestamp)
   if (meta?.type !== "session_meta" || typeof cwd !== "string" || !Number.isFinite(start)) return null
-  const turns: Array<{ at: number; model: string | null; tokens: Tokens }> = []
+  const turns: Array<{ at: number; model: string | null; tokens: CodexCounts }> = []
   let model: string | null = null
   for (const line of lines) {
     const context = line.includes('"turn_context"')
@@ -53,18 +67,13 @@ function parseRollout(text: string) {
       }
       const usage = row?.payload?.info?.total_token_usage
       if (!usage) continue
-      const cached = num(usage.cached_input_tokens)
-      turns.push({ at: Date.parse(row.timestamp), model, tokens: { input: Math.max(0, num(usage.input_tokens) - cached), output: num(usage.output_tokens), cache_read: cached, cache_write: 0 } })
+      turns.push({ at: Date.parse(row.timestamp), model, tokens: codexCounts(usage) })
     } catch {
       continue
     }
   }
   return { cwd: resolve(cwd), start, sub: typeof meta.payload.source === "object" && meta.payload.source !== null, turns }
 }
-
-type Counts = Pick<Tokens, "input" | "output" | "cache_read">
-// Codex 가 누적값을 되돌린 사건인가. 되돌린 값은 늘 0 이다. 0 이 아닌 값으로 준 것은 두 프로세스가 한 rollout 에 번갈아 쓴 것일 수 있어 되돌린 것으로 보지 않는다
-export const codexRestarted = (now: Counts): boolean => !now.input && !now.output && !now.cache_read
 
 export function codexUsage(w: Window, readFile: SessionFileReader = readSessionFile): SessionUsage | null {
   const spent: UsageTurn[] = []
@@ -98,17 +107,15 @@ export function codexUsage(w: Window, readFile: SessionFileReader = readSessionF
         }
         if (!rollout || rollout.cwd !== worktree || !(rollout.start >= w.from && rollout.start < w.until)) continue
         // 집계를 끝낼 시각 뒤의 누적값은 다른 일의 토큰이라 until 앞의 token_count 까지만 센다.
-        let before = { input: 0, output: 0, cache_read: 0 }
+        let before = ZERO_CODEX_COUNTS
         for (const turn of rollout.turns) {
           if (!(turn.at < w.until)) continue
-          const now = { input: turn.tokens.input ?? 0, output: turn.tokens.output ?? 0, cache_read: turn.tokens.cache_read ?? 0 }
-          if (codexRestarted(now)) before = { input: 0, output: 0, cache_read: 0 }
           spent.push({
             model: turn.model,
             sub: rollout.sub,
-            tokens: { input: now.input - before.input, output: now.output - before.output, cache_read: now.cache_read - before.cache_read, cache_write: 0 },
+            tokens: codexTokenDelta(before, turn.tokens),
           })
-          before = now
+          before = turn.tokens
         }
       }
     }

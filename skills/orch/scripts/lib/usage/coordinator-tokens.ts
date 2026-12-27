@@ -3,24 +3,24 @@
 // 코디네이터 세션: 주 checkout 경로에서 돈 에이전트 세션 가운데 `orca orchestration` 을 부른 도구 호출이 한 번이라도 있는 세션.
 //     Claude  각 Claude 홈의 projects/<주 checkout 이름>/<세션>.jsonl. 하위 에이전트 파일 <세션>/subagents/agent-*.jsonl 은 부모 세션의 판정을 따른다.
 //             assistant 줄의 message.id 마다 한 턴이다(스트리밍으로 같은 id 가 여러 줄이면 마지막 줄).
-//     Codex   각 Codex 홈의 sessions/ 아래 rollout 가운데 session_meta.cwd 가 주 checkout 인 것. token_count 누적값이 앞 사건보다 늘어난 만큼이 그 시각의 턴이다.
+//     Codex   각 Codex 홈의 sessions/ 아래 rollout 가운데 session_meta.cwd 가 주 checkout 인 것. token_count 누적값의 차이가 그 시각의 턴이다.
 //     Grok    sessions/<주 checkout 인코딩>/<세션>/usage.json 의 turns[]. 판정은 같은 폴더의 chat_history.jsonl 에서 찾는다.
 // 중복: 파일은 실제 경로로 한 번만 읽고, 턴은 Claude message.id, Codex rollout 실제 경로와 사건 순번, Grok 세션 폴더 실제 경로와 턴 번호로 한 번 센다.
 // 파일마다 크기, 수정 시각, 읽은 위치를 기억해 늘어난 끝만 읽는다. 같은 크기로 다시 쓰거나 줄이면 처음부터 읽는다.
 // 읽기 시간 상한(deadline)을 넘기면 그때까지 읽은 위치를 남기고 "읽는 중" 을 낸다. 다음 부름이 이어 읽는다.
-// worker 판독기(lib/tokens-*.ts)는 바꾸지 않고 내보낸 홈과 경로 함수만 쓴다. 설계 표의 판독기별 coordinatorTurns 를 여기 모은 이유는 파일별 읽기 상태가 필요해서다.
+// worker 판독기의 홈과 경로 함수, Codex 누적값 계산을 함께 쓴다. 설계 표의 판독기별 coordinatorTurns 를 여기 모은 이유는 파일별 읽기 상태가 필요해서다.
 import { closeSync, openSync, readdirSync, readSync, realpathSync, statSync } from "node:fs"
 import { join, resolve } from "node:path"
 import type { Tokens } from "../../core/task-cost.ts"
 import { claudeHomes, claudeProjectName, claudeSessionFiles } from "./tokens-claude.ts"
-import { codexHomes, codexRestarted } from "./tokens-codex.ts"
+import { codexCounts, codexHomes, codexTokenDelta, ZERO_CODEX_COUNTS } from "./tokens-codex.ts"
 import { grokSessionDirs, grokTurns } from "./tokens-grok.ts"
 import { createSessionFileReader } from "./session-files.ts"
 
 export const NO_RECORD = "기록 없음"
 export const READING = "읽는 중"
 export type Turn = { at: number; model: string | null; tokens: Tokens }
-export type CoordinatorTurns = { turns: Turn[]; sessions: number } | { reason: typeof NO_RECORD | typeof READING }
+export type CoordinatorTurns = ({ turns: Turn[]; sessions: number } | { reason: typeof NO_RECORD | typeof READING }) & { missing?: number }
 
 const MARK = "orca orchestration"
 const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0)
@@ -47,12 +47,18 @@ const CHUNK = 16 * 1024 * 1024
 // 파일의 늘어난 끝에서 완성된 줄마다 each 를 부른다. 크기가 줄었으면 reset 을 부르고 처음부터 읽는다.
 // 세션 파일은 수백 MB 일 수 있어 조각(CHUNK)으로 나눠 읽는다. 조각보다 긴 한 줄은 건너뛴다. 기록이 없으면 false.
 // each 가 false 를 내면 그 줄 바로 뒤에서 멈춘다. 다음 부름이 거기서 이어 읽는다
-function readTail(file: string, tail: Tail, reset: () => void, each: (line: string) => boolean | void): boolean {
+function readTail(file: string, tail: Tail, unreadable: () => void, reset: () => void, each: (line: string) => boolean | void): boolean {
+  const readFailed = (error: unknown) => {
+    const code = (error as NodeJS.ErrnoException).code
+    if (!code) throw error
+    if (code !== "ENOENT") unreadable()
+    return false
+  }
   let stat
   try {
     stat = statSync(file)
-  } catch {
-    return false
+  } catch (error) {
+    return readFailed(error)
   }
   const { size, mtimeMs, ino } = stat
   if (tail.inode === ino && size === tail.size && mtimeMs === tail.mtime && tail.exhausted) return true
@@ -62,11 +68,21 @@ function readTail(file: string, tail: Tail, reset: () => void, each: (line: stri
   }
   Object.assign(tail, { size, mtime: mtimeMs, inode: ino, exhausted: false })
   if (size <= tail.offset) return true
-  const fd = openSync(file, "r")
+  let fd: number
+  try {
+    fd = openSync(file, "r")
+  } catch (error) {
+    return readFailed(error)
+  }
   try {
     const buf = Buffer.alloc(Math.min(CHUNK, size - tail.offset))
     while (tail.offset < size) {
-      const got = readSync(fd, buf, 0, Math.min(buf.length, size - tail.offset), tail.offset)
+      let got: number
+      try {
+        got = readSync(fd, buf, 0, Math.min(buf.length, size - tail.offset), tail.offset)
+      } catch (error) {
+        return readFailed(error)
+      }
       if (got <= 0) break
       const end = buf.subarray(0, got).lastIndexOf(10)
       if (end < 0) {
@@ -104,9 +120,30 @@ const parse = (line: string): any => {
 const callsMark = (v: unknown): boolean => JSON.stringify(v ?? "").includes(MARK)
 
 type ClaudeFile = Tail & { coordinator: boolean; turns: Map<string, Turn> }
+type CodexTurn = Omit<Turn, "tokens"> & { tokens: ReturnType<typeof codexTokenDelta> }
 // cwd 는 session_meta 의 실제 경로(아직 못 읽었으면 undefined). 다른 저장소의 rollout 은 첫 줄 뒤에서 멈추고, 그 저장소를 물을 때 이어 읽는다
-type CodexFile = Tail & { cwd: string | null | undefined; coordinator: boolean; last: Tokens; model: string | null; turns: Turn[] }
+type CodexFile = Tail & { cwd: string | null | undefined; coordinator: boolean; last: ReturnType<typeof codexCounts>; model: string | null; turns: CodexTurn[] }
 type GrokDir = { coordinator: boolean; history: Tail }
+
+const CODEX_COUNTERS = ["input", "output", "cache_read"] as const
+
+function codexTurnsBefore(turns: CodexTurn[], until: number): CodexTurn[] {
+  const included = turns.filter((turn) => turn.at < until)
+  if (!included.some((turn) => CODEX_COUNTERS.some((key) => turn.tokens[key] < 0))) return included
+  // 감소분은 이미 센 턴을 고치는 값이다. 그 전 턴부터 차감해야 기간 경계 뒤에 음수 토큰과 비용이 생기지 않는다.
+  const remaining = { ...ZERO_CODEX_COUNTS }
+  const corrected: CodexTurn[] = []
+  for (const turn of included.reverse()) {
+    const tokens = { ...turn.tokens }
+    for (const key of CODEX_COUNTERS) {
+      const net = tokens[key] - remaining[key]
+      tokens[key] = Math.max(0, net)
+      remaining[key] = Math.max(0, -net)
+    }
+    if (CODEX_COUNTERS.some((key) => tokens[key] > 0)) corrected.push({ ...turn, tokens })
+  }
+  return corrected.reverse()
+}
 
 // 홈 아래 rollout 목록을 다시 훑는 간격. 이 사이에 새로 생긴 Codex 세션은 다음 훑기에서 보인다
 const LIST_TTL_MS = 30_000
@@ -128,15 +165,16 @@ export function createCoordinatorReader() {
   const grok = new Map<string, GrokDir>()
   const readUsage = createSessionFileReader()
 
-  function claudeFile(real: string): ClaudeFile {
+  function claudeFile(real: string, unreadable: () => void): ClaudeFile | null {
     let f = claude.get(real)
     if (!f) {
       f = { size: 0, offset: 0, coordinator: false, turns: new Map() }
       claude.set(real, f)
     }
-    readTail(
+    const read = readTail(
       real,
       f,
+      unreadable,
       () => {
         f!.coordinator = false
         f!.turns.clear()
@@ -163,14 +201,15 @@ export function createCoordinatorReader() {
         })
       },
     )
-    return f
+    return read ? f : null
   }
 
-  function claudeTurns(checkout: string, deadline: number): { turns: Map<string, Turn>; sessions: number } | null {
+  function claudeTurns(checkout: string, deadline: number, unreadable: () => void): { turns: Map<string, Turn>; sessions: number } | null {
     const turns = new Map<string, Turn>()
     let sessions = 0
     const projects = [...new Set([claudeProjectName(checkout), claudeProjectName(realOr(checkout))])]
     const seen = new Set<string>()
+    const parents = new Map<string, ClaudeFile>()
     for (const home of claudeHomes())
       for (const project of projects) {
         const dir = join(home, "projects", project)
@@ -182,8 +221,11 @@ export function createCoordinatorReader() {
         const bodies = files.filter((f) => !f.includes("/subagents/"))
         for (const file of [...bodies, ...files.filter((f) => f.includes("/subagents/"))]) {
           if (Date.now() > deadline) return null
-          const f = claudeFile(file)
-          const parent = file.includes("/subagents/") ? claude.get(`${file.slice(0, file.indexOf("/subagents/"))}.jsonl`) : f
+          const f = claudeFile(file, unreadable)
+          if (!f) continue
+          const subagents = file.indexOf("/subagents/")
+          if (subagents < 0) parents.set(file, f)
+          const parent = subagents < 0 ? f : parents.get(`${file.slice(0, subagents)}.jsonl`)
           if (!parent?.coordinator) continue
           if (f === parent) sessions++
           for (const [id, turn] of f.turns) turns.set(id, turn)
@@ -202,18 +244,19 @@ export function createCoordinatorReader() {
       .flatMap((n) => rollouts(join(dir, n), depth + 1))
   }
 
-  function codexFile(real: string, checkouts: Set<string>): CodexFile {
+  function codexFile(real: string, checkouts: Set<string>, unreadable: () => void): CodexFile | null {
     let f = codex.get(real)
-    const fresh = (): CodexFile => ({ size: 0, offset: 0, cwd: undefined, coordinator: false, last: { input: 0, output: 0, cache_read: 0, cache_write: 0 }, model: null, turns: [] })
+    const fresh = (): CodexFile => ({ size: 0, offset: 0, cwd: undefined, coordinator: false, last: ZERO_CODEX_COUNTS, model: null, turns: [] })
     if (!f) {
       f = fresh()
       codex.set(real, f)
     }
     if (f.cwd !== undefined && (f.cwd === null || !checkouts.has(f.cwd))) return f
     const c = f
-    readTail(
+    const read = readTail(
       real,
       c,
+      unreadable,
       () => Object.assign(c, fresh()),
       (line) => {
         const row = parse(line)
@@ -225,24 +268,25 @@ export function createCoordinatorReader() {
           return c.cwd !== null && checkouts.has(c.cwd) ? undefined : false
         }
         if (row.type === "turn_context" && typeof row.payload?.model === "string") c.model = row.payload.model
-        if (!c.coordinator && row.type === "response_item" && /call/.test(String(row.payload?.type)) && callsMark(row.payload)) c.coordinator = true
+        if (!c.coordinator && row.type === "response_item") {
+          const call = row.payload
+          if (call?.type === "function_call") c.coordinator = callsMark(call.arguments)
+          else if (call?.type === "custom_tool_call") c.coordinator = callsMark(call.input)
+          else if (call?.type === "local_shell_call") c.coordinator = callsMark(call.action?.command)
+        }
         const total = row.payload?.info?.total_token_usage
         const at = Date.parse(row.timestamp)
         if (!total || !Number.isFinite(at)) return
-        const cached = num(total.cached_input_tokens)
-        const now: Tokens = { input: Math.max(0, num(total.input_tokens) - cached), output: num(total.output_tokens), cache_read: cached, cache_write: 0 }
-        if (codexRestarted(now)) c.last = { input: 0, output: 0, cache_read: 0, cache_write: 0 }
-        const delta: Tokens = { input: now.input! - c.last.input!, output: now.output! - c.last.output!, cache_read: now.cache_read! - c.last.cache_read!, cache_write: 0 }
-        // 같은 누적값을 다시 낸 사건은 턴이 아니다
-        if (delta.input! <= 0 && delta.output! <= 0 && delta.cache_read! <= 0) return
+        const now = codexCounts(total)
+        const delta = codexTokenDelta(c.last, now)
         c.last = now
-        c.turns.push({ at, model: c.model, tokens: { input: Math.max(0, delta.input!), output: Math.max(0, delta.output!), cache_read: Math.max(0, delta.cache_read!), cache_write: 0 } })
+        if (delta.input || delta.output || delta.cache_read) c.turns.push({ at, model: c.model, tokens: delta })
       },
     )
-    return f
+    return read ? f : null
   }
 
-  function codexTurns(checkout: string, deadline: number): { turns: Turn[]; sessions: number } | null {
+  function codexTurns(checkout: string, until: number, deadline: number, unreadable: () => void): { turns: Turn[]; sessions: number } | null {
     const checkouts = new Set([resolve(checkout), realOr(checkout)])
     if (!listed || Date.now() - listed.at > LIST_TTL_MS) {
       const seen = new Set<string>()
@@ -263,15 +307,15 @@ export function createCoordinatorReader() {
       const known = codex.get(real)
       if (known && known.cwd !== undefined && (known.cwd === null || !checkouts.has(known.cwd))) continue
       if (Date.now() > deadline) return null
-      const f = codexFile(real, checkouts)
-      if (!f.cwd || !checkouts.has(f.cwd) || !f.coordinator) continue
+      const f = codexFile(real, checkouts, unreadable)
+      if (!f?.cwd || !checkouts.has(f.cwd) || !f.coordinator) continue
       sessions++
-      turns.push(...f.turns)
+      turns.push(...codexTurnsBefore(f.turns, until))
     }
     return { turns, sessions }
   }
 
-  function grokTurnsOf(checkout: string): { turns: Turn[]; sessions: number } {
+  function grokTurnsOf(checkout: string, unreadable: () => void): { turns: Turn[]; sessions: number } {
     const turns: Turn[] = []
     let sessions = 0
     const seen = new Set<string>()
@@ -288,6 +332,7 @@ export function createCoordinatorReader() {
       const exists = readTail(
         join(real, "chat_history.jsonl"),
         g.history,
+        unreadable,
         () => {
           gd.coordinator = false
         },
@@ -296,8 +341,21 @@ export function createCoordinatorReader() {
         },
       )
       if (!exists || !g.coordinator) continue
+      let unread = false
+      const usage = grokTurns(real, (file, parse) => {
+        try {
+          return readUsage(file, parse)
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+            unread = true
+            unreadable()
+          }
+          throw error
+        }
+      })
+      if (unread) continue
       sessions++
-      turns.push(...grokTurns(real, readUsage))
+      turns.push(...usage)
     }
     return { turns, sessions }
   }
@@ -305,15 +363,20 @@ export function createCoordinatorReader() {
   return {
     // from 이상 until 미만의 턴. deadline(ms 시각)을 넘기면 "읽는 중" 이다
     turns(checkout: string, from: number, until: number, deadline = Infinity): CoordinatorTurns {
-      const c = claudeTurns(checkout, deadline)
+      let missing = 0
+      const unreadable = () => {
+        missing++
+      }
+      const c = claudeTurns(checkout, deadline, unreadable)
       if (!c) return { reason: READING }
-      const x = codexTurns(checkout, deadline)
+      const x = codexTurns(checkout, until, deadline, unreadable)
       if (!x) return { reason: READING }
-      const g = grokTurnsOf(checkout)
+      const g = grokTurnsOf(checkout, unreadable)
       const sessions = c.sessions + x.sessions + g.sessions
-      if (!sessions) return { reason: NO_RECORD }
+      const incomplete = missing ? { missing } : {}
+      if (!sessions) return { reason: NO_RECORD, ...incomplete }
       const all = [...c.turns.values(), ...x.turns, ...g.turns].filter((t) => t.at >= from && t.at < until)
-      return { turns: all.sort((a, b) => a.at - b.at), sessions }
+      return { turns: all.sort((a, b) => a.at - b.at), sessions, ...incomplete }
     },
   }
 }

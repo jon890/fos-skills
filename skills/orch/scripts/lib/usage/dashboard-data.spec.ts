@@ -915,6 +915,54 @@ test("코디네이터 비율은 PR 마다의 모든 토큰을 더한 값으로 �
   assert.deepEqual(diagnosisJson(snapshot(c), c, a, "this-week").coordinator[0].share, { value: 0.25, missing: 0 })
 })
 
+test("읽지 못한 코디네이터 파일이 있으면 읽은 비용을 합하고 진단에 빠진 수를 표시한다", () => {
+  const at = weekStart(NOW) + HOUR
+  const c = onlyAlpha(paid(1, at, 5))
+  c.coordinatorTurns = new Map()
+  c.coordinator.turns = () => ({
+    sessions: 1,
+    turns: [{ at, model: opus.model, tokens: M(1_000_000) }],
+    missing: 1,
+  })
+  const s = snapshot(c)
+  // 화면 서버는 백그라운드 판독을 마친 뒤 파일을 다시 읽지 않고 캐시로 응답한다.
+  tasksJson(s, c, a, "this-week")
+  assert.deepEqual(tasksJson(s, c, a, "this-week", 0)[0].coordinator.cost, { value: 5, missing_turns: 0, missing: 1 })
+  assert.deepEqual(diagnosisJson(s, c, a, "this-week", 0).coordinator[0].share, { value: 0.5, missing: 1 })
+})
+
+test("Codex 토큰 감소분은 앞 주의 기존 토큰에서 빼고 이번 주에 음수 비용을 넣지 않는다", () => {
+  const at = weekStart(NOW)
+  const c = onlyAlpha()
+  rmSync(join(dir, "home", ".claude", "projects", claudeProjectName(a), "s.jsonl"))
+  const day = join(dir, "home", ".codex", "sessions", iso(at).slice(0, 10).replaceAll("-", "/"))
+  mkdirSync(day, { recursive: true })
+  const model = "gpt-6.2-sol"
+  c.prices = new Map([[model, { input: 5, output: 10 }]])
+  const inputCounts = [1_000_000, 500_000, 1_100_000]
+  const rows = [
+    { type: "session_meta", timestamp: iso(at), payload: { cwd: a } },
+    { type: "turn_context", payload: { model } },
+    { type: "response_item", payload: { type: "function_call", arguments: JSON.stringify({ cmd: "orca orchestration check" }) } },
+    ...inputCounts.map((input, index) => ({
+      type: "event_msg",
+      timestamp: iso(at + (index - 1) * HOUR),
+      payload: { type: "token_count", info: { total_token_usage: { input_tokens: input, output_tokens: (index + 1) * 100_000 } } },
+    })),
+  ]
+  writeFileSync(join(day, "rollout-coordinator.jsonl"), rows.map((row) => JSON.stringify(row)).join("\n") + "\n")
+  const s = snapshot(c)
+  const all = tasksJson(s, c, a, "all")[0].coordinator
+  assert.deepEqual(all.tokens, { input: 1_100_000, output: 300_000, cache_read: 0, cache_write: 0 })
+  assert.deepEqual(all.cost, { value: 8.5, missing_turns: 0 })
+  const current = tasksJson(s, c, a, "this-week")[0].coordinator
+  assert.deepEqual(current.tokens, { input: 600_000, output: 200_000, cache_read: 0, cache_write: 0 })
+  assert.deepEqual(current.cost, { value: 5, missing_turns: 0 })
+  const prior = tasksJson(s, c, a, "last-week")[0].coordinator
+  assert.deepEqual(prior.tokens, { input: 500_000, output: 100_000, cache_read: 0, cache_write: 0 })
+  assert.deepEqual(prior.cost, { value: 3.5, missing_turns: 0 })
+})
+
 test("시간이 모자라 읽지 못한 코디네이터 몫은 기억하지 않고 다음 요청에서 다시 읽는다", () => {
   const c = { ...onlyAlpha(), coordinatorTurns: new Map() }
   const real = c.coordinator
@@ -1026,6 +1074,110 @@ test("같은 브랜치를 다른 작업이 이어 쓰면 앞 작업의 실행을
     record.dispatches.map((d) => d.dispatch),
     ["live1"],
   )
+})
+
+test("메인이 넘겨받은 작업은 같은 워크트리와 브랜치의 최근 이력으로 진행 시간과 비용을 낸다", () => {
+  rmSync(join(state(b), "launched-workers", "live1.json"))
+  const original = live("original", NOW - HOUR, "claude", { work_id: "current-work", run: "old-run" })
+  const other = live("other-work", NOW - 2 * HOUR, "claude", { work_id: "old-work" })
+  write(b, "launch-history.jsonl", [
+    original,
+    other,
+    live("other-worktree", NOW - HOUR / 2, "claude", { worktree: join(dir, "wt-other") }),
+    live("other-branch", NOW - HOUR / 2, "claude", { branch: "feat/other" }),
+  ])
+  launched(live("moved", NOW - HOUR / 4, "claude", { run: "new-run" }))
+  claudeSession(original.worktree, "worker", [{ at: NOW - HOUR / 2, input: 1_000_000 }])
+  assert.deepEqual(
+    activeOf().map((r) => [r.key, r.cost.value, r.minutes.value]),
+    [["moved", 5, 60]],
+  )
+  assert.deepEqual(
+    snapshot(ctx())
+      .readActiveRecords()[0]
+      .record.dispatches.map((d) => d.dispatch),
+    ["original"],
+  )
+})
+
+test("다시 띄우기에 실패한 기록이 더 새로워도 기존 진행 중 작업을 가리지 않는다", () => {
+  const original = live("live1", NOW - HOUR, "claude", { run: "current-run" })
+  const failed = live("failed-start", NOW - HOUR / 4, "claude", { run: "current-run" })
+  write(b, "launch-history.jsonl", [original])
+  launched(original, NOW - 1000)
+  launched(failed)
+  write(b, "dispatch-links.jsonl", [{ before: original.dispatch, after: failed.dispatch, at: iso(NOW) }])
+  assert.deepEqual(
+    activeOf().map((r) => r.key),
+    [original.dispatch],
+  )
+})
+
+test("옛 이력에 터미널과 브랜치가 없어도 메인이 넘겨받은 작업을 보이고 뒤이은 시작 실패는 뺀다", () => {
+  rmSync(join(state(b), "launched-workers", "live1.json"))
+  const original = live("original", NOW - HOUR, "claude", { run: "old-run", terminal: null })
+  const moved = live("moved", NOW - HOUR / 2, "claude", { run: "new-run" })
+  const failed = live("failed", NOW - HOUR / 4, "claude", { run: "new-run" })
+  write(b, "launch-history.jsonl", [original])
+  write(b, "dispatch-links.jsonl", [
+    { before: original.dispatch, after: moved.dispatch, at: iso(NOW - HOUR / 2) },
+    { before: moved.dispatch, after: failed.dispatch, at: iso(NOW - HOUR / 4) },
+  ])
+  launched(moved, NOW - 1000)
+  launched(failed)
+  assert.deepEqual(
+    activeOf().map((r) => r.key),
+    [moved.dispatch],
+  )
+  write(b, "launch-history.jsonl", [{ ...original, branch: null }])
+  assert.deepEqual(
+    activeOf().map((r) => r.key),
+    [moved.dispatch],
+  )
+  // 재시도는 영구 이력과 같은 터미널을 찾아 인수 전 실행에 직접 연결될 수도 있다.
+  write(b, "launch-history.jsonl", [{ ...original, terminal: "t" }])
+  const movedLink = { before: original.dispatch, after: moved.dispatch, at: iso(NOW - HOUR / 2) }
+  const failedLink = { before: original.dispatch, after: failed.dispatch, at: iso(NOW - HOUR / 4) }
+  write(b, "dispatch-links.jsonl", [movedLink, failedLink])
+  assert.deepEqual(
+    activeOf().map((r) => r.key),
+    [moved.dispatch],
+  )
+  // 배정이 있으면 연결 순서보다 저장된 시작 결과를 먼저 확인한다.
+  write(b, "dispatch-links.jsonl", [failedLink, movedLink])
+  writeFileSync(
+    join(state(b), "work-assignments.json"),
+    JSON.stringify([{ work_id: "assigned", input_size: { bucket: "small" }, tasks: [], dispatches: [failed.dispatch], failed_dispatches: [failed.dispatch] }]),
+  )
+  assert.deepEqual(
+    activeOf().map((r) => r.key),
+    [moved.dispatch],
+  )
+})
+
+test("메인이 두 번 바뀐 뒤 원래 실행에 연결된 시작 실패가 진행 중 작업을 가리지 않는다", () => {
+  rmSync(join(state(b), "launched-workers", "live1.json"))
+  const original = live("original", NOW - HOUR, "claude", { run: "first-run" })
+  const moved = live("moved-twice", NOW - HOUR / 2, "claude", { run: "current-run" })
+  const failed = live("failed", NOW - HOUR / 4, "claude", { run: "current-run" })
+  write(b, "launch-history.jsonl", [original])
+  write(b, "dispatch-links.jsonl", [
+    { before: original.dispatch, after: "first-move", at: iso(NOW - HOUR / 2 - 1000) },
+    { before: "first-move", after: moved.dispatch, at: iso(NOW - HOUR / 2) },
+    { before: original.dispatch, after: failed.dispatch, at: iso(NOW - HOUR / 4) },
+  ])
+  launched(moved, NOW - 1000)
+  launched(failed)
+  const failedAfterMove = activeOf().map((r) => r.key)
+  const firstMove = { before: original.dispatch, after: "first-move", at: iso(NOW - HOUR / 2 - 1000) }
+  const secondMove = { before: "first-move", after: moved.dispatch, at: iso(NOW - HOUR / 2) }
+  const failedLink = { before: original.dispatch, after: failed.dispatch, at: iso(NOW - HOUR / 2 - 500) }
+  write(b, "dispatch-links.jsonl", [firstMove, failedLink, secondMove])
+  const failedBeforeMove = activeOf().map((r) => r.key)
+  write(b, "dispatch-links.jsonl", [firstMove, secondMove, failedLink])
+  launched({ ...failed, run: "other-run" })
+  const failedInAnotherRun = activeOf().map((r) => r.key)
+  assert.deepEqual({ failedAfterMove, failedBeforeMove, failedInAnotherRun }, { failedAfterMove: [moved.dispatch], failedBeforeMove: [moved.dispatch], failedInAnotherRun: [moved.dispatch] })
 })
 
 test("다시 띄운 작업은 띄우기 기록이 둘 다 남아 있어도 한 줄이고 두 실행의 비용을 한 번씩 더한다", () => {
@@ -1200,6 +1352,40 @@ test("한도로 멈춘 뒤 다른 모델이 이어받은 PR 만 멈출 때까지
     ],
   )
   assert.deepEqual([got.extra_total, got.unknown], [15, 1])
+})
+
+test("여러 번 이어 띄운 실행이 한도로 멈추면 원래 실행의 PR 에 이어받기 비용을 표시한다", () => {
+  const at = weekStart(NOW) + 10 * HOUR
+  const c = onlyAlpha(record("test/alpha", 1, iso(at), {}, [run("original", at - 2 * HOUR, opus, M(1_000_000)), run("replacement", at - HOUR, sol, M(1_000_000))]))
+  const launches = join(state(a), "launched-workers")
+  for (const [dispatch, from] of [
+    ["resumed", "original"],
+    ["resumed-again", "resumed"],
+  ]) {
+    writeFileSync(join(launches, `${dispatch}.json`), JSON.stringify({ dispatch, worktree: join(dir, "wt-alpha"), resumed: { from, session: "s1", at: iso(at - HOUR) } }))
+  }
+  write(a, "limit-stops.jsonl", [{ at: iso(at - HOUR), dispatch: "resumed-again", provider: "claude" }])
+  const handoff = diagnosisJson(snapshot(c), c, a, "this-week").patterns.find((p) => p.id === "limit-handoff")
+  assert.deepEqual(
+    handoff?.tasks.map((t) => [t.pr, t.extra]),
+    [[1, 5]],
+  )
+  write(a, "dispatch-links.jsonl", [
+    { before: "original", after: "resumed", at: iso(at - HOUR) },
+    { before: "resumed", after: "resumed-again", at: iso(at - HOUR) },
+    { before: "original", after: "ordinary-retry", at: iso(at - HOUR) },
+  ])
+  rmSync(join(launches, "resumed.json"))
+  rmSync(join(launches, "resumed-again.json"))
+  const afterCleanup = diagnosisJson(snapshot(c), c, a, "this-week").patterns.find((p) => p.id === "limit-handoff")
+  assert.deepEqual(
+    afterCleanup?.tasks.map((t) => [t.pr, t.extra]),
+    [[1, 5]],
+  )
+  write(a, "launch-history.jsonl", [live("ordinary-retry", at - HOUR, "claude")])
+  write(a, "limit-stops.jsonl", [{ at: iso(at - HOUR), dispatch: "ordinary-retry", provider: "claude" }])
+  const afterRetry = diagnosisJson(snapshot(c), c, a, "this-week").patterns.find((p) => p.id === "limit-handoff")
+  assert.deepEqual(afterRetry?.tasks, [])
 })
 
 test("로컬 테스트 시간은 같은 브랜치에서 첫 실행부터 끝까지 돌린 것만 더한다", () => {
