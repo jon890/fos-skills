@@ -526,6 +526,15 @@ describe("위험한 PR 에만 최신화를 요구하는 큐(--up-to-date-when ri
     assert.deepEqual([a.code, always.merged(), always.head()], [0, true, always.names.merged], both(a))
   })
 
+  test("문서 glob 을 함께 써도 핸들러나 문서 갱신 설정 없이 돈다. always 는 전처럼 옵션 오류로 거절한다", async (t) => {
+    const w = unverified(t)
+    const r = await w.run({}, ...RISKY, "--docs-glob", "docs/**", "1")
+    assert.deepEqual([r.code, w.merged()], [0, true], both(r))
+    const always = unverified(t)
+    const a = await always.run({}, ...RISKY.slice(0, -1), "always", "--docs-glob", "docs/**", "1")
+    assert.deepEqual([a.code, always.merged()], [2, false], both(a))
+  })
+
   test("독립 검증을 요청하지 않은 위험한 PR 은 봇만 바꾼 겹침이어도 기준 브랜치를 합친 뒤 머지한다. 라벨을 읽지 못한 PR 도 같다", async (t) => {
     const byPath = { verification_carry_over: { ...withBot.verification_carry_over, reverify_paths: ["a.ts"] } }
     for (const [queue, labels, why] of [

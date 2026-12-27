@@ -10,7 +10,7 @@ import type { ConfigError } from "../../lib/config.ts"
 export const REJUDGE_LIMIT = 5
 // before-merge 의 base 합치기 요청(종료 코드 11)을 큐 실행 하나에서 PR 마다 따르는 횟수. 넘는 요청이면 보류한다
 export const HOOK_UPDATE_LIMIT = 3
-export const DOCS_ONLY_NOTE = "--docs-glob 은 hooks/after-queue.ts 나 hooks/verify-merged.ts 와 함께 쓴다(--up-to-date-when overlap 과도 쓴다)"
+export const DOCS_ONLY_NOTE = "--docs-glob 은 hooks/after-queue.ts 나 hooks/verify-merged.ts 와 함께 쓴다(--up-to-date-when overlap, risky 와도 쓴다)"
 // 사본 이름(merge-queue-pr<PR>-<pid>)을 찾는 glob `merge-queue-pr[0-9]*-[0-9]*` 와 같다
 export const COPY_NAME = /^merge-queue-pr[0-9].*-[0-9].*$/s
 // 머지 큐가 내는 이벤트다.
