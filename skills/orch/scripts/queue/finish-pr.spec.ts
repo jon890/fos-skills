@@ -1852,10 +1852,32 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
     writeFileSync(spec, "# 지시서\n브랜치: `feat/x`\n## 할 일\n루프를 쓴다(스펙: 새로 쓴다)\n")
     writeFileSync(launch, JSON.stringify({ dispatch: "ctx_old", worktree: c.wt, terminal: null, run: null, spec }))
     hook(c, () => ({ code: 1 }))
-    const r = await c.finish([...COMPLETE, "--board", file])
-    assert.equal(lastLine(r), "FINISH-FAIL", both(r))
+    const real = c.memory.run.bind(c.memory)
+    c.memory.run = (args, call) => {
+      if (args[0] === "-C" && args.slice(-3).join(" ") === "worktree list --porcelain") return { code: 128, stdout: "", stderr: "fatal: 조회 실패", timedOut: false }
+      return real(args, call)
+    }
+    for (const attempt of ["처음", "다시 실행"]) {
+      const r = await c.finish([...COMPLETE, "--board", file])
+      assert.equal(lastLine(r), "FINISH-FAIL", both(r))
+      assert.equal(existsSync(c.wt), false)
+      assert.deepEqual(JSON.parse(readFileSync(file, "utf8")).items, items, attempt)
+    }
+  })
+
+  test("실행 기록의 지시서를 읽지 못해도 워크트리를 정리하고 배포 뒤 처리를 실행한다", async (t) => {
+    const c = setup(t)
+    const spec = join(c.tmp, "old-launch-spec.md")
+    const launch = join(c.repo, ".orch/state/launched-workers/ctx_old.json")
+    const event = join(c.tmp, "event.jsonl")
+    mkdirSync(dirname(launch), { recursive: true })
+    mkdirSync(spec)
+    writeFileSync(launch, JSON.stringify({ dispatch: "ctx_old", branch: "feat/x", worktree: c.wt, terminal: null, run: null, spec }))
+    hook(c, recorder(event))
+    const r = await c.finish(COMPLETE)
+    assert.equal(lastLine(r), "FINISH-DONE", both(r))
     assert.equal(existsSync(c.wt), false)
-    assert.deepEqual(JSON.parse(readFileSync(file, "utf8")).items, items)
+    assert.equal(inputs(event).length, 1)
   })
 
   test("워크트리가 사라져도 로컬 브랜치가 남았으면 정리를 끝난 것으로 보지 않고 산출물을 남긴다", async (t) => {

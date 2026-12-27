@@ -169,7 +169,7 @@ import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts
 import { gitBin } from "../lib/git.ts"
 import { mergeNotice } from "../core/merge-notice.ts"
 import { recordRouting } from "../lib/usage/routing-log.ts"
-import { existsSync, realpathSync, unlinkSync } from "node:fs"
+import { existsSync, readFileSync, realpathSync, unlinkSync } from "node:fs"
 import { basename, dirname, isAbsolute, join } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
 import { fileURLToPath } from "node:url"
@@ -211,7 +211,8 @@ import { github } from "../lib/github/port.ts"
 import { outside } from "../lib/github/outside.ts"
 import { mainCheckout, repoArgProblem } from "../lib/git.ts"
 import { pollSeconds } from "../lib/github/gh-budget.ts"
-import { featureBranch } from "../lib/pr/feature-evidence.ts"
+import { featureBranch, featureLoopRequested } from "../lib/pr/feature-evidence.ts"
+import { allLaunches } from "../lib/launch/launched.ts"
 import { pathOf, requireMigrated } from "../lib/paths.ts"
 import { restReleasing } from "../lib/state-layout.ts"
 import { peekFollowups } from "../lib/advance/followups.ts"
@@ -512,6 +513,29 @@ function localBranchExists(repo: string, branch: string): boolean | undefined {
   const listed = git(repo, ["for-each-ref", "--format=%(refname)", ref])
   if (listed.code !== 0 || listed.timedOut || listed.stderr.trim()) return undefined
   return listed.stdout.split("\n").includes(ref)
+}
+
+// 훅이 실패했을 때 보드를 닫아도 되는지 정리 전에 확인한다. 기능 PR 인지 모르면 보드를 남긴다
+function holdBoardOnHookFailure(args: Args, repo: string, branch: string, worktree: string | null | undefined): boolean {
+  if (worktree === undefined) return true
+  try {
+    if (featureBranch(repo, branch, args.specsDir ?? undefined)) return true
+    // 옛 실행 기록에 브랜치가 없다. 재실행 때는 워크트리가 이미 없을 수 있어 지시서에 적힌 브랜치를 본다
+    return allLaunches(repo).some((launch) => {
+      if (launch.branch || !launch.spec || (worktree && launch.worktree !== worktree)) return false
+      let spec: string
+      try {
+        spec = readFileSync(launch.spec, "utf8")
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return false
+        throw error
+      }
+      return branchesOf(spec).includes(branch) && featureLoopRequested(spec)
+    })
+  } catch (error) {
+    log(`기능 PR 인지 확인하지 못했다: ${oneLine((error as Error).message)}`)
+    return true
+  }
 }
 
 // 정리 스크립트를 돌려 그 브랜치의 워크트리와 로컬 브랜치가 사라질 때까지 다시 시도한다. 사라졌으면 true.
@@ -1093,8 +1117,7 @@ async function finish(args: Args, repo: string): Promise<number> {
   if (worktree === undefined) log(`notify: ${branch} 의 워크트리를 조회하지 못해 worker 에게 머지를 알리지 못했다`)
   const ended = worktree ? await tellMerged(args, worktree, merge) : null
   await recordRouting(repo, Number(args.pr), "merged")
-  // 옛 실행 기록은 워크트리 경로로 기능 지시서를 찾으므로 워크트리가 있을 때 판정한다
-  const feature = !merged.fork && boardProblem === null && (worktree === undefined || featureBranch(repo, branch, args.specsDir ?? undefined))
+  const holdBoard = !merged.fork && boardProblem === null && holdBoardOnHookFailure(args, repo, branch, worktree)
   const problems: string[] = []
   let handoffProblem = false
   // 워크트리는 배포를 기다리기 전에 지운다. 배포 브랜치에 연달아 머지하면 배포 확인이 길어져 머지된 워크트리가 한 시간 넘게 남았다(2026-11-04).
@@ -1427,7 +1450,7 @@ async function finish(args: Args, repo: string): Promise<number> {
       out("HOOK-FAIL after-deploy error")
       problems.push("after-deploy 핸들러가 실패했다")
     }
-    if (!deployed || handoffProblem || (feature && problems.length > 0)) return fail(problems.join("; "))
+    if (!deployed || handoffProblem || (holdBoard && problems.length > 0)) return fail(problems.join("; "))
 
     if (item) {
       // after-deploy 가 도는 동안 바뀐 보드와 제외 기록을 다시 읽고 나서 닫는다
