@@ -749,6 +749,14 @@ async function lookup(argv: string[]): Promise<number> {
           }
           throw e
         }
+        // 다시 정할 예약이 없어도 정리된 예약이 가리키던 파일은 옮길 수 있다. 옛 예약을 하나로 정할 수 없으면 파일은 그대로 둔다
+        if (!previous && target.again) {
+          try {
+            previous = ownReservation(removed, target.branch, target.module, own, true)
+          } catch (e) {
+            if (!(e instanceof ReserveRejected)) throw e
+          }
+        }
         chosen = picked
       }
       // --prune 은 형식이 틀린 예약만 있어도 다시 써서 뺀다(머리 주석의 PRUNED-INVALID)

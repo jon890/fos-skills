@@ -1789,6 +1789,33 @@ describe("ADR 예약", () => {
     assert.equal(existsSync(join(repo, activePath)), false)
   })
 
+  test("유일한 옛 예약이 머지로 정리돼도 기준 브랜치에 없는 SQL 은 새 경로로 옮긴다", async () => {
+    renameSetup()
+    github({ heads: { "feat-a": prs({ state: "MERGED", mergedAt: LATER, closedAt: LATER }) } })
+    git(["add", v3])
+    git(["commit", "-qm", "migration"])
+    const done = await reserve(again, { cwd: repo })
+    assert.equal(ok(done), `PRUNED api V3 feat-a\nRESERVED api V5 ${v5} new V3\nRENAMED ${v3} ${v5}\n`)
+    assert.equal(reservations().find((r) => r.branch === "feat-a")?.path, v5)
+    assert.equal(git(["ls-files", "--", v3, v5]), `${v5}\n`)
+    assert.equal(existsSync(join(repo, v3)), false)
+    assert.equal(readFileSync(join(repo, v5), "utf8"), "-- V3__add_index\n")
+  })
+
+  test("정리된 예약이 여럿이고 설명도 다르면 새 번호만 받고 옛 파일을 옮기지 않는다", async () => {
+    checkoutAtHead("feat-a")
+    const oldPaths = ["db/api/V3__first.sql", "db/api/V4__second.sql"]
+    seed([
+      { ...entry("feat-a", "V3", OLD), name: "first", path: oldPaths[0] },
+      { ...entry("feat-a", "V4", OLD), name: "second", path: oldPaths[1] },
+    ])
+    github({ heads: { "feat-a": prs({ state: "MERGED", mergedAt: LATER, closedAt: LATER }) } })
+    for (const path of oldPaths) write(join(repo, path), "select 1;\n")
+    const out = ok(await reserve(again, { cwd: repo }))
+    assert.ok(out.startsWith(`PRUNED api V3 feat-a\nPRUNED api V4 feat-a\nRESERVED api V3 ${v3}\nRENAME-NONE `), out)
+    for (const path of oldPaths) assert.equal(existsSync(join(repo, path)), true)
+  })
+
   for (const javaDir of ["없는", "있는"]) {
     test(`Java 폴더가 ${javaDir} 상태에서 SQL 예약을 Java 로 바꾸면 SQL 파일은 두고 새 예약만 저장한다`, async () => {
       renameSetup()
@@ -1796,7 +1823,9 @@ describe("ADR 예약", () => {
       if (javaDir === "있는") mkdirSync(join(repo, "src/java"), { recursive: true })
       const done = await reserve([...again, "--name", "Backfill", "--kind", "java"], { cwd: repo })
       const newPath = "src/java/V5__Backfill.java"
-      assert.match(ok(done), new RegExp(`^RESERVED api V5 ${newPath} new V3\\nRENAME-NONE .*확장자`))
+      const out = ok(done)
+      assert.match(out, new RegExp(`^RESERVED api V5 ${newPath} new V3\\nRENAME-NONE .*확장자`))
+      assert.match(out, /다음: RESERVED 줄의 경로에 새 종류의 파일을 만든다/)
       assert.equal(reservations().find((r) => r.branch === "feat-a")?.path, newPath)
       assert.equal(readFileSync(join(repo, v3), "utf8"), "-- V3__add_index\n")
       assert.equal(existsSync(join(repo, newPath)), false)
