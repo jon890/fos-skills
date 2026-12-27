@@ -16,6 +16,7 @@ import {
   has,
   hook,
   idleShell,
+  inWorld,
   lacks,
   mergedWorkerWithTerminal,
   remoteBranches,
@@ -25,6 +26,7 @@ import {
   worktree,
   type Row,
 } from "../../tests/fixtures/cleanup-sweep.ts"
+import { withOrphanLock } from "../lib/cleanup/orphan-record.ts"
 import { tagFirst } from "../../tests/helpers/tag-first-git.ts"
 
 type TakeOver = { row?: Row; entry?: Row; child?: boolean; otherRun?: boolean; command?: string }
@@ -194,6 +196,17 @@ describe("before-cleanup 과 after-cleanup 이벤트", () => {
     assert.equal(inputs.length, 1, JSON.stringify(inputs))
     assert.deepEqual(inputs[0].removed, [])
     assert.deepEqual(inputs[0].skipped, [])
+  })
+
+  // 이벤트는 정리 한 번에 하나다. 주인 없는 것의 잠금을 얻었는지와 상관없다
+  test("다른 정리가 주인 없는 것의 잠금을 쥐고 있어도 after-cleanup 을 빈 목록으로 한 번 낸다", async () => {
+    hook("after-cleanup", 0)
+    const out = await inWorld(() => withOrphanLock(fx.repo, () => runSweep(["--orphans", "--apply"])))
+    has(out!.value, "주인 없음 건너뜀: 다른 실행이 판정하고 있다")
+    assert.deepEqual(
+      hookInputs("after-cleanup").map(({ removed, skipped }) => [removed, skipped]),
+      [[[], []]],
+    )
   })
 
   test("after-cleanup 이 실패해도 종료 코드는 0 이다", async () => {

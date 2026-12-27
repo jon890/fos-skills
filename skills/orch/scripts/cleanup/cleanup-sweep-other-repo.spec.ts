@@ -11,7 +11,7 @@ import { OrcaRuns } from "../../tests/fixtures/orca-runs.ts"
 import { orphanGit } from "../../tests/fixtures/orphan-git.ts"
 import { ProcessTable } from "../../tests/fixtures/process-table.ts"
 import { ageOrphans, ageTemps, answerNotPushed, beforeConfirm, commitIn, orphanConfig, plainTemp } from "../../tests/fixtures/temp-worktrees.ts"
-import { loadEntries } from "../lib/cleanup/orphan-record.ts"
+import { loadEntries, withOrphanLock } from "../lib/cleanup/orphan-record.ts"
 import { loopFile, registerRun } from "../lib/coordinator/loop.ts"
 import { sendRemovedNotice } from "../lib/cleanup/orphan-removed.ts"
 import { saveText } from "../lib/fs.ts"
@@ -398,6 +398,19 @@ describe("루프가 꺼진 저장소의 삭제", () => {
     )
     renameSync(aside, moved)
     assert.equal(git("-C", moved, "rev-parse", "--abbrev-ref", "HEAD"), "moved")
+  })
+
+  test("지운 것이 없으면 after-cleanup 을 내지 않는다. 다른 정리가 잠금을 쥐고 있을 때도 같다", async () => {
+    hook("after-cleanup", 0)
+    const called: unknown[] = []
+    fx.hooks.set([...fx.hooks.keys()].at(-1)!, (input) => (called.push(input), { code: 0, stdout: "" }))
+    const path = merged("done")
+    await planned(path)
+    const out = await inWorld(() => withOrphanLock(fx.repo, () => sweep()))
+    has(out!.value, "다른 실행이 판정하고 있다")
+    assert.deepEqual(called, [])
+    await sweep()
+    assert.equal(called.length, 1)
   })
 
   test("remove-worktree 의 --other-repo 는 다른 저장소를 맡은 루프가 부르지 않으면 거절한다", async () => {
