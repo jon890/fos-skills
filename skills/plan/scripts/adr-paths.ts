@@ -3,11 +3,12 @@
 // adr-docs.ts 와 작성 훅(hooks/adr-write.ts)이 함께 쓴다. 훅은 편집마다 돌고 대부분 여기서 끝난다.
 // 그래서 이 파일은 다른 파일을 import 하지 않는다. 이름의 꼴은 adr-docs.ts 머리 주석 「ADR 파일」 에 있다.
 
-export type AdrKind = "number" | "date" | "area"
+export type AdrKind = "number" | "prefixed-number" | "date" | "area"
 export type AdrName = { kind: AdrKind; id: string; date?: string }
 
 const DATE_NAME = /^ADR-(\d{8})-(.+)\.md$/
-const AREA_NAME = /^(ADR-[A-Za-z]*\d+)-.+\.md$/
+const AREA_NAME = /^(ADR-[A-Za-z]+\d+)-.+\.md$/
+const PREFIXED_NUMBER_NAME = /^(ADR-\d+)-.+\.md$/
 const NUMBER_NAME = /^(\d{3,})-.+\.md$/
 
 export function parseAdrName(name: string): AdrName | null {
@@ -15,6 +16,8 @@ export function parseAdrName(name: string): AdrName | null {
   if (m) return { kind: "date", id: `ADR-${m[1]} / ${m[2]}`, date: `ADR-${m[1]}` }
   m = AREA_NAME.exec(name)
   if (m) return { kind: "area", id: m[1] }
+  m = PREFIXED_NUMBER_NAME.exec(name)
+  if (m) return { kind: "prefixed-number", id: m[1] }
   m = NUMBER_NAME.exec(name)
   if (m) return { kind: "number", id: `ADR-${m[1]}` }
   return null

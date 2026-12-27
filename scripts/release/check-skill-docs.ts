@@ -18,6 +18,7 @@ import { checkChanges, currentVersion, isFixOnly, matchesLog, MAX_SECTIONS, unit
 import { isFile, skillDirs, sortedChildren, sourcePath } from "../lib/skill_paths.ts"
 import { lineKinds } from "../../modules/kit/code-fence.ts"
 import { isMain } from "../../modules/kit/is-main.ts"
+import { skillName } from "../../modules/kit/skill-name.ts"
 
 const ROOT = join(import.meta.dirname, "..", "..")
 export const README_SECTIONS = ["이럴 때 쓴다", "사용 예시", "받는 것", "함께 쓰는 스킬"]
@@ -113,16 +114,23 @@ export function checkChangelog(name: string, text: string, skillVersion: string 
   return problems
 }
 
+function documentationUnit(root: string, name: string): string {
+  return unitDirs(root).find((dir) => basename(dir) === name && !isFile(join(dir, "SKILL.md"))) ?? sourcePath(root, name)
+}
+
 export function checkSkill(name: string, root: string = ROOT): string[] {
-  const unit = unitDirs(root).find((dir) => basename(dir) === name && !isFile(join(dir, "SKILL.md")))
-  const skillDir = unit ?? sourcePath(root, name)
-  const version = unit ? null : (SKILL_VERSION.exec(pyReadText(join(skillDir, "SKILL.md")))?.[1] ?? "")
+  const skillDir = documentationUnit(root, name)
+  const folder = basename(skillDir)
+  const skillFile = join(skillDir, "SKILL.md")
+  const markdown = isFile(skillFile) ? pyReadText(skillFile) : null
+  const version = markdown === null ? null : (SKILL_VERSION.exec(markdown)?.[1] ?? "")
+  const title = markdown === null ? folder : (skillName(markdown) ?? folder)
   const readme = pyReadText(join(skillDir, "README.md"))
   const changelog = pyReadText(join(skillDir, "CHANGELOG.md"))
   return [
-    ...checkReadme(name, readme).map((problem) => `${name}/README.md: ${problem}`),
+    ...checkReadme(title, readme).map((problem) => `${name}/README.md: ${problem}`),
     ...readmeFiles(skillDir).flatMap((file) => checkReadmeSymbols(pyReadText(join(skillDir, file))).map((problem) => `${name}/${file}: ${problem}`)),
-    ...checkChangelog(name, changelog, version).map((problem) => `${name}/CHANGELOG.md: ${problem}`),
+    ...checkChangelog(folder, changelog, version).map((problem) => `${name}/CHANGELOG.md: ${problem}`),
   ]
 }
 
@@ -133,13 +141,15 @@ export function skillNames(root: string = ROOT): string[] {
 
 export function main(argv: string[], root: string = ROOT): number {
   let problems: string[]
+  let folders: string[]
   try {
+    folders = argv.map((name) => basename(documentationUnit(root, name)))
     problems = (argv.length > 0 ? argv : skillNames(root)).flatMap((name) => checkSkill(name, root))
   } catch (error) {
     process.stderr.write(`check-skill-docs: ${(error as Error).message}\n`)
     return 1
   }
-  problems.push(...checkChanges(root).filter((problem) => argv.length === 0 || argv.some((name) => problem.includes(`/${name}/changes/`))))
+  problems.push(...checkChanges(root).filter((problem) => folders.length === 0 || folders.some((folder) => problem.includes(`/${folder}/changes/`))))
   for (const problem of problems) process.stdout.write(`${problem}\n`)
   return problems.length > 0 ? 1 : 0
 }

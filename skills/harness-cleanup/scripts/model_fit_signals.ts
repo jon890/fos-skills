@@ -19,6 +19,7 @@
 import { readdirSync } from "node:fs"
 import { isMain, readTextReplace, write } from "./io.ts"
 import { pyLen, pyPathCompare, pyStrip } from "../../../modules/kit/py.ts"
+import { skillName } from "../../../modules/kit/skill-name.ts"
 import { isDir, isFile, pathName, pjoin, pyPath, pyRepr, pyre, walk } from "./pylike.ts"
 
 const SIGNALS: Record<string, RegExp> = {
@@ -33,8 +34,8 @@ const SKIP_FILES = new Set(["README.md", "CHANGELOG.md"])
 const SKIP_DIRS = new Set(["tests", "node_modules"])
 const DESCRIPTION = pyre(/(?<![^\n])description:\s*\|?\s*\n?(.*?)\n(?:metadata|---|[\p{L}\p{N}_-]+:)/su)
 
-function descriptionLength(skillMd: string): number {
-  const match = DESCRIPTION.exec(readTextReplace(skillMd))
+function descriptionLength(markdown: string): number {
+  const match = DESCRIPTION.exec(markdown)
   return match ? pyLen(pyStrip(match[1])) : 0
 }
 
@@ -75,7 +76,8 @@ export function main(argv: string[]): number {
     for (const skillDir of skillDirs) {
       const [lines, counts] = count(skillDir)
       const rates = ["굵은강조", "실측사례"].map((key) => Math.floor((counts[key] * 1000) / Math.max(lines, 1)))
-      const row = [pathName(skillDir), lines, descriptionLength(pjoin(skillDir, "SKILL.md")), ...Object.values(counts), ...rates]
+      const markdown = readTextReplace(pjoin(skillDir, "SKILL.md"))
+      const row = [skillName(markdown) ?? pathName(skillDir), lines, descriptionLength(markdown), ...Object.values(counts), ...rates]
       out += `${row.join("\t")}\n`
     }
   }

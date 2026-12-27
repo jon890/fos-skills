@@ -65,8 +65,12 @@ type Event = [string, Record<string, any>]
 type Meta = { cwd: string | null; model: string | null; first_user: string | null; session: string | null }
 type Invocation = Record<string, any>
 
-// `fos-skills:plan` 처럼 플러그인 접두사가 붙은 이름을 스킬 이름만 남긴다
-const norm = (name: string): string => pyStrip(name).split(":").at(-1)!
+// 플러그인 접두사를 떼고 foreman 의 옛 이름으로 남은 기록도 같은 이름으로 센다
+function norm(name: string): string {
+  const qualified = pyStrip(name)
+  if (qualified === "orch" || qualified === "fos-skills:orch") return "foreman"
+  return qualified.split(":").at(-1)!
+}
 
 const isDict = (c: unknown): c is Record<string, any> => typeof c === "object" && c !== null && !Array.isArray(c)
 

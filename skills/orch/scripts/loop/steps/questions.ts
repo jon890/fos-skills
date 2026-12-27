@@ -2,6 +2,7 @@
 //     알릴 줄마다 QUESTION 이나 REMINDER 줄을 로그에 쓴다. 기술 질문의 REMINDER 는 worker-question 이벤트를 내고, Run 메시지는 미답변 질문 묶음의 UNANSWERED 가 맡는다.
 //     사용자 결정 재알림은 로그만 남기고 decision-pending 의 중복 억제를 따른다.
 //     새 질문(QUESTION)은 루프가 별도 메시지로 보내지 않는다. Orca 가 원래 question 메시지로 코디네이터를 깨운다
+//     답변 여부를 확인하지 못한 질문은 QUESTION-UNVERIFIED 로 한 번 알리고 정체 확인에서도 기다리는 worker 로 본다.
 //     틱의 worker 목록과 완료 보고를 먼저 읽는다. 끝난 dispatch 의 질문은 답변 메일함 조회와 재알림에서 뺀다.
 //     닫힌 질문(lib/coordinator/questions.ts 의 「닫힌 질문」)의 REMINDER 는 내지 않고, 처음 닫힌 것으로 판정한 틱에 `REMINDER-SKIP <id>: <근거>` 를 로그에 한 번 쓴다
 //     한도 기록이 살아 있는 dispatch 의 Orca 멈춤 경보(lib/coordinator/questions.ts 의 「한도에 걸린 dispatch」)는 질문에서 빠지고,
@@ -18,6 +19,7 @@ import { stateFile } from "../../lib/state-layout.ts"
 import { shQuote } from "../../lib/py.ts"
 import { closedReason, notifyQuestion, poll, pruneSharedClosed, readClosed, shareClosedQuestion, writeClosed } from "../../lib/coordinator/questions.ts"
 import type { ClosedLookup, QuestionLookup } from "../../lib/coordinator/questions.ts"
+import { sendNotice } from "../../lib/coordinator/run-notice.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import { reporter } from "./errors.ts"
 import { completionMessages } from "../completion-watch.ts"
@@ -77,6 +79,7 @@ export async function checkQuestions(ctx: StepContext, _state: StepState): Promi
       continue
     }
     let notices: ReturnType<typeof poll>["notices"] = []
+    let unverified: ReturnType<typeof poll>["unverified"] = []
     const rows = rowsOf(run, ctx.lookup)
     try {
       for (const [id, reason] of Object.entries(closed[run] ?? {})) share(run, id, reason)
@@ -88,8 +91,18 @@ export async function checkQuestions(ctx: StepContext, _state: StepState): Promi
         // 완료 조회 실패로 질문 확인까지 멈추지 않는다. 완료 보고 단계가 자기 오류를 기록한다.
         log(`orch-loop: 질문에서 완료 보고를 읽지 못했다: ${oneLine(e)}`)
       }
-      const polled = poll(run, stateFile(ctx.repo, "questions-seen.json"), Date.now() / 1000, REMIND_AFTER_SEC, { rows, done, tasks })
+      const polled = poll(run, stateFile(ctx.repo, "questions-seen.json"), Date.now() / 1000, REMIND_AFTER_SEC, { rows, done, tasks }, (notice) => {
+        try {
+          sendNotice("QUESTION-UNVERIFIED", null, notice, run, ctx.repo)
+          log(`QUESTION-UNVERIFIED ${notice}`)
+          return true
+        } catch (e) {
+          log(`orch-loop: 답변 여부를 확인하지 못했다는 알림을 보내지 못했다: ${oneLine(e)}`)
+          return false
+        }
+      })
       notices = polled.notices
+      unverified = polled.unverified
       for (const skipped of polled.limited) {
         if (skipped.until !== null) {
           try {
@@ -104,7 +117,6 @@ export async function checkQuestions(ctx: StepContext, _state: StepState): Promi
       }
       pendingDecisions.set(run, polled.pending)
       acknowledged.set(run, polled.acknowledged)
-      waiting.set(run, askers(polled.pending))
       report("questions", null, { run })
       // 미답변 목록에서 빠진 질문의 기록은 지운다
       const pendingIds = new Set(polled.pending.map((m) => String(m.id)))
@@ -152,7 +164,7 @@ export async function checkQuestions(ctx: StepContext, _state: StepState): Promi
     if (pending) {
       const open = pending.filter((message) => !closed[run]?.[String(message.id)])
       pendingDecisions.set(run, open)
-      waiting.set(run, askers(open))
+      waiting.set(run, askers([...open, ...unverified]))
     }
   }
   try {

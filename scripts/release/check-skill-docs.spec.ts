@@ -17,7 +17,7 @@ const README = (name: string) =>
 const CHANGELOG = (name: string) =>
   `# CHANGELOG: ${name}\n\n## 2.1.0 (2026-10-25)\n\n- 새 명령을 더했다\n- 호환성: 옛 옵션을 지웠다\n\n## 2.0.0 (2026-10-20)\n\n- 단계를 줄였다\n\n## 1.0.0 (2026-10-01)\n\n- 처음 만들었다\n`
 
-const SKILL_MD = '---\nname: x\nmetadata:\n  version: "2.1.0"\n---\n'
+const SKILL_MD = '---\nmetadata:\n  version: "2.1.0"\n---\n'
 
 function write(root: string, path: string, text: string): void {
   const target = join(root, path)
@@ -55,6 +55,18 @@ describe("check-skill-docs 명령", () => {
     const done = check(fixture(t))
     assert.equal(done.stdout, "")
     assert.equal(done.code, 0, done.stderr)
+  })
+
+  test("이름을 바꿔도 두 이름으로 같은 README 와 변경 이력 조각을 검사한다", (t) => {
+    const root = fixture(t)
+    write(root, "skills/demo/SKILL.md", SKILL_MD.replace("metadata:", 'name: "renamed"\nmetadata:'))
+    write(root, "skills/demo/README.md", README("renamed"))
+    assert.equal(check(root).code, 0)
+    assert.equal(check(root, ["renamed"]).code, 0)
+    write(root, "skills/demo/changes/bad.md", "# 제목\n")
+    const old = check(root, ["demo"])
+    assert.match(old.stdout, /skills\/demo\/changes\/bad\.md/)
+    assert.deepEqual(check(root, ["renamed"]), old)
   })
 
   test("위반은 스킬 이름과 파일, 조각은 저장소 상대 경로로 한 줄씩 내고 1 이다", (t) => {

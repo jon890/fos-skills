@@ -172,7 +172,7 @@ CI 는 PR 과 main push 에서 돌아요. 각 shard 가 `node scripts/run-tests.
 - PR 은 draft 없이 main 으로 열어요.
 - CI 의 `Tests` job 이 통과해야 머지해요.
 - CI 는 PR 이 더한 커밋의 메일도 검사해요. 올리기 전에 `node scripts/repo-checks/author-mail.ts origin/main HEAD` 로 확인할 수 있어요.
-- orch 를 쓰면 이 저장소의 고유 규칙은 각자의 `.orch/overlay.md` 에 둬요. git 이 추적하지 않고, 적는 법은 [오버레이 양식](../skills/orch/templates/overlay.md)에 있어요.
+- foreman 을 쓰면 이 저장소의 고유 규칙은 각자의 `.orch/overlay.md` 에 둬요. git 이 추적하지 않고, 적는 법은 [오버레이 양식](../skills/orch/templates/overlay.md)에 있어요.
 - 루트 README, `docs/`, 스킬 README 가 지금 동작과 어긋났으면 저장소 스킬 [`docs-refresh`](../.claude/skills/docs-refresh/SKILL.md) 로 고쳐 문서 PR 을 올려요. 플러그인에 넣지 않고 이 저장소에서만 떠요.
 
 ## 고치는 동안
@@ -238,7 +238,7 @@ node scripts/repo-checks/runtime-policy.ts --pending
   - `orch` 하나를 허용한 것은 사용자 결정(2026-11-04)이에요. 이 플러그인만 쓰는 이름이라 겹치지 않아요. 근거는 [orch-cli 스펙](features/orch/orch-cli/spec.md)의 DECISION4 에 있어요.
 
 `extensions/work-board/` 는 작업 현황 창 `/board` 를 그리는 mod 예요.
-orch 스킬이 보드를 고치는 `extensions/work-board/bin/board.ts` 도 여기 있어요. 동작은 [`extensions/work-board/README.md`](../extensions/work-board/README.md) 에 있어요.
+foreman 이 보드를 고치는 `extensions/work-board/bin/board.ts` 도 여기 있어요. 동작은 [`extensions/work-board/README.md`](../extensions/work-board/README.md) 에 있어요.
 
 `scripts/` 에는 이 저장소를 관리하는 명령과, 어느 스킬도 소유하지 않는 검사기를 둬요.
 명령은 `node scripts/<이름>.ts` 로 불러요. 옵션과 종료 코드는 각 파일 맨 위 설명에 있어요.
@@ -332,6 +332,7 @@ node scripts/docs/render-board-shots.ts
 
 - `.claude-plugin/plugin.json` 의 `skills` 배열
 - `.codex-plugin/plugin.json` 의 `skills` 배열. Codex 에는 완료 보고와 기다리는 중 턴 종료를 검사하는 훅만 등록해요(이유는 `scripts/repo-checks/plugin-manifest.spec.ts` 머리 주석에 있어요)
+- Claude Code 의 기존 `/fos-skills:orch` 호출을 이어 주는 `extensions/orch-compat/` 는 Claude Code 매니페스트에만 등록해요. Codex 는 `skills/orch/` 에 있는 foreman 본체를 읽어요.
 - 루트 README 의 스킬 목록 표
 - 팀에도 내보낼 스킬이면 `scripts/team-export/export-to-team.ts` 의 `SHARED_SKILLS`
 - 처음 `.ts` 를 두는 폴더면 `tsconfig.json` 의 `include`. 빠뜨리면 타입 검사 없이 지나가요
@@ -390,7 +391,7 @@ node scripts/docs/render-board-shots.ts
 실행 절차는 `SKILL.md`, 스크립트 동작은 각 파일의 docstring 과 `--help` 가 소유해요. README 에 한 벌 더 두면 한쪽만 고쳐져요.
 테스트 실행 명령은 이 문서의 "테스트" 에 둬요.
 
-## orch 의 글을 둘 자리
+## foreman 의 글을 둘 자리
 
 같은 내용을 두 곳에 두지 않게 자리마다 맡는 것을 나눠요. 경로는 `skills/orch/` 기준이에요.
 

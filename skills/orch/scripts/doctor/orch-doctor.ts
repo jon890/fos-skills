@@ -347,7 +347,7 @@ import type { Runner } from "../lib/proc.ts"
 import { shQuote } from "../lib/py.ts"
 import { ownerNotice } from "../lib/coordinator/run-guidance.ts"
 import { checkWorkerOrch } from "../lib/launch/worker-path.ts"
-import { ageSeconds, closedReason, snapshot } from "../lib/coordinator/questions.ts"
+import { ageSeconds, closedReason, snapshot, unverifiedNotice } from "../lib/coordinator/questions.ts"
 import { waiterPids as findWaiters } from "../lib/coordinator/waiters.ts"
 import { missingRowKeys, workerRows } from "../lib/worker/workers.ts"
 import { orcaJson } from "../lib/orca.ts"
@@ -1297,7 +1297,10 @@ function checkQuestions(runId: string | null, repo: string): Checked & { pending
   found.pending = found.pending.filter((m) => !closedReason(m, found.run, repo, lookup))
   const overdue = found.pending.filter((m) => ageSeconds(m, now) >= OVERDUE_SEC)
   return {
-    lines: overdue.map((m) => `UNANSWERED ${String(m.id)} 10분 이상 답이 없다 (Run ${found.run})`),
+    lines: [
+      ...overdue.map((m) => `UNANSWERED ${String(m.id)} 10분 이상 답이 없다 (Run ${found.run})`),
+      ...found.unverified.filter((m) => !closedReason(m, found.run, repo, lookup)).map((m) => `QUESTION-UNVERIFIED ${unverifiedNotice(m)}`),
+    ],
     code: overdue.length > 0 ? 1 : 0,
     pending: found.pending.map((m) => String(m.id)),
   }

@@ -3,7 +3,7 @@
 // --apply 를 주면 SKILL.md 와 CHANGELOG 를 고친다. 기본은 미리보기다.
 
 import { readdirSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 import { parseArgs } from "node:util"
 import { pyReadText } from "../../modules/kit/py.ts"
 import { checkChangelog } from "./check-skill-docs.ts"
@@ -45,7 +45,7 @@ export function planBump(root: string, name: string, options: BumpOptions): Bump
         .sort()
     : []
   const skillMd = skillText.replace(SKILL_VERSION_LINE, (_all, before: string, _old: string, after: string) => before + to + after)
-  for (const problem of checkChangelog(name, changelog, to)) problems.push(`${name}/CHANGELOG.md: ${problem}`)
+  for (const problem of checkChangelog(basename(dir), changelog, to)) problems.push(`${name}/CHANGELOG.md: ${problem}`)
   return { from, to, skillMd, changelog, pending, problems }
 }
 

@@ -49,7 +49,7 @@ const MAIN_WAIT_MS = 300_000
 const POLL_MS = 5_000
 const PROBE_TIMEOUT_MS = 15_000
 const START_PROMPT = [
-  "이 저장소의 메인 코디네이터를 맡고 orch 스킬을 읽는다.",
+  "이 저장소의 메인 코디네이터를 맡고 foreman 스킬을 읽는다.",
   "orca orchestration run-current 로 이 세션의 Run 을 확인한다. 세션 시작 훅이 이전 Run 에 묶었으면 그 Run 을 쓰고, 비었으면 orca orchestration run-create 로 만든다.",
   "그 Run 으로 orch loop start --run <Run> 을 부른다. MAIN-EXISTS 가 나오면 넘겨받지 않고 멈춘다.",
   "이어받은 worker 와 열린 요청을 처리한다. 할 일이 없으면 턴을 끝내고 다음 요청을 기다린다.",
