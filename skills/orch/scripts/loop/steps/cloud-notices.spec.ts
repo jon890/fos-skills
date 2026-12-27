@@ -2448,8 +2448,8 @@ const targets = () => resent.map(({ argv }) => argv.at(-1))
 const closedFails = () => void (onList = (count) => void (count === 2 && world.github.failNext("pulls.list", { kind: "exit", code: 1, stderr: "HTTP 502" })))
 
 // 이번 틱의 CI 판정을 그대로 준다. CI 감시가 규칙을 읽지 못해 앞 판정을 옮긴 틱을 만든다
-const judged = (state: CiEntry["state"], { head = HEADS[0], stale = true } = {}) =>
-  run("all", [], [readOpenPrs, findCloudPrs, async () => ({ ci: { 3: { head, state } }, ciNames: new Map([[3, ["test"]]]), ciStale: new Set(stale ? [3] : []) }), notifyClouds])
+const judged = (state: CiEntry["state"], { head = HEADS[0], stale = true, names = ["test"] }: { head?: string; stale?: boolean; names?: string[] } = {}) =>
+  run("all", [], [readOpenPrs, findCloudPrs, async () => ({ ci: { 3: { head, state } }, ciNames: new Map([[3, names]]), ciStale: new Set(stale ? [3] : []) }), notifyClouds])
 
 test("사라진 PR 의 상태를 읽지 못한 틱에도 뒤 작업의 첫 CI 결과를 알리고, 읽은 틱에 닫혔다고 알린다", async () => {
   seed({ state: "pr-open", pr: 3 })
@@ -2598,6 +2598,41 @@ test("옮겨 쓴 첫 CI 실패는 규칙을 기다리는 동안 알리지 않고
   assert.doesNotMatch(sent[0].body, /세션에 고치라고 보냈다/)
   await judged("failed", { stale: false })
   assert.deepEqual([resent.length, kinds()], [0, ["CLOUD-PR-CI"]])
+})
+
+test("상한으로 알린 뒤 60분이 지나도 같은 체크는 세션에 보내지 않고, 체크가 바뀌면 보낸다", async () => {
+  seed({ state: "pr-open", pr: 3, prAt: Date.now(), notified: { start: true } })
+  prs = failing(HEADS[0])
+  await judged("failed")
+  pass(60)
+  await judged("failed")
+  assert.match(sent[0].body, /클라우드 세션에 보내지 않았다: 필수 체크 규칙을 읽지 못했다/)
+  pass(61)
+  await judged("failed", { stale: false })
+  assert.deepEqual([resent.length, kinds()], [0, ["CLOUD-PR-CI"]], "같은 체크는 60분이 지나도 세션에 보내지 않는다")
+  prs = [pr(3, { headRefOid: HEADS[0], statusCheckRollup: [check("FAILURE", "lint")] })]
+  await judged("failed", { stale: false, names: ["lint"] })
+  assert.equal(resent.length, 1)
+  assert.match(orders().at(-1) ?? "", /실패한 체크: lint/)
+  assert.deepEqual(kinds(), ["CLOUD-PR-CI"])
+})
+
+test("세션에 보낸 뒤 알림만 실패하면 규칙을 읽지 못한 틱은 보냈다고 다시 알리고, 못 읽었다는 이유로 바꾸지 않는다", async () => {
+  seed({ state: "pr-open", pr: 3, prAt: Date.now(), notified: { start: true } })
+  prs = failing(HEADS[0])
+  await judged("failed")
+  assert.deepEqual([resent.length, kinds()], [0, []])
+  refuseSend = true
+  await judged("failed", { stale: false })
+  assert.equal(resent.length, 1)
+  assert.equal(record().notified?.ci, undefined)
+  refuseSend = false
+  await judged("failed")
+  assert.equal(resent.length, 1)
+  assert.deepEqual(kinds(), ["CLOUD-PR-CI"])
+  assert.match(sent[0].body, /세션에 고치라고 보냈다/)
+  assert.doesNotMatch(sent[0].body, /필수 체크 규칙을 읽지 못했다/)
+  assert.notEqual(record().passes?.ci?.mark, "rules-unread")
 })
 
 test("필수 체크 규칙을 읽지 못해 옮긴 판정으로는 보낸 횟수를 지우거나, 세션에 보내거나, 오래 걸린다고 알리지 않는다", async () => {

@@ -3,7 +3,8 @@
 //     CLOUD-PR-CI                         첫 CI 결과. 통과든 실패든 한 번이다. 결과를 알리기 전에 PR 이 열린 목록에서 사라졌고 머지됐는지 확인하지 못했으면 마지막으로 본 결과를 보내고 끝낸다
 //                                         열린 PR 이 Draft 면 Draft 라고 적는다. 구현 세션이 정할 것을 남기고 멈춘 PR 일 수 있어 할 일이 다르다(lib/help/notices.ts)
 //                                         실패면 세션에 보냈는지, 또는 보내지 않은 이유를 적는다. 앞 틱의 판정을 옮겨 쓴 실패이고 첫 결과를 아직 알리지 않았으면 규칙을 읽은 틱까지 미룬다.
-//                                         규칙을 CI_WAIT_MS 동안 읽지 못하면 보내지 않은 이유를 적어 알리고, 같은 커밋의 그 실패는 세션에 보내지 않는다. 기한 알림과 CI 대기 알림은 이 실패를 맡지 못한다
+//                                         규칙을 CI_WAIT_MS 동안 읽지 못하면 보내지 않은 이유를 적어 알리고, 같은 커밋의 그 실패는 60분이 지나도 세션에 보내지 않는다.
+//                                         이미 보낸 뒤 알림만 실패하면 규칙을 읽지 못한 틱에도 그 결과로 다시 알린다. 기한 알림과 CI 대기 알림은 이 실패를 맡지 못한다
 //     CLOUD-PR-CLOSED                     결과를 알리기 전에 PR 이 머지되지 않고 닫혔다. CLOUD-PR-CI 대신 한 번 보내고 끝낸다
 //     (알리지 않는다)                     결과를 알리기 전에 PR 이 머지됐다. 할 일이 없어 loop.log 에 CLOUD-MERGED 한 줄만 남기고 끝낸다. 추적하던 PR 은 그 PR 의 base 의 머지 이력(lib/cloud/merged.ts 의 prFate)에 있으면 머지다.
 //                                         없으면 닫힌 PR 까지 든 목록을 틱에 한 번 읽어 머지 시각과 상태를 믿는다. 목록을 읽지 못하면 끝내지 않고 다음 틱에 다시 본다
@@ -95,6 +96,7 @@ const CI_WAIT_MS = 60 * 60_000
 // 옮겨 쓴 실패를 규칙을 읽지 못한 채로 붙잡아 둔 표시. passes.ci 의 why 와 같고, mark 는 아래 값이다. 체크 이름과 결과가 아니므로 진짜 판단과 겹치지 않는다
 const RULES_UNREAD = "필수 체크 규칙을 읽지 못했다"
 const RULES_UNREAD_MARK = "rules-unread"
+const RULES_UNREAD_WHY = `클라우드 세션에 보내지 않았다: ${RULES_UNREAD}`
 // 다시 시도를 다 쓰고 알린 작업 때문에 fetch 하는 간격. 네트워크가 나쁘면 fetch 하나가 1분까지 틱을 잡는다
 const USED_UP_FETCH_MS = 10 * 60_000
 
@@ -196,9 +198,14 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
   const openElsewhere = (row: CloudRecord): boolean => state.prs.ok && (state.prs.others ?? []).some((one) => one.number === row.pr)
 
   // 앞 틱에서 옮겨 쓴 실패이고 첫 결과를 아직 알리지 않은 작업. 규칙을 읽은 틱까지 알리지 않는다.
-  // 규칙을 CI_WAIT_MS 동안 읽지 못하면 보내지 않은 이유를 적어 알린다. 그 커밋의 같은 체크는 세션에 보내지 않고, 커밋이나 체크가 바뀌면 보낸다.
-  // 기한 알림은 PR 이 없을 때만, CI 대기는 대기 중일 때만 가서 이 실패를 맡지 못한다
+  // 규칙을 CI_WAIT_MS 동안 읽지 못하면 보내지 않은 이유를 적어 알린다. 그 커밋의 같은 체크는 그 뒤로도 세션에 보내지 않고, 커밋이나 체크가 바뀌면 보낸다.
+  // 세션에 이미 보낸 기록이면 그 결과로만 다시 알린다. 기한 알림은 PR 이 없을 때만, CI 대기는 대기 중일 때만 가서 이 실패를 맡지 못한다
   const holdCopiedFailure = (row: CloudRecord, pr: OwnPr, ci: CloudCi, checks: CiCheck[]): void => {
+    const seen = row.problems?.ci
+    if (seen?.head === pr.head) {
+      if (ciNotice(row, pr.number, pr.url, ci, pr.draft ? "draft" : "open", sentLine(seen)) && seen.outcome === "failed") setProblem(repo, row, "ci", { reported: true })
+      return
+    }
     const held = row.passes?.ci
     if (held && held.mark !== RULES_UNREAD_MARK) return
     const same = held?.head === pr.head ? held : null
@@ -209,9 +216,9 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
       return
     }
     if (now - same.at < CI_WAIT_MS) return
-    if (!ciNotice(row, pr.number, pr.url, ci, pr.draft ? "draft" : "open", `클라우드 세션에 보내지 않았다: ${RULES_UNREAD}`)) return
+    if (!ciNotice(row, pr.number, pr.url, ci, pr.draft ? "draft" : "open", RULES_UNREAD_WHY)) return
     const mark = checks.map((check) => `${check.name} ${check.conclusion}`).join(",")
-    updateCloudRecord(repo, row.id, (entry) => void (entry.passes = { ...entry.passes, ci: { head: pr.head, at: now, mark, why: `클라우드 세션에 보내지 않았다: ${RULES_UNREAD}` } }))
+    updateCloudRecord(repo, row.id, (entry) => void (entry.passes = { ...entry.passes, ci: { head: pr.head, at: now, mark, why: RULES_UNREAD_WHY } }))
   }
 
   // 열린 목록에서 추적하는 PR
@@ -244,6 +251,10 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
       if (row.passes) delete row.passes.ci
     }
     if (ci.state === "failed" && !copied) {
+      const mark = checks.map((check) => `${check.name} ${check.conclusion}`).join(",")
+      const capped = row.passes?.ci
+      // 상한으로 알린 커밋의 같은 체크다. 세션에 다시 보내는 60분 간격은 여기 쓰지 않는다
+      if (capped?.head === pr.head && capped.mark === mark && capped.why === RULES_UNREAD_WHY) return
       const relayed = relay(
         ctx,
         row,
@@ -257,7 +268,7 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
               .join(", ") || "취소만"
           })`,
           settleMs: 0,
-          mark: checks.map((check) => `${check.name} ${check.conclusion}`).join(","),
+          mark,
           read: () => ciFix(ctx, pr, checks),
         },
         row.notified.ci ? notify : null,
@@ -795,13 +806,16 @@ function relay(place: CloudPlace, given: CloudRecord, pr: OwnPr, problem: Proble
   return deliver(fix, (seen?.count ?? 0) + 1, fix.threads, unsure)
 }
 
-// 첫 CI 실패 알림에 붙이는 줄. 할 일을 고르는 규칙(lib/help/notices.ts)이 이 글을 읽는다
+// 세션에 보낸 결과를 첫 CI 알림에 적는 줄. 할 일을 고르는 규칙(lib/help/notices.ts)이 이 글을 읽는다
+function sentLine(problem: Pick<CloudProblem, "outcome" | "result">): string {
+  if (problem.outcome === "failed") return `${NOT_SENT}: ${problem.result}`
+  return `세션에 고치라고 보냈다. 메인이 바로 할 일은 없다${problem.outcome === "unknown" ? `. 다만 글이 갔는지 모른다: ${problem.result}` : ""}`
+}
+
 function firstText(relayed: Relayed): string {
   if (relayed.state === "skipped") return `클라우드 세션에 보내지 않았다: ${relayed.why}`
   if (relayed.state !== "sent") return ""
-  const { outcome, result } = relayed.problem
-  if (outcome === "failed") return `${NOT_SENT}: ${result}`
-  return `세션에 고치라고 보냈다. 메인이 바로 할 일은 없다${outcome === "unknown" ? `. 다만 글이 갔는지 모른다: ${result}` : ""}`
+  return sentLine(relayed.problem)
 }
 
 const HOW_TO_FIX = "고친 뒤 검사를 돌리고 같은 브랜치에 push 한다. 이미 push 한 커밋은 rebase 하거나 강제로 push 하지 않는다. 이미 고쳤으면 다시 하지 않는다."
