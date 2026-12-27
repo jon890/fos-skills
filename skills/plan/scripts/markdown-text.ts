@@ -21,86 +21,99 @@ export function visibleMarkdownLines(lines: string[], hideCommentOnly = true): (
   let inList = false
   let indented = false
   let prevBlank = true
-  let inComment = false
-  let literals: Map<number, Set<number>> | undefined
+  const cursor: CommentCursor = { open: false, lastEnd: -1, codeEnd: 0 }
+  const facts = lines.some((line) => line.includes("<!--")) ? commentFacts(lines) : undefined
   const lastCommentEnd = lines.findLastIndex((line) => line.includes("-->"))
+  let offset = 0
   return lines.map((raw, index) => {
+    const lineStart = offset
+    offset += raw.length + 1
     const line = index === 0 ? raw.replace(BOM, "") : raw
     const blank = line.trim() === ""
     // 들여쓴 코드 블록 안이거나 그 첫 줄이 목록 표시로 시작하면 펜스를 열지 않는다
     if (indented && !blank && !INDENTED.test(line)) indented = false
     const startsCode = !inList && prevBlank && !blank && INDENTED.test(line)
-    const fenced = inComment ? null : fence(line, !indented && !(startsCode && !/^\s*[`~]/.test(line)))
+    const fenced = cursor.open ? null : fence(line, !indented && !(startsCode && !/^\s*[`~]/.test(line)))
     prevBlank = blank
     if (fenced === "open" && LIST_ITEM.test(line)) inList = true
-    if (fenced) return null
-    if (startsCode && !inComment) indented = true
-    if (indented) return null
-    if (!literals && raw.includes("<!--")) literals = literalCommentOpenings(lines)
-    const comment = maskComments(raw, inComment, index < lastCommentEnd, literals?.get(index))
-    const commentOnly = comment.masked && comment.text.trim() === ""
-    inComment = comment.open
-    if (commentOnly && hideCommentOnly) {
-      prevBlank = true
+    if (startsCode && !cursor.open && !fenced) indented = true
+    if (fenced || indented) {
+      cursor.codeEnd = 0
       return null
     }
+    const comment = facts ? maskComments(raw, lineStart, cursor, facts, index < lastCommentEnd) : { text: raw, masked: false }
+    const commentOnly = comment.masked && comment.text.trim() === ""
+    if (commentOnly && hideCommentOnly) return null
     if (LIST_ITEM.test(comment.text)) inList = true
     else if (!blank && !/^\s/.test(comment.text)) inList = false
     return comment.text
   })
 }
 
-// 코드 스팬이나 링크 대상과 제목 안의 주석 표시는 Markdown 글의 일부다.
-function literalCommentOpenings(lines: string[]): Map<number, Set<number>> {
-  const literals = new Map<number, Set<number>>()
+type CommentFacts = { codeEnds: Map<number, number>; linkStarts: Map<number, number> }
+type CommentCursor = { open: boolean; lastEnd: number; codeEnd: number }
+
+// 여는 백틱마다 같은 길이의 다음 백틱을 기록한다. 어느 쌍이 코드인지부터 정하면 주석 안의 백틱에 속는다.
+function commentFacts(lines: string[]): CommentFacts {
+  const codeEnds = new Map<number, number>()
+  const linkStarts = new Map<number, number>()
+  let offset = 0
+  const offsets = lines.map((line) => {
+    const start = offset
+    offset += line.length + 1
+    return start
+  })
   for (const { text, line, definition } of markdownBlocks(lines)) {
     if (!text.includes("<!--")) continue
-    const ranges: [number, number][] = []
-    for (const m of text.matchAll(CODE_SPANS)) ranges.push([m.index, m.index + m[0].length])
-    for (const link of scanLinks(text)) ranges.push([link.targetStart, link.end])
-    if (definition) ranges.push([definition[0].lastIndexOf(definition[2]), text.length])
-    if (!ranges.length) continue
-    ranges.sort((a, b) => a[0] - b[0])
-    let pos = 0
-    let right = 0
-    let row = line
-    let lineStart = 0
-    let lineEnd = text.indexOf("\n")
-    for (let at = text.indexOf("<!--"); at >= 0; at = text.indexOf("<!--", at + 4)) {
-      while (pos < ranges.length && ranges[pos][0] <= at) right = Math.max(right, ranges[pos++][1])
-      if (at >= right) continue
-      while (lineEnd >= 0 && lineEnd < at) {
-        row++
-        lineStart = lineEnd + 1
-        lineEnd = text.indexOf("\n", lineStart)
-      }
-      let columns = literals.get(row)
-      if (!columns) literals.set(row, (columns = new Set()))
-      columns.add(at - lineStart)
+    const base = offsets[line]
+    const ticks = [...text.matchAll(/`+/g)]
+    const nextTick = new Map<number, number>()
+    for (const tick of ticks.reverse()) {
+      const size = tick[0].length
+      const close = nextTick.get(size)
+      if (close !== undefined) codeEnds.set(base + tick.index, base + close + size)
+      nextTick.set(size, tick.index)
+    }
+    const ranges = [...scanLinks(text)].map((link) => ({ start: link.targetStart, end: link.end }))
+    if (definition) ranges.push({ start: definition[0].lastIndexOf(definition[2]), end: text.length })
+    ranges.sort((a, b) => a.start - b.start)
+    let i = 0
+    for (const { index } of text.matchAll(/<!--|`+/g)) {
+      while (i < ranges.length && ranges[i].end <= index) i++
+      if (ranges[i]?.start <= index) linkStarts.set(base + index, base + ranges[i].start)
     }
   }
-  return literals
+  return { codeEnds, linkStarts }
 }
 
-function maskComments(line: string, open: boolean, closesLater: boolean, literals?: Set<number>) {
-  if (!open && !line.includes("<!--")) return { text: line, open, masked: false }
+function maskComments(line: string, offset: number, cursor: CommentCursor, facts: CommentFacts, closesLater: boolean) {
   const lastClose = line.lastIndexOf("-->")
-  let masked = open
+  let masked = cursor.open
   let text = ""
   let at = 0
-  for (const { 0: token, index } of line.matchAll(/<!--|-->|\\[\\<]/g)) {
-    if (open && token === "-->") {
-      text += " ".repeat(index + 3 - at)
-      at = index + 3
-      open = false
-    } else if (!open && token === "<!--" && !literals?.has(index) && (index < lastClose || closesLater)) {
+  for (const { 0: token, index } of line.matchAll(/<!--|-->|\\[\\<`]|`+/g)) {
+    const position = offset + index
+    if (cursor.open) {
+      if (token === "-->") {
+        text += " ".repeat(index + 3 - at)
+        at = index + 3
+        cursor.open = false
+        cursor.lastEnd = offset + at
+      }
+      continue
+    }
+    // 먼저 열린 코드나 링크 안에서는 주석을 열지 않는다. 끝난 주석 안에서 시작한 링크는 제외한다.
+    const linkStart = facts.linkStarts.get(position)
+    if (position < cursor.codeEnd || (linkStart !== undefined && linkStart >= cursor.lastEnd)) continue
+    if (token.startsWith("`")) cursor.codeEnd = facts.codeEnds.get(position) ?? 0
+    else if (token === "<!--" && (index < lastClose || closesLater)) {
       text += line.slice(at, index)
       at = index
-      open = true
+      cursor.open = true
       masked = true
     }
   }
-  return { text: text + (open ? " ".repeat(line.length - at) : line.slice(at)), open, masked }
+  return { text: text + (cursor.open ? " ".repeat(line.length - at) : line.slice(at)), masked }
 }
 
 // 코드 블록 줄을 빈 줄로, 코드 스팬을 빈 글로 바꾼다. 줄 번호는 그대로다.

@@ -944,3 +944,21 @@ test("파일에 없는 원문 줄이나 뒤집힌 줄 범위는 깨진 앵커다
   )
   assert.deepEqual([r.code, r.out], [1, ["a.md:1: BROKEN_ANCHOR b.md?plain=1#L3", "a.md:2: BROKEN_ANCHOR b.md?plain=1#L1-L3", "a.md:2: BROKEN_ANCHOR b.md?plain=1#L2-L1"]])
 })
+
+test("주석을 닫은 뒤 같은 줄에 글이 있어도 주석 속 상태는 고치지 않는다", () => {
+  const example = "<!--\n- **status**: `accepted` --> 보이는 안내\n\n"
+  const root = repo({ [OLD]: example + adr("ADR-001", "가"), [NEXT]: next })
+  const r = replace(root, "--flat")
+  assert.equal(r.code, 0, r.err)
+  const output = read(join(root, OLD))
+  assert.ok(output.startsWith(example))
+  assert.match(output.slice(example.length), /^# ADR-001: 가\n\n- \*\*status\*\*: `superseded`/m)
+})
+
+test("들여쓴 주석 다음에 기존 대체 링크가 이어지면 대체 항목을 또 쓰지 않는다", () => {
+  const original = adr("ADR-001", "가", "- **대체된 부분**: 새 결정 참고\n  <!-- 이유 -->\n  [ADR-002](002-b.md)\n", "superseded")
+  const root = repo({ [OLD]: original, [NEXT]: next })
+  const r = replace(root, "--flat")
+  assert.equal(r.code, 0, r.err)
+  assert.equal(read(join(root, OLD)), original)
+})

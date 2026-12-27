@@ -41,3 +41,16 @@ test("여러 줄에 걸친 코드 스팬 안의 주석 표기는 뒤 링크를 �
     ["guide.md"],
   )
 })
+
+test("먼저 닫힌 주석의 백틱이 다음 주석 속 링크를 드러내지 않는다", () => {
+  const input = "<!-- 백틱 ` 하나 -->\n<!-- [숨김](missing.md) -->\n백틱 ` 하나\n[보임](guide.md)"
+  assert.deepEqual(
+    linksOf(prose(input)).map((link) => link.target),
+    ["guide.md"],
+  )
+})
+
+test("문단 안에 들여쓴 주석 뒤의 링크는 코드 블록으로 읽지 않는다", () => {
+  const input = "설명 문장\n    <!-- 메모 -->\n    [진짜](missing.md)\n"
+  assert.deepEqual(linksOf(prose(input)), [{ line: 3, text: "진짜", target: "missing.md" }])
+})
