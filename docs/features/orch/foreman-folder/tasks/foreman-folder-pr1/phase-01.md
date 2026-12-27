@@ -128,6 +128,8 @@ import 는 없다. `node:` 도 없다.
 
 생산 `.ts`, `.js`, `.mjs` 를 찾는다. `*.spec.ts`, `*.test.ts`, `tests/` 디렉터리, `docs/` 는 뺀다. 허용은 새 모듈과 3번의 예외 셋뿐이다.
 
+이 검사는 `readdirSync` 와 `withFileTypes` 로 그 생산 코드를 훑는다. `scripts/test-runner/test-select.ts` 의 `STRUCTURAL_CHECKS` 에 `extensions`, `modules`, `scripts`, `skills`, `githooks` 아래 `.ts`, `.js`, `.mjs` 로 등록한다. orch 스크립트를 고치면 이 검사가 골라진다.
+
 가짜 소스 `join(root, ".orch")` 는 위반이다. 한글이 든 안내 문장, `deps.orchDir`, `` `.orch-last-used` ``, `mark.orch` 는 위반이 아니다. 저장소 생산 코드를 걸었을 때 허용 밖 위반은 0건이다. `paths.ts` 의 상수를 글자로 되돌리면 이 테스트가 실패한다.
 
 옆에 `skills/orch/scripts/lib/work-folder.spec.ts` 를 둔다. 이름, 상대 경로, 조각 비교, 패턴이 `.orch` 만 맞고 `.orch-old` 는 못 맞는지 본다.
@@ -180,6 +182,7 @@ node scripts/run-tests.ts skills/orch/scripts/lib/work-folder.spec.ts skills/orc
 | `scripts/team-export/team-skill-content.ts` | 수정 |
 | `scripts/test-runner/check-no-process-tests.ts` | 수정 |
 | `scripts/test-runner/record-git-contract.ts` | 수정 |
+| `scripts/test-runner/test-select.ts` | 수정 |
 | `skills/orch/scripts/lib/cleanup/disposable.spec.ts` | 수정 |
 | `skills/orch/scripts/lib/launch/worker-spec-copy.spec.ts` | 수정 |
 | `skills/orch/scripts/lib/spec/spec-frontmatter.spec.ts` | 수정 |
