@@ -1,0 +1,90 @@
+import assert from "node:assert/strict"
+import { writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { beforeEach, describe } from "node:test"
+import { withCleanupGitHub } from "../../tests/fixtures/cleanup-github.ts"
+import { branches, fx, git, inWorld, runSweep, save } from "../../tests/fixtures/cleanup-sweep.ts"
+import { orphanGit } from "../../tests/fixtures/orphan-git.ts"
+import { ageOrphans, orphanConfig } from "../../tests/fixtures/temp-worktrees.ts"
+import { test } from "../../tests/helpers/repo-path-test.ts"
+import { loadEntries } from "../lib/cleanup/orphan-record.ts"
+import { recordLaunch } from "../lib/launch/launched.ts"
+import { merged } from "./steps/prs.ts"
+
+const scenarios = [
+  { name: "들여쓰기가 다른 변경", local: "  return 1", remote: "    return 1", otherBlock: false, same: false },
+  { name: "반복된 블록에서 고친 위치가 다른 변경", local: "    return 1", remote: "    return 1", otherBlock: true, same: false },
+  { name: "커밋 해시만 다른 같은 변경", local: "    return 1", remote: "    return 1", otherBlock: false, same: true },
+]
+
+function commitLines(rows: readonly string[]): void {
+  writeFileSync(join(fx.repo, "example.py"), rows.join("\n") + "\n")
+  git("-C", fx.repo, "add", "example.py")
+  git("-C", fx.repo, "commit", "-q", "-m", "반환값을 바꾼다")
+}
+
+function diverge(branch: string, scenario: (typeof scenarios)[number]): void {
+  const block = ["def example():", "    # 시작", "    # 반환값", "    return 0", "    # 끝", "    # 여백", ""]
+  const initial = [...block, ...block]
+  commitLines(initial)
+  git("-C", fx.repo, "checkout", "-q", "-b", branch)
+  commitLines(initial.with(scenario.otherBlock ? block.length + 3 : 3, scenario.local))
+  git("-C", fx.repo, "checkout", "-q", "main")
+  git("-C", fx.repo, "commit", "-q", "--allow-empty", "-m", "기준 브랜치에서 별도로 한 작업")
+  commitLines(initial.with(3, scenario.remote))
+  git("-C", fx.repo, "push", "-q", "origin", "main")
+  const tip = git("-C", fx.repo, "rev-parse", branch)
+  if (scenario.otherBlock) {
+    // 실제 cherry 는 반복된 블록에서 고친 위치의 차이를 놓친다. Git 대역에서 그 응답만 재현한다.
+    const run = fx.git.run.bind(fx.git)
+    const names = new Set([branch, `refs/heads/${branch}`])
+    fx.git.run = (args, call) => (args.includes("cherry") && names.has(args.at(-1) ?? "") ? { code: 0, stdout: `- ${tip}\n`, stderr: "", timedOut: false } : run(args, call))
+  }
+  assert.equal(git("-C", fx.repo, "cherry", "origin/main", branch), `- ${tip}`)
+}
+
+describe("자동 정리의 같은 변경 판정", () => {
+  beforeEach(() => {
+    orphanGit(fx.git)
+    fx.answers.set(join(fx.bin, "docker"), () => ({ code: 0, stdout: "", stderr: "", timedOut: false }))
+  })
+
+  for (const scenario of scenarios) {
+    const outcome = scenario.same ? "지운다" : "남긴다"
+    const reason = /같은 변경으로 보이지만 확인하지 못했다/
+
+    test(`주인 없는 브랜치에 ${scenario.name}이 있으면 유예 뒤 ${outcome}`, async () => {
+      diverge("orphan", scenario)
+      orphanConfig({ delete: true })
+      const sweep = () => runSweep(["--orphans", "--apply"])
+      const entry = () => inWorld(() => loadEntries(fx.repo)["branch:orphan"])
+      await sweep()
+      assert.ok(branches().has("orphan"))
+      ageOrphans()
+      await sweep()
+      assert.ok(branches().has("orphan"))
+      assert.equal(Boolean(entry()?.would_delete_at), scenario.same, JSON.stringify(entry()))
+      if (!scenario.same) assert.match(entry()?.reasons.join(" ") ?? "", reason)
+      const out = await sweep()
+      assert.equal(branches().has("orphan"), !scenario.same, out)
+    })
+
+    test(`원격이 사라진 브랜치에 ${scenario.name}이 있으면 기준에 들어갔는지 확인한다`, async () => {
+      diverge("upstream-gone", scenario)
+      git("-C", fx.repo, "push", "-q", "-u", "origin", "upstream-gone")
+      git("-C", fx.repo, "push", "-q", "origin", "--delete", "upstream-gone")
+      save()
+      const result = await inWorld(() => withCleanupGitHub(fx.env, async () => merged(fx.repo, "upstream-gone", "main")))
+      assert.equal(result.ok, scenario.same, result.why)
+      if (!scenario.same) assert.match(result.why, reason)
+    })
+
+    test(`worker 검사용 브랜치에 ${scenario.name}이 있으면 ${outcome}`, async () => {
+      diverge("worker-clean", scenario)
+      inWorld(() => recordLaunch(fx.repo, { dispatch: "ctx_worker", branch: "worker", worktree: fx.repo, terminal: null, run: null }))
+      const out = await runSweep(["--apply"])
+      assert.equal(branches().has("worker-clean"), !scenario.same, out)
+      if (!scenario.same) assert.match(out, reason)
+    })
+  }
+})

@@ -39,7 +39,7 @@ import { branchesOf } from "../../lib/spec/spec.ts"
 import { heldDispatches, isLive } from "../../lib/worker/worker-state.ts"
 import { rewrittenInto, stoppedGit, type StoppedGit } from "../remove-worktree.ts"
 import { startedOutsideOrca } from "./processes.ts"
-import { ensureCommit, hasCommit, isAncestor, longLivedReason, lookupOf, prCandidates, prList, type Belongs } from "./prs.ts"
+import { ensureCommit, hasCommit, isAncestor, longLivedReason, lookupOf, prCandidates, prList, sameChangesInBase, type Belongs } from "./prs.ts"
 import { fetchBase, git, lines, readText, truthy, unquoteGit, type Pr, type Terminal } from "./shared.ts"
 import { externalLaunched, launchedOwn } from "./terminals.ts"
 
@@ -748,7 +748,7 @@ function tipCheck(tip: string, judged: string): Check {
   return tip !== "" && tip === judged ? PASS : unknown("판정한 뒤 끝 커밋이 바뀌었다")
 }
 
-// 커밋이 모두 기준에 있는지. 셋 중 하나다: 조상, 기준으로 MERGED 된 PR 의 head 가 끝을 포함, 머지 커밋 없이 cherry 가 모두 `-`
+// 기준의 조상, 기준으로 MERGED 된 PR 의 head 에 포함, 또는 기준에서 같은 변경을 확인한 커밋만 통과한다.
 function commitsCheck(repo: string, base: string, branch: string, tip: string, { prs, unsure, failed }: OwnPrs, fetched: Once<boolean>): Check {
   if (!tip) return unknown("끝 커밋을 읽지 못했다")
   const origin = fetched()
@@ -757,14 +757,10 @@ function commitsCheck(repo: string, base: string, branch: string, tip: string, {
   if (ancestor(tip, `refs/remotes/origin/${base}`)) return PASS
   const merged = prs.filter((pr) => pr.state === "MERGED" && ancestor(tip, String(pr.headRefOid ?? "")))
   if (merged.some((pr) => pr.baseRefName === base)) return PASS
-  const range = `refs/remotes/origin/${base}..refs/heads/${branch}`
-  // 머지 커밋의 내용은 cherry 가 보지 않는다
-  const all = git(repo, "rev-list", "--count", range)
-  const plain = git(repo, "rev-list", "--count", "--no-merges", range)
-  const cherry = git(repo, "cherry", `origin/${base}`, `refs/heads/${branch}`)
-  if (all.code !== 0 || plain.code !== 0 || cherry.code !== 0) return unknown("base 에 없는 커밋을 확인하지 못했다")
-  const plus = lines(cherry.out).filter((line) => line.startsWith("+")).length
-  if (all.out === plain.out && !plus) return PASS
+  const change = sameChangesInBase(repo, branch, base)
+  if (change.kind === "same") return PASS
+  if (change.kind === "unverified") return block(change.why)
+  if (change.kind !== "missing") return unknown("base 에 없는 커밋을 확인하지 못했다")
   if (failed) return unknown("PR 조회 실패")
   if (merged.some((pr) => !truthy(pr.baseRefName))) return unknown("머지된 PR 의 base 를 읽지 못했다")
   // 받지 못한 head 가 이 커밋을 담고 있을 수 있다. 사람이 보고 버릴 수 있게 남은 작업으로 알리고 그 사정을 덧붙인다

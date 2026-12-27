@@ -498,9 +498,9 @@ describe("worker 검사용 브랜치(<worker 브랜치>-clean)", () => {
   }
 
   // 그 브랜치의 변경을 해시가 다른 커밋으로 기준 브랜치에 넣는다
-  function pickIntoBase(name: string): void {
+  function pickIntoBase(name: string, subject = git("-C", fx.repo, "log", "-1", "--format=%s", name)): void {
     const parent = git("-C", fx.repo, "commit-tree", git("-C", fx.repo, "rev-parse", "origin/main^{tree}"), "-p", "origin/main", "-m", "앞선 커밋")
-    const picked = git("-C", fx.repo, "commit-tree", git("-C", fx.repo, "rev-parse", `${name}^{tree}`), "-p", parent, "-m", "옮긴 변경")
+    const picked = git("-C", fx.repo, "commit-tree", git("-C", fx.repo, "rev-parse", `${name}^{tree}`), "-p", parent, "-m", subject)
     git("-C", fx.repo, "push", "-q", "origin", `${picked}:refs/heads/main`)
   }
 
@@ -526,6 +526,14 @@ describe("worker 검사용 브랜치(<worker 브랜치>-clean)", () => {
     fx.git.run = (args, call) => (args.includes("ls-remote") && args.includes("refs/heads/feat-clean") ? { code: 128, stdout: "", stderr: "fatal: 연결 실패\n", timedOut: false } : run(args, call))
     const unread = await runSweep(["--apply"])
     assert.ok(branches().has("feat-clean"), unread)
+  })
+
+  test("같은 변경을 기준 브랜치에 넣을 때 커밋 제목을 바꿨으면 검사용 브랜치도 남긴다", async () => {
+    scratch()
+    pickIntoBase("feat-clean", "다른 제목")
+    const out = await runSweep(["--apply"])
+    assert.ok(branches().has("feat-clean"), out)
+    has(out, "같은 변경으로 보이지만 확인하지 못했다")
   })
 
   test("이름이 맞지 않는 브랜치는 변경이 모두 기준 브랜치에 있어도 검사용으로 보지 않는다", async () => {

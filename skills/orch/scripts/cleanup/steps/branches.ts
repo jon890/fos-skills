@@ -2,7 +2,7 @@ import type { Args, Log } from "./shared.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import { deleteBranch } from "../../lib/cleanup/delete-branch.ts"
 import { brokenOwnerReason } from "../../lib/cleanup/owner-records.ts"
-import { branchTip, deleteRemote, longLivedReason, mergeCommits, merged, openHeadReason, openHeadsNow, protectedReason, remotePlan, unpushed } from "./prs.ts"
+import { branchTip, deleteRemote, longLivedReason, merged, openHeadReason, openHeadsNow, protectedReason, remotePlan, sameChangesInBase, unpushed } from "./prs.ts"
 import type { RemotePlan } from "./prs.ts"
 import { BY_PR, git, lines } from "./shared.ts"
 import { allLaunches } from "../../lib/launch/launched.ts"
@@ -28,11 +28,14 @@ function sweepBranches(repo: string, args: Args, checkedOut: Set<string>, worker
     const scratch = [...workerBranches].some((base) => branch === `${base}-clean`)
     if (scratch) {
       const remote = git(repo, "ls-remote", "--heads", "origin", `refs/heads/${branch}`)
-      const cherry = git(repo, "cherry", `origin/${args.base}`, branch)
-      const rows = lines(cherry.out)
-      const baseAncestor = git(repo, "merge-base", "--is-ancestor", branch, `origin/${args.base}`).code === 0
-      const fullyMerged = baseAncestor || (cherry.code === 0 && rows.length > 0 && rows.every((row) => row.startsWith("-")) && mergeCommits(repo, branch, args.base) === 0)
-      if (remote.code === 0 && !remote.out && fullyMerged) {
+      if (remote.code === 0 && !remote.out) {
+        const baseAncestor = git(repo, "merge-base", "--is-ancestor", `refs/heads/${branch}`, `refs/remotes/origin/${args.base}`).code === 0
+        const change = baseAncestor ? null : sameChangesInBase(repo, branch, args.base)
+        if (change && change.kind !== "same") {
+          const why = change.kind === "missing" ? "worker 검사용 브랜치지만 base 에 없는 변경이 있다" : change.why
+          log(`건너뜀 브랜치 ${branch}: ${why}`)
+          continue
+        }
         const unread = brokenOwnerReason(repo)
         if (unread) {
           log(`건너뜀 브랜치 ${branch}: ${unread}`)
@@ -41,10 +44,6 @@ function sweepBranches(repo: string, args: Args, checkedOut: Set<string>, worker
         const why = `worker 검사용 브랜치, 모든 변경이 ${args.base} 에 있다`
         if (args.apply) dropBranch(repo, branch, tip, why, log)
         else log(`브랜치를 지울 것 ${branch} (${why})`)
-        continue
-      }
-      if (remote.code === 0 && !remote.out && !baseAncestor && cherry.code === 0) {
-        log(`건너뜀 브랜치 ${branch}: worker 검사용 브랜치지만 base 에 없는 변경이 있다`)
         continue
       }
     }
