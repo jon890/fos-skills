@@ -1,7 +1,7 @@
 // 상한 때문에 할 일을 받지 못한 Codex worker 를 다른 제공자로 바꾼다. 앞 단계들이 sendToWorker 로 보내다 거절된 dispatch 를 모아 본다.
 // 어떤 worker 를 어떻게 바꾸는지는 steps/codex-cap.ts 머리 주석의 「바꿀 worker」 2 와 「바꾸는 법」 에 있다.
 
-import { codexCap, READ_MS } from "../../lib/accounts/codex-cap.ts"
+import { capText, codexCap, READ_MS } from "../../lib/accounts/codex-cap.ts"
 import { readPause } from "../../lib/worker/pause.ts"
 import { takeCapRefusals } from "../../worker/send-to-worker.ts"
 import { codexWorkers, keep, keptOf, moveAll, overCap } from "./codex-cap.ts"
@@ -17,7 +17,7 @@ export async function moveRefusedCodex(ctx: StepContext, state: StepState): Prom
     ctx,
     // 한도 화면에 멈춘 worker 는 WORKER-LIMITED 를 받은 코디네이터가 옮긴다
     codexWorkers(ctx).filter(({ dispatch }) => refused.has(dispatch) && !kept.waits[dispatch] && !state.limited.has(dispatch) && !readPause(dispatch)),
-    cap,
+    capText(cap),
     kept,
   )
   return { errors: keep({ ...ctx.previous, ...state.errors }, kept) }

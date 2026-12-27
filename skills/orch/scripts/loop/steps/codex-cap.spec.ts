@@ -269,6 +269,45 @@ test("relaunch 가 옛 worker 를 끝낸 뒤 실패하면 다음 틱에 같은 r
   assert.deepEqual(w.kinds(), ["CODEX-CAP-REACHED", "CODEX-CAP-FAIL", "CODEX-CAP-MOVED"])
 })
 
+for (const [label, change] of [
+  ["사용량이 상한 아래로 내려와도", (w) => codexWeekly(w.env, { used: 5 })],
+  ["상한 설정을 지워도", (w) => codexWeekly(w.env, { cap: null })],
+  ["같은 워크트리에 다른 보존 표시가 있어도", (w) => holdRelaunch(w.repo, { dispatch: "a_other", worktree: w.worktree("ctx_a"), spec: "/specs/ctx_a.md" })],
+] as [string, (w: ReturnType<typeof world>) => void][])
+  test(`옛 worker 를 끝낸 뒤 실패한 일은 ${label} 다시 띄운다`, async (t) => {
+    const w = world(t)
+    await w.add("ctx_a", WORKING)
+    w.relaunches.ctx_a = result(1, "RELAUNCH-FAIL launch 띄우지 못했다 NEXT x\n")
+    await w.tick()
+    w.rows[0].dispatchStatus = "abandoned"
+    await w.within(() => {
+      holdRelaunch(w.repo, { dispatch: "ctx_a", worktree: w.worktree("ctx_a"), spec: "/specs/ctx_a.md" })
+      change(w)
+    })
+    delete w.relaunches.ctx_a
+    await w.tick()
+    assert.equal(w.relaunched.length, 2)
+    assert.equal(w.kinds().at(-1), "CODEX-CAP-MOVED")
+  })
+
+test("실패한 띄우기가 새 dispatch 를 남겼으면 그 dispatch 로 이어서 다시 띄운다", async (t) => {
+  const w = world(t)
+  await w.add("ctx_a", WORKING)
+  w.relaunches.ctx_a = result(1, "RELAUNCH-FAIL launch 띄우지 못했다 NEXT x\n")
+  await w.tick()
+  w.rows[0].dispatchStatus = "abandoned"
+  await w.within(() => holdRelaunch(w.repo, { dispatch: "ctx_a", worktree: w.worktree("ctx_a"), spec: "/specs/ctx_a.md" }))
+  w.relaunches.ctx_a = result(3, "RELAUNCH-REFUSED 같은 Task 에 더 새 dispatch ctx_b 가 있다. 그 dispatch 로 다시 부른다\n")
+  w.relaunches.ctx_b = result(1, "RELAUNCH-FAIL launch 띄우지 못했다 NEXT x\n")
+  await w.tick()
+  await w.tick()
+  assert.deepEqual(
+    w.relaunched.map((args) => args[1]),
+    ["ctx_a", "ctx_a", "ctx_b", "ctx_a", "ctx_b"],
+  )
+  assert.equal(w.kinds().filter((kind) => kind === "CODEX-CAP-FAIL").length, 1)
+})
+
 test("쉬는 Codex worker 에게 루프가 고칠 일을 보내면 보내지 않고 다른 제공자로 바꾼다", async (t) => {
   const w = world(t)
   await w.add("ctx_a", IDLE)

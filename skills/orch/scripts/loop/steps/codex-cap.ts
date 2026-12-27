@@ -15,7 +15,8 @@
 //     대신 띄울 제공자가 없거나 relaunch 가 띄우기 전 검사에서 거절하면 worker-stop 으로 멈춰 두고 이유와 다음 명령을 알린다. CODEX-CAP-STOPPED.
 //     워크트리는 지우지 않고, 정리가 가져가지 않게 보존 표시(lib/launch/relaunch-hold.ts)를 먼저 쓴다.
 //     멈추지도 못했거나 옛 worker 를 정리하다 실패하면 dispatch 마다 한 번 CODEX-CAP-FAIL 로 알리고 다음 틱에 다시 한다.
-//     relaunch 가 옛 dispatch 를 끝낸 뒤 실패하면 worker 목록에 살아 있는 것으로 남지 않는다. 보존 표시가 있는 동안 같은 relaunch 를 다시 부른다(unfinished).
+//     relaunch 가 옛 dispatch 를 끝낸 뒤 실패하면 worker 목록에 살아 있는 것으로 남지 않는다. 워크트리에 보존 표시가 있는 동안 같은 relaunch 를 다시 부른다(unfinished).
+//     그 일에는 이미 worker 가 없으므로 사용량이 상한 아래로 내려왔거나 상한 설정을 지웠어도 다시 부른다.
 //
 // 틱 사이에 넘기는 값(기다리는 명령, 실패를 알린 dispatch)은 결과의 errors 로 넘긴다(lib/worker/told-notices.ts).
 
@@ -89,7 +90,8 @@ function unfinished(ctx: StepContext, failed: Record<string, string>, live: Targ
     if (live.some((target) => target.dispatch === dispatch)) return []
     const launch = readLaunch(ctx.repo, dispatch)
     if (!launch?.run || !launch.worktree || !ctx.runs.some(({ run }) => run === launch.run)) return []
-    if (relaunchHoldAt(mainCheckout(launch.worktree), launch.worktree)?.dispatch !== dispatch) return []
+    // 표시는 새 worker 가 뜰 때 워크트리의 것을 모두 지운다. 다른 dispatch 의 표시여도 아직 새 worker 가 없다는 뜻이다
+    if (!relaunchHoldAt(mainCheckout(launch.worktree), launch.worktree)) return []
     return [{ run: launch.run, dispatch, row: { resource: { worktreeId: `::${launch.worktree}` } }, ended: true as const }]
   })
 }
@@ -157,10 +159,10 @@ function stop(target: Target): string | null {
 }
 
 // worker 하나를 바꾸거나 멈춘다. 다음 틱에 다시 할 실패면 이유를 낸다. null 이면 끝났거나 지금 할 일이 없다
-async function move(ctx: StepContext, target: Target, cap: KnownCap): Promise<string | null> {
+async function move(ctx: StepContext, target: Target, cause: string): Promise<string | null> {
   const { run, dispatch } = target
-  const reason = `Codex 주간 상한 ${cap.cap}% 에 이르러 루프가 다른 제공자로 바꾼다`
-  log(`CODEX-CAP-MOVE ${dispatch} ${capText(cap)}`)
+  const reason = `루프가 Codex 주간 상한 때문에 바꾼다. ${cause}`
+  log(`CODEX-CAP-MOVE ${dispatch} ${cause}`)
   const done: RunResult = await runAsync(scriptCommand(scriptPath("relaunch-worker"), ["--dispatch", dispatch, "--run", run, "--working-ack", reason, "--dirty-ack", reason]), {
     cwd: ctx.repo,
     timeoutMs: RELAUNCH_MS,
@@ -173,16 +175,19 @@ async function move(ctx: StepContext, target: Target, cap: KnownCap): Promise<st
     const launch = readLaunch(mainCheckout(worktreeOf(target.row)), relaunched)
     const model = [launch?.effective?.agent ?? launch?.agent, launch?.effective?.model ?? launch?.model].filter(Boolean).join(" ")
     await handOver(ctx.repo, run, relaunched)
-    tell("CODEX-CAP-MOVED", `${dispatch} ${relaunched} ${model || "모델 모름"} 로 이어 띄웠다. ${capText(cap)}`, run)
+    tell("CODEX-CAP-MOVED", `${dispatch} ${relaunched} ${model || "모델 모름"} 로 이어 띄웠다. ${cause}`, run)
     return null
   }
   const pending = /^(?:LAUNCH-QUEUED|STALLED-START|LAUNCH-WAITING-PERSON) .*/m.exec(done.stdout)?.[0]
   if (pending) {
-    tell("CODEX-CAP-MOVED", `${dispatch} 를 멈추고 다른 제공자로 띄우는 중이다: ${pending}. ${capText(cap)}`, run)
+    tell("CODEX-CAP-MOVED", `${dispatch} 를 멈추고 다른 제공자로 띄우는 중이다: ${pending}. ${cause}`, run)
     return null
   }
   const failed = /^RELAUNCH-FAIL .*/m.exec(done.stdout)?.[0]
   const refused = /^RELAUNCH-REFUSED (.*)/m.exec(done.stdout)?.[1]
+  // 앞 띄우기가 새 dispatch 를 만들고 실패했으면 그 dispatch 로 이어서 부른다
+  const newer = target.ended && /더 새 dispatch (\S+) 가 있다/.exec(refused ?? "")?.[1]
+  if (newer && newer !== dispatch) return move(ctx, { ...target, dispatch: newer }, cause)
   // 다른 실행이 이 worker 를 다시 띄우는 중이거나 이미 새 worker 가 떴다
   if (refused && /다른 실행\(pid|새 worker 가 이미 떠 있다|더 새 dispatch/.test(refused)) return null
   if (failed || (!refused && !/^RELAUNCH-FIX /m.test(done.stdout))) return failed ?? `relaunch 가 종료 코드 ${done.code} 로 끝났다: ${pick(text, /\S/).at(-1) ?? "출력 없음"}`
@@ -191,13 +196,13 @@ async function move(ctx: StepContext, target: Target, cap: KnownCap): Promise<st
   const kept = stop(target)
   if (kept) return `${why}. ${kept}`
   const again = `${orchWord()} worker relaunch --dispatch ${shQuote(dispatch)} --dirty-ack ${shQuote("앞 worker 의 변경")}`
-  tell("CODEX-CAP-STOPPED", `${dispatch} 를 멈췄다. 워크트리와 변경은 그대로다. ${capText(cap)}. ${why}. 다시 띄우는 명령: ${again}`, run)
+  tell("CODEX-CAP-STOPPED", `${dispatch} 를 멈췄다. 워크트리와 변경은 그대로다. ${cause}. ${why}. 다시 띄우는 명령: ${again}`, run)
   return null
 }
 
-export async function moveAll(ctx: StepContext, targets: Target[], cap: KnownCap, kept: Kept): Promise<void> {
+export async function moveAll(ctx: StepContext, targets: Target[], cause: string, kept: Kept): Promise<void> {
   // 워크트리와 잠금이 worker 마다 달라 함께 바꾼다. 하나씩 하면 뒤 worker 가 그동안 계속 쓴다
-  const results = await Promise.all(targets.map(async (target) => ({ target, failure: await move(ctx, target, cap).catch(oneLine) })))
+  const results = await Promise.all(targets.map(async (target) => ({ target, failure: await move(ctx, target, cause).catch(oneLine) })))
   for (const { target, failure } of results) {
     // 뒤 단계가 멈춘 worker 를 살아 있는 것으로 보지 않게 다시 읽게 한다
     ctx.lookup.rows.delete(target.run)
@@ -224,17 +229,20 @@ export async function enforceCodexCap(ctx: StepContext, state: StepState): Promi
   const kept: Kept = { waits: {}, failed: {} }
   try {
     const read = codexCap(READ_MS)
-    if (read.kind === "off") return { errors: keep(ctx.previous, kept) }
-    try {
-      noticeLevel(ctx, read)
-    } catch (e) {
-      log(`orch-loop: Codex 주간 상한 알림을 보내지 못했다: ${oneLine(e)}`)
+    if (read.kind === "off" && Object.keys(before.failed).length === 0) return { errors: keep(ctx.previous, kept) }
+    if (read.kind !== "off") {
+      try {
+        noticeLevel(ctx, read)
+      } catch (e) {
+        log(`orch-loop: Codex 주간 상한 알림을 보내지 못했다: ${oneLine(e)}`)
+      }
     }
     const cap = overCap(read)
+    const targets = cap || Object.keys(before.failed).length > 0 ? codexWorkers(ctx) : []
+    const ended = unfinished(ctx, before.failed, targets)
+    for (const { dispatch } of [...targets, ...ended]) if (before.failed[dispatch]) kept.failed[dispatch] = before.failed[dispatch]
+    await moveAll(ctx, ended, cap ? capText(cap) : "앞서 바꾸다 실패해 worker 없이 남은 일이다", kept)
     if (cap) {
-      const targets = codexWorkers(ctx)
-      const ended = unfinished(ctx, before.failed, targets)
-      for (const { dispatch } of [...targets, ...ended]) if (before.failed[dispatch]) kept.failed[dispatch] = before.failed[dispatch]
       const due = targets.filter(({ dispatch, row }) => {
         const lines = state.tails.get(dispatch)
         if (state.limited.has(dispatch) || readPause(dispatch) || !working(row, lines)) return false
@@ -245,8 +253,8 @@ export async function enforceCodexCap(ctx: StepContext, state: StepState): Promi
         log(`CODEX-CAP-WAIT ${dispatch} ${command}`)
         return false
       })
-      await moveAll(ctx, [...ended, ...due], cap, kept)
-    } else kept.failed = before.failed
+      await moveAll(ctx, due, capText(cap), kept)
+    }
     report(SOURCE, null)
   } catch (e) {
     report(SOURCE, `Codex 주간 상한을 확인하지 못했다: ${oneLine(e)}`)
