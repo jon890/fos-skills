@@ -1476,7 +1476,7 @@ async function finish(args: Args, repo: string): Promise<number> {
     }
     if (problems.length > 0) return fail(problems.join("; "))
     try {
-      requestIssueCheck(boardFile, itemRow?.issue, repo)
+      requestIssueCheck(boardFile, itemRow?.issue, root)
     } catch {
       log("연결 이슈 조회 예약 실패. 다음 보드 새로 고침에서 함께 확인한다")
     }

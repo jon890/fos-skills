@@ -70,9 +70,23 @@ function collect(repo: string, file: string, slug: string, now: Date) {
 }
 
 // 완료한 묶음만 대기열에서 뺀다. 페이지가 남은 대상은 같은 개정에서만 이어 읽는다.
-export async function checkTargets(state: State, targets: Map<string, Target>, revisions: string | Map<string, string>, priority: string[], query: Parameters<typeof readBatch>[2], save: () => void) {
-  const revisionOf = (key: string) => (typeof revisions === "string" ? revisions : revisions.get(key)!)
-  const keys = [...new Set([...state.pending, ...priority, ...targets.keys()])].filter((k) => targets.has(k))
+export async function checkTargets(
+  state: State,
+  targets: Map<string, Target>,
+  revisions: string | Map<string, string>,
+  requests: { key: string; file: string }[],
+  query: Parameters<typeof readBatch>[2],
+  save: () => void,
+) {
+  // 예약 파일은 머지마다 고유하다. 중단 중 새 예약이 들어오면 해당 이슈만 처음부터 읽는다.
+  const priority = new Map<string, string[]>()
+  for (const { key, file } of requests) priority.set(key, [...(priority.get(key) ?? []), file])
+  const revisionOf = (key: string) => {
+    const rev = typeof revisions === "string" ? revisions : revisions.get(key)!
+    const files = priority.get(key)
+    return files ? hash([rev, files.sort()]) : rev
+  }
+  const keys = [...new Set([...state.pending, ...priority.keys(), ...targets.keys()])].filter((k) => targets.has(k))
   const prior = state.results
   const completed = new Set(state.pending.length ? keys.filter((k) => prior[k]?.status === "ok" && prior[k].lastRevision === revisionOf(k)) : [])
   state.pending = keys.filter((k) => !completed.has(k))
@@ -106,7 +120,7 @@ export async function checkTargets(state: State, targets: Map<string, Target>, r
             last.last.state === next.state &&
             last.last.kind === next.kind &&
             Date.now() - (last.detailAt ?? 0) < 86400000 &&
-            !priority.includes(key)
+            !priority.has(key)
           )
             next = last.last
           else {
@@ -199,14 +213,7 @@ export async function refresh(repo: string, file: string, auto: boolean, preview
       save()
     })
     try {
-      await checkTargets(
-        state,
-        data.targets,
-        data.revisions,
-        requests.map((r) => r.key),
-        budget.query,
-        save,
-      )
+      await checkTargets(state, data.targets, data.revisions, requests, budget.query, save)
     } catch (e) {
       state.finished = Date.now()
       save()

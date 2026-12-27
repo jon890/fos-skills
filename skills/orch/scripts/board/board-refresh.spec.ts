@@ -142,6 +142,28 @@ test("매 회차 요청이 한 번만 허용돼도 요약 다음에는 상세 �
   assert.deepEqual(resumed.pending, [])
 })
 
+test("중단 중 새 머지 예약이 생기면 앞서 성공한 이슈도 다시 조사한다", async () => {
+  const s = parseState()
+  const key = repo + "#1"
+  await checkTargets(s, targets(1), "rev", [], async () => ({ data: { r0: issue() } }), noop)
+  s.pending = [repo + "#2"]
+  const requests = [{ key, file: "issue-new.json" }]
+  let count = 0
+  await checkTargets(
+    s,
+    targets(1, 2),
+    "rev",
+    requests,
+    async (q) => {
+      count++
+      return { data: q.includes("body") ? { r0: issue() } : { r0: pr(2), r1: issue() } }
+    },
+    noop,
+  )
+  assert.equal(count, 2)
+  assert.equal(s.results[key].status, "ok")
+})
+
 test("연결이 바뀐 뒤 조회 실패가 나도 이전 상세 자료에 새 연결을 붙이지 않는다", async () => {
   const s = parseState()
   const read = async () => ({ data: { r0: issue() } })
