@@ -63,7 +63,10 @@ test("남은 페이지부터 복구하고 한도에 막힌 뒷번호는 새 대�
   await checkTargets(
     s,
     targets(2, 1),
-    "rev",
+    new Map([
+      [repo + "#1", "rev"],
+      [repo + "#2", "changed"],
+    ]),
     [],
     async (q) => {
       queries.push(q)
@@ -105,6 +108,28 @@ test("남은 페이지부터 복구하고 한도에 막힌 뒷번호는 새 대�
   )
   assert.deepEqual(s.pending, [])
   assert.ok(Object.values(s.results).every((r) => r.status === "ok"))
+})
+
+test("연결이 바뀐 뒤 조회 실패가 나도 이전 상세 자료에 새 연결을 붙이지 않는다", async () => {
+  const s = parseState()
+  const read = async () => ({ data: { r0: issue() } })
+  await checkTargets(s, targets(1), "old", [], read, noop)
+  await checkTargets(s, targets(1), "new", [], async () => ({ data: { r0: null } }), noop)
+  assert.equal(s.results[repo + "#1"].lastRevision, "old")
+  let count = 0
+  await checkTargets(
+    s,
+    targets(1),
+    "new",
+    [],
+    async () => {
+      count++
+      return read()
+    },
+    noop,
+  )
+  assert.equal(count, 2)
+  assert.equal(s.results[repo + "#1"].lastRevision, "new")
 })
 
 test("영수증 저장 전에 죽으면 미확인으로 남기고 거절이 확실할 때만 다시 보낸다", () => {

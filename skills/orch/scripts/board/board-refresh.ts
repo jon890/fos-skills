@@ -58,17 +58,24 @@ function collect(repo: string, file: string, slug: string, now: Date) {
     if (item.status === "done") for (const n of ownPrs(item, new Set())) number(item.id, Number(n))
   }
   for (const rec of Object.values(records.items)) if (!rec.detached && !records.closures[issueKey(rec.issue) ?? ""]?.closed) issue(rec.item ?? "", rec.issue)
-  return { targets, links, records, items }
+  const bindings = new Map<string, string[]>()
+  for (const [id, keys] of links) for (const key of keys) bindings.set(key, [...(bindings.get(key) ?? []), id])
+  const revisions = new Map([...bindings].map(([key, ids]) => [key, hash([key, ids.sort()])]))
+  return { targets, links, records, items, revisions }
 }
 
 // 완료한 묶음만 대기열에서 뺀다. 페이지가 남은 대상은 같은 개정에서만 이어 읽는다.
-export async function checkTargets(state: State, targets: Map<string, Target>, revision: string, priority: string[], query: Parameters<typeof readBatch>[2], save: () => void) {
+export async function checkTargets(state: State, targets: Map<string, Target>, revisions: string | Map<string, string>, priority: string[], query: Parameters<typeof readBatch>[2], save: () => void) {
+  const revisionOf = (key: string) => (typeof revisions === "string" ? revisions : revisions.get(key)!)
   const keys = [...new Set([...state.pending, ...priority, ...targets.keys()])].filter((k) => targets.has(k))
   const prior = state.results
-  const completed = new Set(state.pending.length ? keys.filter((k) => prior[k]?.status === "ok" && prior[k].revision === revision && !priority.includes(k)) : [])
+  const completed = new Set(state.pending.length ? keys.filter((k) => prior[k]?.status === "ok" && prior[k].lastRevision === revisionOf(k)) : [])
   state.pending = keys.filter((k) => !completed.has(k))
   state.results = Object.fromEntries(
-    keys.map((k) => [k, completed.has(k) ? prior[k] : { ...prior[k], progress: prior[k]?.revision === revision ? prior[k].progress : undefined, revision, status: "deferred", reason: "조회 미완료" }]),
+    keys.map((k) => [
+      k,
+      completed.has(k) ? prior[k] : { ...prior[k], progress: prior[k]?.revision === revisionOf(k) ? prior[k].progress : undefined, revision: revisionOf(k), status: "deferred", reason: "조회 미완료" },
+    ]),
   )
   let details: Read[] = []
   try {
@@ -91,7 +98,7 @@ export async function checkTargets(state: State, targets: Map<string, Target>, r
         if (next && !deep && ((next.kind === "issue" && next.state === "OPEN") || (next.kind === "pr" && next.state === "MERGED"))) {
           const last = prior[key]
           if (
-            last?.revision === revision &&
+            last?.lastRevision === result.revision &&
             last.last?.stamp === next.stamp &&
             last.last.state === next.state &&
             last.last.kind === next.kind &&
@@ -111,7 +118,7 @@ export async function checkTargets(state: State, targets: Map<string, Target>, r
           result.reason = "대상 조회 실패"
           continue
         }
-        state.results[key] = { revision, status: "ok", at: Date.now(), detailAt: deep ? Date.now() : prior[key]?.detailAt, last: next }
+        state.results[key] = { revision: result.revision, lastRevision: result.revision, status: "ok", at: Date.now(), detailAt: deep ? Date.now() : prior[key]?.detailAt, last: next }
       }
       save()
     }
@@ -192,7 +199,7 @@ export async function refresh(repo: string, file: string, auto: boolean, preview
       await checkTargets(
         state,
         data.targets,
-        revision,
+        data.revisions,
         requests.map((r) => r.key),
         budget.query,
         save,

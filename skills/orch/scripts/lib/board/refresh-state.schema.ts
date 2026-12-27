@@ -8,6 +8,7 @@ export const STORED = {
 }
 export type Result = {
   revision: string
+  lastRevision?: string
   last?: Snapshot
   at?: number
   detailAt?: number
