@@ -12,6 +12,7 @@
 //     releaseRelaunch  표시를 지운다. 없어도 통과한다
 //     releaseRelaunchesAt  그 워크트리를 지키는 표시를 모두 지운다. 새 worker 가 떴을 때 쓴다. 실패한 다시 띄우기를 새 dispatch 로 이어 띄우면 옛 dispatch 의 표시도 남아 있다
 //     relaunchHoldAt   그 워크트리를 지키는 아직 유효한 표시. 없으면 null
+//     holdUnreadable   표시 파일은 있는데 읽지 못하면 true. HOLD_MS 가 지난 파일은 듣지 않는 표시라 세지 않는다
 //     lockRelaunch     dispatch 하나에 relaunch 실행 하나만 돌게 하는 잠금(<orch 루트>/state/relaunch-lock/<dispatch>.lock).
 //                      잡으면 null, 다른 실행이 살아 있으면 그 pid 다. 잡기와 pid 가 죽은 잠금의 회수는 lib/owner-lock.ts 의 rename 규칙을 쓴다.
 //                      여러 실행이 같은 죽은 잠금을 함께 읽어도 하나만 회수하고, 늦은 실행은 새 주인의 잠금을 지우지 않는다.
@@ -55,6 +56,19 @@ export function releaseRelaunchesAt(repo: string, worktree: string): void {
     const file = fileOf(repo, hold.dispatch)
     if (!file || !file.read(existsSync)) return
     file.read((path) => rmSync(path))
+  }
+}
+
+export function holdUnreadable(repo: string, dispatch: string, now = Date.now()): boolean {
+  const file = fileOf(repo, dispatch)
+  if (!file) return false
+  const stat = file.read((path) => statSync(path, { throwIfNoEntry: false }))
+  if (!stat || now - stat.mtimeMs > HOLD_MS) return false
+  try {
+    const hold = parseRelaunchHold(JSON.parse(textOf(file) ?? ""))
+    return !hold || !Number.isFinite(Date.parse(hold.at))
+  } catch {
+    return file.read(existsSync)
   }
 }
 

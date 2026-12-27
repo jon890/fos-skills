@@ -73,7 +73,8 @@ export const CONFIG_DETAILS: Readonly<Record<string, string>> = {
   "cleanup.specs_days": DAYS,
   "cleanup.folder_days": DAYS,
   "cleanup.apply": BOOL,
-  "cleanup.orphan": '객체. 예: {"rebuildable": [".turbo"]}. 폴더는 git 이 그 폴더 자체를 무시할 때만 버린다',
+  "cleanup.orphan":
+    '객체. 예: {"rebuildable": [".turbo"], "delete": false}. rebuildable 의 폴더는 무시 규칙이 그 폴더를 직접 가리킬 때만 버린다. delete 는 기본이 true 다. 끄면 주인 없이 남은 것을 지우지 않고 기록하고 알리기만 한다',
 
   "heavy.exclusive": `${REGEXP_LIST}. exclusive, normal, light 차례로 맞춰 본다. 예: ["local-ci", "playwright"]`,
   "heavy.normal": REGEXP_LIST,

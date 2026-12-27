@@ -4,12 +4,15 @@
 // 짧은 출력(진입점의 orch cleanup worktree, lib/output.ts): REMOVED <경로>, REMOVED branch:<브랜치>, KEPT <대상> <이유>, ABSENT <경로>,
 // NOT-WORKTREE <경로>, REFUSED <이유 첫 줄>, CLOSED <터미널> 과 Docker 줄의 판정(lib/cleanup/docker.ts 의 dockerShortLine)만 낸다.
 // 거부하는 경우: 그 경로를 쓰는 프로세스가 --wait 초 뒤에도 남았다, 커밋 안 된 변경이 있다,
-// 원격 어디에도 없는 커밋이 있다, HEAD 가 --merged-head 의 조상이 아니다, 안에 다른 워크트리가 있다, 진행 중인 rebase, git am, merge, cherry-pick, revert, bisect, git notes merge 가 있다. 이유를 출력한다.
+// 원격 어디에도 없는 커밋이 있다, HEAD 가 --merged-head 의 조상이 아니다, 안에 다른 워크트리나 다른 git 저장소가 있다, 진행 중인 rebase, git am, merge, cherry-pick, revert, bisect, git notes merge 가 있다. 이유를 출력한다.
 // 안쪽 워크트리: git 이 무시하는 폴더에 있으면 `git worktree remove` 가 막지 않고 그 안의 커밋 안 된 변경까지 지운다. 폴더가 이미 없는 등록은 세지 않는다.
+// 안쪽 저장소: 추적 파일이 있는 폴더나 무시 폴더에 따로 만든 git 저장소는 git status 가 깨끗해도 그 안의 커밋과 함께 사라진다(lib/cleanup/nested-repos.ts).
 // 진행 중인 rebase: 멈춘 동안 git status 가 깨끗하고 HEAD 가 원격에 있을 수 있지만, 커밋 안 된 변경은 rebase 폴더의 autostash 만 가리킨다.
 //     `git merge --autostash` 가 커밋 전에 멈춰도 같다. 그 변경은 MERGE_AUTOSTASH 만 가리킨다.
 //     충돌을 한쪽으로만 풀고 커밋하지 않은 merge(MERGE_HEAD)와 bisect(BISECT_LOG)도 상태가 깨끗해 보인다.
 // 브랜치 없는 워크트리는 지우기 바로 앞에서 HEAD 를 다시 읽는다. 확인한 뒤 생긴 커밋은 워크트리와 함께 사라진다.
+// --look: 정리(cleanup sweep)가 마지막 확인 앞에서 읽은 값(lib/cleanup/last-look.ts)이다. 지우기 바로 앞에서 worker 의 기록(owner-records.ts), 사라질 파일과 이 값을 다시 읽어,
+//     다르거나 읽지 못하면 `남김:` 으로 끝난다. --keep-ignored 를 함께 주면 남길 무시 파일이 하나라도 있을 때도 남긴다.
 // 쓰는 프로세스는 지우기 바로 앞에서도 한 번 더 본다. 기다림이 끝난 뒤 원격을 받는 동안 시작한 것이 있으면 다시 기다리지 않고 거부한다.
 // 원격 확인: 지금 있는 원격 추적 ref 로 잃을 커밋이 없어 보여도, 지우기 전에 원격을 한 번 받아 받은 ref 만 근거로 다시 센다(steps/shared.ts 의 RemoteProof).
 //     받는 동안 생긴 커밋과 파일을 잃지 않게, 받았으면 HEAD, 커밋, 사라질 파일을 처음부터 다시 본다(settledRefusal).
@@ -71,7 +74,11 @@ import { expandArgs } from "../lib/args.ts"
 import { orchWord } from "../lib/commands.ts"
 import { fire } from "../lib/coordinator/events.ts"
 import { deleteBranch } from "../lib/cleanup/delete-branch.ts"
+import { keptIgnored, lookAt } from "../lib/cleanup/last-look.ts"
+import { brokenOwnerReason } from "../lib/cleanup/owner-records.ts"
 import { dockerCleanup, dockerShortLine, finishedReclaims, reclaimCandidates, sharedProjects } from "../lib/cleanup/docker.ts"
+import { nestedReposCheck } from "../lib/cleanup/nested-repos.ts"
+import { otherRepoProblem } from "../lib/cleanup/orphan-repos.ts"
 import { innerWorktree, listedWorktrees } from "../lib/cleanup/verify-records.ts"
 import { loadConfig } from "../lib/config.ts"
 import type { Reclaim } from "../lib/cleanup/docker.ts"
@@ -324,6 +331,8 @@ export function unsaved(target: string, main: string): string | null {
   } catch (e) {
     return `커밋 안 된 변경이 있는지 확인하지 못했다(${(e as Error).message.replace(/\s+/g, " ")})`
   }
+  const repos = nestedReposCheck(target)
+  if (repos.state !== "pass") return withNext(repos.reason, "그 저장소의 커밋과 파일을 옮기거나 필요 없으면 지운 뒤 다시 정리한다")
   try {
     const lost = lostConfigs(target, main)
     if (!lost.length) return null
@@ -524,6 +533,12 @@ function onRemoteByChange(target: string, commit: string, refs: string[]): boole
   })
 }
 
+// commit 의 이력 가운데 tips 에 없는 것이 모두 rebase 로 해시만 바뀌어 tips 에 있는지. 확인하지 못하면 false 다
+export function rewrittenInto(target: string, commit: string, tips: string[]): boolean {
+  const commits = git(target, ["rev-list", commit, "--not", ...tips])
+  return commits.code === 0 && commits.stdout.split("\n").every((sha) => !sha || onRemoteByChange(target, sha, tips))
+}
+
 // 원격에 없는 커밋이 있거나 있는지 모르는 이유. 없으면 null 이다. count 는 그 ref 들에 없는 커밋 수이고, 세지 못하면 -1 이다
 function unpushedReason(proof: RemoteProof, count: (refs: string[]) => number): string | null {
   const lost = proof.lost((refs) => count(refs) || null)
@@ -652,6 +667,17 @@ function originKept(repo: string, origin: string, mergedHead: string, verifySpec
   return inMerged(`refs/heads/${origin}`) ? null : unpushed()
 }
 
+// 판정한 쪽의 마지막 확인 뒤에 사라질 것이 생겼는지(머리 주석의 --look). 없으면 null 이다. git 이 막지 않는 것을 가장 늦게 읽는다
+function changedSince(repo: string, target: string, look: string, keepIgnored: boolean): string | null {
+  const unread = brokenOwnerReason(repo)
+  if (unread) return unread
+  const lost = unsaved(target, repo) ?? (keepIgnored ? keptIgnored(repo, target, repo) : null)
+  if (lost) return `지우기 바로 앞에서 다시 보니 ${lost}`
+  const now = lookAt(repo, target)
+  if (!now.ok) return now.reason
+  return now.value === look ? null : "마지막 확인 뒤에 커밋, HEAD 의 기록, 전용 ref, 안에 든 저장소 가운데 바뀐 것이 있다"
+}
+
 // 브랜치를 지우고 결과를 낸다. 이미 없는 브랜치면 아무 줄도 내지 않는다
 function dropBranch(repo: string, branch: string, checked: string): void {
   const done = deleteBranch(repo, branch, checked)
@@ -665,6 +691,11 @@ export const OPTIONS = {
   "merged-head": { type: "string", default: "" },
   fetched: { type: "string", multiple: true, default: [] as string[] },
   "skip-event": { type: "boolean", default: false },
+  // 루프가 꺼진 다른 저장소의 정리(cleanup/steps/orphan-delete.ts)만 쓴다. 도움말에 적지 않는다
+  "other-repo": { type: "boolean", default: false },
+  // cleanup sweep 만 쓴다. 도움말에 적지 않는다(머리 주석의 --look)
+  look: { type: "string", default: "" },
+  "keep-ignored": { type: "boolean", default: false },
   wait: { type: "string", default: "0" },
   help: { type: "boolean", short: "h" },
 } as const
@@ -714,7 +745,13 @@ async function executeMain(argv: string[]): Promise<number> {
     return 1
   }
   const repo = dirname(common.stdout.trim())
-  const mainGuard = guardWrite(repo, "cleanup worktree", values["not-main"], { worktree: target })
+  // 메인만 살아 있고 루프가 꺼진 저장소에도 써야 해서 메인인지 대신 다른 저장소를 맡은 루프가 불렀는지 본다
+  const problem = values["other-repo"] ? otherRepoProblem(repo) : null
+  if (problem) {
+    err(`remove-worktree: ${problem}`)
+    return 1
+  }
+  const mainGuard = values["other-repo"] ? { code: 0 as const, worktrees: undefined } : guardWrite(repo, "cleanup worktree", values["not-main"], { worktree: target })
   if (mainGuard.code !== 0) return mainGuard.code
   const base = sessionBase(target)
   if (base) {
@@ -804,12 +841,19 @@ async function executeMain(argv: string[]): Promise<number> {
     out(`거부: ${target} 의 HEAD 가 확인한 뒤 바뀌었다. 다음: 다시 실행한다`)
     return 1
   }
-  const removed = git(repo, ["worktree", "remove", target])
+  const changed = values.look ? changedSince(repo, target, values.look, values["keep-ignored"]) : null
+  if (changed) {
+    out(`남김: ${changed} (${target})`)
+    return 1
+  }
+  // 사용자의 설정이 추적하지 않는 파일을 숨겨도, 확인한 뒤 생긴 파일이 있으면 git 이 거부하게 한다
+  const removed = git(repo, ["-c", "status.showUntrackedFiles=all", "worktree", "remove", target])
   if (removed.code !== 0) {
     err(withNext(removed.stderr.trim(), "`git worktree list` 와 `git worktree lock` 상태를 확인하고 다시 실행한다"))
     return 1
   }
-  if (!mainGuard.worktrees) git(repo, ["worktree", "prune"])
+  // 다른 저장소에서는 옮긴 저장소의 옛 등록이 남아 있을 수 있다. prune 은 git worktree repair 로 되살릴 등록까지 지운다
+  if (!mainGuard.worktrees && !values["other-repo"]) git(repo, ["worktree", "prune"])
   out(`removed ${target}`)
   if (values["delete-branch"] && branch) {
     const kept = attachedBranchKept(repo, branch)

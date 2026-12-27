@@ -7,6 +7,7 @@ import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { beforeEach, describe, test } from "node:test"
 import { calls, exists, fx, git, has, lacks, remoteBranches, renamedWorktree, runSweep, worktree } from "../../../tests/fixtures/cleanup-sweep.ts"
+import { breakLaunch } from "../../../tests/fixtures/temp-worktrees.ts"
 
 const APPLY = ["--remote-branches", "--apply"]
 
@@ -64,6 +65,14 @@ describe("목록을 하나라도 읽지 못한 원격 브랜치 정리", () => {
     has(out, "원격 브랜치 정리 건너뜀: gh pr list --author me 의 PR 형식이 다르다")
     kept("feat-known", out)
     kept("feat-unknown", out)
+  })
+
+  test("띄우기 기록을 읽지 못하면 원격 브랜치를 남기고 파일 경로를 낸다", async () => {
+    closedPr("feat-mine", remoteOnly("feat-mine"), { number: 1 })
+    const file = breakLaunch("ctx_other")
+    const out = await runSweep(APPLY)
+    kept("feat-mine", out)
+    has(out, `원격 브랜치 남김 feat-mine: 살아 있는 worker 가 있는지 모른다. 읽지 못한 기록이 있다: ${file}`)
   })
 
   test("원격의 브랜치 목록을 읽지 못하면 지울 것이 없다고 끝내지 않고 이유와 함께 2 로 끝난다", async () => {

@@ -78,7 +78,8 @@ export function commitOnRemote(repo: string, sha: string): RemoteCheck {
   return inAnyPull(repo, sha)
 }
 
-function inAnyPull(repo: string, sha: string): RemoteCheck {
+// 그 커밋이 든 PR 의 head 만 본다. 받은 브랜치(REMOTE_HEADS)를 새로 받지 않은 곳에서 부른다
+export function inAnyPull(repo: string, sha: string): RemoteCheck {
   const pulls = pullsWith(repo, sha)
   if ("why" in pulls) return unsure(`커밋이 든 PR 을 조회하지 못했다: ${pulls.why}`)
   let missed: RemoteCheck = { on: false }

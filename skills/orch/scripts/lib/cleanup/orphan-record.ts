@@ -30,6 +30,7 @@ export function updateEntries(before: Entries, targets: readonly Judged[], now: 
   const history: OrphanHistory[] = []
   const stall = Math.max(STALL_MS, 3 * cycleMs)
   const at = new Date(now).toISOString()
+  // 스스로 지우는 버전이 처음 본 때부터 유예를 센다. 그 전에 적힌 지울 예정 시각은 삭제의 근거로 쓰지 않는다
   for (const target of targets) {
     const previous = before[target.key]
     // 같은 자리에서 브랜치를 꺼내거나 놓았으면 다른 대상이다. 시각을 이어 세지 않는다
@@ -51,9 +52,10 @@ export function updateEntries(before: Entries, targets: readonly Judged[], now: 
     // 알림 대상이 아닌 모름은 항목을 그대로 두고 이유만 바꾼다. 지울 예정 시각은 남기되 새로 적지 않는다
     // 임시 워크트리는 사용 중인 것이 확인됐으면 다른 조건이 모름이어도 쓴 것으로 적는다
     if (verdict.kind === "keep" && verdict.unknown && !busy) {
-      const { stuck: _, ...rest } = old ?? { branch: target.branch, path: target.path }
+      const { stuck: _, would_delete_at: planned, ...rest } = old ?? ({ branch: target.branch, path: target.path } as Partial<Entry>)
       entries[key] = {
         ...rest,
+        ...(planned && rest.auto_since && { would_delete_at: planned }),
         ...(temp && { temp: { ...temp, ...(usedAt && { used_at: usedAt }), ...(old?.temp?.ended && { ended: true }), ...(old?.temp?.cut && { cut: old.temp.cut }) } }),
         ...(stuck?.length && { stuck }),
         verdict: verdict.kind,
@@ -85,13 +87,29 @@ export function updateEntries(before: Entries, targets: readonly Judged[], now: 
     const resumed = stalled ? at : fresh ? undefined : old?.resumed_at
     if (resumed) next.resumed_at = resumed
     if (old?.notified_at) next.notified_at = old.notified_at
-    const due = verdict.kind === "delete" && ((finished && !cut.length) || now - Date.parse(since) >= GRACE_MS) && (!next.resumed_at || now - Date.parse(next.resumed_at) >= STALL_MS)
-    if (verdict.kind === "delete" && !changed && old?.would_delete_at) next.would_delete_at = old.would_delete_at
+    const autoSince = old?.auto_since ?? at
+    next.auto_since = autoSince
+    const waited = now - Math.max(Date.parse(since), Date.parse(autoSince)) >= GRACE_MS
+    const due = verdict.kind === "delete" && ((finished && !cut.length) || waited) && (!next.resumed_at || now - Date.parse(next.resumed_at) >= STALL_MS)
+    const planned = old?.auto_since ? old.would_delete_at : undefined
+    if (verdict.kind === "delete" && !changed && planned) next.would_delete_at = planned
     else if (due) next.would_delete_at = at
+    if (verdict.kind === "delete" && !changed) {
+      if (old?.tried_at) next.tried_at = old.tried_at
+      if (old?.blocked) next.blocked = old.blocked
+    }
     if (changed || verdict.kind !== "delete") dropped("changed")
     entries[key] = next
   }
   return { entries, history }
+}
+
+// 이번 차례에 지워도 되는지. 앞 차례에 지울 예정으로 적은 것이 그대로 이어졌고, 루프가 멈췄다가 다시 돈 뒤 1시간이 지났어야 한다.
+// 유예가 없는 임시 워크트리도 한 차례는 지울 예정으로만 두어, 지우기 전에 사람이 볼 수 있게 한다
+export function deletable(before: Entry | undefined, next: Entry | undefined, now: number): boolean {
+  if (next?.verdict !== "delete" || !next.fingerprint || !next.auto_since || !next.would_delete_at) return false
+  if (!before?.auto_since || before.would_delete_at !== next.would_delete_at || before.fingerprint !== next.fingerprint) return false
+  return !next.resumed_at || now - Date.parse(next.resumed_at) >= STALL_MS
 }
 
 // 읽지 못한 기록을 빈 것으로 덮으면 알린 것을 다시 알리므로 던진다

@@ -11,16 +11,20 @@ import { basename, join } from "node:path"
 import { peekFollowups } from "../../lib/advance/followups.ts"
 import { classifyIgnored, ignoresFolder, inScratch, REBUILDABLE_DIRS, REBUILDABLE_FILE } from "../../lib/cleanup/disposable.ts"
 import { defaultRunner, finishedReclaims, orphanContainers, reclaimCandidates, sharedProjects } from "../../lib/cleanup/docker.ts"
+import { brokenOwnerRecords } from "../../lib/cleanup/owner-records.ts"
+import { nestedReposCheck } from "../../lib/cleanup/nested-repos.ts"
 import { holderRows, idleShellVerdict, loginShell } from "../../lib/cleanup/idle-shells.ts"
 import { dedicatedFolder } from "../../lib/cleanup/orphan-repos.ts"
 import { block, CHECKS, judge, PASS, unknown, worst, type Check, type CheckName, type Checks, type Verdict } from "../../lib/cleanup/orphan-judge.ts"
 import { blocker, listedTerminals, LookupError, rowHandles, workerWorktree, type WorkerRow } from "../../lib/cleanup/ownership.ts"
-import { fetchRemoteHeads, lastMove, LEFT_MAX, localCommits } from "../../lib/cleanup/temp-commits.ts"
+import { commitOnRemote, fetchRemoteHeads, lastMove, LEFT_MAX, localCommits } from "../../lib/cleanup/temp-commits.ts"
 import { cutDispatches, endingOf, type Ending } from "../../lib/cleanup/temp-judge.ts"
 import { tempRecordAt } from "../../lib/cleanup/temp-records.ts"
 import type { TempRecord } from "../../lib/cleanup/temp-worktrees.schema.ts"
 import { throwawayOf } from "../../lib/cleanup/throwaway.ts"
 import { brokenVerifyRecord, verifyRecordAt } from "../../lib/cleanup/verify-records.ts"
+import { sideCheck } from "../../lib/cleanup/side-commits.ts"
+import { gitPlace, ownRefsCheck, worktreeRefs } from "../../lib/cleanup/worktree-refs.ts"
 import { readKeys } from "../../core/config-zone.ts"
 import { loadConfig } from "../../lib/config.ts"
 import { inside, realPath } from "../../lib/fs.ts"
@@ -33,7 +37,7 @@ import { git as gitExact } from "../../lib/git.ts"
 import { run } from "../../lib/proc.ts"
 import { branchesOf } from "../../lib/spec/spec.ts"
 import { heldDispatches, isLive } from "../../lib/worker/worker-state.ts"
-import { stoppedGit, type StoppedGit } from "../remove-worktree.ts"
+import { rewrittenInto, stoppedGit, type StoppedGit } from "../remove-worktree.ts"
 import { startedOutsideOrca } from "./processes.ts"
 import { ensureCommit, hasCommit, isAncestor, longLivedReason, lookupOf, prCandidates, prList, type Belongs } from "./prs.ts"
 import { fetchBase, git, lines, readText, truthy, unquoteGit, type Pr, type Terminal } from "./shared.ts"
@@ -86,6 +90,8 @@ export type Target = {
   sequence: StoppedGit["sequence"]
   // 끊긴 dispatch. 이어 가거나 반납할 때 쓴다
   lost: string[]
+  // 이 워크트리에만 있는 ref 와 그 커밋(lib/cleanup/worktree-refs.ts). 없으면 빈 글이다
+  refs: string
   fingerprint: string
 }
 
@@ -98,12 +104,17 @@ export type CollectInput = {
   now?: number
   // 앞 판정에서 끊긴 것으로 본 dispatch. Orca 목록에서 사라져도 이어받아 끝난 것으로 보지 않게 함께 확인한다
   cutBefore?: (key: string) => readonly string[]
-  // 이 대상만 본다(cleanup discard)
+  // 이 대상만 본다(cleanup discard, orphan-delete.ts)
   only?: { path?: string; branch?: string }
+  // 판정한 뒤 지우기 직전의 확인(orphan-delete.ts). only 와 함께 쓴다. 커밋이 어디에 있는지는 원격에 다시 묻지 않고 끝 커밋과 워크트리 전용 ref 가 판정 때와 같은지만 본다.
+  // 오래 쓰는 브랜치는 only 여도 뺀다
+  recheck?: { tip: string; refs: string }
   // 폴더가 사라진 워크트리의 브랜치를 워크트리 없는 브랜치의 조건으로 판정한다. prune 하지 않는 다른 저장소(--other-repo)에서 쓴다
   missingAsBranch?: boolean
   // 저장소 폴더 안의 `verify-` 워크트리를 건너뛴다. 쓰는 중인지 알 수 없는 다른 저장소(--other-repo)에서 쓴다
   skipVerify?: boolean
+  // 안에 든 다른 저장소, 워크트리 전용 ref, 브랜치 밖의 커밋, 읽지 못한 주인 기록을 보지 않는다. 사람이 보고 버리는 discard 만 쓴다. 그 확인값과 거부하는 조건은 이것들에 달라지지 않는다
+  skipUnseen?: boolean
 }
 
 type Listed = { path: string; branch: string; head: string; locked: string | null }
@@ -224,7 +235,18 @@ export function statusEntries(out: string): { line: string; path: string }[] {
   return entries
 }
 
-export async function collectOrphans({ repo, base, allWorkers, now = Date.now(), cutBefore = () => [], only, missingAsBranch = false, skipVerify = false }: CollectInput): Promise<Collected> {
+export async function collectOrphans({
+  repo,
+  base,
+  allWorkers,
+  now = Date.now(),
+  cutBefore = () => [],
+  only,
+  recheck,
+  missingAsBranch = false,
+  skipVerify = false,
+  skipUnseen = false,
+}: CollectInput): Promise<Collected> {
   const worktrees = listWorktrees(repo)
   if (!worktrees?.length) return { ok: false, reason: "git worktree 목록을 읽지 못했다" }
   const [main, ...others] = worktrees
@@ -232,7 +254,7 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
   const branches = git(repo, "for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads")
   if (branches.code !== 0) return { ok: false, reason: "로컬 브랜치 목록을 읽지 못했다" }
 
-  const excluded = (branch: string) => branch === base || branch.startsWith("release/") || (!only && longLivedReason(repo, branch, base) !== null)
+  const excluded = (branch: string) => branch === base || branch.startsWith("release/") || ((!only || recheck !== undefined) && longLivedReason(repo, branch, base) !== null)
   const used = new Set(worktrees.map((w) => w.branch))
   // rebase 중인 워크트리는 detached 로 보이지만 그 브랜치를 쓰고 있다
   const rebasing = new Set<string>()
@@ -247,7 +269,12 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
 
   let workersRead: ReturnType<typeof attempt<WorkerRow[]>> | null = null
   const readWorkers = () => (workersRead ??= attempt("worker 목록", allWorkers))
-  const launches = once<Launch[]>("띄우기 기록", () => allLaunches(repo))
+  const launches = once<Launch[]>("띄우기 기록", () => {
+    // 읽지 못한 기록이 살아 있는 worker 의 자리를 가리킬 수 있어, 모든 대상의 주인을 모르는 것으로 본다
+    const broken = skipUnseen ? [] : brokenOwnerRecords(repo)
+    if (broken.length) throw new Error(`읽지 못한 기록이 있다: ${broken.join(", ")}`)
+    return allLaunches(repo)
+  })
 
   // 임시 워크트리로 볼지. 낡지 않은 검증 기록이 있는 것은 worktrees.ts 가 맡는다. 같은 경로를 worker 가 다시 썼으면 그 기록은 낡았다
   const isTemp = async (path: string): Promise<boolean> => {
@@ -353,6 +380,7 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
       autostash: [],
       sequence: null,
       lost: [],
+      refs: "",
       fingerprint: "",
     }
     targets.push(target)
@@ -436,11 +464,13 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
       }
 
       let seenMove: string | null = null
+      let place = path
       if (temp) {
         // stash 는 저장소에 남아 워크트리를 지워도 사라지지 않는다
         checks.stash = PASS
-        const got = heads()
-        if (!got.ok) checks.commits = unknown(got.reason)
+        const got = recheck ? null : heads()
+        if (!got) checks.commits = tipCheck(tip, recheck!.tip)
+        else if (!got.ok) checks.commits = unknown(got.reason)
         else {
           const local = localCommits(repo, path!, temp.record?.on_remote ? temp.record.sha : null)
           Object.assign(temp, { left: local.left, rest: local.rest })
@@ -451,9 +481,30 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
         }
       } else {
         checks.stash = stashCheck(stashes, branch)
-        checks.commits = commitsCheck(repo, base, branch, tip, prs, fetched)
+        checks.commits = recheck ? tipCheck(tip, recheck.tip) : commitsCheck(repo, base, branch, tip, prs, fetched)
         const ahead = git(repo, "rev-list", "--count", `origin/${base}..refs/heads/${branch}`)
         target.ahead = ahead.code === 0 ? Number(ahead.out) : null
+      }
+      if (path !== null && !skipUnseen) {
+        const own = worktreeRefs(repo, path, missing)
+        target.refs = own.ok ? own.refs.map(({ sha, name }) => `${sha} ${name}`).join("\n") : ""
+        const kept = (sha: string) => {
+          if (!temp && isAncestor(repo, sha, `refs/remotes/origin/${base}`) === true) return { on: true as const }
+          const got = heads()
+          return got.ok ? commitOnRemote(repo, sha) : { on: null, why: got.reason }
+        }
+        const same = recheck && (target.refs === recheck.refs ? PASS : unknown("판정한 뒤 이 워크트리에만 있는 ref 가 바뀌었다"))
+        checks.commits = worst(checks.commits!, !own.ok ? unknown(own.reason) : (same ?? ownRefsCheck(own.refs, kept)))
+        if (!temp) {
+          place = gitPlace(repo, path, missing)
+          seenMove = place ? lastMove(place) : ""
+          // 직전 확인은 원격에 다시 묻지 않는다. 그 사이 HEAD 가 움직였으면 지문이 다르다
+          if (place && !recheck)
+            checks.commits = worst(
+              checks.commits,
+              sideCheck(repo, place, kept, (sha, tips) => rewrittenInto(repo, sha, tips)),
+            )
+        }
       }
       const at = git(repo, "log", "-1", "--format=%ct", tip)
       target.lastCommitAt = at.code === 0 && Number(at.out) ? new Date(Number(at.out) * 1000).toISOString() : null
@@ -461,8 +512,9 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
       const hash = createHash("sha256")
       const mark: Mark = (value) => void hash.update(value).update("\0")
       mark(tip)
+      if (target.refs) mark(target.refs)
       if (!path || missing) {
-        checks.terminals = checks.processes = checks.containers = checks.submodules = checks.changes = checks.ignored = PASS
+        checks.terminals = checks.processes = checks.containers = checks.submodules = checks.changes = checks.ignored = checks.repos = PASS
         checks.nested = rebasing.has(branch) ? block("이 브랜치를 rebase 중인 워크트리가 있다") : PASS
       } else {
         const settings = config()
@@ -479,6 +531,10 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
         } catch (e) {
           fail(checks, unknown(`확인하지 못했다 (${(e as Error).message.split("\n")[0]})`))
         }
+
+        // 폴더를 모두 훑어 오래 걸리므로 파일 상태보다 먼저 본다
+        checks.repos = skipUnseen ? PASS : nestedReposCheck(path)
+        if (checks.repos.state === "block") mark(checks.repos.reason)
 
         // 커밋 안 된 변경
         // 첫 항목의 앞 공백이 잘리면 경로가 어긋나므로 trim 하지 않는 git 으로 읽는다
@@ -543,6 +599,10 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
       } else {
         const mineStash = stashes()
         if (mineStash.ok) for (const title of mineStash.value) if (stashOf(title, branch)) mark(title)
+        // 브랜치 밖에서 커밋하거나 커밋을 되돌리고 오면 끝 커밋이 같다. 그것도 쓴 것이다
+        const move = place && !skipUnseen ? lastMove(place) : ""
+        if (seenMove !== null && move !== seenMove) checks.commits = unknown("확인하는 동안 HEAD 가 움직였다")
+        if (move) mark(move)
       }
       target.fingerprint = traced ? hash.digest("hex").slice(0, 16) : ""
       settle()
@@ -681,6 +741,11 @@ function stashCheck(stashes: Once<string[]>, branch: string): Check {
   const listed = stashes()
   if (!listed.ok) return unknown(listed.reason)
   return listed.value.some((title) => stashOf(title, branch)) ? block("이 브랜치의 stash 가 있다") : PASS
+}
+
+// 판정한 커밋 그대로인지. 그렇다면 그 커밋이 기준이나 원격에 있다는 판정도 그대로다
+function tipCheck(tip: string, judged: string): Check {
+  return tip !== "" && tip === judged ? PASS : unknown("판정한 뒤 끝 커밋이 바뀌었다")
 }
 
 // 커밋이 모두 기준에 있는지. 셋 중 하나다: 조상, 기준으로 MERGED 된 PR 의 head 가 끝을 포함, 머지 커밋 없이 cherry 가 모두 `-`

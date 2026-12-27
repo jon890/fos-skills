@@ -20,6 +20,8 @@ const SWEEP_RULES: [RegExp, (m: RegExpExecArray, ctx: SweepContext) => string | 
   // 남긴 것. 이유에 「실패」 가 들어도 남김이라 실패 규칙보다 먼저 본다
   // 리뷰, 검증 워크트리는 경로 뒤에 (#<PR>), (<지시서 이름>), (기록 <이름>) 이 붙는다(cleanup/steps/worktrees.ts 의 sweepThrowaway, sweepRecordedVerify)
   [/^건너뜀 (?:리뷰 워크트리|검증 워크트리|브랜치) (\/.+?|\S+)(?: \((?:#\d+|기록 [^)]*|[^/]*\.md)\))?: (.*)/, (m) => `KEPT ${m[1]} ${m[2]}`],
+  [/^주인 없음 지우지 않음 (\/.+?|\S+): (.*)/, (m) => `KEPT ${m[1]} ${m[2]}`],
+  [/^주인 없음 지움 (\/.+?|\S+)(?: \(브랜치 \S+\))?: (.*)/, (m) => `REMOVED ${m[1]} ${m[2]}`],
   [/^남김 검증 워크트리 (\/.+?|\S+) \([^)]*\): (.*)/, (m) => `KEPT ${m[1]} ${m[2]}`],
   [/^(?:원격 브랜치|리뷰 브랜치|검증 브랜치|브랜치) 남김 (\S+): (.*)/, (m) => `KEPT branch:${m[1]} ${m[2]}`],
   [/^리뷰 흔적 남김 (#\d+): (.*)/, (m) => `KEPT review:${m[1]} ${m[2]}`],
@@ -81,11 +83,12 @@ const SWEEP_RULES: [RegExp, (m: RegExpExecArray, ctx: SweepContext) => string | 
   [/^(?:지시서를|PR 본문을) (?:지울 것|휴지통으로 옮길 것) (\/.+|\S+)/, (m) => `WOULD-REMOVE ${m[1]}`],
   [/^지시서 첨부를 휴지통으로 옮길 것 (\/.+|\S+)/, (m) => `WOULD-REMOVE ${m[1]}`],
   [/^기준 브랜치를 fast-forward 할 것 (\S+)/, (m) => `WOULD-UPDATE base:${m[1]}`],
-  // 주인 없이 남은 것(--orphans). 지우지 않으므로 REMOVED 로 세지 않는다
+  // 주인 없이 남은 것(--orphans)의 판정. 지운 것은 위의 `주인 없음 지움` 이다
   [/^주인 없음 (지울 대상|지울 예정) (.*)/, (m) => `ORPHAN-${m[1] === "지울 대상" ? "DELETABLE" : "PLANNED"} ${m[2]}`],
   [/^주인 없음 알림 대상 (.*)/, (m) => `ORPHAN-NOTIFY ${m[1]}`],
   [/^주인 없음 남김 (.*)/, (m) => `ORPHAN-HOLD ${m[1]}`],
   [/^주인 없음 합계 (.*)/, (m) => `ORPHAN-SUM ${m[1]}`],
+  [/^주인 없음 (?:지우지 않고 기록만 한다|삭제 멈춤|다음 차례로 넘김): (.*)/, (m) => `ORPHAN-HOLD ${m[1]}`],
   [/^주인 없음 건너뜀: (.*)/, (m) => `ORPHAN-SKIP ${m[1]}`],
 ]
 

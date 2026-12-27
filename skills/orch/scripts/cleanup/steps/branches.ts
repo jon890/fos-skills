@@ -1,9 +1,10 @@
 import type { Args, Log } from "./shared.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import { deleteBranch } from "../../lib/cleanup/delete-branch.ts"
+import { brokenOwnerReason } from "../../lib/cleanup/owner-records.ts"
 import { branchTip, deleteRemote, longLivedReason, mergeCommits, merged, openHeadReason, openHeadsNow, protectedReason, remotePlan, unpushed } from "./prs.ts"
 import type { RemotePlan } from "./prs.ts"
-import { git, lines } from "./shared.ts"
+import { BY_PR, git, lines } from "./shared.ts"
 import { allLaunches } from "../../lib/launch/launched.ts"
 
 // 브랜치를 지우고 결과를 낸다. 남겼으면 false 다. git 이 거절한 것은 `git branch -D` 를 쓸 때처럼 실패 줄로 낸다
@@ -32,6 +33,11 @@ function sweepBranches(repo: string, args: Args, checkedOut: Set<string>, worker
       const baseAncestor = git(repo, "merge-base", "--is-ancestor", branch, `origin/${args.base}`).code === 0
       const fullyMerged = baseAncestor || (cherry.code === 0 && rows.length > 0 && rows.every((row) => row.startsWith("-")) && mergeCommits(repo, branch, args.base) === 0)
       if (remote.code === 0 && !remote.out && fullyMerged) {
+        const unread = brokenOwnerReason(repo)
+        if (unread) {
+          log(`건너뜀 브랜치 ${branch}: ${unread}`)
+          continue
+        }
         const why = `worker 검사용 브랜치, 모든 변경이 ${args.base} 에 있다`
         if (args.apply) dropBranch(repo, branch, tip, why, log)
         else log(`브랜치를 지울 것 ${branch} (${why})`)
@@ -44,6 +50,11 @@ function sweepBranches(repo: string, args: Args, checkedOut: Set<string>, worker
     }
     const m = merged(repo, branch, args.base)
     if (!m.ok) continue
+    // 유예 없이 지우는 것은 기준 브랜치로 머지한 PR 의 브랜치뿐이다. 나머지는 주인 없는 것의 판정(orphans.ts)이 하루를 기다렸다 지운다
+    if (m.why !== BY_PR || m.pr?.baseRefName !== args.base) {
+      if (!args.orphans) log(`건너뜀 브랜치 ${branch}: ${m.why}. 바로 지우지 않고 주인 없는 것의 판정(--orphans)에 맡긴다`)
+      continue
+    }
     const lost = unpushed(repo, branch, args.base, m.mergedHead, m.mergedHead === null)
     if (lost) {
       log(`건너뜀 브랜치 ${branch}: 원격에 없는 커밋 ${lost > 0 ? lost : "확인 실패"}`)
@@ -60,8 +71,10 @@ function sweepBranches(repo: string, args: Args, checkedOut: Set<string>, worker
       heads,
       plan.names.filter((name) => !longLivedReason(repo, name, args.base)),
     )
-    if (open) {
-      log(`건너뜀 브랜치 ${branch}: ${open}`)
+    // 그 브랜치를 쓸 worker 가 있는지 모르면 로컬과 원격을 모두 남긴다
+    const kept = open ?? brokenOwnerReason(repo)
+    if (kept) {
+      log(`건너뜀 브랜치 ${branch}: ${kept}`)
       continue
     }
     if (args.apply) {

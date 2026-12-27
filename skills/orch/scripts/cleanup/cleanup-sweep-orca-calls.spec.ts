@@ -13,7 +13,7 @@ function shareWorkers(): void {
 
 test("Run 을 지정한 정리는 다른 Run 의 워크트리와 목록을 조회하지 않는다", async () => {
   const foreign = worktree("foreign")
-  squashMerge("foreign", foreign)
+  squashMerge("foreign", foreign, false)
   fx.runs = { own: [], foreign: [{ dispatchId: "foreign", dispatchStatus: "running", resource: { worktreeId: `repo::${foreign}` } }] }
   fx.scope = "flag"
   const out = await runSweep(["--run", "own", "--apply"])

@@ -6,9 +6,6 @@ import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 
 import { join } from "node:path"
 import { describe, test } from "node:test"
 import {
-  HOOK,
-  type Proc,
-  type Row,
   branches,
   calls,
   exists,
@@ -16,7 +13,9 @@ import {
   fx,
   git,
   gone,
+  handedOver,
   has,
+  HOOK,
   hook,
   idleShell,
   inWorld,
@@ -26,6 +25,8 @@ import {
   squashMerge,
   sweepCalls,
   worktree,
+  type Proc,
+  type Row,
 } from "../../tests/fixtures/cleanup-sweep.ts"
 import { recordLaunch } from "../lib/launch/launched.ts"
 import { withRun } from "../lib/proc.ts"
@@ -96,7 +97,7 @@ describe("Orca 가 worker 반납 뒤 띄운 빈 셸", () => {
   test("전체 worker 목록은 함께 쓰되 삭제 후보마다 끝난 Run 의 소유를 새로 읽는다", async () => {
     const paths = ["feat-once-a", "feat-once-b"].map((name) => {
       const path = worktree(name)
-      squashMerge(name, path)
+      squashMerge(name, path, false)
       return path
     })
     fx.terminals = paths.map((path, index) => ({ handle: `term_once_${index}`, worktreePath: path }))
@@ -175,10 +176,7 @@ describe("Orca 가 worker 반납 뒤 띄운 빈 셸", () => {
     lacks(calls(), "terminal close")
   })
 
-  for (const [what, make, scope] of [
-    ["PR 이 MERGED 인지 모르는 워크트리", () => freshGoneBranch("feat-s6"), []],
-    ["끝난 Run 이 띄운 워크트리", () => launchedByOld("feat-s7"), ["--run", "current"]],
-  ] as const) {
+  for (const [what, make, scope] of [["끝난 Run 이 띄운 워크트리", () => launchedByOld("feat-s7"), ["--run", "current"]]] as const) {
     test(`${what}에 정리하는 사이 열린 빈 셸은 닫지 않고 남긴다`, async () => {
       const path = make()
       // 저장소 핸들러는 열린 터미널이 없는 것을 확인한 뒤 불린다. 그때 사용자가 셸을 연다
@@ -418,9 +416,7 @@ describe("worker 가 끝난 뒤에도 경로를 쥔 프로세스 (--kill-holders
     // 막 만든 브랜치도 커밋이 없고 upstream 이 사라지면 머지된 것으로 판정된다. 그 안의 세션은 일하는 중일 수 있다
     const path = freshGoneBranch("feat-k11")
     fx.processes = [{ pid: 900_000_711, ppid: 1, cwd: path, command: "claude --resume" }]
-    const out = await runSweep(["--kill-holders", "--apply"])
-    exists(path, out)
-    has(out, "남은 프로세스를 끄지 않는다: PR 이 MERGED 가 아니고")
+    handedOver(path, await runSweep(["--kill-holders", "--apply"]))
     assert.deepEqual(killCalls(), [])
   })
 

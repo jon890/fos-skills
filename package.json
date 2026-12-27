@@ -1,6 +1,7 @@
 {
   "name": "fos-skills",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "dependencies": {
     "yaml": "2.9.1",

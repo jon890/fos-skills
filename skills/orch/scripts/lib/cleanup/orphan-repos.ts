@@ -129,11 +129,12 @@ export function saveTurns(repos: RepoTurns): void {
   saveText(turnsFile(), `${JSON.stringify({ repos } satisfies OrphanRepos, null, 2)}\n`)
 }
 
-// 볼 차례가 된 저장소를 오래 못 본 순서로 낸다. 시계가 뒤로 가 앞날의 시각이 적혀 있으면 차례가 된 것으로 본다
+// 볼 차례가 된 저장소를 낸다. 앞 차례에 삭제가 기한에 걸린 저장소가 먼저고, 그다음은 오래 못 본 순서다. 시계가 뒤로 가 앞날의 시각이 적혀 있으면 차례가 된 것으로 본다
 export function dueRepos(repos: readonly string[], turns: RepoTurns, now: number): string[] {
   const at = (repo: string): number => {
     const time = Date.parse(turns[repo]?.checked_at ?? "")
     return Number.isFinite(time) && time <= now ? time : 0
   }
-  return repos.filter((repo) => now - at(repo) >= OTHER_REPO_CYCLE_MS).sort((a, b) => at(a) - at(b))
+  const first = (repo: string): number => (turns[repo]?.deferred ? 0 : 1)
+  return repos.filter((repo) => !first(repo) || now - at(repo) >= OTHER_REPO_CYCLE_MS).sort((a, b) => first(a) - first(b) || at(a) - at(b))
 }

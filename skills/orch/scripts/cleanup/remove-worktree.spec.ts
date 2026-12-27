@@ -26,6 +26,8 @@ import { withRun, withRunAsync, type RunOptions, type RunResult } from "../lib/p
 import { MemoryGitHub, portCallLine } from "../../tests/fixtures/github-memory-model.ts"
 import { callMain } from "../../tests/fixtures/in-process.ts"
 import * as sweep from "../../tests/fixtures/cleanup-sweep.ts"
+import { orphanGit } from "../../tests/fixtures/orphan-git.ts"
+import { plantRepo } from "../../tests/fixtures/temp-worktrees.ts"
 import { unsaved } from "./remove-worktree.ts"
 import { VERIFY_TTL_MS, readVerifyRecord, verifyPath, writeVerifyRecord } from "../lib/cleanup/verify-records.ts"
 
@@ -1716,6 +1718,17 @@ describe("git status 에 안 보이는 진행 중인 일", () => {
     has(r.out, "`git am --abort`")
   })
 
+  test("무시된 폴더 안에 다른 저장소가 있으면 거부하고 할 일을 알린다", async () => {
+    orphanGit(memoryGit)
+    writeFileSync(join(repo, ".git", "info", "exclude"), "dist/\n")
+    plantRepo(join(wt, "dist", "mine"))
+    const r = await removeWorktree({})
+    assert.equal(r.code, 1, r.out)
+    has(r.out, "안에 다른 git 저장소가 있다: dist/mine")
+    has(r.out, "다음: ")
+    assert.ok(existsSync(wt))
+  })
+
   test("무시된 폴더 안에 다른 워크트리가 있으면 둘 다 남긴다", async () => {
     writeFileSync(join(repo, ".git", "info", "exclude"), "inner/\n")
     const inner = join(wt, "inner", "other")
@@ -2089,7 +2102,7 @@ describe("옛 경로", () => {})
 describe("정리 명령(cleanup-sweep)이 직접 지우는 워크트리", () => {
   const { fx, runSweep, exists, gone } = sweep
 
-  // 메모리 git 은 커밋과 시각을 담은 reflog, 서브모듈 옵션을 모른다. 검증 워크트리마다 HEAD 가 거쳐 간 커밋을 최근 것부터 둔다
+  // 메모리 git 은 서브모듈 옵션을 모른다. 검증 워크트리의 reflog 는 시각이 오래된 것이어야 해서 HEAD 가 거쳐 간 커밋을 최근 것부터 둔다
   const headLog = new Map<string, string[]>()
 
   beforeEach(() => {
@@ -2098,12 +2111,13 @@ describe("정리 명령(cleanup-sweep)이 직접 지우는 워크트리", () => 
     const at = Math.floor((Date.now() - VERIFY_TTL_MS - 60_000) / 1000)
     const run = fx.git.run.bind(fx.git)
     fx.git.run = (args, call) => {
-      if (!args.includes("--format=%H %gd"))
+      const log = args.includes("--format=%H %gd") ? headLog.get(args[1]) : undefined
+      if (!log)
         return run(
           args.filter((arg) => arg !== "--ignore-submodules=none"),
           call,
         )
-      return { code: 0, stdout: (headLog.get(args[1]) ?? []).map((sha) => `${sha} HEAD@{${at}}\n`).join(""), stderr: "", timedOut: false }
+      return { code: 0, stdout: log.map((sha) => `${sha} HEAD@{${at}}\n`).join(""), stderr: "", timedOut: false }
     }
   })
 
@@ -2148,17 +2162,21 @@ describe("정리 명령(cleanup-sweep)이 직접 지우는 워크트리", () => 
     for (const locale of locales) assert.match(locale ?? "", /\.UTF-8$/)
   })
 
-  test("워크트리를 여럿 지워도 원격은 회차에 한 번만 받는다", async () => {
+  test("PR 로 머지를 확인하지 못한 워크트리가 여럿이어도 원격은 회차에 한 번만 받는다", async () => {
     const paths = ["feat-one", "feat-two"].map((name) => sweep.freshGoneBranch(name))
     fx.gitCalls.length = 0
     const out = await runSweep(["--apply"])
-    for (const path of paths) gone(path, out)
+    for (const path of paths) sweep.handedOver(path, out)
     const fetches = fx.gitCalls.filter((call) => / fetch /.test(call))
     assert.equal(fetches.length, 1, fetches.join("\n"))
   })
 
   test("워크트리를 여럿 지워도 after-cleanup 은 정리 전체에서 한 번만 나고 지운 경로를 모두 받는다", async () => {
-    const paths = ["feat-one", "feat-two"].map((name) => sweep.freshGoneBranch(name))
+    const paths = ["feat-one", "feat-two"].map((name) => {
+      const path = sweep.worktree(name)
+      sweep.squashMerge(name, path)
+      return path
+    })
     sweep.hook("after-cleanup", 0)
     const out = await runSweep(["--apply"])
     for (const path of paths) gone(path, out)
@@ -2170,7 +2188,7 @@ describe("정리 명령(cleanup-sweep)이 직접 지우는 워크트리", () => 
     assert.deepEqual(inputs[0].removed.toSorted(), paths.toSorted())
   })
 
-  describe("Run 범위로 좁힌 정리가 PR 없이 끝난 워크트리를 지울 때", () => {
+  describe("Run 범위로 좁힌 정리가 PR 없이 끝난 워크트리를 볼 때", () => {
     // 코디네이터가 띄워 끝난 worker 의 워크트리 둘. 커밋도 PR 도 없다
     function finished(): string[] {
       const names = ["meas-one", "meas-two"]
@@ -2205,7 +2223,7 @@ describe("정리 명령(cleanup-sweep)이 직접 지우는 워크트리", () => 
       const paths = finished()
       fx.gitCalls.length = 0
       const out = await runSweep(["--apply"])
-      for (const path of paths) gone(path, out)
+      for (const path of paths) sweep.handedOver(path, out)
       assert.equal(fetches().length, 1, fetches().join("\n"))
     })
 
@@ -2214,7 +2232,7 @@ describe("정리 명령(cleanup-sweep)이 직접 지우는 워크트리", () => 
       const left = join(fx.repo, "worktrees", "repo", "old-build")
       mkdirSync(join(left, "build"), { recursive: true })
       const out = await runSweep(["--apply"])
-      gone(paths[0], out)
+      sweep.handedOver(paths[0], out)
       exists(left, out)
     })
 

@@ -22,7 +22,7 @@
 | REQ7 | 검사 허용량과 worker 띄우기가 각자 "마지막으로 늘린 시각" 을 머신 폴더에 두고 2분 안에는 늘리지 않는다 |
 | REQ8 | PR2. 띄우지 못한 지시서를 저장소 orch 루트의 대기 목록에 등록하고 `LAUNCH-QUEUED` 를 낸다. 상주 루프의 새 단계가 메모리 여유가 있을 때 맨 앞을 같은 인자로 띄우고 주 Run 에 알린다. 30분 넘게 뜨지 못한 항목은 한 번 알린다 |
 | REQ9 | PR3. 루프가 끊긴 worker 를 알릴 때(`WORKER-LOST`) 그 워크트리를 작업 폴더로 둔 부모 없는 프로세스를 찾아 PID, 명령줄, `kill <pid>` 를 붙인다 |
-| REQ10 | PR3. `lib/worker-state.ts` 의 실패 이유 분류에서 `process_exited` 를 오류에서 빼고 끊김(lost)으로 본다. 정리 도구의 남김 규칙은 그대로 따른다 |
+| REQ10 | PR3. `lib/worker-state.ts` 의 실패 이유 분류에서 `process_exited` 를 오류에서 빼고 끊김(lost)으로 본다. 정리 도구의 남김 규칙은 그대로 따른다. 남은 작업이 없으면 유예 뒤 지운다([주인 없이 남은 것의 정리](../orphan-cleanup/spec.md)) |
 | REQ11 | PR4. heavy-slot 이 저장소 설정 `remote` 절의 대상 명령이면 원격 실행기로 보낸다. 묶어 보내고 원격 임시 폴더에서 돈 뒤 지우는 방식은 machine-cleanup 의 `remote.ts` 를 따른다 |
 | REQ12 | PR4. `remote.commands` 정규식에 맞고 `heavy.local_only`(macOS 전용 검사와 git 이력을 읽는 검사)에 맞지 않는 명령만 원격 대상이다. `remote` 절이 없으면 원격 경로를 타지 않는다 |
 | REQ13 | PR4. 원격 실행기의 종료 코드로 "원격이 안 됨"(접속 255, 준비 실패 전용 코드)과 검사 결과를 나눈다. 안 됨이면 처음 순서로 맥 대기열에 선다. 메모리 부족 거절(75)이면 기다리는 동안 원격을 다시 시도한다(DECISION14) |
