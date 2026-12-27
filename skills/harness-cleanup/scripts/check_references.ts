@@ -148,39 +148,57 @@ function run(argv: string[]): number {
 
   const targets = () => iterTargets(root, false, scope).filter((path) => isRelativeTo(pyResolve(path), root))
   const repoPlugins = pjoin(root, "plugins")
-  const manifestNames = new Map<string, Set<string>>()
+  type PluginSkills = { name: string; folders: string[]; recursive: boolean }
+  const manifestSkills = new Map<string, PluginSkills[]>()
 
-  function pluginNamesAt(dir: string): Set<string> {
-    const cached = manifestNames.get(dir)
+  function pluginSkillsAt(dir: string): PluginSkills[] {
+    const cached = manifestSkills.get(dir)
     if (cached) return cached
-    const names = new Set<string>()
-    if (pathParent(dir) === repoPlugins) names.add(pathName(dir))
+    const found: PluginSkills[] = []
+    const defaultFolder = pjoin(dir, "skills")
     for (const manifest of [".claude-plugin/plugin.json", ".codex-plugin/plugin.json"]) {
       const file = pjoin(dir, manifest)
       if (!isFile(file)) continue
       try {
-        const data: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(readFileSync(file)))
-        if (typeof data === "object" && data !== null && !Array.isArray(data) && typeof (data as Record<string, unknown>).name === "string") names.add((data as Record<string, string>).name)
+        const data: { name?: unknown; skills?: unknown } | null = JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(readFileSync(file)))
+        if (typeof data?.name !== "string" || !data.name.trim()) continue
+        const recursive = manifest.startsWith(".codex-plugin/")
+        const declared: unknown[] = Array.isArray(data.skills) ? data.skills : [data.skills]
+        const paths = declared
+          .filter((entry): entry is string => typeof entry === "string" && (entry === "." || entry.startsWith("./")))
+          .map((entry) => pyResolve(pjoin(dir, entry)))
+          .filter((folder) => isRelativeTo(folder, dir))
+        const folders = !recursive || !paths.length ? [defaultFolder, ...paths] : paths
+        if (!recursive && !paths.length && !isDir(defaultFolder) && isFile(pjoin(dir, "SKILL.md"))) folders.push(dir)
+        found.push({ name: data.name, folders, recursive })
       } catch {
         continue
       }
     }
-    manifestNames.set(dir, names)
-    return names
+    if (!found.length && pathParent(dir) === repoPlugins) found.push({ name: pathName(dir), folders: [defaultFolder], recursive: false })
+    manifestSkills.set(dir, found)
+    return found
+  }
+
+  function includesSkill(plugin: PluginSkills, dir: string): boolean {
+    return plugin.folders.some((folder) => {
+      if (folder === dir) return true
+      if (plugin.recursive) return isRelativeTo(dir, folder)
+      return folder === pathParent(dir) && !isFile(pjoin(folder, "SKILL.md"))
+    })
   }
 
   function registerQualified(dir: string, names: string[], boundary: string): void {
-    const parts = relativeTo(dir, boundary).split("/")
-    if (parts.some((part, at) => [".claude", ".codex", ".agents"].includes(part) && parts[at + 1] === "skills")) return
     for (const parent of [dir, ...pathParents(dir)]) {
-      const owners = pluginNamesAt(parent)
-      for (const owner of owners) {
+      const plugins = pluginSkillsAt(parent)
+      for (const plugin of plugins) {
+        if (!includesSkill(plugin, dir)) continue
         for (const name of names) {
-          const key = `${owner}:${name}`
+          const key = `${plugin.name}:${name}`
           qualifiedDirs.set(key, [...(qualifiedDirs.get(key) ?? []), dir])
         }
       }
-      if (owners.size || parent === boundary) break
+      if (plugins.length || parent === boundary) break
     }
   }
 
@@ -241,7 +259,7 @@ function run(argv: string[]): number {
           .map((dir) => pjoin(repoPlugins, dir))
           .filter(isDir)
       : []
-    return new Set([root, ...nested].flatMap((dir) => [...pluginNamesAt(dir)]))
+    return new Set([root, ...nested].flatMap((dir) => pluginSkillsAt(dir).map((plugin) => plugin.name)))
   }
 
   // 저장소 안 스킬 이름 → SKILL.md 를 가진 디렉터리들

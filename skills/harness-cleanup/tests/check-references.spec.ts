@@ -219,6 +219,35 @@ describe("형제 스킬의 파일 참조", () => {
     ok(c.check())
   })
 
+  test("폴더명이 아닌 매니페스트 이름과 등록한 스킬 경로로 플러그인 소속을 정한다", () => {
+    const c = new Case()
+    c.doc(".claude-plugin/plugin.json", '{"name":"team","skills":["./extensions/compat"]}')
+    c.doc("plugins/team/.claude-plugin/plugin.json", '{"name":"other"}')
+    for (const [dir, file] of [
+      ["examples/demo", "example.md"],
+      ["extensions/compat", "compat.md"],
+      ["skills/orch", "default.md"],
+      ["plugins/team/skills/orch", "other.md"],
+    ]) {
+      c.repoSkill(dir, `references/${file}`)
+      c.doc(`${dir}/SKILL.md`, "---\nname: foreman\n---\n")
+    }
+    c.claude(
+      [
+        "`team:foreman` 스킬의 `references/other.md` 를 읽는다.",
+        "`team:foreman` 스킬의 `references/example.md` 를 읽는다.",
+        "`other:foreman` 스킬의 `references/other.md` 를 읽는다.",
+        "`team:foreman` 스킬의 `references/compat.md` 를 읽는다.",
+        "`team:foreman` 스킬의 `references/default.md` 를 읽는다.",
+      ].join("\n"),
+    )
+    const done = c.check()
+    broken(done)
+    assert.match(done.stdout, /^깨진 참조 2건/)
+    assert.match(done.stdout, /CLAUDE\.md:1 +\[경로\] references\/other\.md/)
+    assert.match(done.stdout, /CLAUDE\.md:2 +\[경로\] references\/example\.md/)
+  })
+
   test("설치된 스킬에도 문서가 없으면 깨진 참조로 보고한다", () => {
     const c = new Case()
     c.homeSkill("cache/fos-skills/fos-skills/1/orch")
