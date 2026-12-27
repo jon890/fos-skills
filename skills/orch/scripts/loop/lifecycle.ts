@@ -106,6 +106,7 @@
 //     다시 쓰기는 생존 타이머가 한다. --once 는 다음 틱이 없어 실패로 끝난다.
 
 import { AsyncLocalStorage } from "node:async_hooks"
+import { refreshWatcher } from "./refresh.ts"
 import { spawn } from "node:child_process"
 import { existsSync } from "node:fs"
 import { basename, join } from "node:path"
@@ -1253,6 +1254,7 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
       .finally(() => {
         slow = null
       })
+  const refresh = once || tickRunner ? null : refreshWatcher(ctx.repo, log)
   const pluginHooks = once ? null : watchPluginHookTrust(ctx.repo, log)
   try {
     if (!handover) await waitOldTicks(ctx.repo)
@@ -1292,6 +1294,7 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
       }
       // 느린 틱의 결과를 쓰지 못한 것은 여기서 기다린다
       if (!(await saved())) return signalCode(stopping() ?? "SIGTERM")
+      refresh?.tick()
       if (split && slow === null && slowDue(Date.now() - slowAt)) {
         slowAt = Date.now()
         log(`slow-tick ${n} ${iso()}`)
@@ -1445,6 +1448,7 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
       await sleep(ctx.tickSec * 1000)
     }
   } finally {
+    refresh?.close()
     pluginHooks?.close()
     stopTimer()
   }
