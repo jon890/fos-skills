@@ -2040,18 +2040,23 @@ describe("after-cleanup 이벤트", () => {
     })
   }
 
-  test("같은 저장소의 after-cleanup 핸들러가 부르면 잠금을 기다리지 않게 다시 내지 않고, 다른 저장소나 다른 이벤트의 핸들러가 부르면 낸다", async () => {
+  test("orch 루트가 같은 after-cleanup 핸들러가 부르면 잠금을 기다리지 않게 다시 내지 않고, 루트가 다르거나 다른 이벤트의 핸들러가 부르면 낸다", async () => {
     const fired = handler()
-    const nested = await removeWorktree({}, [], { env: { ORCH_EVENT: "after-cleanup", ORCH_REPO: repo } })
-    assert.equal(nested.code, 0, nested.out)
-    assert.equal(existsSync(wt), false)
-    has(nested.stdout, "after-cleanup 을 다시 내지 않는다")
-    assert.deepEqual(fired, [])
-    for (const from of [
-      { ORCH_EVENT: "after-cleanup", ORCH_REPO: tmp },
-      { ORCH_EVENT: "after-merge", ORCH_REPO: repo },
-    ]) {
+    const other = join(tmp, "other")
+    // 핸들러는 ORCH_DIR 을 절대경로로 물려받는다. 다른 저장소의 핸들러가 불러도 잠금은 그 루트에 있다
+    for (const from of [repo, other]) {
+      const nested = await removeWorktree({}, [], { env: { ORCH_EVENT: "after-cleanup", ORCH_REPO: from, ORCH_DIR: join(from, ".orch") } })
+      assert.equal(nested.code, 0, nested.out)
+      assert.equal(existsSync(wt), false)
+      has(nested.stdout, "after-cleanup 을 다시 내지 않는다")
+      assert.deepEqual(fired, [], from)
       git("-C", repo, "worktree", "add", "-q", wt, "feat")
+    }
+    for (const from of [
+      { ORCH_EVENT: "after-cleanup", ORCH_REPO: other, ORCH_DIR: "" },
+      { ORCH_EVENT: "after-merge", ORCH_REPO: repo, ORCH_DIR: join(repo, ".orch") },
+    ]) {
+      if (!existsSync(wt)) git("-C", repo, "worktree", "add", "-q", wt, "feat")
       fired.length = 0
       const r = await removeWorktree({}, [], { env: from })
       assert.equal(r.code, 0, r.out)
