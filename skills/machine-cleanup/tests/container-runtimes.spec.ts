@@ -4,6 +4,8 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
+import { detectRuntimes } from "../scripts/container_runtimes.ts"
+import { restoreHost, setHost } from "../scripts/io.ts"
 import { write } from "./helpers.ts"
 import { PATHS, runtimeBox, type Row, type RuntimeFixture } from "./runtimes-helpers.ts"
 
@@ -161,6 +163,37 @@ describe("REQ2 알 수 없는 런타임과 원격 엔진", () => {
     assert.ok(t.text.includes("remote:prod  이 맥 밖의 엔진  켜짐\n  context: prod\n  엔드포인트: ssh://deploy@prod.example.com\n"), t.text)
     assert.ok(t.text.includes("  이 맥 밖의 엔진이다. 크기만 보이고 승인 묶음과 삭제 대상에 넣지 않는다\n    TYPE TOTAL\n    Images 9\n"))
     assert.ok(!t.text.includes("켜서 조사하기"))
+  })
+
+  test("localOnly 면 맥 밖의 엔진을 목록에 넣지 않고 그 엔진에 연결하지도 않는다", () => {
+    const calls: string[] = []
+    const contexts = [
+      { Name: "prod", DockerEndpoint: "ssh://deploy@prod.example.com" },
+      { Name: "lab", DockerEndpoint: "tcp://10.0.0.5:2376" },
+      { Name: "rancher", DockerEndpoint: "unix:///없는/rancher/docker.sock" },
+    ]
+    const before = setHost({
+      spawn: (command, args) => {
+        calls.push([command, ...args].join(" "))
+        const stdout = args[1] === "ls" ? contexts.map((c) => JSON.stringify(c)).join("\n") : ""
+        return { status: 0, signal: null, stdout: Buffer.from(stdout), stderr: Buffer.from(""), pid: 1, output: [] }
+      },
+    })
+    try {
+      const ids = (localOnly: boolean) => detectRuntimes({ localOnly }).map((r) => r.id)
+      assert.deepEqual(
+        ids(true).filter((id) => /^(?:remote|unknown):/.test(id)),
+        ["unknown:rancher"],
+      )
+      assert.ok(calls.includes("docker --context rancher info"))
+      assert.deepEqual(
+        calls.filter((call) => /prod|lab/.test(call)),
+        [],
+      )
+      assert.ok(ids(false).includes("remote:prod"), "주지 않으면 전처럼 목록에 넣는다")
+    } finally {
+      restoreHost(before)
+    }
   })
 
   test("이름만 colima 로 시작하는 ssh context 는 Colima 프로필이 아니라 맥 밖의 엔진이다", () => {

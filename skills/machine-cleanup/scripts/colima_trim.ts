@@ -63,6 +63,8 @@ const ENTRY: Entry = {
 }
 
 const GIB = 1024 ** 3
+// 옵션을 주지 않았을 때의 값. orch 의 상주 루프도 시간 상한을 뺀 나머지를 그대로 쓴다
+export const DEFAULTS = { thresholdBytes: 4 * GIB, maxAttempts: 4, intervalSec: 60, maxSeconds: 100 }
 const TRIM_RE = /\((\p{Nd}+) bytes\) trimmed/gu
 
 // default 프로필의 VM 마운트는 /mnt/lima-colima 이고, 다른 프로필은 /mnt/lima-colima-<프로필> 이다
@@ -109,8 +111,8 @@ export function diskPath(profile: string, override?: string): string {
 
 export const fmt = (num: number): string => `${pyFixed(num / GIB, 1)}GiB`
 
-const run = (argv: string[]) => {
-  const done = runText(argv)
+const run = (argv: string[], timeoutSec?: number) => {
+  const done = runText(argv, { timeoutSec })
   if (done.failure) throw new Error(done.message)
   return done
 }
@@ -122,20 +124,20 @@ function colimaRunning(profile: string): boolean {
 
 export type Measure = [number, number, number]
 
-// [디스크 파일 점유, VM 안 사용량, 호스트 여유] 를 바이트로 잰다. 실패하면 MeasureError 다
-function measure(profile: string, disk: string): Measure {
+// [디스크 파일 점유, VM 안 사용량, 호스트 여유] 를 바이트로 잰다. 실패하면 MeasureError 다. timeoutSec 은 명령마다의 시간 제한이고 없으면 기다린다
+export function measure(profile: string, disk: string, timeoutSec?: number): Measure {
   const mount = mountPath(profile)
-  const du = parseDuBytes(run(["du", "-sk", disk]).stdout)
-  const df = run(["colima", "ssh", "-p", profile, "--", "df", "-B1", "--output=used", mount])
+  const du = parseDuBytes(run(["du", "-sk", disk], timeoutSec).stdout)
+  const df = run(["colima", "ssh", "-p", profile, "--", "df", "-B1", "--output=used", mount], timeoutSec)
   const used = parseUsedBytes(df.stdout)
   if (du === null || used === null) throw new MeasureError(`측정 실패: du=${du === null ? "None" : du} df=${df.stderr.trim() || df.stdout.trim()}`)
   const stats = statfsSync(pyPath(expanduser("~")))
   return [du, used, stats.bavail * stats.bsize]
 }
 
-// sync 뒤에 fstrim -v 를 돌려 trim 한 바이트 수를 낸다
-function trim(profile: string): number {
-  const done = run(["colima", "ssh", "-p", profile, "--", "sh", "-c", `sync && sudo fstrim -v ${mountPath(profile)}`])
+// sync 뒤에 fstrim -v 를 돌려 trim 한 바이트 수를 낸다. timeoutSec 은 measure 와 같다
+export function trim(profile: string, timeoutSec?: number): number {
+  const done = run(["colima", "ssh", "-p", profile, "--", "sh", "-c", `sync && sudo fstrim -v ${mountPath(profile)}`], timeoutSec)
   if (done.code !== 0) throw new MeasureError(`fstrim 실패: ${done.stderr.trim() || done.stdout.trim()}`)
   return parseTrimBytes(done.stdout + done.stderr)
 }
@@ -170,17 +172,16 @@ export function main(argv: string[]): number {
   const args = readArgs(argv, ENTRY)
   if (typeof args === "number") return args
   const profile = (args.options.profile as string | undefined) ?? "default"
-  const thresholdGib = args.options["threshold-gib"] === undefined ? 4.0 : parsePyFloat(args.options["threshold-gib"] as string)
-  const maxAttempts = args.options["max-attempts"] === undefined ? 4 : parsePyInt(args.options["max-attempts"] as string)
-  const interval = args.options.interval === undefined ? 60.0 : parsePyFloat(args.options.interval as string)
-  const maxSeconds = args.options["max-seconds"] === undefined ? 100.0 : parsePyFloat(args.options["max-seconds"] as string)
+  const threshold = args.options["threshold-gib"] === undefined ? DEFAULTS.thresholdBytes : Math.trunc(parsePyFloat(args.options["threshold-gib"] as string) * GIB)
+  const maxAttempts = args.options["max-attempts"] === undefined ? DEFAULTS.maxAttempts : parsePyInt(args.options["max-attempts"] as string)
+  const interval = args.options.interval === undefined ? DEFAULTS.intervalSec : parsePyFloat(args.options.interval as string)
+  const maxSeconds = args.options["max-seconds"] === undefined ? DEFAULTS.maxSeconds : parsePyFloat(args.options["max-seconds"] as string)
 
   if (!colimaRunning(profile)) {
     write(2, `Colima 프로필 ${profile} 가 떠 있지 않다. 아무것도 하지 않았다.\n`)
     return 1
   }
   const disk = diskPath(profile, args.options.disk as string | undefined)
-  const threshold = Math.trunc(thresholdGib * GIB)
   let before: Measure
   let attempt: number
   let after: Measure

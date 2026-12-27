@@ -181,8 +181,9 @@ function diskInfo(path: string): [string | null, number | null] {
 
 type Instance = { def: RuntimeDef; profile: string; id: string; label: string; sockets: string[]; matched: string[] }
 
-// 런타임 목록을 만든다. 종류 순서(Docker Desktop, OrbStack, Colima 프로필 이름순) 뒤에 알 수 없는 런타임, 이 맥 밖의 엔진 순이다
-export function detectRuntimes(): Runtime[] {
+// 런타임 목록을 만든다. 종류 순서(Docker Desktop, OrbStack, Colima 프로필 이름순) 뒤에 알 수 없는 런타임, 이 맥 밖의 엔진 순이다.
+// localOnly 면 이 맥 밖의 엔진을 목록에 넣지 않고 그 엔진에 연결하지도 않는다. 사람이 지켜보지 않는 자동 정리(orch 의 상주 루프)가 쓴다
+export function detectRuntimes({ localOnly = false }: { localOnly?: boolean } = {}): Runtime[] {
   const contexts = listContexts()
   const instances: Instance[] = []
   for (const def of RUNTIMES) {
@@ -205,7 +206,7 @@ export function detectRuntimes(): Runtime[] {
     localEndpoint.set(ctx.name, ctx.endpoint)
     const path = unixPath(ctx.endpoint)
     if (path === null) {
-      if (ctx.endpoint) remote.push(ctx)
+      if (ctx.endpoint && !localOnly) remote.push(ctx)
       continue
     }
     const key = socketKey(path)
