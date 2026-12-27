@@ -53,6 +53,8 @@
 // 이벤트: 워크트리를 지웠으면 Docker 정리와 출력이 끝난 뒤 after-cleanup 을 한 번 낸다. 입력은 discard.ts 와 같은 모양이고 removed 는 지운 경로 하나다.
 //     거부했거나 남겼거나 없는 경로면 내지 않는다. 핸들러의 실패와 시간 초과는 `HOOK-FAIL` 줄만 내고 종료 코드를 바꾸지 않는다.
 //     --skip-event 를 주면 내지 않는다. cleanup sweep 은 워크트리마다 이 명령을 부르고 저장소의 정리가 끝난 뒤 스스로 한 번 내므로 이 옵션을 넘긴다.
+//     같은 저장소의 after-cleanup 핸들러가 이 명령을 불렀으면 다시 내지 않고 한 줄로 알린다(insideAfterCleanup). 바깥 실행이 이벤트의 잠금을 쥐고 있어,
+//     또 내면 서로 기다리다 핸들러가 시간 제한에 끊긴다. 이때 지운 워크트리의 뒷정리는 그 핸들러가 맡는다.
 // 환경 변수 ORCA 로 orca 실행 파일을 바꾼다. PATH 의 lsof, ps, sleep 을 부르고 git 2.31 이상이 필요하다.
 //
 // 옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts).
@@ -828,7 +830,9 @@ async function executeMain(argv: string[]): Promise<number> {
   } catch (e) {
     out(`Docker 정리 건너뜀: ${(e as Error)?.message ?? String(e)}`)
   }
-  if (!values["skip-event"]) {
+  if (values["skip-event"]) return 0
+  if (insideAfterCleanup(repo)) out("after-cleanup 을 다시 내지 않는다: 이 저장소의 after-cleanup 핸들러가 부른 명령이다")
+  else {
     try {
       await fire("after-cleanup", { removed: [target], skipped: [] }, { repo, base: defaultBase(repo) ?? "main", run: null, out })
     } catch (e) {
@@ -836,6 +840,12 @@ async function executeMain(argv: string[]): Promise<number> {
     }
   }
   return 0
+}
+
+// 핸들러 환경의 ORCH_EVENT 와 ORCH_REPO 는 lib/coordinator/events.ts 가 넣는다. 잠금은 저장소마다 따로라 다른 저장소의 핸들러가 불렀으면 막히지 않는다
+function insideAfterCleanup(repo: string): boolean {
+  const { ORCH_EVENT: event, ORCH_REPO: from } = process.env
+  return event === "after-cleanup" && !!from && realPath(from) === realPath(repo)
 }
 
 // 머리 주석의 라벨 회수 대상. 후보가 없으면 worker 목록을 읽지 않는다

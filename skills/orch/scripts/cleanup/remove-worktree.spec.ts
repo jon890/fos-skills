@@ -138,6 +138,8 @@ beforeEach(() => {
   delete env.ORCH_HOOK_WAIT
   delete env.ORCH_SESSION_CWD
   delete env.ORCH_FROM_LOOP
+  delete env.ORCH_EVENT
+  delete env.ORCH_REPO
   delete env.GIT_DIR
   repo = join(tmp, "repo")
   const origin = `${repo}-origin.git`
@@ -2037,6 +2039,25 @@ describe("after-cleanup 이벤트", () => {
       assert.equal(existsSync(wt), false)
     })
   }
+
+  test("같은 저장소의 after-cleanup 핸들러가 부르면 잠금을 기다리지 않게 다시 내지 않고, 다른 저장소나 다른 이벤트의 핸들러가 부르면 낸다", async () => {
+    const fired = handler()
+    const nested = await removeWorktree({}, [], { env: { ORCH_EVENT: "after-cleanup", ORCH_REPO: repo } })
+    assert.equal(nested.code, 0, nested.out)
+    assert.equal(existsSync(wt), false)
+    has(nested.stdout, "after-cleanup 을 다시 내지 않는다")
+    assert.deepEqual(fired, [])
+    for (const from of [
+      { ORCH_EVENT: "after-cleanup", ORCH_REPO: tmp },
+      { ORCH_EVENT: "after-merge", ORCH_REPO: repo },
+    ]) {
+      git("-C", repo, "worktree", "add", "-q", wt, "feat")
+      fired.length = 0
+      const r = await removeWorktree({}, [], { env: from })
+      assert.equal(r.code, 0, r.out)
+      assert.equal(fired.length, 1, JSON.stringify(from))
+    }
+  })
 
   test("시간 제한은 저장소의 hooks.timeouts 를 따르고, 그 값이 틀려 내지 못해도 종료 코드는 0 이다", async () => {
     const fired = handler()
