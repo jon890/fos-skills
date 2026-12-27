@@ -455,3 +455,12 @@ test("클라우드에서만 시작하는 지시서는 머신 설정이 틀리면
   world.machine({ cloud: { max: "많이" } })
   assert.match(cloudRefusal(world.repo, only) ?? "", /머신 설정을 읽지 못했다/)
 })
+
+test("Codex 종료 뒤 자리를 돌려줘도 인계가 남은 브랜치에는 다른 지시서를 띄우지 않는다", () => {
+  const row = cloudRow("one", world.repo, { provider: "codex", base: "main", state: "running", codex: { slug: "octo/app", start: "a".repeat(40), handoff: "중단" } })
+  assert.equal(counted(row), true)
+  row.codex.finishedAt = world.now
+  assert.equal(counted(row), false)
+  editCloudRecords(world.repo, (rows) => rows.push(row))
+  assert.match(cloudRefusal(world.repo, cloudSpec(world.repo, "two", { lines: ["branch: feat/one"] })), /같은 브랜치/)
+})

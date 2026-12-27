@@ -6,6 +6,13 @@
 //             저장소 경로로 다시 구하면 ORCH_DIR 이 자기 기록을 가리켜 다른 저장소의 작업을 놓친다.
 //             루트는 실제 경로로 적는다. 끝 슬래시나 링크를 거친 글자로 적으면 같은 기록이 두 줄이 되어 도는 작업을 두 번 센다.
 //             적는 일과 루프가 맞추는 일은 cloud/launch.lock 안에서 한다. 루트가 없어진 줄은 세는 쪽이 잠금 없이도 지운다. 머신 폴더를 지우면 루프가 다시 적을 때까지 그 저장소를 세지 못한다.
+import { readKeys } from "../../core/config-zone.ts"
+import { loadConfig } from "../config.ts"
+import { loadMachineSection } from "../machine/machine-config.ts"
+import { cloudWeekly, readCodexOrcaLimits } from "../accounts/codex-orca-limits.ts"
+import { parseAccountList, selectedCodexAccount } from "../accounts/worker-account.ts"
+import { readCodexLimits } from "../accounts/codex-limits.ts"
+import { limitClearedAt } from "../worker/limit-cleared.ts"
 import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs"
 import { basename, dirname, join, posix, resolve } from "node:path"
@@ -125,7 +132,10 @@ export function cloudSpecProblems(meta: SpecFrontmatter, _defaultBranch?: string
         : { path: ["branch"], text: `브랜치 ${meta.branch} 의 PR 번호는 ${number.part} 인데 ${stages}. 맡은 PR 의 번호로 board.pr_row 를 적거나 브랜치 이름을 맞춘다` },
     )
   }
-  if (meta.worker.agent !== "claude") found.push({ path: ["worker", "agent"], text: `클라우드 세션은 Claude 만 실행한다. worker.agent 가 ${meta.worker.agent} 다` })
+  if (meta.worker.agent === "codex") {
+    if (meta.cloud === "only" || meta.loop.none === undefined) found.push({ path: ["cloud"], text: "Codex 클라우드는 cloud: true 로 표시한 작은 고침만 맡는다" })
+    if (!meta.permissions.includes("push")) found.push({ path: ["permissions"], text: "Codex 클라우드에 push 허락이 없다" })
+  } else if (meta.worker.agent !== "claude") found.push({ path: ["worker", "agent"], text: "이 에이전트는 클라우드에 맡길 수 없다" })
   if (!meta.permissions.includes("pr-create")) found.push({ path: ["permissions"], text: "클라우드 작업은 PR 로 끝난다. permissions 에 pr-create 가 없다" })
   if (meta.reserve !== undefined) found.push({ path: ["reserve"], text: "번호 예약은 맥에서만 한다. 예약이 있는 지시서는 클라우드에 맡길 수 없다" })
   return found
@@ -340,7 +350,7 @@ const SUSPECT_LIMIT = 2
 export function roomLeft(settings: CloudSettings, now = Date.now()): Verdict {
   const active = activeRecords()
   if (!active.ok) return active
-  const { rows } = active
+  const rows = active.rows.filter((row) => !row.codex)
   if (rows.length >= settings.max) return { ok: false, reason: `클라우드 동시 수 ${rows.length}/${settings.max}` }
   const inPhase = (phase: "waiting" | "suspect") => rows.filter((row) => startPhase(row, now) === phase).length
   const suspects = inPhase("suspect")
@@ -493,6 +503,53 @@ function activeRoots(): string[] {
     const active = readActive(join(activeDir(), name))
     return active && existsSync(active.root) ? [active.root] : []
   })
+}
+
+export function codexEnabled(repo: string): boolean {
+  return cloudEnabled(repo) && readKeys(loadConfig(repo), "cloud", ["codex"]).codex?.enabled === true
+}
+
+export type CodexTarget = { env: string; home: string; slug: string }
+
+export function codexRoom(repo: string, slug: string, model: string, now: number, data?: unknown): Verdict<{ target: CodexTarget }> {
+  const no = (reason: string) => ({ ok: false as const, reason })
+  try {
+    if (!codexEnabled(repo) || repoIdentity(repo) !== slug) return no("Codex 클라우드 설정이나 원격 저장소를 확인한다")
+    const config = loadMachineSection("cloud")?.codex
+    const target = config?.repos[slug]
+    if (!target) return no("맥 설정 cloud.codex.repos 에 저장소의 환경과 계정이 없다")
+    const max = config?.max ?? 3
+    if (existsSync(activeDir())) {
+      const active = activeRecords()
+      if (!active.ok) return active
+      const total = active.rows.filter((r) => r.codex).length
+      if (total >= max) return no(`Codex 클라우드 동시 수 ${total}/${max}`)
+    }
+    const list = data === undefined ? readAccountList() : data
+    const accounts = parseAccountList(list, "codex")
+    if (!accounts || !isObject(list)) return no("Codex 계정 목록을 읽지 못했다")
+    const id = target.account === "system-default" ? null : target.account
+    const account = selectedCodexAccount({ ...accounts.result, activeAccountIdsByRuntime: { host: id } })
+    if (!account.home || !account.creatorId || account.id !== id) return no("Codex 실행 계정을 확인하지 못했다")
+    const used = cloudWeekly(list.rateLimits, id, now)
+    if (used === null) return no("Codex 주간 사용량을 확인하지 못했다")
+    const cap = loadMachineSection("limits")?.codex_weekly ?? 100
+    if (used === 100) return no("Codex 주간 한도 소진(100%)")
+    if (used >= cap) return no(`Codex 주간 사용량 ${used}% (상한 ${cap}%)`)
+    const limits = readCodexLimits(account.home, account.creatorId, now, undefined, limitClearedAt("codex"), readCodexOrcaLimits(list.rateLimits, id, now))(model)
+    if (exhaustedWindows(limits.windows, now).length) return no("Codex 실행 계정 한도 소진")
+    return { ok: true, target: { env: target.env, home: account.home, slug } }
+  } catch {
+    return no("Codex 설정이나 사용량을 읽지 못했다")
+  }
+}
+
+export function codexVerdict(repo: string, model: string, now = Date.now()) {
+  if (!codexEnabled(repo)) return { ok: false as const, reason: "cloud.codex.enabled 가 꺼져 있다" }
+  const allowed = cloudRepo(repo)
+  if (!allowed.ok) return allowed
+  const room = codexRoom(repo, allowed.slug, model, now)
+  return room.ok ? { ...allowed, target: room.target, limitsNote: null } : room
 }
 
 // ---- 전체 판단 ----

@@ -15,7 +15,7 @@ export const DEFAULT_WORKER_MAX = 10
 // 사람이 없는 인스턴스의 worker 안전 상한 기본값(스펙 instance-distribution DECISION19)
 export const DEFAULT_UNATTENDED_WORKER_MAX = 3
 export const MACHINE_KEYS: readonly string[] = ["unattended", "session_keep_days", "disk_free_gb"]
-export const CLOUD_KEYS: readonly string[] = ["account", "max", "waiting_max", "weekly_limit", "deadline_min"]
+export const CLOUD_KEYS: readonly string[] = ["account", "max", "waiting_max", "weekly_limit", "deadline_min", "codex"]
 export const DEFAULT_CLOUD_MAX = 2
 export const DEFAULT_CLOUD_WAITING_MAX = 12
 export const DEFAULT_CLOUD_WEEKLY_LIMIT = 80
@@ -82,6 +82,17 @@ export function machineSectionProblems(raw: unknown, section: string): string[] 
       else if (section === "machine") {
         const problem = machineKeyProblem(key, value)
         if (problem) found.push(problem)
+      } else if (section === "cloud" && key === "codex") {
+        if (
+          !isObject(value) ||
+          Object.keys(value).some((k) => k !== "max" && k !== "repos") ||
+          (value.max !== undefined && (!Number.isSafeInteger(value.max) || Number(value.max) < 1)) ||
+          !isObject(value.repos) ||
+          Object.entries(value.repos).some(
+            ([slug, v]) => !/^[-.\w]+\/[-.\w]+$/.test(slug) || !isObject(v) || Object.keys(v).length !== 2 || ![v.env, v.account].every((x) => typeof x === "string" && /^[\w-]+$/.test(x)),
+          )
+        )
+          found.push("cloud.codex: 양의 정수 max와 repos의 저장소별 env, account를 확인한다")
       } else if (section === "cloud" && key === "account") {
         if (typeof value !== "string" || !/^[\w-]+$/.test(value)) found.push("cloud.account: Orca 의 Claude 계정 id 여야 한다")
       } else if (section === "limits" || (section === "cloud" && key === "weekly_limit") || (section === "capacity" && PERCENT_KEYS.includes(key))) {

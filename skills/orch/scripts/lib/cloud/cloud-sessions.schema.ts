@@ -81,7 +81,26 @@ export type CloudPass = {
 }
 
 // 시각은 모두 밀리초다
+export type CodexProgress = {
+  slug: string
+  start: string
+  sessionAt?: number
+  turnAt?: number
+  finishedAt?: number
+  result?: "done" | "decision" | "stopped" | "invalid"
+  head?: string
+  intentAt?: number
+  handoff?: string
+  remote?: "있음" | "없음" | "미확인"
+  notified?: boolean
+  late?: boolean
+  lateNotified?: boolean
+  merged?: boolean
+}
+
 export type CloudRecord = {
+  provider?: "claude" | "codex"
+  codex?: CodexProgress
   // 대기 항목의 id. 세션 이름(orch-<id>)과 PR 본문의 표시에 쓴다
   id: string
   state: CloudState
@@ -213,9 +232,28 @@ const problem = (value: unknown) =>
 
 const pass = (value: unknown) => isObject(value) && text(value.head) && time(value.at) && text(value.mark) && text(value.why) && optional(text)(value.unread)
 
+function validCodex(row: Record<string, unknown>): boolean {
+  const c = row.codex
+  if (row.provider !== "codex") return (row.provider === undefined || row.provider === "claude") && c === undefined
+  return (
+    isObject(c) &&
+    text(c.slug) &&
+    text(row.base) &&
+    text(c.start) &&
+    /^[a-f0-9]{40}$/.test(c.start) &&
+    [c.sessionAt, c.turnAt, c.finishedAt, c.intentAt].every(optional(time)) &&
+    optional(text)(c.handoff) &&
+    (c.result === undefined || ["done", "decision", "stopped", "invalid"].includes(String(c.result))) &&
+    (c.result !== "done" || (text(c.head) && /^[a-f0-9]{40}$/.test(c.head) && time(c.turnAt) && time(c.finishedAt))) &&
+    [c.notified, c.late, c.lateNotified, c.merged].every(optional((v) => typeof v === "boolean")) &&
+    (c.remote === undefined || ["있음", "없음", "미확인"].includes(String(c.remote)))
+  )
+}
+
 function valid(row: unknown): row is CloudRecord {
   return (
     isObject(row) &&
+    validCodex(row) &&
     [row.id, row.spec, row.title, row.branch, row.model].every(text) &&
     STATES.includes(row.state as string) &&
     time(row.startedAt) &&

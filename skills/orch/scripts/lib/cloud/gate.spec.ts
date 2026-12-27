@@ -854,3 +854,58 @@ test("지시서 검사는 첫 절과 어긋나는 지시를 그 줄의 경고로
   world.config({})
   assert.deepEqual(found(), [])
 })
+
+import { codexRoom, codexEnabled } from "./gate.ts"
+import { cloudWeekly, readCodexOrcaLimits } from "../accounts/codex-orca-limits.ts"
+
+test("Codex는 따로 켜고 작은 고침에 push와 PR 허락이 모두 있어야 한다", () => {
+  assert.equal(codexEnabled(world.repo), false)
+  world.config({ cloud: { enabled: true, codex: { enabled: true } } })
+  assert.equal(codexEnabled(world.repo), true)
+  const meta = metaOf("{ none: 작은 고침 }")
+  meta.worker.agent = "codex"
+  assert.ok(cloudSpecProblems(meta).length)
+  meta.cloud = true
+  assert.deepEqual(cloudSpecProblems(meta), [])
+  for (const grant of ["push", "pr-create"]) assert.ok(cloudSpecProblems({ ...meta, permissions: [grant] }).length)
+  assert.ok(cloudSpecProblems({ ...meta, loop: { spec: SPEC, stages: "implementation" } }).length)
+})
+
+test("주간 관측은 같은 계정의 30분 이내 성공만 쓰고 소진 해제 판정은 100%를 받지 않는다", () => {
+  const now = world.now
+  const reading = {
+    status: "ok",
+    usageMetadata: { readingAccount: { runtime: "host", accountId: null } },
+    updatedAt: now - 1800000,
+    weekly: { usedPercent: 100, windowMinutes: 10080, resetsAt: now + 1 },
+  }
+  const data = { codex: reading }
+  assert.equal(cloudWeekly(data, null, now), 100)
+  assert.equal(readCodexOrcaLimits(data, null, now), null)
+  assert.equal(cloudWeekly(data, "other", now), null)
+  for (const change of [{ status: "error" }, { updatedAt: now + 1 }, { updatedAt: now - 1800001 }, { weekly: { ...reading.weekly, resetsAt: now } }, { weekly: null }])
+    assert.equal(cloudWeekly({ codex: { ...reading, ...change } }, null, now), null)
+})
+
+test("주간 상한에 닿거나 다른 저장소가 마지막 자리를 잡으면 Codex만 막는다", () =>
+  world.run(async () => {
+    world.config({ cloud: { enabled: true, codex: { enabled: true } } })
+    world.machine({ cloud: { codex: { max: 1, repos: { "octo/app": { env: "fixture", account: "system-default" } } } }, limits: { codex_weekly: 70 } })
+    process.env.ORCH_SYSTEM_CODEX_HOME = world.root
+    const weekly = { windowMinutes: 10080, usedPercent: 70, resetsAt: world.now + 1 }
+    const data = {
+      codex: { activeAccountId: null, systemDefault: { providerAccountId: "fixture" } },
+      rateLimits: { codex: { status: "ok", updatedAt: world.now, usageMetadata: { readingAccount: { runtime: "host", accountId: null } }, weekly } },
+    }
+    const room = () => codexRoom(world.repo, "octo/app", "gpt", world.now, data)
+    assert.match(room().reason, /70%/)
+    weekly.usedPercent = 100
+    assert.match(room().reason, /소진/)
+    weekly.usedPercent = 60
+    assert.equal(room().ok, true)
+    const other = world.addRepo("other")
+    await withCloudLock(async () => noteActive(other))
+    editCloudRecords(other, (rows) => rows.push(cloudRow("job", other, { base: "main", provider: "codex", codex: { slug: "octo/app", start: "a".repeat(40) } })))
+    assert.match(room().reason, /1\/1/)
+    assert.equal(roomLeft({ max: 1, waitingMax: 1 }).ok, true)
+  }))

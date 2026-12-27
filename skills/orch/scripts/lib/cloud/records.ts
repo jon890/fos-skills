@@ -93,7 +93,7 @@ export function updateStarting(repo: string, id: string, edit: (row: CloudRecord
   return edited
 }
 
-export const counted = (row: CloudRecord): boolean => COUNTED.has(row.state)
+export const counted = (row: CloudRecord): boolean => (row.codex ? row.state !== "ended" && row.codex.finishedAt === undefined : COUNTED.has(row.state))
 // 세션이 없어 끝낸 작업도 대기 목록에 되돌리기 전까지는 끝나지 않았다. 그 사이에 다시 띄우면 되돌린 항목과 겹친다
 export const unfinished = (row: CloudRecord): boolean => row.state !== "ended" || row.returning
 export const unfinishedClouds = (place: StatePlace): CloudRecord[] => cloudRecords(place).filter(unfinished)
@@ -110,6 +110,17 @@ export function ofFeature(row: CloudRecord, feature: { ids: unknown[]; issue: un
 
 // 상태 명령과 목록 명령이 함께 쓰는 한 줄. 읽는 쪽이 칸을 나눌 수 있게 빈 칸은 `-` 로 둔다
 export function cloudLine(row: CloudRecord, now = Date.now()): string {
+  if (row.codex)
+    return [
+      "CLOUD",
+      row.id,
+      "Codex",
+      row.state,
+      row.codex.handoff ?? row.codex.result ?? (row.codex.turnAt ? "실행 중" : row.codex.sessionAt ? "세션 생성" : "시작 확인 중"),
+      Math.floor((now - row.startedAt) / 1000) + "초",
+      row.codex.remote ?? "미확인",
+      row.pr ? "#" + row.pr : "-",
+    ].join(" ")
   const actual = row.actual ? `${row.actual.model}/${row.actual.effort ?? "모름"}` : "모름"
   const waiting = startText(row, now)
   const cells = [
@@ -316,6 +327,7 @@ function onlyRefusal(repo: string, spec: string | null): string | null {
   const meta = cloudOnlySpec(spec)
   if (!meta) return null
   const no = (reason: string, fix: string) => `클라우드에서만 시작하는 지시서(cloud: only)인데 ${reason}. ${fix}`
+  if (meta.worker.agent === "codex") return no("Codex 전용 대기는 지원하지 않는다", "cloud: true 로 바꾼다")
   if (!cloudEnabled(repo)) return no("이 저장소의 cloud.enabled 가 꺼져 있다", ENABLE_FIX)
   try {
     if (!cloudSettings().account) return no("머신 설정 cloud.account 가 없다", ACCOUNT_FIX)
@@ -338,6 +350,6 @@ export function sessionRefusal(repo: string, spec: string | null): string | null
   if (same) return `같은 지시서가 클라우드에서 도는 중이다(${same.id}, ${same.state}). ${done(same.id)}`
   if (!existsSync(spec)) return null
   const branch = launchBranch(readFileSync(spec, "utf8"))
-  const taken = "branch" in branch ? rows.find((row) => counted(row) && row.branch === branch.branch) : undefined
+  const taken = "branch" in branch ? rows.find((row) => (row.codex || counted(row)) && row.branch === branch.branch) : undefined
   return taken ? `같은 브랜치 ${taken.branch} 의 작업이 클라우드에서 도는 중이다(${taken.id}). ${done(taken.id)}` : null
 }

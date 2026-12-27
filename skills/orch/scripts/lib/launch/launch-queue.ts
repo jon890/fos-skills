@@ -560,6 +560,7 @@ function markCloud(row: LaunchWait, request: LaunchRequest): void {
   // 루프가 적은 이유는 맥에서 다시 시도한 뒤에도 남긴다
   const blocked = request.cloudBlocked ?? row.cloudBlocked
   clearCloud(row)
+  if (request.cloudReturned) row.cloudReturned = request.cloudReturned
   if (row.cloudReturned !== undefined) return
   if (request.cloud) {
     row.cloud = request.cloud
