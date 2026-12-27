@@ -29,7 +29,7 @@ function sweepBranches(repo: string, args: Args, checkedOut: Set<string>, worker
     if (scratch) {
       const remote = git(repo, "ls-remote", "--heads", "origin", `refs/heads/${branch}`)
       if (remote.code === 0 && !remote.out) {
-        const baseAncestor = git(repo, "merge-base", "--is-ancestor", `refs/heads/${branch}`, `refs/remotes/origin/${args.base}`).code === 0
+        const baseAncestor = git(repo, "merge-base", "--is-ancestor", branch, `refs/remotes/origin/${args.base}`).code === 0
         const change = baseAncestor ? null : sameChangesInBase(repo, branch, args.base)
         if (change && change.kind !== "same") {
           const why = change.kind === "missing" ? "worker 검사용 브랜치지만 base 에 없는 변경이 있다" : change.why
