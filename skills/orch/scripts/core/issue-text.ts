@@ -163,14 +163,21 @@ function evidenceLines(body: string, marker: string): string[] | null {
     start = -1
   for (const [i, line] of lines.entries()) {
     if (fence) {
+      lines[i] = ""
       if (line.trim().startsWith(fence) && !line.trim().slice(fence.length).replaceAll(fence[0], "")) fence = ""
       continue
     }
     const opening = /^ {0,3}(`{3,}|~{3,})/.exec(line)
     if (opening) {
+      lines[i] = ""
       fence = opening[1]
       continue
     }
+    if (/^ {0,3}>/.test(line)) {
+      lines[i] = ""
+      continue
+    }
+    if (marker === "<!-- orch-completion-checklist -->" && /^ *(?:[-*+]|\d+[.)])\s+\[ \]/.test(line)) return null
     if (line.trimEnd() === marker) {
       if (start !== -1) return null
       start = i + 1
@@ -181,7 +188,7 @@ function evidenceLines(body: string, marker: string): string[] | null {
 
 export function completedChecklist(body: string): boolean {
   const lines = evidenceLines(body, "<!-- orch-completion-checklist -->")
-  if (!lines || !/^[-*+] \[[xX]\] \S/.test(lines[0] ?? "") || /^\s*(?:[-*+]|\d+[.)])\s+\[ \]/m.test(body)) return false
+  if (!lines || !/^[-*+] \[[xX]\] \S/.test(lines[0] ?? "")) return false
   for (const line of lines) {
     if (!line.trim()) break
     if (!/^ *[-*+] \[[xX]\] \S/.test(line)) return false
