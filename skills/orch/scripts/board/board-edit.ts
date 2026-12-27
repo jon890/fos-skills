@@ -773,7 +773,8 @@ async function clearDone(repo: string, file: string, op: Extract<BoardOp, { kind
             )
             const starting = assignments.filter((one) => one.pending && one.board?.step != null)
             let before = new Map<string, ReturnType<typeof stepsOf>["steps"]>()
-            return writeBoard(
+            let restoreLaunches: (() => void) | undefined
+            const written = writeBoard(
               file,
               (board) => {
                 held.clear()
@@ -794,6 +795,8 @@ async function clearDone(repo: string, file: string, op: Extract<BoardOp, { kind
               },
               {
                 beforeSave: (outcomes) => {
+                  restoreLaunches?.()
+                  restoreLaunches = undefined
                   const { cleared } = outcomes[0].value as ClearDoneResult
                   const ids = new Set(cleared.map((row) => row.id))
                   const changes = cleared.flatMap((row) =>
@@ -805,7 +808,7 @@ async function clearDone(repo: string, file: string, op: Extract<BoardOp, { kind
                       return [{ item: row.id, number: step.to, was, now: next, occupied }]
                     }),
                   )
-                  copyStepLaunches(repo, changes)
+                  restoreLaunches = copyStepLaunches(repo, changes)
                   const closing = [...retired].filter((card) => ids.has(card.item!))
                   if (closing.length) {
                     saveCards({
@@ -817,6 +820,14 @@ async function clearDone(repo: string, file: string, op: Extract<BoardOp, { kind
                 },
               },
             )
+            if ((!written.result.ok || !written.result.saved) && restoreLaunches) {
+              try {
+                restoreLaunches()
+              } catch (error) {
+                written.stderr += `띄운 기록을 되돌리지 못했다: ${(error as Error).message}\n`
+              }
+            }
+            return written
           }),
         )
   } catch (e) {

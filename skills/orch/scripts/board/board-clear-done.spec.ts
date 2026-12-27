@@ -15,8 +15,7 @@ async function orch(args: string[]) {
 const line = (text: string, done = false) => ({ text, done })
 const items = () => JSON.parse(readFileSync(file, "utf8")).items
 
-test("끝난 단계의 승인 카드를 닫고 남은 단계에 그 승인이 옮겨가지 않게 한다", async () => {
-  save([{ id: "a", status: "doing", details: [line("1. 구현", true), line("2. 배포"), line("3. 확인")] }])
+function saveApprovedStep() {
   const approvals = join(repo, ".orch/state/approvals.json")
   mkdirSync(dirname(approvals), { recursive: true })
   const at = new Date().toISOString()
@@ -41,6 +40,12 @@ test("끝난 단계의 승인 카드를 닫고 남은 단계에 그 승인이 �
     reason: null,
   }
   writeFileSync(approvals, JSON.stringify({ seq: 1, entries: [card] }))
+  return approvals
+}
+
+test("끝난 단계의 승인 카드를 닫고 남은 단계에 그 승인이 옮겨가지 않게 한다", async () => {
+  save([{ id: "a", status: "doing", details: [line("1. 구현", true), line("2. 배포"), line("3. 확인")] }])
+  const approvals = saveApprovedStep()
   const other = join(repo, "other-board.json")
   writeFileSync(other, readFileSync(file, "utf8"))
   const separate = await orch(["clear-done", "a", "--board", other])
@@ -132,6 +137,44 @@ test("띄운 기록이 새 번호에서 다른 단계와 겹치면 보드와 카
   assert.match(result.err, /다른 단계의 띄운 기록이 섞일 수 있어/)
   assert.equal(readFileSync(file, "utf8"), before)
   assert.equal(readFileSync(launches, "utf8"), old)
+})
+
+test("같은 글의 자동 단계가 함께 이동하면 각 worker 기록은 그 단계의 새 번호에만 이어진다", async () => {
+  save([{ id: "a", status: "doing", details: [line("1. 준비", true), line("2. [auto] 검토"), line("3. 구현", true), line("4. [auto] 검토")] }])
+  const launches = join(repo, ".orch/state/step-launches.jsonl")
+  mkdirSync(dirname(launches), { recursive: true })
+  writeFileSync(launches, [2, 4].map((number) => JSON.stringify({ item: "a", number, step: `${number}. [auto] 검토`, dispatch: `ctx_${number}`, branch: null }) + "\n").join(""))
+  const result = await orch(["clear-done", "a"])
+  assert.equal(result.code, 0, result.err)
+  const rows = readFileSync(launches, "utf8")
+    .trim()
+    .split("\n")
+    .map((raw) => JSON.parse(raw))
+  assert.deepEqual(
+    rows.filter((row) => row.number === 1).map((row) => row.dispatch),
+    ["ctx_2"],
+  )
+  assert.deepEqual(
+    rows.filter((row) => row.number === 2).map((row) => row.dispatch),
+    ["ctx_4"],
+  )
+})
+
+test("자동 단계 번호를 옮긴 뒤 승인 파일 저장이 실패하면 옛 보드와 띄운 기록을 함께 유지한다", async () => {
+  save([{ id: "a", status: "doing", details: [line("1. 준비", true), line("2. [auto] 검토"), line("3. 구현", true), line("4. [auto] 검토")] }])
+  const approvals = saveApprovedStep()
+  mkdirSync(`${approvals}.${process.pid}.tmp`)
+  const launches = join(repo, ".orch/state/step-launches.jsonl")
+  const oldLaunches = [2, 4].map((number) => JSON.stringify({ item: "a", number, step: `${number}. [auto] 검토`, dispatch: `ctx_${number}`, branch: null }) + "\n").join("")
+  writeFileSync(launches, oldLaunches)
+  const oldBoard = readFileSync(file, "utf8")
+  const oldApprovals = readFileSync(approvals, "utf8")
+  const result = await orch(["clear-done", "a"])
+  assert.equal(result.code, 1)
+  assert.match(result.err, /approvals\.json.*\.tmp/)
+  assert.equal(readFileSync(file, "utf8"), oldBoard)
+  assert.equal(readFileSync(launches, "utf8"), oldLaunches)
+  assert.equal(readFileSync(approvals, "utf8"), oldApprovals)
 })
 
 test("돌고 있던 worker 의 완료 보고는 정리 뒤에도 맡은 단계만 끝낸다", async () => {
