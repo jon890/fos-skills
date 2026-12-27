@@ -83,11 +83,11 @@ export function prToLink<P extends { number: number }>(item: Record<string, unkn
   if (!found) return undefined
   const number = String(found.number)
   const records = jobs()
-  if (records === null || records.some((r) => blocksCodexPr(r, branch, found.number))) return undefined
+  if (records?.some((r) => blocksCodexPr(r, branch, found.number))) return undefined
   if (linkedPrs(item, skipPrs).includes(number) && !row?.["feature-steps"] && !(row?.["pr-row"] && !prNumbers(row.pr).has(number))) return undefined
   // 클라우드 작업의 줄이면 그 작업의 PR 이 아닌 것을 걸지 않는다
   if (row && isStageRow(row)) {
-    if (otherJobPr(records, [String(item.id), ...absorbedIds(item)], row, branch, found.number)) return undefined
+    if (!records || otherJobPr(records, [String(item.id), ...absorbedIds(item)], row, branch, found.number)) return undefined
   }
   return found
 }
