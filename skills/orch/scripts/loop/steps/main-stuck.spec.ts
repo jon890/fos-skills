@@ -137,7 +137,7 @@ test("화면에 창이 없으면 멈췄다고 알리지 않고, 상태와 시각
   world.output = T0 + 5 * MIN - 2_000
   tick()
   assert.deepEqual(sent, [])
-  assert.deepEqual(world.record, { stuck: {} })
+  assert.deepEqual(world.record, { stuck: { [MAIN]: { since: T0, told: [], tried: {}, noWindowAt: T0 + 5 * MIN } } })
   assert.deepEqual(lines, ["MAIN-STUCK-SKIP 화면에 고르는 창이 없다: 종류 permission, 시작 뒤 300초, observedAt 뒤 모름, 마지막 출력 뒤 2초"])
   world.screen = ps({ ...permission(), observedAt: T0 + 4 * MIN })
   world.output = null
@@ -146,15 +146,48 @@ test("화면에 창이 없으면 멈췄다고 알리지 않고, 상태와 시각
   assert.ok(!lines.join().includes(SECRET))
 })
 
-test("창이 없던 세션에 같은 시작 시각으로 창이 뜨면 그때 멈췄다고 한 번 알린다", () => {
+test("창이 없던 세션에 같은 시작 시각으로 창이 뜨면, 창이 없던 때부터 5분 뒤에 그 시각으로 한 번 알린다", () => {
   const { world, sent, tick } = scene()
   world.look = { choice: false }
+  world.now = T0 + 60 * MIN
   tick()
   world.look = { choice: true }
+  world.now = T0 + 65 * MIN - 1
   tick()
-  tick()
+  assert.deepEqual(sent, [])
+  for (const minute of [65, 66, 600]) {
+    world.now = T0 + minute * MIN
+    tick()
+  }
   assert.equal(sent.length, 2)
-  assert.match(sent[0].text, /실행 허락 화면에서 멈춰 있다/)
+  assert.match(sent[0].text, /2026-12-25 01:50\(KST\)부터 실행 허락 화면에서 멈춰 있다/)
+})
+
+test("잘못된 상태가 남은 세션에서 잠깐 떴다 닫힌 창은 몇 번이어도 알리지 않는다", () => {
+  const { world, sent, tick } = scene()
+  for (let minute = 5; minute <= 120; minute++) {
+    world.now = T0 + minute * MIN
+    world.look = { choice: minute % 10 === 0 || minute % 10 === 1 }
+    tick()
+  }
+  assert.deepEqual(sent, [])
+})
+
+test("창이 없던 세션의 화면 조회는 5분 넘게 이어서 실패할 때만 한 번 알린다", () => {
+  const { world, sent, tick } = scene()
+  for (let minute = 5; minute <= 60; minute++) {
+    world.now = T0 + minute * MIN
+    world.look = minute % 3 === 0 ? { error: "화면을 읽지 못했다" } : { choice: false }
+    tick()
+  }
+  assert.deepEqual(sent, [])
+  world.look = { error: "화면을 읽지 못했다" }
+  for (let minute = 61; minute <= 120; minute++) {
+    world.now = T0 + minute * MIN
+    tick()
+  }
+  assert.equal(sent.length, 2)
+  assert.match(sent[0].text, /화면을 확인하지 못했다/)
 })
 
 test("창이 없고 출력도 30분 없으면 조용하다고 한 번만 알리고, 뒤에 창이 뜨면 멈췄다고 다시 알린다", () => {
@@ -177,6 +210,7 @@ test("창이 없고 출력도 30분 없으면 조용하다고 한 번만 알리�
   tick()
   assert.equal(sent.length, 2)
   world.look = { choice: true }
+  world.now += 5 * MIN
   tick()
   tick()
   assert.equal(sent.length, 4)
@@ -226,7 +260,7 @@ test("화면을 읽지 못하면 확인하지 못했다고 적어 한 번 알리
   assert.match(stuckText(wait, "shop", "unseen"), /질문의 답을 기다리는 것으로 보이지만 화면을 확인하지 못했다.*답을 고른다\.$/)
 })
 
-test("알린 뒤 창이 사라진 것을 확인하면 같은 시작 시각의 새 창을 다시 한 번 알린다", () => {
+test("알린 뒤 창이 사라진 것을 확인하면 같은 시작 시각의 새 창을 5분 뒤 다시 한 번 알린다", () => {
   for (const first of [{ error: "화면을 읽지 못했다" }, { choice: true }] as Look[]) {
     const { world, sent, tick } = scene()
     world.look = first
@@ -240,17 +274,17 @@ test("알린 뒤 창이 사라진 것을 확인하면 같은 시작 시각의 �
       world.now = T0 + minute * MIN
       tick()
     }
-    // 창이 없던 화면을 읽지 못해도 확인하지 못했다고 되풀이해 알리지 않는다
-    world.look = { error: "화면을 읽지 못했다" }
-    tick()
     assert.equal(sent.length, 2)
     world.look = { choice: true }
-    for (const minute of [100, 200, 600]) {
+    world.now = T0 + 95 * MIN - 1
+    tick()
+    assert.equal(sent.length, 2)
+    for (const minute of [95, 200, 600]) {
       world.now = T0 + minute * MIN
       tick()
     }
     assert.equal(sent.length, 4)
-    assert.match(sent[2].text, /멈춰 있다/)
+    assert.match(sent[2].text, /2026-12-25 02:20\(KST\)부터 실행 허락 화면에서 멈춰 있다/)
   }
 })
 
@@ -627,6 +661,8 @@ test("Orca 목록이 잘렸거나 형식이 다르면 멈춤이 없다고 보지
 test("형식이 다른 기록은 알린 적이 없는 것으로 읽는다", () => {
   assert.deepEqual(parseMainStuck([]), { stuck: {} })
   assert.deepEqual(parseMainStuck({ stuck: { a: { since: "x", told: [] }, b: { since: 1, told: ["local", 3] } } }), { stuck: { b: { since: 1, told: ["local"], tried: {} } } })
+  const row = { since: 1, told: [], tried: {}, noWindowAt: 2 }
+  assert.deepEqual(parseMainStuck({ stuck: { a: row, b: { ...row, noWindowAt: "x" } } }), { stuck: { a: row, b: { since: 1, told: [], tried: {} } } })
 })
 
 const roots: string[] = []

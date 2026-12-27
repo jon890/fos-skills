@@ -22,10 +22,12 @@ export type StuckNotice = {
   since: number
   // 알림이 간 곳. `local` 은 이 컴퓨터의 알림이고 나머지는 상대 컴퓨터의 id 다.
   // 조용하다는 알림은 앞에 `quiet:` 를 붙여 따로 적는다(`quiet:local`). tried 의 키도 같다.
-  // 멈췄다고 알린 뒤 창이 사라진 것을 확인하면 `local` 을 `gone:local` 로 바꾼다. 새 창이 뜨면 다시 알리려는 것이다
+  // 멈췄다고 알린 뒤 창이 사라진 것을 확인하면 `local` 을 `quiet:local` 로 바꾼다. 새 창은 다시 알리고, 조용하다고는 또 알리지 않으려는 것이다
   told: string[]
   // 보내는 중이거나 보내지 못한 곳. 간격이 지나면 그곳에만 다시 보낸다
   tried: Record<string, Tried>
+  // 상태는 그대로인데 화면에 창이 없는 것을 마지막으로 본 시각(ms). 그 뒤에 뜬 창의 기다린 시간은 여기서부터 센다. 본 적이 없으면 없다
+  noWindowAt?: number
 }
 
 // 키는 멈춘 세션의 터미널 핸들이다
@@ -46,7 +48,12 @@ export function parseMainStuck(value: unknown): MainStuck {
   if (!isObject(value) || !isObject(value.stuck)) return { stuck }
   for (const [terminal, row] of Object.entries(value.stuck)) {
     if (!isObject(row) || typeof row.since !== "number" || !Array.isArray(row.told)) continue
-    stuck[terminal] = { since: row.since, told: row.told.filter((to): to is string => typeof to === "string"), tried: parseTried(row.tried) }
+    stuck[terminal] = {
+      since: row.since,
+      told: row.told.filter((to): to is string => typeof to === "string"),
+      tried: parseTried(row.tried),
+      ...(typeof row.noWindowAt === "number" ? { noWindowAt: row.noWindowAt } : {}),
+    }
   }
   return { stuck }
 }
