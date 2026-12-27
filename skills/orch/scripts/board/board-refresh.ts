@@ -1,11 +1,12 @@
 // 자동 실행과 수동 실행은 같은 저장 보드의 회차를 공유한다. 원격 쓰기는 하지 않는다.
 import { existsSync } from "node:fs"
-import { join, resolve } from "node:path"
+import { resolve } from "node:path"
 import { parseArgs } from "node:util"
 import { localIso } from "../../../../modules/work-board/ops.ts"
 import { issueKey, parseIssueAddress } from "../core/issue-text.ts"
 import { expandArgs } from "../lib/args.ts"
-import { readBoard, itemsOfRepo } from "../lib/board/board.ts"
+import { mainCheckout } from "../lib/git.ts"
+import { readBoard, itemsOfRepo, boardOwnership, foreignPrs } from "../lib/board/board.ts"
 import { boardPath } from "../lib/board/board-file.ts"
 import { issueAssessment, readIssues } from "../lib/board/issues.ts"
 import { consumeRequests, due, hash, publish, refreshStore, recipient } from "../lib/board/refresh-state.ts"
@@ -46,16 +47,20 @@ function collect(repo: string, file: string, slug: string, now: Date) {
     const parsed = parseIssueAddress(url)
     if (parsed) add(id, { key: issueKey(url)!, repo: parsed.repo.toLowerCase(), number: parsed.number })
   }
+  const local = itemsOfRepo(repo, file, items, { byRows: true })
+  const { dispatches, foreignWorktrees } = boardOwnership(repo, items)
+  const ignored = new Map(local.map((item) => [item.id, foreignPrs(item, (row) => (row.dispatch ? !dispatches.has(row.dispatch) : foreignWorktrees.has(row.worktree)))]))
   const input = reader()
   input.collect = (item, numbers, branches) => {
-    for (const n of numbers) number(item.id, n)
+    const foreign = ignored.get(item.id)
+    if (!foreign) return
+    for (const n of numbers) if (!foreign.has(String(n))) number(item.id, n)
     for (const branch of branches) add(item.id, { key: slug + ":" + branch, repo: slug, branch })
-    for (const n of ownPrs(item, new Set())) number(item.id, Number(n))
   }
   audit(repo, file, input, now)
-  for (const item of itemsOfRepo(repo, file, items)) {
+  for (const item of local) {
     issue(item.id, item.issue)
-    if (item.status === "done") for (const n of ownPrs(item, new Set())) number(item.id, Number(n))
+    for (const n of ownPrs(item, ignored.get(item.id)!)) number(item.id, Number(n))
   }
   for (const rec of Object.values(records.items)) if (!rec.detached && !records.closures[issueKey(rec.issue) ?? ""]?.closed) issue(rec.item ?? "", rec.issue)
   const bindings = new Map<string, string[]>()
@@ -173,10 +178,10 @@ function reconcile(repo: string, file: string, slug: string, now: Date, data: Re
 }
 
 export async function refresh(repo: string, file: string, auto: boolean, preview: boolean, deadline: number) {
-  const store = refreshStore(file)
+  const store = refreshStore(file, repo)
   store.init()
   const requested = Date.now()
-  return lockBefore(join(store.dir, "round.lock"), deadline, async () => {
+  return lockBefore(store.lock, deadline, async () => {
     const state = store.read()
     if (auto && !due(state, Date.now())) return { skipped: "한 시간 이내" }
     if (!preview && (state.finished ?? 0) >= requested) return { skipped: "겹친 회차", state }
@@ -268,13 +273,13 @@ export async function main(argv: string[], auto = false): Promise<number> {
       console.log("보드가 없어 건너뛴다")
       return 0
     }
-    const repo = boardRepo(cwd, file)
+    const repo = mainCheckout(cwd)
     if (!auto && !values.show && !values["dry-run"]) {
-      const guard = guardWrite(repo, "board refresh", values["not-main"])
+      const guard = guardWrite(boardRepo(cwd, file), "board refresh", values["not-main"])
       if (guard.code) return guard.code
     }
     const result = values.show
-      ? { state: refreshStore(file).read(), error: undefined, applied: undefined, skipped: undefined }
+      ? { state: refreshStore(file, repo).read(), error: undefined, applied: undefined, skipped: undefined }
       : await withRunDeadline(performance.now() + 30000, () => refresh(repo, file, auto, !!values["dry-run"], start + 30000))
     if (auto && result.error) console.error(result.error)
     if (values.json) console.log(JSON.stringify(result))

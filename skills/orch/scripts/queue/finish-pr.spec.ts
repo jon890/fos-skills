@@ -2734,7 +2734,7 @@ describe("finish-pr 보드 항목 찾기", { concurrency: 4 }, () => {
     const bin = board(c, [{ id: "task-x", status: "doing", branch: "feat/x", progress: "1/1", issue: "https://github.com/example/app/issues/5" }])
     const r = await c.finish(["--task-pattern", PATTERN, ...bin])
     assert.equal(r.code, 0, both(r))
-    const store = refreshStore(join(c.repo, ".orch", "board.json"), c.env.ORCH_MACHINE_DIR)
+    const store = refreshStore(join(c.repo, ".orch", "board.json"), c.repo, c.env.ORCH_MACHINE_DIR)
     assert.deepEqual(
       store.requests().map((r) => r.key),
       ["example/app#5"],

@@ -195,6 +195,52 @@ function setup(items: unknown[]) {
   return file
 }
 
+test("공유 보드의 회차 잠금은 같고 저장소별 같은 번호 PR과 자동 시작 시각은 분리한다", async () => {
+  const guest = join(tmp, "guest")
+  const file = setup([
+    { id: "local", pr: 1, status: "done", "feature-repo": tmp },
+    { id: "foreign", pr: 2, status: "done", "feature-repo": guest },
+    { id: "remote", status: "done", workers: [{ dispatch: "another", worktree: "other", pr: 3 }] },
+  ])
+  mkdirSync(guest)
+  const a = refreshStore(file, tmp, tmp)
+  const b = refreshStore(file, guest, tmp)
+  assert.equal(a.lock, b.lock)
+  assert.notEqual(a.dir, b.dir)
+  const result = await run([], {
+    env: { ORCH_MACHINE_DIR: tmp },
+    command: async () =>
+      withProbe(
+        () => ({ status: 0, stdout: "https://github.com/example/app.git" }),
+        () =>
+          withOutside(
+            {
+              refreshPage(q) {
+                if (q) {
+                  assert.match(q, /number:1\)/)
+                  assert.doesNotMatch(q, /number:[23]\)/)
+                }
+                return {
+                  code: 0,
+                  stdout: JSON.stringify(q ? { data: { r0: pr(1), rateLimit: { cost: 1 } } } : { resources: { graphql: { limit: 5000, remaining: 4500, reset: Date.now() / 1000 + 3600 } } }),
+                  stderr: "",
+                  timedOut: false,
+                }
+              },
+            },
+            async () => {
+              const r = await refresh(tmp, file, true, false, Date.now() + 30000)
+              assert.equal(r.error, undefined)
+              return 0
+            },
+          ),
+      ),
+  })
+  assert.equal(result.code, 0, result.stderr)
+  assert.deepEqual(Object.keys(a.read().results), [repo + "#1"])
+  assert.equal(b.read().auto, undefined)
+})
+
 test("수동 실행과 두 루프가 겹쳐도 한 번만 조회하고 확실한 중간 과정만 끝낸다", async () => {
   const file = setup([{ id: "a", title: "일", status: "doing", details: ["1. 남은 일", "중간 과정: PR #1 확인"] }])
   let calls = 0
@@ -220,7 +266,7 @@ test("수동 실행과 두 루프가 겹쳐도 한 번만 조회하고 확실한
               const results = await Promise.all([true, false, true].map((auto) => refresh(tmp, file, auto, false, Date.now() + 30000)))
               assert.equal(results[0].error, undefined)
               assert.equal(results.filter((r) => r.skipped).length, 2)
-              const s = refreshStore(file).read()
+              const s = refreshStore(file, tmp).read()
               assert.equal(due(s, s.auto + HOUR - 1), false)
               assert.equal(due(s, s.auto + HOUR), true)
               return 0
@@ -270,7 +316,7 @@ for (const scenario of ["조회 거절", "조회 중 항목 변경", "연결 이
     assert.equal(result.code, 0, result.stderr)
     assert.equal(calls, 1)
     assert.equal(readFileSync(file, "utf8"), expected)
-    const state = refreshStore(file, tmp).read()
+    const state = refreshStore(file, tmp, tmp).read()
     assert.deepEqual(state.delivery, {})
     assert.deepEqual(state.candidates, [])
   })

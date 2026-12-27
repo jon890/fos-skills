@@ -14,8 +14,10 @@ import { HOUR } from "../github/refresh-budget.ts"
 
 export const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex")
 
-export function refreshStore(board: string, base = machineDir()) {
-  const dir = join(base, "board-refresh", hash(realpathSync(board)))
+export function refreshStore(board: string, repo: string, base = machineDir()) {
+  const shared = join(base, "board-refresh", hash(realpathSync(board)))
+  const dir = join(shared, hash(realpathSync(repo)))
+  const lock = join(shared, "round.lock")
   const file = join(dir, "state.json")
   const read = () => parseState(existsSync(file) ? readFileSync(file, "utf8") : undefined)
   const init = () => mkdirSync(dir, { recursive: true, mode: 0o700 })
@@ -26,14 +28,14 @@ export function refreshStore(board: string, base = machineDir()) {
           .filter((name) => name.startsWith("issue-") && name.endsWith(".json"))
           .map((name) => ({ file: join(dir, name), key: JSON.parse(readFileSync(join(dir, name), "utf8")) as string }))
       : []
-  return { dir, read, init, save, requests }
+  return { dir, lock, read, init, save, requests }
 }
 
 // 머지 마무리는 회차 잠금을 기다리지 않는다. 읽기 시작한 파일만 지워 나중에 들어온 예약은 남긴다.
-export function requestIssueCheck(board: string, url: unknown, base?: string) {
+export function requestIssueCheck(board: string, url: unknown, repo: string) {
   const key = issueKey(url)
   if (!key) return
-  const store = refreshStore(board, base)
+  const store = refreshStore(board, repo)
   store.init()
   writeFileAtomic(join(store.dir, "issue-" + randomUUID() + ".json"), JSON.stringify(key), { mode: 0o600 })
 }

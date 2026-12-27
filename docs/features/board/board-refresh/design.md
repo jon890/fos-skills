@@ -25,7 +25,7 @@
 ## 먼저 배포하는 범위
 
 - `orch board refresh`는 지금 대조하고, `--dry-run`은 보드 고침과 알림 없이 읽는다. 호출 장부는 함께 쓴다. `--show`는 저장 결과만 읽는다. `--json`으로 마지막 성공과 미룬 이유, 전달 기록을 볼 수 있다.
-- [조회 장부](../../../../skills/orch/scripts/lib/github/refresh-budget.ts)가 [단일 요청](../../../../skills/orch/scripts/lib/github/outside.ts)을 직접 감싼다. 일반 조회에서 거절 뒤에 보내는 확인 요청을 피하려는 것이다. 첫 배포는 GitHub.com의 GraphQL과 한도 확인만 쓴다. 보드 실경로의 해시로 [회차 기록](../../../../skills/orch/scripts/lib/board/refresh-state.schema.ts)을 나눈다.
+- [조회 장부](../../../../skills/orch/scripts/lib/github/refresh-budget.ts)가 [단일 요청](../../../../skills/orch/scripts/lib/github/outside.ts)을 직접 감싼다. 일반 조회에서 거절 뒤에 보내는 확인 요청을 피하려는 것이다. 첫 배포는 GitHub.com의 GraphQL과 한도 확인만 쓴다. 공유 보드는 같은 잠금을 쓰고 보드와 저장소 실경로의 해시로 [회차 기록](../../../../skills/orch/scripts/lib/board/refresh-state.schema.ts)을 나눈다.
 - PR 마무리는 연결 이슈 번호를 별도 파일에 예약한다. 다음 회차가 남은 페이지 뒤에 이 이슈를 먼저 본다. 기존 동기화와 같은 연결 판정을 읽되 누락 횟수를 세거나 이슈를 바꾸지 않는다. 명시한 완료 목록과 머지 PR은 후보로만 남긴다. 인계가 끝났으면 마지막 인계 상대와 현재 등록을 대조해 알린다.
 - 변경 시각과 연결이 같은 상세 자료도 하루가 지나면 다시 본다. 편집 이력과 승인 댓글, 권한과 원격 맡음의 최종 확인은 새 근거로 닫는 PR에서 적용한다. 아래 닫기 절차와 화면 연결은 그 뒤의 계약이다.
 

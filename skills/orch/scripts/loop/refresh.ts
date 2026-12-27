@@ -7,7 +7,7 @@ import { RunDeadline, runAsync, withRunDeadline } from "../lib/proc.ts"
 
 function ready(repo: string) {
   const file = boardPath(repo)
-  return existsSync(file) && due(refreshStore(file).read(), Date.now())
+  return existsSync(file) && due(refreshStore(file, repo).read(), Date.now())
 }
 
 export function refreshWatcher(repo: string, log: (text: string) => void, check = ready) {

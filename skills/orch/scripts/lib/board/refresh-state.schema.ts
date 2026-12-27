@@ -2,7 +2,7 @@ import { isObject } from "../../core/json.ts"
 import type { Snapshot } from "../github/refresh-query.ts"
 
 export const STORED = {
-  path: "~/.cache/orch/board-refresh/<보드 해시>/state.json",
+  path: "~/.cache/orch/board-refresh/<보드 해시>/<저장소 해시>/state.json",
   summary: "저장 보드별 마지막 조회와 남은 페이지, 후보별 전달 결과를 기록한다.",
   cleanup: "연결이 사라진 조회는 다음 회차에 지우고 전달 기록은 같은 근거를 다시 보내지 않도록 남긴다.",
 }
