@@ -3,7 +3,7 @@ import { writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { beforeEach, describe } from "node:test"
 import { withCleanupGitHub } from "../../tests/fixtures/cleanup-github.ts"
-import { branches, fx, git, inWorld, runSweep, save } from "../../tests/fixtures/cleanup-sweep.ts"
+import { branches, fx, git, inWorld, runSweep, save, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
 import { orphanGit } from "../../tests/fixtures/orphan-git.ts"
 import { ageOrphans, orphanConfig } from "../../tests/fixtures/temp-worktrees.ts"
 import { test } from "../../tests/helpers/repo-path-test.ts"
@@ -48,6 +48,27 @@ describe("자동 정리의 같은 변경 판정", () => {
     orphanGit(fx.git)
     fx.answers.set(join(fx.bin, "docker"), () => ({ code: 0, stdout: "", stderr: "", timedOut: false }))
   })
+
+  for (const collision of ["로컬 브랜치", "기준 브랜치"] as const) {
+    test(`${collision}와 같은 이름의 태그가 이미 기준에 들어간 것처럼 보여도 남은 커밋을 알린다`, async () => {
+      const branch = "local-only"
+      const path = worktree(branch)
+      git("-C", fx.repo, "push", "-q", "origin", "--delete", branch)
+      git("-C", fx.repo, "worktree", "remove", path)
+      const tag = collision === "로컬 브랜치" ? branch : "origin/main"
+      const tagTip = collision === "로컬 브랜치" ? "refs/remotes/origin/main" : `refs/heads/${branch}`
+      git("-C", fx.repo, "update-ref", `refs/tags/${tag}`, tagTip)
+      assert.equal(git("-C", fx.repo, "cherry", "origin/main", branch), "", "짧은 이름으로 비교하면 기준에 없는 커밋을 놓친다")
+
+      save()
+      const result = await inWorld(() => withCleanupGitHub(fx.env, async () => merged(fx.repo, branch, "main")))
+      await runSweep(["--orphans", "--apply"])
+      const entry = inWorld(() => loadEntries(fx.repo)[`branch:${branch}`])
+      assert.deepEqual([result.ok, entry?.verdict], [false, "notify"])
+      assert.match(result.why, /base 에 없는 커밋/)
+      assert.match(entry.reasons.join(" "), /base 에 없는 커밋/)
+    })
+  }
 
   for (const scenario of scenarios) {
     const outcome = scenario.same ? "지운다" : "남긴다"

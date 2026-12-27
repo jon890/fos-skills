@@ -261,7 +261,7 @@ export function merged(repo: string, branch: string, base: string, orphan = fals
   if (pr?.state === "OPEN" || blocked) return { ok: false, mergedHead: null, why: `upstream gone, PR ${state}`, pr }
   const change = sameChangesInBase(repo, branch, base)
   if (change.kind !== "same") {
-    const why = change.kind === "missing" || change.kind === "unverified" ? `upstream gone 이지만 ${change.why}` : change.why
+    const why = change.kind === "missing" ? `upstream gone 이지만 ${change.why}` : change.kind === "unverified" ? `upstream gone, ${change.why}` : change.why
     return { ok: false, mergedHead: null, why, pr }
   }
   return { ok: true, mergedHead: null, why: "upstream gone, base 에 없는 커밋 0 개", pr }
