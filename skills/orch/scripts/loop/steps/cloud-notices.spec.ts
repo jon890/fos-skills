@@ -3467,6 +3467,14 @@ test("커밋 정보가 없는 옛 CI 기록도 읽고, 새 판정을 받으면 �
   assert.match(sent[0].body, /세션에 고치라고 보냈다/)
 })
 
+test("커밋 정보가 없는 옛 체크 이름은 한 시간 알림에서 현재 커밋의 실패와 구분해 보여 준다", async () => {
+  seed({ state: "pr-open", pr: 3, prAt: Date.now() - 60 * MINUTE, ci: { state: "failed", checks: ["test"] } })
+  prs = failing(HEADS[0])
+  await judged("failed")
+  assert.deepEqual([kinds(), targets()], [["CLOUD-PR-CI"], []])
+  assert.match(sent[0].body, /CI 실패\(체크 이름 모름\)[\s\S]*이전 기록의 실패 체크\(커밋 정보 없음\): test/)
+})
+
 test("세션에 보낸 직후 첫 알림이 실패하면 규칙을 오래 읽지 못해도 앞서 보낸 결과를 알린다", async () => {
   seed({ state: "pr-open", pr: 3, prAt: Date.now() - 60 * MINUTE })
   prs = failing(HEADS[0])

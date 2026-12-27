@@ -224,12 +224,13 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
         const found = row.prAt ?? row.launchedAt ?? row.startedAt
         if (row.notified.ci || now - found < CI_WAIT_MS) return
         const previous = row.problems?.ci
-        const detail = "\n마지막으로 확인한 CI 결과다."
+        const oldChecks = row.ci?.head === undefined && row.ci?.state === "failed" ? row.ci.checks : []
+        const detail = "\n마지막으로 확인한 CI 결과다." + (oldChecks.length ? `\n이전 기록의 실패 체크(커밋 정보 없음): ${oldChecks.join(", ")}` : "")
         if (previous?.head === pr.head) tellFailure({ state: "sent", problem: previous }, detail)
         else
           tellFailure(
             { state: "skipped", why: "필수 체크 규칙이나 PR 담당 범위를 읽지 못해 새 CI 판정을 확인하지 못했다" },
-            `${detail} 새 판정을 내리면 세션에 보낼 수 있다. 맥에서 이어받으려면 세션을 멈추고 \`orch worker cloud-done --id ${row.id}\` 로 추적을 끝낸 뒤 시작한다.`,
+            `${detail}\n새 판정을 내리면 세션에 보낼 수 있다. 맥에서 이어받으려면 세션을 멈추고 \`orch worker cloud-done --id ${row.id}\` 로 추적을 끝낸 뒤 시작한다.`,
           )
         return
       }
