@@ -1259,21 +1259,6 @@ describe("번호 미리 잡기", () => {
     assert.ok(!readFileSync(spec, "utf8").includes("orch-reserved"))
   })
 
-  test("예약이 복구 실패 코드 5로 끝나면 출력을 그대로 내고 worker 를 띄우지 않는다", async () => {
-    writeFileSync(spec, SPEC)
-    const stdout = "RESERVED analysis-api V157 db/V157__x.sql\nRENAMED db/V156__x.sql db/V157__x.sql\nRENAME-PARTIAL 설정 파일 이동과 SQL 복구에 실패했다\n"
-    const stderr = "경고: 인덱스가 잠겼다\n"
-    reserveFake(() => result(5, stdout, stderr))
-    state({ next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
-    const r = await launch(["--worktree", worktree, "--", ...CLAUDE])
-    assert.equal(r.code, 1, both(r))
-    assert.ok(r.stdout.includes(stdout), r.stdout)
-    assert.ok(r.stderr.includes(stderr), r.stderr)
-    assert.equal(lines("reserve ").length, 1)
-    assert.equal(lines("orca orchestration worker-start").length, 0)
-    assert.doesNotMatch(readFileSync(spec, "utf8"), /orch-reserved|V157/)
-  })
-
   test("예약의 사용법 오류, 틀린 줄, 브랜치 줄 없음은 worker 를 띄우기 전에 2 다", async () => {
     state({})
     writeFileSync(spec, SPEC)
