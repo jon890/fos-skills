@@ -2,12 +2,12 @@
 // 규칙은 docs/features/orch/orphan-cleanup/design.md 의 "무시 파일" 절이 갖는다. 읽지 못하면 버릴 수 있다고 보지 않는다.
 
 import { lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, type Stats } from "node:fs"
-import { basename, join, sep } from "node:path"
+import { basename, dirname, join, sep } from "node:path"
 import { isObject } from "../../core/json.ts"
 import { SETTINGS_REL, WORKTREE_RULES } from "../../worker/worktree-deny.ts"
 import { git } from "../git.ts"
 
-// 다시 만들 수 있는 산출물. 폴더는 git 이 그 폴더 자체를 무시할 때만 버린다
+// 다시 만들 수 있는 산출물. 폴더는 무시 규칙이 그 폴더를 직접 가리킬 때만 버린다
 export const REBUILDABLE_DIRS = ["node_modules", ".venv", ".gradle", "build", "dist", "out", "target", ".next", "coverage", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"]
 export const REBUILDABLE_FILE = /^\.DS_Store$|\.pyc$|\.tsbuildinfo$/
 // orch 가 워크트리에 쓰는 지시서. 원본이 orch 루트에 있어 버려도 된다
@@ -65,7 +65,25 @@ function ignoresItself(dir: string): boolean {
   return lines.includes("*") && !lines.some((line) => line.trimStart().startsWith("!"))
 }
 
-// git 이 폴더를 통째로 무시하고 그 안에 추적 파일이 없는지. 그럴 때만 알리지 않고 버린다. 확인하지 못하면 null 이다.
+// 무시하는 폴더를 규칙이 이름으로 가리키는지. 상위 폴더가 무시됐거나(`data/` 의 data/build) 규칙의 끝이 `*` 뿐이면(`data/*`) 아니다.
+// 그런 폴더는 산출물이라는 근거가 이름뿐이다. 확인하지 못하면 null 이다
+function namedByRule(worktree: string, dir: string): boolean | null {
+  const parent = dirname(dir)
+  if (parent !== ".") {
+    // 추적 파일이 있는 폴더는 --no-index 가 없으면 무시하지 않는 것으로 나온다
+    const above = git(worktree, ["check-ignore", "-q", "--no-index", parent])
+    if (above.code !== 1) return above.code === 0 ? false : null
+  }
+  const shown = git(worktree, ["check-ignore", "-v", dir])
+  if (shown.code !== 0) return null
+  // `<파일>:<줄>:<규칙><TAB><경로>`
+  const rule = /^.*?:\d+:(.*)\t/s.exec(shown.stdout)?.[1]
+  if (rule === undefined) return null
+  return !/^\**$/.test(rule.trim().replace(/\/$/, "").split("/").at(-1)!)
+}
+
+// git 이 폴더를 통째로 무시하고 그 안에 추적 파일이 없는지. 확인하지 못하면 null 이다. 상위 폴더가 무시된 것도 센다.
+// 지문이 무엇을 셀지 정할 때 쓴다. 버려도 되는지는 disposableFolder 가 본다.
 // 끝에 / 를 붙여 물으면 `build/*` 처럼 안의 파일만 무시하는 규칙에도 0 이 나와 붙이지 않는다.
 // 스스로를 무시하는 폴더는 그렇게 물으면 1 이라 안의 .gitignore 를 직접 본다
 export function ignoresFolder(worktree: string, dir: string): boolean | null {
@@ -75,6 +93,13 @@ export function ignoresFolder(worktree: string, dir: string): boolean | null {
   // 추적 파일이 있으면(git add -f) 손으로 쓰는 폴더일 수 있어 안의 파일을 하나씩 본다
   const tracked = git(worktree, ["ls-files", "-z", "--", dir])
   return tracked.code === 0 ? tracked.stdout === "" : null
+}
+
+// 무시 규칙이 폴더를 직접 가리키거나 폴더가 스스로를 무시하고, 그 안에 추적 파일이 없는지. 그럴 때만 알리지 않고 버린다. 확인하지 못하면 null 이다
+function disposableFolder(worktree: string, dir: string): boolean | null {
+  const ignored = ignoresFolder(worktree, dir)
+  if (!ignored) return ignored
+  return git(worktree, ["check-ignore", "-q", dir]).code === 1 ? true : namedByRule(worktree, dir)
 }
 
 export function classifyIgnored({ worktree, main, rebuildable = [] }: { worktree: string; main: string; rebuildable?: readonly string[] }): Ignored {
@@ -89,12 +114,12 @@ export function classifyIgnored({ worktree, main, rebuildable = [] }: { worktree
   let files = 0
   let bytes = 0
 
-  // 이름이 산출물이고 git 이 폴더 자체를 무시하는지. 안의 파일이 모두 무시돼 접힌 폴더는 거짓이다
+  // 이름이 산출물이고 무시 규칙이 그 폴더를 직접 가리키는지. 상위 폴더가 무시됐거나 안의 파일이 모두 무시돼 접힌 폴더는 거짓이다
   const rebuilt = (dir: string): boolean => {
     if (inScratch(dir) || !names.has(basename(dir))) return false
     let known = ignoredDirs.get(dir)
     if (known === undefined) {
-      const answer = ignoresFolder(worktree, dir)
+      const answer = disposableFolder(worktree, dir)
       if (answer === null) throw new Unreadable(`무시 규칙을 확인하지 못했다: ${dir}`)
       known = answer
       ignoredDirs.set(dir, known)

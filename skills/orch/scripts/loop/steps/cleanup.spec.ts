@@ -123,6 +123,20 @@ test("Run 마다 그 Run 의 범위로 정리하고, 저장소가 함께 쓰는 
   )
 })
 
+test("루프가 꺼진 동안 다른 저장소의 루프가 지우고 알리지 못한 것을 주 Run 에 한 번 알리고, 보내지 못하면 다음 틱에 다시 보낸다", async (t) => {
+  const c = setup(t)
+  c.runs = two
+  saveText(c.file("orphan-removed.json"), JSON.stringify({ items: [{ at: "2026-12-01T00:00:00Z", path: null, branch: "a", tip: "abc", reason: "주인이 없다" }] }))
+  const removed = () => [...c.sent.filter((one) => one.kind === "ORPHAN-REMOVED").map((one) => [one.run, one.body]), ...["run_a", "run_b"].flatMap((run) => c.queued(run).map((line) => [run, line]))]
+  c.noticeFails = true
+  await c.tick()
+  c.noticeFails = false
+  await c.tick()
+  await c.tick()
+  assert.equal(removed().filter(([, body]) => body.includes("branch a abc")).length, 1, JSON.stringify(removed()))
+  assert.match(removed()[0][0], /run_a/)
+})
+
 test("worker 목록을 읽지 못한 Run 은 도는 worker 를 알 수 없어 정리하지 않고, 다른 Run 은 정리한다", async (t) => {
   const c = setup(t)
   c.runs = two

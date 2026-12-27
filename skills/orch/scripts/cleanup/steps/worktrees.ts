@@ -10,7 +10,7 @@
 //     같은 경로의 다른 터미널과 다른 Run 의 worker 가 쥔 터미널은 닫지 않는다. --apply 가 없으면 `닫을 것: <터미널> (CLOSED #<PR>)` 만 낸다.
 //       - 워크트리가 지우기 대상이 아니면 터미널을 닫고 dispatch 를 반납한 뒤 `남김 <경로>: <이유>` 를 낸다
 //       - 지우기 대상(upstream 이 없고 cherry 가 0)이면 살아 있는 worker 와 살아 있는 터미널 판정에서 MERGED PR 과 같게 다루고,
-//         `정리` 줄과 before-cleanup 뒤에 터미널을 닫는다. before-cleanup 이 거부하면 터미널도 닫지 않는다
+//         터미널을 닫고 dispatch 를 반납한다. 워크트리는 아래 「바로 지우는 것」 대로 남긴다
 //       - cherry 판정은 통과했는데 커밋 안 된 변경이나 원격에 없는 커밋으로 `건너뜀` 이 되면 터미널을 닫지 않고 dispatch 도 반납하지 않는다.
 //         그 변경과 커밋은 그 터미널의 worker 가 만든 것일 수 있어, 워크트리와 함께 남겨 다음 실행이 다시 판정한다
 //     --kill-holders 와 --merged-head 는 MERGED 일 때만이다. CLOSED PR 의 head 는 머지된 커밋이 아니다.
@@ -38,8 +38,14 @@
 // 다시 띄우는 중 (--run 이면 그 Run 의 워크트리인지 본 바로 뒤, 아니면 워크트리마다 가장 먼저):
 //     `orch worker relaunch` 가 그 워크트리에 남긴 보존 표시(lib/launch/relaunch-hold.ts)가 24시간 안이면 아무것도 하지 않고
 //     `남김 <경로>: 다시 띄우는 중(옛 dispatch <id>, <시각> 부터). …` 를 낸다. 터미널 닫기와 dispatch 반납도 하지 않는다.
-//     옛 dispatch 를 abandon 한 뒤 새 dispatch 가 뜨기 전에는 dispatch 가 모두 끝나 보여, 아래 「PR 없이 끝난 워크트리」 가
+//     옛 dispatch 를 abandon 한 뒤 새 dispatch 가 뜨기 전에는 dispatch 가 모두 끝나 보여, 이 정리가
 //     워크트리와 지시서를 지웠다(2026-11-19). 새 dispatch 가 뜨면 표시가 지워지고 「일하는 중」 이 지킨다
+//
+// 바로 지우는 것 (스펙 docs/features/orch/orphan-cleanup/spec.md):
+//     아래 「정리 대상」 가운데 유예 없이 지우는 것은 PR 이 MERGED 이고 worker 행이나 띄우기 기록이 있는 워크트리와 --remove-kept 로 지목한 것뿐이다.
+//     나머지는 끝난 worker 의 터미널을 닫고 dispatch 를 반납한 뒤 남기고, 주인 없는 것의 판정(orphans.ts)이 유예 뒤 지운다.
+//     지시서도 그대로 두어 `cleanup.specs_days` 의 기한을 따른다
+//     읽지 못한 띄우기 기록이 하나라도 있으면(lib/cleanup/owner-records.ts) 살아 있는 worker 가 있는지 몰라 지우지 않는다. --remove-kept 로 지목한 것, 리뷰와 검증 워크트리, 남은 폴더도 같다.
 //
 // 정리 대상 (브랜치마다):
 //     - 그 브랜치의 PR 이 MERGED 다
@@ -60,14 +66,13 @@
 //
 // PR 없이 끝난 워크트리 (--run 을 줬을 때만):
 //     측정처럼 PR 을 만들지 않는 지시서는 PR 이 없고 upstream 이 남아 있어 위 정리 대상 판정을 통과하지 못했다.
-//     PR 이 「없음」 이면(조회 실패는 아니다. 이름만 같은 PR 은 없음과 같다) 아래가 모두 참일 때 치운다.
+//     PR 이 「없음」 이면(조회 실패는 아니다. 이름만 같은 PR 은 없음과 같다) 아래가 모두 참일 때 정리 대상이다.
 //       - lib/worker/worker-state.ts 의 판정이 done 이다. 그 경로의 worker 행이 하나 이상이고 모두 끝났으며(completed, failed, canceled, 반납),
 //         브랜치에 origin/<기준> 보다 앞선 커밋이 없다. 살아 있는 터미널의 화면을 읽어 넘겨받은 터미널이나 작업 중인 화면이 있으면 아니다
 //       - 커밋 안 된 변경이 없다. 상태를 읽지 못하면 변경이 있다고 하지 않고 그 이유를 낸다
 //       - 브랜치가 쓰는 원격 브랜치(upstream, `branch.<b>.merge`, 로컬 이름)가 있으면 그것도 앞선 커밋이 없다
-//     원격 브랜치도 위 조건을 채웠을 때만 지운다(원격 브랜치 삭제의 끝점 확인은 그대로다).
 //     하나라도 아니면 남기고 `남김 <경로>: PR 없음, upstream 이 남아 있다. 치우지 않는 이유: <이유>` 를 낸다.
-//     치울 때는 PR 이 MERGED 일 때와 같게 그 경로의 터미널(Orca 가 다시 연 빈 셸 포함)을 모두 닫고, --kill-holders 면 남은 프로세스도 끈다
+//     모두 참이면 worker 행이 가리키는 터미널을 닫고 dispatch 를 반납한 뒤, 워크트리는 위 「바로 지우는 것」 대로 남긴다
 //
 // 남기는 워크트리(정리 대상이어도 지우지 않는다. 스펙 docs/features/orch/cleanup-keep-lost/spec.md):
 //     세션 기준 폴더  이 세션의 기준 폴더이거나 그 폴더를 품은 워크트리는 종류와 상관없이 맨 앞에서 남긴다.
@@ -79,9 +84,6 @@
 //                  줄은 `남김 <경로>: 끊긴 worker <dispatch>, 다시 띄우거나 직접 정리한다` 다(unknown 은 「끊김인지 확인하지 못한 failed dispatch」).
 //                  `orch worker resume` 이나 새 dispatch 가 뜨면 가장 최근 행이 그것이라 다시 보통 규칙을 따른다.
 //                  오류로 끝난 failed(heldDispatch 가 null)는 지금처럼 끝난 것으로 보고 정리한다
-//     성공하지 않은 끝  PR 이 MERGED 가 아닌 워크트리의 가장 최근 dispatch 가 성공으로 끝나지 않았으면(failed, canceled. 띄우기 실패,
-//                  worker-stop 으로 멈춤, 실패 보고, 버림) 워크트리는 치우되 지시서는 남긴다(lib/worker/worker-state.ts 의 unsuccessfulEnd).
-//                  같은 지시서로 다시 띄운다. 그 뒤는 「워크트리 없는 지시서」 의 기한을 따른다
 //     PR 본문의 기능 완료 근거 글로는 남기지 않는다(사용자 결정 2026-11-24)
 //     --remove-kept <경로> 로 준 워크트리는 위 규칙을 넘어 정리한다. 지시서도 함께 지운다.
 //     커밋 안 된 변경, 원격에 없는 커밋, 살아 있는 worker, 터미널 소유 확인은 그대로 막는다.
@@ -92,7 +94,8 @@
 // 건너뜀 (이유를 낸다):
 //     - 커밋 안 된 변경이 있다
 //     - 주 checkout 에 같은 내용이 없는 설정 파일(`.env` 류, `*.local.*`)이 있다(remove-worktree.ts 파일 맨 위 설명의 「무시된 설정 파일」)
-//     - 원격에도 머지된 PR HEAD 에도 없는 커밋이 있다
+//     - 원격에도 머지된 PR HEAD 에도 없는 커밋이 있다. 이 워크트리에만 있는 ref(lib/cleanup/worktree-refs.ts)와 브랜치 밖에서 만든 커밋(side-commits.ts)도 본다
+//     - 안에 다른 git 저장소가 있다(lib/cleanup/nested-repos.ts)
 //     - 진행 중인 rebase, git am, merge, cherry-pick, revert, bisect 가 있다(remove-worktree.ts 파일 맨 위 설명의 「진행 중인 rebase」)
 //     - 안에 다른 워크트리가 있다. git 이 무시하는 폴더에 있으면 `git worktree remove` 가 막지 않고 함께 지운다.
 //       터미널을 닫기 전에 보고, 기다리는 사이 생길 수 있어 지우기 바로 앞에서 다시 본다.
@@ -281,7 +284,7 @@ import {
   worktrees,
 } from "./shared.ts"
 import { HolderLookupError, REAL_HOST, describe, holderPids, holdersOf, onlyIdleShells, sessionEndHooks, startedOutsideOrca, stopHolders, waitFree } from "./processes.ts"
-import { remoteLoss, stoppedWork, unsaved } from "../remove-worktree.ts"
+import { remoteLoss, rewrittenInto, stoppedWork, unsaved } from "../remove-worktree.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import type { Verdict } from "../../lib/worker/worker-state.ts"
 import type { WorkerRow } from "../../lib/cleanup/ownership.ts"
@@ -307,7 +310,7 @@ import {
 import { branchTip, deleteRemote, ensureCommit, merged, openHeadReason, openHeadsNow, ownPr, prCandidates, protectedReason, remotePlan, unpushed } from "./prs.ts"
 import type { RemotePlan } from "./prs.ts"
 import { RECENT_OUTPUT_MS, hasCompose } from "./orphan-collect.ts"
-import { deleteSpecFiles, liveSpecsAllRuns, specsKept, trashLaunchedSpecs, unsuccessfulKept } from "./specs.ts"
+import { deleteSpecFiles, liveSpecsAllRuns, specsKept, trashLaunchedSpecs } from "./specs.ts"
 import { deleteBranch } from "../../lib/cleanup/delete-branch.ts"
 import { finishStarted } from "../../lib/queue/finish-marks.ts"
 import { fire } from "../../lib/coordinator/events.ts"
@@ -346,7 +349,12 @@ import {
 import type { VerifyRecord } from "../../lib/cleanup/verify-worktrees.schema.ts"
 import { endingOf } from "../../lib/cleanup/temp-judge.ts"
 import { dropTempRecord, registeredMarkers, tempRecordAt, tempRecords, writeTempRecord } from "../../lib/cleanup/temp-records.ts"
+import { lookAt } from "../../lib/cleanup/last-look.ts"
+import { brokenOwnerReason } from "../../lib/cleanup/owner-records.ts"
+import { inAnyPull } from "../../lib/cleanup/temp-commits.ts"
 import { throwawayOf, type Throwaway } from "../../lib/cleanup/throwaway.ts"
+import { sideCheck } from "../../lib/cleanup/side-commits.ts"
+import { ownRefsCheck, worktreeRefs } from "../../lib/cleanup/worktree-refs.ts"
 import { verificationRecords } from "../../lib/verification/store.ts"
 import { verificationState } from "../../core/verification.ts"
 import type { VerificationEvent } from "../../core/verifications.schema.ts"
@@ -363,6 +371,12 @@ const removers = new AsyncLocalStorage<RemoveWorktree>()
 
 export function withRemoveWorktree<T>(remove: RemoveWorktree, action: () => T): T {
   return removers.run(remove, action)
+}
+
+// 삭제 명령을 부른다. orphan-delete.ts 도 쓴다
+export async function removeWorktree(args: string[], timeoutSec: number): Promise<{ code: number; out: string; err: string }> {
+  const injected = removers.getStore()
+  return injected ? await injected(args) : run(scriptCommand(REMOVE, args), { timeoutSec })
 }
 
 // 치운 워크트리의 브랜치와 그 원격 브랜치 계획
@@ -419,7 +433,7 @@ function nestedWorktrees(repo: string, path: string): string[] {
 function sweepVerifyOrigin(repo: string, origin: string, args: Args, log: Log): void {
   // 아래 확인보다 먼저 읽는다. 확인하는 사이에 생긴 커밋이 있으면 deleteBranch 가 브랜치를 남긴다
   const tip = branchTip(repo, origin)
-  const kept = protectedReason(repo, origin, args.base) ?? verifyOriginKept(repo, origin) ?? (onRemote(repo, args.base, tip) ? null : notReceived(repo, args.base, "커밋이"))
+  const kept = protectedReason(repo, origin, args.base) ?? verifyOriginKept(repo, origin) ?? (onRemote(repo, args.base, tip) ? null : notReceived(repo, args.base, "커밋이")) ?? brokenOwnerReason(repo)
   if (kept) {
     log(`검증 브랜치 남김 ${origin}: ${kept}`)
     return
@@ -472,6 +486,8 @@ async function sweepThrowaway(repo: string, path: string, kind: Throwaway, args:
   }
   // PR 을 읽고 받는 사이에 생긴 커밋은 워크트리와 함께 사라진다
   if (git(path, "rev-parse", "HEAD").out !== head.out) return skip("HEAD 가 확인한 뒤 바뀌었다")
+  const unread = brokenOwnerReason(repo)
+  if (unread) return skip(unread)
   const origin = kind.kind === "verify" ? originBranch(path) : null
   const done = git(repo, "worktree", "remove", path)
   if (done.code === 0) {
@@ -637,6 +653,8 @@ async function sweepRecordedVerify(s: Sweep, path: string, record: VerifyRecord,
     planRemoval(report, path)
     return
   }
+  const unread = brokenOwnerReason(repo)
+  if (unread) return keep(unread)
   const done = git(repo, "worktree", "remove", "--force", path)
   if (done.code !== 0) return keep(`삭제 실패: ${done.err}`)
   dropVerifyRecord(repo, record.name)
@@ -766,7 +784,7 @@ async function sweepResidue(s: Sweep, terminals: Terminal[]): Promise<void> {
     const real = realPath(path)
     if (recorded.has(real) || live.some((wt) => under(wt, real))) continue
     if (existsSync(join(path, ".git"))) continue
-    const kept = await residueKept(s, path, terminals)
+    const kept = (await residueKept(s, path, terminals)) ?? brokenOwnerReason(repo)
     if (kept) {
       log(`남김 ${path}: 워크트리 자리에 남은 폴더다. ${kept}`)
       continue
@@ -899,11 +917,23 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
   const mark = s.marks.get(realPath(path))
   if (mark !== undefined) return keep(keepMarkReason(mark), `남김 ${path}: ${keepMarkReason(mark)}`)
   const mine = workersAt(workers, path, terminals)
+  // 경로가 worker 행에 없고 띄우기 기록에만 있는 dispatch 의 행도 이 경로의 것이다
+  const launchedHere = new Set(launchesAt(repo, path).map((launch) => launch.dispatch))
+  const byLaunch = (row: WorkerRow) => launchedHere.has(String(row.dispatchId))
+  // 읽지 못한 띄우기 기록이 이 경로를 쓰는 worker 의 것일 수 있다
+  const keepUnreadOwner = (): boolean => {
+    const unread = brokenOwnerReason(repo)
+    if (unread) keep(unread, `남김 ${path}: ${unread}`)
+    return unread !== null
+  }
   // 머리 주석의 「기록한 검증 워크트리」. 하위 에이전트가 만들어 worker 행이 없으므로 Run 범위 판정 앞에서 본다
   if (!branch) {
     const record = verifyRecordAt(repo, path)
     // 기록이 남은 채 같은 경로를 worker 가 다시 쓰면 그 worker 의 판정을 따른다
-    if (record && mine.length === 0 && launchesAt(repo, path).length === 0) return sweepRecordedVerify(s, path, record)
+    if (record && mine.length === 0 && launchedHere.size === 0) {
+      if (keepUnreadOwner()) return
+      return sweepRecordedVerify(s, path, record)
+    }
   }
   const outsideRun = Boolean(args.run) && mine.length === 0
   const launches = outsideRun && branch && !args.guardWorktrees?.has(repo) ? launchesAt(repo, path) : []
@@ -947,12 +977,12 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
   if (!branch) {
     let fresh: WorkerRow[]
     try {
-      fresh = await args.worktreeWorkers(path)
+      fresh = await args.worktreeWorkers(path, byLaunch)
     } catch (e) {
       return keepDispatchLookupError(e)
     }
     const rows = workersAt(fresh, path, terminals)
-    if (keepLiveDispatch(rows)) return
+    if (keepLiveDispatch(rows) || keepLiveDispatch(fresh.filter(byLaunch))) return
     // 머리 주석의 「남기는 워크트리」 의 끊긴 worker. 브랜치가 없는 검증, 리뷰 워크트리도 같다
     const held = args.removeKept.has(realPath(path)) ? null : heldDispatch(rows)
     if (held) return keep(heldReason(held), `남김 ${path}: ${heldReason(held)}`)
@@ -963,6 +993,7 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
     const owner = await ownershipBlocker(path, taken, async () => fresh)
     if (owner) return keep(owner, `남김: ${owner} (${path})`)
     if (keepQueuedWorktree()) return
+    if (throwawayOf(repo, path) !== null && keepUnreadOwner()) return
     return sweepDetached(repo, path, args, terminals, log, report)
   }
   const unfinished = await tempUnfinished(repo, path, args)
@@ -1033,13 +1064,13 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
   if (!orphan && (m.ok || m.pr?.state === "CLOSED")) {
     let fresh: WorkerRow[]
     try {
-      fresh = await args.worktreeWorkers(path)
+      fresh = await args.worktreeWorkers(path, byLaunch)
     } catch (e) {
       return keepDispatchLookupError(e)
     }
     const rows = workersAt(fresh, path, terminals)
     known = [...mine, ...rows]
-    if (keepLiveDispatch(rows)) return
+    if (keepLiveDispatch(rows) || keepLiveDispatch(fresh.filter(byLaunch))) return
     // 머리 주석의 「남기는 워크트리」 의 끊긴 worker. 터미널을 닫거나 dispatch 를 반납하기 전에 본다
     const held = forced ? null : heldDispatch(rows, { merged: m.pr?.state === "MERGED" })
     if (held) return keep(heldReason(held), `남김 ${path}: ${heldReason(held)}`)
@@ -1075,6 +1106,20 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
     const reason = `원격에 없는 커밋 ${lost > 0 ? lost : "확인 실패"}`
     return keep(reason, `건너뜀 ${path}: ${reason}`)
   }
+  const kept = (sha: string) => {
+    const near = onRemote(repo, args.base, sha) || (m.mergedHead !== null && git(repo, "merge-base", "--is-ancestor", sha, m.mergedHead).code === 0)
+    return near ? { on: true as const } : inAnyPull(repo, sha)
+  }
+  // 전용 ref 와 브랜치 밖에서 만든 커밋이 원격에 없는 이유. 없으면 null 이다
+  const unseen = (): string | null => {
+    const own = worktreeRefs(repo, path, false)
+    const refs = own.ok ? ownRefsCheck(own.refs, kept) : own
+    if ("reason" in refs) return refs.reason
+    const side = sideCheck(repo, path, kept, (sha, tips) => rewrittenInto(repo, sha, tips))
+    return "reason" in side ? side.reason : null
+  }
+  const hidden = unseen()
+  if (hidden) return keep(hidden, `건너뜀 ${path}: ${hidden}`)
   // remove-worktree.ts 에 넘겨 워크트리마다 다시 받지 않게 한다. 머지된 PR 로 확인했으면 그 명령이 원격을 보지 않는다
   const received = m.mergedHead === null ? receivedRefs(repo, args.base) : []
   if (m.mergedHead === null) {
@@ -1143,12 +1188,29 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
     const reason = `살아 있는 터미널이 있다. 워크트리와 다른 표기의 경로로 열렸고 worker 의 것인지 확인하지 못했다 (${unproven.join(", ")})`
     return keep(reason, withNext(`건너뜀 ${path}: ${reason}`, aliasNext(terminals, path, unproven)))
   }
+  // 유예 없이 지우는 것은 PR 이 MERGED 인 worker 워크트리와 --remove-kept 로 지목한 것뿐이다. 나머지는 주인 없는 것의 판정(orphans.ts)이 하루를 기다렸다 지운다.
+  // 끝난 worker 의 터미널을 두면 그 판정이 주인이 있다고 보므로 여기서 닫는다. 사용자가 연 셸은 worker 행이 가리키지 않아 닫지 않는다
+  if (!forced && !(byPr && (known.length || launchedHere.size))) {
+    const own = new Set<unknown>(known.flatMap((row) => [...rowHandles(row)]))
+    if (byNoPr)
+      closeTerminals(
+        terminalsAt(terminals, path).filter((handle) => own.has(handle)),
+        args.apply,
+        log,
+      )
+    else if (closing && m.pr) closeForClosedPr(closing, m.pr, args.apply, log, "  ")
+    releaseDispatches(mine, args.apply, log, "  ")
+    const reason = `${m.why}. 바로 지우지 않고 주인 없는 것의 판정(--orphans)에 맡긴다`
+    return keep(reason, `남김 ${path}: ${reason}`)
+  }
 
+  if (keepUnreadOwner()) return
   log(`정리 ${path} (${branch}, ${m.why})`)
   // 머리 주석의 「마무리 빠짐」
   if (byPr && m.pr && !finishStarted(repo, String(m.pr.number))) {
     log(`FINISH-MISSING #${m.pr.number} ${branch}: 머지 뒤 마무리(finish-pr)가 돈 적이 없다. 배포 확인, 업무 완료, 보드 done 이 빠졌을 수 있다`)
   }
+  let look = ""
   if (args.apply) {
     // 터미널을 닫고 dispatch 를 반납한 뒤에 거부되면 터미널 없는 워크트리가 남으므로 그 앞에서 묻는다
     const input: Json = { worktree: path, branch }
@@ -1157,6 +1219,13 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
     if (worker) input.worker = workerInput(worker, path)
     const verdict = await fire("before-cleanup", input, { repo, base: args.base, run: args.run, out: log })
     if (verdict.result !== "pass" && verdict.result !== "none") return keep(KEPT_BY_HOOK, `남김 ${path}: ${KEPT_BY_HOOK}`)
+    // 핸들러가 도는 사이 띄우기 기록이 깨졌을 수 있다. 이 뒤에 깨진 것은 삭제 명령이 지우기 바로 앞에서 본다
+    if (keepUnreadOwner()) return
+    // 핸들러가 이 워크트리에만 남는 커밋을 만들었을 수 있다. 이 뒤에 생긴 것은 삭제 명령이 look 으로 알아본다
+    const now = lookAt(repo, path)
+    const late = now.ok ? unseen() : now.reason
+    if (late) return keep(late, `남김 ${path}: ${late}`)
+    if (now.ok) look = now.value
   }
   const plan = remotePlan(repo, branch, m.pr)
   // 경로의 터미널은 끝난 워크트리(PR MERGED, PR 없이 끝남)일 때만 모두 닫는다. cherry 로만 판정한 브랜치는 막 만든 브랜치일 수 있다.
@@ -1179,7 +1248,7 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
     log(`  worktree 와 로컬 브랜치를 지울 것 ${branch}`)
     planRemoval(report, path, true)
     remotes.push({ branch, plan })
-    if (forced || !(specsKept(s, m.pr) || (m.pr?.state !== "MERGED" && unsuccessfulKept(s, mine)))) {
+    if (forced || !specsKept(s, m.pr)) {
       const specGuard = specsDir ? await liveSpecsAllRuns(args) : null
       trashLaunchedSpecs(repo, specsDir, path, branch, false, log, specGuard, args.trash)
       deleteSpecFiles(specsDir, name, false, log, specGuard, branch, m.pr, args.trash)
@@ -1234,12 +1303,11 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
   if (orphan && !(await checkOrphanUse())) return
   if (nestedWorktrees(repo, path).length) return keep("안에 다른 워크트리가 있다", `건너뜀 ${path}: 안에 다른 워크트리가 있다`)
   // after-cleanup 은 저장소의 정리가 끝난 뒤 cleanup-sweep.ts 가 한 번 낸다. 워크트리마다 또 나지 않게 한다
-  const removeArgs = [path, "--delete-branch", "--skip-event", ...(m.mergedHead ? ["--merged-head", m.mergedHead] : [])]
+  const removeArgs = [path, "--delete-branch", "--skip-event", "--look", look, ...(m.mergedHead ? ["--merged-head", m.mergedHead] : [])]
   if (args.notMain !== undefined) removeArgs.push("--not-main", args.notMain)
   for (const ref of received) removeArgs.push("--fetched", ref)
   // remove-worktree.ts 는 OMC session-end hook 이 끝나기를 ORCH_HOOK_WAIT 초(기본 180)까지 기다린다
-  const injected = removers.getStore()
-  const removed = injected ? await injected(removeArgs) : run(scriptCommand(REMOVE, removeArgs), { timeoutSec: args.removeTimeoutSec })
+  const removed = await removeWorktree(removeArgs, args.removeTimeoutSec)
   const said = removed.out || removed.err
   log(`  ${said.replaceAll("\n", "\n  ")}`)
   if (removed.code !== 0) {
@@ -1248,7 +1316,7 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
   }
   report.removed.push(path)
   remotes.push({ branch, plan })
-  if (forced || !(specsKept(s, m.pr) || (m.pr?.state !== "MERGED" && unsuccessfulKept(s, mine)))) {
+  if (forced || !specsKept(s, m.pr)) {
     const specGuard = specsDir ? await liveSpecsAllRuns(args) : null
     trashLaunchedSpecs(repo, specsDir, path, branch, true, log, specGuard, args.trash)
     deleteSpecFiles(specsDir, name, true, log, specGuard, branch, m.pr, args.trash)

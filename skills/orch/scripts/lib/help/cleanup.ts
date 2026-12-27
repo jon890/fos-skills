@@ -32,7 +32,7 @@ export const SWEEP: HelpDoc = {
     ["--close-own-taken-over", "--run 필요. 넘겨받은 내 worker 터미널을 모두 닫는다. 먼저 확인받는다"],
     ["--remove-kept", "다시 안 띄울 끊긴 worker 의 워크트리"],
     ["--remote-branches", "로컬 브랜치 없는 내 PR 의 원격도 지운다"],
-    ["--orphans", "주인 없는 것과 임시 워크트리 판정"],
+    ["--orphans", "주인 없는 것을 유예 뒤 지운다"],
     ["--agent-glob", "효과 없음. 옛 명령을 위해 받기만 한다"],
     ["--trash", "휴지통(기본 ~/.Trash/orch-cleanup-<날짜>)"],
     ["--wait", "프로세스가 빠지기를 기다리는 초(기본 5)"],
@@ -45,7 +45,7 @@ export const SWEEP: HelpDoc = {
 export const WORKTREE: HelpDoc = {
   command: "orch cleanup worktree",
   purpose:
-    "끝난 워크트리 하나를 지운다. 커밋 안 된 변경, 원격에 없는 커밋, 진행 중인 rebase, git am, merge, cherry-pick, revert, bisect, git notes merge, 안쪽 워크트리가 있으면 거부한다. 지우기 전에 원격을 받고, 못 받으면 거부한다. 원격 브랜치는 두고 간다. orca worktree rm 을 이미 썼으면 폴더가 사라진 뒤 git worktree prune 을 부른다. 지웠으면 끝에 after-cleanup 이벤트를 낸다.",
+    "끝난 워크트리 하나를 지운다. 커밋 안 된 변경, 원격에 없는 커밋, 진행 중인 rebase, git am, merge, cherry-pick, revert, bisect, git notes merge, 안쪽 워크트리나 저장소가 있으면 거부한다. 지우기 전에 원격을 받고, 못 받으면 거부한다. 원격 브랜치는 두고 간다. orca worktree rm 을 이미 썼으면 폴더가 사라진 뒤 git worktree prune 을 부른다. 지웠으면 끝에 after-cleanup 이벤트를 낸다.",
   args: "<워크트리> [--delete-branch] [--merged-head SHA] [--fetched REF]... [--skip-event] [--wait SEC] [--not-main 이유]",
   options: [
     ["--delete-branch", "열린 PR 이 없으면 로컬 브랜치도 지운다"],
@@ -128,6 +128,7 @@ export const CLEANUP_NEXT: NextRule[] = [
     /(?:Docker |^KEPT docker )(?:(?:컨테이너|이미지|볼륨) (?:목록을|정보를) 읽지|\S+ 를 실행하지) 못|^KEPT docker:\S+ 목록을 읽지 못|Docker 데몬의 ID 를 읽지 못/,
     "Docker 가 켜져 있는지 확인하고 다시 실행한다",
   ],
+  [/읽지 못한 기록이 있다: /, "적힌 파일의 내용을 되살리거나, 그 worker 가 끝났으면 파일을 치운다"],
   [/조회 실패|읽지 못/, "Orca 와 GitHub 조회가 되는지 확인하고 다시 실행한다"],
   [/(?:^|\s)(?:없음:|ABSENT |git worktree 가 아니다|NOT-WORKTREE )/, "`git worktree list` 로 경로를 확인한다"],
 ]

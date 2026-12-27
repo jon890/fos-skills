@@ -15,8 +15,6 @@ import { VERIFY_MERGED_MS, readVerifyRecord, verifyPath, writeVerifyRecord } fro
 import { withVerificationLock } from "../lib/verification/store.ts"
 import type { SweepContext } from "./cleanup-sweep.ts"
 import {
-  type Row,
-  SCRIPT,
   branches,
   callIn,
   calls,
@@ -26,18 +24,22 @@ import {
   fx,
   git,
   gone,
+  handedOver,
   has,
   hook,
   inWorld,
   lacks,
+  launched,
   mergedWorkerWithTerminal,
   remoteBranches,
   renamedWorktree,
   runSweep,
   save,
+  SCRIPT,
   squashMerge,
   sweepCalls,
   worktree,
+  type Row,
 } from "../../tests/fixtures/cleanup-sweep.ts"
 import { orphanGit } from "../../tests/fixtures/orphan-git.ts"
 import { breakTempRecord, recordTemp } from "../../tests/fixtures/temp-worktrees.ts"
@@ -539,14 +541,14 @@ describe("머지 판정과 기본 정리", () => {
     gone(path, again)
   })
 
-  test("upstream 이 gone 이고 커밋이 base 에 있으면 PR 없이도 정리한다", async () => {
+  test("upstream 이 gone 이고 커밋이 base 에 있어도 PR 이 없으면 바로 지우지 않고 유예에 맡긴다", async () => {
     const path = worktree("feat-g")
     git("-C", fx.repo, "merge", "-q", "--no-ff", "-m", "merge g", "feat-g")
     git("-C", fx.repo, "push", "-q", "origin", "main")
     git("-C", fx.repo, "push", "-q", "origin", "--delete", "feat-g")
     const out = await runSweep(["--apply"])
-    gone(path, out)
-    assert.ok(!branches().has("feat-g"))
+    handedOver(path, out)
+    assert.ok(branches().has("feat-g"))
   })
 
   test("upstream 이 gone 이어도 base 에 없는 커밋이 있으면 남긴다", async () => {
@@ -738,7 +740,7 @@ describe("PR 커밋 목록으로 브랜치 인정", () => {
 // 머지된 워크트리에 다른 Run 의 worker 터미널이 붙어 있다. 이 Run 은 그 worker 를 모른다.
 function foreignTerminalAt(name: string): string {
   const path = worktree(name)
-  squashMerge(name, path)
+  squashMerge(name, path, false)
   fx.terminals = [{ handle: "term_codex", worktreePath: path }]
   fx.allWorkers = [{ runId: "run_other", dispatchId: "ctx_o", agentTerminalHandle: "term_codex" }]
   return path
@@ -779,7 +781,7 @@ describe("다른 Run 의 터미널", () => {
 
   test("bound 범위면 Run 목록을 함께 쓰되 삭제 전에는 소유를 새로 확인한다", async () => {
     const path = worktree("feat-b1")
-    squashMerge("feat-b1", path)
+    squashMerge("feat-b1", path, false)
     fx.terminals = [
       { handle: "term_mine", worktreePath: path },
       { handle: "term_codex", worktreePath: join(fx.tmp, "elsewhere") },
@@ -839,7 +841,7 @@ describe("다른 Run 의 터미널", () => {
   })
 
   test("--run 이 없으면 예전처럼 경로로 터미널을 찾는다", async () => {
-    const path = foreignTerminalAt("feat-o5")
+    const path = launched(foreignTerminalAt("feat-o5"))
     const out = await runSweep(["--apply"])
     gone(path, out)
     has(calls(), "orca terminal close --terminal term_codex")
@@ -882,7 +884,7 @@ describe("다른 Run 의 터미널", () => {
 
 describe("PR 찾기", () => {
   test("PR HEAD 가 worktree HEAD 보다 앞서면 받아 와 merged-head 로 넘긴다", async () => {
-    const path = worktree("feat-j")
+    const path = launched(worktree("feat-j"))
     const other = join(fx.tmp, "other")
     git("clone", "-q", "-b", "feat-j", join(fx.tmp, "repo-origin.git"), other)
     writeFileSync(join(other, "update.txt"), "x")
@@ -899,7 +901,7 @@ describe("PR 찾기", () => {
   })
 
   test("upstream 이름으로 PR 을 찾고 원격 브랜치를 지운다", async () => {
-    const path = renamedWorktree("dev/proj-topic", "proj/topic")
+    const path = launched(renamedWorktree("dev/proj-topic", "proj/topic"))
     fx.prs["proj/topic"] = ["MERGED", git("-C", path, "rev-parse", "HEAD")]
     const out = await runSweep(["--apply"])
     gone(path, out)
@@ -913,7 +915,7 @@ describe("PR 찾기", () => {
   })
 
   test("묶음 조회가 실패하면 이름마다 --head 로 읽고 upstream 이름에서 멈춘다", async () => {
-    const path = renamedWorktree("dev/proj-topic", "proj/topic")
+    const path = launched(renamedWorktree("dev/proj-topic", "proj/topic"))
     fx.prs["proj/topic"] = ["MERGED", git("-C", path, "rev-parse", "HEAD")]
     fx.ghFailOn = ["graphql"]
     const out = await runSweep(["--apply"])
@@ -923,7 +925,7 @@ describe("PR 찾기", () => {
   })
 
   test("upstream 이 없으면 이름 변형으로 PR 을 찾는다", async () => {
-    const path = renamedWorktree("dev/proj-topic", "proj/topic", false)
+    const path = launched(renamedWorktree("dev/proj-topic", "proj/topic", false))
     git("-C", fx.repo, "push", "-q", "origin", "--delete", "proj/topic")
     fx.prs["proj/topic"] = ["MERGED", git("-C", path, "rev-parse", "HEAD")]
     const out = await runSweep(["--apply"])

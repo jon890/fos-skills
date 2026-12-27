@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { GRACE_MS, STALL_MS, updateEntries, type Judged } from "./orphan-record.ts"
+import { deletable, GRACE_MS, STALL_MS, updateEntries, type Judged } from "./orphan-record.ts"
 import type { Verdict } from "./orphan-judge.ts"
 import type { Entries } from "./orphans.schema.ts"
 
@@ -86,6 +86,48 @@ describe("주인 없는 대상의 기록", () => {
     const later = START + 2 * STALL_MS
     assert.ok(updateEntries(old, [target()], later).entries["/w/a"].resumed_at)
     assert.equal(updateEntries(old, [target()], later, STALL_MS).entries["/w/a"].resumed_at, undefined)
+  })
+
+  test("스스로 지우기 전 버전이 적은 지울 예정 시각은 쓰지 않고, 새 버전이 처음 본 때부터 하루를 센다", () => {
+    const { auto_since: _, ...old } = run({}, START - 3 * GRACE_MS, START - 30 * MINUTE)["/w/a"]
+    assert.ok(old.would_delete_at)
+    const first = updateEntries({ "/w/a": old }, [target()], START).entries
+    assert.equal(first["/w/a"].would_delete_at, undefined)
+    assert.equal(first["/w/a"].first_seen, old.first_seen, "알림에 쓰는 처음 본 때는 되돌리지 않는다")
+    assert.equal(run(first, START + 30 * MINUTE, START + GRACE_MS - 30 * MINUTE)["/w/a"].would_delete_at, undefined)
+    assert.ok(run(first, START + 30 * MINUTE, START + GRACE_MS)["/w/a"].would_delete_at)
+    const unsure = updateEntries({ "/w/a": old }, [target("keep", {}, true)], START).entries
+    assert.equal(unsure["/w/a"].would_delete_at, undefined, "확인하지 못한 차례도 옛 시각을 이어 두지 않는다")
+  })
+
+  test("앞 차례에 지울 예정으로 적은 것이 그대로 이어졌을 때만 지울 수 있다", () => {
+    const now = START + GRACE_MS
+    const before = run({}, START, now - 30 * MINUTE)["/w/a"]
+    const planned = updateEntries({ "/w/a": before }, [target()], now).entries["/w/a"]
+    assert.ok(planned.would_delete_at)
+    assert.equal(deletable(before, planned, now), false, "적은 차례에는 지우지 않는다")
+    assert.equal(deletable(undefined, planned, now), false)
+    const later = now + 5 * MINUTE
+    const next = (judged: Judged, at = later) => updateEntries({ "/w/a": planned }, [judged], at).entries["/w/a"]
+    assert.equal(deletable(planned, next(target()), later), true)
+    assert.equal(deletable(planned, next(target("delete", { fingerprint: "f2" })), later), false, "내용이 바뀌었다")
+    assert.equal(deletable(planned, next(target("delete", { fingerprint: "" })), later), true, "지문을 못 읽은 차례는 앞 지문을 두고 직전 확인이 막는다")
+    assert.equal(deletable(planned, next(target("notify")), later), false)
+    assert.equal(deletable(planned, next(target("keep", {}, true)), later), false)
+    assert.equal(deletable(planned, next(target("owned")), later), false)
+    const { auto_since: _, ...old } = planned
+    assert.equal(deletable(old, next(target()), later), false, "옛 버전의 기록이다")
+    const stalled = now + STALL_MS + 5 * MINUTE
+    assert.equal(deletable(planned, next(target(), stalled), stalled), false, "루프가 멈췄다가 다시 돈 첫 한 시간이다")
+  })
+
+  test("지우려다 막힌 까닭은 판정이 그대로인 동안만 둔다", () => {
+    const old = run({}, START, START + GRACE_MS)
+    Object.assign(old["/w/a"], { tried_at: "t", blocked: "저장소 핸들러 거부" })
+    const now = START + GRACE_MS + MINUTE
+    assert.equal(updateEntries(old, [target()], now).entries["/w/a"].blocked, "저장소 핸들러 거부")
+    assert.equal(updateEntries(old, [target("delete", { fingerprint: "f2" })], now).entries["/w/a"].blocked, undefined)
+    assert.equal(updateEntries(old, [target("notify")], now).entries["/w/a"].blocked, undefined)
   })
 
   test("대상에서 사라진 항목은 지운다", () => {

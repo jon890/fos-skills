@@ -40,6 +40,7 @@
 //                                                                          origin/<baseRefName> 이 원격 끝과 다르면 받고, 받지 못하면
 //                                                                          `base 를 받지 못했다` 로 남긴다
 //       10    그 밖(CLOSED 이고 head 가 base 에 없다. 버린 작업일 수 있다)  `CLOSED 이고 head 가 base 에 없다` 로 남긴다
+import { brokenOwnerReason } from "../../lib/cleanup/owner-records.ts"
 import type { Log, Owners } from "./shared.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import type { PrListQuery } from "../../lib/github/types.ts"
@@ -201,6 +202,11 @@ function sweepRemoteBranches(repo: string, base: string, apply: boolean, owners:
     const verdict = remoteVerdict(repo, name, heads, tip, group, base, open, used)
     if ("keep" in verdict) {
       log(`원격 브랜치 남김 ${name}: ${verdict.keep}`)
+      continue
+    }
+    const unread = brokenOwnerReason(repo)
+    if (unread) {
+      log(`원격 브랜치 남김 ${name}: ${unread}`)
       continue
     }
     const tag = `(#${verdict.pr.number} ${verdict.pr.state})`

@@ -59,7 +59,7 @@ export async function inspect(repo: string, base: string, where: Where, workers:
   const bases = branch ? lookupOf(repo).openBases() : new Set<string>()
   if (!bases) throw new Refused("열린 PR 의 base 를 읽지 못했다")
   if (bases.has(branch)) throw new Refused(`열린 PR 의 base 브랜치다: ${branch}`)
-  const collected = await collectOrphans({ repo, base, allWorkers: workers, only: where })
+  const collected = await collectOrphans({ repo, base, allWorkers: workers, only: where, skipUnseen: true })
   if (!collected.ok) throw new Refused(collected.reason)
   const target = collected.targets[0]
   if (!target) throw new Refused(branch ? "대상을 찾지 못했다" : "리뷰나 검증 워크트리는 대상이 아니다. 끝나면 orch cleanup sweep 이 지운다")

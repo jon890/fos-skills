@@ -4,7 +4,7 @@ import { dirname, join } from "node:path"
 import { test } from "../../tests/helpers/repo-path-test.ts"
 import { fakeBin } from "../../../../modules/testkit/fake-bin.ts"
 import { recordLaunch } from "../lib/launch/launched.ts"
-import { calls, exists, fx, git, gone, has, lacks, runSweep, squashMerge, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
+import { calls, exists, fx, git, gone, handedOver, has, lacks, runSweep, squashMerge, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
 
 function launch(name: string, directory: string): void {
   recordLaunch(fx.repo, { dispatch: `dispatch-${name}`, branch: name, worktree: directory, run: "old", terminal: null })
@@ -28,13 +28,13 @@ test("끝난 Run 의 머지 워크트리는 미리 보기에 나오고 적용하
   gone(directory, await runSweep(apply))
 })
 
-test("PR 이 없어도 기록한 브랜치가 기준 브랜치에 들어갔으면 지운다", async () => {
+test("PR 이 없어도 기록한 브랜치가 기준 브랜치에 들어갔으면 바로 지우지 않고 유예에 맡긴다", async () => {
   const directory = worktree("in-base", { commits: 0, push: false })
   launch("in-base", directory)
   fx.runs = { current: [], old: [{ dispatchId: "dispatch-in-base", dispatchStatus: "completed" }] }
   const out = await runSweep(apply)
   has(out, "origin/main 에 머지됨")
-  gone(directory, out)
+  handedOver(directory, out)
 })
 
 test("머지 없이 닫은 PR 의 커밋 일부만 기준에 들어갔으면 나머지 커밋이 든 원격 브랜치는 지울 것으로 내지 않는다", async () => {
@@ -49,7 +49,7 @@ test("머지 없이 닫은 PR 의 커밋 일부만 기준에 들어갔으면 나
   fx.prs["closed-ahead"] = ["CLOSED", head]
   fx.prCommits["1"] = [landed, head]
   git("-C", directory, "reset", "-q", "--hard", landed)
-  const out = await runSweep(scoped)
+  const out = await runSweep([...scoped, "--remove-kept", directory])
   has(out, "worktree 와 로컬 브랜치를 지울 것 closed-ahead")
   has(out, "원격 브랜치 남김 closed-ahead: 끝점이 머지된 커밋과 다르다")
 })
@@ -107,9 +107,9 @@ test("경로를 모르는 다른 Run 의 dispatch 가 기록한 터미널을 쓰
 
 test("띄우기 기록이 없거나 다른 브랜치의 기록만 남았으면 머지된 워크트리도 남긴다", async () => {
   const manual = worktree("manual")
-  squashMerge("manual", manual)
+  squashMerge("manual", manual, false)
   const reused = worktree("reused")
-  squashMerge("reused", reused)
+  squashMerge("reused", reused, false)
   launch("previous-branch", reused)
   fx.runs = { current: [] }
   const out = await runSweep(apply)

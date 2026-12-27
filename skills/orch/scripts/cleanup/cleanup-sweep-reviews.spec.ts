@@ -7,6 +7,7 @@ import { join } from "node:path"
 import { describe } from "node:test"
 import { test } from "../../tests/helpers/repo-path-test.ts"
 import { branches, fx, git, has, lacks, runSweep } from "../../tests/fixtures/cleanup-sweep.ts"
+import { breakLaunch } from "../../tests/fixtures/temp-worktrees.ts"
 import { recordLaunch } from "../lib/launch/launched.ts"
 
 // 원격에 PR head 를 올리고(refs/pull/<n>/head) 그 커밋을 돌려준다. fetch 는 하지 않는다
@@ -32,6 +33,17 @@ function specsDir(): string {
 }
 
 describe("리뷰 흔적", () => {
+  test("띄우기 기록을 읽지 못하면 머지된 PR 의 리뷰 브랜치와 worker 검사용 브랜치를 남긴다", async () => {
+    fx.prViews["11"] = { state: "MERGED", headRefOid: fetchedBranch(11) }
+    recordLaunch(fx.repo, { dispatch: "ctx_base", terminal: null, worktree: join(fx.wts, "base"), branch: "feat-base", run: null, spec: null } as Parameters<typeof recordLaunch>[1])
+    git("-C", fx.repo, "branch", "feat-base-clean", "origin/main")
+    const file = breakLaunch("ctx_other")
+    const out = await runSweep(["--apply"])
+    has(out, `리뷰 브랜치 남김 pr-11: 살아 있는 worker 가 있는지 모른다. 읽지 못한 기록이 있다: ${file}`)
+    has(out, "건너뜀 브랜치 feat-base-clean: 살아 있는 worker 가 있는지 모른다")
+    assert.ok(branches().has("pr-11") && branches().has("feat-base-clean"))
+  })
+
   test("MERGED, CLOSED PR 의 pr-N 과 review/pr-N 브랜치를 지우고 OPEN PR 의 것은 남긴다", async () => {
     const merged = fetchedBranch(11)
     fx.prViews["11"] = { state: "MERGED", headRefOid: merged }

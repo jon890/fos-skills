@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, mock } from "node:test"
 import { test } from "../../../tests/helpers/repo-path-test.ts"
-import { fx, git, inWorld, makeRepo } from "../../../tests/fixtures/cleanup-sweep.ts"
+import { fx, git, has, inWorld, makeRepo } from "../../../tests/fixtures/cleanup-sweep.ts"
 import { OrcaRuns } from "../../../tests/fixtures/orca-runs.ts"
 import { ProcessTable } from "../../../tests/fixtures/process-table.ts"
 import { dedicatedFolder, loadTurns, saveTurns } from "../../lib/cleanup/orphan-repos.ts"
@@ -94,7 +94,28 @@ describe("볼 저장소와 넘기는 값", () => {
     const [a, b] = [target("a"), target("b")]
     await step()
     assert.deepEqual(seen().sort(), [a, b].sort())
-    assert.deepEqual(children[0].args.slice(2), ["--other-repo", "--orphans", "--apply", "--notice-run", "run_loop"])
+    const args = children[0].args.slice(2)
+    const until = Number(args.splice(args.indexOf("--until"), 2)[1])
+    assert.ok(until > Date.now() && until <= Date.now() + 2 * MIN, "새 저장소를 시작할 수 있는 시간까지다")
+    assert.deepEqual(args, ["--other-repo", "--orphans", "--apply", "--notice-run", "run_loop"])
+  })
+
+  test("삭제가 기한에 걸린 저장소는 다음 틱에 30분을 기다리지 않고 먼저 하나는 지우게 띄우고, 이어서 또 걸려도 다시 먼저 보지 않는다", async () => {
+    const [a, b] = [target("a"), target("b")]
+    child = ({ repo }) => (repo === a ? { stdout: `ORPHAN-DEFERRED ${a}: 기한이 지나 3개를 다음 차례로 넘긴다\n` } : {})
+    await step()
+    assert.deepEqual([(await turns())[a].deferred, (await turns())[b].deferred], [true, undefined])
+    has(log(), `${a} ORPHAN-DEFERRED`)
+    children = []
+    await inStep(async () => saveTurns({ ...loadTurns(), [b]: ago(60) }))
+    await step()
+    assert.deepEqual(seen(), [a, b], "오래 못 본 b 보다 먼저 보고, b 를 막지 않는다")
+    assert.ok(children[0].args.includes("--at-least-one"))
+    assert.ok(!children[1].args.includes("--at-least-one"))
+    assert.equal((await turns())[a].deferred, undefined)
+    children = []
+    await step()
+    assert.deepEqual(seen(), [])
   })
 
   test("자식에게 저장소를 바꾸는 환경 변수를 물려주지 않고 worker 목록은 나눠 쓰게 한다", async () => {

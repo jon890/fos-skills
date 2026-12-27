@@ -5,8 +5,7 @@
 // 상주 루프는 부르지 않는다. 사람이나 메인 세션이 부를 때만 돈다.
 
 import { createHash } from "node:crypto"
-import { existsSync, readdirSync } from "node:fs"
-import { basename, dirname, join } from "node:path"
+import { otherRepos } from "../lib/cleanup/nested-repos.ts"
 import { allWorkers, cached, LookupError, sessionBase, workerWorktree, type WorkerRow } from "../lib/cleanup/ownership.ts"
 import { pullsHolding, REMOTE_HEADS } from "../lib/cleanup/temp-commits.ts"
 import { tempRecordAt } from "../lib/cleanup/temp-records.ts"
@@ -19,7 +18,7 @@ import { oneLine } from "../lib/output.ts"
 import { shQuote } from "../lib/py.ts"
 import { stateFile } from "../lib/state-layout.ts"
 import { announce, confirmation, describe, inspect, isDir, locked, Refused, remove, shown, type Seen } from "./steps/discard-target.ts"
-import { countsAsOwn, hiddenFiles, ownCandidates, statusEntries, unread } from "./steps/orphan-collect.ts"
+import { countsAsOwn, hiddenFiles, ownCandidates, unread } from "./steps/orphan-collect.ts"
 import { isAncestor, prList, type Belongs } from "./steps/prs.ts"
 import { rebasingBranch, worktrees, type Pr } from "./steps/shared.ts"
 
@@ -154,37 +153,11 @@ function linkedPr(repo: string, base: string, path: string, target: Seen, worker
   return { kind: "ended", prs: states.join(", ") }
 }
 
-// 작업 폴더가 없는(bare) git 저장소인지. 이름을 바꾼 .git 도 여기에 걸린다
-const bareRepo = (dir: string) => existsSync(join(dir, "HEAD")) && isDir(join(dir, "objects")) && isDir(join(dir, "refs"))
-
-const isRepo = (dir: string) => existsSync(join(dir, ".git")) || bareRepo(dir)
-
-// 폴더 안에서 git 저장소를 찾는다. 찾은 저장소의 안은 더 보지 않고, 심볼릭 링크는 따라가지 않는다
-function reposUnder(root: string, top: string): string[] {
-  const found: string[] = []
-  for (const queue = [top]; queue.length;) {
-    const dir = queue.pop()!
-    const at = join(root, dir)
-    if (isRepo(at)) found.push(`${dir}/`)
-    else for (const entry of readdirSync(at, { withFileTypes: true })) if (entry.isDirectory()) queue.push(join(dir, entry.name))
-  }
-  return found
-}
-
-// 안에 든 다른 git 저장소. status 는 그 폴더 이름만 내고 안의 커밋은 알리지 않는다. bare 저장소는 파일로 나온다.
-// 이름으로 통째로 버리는 무시 폴더(droppedDirs)와 추적하는 파일이 있는 폴더의 저장소는 status 에 나오지 않아 직접 찾는다
-function nestedRepos(path: string, { droppedDirs }: Seen): string[] {
-  const status = shown("커밋 안 된 파일", path, "--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=all", "--ignore-submodules=none")
-  const listed = statusEntries(status).flatMap(({ path: file }) => {
-    if (file.endsWith("/")) return [file]
-    return basename(file) === "HEAD" && bareRepo(join(path, dirname(file))) ? [`${dirname(file)}/`] : []
-  })
-  const tracked = new Set<string>()
-  for (const file of shown("추적하는 파일", path, "ls-files", "-z").split("\0")) {
-    for (let dir = dirname(file); dir !== "." && !tracked.has(dir); dir = dirname(dir)) tracked.add(dir)
-  }
-  const inside = [...tracked].filter((dir) => isRepo(join(path, dir))).map((dir) => `${dir}/`)
-  return [...new Set([...listed, ...inside, ...droppedDirs.flatMap((dir) => reposUnder(path, dir))])]
+// 안에 든 다른 git 저장소. status 는 그 폴더 이름만 내고 안의 커밋은 알리지 않는다
+function nestedRepos(path: string): string[] {
+  const others = otherRepos(path)
+  if (!others.ok) throw new Refused(others.reason)
+  return others.found.map((dir) => `${dir}/`)
 }
 
 // 사라질 것이 커밋 안 된 변경과 추적하지 않는 파일뿐인지. status 에 안 보이게 표시한 파일은 일부러 고쳐 둔 것일 수 있어 사용자에게 묻는다
@@ -225,7 +198,7 @@ async function sortOut(repo: string, base: string): Promise<Groups> {
       const lines: string[] = []
       describe(repo, base, target, (line) => lines.push(line))
       lines.splice(1, 0, `연결된 PR: ${linked.prs}`)
-      const nested = nestedRepos(path, target)
+      const nested = nestedRepos(path)
       if (nested.length) lines.push(`안에 든 다른 git 저장소 ${nested.length}개: ${nested.join(", ")}. 그 안의 커밋이 원격에 있는지는 보지 않았다`)
       groups[!nested.length && onlyFiles(path, target) ? "together" : "ask"].push({ path, lines, confirm: confirmation(target), workerHere })
     } catch (e) {
