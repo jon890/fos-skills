@@ -17,7 +17,8 @@ import { withGitTop } from "../../../../modules/work-board/path.ts"
 import { applyAdd, emptyFile, type ApprovalFile } from "../core/approvals.ts"
 import { decisionEntries } from "../core/decisions.ts"
 import { askKey, dueRecords, legacyAskCardId, nightDate, parseRecord, progressFile, readProgress, recordPath, renderRecord, summaryId } from "../lib/records/night-log.ts"
-import { addEntry, main, morning, withReportCheck, type ReportCheck } from "./night-log.ts"
+import { addEntry, main, morning } from "./night-log.ts"
+import { withReportCheck, type ReportCheck } from "./night-report.ts"
 import { check as checkReport } from "../../../report/scripts/check-report.ts"
 import { withRun } from "../lib/proc.ts"
 import type { Runner } from "../lib/proc.ts"
@@ -102,6 +103,8 @@ function runMorning(now: Date, afterWrite?: (kind: "report" | "decision") => voi
   return lines
 }
 
+// 숫자 카드의 값과 설명
+const tiles = (body: string) => [...body.matchAll(/<div class="tile[^"]*"><b>(.*?)<\/b><span>(.*?)<\/span>/g)].map((m) => `${m[1]} ${m[2]}`)
 const starting = (lines: string[], head: string) => lines.filter((line) => line.startsWith(head))
 const previewDir = () => join(repo, ".orch", "previews", "night-log-2026-12-12")
 
@@ -331,8 +334,9 @@ describe("아침 처리", () => {
       body,
     )
     assert.match(report, /\.orch\/previews\/night-log-2026-12-12\/summary-[0-9a-f]{12}\.html$/)
-    assert.match(body, /<p class="lead">머지 완료 기록 1건, 막힘 기록 1건, 아침에 물을 것 3건<\/p>/)
-    assert.ok(body.indexOf('class="lead"') < order[0])
+    assert.deepEqual(tiles(body), ["확인하지 못함 머지한 PR", "3 아침에 물을 것", "2 대신 정한 것"])
+    assert.ok(body.indexOf('class="tiles"') < order[0])
+    assert.ok(!body.includes("<details open"), "전체 기록은 접어 둔다")
     assert.ok(body.includes("&lt;script&gt;alert(1)&lt;/script&gt; &amp; 기록"))
     assert.ok(!body.includes("<script>alert(1)</script>"))
     const script = body.match(/^<script>([\s\S]*?)<\/script>$/m)?.[1]
@@ -487,31 +491,31 @@ describe("아침 처리", () => {
       start + 1,
       lines.findIndex((line, n) => n > start && line.startsWith("NIGHT-")),
     )
-    assert.deepEqual(body.filter(Boolean), [
-      "  # 밤사이 기록 요약",
-      "  ## 2026-12-10",
-      "  ### 대신 정한 결정",
-      "  - 23:00 배포를 미뤘다",
-      "  ### 처리한 알림과 막힘",
-      "  - 23:10 CI 를 다시 돌렸다",
-      "  - 23:20 막힘을 풀었다",
-      "  ### 아침에 물을 것",
-      "  - 없음",
-      "  ## 2026-12-11",
-      "  ### 대신 정한 결정",
-      "  - 없음",
-      "  ### 처리한 알림과 막힘",
-      "  - 없음",
-      "  ### 아침에 물을 것",
-      "  - 02:00 배포할까",
-    ])
+    // 머지한 PR 을 확인하지 못한 이유는 git 의 오류 글이라 여기서 대조하지 않는다
+    assert.deepEqual(
+      body.filter(Boolean).map((line) => line.replace(/(확인하지 못함) \(.+\)$/, "$1 (기준 브랜치를 받지 못한 이유)")),
+      [
+        "  # 밤사이 기록 요약",
+        "  ## 2026-12-10",
+        "  ### 대신 정한 결정",
+        "  - 23:00 배포를 미뤘다",
+        "  ### 처리한 알림과 막힘",
+        "  - 23:10 CI 를 다시 돌렸다",
+        "  - 23:20 막힘을 풀었다",
+        "  ### 아침에 물을 것",
+        "  - 없음",
+        "  ## 2026-12-11",
+        "  ### 대신 정한 결정",
+        "  - 없음",
+        "  ### 처리한 알림과 막힘",
+        "  - 없음",
+        "  ### 아침에 물을 것",
+        "  - 02:00 배포할까",
+        "  ## 머지한 PR",
+        "  - 확인하지 못함 (기준 브랜치를 받지 못한 이유)",
+      ],
+    )
     assert.deepEqual(starting(lines, "NIGHT-REPORTED"), [], "방금 낸 요약을 이미 보고했다고 알리지 않는다")
-  })
-
-  test("보고서의 머지 건수는 끝난 머지의 여러 표현을 세고 기다리거나 실패한 머지는 세지 않는다", () => {
-    writeRecord("2026-12-11", { handled: ["01:00 #1 머지 완료", "01:10 #2 를 머지했다", "01:20 #3 이 머지됐다", "01:30 #4 머지됨", "01:40 #5 머지 대기", "01:50 #6 머지 실패"] })
-    const [report] = reports(runMorning(MORNING))
-    assert.match(readFileSync(report, "utf8"), /머지 완료 기록 4건, 막힘 기록 0건/)
   })
 
   test("구조 검사가 문제를 찾거나 끝까지 돌지 못하면 검사하지 못한 HTML 을 내지 않고 이유를 적은 마크다운을 낸다", () => {
@@ -530,7 +534,7 @@ describe("아침 처리", () => {
       assert.ok(body.includes("- 23:00 결정"), body)
     }
     assert.ok(
-      readdirSync(previewDir()).every((name) => name.endsWith(".md")),
+      readdirSync(previewDir()).every((name) => /^summary-[0-9a-f]{12}\.(?:md|json)$/.test(name)),
       "검사하던 초안과 임시 폴더를 남기지 않는다",
     )
   })
@@ -867,19 +871,20 @@ describe("아침 처리를 거절하는 조건", () => {
 })
 
 describe("명령 표", () => {
-  test("orch night add, check, morning 이 night/night-log.ts 로 풀린다", async () => {
+  test("orch night add, check, morning, brief 가 night/night-log.ts 로 풀린다", async () => {
     const { COMMANDS } = await import("../lib/commands.ts")
     const rows = COMMANDS.filter((c) => c.group === "night").map((c) => [c.verb, c.script])
     assert.deepEqual(rows, [
       ["add", "night/night-log.ts"],
       ["check", "night/night-log.ts"],
       ["morning", "night/night-log.ts"],
+      ["brief", "night/night-log.ts"],
     ])
   })
 })
 
 describe("진입점", () => {
-  test("orch night add, check, morning 을 이 스크립트에 같은 인자로 넘긴다", async () => {
+  test("orch night add, check, morning, brief 를 이 스크립트에 같은 인자로 넘긴다", async () => {
     const routed = (r: Awaited<ReturnType<typeof throughEntry>>) => {
       assert.equal(r.code, 0, r.stderr)
       return r.started.map((s) => [s.script, s.args])
@@ -888,5 +893,6 @@ describe("진입점", () => {
     assert.deepEqual(routed(await throughEntry((start) => orch(["night", "add", "--section", "ask", "--text", "글"], start), repo)), [[script, ["add", "--section", "ask", "--text", "글"]]])
     assert.deepEqual(routed(await throughEntry((start) => orch(["night", "check"], start), repo)), [[script, ["check"]]])
     assert.deepEqual(routed(await throughEntry((start) => orch(["night", "morning", "--run", "R"], start), repo)), [[script, ["morning", "--run", "R"]]])
+    assert.deepEqual(routed(await throughEntry((start) => orch(["night", "brief", "--file", "brief.json"], start), repo)), [[script, ["brief", "--file", "brief.json"]]])
   })
 })

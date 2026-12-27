@@ -166,6 +166,30 @@ export const NIGHT_HELP: Record<string, HelpDoc> = {
     options: [AT, ["--run", "지금 Run(기본 코디네이터 Run)"], NOT_MAIN],
     exit: "0 성공, 1 거절, 2 사용법 오류",
   },
+  "night brief": {
+    command: "orch night brief",
+    purpose: `핵심을 밤사이 보고서에 넣어 같은 경로에 다시 그린다. 부를 때마다 통째로 바꾸고 빈 칸의 절은 그리지 않는다.
+고르는 기준: 사용자가 모르면 손해인 것, 정해야 하는 것, 바꾸고 싶어 할 수 있는 결정. worker 의 허락 요청 같은 진행 과정은 전체 기록에만 둔다.`,
+    args: "--file <JSON> [--report 경로] [--repo DIR]",
+    options: [
+      [
+        "--file",
+        `핵심 JSON. 예:
+  {"lead": "결론 한두 문장",
+   "tiles": [{"value": "3건", "label": "설명", "tone": "ok|warn|plain"}],
+   "asks": [{"state": "decide|done|none", "text": "물은 것", "result": "결과나 권장안"}],
+   "next": [{"when": "오늘 10시", "what": "일어날 일"}],
+   "changes": [{"title": "달라진 것", "before": "전에는", "after": "이제는"}],
+   "topics": [{"name": "주제", "prs": [12, 13], "what": "한 줄 설명"}],
+   "decided": [{"what": "대신 정한 것", "why": "이유"}]}
+  tiles 는 두 개까지, prs 는 NIGHT-REPORT 본문의 「머지한 PR」 번호만. 빠진 PR 은 "그 밖" 으로 묶인다`,
+      ],
+      ["--report", "다시 그릴 보고서(기본 마지막 NIGHT-REPORT)"],
+      AT,
+      ["--run", "받지만 쓰지 않는다"],
+    ],
+    exit: "0 다시 그림, 1 거절이나 실패(보고서는 그대로), 2 사용법 오류",
+  },
 }
 
 export const FOLLOWUP_HELP: Record<string, HelpDoc> = {
@@ -205,7 +229,14 @@ const FEEDBACK_RULES: NextRule[] = [
 
 const NIGHT_RULES: NextRule[] = [
   [/^NIGHT-BROKEN /, "그 파일을 고칠지 사용자에게 묻고, 고쳤으면 같은 명령을 다시 돌린다"],
-  [/^NIGHT-REPORT /, "보고서를 열고 채팅에는 경로와 한두 줄만 남긴다. 보고서를 다시 쓰거나 아래 본문을 채팅에 붙이지 않는다. 파일이 .md 면 HTML 을 만들지 못한 것이니 이유와 요약만 알린다"],
+  [/^NIGHT-REPORT .+\.md$/, "HTML 을 만들지 못했다. 이유와 요약만 채팅에 알린다"],
+  [
+    /^NIGHT-REPORT /,
+    "아래 기록과 지금 상태를 보고 핵심을 JSON 으로 적어 orch night brief --file <JSON> 을 부른다. 보고서가 둘 이상이면 --report 로 이 경로를 준다. 꼴과 고르는 기준은 orch night brief --help. 그 뒤에 보고서를 열고 채팅에는 결론 한두 줄만 남긴다. 본문을 붙이지 않는다",
+  ],
+  [/^NIGHT-BRIEF /, "보고서를 열고 채팅에는 결론 한두 줄만 남긴다"],
+  [/^NIGHT-BRIEF-REFUSED /, "JSON 이나 경로를 고쳐 같은 명령을 다시 부른다"],
+  [/^NIGHT-BRIEF-FAIL /, "있던 보고서를 그대로 열고 이유를 함께 알린다"],
   [/^NIGHT-REPORTED /, "이미 보고했다. 다시 보고하지 않는다"],
   [/^NIGHT-ASK (\S+)/, (m) => `오늘 결정 목록에서 함께 묻고, 답을 받아 미룬 일을 이어 갈 때 orch board step ${m[1]} 1 done`],
   [/^NIGHT-ASKED (night-ask-\S+)/, (m) => `옛 승인 카드다. 미답 질문을 결정 목록에 함께 모으고, 채팅에서 답받으면 orch board approval cancel ${m[1]} --reason chat`],
