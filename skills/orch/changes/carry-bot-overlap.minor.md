@@ -1,0 +1,3 @@
+- `queue.verification_carry_over.bot_overlap`에 파일과 봇을 적으면, 그 봇만 바꾼 겹침에서는 위험한 PR도 앞 독립 검증을 이어 써요. 봇은 GitHub 계정으로 확인해요.
+- `queue.up_to_date_when`에 `risky`를 적으면 위험한 경로나 라벨의 PR에만 기준 브랜치 최신화를 요구해요. 예시는 `orch config show --all queue.verification_carry_over`에 있어요.
+- `queue.docs_glob`에 맞는 `docs/` 밖의 README와 Markdown도 문서로 봐서, 이 파일만 바뀌면 독립 검증을 다시 요구하지 않아요. 지침과 스킬 폴더는 빼요.
