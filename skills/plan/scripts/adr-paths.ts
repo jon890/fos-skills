@@ -7,8 +7,8 @@ export type AdrKind = "number" | "date" | "area"
 export type AdrName = { kind: AdrKind; id: string; date?: string }
 
 const DATE_NAME = /^ADR-(\d{8})-(.+)\.md$/
-const AREA_NAME = /^(ADR-[A-Za-z]*\d+)-.+\.md$/
-const NUMBER_NAME = /^(\d{3,})-.+\.md$/
+const AREA_NAME = /^(ADR-[A-Za-z]+\d+)-.+\.md$/
+const NUMBER_NAME = /^(?:ADR-(\d+)|(\d{3,}))-.+\.md$/
 
 export function parseAdrName(name: string): AdrName | null {
   let m = DATE_NAME.exec(name)
@@ -16,7 +16,7 @@ export function parseAdrName(name: string): AdrName | null {
   m = AREA_NAME.exec(name)
   if (m) return { kind: "area", id: m[1] }
   m = NUMBER_NAME.exec(name)
-  if (m) return { kind: "number", id: `ADR-${m[1]}` }
+  if (m) return { kind: "number", id: `ADR-${m[1] ?? m[2]}` }
   return null
 }
 

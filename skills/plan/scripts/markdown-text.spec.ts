@@ -1,0 +1,27 @@
+import assert from "node:assert/strict"
+import { test } from "node:test"
+import { documentLinkTargets, inlineLinks, linksOf, prose } from "./markdown-text.ts"
+
+test("대괄호와 공백이 길게 이어져도 링크 한 개를 읽는다", () => {
+  const label = "[".repeat(20_000) + "문서" + "]".repeat(20_000)
+  const input = `[${label}](${" ".repeat(40_000)}guide.md (제목))`
+  assert.deepEqual(linksOf(prose(input)), [{ line: 1, text: label, target: "guide.md" }])
+})
+
+test("여러 줄 링크와 실제로 사용한 참조를 문서 연결에 포함한다", () => {
+  const input = "[이어지는\n문서](\nguide.md) [다른\n문서][안내   글]\n\n[안내 글]: other.md\n[미사용]: unused.md\n"
+  assert.deepEqual([...documentLinkTargets(prose(input))], ["guide.md", "other.md"])
+})
+
+test("링크 제목에 든 예시 링크는 무시하고 다음 링크는 읽는다", () => {
+  const input = "[문서](guide.md (예시 [이름][참조])) [다음](next.md)"
+  assert.deepEqual(
+    inlineLinks(input).map((link) => link.target),
+    ["guide.md", "next.md"],
+  )
+})
+
+test("인라인 코드의 주석 표기는 뒤에 오는 링크를 숨기지 않는다", () => {
+  const input = "`<!--` [문서](guide.md) `-->`"
+  assert.deepEqual(linksOf(prose(input)), [{ line: 1, text: "문서", target: "guide.md" }])
+})
