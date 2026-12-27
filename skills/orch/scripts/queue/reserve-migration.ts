@@ -134,7 +134,7 @@
 import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
 import { isObject } from "../core/json.ts"
 import { existsSync, lstatSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs"
-import { extname, join, resolve } from "node:path"
+import { extname, join, posix, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 import { unquoteGit } from "../cleanup/steps/shared.ts"
@@ -380,8 +380,10 @@ function renameForReservation(repo: string, target: Target, reservation: Reserva
   const newConf = `${newPath}.conf`
   // 인덱스에 있는 파일만 git mv 다. 예약 직후 아직 커밋하지 않은 새 파일은 이름만 바꾼다
   const isTracked = (path: string) => {
-    const listed = git(root, ["--literal-pathspecs", "ls-files", "-z", "--", path])
-    return listed.code === 0 && listed.stdout.split("\0").includes(path)
+    // Git 은 ./ 같은 경로 조각을 정리해 인덱스에 기록한다
+    const indexPath = posix.normalize(path)
+    const listed = git(root, ["--literal-pathspecs", "ls-files", "-z", "--", indexPath])
+    return listed.code === 0 && listed.stdout.split("\0").includes(indexPath)
   }
   const confTracked = target.kind === "sql" && isTracked(oldConf)
   let hasConf = false

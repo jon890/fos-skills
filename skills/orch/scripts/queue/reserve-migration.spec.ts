@@ -1709,6 +1709,19 @@ describe("ADR 예약", () => {
     assert.equal(readFileSync(join(repo, otherConf), "utf8"), "executeInTransaction=false\n")
   })
 
+  test("SQL 폴더가 ./ 로 시작해도 추적 중인 SQL 과 설정 파일을 함께 스테이징한다", async () => {
+    renameSetup()
+    const oldPath = `./${v3}`
+    const newPath = `./${v5}`
+    seed([{ ...entry("feat-a", "V3", OLD), name: "add_index", path: oldPath }, entry("feat-c", "V4", OLD)])
+    write(join(repo, ".orch", "config.json"), JSON.stringify({ migrations: { dirs: { api: "./db/api" } } }))
+    write(join(repo, oldPath + ".conf"), "executeInTransaction=false\n")
+    git(["add", oldPath, oldPath + ".conf"])
+    const done = await reserve(again, { cwd: repo })
+    assert.equal(ok(done), `RESERVED api V5 ${newPath} new V3\nRENAMED ${oldPath} ${newPath}\nRENAMED ${oldPath}.conf ${newPath}.conf\n`)
+    assert.equal(git(["ls-files", "--", v3, v3 + ".conf", v5, v5 + ".conf"]), `${v5}\n${v5}.conf\n`)
+  })
+
   test("추적 중인 짝 설정 파일이 작업 트리에 없으면 SQL 을 옮기지 않는다", async () => {
     renameSetup()
     write(join(repo, v3 + ".conf"), "old\n")
