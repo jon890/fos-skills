@@ -21,7 +21,8 @@ export type StuckNotice = {
   // 멈추기 시작한 시각(ms). Orca 의 stateStartedAt 이다. 이 값이 다르면 다른 멈춤이다
   since: number
   // 알림이 간 곳. `local` 은 이 컴퓨터의 알림이고 나머지는 상대 컴퓨터의 id 다.
-  // 조용하다는 알림은 앞에 `quiet:` 를 붙여 따로 적는다(`quiet:local`). tried 의 키도 같다
+  // 조용하다는 알림은 앞에 `quiet:` 를 붙여 따로 적는다(`quiet:local`). tried 의 키도 같다.
+  // 멈췄다고 알린 뒤 창이 사라진 것을 확인하면 `local` 을 `gone:local` 로 바꾼다. 새 창이 뜨면 다시 알리려는 것이다
   told: string[]
   // 보내는 중이거나 보내지 못한 곳. 간격이 지나면 그곳에만 다시 보낸다
   tried: Record<string, Tried>

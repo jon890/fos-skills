@@ -226,18 +226,44 @@ test("화면을 읽지 못하면 확인하지 못했다고 적어 한 번 알리
   assert.match(stuckText(wait, "shop", "unseen"), /질문의 답을 기다리는 것으로 보이지만 화면을 확인하지 못했다.*답을 고른다\.$/)
 })
 
-test("모두 알린 멈춤과 다시 보낼 때가 아닌 멈춤은 화면을 다시 읽지 않는다", () => {
-  const { world, tick } = scene()
-  world.down.set("office", false)
-  tick()
-  tick()
-  assert.equal(world.looks, 1)
-  world.down.clear()
-  world.now += 10 * MIN
-  tick()
-  world.now += 600 * MIN
-  tick()
-  assert.equal(world.looks, 2)
+test("알린 뒤 창이 사라진 것을 확인하면 같은 시작 시각의 새 창을 다시 한 번 알린다", () => {
+  for (const first of [{ error: "화면을 읽지 못했다" }, { choice: true }] as Look[]) {
+    const { world, sent, tick } = scene()
+    world.look = first
+    tick()
+    tick()
+    assert.equal(sent.length, 2)
+    // 창이 없는 동안에는 조용해져도 또 알리지 않는다
+    world.look = { choice: false }
+    world.output = T0
+    for (const minute of [20, 60, 90]) {
+      world.now = T0 + minute * MIN
+      tick()
+    }
+    // 창이 없던 화면을 읽지 못해도 확인하지 못했다고 되풀이해 알리지 않는다
+    world.look = { error: "화면을 읽지 못했다" }
+    tick()
+    assert.equal(sent.length, 2)
+    world.look = { choice: true }
+    for (const minute of [100, 200, 600]) {
+      world.now = T0 + minute * MIN
+      tick()
+    }
+    assert.equal(sent.length, 4)
+    assert.match(sent[2].text, /멈춰 있다/)
+  }
+})
+
+test("화면을 본 뒤 다른 루프가 새 창을 알렸으면 그 기록을 풀지 않는다", () => {
+  const made = scene({
+    look: () => {
+      made.world.record = { stuck: { [MAIN]: { since: T0, told: ["local", "office"], tried: {} } } }
+      return { choice: false }
+    },
+  })
+  made.world.record = { stuck: { [MAIN]: { since: T0, told: ["quiet:local"], tried: {} } } }
+  made.tick()
+  assert.deepEqual(made.world.record.stuck[MAIN].told, ["local", "office"])
 })
 
 test("화면을 본 뒤 새로 멈췄으면 그 틱에는 알리지 않고 다음 틱에 화면을 다시 본다", () => {

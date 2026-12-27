@@ -4,10 +4,10 @@
 // 신호: `orca worktree ps --json` 의 agents[] 에서 programStatus 가 state blocked 이고 kind 가 permission(허락) 이나 question(질문)인 것이다.
 //     시작 시각은 stateStartedAt 이다. `terminal show` 의 agentWait 는 쓰지 않는다. 허락과 질문을 구분하지 않고, 하위 에이전트가 돌면
 //     since 가 계속 밀리고, 질문 화면을 Esc 로 닫아도 남는다. programStatus 를 내지 않는 에이전트는 판정하지 않는다.
-// 화면 확인: programStatus 는 일하는 세션에서도 blocked 로 남은 적이 있다(원인은 모른다). 그래서 보낼 곳이 있으면 보내기 전에 화면을 읽어 고르는 창(core/screen.ts 의 choicePrompt)을 찾는다.
+// 화면 확인: programStatus 는 일하는 세션에서도 blocked 로 남은 적이 있다(원인은 모른다). 그래서 보내기 전에 화면을 읽어 고르는 창(core/screen.ts 의 choicePrompt 와 grokPermission)을 찾는다.
 //     창이 있으면(seen) 멈췄다고 알린다. 화면을 읽지 못하면(unseen) 확인하지 못했다고 적어 알린다. 진짜 멈춤을 놓치지 않으려는 것이다.
 //     창이 없으면 알리지 않고 로그만 남긴다. 마지막 출력도 QUIET_MS 넘게 없으면(quiet) 급하지 않은 알림을 한 번 보낸다.
-//     창이 없는 동안에는 틱마다 화면을 다시 읽는다. 뒤에 창이 뜨면 그때 알린다.
+//     상태가 이어지는 동안 틱마다 화면을 다시 읽는다. 창이 사라진 것을 확인하면 멈췄다고 알린 기록을 풀어, 같은 시작 시각으로 새 창이 떠도 다시 알린다.
 // 대상: 이 저장소의 메인 터미널(lib/coordinator/main-coordinator.ts 의 findMain) 하나다. 다른 저장소의 메인은 그 저장소의 루프가 본다.
 // 받는 곳: 이 컴퓨터의 알림(macOS 이고 사람 없는 인스턴스가 아닐 때)과, 저장소 경계 설정에 등록한 상대 컴퓨터의 코디네이터다.
 //     메인 Run 메일함에는 보내지 않는다. 멈춘 세션은 읽지 못한다.
@@ -25,7 +25,7 @@ import { basename, join } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { withFileLock } from "../../../../../modules/file-lock.ts"
 import { isObject } from "../../core/json.ts"
-import { choicePrompt, screenLines, screenRendered } from "../../core/screen.ts"
+import { choicePrompt, grokPermission, screenLines, screenRendered } from "../../core/screen.ts"
 import { findMain } from "../../lib/coordinator/main-coordinator.ts"
 import type { MainResult } from "../../lib/coordinator/main-coordinator.ts"
 import { loadMachinePolicy, loadRepoConfig, repoConfigPath } from "../../lib/distribution/multi-mac-policy.ts"
@@ -138,7 +138,8 @@ export function lookAt(terminal: string): Look {
   if (!got.ok) return { error: failReason("화면을 읽지 못했다", got.timedOut ? TIMED_OUT : got.error) }
   // Orca 는 화면을 그리지 못해도 성공으로 답한다. 창이 없는 화면으로 읽으면 진짜 멈춤을 놓친다
   if (!isObject(got.data) || !screenRendered(got.data)) return { error: "Orca 가 화면을 그리지 못했다" }
-  return { choice: choicePrompt(screenLines(got.data)) !== null }
+  const lines = screenLines(got.data)
+  return { choice: choicePrompt(lines) !== null || grokPermission(lines) }
 }
 
 export function readLastOutputAt(terminal: string): number | null {
@@ -163,7 +164,8 @@ export function watchMainStuck(deps: MainStuckDeps): void {
   const seen = deps.readWaits()
   if (typeof seen === "string") return deps.log(`MAIN-STUCK-SKIP ${oneLine(seen)}`)
   const late = [...seen.values()].some(overdue)
-  const recorded = Object.keys(deps.read().stuck).length > 0
+  const earlier = deps.read().stuck
+  const recorded = Object.keys(earlier).length > 0
   // 보통 틱은 멈춘 세션도 지울 기록도 없어 여기서 끝난다
   if (!late && !recorded) return
   const terminal = late ? mainTerminal(deps) : null
@@ -174,7 +176,8 @@ export function watchMainStuck(deps: MainStuckDeps): void {
   const targets = mine ? deps.targets() : []
   if (mine && targets.length === 0) deps.log(`MAIN-STUCK-NOWHERE ${terminal}`)
   // 화면은 잠금 밖에서 읽는다. 잠금 안의 조회가 늘면 잠금의 낡음 기준을 넘을 수 있다
-  const notice = terminal !== null && mine ? pickNotice(deps, terminal, waiting, targets) : null
+  const view = terminal !== null && mine && targets.length > 0 ? viewOf(deps, terminal, waiting) : null
+  const notice = view === "none" ? null : view
   if (notice === null && !recorded) return
 
   const claimed = deps.lock(() => {
@@ -188,13 +191,16 @@ export function watchMainStuck(deps: MainStuckDeps): void {
     const record: MainStuck = { stuck: Object.fromEntries(Object.entries(before.stuck).filter(([key, row]) => now.get(key)?.since === row.since)) }
     const wait = terminal === null ? undefined : now.get(terminal)
     // 시작 시각이 다르면 화면을 본 뒤 새로 멈춘 것이다. 다음 틱에 화면을 다시 보고 알린다
-    const due = terminal !== null && notice !== null && overdue(wait) && wait.since === waiting?.since ? claim(record, terminal, wait, notice, targets, deps.nowMs()) : []
-    if (due.length > 0 || Object.keys(record.stuck).length !== Object.keys(before.stuck).length) deps.write(record)
+    const looked = terminal !== null && overdue(wait) && wait.since === waiting?.since
+    // 화면을 보기 전에 알린 곳만 푼다. 그 뒤에 다른 루프가 새 창을 알렸을 수 있다
+    const released = looked && (view === "none" || view === "quiet") && release(record.stuck[terminal], targets, earlier[terminal]?.told ?? [])
+    const due = looked && notice !== null ? claim(record, terminal, wait, notice, targets, deps.nowMs()) : []
+    if (due.length > 0 || released || Object.keys(record.stuck).length !== Object.keys(before.stuck).length) deps.write(record)
     return wait && notice !== null && due.length > 0 ? { wait, notice, due } : null
   }, CLAIM_WAIT_MS)
   if (terminal === null || claimed === null) return
   const results = claimed.due.map((target) => {
-    const key = keyOf(target, claimed.notice)
+    const key = keyOf(target.id, claimed.notice)
     const sent = target.send(claimed.wait, claimed.wait.repo ?? basename(deps.repo), claimed.notice)
     if (sent.ok) deps.log(`MAIN-STUCK-SENT ${terminal} ${key}`)
     else deps.log(`${sent.unsure ? "MAIN-STUCK-UNSURE" : "MAIN-STUCK-FAIL"} ${key} ${oneLine(sent.error)}`)
@@ -215,11 +221,8 @@ function mainTerminal(deps: MainStuckDeps): string | null {
   return main.kind === "main" ? main.terminal : null
 }
 
-// 화면을 읽어 보낼 알림을 고른다. 보내지 않을 것이면 null 이다
-function pickNotice(deps: MainStuckDeps, terminal: string, wait: Wait, targets: Target[]): Notice | null {
-  const row = deps.read().stuck[terminal]
-  // 모두 알렸거나 다시 보낼 때가 아니면 화면을 읽지 않는다
-  if (dueTargets(row?.since === wait.since ? row : undefined, "seen", targets, deps.nowMs()).length === 0) return null
+// 화면을 읽어 보낼 알림을 고른다. 창이 없고 조용하지도 않으면 none 이다
+function viewOf(deps: MainStuckDeps, terminal: string, wait: Wait): Notice | "none" {
   const look = deps.look(terminal)
   if ("error" in look) {
     deps.log(`MAIN-STUCK-UNSEEN ${terminal} ${oneLine(look.error)}`)
@@ -230,30 +233,39 @@ function pickNotice(deps: MainStuckDeps, terminal: string, wait: Wait, targets: 
   const now = deps.nowMs()
   const after = (at: number | null) => (at === null ? "모름" : `${Math.floor((now - at) / 1000)}초`)
   deps.log(`MAIN-STUCK-SKIP 화면에 고르는 창이 없다: 종류 ${wait.kind}, 시작 뒤 ${after(wait.since)}, observedAt 뒤 ${after(wait.observedAt)}, 마지막 출력 뒤 ${after(output)}`)
-  return output !== null && now - output >= QUIET_MS ? "quiet" : null
+  return output !== null && now - output >= QUIET_MS ? "quiet" : "none"
 }
 
-// 기록에 적는 받는 곳의 이름. 조용하다고 알린 뒤에 창이 뜨면 멈췄다고 다시 알리게 따로 적는다
-function keyOf(target: Target, notice: Notice): string {
-  return notice === "quiet" ? `quiet:${target.id}` : target.id
+// 기록에 적는 받는 곳의 이름. 형식은 main-stuck.schema.ts 의 told 에 있다
+const quietKey = (id: string) => `quiet:${id}`
+const goneKey = (id: string) => `gone:${id}`
+const keyOf = (id: string, notice: Notice) => (notice === "quiet" ? quietKey(id) : id)
+
+// 이 알림을 다시 보내지 않게 하는 기록. 창이 사라진 뒤(gone)에는 화면에서 창을 봤을 때만 다시 알린다.
+// 화면 조회가 가끔 실패할 때마다 확인하지 못했다고 되풀이해 알리지 않으려는 것이다
+const TOLD_BY: Record<Notice, (id: string) => string[]> = {
+  seen: (id) => [id],
+  unseen: (id) => [id, goneKey(id)],
+  quiet: (id) => [quietKey(id), goneKey(id)],
 }
 
-// 이미 멈췄다고 알린 곳에는 조용하다고 또 알리지 않는다
-function dueTargets(row: StuckNotice | undefined, notice: Notice, targets: Target[], now: number): Target[] {
-  if (!row) return targets
-  return targets.filter((target) => {
-    const key = keyOf(target, notice)
-    const tried = row.tried[key]
-    return !row.told.includes(target.id) && !row.told.includes(key) && (!tried || now - tried.at >= retryMs(tried.count))
-  })
+// 창이 사라졌으니 멈췄다고 알린 기록을 gone 으로 바꾼다. 바꿨으면 true 다
+function release(row: StuckNotice | undefined, targets: Target[], earlier: string[]): boolean {
+  const gone = targets.map(({ id }) => id).filter((id) => earlier.includes(id) && row?.told.includes(id))
+  if (!row || gone.length === 0) return false
+  row.told = [...new Set([...row.told.filter((id) => !gone.includes(id)), ...gone.map(goneKey)])]
+  return true
 }
 
 // 지금 보낼 곳을 고르고 보내기 시작했다고 record 에 적는다. 다른 루프는 이 기록을 보고 같은 곳에 보내지 않는다
 function claim(record: MainStuck, terminal: string, wait: Wait, notice: Notice, targets: Target[], now: number): Target[] {
   const row = record.stuck[terminal] ?? { since: wait.since, told: [], tried: {} }
-  const due = dueTargets(row, notice, targets, now)
+  const due = targets.filter(({ id }) => {
+    const tried = row.tried[keyOf(id, notice)]
+    return !TOLD_BY[notice](id).some((key) => row.told.includes(key)) && (!tried || now - tried.at >= retryMs(tried.count))
+  })
   if (due.length === 0) return due
-  for (const key of due.map((target) => keyOf(target, notice))) row.tried[key] = { at: now, count: (row.tried[key]?.count ?? 0) + 1, unsure: row.tried[key]?.unsure ?? 0 }
+  for (const key of due.map(({ id }) => keyOf(id, notice))) row.tried[key] = { at: now, count: (row.tried[key]?.count ?? 0) + 1, unsure: row.tried[key]?.unsure ?? 0 }
   record.stuck[terminal] = row
   return due
 }
