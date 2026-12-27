@@ -22,11 +22,11 @@ export function mergeWaitPr(step: BoardStep): string | null {
 
 // wait 단계에서 맨 앞 wait 표시만 뗀 글과 그렇게 고치는 동작. 뒤에 다른 표시가 있으면([wait: …] [auto] 구현) 그 표시가 남는다.
 // step-mark plain 은 표시가 없는 글만 만들고 step-edit 는 표시가 사라지는 글을 거절해, 남는 표시가 있는지로 동작을 고른다.
-// 표시뿐이던 줄은 표시를 떼면 빈 단계가 되므로 할 일을 채운다. 그 글에 PR 번호를 적으면 다음 틱에 갱신 필요로 알리므로 적지 않는다
-export function withoutWait(id: string, step: BoardStep): { text: string; ops: BoardOp[] } {
+// 표시뿐이던 줄은 표시를 떼면 빈 단계가 되므로 할 일(filler)을 채운다. 그 글에 PR 번호를 적으면 다음 틱에 갱신 필요로 알리므로 적지 않는다
+export function withoutWait(id: string, step: BoardStep, filler = "기다리던 PR 이 머지된 뒤 할 일"): { text: string; ops: BoardOp[] } {
   const number = String(step.number)
   const empty = parseStepMark(step.text)?.body === ""
-  const filled = empty ? `${step.text.trimEnd()} 기다리던 PR 이 머지된 뒤 할 일` : step.text
+  const filled = empty ? `${step.text.trimEnd()} ${filler}` : step.text
   const plain = withStepMark(filled, null)
   if (plain !== null) return { text: plain, ops: [...(empty ? [{ kind: "step-edit", id, number, text: filled } as const] : []), { kind: "step-mark", id, number, mark: "plain" }] }
   const text = (STEP.exec(filled)?.[0] ?? "") + (parseStepMark(filled)?.body ?? "")

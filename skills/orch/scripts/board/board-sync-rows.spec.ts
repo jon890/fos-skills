@@ -83,14 +83,14 @@ describe("기다리는 단계만 남은 항목", () => {
       noprogress: "wait",
       progress: "doing",
       "unknown-wait": "wait",
-      closing: "wait",
+      closing: "doing",
       "only-past": "doing",
     }
     for (const [id, status] of Object.entries(expectStatus)) assert.equal(got.board[id].status, status, id)
     assert.match(got.result.stdout, /ask 는 열린 단계가 모두 기다리는 단계이고 살아 있는 worker, 도는 클라우드 작업, 열린 PR 이 없어 wait 로 바꾼다/)
     assert.match(got.result.stdout, /back-plain 는 기다리는 단계만 남은 상태가 아니어서 doing 으로 바꾼다/)
-    assert.deepEqual(got.board.closing.details, [step("1. [wait: 2020-01-01 00:00] 지난 시각", true), step("2. [ask] 확인", false)])
-    assert.equal((got.board["only-past"].details as Json[])[0].done, true)
+    assert.deepEqual(got.board.closing.details, [step("1. 지난 시각", false), step("2. [ask] 확인", false)])
+    assert.deepEqual(got.board["only-past"].details, [step("1. 지난 시각", false)])
     assert.equal((got.board.finished.details as Json[])[0].done, false)
   })
 
@@ -521,7 +521,10 @@ test("줄을 고를 근거가 없는 머지 PR 은 다른 머지와 시각 대�
     ],
   )
   const details = got.board.a.details as { text: string; done: boolean }[]
-  assert.equal(details.find((one) => one.text.startsWith("3."))?.done, true)
+  assert.deepEqual(
+    details.find((one) => one.text.startsWith("3.")),
+    step("3. 확인", false),
+  )
   assert.equal(got.board.a.status, "doing")
   assert.equal(String(got.board.a.pr), "101", "반영하지 않은 PR 은 pr 칸에 남는다")
   assert.equal(sent.length, 1, sent.join("\n"))
@@ -556,7 +559,7 @@ const lastRowItem = (extra: Json = {}): Json => {
 
 const exclude = (pr: string, id = "a") => withRun(repoRunner, () => updateFollowState(tmp, (state) => setRecord(state, id, pr, { state: "ignored", mergedAt: "", stages: [], notified: null })))
 
-test("근거 없는 PR 만 남은 항목도 시각 대기를 끝내고, 다른 항목이 앞에 있어도 그 PR 의 기록을 남긴다", async () => {
+test("근거 없는 PR 만 남은 항목도 시각 대기를 풀고, 다른 항목이 앞에 있어도 그 PR 의 기록을 남긴다", async () => {
   states["101"] = "MERGED"
   const item = lastRowItem({ pr: "101" })
   const details = [...(item.details as Json[]), step("3. [wait: 2020-01-01 00:00] 확인", false)]
@@ -566,7 +569,7 @@ test("근거 없는 PR 만 남은 항목도 시각 대기를 끝내고, 다른 �
   ])
   got = await sync(Object.values(got.board))
   assert.equal(got.code, 0, got.result.stderr)
-  assert.equal((got.board.a.details as Json[])[2].done, true)
+  assert.deepEqual((got.board.a.details as Json[])[2], step("3. 확인", false))
   assert.deepEqual(Object.keys(unmatchedRecords(tmp).a ?? {}), ["101"])
 })
 

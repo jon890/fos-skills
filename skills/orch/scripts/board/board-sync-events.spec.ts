@@ -605,12 +605,13 @@ describe("머지 꼬리표가 모두 끝난 항목의 후속 머지", () => {
 describe("사건 단계의 조건", () => {
   const doneOf = (item: Json) => (item.details as Json[]).map((one) => one.done)
 
-  test("되돌린 PR 은 머지 단계만 다시 끝내지 않고, 다른 사건과 지난 시각 대기는 끝낸다", async () => {
+  test("되돌린 PR 은 머지 단계만 다시 끝내지 않고, 다른 사건은 끝내고 지난 시각 대기는 표시만 뗀다", async () => {
     setStates({ "7": "MERGED" })
     const details = [step("1. PR (#7 pr)", false), step("2. 머지 (#7 merge)", false), step("3. [wait: 2020-01-01 00:00] 확인", false)]
     const r = await sync([{ id: "a", status: "doing", "auto-undone": ["7"], details }])
     assert.equal(r.code, 0, r.result.stderr)
-    assert.deepEqual(doneOf(r.board.a), [true, false, true])
+    assert.deepEqual(doneOf(r.board.a), [true, false, false])
+    assert.equal((r.board.a.details as Json[])[2].text, "3. 확인")
   })
 
   test("한 틱에 같은 PR 의 머지 단계를 모두 끝내고 다른 PR 의 열림 단계도 끝낸다", async () => {

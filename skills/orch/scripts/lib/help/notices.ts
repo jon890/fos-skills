@@ -160,6 +160,11 @@ export const NOTICE_NEXT: NextRule[] = [
         ? nextStage(m[1])
         : `\`orch board auto-check ${m[1]}\` 이 AUTO-OK 면 사용자에게 다시 묻지 않고 띄운다. 지시서의 board.id 와 board.step 에 항목과 단계 번호를 적고, 답에 "다음 단계 자동 진행: <무엇을>, <agent·모델>, <묻지 않은 이유(근거)>" 한 줄을 쓴다. AUTO-REJECT 면 띄우지 않고 이유를 확인한다. 근거가 없거나 이미 띄운 단계는 \`orch board step\` 으로 ask 로 바꿔 사용자에게 묻는다`,
   ],
+  [
+    /^STEP-READY (\S+) plain (?:(\d+)[.)])?/,
+    (m) =>
+      `기다리던 시각이 지나 이 단계의 차례다. 단계는 끝나지 않았다. 단계 글의 일을 하고(맡길 일이면 지시서의 board.id 와 board.step 에 항목과 단계 번호를 적어 띄운다), 일이 끝난 뒤 \`orch board step ${m[1]} ${m[2] ?? "<번호>"} done\` 으로 끝낸다. 지시서나 사용자가 허락하지 않은 일이면 먼저 사용자에게 묻는다`,
+  ],
   [/^STEP-READY (\S+) ask \d+[.)]?\s+(?:\[ask\]\s*)?기능 (?:spec|technical-design|plan|implementation(?:\s+\d+\/\d+)?|verify|docs-consolidate)\s*(?:[:(（]|$)/, (m) => nextStage(m[1])],
   [
     /^STEP-READY (\S+) ask (?:(\d+)[.)])?/,

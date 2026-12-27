@@ -1,11 +1,13 @@
 // 보드의 첫 미완료 단계와 알림 기록. worker·PR 목록은 틱에서 받은 값만 쓴다.
+// 시각 대기를 푼 단계도 같은 파일에 적는다(step-ready.schema.ts 의 ReleasedStep). 표시 없는 단계는 이 기록이 있을 때만 알린다.
 // 알림 기록은 보드 파일마다 하나다: <머신 폴더>/step-ready.json(형식은 step-ready.schema.ts).
 // 여러 저장소의 루프가 finish.board 로 같은 보드를 보면 저장소마다 기록이 따로라 같은 단계 알림이 루프 수만큼 갔다(2026-11-20 OCR).
 // 잠금 안에서 읽고, 보내고, 쓴다. 그 보드의 기록이 아직 없으면 저장소의 옛 기록(state/step-ready.json)에서 이어받는다.
 // 보드 파일이 없어진 기록은 쓸 때 지운다.
 import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs"
 import type { ClearWaitChange } from "../../../../../modules/work-board/ops.ts"
-import { hideEventTag } from "../../../../../extensions/work-board/hooks/event-tags.js"
+import { hideEventTag, parseEventTag, stageTag } from "../../../../../extensions/work-board/hooks/event-tags.js"
+import { parseStepMark } from "../../../../../extensions/work-board/hooks/step-marks.js"
 import { dirname, join, resolve } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { withFileLock } from "../../../../../modules/file-lock.ts"
@@ -13,15 +15,16 @@ import { machineDir } from "../machine/machine.ts"
 import { itemBusy } from "../../core/auto-advance.ts"
 import type { ReadyStep } from "../../core/step-ready.ts"
 import { firstPendingStep, mayHaveStepMark, pastEvidence } from "./auto-advance.ts"
-import { prNumbers, readBoard } from "../board/board.ts"
+import { itemSteps, prNumbers, readBoard } from "../board/board.ts"
 import type { BoardItem } from "../../core/board.ts"
 import { boardPath } from "../board/board-file.ts"
 import { followLinks, ignoredPrs } from "../board/board-unmatched.ts"
+import { eventNumbers } from "../board/milestones.ts"
 import { openRows, worktreeOf } from "../../core/movement.ts"
 import { savedText } from "../fs.ts"
 import { stateFile } from "../state-layout.ts"
 import { stepLaunches } from "./step-launches.ts"
-import { parseBoardNotices, parseLegacyNotices, type Notices, type StepReadyRecords } from "./step-ready.schema.ts"
+import { parseBoardNotices, parseLegacyNotices, parseReleased, type Notices, type ReleasedStep, type StepReadyRecords } from "./step-ready.schema.ts"
 import { prRowsOf, rowMerged, rowReady } from "../../../../../modules/work-board/pr-rows.ts"
 import { boardWorkerRows } from "../../core/board-workers.ts"
 import { followStageLine } from "../../core/feature-stages.ts"
@@ -45,9 +48,19 @@ export function boardReadySteps(repo: string, live: LiveSteps | null, branches: 
   const items = readBoard(file)
   // 읽지 못하면 제외한 PR 이 없는 것으로 본다. 열린 PR 이 있으면 바쁘다고 보아 단계를 띄우지 않는 쪽이다
   const links = followLinks(repo)
+  const untold = readReleased(file).filter((row) => !row.told)
   return [
     ...items.map((item) => {
-      const step = item.status === "done" || !mayHaveStepMark(item) ? null : firstPendingStep(file, item)
+      const released = untold.filter((row) => row.item === item.id)
+      const step = item.status === "done" || (!mayHaveStepMark(item) && released.length === 0) ? null : firstPendingStep(file, item)
+      // 시각 대기가 풀려 할 차례가 된 표시 없는 단계. 사건 단계는 그 사건이 끝내므로 아니다
+      const plain =
+        step !== null &&
+        parseStepMark(step.text)?.mark === null &&
+        !eventNumbers(item).has(step.number) &&
+        stageTag(step.text) === null &&
+        !parseEventTag(step.text) &&
+        released.some((row) => row.step === releasedBody(step.text))
       // 앞 사건이 끝난 기능 단계 줄은 worker·PR 과 상관없이 한 번 알린다. 아직이면 끝난 뒤에 알린다
       const once = step?.mark === "auto" && followStageLine(step.text)
       const done = once ? pastEvidence(file, items, item) : null
@@ -63,7 +76,7 @@ export function boardReadySteps(repo: string, live: LiveSteps | null, branches: 
         active: ["doing", "wait"].includes(String(item.status)),
         done: item.status === "done",
         step: early ? null : (step?.key ?? null),
-        mark: step?.mark ?? null,
+        mark: plain ? ("plain" as const) : (step?.mark ?? null),
         busy,
         launched: launches.length > 0,
         once,
@@ -71,6 +84,49 @@ export function boardReadySteps(repo: string, live: LiveSteps | null, branches: 
     }),
     ...items.flatMap(rowNotices),
   ]
+}
+
+// 푼 단계를 알아보는 글. 번호, 표시, 사건 꼬리표를 뗀다
+export function releasedBody(text: string): string {
+  const shown = hideEventTag(text)
+  return parseStepMark(shown)?.body ?? shown
+}
+
+export function readReleased(board: string): ReleasedStep[] {
+  return parseReleased(readStored(readyFile()))[boardKey(board)] ?? []
+}
+
+// 방금 시각 대기를 푼 단계를 적는다. 같은 단계를 다시 풀면 푼 시각을 새로 적고 다시 알린다.
+// 끝난 항목과 끝난 단계의 옛 기록은 이때 지운다
+export function recordReleased(board: string, added: { item: string; step: string }[], now: number): void {
+  if (added.length === 0) return
+  const file = readyFile()
+  mkdirSync(dirname(file), { recursive: true })
+  const key = boardKey(board)
+  withFileLock(
+    file,
+    () => {
+      const stored = readStored(file)
+      const boards = stored === null ? {} : parseBoardNotices(stored)
+      const released = parseReleased(stored)
+      const open = new Map(
+        readBoard(board).map((item) => [
+          item.id,
+          new Set(
+            item.status === "done"
+              ? []
+              : itemSteps(item)
+                  .filter((step) => !step.done)
+                  .map((step) => releasedBody(step.text)),
+          ),
+        ]),
+      )
+      const same = (a: { item: string; step: string }, b: { item: string; step: string }) => a.item === b.item && a.step === b.step
+      released[key] = [...(released[key] ?? []).filter((row) => open.get(row.item)?.has(row.step) && !added.some((one) => same(one, row))), ...added.map((one) => ({ ...one, at: now, told: false }))]
+      writeStored(file, boards, released)
+    },
+    { waitMs: 15_000, staleMs: 10 * 60_000 },
+  )
 }
 
 // PR 줄의 알림(docs/features/board/board-feature-pr-rows 의 REQ6, REQ8). 줄마다 기록의 열쇠가 따로라 병렬로 차례가 된 줄을 각각 알린다.
@@ -123,18 +179,33 @@ export function readLegacyNotices(repo: string): Notices {
   return text === null ? {} : parseLegacyNotices(JSON.parse(text))
 }
 
-export function readBoardNotices(file: string): Record<string, Notices> {
-  let body: unknown
+// 파일이 없으면 null 이다
+function readStored(file: string): unknown {
   try {
-    body = JSON.parse(readFileSync(file, "utf8"))
+    return JSON.parse(readFileSync(file, "utf8"))
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {}
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null
     throw error
   }
-  return parseBoardNotices(body)
 }
 
-// 보드의 앞 기록을 받아 새 기록을 내는 일을 잠금 안에서 돌린다. 같은 보드를 보는 다른 루프는 기다렸다가 이 기록을 본다
+// 보드 파일이 없어진 기록은 쓰지 않는다. key 는 지금 쓰는 보드라 남긴다
+function writeStored(file: string, boards: Record<string, Notices>, released: Record<string, ReleasedStep[]>, key?: string): void {
+  const kept = <T>(all: Record<string, T>) => Object.entries(all).filter(([one]) => one === key || existsSync(one))
+  const records: StepReadyRecords = {
+    boards: Object.fromEntries(kept(boards).map(([one, notices]) => [one, { notices }])),
+    released: Object.fromEntries(kept(released).filter(([, rows]) => rows.length > 0)),
+  }
+  writeFileAtomic(file, JSON.stringify(records) + "\n")
+}
+
+export function readBoardNotices(file: string): Record<string, Notices> {
+  const body = readStored(file)
+  return body === null ? {} : parseBoardNotices(body)
+}
+
+// 보드의 앞 기록을 받아 새 기록을 내는 일을 잠금 안에서 돌린다. 같은 보드를 보는 다른 루프는 기다렸다가 이 기록을 본다.
+// 표시 없는 단계의 알림(mark plain)은 알림 기록에 두지 않고 푼 단계의 기록에 알렸다고 적는다
 export function withBoardNotices(repo: string, board: string, work: (previous: Notices) => Notices, useLegacy = true): void {
   const file = readyFile()
   mkdirSync(dirname(file), { recursive: true })
@@ -142,14 +213,17 @@ export function withBoardNotices(repo: string, board: string, work: (previous: N
   withFileLock(
     file,
     () => {
-      const boards = readBoardNotices(file)
+      const stored = readStored(file)
+      const boards = stored === null ? {} : parseBoardNotices(stored)
+      const released = parseReleased(stored)
       const records = work(boards[key] ?? (useLegacy ? readLegacyNotices(repo) : {}))
-      const kept = Object.fromEntries(
-        Object.entries(boards)
-          .filter(([one]) => one !== key && existsSync(one))
-          .map(([one, notices]) => [one, { notices }]),
-      )
-      writeFileAtomic(file, JSON.stringify({ boards: { ...kept, [key]: { notices: records } } } satisfies StepReadyRecords) + "\n")
+      for (const [id, notice] of Object.entries(records)) {
+        if (notice.mark !== "plain") continue
+        const body = releasedBody(notice.step)
+        released[key] = (released[key] ?? []).map((row) => (row.item === id && row.step === body ? { ...row, told: true } : row))
+        delete records[id]
+      }
+      writeStored(file, { ...boards, [key]: records }, released, key)
     },
     { waitMs: 15_000, staleMs: 10 * 60_000 },
   )
