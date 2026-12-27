@@ -163,7 +163,8 @@ function sweepLeftovers(lock: string): void {
   }
 }
 
-// lock 이 상태 파일의 손잡이면 시도할 때와 놓을 때마다 경로를 다시 구한다. work 는 그 사이에 돈다
+// lock 이 상태 파일의 손잡이면 시도할 때와 놓을 때마다 경로를 다시 구한다. work 는 그 사이에 돈다.
+// work 가 Promise 를 돌려주면 끝날 때까지 잠금을 쥔다(lib/flock.ts 의 locked 와 같다)
 export function withOwnerLock<T>(lock: string | StateFile, work: () => T, opts: { waitMs?: number; pollMs?: number } = {}): T {
   const file = asStateFile(lock)
   const { waitMs = 5000, pollMs = 50 } = opts
@@ -189,9 +190,15 @@ export function withOwnerLock<T>(lock: string | StateFile, work: () => T, opts: 
     }
     Atomics.wait(pause, 0, 0, pollMs)
   }
+  const free = () => file.release((path) => release(path, token, token.split(" ")[1]))
+  let result: T
   try {
-    return work()
-  } finally {
-    file.release((path) => release(path, token, token.split(" ")[1]))
+    result = work()
+  } catch (e) {
+    free()
+    throw e
   }
+  if (result instanceof Promise) return result.finally(free) as T
+  free()
+  return result
 }

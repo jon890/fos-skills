@@ -117,6 +117,28 @@ test("한 시간 넘게 남은 죽은 잠금도 묘비는 회수한 시각부터
   assert.deepEqual(inside, { moved: false, third: "busy" })
 })
 
+test("일이 Promise 면 끝날 때까지 쥐고, 실패해도 놓는다", async (t) => {
+  const lock = join(dir(t), "a.lock")
+  let finish = () => {}
+  const working = withOwnerLock(
+    lock,
+    () =>
+      new Promise<string>((resolve) => {
+        finish = () => resolve("ran")
+      }),
+  )
+  await Promise.resolve()
+  assert.throws(() => withOwnerLock(lock, () => "남의 일", { waitMs: 0 }), OwnerLockBusy)
+  finish()
+  assert.equal(await working, "ran")
+  assert.equal(existsSync(lock), false)
+  await assert.rejects(
+    withOwnerLock(lock, () => Promise.reject(new Error("실패"))),
+    /실패/,
+  )
+  assert.equal(existsSync(lock), false)
+})
+
 test("일하는 동안 남이 바꾼 잠금은 놓을 때 지우지 않는다", (t) => {
   const lock = join(dir(t), "a.lock")
   withOwnerLock(lock, () => writeFileSync(join(lock, "owner"), `${process.pid} other-token`))
