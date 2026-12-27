@@ -219,8 +219,15 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
     let checks = entry.state === "failed" && !stale ? ciState(pr.rollup, state.ciNames?.get(pr.number) ?? [], pr.head, ctx.allowNoChecks).checks.filter(failedCheck) : []
     if (row.codex && entry.state === "failed") {
       if (stale || row.codex.ciHead === pr.head) return
-      checks = fixableChecks(ctx, pr, checks).fixable
-      if (!checks.length) return
+      const { failed, fixable } = fixableChecks(ctx, pr, checks)
+      if (!fixable.length) {
+        if (!row.notified.ci) {
+          const reason = failed.length ? "리뷰 계정의 사용 한도로만 실패했다" : "취소된 체크만 있다"
+          send(row, "ci", "CLOUD-PR-CI", `Codex PR #${pr.number}에 고칠 CI 실패가 없다. ${reason}.\n${pr.url}`, pr.number)
+        }
+        return
+      }
+      checks = fixable
     }
     const ci: CloudCi = stale ? { state: entry.state, checks: saved?.state === entry.state ? saved.checks : [] } : { state: entry.state, checks: checks.map((check) => check.name), head: pr.head }
     // 옮겨 쓴 실패에 이번 틱의 체크를 섞지 않는다. 옛 기록에 같은 상태가 있으면 그 체크 목록도 보존한다
