@@ -76,7 +76,12 @@ function collect(repo: string, file: string, slug: string, now: Date) {
     if (!parsed) continue
     const key = issueKey(item.issue)! + "/project"
     targets.set(key, { key, repo: parsed.repo.toLowerCase(), number: parsed.number, project: true })
-    cards.set(key, [...(cards.get(key) ?? []), String(item.id)])
+    cards.set(key, [])
+  }
+  // 공유 보드의 다른 저장소 항목도 같은 이슈를 쓰면 끝났는지 볼 때 함께 센다
+  for (const item of items) {
+    const key = issueKey(item.issue)
+    if (key) cards.get(key + "/project")?.push(String(item.id))
   }
   const bindings = new Map<string, string[]>()
   for (const [id, keys] of links) for (const key of keys) bindings.set(key, [...(bindings.get(key) ?? []), id])
@@ -165,7 +170,7 @@ async function readPending(state: State, targets: Map<string, Target>, query: Qu
         if (!batch[0].target.project || error instanceof Deferred || error instanceof Refused) throw error
         for (const { target } of batch) {
           state.results[target.key].status = "failed"
-          state.results[target.key].reason = "Project 조회 실패. gh 토큰의 read:project 권한을 확인한다"
+          state.results[target.key].reason = "Project 조회 실패: " + (error as Error).message
         }
         state.pending = state.pending.filter((k) => !batch.some(({ target }) => target.key === k))
         save()
@@ -307,7 +312,7 @@ export async function refresh(repo: string, file: string, auto: boolean, preview
     const save = () => {
       if (!preview) store.save(state)
     }
-    const tasks = taskTargets(repo, data.local)
+    const tasks = taskTargets(repo, data.local, data.items)
     const external = [...tasks.targets.values()].some((t) => t.id)
     // 판정할 시간과 외부 업무를 읽을 시간을 남긴다. 조회가 끝까지 시한을 쓰면 고치기 전에 부모가 중단한다
     const budget = refreshBudget(repo, store.dir, deadline - JUDGE_MS - (external ? TASK_RESERVE_MS : 0), () => {
@@ -316,19 +321,34 @@ export async function refresh(repo: string, file: string, auto: boolean, preview
     })
     const fresh = new Set<string>()
     const groups = [...data.links].filter(([id]) => id).map(([, keys]) => keys)
+    const run = registeredRuns(repo)[0]?.run ?? null
+    const statuses = new Map(data.items.map((i) => [i.id, i]))
+    // 업무는 GitHub 장부 밖이라 GitHub 조회의 성패와 따로 읽는다. 이번에 읽었거나 이미 알린 차이만 낸다
+    const readExternal = async () => {
+      const read = await readTasks(state.tasks, tasks, deadline - JUDGE_MS, auto)
+      state.tasks = read.results
+      save()
+      return taskFindings(tasks, state.tasks, statuses).filter((c) => read.fresh.has(c.key) || settled(state, c, run))
+    }
     let error: string | undefined
     try {
       await checkTargets(state, data.targets, data.revisions, requests, budget.query, save, fresh, groups)
     } catch (e) {
       // 예산이나 시한으로 끊겼으면 이번에 다 읽은 항목은 판정한다. 거절과 응답 오류는 회차를 그만둔다
       if (!(e instanceof Deferred) || !fresh.size) {
+        // 거절과 다른 저장소 차례가 아니면 업무는 읽는다. GitHub 의 후보와 보드는 그대로 둔다
+        if (external && !(e instanceof Refused) && !(e instanceof Busy)) {
+          const found = await readExternal()
+          const kept = state.candidates.filter((c) => !c.key.startsWith("task:"))
+          if (!preview) publish(state, found, run, save)
+          state.candidates = [...kept, ...found]
+        }
         state.finished = Date.now()
         save()
         return { state, stats: budget.stats, error: (e as Error).message, busy: e instanceof Busy }
       }
       error = e.message
     }
-    const run = registeredRuns(repo)[0]?.run ?? null
     const peers = new Map<string, Peer>()
     const assess = () => {
       const found = judge(repo, file, slug, now, data, state)
@@ -365,9 +385,7 @@ export async function refresh(repo: string, file: string, auto: boolean, preview
       save()
     }
     // GitHub 대조를 마친 뒤에 읽는다. 느린 연결기가 GitHub 대조를 늦추지 않는다
-    const taskRead = await readTasks(state.tasks, tasks, deadline - JUDGE_MS)
-    state.tasks = taskRead.results
-    save()
+    const taskCandidates = await readExternal()
     const issues = readIssues(repo)
     if (Date.now() >= deadline || revision !== hash([readBoard(file), issues.items, issues.closures])) {
       const reason = "조회 중 보드 변경 또는 실행 시한"
@@ -377,11 +395,7 @@ export async function refresh(repo: string, file: string, auto: boolean, preview
       return { error: reason, stats: budget.stats }
     }
     const plans = found.plans.filter(read).map((p) => p.value)
-    const statuses = new Map(data.items.map((i) => [i.id, i]))
-    const candidates = [
-      ...found.candidates.filter((c) => read(c) || settled(state, c.value, run)).map((c) => c.value),
-      ...taskFindings(tasks, state.tasks, statuses).filter((c) => taskRead.fresh.has(c.key) || settled(state, c, run)),
-    ]
+    const candidates = [...found.candidates.filter((c) => read(c) || settled(state, c.value, run)).map((c) => c.value), ...taskCandidates]
     if (preview) {
       state.candidates = candidates
       return { state, stats: budget.stats, applied: { fixes: plans.flatMap((p) => p.fixes), failed: [] }, error }

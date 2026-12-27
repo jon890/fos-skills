@@ -109,7 +109,10 @@ export function refreshBudget(repo: string, id: string, deadline: number, begin:
             save()
             throw new Refused("GitHub가 조회를 거절해 이번 회차를 중단했다")
           }
-          if (!page || (response.code !== 0 && !page.data)) throw new Error("GitHub 응답을 확인하지 못했다")
+          if (!page || (response.code !== 0 && !page.data)) {
+            const scope = errors?.some((e) => e.type === "INSUFFICIENT_SCOPES")
+            throw new Error(scope ? "gh 토큰의 권한이 부족하다. Project 조회에는 read:project 가 필요하다" : "GitHub 응답을 확인하지 못했다")
+          }
           return page
         }
         const shared = leastRemaining(readBudget(root, account, HOST, now), readBudget(root, account, HOST, now, HEADER_SHARE), now).graphql

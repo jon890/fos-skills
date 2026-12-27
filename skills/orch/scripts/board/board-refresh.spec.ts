@@ -402,6 +402,7 @@ async function rounds(
             asked.push(numbers)
             const data = answer(numbers, q)
             if (!data) return { code: 1, stdout: "", stderr: "HTTP 502", timedOut: false }
+            if ("errors" in (data as object)) return { code: 1, stdout: JSON.stringify(data), stderr: "", timedOut: false }
             return { code: 0, stdout: JSON.stringify({ data: { ...data, rateLimit: { cost: 1 } } }), stderr: "", timedOut: false }
           }
           const r = await withRunAsync(cli, () =>
@@ -413,6 +414,31 @@ async function rounds(
           check(i + 1, r, asked)
           mock.timers.tick(i === 0 ? 10 * 24 * HOUR : HOUR)
         }
+        return 0
+      },
+    })
+    assert.equal(result.code, 0, result.stderr)
+  } finally {
+    mock.timers.reset()
+  }
+}
+
+// 시계를 직접 옮기며 회차를 하나씩 부른다. 한도 limit 의 1% 가 한 회차에 쓸 수 있는 점수다
+async function withMockedRounds(file: string, scenario: (round: (limit: number, cli: Parameters<typeof withRunAsync>[0]) => ReturnType<typeof refresh>) => Promise<void>) {
+  mock.timers.enable({ apis: ["Date"], now: Date.now() })
+  try {
+    const result = await run([], {
+      env: { ORCH_MACHINE_DIR: tmp },
+      command: async () => {
+        await scenario((limit, cli) => {
+          const refreshPage = () => ({ code: 0, stdout: JSON.stringify({ resources: { graphql: { limit, remaining: limit, reset: Date.now() / 1000 + 3600 } } }), stderr: "", timedOut: false })
+          return withRunAsync(cli, () =>
+            withProbe(
+              () => ({ status: 0, stdout: "https://github.com/example/app.git" }),
+              () => withOutside({ refreshPage }, () => refresh(tmp, file, true, false, Date.now() + 30000)),
+            ),
+          )
+        })
         return 0
       },
     })
@@ -634,13 +660,59 @@ test("Status 칸에 Done 이 없는 Project 는 조회 미지원으로 남기고
 test("Project 조회가 거절돼도 같은 회차의 PR 대조는 보드를 고치고 Project 는 그 대상만 실패로 남긴다", async () => {
   const file = setup([{ ...interim(1), issue: "https://github.com/example/app/issues/2" }])
   // 권한이 없으면 GitHub 는 data 없이 오류만 돌려준다
-  const noScope: Answer = (numbers, q) => (q.includes("projectItems") ? null : Object.fromEntries(numbers.map((n, i) => ["r" + i, n === 1 ? pr(1) : plainIssue(n)])))
-  await rounds(file, 5000, [noScope], (_, r) => {
+  const github =
+    (refused: unknown): Answer =>
+    (numbers, q) =>
+      q.includes("projectItems") ? refused : Object.fromEntries(numbers.map((n, i) => ["r" + i, n === 1 ? pr(1) : plainIssue(n)]))
+  const reasons: string[] = []
+  await rounds(file, 5000, [github({ errors: [{ type: "INSUFFICIENT_SCOPES", message: "scopes" }] }), github(null)], (_, r) => {
     assert.equal(r.error, undefined)
     assert.equal(r.state.results[repo + "#2/project"].status, "failed")
-    assert.match(r.state.results[repo + "#2/project"].reason, /read:project/)
+    reasons.push(r.state.results[repo + "#2/project"].reason)
   })
+  assert.match(reasons[0], /read:project/)
+  // 권한이 아닌 실패에는 권한을 고치라고 하지 않는다
+  assert.doesNotMatch(reasons[1], /read:project/)
   assert.deepEqual(interimDone(file), [true])
+})
+
+test("공유 보드의 다른 저장소 항목이 같은 이슈와 업무를 열어 두고 있으면 보드가 끝났다고 보지 않는다", async () => {
+  const guest = join(tmp, "guest")
+  const shared = { issue: "https://github.com/example/app/issues/1", task: taskUrl(1) }
+  const file = setup([
+    { ...linked(1, "done"), ...shared, "feature-repo": tmp },
+    { ...linked(1, "doing"), ...shared, id: "guest-item", "feature-repo": guest },
+  ])
+  mkdirSync(guest)
+  dooray(file)
+  await rounds(
+    file,
+    5000,
+    [projectAnswer((n) => card(n, "Todo"))],
+    (_, r) => assert.deepEqual(r.state.candidates, []),
+    async () => ({ code: 0, timedOut: false, stdout: JSON.stringify({ workflowClass: "working" }), stderr: "" }),
+  )
+})
+
+test("GitHub 조회가 첫 호출 전에 막혀도 업무는 읽어 차이를 내고 10분 뒤 자동 회차는 다시 부르지 않는다", async () => {
+  const file = setup([interim(1), task(2, "done")])
+  dooray(file)
+  let calls = 0
+  await withMockedRounds(file, async (round) => {
+    // 한도 100 의 1% 는 1점이라 첫 조회도 예약하지 못한다
+    const r = await round(100, async () => {
+      calls++
+      return { code: 0, timedOut: false, stdout: JSON.stringify({ workflowClass: "working" }), stderr: "" }
+    })
+    assert.match(r.error!, /예산/)
+    assert.deepEqual(
+      r.state.candidates.map((c) => c.key),
+      ["task:dooray:2"],
+    )
+    mock.timers.tick(600000)
+    await round(100, async () => assert.fail("한 시간 안에 다시 읽지 않는다"))
+  })
+  assert.equal(calls, 1)
 })
 
 const taskUrl = (n: number) => "https://example.dooray.com/project/tasks/" + n
