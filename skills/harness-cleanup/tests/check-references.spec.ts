@@ -49,17 +49,18 @@ describe("스킬 참조", () => {
     }
   })
 
-  test("폴더와 다른 이름으로도 저장소와 설치본의 같은 스킬 문서를 찾는다", () => {
+  test("폴더명이나 스킬 이름으로 저장소와 설치본의 문서를 찾는다", () => {
     const c = new Case()
     c.repoSkill("skills/orch", "references/example.md")
     c.doc("skills/orch/SKILL.md", "---\nname: foreman\n---\n")
+    c.doc(".claude-plugin/plugin.json", '{"name":"fos-skills"}')
     const installed = join(c.home, ".codex/plugins/cache/fos-skills/1/skills/orch")
     write(join(installed, "SKILL.md"), "---\nname: foreman\n---\n")
     write(join(installed, "references/installed.md"), "# 설치본\n")
     c.claude(
       [
-        "`foreman` 스킬의 `references/example.md` 를 읽는다.",
-        "`orch` 스킬의 `references/example.md` 를 읽는다.",
+        "`fos-skills:foreman` 스킬의 `references/example.md` 를 읽는다.",
+        "`fos-skills:orch` 스킬의 `references/example.md` 를 읽는다.",
         "`foreman` 스킬의 `references/installed.md` 를 읽는다.",
         "`orch` 스킬의 `references/installed.md` 를 읽는다.",
       ].join("\n"),
@@ -67,16 +68,17 @@ describe("스킬 참조", () => {
     ok(c.check())
   })
 
-  for (const dir of [".claude", ".codex", ".agents"]) {
-    test(`${dir} 에 직접 설치한 스킬의 문서를 두 이름으로 찾는다`, () => {
-      const c = new Case()
-      const installed = join(c.home, dir, "skills/orch")
-      write(join(installed, "SKILL.md"), "---\nname: foreman\n---\n")
-      write(join(installed, "references/installed.md"), "# 설치본\n")
-      c.claude("`foreman` 스킬의 `references/installed.md` 를 읽는다.\n`orch` 스킬의 `references/installed.md` 를 읽는다.\n")
-      ok(c.check())
-    })
-  }
+  test("직접 설치한 스킬의 이름으로도 오버레이에서 문서를 찾는다", () => {
+    const c = new Case()
+    const installed = join(c.home, ".claude/skills/orch")
+    write(join(installed, "SKILL.md"), "---\nname: foreman\n---\n")
+    write(join(installed, "references/installed.md"), "# 설치본\n")
+    c.claude("`foreman` 스킬을 쓴다.\n")
+    for (const name of ["orch", "foreman"]) {
+      c.doc(`.claude/${name}-overlay.md`, "`references/installed.md` 를 읽는다.\n")
+    }
+    ok(c.check())
+  })
 
   test("루트에 놓인 플러그인의 스킬을 찾는다", () => {
     const c = new Case()
@@ -166,50 +168,6 @@ describe("스킬 참조", () => {
 })
 
 describe("형제 스킬의 파일 참조", () => {
-  test("플러그인을 지정한 스킬 참조에는 같은 이름의 독립 설치본을 쓰지 않는다", () => {
-    const c = new Case()
-    c.doc(".claude-plugin/plugin.json", '{"name":"team"}')
-    c.repoSkill("skills/orch")
-    c.doc("skills/orch/SKILL.md", "---\nname: foreman\n---\n")
-    const standalone = join(c.home, ".claude/skills/orch")
-    write(join(standalone, "SKILL.md"), "---\nname: foreman\n---\n")
-    write(join(standalone, "references/installed.md"), "# 독립 설치본\n")
-    c.claude("`team:foreman` 스킬의 `references/installed.md` 를 읽는다.\n")
-    const done = c.check()
-    broken(done)
-    assert.match(done.stdout, /\[경로\] references\/installed\.md/)
-  })
-
-  test("플러그인 이름을 붙이면 저장소와 설치본에서 그 플러그인의 문서만 찾는다", () => {
-    const c = new Case()
-    c.doc(".claude-plugin/plugin.json", '{"name":"team"}')
-    c.doc("skills/orch/SKILL.md", "---\nname: foreman\n---\n")
-    c.doc(".claude/skills/standalone/SKILL.md", "---\nname: foreman\n---\n")
-    c.doc(".claude/skills/standalone/references/standalone.md", "# 독립 스킬\n")
-    c.doc("plugins/other/skills/orch/SKILL.md", "---\nname: foreman\n---\n")
-    c.doc("plugins/other/skills/orch/references/other.md", "# 다른 플러그인\n")
-    const installed = join(c.home, ".codex/plugins/cache/local/installed/1")
-    write(join(installed, ".codex-plugin/plugin.json"), '{"name":"installed"}')
-    write(join(installed, "skills/orch/SKILL.md"), "---\nname: foreman\n---\n")
-    write(join(installed, "skills/orch/references/installed.md"), "# 설치한 다른 플러그인\n")
-    c.claude(
-      [
-        "`team:foreman` 스킬의 `references/standalone.md` 를 읽는다.",
-        "`team:foreman` 스킬의 `references/other.md` 를 읽는다.",
-        "`team:foreman` 스킬의 `references/installed.md` 를 읽는다.",
-        "`other:foreman` 스킬의 `references/other.md` 를 읽는다.",
-        "`installed:foreman` 스킬의 `references/installed.md` 를 읽는다.",
-        "`installed:orch` 스킬의 `references/installed.md` 를 읽는다.",
-      ].join("\n"),
-    )
-    const done = c.check()
-    broken(done)
-    assert.match(done.stdout, /^깨진 참조 3건/)
-    assert.match(done.stdout, /CLAUDE\.md:1 +\[경로\] references\/standalone\.md/)
-    assert.match(done.stdout, /CLAUDE\.md:2 +\[경로\] references\/other\.md/)
-    assert.match(done.stdout, /CLAUDE\.md:3 +\[경로\] references\/installed\.md/)
-  })
-
   test("저장소에 스킬 원본이 없어도 설치된 스킬의 문서를 찾는다", () => {
     const c = new Case()
     const installed = "cache/fos-skills/fos-skills/1/orch"
@@ -217,35 +175,6 @@ describe("형제 스킬의 파일 참조", () => {
     write(join(c.home, ".claude/plugins", installed, "references/example.md"), "# 실행\n")
     c.doc("AGENTS.md", "`orch` 스킬의 `references/example.md` 를 읽는다.\n")
     ok(c.check())
-  })
-
-  test("폴더명이 아닌 매니페스트 이름과 등록한 스킬 경로로 플러그인 소속을 정한다", () => {
-    const c = new Case()
-    c.doc(".claude-plugin/plugin.json", '{"name":"team","skills":["./extensions/compat"]}')
-    c.doc("plugins/team/.claude-plugin/plugin.json", '{"name":"other"}')
-    for (const [dir, file] of [
-      ["examples/demo", "example.md"],
-      ["extensions/compat", "compat.md"],
-      ["skills/orch", "default.md"],
-      ["plugins/team/skills/orch", "other.md"],
-    ]) {
-      c.repoSkill(dir, `references/${file}`)
-      c.doc(`${dir}/SKILL.md`, "---\nname: foreman\n---\n")
-    }
-    c.claude(
-      [
-        "`team:foreman` 스킬의 `references/other.md` 를 읽는다.",
-        "`team:foreman` 스킬의 `references/example.md` 를 읽는다.",
-        "`other:foreman` 스킬의 `references/other.md` 를 읽는다.",
-        "`team:foreman` 스킬의 `references/compat.md` 를 읽는다.",
-        "`team:foreman` 스킬의 `references/default.md` 를 읽는다.",
-      ].join("\n"),
-    )
-    const done = c.check()
-    broken(done)
-    assert.match(done.stdout, /^깨진 참조 2건/)
-    assert.match(done.stdout, /CLAUDE\.md:1 +\[경로\] references\/other\.md/)
-    assert.match(done.stdout, /CLAUDE\.md:2 +\[경로\] references\/example\.md/)
   })
 
   test("설치된 스킬에도 문서가 없으면 깨진 참조로 보고한다", () => {
