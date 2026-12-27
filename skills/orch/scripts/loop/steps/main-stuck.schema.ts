@@ -17,27 +17,14 @@ export type Tried = {
   unsure: number
 }
 
-// 창이 없는 것을 본 뒤의 관찰(ms). 새 창의 기다린 시간을 센다
-export type Cleared = {
-  // 창을 처음 본 시각
-  seenFrom?: number
-  // 이어진 조회 실패의 첫 시각과 마지막 시각
-  unseenFrom?: number
-  unseenAt?: number
-}
-
 export type StuckNotice = {
-  // 멈추기 시작한 시각(ms). Orca 의 stateStartedAt 이다. 이 값이 다르면 다른 멈춤이다
+  // 창이 열린 시각(ms). Orca 의 programStatus.observedAt 이고, 없으면 stateStartedAt 이다. 이 값이 다르면 다른 멈춤이다
   since: number
   // 알림이 간 곳. `local` 은 이 컴퓨터의 알림이고 나머지는 상대 컴퓨터의 id 다.
-  // 조용하다는 알림은 `quiet:local`, 화면을 확인하지 못했다는 알림은 `unseen:local` 로 따로 적는다. tried 의 키도 같다.
-  // 확인하지 못했다고 알리면 `local` 도 함께 적는다. 뒤에 창을 봐도 같은 멈춤이라 다시 알리지 않는다.
-  // 창이 없는 것을 보면 `local` 을 `quiet:local` 로 바꾼다. 새 창은 다시 알리고 조용하다고는 또 알리지 않는다. `unseen:local` 은 남아 이 상태에서 다시 보내지 않는다
+  // 조용하다는 알림은 앞에 `quiet:` 를 붙여 따로 적는다(`quiet:local`). tried 의 키도 같다
   told: string[]
   // 보내는 중이거나 보내지 못한 곳. 간격이 지나면 그곳에만 다시 보낸다
   tried: Record<string, Tried>
-  // 상태는 그대로인데 화면에 창이 없는 것을 본 적이 있으면 있다. 창이 없는 것을 볼 때마다 빈 값으로 되돌린다
-  cleared?: Cleared
 }
 
 // 키는 멈춘 세션의 터미널 핸들이다
@@ -52,27 +39,13 @@ function parseTried(value: unknown): Record<string, Tried> {
   return tried
 }
 
-function parseCleared(value: Record<string, unknown>): Cleared {
-  const cleared: Cleared = {}
-  for (const key of ["seenFrom", "unseenFrom", "unseenAt"] as const) {
-    const at = value[key]
-    if (typeof at === "number") cleared[key] = at
-  }
-  return cleared
-}
-
 // 형식이 다른 줄은 알린 적이 없는 것으로 보고 버린다
 export function parseMainStuck(value: unknown): MainStuck {
   const stuck: Record<string, StuckNotice> = {}
   if (!isObject(value) || !isObject(value.stuck)) return { stuck }
   for (const [terminal, row] of Object.entries(value.stuck)) {
     if (!isObject(row) || typeof row.since !== "number" || !Array.isArray(row.told)) continue
-    stuck[terminal] = {
-      since: row.since,
-      told: row.told.filter((to): to is string => typeof to === "string"),
-      tried: parseTried(row.tried),
-      ...(isObject(row.cleared) ? { cleared: parseCleared(row.cleared) } : {}),
-    }
+    stuck[terminal] = { since: row.since, told: row.told.filter((to): to is string => typeof to === "string"), tried: parseTried(row.tried) }
   }
   return { stuck }
 }

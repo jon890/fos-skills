@@ -35,7 +35,7 @@ const T0 = Date.parse("2026-12-24T15:50:00Z")
 const MAIN = "term_main"
 const SECRET = "curl -H token-value"
 
-type Program = { state: string; kind?: string; message?: string } | null
+type Program = { state: string; kind?: string; message?: string; observedAt?: number } | null
 
 const agent = (address: string, state: string, toolName: string | null, program: Program, stateStartedAt = T0) => ({
   address,
@@ -51,6 +51,11 @@ const ps = (...agents: unknown[]) => ({ worktrees: [{ repo: "shop", path: "/work
 
 const permission = (since = T0) => agent(MAIN, "waiting", "Bash", { state: "blocked", kind: "permission", message: `approve Bash: ${SECRET}` }, since)
 const question = (since = T0) => agent(MAIN, "waiting", "AskUserQuestion", { state: "blocked", kind: "question", message: "answer: 어느 쪽으로 할까요?" }, since)
+
+// 하위 에이전트의 허락 창이 열려 있고 메인은 다른 명령을 돌린다. 창이 열린 때는 programStatus 의 observedAt 에만 남고, 에이전트 줄의 시각은 계속 새로 잡힌다(2026-12-28 관찰)
+const underAgent = (openedAt: number, startedAt: number) =>
+  agent(MAIN, "working", "Bash", { state: "blocked", kind: "permission", message: `approve Bash: ${SECRET}`, observedAt: openedAt }, startedAt)
+
 const longCommand = agent(MAIN, "working", "Bash", { state: "working", message: "Sleeping" })
 // 질문 화면을 Esc 로 닫은 뒤. state 는 waiting 으로 남지만 programStatus 는 idle 이다
 const dismissed = agent(MAIN, "waiting", "AskUserQuestion", { state: "idle" })
@@ -137,188 +142,24 @@ test("화면에 창이 없으면 멈췄다고 알리지 않고, 상태와 시각
   world.output = T0 + 5 * MIN - 2_000
   tick()
   assert.deepEqual(sent, [])
-  assert.deepEqual(world.record, { stuck: { [MAIN]: { since: T0, told: [], tried: {}, cleared: {} } } })
+  assert.deepEqual(world.record, { stuck: {} })
   assert.deepEqual(lines, ["MAIN-STUCK-SKIP 화면에 고르는 창이 없다: 종류 permission, 시작 뒤 300초, observedAt 뒤 모름, 마지막 출력 뒤 2초"])
-  world.screen = ps({ ...permission(), observedAt: T0 + 4 * MIN })
+  world.screen = ps(underAgent(T0, T0 + 4 * MIN))
   world.output = null
   tick()
-  assert.match(lines[1], /observedAt 뒤 60초, 마지막 출력 뒤 모름$/)
+  assert.match(lines[1], /시작 뒤 60초, observedAt 뒤 300초, 마지막 출력 뒤 모름$/)
   assert.ok(!lines.join().includes(SECRET))
 })
 
-test("창이 없던 세션에 같은 시작 시각으로 창이 뜨면, 창을 처음 본 때부터 5분 뒤에 그 시각으로 한 번 알린다", () => {
+test("창이 없던 세션에 같은 시작 시각으로 창이 뜨면 그때 멈췄다고 한 번 알린다", () => {
   const { world, sent, tick } = scene()
   world.look = { choice: false }
   tick()
-  // 루프가 오래 멈췄다가 처음 본 창은 방금 떴을 수 있다
   world.look = { choice: true }
-  for (const at of [60 * MIN, 65 * MIN - 1]) {
-    world.now = T0 + at
-    tick()
-  }
-  assert.deepEqual(sent, [])
-  for (const minute of [65, 66, 600]) {
-    world.now = T0 + minute * MIN
-    tick()
-  }
+  tick()
+  tick()
   assert.equal(sent.length, 2)
-  assert.match(sent[0].text, /2026-12-25 01:50\(KST\)부터 실행 허락 화면에서 멈춰 있다/)
-})
-
-test("잘못된 상태가 남은 세션에서 잠깐 떴다 닫힌 창은 몇 번이어도 알리지 않는다", () => {
-  const { world, sent, tick } = scene()
-  for (let minute = 5; minute <= 120; minute++) {
-    world.now = T0 + minute * MIN
-    world.look = { choice: minute % 10 === 0 || minute % 10 === 1 }
-    tick()
-  }
-  assert.deepEqual(sent, [])
-})
-
-test("창이 없던 세션의 화면 조회는 5분 넘게 이어서 실패할 때만, 같은 상태에서 한 번 알린다", () => {
-  const { world, sent, tick } = scene()
-  const until = (minute: number, look: (minute: number) => Look) => {
-    for (; world.now < T0 + minute * MIN; world.now += MIN) {
-      world.look = look((world.now - T0) / MIN)
-      tick()
-    }
-  }
-  const unread = { error: "화면을 읽지 못했다" }
-  until(60, (minute) => (minute % 3 === 0 ? unread : { choice: false }))
-  assert.deepEqual(sent, [])
-  until(480, (minute) => (minute % 60 < 7 ? unread : { choice: false }))
-  assert.equal(sent.length, 2)
-  assert.match(sent[0].text, /화면을 확인하지 못했다/)
-  until(500, () => ({ choice: true }))
-  assert.equal(sent.length, 4, "창을 보면 그때는 알린다")
-  assert.match(sent[2].text, /멈춰 있다/)
-})
-
-test("창이 없던 세션에서 조회 실패 뒤에 뜬 창은 창을 처음 본 때부터 세고, 오래 쉰 뒤의 조회 실패는 다시 센다", () => {
-  const run = (...looks: [number, Look][]) => {
-    const made = scene()
-    for (const [minute, look] of looks) {
-      made.world.now = T0 + minute * MIN
-      made.world.look = look
-      made.tick()
-    }
-    return made.sent.filter(({ to }) => to === "local").map(({ text }) => text)
-  }
-  const [none, unread, choice]: Look[] = [{ choice: false }, { error: "화면을 읽지 못했다" }, { choice: true }]
-  const failing: [number, Look][] = [10, 11, 12, 13, 14].map((minute) => [minute, unread])
-  assert.deepEqual(run([5, none], ...failing, [15, choice], [19, choice]), [])
-  assert.match(run([5, none], ...failing, [15, choice], [20, choice])[0], /01:05\(KST\)부터 실행 허락 화면에서 멈춰 있다/)
-  assert.deepEqual(run([5, none], [10, unread], [70, choice]), [])
-  assert.deepEqual(run([5, none], [10, unread], [70, unread]), [])
-  assert.equal(run([5, none], [10, unread], [70, unread], [75, unread]).length, 1)
-})
-
-test("확인하지 못했다는 알림이 갔는지 알 수 없어도, 조회 장애가 되풀이될 때 정한 횟수까지만 보낸다", () => {
-  const { world, attempts, tick } = scene()
-  world.down.set("office", true)
-  for (let minute = 5; minute <= 600; minute++) {
-    world.now = T0 + minute * MIN
-    world.look = minute % 60 >= 5 && minute % 60 < 12 ? { error: "화면을 읽지 못했다" } : { choice: false }
-    if (minute === 5) world.look = { choice: false }
-    tick()
-  }
-  assert.equal(attempts.filter((id) => id === "office").length, UNSURE_MAX)
-})
-
-test("보내는 사이 다른 루프가 기록을 풀고 새 창까지 봤으면 새 창을 알리고, 풀지 않았으면 같은 창을 다시 알리지 않는다", () => {
-  const shared = { record: { stuck: {} } as MainStuck }
-  const store = { read: () => structuredClone(shared.record), write: (next: MainStuck) => void (shared.record = structuredClone(next)) }
-  const play = (during: (other: ReturnType<typeof scene>) => void) => {
-    shared.record = { stuck: {} }
-    const other = scene({ ...store, targets: () => [{ id: "local", send: () => ({ ok: true }) }] })
-    let sends = 0
-    const main = scene({
-      ...store,
-      targets: () => [
-        {
-          id: "local",
-          send: () => {
-            sends += 1
-            if (sends === 1) during(other)
-            return { ok: true }
-          },
-        },
-      ],
-    })
-    main.tick()
-    main.world.look = { choice: true }
-    for (let minute = 6; minute <= 30; minute++) {
-      main.world.now = T0 + minute * MIN
-      main.tick()
-    }
-    return sends
-  }
-  // 다른 루프가 보내는 중인 기록을 읽은 뒤 창이 없는 것을 보고, 다음 틱에 새 창을 본다
-  assert.equal(
-    play((other) => {
-      other.world.look = { choice: false }
-      other.tick()
-      other.world.look = { choice: true }
-      other.world.now += 1_000
-      other.tick()
-    }),
-    2,
-  )
-  // 다른 루프는 알리기 전의 기록과 화면을 읽었다. 그 직후 창이 떠 이 루프가 알린다
-  let reads = 0
-  shared.record = { stuck: {} }
-  const late = scene({
-    ...store,
-    read: () => ((reads += 1), reads === 1 ? { stuck: {} } : structuredClone(shared.record)),
-    targets: () => [{ id: "local", send: () => assert.fail("다른 루프는 보내지 않는다") }],
-  })
-  late.world.look = { choice: false }
-  assert.equal(
-    play(() => late.tick()),
-    1,
-  )
-})
-
-test("창을 본 알림을 보내는 사이 다른 루프가 창이 없는 것을 봤으면, 조용하다고 또 알리지 않고 새 창은 알린다", () => {
-  const made = scene()
-  // 앞 시도가 있어야 다른 루프가 보내는 중인 기록까지 지운다
-  for (const tried of [{}, { local: { at: T0, count: 1, unsure: 0 } }]) {
-    let sending = true
-    const sent: Notice[] = []
-    const shared = { read: () => structuredClone(made.world.record), write: (next: MainStuck) => void (made.world.record = structuredClone(next)) }
-    const other = scene({ ...shared, targets: () => [{ id: "local", send: () => assert.fail("다른 루프는 보내지 않는다") }] })
-    other.world.look = { choice: false }
-    const main = scene({
-      ...shared,
-      targets: () => [
-        {
-          id: "local",
-          send: (_wait, _repo, notice) => {
-            sent.push(notice)
-            other.world.now = main.world.now
-            if (sending) other.tick()
-            return { ok: true }
-          },
-        },
-      ],
-    })
-    made.world.record = { stuck: { [MAIN]: { since: T0, told: [], tried } } }
-    main.world.now = T0 + 20 * MIN
-    main.tick()
-    assert.deepEqual(sent, ["seen"])
-    sending = false
-    main.world.look = { choice: false }
-    main.world.output = T0
-    main.world.now = T0 + 60 * MIN
-    main.tick()
-    assert.deepEqual(sent, ["seen"])
-    main.world.look = { choice: true }
-    for (const minute of [61, 66, 67]) {
-      main.world.now = T0 + minute * MIN
-      main.tick()
-    }
-    assert.deepEqual(sent, ["seen", "seen"])
-  }
+  assert.match(sent[0].text, /실행 허락 화면에서 멈춰 있다/)
 })
 
 test("창이 없고 출력도 30분 없으면 조용하다고 한 번만 알리고, 뒤에 창이 뜨면 멈췄다고 다시 알린다", () => {
@@ -341,8 +182,6 @@ test("창이 없고 출력도 30분 없으면 조용하다고 한 번만 알리�
   tick()
   assert.equal(sent.length, 2)
   world.look = { choice: true }
-  tick()
-  world.now += 5 * MIN
   tick()
   tick()
   assert.equal(sent.length, 4)
@@ -392,46 +231,18 @@ test("화면을 읽지 못하면 확인하지 못했다고 적어 한 번 알리
   assert.match(stuckText(wait, "shop", "unseen"), /질문의 답을 기다리는 것으로 보이지만 화면을 확인하지 못했다.*답을 고른다\.$/)
 })
 
-test("알린 뒤 창이 사라진 것을 확인하면 같은 시작 시각의 새 창을 5분 뒤 다시 한 번 알린다", () => {
-  for (const first of [{ error: "화면을 읽지 못했다" }, { choice: true }] as Look[]) {
-    const { world, sent, tick } = scene()
-    world.look = first
-    tick()
-    tick()
-    assert.equal(sent.length, 2)
-    // 창이 없는 동안에는 조용해져도 또 알리지 않는다
-    world.look = { choice: false }
-    world.output = T0
-    for (const minute of [20, 60, 90]) {
-      world.now = T0 + minute * MIN
-      tick()
-    }
-    assert.equal(sent.length, 2)
-    world.look = { choice: true }
-    for (const at of [91 * MIN, 96 * MIN - 1]) {
-      world.now = T0 + at
-      tick()
-    }
-    assert.equal(sent.length, 2)
-    for (const minute of [96, 200, 600]) {
-      world.now = T0 + minute * MIN
-      tick()
-    }
-    assert.equal(sent.length, 4)
-    assert.match(sent[2].text, /2026-12-25 02:21\(KST\)부터 실행 허락 화면에서 멈춰 있다/)
-  }
-})
-
-test("화면을 본 뒤 다른 루프가 새 창을 알렸으면 그 기록을 풀지 않는다", () => {
-  const made = scene({
-    look: () => {
-      made.world.record = { stuck: { [MAIN]: { since: T0, told: ["local", "office"], tried: {} } } }
-      return { choice: false }
-    },
-  })
-  made.world.record = { stuck: { [MAIN]: { since: T0, told: ["quiet:local"], tried: {} } } }
-  made.tick()
-  assert.deepEqual(made.world.record.stuck[MAIN].told, ["local", "office"])
+test("모두 알린 멈춤과 다시 보낼 때가 아닌 멈춤은 화면을 다시 읽지 않는다", () => {
+  const { world, tick } = scene()
+  world.down.set("office", false)
+  tick()
+  tick()
+  assert.equal(world.looks, 1)
+  world.down.clear()
+  world.now += 10 * MIN
+  tick()
+  world.now += 600 * MIN
+  tick()
+  assert.equal(world.looks, 2)
 })
 
 test("화면을 본 뒤 새로 멈췄으면 그 틱에는 알리지 않고 다음 틱에 화면을 다시 본다", () => {
@@ -479,6 +290,17 @@ const CLAUDE_QUESTION = `⏺ 확인할 것이 있다.
    2. 초록
    3. Type something.
  Enter to select · ↑/↓ to navigate · Esc to cancel`
+// 하위 에이전트의 창은 화면 아래쪽에 그 에이전트 이름과 함께 뜬다. 위에는 메인의 작업 줄이 있다. 이름을 그리는 자리는 꾸민 것이다
+const CLAUDE_AGENT_PERMISSION = `⏺ Bash(example-tool --watch)
+  ⎿  Running… (6m 2s)
+✳ Thinking… (6m 10s · ↓ 1k tokens)
+───────────────
+ Bash command · from sample-agent agent
+   example-tool --sample
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No, and tell Claude what to do differently (esc)`
 const GROK_PERMISSION = `  example-tool --sample
   A permission rule may apply to this action, so always-approve leaves it to you.
   Yes, proceed
@@ -495,6 +317,7 @@ test("에이전트마다 고르는 창을 알아보고, 명령이 도는 화면�
   for (const [label, screen, choice] of [
     ["Claude Code 허락", CLAUDE_PERMISSION, true],
     ["Claude Code 질문", CLAUDE_QUESTION, true],
+    ["Claude Code 하위 에이전트의 허락", CLAUDE_AGENT_PERMISSION, true],
     ["Codex", CODEX_APPROVAL, true],
     ["Grok", GROK_PERMISSION, true],
     ["Grok, 첫 줄이 Always allow", `  Always allow: example-tool\n${GROK_PERMISSION}`, true],
@@ -526,6 +349,47 @@ test("마지막 출력 시각은 그 터미널의 것만 읽고, 없거나 읽�
   assert.equal(read(list({ handle: MAIN })), null)
   assert.equal(read(list({ handle: "term_other", lastOutputAt: 5 })), null)
   assert.equal(read({ code: 1 }), null)
+})
+
+test("하위 에이전트의 창이 열려 있으면 메인이 다른 명령을 돌려도 창이 열린 때부터 5분 뒤 한 번 알리고, 메인이 멈췄다고 하지 않는다", () => {
+  const { world, sent, tick } = scene()
+  const at = (minute: number, openedAt = T0) => {
+    world.now = T0 + minute * MIN
+    // 에이전트 줄의 시작 시각은 늘 방금이다
+    world.screen = ps(underAgent(openedAt, world.now - 1_000))
+    tick()
+  }
+  at(4)
+  assert.deepEqual(sent, [])
+  for (const minute of [5, 6, 60]) at(minute)
+  const text =
+    "shop 저장소의 메인 세션에 2026-12-25 00:50(KST)부터 실행 허락을 기다리는 창이 열려 있다. 메인은 다른 일을 하는 중일 수 있지만, 창을 닫지 않으면 새 메시지를 받지 못하게 될 수 있다. Orca 에서 그 세션을 열고 허락(Yes)이나 거절(No)을 누른다."
+  assert.deepEqual(sent, [
+    { to: "local", text },
+    { to: "office", text },
+  ])
+  // 창을 닫으면 programStatus 가 working 으로 바뀌고, 다음 창은 observedAt 이 다르다
+  world.screen = ps(longCommand)
+  tick()
+  assert.deepEqual(world.record, { stuck: {} })
+  at(64, T0 + 60 * MIN)
+  assert.equal(sent.length, 2)
+  at(65, T0 + 60 * MIN)
+  assert.equal(sent.length, 4)
+})
+
+test("메인이 오래 돌리던 명령 위로 방금 열린 창은 명령의 시작 시각으로 세지 않는다", () => {
+  const { world, sent, tick } = scene()
+  world.now = T0 + 60 * MIN
+  world.screen = ps(underAgent(world.now - MIN, T0))
+  tick()
+  assert.deepEqual(sent, [])
+})
+
+test("메인이 일하는 중이면 화면을 읽지 못한 알림에도 멈췄다고 적지 않는다", () => {
+  const wait = (waitsOf(ps(underAgent(T0, T0 + MIN))) as Map<string, Wait>).get(MAIN)!
+  assert.match(stuckText(wait, "shop", "unseen"), /기다리는 것으로 보이지만 화면을 확인하지 못했다\. 메인은 다른 일을 하는 중일 수 있지만/)
+  for (const notice of ["seen", "unseen"] as const) assert.doesNotMatch(stuckText(wait, "shop", notice), /멈춰|멈췄/)
 })
 
 test("긴 명령을 돌리는 중이면 몇 시간이 지나도 알리지 않는다", () => {
@@ -795,9 +659,6 @@ test("Orca 목록이 잘렸거나 형식이 다르면 멈춤이 없다고 보지
 test("형식이 다른 기록은 알린 적이 없는 것으로 읽는다", () => {
   assert.deepEqual(parseMainStuck([]), { stuck: {} })
   assert.deepEqual(parseMainStuck({ stuck: { a: { since: "x", told: [] }, b: { since: 1, told: ["local", 3] } } }), { stuck: { b: { since: 1, told: ["local"], tried: {} } } })
-  const row = { since: 1, told: [], tried: {} }
-  const kept = { a: { ...row, cleared: { seenFrom: 2, unseenFrom: 3, unseenAt: 4 } }, b: { ...row, cleared: {} } }
-  assert.deepEqual(parseMainStuck({ stuck: { ...kept, c: { ...row, cleared: "x" }, d: { ...row, cleared: { seenFrom: "x" } } } }), { stuck: { ...kept, c: row, d: { ...row, cleared: {} } } })
 })
 
 const roots: string[] = []
@@ -839,6 +700,7 @@ test("사람 없는 인스턴스면 이 컴퓨터의 알림을 빼고, macOS 알
       )
       for (const target of targets) assert.equal(target.send(wait, "shop", "seen").ok, true)
       for (const target of targets) assert.equal(target.send(wait, "shop", "quiet").ok, true)
+      assert.equal(targets[0].send({ ...wait, busy: true }, "shop", "seen").ok, true)
       const failures: [Partial<RunResult>, boolean, string][] = [
         [{ code: 126, stderr: "orch 두 맥 경계: 허용 저장소가 아니다\n" }, false, "두 맥 경계의 거부는 보내지 않은 것이다"],
         [{ code: 127, stderr: "orch 두 맥 경계: PATH 에서 래퍼가 아닌 진짜 orca 를 찾지 못했다\n" }, false, "orca 가 없으면 보내지 않은 것이다"],
@@ -879,6 +741,7 @@ test("사람 없는 인스턴스면 이 컴퓨터의 알림을 빼고, macOS 알
   assert.ok(!remote.join(" ").includes("mac-a1"), "받은 사람이 모르는 컴퓨터 id 를 쓰지 않는다")
   assert.match(remote[remote.indexOf("--body") + 1], /^거실 맥 컴퓨터의 shop 저장소의 메인 세션이 2026-12-25 00:50\(KST\)부터 .*다음: .*사용자에게 바로 전한다/)
   const [quietLocal, quietRemote] = [calls.filter((argv) => argv[0] === "osascript")[1], calls.filter((argv) => argv.includes("--on"))[1]]
+  assert.equal(calls.filter((argv) => argv[0] === "osascript")[2].at(-1), "orch: shop 메인 세션에 답할 창이 열려 있다")
   assert.equal(quietLocal.at(-1), "orch: shop 메인 세션이 조용하다")
   assert.equal(quietRemote[quietRemote.indexOf("--subject") + 1], "MAIN-QUIET 거실 맥 shop")
   assert.match(quietRemote[quietRemote.indexOf("--body") + 1], /^거실 맥 컴퓨터의 shop 저장소의 메인 세션이 30분 넘게 조용하다\. .*다음: 급하지 않다\. 사용자를 깨우지 않고/)
