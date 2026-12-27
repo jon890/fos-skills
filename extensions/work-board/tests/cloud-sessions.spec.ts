@@ -29,14 +29,14 @@ const view = async () => {
   return parseCloudView(done.stdout)
 }
 
-test("끝나지 않은 클라우드 작업만 시작한 순서로 내고, 기록이 없는 저장소는 빈 목록이다", async () => {
+test("끝나지 않은 클라우드 작업만 보드 항목과 함께 시작한 순서로 내고, 기록이 없는 저장소는 빈 목록이다", async () => {
   assert.deepEqual(await view(), { sessions: [], waits: [], error: null })
   const url = "https://claude.ai/code/session_TEST"
   write(
     JSON.stringify([
-      cloudRow("late", repo, { state: "running", startedAt: 2000 }),
-      cloudRow("early", repo, { state: "pr-open", startedAt: 1000, url, pr: 7 }),
-      cloudRow("done", repo, { state: "ended" }),
+      cloudRow("late", repo, { state: "running", startedAt: 2000, item: null }),
+      cloudRow("early", repo, { state: "pr-open", startedAt: 1000, item: "req-example", url, pr: 7 }),
+      cloudRow("done", repo, { state: "ended", item: "req-other" }),
     ]),
   )
   const got = await view()
@@ -44,7 +44,8 @@ test("끝나지 않은 클라우드 작업만 시작한 순서로 내고, 기록
     got.sessions.map((row: { id: string }) => row.id),
     ["early", "late"],
   )
-  assert.deepEqual(got.sessions[0], { id: "early", title: "early 작업", state: "pr-open", startedAt: "1970-01-01T00:00:01.000Z", url, pr: 7 })
+  assert.deepEqual(got.sessions[0], { id: "early", item: "req-example", title: "early 작업", state: "pr-open", startedAt: "1970-01-01T00:00:01.000Z", url, pr: 7 })
+  assert.equal(got.sessions[1].item, null)
 })
 
 test("기록이 깨졌으면 빈 목록과 구별되게 이유를 낸다", async () => {

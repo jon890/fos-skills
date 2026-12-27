@@ -187,7 +187,10 @@ test("제목을 누른 요청문은 일하는 리뷰 worker 를 적고, worker �
     workers: [{ dispatch: "d2", role: "review", worktree: "wt-review", status: "working", at: "2026-11-20T00:00:00Z" }],
   }
   const press = async (run: (argv: string[]) => object | null) => {
-    const pane = await paneHarness({ files: { [BOARD]: board(item) }, run })
+    const pane = await paneHarness({
+      files: { [BOARD]: board(item) },
+      run: (argv) => (argv.some((arg) => arg.endsWith("/cloud-sessions.ts")) ? { stdout: JSON.stringify({ sessions: [], error: null }) } : run(argv)),
+    })
     await pane.start()
     const button = elements(await pane.render()).find((one) => one.props.key === "check-a")
     button!.props.onPress()

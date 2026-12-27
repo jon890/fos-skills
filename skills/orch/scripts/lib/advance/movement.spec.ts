@@ -10,8 +10,11 @@ import { afterEach, beforeEach, describe, test as nodeTest } from "node:test"
 import { MemoryGit } from "../../../../../modules/testkit/git-memory.ts"
 import { withGitExec } from "../../../../../modules/kit/git-exec.ts"
 import { ConfigError } from "../config.ts"
+import { cloudFile, editCloudRecords, newCloudRecord, updateCloudRecord } from "../cloud/records.ts"
+import { saveText } from "../fs.ts"
 import { withRun, type RunOptions, type RunResult } from "../proc.ts"
 import {
+  collectBoardMovement,
   collectWorkers,
   DEFAULT_IDLE_MIN,
   idleItemNotices,
@@ -62,6 +65,55 @@ beforeEach(() => {
   tmp = realpathSync(mkdtempSync(join(tmpdir(), "lib-movement-")))
 })
 afterEach(() => rmSync(tmp, { recursive: true, force: true }))
+
+test("클라우드 작업의 두 알림은 현재 연결된 항목에서만 막고 작업이 끝나면 다시 판정한다", () => {
+  assert.equal(mem.run(["init", "-q"], { cwd: tmp }).code, 0)
+  mkdirSync(join(tmp, ".orch"))
+  const items = [
+    { id: "direct", status: "doing", worktree: "wt-direct", details: [{ text: "1. 구현", done: false }] },
+    { id: "combined", status: "doing", branch: "feat/example", absorbed: ["old"], details: [{ text: "1. 검증", done: false }] },
+    { id: "formerly-combined", status: "doing", worktree: "wt-former", absorbed: ["direct"], details: [{ text: "1. 문서", done: false }] },
+  ]
+  writeFileSync(join(tmp, ".orch", "board.json"), JSON.stringify({ items }))
+  editCloudRecords(tmp, (rows) => {
+    for (const item of ["direct", "old"]) {
+      const request = { id: item, command: "launch" as const, spec: null, args: [], cwd: tmp, item, registeredAt: NOW, notifiedAt: null }
+      const spec = { path: "example.md", title: "예시", branch: "feat/example", model: "test", effort: null }
+      rows.push({ ...newCloudRecord(request, spec, NOW), state: "running" })
+    }
+  })
+  const verdicts = () => collectBoardMovement(tmp, new Set(), ON, NOW, { branches: new Map(), idleLive: { paths: new Set(), dispatches: new Set() } })
+  const noticedIds = () => {
+    const got = verdicts()
+    return [got.stages.map((row) => row.id), got.idleItems?.map((row) => row.id)]
+  }
+  assert.deepEqual(noticedIds(), [["formerly-combined"], ["formerly-combined"]])
+  for (const id of ["direct", "old"]) {
+    updateCloudRecord(tmp, id, (row) => {
+      row.state = "pr-open"
+      row.pr = 42
+    })
+  }
+  assert.deepEqual(noticedIds(), [["formerly-combined"], ["formerly-combined"]])
+  for (const id of ["direct", "old"]) {
+    updateCloudRecord(tmp, id, (row) => {
+      row.state = "ended"
+    })
+  }
+  const all = ["direct", "combined", "formerly-combined"]
+  assert.deepEqual(noticedIds(), [all, all])
+})
+
+test("클라우드 기록을 읽지 못해도 단계 멈춤을 계속 판정하고 미배정 알림은 보류한다", () => {
+  assert.equal(mem.run(["init", "-q"], { cwd: tmp }).code, 0)
+  mkdirSync(join(tmp, ".orch"))
+  writeFileSync(join(tmp, ".orch", "board.json"), JSON.stringify({ items: [{ id: "local", status: "doing", worktree: "wt-local", details: [{ text: "1. 구현", done: false }] }] }))
+  saveText(cloudFile(tmp), "[{")
+  const verdicts = collectBoardMovement(tmp, new Set(), ON, NOW, { branches: new Map(), idleLive: { paths: new Set(), dispatches: new Set() } })
+  assert.equal(verdicts.stages[0]?.id, "local")
+  assert.equal(verdicts.idleItems, null)
+  assert.match(verdicts.cloudError ?? "", /클라우드 작업 기록을 읽지 못했다/)
+})
 
 function row(dispatch: string, opts: { path?: string; status?: string; liveness?: string } = {}): Json {
   return {
