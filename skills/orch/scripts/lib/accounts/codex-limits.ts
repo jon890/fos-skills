@@ -1,7 +1,8 @@
 import { closeSync, openSync, readdirSync, readSync, statSync } from "node:fs"
 import { join } from "node:path"
 import { isObject } from "../../core/json.ts"
-import type { LimitEvidence, LimitWindow } from "../../core/model-limits.ts"
+import { exhaustedWindows, type LimitEvidence, type LimitWindow } from "../../core/model-limits.ts"
+import type { CodexOrcaLimits } from "./codex-orca-limits.ts"
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000
 const WINDOW_LABELS = new Map([
@@ -154,6 +155,7 @@ export function readCodexLimits(
   now: number,
   limits = { milliseconds: 3000, bytes: 64 * 1024 * 1024 },
   clearedAt: number | null = null,
+  orca: CodexOrcaLimits | null = null,
 ): (model: string) => LimitEvidence {
   const deadline = performance.now() + limits.milliseconds
   const budget = {
@@ -187,7 +189,13 @@ export function readCodexLimits(
   // 소진 뒤의 기록에 공통 한도 창이 보이면 크레딧이 다시 찬 것이다
   const seen = [...found.values()]
   const usableAt = Math.max(clearedAt ?? -Infinity, ...seen.filter((window) => window.id !== DEPLETED && !window.model).map((window) => window.at))
-  const current = seen.filter((window) => (window.id === DEPLETED ? window.at > usableAt : window.at >= now - WEEK_MS))
+  const current = seen
+    .filter((window) => (window.id === DEPLETED ? window.at > usableAt : window.at >= now - WEEK_MS))
+    .map((window) => {
+      // Orca 는 계정 공통 사용률만 알려 준다. 크레딧, 지출 한도, 모델 전용 창은 세션 기록을 따른다.
+      const newer = orca && orca.at > window.at && window.id === "codex" ? orca.windows.get(window.minutes) : undefined
+      return newer && exhaustedWindows([window], now).length > 0 ? { ...window, ...newer, reached: false } : window
+    })
   return (model) => {
     const windows = current
       .filter((window) => (window.model ? model === window.model : commonModel(model)))
