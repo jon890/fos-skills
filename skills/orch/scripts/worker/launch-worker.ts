@@ -1001,7 +1001,7 @@ export function decideSettings(
 ): Decided {
   const warnings: string[] = []
   const notices: string[] = []
-  const remote = remoteSelectorOf(passthru) !== null
+  const remote = !isLocalEnvironment(remoteSelectorOf(passthru))
   const result: Decided = { reject: null, warnings, notices, limitOverride: null, limitedTo: null, generation: null, accountsChanged: () => false, limitReadings: () => [], accountOf: () => null }
   const routing = loadConfig(repo).routing ?? {}
   for (const key of ["usage_boost", "challengers"]) {
@@ -1297,6 +1297,11 @@ function remoteSelectorOf(passthru: string[]): { option: string; args: string[] 
     return { option: name, args: [name === "--pairing-code" ? "--pairing-code" : "--environment", value] }
   }
   return null
+}
+
+function isLocalEnvironment(selector: ReturnType<typeof remoteSelectorOf>): boolean {
+  if (selector) return selector.option === "--environment" && selector.args[1] === "local"
+  return !process.env.ORCA_PAIRING_CODE && (!process.env.ORCA_ENVIRONMENT || process.env.ORCA_ENVIRONMENT === "local")
 }
 
 const PROBE_READ_MIN_MS = 1000
@@ -1932,9 +1937,7 @@ async function executeMain(given: string[], execute: typeof runAsync, admission:
   const rowId = selection?.row ?? ""
   const pin = routingPin(retryRepo, rowId)
   const remoteSelector = remoteSelectorOf(passthru)
-  const local = remoteSelector
-    ? remoteSelector.option === "--environment" && remoteSelector.args[1] === "local"
-    : !process.env.ORCA_PAIRING_CODE && (!process.env.ORCA_ENVIRONMENT || process.env.ORCA_ENVIRONMENT === "local")
+  const local = isLocalEnvironment(remoteSelector)
   // 원격 선택은 admitLaunch 를 거치지 않는다. 클라우드에 맡길 수 없는 only 요청은 이슈, 번호, 워크트리를 만들기 전에 여기서 모두 거절한다
   if (cloudOnlySpec(a.spec)) {
     const wish = cloudWish(a, argv, retryRepo, !local || remoteSelector !== null)
@@ -2128,7 +2131,7 @@ async function executeMain(given: string[], execute: typeof runAsync, admission:
   // 남는 후보가 없으면 여기서 멈춘다(usage-limit 스펙 REQ3). 뽑은 조합의 한도는 추첨 뒤에 다시 본다
   const stopIfAllBlocked = (): number | null => {
     const before = [...passthru]
-    const usage = launchLimits(remoteSelectorOf(passthru) !== null, Date.now())
+    const usage = launchLimits(!local, Date.now())
     const checked: Candidate[] = []
     let firstBlocked: Decided | null = null
     const resets: number[] = []
