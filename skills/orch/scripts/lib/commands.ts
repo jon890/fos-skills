@@ -680,6 +680,9 @@ const ROWS: Row[] = [
   // pr. worker 가 자기 PR 의 리뷰 스레드에 회신하고 해결한다. --repo 는 <owner>/<repo> 라 저장소 폴더 문맥을 채우지 않는다
   { group: "pr", verb: "reply", script: "pr/pr-reply.ts", usage: "orch pr reply --pr <N> <회신 map> [--resolve (--fix-commit <SHA> | --no-fix)] [--dry-run]" },
   // worktree. 검증 하위 에이전트의 워크트리(worktree/verify-worktree.ts). 정리는 cleanup sweep 이 맡는다
+  { group: "work", verb: "on", script: "work/work-mode.ts", prepend: ["on"], context: ["repo"], legacy: null, usage: "orch work on [--until HH:MM]" },
+  { group: "work", verb: "off", script: "work/work-mode.ts", prepend: ["off"], context: ["repo"], legacy: null, usage: "orch work off" },
+  { group: "work", verb: "status", script: "work/work-mode.ts", prepend: ["status"], context: ["repo"], readOnly: () => true, legacy: null, usage: "orch work status [--json]" },
   { group: "worktree", verb: "verify-add", script: "worktree/verify-worktree.ts", prepend: ["add"], context: ["repo"], usage: "orch worktree verify-add --name <이름> --sha <커밋>" },
   { group: "worktree", verb: "verify-remove", script: "worktree/verify-worktree.ts", prepend: ["remove"], context: ["repo"], usage: "orch worktree verify-remove --name <이름>" },
   // 임시 워크트리(worktree/temp-worktree.ts). Run 은 부른 세션의 것만 채운다. 못 읽으면 비워 두고 만든다

@@ -181,6 +181,7 @@ const SHARED: Record<string, Record<string, string[]>> = {
   "worker/cloud.ts": { "worker cloud-list": ["json", "repo"], "worker cloud-done": ["id", "repo", "not-main"], "worker cloud-setup": ["repo", "not-main"] },
   "worker/pause-worker.ts": { "worker pause": ["dispatch", "reason", "not-main"], "worker unpause": ["dispatch", "not-main"] },
   "worker/make-worktree.ts": { "worker worktree": ["spec", "name", "base", "resume-remote", "repo", "not-main"], "worker check": ["spec"] },
+  "work/work-mode.ts": { "work on": ["until", "repo"], "work off": ["repo"], "work status": ["json", "repo"] },
   "worktree/verify-worktree.ts": { "worktree verify-add": ["name", "sha", "repo"], "worktree verify-remove": ["name", "repo"] },
 }
 // 위치 인자를 진입점이 바꿔 넘기는 옵션. 사람이 직접 쓰지 않아 도움말에 적지 않는다

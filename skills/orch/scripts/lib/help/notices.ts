@@ -104,6 +104,11 @@ export const NOTICE_NEXT: NextRule[] = [
   [/^RESUME-TWIN [\s\S]*전하지 못했다/, '남은 worker 에게 `orch worker send --dispatch <id> --no-reply --body "<지시서 경로와 할 일>"` 로 전한다'],
   [/^RESUME-TWIN /, "두 터미널의 화면을 보고 원래 Task 에 이은 쪽을 남긴다. 다른 쪽이 사용자가 연 터미널일 수 있으면 닫기 전에 사용자에게 묻는다"],
   [/^OLD-RUN-WORKER /, "마지막 보고를 읽는다. 그 worker 의 턴이 끝났으면 이 메인 세션에서 `orch loop start` 를 다시 불러 옮긴다"],
+  // 출근 모드
+  [/^WORK-MODE-ON [\s\S]*클라우드에서 먼저 시작한다/, "맥에서만 되는 일(브라우저, 로컬 DB, 비밀값, 집 안 네트워크, macOS 검사)의 새 지시서에는 `cloud: false` 를 적는다"],
+  [/^WORK-MODE-ON [\s\S]*회사 저장소는 나머지 자리를/, "기다리게 한 작업이 있으면 지금 띄운다"],
+  [/^WORK-MODE-ON /, "급하지 않은 새 작업은 미룬다. 차례를 기다리는 요청은 `orch worker wait-list` 로 본다"],
+  [/^WORK-MODE-OFF /, "미뤄 둔 개인 작업이 있으면 띄운다. 기다리던 요청은 상주 루프가 차례로 띄운다"],
   // PR 과 CI
   [/^CI-FAILED [\s\S]*: 보냈다 /, ""],
   [/^(?:CI-FAILED|CONFLICT-ORPHAN) [\s\S]*클라우드 세션에 보내지 못했다/, TAKE_CLOUD],
