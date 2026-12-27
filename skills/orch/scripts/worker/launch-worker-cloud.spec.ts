@@ -339,11 +339,11 @@ for (const [name, on, start, kept, own, after] of [
 // ---- 맥에서 쓸 계정의 한도가 모두 찬 때 ----
 
 // 클라우드용 계정의 사용량은 weekly 이고, 이 컴퓨터에서 고른 Claude 와 Codex 계정, Grok 은 모두 소진이다
-const macExhausted = (weekly = 10) => {
+const macExhausted = (weekly = 10, codexUsed = 100) => {
   cloudOpen(weekly)
   const list = accountList(join(tmp, "account"), { now: Date.now(), weekly })
   env.ORCH_SYSTEM_CODEX_HOME = join(tmp, "codex-home")
-  codexUsage(env.ORCH_SYSTEM_CODEX_HOME, 100)
+  codexUsage(env.ORCH_SYSTEM_CODEX_HOME, codexUsed)
   env.GROK_BIN = "fake-grok"
   command("fake-grok", () => result(0, JSON.stringify({ status: "ok", period: "weekly", usedPercent: 100, resetsAt: new Date(Date.now() + 3_600_000).toISOString() })))
   state({
@@ -354,6 +354,15 @@ const macExhausted = (weekly = 10) => {
     },
   })
 }
+
+test("맥 Claude는 소진됐고 Codex에 여유가 있어도 Claude 클라우드 대기를 유지한다", async () => {
+  macExhausted(10, 5)
+  for (let i = 0; i < 2; i++) {
+    const done = await start()
+    assert.equal(done.code, 0, both(done))
+    assert.deepEqual([macStarts(), waits().map((row) => [row.cloudFirst, row.cloud?.provider ?? "claude", row.cloudReturned])], [0, [[true, "claude", undefined]]], both(done))
+  }
+})
 
 for (const [name, only] of [
   ["cloud: true", undefined],
@@ -593,4 +602,55 @@ test("루프가 맥에서 다시 띄우는 항목은 다른 항목이 클라우�
   delete env[REPLAY_ID]
   assert.equal(done.code, 0, both(done))
   assert.deepEqual([macStarts(), waits().find((row) => row.id === id)?.cloudFirst], [1, undefined], both(done))
+})
+
+function codexCloudOpen(used: number) {
+  cloudOpen()
+  mark("cloud: true", "worker: { agent: codex, model: gpt-6.2-sol, effort: low, row: small-fix, reason: 작은 변경, outside: 테스트용 모델 }")
+  writeFileSync(join(tmp, ".orch/config.json"), JSON.stringify({ cloud: { enabled: true, codex: { enabled: true } } }))
+  writeFileSync(env.ORCH_MACHINE_CONFIG!, JSON.stringify({ cloud: { codex: { repos: { "octo/app": { env: "fixture", account: "system-default" } } } } }))
+  env.ORCH_SYSTEM_CODEX_HOME = join(tmp, "codex-home")
+  env.ORCA_CODEX_ACCOUNTS = join(tmp, "codex-accounts")
+  codexUsage(join(env.ORCA_CODEX_ACCOUNTS, "local", "home"), used)
+  codexUsage(env.ORCH_SYSTEM_CODEX_HOME, 10, "fixture-cloud")
+  const list = accountList(join(tmp, "account"), { now: Date.now() })
+  state({
+    account_list: {
+      ...list,
+      codex: { activeAccountId: "local", accounts: [{ id: "local", providerAccountId: CREATOR }], systemDefault: { providerAccountId: "fixture-cloud" } },
+      rateLimits: {
+        ...list.rateLimits,
+        codex: {
+          status: "ok",
+          updatedAt: Date.now(),
+          usageMetadata: { readingAccount: { runtime: "host", accountId: null } },
+          weekly: { usedPercent: 10, resetsAt: Date.now() + 3600000, windowMinutes: 10080 },
+        },
+      },
+    },
+  })
+}
+
+test("맥의 Codex 한도로 실행 담당을 바꾼 지시서는 Codex 클라우드에 다시 맡기지 않는다", async () => {
+  codexCloudOpen(100)
+  env.ORCH_CAPACITY_FORCE = "memory"
+  const done = await start()
+  assert.equal(done.code, 0, both(done))
+  assert.deepEqual(
+    waits().map((row) => [row.cloudFirst, row.cloud, row.cloudReturned]),
+    [[undefined, undefined, "맥 한도로 에이전트를 바꿨다"]],
+    both(done),
+  )
+})
+
+test("맥에 여유가 있어도 Codex 설정을 켠 작은 고침은 원래 제공자와 함께 클라우드 대기열에 들어간다", async () => {
+  codexCloudOpen(10)
+  const done = await start()
+  assert.equal(done.code, 0, both(done))
+  assert.deepEqual(
+    waits().map((row) => [row.cloudFirst, row.cloud?.provider]),
+    [[true, "codex"]],
+    both(done),
+  )
+  assert.equal(macStarts(), 0)
 })

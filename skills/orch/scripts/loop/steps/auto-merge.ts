@@ -115,6 +115,7 @@
 //     오류 이유는 `; ` 로 이어 errors 의 auto-merge 에 둔다(errors.ts 머리 주석의 「오류 줄 억제」). 바꿀 수 있는 명령은 orch-loop.ts 머리 주석의 「환경 변수」 의
 //     MERGE_WITH_FINISH, THREADS_CMD, PS 다.
 
+import { blocksCodexPr, cloudRecords } from "../../lib/cloud/records.ts"
 import { closeSync, openSync, readFileSync } from "node:fs"
 import { dirname } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -606,12 +607,14 @@ async function autoMergeStep(
     errors.add(board.error)
     return
   }
+  const clouds = cloudRecords(ctx.repo).filter((row) => row.codex && row.state !== "ended")
   const ready: Candidate[] = []
   // 머지 큐가 base 합치기 요청 한도로 보류한 HEAD(lib/queue/hook-update-limit.ts). 루프는 읽기만 한다
   const limits = readHookUpdateLimits(ctx.repo)
   const holds = readVerificationHolds(ctx.repo)
   const unread = readUnreadHolds(ctx.repo)
   for (const pr of mine) {
+    if (clouds.some((row) => blocksCodexPr(row, pr.branch, pr.number))) continue
     const target = targets.get(pr.branch)
     if (!target) continue
     if (ctx.skipPeerPr(pr.number, pr.branch)) continue

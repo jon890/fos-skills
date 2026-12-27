@@ -44,6 +44,8 @@ import {
 import { isBoardPriority } from "./priority.ts"
 import type { AutoRecord, Board, DeclineMarker, Item, Line, Nested, PrRow, StepCheck, Worker } from "./board.schema.ts"
 import { NOTE, absorbedIds, prNumbers, reflectedPrs } from "../../skills/orch/scripts/core/board.ts"
+import { mergedList, prStages } from "../../skills/orch/scripts/core/milestones.ts"
+import { withoutEvidence } from "../../skills/orch/scripts/core/evidence.ts"
 import { boardWorkerRows } from "../../skills/orch/scripts/core/board-workers.ts"
 import { featureStageLineHead, featureStageOfLine, nextStageLine, openFeatureStageLine, sameFeatureStage } from "../../skills/orch/scripts/core/feature-stages.ts"
 import { STEP, parseEventTag, stageTag, withEventTag } from "../../extensions/work-board/hooks/event-tags.js"
@@ -1026,7 +1028,11 @@ function warnMissingEvent(item: Item, id: string, number: number, text: string, 
   )
 }
 
-type ClearResult = { id: unknown; removed: number; progress: [number, number] | null; renumbered: { from: number; to: number; was: string; now: string }[] }
+export type ClearStepChange = { from: number; to: number; was: string; now: string }
+export type ClearResult = { id: string; removed: number; progress: [number, number] | null; renumbered: ClearStepChange[]; mergedPrs?: string[]; undoDropped?: true }
+export type ClearWaitChange = { id: string; step: ClearStepChange; removed?: { item: string; number: number } }
+type ClearNumbers = { remaining: Map<number, number>; removed: Set<number> }
+export type ClearDoneResult = { cleared: ClearResult[]; skipped: { id: string; reason: string }[]; waits?: ClearWaitChange[] }
 const NOTHING_DONE = "끝난 단계가 없다"
 
 // 끝난 단계를 지울 수 있는 항목인가. 명시 progress 가 있으면 그 값으로, 없으면 단계 줄로 본다
@@ -1046,8 +1052,61 @@ function remapStages(value: unknown, numbers: Map<number, number>): string | nul
   return pairs.length ? pairs.join(",") : null
 }
 
+function remapClearUndo(item: Item, numbers: Map<number, number>, removed: boolean): boolean {
+  const undo = autoRecord(item)
+  if (!undo?.after?.lines || !undo.before?.lines) return false
+  const remap = (lines: Nested["lines"]): Nested["lines"] | null => {
+    const next: Nested["lines"] = {}
+    for (const [key, line] of Object.entries(lines)) {
+      if (key.startsWith("rest:")) {
+        if (removed) return null
+        next[key] = line
+        continue
+      }
+      const to = numbers.get(Number(key))
+      if (to === undefined) return null
+      const text = (line as Partial<Line> | null)?.text
+      next[to] = typeof text === "string" ? { ...(line as Line), text: text.replace(/^(\s*)\d+/, `$1${to}`) } : line
+    }
+    return next
+  }
+  const before = remap(undo.before.lines)
+  const after = remap(undo.after.lines)
+  if (!before || !after) {
+    delete item["auto-undo"]
+    return true
+  }
+  item["auto-undo"] = { ...undo, before: { ...undo.before, lines: before }, after: { ...undo.after, lines: after } }
+  return false
+}
+
+// 지울 완료 줄이 갖고 있던 머지 근거를 merged-pr 에 남긴다. 배포나 릴리스만 가리키는 줄,
+// 글의 근거 괄호에 나온 PR, 여러 PR 중 어느 것인지 모르는 마일스톤은 옮기지 않는다.
+function compactedMergePrs(item: Item, steps: Step[]): string[] {
+  const groups = new Set([...prNumbers(item.pr), ...boardWorkerRows(item).flatMap((row) => [...prNumbers(row.pr)])])
+  const known = prNumbers(item["merged-pr"])
+  const undone = prNumbers(item["auto-undone"])
+  const prs = new Set<string>()
+  for (const step of steps.filter((one) => one.done)) {
+    const tag = parseEventTag(step.text)
+    if (tag) {
+      if (tag.event === "merge") prs.add(tag.pr)
+      continue
+    }
+    const explicit = [...withoutEvidence(step.text).matchAll(/#([1-9]\d*)(?![0-9A-Za-z])/g)].map((match) => match[1])
+    const candidates = [...groups].filter((pr) => prStages(item, pr)?.merge === step.number)
+    if (stageTag(step.text) === "merge" || candidates.length) {
+      const linked = explicit.length ? explicit.filter((pr) => candidates.includes(pr)) : candidates
+      if (linked.length === 1) prs.add(linked[0])
+    } else {
+      for (const pr of explicit) if (known.has(pr)) prs.add(pr)
+    }
+  }
+  return [...prs].filter((pr) => !undone.has(pr))
+}
+
 // 항목 하나의 끝난 단계를 지우고 남은 단계를 1번부터 다시 매긴다. 건너뛰면 그 이유를 돌려준다
-function clearDone(item: Item): ClearResult | string {
+function clearDone(item: Item, mappings: Map<string, ClearNumbers>): ClearResult | string {
   if (item.status === "done") return "done 항목이다. 항목을 지우려면 del 을 쓴다"
   if (hasPrRows(item)) return "PR 줄이 있는 항목은 끝난 단계를 지우지 않는다"
   const progress = progressOf(item)
@@ -1060,13 +1119,17 @@ function clearDone(item: Item): ClearResult | string {
   })
   if (new Set(steps.map((step) => step[0])).size !== steps.length) return "같은 번호 단계가 둘 이상이라 새 번호를 정하지 못한다"
   const numbers = new Map<number, number>()
+  const removedNumbers = new Set<number>()
   const renumbered: ClearResult["renumbered"] = []
+  const mergedPrs = compactedMergePrs(item, stepsOf(item).steps)
   let removed = 0
+  let undoDropped = false
   if (source !== null) {
     const kept: Line[] = []
     for (const line of lines) {
       const step = parseStep(line)
       if (step && line.done) {
+        removedNumbers.add(step[0])
         removed++
         continue
       }
@@ -1078,6 +1141,10 @@ function clearDone(item: Item): ClearResult | string {
         kept.push({ text: now, done: false })
       } else kept.push(line)
     }
+    mappings.set(item.id, { remaining: numbers, removed: removedNumbers })
+    for (const pr of mergedPrs) item["merged-pr"] = mergedList(item["merged-pr"], pr)
+    // 지운 줄까지 필요한 되돌리기 기록은 사본에 남긴다.
+    undoDropped = remapClearUndo(item, numbers, removedNumbers.size > 0)
     item[source] = kept
     if ("checks" in item)
       setChecks(
@@ -1122,7 +1189,63 @@ function clearDone(item: Item): ClearResult | string {
     // 명시 진행률이 앞서므로 지운 수도 그 값의 끝낸 수로 알린다
     removed = progress[0]
   }
-  return { id: item.id, removed, progress: progressOf(item), renumbered }
+  return { id: item.id, removed, progress: progressOf(item), renumbered, ...(mergedPrs.length ? { mergedPrs } : {}), ...(undoDropped ? { undoDropped: true } : {}) }
+}
+
+// 번호만 있는 조건은 같은 항목, 앞에 항목 id 가 있으면 그 항목의 옛 번호다.
+// 참조 대상이 지워진 조건은 사람이 확인할 때까지 대기로 남기되 새 번호의 단계로 해석되지 않게 한다.
+function waitReferenceChange(text: string, id: string, mappings: Map<string, ClearNumbers>) {
+  const mark = parseStepMark(text)
+  if (mark?.mark !== "wait") return null
+  const match = /^(?:(\S+)\s+)?([1-9]\d*)(\s*번(?:\s+.+)?)$/.exec(mark.condition ?? "")
+  if (!match) return null
+  const [, ref, n, suffix] = match
+  const item = ref ?? id
+  const map = mappings.get(item)
+  const number = Number(n)
+  const to = map?.remaining.get(number)
+  const removed = map?.removed.has(number) ? { item, number } : undefined
+  if (!removed && (to === undefined || to === number)) return null
+  const condition = removed ? `정리된 단계 ${item} ${n}${suffix}` : `${ref ? ref + " " : ""}${to}${suffix}`
+  const now = withStepMark(text, "wait", condition)
+  return now === null ? null : { now, removed, number: mark.number }
+}
+
+function remapWaits(board: Board, mappings: Map<string, ClearNumbers>, cleared: ClearResult[]): ClearWaitChange[] {
+  const waits: ClearWaitChange[] = []
+  const changed = new Map(cleared.map((row) => [row.id, new Map(row.renumbered.map((step) => [step.to, step]))]))
+  for (const item of board.items) {
+    if (item.status === "done") continue
+    const [source, lines] = stepSource(item)
+    if (source === null) continue
+    for (const line of lines) {
+      const change = line.done ? null : waitReferenceChange(line.text, item.id, mappings)
+      if (!change) continue
+      const { now, removed, number } = change
+      const moved = changed.get(item.id)?.get(number)
+      const step = { from: moved?.from ?? number, to: number, was: moved?.was ?? line.text, now }
+      waits.push({ id: item.id, step, ...(removed ? { removed } : {}) })
+      if (moved) moved.now = now
+      const check = checksOf(item).find((one) => one.step === number)
+      if (check?.body === line.text.replace(/^\s*\d+[.)]?\s*/, "")) {
+        setChecks(
+          item,
+          checksOf(item).map((one) => (one.step === number ? { ...one, body: now.replace(/^\s*\d+[.)]?\s*/, "") } : one)),
+        )
+      }
+      line.text = now
+    }
+    item[source] = lines
+    const undo = autoRecord(item)
+    for (const saved of [undo?.before?.lines, undo?.after?.lines]) {
+      for (const [key, line] of Object.entries(saved ?? {})) {
+        const text = (line as Partial<Line> | null)?.text
+        const change = typeof text === "string" ? waitReferenceChange(text, item.id, mappings) : null
+        if (saved && change) saved[key] = { ...(line as Line), text: change.now }
+      }
+    }
+  }
+  return waits
 }
 
 // === 자동 반영 기록(머리 주석의 「자동 반영 기록」) ===
@@ -1420,9 +1543,10 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
       targets = [item]
     }
     const cleared: ClearResult[] = []
-    const skipped: { id: unknown; reason: string }[] = []
+    const skipped: ClearDoneResult["skipped"] = []
+    const mappings = new Map<string, ClearNumbers>()
     for (const item of targets) {
-      const result = clearDone(item)
+      const result = clearDone(item, mappings)
       if (typeof result !== "string") cleared.push(result)
       // 묶음은 끝난 단계가 있는데 건너뛴 항목만 알린다. 지울 것이 없는 항목까지 알리면 출력이 보드 전체가 된다
       else if (!a.all || result !== NOTHING_DONE) skipped.push({ id: item.id, reason: result })
@@ -1433,7 +1557,8 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
         if (item && item.status !== "done" && clearable(item)) skipped.push({ id, reason: "열린 단계 승인이 있다" })
       }
     if (!cleared.length) return new Unchanged({ cleared, skipped })
-    return { cleared, skipped }
+    const waits = remapWaits(board, mappings, cleared)
+    return { cleared, skipped, ...(waits.length ? { waits } : {}) } satisfies ClearDoneResult
   }
   if (!a.id) throw new Refused("id 가 필요하다")
   const id = a.id

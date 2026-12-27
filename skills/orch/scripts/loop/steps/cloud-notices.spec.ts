@@ -3835,3 +3835,78 @@ test("클라우드 기록이 없어지면 앞 틱에 남은 오류를 지워, �
   const { errors } = await run("all", [], [readOpenPrs, (ctx, state) => notifyClouds({ ...ctx, previous: { [key]: "앞 오류" } }, state)])
   assert.equal(errors[key], null)
 })
+
+test("Codex 인계와 늦은 결과는 한 번씩만 알리고 같은 브랜치의 PR을 추정하지 않는다", async () => {
+  seed({ provider: "codex", base: "main", url: null, codex: { slug: "octo/app", start: HEADS[0], handoff: "기한 초과", remote: "미확인" } })
+  prs = [pr(3)]
+  await run()
+  await run()
+  edit((r) => Object.assign(r.codex, { late: true, result: "done", turnAt: 1, finishedAt: 2, head: HEADS[1] }))
+  await run()
+  await run()
+  assert.deepEqual(kinds(), ["CLOUD-HANDOFF", "CLOUD-LATE"])
+  assert.equal(record().pr, null)
+  assert.equal(resent.length, 0)
+})
+
+for (const quota of [false, true]) {
+  const reason = quota ? "리뷰 계정의 사용 한도로만 실패했다" : "취소된 체크만 있다"
+  test("새 Codex PR에서 " + reason + "는 안내를 한 번 보내고 같은 커밋의 실제 실패도 알린다", async () => {
+    opened({
+      provider: "codex",
+      base: "main",
+      url: null,
+      prBy: "mark",
+      notified: { start: true },
+      codex: { slug: "octo/app", start: HEADS[1], turnAt: 1, finishedAt: 2, result: "done", head: HEADS[0] },
+    })
+    const review = { ...check("FAILURE", "claude-review"), detailsUrl: "https://github.com/octo/app/actions/runs/9/job/7001" }
+    if (quota) github = { requiredChecks: { main: ["test", "claude-review"] }, checkRuns: { 7001: { output: { title: "Review", summary: "You've hit your weekly limit · resets 6am" } } } }
+    prs = quota ? [pr(3, { statusCheckRollup: [check("SUCCESS"), review] })] : failing(HEADS[0], "CANCELLED")
+    await relayRun()
+    await relayRun()
+    assert.deepEqual(kinds(), ["CLOUD-PR-CI"])
+    assert.ok(sent[0].body.includes(reason))
+    assert.ok(sent[0].body.includes("https://github.com/octo/app/pull/3"))
+    assert.equal(record().notified.ci, true)
+    assert.equal(record().codex.ciHead, undefined)
+    prs = quota ? [pr(3, { statusCheckRollup: [check("FAILURE"), review] })] : failing(HEADS[0])
+    await relayRun()
+    await relayRun()
+    assert.deepEqual(kinds(), ["CLOUD-PR-CI", "CLOUD-PR-CI"])
+    assert.equal(record().codex.ciHead, HEADS[0])
+  })
+}
+
+test("Codex에서 취소와 리뷰 한도만 있는 실패는 건너뛰고 같은 커밋의 실제 실패를 알린다", async () => {
+  opened({ provider: "codex", base: "main", url: null, prBy: "mark", codex: { slug: "octo/app", start: HEADS[1], turnAt: 1, finishedAt: 2, result: "done", head: HEADS[0] } })
+  prs = failing(HEADS[0], "CANCELLED")
+  await relayRun()
+  assert.equal(record().codex.ciHead, undefined)
+  const review = { ...check("FAILURE", "claude-review"), detailsUrl: "https://github.com/octo/app/actions/runs/9/job/7001" }
+  github = { requiredChecks: { main: ["test", "claude-review"] }, checkRuns: { 7001: { output: { title: "Review", summary: "You've hit your weekly limit · resets 6am" } } } }
+  prs = [pr(3, { statusCheckRollup: [check("SUCCESS"), review] })]
+  await relayRun()
+  assert.equal(record().codex.ciHead, undefined)
+  assert.ok(!kinds().includes("CLOUD-PR-CI"))
+  prs = [pr(3, { statusCheckRollup: [check("FAILURE"), review] })]
+  await relayRun()
+  assert.equal(record().codex.ciHead, HEADS[0])
+  assert.deepEqual(record().ci?.checks, ["test"])
+  assert.equal(kinds().filter((kind) => kind === "CLOUD-PR-CI").length, 1)
+})
+
+test("Codex CI 실패와 충돌은 같은 커밋에서 한 번만 알리고 새 리뷰는 구분한다", async () => {
+  opened({ provider: "codex", base: "main", url: null, prBy: "mark", codex: { slug: "octo/app", start: HEADS[1], turnAt: 1, finishedAt: 2, result: "done", head: HEADS[0] } })
+  prs = failing(HEADS[0])
+  clash = ["x"]
+  reviews(thread("one", OWNER))
+  await relayRun()
+  await relayRun()
+  reviews(thread("two", OWNER))
+  await relayRun()
+  assert.equal(kinds().filter((k) => k === "CLOUD-PR-CI").length, 1)
+  assert.equal(kinds().filter((k) => k === "CLOUD-CONFLICT").length, 1)
+  assert.equal(kinds().filter((k) => k === "CLOUD-REVIEW").length, 2)
+  assert.equal(resent.length, 0)
+})

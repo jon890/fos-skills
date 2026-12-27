@@ -1085,3 +1085,12 @@ test("다시 부르거나 다시 띄운 작업을 정리 때문에 미루면 그
     ["a", "b"].map((id) => [id, undefined, undefined, true, undefined, "other"]),
   )
 })
+
+test("맥의 한도로 에이전트를 바꾼 요청은 대기열에서 다시 등록해도 클라우드로 돌리지 않는다", async () => {
+  const asked = request("a", {}, ["cloud: true"])
+  await fill(row("a", { ...asked, cloud: { ...cloud, provider: "codex" } }))
+  await admit({ ...asked, cloudReturned: "맥 한도로 에이전트를 바꿨다" })
+  await admit({ ...asked, cloud: { ...cloud, provider: "codex" } })
+  assert.equal(waits()[0].cloudReturned, "맥 한도로 에이전트를 바꿨다")
+  assert.equal(waits()[0].cloud, undefined)
+})

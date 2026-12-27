@@ -235,7 +235,7 @@ import { allLaunches } from "../lib/launch/launched.ts"
 import { besideWarnings } from "../lib/launch/worker-spec-copy.ts"
 import { launchedChanges } from "../lib/launch/worker-changes.ts"
 import { launchHistory } from "../lib/launch/launch-history.ts"
-import { cloudEnabled, cloudOrderNotices, cloudSpecProblems, featureDocs } from "../lib/cloud/gate.ts"
+import { codexEnabled, cloudEnabled, cloudOrderNotices, cloudSpecProblems, featureDocs } from "../lib/cloud/gate.ts"
 import { CloudRecordsError, unfinishedClouds } from "../lib/cloud/records.ts"
 import { defaultBase, git } from "../lib/git.ts"
 import { apiTarget } from "../lib/github/gh.ts"
@@ -1523,7 +1523,7 @@ function lint(
     }
     if (document.format === "frontmatter" && document.meta.cloud && targets.has(spec.key) && !launched.has(spec.key)) {
       cloudOn ??= cloudEnabled(repo.root)
-      if (cloudOn) {
+      if (cloudOn && (document.meta.worker.agent !== "codex" || document.meta.cloud === "only" || codexEnabled(repo.root))) {
         errors.push(...cloudSpecProblems(document.meta, defaultBranch).map(({ path, text }) => draft(spec.name, document.line(path), "클라우드", text)))
         // 구현이 아닌 지시서는 위에서 막히고, 두 칸을 받지도 않는다
         const notice = document.meta.kind === "work" ? verificationChoiceNotice(document.meta) : null

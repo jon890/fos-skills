@@ -83,7 +83,7 @@ export const DEL: HelpDoc = {
 export const CLEAR_DONE: HelpDoc = {
   command: "orch board clear-done",
   purpose:
-    "끝난 단계 줄을 지우고 남은 단계를 1번부터 다시 매긴다. done 항목, 번호가 겹친 항목, PR 줄이 있는 기능 항목, 열린 단계 승인이 있는 항목은 고치지 않는다. 지우기 전 파일은 <보드>.bak 에 남는다.",
+    "끝난 단계 줄을 지우고 남은 단계를 1번부터 다시 매긴다. 바뀐 번호와 그 번호를 기다리는 단계를 맞춘다. 기다리던 단계가 지워지면 대기 표시를 남기고 알린다. 남은 단계나 단계를 확인할 수 없는 승인 카드가 있으면 해당 항목을 건너뛴다. done 항목, 번호가 겹친 항목, PR 줄이 있는 기능 항목도 건너뛴다. 지우기 전 보드는 <보드>.bak 에 남는다.",
   args: "<항목> | --all [옵션]",
   options: [["--all", "done 이 아닌 모든 항목"], ...COMMON],
   exit: EXIT,

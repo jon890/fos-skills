@@ -7,7 +7,7 @@ import { homedir } from "node:os"
 import { dirname, isAbsolute, join, resolve, sep } from "node:path"
 import { BOARD_FILE, LEGACY_BOARD_FILES, defaultBoardPath } from "../../../../../modules/work-board/path.ts"
 import type { BoardOp } from "../../../../../modules/work-board/ops.ts"
-import { transact, type PurePlan, type TxResult } from "../../../../../modules/work-board/store.ts"
+import { transact, type PurePlan, type TxOptions, type TxResult } from "../../../../../modules/work-board/store.ts"
 import { ConfigError, loadConfig } from "../config.ts"
 import { real } from "../fs.ts"
 import { mainCheckout } from "../git.ts"
@@ -23,7 +23,7 @@ export type BoardWrite = { result: TxResult; code: number; stdout: string; stder
 // 운영 코드는 이 값을 두지 않는다
 export const boardWriteSeam: { before?: (file: string, plan: BoardOp[] | PurePlan) => TxResult | void } = {}
 
-export function writeBoard(file: string, plan: BoardOp[] | PurePlan, opts: { waitMs?: number } = {}): BoardWrite {
+export function writeBoard(file: string, plan: BoardOp[] | PurePlan, opts: Pick<TxOptions, "waitMs" | "beforeSave"> = {}): BoardWrite {
   const injected = boardWriteSeam.before?.(file, plan)
   if (injected) return { result: injected, ...boardText(injected) }
   const given = process.env.BOARD_LOCK_WAIT_MS
@@ -31,7 +31,7 @@ export function writeBoard(file: string, plan: BoardOp[] | PurePlan, opts: { wai
   let result: TxResult
   // 보드 파일이 깨졌거나 읽지 못하는 예외는 CLI 처럼 「board.ts: <이유>」 거절 글과 종료 코드 1 로 돌려준다
   try {
-    result = transact(file, Array.isArray(plan) ? () => plan : plan, { waitMs })
+    result = transact(file, Array.isArray(plan) ? () => plan : plan, { waitMs, beforeSave: opts.beforeSave })
   } catch (e) {
     result = { ok: false, refusal: { kind: "invalid", message: `board.ts: ${(e as Error).message}` }, warnings: [] }
   }

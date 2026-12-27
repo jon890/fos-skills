@@ -12,6 +12,7 @@
 //     메인이 끝낸 기록은 보드를 건드리지 않는다. 같은 항목과 지시서 브랜치로 더 늦게 시작한 작업이 있으면 보드 줄이 그 작업의 것이라 쓰지 않고 한 번 알린다(heldBoard).
 //     본문의 세션 주소는 번호와 근거를 적은 뒤에 지우고, 지우지 못했으면 다음 틱에 다시 지운다.
 //     담당 저장소의 작업은 cloud-covered.ts 가 linkCloudPrs 에 그 저장소의 PR 목록을 주어 돈다. cloudFirst 는 이 저장소의 번호만 담는다.
+import { reconcileCodex } from "../../lib/cloud/codex-pr.ts"
 import { existsSync } from "node:fs"
 import { find, PR_LIST, sameItem, type BoardOp, type Item } from "../../../../../modules/work-board/ops.ts"
 import { rowsOfPr, samePr } from "../../../../../modules/work-board/pr-rows.ts"
@@ -214,10 +215,18 @@ export async function linkCloudPrs(repo: string, rows: CloudRecord[], mine: OwnP
   // 실패가 아니라 한 번 알리고 끝나는 일
   const told: string[] = []
   for (const given of rows) {
+    if (given.codex && given.state === "running" && !given.codex.handoff) {
+      try {
+        reconcileCodex(repo, given.id)
+      } catch {
+        failed.push("Codex 작업 " + given.id + " 처리 실패")
+        continue
+      }
+    }
     // rows 를 읽은 뒤에 settleBodies 가 번호를 바꿨을 수 있다
     const row = cloudRecords(repo).find((entry) => entry.id === given.id)
     if (!row) continue
-    const pr = row.pr === null ? cloudPrOf(row, mine) : mine.find((one) => one.number === row.pr)
+    const pr = row.codex ? undefined : row.pr === null ? cloudPrOf(row, mine) : mine.find((one) => one.number === row.pr)
     if (pr) {
       const actual = row.actual ?? actualOf(pr.body)
       if (row.pr === null || row.branch !== pr.branch || (actual && !row.actual)) {

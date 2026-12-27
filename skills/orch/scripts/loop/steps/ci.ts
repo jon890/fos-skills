@@ -298,7 +298,8 @@ async function watchCi(
         // 맥이 이어받았는지 모르면 아래에서 메인에게만 알린다. 다음 틱에 클라우드 알림이 다시 본다
         const unsure = tree?.ok === false
         if (tree?.ok && !tree.found) {
-          log(`CI-FAILED #${pr.number} 클라우드 작업의 PR 이라 그 세션에 보낸다`)
+          const codex = cloudRecords(ctx.repo).some((row) => row.pr === pr.number && row.codex)
+          log(`CI-FAILED #${pr.number} ${codex ? "Codex 작업이라 코디네이터에게 알린다" : "클라우드 작업의 PR 이라 그 세션에 보낸다"}`)
           await fireCi("ci-failed", ctx, pr, judged.checks, names.names, primaryRun(lookup))
           continue
         }

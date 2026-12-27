@@ -99,7 +99,7 @@ type Sent = keyof CloudRecord["notified"]
 const ciText = (ci: CloudCi | null) =>
   ci === null ? "CI 결과 모름" : ci.state === "passed" ? "CI 통과" : ci.state === "failed" ? `CI 실패(${ci.checks.join(", ") || "체크 이름 모름"})` : "CI 가 끝나기 전에 닫힘"
 
-const sessionText = (row: CloudRecord) => `세션: ${row.url ?? `주소 모름(${row.note ?? "이유 모름"}). 웹 목록에서 orch-${row.id} 를 찾는다`}`
+const sessionText = (row: CloudRecord) => (row.codex ? "Codex 클라우드" : `세션: ${row.url ?? `주소 모름(${row.note ?? "이유 모름"}). 웹 목록에서 orch-${row.id} 를 찾는다`}`)
 const modelText = (model: string, effort: string | null) => `${model}${effort ? ` ${effort}` : ""}`
 
 // 작업을 볼 저장소와 알림을 받을 Run. kind 가 fast 면 다른 단계가 기준 브랜치를 받지 않는 틱이라 이 단계가 받는다
@@ -112,7 +112,7 @@ export type SendCloud = (kind: string, pr: number | null, row: CloudRecord, text
 export const sendToRun =
   (repo: string): SendCloud =>
   (kind, pr, row, text, run) =>
-    sendNotice(kind, pr, `${row.id} ${row.title}\n${text}`, run, repo)
+    sendNotice(kind, pr, `${row.id} ${row.codex ? "Codex" : row.title}\n${text}`, run, repo)
 
 export async function notifyClouds(ctx: StepContext, state: StepState): Promise<StepResult> {
   const { report, errors } = reporter(ctx)
@@ -216,13 +216,32 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
     if (!entry || entry.head !== pr.head) return
     if (entry.state === "passed" && !stale) solved(repo, row, "ci")
     if (row.notified.ci && entry.state !== "failed") return
-    const checks = entry.state === "failed" && !stale ? ciState(pr.rollup, state.ciNames?.get(pr.number) ?? [], pr.head, ctx.allowNoChecks).checks.filter(failedCheck) : []
+    let checks = entry.state === "failed" && !stale ? ciState(pr.rollup, state.ciNames?.get(pr.number) ?? [], pr.head, ctx.allowNoChecks).checks.filter(failedCheck) : []
+    if (row.codex && entry.state === "failed") {
+      if (stale || row.codex.ciHead === pr.head) return
+      const { failed, fixable } = fixableChecks(ctx, pr, checks)
+      if (!fixable.length) {
+        if (!row.notified.ci) {
+          const reason = failed.length ? "리뷰 계정의 사용 한도로만 실패했다" : "취소된 체크만 있다"
+          send(row, "ci", "CLOUD-PR-CI", `Codex PR #${pr.number}에 고칠 CI 실패가 없다. ${reason}.\n${pr.url}`, pr.number)
+        }
+        return
+      }
+      checks = fixable
+    }
     const ci: CloudCi = stale ? { state: entry.state, checks: saved?.state === entry.state ? saved.checks : [] } : { state: entry.state, checks: checks.map((check) => check.name), head: pr.head }
     // 옮겨 쓴 실패에 이번 틱의 체크를 섞지 않는다. 옛 기록에 같은 상태가 있으면 그 체크 목록도 보존한다
     if ((!stale || (!saved && row.ci?.state !== ci.state)) && JSON.stringify(ci) !== JSON.stringify(row.ci)) updateCloudRecord(repo, row.id, (own) => void (own.ci = ci))
     const mode = pr.draft ? "draft" : "open"
     const tellFailure = (relayed: Relayed, detail = "") => {
       if (ciNotice(row, pr.number, pr.url, ci, mode, firstText(relayed) + detail) && relayed.state === "sent" && relayed.problem.outcome === "failed") setProblem(repo, row, "ci", { reported: true })
+    }
+    if (row.codex && ci.state === "failed") {
+      if (send(row, "ci", "CLOUD-PR-CI", `Codex PR #${pr.number} CI 실패. 맥에서 확인한다`, pr.number))
+        updateCloudRecord(repo, row.id, (r) => {
+          r.codex!.ciHead = pr.head
+        })
+      return
     }
     if (ci.state === "failed") {
       if (stale) {
@@ -562,11 +581,22 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
   try {
     const rows = cloudRecords(repo)
     if (rows.length === 0) return null
-    pickCandidates(rows)
+    pickCandidates(rows.filter((row) => !row.codex))
     const missing: CloudRecord[] = []
     for (const row of rows) {
       if (row.failure !== null && !row.notified.failed) send(row, "failed", "CLOUD-START-FAILED", `클라우드에서 시작하지 못해 맥의 대기 목록으로 되돌렸다: ${row.failure}`)
       if (row.state === "ended" || row.state === "starting") continue
+      if (row.codex) {
+        const c = row.codex
+        if (c.handoff) {
+          if (!row.notified.handoff && !send(row, "handoff", "CLOUD-HANDOFF", `Codex ${c.handoff}. 원격 브랜치 ${c.remote}. 맥에서 확인한다`)) continue
+          if (c.late && !row.notified.late) send(row, "late", "CLOUD-LATE", `인계 뒤 Codex 결과가 도착했다(${c.result}). PR은 만들지 않았다`)
+        } else {
+          if (c.turnAt !== undefined && !row.notified.start) send(row, "start", "CLOUD-STARTED", "Codex 실행을 확인했다")
+          if (row.state === "pr-open") tracked(row)
+        }
+        continue
+      }
       if (!row.notified.start) send(row, "start", "CLOUD-STARTED", `${modelText(row.model, row.effort)} 로 시작했다. ${row.url ? `세션: ${row.url}` : `세션 주소 모름(${row.note ?? "이유 모름"})`}`)
       if (row.state === "pr-open") tracked(row)
       else if (!state.prs.ok) continue
@@ -802,12 +832,16 @@ function firstText(relayed: Relayed): string {
 
 const HOW_TO_FIX = "고친 뒤 검사를 돌리고 같은 브랜치에 push 한다. 이미 push 한 커밋은 rebase 하거나 강제로 push 하지 않는다. 이미 고쳤으면 다시 하지 않는다."
 
-function ciFix(place: CloudPlace, pr: OwnPr, checks: CiCheck[]): Fix {
+function fixableChecks(place: CloudPlace, pr: OwnPr, checks: CiCheck[]) {
   // 밀린 취소도 여기 들 수 있어 취소는 고칠 실패로 보내지 않는다
   const failed = checks.filter((check) => !cancelledOnly([check]))
-  if (failed.length === 0) return { why: "취소된 체크만 있다" }
   const quota = reviewQuotaOf(place, pr, failed).names
-  const fixable = failed.filter((check) => !quota.includes(check.name))
+  return { failed, fixable: failed.filter((check) => !quota.includes(check.name)) }
+}
+
+function ciFix(place: CloudPlace, pr: OwnPr, checks: CiCheck[]): Fix {
+  const { failed, fixable } = fixableChecks(place, pr, checks)
+  if (failed.length === 0) return { why: "취소된 체크만 있다" }
   if (fixable.length === 0) return { why: "리뷰 계정의 사용 한도로만 실패했다" }
   try {
     if (outside().baseWorkflowFailed(place.repo, pr.host, pr.slug, pr.base, fixable)) return { why: `${pr.base} 에서도 같은 워크플로가 실패한다` }
@@ -911,6 +945,31 @@ export function relayOpenProblems(place: CloudPlace, mine: OwnPr[], facts: OpenF
   for (const row of cloudRecords(place.repo)) {
     const pr = row.state === "pr-open" ? mine.find((one) => one.number === row.pr) : undefined
     if (!pr) continue
+    if (row.codex) {
+      if (!look(row)) continue
+      const c = row.codex
+      if (c.conflictHead !== pr.head && facts.conflict(pr)?.length && notify("CLOUD-CONFLICT", pr, row, "Codex PR 충돌을 맥에서 확인한다"))
+        updateCloudRecord(place.repo, row.id, (r) => {
+          r.codex!.conflictHead = pr.head
+        })
+      if (facts.threads(pr) === 0) continue
+      const snapshot = loadBotReviewSnapshot(place.repo, { host: pr.host, slug: pr.slug, number: String(pr.number) }, pr.head)
+      if (!snapshot.ok) {
+        facts.unread("Codex PR 리뷰를 읽지 못했다")
+        continue
+      }
+      const seen = c.reviewHead === pr.head ? (c.reviews ?? []) : []
+      const added = snapshot.data.reviewThreads
+        .filter((t) => !t.isResolved)
+        .flatMap((t) => t.comments.nodes[0]?.id ?? [])
+        .filter((id) => !seen.includes(id))
+      if (added.length && notify("CLOUD-REVIEW", pr, row, "Codex PR의 새 리뷰를 맥에서 확인한다"))
+        updateCloudRecord(place.repo, row.id, (r) => {
+          r.codex!.reviewHead = pr.head
+          r.codex!.reviews = [...seen, ...added]
+        })
+      continue
+    }
     // 맥이 이어받았는지 모르면 보내지 않는다. 틱마다 같은 이유를 내야 오류 알림이 되풀이되지 않는다
     const tree = branchWorktree(place.repo, pr.branch)
     if (!tree.ok) {

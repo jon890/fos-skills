@@ -31,7 +31,7 @@ export function mergeTagsComplete(tagged: BoardEventReference[]): boolean {
 }
 
 export function unmatchedMerge(item: Record<string, unknown>, steps: BoardStep[], pr: string, tagged: BoardEventReference[] = []): boolean {
-  if (item.status === "done" || steps.every((step) => step.done)) return false
+  if (item.status === "done" || prNumbers(item["merged-pr"]).has(pr) || steps.every((step) => step.done)) return false
   if (tagged.length > 0) return !mergeTagsComplete(tagged) && !tagged.some((step) => step.pr === pr)
   const stages = stagesOf(item)
   if (stages) return !steps.some((step) => step.number === stages.pr || step.number === stages.merge)

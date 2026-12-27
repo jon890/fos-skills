@@ -4,6 +4,8 @@
 // 잠금 안에서 읽고, 보내고, 쓴다. 그 보드의 기록이 아직 없으면 저장소의 옛 기록(state/step-ready.json)에서 이어받는다.
 // 보드 파일이 없어진 기록은 쓸 때 지운다.
 import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs"
+import type { ClearWaitChange } from "../../../../../modules/work-board/ops.ts"
+import { hideEventTag } from "../../../../../extensions/work-board/hooks/event-tags.js"
 import { dirname, join, resolve } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { withFileLock } from "../../../../../modules/file-lock.ts"
@@ -133,7 +135,7 @@ export function readBoardNotices(file: string): Record<string, Notices> {
 }
 
 // 보드의 앞 기록을 받아 새 기록을 내는 일을 잠금 안에서 돌린다. 같은 보드를 보는 다른 루프는 기다렸다가 이 기록을 본다
-export function withBoardNotices(repo: string, board: string, work: (previous: Notices) => Notices): void {
+export function withBoardNotices(repo: string, board: string, work: (previous: Notices) => Notices, useLegacy = true): void {
   const file = readyFile()
   mkdirSync(dirname(file), { recursive: true })
   const key = boardKey(board)
@@ -141,7 +143,7 @@ export function withBoardNotices(repo: string, board: string, work: (previous: N
     file,
     () => {
       const boards = readBoardNotices(file)
-      const records = work(boards[key] ?? readLegacyNotices(repo))
+      const records = work(boards[key] ?? (useLegacy ? readLegacyNotices(repo) : {}))
       const kept = Object.fromEntries(
         Object.entries(boards)
           .filter(([one]) => one !== key && existsSync(one))
@@ -150,5 +152,22 @@ export function withBoardNotices(repo: string, board: string, work: (previous: N
       writeFileAtomic(file, JSON.stringify({ boards: { ...kept, [key]: { notices: records } } } satisfies StepReadyRecords) + "\n")
     },
     { waitMs: 15_000, staleMs: 10 * 60_000 },
+  )
+}
+
+export function remapReadyNotices(repo: string, board: string, changes: readonly ClearWaitChange[], useLegacy: boolean): void {
+  if (!changes.length || (!existsSync(readyFile()) && !(useLegacy && legacyFile(repo).read(existsSync)))) return
+  withBoardNotices(
+    repo,
+    board,
+    (previous) => {
+      const next = { ...previous }
+      for (const { id, step } of changes) {
+        const notice = previous[id]
+        if (notice?.step === hideEventTag(step.was)) next[id] = { ...notice, step: hideEventTag(step.now) }
+      }
+      return next
+    },
+    useLegacy,
   )
 }
