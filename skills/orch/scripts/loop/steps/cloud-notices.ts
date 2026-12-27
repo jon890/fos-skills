@@ -216,7 +216,12 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
     if (!entry || entry.head !== pr.head) return
     if (entry.state === "passed" && !stale) solved(repo, row, "ci")
     if (row.notified.ci && entry.state !== "failed") return
-    const checks = entry.state === "failed" && !stale ? ciState(pr.rollup, state.ciNames?.get(pr.number) ?? [], pr.head, ctx.allowNoChecks).checks.filter(failedCheck) : []
+    let checks = entry.state === "failed" && !stale ? ciState(pr.rollup, state.ciNames?.get(pr.number) ?? [], pr.head, ctx.allowNoChecks).checks.filter(failedCheck) : []
+    if (row.codex && entry.state === "failed") {
+      if (stale || row.codex.ciHead === pr.head) return
+      checks = fixableChecks(ctx, pr, checks).fixable
+      if (!checks.length) return
+    }
     const ci: CloudCi = stale ? { state: entry.state, checks: saved?.state === entry.state ? saved.checks : [] } : { state: entry.state, checks: checks.map((check) => check.name), head: pr.head }
     // 옮겨 쓴 실패에 이번 틱의 체크를 섞지 않는다. 옛 기록에 같은 상태가 있으면 그 체크 목록도 보존한다
     if ((!stale || (!saved && row.ci?.state !== ci.state)) && JSON.stringify(ci) !== JSON.stringify(row.ci)) updateCloudRecord(repo, row.id, (own) => void (own.ci = ci))
@@ -225,7 +230,6 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
       if (ciNotice(row, pr.number, pr.url, ci, mode, firstText(relayed) + detail) && relayed.state === "sent" && relayed.problem.outcome === "failed") setProblem(repo, row, "ci", { reported: true })
     }
     if (row.codex && ci.state === "failed") {
-      if (stale || row.codex.ciHead === pr.head) return
       if (send(row, "ci", "CLOUD-PR-CI", `Codex PR #${pr.number} CI 실패. 맥에서 확인한다`, pr.number))
         updateCloudRecord(repo, row.id, (r) => {
           r.codex!.ciHead = pr.head
@@ -821,12 +825,16 @@ function firstText(relayed: Relayed): string {
 
 const HOW_TO_FIX = "고친 뒤 검사를 돌리고 같은 브랜치에 push 한다. 이미 push 한 커밋은 rebase 하거나 강제로 push 하지 않는다. 이미 고쳤으면 다시 하지 않는다."
 
-function ciFix(place: CloudPlace, pr: OwnPr, checks: CiCheck[]): Fix {
+function fixableChecks(place: CloudPlace, pr: OwnPr, checks: CiCheck[]) {
   // 밀린 취소도 여기 들 수 있어 취소는 고칠 실패로 보내지 않는다
   const failed = checks.filter((check) => !cancelledOnly([check]))
-  if (failed.length === 0) return { why: "취소된 체크만 있다" }
   const quota = reviewQuotaOf(place, pr, failed).names
-  const fixable = failed.filter((check) => !quota.includes(check.name))
+  return { failed, fixable: failed.filter((check) => !quota.includes(check.name)) }
+}
+
+function ciFix(place: CloudPlace, pr: OwnPr, checks: CiCheck[]): Fix {
+  const { failed, fixable } = fixableChecks(place, pr, checks)
+  if (failed.length === 0) return { why: "취소된 체크만 있다" }
   if (fixable.length === 0) return { why: "리뷰 계정의 사용 한도로만 실패했다" }
   try {
     if (outside().baseWorkflowFailed(place.repo, pr.host, pr.slug, pr.base, fixable)) return { why: `${pr.base} 에서도 같은 워크플로가 실패한다` }
