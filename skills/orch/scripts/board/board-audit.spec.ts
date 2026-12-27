@@ -91,7 +91,7 @@ describe("한 보드의 전체 출력", () => {
       await text(),
       `BOARD-AUDIT 사용자 2, 막힘 3, 진행 3, 고칠 것 4, 후보 2, 읽지 못함 0
 사용자가 할 것 2
-  plan "일 plan": (줄 1) 보관 기간을 정한다
+  plan "일 plan": L1 보관 기간을 정한다
   deploy "일 deploy": 1. [ask] 배포할지 묻는다
 막고 있는 것 3
   PR #7 머지 (열림, 항목 pay) <- alarm 1번, report 1번
@@ -109,11 +109,22 @@ describe("한 보드의 전체 출력", () => {
   후보 alarm 풀리지 않는 대기: 조건이 PR 머지, 시각, 등록한 사건이 아니라 저절로 풀리지 않는다: 2. [wait: 운영 팀 회신]
   후보 login 끝난 번호: 가리키는 이슈 #12 닫힘: 1. 이슈 #12 가 고쳐졌는지 다시 확인한다
 고칠 것은 확실한 것만이다. 다음: orch board audit --apply
-후보(끝난 번호). 다음: 일이 끝났으면 orch board step <항목> <번호> done, 할 일이 남았으면 text 로 글을 고친다. 번호 없는 줄은 orch board mark <항목> <줄>
+후보(끝난 번호). 다음: 일이 끝났으면 orch board step <항목> <번호> done, 할 일이 남았으면 text 로 글을 고친다. L3 처럼 적힌 줄은 orch board mark <항목> L3 으로 끝낸다
 후보(풀리지 않는 대기). 다음: 풀렸으면 orch board step <항목> <번호> done, 아니면 wait "<조건>" 으로 PR 머지, 시각, 사건을 적는다
 `,
     )
     assert.equal(readFileSync(file, "utf8"), before)
+  })
+
+  test("후보에 적힌 줄 이름을 mark 에 그대로 넣으면 같은 번호의 단계가 아니라 그 줄이 끝난다", async () => {
+    states["issue:12"] = "CLOSED"
+    save(item("login", "doing", ["중간 과정: 이슈 #12 원인 찾기", "1. 구현한다", "2. 배포한다"]))
+    const { stdout } = await call(where())
+    const name = /후보 login 끝난 번호: .*: (L\d+) 중간 과정/.exec(stdout)?.[1]
+    assert.equal(name, "L1", stdout)
+    const marked = await call(["mark", "login", name, ...where()], editMain)
+    assert.equal(marked.code, 0, marked.stderr)
+    assert.deepEqual(linesOf("login"), ["✓ 중간 과정: 이슈 #12 원인 찾기", "1. 구현한다", "2. 배포한다"])
   })
 
   test("--apply 는 확실한 것만 고치고, 다시 돌리면 바뀌는 것이 없다", async () => {

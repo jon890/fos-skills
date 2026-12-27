@@ -13,7 +13,7 @@
 //   줄이 하나도 없는 decide 항목은 제목이 질문이다. 답하면 done 으로 바꾸고, 머지되지 않은 PR 줄이 있으면 doing 으로 바꾼다
 //   줄을 주지 않으면 질문만 담은 항목(아래 questionOnly)은 끝나지 않은 줄 모두에 답한 것이다.
 //   작업 항목은 끝나지 않은 [ask] 줄이 하나뿐이거나 끝나지 않은 줄이 하나뿐일 때만 그 줄로 보고, 아니면 고를 줄을 내며 거절한다. 아직 하지 않은 할 일까지 끝내지 않으려는 것이다
-//   같은 답으로 끝낸 줄이 오늘 있으면 남은 한 줄도 고르지 않는다. 같은 명령을 다시 부른 것이면 남은 할 일이 끝난다
+//   오늘 답해서 끝낸 줄이 있으면 남은 한 줄도 저절로 고르지 않는다. 같은 명령을 다시 부르거나 답을 바꾸려던 것이면 남은 할 일이 끝난다. `참고:` 줄은 세지 않는다
 // 지우는 항목: 아침에 물을 것으로 만든 `night-decide-` 항목 가운데 상태가 decide 이고 작업이 붙지 않은 것(questionOnly)이다.
 //   `참고:` 줄은 질문이 아니라 남아 있어도 지운다. 그 밖의 항목은 줄만 끝낸다. 모든 줄이 끝난 decide 항목을 done 으로 바꾸는 것은 mark 동작의 규칙이다
 // 다시 부르기: 끝난 줄은 오늘 마지막으로 남은 답이 같으면 성공(already)이다. 이미 없는 항목은 오늘 남은 답이 모두 같아야 한다.
@@ -119,11 +119,16 @@ function answerItem(context: Context, { id, names }: Target): Outcome {
   // 그 글에 오늘 마지막으로 남은 답이 이번 답과 같은가. 답한 적이 없으면 undefined 다. 답을 바꿨다가 되돌린 경우에도 마지막 답이 기록에 남게 마지막 것만 본다
   const answeredSame = (text: string) => recorded.findLast(({ questions }) => `${SEPARATOR}${questions}${SEPARATOR}`.includes(`${SEPARATOR}${text}${SEPARATOR}`))?.same
   if (names.length === 0 && picked.length > 0 && !questionOnly(item)) {
+    // `참고:` 줄은 질문이 아니라 고를 줄에 넣지 않는다
+    const lines = picked.filter((row) => !NOTE_LINE.test(flatten(row.text)))
+    if (lines.length > 0) picked = lines
     const asks = picked.filter((row) => parseStepMark(row.text)?.mark === "ask")
     const choices = picked.map((row) => (row.name.startsWith("L") || rows.some((other) => other !== row && other.name === row.name) ? `L${row.mark} ${row.text}` : row.text)).join(" | ")
     if (asks.length === 1) picked = asks
     else if (picked.length > 1) return refuse(`작업 항목은 답할 줄을 고른다. 끝나지 않은 줄: ${choices}`)
-    else if (rows.some((row) => row.done && answeredSame(flatten(row.text)))) return refuse(`오늘 같은 답으로 끝낸 줄이 이미 있다. 남은 줄에도 답한 것이면 그 줄을 고른다: ${choices}`)
+    else if (rows.some((row) => row.done && answeredSame(flatten(row.text)) !== undefined)) {
+      return refuse(`오늘 이미 답한 줄이 있어 어느 줄의 답인지 알 수 없다. 남은 줄의 답이면 그 줄을 고른다: ${choices}. 앞의 답을 바꾸려면 orch board mark ${id} <줄> --undo 로 되돌리고 다시 답한다`)
+    }
   }
   const title = flatten(item.title) || id
   const ended = picked.filter((row) => row.done && !answeredSame(flatten(row.text)))
