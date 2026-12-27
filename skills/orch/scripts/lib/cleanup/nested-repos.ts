@@ -38,26 +38,28 @@ export function nestedRepos(worktree: string): NestedRepos {
   return { ok: true, found: found.sort() }
 }
 
-// 등록된 안쪽 워크트리와 서브모듈을 뺀 나머지가 있는지. 그 둘은 따로 보는 확인이 막는다
-export function nestedReposCheck(worktree: string): Check {
+// 등록된 안쪽 워크트리와 서브모듈을 뺀 나머지. 그 둘은 따로 보는 확인이 막는다. discard-ended.ts 도 부른다
+export function otherRepos(worktree: string): NestedRepos {
   const listed = nestedRepos(worktree)
-  if (!listed.ok) return unknown(listed.reason)
-  let found = listed.found
-  const failed = (why: string) => unknown(`안에 든 다른 git 저장소를 확인하지 못했다: ${oneLine(why)}`)
-  if (found.length) {
-    const trees = git(worktree, ["worktree", "list", "--porcelain"])
-    if (trees.code !== 0) return failed(trees.stderr)
-    const lines = trees.stdout.split("\n").filter((line) => line.startsWith("worktree "))
-    const registered = new Set(lines.map((line) => realPath(line.slice("worktree ".length))))
-    found = found.filter((rel) => !registered.has(realPath(join(worktree, rel))))
-  }
-  if (found.length) {
-    const staged = git(worktree, ["ls-files", "--stage", "-z"])
-    if (staged.code !== 0) return failed(staged.stderr)
-    const links = staged.stdout.split("\0").filter((row) => row.startsWith("160000 "))
-    const submodules = new Set(links.map((row) => row.slice(row.indexOf("\t") + 1)))
-    found = found.filter((rel) => !submodules.has(rel))
-  }
+  if (!listed.ok || !listed.found.length) return listed
+  const failed = (why: string): NestedRepos => ({ ok: false, reason: `안에 든 다른 git 저장소를 확인하지 못했다: ${oneLine(why)}` })
+  const trees = git(worktree, ["worktree", "list", "--porcelain"])
+  if (trees.code !== 0) return failed(trees.stderr)
+  const lines = trees.stdout.split("\n").filter((line) => line.startsWith("worktree "))
+  const registered = new Set(lines.map((line) => realPath(line.slice("worktree ".length))))
+  const found = listed.found.filter((rel) => !registered.has(realPath(join(worktree, rel))))
+  if (!found.length) return { ok: true, found }
+  const staged = git(worktree, ["ls-files", "--stage", "-z"])
+  if (staged.code !== 0) return failed(staged.stderr)
+  const links = staged.stdout.split("\0").filter((row) => row.startsWith("160000 "))
+  const submodules = new Set(links.map((row) => row.slice(row.indexOf("\t") + 1)))
+  return { ok: true, found: found.filter((rel) => !submodules.has(rel)) }
+}
+
+export function nestedReposCheck(worktree: string): Check {
+  const others = otherRepos(worktree)
+  if (!others.ok) return unknown(others.reason)
+  const { found } = others
   if (!found.length) return PASS
   return block(`안에 다른 git 저장소가 있다: ${found.slice(0, SHOWN).join(", ")}${found.length > SHOWN ? ` 외 ${found.length - SHOWN}개` : ""}`)
 }

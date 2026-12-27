@@ -48,7 +48,12 @@ describe("안에 든 다른 git 저장소 찾기", () => {
     plantRepo(join(tree, "node_modules", "@a", "b"))
     plantRepo(join(tree, "dist", "mine.git"), true)
     plantRepo(join(tree, "docs", ".git-보관"), true)
-    assert.deepEqual(found(), ["dist/mine.git", "docs/.git-보관", "node_modules/@a/b", "src"])
+    // 추적하는 파일이 있는 폴더 아래의 새 폴더와, 파일을 모두 지운 폴더
+    mkdirSync(join(tree, "pkg"))
+    writeFileSync(join(tree, "pkg", "a.ts"), "x")
+    plantRepo(join(tree, "pkg", "new"))
+    plantRepo(join(tree, "emptied"))
+    assert.deepEqual(found(), ["dist/mine.git", "docs/.git-보관", "emptied", "node_modules/@a/b", "pkg/new", "src"])
   })
 
   test(".git 이 파일이거나 링크여도 저장소다", () => {
