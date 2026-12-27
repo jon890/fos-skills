@@ -161,32 +161,48 @@ function evidenceLines(body: string, marker: string): string[] | null {
   const lines = body.replaceAll("\r\n", "\n").split("\n")
   let fence = "",
     start = -1
-  let inList = false
+  // 본문 시작 열은 목록 기호의 길이와 뒤따르는 공백에 따라 달라진다.
+  const columns = [0]
   for (const [i, line] of lines.entries()) {
+    if (!line.trim()) continue
+    const expanded = line.replace(/^[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)?/, (prefix) => {
+      let result = ""
+      for (const ch of prefix) result += ch === "\t" ? " ".repeat(4 - (result.length % 4)) : ch
+      return result
+    })
+    const indent = expanded.search(/\S/)
+    if (indent < columns.at(-1)!) fence = ""
+    while (columns.length > 1 && indent < columns.at(-1)!) columns.pop()
+    if (indent >= columns.at(-1)! + 4) {
+      lines[i] = ""
+      continue
+    }
     if (fence) {
       lines[i] = ""
       if (line.trim().startsWith(fence) && !line.trim().slice(fence.length).replaceAll(fence[0], "")) fence = ""
       continue
     }
-    // 목록 바깥에서 네 칸 또는 탭으로 시작하는 줄은 들여쓴 코드다.
-    const indented = /^(?: {4}| {0,3}\t)/.test(line)
-    if (!inList && indented) {
-      lines[i] = ""
-      continue
+    let content = expanded.slice(indent)
+    let listed = false
+    for (;;) {
+      const bullet = /^(?:[-*+]|\d+[.)])( +)/.exec(content)
+      if (!bullet) break
+      listed = true
+      const width = bullet[0].length - (bullet[1].length > 4 ? bullet[1].length - 1 : 0)
+      columns.push(expanded.length - content.length + width)
+      content = content.slice(width)
     }
-    if (!line.trim() || !/^\s/.test(line)) inList = false
-    if (/^\s*(?:[-*+]|\d+[.)])\s+/.test(line)) inList = true
-    const opening = /^ {0,3}(`{3,}|~{3,})/.exec(line)
+    const opening = /^(`{3,}|~{3,})/.exec(content)
     if (opening) {
       lines[i] = ""
       fence = opening[1]
       continue
     }
-    if (/^ {0,3}>/.test(line)) {
+    if (content.startsWith(">")) {
       lines[i] = ""
       continue
     }
-    if (marker === "<!-- orch-completion-checklist -->" && /^\s*(?:[-*+]|\d+[.)])\s+\[ \]/.test(line)) return null
+    if (marker === "<!-- orch-completion-checklist -->" && listed && content.startsWith("[ ]")) return null
     if (line.trimEnd() === marker) {
       if (start !== -1) return null
       start = i + 1

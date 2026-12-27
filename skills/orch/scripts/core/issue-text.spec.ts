@@ -22,8 +22,13 @@ import { problems } from "./config-schema.ts"
 test("최상위 완료 목록이 모두 체크됐을 때만 후보로 본다", () => {
   const list = "<!-- orch-completion-checklist -->\n- [x] 끝\n  - [X] 하위"
   assert.ok(completedChecklist(list))
-  assert.ok(completedChecklist(list + "\n\n    - [ ] 예시"))
-  assert.ok(completedChecklist(list + "\n\n\t- [ ] 예시"))
+  assert.equal(completedChecklist("- - [ ] 하위\n\n" + list), false)
+  assert.equal(completedChecklist(list + "\n\n- ```\n  예시\n- [ ] 남음"), false)
+  assert.ok(completedChecklist(list + "\n\n예시\n\n    - [ ] 예시"))
+  assert.ok(completedChecklist(list + "\n\n예시\n\n\t- [ ] 예시"))
+  assert.equal(completedChecklist(list + "\n\n    - [ ] 하위"), false)
+  assert.equal(completedChecklist("10. 배포 준비\n\n    - [ ] 운영 확인\n\n" + list), false)
+  assert.ok(completedChecklist("10. 배포 준비\n\n        - [ ] 예시\n\n" + list))
   assert.equal(completedChecklist("- 바깥 목록\n\t- [ ] 실제 작업\n\n" + list), false)
   assert.ok(completedChecklist(list + "\n\t- [x] 하위 작업"))
   assert.ok(completedChecklist("~~~\n- [ ] 예시\n~~~\n" + list + "\n\n> - [ ] 인용"))
