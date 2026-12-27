@@ -825,6 +825,15 @@ describe("워크트리 자리에 남은 폴더", () => {
     assert.deepEqual(readdirSync(join(trash, "worktree-residue")), ["verify-memory-pr1a"], "휴지통의 worktree-residue 아래로 옮겨야 한다")
   })
 
+  test("띄우기 기록을 읽지 못하면 폴더를 옮기지 않는다", async () => {
+    const path = residue("verify-unread", ["build/x"])
+    inWorld(() => recordLaunch(fx.repo, { dispatch: "ctx_v", terminal: null, worktree: path, run: null, spec: null }))
+    const file = breakLaunch("ctx_v")
+    const out = await runSweep(["--apply"])
+    exists(path, out)
+    has(out, file)
+  })
+
   test("dry-run 은 옮길 것만 내고 폴더를 남긴다", async () => {
     const path = residue("verify-login-tab", ["backend/.gradle/x"])
     const out = await runSweep()

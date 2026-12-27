@@ -45,7 +45,7 @@
 //     아래 「정리 대상」 가운데 유예 없이 지우는 것은 PR 이 MERGED 이고 worker 행이나 띄우기 기록이 있는 워크트리와 --remove-kept 로 지목한 것뿐이다.
 //     나머지는 끝난 worker 의 터미널을 닫고 dispatch 를 반납한 뒤 남기고, 주인 없는 것의 판정(orphans.ts)이 유예 뒤 지운다.
 //     지시서도 그대로 두어 `cleanup.specs_days` 의 기한을 따른다
-//     읽지 못한 띄우기 기록이 하나라도 있으면(lib/cleanup/owner-records.ts) 살아 있는 worker 가 있는지 몰라 --remove-kept 로 지목한 것만 지운다. 리뷰와 검증 워크트리, 남은 폴더도 같다.
+//     읽지 못한 띄우기 기록이 하나라도 있으면(lib/cleanup/owner-records.ts) 살아 있는 worker 가 있는지 몰라 지우지 않는다. --remove-kept 로 지목한 것, 리뷰와 검증 워크트리, 남은 폴더도 같다.
 //
 // 정리 대상 (브랜치마다):
 //     - 그 브랜치의 PR 이 MERGED 다
@@ -915,9 +915,12 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
   const mark = s.marks.get(realPath(path))
   if (mark !== undefined) return keep(keepMarkReason(mark), `남김 ${path}: ${keepMarkReason(mark)}`)
   const mine = workersAt(workers, path, terminals)
-  // 읽지 못한 띄우기 기록이 이 경로를 쓰는 worker 의 것일 수 있다. 지목한 것(--remove-kept)은 사람이 확인한 것이라 묻지 않는다
+  // 경로가 worker 행에 없고 띄우기 기록에만 있는 dispatch 의 행도 이 경로의 것이다
+  const launchedHere = new Set(launchesAt(repo, path).map((launch) => launch.dispatch))
+  const byLaunch = (row: WorkerRow) => launchedHere.has(String(row.dispatchId))
+  // 읽지 못한 띄우기 기록이 이 경로를 쓰는 worker 의 것일 수 있다
   const keepUnreadOwner = (): boolean => {
-    const unread = args.removeKept.has(realPath(path)) ? null : brokenOwnerReason(repo)
+    const unread = brokenOwnerReason(repo)
     if (unread) keep(unread, `남김 ${path}: ${unread}`)
     return unread !== null
   }
@@ -925,7 +928,7 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
   if (!branch) {
     const record = verifyRecordAt(repo, path)
     // 기록이 남은 채 같은 경로를 worker 가 다시 쓰면 그 worker 의 판정을 따른다
-    if (record && mine.length === 0 && launchesAt(repo, path).length === 0) {
+    if (record && mine.length === 0 && launchedHere.size === 0) {
       if (keepUnreadOwner()) return
       return sweepRecordedVerify(s, path, record)
     }
@@ -972,12 +975,12 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
   if (!branch) {
     let fresh: WorkerRow[]
     try {
-      fresh = await args.worktreeWorkers(path)
+      fresh = await args.worktreeWorkers(path, byLaunch)
     } catch (e) {
       return keepDispatchLookupError(e)
     }
     const rows = workersAt(fresh, path, terminals)
-    if (keepLiveDispatch(rows)) return
+    if (keepLiveDispatch(rows) || keepLiveDispatch(fresh.filter(byLaunch))) return
     // 머리 주석의 「남기는 워크트리」 의 끊긴 worker. 브랜치가 없는 검증, 리뷰 워크트리도 같다
     const held = args.removeKept.has(realPath(path)) ? null : heldDispatch(rows)
     if (held) return keep(heldReason(held), `남김 ${path}: ${heldReason(held)}`)
@@ -1059,13 +1062,13 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
   if (!orphan && (m.ok || m.pr?.state === "CLOSED")) {
     let fresh: WorkerRow[]
     try {
-      fresh = await args.worktreeWorkers(path)
+      fresh = await args.worktreeWorkers(path, byLaunch)
     } catch (e) {
       return keepDispatchLookupError(e)
     }
     const rows = workersAt(fresh, path, terminals)
     known = [...mine, ...rows]
-    if (keepLiveDispatch(rows)) return
+    if (keepLiveDispatch(rows) || keepLiveDispatch(fresh.filter(byLaunch))) return
     // 머리 주석의 「남기는 워크트리」 의 끊긴 worker. 터미널을 닫거나 dispatch 를 반납하기 전에 본다
     const held = forced ? null : heldDispatch(rows, { merged: m.pr?.state === "MERGED" })
     if (held) return keep(heldReason(held), `남김 ${path}: ${heldReason(held)}`)
@@ -1185,7 +1188,7 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
   }
   // 유예 없이 지우는 것은 PR 이 MERGED 인 worker 워크트리와 --remove-kept 로 지목한 것뿐이다. 나머지는 주인 없는 것의 판정(orphans.ts)이 하루를 기다렸다 지운다.
   // 끝난 worker 의 터미널을 두면 그 판정이 주인이 있다고 보므로 여기서 닫는다. 사용자가 연 셸은 worker 행이 가리키지 않아 닫지 않는다
-  if (!forced && !(byPr && (known.length || launchesAt(repo, path).length))) {
+  if (!forced && !(byPr && (known.length || launchedHere.size))) {
     const own = new Set<unknown>(known.flatMap((row) => [...rowHandles(row)]))
     if (byNoPr)
       closeTerminals(

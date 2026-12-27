@@ -1409,10 +1409,14 @@ function branchPr(repo: string, branch: string): ReturnType<typeof merged>["pr"]
   }
 }
 
+// 읽지 못한 주인 기록이 있으면 살아 있는 worker 의 것일 수 있어 버리는 명령 대신 낸다
+const UNREAD_OWNER = "읽지 못한 worker 기록이 있어 버리는 명령을 적지 않는다"
+
 function heldLost(runId: string | null, repo: string, now: number, marked: (path: string) => boolean, listed: Set<string>): string[] {
   const got = workerRows(runId, { timeoutMs: WORKERS_TIMEOUT_MS })
   if (!got.ok) return []
   const lines: string[] = []
+  const unread = brokenOwnerRecords(repo).length > 0
   for (const [path, branch] of linkedWorktrees(repo)) {
     const target = realPath(path)
     if (target === realPath(repo) || marked(target)) continue
@@ -1439,9 +1443,11 @@ function heldLost(runId: string | null, repo: string, now: number, marked: (path
     const resume = `${orchWord()} worker resume --dispatch ${shQuote(held.dispatch)}${repoOption(repo)}`
     lines.push(
       `KEPT-LOST ${path} ${held.dispatch} ${new Date(since).toISOString().replace(/\.\d{3}Z$/, "Z")}`,
-      ...(pr?.state === "OPEN"
-        ? [`  고칠 명령: ${resume}`, `  안내: PR #${pr.number} 이 열려 있어 정리 명령은 이 워크트리를 지우지 않는다. 다시 띄우지 않을 것이면 PR 을 머지하거나 닫은 뒤 정리한다: ${sweep}`]
-        : [`  고칠 명령: ${sweep}`, `  안내: 다시 띄우려면 ${resume}. 다시 띄우지 않을 것이면 위 명령으로 지운다`]),
+      ...(unread
+        ? [`  고칠 명령: ${resume}`, `  안내: ${UNREAD_OWNER}. 그 파일은 ORPHAN-KEPT 줄에 있다`]
+        : pr?.state === "OPEN"
+          ? [`  고칠 명령: ${resume}`, `  안내: PR #${pr.number} 이 열려 있어 정리 명령은 이 워크트리를 지우지 않는다. 다시 띄우지 않을 것이면 PR 을 머지하거나 닫은 뒤 정리한다: ${sweep}`]
+          : [`  고칠 명령: ${sweep}`, `  안내: 다시 띄우려면 ${resume}. 다시 띄우지 않을 것이면 위 명령으로 지운다`]),
     )
   }
   return lines
@@ -1454,9 +1460,6 @@ function plannedOr(entry: Entry): string {
 }
 
 // 임시 워크트리 하나의 줄. 유예가 끝나지 않은 것은 부르는 쪽이 뺀다
-// 읽지 못한 주인 기록이 있으면 살아 있는 worker 의 것일 수 있어 버리는 명령 대신 낸다
-const UNREAD_OWNER = "읽지 못한 worker 기록이 있어 버리는 명령을 적지 않는다"
-
 function tempLines(repo: string, path: string, entry: Entry, unread: boolean): string[] {
   const made = entry.temp!.reason ? `임시 워크트리(${entry.temp!.reason})` : "임시 워크트리"
   const state = plannedOr(entry)
@@ -1477,7 +1480,10 @@ function orphanLines(repo: string, now: number, skip: (path: string) => boolean)
   }
   const broken = brokenOwnerRecords(repo)
   if (broken.length)
-    lines.push(`ORPHAN-KEPT 확인 불가: 읽지 못한 worker 기록 ${broken.join(", ")}`, "  안내: 내용을 되살리거나, 그 worker 가 끝났으면 파일을 치운다. 그동안 주인 없는 것은 지우지 않는다")
+    lines.push(
+      `ORPHAN-KEPT 확인 불가: 읽지 못한 worker 기록 ${broken.join(", ")}`,
+      "  안내: 내용을 되살리거나, 그 worker 가 끝났으면 파일을 치운다. 그동안 워크트리와 주인 없는 브랜치를 스스로 지우지 않는다",
+    )
   let entries: ReturnType<typeof loadEntries>
   try {
     entries = loadEntries(repo)

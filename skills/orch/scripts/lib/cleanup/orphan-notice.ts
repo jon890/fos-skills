@@ -70,7 +70,7 @@ function recordsNotice(repo: string, { records_notified_at }: Orphans, now: numb
   const broken = brokenOwnerRecords(repo)
   if (!broken.length) return null
   return [
-    "worker 의 기록을 읽지 못해 이 저장소에서 주인 없는 워크트리와 브랜치를 지우지 않는다. 살아 있는 worker 의 자리를 가릴 수 없다.",
+    "worker 의 기록을 읽지 못해 이 저장소의 워크트리와 주인 없는 브랜치를 스스로 지우지 않는다. 살아 있는 worker 의 자리를 가릴 수 없다.",
     ...broken.map((path) => `- ${path}`),
     "내용을 되살리거나, 그 worker 가 끝났으면 파일을 치운다.",
   ].join("\n")

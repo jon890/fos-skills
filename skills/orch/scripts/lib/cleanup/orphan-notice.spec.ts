@@ -100,6 +100,8 @@ describe("다른 저장소의 알림을 받을 코디네이터", () => {
     const send = (now: number) => world(() => sendOrphanNotice(fx.repo, "run_loop", now, (_kind, _pr, text) => void own.push(text)))
     const now = Date.now()
     assert.deepEqual([await send(now), await send(now + 1000), await send(now + GRACE_MS + 1000)], [1, 0, 1])
+    world(() => saveEntries(fx.repo, {}))
+    assert.equal(await send(now + 3 * GRACE_MS), 1, "남길 항목이 없어도 알린다")
     assert.ok(own[0].includes(file) && !own[0].includes("cleanup discard"), own[0])
     world(() => saveEntries(fx.repo, loadEntries(fx.repo), { records_notified_at: undefined }))
     assert.equal((await notify()).notified, 1)

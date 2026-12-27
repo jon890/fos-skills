@@ -229,7 +229,7 @@ export const NOTICE_NEXT: NextRule[] = [
   [/^HOOK-FAIL /, "loop.log 의 `[hook tick]` 줄에서 예외를 찾아 저장소의 tick 핸들러를 고친다"],
   [
     /^ORPHAN-KEPT /,
-    "본문의 이어 가기 명령으로 이어 간다. 버리는 것은 `orch cleanup discard` 로 사라질 것을 보고 사용자에게 확인받은 뒤에만 `--confirm` 을 붙인다. 남길 것은 `orch cleanup keep <경로> --reason <이유>` 로 표시한다",
+    "worker 의 기록을 읽지 못했다고 적혀 있으면 그 파일부터 되살리거나 치우고, 그때까지 아무것도 버리지 않는다. 본문의 이어 가기 명령으로 이어 간다. 버리는 것은 `orch cleanup discard` 로 사라질 것을 보고 사용자에게 확인받은 뒤에만 `--confirm` 을 붙인다. 남길 것은 `orch cleanup keep <경로> --reason <이유>` 로 표시한다",
   ],
   [
     /^TEMP-WORKTREE-KEPT /,

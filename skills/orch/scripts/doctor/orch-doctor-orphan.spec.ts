@@ -5,7 +5,7 @@ import { chmodSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { beforeEach, describe } from "node:test"
 import { test } from "../../tests/helpers/repo-path-test.ts"
-import { fx, git, has, hook, inWorld, lacks, runSweep, squashMerge, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
+import { fx, git, has, hook, inWorld, lacks, launched, runSweep, squashMerge, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
 import { orphanGit } from "../../tests/fixtures/orphan-git.ts"
 import { ageTemps, breakLaunch, breakTempRecord, plainTemp, recordTemp } from "../../tests/fixtures/temp-worktrees.ts"
 import { dedicatedFolder } from "../lib/cleanup/orphan-repos.ts"
@@ -112,7 +112,7 @@ describe("doctor 의 ORPHAN-KEPT", () => {
     lacks(temps, "cleanup discard")
   })
 
-  test("남김 표시한 끊긴 worker 는 지우라고 안내하지 않는다", async () => {
+  test("남김 표시했거나 띄우기 기록을 읽지 못하면 끊긴 worker 를 지우라고 안내하지 않는다", async () => {
     const path = worktree("lost-held")
     const lost = [
       {
@@ -125,6 +125,11 @@ describe("doctor 의 ORPHAN-KEPT", () => {
       },
     ]
     has(lines(Date.now(), lost), `KEPT-LOST ${path} ctx_lost`)
+    has(lines(Date.now(), lost), "--remove-kept")
+    launched(path)
+    breakLaunch("ctx_launched_lost-held")
+    has(lines(Date.now(), lost), `KEPT-LOST ${path} ctx_lost`)
+    lacks(lines(Date.now(), lost), "--remove-kept")
     world.locks.set(path, "보관")
     lacks(lines(Date.now(), lost), "KEPT-LOST")
   })

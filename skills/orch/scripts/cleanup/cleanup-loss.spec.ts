@@ -136,8 +136,35 @@ describe("워크트리와 함께 사라지는 다른 저장소와 전용 ref 가
     const out = await runSweep(["--run", "run_x", "--apply"])
     exists(path, out)
     has(out, file)
+    exists(path, await runSweep(["--run", "run_x", "--remove-kept", path, "--apply"]))
     launched(path)
     gone(path, await runSweep(["--run", "run_x", "--apply"]))
+  })
+
+  test("경로가 띄우기 기록에만 있는 살아 있는 worker 가 머지된 워크트리를 이어 쓰면 남긴다", async () => {
+    const path = done("reused")
+    inWorld(() => recordLaunch(fx.repo, { dispatch: "ctx_live", terminal: null, worktree: path, run: null, spec: null }))
+    const live = { dispatchId: "ctx_live", runId: "run_a", dispatchStatus: "dispatched", workerState: "working", projection: {} }
+    const others = fx.allWorkers
+    fx.allWorkers = [...fx.workers, live]
+    for (const more of [[], ["--remove-kept", path]]) {
+      const out = await runSweep(["--run", "run_x", "--apply", ...more])
+      exists(path, out)
+      has(out, "살아 있는 dispatch 가 경로를 쓴다 (ctx_live)")
+    }
+    fx.allWorkers = others
+    gone(path, await runSweep(["--run", "run_x", "--apply"]))
+  })
+
+  test("띄우기 기록을 읽지 못하면 끝난 검증 worker 의 워크트리도 남긴다", async () => {
+    const path = finishedVerify(join(fx.wts, "verify-unread"))
+    inWorld(() => recordLaunch(fx.repo, { dispatch: "ctx_other", terminal: null, worktree: join(fx.wts, "x"), run: null, spec: null }))
+    breakLaunch("ctx_other")
+    const out = await runSweep(["--apply"])
+    exists(path, out)
+    has(out, `남김 ${path}: 살아 있는 worker 가 있는지 모른다`)
+    inWorld(() => recordLaunch(fx.repo, { dispatch: "ctx_other", terminal: null, worktree: join(fx.wts, "x"), run: null, spec: null }))
+    gone(path, await runSweep(["--apply"]))
   })
 
   test("브랜치 밖에서 만든 커밋이 다른 PR 의 head 에만 있으면 지우고, PR 을 조회하지 못하면 남긴다", async () => {
