@@ -183,7 +183,8 @@ function activeAnchor(launch: Launch, history: LaunchHistory[], origin: string |
   if (!launch.resumed && predecessor && launched.has(predecessor)) return undefined
   let latest: LaunchHistory | undefined
   for (const row of history) {
-    if (row.worktree !== launch.worktree || row.branch !== launch.branch || (launch.work_id && row.work_id !== launch.work_id)) continue
+    if (row.worktree !== launch.worktree || (launch.work_id && row.work_id !== launch.work_id)) continue
+    if (row.branch !== launch.branch && (row.dispatch !== origin || row.branch)) continue
     if (row.dispatch === origin && launch.resumed) return row
     if (launched.has(row.dispatch) || !launch.terminal || !launch.run || row.run === launch.run) continue
     if (row.dispatch === origin) return row
@@ -232,8 +233,13 @@ function loadRepo(repo: Repo): RepoData {
       /* 폴더를 못 읽으면 진행 중 작업이 없다 */
     }
     const resumes = new Map<string, string>()
+    const linkOrder = new Map<string, number>()
     try {
-      for (const { before, after } of dispatchLinks(repo.path).links) if (!resumes.has(after)) resumes.set(after, before)
+      for (const { before, after } of dispatchLinks(repo.path).links) {
+        if (resumes.has(after)) continue
+        linkOrder.set(after, linkOrder.size)
+        resumes.set(after, before)
+      }
     } catch {
       // 이어 띄운 연결 파일을 못 읽어도 현재 실행 기록은 쓴다.
     }
@@ -241,8 +247,17 @@ function loadRepo(repo: Repo): RepoData {
     // 다시 띄워 새 이력을 쓴 실행은 별개로 센다.
     const boundaries = new Set([...recorded, ...history.map((row) => row.dispatch)])
     const launched = new Set(launches.map((launch) => launch.dispatch))
+    let assignments: RepoData["assignments"]
+    if (launches.length) {
+      try {
+        assignments = new Map(workAssignments(repo.path).map((assignment) => [assignment.work_id, assignment]))
+      } catch {
+        // 배정 기록을 못 읽어도 기존 작업 상세는 제공한다.
+      }
+    }
+    const failed = new Set([...(assignments?.values() ?? [])].flatMap((assignment) => assignment.failed_dispatches ?? []))
     const active = launches
-      .filter((l) => l.completion !== "none")
+      .filter((l) => l.completion !== "none" && !failed.has(l.dispatch))
       .flatMap((l) => {
         const origin = dispatchOrigin(l.dispatch, boundaries, resumes)
         if (origin && recorded.has(origin)) return []
@@ -255,17 +270,17 @@ function loadRepo(repo: Repo): RepoData {
     const latest = new Map<string, Active>()
     for (const a of active) {
       const prev = latest.get(a.launch.worktree)
-      if (!prev || Date.parse(prev.anchor.at) < Date.parse(a.anchor.at)) latest.set(a.launch.worktree, a)
+      // 배정이 없는 옛 기록에서도 같은 실행과 터미널로 뒤늦게 연결된 시작 실패가 먼저 이어받은 작업을 덮지 않게 한다.
+      const earlierLink =
+        prev &&
+        prev.anchor === a.anchor &&
+        prev.launch.run === a.launch.run &&
+        prev.launch.terminal === a.launch.terminal &&
+        resumes.get(a.launch.dispatch) === resumes.get(prev.launch.dispatch) &&
+        (linkOrder.get(a.launch.dispatch) ?? Infinity) < (linkOrder.get(prev.launch.dispatch) ?? Infinity)
+      if (!prev || Date.parse(prev.anchor.at) < Date.parse(a.anchor.at) || earlierLink) latest.set(a.launch.worktree, a)
     }
     const factor = readCodexFactor(repo.path)?.factor ?? null
-    let assignments: RepoData["assignments"]
-    if (latest.size) {
-      try {
-        assignments = new Map(workAssignments(repo.path).map((assignment) => [assignment.work_id, assignment]))
-      } catch {
-        // 배정 기록을 못 읽어도 기존 작업 상세는 제공한다.
-      }
-    }
     return {
       repo,
       records,

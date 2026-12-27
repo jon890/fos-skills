@@ -1113,7 +1113,7 @@ test("다시 띄우기에 실패한 기록이 더 새로워도 기존 진행 중
   )
 })
 
-test("옛 이력에 터미널이 없어도 메인이 넘겨받은 작업을 보이고 뒤이은 시작 실패는 뺀다", () => {
+test("옛 이력에 터미널과 브랜치가 없어도 메인이 넘겨받은 작업을 보이고 뒤이은 시작 실패는 뺀다", () => {
   rmSync(join(state(b), "launched-workers", "live1.json"))
   const original = live("original", NOW - HOUR, "claude", { run: "old-run", terminal: null })
   const moved = live("moved", NOW - HOUR / 2, "claude", { run: "new-run" })
@@ -1129,7 +1129,26 @@ test("옛 이력에 터미널이 없어도 메인이 넘겨받은 작업을 보�
     activeOf().map((r) => r.key),
     [moved.dispatch],
   )
+  write(b, "launch-history.jsonl", [{ ...original, branch: null }])
+  assert.deepEqual(
+    activeOf().map((r) => r.key),
+    [moved.dispatch],
+  )
+  // 재시도는 영구 이력과 같은 터미널을 찾아 인수 전 실행에 직접 연결될 수도 있다.
   write(b, "launch-history.jsonl", [{ ...original, terminal: "t" }])
+  const movedLink = { before: original.dispatch, after: moved.dispatch, at: iso(NOW - HOUR / 2) }
+  const failedLink = { before: original.dispatch, after: failed.dispatch, at: iso(NOW - HOUR / 4) }
+  write(b, "dispatch-links.jsonl", [movedLink, failedLink])
+  assert.deepEqual(
+    activeOf().map((r) => r.key),
+    [moved.dispatch],
+  )
+  // 배정이 있으면 연결 순서보다 저장된 시작 결과를 먼저 확인한다.
+  write(b, "dispatch-links.jsonl", [failedLink, movedLink])
+  writeFileSync(
+    join(state(b), "work-assignments.json"),
+    JSON.stringify([{ work_id: "assigned", input_size: { bucket: "small" }, tasks: [], dispatches: [failed.dispatch], failed_dispatches: [failed.dispatch] }]),
+  )
   assert.deepEqual(
     activeOf().map((r) => r.key),
     [moved.dispatch],
