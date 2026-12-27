@@ -8,6 +8,7 @@
     {
       "name": "fos-skills",
       "source": "./",
+      "license": "MIT",
       "description": "기능 스펙부터 구현·검증·문서 개선까지 연결하는 소프트웨어 엔지니어링 스킬 모음"
     }
   ]
