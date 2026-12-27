@@ -3,7 +3,7 @@
 import { taskAdapterOf, templateUrl, doorayParts, normalizeRef } from "../../core/task-adapters.ts"
 import type { TaskAdapter } from "../../core/task-adapters.ts"
 import { loadConfig } from "../config.ts"
-import { runAsync } from "../proc.ts"
+import { runAsync, withRunDeadline } from "../proc.ts"
 
 export function taskAdapter(repo: string): TaskAdapter | null {
   return taskAdapterOf(loadConfig(repo))
@@ -47,12 +47,13 @@ export function taskIdentifier(adapter: TaskAdapter | null, url: string, ref: st
 export async function readTaskState(identifier: string, timeoutMs: number): Promise<{ closed: boolean; stamp: string }> {
   const parts = doorayParts(identifier)
   const args = parts ? [parts.project, parts.number] : ["--id", identifier]
-  const result = await runAsync([process.env.DOORAY_BIN ?? "dooray", "--json", "post", "get", ...args], { timeoutMs }).catch((error: Error) => {
+  // 시한을 실행 시한으로 걸어야 지나는 즉시 끊는다. 명령의 timeoutMs 만 주면 TERM 을 무시하는 자식을 KILL 유예만큼 더 기다린다
+  const result = await withRunDeadline(performance.now() + timeoutMs, () => runAsync([process.env.DOORAY_BIN ?? "dooray", "--json", "post", "get", ...args])).catch((error: Error) => {
     throw new ConnectorDown(error.message || "실행 시한")
   })
   if (result.code !== 0) {
     const reason = `dooray post get: ${(result.stderr || result.stdout).trim().split(/\r?\n/)[0] || "종료 코드 " + result.code}`
-    throw result.timedOut || !TASK_ONLY.includes(result.code) ? new ConnectorDown(reason) : new Error(reason)
+    throw !TASK_ONLY.includes(result.code) ? new ConnectorDown(reason) : new Error(reason)
   }
   let post: { workflowClass?: unknown; closed?: unknown; updatedAt?: unknown } | undefined
   try {
