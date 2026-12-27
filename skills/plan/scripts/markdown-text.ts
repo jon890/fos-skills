@@ -21,7 +21,7 @@ export function visibleMarkdownLines(lines: string[], hideCommentOnly = true): (
   let inList = false
   let indented = false
   let prevBlank = true
-  const cursor: CommentCursor = { open: false, lastEnd: -1, codeEnd: 0 }
+  const cursor: CommentCursor = { open: false, block: false, lastEnd: -1, codeEnd: 0 }
   const facts = lines.some((line) => line.includes("<!--")) ? commentFacts(lines) : undefined
   const lastCommentEnd = lines.findLastIndex((line) => line.includes("-->"))
   let offset = 0
@@ -41,9 +41,12 @@ export function visibleMarkdownLines(lines: string[], hideCommentOnly = true): (
       cursor.codeEnd = 0
       return null
     }
-    const comment = facts ? maskComments(raw, lineStart, cursor, facts, index < lastCommentEnd) : { text: raw, masked: false }
+    const comment = facts ? maskComments(raw, lineStart, cursor, facts, index < lastCommentEnd) : { text: raw, masked: false, block: false }
     const commentOnly = comment.masked && comment.text.trim() === ""
-    if (commentOnly && hideCommentOnly) return null
+    if (commentOnly) {
+      if (comment.block) prevBlank = true
+      if (hideCommentOnly) return null
+    }
     if (LIST_ITEM.test(comment.text)) inList = true
     else if (!blank && !/^\s/.test(comment.text)) inList = false
     return comment.text
@@ -51,7 +54,7 @@ export function visibleMarkdownLines(lines: string[], hideCommentOnly = true): (
 }
 
 type CommentFacts = { codeEnds: Map<number, number>; linkStarts: Map<number, number> }
-type CommentCursor = { open: boolean; lastEnd: number; codeEnd: number }
+type CommentCursor = { open: boolean; block: boolean; lastEnd: number; codeEnd: number }
 
 // 여는 백틱마다 같은 길이의 다음 백틱을 기록한다. 어느 쌍이 코드인지부터 정하면 주석 안의 백틱에 속는다.
 function commentFacts(lines: string[]): CommentFacts {
@@ -89,6 +92,7 @@ function commentFacts(lines: string[]): CommentFacts {
 function maskComments(line: string, offset: number, cursor: CommentCursor, facts: CommentFacts, closesLater: boolean) {
   const lastClose = line.lastIndexOf("-->")
   let masked = cursor.open
+  let block = cursor.open && cursor.block
   let text = ""
   let at = 0
   for (const { 0: token, index } of line.matchAll(/<!--|-->|\\[\\<`]|`+/g)) {
@@ -110,10 +114,12 @@ function maskComments(line: string, offset: number, cursor: CommentCursor, facts
       text += line.slice(at, index)
       at = index
       cursor.open = true
+      cursor.block = index <= 3 && /^ *$/.test(line.slice(0, index))
       masked = true
+      block ||= cursor.block
     }
   }
-  return { text: text + (cursor.open ? " ".repeat(line.length - at) : line.slice(at)), masked }
+  return { text: text + (cursor.open ? " ".repeat(line.length - at) : line.slice(at)), masked, block }
 }
 
 // 코드 블록 줄을 빈 줄로, 코드 스팬을 빈 글로 바꾼다. 줄 번호는 그대로다.

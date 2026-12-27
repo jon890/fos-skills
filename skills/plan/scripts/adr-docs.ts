@@ -1656,7 +1656,9 @@ function setSuperseded(text: string): { text: string; line: number | null; chang
     const matched = STATUS.exec(shown[i] ?? "")
     if (!matched) continue
     if (matched[1] === "superseded") return { text, line: null, changed: false }
-    lines[i] = "- **status**: `superseded`" + lines[i].slice(matched[0].length)
+    const end = matched[0].length - 1
+    const start = end - matched[1].length
+    lines[i] = lines[i].slice(0, start) + "superseded" + lines[i].slice(end)
     return { text: joinLines(lines, endings), line: i + 1, changed: true }
   }
   const heading = shown.findIndex((line) => line !== null && /^ {0,3}#{1,6}\s/.test(line.replace(BOM, "")))
@@ -1704,10 +1706,15 @@ function insertMarker(text: string, fromFile: string, adr: AdrFile): { text: str
     while (at + 1 < lines.length) {
       const next = shown[at + 1] ?? ""
       // 코드 블록 안의 줄은 항목 경계가 아니다. 펜스 안의 제목이나 목록 표시를 보고 멈추지 않는다
-      if (shown[at + 1] === null && at > 0 && (shown[at] === null || shown[at]?.trim() !== "")) at++
-      else if (next.trim() !== "" && !item(next)) at++
-      else if (next.trim() === "" && /^\s+\S/.test(shown[at + 2] ?? "")) at += 2
-      else break
+      if ((shown[at + 1] === null && at > 0 && (shown[at] === null || shown[at]?.trim() !== "")) || (next.trim() !== "" && !item(next))) {
+        at++
+        continue
+      }
+      if (next.trim() !== "") break
+      let afterBlank = at + 2
+      while (afterBlank < shown.length && !(shown[afterBlank] ?? "").trim()) afterBlank++
+      if (!/^\s+\S/.test(shown[afterBlank] ?? "")) break
+      at = afterBlank
     }
   }
   if (at < 0) at = find(STATUS)

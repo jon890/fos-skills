@@ -54,3 +54,11 @@ test("문단 안에 들여쓴 주석 뒤의 링크는 코드 블록으로 읽지
   const input = "설명 문장\n    <!-- 메모 -->\n    [진짜](missing.md)\n"
   assert.deepEqual(linksOf(prose(input)), [{ line: 3, text: "진짜", target: "missing.md" }])
 })
+
+test("독립 HTML 주석 다음에 들여쓴 코드 예시는 링크로 읽지 않는다", () => {
+  const input = "<!-- 예시 -->\n    [예시](missing.md)\n\n[본문](guide.md)"
+  assert.deepEqual(
+    linksOf(prose(input)).map((link) => link.target),
+    ["guide.md"],
+  )
+})

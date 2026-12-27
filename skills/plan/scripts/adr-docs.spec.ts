@@ -962,3 +962,19 @@ test("들여쓴 주석 다음에 기존 대체 링크가 이어지면 대체 항
   assert.equal(r.code, 0, r.err)
   assert.equal(read(join(root, OLD)), original)
 })
+
+test("상태 줄의 HTML 주석은 보존하고 상태 값만 바꾼다", () => {
+  const original = "# ADR-001: 가\n\n- **status**: <!-- 참고 메모 --> `accepted`\n- **결정**: 본문\n"
+  const root = repo({ [OLD]: original, [NEXT]: next })
+  const r = replace(root, "--flat")
+  assert.equal(r.code, 0, r.err)
+  assert.match(read(join(root, OLD)), /^- \*\*status\*\*: <!-- 참고 메모 --> `superseded`$/m)
+})
+
+test("결정에서 들여쓴 주석 뒤에 이어지는 참고 링크 다음에 대체 항목을 넣는다", () => {
+  const original = adr("ADR-001", "가") + "\n  <!-- 덧붙이는 근거 -->\n  [ADR-003](003-c.md)도 참고한다.\n"
+  const root = repo({ [OLD]: original, [NEXT]: next, "docs/adr/003-c.md": adr("ADR-003", "다") })
+  const r = replace(root, "--flat")
+  assert.equal(r.code, 0, r.out.join("\n") + r.err)
+  assert.match(read(join(root, OLD)), /\[ADR-003\]\(003-c\.md\)도 참고한다\.\n- \*\*대체된 부분\*\*:/)
+})
