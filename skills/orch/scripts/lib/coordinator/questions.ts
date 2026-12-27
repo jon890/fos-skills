@@ -24,14 +24,15 @@
 // 질문을 ack 했는지는 보지 않는다. worker 의 후속 메시지는 Run 으로 가서 답이 아니다.
 // 답은 질문을 보낸 쪽과 그 질문의 dispatch(`dispatch:<id>`)의 inbox 에서 각각 200건까지 읽는다.
 // 코디네이터 터미널의 답은 `dispatch:<id>` 로 가서 보낸 터미널의 inbox 에 나오지 않는다.
-// 그 한도에 닿아 답했는지 증명하지 못하면 짐작하지 않고 오류를 던진다.
+// 한도에 닿으면 가장 오래된 메시지가 질문보다 이른지 본다. 그래도 답을 확인할 수 없을 때만 해당 메일함을 한 번 더 읽는다.
+// 끝까지 모르는 질문은 unverified 에 남겨 한 번 알린다. 답을 기다리는 worker 로 보호하지만 미답변 재알림은 보내지 않는다.
 //
 // 알린 기록(poll 의 state, 보통 <orch 작업 폴더>/state/questions-seen.json)의 형식은 questions-seen.schema.ts 가 정한다.
 //
 // 질문 터미널이 사라진 질문: 보낸 터미널이 Orca 터미널 목록에 없거나 끝났으면 알림 줄 끝에 닫는 명령을 안내한다(core/questions.ts 의 senderGone).
 // 목록은 이 맥의 터미널이 보낸 질문을 알릴 때만 한 번 읽는다(liveTerminalHandles). 읽지 못하면 안내를 붙이지 않는다.
 //
-// 오류는 모두 Error 로 던진다. 부르는 쪽이 조회 실패로 다룬다.
+// 질문이나 첫 답변 조회가 실패하면 Error 를 던진다. 부르는 쪽이 조회 실패로 다룬다.
 
 import { withFileLock } from "../../../../../modules/file-lock.ts"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
@@ -72,12 +73,14 @@ import { readLaunch } from "../launch/launched.ts"
 import type { Launch } from "../launch/launched-workers.schema.ts"
 import { machineDir } from "../machine/machine.ts"
 import { jsonOf, saveText, savedText, type StateFile } from "../fs.ts"
-import { pyJson, pyStr as text } from "../py.ts"
+import { pyJson, pyStr as text, shQuote } from "../py.ts"
 import { workerRows, worktreePaths } from "../worker/workers.ts"
 import { recipientOf, senderOf, threadOf } from "../../core/message-fields.ts"
 
 export const HISTORY_LIMIT = 100
 export const REPLY_LIMIT = 200
+// Orca 1.4.323 에서 최신순으로 반환한다. 같은 메일함에서 500건 요청은 286건을 45~59ms 에 읽어 재조회 상한으로 잡았다.
+const EXTENDED_REPLY_LIMIT = 500
 
 function orca(args: string[]): Record<string, unknown> {
   const got = orcaJson<unknown>(["orchestration", ...args], { timeoutMs: envMs("ORCH_QUESTIONS_TIMEOUT_SEC", 30) })
@@ -159,7 +162,20 @@ function limitedAlerts(run: string, messages: Message[], now: number): (m: Messa
   }
 }
 
-export function snapshot(run?: string | null, lookup: QuestionLookup = {}): { run: string; pending: Message[]; acknowledged: Set<string>; limited: LimitedAlert[] } {
+// 질문마다 답이 올 수 있는 handle 은 보낸 쪽과 그 질문의 dispatch 다
+function replyHandles(message: Message): string[] {
+  const sender = senderOf(message)
+  if (!sender) throw new Error("질문 발신자가 없다")
+  const dispatch = dispatchOf(message)
+  return [...new Set([sender, ...(dispatch ? [`dispatch:${dispatch}`] : [])])]
+}
+
+export function unverifiedNotice(message: Message): string {
+  const commands = replyHandles(message).map((handle) => `orca orchestration inbox --terminal ${shQuote(handle)} --limit 2000 --full --json`)
+  return `${String(message.id)} 답변 기록을 끝까지 확인하지 못했다. 이미 답했을 수 있다. 아래 명령으로 같은 thread_id 의 답변을 찾는다.\n${commands.join("\n")}`
+}
+
+export function snapshot(run?: string | null, lookup: QuestionLookup = {}): { run: string; pending: Message[]; unverified: Message[]; acknowledged: Set<string>; limited: LimitedAlert[] } {
   if (!run) {
     const current = (orca(["run-current"]).run ?? {}) as Record<string, unknown>
     run = typeof current.id === "string" ? current.id : ""
@@ -235,35 +251,52 @@ export function snapshot(run?: string | null, lookup: QuestionLookup = {}): { ru
     }
     for (const [id, m] of approvals) if (settled.has(approvalOf(m)!.id)) candidates.delete(id)
   }
-  // 질문마다 답이 올 수 있는 handle 이다. 보낸 쪽과 그 질문의 dispatch 다
-  const handlesOf = (m: Message): string[] => {
-    if (!senderOf(m)) throw new Error("질문 발신자가 없다")
-    const dispatch = dispatchOf(m)
-    return [...new Set([senderOf(m), ...(dispatch ? [`dispatch:${dispatch}`] : [])])]
-  }
-  const threads = new Set(candidates.keys())
-  const replies: Message[] = []
-  const full = new Set<string>()
-  for (const handle of new Set([...candidates.values()].flatMap(handlesOf))) {
-    const rows = messages(orca(["inbox", "--terminal", handle, "--limit", String(REPLY_LIMIT)]))
-    if (rows.length >= REPLY_LIMIT) full.add(handle)
-    replies.push(...rows.filter((m) => threads.has(threadOf(m))))
-  }
   // 아래 「닫은 질문」 은 답할 수 없거나 이미 답이 있어 미답변으로 세지 않는다
   const acknowledged = new Set<string>()
-  const answers = replies.filter((m) => {
-    const thread = threadOf(m)
-    const question = candidates.get(thread)
-    if (!question || !isUserDecision(question) || m.run_id !== run || m.id === thread || !recipientOf(m) || recipientOf(m) === `run:${run}` || !isDecisionAck(m.body)) return true
-    acknowledged.add(thread)
-    return false
-  })
-  const pending = withoutDismissed(unanswered([...candidates.values(), ...answers], run), dismissed).filter((m) => !sharedClosedReason(run, String(m.id), refreshClosed))
-  // 다른 handle 에서 답이 확인되면 한도에 닿은 handle 의 질문이라도 오류가 아니다
-  if (pending.some((m) => handlesOf(m).some((h) => full.has(h)))) {
-    throw new Error("답변 기록 한도에 닿아 질문의 답변 여부를 확인할 수 없다")
+  const answers = new Map<unknown, Message>()
+  const oldestAtLimit = new Map<string, number>()
+  const readReplies = (handle: string, limit: number) => {
+    const rows = messages(orca(["inbox", "--terminal", handle, "--limit", String(limit)]))
+    if (rows.length >= limit) oldestAtLimit.set(handle, Date.parse(String(rows.at(-1)?.created_at ?? "")))
+    else oldestAtLimit.delete(handle)
+    for (const m of rows) {
+      const thread = threadOf(m)
+      const question = candidates.get(thread)
+      if (!question) continue
+      if (isUserDecision(question) && m.run_id === run && m.id !== thread && recipientOf(m) && recipientOf(m) !== `run:${run}` && isDecisionAck(m.body)) {
+        acknowledged.add(thread)
+      } else {
+        answers.set(m.id, m)
+      }
+    }
   }
-  return { run, pending, acknowledged, limited: [...limited.values()] }
+  const unresolved = () => withoutDismissed(unanswered([...candidates.values(), ...answers.values()], run), dismissed).filter((m) => !sharedClosedReason(run, String(m.id), refreshClosed))
+  const incompleteHandles = (m: Message) => {
+    const askedAt = Date.parse(String(m.created_at ?? ""))
+    return replyHandles(m).filter((handle) => {
+      const oldest = oldestAtLimit.get(handle)
+      return oldest !== undefined && !(oldest < askedAt)
+    })
+  }
+
+  for (const handle of new Set([...candidates.values()].flatMap(replyHandles))) readReplies(handle, REPLY_LIMIT)
+  let remaining = unresolved()
+  const retry = new Set(remaining.flatMap(incompleteHandles))
+  for (const handle of retry) {
+    try {
+      readReplies(handle, EXTENDED_REPLY_LIMIT)
+    } catch {
+      // 재조회가 실패하면 첫 조회의 답과 범위를 그대로 쓴다
+    }
+  }
+  if (retry.size > 0) remaining = unresolved()
+  const pending: Message[] = []
+  const unverified: Message[] = []
+  for (const m of remaining) {
+    if (incompleteHandles(m).length > 0) unverified.push(m)
+    else pending.push(m)
+  }
+  return { run, pending, unverified, acknowledged, limited: [...limited.values()] }
 }
 
 // 살아 있는(끝나지 않은) Orca 터미널 핸들. 목록을 읽지 못하거나 잘렸으면 null 이다
@@ -282,7 +315,14 @@ export function liveSendersFor(messages: Message[]): Set<string> | null {
 // 처음 보는 미답변 질문은 QUESTION, 알린 뒤 remindAfter 초가 지나도 답이 없는 질문은 REMINDER 줄이다.
 // 본문의 `만료:` 줄(worker-ask --expires-at) 시각이 지난 질문은 줄의 질문 앞에 「[만료됨]」 을 붙인다. 답해도 그 값은 쓸 수 없다.
 // pending 은 알릴지와 무관한 미답변 질문 전부다. 상주 루프가 질문을 기다리는 worker 를 멈춘 것으로 보지 않는 데 쓴다.
-export function poll(run: string | null, state: StateFile, now: number, remindAfter: number, lookup: QuestionLookup = {}): ReturnType<typeof snapshot> & { notices: Notice[] } {
+export function poll(
+  run: string | null,
+  state: StateFile,
+  now: number,
+  remindAfter: number,
+  lookup: QuestionLookup = {},
+  sendUnverified?: (notice: string) => boolean,
+): ReturnType<typeof snapshot> & { notices: Notice[]; unverifiedNotices: string[] } {
   const found = snapshot(run, { now: now * 1000, ...lookup })
   const seen = parseQuestionsSeen(JSON.parse(savedText(state) ?? "{}"), found.run, state)
   const notified = (seen[found.run] ??= {})
@@ -292,6 +332,15 @@ export function poll(run: string | null, state: StateFile, now: number, remindAf
     return x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : x[1] < y[1] ? -1 : x[1] > y[1] ? 1 : 0
   })
   const notices: Notice[] = []
+  const unverifiedNotices: string[] = []
+  for (const message of found.unverified) {
+    // 답이 없다고 확인한 뒤에는 QUESTION 을 처음 보낼 수 있게 별도 키를 쓴다
+    const key = `unverified:${String(message.id)}`
+    if (parseSeenAt(notified[key], state) !== null) continue
+    const notice = unverifiedNotice(message)
+    unverifiedNotices.push(notice)
+    if (!sendUnverified || sendUnverified(notice)) notified[key] = now
+  }
   let live: Set<string> | null | undefined
   for (const message of ordered) {
     const id = String(message.id)
@@ -307,7 +356,7 @@ export function poll(run: string | null, state: StateFile, now: number, remindAf
     notified[id] = now
   }
   saveText(state, `${pyJson(seen)}\n`)
-  return { ...found, notices }
+  return { ...found, notices, unverifiedNotices }
 }
 
 // 알릴 줄 하나에 worker-question 이벤트를 낸다(lib/coordinator/events.ts 머리 주석의 「이벤트별 필드」).
