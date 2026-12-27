@@ -266,11 +266,11 @@ function audit(repo: string, file: string, reader: Reader, now: Date): { report:
       const found = prToLink(item, target, { opened: prs.filter((pr) => pr.state === "OPEN"), merged: () => prs.find((pr) => pr.state === "MERGED"), skipPrs, ignored, jobs: () => cloudRecords(repo) })
       if (!found) continue
       waiting.push(`브랜치 ${target.branch} 의 PR #${found.number} 이 연결되지 않았다`)
-      if (target.row?.["feature-steps"] || target.row?.["pr-row"]) {
-        linking.add(String(found.number))
-        // 연결하는 차례에 단계를 정하지 못하면 동기화는 연결도 저장하지 않는다
-        if (found.state === "MERGED") unsure.add(skippedNext(id))
-      }
+      const pr = String(found.number)
+      const assigned = target.row?.["feature-steps"] || target.row?.["pr-row"]
+      if (assigned) linking.add(pr)
+      // 다른 worker 줄에 걸린 PR 도 단계를 정하지 못하면 동기화가 연결을 저장하지 않는다
+      if (found.state === "MERGED" && (assigned || boardWorkerRows(item).some((row) => row !== target.row && prNumbers(row.pr).has(pr)))) unsure.add(skippedNext(id))
     }
     const stateFor = (pr: string): string | null => {
       const ref = refs.get(Number(pr))
