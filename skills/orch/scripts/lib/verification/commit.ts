@@ -20,8 +20,11 @@
 //   막던 파일의 내용이 H 와 R 에서 같다. 다르면 겹친 변경이 H 의 CI 에 들지 않아 기준 브랜치를 먼저 합쳐야 한다(needsBase)
 
 import type { VerificationCarryOver } from "../../core/config-keys.ts"
+import { readKeys } from "../../core/config-zone.ts"
 import { MERGE_BASE_FIRST } from "../../core/merge-readiness.ts"
 import type { CarriedCommit, Fact } from "../../core/merge-readiness.ts"
+import { isDoc, splitGlobs } from "../../core/overlap.ts"
+import { loadConfig } from "../config.ts"
 import { baseMergesOnly, planIndexFolder } from "../pr/feature-evidence.ts"
 import { git } from "../git.ts"
 import { oneLine } from "../output.ts"
@@ -29,7 +32,8 @@ import { oneLine } from "../output.ts"
 // carry 는 이어 쓰는 설정이다. 없거나 null 이면 겹친 파일이 있을 때 늘 다시 검증한다
 export type CommitTarget = { repo: string; head: string; base: string; verified: string; carry?: VerificationCarryOver | null }
 
-const DOCUMENT = /^docs\/.+\.(?:md|mdx|txt|png|jpg|jpeg|gif|svg|webp|pdf)$/
+const DOCUMENT = /(?:^|\/)docs\/.+\.(?:md|mdx|txt|png|jpg|jpeg|gif|svg|webp|pdf)$/
+const INSTRUCTIONS = /(?:^|\/)(?:(?:skills|\.claude|\.agents)\/|(?:AGENTS|CLAUDE|SKILL)\.md$)/
 
 class GitFailed extends Error {}
 
@@ -43,6 +47,31 @@ const lines = (text: string): string[] => text.split("\n").filter(Boolean)
 // 이름을 바꾼 파일은 옛 경로와 새 경로가 모두 나온다
 const changed = (repo: string, from: string, to: string): string[] => read(repo, "diff", "--no-renames", "-z", "--name-only", from, to).split("\0").filter(Boolean)
 const under = (repo: string, commit: string, folder: string): string[] => lines(read(repo, "-c", "core.quotepath=false", "ls-tree", "-r", "--name-only", commit, "--", folder))
+
+function documentCheck(repo: string, refs: readonly string[]): (file: string, mergedPaths?: ReadonlySet<string>) => boolean {
+  const docsGlobs = splitGlobs(readKeys(loadConfig(repo), "queue", ["docs_glob"]).docs_glob ?? "")
+  const folders = new Map<string, { markers: string[]; hasSkill: boolean }>()
+  return (file, mergedPaths) => {
+    if (!DOCUMENT.test(file) || INSTRUCTIONS.test(file)) return false
+    if (!file.startsWith("docs/") && !isDoc(file, docsGlobs)) return false
+    const folder = file.slice(0, file.lastIndexOf("/"))
+    let check = folders.get(folder)
+    if (!check) {
+      const parts = folder.split("/")
+      const markers = ["SKILL.md", ...parts.map((_, i) => `${parts.slice(0, i + 1).join("/")}/SKILL.md`)]
+      // ls-tree 는 폴더도 반환할 수 있어 blob 인 지침 파일만 고른다.
+      const hasSkill = refs.some((ref) =>
+        read(repo, "--literal-pathspecs", "ls-tree", "-z", ref, "--", ...markers)
+          .split("\0")
+          .some((entry) => /^\d+ blob [0-9a-f]+\t/.test(entry)),
+      )
+      check = { markers, hasSkill }
+      folders.set(folder, check)
+    }
+    // 작업 디렉터리의 상태와 관계없이, 비교하는 트리 중 어디서든 스킬에 속하면 검증한다.
+    return !check.hasSkill && !check.markers.some((marker) => mergedPaths?.has(marker))
+  }
+}
 
 // 검증한 커밋에 있던 계획 폴더 가운데 HEAD 에서 통째로 없어진 것의 파일
 function removedPlanFiles({ repo, head, verified }: CommitTarget): Set<string> {
@@ -86,16 +115,17 @@ function judge(target: CommitTarget, fetchCommit: (sha: string) => void): string
   if (ancestor.code === 1) return lost
   if (ancestor.code !== 0) throw new GitFailed(`git merge-base 실패: ${oneLine(ancestor.stderr) || `종료 코드 ${ancestor.code}`}`)
 
-  const removed = removedPlanFiles(target)
-  if (verified !== head && !baseMergesOnly(repo, head, verified, base, null, (file) => DOCUMENT.test(file) || removed.has(file))) return "검증한 뒤 코드나 설정이 바뀌었거나 충돌을 푼 병합이 있다"
-
   const bases = lines(read(repo, "merge-base", "--all", verified, ref))
   if (bases.length !== 1) throw new GitFailed(`검증한 커밋과 ${base} 의 공통 조상이 ${bases.length}개다`)
+  const document = documentCheck(repo, [...new Set([bases[0], verified, head, ref])])
+  const removed = removedPlanFiles(target)
+  if (verified !== head && !baseMergesOnly(repo, head, verified, base, null, (file) => document(file) || removed.has(file))) return "검증한 뒤 코드나 설정이 바뀌었거나 충돌을 푼 병합이 있다"
   // 부르는 쪽이 이 글 뒤에 검증을 요청하는 명령을 붙인다. 합치지 않고 요청하면 풀리지 않아 순서를 여기서 알린다
   const stale = (why: string, files: string[], refused = ""): string => `기준 브랜치 ${base} ${why}: ${listed(files)}. ${refused}${MERGE_BASE_FIRST}`
   const mine = new Set(changed(repo, bases[0], verified))
   for (const commit of lines(read(repo, "rev-list", "--no-merges", head, "--not", verified, ref))) for (const file of changed(repo, `${commit}^`, commit)) mine.add(file)
-  const overlap = changed(repo, bases[0], ref).filter((file) => mine.has(file) && !DOCUMENT.test(file))
+  const shared = changed(repo, bases[0], ref).filter((file) => mine.has(file))
+  let overlap = shared.filter((file) => !document(file))
   if (overlap.length > 0 && !carry) return stale("가 PR 이 고친 파일을 바꿨다", overlap)
 
   const merged = git(repo, ["-c", "core.quotepath=false", "merge-tree", "--write-tree", "--name-only", "--no-messages", ref, head])
@@ -103,8 +133,11 @@ function judge(target: CommitTarget, fetchCommit: (sha: string) => void): string
   // 없는 커밋을 받아도 1 로 끝난다. 트리 id 가 없으면 충돌이 아니라 실패다
   if (merged.code > 1 || !/^[0-9a-f]{40,64}$/.test(tree)) throw new GitFailed(`git merge-tree 실패: ${oneLine(merged.stderr) || `종료 코드 ${merged.code}`}`)
   if (merged.code === 1) return stale("와 충돌하는 파일이 있다", conflicted)
-  const code = (files: string[]): string[] => files.filter((file) => !DOCUMENT.test(file) && !removed.has(file))
   const unverified = new Set(changed(repo, verified, tree))
+  // 병합이 폴더 이름 변경을 따라가면서 SKILL.md 를 새 위치에 놓을 수 있다.
+  const mergedPaths = new Set([...unverified].filter((file) => file.endsWith("/SKILL.md") || file === "SKILL.md"))
+  if (mergedPaths.size > 0) overlap = shared.filter((file) => !document(file, mergedPaths))
+  const code = (files: string[]): string[] => files.filter((file) => !document(file, mergedPaths) && !removed.has(file))
   const own = new Set(code(changed(repo, bases[0], verified)))
   const landed = new Set(code(changed(repo, ref, tree)))
   const mixed = [...landed].filter((file) => unverified.has(file))
