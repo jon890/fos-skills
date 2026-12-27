@@ -218,6 +218,7 @@
 | `~/.cache/orch/github/budget-headers.json` | 실제 조회의 응답 헤더로 읽은 남은 GitHub 한도를 이 머신의 orch 프로세스가 5분 동안 나눠 쓰게 한다. | [`gh-budget-headers.schema.ts`](../skills/orch/scripts/lib/github/gh-budget-headers.schema.ts) |
 | `~/.cache/orch/github/budget.json` | `gh api rate_limit` 로 읽은 남은 GitHub 한도를 이 머신의 orch 프로세스가 1분 동안 나눠 쓰게 한다. | [`gh-budget.schema.ts`](../skills/orch/scripts/lib/github/gh-budget.schema.ts) |
 | `~/.cache/orch/github/rate-limit.json` | GitHub API 한도 초과를 적어, 풀릴 때까지 이 머신의 모든 저장소에서 같은 인증 주체, 호스트, 자원의 gh 호출을 건너뛰게 한다. | [`gh-rate-limit-machine.schema.ts`](../skills/orch/scripts/lib/github/gh-rate-limit-machine.schema.ts) |
+| `~/.cache/orch/github/refresh-github.com.json` | 모든 저장소의 보드 새로 고침이 공유하는 호출 예약과 대기 순서를 기록한다. | [`refresh-budget.schema.ts`](../skills/orch/scripts/lib/github/refresh-budget.schema.ts) |
 | `~/.cache/orch/heavy-slot/<pid>.json` | 모든 저장소가 함께 쓰는 맥 공용 무거운 검사 대기열에 선 검사 하나의 등록이다. | [`slot-entry.schema.ts`](../skills/orch/scripts/slot/slot-entry.schema.ts) |
 | `~/.cache/orch/heavy-slot/allowance.state` | 맥 공용 무거운 검사 대기열이 지금 동시에 돌려도 된다고 보는 무게 합과 마지막으로 늘린 시각이다. | [`slot-allowance.schema.ts`](../skills/orch/scripts/slot/slot-allowance.schema.ts) |
 | `~/.cache/orch/heavy-slot/queue.lock` | 맥 공용 무거운 검사 대기열의 등록, 자리 잡기, 반납을 한 번에 하나씩 하게 하는 잠금이다. | [`slot-lock.schema.ts`](../skills/orch/scripts/slot/slot-lock.schema.ts) |

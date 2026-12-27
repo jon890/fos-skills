@@ -2,12 +2,13 @@
 // 테스트는 withOutside 로 대신할 함수를 준다.
 
 import { AsyncLocalStorage } from "node:async_hooks"
-import { gh, ghJson } from "./gh-call.ts"
-import { NO_LIMIT_MS } from "../proc.ts"
+import { gh, ghJson, ghBin } from "./gh-call.ts"
+import { run, NO_LIMIT_MS } from "../proc.ts"
 import type { RunResult } from "../proc.ts"
 import type { CiCheck } from "../../core/checks.ts"
 
 export type Outside = {
+  refreshPage(query: string | null, cwd: string, timeoutMs: number): RunResult
   // 배포 workflow 의 최근 실행(머지 뒤 마무리 queue/finish-pr.ts, 보드 동기화, 후속 일). 출력은 gh 의 JSON 글 그대로다. timeoutMs 는 준 때만 넘긴다
   deployRuns(q: { branch: string; workflow: string }, read: { cwd: string; timeoutMs?: number }): RunResult
   // 상주 루프의 base workflow 실패 조회(체크 알림 loop/steps/ci.ts, 클라우드 PR loop/steps/cloud-notices.ts)
@@ -17,6 +18,9 @@ export type Outside = {
 }
 
 const real: Outside = {
+  // 예약 하나가 실제 요청 하나와 맞도록 자동 페이지 순회와 거절 뒤 확인 호출을 하지 않는다.
+  refreshPage: (query, cwd, timeoutMs) =>
+    run([ghBin(), "api", "--hostname", "github.com", "-i", ...(query === null ? ["rate_limit"] : ["graphql", "-f", "query=" + query])], { cwd, timeoutMs, killSignal: "SIGKILL" }),
   deployRuns: (q, read) =>
     gh(["run", "list", "--branch", q.branch, "--workflow", q.workflow, "--limit", "15", "--json", "headSha,status,conclusion"], {
       cwd: read.cwd,
