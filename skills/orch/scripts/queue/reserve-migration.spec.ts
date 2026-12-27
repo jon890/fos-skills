@@ -1858,6 +1858,34 @@ describe("ADR 예약", () => {
     )
   })
 
+  test("끝난 SQL 예약만 정리되고 같은 이름의 Java 예약이 남으면 SQL --again 은 Java 예약을 지우지 않는다", async () => {
+    checkoutAtHead("feat-a")
+    const mergedAt = "2026-06-01T00:00:00Z"
+    const sqlPath = "db/api/V4__old.sql"
+    const javaPath = "src/main/java/db/migration/V6__add_index.java"
+    const newPath = "db/api/V7__add_index.sql"
+    seed([
+      { ...entry("feat-a", "V4", OLD), path: sqlPath },
+      { ...entry("feat-a", "V6", "2026-07-01T00:00:00Z"), name: "add_index", path: javaPath },
+    ])
+    write(join(repo, sqlPath), "-- V4\n")
+    write(join(repo, javaPath), "// keep\n")
+    git(["add", sqlPath, javaPath])
+    git(["commit", "-q", "-m", "migrations"])
+    github({ heads: { "feat-a": prs({ state: "MERGED", mergedAt, closedAt: mergedAt }) } })
+    const done = await reserve(["--module", "api", "--name", "add_index", "--branch", "feat-a", "--again", "--rename"], { cwd: repo })
+    assert.equal(ok(done), `PRUNED api V4 feat-a\nRESERVED api V7 ${newPath} new V4\nRENAMED ${sqlPath} ${newPath}\n`)
+    assert.equal(readFileSync(join(repo, newPath), "utf8"), "-- V4\n")
+    assert.equal(existsSync(join(repo, sqlPath)), false)
+    assert.equal(readFileSync(join(repo, javaPath), "utf8"), "// keep\n")
+    assert.deepEqual(
+      reservations()
+        .map((r) => `${r.label} ${r.name} ${r.path}`)
+        .sort(),
+      [`V6 add_index ${javaPath}`, `V7 add_index ${newPath}`].sort(),
+    )
+  })
+
   test("같은 브랜치에 살아 있는 SQL 과 Java 예약이 있으면 --again 은 여럿으로 거절하고 둘 다 남긴다", async () => {
     checkoutAtHead("feat-a")
     const sqlPath = "db/api/V4__old.sql"
