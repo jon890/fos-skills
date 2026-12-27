@@ -205,6 +205,7 @@
 | `~/.cache/orch/capacity/samples.json` | 맥 상태를 판단할 때 CPU 여유를 세는 최근 3분의 CPU 누적 시간 표본이다. | [`capacity-samples.schema.ts`](../skills/orch/scripts/lib/machine/capacity-samples.schema.ts) |
 | `~/.cache/orch/capacity/state.json` | 이 맥이 새 검사를 받을 수 있는지(열림과 닫힘) 마지막으로 판단한 상태다. | [`capacity-state.schema.ts`](../skills/orch/scripts/lib/machine/capacity-state.schema.ts) |
 | `~/.cache/orch/cloud/active/<해시>.json` | 동시 수에 셀 클라우드 작업이 있는 orch 루트 하나를 적어, 이 맥의 모든 저장소가 그 수를 함께 센다. | [`cloud-active.schema.ts`](../skills/orch/scripts/lib/cloud/cloud-active.schema.ts) |
+| `~/.cache/orch/cloud/codex-start-errors/<저장소 해시>.log` | Codex가 스레드 생성 신호 없이 끝났을 때의 짧은 stderr를 맥에만 보관한다. | [`codex-start-error.schema.ts`](../skills/orch/scripts/lib/cloud/codex-start-error.schema.ts) |
 | `~/.cache/orch/cloud/codex/<저장소 해시>/<작업 번호>.json` | 맥에만 Codex 스레드 식별자를 두고 저장소의 Codex 작업이 모두 끝나면 다음 동기화에서 폴더째 지운다. | [`codex-thread.schema.ts`](../skills/orch/scripts/lib/cloud/codex-thread.schema.ts) |
 | `~/.cache/orch/cloud/jobs/<작업 id>.json` | 클라우드 세션을 시작하는 스크립트에 넘기는 실행 폴더, 계정 폴더, claude 인자다. | [`cloud-job.schema.ts`](../skills/orch/scripts/lib/cloud/cloud-job.schema.ts) |
 | `~/.cache/orch/cloud/launch.lock` | 이 맥의 모든 저장소가 클라우드 동시 수를 세고 자리를 잡는 일을 한 번에 하나씩 하게 하는 잠금이다. | [`cloud-launch-lock.schema.ts`](../skills/orch/scripts/lib/cloud/cloud-launch-lock.schema.ts) |

@@ -116,7 +116,7 @@ export function cloudLine(row: CloudRecord, now = Date.now()): string {
       row.id,
       "Codex",
       row.state,
-      row.codex.handoff ?? row.codex.result ?? (row.codex.turnAt ? "실행 중" : row.codex.sessionAt ? "세션 생성" : "시작 확인 중"),
+      row.failure ?? row.codex.handoff ?? row.codex.result ?? (row.codex.turnAt ? "실행 중" : row.codex.sessionAt ? "세션 생성" : "시작 확인 중"),
       Math.floor((now - row.startedAt) / 1000) + "초",
       row.codex.remote ?? "미확인",
       row.pr ? "#" + row.pr : "-",

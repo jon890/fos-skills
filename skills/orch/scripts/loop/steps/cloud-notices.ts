@@ -1,5 +1,5 @@
 // 클라우드 작업 알림: 기록에 보낸 표시가 없는 것만 보낸다. 보내지 못했거나 보내다 끊겼으면 다음 틱이 다시 보낸다.
-//     CLOUD-STARTED, CLOUD-START-FAILED   시작과 시작 실패. DIGEST 로 모은다
+//     CLOUD-STARTED, CLOUD-START-FAILED   시작과 시작 실패. Codex 시작 실패는 바로 보내고 나머지는 DIGEST 로 모은다
 //     CLOUD-PR-CI                         첫 CI 결과. 통과든 실패든 한 번이다. 결과를 알리기 전에 PR 이 열린 목록에서 사라졌고 머지됐는지 확인하지 못했으면 마지막으로 본 결과를 보내고 끝낸다
 //                                         열린 PR 이 Draft 면 Draft 라고 적는다. 구현 세션이 정할 것을 남기고 멈춘 PR 일 수 있어 할 일이 다르다(lib/help/notices.ts)
 //                                         옮겨 쓴 실패 판정은 새 판정을 기다린다. 처음 미룬 때부터 CI_WAIT_MS 가 지나면 마지막 판정과 세션에 보낸 상태를 알린다
@@ -107,12 +107,12 @@ const modelText = (model: string, effort: string | null) => `${model}${effort ? 
 export type CloudPlace = Pick<StepContext, "repo" | "runs" | "primary" | "allowNoChecks" | "kind" | "autoMerge"> & { tickKey?: object }
 // 그 저장소의 열린 PR 과 이번 틱에 판정한 CI
 export type CloudPrs = Pick<StepState, "prs" | "ci" | "ciNames" | "ciStale">
-export type SendCloud = (kind: string, pr: number | null, row: CloudRecord, text: string, run: string | null) => void
+export type SendCloud = (kind: string, pr: number | null, row: CloudRecord, text: string, run: string | null, immediate?: boolean) => void
 
 export const sendToRun =
   (repo: string): SendCloud =>
-  (kind, pr, row, text, run) =>
-    sendNotice(kind, pr, `${row.id} ${row.codex ? "Codex" : row.title}\n${text}`, run, repo)
+  (kind, pr, row, text, run, immediate) =>
+    sendNotice(kind, pr, `${row.id} ${row.codex ? "Codex" : row.title}\n${text}`, run, repo, immediate)
 
 export async function notifyClouds(ctx: StepContext, state: StepState): Promise<StepResult> {
   const { report, errors } = reporter(ctx)
@@ -131,7 +131,7 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
   const send = (row: CloudRecord, name: Sent, kind: string, text: string, pr: number | null = null): boolean => {
     const run = noticeRun(row.run, ctx.runs, ctx.primary)
     try {
-      deliver(kind, pr, row, text, run)
+      deliver(kind, pr, row, text, run, !!row.codex && name === "failed")
     } catch (error) {
       failures.push(`${row.id}: ${oneLine(error)}`)
       return false
@@ -584,7 +584,10 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
     pickCandidates(rows.filter((row) => !row.codex))
     const missing: CloudRecord[] = []
     for (const row of rows) {
-      if (row.failure !== null && !row.notified.failed) send(row, "failed", "CLOUD-START-FAILED", `클라우드에서 시작하지 못해 맥의 대기 목록으로 되돌렸다: ${row.failure}`)
+      if (row.failure !== null && !row.notified.failed) {
+        const action = row.codex && row.returning ? "맥의 대기 목록으로 돌린다" : "맥의 대기 목록으로 되돌렸다"
+        send(row, "failed", "CLOUD-START-FAILED", `클라우드에서 시작하지 못해 ${action}: ${row.failure}`)
+      }
       if (row.state === "ended" || row.state === "starting") continue
       if (row.codex) {
         const c = row.codex

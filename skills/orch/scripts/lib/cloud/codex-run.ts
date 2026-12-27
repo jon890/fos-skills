@@ -1,10 +1,13 @@
 // 루프가 끝나도 실행기는 살아 있어야 한다. 작업 입력은 파이프로만 받고 원본 이벤트와 오류는 출력하지 않는다.
 import { spawn } from "node:child_process"
-import { writeFileSync } from "node:fs"
+import type { EventEmitter } from "node:events"
+import { mkdirSync, writeFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 import { createInterface } from "node:readline"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { isObject } from "../../core/json.ts"
+import { machineDir } from "../machine/machine.ts"
 import type { CodexThread } from "./codex-thread.schema.ts"
 import { failCloud, updateCloudRecord } from "./records.ts"
 import { codexDir, type CodexTarget } from "./gate.ts"
@@ -31,7 +34,7 @@ export function launchCodex(job: CodexJob): Promise<boolean> {
   })
 }
 
-function answer(text: unknown, job: CodexJob) {
+function answer(text: unknown, job: Pick<CodexJob, "id" | "branch">) {
   try {
     const a: unknown = JSON.parse(String(text))
     if (isObject(a) && a.id === job.id && a.branch === job.branch) {
@@ -45,14 +48,16 @@ function answer(text: unknown, job: CodexJob) {
 }
 
 // 한 실행의 한 턴만 인정한다. 연결이 끊긴 것만으로는 원격 종료를 알 수 없다.
-export async function consumeCodex(job: CodexJob, lines: AsyncIterable<string>, exit: Promise<number | null>) {
+export async function consumeCodex(job: Pick<CodexJob, "repo" | "id" | "branch">, lines: AsyncIterable<string>, exit: Promise<number | null>) {
   const { repo, id } = job
   let session = false,
     turn = false,
     completed = false,
-    bad = false
+    bad = false,
+    sawOutput = false
   let last: unknown
   for await (const line of lines) {
+    sawOutput = true
     let event: unknown
     try {
       event = JSON.parse(line)
@@ -91,6 +96,7 @@ export async function consumeCodex(job: CodexJob, lines: AsyncIterable<string>, 
     } else if (event.type === "error") bad = true
   }
   const code = await exit
+  if (!session) return { code, sawOutput }
   if (!completed) return
   const value = bad || code !== 0 ? { result: "invalid" as const } : answer(last, job)
   updateCloudRecord(repo, id, (row) => {
@@ -102,39 +108,74 @@ export async function consumeCodex(job: CodexJob, lines: AsyncIterable<string>, 
 }
 
 export function codexArgs(job: CodexJob) {
-  return [
-    "exec",
-    "--cloud",
-    "--env",
-    job.env,
-    "--json",
-    ...(job.model ? ["--model", job.model] : []),
-    ...(job.effort ? ["-c", "model_reasoning_effort=" + JSON.stringify(job.effort)] : []),
-    job.prompt,
-  ]
+  return ["exec", "--cloud", "--env", job.env, "--json", ...(job.model ? ["--model", job.model] : []), ...(job.effort ? ["--effort", job.effort] : []), job.prompt]
 }
 
-export async function executeCodex(job: CodexJob) {
+const STDERR_LIMIT = 4096
+const CONFIG_REJECTED = "Error: --cloud cannot enforce the local config override model_reasoning_effort"
+
+function saveStartError(job: CodexJob, stderr: string) {
+  if (!stderr) return
+  const sessionDir = codexDir(job.repo)
+  const dir = join(machineDir(), "cloud", "codex-start-errors")
+  const text = stderr
+    .replaceAll(job.env, "[환경 값]")
+    .replace(/(\bthread[_ ]id["']?\s*[:=]\s*["']?)[\w-]+/gi, "$1[식별자]")
+    .replace(/\b(?:thread[_-][\w-]+|[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})\b/gi, "[식별자]")
+  try {
+    mkdirSync(dir, { recursive: true, mode: 0o700 })
+    writeFileAtomic(join(dir, basename(sessionDir) + ".log"), text, { mode: 0o600 })
+  } catch {
+    // 진단 파일을 쓰지 못해도 상태는 기록한다
+  }
+}
+
+function startCodex(job: CodexJob) {
+  return spawn("codex", codexArgs(job), { cwd: job.repo, env: { ...process.env, CODEX_HOME: job.home }, stdio: ["ignore", "pipe", "pipe"] })
+}
+
+type CodexProcess = Pick<ReturnType<typeof startCodex>, "pid" | "stdout" | "stderr"> & EventEmitter
+
+export async function executeCodex(job: CodexJob, start: (job: CodexJob) => CodexProcess = startCodex) {
   const failed = () =>
     updateCloudRecord(job.repo, job.id, (row) => {
       if (row.state === "running" || row.state === "starting") failCloud(row, "Codex 실행 파일을 시작하지 못했다", Date.now())
     })
-  const start = () => spawn("codex", codexArgs(job), { cwd: job.repo, env: { ...process.env, CODEX_HOME: job.home }, stdio: ["ignore", "pipe", "ignore"] })
-  let child: ReturnType<typeof start>
+  let child: CodexProcess
   try {
-    child = start()
+    child = start(job)
   } catch {
     failed()
     return
   }
   const exit = new Promise<number | null>((resolve) => {
-    child.once("error", () => {
-      if (!child.pid) failed()
-      resolve(null)
-    })
+    child.once("error", () => {})
     child.once("close", resolve)
   })
-  await consumeCodex(job, createInterface({ input: child.stdout }), exit)
+  let stderr = ""
+  child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+    stderr += chunk.slice(0, STDERR_LIMIT + 1 - stderr.length)
+  })
+  const stopped = await consumeCodex(job, createInterface({ input: child.stdout }), exit)
+  if (!child.pid) return failed()
+  if (!stopped) return
+
+  const truncated = stderr.length > STDERR_LIMIT
+  // 잘린 줄에는 환경 값이나 식별자의 일부가 남을 수 있다
+  const output = truncated ? stderr.slice(0, stderr.lastIndexOf("\n") + 1) : stderr
+  saveStartError(job, output)
+  // CLI가 요청 전에 거절했다고 확인한 문구만 재실행 근거로 쓴다
+  const rejected = stopped.code === 1 && !stopped.sawOutput && !truncated && output.trim() === CONFIG_REJECTED
+  updateCloudRecord(job.repo, job.id, (row) => {
+    const c = row.codex
+    if (row.state !== "running" || !c || c.sessionAt !== undefined || c.handoff) return
+    if (rejected) failCloud(row, "Codex CLI가 실행 설정을 거절했다", Date.now())
+    else {
+      c.handoff = output.startsWith("Error: thread/start failed: gRPC failed; request outcome may be unknown:") ? "서버가 시작 요청을 받았는지 확인하지 못했다" : "시작 여부를 확인하지 못했다"
+      c.remote = "미확인"
+      row.note = c.handoff
+    }
+  })
 }
 
 if (import.meta.main) {
