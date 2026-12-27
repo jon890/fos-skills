@@ -171,6 +171,34 @@ test("이미 끝난 줄에 같은 답은 넘어가고 다른 답은 거절한다
   assert.equal(handled().length, 1)
 })
 
+test("다른 줄에 같은 글로 답한 적이 있어도 바꾼 답을 이미 반영한 것으로 넘기지 않는다", async () => {
+  save([question(Q1, "1. 색을 바꿀까", "2. 글꼴을 바꿀까"), item({ details: [line("1. 색을 바꿀까"), line("2. 글꼴을 바꿀까")] })])
+  for (const id of [Q1, "x"]) {
+    assert.equal((await orch(["answer", id, "1", "--text", "예"])).code, 0)
+    assert.equal((await orch(["answer", id, "2", "--text", "아니오"])).code, 0)
+  }
+  assert.deepEqual(ids(), ["x"])
+  for (const args of [[Q1, "2"], [Q1, "1"], ["x", "2"], ["x"]]) {
+    const refused = await orch(["answer", ...args, "--text", "예"])
+    assert.equal(refused.code, 1, args.join(" ") + refused.out)
+    assert.match(refused.out, /^BOARD-ANSWER-REFUSED /)
+  }
+  await ok(["answer", "x", "1", "--text", "예"], "BOARD-ANSWER x already")
+  assert.equal(handled().length, 4)
+})
+
+test("되돌리고 답을 바꿨다가 처음 답으로 돌아오면 그 답이 기록의 마지막에 남는다", async () => {
+  save([item({ details: [line("1. 색을 정한다"), line("2. 구현")] })])
+  for (const answer of ["파랑", "빨강", "파랑"]) {
+    await ok(["answer", "x", "1", "--text", answer], "BOARD-ANSWER x 1 status=doing left=1")
+    await ok(["mark", "x", "1", "--undo"], "BOARD-MARK x 1 undo")
+  }
+  assert.deepEqual(
+    handled().map((text) => text.slice(0, "사용자 답: 파랑".length)),
+    ["사용자 답: 파랑", "사용자 답: 빨강", "사용자 답: 파랑"],
+  )
+})
+
 test("여러 항목에 같은 답을 하고, 일부가 실패하면 나머지를 반영한 뒤 남은 것을 낸다", async () => {
   save([question(Q1, "1. 가"), item({ details: [line("1. 나"), line("2. 다")] }), question(Q2, "1. 라")])
   const args = ["answer", Q1, "x", "7", Q2, "--text", "권장안대로"]
@@ -226,15 +254,27 @@ test("설정한 보드에 반영하고, 인자가 틀리면 사용법 오류다"
   assert.match((await orch(["answer", "--help"])).out, /BOARD-ANSWER-LEFT/)
 })
 
+test("mark 의 맨 번호는 줄 순서가 아니라 화면의 단계 번호다", async () => {
+  save([item({ details: [line("배경"), line("1. 색"), line("2. 글꼴"), line("3. 가"), line("3. 나")] })])
+  await ok(["mark", "x", "2"], "BOARD-MARK x 2 done")
+  assert.deepEqual(
+    items()[0].details!.map((one) => one.done),
+    [false, false, true, false, false],
+  )
+  const twice = await orch(["mark", "x", "3"])
+  assert.equal(twice.code, 1)
+  assert.match(twice.err, /둘 이상이다\. L 번호로 고른다: L4 3\. 가 \| L5 3\. 나/)
+})
+
 test("mark 는 show --full 의 L 번호로 줄을 끝내고 되돌리며, 마지막 결정 줄이면 바뀐 상태를 붙인다", async () => {
   save([item({ status: "decide", details: [line("배경", true), line("색을 정한다")] })])
   await ok(["show", "x", "--full"], "BOARD x decide 진행률 없음\nL1 ✓ 배경\nL2 색을 정한다")
   await ok(["mark", "x", "L2"], "BOARD-MARK x L2 done status=done")
-  await ok(["mark", "x", "2", "--undo"], "BOARD-MARK x L2 undo")
+  await ok(["mark", "x", "l2", "--undo"], "BOARD-MARK x L2 undo")
   assert.equal(items()[0].details![1].done, false)
   const missing = await orch(["mark", "x", "9"])
   assert.equal(missing.code, 1)
-  assert.match(missing.err, /9 번 줄이 없다.*orch board show x --full 의 L 번호로 본다/)
+  assert.match(missing.err, /9 줄이 없다\. 있는 줄: L1 L2\. 줄은 orch board show x --full 로 본다/)
   assert.equal((await orch(["mark", "none", "1"])).code, 1)
   for (const args of [
     ["mark", "x"],

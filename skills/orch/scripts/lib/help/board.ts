@@ -112,7 +112,7 @@ export const WORKER_DISMISS: HelpDoc = {
 export const MARK: HelpDoc = {
   command: "orch board mark",
   purpose:
-    "번호 없는 줄을 끝낸다. 줄은 단계 번호가 아니라 `orch board show <항목> --full` 의 L 번호다(L3 이나 3). 번호가 있는 단계는 step done 을 쓴다. 사용자의 답을 받은 줄은 answer 로 끝낸다. decide 항목의 줄이 모두 끝나면 done 이 된다.",
+    "답을 받지 않고 줄을 끝낸다. 주로 번호 없는 줄에 쓴다. 줄은 answer 와 같이 `orch board show <항목> --full` 에 보이는 번호다. 단계는 2, 번호 없는 줄은 L3 이다. 사용자의 답을 받은 줄은 answer 로 끝낸다. decide 항목의 줄이 모두 끝나면 done 이 된다.",
   args: "<항목> <줄> [--undo] [옵션]",
   options: [["--undo", "끝낸 줄을 되돌린다. 항목 상태는 그대로다"], ...COMMON],
   exit: EXIT,
