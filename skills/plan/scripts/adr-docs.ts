@@ -1969,9 +1969,10 @@ function markerPointsAt(text: string, fromFile: string, targetPath: string): boo
     const line = shown[i] ?? ""
     const edge = edges[i]?.outside ?? ""
     // `- ` 와 `# ` 로 항목을 끊는 검사는 주석 밖에 남은 글만 본다. 주석 안의 목록 표시와 제목은 항목을 잇는다.
+    // 빈 줄 다음 칸 0의 줄은 주석만 있어도 항목 밖이다. 주석 밖 글만 보면 다음 문단의 링크를 항목으로 읽는다.
     if (REPLACED_PART.test(edge)) inReplaced = true
     else if (edge.startsWith("- ") || /^#{1,6}\s/.test(edge)) inReplaced = false
-    else if (i > 0 && (shown[i - 1] ?? "").trim() === "" && /^\S/.test(edge)) inReplaced = false
+    else if (i > 0 && (shown[i - 1] ?? "").trim() === "" && /^\S/.test(line)) inReplaced = false
     if (!inReplaced || line.trim() === "") {
       flush()
       continue
