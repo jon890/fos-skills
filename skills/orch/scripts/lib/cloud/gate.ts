@@ -15,7 +15,7 @@ import { readCodexLimits } from "../accounts/codex-limits.ts"
 import { limitClearedAt } from "../worker/limit-cleared.ts"
 import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs"
-import { basename, dirname, join, posix, resolve, sep } from "node:path"
+import { basename, dirname, join, posix, resolve } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { sections } from "../../../../../modules/kit/markdown-tables.ts"
 import { branchRowNumber } from "../../../../../modules/work-board/pr-rows.ts"
@@ -375,8 +375,7 @@ export function roomLeft(settings: CloudSettings, now = Date.now()): Verdict {
 function ownLines(repo: string): string[] {
   if (!existsSync(activeDir())) return []
   const root = activeRoot(repo)
-  // ORCH_DIR 을 끝 슬래시까지 적힌 그대로 쓰던 때의 줄도 이름으로 알아본다
-  const names = [root, orchDir(repo), `${orchDir(repo)}${sep}`].map(lineOf)
+  const names = [lineOf(root), lineOf(orchDir(repo))]
   return readdirSync(activeDir())
     .filter((name) => name.endsWith(".json"))
     .map((name) => join(activeDir(), name))

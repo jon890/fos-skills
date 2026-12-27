@@ -2,7 +2,7 @@
 // 옮긴 상태는 여기서 임시 폴더에 직접 만든다. 추적 파일은 메모리 git 의 커밋으로 만든다.
 import assert from "node:assert/strict"
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
-import { dirname, join, relative } from "node:path"
+import { dirname, isAbsolute, join, relative } from "node:path"
 import { beforeEach, test } from "node:test"
 import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
 import { tempDir } from "../../../../modules/testkit/temp.ts"
@@ -211,11 +211,17 @@ test("기본 위치를 ORCH_DIR 로 적은 저장소도 폴더를 옮기면 함�
   put(".orch/board.json")
   const own = [".orch", ".orch/", "./.orch", join(repo, ".orch"), `${join(repo, ".orch")}/`, join(link, ".orch")]
   inGit(() => {
-    for (const dir of own) assert.equal(orchDir(repo, dir), join(repo, ".orch"), dir)
+    // 옮기지 않은 동안에는 적힌 글자를 그대로 쓴다
+    for (const dir of own) assert.equal(orchDir(repo, dir), isAbsolute(dir) ? dir : join(repo, dir), dir)
     rmSync(join(repo, ".orch"), { recursive: true })
     moved()
     marker()
-    for (const dir of [...own, ".foreman/", join(link, ".foreman")]) assert.equal(orchDir(repo, dir), join(repo, ".foreman"), dir)
+    for (const dir of own) assert.equal(orchDir(repo, dir), join(repo, ".foreman"), dir)
+    assert.equal(orchDir(repo, join(link, ".foreman")), join(link, ".foreman"))
+    process.env.ORCH_DIR = join(link, ".orch")
+    writeState(repo, (state) => writeFileSync(state.at("loop.json"), "{}"))
+    assert.equal(existsSync(join(repo, ".foreman/state/loop.json")), true)
+    delete process.env.ORCH_DIR
     assert.equal(orchDir(repo, "data/.orch"), join(repo, "data/.orch"))
     assert.equal(orchDir(repo, "/elsewhere/.orch"), "/elsewhere/.orch")
   })

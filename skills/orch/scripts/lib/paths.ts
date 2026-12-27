@@ -87,20 +87,24 @@ export function expandUser(value: string): string {
   return value.startsWith("~/") ? join(homedir(), value.slice(2)) : value
 }
 
-// ORCH_DIR 이나 넘겨받은 값이 정한 루트. 기본 위치면 null 이다. 기본 위치를 그대로 적은 값도 폴더를 옮기면 함께 움직이므로 기본 위치로 본다
-export function givenRoot(main: string, env: string | undefined): string | null {
+// ORCH_DIR 이나 넘겨받은 값이 정한 루트. 없거나 기본 위치를 그대로 적었으면 null 이다.
+// moves 는 기본 위치를 다른 글자(끝의 /, 링크를 거친 저장소 경로)로 적은 것이다. 폴더를 옮기면 함께 움직이고, 옮기지 않은 동안에는 적힌 글자를 쓴다
+export function givenRoot(main: string, env: string | undefined): { root: string; moves: boolean } | null {
   if (!env) return null
   const dir = expandUser(env)
   const root = isAbsolute(dir) ? dir : join(main, dir)
-  // 끝의 / 나 링크를 거친 저장소 경로로 적어도 같은 자리다
+  if (root === join(main, OLD_FOLDER)) return null
   const own = resolve(root)
-  if (basename(own) !== OLD_FOLDER && !(basename(own) === NEW_FOLDER && existsSync(join(own, FOLDER_MARK)))) return root
-  return dirname(own) === main || real(dirname(own)) === real(main) ? null : root
+  const named = basename(own) === OLD_FOLDER || (basename(own) === NEW_FOLDER && existsSync(join(own, FOLDER_MARK)))
+  return { root, moves: named && (dirname(own) === main || real(dirname(own)) === real(main)) }
 }
 
 export function orchDir(repo: string, env = process.env.ORCH_DIR): string {
   const main = mainCheckout(repo)
-  return givenRoot(main, env) ?? join(main, workFolder(main))
+  const given = givenRoot(main, env)
+  if (given && !given.moves) return given.root
+  const name = workFolder(main)
+  return given && basename(given.root) === name ? given.root : join(main, name)
 }
 
 // git 이 추적할 수 있는 이름. 이름을 옮기는 PR 을 받은 때와 폴더를 옮긴 때가 달라 다른 이름의 폴더에 있을 수 있다.
@@ -116,7 +120,9 @@ export function pathOf(name: string, repo: string, override?: string): string {
 export function trackedFile(repo: string, rel: string, override = process.env.ORCH_DIR): string {
   const main = mainCheckout(repo)
   const given = givenRoot(main, override)
-  return given === null ? trackedPath(main, rel) : join(given, rel)
+  if (given && !given.moves) return join(given.root, rel)
+  const path = trackedPath(main, rel)
+  return given && path === join(main, basename(given.root), rel) ? join(given.root, rel) : path
 }
 
 const ignoredMemo = new Map<string, "ignored" | "no-git">()

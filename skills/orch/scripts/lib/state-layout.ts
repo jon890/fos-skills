@@ -67,7 +67,8 @@ export type StateSection = {
 export type SectionOptions = { waitMs?: number }
 
 // 루트를 정하는 근거. 기본 위치면 주 checkout 만 기억하고 폴더 이름은 쓸 때마다 다시 본다. ORCH_DIR 로 정한 위치는 이름이 바뀌지 않는다
-type Anchor = { main: string } | { fixed: string }
+// spelled 는 ORCH_DIR 이 기본 위치를 다른 글자로 적은 꼴이다. 이름이 같은 동안 그 글자를 쓴다
+type Anchor = { main: string; spelled?: string } | { fixed: string }
 
 function anchorOf(place: StatePlace): Anchor {
   if (typeof place === "object" && "root" in place) {
@@ -77,7 +78,8 @@ function anchorOf(place: StatePlace): Anchor {
   const [repo, dir] = typeof place === "string" ? [place, undefined] : [place.repo, place.dir]
   const main = mainCheckout(repo)
   const given = givenRoot(main, dir ?? process.env.ORCH_DIR)
-  return given === null ? { main } : { fixed: given }
+  if (given === null) return { main }
+  return given.moves ? { main, spelled: given.root } : { fixed: given.root }
 }
 
 // 같은 루트를 가리키는 두 꼴이 구간 하나를 함께 쓰게 하는 열쇠
@@ -87,7 +89,8 @@ const anchorKey = (anchor: Anchor): string => ("main" in anchor ? anchor.main : 
 function rootNow(anchor: Anchor): string | null {
   if ("fixed" in anchor) return anchor.fixed
   const name = folderNow(anchor.main)
-  return name === null ? null : join(anchor.main, name)
+  if (name === null) return null
+  return anchor.spelled !== undefined && basename(anchor.spelled) === name ? anchor.spelled : join(anchor.main, name)
 }
 
 function repoGone(place: StatePlace, root: string): boolean {
