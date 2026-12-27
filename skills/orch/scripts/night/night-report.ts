@@ -19,11 +19,13 @@ import { basename, dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { writeFileAtomic } from "../../../../modules/kit/atomic-write.ts"
 import { mergedSince, type History } from "../lib/cloud/merged.ts"
-import { emptyBrief, parseReportData, type MergedPrs, type NightBrief, type ReportData } from "../lib/records/night-brief.schema.ts"
+import { parseReportData, type MergedPrs, type NightBrief, type ReportData } from "../lib/records/night-brief.schema.ts"
 import { itemLine, recordRange, SECTION_ORDER, SECTIONS, type NightRecord } from "../lib/records/night-log.ts"
 
 const REPORT_DIR = new URL("../../../report/", import.meta.url)
-export const TITLE = "밤사이 기록 요약"
+// 표준 출력과 .md 의 제목
+const TITLE = "밤사이 기록 요약"
+const SCREEN_TITLE = "밤사이 요약"
 const UNKNOWN = "확인하지 못함"
 const MERGED_TITLE = "머지한 PR"
 const DECIDED_TITLE = "대신 정한 것"
@@ -112,23 +114,33 @@ function escapeText(text: string): string {
   return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
 }
 
-const section = (id: string, title: string, body: string[]) => `<section id="${id}">\n  <h2>${title}</h2>\n${body.join("\n")}\n</section>`
+// 절 하나. 번호는 그린 절만 차례대로 센 뒤 붙인다(numbered)
+type Section = { id: string; title: string; body: string[] }
 
-function tilesHtml({ records, merged }: ReportData, brief: NightBrief): string {
-  const count = (name: "ask" | "decided") => records.reduce((sum, record) => sum + record[name].length, 0)
-  // 세지 못한 커밋이 있으면 카드에서 바로 알린다. 접힌 기록에만 적으면 적은 수를 모두로 읽는다
-  const mergedTile: NightBrief["tiles"][number] =
-    "problem" in merged
-      ? { value: UNKNOWN, label: MERGED_TITLE, tone: "warn" }
-      : { value: String(merged.prs.length), label: `${MERGED_TITLE}${merged.unnumbered ? `. 번호 없는 커밋 ${merged.unnumbered}건은 세지 않음` : ""}`, tone: merged.unnumbered ? "plain" : "ok" }
-  // 핵심이 물은 것의 상태를 알려 주면 정할 것이 남았을 때만 주의 색이다
-  const waiting = brief.asks.length ? brief.asks.some(({ state }) => state === "decide") : count("ask") > 0
-  const tiles: NightBrief["tiles"] = [
-    mergedTile,
-    { value: String(count("ask")), label: SECTIONS.ask, tone: waiting ? "warn" : "plain" },
-    { value: String(count("decided")), label: DECIDED_TITLE, tone: "plain" },
-    ...brief.tiles,
-  ]
+const numbered = (sections: Section[]) => sections.map(({ id, title, body }, index) => `<section id="${id}">\n  <h2><span class="no">${index + 1}</span>${title}</h2>\n${body.join("\n")}\n</section>`)
+
+type Tile = NightBrief["tiles"][number]
+
+// 핵심의 「지금 정할 것」 카드. 물은 것의 상태를 핵심이 적지 않았으면 0건이라고 하지 않고 기록에 남은 질문의 수를 보인다
+function decideTile(asks: NightBrief["asks"], recorded: number): Tile {
+  const label = "지금 정할 것"
+  if (!asks.length) return recorded ? { value: `${recorded}건`, label: `${label}. 물은 것의 상태를 적지 않음`, tone: "warn" } : { value: "0건", label: `${label}. 물은 것이 없음`, tone: "ok" }
+  const count = (state: NightBrief["asks"][number]["state"]) => asks.filter((ask) => ask.state === state).length
+  const [decide, done, none] = [count("decide"), count("done"), count("none")]
+  const rest = [...(done ? [`${done}건은 끝남`] : []), ...(none ? [`${none}건은 할 일 없음`] : [])]
+  return { value: `${decide}건`, label: `${label}. 물은 ${asks.length}건${rest.length ? ` 가운데 ${rest.join(", ")}` : ""}`, tone: decide ? "warn" : "ok" }
+}
+
+// 핵심을 넣은 보고서의 카드는 늘 네 장이다. 견본의 한 줄이 네 칸이라 다섯째는 다음 줄에 혼자 남는다
+const TILE_COUNT = 4
+
+function tilesHtml({ records, merged }: ReportData, brief: NightBrief | undefined): string {
+  const count = (name: (typeof SECTION_ORDER)[number]) => records.reduce((sum, record) => sum + record[name].length, 0)
+  const mergedTile: Tile = "problem" in merged ? { value: UNKNOWN, label: MERGED_TITLE, tone: "warn" } : { value: `${merged.prs.length}건`, label: MERGED_TITLE, tone: "ok" }
+  const decided: Tile = { value: `${count("decided")}건`, label: DECIDED_TITLE, tone: "plain" }
+  const tiles: Tile[] = brief
+    ? [decideTile(brief.asks, count("ask")), mergedTile, ...brief.tiles, decided, { value: `${count("handled")}건`, label: SECTIONS.handled, tone: "plain" } satisfies Tile].slice(0, TILE_COUNT)
+    : [mergedTile, { value: `${count("ask")}건`, label: SECTIONS.ask, tone: count("ask") ? "warn" : "plain" }, decided]
   return `<div class="tiles">\n${tiles.map(({ value, label, tone }) => `  <div class="tile${tone === "plain" ? "" : ` ${tone}`}"><b>${escapeText(value)}</b><span>${escapeText(label)}</span></div>`).join("\n")}\n</div>`
 }
 
@@ -148,9 +160,9 @@ ${rows.map((row) => `      <tr>${row}</tr>`).join("\n")}
 // 막대의 가장 긴 길이(px). 칸(170px)에서 건수 글자의 자리를 뺀 값이다
 const BAR_MAX_PX = 104
 
-function topicsHtml(topics: NightBrief["topics"], merged: MergedPrs): string[] {
+function topicsHtml(topics: NightBrief["topics"], merged: readonly number[]): string[] {
   const grouped = new Set(topics.flatMap(({ prs }) => prs))
-  const rest = "prs" in merged ? merged.prs.filter((pr) => !grouped.has(pr)) : []
+  const rest = merged.filter((pr) => !grouped.has(pr))
   const rows = [...topics, ...(rest.length ? [{ name: "그 밖", prs: rest, what: prList(rest) }] : [])]
   const most = Math.max(...rows.map(({ prs }) => prs.length))
   return [
@@ -163,60 +175,94 @@ function topicsHtml(topics: NightBrief["topics"], merged: MergedPrs): string[] {
   ]
 }
 
-function briefSections(brief: NightBrief, merged: MergedPrs): string[] {
-  const out: string[] = []
+function briefSections(brief: NightBrief, merged: MergedPrs): Section[] {
+  const out: Section[] = []
   if (brief.asks.length) {
     const rows = brief.asks.map(({ state, text, result }) => {
       const [tone, label] = STATE_CHIPS[state]
       return `<th><span class="chip ${tone}">${label}</span></th><td>${escapeText(text)}</td><td>${escapeText(result)}</td>`
     })
-    out.push(section("asks", "물은 것", [table("물은 것의 상태", ["상태", "내용", "결과나 권장안"], rows)]))
+    out.push({ id: "asks", title: "물은 것", body: [table("물은 것의 상태", ["상태", "내용", "결과나 권장안"], rows)] })
   }
   if (brief.next.length) {
-    const rows = brief.next.map(({ when, what }) => `<th>${escapeText(when)}</th><td>${escapeText(what)}</td>`)
-    out.push(section("next", "앞으로 일어날 일", [table("앞으로 일어날 일", ["시각", "내용"], rows)]))
+    const steps = brief.next.map(({ when, what }) => `    <li><strong>${escapeText(when)}</strong><p>${escapeText(what)}</p></li>`)
+    out.push({ id: "next", title: "앞으로 일어날 일", body: ['  <ol class="steps">', ...steps, "  </ol>"] })
   }
   if (brief.changes.length) {
     const blocks = brief.changes.map(
       ({ title, before, after }) =>
         `  <div class="ba"><h3>${escapeText(title)}</h3><div class="old"><small>전에는</small>${escapeText(before)}</div><div class="new"><small>이제는</small>${escapeText(after)}</div></div>`,
     )
-    out.push(section("changes", "달라진 것", blocks))
+    out.push({ id: "changes", title: "달라진 것", body: blocks })
   }
-  if (brief.topics.length) out.push(section("topics", MERGED_TITLE, topicsHtml(brief.topics, merged)))
+  // topics 는 머지한 PR 을 확인한 보고서만 받는다(night-brief.schema.ts)
+  if (brief.topics.length && "prs" in merged) out.push({ id: "topics", title: `${MERGED_TITLE} ${merged.prs.length}건의 주제`, body: topicsHtml(brief.topics, merged.prs) })
   if (brief.decided.length) {
-    const items = brief.decided.map(({ what, why }) => `    <li><b>${escapeText(what)}</b><br>${escapeText(why)}</li>`)
-    out.push(section("decided", DECIDED_TITLE, ['  <ul class="plain">', ...items, "  </ul>"]))
+    const rows = brief.decided.map(({ what, why }) => `<td>${escapeText(what)}</td><td>${escapeText(why)}</td>`)
+    out.push({ id: "decided", title: DECIDED_TITLE, body: ["  <p>마음에 들지 않으면 말씀해 주세요. 바꿀 수 있습니다.</p>", table("대신 정한 것과 이유", ["정한 것", "이유"], rows)] })
   }
   return out
 }
 
-function detailSection({ records, merged }: ReportData): string {
+function detailSection({ records, merged }: ReportData): Section {
   const list = (lines: string[]) => `<ul>\n${lines.map((line) => `<li>${escapeText(line)}</li>`).join("\n")}\n</ul>`
   const details = records.map((record) => {
     const parts = SECTION_ORDER.map((name) => `<h4>${SECTIONS[name]}</h4>\n${record[name].length ? list(record[name].map(itemLine)) : "<p>없음</p>"}`)
     return `<details><summary>${record.date}</summary><div class="body">\n${parts.join("\n")}\n</div></details>`
   })
-  return section("detail", "전체 기록", [
+  const body = [
     '  <div class="bar"><button type="button" data-toggle="open">모두 펼치기</button><button type="button" data-toggle="close">모두 접기</button></div>',
     ...details,
     `<details><summary>${MERGED_TITLE} 번호</summary><div class="body">\n${list(mergedLines(merged))}\n</div></details>`,
-  ])
+  ]
+  return { id: "detail", title: "전체 기록", body }
 }
 
-export function renderReport(data: ReportData, brief: NightBrief = emptyBrief()): string {
+const WEEKDAYS = ["일", "월", "화", "수", "목", "금", "토"]
+// 그 시부터 다음 줄의 시 전까지 부르는 말
+const DAY_PARTS: [number, string][] = [
+  [0, "새벽"],
+  [6, "아침"],
+  [9, "오전"],
+  [12, "낮"],
+  [13, "오후"],
+  [18, "저녁"],
+  [21, "밤"],
+]
+
+// 기록 하나가 덮는 시간. `12월 27일(일) 저녁 6시 ~ 28일(월) 아침 6시`. 끝은 앞과 같은 달이면 달을, 같은 날이면 날짜를 뺀다
+export function coveredTime(record: NightRecord): string {
+  // 한국 시간으로 옮긴 뒤 UTC 칸을 읽어 머신 시간대와 상관없게 한다
+  const parts = (ms: number) => {
+    const at = new Date(ms + 9 * 3600_000)
+    const hour = at.getUTCHours()
+    const minute = at.getUTCMinutes()
+    return {
+      month: `${at.getUTCMonth() + 1}월`,
+      day: `${at.getUTCDate()}일(${WEEKDAYS[at.getUTCDay()]})`,
+      time: `${DAY_PARTS.findLast(([from]) => hour >= from)![1]} ${hour > 12 ? hour - 12 : hour}시${minute ? ` ${minute}분` : ""}`,
+    }
+  }
+  const range = recordRange(record)
+  const [from, to] = [parts(range.from), parts(range.to)]
+  const end = [...(from.month === to.month ? [] : [to.month]), ...(from.month === to.month && from.day === to.day ? [] : [to.day]), to.time]
+  return `${from.month} ${from.day} ${from.time} ~ ${end.join(" ")}`
+}
+
+// brief 를 주지 않으면 핵심을 넣기 전의 보고서다
+export function renderReport(data: ReportData, brief?: NightBrief): string {
   const template = readFileSync(new URL("assets/template.html", REPORT_DIR), "utf8")
   const head = template.match(/^[\s\S]*?<\/head>/)?.[0]
   const script = template.replace(/<!--[\s\S]*?-->/g, "").match(/<script>[\s\S]*?<\/script>/)?.[0]
   if (!head?.includes("<title>") || !script) throw new Error("보고서 틀의 머리나 스크립트를 찾지 못했다")
-  return `${head.replace(/<title>[^<]*<\/title>/, `<title>${TITLE}</title>`)}
+  return `${head.replace(/<title>[^<]*<\/title>/, `<title>${SCREEN_TITLE}</title>`)}
 <body>
 <main>
 <header class="top">
-  <p class="meta">기록 날짜 ${data.records.map(({ date }) => date).join(", ")}</p>
-  <h1>${TITLE}</h1>${brief.lead ? `\n  <p class="lead">${escapeText(brief.lead)}</p>` : ""}
+  <p class="meta">${data.records.map(coveredTime).join(", ")}</p>
+  <h1>${SCREEN_TITLE}</h1>${brief?.lead ? `\n  <p class="lead">${escapeText(brief.lead)}</p>` : ""}
 </header>
-${[tilesHtml(data, brief), ...briefSections(brief, data.merged), detailSection(data)].join("\n")}
+${[tilesHtml(data, brief), ...numbered([...(brief ? briefSections(brief, data.merged) : []), detailSection(data)])].join("\n")}
 <footer>원본은 밤사이 기록이다.</footer>
 </main>
 ${script}

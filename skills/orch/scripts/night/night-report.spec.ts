@@ -15,7 +15,7 @@ import { parseBrief } from "../lib/records/night-brief.schema.ts"
 import { readProgress, recordPath, recordRange, renderRecord } from "../lib/records/night-log.ts"
 import { stateFile } from "../lib/state-layout.ts"
 import { main, morning } from "./night-log.ts"
-import { withReportCheck, type ReportCheck } from "./night-report.ts"
+import { coveredTime, withReportCheck, type ReportCheck } from "./night-report.ts"
 
 let sandbox: string
 let repo: string
@@ -90,6 +90,8 @@ function runMorning(commits: Commits, afterWrite?: (kind: "report" | "decision")
 const reportsOf = (lines: string[]) => lines.filter((line) => line.startsWith("NIGHT-REPORT ")).map((line) => line.slice("NIGHT-REPORT ".length))
 const read = (file: string) => readFileSync(file, "utf8")
 const mergedTile = (body: string) => /<b>([^<]*)<\/b><span>머지한 PR/.exec(body)?.[1]
+const tiles = (body: string) => [...body.matchAll(/<div class="tile(.*?)"><b>(.*?)<\/b><span>(.*?)<\/span>/g)].map((m) => `${m[2]} ${m[3]}${m[1] ? ` [${m[1].trim()}]` : ""}`)
+const titles = (body: string) => [...body.matchAll(/<h2><span class="no">(\d+)<\/span>(.*?)<\/h2>/g)].map((m) => `${m[1]} ${m[2]}`)
 const mergedText = (lines: string[]) => lines.slice(lines.indexOf("  ## 머지한 PR") + 1).filter((line) => line.startsWith("  - "))
 
 // orch night brief 를 스크립트의 main 으로 부른다
@@ -148,7 +150,7 @@ describe("머지한 PR 세기", () => {
       ["2026-12-11T22:59", "Merge pull request #1 from me/a"],
     ])
     const body = read(reportsOf(lines)[0])
-    assert.equal(mergedTile(body), "3")
+    assert.equal(mergedTile(body), "3건")
     assert.deepEqual(mergedText(lines), ["  - 3건: #2, #3, #4", "  - 제목에 PR 번호가 없는 커밋 1건은 PR 인지 알 수 없어 세지 않았다"])
     assert.ok(body.includes("<li>3건: #2, #3, #4</li>"))
     assert.doesNotMatch(body, /머지 완료 기록|막힘 기록/)
@@ -210,7 +212,7 @@ describe("머지한 PR 세기", () => {
     assert.equal(mergedText(lines)[0], "  - 2건: #8, #9")
   })
 
-  test("번호 있는 머지와 번호 없는 커밋이 섞이면 세지 않은 수를 숫자 카드에 적고 좋음 색을 쓰지 않는다", () => {
+  test("번호 있는 머지에 섞인 번호 없는 커밋의 수는 전체 기록의 머지한 PR 번호에만 적는다", async () => {
     writeRecord("2026-12-11", { decided: ["22:00 결정"] })
     const [report] = reportsOf(
       runMorning([
@@ -218,7 +220,13 @@ describe("머지한 PR 세기", () => {
         ["2026-12-11T23:00", "feat: 색인 (#8)"],
       ]),
     )
-    assert.ok(read(report).includes('<div class="tile"><b>1</b><span>머지한 PR. 번호 없는 커밋 1건은 세지 않음</span></div>'))
+    for (const next of [null, { lead: "결론이다." }]) {
+      if (next) assert.equal((await brief(next)).code, 0)
+      const body = read(report)
+      assert.ok(body.includes('<div class="tile ok"><b>1건</b><span>머지한 PR</span></div>'))
+      assert.equal(body.split("번호가 없는 커밋").length, 2)
+      assert.ok(body.indexOf("번호가 없는 커밋 1건") > body.indexOf("<summary>머지한 PR 번호</summary>"))
+    }
   })
 
   test("기준 브랜치를 받지 못했거나 번호 없는 커밋만 있으면 0 이 아니라 확인하지 못함으로 둔다", () => {
@@ -234,7 +242,7 @@ describe("머지한 PR 세기", () => {
   test("그 시간에 커밋이 없으면 0 건이다", () => {
     writeRecord("2026-12-11", { decided: ["22:00 결정"] })
     const lines = runMorning([])
-    assert.equal(mergedTile(read(reportsOf(lines)[0])), "0")
+    assert.equal(mergedTile(read(reportsOf(lines)[0])), "0건")
     assert.deepEqual(mergedText(lines), ["  - 없음"])
   })
 })
@@ -254,14 +262,25 @@ describe("핵심을 넣어 다시 그리기", () => {
     assert.ok(r.stdout.startsWith(`NIGHT-BRIEF ${report}. 다음: `), r.stdout)
     const body = read(report)
     const shown = body.slice(body.indexOf("<main>"))
-    const order = ['class="lead"', 'class="tiles"', "<h2>물은 것<", "<h2>앞으로 일어날 일<", "<h2>달라진 것<", "<h2>머지한 PR<", "<h2>대신 정한 것<", "<h2>전체 기록<"].map((mark) =>
-      shown.indexOf(mark),
-    )
+    const order = [
+      'class="lead"',
+      'class="tiles"',
+      "</span>물은 것<",
+      "</span>앞으로 일어날 일<",
+      "</span>달라진 것<",
+      "</span>머지한 PR 4건의 주제<",
+      "</span>대신 정한 것<",
+      "</span>전체 기록<",
+    ].map((mark) => shown.indexOf(mark))
     assert.ok(
       order.every((at, n) => at > (order[n - 1] ?? 0)),
       order.join(),
     )
-    assert.ok(shown.includes('<div class="tile warn"><b>3</b><span>느린 검사</span></div>'))
+    assert.ok(shown.includes('<ol class="steps">\n    <li><strong>오늘 10시</strong><p>새 색인으로 바꾼다</p></li>\n  </ol>'))
+    const decided = shown.slice(shown.indexOf('<section id="decided">'), shown.indexOf('<section id="detail">'))
+    assert.match(decided, /<p>마음에 들지 않으면 말씀해 주세요\. 바꿀 수 있습니다\.<\/p>\s*<div class="tw"/)
+    assert.match(decided, /<th>정한 것<\/th><th>이유<\/th>[\s\S]*<td>색인을 둘로 나눴다<\/td><td>다시 만드는 시간이 짧다<\/td>/)
+    assert.ok(shown.includes('<p class="meta">12월 11일(금) 밤 10시 ~ 12일(토) 아침 6시</p>\n  <h1>밤사이 요약</h1>'))
     assert.deepEqual(
       [...shown.matchAll(/<span class="chip \w">(.*?)<\/span>/g)].map((m) => m[1]),
       ["정해 주세요", "끝남", "할 일 없음"],
@@ -269,6 +288,33 @@ describe("핵심을 넣어 다시 그리기", () => {
     assert.ok(shown.includes('<div class="old"><small>전에는</small>하루 한 번 만들었다</div><div class="new"><small>이제는</small>바뀔 때마다 만든다</div>'))
     assert.ok(shown.indexOf("22:10 &lt;b&gt;검사&lt;/b&gt; &amp; 다시") > order[7])
     assert.doesNotMatch(shown, /<details open/)
+  })
+
+  test("핵심을 넣은 보고서의 숫자 카드는 늘 네 장이고, 넣기 전에는 기록에서 센 세 장이다", async () => {
+    const report = reported()
+    assert.deepEqual(tiles(read(report)), ["4건 머지한 PR [ok]", "1건 아침에 물을 것 [warn]", "1건 대신 정한 것"])
+    const drawn = async (value: object) => {
+      assert.equal((await brief(value)).code, 0)
+      return tiles(read(report))
+    }
+    const asks = (...states: string[]) => states.map((state) => ({ state, text: "질문" }))
+    assert.deepEqual(await drawn(FULL), ["1건 지금 정할 것. 물은 3건 가운데 1건은 끝남, 1건은 할 일 없음 [warn]", "4건 머지한 PR [ok]", "3 느린 검사 [warn]", "2분 검사 시간 [ok]"])
+    assert.deepEqual(await drawn({ asks: asks("done", "done"), tiles: FULL.tiles.slice(0, 1) }), [
+      "0건 지금 정할 것. 물은 2건 가운데 2건은 끝남 [ok]",
+      "4건 머지한 PR [ok]",
+      "3 느린 검사 [warn]",
+      "1건 대신 정한 것",
+    ])
+    assert.deepEqual(await drawn({ asks: asks("decide", "decide") }), ["2건 지금 정할 것. 물은 2건 [warn]", "4건 머지한 PR [ok]", "1건 대신 정한 것", "1건 처리한 알림과 막힘"])
+    // 기록에 질문이 있는데 핵심이 상태를 빠뜨리면 정할 것이 없다고 하지 않는다
+    assert.equal((await drawn({ lead: "결론이다." }))[0], "1건 지금 정할 것. 물은 것의 상태를 적지 않음 [warn]")
+  })
+
+  test("물은 것이 없는 밤의 지금 정할 것은 0건이고 좋음 색이다", async () => {
+    writeRecord("2026-12-11", { decided: ["22:00 결정"] })
+    const [report] = reportsOf(runMorning([]))
+    await brief({ lead: "결론이다." })
+    assert.equal(tiles(read(report))[0], "0건 지금 정할 것. 물은 것이 없음 [ok]")
   })
 
   test("주제의 건수는 번호로 세고 빠진 PR 은 그 밖으로 묶는다", async () => {
@@ -286,18 +332,16 @@ describe("핵심을 넣어 다시 그리기", () => {
 
   test("두 번 부르면 앞의 핵심을 남기지 않고 바꾸며, 빈 칸의 절은 그리지 않는다", async () => {
     const report = reported()
-    const first = read(report)
     await brief(FULL)
+    assert.deepEqual(titles(read(report)), ["1 물은 것", "2 앞으로 일어날 일", "3 달라진 것", "4 머지한 PR 4건의 주제", "5 대신 정한 것", "6 전체 기록"])
     const r = await brief({ lead: "둘째 결론이다.", asks: [], next: [] })
     assert.equal(r.code, 0, r.stdout)
     const body = read(report)
     assert.ok(body.includes('<p class="lead">둘째 결론이다.</p>'))
-    assert.deepEqual(
-      [...body.matchAll(/<h2>(.*?)<\/h2>/g)].map((m) => m[1]),
-      ["전체 기록"],
-    )
-    await brief({})
-    assert.equal(read(report), first)
+    assert.deepEqual(titles(body), ["1 전체 기록"])
+    await brief({ next: FULL.next, decided: FULL.decided })
+    assert.deepEqual(titles(read(report)), ["1 앞으로 일어날 일", "2 대신 정한 것", "3 전체 기록"])
+    assert.ok(!read(report).includes('class="lead"'))
   })
 
   test("글에 든 <, & 는 어느 칸에서도 태그가 되지 않는다", async () => {
@@ -351,7 +395,7 @@ describe("핵심을 넣어 다시 그리기", () => {
     assert.equal((await brief({ ...rest, lead: null }, [], reportCheck, null)).code, 0)
     assert.equal(mergedTile(read(report)), "확인하지 못함")
     const reread = await brief(rest, [], reportCheck, COMMITS)
-    assert.equal(mergedTile(read(report)), "4")
+    assert.equal(mergedTile(read(report)), "4건")
     assert.deepEqual(mergedText(reread.stdout.split("\n")), ["  - 4건: #14, #11, #12, #13"], "topics 에 쓸 번호를 알린다")
     const drawn = await brief(FULL, [], reportCheck, null)
     assert.equal(drawn.code, 0)
@@ -394,7 +438,7 @@ describe("핵심을 넣어 다시 그리기", () => {
     const lines: string[] = []
     assert.throws(() => inRepo(null, () => morning(repo, { now: MORNING, trash: join(sandbox, "trash"), out: (line) => lines.push(line), afterWrite: cut("decision"), knowledge: false })), /끊김/)
     const [report] = reportsOf(lines)
-    assert.equal(mergedTile(read(report)), "4")
+    assert.equal(mergedTile(read(report)), "4건")
     assert.deepEqual(mergedText(lines), ["  - 4건: #14, #11, #12, #13"])
     assert.equal((await brief(FULL)).code, 0)
     const drawn = read(report)
@@ -440,4 +484,13 @@ test("핵심의 빠진 칸은 비어 있는 것으로 읽고 카드의 색을 �
   assert.ok(got.ok)
   assert.equal(got.brief.tiles[0].tone, "plain")
   assert.deepEqual([got.brief.lead, got.brief.asks, got.brief.topics], ["", [], []])
+})
+
+test("기록이 덮는 시간은 한국 시간의 날짜, 요일, 때로 적고 끝에서 되풀이되는 달과 날짜를 뺀다", () => {
+  const covered = (date: string, time: string) => coveredTime({ date, decided: [{ time, text: "글" }], handled: [], ask: [] })
+  assert.equal(covered("2026-12-27", "18:00"), "12월 27일(일) 저녁 6시 ~ 28일(월) 아침 6시")
+  assert.equal(covered("2026-12-31", "22:05"), "12월 31일(목) 밤 10시 5분 ~ 1월 1일(금) 아침 6시")
+  assert.equal(covered("2026-12-27", "00:30"), "12월 28일(월) 새벽 0시 30분 ~ 아침 6시")
+  assert.equal(covered("2026-12-27", "12:00"), "12월 27일(일) 낮 12시 ~ 28일(월) 아침 6시")
+  assert.equal(covered("2026-12-27", "13:00"), "12월 27일(일) 오후 1시 ~ 28일(월) 아침 6시")
 })

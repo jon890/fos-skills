@@ -182,7 +182,8 @@ export const NIGHT_HELP: Record<string, HelpDoc> = {
    "changes": [{"title": "달라진 것", "before": "전에는", "after": "이제는"}],
    "topics": [{"name": "주제", "prs": [12, 13], "what": "한 줄 설명"}],
    "decided": [{"what": "대신 정한 것", "why": "이유"}]}
-  tiles 는 두 개까지, prs 는 NIGHT-REPORT 본문의 「머지한 PR」 번호만. 빠진 PR 은 "그 밖" 으로 묶인다`,
+  asks 는 물은 것을 모두 적는다. decide 의 수가 "지금 정할 것" 카드가 된다
+  tiles 는 두 개까지, 덜 주면 "대신 정한 것" 의 수로 채운다. prs 는 NIGHT-REPORT 본문의 「머지한 PR」 번호만. 빠진 PR 은 "그 밖" 으로 묶인다`,
       ],
       ["--report", "다시 그릴 보고서(기본 마지막 NIGHT-REPORT)"],
       AT,

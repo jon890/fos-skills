@@ -58,7 +58,7 @@ const MAX_TILES = 2
 export type NightBrief = {
   // 첫 줄의 결론. 한두 문장
   lead: string
-  // 숫자 카드에 더할 것. 두 개까지. tone 을 빼면 plain 이다
+  // 숫자 카드 네 장 가운데 뒤의 두 장. 두 개까지. 덜 주면 코드가 기록에서 센 수로 채운다. tone 을 빼면 plain 이다
   tiles: { value: string; label: string; tone: (typeof TONES)[number] }[]
   // 물은 것. state 는 정해 주세요(decide), 끝남(done), 할 일 없음(none), result 는 결과나 권장안이고 뺄 수 있다
   asks: { state: (typeof ASK_STATES)[number]; text: string; result: string }[]
@@ -72,7 +72,7 @@ export type NightBrief = {
   decided: { what: string; why: string }[]
 }
 
-export const emptyBrief = (): NightBrief => ({ lead: "", tiles: [], asks: [], next: [], changes: [], topics: [], decided: [] })
+const emptyBrief = (): NightBrief => ({ lead: "", tiles: [], asks: [], next: [], changes: [], topics: [], decided: [] })
 
 type Row = Record<string, unknown>
 

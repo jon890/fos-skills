@@ -334,7 +334,7 @@ describe("아침 처리", () => {
       body,
     )
     assert.match(report, /\.orch\/previews\/night-log-2026-12-12\/summary-[0-9a-f]{12}\.html$/)
-    assert.deepEqual(tiles(body), ["확인하지 못함 머지한 PR", "3 아침에 물을 것", "2 대신 정한 것"])
+    assert.deepEqual(tiles(body), ["확인하지 못함 머지한 PR", "3건 아침에 물을 것", "2건 대신 정한 것"])
     assert.ok(body.indexOf('class="tiles"') < order[0])
     assert.ok(!body.includes("<details open"), "전체 기록은 접어 둔다")
     assert.ok(body.includes("&lt;script&gt;alert(1)&lt;/script&gt; &amp; 기록"))
