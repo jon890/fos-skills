@@ -4,8 +4,9 @@
 // 짧은 출력(진입점의 orch cleanup worktree, lib/output.ts): REMOVED <경로>, REMOVED branch:<브랜치>, KEPT <대상> <이유>, ABSENT <경로>,
 // NOT-WORKTREE <경로>, REFUSED <이유 첫 줄>, CLOSED <터미널> 과 Docker 줄의 판정(lib/cleanup/docker.ts 의 dockerShortLine)만 낸다.
 // 거부하는 경우: 그 경로를 쓰는 프로세스가 --wait 초 뒤에도 남았다, 커밋 안 된 변경이 있다,
-// 원격 어디에도 없는 커밋이 있다, HEAD 가 --merged-head 의 조상이 아니다, 안에 다른 워크트리가 있다, 진행 중인 rebase, git am, merge, cherry-pick, revert, bisect, git notes merge 가 있다. 이유를 출력한다.
+// 원격 어디에도 없는 커밋이 있다, HEAD 가 --merged-head 의 조상이 아니다, 안에 다른 워크트리나 다른 git 저장소가 있다, 진행 중인 rebase, git am, merge, cherry-pick, revert, bisect, git notes merge 가 있다. 이유를 출력한다.
 // 안쪽 워크트리: git 이 무시하는 폴더에 있으면 `git worktree remove` 가 막지 않고 그 안의 커밋 안 된 변경까지 지운다. 폴더가 이미 없는 등록은 세지 않는다.
+// 안쪽 저장소: 추적 파일이 있는 폴더나 무시 폴더에 따로 만든 git 저장소는 git status 가 깨끗해도 그 안의 커밋과 함께 사라진다(lib/cleanup/nested-repos.ts).
 // 진행 중인 rebase: 멈춘 동안 git status 가 깨끗하고 HEAD 가 원격에 있을 수 있지만, 커밋 안 된 변경은 rebase 폴더의 autostash 만 가리킨다.
 //     `git merge --autostash` 가 커밋 전에 멈춰도 같다. 그 변경은 MERGE_AUTOSTASH 만 가리킨다.
 //     충돌을 한쪽으로만 풀고 커밋하지 않은 merge(MERGE_HEAD)와 bisect(BISECT_LOG)도 상태가 깨끗해 보인다.
@@ -72,6 +73,7 @@ import { orchWord } from "../lib/commands.ts"
 import { fire } from "../lib/coordinator/events.ts"
 import { deleteBranch } from "../lib/cleanup/delete-branch.ts"
 import { dockerCleanup, dockerShortLine, finishedReclaims, reclaimCandidates, sharedProjects } from "../lib/cleanup/docker.ts"
+import { nestedReposCheck } from "../lib/cleanup/nested-repos.ts"
 import { otherRepoProblem } from "../lib/cleanup/orphan-repos.ts"
 import { innerWorktree, listedWorktrees } from "../lib/cleanup/verify-records.ts"
 import { loadConfig } from "../lib/config.ts"
@@ -325,6 +327,8 @@ export function unsaved(target: string, main: string): string | null {
   } catch (e) {
     return `커밋 안 된 변경이 있는지 확인하지 못했다(${(e as Error).message.replace(/\s+/g, " ")})`
   }
+  const repos = nestedReposCheck(target)
+  if (repos.state !== "pass") return withNext(repos.reason, "그 저장소의 커밋과 파일을 옮기거나 필요 없으면 지운 뒤 다시 정리한다")
   try {
     const lost = lostConfigs(target, main)
     if (!lost.length) return null

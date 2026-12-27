@@ -9,7 +9,7 @@ import { beforeEach, describe } from "node:test"
 import { test } from "../../../tests/helpers/repo-path-test.ts"
 import { branches, calls, exists, fx, git, gone, has, hook, idleShell, inWorld, lacks, remoteBranches, runSweep, squashMerge, worktree, type Row } from "../../../tests/fixtures/cleanup-sweep.ts"
 import { orphanGit, type OrphanGit } from "../../../tests/fixtures/orphan-git.ts"
-import { ageOrphans, ageTemps, answerNotPushed, beforeConfirm, commitIn, orphanConfig, plainTemp, recordTemp, saveNow } from "../../../tests/fixtures/temp-worktrees.ts"
+import { ageOrphans, ageTemps, answerNotPushed, beforeConfirm, commitIn, orphanConfig, plainTemp, plantRepo, recordTemp, saveNow } from "../../../tests/fixtures/temp-worktrees.ts"
 import { loadEntries, saveEntries } from "../../lib/cleanup/orphan-record.ts"
 import type { OrphanHistory } from "../../lib/cleanup/orphan-history.schema.ts"
 import { dedicatedFolder } from "../../lib/cleanup/orphan-repos.ts"
@@ -260,6 +260,9 @@ describe("직전 확인 사이에 생긴 변화", () => {
     프로세스: (path) => void (fx.held = [path]),
     주인: (path) => void (fx.allWorkers = [row(path, "ctx_new", working)]),
     "남김 표시": (path) => void world.locks.set(path, "보관"),
+    // 무시 폴더 안이라 git status 는 깨끗하다
+    "안쪽 저장소": (path) => plantRepo(join(path, "node_modules", "mine")),
+    "전용 ref": (path) => void world.ownRefs.set(path, { "refs/worktree/keep": `${git("-C", fx.repo, "rev-parse", "origin/main")} commit` }),
   }
   const forTemp: Record<string, Change> = {
     ...forWorktree,
@@ -277,6 +280,8 @@ describe("직전 확인 사이에 생긴 변화", () => {
     stash: () => void world.stashes.push("WIP on kept: 1234567 고치던 것"),
     워크트리: () => void git("-C", fx.repo, "worktree", "add", "-q", join(fx.wts, "again"), "kept"),
   }
+
+  beforeEach(() => writeFileSync(join(fx.repo, ".git", "info", "exclude"), "node_modules/\n"))
 
   for (const [i, place] of PLACE.entries()) {
     for (const [what, change] of Object.entries(forWorktree)) {
@@ -460,6 +465,51 @@ describe("지우지 않는 것", () => {
     const container = { Id: "c1", Name: "/db", State: { Running: false }, Config: { Labels: { "com.docker.compose.project.working_dir": path } }, Mounts: [{ Type: "volume", Name: "data" }] }
     fx.answers.set(join(fx.bin, "docker"), (args) => ({ code: 0, stdout: args[0] === "ps" ? "c1\n" : JSON.stringify([container]), stderr: "", timedOut: false }))
     exists(path, await sweep())
+  })
+})
+
+describe("워크트리와 함께 사라지는 다른 저장소와 전용 ref", () => {
+  // 폴더마다 git status 가 깨끗한 까닭이 다르다. 추적 파일이 있는 폴더는 실제 git 이 안의 저장소를 알리지 않는다
+  const PLACES: [string, string, boolean][] = [
+    ["이름으로 버리는 무시 폴더 안", "dist/mine", false],
+    ["의존성 폴더 안", "node_modules/mine", false],
+    ["무시 폴더 안의 bare", "dist/mine.git", true],
+  ]
+  for (const [where, rel, bare] of PLACES) {
+    test(`${where} 저장소가 있으면 워크트리와 임시 워크트리를 하루가 지나도 남기고 알린다`, async () => {
+      writeFileSync(join(fx.repo, ".git", "info", "exclude"), "node_modules/\ndist/\n")
+      const paths = [merged("kept"), plainTemp()]
+      for (const path of paths) plantRepo(join(path, rel), bare)
+      await sweep()
+      ageOrphans()
+      ageTemps()
+      await sweep()
+      const out = await sweep()
+      for (const path of paths) {
+        exists(path, out)
+        assert.deepEqual([entries()[path].verdict, entries()[path].reasons], ["notify", [`안에 다른 git 저장소가 있다: ${rel}`]])
+      }
+      assert.ok(branches().has("kept"))
+    })
+  }
+
+  test("전용 ref 의 커밋이 원격에 없으면 남기고 알린다. 원격에 있으면 지운다", async () => {
+    const lonely = git("-C", fx.repo, "commit-tree", git("-C", fx.repo, "rev-parse", "origin/main^{tree}"), "-p", "origin/main", "-m", "나만 있다")
+    const paths = [merged("kept"), plainTemp()]
+    for (const path of paths) world.ownRefs.set(path, { "refs/worktree/keep": `${lonely} commit` })
+    await sweep()
+    ageOrphans()
+    ageTemps()
+    await sweep()
+    let out = await sweep()
+    for (const path of paths) {
+      exists(path, out)
+      assert.deepEqual([entries()[path].verdict, entries()[path].reasons], ["notify", ["이 워크트리에만 있는 ref 의 커밋이 원격에 없다: refs/worktree/keep"]])
+      world.ownRefs.set(path, { "refs/worktree/keep": `${git("-C", fx.repo, "rev-parse", "origin/main")} commit` })
+    }
+    await planned(...paths)
+    out = await sweep()
+    for (const path of paths) gone(path, out)
   })
 })
 

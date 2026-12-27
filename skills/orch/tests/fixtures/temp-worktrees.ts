@@ -52,6 +52,14 @@ export function commitIn(path: string, file = "mine.txt"): string {
   return git("-C", path, "rev-parse", "HEAD")
 }
 
+// `git init` 이 만드는 모양의 저장소를 폴더에 둔다. 가짜 git 에는 알리지 않는다
+export function plantRepo(dir: string, bare = false): void {
+  const at = bare ? dir : join(dir, ".git")
+  for (const sub of ["objects/info", "objects/pack", "refs/heads", "refs/tags"]) mkdirSync(join(at, sub), { recursive: true })
+  writeFileSync(join(at, "HEAD"), "ref: refs/heads/main\n")
+  writeFileSync(join(at, "config"), `[core]\n\trepositoryformatversion = 0\n\tbare = ${bare}\n`)
+}
+
 // 이 저장소의 cleanup.orphan 설정
 export function orphanConfig(orphan: unknown): void {
   mkdirSync(join(fx.repo, ".orch"), { recursive: true })

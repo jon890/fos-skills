@@ -26,6 +26,8 @@ import { withRun, withRunAsync, type RunOptions, type RunResult } from "../lib/p
 import { MemoryGitHub, portCallLine } from "../../tests/fixtures/github-memory-model.ts"
 import { callMain } from "../../tests/fixtures/in-process.ts"
 import * as sweep from "../../tests/fixtures/cleanup-sweep.ts"
+import { orphanGit } from "../../tests/fixtures/orphan-git.ts"
+import { plantRepo } from "../../tests/fixtures/temp-worktrees.ts"
 import { unsaved } from "./remove-worktree.ts"
 import { VERIFY_TTL_MS, readVerifyRecord, verifyPath, writeVerifyRecord } from "../lib/cleanup/verify-records.ts"
 
@@ -1714,6 +1716,17 @@ describe("git status 에 안 보이는 진행 중인 일", () => {
     const r = await removeWorktree({}, ["--delete-branch"])
     assert.equal(r.code, 1, r.out)
     has(r.out, "`git am --abort`")
+  })
+
+  test("무시된 폴더 안에 다른 저장소가 있으면 거부하고 할 일을 알린다", async () => {
+    orphanGit(memoryGit)
+    writeFileSync(join(repo, ".git", "info", "exclude"), "dist/\n")
+    plantRepo(join(wt, "dist", "mine"))
+    const r = await removeWorktree({})
+    assert.equal(r.code, 1, r.out)
+    has(r.out, "안에 다른 git 저장소가 있다: dist/mine")
+    has(r.out, "다음: ")
+    assert.ok(existsSync(wt))
   })
 
   test("무시된 폴더 안에 다른 워크트리가 있으면 둘 다 남긴다", async () => {

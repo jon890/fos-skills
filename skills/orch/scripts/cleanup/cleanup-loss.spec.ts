@@ -24,6 +24,8 @@ import {
   squashMerge,
   worktree,
 } from "../../tests/fixtures/cleanup-sweep.ts"
+import { orphanGit } from "../../tests/fixtures/orphan-git.ts"
+import { plantRepo } from "../../tests/fixtures/temp-worktrees.ts"
 import { test } from "../../tests/helpers/repo-path-test.ts"
 import { recordLaunch } from "../lib/launch/launched.ts"
 import { withCleanupGitHub } from "../../tests/fixtures/cleanup-github.ts"
@@ -54,6 +56,40 @@ describe("Run 범위로 좁힌 정리", () => {
     const ctx = { repo: fx.repo, args, workers: [], terminals: [], log: () => {} } as unknown as StepContext
     const { listed } = await inWorld(() => withCleanupGitHub(fx.env, () => prepare(ctx, {} as StepState)))
     assert.deepEqual(listed, [[listedPath, "feat-scoped"]])
+  })
+})
+
+describe("워크트리와 함께 사라지는 다른 저장소와 전용 ref 가 있는 머지된 worker 워크트리", () => {
+  function done(name: string): string {
+    const path = worktree(name)
+    squashMerge(name, path)
+    fx.terminals = [{ handle: "term_done", worktreePath: path }]
+    fx.workers = [{ dispatchId: "ctx_done", workerState: "succeeded", agentTerminalHandle: "term_done", resource: { worktreeId: `x::${path}` } }]
+    return path
+  }
+
+  test("안에 다른 저장소가 있으면 터미널을 닫지 않고 남긴다", async () => {
+    orphanGit(fx.git)
+    writeFileSync(join(fx.repo, ".git", "info", "exclude"), "dist/\n")
+    const path = done("feat-inner")
+    plantRepo(join(path, "dist", "mine"))
+    const out = await runSweep(["--run", "run_x", "--apply"])
+    exists(path, out)
+    has(out, `건너뜀 ${path}: 안에 다른 git 저장소가 있다: dist/mine`)
+    lacks(calls(), "terminal close")
+  })
+
+  test("전용 ref 의 커밋이 머지된 PR 에 없으면 남기고, 있으면 지운다", async () => {
+    const world = orphanGit(fx.git)
+    const path = done("feat-refs")
+    const lonely = git("-C", fx.repo, "commit-tree", git("-C", fx.repo, "rev-parse", "origin/main^{tree}"), "-p", "origin/main", "-m", "나만 있다")
+    world.ownRefs.set(path, { "refs/worktree/keep": `${lonely} commit` })
+    const out = await runSweep(["--run", "run_x", "--apply"])
+    exists(path, out)
+    has(out, `건너뜀 ${path}: 이 워크트리에만 있는 ref 의 커밋이 원격에 없다: refs/worktree/keep`)
+    lacks(calls(), "terminal close")
+    world.ownRefs.set(path, { "refs/worktree/keep": `${git("-C", path, "rev-parse", "HEAD")} commit` })
+    gone(path, await runSweep(["--run", "run_x", "--apply"]))
   })
 })
 

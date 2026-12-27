@@ -30,6 +30,7 @@ export const CHECKS = {
   commits: "work",
   stash: "work",
   ignored: "work",
+  repos: "work",
 } as const
 
 export type CheckName = keyof typeof CHECKS

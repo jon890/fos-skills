@@ -2,6 +2,7 @@
 //   worktree lock, unlock 과 list --porcelain 의 locked 줄
 //   ls-files --others --ignored --directory, ls-files -v
 //   stash list --format=%gs
+//   워크트리 전용 ref(refs/worktree/ 와 그 이웃)의 for-each-ref. 그 워크트리나 그 등록 자리에서 부를 때만 보인다
 //   전역 --no-optional-locks, status 의 --ignore-submodules=none
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs"
 import { basename, isAbsolute, join, relative, sep } from "node:path"
@@ -20,6 +21,8 @@ export type OrphanGit = {
   gitlinks: Map<string, string[]>
   // 워크트리 실경로에서 색인의 해시를 바꿔 둔 경로. 없으면 0 으로 채운 값이다
   staged: Map<string, Record<string, string>>
+  // 워크트리 실경로나 등록 자리(.git/worktrees/<이름>)에서 전용 ref 의 이름과 `<해시> <종류>`
+  ownRefs: Map<string, Record<string, string>>
 }
 
 type Result = { code: number; stdout: string; stderr: string }
@@ -35,7 +38,7 @@ const quoted = (text: string): string => {
 const failed = (code: number, stderr: string) => ({ code, stdout: "", stderr, timedOut: false })
 
 export function orphanGit(fake: MemoryGit): OrphanGit {
-  const state: OrphanGit = { locks: new Map(), stashes: [], marks: new Map(), tagged: new Set(), gitlinks: new Map(), staged: new Map() }
+  const state: OrphanGit = { locks: new Map(), stashes: [], marks: new Map(), tagged: new Set(), gitlinks: new Map(), staged: new Map(), ownRefs: new Map() }
   const base = fake.run.bind(fake)
 
   const run = (args: string[], call: Parameters<MemoryGit["run"]>[1] = {}): Result => {
@@ -54,6 +57,10 @@ export function orphanGit(fake: MemoryGit): OrphanGit {
     if (command === "for-each-ref" && rest.includes("--format=%(refname:short)")) {
       const done = passed()
       return { ...done, stdout: done.stdout.split("\n").map((name) => (state.tagged.has(name) ? `heads/${name}` : name)).join("\n") }
+    }
+    if (command === "for-each-ref" && rest.includes("refs/worktree/")) {
+      const refs = state.ownRefs.get(real(cwd)) ?? {}
+      return ok(Object.entries(refs).map(([name, object]) => `${object} ${name}\n`).join(""))
     }
     if (command === "check-ignore" && verb === "-q" && rest.length === 3) return checkIgnore(cwd, rest[2], passed)
     if (command === "stash" && verb === "list") return ok(state.stashes.map((title) => `${title}\n`).join(""))

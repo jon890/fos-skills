@@ -96,7 +96,7 @@ async function confirm({ ctx, base }: Job, target: Target): Promise<string | nul
     base,
     allWorkers: () => allWorkers(),
     only: path === null ? { branch } : { path },
-    recheck: { tip },
+    recheck: { tip, refs: target.refs },
     missingAsBranch: args.otherRepo,
     skipVerify: args.otherRepo,
     cutBefore: () => temp?.cut ?? [],
