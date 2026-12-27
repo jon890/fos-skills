@@ -71,8 +71,9 @@ foreman(작업반장)은 여러 작업을 에이전트에게 나눠 맡기고, �
    gh auth status
    ```
 
-2. [플러그인을 설치](../../README.md#설치하기)하고 Orca 에서 작업할 Git 저장소를 열어요. PR 을 열고 머지할 작업이라면 `origin` 이 GitHub 저장소를 가리키고 계정에 필요한 권한이 있어야 해요. 그 저장소에서 Claude Code 세션을 새로 열고 `/fos-skills:foreman` 으로 첫 작업을 요청해요.
-3. 저장소에서 처음 쓸 때는 foreman 에게 `orch init` 으로 설정을 확인해 달라고 하세요. 기준 브랜치, 검증 명령, 필수 CI 체크를 제안하고 확인받은 값으로 설정해요. 코드 포맷 명령이 없으면 없다고 알려 주세요. CLI 로 살펴볼 때는 `orch init --help` 를 먼저 봐요.
+2. [플러그인을 설치](../../README.md#설치하기)하고 Orca 에서 작업할 Git 저장소를 열어요. PR 을 열고 머지할 작업이라면 `origin` 이 GitHub 저장소를 가리키고 계정에 필요한 권한이 있어야 해요.
+3. 그 저장소에서 Claude Code 세션을 새로 열고 `/fos-skills:foreman` 으로 처음 설정을 도와 달라고 하세요. 터미널에서도 `orch` 를 쓰려면 foreman 에 `orch doctor install-cli` 를 실행해 달라고 하세요. `~/.local/bin` 이 새 터미널의 `PATH` 에 없으면 `orch doctor` 가 보여 주는 셸 설정을 적용해요. 새 Orca 터미널에서 `command -v orch` 로 확인해요.
+4. foreman 에게 `orch init` 으로 저장소를 설정해 달라고 하세요. 제안받은 기준 브랜치, 검증 명령, 필수 CI 체크를 확인해요. 코드 포맷 명령이 없으면 없다고 알려 주세요. 설정이 끝나면 `/fos-skills:foreman` 으로 첫 작업을 요청해요.
 
 CI 가 없는 저장소에서도 머지하려면 `.orch/config.json` 에서 `queue.allow_no_checks` 를 켜요. 필수 체크 이름을 설정해 두면 그 체크가 나타날 때까지 기다려요. 같은 컴퓨터의 무거운 검사를 대기열로 돌릴 때는 `perl` 이 PATH 에 있어야 해요.
 
