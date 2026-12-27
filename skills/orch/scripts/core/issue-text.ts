@@ -161,12 +161,21 @@ function evidenceLines(body: string, marker: string): string[] | null {
   const lines = body.replaceAll("\r\n", "\n").split("\n")
   let fence = "",
     start = -1
+  let inList = false
   for (const [i, line] of lines.entries()) {
     if (fence) {
       lines[i] = ""
       if (line.trim().startsWith(fence) && !line.trim().slice(fence.length).replaceAll(fence[0], "")) fence = ""
       continue
     }
+    // 목록 바깥에서 네 칸 또는 탭으로 시작하는 줄은 들여쓴 코드다.
+    const indented = /^(?: {4}| {0,3}\t)/.test(line)
+    if (!inList && indented) {
+      lines[i] = ""
+      continue
+    }
+    if (!line.trim() || !/^\s/.test(line)) inList = false
+    if (/^\s*(?:[-*+]|\d+[.)])\s+/.test(line)) inList = true
     const opening = /^ {0,3}(`{3,}|~{3,})/.exec(line)
     if (opening) {
       lines[i] = ""
@@ -177,7 +186,7 @@ function evidenceLines(body: string, marker: string): string[] | null {
       lines[i] = ""
       continue
     }
-    if (marker === "<!-- orch-completion-checklist -->" && /^ *(?:[-*+]|\d+[.)])\s+\[ \]/.test(line)) return null
+    if (marker === "<!-- orch-completion-checklist -->" && /^\s*(?:[-*+]|\d+[.)])\s+\[ \]/.test(line)) return null
     if (line.trimEnd() === marker) {
       if (start !== -1) return null
       start = i + 1
@@ -191,7 +200,7 @@ export function completedChecklist(body: string): boolean {
   if (!lines || !/^[-*+] \[[xX]\] \S/.test(lines[0] ?? "")) return false
   for (const line of lines) {
     if (!line.trim()) break
-    if (!/^ *[-*+] \[[xX]\] \S/.test(line)) return false
+    if (!/^\s*[-*+] \[[xX]\] \S/.test(line)) return false
   }
   return true
 }
