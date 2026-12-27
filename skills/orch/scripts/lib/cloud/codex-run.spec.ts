@@ -64,9 +64,10 @@ for (const [scenario, result, reason] of [
       const id = "sample"
       const branch = "feat/sample"
       const env = "fixture-environment"
-      const thread = "opaqueThreadValue"
+      const home = `/fixture/home/${env}`
+      const thread = `${env}ThreadValue`
       const uuid = crypto.randomUUID()
-      const raw = reason === "valid" ? `가져오기 오류 ${env} ${thread} ${uuid} ${"가".repeat(600)}` : reason
+      const raw = reason === "valid" ? `가져오기 오류 ${home} ${thread} ${uuid} ${"가".repeat(600)}` : reason
       editCloudRecords(repo, (rows) => rows.push(cloudRow(id, repo, { branch, provider: "codex", base: "main", state: "running", codex: { slug: "octo/app", start: "a".repeat(40) } })))
       const dir = codexDir(repo)
       mkdirSync(dir, { recursive: true, mode: 0o700 })
@@ -76,14 +77,14 @@ for (const [scenario, result, reason] of [
         yield JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: JSON.stringify({ id, branch, result, reason: raw }) } })
         yield JSON.stringify({ type: "turn.completed" })
       }
-      await consumeCodex({ id, branch, repo, env }, lines(), Promise.resolve(0))
+      await consumeCodex({ id, branch, repo, env, home }, lines(), Promise.resolve(0))
       const [row] = cloudRecords(repo)
       assert.equal(row.codex?.result, result)
       const file = join(machineDir(), "cloud", "codex-result-reasons", basename(dir), id + ".log")
       const valid = reason === "valid"
       assert.equal(existsSync(file), valid)
       assert.equal(cloudLine(row).includes("맥에 진단 파일 있음"), valid)
-      assert.doesNotMatch(cloudLine(row) + JSON.stringify(row), /가져오기 오류|fixture-environment|opaqueThreadValue/)
+      assert.doesNotMatch(cloudLine(row) + JSON.stringify(row), /가져오기 오류|fixture-environment|ThreadValue|\/fixture\/home/)
       if (valid) {
         const saved = readFileSync(file, "utf8")
         assert.match(saved, /^가져오기 오류 \[가림\] \[가림\] \[식별자\]/)

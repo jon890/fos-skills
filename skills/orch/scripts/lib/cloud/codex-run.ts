@@ -128,11 +128,7 @@ const RESULT_REASON_LIMIT = 512
 
 function saveResultReason(repo: string, id: string, reason: unknown, privateValues: (string | undefined)[]): boolean {
   if (typeof reason !== "string" || !reason.trim() || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(reason)) return false
-  let text = reason.trim()
-  for (const value of privateValues) {
-    if (value) text = text.replaceAll(value, "[가림]")
-  }
-  text = redactIdentifiers(text)
+  const text = redactIdentifiers(redactValues(reason.trim(), privateValues))
   const dir = join(machineDir(), "cloud", "codex-result-reasons", basename(codexDir(repo)))
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 })
@@ -141,6 +137,25 @@ function saveResultReason(repo: string, id: string, reason: unknown, privateValu
   } catch {
     return false
   }
+}
+
+// 서로 겹치는 값도 원문에서 범위를 찾아 한 번에 가린다.
+function redactValues(text: string, values: (string | undefined)[]): string {
+  const matches: { start: number; end: number }[] = []
+  for (const value of values) {
+    if (!value) continue
+    for (let start = text.indexOf(value); start !== -1; start = text.indexOf(value, start + 1)) {
+      matches.push({ start, end: start + value.length })
+    }
+  }
+
+  let masked = ""
+  let end = 0
+  for (const match of matches.sort((a, b) => a.start - b.start)) {
+    if (match.start >= end) masked += text.slice(end, match.start) + "[가림]"
+    end = Math.max(end, match.end)
+  }
+  return masked + text.slice(end)
 }
 
 function redactIdentifiers(text: string): string {
