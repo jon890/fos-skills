@@ -59,7 +59,7 @@ function documentCheck(repo: string, refs: readonly string[]): (file: string, me
     if (known !== undefined) return known
     const found = refs.some((ref) =>
       // ls-tree 의 경로로 폴더를 한 단계만 읽고, 그 폴더에 있는 blob 만 확인한다.
-      read(repo, "--literal-pathspecs", "ls-tree", "-z", ref, ...(folder ? ["--", `${folder}/`] : []))
+      read(repo, "--literal-pathspecs", "ls-tree", "--full-tree", "-z", ref, ...(folder ? ["--", `${folder}/`] : []))
         .split("\0")
         .some((entry) => /^\d+ blob [0-9a-f]+\t/.test(entry) && skillFolder(entry.slice(entry.indexOf("\t") + 1)) === folder),
     )
