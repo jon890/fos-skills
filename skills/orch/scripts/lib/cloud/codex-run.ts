@@ -1,7 +1,7 @@
 // 루프가 끝나도 실행기는 살아 있어야 한다. 작업 입력은 파이프로만 받고 원본 이벤트와 오류는 출력하지 않는다.
 import { spawn } from "node:child_process"
 import type { EventEmitter } from "node:events"
-import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { basename, join } from "node:path"
 import { createInterface } from "node:readline"
@@ -145,19 +145,22 @@ function pruneResultReasons(repo: string, current: string, rows: CloudRecord[]):
       .sort((a, b) => b.at - a.at)
     for (const { file } of older.slice(RESULT_REASON_FILES - 1)) {
       rmSync(file, { force: true })
-      const row = rows.find((row) => row.codex?.hasDiagnostic && resultReasonFile(dir, row.id) === file)
-      delete row?.codex?.hasDiagnostic
     }
   } catch {
     // 다음 사유를 저장할 때 다시 정리한다.
+  }
+  for (const row of rows) {
+    if (row.codex?.hasDiagnostic && !existsSync(resultReasonFile(dir, row.id))) delete row.codex.hasDiagnostic
   }
 }
 
 function saveResultReason(repo: string, id: string, reason: unknown, privateValues: (string | undefined)[]): boolean {
   if (typeof reason !== "string") return false
-  const line = reason.trim().replace(/[\r\n\u2028\u2029]+/g, " ")
+  const line = redactValues(reason, privateValues)
+    .trim()
+    .replace(/[\r\n\u2028\u2029]+/g, " ")
   if (!line || /[\p{Cc}\p{Cf}]/u.test(line)) return false
-  const text = redactIdentifiers(redactValues(line, privateValues))
+  const text = redactIdentifiers(line)
   const dir = resultReasonDir(repo)
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 })

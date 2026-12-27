@@ -65,7 +65,7 @@ for (const [scenario, result, reason] of [
       const id = "sample"
       const branch = "feat/sample"
       const env = "fixture-environment"
-      const home = `/fixture/home/${env}`
+      const home = `/fixture/home/\n${env}`
       const thread = `${env}ThreadValue`
       const uuid = crypto.randomUUID()
       const raw = reason === "valid" ? `가져오기 오류 ${home} ${thread} ${uuid} ${"가".repeat(600)}` : reason
@@ -113,6 +113,7 @@ test("새 진단 파일을 저장하면 저장소의 가장 오래된 사유를 
     const earlier = ["oldest", "second", "third", "fourth", "latest"]
     editCloudRecords(repo, (rows) => {
       rows.push(cloudRow(id, repo, { ...base, state: "running", codex }))
+      rows.push(cloudRow("missing", repo, { ...base, state: "ended", codex: { ...codex, result: "stopped", finishedAt: 1, hasDiagnostic: true } }))
       for (const [index, previous] of earlier.entries()) {
         const file = join(reasons, previous + ".log")
         const at = index + 1
