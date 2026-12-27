@@ -62,9 +62,15 @@ function parseRollout(text: string) {
   return { cwd: resolve(cwd), start, sub: typeof meta.payload.source === "object" && meta.payload.source !== null, turns }
 }
 
-type Counts = Pick<Tokens, "input" | "output" | "cache_read">
+type Counts = { input: number; output: number; cache_read: number }
 // Codex 가 누적값을 되돌린 사건인가. 되돌린 값은 늘 0 이다. 0 이 아닌 값으로 준 것은 두 프로세스가 한 rollout 에 번갈아 쓴 것일 수 있어 되돌린 것으로 보지 않는다
 export const codexRestarted = (now: Counts): boolean => !now.input && !now.output && !now.cache_read
+
+// 누적값의 증분. 전부 0 으로 되돌린 사건이면 기준도 0 이다. 일부만 준 값은 음수일 수 있다. 코디네이터 판독도 이 함수를 쓴다
+export function codexCountDelta(before: Counts, now: Counts): Counts {
+  const base = codexRestarted(now) ? { input: 0, output: 0, cache_read: 0 } : before
+  return { input: now.input - base.input, output: now.output - base.output, cache_read: now.cache_read - base.cache_read }
+}
 
 export function codexUsage(w: Window, readFile: SessionFileReader = readSessionFile): SessionUsage | null {
   const spent: UsageTurn[] = []
@@ -102,13 +108,9 @@ export function codexUsage(w: Window, readFile: SessionFileReader = readSessionF
         for (const turn of rollout.turns) {
           if (!(turn.at < w.until)) continue
           const now = { input: turn.tokens.input ?? 0, output: turn.tokens.output ?? 0, cache_read: turn.tokens.cache_read ?? 0 }
-          if (codexRestarted(now)) before = { input: 0, output: 0, cache_read: 0 }
-          spent.push({
-            model: turn.model,
-            sub: rollout.sub,
-            tokens: { input: now.input - before.input, output: now.output - before.output, cache_read: now.cache_read - before.cache_read, cache_write: 0 },
-          })
-          before = now
+          const delta = codexCountDelta(before, now)
+          spent.push({ model: turn.model, sub: rollout.sub, tokens: { ...delta, cache_write: 0 } })
+          before = codexRestarted(now) ? { input: 0, output: 0, cache_read: 0 } : now
         }
       }
     }

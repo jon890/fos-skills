@@ -1,11 +1,12 @@
 // 저장소마다 코디네이터 세션의 턴 토큰(model-measurement 스펙 REQ9, DECISION20). 임시 홈에 세 제공자의 세션 파일을 만든다.
 import assert from "node:assert/strict"
-import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs"
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, test } from "node:test"
 import { createCoordinatorReader } from "./coordinator-tokens.ts"
 import { claudeProjectName } from "./tokens-claude.ts"
+import { codexUsage } from "./tokens-codex.ts"
 
 const KEYS = ["HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "ORCA_CLAUDE_PROFILES", "ORCA_CODEX_ACCOUNTS", "GROK_HOME"]
 let dir: string, checkout: string, saved: Record<string, string | undefined>
@@ -347,4 +348,44 @@ test("한 번에 읽는 16MB 의 경계에 걸친 턴과 16MB 보다 긴 줄 뒤
   const edge = "x".repeat(chunk - first.length - 60)
   writeFileSync(join(claudeProject(), "coord.jsonl"), lines(first, edge, assistant("m2", 2, 200), "x".repeat(chunk + 1000), assistant("m3", 3, 400)))
   assert.deepEqual(inputs(), [100, 200, 400])
+})
+
+test("명령 출력에 orca orchestration 이 있어도 그 명령을 부르지 않은 Codex 세션은 코디네이터로 세지 않는다", () => {
+  const call = codexRow("response_item", { type: "function_call", name: "shell", arguments: JSON.stringify({ cmd: "cat README.md" }) })
+  const output = codexRow("response_item", { type: "function_call_output", output: `문서에 ${CALL} 가 적혀 있다` })
+  writeFileSync(join(codexDay(), "rollout-a.jsonl"), lines(codexMeta(), call, output, codexCount(1, 100, 0, 1)))
+  assert.deepEqual(createCoordinatorReader().turns(checkout, T0, T0 + 3600_000), { reason: "기록 없음" })
+})
+
+test("열 수 없는 rollout 은 건너뛰고 읽은 코디네이터 세션의 턴은 남긴다", () => {
+  const day = codexDay()
+  const blocked = join(day, "rollout-blocked.jsonl")
+  writeFileSync(blocked, lines(codexMeta(), codexCall(), codexCount(1, 999, 0, 1)))
+  chmodSync(blocked, 0)
+  try {
+    writeFileSync(join(day, "rollout-a.jsonl"), lines(codexMeta(), codexCall(), codexCount(2, 20, 0, 1)))
+    const got = createCoordinatorReader().turns(checkout, T0, T0 + 3600_000)
+    assert.ok("turns" in got)
+    assert.deepEqual(
+      got.turns.map((turn) => turn.tokens.input),
+      [20],
+    )
+    assert.equal(got.unread, 1)
+    rmSync(join(day, "rollout-a.jsonl"))
+    assert.deepEqual(createCoordinatorReader().turns(checkout, T0, T0 + 3600_000), { reason: "토큰 기록 없음" })
+  } finally {
+    chmodSync(blocked, 0o644)
+  }
+})
+
+test("Codex 누적값의 일부 항목만 줄어도 입력 합은 worker 의 codexUsage 와 같다", () => {
+  writeFileSync(join(codexDay(), "rollout-a.jsonl"), lines(codexMeta(), codexCall(), codexCount(1, 1000, 0, 100), codexCount(2, 500, 0, 120), codexCount(3, 1100, 0, 130)))
+  const got = createCoordinatorReader().turns(checkout, T0, T0 + 3600_000)
+  assert.ok("turns" in got)
+  const input = got.turns.reduce((sum, turn) => sum + (turn.tokens.input ?? 0), 0)
+  const output = got.turns.reduce((sum, turn) => sum + (turn.tokens.output ?? 0), 0)
+  const usage = codexUsage({ worktree: checkout, from: T0, until: T0 + 3600_000 })
+  assert.equal(input, usage?.tokens.input)
+  assert.equal(output, usage?.tokens.output)
+  assert.equal(input, 1100)
 })
