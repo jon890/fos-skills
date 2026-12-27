@@ -4,7 +4,7 @@
 // 브랜치의 PR 조회(head 조건)에 heads 의 답을 낸다. 그 밖의 목록 조회는 빈 목록이다.
 
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { afterEach, beforeEach, describe, test } from "node:test"
@@ -1617,6 +1617,248 @@ describe("ADR 예약", () => {
     seed([...(own ? [{ ...entry("feat-a", "V3", OLD), name: "add_index", path: v3 }] : []), entry("feat-c", "V4", OLD)])
     write(join(repo, v3), "-- V3__add_index\n")
   }
+
+  for (const [oldNumber, newNumber, tracked] of [
+    ["3", "4", false],
+    ["20261206142823", "20261206142824", true],
+  ] as const) {
+    test(`SQL 을 V${oldNumber} 에서 옮길 때 짝 설정 파일도 함께 옮기고 다른 예약의 설정 파일은 그대로 둔다`, async () => {
+      checkoutAtHead("feat-a")
+      const oldPath = `db/api/V${oldNumber}__add_index.sql`
+      const newPath = `db/api/V${newNumber}__add_index.sql`
+      const otherPath = `db/api/V${oldNumber}__other.sql`
+      seed([{ ...entry("feat-a", `V${oldNumber}`, OLD), name: "add_index", path: oldPath }])
+      github({ open: [openPr(7, "feat-b", otherPath)] })
+      write(join(repo, oldPath), "select 1;\n")
+      write(join(repo, oldPath + ".conf"), "executeInTransaction=false\n")
+      write(join(repo, otherPath + ".conf"), "executeInTransaction=true\n")
+      if (tracked) git(["add", oldPath, oldPath + ".conf", otherPath + ".conf"])
+      const done = await reserve(again, { cwd: repo })
+      assert.equal(ok(done), `RESERVED api V${newNumber} ${newPath} new V${oldNumber}\nRENAMED ${oldPath} ${newPath}\nRENAMED ${oldPath}.conf ${newPath}.conf\n`)
+      assert.equal(existsSync(join(repo, oldPath + ".conf")), false)
+      assert.equal(readFileSync(join(repo, newPath + ".conf"), "utf8"), "executeInTransaction=false\n")
+      assert.equal(readFileSync(join(repo, otherPath + ".conf"), "utf8"), "executeInTransaction=true\n")
+      assert.equal(git(["ls-files", "--", oldPath + ".conf", newPath + ".conf"]), tracked ? `${newPath}.conf\n` : "")
+    })
+  }
+
+  test("새 짝 설정 파일이 이미 있으면 기존 파일을 덮어쓰지 않고 SQL 과 설정 파일을 그대로 둔다", async () => {
+    renameSetup()
+    write(join(repo, v3 + ".conf"), "old\n")
+    write(join(repo, v5 + ".conf"), "new\n")
+    const out = ok(await reserve(again, { cwd: repo }))
+    assert.ok(out.startsWith(`RESERVED api V5 ${v5} new V3\nRENAME-NONE 새 이름의 파일이 이미 있다: ${v5}.conf`), out)
+    assert.equal(readFileSync(join(repo, v3), "utf8"), "-- V3__add_index\n")
+    assert.equal(readFileSync(join(repo, v3 + ".conf"), "utf8"), "old\n")
+    assert.equal(readFileSync(join(repo, v5 + ".conf"), "utf8"), "new\n")
+    assert.equal(existsSync(join(repo, v5)), false)
+  })
+
+  test("새 짝 설정 경로에 끊어진 링크가 있으면 덮어쓰지 않는다", async () => {
+    renameSetup()
+    write(join(repo, v3 + ".conf"), "old\n")
+    symlinkSync("없는-설정", join(repo, v5 + ".conf"))
+    const out = ok(await reserve(again, { cwd: repo }))
+    assert.ok(out.startsWith(`RESERVED api V5 ${v5} new V3\nRENAME-NONE 새 이름의 파일이 이미 있다: ${v5}.conf`), out)
+    assert.equal(readlinkSync(join(repo, v5 + ".conf")), "없는-설정")
+    assert.equal(readFileSync(join(repo, v3 + ".conf"), "utf8"), "old\n")
+    assert.equal(existsSync(join(repo, v5)), false)
+  })
+
+  test("옛 SQL 에 짝이 없어도 새 경로에 다른 설정이 있으면 SQL 을 옮기지 않는다", async () => {
+    renameSetup()
+    write(join(repo, v5 + ".conf"), "executeInTransaction=false\n")
+    const out = ok(await reserve(again, { cwd: repo }))
+    assert.ok(out.startsWith(`RESERVED api V5 ${v5} new V3\nRENAME-NONE 새 이름의 파일이 이미 있다: ${v5}.conf`), out)
+    assert.equal(readFileSync(join(repo, v3), "utf8"), "-- V3__add_index\n")
+    assert.equal(existsSync(join(repo, v5)), false)
+  })
+
+  test("새 경로의 설정 파일이 인덱스에만 남아 있으면 SQL 을 옮기지 않는다", async () => {
+    renameSetup()
+    write(join(repo, v5 + ".conf"), "executeInTransaction=false\n")
+    git(["add", v5 + ".conf"])
+    rmSync(join(repo, v5 + ".conf"))
+    const out = ok(await reserve(again, { cwd: repo }))
+    assert.ok(out.startsWith(`RESERVED api V5 ${v5} new V3\nRENAME-NONE 새 이름의 파일이 이미 있다: ${v5}.conf`), out)
+    assert.equal(git(["ls-files", "--", v5, v5 + ".conf"]), `${v5}.conf\n`)
+    assert.equal(readFileSync(join(repo, v3), "utf8"), "-- V3__add_index\n")
+    assert.equal(existsSync(join(repo, v5)), false)
+  })
+
+  test("SQL 폴더 이름에 대괄호가 있어도 다른 폴더의 설정을 짝으로 보지 않는다", async () => {
+    renameSetup()
+    const oldPath = "db/[a]/V3__add_index.sql"
+    const newPath = "db/[a]/V5__add_index.sql"
+    const otherConf = "db/a/V5__add_index.sql.conf"
+    seed([{ ...entry("feat-a", "V3", OLD), name: "add_index", path: oldPath }, entry("feat-c", "V4", OLD)])
+    write(join(repo, ".orch", "config.json"), JSON.stringify({ migrations: { dirs: { api: "db/[a]" } } }))
+    write(join(repo, oldPath), "select 3;\n")
+    write(join(repo, otherConf), "executeInTransaction=false\n")
+    git(["add", otherConf])
+    const configLookups: string[][] = []
+    const done = await reserve(again, {
+      cwd: repo,
+      afterGit: (args) => {
+        if (args.includes("ls-files") && args.includes(newPath + ".conf")) configLookups.push(args.slice(2))
+      },
+    })
+    assert.deepEqual(configLookups, [["--literal-pathspecs", "ls-files", "-z", "--", newPath + ".conf"]])
+    assert.equal(ok(done), `RESERVED api V5 ${newPath} new V3\nRENAMED ${oldPath} ${newPath}\n`)
+    assert.equal(readFileSync(join(repo, newPath), "utf8"), "select 3;\n")
+    assert.equal(readFileSync(join(repo, otherConf), "utf8"), "executeInTransaction=false\n")
+  })
+
+  test("SQL 폴더가 ./ 로 시작해도 추적 중인 SQL 과 설정 파일을 함께 스테이징한다", async () => {
+    renameSetup()
+    const oldPath = `./${v3}`
+    const newPath = `./${v5}`
+    seed([{ ...entry("feat-a", "V3", OLD), name: "add_index", path: oldPath }, entry("feat-c", "V4", OLD)])
+    write(join(repo, ".orch", "config.json"), JSON.stringify({ migrations: { dirs: { api: "./db/api" } } }))
+    write(join(repo, oldPath + ".conf"), "executeInTransaction=false\n")
+    git(["add", oldPath, oldPath + ".conf"])
+    const done = await reserve(again, { cwd: repo })
+    assert.equal(ok(done), `RESERVED api V5 ${newPath} new V3\nRENAMED ${oldPath} ${newPath}\nRENAMED ${oldPath}.conf ${newPath}.conf\n`)
+    assert.equal(git(["ls-files", "--", v3, v3 + ".conf", v5, v5 + ".conf"]), `${v5}\n${v5}.conf\n`)
+  })
+
+  test("추적 중인 짝 설정 파일이 작업 트리에 없으면 SQL 을 옮기지 않는다", async () => {
+    renameSetup()
+    write(join(repo, v3 + ".conf"), "old\n")
+    git(["add", v3, v3 + ".conf"])
+    rmSync(join(repo, v3 + ".conf"))
+    const out = ok(await reserve(again, { cwd: repo }))
+    assert.ok(out.startsWith(`RESERVED api V5 ${v5} new V3\nRENAME-NONE 옛 파일이 없다: ${v3}.conf`), out)
+    assert.equal(readFileSync(join(repo, v3), "utf8"), "-- V3__add_index\n")
+    assert.equal(git(["ls-files", "--", v3 + ".conf", v5 + ".conf"]), `${v3}.conf\n`)
+    assert.equal(existsSync(join(repo, v5)), false)
+  })
+
+  test("짝 설정 파일을 git mv 하지 못하면 SQL 이동도 되돌리고 새 예약만 남긴다", async () => {
+    renameSetup()
+    write(join(repo, v3 + ".conf"), "old\n")
+    git(["add", v3, v3 + ".conf"])
+    const done = await reserve(again, {
+      cwd: repo,
+      answer: (verb, flags) => (verb === "mv" && flags[1] === v3 + ".conf" ? { code: 128, stdout: "", stderr: "fatal: locked\n", timedOut: false } : null),
+    })
+    const out = ok(done)
+    assert.ok(out.startsWith(`RESERVED api V5 ${v5} new V3\nRENAME-NONE ${v3}.conf: git mv 가 실패했다: fatal: locked`), out)
+    assert.equal(reservations().find((r) => r.branch === "feat-a")?.path, v5)
+    assert.equal(git(["ls-files", "--", v3, v3 + ".conf", v5, v5 + ".conf"]), `${v3}\n${v3}.conf\n`)
+    assert.equal(readFileSync(join(repo, v3), "utf8"), "-- V3__add_index\n")
+    assert.equal(readFileSync(join(repo, v3 + ".conf"), "utf8"), "old\n")
+    assert.equal(existsSync(join(repo, v5)), false)
+    assert.equal(existsSync(join(repo, v5 + ".conf")), false)
+  })
+
+  test("짝 설정 파일 이동과 SQL 복구가 모두 실패하면 예약과 남은 경로를 출력하고 코드 5로 멈춘다", async () => {
+    renameSetup()
+    write(join(repo, v3 + ".conf"), "old\n")
+    git(["add", v3, v3 + ".conf"])
+    const done = await reserve(again, {
+      cwd: repo,
+      answer: (verb, flags) => (verb === "mv" && flags[1] !== v3 ? { code: 128, stdout: "", stderr: "fatal: index.lock\n", timedOut: false } : null),
+    })
+    assert.equal(done.status, 5, done.stdout + done.stderr)
+    assert.ok(done.stdout.startsWith(`RESERVED api V5 ${v5} new V3\nRENAMED ${v3} ${v5}\nRENAME-PARTIAL `), done.stdout)
+    assert.ok(done.stdout.includes(`${v3}.conf 를 ${v5}.conf 로 옮기지 못했다`), done.stdout)
+    assert.ok(done.stdout.includes(`${v5} 도 되돌리지 못했다`), done.stdout)
+    assert.ok(done.stdout.includes("SQL 을 커밋하기 전에 설정 파일을 새 경로로 옮긴다"), done.stdout)
+    assert.equal(git(["ls-files", "--", v3, v3 + ".conf", v5, v5 + ".conf"]), `${v3}.conf\n${v5}\n`)
+    assert.equal(reservations().find((r) => r.branch === "feat-a")?.path, v5)
+  })
+
+  test("머지된 예약을 정리한 뒤 같은 브랜치에 남은 예약 하나의 파일만 이름을 바꾼다", async () => {
+    checkoutAtHead("feat-a")
+    const merged = entry("feat-a", "V4", OLD)
+    const activePath = "db/api/V6__pending.sql"
+    const newPath = "db/api/V6__add_index.sql"
+    seed([merged, { ...entry("feat-a", "V6", LATER), name: "pending", path: activePath }])
+    const mergedAt = "2026-12-01T00:00:00Z"
+    github({ heads: { "feat-a": prs({ state: "MERGED", mergedAt, closedAt: mergedAt }) } })
+    write(join(repo, String(merged.path)), "select 4;\n")
+    write(join(repo, activePath), "select 6;\n")
+    assert.equal(ok(await reserve(again, { cwd: repo })), `PRUNED api V4 feat-a\nRESERVED api V6 ${newPath} same\nRENAMED ${activePath} ${newPath}\n`)
+    assert.deepEqual(
+      reservations().map((r) => r.path),
+      [newPath],
+    )
+    assert.equal(readFileSync(join(repo, String(merged.path)), "utf8"), "select 4;\n")
+    assert.equal(readFileSync(join(repo, newPath), "utf8"), "select 6;\n")
+    assert.equal(existsSync(join(repo, activePath)), false)
+  })
+
+  test("유일한 옛 예약이 머지로 정리돼도 기준 브랜치에 없는 SQL 은 새 경로로 옮긴다", async () => {
+    renameSetup()
+    github({ heads: { "feat-a": prs({ state: "MERGED", mergedAt: LATER, closedAt: LATER }) } })
+    git(["add", v3])
+    git(["commit", "-qm", "migration"])
+    const done = await reserve(again, { cwd: repo })
+    assert.equal(ok(done), `PRUNED api V3 feat-a\nRESERVED api V5 ${v5} new V3\nRENAMED ${v3} ${v5}\n`)
+    assert.equal(reservations().find((r) => r.branch === "feat-a")?.path, v5)
+    assert.equal(git(["ls-files", "--", v3, v5]), `${v5}\n`)
+    assert.equal(existsSync(join(repo, v3)), false)
+    assert.equal(readFileSync(join(repo, v5), "utf8"), "-- V3__add_index\n")
+  })
+
+  test("정리된 예약이 여럿이고 설명도 다르면 새 번호만 받고 옛 파일을 옮기지 않는다", async () => {
+    checkoutAtHead("feat-a")
+    const oldPaths = ["db/api/V3__first.sql", "db/api/V4__second.sql"]
+    seed([
+      { ...entry("feat-a", "V3", OLD), name: "first", path: oldPaths[0] },
+      { ...entry("feat-a", "V4", OLD), name: "second", path: oldPaths[1] },
+    ])
+    github({ heads: { "feat-a": prs({ state: "MERGED", mergedAt: LATER, closedAt: LATER }) } })
+    for (const path of oldPaths) write(join(repo, path), "select 1;\n")
+    const out = ok(await reserve(again, { cwd: repo }))
+    assert.ok(out.startsWith(`PRUNED api V3 feat-a\nPRUNED api V4 feat-a\nRESERVED api V3 ${v3}\nRENAME-NONE `), out)
+    for (const path of oldPaths) assert.equal(existsSync(join(repo, path)), true)
+  })
+
+  for (const javaDir of ["없는", "있는"]) {
+    test(`Java 폴더가 ${javaDir} 상태에서 SQL 예약을 Java 로 바꾸면 SQL 파일은 두고 새 예약만 저장한다`, async () => {
+      renameSetup()
+      write(join(repo, ".orch", "config.json"), JSON.stringify({ migrations: { dirs: { api: "db/api" }, watch: { api: ["src/java"] } } }))
+      if (javaDir === "있는") mkdirSync(join(repo, "src/java"), { recursive: true })
+      const done = await reserve([...again, "--name", "Backfill", "--kind", "java"], { cwd: repo })
+      const newPath = "src/java/V5__Backfill.java"
+      const out = ok(done)
+      assert.match(out, new RegExp(`^RESERVED api V5 ${newPath} new V3\\nRENAME-NONE .*확장자`))
+      assert.match(out, /다음: RESERVED 줄의 경로에 새 종류의 파일을 만든다/)
+      assert.equal(reservations().find((r) => r.branch === "feat-a")?.path, newPath)
+      assert.equal(readFileSync(join(repo, v3), "utf8"), "-- V3__add_index\n")
+      assert.equal(existsSync(join(repo, newPath)), false)
+    })
+  }
+
+  test("추적하지 않는 Java 파일을 없는 폴더로 옮기지 못해도 새 예약을 저장하고 RENAME-NONE 을 낸다", async () => {
+    renameSetup()
+    const oldPath = "src/old/V3__Backfill.java"
+    const newPath = "src/new/V5__Backfill.java"
+    seed([{ ...entry("feat-a", "V3", OLD), name: "Backfill", path: oldPath }, entry("feat-c", "V4", OLD)])
+    write(join(repo, ".orch", "config.json"), JSON.stringify({ migrations: { dirs: { api: "db/api" }, watch: { api: ["src/old", "src/new"] } } }))
+    write(join(repo, oldPath), "class V3__Backfill {}\n")
+    const done = await reserve([...again, "--name", "Backfill", "--kind", "java", "--dir", "src/new"], { cwd: repo })
+    assert.match(ok(done), new RegExp(`^RESERVED api V5 ${newPath} new V3\\nRENAME-NONE .*ENOENT`))
+    assert.equal(reservations().find((r) => r.branch === "feat-a")?.path, newPath)
+    assert.equal(readFileSync(join(repo, oldPath), "utf8"), "class V3__Backfill {}\n")
+    assert.equal(existsSync(join(repo, newPath)), false)
+  })
+
+  test("옛 Java 파일이 끊어진 링크면 링크를 남기고 새 예약만 저장한다", async () => {
+    renameSetup()
+    const oldPath = "src/java/V3__Backfill.java"
+    const newPath = "src/java/V5__Backfill.java"
+    seed([{ ...entry("feat-a", "V3", OLD), name: "Backfill", path: oldPath }, entry("feat-c", "V4", OLD)])
+    write(join(repo, ".orch", "config.json"), JSON.stringify({ migrations: { dirs: { api: "db/api" }, watch: { api: ["src/java"] } } }))
+    mkdirSync(join(repo, "src/java"), { recursive: true })
+    symlinkSync("없는-Java-파일", join(repo, oldPath))
+    const done = await reserve([...again, "--name", "Backfill", "--kind", "java"], { cwd: repo })
+    assert.ok(ok(done).startsWith(`RESERVED api V5 ${newPath} new V3\nRENAME-NONE 옛 파일이 없다: ${oldPath}`), done.stdout)
+    assert.equal(reservations().find((r) => r.branch === "feat-a")?.path, newPath)
+    assert.equal(readlinkSync(join(repo, oldPath)), "없는-Java-파일")
+  })
 
   for (const { name, reason, own, prepare, cwd, answer } of [
     { name: "새 이름의 파일이 이미 있으면", reason: `새 이름의 파일이 이미 있다: ${v5}`, prepare: () => write(join(repo, v5), "select 5;\n") },
