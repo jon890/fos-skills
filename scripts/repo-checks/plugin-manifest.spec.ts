@@ -21,11 +21,13 @@ import { join, relative } from "node:path"
 import { describe, test } from "node:test"
 import { tempDir } from "../../modules/testkit/temp.ts"
 import { skillDirs } from "../lib/skill_paths.ts"
+import { skillName } from "../../modules/kit/skill-name.ts"
 
 const ROOT = join(import.meta.dirname, "..", "..")
 const PLUGIN = join(ROOT, ".claude-plugin/plugin.json")
 const MARKETPLACE = join(ROOT, ".claude-plugin/marketplace.json")
 const CODEX_PLUGIN = join(ROOT, ".codex-plugin/plugin.json")
+const ORCH_COMPAT = "./extensions/orch-compat"
 
 function load(path: string) {
   return JSON.parse(readFileSync(path, "utf8"))
@@ -48,7 +50,28 @@ function fakeRoot(t: { after(fn: () => void): void }, names: string[]): string {
 }
 
 describe("플러그인 매니페스트", () => {
-  test("배열이 스킬 디렉터리와 같다", () => assert.deepEqual(skillDiff(load(PLUGIN).skills, ROOT), [[], []]))
+  test("호환 항목 외에 Claude 매니페스트와 스킬 디렉터리가 일치한다", () => {
+    const skills: string[] = load(PLUGIN).skills
+    assert.deepEqual(
+      skillDiff(
+        skills.filter((dir) => dir !== ORCH_COMPAT),
+        ROOT,
+      ),
+      [[], []],
+    )
+  })
+
+  test("예전 이름을 직접 부르면 인자를 받아 같은 작업반장 문서를 읽는다", () => {
+    const skills: string[] = load(PLUGIN).skills
+    assert.ok(skills.includes(ORCH_COMPAT))
+    const workflow = readFileSync(join(ROOT, "skills/orch/SKILL.md"), "utf8")
+    const compat = readFileSync(join(ROOT, ORCH_COMPAT, "SKILL.md"), "utf8")
+    assert.equal(skillName(workflow), "foreman")
+    assert.equal(skillName(compat), "orch")
+    assert.match(compat, /^disable-model-invocation: true$/m)
+    assert.ok(compat.includes("${CLAUDE_PLUGIN_ROOT}/skills/orch/SKILL.md"))
+    assert.ok(compat.includes("$ARGUMENTS"))
+  })
 
   test("배열이 정렬돼 있다", () => {
     const skills: string[] = load(PLUGIN).skills
@@ -108,10 +131,13 @@ describe("플러그인 매니페스트", () => {
     for (const path of paths) accessSync(join(ROOT, path.slice(1)))
   })
 
-  test("Codex 매니페스트는 같은 스킬을 싣고 버전은 따로 두지 않는다", () => {
+  test("Codex 는 작업반장 본체를 싣고 Claude 호출용 호환 항목과 버전은 두지 않는다", () => {
     const codex = load(CODEX_PLUGIN)
     assert.equal(codex.name, load(PLUGIN).name)
-    assert.deepEqual(codex.skills, load(PLUGIN).skills)
+    assert.deepEqual(
+      codex.skills,
+      load(PLUGIN).skills.filter((dir: string) => dir !== ORCH_COMPAT),
+    )
     assert.ok(!("version" in codex))
   })
 

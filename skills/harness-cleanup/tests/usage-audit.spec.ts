@@ -85,9 +85,19 @@ describe("extract_skill_usage 집계", () => {
     c.session(SID, [skillCall("plan", "2026-09-01T00:00:00Z", "t1"), skillCall("plan", "2026-10-05T00:00:00Z", "t2"), user("<command-name>/orch</command-name>", "2026-10-06T00:00:00Z")])
     const rows = c.rows(c.extract("--since", "2026-10-01"))
     assert.equal(rows["plan"][0], "1")
-    assert.equal(rows["orch"][0], "1")
-    assert.ok(!("orch" in c.rows(c.extract("--skill", "plan"))))
-    assert.deepEqual(Object.keys(c.rows(c.extract("--skill", "plan", "--skill", "fos-skills:orch"))), ["plan", "orch"])
+    assert.equal(rows["foreman"][0], "1")
+    assert.ok(!("foreman" in c.rows(c.extract("--skill", "plan"))))
+    assert.deepEqual(Object.keys(c.rows(c.extract("--skill", "plan", "--skill", "fos-skills:orch"))), ["plan", "foreman"])
+  })
+
+  test("옛 명령 호출과 새 스킬 호출은 어느 이름으로 조회해도 한 행으로 모인다", () => {
+    const c = new Case()
+    c.session(SID, [user("<command-name>/fos-skills:orch</command-name>", "2026-10-06T00:00:00Z"), skillCall("fos-skills:foreman", "2026-10-06T00:01:00Z", "t1")])
+    for (const name of ["orch", "fos-skills:orch", "foreman", "fos-skills:foreman"]) {
+      const rows = c.rows(c.extract("--skill", name))
+      assert.deepEqual(Object.keys(rows), ["foreman"])
+      assert.equal(rows["foreman"][0], "2")
+    }
   })
 
   test("호출 수가 많은 순으로 내고 같으면 읽은 순서다", () => {
@@ -530,17 +540,17 @@ describe("render_session", () => {
 describe("model_fit_signals", () => {
   function skills(c: Case): string {
     const skill = join(c.base, "skills", "demo")
-    write(join(skill, "SKILL.md"), "---\nname: demo\ndescription: 데모\nmetadata:\n---\n**강조** 하위 에이전트\n")
+    write(join(skill, "SKILL.md"), "---\nname: renamed\ndescription: 데모\nmetadata:\n---\n**강조** 하위 에이전트\n")
     write(join(skill, "README.md"), "**강조** **강조**\n")
     return join(c.base, "skills")
   }
   const sig = (c: Case, ...roots: string[]) => run("model_fit_signals", roots, { cwd: c.base })
 
-  test("스킬 문서만 세고 README 는 세지 않는다", () => {
+  test("폴더와 다른 스킬 이름으로 스킬 문서만 센다", () => {
     const c = new Case()
     const done = sig(c, skills(c))
     assert.equal(done.code, 0, done.stderr)
-    assert.equal(done.stdout, "skill\t줄\tdesc자\t굵은강조\t실측사례\t검증지시\t위임지시\t금지문\t날짜\t강조/1000줄\t사례/1000줄\ndemo\t6\t2\t1\t0\t0\t1\t0\t0\t166\t0\n")
+    assert.equal(done.stdout, "skill\t줄\tdesc자\t굵은강조\t실측사례\t검증지시\t위임지시\t금지문\t날짜\t강조/1000줄\t사례/1000줄\nrenamed\t6\t2\t1\t0\t0\t1\t0\t0\t166\t0\n")
   })
 
   test("인자가 없거나 폴더가 없으면 2", () => {

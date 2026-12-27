@@ -84,6 +84,7 @@
 // ADR 파일: ADR 폴더와 그 하위 폴더에서 이름이 아래 꼴인 .md
 //   NNN-slug.md              식별자 ADR-NNN
 //   ADR-YYYYMMDD-slug.md     식별자 ADR-YYYYMMDD / slug (같은 날 ADR 은 slug 로 갈린다)
+//   ADR-001-slug.md        식별자 ADR-001 (번호 꼴)
 //   ADR-M01-slug.md          식별자 ADR-M01 (영역 글자 꼴)
 //   본문에서는 저장소에 있는 꼴의 식별자만 찾는다.
 //
@@ -154,7 +155,7 @@ import { dirname, join, posix, relative, resolve, sep } from "node:path"
 import { type AdrKind, type AdrName, dirMatchesAdrGlob, matchGlobSegment, parseAdrName, WRITE_GUIDE_ROW, writeGuideOn } from "./adr-paths.ts"
 import { checkForms, type FormResult, kindByPath } from "./doc-forms.ts"
 import { isMain, spawnSync, write } from "./io.ts"
-import { anchorInfo, BOM, bracketEnds, decode, documentLinkTargets, hiddenFlags, inlineDestination, inlineLinks, linksOf, prose, REFERENCE_DEF, replaceLinks, splitLocal } from "./markdown-text.ts"
+import { anchorInfo, BOM, decode, documentLinkTargets, inlineLinks, linksOf, linkSpansOf, prose, visibleMarkdownLines, withoutLinks, replaceLinks, splitLocal } from "./markdown-text.ts"
 import { searchOrder } from "./overlay_paths.ts"
 import { checkFeatureAreas, FeatureConfigError } from "./feature-areas.ts"
 import { cell as overlayCell, codes, targets } from "./overlay_values.ts"
@@ -223,7 +224,7 @@ export function parseArgs(argv: string[], defaults: ArgDefaults = {}): Options {
   let byPath: string | undefined
   const value = (i: number, name: string) => {
     const v = rest[i]
-    if (v === undefined || v.startsWith("--")) throw new UsageError(`${name} 에 값이 없다`)
+    if (v === undefined || !v.trim() || v.startsWith("--")) throw new UsageError(`${name} 에 값이 없다`)
     return v
   }
   for (let i = 0; i < rest.length; i++) {
@@ -294,8 +295,12 @@ export function readOverlayDefaults(root: string): ArgDefaults {
   const found: ArgDefaults = {}
   const dirs = row("ADR 폴더")
   if (dirs) {
+    const quoted = [...dirs.matchAll(/`([^`]*)`/g)]
+    const unquoted = dirs.replace(/`[^`]*`/g, "").replace(/^[\s,]+|[\s,]+$/g, "")
+    if ((dirs.includes("`") && (unquoted || quoted.some((m) => !m[1].trim()))) || (quoted.length === 0 && /[\s,]/.test(dirs))) {
+      throw new UsageError(`${PLAN_OVERLAY} 의 ADR 폴더는 폴더마다 백틱으로 감싸 적는다. 확인할 값: ${unquoted || dirs}`)
+    }
     found.adrDirs = codes(dirs)
-    if (!dirs.includes("`") && /[\s,]/.test(dirs)) throw new UsageError(`${PLAN_OVERLAY} 의 ADR 폴더는 폴더마다 백틱으로 감싸 적는다: ${dirs}`)
   }
   const archive = row("ADR 대체 배치")
   if (archive) {
@@ -368,6 +373,7 @@ export function idPattern(kinds: Set<AdrKind>): string | null {
   if (kinds.has("date")) parts.push(String.raw`ADR-\d{8}(?:\s*/\s*[A-Za-z0-9][A-Za-z0-9_-]*)?`)
   if (kinds.has("area")) parts.push(String.raw`ADR-[A-Za-z]+\d+`)
   if (kinds.has("number")) parts.push(String.raw`ADR-\d+`)
+  else if (kinds.has("prefixed-number")) parts.push(String.raw`ADR-(?!\d{8}(?!\d))\d+`)
   if (parts.length === 0) return null
   return String.raw`(?<![\w-])(?:${parts.join("|")})(?![A-Za-z0-9])`
 }
@@ -704,7 +710,29 @@ function existsExact(repo: Repo, abs: string) {
   return true
 }
 
-function checkLinks(repo: Repo, path: string, lines: string[], anchors: Map<string, Set<string>>, warnings: string[] = [], ambiguous: Map<string, Set<string>> = new Map()): Violation[] {
+function rawLineCount(repo: Repo, target: string, counts: Map<string, number>) {
+  const cached = counts.get(target)
+  if (cached !== undefined) return cached
+  let count = 0
+  try {
+    const text = read(repo, target)
+    count = text ? text.split("\n").length - Number(text.endsWith("\n")) : 0
+  } catch {
+    // 제목 앵커와 같이 읽을 수 없는 파일에는 가리킬 줄이 없다
+  }
+  counts.set(target, count)
+  return count
+}
+
+function checkLinks(
+  repo: Repo,
+  path: string,
+  lines: string[],
+  anchors: Map<string, Set<string>>,
+  warnings: string[],
+  ambiguous: Map<string, Set<string>>,
+  lineCounts: Map<string, number>,
+): Violation[] {
   const out: Violation[] = []
   for (const link of linksOf(lines)) {
     const local = splitLocal(link.target)
@@ -721,6 +749,19 @@ function checkLinks(repo: Repo, path: string, lines: string[], anchors: Map<stri
       }
       if (!anchor || !targetPath.endsWith(".md") || !isFile(abs)) continue
     } else if (!anchor) continue
+    const beforeAnchor = link.target.split("#", 1)[0]
+    const queryAt = beforeAnchor.indexOf("?")
+    if (queryAt >= 0 && new URLSearchParams(beforeAnchor.slice(queryAt + 1)).get("plain") === "1") {
+      const raw = /^L([1-9]\d*)(?:-L([1-9]\d*))?$/.exec(decode(anchor))
+      if (raw) {
+        const start = Number(raw[1])
+        const end = Number(raw[2] ?? raw[1])
+        if (start > end || end > rawLineCount(repo, targetPath, lineCounts)) {
+          out.push({ path, line: link.line, code: "BROKEN_ANCHOR", message: link.target, target: targetPath })
+        }
+        continue
+      }
+    }
     let set = anchors.get(targetPath)
     if (!set) {
       let info = { found: new Set<string>(), ambiguous: new Set<string>() }
@@ -762,14 +803,8 @@ function checkUnlinked(repo: Repo, path: string, lines: string[], pattern: strin
     .replace(/^\uFEFF/, "")
     .split(/\r?\n/)
   const frontmatterEnd = raw[0]?.trim() === "---" ? raw.findIndex((line, i) => i > 0 && line.trim() === "---") : -1
-  // 단축 참조 링크(`[ADR-001]` 와 `[ADR-001]: 경로`)도 링크다
-  const defs = new Set(lines.map((l) => REFERENCE_DEF.exec(l)?.[1].toLowerCase()).filter((x): x is string => !!x))
-  lines.forEach((line, i) => {
-    if (i <= frontmatterEnd || heading.test(line)) return
-    const outside = replaceLinks(line, () => "")
-      .replace(/\[[^\]\n]*\]\[[^\]\n]*\]/g, "")
-      .replace(REFERENCE_DEF, "")
-      .replace(/\[([^\]\n]+)\]/g, (all, name: string) => (defs.has(name.toLowerCase()) ? "" : all))
+  withoutLinks(lines).forEach((outside, i) => {
+    if (i <= frontmatterEnd || heading.test(lines[i])) return
     for (const m of outside.matchAll(find)) {
       const id = normalizeId(m[0])
       const candidates = repo.adrs
@@ -1128,7 +1163,7 @@ export function parsePorcelain(text: string, changes: Changes) {
     } else if (xy.includes("D")) changes.gone.add(path)
     else {
       changes.changed.add(path)
-      if (xy === "??" || xy[0] === "A") changes.added?.add(path)
+      if (xy === "??" || xy.includes("A")) changes.added?.add(path)
     }
   }
 }
@@ -1205,7 +1240,7 @@ function insideAny(path: string, dirs: string[]) {
   return dirs.some((d) => path === d || path.startsWith(`${d}/`))
 }
 
-// merge-base 를 임시 워크트리로 꺼내 같은 검사를 돌린다. 범위와 docs-audit 구조 검사는 비교 대상이 아니라 끈다.
+// merge-base 를 임시 워크트리로 꺼내 같은 검사를 돌린다. 문서 구조 설정은 같은 범위의 오버레이에서 읽는다.
 function baselineViolations(root: string, ref: string, opts: Options): Violation[] {
   const base = git(root, ["merge-base", ref, "HEAD"])
   if (base === null) throw new UsageError(`기준 ref 와 HEAD 의 merge-base 를 찾지 못했다: ${ref}`)
@@ -1214,9 +1249,11 @@ function baselineViolations(root: string, ref: string, opts: Options): Violation
   const added = git(root, ["-c", "core.hooksPath=/dev/null", "worktree", "add", "--detach", "-q", dir, base.trim()])
   if (added === null) throw new Error(`기준 쪽 워크트리를 만들지 못했다: ${base.trim()}`)
   try {
-    const found = collectViolations(dir, { ...opts, changedSince: undefined, scope: undefined, docsAudit: false, ignoreBadFeatureConfig: true }).violations
+    const found = collectViolations(dir, { ...opts, changedSince: undefined, scope: undefined, ignoreBadFeatureConfig: true }, null, new Map(), scopeOf(root, opts)).violations
     // 임시 워크트리는 서브모듈을 초기화하지 않아 그 안을 가리키는 링크가 기준 쪽에서도 깨진다. 원래 있던 위반으로 보지 않는다
-    const subs = submodulePaths(git(root, ["ls-tree", "-r", "-z", base.trim()]) ?? "")
+    const tree = git(root, ["ls-tree", "-r", "-z", base.trim()])
+    if (tree === null) throw new Error(`기준 쪽 서브모듈을 조회하지 못했다: ${base.trim()}`)
+    const subs = submodulePaths(tree)
     return found.filter((v) => !(v.target && (v.code === "BROKEN_LINK" || v.code === "BROKEN_ANCHOR") && insideAny(v.target, subs)))
   } finally {
     // prune 은 옮겼거나 잠시 뗀 다른 워크트리의 기록까지 지우므로 부르지 않는다
@@ -1230,7 +1267,18 @@ function format(v: Violation) {
 }
 
 function scopeOf(root: string, opts: Options) {
-  return opts.scope === undefined ? undefined : rel(root, resolve(process.cwd(), opts.scope)) || "."
+  if (opts.scope === undefined) return undefined
+  const abs = resolve(process.cwd(), opts.scope)
+  const scope = rel(root, abs) || "."
+  if (!inRepo(root, abs) || (existsSync(abs) && !inRepo(realpathSync(root), realpathSync(abs)))) {
+    throw new UsageError(`범위는 저장소 안에 있어야 한다: ${opts.scope}`)
+  }
+  return scope
+}
+
+function inRepo(root: string, abs: string) {
+  const path = relative(root, abs)
+  return path !== ".." && !path.startsWith(`..${sep}`)
 }
 
 function inScope(path: string, scope: string | undefined) {
@@ -1337,7 +1385,7 @@ function checkChangedForms(root: string, ref: string, opts: Options, changes: Ch
 type Collected = { violations: Violation[]; warnings: string[]; notice: string[]; checked: number; adrDirs: number }
 
 // texts 는 디스크 대신 읽을 문서의 글이다
-function collectViolations(root: string, opts: Options, changes: Changes | null = null, texts: Map<string, string> = new Map()): Collected {
+function collectViolations(root: string, opts: Options, changes: Changes | null = null, texts: Map<string, string> = new Map(), auditScope?: string): Collected {
   const repo = loadRepo(root, opts.adrDirs)
   for (const [path, text] of texts) repo.text.set(path, text)
   const notice: string[] = []
@@ -1348,6 +1396,7 @@ function collectViolations(root: string, opts: Options, changes: Changes | null 
   const kinds = new Set(repo.adrs.map((a) => a.kind))
   const pattern = idPattern(kinds)
   const anchors = new Map<string, Set<string>>()
+  const lineCounts = new Map<string, number>()
   const ambiguous = new Map<string, Set<string>>()
   const warnings: string[] = []
   const violations: Violation[] = []
@@ -1361,7 +1410,7 @@ function collectViolations(root: string, opts: Options, changes: Changes | null 
     if (generated.has(path)) continue
     const lines = prose(read(repo, path))
     if (repo.notUtf8.has(path) && (!changes || changes.changed.has(path))) warnings.push(`${path}:1: NOT_UTF8 UTF-8 이 아니어서 제대로 읽지 못했다. UTF-8 로 바꾼 뒤 다시 검사한다`)
-    violations.push(...checkLinks(repo, path, lines, anchors, warnings, ambiguous))
+    violations.push(...checkLinks(repo, path, lines, anchors, warnings, ambiguous, lineCounts))
     if (pattern) violations.push(...checkUnlinked(repo, path, lines, pattern))
   }
   const metas = metasOf(repo)
@@ -1375,7 +1424,7 @@ function collectViolations(root: string, opts: Options, changes: Changes | null 
     if (changes && ![w.path, ...w.related].some((p) => changes.changed.has(p))) continue
     warnings.push(`${w.path}:${w.line}: ${w.code} ${w.message}`)
   }
-  if (opts.docsAudit) violations.push(...checkDocumentStructure(repo, scope))
+  if (opts.docsAudit) violations.push(...checkDocumentStructure(repo, auditScope ?? scope))
   try {
     violations.push(...checkFeatureAreas(root).filter((v) => inScope(v.path, scope)))
   } catch (error) {
@@ -1389,15 +1438,16 @@ export function runCheck(root: string, opts: Options): CheckResult {
   const changes = opts.changedSince ? changesSince(root, opts.changedSince) : null
   const { violations, warnings, notice, checked, adrDirs } = collectViolations(root, opts, changes)
   if (!changes || !opts.changedSince) return { lines: violations.map(format), failed: violations.length > 0, checked, adrDirs, notice, warnings }
-  let mine = violations.filter((v) => isChanged(v, changes))
-  // 기준 쪽 검사는 비교할 위반이 있을 때만 돌린다. 저장소 전체를 한 번 더 꺼내야 해서 느리다.
-  // 기능 폴더 위반은 파일을 고치지 않아도 목록이나 배치를 바꿔 새로 생길 수 있다. 기준에 없으면 이번 변경이다.
-  const featureOutside = violations.filter((v) => v.code.startsWith("FEATURE_") && !mine.includes(v))
-  if (mine.some((v) => BASELINE_CODES.has(v.code)) || featureOutside.length > 0) {
+  // 문서 연결은 다른 파일의 링크를 지울 때도 달라진다. 기능 폴더와 문서 구조는 기준의 결과와 비교한다.
+  const structural = violations.filter((v) => v.code === "README_MISSING" || v.code === "ORPHAN_DOC")
+  let mine = violations.filter((v) => v.code !== "README_MISSING" && v.code !== "ORPHAN_DOC" && isChanged(v, changes))
+  const featureOutside = violations.filter((v) => v.code.startsWith("FEATURE_") && !isChanged(v, changes))
+  const compareLines = mine.some((v) => BASELINE_CODES.has(v.code))
+  if (compareLines || featureOutside.length || structural.length) {
     const base = baselineViolations(root, opts.changedSince, opts)
-    if (mine.some((v) => BASELINE_CODES.has(v.code))) mine = splitPreexisting(mine, base).fresh
-    const seen = new Set(base.filter((v) => v.code.startsWith("FEATURE_")).map(baselineKey))
-    for (const v of featureOutside) if (!seen.has(baselineKey(v))) mine.push(v)
+    if (compareLines) mine = splitPreexisting(mine, base).fresh
+    const seen = new Set(base.map(baselineKey))
+    for (const v of [...featureOutside, ...structural]) if (!seen.has(baselineKey(v))) mine.push(v)
   }
   const others = violations.filter((v) => !mine.includes(v))
   const forms = checkChangedForms(root, opts.changedSince, opts, changes)
@@ -1466,16 +1516,36 @@ type Report = { path: string; line: number; code: string; message: string }
 type LinkEdit = { line: number; target: string }
 
 // 코드 스팬을 같은 길이의 공백으로 바꾼다. 줄 번호와 글자 위치를 유지한 채 스팬 안 링크를 건너뛴다.
-function maskedLines(lines: string[], hidden: boolean[]): string[] {
-  const masked = lines
-    .map((line, index) => (hidden[index] ? "" : line))
+function maskedLines(lines: string[]): string[] {
+  const masked = visibleMarkdownLines(lines)
+    .map((line) => line ?? "")
     .join("\n")
     .replace(/(`+)((?:(?!\n[ \t]*\n)[\s\S])*?)\1(?!`)/g, (all) => all.replace(/[^\n]/g, " "))
   return masked.split("\n")
 }
 
-function splitLines(text: string): { lines: string[]; nl: string } {
-  return { lines: text.split(/\r?\n/), nl: text.includes("\r\n") ? "\r\n" : "\n" }
+function splitLines(text: string): { lines: string[]; endings: string[] } {
+  const parts = text.split(/(\r?\n)/)
+  const lines: string[] = []
+  const endings: string[] = []
+  for (let i = 0; i < parts.length; i += 2) {
+    lines.push(parts[i])
+    endings.push(parts[i + 1] ?? "")
+  }
+  return { lines, endings }
+}
+
+function joinLines(lines: string[], endings: string[]) {
+  return lines.map((line, i) => line + endings[i]).join("")
+}
+
+function insertLine(lines: string[], endings: string[], at: number, line: string) {
+  const nl = endings[at - 1] || endings[at] || endings.find(Boolean) || "\n"
+  if (at === lines.length) {
+    endings[at - 1] = nl
+    endings.push("")
+  } else endings.splice(at, 0, nl)
+  lines.splice(at, 0, line)
 }
 
 function splitLinkTarget(target: string): { path: string; suffix: string } | null {
@@ -1484,7 +1554,7 @@ function splitLinkTarget(target: string): { path: string; suffix: string } | nul
   const before = hash < 0 ? target : target.slice(0, hash)
   const pathPart = before.replace(/\?.*$/, "")
   if (!pathPart) return null
-  return { path: decode(pathPart), suffix: before.slice(pathPart.length) + (hash < 0 ? "" : target.slice(hash)) }
+  return { path: splitLocal(target)![0], suffix: before.slice(pathPart.length) + (hash < 0 ? "" : target.slice(hash)) }
 }
 
 function resolveRepo(fromFile: string, pathPart: string): string | null {
@@ -1501,67 +1571,34 @@ function linkTo(fromFile: string, toFile: string, suffix: string): string {
   return encoded + suffix
 }
 
-function rewriteVisibleLine(raw: string, shown: string, map: (target: string) => string | null): string {
-  const def = REFERENCE_DEF.exec(raw)
-  if (def) {
-    const at = def.index + def[0].lastIndexOf(def[2])
-    if (shown[at] === undefined || shown[at] === " ") return raw
-    const next = map(def[2].replace(/^<|>$/g, ""))
-    if (next === null) return raw
-    const wrapped = def[2].startsWith("<") ? `<${next}>` : next
-    return raw.slice(0, at) + wrapped + raw.slice(at + def[2].length)
-  }
-  // 이미지를 감싼 링크([![글](그림)](대상))는 바깥과 안쪽 대상을 모두 본다. inlineLinks 는 안쪽만 낸다
-  const spans: { at: number; target: string }[] = []
-  for (const [start, end] of bracketEnds(raw)) {
-    if (shown[start] !== "[" || raw[end + 1] !== "(") continue
-    const destination = inlineDestination(raw, end + 2)
-    if (!destination?.target) continue
-    let at = end + 2
-    while (raw[at] === " ") at++
-    if (raw[at] === "<") at++
-    if (raw.slice(at, at + destination.target.length) === destination.target) spans.push({ at, target: destination.target })
-  }
-  spans.sort((x, y) => x.at - y.at)
-  let out = ""
-  let cursor = 0
-  for (const span of spans) {
-    if (span.at < cursor) continue
-    const next = map(span.target)
-    if (next === null) continue
-    out += raw.slice(cursor, span.at) + next
-    cursor = span.at + span.target.length
-  }
-  return out + raw.slice(cursor)
-}
-
 function rewriteDocument(text: string, map: (target: string) => string | null): { text: string; edits: LinkEdit[] } {
-  const { lines, nl } = splitLines(text)
-  const hidden = hiddenFlags(lines)
-  const shown = maskedLines(lines, hidden)
+  const { lines, endings } = splitLines(text)
   const edits: LinkEdit[] = []
-  const out = lines.map((line, index) => {
-    if (hidden[index]) return line
-    return rewriteVisibleLine(line, shown[index] ?? "", (target) => {
-      const next = map(target)
-      if (next === null || next === target) return null
-      edits.push({ line: index + 1, target: next })
-      return next
-    })
-  })
-  return { text: out.join(nl), edits }
+  const spans = [...linkSpansOf(maskedLines(lines))]
+  spans.sort((a, b) => b.targetLine - a.targetLine || b.targetColumn - a.targetColumn)
+  for (const { line, target, targetLine, targetColumn } of spans) {
+    const row = targetLine - 1
+    const raw = lines[row]
+    if (!raw.startsWith(target, targetColumn)) continue
+    const next = map(target)
+    if (next === null || next === target) continue
+    lines[row] = raw.slice(0, targetColumn) + next + raw.slice(targetColumn + target.length)
+    edits.push({ line, target: next })
+  }
+  return { text: joinLines(lines, endings), edits: edits.reverse() }
 }
 
 // 디렉터리가 바뀌어도 같은 파일을 가리키게 상대 경로만 고친다. 이미 맞으면 글자를 바꾸지 않는다.
-function mapShifted(oldFile: string, newFile: string): (target: string) => string | null {
+function mapShifted(root: string, oldFile: string, newFile: string): (target: string) => string | null {
+  const oldAbs = join(root, oldFile)
+  const newAbs = join(root, newFile)
   return (target) => {
     const local = splitLinkTarget(target)
     if (!local) return null
-    let resolved = resolveRepo(oldFile, local.path)
-    if (resolved === null) return null
-    if (resolved === oldFile) resolved = newFile
-    if (resolveRepo(newFile, local.path) === resolved) return null
-    const next = linkTo(newFile, resolved, local.suffix)
+    let resolved = posix.join(posix.dirname(oldAbs), local.path)
+    if (resolved === oldAbs) resolved = newAbs
+    if (posix.join(posix.dirname(newAbs), local.path) === resolved) return null
+    const next = linkTo(newAbs, resolved, local.suffix)
     return next === target ? null : next
   }
 }
@@ -1569,28 +1606,12 @@ function mapShifted(oldFile: string, newFile: string): (target: string) => strin
 // 대상 경로가 그 파일인 Markdown 링크의 줄과 링크 대상. 코드 블록과 코드 스팬 안은 빼 둔다
 function linksToFile(text: string, fromFile: string, targetFile: string): LinkEdit[] {
   const { lines } = splitLines(text)
-  const hidden = hiddenFlags(lines)
-  const shown = maskedLines(lines, hidden)
   const found: LinkEdit[] = []
-  const see = (line: number, target: string) => {
+  for (const { line, target, targetLine, targetColumn } of linkSpansOf(maskedLines(lines))) {
+    if (!lines[targetLine - 1].startsWith(target, targetColumn)) continue
     const local = splitLinkTarget(target)
     if (local && resolveRepo(fromFile, local.path) === targetFile) found.push({ line, target })
   }
-  lines.forEach((raw, index) => {
-    if (hidden[index]) return
-    const shownLine = shown[index] ?? ""
-    const def = REFERENCE_DEF.exec(raw)
-    if (def) {
-      const at = def.index + def[0].lastIndexOf(def[2])
-      if (shownLine[at] !== undefined && shownLine[at] !== " ") see(index + 1, def[2].replace(/^<|>$/g, ""))
-      return
-    }
-    for (const [start, end] of bracketEnds(raw)) {
-      if (shownLine[start] !== "[" || raw[end + 1] !== "(") continue
-      const destination = inlineDestination(raw, end + 2)
-      if (destination?.target) see(index + 1, destination.target)
-    }
-  })
   return found
 }
 
@@ -1630,26 +1651,27 @@ function isAdrIndex(repo: Repo, path: string) {
 }
 
 function setSuperseded(text: string): { text: string; line: number | null; changed: boolean } {
-  const { lines, nl } = splitLines(text)
-  const hidden = hiddenFlags(lines)
+  const { lines, endings } = splitLines(text)
+  const shown = visibleMarkdownLines(lines)
   for (let i = 0; i < lines.length; i++) {
-    if (hidden[i]) continue
-    const matched = STATUS.exec(lines[i])
+    const matched = STATUS.exec(shown[i] ?? "")
     if (!matched) continue
     if (matched[1] === "superseded") return { text, line: null, changed: false }
-    lines[i] = lines[i].replace(STATUS, "- **status**: `superseded`")
-    return { text: lines.join(nl), line: i + 1, changed: true }
+    const end = matched[0].length - 1
+    const start = end - matched[1].length
+    lines[i] = lines[i].slice(0, start) + "superseded" + lines[i].slice(end)
+    return { text: joinLines(lines, endings), line: i + 1, changed: true }
   }
-  const heading = lines.findIndex((line, index) => !hidden[index] && /^ {0,3}#{1,6}\s/.test(line.replace(BOM, "")))
+  const heading = shown.findIndex((line) => line !== null && /^ {0,3}#{1,6}\s/.test(line.replace(BOM, "")))
   const insertAt = heading < 0 ? 0 : heading + 1
-  lines.splice(insertAt, 0, "- **status**: `superseded`")
-  return { text: lines.join(nl), line: insertAt + 1, changed: true }
+  insertLine(lines, endings, insertAt, "- **status**: `superseded`")
+  return { text: joinLines(lines, endings), line: insertAt + 1, changed: true }
 }
 
 function markerPointsAt(text: string, fromFile: string, targetPath: string): boolean {
   const { lines } = splitLines(text)
-  const hidden = hiddenFlags(lines)
-  const shown = maskedLines(lines, hidden)
+  const hidden = visibleMarkdownLines(lines, false).map((line) => line === null)
+  const shown = maskedLines(lines)
   let inReplaced = false
   for (let i = 0; i < lines.length; i++) {
     if (hidden[i]) {
@@ -1674,28 +1696,34 @@ function markerPointsAt(text: string, fromFile: string, targetPath: string): boo
 }
 
 function insertMarker(text: string, fromFile: string, adr: AdrFile): { text: string; line: number } {
-  const { lines, nl } = splitLines(text)
-  const hidden = hiddenFlags(lines)
+  const { lines, endings } = splitLines(text)
+  const shown = visibleMarkdownLines(lines)
   const sentence = `- **대체된 부분**: [${adr.id}](${linkTo(fromFile, adr.path, "")}) 가 이 결정을 대체한다.`
-  const find = (re: RegExp) => lines.findIndex((line, index) => !hidden[index] && re.test(line))
+  const find = (re: RegExp) => shown.findIndex((line) => line !== null && re.test(line))
   let at = find(/^- \*\*결정\*\*:/)
   // 결정이 여러 줄이면 이어지는 문장과 하위 목록이 끝난 뒤에 넣는다. 아니면 결정의 링크가 대체된 부분으로 읽힌다
   if (at >= 0) {
-    const item = (line: string) => /^(?:[-*+]|\d+[.)])\s/.test(line) || /^ {0,3}#{1,6}\s/.test(line)
+    const item = (line: string) => /^(?:[-*+]|\d+[.)])\s/.test(line) || /^ {0,1}#{1,6}\s/.test(line)
     while (at + 1 < lines.length) {
-      const next = lines[at + 1]
+      const next = shown[at + 1] ?? ""
       // 코드 블록 안의 줄은 항목 경계가 아니다. 펜스 안의 제목이나 목록 표시를 보고 멈추지 않는다
-      if (hidden[at + 1] && at > 0 && (hidden[at] || lines[at].trim() !== "")) at++
-      else if (next.trim() !== "" && !item(next)) at++
-      else if (next.trim() === "" && /^\s+\S/.test(lines[at + 2] ?? "")) at += 2
-      else break
+      if ((shown[at + 1] === null && at > 0 && (shown[at] === null || shown[at]?.trim() !== "")) || (next.trim() !== "" && !item(next))) {
+        at++
+        continue
+      }
+      if (next.trim() !== "") break
+      let afterBlank = at + 2
+      while (afterBlank < shown.length && !(shown[afterBlank] ?? "").trim()) afterBlank++
+      const continuation = shown[afterBlank] ?? ""
+      if (!/^(?: {2}|[ \t]*\t)[ \t]*\S/.test(continuation) || item(continuation)) break
+      at = afterBlank
     }
   }
   if (at < 0) at = find(STATUS)
   if (at < 0) at = find(/^ {0,3}#{1,6}\s/)
   const insertAt = at < 0 ? lines.length : at + 1
-  lines.splice(insertAt, 0, sentence)
-  return { text: lines.join(nl), line: insertAt + 1 }
+  insertLine(lines, endings, insertAt, sentence)
+  return { text: joinLines(lines, endings), line: insertAt + 1 }
 }
 
 function previewIndexes(repo: Repo, opts: Options, from: string, dest: string, texts: Map<string, string>) {
@@ -1801,7 +1829,7 @@ function runSupersede(root: string, opts: Options): string[] {
   const generated = opts.index === "generated"
   const reports: Report[] = []
   const original = read(repo, from)
-  const shifted = rewriteDocument(original, mapShifted(from, dest))
+  const shifted = rewriteDocument(original, mapShifted(root, from, dest))
   for (const edit of shifted.edits) reports.push({ path: from, line: edit.line, code: "LINK_REWRITE", message: edit.target })
   const status = setSuperseded(shifted.text)
   if (status.changed && status.line) reports.push({ path: from, line: status.line, code: "SUPERSEDE_STATUS", message: "status 를 superseded 로 바꾼다" })

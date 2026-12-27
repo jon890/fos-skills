@@ -236,7 +236,7 @@ describe("지시서가 가리키는 로컬 파일", () => {
       'common: "/home/me/.orch/handoff/a.md"',
       "---",
       "근거는 /home/me/.orch/handoff/a.md 와 `~/notes/b.md`, 그리고 /home/me/.orch/handoff/a.md. 이다.",
-      "링크 https://example.com/home/me/.orch/handoff/a.md 와 명령 /fos-skills:orch, 시스템 경로 /bin/sh 는 아니다.",
+      "링크 https://example.com/home/me/.orch/handoff/a.md 와 명령 /fos-skills:foreman, 시스템 경로 /bin/sh 는 아니다.",
     ].join("\n")
     const asked: string[] = []
     const found = specLocalRefs(text, (path) => {

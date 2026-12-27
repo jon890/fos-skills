@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict"
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
-import { dirname, join } from "node:path"
+import { dirname, join, relative } from "node:path"
 import { test } from "node:test"
 import { git, memoryCommand, read, run, SCRIPTS_DIR, tempDir, write } from "../tests/helpers.ts"
 import type { Command } from "../tests/inproc.ts"
@@ -767,4 +767,275 @@ test("지울 때 손으로 쓴 색인의 링크도 남은 링크로 보이고, �
 
   const generated = repo({ ...files, "docs/adr/INDEX.md": index })
   assert.deepEqual(left(replace(generated, "--delete", "--index", "generated")), ["a.md:3: LINK_LEFT", "docs/adr/INDEX.md:1: INDEX_WRITE"])
+})
+
+test("영역 이름 없이 ADR로 시작하는 파일의 번호도 링크가 없으면 알린다", () => {
+  const r = check(
+    repo({
+      "docs/adr/ADR-001-a.md": adr("ADR-001", "가"),
+      "a.md": "ADR-001을 본다. ADR-009도 본다.\n",
+    }),
+  )
+  assert.equal(r.code, 1)
+  assert.match(r.out.join("\n"), /ADR_UNLINKED ADR-001 → 후보: docs\/adr\/ADR-001-a\.md\n.*ADR_UNLINKED ADR-009 → 후보 없음/)
+})
+
+test("링크 글이나 경로의 앞뒤에서 줄을 접어도 링크가 시작한 줄에 위반을 알린다", () => {
+  const r = check(repo({ "a.md": "[긴\n글](missing.md)\n\n[경로](\nmissing2.md\n)\n\n[나뉜\n\n문단](무시.md)\n" }))
+  assert.deepEqual([r.code, r.out], [1, ["a.md:1: BROKEN_LINK missing.md", "a.md:4: BROKEN_LINK missing2.md"]])
+})
+
+test("괄호에 제목을 적어도 깨진 링크를 검사한다", () => {
+  const r = check(repo({ "a.md": "[x](none.md (제목))\n" }))
+  assert.deepEqual([r.code, r.out], [1, ["a.md:1: BROKEN_LINK none.md"]])
+})
+
+test("정의가 있는 참조만 ADR 링크로 보고 정의가 없는 참조는 알린다", () => {
+  const r = check(
+    repo({
+      "docs/adr/001-a.md": adr("ADR-001", "가"),
+      "a.md": "[ADR-001][참조   이름]\n[ADR-001][]\n[ADR-001][none]\n\n[참조 이름]: docs/adr/001-a.md\n[ADR-001]: docs/adr/001-a.md\n",
+    }),
+  )
+  assert.deepEqual([r.code, r.out], [1, ["a.md:3: ADR_UNLINKED ADR-001 → 후보: docs/adr/001-a.md"]])
+})
+
+test("오버레이에서 백틱으로 감싸지 않은 ADR 폴더 이름을 알린다", () => {
+  const r = check(
+    repo({
+      ".claude/plan-overlay.md": "| ADR 폴더 | `docs/adr`, modules/m/docs/adr |\n",
+      "docs/adr/001-a.md": adr("ADR-001", "가"),
+      "modules/m/docs/adr/001-b.md": adr("ADR-001", "나"),
+      "modules/m/docs/adr/001-c.md": adr("ADR-001", "다"),
+    }),
+  )
+  assert.equal(r.code, 2)
+  assert.match(r.err, /ADR 폴더.*modules\/m\/docs\/adr/)
+})
+
+test("저장소 밖 검사 범위는 사용법 오류로 끝낸다", () => {
+  const r = check(repo({ "a.md": "[깨짐](none.md)\n" }), ["check", "--scope", ".."])
+  assert.equal(r.code, 2)
+  assert.match(r.err, /범위.*\.\./)
+})
+
+test("비어 있거나 빈칸만 있는 ADR 폴더 인자는 사용법 오류로 끝낸다", () => {
+  const root = repo({ "docs/adr/001-a.md": adr("ADR-001", "가"), "docs/adr/001-b.md": adr("ADR-001", "나") })
+  for (const dir of ["", " \t"]) {
+    const r = check(root, ["check", "--adr-dir", dir])
+    assert.equal(r.code, 2)
+    assert.match(r.err, /--adr-dir/)
+  }
+})
+
+test("README에 링크하지 않은 새 문서는 이번 변경에 생긴 위반으로 센다", () => {
+  const root = repo({ "README.md": "# 안내\n", "old.md": "# 기존 누락\n", ".claude/docs-audit-overlay.md": "| README 누락 검사 | `켜기` |\n" })
+  write(join(root, "new.md"), "# 새 문서\n")
+  const r = check(root, ["check", "--docs-audit", "--changed-since", "main"])
+  assert.deepEqual([r.code, r.out], [1, ["README.md:1: README_MISSING new.md", "PR 밖 위반:", "README.md:1: README_MISSING old.md"]])
+})
+
+test("마지막 링크를 지워 고아가 된 문서는 이번 변경에 생긴 위반으로 센다", () => {
+  const root = repo({
+    "README.md": "[문서](target.md)\n",
+    "target.md": "# 문서\n",
+    "old.md": "# 기존 고아\n",
+    ".claude/docs-audit-overlay.md": "| 고아 문서 검사 | `켜기` |\n",
+  })
+  write(join(root, "README.md"), "# 안내\n")
+  const r = check(root, ["check", "--docs-audit", "--changed-since", "main"])
+  assert.deepEqual([r.code, r.out], [1, ["target.md:1: ORPHAN_DOC 다른 문서에서 이 문서로 오는 링크가 없다", "PR 밖 위반:", "old.md:1: ORPHAN_DOC 다른 문서에서 이 문서로 오는 링크가 없다"]])
+})
+
+test("링크 글 속 대괄호가 있어도 ADR 번호를 링크로 보고 대체 관계를 색인에 쓴다", () => {
+  const root = repo({
+    [OLD]: adr("ADR-001", "가", "- **대체된 부분**: [ADR-002 [초안]](002-b.md)\n", "superseded"),
+    [NEXT]: adr("ADR-002", "나", "[ADR-001 [이력]](001-a.md)\n"),
+  })
+  assert.equal(check(root, ["check", "--flat"]).code, 0)
+  assert.equal(check(root, ["write-index", "--flat"]).code, 0)
+  assert.match(read(join(root, "docs/adr/INDEX.md")), /superseded \| \[ADR-002\]\(002-b\.md\)/)
+})
+
+test("GitHub 원문 줄 앵커는 허용하고 일반 제목 앵커는 계속 검사한다", () => {
+  const r = check(
+    repo({
+      "b.md": "# 제목\n\n한 줄\n다음 줄\n",
+      "a.md": "[원문](b.md?plain=1#L3) [범위](b.md?plain=1#L3-L4)\n[없는 제목](b.md?plain=1#없는-제목)\n[렌더링](b.md#L3)\n",
+    }),
+  )
+  assert.deepEqual([r.code, r.out], [1, ["a.md:2: BROKEN_ANCHOR b.md?plain=1#없는-제목", "a.md:3: BROKEN_ANCHOR b.md#L3"]])
+})
+
+test("Markdown 문장 부호를 역슬래시로 감싼 링크 경로도 찾는다", () => {
+  const r = check(repo({ "a.md": String.raw`[x](a\_b.md) [x](a\(b\).md)`, "a_b.md": "글", "a(b).md": "글" }))
+  assert.deepEqual([r.code, r.out], [0, []])
+})
+
+test("HTML 주석의 예시 링크와 ADR 번호는 건너뛰고 주석 앞뒤의 링크는 검사한다", () => {
+  const r = check(
+    repo({
+      [OLD]: adr("ADR-001", "가"),
+      "a.md": "[앞](before.md) <!-- [예시](none.md) ADR-001 --> [뒤](after.md)\n\n<!--\n[예시](none.md)\n\n~~~\n-->\n[끝](last.md)\n",
+    }),
+  )
+  assert.deepEqual([r.code, r.out], [1, ["a.md:1: BROKEN_LINK before.md", "a.md:1: BROKEN_LINK after.md", "a.md:8: BROKEN_LINK last.md"]])
+})
+
+test("보관 폴더로 옮겨도 저장소 밖 상대 링크는 같은 파일을 가리킨다", () => {
+  const parent = tempDir("adr-docs-external-")
+  const root = repo({ [OLD]: adr("ADR-001", "가"), [NEXT]: next })
+  const external = join(parent, "x.md")
+  write(external, "# 바깥\n")
+  const link = relative(join(root, "docs/adr"), external)
+  write(join(root, OLD), adr("ADR-001", "가", `[밖](${link}#바깥)\n`))
+  assert.equal(check(root).code, 0)
+  const r = replace(root)
+  assert.equal(r.code, 0, r.out.join("\n") + r.err)
+  assert.ok(read(join(root, MOVED)).includes(`[밖](${relative(dirname(join(root, MOVED)), external)}#바깥)`))
+})
+
+test("섞인 줄 바꿈은 링크를 고친 뒤에도 각 줄에서 그대로 남는다", () => {
+  const root = repo({ [OLD]: adr("ADR-001", "가"), [NEXT]: next, "a.md": "[앞](https://example.com)\n[옛](docs/adr/001-a.md)\r\n마지막\n" })
+  assert.equal(replace(root).code, 0)
+  assert.equal(read(join(root, "a.md")), "[앞](https://example.com)\n[옛](docs/adr/superseded/001-a.md)\r\n마지막\n")
+})
+
+test("추가할 예정으로 표시한 ADR에도 새 ADR 경고를 낸다", () => {
+  const root = repo({ "README.md": "# 안내\n" })
+  write(join(root, OLD), adr("ADR-001", "가", "- **decision-type**: `domain-policy`\n"))
+  const intentToAdd: Command = (args, call) => (args[0] === "status" ? { status: 0, stdout: ` A ${OLD}\0`, stderr: "" } : memoryCommand(args, call))
+  const r = check(root, ["check", "--changed-since", "main"], { git: intentToAdd })
+  assert.match(r.err, /ADR_POLICY_TYPE/)
+})
+
+test("기준의 서브모듈을 조회하지 못하면 검사 오류로 알린다", () => {
+  const root = repo({ "a.md": "# 가\n" })
+  write(join(root, "a.md"), "[깨짐](none.md)\n")
+  const failTree: Command = (args, call) => (args[0] === "ls-tree" ? { status: 1, stdout: "", stderr: "조회 실패" } : memoryCommand(args, call))
+  const r = check(root, ["check", "--changed-since", "main"], { git: failTree })
+  assert.equal(r.code, 2)
+  assert.match(r.err, /서브모듈/)
+})
+
+test("옛 ADR로 가는 여러 줄 링크도 보이는 대상만 바꾸고 각 줄 바꿈을 지킨다", () => {
+  const body = "\uFEFF[옛\r\n결정](\ndocs/adr/001-a.md\r\n) <!-- [예시](docs/adr/001-a.md) -->\n"
+  const root = repo({ [OLD]: adr("ADR-001", "가"), [NEXT]: next, "a.md": body })
+  assert.equal(replace(root).code, 0)
+  assert.equal(read(join(root, "a.md")), body.replace("docs/adr/001-a.md", MOVED))
+})
+
+test("주석 속 ADR 상태와 결정은 대체 표시를 넣을 때 무시한다", () => {
+  const example = "<!--\n- **status**: `accepted`\n- **결정**: 예시\n-->\n"
+  const root = repo({ [OLD]: example + adr("ADR-001", "가"), [NEXT]: next })
+  const r = replace(root, "--flat")
+  assert.equal(r.code, 0, r.err)
+  const output = read(join(root, OLD))
+  assert.ok(output.startsWith(example))
+  assert.match(output.slice(example.length), /- \*\*status\*\*: `superseded`\n- \*\*결정\*\*: 본문\n- \*\*대체된 부분\*\*:/)
+})
+
+test("파일에 없는 원문 줄이나 뒤집힌 줄 범위는 깨진 앵커다", () => {
+  const r = check(
+    repo({
+      "b.md": "# 제목\n두 번째 줄\n",
+      "a.md": "[마지막](b.md?plain=1#L2) [없는 줄](b.md?plain=1#L3)\n[없는 끝](b.md?plain=1#L1-L3) [뒤집힘](b.md?plain=1#L2-L1)\n",
+    }),
+  )
+  assert.deepEqual([r.code, r.out], [1, ["a.md:1: BROKEN_ANCHOR b.md?plain=1#L3", "a.md:2: BROKEN_ANCHOR b.md?plain=1#L1-L3", "a.md:2: BROKEN_ANCHOR b.md?plain=1#L2-L1"]])
+})
+
+test("주석을 닫은 뒤 같은 줄에 글이 있어도 주석 속 상태는 고치지 않는다", () => {
+  const example = "<!--\n- **status**: `accepted` --> 보이는 안내\n\n"
+  const root = repo({ [OLD]: example + adr("ADR-001", "가"), [NEXT]: next })
+  const r = replace(root, "--flat")
+  assert.equal(r.code, 0, r.err)
+  const output = read(join(root, OLD))
+  assert.ok(output.startsWith(example))
+  assert.match(output.slice(example.length), /^# ADR-001: 가\n\n- \*\*status\*\*: `superseded`/m)
+})
+
+test("들여쓴 주석 다음에 기존 대체 링크가 이어지면 대체 항목을 또 쓰지 않는다", () => {
+  const original = adr("ADR-001", "가", "- **대체된 부분**: 새 결정 참고\n  <!-- 이유 -->\n  [ADR-002](002-b.md)\n", "superseded")
+  const root = repo({ [OLD]: original, [NEXT]: next })
+  const r = replace(root, "--flat")
+  assert.equal(r.code, 0, r.err)
+  assert.equal(read(join(root, OLD)), original)
+})
+
+test("상태 줄의 HTML 주석은 보존하고 상태 값만 바꾼다", () => {
+  const original = "# ADR-001: 가\n\n- **status**: <!-- 참고 메모 --> `accepted`\n- **결정**: 본문\n"
+  const root = repo({ [OLD]: original, [NEXT]: next })
+  const r = replace(root, "--flat")
+  assert.equal(r.code, 0, r.err)
+  assert.match(read(join(root, OLD)), /^- \*\*status\*\*: <!-- 참고 메모 --> `superseded`$/m)
+})
+
+test("결정에서 들여쓴 주석 뒤에 이어지는 참고 링크 다음에 대체 항목을 넣는다", () => {
+  const original = adr("ADR-001", "가") + "\n  <!-- 덧붙이는 근거 -->\n  [ADR-003](003-c.md)도 참고한다.\n"
+  const root = repo({ [OLD]: original, [NEXT]: next, "docs/adr/003-c.md": adr("ADR-003", "다") })
+  const r = replace(root, "--flat")
+  assert.equal(r.code, 0, r.out.join("\n") + r.err)
+  assert.match(read(join(root, OLD)), /\[ADR-003\]\(003-c\.md\)도 참고한다\.\n- \*\*대체된 부분\*\*:/)
+})
+
+test("결정 뒤의 독립 주석과 들여쓴 제목은 별도 절로 보고 대체 표시를 결정 아래에 둔다", () => {
+  const original = adr("ADR-001", "가") + "\n<!-- 아래 절 -->\n ## 별도 제목\n별도 설명\n"
+  const root = repo({ [OLD]: original, [NEXT]: next })
+  const r = replace(root, "--flat")
+  assert.equal(r.code, 0, r.out.join("\n") + r.err)
+  assert.match(read(join(root, OLD)), /- \*\*결정\*\*: 본문\n- \*\*대체된 부분\*\*: [^\n]+\n\n<!-- 아래 절 -->/)
+})
+
+test("첫 줄에 BOM과 독립 주석이 있는 문서의 코드 예시는 ADR을 옮겨도 그대로 둔다", () => {
+  const original = "\uFEFF<!-- 아래는 코드 예시다 -->\n    [옛](docs/adr/001-a.md)\n"
+  const root = repo({ [OLD]: adr("ADR-001", "가"), [NEXT]: next, "a.md": original })
+  const r = replace(root)
+  assert.equal(r.code, 0, r.out.join("\n") + r.err)
+  assert.equal(read(join(root, "a.md")), original)
+})
+
+test("결정 아래 들여쓴 소제목의 참고 링크를 대체 관계로 옮기지 않는다", () => {
+  const original = adr("ADR-001", "가") + "\n  ## 추가 근거\n  [ADR-003](003-c.md)도 참고한다.\n"
+  const root = repo({ [OLD]: original, [NEXT]: next, "docs/adr/003-c.md": adr("ADR-003", "다") })
+  const r = replace(root, "--flat", "--index", "generated")
+  assert.equal(r.code, 0, r.out.join("\n") + r.err)
+  assert.match(read(join(root, OLD)), /\[ADR-003\]\(003-c\.md\)도 참고한다\.\n- \*\*대체된 부분\*\*:/)
+  const row = read(join(root, "docs/adr/INDEX.md"))
+    .split("\n")
+    .find((line) => line.startsWith("| [ADR-001]"))
+  assert.match(row ?? "", /\[ADR-002\]\(002-b\.md\)/)
+  assert.doesNotMatch(row ?? "", /ADR-003/)
+})
+
+test("목록 표시 뒤에 공백만 있어도 다음 문단의 링크를 검사한다", () => {
+  const r = check(repo({ "a.md": "-   \n  첫째 문단\n\n  <!-- 메모 -->\n    [실제 링크](missing.md)\n" }))
+  assert.deepEqual([r.code, r.out], [1, ["a.md:5: BROKEN_LINK missing.md"]])
+})
+
+test("인용문에서 줄을 접은 링크의 위반을 원문의 시작 줄에 알린다", () => {
+  const r = check(
+    repo({
+      "a.md": "# 문서\n\n> [긴\n> 글](missing.md)\n>\n>> [경로](\n>> other.md\n>> )\n\n> [나뉜\n>\n> 문단](무시.md)\n",
+    }),
+  )
+  assert.deepEqual([r.code, r.out], [1, ["a.md:3: BROKEN_LINK missing.md", "a.md:6: BROKEN_LINK other.md"]])
+})
+
+test("접두사가 있는 숫자형 ADR만 쓰면 다른 저장소의 날짜형 참조를 건너뛴다", () => {
+  const r = check(
+    repo({
+      "docs/adr/ADR-001-a.md": adr("ADR-001", "가"),
+      "a.md": "다른 저장소의 ADR-20261007 을 참고한다.\n",
+    }),
+  )
+  assert.deepEqual([r.code, r.out], [0, []])
+})
+
+test("ADR을 옮길 때 인용문 표시와 줄 바꿈을 보존하고 링크 대상만 고친다", () => {
+  const original = "> [옛\r\n> 결정](\n>   docs/adr/001-a.md\r\n> )\n"
+  const root = repo({ [OLD]: adr("ADR-001", "가"), [NEXT]: next, "a.md": original })
+  const r = replace(root)
+  assert.equal(r.code, 0, r.out.join("\n") + r.err)
+  assert.equal(read(join(root, "a.md")), original.replace(OLD, MOVED))
 })

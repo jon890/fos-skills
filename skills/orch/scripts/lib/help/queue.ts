@@ -203,7 +203,7 @@ export const RESERVE: HelpDoc = {
     REPO,
     NOT_MAIN,
   ],
-  exit: "0 예약함, 1 LOOKUP-FAIL, 2 사용법이나 설정 오류, 4 잠금 실패. 1 이나 4 면 한 번 다시 부르고, 또 실패하거나 2 면 출력과 함께 ask 한다",
+  exit: "0 예약함, 1 조회 실패, 2 사용법이나 설정 오류, 4 잠금 실패, 5 RENAME-PARTIAL. 1 이나 4 면 한 번 다시 부르고, 또 실패하거나 2 면 출력과 함께 ask 한다. 5 면 커밋 전에 출력에 나온 SQL 설정 파일을 옮긴다",
 }
 
 export const RESERVE_PRUNE: HelpDoc = {
@@ -327,6 +327,7 @@ export const RESERVE_NEXT: NextRule[] = [
   [/^LOCK-(?:TIMEOUT|LOST)/, "다른 예약이 끝난 뒤 같은 명령을 다시 실행한다"],
   [/^LOOKUP-FAIL/, "gh 와 `git fetch origin` 이 되는지 확인하고 다시 실행한다"],
   [/^RENAME-NONE 같은 번호/, ""],
+  [/^RENAME-NONE 옛 파일과 새 경로의 확장자가 다르다:/, "RESERVED 줄의 경로에 새 종류의 파일을 만든다"],
   [/^RENAME-NONE/, "RESERVED 줄의 경로를 확인해 파일 이름과 안의 번호를 직접 바꾼다"],
 ]
 

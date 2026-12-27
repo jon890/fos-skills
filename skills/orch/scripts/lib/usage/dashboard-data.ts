@@ -5,12 +5,13 @@
 //     orch 루트는 저장소마다 <주 checkout>/.orch 다. 서버를 띄운 저장소(home)만 그 셸의 ORCH_DIR 을 따른다.
 // 기간: this-week(로컬 월요일 0시부터), last-week, 4-weeks, all. 끝난 작업은 머지나 닫힌 시각으로 넣고 진행 중인 작업은 늘 넣는다.
 //     바로 앞 기간은 같은 길이의 앞 구간이고, all 이면 "앞 기간 없음" 이다.
-// 진행 중인 작업: state/launched-workers 가운데 completion 이 none 이 아닌 dispatch. 같은 dispatch 가 실측 기록에 있으면(정리 전 머지) 빼서 두 번 나오지 않는다.
-//     토큰은 띄운 때부터 지금까지 세션 판독한다(lib/usage/session-tokens.ts).
+// 진행 중인 작업: 띄운 기록에서 PR 을 열지 않는 실행과 시작 실패를 뺀다. 인수한 실행은 연결 기록과 같은 워크트리·브랜치의 이력으로 찾아 한 줄로 묶는다.
+//     실행 이력이 종료 PR 에 있으면 뺀다. 토큰은 이력에 적힌 실행마다 지금까지 세션 판독한다(lib/usage/session-tokens.ts).
 // 빈 값은 {value: null, reason} 이다. 합계와 평균은 값이 있는 작업만으로 내고 빠진 수(missing)를 함께 낸다.
+// 코디네이터 세션은 읽은 파일의 토큰을 더하고, 파일을 읽지 못한 수를 비용과 진단 비율에 붙인다.
 // 손상 줄: 실측 기록의 형식 오류 줄은 건너뛰고 저장소마다 corrupt 수로 낸다.
 // 로컬 테스트 기록은 작업 브랜치가 같고 시각이 첫 dispatch 와 끝 사이인 줄을 그 작업 몫으로 더한다.
-// 한도 멈춤 뒤 이어 받음: limit-stops 의 dispatch 가 작업에 있고 그 뒤 다른 후보 dispatch 가 있으면, 그 앞 dispatch 들의 비용이 더 든 비용이다.
+// 한도 멈춤 뒤 이어 받음: 연결 기록에서 멈춘 실행의 원래 이력을 찾는다. 그 뒤 다른 모델이 작업을 받으면 멈출 때까지의 실행 비용을 더 든 비용으로 센다.
 // 모델 카드의 평균 비용: 그 모델이 쓴 비용의 합(다른 모델이 연 PR 의 몫 포함)을 그 모델이 연 PR 가운데 제 비용을 아는 수로 나눈다(스펙 DECISION5).
 //     카드 안 작업 줄의 비용은 PR 전체 비용이다.
 // 추천은 등록 저장소의 최초 배정과 종료 기록을 같은 시각으로 묶어 읽는다.
@@ -27,6 +28,7 @@ import { launchHistory } from "../launch/launch-history.ts"
 import type { LaunchHistory } from "../launch/launch-history.schema.ts"
 import { allLaunches } from "../launch/launched.ts"
 import type { Launch } from "../launch/launched-workers.schema.ts"
+import { dispatchLinks } from "../board/dispatch-links.ts"
 import { combineCycles, isAccountCycle, readLimitCycles } from "./limit-cycles.ts"
 import type { LimitCycle } from "./limit-cycles.schema.ts"
 import { parseLimitStops } from "../../loop/steps/limit-stops.schema.ts"
@@ -150,7 +152,7 @@ export function listRepos(home: string | null, ctx?: RepoLookup, strict = false)
   })
 }
 
-type Active = { launch: Launch; rows: LaunchHistory[]; at: string }
+type Active = { launch: Launch; rows: LaunchHistory[]; anchor: LaunchHistory }
 type RepoData = {
   repo: Repo
   records: RoutingRecord[]
@@ -162,6 +164,36 @@ type RepoData = {
   factor: number | null
   hasRecords: boolean
   assignments?: Map<string, WorkAssignment>
+}
+
+function dispatchOrigin(dispatch: string, boundaries: Set<string>, resumes: Map<string, string>): { dispatch: string; links: number } | undefined {
+  const seen = new Set<string>()
+  let current: string | undefined = dispatch
+  while (current && !seen.has(current)) {
+    if (boundaries.has(current)) return { dispatch: current, links: seen.size }
+    seen.add(current)
+    current = resumes.get(current)
+  }
+  return undefined
+}
+
+function activeAnchor(launch: Launch, history: LaunchHistory[], origin: string | undefined, predecessor: string | undefined, launched: Set<string>): LaunchHistory | undefined {
+  const exact = history.find((row) => row.dispatch === launch.dispatch)
+  if (exact || !launch.branch) return exact
+  // 메인 인수는 바로 앞 실행의 기록을 지운다. 앞 실행이 남아 있으면 시작에 실패한 재시도일 수 있다.
+  if (!launch.resumed && predecessor && launched.has(predecessor)) return undefined
+  let latest: LaunchHistory | undefined
+  for (const row of history) {
+    if (row.worktree !== launch.worktree || (launch.work_id && row.work_id !== launch.work_id)) continue
+    if (row.branch !== launch.branch && (row.dispatch !== origin || row.branch)) continue
+    if (row.dispatch === origin && launch.resumed) return row
+    if (launched.has(row.dispatch) || !launch.terminal || !launch.run || row.run === launch.run) continue
+    if (row.dispatch === origin) return row
+    // 연결이 빠진 옛 기록은 같은 터미널을 새 Run 에 붙인 경우에만 복원한다.
+    if (row.terminal !== launch.terminal) continue
+    if (!latest || Date.parse(row.at) > Date.parse(latest.at)) latest = row
+  }
+  return latest
 }
 
 function loadRepo(repo: Repo): RepoData {
@@ -201,36 +233,60 @@ function loadRepo(repo: Repo): RepoData {
     } catch {
       /* 폴더를 못 읽으면 진행 중 작업이 없다 */
     }
-    const active = launches
-      .filter((l) => l.completion !== "none" && !recorded.has(l.dispatch))
-      .flatMap((l) => {
-        const row = history.find((h) => h.dispatch === l.dispatch)
-        if (!row) return []
-        const rows = history.filter((h) => h.worktree === l.worktree && Date.parse(h.at) <= Date.parse(row.at) && !recorded.has(h.dispatch) && (!l.branch || !h.branch || h.branch === l.branch))
-        return [{ launch: l, rows: rows.length ? rows : [row], at: row.at }]
-      })
-    // 같은 워크트리의 이어 띄우기는 가장 최근 dispatch 하나로 묶는다
-    const latest = new Map<string, Active>()
-    for (const a of active) {
-      const prev = latest.get(a.launch.worktree)
-      if (!prev || Date.parse(prev.at) < Date.parse(a.at)) latest.set(a.launch.worktree, a)
+    const resumes = new Map<string, string>()
+    const linkOrder = new Map<string, number>()
+    try {
+      for (const { before, after } of dispatchLinks(repo.path).links) {
+        if (resumes.has(after)) continue
+        linkOrder.set(after, linkOrder.size)
+        resumes.set(after, before)
+      }
+    } catch {
+      // 이어 띄운 연결 파일을 못 읽어도 현재 실행 기록은 쓴다.
     }
-    const factor = readCodexFactor(repo.path)?.factor ?? null
+    for (const launch of launches) if (launch.resumed) resumes.set(launch.dispatch, launch.resumed.from)
+    // 다시 띄워 새 이력을 쓴 실행은 별개로 센다.
+    const boundaries = new Set([...recorded, ...history.map((row) => row.dispatch)])
+    const launched = new Set(launches.map((launch) => launch.dispatch))
     let assignments: RepoData["assignments"]
-    if (latest.size) {
+    if (launches.length) {
       try {
         assignments = new Map(workAssignments(repo.path).map((assignment) => [assignment.work_id, assignment]))
       } catch {
         // 배정 기록을 못 읽어도 기존 작업 상세는 제공한다.
       }
     }
+    const failed = new Set([...(assignments?.values() ?? [])].flatMap((assignment) => assignment.failed_dispatches ?? []))
+    const active = launches
+      .filter((l) => l.completion !== "none" && !failed.has(l.dispatch))
+      .flatMap((l) => {
+        const origin = dispatchOrigin(l.dispatch, boundaries, resumes)
+        if (origin && recorded.has(origin.dispatch)) return []
+        const anchor = activeAnchor(l, history, origin?.dispatch, resumes.get(l.dispatch), launched)
+        if (!anchor || recorded.has(anchor.dispatch)) return []
+        const rows = history.filter((h) => h.worktree === l.worktree && Date.parse(h.at) <= Date.parse(anchor.at) && !recorded.has(h.dispatch) && (!l.branch || !h.branch || h.branch === l.branch))
+        return [{ launch: l, rows: rows.length ? rows : [anchor], anchor, links: origin?.links ?? 0 }]
+      })
+    // 같은 워크트리의 이어 띄우기는 가장 최근 dispatch 하나로 묶는다
+    const latest = new Map<string, Active & { links: number }>()
+    for (const a of active) {
+      const prev = latest.get(a.launch.worktree)
+      // 배정이 없는 옛 기록에서도 같은 실행과 터미널로 뒤늦게 연결된 시작 실패가 먼저 이어받은 작업을 덮지 않게 한다.
+      const sameExecution = prev && prev.anchor === a.anchor && prev.launch.terminal === a.launch.terminal
+      // 두 번 이상 옮긴 실행은 원래 이력에 바로 붙은 시작 실패보다 인수 관계가 더 구체적으로 남는다.
+      const longerChain = sameExecution && prev.links > 0 && a.links > prev.links
+      const earlierLink =
+        sameExecution && prev.links === a.links && prev.launch.run === a.launch.run && (linkOrder.get(a.launch.dispatch) ?? Infinity) < (linkOrder.get(prev.launch.dispatch) ?? Infinity)
+      if (!prev || Date.parse(prev.anchor.at) < Date.parse(a.anchor.at) || longerChain || earlierLink) latest.set(a.launch.worktree, a)
+    }
+    const factor = readCodexFactor(repo.path)?.factor ?? null
     return {
       repo,
       records,
       corrupt,
       active: [...latest.values()],
       checks: parseLocalChecks(textOf(stateFile(repo.path, "local-checks.jsonl")) ?? ""),
-      stops: new Set(parseLimitStops(textOf(stateFile(repo.path, "limit-stops.jsonl")) ?? "").map((s) => s.dispatch)),
+      stops: new Set(parseLimitStops(textOf(stateFile(repo.path, "limit-stops.jsonl")) ?? "").flatMap((s) => dispatchOrigin(s.dispatch, boundaries, resumes)?.dispatch ?? [])),
       cycles: readLimitCycles(repo.path),
       factor,
       hasRecords: records.length > 0 || active.length > 0,
@@ -317,7 +373,7 @@ type Snapshot = ReturnType<typeof snapshot>
 // 진행 중인 작업을 기록 꼴로 만든다. 지금 닫혔다고 보고 지금까지 토큰을 dispatch 마다 읽는다.
 function activeRecord(d: RepoData, a: Active, ctx: Context, deadline: number, readDispatches: Map<LaunchHistory, RoutingRecord["dispatches"][number]>) {
   const now = ctx.now
-  const workId = a.launch.work_id ?? a.rows.find((row) => row.dispatch === a.launch.dispatch)?.work_id
+  const workId = a.launch.work_id ?? a.anchor.work_id
   const assignment = workId ? d.assignments?.get(workId) : undefined
   const rows = a.rows.filter((row) => !workId || row.work_id === workId || assignment?.dispatches.includes(row.dispatch)).sort((x, y) => Date.parse(x.at) - Date.parse(y.at))
   let pending = false
@@ -563,7 +619,8 @@ export function readCoordinatorTurns(ctx: Context, repo: Repo, deadline: number)
 
 function coordinatorPart(ctx: Context, d: RepoData, range: Range, deadline: number) {
   const got = readCoordinatorTurns(ctx, d.repo, deadline)
-  if ("reason" in got) return { status: got.reason, turns: 0, tokens: missing(got.reason), cost: missing(got.reason) }
+  const incomplete = got.missing ? { missing: got.missing } : {}
+  if ("reason" in got) return { status: got.reason, turns: 0, tokens: missing(got.reason), cost: { ...missing(got.reason), ...incomplete }, missing: got.missing ?? 0 }
   const turns = got.turns.filter((t) => within(t.at, range))
   const tokens = addTokens(turns.map((t: Turn) => t.tokens)).tokens
   let cost = 0,
@@ -576,7 +633,13 @@ function coordinatorPart(ctx: Context, d: RepoData, range: Range, deadline: numb
   }
   // 단가를 아는 턴이 하나도 없으면 0 이 아니라 "단가 없음" 이다. missing 은 단가 없는 턴 수다
   const priced = turns.length - noPrice
-  return { status: null, turns: turns.length, tokens, cost: turns.length && !priced ? missing(NO_PRICE) : { value: cost, missing_turns: noPrice } }
+  return {
+    status: null,
+    turns: turns.length,
+    tokens,
+    cost: { ...(turns.length && !priced ? missing(NO_PRICE) : { value: cost, missing_turns: noPrice }), ...incomplete },
+    missing: got.missing ?? 0,
+  }
 }
 
 function specTitle(a: Active): string | null {
@@ -879,10 +942,10 @@ export function diagnosisJson(s: Snapshot, ctx: Context, repo: string, period: P
       task_tokens: unread && !counted ? { ...missing(NO_TOKENS), missing: unread } : { value: taskTokens, missing: unread },
       share:
         coordinatorTokens === null
-          ? missing(c.status ?? NO_RECORD)
+          ? { ...missing(c.status ?? NO_RECORD), ...(c.missing ? { missing: c.missing } : {}) }
           : (unread && !counted) || !(coordinatorTokens + taskTokens)
-            ? { ...missing(NO_TOKENS), missing: unread }
-            : { value: coordinatorTokens / (coordinatorTokens + taskTokens), missing: unread },
+            ? { ...missing(NO_TOKENS), missing: unread + c.missing }
+            : { value: coordinatorTokens / (coordinatorTokens + taskTokens), missing: unread + c.missing },
     })
   }
   const titles = new Map<string, { repo: string; title: string; pr: number }>(

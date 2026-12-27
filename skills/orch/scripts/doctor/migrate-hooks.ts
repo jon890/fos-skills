@@ -162,7 +162,7 @@ function handlerHead(keys: string[], what: string, fsNames: string[] = ["readFil
     `// orch doctor migrate-hooks 가 ${keys.map((k) => `\`${k}\``).join(", ")} 에서 만들었다.`,
     `// ${what}`,
     "// 옛 칸을 돌리던 것과 같은 argv, 환경 변수, 작업 디렉터리로 옛 명령을 부르고 그 종료 코드로 끝난다. stdin 의 입력도 그대로 넘긴다.",
-    "// 이 파일은 저장소의 것이라 고쳐 써도 된다. 설치 캐시의 경로가 바뀌므로 orch 스킬의 모듈을 import 하지 않는다.",
+    "// 이 파일은 저장소의 것이라 고쳐 써도 된다. 설치 캐시의 경로가 바뀌므로 foreman 의 모듈을 import 하지 않는다.",
     "",
     "import { spawnSync } from 'node:child_process'",
     `import { ${fsNames.join(", ")} } from 'node:fs'`,

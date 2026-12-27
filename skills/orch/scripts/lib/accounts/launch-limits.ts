@@ -1,7 +1,8 @@
 import { isObject, jsonEqual } from "../../core/json.ts"
 import type { LimitEvidence } from "../../core/model-limits.ts"
 import { readClaudeLimits } from "./claude-limits.ts"
-import { readCodexLimits } from "./codex-limits.ts"
+import { readCodexLimits, type CodexLimitEvidence } from "./codex-limits.ts"
+import { readCodexOrcaLimits } from "./codex-orca-limits.ts"
 import { readGrokLimits } from "./grok-limits.ts"
 import { limitClearedAt } from "../worker/limit-cleared.ts"
 import { readAccountList, selectedClaudeAccount, selectedCodexAccount, type ClaudeAccount, type CodexAccount, type Provider } from "./worker-account.ts"
@@ -16,7 +17,7 @@ export type LimitProvider = Provider | "grok"
 
 export function launchLimits(remote: boolean, now: number) {
   const accounts: Accounts = {}
-  const readers = new Map<LimitProvider, (model: string) => LimitEvidence>()
+  const readers = new Map<LimitProvider, (model: string) => CodexLimitEvidence>()
   let listed: { data: unknown } | undefined
   // 한 번 띄울 때 계정 선택과 한도 판정이 같은 응답을 읽는다
   function accountList(): unknown {
@@ -37,7 +38,7 @@ export function launchLimits(remote: boolean, now: number) {
     return accounts.claude ?? null
   }
 
-  function reader(provider: LimitProvider): (model: string) => LimitEvidence {
+  function reader(provider: LimitProvider): (model: string) => CodexLimitEvidence {
     const unknown = (reason: string) => () => ({ windows: [], unknown: reason })
     if (remote) return unknown("원격 worker 의 선택 계정을 확인할 수 없다")
     if (provider === "grok") {
@@ -50,8 +51,12 @@ export function launchLimits(remote: boolean, now: number) {
       const data = accountList()
       return account ? readClaudeLimits(account, isObject(data) ? data.rateLimits : null, now) : unknown("Orca 의 선택 프로필을 확인하지 못했다")
     }
-    const { home, creatorId } = codexAccount()
-    return home && creatorId ? readCodexLimits(home, creatorId, now, undefined, limitClearedAt("codex")) : unknown("Orca 의 선택 계정과 기록의 귀속을 확인하지 못했다")
+    const { home, creatorId, id } = codexAccount()
+    if (!home || !creatorId) return unknown("Orca 의 선택 계정과 기록의 귀속을 확인하지 못했다")
+    const data = accountList()
+    // 계정 목록을 받는 사이 Orca 가 한도를 갱신할 수 있다.
+    const orca = readCodexOrcaLimits(isObject(data) ? data.rateLimits : null, id, Date.now())
+    return readCodexLimits(home, creatorId, now, undefined, limitClearedAt("codex"), orca)
   }
 
   const readings: LimitReading[] = []
@@ -76,7 +81,7 @@ export function launchLimits(remote: boolean, now: number) {
       const fixed = process.env.ORCH_WORKER_CODEX_HOME
       return fixed === undefined ? codexAccount() : { home: fixed || null, failure: null }
     },
-    read(provider: LimitProvider, model: string): LimitEvidence {
+    read(provider: LimitProvider, model: string): CodexLimitEvidence {
       let resolve = readers.get(provider)
       if (!resolve) {
         resolve = reader(provider)
