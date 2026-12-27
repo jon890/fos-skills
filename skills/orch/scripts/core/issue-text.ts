@@ -156,6 +156,84 @@ export function sharedCloseDecision(decisions: CloseDecision[]): { reason: "comp
   return { reason: "completed", prs: [...prs].sort((a, b) => Number(a) - Number(b)) }
 }
 
+// 자동으로 닫지 않는 완료 후보도 예시 코드와 인용 글은 근거로 삼지 않는다.
+function evidenceLines(body: string, marker: string): string[] | null {
+  const lines = body.replaceAll("\r\n", "\n").split("\n")
+  let fence = "",
+    start = -1
+  // 본문 시작 열은 목록 기호의 길이와 뒤따르는 공백에 따라 달라진다.
+  const columns = [0]
+  let emptyItem = false
+  for (const [i, line] of lines.entries()) {
+    if (!line.trim()) {
+      if (emptyItem) columns.pop()
+      emptyItem = false
+      continue
+    }
+    emptyItem = false
+    let expanded = ""
+    for (const ch of line) expanded += ch === "\t" ? " ".repeat(4 - (expanded.length % 4)) : ch
+    const indent = expanded.search(/\S/)
+    if (indent < columns.at(-1)!) fence = ""
+    while (columns.length > 1 && indent < columns.at(-1)!) columns.pop()
+    if (indent >= columns.at(-1)! + 4) {
+      lines[i] = ""
+      continue
+    }
+    if (fence) {
+      lines[i] = ""
+      if (line.trim().startsWith(fence) && !line.trim().slice(fence.length).replaceAll(fence[0], "")) fence = ""
+      continue
+    }
+    let content = expanded.slice(indent)
+    let listed = false
+    const possibleRule = /[-*_]$/.test(line.trimEnd())
+    for (;;) {
+      if (possibleRule && /^(?:(?:- *){3,}|(?:\* *){3,}|(?:_ *){3,})$/.test(content)) break
+      const bullet = /^([-*+]|\d{1,9}[.)])( +|$)/.exec(content)
+      if (!bullet) break
+      listed = true
+      const padding = bullet[2].length
+      emptyItem = content.length === bullet[0].length
+      const width = bullet[1].length + (padding > 4 || emptyItem ? 1 : padding)
+      columns.push(expanded.length - content.length + width)
+      content = content.slice(width)
+    }
+    const opening = /^(`{3,}|~{3,})/.exec(content)
+    if (opening) {
+      lines[i] = ""
+      fence = opening[1]
+      continue
+    }
+    if (content.startsWith(">")) {
+      lines[i] = ""
+      continue
+    }
+    if (marker === "<!-- orch-completion-checklist -->" && listed && content.startsWith("[ ]")) return null
+    if (line.trimEnd() === marker) {
+      if (start !== -1) return null
+      start = i + 1
+    }
+  }
+  return start < 0 ? null : lines.slice(start)
+}
+
+export function completedChecklist(body: string): boolean {
+  const lines = evidenceLines(body, "<!-- orch-completion-checklist -->")
+  if (!lines || !/^[-*+] \[[xX]\] \S/.test(lines[0] ?? "")) return false
+  for (const line of lines) {
+    if (!line.trim()) break
+    if (!/^\s*[-*+] \[[xX]\] \S/.test(line)) return false
+  }
+  return true
+}
+
+export function completesIssue(body: string, repo: string): string | null {
+  const line = evidenceLines(body, "<!-- orch-completes-issue -->")?.[0]
+  const issue = parseIssueAddress(line)
+  return issue && sameRepo(issue.repo, repo) && line === issue.url ? issueKey(line) : null
+}
+
 // ---- PR 본문 ----
 
 const CLOSING = "close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved"

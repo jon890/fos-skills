@@ -1,8 +1,51 @@
 // 기능 이슈의 글과 판단(core/issue-text.ts)과 설정 issues 절의 검사를 본다.
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { closeDecision, issueBody, issueLine, issueRef, issueToken, prIssueProblems, repoAllowed, specGoal, specIssueLine, specTitle, specUrl, type CloseInput } from "./issue-text.ts"
+import {
+  completedChecklist,
+  completesIssue,
+  closeDecision,
+  issueBody,
+  issueLine,
+  issueRef,
+  issueToken,
+  prIssueProblems,
+  repoAllowed,
+  specGoal,
+  specIssueLine,
+  specTitle,
+  specUrl,
+  type CloseInput,
+} from "./issue-text.ts"
 import { problems } from "./config-schema.ts"
+
+test("최상위 완료 목록이 모두 체크됐을 때만 후보로 본다", () => {
+  const list = "<!-- orch-completion-checklist -->\n- [x] 끝\n  - [X] 하위"
+  assert.ok(completedChecklist(list))
+  assert.ok(completedChecklist("10.\n\n    - [ ] 예시\n\n" + list))
+  assert.equal(completedChecklist("10.\n    - [ ] 운영 확인\n\n" + list), false)
+  assert.equal(completedChecklist("- -\t[ ] 운영 확인\n\n" + list), false)
+  for (const rule of ["- - -", "* * *", "_ _ _"]) assert.ok(completedChecklist(rule + "\n\n    - [ ] 예시\n\n" + list))
+  assert.equal(completedChecklist("- - [ ] 하위\n\n" + list), false)
+  assert.equal(completedChecklist(list + "\n\n- ```\n  예시\n- [ ] 남음"), false)
+  assert.ok(completedChecklist(list + "\n\n예시\n\n    - [ ] 예시"))
+  assert.ok(completedChecklist(list + "\n\n예시\n\n\t- [ ] 예시"))
+  assert.equal(completedChecklist(list + "\n\n    - [ ] 하위"), false)
+  assert.equal(completedChecklist("10. 배포 준비\n\n    - [ ] 운영 확인\n\n" + list), false)
+  assert.ok(completedChecklist("10. 배포 준비\n\n        - [ ] 예시\n\n" + list))
+  assert.equal(completedChecklist("- 바깥 목록\n\t- [ ] 실제 작업\n\n" + list), false)
+  assert.ok(completedChecklist(list + "\n\t- [x] 하위 작업"))
+  assert.ok(completedChecklist("~~~\n- [ ] 예시\n~~~\n" + list + "\n\n> - [ ] 인용"))
+  assert.ok(completedChecklist(list + "\n\n```md\n- [ ] 예시\n```"))
+  assert.equal(completedChecklist("- [ ] 실제 할 일\n\n" + list), false)
+  for (const other of ["", list + "\n- [ ] 남음", list + "\n\n" + list, "> " + list, "~~~\n" + list + "\n~~~", list + "\n- 일반"]) assert.equal(completedChecklist(other), false)
+})
+
+test("PR의 전체 완료 표지는 같은 저장소 주소 한 줄만 받는다", () => {
+  const text = "<!-- orch-completes-issue -->\nhttps://github.com/example/app/issues/4"
+  assert.equal(completesIssue(text, "example/app"), "example/app#4")
+  for (const body of [text + " 설명", text + "\n" + text, "> " + text, text.replace("app", "other")]) assert.equal(completesIssue(body, "example/app"), null)
+})
 
 const SPEC = "# 기능 단위의 일을 이슈로 추적한다\n\n확인: 2026-12-06\n\n## 목표\n\n첫 문장이다. 둘째 문장이다. 셋째 문장은 빠진다.\n\n## 범위\n\n범위 글\n"
 const ISSUE = "https://github.com/jon890/fos-skills/issues/7"

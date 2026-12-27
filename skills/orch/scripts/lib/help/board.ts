@@ -378,6 +378,20 @@ export const BOARD_HELP: Record<string, HelpDoc> = {
   "board handoff": HANDOFF,
   "board sync": SYNC,
   "board audit": AUDIT,
+  "board refresh": {
+    command: "orch board refresh",
+    purpose:
+      "한 시간마다 루프가 하는 보드 조사를 지금 실행한다. 확실한 고침은 audit --apply 와 같다. 이슈는 닫지 않고 완료 근거를 후보로 남긴다. 실패하거나 미룬 대상은 마지막 성공과 이유를 보인다. 새 후보가 있을 때만 주 Run 에 알리고 사용자에게 바로 묻지 않는다.",
+    args: "[--dry-run | --show] [--json] [옵션]",
+    options: [
+      REPO,
+      NOT_MAIN,
+      ["--dry-run", "보드에 적용하거나 알리지 않고 조회한다. 공용 호출 예산은 차감한다"],
+      ["--show", "조회 없이 저장한 결과를 본다"],
+      ["--json", "조회 기록과 전달 결과를 JSON으로 낸다"],
+    ],
+    exit: EXIT,
+  },
   "board tidy": TIDY,
   "board release": RELEASE,
   "board follow": FOLLOW,

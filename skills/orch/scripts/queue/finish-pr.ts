@@ -191,6 +191,7 @@ import { hasEventTags, findBoardItems, itemsOfRepo, noteLine, readBoard, boardSt
 import { linesRev, prRowsRev } from "../../../../modules/work-board/item.ts"
 import type { BoardOp } from "../../../../modules/work-board/ops.ts"
 import { absorbedMergeOps, intermediateOps, leftWork, mergePrSteps, mergedOps, rewriteFirst, sameLinesPlan, withAutoOps } from "../lib/board/board-ops.ts"
+import { requestIssueCheck } from "../lib/board/refresh-state.ts"
 import { writeBoard, boardPath } from "../lib/board/board-file.ts"
 import type { BoardDetail, BoardStep } from "../lib/board/board.ts"
 import { conflictSpecFiles, lostReason } from "../lib/pr/conflicts.ts"
@@ -1474,6 +1475,11 @@ async function finish(args: Args, repo: string): Promise<number> {
       reflectBoard(WRITE_BOARD)
     }
     if (problems.length > 0) return fail(problems.join("; "))
+    try {
+      requestIssueCheck(boardFile, itemRow?.issue, root)
+    } catch {
+      log("연결 이슈 조회 예약 실패. 다음 보드 새로 고침에서 함께 확인한다")
+    }
     out("FINISH-DONE")
     return 0
   } finally {

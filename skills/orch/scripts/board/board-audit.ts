@@ -153,7 +153,9 @@ class Reader {
   }
 }
 
-function audit(repo: string, file: string, reader: Reader, now: Date): { report: AuditReport; plans: Plan[] } {
+export type AuditReader = Pick<Reader, "refs" | "heads" | "read" | "readHeads"> & { collect?: (item: BoardItem, numbers: number[], branches: string[]) => void }
+
+export function audit(repo: string, file: string, reader: AuditReader, now: Date): { report: AuditReport; plans: Plan[] } {
   const items = readBoard(file).filter((item) => item.status !== "done")
   const activity = activityRepo(repo, items)
   const settles = statusItems(repo, file, items)
@@ -213,6 +215,12 @@ function audit(repo: string, file: string, reader: Reader, now: Date): { report:
       for (const { step, pr } of tagged) note([pr], at(step))
       for (const { line } of interim) note(refsIn(line.text), `${item.id} 의 중간 과정`)
     }
+    if (own)
+      reader.collect?.(
+        item,
+        [...places.keys()],
+        targets.map((t) => t.branch),
+      )
     return { item, own, steps, open, plain, tagged, ignored, skipPrs, linked, targets, interim, places }
   })
   reader.readHeads(looks.flatMap(({ targets }) => targets.map(({ branch }) => branch)))
@@ -494,16 +502,24 @@ function overwritten(item: Item): AuditReport["overwrites"] {
 }
 
 // 항목마다 따로 쓴다. 한 항목이 그 사이 바뀌었어도 나머지는 고친다
-function applyPlans(file: string, plans: Plan[], stamp: string): Pick<AuditReport, "fixes" | "failed" | "overwrites"> {
+export function applyPlans(file: string, plans: Plan[], stamp: string, deadline?: number): Pick<AuditReport, "fixes" | "failed" | "overwrites"> {
   const fixes: Fix[] = []
   const failed: AuditReport["failed"] = []
   const overwrites: AuditReport["overwrites"] = []
   for (const { item, ops, fixes: planned } of plans) {
-    const { result } = writeBoard(file, (board) => {
-      const current = find(board, item.id as string)
-      if (current && isDeepStrictEqual(current, item)) return withAutoOps(ops, `audit:${stamp}`)
-      return { refuse: { kind: "retry-later", message: "조사하는 사이 항목이 바뀌어 고치지 않았다" } }
-    })
+    if (deadline !== undefined && Date.now() >= deadline) {
+      failed.push({ id: String(item.id), reason: "실행 시한" })
+      continue
+    }
+    const { result } = writeBoard(
+      file,
+      (board) => {
+        const current = find(board, item.id as string)
+        if (current && isDeepStrictEqual(current, item)) return withAutoOps(ops, `audit:${stamp}`)
+        return { refuse: { kind: "retry-later", message: "조사하는 사이 항목이 바뀌어 고치지 않았다" } }
+      },
+      deadline === undefined ? {} : { waitMs: Math.max(0, Math.min(5000, deadline - Date.now())) },
+    )
     if (result.ok) {
       fixes.push(...planned)
       overwrites.push(...overwritten(item))

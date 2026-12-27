@@ -1440,33 +1440,32 @@ function returnedItems(handoffs: HandoffRecord[], records: IssueRecord[], key: s
   return returned
 }
 
-function closeSharedIssue(repo: string, key: string): string[] {
-  const data = readIssues(repo)
-  const closure = (data.closures[key] ??= {})
-  if (closure.closed) return []
+// 관찰 횟수와 닫기 기록을 건드리지 않는다. 새로 고침과 실제 닫기가 같은 연결을 판정한다.
+export function issueAssessment(repo: string, key: string, data = readIssues(repo)) {
+  if (data.closures[key]?.closed) return null
   const board = readBoardItems(repo, false)
-  if (!board.ok) return []
+  if (!board.ok) return null
   const items = recordsOf(board.items)
   // 거절된 기록은 옛 항목이 끝나지 않고 없어졌어도 계획 안 함으로 세지 않는다. 다른 쪽이 그 이슈로 일하고 있었다
   const abandoned = (rec: IssueRecord) => rec.refused && rec.state === "linked" && closeDecision({ ...rec, boardOk: true, item: null, missing: 2, handedOff: false }).action === "close-not-planned"
   // 사람이 떼어 낸 항목은 빼고 남은 연결만 본다. 남은 연결이 없으면 닫지 않는다
   const linked = Object.values(data.items).filter((rec) => issueKey(rec.issue) === key && !rec.detached)
-  if (linked.some((rec) => (rec.state !== "linked" && rec.state !== "handed-off") || waitingItem(data, items, rec))) return []
+  if (linked.some((rec) => (rec.state !== "linked" && rec.state !== "handed-off") || waitingItem(data, items, rec))) return null
   const records = linked.filter((rec) => !abandoned(rec))
-  if (records.length === 0) return []
+  if (records.length === 0) return null
   let returned = new Set<string>()
   if (records.some((rec) => rec.state === "handed-off")) {
     try {
       returned = returnedItems(readRecords(repo), records, key)
     } catch {
-      return []
+      return null
     }
   }
   // 보드에만 남은 연결과, 아직 붙이지 못했지만 대상을 알 수 있는 업무 참조도 함께 기다린다.
   for (const row of board.items) {
     const rec = typeof row.id === "string" ? data.items[row.id] : undefined
     if (row.issue) {
-      if (issueKey(row.issue) === key && (!rec || issueKey(rec.issue) !== key)) return []
+      if (issueKey(row.issue) === key && (!rec || issueKey(rec.issue) !== key)) return null
       continue
     }
     // 이슈를 떼어 낸 항목은 업무 칸에 같은 이슈가 남아 있어도 다시 연결하지 않는다
@@ -1474,13 +1473,13 @@ function closeSharedIssue(repo: string, key: string): string[] {
     const featureRepo = featureRepoOf(repo, row)
     if (taskIssueRef(row.task, rec?.taskRef ?? [], "") && issuesConfig(featureRepo).linkFromTask) {
       const slug = repoIdentity(featureRepo) ?? ""
-      if (taskIssueRef(row.task, rec?.taskRef ?? [], slug)?.candidates.some((candidate) => issueKey(candidate.url) === key)) return []
+      if (taskIssueRef(row.task, rec?.taskRef ?? [], slug)?.candidates.some((candidate) => issueKey(candidate.url) === key)) return null
     }
   }
   for (const rec of Object.values(data.items)) {
     if (!rec.item && rec.taskRef && rec.repo && issuesConfig(rec.repo).linkFromTask) {
       const slug = repoIdentity(rec.repo)
-      if (slug && taskIssueRef(null, rec.taskRef, slug)?.candidates.some((candidate) => issueKey(candidate.url) === key)) return []
+      if (slug && taskIssueRef(null, rec.taskRef, slug)?.candidates.some((candidate) => issueKey(candidate.url) === key)) return null
     }
   }
   const decision = sharedCloseDecision(
@@ -1506,6 +1505,15 @@ function closeSharedIssue(repo: string, key: string): string[] {
       })
     }),
   )
+  return { decision, board, items, records }
+}
+
+function closeSharedIssue(repo: string, key: string): string[] {
+  const data = readIssues(repo)
+  const closure = (data.closures[key] ??= {})
+  const assessment = issueAssessment(repo, key, data)
+  if (!assessment) return []
+  const { decision, board, items, records } = assessment
   if (!decision) return []
   const label = records[0].item ?? key
   const url = records[0].issue!

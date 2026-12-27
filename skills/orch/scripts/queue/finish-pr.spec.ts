@@ -13,6 +13,7 @@ import { describe, test } from "node:test"
 import type { TestContext } from "node:test"
 import { main as orch } from "../../bin/orch.ts"
 import { main, reportError } from "./finish-pr.ts"
+import { refreshStore } from "../lib/board/refresh-state.ts"
 import { setRecord, updateFollowState } from "../lib/board/board-follow-state.ts"
 import { boardWriteSeam, writeBoard } from "../lib/board/board-file.ts"
 import { registerRun } from "../lib/coordinator/loop.ts"
@@ -2726,6 +2727,19 @@ describe("finish-pr 보드 항목 찾기", { concurrency: 4 }, () => {
     assert.match(r.stdout, /끝나지 않은 wait 단계/)
     assert.doesNotMatch(r.stdout, /FINISH-FAIL/)
     assert.equal(JSON.parse(readFileSync(file, "utf8")).items[0].status, "doing")
+  })
+
+  test("머지 뒤 보드를 반영하면 연결 이슈를 원격 호출 없이 다음 조사에 예약한다", async (t) => {
+    const c = setup(t)
+    const bin = board(c, [{ id: "task-x", status: "doing", branch: "feat/x", progress: "1/1", issue: "https://github.com/example/app/issues/5" }])
+    const r = await c.finish(["--task-pattern", PATTERN, ...bin])
+    assert.equal(r.code, 0, both(r))
+    const store = refreshStore(join(c.repo, ".orch", "board.json"), c.repo, c.env.ORCH_MACHINE_DIR)
+    assert.deepEqual(
+      store.requests().map((r) => r.key),
+      ["example/app#5"],
+    )
+    assert.ok(!c.calls().some((line) => line.includes("issues/5")))
   })
 
   test("pr 칸이 빈 항목을 브랜치로 찾아 마지막 PR 이면 done 으로 바꾼다", async (t) => {

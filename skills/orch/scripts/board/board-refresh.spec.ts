@@ -1,0 +1,526 @@
+import assert from "node:assert/strict"
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { mock, test } from "node:test"
+import { gitRepo, run, tmp } from "../../tests/helpers/board-sync-world.ts"
+import { withProbe } from "../lib/distribution/multi-mac-policy.ts"
+import { withOutside } from "../lib/github/outside.ts"
+import { issueAssessment } from "../lib/board/issues.ts"
+import { publish, due, refreshStore } from "../lib/board/refresh-state.ts"
+import { parseState } from "../lib/board/refresh-state.schema.ts"
+import { Deferred, HOUR } from "../lib/github/refresh-budget.ts"
+import { checkTargets, refresh } from "./board-refresh.ts"
+
+const repo = "example/app"
+const target = (n: number) => ({ key: repo + "#" + n, repo, number: n })
+const targets = (...numbers: number[]) => new Map(numbers.map((n) => [target(n).key, target(n)]))
+const pr = (n: number) => ({ value: { __typename: "PullRequest", number: n, state: "CLOSED", updatedAt: "v1", isDraft: false, headRefName: "feature" } })
+
+const issue = (more = false) => ({
+  value: {
+    __typename: "Issue",
+    number: 1,
+    state: "OPEN",
+    updatedAt: "v1",
+    body: "<!-- orch-completion-checklist -->\n- [x] 완료",
+    timelineItems: { nodes: [], totalCount: 30, pageInfo: { hasNextPage: more, endCursor: "cursor" } },
+  },
+})
+
+const noop = () => {}
+
+test("일부 조회가 실패하면 그 번호만 지난 성공 시각과 상태를 유지한다", async () => {
+  const s = parseState()
+  await checkTargets(s, targets(1, 2), "v1", [], async () => ({ data: { r0: pr(1), r1: pr(2) } }), noop)
+  const old = s.results[repo + "#1"]
+  await checkTargets(s, targets(1, 2), "v1", [], async () => ({ data: { r0: pr(1), r1: pr(2) }, errors: [{ path: ["r0", "value"] }] }), noop)
+  assert.equal(s.results[repo + "#1"].status, "failed")
+  assert.equal(s.results[repo + "#1"].at, old.at)
+  assert.equal(s.results[repo + "#1"].last.state, "CLOSED")
+  assert.equal(s.results[repo + "#2"].status, "ok")
+})
+
+test("남은 페이지부터 복구하고 한도에 막힌 뒷번호는 새 대상보다 먼저 읽는다", async () => {
+  const state = parseState()
+  let saved = ""
+  let calls = 0
+  await assert.rejects(
+    checkTargets(
+      state,
+      targets(1),
+      "rev",
+      [],
+      async () => {
+        if (++calls === 3) throw new Deferred("중단")
+        return { data: { r0: issue(true) } }
+      },
+      () => (saved = JSON.stringify(state)),
+    ),
+  )
+  const s = parseState(saved)
+  assert.equal(s.results[repo + "#1"].status, "deferred")
+  const queries: string[] = []
+  await checkTargets(
+    s,
+    targets(2, 1),
+    new Map([
+      [repo + "#1", "rev"],
+      [repo + "#2", "changed"],
+    ]),
+    [],
+    async (q) => {
+      queries.push(q)
+      return { data: { r0: queries.length === 1 ? issue() : pr(2) } }
+    },
+    noop,
+  )
+  assert.match(queries[0], /after:"cursor"/)
+  assert.equal(s.results[repo + "#1"].last.checklist, true)
+  assert.deepEqual(s.pending, [])
+  const many = targets(...Array.from({ length: 31 }, (_, i) => i + 1))
+  let first = true
+  await assert.rejects(
+    checkTargets(
+      s,
+      many,
+      "rev",
+      [],
+      async () => {
+        if (!first) throw new Deferred("시간")
+        first = false
+        return { data: Object.fromEntries(Array.from({ length: 30 }, (_, i) => ["r" + i, pr(i + 1)])) }
+      },
+      noop,
+    ),
+  )
+  assert.deepEqual(s.pending, [repo + "#31"])
+  await checkTargets(
+    s,
+    many,
+    "rev",
+    [],
+    async (q) => {
+      assert.match(q, /number:31/)
+      assert.doesNotMatch(q, /number:1\)/)
+      return { data: { r0: pr(31), r1: pr(1) } }
+    },
+    noop,
+  )
+  assert.deepEqual(s.pending, [])
+  assert.ok(Object.values(s.results).every((r) => r.status === "ok"))
+})
+
+test("매 회차 요청이 한 번만 허용돼도 요약 다음에는 상세 조회를 끝낸다", async () => {
+  const s = parseState()
+  let saved = ""
+  let calls = 0
+  await assert.rejects(
+    checkTargets(
+      s,
+      targets(1),
+      "rev",
+      [],
+      async () => {
+        if (++calls > 1) throw new Deferred("중단")
+        return { data: { r0: issue() } }
+      },
+      () => (saved = JSON.stringify(s)),
+    ),
+  )
+  const resumed = parseState(saved)
+  await checkTargets(
+    resumed,
+    targets(1),
+    "rev",
+    [],
+    async (q) => {
+      assert.match(q, /body/)
+      return { data: { r0: issue() } }
+    },
+    noop,
+  )
+  assert.deepEqual(resumed.pending, [])
+})
+
+test("중단 중 새 머지 예약이 생기면 앞서 성공한 이슈도 다시 조사한다", async () => {
+  const s = parseState()
+  const key = repo + "#1"
+  await checkTargets(s, targets(1), "rev", [], async () => ({ data: { r0: issue() } }), noop)
+  s.pending = [repo + "#2"]
+  const requests = [{ key, file: "issue-new.json" }]
+  let count = 0
+  await checkTargets(
+    s,
+    targets(1, 2),
+    "rev",
+    requests,
+    async (q) => {
+      count++
+      return { data: q.includes("body") ? { r0: issue() } : { r0: pr(2), r1: issue() } }
+    },
+    noop,
+  )
+  assert.equal(count, 2)
+  assert.equal(s.results[key].status, "ok")
+})
+
+test("연결이 바뀐 뒤 조회 실패가 나도 이전 상세 자료에 새 연결을 붙이지 않는다", async () => {
+  const s = parseState()
+  const read = async () => ({ data: { r0: issue() } })
+  await checkTargets(s, targets(1), "old", [], read, noop)
+  await checkTargets(s, targets(1), "new", [], async () => ({ data: { r0: null } }), noop)
+  assert.equal(s.results[repo + "#1"].lastRevision, "old")
+  let count = 0
+  await checkTargets(
+    s,
+    targets(1),
+    "new",
+    [],
+    async () => {
+      count++
+      return read()
+    },
+    noop,
+  )
+  assert.equal(count, 2)
+  assert.equal(s.results[repo + "#1"].lastRevision, "new")
+})
+
+test("같은 완료 PR이 댓글로 갱신돼도 교차 참조와 본문에서 같은 근거를 얻는다", async () => {
+  const state = parseState()
+  const merged = {
+    ...pr(2).value,
+    state: "MERGED",
+    repository: { nameWithOwner: repo },
+    mergedAt: "2026-10-01T00:00:00Z",
+    body: "<!-- orch-completes-issue -->\nhttps://github.com/example/app/issues/1",
+  }
+  const row = issue()
+  row.value.timelineItems.nodes.push({ __typename: "CrossReferencedEvent", source: merged })
+  const read = async () => ({ data: { r0: row, r1: { value: merged } } })
+  await checkTargets(state, targets(1, 2), "rev", [], read, noop)
+  const evidence = state.results[repo + "#1"].last.evidence
+  assert.deepEqual(evidence, [repo + "#2@" + merged.mergedAt])
+  merged.updatedAt = "v2"
+  await checkTargets(state, targets(2), "rev", [], async () => ({ data: { r0: { value: merged } } }), noop)
+  assert.deepEqual(state.results[repo + "#2"].last.evidence, evidence)
+})
+
+test("영수증 저장 전에 죽으면 미확인으로 남기고 거절이 확실할 때만 다시 보낸다", () => {
+  const c = [{ key: "x", reason: "완료", revision: "1" }]
+  const s = parseState()
+  let saved = "",
+    calls = 0
+  assert.throws(() =>
+    publish(
+      s,
+      c,
+      "run",
+      () => (saved = JSON.stringify(s)),
+      () => {
+        calls++
+        throw new Error("중단")
+      },
+    ),
+  )
+  const recovered = parseState(saved)
+  const send = () => {
+    calls++
+    return { ok: true, id: "receipt" }
+  }
+  publish(recovered, c, "run", noop, send)
+  assert.equal(calls, 1)
+  assert.deepEqual(recovered.candidates, c)
+  assert.equal(Object.values(recovered.delivery)[0].status, "unknown")
+  publish(recovered, c, "next", noop, () => ({ ok: false, error: "거절" }))
+  publish(recovered, c, "next", noop, send)
+  publish(recovered, c, "next", noop, send)
+  assert.equal(calls, 2)
+  assert.equal(Object.values(recovered.delivery)[1].receipt, "receipt")
+})
+
+function setup(items: unknown[]) {
+  gitRepo()
+  const dir = join(tmp, ".orch")
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(tmp, "state.json"), "{}")
+  const file = join(dir, "board.json")
+  writeFileSync(file, JSON.stringify({ items }))
+  return file
+}
+
+test("공유 보드의 회차 잠금은 같고 저장소별 같은 번호 PR과 자동 시작 시각은 분리한다", async () => {
+  const guest = join(tmp, "guest")
+  const file = setup([
+    { id: "local", pr: 1, status: "done", "feature-repo": tmp },
+    { id: "foreign", pr: 2, status: "done", "feature-repo": guest },
+    { id: "remote", status: "done", workers: [{ dispatch: "another", worktree: "other", pr: 3 }] },
+  ])
+  mkdirSync(guest)
+  const a = refreshStore(file, tmp, tmp)
+  const b = refreshStore(file, guest, tmp)
+  assert.equal(a.lock, b.lock)
+  assert.notEqual(a.dir, b.dir)
+  const result = await run([], {
+    env: { ORCH_MACHINE_DIR: tmp },
+    command: async () =>
+      withProbe(
+        () => ({ status: 0, stdout: "https://github.com/example/app.git" }),
+        () =>
+          withOutside(
+            {
+              refreshPage(q) {
+                if (q) {
+                  assert.match(q, /number:1\)/)
+                  assert.doesNotMatch(q, /number:[23]\)/)
+                }
+                return {
+                  code: 0,
+                  stdout: JSON.stringify(q ? { data: { r0: pr(1), rateLimit: { cost: 1 } } } : { resources: { graphql: { limit: 5000, remaining: 4500, reset: Date.now() / 1000 + 3600 } } }),
+                  stderr: "",
+                  timedOut: false,
+                }
+              },
+            },
+            async () => {
+              const r = await refresh(tmp, file, true, false, Date.now() + 30000)
+              assert.equal(r.error, undefined)
+              return 0
+            },
+          ),
+      ),
+  })
+  assert.equal(result.code, 0, result.stderr)
+  assert.deepEqual(Object.keys(a.read().results), [repo + "#1"])
+  assert.equal(b.read().auto, undefined)
+})
+
+test("수동 실행과 두 루프가 겹쳐도 한 번만 조회하고 확실한 중간 과정만 끝낸다", async () => {
+  const file = setup([{ id: "a", title: "일", status: "doing", details: ["1. 남은 일", "중간 과정: PR #1 확인"] }])
+  let calls = 0
+  const result = await run([], {
+    env: { ORCH_MACHINE_DIR: tmp },
+    command: async () =>
+      withProbe(
+        () => ({ status: 0, stdout: "https://github.com/example/app.git" }),
+        () =>
+          withOutside(
+            {
+              refreshPage(q) {
+                if (q) calls++
+                return {
+                  code: 0,
+                  stdout: JSON.stringify(q ? { data: { r0: pr(1), rateLimit: { cost: 1 } } } : { resources: { graphql: { limit: 5000, remaining: 4500, reset: Date.now() / 1000 + 3600 } } }),
+                  stderr: "",
+                  timedOut: false,
+                }
+              },
+            },
+            async () => {
+              const results = await Promise.all([true, false, true].map((auto) => refresh(tmp, file, auto, false, Date.now() + 30000)))
+              assert.equal(results[0].error, undefined)
+              assert.equal(results.filter((r) => r.skipped).length, 2)
+              const s = refreshStore(file, tmp).read()
+              assert.equal(due(s, s.auto + HOUR - 1), false)
+              assert.equal(due(s, s.auto + HOUR), true)
+              return 0
+            },
+          ),
+      ),
+  })
+  assert.equal(result.code, 0, result.stderr)
+  assert.equal(calls, 1)
+  assert.equal(JSON.parse(readFileSync(file, "utf8")).items[0].details[1].done, true)
+})
+
+for (const scenario of ["조회 거절", "조회 중 항목 변경", "연결 이슈 조회 실패"]) {
+  test(scenario + " 때는 보드를 고치거나 후보를 보내지 않는다", async () => {
+    const file = setup([{ id: "a", title: "일", status: "doing", details: ["1. 남은 일", "중간 과정: PR #1 확인"], issue: "https://github.com/example/app/issues/2" }])
+    let expected = readFileSync(file, "utf8")
+    let calls = 0
+    const result = await run([], {
+      env: { ORCH_MACHINE_DIR: tmp },
+      command: async () =>
+        withProbe(
+          () => ({ status: 0, stdout: "https://github.com/example/app.git" }),
+          () =>
+            withOutside(
+              {
+                refreshPage(q) {
+                  const ok = (data) => ({ code: 0, stdout: JSON.stringify(data), stderr: "", timedOut: false })
+                  if (!q) return ok({ resources: { graphql: { limit: 5000, remaining: 4500, reset: Date.now() / 1000 + 3600 } } })
+                  calls++
+                  if (scenario === "조회 거절") return { ...ok({}), code: 1, stderr: "HTTP 429" }
+                  if (scenario === "조회 중 항목 변경") {
+                    expected = expected.replace("남은 일", "바꾼 일")
+                    writeFileSync(file, expected)
+                  }
+                  return ok({ data: { r0: pr(1), r1: null, rateLimit: { cost: 1 } }, errors: [{ path: ["r1"] }] })
+                },
+              },
+              async () => {
+                const r = await refresh(tmp, file, true, false, Date.now() + 30000)
+                if (scenario === "연결 이슈 조회 실패") assert.equal(r.state.results["example/app#2"].status, "failed")
+                else assert.ok(r.error)
+                return 0
+              },
+            ),
+        ),
+    })
+    assert.equal(result.code, 0, result.stderr)
+    assert.equal(calls, 1)
+    assert.equal(readFileSync(file, "utf8"), expected)
+    const state = refreshStore(file, tmp, tmp).read()
+    assert.deepEqual(state.delivery, {})
+    assert.deepEqual(state.candidates, [])
+  })
+}
+
+type Answer = (numbers: number[], query: string) => unknown
+
+// 회차마다 한 시간씩 시계를 옮긴다. limit 의 1% 가 한 회차에 쓸 수 있는 점수다
+async function rounds(file: string, limit: number, answers: Answer[], check: (round: number, result: Awaited<ReturnType<typeof refresh>>, asked: number[][]) => void) {
+  mock.timers.enable({ apis: ["Date"], now: Date.now() })
+  try {
+    const result = await run([], {
+      env: { ORCH_MACHINE_DIR: tmp },
+      command: async () => {
+        for (const [i, answer] of answers.entries()) {
+          const asked: number[][] = []
+          const refreshPage = (q: string | null) => {
+            if (!q) return { code: 0, stdout: JSON.stringify({ resources: { graphql: { limit, remaining: limit, reset: Date.now() / 1000 + 3600 } } }), stderr: "", timedOut: false }
+            const numbers = [...q.matchAll(/number:(\d+)\)/g)].map((m) => Number(m[1]))
+            asked.push(numbers)
+            const data = answer(numbers, q)
+            if (!data) return { code: 1, stdout: "", stderr: "HTTP 502", timedOut: false }
+            return { code: 0, stdout: JSON.stringify({ data: { ...data, rateLimit: { cost: 1 } } }), stderr: "", timedOut: false }
+          }
+          const r = await withProbe(
+            () => ({ status: 0, stdout: "https://github.com/example/app.git" }),
+            () => withOutside({ refreshPage }, () => refresh(tmp, file, true, false, Date.now() + 30000)),
+          )
+          check(i + 1, r, asked)
+          mock.timers.tick(i === 0 ? 10 * 24 * HOUR : HOUR)
+        }
+        return 0
+      },
+    })
+    assert.equal(result.code, 0, result.stderr)
+  } finally {
+    mock.timers.reset()
+  }
+}
+
+const interimDone = (file: string) => JSON.parse(readFileSync(file, "utf8")).items.map((item) => !!item.details[1].done)
+const interim = (n: number) => ({ id: "item-" + n, title: "일", status: "doing", details: ["1. 남은 일", "중간 과정: PR #" + n + " 확인"] })
+const plainIssue = (n: number) => ({ value: { ...issue().value, number: n, body: "할 일" } })
+
+for (const state of ["OPEN", "CLOSED"]) {
+  test("끊긴 회차를 열흘 뒤 이어도 PR 을 다시 읽어 지금 " + (state === "OPEN" ? "열려 있으면 줄을 그대로 둔다" : "닫혀 있으면 줄을 끝낸다"), async () => {
+    const file = setup([{ ...interim(1), issue: "https://github.com/example/app/issues/2" }])
+    const now = { value: { ...pr(1).value, state, updatedAt: "v2" } }
+    const reply = (one: unknown, numbers: number[]) => Object.fromEntries(numbers.map((n, i) => ["r" + i, n === 1 ? one : plainIssue(n)]))
+    await rounds(file, 5000, [(numbers, q) => (q.includes("body") ? null : reply(pr(1), numbers)), (numbers) => reply(now, numbers)], (round, r, asked) => {
+      assert.equal(!!r.error, round === 1)
+      if (round === 2) assert.ok(asked.flat().includes(1))
+      assert.deepEqual(interimDone(file), [round === 2 && state === "CLOSED"])
+    })
+  })
+}
+
+test("한 회차에 다 읽지 못하는 보드도 예산을 지키며 이번에 읽은 항목부터 고쳐 몇 회차 안에 끝낸다", async () => {
+  const file = setup(Array.from({ length: 95 }, (_, i) => interim(i + 1)))
+  const all: Answer = (numbers) => Object.fromEntries(numbers.map((n, i) => ["r" + i, pr(n)]))
+  const done: number[] = []
+  await rounds(file, 300, [all, all, all], (_, r, asked) => {
+    assert.ok(asked.length <= 2)
+    const flags = interimDone(file)
+    const before = done.at(-1) ?? 0
+    done.push(flags.filter(Boolean).length)
+    // 이번에 읽지 않은 항목은 고치지 않는다
+    assert.ok(done.at(-1) - before <= new Set(asked.flat()).size)
+  })
+  assert.deepEqual(done, [0, 35, 95])
+  assert.deepEqual(refreshStore(file, tmp, tmp).read().pending, [])
+})
+
+test("한 회차에 한 번만 조회할 수 있어도 PR 과 이슈가 함께 걸린 항목을 끝낸다", async () => {
+  const file = setup([{ ...interim(1), issue: "https://github.com/example/app/issues/2" }])
+  const both: Answer = (numbers) => Object.fromEntries(numbers.map((n, i) => ["r" + i, n === 1 ? pr(1) : plainIssue(n)]))
+  const done: boolean[] = []
+  await rounds(file, 200, [both, both, both], (_, r, asked) => {
+    assert.equal(asked.length, 1)
+    done.push(interimDone(file)[0])
+  })
+  assert.deepEqual(done, [false, false, true])
+})
+
+test("이슈를 완료한다고 적은 PR 을 다시 읽지 못하면 후보를 미루고 둘 다 읽은 회차에 한 번에 낸다", async () => {
+  const opened = Array.from({ length: 29 }, (_, i) => interim(i + 2))
+  const file = setup([
+    { id: "one", title: "일", pr: 1, status: "done", "feature-repo": tmp },
+    { id: "x", title: "일", status: "doing", details: ["1. 남은 일"], issue: "https://github.com/example/app/issues/99" },
+    ...opened,
+  ])
+  const merged = {
+    ...pr(1).value,
+    state: "MERGED",
+    mergedAt: "2026-10-01T00:00:00Z",
+    body: "<!-- orch-completes-issue -->\nhttps://github.com/example/app/issues/99",
+  }
+  const one = (n: number) => (n === 1 ? { value: merged } : n === 99 ? { value: { ...issue().value, number: 99 } } : { value: { ...pr(n).value, state: "OPEN" } })
+  const all: Answer = (numbers) => Object.fromEntries(numbers.map((n, i) => ["r" + i, one(n)]))
+  const reasons: (string | undefined)[] = []
+  await rounds(file, 300, [all, (numbers, q) => (numbers.includes(1) ? null : all(numbers, q)), all], (round, r, asked) => {
+    if (round === 2) assert.deepEqual(asked, [[99], [1]])
+    const state = refreshStore(file, tmp, tmp).read()
+    reasons.push(state.candidates.find((c) => c.key === repo + "#99")?.reason)
+    if (round === 2) assert.deepEqual([...state.pending].sort(), [repo + "#1", repo + "#99"])
+  })
+  assert.deepEqual(reasons.slice(0, 2), [undefined, undefined])
+  assert.match(reasons[2], /example\/app#1@.*완료 목록/)
+})
+
+test("앞 회차부터 이어 읽은 브랜치는 이번 회차에 읽은 것으로 치지 않는다", async () => {
+  const s = parseState()
+  const branch = new Map([["b", { key: "b", repo, branch: "feature" }]])
+  const page = (more: boolean, n: number) => ({
+    data: { r0: { value: { totalCount: 2, pageInfo: { hasNextPage: more, endCursor: "c" }, nodes: [{ number: n, state: "OPEN", headRefName: "feature" }] } } },
+  })
+  let calls = 0
+  const cut = async () => {
+    if (++calls > 1) throw new Deferred("시간")
+    return page(true, 1)
+  }
+  await assert.rejects(checkTargets(s, branch, "rev", [], cut, noop))
+  const fresh = new Set<string>()
+  await checkTargets(s, branch, "rev", [], async () => page(false, 2), noop, fresh)
+  assert.equal(s.results.b.status, "ok")
+  assert.equal(fresh.size, 0)
+  calls = 0
+  await checkTargets(s, branch, "rev", [], async () => page(++calls === 1, calls), noop, fresh)
+  assert.deepEqual([...fresh], ["b"])
+})
+
+test("이슈 판정만 반복하면 삭제 횟수와 인계를 그대로 두고 기존 닫기 사유를 따른다", async () => {
+  const url = "https://github.com/example/app/issues/1"
+  setup([])
+  const result = await run([], {
+    command: () => {
+      const rec = { item: "a", issue: url, missing: 1, state: "linked", lastStatus: "doing", finalPr: null, mergedPrs: null }
+      const data = { items: { a: rec }, closures: {}, baseline: {} }
+      const check = () => issueAssessment(tmp, repo + "#1", data)?.decision?.reason
+      assert.equal(check(), undefined)
+      assert.equal(check(), undefined)
+      assert.equal(rec.missing, 1)
+      rec.missing = 2
+      assert.equal(check(), "not planned")
+      rec.lastStatus = "done"
+      assert.equal(check(), "completed")
+      rec.state = "handed-off"
+      assert.equal(check(), undefined)
+      return 0
+    },
+  })
+  assert.equal(result.code, 0, result.stderr)
+})
