@@ -1829,4 +1829,49 @@ describe("ADR 예약", () => {
       ["db/missing/V1__add_index.sql"],
     )
   })
+
+  test("끝난 SQL 예약만 정리되고 Java 예약이 남으면 SQL --again 은 Java 예약을 지우지 않는다", async () => {
+    checkoutAtHead("feat-a")
+    const mergedAt = "2026-06-01T00:00:00Z"
+    const sqlPath = "db/api/V4__old.sql"
+    const javaPath = "src/main/java/db/migration/V6__Keep.java"
+    const newPath = "db/api/V7__add_index.sql"
+    seed([
+      { ...entry("feat-a", "V4", OLD), path: sqlPath },
+      { ...entry("feat-a", "V6", "2026-07-01T00:00:00Z"), name: "Keep", path: javaPath },
+    ])
+    write(join(repo, sqlPath), "-- V4\n")
+    write(join(repo, javaPath), "// keep\n")
+    git(["add", sqlPath, javaPath])
+    git(["commit", "-q", "-m", "migrations"])
+    github({ heads: { "feat-a": prs({ state: "MERGED", mergedAt, closedAt: mergedAt }) } })
+    const done = await reserve(["--module", "api", "--name", "add_index", "--branch", "feat-a", "--again", "--rename"], { cwd: repo })
+    assert.equal(ok(done), `PRUNED api V4 feat-a\nRESERVED api V7 ${newPath} new V4\nRENAMED ${sqlPath} ${newPath}\n`)
+    assert.equal(readFileSync(join(repo, newPath), "utf8"), "-- V4\n")
+    assert.equal(existsSync(join(repo, sqlPath)), false)
+    assert.equal(readFileSync(join(repo, javaPath), "utf8"), "// keep\n")
+    assert.deepEqual(
+      reservations()
+        .map((r) => `${r.label} ${r.path}`)
+        .sort(),
+      [`V6 ${javaPath}`, `V7 ${newPath}`].sort(),
+    )
+  })
+
+  test("같은 브랜치에 살아 있는 SQL 과 Java 예약이 있으면 --again 은 여럿으로 거절하고 둘 다 남긴다", async () => {
+    checkoutAtHead("feat-a")
+    const sqlPath = "db/api/V4__old.sql"
+    const javaPath = "src/main/java/db/migration/V6__Keep.java"
+    seed([
+      { ...entry("feat-a", "V4", LATER), name: "old_sql", path: sqlPath },
+      { ...entry("feat-a", "V6", LATER), name: "Keep", path: javaPath },
+    ])
+    const before = readFileSync(stateFile("migration-reservations.json"), "utf8")
+    const done = await reserve(["--module", "api", "--name", "add_index", "--branch", "feat-a", "--again", "--rename"], { cwd: repo })
+    assert.equal(done.status, 2, done.stdout + done.stderr)
+    assert.equal(done.stdout, "")
+    assert.match(done.stderr, /이 브랜치의 api 예약이 여럿이라/)
+    assert.match(done.stderr, /후보: V4 db\/api\/V4__old\.sql, V6 src\/main\/java\/db\/migration\/V6__Keep\.java/)
+    assert.equal(readFileSync(stateFile("migration-reservations.json"), "utf8"), before)
+  })
 })

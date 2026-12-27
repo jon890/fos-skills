@@ -28,7 +28,11 @@
 //               옛 번호(`--again V13`, `--again=V13`. `13` 이나 ADR 의 `084` 처럼 접두를 빼도 된다)를 주면 그 브랜치와 모듈에서
 //               그 번호의 예약만 다시 정한다. 예약이 여럿이어도 같다. 그 번호가 없거나, 새 설명을 다른 예약이 이미 쓰면 사용법 오류다.
 //               설명이 다르고 예약이 여럿인데 옛 번호가 없으면 새 번호를 잡지 않고 사용법 오류(2)로 후보 번호와 경로를 보인다.
-//               예약을 바꾸지 않는다. 쓰지 않는 예약이 남지 않게 하려는 것이다
+//               예약을 바꾸지 않는다. 쓰지 않는 예약이 남지 않게 하려는 것이다.
+//               여럿인지는 정리하고 남은 예약으로 센다. 끝난 예약이 파일에 남아 있어도 살아 있는 예약이 하나면 그 예약을 다시 정한다.
+//               정리로 빠지는 예약이 하나뿐이면 그 파일을 이름 바꾸기 대상으로 둔다.
+//               요청과 다른 종류만 남았고 정리 전에 예약이 둘 이상이면, 그 예약을 이번 요청으로 바꾸지 않고 새 번호를 받는다.
+//               그 예약을 대상으로 삼으면 저장 목록에서 빠지고 그 번호를 새 종류가 다시 받기 때문이다
 //     --rename  --again 과 함께만 준다. --again 이 다시 정한 이 브랜치의 옛 예약 파일을 새 경로로 바꾼다.
 //               설명만 바뀌어 번호가 그대로면 파일 이름의 설명만 바뀐다. 번호를 새로 받았으면 그 번호의 이름으로 바꾼다.
 //               부른 디렉터리가 --repo 와 같은 저장소에서 예약 브랜치를 체크아웃한 워크트리일 때만, 그리고 그 파일이 기준 브랜치에 없을 때만 바꾼다.
@@ -701,15 +705,17 @@ async function lookup(argv: string[]): Promise<number> {
         // --rename 이 바꿀 파일. 여럿인지는 정리하고 남은 예약으로 본다(ownReservation).
         // 끝난 예약이 파일에 남아 있으면 정리 전 목록으로 세면, 살아 있는 예약이 하나여도 거절된다.
         // 정리로 빠지는 예약이 하나뿐이면 그 파일은 지금처럼 이름 바꾸기 대상으로 둔다.
+        // 요청과 다른 종류만 남았고 정리 전에 예약이 둘 이상이면, 그 예약을 이번 요청으로 바꾸지 않는다.
         const own = migrationName(target.name, target.kind)
         try {
-          previous = renameSource(current.list, kept, target, own)
+          const decision = againDecision(current.list, kept, target, own)
+          previous = decision.previous
           picked = choose({
             module: target.module,
             name: target.name,
             branch: target.branch,
-            again: target.again,
-            againLabel: target.againLabel,
+            again: decision.again,
+            againLabel: decision.again ? target.againLabel : undefined,
             dir: target.dir,
             kind: target.kind,
             decided: target.decided,
@@ -765,13 +771,35 @@ async function lookup(argv: string[]): Promise<number> {
   }
 }
 
+function reservationKind(path: string): ReserveKind {
+  if (path.endsWith(".md")) return "adr"
+  if (path.endsWith(".java")) return "java"
+  return "sql"
+}
+
+function branchSlot(list: Reservation[], target: Target): Reservation[] {
+  return list.filter((reservation) => reservation.branch === target.branch && reservation.module === target.module)
+}
+
 // --again 이 다시 정한 옛 예약. 여럿인지는 정리하고 남은 목록이 정한다.
 // 끝난 예약이 파일에 남아 있어도 살아 있는 예약이 하나면 그 파일을 바꾼다.
 // 정리로 빠지는 예약이 이 브랜치와 모듈에 하나뿐이면, 그 파일은 정리 전 목록에서 찾던 것과 같다.
+// 요청과 다른 종류만 남았고 정리 전에 예약이 둘 이상이면 그 예약을 이번 요청의 대상으로 삼지 않는다.
+// 대상으로 삼으면 그 예약이 저장 목록에서 빠지고, 그 번호를 새 종류가 다시 받는다.
+function againDecision(current: Reservation[], kept: Reservation[], target: Target, name: string): { previous: Reservation | null; again: boolean } {
+  const keptSlot = branchSlot(kept, target)
+  const currentSlot = branchSlot(current, target)
+  const sameKept = keptSlot.filter((reservation) => reservationKind(reservation.path) === target.kind)
+  const otherSurvivor = target.again && target.againLabel === undefined && sameKept.length === 0 && keptSlot.length === 1 && currentSlot.length > 1 && reservationKind(keptSlot[0].path) !== target.kind
+  if (!otherSurvivor) return { previous: renameSource(current, kept, target, name), again: target.again }
+  const dropped = currentSlot.filter((reservation) => reservationKind(reservation.path) === target.kind && !kept.includes(reservation))
+  return { previous: dropped.length === 1 ? dropped[0] : null, again: false }
+}
+
 function renameSource(current: Reservation[], kept: Reservation[], target: Target, name: string): Reservation | null {
   const alive = ownReservation(kept, target.branch, target.module, name, target.again, target.againLabel)
   if (alive || !target.again) return alive
-  const slot = current.filter((reservation) => reservation.branch === target.branch && reservation.module === target.module)
+  const slot = branchSlot(current, target)
   const dropped = slot.filter((reservation) => !kept.includes(reservation))
   return slot.length === 1 && dropped.length === 1 ? dropped[0] : null
 }
