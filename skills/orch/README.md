@@ -62,6 +62,8 @@ foreman(작업반장)은 여러 작업을 에이전트에게 나눠 맡기고, �
 
 ## 준비
 
+foreman 이 쓰는 명령은 `orch` 이고, 설정과 작업 기록은 저장소의 `.orch/` 폴더에 있어요.
+
 1. Orca 앱과 `orca` CLI, Git, Node.js 24 이상, GitHub CLI(`gh`)를 준비해요. Orca 터미널에서 아래 명령이 실행되는지 확인해요. `gh` 에 로그인해야 PR 상태를 읽고 머지할 수 있어요. `gh auth status` 에서 로그인이 필요하다고 나오면 `gh auth login` 으로 로그인해요. [Orca 공식 다운로드](https://orca.dev/download)
 
    ```bash
