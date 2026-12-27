@@ -366,7 +366,7 @@ describe("snapshot", () => {
   test("Run 을 모르면 run-current 를 읽고, 읽기 전용 조회만 부른다", () => {
     const q = message("q", "question", { read: 1 })
     fake({ current: "r", all: { messages: [q] }, peek: { messages: [q] } })
-    assert.deepEqual(snapshot(), { run: "r", pending: [q], acknowledged: new Set(), limited: [] })
+    assert.deepEqual(snapshot(), { run: "r", pending: [q], unverified: [], acknowledged: new Set(), limited: [] })
     assert.deepEqual(calls(), [
       ["run-current"],
       ["check", "--run", "r", "--all", "--types", "question,escalation"],
@@ -525,7 +525,7 @@ describe("snapshot", () => {
       ["msg_rest_b"],
     )
     recordWorkerLimited(before, { run: "r", provider: "claude", dispatch: "d" })
-    assert.deepEqual(snapshot("r", { now: before + 1 }), { run: "r", pending: [], acknowledged: new Set(), limited: [{ id: "msg_rest_b", dispatch: "d", until: null }] })
+    assert.deepEqual(snapshot("r", { now: before + 1 }), { run: "r", pending: [], unverified: [], acknowledged: new Set(), limited: [{ id: "msg_rest_b", dispatch: "d", until: null }] })
     assert.deepEqual(snapshot("other", { now: before + 1 }).limited, [])
     clearLimitCheck("r", "claude")
     assert.deepEqual(
@@ -545,17 +545,16 @@ describe("snapshot", () => {
     const q = message("q", "question", { read: 1 })
     const old = message("old")
     fake({ all: { messages: [q] }, peek: { messages: [old] }, inbox: { "dispatch:d": [answer()] } })
-    assert.deepEqual(snapshot("r"), { run: "r", pending: [old], acknowledged: new Set(), limited: [] })
+    assert.deepEqual(snapshot("r"), { run: "r", pending: [old], unverified: [], acknowledged: new Set(), limited: [] })
     assert.equal(calls().length, 3)
   })
 
-  test("답 기록이 한도에 닿으면 모든 질문이 답을 받았을 때만 성공이다", () => {
+  test("첫 조회에서 답을 찾은 질문은 메일함이 한도에 닿아도 더 읽지 않는다", () => {
     const unrelated = { ...message(), id: "follow", type: "status" }
     const rows = Array.from({ length: REPLY_LIMIT }, () => unrelated)
-    fake({ all: { messages: [message()] }, inbox: { "dispatch:d": rows } })
-    assert.throws(() => snapshot("r"), /답변 기록 한도/)
     fake({ all: { messages: [message()] }, inbox: { "dispatch:d": [{ ...unrelated, id: "answer", from_handle: "run:r", to_handle: "dispatch:d" }, ...rows.slice(1)] } })
-    assert.deepEqual(snapshot("r"), { run: "r", pending: [], acknowledged: new Set(), limited: [] })
+    assert.deepEqual(snapshot("r"), { run: "r", pending: [], unverified: [], acknowledged: new Set(), limited: [] })
+    assert.equal(calls().filter((args) => args[0] === "inbox").length, 1)
   })
 
   test("터미널에서 보낸 질문은 그 dispatch 의 inbox 에서도 답을 찾는다", () => {
@@ -907,10 +906,13 @@ describe("답을 기다리는 질문을 잃지 않는다", () => {
 
   test("보낸 터미널과 dispatch 가운데 한 메일함만 한도에 닿아도 답이 없다고 단정하지 않는다", () => {
     const q = message("q", "question", { from_handle: "term_w", dispatch_id: "d" })
-    const full = Array.from({ length: REPLY_LIMIT }, (_, i) => message(`other${i}`, "status"))
+    const full = Array.from({ length: 2000 }, (_, i) => message(`other${i}`, "status"))
+    const first = message("first", "question", { from_handle: "dispatch:open" })
     for (const handle of ["term_w", "dispatch:d"]) {
-      fake({ all: { messages: [message("first", "question", { from_handle: "dispatch:open" }), q] }, inbox: { [handle]: full } })
-      assert.throws(() => snapshot("r"), /답변 기록 한도/, handle)
+      fake({ all: { messages: [first, q] }, inbox: { [handle]: full } })
+      const found = snapshot("r")
+      assert.deepEqual(found.pending, [first], handle)
+      assert.deepEqual(found.unverified, [q], handle)
     }
   })
 
