@@ -1686,6 +1686,29 @@ describe("ADR 예약", () => {
     assert.equal(existsSync(join(repo, v5)), false)
   })
 
+  test("SQL 폴더 이름에 대괄호가 있어도 다른 폴더의 설정을 짝으로 보지 않는다", async () => {
+    renameSetup()
+    const oldPath = "db/[a]/V3__add_index.sql"
+    const newPath = "db/[a]/V5__add_index.sql"
+    const otherConf = "db/a/V5__add_index.sql.conf"
+    seed([{ ...entry("feat-a", "V3", OLD), name: "add_index", path: oldPath }, entry("feat-c", "V4", OLD)])
+    write(join(repo, ".orch", "config.json"), JSON.stringify({ migrations: { dirs: { api: "db/[a]" } } }))
+    write(join(repo, oldPath), "select 3;\n")
+    write(join(repo, otherConf), "executeInTransaction=false\n")
+    git(["add", otherConf])
+    const configLookups: string[][] = []
+    const done = await reserve(again, {
+      cwd: repo,
+      afterGit: (args) => {
+        if (args.includes("ls-files") && args.includes(newPath + ".conf")) configLookups.push(args.slice(2))
+      },
+    })
+    assert.deepEqual(configLookups, [["--literal-pathspecs", "ls-files", "-z", "--", newPath + ".conf"]])
+    assert.equal(ok(done), `RESERVED api V5 ${newPath} new V3\nRENAMED ${oldPath} ${newPath}\n`)
+    assert.equal(readFileSync(join(repo, newPath), "utf8"), "select 3;\n")
+    assert.equal(readFileSync(join(repo, otherConf), "utf8"), "executeInTransaction=false\n")
+  })
+
   test("추적 중인 짝 설정 파일이 작업 트리에 없으면 SQL 을 옮기지 않는다", async () => {
     renameSetup()
     write(join(repo, v3 + ".conf"), "old\n")

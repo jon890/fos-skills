@@ -376,7 +376,10 @@ function renameForReservation(repo: string, target: Target, reservation: Reserva
   const oldConf = `${oldPath}.conf`
   const newConf = `${newPath}.conf`
   // 인덱스에 있는 파일만 git mv 다. 예약 직후 아직 커밋하지 않은 새 파일은 이름만 바꾼다
-  const isTracked = (path: string) => git(root, ["ls-files", "--error-unmatch", "--", path]).code === 0
+  const isTracked = (path: string) => {
+    const listed = git(root, ["--literal-pathspecs", "ls-files", "-z", "--", path])
+    return listed.code === 0 && listed.stdout.split("\0").includes(path)
+  }
   const confTracked = target.kind === "sql" && isTracked(oldConf)
   let hasConf = false
   try {
