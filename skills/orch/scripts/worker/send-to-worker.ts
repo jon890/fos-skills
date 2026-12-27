@@ -37,8 +37,9 @@
 // 결정 수락 답은 --reply-to 스레드에만 보내며 이미 답이 있으면 다시 보내지 않는다.
 // 보내기 전에 화면을 읽어 사용 한도 화면(limitedScreen)이나 선택 창(core/screen.ts 의 choicePrompt)이면 보내지 않고 6 이다. 보낸 글자가
 // 선택으로 먹힐 수 있다. 활성 dispatch 와 끝난 dispatch 의 --spec 에 적용한다. 구조화 worker 와 화면을 읽지 못한 worker 에는 그대로 보낸다.
-// Codex worker 는 주간 사용량이 머신 설정의 상한(limits.codex_weekly)에 이르렀으면 dispatch 상태와 관계없이 같은 6 으로 거절한다(capBlock).
-// Orca 는 끝난 worker 에게 보낸 답으로도 세션을 깨운다. 함수로 부른 거절은 takeCapRefusals 로 모아, 루프가 할 일이 남은 worker 를 다른 제공자로 바꾼다(loop/steps/codex-cap.ts).
+// Codex worker 는 주간 사용량이 머신 설정의 상한(limits.codex_weekly)에 이르렀으면 깨우지 않는다(capBlock). 살아 있는 dispatch 는 같은 6, 끝난 dispatch 는 3 으로 거절한다.
+// Orca 는 끝난 worker 에게 보낸 답으로도 세션을 깨운다. 끝난 dispatch 의 --spec 은 그 세션에 보내지 않고, 옛 터미널을 닫은 뒤 같은 워크트리에 새로 띄운다. 띄우기가 다른 제공자를 고른다.
+// 함수로 부른 거절은 takeCapRefusals 로 모아, 루프가 할 일이 남은 worker 를 다른 제공자로 바꾼다(loop/steps/codex-cap.ts).
 // 부르는 쪽은 6 을 보내지 못한 것으로 본다. 상주 루프의 CI 실패, 머지, 충돌 알림은 다음 틱에, 머지 마무리는 정한 시간 안에 다시 보낸다.
 // 머지 큐의 보류 이유는 다시 보내지 않고 QUEUE-DROPPED 로 코디네이터에게 대신 전하라고 알린다(queue/steps/finish.ts 의 tellHeld).
 // 갔는지 모르는 것(lib/pr/conflicts.ts 의 lostReason)은 예외다. 시간 초과, 4, Orca 가 받았지만 메시지 id 나 응답을 읽지 못한 5 다. 이미 갔을 수 있어 worker 화면을 확인한 뒤 필요할 때만 전하라고 알린다.
@@ -556,10 +557,9 @@ function capBlock(dispatch: string, described: Described): string | null {
   const capped = agent === "codex" ? codexCapBlock() : null
   if (!capped) return null
   const release = `할 일이 끝난 worker 면 답하지 않고 orca orchestration worker-release --dispatch ${dispatch} 로 닫는다`
-  const worktree = described.worktree ? shQuote(described.worktree) : "<워크트리>"
   const go = ACTIVE.has(String(described.status))
     ? `이어 갈 일이면 전할 말을 지시서의 재개 절에 적고 orch worker relaunch --dispatch ${dispatch} --working-ack 'Codex 주간 상한' 으로 다른 제공자에 넘긴다`
-    : `이어 갈 일이면 닫은 뒤 orch worker launch --spec <지시서> --worktree ${worktree} 로 새로 띄운다. 다른 제공자로 뜬다`
+    : `이어 갈 일이면 후속 지시서를 써서 orch worker send --dispatch ${dispatch} --spec <지시서> 로 다시 부른다. 같은 워크트리에 다른 제공자로 뜬다`
   return `${dispatch} 는 Codex worker 이고 ${capped}. 깨우지 않으려고 보내지 않았다. ${release}. ${go}`
 }
 
@@ -1134,6 +1134,7 @@ async function send(argv: string[]): Promise<number> {
   let described: Described
   let run: string
   let alive: boolean
+  let capped: string | null
   let spec: ReturnType<typeof followUpSpec> | undefined
   try {
     described = describe(a.dispatch)
@@ -1159,10 +1160,15 @@ async function send(argv: string[]): Promise<number> {
     const own = coordinatorRun()
     const crossRun = (current().crossRun = !!run && !!own && own !== run)
     if (crossRun) out(`note: ${a.dispatch} 는 다른 Run ${run} 의 worker 다(이 코디네이터는 ${own}). 그 Run 으로 보내고 --from 은 붙이지 않는다`)
-    const capped = capBlock(a.dispatch, described)
+    capped = capBlock(a.dispatch, described)
+    const live = ACTIVE.has(String(status))
     // 결정을 받았다는 답은 고칠 일이 아니다. 실제 답은 코디네이터가 따로 보낸다
-    if (capped && !decisionAck && current().capture && !current().settled) capRefusals.add(a.dispatch)
-    const blocked = capped ?? (ACTIVE.has(String(status)) || a.spec ? screenBlock(a.dispatch, described, a.spec) : null)
+    if (capped && live && !decisionAck && current().capture && !current().settled) capRefusals.add(a.dispatch)
+    if (capped && (live || !a.spec)) {
+      out(`send-to-worker: ${capped}`)
+      return live ? 6 : 3
+    }
+    const blocked = live || a.spec ? screenBlock(a.dispatch, described, a.spec) : null
     if (blocked) {
       out(`send-to-worker: ${blocked}`)
       return 6
@@ -1253,7 +1259,8 @@ async function send(argv: string[]): Promise<number> {
       }
     }
     // 끝난 dispatch 라도 worker 가 보낸 question 과 escalation 이 남았으면 답을 단다. 깨울 worker 는 없다
-    if (body) {
+    // 상한에 이른 Codex 는 답으로도 깨어나므로 답하지 않는다
+    if (body && !capped) {
       const targets = a.noReply ? [] : a.replyTo ? [a.replyTo] : candidates(a.dispatch, handle, ASKS, run)
       const replied = targets.length > 0 ? replyFirst(targets, body, run, a.dispatch) : null
       if (replied) {
@@ -1286,7 +1293,7 @@ async function send(argv: string[]): Promise<number> {
         }
         const before = current().maybeSent
         try {
-          receipt = sendAsResult(["orchestration", "send", ...(run ? ["--run", run] : []), "--to", `dispatch:${a.dispatch}`, "--subject", spec.title, "--body", spec.line], run)
+          if (!capped) receipt = sendAsResult(["orchestration", "send", ...(run ? ["--run", run] : []), "--to", `dispatch:${a.dispatch}`, "--subject", spec.title, "--body", spec.line], run)
         } catch (e) {
           if (current().maybeSent > before) await holdWaits(repo, realPath(a.spec), run)
           if (!(e instanceof OrcaFailed) || !e.rejected) throw e
@@ -1361,21 +1368,27 @@ async function send(argv: string[]): Promise<number> {
   const runArgs = run ? ["--run", run] : []
   // 까닭이 없으면 새 dispatch 를 앞 dispatch 에 잇기만 한다. 터미널이 닫혀 새로 띄우면 launch-worker 는 앞 dispatch 를 알 길이 없다
   const originArgs = a.origin ? ["--origin", a.origin, "--continued-from", a.dispatch] : ["--follows", a.dispatch]
-  out(alive ? `relaunch: 끝난 ${a.dispatch} 의 터미널 ${handle} 에 새 Task 로 띄운다` : `relaunch: 끝난 ${a.dispatch} 의 터미널이 닫혀 같은 워크트리에 새 worker 를 띄운다`)
-  const code = await passThrough(
-    scriptCommand(launchWorker(), [
-      "--spec",
-      a.spec,
-      "--worktree",
-      worktree,
-      ...runArgs,
-      ...originArgs,
-      ...(a.notMain !== undefined ? ["--not-main", a.notMain] : []),
-      "--",
-      ...(alive ? ["--terminal", handle] : SETTING_KEYS.flatMap((key) => (a[key] || settings[key] ? [`--${key}`, String(a[key] || settings[key])] : []))),
-    ]),
-    LAUNCH_MS,
-  )
+  // 상한에 이른 Codex 의 터미널에는 잇지 않는다. 아래에서 닫고 새로 띄운다
+  const reuse = alive && !capped
+  if (capped) out(`note: ${a.dispatch} 의 Codex 세션을 깨우지 않고 새 worker 를 띄운다. Codex 주간 사용량이 설정 상한에 이르렀다`)
+  if (!alive || reuse) out(reuse ? `relaunch: 끝난 ${a.dispatch} 의 터미널 ${handle} 에 새 Task 로 띄운다` : `relaunch: 끝난 ${a.dispatch} 의 터미널이 닫혀 같은 워크트리에 새 worker 를 띄운다`)
+  const code =
+    alive && !reuse
+      ? 3
+      : await passThrough(
+          scriptCommand(launchWorker(), [
+            "--spec",
+            a.spec,
+            "--worktree",
+            worktree,
+            ...runArgs,
+            ...originArgs,
+            ...(a.notMain !== undefined ? ["--not-main", a.notMain] : []),
+            "--",
+            ...(alive ? ["--terminal", handle] : SETTING_KEYS.flatMap((key) => (a[key] || settings[key] ? [`--${key}`, String(a[key] || settings[key])] : []))),
+          ]),
+          LAUNCH_MS,
+        )
   if (code !== 3) return code === 0 ? 0 : 1
   // launch-worker 의 3 은 재사용 터미널의 agent_unconfigured 에만 쓴다.
   // 설정을 모르면 기존 터미널을 보존한다. 기본 모델로 바뀌는 일을 막는다.

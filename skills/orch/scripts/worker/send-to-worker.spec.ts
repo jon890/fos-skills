@@ -3898,17 +3898,25 @@ describe("Codex 주간 상한에 이른 컴퓨터의 Codex worker", () => {
       assert.deepEqual(delivered(), [])
     })
 
-  for (const args of [
-    ["--body", "고쳐 줘"],
-    ["--spec", "next.md"],
-  ])
-    test(`일을 끝내고 기다리는 worker 를 ${args[0]} 로 깨우지 않고 새로 띄우는 명령을 안내한다`, async () => {
+  test("일을 끝내고 기다리는 worker 에게 답장을 보내지 않고 다른 제공자로 이어 가는 명령을 안내한다", async () => {
+    capped("completed")
+    const r = await send("--body", "고쳐 줘", "--reply-to", "m_q")
+    assert.equal(r.code, 3, both(r))
+    assert.match(r.stdout, /worker-release --dispatch ctx_1.*orch worker send --dispatch ctx_1 --spec/)
+    assert.deepEqual(delivered(), [])
+  })
+
+  for (const open of [true, false])
+    test(`끝난 worker 에 후속 지시서를 보내면 그 세션을 깨우지 않고 새로 띄운다(터미널 ${open ? "열림" : "닫힘"})`, async () => {
       capped("completed")
-      const r = await send(args[0], args[0] === "--spec" ? join(tmp, "next.md") : args[1])
-      assert.equal(r.code, 6, both(r))
-      assert.match(r.stdout, /worker-release --dispatch ctx_1.*orch worker launch --spec/)
+      if (open) state({ ...readState(), terminals: [{ handle: "term_w" }] })
+      const r = await send("--spec", join(tmp, "next.md"), "--body", "고쳐 줘", "--reply-to", "m_q")
+      assert.equal(r.code, 0, both(r))
       assert.deepEqual(delivered(), [])
-      assert.deepEqual(lines("launch "), [])
+      assert.equal(lines("orca terminal close").length, open ? 1 : 0, "남은 터미널이 새 띄우기를 막지 않게 닫는다")
+      const launched = lines("launch ")
+      assert.equal(launched.length, 1)
+      assert.doesNotMatch(launched[0], /--terminal/)
     })
 
   for (const [label, agent, weekly] of [

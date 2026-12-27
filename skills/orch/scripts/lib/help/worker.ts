@@ -59,7 +59,7 @@ export const LAUNCH: HelpDoc = {
 export const SEND: HelpDoc = {
   command: "orch worker send",
   purpose:
-    "worker 에게 답이나 지시를 보내고 깨운다. 사용자가 정할 질문은 사용자에게 먼저 묻고, 고른 답을 그대로 보낸다. 질문의 답은 --reply-to, 무관한 지시는 --no-reply. 끝난 worker 에게는 --spec 으로 새 일만 준다. 끝난 worker 의 막힘에는 답하지 않는다. orca orchestration worker-release 로 닫는다. Codex 주간 사용량이 머신 설정 limits.codex_weekly 에 이르렀으면 Codex worker 에게 보내지 않는다.",
+    "worker 에게 답이나 지시를 보내고 깨운다. 사용자가 정할 질문은 먼저 묻고, 답을 그대로 보낸다. 질문의 답은 --reply-to, 무관한 지시는 --no-reply. 끝난 worker 에게는 --spec 으로 새 일만 준다. 끝난 worker 의 막힘에는 답하지 않고 orca orchestration worker-release 로 닫는다.",
   args: "--dispatch <id> (--body <글> | --body-file <파일> | --spec <지시서>) [옵션]",
   options: [
     ["--dispatch", "대상 dispatch 나 클라우드 작업 id"],
@@ -75,7 +75,7 @@ export const SEND: HelpDoc = {
     RUN,
     NOT_MAIN,
   ],
-  exit: "0 전달했다, 1 거절이나 띄우기 실패, 2 사용법, 지시서 오류, 3 끝난 worker, 4 갔는지 모름, 5 Orca 오류, 이어 띄우는 중이거나 다른 dispatch 가 이어받음, 다른 worker 의 질문, 6 한도 화면이나 선택 창, Codex 주간 상한(출력이 할 일을 알린다)",
+  exit: "0 전달했다, 1 거절이나 띄우기 실패, 2 사용법, 지시서 오류, 3 끝난 worker, 4 갔는지 모름, 5 Orca 오류, 이어 띄우는 중, 다른 dispatch 가 이어받음, 다른 worker 의 질문, 6 한도 화면, 선택 창, Codex 주간 상한",
 }
 
 export const SCREEN: HelpDoc = {
