@@ -43,6 +43,11 @@ function prepare({
 
 const started = () => lines("orca orchestration worker-start")[0] ?? ""
 
+function exhaustGrok(): void {
+  env.GROK_BIN = linkBin(tmp, "fake-grok", "")
+  command("fake-grok", () => result(0, JSON.stringify({ status: "ok", period: "weekly", usedPercent: 100, resetsAt: new Date(Date.now() + 3600_000).toISOString() })))
+}
+
 for (const { title, options, selection } of [
   { title: "설정이 없으면 주간 사용량이 80%여도 Codex 로 띄운다", options: { cap: null } },
   { title: "주간 사용량이 상한보다 낮으면 Codex 로 띄운다", options: { weekly: 69.9 } },
@@ -93,7 +98,8 @@ test("이 머신을 직접 골라도 Codex 주간 상한에 이르면 대체한�
 
 test("환경 변수로 고른 원격 worker 는 이 머신의 Codex 상한으로 막지 않는다", async () => {
   gitRepo(worktree)
-  prepare({ cap: null })
+  prepare({ cap: null, claudeUsed: 100 })
+  exhaustGrok()
   writeFileSync(spec, CODEX_PICK)
   const first = await launch(["--worktree", worktree], false)
   assert.equal(first.code, 0, both(first))
@@ -103,8 +109,6 @@ test("환경 변수로 고른 원격 worker 는 이 머신의 Codex 상한으로
   const r = await launch(["--repo", worktree, "--task", "task_1", "--preflight", "--", ...CODEX_ARGS], false)
   assert.equal(r.code, 0, both(r))
   assert.match(r.stdout, /^PREFLIGHT-OK$/m)
-  assert.match(r.stderr, /원격 worker 라 이 머신의 codex debug models/)
-  assert.match(r.stdout, /^USAGE-UNKNOWN codex 원격 worker /m)
 })
 
 test("다시 띄우기 사전 검사에서 대체 후보가 모두 소진되면 Codex 사용량과 상한을 알린다", async () => {
@@ -116,8 +120,7 @@ test("다시 띄우기 사전 검사에서 대체 후보가 모두 소진되면 
   assert.match(started(), /--agent codex /)
 
   writeFileSync(env.ORCH_MACHINE_CONFIG!, JSON.stringify({ limits: { codex_weekly: 70 } }))
-  env.GROK_BIN = linkBin(tmp, "fake-grok", "")
-  command("fake-grok", () => result(0, JSON.stringify({ status: "ok", period: "weekly", usedPercent: 100, resetsAt: new Date(Date.now() + 3600_000).toISOString() })))
+  exhaustGrok()
   const r = await launch(["--repo", worktree, "--task", "task_1", "--preflight", "--", ...CODEX_ARGS], false)
   assert.equal(r.code, 1, both(r))
   assert.match(r.stdout, /^USAGE-LIMIT 한도: gpt-6\.2-sol 주간 사용량 80% \(설정 상한 70%\), /m, both(r))

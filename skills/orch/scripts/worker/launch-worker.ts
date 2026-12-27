@@ -1001,7 +1001,10 @@ export function decideSettings(
 ): Decided {
   const warnings: string[] = []
   const notices: string[] = []
-  const remote = !isLocalEnvironment(remoteSelectorOf(passthru))
+  const selector = remoteSelectorOf(passthru)
+  const local = isLocalEnvironment(selector)
+  // 환경 변수로 원격을 고른 경우에도 기존 한도 조회는 유지한다. 머신 상한에는 실행 대상의 local 여부를 쓴다.
+  const remote = selector !== null && !local
   const result: Decided = { reject: null, warnings, notices, limitOverride: null, limitedTo: null, generation: null, accountsChanged: () => false, limitReadings: () => [], accountOf: () => null }
   const routing = loadConfig(repo).routing ?? {}
   for (const key of ["usage_boost", "challengers"]) {
@@ -1057,7 +1060,7 @@ export function decideSettings(
   const evidenceOf = ({ agent, model }: Candidate): LimitEvidence => {
     if ((agent !== "codex" && agent !== "claude" && agent !== "grok") || !model) return { windows: [] }
     const found = usage.read(agent, model)
-    if (agent === "codex" && !remote && codexWeeklyCap === undefined) codexWeeklyCap = loadMachineSection("limits")?.codex_weekly ?? null
+    if (agent === "codex" && local && codexWeeklyCap === undefined) codexWeeklyCap = loadMachineSection("limits")?.codex_weekly ?? null
     const alertedAt = found.windows.some((window) => window.resetsAt === null) || opts.limitedProviders?.includes(agent) ? alertedReset(agent, now) : undefined
     // 한도 주기 기록에 넘기는 조회값은 그대로 두고 띄우기 판정에만 설정 상한을 붙인다.
     const usageCap = agent === "codex" ? codexWeeklyCap : null
@@ -2131,7 +2134,7 @@ async function executeMain(given: string[], execute: typeof runAsync, admission:
   // 남는 후보가 없으면 여기서 멈춘다(usage-limit 스펙 REQ3). 뽑은 조합의 한도는 추첨 뒤에 다시 본다
   const stopIfAllBlocked = (): number | null => {
     const before = [...passthru]
-    const usage = launchLimits(!local, Date.now())
+    const usage = launchLimits(remoteSelector !== null && !local, Date.now())
     const checked: Candidate[] = []
     let firstBlocked: Decided | null = null
     const resets: number[] = []
