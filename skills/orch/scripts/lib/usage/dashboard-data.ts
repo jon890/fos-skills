@@ -150,7 +150,7 @@ export function listRepos(home: string | null, ctx?: RepoLookup, strict = false)
   })
 }
 
-type Active = { launch: Launch; rows: LaunchHistory[]; at: string }
+type Active = { launch: Launch; rows: LaunchHistory[]; anchor: LaunchHistory }
 type RepoData = {
   repo: Repo
   records: RoutingRecord[]
@@ -162,6 +162,29 @@ type RepoData = {
   factor: number | null
   hasRecords: boolean
   assignments?: Map<string, WorkAssignment>
+}
+
+function recordedDispatch(dispatch: string, recorded: Set<string>, resumes: Map<string, string>): string | undefined {
+  const seen = new Set<string>()
+  let current: string | undefined = dispatch
+  while (current && !seen.has(current)) {
+    if (recorded.has(current)) return current
+    seen.add(current)
+    current = resumes.get(current)
+  }
+  return undefined
+}
+
+function activeAnchor(launch: Launch, history: LaunchHistory[]): LaunchHistory | undefined {
+  const exact = history.find((row) => row.dispatch === launch.dispatch)
+  if (exact || !launch.branch) return exact
+  // 메인이 이어받아 만든 dispatch 는 이력에 없어서 같은 워크트리와 브랜치의 최근 실행을 쓴다.
+  let latest: LaunchHistory | undefined
+  for (const row of history) {
+    if (row.worktree !== launch.worktree || row.branch !== launch.branch || (launch.work_id && row.work_id !== launch.work_id)) continue
+    if (!latest || Date.parse(row.at) > Date.parse(latest.at)) latest = row
+  }
+  return latest
 }
 
 function loadRepo(repo: Repo): RepoData {
@@ -201,19 +224,20 @@ function loadRepo(repo: Repo): RepoData {
     } catch {
       /* 폴더를 못 읽으면 진행 중 작업이 없다 */
     }
+    const resumes = new Map(launches.flatMap((launch) => (launch.resumed ? [[launch.dispatch, launch.resumed.from] as const] : [])))
     const active = launches
-      .filter((l) => l.completion !== "none" && !recorded.has(l.dispatch))
+      .filter((l) => l.completion !== "none" && !recordedDispatch(l.dispatch, recorded, resumes))
       .flatMap((l) => {
-        const row = history.find((h) => h.dispatch === l.dispatch)
-        if (!row) return []
-        const rows = history.filter((h) => h.worktree === l.worktree && Date.parse(h.at) <= Date.parse(row.at) && !recorded.has(h.dispatch) && (!l.branch || !h.branch || h.branch === l.branch))
-        return [{ launch: l, rows: rows.length ? rows : [row], at: row.at }]
+        const anchor = activeAnchor(l, history)
+        if (!anchor || recorded.has(anchor.dispatch)) return []
+        const rows = history.filter((h) => h.worktree === l.worktree && Date.parse(h.at) <= Date.parse(anchor.at) && !recorded.has(h.dispatch) && (!l.branch || !h.branch || h.branch === l.branch))
+        return [{ launch: l, rows: rows.length ? rows : [anchor], anchor }]
       })
     // 같은 워크트리의 이어 띄우기는 가장 최근 dispatch 하나로 묶는다
     const latest = new Map<string, Active>()
     for (const a of active) {
       const prev = latest.get(a.launch.worktree)
-      if (!prev || Date.parse(prev.at) < Date.parse(a.at)) latest.set(a.launch.worktree, a)
+      if (!prev || Date.parse(prev.anchor.at) < Date.parse(a.anchor.at)) latest.set(a.launch.worktree, a)
     }
     const factor = readCodexFactor(repo.path)?.factor ?? null
     let assignments: RepoData["assignments"]
@@ -230,7 +254,7 @@ function loadRepo(repo: Repo): RepoData {
       corrupt,
       active: [...latest.values()],
       checks: parseLocalChecks(textOf(stateFile(repo.path, "local-checks.jsonl")) ?? ""),
-      stops: new Set(parseLimitStops(textOf(stateFile(repo.path, "limit-stops.jsonl")) ?? "").map((s) => s.dispatch)),
+      stops: new Set(parseLimitStops(textOf(stateFile(repo.path, "limit-stops.jsonl")) ?? "").flatMap((s) => recordedDispatch(s.dispatch, recorded, resumes) ?? [])),
       cycles: readLimitCycles(repo.path),
       factor,
       hasRecords: records.length > 0 || active.length > 0,
@@ -317,7 +341,7 @@ type Snapshot = ReturnType<typeof snapshot>
 // 진행 중인 작업을 기록 꼴로 만든다. 지금 닫혔다고 보고 지금까지 토큰을 dispatch 마다 읽는다.
 function activeRecord(d: RepoData, a: Active, ctx: Context, deadline: number, readDispatches: Map<LaunchHistory, RoutingRecord["dispatches"][number]>) {
   const now = ctx.now
-  const workId = a.launch.work_id ?? a.rows.find((row) => row.dispatch === a.launch.dispatch)?.work_id
+  const workId = a.launch.work_id ?? a.anchor.work_id
   const assignment = workId ? d.assignments?.get(workId) : undefined
   const rows = a.rows.filter((row) => !workId || row.work_id === workId || assignment?.dispatches.includes(row.dispatch)).sort((x, y) => Date.parse(x.at) - Date.parse(y.at))
   let pending = false
@@ -556,27 +580,50 @@ export function readCoordinatorTurns(ctx: Context, repo: Repo, deadline: number)
   if (!got) {
     if (Date.now() >= deadline) return { reason: READING }
     got = ctx.coordinator.turns(repo.path, 0, ctx.now, deadline)
-    if (!("reason" in got) || got.reason !== READING) ctx.coordinatorTurns?.set(repo.path, got)
+    if (!got.missing && (!("reason" in got) || got.reason !== READING)) ctx.coordinatorTurns?.set(repo.path, got)
   }
   return got
 }
 
 function coordinatorPart(ctx: Context, d: RepoData, range: Range, deadline: number) {
   const got = readCoordinatorTurns(ctx, d.repo, deadline)
-  if ("reason" in got) return { status: got.reason, turns: 0, tokens: missing(got.reason), cost: missing(got.reason) }
+  const incomplete = got.missing ? { missing: got.missing } : {}
+  if ("reason" in got) return { status: got.reason, turns: 0, tokens: missing(got.reason), cost: { ...missing(got.reason), ...incomplete }, missing: got.missing ?? 0 }
   const turns = got.turns.filter((t) => within(t.at, range))
   const tokens = addTokens(turns.map((t: Turn) => t.tokens)).tokens
   let cost = 0,
     noPrice = 0
   for (const t of turns) {
-    const c = tokenCost(t.tokens, canonicalModel(t.model), ctx.prices)
+    const c = coordinatorTurnCost(t, ctx.prices)
     if (c.value === null) {
       if (c.reason === NO_PRICE) noPrice++
     } else cost += c.value
   }
   // 단가를 아는 턴이 하나도 없으면 0 이 아니라 "단가 없음" 이다. missing 은 단가 없는 턴 수다
   const priced = turns.length - noPrice
-  return { status: null, turns: turns.length, tokens, cost: turns.length && !priced ? missing(NO_PRICE) : { value: cost, missing_turns: noPrice } }
+  return {
+    status: null,
+    turns: turns.length,
+    tokens,
+    cost: { ...(turns.length && !priced ? missing(NO_PRICE) : { value: cost, missing_turns: noPrice }), ...incomplete },
+    missing: got.missing ?? 0,
+  }
+}
+
+function coordinatorTurnCost(turn: Turn, prices: Prices) {
+  const { tokens, model } = turn
+  if (!KEYS.some((key) => (tokens[key] ?? 0) < 0)) return tokenCost(tokens, model, prices)
+  // Codex 누적값의 감소분에도 그 턴의 단가를 적용해 비용이 다시 더해지지 않게 한다.
+  const split = (sign: number): Tokens => ({
+    input: Math.max(0, sign * (tokens.input ?? 0)),
+    output: Math.max(0, sign * (tokens.output ?? 0)),
+    cache_read: Math.max(0, sign * (tokens.cache_read ?? 0)),
+    cache_write: Math.max(0, sign * (tokens.cache_write ?? 0)),
+  })
+  const added = tokenCost(split(1), model, prices)
+  if (added.value === null) return added
+  const removed = tokenCost(split(-1), model, prices)
+  return removed.value === null ? removed : { value: added.value - removed.value }
 }
 
 function specTitle(a: Active): string | null {
@@ -879,10 +926,10 @@ export function diagnosisJson(s: Snapshot, ctx: Context, repo: string, period: P
       task_tokens: unread && !counted ? { ...missing(NO_TOKENS), missing: unread } : { value: taskTokens, missing: unread },
       share:
         coordinatorTokens === null
-          ? missing(c.status ?? NO_RECORD)
+          ? { ...missing(c.status ?? NO_RECORD), ...(c.missing ? { missing: c.missing } : {}) }
           : (unread && !counted) || !(coordinatorTokens + taskTokens)
-            ? { ...missing(NO_TOKENS), missing: unread }
-            : { value: coordinatorTokens / (coordinatorTokens + taskTokens), missing: unread },
+            ? { ...missing(NO_TOKENS), missing: unread + c.missing }
+            : { value: coordinatorTokens / (coordinatorTokens + taskTokens), missing: unread + c.missing },
     })
   }
   const titles = new Map<string, { repo: string; title: string; pr: number }>(
