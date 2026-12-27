@@ -1092,6 +1092,8 @@ async function finish(args: Args, repo: string): Promise<number> {
   if (request && evidence) recordRequestPr(request, { ...evidence, deployment: args.deployWorkflow ? "unknown" : "not_required", deploy_commit: null })
   const ended = worktree ? await tellMerged(args, worktree, merge) : null
   await recordRouting(repo, Number(args.pr), "merged")
+  // 옛 실행 기록은 워크트리 경로로 기능 지시서를 찾으므로 워크트리가 있을 때 판정한다
+  const feature = !merged.fork && boardProblem === null && (worktree === undefined || featureBranch(repo, branch, args.specsDir ?? undefined))
   const problems: string[] = []
   let handoffProblem = false
   // 워크트리는 배포를 기다리기 전에 지운다. 배포 브랜치에 연달아 머지하면 배포 확인이 길어져 머지된 워크트리가 한 시간 넘게 남았다(2026-11-04).
@@ -1423,7 +1425,7 @@ async function finish(args: Args, repo: string): Promise<number> {
       out("HOOK-FAIL after-deploy error")
       problems.push("after-deploy 핸들러가 실패했다")
     }
-    if (!deployed || handoffProblem || (problems.length > 0 && !merged.fork && featureBranch(repo, branch, args.specsDir ?? undefined))) return fail(problems.join("; "))
+    if (!deployed || handoffProblem || (feature && problems.length > 0)) return fail(problems.join("; "))
 
     if (item) {
       // after-deploy 가 도는 동안 바뀐 보드와 제외 기록을 다시 읽고 나서 닫는다

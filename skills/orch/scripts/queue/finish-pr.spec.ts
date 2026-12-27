@@ -1841,6 +1841,23 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
     }
   })
 
+  test("브랜치가 없는 옛 실행 기록의 기능 PR 도 배포 뒤 처리가 실패하면 보드를 열어 둔다", async (t) => {
+    const c = setup(t)
+    const file = join(c.tmp, "board.json")
+    const spec = join(c.tmp, "old-launch-spec.md")
+    const launch = join(c.repo, ".orch/state/launched-workers/ctx_old.json")
+    const items = [{ id: "a", status: "doing", pr: 77, details: ["1. PR #77"] }]
+    mkdirSync(dirname(launch), { recursive: true })
+    writeFileSync(file, JSON.stringify({ items }))
+    writeFileSync(spec, "# 지시서\n브랜치: `feat/x`\n## 할 일\n루프를 쓴다(스펙: 새로 쓴다)\n")
+    writeFileSync(launch, JSON.stringify({ dispatch: "ctx_old", worktree: c.wt, terminal: null, run: null, spec }))
+    hook(c, () => ({ code: 1 }))
+    const r = await c.finish([...COMPLETE, "--board", file])
+    assert.equal(lastLine(r), "FINISH-FAIL", both(r))
+    assert.equal(existsSync(c.wt), false)
+    assert.deepEqual(JSON.parse(readFileSync(file, "utf8")).items, items)
+  })
+
   test("워크트리가 사라져도 로컬 브랜치가 남았으면 정리를 끝난 것으로 보지 않고 산출물을 남긴다", async (t) => {
     const c = setup(t)
     c.git("worktree", "remove", "--force", c.wt)
