@@ -1,7 +1,7 @@
 // 루프가 끝나도 실행기는 살아 있어야 한다. 작업 입력은 파이프로만 받고 원본 이벤트와 오류는 출력하지 않는다.
 import { spawn } from "node:child_process"
 import type { EventEmitter } from "node:events"
-import { mkdirSync, writeFileSync } from "node:fs"
+import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { basename, join } from "node:path"
 import { createInterface } from "node:readline"
@@ -9,7 +9,7 @@ import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { isObject } from "../../core/json.ts"
 import { machineDir } from "../machine/machine.ts"
 import type { CodexThread } from "./codex-thread.schema.ts"
-import { failCloud, updateCloudRecord } from "./records.ts"
+import { editCloudRecords, failCloud, updateCloudRecord, type CloudRecord } from "./records.ts"
 import { codexDir, type CodexTarget } from "./gate.ts"
 
 export type CodexJob = CodexTarget & { id: string; branch: string; repo: string; prompt: string; model: string; effort: string | null }
@@ -101,13 +101,16 @@ export async function consumeCodex(job: Pick<CodexJob, "repo" | "id" | "branch">
   if (!session) return { code, sawOutput }
   if (!completed) return
   const value = bad || code !== 0 ? { result: "invalid" as const } : answer(last, job)
-  updateCloudRecord(repo, id, (row) => {
-    const progress = row.codex
+  editCloudRecords(repo, (rows) => {
+    const progress = rows.find((row) => row.id === id)?.codex
     if (!progress || progress.finishedAt !== undefined) return
     progress.result = value.result
     if (value.result === "done") progress.head = value.head
-    if ("reason" in value && saveResultReason(repo, id, value.reason, [job.env, job.home, thread])) progress.hasDiagnostic = true
     progress.finishedAt = Date.now()
+    if ("reason" in value && saveResultReason(repo, id, value.reason, [job.env, job.home, thread])) {
+      progress.hasDiagnostic = true
+      pruneResultReasons(repo, id, rows)
+    }
     if (progress.handoff) progress.late = true
   })
 }
@@ -125,14 +128,40 @@ const PRE_REQUEST_ERRORS = new Map([
 ])
 
 const RESULT_REASON_LIMIT = 512
+const RESULT_REASON_FILES = 5
+
+const resultReasonDir = (repo: string) => join(machineDir(), "cloud", "codex-result-reasons", basename(codexDir(repo)))
+const resultReasonFile = (dir: string, id: string) => join(dir, encodeURIComponent(id) + ".log")
+
+function pruneResultReasons(repo: string, current: string, rows: CloudRecord[]): void {
+  const dir = resultReasonDir(repo)
+  try {
+    const currentFile = resultReasonFile(dir, current)
+    const older = readdirSync(dir, { withFileTypes: true })
+      .filter((entry) => entry.isFile() && entry.name.endsWith(".log"))
+      .map((entry) => join(dir, entry.name))
+      .filter((file) => file !== currentFile)
+      .map((file) => ({ file, at: statSync(file).mtimeMs }))
+      .sort((a, b) => b.at - a.at)
+    for (const { file } of older.slice(RESULT_REASON_FILES - 1)) {
+      rmSync(file, { force: true })
+      const row = rows.find((row) => row.codex?.hasDiagnostic && resultReasonFile(dir, row.id) === file)
+      delete row?.codex?.hasDiagnostic
+    }
+  } catch {
+    // 다음 사유를 저장할 때 다시 정리한다.
+  }
+}
 
 function saveResultReason(repo: string, id: string, reason: unknown, privateValues: (string | undefined)[]): boolean {
-  if (typeof reason !== "string" || !reason.trim() || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(reason)) return false
-  const text = redactIdentifiers(redactValues(reason.trim(), privateValues))
-  const dir = join(machineDir(), "cloud", "codex-result-reasons", basename(codexDir(repo)))
+  if (typeof reason !== "string") return false
+  const line = reason.trim().replace(/[\r\n\u2028\u2029]+/g, " ")
+  if (!line || /[\p{Cc}\p{Cf}]/u.test(line)) return false
+  const text = redactIdentifiers(redactValues(line, privateValues))
+  const dir = resultReasonDir(repo)
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 })
-    writeFileAtomic(join(dir, encodeURIComponent(id) + ".log"), text.slice(0, RESULT_REASON_LIMIT) + "\n", { mode: 0o600 })
+    writeFileAtomic(resultReasonFile(dir, id), text.slice(0, RESULT_REASON_LIMIT) + "\n", { mode: 0o600 })
     return true
   } catch {
     return false
