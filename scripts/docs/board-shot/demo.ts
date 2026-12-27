@@ -4,6 +4,7 @@
 import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { spawnSync } from "../../lib/spawn.ts"
+import { newCloudRecord } from "../../../skills/orch/scripts/lib/cloud/records.ts"
 
 export type Scene = "overview" | "progress"
 export type Fixture = {
@@ -216,6 +217,12 @@ export function writeDemo(root: string, scene: Scene, queuePid: number, mainComm
   json(join(state, "queue-turn", `${queuePid}.json`), data.queueTurn)
   writeFileSync(join(state, "loop.log"), data.loopLog)
   if (data.approvals) json(join(state, "approvals.json"), data.approvals)
+  if (scene === "overview") {
+    const startedAt = now.getTime() - 4 * 60_000
+    const spec = { path: "delivery-date-check.md", title: "배송 예정일 화면 확인", branch: "delivery-date-check", model: "demo", effort: null }
+    const launch = { id: "delivery-date-check", command: "launch" as const, spec: spec.path, args: [], cwd: paths.repo, item: "req-shop-api-12", registeredAt: startedAt, notifiedAt: null }
+    json(join(state, "cloud-sessions.json"), [{ ...newCloudRecord(launch, spec, startedAt), state: "running", url: "https://example.com/session/delivery-date" }])
+  }
   const command = (tool: string, body: string) => {
     writeFileSync(join(paths.bin, tool), `#!/bin/sh\n${body}\n`)
     chmodSync(join(paths.bin, tool), 0o755)

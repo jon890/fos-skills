@@ -46,7 +46,7 @@ import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { worktreeOf, judgeWorker, openRows, pendingStep, stalledStages, idleNotices as compareIdle } from "../../core/movement.ts"
 import type { Json, MovementSettings, WorkerVerdict, StageVerdict } from "../../core/movement.ts"
 import { parseMovement, type IdleItemRecord, type IdleRecord, type ScreenMark } from "../../core/movement.schema.ts"
-import { absorbedIds } from "../../core/board-details.ts"
+import { itemById } from "../../core/board-details.ts"
 import { boardWorkerRows } from "../../core/board-workers.ts"
 import { firstPendingStep, mayHaveStepMark } from "./auto-advance.ts"
 import { autoAdvanceOf } from "../../core/auto-advance.ts"
@@ -282,7 +282,7 @@ export function collectBoardMovement(
   settings: MovementSettings,
   now: number,
   context: BoardMovementContext & { idleLive?: { paths: ReadonlySet<string>; dispatches: ReadonlySet<string> } },
-): { stages: StageVerdict[]; idleItems: IdleItem[] | null; idleError?: string } {
+): { stages: StageVerdict[]; idleItems: IdleItem[] | null; idleError?: string; cloudError?: string } {
   const file = boardPath(repo)
   if (!existsSync(file)) return { stages: [], idleItems: [] }
   const rows = readBoard(file) as Json[]
@@ -312,23 +312,30 @@ export function collectBoardMovement(
         ignored: ignoredPrs(repo, { ...item, id: String(item.id) }, links),
       })
   }
+  let cloudError: string | undefined
+  let withoutClouds = items
+  try {
+    // 클라우드 작업에는 worker 줄이 없다. 기한 지남은 CLOUD-OVERDUE 가 따로 알린다.
+    const clouded = new Set(unfinishedClouds(repo).map((row) => itemById(rows, row.item)))
+    withoutClouds = items.filter((item) => !clouded.has(item))
+  } catch (e) {
+    cloudError = (e as Error).message
+  }
   const stages =
     settings.idleMin === 0
       ? []
-      : stalledStages(items, live, branches, recent, {
+      : stalledStages(withoutClouds, live, branches, recent, {
           autoAdvance,
           steps,
           openPrs: context.openPrs ?? null,
           dispatches: context.dispatches ?? new Set(),
         })
+  if (cloudError !== undefined) return { stages, idleItems: null, cloudError }
   if (!context.idleLive) return { stages, idleItems: null }
   try {
     // 붙잡은 항목(held)은 아무도 띄우지 않으므로 기다리는 작업으로 세지 않는다. 세면 멈춘 항목을 알릴 길이 없다
     const queued = launchWaits(repo).filter((row) => !row.outcome && !row.held)
-    // 클라우드 작업에는 worker 줄이 없다. 기한 지남은 CLOUD-OVERDUE 가 따로 알린다
-    const clouded = new Set(unfinishedClouds(repo).map((row) => row.item))
-    const waiting = items.filter((item) => ![item.id as string, ...absorbedIds(item)].some((id) => clouded.has(id)))
-    const idleItems = idleBoardItems(waiting, context.idleLive, branches, queued, (id, step) => steps.get(id)?.launches ?? stepLaunches(repo, id, step))
+    const idleItems = idleBoardItems(withoutClouds, context.idleLive, branches, queued, (id, step) => steps.get(id)?.launches ?? stepLaunches(repo, id, step))
     return { stages, idleItems }
   } catch (e) {
     return { stages, idleItems: null, idleError: (e as Error).message }

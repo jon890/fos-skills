@@ -74,9 +74,10 @@ function setup(t: TestContext, code: number, stdout = "") {
     assert.equal(done.code, 0, done.stdout + done.stderr)
     const { errors, stalls } = lastJson(done)
     write(state("loop.json"), JSON.stringify({ pid: 999999, errors, stalls }))
+    return done.stdout
   }
   const record = () => (JSON.parse(readFileSync(state("movement.json"), "utf8")) as { workers: Record<string, { nudged: boolean }> }).workers.d1
-  return { tick, nudges, idle, record }
+  return { tick, nudges, idle, record, repo, state, write }
 }
 
 for (const [name, code, stdout] of [
@@ -100,4 +101,24 @@ test("재촉을 보내지 못하면(거절된 5) 기록을 되돌려 다음 틱�
   await tick()
   assert.deepEqual(nudges, ["d1", "d1"])
   assert.deepEqual(idle, [])
+})
+
+test("클라우드 기록을 읽지 못하면 멈춤 알림을 보류하고 조회가 되면 이어 간다", async (t) => {
+  const { tick, repo, state, write } = setup(t, 0)
+  const path = state("movement.json")
+  const previous = JSON.parse(readFileSync(path, "utf8"))
+  write(path, JSON.stringify({ ...previous, stages: { local: { step: "1. 구현", since: Date.now() - 45 * MINUTE, fired: false } } }))
+  const items = ["local", "cloud-or-new"].map((id) => ({ id, status: "doing", worktree: id, details: [{ text: "1. 구현", done: false }] }))
+  write(join(repo, ".orch", "board.json"), JSON.stringify({ items }))
+  write(state("cloud-sessions.json"), "[{")
+  for (let i = 0; i < 2; i++) {
+    assert.doesNotMatch(await tick(), /STAGE-STALLED/)
+    const stages = JSON.parse(readFileSync(path, "utf8")).stages
+    assert.deepEqual(Object.keys(stages), ["local"])
+    assert.equal(stages.local.fired, false)
+  }
+  write(state("cloud-sessions.json"), "[]")
+  const recovered = await tick()
+  assert.match(recovered, /STAGE-STALLED local /)
+  assert.doesNotMatch(recovered, /STAGE-STALLED cloud-or-new /)
 })

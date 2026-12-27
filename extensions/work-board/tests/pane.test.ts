@@ -911,6 +911,174 @@ test("클라우드에서 도는 작업이 없으면 상자를 그리지 않는�
   await ui.unmount()
 })
 
+for (const [phase, state, pr] of [
+  ["작업 시작", "running", null],
+  ["PR 열림", "pr-open", 42],
+  ["작업 종료", null, null],
+] as const) {
+  test(`클라우드 ${phase} 상태에 맞춰 항목과 진행 중 수, 확인과 재개 요청문을 그린다`, async ($, on) => {
+    const filled: string[] = []
+    on("prompt.fill", (_, e) => {
+      filled.push(e.text)
+      return { isFilled: true }
+    })
+    const startedAt = "2026-12-24T01:02:00.000Z"
+    const url = "https://example.test/session/board"
+    const sessions = [
+      { id: "legacy", title: "연결 정보 없는 작업", state: "running", startedAt },
+      ...(state
+        ? [
+            { id: "impl", item: "doing", title: "클라우드 구현", state, startedAt, url, pr },
+            { id: "verify", item: "old", title: "클라우드 검증", state: "running", startedAt },
+            { id: "wait", item: "wait", title: "클라우드 문서", state: "running", startedAt },
+          ]
+        : []),
+    ]
+    const items = [
+      { id: "doing", status: "doing", pr: "#9", worktree: "wt-doing", absorbed: ["old"], next: "1. 구현" },
+      { id: "wait", status: "wait", worktree: "wt-wait", next: "1. [ask] 문구 확인\n2. [wait: 검수 회신] 배포" },
+      { id: "other", status: "wait", next: "1. [wait: 검수 회신] 배포" },
+    ]
+    await start(
+      $,
+      on,
+      (argv) =>
+        String(argv[2]).endsWith("/work-board/bin/cloud-sessions.ts") ? { exitCode: 0, stdout: JSON.stringify({ sessions, error: null }), stderr: "" } : { exitCode: 1, stdout: "", stderr: "없음" },
+      JSON.stringify({ items }),
+    )
+    const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
+    let cloudBox
+    for (let i = 0; i < 50 && !cloudBox; i++) cloudBox = await ui.find({ type: "Box", key: "live-clouds" })
+    expect(textOf(cloudBox as Drawn)).toContain("연결 정보 없는 작업")
+    const item = (await ui.find({ type: "Box", key: "item-doing" })) as Drawn
+    const shown = textOf(item)
+    expect(shown).not.toContain("연결 정보 없는 작업")
+    expect(await ui.find({ type: "Text", text: state ? "진행 중  2" : "진행 중  1" })).toBeTruthy()
+    expect(await ui.find({ type: "Text", text: state ? /검수 회신.*항목 2개\(진행 중 1\)/ : /검수 회신.*항목 2개$/ })).toBeTruthy()
+    expect(textOf((await ui.find({ type: "Box", key: "item-wait" })) as Drawn)).toContain("문구 확인")
+    await ui.press({ key: "check-doing" })
+    await ui.press({ key: "check-wait" })
+    expect(filled[1]).toContain("대기 사유를 다시 확인")
+    if (state) {
+      expect(shown).toMatch(/클라우드가 하는 중.*클라우드 구현.*\d\d:\d\d 시작/)
+      expect(shown).toContain("클라우드 검증")
+      expect(shown).toContain("기록 PR")
+      expect(shown).not.toContain("worker 없음")
+      expect(shown).toContain(url)
+      expect(filled[0]).toMatch(/- worker: .*클라우드 구현.*클라우드 검증/)
+      expect(filled[1]).toMatch(/- worker: .*클라우드 문서/)
+      if (pr) {
+        expect(shown.indexOf("[PR #42]")).toBeGreaterThan(-1)
+        expect(shown.indexOf("[PR #42]")).toBeLessThan(shown.indexOf("[PR #9]"))
+        expect(filled[0]).toContain("- PR: #42 / 기록 PR #9")
+      }
+    } else {
+      expect(shown).not.toContain("클라우드가 하는 중")
+      expect(shown).toContain("worker 없음")
+    }
+    await ui.unmount()
+  })
+}
+
+for (const [kind, view, expected] of [
+  ["조회 실패", null, "확인하지 못함"],
+  ["기록 오류", { sessions: [], error: "기록 오류" }, "확인하지 못함"],
+  ["항목 id 가 없는 옛 조회", { sessions: [{ id: "legacy", state: "running" }], error: null }, "확인하지 못함"],
+  ["빈 목록", { sessions: [], error: null }, "없음"],
+] as const) {
+  test(`로컬 worker 가 없을 때 클라우드 ${kind} 결과에 맞게 요청문에 적는다`, async ($, on) => {
+    const filled: string[] = []
+    on("prompt.fill", (_, e) => {
+      filled.push(e.text)
+      return { isFilled: true }
+    })
+    const ok = (value) => ({ exitCode: 0, stdout: JSON.stringify(value), stderr: "" })
+    await start($, on, (argv) => {
+      if (String(argv[2]).endsWith("/work-board/bin/cloud-sessions.ts")) return view ? ok(view) : { exitCode: 1, stdout: "", stderr: "없음" }
+      return liveWorkers(argv)
+    })
+    const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
+    let updated
+    for (let i = 0; i < 50 && !updated; i++) updated = await ui.find({ type: "Box", key: "live-workers" })
+    expect(updated).toBeTruthy()
+    for (const key of ["check-a", "check-c"]) await ui.press({ key })
+    expect(filled).toHaveLength(2)
+    for (const prompt of filled) expect(prompt).toContain("- worker: " + expected)
+    await ui.unmount()
+  })
+}
+
+for (const [where, repoFields, paths] of [
+  ["항목의 저장소", { "feature-repo": "/other-repo" }, ["/other-repo"]],
+  [
+    "두 저장소의 PR 줄",
+    {
+      "pr-rows": ["/repo", "/teams/one/api", "/teams/two/api"].map((repo, i) => ({
+        id: "r" + i,
+        number: i + 1,
+        name: "작업 " + i,
+        status: "계획 전",
+        requirements: [],
+        after: [],
+        prs: [{ repo, number: 42 }],
+      })),
+    },
+    ["/teams/one/api", "/teams/two/api"],
+  ],
+] as const) {
+  test(`${where}에 기록된 PR 번호가 클라우드가 연 번호와 같아도 저장소를 구별한다`, async ($, on) => {
+    const sessions = [{ id: "impl", item: "a", title: "클라우드 구현", state: "pr-open", pr: 42 }]
+    const items = [{ id: "a", status: "doing", pr: 42, ...repoFields, next: "1. 구현" }]
+    const filled: string[] = []
+    on("prompt.fill", (_, e) => {
+      filled.push(e.text)
+      return { isFilled: true }
+    })
+    await start(
+      $,
+      on,
+      (argv) => {
+        if (String(argv[2]).endsWith("/work-board/bin/cloud-sessions.ts")) return { exitCode: 0, stdout: JSON.stringify({ sessions }), stderr: "" }
+        if (String(argv[2]).endsWith("/github.ts") && argv[3] === "url") return { exitCode: 0, stdout: "https://github.com/o/r\n", stderr: "" }
+        return { exitCode: 1, stdout: "", stderr: "없음" }
+      },
+      JSON.stringify({ items }),
+    )
+    const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
+    let opened
+    for (let i = 0; i < 50 && !opened; i++) opened = await ui.find({ type: "Link", text: "[PR #42]" })
+    expect(opened?.props.href).toBe("https://github.com/o/r/pull/42")
+    const shown = textOf((await ui.find({ type: "Box", key: "item-a" })) as Drawn)
+    expect(shown).toContain("[PR #42]  ·  기록 PR ")
+    for (const repo of paths) expect(shown).toContain("[PR #42 " + repo + "]")
+    await ui.press({ key: "check-a" })
+    expect(filled[0]).toContain("- PR: #42 / 기록 PR " + paths.map((repo) => "#42 (" + repo + ")").join(", "))
+    await ui.unmount()
+  })
+}
+
+test("흡수한 항목과 같은 id 가 다시 생기면 클라우드 작업을 새 항목에만 표시한다", async ($, on) => {
+  const sessions = [{ id: "impl", item: "old", title: "새 항목 작업", state: "running" }]
+  const items = [
+    { id: "combined", status: "wait", absorbed: ["old"], next: "1. 답 대기" },
+    { id: "old", status: "wait", next: "1. 구현" },
+  ]
+  await start(
+    $,
+    on,
+    (argv) => (String(argv[2]).endsWith("/work-board/bin/cloud-sessions.ts") ? { exitCode: 0, stdout: JSON.stringify({ sessions }), stderr: "" } : { exitCode: 1, stdout: "", stderr: "없음" }),
+    JSON.stringify({ items }),
+  )
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
+  let cloudBox
+  for (let i = 0; i < 50 && !cloudBox; i++) cloudBox = await ui.find({ type: "Box", key: "live-clouds" })
+  expect(cloudBox).toBeTruthy()
+  expect(textOf((await ui.find({ type: "Box", key: "section-doing" })) as Drawn)).toContain("새 항목 작업")
+  expect(textOf((await ui.find({ type: "Box", key: "section-wait" })) as Drawn)).toContain("combined")
+  expect(textOf((await ui.find({ type: "Box", key: "item-combined" })) as Drawn)).not.toContain("새 항목 작업")
+  await ui.unmount()
+})
+
 for (const [name, queue] of [
   ["큐를 쓰지 않는 저장소", JSON.stringify({ enabled: false, running: false, prs: {}, error: null })],
   ["머지 줄 출력을 읽지 못했을 때", null],

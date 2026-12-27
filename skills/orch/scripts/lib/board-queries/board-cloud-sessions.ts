@@ -1,6 +1,6 @@
 // 보드에 표시할 클라우드 작업을 읽는다. 파일만 읽고 gh 와 orca 를 부르지 않는다. 기록 형식은 lib/cloud/cloud-sessions.schema.ts, 읽고 쓰는 일과 상태 전이는 lib/cloud/records.ts, 대기 목록은 lib/launch/launch-queue.ts 가 소유한다.
 //
-// 출력: {"sessions": [{"id", "title", "state", "startedAt"(ISO), "url", "pr"}], "waits": [{"id", "title", "reason"}], "error": null | "<읽지 못한 이유>"}
+// 출력: {"sessions": [{"id", "item", "title", "state", "startedAt"(ISO), "url", "pr"}], "waits": [{"id", "title", "reason"}], "error": null | "<읽지 못한 이유>"}
 //     sessions 는 끝나지 않은 작업만 시작한 순서대로 넣는다. 지금 설정과 상관없이 낸다. 끈 뒤에도 도는 작업은 끝까지 보인다.
 //     waits 는 클라우드에서 시작하기를 기다리는 작업을 등록한 순서대로 넣는다. reason 은 기다리는 이유이고, 아직 확인하지 않았으면 null 이다.
 //     맥으로 되돌아온 작업은 넣지 않는다. 한쪽을 읽지 못해도 읽은 쪽은 낸다.
@@ -11,7 +11,7 @@ import { mainCheckout } from "../git.ts"
 import { launchWaits, type LaunchWait } from "../launch/launch-queue.ts"
 import { readSpecFrontmatter } from "../spec/spec-frontmatter.ts"
 
-export type BoardCloud = { id: string; title: string; state: CloudState; startedAt: string; url: string | null; pr: number | null }
+export type BoardCloud = { id: string; item: string | null; title: string; state: CloudState; startedAt: string; url: string | null; pr: number | null }
 export type BoardCloudWait = { id: string; title: string; reason: string | null }
 export type CloudView = { sessions: BoardCloud[]; waits: BoardCloudWait[]; error: string | null }
 
@@ -47,7 +47,7 @@ export function readBoardClouds(repo: string): CloudView {
     .filter((row) => waiting(row) && !records.some((record) => record.id === row.id))
     .sort((a, b) => a.registeredAt - b.registeredAt)
   return {
-    sessions: records.map(({ id, title, state, startedAt, url, pr }) => ({ id, title, state, startedAt: new Date(startedAt).toISOString(), url, pr })),
+    sessions: records.map(({ id, item, title, state, startedAt, url, pr }) => ({ id, item, title, state, startedAt: new Date(startedAt).toISOString(), url, pr })),
     waits: waits.map((row) => ({ id: row.id, title: titleOf(row), reason: row.prHold ?? row.cloudBlocked ?? null })),
     error: errors.length ? errors.join(" / ") : null,
   }
