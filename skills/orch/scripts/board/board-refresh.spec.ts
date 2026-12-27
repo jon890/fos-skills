@@ -5,6 +5,7 @@ import { mock, test } from "node:test"
 import { gitRepo, run, tmp } from "../../tests/helpers/board-sync-world.ts"
 import { withProbe } from "../lib/distribution/multi-mac-policy.ts"
 import { withOutside } from "../lib/github/outside.ts"
+import { withRunAsync } from "../lib/proc.ts"
 import { issueAssessment } from "../lib/board/issues.ts"
 import { publish, due, refreshStore } from "../lib/board/refresh-state.ts"
 import { parseState } from "../lib/board/refresh-state.schema.ts"
@@ -380,7 +381,14 @@ for (const scenario of ["조회 거절", "조회 중 항목 변경", "연결 이
 type Answer = (numbers: number[], query: string) => unknown
 
 // 회차마다 한 시간씩 시계를 옮긴다. limit 의 1% 가 한 회차에 쓸 수 있는 점수다
-async function rounds(file: string, limit: number, answers: Answer[], check: (round: number, result: Awaited<ReturnType<typeof refresh>>, asked: number[][]) => void) {
+async function rounds(
+  file: string,
+  limit: number,
+  answers: Answer[],
+  check: (round: number, result: Awaited<ReturnType<typeof refresh>>, asked: number[][]) => void,
+  // 업무 연결기의 CLI 를 대신한다
+  cli: Parameters<typeof withRunAsync>[0] = async () => assert.fail("업무 CLI 를 부르지 않는다"),
+) {
   mock.timers.enable({ apis: ["Date"], now: Date.now() })
   try {
     const result = await run([], {
@@ -396,9 +404,11 @@ async function rounds(file: string, limit: number, answers: Answer[], check: (ro
             if (!data) return { code: 1, stdout: "", stderr: "HTTP 502", timedOut: false }
             return { code: 0, stdout: JSON.stringify({ data: { ...data, rateLimit: { cost: 1 } } }), stderr: "", timedOut: false }
           }
-          const r = await withProbe(
-            () => ({ status: 0, stdout: "https://github.com/example/app.git" }),
-            () => withOutside({ refreshPage }, () => refresh(tmp, file, true, false, Date.now() + 30000)),
+          const r = await withRunAsync(cli, () =>
+            withProbe(
+              () => ({ status: 0, stdout: "https://github.com/example/app.git" }),
+              () => withOutside({ refreshPage }, () => refresh(tmp, file, true, false, Date.now() + 30000)),
+            ),
           )
           check(i + 1, r, asked)
           mock.timers.tick(i === 0 ? 10 * 24 * HOUR : HOUR)
@@ -631,4 +641,145 @@ test("Project 조회가 거절돼도 같은 회차의 PR 대조는 보드를 고
     assert.match(r.state.results[repo + "#2/project"].reason, /read:project/)
   })
   assert.deepEqual(interimDone(file), [true])
+})
+
+const taskUrl = (n: number) => "https://example.dooray.com/project/tasks/" + n
+const task = (n: number, status: string) => ({ id: "item-" + n, title: "일", status, details: ["1. 남은 일"], task: taskUrl(n) })
+
+function dooray(file: string, config: Record<string, unknown> = { adapter: "dooray", web_url: "https://example.dooray.com", project: "proj" }) {
+  writeFileSync(join(file, "..", "config.json"), JSON.stringify({ board: { task: config } }))
+}
+
+// 업무마다 workflowClass 를 답한다. 숫자는 dooray 의 종료 코드다. 부른 인자를 calls 에 남긴다
+const tasksRounds = (file: string, count: number, answer: (id: string) => string | number, check: Parameters<typeof rounds>[3], calls: string[][] = []) =>
+  rounds(
+    file,
+    5000,
+    Array.from({ length: count }, () => () => ({})),
+    check,
+    async (args) => {
+      calls.push(args.slice(3))
+      const found = answer(args.at(-1)!)
+      return typeof found === "number"
+        ? { code: found, timedOut: false, stdout: "", stderr: "실패" }
+        : { code: 0, timedOut: false, stdout: JSON.stringify({ id: "1", workflowClass: found, updatedAt: "v1" }), stderr: "" }
+    },
+  )
+
+test("주소만 아는 업무는 보드가 먼저 끝났든 업무가 먼저 끝났든 차이를 후보로 내고 보드는 고치지 않는다", async () => {
+  const file = setup([task(1, "done"), task(2, "doing"), task(3, "done"), task(4, "doing")])
+  dooray(file)
+  const before = readFileSync(file, "utf8")
+  const state = new Map([
+    ["1", "working"],
+    ["2", "closed"],
+    ["3", "closed"],
+    ["4", "working"],
+  ])
+  const calls: string[][] = []
+  await tasksRounds(
+    file,
+    1,
+    (id) => state.get(id)!,
+    (_, r) => {
+      assert.equal(r.error, undefined)
+      assert.deepEqual(
+        r.state.candidates.map((c) => [c.key, c.reason]),
+        [
+          ["task:dooray:1", "보드는 끝났지만 업무가 열려 있다, " + taskUrl(1)],
+          ["task:dooray:2", "업무는 끝났는데 보드 항목이 열려 있다: item-2, " + taskUrl(2)],
+        ],
+      )
+    },
+    calls,
+  )
+  assert.deepEqual(calls[0], ["get", "--id", "1"])
+  assert.equal(readFileSync(file, "utf8"), before)
+})
+
+test("업무 번호만 있는 항목은 프로젝트와 번호로 읽고 같은 업무의 항목이 하나라도 열려 있으면 끝났다고 보지 않는다", async () => {
+  const file = setup([
+    { id: "a", title: "일", status: "done", "task-ref": "7" },
+    { id: "b", title: "일", status: "doing", details: ["1. 남은 일"], "task-ref": "7" },
+  ])
+  dooray(file)
+  const calls: string[][] = []
+  await tasksRounds(
+    file,
+    1,
+    () => "working",
+    (_, r) => assert.deepEqual(r.state.candidates, []),
+    calls,
+  )
+  assert.deepEqual(calls, [["get", "proj", "7"]])
+})
+
+test("조회할 수 없는 연결은 조회 미지원으로 남기고 실패로 세지 않는다", async () => {
+  const file = setup([task(1, "done"), { id: "other", title: "일", status: "done", task: "https://tracker.example.com/9" }])
+  dooray(file, { adapter: "url-template", url: "https://tracker.example.com/{number}" })
+  await tasksRounds(
+    file,
+    1,
+    () => assert.fail("조회하지 않는다"),
+    (_, r) => {
+      assert.equal(r.error, undefined)
+      assert.deepEqual(
+        Object.values(r.state.tasks).map((t) => [t.status, t.reason]),
+        [
+          ["unsupported", "조회 미지원"],
+          ["unsupported", "조회 미지원"],
+        ],
+      )
+      assert.deepEqual(r.state.candidates, [])
+    },
+  )
+})
+
+test("연결기 로그인이 풀리면 업무만 미루고 GitHub 대조는 보드를 고친다", async () => {
+  const file = setup([interim(1), task(2, "done"), task(3, "done")])
+  dooray(file)
+  const calls: string[][] = []
+  await rounds(
+    file,
+    5000,
+    [(numbers) => Object.fromEntries(numbers.map((n, i) => ["r" + i, pr(n)]))],
+    (_, r) => {
+      assert.equal(r.error, undefined)
+      assert.deepEqual(
+        Object.values(r.state.tasks).map((t) => t.status),
+        ["deferred", "deferred"],
+      )
+      assert.match(r.state.tasks["task:dooray:3"].reason, /연결기를 쓸 수 없다/)
+      assert.deepEqual(r.state.candidates, [])
+    },
+    async (args) => {
+      calls.push(args)
+      return { code: 2, timedOut: false, stdout: "", stderr: "세션이 끝났다" }
+    },
+  )
+  assert.equal(calls.length, 1)
+  assert.equal(JSON.parse(readFileSync(file, "utf8")).items[0].details[1].done, true)
+})
+
+test("업무 하나가 없으면 그 업무만 실패로 남기고 회차 상한에 밀린 업무는 다음 회차에 먼저 읽는다", async () => {
+  const file = setup(Array.from({ length: 12 }, (_, i) => task(i + 1, "doing")))
+  dooray(file)
+  const calls: string[][] = []
+  await tasksRounds(
+    file,
+    2,
+    (id) => (id === "1" ? 44 : "closed"),
+    (round, r) => {
+      assert.equal(r.error, undefined)
+      assert.equal(calls.length, round * 10)
+      assert.equal(r.state.tasks["task:dooray:1"].status, "failed")
+      // 첫 회차에 밀린 업무는 결과가 없어 후보도 없다
+      assert.equal(r.state.tasks["task:dooray:12"].status, round === 1 ? "deferred" : "ok")
+    },
+    calls,
+  )
+  assert.deepEqual(
+    calls.slice(10, 12).map((c) => c.at(-1)),
+    ["11", "12"],
+  )
 })

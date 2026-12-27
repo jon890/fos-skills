@@ -11,6 +11,7 @@ import { boardPath } from "../lib/board/board-file.ts"
 import { issueAssessment, readIssues } from "../lib/board/issues.ts"
 import { consumeRequests, due, hash, publish, refreshStore, recipient, settled } from "../lib/board/refresh-state.ts"
 import { type Finding, type State } from "../lib/board/refresh-state.schema.ts"
+import { readTasks, taskFindings, taskTargets } from "../lib/board/task-refresh.ts"
 import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
 import { registeredRuns } from "../lib/coordinator/loop.ts"
 import type { Peer } from "../lib/distribution/handoff-records.ts"
@@ -21,6 +22,10 @@ import { boardHelp } from "../lib/help/board.ts"
 import { withRunDeadline } from "../lib/proc.ts"
 import { ownPrs } from "./board-activity.ts"
 import { audit, applyPlans, type AuditReader } from "./board-audit.ts"
+
+// 판정과 저장에 남겨 둘 시간과, GitHub 조회 뒤 외부 업무를 읽을 시간
+const JUDGE_MS = 5000
+const TASK_RESERVE_MS = 6000
 
 function reader(): AuditReader {
   return {
@@ -77,7 +82,7 @@ function collect(repo: string, file: string, slug: string, now: Date) {
   for (const [id, keys] of links) for (const key of keys) bindings.set(key, [...(bindings.get(key) ?? []), id])
   for (const [key, ids] of cards) bindings.set(key, ids)
   const revisions = new Map([...bindings].map(([key, ids]) => [key, hash([key, ids.sort()])]))
-  return { targets, links, cards, records, items, revisions }
+  return { targets, links, cards, records, items, local, revisions }
 }
 
 type Query = Parameters<typeof readBatch>[1]
@@ -243,7 +248,7 @@ function judge(repo: string, file: string, slug: string, now: Date, data: Return
     const snapshot = result.last
     if (target.repo === slug) {
       if (snapshot.kind === "branch") input.heads.set(target.branch!, snapshot.prs ?? null)
-      else input.refs.set(target.number!, { kind: snapshot.kind, state: snapshot.state, draft: !!snapshot.draft, head: snapshot.head ?? "" })
+      else if (snapshot.kind === "pr" || snapshot.kind === "issue") input.refs.set(target.number!, { kind: snapshot.kind, state: snapshot.state, draft: !!snapshot.draft, head: snapshot.head ?? "" })
     }
     if (snapshot.kind !== "issue" || snapshot.state !== "OPEN") continue
     const connected = data.items.filter((item) => issueKey(item.issue) === key)
@@ -302,7 +307,10 @@ export async function refresh(repo: string, file: string, auto: boolean, preview
     const save = () => {
       if (!preview) store.save(state)
     }
-    const budget = refreshBudget(repo, store.dir, deadline, () => {
+    const tasks = taskTargets(repo, data.local)
+    const external = [...tasks.targets.values()].some((t) => t.id)
+    // 판정할 시간과 외부 업무를 읽을 시간을 남긴다. 조회가 끝까지 시한을 쓰면 고치기 전에 부모가 중단한다
+    const budget = refreshBudget(repo, store.dir, deadline - JUDGE_MS - (external ? TASK_RESERVE_MS : 0), () => {
       if (auto) state.auto = Date.now()
       save()
     })
@@ -352,6 +360,14 @@ export async function refresh(repo: string, file: string, auto: boolean, preview
       found = assess()
     }
     postpone(found.todo.filter((f) => !read(f)))
+    if (auto && !data.targets.size) {
+      state.auto = Date.now()
+      save()
+    }
+    // GitHub 대조를 마친 뒤에 읽는다. 느린 연결기가 GitHub 대조를 늦추지 않는다
+    const taskRead = await readTasks(state.tasks, tasks, deadline - JUDGE_MS)
+    state.tasks = taskRead.results
+    save()
     const issues = readIssues(repo)
     if (Date.now() >= deadline || revision !== hash([readBoard(file), issues.items, issues.closures])) {
       const reason = "조회 중 보드 변경 또는 실행 시한"
@@ -360,9 +376,12 @@ export async function refresh(repo: string, file: string, auto: boolean, preview
       save()
       return { error: reason, stats: budget.stats }
     }
-    if (auto && !data.targets.size) state.auto = Date.now()
     const plans = found.plans.filter(read).map((p) => p.value)
-    const candidates = found.candidates.filter((c) => read(c) || settled(state, c.value, run)).map((c) => c.value)
+    const statuses = new Map(data.items.map((i) => [i.id, i]))
+    const candidates = [
+      ...found.candidates.filter((c) => read(c) || settled(state, c.value, run)).map((c) => c.value),
+      ...taskFindings(tasks, state.tasks, statuses).filter((c) => taskRead.fresh.has(c.key) || settled(state, c, run)),
+    ]
     if (preview) {
       state.candidates = candidates
       return { state, stats: budget.stats, applied: { fixes: plans.flatMap((p) => p.fixes), failed: [] }, error }
@@ -420,7 +439,7 @@ export async function main(argv: string[], auto = false): Promise<number> {
     else if (!auto) {
       console.log("BOARD-REFRESH", result.skipped ?? result.error ?? "후보 " + result.state?.candidates.length)
       for (const c of result.state?.candidates ?? []) console.log(c.key, c.reason)
-      for (const [key, r] of Object.entries(result.state?.results ?? {}))
+      for (const [key, r] of Object.entries({ ...result.state?.results, ...result.state?.tasks }))
         if (r.status !== "ok") console.log(key, r.reason, r.last?.state ?? "확인 전", r.at ? new Date(r.at).toLocaleString("ko-KR", { timeZone: "Asia/Seoul" }) : "")
     }
     return result.error || result.applied?.failed.length ? 1 : 0

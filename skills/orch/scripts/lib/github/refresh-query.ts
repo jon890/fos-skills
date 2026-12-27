@@ -3,7 +3,8 @@ import type { Page } from "./refresh-budget.ts"
 
 type Pr = { number: number; state: string; headRefName: string }
 export type Snapshot = {
-  kind: "issue" | "pr" | "branch" | "project"
+  // task 는 GitHub 가 아니라 업무 연결기에서 읽은 상태다
+  kind: "issue" | "pr" | "branch" | "project" | "task"
   state: string
   stamp: string
   draft?: boolean
