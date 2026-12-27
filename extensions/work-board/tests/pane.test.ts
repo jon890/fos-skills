@@ -1,5 +1,5 @@
 import { test, expect } from "claude-code/testing"
-import { START_PROMPT, DECIDE_PROMPT, NIGHT_PROMPT, WRAPUP_PROMPT, PR_LIMIT, checkPrompt, resumePrompt } from "../hooks/register.js"
+import { START_PROMPT, DECIDE_PROMPT, NIGHT_PROMPT, WRAPUP_PROMPT, PR_LIMIT } from "../hooks/register.js"
 
 const BOARD = JSON.stringify({
   updatedAt: "2026-10-22T10:00:00+09:00",
@@ -970,6 +970,7 @@ for (const [phase, state, pr] of [
       if (pr) {
         expect(shown.indexOf("[PR #42]")).toBeGreaterThan(-1)
         expect(shown.indexOf("[PR #42]")).toBeLessThan(shown.indexOf("[PR #9]"))
+        expect(filled[0]).toContain("- PR: #42 / 기록 PR #9")
       }
     } else {
       expect(shown).not.toContain("클라우드가 하는 중")
@@ -979,13 +980,33 @@ for (const [phase, state, pr] of [
   })
 }
 
-test("로컬 worker 목록을 읽었어도 클라우드 작업을 읽지 못하면 두 요청문에 확인하지 못했다고 적는다", () => {
-  const item = { id: "a", worktree: "wt-a" }
-  expect(checkPrompt(item, null, [], true, null)).toContain("- worker: 확인하지 못함")
-  expect(resumePrompt(item, null, [], true, { sessions: [], error: "기록 오류" })).toContain("- worker: 확인하지 못함")
-  expect(checkPrompt(item, null, [], true, { sessions: [{ id: "legacy", state: "running" }] })).toContain("- worker: 확인하지 못함")
-  expect(resumePrompt(item, null, [], true, { sessions: [], error: null })).toContain("- worker: 없음")
-})
+for (const [kind, view, expected] of [
+  ["조회 실패", null, "확인하지 못함"],
+  ["기록 오류", { sessions: [], error: "기록 오류" }, "확인하지 못함"],
+  ["항목 id 가 없는 옛 조회", { sessions: [{ id: "legacy", state: "running" }], error: null }, "확인하지 못함"],
+  ["빈 목록", { sessions: [], error: null }, "없음"],
+] as const) {
+  test(`로컬 worker 가 없을 때 클라우드 ${kind} 결과에 맞게 요청문에 적는다`, async ($, on) => {
+    const filled: string[] = []
+    on("prompt.fill", (_, e) => {
+      filled.push(e.text)
+      return { isFilled: true }
+    })
+    const ok = (value) => ({ exitCode: 0, stdout: JSON.stringify(value), stderr: "" })
+    await start($, on, (argv) => {
+      if (String(argv[2]).endsWith("/work-board/bin/cloud-sessions.ts")) return view ? ok(view) : { exitCode: 1, stdout: "", stderr: "없음" }
+      return liveWorkers(argv)
+    })
+    const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
+    let updated
+    for (let i = 0; i < 50 && !updated; i++) updated = await ui.find({ type: "Box", key: "live-workers" })
+    expect(updated).toBeTruthy()
+    for (const key of ["check-a", "check-c"]) await ui.press({ key })
+    expect(filled).toHaveLength(2)
+    for (const prompt of filled) expect(prompt).toContain("- worker: " + expected)
+    await ui.unmount()
+  })
+}
 
 test("다른 저장소의 기록 PR 과 클라우드가 연 PR 의 번호가 같아도 둘 다 보인다", async ($, on) => {
   const sessions = [{ id: "impl", item: "a", title: "클라우드 구현", state: "pr-open", pr: 42 }]
@@ -1005,6 +1026,28 @@ test("다른 저장소의 기록 PR 과 클라우드가 연 PR 의 번호가 같
   for (let i = 0; i < 50 && !opened; i++) opened = await ui.find({ type: "Link", text: "[PR #42]" })
   expect(opened?.props.href).toBe("https://github.com/o/r/pull/42")
   expect(textOf((await ui.find({ type: "Box", key: "item-a" })) as Drawn)).toContain("[PR #42]  ·  기록 PR [PR #42]")
+  await ui.unmount()
+})
+
+test("흡수한 항목과 같은 id 가 다시 생기면 클라우드 작업을 새 항목에만 표시한다", async ($, on) => {
+  const sessions = [{ id: "impl", item: "old", title: "새 항목 작업", state: "running" }]
+  const items = [
+    { id: "combined", status: "wait", absorbed: ["old"], next: "1. 답 대기" },
+    { id: "old", status: "wait", next: "1. 구현" },
+  ]
+  await start(
+    $,
+    on,
+    (argv) => (String(argv[2]).endsWith("/work-board/bin/cloud-sessions.ts") ? { exitCode: 0, stdout: JSON.stringify({ sessions }), stderr: "" } : { exitCode: 1, stdout: "", stderr: "없음" }),
+    JSON.stringify({ items }),
+  )
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
+  let cloudBox
+  for (let i = 0; i < 50 && !cloudBox; i++) cloudBox = await ui.find({ type: "Box", key: "live-clouds" })
+  expect(cloudBox).toBeTruthy()
+  expect(textOf((await ui.find({ type: "Box", key: "section-doing" })) as Drawn)).toContain("새 항목 작업")
+  expect(textOf((await ui.find({ type: "Box", key: "section-wait" })) as Drawn)).toContain("combined")
+  expect(textOf((await ui.find({ type: "Box", key: "item-combined" })) as Drawn)).not.toContain("새 항목 작업")
   await ui.unmount()
 })
 

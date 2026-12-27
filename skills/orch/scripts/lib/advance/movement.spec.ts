@@ -66,12 +66,13 @@ beforeEach(() => {
 })
 afterEach(() => rmSync(tmp, { recursive: true, force: true }))
 
-test("클라우드 작업의 시작과 PR 열림 동안 두 알림을 막고 작업이 끝나면 다시 판정한다", () => {
+test("클라우드 작업의 두 알림은 현재 연결된 항목에서만 막고 작업이 끝나면 다시 판정한다", () => {
   assert.equal(mem.run(["init", "-q"], { cwd: tmp }).code, 0)
   mkdirSync(join(tmp, ".orch"))
   const items = [
     { id: "direct", status: "doing", worktree: "wt-direct", details: [{ text: "1. 구현", done: false }] },
     { id: "combined", status: "doing", branch: "feat/example", absorbed: ["old"], details: [{ text: "1. 검증", done: false }] },
+    { id: "formerly-combined", status: "doing", worktree: "wt-former", absorbed: ["direct"], details: [{ text: "1. 문서", done: false }] },
   ]
   writeFileSync(join(tmp, ".orch", "board.json"), JSON.stringify({ items }))
   editCloudRecords(tmp, (rows) => {
@@ -82,28 +83,25 @@ test("클라우드 작업의 시작과 PR 열림 동안 두 알림을 막고 작
     }
   })
   const verdicts = () => collectBoardMovement(tmp, new Set(), ON, NOW, { branches: new Map(), idleLive: { paths: new Set(), dispatches: new Set() } })
-  assert.deepEqual(verdicts(), { stages: [], idleItems: [] })
+  const noticedIds = () => {
+    const got = verdicts()
+    return [got.stages.map((row) => row.id), got.idleItems?.map((row) => row.id)]
+  }
+  assert.deepEqual(noticedIds(), [["formerly-combined"], ["formerly-combined"]])
   for (const id of ["direct", "old"]) {
     updateCloudRecord(tmp, id, (row) => {
       row.state = "pr-open"
       row.pr = 42
     })
   }
-  assert.deepEqual(verdicts(), { stages: [], idleItems: [] })
+  assert.deepEqual(noticedIds(), [["formerly-combined"], ["formerly-combined"]])
   for (const id of ["direct", "old"]) {
     updateCloudRecord(tmp, id, (row) => {
       row.state = "ended"
     })
   }
-  const ended = verdicts()
-  assert.deepEqual(
-    ended.stages.map((row) => row.id),
-    ["direct", "combined"],
-  )
-  assert.deepEqual(
-    ended.idleItems?.map((row) => row.id),
-    ["direct", "combined"],
-  )
+  const all = ["direct", "combined", "formerly-combined"]
+  assert.deepEqual(noticedIds(), [all, all])
 })
 
 test("클라우드 기록을 읽지 못해도 단계 멈춤을 계속 판정하고 미배정 알림은 보류한다", () => {
