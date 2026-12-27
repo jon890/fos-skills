@@ -10,7 +10,7 @@
 //        잡은 뒤 상한과 끝낸 시각을 다시 본다
 //     2. 이미지 빌드가 돌면(lib/machine/docker-build.ts) DOCKER-CACHE-SKIP 을 남기고 끝낸 시각을 적지 않는다. 다음 느린 틱이 다시 본다
 //     3. 이 컴퓨터 안에서 이미 켜진 런타임만 고른다(targets). 런타임을 켜거나 context 를 바꾸지 않고, 이 맥 밖의 엔진에는 연결하지 않는다.
-//        모두 꺼져 있으면 로그도 시각도 남기지 않는다. 나중에 켜면 그날 본다. docker 를 부르지 못했거나 응답이 없어 꺼졌는지 모르는 것은 실패로 센다(unknownState)
+//        모두 꺼져 있으면 로그도 시각도 남기지 않는다. 나중에 켜면 그날 본다. docker 를 부르지 못했거나 응답이 없어 꺼졌는지 모르는 것은 실패로 센다(recheck)
 //     4. 런타임마다 크기를 보고 상한을 넘으면 줄인다(cutCache). 그 뒤 빈 공간을 돌려준다(returnSpace). 하나가 실패해도 다음 런타임을 이어서 한다
 //     5. 끝낸 시각을 적는다. 실패가 있으면 빌드 때문에 미룬 런타임이 있어도 적어 다음 날 다시 한다. 틱마다 다시 하면 몇십 분짜리 실패가 하루 종일 이어진다
 //
@@ -115,15 +115,14 @@ export function targets(runtimes: Runtime[]): (Runtime & { context: string })[] 
   return runtimes.filter((rt): rt is Runtime & { context: string } => rt.local && rt.state === "running" && rt.context !== null && isLocalEndpoint(rt.endpoint))
 }
 
-// 켜진 것으로 보이지 않는 로컬 런타임 가운데 꺼졌는지 확인하지 못한 것의 이유. detectRuntimes 는 시간 초과나 권한 오류도 꺼진 것으로 낸다.
-// 그대로 넘기면 줄이지 못하는 날이 이어져도 아무 기록이 없다
-function unknownState(runtimes: Runtime[], io: JobIo): string[] {
-  return runtimes.flatMap((rt) => {
-    if (!rt.local || rt.state === "running" || rt.context === null) return []
-    const done = io.docker(["--context", rt.context, "info"], INFO_MS)
-    if (!done.timedOut && (done.code === 0 || ENGINE_OFF.test(done.stderr))) return []
-    return [`${rt.label}: 켜져 있는지 확인하지 못했다: ${firstLine(done)}`]
-  })
+// 켜진 것으로 보이지 않는 로컬 런타임에 다시 묻는다. detectRuntimes 는 시간 초과나 권한 오류도 꺼진 것으로 내는데,
+// 그대로 넘기면 줄이지 못하는 날이 이어져도 아무 기록이 없다. 응답하면 켜진 것으로 고쳐 내고, 꺼졌는지 확인하지 못했으면 이유를 failures 에 넣는다
+function recheck(rt: Runtime, failures: string[], io: JobIo): Runtime {
+  if (!rt.local || rt.state === "running" || rt.context === null) return rt
+  const done = io.docker(["--context", rt.context, "info"], INFO_MS)
+  if (done.code === 0 && !done.timedOut) return { ...rt, state: "running" }
+  if (done.timedOut || !ENGINE_OFF.test(done.stderr)) failures.push(`${rt.label}: 켜져 있는지 확인하지 못했다: ${firstLine(done)}`)
+  return rt
 }
 
 // `docker system df --format '{{json .}}'` 의 Build Cache 줄 RECLAIMABLE(바이트). 읽지 못하면 null
@@ -272,9 +271,7 @@ async function work(io: JobIo): Promise<void> {
   let busy = false
   try {
     busy = io.building()
-    const runtimes = busy ? [] : findRuntimes(io)
-    const found = targets(runtimes)
-    failures.push(...unknownState(runtimes, io))
+    const found = busy ? [] : targets(findRuntimes(io).map((rt) => recheck(rt, failures, io)))
     if (!busy && found.length === 0 && failures.length === 0) return
     for (const rt of found) {
       const out = await shrinkRuntime(rt, Math.floor(limitGb * GB), io)

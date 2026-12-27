@@ -33,7 +33,7 @@ afterEach(() => {
 })
 
 // info 는 켜졌는지 물었을 때의 실패다
-type Engine = { endpoint: string; up?: boolean; info?: Partial<RunResult>; cache?: number | "broken"; help?: string; prune?: (args: string[]) => Partial<RunResult> | null; floor?: number }
+type Engine = { endpoint: string; up?: boolean; info?: () => Partial<RunResult>; cache?: number | "broken"; help?: string; prune?: (args: string[]) => Partial<RunResult> | null; floor?: number }
 type Setup = {
   limit?: unknown
   engines?: Record<string, Engine>
@@ -81,7 +81,7 @@ function machine(given: Setup | ((home: string) => Setup) = {}) {
     const rest = args.slice(2)
     if (!engine) return fail(`Failed to initialize: unable to resolve docker endpoint: context "${args[1]}": context not found: open /x/meta.json: no such file or directory`)
     if (engine.up === false) return fail(`Cannot connect to the Docker daemon at ${engine.endpoint}. Is the docker daemon running?`)
-    if (rest[0] === "info") return engine.info ?? ok()
+    if (rest[0] === "info") return engine.info?.() ?? ok()
     if (rest[0] === "system") {
       if (engine.cache === "broken") return ok("not json\n")
       const size = `${((engine.cache ?? 0) / GB).toFixed(2)}GB`
@@ -364,13 +364,22 @@ describe("대상", () => {
     ]
     for (const [info, line] of infos) {
       const m = machine((home) => ({
-        engines: { colima: { endpoint: sock(home), info, cache: 90 * GB }, orbstack: { endpoint: `unix://${home}/.orbstack/run/docker.sock`, cache: 30 * GB } },
+        engines: { colima: { endpoint: sock(home), info: () => info, cache: 90 * GB }, orbstack: { endpoint: `unix://${home}/.orbstack/run/docker.sock`, cache: 30 * GB } },
       }))
       const r = await m.go()
       assert.deepEqual(r.prunes, [expected("orbstack")])
       assert.match(r.lines.join("\n"), line)
       assert.equal(m.state().failed_days, 1)
     }
+  })
+
+  test("처음 물었을 때만 응답이 늦은 런타임은 다시 물어 그 자리에서 줄인다", async () => {
+    let asked = 0
+    const m = machine((home) => ({ engines: { colima: { endpoint: sock(home), cache: 30 * GB, info: () => (++asked === 1 ? { code: 124, timedOut: true } : {}) } } }))
+    const r = await m.go()
+    assert.equal(asked, 2)
+    assert.deepEqual(r.prunes, [expected("colima")])
+    assert.equal(m.state().failed_days, 0)
   })
 
   test("한 런타임이 실패해도 다음 런타임을 줄인다", async () => {
