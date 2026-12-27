@@ -224,9 +224,15 @@ function inputs(reader = createCoordinatorReader()): Array<number | null> {
 }
 
 test("Codex 명령 출력에 orca orchestration 이 있어도 코디네이터로 세지 않는다", () => {
-  const output = codexRow("response_item", { type: "function_call_output", output: CALL })
-  writeFileSync(join(codexDay(), "rollout-a.jsonl"), lines(codexMeta(), codexCall("cat README.md"), output, codexCount(1, 100, 0, 1)))
+  const outputs = ["function_call_output", "custom_tool_call_output", "local_shell_call_output"].map((type) => codexRow("response_item", { type, output: CALL }))
+  writeFileSync(join(codexDay(), "rollout-a.jsonl"), lines(codexMeta(), codexCall("cat README.md"), ...outputs, codexCount(1, 100, 0, 1)))
   assert.deepEqual(createCoordinatorReader().turns(checkout, T0, T0 + 3600_000), { reason: "기록 없음" })
+})
+
+test("Codex 로컬 셸 호출에서 orca orchestration 을 실행한 세션을 코디네이터로 센다", () => {
+  const call = codexRow("response_item", { type: "local_shell_call", action: { type: "exec", command: ["/bin/zsh", "-lc", CALL] } })
+  writeFileSync(join(codexDay(), "rollout-shell.jsonl"), lines(codexMeta(), call, codexCount(1, 100, 0, 1)))
+  assert.deepEqual(inputs(), [100])
 })
 
 test("Codex rollout 하나를 열 수 없어도 읽을 수 있는 세션의 토큰은 합산한다", { skip: process.getuid?.() === 0 }, () => {
@@ -257,7 +263,13 @@ test("Grok 사용량 파일을 읽지 못하면 다른 세션의 토큰과 누�
   rmSync(usage)
   const removed = reader.turns(checkout, T0, T0 + 3600_000)
   assert.ok("turns" in removed)
-  assert.deepEqual([sum(removed.turns), removed.sessions, removed.missing], [100, 1, 1])
+  assert.deepEqual([sum(removed.turns), removed.sessions, removed.missing], [100, 2, undefined])
+})
+
+test("Grok 사용량 파일이 아직 없으면 세션은 세고 읽기 누락은 표시하지 않는다", () => {
+  grokSession(CALL, 300)
+  rmSync(join(dir, "grok", "sessions", encodeURIComponent(checkout), "s1", "usage.json"))
+  assert.deepEqual(createCoordinatorReader().turns(checkout, T0, T0 + 3600_000), { turns: [], sessions: 1 })
 })
 
 test("Codex 누적값 일부가 줄었다가 회복하면 worker 판독기와 같은 토큰 수를 낸다", () => {

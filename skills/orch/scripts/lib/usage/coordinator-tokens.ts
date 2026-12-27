@@ -270,7 +270,9 @@ export function createCoordinatorReader() {
         if (row.type === "turn_context" && typeof row.payload?.model === "string") c.model = row.payload.model
         if (!c.coordinator && row.type === "response_item") {
           const call = row.payload
-          c.coordinator = (call?.type === "function_call" && callsMark(call.arguments)) || (call?.type === "custom_tool_call" && callsMark(call.input))
+          if (call?.type === "function_call") c.coordinator = callsMark(call.arguments)
+          else if (call?.type === "custom_tool_call") c.coordinator = callsMark(call.input)
+          else if (call?.type === "local_shell_call") c.coordinator = callsMark(call.action?.command)
         }
         const total = row.payload?.info?.total_token_usage
         const at = Date.parse(row.timestamp)
@@ -344,8 +346,10 @@ export function createCoordinatorReader() {
         try {
           return readUsage(file, parse)
         } catch (error) {
-          unread = true
-          unreadable()
+          if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+            unread = true
+            unreadable()
+          }
           throw error
         }
       })
