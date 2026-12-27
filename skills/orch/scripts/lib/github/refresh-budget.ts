@@ -15,6 +15,12 @@ export type Page = { data?: Record<string, unknown>; errors?: { path?: unknown[]
 
 export class Deferred extends Error {}
 
+// 다른 회차가 쓰는 중이라 부르지 못했다. 차례를 지키려면 가까운 틱에서 다시 시도해야 한다
+export class Busy extends Deferred {}
+
+// 자동 실행이 Busy 로 끝났음을 부모에게 알리는 종료 코드
+export const BUSY_EXIT = 75
+
 // 회차 잠금과 호출 잠금을 기다린 시간도 시한에 포함한다.
 export function lockBefore<T>(file: string, deadline: number, fn: () => T, clock = Date.now) {
   const ms = deadline - clock()
@@ -26,7 +32,7 @@ export function lockBefore<T>(file: string, deadline: number, fn: () => T, clock
       timer = setTimeout(wake, ms)
     },
     remove: () => clearTimeout(timer),
-    error: () => new Deferred("잠금 대기 시한"),
+    error: () => new Busy("잠금 대기 시한"),
   })
 }
 
@@ -67,7 +73,7 @@ export function refreshBudget(repo: string, id: string, deadline: number, begin:
         if (!started && !book.queue.some((e) => e.id === id)) book.queue.push({ id, at: now })
         if ((!started && book.queue[0].id !== id) || (book.last > 0 && now - book.last < 1000 && !started)) {
           save()
-          throw new Deferred("다른 저장소 차례")
+          throw new Busy("다른 저장소 차례")
         }
         if (!started) book.queue.shift()
         function call(q: string | null) {

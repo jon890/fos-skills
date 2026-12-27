@@ -3,6 +3,7 @@ import { existsSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { boardPath } from "../lib/board/board-file.ts"
 import { due, refreshStore } from "../lib/board/refresh-state.ts"
+import { BUSY_EXIT } from "../lib/github/refresh-budget.ts"
 import { RunDeadline, runAsync, withRunDeadline } from "../lib/proc.ts"
 
 function ready(repo: string) {
@@ -10,12 +11,23 @@ function ready(repo: string) {
   return existsSync(file) && due(refreshStore(file, repo).read(), Date.now())
 }
 
+const SOON = 15000
+// 첫 호출 전에 실패하면 시작 시각이 남지 않는다. 그런 실패를 틱마다 되풀이하지 않게 쉬는 시간이다
+const REST = 600000
+
 export function refreshWatcher(repo: string, log: (text: string) => void, check = ready) {
   let controller: AbortController | undefined
   let retry = 0
+  let reported = ""
   function tick(now = Date.now()) {
     if (controller || now < retry) return
-    retry = now + 15000
+    retry = now + SOON
+    // 같은 이유는 성공할 때까지 한 번만 적는다
+    const fail = (reason: string) => {
+      retry = now + REST
+      if (reason !== reported) log("BOARD-REFRESH " + reason)
+      reported = reason
+    }
     try {
       if (!check(repo)) return
       controller = new AbortController()
@@ -23,15 +35,17 @@ export function refreshWatcher(repo: string, log: (text: string) => void, check 
       const signal = controller.signal
       void withRunDeadline(performance.now() + 30000, () => runAsync(args, { cwd: repo, signal, group: true }))
         .then((result) => {
-          if (result.code !== 0 && !signal.aborted) log("BOARD-REFRESH " + (result.stderr.trim() || "새로 고침 보류"))
+          if (signal.aborted || result.code === BUSY_EXIT) return
+          if (result.code === 0) reported = ""
+          else fail(result.stderr.trim() || "새로 고침 보류")
         })
-        .catch((error) => log("BOARD-REFRESH " + (error instanceof RunDeadline ? "30초가 지나 중단했다" : error.message)))
+        .catch((error) => fail(error instanceof RunDeadline ? "30초가 지나 중단했다" : error.message))
         .finally(() => {
           controller = undefined
         })
     } catch (error) {
       controller = undefined
-      log("BOARD-REFRESH " + (error as Error).message)
+      fail((error as Error).message)
     }
   }
   return { tick, close: () => controller?.abort() }
