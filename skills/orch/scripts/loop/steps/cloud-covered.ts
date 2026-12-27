@@ -166,11 +166,11 @@ export async function trackCoveredClouds(ctx: StepContext, _state: StepState): P
     }
     const failed = (error: unknown) => [oneLine(error)]
     await inCoveredRepo(async (home) => {
-      const deliver: SendCloud = (kind, _pr, row, text, run) => {
+      const deliver: SendCloud = (kind, _pr, row, text, run, immediate) => {
         const body = row.codex
           ? `${withRepoName(`${row.id} Codex`, repo)}\n${text}`
           : `${withRepoName(`${row.id} ${row.title}`, repo)}\n${text}\n이 작업의 orch 명령에는 --repo ${shQuote(repo)} 를 붙인다. orch worker send 에는 붙이지 않고 메인 저장소에서 부른다`
-        home(() => sendNotice(kind, null, body, run, ctx.repo))
+        home(() => sendNotice(kind, null, body, run, ctx.repo, immediate))
       }
       if (!due(ctx, repo)) return home(() => settle([]))
       // 기록도 그 호스트의 표시 안에서 한다. 연결 실패는 오류 알림 대신 네트워크 알림 하나로 간다
