@@ -1,0 +1,3 @@
+- 상주 루프가 하루 한 번 Docker 빌드 캐시를 상한까지 줄이고 Colima 의 빈 공간을 맥으로 돌려줘요. 기본은 꺼짐이에요.
+- `orch config set machine.docker_cache_gb 20 --machine` 으로 켜요. 값은 상한(GB)이고 `false` 로 꺼요.
+- 이미지, 컨테이너, 볼륨과 최근에 쓴 캐시는 남겨요. 줄인 양은 묶음 알림 한 줄로 알려요.
