@@ -11,7 +11,7 @@ import { boardPath } from "../lib/board/board-file.ts"
 import { issueAssessment, readIssues } from "../lib/board/issues.ts"
 import { consumeRequests, due, hash, publish, refreshStore, recipient, settled } from "../lib/board/refresh-state.ts"
 import { type Finding, type State } from "../lib/board/refresh-state.schema.ts"
-import { readTasks, taskFindings, taskTargets } from "../lib/board/task-refresh.ts"
+import { readRecently, readTasks, taskFindings, taskTargets } from "../lib/board/task-refresh.ts"
 import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
 import { registeredRuns } from "../lib/coordinator/loop.ts"
 import type { Peer } from "../lib/distribution/handoff-records.ts"
@@ -325,10 +325,15 @@ export async function refresh(repo: string, file: string, auto: boolean, preview
     const statuses = new Map(data.items.map((i) => [i.id, i]))
     // 업무는 GitHub 장부 밖이라 GitHub 조회의 성패와 따로 읽는다. 이번에 읽었거나 이미 알린 차이만 낸다
     const readExternal = async () => {
-      const read = await readTasks(state.tasks, tasks, deadline - JUDGE_MS, auto)
+      const read = await readTasks(state.tasks, tasks, deadline - JUDGE_MS)
       state.tasks = read.results
       save()
       return taskFindings(tasks, state.tasks, statuses).filter((c) => read.fresh.has(c.key) || settled(state, c, run))
+    }
+    // 조회하는 사이 보드나 이슈 기록이 바뀌었거나 시한이 지났으면 판정을 쓰지 않는다
+    const outdated = () => {
+      const issues = readIssues(repo)
+      return Date.now() >= deadline || revision !== hash([readBoard(file), issues.items, issues.closures])
     }
     let error: string | undefined
     try {
@@ -336,12 +341,15 @@ export async function refresh(repo: string, file: string, auto: boolean, preview
     } catch (e) {
       // 예산이나 시한으로 끊겼으면 이번에 다 읽은 항목은 판정한다. 거절과 응답 오류는 회차를 그만둔다
       if (!(e instanceof Deferred) || !fresh.size) {
-        // 거절과 다른 저장소 차례가 아니면 업무는 읽는다. GitHub 의 후보와 보드는 그대로 둔다
-        if (external && !(e instanceof Refused) && !(e instanceof Busy)) {
+        // 거절과 다른 저장소 차례가 아니면 업무는 읽는다. GitHub 의 후보와 보드는 그대로 둔다.
+        // 방금 읽었으면 업무 후보도 그대로 둔다
+        if (external && !(e instanceof Refused) && !(e instanceof Busy) && !(auto && readRecently(state.tasks))) {
           const found = await readExternal()
-          const kept = state.candidates.filter((c) => !c.key.startsWith("task:"))
-          if (!preview) publish(state, found, run, save)
-          state.candidates = [...kept, ...found]
+          if (!outdated()) {
+            const kept = state.candidates.filter((c) => !c.key.startsWith("task:"))
+            if (!preview) publish(state, found, run, save)
+            state.candidates = [...kept, ...found]
+          }
         }
         state.finished = Date.now()
         save()
@@ -386,8 +394,7 @@ export async function refresh(repo: string, file: string, auto: boolean, preview
     }
     // GitHub 대조를 마친 뒤에 읽는다. 느린 연결기가 GitHub 대조를 늦추지 않는다
     const taskCandidates = await readExternal()
-    const issues = readIssues(repo)
-    if (Date.now() >= deadline || revision !== hash([readBoard(file), issues.items, issues.closures])) {
+    if (outdated()) {
       const reason = "조회 중 보드 변경 또는 실행 시한"
       postpone(found.todo)
       for (const k of state.pending) state.results[k] = { ...state.results[k], status: "deferred", reason }

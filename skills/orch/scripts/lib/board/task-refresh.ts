@@ -7,9 +7,10 @@ import { ConnectorDown, readTaskState, taskAdapter, taskIdentifier } from "./tas
 // 한 회차에 읽는 업무 수와 한 번의 시한. 넘는 업무는 오래전에 시도한 것부터 다음 회차에 읽는다
 export const TASK_LIMIT = 10
 export const TASK_TIMEOUT_MS = 5000
-// 자동 실행이 같은 업무를 다시 읽지 않는 시간. GitHub 조회가 막혀 10분마다 다시 도는 회차가 연결기를 몰아서 부르지 않게 한다.
-// 정상 회차는 한 시간 간격이라 그보다 조금 짧다
+// GitHub 조회를 시작하지 못한 자동 회차는 10분마다 다시 돈다. 그때 연결기를 몰아서 부르지 않는 시간이다. 정상 간격보다 조금 짧다
 const RECENT_MS = HOUR - 600000
+
+export const readRecently = (results: Record<string, Result>) => Object.values(results).some((result) => Date.now() - (result.tried ?? 0) < RECENT_MS)
 
 // id 가 null 이면 조회 미지원이다. link 는 사람에게 보일 주소나 업무 번호다
 export type TaskTarget = { id: string | null; link: string; items: string[] }
@@ -47,7 +48,7 @@ export function taskTargets(repo: string, local: Record<string, unknown>[], boar
   return { targets, error }
 }
 
-export async function readTasks(prior: Record<string, Result>, { targets, error }: TaskTargets, deadline: number, auto = false) {
+export async function readTasks(prior: Record<string, Result>, { targets, error }: TaskTargets, deadline: number) {
   const results: Record<string, Result> = {}
   const fresh = new Set<string>()
   const supported: string[] = []
@@ -61,8 +62,7 @@ export async function readTasks(prior: Record<string, Result>, { targets, error 
     }
   }
   let down: string | undefined
-  const waiting = supported.filter((key) => !auto || Date.now() - (results[key].tried ?? 0) >= RECENT_MS)
-  for (const key of waiting.sort((a, b) => (results[a].tried ?? 0) - (results[b].tried ?? 0)).slice(0, TASK_LIMIT)) {
+  for (const key of supported.sort((a, b) => (results[a].tried ?? 0) - (results[b].tried ?? 0)).slice(0, TASK_LIMIT)) {
     const result = results[key]
     const left = deadline - Date.now()
     if (down || left <= 0) {

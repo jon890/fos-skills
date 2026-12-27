@@ -423,22 +423,21 @@ async function rounds(
   }
 }
 
-// 시계를 직접 옮기며 회차를 하나씩 부른다. 한도 limit 의 1% 가 한 회차에 쓸 수 있는 점수다
-async function withMockedRounds(file: string, scenario: (round: (limit: number, cli: Parameters<typeof withRunAsync>[0]) => ReturnType<typeof refresh>) => Promise<void>) {
+// 시계를 직접 옮기며 회차를 하나씩 부른다. timeLeft 가 판정과 업무에 남길 시간보다 짧으면 GitHub 조회를 시작하지 못한다
+async function withMockedRounds(file: string, scenario: (round: (timeLeft: number, cli: Parameters<typeof withRunAsync>[0]) => ReturnType<typeof refresh>) => Promise<void>) {
   mock.timers.enable({ apis: ["Date"], now: Date.now() })
   try {
     const result = await run([], {
       env: { ORCH_MACHINE_DIR: tmp },
       command: async () => {
-        await scenario((limit, cli) => {
-          const refreshPage = () => ({ code: 0, stdout: JSON.stringify({ resources: { graphql: { limit, remaining: limit, reset: Date.now() / 1000 + 3600 } } }), stderr: "", timedOut: false })
-          return withRunAsync(cli, () =>
+        await scenario((timeLeft, cli) =>
+          withRunAsync(cli, () =>
             withProbe(
               () => ({ status: 0, stdout: "https://github.com/example/app.git" }),
-              () => withOutside({ refreshPage }, () => refresh(tmp, file, true, false, Date.now() + 30000)),
+              () => withOutside({ refreshPage: () => assert.fail("GitHub 를 부르지 않는다") }, () => refresh(tmp, file, true, false, Date.now() + timeLeft)),
             ),
-          )
-        })
+          ),
+        )
         return 0
       },
     })
@@ -694,25 +693,51 @@ test("공유 보드의 다른 저장소 항목이 같은 이슈와 업무를 열
   )
 })
 
-test("GitHub 조회가 첫 호출 전에 막혀도 업무는 읽어 차이를 내고 10분 뒤 자동 회차는 다시 부르지 않는다", async () => {
-  const file = setup([interim(1), task(2, "done")])
+test("GitHub 조회를 시작하지 못해도 업무 차이를 내고 10분 뒤에는 업무를 다시 부르지 않은 채 후보를 남긴다", async () => {
+  const items = [interim(1), task(2, "done")]
+  const file = setup(items)
   dooray(file)
   let calls = 0
   await withMockedRounds(file, async (round) => {
-    // 한도 100 의 1% 는 1점이라 첫 조회도 예약하지 못한다
-    const r = await round(100, async () => {
+    const r = await round(8000, async () => {
       calls++
       return { code: 0, timedOut: false, stdout: JSON.stringify({ workflowClass: "working" }), stderr: "" }
     })
-    assert.match(r.error!, /예산/)
+    assert.match(r.error!, /시한/)
     assert.deepEqual(
       r.state.candidates.map((c) => c.key),
       ["task:dooray:2"],
     )
     mock.timers.tick(600000)
-    await round(100, async () => assert.fail("한 시간 안에 다시 읽지 않는다"))
+    // 그 사이 보드가 바뀌어도 읽지 않은 업무의 후보를 지우지 않는다
+    writeFileSync(file, JSON.stringify({ items: [...items, { ...task(2, "doing"), id: "more" }] }))
+    const next = await round(8000, async () => assert.fail("방금 읽은 업무는 다시 부르지 않는다"))
+    assert.deepEqual(
+      next.state.candidates.map((c) => c.key),
+      ["task:dooray:2"],
+    )
   })
   assert.equal(calls, 1)
+})
+
+test("GitHub 조회가 실패한 회차에서 보드가 바뀌면 업무 후보를 저장하지 않는다", async () => {
+  const file = setup([interim(1), task(2, "done")])
+  dooray(file)
+  const changed: Answer = () => {
+    writeFileSync(file, JSON.stringify({ items: [interim(1), task(2, "doing")] }))
+    return null
+  }
+  await rounds(
+    file,
+    5000,
+    [changed],
+    (_, r) => {
+      assert.match(r.error!, /GitHub 응답/)
+      assert.deepEqual(r.state.candidates, [])
+      assert.equal(r.state.tasks["task:dooray:2"].status, "ok")
+    },
+    async () => ({ code: 0, timedOut: false, stdout: JSON.stringify({ workflowClass: "working" }), stderr: "" }),
+  )
 })
 
 const taskUrl = (n: number) => "https://example.dooray.com/project/tasks/" + n
