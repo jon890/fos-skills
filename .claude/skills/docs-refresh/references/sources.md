@@ -12,7 +12,7 @@
 | 자리 | 원본 | 대조 |
 | --- | --- | --- |
 | 절 이름과 순서 | 사용자가 정한 뼈대([`readability.md`](readability.md)) | 자동(`checkReadmeOutline`) |
-| 「스킬 목록」 표의 행 | `.claude-plugin/plugin.json` 의 `skills` | 자동(`checkSkillList`) |
+| 「스킬 목록」 표의 행 | `.claude-plugin/plugin.json` 의 `skills`. `extensions/orch-compat` 는 예전 이름 호출을 연결하는 호환 스킬이라 표에 없어도 된다 | 자동(`checkSkillList`) |
 | 「스킬 목록」 표의 「언제 쓰나」 | 각 스킬 `SKILL.md` 의 목표 줄과 `description` | 의미 |
 | 「설치와 갱신」 의 명령 | `.claude-plugin/marketplace.json`, `docs/features/repo/plugin-install/flow.md` 「설치」 | 의미 |
 | 「기여」 의 명령 | `docs/contributing.md` 「준비」, 「테스트」, 「PR」 | 의미 |
@@ -59,6 +59,8 @@
 | `extensions/work-board/README.md` 의 스크린샷 | 지금 보드 화면 | 의미. 화면이 바뀌었으면 다시 찍고 날짜를 고친다 |
 
 ## 자동 검사의 예외
+
+`checkSkillList` 는 `extensions/orch-compat` 를 「스킬 목록」의 필수 행에서 뺀다. 예전 `/fos-skills:orch` 호출을 foreman 으로 연결하는 호환 스킬이라 사용자에게 보일 목록에 넣지 않는다. 표에 있어도 남는 행으로 보지 않는다.
 
 `checkPaths` 는 아래를 경로 대조에서 뺀다. 이유는 `check-drift.ts` 의 주석에 있다.
 

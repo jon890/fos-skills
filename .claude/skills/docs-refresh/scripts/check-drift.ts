@@ -66,8 +66,12 @@ export function sectionTable(md: string, heading: string): { headingLine: number
 
 const codes = (cell: string): string[] => [...cell.matchAll(/`([^`]+)`/g)].map((m) => m[1])
 
+// 사용자에게 보일 「스킬 목록」에서 뺀다. plugin.json 에는 있어도 표의 필수 행이 아니다.
+// extensions/orch-compat 는 예전 `/fos-skills:orch` 호출을 foreman 으로 연결하는 호환 스킬이라 목록에 넣지 않는다.
+export const SKILL_LIST_HIDDEN = ["extensions/orch-compat"]
+
 // 1. 루트 README 「스킬 목록」 과 .claude-plugin/plugin.json 의 skills
-export function checkSkillList(readme: string, manifestSkills: string[]): Omit<Drift, "doc">[] {
+export function checkSkillList(readme: string, manifestSkills: string[], hidden: readonly string[] = SKILL_LIST_HIDDEN): Omit<Drift, "doc">[] {
   const table = sectionTable(readme, "스킬 목록")
   if (!table) return [{ line: 1, message: "「스킬 목록」 절이 없다" }]
   const listed = new Map<string, number>()
@@ -75,10 +79,17 @@ export function checkSkillList(readme: string, manifestSkills: string[]): Omit<D
     const m = row.cells[0]?.match(/\]\(([^)]+?)\/README\.md\)/)
     if (m) listed.set(m[1].replace(/^\.\//, ""), row.line)
   }
+  const hiddenSet = new Set(hidden.map((s) => s.replace(/^\.\//, "")))
   const declared = manifestSkills.map((s) => s.replace(/^\.\//, ""))
   const out: Omit<Drift, "doc">[] = []
-  for (const s of declared) if (!listed.has(s)) out.push({ line: table.headingLine, message: `스킬 목록 표에 ${s} 가 없다(plugin.json 의 skills 에 있다)` })
-  for (const [s, line] of listed) if (!declared.includes(s)) out.push({ line, message: `스킬 목록 표의 ${s} 가 plugin.json 의 skills 에 없다` })
+  for (const s of declared) {
+    if (hiddenSet.has(s)) continue
+    if (!listed.has(s)) out.push({ line: table.headingLine, message: `스킬 목록 표에 ${s} 가 없다(plugin.json 의 skills 에 있다)` })
+  }
+  for (const [s, line] of listed) {
+    if (hiddenSet.has(s)) continue
+    if (!declared.includes(s)) out.push({ line, message: `스킬 목록 표의 ${s} 가 plugin.json 의 skills 에 없다` })
+  }
   return out
 }
 

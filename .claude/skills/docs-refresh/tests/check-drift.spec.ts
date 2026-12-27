@@ -14,6 +14,7 @@ import {
   checkReadmeOutline,
   README_OUTLINE,
   checkSkillList,
+  SKILL_LIST_HIDDEN,
   pathBases,
   targetDocs,
   eventSpecs,
@@ -47,6 +48,20 @@ describe("스킬 목록", () => {
     )
     assert.match(out[0].message, /skills\/c/)
     assert.match(out[1].message, /skills\/b/)
+  })
+
+  test("호환 스킬은 목록에 없어도 되고, 있어도 어긋남으로 보지 않는다", () => {
+    const manifest = ["./skills/a", "./skills/b", "./extensions/orch-compat"]
+    assert.deepEqual(checkSkillList(readme, manifest), [])
+    const listed = `${readme}| [\`orch\`](extensions/orch-compat/README.md) | 예전 이름을 잇는다 |\n`
+    assert.deepEqual(checkSkillList(listed, manifest), [])
+    assert.deepEqual(SKILL_LIST_HIDDEN, ["extensions/orch-compat"])
+  })
+
+  test("숨긴 목록을 비우면 호환 스킬도 빠졌다고 알린다", () => {
+    const out = checkSkillList(readme, ["./skills/a", "./skills/b", "./extensions/orch-compat"], [])
+    assert.equal(out.length, 1)
+    assert.match(out[0].message, /extensions\/orch-compat/)
   })
 })
 
