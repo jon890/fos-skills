@@ -141,6 +141,7 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
     updateCloudRecord(repo, row.id, (entry) => {
       entry.notified[name] = true
       if (name === "ci") delete entry.ciDeferred
+      if (name === "handoff" && entry.codex && row.codex?.remote !== undefined) entry.codex.remote ??= row.codex.remote
     })
     return true
   }
@@ -597,9 +598,6 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
           if (!row.notified.handoff && c.remote === undefined) {
             const found = repoIdentity(repo) === c.slug ? remoteBranch(repo, row.branch) : null
             c.remote = found === null ? "미확인" : found ? "있음" : "없음"
-            updateCloudRecord(repo, row.id, (entry) => {
-              if (entry.codex && entry.codex.handoff === c.handoff && entry.codex.remote === undefined) entry.codex.remote = c.remote
-            })
           }
           if (!row.notified.handoff && !send(row, "handoff", "CLOUD-HANDOFF", `Codex ${c.handoff}. 원격 브랜치 ${c.remote}. 맥에서 확인한다`)) continue
           if (c.late && !row.notified.late) send(row, "late", "CLOUD-LATE", `인계 뒤 Codex 결과가 도착했다(${c.result}). PR은 만들지 않았다`)

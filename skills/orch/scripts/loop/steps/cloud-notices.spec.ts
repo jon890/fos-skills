@@ -3861,7 +3861,7 @@ for (const [scenario, stderr, expected, pushedBranch] of [
   ["지원하지 않는 추론 강도를 요청 전에 거절하면 맥 대기열로 한 번만 돌리고 알린다", "Error: Unsupported --effort level for --cloud. Try low, medium, or high.", "CLOUD-START-FAILED", false],
   ["실행 폴더를 신뢰하지 않아 요청 전에 거절하면 맥 대기열로 한 번만 돌리고 알린다", "Error: Not inside a trusted directory and --skip-git-repo-check was not specified.", "CLOUD-START-FAILED", false],
   [
-    "요청 결과를 모르는 gRPC 오류는 중복 실행을 막고 이미 올라온 브랜치를 한 번 알린다",
+    "요청 결과를 모르는 gRPC 오류는 중복 실행을 막고 알림 재시도 때 새로 올라온 브랜치를 한 번 알린다",
     "Error: thread/start failed: gRPC failed; request outcome may be unknown: RpcStatus { code: 3, .. }",
     "CLOUD-HANDOFF",
     true,
@@ -3872,7 +3872,6 @@ for (const [scenario, stderr, expected, pushedBranch] of [
   test("Codex가 " + scenario, async () => {
     const { repo, root, now } = world
     seed({ provider: "codex", base: "main", url: null, notified: {}, codex: { slug: "octo/app", start: HEADS[0] } })
-    if (pushedBranch) world.remoteBranches = [record().branch]
     const diagnostic = join(machineDir(), "cloud", "codex-start-errors", basename(codexDir(repo)) + ".log")
     mkdirSync(dirname(diagnostic), { recursive: true, mode: 0o700 })
     writeFileSync(diagnostic, "이전 작업의 오류\n", { mode: 0o600 })
@@ -3885,6 +3884,14 @@ for (const [scenario, stderr, expected, pushedBranch] of [
     child.stderr.end(stderr ? `${stderr}\n${detail}` : "")
     child.emit("close", 1)
     await running
+    if (pushedBranch) {
+      refuseSend = true
+      await run()
+      assert.deepEqual(kinds(), [])
+      assert.equal(record().codex!.remote, undefined)
+      world.remoteBranches = [record().branch]
+      refuseSend = false
+    }
     await run()
     assert.deepEqual(kinds(), [expected])
     for (let tick = 0; tick < 2; tick++) {
