@@ -507,7 +507,7 @@ async function relaunch(given: Args, t: Target, execute: typeof runAsync): Promi
       relay(pre)
       const modelRefusal = /^(?:거부:|REFUSED) (MODEL-(?:UNAVAILABLE|OUTDATED).*|EFFORT-UNAVAILABLE.*)$/m.exec(pre.stdout + "\n" + pre.stderr)
       if (modelRefusal) throw new Refused(modelRefusal[1])
-      if (/^USAGE-LIMIT /m.test(pre.stdout)) throw new Refused("사용 한도가 남은 제공자가 없다. 위 한도와 풀리는 시각을 사용자에게 알린다")
+      if (/^USAGE-LIMIT /m.test(pre.stdout)) throw new Refused("지금 띄울 수 있는 제공자가 없다. 위 한도 안내와 풀리는 시각을 사용자에게 알린다")
       throw new Refused(`launch-worker 의 띄우기 전 검사가 종료 코드 ${pre.code} 로 멈췄다. 위 거부를 고친 뒤 같은 명령을 다시 부른다`)
     }
   } catch (e) {

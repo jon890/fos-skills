@@ -638,8 +638,20 @@ describe("띄우기 전 확인", () => {
     state({ accounts: codexLooksFine(100) })
     const r = await relaunch([], [])
     assert.equal(r.code, 3, r.out)
-    assert.match(r.stdout, /^RELAUNCH-REFUSED 사용 한도가 남은 제공자가 없다\. .*사용자에게 알린다/m)
+    assert.match(r.stdout, /^RELAUNCH-REFUSED 지금 띄울 수 있는 제공자가 없다\. .*사용자에게 알린다/m)
     assert.match(r.stdout, /^USAGE-LIMIT 한도: gpt-6\.2-sol 실행 중 한도 소진/m)
+    assert.deepEqual(touched(orcaCalls()), [])
+  })
+
+  test("Codex 주간 상한에 걸려 다시 띄울 제공자가 없으면 실제 사용량과 상한을 알린다", async () => {
+    exhaustGrok()
+    state({ accounts: codexLooksFine(100) })
+    codexUsage(env.ORCH_SYSTEM_CODEX_HOME!, 80)
+    writeFileSync(env.ORCH_MACHINE_CONFIG!, JSON.stringify({ limits: { codex_weekly: 70 } }))
+    const r = await relaunch([], ["--agent", "codex", "--model", "gpt-6.2-sol", "--effort", "medium"])
+    assert.equal(r.code, 3, r.out)
+    assert.match(r.stdout, /^RELAUNCH-REFUSED 지금 띄울 수 있는 제공자가 없다\./m)
+    assert.match(r.stdout, /^USAGE-LIMIT 한도: gpt-6\.2-sol 주간 사용량 80% \(설정 상한 70%\), /m)
     assert.deepEqual(touched(orcaCalls()), [])
   })
 
