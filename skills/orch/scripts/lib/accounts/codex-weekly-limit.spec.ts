@@ -37,15 +37,23 @@ function prepare({
   state({
     next_ids: ["ctx_1"],
     dispatches: { ctx_1: shown("input_accepted") },
-    accounts: { codex: { activeAccountId: null, systemDefault: { providerAccountId: CREATOR } }, claude: claudeProfile(env.ORCA_CLAUDE_PROFILES!, claudeUsed) },
+    accounts: {
+      codex: { activeAccountId: null, systemDefault: { providerAccountId: CREATOR } },
+      claude: claudeAccount(claudeUsed),
+    },
   })
+}
+
+function claudeAccount(used: number) {
+  const account = claudeProfile(env.ORCA_CLAUDE_PROFILES!, used)
+  return { ...account, rateLimits: { ...account.rateLimits, fableWeekly: account.rateLimits.weekly } }
 }
 
 const started = () => lines("orca orchestration worker-start")[0] ?? ""
 
-function exhaustGrok(): void {
+function grokUsage(used: number): void {
   env.GROK_BIN = linkBin(tmp, "fake-grok", "")
-  command("fake-grok", () => result(0, JSON.stringify({ status: "ok", period: "weekly", usedPercent: 100, resetsAt: new Date(Date.now() + 3600_000).toISOString() })))
+  command("fake-grok", () => result(0, JSON.stringify({ status: "ok", period: "weekly", usedPercent: used, resetsAt: new Date(Date.now() + 3600_000).toISOString() })))
 }
 
 for (const { title, options, selection } of [
@@ -87,6 +95,16 @@ test("Codex 한도 기록이 없으면 알리고 Codex 로 띄운다", async () 
   assert.match(started(), /--agent codex /)
 })
 
+test("Claude 가 소진되고 등급이 낮은 Codex 후보도 주간 상한에 이르면 Grok 으로 띄운다", async () => {
+  prepare({ claudeUsed: 100 })
+  grokUsage(10)
+  writeFileSync(spec, CODEX_PICK.replace("gpt-6.2-sol", "gpt-6.3-astra").replace("impl-explore", "hard-design"))
+  const r = await launch(["--worktree", worktree], false)
+  assert.equal(r.code, 0, both(r))
+  assert.match(started(), /--agent grok --model grok-4\.7 --effort high/)
+  assert.match(r.stdout, /주간 사용량 80% \(설정 상한 70%\)/)
+})
+
 test("이 머신을 직접 골라도 Codex 주간 상한에 이르면 대체한다", async () => {
   prepare()
   writeFileSync(spec, CODEX_PICK)
@@ -99,7 +117,7 @@ test("이 머신을 직접 골라도 Codex 주간 상한에 이르면 대체한�
 test("환경 변수로 고른 원격 worker 는 이 머신의 Codex 상한으로 막지 않는다", async () => {
   gitRepo(worktree)
   prepare({ cap: null, claudeUsed: 100 })
-  exhaustGrok()
+  grokUsage(100)
   writeFileSync(spec, CODEX_PICK)
   const first = await launch(["--worktree", worktree], false)
   assert.equal(first.code, 0, both(first))
@@ -120,7 +138,7 @@ test("다시 띄우기 사전 검사에서 대체 후보가 모두 소진되면 
   assert.match(started(), /--agent codex /)
 
   writeFileSync(env.ORCH_MACHINE_CONFIG!, JSON.stringify({ limits: { codex_weekly: 70 } }))
-  exhaustGrok()
+  grokUsage(100)
   const r = await launch(["--repo", worktree, "--task", "task_1", "--preflight", "--", ...CODEX_ARGS], false)
   assert.equal(r.code, 1, both(r))
   assert.match(r.stdout, /^USAGE-LIMIT 한도: gpt-6\.2-sol 주간 사용량 80% \(설정 상한 70%\), /m, both(r))
