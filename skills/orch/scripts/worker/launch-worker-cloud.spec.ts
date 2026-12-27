@@ -604,17 +604,22 @@ test("루프가 맥에서 다시 띄우는 항목은 다른 항목이 클라우�
   assert.deepEqual([macStarts(), waits().find((row) => row.id === id)?.cloudFirst], [1, undefined], both(done))
 })
 
-test("맥에 여유가 있어도 Codex 설정을 켠 작은 고침은 원래 제공자와 함께 클라우드 대기열에 들어간다", async () => {
+function codexCloudOpen(used: number) {
   cloudOpen()
   mark("cloud: true", "worker: { agent: codex, model: gpt-6.2-sol, effort: low, row: small-fix, reason: 작은 변경, outside: 테스트용 모델 }")
   writeFileSync(join(tmp, ".orch/config.json"), JSON.stringify({ cloud: { enabled: true, codex: { enabled: true } } }))
   writeFileSync(env.ORCH_MACHINE_CONFIG!, JSON.stringify({ cloud: { codex: { repos: { "octo/app": { env: "fixture", account: "system-default" } } } } }))
   env.ORCH_SYSTEM_CODEX_HOME = join(tmp, "codex-home")
-  codexUsage(env.ORCH_SYSTEM_CODEX_HOME, 10)
+  env.ORCA_CODEX_ACCOUNTS = join(tmp, "codex-accounts")
+  codexUsage(join(env.ORCA_CODEX_ACCOUNTS, "local", "home"), used)
+  codexUsage(env.ORCH_SYSTEM_CODEX_HOME, 10, "fixture-cloud")
+  const list = accountList(join(tmp, "account"), { now: Date.now() })
   state({
     account_list: {
-      codex: { activeAccountId: null, systemDefault: { providerAccountId: CREATOR } },
+      ...list,
+      codex: { activeAccountId: "local", accounts: [{ id: "local", providerAccountId: CREATOR }], systemDefault: { providerAccountId: "fixture-cloud" } },
       rateLimits: {
+        ...list.rateLimits,
         codex: {
           status: "ok",
           updatedAt: Date.now(),
@@ -624,6 +629,22 @@ test("맥에 여유가 있어도 Codex 설정을 켠 작은 고침은 원래 제
       },
     },
   })
+}
+
+test("맥의 Codex 한도로 실행 담당을 바꾼 지시서는 Codex 클라우드에 다시 맡기지 않는다", async () => {
+  codexCloudOpen(100)
+  env.ORCH_CAPACITY_FORCE = "memory"
+  const done = await start()
+  assert.equal(done.code, 0, both(done))
+  assert.deepEqual(
+    waits().map((row) => [row.cloudFirst, row.cloud, row.cloudReturned]),
+    [[undefined, undefined, "맥 한도로 에이전트를 바꿨다"]],
+    both(done),
+  )
+})
+
+test("맥에 여유가 있어도 Codex 설정을 켠 작은 고침은 원래 제공자와 함께 클라우드 대기열에 들어간다", async () => {
+  codexCloudOpen(10)
   const done = await start()
   assert.equal(done.code, 0, both(done))
   assert.deepEqual(
