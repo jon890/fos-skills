@@ -8,7 +8,7 @@ import { beforeEach, describe } from "node:test"
 import { test } from "../../tests/helpers/repo-path-test.ts"
 import { branches, callIn, exists, calls, fx, git, gone, has, hook, idleShell, inWorld, lacks, runSweep, save, squashMerge, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
 import { orphanGit } from "../../tests/fixtures/orphan-git.ts"
-import { commitIn, plainTemp, plantRepo } from "../../tests/fixtures/temp-worktrees.ts"
+import { answerNotPushed, plainTemp } from "../../tests/fixtures/temp-worktrees.ts"
 import { COMPARE_MAX_FILES } from "../lib/cleanup/disposable.ts"
 import { loadEntries } from "../lib/cleanup/orphan-record.ts"
 import { stateFile } from "../lib/state-layout.ts"
@@ -72,22 +72,6 @@ describe("orch cleanup discard", () => {
     has(history, tip)
   })
 
-  test("자동 삭제만 보는 안쪽 저장소, 전용 ref, 브랜치 밖의 커밋은 확인값과 거부하는 조건을 바꾸지 않는다", async () => {
-    writeFileSync(join(fx.repo, ".git", "info", "exclude"), "dist/\n")
-    const path = worktree("inner", { commits: 0, push: false })
-    mkdirSync(join(path, "dist"))
-    const before = fingerprint((await discard(path)).out)
-    plantRepo(join(path, "dist", "mine"))
-    world.ownRefs.set(path, { "refs/worktree/keep": `${"a".repeat(40)} commit` })
-    git("-C", path, "checkout", "-q", "--detach")
-    commitIn(path)
-    git("-C", path, "checkout", "-q", "inner")
-    assert.equal(fingerprint((await discard(path)).out), before)
-    const done = await discard(path, "--confirm", before)
-    assert.equal(done.code, 0, done.out)
-    gone(path, done.out)
-  })
-
   test("미리 본 뒤 파일이 바뀌면 지우지 않는다", async () => {
     const path = leftover("changed")
     const { out } = await discard(path)
@@ -122,6 +106,7 @@ describe("orch cleanup discard", () => {
 
   test("브랜치 워크트리에서 멈춘 merge 가 치워 둔 파일을 보이고, 미리 본 뒤 멈췄거나 치워 둔 변경을 읽지 못하면 지우지 않는다", async () => {
     const path = worktree("merging", { commits: 0, push: false })
+    answerNotPushed()
     // autostash 는 부모가 HEAD 와 index 인 커밋이다. staged.txt 는 index 에만 있다
     const base = git("-C", path, "rev-parse", "HEAD")
     const made = (file: string) => {
@@ -276,7 +261,7 @@ describe("orch cleanup discard", () => {
       })
   }
 
-  test("멈춘 작업이 없으면 브랜치와 임시 워크트리의 확인값은 섞는 것이 전과 같다", async () => {
+  test("멈춘 작업이나 추가로 보일 저장소와 커밋이 없으면 브랜치와 임시 워크트리의 확인값은 전과 같다", async () => {
     const [branch, temp] = [clean("브랜치"), clean("임시")]
     const short = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 16)
     for (const { path, expected } of [

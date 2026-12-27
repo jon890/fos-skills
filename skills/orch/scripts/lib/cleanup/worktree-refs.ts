@@ -48,8 +48,12 @@ export function worktreeRefs(repo: string, path: string, missing: boolean): OwnR
   try {
     const at = gitPlace(repo, path, missing)
     if (at === null) return { ok: true, refs: [] }
-    const listed = git(at, ["for-each-ref", "--format=%(objectname) %(objecttype) %(refname)", ...OWN])
+    // Git 은 깨진 ref 를 건너뛰고도 0 으로 끝난다. 경고가 번역되지 않게 이 호출의 로캘만 고정한다.
+    const listed = git(at, ["for-each-ref", "--format=%(objectname) %(objecttype) %(refname)", ...OWN], { env: { LC_ALL: "C" } })
     if (listed.code !== 0) throw new Error(oneLine(listed.stderr) || `종료 코드 ${listed.code}`)
+    const warnings = listed.stderr.matchAll(/^warning: ignoring (?:broken ref|ref with broken name) (.+)$/gm)
+    const broken = [...warnings].find(([, name]) => OWN.some((prefix) => name.startsWith(prefix)))
+    if (broken) throw new Error(`Git 이 망가진 ref 를 건너뛰었다 (${broken[1]})`)
     const refs = listed.stdout
       .split("\n")
       .filter(Boolean)
