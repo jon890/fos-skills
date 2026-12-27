@@ -17,11 +17,18 @@ export type DispatchLink = {
   before: string
   // 새 dispatch id
   after: string
+  // 끝난 dispatch 에 지시서 없이 보낸 글이면 "message". 칸이 없으면 이어 띄우기이거나, 이 칸을 남기기 전의 기록이다
+  kind?: "message"
 }
 
 // 한 줄을 읽는다. 문자열이 아닌 칸은 빼고, 한쪽 dispatch 만 읽혀도 그것은 낸다. JSON 이 깨진 줄은 읽는 쪽이 건너뛴다
 export function parseDispatchLink(value: unknown): Partial<DispatchLink> {
   if (!isObject(value)) return {}
-  const { at, before, after } = value
-  return { ...(typeof at === "string" ? { at } : {}), ...(typeof before === "string" ? { before } : {}), ...(typeof after === "string" ? { after } : {}) }
+  const { at, before, after, kind } = value
+  return {
+    ...(typeof at === "string" ? { at } : {}),
+    ...(typeof before === "string" ? { before } : {}),
+    ...(typeof after === "string" ? { after } : {}),
+    ...(kind === "message" ? { kind } : {}),
+  }
 }

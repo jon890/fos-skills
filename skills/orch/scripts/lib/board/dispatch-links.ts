@@ -9,10 +9,10 @@ import { parseDispatchLink, type DispatchLink } from "./dispatch-links.schema.ts
 const FILE = "dispatch-links.jsonl"
 
 // 보드 줄이 있는지와 상관없이 남긴다. 임시 워크트리의 판정(lib/cleanup/temp-judge.ts)이 이 기록으로 이어 띄운 dispatch 를 찾는다.
-// 이미 같은 연결이 있거나 앞 dispatch 를 모르면 적지 않는다
-export function recordDispatchLink(repo: string, before: string, after: string): void {
+// 이미 같은 연결이 있거나 앞 dispatch 를 모르면 적지 않는다. kind 가 message 면 지시서 없이 보낸 글이다
+export function recordDispatchLink(repo: string, before: string, after: string, kind?: DispatchLink["kind"]): void {
   if (!before || !after || before === after || linksOf(savedText(stateFile(repo, FILE)) ?? "").links.some((link) => link.before === before && link.after === after)) return
-  const link: DispatchLink = { at: new Date().toISOString(), before, after }
+  const link: DispatchLink = { at: new Date().toISOString(), before, after, ...(kind === "message" ? { kind } : {}) }
   // 앞 쓰기가 줄 중간에서 끊겼어도 이 줄은 읽히게 줄바꿈으로 시작한다
   stateFile(repo, FILE).write((file) => appendFileSync(file, `\n${JSON.stringify(link)}\n`, "utf8"))
 }
@@ -23,10 +23,10 @@ const BROKEN_BEFORE = /"before":"([^"]*)"/
 
 // 기록의 연결과 손상된 줄. 손상된 줄(한쪽 dispatch 가 없는 줄 포함)은 앞 dispatch 만 내고, 그것도 읽지 못했으면 null 이다. 파일을 읽지 못하면 던진다.
 // 띄우기 이력과 함께 따라가는 worker/send-to-worker.ts 가 쓴다
-export function dispatchLinks(repo: string): { links: { before: string; after: string }[]; broken: (string | null)[] } {
+export function dispatchLinks(repo: string): { links: { before: string; after: string; kind?: "message" }[]; broken: (string | null)[] } {
   const { links, broken } = linksOf(savedText(stateFile(repo, FILE)) ?? "")
   return {
-    links: links.flatMap(({ before, after }) => (before === undefined || after === undefined ? [] : [{ before, after }])),
+    links: links.flatMap(({ before, after, kind }) => (before === undefined || after === undefined ? [] : [{ before, after, ...(kind === "message" ? { kind } : {}) }])),
     broken: [...broken.map((line) => BROKEN_BEFORE.exec(line)?.[1] ?? null), ...links.flatMap(({ before, after }) => (before === undefined || after === undefined ? [before ?? null] : []))],
   }
 }

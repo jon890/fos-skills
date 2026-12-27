@@ -797,10 +797,11 @@ function keepVerifier(from: string, dispatch: string, handle: string, repo: stri
   }
 }
 
-// 끝난 dispatch 에 보낸 글이 새 dispatch 를 만들었다. 검증을 맡았는지, 보드에 줄이 있는지와 상관없이 잇는다
+// 끝난 dispatch 에 보낸 글이 새 dispatch 를 만들었다. 검증을 맡았는지, 보드에 줄이 있는지와 상관없이 잇는다.
+// 종류를 message 로 남겨, 사용량 화면이 이 연결을 한도 멈춤의 앞 작업으로 삼지 않게 한다
 function linkFollowUp(repo: string, from: string, dispatch: string): void {
   try {
-    recordDispatchLink(repo, from, dispatch)
+    recordDispatchLink(repo, from, dispatch, "message")
   } catch (e) {
     err(`send-to-worker: 새 dispatch ${dispatch} 의 연결 기록을 남기지 못했다: ${oneLine((e as Error).message)}`)
   }

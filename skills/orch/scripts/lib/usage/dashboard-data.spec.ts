@@ -1153,6 +1153,36 @@ test("이력에 없는 실행은 같은 워크트리에서 아직 도는 작업�
   )
 })
 
+test("같은 worker 를 두 번 resume 하면 지금 도는 dispatch 가 진행 중 목록에 남는다", () => {
+  const origin = live("origin", NOW - 3 * HOUR, "claude", { work_id: "w-resume" })
+  write(b, "launch-history.jsonl", [origin])
+  rmSync(join(state(b), "launched-workers", "live1.json"))
+  const resumed = (dispatch: string, from: string) => ({ ...origin, dispatch, resumed: { from, session: "s", at: iso(NOW) } })
+  launched(resumed("resume-1", "origin"), NOW - 1000)
+  launched(resumed("resume-2", "resume-1"), NOW)
+  const ids = () =>
+    snapshot(ctx())
+      .readActiveRecords()
+      .map((row) => row.active.launch.dispatch)
+  assert.deepEqual(ids(), ["resume-2"])
+  rmSync(join(state(b), "launched-workers", "resume-1.json"))
+  assert.deepEqual(ids(), ["resume-2"])
+})
+
+test("메인이 넘긴 dispatch 를 resume 해도 지금 도는 dispatch 가 진행 중 목록에 남는다", () => {
+  const origin = live("origin", NOW - 3 * HOUR, "claude", { work_id: "w-main" })
+  write(b, "launch-history.jsonl", [origin])
+  rmSync(join(state(b), "launched-workers", "live1.json"))
+  launched({ ...origin, dispatch: "taken" }, NOW - 1000)
+  launched({ ...origin, dispatch: "resume-2", resumed: { from: "taken", session: "s", at: iso(NOW) } }, NOW)
+  assert.deepEqual(
+    snapshot(ctx())
+      .readActiveRecords()
+      .map((row) => row.active.launch.dispatch),
+    ["resume-2"],
+  )
+})
+
 test("브랜치를 모르는 실행은 다른 브랜치 이력을 진행 중 작업으로 삼지 않는다", () => {
   const other = live("other-branch", NOW - HOUR, "claude", { branch: "feat/other" })
   write(b, "launch-history.jsonl", [other])
@@ -1421,6 +1451,16 @@ test("후속 지시로 띄운 dispatch 가 한도에 걸려도 원래 작업을 
   write(a, "launch-history.jsonl", [{ dispatch: "d1-next", at: iso(at), worktree: a, terminal: "t", run: null, branch: "feat/task-1", title: null, row: null, retry_of: null }])
   write(a, "limit-stops.jsonl", [{ at: iso(at), dispatch: "d1-next", provider: "claude" }])
   write(a, "dispatch-links.jsonl", [{ at: iso(at), before: "d1", after: "d1-next" }])
+  assert.deepEqual(handoff().tasks, [])
+})
+
+test("지시서 없이 보낸 글의 연결만 있으면 한도 멈춤을 원래 작업으로 올리지 않는다", () => {
+  const at = weekStart(NOW) + 10 * HOUR
+  const stopped = record("test/alpha", 1, iso(at), {}, [run("d1", at - 2 * HOUR, opus, M(1_000_000), { opened_pr: true }), run("next", at - HOUR, sol, M(1_000_000))].reverse())
+  const c = onlyAlpha(stopped)
+  const handoff = () => diagnosisJson(snapshot(c), c, a, "this-week").patterns.find((p) => p.id === "limit-handoff")!
+  write(a, "limit-stops.jsonl", [{ at: iso(at), dispatch: "d1-note", provider: "claude" }])
+  write(a, "dispatch-links.jsonl", [{ at: iso(at), before: "d1", after: "d1-note", kind: "message" }])
   assert.deepEqual(handoff().tasks, [])
 })
 

@@ -6,7 +6,8 @@
 // 기간: this-week(로컬 월요일 0시부터), last-week, 4-weeks, all. 끝난 작업은 머지나 닫힌 시각으로 넣고 진행 중인 작업은 늘 넣는다.
 //     바로 앞 기간은 같은 길이의 앞 구간이고, all 이면 "앞 기간 없음" 이다.
 // 진행 중인 작업: state/launched-workers 가운데 completion 이 none 이 아닌 dispatch. 같은 dispatch 가 실측 기록에 있으면(정리 전 머지) 빼서 두 번 나오지 않는다.
-//     띄운 dispatch 가 이력에 없으면, 브랜치가 양쪽 다 있을 때만 아직 기록되지 않은 이력으로 묶는다. resumed.from 이 있으면 그 dispatch 의 이력을 쓴다.
+//     띄운 dispatch 가 이력에 없으면, 브랜치가 양쪽 다 있을 때만 아직 기록되지 않은 이력으로 묶는다.
+//     resumed.from 은 이력에 있는 dispatch 가 나올 때까지 띄우기 기록을 따라간다. 그래도 없으면 같은 워크트리와 브랜치로 묶는다.
 //     파일이 남아 있는 다른 dispatch 의 시각은 쓰지 않는다. 메인이 일을 넘겨받으면 dispatch 만 바뀐다.
 //     토큰은 띄운 때부터 지금까지 세션 판독한다(lib/usage/session-tokens.ts).
 // 빈 값은 {value: null, reason} 이다. 합계와 평균은 값이 있는 작업만으로 내고 빠진 수(missing)를 함께 낸다.
@@ -14,7 +15,7 @@
 // 로컬 테스트 기록은 작업 브랜치가 같고 시각이 첫 dispatch 와 끝 사이인 줄을 그 작업 몫으로 더한다.
 // 한도 멈춤 뒤 이어 받음: limit-stops 의 dispatch 가 작업에 있고 그 뒤 다른 후보 dispatch 가 있으면, 그 앞 dispatch 들의 비용이 더 든 비용이다.
 //     멈춘 dispatch 가 띄우기 이력에 없으면 dispatch-links 로 기록에 있는 앞 dispatch 를 찾는다. 이력에 있는 dispatch 는 후속 지시일 수 있어 찾지 않는다.
-//     이력을 못 읽으면 적힌 dispatch 만 남긴다.
+//     지시서 없이 보낸 글의 연결(kind 가 message)은 따라가지 않는다. 이력을 못 읽으면 적힌 dispatch 만 남긴다.
 // 모델 카드의 평균 비용: 그 모델이 쓴 비용의 합(다른 모델이 연 PR 의 몫 포함)을 그 모델이 연 PR 가운데 제 비용을 아는 수로 나눈다(스펙 DECISION5).
 //     카드 안 작업 줄의 비용은 PR 전체 비용이다.
 // 추천은 등록 저장소의 최초 배정과 종료 기록을 같은 시각으로 묶어 읽는다.
@@ -170,10 +171,11 @@ type RepoData = {
 }
 
 // limit-stops 가 띄우기 이력에 없는 dispatch 를 가리키면, 기록에 있는 앞 dispatch 를 찾는다.
-// 이력에 있는 dispatch 는 후속 지시일 수 있어 찾지 않는다. 링크나 이력을 못 읽으면 적힌 값만 남긴다
+// 이력에 있는 dispatch 는 후속 지시일 수 있어 찾지 않는다. 지시서 없이 보낸 글의 연결은 같은 작업이 아니므로 찾지 않는다.
+// 링크나 이력을 못 읽으면 적힌 값만 남긴다
 function withOriginDispatches(repo: string, records: RoutingRecord[], stops: Set<string>, history: LaunchHistory[] | null): Set<string> {
   if (!stops.size || !history) return stops
-  let links: { before: string; after: string }[]
+  let links: { before: string; after: string; kind?: "message" }[]
   try {
     links = dispatchLinks(repo).links
   } catch {
@@ -182,7 +184,10 @@ function withOriginDispatches(repo: string, records: RoutingRecord[], stops: Set
   const known = new Set(records.flatMap((r) => r.dispatches.map((d) => d.dispatch)))
   const launched = new Set(history.map((h) => h.dispatch))
   const prev = new Map<string, string>()
-  for (const { before, after } of links) if (!prev.has(after)) prev.set(after, before)
+  for (const { before, after, kind } of links) {
+    if (kind === "message" || prev.has(after)) continue
+    prev.set(after, before)
+  }
   const found: string[] = []
   for (const stop of stops) {
     if (launched.has(stop)) continue
@@ -200,12 +205,24 @@ function withOriginDispatches(repo: string, records: RoutingRecord[], stops: Set
   return stops
 }
 
-// 이력에 없는 실행의 기준 줄. resumed.from 이 있으면 그 줄이고, 없으면 같은 워크트리와 브랜치의 최근 줄이다.
-// 브랜치가 한쪽이라도 없으면 묶지 않는다. 파일이 남아 있는 다른 실행의 시각은 가져가지 않는다
-function historyAnchor(launch: Launch, history: LaunchHistory[], recorded: Set<string>, present: Set<string>): LaunchHistory | undefined {
+// 이력에 없는 실행의 기준 줄. resumed.from 은 이력 줄이 나올 때까지 띄우기 기록을 따라간다.
+// 그래도 없으면 같은 워크트리와 브랜치의 최근 줄이다. 브랜치가 한쪽이라도 없으면 묶지 않는다.
+// 파일이 남아 있는 다른 실행의 시각은 가져가지 않는다
+function historyAnchor(launch: Launch, history: LaunchHistory[], recorded: Set<string>, present: Set<string>, launches: Launch[]): LaunchHistory | undefined {
   const direct = history.find((h) => h.dispatch === launch.dispatch)
   if (direct) return direct
-  if (launch.resumed?.from) return history.find((h) => h.dispatch === launch.resumed?.from && !recorded.has(h.dispatch))
+  if (launch.resumed?.from) {
+    const byDispatch = new Map<string, Launch>()
+    for (const item of launches) if (!byDispatch.has(item.dispatch)) byDispatch.set(item.dispatch, item)
+    const seen = new Set<string>([launch.dispatch])
+    let from: string | undefined = launch.resumed.from
+    while (from && !seen.has(from)) {
+      seen.add(from)
+      const row = history.find((h) => h.dispatch === from && !recorded.has(h.dispatch))
+      if (row) return row
+      from = byDispatch.get(from)?.resumed?.from
+    }
+  }
   return history
     .filter(
       (h) =>
@@ -261,7 +278,7 @@ function loadRepo(repo: Repo): RepoData {
     const present = new Set(open.map((l) => l.dispatch))
     const rowsOf = history ?? []
     const active = open.flatMap((l) => {
-      const row = historyAnchor(l, rowsOf, recorded, present)
+      const row = historyAnchor(l, rowsOf, recorded, present, launches)
       if (!row) return []
       const rows = rowsOf.filter((h) => h.worktree === l.worktree && Date.parse(h.at) <= Date.parse(row.at) && !recorded.has(h.dispatch) && !!l.branch && !!h.branch && h.branch === l.branch)
       return [{ launch: l, rows: rows.length ? rows : [row], at: row.at }]

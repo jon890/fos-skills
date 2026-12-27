@@ -7,7 +7,7 @@ import { afterEach, beforeEach } from "node:test"
 import { test } from "../../../tests/helpers/repo-path-test.ts"
 import { stateFile } from "../state-layout.ts"
 import { relinkBoard } from "./board-relink.ts"
-import { followDispatch, recordDispatchLink } from "./dispatch-links.ts"
+import { dispatchLinks, followDispatch, recordDispatchLink } from "./dispatch-links.ts"
 
 let repo: string
 beforeEach(() => {
@@ -31,6 +31,15 @@ test("여러 번 이어 띄웠으면 마지막 것까지 따라가고, 관계없
   recordDispatchLink(repo, "ctx_b", "ctx_c")
   assert.deepEqual(followDispatch(repo, "ctx_a"), ["ctx_a", "ctx_b", "ctx_c"])
   assert.deepEqual(followDispatch(repo, "ctx_c"), ["ctx_c"])
+})
+
+test("끝난 dispatch 에 보낸 글은 연결 종류를 남기고 이어 띄운 기록은 종류를 남기지 않는다", () => {
+  recordDispatchLink(repo, "ctx_a", "ctx_b", "message")
+  recordDispatchLink(repo, "ctx_b", "ctx_c")
+  assert.deepEqual(dispatchLinks(repo).links, [
+    { before: "ctx_a", after: "ctx_b", kind: "message" },
+    { before: "ctx_b", after: "ctx_c" },
+  ])
 })
 
 test("같은 연결은 한 번만 적고, 앞 dispatch 를 모르거나 같은 dispatch 면 적지 않는다", () => {
