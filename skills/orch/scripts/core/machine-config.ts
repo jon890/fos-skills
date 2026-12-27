@@ -89,7 +89,14 @@ export function machineSectionProblems(raw: unknown, section: string): string[] 
           (value.max !== undefined && (!Number.isSafeInteger(value.max) || Number(value.max) < 1)) ||
           !isObject(value.repos) ||
           Object.entries(value.repos).some(
-            ([slug, v]) => !/^[-.\w]+\/[-.\w]+$/.test(slug) || !isObject(v) || Object.keys(v).length !== 2 || ![v.env, v.account].every((x) => typeof x === "string" && /^[\w-]+$/.test(x)),
+            ([slug, v]) =>
+              !/^[-.\w]+\/[-.\w]+$/.test(slug) ||
+              !isObject(v) ||
+              Object.keys(v).length !== 2 ||
+              typeof v.env !== "string" ||
+              !/^[\w-]+(?:~[\w-]+)?$/.test(v.env) ||
+              typeof v.account !== "string" ||
+              !/^[\w-]+$/.test(v.account),
           )
         )
           found.push("cloud.codex: 양의 정수 max와 repos의 저장소별 env, account를 확인한다")

@@ -101,8 +101,8 @@ export async function consumeCodex(job: CodexJob, lines: AsyncIterable<string>, 
   })
 }
 
-export async function executeCodex(job: CodexJob) {
-  const args = [
+export function codexArgs(job: CodexJob) {
+  return [
     "exec",
     "--cloud",
     "--env",
@@ -112,11 +112,14 @@ export async function executeCodex(job: CodexJob) {
     ...(job.effort ? ["-c", "model_reasoning_effort=" + JSON.stringify(job.effort)] : []),
     job.prompt,
   ]
+}
+
+export async function executeCodex(job: CodexJob) {
   const failed = () =>
     updateCloudRecord(job.repo, job.id, (row) => {
       if (row.state === "running" || row.state === "starting") failCloud(row, "Codex 실행 파일을 시작하지 못했다", Date.now())
     })
-  const start = () => spawn("codex", args, { cwd: job.repo, env: { ...process.env, CODEX_HOME: job.home }, stdio: ["ignore", "pipe", "ignore"] })
+  const start = () => spawn("codex", codexArgs(job), { cwd: job.repo, env: { ...process.env, CODEX_HOME: job.home }, stdio: ["ignore", "pipe", "ignore"] })
   let child: ReturnType<typeof start>
   try {
     child = start()

@@ -1,4 +1,6 @@
 // 시작하는 도중 다른 쪽이 기록을 바꿔도 두 번 시작하지 않는지 본다. 틱 전체의 순서와 중단 복구는 loop/steps/launch-queue-cloud.spec.ts 가 본다.
+import { machineProblems } from "../../core/machine-config.ts"
+import { codexArgs } from "./codex-run.ts"
 import assert from "node:assert/strict"
 import { mkdirSync, readFileSync, renameSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
@@ -757,10 +759,19 @@ test("받아서 끝낸 인계 기록만 있는 기능은 넘긴 것으로 보지
   assert.deepEqual([started, waiting()], [1, []], launchWaits(world.repo)[0]?.cloudBlocked)
 })
 
-test("표시한 작은 고침은 원격 기준에서 Codex로 한 번만 요청하고 연결이 끊겨도 맥에서 다시 시작하지 않는다", async () => {
+const fixtureEnv = "00000000-0000-0000-0000-000000000000~asenvcfg_fixture"
+
+test("Codex 맥 설정은 환경 값 가운데 물결표만 허용하고 계정과 잘못된 환경 값은 거부한다", () => {
+  const problems = (env: string, account = "system-default") => machineProblems({ cloud: { codex: { repos: { "octo/app": { env, account } } } } })
+  assert.deepEqual(problems(fixtureEnv), [])
+  assert.ok(problems(fixtureEnv, "a~b").length)
+  for (const env of ["a b", "a/b", "a'b", 'a"b', "~b", "a~", "a~b~c"]) assert.ok(problems(env).length, env)
+})
+
+test("작은 고침에서 물결표가 든 환경 값을 Codex 실행 인자에 그대로 전하고 연결이 끊겨도 다시 시작하지 않는다", async () => {
   const { repo, now } = world
   world.config({ cloud: { enabled: true, codex: { enabled: true } } })
-  world.machine({ cloud: { codex: { repos: { "octo/app": { env: "fixture", account: "system-default" } } } } })
+  world.machine({ cloud: { codex: { repos: { "octo/app": { env: fixtureEnv, account: "system-default" } } } } })
   process.env.ORCH_SYSTEM_CODEX_HOME = world.root
   world.accounts = {
     codex: { activeAccountId: null, systemDefault: { providerAccountId: "sample" } },
@@ -798,6 +809,7 @@ test("표시한 작은 고침은 원격 기준에서 Codex로 한 번만 요청�
   assert.deepEqual(replayed, [])
   assert.equal(jobs.length, 1, JSON.stringify(launchWaits(repo)))
   assert.ok(jobs[0].prompt.includes(sha))
+  assert.deepEqual(codexArgs(jobs[0]).slice(0, 5), ["exec", "--cloud", "--env", fixtureEnv, "--json"])
   assert.equal(record().provider, "codex")
   assert.equal(record().state, "running")
   assert.equal(started, 0)
