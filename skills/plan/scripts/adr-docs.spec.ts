@@ -1001,6 +1001,24 @@ test("주석만 있는 줄은 대체 항목을 끊지 않아 같은 문장을 �
   assert.match(moved, /--> \[ADR-002\]\(\.\.\/002-b\.md\)/)
 })
 
+test("주석 안의 목록 표시와 제목은 대체 항목을 끊지 않아 같은 문장을 거듭 넣지 않는다", () => {
+  const bodies = [
+    "- **대체된 부분**: <!--\n- 숨김 --> [ADR-002](002-b.md)\n",
+    "- **대체된 부분**: <!--\n# 제목 --> [ADR-002](002-b.md)\n",
+    "- **대체된 부분**: <!--\n- 숨김\n  --> [ADR-002](002-b.md)\n",
+    "- **대체된 부분**: <!--\n숨긴 줄\n-->[ADR-002](002-b.md)\n",
+  ]
+  for (const extra of bodies) {
+    const root = repo({ [OLD]: adr("ADR-001", "가", extra), [NEXT]: next })
+    const r = replace(root)
+    assert.equal(r.code, 0, r.out.join("\n") + r.err + extra)
+    const moved = read(join(root, MOVED))
+    assert.equal(moved.split("**대체된 부분**").length - 1, 1, moved)
+    assert.match(moved, /\[ADR-002\]\(\.\.\/002-b\.md\)/, extra)
+    assert.doesNotMatch(moved, /가 이 결정을 대체한다/, extra)
+  }
+})
+
 test("정의가 없는 참조로 감싼 인라인 링크도 들어오는 링크다", () => {
   const root = repo({
     "docs/README.md": "[목록](other.md)\n",

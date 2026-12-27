@@ -1906,11 +1906,47 @@ function setSuperseded(text: string): { text: string; line: number | null; chang
   return { text: joinLines(lines, endings), line: insertAt + 1, changed: true }
 }
 
+// 주석 밖에 남은 글. 코드 블록 줄은 이미 비워 그 안의 `-->` 가 주석을 닫지 않는다. 주석만 있는 줄은 빈 줄로 두지 않는다.
+function commentEdges(lines: string[]): { outside: string; commentOnly: boolean }[] {
+  const lastEnd = lines.findLastIndex((line) => line.includes("-->"))
+  let inComment = false
+  return lines.map((line, index) => {
+    let out = ""
+    let commented = inComment
+    let at = 0
+    while (at < line.length) {
+      if (inComment) {
+        const end = line.indexOf("-->", at)
+        if (end < 0) break
+        inComment = false
+        at = end + 3
+        continue
+      }
+      const ticks = /^`+/.exec(line.slice(at))?.[0]
+      if (ticks) {
+        const close = [...line.slice(at + ticks.length).matchAll(/`+/g)].find(([run]) => run === ticks)
+        const span = close ? line.slice(at, at + ticks.length + close.index + ticks.length) : ticks
+        out += line.slice(at, at + span.length)
+        at += span.length
+        continue
+      }
+      if (line.startsWith("<!--", at) && (line.includes("-->", at + 4) || index < lastEnd)) {
+        inComment = commented = true
+        at += 4
+        continue
+      }
+      out += line[at++]
+    }
+    return { outside: out, commentOnly: commented && out.trim() === "" }
+  })
+}
+
 function markerPointsAt(text: string, fromFile: string, targetPath: string): boolean {
   const { lines } = splitLines(text)
   const hidden = hiddenFlags(lines)
-  // 항목이 끝났는지는 주석을 빼기 전의 줄로 본다. 주석만 있는 줄을 빈 줄로 보지 않는다.
+  // 링크는 주석을 빼기 전의 줄에서 찾는다. 주석만 있는 줄을 빈 줄로 두면 `-->[ADR]` 처럼 붙여 쓴 링크를 놓친다.
   const shown = maskedLines(lines, hidden)
+  const edges = commentEdges(shown)
   let inReplaced = false
   let found = false
   const buf: string[] = []
@@ -1931,9 +1967,11 @@ function markerPointsAt(text: string, fromFile: string, targetPath: string): boo
       continue
     }
     const line = shown[i] ?? ""
-    if (REPLACED_PART.test(line)) inReplaced = true
-    else if (line.startsWith("- ") || /^#{1,6}\s/.test(line)) inReplaced = false
-    else if (i > 0 && (shown[i - 1] ?? "").trim() === "" && /^\S/.test(line)) inReplaced = false
+    const edge = edges[i]?.outside ?? ""
+    // `- ` 와 `# ` 로 항목을 끊는 검사는 주석 밖에 남은 글만 본다. 주석 안의 목록 표시와 제목은 항목을 잇는다.
+    if (REPLACED_PART.test(edge)) inReplaced = true
+    else if (edge.startsWith("- ") || /^#{1,6}\s/.test(edge)) inReplaced = false
+    else if (i > 0 && (shown[i - 1] ?? "").trim() === "" && /^\S/.test(edge)) inReplaced = false
     if (!inReplaced || line.trim() === "") {
       flush()
       continue
