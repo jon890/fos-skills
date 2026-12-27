@@ -2,10 +2,11 @@ import assert from "node:assert/strict"
 import { mkdirSync } from "node:fs"
 import { join } from "node:path"
 import { beforeEach, describe } from "node:test"
-import { callIn, exists, fx, git, save, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
+import { callIn, exists, fx, git, inWorld, runSweep, save, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
 import { orphanGit } from "../../tests/fixtures/orphan-git.ts"
-import { answerNotPushed, commitIn, plainTemp, plantRepo, recordTemp } from "../../tests/fixtures/temp-worktrees.ts"
+import { ageOrphans, answerNotPushed, commitIn, plainTemp, plantRepo, recordTemp } from "../../tests/fixtures/temp-worktrees.ts"
 import { test } from "../../tests/helpers/repo-path-test.ts"
+import { loadEntries } from "../lib/cleanup/orphan-record.ts"
 import { dedicatedFolder } from "../lib/cleanup/orphan-repos.ts"
 
 const SCRIPT = join(import.meta.dirname, "discard.ts")
@@ -40,6 +41,14 @@ function commitWithoutCheckout(path: string, title: string): string {
   const head = git("-C", path, "rev-parse", "HEAD")
   const tree = git("-C", path, "rev-parse", "HEAD^{tree}")
   return git("-C", path, "commit-tree", tree, "-p", head, "-m", title)
+}
+
+function warnWhileReadingRefs(stderr: string): void {
+  const run = fx.git.run.bind(fx.git)
+  fx.git.run = (args, call) => {
+    const result = run(args, call)
+    return args.includes("refs/worktree/") ? { ...result, stderr } : result
+  }
 }
 
 const cases = [
@@ -119,6 +128,41 @@ describe("버리기 전에 사라지는 작업을 확인한다", () => {
     assert.equal(done.code, 1, done.out)
     assert.match(done.out, /내용이 바뀌었다/)
     exists(path, done.out)
+  })
+
+  test("Git 이 망가진 전용 ref 를 건너뛰었다고 경고하면 확인값을 주지 않는다", async () => {
+    const path = trackedFolder()
+    const before = await discard(path)
+    warnWhileReadingRefs("warning: ignoring broken ref refs/worktree/bad\n")
+    for (const args of [[], ["--confirm", confirmation(before.out)]]) {
+      const done = await discard(path, ...args)
+      assert.equal(done.code, 1, done.out)
+      assert.match(done.out, /워크트리 전용 ref 를 읽지 못했다.*refs\/worktree\/bad/)
+      assert.doesNotMatch(done.out, /--confirm [0-9a-f]{16}/)
+      exists(path, done.out)
+    }
+  })
+
+  test("자동 정리는 Git 이 이름이 깨진 전용 ref 를 건너뛰었다고 경고하면 워크트리를 남긴다", async () => {
+    const path = worktree(BRANCH, { commits: 0, push: false })
+    await runSweep(["--orphans", "--apply"])
+    ageOrphans()
+    warnWhileReadingRefs("warning: ignoring ref with broken name refs/worktree/bad name\n")
+    const out = await runSweep(["--orphans", "--apply"])
+    exists(path, out)
+    const entry = inWorld(() => loadEntries(fx.repo)[path])
+    assert.equal(entry.verdict, "keep", out)
+    assert.match(entry.reasons.join("\n"), /워크트리 전용 ref 를 읽지 못했다.*refs\/worktree\/bad name/)
+  })
+
+  test("정상 전용 ref 를 읽을 때 관련 없는 경고가 나오면 미리 보기와 확인값을 낸다", async () => {
+    const path = trackedFolder()
+    const expected = cases[1].add(path)
+    warnWhileReadingRefs("warning: unrelated warning\nwarning: ignoring broken ref refs/heads/other\n")
+    const preview = await discard(path)
+    assert.equal(preview.code, 0, preview.out)
+    assert.match(preview.out, expected)
+    confirmation(preview.out)
   })
 
   for (const kind of ["전용 ref", "HEAD 기록"]) {
