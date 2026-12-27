@@ -680,6 +680,21 @@ describe("동기화가 반영하지 않는 머지", () => {
     assert.match(await text(), /다음: 동기화한 뒤에도 남으면 orch board sync 가 낸 BOARD-SYNC-SKIP a 줄대로 단계나 PR 줄을 고친다/)
   })
 
+  test("단계를 맡지 않은 worker 의 머지 PR 이 다른 worker 줄에 있으면 동기화가 건너뛴 이유를 고치라고 안내한다", async () => {
+    Object.assign(states, { 8: "MERGED", list: [head(8, "feat/a", "MERGED")] })
+    save(
+      item("a", "doing", ["1. 기능 implementation 1/1", "2. 확인"], {
+        feature: "shop",
+        workers: [worker("impl", "gone-wt", "d1", { status: "done", branch: "feat/a" }), worker("impl", "other-wt", "d2", { status: "done", "feature-steps": "2", pr: 8 })],
+      }),
+    )
+    const synced = await call(where(), syncMain)
+    assert.equal(synced.code, 0, synced.stderr)
+    assert.match(synced.stdout, /^BOARD-SYNC-SKIP a stage-count: PR #8 /m)
+    assert.equal(byId("a").pr, undefined)
+    assert.match(await text(), /다음: 동기화한 뒤에도 남으면 orch board sync 가 낸 BOARD-SYNC-SKIP a 줄대로 단계나 PR 줄을 고친다/)
+  })
+
   test("어느 PR 줄에도 걸리지 않은 머지는 줄에 거는 명령을 낸다", async () => {
     save(item("a", "doing", ["1. 기능 implementation 1/1", "2. [wait: 사용자]"], { feature: "shop", pr: 5, "pr-rows": rowLess }))
     await syncTwice()
