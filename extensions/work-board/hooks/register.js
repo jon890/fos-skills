@@ -138,12 +138,16 @@ export function prNumbers(value) {
   return [...prNumberTexts(value)].map(Number)
 }
 
-// 항목의 PR 번호 n 이 다른 저장소의 것인가. 그 번호가 걸린 PR 줄의 저장소로 정하고, 걸린 줄이 없거나 저장소가 비었으면 feature-repo 칸으로 정한다. 둘 다 없으면 이 저장소의 것으로 본다
-export function foreignPr(item, n, root) {
-  if (!root) return false
+// 번호가 걸린 PR 줄의 저장소를 쓴다. 줄이 없거나 저장소가 비었으면 항목의 저장소를 쓴다.
+function itemPrRepos(item, n, root) {
   const home = item["feature-repo"] || root
   const linked = prRowsOf(item).flatMap((row) => row.prs.filter((pr) => pr.number === n))
-  return linked.length > 0 ? linked.every((pr) => (pr.repo || home) !== root) : home !== root
+  return linked.length ? [...new Set(linked.map((pr) => pr.repo || home))] : [home]
+}
+
+// 어느 줄에도 이 저장소의 PR 번호로 연결되어 있지 않은가.
+export function foreignPr(item, n, root) {
+  return Boolean(root && !itemPrRepos(item, n, root).includes(root))
 }
 
 // 이 항목의 worker 줄과 요청문에서 찾아볼 열린 PR 목록. 다른 저장소의 것인 번호는 뺀다
@@ -834,9 +838,18 @@ function itemPrDisplay(item, clouds, prs, root) {
   const saved = prNumbers(item.pr)
   if (!clouds.length) return { cloud: [], current: saved, recorded: [] }
   const cloud = [...new Set(clouds.filter((row) => row.state === "pr-open" && row.pr).map((row) => row.pr))]
-  const other = saved.filter((n) => !cloud.includes(n) || foreignPr(item, n, root))
   const open = new Set((prs ?? []).map((pr) => pr.number))
-  return { cloud, current: other.filter((n) => open.has(n)), recorded: other.filter((n) => !open.has(n)) }
+  const current = []
+  const recorded = []
+  for (const number of saved) {
+    for (const repo of itemPrRepos(item, number, root)) {
+      if (repo && repo !== root) recorded.push({ number, repo })
+      else if (cloud.includes(number)) continue
+      else if (open.has(number)) current.push(number)
+      else recorded.push({ number, repo: "" })
+    }
+  }
+  return { cloud, current, recorded }
 }
 
 // 클라우드 작업 한 줄. 세션 주소는 링크로 따로 붙인다
@@ -996,7 +1009,7 @@ function promptWorker(item, worker, prs, known, cloudWork) {
 function promptPrs(item, prs, cloudWork) {
   const { cloud, current, recorded } = itemPrDisplay(item, cloudWork?.sessions ?? [], prs, cloudWork?.root)
   const numbers = [...cloud, ...current].map((n) => "#" + n).join(", ")
-  const previous = recorded.map((n) => "#" + n).join(", ")
+  const previous = recorded.map(({ number, repo }) => "#" + number + (repo ? " (" + repo + ")" : "")).join(", ")
   return [numbers, previous && "기록 PR " + previous].filter(Boolean).join(" / ") || "없음"
 }
 
@@ -2511,7 +2524,12 @@ export function register(on) {
       const current = [...(item.owner ? [item.owner] : []), ...prDisplay.cloud.map((n) => prLink(n, null, "cloud-pr-" + n)), ...prDisplay.current.map((n) => prLink(n, item))]
       const separated = (parts) => parts.flatMap((part, i) => (i > 0 ? ["  ·  ", part] : [part]))
       const meta = separated(current)
-      if (prDisplay.recorded.length) meta.push(...(meta.length ? ["  ·  "] : []), "기록 PR ", ...separated(prDisplay.recorded.map((n) => prLink(n, item))))
+      if (prDisplay.recorded.length) {
+        const recorded = prDisplay.recorded.map(({ number, repo }, i) =>
+          repo ? tagged("recorded-pr-" + i, "PR", "", "#" + number + " " + repo.replace(/\/+$/, "").replace(/.*\//, "")) : prLink(number, item),
+        )
+        meta.push(...(meta.length ? ["  ·  "] : []), "기록 PR ", ...separated(recorded))
+      }
       const activity = boardActivity(
         done ? working : allRows,
         rows.map((row) => ({ ...row, number: parseStep(row.text)?.number })),

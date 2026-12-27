@@ -1008,26 +1008,51 @@ for (const [kind, view, expected] of [
   })
 }
 
-test("다른 저장소의 기록 PR 과 클라우드가 연 PR 의 번호가 같아도 둘 다 보인다", async ($, on) => {
-  const sessions = [{ id: "impl", item: "a", title: "클라우드 구현", state: "pr-open", pr: 42 }]
-  const items = [{ id: "a", status: "doing", pr: 42, "feature-repo": "/other-repo", next: "1. 구현" }]
-  await start(
-    $,
-    on,
-    (argv) => {
-      if (String(argv[2]).endsWith("/work-board/bin/cloud-sessions.ts")) return { exitCode: 0, stdout: JSON.stringify({ sessions }), stderr: "" }
-      if (String(argv[2]).endsWith("/github.ts") && argv[3] === "url") return { exitCode: 0, stdout: "https://github.com/o/r\n", stderr: "" }
-      return { exitCode: 1, stdout: "", stderr: "없음" }
+for (const [where, repoFields] of [
+  ["항목의 저장소", { "feature-repo": "/other-repo" }],
+  [
+    "두 저장소의 PR 줄",
+    {
+      "pr-rows": ["/repo", "/other-repo"].map((repo, i) => ({
+        id: "r" + i,
+        number: i + 1,
+        name: "작업 " + i,
+        status: "계획 전",
+        requirements: [],
+        after: [],
+        prs: [{ repo, number: 42 }],
+      })),
     },
-    JSON.stringify({ items }),
-  )
-  const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
-  let opened
-  for (let i = 0; i < 50 && !opened; i++) opened = await ui.find({ type: "Link", text: "[PR #42]" })
-  expect(opened?.props.href).toBe("https://github.com/o/r/pull/42")
-  expect(textOf((await ui.find({ type: "Box", key: "item-a" })) as Drawn)).toContain("[PR #42]  ·  기록 PR [PR #42]")
-  await ui.unmount()
-})
+  ],
+] as const) {
+  test(`${where}에 기록된 PR 번호가 클라우드가 연 번호와 같아도 저장소를 구별한다`, async ($, on) => {
+    const sessions = [{ id: "impl", item: "a", title: "클라우드 구현", state: "pr-open", pr: 42 }]
+    const items = [{ id: "a", status: "doing", pr: 42, ...repoFields, next: "1. 구현" }]
+    const filled: string[] = []
+    on("prompt.fill", (_, e) => {
+      filled.push(e.text)
+      return { isFilled: true }
+    })
+    await start(
+      $,
+      on,
+      (argv) => {
+        if (String(argv[2]).endsWith("/work-board/bin/cloud-sessions.ts")) return { exitCode: 0, stdout: JSON.stringify({ sessions }), stderr: "" }
+        if (String(argv[2]).endsWith("/github.ts") && argv[3] === "url") return { exitCode: 0, stdout: "https://github.com/o/r\n", stderr: "" }
+        return { exitCode: 1, stdout: "", stderr: "없음" }
+      },
+      JSON.stringify({ items }),
+    )
+    const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
+    let opened
+    for (let i = 0; i < 50 && !opened; i++) opened = await ui.find({ type: "Link", text: "[PR #42]" })
+    expect(opened?.props.href).toBe("https://github.com/o/r/pull/42")
+    expect(textOf((await ui.find({ type: "Box", key: "item-a" })) as Drawn)).toContain("[PR #42]  ·  기록 PR [PR #42 other-repo]")
+    await ui.press({ key: "check-a" })
+    expect(filled[0]).toContain("- PR: #42 / 기록 PR #42 (/other-repo)")
+    await ui.unmount()
+  })
+}
 
 test("흡수한 항목과 같은 id 가 다시 생기면 클라우드 작업을 새 항목에만 표시한다", async ($, on) => {
   const sessions = [{ id: "impl", item: "old", title: "새 항목 작업", state: "running" }]
