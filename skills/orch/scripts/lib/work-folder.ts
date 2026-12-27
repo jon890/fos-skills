@@ -23,11 +23,13 @@ export function workFolderKeyName(): string {
   return ".orch"
 }
 
-// 경로를 비교하기 전에 쓴다. 작업 폴더 구간만 키 이름으로 바꾼다. 파일을 열 때는 쓰지 않는다.
-// liveName 을 생략하면 지금 폴더 이름이다. 그 구간이 이미 키와 같으면 글자가 바뀌지 않는다.
+// 경로를 비교하기 전에 쓴다. 저장소 기준 상대 경로의 첫 조각만 키 이름으로 바꾼다. 파일을 열 때는 쓰지 않는다.
+// liveName 을 생략하면 지금 폴더 이름이다. 그 아래의 같은 이름은 작업 폴더가 아니라서 그대로 둔다.
 export function workFolderKey(pathValue: string, liveName: string = workFolderName()): string {
   const key = workFolderKeyName()
-  if (!liveName) return pathValue
-  const escaped = liveName.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")
-  return pathValue.replace(new RegExp(`(^|[/\\\\])${escaped}(?=$|[/\\\\])`, "g"), `$1${key}`)
+  if (!liveName || pathValue.startsWith("/") || pathValue.startsWith("\\")) return pathValue
+  const slash = pathValue.search(/[/\\]/)
+  const first = slash === -1 ? pathValue : pathValue.slice(0, slash)
+  if (first !== liveName) return pathValue
+  return key + (slash === -1 ? "" : pathValue.slice(slash))
 }
