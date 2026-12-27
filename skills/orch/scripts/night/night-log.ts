@@ -36,7 +36,7 @@
 
 import { AsyncLocalStorage } from "node:async_hooks"
 import { spawnSync } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { basename, dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
@@ -73,6 +73,7 @@ import {
 } from "../lib/records/night-log.ts"
 import { pathOf } from "../lib/paths.ts"
 import { cleanupTrashDir, moveToTrash } from "../lib/spec/spec.ts"
+import { makeFolder } from "../lib/folder-place.ts"
 
 export const UNATTENDED_NOTICE = "NIGHT-UNATTENDED 사람 없는 인스턴스는 밤사이 기록을 쓰지 않는다. 물을 것은 orch relay ask 로 맥에 전한다"
 
@@ -91,7 +92,7 @@ const OPTIONS = {
 class Usage extends Error {}
 
 function writeAtomic(file: string, body: string): void {
-  mkdirSync(dirname(file), { recursive: true })
+  makeFolder(dirname(file))
   writeFileAtomic(file, body)
 }
 
@@ -231,7 +232,7 @@ const spawnReportCheck: ReportCheck = (checker, draft) =>
 
 function writeSummaryReport(file: string, records: NightRecord[]): void {
   const body = renderSummaryReport(records)
-  mkdirSync(dirname(file), { recursive: true })
+  makeFolder(dirname(file))
   const temp = mkdtempSync(join(dirname(file), ".report-"))
   try {
     const draft = join(temp, basename(file))

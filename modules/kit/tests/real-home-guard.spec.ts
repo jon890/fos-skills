@@ -1,7 +1,7 @@
 // 테스트가 실제 홈의 보드에 쓰지 못하게 막는 보호를 본다. 실제 홈 대신 임시 폴더를 withRealHome 으로 넣어, 막히지 않아도 사용자의 보드는 바뀌지 않는다.
 // 프로세스를 띄우지 않는다. 실행 방식마다 Node 가 남기는 argv, execArgv, 환경 변수를 넣어 확인한다.
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, readFileSync, symlinkSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test, type TestContext } from "node:test"
 import { tempDir } from "../../testkit/temp.ts"
@@ -68,6 +68,21 @@ describe("실제 홈 보호", () => {
       assert.equal(writeFileAtomic(join(home, "work/.orch/board.json"), "{}"), true)
     })
     assert.equal(existsSync(join(home, ".orch/state/approvals.json")), false)
+  })
+
+  test("이름을 바꾼 홈 폴더 .foreman 에도 쓰지 못한다", (t) => {
+    const { home, plain } = homes(t)
+    mkdirSync(join(home, ".foreman/store-gate"), { recursive: true })
+    writeFileSync(join(home, ".foreman/store-gate/root.json"), "{}")
+    writeFileSync(join(home, ".orch"), "")
+    const board = withGitTop(
+      () => "",
+      () => defaultBoardPath(plain, home),
+    )
+    assert.equal(board, join(home, ".foreman/board.json"))
+    assert.throws(() => withRealHome(home, DIRECT, () => add(board)), /막았다/)
+    assert.equal(existsSync(board), false)
+    assert.equal(withRealHome(home, NORMAL, () => add(board)).ok, true)
   })
 
   test("링크를 거친 경로로 실제 홈을 가리켜도 막는다", (t) => {

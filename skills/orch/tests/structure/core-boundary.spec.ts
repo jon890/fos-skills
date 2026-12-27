@@ -109,6 +109,8 @@ const LIB_TOP = [
   "config-reference.schema",
   "env",
   "flock",
+  "folder-paths",
+  "folder-place",
   "fs",
   "git",
   "install-record",

@@ -5,7 +5,7 @@ import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { spawnSync } from "../../lib/spawn.ts"
 import { newCloudRecord } from "../../../skills/orch/scripts/lib/cloud/records.ts"
-import { workFolderName } from "../../../skills/orch/scripts/lib/work-folder.ts"
+import { OLD_FOLDER } from "../../../skills/orch/scripts/lib/work-folder.ts"
 
 export type Scene = "overview" | "progress"
 export type Fixture = {
@@ -150,7 +150,7 @@ export function demoData(scene: Scene, now: Date, queuePid: number): Demo {
     state: "open",
     run: RUN,
     terminal: null,
-    preview: { path: `/work/shop-api/${workFolderName()}/preview/cancel-notice.html`, sha256: "0".repeat(64) },
+    preview: { path: `/work/shop-api/${OLD_FOLDER}/preview/cancel-notice.html`, sha256: "0".repeat(64) },
     item: "order-partial-cancel",
     step: null,
     then: "고객센터 공지에 글을 등록해요",
@@ -207,14 +207,14 @@ export type DemoPaths = { repo: string; bin: string; fixture: string }
 export function writeDemo(root: string, scene: Scene, queuePid: number, mainCommit: string, now: Date = new Date()): DemoPaths {
   rmSync(root, { recursive: true, force: true })
   const paths: DemoPaths = { repo: join(root, "shop-api"), bin: join(root, "bin"), fixture: join(root, "fixture.json") }
-  const state = join(paths.repo, workFolderName(), "state")
+  const state = join(paths.repo, OLD_FOLDER, "state")
   mkdirSync(join(state, "queue-turn"), { recursive: true })
   mkdirSync(paths.bin)
   const json = (path: string, value: unknown) => writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`)
   const data = demoData(scene, now, queuePid)
   json(paths.fixture, data.fixture)
-  json(join(paths.repo, workFolderName(), "board.json"), data.board)
-  json(join(paths.repo, workFolderName(), "config.json"), data.config)
+  json(join(paths.repo, OLD_FOLDER, "board.json"), data.board)
+  json(join(paths.repo, OLD_FOLDER, "config.json"), data.config)
   json(join(state, "queue-turn", `${queuePid}.json`), data.queueTurn)
   writeFileSync(join(state, "loop.log"), data.loopLog)
   if (data.approvals) json(join(state, "approvals.json"), data.approvals)
@@ -233,7 +233,7 @@ export function writeDemo(root: string, scene: Scene, queuePid: number, mainComm
   command("git", `case " $* " in *" ls-remote "*) printf '%s\\trefs/heads/main\\n' ${mainCommit}; exit 0;; esac\nexec /usr/bin/git "$@"`)
   command("curl", "exit 1")
   writeFileSync(join(paths.repo, "README.md"), "# shop-api\n\n보드 화면을 찍는 예시 저장소\n")
-  writeFileSync(join(paths.repo, ".gitignore"), `${workFolderName()}/\n`)
+  writeFileSync(join(paths.repo, ".gitignore"), `${OLD_FOLDER}/\n`)
   // 이 맥의 git 설정(서명, 훅 틀)이 예시 저장소에 들어오지 않게 한다
   const env = { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" }
   for (const args of [

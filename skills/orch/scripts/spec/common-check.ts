@@ -15,7 +15,7 @@ import { parseArgs } from "node:util"
 import { expandArgs } from "../lib/args.ts"
 import { mainCheckout } from "../lib/git.ts"
 import { orcaJson } from "../lib/orca.ts"
-import { pathOf } from "../lib/paths.ts"
+import { trackedFile, pathOf } from "../lib/paths.ts"
 import { COMMON_FILE, readCommonDocument } from "../lib/spec/common-document.ts"
 import { renderHelp, usageLine } from "../lib/help/format.ts"
 import { SPEC_HELP } from "../lib/help/spec.ts"
@@ -52,7 +52,7 @@ function registered(): string[] {
   if (!got.ok) throw new Error(got.error)
   if (!Array.isArray(got.data.repos)) throw new Error("orca repo list 의 repos 가 배열이 아니다")
   const roots = got.data.repos.flatMap((row) => (typeof row.path === "string" && existsSync(row.path) ? [mainCheckout(row.path)] : []))
-  const found = [...new Set(roots)].filter((repo) => existsSync(pathOf("config", repo)) || existsSync(join(pathOf("specs", repo), COMMON_FILE))).sort()
+  const found = [...new Set(roots)].filter((repo) => existsSync(pathOf("config", repo)) || existsSync(trackedFile(repo, join("specs", COMMON_FILE)))).sort()
   if (!found.length) throw new Error(`Orca 에 등록된 저장소 ${got.data.repos.length}개 가운데 orch 설정이나 공통 지시서가 있는 곳이 없다. 한 저장소만 보려면 --repo 를 준다`)
   return found
 }

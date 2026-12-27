@@ -1,0 +1,296 @@
+// lib/folder-place.ts 의 판단 표를 줄마다 본다. 설계: docs/features/orch/foreman-folder/design.md 「폴더 판단」.
+// 옮긴 상태는 여기서 임시 폴더에 직접 만든다. 추적 파일은 메모리 git 의 커밋으로 만든다.
+import assert from "node:assert/strict"
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { dirname, join, relative } from "node:path"
+import { beforeEach, test } from "node:test"
+import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
+import { tempDir } from "../../../../modules/testkit/temp.ts"
+import { boardPathIn } from "../../../../modules/work-board/path.ts"
+import { loadConfig, updateConfig } from "./config.ts"
+import { FOLDER_MARKER_TEXT, folderDoubt, folderState, makeFolder, StateUnavailable, startFolder, trackedPath, usesWorkFolder, workFolder, worktreeFolder } from "./folder-place.ts"
+import { ensure, orchDir, pathOf, trackedFile } from "./paths.ts"
+import { withRun } from "./proc.ts"
+import { readState, writeState } from "./state-layout.ts"
+import { FOLDER_MARK, FOLDER_RECORD } from "./work-folder.ts"
+
+let git: MemoryGit
+let repo = ""
+
+beforeEach(() => {
+  git = new MemoryGit()
+  repo = join(tempDir("folder-place-"), "repo")
+  delete process.env.ORCH_DIR
+  mkdirSync(repo, { recursive: true })
+  assert.equal(git.run(["init"], { cwd: repo }).code, 0)
+})
+
+const inGit = <T>(body: () => T): T => withRun((argv, opts) => git.run(argv.slice(1), opts), body)
+
+function put(rel: string, text = "{}\n"): void {
+  mkdirSync(dirname(join(repo, rel)), { recursive: true })
+  writeFileSync(join(repo, rel), text)
+}
+
+function track(...files: string[]): void {
+  inGit(() => {
+    assert.equal(git.run(["add", ...files], { cwd: repo }).code, 0)
+    assert.equal(git.run(["commit", "-m", "추적 파일"], { cwd: repo }).code, 0)
+  })
+}
+
+const moved = () => put(`.foreman/${FOLDER_MARK}`)
+const marker = () => writeFileSync(join(repo, ".orch"), FOLDER_MARKER_TEXT)
+
+// 저장소의 파일과 내용. 메모리 git 이 만드는 .git 과 사용 표시를 두는 빈 폴더는 뺀다
+function files(dir = repo): Record<string, string> {
+  return Object.fromEntries(
+    readdirSync(dir, { withFileTypes: true, recursive: true })
+      .filter((entry) => entry.isFile())
+      .map((entry) => join(entry.parentPath, entry.name))
+      .filter((path) => !relative(repo, path).startsWith(".git/"))
+      .map((path) => [relative(repo, path), readFileSync(path, "utf8")])
+      .sort(),
+  )
+}
+
+type Row = { row: string; make(): void; name: ".orch" | ".foreman" | "blocked"; warns?: RegExp }
+
+const ROWS: Row[] = [
+  { row: ".orch 만 있다", make: () => put(".orch/board.json"), name: ".orch" },
+  { row: "추적 파일 PR 만 받아 .foreman 에 추적 파일만 있다", make: () => (put(".orch/board.json"), put(".foreman/overlay.md"), track(".foreman/overlay.md")), name: ".orch" },
+  { row: ".orch 폴더 옆의 .foreman 에 다른 도구의 파일이 있다", make: () => (put(".orch/board.json"), put(".foreman/notes.txt")), name: ".orch" },
+  { row: "옮겼고 .orch 자리에 표지 파일이 있다", make: () => (moved(), marker()), name: ".foreman" },
+  { row: "옮겼고 .orch 자리가 비었다", make: moved, name: ".foreman" },
+  { row: "옮겼고 옛 브랜치를 꺼내 .orch 에 추적 파일만 있다", make: () => (put(".orch/overlay.md"), track(".orch/overlay.md"), moved()), name: ".foreman" },
+  { row: "두 폴더가 모두 없다", make: () => {}, name: ".orch" },
+  { row: ".orch 없이 .foreman 에 추적 파일만 있다", make: () => (put(".foreman/overlay.md"), track(".foreman/overlay.md")), name: ".orch" },
+  { row: ".orch 없이 .foreman 이 다른 도구의 폴더다", make: () => put(".foreman/notes.txt"), name: ".orch", warns: /\.foreman 를 다른 도구가 쓰고 있어 .*\.orch 에 시작한다/ },
+  { row: ".orch 없이 .foreman 이 다른 도구의 파일이다", make: () => writeFileSync(join(repo, ".foreman"), "다른 도구"), name: ".orch", warns: /다른 도구가 쓰고 있어/ },
+  { row: "옮긴 뒤 옛 버전이 .orch 에 상태를 썼다", make: () => (moved(), put(".orch/state/loop.json")), name: "blocked" },
+  { row: "옛 브랜치를 꺼내 생긴 .orch 에 옛 버전이 쓴 파일이 있다", make: () => (put(".orch/overlay.md"), track(".orch/overlay.md"), moved(), put(".orch/board.json")), name: "blocked" },
+  { row: "이동 표시 없이 두 폴더에 모두 보드가 있다", make: () => (put(".orch/board.json"), put(".foreman/board.json")), name: "blocked" },
+  { row: ".orch 없이 이동 표시를 잃은 .foreman 에 상태가 있다", make: () => put(".foreman/state/loop.json"), name: "blocked" },
+  { row: ".orch 가 파일이고 .foreman 이 없다", make: marker, name: "blocked" },
+]
+
+function captureStderr<T>(body: () => T): { result: T; text: string } {
+  const real = process.stderr.write
+  let text = ""
+  process.stderr.write = ((chunk: string) => ((text += chunk), true)) as typeof process.stderr.write
+  try {
+    return { result: body(), text }
+  } finally {
+    process.stderr.write = real
+  }
+}
+
+for (const { row, make, name, warns } of ROWS) {
+  test(`${row}: ${name === "blocked" ? "읽기와 쓰기를 막고 파일을 그대로 둔다" : `${name} 에서 읽고 거기에만 쓴다`}`, () => {
+    make()
+    inGit(() => {
+      const before = files()
+      const read = () => readState(repo, (state) => existsSync(state.at("loop.json")))
+      const write = () => writeState(repo, (state) => writeFileSync(state.at("loop.json"), "새 기록"))
+      if (name === "blocked") {
+        for (const run of [read, write, () => boardPathIn(repo), () => pathOf("config", repo), () => orchDir(repo), () => ensure("queue", repo)]) {
+          assert.throws(run, (error: Error) => {
+            assert.ok(error instanceof StateUnavailable)
+            for (const part of ["STATE-FOLDER", join(repo, ".orch"), join(repo, ".foreman"), "정할 수 없다"]) assert.ok(error.message.includes(part), part)
+            return true
+          })
+        }
+        assert.deepEqual(files(), before)
+        assert.match(folderDoubt(repo) ?? "", /정할 수 없다/)
+        return
+      }
+      read()
+      const { text } = captureStderr(write)
+      if (warns) assert.match(text, warns)
+      else assert.equal(text, "")
+      assert.equal(boardPathIn(repo), join(repo, name, "board.json"))
+      assert.equal(orchDir(repo), join(repo, name))
+      const added = Object.keys(files()).filter((path) => !(path in before) && path !== ".orch")
+      assert.deepEqual(added, [`${name}/state/loop.json`])
+      assert.equal(folderDoubt(repo), null)
+      // 옮긴 저장소에는 옛 자리를 막는 표지 파일이 있다. 옛 브랜치의 폴더는 지우지 않는다
+      if (name === ".foreman") assert.equal(statSync(join(repo, ".orch")).isFile(), !(".orch/overlay.md" in before))
+      for (const [path, body] of Object.entries(before)) assert.equal(readFileSync(join(repo, path), "utf8"), body, path)
+    })
+  })
+}
+
+test("빈 폴더와 .DS_Store 만으로는 막지 않는다", () => {
+  moved()
+  mkdirSync(join(repo, ".orch/state"), { recursive: true })
+  put(".orch/.DS_Store")
+  assert.deepEqual(
+    inGit(() => folderState(repo)),
+    { kind: "use", name: ".foreman" },
+  )
+})
+
+for (const side of [".orch", ".foreman"]) {
+  test(`${side} 에 이동 진행 기록이 있으면 한도까지 기다린 뒤 STATE-MOVING 으로 끝나고, 자동 삭제가 지우지 않을 이유를 낸다`, () => {
+    put(`${side}/${FOLDER_RECORD}`)
+    inGit(() => {
+      const before = files()
+      assert.throws(() => workFolder(repo, 40), /^Error: STATE-MOVING .*folder-move\.json/)
+      for (const open of [readState, writeState]) assert.throws(() => open(repo, () => {}, { waitMs: 40 }), /STATE-MOVING/)
+      assert.match(folderDoubt(repo) ?? "", /이름을 바꾸는 중/)
+      assert.deepEqual(files(), before)
+    })
+  })
+}
+
+test("기다리는 사이 이동이 끝나면 새 이름을 낸다", () => {
+  put(`.orch/${FOLDER_RECORD}`)
+  const record = join(repo, ".orch", FOLDER_RECORD)
+  const real = Atomics.wait
+  let waits = 0
+  Atomics.wait = (() => {
+    if (++waits === 3) {
+      rmSync(record)
+      rmSync(join(repo, ".orch"), { recursive: true })
+      moved()
+    }
+    return "timed-out"
+  }) as typeof Atomics.wait
+  try {
+    assert.equal(
+      inGit(() => workFolder(repo)),
+      ".foreman",
+    )
+  } finally {
+    Atomics.wait = real
+  }
+  assert.equal(waits, 3)
+})
+
+test("홈도 git 없이 같은 표를 따른다", () => {
+  const home = tempDir("folder-home-")
+  inGit(() => {
+    assert.equal(boardPathIn(home), join(home, ".orch/board.json"))
+    mkdirSync(join(home, ".foreman/store-gate"), { recursive: true })
+    writeFileSync(join(home, ".foreman", FOLDER_MARK), "{}")
+    assert.equal(boardPathIn(home), join(home, ".foreman/board.json"))
+    assert.equal(readFileSync(join(home, ".orch"), "utf8"), FOLDER_MARKER_TEXT)
+  })
+})
+
+// ---- 폴더 만들기 ----
+
+test("새 저장소는 .orch 로 시작하고 .foreman 을 만들지 않는다", () => {
+  inGit(() => {
+    assert.equal(startFolder(repo), join(repo, ".orch"))
+    assert.equal(startFolder(repo), undefined)
+    assert.equal(ensure("queue", repo), join(repo, ".orch/queue"))
+  })
+  assert.equal(existsSync(join(repo, ".foreman")), false)
+})
+
+test("mkdir -p 를 대신하는 함수는 처음 만든 폴더를 내고, 옮긴 저장소의 옛 자리에는 폴더를 다시 만들지 않는다", () => {
+  inGit(() => {
+    assert.equal(makeFolder(join(repo, ".orch/queue/a")), join(repo, ".orch"))
+    assert.equal(makeFolder(join(repo, ".orch/queue/a/b")), join(repo, ".orch/queue/a/b"))
+    assert.equal(makeFolder(join(repo, ".orch/queue/a/b")), undefined)
+    rmSync(join(repo, ".orch"), { recursive: true })
+    moved()
+    assert.throws(() => makeFolder(join(repo, ".orch/queue")), { code: "ENOENT" })
+    marker()
+    assert.throws(() => makeFolder(join(repo, ".orch/queue")), /EEXIST|ENOTDIR/)
+    assert.equal(makeFolder(join(repo, "docs/a")), join(repo, "docs"))
+  })
+  assert.equal(statSync(join(repo, ".orch")).isFile(), true)
+})
+
+// ---- 추적 파일(REQ5) ----
+
+test("추적 파일 PR 만 받은 저장소는 설정을 .foreman 에서 읽고 거기에 쓰며, 추적하지 않는 파일은 .orch 에 둔다", () => {
+  put(".orch/board.json")
+  put(".foreman/config.json", '{ "finish": { "deploy_branch": "release" } }\n')
+  put(".foreman/hooks/worker-start.ts", "")
+  track(".foreman/config.json", ".foreman/hooks/worker-start.ts")
+  inGit(() => {
+    assert.equal(pathOf("config", repo), join(repo, ".foreman/config.json"))
+    assert.equal(pathOf("hooks", repo), join(repo, ".foreman/hooks"))
+    assert.equal(pathOf("overlay", repo), join(repo, ".orch/overlay.md"))
+    assert.equal(pathOf("specs", repo), join(repo, ".orch/specs"))
+    assert.equal(loadConfig(repo).finish?.deploy_branch, "release")
+    updateConfig(repo, () => ({ finish: { deploy_branch: "develop" } }))
+  })
+  assert.match(readFileSync(join(repo, ".foreman/config.json"), "utf8"), /develop/)
+  assert.equal(existsSync(join(repo, ".orch/config.json")), false)
+})
+
+test("옮긴 뒤 옛 브랜치를 꺼내면 추적 파일만 .orch 에서 읽는다", () => {
+  put(".orch/specs/spec-common.md", "공통")
+  track(".orch/specs/spec-common.md")
+  moved()
+  inGit(() => {
+    assert.equal(trackedFile(repo, "specs/spec-common.md"), join(repo, ".orch/specs/spec-common.md"))
+    assert.equal(pathOf("config", repo), join(repo, ".foreman/config.json"))
+    assert.equal(pathOf("specs", repo), join(repo, ".foreman/specs"))
+  })
+})
+
+test("같은 추적 파일이 양쪽에 있으면 막고, 추적하지 않는 쪽만 다른 폴더에 있으면 지금 폴더를 쓴다", () => {
+  put(".orch/overlay.md", "옛")
+  put(".foreman/overlay.md", "새")
+  inGit(() => assert.equal(trackedPath(repo, "overlay.md"), join(repo, ".orch/overlay.md")))
+  track(".foreman/overlay.md")
+  inGit(() =>
+    assert.throws(
+      () => trackedPath(repo, "overlay.md"),
+      (error: Error) => error.message.includes(join(repo, ".orch/overlay.md")) && error.message.includes(join(repo, ".foreman/overlay.md")),
+    ),
+  )
+})
+
+// ---- 워크트리 ----
+
+test("워크트리는 주 checkout 의 이름을 따르고, 폴더가 다른 이름에만 있으면 거기서 읽는다. 양쪽에 있으면 주 checkout 의 이름이다", () => {
+  const tree = join(dirname(repo), "tree")
+  put("README.md")
+  track("README.md")
+  assert.equal(git.run(["worktree", "add", "-b", "work", tree], { cwd: repo }).code, 0)
+  const at = () => inGit(() => worktreeFolder(tree, "scratch"))
+  put(".orch/board.json")
+  assert.equal(at(), ".orch")
+  mkdirSync(join(tree, ".foreman/scratch"), { recursive: true })
+  assert.equal(at(), ".foreman")
+  mkdirSync(join(tree, ".orch/scratch"), { recursive: true })
+  assert.equal(at(), ".orch")
+  rmSync(join(repo, ".orch"), { recursive: true })
+  moved()
+  assert.equal(at(), ".foreman")
+  rmSync(join(tree, ".foreman"), { recursive: true })
+  assert.equal(at(), ".orch")
+  assert.equal(
+    inGit(() => worktreeFolder(tree, "worker-specs")),
+    ".foreman",
+  )
+})
+
+// ---- 훅의 판단 ----
+
+test("훅은 옮긴 저장소와 폴더를 정하지 못하는 저장소도 이 도구를 쓰는 저장소로 보고, 다른 도구의 .foreman 은 아니라고 본다", () => {
+  const uses = () => inGit(() => usesWorkFolder(repo))
+  assert.equal(uses(), false)
+  put(".foreman/notes.txt")
+  assert.equal(uses(), false)
+  put(".foreman/config.json")
+  assert.equal(uses(), false)
+  track(".foreman/config.json")
+  assert.equal(uses(), true)
+  put(".foreman/state/loop.json")
+  assert.equal(uses(), true)
+  rmSync(join(repo, ".foreman"), { recursive: true })
+  moved()
+  marker()
+  assert.equal(uses(), true)
+  rmSync(join(repo, ".foreman"), { recursive: true })
+  rmSync(join(repo, ".orch"))
+  put(".orch/overlay.md")
+  assert.equal(uses(), true)
+})

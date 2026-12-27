@@ -1,4 +1,4 @@
-// 테스트 프로세스가 실제 사용자 홈의 `.orch` 에 쓰지 못하게 막는다. 평소 실행은 그대로 쓴다.
+// 테스트 프로세스가 실제 사용자 홈의 작업 폴더(`.orch`, `.foreman`)에 쓰지 못하게 막는다. 평소 실행은 그대로 쓴다.
 // 보드 위치는 git 밖 폴더에서 홈으로 정해진다(modules/work-board/path.ts 의 boardRoot). 테스트가 git 저장소가 아닌 임시 폴더를
 // 저장소로 넘기면 사용자의 홈 보드가 바뀐다. scripts/run-tests.ts 는 임시 홈을 주지만 테스트 파일을 직접 돌리면 거치지 않는다.
 //
@@ -59,14 +59,17 @@ function realFolder(folder: string): string {
   }
 }
 
-// target 에 쓰기 전에 부른다. 테스트가 실제 홈의 `.orch` 아래에 쓰려는 것이면 던진다
+// 이 폴더는 orch 를 import 할 수 없어 이름을 따로 적는다. 원본은 skills/orch/scripts/lib/work-folder.ts 다
+const FOLDERS = [".orch", ".foreman"]
+
+// target 에 쓰기 전에 부른다. 테스트가 실제 홈의 작업 폴더 아래에 쓰려는 것이면 던진다
 export function refuseRealHomeInTest(target: string): void {
   if (!(given ? isTestProcess(given.shape) : TEST_PROCESS)) return
   const home = given ? given.home : accountHome()
   if (!home) return
-  const root = realFolder(join(home, ".orch"))
   const folder = realFolder(dirname(resolve(target)))
-  if (folder !== root && !folder.startsWith(root + sep)) return
+  const root = FOLDERS.map((name) => realFolder(join(home, name))).find((one) => folder === one || folder.startsWith(one + sep))
+  if (root === undefined) return
   throw new Error(
     `테스트가 실제 홈의 ${root} 에 쓰려고 해서 막았다: ${target}\n` +
       "고치는 법: 저장소로 넘기는 임시 폴더를 git 저장소로 만들거나(git 가짜의 init, withGitTop) HOME 을 임시 폴더로 바꾼다",

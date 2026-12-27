@@ -20,6 +20,8 @@
 //   옮기는 쪽은 진행 기록을 먼저 만들고 표시가 없어지기를 기다린다. 서로 자기 것을 만든 뒤 상대를 보므로 함께 진행하지 않는다.
 //   표시의 이름은 state-section-mark.schema.ts 가 정의한다. 죽은 프로세스가 남긴 표시는 pid 와 시작 시각으로 구분한다.
 //   한 프로세스에서 겹친 구간은 바깥 구간의 표시와 배치를 함께 쓴다.
+//   작업 폴더의 이름(.orch, .foreman)도 바뀔 수 있다. 기다릴 때마다, 표시를 만든 직후, 표시를 만들지 못했을 때 lib/folder-place.ts 로 다시 정하고,
+//     달라졌으면 만든 표시를 지우고 지금 자리에서 처음부터 한다. 표시 없이 읽었으면 읽은 뒤에도 보고, 달라졌으면 다시 읽는다.
 //   옮기는 프로세스는 store-gate/mover.lock(lib/owner-lock.ts)을 쥔다. 진행 기록이 있는데 쥔 쪽이 죽었으면 이 구간이 이어서 끝내고 연다.
 //   잠금은 StateFile 의 release 로 놓는다. 놓을 때 구간을 열지 못하면 기억해 두고, 이 프로세스가 그 루트의 다음 구간을 열 때 먼저 놓는다.
 //     그대로 두면 살아 있는 자기 pid 가 잠금에 남아 아무도 회수하지 못하고, 끝난 일의 결과 대신 놓기 오류가 나간다.
@@ -31,15 +33,18 @@
 
 import { randomUUID } from "node:crypto"
 import { closeSync, existsSync, mkdirSync, openSync, statSync, unlinkSync, writeFileSync } from "node:fs"
-import { join, resolve, sep } from "node:path"
+import { basename, dirname, join, resolve, sep } from "node:path"
+import { blockedText, folderNow, folderState, movingText, startFolder, StateUnavailable, stateWaitMs, unavailable, waitBriefly, withHeldFolder } from "./folder-place.ts"
 import { asStateFile, plainFile, type StateFile } from "./fs.ts"
 import { mainCheckout } from "./git.ts"
 import { peek } from "./owner-lock.ts"
-import { ensureIgnored, orchDir } from "./paths.ts"
+import { ensureIgnored, givenRoot } from "./paths.ts"
 import { folderOf, isWholeFolder, MARKER_TEXT, type Layout, type StateName } from "./state-folders.ts"
 import { moverAlive, resumeMove } from "./state-move.ts"
+import { isWorkFolderName, otherFolderName, type WorkFolderName } from "./work-folder.ts"
 
 export { asStateFile, plainFile, type StateFile }
+export { limitStateWait, StateUnavailable } from "./folder-place.ts"
 export { folderOf, MARKER_TEXT, RETIRED_NAMES, STATE_FOLDERS, type Layout, type StateFolder, type StateName } from "./state-folders.ts"
 
 const OLD_DIR = "state"
@@ -61,30 +66,28 @@ export type StateSection = {
 
 export type SectionOptions = { waitMs?: number }
 
-export class StateUnavailable extends Error {}
+// 루트를 정하는 근거. 기본 위치면 주 checkout 만 기억하고 폴더 이름은 쓸 때마다 다시 본다. ORCH_DIR 로 정한 위치는 이름이 바뀌지 않는다
+type Anchor = { main: string } | { fixed: string }
 
-// 아무도 잡지 않은 StateUnavailable 은 호출 위치 대신 그 글만 낸다. 이미 처리하는 쪽(테스트 실행기)이 있으면 맡긴다
-function unavailable(message: string): StateUnavailable {
-  if (process.listenerCount("uncaughtException") === 0) {
-    process.on("uncaughtException", (error) => {
-      if (error instanceof StateUnavailable) process.stdout.write(`${error.message}\n`)
-      else process.stderr.write(`${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`)
-      process.exit(1)
-    })
+function anchorOf(place: StatePlace): Anchor {
+  if (typeof place === "object" && "root" in place) {
+    // 저장소의 작업 폴더를 바로 준 꼴이다. 받은 뒤에 이름이 바뀌었을 수 있다
+    return isWorkFolderName(basename(place.root)) ? { main: dirname(place.root) } : { fixed: place.root }
   }
-  return new StateUnavailable(message)
+  const [repo, dir] = typeof place === "string" ? [place, undefined] : [place.repo, place.dir]
+  const main = mainCheckout(repo)
+  const given = givenRoot(main, dir ?? process.env.ORCH_DIR)
+  return given === null ? { main } : { fixed: given }
 }
 
-let defaultWaitMs = 30_000
+// 같은 루트를 가리키는 두 꼴이 구간 하나를 함께 쓰게 하는 열쇠
+const anchorKey = (anchor: Anchor): string => ("main" in anchor ? anchor.main : isWorkFolderName(basename(anchor.fixed)) ? dirname(anchor.fixed) : anchor.fixed)
 
-// 제한 시간이 짧은 훅이 시작할 때 한 번 부른다
-export function limitStateWait(ms = 2_000): void {
-  defaultWaitMs = ms
-}
-
-function rootOf(place: StatePlace): string {
-  if (typeof place === "string") return orchDir(place)
-  return "root" in place ? place.root : orchDir(place.repo, place.dir)
+// 지금 루트. 폴더 이름을 바꾸는 중이면 null 이다
+function rootNow(anchor: Anchor): string | null {
+  if ("fixed" in anchor) return anchor.fixed
+  const name = folderNow(anchor.main)
+  return name === null ? null : join(anchor.main, name)
 }
 
 function repoGone(place: StatePlace, root: string): boolean {
@@ -137,53 +140,80 @@ function layoutAt(root: string): Layout {
 const markPrefix = `${process.pid}-${Math.round(performance.timeOrigin)}-${randomUUID().slice(0, 8)}`
 let marks = 0
 
-const pause = new Int32Array(new SharedArrayBuffer(4))
-const POLL_MS = 20
-
 function createMark(gate: string): string {
   const mark = join(gate, `${markPrefix}-${marks++}`)
   closeSync(openSync(mark, "wx"))
   return mark
 }
 
+// 표시를 만든 직후 이름이 바뀌었으면 표시도 새 폴더로 함께 옮겨졌다. 그대로 두면 이 프로세스가 끝날 때까지 다음 이동이 기다린다
 function leave(mark: string | null): void {
   if (mark === null) return
-  try {
-    unlinkSync(mark)
-  } catch (error) {
-    if (codeOf(error) !== "ENOENT") throw error
+  const gate = dirname(mark)
+  const root = dirname(gate)
+  const roots = isWorkFolderName(basename(root)) ? [root, join(dirname(root), otherFolderName(basename(root) as WorkFolderName))] : [root]
+  for (const at of roots) {
+    try {
+      unlinkSync(join(at, GATE, basename(mark)))
+      return
+    } catch (error) {
+      if (!["ENOENT", "ENOTDIR"].includes(codeOf(error) ?? "")) throw error
+    }
   }
 }
 
-// 표시를 만들고 그 경로를 낸다. 읽을 상태가 없거나, 쓸 권한이 없는 폴더를 읽을 때는 표시 없이 null 이다
-function enter(root: string, place: StatePlace, write: boolean, waitMs: number): string | null {
-  const gate = join(root, GATE)
-  const move = join(gate, "move.json")
+// 루트를 정하고 표시를 만든다. 읽을 상태가 없거나, 쓸 권한이 없는 폴더를 읽을 때는 표시가 null 이다
+function enter(anchor: Anchor, place: StatePlace, write: boolean, waitMs: number): { root: string; mark: string | null } {
   const started = Date.now()
   let orphan = 0
+  const rest = (message: () => string): void => {
+    if (Date.now() - started >= waitMs) throw unavailable(message())
+    waitBriefly()
+  }
   for (;;) {
+    const root = rootNow(anchor)
+    if (root === null) {
+      rest(() => folderMoving(anchor, waitMs))
+      continue
+    }
+    const gate = join(root, GATE)
+    const move = join(gate, "move.json")
     let mark: string | null = null
     try {
       mark = createMark(gate)
     } catch (error) {
+      if (rootNow(anchor) !== root) continue
       // orch 루트 자리가 폴더가 아니면 읽을 상태가 없다
-      if (!write && codeOf(error) === "ENOTDIR") return null
+      if (!write && codeOf(error) === "ENOTDIR") return { root, mark: null }
       if (codeOf(error) === "ENOENT") {
-        if (!write && !STATE_ROOT_NAMES.some((name) => existsSync(join(root, name)))) return null
+        if (!write && !STATE_ROOT_NAMES.some((name) => existsSync(join(root, name)))) return { root, mark: null }
         // 저장소가 사라졌으면 그 안의 상태 폴더로 저장소를 다시 만들지 않는다
         if (repoGone(place, root)) throw error
         try {
-          mkdirSync(gate, { recursive: true })
+          makeGate(anchor, root, gate)
         } catch (failed) {
+          if (rootNow(anchor) !== root) continue
           if (write || !denied(failed)) throw failed
-          return null
+          return { root, mark: null }
         }
         ignoreRoot(place)
         continue
       }
       if (write || !denied(error)) throw error
     }
-    if (!existsSync(move)) return mark
+    // 표시를 만드는 사이 이름이 바뀌었거나 바꾸는 중이면 물러난다. 바꾸는 쪽은 이 표시를 기다린다
+    let now: string | null
+    try {
+      now = rootNow(anchor)
+    } catch (error) {
+      leave(mark)
+      throw error
+    }
+    if (now !== root) {
+      leave(mark)
+      continue
+    }
+    if (!existsSync(move)) return { root, mark }
     leave(mark)
     // 옮기는 쪽이 마치며 잠금을 놓는 순간과 겹칠 수 있어, 이어서 세 번 죽은 것으로 보일 때만 이어 한다
     orphan = moverAlive(peek(join(gate, "mover.lock"))?.owner ?? "") ? 0 : orphan + 1
@@ -197,8 +227,26 @@ function enter(root: string, place: StatePlace, write: boolean, waitMs: number):
       orphan = 0
       continue
     }
-    if (Date.now() - started >= waitMs) throw unavailable(`STATE-MOVING ${root} 의 상태를 옮기는 중이다. ${waitMs / 1000}초를 기다리고 그만뒀다. 잠시 뒤 다시 부른다`)
-    Atomics.wait(pause, 0, 0, POLL_MS)
+    rest(() => `STATE-MOVING ${root} 의 상태를 옮기는 중이다. ${waitMs / 1000}초를 기다리고 그만뒀다. 잠시 뒤 다시 부른다`)
+  }
+}
+
+function folderMoving(anchor: Anchor, waitMs: number): string {
+  const state = folderState(anchorKey(anchor))
+  return state.kind === "blocked" ? blockedText(state.reason) : movingText(state.kind === "moving" ? state.record : anchorKey(anchor), waitMs)
+}
+
+// 기본 위치의 최상위 폴더는 startFolder 만 만든다. 이름이 바뀌는 사이면 ENOENT 로 끝나 처음부터 다시 정한다
+function makeGate(anchor: Anchor, root: string, gate: string): void {
+  if ("fixed" in anchor) {
+    mkdirSync(gate, { recursive: true })
+    return
+  }
+  if (!existsSync(root)) startFolder(anchor.main)
+  try {
+    mkdirSync(gate)
+  } catch (error) {
+    if (codeOf(error) !== "EEXIST") throw error
   }
 }
 
@@ -210,19 +258,19 @@ function baseOf(root: string, layout: Layout, name: string): string {
   return isWholeFolder(name) ? join(root, NEW_DIR) : join(root, NEW_DIR, folder)
 }
 
-// 이 프로세스에서 열린 구간의 배치. 표시를 만든 구간만 든다
-const openSections = new Map<string, Layout>()
+// 이 프로세스에서 열린 구간의 루트와 배치. 표시를 만든 구간만 든다. 열쇠는 anchorKey 다
+const openSections = new Map<string, { root: string; layout: Layout }>()
 
 // 놓지 못한 잠금. 루트마다 다음 구간이 놓는다
-const unreleased = new Map<string, Array<(state: StateSection) => void>>()
+const unreleased = new Map<string, { anchor: Anchor; works: Array<(state: StateSection) => void> }>()
 // 놓으려다 한도까지 기다린 루트. 구간이 한 번 열리면 지운다
 const waitedOut = new Set<string>()
 
-function releaseLeft(root: string, state: StateSection): void {
-  const left = unreleased.get(root)
+function releaseLeft(key: string, state: StateSection): void {
+  const left = unreleased.get(key)
   if (!left) return
-  unreleased.delete(root)
-  for (const release of left) {
+  unreleased.delete(key)
+  for (const release of left.works) {
     try {
       release(state)
     } catch {
@@ -231,52 +279,68 @@ function releaseLeft(root: string, state: StateSection): void {
   }
 }
 
-function section<T>(place: StatePlace, write: boolean, work: (state: StateSection) => T, options: SectionOptions, root = rootOf(place)): T {
-  const outer = openSections.get(root)
-  const mark = outer ? null : enter(root, place, write, options.waitMs ?? defaultWaitMs)
-  const given: string[] = []
-  try {
-    const layout = outer ?? layoutAt(root)
-    if (mark !== null) openSections.set(root, layout)
-    const state: StateSection = {
-      at(name, ...rest) {
-        if (folderOf(name) === null) throw new Error(`상태 표에 없는 이름: ${name}. lib/state-layout.ts 의 STATE_FOLDERS 에 더한다`)
-        const base = baseOf(root, layout, name)
-        if (write && mkdirSync(base, { recursive: true }) !== undefined) ignoreRoot(place)
-        const path = join(base, name, ...rest)
-        given.push(path)
-        return path
-      },
-      get exists() {
-        return kindOf(join(root, layout === "old" ? OLD_DIR : NEW_DIR)) === "dir"
-      },
-      layout,
-    }
-    if (mark !== null) {
-      waitedOut.delete(root)
-      releaseLeft(root, state)
-    }
-    const result = work(state)
-    if (result instanceof Promise) throw new Error("상태 구간의 콜백은 동기여야 한다")
-    if (typeof result === "string" && given.some((path) => result === path || result.startsWith(path + sep))) {
-      throw new Error("상태 경로를 구간 밖으로 내보냈다. 다른 프로세스에 넘길 때만 handOverStatePath 를 쓴다")
-    }
-    return result
-  } finally {
-    if (mark !== null) {
-      openSections.delete(root)
-      leave(mark)
+function section<T>(place: StatePlace, write: boolean, work: (state: StateSection) => T, options: SectionOptions, anchor = anchorOf(place)): T {
+  const key = anchorKey(anchor)
+  const outer = openSections.get(key)
+  if (outer) return inSection(place, write, work, anchor, outer.root, outer.layout)
+  for (;;) {
+    const { root, mark } = enter(anchor, place, write, options.waitMs ?? stateWaitMs())
+    try {
+      const layout = layoutAt(root)
+      if (mark === null) {
+        const result = inSection(place, write, work, anchor, root, layout)
+        // 표시 없이 읽는 사이 이름이 바뀌었으면 빈 폴더를 읽었을 수 있다
+        if (rootNow(anchor) === root) return result
+        continue
+      }
+      openSections.set(key, { root, layout })
+      const run = () => inSection(place, write, work, anchor, root, layout, true)
+      return "main" in anchor ? withHeldFolder(anchor.main, basename(root) as WorkFolderName, run) : run()
+    } finally {
+      if (mark !== null) {
+        openSections.delete(key)
+        leave(mark)
+      }
     }
   }
 }
 
+function inSection<T>(place: StatePlace, write: boolean, work: (state: StateSection) => T, anchor: Anchor, root: string, layout: Layout, marked = false): T {
+  const given: string[] = []
+  const state: StateSection = {
+    at(name, ...rest) {
+      if (folderOf(name) === null) throw new Error(`상태 표에 없는 이름: ${name}. lib/state-layout.ts 의 STATE_FOLDERS 에 더한다`)
+      const base = baseOf(root, layout, name)
+      if (write && mkdirSync(base, { recursive: true }) !== undefined) ignoreRoot(place)
+      const path = join(base, name, ...rest)
+      given.push(path)
+      return path
+    },
+    get exists() {
+      return kindOf(join(root, layout === "old" ? OLD_DIR : NEW_DIR)) === "dir"
+    },
+    layout,
+  }
+  if (marked) {
+    waitedOut.delete(anchorKey(anchor))
+    releaseLeft(anchorKey(anchor), state)
+  }
+  const result = work(state)
+  if (result instanceof Promise) throw new Error("상태 구간의 콜백은 동기여야 한다")
+  if (typeof result === "string" && given.some((path) => result === path || result.startsWith(path + sep))) {
+    throw new Error("상태 경로를 구간 밖으로 내보냈다. 다른 프로세스에 넘길 때만 handOverStatePath 를 쓴다")
+  }
+  return result
+}
+
 // 옮기는 프로세스가 조건을 다시 볼 때 쓴다. 자기 진행 기록을 기다리지 않고 구간을 열게 한다
 export function inMoverSection<T>(root: string, layout: Layout, work: () => T): T {
-  openSections.set(root, layout)
+  const key = anchorKey(anchorOf({ root }))
+  openSections.set(key, { root, layout })
   try {
     return work()
   } finally {
-    openSections.delete(root)
+    openSections.delete(key)
   }
 }
 
@@ -290,9 +354,9 @@ export function writeState<T>(place: StatePlace, work: (state: StateSection) => 
 
 // 놓지 못한 잠금이 있으면 기다리지 않고 한 번 놓아 본다. 아직 남았으면 true 다
 export function releaseLeftLocks(): boolean {
-  for (const root of unreleased.keys()) {
+  for (const [key, { anchor }] of unreleased) {
     try {
-      section({ root }, false, () => {}, { waitMs: 0 }, root)
+      section({ root: key }, false, () => {}, { waitMs: 0 }, anchor)
     } catch {
       /* 아직 옮기는 중이다. 다음에 다시 본다 */
     }
@@ -318,27 +382,35 @@ function withSuffix(name: StateName, rest: string[], suffix: string): [StateName
 }
 
 // 상태 파일의 손잡이(lib/fs.ts 의 StateFile). 쓸 때마다 구간을 새로 열어 지금 경로를 받는다.
-// orch 루트는 만들 때 한 번만 구한다. 프로세스가 끝날 때 잠금을 놓는 코드는 git 을 부를 수 없다
+// 주 checkout 과 ORCH_DIR 은 만들 때 한 번만 구한다. 프로세스가 끝날 때 잠금을 놓는 코드는 git 을 부를 수 없다. 폴더 이름은 쓸 때마다 본다
 export function stateFile(given: StatePlace, name: StateName, ...rest: string[]): StateFile {
   const place = mainPlace(given)
-  const root = rootOf(place)
+  return fileAt(place, anchorOf(place), name, rest)
+}
+
+function fileAt(place: StatePlace, anchor: Anchor, name: StateName, rest: string[]): StateFile {
+  const key = anchorKey(anchor)
   return {
-    read: (work) => section(place, false, (state) => work(state.at(name, ...rest)), {}, root),
-    write: (work) => section(place, true, (state) => work(state.at(name, ...rest)), {}, root),
+    read: (work) => section(place, false, (state) => work(state.at(name, ...rest)), {}, anchor),
+    write: (work) => section(place, true, (state) => work(state.at(name, ...rest)), {}, anchor),
     release(work, options = {}) {
       try {
-        section(place, false, (state) => work(state.at(name, ...rest)), waitedOut.has(root) ? { waitMs: 0 } : options, root)
+        section(place, false, (state) => work(state.at(name, ...rest)), waitedOut.has(key) ? { waitMs: 0 } : options, anchor)
       } catch (error) {
         if (!(error instanceof StateUnavailable)) throw error
-        waitedOut.add(root)
-        unreleased.set(root, [...(unreleased.get(root) ?? []), (state) => work(state.at(name, ...rest))])
+        waitedOut.add(key)
+        const left = unreleased.get(key)?.works ?? []
+        unreleased.set(key, { anchor, works: [...left, (state) => work(state.at(name, ...rest))] })
       }
     },
-    beside: (suffix) => stateFile(place, ...withSuffix(name, rest, suffix)),
+    beside: (suffix) => {
+      const [next, ...inner] = withSuffix(name, rest, suffix)
+      return fileAt(place, anchor, next, inner)
+    },
     // 로그와 오류 글에 보이는 용도다. 구간을 열지 못하면 이름만 내므로 파일 작업에 쓰지 않는다. 그때는 handOverStatePath 를 쓴다
     toString() {
       try {
-        return handOverStatePath({ root }, name, ...rest)
+        return section(place, false, (state) => [state.at(name, ...rest)], {}, anchor)[0]
       } catch {
         return [name, ...rest].join("/")
       }

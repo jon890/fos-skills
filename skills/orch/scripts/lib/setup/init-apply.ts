@@ -7,7 +7,7 @@
 //   지운 키(REMOVED_CONFIG_KEYS)를 건드리는 변경은 핸들러 이행이 필요해 거절한다.
 // 저장소 파일(docs/features/orch/common-rules-from-skill/design.md 의 「처음 설정하는 저장소」): 없고 값이 모두 있으면 정리 표시만 든 파일을 만든다.
 //   값이 빠졌으면 만들지 않고 이름을 알린다. 이미 있는 파일은 바꾸지 않는다. 옛 사본이면 정리 명령을 안내한다.
-import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs"
+import { existsSync, readFileSync, realpathSync } from "node:fs"
 import { dirname } from "node:path"
 import { ConfigError, REMOVED_CONFIG_KEYS } from "../../core/config.ts"
 import { getAt, parsePath, rejectedProblems, setAt, touched, unsetAt, within } from "../../core/config-edit.ts"
@@ -23,6 +23,7 @@ import { readConfigFile, updateConfig } from "../config.ts"
 import { mainCheckout } from "../git.ts"
 import { ensure, pathOf } from "../paths.ts"
 import { withFileLock } from "../../../../../modules/file-lock.ts"
+import { makeFolder } from "../folder-place.ts"
 
 export type ApplyResult = { stale: boolean; lines: string[]; failed: boolean }
 
@@ -96,7 +97,7 @@ export function applyPlan(repo: string, plan: Plan, opts: { state: { config: str
   const configFile = pathOf("config", repo)
   const specFile = opts.specFile
   const underSpecLock = (work: () => void) => {
-    mkdirSync(dirname(specFile), { recursive: true })
+    makeFolder(dirname(specFile))
     withFileLock(existsSync(specFile) ? realpathSync(specFile) : specFile, work)
   }
   const fresh = () => fingerprint(read(configFile)) === opts.state.config && fingerprint(read(specFile)) === opts.state.spec
