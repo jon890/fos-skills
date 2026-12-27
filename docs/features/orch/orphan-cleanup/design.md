@@ -61,6 +61,7 @@ REQ6 의 판정과 알림은 PR 1 에, REQ8 의 판정과 알림은 PR 2 에 들
 | 임시 워크트리의 생성 기록 | `lib/cleanup/temp-records.ts` |
 | 원격에 있는지와 병합 확인 | `lib/cleanup/temp-commits.ts` |
 | 임시 워크트리의 끝나는 조건 조회 | `lib/cleanup/temp-judge.ts` |
+| 하나를 버릴 때의 판정, 지문, 삭제 | `cleanup/steps/discard-target.ts`. 아래 둘이 함께 쓴다 |
 | 사라질 것을 보이고 확인받아 버리기 | `cleanup/discard.ts` |
 | 연결된 PR 을 찾아 묶음으로 나누고 한 번에 버리기 | `cleanup/discard-ended.ts`. `discard.ts` 가 부른다 |
 | 리뷰와 검증 worker 의 워크트리인지 | `lib/cleanup/throwaway.ts`. 지금 정리와 임시 워크트리 판정이 함께 쓴다 |

@@ -1,7 +1,7 @@
 // `orch cleanup discard --ended`. 임시 워크트리 가운데 연결된 PR 이 끝난 것을 모아 한 번에 버린다. discard.ts 의 main 이 부른다.
 // 묶음 넷과 연결된 PR 을 찾는 순서는 docs/features/orch/orphan-cleanup/design.md 의 "명령" 이 갖는다.
 //
-// 버려도 되는지의 판정, 경로마다의 지문, 삭제는 discard.ts 의 것을 그대로 쓴다. 여기서는 PR 을 찾고, 나누고, 묶음의 지문을 만든다.
+// 버려도 되는지의 판정, 경로마다의 지문, 삭제는 steps/discard-target.ts 의 것을 그대로 쓴다. 여기서는 PR 을 찾고, 나누고, 묶음의 지문을 만든다.
 // 상주 루프는 부르지 않는다. 사람이나 메인 세션이 부를 때만 돈다.
 
 import { createHash } from "node:crypto"
@@ -15,7 +15,7 @@ import { failureText, github } from "../lib/github/port.ts"
 import { launchesAt } from "../lib/launch/launched.ts"
 import { oneLine } from "../lib/output.ts"
 import { shQuote } from "../lib/py.ts"
-import { announce, confirmation, describe, inspect, isDir, locked, Refused, remove, shown, type Seen } from "./discard.ts"
+import { announce, confirmation, describe, inspect, isDir, locked, Refused, remove, shown, type Seen } from "./steps/discard-target.ts"
 import { countsAsOwn, hiddenFiles, ownCandidates, unread } from "./steps/orphan-collect.ts"
 import { prList } from "./steps/prs.ts"
 import { rebasingBranch, worktrees } from "./steps/shared.ts"
