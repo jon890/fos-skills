@@ -3,7 +3,7 @@
 // finishArgs(lib/queue/finish-launch.spec.ts), JoinEntry.reply(queue/steps/join.spec.ts), copyWorkerSpec(lib/launch/worker-spec-copy.spec.ts)
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { afterEach, beforeEach } from "node:test"
 import { cloudRow, cloudWorld, waitRow, type CloudWorld } from "../../tests/helpers/cloud-world.ts"
@@ -284,6 +284,27 @@ test("컴퓨터 전체의 클라우드 자리는 옮긴 저장소도 한 줄로 
   })
   noteActive(other)
   assert.deepEqual(names(), [line])
+})
+
+test("다른 저장소가 폴더를 정하지 못하면 클라우드 자리의 줄을 지우지 않고, 어느 저장소인지와 이유를 알린다", () => {
+  const other = world.addRepo("other")
+  editCloudRecords(other, (rows) => void rows.push(cloudRow("a", other)))
+  const dir = join(process.env.ORCH_MACHINE_DIR!, "cloud/active")
+  mkdirSync(dir, { recursive: true })
+  noteActive(other)
+  const names = readdirSync(dir)
+  const untracked = (argv: string[]) => (argv.includes("ls-files") ? { code: 0, stdout: "", stderr: "", timedOut: false as const } : null)
+  world.extra = untracked
+  const count = () => world.run(countActive)
+  // 이동 표시를 잃은 .foreman 에 상태가 있고 .orch 는 없다
+  renameSync(join(other, ".orch"), join(other, ".foreman"))
+  const blocked = count()
+  assert.equal(blocked.ok, false)
+  assert.match(blocked.ok ? "" : blocked.reason, /셀 수 없다\(.*other\/\.orch\): .*STATE-FOLDER/)
+  assert.deepEqual(readdirSync(dir), names)
+  // 정리하면 다시 센다
+  renameSync(join(other, ".foreman"), join(other, ".orch"))
+  assert.deepEqual(count(), { ok: true, count: 1 })
 })
 
 // ---- 마무리와 옛 폴더 ----

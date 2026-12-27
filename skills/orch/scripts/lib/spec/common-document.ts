@@ -26,7 +26,7 @@ const SLOT = /\{\{([A-Z_]+)\}\}/g
 // 저장소 파일의 자리. finish.specs_dir 가 있으면 그 폴더다(주 checkout 기준)
 export function commonFile(repo: string, config?: Config): string {
   const dir = (config ?? loadConfig(repo)).finish?.specs_dir
-  return typeof dir === "string" && dir ? join(resolve(mainCheckout(repo), dir), COMMON_FILE) : trackedFile(repo, join("specs", COMMON_FILE))
+  return typeof dir === "string" && dir ? livePath(join(resolve(mainCheckout(repo), dir), COMMON_FILE)) : trackedFile(repo, join("specs", COMMON_FILE))
 }
 
 // 지시서가 가리키는 공통 지시서. 옛 형식은 지시서와 같은 폴더의 파일이다. 상대 경로는 저장소 루트, 지시서 폴더 순으로 찾는다

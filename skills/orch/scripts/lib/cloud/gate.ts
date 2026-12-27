@@ -15,7 +15,7 @@ import { readCodexLimits } from "../accounts/codex-limits.ts"
 import { limitClearedAt } from "../worker/limit-cleared.ts"
 import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs"
-import { basename, dirname, join, posix, resolve } from "node:path"
+import { basename, dirname, join, posix, resolve, sep } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { sections } from "../../../../../modules/kit/markdown-tables.ts"
 import { branchRowNumber } from "../../../../../modules/work-board/pr-rows.ts"
@@ -47,6 +47,7 @@ import { startPhase, unconfirmed } from "./confirm.ts"
 import { memoryNote, recallLimits, rememberLimits } from "./limit-memory.ts"
 import { ACCOUNT_FIX, cloudEnabled, cloudRecords, counted, ENABLE_FIX, unfinished, type CloudRecord } from "./records.ts"
 import { keyPath, livePath } from "../folder-paths.ts"
+import { folderDoubt } from "../folder-place.ts"
 
 export { cloudEnabled } from "./records.ts"
 
@@ -307,15 +308,18 @@ export function noteActive(repo: string): void {
   writeFileAtomic(lineOf(root), JSON.stringify({ root } satisfies CloudActive), { mode: 0o600 })
 }
 
-// 읽지 못했거나 형식이 다르거나, 그 저장소의 작업 폴더를 정하지 못하면 null 이다. 루트는 지금 자리로 바꿔 낸다
+// 읽지 못했거나 형식이 다르면 null 이다. 루트는 지금 자리로 바꿔 낸다. 그 저장소의 폴더를 정하지 못하면 적힌 대로 내고, 기다리지 않는다
 function readActive(file: string): CloudActive | null {
   try {
     const active = parseCloudActive(JSON.parse(readFileSync(file, "utf8")))
-    return active && { root: livePath(active.root) }
+    return active && { root: livePath(active.root, { soft: true }) }
   } catch {
     return null
   }
 }
+
+// 그 저장소가 폴더 이름을 바꾸는 중이거나 어느 폴더인지 정할 수 없는지. 그때는 적힌 자리가 비었어도 줄을 지우지 않고, 기록을 읽는 쪽이 이유를 낸다
+const folderUnsure = (root: string): boolean => isWorkFolderName(basename(root)) && existsSync(dirname(root)) && folderDoubt(dirname(root)) !== null
 
 // 맥 전체에서 동시 수에 세는 기록. 시작할 때는 withCloudLock 안에서 읽는다. 미리 보는 판단은 잠그지 않고 읽는다
 function activeRecords(): Verdict<{ rows: CloudRecord[] }> {
@@ -327,7 +331,7 @@ function activeRecords(): Verdict<{ rows: CloudRecord[] }> {
     const active = readActive(file)
     if (!active) return { ok: false, reason: `다른 저장소의 클라우드 작업 자리를 읽지 못했다: ${file}` }
     const { root } = active
-    if (!existsSync(root)) {
+    if (!existsSync(root) && !folderUnsure(root)) {
       rmSync(file, { force: true })
       continue
     }
@@ -371,7 +375,8 @@ export function roomLeft(settings: CloudSettings, now = Date.now()): Verdict {
 function ownLines(repo: string): string[] {
   if (!existsSync(activeDir())) return []
   const root = activeRoot(repo)
-  const names = [lineOf(root), lineOf(orchDir(repo))]
+  // ORCH_DIR 을 끝 슬래시까지 적힌 그대로 쓰던 때의 줄도 이름으로 알아본다
+  const names = [root, orchDir(repo), `${orchDir(repo)}${sep}`].map(lineOf)
   return readdirSync(activeDir())
     .filter((name) => name.endsWith(".json"))
     .map((name) => join(activeDir(), name))

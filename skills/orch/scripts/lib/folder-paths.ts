@@ -27,8 +27,19 @@ function nameIn(top: string, segment: WorkFolderName, inner: string[], soft: boo
   const name = workFolder(top)
   // 옮긴 자리가 없으면 작업 폴더가 아니거나 아직 만들지 않은 것이라 그대로 둔다
   if (!existsSync(join(top, name))) return segment
+  if (segment === NEW_FOLDER && name === OLD_FOLDER && othersPath(top, inner)) return segment
   // 추적 파일만 다른 이름의 폴더에 있을 수 있다
   return inner.length > 0 && trackedPath(top, join(...inner), name) !== join(top, name, ...inner) ? otherFolderName(name) : name
+}
+
+// 옛 위치를 쓰는 저장소에 있는 .foreman 은 다른 도구의 폴더이거나 추적 파일만 든 폴더다. 거기 있는 파일의 경로는 적힌 대로 둔다.
+// 되돌린 저장소의 기록은 .orch 쪽에만 있는 것으로 알아본다. 두 쪽에 모두 없으면 첫 폴더(specs, queue)가 .orch 에만 있을 때만 바꾼다
+function othersPath(top: string, inner: string[]): boolean {
+  const [old, fresh] = [join(top, OLD_FOLDER), join(top, NEW_FOLDER)]
+  if (!existsSync(fresh)) return false
+  if (existsSync(join(fresh, ...inner))) return true
+  if (existsSync(join(old, ...inner))) return false
+  return !existsSync(join(old, inner[0] ?? "")) || existsSync(join(fresh, inner[0] ?? ""))
 }
 
 const settled = (main: string): boolean => folderState(main).kind === "use"
@@ -70,15 +81,15 @@ export function liveSetting(main: string, value: string): string {
   return live === full ? value : isAbsolute(expanded) ? live : relative(main, live)
 }
 
-// 비교할 때만 쓰는 꼴. 저장소나 홈 바로 아래의 작업 폴더를 늘 .orch 로 적는다. 파일을 여는 데 쓰지 않는다
+// 비교할 때만 쓰는 꼴. 작업 폴더를 늘 .orch 로 적는다. 파일을 여는 데 쓰지 않는다
 export function keyPath(path: string): string {
   if (!path.includes(NEW_FOLDER)) return path
   const parts = path.split(sep)
   for (let i = 1; i < parts.length; i++) {
     if (parts[i] !== NEW_FOLDER) continue
-    const top = parts.slice(0, i).join(sep) || sep
-    // 저장소 안쪽의 같은 이름은 다른 도구의 폴더일 수 있다. 저장소가 사라졌으면 볼 것이 없어 바꾼다
-    if (!existsSync(top) || [".git", OLD_FOLDER, join(NEW_FOLDER, FOLDER_MARK)].some((rel) => existsSync(join(top, rel)))) parts[i] = OLD_FOLDER
+    // 이동 표시 없이 있는 .foreman 은 다른 도구의 폴더다. 폴더가 없으면 되돌렸거나 저장소가 사라진 것이라 바꾼다
+    const folder = parts.slice(0, i + 1).join(sep)
+    if (!existsSync(folder) || existsSync(join(folder, FOLDER_MARK))) parts[i] = OLD_FOLDER
   }
   return parts.join(sep)
 }

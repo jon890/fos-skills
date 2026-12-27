@@ -1,16 +1,17 @@
 // lib/folder-place.ts 의 판단 표를 줄마다 본다. 설계: docs/features/orch/foreman-folder/design.md 「폴더 판단」.
 // 옮긴 상태는 여기서 임시 폴더에 직접 만든다. 추적 파일은 메모리 git 의 커밋으로 만든다.
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { dirname, join, relative } from "node:path"
 import { beforeEach, test } from "node:test"
 import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
 import { tempDir } from "../../../../modules/testkit/temp.ts"
 import { boardPathIn } from "../../../../modules/work-board/path.ts"
-import { loadConfig, updateConfig } from "./config.ts"
+import { loadConfig, updateConfig, type Config } from "./config.ts"
 import { FOLDER_MARKER_TEXT, folderDoubt, folderState, makeFolder, StateUnavailable, startFolder, trackedPath, usesWorkFolder, workFolder, worktreeFolder } from "./folder-place.ts"
 import { ensure, orchDir, pathOf, trackedFile } from "./paths.ts"
 import { withRun } from "./proc.ts"
+import { commonFile } from "./spec/common-document.ts"
 import { readState, writeState } from "./state-layout.ts"
 import { FOLDER_MARK, FOLDER_RECORD } from "./work-folder.ts"
 
@@ -204,6 +205,22 @@ test("mkdir -p 를 대신하는 함수는 처음 만든 폴더를 내고, 옮긴
   assert.equal(statSync(join(repo, ".orch")).isFile(), true)
 })
 
+test("기본 위치를 ORCH_DIR 로 적은 저장소도 폴더를 옮기면 함께 움직인다. 끝의 / 와 링크를 거친 경로도 같고, 다른 위치는 그대로다", () => {
+  const link = join(dirname(repo), "link")
+  symlinkSync(repo, link)
+  put(".orch/board.json")
+  const own = [".orch", ".orch/", "./.orch", join(repo, ".orch"), `${join(repo, ".orch")}/`, join(link, ".orch")]
+  inGit(() => {
+    for (const dir of own) assert.equal(orchDir(repo, dir), join(repo, ".orch"), dir)
+    rmSync(join(repo, ".orch"), { recursive: true })
+    moved()
+    marker()
+    for (const dir of [...own, ".foreman/", join(link, ".foreman")]) assert.equal(orchDir(repo, dir), join(repo, ".foreman"), dir)
+    assert.equal(orchDir(repo, "data/.orch"), join(repo, "data/.orch"))
+    assert.equal(orchDir(repo, "/elsewhere/.orch"), "/elsewhere/.orch")
+  })
+})
+
 // ---- 추적 파일(REQ5) ----
 
 test("추적 파일 PR 만 받은 저장소는 설정을 .foreman 에서 읽고 거기에 쓰며, 추적하지 않는 파일은 .orch 에 둔다", () => {
@@ -229,6 +246,7 @@ test("옮긴 뒤 옛 브랜치를 꺼내면 추적 파일만 .orch 에서 읽는
   moved()
   inGit(() => {
     assert.equal(trackedFile(repo, "specs/spec-common.md"), join(repo, ".orch/specs/spec-common.md"))
+    assert.equal(commonFile(repo, { finish: { specs_dir: ".orch/specs" } } as Config), join(repo, ".orch/specs/spec-common.md"))
     assert.equal(pathOf("config", repo), join(repo, ".foreman/config.json"))
     assert.equal(pathOf("specs", repo), join(repo, ".foreman/specs"))
   })

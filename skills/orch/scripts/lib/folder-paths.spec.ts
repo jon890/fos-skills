@@ -30,6 +30,12 @@ function put(rel: string, at = repo): string {
 const old = (rel: string) => join(repo, ".orch", rel)
 const fresh = (rel: string) => join(repo, ".foreman", rel)
 
+// git 이 추적하는 파일이 없는 저장소로 본다
+function noneTracked(body: () => void): void {
+  const lookup = currentRunner()
+  withRun((argv, opts) => (argv.includes("ls-files") ? { code: 0, stdout: "", stderr: "", timedOut: false } : lookup(argv, opts)), body)
+}
+
 // 옛 이름만 있는 저장소의 결과가 예전과 같은지 함께 본다
 test("옮기지 않은 저장소에서는 어떤 경로도 바꾸지 않는다", () => {
   for (const path of [old("specs/a.md"), old("없는.md"), join(top, "docs/a.md"), "specs/a.md", ".orch/specs/a.md", ""]) assert.equal(livePath(path), path)
@@ -72,21 +78,31 @@ test("없어진 저장소와 작업 폴더가 아닌 같은 이름의 폴더는 
   assert.equal(livePath(nested), nested)
 })
 
+test("옮기지 않은 저장소에 있는 다른 도구의 .foreman 은 경로와 키를 바꾸지 않고, 되돌린 저장소의 기록만 .orch 로 바꾼다", () => {
+  const notes = put(".foreman/notes.txt")
+  const board = put(".foreman/boards/main.json")
+  noneTracked(() => {
+    for (const path of [notes, board, fresh("boards/new.json"), fresh("없는.txt"), join(repo, ".foreman")]) {
+      assert.equal(livePath(path), path)
+      assert.equal(liveSetting(repo, path), path)
+      assert.equal(keyPath(path), path)
+    }
+    // 옮겼다가 되돌린 저장소에 남은 기록이다
+    assert.equal(livePath(fresh("specs/a.md")), old("specs/a.md"))
+    assert.equal(livePath(fresh("specs/지운.md")), old("specs/지운.md"))
+  })
+})
+
 test("다른 저장소의 폴더를 정하지 못하면 livePath 는 던지고, 저장된 칸과 인자와 설정은 받은 경로를 그대로 낸다", () => {
   put(".foreman/board.json")
   const path = old("specs/a.md")
-  const lookup = currentRunner()
-  // git 이 추적하는 파일이 없는 저장소다
-  withRun(
-    (argv, opts) => (argv.includes("ls-files") ? { code: 0, stdout: "", stderr: "", timedOut: false } : lookup(argv, opts)),
-    () => {
-      assert.throws(() => livePath(old("없는.md")), /STATE-FOLDER/)
-      assert.equal(livePath(path, { soft: true }), path)
-      assert.equal(livePathOr(path), path)
-      assert.equal(liveSetting(repo, path), path)
-      assert.deepEqual(liveArgs([old("없는.md")], repo), [old("없는.md")])
-    },
-  )
+  noneTracked(() => {
+    assert.throws(() => livePath(old("없는.md")), /STATE-FOLDER/)
+    assert.equal(livePath(path, { soft: true }), path)
+    assert.equal(livePathOr(path), path)
+    assert.equal(liveSetting(repo, path), path)
+    assert.deepEqual(liveArgs([old("없는.md")], repo), [old("없는.md")])
+  })
   assert.equal(livePathOr(null), null)
   assert.equal(livePathOr(undefined), undefined)
 })

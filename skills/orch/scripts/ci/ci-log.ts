@@ -173,10 +173,9 @@ function workerRerunScope(repo: string, worktree: string): RerunScope | null {
   }
 }
 
-// 전체 로그 자리. 작업 폴더의 .orch/scratch/ci-log 가 Git 이 무시하는 곳이면 거기, 아니면 시스템 임시 폴더다(설계 DECISION4)
+// 전체 로그 자리. 작업 트리의 <작업 폴더>/scratch/ci-log 가 Git 이 무시하는 곳이면 거기, 아니면 시스템 임시 폴더다(설계 DECISION4)
 function logDir(top: string): string {
   // 워크트리에 옛 이름의 scratch 만 남아 있으면 그쪽에 이어 쓴다
-
   const local = join(top, isWorktree(top) ? worktreeFolder(top, "scratch") : workFolder(mainCheckout(top)), "scratch", "ci-log")
   return git(top, ["check-ignore", "-q", join(local, "x.log")]).code === 0 ? local : join(tmpdir(), "orch-ci-log")
 }

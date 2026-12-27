@@ -50,7 +50,7 @@ import { orchWord } from "./commands.ts"
 import { inside, real } from "./fs.ts"
 import { git, gitMemoKey, gitMayFind, mainCheckout } from "./git.ts"
 import { makeFolder, trackedPath, workFolder } from "./folder-place.ts"
-import { OLD_FOLDER } from "./work-folder.ts"
+import { FOLDER_MARK, NEW_FOLDER, OLD_FOLDER } from "./work-folder.ts"
 
 export const NAMES: Readonly<Record<string, string>> = Object.freeze({
   overlay: "overlay.md",
@@ -92,7 +92,10 @@ export function givenRoot(main: string, env: string | undefined): string | null 
   if (!env) return null
   const dir = expandUser(env)
   const root = isAbsolute(dir) ? dir : join(main, dir)
-  return root === join(main, OLD_FOLDER) ? null : root
+  // 끝의 / 나 링크를 거친 저장소 경로로 적어도 같은 자리다
+  const own = resolve(root)
+  if (basename(own) !== OLD_FOLDER && !(basename(own) === NEW_FOLDER && existsSync(join(own, FOLDER_MARK)))) return root
+  return dirname(own) === main || real(dirname(own)) === real(main) ? null : root
 }
 
 export function orchDir(repo: string, env = process.env.ORCH_DIR): string {
