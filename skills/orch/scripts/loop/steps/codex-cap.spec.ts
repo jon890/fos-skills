@@ -9,11 +9,12 @@ import { codexWeekly } from "../../../tests/fixtures/codex-cap.ts"
 import { inProcess } from "../../../tests/helpers/in-process.ts"
 import { linkedWorktree, repoGit } from "../../../tests/helpers/repo-git.ts"
 import { recordLaunch } from "../../lib/launch/launched.ts"
-import { relaunchHoldAt } from "../../lib/launch/relaunch-hold.ts"
+import { holdRelaunch, relaunchHoldAt } from "../../lib/launch/relaunch-hold.ts"
 import { writePause } from "../../lib/worker/pause.ts"
 import type { RunOptions, RunResult, Runner } from "../../lib/proc.ts"
 import { sendToWorker, takeCapRefusals } from "../../worker/send-to-worker.ts"
-import { enforceCodexCap, moveRefusedCodex, runningCommand } from "./codex-cap.ts"
+import { moveRefusedCodex } from "./codex-cap-refused.ts"
+import { enforceCodexCap, runningCommand } from "./codex-cap.ts"
 import { initialState, type StepContext, type StepState } from "./context.ts"
 
 type Json = Record<string, any>
@@ -246,6 +247,26 @@ test("바꾸지도 멈추지도 못하면 틱마다 다시 하되 알림은 한 
   await w.tick()
   assert.equal(w.relaunched.length, 2)
   assert.deepEqual(w.kinds(), ["CODEX-CAP-REACHED", "CODEX-CAP-FAIL"])
+})
+
+test("relaunch 가 옛 worker 를 끝낸 뒤 실패하면 다음 틱에 같은 relaunch 를 다시 부르고, 새로 뜨면 그만 부른다", async (t) => {
+  const w = world(t)
+  await w.add("ctx_a", WORKING)
+  w.relaunches.ctx_a = result(1, "RELAUNCH-FAIL launch launch-worker 가 종료 코드 1 로 끝나 새 worker 를 띄우지 못했다 NEXT orch worker relaunch --dispatch ctx_a\n")
+  await w.tick()
+  // 실제 relaunch 는 dispatch 를 abandon 하고 보존 표시를 남긴다
+  w.rows[0].dispatchStatus = "abandoned"
+  await w.within(() => holdRelaunch(w.repo, { dispatch: "ctx_a", worktree: w.worktree("ctx_a"), spec: "/specs/ctx_a.md" }))
+  w.relaunches.ctx_a = result(3, NO_PROVIDER)
+  await w.tick()
+  assert.equal(w.relaunched.length, 2)
+  assert.ok(!w.calls.includes("worker-stop ctx_a"), "이미 끝난 worker 는 멈추지 않는다")
+  delete w.relaunches.ctx_a
+  await w.tick()
+  assert.equal(w.relaunched.length, 3)
+  await w.tick()
+  assert.equal(w.relaunched.length, 3)
+  assert.deepEqual(w.kinds(), ["CODEX-CAP-REACHED", "CODEX-CAP-FAIL", "CODEX-CAP-MOVED"])
 })
 
 test("쉬는 Codex worker 에게 루프가 고칠 일을 보내면 보내지 않고 다른 제공자로 바꾼다", async (t) => {
