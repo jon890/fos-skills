@@ -7,7 +7,8 @@
 // 화면 확인: programStatus 는 일하는 세션에서도 blocked 로 남은 적이 있다(원인은 모른다). 그래서 보내기 전에 화면을 읽어 고르는 창(core/screen.ts 의 choicePrompt 와 grokPermission)을 찾는다.
 //     창이 있으면(seen) 멈췄다고 알린다. 화면을 읽지 못하면(unseen) 확인하지 못했다고 적어 알린다. 진짜 멈춤을 놓치지 않으려는 것이다.
 //     창이 없으면 알리지 않고 로그만 남긴다. 마지막 출력도 QUIET_MS 넘게 없으면(quiet) 급하지 않은 알림을 한 번 보낸다.
-//     상태가 이어지는 동안 틱마다 화면을 다시 읽는다. 창이 없는 것을 본 뒤에는 시작 시각이 같아도 새 멈춤으로 보고, 마지막으로 창이 없던 때(noWindowAt)부터 LIMIT_MS 를 다시 센다.
+//     상태가 이어지는 동안 틱마다 화면을 다시 읽는다. 창이 없는 것을 본 뒤에는 시작 시각이 같아도 새 멈춤으로 보고, 창을 처음 본 때(windowFrom)부터 LIMIT_MS 를 다시 센다.
+//     unseen 은 상태 하나에 한 번만 보낸다. 일하는 세션에서 조회가 길게 실패할 때마다 되풀이하지 않으려는 것이다.
 // 대상: 이 저장소의 메인 터미널(lib/coordinator/main-coordinator.ts 의 findMain) 하나다. 다른 저장소의 메인은 그 저장소의 루프가 본다.
 // 받는 곳: 이 컴퓨터의 알림(macOS 이고 사람 없는 인스턴스가 아닐 때)과, 저장소 경계 설정에 등록한 상대 컴퓨터의 코디네이터다.
 //     메인 Run 메일함에는 보내지 않는다. 멈춘 세션은 읽지 못한다.
@@ -188,17 +189,25 @@ export function watchMainStuck(deps: MainStuckDeps): void {
       return null
     }
     const before = deps.read()
+    const was = JSON.stringify(before)
     const record: MainStuck = { stuck: Object.fromEntries(Object.entries(before.stuck).filter(([key, row]) => now.get(key)?.since === row.since)) }
     const wait = terminal === null ? undefined : now.get(terminal)
+    let claimed: { since: number; wait: Wait; notice: Notice; due: Target[] } | null = null
     // 시작 시각이 다르면 화면을 본 뒤 새로 멈춘 것이다. 다음 틱에 화면을 다시 보고 알린다
-    const looked = terminal !== null && view !== null && overdue(wait) && wait.since === waiting?.since
-    const noWindow = looked && (view === "none" || view === "quiet")
-    if (noWindow) noteNoWindow(record, terminal, wait, targets, earlier[terminal]?.since === wait.since ? earlier[terminal] : undefined, lookedAt)
-    // 창이 없던 때가 있으면 그 뒤에 뜬 창이다. 알림에 적는 시각도 그때다
-    const start = looked && !noWindow ? { ...wait, since: Math.max(wait.since, record.stuck[terminal]?.noWindowAt ?? 0) } : wait
-    const due = looked && view !== "none" && overdue(start) ? claim(record, terminal, wait, view, targets, deps.nowMs()) : []
-    if (due.length > 0 || noWindow || Object.keys(record.stuck).length !== Object.keys(before.stuck).length) deps.write(record)
-    return wait && start && view !== null && view !== "none" && due.length > 0 ? { since: wait.since, wait: start, notice: view, due } : null
+    if (terminal !== null && view !== null && overdue(wait) && wait.since === waiting?.since) {
+      let since = wait.since
+      if (view === "none" || view === "quiet") noteNoWindow(record, terminal, wait, targets, earlier[terminal]?.since === wait.since ? earlier[terminal] : undefined)
+      else {
+        // 창이 없는 것을 본 뒤에는 창이나 조회 실패를 처음 본 때부터 센다. 알림에 적는 시각도 그때다
+        const row = record.stuck[terminal]
+        if (row?.windowFrom === null) row.windowFrom = lookedAt
+        since = row?.windowFrom ?? wait.since
+      }
+      const shown = { ...wait, since }
+      if (view !== "none" && overdue(shown)) claimed = { since: wait.since, wait: shown, notice: view, due: claim(record, terminal, wait, view, targets, deps.nowMs()) }
+    }
+    if (JSON.stringify(record) !== was) deps.write(record)
+    return claimed && claimed.due.length > 0 ? claimed : null
   }, CLAIM_WAIT_MS)
   if (terminal === null || claimed === null) return
   const results = claimed.due.map((target) => {
@@ -206,12 +215,12 @@ export function watchMainStuck(deps: MainStuckDeps): void {
     const sent = target.send(claimed.wait, claimed.wait.repo ?? basename(deps.repo), claimed.notice)
     if (sent.ok) deps.log(`MAIN-STUCK-SENT ${terminal} ${key}`)
     else deps.log(`${sent.unsure ? "MAIN-STUCK-UNSURE" : "MAIN-STUCK-FAIL"} ${key} ${oneLine(sent.error)}`)
-    return { key, sent }
+    return { id: target.id, sent }
   })
   // 모두 보낸 뒤 한 번만 적는다. 적지 못해도 나머지 곳에는 이미 보냈고, 틱이 잠금을 기다리는 시간도 받는 곳 수만큼 늘지 않는다.
   // 적지 못한 곳은 보내기 시작한 기록만 남아 retryMs 뒤 한 번 더 간다
   try {
-    deps.lock(() => settle(deps, terminal, claimed.since, results), SETTLE_WAIT_MS)
+    deps.lock(() => settle(deps, terminal, claimed.since, claimed.notice, results), SETTLE_WAIT_MS)
   } catch (error) {
     deps.log(`MAIN-STUCK-UNSAVED ${terminal} ${oneLine(error)}`)
   }
@@ -239,17 +248,25 @@ function viewOf(deps: MainStuckDeps, terminal: string, wait: Wait): Notice | "no
 }
 
 // 기록에 적는 받는 곳의 이름. 조용하다는 알림은 따로 적어, 뒤에 창이 뜨면 멈췄다고 알린다
-const keyOf = (id: string, notice: Notice) => (notice === "quiet" ? `quiet:${id}` : id)
+const quietKey = (id: string) => `quiet:${id}`
+const unseenKey = (id: string) => `unseen:${id}`
+const keyOf = (id: string, notice: Notice) => (notice === "quiet" ? quietKey(id) : id)
 
-// 창이 없는 것을 본 시각을 적고, 멈췄다고 알린 기록을 조용하다고 알린 것으로 바꾼다. 새 창은 다시 알리고 조용하다고는 또 알리지 않는다.
+function addTold(row: StuckNotice, ...keys: string[]): void {
+  row.told = [...new Set([...row.told, ...keys])]
+}
+
+// 창이 없는 것을 봤다고 적고, 멈췄다고 알린 기록을 조용하다고 알린 것으로 바꾼다. 새 창은 다시 알리고 조용하다고는 또 알리지 않는다.
 // earlier 는 화면을 보기 전의 기록이다. 그 뒤에 다른 루프가 새 창을 알렸으면 그 기록은 풀지 않는다
-function noteNoWindow(record: MainStuck, terminal: string, wait: Wait, targets: Target[], earlier: StuckNotice | undefined, at: number): void {
+function noteNoWindow(record: MainStuck, terminal: string, wait: Wait, targets: Target[], earlier: StuckNotice | undefined): void {
   const row = record.stuck[terminal] ?? { since: wait.since, told: [], tried: {} }
   for (const { id } of targets) {
     if (earlier?.tried[id]) delete row.tried[id]
-    if (earlier?.told.includes(id)) row.told = [...new Set(row.told.map((key) => (key === id ? keyOf(id, "quiet") : key)))]
+    if (!earlier?.told.includes(id) || !row.told.includes(id)) continue
+    row.told = row.told.filter((key) => key !== id)
+    addTold(row, quietKey(id))
   }
-  row.noWindowAt = Math.max(at, row.noWindowAt ?? 0)
+  row.windowFrom = null
   record.stuck[terminal] = row
 }
 
@@ -259,7 +276,8 @@ function claim(record: MainStuck, terminal: string, wait: Wait, notice: Notice, 
   const due = targets.filter(({ id }) => {
     const key = keyOf(id, notice)
     const tried = row.tried[key]
-    return !row.told.includes(key) && (!tried || now - tried.at >= retryMs(tried.count))
+    const told = row.told.includes(key) || (notice === "unseen" && row.told.includes(unseenKey(id)))
+    return !told && (!tried || now - tried.at >= retryMs(tried.count))
   })
   if (due.length === 0) return due
   for (const key of due.map(({ id }) => keyOf(id, notice))) row.tried[key] = { at: now, count: (row.tried[key]?.count ?? 0) + 1, unsure: row.tried[key]?.unsure ?? 0 }
@@ -268,17 +286,19 @@ function claim(record: MainStuck, terminal: string, wait: Wait, notice: Notice, 
 }
 
 // 보낸 결과를 적는다. 그사이 멈춤이 풀려 줄이 없어졌으면 적지 않는다
-function settle(deps: MainStuckDeps, terminal: string, since: number, results: { key: string; sent: Sent }[]): void {
+function settle(deps: MainStuckDeps, terminal: string, since: number, notice: Notice, results: { id: string; sent: Sent }[]): void {
   const record = deps.read()
   const row = record.stuck[terminal]
   if (!row || row.since !== since) return
-  for (const { key, sent } of results) {
+  for (const { id, sent } of results) {
+    const key = keyOf(id, notice)
     const tried = row.tried[key]
-    if (!tried) continue
-    if (!sent.ok && sent.unsure) tried.unsure += 1
-    if (!sent.ok && tried.unsure < UNSURE_MAX) continue
+    if (tried && !sent.ok && sent.unsure) tried.unsure += 1
+    if (!sent.ok && (!tried || tried.unsure < UNSURE_MAX)) continue
     delete row.tried[key]
-    row.told.push(key)
+    // 보내는 사이 다른 루프가 창이 없는 것을 봤으면 noteNoWindow 가 바꾼 것과 같게 적는다
+    addTold(row, row.windowFrom === null ? quietKey(id) : key)
+    if (notice === "unseen") addTold(row, unseenKey(id))
   }
   deps.write(record)
 }
