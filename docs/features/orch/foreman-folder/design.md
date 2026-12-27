@@ -71,6 +71,38 @@
 
 추적하지 않는 설정의 글자는 이동 뒤 루프가 고친다. 저장된 경로와 키의 목록은 PR 1 이 만든다. `ORCH_DIR` 로 정한 다른 위치와 링크인 `.orch` 는 옮기지 않는다.
 
+폴더 안의 상대 경로(`store/...`)는 폴더와 함께 움직인다. 그 값은 아래 표의 행이 아니다.
+
+| 파일 | 필드 | 절대 경로인지 | 키인지 | 쓰는 함수 | 읽는 함수 |
+| --- | --- | --- | --- | --- | --- |
+| `board-file.ts` | `finish.board` | 둘 다 | 아니오 | `updateConfig` | `boardPath` |
+| `cleanup-settings.ts`, `handoff-cleanup.ts` | `cleanup.board` | 둘 다 | 아니오 | `updateConfig` | `cleanupSettings`, `boardPath` |
+| `config-keys.ts` | `finish.specs_dir` | 둘 다 | 아니오 | `updateConfig` | `context` |
+| `config-keys.ts` | `cleanup.orch_dir` | 둘 다 | 아니오 | `updateConfig` | `cleanupSettings` |
+| `config-keys.ts` | `cleanup.previews` | 둘 다 | 아니오 | `updateConfig` | `cleanupSettings` |
+| `launch-wait-row.ts` | `LaunchRequest.spec` | 예 | 아니오 | `deferLaunch` | `launchWaits` |
+| `cloud-sessions.schema.ts` | `CloudRecord.spec` | 예 | 아니오 | `newCloudRecord` | `cloudRecords` |
+| `cloud-active.schema.ts` | `CloudActive.root` | 예 | 아니오 | `noteActive` | `untrackedClouds` |
+| `approvals.schema.ts` | `Preview.path` | 예 | 아니오 | `keepPreview` | `cardRoot` |
+| `approvals.schema.ts` | `source.path` | 예 | 아니오 | `htmlPreview` | `intactSha` |
+| `step-ready.schema.ts`, `step-ready.ts` | `boards`. `boardKey` 는 파일이 있으면 `realpathSync`, 없으면 `resolve` | 예 | 예 | `withBoardNotices` | `withBoardNotices` |
+| `worker-spec-copy.ts` | `copyWorkerSpec` | 예 | 아니오 | `copyWorkerSpec` | `copyWorkerSpec` |
+| `launched-workers.schema.ts` | `spec` | 예 | 아니오 | `recordLaunch` | `readLaunch` |
+
+`finish.board` 와 `cleanup.board` 는 상대 경로일 수도 있다. `boardPath` 가 `finish.board` 를 읽고, `cleanupSettings` 가 `cleanup.board` 를 읽어 `handoff-cleanup.ts` 의 `main` 이 `boardPath` 에 넘긴다.
+
+`launchWaitRequest` 가 `LaunchRequest.spec` 을 `realPath` 로 넣고 `deferLaunch` 가 저장한다. `newCloudRecord` 는 그 대기 줄을 `row` 로 복사하므로, 복사본의 `spec` 도 같은 경로다.
+
+`noteActive` 는 `real(orchDir(repo))` 를 적는다. `ORCH_DIR` 이 있으면 그 값의 실제 경로다. 이미 적힌 줄은 끝 슬래시나 링크를 거친 경로일 수 있다. `untrackedClouds` 는 basename 이 폴더 이름인 줄만 작업 폴더로 본다.
+
+`config.json` 의 경로 키는 위 표의 `finish.board`, `cleanup.board`, `finish.specs_dir`, `cleanup.orch_dir`, `cleanup.previews` 다. `overlay.md` 는 절차 글이라 경로 키가 없다. `hooks` 절은 `timeouts` 만 있다. `hooks/` 는 이벤트 스크립트라 경로 키가 없다.
+
+`launched-workers.schema.ts` 의 `worktree` 와 `remote-runs.schema.ts` 의 `worktree` 는 워크트리 경로다. 작업 폴더 조각이 없어 행으로 두지 않았다.
+
+지시서 본문의 절대 경로는 저장 레코드가 아니다. `copyWorkerSpec` 이 사본을 만들 때 바꾼다.
+
+`orch_paths.ts` 의 `main`, `launch-worker.ts` 의 `launchWaitRequest`, `orch-config.ts` 의 `main` 을 열었다. 경로만인 인자의 폴더 이름을 바꾸는 진입점은 아직 없다.
+
 ### 명령
 
 **자동 이동은 컴퓨터마다 켜고 기본값은 꺼짐이다.** 그 컴퓨터의 코디네이터가 업무가 비는 때에 머신 설정(`orch config --machine`)으로 켠다. 꺼져 있으면 하루를 세거나 worker 를 막지 않는다.
