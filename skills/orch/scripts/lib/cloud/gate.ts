@@ -38,6 +38,7 @@ import { ghRepoFacts } from "../github/gh.ts"
 import { machineDir } from "../machine/machine.ts"
 import { cloudSettings, type CloudSettings } from "../machine/machine-config.ts"
 import { orchDir } from "../paths.ts"
+import { isWorkFolderName } from "../work-folder.ts"
 import { outsideFences } from "../spec/common-rules.ts"
 import { confirmProblem } from "../spec/spec-confirm.ts"
 import type { SpecFrontmatter } from "../spec/spec-frontmatter.ts"
@@ -492,7 +493,7 @@ export function untrackedClouds(repo: string): { places: CloudsOf[]; error: stri
   const known = new Set([real(repo), ...othersOf(repo)])
   return atDefaultRoot(() => {
     const listed = registeredCheckouts()
-    const found = [...activeRoots().flatMap((root) => (basename(root) === ".orch" ? [real(dirname(root))] : [])), ...(listed.ok ? listed.repos : [])]
+    const found = [...activeRoots().flatMap((root) => (isWorkFolderName(basename(root)) ? [real(dirname(root))] : [])), ...(listed.ok ? listed.repos : [])]
     const places = [...new Set(found)]
       .filter((other) => !known.has(other))
       .map((other) => cloudsOf(other))

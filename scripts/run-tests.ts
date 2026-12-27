@@ -118,6 +118,7 @@ import { spawnSync } from "./lib/spawn.ts"
 import { ciFailureLog, logArtifact } from "./test-runner/ci-failure-log.ts"
 import { loadShardTimes, splitByTime, type Times } from "./test-runner/shard-times.ts"
 import { headline, needsHeavy, selectInRepo, TEST_FILE, type Selection } from "./test-runner/test-select.ts"
+import { workFolderName } from "../skills/orch/scripts/lib/work-folder.ts"
 
 // tsc 단계의 버전. 범위(@24)로 두면 로컬 캐시와 CI 가 어긋난다. 올릴 때는 이 두 값만 고친다.
 export const TYPESCRIPT = "typescript@5.9.3"
@@ -656,7 +657,7 @@ async function run(opts: Options, cwd: string, launch: typeof spawn, preset?: Ta
   }
   const machine = opts.record ? probeMachine(cwd) : null
   const r: Runner = { launch, cwd, out, timeout: opts.timeout, running, record }
-  const homeBoard = join(homedir(), ".orch", "board.json")
+  const homeBoard = join(homedir(), workFolderName(), "board.json")
   const before = boardSnapshot(homeBoard)
   // 테스트의 자식 프로세스도 같은 임시 홈을 상속한다.
   const testHome = targets.node.length ? mkdtempSync(join(tmpdir(), "run-tests-home-")) : undefined

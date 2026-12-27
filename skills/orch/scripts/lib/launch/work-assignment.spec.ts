@@ -1,9 +1,10 @@
 import assert from "node:assert/strict"
 import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { dirname, join, relative, resolve } from "node:path"
 import { test } from "../../../tests/helpers/lock-test.ts"
 import { withRepoPathGit } from "../../../tests/helpers/repo-path-test.ts"
+import { realPath } from "../fs.ts"
 import {
   assignedWorkId,
   claimAssignment,
@@ -14,6 +15,7 @@ import {
   recoverAssignment,
   releaseStalePending,
   rememberAssignmentReceipt,
+  sameSpecKey,
   restoreFirstInput,
   settleAssignment,
   STALE_START_MS,
@@ -1040,4 +1042,32 @@ test("앞 dispatch 나 Task 하나만 줘도 같은 작업을 찾아, 결과를 
     assert.equal(rows.length, 1)
     assert.deepEqual([rows[0].first_dispatch, rows[0].first_started_at], ["ctx_1", START])
   })
+})
+
+test("지시서 키 비교는 정규화한 상대 경로에서 실경로를 붙인 비교와 같다", () => {
+  const repo = mkdtempSync(join(tmpdir(), "spec-key-"))
+  try {
+    const dir = join(repo, ".orch", "specs")
+    mkdirSync(dir, { recursive: true })
+    const file = join(dir, "a.md")
+    writeFileSync(file, "본문")
+    const root = realPath(repo)
+    const stored = relative(root, realPath(file))
+    const joined = (spec: string) => resolve(root, spec) === realPath(file)
+    assert.equal(sameSpecKey(repo, stored, file), true)
+    assert.equal(sameSpecKey(repo, stored, file), joined(stored))
+    assert.equal(sameSpecKey(repo, `./${stored}`, file), joined(`./${stored}`))
+    const link = join(repo, "link.md")
+    symlinkSync(file, link)
+    assert.equal(sameSpecKey(repo, stored, link), resolve(root, stored) === realPath(link))
+    const other = join(repo, "other.md")
+    writeFileSync(other, "다른 지시서")
+    assert.equal(sameSpecKey(repo, stored, other), false)
+    const top = join(repo, "spec.md")
+    writeFileSync(top, "루트")
+    const topStored = relative(root, realPath(top))
+    assert.equal(sameSpecKey(repo, topStored, top), resolve(root, topStored) === realPath(top))
+  } finally {
+    rmSync(repo, { recursive: true, force: true })
+  }
 })

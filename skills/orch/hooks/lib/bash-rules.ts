@@ -12,6 +12,7 @@
 import { readFileSync, statSync } from "node:fs"
 import { createRequire } from "node:module"
 import { dirname, join, resolve } from "node:path"
+import { workFolderName } from "../../scripts/lib/work-folder.ts"
 import type { shortPolls } from "../block-gh-poll.ts"
 import type { unqueuedHeavy } from "../block-unqueued-heavy.ts"
 
@@ -62,7 +63,7 @@ function requiredHere(cwd: string): RegExp[] {
                 .replace(/^gitdir: /, "")
                 .trim(),
             ).replace(/\/worktrees\/[^/]+$/, "")
-        const { heavy } = JSON.parse(readFileSync(join(dirname(common), ".orch", "config.json"), "utf8"))
+        const { heavy } = JSON.parse(readFileSync(join(dirname(common), workFolderName(), "config.json"), "utf8"))
         return heavy.require_slot.map((source: string) => new RegExp(source))
       }
       if (dir === dirname(dir)) return []

@@ -25,7 +25,19 @@ import { readSpecFrontmatter } from "../lib/spec/spec-frontmatter.ts"
 import { prDecisionOf } from "../lib/spec/completion.ts"
 import { FINISH_STAGE_HINT } from "../core/board-find.ts"
 import { GROUPS } from "../lib/commands.ts"
-import { fixedRecommend, lintSpecs, main, liveRecommend, renderFinding, SCRIPT_BASE_DIRS, scriptFolderOutsideRule, type Recommend } from "./spec-lint.ts"
+import { CLOUD_LOCAL, DATA_PATH, fixedRecommend, INPUT_FOLDER, lintSpecs, main, liveRecommend, renderFinding, SCRIPT_BASE_DIRS, scriptFolderOutsideRule, type Recommend } from "./spec-lint.ts"
+
+test("작업 폴더 정규식 소스는 지금 식과 같다", () => {
+  const input = /^(?:\.\/)?\.orch\/(?:data|specs)\//
+  const data = /(?:\.orch|paths root\s*\)["']?)\/data\/((?:<[^>\n]*>|[^\s`'"()/<])+)/g
+  const cloud = /(?:^|[\s`'"(])((?:~\/|\/Users\/|\.orch\/)[^\s`'")]*)/
+  assert.equal(INPUT_FOLDER.source, input.source)
+  assert.equal(INPUT_FOLDER.flags, input.flags)
+  assert.equal(DATA_PATH.source, data.source)
+  assert.equal(DATA_PATH.flags, data.flags)
+  assert.equal(CLOUD_LOCAL.source, cloud.source)
+  assert.equal(CLOUD_LOCAL.flags, cloud.flags)
+})
 
 const TEMPLATE = fileURLToPath(new URL("../../templates/spec-common.md", import.meta.url))
 const ENV: NodeJS.ProcessEnv = { ...process.env }

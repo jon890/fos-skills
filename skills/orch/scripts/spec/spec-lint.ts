@@ -242,6 +242,7 @@ import { apiTarget } from "../lib/github/gh.ts"
 import { github } from "../lib/github/port.ts"
 import { GITHUB_PR_FILES_MAX } from "../lib/pr/pr-files.ts"
 import { orchDir, pathOf, requireMigrated } from "../lib/paths.ts"
+import { workFolderName, workFolderNamePattern } from "../lib/work-folder.ts"
 import { readMoves } from "../lib/cleanup/legacy-handoff.ts"
 import { reviewPrOf, reviewPrOfSpec, verifySpecOf } from "../lib/review/review.ts"
 import { prDecisionOf } from "../lib/spec/completion.ts"
@@ -294,7 +295,7 @@ const PATHLIKE = new RegExp(`^(?:[${W}.\\-]+/)*[${W}\\-]+(?:\\.[${W}\\-]+)*\\.[A
 // `/` 로 끝나는 상대 폴더 경로. 첫 마디가 저장소 최상위 항목일 때만 본다(`feature/` 같은 접두와 `.orch/` 같은 로컬 폴더를 빼려는 것이다)
 const FOLDER_LIKE = new RegExp(`^(?:[${W}.\\-]+/)+$`, "u")
 // 코디네이터가 worker 에게 주는 자료 폴더. git 이 추적하지 않아도 디스크에 있어야 한다
-const INPUT_FOLDER = /^(?:\.\/)?\.orch\/(?:data|specs)\//
+export const INPUT_FOLDER = new RegExp(`^(?:\\.\\/)?${workFolderNamePattern()}\\/(?:data|specs)\\/`)
 // 같은 줄에 이 말이 있으면 새로 만들 경로라 「경로」 경고를 내지 않는다
 const NEW_PATH_MARK = /새로\s*(?:만들|만든|만드|생성)/
 
@@ -408,7 +409,8 @@ function orchRootPrefix(repoRoot: string): string {
 }
 
 function orchHandoffPrefix(prefix: string, repoRoot: string): boolean {
-  if (prefix === "" || prefix === ".orch/" || prefix.endsWith("/.orch/") || ORCH_HANDOFF_PREFIX.test(prefix)) return true
+  const slash = `${workFolderName()}/`
+  if (prefix === "" || prefix === slash || prefix.endsWith(`/${slash}`) || ORCH_HANDOFF_PREFIX.test(prefix)) return true
   const root = orchRootPrefix(repoRoot)
   return prefix === root || prefix.endsWith(root)
 }
@@ -442,7 +444,8 @@ function legacyHandoffs(repo: Repo, line: string): string[] {
   return found
 }
 
-const DATA_PATH = /(?:\.orch|paths root\s*\)["']?)\/data\/((?:<[^>\n]*>|[^\s`'"()/<])+)/g
+export const DATA_PATH = new RegExp(`(?:${workFolderNamePattern()}|paths root\\s*\\)["']?)\\/data\\/((?:<[^>\\n]*>|[^\\s\`'"()/<])+)`, "g")
+export const CLOUD_LOCAL = new RegExp(`(?:^|[\\s\`'"(])((?:~\\/|\\/Users\\/|${workFolderNamePattern()}\\/)[^\\s\`'")]*)`)
 const TEMP_HINT = "임시 폴더라 세션이 끝나거나 재부팅하면 사라진다. 내용을 지시서 본문에 옮기거나 저장소나 orch 폴더에 둔다"
 const GROK_HINT = "결제와 잠금 경로의 일에는 Grok 을 고르지 않는다. 그 행의 Codex 나 Claude 후보로 바꾼다(orch routing models)"
 const REMOTE_HINT = "Codex worker 는 ssh 가 권한 거부로 막힌다. worker 선택을 claude 로 바꾸고 `이유: 후보 밖: 원격 조회` 를 적는다"
@@ -1533,7 +1536,7 @@ function lint(
         const docs = featureDocs(repo.root, defaultBranch, document.meta)
         if (!docs.ok) errors.push(draft(spec.name, document.line(["loop", "spec"]), "클라우드", [docs.reason, docs.fix].filter(Boolean).join(". ")))
         spec.lines.forEach((line, index) => {
-          const local = /(?:^|[\s`'"(])((?:~\/|\/Users\/|\.orch\/)[^\s`'")]*)/.exec(line)
+          const local = CLOUD_LOCAL.exec(line)
           if (local) warnings.push(draft(spec.name, index + 1, "클라우드", `\`${local[1]}\` 는 클라우드 세션에 없는 경로다. 필요한 내용을 지시서에 옮긴다`))
         })
       }

@@ -24,6 +24,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { stripTypeScriptTypes } from "node:module"
 import { join, posix, resolve } from "node:path"
 import { isMain } from "../../modules/kit/is-main.ts"
+import { workFolderName } from "../../skills/orch/scripts/lib/work-folder.ts"
 import { ALLOWLIST, parseAllowlist } from "./no-process-allowlist.ts"
 import { blankComments, scanLiterals } from "./scan-literals.ts"
 import { TEST_FILE, TEST_HELPER_FILE } from "./test-select.ts"
@@ -41,7 +42,7 @@ const BUILTIN_PROCESS_EXCEPTIONS = new Set(["skills/orch/tests/helpers/in-proces
 const CHILD_PROCESS = /^(?:node:)?child_process$/
 const ALWAYS_SPAWNS = new Set(["runProcess", "runGroup", "runInherit"])
 // 건너뛰는 폴더 이름. .claude 아래에도 테스트가 있어 점 폴더를 다 건너뛰지 않는다
-const SKIP_DIRS = new Set([".git", "node_modules", ".orch", ".omc"])
+const SKIP_DIRS = new Set([".git", "node_modules", workFolderName(), ".omc"])
 
 export function isTestFile(path: string): boolean {
   return TEST_FILE.test(path)

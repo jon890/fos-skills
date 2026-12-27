@@ -21,6 +21,7 @@ import { accessSync, constants, lstatSync, realpathSync, statSync } from "node:f
 import { homedir } from "node:os"
 import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path"
 import { git } from "../../scripts/lib/git.ts"
+import { workFolderName } from "../../scripts/lib/work-folder.ts"
 import { shSplit } from "../../scripts/lib/py.ts"
 import { folderMover, MAX_PATH, outward, stripHeredocs } from "../shell-text.ts"
 
@@ -467,7 +468,7 @@ export function createRoot(directory: string): string | null {
 }
 
 export function repoUsesOrch(root: string, env: NodeJS.ProcessEnv = process.env): boolean {
-  if (isDirectory(join(root, ".orch"))) return true
+  if (isDirectory(join(root, workFolderName()))) return true
   const configured = env.ORCH_DIR
   if (!configured) return false
   const abs = isAbsolute(expandUser(configured)) ? expandUser(configured) : resolve(root, expandUser(configured))

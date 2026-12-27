@@ -102,6 +102,11 @@ const STRUCTURAL_CHECKS: StructuralCheck[] = [
     path: /^skills\/orch\/scripts\/.+\.ts$/,
     tests: ["board-approval-docs", "board-approval-static", "board-store-boundary", "check-peek", "core-dedup", "docs-contract", "github-port-static"].map((name) => `${STRUCTURE_DIR}${name}.spec.ts`),
   },
+  // 생산 코드에서 작업 폴더 글자를 찾는 검사. work-folder.spec.ts 의 ROOTS 와 같다.
+  {
+    path: /^(?:extensions|modules|scripts|skills|githooks)\/.+\.(?:ts|js|mjs)$/,
+    tests: [`${STRUCTURE_DIR}work-folder.spec.ts`],
+  },
   // scripts/ 와 함께 hooks/ 도 훑는 검사.
   { path: /^skills\/orch\/hooks\/.+\.ts$/, tests: ["github-port-static", "help-limits"].map((name) => `${STRUCTURE_DIR}${name}.spec.ts`) },
   // 스크립트 옆에 둔 검사 가운데 묶음 폴더나 명령 표의 스크립트를 모두 읽는 것.

@@ -48,8 +48,9 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { orchWord } from "./commands.ts"
 import { inside, real } from "./fs.ts"
 import { git, gitMemoKey, gitMayFind, mainCheckout } from "./git.ts"
+import { workFolderName } from "./work-folder.ts"
 
-const DEFAULT_ROOT = ".orch"
+const DEFAULT_ROOT = workFolderName()
 
 export const NAMES: Readonly<Record<string, string>> = Object.freeze({
   overlay: "overlay.md",

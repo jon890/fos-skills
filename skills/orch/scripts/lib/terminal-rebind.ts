@@ -17,6 +17,7 @@ import { parseRunEntry } from "../core/loop-runs.schema.ts"
 import { run, type RunOptions } from "./proc.ts"
 import { shQuote } from "./py.ts"
 import { readState } from "./state-layout.ts"
+import { workFolderName } from "./work-folder.ts"
 
 const REJECTED = new Set(["no_active_sender_terminal", "consumer_fenced"])
 
@@ -153,7 +154,7 @@ function checkoutOf(start: string): string {
 // orch 루트. ORCH_DIR 이 있으면 paths.ts 의 orchDir 과 같이 그 폴더를 쓰고, 없으면 <주 checkout>/.orch 다. 배치 판단은 상태 구간이 한다.
 function orchRoot(cwd: string): string {
   const env = process.env.ORCH_DIR
-  const root = env ? expandOrch(env) : join(checkoutOf(cwd), ".orch")
+  const root = env ? expandOrch(env) : join(checkoutOf(cwd), workFolderName())
   return isAbsolute(root) ? root : join(checkoutOf(cwd), root)
 }
 

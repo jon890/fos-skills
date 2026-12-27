@@ -71,6 +71,95 @@
 
 추적하지 않는 설정의 글자는 이동 뒤 루프가 고친다. 저장된 경로와 키의 목록은 PR 1 이 만든다. `ORCH_DIR` 로 정한 다른 위치와 링크인 `.orch` 는 옮기지 않는다.
 
+폴더 안의 상대 경로(`store/...`)는 폴더와 함께 움직인다. 그 값은 아래 표의 행이 아니다.
+
+| 파일 | 필드 | 절대 경로인지 | 키인지 | 쓰는 함수 | 읽는 함수 |
+| --- | --- | --- | --- | --- | --- |
+| `board-file.ts` | `finish.board` | 둘 다 | 아니오 | `updateConfig` | `boardPath` |
+| `cleanup-settings.ts`, `handoff-cleanup.ts` | `cleanup.board` | 둘 다 | 아니오 | `updateConfig` | `cleanupSettings`, `boardPath` |
+| `config-keys.ts` | `finish.specs_dir` | 둘 다 | 아니오 | `updateConfig` | `context` |
+| `config-keys.ts` | `cleanup.orch_dir` | 둘 다 | 아니오 | `updateConfig` | `cleanupSettings` |
+| `config-keys.ts` | `cleanup.previews` | 둘 다 | 아니오 | `updateConfig` | `cleanupSettings` |
+| `launch-wait-row.ts` | `LaunchRequest.spec` | 예 | 아니오 | `deferLaunch` | `launchWaits` |
+| `cloud-sessions.schema.ts` | `CloudRecord.spec` | 예 | 아니오 | `newCloudRecord` | `cloudRecords` |
+| `cloud-active.schema.ts` | `CloudActive.root` | 예 | 아니오 | `noteActive` | `untrackedClouds` |
+| `approvals.schema.ts` | `Preview.path` | 예 | 아니오 | `keepPreview`, `htmlPreview`, `saveCardPreview` | `cardRoot` |
+| `approvals.schema.ts` | `source.path` | 예 | 아니오 | `htmlPreview` | `intactSha` |
+| `step-ready.schema.ts`, `step-ready.ts` | `boards`. `boardKey` 는 파일이 있으면 `realpathSync`, 없으면 `resolve` | 예 | 예 | `withBoardNotices` | `withBoardNotices` |
+| `worker-spec-copy.ts` | `copyWorkerSpec` | 예 | 아니오 | `copyWorkerSpec` | `copyWorkerSpec` |
+| `launched-workers.schema.ts` | `spec` | 예 | 아니오 | `recordLaunch` | `readLaunch` |
+| `launched-workers.schema.ts` | `undelivered.spec` | 예 | 아니오 | `saveUndelivered` | `readLaunch` |
+| `work-assignments.schema.ts` | `WorkAssignment.spec` | 아니오 | 예 | `claimAssignment` | `claimAssignment`, `recoverAssignment`, `executeMain` |
+| `work-assignments.schema.ts` | `InputSize.sources.spec.path` | 아니오 | 아니오 | `measureInput` | `workAssignments` |
+| `verifications.schema.ts` | `RequestEvent.key` | spec 출처만 | 예 | `registerFrom` | `requestsOf` |
+| `verifications.schema.ts` | `ChoiceEvent.spec.path` | 예 | 아니오 | `registerSpecChoice` | `eventProblem` |
+| `launch-history.schema.ts` | `LaunchHistory.spec` | 예 | 아니오 | `recordHistory` | `launchHistory`, `launchedBefore`, `claimAssignment` |
+| `launch-history.schema.ts` | `first_input.spec` | 아니오 | 아니오 | 지금 쓰는 함수 없음 | `restoreFirstInput` |
+| `relaunch-hold.schema.ts` | `RelaunchHold.spec` | 예 | 아니오 | `holdRelaunch` | `parseRelaunchHold` |
+| `loop-runs.schema.ts` | `RunEntry.specs_dir` | 둘 다 | 아니오 | `fillContext`, `context`, `registerRun` | `registeredRuns`, `tickRuns` |
+| `auto-merge.schema.ts` | `queue.log` | 예 | 아니오 | `openQueueLog`, `autoMergeStep` | `queueEndLine`, `forgetUndecided`, `readView`, `activeAutoLog` |
+| `auto-merge.schema.ts` | `joins[].log` | 예 | 아니오 | `openQueueLog`, `joinRunning` | `joinEndLine`, `endJoins` |
+| `bot-prs.schema.ts` | `entries[].log` | 예 | 아니오 | `botPrStep` | `settle`, `announce` |
+| `followups.schema.ts` | `pid_file` | 예 | 아니오 | 지금 쓰는 함수 없음 | `restartFinish` |
+| `followups.schema.ts` | `finish_args` | 보드와 지시서만 | 아니오 | 지금 쓰는 함수 없음 | `restartFinish`, `boardOptionsOf` |
+| `launch-history.schema.ts` | `first_input.plan[].path` | 아니오 | 아니오 | 지금 쓰는 함수 없음 | `restoreFirstInput` |
+| `work-assignments.schema.ts` | `InputSize.sources.plan[].path` | 아니오 | 아니오 | `measureInput` | `workAssignments` |
+| `batches.schema.ts` | `members[].finishArgs` | pid 파일만 | 아니오 | `finishBaseArgs`, `openBatch` | `keepFinish` |
+| `queue-join.schema.ts` | `JoinEntry.reply` | 예 | 아니오 | `reply` | `settleJoin` |
+| `hooks-log.schema.ts` | `HookLogLine.handler` | 작업 폴더만 | 아니오 | `fire` | 지금 쓰는 함수 없음 |
+| `from-workers-moves.schema.ts` | `Move.from` | 예 | 아니오 | `migrateLegacyHandoff` | `legacyHandoffRefusal` |
+| `from-workers-moves.schema.ts` | `Move.to` | 작업 폴더와 휴지통 | 아니오 | `migrateLegacyHandoff` | `pruneMoves`, `legacyHandoffRefusal` |
+
+`finish.board` 와 `cleanup.board` 는 상대 경로일 수도 있다. `boardPath` 가 `finish.board` 를 읽고, `cleanupSettings` 가 `cleanup.board` 를 읽어 `handoff-cleanup.ts` 의 `main` 이 `boardPath` 에 넘긴다.
+
+`launchWaitRequest` 가 `LaunchRequest.spec` 을 `realPath` 로 넣고 `deferLaunch` 가 저장한다. `newCloudRecord` 는 그 대기 줄을 `row` 로 복사하므로, 복사본의 `spec` 도 같은 경로다.
+
+`noteActive` 는 `real(orchDir(repo))` 를 적는다. `ORCH_DIR` 이 있으면 그 값의 실제 경로다. 이미 적힌 줄은 끝 슬래시나 링크를 거친 경로일 수 있다. `untrackedClouds` 는 basename 이 폴더 이름인 줄만 작업 폴더로 본다.
+
+`config.json` 에서 작업 폴더를 가리킬 수 있는 키는 위 표의 `finish.board`, `cleanup.board`, `finish.specs_dir`, `cleanup.orch_dir`, `cleanup.previews` 다.
+
+`finish.repo`, `cleanup.repo`, `knowledge.repo` 는 체크아웃이나 다른 저장소다. `finish.pid_file` 은 PID 파일이다. `cleanup.trash` 는 휴지통이다. 그 값은 작업 폴더 조각이 없어 행으로 두지 않았다.
+
+`overlay.md` 는 절차 글이라 경로 키가 없다. `hooks` 절은 `timeouts` 만 있다. `hooks/` 는 이벤트 스크립트라 경로 키가 없다.
+
+`resume-twins` 가 `undelivered.spec` 을 읽는다.
+
+`claimAssignment` 은 지시서 실경로를 저장소 기준 상대 경로로 `WorkAssignment.spec` 에 넣는다. `recoverAssignment` 도 그 값으로 같은 작업을 찾는다.
+
+`executeMain` 은 저장한 상대 경로와 지금 지시서 경로를 키와 같은 폴더 꼴로 맞춘 뒤에 비교한다.
+
+`measureInput` 은 같은 상대 경로를 `input_size.sources.spec.path` 와 `InputSize.sources.plan[].path` 에 넣는다. 그 경로를 다시 여는 함수는 없다.
+
+`registerFrom` 은 출처가 spec 일 때만 지시서 실경로를 `RequestEvent.key` 에 넣는다. 다른 출처의 키는 경로가 아니다. `requestsOf` 가 spec 키로 이미 요청했는지 본다.
+
+`launchedBefore` 는 이력의 `spec` 을 `realPath` 로 풀어 이미 띄웠는지 본다.
+
+`claimAssignment` 은 이력의 절대 경로를 상대 경로로 바꿔 `WorkAssignment.spec` 과 비교한다. 그 비교도 키 꼴로 맞춘다. 파일을 열 때는 지금 폴더로 바꾼다.
+
+`relaunchHoldAt` 은 worktree 로 맞추고, `RelaunchHold.spec` 은 기록에 남는다.
+
+`LaunchHistory.first_input.spec` 과 `first_input.plan[].path` 는 옛 이력에만 있다. 지금 쓰는 함수는 없다. `restoreFirstInput` 이 `readHistorical` 로 그 경로를 연다.
+
+`RunEntry.specs_dir` 는 `fillContext` 가 `pathOf("specs")` 나 주 checkout 기준으로 푼 절대 경로이거나, 인자가 없을 때 `context` 가 그대로 둔 설정 문자열이다.
+
+`queue.log`, `joins[].log`, `entries[].log` 는 `stateFile` 이 만든 절대 경로다. `pid_file` 과 `finish_args` 는 옛 항목에만 있다. `members[].finishArgs` 의 `--pid-file` 은 `pathOf("queue")` 아래이고, 로그 폴더를 지정하면 그 경로가 대신 들어간다.
+
+`JoinEntry.reply` 는 직접 건 큐가 적는다. `reply` 가 `handOverStatePath` 로 만든 `queue-join` 폴더 아래 `reply.json` 의 절대 경로를 넣는다. `settleJoin` 이 그 파일에 결과를 쓴다.
+
+`HookLogLine.handler` 는 `fire` 가 작업 폴더의 `hooks` 파일로 적는다. `decision-pending` 만 그 파일이 없으면 묶음 스크립트 경로가 들어간다. 이 경로를 다시 여는 함수는 없다.
+
+`Move.from` 은 `orchDir` 의 `handoff` 아래 절대 경로다. `Move.to` 는 `pathOf("from-workers")` 아래이거나 휴지통이다. `pruneMoves` 는 `to` 가 있는 항목만 남긴다. `legacyHandoffRefusal` 는 `from` 과 비교한다.
+
+스키마의 경로, 로그, 인자 칸을 열었다. 체크아웃, 워크트리, 로그 본문, 대화 기록 경로는 작업 폴더를 가리키지 않아 행으로 두지 않았다.
+
+`launched-workers.schema.ts` 의 `worktree` 와 `remote-runs.schema.ts` 의 `worktree` 는 워크트리 경로다. 작업 폴더 조각이 없어 행으로 두지 않았다.
+
+지시서 본문의 절대 경로는 저장 레코드가 아니다. `copyWorkerSpec` 이 사본을 만들 때 바꾼다.
+
+정리 표시의 보관한 원본은 그 바꾸기에 들어가지 않는다. `applyMigration` 이 `stateFile("common-rules")` 경로를 `ownMark` 로 본문에 넣는다. `receivedCommon` 이 `keptOriginal` 로 그 파일을 연다. `docs/features/orch/state-layout/state-paths.md` 는 이 글을 폴더와 함께 고치지 않는다고 적는다. 폴더를 옮기면 그 경로는 옛 자리를 가리킨다.
+
+`orch_paths.ts` 의 `main`, `launch-worker.ts` 의 `launchWaitRequest`, `orch-config.ts` 의 `main` 을 열었다. 경로만인 인자의 폴더 이름을 바꾸는 진입점은 아직 없다.
+
 ### 명령
 
 **자동 이동은 컴퓨터마다 켜고 기본값은 꺼짐이다.** 그 컴퓨터의 코디네이터가 업무가 비는 때에 머신 설정(`orch config --machine`)으로 켠다. 꺼져 있으면 하루를 세거나 worker 를 막지 않는다.

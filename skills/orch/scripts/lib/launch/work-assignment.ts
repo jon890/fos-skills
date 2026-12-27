@@ -5,6 +5,7 @@ import { basename, isAbsolute, join, normalize, relative, resolve } from "node:p
 import { acquireLock, releaseLock } from "../coordinator/events.ts"
 import { terminalFactsOf } from "../coordinator/main-coordinator.ts"
 import { atomicWrite, realPath, savedText } from "../fs.ts"
+import { workFolderKey } from "../work-folder.ts"
 import { stateFile } from "../state-layout.ts"
 import { outsideFences } from "../spec/common-rules.ts"
 import { changeFiles, ownedPaths, planDirectory, planReferences } from "../spec/dispatch-plan.ts"
@@ -205,6 +206,12 @@ function requestedWork(repo: string, request: Request) {
   return { spec, board, continuation, find }
 }
 
+// 저장한 지시서 키와 지금 경로가 같은 작업인지. 비교 전에 양쪽을 키 꼴로 맞춘다.
+export function sameSpecKey(repo: string, storedSpec: string, specPath: string): boolean {
+  const root = realPath(repo)
+  return workFolderKey(normalize(storedSpec)) === workFolderKey(relative(root, realPath(specPath)))
+}
+
 // 다른 지시서를 같은 워크트리에 지금 띄우는 중인 작업. 터미널이 열리기 전이라 남은 터미널 검사가 보지 못한다.
 // 띄우기가 끝난 표시는 세지 않는다. 확인하지 못한 표시 하나가 그 워크트리의 다른 일까지 막지 않게 한다
 function startingHere(rows: WorkAssignment[], request: Request): WorkAssignment | undefined {
@@ -224,11 +231,7 @@ export async function claimAssignment(repo: string, request: Request, allocate?:
     const history = launchHistory(repo)
     const priorLaunches = launchesAt(repo, request.worktree)
     const earlierStart = [...history, ...priorLaunches].some(
-      (old) =>
-        old.branch === branch &&
-        !!old.spec &&
-        relative(realPath(repo), realPath(old.spec)) === spec &&
-        !rows.some((record) => record.work_id === old.work_id || record.dispatches.includes(old.dispatch)),
+      (old) => old.branch === branch && !!old.spec && sameSpecKey(repo, spec, old.spec) && !rows.some((record) => record.work_id === old.work_id || record.dispatches.includes(old.dispatch)),
     )
     const target: WorkAssignment = row ?? {
       work_id: randomUUID(),

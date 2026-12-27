@@ -36,6 +36,7 @@ import { parseFeatureStagesWithError } from "../../core/feature-stages.ts"
 import { outsideFences } from "./common-rules.ts"
 import { taskFirstLine } from "../../core/text.ts"
 import { TEMP_PATH } from "./temp-path.ts"
+import { workFolderNamePattern } from "../work-folder.ts"
 
 export const PERMISSIONS = ["push", "pr-create", "pr-ready", "ci-rerun", "review-comment", "pr-comment"] as const
 export type Permission = (typeof PERMISSIONS)[number]
@@ -317,8 +318,10 @@ export function legacyLines(body: string, bodyLine: number): Diagnostic[] {
   return found.sort((a, b) => a.line - b.line)
 }
 
-const MANAGED_PATH =
-  /^(?:pr[-_]?(?:body|description)[\w.-]*\.md|body\.md)$|(?:^|\/)\.orch\/data\/|\bpaths root\s*\)\/data\/|\bdocs\/features\/[^\s]+\/tasks\/|\$(?:\{TMPDIR\}|TMPDIR\b)|^scratchpad(?:\/|$)|^\$\(\s*orch paths tmp\s*\)/i
+export const MANAGED_PATH = new RegExp(
+  `^(?:pr[-_]?(?:body|description)[\\w.-]*\\.md|body\\.md)$|(?:^|\\/)${workFolderNamePattern()}\\/data\\/|\\bpaths root\\s*\\)\\/data\\/|\\bdocs\\/features\\/[^\\s]+\\/tasks\\/|\\$(?:\\{TMPDIR\\}|TMPDIR\\b)|^scratchpad(?:\\/|$)|^\\$\\(\\s*orch paths tmp\\s*\\)`,
+  "i",
+)
 const PATH_VALUE = /^(?:(?:[~./]|[^\s]+\/)\S*|[$](?:\{?TMPDIR|\(\s*orch paths (?:tmp|root)\s*\))|scratchpad$)|^[^\s]+\.[a-z0-9]{1,6}$/i
 const QUOTED = /(`+).*?\1|"[^"]*"|'[^']*'|“[^”]*”|‘[^’]*’|「[^」]*」|『[^』]*』/g
 const DESTINATION = /(?:^|[\s(])(\S+?)\s*(?:아래에|안에|으로|에|로)\s+([\p{L}]+)/gu

@@ -18,6 +18,7 @@ import { defaultBase, mainCheckout } from "../git.ts"
 import { machineDir } from "../machine/machine.ts"
 import { oneLine } from "../output.ts"
 import { legacyPaths } from "../paths.ts"
+import { workFolderName } from "../work-folder.ts"
 import { processes, repoArgOf } from "../queue/queue-process.ts"
 import { stateFile } from "../state-layout.ts"
 import { parseTurns, type OrphanRepos, type RepoTurns } from "./orphan-repos.schema.ts"
@@ -101,7 +102,7 @@ export async function withReposLock(work: () => Promise<void>): Promise<boolean>
 
 // orch 로 워크트리를 만든 흔적. 없으면 그 저장소의 브랜치는 사용자의 것이라 보지 않는다
 function hasTrace(repo: string): boolean {
-  if (!existsSync(join(repo, ".orch"))) return false
+  if (!existsSync(join(repo, workFolderName()))) return false
   if (existsSync(dedicatedFolder(repo))) return true
   try {
     return namesIn(stateFile(repo, "launched-workers")).some((name) => name.endsWith(".json")) || stateFile(repo, "launch-history.jsonl").read((path) => existsSync(path))
