@@ -57,6 +57,7 @@ const NOTHING = [
   "DISK-LOW",
   "DISTRIBUTED",
   "DISTRIBUTE-RESENT",
+  "DOCKER-CACHE",
   "DONE-HANDOFF",
   "DONE-RETURNED",
   "FEEDBACK",
@@ -122,6 +123,10 @@ export const NOTICE_NEXT: NextRule[] = [
   [/^QUEUE-DROPPED #(\d+)/, (m) => `이유를 해결하고 \`orch queue merge ${m[1]}\` 로 다시 넣는다`],
   [/^BATCH-OPEN #?(\d+)/, (m) => `기준 브랜치에 그 PR 의 커밋이 있는지 확인한다. 있으면 PR 을 닫고 원격 브랜치를 지운다. 없으면 \`orch queue merge ${m[1]}\` 로 다시 건다`],
   [/^BATCH-LOST (\S+) /, (m) => `${resumeBatch(m[1])}. 상주 루프는 스스로 이어 가지 않는다`],
+  [
+    /^DOCKER-CACHE-STUCK /,
+    "`loop.log` 의 DOCKER-CACHE-FAIL 줄에서 이유를 보고 고친다. 루프가 하루 한 번 다시 한다. 이 컴퓨터에서 쓰지 않으려면 `orch config set machine.docker_cache_gb false --machine`",
+  ],
   [/^QUEUE-STUCK /, "프로세스가 정말 멈췄는지 확인한 뒤 위 `멈추기:` 명령을 부른다"],
   [/^AUTO-MERGE-END [\s\S]*(?:QUEUE-DONE|JOIN-MERGED)/, "그 보드 항목의 다음 단계를 본다"],
   [

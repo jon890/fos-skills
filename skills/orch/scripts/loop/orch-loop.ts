@@ -106,6 +106,7 @@
 //     4. 정리. steps/cleanup.ts
 //     4-0. 루프가 꺼진 다른 저장소의 주인 없는 워크트리와 브랜치. steps/orphan-repos.ts
 //     4-1. 대화 기록 회수. steps/session-reclaim.ts
+//     4-1a. Docker 빌드 캐시 줄이기. steps/docker-cache.ts. 컴퓨터마다 하루 한 번, 할 때가 됐는지만 보고 작업(docker-cache-job.ts)을 틱 밖에 띄운다. 기본은 꺼짐이다
 //     4-2. 클라우드 PR 찾기. steps/cloud-prs.ts. 첫 CI 결과를 클라우드 알림에 맡기게 CI 감시 앞에 둔다
 //     5. CI 감시. steps/ci.ts
 //     5-0. 클라우드 작업 알림. steps/cloud-notices.ts. 시작, 첫 CI 결과, 기한 지남을 알린다. 열린 PR 을 읽지 못한 틱은 시작만 알린다
@@ -145,9 +146,9 @@
 //     보드·정리의 로컬 작업과 질문 확인은 계속한다. LOOP-GH-OFFLINE 을 한 줄 남기고 다음 틱에서 다시 시도한다.
 //
 // 느린 단계: pipeline.slow_sec 이 있으면 부모는 틱을 둘로 나눠 띄운다(lifecycle.ts 머리 주석의 「틱 자식」).
-//     빠른 틱(--fast)은 위 「틱」 에서 3 의 보드 동기화, 3-1, 3-2, 3-3, 4, 4-1 을 빼고 돈다. 머지, CI, 메시지 확인, 사용자 결정 알림이 tick_sec 마다 돈다.
+//     빠른 틱(--fast)은 위 「틱」 에서 3 의 보드 동기화, 3-1, 3-2, 3-3, 4, 4-1, 4-1a 를 빼고 돈다. 머지, CI, 메시지 확인, 사용자 결정 알림이 tick_sec 마다 돈다.
 //     사용자 결정 알림은 질문 확인이 읽은 미답변 질문을 쓰므로 빠른 틱에 남긴다.
-//     느린 틱(--slow)은 질문 확인 대신 Run 마다 완료 보고만 읽은 뒤(steps/questions.ts 의 loadCompletions) 2, 3 의 보드 동기화, 3-1, 3-2, 3-3, 4, 4-1 만 돈다.
+//     느린 틱(--slow)은 질문 확인 대신 Run 마다 완료 보고만 읽은 뒤(steps/questions.ts 의 loadCompletions) 2, 3 의 보드 동기화, 3-1, 3-2, 3-3, 4, 4-1, 4-1a 만 돈다.
 //     1-1 메인 멈춤 알림과 10-1 디스크 알림은 빠른 틱만 돌고 느린 틱은 돌지 않는다.
 //     느린 틱의 정리는 worker 목록을 읽지 못해도 오류로 알리지 않는다. 같은 Orca 장애를 빠른 틱의 질문 확인이 알린다.
 //     결과 줄에는 tick_at, errors, open_prs 만 담고 부모는 errors 만 합친다. 보드 동기화와 정리가 한 틱에 몇 분씩 걸려
@@ -206,6 +207,7 @@ import { findCloudPrs } from "./steps/cloud-prs.ts"
 import { sweepRuns } from "./steps/cleanup.ts"
 import { sweepOtherRepos } from "./steps/orphan-repos.ts"
 import { reclaimSessions } from "./steps/session-reclaim.ts"
+import { shrinkDockerCache } from "./steps/docker-cache.ts"
 import { settleConflicts } from "./steps/conflicts.ts"
 import { context, initialState, stepContext } from "./steps/context.ts"
 import type { Context, StepResult, StepState, TickResult } from "./steps/context.ts"
@@ -314,6 +316,7 @@ async function tick(config: Context, n: number, kind: TickKind, parent: ParentGu
           collect(state, await step("sweepRuns", () => withGhTickChild(() => sweepRuns(ctx, state))))
           collect(state, await step("sweepOtherRepos", () => sweepOtherRepos(ctx, state)))
           collect(state, await step("reclaimSessions", () => reclaimSessions(ctx, state)))
+          collect(state, await step("shrinkDockerCache", () => shrinkDockerCache(ctx, state)))
         }
         const reportNetwork = () => {
           if (ghTickOffline()) log(`LOOP-GH-OFFLINE ${kind} ${n}`)

@@ -30,6 +30,11 @@ test("할 일이 없는 알림은 본문을 그대로 보낸다", () => {
   assert.equal(noticeBody("BOT-PR-QUEUED", "#7 넣었다"), "#7 넣었다")
 })
 
+test("빌드 캐시를 줄인 알림에는 할 일이 없고, 이어지는 실패에는 이유를 찾을 곳과 끄는 명령을 준다", () => {
+  assert.equal(noticeBody("DOCKER-CACHE", "Colima 프로필 default: 빌드 캐시 10.0GB 를 지웠다"), "Colima 프로필 default: 빌드 캐시 10.0GB 를 지웠다")
+  assert.match(noticeNext("DOCKER-CACHE-STUCK", "Docker 빌드 캐시 줄이기가 3일째 실패한다. a") ?? "", /DOCKER-CACHE-FAIL.*orch config set machine\.docker_cache_gb false --machine/)
+})
+
 test("본문에 이미 할 일이 있으면 다시 붙이지 않는다", () => {
   const text = "a 2. 구현. 다음: worker 를 띄운다"
   assert.equal(noticeBody("IDLE-ITEM", text), text)

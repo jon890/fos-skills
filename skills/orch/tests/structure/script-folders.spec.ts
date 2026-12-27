@@ -147,6 +147,7 @@ describe("스크립트 폴더", () => {
       "paths/state-layout-command.ts": "orch paths layout 이 부르는 모듈이다. 직접 실행하지 않는다",
       "loop/takeover.ts": "orch-loop --start 의 메인 넘겨받기가 쓰는 worker 옮기기 모듈이다. 직접 실행하지 않는다",
       "loop/refresh.ts": "상주 루프가 한 시간마다 별도 자식으로 보드를 조사한다",
+      "loop/docker-cache-job.ts": "상주 루프의 Docker 빌드 캐시 단계가 틱 밖에 띄우는 작업이다. 코디네이터가 직접 부르지 않는다",
       "loop/model-watch.ts": "orch-loop 부모가 하루 한 번 새 모델과 새 세대를 보는 모듈이다. 직접 실행하지 않는다",
       "loop/pr-ownership.ts": "충돌 알림과 자동 머지 단계가 같은 PR 담당 판정을 쓰도록 한다. 직접 실행하지 않는다",
       "doctor/codex-version.ts": "orch-doctor 가 낡은 Codex CLI 를 판정할 때 부르는 모듈이다. 직접 실행하지 않는다",
