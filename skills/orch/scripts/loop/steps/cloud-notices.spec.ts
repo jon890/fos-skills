@@ -3389,15 +3389,45 @@ test("다른 세션에 먼저 보낸 틱 뒤에 규칙을 읽지 못하면 기�
   assert.doesNotMatch(sent[1].body, /--resume-remote/)
 })
 
-test("PR 을 찾은 지 한 시간이 지나도 규칙을 읽지 못하면 세션에 보내지 않은 이유와 마지막 실패를 한 번 알린다", async () => {
+test("PR 을 찾은 지 한 시간이 넘어도 규칙을 한 번 읽지 못한 틱에는 첫 실패를 알리지 않는다", async () => {
+  seed({ state: "pr-open", pr: 3, prAt: Date.now() - 61 * MINUTE, ci: { state: "failed", checks: ["test"], head: HEADS[0] } })
+  prs = failing(HEADS[0])
+  await judged("failed")
+  assert.deepEqual([kinds(), targets(), record().notified.ci], [[], [], undefined])
+})
+
+test("규칙을 다시 읽으면 앞서 기다린 시간을 지우고, 다시 미룬 때부터 한 시간이 지나면 첫 실패를 한 번 알린다", async () => {
+  let now = Date.now()
+  mock.method(Date, "now", () => now)
+  seed({ state: "pr-open", pr: 3, prAt: now })
+  prs = failing(HEADS[0])
+  await judged("failed")
+  now += 59 * MINUTE
+  prs = [pr(3)]
+  await judged("pending", { stale: false })
+
+  now += MINUTE
+  prs = failing(HEADS[0])
+  await judged("failed")
+  assert.deepEqual([kinds(), targets(), record().notified.ci], [[], [], undefined])
+  now += 60 * MINUTE
+  await judged("failed")
+  await judged("failed")
+  assert.deepEqual([kinds(), targets(), record().notified.ci], [["CLOUD-PR-CI"], [], true])
+})
+
+test("첫 실패를 미룬 지 한 시간이 지나도 규칙을 읽지 못하면 세션에 보내지 않은 이유와 마지막 실패를 한 번 알린다", async () => {
   let now = Date.now()
   mock.method(Date, "now", () => now)
   const previous = { state: "failed", checks: ["test"], head: HEADS[0] } satisfies CloudRecord["ci"]
-  seed({ state: "pr-open", pr: 3, prAt: now - 60 * MINUTE + 1, ci: previous })
+  seed({ state: "pr-open", pr: 3, prAt: now, ci: previous })
   prs = [pr(3)]
   await judged("failed")
   assert.deepEqual([kinds(), resent.length], [[], 0])
 
+  now += 60 * MINUTE - 1
+  await judged("failed")
+  assert.deepEqual(kinds(), [])
   now += 1
   await judged("failed")
   await judged("failed")
@@ -3449,6 +3479,7 @@ test("담당 저장소에서 둘째 세션에 보내기가 밀린 뒤 규칙을 
 
   prs = [...failing(HEADS[0]), { ...second, statusCheckRollup: [check(null)] }]
   await track(true)
+  now += 60 * MINUTE
   await track(true)
   const notices = sent.filter((notice) => notice.kind === "CLOUD-PR-CI")
   assert.deepEqual([notices.length, targets(), rowOf("b").notified.ci], [2, ["session_fake01"], true])
@@ -3468,21 +3499,29 @@ test("커밋 정보가 없는 옛 CI 기록도 읽고, 새 판정을 받으면 �
 })
 
 test("커밋 정보가 없는 옛 체크 이름은 한 시간 알림에서 현재 커밋의 실패와 구분해 보여 준다", async () => {
-  seed({ state: "pr-open", pr: 3, prAt: Date.now() - 60 * MINUTE, ci: { state: "failed", checks: ["test"] } })
+  let now = Date.now()
+  mock.method(Date, "now", () => now)
+  seed({ state: "pr-open", pr: 3, prAt: now, ci: { state: "failed", checks: ["test"] } })
   prs = failing(HEADS[0])
+  await judged("failed")
+  now += 60 * MINUTE
   await judged("failed")
   assert.deepEqual([kinds(), targets()], [["CLOUD-PR-CI"], []])
   assert.match(sent[0].body, /CI 실패\(체크 이름 모름\)[\s\S]*이전 기록의 실패 체크\(커밋 정보 없음\): test/)
 })
 
 test("세션에 보낸 직후 첫 알림이 실패하면 규칙을 오래 읽지 못해도 앞서 보낸 결과를 알린다", async () => {
-  seed({ state: "pr-open", pr: 3, prAt: Date.now() - 60 * MINUTE })
+  let now = Date.now()
+  mock.method(Date, "now", () => now)
+  seed({ state: "pr-open", pr: 3, prAt: now })
   prs = failing(HEADS[0])
   refuseSend = true
   await run()
   assert.deepEqual([kinds(), targets(), record().notified.ci], [[], ["session_fake01"], undefined])
 
   refuseSend = false
+  await judged("failed")
+  now += 60 * MINUTE
   await judged("failed")
   assert.deepEqual([kinds(), targets()], [["CLOUD-PR-CI"], ["session_fake01"]])
   assert.match(sent[0].body, /세션에 고치라고 보냈다/)

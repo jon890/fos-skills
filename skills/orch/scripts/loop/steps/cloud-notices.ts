@@ -2,7 +2,7 @@
 //     CLOUD-STARTED, CLOUD-START-FAILED   시작과 시작 실패. DIGEST 로 모은다
 //     CLOUD-PR-CI                         첫 CI 결과. 통과든 실패든 한 번이다. 결과를 알리기 전에 PR 이 열린 목록에서 사라졌고 머지됐는지 확인하지 못했으면 마지막으로 본 결과를 보내고 끝낸다
 //                                         열린 PR 이 Draft 면 Draft 라고 적는다. 구현 세션이 정할 것을 남기고 멈춘 PR 일 수 있어 할 일이 다르다(lib/help/notices.ts)
-//                                         옮겨 쓴 실패 판정은 새 판정을 기다린다. PR 을 찾은 지 CI_WAIT_MS 가 지나면 마지막 판정과 세션에 보낸 상태를 알린다
+//                                         옮겨 쓴 실패 판정은 새 판정을 기다린다. 처음 미룬 때부터 CI_WAIT_MS 가 지나면 마지막 판정과 세션에 보낸 상태를 알린다
 //     CLOUD-PR-CLOSED                     결과를 알리기 전에 PR 이 머지되지 않고 닫혔다. CLOUD-PR-CI 대신 한 번 보내고 끝낸다
 //     (알리지 않는다)                     결과를 알리기 전에 PR 이 머지됐다. 할 일이 없어 loop.log 에 CLOUD-MERGED 한 줄만 남기고 끝낸다. 추적하던 PR 은 그 PR 의 base 의 머지 이력(lib/cloud/merged.ts 의 prFate)에 있으면 머지다.
 //                                         없으면 닫힌 PR 까지 든 목록을 틱에 한 번 읽어 머지 시각과 상태를 믿는다. 목록을 읽지 못하면 끝내지 않고 다음 틱에 다시 본다
@@ -137,7 +137,10 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
       return false
     }
     log(`${kind} ${row.id}`)
-    updateCloudRecord(repo, row.id, (entry) => void (entry.notified[name] = true))
+    updateCloudRecord(repo, row.id, (entry) => {
+      entry.notified[name] = true
+      if (name === "ci") delete entry.ciDeferred
+    })
     return true
   }
   const notify = notifier(ctx, deliver, failures)
@@ -208,6 +211,8 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
     const saved = row.ci?.head === pr.head ? row.ci : null
     // 담당 저장소는 규칙을 읽지 못한 틱에 앞 판정을 넘기지 않는다. 같은 커밋에서 확인한 실패만 기록에서 읽는다
     const entry = state.ci?.[String(pr.number)] ?? (stale && saved?.state === "failed" ? { head: pr.head, state: saved.state } : undefined)
+    const deferred = row.ciDeferred?.pr === pr.number && row.ciDeferred.head === pr.head ? row.ciDeferred : null
+    if (row.ciDeferred && (!deferred || (!stale && entry?.head === pr.head))) updateCloudRecord(repo, row.id, (own) => void delete own.ciDeferred)
     if (!entry || entry.head !== pr.head) return
     if (entry.state === "passed" && !stale) solved(repo, row, "ci")
     if (row.notified.ci && entry.state !== "failed") return
@@ -221,8 +226,12 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
     }
     if (ci.state === "failed") {
       if (stale) {
-        const found = row.prAt ?? row.launchedAt ?? row.startedAt
-        if (row.notified.ci || now - found < CI_WAIT_MS) return
+        if (row.notified.ci) return
+        if (!deferred) {
+          updateCloudRecord(repo, row.id, (own) => void (own.ciDeferred = { pr: pr.number, head: pr.head, at: now }))
+          return
+        }
+        if (now - deferred.at < CI_WAIT_MS) return
         const previous = row.problems?.ci
         const oldChecks = row.ci?.head === undefined && row.ci?.state === "failed" ? row.ci.checks : []
         const detail = "\n마지막으로 확인한 CI 결과다." + (oldChecks.length ? `\n이전 기록의 실패 체크(커밋 정보 없음): ${oldChecks.join(", ")}` : "")

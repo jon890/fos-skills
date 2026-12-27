@@ -135,6 +135,8 @@ export type CloudRecord = {
   // 알림을 받을 Run
   run: string | null
   ci: CloudCi | null
+  // 새 CI 판정을 못 내 첫 실패 알림을 미루기 시작한 PR, 커밋, 시각
+  ciDeferred?: { pr: number; head: string; at: number }
   // 알림마다 다시 보내지 않는다는 표시. 보내지 못하면 적지 않는다. 다른 알림이 같은 일을 이미 알리면 보내지 않고도 적는다
   notified: {
     // 시작했다
@@ -221,6 +223,7 @@ function valid(row: unknown): row is CloudRecord {
     [row.effort, row.terminal, row.url, row.item, row.issueKey, row.run, row.failure, row.note].every(maybe(text)) &&
     maybe(isObject)(row.actual) &&
     maybe(isObject)(row.ci) &&
+    optional((wait) => isObject(wait) && time(wait.pr) && text(wait.head) && time(wait.at))(row.ciDeferred) &&
     isObject(row.notified) &&
     optional(maybe(time))(row.readyAt) &&
     (row.closedCheckedAt === undefined || time(row.closedCheckedAt)) &&
