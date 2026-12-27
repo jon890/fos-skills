@@ -117,7 +117,7 @@ export const STAGE_RULES: Readonly<Record<string, CloudRule>> = {
 const MARK = /\s*<!--\s*orch-rule:[^>]*-->/g
 const LOCAL = /\b(?:orch|orca)\b|`gh pr|코디네이터|허락|워크트리/
 
-export function cloudRules(common: string, stage = false): string {
+export function cloudRules(common: string, stage = false, codex = false): string {
   const table = stage ? { ...CLOUD_RULES, ...STAGE_RULES } : CLOUD_RULES
   const lines = splitRuleLines(common)
   const items = new Map(topItems(common).map((item) => [item.head, item]))
@@ -129,6 +129,10 @@ export function cloudRules(common: string, stage = false): string {
       continue
     }
     const rule = (item.name && Object.hasOwn(table, item.name) ? table[item.name] : null) ?? "keep"
+    if (codex && item.name && ["pr-permission", "pr-attribution", "integration-evidence", "migration", "permission-denied"].includes(item.name)) {
+      index = item.end - 1
+      continue
+    }
     if (rule === "keep") kept.push(...item.lines)
     else if (rule !== "drop") kept.push(`- ${rule.to}`, ...(rule.rest ? item.lines.slice(1).filter((line) => !LOCAL.test(line)) : []))
     index = item.end - 1
@@ -220,4 +224,18 @@ ${cloudRules(common, stage !== null)}
 
 ${body.replace(/^\s*#\s[^\n]*\n/, "").trim()}
 `
+}
+
+export function codexPrompt(input: Pick<PromptInput, "id" | "title" | "meta" | "body" | "common" | "base">, slug: string, start: string): string {
+  const { id, title, meta, body, common, base } = input
+  return [
+    `작업 ${id}. 아래 지시보다 이 실행 조건이 우선한다.`,
+    `origin이 github.com/${slug}인지, origin/${base}가 ${start}인지 확인하고 다르거나 확인할 수 없으면 중단한다.`,
+    `그 커밋에서 새 브랜치 ${meta.branch}를 만들고 다음 경로 안에서만 고친다. ${JSON.stringify(meta.paths)}`,
+    "검사를 통과하면 커밋하고 지정한 브랜치만 강제 옵션 없이 push한다. PR과 댓글은 만들지 않는다. 결정을 대신 내리지 않는다.",
+    `마지막 답은 JSON 하나다. 완료는 ${JSON.stringify({ id, branch: meta.branch, result: "done", head: "push한 전체 커밋 해시" })}, 결정 필요는 result를 decision, 중단은 stopped로 바꾸고 head를 뺀다.`,
+    cloudRules(common, false, true),
+    title,
+    body,
+  ].join("\n\n")
 }

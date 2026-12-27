@@ -9,6 +9,10 @@
 // 세션이 없는 것을 확인한 실패는 항목을 되돌리고 이유를 cloudReturned 에 적는다. 그 항목은 맥에서만 기다린다.
 // 클라우드에서만 시작하는 항목(cloudOnly)은 어느 경우에도 맥으로 넘기지 않는다. 시작 전에 막히면 이유를 적고 다음 틱에 다시 보고, 세션 없이 끝나면 새 id 로 되돌려 다시 시작한다.
 //   기다려도 풀리지 않는 이유(Verdict 의 fix)이거나 START_FAILURES 번 실패했으면 결과(LAUNCH-WAIT-FAILED)를 붙인다. 대기열 단계가 한 번 알리고 뺀다.
+import { git } from "../git.ts"
+import { launchCodex, type CodexJob } from "./codex-run.ts"
+import { codexRoom, codexVerdict, type CodexTarget } from "./gate.ts"
+import { codexPrompt } from "./prompt.ts"
 import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { issueKey } from "../../core/issue-text.ts"
@@ -144,8 +148,7 @@ type Ready = {
   dir: string
   base: string
   defaultBranch: string
-  account: CloudAccount
-  settings: Parameters<typeof roomLeft>[0]
+  execution: { provider: "claude"; account: CloudAccount; settings: Parameters<typeof roomLeft>[0] } | { provider: "codex"; target: CodexTarget; start: string }
   limitsNote: string | null
 }
 
@@ -225,7 +228,8 @@ async function ready(repo: string, row: LaunchWait, now: number, log: Say, readL
   // 같은 틱에서 앞 항목이 같은 브랜치로 시작했을 수 있다. 기록은 재시도 잠금을 쥔 이 단계만 만들어, 여기서 보면 자리를 잡을 때까지 그대로다
   const clouded = sessionRefusal(repo, row.spec!)
   if (clouded) return no(clouded)
-  const verdict = cloudVerdict(repo, meta.worker.model, now)
+  if ((row.cloud?.provider ?? "claude") !== meta.worker.agent) return no("대기 중 에이전트가 달라졌다", MAC_FIX)
+  const verdict = meta.worker.agent === "codex" ? codexVerdict(repo, meta.worker.model, now) : cloudVerdict(repo, meta.worker.model, now)
   if (!verdict.ok) return verdict
   const [problem] = cloudSpecProblems(meta)
   if (problem) return no(problem.text, "지시서를 고친 뒤 다시 띄운다")
@@ -247,6 +251,27 @@ async function ready(repo: string, row: LaunchWait, now: number, log: Say, readL
   if (common.errors.length) return no(`공통 지시서: ${common.errors[0]}`)
   const remote = remoteWork(repo, meta.branch!)
   if (remote) return no(macReason(remote))
+  if ("target" in verdict) {
+    const ref = "refs/heads/" + base
+    const fetch = git(repo, ["fetch", "--no-tags", "origin", ref], { timeoutMs: 120000 })
+    const start = git(repo, ["rev-parse", "--verify", "FETCH_HEAD^{commit}"]).stdout.trim()
+    const remoteBase = git(repo, ["ls-remote", "--heads", "origin", ref])
+    if (fetch.code !== 0 || !/^[a-f0-9]{40}$/.test(start) || remoteBase.code !== 0 || remoteBase.stdout.trim() !== start + "\t" + ref) return no("원격 기준 커밋을 확인하지 못했다")
+    return {
+      ok: true,
+      meta,
+      title: spec.title ?? meta.branch!,
+      docs: null,
+      body: spec.body,
+      text,
+      common: common.text,
+      dir: repo,
+      base,
+      defaultBranch: verdict.base,
+      execution: { provider: "codex", target: verdict.target, start },
+      limitsNote: null,
+    }
+  }
   const clone = refreshClone(verdict.slug, base)
   if (!clone.ok) return clone
   // 주 checkout 이 받아 둔 기준 브랜치는 오래됐을 수 있다. 세션이 시작할 커밋에서 문서를 다시 본다
@@ -263,8 +288,7 @@ async function ready(repo: string, row: LaunchWait, now: number, log: Say, readL
     dir: clone.dir,
     base,
     defaultBranch: verdict.base,
-    account: verdict.account,
-    settings: verdict.settings,
+    execution: { provider: "claude", account: verdict.account, settings: verdict.settings },
     limitsNote: verdict.limitsNote,
   }
 }
@@ -283,8 +307,16 @@ async function reserve(repo: string, row: LaunchWait, input: Ready, now: number,
 
 function takeRoom(repo: string, row: LaunchWait, input: Ready, now: number, gate: OpenPrGate | null): Promise<Verdict> {
   return withCloudLock(async () => {
-    const room = roomLeft(input.settings, now)
-    if (!room.ok) return room
+    const exec = input.execution
+    if (exec.provider === "codex") {
+      const room = codexRoom(repo, exec.target.slug, input.meta.worker.model, now)
+      if (!room.ok) return room
+      exec.target = room.target
+      if (readFileSync(row.spec!, "utf8") !== input.text) return { ok: false as const, reason: "대기 중 지시서가 바뀌었다" }
+    } else {
+      const room = roomLeft(exec.settings, now)
+      if (!room.ok) return room
+    }
     noteActive(repo)
     return editLaunchWaits(repo, (rows): Verdict => {
       const at = rows.findIndex((entry) => entry.id === row.id)
@@ -294,7 +326,10 @@ function takeRoom(repo: string, row: LaunchWait, input: Ready, now: number, gate
       if (hold) return { ok: false, reason: hold }
       const { meta, title } = input
       const effort = meta.worker.effort ?? null
-      editCloudRecords(repo, (records) => void records.push(newCloudRecord(own, { path: own.spec!, title, branch: meta.branch!, model: meta.worker.model, effort, base: prBaseOf(meta) }, now)))
+      if ((own.cloud.provider ?? "claude") !== exec.provider) return { ok: false, reason: "대기 중 제공자가 바뀌었다" }
+      const record = newCloudRecord(own, { path: own.spec!, title, branch: meta.branch!, model: meta.worker.model, effort, base: prBaseOf(meta) }, now)
+      if (exec.provider === "codex") Object.assign(record, { provider: "codex", base: input.base, codex: { slug: exec.target.slug, start: exec.start } })
+      editCloudRecords(repo, (records) => void records.push(record))
       rows.splice(at, 1)
       return { ok: true }
     })
@@ -324,34 +359,52 @@ async function startOne(repo: string, row: LaunchWait, input: Ready, deps: Requi
     log(`CLOUD-BOARD-FAIL ${row.id} ${(error as Error).message}`)
   }
   const issue = cloudIssue(repo, item, row.cloud!)
-  const prompt = cloudPrompt({
-    id: row.id,
-    meta: input.meta,
-    docs: input.docs,
-    title: input.title,
-    body: input.body,
-    common: input.common,
-    base: input.base,
-    defaultBranch: input.defaultBranch,
-    issue,
-  })
+  const exec = input.execution
+  const prompt =
+    exec.provider === "codex"
+      ? codexPrompt({ ...input, id: row.id }, exec.target.slug, exec.start)
+      : cloudPrompt({
+          id: row.id,
+          meta: input.meta,
+          docs: input.docs,
+          title: input.title,
+          body: input.body,
+          common: input.common,
+          base: input.base,
+          defaultBranch: input.defaultBranch,
+          issue,
+        })
   const mine = updateStarting(repo, row.id, (record) => {
     record.item = item
     record.itemPending = itemPending
     if (linked) record.issueKey = null
     record.launchedAt = now()
     // 위의 본문이 브랜치를 먼저 push 하게 한다. 루프가 그 브랜치로 시작을 확인한다
-    record.startSignal = true
-    if (input.account.id) record.account = input.account.id
+    if (exec.provider === "codex") runCloud(record, { note: "시작 확인 중" })
+    else {
+      record.startSignal = true
+      if (exec.account.id) record.account = exec.account.id
+    }
   })
   // 되돌리는 일은 상태를 바꾼 쪽이 한다. 여기서 또 되돌리면 이미 맥에서 뜬 항목이 다시 들어갈 수 있다
   if (!mine) return log(`CLOUD-START-SKIP ${row.id} 시작하는 사이 기록이 바뀌어 터미널을 열지 않았다`)
   const { model, effort } = input.meta.worker
+  if (exec.provider === "codex") {
+    const started = await deps.codex({ ...exec.target, repo, id: row.id, branch: input.meta.branch!, model, effort: effort ?? null, prompt })
+    if (!started) {
+      updateCloudRecord(repo, row.id, (record) => {
+        if (record.state === "running") failCloud(record, "Codex 실행기를 시작하지 못했다", now())
+      })
+      await returnRows(repo)
+    }
+    log(`CLOUD-START ${row.id} Codex ${started ? "시작 요청" : "실행 실패"}`)
+    return
+  }
   const done = await deps.start({
     id: row.id,
     repo,
     dir: input.dir,
-    account: input.account,
+    account: exec.account,
     model,
     effort: effort ?? null,
     prompt,
@@ -376,6 +429,7 @@ async function startOne(repo: string, row: LaunchWait, input: Ready, deps: Requi
 }
 
 export type CloudDeps = {
+  codex?: (job: CodexJob) => Promise<boolean>
   now?: () => number
   log?: Say
   start?: (input: StartInput) => Promise<CloudStart>
@@ -395,7 +449,7 @@ function requireLock(repo: string, held: string): void {
 // 표시한 항목을 등록 순서대로 시작한다. 맥의 자리는 보지 않고, 맨 앞이 아니어도 본다. 시작하지 못한 항목은 맥의 차례로 넘긴다
 export async function startCloudWaits(repo: string, held: string, given: CloudDeps = {}): Promise<void> {
   requireLock(repo, held)
-  const deps = { now: Date.now, log: () => {}, start: startCloudSession, gate: () => openPrGate(repo), ...given }
+  const deps = { now: Date.now, log: () => {}, start: startCloudSession, codex: launchCodex, gate: () => openPrGate(repo), ...given }
   const marked = (row: LaunchWait) => row.cloud && row.spec && row.command === "launch" && !row.outcome && !row.held && row.claimedAt === undefined
   const waits = launchWaits(repo)
   let rows = waits.filter(marked)

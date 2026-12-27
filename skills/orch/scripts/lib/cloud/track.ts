@@ -53,6 +53,7 @@ export function hideSession(by: PrBasis | undefined, pr: Pick<Pr, "number" | "bo
 
 // 부르는 쪽은 아직 PR 을 모르는 작업에만 부른다. 찾기만 하고 본문은 고치지 않는다(머리 주석의 「세션 주소」)
 export function cloudPrOf<T extends Pr>(row: CloudRecord, prs: T[]): T | undefined {
+  if (row.codex) return undefined
   const mark = cloudMark(row.id)
   // GitHub 의 시각은 초 단위다. 시작한 초에 만든 PR 을 놓치지 않는다
   const after = Math.floor((row.launchedAt ?? row.startedAt) / 1000) * 1000
@@ -65,6 +66,7 @@ export function cloudPrOf<T extends Pr>(row: CloudRecord, prs: T[]): T | undefin
 
 // 이미 적은 번호를 바꿀 만큼 이 작업의 것으로 확실한 PR 과 그 근거. 작업 표시가 세션 주소보다 먼저고, 근거가 같으면 목록의 앞엣것이다
 export function surePrOf<T extends Pr>(row: CloudRecord, prs: T[]): { pr: T; by: PrBasis } | undefined {
+  if (row.codex) return undefined
   for (const by of ["mark", "address"] as const) {
     const pr = prs.find((one) => strictBasis(row, one.body) === by)
     if (pr) return { pr, by }

@@ -353,3 +353,5 @@ export function sessionRefusal(repo: string, spec: string | null): string | null
   const taken = "branch" in branch ? rows.find((row) => (row.codex || counted(row)) && row.branch === branch.branch) : undefined
   return taken ? `같은 브랜치 ${taken.branch} 의 작업이 클라우드에서 도는 중이다(${taken.id}). ${done(taken.id)}` : null
 }
+
+export const blocksCodexPr = (row: CloudRecord, branch: string, number: number): boolean => !!row.codex && row.state !== "ended" && row.branch === branch && (row.pr !== number || !!row.codex.handoff)

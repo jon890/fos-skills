@@ -5,6 +5,7 @@
 //   반영      prToReflect 가 연결된 PR 가운데 이번에 볼 하나를, followUpPrs 가 꼬리표를 다 끝낸 항목의 후속 PR 을 정한다
 //   사건      tagReached 가 줄 끝 꼬리표의 사건이 일어났는지, openPrOps 가 열린 PR 이 끝낼 [pr] 단계를 정한다
 //   차례      syncTurn 은 위 규칙을 모아 동기화가 어느 머지를 반영하는지(merge), 상태를 정하지 않고 넘어갈지(hold)를 낸다. 조사만 쓴다
+import { blocksCodexPr } from "../lib/cloud/records.ts"
 import { join } from "node:path"
 import type { BoardOp } from "../../../../modules/work-board/ops.ts"
 import { hasPrRows } from "../../../../modules/work-board/pr-rows.ts"
@@ -81,11 +82,12 @@ export function prToLink<P extends { number: number }>(item: Record<string, unkn
   const found = opened.length > 0 ? opened.find((pr) => !settled(pr)) : latest && !settled(latest) ? latest : undefined
   if (!found) return undefined
   const number = String(found.number)
+  const records = jobs()
+  if (records === null || records.some((r) => blocksCodexPr(r, branch, found.number))) return undefined
   if (linkedPrs(item, skipPrs).includes(number) && !row?.["feature-steps"] && !(row?.["pr-row"] && !prNumbers(row.pr).has(number))) return undefined
   // 클라우드 작업의 줄이면 그 작업의 PR 이 아닌 것을 걸지 않는다
   if (row && isStageRow(row)) {
-    const records = jobs()
-    if (records === null || otherJobPr(records, [String(item.id), ...absorbedIds(item)], row, branch, found.number)) return undefined
+    if (otherJobPr(records, [String(item.id), ...absorbedIds(item)], row, branch, found.number)) return undefined
   }
   return found
 }

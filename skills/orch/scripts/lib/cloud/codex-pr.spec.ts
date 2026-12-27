@@ -1,0 +1,131 @@
+import assert from "node:assert/strict"
+import { afterEach, beforeEach } from "node:test"
+import { test } from "../../../tests/helpers/lock-test.ts"
+import { cloudRow, cloudWorld, cloudSpec, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
+import { cloudRecords, editCloudRecords, updateCloudRecord } from "./records.ts"
+import { cloudMark } from "./prompt.ts"
+import { reconcileCodex } from "./codex-pr.ts"
+import { linkCloudPrs } from "../../loop/steps/cloud-prs.ts"
+
+let world: CloudWorld
+const head = "b".repeat(40)
+const start = "a".repeat(40)
+let remote: string | null
+let requests: number
+let prs: unknown[]
+const row = () => cloudRecords(world.repo)[0]
+const tick = () => world.run(() => linkCloudPrs(world.repo, [row()], []))
+
+const pr = () => ({
+  number: 7,
+  url: "https://github.com/octo/app/pull/7",
+  headRefName: "feat/a",
+  headRefOid: head,
+  baseRefName: row().base,
+  isCrossRepository: false,
+  body: cloudMark("a"),
+  state: "OPEN",
+})
+
+beforeEach(() => {
+  world = cloudWorld()
+  world.config({})
+  const { repo } = world
+  remote = head
+  requests = 0
+  prs = []
+  world.github.pulls.list = () => ({ ok: true, value: prs })
+  world.github.pulls.create = (_ref, input) => {
+    requests++
+    assert.equal(input.head, "feat/a")
+    assert.equal(input.base, row().base)
+    assert.ok(input.body.includes(cloudMark("a")))
+    return { ok: false }
+  }
+  world.extra = (argv) => {
+    const reply = (stdout = "", code = 0) => ({ stdout, code, stderr: "", timedOut: false })
+    if (argv.includes("ls-remote")) return remote ? reply(remote + "\trefs/heads/feat/a") : reply("", 2)
+    if (argv.includes("fetch") || argv.includes("merge-base")) return reply()
+    if (argv.includes("diff")) return reply("", 1)
+    return null
+  }
+  const spec = cloudSpec(repo, "a")
+  editCloudRecords(repo, (rows) =>
+    rows.push(
+      cloudRow("a", repo, {
+        spec,
+        launchedAt: Date.now(),
+        state: "running",
+        base: "main",
+        provider: "codex",
+        codex: { slug: "octo/app", start, sessionAt: 1, turnAt: 2, finishedAt: 3, result: "done", head },
+      }),
+    ),
+  )
+})
+afterEach(() => world.close())
+
+for (const base of ["main", "release/one"])
+  test(base + " 기준에서 응답 유실 뒤 재시작하면 삭제한 브랜치 없이 머지된 PR을 복구한다", async () => {
+    cloudSpec(world.repo, "a", { lines: ["cloud: true", "pr_base: " + base] })
+    updateCloudRecord(world.repo, "a", (r) => (r.base = base))
+    await tick()
+    await tick()
+    assert.equal(requests, 1)
+    remote = null
+    prs = [{ ...pr(), state: "MERGED" }]
+    await tick()
+    assert.equal(row().pr, 7)
+    assert.equal(row().codex.merged, true)
+    assert.equal(row().state, "ended")
+    assert.equal(row().codex.handoff, undefined)
+    assert.equal(requests, 1)
+  })
+
+test("완료 전 push는 시작이나 PR의 근거가 아니며 정체 뒤의 완료는 인계만 한다", async () => {
+  updateCloudRecord(world.repo, "a", (r) => {
+    r.codex = { slug: "octo/app", start }
+    r.branchHead = { sha: head, at: Date.now() - 1800000 }
+  })
+  await tick()
+  assert.ok(row().codex.handoff)
+  updateCloudRecord(world.repo, "a", (r) => Object.assign(r.codex, { turnAt: 1, finishedAt: 2, result: "done", head }))
+  await tick()
+  assert.equal(requests, 0)
+})
+
+test("같은 브랜치의 다른 작업이나 다른 저장소, 바뀐 head와 base는 연결하지 않는다", async () => {
+  for (const change of [{ body: "다른 작업" }, { isCrossRepository: true }, { headRefOid: start }, { baseRefName: "other" }]) {
+    updateCloudRecord(world.repo, "a", (r) => delete r.codex.handoff)
+    prs = [{ ...pr(), ...change }]
+    await tick()
+    assert.ok(row().codex.handoff)
+    assert.equal(row().pr, null)
+  }
+  assert.equal(requests, 0)
+})
+
+test("생성 직전 커밋이 바뀌거나 조회가 실패하면 PR을 열지 않는다", () => {
+  let reads = 0
+  const deps = { remoteHead: () => (++reads === 1 ? head : start), find: () => null, changed: () => true, permitted: () => true, create: () => requests++ }
+  world.run(() => {
+    reconcileCodex(world.repo, "a", Date.now(), deps)
+    assert.equal(reads, 0)
+    reconcileCodex(world.repo, "a", Date.now(), { ...deps, find: () => "absent" })
+  })
+  assert.ok(row().codex.handoff)
+  assert.equal(requests, 0)
+})
+
+test("생성 직후 실제 head가 바뀌면 알리고 자동 연결을 막는다", async () => {
+  world.github.pulls.create = () => {
+    requests++
+    prs = [{ ...pr(), headRefOid: start }]
+    return { ok: true, value: "" }
+  }
+  await tick()
+  await tick()
+  assert.equal(requests, 1)
+  assert.equal(row().pr, null)
+  assert.ok(row().codex.handoff)
+})

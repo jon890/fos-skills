@@ -756,3 +756,48 @@ test("받아서 끝낸 인계 기록만 있는 기능은 넘긴 것으로 보지
   await dispatchOnce(start)
   assert.deepEqual([started, waiting()], [1, []], launchWaits(world.repo)[0]?.cloudBlocked)
 })
+
+test("표시한 작은 고침은 원격 기준에서 Codex로 한 번만 요청하고 연결이 끊겨도 맥에서 다시 시작하지 않는다", async () => {
+  const { repo, now } = world
+  world.config({ cloud: { enabled: true, codex: { enabled: true } } })
+  world.machine({ cloud: { codex: { repos: { "octo/app": { env: "fixture", account: "system-default" } } } } })
+  process.env.ORCH_SYSTEM_CODEX_HOME = world.root
+  world.accounts = {
+    codex: { activeAccountId: null, systemDefault: { providerAccountId: "sample" } },
+    rateLimits: {
+      codex: { status: "ok", updatedAt: now, usageMetadata: { readingAccount: { runtime: "host", accountId: null } }, weekly: { windowMinutes: 10080, usedPercent: 1, resetsAt: now + 1 } },
+    },
+  }
+  const extra = world.extra
+  const sha = "a".repeat(40)
+  world.extra = (argv, opts) =>
+    argv.includes("fetch") ? answer() : argv.includes("FETCH_HEAD^{commit}") ? answer(sha) : argv.includes("refs/heads/main") ? answer(sha + "\trefs/heads/main") : extra(argv, opts)
+  const spec = cloudSpec(repo, "a", { lines: ["cloud: true", "worker: { agent: codex, model: gpt-5.6, effort: medium, row: small-fix, reason: 작은 변경, outside: 테스트용 모델 }"] })
+  await editLaunchWaits(repo, (rows) => rows.push(waitRow("a", repo, { spec, args: ["--spec", "a.md", "--name", "a"], cloud: { provider: "codex", key: null, issue: null } })))
+  const jobs = []
+  const run = () =>
+    world.run(() =>
+      retryLaunchWaits(repo, "run_a", {
+        now: () => now,
+        cloud: {
+          start,
+          codex: async (job) => {
+            jobs.push(job)
+            return true
+          },
+        },
+        replay: async (row) => {
+          replayed.push(row.cloudBlocked)
+          return answer()
+        },
+      }),
+    )
+  await run()
+  await run()
+  assert.deepEqual(replayed, [])
+  assert.equal(jobs.length, 1, JSON.stringify(launchWaits(repo)))
+  assert.ok(jobs[0].prompt.includes(sha))
+  assert.equal(record().provider, "codex")
+  assert.equal(record().state, "running")
+  assert.equal(started, 0)
+})
