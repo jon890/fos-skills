@@ -72,7 +72,7 @@ import { screenLines } from "../core/screen.ts"
 import { selectionsOf } from "../lib/spec/spec.ts"
 import { readSpecFrontmatter, specDiagnostics } from "../lib/spec/spec-frontmatter.ts"
 import { fillSelectionDefaults, leftTerminals, readUncommitted, selectionReject, splitWorkerArgs } from "./launch-worker.ts"
-import { limitedDispatches, limitedProviders, limitResetPassed, recordWorkerLimited } from "../lib/worker/worker-limited.ts"
+import { limitCheckFor, limitedDispatches, limitedProviders, limitResetPassed, recordWorkerLimited } from "../lib/worker/worker-limited.ts"
 import { renderHelp, usageError } from "../lib/help/format.ts"
 import { launchNext, RELAUNCH } from "../lib/help/worker.ts"
 
@@ -441,10 +441,14 @@ function exhaustedProviders(a: Args, t: Target): string[] {
   return [...new Set([...own, ...earlier])].filter((provider) => LIMIT_PROVIDERS.has(provider))
 }
 
-// 차례 6-2. 초기화 시각이 지난 한도는 다시 적지 않는다. 적으면 시각을 모르는 새 한도가 되어 24시간을 더 피한다
+// 차례 6-2. 초기화 시각을 아는 Codex 경보는 시각을 유지해야 자식이 최신 관측과 비교할 수 있다.
 function recordLimit(a: Args, t: Target): void {
   if (!a.limited || !t.provider || limitRecorded(t) || limitReset(t)) return
   try {
+    if (t.provider === "codex") {
+      const check = limitCheckFor(t.run, t.provider)
+      if (check?.until && check.dispatches?.includes(t.dispatch)) return
+    }
     recordWorkerLimited(Date.now(), { run: t.run, provider: t.provider, dispatch: t.dispatch })
   } catch (e) {
     process.stderr.write(`경고: 한도 기록을 쓰지 못했다: ${(e as Error).message}\n`)
