@@ -246,7 +246,8 @@
 //                     skipped(그 저장소에서 남기거나 건너뛴 워크트리의 { path, reason } 목록)다.
 //                     핸들러의 실패와 시간 초과는 `HOOK-FAIL` 줄만 내고 종료 코드에 반영하지 않는다.
 //                     정리의 2 는 사용법 오류와 저장소 조회 실패를 뜻한다(cli.ts 파일 맨 위 설명의 「종료 코드」). after-cleanup 의 실패를 2 에 섞으면
-//                     정리 자체가 실패한 경우와 구별할 수 없다
+//                     정리 자체가 실패한 경우와 구별할 수 없다.
+//                     remove-worktree.ts 도 혼자 불리면 이 이벤트를 내므로, 두 번 나지 않게 --skip-event 를 넘긴다
 //     ctx 는 { repo: --repo 의 체크아웃, base: 그 저장소의 기준 브랜치, run: --run 값 또는 null } 이다.
 //
 // 끝난 dispatch 반납 (--run 을 줬을 때, 워크트리마다 「일하는 중」 다음):
@@ -1232,7 +1233,8 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
   if (keepQueuedWorktree()) return
   if (orphan && !(await checkOrphanUse())) return
   if (nestedWorktrees(repo, path).length) return keep("안에 다른 워크트리가 있다", `건너뜀 ${path}: 안에 다른 워크트리가 있다`)
-  const removeArgs = [path, "--delete-branch", ...(m.mergedHead ? ["--merged-head", m.mergedHead] : [])]
+  // after-cleanup 은 저장소의 정리가 끝난 뒤 cleanup-sweep.ts 가 한 번 낸다. 워크트리마다 또 나지 않게 한다
+  const removeArgs = [path, "--delete-branch", "--skip-event", ...(m.mergedHead ? ["--merged-head", m.mergedHead] : [])]
   if (args.notMain !== undefined) removeArgs.push("--not-main", args.notMain)
   for (const ref of received) removeArgs.push("--fetched", ref)
   // remove-worktree.ts 는 OMC session-end hook 이 끝나기를 ORCH_HOOK_WAIT 초(기본 180)까지 기다린다

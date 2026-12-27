@@ -108,7 +108,7 @@ flowchart TD
 | `after-queue` | 머지 큐 | 머지 큐가 끝나거나 멈춘 뒤 | 아니오 |
 | `after-deploy` | `orch queue finish` | 배포와 마지막 PR 을 확인한 뒤, 보드 항목을 끝내기 전 | 아니오 |
 | `before-cleanup` | `orch cleanup sweep`, `orch cleanup discard` | 워크트리 하나를 지우기 직전. 지우지 않고 후보만 볼 때는 내지 않는다 | 예 |
-| `after-cleanup` | `orch cleanup sweep`, `orch cleanup discard` | 저장소 하나의 정리가 끝난 뒤. 지우지 않고 후보만 볼 때는 내지 않는다 | 아니오 |
+| `after-cleanup` | `orch cleanup sweep`, `orch cleanup worktree`, `orch cleanup discard` | 저장소 하나의 정리가 끝난 뒤, 또는 워크트리 하나를 지운 뒤. 지우지 않고 후보만 볼 때는 내지 않는다 | 아니오 |
 | `tick` | 상주 루프 | 루프가 한 번 돌 때마다 등록된 Run 하나에 한 번 | 아니오 |
 | `session-resume` | `orch doctor --run` | 압축이나 재시작 뒤 코디네이터가 doctor 를 부를 때 | 아니오 |
 
@@ -195,6 +195,9 @@ flowchart TD
 
 - `before-cleanup`: 내가 띄운 워크트리인지와 머지됐는지를 확인한 뒤에 난다. 사람이 작업을 버리는 `orch cleanup discard` 에서는 `--confirm` 으로 확인한 뒤에 나고, 브랜치만 버릴 때는 나지 않는다. 브랜치 없는 임시 워크트리를 버릴 때는 `branch` 가 빈 글이다. 핸들러는 저장소가 남길 워크트리를 거부할 수 있다.
 - `after-cleanup`: 지운 것과 남긴 것을 출력한 뒤에 난다. 핸들러는 저장소 캐시 폴더를 정리할 수 있다.
+  - `orch cleanup sweep` 은 워크트리를 여럿 지워도 저장소마다 한 번만 낸다.
+  - `orch cleanup worktree` 는 워크트리를 실제로 지웠을 때만 Docker 자원을 회수한 뒤에 한 번 낸다. 거부했거나 남겼거나 이미 없는 경로면 내지 않는다. 이 명령은 `before-cleanup` 을 내지 않는다.
+  - `after-cleanup` 핸들러가 물려받은 `ORCH_DIR` 그대로 `orch cleanup worktree` 를 부르면 다시 내지 않는다. 다른 저장소의 워크트리를 지워도 같다. 바깥 실행이 그 폴더에 있는 이벤트의 잠금을 쥐고 있기 때문이다. 이때 지운 워크트리의 뒷정리는 그 핸들러가 맡는다.
 - `tick`: 간격은 `pipeline.tick_sec` 이다. 등록된 Run 마다 불리고, 입력의 `run` 이 그 Run 이다. 주 Run(먼저 등록된 Run) 하나에서만 `primary` 가 true 다.
   - 저장소가 함께 쓰는 점검은 `primary` 일 때만 한다.
   - 루프가 한 틱에 하는 일의 순서는 `skills/orch/scripts/loop/orch-loop.ts` 머리 주석의 "틱" 에 있다.

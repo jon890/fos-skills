@@ -1,0 +1,1 @@
+- `orch cleanup worktree` 로 워크트리를 지워도 `after-cleanup` 핸들러가 한 번 불려요. 지운 경로는 입력의 `removed` 에 들어가요.

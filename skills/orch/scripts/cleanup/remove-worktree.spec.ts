@@ -18,6 +18,7 @@ import { withGitExec } from "../../../../modules/kit/git-exec.ts"
 import { linkBin } from "../../../../modules/testkit/fake-bin.ts"
 import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
 import { evalNodeBin, isNodeBin } from "../../../../modules/testkit/inproc-bin.ts"
+import { withHookExec, type HookExec } from "../lib/coordinator/events.ts"
 import { recordLaunch } from "../lib/launch/launched.ts"
 import { withGitHub } from "../lib/github/port.ts"
 import type { PrFacts } from "../lib/github/types.ts"
@@ -66,6 +67,8 @@ let memoryGit: MemoryGit
 let ghCalls: string[]
 // 사용자의 git 설정이 status.showUntrackedFiles=no 인 것처럼 답한다. 메모리 가짜는 저장소 설정과 -c 만 읽고 사용자 설정은 모른다
 let hideUntracked: boolean
+// 저장소 핸들러를 띄우는 자리의 답. 핸들러 파일을 둔 테스트가 정한다
+let runHook: HookExec
 // 브랜치를 지우는 git push 를 git 이 거절할 때의 stderr. 빈 문자열이면 거절하지 않는다
 let rejectPush: (argv: string[]) => string
 
@@ -118,6 +121,9 @@ beforeEach(() => {
   ghCalls = []
   hideUntracked = false
   rejectPush = () => ""
+  runHook = async (argv) => {
+    throw new Error(`remove-worktree 테스트가 모르는 핸들러: ${argv.join(" ")}`)
+  }
   env = {
     ...process.env,
     PATH: [bin, dirname(process.execPath), process.env.PATH ?? ""].join(delimiter),
@@ -132,6 +138,8 @@ beforeEach(() => {
   delete env.ORCH_HOOK_WAIT
   delete env.ORCH_SESSION_CWD
   delete env.ORCH_FROM_LOOP
+  delete env.ORCH_EVENT
+  delete env.ORCH_REPO
   delete env.GIT_DIR
   repo = join(tmp, "repo")
   const origin = `${repo}-origin.git`
@@ -231,7 +239,7 @@ async function removeWorktree(state: State, args: string[] = [], opts: { hookWai
   const done = await withRun(route, () =>
     withRunAsync(
       async (argv, o) => route(argv, o),
-      () => withGitExec(memoryGit.exec, () => withGitHub(memory, () => callMain(SCRIPT, [wt, ...args], { env: runEnv, cwd: opts.cwd ?? tmp }))),
+      () => withGitExec(memoryGit.exec, () => withHookExec(runHook, () => withGitHub(memory, () => callMain(SCRIPT, [wt, ...args], { env: runEnv, cwd: opts.cwd ?? tmp })))),
     ),
   )
   assert.deepEqual(ghCalls, [], "포트를 거치지 않은 gh 호출")
@@ -1949,6 +1957,133 @@ describe("Docker 자원", () => {
   })
 })
 
+describe("after-cleanup 이벤트", () => {
+  type Fired = { file: string; input: Record<string, unknown>; timeoutMs: number; existed: boolean; dockerCalls: string[] }
+
+  // 저장소에 핸들러를 두고 불린 기록을 모은다. 핸들러는 answer 로 끝난다
+  function handler(answer: Partial<Awaited<ReturnType<HookExec>>> = {}): Fired[] {
+    const file = join(repo, ".orch", "hooks", "after-cleanup.ts")
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, "// 실행은 runHook 이 맡는다\n")
+    const fired: Fired[] = []
+    runHook = async (argv, opts) => {
+      const { dockerCalls = [] } = JSON.parse(readFileSync(stateFile, "utf8")) as { dockerCalls?: string[] }
+      fired.push({ file: argv.at(-1)!, input: JSON.parse(opts.input), timeoutMs: opts.timeoutMs, existed: existsSync(wt), dockerCalls })
+      return { code: 0, stdout: "환경을 지웠다\n", stderr: "", ...answer }
+    }
+    return fired
+  }
+
+  test("워크트리를 지우면 Docker 자원을 회수하고 출력한 뒤 지운 경로로 한 번 낸다", async () => {
+    const fired = handler()
+    const container = { Id: "mine", Name: "/mine", Image: "sha256:x", State: { Running: true }, Config: { Labels: { "com.docker.compose.project.working_dir": wt } } }
+    const r = await removeWorktree({ docker: { containers: [container] } }, ["--delete-branch"])
+    assert.equal(r.code, 0, r.out)
+    assert.equal(fired.length, 1, JSON.stringify(fired))
+    const [{ file, input, existed, dockerCalls }] = fired
+    assert.equal(file, join(repo, ".orch", "hooks", "after-cleanup.ts"))
+    const { time, ...rest } = input
+    assert.equal(typeof time, "string")
+    assert.deepEqual(rest, { removed: [wt], skipped: [], version: 1, event: "after-cleanup", repo, base: "main", run: null })
+    assert.equal(existed, false)
+    assert.ok(dockerCalls.includes("rm -f -v mine"), dockerCalls.join("\n"))
+    const order = [`removed ${wt}`, "deleted branch feat", "Docker 컨테이너 삭제 mine", "[hook after-cleanup] 환경을 지웠다"].map((line) => r.stdout.indexOf(line))
+    assert.ok(order[0] >= 0 && order.every((at, i) => i === 0 || at > order[i - 1]), r.stdout)
+  })
+
+  test("링크 경로를 받아도 지운 워크트리의 실제 경로를 넘긴다", async () => {
+    const fired = handler()
+    const real = wt
+    wt = join(tmp, "link")
+    symlinkSync(real, wt)
+    const r = await removeWorktree({})
+    assert.equal(r.code, 0, r.out)
+    assert.deepEqual(
+      fired.map(({ input }) => input.removed),
+      [[real]],
+    )
+  })
+
+  test("거부했거나 남겼거나 git 이 지우지 못했거나 이미 없는 경로면 내지 않는다", async (t) => {
+    const fired = handler()
+    writeFileSync(join(wt, "draft.txt"), "wip\n")
+    const refused = await removeWorktree({})
+    assert.equal(refused.code, 1, refused.out)
+    has(refused.out, "거부: ")
+    rmSync(join(wt, "draft.txt"))
+    const kept = await removeWorktree({}, [], { env: { ORCH_SESSION_CWD: wt } })
+    assert.equal(kept.code, 1, kept.out)
+    has(kept.out, "남김: ")
+    gitFails(t, ["worktree", "remove"])
+    const failed = await removeWorktree({})
+    assert.equal(failed.code, 1, failed.out)
+    assert.equal(existsSync(wt), true)
+    rmSync(wt, { recursive: true, force: true })
+    const absent = await removeWorktree({})
+    assert.equal(absent.code, 1, absent.out)
+    has(absent.out, "없음: ")
+    assert.deepEqual(fired, [])
+  })
+
+  for (const [what, answer, line] of [
+    ["실패해도", { code: 3 }, "HOOK-FAIL after-cleanup 3"],
+    ["시간을 넘겨도", { timedOut: true }, "HOOK-FAIL after-cleanup timeout"],
+  ] as const) {
+    test(`핸들러가 ${what} 종료 코드는 0 이고 짧은 출력에도 HOOK-FAIL 줄이 남는다`, async () => {
+      const fired = handler(answer)
+      const r = await removeWorktree({}, [], { env: { ORCH_OUTPUT: "short" } })
+      assert.equal(r.code, 0, r.out)
+      assert.equal(fired.length, 1)
+      has(r.stdout, `REMOVED ${wt}\n`)
+      has(r.stdout, `${line}\n`)
+      assert.equal(existsSync(wt), false)
+    })
+  }
+
+  test("orch 루트가 같은 after-cleanup 핸들러가 부르면 잠금을 기다리지 않게 다시 내지 않고, 루트가 다르거나 다른 이벤트의 핸들러가 부르면 낸다", async () => {
+    const fired = handler()
+    const other = join(tmp, "other")
+    // 핸들러는 ORCH_DIR 을 절대경로로 물려받는다. 다른 저장소의 핸들러가 불러도 잠금은 그 루트에 있다
+    for (const from of [repo, other]) {
+      const nested = await removeWorktree({}, [], { env: { ORCH_EVENT: "after-cleanup", ORCH_REPO: from, ORCH_DIR: join(from, ".orch") } })
+      assert.equal(nested.code, 0, nested.out)
+      assert.equal(existsSync(wt), false)
+      has(nested.stdout, "after-cleanup 을 다시 내지 않는다")
+      assert.deepEqual(fired, [], from)
+      git("-C", repo, "worktree", "add", "-q", wt, "feat")
+    }
+    for (const from of [
+      { ORCH_EVENT: "after-cleanup", ORCH_REPO: other, ORCH_DIR: "" },
+      { ORCH_EVENT: "after-merge", ORCH_REPO: repo, ORCH_DIR: join(repo, ".orch") },
+    ]) {
+      if (!existsSync(wt)) git("-C", repo, "worktree", "add", "-q", wt, "feat")
+      fired.length = 0
+      const r = await removeWorktree({}, [], { env: from })
+      assert.equal(r.code, 0, r.out)
+      assert.equal(fired.length, 1, JSON.stringify(from))
+    }
+  })
+
+  test("시간 제한은 저장소의 hooks.timeouts 를 따르고, 그 값이 틀려 내지 못해도 종료 코드는 0 이다", async () => {
+    const fired = handler()
+    const config = join(repo, ".orch", "config.json")
+    writeFileSync(config, JSON.stringify({ hooks: { timeouts: { "after-cleanup": 7 } } }))
+    const r = await removeWorktree({})
+    assert.equal(r.code, 0, r.out)
+    assert.deepEqual(
+      fired.map(({ timeoutMs }) => timeoutMs),
+      [7000],
+    )
+    git("-C", repo, "worktree", "add", "-q", wt, "feat")
+    writeFileSync(config, JSON.stringify({ hooks: { timeouts: { "after-cleanup": -1 } } }))
+    const broken = await removeWorktree({})
+    assert.equal(broken.code, 0, broken.out)
+    has(broken.out, "after-cleanup 을 내지 못했다")
+    assert.equal(fired.length, 1)
+    assert.equal(existsSync(wt), false)
+  })
+})
+
 describe("옛 경로", () => {})
 
 describe("정리 명령(cleanup-sweep)이 직접 지우는 워크트리", () => {
@@ -2020,6 +2155,19 @@ describe("정리 명령(cleanup-sweep)이 직접 지우는 워크트리", () => 
     for (const path of paths) gone(path, out)
     const fetches = fx.gitCalls.filter((call) => / fetch /.test(call))
     assert.equal(fetches.length, 1, fetches.join("\n"))
+  })
+
+  test("워크트리를 여럿 지워도 after-cleanup 은 정리 전체에서 한 번만 나고 지운 경로를 모두 받는다", async () => {
+    const paths = ["feat-one", "feat-two"].map((name) => sweep.freshGoneBranch(name))
+    sweep.hook("after-cleanup", 0)
+    const out = await runSweep(["--apply"])
+    for (const path of paths) gone(path, out)
+    const inputs = readFileSync(fx.hookLog, "utf8")
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as { removed: string[] })
+    assert.equal(inputs.length, 1, JSON.stringify(inputs))
+    assert.deepEqual(inputs[0].removed.toSorted(), paths.toSorted())
   })
 
   describe("Run 범위로 좁힌 정리가 PR 없이 끝난 워크트리를 지울 때", () => {
