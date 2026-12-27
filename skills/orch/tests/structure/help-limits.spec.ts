@@ -223,8 +223,8 @@ const FOLLOWUP: Record<string, string[]> = {
 }
 // orch worker launch 가 spec-lint 를 부를 때만 넘기는 옵션. 뜻은 spec-lint.ts 머리 주석에 있다
 const LINT_INTERNAL = ["spec-ref", "spec-root", "worktree", "recommended"]
-// 상주 루프가 다른 저장소를 정리할 때만 넘기는 옵션. 뜻은 cleanup/steps/cli.ts 의 SWEEP_OPTIONS 에 있다
-const SWEEP_INTERNAL = ["other-repo", "notice-run"]
+// 상주 루프가 다른 저장소를 정리할 때만 넘기는 옵션. 뜻은 cleanup/steps/cli.ts 의 SWEEP_OPTIONS 에 있다. 그 정리가 부르는 `cleanup worktree` 도 other-repo 를 받는다
+const SWEEP_INTERNAL = ["other-repo", "notice-run", "until", "at-least-one"]
 // 옛 지시서가 넘겨도 받아 주지만 하는 일이 없는 옵션
 const ASK_IGNORED = ["resume", "timeout-ms", "max-wait"]
 const groupFlags = (group: string, table: Record<string, string[]>) => Object.fromEntries(Object.entries(table).map(([verb, names]) => [`${group} ${verb}`, flags(names)]))
@@ -284,7 +284,7 @@ const SCRIPT_OPTIONS: Record<string, object> = {
   "slot docker": flags(["min-disk", "min-mem", "wait"]),
   "test-times bench": flags(matched("test-times/bench.ts", /arg === "--([a-z-]+)"/g)),
   "cleanup sweep": Object.fromEntries(Object.entries(SWEEP_OPTIONS).filter(([name]) => !SWEEP_INTERNAL.includes(name))),
-  "cleanup worktree": WORKTREE_OPTIONS,
+  "cleanup worktree": Object.fromEntries(Object.entries(WORKTREE_OPTIONS).filter(([name]) => name !== "other-repo")),
   "cleanup handoff": HANDOFF_OPTIONS,
   "queue merge": flags(MERGE_OWN),
   "queue run": flags(RUN_OWN),
