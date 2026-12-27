@@ -1,6 +1,43 @@
 # fos-skills
 
-기능 하나를 스펙부터 구현, 실제 동작 검증, 문서 정리까지 끝내도록 단계를 이어 주는 Claude Code 스킬 모음이에요.
+foreman(작업반장)은 개발 일을 여러 에이전트에게 나눠 맡기고 PR 머지와 뒷정리까지 챙겨 줘요. 사람은 요구사항이나 머지 허용 여부처럼 직접 정할 것에만 답하면 돼요.
+
+<img src="docs/images/board.png" width="340" alt="작업 현황 창에 전체 진행률, 승인 대기, 정할 질문, 열린 PR, 진행 중인 작업이 보인다">
+
+예시 데이터로 찍은 [`/board` 작업 현황](extensions/work-board/README.md)이에요.
+
+```text
+/fos-skills:foreman 주문 취소 API와 알림 설정 화면을 나눠 맡기고, PR 머지까지 진행해 줘.
+```
+
+## 할 수 있는 일
+
+- 서로 다른 작업을 에이전트에게 나눠 맡겨요. 각 에이전트는 별도 Git 워크트리에서 작업해요. [foreman 사용 예시](skills/orch/README.md#사용-예시)
+- 새 기능은 요구사항을 확인하고 설계, 구현, 실행 검증, 문서 정리까지 이어 가요. [기능 개발 흐름](docs/features/repo/feature-development/flow.md)
+- 사람이 정할 일이 생기면 배경, 선택지, 권장안을 붙여 물어요. 진행 중인 작업과 질문은 `/board` 에 모여요. [작업 현황](extensions/work-board/README.md)
+- 허락받은 PR 은 CI 와 리뷰 상태를 확인하고 차례로 머지해요. 머지 뒤에는 작업에 쓴 워크트리와 브랜치를 정리해요. [머지 큐 흐름](docs/features/merge/merge-readiness/flow.md)
+
+## 설치하기
+
+**foreman 으로 에이전트에게 일을 나눠 맡기려면 Orca 앱과 `orca` CLI, GitHub CLI(`gh`) 로그인이 필요해요.** Git 과 Node.js 24 이상도 준비해요. [foreman 준비 안내](skills/orch/README.md#준비)
+
+Orca 없이도 `spec`, `technical-design`, `plan`, `implementation`, `verify`, `docs-consolidate` 는 현재 세션에서 각각 불러 쓸 수 있어요.
+
+Claude Code 를 설치한 뒤 터미널에서 실행해요.
+
+```bash
+claude plugin marketplace add jon890/fos-skills
+claude plugin install fos-skills@fos-skills
+claude plugin details fos-skills@fos-skills
+```
+
+Claude Code 세션을 새로 열고 위 예시처럼 `fos-skills:` 접두사를 붙여 불러요.
+
+## 써 보기 전에
+
+- 위 설치 순서는 macOS 에서 확인했어요. 스킬과 사용 문서는 한국어예요.
+- 머지는 저장소의 필수 CI 와 리뷰 조건을 따라요. 처음 쓰는 저장소는 [foreman 준비 안내](skills/orch/README.md#준비)에서 설정을 확인해요.
+- 라이선스는 [MIT](LICENSE)예요.
 
 ## 흐름
 
@@ -88,31 +125,12 @@ flowchart TD
 
 ## 설치와 갱신
 
+처음 쓰면 [설치하기](#설치하기)의 등록과 설치 명령을 실행해요. 이미 설치했다면 터미널에서 다음 명령을 실행하고 Claude Code 세션을 새로 열어요.
+
 ```bash
-claude plugin marketplace add jon890/fos-skills
-claude plugin install fos-skills@fos-skills
-claude plugin details fos-skills@fos-skills  # 설치한 스킬 확인
 claude plugin marketplace update fos-skills
-claude plugin update fos-skills@fos-skills   # 새 버전 받기
+claude plugin update fos-skills@fos-skills
 ```
-
-## 처음 써 보기
-
-스킬은 `fos-skills:` 접두사로 불러요. 이름을 몰라도 하려는 일을 말하면 맞는 스킬이 떠요.
-
-```text
-/fos-skills:foreman 작업 취소 기능을 스펙부터 구현·검증까지 진행해 줘
-```
-
-worker 에게 나눠 맡기려면 Orca 앱과 `gh` 로그인이 필요해요. 준비물은 [`skills/orch/README.md`](skills/orch/README.md) 의 "준비" 에 있어요.
-
-## 화면
-
-worker 여럿에게 일을 맡기면 `/board` 창에서 승인할 것, 정할 것, 열린 PR, 진행 중인 일을 한눈에 볼 수 있어요.
-
-<img src="docs/images/board.png" width="602" alt="/board 창. 위에서부터 전체 진행률, 단축키, 승인을 기다리는 공지, worker 가 보낸 질문, 클라우드 작업, 열린 PR, 진행 중인 항목이 보인다. 배송 예정일 항목에도 클라우드 세션이 보인다">
-
-창에서 `s` 를 누르면 "오늘 시작", `q` 를 누르면 "정할 것 묻기" 요청이 입력란에 채워져요. 화면은 2026-12-27 에 예시 데이터로 찍었고, 나머지 단축키는 [`extensions/work-board/README.md`](extensions/work-board/README.md) 에 있어요.
 
 ## 기여
 
