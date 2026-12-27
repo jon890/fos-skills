@@ -108,6 +108,8 @@ export function ofFeature(row: CloudRecord, feature: { ids: unknown[]; issue: un
   return (row.item !== null && feature.ids.includes(row.item)) || (!!feature.branch && row.specBranch === feature.branch) || (key !== null && issueKey(row.row.cloud?.issue) === key)
 }
 
+export const CODEX_DIAGNOSTIC_NOTE = "맥에 진단 파일 있음"
+
 // 상태 명령과 목록 명령이 함께 쓰는 한 줄. 읽는 쪽이 칸을 나눌 수 있게 빈 칸은 `-` 로 둔다
 export function cloudLine(row: CloudRecord, now = Date.now()): string {
   if (row.codex)
@@ -120,6 +122,7 @@ export function cloudLine(row: CloudRecord, now = Date.now()): string {
       Math.floor((now - row.startedAt) / 1000) + "초",
       row.codex.remote ?? "미확인",
       row.pr ? "#" + row.pr : "-",
+      ...(row.codex.hasDiagnostic ? [CODEX_DIAGNOSTIC_NOTE] : []),
     ].join(" ")
   const actual = row.actual ? `${row.actual.model}/${row.actual.effort ?? "모름"}` : "모름"
   const waiting = startText(row, now)

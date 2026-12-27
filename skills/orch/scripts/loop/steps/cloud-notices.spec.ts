@@ -3856,6 +3856,13 @@ test("Codex 인계와 늦은 결과는 한 번씩만 알리고 같은 브랜치�
   assert.equal(resent.length, 0)
 })
 
+test("Codex 중단 알림은 사유 파일이 있다는 표시만 보낸다", async () => {
+  seed({ provider: "codex", base: "main", url: null, codex: { slug: "octo/app", start: HEADS[0], result: "stopped", finishedAt: 2, handoff: "작업 중단", remote: "없음", hasDiagnostic: true } })
+  await run()
+  assert.deepEqual(kinds(), ["CLOUD-HANDOFF"])
+  assert.match(sent[0].body, /맥에 진단 파일 있음/)
+})
+
 for (const [scenario, stderr, expected, pushedBranch] of [
   ["로컬 설정을 거절하면 맥 대기열로 한 번만 돌리고 알린다", "Error: --cloud cannot enforce the local config override model_reasoning_effort", "CLOUD-START-FAILED", false],
   ["지원하지 않는 추론 강도를 요청 전에 거절하면 맥 대기열로 한 번만 돌리고 알린다", "Error: Unsupported --effort level for --cloud. Try low, medium, or high.", "CLOUD-START-FAILED", false],

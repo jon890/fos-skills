@@ -87,6 +87,7 @@ export type CodexProgress = {
   sessionAt?: number
   turnAt?: number
   finishedAt?: number
+  hasDiagnostic?: boolean
   result?: "done" | "decision" | "stopped" | "invalid"
   head?: string
   intentAt?: number
@@ -251,7 +252,7 @@ function validCodex(row: Record<string, unknown>): boolean {
     (c.result !== "done" || (text(c.head) && /^[a-f0-9]{40}$/.test(c.head) && time(c.turnAt) && time(c.finishedAt))) &&
     texts(c.reviews) &&
     [c.ciHead, c.conflictHead, c.reviewHead].every(optional(text)) &&
-    [c.late, c.merged].every(optional((v) => typeof v === "boolean")) &&
+    [c.late, c.merged, c.hasDiagnostic].every(optional((v) => typeof v === "boolean")) &&
     (c.remote === undefined || ["있음", "없음", "미확인"].includes(String(c.remote)))
   )
 }
