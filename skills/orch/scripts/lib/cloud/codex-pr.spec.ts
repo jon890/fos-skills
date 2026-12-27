@@ -145,6 +145,13 @@ test("생성 직후 실제 head가 바뀌면 알리고 자동 연결을 막는�
   assert.ok(row().codex.handoff)
 })
 
+test("지시서에서 기준 브랜치를 지워 기본 브랜치와 달라지면 PR을 열지 않는다", async () => {
+  updateCloudRecord(world.repo, "a", (r) => (r.base = "release"))
+  await tick()
+  assert.match(row().codex.handoff, /지시서/)
+  assert.equal(requests, 0)
+})
+
 test("완료 후 PR 생성 허락을 거두거나 원격 브랜치가 없으면 인계한다", async () => {
   cloudSpec(world.repo, "a", { lines: ["permissions: [ push ]"] })
   await tick()

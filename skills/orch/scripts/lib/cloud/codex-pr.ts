@@ -2,6 +2,7 @@
 import { isObject } from "../../core/json.ts"
 import { repoIdentity } from "../distribution/multi-mac-policy.ts"
 import { git } from "../git.ts"
+import { ghRepoFacts } from "../github/gh.ts"
 import { github } from "../github/port.ts"
 import { withOwnerLock } from "../owner-lock.ts"
 import { specMeta } from "../spec/spec-frontmatter.ts"
@@ -55,9 +56,9 @@ function find(repo: string, row: CloudRecord) {
   return { number: pr.number, state: pr.state }
 }
 
-function permitted(row: CloudRecord) {
+function permitted(repo: string, row: CloudRecord) {
   const meta = specMeta(row.spec)
-  return meta?.branch === row.branch && meta.permissions.includes("pr-create") && (!prBaseOf(meta) || prBaseOf(meta) === row.base)
+  return meta?.branch === row.branch && meta.permissions.includes("pr-create") && (prBaseOf(meta) ?? ghRepoFacts(repo, row.codex!.slug).defaultBranch) === row.base
 }
 
 function create(repo: string, row: CloudRecord) {
@@ -129,7 +130,7 @@ export function reconcileCodex(repo: string, id: string, now = Date.now(), deps 
       if (now >= deadline) pass("PR 생성 결과 미확인")
       return
     }
-    if (!deps.permitted(row)) return pass("PR 생성 허락 또는 지시서 확인 실패")
+    if (!deps.permitted(repo, row)) return pass("PR 생성 허락 또는 지시서 확인 실패")
     const head = deps.remoteHead(repo, row)
     if (!head || head !== c.head || !deps.changed(repo, row, head)) return pass("원격 커밋이나 변경 확인 실패", head)
     let claimed = false
@@ -140,7 +141,7 @@ export function reconcileCodex(repo: string, id: string, now = Date.now(), deps 
       }
     })
     if (!claimed) return
-    if (deps.remoteHead(repo, row) !== head || !deps.permitted(row)) return pass("PR 생성 직전 브랜치 또는 허락 변경")
+    if (deps.remoteHead(repo, row) !== head || !deps.permitted(repo, row)) return pass("PR 생성 직전 브랜치 또는 허락 변경")
     const current = cloudRecords(repo).find((r) => r.id === id)
     if (current?.state !== "running" || current.codex?.handoff) return
     try {
