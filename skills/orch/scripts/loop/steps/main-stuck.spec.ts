@@ -203,6 +203,32 @@ test("조용하다고 알린 뒤에는 화면을 읽지 못해도 급한 알림�
   assert.match(sent[2].text, /멈춰 있다/)
 })
 
+test("조용하다는 알림을 보내지 못했거나 갔는지 몰라도, 화면을 읽지 못했다고 급한 알림을 보내지 않는다", () => {
+  for (const unsure of [false, true]) {
+    const { world, sent, attempts, tick } = scene()
+    world.down.set("office", unsure)
+    world.look = { choice: false }
+    world.output = T0
+    world.now = T0 + 30 * MIN
+    tick()
+    world.down.clear()
+    world.look = { error: "화면을 읽지 못했다" }
+    world.now += 60 * MIN
+    tick()
+    assert.deepEqual(attempts, ["local", "office"])
+    world.look = { choice: true }
+    tick()
+    assert.deepEqual(
+      sent.map(({ to, text }) => [to, /멈춰 있다/.test(text)]),
+      [
+        ["local", false],
+        ["local", true],
+        ["office", true],
+      ],
+    )
+  }
+})
+
 test("마지막 출력 시각을 모르면 조용하다고 알리지 않는다", () => {
   const { world, sent, tick } = scene()
   world.look = { choice: false }
@@ -334,6 +360,8 @@ test("에이전트마다 고르는 창을 알아보고, 명령이 도는 화면�
     ["Claude Code 질문", CLAUDE_QUESTION, true],
     ["Claude Code 하위 에이전트의 허락", CLAUDE_AGENT_PERMISSION, true],
     ["창 아래에 에이전트 목록이 있다", `${CLAUDE_AGENT_PERMISSION}\n\n  ⏺ main\n  ◯ sample-agent  예시 작업`, true],
+    ["에이전트 목록의 기호가 ● 다", `${CLAUDE_AGENT_PERMISSION}\n  ● main\n  ◯ sample-agent`, true],
+    ["하위 에이전트를 보고 있다", `${CLAUDE_AGENT_PERMISSION}\n  ◯ main\n  ● sample-agent`, true],
     ["입력란 아래에 에이전트 목록이 있다", `${CLAUDE_RUNNING}\n  ⏺ main\n  ◯ sample-agent`, false],
     ["지나간 창 아래에 main 으로 시작하는 답변이 있다", `${CLAUDE_PERMISSION}\n⏺ main 브랜치를 합쳤다.`, false],
     ["Codex", CODEX_APPROVAL, true],

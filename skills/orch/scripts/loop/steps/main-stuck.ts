@@ -146,9 +146,9 @@ export function readWaits(): Map<string, Wait> | string {
   return got.ok ? waitsOf(got.data) : failReason("Orca 세션 목록을 읽지 못했다", got.error)
 }
 
-// 화면 끝에 붙는 Claude 의 에이전트 목록(「⏺ main」, 「◯ Explore」)을 뺀다. 창 아래에 있으면 choicePrompt 가 「⏺」 를 새 메시지로 읽어 창을 지나간 것으로 본다
-const AGENT_ROW = /^\s*[⏺◯]\s+\S/u
-const MAIN_ROW = /^\s*[⏺◯]\s+main(?:\s{2,}|\s*$)/u
+// 화면 끝에 붙는 Claude 의 에이전트 목록(「⏺ main」, 「◯ Explore」)을 뺀다. 창 아래에 있으면 choicePrompt 가 「⏺」 나 「●」 를 새 메시지로 읽어 창을 지나간 것으로 본다
+const AGENT_ROW = /^\s*[⏺●◯]\s+\S/u
+const MAIN_ROW = /^\s*[⏺●◯]\s+main(?:\s{2,}|\s*$)/u
 
 function withoutAgentList(raw: string[]): string[] {
   const lines = raw.filter((line) => line.trim())
@@ -264,13 +264,14 @@ function keyOf(target: Target, notice: Notice): string {
 }
 
 // 이미 멈췄다고 알린 곳에는 조용하다고 또 알리지 않는다.
-// 조용하다고 알린 곳에는 창을 봤을 때만 다시 알린다. 창이 없는 것을 확인한 뒤라, 화면을 한 번 읽지 못했다고 급한 알림을 보내지 않는다
+// 조용하다고 알렸거나 보내 본 곳에는 창을 봤을 때만 다시 알린다. 창이 없는 것을 확인한 뒤라, 화면을 한 번 읽지 못했다고 급한 알림을 보내지 않는다
 function dueTargets(row: StuckNotice | undefined, notice: Notice, targets: Target[], now: number): Target[] {
   if (!row) return targets
   return targets.filter((target) => {
     const key = keyOf(target, notice)
     const tried = row.tried[key]
-    if (notice === "unseen" && row.told.includes(keyOf(target, "quiet"))) return false
+    const quiet = keyOf(target, "quiet")
+    if (notice === "unseen" && (row.told.includes(quiet) || row.tried[quiet])) return false
     return !row.told.includes(target.id) && !row.told.includes(key) && (!tried || now - tried.at >= retryMs(tried.count))
   })
 }
