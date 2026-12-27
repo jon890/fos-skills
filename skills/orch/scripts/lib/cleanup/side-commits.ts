@@ -52,11 +52,11 @@ function onBranches(repo: string): Set<string> {
   return new Set(done.stdout.split("\n"))
 }
 
+type SideCommits = { lost: string[]; unread: string | null }
+
 // at 은 워크트리나 그 등록 자리다. kept 는 그 커밋이 기준이나 원격에 있는지다.
 // rewritten 은 그 커밋의 이력이 rebase 로 해시만 바뀌어 tips 에 모두 있는지다. 함께 작업한 브랜치가 머지되어 지워지면 rebase 전 커밋이 어느 기록에도 없다
 // 옮긴 기록이 비었으면 볼 것이 없어 통과한다. 오래되어 git 이 비운 기록은 워크트리를 남겨도 되찾을 길이 없다
-type SideCommits = { lost: string[]; unread: string | null }
-
 export function sideCommits(repo: string, at: string, kept: (sha: string) => RemoteCheck, rewritten: (sha: string, tips: string[]) => boolean, firstOnly = false): SideCommits {
   let missed = 0
   const safe: string[] = []

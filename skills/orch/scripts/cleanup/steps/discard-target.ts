@@ -116,7 +116,7 @@ export function shown(what: string, dir: string, ...args: string[]): string {
   return done.stdout
 }
 
-// 임시 워크트리의 커밋을 제목과 함께 준 차례대로 낸다
+// 미리 보기에 적을 커밋의 짧은 해시와 제목을 읽는다.
 function commitLine(repo: string, sha: string, what: string): string {
   return shown(what, repo, "log", "-1", "--format=%h %s", sha).trimEnd()
 }

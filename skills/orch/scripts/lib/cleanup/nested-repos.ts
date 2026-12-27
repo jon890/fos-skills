@@ -43,7 +43,7 @@ export function nestedRepos(worktree: string): NestedRepos {
   return { ok: true, found: found.sort() }
 }
 
-// 등록된 안쪽 워크트리와 서브모듈을 뺀 나머지. 그 둘은 따로 보는 확인이 막는다. discard-ended.ts 도 부른다
+// 등록된 안쪽 워크트리와 서브모듈을 뺀 나머지. 그 둘은 따로 보는 확인이 막는다.
 export function otherRepos(worktree: string): NestedRepos {
   const listed = nestedRepos(worktree)
   if (!listed.ok || !listed.found.length) return listed
