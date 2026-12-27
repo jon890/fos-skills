@@ -210,6 +210,10 @@ function watchMovement(
       const found = stageNotices(previous.stages, candidates, now, settings.idleMin)
       stages = found.records
       for (const stage of found.fire) {
+        if (current.cloudError !== undefined) {
+          stages[stage.id].fired = false
+          continue
+        }
         const text = `${stage.id} ${stage.worktree ?? stage.branch ?? "-"} ${stage.minutes}분 ${stage.step}`
         log(`STAGE-STALLED ${text}`)
         try {
