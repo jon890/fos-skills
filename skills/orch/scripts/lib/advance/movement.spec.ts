@@ -10,7 +10,8 @@ import { afterEach, beforeEach, describe, test as nodeTest } from "node:test"
 import { MemoryGit } from "../../../../../modules/testkit/git-memory.ts"
 import { withGitExec } from "../../../../../modules/kit/git-exec.ts"
 import { ConfigError } from "../config.ts"
-import { editCloudRecords, newCloudRecord, updateCloudRecord } from "../cloud/records.ts"
+import { cloudFile, editCloudRecords, newCloudRecord, updateCloudRecord } from "../cloud/records.ts"
+import { saveText } from "../fs.ts"
 import { withRun, type RunOptions, type RunResult } from "../proc.ts"
 import {
   collectBoardMovement,
@@ -103,6 +104,17 @@ test("클라우드 작업의 시작과 PR 열림 동안 두 알림을 막고 작
     ended.idleItems?.map((row) => row.id),
     ["direct", "combined"],
   )
+})
+
+test("클라우드 기록을 읽지 못해도 단계 멈춤을 계속 판정하고 미배정 알림은 보류한다", () => {
+  assert.equal(mem.run(["init", "-q"], { cwd: tmp }).code, 0)
+  mkdirSync(join(tmp, ".orch"))
+  writeFileSync(join(tmp, ".orch", "board.json"), JSON.stringify({ items: [{ id: "local", status: "doing", worktree: "wt-local", details: [{ text: "1. 구현", done: false }] }] }))
+  saveText(cloudFile(tmp), "[{")
+  const verdicts = collectBoardMovement(tmp, new Set(), ON, NOW, { branches: new Map(), idleLive: { paths: new Set(), dispatches: new Set() } })
+  assert.equal(verdicts.stages[0]?.id, "local")
+  assert.equal(verdicts.idleItems, null)
+  assert.match(verdicts.idleError ?? "", /클라우드 작업 기록을 읽지 못했다/)
 })
 
 function row(dispatch: string, opts: { path?: string; status?: string; liveness?: string } = {}): Json {

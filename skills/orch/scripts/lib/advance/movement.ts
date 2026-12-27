@@ -312,23 +312,30 @@ export function collectBoardMovement(
         ignored: ignoredPrs(repo, { ...item, id: String(item.id) }, links),
       })
   }
-  // 클라우드 작업에는 worker 줄이 없다. 기한 지남은 CLOUD-OVERDUE 가 따로 알린다.
-  const clouded = new Set(unfinishedClouds(repo).map((row) => row.item))
-  const inactive = items.filter((item) => ![item.id as string, ...absorbedIds(item)].some((id) => clouded.has(id)))
+  let withoutClouds = items
+  let cloudError: string | undefined
+  try {
+    // 클라우드 작업에는 worker 줄이 없다. 기한 지남은 CLOUD-OVERDUE 가 따로 알린다.
+    const clouded = new Set(unfinishedClouds(repo).map((row) => row.item))
+    withoutClouds = items.filter((item) => ![item.id as string, ...absorbedIds(item)].some((id) => clouded.has(id)))
+  } catch (e) {
+    cloudError = (e as Error).message
+  }
   const stages =
     settings.idleMin === 0
       ? []
-      : stalledStages(inactive, live, branches, recent, {
+      : stalledStages(withoutClouds, live, branches, recent, {
           autoAdvance,
           steps,
           openPrs: context.openPrs ?? null,
           dispatches: context.dispatches ?? new Set(),
         })
   if (!context.idleLive) return { stages, idleItems: null }
+  if (cloudError !== undefined) return { stages, idleItems: null, idleError: cloudError }
   try {
     // 붙잡은 항목(held)은 아무도 띄우지 않으므로 기다리는 작업으로 세지 않는다. 세면 멈춘 항목을 알릴 길이 없다
     const queued = launchWaits(repo).filter((row) => !row.outcome && !row.held)
-    const idleItems = idleBoardItems(inactive, context.idleLive, branches, queued, (id, step) => steps.get(id)?.launches ?? stepLaunches(repo, id, step))
+    const idleItems = idleBoardItems(withoutClouds, context.idleLive, branches, queued, (id, step) => steps.get(id)?.launches ?? stepLaunches(repo, id, step))
     return { stages, idleItems }
   } catch (e) {
     return { stages, idleItems: null, idleError: (e as Error).message }
