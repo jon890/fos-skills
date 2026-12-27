@@ -3,7 +3,7 @@
 // origin/<base> 와 합친 충돌 파일이 모두 contracts.paths 에 맞으면 로컬에서 합쳐 push 하고 update-branch 를 부르지 않는다.
 // 합치지 못하면 `CONTRACT-MERGE-FAIL` 을 로그에 쓰고 지금처럼 update-branch 를 부른다(충돌이면 Conflict 로 worker 에게 간다).
 // update-branch 와 계약 합치기의 push 바로 앞에서 로컬 변경을 다시 본다(gate.ts 의 refuseLocalWork). 있으면 합치지 않고 그 PR 을 보류한다.
-// 앞 독립 검증을 이어 쓰는 설정(queue.verification_carry_over)을 켠 저장소에서는, 겹친 변경이 아직 HEAD 에 없으면 --require-up-to-date 와 관계없이 합친다(carriedPass).
+// 앞 독립 검증을 이어 쓸 때 겹친 변경이 아직 HEAD 에 없으면 합친다. without_base_merge 를 켜면 큐가 별도로 요구하는 최신화만 따른다.
 // before-merge 핸들러의 합치기 요청(종료 코드 11)도 같은 합치기(mergeBaseOnce)를 쓴다. 횟수 한도와 보류는 mergeForHook 이 정한다.
 
 import { isPublicBranch } from "../../core/knowledge-public.ts"
@@ -121,7 +121,7 @@ export async function bringUpToDate(stepContext: StepContext, state: StepState):
       state.carryHeads.add(p.ph)
       continue
     }
-    const needsBase = carried?.needsBase === true
+    const needsBase = carried?.needsBase === true && !carried.withoutBase
     if (!(o.upToDate || updateDocs || needsBase)) return checks
     // 비교보다 먼저 읽는다. 그 사이 base 가 움직였으면 나중에 다른 값으로 보여 다시 판정한다
     const baseAtCompare = remoteBase(stepContext, state)

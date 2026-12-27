@@ -1224,16 +1224,17 @@ const guardPath = (glob: string): RegExp => new RegExp(`^${globPart(glob.replace
 
 // queue.verification_carry_over 의 값. 기준 브랜치가 PR 과 같은 파일을 바꿨을 때 앞 독립 검증의 통과를 이어 쓰는 조건이다(독립 검증 스펙 DECISION23).
 // 끄거나 없으면 null 이다. 라벨은 소문자로 바꿔 둔다. GitHub 의 라벨 이름은 대소문자를 구분하지 않는다
-export type VerificationCarryOver = { paths: RegExp[]; labels: string[] }
-const CARRY_OVER_KEYS = ["enabled", "reverify_paths", "reverify_labels"]
+export type VerificationCarryOver = { paths: RegExp[]; labels: string[]; withoutBaseMerge?: true }
+const CARRY_OVER_KEYS = ["enabled", "reverify_paths", "reverify_labels", "without_base_merge"]
 
 const verificationCarryOver: Form<VerificationCarryOver | null> = (raw) => {
-  if (!isObject(raw)) return fail("{ enabled, reverify_paths, reverify_labels? } 객체여야 한다")
+  if (!isObject(raw)) return fail("{ enabled, reverify_paths, reverify_labels?, without_base_merge? } 객체여야 한다")
   const extra = Object.keys(raw)
     .filter((name) => !CARRY_OVER_KEYS.includes(name))
     .sort()
   if (extra.length > 0) return fail("모르는 키다", extra[0])
   if (typeof raw.enabled !== "boolean") return fail("true 나 false 여야 한다", "enabled")
+  if (raw.without_base_merge !== undefined && typeof raw.without_base_merge !== "boolean") return fail("true 나 false 여야 한다", "without_base_merge")
   const paths = raw.reverify_paths === undefined ? [] : globsOf(raw.reverify_paths)
   if (paths === null) return fail("비지 않은 glob 문자열이나 그 목록이어야 한다", "reverify_paths")
   const problem = guardGlobProblem(paths)
@@ -1242,7 +1243,7 @@ const verificationCarryOver: Form<VerificationCarryOver | null> = (raw) => {
   if (labels === null) return fail("비지 않은 라벨 이름이나 그 목록이어야 한다", "reverify_labels")
   if (!raw.enabled) return ok(null)
   if (paths.length === 0) return fail("켤 때는 다시 검증할 로그인, 결제, 권한 경로를 적어야 한다", "reverify_paths")
-  return ok({ paths: paths.map(guardPath), labels: labels.map((label) => label.toLowerCase()) })
+  return ok({ paths: paths.map(guardPath), labels: labels.map((label) => label.toLowerCase()), ...(raw.without_base_merge === true ? { withoutBaseMerge: true } : {}) })
 }
 
 // queue.batch 의 값. 여러 PR 을 한 번의 CI 로 머지하는 묶기의 설정이다(묶음 머지 스펙 REQ3, REQ8). 끄거나 없으면 null 이다.
@@ -1298,12 +1299,16 @@ export const QUEUE = {
   verification_carry_over: optional(
     verificationCarryOver,
     "기준 브랜치가 PR 과 같은 파일을 바꾸면 늘 다시 검증한다",
-    "기준 브랜치가 같은 파일을 바꿔도 PR 의 변경이 그대로면 앞 독립 검증의 통과를 이어 쓰는 설정({enabled, reverify_paths, reverify_labels})",
+    "기준 브랜치가 같은 파일을 바꿔도 PR 의 변경이 그대로면 앞 독립 검증의 통과를 이어 쓰는 설정",
     {
       fields: {
         enabled: { text: "true 면 이어 쓴다. 켤 때는 reverify_paths 가 꼭 있어야 한다", default: { kind: "none", note: "꼭 적는다" } },
         reverify_paths: { text: "PR 이 고쳤으면 이어 쓰지 않고 다시 검증할 경로 glob 목록. 로그인, 결제, 권한 경로를 적는다", default: { kind: "none", note: "켤 때는 꼭 적는다" } },
         reverify_labels: { text: "PR 에 있으면 이어 쓰지 않고 다시 검증할 라벨 이름 목록", default: { kind: "none", note: "라벨을 보지 않는다" } },
+        without_base_merge: {
+          text: "true 면 다른 조건을 모두 만족할 때 PR HEAD 의 CI 로 이어 쓴다. queue.require_up_to_date 와 queue.up_to_date_when 이 요구하는 최신화를 먼저 따른다",
+          default: { kind: "value", value: false },
+        },
       },
     },
   ),

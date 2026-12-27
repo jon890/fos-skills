@@ -560,7 +560,7 @@ async function holdOf(
   const carried = carriedCommit(snapshot.facts) !== null
   if (!carried || rows.length > 0) delete notices.bare?.[bareKey]
   // 앞 독립 검증을 이어 쓰거나, 머지 큐가 기준 브랜치를 합치면 이어 쓸 PR 은 알리지 않는다(queue.verification_carry_over)
-  if (!reason) return null
+  if (!reason || reason.code === "verification-ci") return null
   // 커밋을 확인하지 못한 것은 다음 틱에 풀릴 수 있다. 보류로 알리지 않고 오류 이유로 낸다
   if (reason.code !== "verification-stale") {
     problems.add(`#${number} ${reason.text}`)

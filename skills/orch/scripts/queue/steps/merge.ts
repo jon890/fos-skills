@@ -353,14 +353,16 @@ async function judgeOnce(stepContext: StepContext, state: StepState, n: string, 
       if ((await startPr(stepContext, state, n)) === "merged") return null
       continue
     }
-    const { events, needsBase } = await refuseMergeHold(stepContext, state, "merge")
+    const { events, needsBase, carriedBase } = await refuseMergeHold(stepContext, state, "merge")
     if (needsBase.length > 0) {
       if (judged >= REJUDGE_LIMIT) holdWith(state, needsBase)
       log(`${n} 판정한 뒤 기준 브랜치가 PR 과 같은 파일을 바꿨다. 기준 브랜치를 합치고 다시 판정한다`)
       continue
     }
     // 마지막 대조와 여기 사이의 조회 동안에도 base 가 움직일 수 있어 머지 바로 앞에서 다시 본다
-    if (state.p.judgedBase && remoteBase(stepContext, state) !== state.p.judgedBase) {
+    const { judgedBase } = state.p
+    const currentBase = judgedBase || carriedBase ? remoteBase(stepContext, state) : null
+    if ((judgedBase && currentBase !== judgedBase) || (carriedBase && currentBase !== carriedBase)) {
       if (judged >= REJUDGE_LIMIT) stop(`${n} 다시 판정을 ${REJUDGE_LIMIT}번 했는데도 base(${state.p.base}) 가 계속 움직인다`)
       log(`${n} 머지 직전에 base(${state.p.base}) 가 움직였다. 새로 들어온 변경으로 다시 판정한다`)
       continue

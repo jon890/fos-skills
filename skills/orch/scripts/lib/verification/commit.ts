@@ -17,7 +17,7 @@
 // 막던 파일은 4번과 5번에 걸린 파일을 합친 것이다. 아래를 모두 만족하면 이어 쓴다. CI 와 라벨은 core/merge-readiness.ts 의 verification 조건이 본다.
 //   PR 이 고친 파일이 다시 검증할 경로에 없다
 //   M..V 와 B..R(머지될 결과)이 바꾼 경로가 같고, 막던 파일마다 더하고 뺀 줄이 같다
-//   막던 파일의 내용이 H 와 R 에서 같다. 다르면 겹친 변경이 H 의 CI 에 들지 않아 기준 브랜치를 먼저 합쳐야 한다(needsBase)
+//   막던 파일의 내용이 H 와 R 에서 같다. 다르면 기준 브랜치를 먼저 합친다. without_base_merge 를 켜면 현재 HEAD 의 CI 를 본다
 
 import type { VerificationCarryOver } from "../../core/config-keys.ts"
 import { readKeys } from "../../core/config-zone.ts"
@@ -109,7 +109,7 @@ const listed = (files: string[]): string => `${files.slice(0, 3).join(", ")}${fi
 
 function judge(target: CommitTarget, fetchCommit: (sha: string) => void): string | CarriedCommit | null {
   const { repo, head, base, verified, carry } = target
-  const ref = `refs/remotes/origin/${base}`
+  const baseRef = `refs/remotes/origin/${base}`
   const known = () => git(repo, ["cat-file", "-e", `${verified}^{commit}`]).code === 0
   if (!known()) fetchCommit(verified)
   const lost = "검증한 커밋이 지금 PR 이력에 없다"
@@ -118,6 +118,8 @@ function judge(target: CommitTarget, fetchCommit: (sha: string) => void): string
   if (ancestor.code === 1) return lost
   if (ancestor.code !== 0) throw new GitFailed(`git merge-base 실패: ${oneLine(ancestor.stderr) || `종료 코드 ${ancestor.code}`}`)
 
+  // 기준 브랜치를 합치지 않을 때는 비교에 쓴 커밋을 고정하고, 큐가 머지 직전에 지금 기준 브랜치와 대조한다.
+  const ref = carry?.withoutBaseMerge ? read(repo, "rev-parse", "--verify", `${baseRef}^{commit}`).trim() : baseRef
   const bases = lines(read(repo, "merge-base", "--all", verified, ref))
   if (bases.length !== 1) throw new GitFailed(`검증한 커밋과 ${base} 의 공통 조상이 ${bases.length}개다`)
   const document = documentCheck(repo, [...new Set([bases[0], verified, head, ref])])
@@ -142,7 +144,8 @@ function judge(target: CommitTarget, fetchCommit: (sha: string) => void): string
   if (mergedPaths.size > 0) overlap = shared.filter((file) => !document(file, mergedPaths))
   const code = (files: string[]): string[] => files.filter((file) => !document(file, mergedPaths) && !removed.has(file))
   const own = new Set(code(changed(repo, bases[0], verified)))
-  const landed = new Set(code(changed(repo, ref, tree)))
+  const mergedChanges = changed(repo, ref, tree)
+  const landed = new Set(code(mergedChanges))
   const mixed = [...landed].filter((file) => unverified.has(file))
   // 결과가 B 와 같고 V 와 다른 PR 파일. base 에 먼저 들어온 변경을 합친 뒤 base 가 되돌리면 4번에도 mixed 에도 나오지 않는다
   const vanished = [...own].filter((file) => unverified.has(file) && !landed.has(file))
@@ -154,7 +157,9 @@ function judge(target: CommitTarget, fetchCommit: (sha: string) => void): string
   if (!carry) return again()
 
   const refuse = (why: string, files: string[]): string => again(`앞 통과를 이어 쓰지 못한다. ${why}: ${listed(files)}. `)
-  const guarded = [...mine].filter((file) => carry.paths.some((path) => path.test(file)))
+  // 기준 브랜치를 합치지 않을 때는 병합이 옮긴 경로도 확인한다.
+  const pathsToGuard = carry.withoutBaseMerge ? new Set([...mine, ...mergedChanges]) : mine
+  const guarded = [...pathsToGuard].filter((file) => carry.paths.some((path) => path.test(file)))
   if (guarded.length > 0) return refuse("다시 검증하도록 정한 경로를 고쳤다", guarded)
   const blocked = [...new Set([...overlap, ...mixed])]
   const moved = [...own].filter((file) => !landed.has(file)).concat([...landed].filter((file) => !own.has(file)))
@@ -162,7 +167,8 @@ function judge(target: CommitTarget, fetchCommit: (sha: string) => void): string
   const differs = blocked.filter((file) => own.has(file) && !sameChange(patchOf(repo, bases[0], verified, file), patchOf(repo, ref, tree, file)))
   if (differs.length > 0) return refuse("PR 이 더하고 뺀 줄이 검증한 때와 다르거나 글로 비교할 수 없다", differs)
   const unmerged = new Set(changed(repo, head, tree))
-  return { base, files: blocked, needsBase: blocked.some((file) => unmerged.has(file)) }
+  const needsBase = blocked.some((file) => unmerged.has(file))
+  return { base, files: blocked, needsBase, ...(needsBase && carry.withoutBaseMerge ? { withoutBase: ref } : {}) }
 }
 
 // 값이 null 이면 통과가 유효하고, 글이면 다시 검증해야 하는 이유, 객체면 설정에 따라 이어 쓰는 통과다. git 이 실패하면 ok: false 다

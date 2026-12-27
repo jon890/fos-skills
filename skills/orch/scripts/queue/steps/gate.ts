@@ -9,7 +9,7 @@ import { checkReadiness, defaultThreadsCmd } from "../../lib/pr/merge-readiness.
 import type { ConditionKind, PrTarget, ReadinessAsk, ReadOptions } from "../../lib/pr/merge-readiness.ts"
 import { renderShape } from "../../lib/github/port.ts"
 import { recordVerificationHold } from "../../lib/verification/holds.ts"
-import { carriedNote, onlyNeedsBase } from "../../core/merge-readiness.ts"
+import { carriedCommit, carriedNote, onlyNeedsBase } from "../../core/merge-readiness.ts"
 import type { VerificationEvent } from "../../core/verifications.schema.ts"
 import { withNext } from "../../lib/help/next.ts"
 import { stopping } from "../../lib/proc.ts"
@@ -185,14 +185,21 @@ export async function baseChanged(stepContext: StepContext, state: StepState): P
 // 큐 차례 시작(start)과 실제 머지 직전(merge)에 Draft, 독립 검증, 로컬 워크트리의 변경을 확인한다. events 는 판정에 쓴 검증 사건이다(기록이 없으면 null).
 // 머지 직전에 needsBase 의 이유가 있으면 앞 독립 검증을 이어 쓰기 전에 기준 브랜치를 합쳐야 한다. 부르는 쪽이 처음부터 다시 판정한다.
 // 차례 시작에서는 막지 않는다. 최신화 단계(steps/update.ts)가 합친다
-export async function refuseMergeHold(stepContext: StepContext, state: StepState, at: "start" | "merge"): Promise<{ events: VerificationEvent[] | null; needsBase: GateReason[] }> {
+export async function refuseMergeHold(
+  stepContext: StepContext,
+  state: StepState,
+  at: "start" | "merge",
+): Promise<{ events: VerificationEvent[] | null; needsBase: GateReason[]; carriedBase?: string }> {
   const readiness = await askReadiness(stepContext, state, { only: ["draft", "verification", "local"], mergesBase: at === "start" })
   state.p.localAck = readiness.notes.find((note) => note.startsWith("LOCAL-WORK-ACK ")) ?? null
   state.p.carried = readiness.notes.map(carriedNote).find((why) => why !== null) ?? null
-  const needsBase = onlyNeedsBase(readiness.reasons)
-  if (readiness.reasons.length > 0 && !needsBase) holdWith(state, readiness.reasons)
+  // 차례 시작에서 CI 가 아직 돌고 있으면 체크 대기 단계로 간다.
+  const reasons = at === "start" ? readiness.reasons.filter((reason) => reason.code !== "verification-ci") : readiness.reasons
+  const needsBase = onlyNeedsBase(reasons)
+  if (reasons.length > 0 && !needsBase) holdWith(state, reasons)
   const record = readiness.snapshot.facts.verification
-  return { events: record?.ok ? record.value : null, needsBase: needsBase ? readiness.reasons : [] }
+  const carriedBase = state.p.carried ? carriedCommit(readiness.snapshot.facts)?.withoutBase : undefined
+  return { events: record?.ok ? record.value : null, needsBase: needsBase ? reasons : [], carriedBase }
 }
 
 // 원격 브랜치에 base 를 합치기 바로 앞에서 로컬 변경을 다시 본다. 차례를 시작한 뒤 CI 를 기다리는 사이 worker 가 고치기 시작했으면

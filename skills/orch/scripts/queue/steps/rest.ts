@@ -322,7 +322,14 @@ export function restReads(state: StepState, wait: (seconds: number) => Promise<v
   const { n, ph } = state.p
   let pr: RestPr | null | undefined = seen.pr
   let rollup: CheckSnapshot | null = null
-  const current = () => (pr === undefined ? (pr = restPr(state, n)) : pr)
+  let labels: unknown = seen.pr?.labels
+  const current = () => {
+    if (pr !== undefined) return pr
+    const raw = get(state, `pulls/${n}`, { cache: false })
+    // parsePr 은 라벨이 빠진 응답에도 빈 배열을 채운다. 판정에는 실제로 읽은 목록만 쓴다.
+    labels = isObject(raw) ? raw.labels : undefined
+    return (pr = parsePr(raw, n))
+  }
   const again = () => (pr = restPr(state, n))
   const fact = <T>(pick: (pr: RestPr) => T | undefined) => {
     const found = current()
@@ -331,7 +338,7 @@ export function restReads(state: StepState, wait: (seconds: number) => Promise<v
   }
   return {
     known: {
-      labels: () => fact((one) => one.labels.flatMap((label) => (isObject(label) && typeof label.name === "string" ? [label.name] : []))),
+      labels: () => fact(() => (Array.isArray(labels) && labels.every((label) => isObject(label) && str(label.name)) ? labels.map((label) => str(label.name)) : undefined)),
       // 코드 줄 댓글이 하나도 없으면 리뷰 스레드도 없다. 하나라도 있으면 해결 여부가 REST 에 없어 GraphQL 로 센다
       threads: () => fact((one) => (countsThreads && one.reviewComments === 0 ? "0" : undefined)),
       // 계산 중이면 20초 간격으로 네 번까지 다시 읽는다. 그래도 모르면 UNKNOWN 이고 판정이 막는다

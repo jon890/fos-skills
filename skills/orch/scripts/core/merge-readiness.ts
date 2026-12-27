@@ -123,8 +123,8 @@ export function localWorkText(work: LocalWork): string {
 }
 
 // 기준 브랜치가 PR 과 같은 파일(files)을 바꿨지만 PR 의 변경이 검증한 때와 같아 이어 쓰는 통과.
-// needsBase 면 겹친 변경이 아직 HEAD 에 없다. 기준 브랜치를 합친 커밋의 CI 를 통과해야 이어 쓴다
-export type CarriedCommit = { base: string; files: string[]; needsBase: boolean }
+// needsBase 면 겹친 변경이 아직 HEAD 에 없다. withoutBase 가 있으면 그 기준 커밋을 대상으로 PR HEAD 의 CI 로 이어 쓸 수 있다
+export type CarriedCommit = { base: string; files: string[]; needsBase: boolean; withoutBase?: string }
 export type FactName = keyof Facts
 export type FactValues = { [K in FactName]?: Fact<Facts[K]> }
 export type ReadinessPr = { number: number; head: string; base: string; branch: string; draft: boolean; repository?: string }
@@ -463,13 +463,16 @@ export function ciPassed(snapshot: ReadinessSnapshot, policy: ReadinessPolicy): 
   return judgeChecks(rows, { allowNoChecks: policy.allowNoChecks, required, allowFail, skippedFails }).state === "passed"
 }
 
-// 이어 쓰는 통과를 막는 CI. 겹친 파일의 다른 줄이 주는 영향은 CI 만 확인하므로, 실패를 허용한 체크와 체크 없는 HEAD 를 인정하지 않는다.
-// 아직 돌거나 막는 실패가 있거나 필수 체크가 나타나지 않았으면 null 이다. 그 이유는 ci 조건이 낸다
-function carriedCi(ctx: Ctx, rows: Facts["checks"]): string | null {
+function carriedCiState(ctx: Ctx, rows: Facts["checks"]) {
   const quota = quotaChecks(ctx)
   const { required, skippedFails } = requiredOf(ctx)
   const allowFail = [...allowedFailures(ctx.policy.allowFail, required), ...quota]
-  if (judgeChecks(rows, { allowNoChecks: ctx.policy.allowNoChecks, required, allowFail, skippedFails }).state !== "passed") return null
+  return judgeChecks(rows, { allowNoChecks: ctx.policy.allowNoChecks, required, allowFail, skippedFails }).state
+}
+
+// CI 가 통과해도 이어 쓸 때는 실패를 허용한 체크와 CI 체크가 없는 HEAD 를 인정하지 않는다.
+function carriedCiProblem(ctx: Ctx, rows: Facts["checks"]): string | null {
+  const quota = quotaChecks(ctx)
   const { failed } = judgeChecks(rows, { allowNoChecks: true, required: [], allowFail: quota })
   if (failed.length > 0) return `실패를 허용한 체크가 실패했다(${failed.join(", ")})`
   const passed = rows.some((row) => (row.conclusion ?? row.state) === "SUCCESS" && !reviewCheckName(checkName(row) ?? "", ctx.policy.review?.checks ?? []))
@@ -576,7 +579,17 @@ export const CONDITIONS: readonly Condition[] = [
       const marked = (value(ctx, "labels") ?? []).filter((label) => ctx.policy.carryOver?.labels.includes(label.toLowerCase()))
       if (marked.length > 0) return again(`${why}. 다시 검증하도록 정한 라벨이 있어 앞 통과를 이어 쓰지 못한다: ${marked.join(", ")}${first}`)
       if (!checks?.ok) return hold("verification-lookup", `독립 검증을 이어 쓸지 정할 체크를 읽지 못했다: ${checks?.error ?? "값이 없다"}`)
-      const ci = carriedCi(ctx, checks.value)
+      const ciState = carriedCiState(ctx, checks.value)
+      const ci = ciState === "passed" ? carriedCiProblem(ctx, checks.value) : null
+      if (commit.value.withoutBase) {
+        if (ciState !== "passed") {
+          // 전체 판정은 ci 조건에서 이유를 낸다. 검증만 묻는 자리에서도 CI 를 통과하기 전에는 이어 쓰지 않는다.
+          const asksCi = !ctx.ask.skip?.includes("ci") && (!ctx.ask.only || ctx.ask.only.includes("ci"))
+          return asksCi ? {} : { reasons: [reason(this, "verification-ci", "독립 검증을 이어 쓰려면 PR HEAD 의 CI 가 통과해야 한다", "ci")] }
+        }
+        if (ci !== null) return again(`${why}. 앞 통과를 이어 쓰려면 PR HEAD 의 CI 가 통과해야 하는데 ${ci}${first}`)
+        return { notes: [`${CARRIED}: ${why}. PR HEAD 의 CI 가 통과했다. 기준 브랜치를 합친 커밋의 CI 는 확인하지 않았다`] }
+      }
       if (ci !== null) return again(`${why}. 앞 통과를 이어 쓰려면 기준 브랜치를 합친 커밋의 CI 가 통과해야 하는데 ${ci}${first}`)
       if (!commit.value.needsBase) return { notes: [`${CARRIED}: ${why}`] }
       const update = `${why}. 기준 브랜치를 합친 커밋의 CI 가 통과하면 앞 독립 검증을 이어 쓴다`
