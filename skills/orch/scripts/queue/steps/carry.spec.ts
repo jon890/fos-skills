@@ -1,7 +1,7 @@
 // 머지 큐가 앞 독립 검증을 이어 쓰는 길을 본다(queue.verification_carry_over, 스펙 verify-before-merge 의 DECISION23).
 // 이력은 git 메모리 가짜, GitHub 는 메모리 모델이 답한다. 줄 비교와 조건 표의 규칙은 lib/verification/commit.spec.ts 와 core/merge-readiness.spec.ts 가 본다.
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
 import type { TestContext } from "node:test"
@@ -504,7 +504,7 @@ describe("위험한 PR 에만 최신화를 요구하는 큐(--up-to-date-when ri
   // PR 1 은 독립 검증을 요청하지 않았다
   function unverified(t: TestContext, queue: Json = WITHOUT_BASE) {
     const w = world(t, queue)
-    verificationFile(w.repo, "feat").write((file) => rmSync(file))
+    putRecord(join(w.repo, ".orch"), "feat", [])
     w.behindAfterUpdate = 0
     return w
   }

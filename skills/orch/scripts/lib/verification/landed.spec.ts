@@ -4,9 +4,12 @@ import { existsSync, mkdirSync, realpathSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
 import type { TestContext } from "node:test"
+import { MemoryGit } from "../../../../../modules/testkit/git-memory.ts"
 import { tempDir } from "../../../../../modules/testkit/temp.ts"
 import { MemoryGitHub } from "../../../tests/fixtures/github-memory-model.ts"
 import { withGitHub } from "../github/port.ts"
+import { withRun } from "../proc.ts"
+import type { Runner } from "../proc.ts"
 import { landedCommit, notByBot } from "./landed.ts"
 
 const SHA = "a".repeat(40)
@@ -39,6 +42,12 @@ const row = (author: object | null = BOT, committer: object | null = author, sha
 function world(t: TestContext) {
   const repo = realpathSync(tempDir("landed-", t))
   mkdirSync(join(repo, ".orch"))
+  const git = new MemoryGit()
+  git.run(["init", "-q", "-b", "main", repo], { cwd: repo })
+  const runner: Runner = (argv, opts = {}) => {
+    assert.equal(argv[0], "git", "git 밖의 명령을 부르지 않는다")
+    return git.run(argv.slice(1), { cwd: opts.cwd, env: opts.env })
+  }
   const hub = new MemoryGitHub()
   const w = {
     set(pulls: unknown, commits: unknown): void {
@@ -48,7 +57,7 @@ function world(t: TestContext) {
       else hub.state.rest[COMMITS] = commits
     },
     calls: () => hub.calls.length,
-    ask: () => withGitHub(hub, () => landedCommit({ repo, host: "github.com", slug: "o/r", base: "main" }, SHA)),
+    ask: () => withRun(runner, () => withGitHub(hub, () => landedCommit({ repo, host: "github.com", slug: "o/r", base: "main" }, SHA))),
     // 정한 봇의 커밋이면 null, 아니면 이유
     verdict(): string | null {
       const got = w.ask()
