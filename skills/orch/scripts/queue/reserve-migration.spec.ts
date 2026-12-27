@@ -1684,4 +1684,149 @@ describe("ADR 예약", () => {
       [`free-${now}.md`, `landed-${was}.md`, `stuck-${was}.md`, `taken-${was}/PLAYBOOK.md`, `taken-${now}/other.md`].map((file) => `notes/${file}\n`).join(""),
     )
   })
+
+  test("--rename 은 옮긴 SQL 의 짝인 .sql.conf 를 함께 옮기고 다른 예약의 파일은 그대로 둔다", async () => {
+    checkoutAtHead("feat-a")
+    const [was, now] = ["20261206142823", "20261206142824"]
+    const [oldPath, newPath] = [`db/api/V${was}__add_index.sql`, `db/api/V${now}__add_index.sql`]
+    const otherSql = `db/billing/V${was}__billing.sql`
+    seed([{ ...entry("feat-a", `V${was}`, OLD), name: "add_index", path: oldPath }])
+    write(join(repo, oldPath), "select 1;\n")
+    write(join(repo, `${oldPath}.conf`), "executeInTransaction=false\n")
+    write(join(repo, otherSql), "select 2;\n")
+    write(join(repo, `${otherSql}.conf`), "other\n")
+    git(["add", "."])
+    git(["commit", "-q", "-m", "migration"])
+    github({ open: [openPr(7, "feat-b", `db/api/V${was}__b.sql`)] })
+    const done = await reserve(["--module", "api", "--name", "add_index", "--branch", "feat-a", "--again", "--rename"], { cwd: repo })
+    assert.equal(done.stderr, "", done.stdout)
+    assert.equal(ok(done), `RESERVED api V${now} ${newPath} new V${was}\nRENAMED ${oldPath} ${newPath}\nRENAMED ${oldPath}.conf ${newPath}.conf\n`)
+    assert.equal(readFileSync(join(repo, `${newPath}.conf`), "utf8"), "executeInTransaction=false\n")
+    assert.equal(existsSync(join(repo, `${oldPath}.conf`)), false)
+    assert.equal(readFileSync(join(repo, otherSql), "utf8"), "select 2;\n")
+    assert.equal(readFileSync(join(repo, `${otherSql}.conf`), "utf8"), "other\n")
+    assert.deepEqual(git(["ls-files", "--", "db"]).trim().split("\n").sort(), ["db/api/V2__a.sql", newPath, `${newPath}.conf`, otherSql, `${otherSql}.conf`].sort())
+  })
+
+  test("짧은 번호의 SQL 을 --rename 해도 짝인 .sql.conf 를 함께 옮기고 다른 예약의 파일은 그대로 둔다", async () => {
+    github()
+    checkoutAtHead("feat-a")
+    const [oldPath, newPath] = ["db/api/V3__add_index.sql", "db/api/V5__add_index.sql"]
+    assert.equal(ok(await reserve(["--module", "api", "--name", "add_index", "--branch", "feat-a"], { cwd: repo })), `RESERVED api V3 ${oldPath}\n`)
+    write(join(repo, oldPath), "select 1;\n")
+    write(join(repo, `${oldPath}.conf`), "executeInTransaction=false\n")
+    write(join(repo, "db/billing/V3__billing.sql"), "select 2;\n")
+    write(join(repo, "notes/step-3.md"), "# 3\n")
+    assert.equal(ok(await reserve(["--module", "api", "--name", "other", "--branch", "feat-c"], { cwd: repo })), "RESERVED api V4 db/api/V4__other.sql\n")
+    const done = await reserve(["--module", "api", "--name", "add_index", "--branch", "feat-a", "--again", "--rename"], { cwd: repo })
+    assert.equal(done.stderr, "")
+    assert.equal(ok(done), `RESERVED api V5 ${newPath} new V3\nRENAMED ${oldPath} ${newPath}\nRENAMED ${oldPath}.conf ${newPath}.conf\n`)
+    assert.equal(existsSync(join(repo, `${oldPath}.conf`)), false)
+    assert.equal(readFileSync(join(repo, `${newPath}.conf`), "utf8"), "executeInTransaction=false\n")
+    assert.equal(readFileSync(join(repo, "db/billing/V3__billing.sql"), "utf8"), "select 2;\n")
+    assert.equal(readFileSync(join(repo, "notes/step-3.md"), "utf8"), "# 3\n")
+  })
+
+  test("끝난 예약이 파일에 남아도 정리 뒤 하나면 --again --rename 은 남은 예약의 파일만 바꾼다", async () => {
+    checkoutAtHead("feat-a")
+    const mergedAt = "2026-06-01T00:00:00Z"
+    const oldPath = "db/api/V4__old.sql"
+    const livePath = "db/api/V6__keep.sql"
+    const newPath = "db/api/V6__add_index.sql"
+    seed([
+      { ...entry("feat-a", "V4", OLD), path: oldPath },
+      { ...entry("feat-a", "V6", "2026-07-01T00:00:00Z"), name: "keep", path: livePath },
+    ])
+    write(join(repo, oldPath), "-- V4\n")
+    write(join(repo, livePath), "-- V6\n")
+    git(["add", oldPath, livePath])
+    git(["commit", "-q", "-m", "migrations"])
+    github({ heads: { "feat-a": prs({ state: "MERGED", mergedAt, closedAt: mergedAt }) } })
+    const done = await reserve(["--module", "api", "--name", "add_index", "--branch", "feat-a", "--again", "--rename"], { cwd: repo })
+    assert.equal(done.status, 0, done.stdout + done.stderr)
+    assert.equal(ok(done), `PRUNED api V4 feat-a\nRESERVED api V6 ${newPath} same\nRENAMED ${livePath} ${newPath}\n`)
+    assert.equal(readFileSync(join(repo, oldPath), "utf8"), "-- V4\n")
+    assert.equal(existsSync(join(repo, livePath)), false)
+    assert.equal(readFileSync(join(repo, newPath), "utf8"), "-- V6\n")
+    assert.deepEqual(
+      reservations().map((r) => `${r.label} ${r.name}`),
+      ["V6 add_index"],
+    )
+  })
+
+  test("정리로 빠지는 예약이 하나뿐이면 --again --rename 은 그 파일을 새 경로로 바꾼다", async () => {
+    checkoutAtHead("feat-a")
+    const oldPath = "db/api/V4__old.sql"
+    const newPath = "db/api/V3__add_index.sql"
+    seed([{ ...entry("feat-a", "V4", OLD), path: oldPath }])
+    write(join(repo, oldPath), "-- V4\n")
+    git(["add", oldPath])
+    git(["commit", "-q", "-m", "migration"])
+    github({ heads: { "feat-a": prs({ state: "MERGED", mergedAt: "2026-06-01T00:00:00Z", closedAt: "2026-06-01T00:00:00Z" }) } })
+    const done = await reserve(["--module", "api", "--name", "add_index", "--branch", "feat-a", "--again", "--rename"], { cwd: repo })
+    assert.equal(ok(done), `PRUNED api V4 feat-a\nRESERVED api V3 ${newPath} new V4\nRENAMED ${oldPath} ${newPath}\n`)
+    assert.equal(readFileSync(join(repo, newPath), "utf8"), "-- V4\n")
+    assert.equal(existsSync(join(repo, oldPath)), false)
+  })
+
+  test("종류를 바꿔 --again --rename 하면 확장자가 달라 파일을 옮기지 않고 예약은 성공으로 끝난다", async () => {
+    checkoutAtHead("feat-a")
+    write(join(repo, ".orch", "config.json"), JSON.stringify({ migrations: { dirs: { api: "db/api" }, watch: { api: ["src/main/java/db/migration"] } } }))
+    github()
+    const oldPath = "db/api/V3__add_index.sql"
+    const newPath = "src/main/java/db/migration/V3__Backfill.java"
+    assert.equal(ok(await reserve(["--module", "api", "--name", "add_index", "--branch", "feat-a"], { cwd: repo })), `RESERVED api V3 ${oldPath}\n`)
+    write(join(repo, oldPath), "select 1;\n")
+    mkdirSync(join(repo, "src/main/java/db/migration"), { recursive: true })
+    const done = await reserve(["--module", "api", "--name", "Backfill", "--kind", "java", "--branch", "feat-a", "--again", "--rename"], { cwd: repo })
+    const out = ok(done)
+    assert.ok(out.startsWith(`RESERVED api V3 ${newPath} same\nRENAME-NONE 옛 경로와 새 경로의 확장자가 달라 옮기지 않는다: ${oldPath} ${newPath}`), out)
+    assert.equal(out.includes("RENAMED"), false)
+    assert.equal(readFileSync(join(repo, oldPath), "utf8"), "select 1;\n")
+    assert.equal(existsSync(join(repo, newPath)), false)
+    assert.deepEqual(
+      reservations().map((r) => r.path),
+      [newPath],
+    )
+  })
+
+  test("Java 폴더가 없어도 종류를 바꾼 --again --rename 은 LOOKUP-FAIL 없이 예약만 남긴다", async () => {
+    checkoutAtHead("feat-a")
+    write(join(repo, ".orch", "config.json"), JSON.stringify({ migrations: { dirs: { api: "db/api" }, watch: { api: ["src/main/java/db/migration"] } } }))
+    github()
+    const oldPath = "db/api/V3__add_index.sql"
+    const newPath = "src/main/java/db/migration/V3__Backfill.java"
+    assert.equal(ok(await reserve(["--module", "api", "--name", "add_index", "--branch", "feat-a"], { cwd: repo })), `RESERVED api V3 ${oldPath}\n`)
+    write(join(repo, oldPath), "select 1;\n")
+    const done = await reserve(["--module", "api", "--name", "Backfill", "--kind", "java", "--branch", "feat-a", "--again", "--rename"], { cwd: repo })
+    assert.equal(done.status, 0, done.stdout + done.stderr)
+    assert.equal(done.stdout.includes("LOOKUP-FAIL"), false, done.stdout)
+    const out = ok(done)
+    assert.ok(out.startsWith(`RESERVED api V3 ${newPath} same\nRENAME-NONE `), out)
+    assert.equal(readFileSync(join(repo, oldPath), "utf8"), "select 1;\n")
+    assert.equal(existsSync(join(repo, newPath)), false)
+    assert.deepEqual(
+      reservations().map((r) => r.path),
+      [newPath],
+    )
+  })
+
+  test("같은 확장자여도 이름 바꾸기가 실패하면 예약을 유지한 채 RENAME-NONE 과 종료 코드 0 이다", async () => {
+    checkoutAtHead("feat-a")
+    github()
+    const oldPath = "db/api/V3__add_index.sql"
+    assert.equal(ok(await reserve(["--module", "api", "--name", "add_index", "--branch", "feat-a"], { cwd: repo })), `RESERVED api V3 ${oldPath}\n`)
+    write(join(repo, oldPath), "select 1;\n")
+    write(join(repo, ".orch", "config.json"), JSON.stringify({ migrations: { dirs: { api: "db/missing" } } }))
+    const done = await reserve(["--module", "api", "--name", "add_index", "--branch", "feat-a", "--again", "--rename"], { cwd: repo })
+    assert.equal(done.status, 0, done.stdout + done.stderr)
+    assert.equal(done.stdout.includes("LOOKUP-FAIL"), false, done.stdout)
+    assert.ok(ok(done).startsWith("RESERVED api V1 db/missing/V1__add_index.sql new V3\nRENAME-NONE 이름을 바꾸지 못했다: ENOENT"), done.stdout)
+    assert.equal(readFileSync(join(repo, oldPath), "utf8"), "select 1;\n")
+    assert.equal(existsSync(join(repo, "db/missing/V1__add_index.sql")), false)
+    assert.deepEqual(
+      reservations().map((r) => r.path),
+      ["db/missing/V1__add_index.sql"],
+    )
+  })
 })
