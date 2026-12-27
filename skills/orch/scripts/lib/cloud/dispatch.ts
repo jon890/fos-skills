@@ -46,24 +46,11 @@ import { commonRefOf, readCommonDocument } from "../spec/common-document.ts"
 import { allLiveSpecPaths, liveSpecPaths, siblingSpecs } from "../spec/spec.ts"
 import { readSpecFrontmatter, type SpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import { boardItemOf, boardMoved, cloudBoardItem, cloudIssue, linkCloudIssue, madeItem, noteWaitBoard, takenItem } from "./board.ts"
-import {
-  cloudEnabled,
-  cloudSpecProblems,
-  cloudTarget,
-  cloudVerdict,
-  featureDocs,
-  MAC_FIX,
-  noteActive,
-  prBaseOf,
-  roomLeft,
-  withCloudLock,
-  type CloudAccount,
-  type FeatureDocs,
-  type Verdict,
-} from "./gate.ts"
+import { cloudSpecProblems, cloudTarget, cloudVerdict, featureDocs, MAC_FIX, noteActive, prBaseOf, roomLeft, withCloudLock, type CloudAccount, type FeatureDocs, type Verdict } from "./gate.ts"
 import { macWork, remoteWork, type MacWork } from "./mac-work.ts"
 import { cloudPrompt } from "./prompt.ts"
-import { cloudRecords, editCloudRecords, ENABLE_FIX, failCloud, freshId, newCloudRecord, runCloud, sessionRefusal, updateCloudRecord, updateStarting, type CloudRecord } from "./records.ts"
+import { cloudOff, cloudRecords, editCloudRecords, failCloud, freshId, newCloudRecord, runCloud, sessionRefusal, updateCloudRecord, updateStarting, type CloudRecord } from "./records.ts"
+import { workPlace } from "./work-place.ts"
 import { refreshClone, startCloudSession, type CloudStart, type StartInput } from "./start.ts"
 
 type Say = (line: string) => void
@@ -217,7 +204,9 @@ async function ready(repo: string, row: LaunchWait, now: number, log: Say, readL
     return no(`지시서를 읽지 못했다: ${(error as Error).message}`)
   }
   const spec = readSpecFrontmatter(text)
-  if (spec.format !== "frontmatter" || !spec.meta.cloud) return no("지시서에 cloud 표시가 없거나 형식이 틀렸다")
+  const place = spec.format === "frontmatter" && !spec.meta.cloud ? workPlace(repo, spec, now) : null
+  if (place && !place.cloud) return no(place.reason)
+  if (spec.format !== "frontmatter" || !(spec.meta.cloud || place)) return no("지시서에 cloud 표시가 없거나 형식이 틀렸다")
   const { meta } = spec
   if (boardMoved(row.waitBoard, meta)) return no("기다리는 사이 지시서의 board 를 고쳤다. 다음 확인에서 보드를 맞춘다")
   const hold = heldBy(repo, row, meta) ?? nameTaken(repo, row, meta)
@@ -458,11 +447,13 @@ export async function startCloudWaits(repo: string, held: string, given: CloudDe
   const waits = launchWaits(repo)
   let rows = waits.filter(marked)
   if (rows.length === 0 && !waits.some((row) => row.cloudOnly)) return
-  if (!cloudEnabled(repo)) {
-    const reason = "이 저장소의 cloud.enabled 가 꺼져 있다"
-    await editLaunchWaits(repo, (all) => {
-      for (const row of all) if (row.cloudOnly && !row.outcome && !row.held) giveUp(row, `거부: 클라우드에서만 시작하는 작업인데 ${reason}. ${ENABLE_FIX}`)
-    })
+  const off = cloudOff(repo)
+  if (off) {
+    const { reason, fix } = off
+    if (fix)
+      await editLaunchWaits(repo, (all) => {
+        for (const row of all) if (row.cloudOnly && !row.outcome && !row.held) giveUp(row, `거부: 클라우드에서만 시작하는 작업인데 ${reason}. ${fix}`)
+      })
     return releaseCloudFirst(repo, reason)
   }
   // 등록할 때 보드에 쓰지 못했거나 이 기능이 생기기 전부터 기다리던 항목이다

@@ -1,0 +1,132 @@
+// 출근한 동안 지시서를 어디서 시작할지의 판정과, 회사 저장소가 어떤 표시로도 클라우드로 가지 않는지를 본다. 대기 목록에서의 동작은 loop/steps/launch-queue-work.spec.ts 가 본다.
+import assert from "node:assert/strict"
+import { readFileSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { afterEach, beforeEach } from "node:test"
+import { CLOUD_ACCOUNT } from "../../../tests/fixtures/cloud-accounts.ts"
+import { cloudSpec, cloudWorld, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
+import { test } from "../../../tests/helpers/lock-test.ts"
+import { main as configCommand } from "../../config/orch-config.ts"
+import { changeWorkMode } from "../machine/work-mode.ts"
+import type { RunResult } from "../proc.ts"
+import { readSpecFrontmatter, specMeta, verificationChoiceNotice } from "../spec/spec-frontmatter.ts"
+import { cloudEnabled, cloudOnlyProblem, cloudRepo, cloudVerdict, codexEnabled, codexVerdict } from "./gate.ts"
+import { cloudOff, cloudRefusal } from "./records.ts"
+import { workPlace } from "./work-place.ts"
+
+const HOUR = 3_600_000
+const answer = (stdout = "", code = 0): RunResult => ({ code, stdout, stderr: "", timedOut: false })
+
+let world: CloudWorld
+let remotes: Record<string, string> | null
+
+beforeEach(() => {
+  world = cloudWorld()
+  remotes = { origin: "git@github.com:octo/app.git" }
+  world.extra = (argv) => {
+    if (argv.includes("get-url")) return answer(`${remotes?.[argv.at(-1)!]}\n`)
+    if (argv.includes("remote")) return remotes === null ? answer("", 128) : answer(Object.keys(remotes).join("\n"))
+    return argv.includes("symbolic-ref") ? answer("origin/main\n") : null
+  }
+  machine()
+})
+afterEach(() => world.close())
+
+const machine = (work: unknown = { hosts: ["git.example.com"] }) =>
+  world.machine({ cloud: { account: CLOUD_ACCOUNT, codex: { repos: { "octo/app": { env: "env_1", account: "system-default" } } } }, work })
+
+const turnOn = () => changeWorkMode(() => ({ mode: { at: world.now, until: world.now + HOUR, repo: world.repo }, result: null }))
+const company = () => void (remotes = { origin: "https://github.com/octo/app.git", upstream: "https://git.example.com/team/app.git" })
+
+const place = (lines: string[] = [], body = "") => {
+  const file = cloudSpec(world.repo, "a", { lines, body })
+  return world.run(() => workPlace(world.repo, readSpecFrontmatter(readFileSync(file, "utf8")), world.now))
+}
+
+const reasonOf = (found: ReturnType<typeof place>) => (found && !found.cloud ? found.reason : JSON.stringify(found))
+
+test("켜져 있는 동안 cloud 칸이 없는 지시서는 클라우드다. 켜지 않았거나 시각이 지났거나 목록이 비면 판정하지 않는다", () => {
+  assert.equal(place(), null, "켜지 않았다")
+  turnOn()
+  const found = place()
+  assert.deepEqual(found && found.cloud && [found.at, found.auto], [world.now, true])
+  machine({})
+  assert.equal(place(), null, "회사 저장소를 알 수 없다")
+  machine()
+  world.now += HOUR
+  assert.equal(place(), null, "꺼질 시각이 지났다")
+})
+
+test("맥에서만 되는 일과, 맡길 수 없는 지시서는 막지 않고 이유와 함께 맥으로 보낸다", () => {
+  turnOn()
+  assert.match(reasonOf(place(["cloud: false"])), /cloud: false/)
+  assert.match(reasonOf(place(["permissions: [ push ]"])), /pr-create 가 없다/)
+  assert.match(reasonOf(place(["reserve: { requests: [ { kind: adr, module: docs, name: new-rule } ] }"])), /번호 예약/)
+  assert.match(reasonOf(place([], "- `~/.config/app.json` 을 읽어 비교한다.\n")), /본문의 ~\/\.config\/app\.json 는 클라우드 세션에 없는 경로다/)
+  assert.match(reasonOf(place([], "- PR 을 둘로 나눈다.\n")), /PR 여럿/)
+  assert.equal(place([], "- 브라우저에서 보이는 글을 고친다. 로컬 DB 이름을 문서에 적는다.\n")?.cloud, true, "낱말로 짐작하지 않는다")
+  const explicit = place(["cloud: true"])
+  assert.deepEqual(explicit && explicit.cloud && explicit.auto, false)
+})
+
+test("클라우드를 켜지 않은 저장소, Codex 클라우드를 켜지 않은 저장소의 Codex 지시서는 맥이다", () => {
+  turnOn()
+  const codex = "worker: { agent: codex, model: gpt-5.5, effort: medium, row: small-fix, reason: 작은 변경 }"
+  assert.match(reasonOf(place([codex])), /cloud\.codex\.enabled/)
+  world.config({ cloud: { enabled: true, codex: { enabled: true } } })
+  assert.equal(place([codex])?.cloud, true)
+  world.config({})
+  assert.match(reasonOf(place()), /cloud\.enabled 가 꺼져/)
+})
+
+test("회사 저장소는 클라우드 설정이 켜져 있고 지시서에 어떤 표시가 있어도 클라우드로 가지 않는다", async () => {
+  world.config({ cloud: { enabled: true, codex: { enabled: true } } })
+  company()
+  // 출근 모드를 켜기 전과 켠 뒤가 같다
+  for (const on of [false, true]) {
+    if (on) turnOn()
+    const [free, only] = [cloudSpec(world.repo, "t"), cloudSpec(world.repo, "o", { lines: ["cloud: only"] })]
+    world.run(() => {
+      const barred = /회사 저장소라 클라우드로 보내지 않는다/
+      assert.deepEqual([cloudEnabled(world.repo), codexEnabled(world.repo)], [false, false])
+      for (const verdict of [cloudRepo(world.repo), cloudVerdict(world.repo, "claude-opus-5-6", world.now), codexVerdict(world.repo, "gpt-5.5", world.now), { ok: false, ...cloudOff(world.repo) }])
+        assert.match(!verdict.ok ? String(verdict.reason) : "막지 않았다", barred)
+      assert.equal(cloudRefusal(world.repo, free), null, "cloud: true 는 거절하지 않고 맥에서 띄운다")
+      assert.match(cloudRefusal(world.repo, only) ?? "", /cloud: only.*회사 저장소라.*`cloud` 줄을 지운다/)
+      assert.match(cloudOnlyProblem(world.repo, specMeta(only)!) ?? "", barred)
+    })
+  }
+  for (const lines of [[], ["cloud: true"], ["cloud: only"]]) assert.match(reasonOf(place(lines)), /회사 저장소라/, String(lines))
+  assert.equal(world.github.calls.length, 0, "GitHub 에 묻기 전에 막는다")
+})
+
+test("원격이나 머신 설정을 읽지 못하면 회사 저장소일 수 있어 보내지 않는다. 목록이 비어 있으면 지금과 같다", () => {
+  remotes = null
+  assert.match(world.run(() => cloudOff(world.repo))?.reason ?? "", /원격을 읽지 못해/)
+  machine({ hosts: "git.example.com" })
+  assert.match(world.run(() => cloudOff(world.repo))?.reason ?? "", /머신 설정/)
+  machine({})
+  assert.equal(
+    world.run(() => cloudOff(world.repo)),
+    null,
+  )
+})
+
+test("회사 저장소에서는 저장소 설정의 cloud.enabled 를 켜지 못한다", async (t) => {
+  company()
+  world.config({})
+  const errors: string[] = []
+  t.mock.method(process.stderr, "write", (text: string) => (errors.push(text), true))
+  t.mock.method(console, "error", (text: string) => void errors.push(text))
+  assert.notEqual(await world.run(async () => configCommand(["set", "cloud.enabled", "true", "--json", "--repo", world.repo])), 0)
+  assert.match(errors.join(""), /켜지 않았다.*회사 저장소라/)
+  assert.equal(readFileSync(join(world.repo, ".orch/config.json"), "utf8"), "{}")
+})
+
+test("cloud: false 는 지시서 형식에 맞고, 검증을 고르지 않았다는 경고를 내지 않는다", () => {
+  const file = cloudSpec(world.repo, "f", { lines: ["cloud: false"] })
+  assert.equal(specMeta(file)?.cloud, false)
+  assert.equal(verificationChoiceNotice(specMeta(file)!), null)
+  writeFileSync(file, readFileSync(file, "utf8").replace("cloud: false", "cloud: never"))
+  assert.equal(readSpecFrontmatter(readFileSync(file, "utf8")).format, "invalid")
+})

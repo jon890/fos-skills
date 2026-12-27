@@ -8,6 +8,8 @@ export const STORED = {
 }
 
 export type WorkerStart = {
+  // 띄우는 저장소의 주 checkout. 출근한 동안 개인 저장소의 자리를 세는 데 쓴다. 옛 기록에는 없다
+  repo?: string
   // 띄우는 프로세스. dispatch 를 모른 채 띄우기가 끝나면 0 으로 바꿔 시한만 보게 한다
   pid: number
   // 그 프로세스의 신원(lib/process.ts 의 identity). pid 를 물려받은 다른 프로세스를 가린다

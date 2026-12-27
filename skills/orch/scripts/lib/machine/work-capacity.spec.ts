@@ -1,0 +1,167 @@
+// 출근한 동안 개인 저장소 worker 의 상한과 회사 저장소의 차례를 reserveWorker 로 본다. Orca 목록, git, 시각은 가짜다.
+import assert from "node:assert/strict"
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { afterEach, beforeEach } from "node:test"
+import { test } from "../../../tests/helpers/lock-test.ts"
+import { fakePs } from "../../../tests/helpers/fake-ps.ts"
+import { linkedWorktree, repoGit } from "../../../tests/helpers/repo-git.ts"
+import type { WorkerRow } from "../cleanup/ownership.ts"
+import { admitLaunch, editLaunchWaits, nextLaunchWait, type LaunchWait } from "../launch/launch-queue.ts"
+import { withRun, type RunResult } from "../proc.ts"
+import { publishWaiting } from "./launch-turn.ts"
+import { reserveWorker } from "./machine-capacity.ts"
+import { changeWorkMode } from "./work-mode.ts"
+
+const HOUR = 3_600_000
+const answer = (stdout: string, code = 0): RunResult => ({ code, stdout, stderr: "", timedOut: false })
+
+let root: string
+let saved: NodeJS.ProcessEnv
+let now: number
+let personal: string
+let company: string
+
+beforeEach(() => {
+  saved = { ...process.env }
+  root = realpathSync(mkdtempSync(join(tmpdir(), "work-capacity-")))
+  process.env.ORCH_MACHINE_DIR = join(root, "machine")
+  process.env.ORCH_MACHINE_CONFIG = join(root, "machine.json")
+  process.env.ORCH_CAPACITY_FORCE = "open"
+  process.env.GIT_CEILING_DIRECTORIES = root
+  delete process.env.ORCH_DIR
+  delete process.env.ORCH_LAUNCH_WAIT_ID
+  now = Date.now()
+  ;[personal, company] = ["personal", "company"].map((name) => {
+    const dir = join(root, name)
+    mkdirSync(join(dir, ".git"), { recursive: true })
+    return dir
+  })
+  machine()
+})
+
+afterEach(() => {
+  for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key]
+  Object.assign(process.env, saved)
+  rmSync(root, { recursive: true, force: true })
+})
+
+// 증원 간격은 다른 테스트가 본다. 여기서는 1초로 줄이고 부를 때마다 시각을 옮긴다
+const machine = (work: object = {}, workerMax = 10) =>
+  writeFileSync(join(root, "machine.json"), JSON.stringify({ capacity: { worker_max: workerMax, grow_interval_sec: 1 }, work: { hosts: ["git.example.com"], ...work } }))
+
+const turnOn = () => changeWorkMode(() => ({ mode: { at: now, until: now + HOUR, repo: personal }, result: null }))
+
+const git = <T>(action: () => T): T =>
+  withRun(
+    fakePs((argv, opts) => {
+      if (argv.includes("get-url")) return answer(`${argv.includes(company) ? "https://git.example.com/team/app.git" : "https://github.com/octo/app.git"}\n`)
+      if (argv.includes("remote")) return answer("origin\n")
+      return repoGit(() => answer("", 1))(argv, opts)
+    }),
+    action,
+  )
+
+let made = 0
+
+// 그 저장소의 워크트리에서 도는 worker
+function worker(repo: string): WorkerRow {
+  const id = `w${++made}`
+  const worktree = join(root, "worktrees", id)
+  linkedWorktree(repo, worktree)
+  return { dispatchId: id, agentTerminalHandle: `term_${id}`, workspace: `repo::${worktree}`, projection: { liveness: { verdict: "live" } } } as unknown as WorkerRow
+}
+
+const reserve = (repo: string, rows: WorkerRow[], extra: Parameters<typeof reserveWorker>[0] = {}) =>
+  git(() => reserveWorker({ now: () => (now += 2000), workers: async () => rows, turn: { repo, registeredAt: now }, ...extra }))
+
+const why = (result: Awaited<ReturnType<typeof reserveWorker>>) => ("reason" in result ? `${result.cause} ${result.reason}` : "띄움")
+
+test("개인 저장소 worker 가 3개면 개인 요청은 기다리고, 회사 요청은 맥 전체 상한까지 뜬다", async () => {
+  turnOn()
+  const busy = [worker(personal), worker(personal), worker(personal)]
+  assert.match(why(await reserve(personal, busy)), /^max 출근한 동안 맥의 개인 저장소 worker 상한 3\/3/)
+  assert.equal(why(await reserve(company, busy)), "띄움")
+  // 앞의 띄움이 잡은 예약까지 더하면 10개다
+  const others = Array.from({ length: 6 }, () => worker(company))
+  assert.match(why(await reserve(company, [...busy, ...others])), /^max 맥 전체 worker 상한 10\/10/)
+})
+
+test("회사 worker 는 개인 자리에 세지 않고, 상한은 설정으로 바꾼다", async () => {
+  turnOn()
+  const rows = [worker(company), worker(company), worker(company), worker(personal)]
+  assert.equal(why(await reserve(personal, rows)), "띄움")
+  rmSync(join(root, "machine", "worker-launch"), { recursive: true })
+  machine({ personal_max: 1 })
+  assert.match(why(await reserve(personal, rows)), /상한 1\/1/)
+})
+
+test("상한보다 많이 돌고 있어도 끊지 않고 새로 띄우지만 않는다. 도는 worker 의 자리를 이어 쓰는 띄우기는 막지 않는다", async () => {
+  turnOn()
+  const rows = Array.from({ length: 5 }, () => worker(personal))
+  assert.match(why(await reserve(personal, rows)), /상한 5\/3/)
+  assert.equal(why(await reserve(personal, rows, { reuseTerminal: String(rows[0].agentTerminalHandle) })), "띄움")
+  assert.equal(why(await reserve(personal, rows, { replaceTerminal: String(rows[0].agentTerminalHandle), terminals: () => new Map() })), "띄움")
+})
+
+test("아직 Orca 목록에 없는 시작 예약도 저장소대로 센다", async () => {
+  turnOn()
+  machine({ personal_max: 1 })
+  assert.equal(why(await reserve(company, [])), "띄움")
+  assert.equal(why(await reserve(personal, [])), "띄움", "회사 예약은 개인 자리에 세지 않는다")
+  assert.match(why(await reserve(personal, [])), /상한 1\/1/)
+  assert.equal(why(await reserve(company, [])), "띄움")
+})
+
+test("앞에서 기다리는 개인 작업은 회사 요청을 막지 않고, 회사 요청은 뒤의 개인 요청보다 먼저다", async () => {
+  turnOn()
+  const waiting = (repo: string, id: string) =>
+    git(() => publishWaiting(repo, { id, registeredAt: now - 60_000, lastTry: { at: now, reason: "출근한 동안 맥의 개인 저장소 worker 상한 3/3", cause: "max" } }, now))
+  waiting(personal, "p1")
+  assert.equal(why(await reserve(company, [])), "띄움")
+  const other = join(root, "other")
+  mkdirSync(join(other, ".git"), { recursive: true })
+  assert.match(why(await reserve(other, [])), /^turn .* p1\(/, "개인 저장소끼리는 지금처럼 등록 순서다")
+  git(() => publishWaiting(personal, null))
+  waiting(company, "c1")
+  assert.match(why(await reserve(personal, [])), /^turn .* c1\(/)
+})
+
+test("켜지 않았거나, 꺼질 시각이 지났거나, 목록이 비었으면 개인 저장소도 맥 전체 상한만 본다", async () => {
+  const rows = Array.from({ length: 5 }, () => worker(personal))
+  const free = async (label: string) => {
+    rmSync(join(root, "machine", "worker-launch"), { recursive: true, force: true })
+    assert.equal(why(await reserve(personal, rows)), "띄움", label)
+    git(() => publishWaiting(personal, { id: "p1", registeredAt: now - 60_000, lastTry: { at: now, reason: "상한", cause: "max" } }, now))
+    assert.match(why(await reserve(company, rows)), /^turn /, `${label}: 차례는 등록 순서다`)
+  }
+  await free("켜지 않았다")
+  changeWorkMode(() => ({ mode: { at: now - HOUR, until: now - 1, repo: personal }, result: null }))
+  await free("시각이 지났다")
+  turnOn()
+  machine({ hosts: [] })
+  await free("목록이 비었다")
+})
+
+test("ORCH_DIR 로 여러 저장소가 한 대기 목록을 쓸 때도 앞의 개인 요청이 뒤의 회사 요청을 막지 않는다", async () => {
+  process.env.ORCH_DIR = join(root, "shared")
+  mkdirSync(process.env.ORCH_DIR)
+  const row = (id: string, repo: string, registeredAt: number) =>
+    ({ id, registeredAt, notifiedAt: null, command: "launch", spec: join(repo, `${id}.md`), args: ["--repo", repo, "--spec", `${id}.md`], cwd: personal }) as LaunchWait
+  const rows = [row("p1", personal, now - 3), row("c1", company, now - 2)]
+  assert.equal(git(() => nextLaunchWait(rows, now))?.id, "p1", "켜기 전에는 등록 순서다")
+  turnOn()
+  assert.equal(git(() => nextLaunchWait(rows, now))?.id, "c1")
+  await git(() => editLaunchWaits(personal, (all) => void all.push(rows[0])))
+  const request = { command: "launch" as const, spec: join(company, "c2.md"), args: ["--repo", company, "--spec", "c2.md"], cwd: personal }
+  const admitted = await git(() => admitLaunch(company, request, async () => ({ lease: null })))
+  assert.ok(!("id" in admitted), "새 회사 요청은 기다리는 개인 요청 뒤에 서지 않는다")
+})
+
+test("시작 예약에 저장소를 적는다", async () => {
+  await reserve(personal, [])
+  const dir = join(root, "machine", "worker-launch")
+  const [name] = readdirSync(dir).filter((file) => file.startsWith("start-"))
+  assert.equal(JSON.parse(readFileSync(join(dir, name), "utf8")).repo, personal)
+})

@@ -1,0 +1,163 @@
+// 이미 기다리던 항목이 시작할 때의 출근 모드를 따르는지 상주 루프의 대기열 단계로 본다. 세션 시작과 다시 띄우기는 가짜 함수로 답한다.
+import assert from "node:assert/strict"
+import { mkdirSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { afterEach, beforeEach } from "node:test"
+import { accountList, CLOUD_ACCOUNT } from "../../../tests/fixtures/cloud-accounts.ts"
+import { cloudSpec, cloudWorld, waitRow, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
+import { test } from "../../../tests/helpers/lock-test.ts"
+import { cloudRecords } from "../../lib/cloud/records.ts"
+import { cloudClone } from "../../lib/cloud/start.ts"
+import { editLaunchWaits, launchWaits, queueCloudFirst, REPLAY_ID, type LaunchWait } from "../../lib/launch/launch-queue.ts"
+import { changeWorkMode } from "../../lib/machine/work-mode.ts"
+import type { RunResult } from "../../lib/proc.ts"
+import { ownMark } from "../../lib/spec/common-document.ts"
+import { retryLaunchWaits } from "./launch-queue.ts"
+
+const HOUR = 3_600_000
+const answer = (stdout = "", code = 0): RunResult => ({ code, stdout, stderr: "", timedOut: false })
+const issue = { key: null, issue: null }
+
+let world: CloudWorld
+let remote: string
+let started: string[]
+let replayed: string[]
+
+beforeEach(() => {
+  world = cloudWorld()
+  process.env.ORCH_CAPACITY_FORCE = "memory"
+  remote = "git@github.com:octo/app.git"
+  started = []
+  replayed = []
+  writeFileSync(join(world.repo, "spec-common.md"), `${ownMark()}\n\n# 공통\n\n- 작업 규칙을 지킨다.\n`)
+  const clone = cloudClone("octo/app")
+  mkdirSync(join(clone, ".git"), { recursive: true })
+  world.extra = (argv, opts) => {
+    if (argv.includes("ls-files")) return answer("src/a/x.ts\0")
+    if (argv.includes("remote")) return answer(argv.includes("get-url") ? `${remote}\n` : "origin\n")
+    if (argv[0] === "git" && (argv.includes(clone) || opts.cwd === clone)) return answer()
+    return null
+  }
+  world.machine({ cloud: { account: CLOUD_ACCOUNT }, work: { hosts: ["git.example.com"] } })
+})
+afterEach(() => world.close())
+
+const turnOn = (at = world.now) => changeWorkMode(() => ({ mode: { at, until: at + HOUR, repo: world.repo }, result: null }))
+const turnOff = () => changeWorkMode(() => ({ mode: null, result: null }))
+const queue = (...rows: LaunchWait[]) => editLaunchWaits(world.repo, (all) => void all.push(...rows))
+
+const plain = (name: string, extra: Partial<LaunchWait> = {}, lines: string[] = []) =>
+  waitRow(name, world.repo, { spec: cloudSpec(world.repo, name, { lines }), args: ["--spec", `${name}.md`, "--name", name], ...extra })
+
+const tick = (cloud: false | object = {}) =>
+  world.run(() =>
+    retryLaunchWaits(world.repo, "run_a", {
+      now: () => world.now,
+      sleep: async () => {},
+      coordinator: () => "term",
+      notify: () => ({ ok: true, id: "sent" }),
+      // 띄우기가 이슈와 맡음을 확인한 뒤 클라우드의 차례를 얻는 것을 흉내 낸다
+      replay: async (row) => {
+        replayed.push(row.id)
+        process.env[REPLAY_ID] = row.id
+        const queued = await queueCloudFirst(world.repo, { command: "launch", spec: row.spec, args: row.args, cwd: row.cwd, cloud: issue, workAt: row.workAt })
+        return answer(`LAUNCH-QUEUED ${queued?.id ?? row.id} 클라우드에서 먼저 시작한다`)
+      },
+      cloud: cloud === false ? false : { start: async (input: { id: string }) => (started.push(input.id), { kind: "started", url: "https://claude.ai/code/session_fake01" }), ...cloud },
+    }),
+  )
+
+const flags = () => launchWaits(world.repo).map(({ id, cloud, cloudPending, cloudFirst, cloudBlocked }) => [id, Boolean(cloud), cloudPending ?? false, cloudFirst ?? false, cloudBlocked ?? null])
+
+test("켜지 않았으면 표시 없는 항목은 그대로 맥의 차례를 기다린다", async () => {
+  await queue(plain("a"))
+  const before = launchWaits(world.repo)
+  await tick()
+  assert.deepEqual([started, replayed], [[], []])
+  assert.deepEqual(
+    launchWaits(world.repo).map(({ lastTry: _try, ...row }) => row),
+    before,
+  )
+})
+
+test("켜면 이미 기다리던 항목도 띄우기의 확인을 다시 거쳐 클라우드에서 시작한다. cloud: false 와 이어 쓰는 항목은 맥에 남는다", async () => {
+  await queue(plain("a"), plain("mac", {}, ["cloud: false"]), plain("tree", { worktree: join(world.repo, "wt") }), plain("back", { cloudReturned: "세션을 만들지 못했다" }))
+  turnOn()
+  await tick()
+  assert.deepEqual([started, replayed], [["a"], ["a"]])
+  assert.deepEqual(
+    cloudRecords(world.repo).map((row) => row.id),
+    ["a"],
+  )
+  assert.deepEqual(
+    flags().map(([id, cloud]) => [id, cloud]),
+    [
+      ["mac", false],
+      ["tree", false],
+      ["back", false],
+    ],
+  )
+})
+
+test("클라우드의 한도에 걸리면 이유를 적고 맥의 차례를 기다리며, 띄우기를 틱마다 다시 거치지 않는다", async () => {
+  world.accounts = accountList(join(world.root, "account"), { now: world.now, weekly: 95 })
+  await queue(plain("a"))
+  turnOn()
+  await tick()
+  await tick()
+  assert.deepEqual([started, replayed], [[], ["a"]])
+  const [[, cloud, , first, blocked]] = flags()
+  assert.deepEqual([cloud, first], [true, false])
+  assert.match(String(blocked), /95%/)
+})
+
+test("시작하기 전에 꺼지면 맥의 차례로 돌아가고, 지시서가 직접 cloud: true 를 적은 항목은 그대로 클라우드다", async () => {
+  await queue(plain("auto", { cloud: issue, cloudFirst: true, workAt: world.now }), plain("own", { cloud: issue, cloudFirst: true }, ["cloud: true"]))
+  await tick()
+  assert.deepEqual(started, ["own"])
+  assert.deepEqual(flags(), [["auto", false, false, false, null]])
+  assert.equal(launchWaits(world.repo)[0].workAt, undefined, "다음에 켜면 다시 클라우드에서 시작해 본다")
+  turnOn()
+  await tick()
+  assert.deepEqual(started, ["own", "auto"])
+})
+
+test("꺼질 시각이 지나면 파일이 남아 있어도 꺼진 것과 같다", async () => {
+  await queue(plain("a", { cloud: issue, cloudFirst: true, workAt: world.now }))
+  turnOn()
+  world.now += HOUR
+  await tick()
+  assert.deepEqual([started, flags()], [[], [["a", false, false, false, null]]])
+})
+
+test("시작 직전에 꺼졌거나 지시서를 고쳤으면 시작하지 않는다", async () => {
+  await queue(plain("a", { cloud: issue, cloudFirst: true, workAt: world.now }))
+  turnOn()
+  await tick({ gate: async () => null, now: () => (turnOff(), world.now) })
+  assert.deepEqual(started, [])
+  assert.match(String(flags()[0][4]), /cloud 표시가 없거나/)
+})
+
+test("회사 저장소에서는 기다리던 항목에 어떤 표시가 있어도 클라우드에서 시작하지 않는다", async () => {
+  await queue(plain("a"), plain("t", { cloud: issue, cloudFirst: true }, ["cloud: true"]), plain("o", { cloud: issue, cloudFirst: true, cloudOnly: true }, ["cloud: only"]))
+  remote = "https://git.example.com/team/app.git"
+  turnOn()
+  await tick()
+  assert.deepEqual(started, [])
+  assert.deepEqual(
+    launchWaits(world.repo).map((row) => row.id),
+    ["a", "t"],
+    "cloud: only 는 이유를 알리고 뺀다",
+  )
+  assert.deepEqual(
+    flags().map((row) => row[3]),
+    [false, false],
+  )
+})
+
+test("클라우드에서 시작할 루프가 없는 저장소의 항목에는 새로 표시하지 않는다", async () => {
+  await queue(plain("a"))
+  turnOn()
+  await tick(false)
+  assert.deepEqual([started, replayed, flags()], [[], [], [["a", false, false, false, null]]])
+})

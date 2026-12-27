@@ -24,7 +24,7 @@
 //   newWork 와 openPrAck 는 등록할 때 정한 값을 끝까지 쓴다. 워크트리를 만든 뒤 다시 시도하면 인자가 --worktree 로 바뀌어 이어 고치는 일로 보이기 때문이다.
 import { randomUUID } from "node:crypto"
 import { existsSync, readFileSync } from "node:fs"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { issueKey } from "../../core/issue-text.ts"
 import { isObject } from "../../core/json.ts"
@@ -50,6 +50,8 @@ import { parseStarts, type Start } from "./open-pr-starts.schema.ts"
 import { loopStatus } from "../coordinator/loop.ts"
 import { reviewPrOfSpec, verifySpecOf } from "../review/review.ts"
 import { reserveWorker, type WorkerLease } from "../machine/machine-capacity.ts"
+import { workSplit } from "../machine/work-mode.ts"
+import { repoKind } from "../machine/work-repo.ts"
 import { ensure, pathOf } from "../paths.ts"
 import { noPrInstruction } from "../spec/completion.ts"
 import { branchesOf, launchBranch } from "../spec/spec.ts"
@@ -79,6 +81,7 @@ const cloudFields = (row: Record<string, unknown>) =>
   (row.cloudOnly === undefined || row.cloudOnly === true) &&
   (row.cloudSpecLost === undefined || row.cloudSpecLost === true) &&
   (row.cloudFailures === undefined || Number.isInteger(row.cloudFailures)) &&
+  (row.workAt === undefined || Number.isFinite(row.workAt)) &&
   validWaitBoard(row.waitBoard) &&
   textOrNone(row.cloudBlocked) &&
   textOrNone(row.cloudReturned)
@@ -183,9 +186,23 @@ export function publishLaunchTurn(repo: string, rows: LaunchWait[], now = Date.n
   publishWaiting(repo, head && { id: head.id, registeredAt: head.registeredAt, ...(head.lastTry ? { lastTry: head.lastTry } : {}) }, now)
 }
 
+// 요청의 대상 저장소. 만들어 둔 워크트리, --repo, 띄운 폴더 순이다
+function targetRepo({ worktree, args, cwd }: Pick<LaunchRequest, "worktree" | "args" | "cwd">): string {
+  return resolve(cwd, worktree ?? optionValue(args, "--repo") ?? "")
+}
+
+// ORCH_DIR 로 여러 저장소가 한 목록을 쓰면, 출근한 동안에는 회사 저장소의 요청을 앞에 둔다. 앞에서 기다리는 개인 작업이 뒤의 회사 작업을 막지 않게 한다.
+// 보통은 저장소마다 목록이 따로라 그대로 돌려준다. 저장소 사이의 차례는 lib/machine/launch-turn.ts 가 본다
+function workFirst<T extends Pick<LaunchRequest, "worktree" | "args" | "cwd">>(rows: T[], now: number): T[] {
+  const split = process.env.ORCH_DIR ? workSplit(now) : null
+  if (!split) return rows
+  const work = new Set(rows.filter((row) => repoKind(targetRepo(row), split.settings) === "work"))
+  return [...rows.filter((row) => work.has(row)), ...rows.filter((row) => !work.has(row))]
+}
+
 // 다시 시도할 수 있는 항목. 앞에 결과 없는 항목이 모두 살아 있는 실행에 선점됐을 때만 그 뒤를 띄운다
 export function nextLaunchWait(rows: LaunchWait[], now = Date.now()): LaunchWait | undefined {
-  for (const row of rows) {
+  for (const row of workFirst(rows, now)) {
     if (!waitsForMac(row, now)) continue
     if (row.claimedAt === undefined) return row
     if (!launchClaimActive(row)) return undefined
@@ -537,7 +554,7 @@ function recordTry(row: LaunchWait, failure: Pick<LastTry, "reason" | "cause" | 
   row.lastTry = { ...failure, at, ...(lockBusy ? { busySince: row.lastTry?.busySince ?? at } : {}) }
 }
 
-function clearCloud(row: LaunchWait): void {
+export function clearCloud(row: LaunchWait): void {
   delete row.cloud
   delete row.cloudPending
   delete row.cloudFirst
@@ -560,6 +577,7 @@ function markCloud(row: LaunchWait, request: LaunchRequest): void {
   // 루프가 적은 이유는 맥에서 다시 시도한 뒤에도 남긴다
   const blocked = request.cloudBlocked ?? row.cloudBlocked
   clearCloud(row)
+  if (request.workAt !== undefined) row.workAt = request.workAt
   if (request.cloudReturned) row.cloudReturned = request.cloudReturned
   if (row.cloudReturned !== undefined) return
   if (request.cloud) {
@@ -838,7 +856,9 @@ export async function admitLaunch(
     if (cloud) refuseCloud(repo, request)
     const hold = held(rows)
     if (hold) return hold
-    const head = rows.find((row) => waitsForMac(row, Date.now()))
+    const now = Date.now()
+    const order = workFirst<LaunchRequest>([...rows, request], now)
+    const head = rows.find((row) => waitsForMac(row, now) && order.indexOf(row) < order.indexOf(request))
     if (replay) {
       const own = replayedRow(rows, replay, request)
       markCloud(own, request)

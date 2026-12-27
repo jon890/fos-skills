@@ -49,6 +49,7 @@ import { needsRecovery, recoverClouds, replayLock, startCloudWaits, type CloudDe
 import type { OpenPrs } from "../../core/open-pr-limit.ts"
 import { cloudEnabled, cloudKeeper, prBaseOf } from "../../lib/cloud/gate.ts"
 import { unfinishedClouds } from "../../lib/cloud/records.ts"
+import { syncWorkPlaces } from "../../lib/cloud/work-place.ts"
 import { specMeta } from "../../lib/spec/spec-frontmatter.ts"
 import { launchSkipsPr } from "../../lib/spec/completion.ts"
 import { defaultBase, git } from "../../lib/git.ts"
@@ -789,9 +790,12 @@ export async function retryLaunchWaits(
         })
       }
     }
-    if (deps.cloud === false) await releaseCloudFirst(repo, "이 저장소에 자기 상주 루프가 없어 클라우드에서 시작하지 못한다. 이 저장소를 맡은 메인의 루프도 찾지 못했다")
-    else if (deps.cloud !== "leave") {
+    if (deps.cloud === false) {
+      await syncWorkPlaces(repo, log, { now: clock(), mark: false })
+      await releaseCloudFirst(repo, "이 저장소에 자기 상주 루프가 없어 클라우드에서 시작하지 못한다. 이 저장소를 맡은 메인의 루프도 찾지 못했다")
+    } else if (deps.cloud !== "leave") {
       try {
+        await syncWorkPlaces(repo, log, { now: clock() })
         await settlePending()
         await startCloudWaits(repo, held, { now: clock, log, gate: readGate, ...deps.cloud })
       } catch (error) {

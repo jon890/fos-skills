@@ -76,6 +76,7 @@
 //        있으면 설치된 플러그인과 그 홈 hooks.json 의 hook 을 먼저 신뢰로 기록하고(keepHookTrust, HOOK-* 줄을 stdout 에 낸다) 다시 읽는다.
 //        그래도 남으면 codex 가 「Hooks need review」 에서 멈추므로 codex 후보를 빼고 한도 표의 `same` 칸 순서에서 다음 후보로 바꾸며(등급이 낮은 모델도 있다. usage-limit 스펙 DECISION7), 경고 한 줄에 사람이 신뢰를 고를 방법을 적는다.
 //        기록에는 candidateOverride 의 이유로 남긴다. 다른 후보가 없으면 1 로 멈춘다. 상태를 읽지 못하면 codex 를 그대로 띄운다.
+//        출근 모드(orch work on)가 켜져 있으면 cloud 칸이 없는 개인 저장소의 지시서도 그렇게 하고, 어디로 왜 보냈는지 `WORK-PLACE 클라우드|맥 <이유>` 한 줄을 낸다(lib/cloud/work-place.ts).
 //     0-1. 최종 모델과 effort 를 검사한다. relaunch-worker 는 abandon 전에 launch-worker --preflight 를 불러 같은 검사를 한다.
 //     0-2. --agent claude 면 지금 선택된 Orca 의 Claude 프로필에 plugins 링크와 settings.json 이 있는지 본다(lib/accounts/claude-profile.ts).
 //        선택된 프로필에 빠진 것이 있으면 link-claude-profile.ts 로 맞추는 명령을 내고 1 로 멈춘다.
@@ -312,6 +313,7 @@ import { allocateRouting } from "../lib/usage/routing-allocation.ts"
 import { claimStartRefusal } from "../lib/launch/claim-start.ts"
 import { readLoop } from "../lib/coordinator/loop.ts"
 import { boardMoved, connectWaitItem, type WaitBoard } from "../lib/cloud/board.ts"
+import { workPlace, type WorkPlace } from "../lib/cloud/work-place.ts"
 import { codexEnabled, codexVerdict, cloudEnabled, cloudLoop, cloudTarget, cloudVerdict, MAC_FIX, prBaseOf } from "../lib/cloud/gate.ts"
 import { macWork } from "../lib/cloud/mac-work.ts"
 import { cloudRefusal, sessionRefusal } from "../lib/cloud/records.ts"
@@ -1716,9 +1718,15 @@ function registerLaunch(a: Args, repo: string, terminal: string | null): Registe
 
 // `cloud` 를 적은 지시서를 클라우드 세션에서 시작할 수 있는지. 표시가 없거나 저장소가 끄고 있으면 null 이라 지금처럼 맥에만 띄운다.
 // 맥의 워크트리나 다른 시작 브랜치가 있어야 하는 인자가 있으면 그 이유를 돌려준다
-function cloudWish(a: Args, argv: string[], repo: string, remote: boolean): { ok: true; model: string; codex: boolean } | { ok: false; reason: string } | null {
+// workAt 은 표시가 없는 지시서를 출근 모드가 클라우드로 보낼 때의 켜진 구간이다(lib/cloud/work-place.ts)
+type CloudWish = ({ ok: true; model: string; codex: boolean } | { ok: false; reason: string }) & { workAt?: number }
+
+function cloudWish(a: Args, argv: string[], repo: string, remote: boolean): CloudWish | null {
   const spec = readSpecFrontmatter(readFileSync(a.spec, "utf8"))
-  if (spec.format !== "frontmatter" || !spec.meta.cloud || !cloudEnabled(repo)) return null
+  if (spec.format !== "frontmatter" || !cloudEnabled(repo)) return null
+  const place = spec.meta.cloud ? null : workPlace(repo, spec)
+  if (!spec.meta.cloud && !place?.cloud) return null
+  const mode = place?.cloud ? { workAt: place.at } : {}
   const codex = spec.meta.worker.agent === "codex"
   if (codex && (!codexEnabled(repo) || spec.meta.loop.none === undefined || spec.meta.cloud === "only")) return null
   if (!codex && spec.meta.worker.agent !== "claude") return null
@@ -1730,13 +1738,21 @@ function cloudWish(a: Args, argv: string[], repo: string, remote: boolean): { ok
     [a.noPr, "--no-pr"],
     [remote, "원격 선택"],
   ].filter(([on]) => on)
-  if (given.length) return { ok: false, reason: `${given.map(([, name]) => name).join(", ")} 이(가) 있어 ${spec.meta.cloud === "only" ? "클라우드에 맡길 수 없다" : "맥에서만 띄운다"}` }
+  if (given.length) return { ...mode, ok: false, reason: `${given.map(([, name]) => name).join(", ")} 이(가) 있어 ${spec.meta.cloud === "only" ? "클라우드에 맡길 수 없다" : "맥에서만 띄운다"}` }
   // ORCH_DIR 이 한 저장소를 가리키면 다른 저장소의 요청도 그 대기 목록에 들어간다. 그 목록을 처리하는 저장소는 루프 상태에 있다
   const target = cloudTarget(readLoop(repo)?.repo || repo, { args: argv, cwd: process.cwd() })
-  if (!target.ok) return target
+  if (!target.ok) return { ...mode, ok: false, reason: target.reason }
   // 맥에서 이미 도는 일이면 표시하지 않는다. 읽지 못했으면 표시를 두고, 시작 직전에 루프가 다시 본다
   const mac = spec.meta.branch ? macWork(repo, a.spec, spec.meta.branch, () => liveSpecPaths(a.run || null)) : null
-  return mac && "found" in mac ? { ok: false, reason: mac.found } : { ok: true, model: spec.meta.worker.model, codex }
+  return mac && "found" in mac ? { ...mode, ok: false, reason: mac.found } : { ...mode, ok: true, model: spec.meta.worker.model, codex }
+}
+
+const workAt = (wish: CloudWish | null): Pick<LaunchRequest, "workAt"> => (wish?.workAt === undefined ? {} : { workAt: wish.workAt })
+
+// 출근 모드가 켜져 있는 동안 어디로 왜 보냈는지 알리는 한 줄. first 는 클라우드에서 먼저 시작하는지, why 는 맡길 수 있는 지시서인데 맥으로 보내는 이유다
+function placeLine(place: WorkPlace, first: boolean, why: string | null): string {
+  if (first) return `WORK-PLACE 클라우드 ${place.reason}`
+  return `WORK-PLACE 맥 ${place.cloud ? (why ?? "이미 맥의 차례를 기다리거나 클라우드에서 되돌아온 요청이다") : place.reason}`
 }
 
 // 지금 클라우드에서 먼저 시작할 수 없는 이유. 없으면 null 이다. 실제 시작은 이 저장소를 맡은 상주 루프만 하므로, 그 루프가 돌지 않으면 기다리게 하지 않는다
@@ -2202,6 +2218,7 @@ async function executeMain(given: string[], execute: typeof runAsync, admission:
     const wish = cloudWish(a, argv, retryRepo, remoteSelector !== null)
     const queued = await deferLaunch(retryRepo, {
       ...launchWaitRequest(a, argv, retryRepo, reusedTerminal, queueRun, registered),
+      ...workAt(wish),
       ...(wish?.ok && wish.codex && decided?.limitedTo ? { cloudReturned: "맥 한도로 에이전트를 바꿨다" } : wish?.ok ? { cloudPending: true as const } : {}),
     })
     out(`LAUNCH-QUEUED ${queued.id} ${queued.reason}`)
@@ -2306,13 +2323,16 @@ async function executeMain(given: string[], execute: typeof runAsync, admission:
   // 기다리는 동안 보드에 올린 항목. 맥에서 대신 뜬 worker 를 여기에 잇는다
   let taken: WaitBoard | undefined
   const wish = cloudWish(a, argv, retryRepo, remoteSelector !== null)
-  if (wish && !wish.ok) err(`경고: 지시서에 cloud 표시가 있지만 클라우드에서 시작하지 않는다. ${wish.reason}`)
+  const place = local && !remoteSelector ? workPlace(retryRepo, readSpecFrontmatter(readFileSync(a.spec, "utf8"))) : null
+  if (wish && !wish.ok && wish.workAt === undefined) err(`경고: 지시서에 cloud 표시가 있지만 클라우드에서 시작하지 않는다. ${wish.reason}`)
   if (local) {
     const changedAgent = wish?.ok && wish.codex && !!decided?.limitedTo
     const tryCloud = wish?.ok === true && !changedAgent && cloudTurn()
     let limitsNote = ""
+    // 루프가 다시 부른 요청이 앞서 클라우드에서 시작하지 못한 이유
+    const lastBlocked = replayId ? (launchWaits(retryRepo).find((row) => row.id === replayId)?.cloudBlocked ?? null) : null
     const blocked = tryCloud ? cloudBlock(retryRepo, wish.model, wish.codex, (note) => (limitsNote = note)) : null
-    const base = launchWaitRequest(a, argv, retryRepo, reusedTerminal, queueRun, registered, preparedIssue.item)
+    const base = { ...launchWaitRequest(a, argv, retryRepo, reusedTerminal, queueRun, registered, preparedIssue.item), ...workAt(wish) }
     const cloud = { ...(wish?.ok && wish.codex ? { provider: "codex" as const } : {}), key: preparedIssue.key, issue: preparedIssue.issue }
     if (base.openPrAck !== undefined) out(`open-pr-ack: ${base.openPrAck}`)
     let capacity: Awaited<ReturnType<typeof admitLaunch>>
@@ -2320,6 +2340,7 @@ async function executeMain(given: string[], execute: typeof runAsync, admission:
       const first = tryCloud && blocked === null ? await queueCloudFirst(retryRepo, { ...base, cloud }) : null
       if (first) {
         await raiseCloudWaits(retryRepo, err, { id: first.id })
+        if (place) out(placeLine(place, true, null))
         if (first.hold) {
           out(`LAUNCH-QUEUED ${first.id} ${first.hold}. 열린 PR 이 줄면 상주 루프가 등록한 순서로 띄운다. 클라우드를 먼저 본다`)
           return 0
@@ -2341,6 +2362,8 @@ async function executeMain(given: string[], execute: typeof runAsync, admission:
       err(`거부: ${e.message}`)
       return 1
     }
+    // 클라우드에서만 시작하는 지시서는 맥의 자리가 없다. 기다리는 이유는 LAUNCH-QUEUED 줄에 있다
+    if (place) out(placeLine(place, cloudOnlySpec(a.spec) !== null, wish && !wish.ok ? wish.reason : changedAgent ? "맥 한도로 에이전트를 바꿨다" : (blocked ?? lastBlocked)))
     if ("id" in capacity) {
       await raiseCloudWaits(retryRepo, err, { id: capacity.id })
       out(`LAUNCH-QUEUED ${capacity.id} ${capacity.reason}${tryCloud ? cloudNote(retryRepo, capacity.id, blocked, limitsNote) : ""}`)

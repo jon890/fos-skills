@@ -45,14 +45,13 @@ import type { SpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import { parseCloudActive, type CloudActive } from "./cloud-active.schema.ts"
 import { startPhase, unconfirmed } from "./confirm.ts"
 import { memoryNote, recallLimits, rememberLimits } from "./limit-memory.ts"
-import { ACCOUNT_FIX, cloudEnabled, cloudRecords, counted, ENABLE_FIX, unfinished, type CloudRecord } from "./records.ts"
+import { ACCOUNT_FIX, cloudEnabled, cloudOff, cloudRecords, counted, MAC_FIX, unfinished, workBarred, type CloudRecord } from "./records.ts"
 
-export { cloudEnabled } from "./records.ts"
+export { cloudEnabled, MAC_FIX } from "./records.ts"
 
 // fix 는 기다려도 풀리지 않는 이유를 고칠 방법이다. 없으면 자리나 한도처럼 기다리면 풀릴 수 있다. 클라우드에서만 시작하는 작업(cloud: only)이 기다릴지 정할 때만 쓴다
 export type Verdict<T = unknown> = ({ ok: true } & T) | { ok: false; reason: string; fix?: string }
 
-export const MAC_FIX = "맥에서 띄우려면 지시서의 `cloud` 줄을 지운다"
 const POLICY_FIX = "머신 정책을 고친다"
 
 // --repo 를 고유 접두로 줄여 쓴 인자도 읽는다. launch-worker 의 옵션 가운데 --re 로 시작하는 것을 모두 둔다
@@ -73,9 +72,11 @@ export function cloudTarget(queueRepo: string, request: { args: string[]; cwd: s
   return own === other ? { ok: true } : { ok: false, reason: `작업의 대상 저장소(${other})가 대기 목록을 가진 저장소(${own})와 달라 맥에서만 띄운다`, fix: MAC_FIX }
 }
 
-// 회사 저장소를 보내지 않으려고 github.com 의 공개 저장소이거나 머신 정책의 owner 가 가진 저장소만 받는다. 확인하지 못하면 거절한다.
+// 회사 저장소를 보내지 않으려고 머신 설정 work 의 회사 저장소를 먼저 막고, github.com 의 공개 저장소이거나 머신 정책의 owner 가 가진 저장소만 받는다. 확인하지 못하면 거절한다.
 // 정책은 비공개 저장소일 때만 필요하다. 읽지 못했으면 소유자를 견줄 수 없어 정책의 오류를 이유로 낸다. 머신 설정 오류처럼 기다려도 풀리지 않는 이유다
 export function cloudRepo(repo: string): Verdict<{ slug: string; base: string }> {
+  const barred = workBarred(repo)
+  if (barred) return { ok: false, ...barred }
   const slug = repoIdentity(repo)
   if (!slug) return { ok: false, reason: "origin 이 github.com 저장소인지 확인하지 못했다", fix: MAC_FIX }
   const facts = ghRepoFacts(repo, slug)
@@ -457,7 +458,7 @@ export function cloudLoop(repo: string, now = Date.now()): Verdict {
 export type CloudsOf = { repo: string; tag: (row: CloudRecord) => string; rows: CloudRecord[]; error: string | null }
 
 // 이 셸의 ORCH_DIR 은 부른 저장소의 것이다. 다른 저장소의 기록과 루프는 기본 자리에서 읽는다
-function atDefaultRoot<T>(action: () => T): T {
+export function atDefaultRoot<T>(action: () => T): T {
   const saved = process.env.ORCH_DIR
   delete process.env.ORCH_DIR
   try {
@@ -556,6 +557,8 @@ export function codexRoom(repo: string, slug: string, model: string, now: number
 }
 
 export function codexVerdict(repo: string, model: string, now = Date.now()) {
+  const barred = workBarred(repo)
+  if (barred) return { ok: false as const, ...barred }
   if (!codexEnabled(repo)) return { ok: false as const, reason: "cloud.codex.enabled 가 꺼져 있다" }
   const allowed = cloudRepo(repo)
   if (!allowed.ok) return allowed
@@ -567,7 +570,8 @@ export function codexVerdict(repo: string, model: string, now = Date.now()) {
 
 // 지금 시작할 수 있는지. 띄우기 출력과 시작 직전 확인이 함께 쓴다. 동시 수는 시작할 때 잠금 안에서 다시 센다
 export function cloudVerdict(repo: string, model: string, now = Date.now()): Verdict<{ slug: string; base: string; account: CloudAccount; settings: CloudSettings; limitsNote: string | null }> {
-  if (!cloudEnabled(repo)) return { ok: false, reason: "이 저장소의 cloud.enabled 가 꺼져 있다", fix: ENABLE_FIX }
+  const off = cloudOff(repo)
+  if (off) return { ok: false, ...off }
   let settings: CloudSettings
   try {
     settings = cloudSettings()

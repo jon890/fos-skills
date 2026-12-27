@@ -24,6 +24,8 @@ export type LaunchRequest = {
   cloudPending?: true
   // 띄우기나 루프가 클라우드에서 시작하지 못한다고 본 이유
   cloudBlocked?: string
+  // 출근 모드가 클라우드에서 시작하게 한 요청이면 그때 켜진 구간(work-mode.json 의 at). 모드가 꺼지면 이 값이 있는 항목의 클라우드 표시를 지우고, 켜진 구간마다 한 번만 표시한다(lib/cloud/work-place.ts)
+  workAt?: number
   // 열린 PR 상한(pipeline.max_open_prs)을 보는 새 작업. 옛 항목과, 이어 고치거나 리뷰, 검증하는 띄우기에는 없다
   newWork?: NewWork
   // 상한을 이번 한 번만 넘기기로 한 이유(--open-pr-ack)
