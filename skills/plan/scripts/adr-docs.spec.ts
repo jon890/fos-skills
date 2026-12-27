@@ -768,3 +768,173 @@ test("지울 때 손으로 쓴 색인의 링크도 남은 링크로 보이고, �
   const generated = repo({ ...files, "docs/adr/INDEX.md": index })
   assert.deepEqual(left(replace(generated, "--delete", "--index", "generated")), ["a.md:3: LINK_LEFT", "docs/adr/INDEX.md:1: INDEX_WRITE"])
 })
+
+// ---------- 위반을 놓치거나 맞는 링크를 막던 입력 ----------
+
+const mineOf = (lines: string[]) => {
+  const at = lines.indexOf("PR 밖 위반:")
+  return at < 0 ? lines : lines.slice(0, at)
+}
+
+test("글자 없는 영역 ADR 이 있으면 그 번호만 찾고, 글자 영역만 있으면 숫자 번호를 찾지 않는다", () => {
+  const bare = check(repo({ "docs/adr/ADR-001-a.md": adr("ADR-001", "가"), "a.md": "ADR-001 을 본다. ADR-009 도 본다. ADR-M01 과 ADR-20261007 은 다른 꼴이다.\n" }))
+  assert.deepEqual(bare.out, ["a.md:1: ADR_UNLINKED ADR-001 → 후보: docs/adr/ADR-001-a.md", "a.md:1: ADR_UNLINKED ADR-009 → 후보 없음"])
+  assert.deepEqual(check(repo({ "docs/adr/ADR-M01-a.md": adr("ADR-M01", "가"), "a.md": "ADR-009 를 본다.\n" })).out, [])
+})
+
+test("문단 안에서 줄이 나뉜 링크와 괄호 제목, 대상 앞의 줄바꿈도 없는 파일을 찾는다", () => {
+  const root = repo({
+    "guide(v2).md": "글\n",
+    "a.md": "[긴\n글](missing.md)\n[제목](none.md (제목))\n[줄](\nmissing2.md)\n[있음](guide(v2).md)\n",
+  })
+  assert.deepEqual(check(root).out, ["a.md:1: BROKEN_LINK missing.md", "a.md:3: BROKEN_LINK none.md", "a.md:4: BROKEN_LINK missing2.md"])
+  assert.deepEqual(check(repo({ "a.md": "[긴\n\n글](missing.md)\n" })).out, [])
+})
+
+test("정의가 없는 참조 링크의 ADR 번호는 링크하지 않은 번호다", () => {
+  const root = repo({ "docs/adr/001-a.md": adr("ADR-001", "가"), "a.md": "[ADR-001][none]\n[ADR-001][]\n" })
+  write(join(root, "b.md"), "[ADR-001][]\n\n[ADR-001]: docs/adr/001-a.md\n")
+  assert.deepEqual(check(root).out, ["a.md:1: ADR_UNLINKED ADR-001 → 후보: docs/adr/001-a.md", "a.md:2: ADR_UNLINKED ADR-001 → 후보: docs/adr/001-a.md"])
+})
+
+test("링크 글 안의 대괄호가 있어도 그 ADR 번호는 링크한 것으로 보고 대체 관계로 읽는다", () => {
+  const root = repo({
+    "docs/adr/001-a.md": adr("ADR-001", "가", "- **대체된 부분**: [ADR-002 [초안]](002-b.md)\n"),
+    "docs/adr/002-b.md": adr("ADR-002", "나"),
+    "a.md": "[ADR-001 [초안]](docs/adr/001-a.md) 와 ADR-009 를 본다.\n[ADR-001\n본문](docs/adr/001-a.md)\n",
+  })
+  const r = check(root)
+  assert.deepEqual(r.out, ["a.md:1: ADR_UNLINKED ADR-009 → 후보 없음", "docs/adr/002-b.md:1: ADR_BACKLINK ADR-001 (docs/adr/001-a.md) 를 대체했는데 링크가 없다. 대체한 원본을 링크한다"])
+  check(root, ["write-index"])
+  assert.match(read(join(root, "docs/adr/INDEX.md")), /\[ADR-002\]\(002-b\.md\)/)
+})
+
+test("쿼리가 붙은 GitHub 줄 앵커는 제목으로 막지 않고, 쿼리 없는 줄 모양 제목은 본다", () => {
+  const root = repo({ "b.md": "# 제목\n", "a.md": "[줄](b.md?plain=1#L3)\n[범위](b.md?plain=1#L3-L5)\n[칸](b.md?plain=1#L10C5)\n[제목](b.md#L3)\n" })
+  assert.deepEqual(check(root).out, ["a.md:4: BROKEN_ANCHOR b.md#L3"])
+})
+
+test("밑줄을 이스케이프한 링크는 그 파일을 찾고, 퍼센트 인코딩한 역슬래시는 파일 이름에 남긴다", () => {
+  const root = repo({ "a_b.md": "글\n", "a.md": "[있음](a\\_b.md)\n[없음](a\\_c.md)\n[인코딩](a%5Cb.md)\n" })
+  write(join(root, "a\\b.md"), "글\n")
+  git(root, "add", "-A")
+  git(root, "commit", "-qm", "slash")
+  assert.deepEqual(check(root).out, ["a.md:2: BROKEN_LINK a\\_c.md"])
+})
+
+test("HTML 주석 안의 링크는 깨진 링크로 보지 않고, 닫지 않은 주석은 본문으로 본다", () => {
+  const closed = check(repo({ "a.md": "<!-- [숨김](none.md) -->\n[있음](gone.md)\n<!--\n[여러 줄](none.md)\n-->\n" }))
+  assert.deepEqual(closed.out, ["a.md:2: BROKEN_LINK gone.md"])
+  assert.deepEqual(check(repo({ "a.md": "<!-- [x](none.md)\n" })).out, ["a.md:1: BROKEN_LINK none.md"])
+})
+
+test("ADR 폴더 칸에 백틱과 맨 폴더가 섞이면 그 폴더 이름을 알리고 2 로 끝난다", () => {
+  const root = repo({
+    [OVERLAY]: overlay("ADR 폴더 | `docs/adr` modules/m/docs/adr"),
+    "docs/adr/001-a.md": adr("ADR-001", "가"),
+    "modules/m/docs/adr/001-a.md": adr("ADR-001", "가"),
+    "modules/m/docs/adr/001-b.md": adr("ADR-001", "나"),
+  })
+  const r = check(root)
+  assert.equal(r.code, 2)
+  assert.deepEqual(r.out, [])
+  assert.match(r.err, /modules\/m\/docs\/adr/)
+  assert.equal(check(repo({ [OVERLAY]: overlay("ADR 폴더 | `docs/adr`, `modules/m/docs/adr`"), "docs/adr/001-a.md": adr("ADR-001", "가") })).code, 0)
+})
+
+test("저장소 밖 범위와 빈 ADR 폴더는 검사를 건너뛰지 않고 2 로 끝난다", () => {
+  const root = repo({ "docs/a.md": "[깨짐](none.md)\n", "docs/adr/001-a.md": adr("ADR-001", "가"), "docs/adr/001-b.md": adr("ADR-001", "나") })
+  const scope = check(root, ["check", "--scope", ".."])
+  assert.equal(scope.code, 2)
+  assert.deepEqual(scope.out, [])
+  assert.match(scope.err, /범위는 저장소 안의 경로다/)
+  for (const dir of ["", " "]) {
+    const empty = check(root, ["check", "--adr-dir", dir])
+    assert.equal(empty.code, 2, dir)
+    assert.deepEqual(empty.out, [])
+    assert.match(empty.err, /--adr-dir 에 폴더가 없다/)
+  }
+})
+
+test("README 에 없는 새 문서는 README 를 고치지 않아도 이번 변경이다", () => {
+  const root = repo({ "docs/README.md": "# 문서\n", ".claude/docs-audit-overlay.md": "| README 누락 검사 | `켜기` |\n" })
+  onFeature(root, { "docs/new.md": "새 글\n" })
+  const r = check(root, ["check", "--docs-audit", "--changed-since", "main"])
+  assert.equal(r.code, 1)
+  assert.deepEqual(r.out, ["docs/README.md:1: README_MISSING new.md"])
+})
+
+test("마지막 들어오는 링크를 지우면 그 문서는 이번 변경의 고아다", () => {
+  const root = repo({
+    "docs/README.md": "[다른](other.md)\n",
+    "docs/other.md": "[안내](guide.md)\n",
+    "docs/guide.md": "안내\n",
+    ".claude/docs-audit-overlay.md": "| 고아 문서 검사 | `켜기` |\n",
+  })
+  onFeature(root, { "docs/other.md": "링크를 뺐다.\n" })
+  git(root, "commit", "-qam", "unlink")
+  const r = check(root, ["check", "--docs-audit", "--changed-since", "main"])
+  assert.equal(r.code, 1)
+  assert.ok(mineOf(r.out).some((line) => line.startsWith("docs/guide.md:1: ORPHAN_DOC")))
+})
+
+test("원래 고아였던 문서는 다른 파일을 고쳐도 이번 변경이 아니다", () => {
+  const root = repo({
+    "docs/README.md": "[다른](other.md)\n",
+    "docs/other.md": "글\n",
+    "docs/guide.md": "안내\n",
+    ".claude/docs-audit-overlay.md": "| 고아 문서 검사 | `켜기` |\n",
+  })
+  onFeature(root, { "docs/other.md": "고친 글\n" })
+  git(root, "commit", "-qam", "edit")
+  const r = check(root, ["check", "--docs-audit", "--changed-since", "main"])
+  assert.equal(r.code, 0, r.out.join("\n"))
+  assert.equal(r.out[0], "PR 밖 위반:")
+  assert.ok(r.out.some((line) => line.startsWith("docs/guide.md:1: ORPHAN_DOC")))
+})
+
+test("기준 커밋의 서브모듈 목록을 읽지 못하면 2 로 끝난다", () => {
+  const root = repo({ "a.md": "[옛](none.md)\n" })
+  onFeature(root, { "a.md": "[옛](none.md)\n고친 줄\n" })
+  const r = check(root, ["check", "--changed-since", "main"], { git: failing((args) => args[0] === "ls-tree") })
+  assert.equal(r.code, 2)
+  assert.match(r.err, /서브모듈 목록을 읽지 못했다/)
+})
+
+test("내용을 색인에만 올린 새 ADR 도 새 ADR 로 본다", () => {
+  const root = repo({ "docs/adr/001-a.md": adr("ADR-001", "가") })
+  onFeature(root, { "docs/adr/002-b.md": adr("ADR-002", "나", "- **decision-type**: `domain-policy`\n") })
+  const intent: Command = (args, call) => {
+    const done = memoryCommand(args, call)
+    if (args[0] !== "status" || !args.includes("--porcelain")) return done
+    const text = String(done.stdout ?? "")
+    return { ...done, stdout: text.replaceAll("?? docs/adr/002-b.md", " A docs/adr/002-b.md") }
+  }
+  const r = check(root, ["check", "--changed-since", "main"], { git: intent })
+  assert.equal(warned(r.err, "ADR_POLICY_TYPE").length, 1, r.err)
+})
+
+test("저장소 밖을 가리키는 링크는 ADR 을 보관 폴더로 옮겨도 같은 파일을 가리킨다", () => {
+  const parent = tempDir("adr-docs-outside-")
+  const root = join(parent, "repo")
+  write(join(parent, "other/x.md"), "밖\n")
+  write(join(root, OLD), adr("ADR-001", "가", "[밖](../../../other/x.md)\n"))
+  write(join(root, NEXT), next)
+  git(root, "init", "-q", "-b", "main")
+  git(root, "add", "-A")
+  git(root, "commit", "-qm", "init")
+  const r = replace(root)
+  assert.equal(r.code, 0, r.out.join("\n") + r.err)
+  assert.match(read(join(root, MOVED)), /\(\.\.\/\.\.\/\.\.\/\.\.\/other\/x\.md\)/)
+})
+
+test("supersede 는 고치지 않은 줄의 줄바꿈을 바꾸지 않는다", () => {
+  const body = "# ADR-001: 가\r\n\r\n- **status**: `accepted`\r\n- **결정**: 본문\n[밖](../b.md)\r\n끝\n"
+  const root = repo({ [OLD]: body, [NEXT]: next, "docs/b.md": "글\n" })
+  const r = replace(root)
+  assert.equal(r.code, 0, r.out.join("\n") + r.err)
+  const moved = read(join(root, MOVED))
+  assert.ok(moved.startsWith("# ADR-001: 가\r\n\r\n"), moved)
+  assert.match(moved, /- \*\*status\*\*: `superseded`\r\n/)
+  assert.match(moved, /- \*\*결정\*\*: 본문\n\[밖\]\(\.\.\/\.\.\/b\.md\)\r\n끝\n/)
+})
