@@ -176,6 +176,9 @@ export const NOTICE_NEXT: NextRule[] = [
   [/^BOARD-UNMATCHED (\S+) PR #(\d+)/, (m) => unmatchedNext(m[1], m[2])],
   [/^BOARD-UNMATCHED /, "`orch board show <항목>` 으로 이 머지가 끝낸 단계를 찾아 맞춘다. 이 알림에서 항목이나 PR 번호를 읽지 못해 관계없는 PR 을 빼는 명령은 내지 못했다"],
   // 클라우드 작업
+  [/^CLOUD-(?:HANDOFF|LATE) (\S+)/, (m) => `Codex 대화에서 종료와 결과를 확인한다. 끝난 뒤에만 \`orch worker cloud-done --id ${m[1]}\` 로 추적을 끝낸다`],
+  [/^CLOUD-(?:CONFLICT|REVIEW) /, "PR의 충돌이나 리뷰를 확인하고 맥에서 이어받는다"],
+  [/^CLOUD-PR-CI (\S+) Codex[\s\S]*CI 실패/, (m) => `실패를 확인한다. 직접 고치려면 \`orch worker cloud-done --id ${m[1]}\` 로 추적을 끝내고 맥에서 이어받는다`],
   [/^CLOUD-PR-CI [\s\S]*?이미 닫혔거나 머지됐다/, "PR 이 머지됐는지 닫혔는지 본다. 머지됐으면 할 일이 없고, 닫혔으면 다시 맡길지 정한다"],
   [
     /^CLOUD-PR-CI (\S+)[\s\S]*?\n세션에 고치라고 보냈다/,

@@ -1,6 +1,7 @@
 // 브랜치 이름만으로 붙잡은 클라우드 PR 을 자기 표시나 세션 주소가 있는 PR 로 바꾸는지 틱의 순서대로 본다. GitHub 는 메모리 모델이고 Run 알림은 가짜 orca 가 받는다.
 import assert from "node:assert/strict"
-import { writeFileSync } from "node:fs"
+import { codexDir } from "../../lib/cloud/gate.ts"
+import { mkdirSync, writeFileSync } from "node:fs"
 import { afterEach, beforeEach } from "node:test"
 import { cloudRow, cloudWorld, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
 import { memoryOf, prsState } from "../../../tests/fixtures/github-spec.ts"
@@ -437,6 +438,16 @@ test("클라우드 작업 기록이 깨졌어도 이름이 cloud- 로 시작하�
   world.run(() => saveText(stateFile(world.repo, "cloud-sessions.json"), "깨진 글"))
   sync()
   assert.equal(workerPr(), 3)
+})
+
+test("Codex 작업 기록을 읽지 못하면 설정을 끈 뒤에도 같은 브랜치의 다른 PR을 잇지 않는다", () => {
+  saveBoard(plain())
+  prs = [other()]
+  world.run(() => saveText(stateFile(world.repo, "cloud-sessions.json"), "깨진 글"))
+  mkdirSync(codexDir(world.repo), { recursive: true, mode: 0o700 })
+  world.config({})
+  sync()
+  assert.equal(item().pr, undefined)
 })
 
 test("클라우드 작업 기록이 깨졌어도 보드 동기화는 번호를 잇는다", () => {

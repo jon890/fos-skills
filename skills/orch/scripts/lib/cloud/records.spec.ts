@@ -449,9 +449,25 @@ test("대기 목록으로 돌아가는 작업은 그 지시서만 막고 다른 
   assert.equal(cloudRefusal(world.repo, null), null)
 })
 
+test("Codex 구현 단계에 전용 대기를 요청하면 맥에서 시작하는 방법을 안내한다", () => {
+  const implementation = cloudSpec(world.repo, "implementation", {
+    lines: ["cloud: only", "worker: { agent: codex, model: gpt-5.6, effort: medium, row: small-fix, reason: 작은 변경, outside: 테스트 }", "loop: { spec: docs/spec.md, stages: implementation }"],
+  })
+  assert.match(cloudRefusal(world.repo, implementation) ?? "", /구현 단계는 cloud 표시를 지우고/)
+})
+
 test("클라우드에서만 시작하는 지시서는 머신 설정이 틀리면 멈추지 않고 거부 이유를 낸다", () => {
   const only = cloudSpec(world.repo, "only", { lines: ["cloud: only"] })
   assert.equal(cloudRefusal(world.repo, only), null)
   world.machine({ cloud: { max: "많이" } })
   assert.match(cloudRefusal(world.repo, only) ?? "", /머신 설정을 읽지 못했다/)
+})
+
+test("Codex 종료 뒤 자리를 돌려줘도 인계가 남은 브랜치에는 다른 지시서를 띄우지 않는다", () => {
+  const row = cloudRow("one", world.repo, { provider: "codex", base: "main", state: "running", codex: { slug: "octo/app", start: "a".repeat(40), handoff: "중단" } })
+  assert.equal(counted(row), true)
+  row.codex.finishedAt = world.now
+  assert.equal(counted(row), false)
+  editCloudRecords(world.repo, (rows) => rows.push(row))
+  assert.match(cloudRefusal(world.repo, cloudSpec(world.repo, "two", { lines: ["branch: feat/one"] })), /같은 브랜치/)
 })

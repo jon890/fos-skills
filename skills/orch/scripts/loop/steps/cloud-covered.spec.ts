@@ -705,3 +705,18 @@ test("다른 기록 때문에 목록을 읽은 틱에도 보드를 읽지 못한
   await track()
   assert.deepEqual([linked()[0], listCalls()], [["a", "pr-open", 9, "mark"], 1])
 })
+
+test("담당 저장소에서 Codex를 꺼도 종료한 결정 요청을 한 번 인계하고 같은 브랜치의 다른 PR은 잇지 않는다", async () => {
+  world.config({ queue: { required: ["test"] } })
+  seed(world.repo, "a", { url: null, provider: "codex", base: "main", codex: { slug: "octo/app", start: "a".repeat(40), turnAt: 1, finishedAt: 2, result: "decision" } })
+  open(world.repo, pr(3, "a", "SUCCESS"))
+  await track()
+  await track()
+  assert.deepEqual(
+    sent.map((s) => s.kind),
+    ["CLOUD-HANDOFF"],
+  )
+  const [row] = cloudRecords(world.repo)
+  assert.equal(row.pr, null)
+  assert.equal(row.codex.handoff, "결정 필요")
+})

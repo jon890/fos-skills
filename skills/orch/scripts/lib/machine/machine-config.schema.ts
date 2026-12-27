@@ -49,6 +49,8 @@ export type Machine = {
 
 // 클라우드 세션의 시작(lib/cloud/gate.ts)과 알림(loop/steps/cloud-notices.ts)이 읽는다
 export type Cloud = {
+  // 맥 전체 Codex 동시 상한(기본 3)과 저장소별 실행 환경, Orca 계정
+  codex?: { max?: number; repos: Record<string, { env: string; account: string }> }
   // 클라우드 세션을 시작할 Orca 의 Claude 계정 id. 기본 없음. 없으면 클라우드에서 시작하지 않는다. 바꾸면 `orch worker cloud-setup` 을 다시 한다
   account?: string
   // 맥 전체에서 동시에 도는 클라우드 작업 수의 상한. 양의 안전한 정수, 기본 2

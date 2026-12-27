@@ -311,7 +311,7 @@ import { allocateRouting } from "../lib/usage/routing-allocation.ts"
 import { claimStartRefusal } from "../lib/launch/claim-start.ts"
 import { readLoop } from "../lib/coordinator/loop.ts"
 import { boardMoved, connectWaitItem, type WaitBoard } from "../lib/cloud/board.ts"
-import { cloudEnabled, cloudLoop, cloudTarget, cloudVerdict, MAC_FIX, prBaseOf } from "../lib/cloud/gate.ts"
+import { codexEnabled, codexVerdict, cloudEnabled, cloudLoop, cloudTarget, cloudVerdict, MAC_FIX, prBaseOf } from "../lib/cloud/gate.ts"
 import { macWork } from "../lib/cloud/mac-work.ts"
 import { cloudRefusal, sessionRefusal } from "../lib/cloud/records.ts"
 import {
@@ -1715,9 +1715,12 @@ function registerLaunch(a: Args, repo: string, terminal: string | null): Registe
 
 // `cloud` 를 적은 지시서를 클라우드 세션에서 시작할 수 있는지. 표시가 없거나 저장소가 끄고 있으면 null 이라 지금처럼 맥에만 띄운다.
 // 맥의 워크트리나 다른 시작 브랜치가 있어야 하는 인자가 있으면 그 이유를 돌려준다
-function cloudWish(a: Args, argv: string[], repo: string, remote: boolean): { ok: true; model: string } | { ok: false; reason: string } | null {
+function cloudWish(a: Args, argv: string[], repo: string, remote: boolean): { ok: true; model: string; codex: boolean } | { ok: false; reason: string } | null {
   const spec = readSpecFrontmatter(readFileSync(a.spec, "utf8"))
   if (spec.format !== "frontmatter" || !spec.meta.cloud || !cloudEnabled(repo)) return null
+  const codex = spec.meta.worker.agent === "codex"
+  if (codex && (!codexEnabled(repo) || spec.meta.loop.none === undefined || spec.meta.cloud === "only")) return null
+  if (!codex && spec.meta.worker.agent !== "claude") return null
   const given = [
     [a.resumeRemote, "--resume-remote"],
     [a.base, "--base"],
@@ -1732,16 +1735,16 @@ function cloudWish(a: Args, argv: string[], repo: string, remote: boolean): { ok
   if (!target.ok) return target
   // 맥에서 이미 도는 일이면 표시하지 않는다. 읽지 못했으면 표시를 두고, 시작 직전에 루프가 다시 본다
   const mac = spec.meta.branch ? macWork(repo, a.spec, spec.meta.branch, () => liveSpecPaths(a.run || null)) : null
-  return mac && "found" in mac ? { ok: false, reason: mac.found } : { ok: true, model: spec.meta.worker.model }
+  return mac && "found" in mac ? { ok: false, reason: mac.found } : { ok: true, model: spec.meta.worker.model, codex }
 }
 
 // 지금 클라우드에서 먼저 시작할 수 없는 이유. 없으면 null 이다. 실제 시작은 이 저장소를 맡은 상주 루프만 하므로, 그 루프가 돌지 않으면 기다리게 하지 않는다
 // 기억한 사용량으로 시작할 수 있다고 판단했으면 tell 로 그 근거를 알린다
-function cloudBlock(repo: string, model: string, tell: (note: string) => void = () => {}): string | null {
+function cloudBlock(repo: string, model: string, codex: boolean, tell: (note: string) => void = () => {}): string | null {
   const loop = cloudLoop(repo)
   if (!loop.ok) return loop.reason
   if (handlerFile("before-launch", repo)) return "before-launch 핸들러가 있는 저장소는 맥에서만 띄운다"
-  const verdict = cloudVerdict(repo, model)
+  const verdict = codex ? codexVerdict(repo, model) : cloudVerdict(repo, model)
   if (verdict.ok && verdict.limitsNote) tell(`. ${verdict.limitsNote}`)
   return verdict.ok ? null : verdict.reason
 }
@@ -2101,7 +2104,7 @@ async function executeMain(given: string[], execute: typeof runAsync, admission:
     if (!decided.reject?.limited || !local || remoteSelector) return false
     if (cloudTakes === null) {
       const wish = cloudWish(a, argv, retryRepo, false)
-      cloudTakes = wish?.ok === true && cloudTurn() && (!!cloudOnlySpec(a.spec) || cloudBlock(retryRepo, wish.model) === null)
+      cloudTakes = wish?.ok === true && cloudTurn() && (!!cloudOnlySpec(a.spec) || cloudBlock(retryRepo, wish.model, wish.codex) === null)
     }
     if (cloudTakes) heldLimit = decided
     return cloudTakes === true
@@ -2196,7 +2199,10 @@ async function executeMain(given: string[], execute: typeof runAsync, admission:
     const registered = registerLaunch(a, retryRepo, reusedTerminal)
     if (!registered) return 1
     const wish = cloudWish(a, argv, retryRepo, remoteSelector !== null)
-    const queued = await deferLaunch(retryRepo, { ...launchWaitRequest(a, argv, retryRepo, reusedTerminal, queueRun, registered), ...(wish?.ok ? { cloudPending: true as const } : {}) })
+    const queued = await deferLaunch(retryRepo, {
+      ...launchWaitRequest(a, argv, retryRepo, reusedTerminal, queueRun, registered),
+      ...(wish?.ok && wish.codex && decided?.limitedTo ? { cloudReturned: "맥 한도로 에이전트를 바꿨다" } : wish?.ok ? { cloudPending: true as const } : {}),
+    })
     out(`LAUNCH-QUEUED ${queued.id} ${queued.reason}`)
     return 0
   }
@@ -2301,11 +2307,12 @@ async function executeMain(given: string[], execute: typeof runAsync, admission:
   const wish = cloudWish(a, argv, retryRepo, remoteSelector !== null)
   if (wish && !wish.ok) err(`경고: 지시서에 cloud 표시가 있지만 클라우드에서 시작하지 않는다. ${wish.reason}`)
   if (local) {
-    const tryCloud = wish?.ok === true && cloudTurn()
+    const changedAgent = wish?.ok && wish.codex && !!decided?.limitedTo
+    const tryCloud = wish?.ok === true && !changedAgent && cloudTurn()
     let limitsNote = ""
-    const blocked = tryCloud ? cloudBlock(retryRepo, wish.model, (note) => (limitsNote = note)) : null
+    const blocked = tryCloud ? cloudBlock(retryRepo, wish.model, wish.codex, (note) => (limitsNote = note)) : null
     const base = launchWaitRequest(a, argv, retryRepo, reusedTerminal, queueRun, registered, preparedIssue.item)
-    const cloud = { key: preparedIssue.key, issue: preparedIssue.issue }
+    const cloud = { ...(wish?.ok && wish.codex ? { provider: "codex" as const } : {}), key: preparedIssue.key, issue: preparedIssue.issue }
     if (base.openPrAck !== undefined) out(`open-pr-ack: ${base.openPrAck}`)
     let capacity: Awaited<ReturnType<typeof admitLaunch>>
     try {
@@ -2324,7 +2331,10 @@ async function executeMain(given: string[], execute: typeof runAsync, admission:
       }
       // 클라우드에 맡기지 못해 맥에서 띄울 차례다. 미룬 한도 거절을 여기서 낸다. only 는 맥에서 띄우지 않으므로 그대로 등록한다
       if (heldLimit && !(wish?.ok && cloudOnlySpec(a.spec))) return reportDecision(heldLimit)!
-      capacity = await admitLaunch(retryRepo, { ...base, ...(wish?.ok ? { cloud, ...(blocked ? { cloudBlocked: blocked } : {}) } : {}) })
+      capacity = await admitLaunch(retryRepo, {
+        ...base,
+        ...(changedAgent ? { cloudReturned: "맥 한도로 에이전트를 바꿨다" } : wish?.ok ? { cloud, ...(blocked ? { cloudBlocked: blocked } : {}) } : {}),
+      })
     } catch (e) {
       if (!(e instanceof CloudRefused)) throw e
       err(`거부: ${e.message}`)

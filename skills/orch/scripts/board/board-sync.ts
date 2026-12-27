@@ -191,6 +191,7 @@ import { featurePlanProblem, finalFeatureStageFinished, isFeatureItem } from "..
 import { outside } from "../lib/github/outside.ts"
 import { mergeStageHold, type ChangedFile, type MergeStageHold } from "../core/merge-stage.ts"
 import { boardPath } from "../lib/board/board-file.ts"
+import { mayHaveCodexJobs } from "../lib/cloud/gate.ts"
 import { prWritten } from "../lib/cloud/board.ts"
 import { cloudRecords, noteSyncedPr, type CloudRecord } from "../lib/cloud/records.ts"
 import { transact } from "../../../../modules/work-board/store.ts"
@@ -718,7 +719,7 @@ export function main(argv: string[]): number {
           try {
             return cloudRecords(repo)
           } catch (e) {
-            err(`board-sync: 클라우드 작업 기록을 읽지 못해 그 작업의 worker 줄에 PR 을 잇지 않는다: ${(e as Error).message}`)
+            err(`board-sync: 클라우드 작업 기록을 읽지 못해 클라우드 작업일 수 있는 항목에 PR 을 잇지 않는다: ${(e as Error).message}`)
             return null
           }
         }),
@@ -1035,7 +1036,7 @@ export function main(argv: string[]): number {
         const { branch: target, row, keepBranch } = to
         // 조회에 실패하면 열린 PR 이 없는 것으로 보고 머지된 PR 만 찾는다. 클라우드 작업의 기록을 읽지 못하면 다음 틱에 다시 본다
         const opened = (q.openPrsKnown() ?? []).filter((pr) => pr.headRefName === target)
-        const found = prToLink(item, to, { opened, merged: () => q.mergedPrForBranch(target), skipPrs, ignored, jobs: q.cloudJobs })
+        const found = prToLink(item, to, { opened, merged: () => q.mergedPrForBranch(target), skipPrs, ignored, jobs: q.cloudJobs, mayHaveCodexJobs: () => mayHaveCodexJobs(repo) })
         if (!found) return
         const itemIds = [id, ...absorbedIds(item)]
         const number = String(found.number)

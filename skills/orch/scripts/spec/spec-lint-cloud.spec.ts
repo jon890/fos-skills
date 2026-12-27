@@ -38,7 +38,7 @@ for (const [name, lines, expected] of [
   ["검증이 섞인 기능 루프", [`loop: { spec: ${SPEC}, stages: implementation 2/3 verify }`], /`implementation 2\/3` 처럼 구현만 적고.*검증.*맥에서 따로/],
   ["검증만 맡는 기능 루프", [`loop: { spec: ${SPEC}, stages: verify }`], /구현 단계만 클라우드에/],
   ["문서 통합이 섞인 기능 루프", [`loop: { spec: ${SPEC}, stages: implementation 3/3 verify docs-consolidate }`], /구현 단계만 클라우드에/],
-  ["Codex 에이전트", ["worker: { agent: codex, model: gpt-5.6, effort: medium, row: impl, reason: 작은 변경 }"], /Claude 만 실행/],
+  ["Grok 에이전트", ["worker: { agent: grok, model: grok, effort: medium, row: impl, reason: 작은 변경 }"], /맡길 수 없다/],
   ["PR 생성 허락 없음", ["permissions: [ push ]"], /pr-create 가 없다/],
   ["work 가 아닌 유형", ["kind: pr", "pr: 3"], /work 만 받는다/],
   ["번호 예약", ["reserve: { requests: [ { kind: adr, module: docs, name: x } ] }"], /번호 예약/],

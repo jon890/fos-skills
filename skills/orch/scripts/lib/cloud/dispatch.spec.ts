@@ -1,6 +1,8 @@
 // 시작하는 도중 다른 쪽이 기록을 바꿔도 두 번 시작하지 않는지 본다. 틱 전체의 순서와 중단 복구는 loop/steps/launch-queue-cloud.spec.ts 가 본다.
+import { machineProblems } from "../../core/machine-config.ts"
+import { codexArgs } from "./codex-run.ts"
 import assert from "node:assert/strict"
-import { mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync, renameSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { afterEach, beforeEach } from "node:test"
 import { POLICY } from "../../../tests/fixtures/multi-mac.ts"
@@ -21,7 +23,7 @@ import { withLocker, type Locker } from "../flock.ts"
 import type { RunResult } from "../proc.ts"
 import { acquireQueueLock, releaseQueueLock } from "../queue/queue-lock.ts"
 import { ownMark } from "../spec/common-document.ts"
-import { noteActive, withCloudLock } from "./gate.ts"
+import { codexDir, noteActive, withCloudLock } from "./gate.ts"
 import { needsRecovery, recoverClouds, replayLock, startCloudWaits } from "./dispatch.ts"
 import { cloudRecords, editCloudRecords, endCloud, runCloud, updateCloudRecord } from "./records.ts"
 import { cloudClone, type CloudStart, type StartInput } from "./start.ts"
@@ -755,4 +757,60 @@ test("받아서 끝낸 인계 기록만 있는 기능은 넘긴 것으로 보지
   await editLaunchWaits(world.repo, (rows) => void (rows[0].item = "one"))
   await dispatchOnce(start)
   assert.deepEqual([started, waiting()], [1, []], launchWaits(world.repo)[0]?.cloudBlocked)
+})
+
+const fixtureEnv = "00000000-0000-0000-0000-000000000000~asenvcfg_fixture"
+
+test("Codex 맥 설정은 환경 값 가운데 물결표만 허용하고 계정과 잘못된 환경 값은 거부한다", () => {
+  const problems = (env: string, account = "system-default") => machineProblems({ cloud: { codex: { repos: { "octo/app": { env, account } } } } })
+  assert.deepEqual(problems(fixtureEnv), [])
+  assert.ok(problems(fixtureEnv, "a~b").length)
+  for (const env of ["a b", "a/b", "a'b", 'a"b', "~b", "a~", "a~b~c"]) assert.ok(problems(env).length, env)
+})
+
+test("작은 고침에서 물결표가 든 환경 값을 Codex 실행 인자에 그대로 전하고 연결이 끊겨도 다시 시작하지 않는다", async () => {
+  const { repo, now } = world
+  world.config({ cloud: { enabled: true, codex: { enabled: true } } })
+  world.machine({ cloud: { codex: { repos: { "octo/app": { env: fixtureEnv, account: "system-default" } } } } })
+  process.env.ORCH_SYSTEM_CODEX_HOME = world.root
+  world.accounts = {
+    codex: { activeAccountId: null, systemDefault: { providerAccountId: "sample" } },
+    rateLimits: {
+      codex: { status: "ok", updatedAt: now, usageMetadata: { readingAccount: { runtime: "host", accountId: null } }, weekly: { windowMinutes: 10080, usedPercent: 1, resetsAt: now + 1 } },
+    },
+  }
+  const extra = world.extra
+  const sha = "a".repeat(40)
+  world.extra = (argv, opts) =>
+    argv.includes("fetch") ? answer() : argv.includes("FETCH_HEAD^{commit}") ? answer(sha) : argv.includes("refs/heads/main") ? answer(sha + "\trefs/heads/main") : extra(argv, opts)
+  const spec = cloudSpec(repo, "a", { lines: ["cloud: true", "worker: { agent: codex, model: gpt-5.6, effort: medium, row: small-fix, reason: 작은 변경, outside: 테스트용 모델 }"] })
+  await editLaunchWaits(repo, (rows) => rows.push(waitRow("a", repo, { spec, args: ["--spec", "a.md", "--name", "a"], cloud: { provider: "codex", key: null, issue: null } })))
+  const jobs = []
+  const run = () =>
+    world.run(() =>
+      retryLaunchWaits(repo, "run_a", {
+        now: () => now,
+        cloud: {
+          start,
+          codex: async (job) => {
+            assert.equal(statSync(codexDir(repo)).mode & 0o777, 0o700)
+            jobs.push(job)
+            return true
+          },
+        },
+        replay: async (row) => {
+          replayed.push(row.cloudBlocked)
+          return answer()
+        },
+      }),
+    )
+  await run()
+  await run()
+  assert.deepEqual(replayed, [])
+  assert.equal(jobs.length, 1, JSON.stringify(launchWaits(repo)))
+  assert.ok(jobs[0].prompt.includes(sha))
+  assert.deepEqual(codexArgs(jobs[0]).slice(0, 5), ["exec", "--cloud", "--env", fixtureEnv, "--json"])
+  assert.equal(record().provider, "codex")
+  assert.equal(record().state, "running")
+  assert.equal(started, 0)
 })
