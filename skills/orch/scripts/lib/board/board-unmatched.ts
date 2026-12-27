@@ -147,11 +147,12 @@ function record(repo: string, id: string, pr: string, extra: Pick<UnmatchedEntry
 }
 
 // 연결 기록을 ignored 로 바꾸거나 PR 을 PR 줄에 옮긴 뒤에 부른다. 그 항목의 다른 PR 기록은 남긴다
-export function clearUnmatched(repo: string, id: string, pr: string): void {
+export function clearUnmatched(repo: string, id: string, pr: string, options: { onlyMerge?: boolean } = {}): void {
   if (!fileOf(repo).read(existsSync)) return
   access(repo, true, (data) => {
     const records = data.items[id]
     if (!records) return
+    if (options.onlyMerge && (records[pr]?.waiting || records[pr]?.unpicked)) return
     delete records[pr]
     if (Object.keys(records).length === 0) delete data.items[id]
   })

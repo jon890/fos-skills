@@ -142,11 +142,18 @@ export function workAssignments(repo: string): WorkAssignment[] {
   return text === null ? [] : parseWorkAssignments(JSON.parse(text))
 }
 
-async function update<T>(repo: string, change: (rows: WorkAssignment[]) => T): Promise<T> {
+export async function withWorkAssignments<T>(repo: string, work: (rows: WorkAssignment[]) => T): Promise<T> {
   const lock = stateFile(repo, "work-assignments.lock")
   if (!(await acquireLock(lock, Date.now() + 5000))) throw new Error("최초 배정 기록 잠금 시간 초과")
   try {
-    const rows = workAssignments(repo)
+    return work(workAssignments(repo))
+  } finally {
+    releaseLock(lock)
+  }
+}
+
+async function update<T>(repo: string, change: (rows: WorkAssignment[]) => T): Promise<T> {
+  return withWorkAssignments(repo, (rows) => {
     const result = change(rows)
     stateFile(repo, "work-assignments.json").write((file) => {
       try {
@@ -157,9 +164,7 @@ async function update<T>(repo: string, change: (rows: WorkAssignment[]) => T): P
       atomicWrite(file, JSON.stringify(rows, null, 2) + "\n")
     })
     return result
-  } finally {
-    releaseLock(lock)
-  }
+  })
 }
 
 export function assignedWorkId(repo: string, dispatch: string | null, task: string | null = null): string | undefined {

@@ -52,14 +52,16 @@ function onBranches(repo: string): Set<string> {
   return new Set(done.stdout.split("\n"))
 }
 
+type SideCommits = { lost: string[]; unread: string | null }
+
 // at 은 워크트리나 그 등록 자리다. kept 는 그 커밋이 기준이나 원격에 있는지다.
 // rewritten 은 그 커밋의 이력이 rebase 로 해시만 바뀌어 tips 에 모두 있는지다. 함께 작업한 브랜치가 머지되어 지워지면 rebase 전 커밋이 어느 기록에도 없다
 // 옮긴 기록이 비었으면 볼 것이 없어 통과한다. 오래되어 git 이 비운 기록은 워크트리를 남겨도 되찾을 길이 없다
-export function sideCheck(repo: string, at: string, kept: (sha: string) => RemoteCheck, rewritten: (sha: string, tips: string[]) => boolean): Check {
+export function sideCommits(repo: string, at: string, kept: (sha: string) => RemoteCheck, rewritten: (sha: string, tips: string[]) => boolean, firstOnly = false): SideCommits {
   let missed = 0
   const safe: string[] = []
   const lost: string[] = []
-  let unsure: Check = PASS
+  let unread: string | null = null
   try {
     const left = sideShas(movesOf(at))
     const logged = left.length ? onBranches(repo) : new Set<string>()
@@ -71,14 +73,24 @@ export function sideCheck(repo: string, at: string, kept: (sha: string) => Remot
       if (seen.on) safe.push(sha)
       else if (seen.on === false) lost.push(sha)
       if (seen.on !== null) continue
-      unsure = unknown(`브랜치 밖에서 만든 커밋 ${sha.slice(0, 12)} 이 원격에 있는지 확인하지 못했다: ${seen.why}`)
+      unread = `브랜치 밖에서 만든 커밋 ${sha.slice(0, 12)} 이 원격에 있는지 확인하지 못했다: ${seen.why}`
       // GitHub 가 죽었을 때 커밋마다 묻지 않는다
       if (++missed >= MISS_MAX) break
     }
-    const gone = lost.find((sha) => !safe.length || !rewritten(sha, safe))
-    if (gone) return block(`브랜치 밖에서 만든 커밋이 원격에 없다: ${gone.slice(0, 12)}`)
+    const gone: string[] = []
+    for (const sha of lost) {
+      if (safe.length && rewritten(sha, safe)) continue
+      gone.push(sha)
+      if (firstOnly) break
+    }
+    return { lost: gone, unread }
   } catch (e) {
-    return unknown(`HEAD 를 옮긴 기록(reflog)을 확인하지 못했다: ${oneLine((e as Error).message)}`)
+    return { lost: [], unread: `HEAD 를 옮긴 기록(reflog)을 확인하지 못했다: ${oneLine((e as Error).message)}` }
   }
-  return unsure
+}
+
+export function sideCheck(repo: string, at: string, kept: (sha: string) => RemoteCheck, rewritten: (sha: string, tips: string[]) => boolean): Check {
+  const { lost, unread } = sideCommits(repo, at, kept, rewritten, true)
+  if (lost.length) return block(`브랜치 밖에서 만든 커밋이 원격에 없다: ${lost[0].slice(0, 12)}`)
+  return unread ? unknown(unread) : PASS
 }

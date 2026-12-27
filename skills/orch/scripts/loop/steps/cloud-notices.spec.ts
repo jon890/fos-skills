@@ -1,7 +1,9 @@
 // 클라우드 PR 찾기, CI 감시, 클라우드 알림을 틱의 순서대로 부른다. GitHub 는 메모리 모델이고 Run 알림은 가짜 orca 가 받는다.
 import assert from "node:assert/strict"
-import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs"
-import { basename, join } from "node:path"
+import { EventEmitter } from "node:events"
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { basename, dirname, join } from "node:path"
+import { PassThrough } from "node:stream"
 import { afterEach, beforeEach, mock } from "node:test"
 import { cloudRow, cloudSpec, cloudWorld, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
 import { memoryOf, prsState } from "../../../tests/fixtures/github-spec.ts"
@@ -9,7 +11,12 @@ import { REPO_CONFIG } from "../../../tests/fixtures/multi-mac.ts"
 import { test } from "../../../tests/helpers/lock-test.ts"
 import { boardPath } from "../../lib/board/board-file.ts"
 import { readBoard } from "../../lib/board/board.ts"
-import { cloudFile, cloudRecords, counted, editCloudRecords, endCloud, PR_GONE, updateCloudRecord, type CloudRecord } from "../../lib/cloud/records.ts"
+import { cloudFile, cloudLine, cloudRecords, counted, editCloudRecords, endCloud, PR_GONE, sessionRefusal, updateCloudRecord, type CloudRecord } from "../../lib/cloud/records.ts"
+import { executeCodex } from "../../lib/cloud/codex-run.ts"
+import { recoverClouds } from "../../lib/cloud/dispatch.ts"
+import { codexDir } from "../../lib/cloud/gate.ts"
+import { launchWaits } from "../../lib/launch/launch-queue.ts"
+import { machineDir } from "../../lib/machine/machine.ts"
 import { cloudMark } from "../../lib/cloud/prompt.ts"
 import { cloudClone } from "../../lib/cloud/start.ts"
 import { writeRecord } from "../../lib/distribution/handoff-records.ts"
@@ -3848,6 +3855,76 @@ test("Codex 인계와 늦은 결과는 한 번씩만 알리고 같은 브랜치�
   assert.equal(record().pr, null)
   assert.equal(resent.length, 0)
 })
+
+for (const [scenario, stderr, expected, pushedBranch] of [
+  ["로컬 설정을 거절하면 맥 대기열로 한 번만 돌리고 알린다", "Error: --cloud cannot enforce the local config override model_reasoning_effort", "CLOUD-START-FAILED", false],
+  ["지원하지 않는 추론 강도를 요청 전에 거절하면 맥 대기열로 한 번만 돌리고 알린다", "Error: Unsupported --effort level for --cloud. Try low, medium, or high.", "CLOUD-START-FAILED", false],
+  ["실행 폴더를 신뢰하지 않아 요청 전에 거절하면 맥 대기열로 한 번만 돌리고 알린다", "Error: Not inside a trusted directory and --skip-git-repo-check was not specified.", "CLOUD-START-FAILED", false],
+  [
+    "요청 결과를 모르는 gRPC 오류는 중복 실행을 막고 알림 재시도 때 새로 올라온 브랜치를 한 번 알린다",
+    "Error: thread/start failed: gRPC failed; request outcome may be unknown: RpcStatus { code: 3, .. }",
+    "CLOUD-HANDOFF",
+    true,
+  ],
+  ["원인을 모르는 오류도 시작 여부를 확인할 때까지 중복으로 띄울 수 없게 두고 한 번만 알린다", "Error: unexpected failure", "CLOUD-HANDOFF", false],
+  ["오류를 출력하기 전에 종료하면 진단 파일을 덮어쓰고 중복 실행 없이 인계한다", "", "CLOUD-HANDOFF", false],
+] as const) {
+  test("Codex가 " + scenario, async () => {
+    const { repo, root, now } = world
+    seed({ provider: "codex", base: "main", url: null, notified: {}, codex: { slug: "octo/app", start: HEADS[0] } })
+    const diagnostic = join(machineDir(), "cloud", "codex-start-errors", basename(codexDir(repo)) + ".log")
+    mkdirSync(dirname(diagnostic), { recursive: true, mode: 0o700 })
+    writeFileSync(diagnostic, "이전 작업의 오류\n", { mode: 0o600 })
+    const env = "test-environment"
+    const thread = "thread_fixture"
+    const detail = stderr && expected === "CLOUD-HANDOFF" ? `env=${env} thread_id=${thread}\n` : ""
+    const child = Object.assign(new EventEmitter(), { pid: 1, stdout: new PassThrough(), stderr: new PassThrough() })
+    const running = executeCodex({ id: "a", branch: record().branch, repo, slug: "octo/app", env, home: root, prompt: "테스트", model: "", effort: null }, () => child)
+    child.stdout.end()
+    child.stderr.end(stderr ? `${stderr}\n${detail}` : "")
+    child.emit("close", 1)
+    await running
+    if (pushedBranch) {
+      refuseSend = true
+      await run()
+      assert.deepEqual(kinds(), [])
+      assert.equal(record().codex!.remote, undefined)
+      world.remoteBranches = [record().branch]
+      refuseSend = false
+    }
+    await run()
+    assert.deepEqual(kinds(), [expected])
+    for (let tick = 0; tick < 2; tick++) {
+      await world.run(() => recoverClouds(repo, now))
+      await run()
+    }
+    assert.deepEqual(kinds(), [expected])
+    assert.doesNotMatch(sent[0].body + cloudLine(record()) + JSON.stringify(record()), /test-environment|thread_fixture|Error:/)
+    const saved = readFileSync(diagnostic, "utf8")
+    assert.ok(saved.startsWith((stderr || "오류 출력을 확인하지 못했다") + "\n"))
+    assert.doesNotMatch(saved, /test-environment|thread_fixture/)
+    assert.equal(statSync(diagnostic).mode & 0o777, 0o600)
+    if (expected === "CLOUD-START-FAILED") {
+      assert.equal(record().state, "ended")
+      assert.equal(counted(record()), false)
+      const [wait] = launchWaits(repo)
+      assert.deepEqual(
+        launchWaits(repo).map((row) => row.id),
+        ["a"],
+      )
+      assert.equal(wait.cloud, undefined)
+      assert.equal(wait.cloudReturned, record().failure)
+    } else {
+      const branchStatus = pushedBranch ? "있음" : "없음"
+      assert.ok(sent[0].body.includes("원격 브랜치 " + branchStatus))
+      assert.equal(record().codex!.remote, branchStatus)
+      assert.equal(record().state, "running")
+      assert.equal(counted(record()), true)
+      assert.match(sessionRefusal(repo, record().spec) ?? "", /클라우드에서 도는 중/)
+      assert.deepEqual(launchWaits(repo), [])
+    }
+  })
+}
 
 for (const quota of [false, true]) {
   const reason = quota ? "리뷰 계정의 사용 한도로만 실패했다" : "취소된 체크만 있다"

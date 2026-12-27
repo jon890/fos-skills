@@ -776,7 +776,7 @@ test("작은 고침에서 물결표가 든 환경 값을 Codex 실행 인자에 
   world.accounts = {
     codex: { activeAccountId: null, systemDefault: { providerAccountId: "sample" } },
     rateLimits: {
-      codex: { status: "ok", updatedAt: now, usageMetadata: { readingAccount: { runtime: "host", accountId: null } }, weekly: { windowMinutes: 10080, usedPercent: 1, resetsAt: now + 1 } },
+      codex: { status: "ok", updatedAt: now, usageMetadata: { readingAccount: { runtime: "host", accountId: null } }, weekly: { windowMinutes: 10080, usedPercent: 1, resetsAt: now + 60_000 } },
     },
   }
   const extra = world.extra
@@ -810,6 +810,8 @@ test("작은 고침에서 물결표가 든 환경 값을 Codex 실행 인자에 
   assert.equal(jobs.length, 1, JSON.stringify(launchWaits(repo)))
   assert.ok(jobs[0].prompt.includes(sha))
   assert.deepEqual(codexArgs(jobs[0]).slice(0, 5), ["exec", "--cloud", "--env", fixtureEnv, "--json"])
+  assert.deepEqual(codexArgs(jobs[0]).slice(5, -1), ["--model", "gpt-5.6", "--effort", "medium"])
+  assert.deepEqual(codexArgs({ ...jobs[0], effort: "기본" }).slice(5, -1), ["--model", "gpt-5.6"])
   assert.equal(record().provider, "codex")
   assert.equal(record().state, "running")
   assert.equal(started, 0)

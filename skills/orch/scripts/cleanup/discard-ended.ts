@@ -5,7 +5,6 @@
 // 상주 루프는 부르지 않는다. 사람이나 메인 세션이 부를 때만 돈다.
 
 import { createHash } from "node:crypto"
-import { otherRepos } from "../lib/cleanup/nested-repos.ts"
 import { allWorkers, cached, LookupError, sessionBase, workerWorktree, type WorkerRow } from "../lib/cleanup/ownership.ts"
 import { pullsHolding, REMOTE_HEADS } from "../lib/cleanup/temp-commits.ts"
 import { tempRecordAt } from "../lib/cleanup/temp-records.ts"
@@ -153,16 +152,10 @@ function linkedPr(repo: string, base: string, path: string, target: Seen, worker
   return { kind: "ended", prs: states.join(", ") }
 }
 
-// 안에 든 다른 git 저장소. status 는 그 폴더 이름만 내고 안의 커밋은 알리지 않는다
-function nestedRepos(path: string): string[] {
-  const others = otherRepos(path)
-  if (!others.ok) throw new Refused(others.reason)
-  return others.found.map((dir) => `${dir}/`)
-}
-
 // 사라질 것이 커밋 안 된 변경과 추적하지 않는 파일뿐인지. status 에 안 보이게 표시한 파일은 일부러 고쳐 둔 것일 수 있어 사용자에게 묻는다
-function onlyFiles(path: string, { temp, stuck, stopped, autostash, sequence, keptIgnored }: Seen): boolean {
+function onlyFiles(path: string, { temp, stuck, stopped, autostash, sequence, keptIgnored, loss }: Seen): boolean {
   if (!temp || temp.left.length || temp.rest.length || stuck.length || stopped || autostash.length || sequence || keptIgnored.length) return false
+  if (loss && (loss.repos.length || loss.refs.length || loss.side.length)) return false
   return !hiddenFiles(shown("status 에 안 보이게 표시한 파일", path, "ls-files", "-v", "-z")).length
 }
 
@@ -198,9 +191,7 @@ async function sortOut(repo: string, base: string): Promise<Groups> {
       const lines: string[] = []
       describe(repo, base, target, (line) => lines.push(line))
       lines.splice(1, 0, `연결된 PR: ${linked.prs}`)
-      const nested = nestedRepos(path)
-      if (nested.length) lines.push(`안에 든 다른 git 저장소 ${nested.length}개: ${nested.join(", ")}. 그 안의 커밋이 원격에 있는지는 보지 않았다`)
-      groups[!nested.length && onlyFiles(path, target) ? "together" : "ask"].push({ path, lines, confirm: confirmation(target), workerHere })
+      groups[onlyFiles(path, target) ? "together" : "ask"].push({ path, lines, confirm: confirmation(target), workerHere })
     } catch (e) {
       // 하나를 읽다 난 오류가 다른 것을 막지 않는다
       groups.untouched.push({ path, why: isStop(e) ? e.message : `확인하지 못했다 (${messageOf(e)})` })

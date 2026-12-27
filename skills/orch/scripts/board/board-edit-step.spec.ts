@@ -221,7 +221,7 @@ test("clear-done 은 끝난 단계를 지우고 번호를 다시 매기며 띄�
   const launches = join(repo, ".orch/state/step-launches.jsonl")
   mkdirSync(dirname(launches), { recursive: true })
   writeFileSync(launches, JSON.stringify({ item: "a", number: 2, step: "2. [auto] 검증", dispatch: "ctx_1", branch: "feat/a" }) + "\n")
-  await ok(["clear-done", "a"], "BOARD-CLEAR a 1 0/2")
+  await ok(["clear-done", "a"], "BOARD-CLEAR a 1 0/2\nBOARD-RENUMBER a 2->1 3->2")
   const rows = readFileSync(launches, "utf8")
     .trim()
     .split("\n")
@@ -275,7 +275,7 @@ test("clear-done 은 열린 단계 승인이 있는 항목의 번호를 바꾸�
   await refused(["clear-done", "a"], /열린 단계 승인/)
   const all = await orch(["clear-done", "--all"])
   assert.equal(all.code, 0, all.err)
-  assert.equal(all.out, "BOARD-CLEAR b 1 0/1\n")
+  assert.equal(all.out, "BOARD-CLEAR b 1 0/1\nBOARD-RENUMBER b 2->1\n")
   assert.match(all.err, /a: 열린 단계 승인이 있다/)
   await ok(["show", "a", "--full"], "BOARD a doing 1/2\n✓ 1. 구현\n2. [ask] 배포")
 })
@@ -285,7 +285,11 @@ test("clear-done 은 단계 번호가 있고 아직 처리하지 않은 카드�
   mkdirSync(dirname(approvals), { recursive: true })
   const card = { version: 1, title: "배포", run: "R", terminal: null, preview: null, item: "a", step: 2, then: null, real: null, command: null }
   const rest = { createdAt: "2026-11-21T00:00:00Z", press: null, note: null, reason: null }
-  const next = { open: /열린 단계 승인.*approval cancel card/, approved: /승인됐지만 아직 쓰지 않은 카드.*approval check card/, revise: /고쳐 달라고 한 카드.*approval add card/ }
+  const next = {
+    open: /열린 단계 승인.*approval cancel card/,
+    approved: /승인됐지만 아직 쓰지 않은 카드.*승인 신호가 없어 새 카드에서 다시 승인받는다/,
+    revise: /고쳐 달라고 한 카드.*approval add card/,
+  }
   const entry = (kind: string, state: string, number: number | null, version = 1) => ({
     ...card,
     id: "card",
@@ -299,6 +303,7 @@ test("clear-done 은 단계 번호가 있고 아직 처리하지 않은 카드�
   // 같은 id 로 다시 올린 카드는 옛 버전이 남는다. 최신 버전의 상태만 본다
   const cases: [ReturnType<typeof entry>[], keyof typeof next | null][] = [
     [[entry("step", "approved", 2)], "approved"],
+    [[entry("step", "approved", 9)], "approved"],
     [[entry("step", "revise", 2)], "revise"],
     [[entry("post", "open", 2)], "open"],
     [[entry("post", "approved", 2)], "approved"],
@@ -322,11 +327,11 @@ test("clear-done 은 단계 번호가 있고 아직 처리하지 않은 카드�
     save(board)
     writeFileSync(approvals, JSON.stringify({ seq: entries.length, entries }))
     if (held) await refused(["clear-done", "a"], next[held])
-    else await ok(["clear-done", "a"], "BOARD-CLEAR a 1 0/1")
+    else await ok(["clear-done", "a"], "BOARD-CLEAR a 1 0/1\nBOARD-RENUMBER a 2->1")
     save(board)
     const all = await orch(["clear-done", "--all"])
     assert.equal(all.code, 0, all.err)
-    assert.equal(all.out, held ? "BOARD-NONE\n" : "BOARD-CLEAR a 1 0/1\n")
+    assert.equal(all.out, held ? "BOARD-NONE\n" : "BOARD-CLEAR a 1 0/1\nBOARD-RENUMBER a 2->1\n")
     if (held) assert.match(all.err, next[held])
   }
 })

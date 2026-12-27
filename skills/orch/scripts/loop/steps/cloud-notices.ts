@@ -1,5 +1,5 @@
 // 클라우드 작업 알림: 기록에 보낸 표시가 없는 것만 보낸다. 보내지 못했거나 보내다 끊겼으면 다음 틱이 다시 보낸다.
-//     CLOUD-STARTED, CLOUD-START-FAILED   시작과 시작 실패. DIGEST 로 모은다
+//     CLOUD-STARTED, CLOUD-START-FAILED   시작과 시작 실패. Codex 시작 실패는 바로 보내고 나머지는 DIGEST 로 모은다
 //     CLOUD-PR-CI                         첫 CI 결과. 통과든 실패든 한 번이다. 결과를 알리기 전에 PR 이 열린 목록에서 사라졌고 머지됐는지 확인하지 못했으면 마지막으로 본 결과를 보내고 끝낸다
 //                                         열린 PR 이 Draft 면 Draft 라고 적는다. 구현 세션이 정할 것을 남기고 멈춘 PR 일 수 있어 할 일이 다르다(lib/help/notices.ts)
 //                                         옮겨 쓴 실패 판정은 새 판정을 기다린다. 처음 미룬 때부터 CI_WAIT_MS 가 지나면 마지막 판정과 세션에 보낸 상태를 알린다
@@ -67,10 +67,11 @@ import { cloudRecords, endCloud, foundPr, movedHead, PR_GONE, seePrs, unfinished
 import { INTERRUPTED, nudge, resend, sendOrder } from "../../lib/cloud/resend.ts"
 import { ConfigError } from "../../lib/config.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
+import { repoIdentity } from "../../lib/distribution/multi-mac-policy.ts"
 import { isObject } from "../../core/json.ts"
 import { currentChecks, type CiCheck } from "../../core/checks.ts"
 import { ciRunning } from "../../core/stuck-prs.ts"
-import { git } from "../../lib/git.ts"
+import { git, remoteBranch } from "../../lib/git.ts"
 import { github } from "../../lib/github/port.ts"
 import { outside } from "../../lib/github/outside.ts"
 import type { Actor, Thread } from "../../lib/github/review-pages.ts"
@@ -107,12 +108,12 @@ const modelText = (model: string, effort: string | null) => `${model}${effort ? 
 export type CloudPlace = Pick<StepContext, "repo" | "runs" | "primary" | "allowNoChecks" | "kind" | "autoMerge"> & { tickKey?: object }
 // 그 저장소의 열린 PR 과 이번 틱에 판정한 CI
 export type CloudPrs = Pick<StepState, "prs" | "ci" | "ciNames" | "ciStale">
-export type SendCloud = (kind: string, pr: number | null, row: CloudRecord, text: string, run: string | null) => void
+export type SendCloud = (kind: string, pr: number | null, row: CloudRecord, text: string, run: string | null, immediate?: boolean) => void
 
 export const sendToRun =
   (repo: string): SendCloud =>
-  (kind, pr, row, text, run) =>
-    sendNotice(kind, pr, `${row.id} ${row.codex ? "Codex" : row.title}\n${text}`, run, repo)
+  (kind, pr, row, text, run, immediate) =>
+    sendNotice(kind, pr, `${row.id} ${row.codex ? "Codex" : row.title}\n${text}`, run, repo, immediate)
 
 export async function notifyClouds(ctx: StepContext, state: StepState): Promise<StepResult> {
   const { report, errors } = reporter(ctx)
@@ -131,7 +132,7 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
   const send = (row: CloudRecord, name: Sent, kind: string, text: string, pr: number | null = null): boolean => {
     const run = noticeRun(row.run, ctx.runs, ctx.primary)
     try {
-      deliver(kind, pr, row, text, run)
+      deliver(kind, pr, row, text, run, !!row.codex && name === "failed")
     } catch (error) {
       failures.push(`${row.id}: ${oneLine(error)}`)
       return false
@@ -140,6 +141,7 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
     updateCloudRecord(repo, row.id, (entry) => {
       entry.notified[name] = true
       if (name === "ci") delete entry.ciDeferred
+      if (name === "handoff" && entry.codex && row.codex?.remote !== undefined) entry.codex.remote ??= row.codex.remote
     })
     return true
   }
@@ -584,11 +586,19 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
     pickCandidates(rows.filter((row) => !row.codex))
     const missing: CloudRecord[] = []
     for (const row of rows) {
-      if (row.failure !== null && !row.notified.failed) send(row, "failed", "CLOUD-START-FAILED", `클라우드에서 시작하지 못해 맥의 대기 목록으로 되돌렸다: ${row.failure}`)
+      if (row.failure !== null && !row.notified.failed) {
+        const action = row.codex && row.returning ? "맥의 대기 목록으로 돌린다" : "맥의 대기 목록으로 되돌렸다"
+        send(row, "failed", "CLOUD-START-FAILED", `클라우드에서 시작하지 못해 ${action}: ${row.failure}`)
+      }
       if (row.state === "ended" || row.state === "starting") continue
       if (row.codex) {
         const c = row.codex
         if (c.handoff) {
+          // 시작 실행기는 원격 조회를 기다리지 않고 인계를 기록한다
+          if (!row.notified.handoff && c.remote === undefined) {
+            const found = repoIdentity(repo) === c.slug ? remoteBranch(repo, row.branch) : null
+            c.remote = found === null ? "미확인" : found ? "있음" : "없음"
+          }
           if (!row.notified.handoff && !send(row, "handoff", "CLOUD-HANDOFF", `Codex ${c.handoff}. 원격 브랜치 ${c.remote}. 맥에서 확인한다`)) continue
           if (c.late && !row.notified.late) send(row, "late", "CLOUD-LATE", `인계 뒤 Codex 결과가 도착했다(${c.result}). PR은 만들지 않았다`)
         } else {

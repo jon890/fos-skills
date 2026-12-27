@@ -720,3 +720,20 @@ test("담당 저장소에서 Codex를 꺼도 종료한 결정 요청을 한 번 
   assert.equal(row.pr, null)
   assert.equal(row.codex.handoff, "결정 필요")
 })
+
+test("담당 저장소의 Codex 시작 실패도 묶음 알림을 기다리지 않고 한 번만 알린다", async () => {
+  seed(world.repo, "a", {
+    provider: "codex",
+    base: "main",
+    codex: { slug: "octo/app", start: "a".repeat(40) },
+    state: "ended",
+    failure: "Codex CLI가 실행 설정을 거절했다",
+  })
+  await track()
+  await track()
+  assert.deepEqual(
+    sent.map((s) => s.kind),
+    ["CLOUD-START-FAILED"],
+  )
+  assert.match(sent[0].body, /Codex CLI가 실행 설정을 거절했다/)
+})
