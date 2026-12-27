@@ -109,7 +109,7 @@ describe("한 보드의 전체 출력", () => {
   후보 alarm 풀리지 않는 대기: 조건이 PR 머지, 시각, 등록한 사건이 아니라 저절로 풀리지 않는다: 2. [wait: 운영 팀 회신]
   후보 login 끝난 번호: 가리키는 이슈 #12 닫힘: 1. 이슈 #12 가 고쳐졌는지 다시 확인한다
 고칠 것은 확실한 것만이다. 다음: orch board audit --apply
-후보(끝난 번호). 다음: 일이 끝났으면 orch board step <항목> <번호> done, 할 일이 남았으면 text 로 글을 고친다. 번호 없는 줄은 board.ts mark <항목> <줄>
+후보(끝난 번호). 다음: 일이 끝났으면 orch board step <항목> <번호> done, 할 일이 남았으면 text 로 글을 고친다. 번호 없는 줄은 orch board mark <항목> <줄>
 후보(풀리지 않는 대기). 다음: 풀렸으면 orch board step <항목> <번호> done, 아니면 wait "<조건>" 으로 PR 머지, 시각, 사건을 적는다
 `,
     )

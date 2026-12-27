@@ -44,6 +44,12 @@ export function waitsForItem(text: string, id: string): boolean {
   return mark?.mark === "wait" && (mark.condition ?? "").split(/[^\w.-]+/).includes(id)
 }
 
+// `orch board show` 가 보이고 answer 가 받는 줄 이름. 단계는 그 번호, 단계 번호가 없는 줄은 `L<줄 번호>` 다.
+// index 는 itemView 의 lines 안 자리(0부터)이고 줄 번호는 mark 의 번호와 같다
+export function lineLabel(line: { number: number | null }, index: number): string {
+  return line.number === null ? `L${index + 1}` : String(line.number)
+}
+
 // 단계 글이 가리키는 PR 번호(#N). 근거 괄호 안의 번호는 뺀다.
 // 뒤에 영문자나 숫자가 이어지면 `#49dfc2f9` 같은 다른 id 라 번호로 보지 않는다. `#49를` 처럼 한글이 붙은 것은 번호다
 export function stepPrs(step: BoardStep): string[] {

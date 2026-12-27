@@ -21,6 +21,8 @@
 // worker-dismiss 는 코디네이터가 다시 띄울 일이 없다고 확인한 끊김(lost) 줄 하나를 끝남(done)으로 접고 BOARD-DISMISS <항목> <워크트리> <dispatch> 를 낸다.
 //   줄은 워크트리 이름이나 dispatch 로 고른다. 없는 항목이나 줄, 끊김이 아닌 줄, dispatch 가 없는 줄, 접으면 보고로 세어지는 줄(보고 받기 단계, 기능 단계 보고, 리뷰나 검증 줄)은 BOARD-DISMISS-REFUSED <항목>: <이유> 와 종료 코드 1 이다.
 //   루프의 끊김 줄 정리(board-sync.ts)가 접지 못한 줄(워크트리가 남았거나 열린 PR 이 있는 줄)을 사람이 확인한 뒤 접는 데 쓴다.
+// mark 는 board.ts 의 mark 와 같은 동작이다. 줄은 show --full 이 보이는 L 번호(details 다음 next 순서로 빈 줄을 빼고 1부터)이고 L3 과 3 을 같게 받는다. BOARD-MARK <항목> L<줄> done|undo 를 내고 항목 상태까지 바뀌면 끝에 status=<상태> 를 붙인다.
+//   show 는 단계 번호가 없는 줄 앞에 그 번호를 `L3 ` 으로 붙인다. decide 항목은 --full 없이도 번호 없는 미완료 줄을 낸다. answer(board-answer.ts)와 같은 번호를 화면에서 고르게 하려는 것이다.
 // pr-row 는 기능 항목의 PR 줄(board.ts 의 「PR 줄」) 하나의 진행 문구와 기다림을 따로 고치고 worker 줄을 그 줄에 배정한다. BOARD-PR-ROW <항목> <줄 글> 을 낸다.
 //   빈 글(--progress '')은 그 덮어쓰기를 지운다. 표에서 빠져 번호가 없는 줄은 show --json 의 줄 id 를 --row-id 로 준다. 자동 상태는 루프가 쓴다
 //   --drop 은 표에서 빠진 줄을 치우고 BOARD-PR-ROW <항목> dropped <줄 글> 을 낸다. 머지된 PR 이 걸린 줄과 표에 있는 줄은 거절한다
@@ -60,7 +62,7 @@ import { hideEventTag, parseEventTag } from "../../../../extensions/work-board/h
 import { parseStepMark } from "../../../../extensions/work-board/hooks/step-marks.js"
 import { checkCommand } from "../core/step-check.ts"
 import { endCountsAsReport, boardWorkerRows } from "../core/board-workers.ts"
-import { foldLostOps } from "../lib/board/board-ops.ts"
+import { foldLostOps, lineLabel } from "../lib/board/board-ops.ts"
 import { readonlyTools } from "../lib/advance/step-checks.ts"
 import { boardHelp, boardUsage, DISMISS_NEXT, EDIT_VERBS, UNDO_NEXT } from "../lib/help/board.ts"
 import { withNext } from "../lib/help/next.ts"
@@ -102,6 +104,7 @@ const OPTIONS = {
   force: { type: "boolean" },
   all: { type: "boolean" },
   reason: { type: "string" },
+  undo: { type: "boolean" },
   help: { type: "boolean", short: "h" },
 } as const
 
@@ -279,6 +282,22 @@ function dismissLost(file: string, id: string, target: string): number {
   return 0
 }
 
+// 줄 하나를 끝내거나 되돌린다(board.ts 의 mark)
+function markLine(file: string, id: string, number: string, undo: boolean): number {
+  let changed = ""
+  const written = writeBoard(file, (board) => {
+    const op: BoardOp = { kind: "mark", id, number, undo }
+    // 받은 보드는 사본이라 먼저 적용해 바뀔 상태를 안다. 거절될 동작은 저장소가 같은 이유로 거절한다
+    const was = findItem(board, id)?.status
+    const now = applyOp(op, board).ok ? findItem(board, id)?.status : was
+    changed = now === was ? "" : ` status=${String(now)}`
+    return [op]
+  })
+  process.stderr.write(written.stderr.replace("번호는 board.ts list 로 본다", `번호는 orch board show ${id} --full 의 L 번호로 본다`))
+  if (written.code === 0) console.log(`BOARD-MARK ${id} L${number} ${undo ? "undo" : "done"}${changed}`)
+  return written.code
+}
+
 // 테스트는 main 을 함수로 부른다. 직접 실행할 때만 스스로 부른다.
 // 실행 파일 경로(process.argv[1])로는 고르지 않는다. 테스트 실행기(github-memory-main.ts)가 argv[1] 을 이 파일로 바꾼 뒤 main 을 따로 불러 두 번 돈다
 export async function main(argv: string[]): Promise<number> {
@@ -307,6 +326,7 @@ export async function main(argv: string[]): Promise<number> {
   if (values.merged && (verb !== "pr-row" || values.move === undefined)) return usage("--merged 는 pr-row 의 --move 와만 쓴다")
   if ([...rowEdit, values["row-id"]].some((value) => value !== undefined) && verb !== "pr-row") return usage()
   if (values.all && verb !== "clear-done") return usage()
+  if (values.undo && verb !== "mark") return usage()
   if (verb === "clear-done" && (values.json || values.status !== undefined || values.on !== undefined)) return usage()
   if (verb === "del" && (values.json || values.status !== undefined || values.on !== undefined)) return usage()
   if ((values.json && !["get", "list", "show"].includes(verb)) || (values.status !== undefined && verb !== "list") || (values.on !== undefined && ["get", "list", "show"].includes(verb)))
@@ -324,6 +344,23 @@ export async function main(argv: string[]): Promise<number> {
     const mainGuard = guardWrite(repo, "board ignore", values["not-main"])
     if (mainGuard.code !== 0) return mainGuard.code
     return ignoreLink(repo, file, id, third.replace("#", ""))
+  }
+  if (verb === "mark") {
+    const number = /^L?([1-9]\d*)$/i.exec(third ?? "")?.[1]
+    if (args.length !== 3 || !number || values.json || values.status !== undefined || values.on !== undefined) return usage()
+    const repo = values.repo ?? process.cwd()
+    let file: string
+    try {
+      file = boardPath(repo, values.board)
+    } catch (e) {
+      process.stderr.write(`${(e as Error).message}\n`)
+      return 2
+    }
+    const mainGuard = guardWrite(boardRepo(repo, file), "board mark", values["not-main"])
+    if (mainGuard.code !== 0) return mainGuard.code
+    const marked = markLine(file, id, number, values.undo ?? false)
+    if (marked === 0) noteOtherBoard(repo, file, values.board)
+    return marked
   }
   if (verb === "worker-dismiss") {
     if (args.length !== 3 || !third.trim() || values.json || values.status !== undefined || values.on !== undefined) return usage()
@@ -657,9 +694,10 @@ export async function main(argv: string[]): Promise<number> {
       return 1
     }
   }
-  const lines = fullAsked() ? view.lines : verb === "show" ? view.lines.filter((line) => line.number !== null && !line.done) : []
+  const lines = fullAsked() ? view.lines : verb === "show" ? view.lines.filter((line) => !line.done && (line.number !== null || view.status === "decide")) : []
   const unmatched = verb === "show" ? pending(view, unmatchedRecords(values.repo ?? process.cwd())).map((one) => one.line) : []
-  console.log([heading, ...unmatched, ...lines.map(lineOut)].join("\n"))
+  const shown = (line: View["lines"][number]) => `${verb === "show" && line.number === null ? `${lineLabel(line, view.lines.indexOf(line))} ` : ""}${lineOut(line)}`
+  console.log([heading, ...unmatched, ...lines.map(shown)].join("\n"))
   if (verb === "set" && third === "doing" && view.status === "doing" && view.was !== "doing") {
     const next = view.lines.find((line) => line.number !== null && !line.done)
     if (next && !parseEventTag(next.text)) {

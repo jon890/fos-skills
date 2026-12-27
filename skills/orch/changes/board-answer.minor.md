@@ -1,0 +1,2 @@
+- 결정 필요 항목에 답을 받으면 `orch board answer <항목> --text "<답>"` 하나로 답을 기록하고 보드에서 비워요. 같은 답이면 항목을 여럿 적을 수 있어요.
+- 번호 없는 줄은 `orch board show --full` 에 `L3` 처럼 번호가 붙어요. `orch board mark <항목> L3` 으로 끝내고 `--undo` 로 되돌려요.
