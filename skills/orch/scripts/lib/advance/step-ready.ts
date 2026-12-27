@@ -96,9 +96,9 @@ export function readReleased(board: string): ReleasedStep[] {
   return parseReleased(readStored(readyFile()))[boardKey(board)] ?? []
 }
 
-// 방금 시각 대기를 푼 단계를 적는다. 같은 단계를 다시 풀면 푼 시각을 새로 적고 다시 알린다.
+// 방금 시각 대기를 푼 단계를 적는다. told 는 따로 알릴 것이 없는 단계([auto], [ask] 는 그 표시의 알림이 간다)다. 같은 단계를 다시 풀면 푼 시각을 새로 적는다.
 // 끝난 항목과 끝난 단계의 옛 기록은 이때 지운다
-export function recordReleased(board: string, added: { item: string; step: string }[], now: number): void {
+export function recordReleased(board: string, added: Omit<ReleasedStep, "at">[], now: number): void {
   if (added.length === 0) return
   const file = readyFile()
   mkdirSync(dirname(file), { recursive: true })
@@ -122,7 +122,7 @@ export function recordReleased(board: string, added: { item: string; step: strin
         ]),
       )
       const same = (a: { item: string; step: string }, b: { item: string; step: string }) => a.item === b.item && a.step === b.step
-      released[key] = [...(released[key] ?? []).filter((row) => open.get(row.item)?.has(row.step) && !added.some((one) => same(one, row))), ...added.map((one) => ({ ...one, at: now, told: false }))]
+      released[key] = [...(released[key] ?? []).filter((row) => open.get(row.item)?.has(row.step) && !added.some((one) => same(one, row))), ...added.map((one) => ({ ...one, at: now }))]
       writeStored(file, boards, released)
     },
     { waitMs: 15_000, staleMs: 10 * 60_000 },

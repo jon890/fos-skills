@@ -24,7 +24,7 @@ export type ReleasedStep = {
   step: string
   // 푼 시각(ms)
   at: number
-  // 표시 없는 단계의 차례를 알렸는지
+  // 표시 없는 단계의 차례를 알렸는지. [auto], [ask] 가 남은 단계는 그 표시의 알림이 가므로 처음부터 참이다
   told: boolean
 }
 

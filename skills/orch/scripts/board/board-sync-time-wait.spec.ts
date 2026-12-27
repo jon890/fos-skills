@@ -145,6 +145,9 @@ describe("시각이 풀린 단계의 알림", () => {
     await tick()
     assert.deepEqual((await tell()).sort(), ["STEP-READY ask ask 1. [ask] 결정", "STEP-READY auto auto 1. [auto] 구현"])
     assert.deepEqual(await tell(), [])
+    // 승인받아 띄운 뒤 표시를 지운 단계를 새 차례로 다시 알리지 않는다
+    save([item("ask", "doing", ["1. 결정"])])
+    assert.deepEqual(await tell(), [])
   })
 
   test("시각 대기를 거치지 않은 표시 없는 단계는 알리지 않는다", async () => {

@@ -263,8 +263,8 @@ type Decision = {
   linked: { pr: number; branch: string; items: string[] }[]
   // 단계가 기다리는 다른 항목의 PR 마다 저절로 풀리지 않는 까닭(closed, stuck). null 이면 그런 까닭이 없다. 조회하지 못한 PR 은 없다
   waited: Map<string, "closed" | "stuck" | null>
-  // 이번에 시각 대기를 푼 단계의 글(lib/advance/step-ready.ts 의 releasedBody). 저장한 뒤 적는다
-  released: string[]
+  // 이번에 시각 대기를 푼 단계. 저장한 뒤 적는다(lib/advance/step-ready.ts 의 recordReleased)
+  released: { step: string; told: boolean }[]
 }
 
 // 조회표에 없는 질문이 잠금 안의 판정에서 나왔다. 그 항목은 다음 틱에 다시 판정한다
@@ -775,7 +775,7 @@ export function main(argv: string[]): number {
     const waited: Decision["waited"] = new Map()
     // 이번 틱에 시각 대기를 푼 단계. released 는 저장한 뒤 적을 글이다
     const timeFreed = new Map<number, string>()
-    const released: string[] = []
+    const released: Decision["released"] = []
     const skip = (): Decision => ({ skip: true, cmds: [], finish: false, logs, notice: null, reflected: null, unpicked, linked: [], waited, released: [] })
     const cmds: BoardOp[] = []
     const after: BoardOp[] = []
@@ -894,7 +894,7 @@ export function main(argv: string[]): number {
         }
         after.push(...ops)
         timeFreed.set(step.number, text)
-        if (!parseEventTag(step.text)) released.push(releasedBody(text))
+        if (!parseEventTag(step.text)) released.push({ step: releasedBody(text), told: parseStepMark(text)?.mark !== null })
         out(`board-sync: ${id} 의 ${step.number} 번 단계가 기다리던 시각이 지나 wait 표시를 뗀다. 단계는 끝내지 않는다`)
       }
     }
@@ -928,10 +928,11 @@ export function main(argv: string[]): number {
         .sort()
         .at(-1)
       const held = releasedAfter(steps, lastAt)
-      const waits = steps.filter((one) => !one.done && (held.has(one.number) || (parseStepMark(one.text)?.mark === "wait" && !(merged && mergeWaitStep(one, merged)))))
-      after.push(...steps.filter((one) => !one.done && !waits.includes(one)).map((one) => stepOp(id, one.number)))
-      bases.push({ by: "review", left: { wait: waits.length > 0 } })
+      const waits = steps.filter((one) => !one.done && parseStepMark(one.text)?.mark === "wait" && !(merged && mergeWaitStep(one, merged)))
+      after.push(...steps.filter((one) => !one.done && !waits.includes(one) && !held.has(one.number)).map((one) => stepOp(id, one.number)))
+      bases.push({ by: "review", left: { wait: waits.length > 0 || held.size > 0 } })
       waitNotice(waits)
+      if (held.size > 0) out(`board-sync: ${id} 의 ${[...held].join(",")} 번 단계는 시각 대기를 풀기 전의 리뷰 완료로 끝내지 않는다. 일이 끝났으면 orch board step ${id} <번호> done`)
     } else if (review) {
       // 리뷰 브랜치에는 구현 PR 을 연결하지 않는다. 리뷰 완료 보고나 대상 PR 머지로만 끝낸다.
     } else if (featureReporter && !SKIP_STATUS.has(String(item.status))) {
@@ -1497,7 +1498,7 @@ export function main(argv: string[]): number {
     try {
       recordReleased(
         board,
-        used.released.map((step) => ({ item: id, step })),
+        used.released.map((one) => ({ item: id, ...one })),
         now,
       )
     } catch (error) {
