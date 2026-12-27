@@ -185,6 +185,49 @@ test("수동 실행과 두 루프가 겹쳐도 한 번만 조회하고 확실한
   assert.equal(JSON.parse(readFileSync(file, "utf8")).items[0].details[1].done, true)
 })
 
+for (const scenario of ["조회 거절", "조회 중 항목 변경", "연결 이슈 조회 실패"]) {
+  test(scenario + " 때는 보드를 고치거나 후보를 보내지 않는다", async () => {
+    const file = setup([{ id: "a", title: "일", status: "doing", details: ["1. 남은 일", "중간 과정: PR #1 확인"], issue: "https://github.com/example/app/issues/2" }])
+    let expected = readFileSync(file, "utf8")
+    let calls = 0
+    const result = await run([], {
+      env: { ORCH_MACHINE_DIR: tmp },
+      command: async () =>
+        withProbe(
+          () => ({ status: 0, stdout: "https://github.com/example/app.git" }),
+          () =>
+            withOutside(
+              {
+                refreshPage(q) {
+                  const ok = (data) => ({ code: 0, stdout: JSON.stringify(data), stderr: "", timedOut: false })
+                  if (!q) return ok({ resources: { graphql: { limit: 5000, remaining: 4500, reset: Date.now() / 1000 + 3600 } } })
+                  calls++
+                  if (scenario === "조회 거절") return { ...ok({}), code: 1, stderr: "HTTP 429" }
+                  if (scenario === "조회 중 항목 변경") {
+                    expected = expected.replace("남은 일", "바꾼 일")
+                    writeFileSync(file, expected)
+                  }
+                  return ok({ data: { r0: pr(1), r1: null, rateLimit: { cost: 1 } }, errors: [{ path: ["r1"] }] })
+                },
+              },
+              async () => {
+                const r = await refresh(tmp, file, true, false, Date.now() + 30000)
+                if (scenario === "연결 이슈 조회 실패") assert.equal(r.state.results["example/app#2"].status, "failed")
+                else assert.ok(r.error)
+                return 0
+              },
+            ),
+        ),
+    })
+    assert.equal(result.code, 0, result.stderr)
+    assert.equal(calls, 1)
+    assert.equal(readFileSync(file, "utf8"), expected)
+    const state = refreshStore(file, tmp).read()
+    assert.deepEqual(state.delivery, {})
+    assert.deepEqual(state.candidates, [])
+  })
+}
+
 test("이슈 판정만 반복하면 삭제 횟수와 인계를 그대로 두고 기존 닫기 사유를 따른다", async () => {
   const url = "https://github.com/example/app/issues/1"
   setup([])

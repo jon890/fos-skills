@@ -13,8 +13,7 @@ import { type Finding, type State } from "../lib/board/refresh-state.schema.ts"
 import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
 import { registeredRuns } from "../lib/coordinator/loop.ts"
 import { repoIdentity } from "../lib/distribution/multi-mac-policy.ts"
-import { locked } from "../lib/flock.ts"
-import { refreshBudget, Deferred } from "../lib/github/refresh-budget.ts"
+import { refreshBudget, Deferred, lockBefore } from "../lib/github/refresh-budget.ts"
 import { readBatch, type Read, type Target } from "../lib/github/refresh-query.ts"
 import { boardHelp } from "../lib/help/board.ts"
 import { withRunDeadline } from "../lib/proc.ts"
@@ -125,7 +124,7 @@ export async function checkTargets(state: State, targets: Map<string, Target>, r
   }
 }
 
-function reconcile(repo: string, file: string, slug: string, now: Date, data: ReturnType<typeof collect>, state: State, preview: boolean) {
+function reconcile(repo: string, file: string, slug: string, now: Date, data: ReturnType<typeof collect>, state: State, preview: boolean, deadline: number) {
   const input = reader()
   const candidates: Finding[] = []
   const valid = (id: string) => [...(data.links.get(id) ?? [])].every((k) => state.results[k]?.status === "ok")
@@ -162,7 +161,7 @@ function reconcile(repo: string, file: string, slug: string, now: Date, data: Re
     if (valid(c.id) && !report.skipped.includes(c.id))
       candidates.push({ key: c.id, reason: c.reason, revision: hash([c.kind, c.step, c.line, c.text, items.get(c.id)?.status, c.kind === "old" ? items.get(c.id)?.stepAt : c.reason]) })
   const safe = plans.filter((p) => valid(String(p.item.id)) && !report.skipped.includes(String(p.item.id)))
-  const applied = preview ? { fixes: safe.flatMap((p) => p.fixes), failed: [] } : applyPlans(file, safe, localIso(now))
+  const applied = preview ? { fixes: safe.flatMap((p) => p.fixes), failed: [] } : applyPlans(file, safe, localIso(now), deadline)
   return { candidates, applied }
 }
 
@@ -170,7 +169,7 @@ export async function refresh(repo: string, file: string, auto: boolean, preview
   const store = refreshStore(file)
   store.init()
   const requested = Date.now()
-  return locked(join(store.dir, "round.lock"), async () => {
+  return lockBefore(join(store.dir, "round.lock"), deadline, async () => {
     const state = store.read()
     if (auto && !due(state, Date.now())) return { skipped: "한 시간 이내" }
     if (!preview && (state.finished ?? 0) >= requested) return { skipped: "겹친 회차", state }
@@ -180,7 +179,7 @@ export async function refresh(repo: string, file: string, auto: boolean, preview
     const now = new Date()
     const requests = store.requests()
     const data = collect(repo, file, slug, now)
-    const revision = hash([data.items, data.records.items])
+    const revision = hash([data.items, data.records.items, data.records.closures])
     const save = () => {
       if (!preview) store.save(state)
     }
@@ -202,7 +201,8 @@ export async function refresh(repo: string, file: string, auto: boolean, preview
       save()
       return { state, stats: budget.stats, error: (e as Error).message }
     }
-    if (Date.now() >= deadline || revision !== hash([readBoard(file), readIssues(repo).items])) {
+    const fresh = readIssues(repo)
+    if (Date.now() >= deadline || revision !== hash([readBoard(file), fresh.items, fresh.closures])) {
       for (const r of Object.values(state.results)) {
         r.status = "deferred"
         r.reason = "조회 중 보드 변경 또는 실행 시한"
@@ -211,7 +211,7 @@ export async function refresh(repo: string, file: string, auto: boolean, preview
       return { error: "조회 중 보드 변경 또는 실행 시한", stats: budget.stats }
     }
     if (auto && !data.targets.size) state.auto = Date.now()
-    const { applied, candidates } = reconcile(repo, file, slug, now, data, state, preview)
+    const { applied, candidates } = reconcile(repo, file, slug, now, data, state, preview, deadline)
     if (!preview) {
       state.finished = Date.now()
       const peers = new Map()
@@ -225,6 +225,8 @@ export async function refresh(repo: string, file: string, auto: boolean, preview
       }
       publish(state, candidates, registeredRuns(repo)[0]?.run ?? null, save, undefined, peers)
       consumeRequests(requests, state)
+      state.finished = Date.now()
+      save()
     } else state.candidates = candidates
     return { state, stats: budget.stats, applied }
   })
@@ -267,6 +269,7 @@ export async function main(argv: string[], auto = false): Promise<number> {
     const result = values.show
       ? { state: refreshStore(file).read(), error: undefined, applied: undefined, skipped: undefined }
       : await withRunDeadline(performance.now() + 30000, () => refresh(repo, file, auto, !!values["dry-run"], start + 30000))
+    if (auto && result.error) console.error(result.error)
     if (values.json) console.log(JSON.stringify(result))
     else if (!auto) {
       console.log("BOARD-REFRESH", result.skipped ?? result.error ?? "후보 " + result.state?.candidates.length)
