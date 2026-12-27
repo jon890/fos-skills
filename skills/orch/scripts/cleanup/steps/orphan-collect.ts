@@ -493,7 +493,7 @@ export async function collectOrphans({
           place = gitPlace(repo, path, missing)
           seenMove = place ? lastMove(place) : ""
           // 직전 확인은 원격에 다시 묻지 않는다. 그 사이 HEAD 가 움직였으면 지문이 다르다
-          if (place && !recheck) checks.commits = worst(checks.commits, sideCheck(repo, place, branch, kept))
+          if (place && !recheck) checks.commits = worst(checks.commits, sideCheck(repo, place, kept))
         }
       }
       const at = git(repo, "log", "-1", "--format=%ct", tip)

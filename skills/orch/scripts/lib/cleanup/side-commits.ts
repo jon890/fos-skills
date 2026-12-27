@@ -9,84 +9,27 @@ import { MISS_MAX, type RemoteCheck } from "./temp-commits.ts"
 
 type Move = { sha: string; text: string }
 
-const START = /^(?:rebase|pull)\b.*\(start\): /
-const END = /^(?:rebase|pull)\b.*\((finish|abort)\): (?:returning to (?:refs\/heads\/)?(.+))?/
-const CHECKOUT = /^checkout: moving from (.+) to (.+)$/
-const RENAME = /^Branch: renamed refs\/heads\/(.+) to refs\/heads\/(.+)$/
+// 다른 자리로 옮긴 줄. `git rebase <기준> <브랜치>` 는 checkout 줄 없이 옮기고, 이미 최신이면 `rebase: checkout <브랜치>` 하나만 남긴다.
+// 커밋 제목은 `commit: ` 같은 말 뒤에 오므로 줄의 처음부터 맞춰 본다
+const LEFT = /^checkout: moving from |^(?:rebase|pull)\b.*\(start\): |^(?:rebase|pull)\b.*: checkout /
 // HEAD 를 옮기기만 하고 커밋을 만들지 않는 줄. 모르는 글은 만든 것으로 본다
-const MOVE_ONLY = /^$|^(?:checkout|reset|clone|branch|Branch)\b|fast-forward$/i
+const MOVE_ONLY = /^$|^(?:checkout|reset|clone|branch|Branch)\b|^(?:rebase|pull)\b.*\((?:finish|abort)\): |^(?:merge|pull|cherry-pick)\b.*: fast-forward$/i
 
-// 이 브랜치의 이름. 이 워크트리에서 이름을 바꾼 것은 옛 이름도 든다. moves 는 최근 것부터다
-function namesOf(moves: readonly Move[], branch: string): Set<string> {
-  const names = new Set([branch])
-  for (const { text } of moves) {
-    const [, from, to] = RENAME.exec(text) ?? []
-    if (names.has(to)) names.add(from)
-  }
-  return names
-}
-
-// 다른 자리로 옮기며 두고 간 끝 커밋. moves 는 최근 것부터다. 자리는 브랜치 이름이고, 떼어 낸 HEAD 는 null 이다.
-// 어느 자리에서든 되돌리거나 고쳐 쓴 커밋은 사용자가 뺀 것이라 끝 커밋만 센다. 꺼내 보기만 한 자리와 이 브랜치는 세지 않는다
-export function sideShas(moves: readonly Move[], branch: string): string[] {
-  const names = namesOf(moves, branch)
-  const rows = [...moves].reverse()
-  const place = (name: string) => (/^[0-9a-f]{40,64}$/.test(name) ? null : names.has(name) ? branch : name)
-  const detached = new Set<string>()
-  const tips = new Map<string, string>()
-  const madeIn = new Set<string>()
-  // 브랜치로 만든 워크트리에는 첫 줄 뒤에 reset 줄이 하나 더 있다
-  let at: string | null = rows[0]?.text === "" && rows[1]?.text !== "reset: moving to HEAD" ? null : branch
+// 커밋을 만든 뒤 다른 자리로 옮기며 두고 간 끝 커밋. moves 는 최근 것부터다.
+// 그 앞의 커밋은 끝 커밋의 이력에 있고, 그 자리에서 되돌리거나 고쳐 쓴 커밋은 사용자가 뺀 것이다.
+// 어느 브랜치에 있었는지는 이 기록만으로 가릴 수 없다(`git switch --detach feat` 도 `to feat` 로 적힌다). 부르는 쪽이 브랜치의 기록과 견준다
+export function sideShas(moves: readonly Move[]): string[] {
+  const found = new Set<string>()
   let made = false
-  // tip 은 떠날 때의 커밋이고 next 는 옮겨 간 커밋이다. 떼어 낸 HEAD 에서 그 자리에 브랜치를 만들었으면 둘이 같고, 커밋은 그 브랜치가 갖는다
-  const leave = (tip: string | undefined, next: string | null) => {
-    if (tip === undefined || at === branch) return
-    if (at === null) return void (made && tip !== next && detached.add(tip))
-    if (made) madeIn.add(at)
-    if (madeIn.has(at)) tips.set(at, tip)
+  let tip = ""
+  for (const { sha, text } of [...moves].reverse()) {
+    if (LEFT.test(text)) {
+      if (made) found.add(tip)
+      made = false
+    } else if (!MOVE_ONLY.test(text)) made = true
+    tip = sha
   }
-  const enter = (to: string | null) => {
-    at = to
-    made = false
-  }
-
-  for (let i = 0; i < rows.length; i++) {
-    const { sha, text } = rows[i]
-    const tip = rows[i - 1]?.sha
-    const [, from, to] = CHECKOUT.exec(text) ?? []
-    if (from !== undefined) {
-      // 떼어 낸 HEAD 에서 떠나면 이름 대신 커밋이 적힌다. `git switch --detach <브랜치>` 도 여기서 드러난다
-      at = place(from)
-      leave(tip, sha)
-      enter(from === to ? null : place(to))
-    } else if (START.test(text)) {
-      const stop = rows.findIndex((row, n) => n > i && (END.test(row.text) || START.test(row.text) || CHECKOUT.test(row.text)))
-      const [, how, back] = END.exec(rows[stop]?.text ?? "") ?? []
-      if (how === undefined) {
-        // 떼어 낸 HEAD 의 rebase 거나 --quit 로 멈춘 것이다. 어느 쪽이든 그 뒤는 떼어 낸 HEAD 다
-        if (at !== null) leave(tip, null)
-        enter(null)
-        made = true
-        continue
-      }
-      const target = back === undefined ? at : place(back)
-      // `git rebase <기준> <브랜치>` 는 checkout 줄 없이 브랜치를 옮긴다
-      if (target !== at) {
-        leave(tip, null)
-        enter(target)
-      }
-      made ||= how === "finish"
-      i = stop
-    } else {
-      // 이미 최신인 `git rebase <기준> <브랜치>` 는 이 줄 하나만 남긴다
-      const switched = /^(?:rebase|pull)\b.*: checkout (.+)$/.exec(text)?.[1]
-      if (switched !== undefined && place(switched) !== at) {
-        leave(tip, sha)
-        enter(place(switched))
-      } else if (switched === undefined && !MOVE_ONLY.test(text)) made = true
-    }
-  }
-  return [...new Set([...detached, ...tips.values()])]
+  return [...found]
 }
 
 // 두 꼴로 나눠 읽는다. 메모리 git 가짜가 아는 꼴이고, 읽는 사이 HEAD 가 움직인 것은 줄 수로 안다
@@ -102,13 +45,23 @@ function movesOf(at: string): Move[] {
   return shas.map((sha, i) => ({ sha, text: texts[i] }))
 }
 
+// 로컬 브랜치마다의 기록에 있는 커밋. 브랜치에서 만들었다 뺀 것이거나, 이 워크트리를 지워도 그 브랜치의 기록에 남는다
+function onBranches(repo: string): Set<string> {
+  const done = git(repo, ["log", "-g", "--branches", "--format=%H"])
+  if (done.code !== 0) throw new Error(oneLine(done.stderr) || `종료 코드 ${done.code}`)
+  return new Set(done.stdout.split("\n"))
+}
+
 // at 은 워크트리나 그 등록 자리다. kept 는 그 커밋이 기준이나 원격에 있는지다.
 // 옮긴 기록이 비었으면 볼 것이 없어 통과한다. 오래되어 git 이 비운 기록은 워크트리를 남겨도 되찾을 길이 없다
-export function sideCheck(repo: string, at: string, branch: string, kept: (sha: string) => RemoteCheck): Check {
+export function sideCheck(repo: string, at: string, kept: (sha: string) => RemoteCheck): Check {
   let missed = 0
   let unsure: Check = PASS
   try {
-    for (const sha of sideShas(movesOf(at), branch)) {
+    const left = sideShas(movesOf(at))
+    const logged = left.length ? onBranches(repo) : new Set<string>()
+    for (const sha of left) {
+      if (logged.has(sha)) continue
       const local = git(repo, ["for-each-ref", "--contains", sha, "--format=%(refname)", "refs/heads/", "refs/tags/"])
       if (local.code !== 0) throw new Error(oneLine(local.stderr) || `종료 코드 ${local.code}`)
       if (local.stdout.trim()) continue

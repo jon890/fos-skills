@@ -3,6 +3,7 @@
 //   ls-files --others --ignored --directory, ls-files -v
 //   stash list --format=%gs
 //   워크트리 전용 ref(refs/worktree/ 와 그 이웃)의 for-each-ref. 그 워크트리나 그 등록 자리에서 부를 때만 보인다
+//   log -g --branches --format=%H. 브랜치의 끝이었던 커밋을 모두 낸다
 //   전역 --no-optional-locks, status 의 --ignore-submodules=none
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs"
 import { basename, isAbsolute, join, relative, sep } from "node:path"
@@ -37,9 +38,19 @@ const quoted = (text: string): string => {
 }
 const failed = (code: number, stderr: string) => ({ code, stdout: "", stderr, timedOut: false })
 
+const WRITES = new Set(["commit", "reset", "merge", "rebase", "cherry-pick", "revert", "branch", "checkout", "switch", "update-ref", "worktree", "pull"])
+
 export function orphanGit(fake: MemoryGit): OrphanGit {
   const state: OrphanGit = { locks: new Map(), stashes: [], marks: new Map(), tagged: new Set(), gitlinks: new Map(), staged: new Map(), ownRefs: new Map() }
-  const base = fake.run.bind(fake)
+  const plain = fake.run.bind(fake)
+  const tips = new Set<string>()
+  // 브랜치의 끝이 될 수 있는 명령 뒤마다 끝 커밋을 적어 둔다
+  const base: typeof plain = (args, call) => {
+    const done = plain(args, call)
+    const at = args.findIndex((a, i) => !a.startsWith("-") && args[i - 1] !== "-C" && args[i - 1] !== "-c")
+    if (WRITES.has(args[at])) for (const sha of plain([...args.slice(0, at), "for-each-ref", "--format=%(objectname)", "refs/heads/"], call).stdout.split("\n")) if (sha) tips.add(sha)
+    return done
+  }
 
   const run = (args: string[], call: Parameters<MemoryGit["run"]>[1] = {}): Result => {
     let cwd = call.cwd ?? process.cwd()
@@ -63,6 +74,7 @@ export function orphanGit(fake: MemoryGit): OrphanGit {
       return ok(Object.entries(refs).map(([name, object]) => `${object} ${name}\n`).join(""))
     }
     if (command === "check-ignore" && verb === "-q" && rest.length === 3) return checkIgnore(cwd, rest[2], passed)
+    if (command === "log" && verb === "-g" && rest.includes("--branches")) return ok([...tips].map((sha) => `${sha}\n`).join(""))
     if (command === "stash" && verb === "list") return ok(state.stashes.map((title) => `${title}\n`).join(""))
 
     if (command === "worktree" && (verb === "lock" || verb === "unlock")) {
