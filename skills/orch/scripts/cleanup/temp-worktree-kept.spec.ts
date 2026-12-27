@@ -8,7 +8,7 @@ import { beforeEach, describe } from "node:test"
 import { test } from "../../tests/helpers/repo-path-test.ts"
 import { branches, calls, callIn, exists, finishedVerify, fx, git, gone, has, hook, idleShell, inWorld, lacks, runSweep, save, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
 import { orphanGit, type OrphanGit } from "../../tests/fixtures/orphan-git.ts"
-import { ageTemps, answerNotPushed, breakTempRecord, commitIn, dropTempRecordFile, emptyReflog, plainTemp, recordTemp } from "../../tests/fixtures/temp-worktrees.ts"
+import { ageTemps, answerNotPushed, breakLaunch, breakTempRecord, commitIn, dropTempRecordFile, emptyReflog, plainTemp, recordTemp } from "../../tests/fixtures/temp-worktrees.ts"
 import { sendOrphanNotice, sendTempNotice } from "../lib/cleanup/orphan-notice.ts"
 import { GRACE_MS, loadOrphans } from "../lib/cleanup/orphan-record.ts"
 import { dedicatedFolder } from "../lib/cleanup/orphan-repos.ts"
@@ -164,6 +164,21 @@ describe("REQ13: TEMP-WORKTREE-KEPT", () => {
     const next = noticeNext("TEMP-WORKTREE-KEPT", "임시 워크트리 1개") ?? ""
     for (const part of ["먼저 `orch cleanup discard --ended", "메인 세션이 목록을 읽고", "다시 만들 수 없는 파일이 있는 것은 버려도 되는지 사용자에게 묻는다", "버리기 명령으로 사라질 것을 보고"])
       has(next, part)
+  })
+})
+
+describe("읽지 못한 띄우기 기록이 있을 때의 알림", () => {
+  test("살아 있는 worker 의 것일 수 있어 버리는 명령을 적지 않는다", async () => {
+    const path = dirty("temp-a")
+    await judge()
+    ageTemps()
+    await judge()
+    inWorld(() => recordLaunch(fx.repo, { dispatch: "ctx_live", terminal: null, worktree: path, run: null, spec: null }))
+    breakLaunch("ctx_live")
+    const sent: Sent[] = []
+    assert.equal(await notify(sent), 1)
+    has(sent[0].text, path)
+    lacks(sent[0].text, "cleanup discard")
   })
 })
 

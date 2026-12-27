@@ -22,7 +22,8 @@ import type { Entries, Entry, Orphans } from "./orphans.schema.ts"
 // 알림 하나에 이름을 적는 무시 파일 수
 const NAMES_SHOWN = 10
 
-export function orphanItem(repo: string, key: string, entry: Entry): string {
+// unread 는 읽지 못한 주인 기록이 있다는 뜻이다. 살아 있는 worker 의 것일 수 있어 버리는 명령을 뺀다
+export function orphanItem(repo: string, key: string, entry: Entry, unread = false): string {
   const branch = entry.branch ?? key.replace(/^branch:/, "")
   const where = entry.path ? `${entry.path} (브랜치 ${branch})` : `브랜치 ${branch} (워크트리 없음)`
   const kept = entry.kept ?? []
@@ -47,7 +48,7 @@ export function orphanItem(repo: string, key: string, entry: Entry): string {
     `- ${where}: ${facts.join(", ")}`,
     `  이유: ${[...entry.reasons, ...(entry.blocked ? [`지우려다 막혔다: ${entry.blocked}`] : [])].join(", ")}`,
     `  이어 가기: ${carryOn}`,
-    `  버리기: ${unregister}${orchWord()} cleanup discard ${shQuote(gone ? branch : (entry.path ?? branch))} --repo ${shQuote(repo)}`,
+    ...(unread ? [] : [`  버리기: ${unregister}${orchWord()} cleanup discard ${shQuote(gone ? branch : (entry.path ?? branch))} --repo ${shQuote(repo)}`]),
   ].join("\n")
 }
 
@@ -58,13 +59,14 @@ function dueEntries(entries: Entries, now: number): [string, Entry][] {
 }
 
 function noticeText(repo: string, due: readonly [string, Entry][]): string {
-  return [`주인 없이 남은 워크트리와 브랜치 ${due.length}개가 24시간 넘게 남아 있다.`, ...due.map(([key, entry]) => orphanItem(repo, key, entry))].join("\n")
+  const unread = brokenOwnerRecords(repo).length > 0
+  return [`주인 없이 남은 워크트리와 브랜치 ${due.length}개가 24시간 넘게 남아 있다.`, ...due.map(([key, entry]) => orphanItem(repo, key, entry, unread))].join("\n")
 }
 
-// 읽지 못한 주인 기록 때문에 이 저장소에서 지우지 않는다는 글. 알릴 것이 없거나 하루가 지나지 않았으면 null 이다.
+// 읽지 못한 주인 기록 때문에 이 저장소에서 지우지 않는다는 글. 모두 읽었거나 하루가 지나지 않았으면 null 이다.
 // 읽지 못한 기록이 살아 있는 worker 의 것일 수 있어 버리는 명령은 적지 않는다
-function recordsNotice(repo: string, { entries, records_notified_at }: Orphans, now: number): string | null {
-  if (!Object.keys(entries).length || !daysPast(records_notified_at, now, TEMP_NOTICE_MS)) return null
+function recordsNotice(repo: string, { records_notified_at }: Orphans, now: number): string | null {
+  if (!daysPast(records_notified_at, now, TEMP_NOTICE_MS)) return null
   const broken = brokenOwnerRecords(repo)
   if (!broken.length) return null
   return [
@@ -94,7 +96,7 @@ const WHY_TITLE: Record<KeptWhy | "blocked", string> = {
   blocked: "지우려다 막혔다",
 }
 
-function tempItem(repo: string, path: string, entry: Entry): string {
+function tempItem(repo: string, path: string, entry: Entry, unread: boolean): string {
   const { run, reason, left, rest } = entry.temp!
   const made = [...(run ? [`만든 Run ${run}`] : []), ...(reason ? [`용도 ${reason}`] : [])]
   const commits = [...left.map((sha) => sha.slice(0, 12)), ...(rest ? [`확인하지 않은 커밋 ${rest}개`] : [])]
@@ -103,7 +105,7 @@ function tempItem(repo: string, path: string, entry: Entry): string {
     `- ${path}${made.length ? `: ${made.join(", ")}` : ""}`,
     `  이유: ${[...entry.reasons, ...(entry.blocked ? [entry.blocked] : [])].join(", ")}`,
     ...(commits.length ? [`  원격에 없는 커밋: ${commits.join(", ")}`] : []),
-    `  버리기: ${orchWord()} cleanup discard ${target}`,
+    ...(unread ? [] : [`  버리기: ${orchWord()} cleanup discard ${target}`]),
     `  남기기: ${orchWord()} cleanup keep ${target} --reason <이유>`,
   ].join("\n")
 }
@@ -112,9 +114,10 @@ function tempItem(repo: string, path: string, entry: Entry): string {
 function tempNotice(repo: string, { entries, temp_notified_at }: Orphans, now: number): { text: string; count: number } | null {
   const kept = Object.entries(entries).filter(([, entry]) => tempKept(entry, now))
   if (!kept.length || !daysPast(temp_notified_at, now, TEMP_NOTICE_MS)) return null
+  const unread = brokenOwnerRecords(repo).length > 0
   const groups = (Object.keys(WHY_TITLE) as (keyof typeof WHY_TITLE)[]).flatMap((why) => {
     const items = kept.filter(([, entry]) => (entry.temp!.why ?? "blocked") === why)
-    return items.length ? [`[${WHY_TITLE[why]}]`, ...items.map(([key, entry]) => tempItem(repo, entry.path ?? key, entry))] : []
+    return items.length ? [`[${WHY_TITLE[why]}]`, ...items.map(([key, entry]) => tempItem(repo, entry.path ?? key, entry, unread))] : []
   })
   return { text: [`임시 워크트리 ${kept.length}개를 하루 넘게 지우지 못하고 남겼다.`, ...groups].join("\n"), count: kept.length }
 }

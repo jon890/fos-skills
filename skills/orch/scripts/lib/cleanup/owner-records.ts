@@ -12,6 +12,12 @@ const RECORDS = [
   ["relaunch-hold", holdUnreadable],
 ] as const
 
+// 유예 없이 지우는 정리(cleanup/steps/worktrees.ts)가 남길 이유. 모두 읽었으면 null 이다
+export function brokenOwnerReason(repo: string): string | null {
+  const broken = brokenOwnerRecords(repo)
+  return broken.length ? `살아 있는 worker 가 있는지 모른다. 읽지 못한 기록이 있다: ${broken.join(", ")}` : null
+}
+
 // 읽지 못한 기록이나 폴더의 경로
 export function brokenOwnerRecords(repo: string): string[] {
   return RECORDS.flatMap(([dir, unreadable]) => {

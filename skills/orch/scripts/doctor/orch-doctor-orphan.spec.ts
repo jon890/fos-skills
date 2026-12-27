@@ -97,9 +97,19 @@ describe("doctor 의 ORPHAN-KEPT", () => {
   })
 
   test("띄우기 기록을 읽지 못하면 그 파일 경로를 알린다", async () => {
-    await leftover("broken")
+    const path = await leftover("broken")
     const file = breakLaunch("ctx_launched_broken")
     has(lines(), `ORPHAN-KEPT 확인 불가: 읽지 못한 worker 기록 ${file}`)
+    const waited = () => lines(Date.now() + 2 * GRACE_MS)
+    const kept = waited()
+    has(kept, `ORPHAN-KEPT ${path}`)
+    lacks(kept, "cleanup discard")
+    const temp = plainTemp()
+    writeFileSync(join(temp, "note.txt"), "x")
+    await runSweep(["--orphans", "--apply"])
+    const temps = waited()
+    has(temps, `ORPHAN-KEPT ${temp}`)
+    lacks(temps, "cleanup discard")
   })
 
   test("남김 표시한 끊긴 worker 는 지우라고 안내하지 않는다", async () => {

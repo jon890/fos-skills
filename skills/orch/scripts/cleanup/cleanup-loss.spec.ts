@@ -26,7 +26,7 @@ import {
   worktree,
 } from "../../tests/fixtures/cleanup-sweep.ts"
 import { orphanGit } from "../../tests/fixtures/orphan-git.ts"
-import { answerNotPushed, commitIn, onRemover, plantRepo } from "../../tests/fixtures/temp-worktrees.ts"
+import { answerNotPushed, breakLaunch, commitIn, onRemover, plantRepo } from "../../tests/fixtures/temp-worktrees.ts"
 import { test } from "../../tests/helpers/repo-path-test.ts"
 import { recordLaunch } from "../lib/launch/launched.ts"
 import { withCleanupGitHub } from "../../tests/fixtures/cleanup-github.ts"
@@ -127,6 +127,17 @@ describe("워크트리와 함께 사라지는 다른 저장소와 전용 ref 가
       has(again, "마지막 확인 뒤에")
       git("-C", fx.repo, "worktree", "remove", "--force", late)
     }
+  })
+
+  test("띄우기 기록을 읽지 못하면 머지된 worker 의 워크트리도 남기고, 파일을 고치면 지운다", async () => {
+    const path = done("unread")
+    launched(path)
+    const file = breakLaunch("ctx_launched_unread")
+    const out = await runSweep(["--run", "run_x", "--apply"])
+    exists(path, out)
+    has(out, file)
+    launched(path)
+    gone(path, await runSweep(["--run", "run_x", "--apply"]))
   })
 
   test("브랜치 밖에서 만든 커밋이 다른 PR 의 head 에만 있으면 지우고, PR 을 조회하지 못하면 남긴다", async () => {

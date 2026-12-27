@@ -1454,13 +1454,16 @@ function plannedOr(entry: Entry): string {
 }
 
 // 임시 워크트리 하나의 줄. 유예가 끝나지 않은 것은 부르는 쪽이 뺀다
-function tempLines(repo: string, path: string, entry: Entry): string[] {
+// 읽지 못한 주인 기록이 있으면 살아 있는 worker 의 것일 수 있어 버리는 명령 대신 낸다
+const UNREAD_OWNER = "읽지 못한 worker 기록이 있어 버리는 명령을 적지 않는다"
+
+function tempLines(repo: string, path: string, entry: Entry, unread: boolean): string[] {
   const made = entry.temp!.reason ? `임시 워크트리(${entry.temp!.reason})` : "임시 워크트리"
   const state = plannedOr(entry)
   return [
     `ORPHAN-KEPT ${path} ${entry.temp!.unowned_since}`,
-    `  고칠 명령: ${orchWord()} cleanup discard ${shQuote(path)} --repo ${shQuote(repo)}`,
-    `  안내: ${made}. ${state}. 위 명령은 사라질 것만 보인다. 남기려면 ${orchWord()} cleanup keep ${shQuote(path)} --reason <이유>${repoOption(repo)}`,
+    ...(unread ? [] : [`  고칠 명령: ${orchWord()} cleanup discard ${shQuote(path)} --repo ${shQuote(repo)}`]),
+    `  안내: ${made}. ${state}. ${unread ? UNREAD_OWNER : "위 명령은 사라질 것만 보인다"}. 남기려면 ${orchWord()} cleanup keep ${shQuote(path)} --reason <이유>${repoOption(repo)}`,
   ]
 }
 
@@ -1483,7 +1486,7 @@ function orphanLines(repo: string, now: number, skip: (path: string) => boolean)
   }
   for (const [key, entry] of Object.entries(entries)) {
     if (entry.temp) {
-      if (entry.path && !skip(entry.path) && existsSync(entry.path) && (tempKept(entry, now) || entry.would_delete_at)) lines.push(...tempLines(repo, entry.path, entry))
+      if (entry.path && !skip(entry.path) && existsSync(entry.path) && (tempKept(entry, now) || entry.would_delete_at)) lines.push(...tempLines(repo, entry.path, entry, broken.length > 0))
       continue
     }
     const vanished = entry.path != null && !existsSync(entry.path)
@@ -1497,8 +1500,8 @@ function orphanLines(repo: string, now: number, skip: (path: string) => boolean)
     const moved = vanished ? `. 워크트리 폴더 ${entry.path} 가 없다. 저장소를 옮겼으면 위 명령 대신 git worktree repair 로 되살린다` : ""
     lines.push(
       `ORPHAN-KEPT ${path ?? key} ${entry.first_seen ?? "처음 본 때 모름"}`,
-      `  고칠 명령: ${unregister}${orchWord()} cleanup discard ${shQuote(name)} --repo ${shQuote(repo)}`,
-      `  안내: ${plannedOr(entry)}. 위 명령은 사라질 것만 보인다${moved}${path ? `. 남기려면 ${orchWord()} cleanup keep ${shQuote(path)} --reason <이유>${repoOption(repo)}` : ""}`,
+      ...(broken.length ? [] : [`  고칠 명령: ${unregister}${orchWord()} cleanup discard ${shQuote(name)} --repo ${shQuote(repo)}`]),
+      `  안내: ${plannedOr(entry)}. ${broken.length ? UNREAD_OWNER : `위 명령은 사라질 것만 보인다${moved}`}${path ? `. 남기려면 ${orchWord()} cleanup keep ${shQuote(path)} --reason <이유>${repoOption(repo)}` : ""}`,
     )
   }
   return lines

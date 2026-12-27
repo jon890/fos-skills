@@ -43,6 +43,7 @@
 //
 // 바로 지우는 것 (스펙 docs/features/orch/orphan-cleanup/spec.md):
 //     아래 「정리 대상」 가운데 유예 없이 지우는 것은 PR 이 MERGED 이고 worker 행이나 띄우기 기록이 있는 워크트리와 --remove-kept 로 지목한 것뿐이다.
+//     읽지 못한 띄우기 기록이 하나라도 있으면(lib/cleanup/owner-records.ts) 살아 있는 worker 가 있는지 몰라 --remove-kept 로 지목한 것만 지운다. 리뷰와 검증 워크트리, 남은 폴더도 같다.
 //     나머지는 끝난 worker 의 터미널을 닫고 dispatch 를 반납한 뒤 남기고, 주인 없는 것의 판정(orphans.ts)이 유예 뒤 지운다.
 //     지시서도 그대로 두어 `cleanup.specs_days` 의 기한을 따른다
 //
@@ -349,6 +350,7 @@ import type { VerifyRecord } from "../../lib/cleanup/verify-worktrees.schema.ts"
 import { endingOf } from "../../lib/cleanup/temp-judge.ts"
 import { dropTempRecord, registeredMarkers, tempRecordAt, tempRecords, writeTempRecord } from "../../lib/cleanup/temp-records.ts"
 import { lookAt } from "../../lib/cleanup/last-look.ts"
+import { brokenOwnerReason } from "../../lib/cleanup/owner-records.ts"
 import { inAnyPull } from "../../lib/cleanup/temp-commits.ts"
 import { throwawayOf, type Throwaway } from "../../lib/cleanup/throwaway.ts"
 import { sideCheck } from "../../lib/cleanup/side-commits.ts"
@@ -733,6 +735,8 @@ async function residueKept(s: Sweep, path: string, terminals: Terminal[]): Promi
     return `띄우기 대기 목록 조회 실패 (${(e as Error).message})`
   }
   const launches = launchesAt(repo, path)
+  const unread = brokenOwnerReason(repo)
+  if (unread) return unread
   if (launches.length) {
     if (launches.some((launch) => !launch.spec)) return "지시서 없는 띄우기 기록이 있어 살아 있는 dispatch 인지 모른다"
     const livePaths = await (args.allLiveSpecs ?? allLiveSpecPaths)()
@@ -911,11 +915,20 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
   const mark = s.marks.get(realPath(path))
   if (mark !== undefined) return keep(keepMarkReason(mark), `남김 ${path}: ${keepMarkReason(mark)}`)
   const mine = workersAt(workers, path, terminals)
+  // 읽지 못한 띄우기 기록이 이 경로를 쓰는 worker 의 것일 수 있다. 지목한 것(--remove-kept)은 사람이 확인한 것이라 묻지 않는다
+  const keepUnreadOwner = (): boolean => {
+    const unread = args.removeKept.has(realPath(path)) ? null : brokenOwnerReason(repo)
+    if (unread) keep(unread, `남김 ${path}: ${unread}`)
+    return unread !== null
+  }
   // 머리 주석의 「기록한 검증 워크트리」. 하위 에이전트가 만들어 worker 행이 없으므로 Run 범위 판정 앞에서 본다
   if (!branch) {
     const record = verifyRecordAt(repo, path)
     // 기록이 남은 채 같은 경로를 worker 가 다시 쓰면 그 worker 의 판정을 따른다
-    if (record && mine.length === 0 && launchesAt(repo, path).length === 0) return sweepRecordedVerify(s, path, record)
+    if (record && mine.length === 0 && launchesAt(repo, path).length === 0) {
+      if (keepUnreadOwner()) return
+      return sweepRecordedVerify(s, path, record)
+    }
   }
   const outsideRun = Boolean(args.run) && mine.length === 0
   const launches = outsideRun && branch && !args.guardWorktrees?.has(repo) ? launchesAt(repo, path) : []
@@ -975,6 +988,7 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
     const owner = await ownershipBlocker(path, taken, async () => fresh)
     if (owner) return keep(owner, `남김: ${owner} (${path})`)
     if (keepQueuedWorktree()) return
+    if (throwawayOf(repo, path) !== null && keepUnreadOwner()) return
     return sweepDetached(repo, path, args, terminals, log, report)
   }
   const unfinished = await tempUnfinished(repo, path, args)
@@ -1185,6 +1199,7 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
     return keep(reason, `남김 ${path}: ${reason}`)
   }
 
+  if (keepUnreadOwner()) return
   log(`정리 ${path} (${branch}, ${m.why})`)
   // 머리 주석의 「마무리 빠짐」
   if (byPr && m.pr && !finishStarted(repo, String(m.pr.number))) {
