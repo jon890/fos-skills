@@ -90,7 +90,12 @@ export function refreshBudget(repo: string, id: string, deadline: number, begin:
             page = null
           }
           const errors: Page["errors"] = page?.errors
-          if (rateLimitOutput(failure) || /^HTTP\/\S+ (403|429)/.test(head) || errors?.some((e) => e.type === "RATE_LIMITED" || rateLimitOutput(e.message ?? ""))) {
+          if (
+            rateLimitOutput(failure) ||
+            /^HTTP\/\S+ (403|429)/.test(head) ||
+            errors?.some((e) => e.type === "RATE_LIMITED" || rateLimitOutput(e.message ?? "")) ||
+            (!page?.data && rateLimitOutput(body))
+          ) {
             book.pause = markUntil(headerResetAt(head, clock()), clock())
             save()
             throw new Error("GitHub가 조회를 거절해 이번 회차를 중단했다")

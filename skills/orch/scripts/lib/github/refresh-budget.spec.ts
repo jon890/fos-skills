@@ -17,7 +17,13 @@ test("저장소와 인증을 합친 한 시간 예산과 인증별 남은 10%를
   assert.equal(canReserve([], budget, "a", 10000000, 1), false)
 })
 
-for (const scenario of ["거절", "응답 유실", "비용 초과", "경합"]) {
+// 거절과 비용 초과는 한도를 넉넉히 둔다. 작으면 예산 부족이 먼저 막아 중단 표시를 확인하지 못한다
+const refusals = {
+  "HTTP 429 거절": { code: 1, body: {}, stderr: "HTTP 429" },
+  "errors 로 온 거절": { code: 0, body: { errors: [{ type: "RATE_LIMITED" }] }, stderr: "" },
+  "message 만 온 200 거절": { code: 0, body: { message: "You have exceeded a secondary rate limit." }, stderr: "" },
+}
+for (const scenario of [...Object.keys(refusals), "응답 유실", "비용 초과", "경합"]) {
   test(scenario + " 뒤 다른 회차가 예약과 대기 순서를 지킨다", async (t) => {
     const root = mkdtempSync(join(tmpdir(), "refresh-"))
     t.after(() => rmSync(root, { recursive: true, force: true }))
@@ -40,9 +46,11 @@ for (const scenario of ["거절", "응답 유실", "비용 초과", "경합"]) {
         withOutside(
           {
             refreshPage(q) {
-              if (!q) return ok({ resources: { graphql: { limit: 300, remaining: 200, reset: 1000 } } })
+              if (!q)
+                return ok({ resources: { graphql: scenario === "응답 유실" || scenario === "경합" ? { limit: 300, remaining: 200, reset: 1000 } : { limit: 5000, remaining: 4000, reset: 1000 } } })
               calls++
-              if (scenario === "거절") return { ...ok({}), code: 1, stderr: "HTTP 429" }
+              const refusal = refusals[scenario]
+              if (refusal) return { ...ok(refusal.body), code: refusal.code, stderr: refusal.stderr }
               if (scenario === "응답 유실") throw new Error("유실")
               return ok({ data: { rateLimit: { cost: scenario === "비용 초과" ? 3 : 1 } } })
             },
@@ -56,9 +64,9 @@ for (const scenario of ["거절", "응답 유실", "비용 초과", "경합"]) {
               await round("b")
               assert.equal(starts, 2)
             } else {
-              await assert.rejects(round("a"))
+              await assert.rejects(round("a"), refusals[scenario] ? /거절해/ : undefined)
               now += 1500
-              await assert.rejects(round("b"))
+              await assert.rejects(round("b"), scenario === "응답 유실" ? /예산/ : /중단 표시/)
               assert.equal(calls, 1)
             }
           },
