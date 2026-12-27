@@ -994,3 +994,21 @@ test("첫 줄에 BOM과 독립 주석이 있는 문서의 코드 예시는 ADR�
   assert.equal(r.code, 0, r.out.join("\n") + r.err)
   assert.equal(read(join(root, "a.md")), original)
 })
+
+test("결정 아래 들여쓴 소제목의 참고 링크를 대체 관계로 옮기지 않는다", () => {
+  const original = adr("ADR-001", "가") + "\n  ## 추가 근거\n  [ADR-003](003-c.md)도 참고한다.\n"
+  const root = repo({ [OLD]: original, [NEXT]: next, "docs/adr/003-c.md": adr("ADR-003", "다") })
+  const r = replace(root, "--flat", "--index", "generated")
+  assert.equal(r.code, 0, r.out.join("\n") + r.err)
+  assert.match(read(join(root, OLD)), /\[ADR-003\]\(003-c\.md\)도 참고한다\.\n- \*\*대체된 부분\*\*:/)
+  const row = read(join(root, "docs/adr/INDEX.md"))
+    .split("\n")
+    .find((line) => line.startsWith("| [ADR-001]"))
+  assert.match(row ?? "", /\[ADR-002\]\(002-b\.md\)/)
+  assert.doesNotMatch(row ?? "", /ADR-003/)
+})
+
+test("목록 표시 뒤에 공백만 있어도 다음 문단의 링크를 검사한다", () => {
+  const r = check(repo({ "a.md": "-   \n  첫째 문단\n\n  <!-- 메모 -->\n    [실제 링크](missing.md)\n" }))
+  assert.deepEqual([r.code, r.out], [1, ["a.md:5: BROKEN_LINK missing.md"]])
+})

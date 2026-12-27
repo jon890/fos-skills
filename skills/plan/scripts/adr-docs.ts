@@ -1702,7 +1702,7 @@ function insertMarker(text: string, fromFile: string, adr: AdrFile): { text: str
   let at = find(/^- \*\*결정\*\*:/)
   // 결정이 여러 줄이면 이어지는 문장과 하위 목록이 끝난 뒤에 넣는다. 아니면 결정의 링크가 대체된 부분으로 읽힌다
   if (at >= 0) {
-    const item = (line: string) => /^(?:[-*+]|\d+[.)])\s/.test(line) || /^ {0,3}#{1,6}\s/.test(line)
+    const item = (line: string) => /^(?:[-*+]|\d+[.)])\s/.test(line) || /^ {0,1}#{1,6}\s/.test(line)
     while (at + 1 < lines.length) {
       const next = shown[at + 1] ?? ""
       // 코드 블록 안의 줄은 항목 경계가 아니다. 펜스 안의 제목이나 목록 표시를 보고 멈추지 않는다

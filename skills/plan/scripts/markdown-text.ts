@@ -63,11 +63,12 @@ function listContentIndent(line: string, current: number) {
   if (current && item[1].length >= current) return current
   const start = item[0].length
   let column = start
-  for (let i = start; line[i] === " " || line[i] === "\t"; i++) {
+  let i = start
+  for (; line[i] === " " || line[i] === "\t"; i++) {
     column += line[i] === "\t" ? 4 - (column % 4) : 1
     if (column - start > 4) return start + 1
   }
-  return Math.max(start + 1, column)
+  return i === line.length ? start + 1 : column
 }
 
 type CommentFacts = { codeEnds: Map<number, number>; linkStarts: Map<number, number> }
