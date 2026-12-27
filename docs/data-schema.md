@@ -45,7 +45,7 @@
 
 | 경로 | 담는 것 | 형식 |
 | --- | --- | --- |
-| `store/workers/cloud-sessions.json` | 클라우드 세션에서 도는 작업과 끝난 작업마다 상태, 세션 주소, PR, 보낸 알림과 지시를 적는다. | [`cloud-sessions.schema.ts`](../skills/orch/scripts/lib/cloud/cloud-sessions.schema.ts) |
+| `store/workers/cloud-sessions.json` | 클라우드 작업의 제공자, 상태, PR과 알림, Claude 세션 주소와 추가 지시, Codex 실행 결과와 PR 생성 시도, 인계를 기록한다. | [`cloud-sessions.schema.ts`](../skills/orch/scripts/lib/cloud/cloud-sessions.schema.ts) |
 | `store/workers/continue-stops.json` | `orch worker continue` 가 보고 없이 턴을 끝낸 worker 에게 이어 하라고 보낸 횟수를 브랜치와 단계마다 적는다. | [`continue-stops.schema.ts`](../skills/orch/scripts/lib/worker/continue-stops.schema.ts) |
 | `store/workers/dispatch-links.jsonl` | worker 를 이어 띄우거나 다른 Run 으로 옮겨 dispatch 가 바뀐 기록을 한 줄에 하나씩 적는다. | [`dispatch-links.schema.ts`](../skills/orch/scripts/lib/board/dispatch-links.schema.ts) |
 | `store/workers/launched-workers/<dispatch>.json` | 코디네이터가 띄운 worker 의 터미널, 워크트리, 지시서, 실행 설정을 dispatch 마다 적는다. | [`launched-workers.schema.ts`](../skills/orch/scripts/lib/launch/launched-workers.schema.ts) |

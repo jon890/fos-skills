@@ -8,7 +8,7 @@ import type { LaunchWait } from "../launch/launch-wait-row.ts"
 
 export const STORED = {
   path: "store/workers/cloud-sessions.json",
-  summary: "클라우드 세션에서 도는 작업과 끝난 작업마다 상태, 세션 주소, PR, 보낸 알림과 지시를 적는다.",
+  summary: "클라우드 작업의 제공자, 상태, PR과 알림, Claude 세션 주소와 추가 지시, Codex 실행 결과와 PR 생성 시도, 인계를 기록한다.",
   cleanup: "지우지 않는다. 끝나지 않은 작업은 `orch worker cloud-done --id <id>` 로 끝낸다.",
 }
 
@@ -92,9 +92,11 @@ export type CodexProgress = {
   intentAt?: number
   handoff?: string
   remote?: "있음" | "없음" | "미확인"
-  notified?: boolean
+  ciHead?: string
+  conflictHead?: string
+  reviewHead?: string
+  reviews?: string[]
   late?: boolean
-  lateNotified?: boolean
   merged?: boolean
 }
 
@@ -158,6 +160,8 @@ export type CloudRecord = {
   ciDeferred?: { pr: number; head: string; at: number }
   // 알림마다 다시 보내지 않는다는 표시. 보내지 못하면 적지 않는다. 다른 알림이 같은 일을 이미 알리면 보내지 않고도 적는다
   notified: {
+    handoff?: true
+    late?: true
     // 시작했다
     start?: true
     // 첫 CI 결과나, CI 를 알리기 전에 닫힌 PR
@@ -245,7 +249,9 @@ function validCodex(row: Record<string, unknown>): boolean {
     optional(text)(c.handoff) &&
     (c.result === undefined || ["done", "decision", "stopped", "invalid"].includes(String(c.result))) &&
     (c.result !== "done" || (text(c.head) && /^[a-f0-9]{40}$/.test(c.head) && time(c.turnAt) && time(c.finishedAt))) &&
-    [c.notified, c.late, c.lateNotified, c.merged].every(optional((v) => typeof v === "boolean")) &&
+    texts(c.reviews) &&
+    [c.ciHead, c.conflictHead, c.reviewHead].every(optional(text)) &&
+    [c.late, c.merged].every(optional((v) => typeof v === "boolean")) &&
     (c.remote === undefined || ["있음", "없음", "미확인"].includes(String(c.remote)))
   )
 }

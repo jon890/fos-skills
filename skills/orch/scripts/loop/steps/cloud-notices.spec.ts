@@ -3835,3 +3835,31 @@ test("클라우드 기록이 없어지면 앞 틱에 남은 오류를 지워, �
   const { errors } = await run("all", [], [readOpenPrs, (ctx, state) => notifyClouds({ ...ctx, previous: { [key]: "앞 오류" } }, state)])
   assert.equal(errors[key], null)
 })
+
+test("Codex 인계와 늦은 결과는 한 번씩만 알리고 같은 브랜치의 PR을 추정하지 않는다", async () => {
+  seed({ provider: "codex", base: "main", url: null, codex: { slug: "octo/app", start: HEADS[0], handoff: "기한 초과", remote: "미확인" } })
+  prs = [pr(3)]
+  await run()
+  await run()
+  edit((r) => Object.assign(r.codex, { late: true, result: "done", turnAt: 1, finishedAt: 2, head: HEADS[1] }))
+  await run()
+  await run()
+  assert.deepEqual(kinds(), ["CLOUD-HANDOFF", "CLOUD-LATE"])
+  assert.equal(record().pr, null)
+  assert.equal(resent.length, 0)
+})
+
+test("Codex CI 실패와 충돌은 같은 커밋에서 한 번만 알리고 새 리뷰는 구분한다", async () => {
+  opened({ provider: "codex", base: "main", url: null, prBy: "mark", codex: { slug: "octo/app", start: HEADS[1], turnAt: 1, finishedAt: 2, result: "done", head: HEADS[0] } })
+  prs = failing(HEADS[0])
+  clash = ["x"]
+  reviews(thread("one", OWNER))
+  await relayRun()
+  await relayRun()
+  reviews(thread("two", OWNER))
+  await relayRun()
+  assert.equal(kinds().filter((k) => k === "CLOUD-PR-CI").length, 1)
+  assert.equal(kinds().filter((k) => k === "CLOUD-CONFLICT").length, 1)
+  assert.equal(kinds().filter((k) => k === "CLOUD-REVIEW").length, 2)
+  assert.equal(resent.length, 0)
+})
