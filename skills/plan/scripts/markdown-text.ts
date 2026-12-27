@@ -8,18 +8,21 @@ export const BOM = /^\uFEFF/
 // 목록 항목의 머리. 목록 안에서 들여 쓴 줄은 코드 블록이 아니라 항목의 이어지는 내용이다.
 const LIST_ITEM = /^ {0,3}(?:[-*+]|\d+[.)])(?:\s|$)/
 const INDENTED = /^(?: {4}|\t)/
+const CODE_SPANS = /(`+)((?:(?!\n[ \t]*\n)[\s\S])*?)\1(?!`)/g
 
 // 코드 블록에 든 줄. 펜스 블록과, 빈 줄 뒤 4칸(탭) 들여 쓴 코드 블록이다. 검사(prose)와 supersede 가 같은 판정을 쓴다.
 export function hiddenFlags(lines: string[]): boolean[] {
-  return visibleMarkdownLines(lines).map((line) => line === null)
+  // 양식 검사는 HTML 주석에 적힌 문서 이동 표식을 원문에서 읽는다.
+  return visibleMarkdownLines(lines, false).map((line) => line === null)
 }
 
-export function visibleMarkdownLines(lines: string[]): (string | null)[] {
+export function visibleMarkdownLines(lines: string[], hideCommentOnly = true): (string | null)[] {
   const fence = fenceReader()
   let inList = false
   let indented = false
   let prevBlank = true
   let inComment = false
+  let literals: Map<number, Set<number>> | undefined
   const lastCommentEnd = lines.findLastIndex((line) => line.includes("-->"))
   return lines.map((raw, index) => {
     const line = index === 0 ? raw.replace(BOM, "") : raw
@@ -33,43 +36,71 @@ export function visibleMarkdownLines(lines: string[]): (string | null)[] {
     if (fenced) return null
     if (startsCode && !inComment) indented = true
     if (indented) return null
-    const comment = maskComments(raw, inComment, index < lastCommentEnd)
+    if (!literals && raw.includes("<!--")) literals = literalCommentOpenings(lines)
+    const comment = maskComments(raw, inComment, index < lastCommentEnd, literals?.get(index))
+    const commentOnly = comment.masked && comment.text.trim() === ""
     inComment = comment.open
+    if (commentOnly && hideCommentOnly) {
+      prevBlank = true
+      return null
+    }
     if (LIST_ITEM.test(comment.text)) inList = true
     else if (!blank && !/^\s/.test(comment.text)) inList = false
     return comment.text
   })
 }
 
-function maskComments(line: string, open: boolean, closesLater: boolean): { text: string; open: boolean } {
-  if (!open && !line.includes("<!--")) return { text: line, open }
-  const tokens = /<!--|-->|\\[\\<`]|`+/g
-  const matches = [...line.matchAll(tokens)]
-  const nextTicks = new Map<number, number>()
-  const lastTick = new Map<number, number>()
-  for (let i = matches.length - 1; i >= 0; i--) {
-    const token = matches[i][0]
-    if (!token.startsWith("`")) continue
-    const next = lastTick.get(token.length)
-    if (next !== undefined) nextTicks.set(i, next)
-    lastTick.set(token.length, i)
+// 코드 스팬이나 링크 대상과 제목 안의 주석 표시는 Markdown 글의 일부다.
+function literalCommentOpenings(lines: string[]): Map<number, Set<number>> {
+  const literals = new Map<number, Set<number>>()
+  for (const { text, line, definition } of markdownBlocks(lines)) {
+    if (!text.includes("<!--")) continue
+    const ranges: [number, number][] = []
+    for (const m of text.matchAll(CODE_SPANS)) ranges.push([m.index, m.index + m[0].length])
+    for (const link of scanLinks(text)) ranges.push([link.targetStart, link.end])
+    if (definition) ranges.push([definition[0].lastIndexOf(definition[2]), text.length])
+    if (!ranges.length) continue
+    ranges.sort((a, b) => a[0] - b[0])
+    let pos = 0
+    let right = 0
+    let row = line
+    let lineStart = 0
+    let lineEnd = text.indexOf("\n")
+    for (let at = text.indexOf("<!--"); at >= 0; at = text.indexOf("<!--", at + 4)) {
+      while (pos < ranges.length && ranges[pos][0] <= at) right = Math.max(right, ranges[pos++][1])
+      if (at >= right) continue
+      while (lineEnd >= 0 && lineEnd < at) {
+        row++
+        lineStart = lineEnd + 1
+        lineEnd = text.indexOf("\n", lineStart)
+      }
+      let columns = literals.get(row)
+      if (!columns) literals.set(row, (columns = new Set()))
+      columns.add(at - lineStart)
+    }
   }
+  return literals
+}
+
+function maskComments(line: string, open: boolean, closesLater: boolean, literals?: Set<number>) {
+  if (!open && !line.includes("<!--")) return { text: line, open, masked: false }
   const lastClose = line.lastIndexOf("-->")
+  let masked = open
   let text = ""
   let at = 0
-  for (let i = 0; i < matches.length; i++) {
-    const { 0: token, index } = matches[i]
+  for (const { 0: token, index } of line.matchAll(/<!--|-->|\\[\\<]/g)) {
     if (open && token === "-->") {
       text += " ".repeat(index + 3 - at)
       at = index + 3
       open = false
-    } else if (!open && token === "<!--" && (index < lastClose || closesLater)) {
+    } else if (!open && token === "<!--" && !literals?.has(index) && (index < lastClose || closesLater)) {
       text += line.slice(at, index)
       at = index
       open = true
-    } else if (!open) i = nextTicks.get(i) ?? i
+      masked = true
+    }
   }
-  return { text: text + (open ? " ".repeat(line.length - at) : line.slice(at)), open }
+  return { text: text + (open ? " ".repeat(line.length - at) : line.slice(at)), open, masked }
 }
 
 // 코드 블록 줄을 빈 줄로, 코드 스팬을 빈 글로 바꾼다. 줄 번호는 그대로다.
@@ -82,7 +113,7 @@ export function prose(text: string, stripSpans = true): string[] {
   // 여러 줄 코드 스팬: 빈 줄을 넘지 않는 짝 백틱 사이를 지우고 줄 바꿈은 남긴다
   return out
     .join("\n")
-    .replace(/(`+)((?:(?!\n[ \t]*\n)[\s\S])*?)\1(?!`)/g, (all) => all.replace(/[^\n]/g, ""))
+    .replace(CODE_SPANS, (all) => all.replace(/[^\n]/g, ""))
     .split("\n")
 }
 

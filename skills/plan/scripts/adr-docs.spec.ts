@@ -924,3 +924,23 @@ test("옛 ADR로 가는 여러 줄 링크도 보이는 대상만 바꾸고 각 �
   assert.equal(replace(root).code, 0)
   assert.equal(read(join(root, "a.md")), body.replace("docs/adr/001-a.md", MOVED))
 })
+
+test("주석 속 ADR 상태와 결정은 대체 표시를 넣을 때 무시한다", () => {
+  const example = "<!--\n- **status**: `accepted`\n- **결정**: 예시\n-->\n"
+  const root = repo({ [OLD]: example + adr("ADR-001", "가"), [NEXT]: next })
+  const r = replace(root, "--flat")
+  assert.equal(r.code, 0, r.err)
+  const output = read(join(root, OLD))
+  assert.ok(output.startsWith(example))
+  assert.match(output.slice(example.length), /- \*\*status\*\*: `superseded`\n- \*\*결정\*\*: 본문\n- \*\*대체된 부분\*\*:/)
+})
+
+test("파일에 없는 원문 줄이나 뒤집힌 줄 범위는 깨진 앵커다", () => {
+  const r = check(
+    repo({
+      "b.md": "# 제목\n두 번째 줄\n",
+      "a.md": "[마지막](b.md?plain=1#L2) [없는 줄](b.md?plain=1#L3)\n[없는 끝](b.md?plain=1#L1-L3) [뒤집힘](b.md?plain=1#L2-L1)\n",
+    }),
+  )
+  assert.deepEqual([r.code, r.out], [1, ["a.md:1: BROKEN_ANCHOR b.md?plain=1#L3", "a.md:2: BROKEN_ANCHOR b.md?plain=1#L1-L3", "a.md:2: BROKEN_ANCHOR b.md?plain=1#L2-L1"]])
+})

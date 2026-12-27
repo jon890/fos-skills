@@ -25,3 +25,19 @@ test("인라인 코드의 주석 표기는 뒤에 오는 링크를 숨기지 않
   const input = "`<!--` [문서](guide.md) `-->`"
   assert.deepEqual(linksOf(prose(input)), [{ line: 1, text: "문서", target: "guide.md" }])
 })
+
+test("링크 제목의 주석 표기는 뒤에 오는 깨진 링크를 숨기지 않는다", () => {
+  const input = '[안내](guide.md "<!--")\n[깨짐](missing.md)\n<!-- [예시](hidden.md) -->'
+  assert.deepEqual(
+    linksOf(prose(input)).map((link) => link.target),
+    ["guide.md", "missing.md"],
+  )
+})
+
+test("여러 줄에 걸친 코드 스팬 안의 주석 표기는 뒤 링크를 숨기지 않는다", () => {
+  const input = "`코드\n<!-- 표기` [문서](guide.md)\n<!-- [예시](hidden.md) -->"
+  assert.deepEqual(
+    linksOf(prose(input)).map((link) => link.target),
+    ["guide.md"],
+  )
+})

@@ -155,7 +155,7 @@ import { dirname, join, posix, relative, resolve, sep } from "node:path"
 import { type AdrKind, type AdrName, dirMatchesAdrGlob, matchGlobSegment, parseAdrName, WRITE_GUIDE_ROW, writeGuideOn } from "./adr-paths.ts"
 import { checkForms, type FormResult, kindByPath } from "./doc-forms.ts"
 import { isMain, spawnSync, write } from "./io.ts"
-import { anchorInfo, BOM, decode, documentLinkTargets, hiddenFlags, inlineLinks, linksOf, linkSpansOf, prose, visibleMarkdownLines, withoutLinks, replaceLinks, splitLocal } from "./markdown-text.ts"
+import { anchorInfo, BOM, decode, documentLinkTargets, inlineLinks, linksOf, linkSpansOf, prose, visibleMarkdownLines, withoutLinks, replaceLinks, splitLocal } from "./markdown-text.ts"
 import { searchOrder } from "./overlay_paths.ts"
 import { checkFeatureAreas, FeatureConfigError } from "./feature-areas.ts"
 import { cell as overlayCell, codes, targets } from "./overlay_values.ts"
@@ -709,7 +709,29 @@ function existsExact(repo: Repo, abs: string) {
   return true
 }
 
-function checkLinks(repo: Repo, path: string, lines: string[], anchors: Map<string, Set<string>>, warnings: string[] = [], ambiguous: Map<string, Set<string>> = new Map()): Violation[] {
+function rawLineCount(repo: Repo, target: string, counts: Map<string, number>) {
+  const cached = counts.get(target)
+  if (cached !== undefined) return cached
+  let count = 0
+  try {
+    const text = read(repo, target)
+    count = text ? text.split("\n").length - Number(text.endsWith("\n")) : 0
+  } catch {
+    // 제목 앵커와 같이 읽을 수 없는 파일에는 가리킬 줄이 없다
+  }
+  counts.set(target, count)
+  return count
+}
+
+function checkLinks(
+  repo: Repo,
+  path: string,
+  lines: string[],
+  anchors: Map<string, Set<string>>,
+  warnings: string[],
+  ambiguous: Map<string, Set<string>>,
+  lineCounts: Map<string, number>,
+): Violation[] {
   const out: Violation[] = []
   for (const link of linksOf(lines)) {
     const local = splitLocal(link.target)
@@ -726,8 +748,19 @@ function checkLinks(repo: Repo, path: string, lines: string[], anchors: Map<stri
       }
       if (!anchor || !targetPath.endsWith(".md") || !isFile(abs)) continue
     } else if (!anchor) continue
-    const query = link.target.split("#", 1)[0].split("?").slice(1).join("?")
-    if (new URLSearchParams(query).get("plain") === "1" && /^L[1-9]\d*(?:-L[1-9]\d*)?$/.test(decode(anchor))) continue
+    const beforeAnchor = link.target.split("#", 1)[0]
+    const queryAt = beforeAnchor.indexOf("?")
+    if (queryAt >= 0 && new URLSearchParams(beforeAnchor.slice(queryAt + 1)).get("plain") === "1") {
+      const raw = /^L([1-9]\d*)(?:-L([1-9]\d*))?$/.exec(decode(anchor))
+      if (raw) {
+        const start = Number(raw[1])
+        const end = Number(raw[2] ?? raw[1])
+        if (start > end || end > rawLineCount(repo, targetPath, lineCounts)) {
+          out.push({ path, line: link.line, code: "BROKEN_ANCHOR", message: link.target, target: targetPath })
+        }
+        continue
+      }
+    }
     let set = anchors.get(targetPath)
     if (!set) {
       let info = { found: new Set<string>(), ambiguous: new Set<string>() }
@@ -1362,6 +1395,7 @@ function collectViolations(root: string, opts: Options, changes: Changes | null 
   const kinds = new Set(repo.adrs.map((a) => a.kind))
   const pattern = idPattern(kinds)
   const anchors = new Map<string, Set<string>>()
+  const lineCounts = new Map<string, number>()
   const ambiguous = new Map<string, Set<string>>()
   const warnings: string[] = []
   const violations: Violation[] = []
@@ -1375,7 +1409,7 @@ function collectViolations(root: string, opts: Options, changes: Changes | null 
     if (generated.has(path)) continue
     const lines = prose(read(repo, path))
     if (repo.notUtf8.has(path) && (!changes || changes.changed.has(path))) warnings.push(`${path}:1: NOT_UTF8 UTF-8 이 아니어서 제대로 읽지 못했다. UTF-8 로 바꾼 뒤 다시 검사한다`)
-    violations.push(...checkLinks(repo, path, lines, anchors, warnings, ambiguous))
+    violations.push(...checkLinks(repo, path, lines, anchors, warnings, ambiguous, lineCounts))
     if (pattern) violations.push(...checkUnlinked(repo, path, lines, pattern))
   }
   const metas = metasOf(repo)
@@ -1617,7 +1651,7 @@ function isAdrIndex(repo: Repo, path: string) {
 
 function setSuperseded(text: string): { text: string; line: number | null; changed: boolean } {
   const { lines, endings } = splitLines(text)
-  const hidden = hiddenFlags(lines)
+  const hidden = visibleMarkdownLines(lines).map((line) => line === null)
   for (let i = 0; i < lines.length; i++) {
     if (hidden[i]) continue
     const matched = STATUS.exec(lines[i])
@@ -1634,7 +1668,7 @@ function setSuperseded(text: string): { text: string; line: number | null; chang
 
 function markerPointsAt(text: string, fromFile: string, targetPath: string): boolean {
   const { lines } = splitLines(text)
-  const hidden = hiddenFlags(lines)
+  const hidden = visibleMarkdownLines(lines).map((line) => line === null)
   const shown = maskedLines(lines)
   let inReplaced = false
   for (let i = 0; i < lines.length; i++) {
@@ -1661,7 +1695,7 @@ function markerPointsAt(text: string, fromFile: string, targetPath: string): boo
 
 function insertMarker(text: string, fromFile: string, adr: AdrFile): { text: string; line: number } {
   const { lines, endings } = splitLines(text)
-  const hidden = hiddenFlags(lines)
+  const hidden = visibleMarkdownLines(lines).map((line) => line === null)
   const sentence = `- **대체된 부분**: [${adr.id}](${linkTo(fromFile, adr.path, "")}) 가 이 결정을 대체한다.`
   const find = (re: RegExp) => lines.findIndex((line, index) => !hidden[index] && re.test(line))
   let at = find(/^- \*\*결정\*\*:/)
