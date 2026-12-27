@@ -69,10 +69,16 @@ export const KEEP: HelpDoc = {
 export const DISCARD: HelpDoc = {
   command: "orch cleanup discard",
   purpose:
-    "남은 작업이 있는 워크트리(브랜치 없는 임시 워크트리도)나 브랜치를 버린다. 사라질 것을 먼저 보이고 --confirm 을 줄 때만 지운다. stash 는 남긴다. 임시 워크트리는 만들 때 준 PR 이나 dispatch 가 끝나기 전에는 거부한다.",
-  args: "<워크트리|브랜치> [--confirm 지문] [--repo DIR] [--base BR] [--not-main 이유]",
-  options: [["--confirm", "미리 보기가 낸 지문. 그 뒤 바뀌었으면 거부한다"], ["--repo", "주 checkout(기본: 대상이나 작업 폴더)"], ["--base", "기준 브랜치(기본 origin/HEAD)"], NOT_MAIN],
-  exit: "0 미리 보였거나 지웠다, 1 거부했거나 못 지웠다, 2 사용법 오류",
+    "남은 작업이 있는 워크트리(브랜치 없는 임시 워크트리도)나 브랜치를 버린다. 사라질 것을 먼저 보이고 --confirm 을 줄 때만 지운다. stash 는 남긴다. 임시 워크트리는 만들 때 준 PR 이나 dispatch 가 끝나기 전에는 거부한다. --ended 의 `사용자에게 물을 것` 은 스스로 정하지 말고 사용자에게 물은 뒤 하나씩 버린다.",
+  args: "<워크트리|브랜치> | --ended [--confirm 지문] [--repo DIR] [--base BR] [--not-main 이유]",
+  options: [
+    ["--ended", "PR 이 끝난 임시 워크트리를 네 묶음으로 보인다. --confirm 은 `함께 버릴 수 있음` 만 지운다"],
+    ["--confirm", "미리 보기가 낸 지문. 그 뒤 바뀌었으면 거부한다"],
+    ["--repo", "주 checkout(기본: 대상이나 작업 폴더)"],
+    ["--base", "기준 브랜치(기본 origin/HEAD)"],
+    NOT_MAIN,
+  ],
+  exit: "0 미리 보였거나 지웠다, 1 거부했거나 하나라도 못 지웠다, 2 사용법 오류",
 }
 
 export const HANDOFF: HelpDoc = {

@@ -145,7 +145,9 @@ describe("REQ13: TEMP-WORKTREE-KEPT", () => {
     await judge()
     ageTemps()
     assert.equal(await inWorld(() => sendOrphanNotice(fx.repo, "run_main", Date.now() + GRACE_MS, () => assert.fail("ORPHAN-KEPT 를 보냈다"))), 0)
-    has(noticeNext("TEMP-WORKTREE-KEPT", "임시 워크트리 1개") ?? "", "버리기 명령으로 사라질 것을 보고")
+    const next = noticeNext("TEMP-WORKTREE-KEPT", "임시 워크트리 1개") ?? ""
+    for (const part of ["먼저 `orch cleanup discard --ended", "메인 세션이 목록을 읽고", "다시 만들 수 없는 파일이 있는 것은 버려도 되는지 사용자에게 묻는다", "버리기 명령으로 사라질 것을 보고"])
+      has(next, part)
   })
 })
 
