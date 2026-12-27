@@ -15,7 +15,7 @@ import { cloudClone } from "../../lib/cloud/start.ts"
 import { writeRecord } from "../../lib/distribution/handoff-records.ts"
 import { withOutside } from "../../lib/github/outside.ts"
 import { markMergedAt } from "../../lib/queue/finish-marks.ts"
-import { runKey } from "../../lib/coordinator/loop.ts"
+import { registerRun, runKey } from "../../lib/coordinator/loop.ts"
 import { jsonOf, saveText } from "../../lib/fs.ts"
 import { stateFile } from "../../lib/state-layout.ts"
 import { currentRunner, withRun, type RunOptions, type RunResult } from "../../lib/proc.ts"
@@ -24,6 +24,7 @@ import type { TickKind } from "../orch-loop.ts"
 import { claimPrs, releaseClaim } from "../../lib/queue/pr-claim.ts"
 import { checkCi } from "./ci.ts"
 import { settleConflicts } from "./conflicts.ts"
+import { trackCoveredClouds } from "./cloud-covered.ts"
 import { notifyClouds, relayOpenProblems } from "./cloud-notices.ts"
 import { findCloudPrs, linkCloudPrs } from "./cloud-prs.ts"
 import { context, initialState, stepContext, type StepState } from "./context.ts"
@@ -3362,6 +3363,169 @@ test("첫 결과를 알린 PR 에 필수 체크 규칙을 읽지 못한 틱이 �
   await judged("failed")
   await judged("failed")
   assert.deepEqual([kinds(), resent.length], [[], 0])
+})
+
+test("다른 세션에 먼저 보낸 틱 뒤에 규칙을 읽지 못하면 기다렸다가, 규칙을 읽은 틱에 둘째 세션에 보내고 첫 결과를 알린다", async () => {
+  seed()
+  add("b")
+  prs = [...failing(HEADS[0]), pr(4, { headRefName: "feat/b", body: cloudMark("b"), statusCheckRollup: [check("FAILURE")] })]
+  await run()
+  assert.deepEqual(targets(), ["session_fake01"])
+  assert.deepEqual(kinds(), ["CLOUD-PR-CI"])
+  assert.match(sent[0].body, /세션에 고치라고 보냈다/)
+
+  onList = (count) => {
+    if (count === 1) world.github.failNext("repos.requiredChecks", { kind: "exit", code: 1, stderr: "HTTP 502" })
+  }
+  const stale = await run()
+  assert.ok(stale.ciStale.has(4))
+  assert.deepEqual([kinds(), targets(), rowOf("b").notified.ci], [["CLOUD-PR-CI"], ["session_fake01"], undefined])
+
+  onList = undefined
+  await run()
+  assert.deepEqual(targets(), ["session_fake01", "session_b"])
+  assert.deepEqual(kinds(), ["CLOUD-PR-CI", "CLOUD-PR-CI"])
+  assert.match(sent[1].body, /PR #4 CI 실패\(test\)[\s\S]*세션에 고치라고 보냈다/)
+  assert.doesNotMatch(sent[1].body, /--resume-remote/)
+})
+
+test("PR 을 찾은 지 한 시간이 넘어도 규칙을 한 번 읽지 못한 틱에는 첫 실패를 알리지 않는다", async () => {
+  seed({ state: "pr-open", pr: 3, prAt: Date.now() - 61 * MINUTE, ci: { state: "failed", checks: ["test"], head: HEADS[0] } })
+  prs = failing(HEADS[0])
+  await judged("failed")
+  assert.deepEqual([kinds(), targets(), record().notified.ci], [[], [], undefined])
+})
+
+test("규칙을 다시 읽으면 앞서 기다린 시간을 지우고, 다시 미룬 때부터 한 시간이 지나면 첫 실패를 한 번 알린다", async () => {
+  let now = Date.now()
+  mock.method(Date, "now", () => now)
+  seed({ state: "pr-open", pr: 3, prAt: now })
+  prs = failing(HEADS[0])
+  await judged("failed")
+  now += 59 * MINUTE
+  prs = [pr(3)]
+  await judged("pending", { stale: false })
+
+  now += MINUTE
+  prs = failing(HEADS[0])
+  await judged("failed")
+  assert.deepEqual([kinds(), targets(), record().notified.ci], [[], [], undefined])
+  now += 60 * MINUTE
+  await judged("failed")
+  await judged("failed")
+  assert.deepEqual([kinds(), targets(), record().notified.ci], [["CLOUD-PR-CI"], [], true])
+})
+
+test("첫 실패를 미룬 지 한 시간이 지나도 규칙을 읽지 못하면 세션에 보내지 않은 이유와 마지막 실패를 한 번 알린다", async () => {
+  let now = Date.now()
+  mock.method(Date, "now", () => now)
+  const previous = { state: "failed", checks: ["test"], head: HEADS[0] } satisfies CloudRecord["ci"]
+  seed({ state: "pr-open", pr: 3, prAt: now, ci: previous })
+  prs = [pr(3)]
+  await judged("failed")
+  assert.deepEqual([kinds(), resent.length], [[], 0])
+
+  now += 60 * MINUTE - 1
+  await judged("failed")
+  assert.deepEqual(kinds(), [])
+  now += 1
+  await judged("failed")
+  await judged("failed")
+  assert.deepEqual([kinds(), resent.length, record().notified.ci], [["CLOUD-PR-CI"], 0, true])
+  assert.match(sent[0].body, /PR #3 CI 실패\(test\)[\s\S]*보내지 않았다: .*판정.*확인하지 못했다/)
+  assert.deepEqual(record().ci, previous)
+})
+
+test("담당 저장소에서 둘째 세션에 보내기가 밀린 뒤 규칙을 계속 읽지 못하면 같은 커밋의 마지막 실패를 한 번 알린다", async () => {
+  let now = Date.now()
+  mock.method(Date, "now", () => now)
+  const hub = world.addRepo("hub")
+  world.config({ cloud: { enabled: true }, pipeline: { main_repos: [world.repo] } }, hub)
+  mkdirSync(join(hub, ".orch/state"), { recursive: true })
+  const extra = world.extra
+  world.extra = (argv, opts) => {
+    const replies: Record<string, unknown> = {
+      "repo list": { repos: [hub, world.repo].map((repo) => ({ path: repo, kind: "git" })) },
+      "orchestration run-list": { runs: [{ id: "run_a", coordinator_handle: "term_run_a" }] },
+      "terminal list": { terminals: [{ handle: "term_run_a", agentIdentity: "claude", connected: true }] },
+    }
+    const result = replies[argv.slice(1, 3).join(" ")]
+    return argv[0] === "orca" && result ? { code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: "", timedOut: false } : (extra?.(argv, opts) ?? null)
+  }
+  world.run(() => registerRun(hub, "run_a", null))
+  seed({ state: "pr-open", pr: 3, prAt: now })
+  add("b", { state: "pr-open", pr: 4, prAt: now })
+  const second = pr(4, { headRefName: "feat/b", body: cloudMark("b"), statusCheckRollup: [check("FAILURE")] })
+  prs = [...failing(HEADS[0]), second]
+
+  const track = (stale = false) => {
+    const time = new Date(now).toISOString()
+    writeFileSync(
+      join(hub, ".orch/state/loop.json"),
+      JSON.stringify({ pid: process.pid, run: "run_a", repo: hub, tick_sec: 300, started_at: time, alive_at: time, last_tick: time, ticks: 1, errors: {}, runs: ["run_a"] }),
+    )
+    world.github = memoryOf({ state: { user: "octo", prs: prsState(prs), requiredChecks: { main: ["test"] } } })
+    if (stale) world.github.failNext("repos.requiredChecks", { kind: "exit", code: 1, stderr: "HTTP 502" })
+    return world.run(() => trackCoveredClouds(stepContext(context(hub, "run_a", undefined), ++tick, "fast"), initialState()))
+  }
+  await track()
+  assert.deepEqual([kinds(), targets(), rowOf("b").notified.ci], [["CLOUD-PR-CI"], ["session_fake01"], undefined])
+  prs = [...failing(HEADS[0]), { ...second, headRefOid: HEADS[1] }]
+  now += 60 * MINUTE - 1
+  await track(true)
+  now += 1
+  await track(true)
+  assert.deepEqual(kinds(), ["CLOUD-PR-CI"], "새 커밋에는 앞선 실패로 알리지 않는다")
+
+  prs = [...failing(HEADS[0]), { ...second, statusCheckRollup: [check(null)] }]
+  await track(true)
+  now += 60 * MINUTE
+  await track(true)
+  const notices = sent.filter((notice) => notice.kind === "CLOUD-PR-CI")
+  assert.deepEqual([notices.length, targets(), rowOf("b").notified.ci], [2, ["session_fake01"], true])
+  assert.match(notices[1].body, /PR #4 CI 실패\(test\)[\s\S]*보내지 않았다/)
+})
+
+test("커밋 정보가 없는 옛 CI 기록도 읽고, 새 판정을 받으면 첫 실패를 세션에 보내고 알린다", async () => {
+  const legacy = { state: "failed", checks: ["test"] } satisfies CloudRecord["ci"]
+  seed({ state: "pr-open", pr: 3, prAt: Date.now(), ci: legacy })
+  prs = failing(HEADS[0])
+  await judged("failed")
+  assert.deepEqual([record().ci, kinds(), targets()], [legacy, [], []])
+
+  await judged("failed", { stale: false })
+  assert.deepEqual([kinds(), targets()], [["CLOUD-PR-CI"], ["session_fake01"]])
+  assert.match(sent[0].body, /세션에 고치라고 보냈다/)
+})
+
+test("커밋 정보가 없는 옛 체크 이름은 한 시간 알림에서 현재 커밋의 실패와 구분해 보여 준다", async () => {
+  let now = Date.now()
+  mock.method(Date, "now", () => now)
+  seed({ state: "pr-open", pr: 3, prAt: now, ci: { state: "failed", checks: ["test"] } })
+  prs = failing(HEADS[0])
+  await judged("failed")
+  now += 60 * MINUTE
+  await judged("failed")
+  assert.deepEqual([kinds(), targets()], [["CLOUD-PR-CI"], []])
+  assert.match(sent[0].body, /CI 실패\(체크 이름 모름\)[\s\S]*이전 기록의 실패 체크\(커밋 정보 없음\): test/)
+})
+
+test("세션에 보낸 직후 첫 알림이 실패하면 규칙을 오래 읽지 못해도 앞서 보낸 결과를 알린다", async () => {
+  let now = Date.now()
+  mock.method(Date, "now", () => now)
+  seed({ state: "pr-open", pr: 3, prAt: now })
+  prs = failing(HEADS[0])
+  refuseSend = true
+  await run()
+  assert.deepEqual([kinds(), targets(), record().notified.ci], [[], ["session_fake01"], undefined])
+
+  refuseSend = false
+  await judged("failed")
+  now += 60 * MINUTE
+  await judged("failed")
+  assert.deepEqual([kinds(), targets()], [["CLOUD-PR-CI"], ["session_fake01"]])
+  assert.match(sent[0].body, /세션에 고치라고 보냈다/)
+  assert.doesNotMatch(sent[0].body, /--resume-remote/)
 })
 
 test("첫 결과를 알린 뒤 새 커밋의 CI 가 도는 중에 닫혔다가 다시 열린 PR 은 첫 결과를 또 알리지 않는다", async () => {

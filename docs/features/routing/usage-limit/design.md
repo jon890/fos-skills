@@ -25,13 +25,14 @@
 | REQ8 | 띄우기가 리뷰 워크트리의 Git 메타데이터에 표식을 쓰고, 리뷰 등록 명령이 읽는다 |
 | REQ9 | 새 터미널의 실행기가 세션을 찾아 열고, 코디네이터 쪽 명령이 Task 에 연결한다. 같은 세션을 도는 터미널은 출발 전과 연결 뒤에 찾는다 |
 | REQ10 | worker 목록을 읽는 코드가 멈춘 까닭을 구분하고, adopt 가 resume 이 받지 않는 worker 의 명령을 바꾼다 |
+| REQ11 | 띄우기가 머신 설정의 상한을 Codex 주간 창에 넘긴다. 새로 띄우기와 relaunch 가 같은 판정을 쓴다 |
 
 ## 책임과 경계
 
 | 모듈 | 책임 |
 | --- | --- |
 | [launch-worker.ts](../../../../skills/orch/scripts/worker/launch-worker.ts)의 `decideSettings` | 후보의 순서, 리뷰 등급, hook 신뢰를 본다 |
-| [model-limits.ts](../../../../skills/orch/scripts/core/model-limits.ts) | 읽은 한도와 시각만 받아 소진을 판정한다. 파일이나 명령을 읽지 않는다([ADR-028](../../../adr/028-orch-core-layer.md)) |
+| [model-limits.ts](../../../../skills/orch/scripts/core/model-limits.ts) | 한도 창과 시각을 받아 제공자 한도의 소진과 설정 상한 도달을 판정한다. 파일이나 명령을 읽지 않는다([ADR-028](../../../adr/028-orch-core-layer.md)) |
 | [launch-limits.ts](../../../../skills/orch/scripts/lib/accounts/launch-limits.ts)와 같은 폴더의 제공자별 판독기 | Orca 가 고른 계정을 알아내 그 한도를 읽는다. 파일을 쓰지 않는다 |
 | [stalls.ts](../../../../skills/orch/scripts/loop/steps/stalls.ts), [worker-limited.ts](../../../../skills/orch/scripts/lib/worker/worker-limited.ts) | 실행 중 한도를 감지하고 확인 알림의 시각을 둔다 |
 | [relaunch-worker.ts](../../../../skills/orch/scripts/worker/relaunch-worker.ts) | 다른 조합으로 같은 Task 를 다시 띄운다 |
@@ -62,14 +63,15 @@ relaunch 로 뜬 새 worker 는 앞 대화를 모른다. 어디부터 이어 할
 - 창은 자리 순서가 아니라 길이로 구분한다.
 - 읽는 시간과 양에 상한이 있다. 상한에 이르면 남은 파일이 뒤집을 수 없는 관측만 쓴다.
 - 한도 창 없이 크레딧이나 지출 한도의 소진 표시만 오는 기록이 있다. 풀리는 시각을 모르는 소진으로 본다(2026-12-18 실측). `credits.has_credits` 는 정상 기록에서도 `false` 라 쓰지 않는다.
+- 띄우기는 머신 설정의 `limits.codex_weekly` 를 읽어 Codex 주간 창에 붙인다. 원본 사용량과 사용 주기 기록은 그대로 둔다. 주간 창이 아직 유효하고 사용량을 읽었을 때만 상한과 비교한다. relaunch 의 사전 검사와 실제 시작도 이 경로를 거친다.
 
 **Grok.** `grok usage --json` 을 먼저, 안 되면 결제 API 를 읽는다. 형식은 [저장 모델](../../../data-schema.md#grok-요금제-한도)이 원본이다. 로그인 갱신은 Grok CLI 가 맡는다.
 
 ### 선택과 기록
 
-**순서.** 실제로 보낼 모델 세대와 effort 를 정한 뒤 그 모델의 한도를 본다. 본 후보도 바닥났으면 그 후보의 대응까지 이어서 본다. 이어서 볼 때 제외하는 등급과 Grok 의 차례는 [스펙](spec.md#결정)의 DECISION5 와 DECISION7 을 따른다.
+**순서.** 실제로 보낼 모델 세대와 effort 를 정한 뒤 그 모델의 한도를 본다. 후보가 소진됐거나 설정 상한에 이르면 그 후보의 대응까지 이어서 본다. 이어서 볼 때 제외하는 등급과 Grok 의 차례는 [스펙](spec.md#결정)의 DECISION5 와 DECISION7 을 따른다.
 
-**기록.** 최상위에는 띄운 조합을, `from` 에는 바꾸기 전의 조합을 적는다. 보통은 지시서의 조합이고, 추첨한 작업이면 뽑힌 조합이다. 창이 여럿 걸렸으면 가장 늦게 풀리는 창을 적는다.
+**기록.** 최상위에는 띄운 조합을, `from` 에는 바꾸기 전의 조합을 적는다. 보통은 지시서의 조합이고, 추첨한 작업이면 뽑힌 조합이다. 창이 여럿 걸렸으면 가장 늦게 풀리는 창과 설정 상한에 이른 창을 적는다. 설정 상한에 이른 창에는 실제 사용량과 상한을 함께 적는다.
 
 **Orca 경보의 초기화 시각.** 그때 실제로 풀리는지 확인하지 못하므로 띄울 때의 소진 판정에는 쓰지 않는다. 다음에 쓴다.
 

@@ -12,7 +12,7 @@ import { inProcess } from "../../../tests/helpers/in-process.ts"
 import { withInprocReference } from "../../../tests/helpers/reference-inproc.ts"
 import { repoGit } from "../../../tests/helpers/repo-git.ts"
 import type { RunOptions, RunResult, Runner } from "../proc.ts"
-import { machineProblems } from "../../core/machine-config.ts"
+import { MACHINE_SECTIONS, machineProblems } from "../../core/machine-config.ts"
 import { cloudSettings, diskFreeGb, distributeSettings, loadMachineConfig, sessionKeepDays, unattended, workerMax } from "./machine-config.ts"
 
 let dir: string, repo: string, file: string, env: Record<string, string | undefined>
@@ -145,7 +145,7 @@ test("loadMachineConfig 는 없는 파일을 빈 설정으로, 틀린 값을 오
   mkdirSync(join(dir, "conf"), { recursive: true })
   writeFileSync(file, JSON.stringify({ capacity: { slot_max: -1 } }))
   assert.throws(() => loadMachineConfig(file), /capacity\.slot_max: 양의 정수여야 한다/)
-  assert.deepEqual(machineProblems({ other: {} }), ["other: 모르는 절이다. capacity, distribute, machine, cloud 중 하나다"])
+  assert.deepEqual(machineProblems({ other: {} }), [`other: 모르는 절이다. ${MACHINE_SECTIONS.join(", ")} 중 하나다`])
 })
 
 test("머신 설정의 distribute 절이 틀려도 worker 상한은 그대로 읽고, 분배 설정을 읽는 쪽만 오류를 받는다", (t) => {
@@ -298,4 +298,22 @@ test("클라우드 절의 틀린 값과 모르는 키를 거절한다", () => {
   assert.deepEqual(machineProblems({ cloud: { account: "acc-1", max: 1, weekly_limit: 100, deadline_min: 1 } }), [])
   for (const cloud of [{ account: "a b" }, { account: 1 }, { max: 0 }, { max: 1.5 }, { waiting_max: 0 }, { weekly_limit: 101 }, { weekly_limit: "80" }, { deadline_min: 0 }, { unknown: 1 }])
     assert.equal(machineProblems({ cloud }).length, 1, JSON.stringify(cloud))
+})
+
+test("머신 설정에서 Codex 주간 상한을 저장하고 조회한다", async () => {
+  for (const value of ["0", "70.5", "100"]) {
+    const set = await run(["set", "limits.codex_weekly", value, "--json", "--machine"])
+    assert.equal(set.status, 0, set.stderr)
+    const show = await run(["show", "limits", "--machine"])
+    assert.equal(show.status, 0, show.stderr)
+    assert.deepEqual(JSON.parse(show.stdout), { codex_weekly: Number(value) })
+  }
+})
+
+test("Codex 주간 상한이 0부터 100 사이의 수가 아니면 거절한다", async () => {
+  for (const value of ["-1", "100.1", '"70"', "null"]) {
+    const set = await run(["set", "limits.codex_weekly", value, "--json", "--machine"])
+    assert.equal(set.status, 1, value)
+    assert.match(set.stderr, /limits\.codex_weekly: 0 이상 100 이하의 수여야 한다/)
+  }
 })

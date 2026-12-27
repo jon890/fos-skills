@@ -17,7 +17,8 @@ export type CloudState = "starting" | "running" | "overdue" | "pr-open" | "ended
 const STATES: readonly string[] = ["starting", "running", "overdue", "pr-open", "ended"] satisfies CloudState[]
 
 // PR 의 CI 결과. 첫 결과를 알린 뒤에는 다시 실패했을 때만 바꾼다. checks 는 실패한 체크의 이름이다
-export type CloudCi = { state: "passed" | "failed" | "pending"; checks: string[] }
+// 옛 기록과 닫힌 PR 의 판정에는 커밋이 없을 수 있다.
+export type CloudCi = { state: "passed" | "failed" | "pending"; checks: string[]; head?: string }
 
 // PR 을 이 작업의 것으로 본 근거. mark 는 본문에 한 줄로 있는 작업 표시, address 는 본문에 있던 이 세션의 주소, branch 는 그 밖(브랜치 이름과 만든 시각, 글 안에 든 표시)이다.
 // branch 는 상대 인스턴스의 PR 일 수 있어 추적과 알림에만 쓰고 담당 판정(loop/pr-ownership.ts)에는 쓰지 않는다.
@@ -134,6 +135,8 @@ export type CloudRecord = {
   // 알림을 받을 Run
   run: string | null
   ci: CloudCi | null
+  // 새 CI 판정을 못 내 첫 실패 알림을 미루기 시작한 PR, 커밋, 시각
+  ciDeferred?: { pr: number; head: string; at: number }
   // 알림마다 다시 보내지 않는다는 표시. 보내지 못하면 적지 않는다. 다른 알림이 같은 일을 이미 알리면 보내지 않고도 적는다
   notified: {
     // 시작했다
@@ -220,6 +223,7 @@ function valid(row: unknown): row is CloudRecord {
     [row.effort, row.terminal, row.url, row.item, row.issueKey, row.run, row.failure, row.note].every(maybe(text)) &&
     maybe(isObject)(row.actual) &&
     maybe(isObject)(row.ci) &&
+    optional((wait) => isObject(wait) && time(wait.pr) && text(wait.head) && time(wait.at))(row.ciDeferred) &&
     isObject(row.notified) &&
     optional(maybe(time))(row.readyAt) &&
     (row.closedCheckedAt === undefined || time(row.closedCheckedAt)) &&
