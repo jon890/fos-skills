@@ -3364,6 +3364,59 @@ test("첫 결과를 알린 PR 에 필수 체크 규칙을 읽지 못한 틱이 �
   assert.deepEqual([kinds(), resent.length], [[], 0])
 })
 
+test("다른 세션에 먼저 보낸 틱 뒤에 규칙을 읽지 못하면 기다렸다가, 규칙을 읽은 틱에 둘째 세션에 보내고 첫 결과를 알린다", async () => {
+  seed()
+  add("b")
+  prs = [...failing(HEADS[0]), pr(4, { headRefName: "feat/b", body: cloudMark("b"), statusCheckRollup: [check("FAILURE")] })]
+  await run()
+  assert.deepEqual(targets(), ["session_fake01"])
+  assert.deepEqual(kinds(), ["CLOUD-PR-CI"])
+  assert.match(sent[0].body, /세션에 고치라고 보냈다/)
+
+  onList = (count) => {
+    if (count === 1) world.github.failNext("repos.requiredChecks", { kind: "exit", code: 1, stderr: "HTTP 502" })
+  }
+  const stale = await run()
+  assert.ok(stale.ciStale.has(4))
+  assert.deepEqual([kinds(), targets(), rowOf("b").notified.ci], [["CLOUD-PR-CI"], ["session_fake01"], undefined])
+
+  onList = undefined
+  await run()
+  assert.deepEqual(targets(), ["session_fake01", "session_b"])
+  assert.deepEqual(kinds(), ["CLOUD-PR-CI", "CLOUD-PR-CI"])
+  assert.match(sent[1].body, /PR #4 CI 실패\(test\)[\s\S]*세션에 고치라고 보냈다/)
+  assert.doesNotMatch(sent[1].body, /--resume-remote/)
+})
+
+test("PR 을 찾은 지 한 시간이 지나도 규칙을 읽지 못하면 세션에 보내지 않은 이유와 마지막 실패를 한 번 알린다", async () => {
+  let now = Date.now()
+  mock.method(Date, "now", () => now)
+  seed({ state: "pr-open", pr: 3, prAt: now - 60 * MINUTE + 1 })
+  prs = failing(HEADS[0])
+  await judged("failed")
+  assert.deepEqual([kinds(), resent.length], [[], 0])
+
+  now += 1
+  await judged("failed")
+  await judged("failed")
+  assert.deepEqual([kinds(), resent.length, record().notified.ci], [["CLOUD-PR-CI"], 0, true])
+  assert.match(sent[0].body, /PR #3 CI 실패\(test\)[\s\S]*보내지 않았다: .*판정.*확인하지 못했다/)
+})
+
+test("세션에 보낸 직후 첫 알림이 실패하면 규칙을 오래 읽지 못해도 앞서 보낸 결과를 알린다", async () => {
+  seed({ state: "pr-open", pr: 3, prAt: Date.now() - 60 * MINUTE })
+  prs = failing(HEADS[0])
+  refuseSend = true
+  await run()
+  assert.deepEqual([kinds(), targets(), record().notified.ci], [[], ["session_fake01"], undefined])
+
+  refuseSend = false
+  await judged("failed")
+  assert.deepEqual([kinds(), targets()], [["CLOUD-PR-CI"], ["session_fake01"]])
+  assert.match(sent[0].body, /세션에 고치라고 보냈다/)
+  assert.doesNotMatch(sent[0].body, /--resume-remote/)
+})
+
 test("첫 결과를 알린 뒤 새 커밋의 CI 가 도는 중에 닫혔다가 다시 열린 PR 은 첫 결과를 또 알리지 않는다", async () => {
   opened({ prBy: "mark", ci: { state: "passed", checks: [] } })
   prs = [pr(3, { headRefOid: HEADS[1] })]

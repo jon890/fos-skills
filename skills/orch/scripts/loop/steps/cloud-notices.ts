@@ -2,6 +2,7 @@
 //     CLOUD-STARTED, CLOUD-START-FAILED   시작과 시작 실패. DIGEST 로 모은다
 //     CLOUD-PR-CI                         첫 CI 결과. 통과든 실패든 한 번이다. 결과를 알리기 전에 PR 이 열린 목록에서 사라졌고 머지됐는지 확인하지 못했으면 마지막으로 본 결과를 보내고 끝낸다
 //                                         열린 PR 이 Draft 면 Draft 라고 적는다. 구현 세션이 정할 것을 남기고 멈춘 PR 일 수 있어 할 일이 다르다(lib/help/notices.ts)
+//                                         옮겨 쓴 실패 판정은 새 판정을 기다린다. PR 을 찾은 지 CI_WAIT_MS 가 지나면 마지막 판정과 세션에 보낸 상태를 알린다
 //     CLOUD-PR-CLOSED                     결과를 알리기 전에 PR 이 머지되지 않고 닫혔다. CLOUD-PR-CI 대신 한 번 보내고 끝낸다
 //     (알리지 않는다)                     결과를 알리기 전에 PR 이 머지됐다. 할 일이 없어 loop.log 에 CLOUD-MERGED 한 줄만 남기고 끝낸다. 추적하던 PR 은 그 PR 의 base 의 머지 이력(lib/cloud/merged.ts 의 prFate)에 있으면 머지다.
 //                                         없으면 닫힌 PR 까지 든 목록을 틱에 한 번 읽어 머지 시각과 상태를 믿는다. 목록을 읽지 못하면 끝내지 않고 다음 틱에 다시 본다
@@ -88,7 +89,7 @@ import { log, oneLine, type OwnPr } from "./shared.ts"
 const RECHECK_MS = 60 * 60_000
 // 브랜치도 PR 도 없는 작업을 알리기까지의 시간. PR 이 없을 때의 기한(cloud.deadline_min)보다 이르다
 const QUIET_MS = 30 * 60_000
-// PR 을 찾거나 Ready 가 된 뒤 첫 CI 가 끝나기를 기다리는 시간. Draft 에서는 체크 하나가 도는 시간이다
+// 첫 CI 결과를 기다리는 시간. 대기 중인 CI 는 PR 을 찾거나 Ready 가 된 때, Draft 면 체크가 시작한 때부터 잰다
 const CI_WAIT_MS = 60 * 60_000
 // 다시 시도를 다 쓰고 알린 작업 때문에 fetch 하는 간격. 네트워크가 나쁘면 fetch 하나가 1분까지 틱을 잡는다
 const USED_UP_FETCH_MS = 10 * 60_000
@@ -205,12 +206,30 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
     noteDraft(row, pr)
     const entry = state.ci?.[String(pr.number)]
     if (!entry || entry.head !== pr.head) return
-    if (entry.state === "passed" && !state.ciStale.has(pr.number)) solved(repo, row, "ci")
+    const stale = state.ciStale.has(pr.number)
+    if (entry.state === "passed" && !stale) solved(repo, row, "ci")
     if (row.notified.ci && entry.state !== "failed") return
     const checks = entry.state === "failed" ? ciState(pr.rollup, state.ciNames?.get(pr.number) ?? [], pr.head, ctx.allowNoChecks).checks.filter(failedCheck) : []
     const ci: CloudCi = { state: entry.state, checks: checks.map((check) => check.name) }
     if (JSON.stringify(ci) !== JSON.stringify(row.ci)) updateCloudRecord(repo, row.id, (own) => void (own.ci = ci))
-    if (ci.state === "failed" && !state.ciStale.has(pr.number)) {
+    const mode = pr.draft ? "draft" : "open"
+    const tellFailure = (relayed: Relayed, detail = "") => {
+      if (ciNotice(row, pr.number, pr.url, ci, mode, firstText(relayed) + detail) && relayed.state === "sent" && relayed.problem.outcome === "failed") setProblem(repo, row, "ci", { reported: true })
+    }
+    if (ci.state === "failed") {
+      if (stale) {
+        const found = row.prAt ?? row.launchedAt ?? row.startedAt
+        if (row.notified.ci || now - found < CI_WAIT_MS) return
+        const previous = row.problems?.ci
+        const detail = "\n마지막으로 확인한 CI 결과다."
+        if (previous?.head === pr.head) tellFailure({ state: "sent", problem: previous }, detail)
+        else
+          tellFailure(
+            { state: "skipped", why: "필수 체크 규칙이나 PR 담당 범위를 읽지 못해 새 CI 판정을 확인하지 못했다" },
+            `${detail} 규칙을 다시 읽으면 세션에 보낼 수 있다. 이 PR 을 이어받으려면 먼저 세션을 멈춘다.`,
+          )
+        return
+      }
       const relayed = relay(
         ctx,
         row,
@@ -230,12 +249,10 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
         row.notified.ci ? notify : null,
       )
       // 이번 틱에 다른 세션에 보냈으면 첫 결과도 다음 틱에 보낸 뒤 알린다
-      if (row.notified.ci || relayed.state === "busy") return
-      if (ciNotice(row, pr.number, pr.url, ci, pr.draft ? "draft" : "open", firstText(relayed)) && relayed.state === "sent" && relayed.problem.outcome === "failed")
-        setProblem(repo, row, "ci", { reported: true })
+      if (!row.notified.ci && (relayed.state === "sent" || relayed.state === "skipped")) tellFailure(relayed)
     } else if (row.notified.ci) return
-    else if (ci.state !== "pending") ciNotice(row, pr.number, pr.url, ci, pr.draft ? "draft" : "open")
-    else if (!row.notified.ciWait && !state.ciStale.has(pr.number)) ciWait(row, pr)
+    else if (ci.state !== "pending") ciNotice(row, pr.number, pr.url, ci, mode)
+    else if (!row.notified.ciWait && !stale) ciWait(row, pr)
   }
   // Draft 에서 Ready 로 바뀐 것을 처음 본 시각을 적는다. 첫 CI 결과를 알린 뒤에는 쓸 일이 없어 적지 않는다
   const noteDraft = (row: CloudRecord, pr: OwnPr): void => {
