@@ -755,8 +755,11 @@ test("조건 3: 이어 쓸 때는 체크 없는 HEAD, 실패를 허용한 체크
     [[row("claude-review", "SUCCESS")], /success 로 끝난 CI 체크가 없다/],
     [[pass, row("flaky", "FAILURE")], /실패를 허용한 체크가 실패했다\(flaky\)/],
   ] as const) {
-    for (const needsBase of [false, true]) {
-      const snapshot = carriedWith({ checks: { ok: true, value: [...value], head: HEAD } }, needsBase)
+    for (const flags of [{ needsBase: false }, { needsBase: true }, { needsBase: true, withoutBase: OTHER }]) {
+      const snapshot = carriedWith({
+        checks: { ok: true, value: [...value], head: HEAD },
+        verificationCommit: { ok: true, value: { base: "main", files: ["src/a.ts"], ...flags } },
+      })
       const [reason, ...rest] = judgeReadiness(snapshot, { ...CARRY, allowFail: ["flaky"] }, { ...full, mergesBase: true }).reasons
       assert.deepEqual([reason?.code, rest], ["verification-stale", []], JSON.stringify(value))
       assert.match(reason.text, why)
