@@ -59,8 +59,12 @@ function documentCheck(repo: string, refs: readonly string[]): (file: string, me
     if (!check) {
       const parts = folder.split("/")
       const markers = ["SKILL.md", ...parts.map((_, i) => `${parts.slice(0, i + 1).join("/")}/SKILL.md`)]
-      // 파일 이름이 인용되어 출력되더라도, 리터럴 경로 조회 결과가 비면 지침이 없는 것이다.
-      const hasSkill = refs.some((ref) => read(repo, "--literal-pathspecs", "ls-tree", "-r", "--name-only", ref, "--", ...markers) !== "")
+      // ls-tree 는 폴더도 반환할 수 있어 blob 인 지침 파일만 고른다.
+      const hasSkill = refs.some((ref) =>
+        read(repo, "--literal-pathspecs", "ls-tree", "-z", ref, "--", ...markers)
+          .split("\0")
+          .some((entry) => /^\d+ blob [0-9a-f]+\t/.test(entry)),
+      )
       check = { markers, hasSkill }
       folders.set(folder, check)
     }

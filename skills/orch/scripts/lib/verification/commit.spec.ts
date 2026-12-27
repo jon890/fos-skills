@@ -69,6 +69,24 @@ function world(t: TestContext) {
       const runner: Runner = (argv, opts = {}) => {
         assert.equal(argv[0], "git", "git 밖의 명령을 부르지 않는다")
         if (broken && argv.includes(broken)) return { code: brokenCode, stdout: "", stderr: "깨졌다\n", timedOut: false }
+        if (argv[3] === "--literal-pathspecs" && argv[4] === "ls-tree" && argv[5] === "-z") {
+          // 메모리 git 의 전체 트리 목록에서 요청한 경로의 항목만 돌려준다.
+          const tree = memory.run(["-C", argv[2], "ls-tree", "-r", "-z", argv[6]], { cwd: opts.cwd })
+          if (tree.code !== 0) return tree
+          const blobs = new Map(
+            tree.stdout
+              .split("\0")
+              .filter(Boolean)
+              .map((entry) => [entry.slice(entry.indexOf("\t") + 1), entry]),
+          )
+          const entries = argv.slice(8).flatMap((file) => {
+            const blob = blobs.get(file)
+            if (blob) return [blob]
+            const isFolder = [...blobs.keys()].some((name) => name.startsWith(`${file}/`))
+            return isFolder ? [`040000 tree ${"0".repeat(40)}\t${file}`] : []
+          })
+          return { ...tree, stdout: entries.map((entry) => `${entry}\0`).join("") }
+        }
         const done = memory.run(argv.slice(1), { cwd: opts.cwd, env: opts.env })
         if (!w.noDiff || !argv.includes("-U0") || !argv.includes(w.noDiff)) return done
         return { ...done, stdout: done.stdout.replace(/^--- [^]*$/m, `Binary files a/${w.noDiff} and b/${w.noDiff} differ\n`) }
@@ -343,6 +361,11 @@ describe("검증한 뒤 바뀐 기준 브랜치", () => {
   test("하위 문서의 상위 폴더에 스킬 지침이 있으면 다시 검증한다", (t) => {
     const { w, verified } = nestedOverlap(t, { "backend/SKILL.md": "스킬 지침\n" })
     w.stale(verified, OVERLAP)
+  })
+
+  test("스킬 지침과 같은 이름의 폴더만 있으면 하위 문서가 겹쳐도 통과를 유지한다", (t) => {
+    const { w, verified } = nestedOverlap(t, { "backend/SKILL.md/example.txt": "예시\n" })
+    w.valid(verified)
   })
 
   test("설정과 일치해도 에이전트 지침이나 문서 확장자가 아닌 파일이 겹치면 다시 검증한다", (t) => {
