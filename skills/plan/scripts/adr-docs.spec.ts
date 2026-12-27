@@ -961,6 +961,26 @@ test("줄이 나뉜 참조 링크의 ADR 번호는 정의가 있으면 링크한
   assert.deepEqual(check(root).out, [])
 })
 
+test("참조 정의의 제목 안 링크를 고쳐도 정의가 가리키는 파일도 다시 쓴다", () => {
+  const body = `${adr("ADR-001", "가")}[라벨]: ../e.md "see [안](../f.md)"\n`
+  const root = repo({ [OLD]: body, [NEXT]: next, "docs/e.md": "글\n", "docs/f.md": "글\n" })
+  const r = replace(root)
+  assert.equal(r.code, 0, r.out.join("\n") + r.err)
+  assert.match(read(join(root, MOVED)), /\[라벨\]: \.\.\/\.\.\/e\.md "see \[안\]\(\.\.\/\.\.\/f\.md\)"/)
+})
+
+test("주석 안에서 줄이 나뉜 링크는 대체 표시로 보지 않고 경로도 그대로 둔다", () => {
+  const body = `${adr("ADR-001", "가", "- **대체된 부분**: <!-- [ADR-002\n이름](002-b.md) -->\n")}`
+  const root = repo({ [OLD]: body, [NEXT]: next })
+  const r = replace(root)
+  assert.equal(r.code, 0, r.out.join("\n") + r.err)
+  const moved = read(join(root, MOVED))
+  assert.match(moved, /<!-- \[ADR-002\n이름\]\(002-b\.md\) -->/)
+  assert.match(moved, /- \*\*대체된 부분\*\*: \[ADR-002\]\(\.\.\/002-b\.md\) 가 이 결정을 대체한다\./)
+  const again = check(root)
+  assert.equal(again.code, 0, again.out.join("\n") + again.err)
+})
+
 test("정의가 없는 참조로 감싼 인라인 링크도 들어오는 링크다", () => {
   const root = repo({
     "docs/README.md": "[목록](other.md)\n",

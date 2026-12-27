@@ -1604,6 +1604,59 @@ function maskedLines(lines: string[], hidden: boolean[]): string[] {
   return masked.split("\n")
 }
 
+// HTML 주석 안을 같은 길이의 공백으로 바꾼다. 닫지 않은 주석과 코드 블록 안의 `<!--` 는 주석이 아니다.
+function maskComments(lines: string[], hidden: boolean[]): string[] {
+  const lastEnd = lines.findLastIndex((line) => line.includes("-->"))
+  let inComment = false
+  return lines.map((line, index) => {
+    if (hidden[index] && !inComment) return line
+    let out = ""
+    let at = 0
+    while (at < line.length) {
+      if (inComment) {
+        const end = line.indexOf("-->", at)
+        if (end < 0) {
+          out += " ".repeat(line.length - at)
+          break
+        }
+        out += " ".repeat(end - at) + line.slice(end, end + 3)
+        inComment = false
+        at = end + 3
+        continue
+      }
+      const ticks = /^`+/.exec(line.slice(at))?.[0]
+      if (ticks) {
+        const close = [...line.slice(at + ticks.length).matchAll(/`+/g)].find(([run]) => run === ticks)
+        const span = close ? line.slice(at, at + ticks.length + close.index + ticks.length) : ticks
+        out += line.slice(at, at + span.length)
+        at += span.length
+        continue
+      }
+      if (line.startsWith("<!--", at) && (line.includes("-->", at + 4) || index < lastEnd)) {
+        inComment = true
+        out += "<!--"
+        at += 4
+        continue
+      }
+      out += line[at++]
+    }
+    return out
+  })
+}
+
+// 코드 스팬이나 주석이면 공백이다. 링크의 `[` 가 공백이면 그 링크는 보지 않는다.
+function coverComments(codeLine: string, commentLine: string): string {
+  let out = ""
+  for (let i = 0; i < codeLine.length; i++) out += commentLine[i] === " " ? " " : codeLine[i]
+  return out
+}
+
+function visibleForLinks(lines: string[], hidden: boolean[]): string[] {
+  const code = maskedLines(lines, hidden)
+  const comments = maskComments(lines, hidden)
+  return code.map((line, index) => coverComments(line, comments[index] ?? line))
+}
+
 // 줄마다 자기 줄바꿈을 남긴다. 맨 끝 줄에 줄바꿈이 없으면 그 끝은 빈 글이다. 맨 `CR` 은 줄바꿈이 아니다.
 function splitLines(text: string): { lines: string[]; endings: string[] } {
   const lines: string[] = []
@@ -1703,7 +1756,7 @@ function rewriteVisibleLine(raw: string, shown: string, map: (target: string) =>
 function rewriteDocument(text: string, map: (target: string) => string | null): { text: string; edits: LinkEdit[] } {
   const { lines, endings } = splitLines(text)
   const hidden = hiddenFlags(lines)
-  const shown = maskedLines(lines, hidden)
+  const shown = visibleForLinks(lines, hidden)
   const edits: LinkEdit[] = []
   const out = lines.slice()
   let i = 0
@@ -1727,10 +1780,15 @@ function rewriteDocument(text: string, map: (target: string) => string | null): 
     i = j + 1
   }
   for (let index = 0; index < out.length; index++) {
-    if (hidden[index] || out[index] !== lines[index]) continue
+    if (hidden[index]) continue
     const def = REFERENCE_DEF.exec(out[index])
     if (!def) continue
-    const at = def.index + def[0].lastIndexOf(def[2])
+    // 제목 안 링크를 먼저 고쳐도 정의 대상은 그 앞에 있어 자리가 같다. 제목에 같은 경로가 있어도 대상을 고른다.
+    const head = def[0].indexOf("]:")
+    if (head < 0) continue
+    const gap = /^\s*/.exec(def[0].slice(head + 2))?.[0].length ?? 0
+    const at = def.index + head + 2 + gap
+    if (out[index].slice(at, at + def[2].length) !== def[2]) continue
     const shownLine = shown[index] ?? ""
     if (shownLine[at] === undefined || shownLine[at] === " ") continue
     const bare = def[2].replace(/^<|>$/g, "")
@@ -1757,11 +1815,11 @@ function mapShifted(oldFile: string, newFile: string): (target: string) => strin
   }
 }
 
-// 대상 경로가 그 파일인 Markdown 링크의 줄과 링크 대상. 코드 블록과 코드 스팬 안은 빼 둔다
+// 대상 경로가 그 파일인 Markdown 링크의 줄과 링크 대상. 코드 블록, 코드 스팬, HTML 주석 안은 빼 둔다
 function linksToFile(text: string, fromFile: string, targetFile: string): LinkEdit[] {
   const { lines } = splitLines(text)
   const hidden = hiddenFlags(lines)
-  const shown = maskedLines(lines, hidden)
+  const shown = visibleForLinks(lines, hidden)
   const found: LinkEdit[] = []
   const see = (line: number, target: string) => {
     const local = splitLinkTarget(target)
@@ -1850,7 +1908,7 @@ function setSuperseded(text: string): { text: string; line: number | null; chang
 function markerPointsAt(text: string, fromFile: string, targetPath: string): boolean {
   const { lines } = splitLines(text)
   const hidden = hiddenFlags(lines)
-  const shown = maskedLines(lines, hidden)
+  const shown = visibleForLinks(lines, hidden)
   let inReplaced = false
   let found = false
   const buf: string[] = []
