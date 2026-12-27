@@ -2,7 +2,7 @@
 // 가짜 실행 파일, 상태와 공통 도우미는 tests/fixtures/cleanup-sweep.ts 가 소유한다.
 
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { basename, dirname, join, relative } from "node:path"
 import { describe } from "node:test"
 import {
@@ -29,6 +29,7 @@ import { orphanGit } from "../../tests/fixtures/orphan-git.ts"
 import { answerNotPushed, breakLaunch, commitIn, onRemover, plantRepo } from "../../tests/fixtures/temp-worktrees.ts"
 import { test } from "../../tests/helpers/repo-path-test.ts"
 import { recordLaunch } from "../lib/launch/launched.ts"
+import { stateFile } from "../lib/state-layout.ts"
 import { withCleanupGitHub } from "../../tests/fixtures/cleanup-github.ts"
 import type { StepContext, StepState } from "./steps/context.ts"
 import { prepare } from "./steps/prepare.ts"
@@ -139,6 +140,57 @@ describe("워크트리와 함께 사라지는 다른 저장소와 전용 ref 가
     exists(path, await runSweep(["--run", "run_x", "--remove-kept", path, "--apply"]))
     launched(path)
     gone(path, await runSweep(["--run", "run_x", "--apply"]))
+  })
+
+  test("before-cleanup 핸들러나 삭제 명령이 도는 사이 띄우기 기록이 깨지면 워크트리와 브랜치를 남기고 파일 경로를 낸다", async () => {
+    const hooked = done("hook-broken")
+    launched(hooked)
+    hook("before-cleanup", 0)
+    const handler = [...fx.hooks.keys()].at(-1)!
+    let file = ""
+    fx.hooks.set(handler, () => ((file = breakLaunch("ctx_launched_hook-broken")), { code: 0, stdout: "" }))
+    const out = await runSweep(["--run", "run_x", "--apply"])
+    exists(hooked, out)
+    assert.ok(branches().has("hook-broken"))
+    has(out, `남김 ${hooked}: 살아 있는 worker 가 있는지 모른다. 읽지 못한 기록이 있다: ${file}`)
+    lacks(calls(), "terminal close")
+    launched(hooked)
+    fx.hooks.set(handler, () => ({ code: 0, stdout: "" }))
+    const changed = onRemover(hooked, () => void breakLaunch("ctx_launched_hook-broken"))
+    const late = await runSweep(["--run", "run_x", "--apply"])
+    assert.ok(changed())
+    exists(hooked, late)
+    assert.ok(branches().has("hook-broken"))
+    has(late, file)
+    launched(hooked)
+    gone(hooked, await runSweep(["--run", "run_x", "--apply"]))
+  })
+
+  test("띄우기 기록이나 다시 띄우기 보류 표시를 읽지 못하면 워크트리 없이 남은 머지된 브랜치를 로컬과 원격 모두 남긴다", async () => {
+    const path = worktree("merged-only")
+    fx.prs["merged-only"] = ["MERGED", git("-C", path, "rev-parse", "HEAD")]
+    git("-C", fx.repo, "worktree", "remove", path)
+    for (const dir of ["launched-workers", "relaunch-hold"] as const) {
+      const file = inWorld(() => stateFile(fx.repo, dir, "ctx_other.json"))
+      inWorld(() => file.write((at) => (mkdirSync(dirname(at), { recursive: true }), writeFileSync(at, "{"))))
+      const out = await runSweep(["--apply"])
+      assert.ok(branches().has("merged-only"), out)
+      assert.ok(remoteBranches().has("merged-only"), out)
+      has(out, `건너뜀 브랜치 merged-only: 살아 있는 worker 가 있는지 모른다. 읽지 못한 기록이 있다: ${file}`)
+      inWorld(() => file.write((at) => rmSync(at)))
+    }
+    const out = await runSweep(["--apply"])
+    assert.ok(!branches().has("merged-only"), out)
+    assert.ok(!remoteBranches().has("merged-only"), out)
+  })
+
+  test("검증 worker 의 워크트리를 확인하는 사이 띄우기 기록이 깨져도 남긴다", async () => {
+    const path = finishedVerify(join(fx.wts, "verify-late"))
+    const changed = onRemover(path, () => void breakLaunch("ctx_verify_verify-late"), "rev-parse HEAD")
+    const out = await runSweep(["--apply"])
+    assert.ok(changed(), out)
+    exists(path, out)
+    has(out, "읽지 못한 기록이 있다")
   })
 
   test("경로가 띄우기 기록에만 있는 살아 있는 worker 가 머지된 워크트리를 이어 쓰면 남긴다", async () => {

@@ -433,7 +433,7 @@ function nestedWorktrees(repo: string, path: string): string[] {
 function sweepVerifyOrigin(repo: string, origin: string, args: Args, log: Log): void {
   // 아래 확인보다 먼저 읽는다. 확인하는 사이에 생긴 커밋이 있으면 deleteBranch 가 브랜치를 남긴다
   const tip = branchTip(repo, origin)
-  const kept = protectedReason(repo, origin, args.base) ?? verifyOriginKept(repo, origin) ?? (onRemote(repo, args.base, tip) ? null : notReceived(repo, args.base, "커밋이"))
+  const kept = protectedReason(repo, origin, args.base) ?? verifyOriginKept(repo, origin) ?? (onRemote(repo, args.base, tip) ? null : notReceived(repo, args.base, "커밋이")) ?? brokenOwnerReason(repo)
   if (kept) {
     log(`검증 브랜치 남김 ${origin}: ${kept}`)
     return
@@ -486,6 +486,8 @@ async function sweepThrowaway(repo: string, path: string, kind: Throwaway, args:
   }
   // PR 을 읽고 받는 사이에 생긴 커밋은 워크트리와 함께 사라진다
   if (git(path, "rev-parse", "HEAD").out !== head.out) return skip("HEAD 가 확인한 뒤 바뀌었다")
+  const unread = brokenOwnerReason(repo)
+  if (unread) return skip(unread)
   const origin = kind.kind === "verify" ? originBranch(path) : null
   const done = git(repo, "worktree", "remove", path)
   if (done.code === 0) {
@@ -651,6 +653,8 @@ async function sweepRecordedVerify(s: Sweep, path: string, record: VerifyRecord,
     planRemoval(report, path)
     return
   }
+  const unread = brokenOwnerReason(repo)
+  if (unread) return keep(unread)
   const done = git(repo, "worktree", "remove", "--force", path)
   if (done.code !== 0) return keep(`삭제 실패: ${done.err}`)
   dropVerifyRecord(repo, record.name)
@@ -735,8 +739,6 @@ async function residueKept(s: Sweep, path: string, terminals: Terminal[]): Promi
     return `띄우기 대기 목록 조회 실패 (${(e as Error).message})`
   }
   const launches = launchesAt(repo, path)
-  const unread = brokenOwnerReason(repo)
-  if (unread) return unread
   if (launches.length) {
     if (launches.some((launch) => !launch.spec)) return "지시서 없는 띄우기 기록이 있어 살아 있는 dispatch 인지 모른다"
     const livePaths = await (args.allLiveSpecs ?? allLiveSpecPaths)()
@@ -782,7 +784,7 @@ async function sweepResidue(s: Sweep, terminals: Terminal[]): Promise<void> {
     const real = realPath(path)
     if (recorded.has(real) || live.some((wt) => under(wt, real))) continue
     if (existsSync(join(path, ".git"))) continue
-    const kept = await residueKept(s, path, terminals)
+    const kept = (await residueKept(s, path, terminals)) ?? brokenOwnerReason(repo)
     if (kept) {
       log(`남김 ${path}: 워크트리 자리에 남은 폴더다. ${kept}`)
       continue
@@ -1217,6 +1219,8 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
     if (worker) input.worker = workerInput(worker, path)
     const verdict = await fire("before-cleanup", input, { repo, base: args.base, run: args.run, out: log })
     if (verdict.result !== "pass" && verdict.result !== "none") return keep(KEPT_BY_HOOK, `남김 ${path}: ${KEPT_BY_HOOK}`)
+    // 핸들러가 도는 사이 띄우기 기록이 깨졌을 수 있다. 이 뒤에 깨진 것은 삭제 명령이 지우기 바로 앞에서 본다
+    if (keepUnreadOwner()) return
     // 핸들러가 이 워크트리에만 남는 커밋을 만들었을 수 있다. 이 뒤에 생긴 것은 삭제 명령이 look 으로 알아본다
     const now = lookAt(repo, path)
     const late = now.ok ? unseen() : now.reason

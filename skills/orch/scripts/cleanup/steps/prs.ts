@@ -35,6 +35,7 @@
 //     워크트리는 하나씩 기다리며 지우므로, 지우기 직전에 보려면 워크트리마다 GitHub 를 조회해야 한다. 커밋은 이미 원격이나 머지된 PR 에 있고,
 //     워크트리의 로컬 브랜치는 remove-worktree.ts 가 그 이름의 열린 PR 을 새로 읽어 없을 때만 지운다.
 //
+import { brokenOwnerReason } from "../../lib/cleanup/owner-records.ts"
 import { BY_PR, baseIsStale, git, lines, revArgs, run, trustedRefs, truthy } from "./shared.ts"
 import { ConfigError } from "../../lib/config.ts"
 import type { Log, Owners, Pr } from "./shared.ts"
@@ -355,10 +356,11 @@ export function remotePlan(repo: string, branch: string, pr: Pr | null): RemoteP
 export function deleteRemote(repo: string, plan: RemotePlan, heads: ReadonlySet<string> | null, base: string, apply: boolean, log: Log): void {
   for (const name of plan.names) {
     const protectedBy = protectedReason(repo, name, base)
-    const reason = protectedBy ?? openHeadReason(heads, [name])
+    const unread = protectedBy ? null : brokenOwnerReason(repo)
+    const reason = protectedBy ?? openHeadReason(heads, [name]) ?? unread
     if (reason) {
       // 로컬 브랜치는 이미 지웠을 수 있어 그냥 다시 돌리면 이 원격 브랜치를 찾지 못한다
-      const next = apply && !heads && !protectedBy ? "`orch cleanup sweep --remote-branches` 로 대상을 보고 `--apply` 를 붙여 다시 돌린다" : null
+      const next = apply && (!heads || unread) && !protectedBy ? "`orch cleanup sweep --remote-branches` 로 대상을 보고 `--apply` 를 붙여 다시 돌린다" : null
       log(withNext(`  원격 브랜치 남김 ${name}: ${reason}`, next))
       continue
     }

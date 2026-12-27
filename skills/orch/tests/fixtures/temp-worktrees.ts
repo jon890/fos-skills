@@ -1,6 +1,6 @@
 // 정리 테스트의 임시 워크트리. 세계(fx)는 fixtures/cleanup-sweep.ts 가 소유한다.
 import { mkdirSync, rmSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { GRACE_MS, loadEntries, saveEntries } from "../../scripts/lib/cleanup/orphan-record.ts"
 import { writeMarker, writeTempRecord } from "../../scripts/lib/cleanup/temp-records.ts"
 import type { TempRecord } from "../../scripts/lib/cleanup/temp-worktrees.schema.ts"
@@ -101,13 +101,16 @@ export function saveNow(): void {
   reloadCleanupGitHub(fx.env.FAKE_STATE!)
 }
 
-// 삭제 명령이 path 를 받아 첫 git 을 부르기 바로 앞에 act 를 끼워 넣는다. 끼워 넣었는지 돌려주는 함수를 낸다
-export function onRemover(path: string, act: () => void): () => boolean {
+// 이 명령이 저장소를 찾는 호출이다. 다른 곳은 이것을 워크트리에서 부르지 않는다
+const REMOVER_START = "rev-parse --path-format=absolute --git-common-dir"
+
+// 삭제 명령이 path 를 받아 첫 git 을 부르기 바로 앞에 act 를 끼워 넣는다. command 를 주면 워크트리에서 그 git 을 처음 부를 때다.
+// 끼워 넣었는지 돌려주는 함수를 낸다
+export function onRemover(path: string, act: () => void, command = REMOVER_START): () => boolean {
   const run = fx.git.run
   let done = false
   fx.git.run = (args, call) => {
-    // 이 명령이 저장소를 찾는 호출이다. 다른 곳은 이것을 워크트리에서 부르지 않는다
-    if (!done && args.join(" ") === `-C ${path} rev-parse --path-format=absolute --git-common-dir`) {
+    if (!done && args.join(" ") === `-C ${path} ${command}`) {
       done = true
       act()
       saveNow()
@@ -121,7 +124,7 @@ export function onRemover(path: string, act: () => void): () => boolean {
 export function breakLaunch(dispatch: string): string {
   return inWorld(() => {
     const file = stateFile(fx.repo, "launched-workers", `${dispatch}.json`)
-    file.write((at) => writeFileSync(at, "{"))
+    file.write((at) => (mkdirSync(dirname(at), { recursive: true }), writeFileSync(at, "{")))
     return `${file}`
   })
 }

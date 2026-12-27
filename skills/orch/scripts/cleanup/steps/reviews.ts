@@ -20,6 +20,7 @@
 import type { Args, Log } from "./shared.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import { allLiveSpecPaths, deleteSpecs } from "../../lib/spec/spec.ts"
+import { brokenOwnerReason } from "../../lib/cleanup/owner-records.ts"
 import { deleteBranch } from "../../lib/cleanup/delete-branch.ts"
 import { dirname, join } from "node:path"
 import { git, lines, readText, worktrees } from "./shared.ts"
@@ -102,7 +103,7 @@ async function sweepReviews(repo: string, args: Args, checkedOut: Set<string>, s
     for (const branch of branches) {
       // 아래 확인보다 먼저 읽는다. 확인하는 사이에 생긴 커밋이 있으면 deleteBranch 가 브랜치를 남긴다
       const tip = branchTip(repo, branch)
-      const kept = reviewBranchGuard(repo, branch, args.base) ?? reviewBranchKept(repo, tip, args.base, n, pr.head)
+      const kept = reviewBranchGuard(repo, branch, args.base) ?? reviewBranchKept(repo, tip, args.base, n, pr.head) ?? brokenOwnerReason(repo)
       if (kept) {
         log(`리뷰 브랜치 남김 ${branch}: ${kept}`)
       } else if (!args.apply) {

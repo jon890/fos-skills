@@ -12,7 +12,7 @@ const RECORDS = [
   ["relaunch-hold", holdUnreadable],
 ] as const
 
-// 유예 없이 지우는 정리(cleanup/steps/worktrees.ts)가 남길 이유. 모두 읽었으면 null 이다
+// 유예 없이 지우는 정리가 남길 이유. 모두 읽었으면 null 이다. 앞의 확인과 삭제 사이에 깨질 수 있어 워크트리나 브랜치를 지우기 바로 앞에서 부른다
 export function brokenOwnerReason(repo: string): string | null {
   const broken = brokenOwnerRecords(repo)
   return broken.length ? `살아 있는 worker 가 있는지 모른다. 읽지 못한 기록이 있다: ${broken.join(", ")}` : null

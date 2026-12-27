@@ -11,7 +11,7 @@
 //     `git merge --autostash` 가 커밋 전에 멈춰도 같다. 그 변경은 MERGE_AUTOSTASH 만 가리킨다.
 //     충돌을 한쪽으로만 풀고 커밋하지 않은 merge(MERGE_HEAD)와 bisect(BISECT_LOG)도 상태가 깨끗해 보인다.
 // 브랜치 없는 워크트리는 지우기 바로 앞에서 HEAD 를 다시 읽는다. 확인한 뒤 생긴 커밋은 워크트리와 함께 사라진다.
-// --look: 정리(cleanup sweep)가 마지막 확인 앞에서 읽은 값(lib/cleanup/last-look.ts)이다. 지우기 바로 앞에서 사라질 파일과 이 값을 다시 읽어,
+// --look: 정리(cleanup sweep)가 마지막 확인 앞에서 읽은 값(lib/cleanup/last-look.ts)이다. 지우기 바로 앞에서 worker 의 기록(owner-records.ts), 사라질 파일과 이 값을 다시 읽어,
 //     다르거나 읽지 못하면 `남김:` 으로 끝난다. --keep-ignored 를 함께 주면 남길 무시 파일이 하나라도 있을 때도 남긴다.
 // 쓰는 프로세스는 지우기 바로 앞에서도 한 번 더 본다. 기다림이 끝난 뒤 원격을 받는 동안 시작한 것이 있으면 다시 기다리지 않고 거부한다.
 // 원격 확인: 지금 있는 원격 추적 ref 로 잃을 커밋이 없어 보여도, 지우기 전에 원격을 한 번 받아 받은 ref 만 근거로 다시 센다(steps/shared.ts 의 RemoteProof).
@@ -75,6 +75,7 @@ import { orchWord } from "../lib/commands.ts"
 import { fire } from "../lib/coordinator/events.ts"
 import { deleteBranch } from "../lib/cleanup/delete-branch.ts"
 import { keptIgnored, lookAt } from "../lib/cleanup/last-look.ts"
+import { brokenOwnerReason } from "../lib/cleanup/owner-records.ts"
 import { dockerCleanup, dockerShortLine, finishedReclaims, reclaimCandidates, sharedProjects } from "../lib/cleanup/docker.ts"
 import { nestedReposCheck } from "../lib/cleanup/nested-repos.ts"
 import { otherRepoProblem } from "../lib/cleanup/orphan-repos.ts"
@@ -668,6 +669,8 @@ function originKept(repo: string, origin: string, mergedHead: string, verifySpec
 
 // 판정한 쪽의 마지막 확인 뒤에 사라질 것이 생겼는지(머리 주석의 --look). 없으면 null 이다. git 이 막지 않는 것을 가장 늦게 읽는다
 function changedSince(repo: string, target: string, look: string, keepIgnored: boolean): string | null {
+  const unread = brokenOwnerReason(repo)
+  if (unread) return unread
   const lost = unsaved(target, repo) ?? (keepIgnored ? keptIgnored(repo, target, repo) : null)
   if (lost) return `지우기 바로 앞에서 다시 보니 ${lost}`
   const now = lookAt(repo, target)
