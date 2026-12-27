@@ -147,7 +147,7 @@ async function tellMerged(ctx: Context, mine: OwnPr[], previous: Record<string, 
     const dispatch = String(found.row.dispatchId)
     const commit = isObject(data.mergeCommit) ? String(data.mergeCommit.oid ?? "") : ""
     const body = mergeNotice(n, commit)
-    const sent = await sendToWorker(["--dispatch", dispatch, "--body", body, "--run", found.run, "--no-reply"], { cwd: ctx.repo, timeoutMs: SEND_MS })
+    const sent = await sendToWorker(["--dispatch", dispatch, "--body", body, "--run", found.run, "--no-reply"], { cwd: ctx.repo, timeoutMs: SEND_MS, settled: true })
     relay(sent)
     log(`MERGED-NOTIFY #${n} ${dispatch} 종료 코드 ${sent.code}`)
     if (sent.code === 6) {

@@ -34,6 +34,7 @@ import { makeParent, orchDir, pathOf } from "../../lib/paths.ts"
 import { stateFile } from "../../lib/state-layout.ts"
 import { lostReason } from "../../lib/pr/conflicts.ts"
 import { run as runCommand } from "../../lib/proc.ts"
+import { capRefused } from "../../lib/accounts/codex-cap.ts"
 import { inFlight, readRefresh, refreshFile } from "../../lib/queue/refresh.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
 import { backgroundWork, choicePrompt } from "../../core/screen.ts"
@@ -55,6 +56,8 @@ function nudgeIdle(dispatch: string): void {
   const done = runCommand([process.execPath, "--disable-warning=ExperimentalWarning", ORCH_BIN, "worker", "send", "--dispatch", dispatch, "--no-reply", "--body", IDLE_NUDGE])
   const lost = lostReason(done)
   if (lost) log(`orch-loop: ${dispatch} 에 이어 하라는 말이 갔는지 모른다(${lost}). 다시 보내지 않는다`)
+  // Codex 주간 상한이면 재촉하지 않은 채 넘어간다. 그대로 멈춰 있으면 다음 틱의 WORKER-IDLE 이 코디네이터에게 알린다
+  else if (capRefused(done)) log(`WORKER-NUDGE-SKIP ${dispatch} Codex 주간 상한`)
   else if (done.code !== 0) throw new Error(`worker send 가 ${done.code} 로 끝났다: ${oneLine(done.stderr || done.stdout)}`)
 }
 
