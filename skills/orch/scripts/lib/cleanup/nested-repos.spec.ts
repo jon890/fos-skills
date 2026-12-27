@@ -56,6 +56,16 @@ describe("안에 든 다른 git 저장소 찾기", () => {
     assert.deepEqual(found(), ["dist/mine.git", "docs/.git-보관", "emptied", "node_modules/@a/b", "pkg/new", "src"])
   })
 
+  test("HEAD, objects, refs 가 파일인 폴더는 저장소가 아니고, 링크로 둔 objects 는 저장소다", () => {
+    mkdirSync(join(tree, "dist", "assets"), { recursive: true })
+    for (const name of ["HEAD", "objects", "refs"]) writeFileSync(join(tree, "dist", "assets", name), "x")
+    assert.deepEqual(found(), [])
+    mkdirSync(join(tree, "linked", "refs"), { recursive: true })
+    writeFileSync(join(tree, "linked", "HEAD"), "ref: refs/heads/main\n")
+    symlinkSync(join(root), join(tree, "linked", "objects"))
+    assert.deepEqual(found(), ["linked"])
+  })
+
   test("맨 위의 bare 저장소와, 찾은 저장소에 든 저장소도 찾는다", () => {
     plantRepo(tree, true)
     plantRepo(join(tree, "src"))
