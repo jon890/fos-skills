@@ -1,6 +1,6 @@
 // 시작하는 도중 다른 쪽이 기록을 바꿔도 두 번 시작하지 않는지 본다. 틱 전체의 순서와 중단 복구는 loop/steps/launch-queue-cloud.spec.ts 가 본다.
 import assert from "node:assert/strict"
-import { mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync, renameSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { afterEach, beforeEach } from "node:test"
 import { POLICY } from "../../../tests/fixtures/multi-mac.ts"
@@ -21,7 +21,7 @@ import { withLocker, type Locker } from "../flock.ts"
 import type { RunResult } from "../proc.ts"
 import { acquireQueueLock, releaseQueueLock } from "../queue/queue-lock.ts"
 import { ownMark } from "../spec/common-document.ts"
-import { noteActive, withCloudLock } from "./gate.ts"
+import { codexDir, noteActive, withCloudLock } from "./gate.ts"
 import { needsRecovery, recoverClouds, replayLock, startCloudWaits } from "./dispatch.ts"
 import { cloudRecords, editCloudRecords, endCloud, runCloud, updateCloudRecord } from "./records.ts"
 import { cloudClone, type CloudStart, type StartInput } from "./start.ts"
@@ -782,6 +782,7 @@ test("표시한 작은 고침은 원격 기준에서 Codex로 한 번만 요청�
         cloud: {
           start,
           codex: async (job) => {
+            assert.equal(statSync(codexDir(repo)).mode & 0o777, 0o700)
             jobs.push(job)
             return true
           },

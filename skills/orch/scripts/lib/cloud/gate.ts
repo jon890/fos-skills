@@ -286,6 +286,8 @@ export function cloudLimits(settings: CloudSettings, model: string, now: number,
 // ---- 맥 전체 동시 수 ----
 
 const cloudDir = () => join(machineDir(), "cloud")
+export const codexDir = (repo: string) => join(cloudDir(), "codex", createHash("sha256").update(real(repo)).digest("hex"))
+export const mayHaveCodexJobs = (repo: string) => existsSync(codexDir(repo))
 const activeDir = () => join(cloudDir(), "active")
 // 이 저장소의 기록 폴더. 실제 경로를 읽지 못하면 적힌 경로다
 const activeRoot = (repo: string) => real(orchDir(repo))
@@ -381,13 +383,17 @@ export async function syncActive(repo: string): Promise<void> {
   const root = activeRoot(repo)
   const line = lineOf(root)
   const check = () => {
-    const needed = cloudRecords(repo).some(counted)
-    return { rewrite: needed && readActive(line)?.root !== root, extra: ownLines(repo).filter((file) => !needed || file !== line) }
+    const records = cloudRecords(repo)
+    const needed = records.some(counted)
+    const codex = records.filter((r) => r.codex)
+    const cleanup = codex.length > 0 && codex.every((r) => r.state === "ended") && mayHaveCodexJobs(repo)
+    return { cleanup, rewrite: needed && readActive(line)?.root !== root, extra: ownLines(repo).filter((file) => !needed || file !== line) }
   }
-  const wrong = ({ rewrite, extra }: ReturnType<typeof check>) => rewrite || extra.length > 0
+  const wrong = ({ cleanup, rewrite, extra }: ReturnType<typeof check>) => cleanup || rewrite || extra.length > 0
   if (!wrong(check())) return
   await withCloudLock(() => {
-    const { rewrite, extra } = check()
+    const { cleanup, rewrite, extra } = check()
+    if (cleanup) rmSync(codexDir(repo), { recursive: true, force: true })
     // 맞는 줄을 먼저 적는다. 옛 줄을 먼저 지우면 그 사이 잠그지 않고 세는 쪽이 이 저장소를 빠뜨린다
     if (rewrite) noteActive(repo)
     for (const file of extra) rmSync(file, { force: true })
@@ -507,19 +513,6 @@ function activeRoots(): string[] {
 
 export function codexEnabled(repo: string): boolean {
   return cloudEnabled(repo) && readKeys(loadConfig(repo), "cloud", ["codex"]).codex?.enabled === true
-}
-
-// 저장소에서 꺼도 앞서 시작한 작업이 남을 수 있다. 기록을 못 읽을 때만 확인한다.
-export function mayHaveCodexJobs(repo: string): boolean {
-  try {
-    if (codexEnabled(repo)) return true
-    const repos = loadMachineSection("cloud")?.codex?.repos
-    if (!repos) return false
-    const slug = repoIdentity(repo)
-    return !slug || !!repos[slug]
-  } catch {
-    return true
-  }
 }
 
 export type CodexTarget = { env: string; home: string; slug: string }

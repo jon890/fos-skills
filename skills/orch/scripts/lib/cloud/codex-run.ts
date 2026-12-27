@@ -1,13 +1,13 @@
 // 루프가 끝나도 실행기는 살아 있어야 한다. 작업 입력은 파이프로만 받고 원본 이벤트와 오류는 출력하지 않는다.
 import { spawn } from "node:child_process"
-import { mkdirSync, writeFileSync } from "node:fs"
+import { writeFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { join } from "node:path"
 import { createInterface } from "node:readline"
 import { isObject } from "../../core/json.ts"
-import { machineDir } from "../machine/machine.ts"
+import type { CodexThread } from "./codex-thread.schema.ts"
 import { failCloud, updateCloudRecord } from "./records.ts"
-import type { CodexTarget } from "./gate.ts"
+import { codexDir, type CodexTarget } from "./gate.ts"
 
 export type CodexJob = CodexTarget & { id: string; branch: string; repo: string; prompt: string; model: string; effort: string | null }
 
@@ -71,9 +71,8 @@ export async function consumeCodex(job: CodexJob, lines: AsyncIterable<string>, 
         continue
       }
       session = true
-      const dir = join(machineDir(), "cloud", "codex")
-      mkdirSync(dir, { recursive: true, mode: 0o700 })
-      writeFileSync(join(dir, encodeURIComponent(id) + ".json"), JSON.stringify({ thread: event.thread_id }), { mode: 0o600, flag: "wx" })
+      const dir = codexDir(repo)
+      writeFileSync(join(dir, encodeURIComponent(id) + ".json"), JSON.stringify({ thread: event.thread_id } satisfies CodexThread), { mode: 0o600, flag: "wx" })
       updateCloudRecord(repo, id, (row) => {
         if (row.codex) row.codex.sessionAt = Date.now()
       })

@@ -11,9 +11,9 @@
 //   기다려도 풀리지 않는 이유(Verdict 의 fix)이거나 START_FAILURES 번 실패했으면 결과(LAUNCH-WAIT-FAILED)를 붙인다. 대기열 단계가 한 번 알리고 뺀다.
 import { git } from "../git.ts"
 import { launchCodex, type CodexJob } from "./codex-run.ts"
-import { codexRoom, codexVerdict, type CodexTarget } from "./gate.ts"
+import { codexDir, codexRoom, codexVerdict, type CodexTarget } from "./gate.ts"
 import { codexPrompt } from "./prompt.ts"
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { issueKey } from "../../core/issue-text.ts"
 import { lintSpecs, renderFinding, fixedRecommend } from "../../spec/spec-lint.ts"
@@ -328,7 +328,10 @@ function takeRoom(repo: string, row: LaunchWait, input: Ready, now: number, gate
       const effort = meta.worker.effort ?? null
       if ((own.cloud.provider ?? "claude") !== exec.provider) return { ok: false, reason: "대기 중 제공자가 바뀌었다" }
       const record = newCloudRecord(own, { path: own.spec!, title, branch: meta.branch!, model: meta.worker.model, effort, base: prBaseOf(meta) }, now)
-      if (exec.provider === "codex") Object.assign(record, { provider: "codex", base: input.base, codex: { slug: exec.target.slug, start: exec.start } })
+      if (exec.provider === "codex") {
+        mkdirSync(codexDir(repo), { recursive: true, mode: 0o700 })
+        Object.assign(record, { provider: "codex", base: input.base, codex: { slug: exec.target.slug, start: exec.start } })
+      }
       editCloudRecords(repo, (records) => void records.push(record))
       rows.splice(at, 1)
       return { ok: true }
