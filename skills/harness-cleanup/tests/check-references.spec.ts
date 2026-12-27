@@ -1,7 +1,7 @@
 // check_references 의 명령 경계 테스트. HOME 을 임시 폴더로 바꿔 설치된 스킬과 홈 경로 검사를 고정한다.
 
 import assert from "node:assert/strict"
-import { mkdirSync, unlinkSync } from "node:fs"
+import { chmodSync, mkdirSync, unlinkSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
 import { tempDir } from "../../../modules/testkit/temp.ts"
@@ -36,6 +36,19 @@ const ok = (done: Result) => assert.equal(done.code, 0, done.stdout + done.stder
 const broken = (done: Result) => assert.equal(done.code, 1, done.stdout + done.stderr)
 
 describe("스킬 참조", () => {
+  test("설치된 스킬 문서를 읽을 수 없어도 폴더 이름으로 검사를 계속한다", () => {
+    const c = new Case()
+    const installed = join(c.home, ".claude/skills/local-tool/SKILL.md")
+    write(installed, "---\nname: local-tool\n---\n")
+    chmodSync(installed, 0)
+    try {
+      c.claude("`local-tool` 스킬을 쓴다.\n")
+      ok(c.check())
+    } finally {
+      chmodSync(installed, 0o600)
+    }
+  })
+
   test("폴더와 다른 이름으로도 저장소와 설치본의 같은 스킬 문서를 찾는다", () => {
     const c = new Case()
     c.repoSkill("skills/orch", "templates/example.md")

@@ -151,8 +151,15 @@ function run(argv: string[]): number {
   function namesIn(dir: string): string[] {
     const folder = pathName(dir)
     const file = pjoin(dir, "SKILL.md")
-    const name = isFile(file) ? skillName(readTextReplace(file)) : undefined
-    return name && name !== folder ? [folder, name] : [folder]
+    if (isFile(file)) {
+      try {
+        const name = skillName(readTextReplace(file))
+        if (name && name !== folder) return [folder, name]
+      } catch {
+        // 설치본의 SKILL.md 를 읽을 수 없어도 폴더 이름은 쓸 수 있다
+      }
+    }
+    return [folder]
   }
 
   // 설치된 스킬 이름 — 홈과 repo 양쪽
