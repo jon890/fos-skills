@@ -219,10 +219,10 @@ export function checkPaths(md: string, bases: string[], exists: (path: string) =
   return out
 }
 
-// 7. 루트 README 의 절 뼈대. 처음 보는 사람이 핵심만 읽게 사용자가 정한 순서다(사용자 결정 2026-11-20).
+// 7. 루트 README 의 절 뼈대. 사용자 결정 2026-12-27. 2026-11-20 결정의 뼈대를 이 구성이 대신한다.
 // 절을 더하거나 `###` 하위 절을 두면 상세가 README 로 돌아온 것이다. 상세는 docs/features/<영역>/<기능>/flow.md, docs/contributing.md, 스킬 README 에 둔다.
 // 뼈대를 바꾸는 것은 사용자 결정이라, 바꾸면 이 목록과 ../references/readability.md 를 함께 고친다
-export const README_OUTLINE = ["흐름", "스킬 목록", "설치와 갱신", "처음 써 보기", "화면", "기여"]
+export const README_OUTLINE = ["할 수 있는 일", "설치하기", "써 보기 전에", "흐름", "스킬 목록", "설치와 갱신", "기여"]
 
 export function checkReadmeOutline(readme: string): Omit<Drift, "doc">[] {
   const out: Omit<Drift, "doc">[] = []
@@ -241,6 +241,71 @@ export function checkReadmeOutline(readme: string): Omit<Drift, "doc">[] {
   for (const t of missing) out.push({ line: 1, message: `README 뼈대의 절 「${t}」 이 없다` })
   const order = found.filter((h) => README_OUTLINE.includes(h.title)).map((h) => h.title)
   if (missing.length === 0 && order.join("\n") !== README_OUTLINE.join("\n")) out.push({ line: 1, message: `절 순서가 뼈대와 다르다: ${README_OUTLINE.join(" > ")}` })
+  return out
+}
+
+// 8. 루트 README 「흐름」의 Mermaid 노드·화살표 글이 docs/images/development-loop.svg 의 보이는 글자에 있는지.
+// 원본만 고치고 SVG 를 다시 그리지 않으면 GitHub 그림이 옛 이름을 보여 준다.
+// 한 글자가 여러 요소와 여러 줄로 나뉘므로, 태그를 빼고 공백을 지운 뒤 포함으로 본다.
+const LOOP_SVG = "docs/images/development-loop.svg"
+const SHAPE_LABEL = /(?:\["([^"]*)"\]|\['([^']*)'\]|\{"([^"]*)"\}|\{'([^']*)'\}|\("([^"]*)"\)|\('([^']*)'\))/g
+
+function decodeXml(text: string): string {
+  return text
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => String.fromCodePoint(Number.parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(Number(dec)))
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+}
+
+// style 과 script 는 화면에 안 나온다. 남은 태그를 뺀 글자만 공백 없이 이어 붙인다.
+export function svgVisibleText(svg: string): string {
+  const noCode = svg.replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, "").replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "")
+  return decodeXml(noCode.replace(/<br\s*\/?>/gi, "").replace(/<[^>]+>/g, "")).replace(/\s+/g, "")
+}
+
+function mermaidLabels(readme: string): { line: number; text: string }[] {
+  const lines = readme.split("\n")
+  const out: { line: number; text: string }[] = []
+  let marker = ""
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]
+    if (!marker) {
+      const open = /^(```+|~~~+)(.*)$/.exec(line)
+      if (open && open[2].trim().startsWith("mermaid")) marker = open[1]
+      continue
+    }
+    if (line.startsWith(marker) && line.slice(marker.length).trim() === "") {
+      marker = ""
+      continue
+    }
+    if (line.trim().startsWith("%%")) continue
+    for (const match of line.matchAll(SHAPE_LABEL)) {
+      const text = (match[1] ?? match[2] ?? match[3] ?? match[4] ?? match[5] ?? match[6] ?? "").trim()
+      if (text) out.push({ line: i + 1, text })
+    }
+    const bare = line.replace(/"[^"]*"/g, "").replace(/'[^']*'/g, "")
+    for (const match of bare.matchAll(/\|([^|]+)\|/g)) {
+      const text = match[1].trim()
+      if (text) out.push({ line: i + 1, text })
+    }
+  }
+  return out
+}
+
+export function checkLoopFigure(readme: string, svg: string): Omit<Drift, "doc">[] {
+  let visible = svgVisibleText(svg)
+  const out: Omit<Drift, "doc">[] = []
+  for (const label of mermaidLabels(readme)) {
+    const key = label.text.replace(/\s+/g, "")
+    const at = visible.indexOf(key)
+    if (at < 0) out.push({ line: label.line, message: `흐름 그림에 「${label.text}」 이 없다. ${LOOP_SVG} 를 다시 그린다` })
+    else visible = visible.slice(0, at) + visible.slice(at + key.length)
+  }
   return out
 }
 
@@ -285,6 +350,7 @@ export async function collect(root: string): Promise<Drift[]> {
 
   add("README.md", checkSkillList(read("README.md"), JSON.parse(read(".claude-plugin/plugin.json")).skills))
   add("README.md", checkReadmeOutline(read("README.md")))
+  add("README.md", checkLoopFigure(read("README.md"), read(LOOP_SVG)))
   add("extensions/work-board/README.md", checkBoardHotkeys(read("extensions/work-board/README.md"), boardHotkeys(read("extensions/work-board/hooks/register.js"))))
   add(EVENTS_DOC, checkEvents(read(EVENTS_DOC), eventSpecs(read("skills/orch/scripts/lib/coordinator/events.ts"))))
 

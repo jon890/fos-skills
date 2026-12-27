@@ -11,7 +11,8 @@
 
 | 자리 | 원본 | 대조 |
 | --- | --- | --- |
-| 절 이름과 순서 | 사용자가 정한 뼈대([`readability.md`](readability.md)) | 자동(`checkReadmeOutline`) |
+| 절 이름과 순서 | 사용자가 정한 뼈대([`readability.md`](readability.md)). 사용자 결정 2026-12-27 이 2026-11-20 뼈대를 대신한다 | 자동(`checkReadmeOutline`) |
+| 「흐름」 그림의 노드와 화살표 글 | `docs/images/development-loop.svg` 의 보이는 글자 | 자동(`checkLoopFigure`) |
 | 「스킬 목록」 표의 행 | `.claude-plugin/plugin.json` 의 `skills`. `extensions/orch-compat` 는 예전 이름 호출을 연결하는 호환 스킬이라 표에 없어도 된다 | 자동(`checkSkillList`) |
 | 「스킬 목록」 표의 「언제 쓰나」 | 각 스킬 `SKILL.md` 의 목표 줄과 `description` | 의미 |
 | 「설치와 갱신」 의 명령 | `.claude-plugin/marketplace.json`, `docs/features/repo/plugin-install/flow.md` 「설치」 | 의미 |
