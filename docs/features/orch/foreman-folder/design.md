@@ -89,6 +89,13 @@
 | `worker-spec-copy.ts` | `copyWorkerSpec` | 예 | 아니오 | `copyWorkerSpec` | `copyWorkerSpec` |
 | `launched-workers.schema.ts` | `spec` | 예 | 아니오 | `recordLaunch` | `readLaunch` |
 | `launched-workers.schema.ts` | `undelivered.spec` | 예 | 아니오 | `saveUndelivered` | `readLaunch` |
+| `work-assignments.schema.ts` | `WorkAssignment.spec` | 아니오 | 예 | `claimAssignment` | `claimAssignment`, `recoverAssignment` |
+| `work-assignments.schema.ts` | `InputSize.sources.spec.path` | 아니오 | 아니오 | `measureInput` | `workAssignments` |
+| `verifications.schema.ts` | `RequestEvent.key` | spec 출처만 | 예 | `registerFrom` | `requestsOf` |
+| `verifications.schema.ts` | `ChoiceEvent.spec.path` | 예 | 아니오 | `registerSpecChoice` | `eventProblem` |
+| `launch-history.schema.ts` | `LaunchHistory.spec` | 예 | 아니오 | `recordHistory` | `launchHistory`, `launchedBefore` |
+| `launch-history.schema.ts` | `first_input.spec` | 아니오 | 아니오 | 지금 쓰는 함수 없음 | `restoreFirstInput` |
+| `relaunch-hold.schema.ts` | `RelaunchHold.spec` | 예 | 아니오 | `holdRelaunch` | `parseRelaunchHold` |
 
 `finish.board` 와 `cleanup.board` 는 상대 경로일 수도 있다. `boardPath` 가 `finish.board` 를 읽고, `cleanupSettings` 가 `cleanup.board` 를 읽어 `handoff-cleanup.ts` 의 `main` 이 `boardPath` 에 넘긴다.
 
@@ -103,6 +110,20 @@
 `overlay.md` 는 절차 글이라 경로 키가 없다. `hooks` 절은 `timeouts` 만 있다. `hooks/` 는 이벤트 스크립트라 경로 키가 없다.
 
 `htmlPreview` 는 HTML 경로를 `Preview.path` 에 넣는다. 지식 카드는 `saveCardPreview` 의 반환을 `preview.path` 에 넣는다. `resume-worker` 가 받은 지시서 경로를 `undelivered.spec` 에 넣고 `saveUndelivered` 가 저장한다. `resume-twins` 가 그 `spec` 을 읽는다.
+
+`claimAssignment` 은 지시서 실경로를 저장소 기준 상대 경로로 `WorkAssignment.spec` 에 넣는다. `recoverAssignment` 도 그 값으로 같은 작업을 찾는다.
+
+`measureInput` 은 같은 상대 경로를 `input_size.sources.spec.path` 에 넣는다. 그 경로를 다시 여는 함수는 없다.
+
+`registerFrom` 은 출처가 spec 일 때만 지시서 실경로를 `RequestEvent.key` 에 넣는다. 다른 출처의 키는 경로가 아니다. `requestsOf` 가 spec 키로 이미 요청했는지 본다.
+
+`registerSpecChoice` 는 지시서 경로를 `ChoiceEvent.spec.path` 에 넣는다. `eventProblem` 이 그 칸이 글자인지 본다.
+
+`recordHistory` 는 띄우기 기록의 `spec` 을 이력에 복사한다. `launchHistory` 가 읽고, `launchedBefore` 가 `realPath` 로 이미 띄웠는지 본다.
+
+`holdRelaunch` 는 그 지시서 경로를 `RelaunchHold.spec` 에 복사한다. `relaunchHoldAt` 은 worktree 로 맞추고, spec 은 기록에 남는다.
+
+`LaunchHistory.first_input.spec` 은 옛 이력에만 있다. 지금 쓰는 함수는 없다. `restoreFirstInput` 이 `readHistorical` 로 그 경로를 연다.
 
 `launched-workers.schema.ts` 의 `worktree` 와 `remote-runs.schema.ts` 의 `worktree` 는 워크트리 경로다. 작업 폴더 조각이 없어 행으로 두지 않았다.
 
