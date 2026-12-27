@@ -62,3 +62,19 @@ test("독립 HTML 주석 다음에 들여쓴 코드 예시는 링크로 읽지 �
     ["guide.md"],
   )
 })
+
+test("목록을 끝내는 독립 주석 뒤의 들여쓴 예시는 코드 블록으로 읽는다", () => {
+  const input = "- 항목\n\n<!-- 예시 -->\n    [예시](missing.md)\n\n[본문](guide.md)"
+  assert.deepEqual(
+    linksOf(prose(input)).map((link) => link.target),
+    ["guide.md"],
+  )
+})
+
+test("하위 목록 뒤의 주석이 상위 목록의 문단을 끊지 않는다", () => {
+  const input = "- 상위 항목\n  - 하위 항목\n\n  <!-- 상위 항목 메모 -->\n    [본문](guide.md)"
+  assert.deepEqual(
+    linksOf(prose(input)).map((link) => link.target),
+    ["guide.md"],
+  )
+})

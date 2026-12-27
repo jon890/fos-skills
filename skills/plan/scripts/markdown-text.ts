@@ -6,7 +6,7 @@ import { fenceReader } from "./io.ts"
 export const BOM = /^\uFEFF/
 
 // 목록 항목의 머리. 목록 안에서 들여 쓴 줄은 코드 블록이 아니라 항목의 이어지는 내용이다.
-const LIST_ITEM = /^ {0,3}(?:[-*+]|\d+[.)])(?:\s|$)/
+const LIST_ITEM = /^( {0,3})(?:[-*+]|\d+[.)])(?=[ \t]|$)/
 const INDENTED = /^(?: {4}|\t)/
 const CODE_SPANS = /(`+)((?:(?!\n[ \t]*\n)[\s\S])*?)\1(?!`)/g
 
@@ -18,10 +18,10 @@ export function hiddenFlags(lines: string[]): boolean[] {
 
 export function visibleMarkdownLines(lines: string[], hideCommentOnly = true): (string | null)[] {
   const fence = fenceReader()
-  let inList = false
+  let listIndent = 0
   let indented = false
   let prevBlank = true
-  const cursor: CommentCursor = { open: false, block: false, lastEnd: -1, codeEnd: 0 }
+  const cursor: CommentCursor = { open: false, lastEnd: -1, codeEnd: 0 }
   const facts = lines.some((line) => line.includes("<!--")) ? commentFacts(lines) : undefined
   const lastCommentEnd = lines.findLastIndex((line) => line.includes("-->"))
   let offset = 0
@@ -32,29 +32,46 @@ export function visibleMarkdownLines(lines: string[], hideCommentOnly = true): (
     const blank = line.trim() === ""
     // 들여쓴 코드 블록 안이거나 그 첫 줄이 목록 표시로 시작하면 펜스를 열지 않는다
     if (indented && !blank && !INDENTED.test(line)) indented = false
-    const startsCode = !inList && prevBlank && !blank && INDENTED.test(line)
+    const startsCode = listIndent === 0 && prevBlank && !blank && INDENTED.test(line)
     const fenced = cursor.open ? null : fence(line, !indented && !(startsCode && !/^\s*[`~]/.test(line)))
     prevBlank = blank
-    if (fenced === "open" && LIST_ITEM.test(line)) inList = true
+    if (fenced === "open") listIndent = listContentIndent(line, listIndent) ?? listIndent
     if (startsCode && !cursor.open && !fenced) indented = true
     if (fenced || indented) {
       cursor.codeEnd = 0
       return null
     }
-    const comment = facts ? maskComments(raw, lineStart, cursor, facts, index < lastCommentEnd) : { text: raw, masked: false, block: false }
+    const comment = facts ? maskComments(raw, lineStart, cursor, facts, index < lastCommentEnd) : { text: raw, masked: false, blockIndent: undefined }
     const commentOnly = comment.masked && comment.text.trim() === ""
     if (commentOnly) {
-      if (comment.block) prevBlank = true
+      if (comment.blockIndent !== undefined) {
+        prevBlank = true
+        if (comment.blockIndent < listIndent) listIndent = 0
+      }
       if (hideCommentOnly) return null
     }
-    if (LIST_ITEM.test(comment.text)) inList = true
-    else if (!blank && !/^\s/.test(comment.text)) inList = false
+    const indent = listContentIndent(comment.text.replace(BOM, ""), listIndent)
+    if (indent !== undefined) listIndent = indent
+    else if (!blank && !/^\s/.test(comment.text)) listIndent = 0
     return comment.text
   })
 }
 
+function listContentIndent(line: string, current: number) {
+  const item = LIST_ITEM.exec(line)
+  if (!item) return undefined
+  if (current && item[1].length >= current) return current
+  const start = item[0].length
+  let column = start
+  for (let i = start; line[i] === " " || line[i] === "\t"; i++) {
+    column += line[i] === "\t" ? 4 - (column % 4) : 1
+    if (column - start > 4) return start + 1
+  }
+  return Math.max(start + 1, column)
+}
+
 type CommentFacts = { codeEnds: Map<number, number>; linkStarts: Map<number, number> }
-type CommentCursor = { open: boolean; block: boolean; lastEnd: number; codeEnd: number }
+type CommentCursor = { open: boolean; blockIndent?: number; lastEnd: number; codeEnd: number }
 
 // 여는 백틱마다 같은 길이의 다음 백틱을 기록한다. 어느 쌍이 코드인지부터 정하면 주석 안의 백틱에 속는다.
 function commentFacts(lines: string[]): CommentFacts {
@@ -92,7 +109,7 @@ function commentFacts(lines: string[]): CommentFacts {
 function maskComments(line: string, offset: number, cursor: CommentCursor, facts: CommentFacts, closesLater: boolean) {
   const lastClose = line.lastIndexOf("-->")
   let masked = cursor.open
-  let block = cursor.open && cursor.block
+  let blockIndent = cursor.open ? cursor.blockIndent : undefined
   let text = ""
   let at = 0
   for (const { 0: token, index } of line.matchAll(/<!--|-->|\\[\\<`]|`+/g)) {
@@ -114,12 +131,13 @@ function maskComments(line: string, offset: number, cursor: CommentCursor, facts
       text += line.slice(at, index)
       at = index
       cursor.open = true
-      cursor.block = index <= 3 && /^ *$/.test(line.slice(0, index))
+      const prefix = line.slice(0, index).replace(BOM, "")
+      cursor.blockIndent = /^ {0,3}$/.test(prefix) ? prefix.length : undefined
       masked = true
-      block ||= cursor.block
+      if (cursor.blockIndent !== undefined) blockIndent = Math.min(blockIndent ?? cursor.blockIndent, cursor.blockIndent)
     }
   }
-  return { text: text + (cursor.open ? " ".repeat(line.length - at) : line.slice(at)), masked, block }
+  return { text: text + (cursor.open ? " ".repeat(line.length - at) : line.slice(at)), masked, blockIndent }
 }
 
 // 코드 블록 줄을 빈 줄로, 코드 스팬을 빈 글로 바꾼다. 줄 번호는 그대로다.

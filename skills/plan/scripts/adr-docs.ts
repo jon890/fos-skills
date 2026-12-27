@@ -1713,7 +1713,8 @@ function insertMarker(text: string, fromFile: string, adr: AdrFile): { text: str
       if (next.trim() !== "") break
       let afterBlank = at + 2
       while (afterBlank < shown.length && !(shown[afterBlank] ?? "").trim()) afterBlank++
-      if (!/^\s+\S/.test(shown[afterBlank] ?? "")) break
+      const continuation = shown[afterBlank] ?? ""
+      if (!/^(?: {2}|[ \t]*\t)[ \t]*\S/.test(continuation) || item(continuation)) break
       at = afterBlank
     }
   }

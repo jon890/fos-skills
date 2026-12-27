@@ -978,3 +978,19 @@ test("결정에서 들여쓴 주석 뒤에 이어지는 참고 링크 다음에 
   assert.equal(r.code, 0, r.out.join("\n") + r.err)
   assert.match(read(join(root, OLD)), /\[ADR-003\]\(003-c\.md\)도 참고한다\.\n- \*\*대체된 부분\*\*:/)
 })
+
+test("결정 뒤의 독립 주석과 들여쓴 제목은 별도 절로 보고 대체 표시를 결정 아래에 둔다", () => {
+  const original = adr("ADR-001", "가") + "\n<!-- 아래 절 -->\n ## 별도 제목\n별도 설명\n"
+  const root = repo({ [OLD]: original, [NEXT]: next })
+  const r = replace(root, "--flat")
+  assert.equal(r.code, 0, r.out.join("\n") + r.err)
+  assert.match(read(join(root, OLD)), /- \*\*결정\*\*: 본문\n- \*\*대체된 부분\*\*: [^\n]+\n\n<!-- 아래 절 -->/)
+})
+
+test("첫 줄에 BOM과 독립 주석이 있는 문서의 코드 예시는 ADR을 옮겨도 그대로 둔다", () => {
+  const original = "\uFEFF<!-- 아래는 코드 예시다 -->\n    [옛](docs/adr/001-a.md)\n"
+  const root = repo({ [OLD]: adr("ADR-001", "가"), [NEXT]: next, "a.md": original })
+  const r = replace(root)
+  assert.equal(r.code, 0, r.out.join("\n") + r.err)
+  assert.equal(read(join(root, "a.md")), original)
+})
