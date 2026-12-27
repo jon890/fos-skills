@@ -234,7 +234,7 @@ const NIGHT_RULES: NextRule[] = [
     /^NIGHT-REPORT /,
     "아래 기록과 지금 상태를 보고 핵심을 JSON 으로 적어 orch night brief --file <JSON> 을 부른다. 보고서가 둘 이상이면 --report 로 이 경로를 준다. 꼴과 고르는 기준은 orch night brief --help. 그 뒤에 보고서를 열고 채팅에는 결론 한두 줄만 남긴다. 본문을 붙이지 않는다",
   ],
-  [/^NIGHT-BRIEF /, "보고서를 열고 채팅에는 결론 한두 줄만 남긴다"],
+  [/^NIGHT-BRIEF /, "보고서를 열고 채팅에는 결론 한두 줄만 남긴다. 아래에 머지한 PR 번호가 나오면 topics 를 더해 한 번 더 부른 뒤 연다"],
   [/^NIGHT-BRIEF-REFUSED /, "JSON 이나 경로를 고쳐 같은 명령을 다시 부른다"],
   [/^NIGHT-BRIEF-FAIL /, "있던 보고서를 그대로 열고 이유를 함께 알린다"],
   [/^NIGHT-REPORTED /, "이미 보고했다. 다시 보고하지 않는다"],

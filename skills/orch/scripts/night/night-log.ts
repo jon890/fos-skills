@@ -32,7 +32,7 @@
 //   NIGHT-ASK <보드 항목 id> <글>           새 결정 필요 항목. 아침 시작의 결정 목록에서 묻는다
 //   NIGHT-ASKED <id>                         기존 결정 필요 항목 또는 옛 질문 카드
 //   NIGHT-DONE <날짜> <옮긴 경로>
-//   NIGHT-BRIEF <보고서 경로>               핵심을 넣어 다시 그렸다
+//   NIGHT-BRIEF <보고서 경로>               핵심을 넣어 다시 그렸다. 이번에 머지한 PR 을 처음 확인했으면 다음 줄부터 두 칸 들여 쓴 번호도 낸다
 //   NIGHT-BRIEF-REFUSED <이유>              핵심 JSON 이나 보고서 경로가 틀렸다. 이유마다 한 줄이고 보고서는 그대로다
 //   NIGHT-BRIEF-FAIL <이유>                 다시 그리지 못했다. 있던 보고서는 그대로다
 //   NIGHT-NONE                              처리할 기록이 없다
@@ -75,7 +75,7 @@ import {
 import { parseBrief } from "../lib/records/night-brief.schema.ts"
 import { pathOf } from "../lib/paths.ts"
 import { cleanupTrashDir, moveToTrash } from "../lib/spec/spec.ts"
-import { mergedPrs, readMergeHistory, readReportData, summaryBody, summaryReport, writeAtomic, writeReport, writeReportData, type MergeHistory } from "./night-report.ts"
+import { mergedBody, mergedPrs, readMergeHistory, readReportData, summaryBody, summaryReport, writeAtomic, writeReport, writeReportData, type MergeHistory } from "./night-report.ts"
 
 export const UNATTENDED_NOTICE = "NIGHT-UNATTENDED 사람 없는 인스턴스는 밤사이 기록을 쓰지 않는다. 물을 것은 orch relay ask 로 맥에 전한다"
 
@@ -301,7 +301,8 @@ export function brief(repo: string, file: string, reportPath: string | undefined
     return refuse([`JSON 을 읽지 못했다: ${file}: ${(e as Error).message}`])
   }
   // 아침에 기준 브랜치를 받지 못했으면 한 번 더 읽는다. 읽으면 자료에도 남겨 다음에 다시 받지 않는다
-  if ("problem" in data.merged) {
+  const reread = "problem" in data.merged
+  if (reread) {
     data.merged = mergedPrs(readMergeHistory(repo), data.records)
     if ("prs" in data.merged) writeReportData(base, data)
   }
@@ -314,6 +315,8 @@ export function brief(repo: string, file: string, reportPath: string | undefined
     return 1
   }
   out(`NIGHT-BRIEF ${base}.html`)
+  // 아침 처리의 본문에는 번호가 없었다. 이제 topics 를 넣을 수 있게 새로 읽은 번호를 낸다
+  if (reread && "prs" in data.merged) for (const line of mergedBody(data.merged).split("\n")) out(line ? `  ${line}` : "")
   return 0
 }
 

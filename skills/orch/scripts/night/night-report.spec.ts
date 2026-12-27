@@ -199,6 +199,17 @@ describe("머지한 PR 세기", () => {
     assert.equal(mergedText(lines)[0], "  - 1건: #8")
   })
 
+  test("다른 저장소에서 가져온 옛 커밋과 번호가 같아도 그날 밤에 머지한 PR 을 센다", () => {
+    writeRecord("2026-12-11", { decided: ["22:00 결정"] })
+    const lines = runMorning([
+      ["2026-12-12T01:00", "Merge pull request #9 from me/b"],
+      ["2026-12-11T23:00", "feat: 색인 (#8)"],
+      ["2024-03-02T10:00", "Merge pull request #9 from old/b"],
+      ["2024-03-01T10:00", "feat: 옛 기능 (#8)"],
+    ])
+    assert.equal(mergedText(lines)[0], "  - 2건: #8, #9")
+  })
+
   test("번호 있는 머지와 번호 없는 커밋이 섞이면 세지 않은 수를 숫자 카드에 적고 좋음 색을 쓰지 않는다", () => {
     writeRecord("2026-12-11", { decided: ["22:00 결정"] })
     const [report] = reportsOf(
@@ -339,9 +350,12 @@ describe("핵심을 넣어 다시 그리기", () => {
     const { topics: _, ...rest } = FULL
     assert.equal((await brief({ ...rest, lead: null }, [], reportCheck, null)).code, 0)
     assert.equal(mergedTile(read(report)), "확인하지 못함")
-    assert.equal((await brief(FULL, [], reportCheck, COMMITS)).code, 0)
+    const reread = await brief(rest, [], reportCheck, COMMITS)
     assert.equal(mergedTile(read(report)), "4")
-    assert.equal((await brief(FULL, [], reportCheck, null)).code, 0)
+    assert.deepEqual(mergedText(reread.stdout.split("\n")), ["  - 4건: #14, #11, #12, #13"], "topics 에 쓸 번호를 알린다")
+    const drawn = await brief(FULL, [], reportCheck, null)
+    assert.equal(drawn.code, 0)
+    assert.equal(drawn.stdout.trimEnd().split("\n").length, 1, "이미 아는 번호는 다시 내지 않는다")
   })
 
   test("깨진 JSON, 보고한 적 없는 저장소, 자료가 없는 보고서는 거절하고 --file 이 없으면 사용법 오류다", async () => {

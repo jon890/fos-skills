@@ -59,13 +59,14 @@ export function mergedPrs(history: MergeHistory, records: readonly NightRecord[]
   if (history.errors.length || history.unnumbered === null) return { problem: oneLine(history.errors.join(", ")) || "기준 브랜치의 이력을 읽지 못했다" }
   const ranges = records.map(recordRange)
   const within = (at: number) => ranges.some(({ from, to }) => at >= from && at < to)
-  // 같은 번호가 여럿이면 가장 이른 시각이 머지한 때다. 큐 표시는 머지를 확인한 시각이고, 뒤 커밋은 같은 번호를 다시 적은 것이다
+  const commits = history.merged.filter((one) => !one.marked)
+  const committed = new Set(commits.map(({ number }) => number))
+  // 커밋은 범위 안에 있으면 센다. 다른 저장소의 이력을 가져온 저장소에는 번호가 같은 옛 커밋이 있어, 가장 이른 커밋만 보면 새 PR 이 빠진다.
+  // 큐 표시는 그 번호의 커밋이 어디에도 없을 때만 센다. 커밋이 있으면 머지한 때는 그 커밋의 시각이다
   const at = new Map<number, number>()
-  for (const one of history.merged) at.set(one.number, Math.min(one.at, at.get(one.number) ?? Infinity))
-  const prs = [...at]
-    .filter(([, time]) => within(time))
-    .sort((a, b) => a[1] - b[1] || a[0] - b[0])
-    .map(([number]) => number)
+  for (const one of [...commits, ...history.merged.filter((mark) => mark.marked && !committed.has(mark.number))])
+    if (within(one.at)) at.set(one.number, Math.min(one.at, at.get(one.number) ?? Infinity))
+  const prs = [...at].sort((a, b) => a[1] - b[1] || a[0] - b[0]).map(([number]) => number)
   const unnumbered = history.unnumbered.filter(within).length
   // rebase 머지는 제목에 번호가 남지 않는다. 번호 없는 커밋만 있으면 0건이라고 할 수 없다
   if (!prs.length && unnumbered) return { problem: `제목에 PR 번호가 없는 커밋만 ${unnumbered}건 있다` }
@@ -84,6 +85,11 @@ function mergedLines(merged: MergedPrs): string[] {
   ]
 }
 
+// 요약 본문의 「머지한 PR」 절. brief 의 topics 에 쓸 번호다
+export function mergedBody(merged: MergedPrs): string {
+  return [`## ${MERGED_TITLE}`, "", ...mergedLines(merged).map((line) => `- ${line}`)].join("\n")
+}
+
 // 표준 출력과 .md 에 쓰는 요약 본문
 export function summaryBody({ records, merged }: ReportData): string {
   const out = [`# ${TITLE}`, ""]
@@ -96,7 +102,7 @@ export function summaryBody({ records, merged }: ReportData): string {
       out.push("")
     }
   }
-  out.push(`## ${MERGED_TITLE}`, "", ...mergedLines(merged).map((line) => `- ${line}`), "")
+  out.push(mergedBody(merged), "")
   return out.join("\n")
 }
 
