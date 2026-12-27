@@ -1,4 +1,4 @@
-// 주인 없이 남은 것을 주 Run 에 ORPHAN-KEPT 하나로 모아 알린다. 유예가 지난 알림 대상만, 한 번만 알린다.
+// 주인 없이 남은 것을 주 Run 에 ORPHAN-KEPT 하나로 모아 알린다. 유예가 지난 알림 대상과 지우려다 막힌 것만, 한 번만 알린다.
 // 보내기에 성공했을 때만 알린 시각을 적어, 실패하면 다음 틱이 다시 보낸다. Run 이 없으면 보내지도 적지도 않는다.
 // 루프가 꺼진 다른 저장소의 것은 대상마다 받을 Run 을 골라 Run 마다 하나로 모은다(sendOtherRepoNotice).
 // 임시 워크트리는 TEMP-WORKTREE-KEPT 로 따로 알린다. 남긴 것 모두를 저장소마다 하루 한 번 Run 하나에 보내고, 지우거나 치울 때까지 날마다 되풀이한다.
@@ -44,14 +44,16 @@ export function orphanItem(repo: string, key: string, entry: Entry): string {
     : (resume ?? (entry.path ? `${orchWord()} worker launch --worktree ${shQuote(entry.path)} --repo ${shQuote(repo)} <지시서>` : restore))
   return [
     `- ${where}: ${facts.join(", ")}`,
-    `  이유: ${entry.reasons.join(", ")}`,
+    `  이유: ${[...entry.reasons, ...(entry.blocked ? [`지우려다 막혔다: ${entry.blocked}`] : [])].join(", ")}`,
     `  이어 가기: ${carryOn}`,
     `  버리기: ${unregister}${orchWord()} cleanup discard ${shQuote(gone ? branch : (entry.path ?? branch))} --repo ${shQuote(repo)}`,
   ].join("\n")
 }
 
 function dueEntries(entries: Entries, now: number): [string, Entry][] {
-  return Object.entries(entries).filter(([, entry]) => !entry.temp && entry.verdict === "notify" && !entry.notified_at && entry.first_seen && now - Date.parse(entry.first_seen) >= GRACE_MS)
+  return Object.entries(entries).filter(
+    ([, entry]) => !entry.temp && (entry.verdict === "notify" || entry.blocked) && !entry.notified_at && entry.first_seen && now - Date.parse(entry.first_seen) >= GRACE_MS,
+  )
 }
 
 function noticeText(repo: string, due: readonly [string, Entry][]): string {

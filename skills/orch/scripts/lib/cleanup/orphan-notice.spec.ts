@@ -68,6 +68,23 @@ const receivers = () => orca.sent.map((message) => message.run).sort()
 const notified = (name: string) => world(() => loadEntries(fx.repo))[at(name)].notified_at !== undefined
 const stoppedLoop = (state: Record<string, unknown>) => world(() => saveText(loopFile(fx.repo), JSON.stringify({ pid: 999, alive_at: "2026-12-01T00:00:00Z", ...state })))
 
+describe("알릴 것 고르기", () => {
+  test("지우려다 막힌 워크트리와 브랜치도 까닭과 함께 한 번 알리고, 지울 예정이기만 한 것은 알리지 않는다", async () => {
+    due("stuck", "planned")
+    world(() => {
+      const all = loadEntries(fx.repo)
+      for (const name of ["stuck", "planned"]) Object.assign(all[at(name)], { verdict: "delete", reasons: ["모든 조건을 통과했다"] })
+      all[at("stuck")].blocked = "저장소 핸들러 거부"
+      saveEntries(fx.repo, all)
+    })
+    await notify()
+    await notify()
+    assert.equal(orca.sent.length, 1)
+    assert.deepEqual([notified("stuck"), notified("planned")], [true, false])
+    assert.match(JSON.stringify(orca.sent), /지우려다 막혔다: 저장소 핸들러 거부/)
+  })
+})
+
 describe("다른 저장소의 알림을 받을 코디네이터", () => {
   test("메인이 없던 저장소에 띄운 Run 이 살아 있으면 그 Run 이 받는다", async () => {
     launched("a", orca.coordinator("run_owner"), null)

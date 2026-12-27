@@ -81,7 +81,7 @@ export type Entry = Partial<OrphanInfo> & {
   auto_since?: string
   // 마지막으로 지우려 한 시각. 오래 막힌 것이 다른 것의 차례를 막지 않게 순서를 정할 때 쓴다
   tried_at?: string
-  // 지우려다 막힌 이유(저장소 핸들러의 거부, 삭제 실패). 다음 시도가 막히지 않으면 지운다
+  // 지우려다 막힌 이유(저장소 핸들러의 거부, 삭제 실패). 다음 시도가 막히지 않으면 이 칸을 지운다
   blocked?: string
 }
 
