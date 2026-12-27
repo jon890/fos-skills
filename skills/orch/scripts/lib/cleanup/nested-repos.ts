@@ -26,15 +26,16 @@ export function nestedRepos(worktree: string): NestedRepos {
   for (const queue = [""]; queue.length;) {
     const dir = queue.pop()!
     let entries
+    let bare: boolean
     try {
       entries = readdirSync(join(worktree, dir), { withFileTypes: true })
+      const names = new Set(entries.map((entry) => entry.name))
+      // 빌드 결과에 같은 이름의 파일이 있을 수 있다
+      bare = BARE.every((name) => names.has(name)) && ["objects", "refs"].every((name) => isDir(join(worktree, dir, name)))
     } catch (e) {
       return { ok: false, reason: `안에 든 다른 git 저장소를 찾지 못했다: ${(e as Error).message}` }
     }
-    const names = new Set(entries.map((entry) => entry.name))
-    // 빌드 결과에 같은 이름의 파일이 있을 수 있다
-    const bare = BARE.every((name) => names.has(name)) && ["objects", "refs"].every((name) => isDir(join(worktree, dir, name)))
-    if (bare || (dir && names.has(".git"))) found.push(dir || ".")
+    if (bare || (dir && entries.some((entry) => entry.name === ".git"))) found.push(dir || ".")
     // 맨 위에는 bare 저장소와 다른 폴더가 섞여 있을 수 있다
     if (bare && dir) continue
     for (const entry of entries) if (entry.isDirectory() && entry.name !== ".git") queue.push(dir ? `${dir}/${entry.name}` : entry.name)

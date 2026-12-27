@@ -64,6 +64,10 @@ describe("안에 든 다른 git 저장소 찾기", () => {
     writeFileSync(join(tree, "linked", "HEAD"), "ref: refs/heads/main\n")
     symlinkSync(join(root), join(tree, "linked", "objects"))
     assert.deepEqual(found(), ["linked"])
+    mkdirSync(join(tree, "loop", "refs"), { recursive: true })
+    writeFileSync(join(tree, "loop", "HEAD"), "x")
+    symlinkSync("objects", join(tree, "loop", "objects"))
+    assert.equal(nestedRepos(tree).ok, false, "제자리를 도는 링크는 읽지 못한 것이다")
   })
 
   test("맨 위의 bare 저장소와, 찾은 저장소에 든 저장소도 찾는다", () => {
