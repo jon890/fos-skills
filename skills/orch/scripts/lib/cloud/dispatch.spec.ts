@@ -764,8 +764,9 @@ const fixtureEnv = "00000000-0000-0000-0000-000000000000~asenvcfg_fixture"
 test("Codex 맥 설정은 환경 값 가운데 물결표만 허용하고 계정과 잘못된 환경 값은 거부한다", () => {
   const problems = (env: string, account = "system-default") => machineProblems({ cloud: { codex: { repos: { "octo/app": { env, account } } } } })
   assert.deepEqual(problems(fixtureEnv), [])
+  assert.deepEqual(problems("cloud-env"), [])
   assert.ok(problems(fixtureEnv, "a~b").length)
-  for (const env of ["a b", "a/b", "a'b", 'a"b', "~b", "a~", "a~b~c"]) assert.ok(problems(env).length, env)
+  for (const env of ["a b", "a/b", "a'b", 'a"b', "~b", "a~", "a~b~c", "-x", "--help"]) assert.ok(problems(env).length, env)
 })
 
 test("작은 고침에서 물결표가 든 환경 값을 Codex 실행 인자에 그대로 전하고 연결이 끊겨도 다시 시작하지 않는다", async () => {

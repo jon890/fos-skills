@@ -94,7 +94,7 @@ export function machineSectionProblems(raw: unknown, section: string): string[] 
               !isObject(v) ||
               Object.keys(v).length !== 2 ||
               typeof v.env !== "string" ||
-              !/^[\w-]+(?:~[\w-]+)?$/.test(v.env) ||
+              !/^\w[\w-]*(?:~[\w-]+)?$/.test(v.env) ||
               typeof v.account !== "string" ||
               !/^[\w-]+$/.test(v.account),
           )
