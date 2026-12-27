@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, test as nodeTest } from "node:test"
 import { MemoryGit } from "../../../../../modules/testkit/git-memory.ts"
 import { withGitExec } from "../../../../../modules/kit/git-exec.ts"
 import { ConfigError } from "../config.ts"
-import { cloudFile, cloudRecords, editCloudRecords, newCloudRecord, updateCloudRecord } from "../cloud/records.ts"
+import { cloudFile, editCloudRecords, newCloudRecord, updateCloudRecord } from "../cloud/records.ts"
 import { saveText } from "../fs.ts"
 import { withRun, type RunOptions, type RunResult } from "../proc.ts"
 import {
@@ -88,10 +88,6 @@ test("클라우드 작업의 두 알림은 현재 연결된 항목에서만 막�
     return [got.stages.map((row) => row.id), got.idleItems?.map((row) => row.id)]
   }
   assert.deepEqual(noticedIds(), [["formerly-combined"], ["formerly-combined"]])
-  const runningRecords = cloudRecords(tmp)
-  saveText(cloudFile(tmp), "[{")
-  assert.deepEqual(noticedIds(), [["formerly-combined"], undefined])
-  saveText(cloudFile(tmp), JSON.stringify(runningRecords))
   for (const id of ["direct", "old"]) {
     updateCloudRecord(tmp, id, (row) => {
       row.state = "pr-open"
@@ -116,7 +112,7 @@ test("클라우드 기록을 읽지 못해도 단계 멈춤을 계속 판정하�
   const verdicts = collectBoardMovement(tmp, new Set(), ON, NOW, { branches: new Map(), idleLive: { paths: new Set(), dispatches: new Set() } })
   assert.equal(verdicts.stages[0]?.id, "local")
   assert.equal(verdicts.idleItems, null)
-  assert.match(verdicts.idleError ?? "", /클라우드 작업 기록을 읽지 못했다/)
+  assert.match(verdicts.cloudError ?? "", /클라우드 작업 기록을 읽지 못했다/)
 })
 
 function row(dispatch: string, opts: { path?: string; status?: string; liveness?: string } = {}): Json {

@@ -270,9 +270,6 @@ export function collectWorkers(input: {
 
 type BoardMovementContext = { openPrs?: StageOptions["openPrs"]; dispatches?: ReadonlySet<string>; branches?: Map<string, string> }
 
-// 기록을 잠시 읽지 못해도 앞 조회에서 확인한 클라우드 항목은 멈춘 것으로 보지 않는다.
-const lastCloudItems = new Map<string, Set<string>>()
-
 // 보드의 멈춘 단계. idleMin 이 0 이거나 보드 파일이 없으면 빈 목록이고, 읽지 못하면 Error 다
 export function collectStages(repo: string, live: ReadonlySet<string>, settings: MovementSettings, now: number, context: BoardMovementContext = {}): StageVerdict[] {
   if (settings.idleMin === 0) return []
@@ -285,7 +282,7 @@ export function collectBoardMovement(
   settings: MovementSettings,
   now: number,
   context: BoardMovementContext & { idleLive?: { paths: ReadonlySet<string>; dispatches: ReadonlySet<string> } },
-): { stages: StageVerdict[]; idleItems: IdleItem[] | null; idleError?: string } {
+): { stages: StageVerdict[]; idleItems: IdleItem[] | null; idleError?: string; cloudError?: string } {
   const file = boardPath(repo)
   if (!existsSync(file)) return { stages: [], idleItems: [] }
   const rows = readBoard(file) as Json[]
@@ -316,16 +313,14 @@ export function collectBoardMovement(
       })
   }
   let cloudError: string | undefined
+  let withoutClouds = items
   try {
     // 클라우드 작업에는 worker 줄이 없다. 기한 지남은 CLOUD-OVERDUE 가 따로 알린다.
-    const ids = new Set(unfinishedClouds(repo).flatMap((row) => (row.item ? [row.item] : [])))
-    if (ids.size > 0) lastCloudItems.set(root, ids)
-    else lastCloudItems.delete(root)
+    const clouded = new Set(unfinishedClouds(repo).map((row) => itemById(rows, row.item)))
+    withoutClouds = items.filter((item) => !clouded.has(item))
   } catch (e) {
     cloudError = (e as Error).message
   }
-  const clouded = new Set([...(lastCloudItems.get(root) ?? [])].map((id) => itemById(rows, id)))
-  const withoutClouds = items.filter((item) => !clouded.has(item))
   const stages =
     settings.idleMin === 0
       ? []
@@ -335,8 +330,8 @@ export function collectBoardMovement(
           openPrs: context.openPrs ?? null,
           dispatches: context.dispatches ?? new Set(),
         })
+  if (cloudError !== undefined) return { stages, idleItems: null, cloudError }
   if (!context.idleLive) return { stages, idleItems: null }
-  if (cloudError !== undefined) return { stages, idleItems: null, idleError: cloudError }
   try {
     // 붙잡은 항목(held)은 아무도 띄우지 않으므로 기다리는 작업으로 세지 않는다. 세면 멈춘 항목을 알릴 길이 없다
     const queued = launchWaits(repo).filter((row) => !row.outcome && !row.held)

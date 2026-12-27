@@ -205,7 +205,9 @@ function watchMovement(
       const idleLive = primary && known ? liveSteps(workerRows.filter((row) => livenessOf(row) !== "exited")) : undefined
       const openPrs = prs.ok && known && prs.mine.every((pr) => pr.branch.trim()) ? prs.mine.map((pr) => ({ number: String(pr.number), branch: pr.branch })) : null
       const current = collectBoardMovement(ctx.repo, workers.live, settings, now, { openPrs, dispatches, branches: lookup.paths, idleLive })
-      const found = stageNotices(previous.stages, current.stages, now, settings.idleMin)
+      // 클라우드 기록을 못 읽으면 앞서 멈춘 것으로 확인한 단계만 계속 본다.
+      const candidates = current.cloudError === undefined ? current.stages : current.stages.filter((stage) => previous.stages[stage.id]?.step === stage.step)
+      const found = stageNotices(previous.stages, candidates, now, settings.idleMin)
       stages = found.records
       for (const stage of found.fire) {
         const text = `${stage.id} ${stage.worktree ?? stage.branch ?? "-"} ${stage.minutes}분 ${stage.step}`
@@ -217,7 +219,7 @@ function watchMovement(
           log(`orch-loop: Orca 알림을 보내지 못했다: ${oneLine(e)}`)
         }
       }
-      if (current.idleError) error = current.idleError
+      error = current.cloudError ?? current.idleError ?? null
       if (primary && current.idleItems !== null) {
         const waitingItems = idleItemNotices(previous.idleItems, current.idleItems, now)
         idleItems = waitingItems.records
