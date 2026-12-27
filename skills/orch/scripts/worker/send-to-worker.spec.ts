@@ -2862,6 +2862,24 @@ describe("Orca 후속 일과 기록", () => {
     assert.deepEqual(linked(), ["ctx_1 ctx_new"])
   })
 
+  test("지시서 없이 보낸 글만 연결 종류를 남기고 지시서가 있는 후속은 종류를 남기지 않는다", async () => {
+    const kinds = () =>
+      readFileSync(join(tmp, "orch/state/dispatch-links.jsonl"), "utf8")
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => (JSON.parse(line) as { kind?: string }).kind ?? null)
+    rmSync(join(tmp, "orch"), { recursive: true, force: true })
+    follow("follow_up", { terminals: [{ handle: "term_w" }], screen: ["✻ Cooking… (12s · esc to interrupt)"] })
+    const note = await send("--body", "main 을 합쳐라")
+    assert.equal(note.code, 0, both(note))
+    assert.deepEqual(kinds(), ["message"])
+    rmSync(join(tmp, "orch"), { recursive: true, force: true })
+    follow()
+    const spec = await send("--spec", join(tmp, "next.md"))
+    assert.equal(spec.code, 0, both(spec))
+    assert.deepEqual(kinds(), [null])
+  })
+
   test("돌고 있는 끝난 dispatch 에 짧은 글을 보내면 부른 쪽이 전달을 알아보는 SENT 줄에 메시지 id 를 남긴다", async () => {
     follow("follow_up", {
       terminals: [{ handle: "term_w" }],

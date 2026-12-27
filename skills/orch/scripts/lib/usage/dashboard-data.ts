@@ -283,11 +283,15 @@ function loadRepo(repo: Repo): RepoData {
       const rows = rowsOf.filter((h) => h.worktree === l.worktree && Date.parse(h.at) <= Date.parse(row.at) && !recorded.has(h.dispatch) && !!l.branch && !!h.branch && h.branch === l.branch)
       return [{ launch: l, rows: rows.length ? rows : [row], at: row.at }]
     })
-    // 같은 워크트리의 이어 띄우기는 가장 최근 dispatch 하나로 묶는다
+    // 같은 워크트리의 이어 띄우기는 가장 최근 dispatch 하나로 묶는다.
+    // 기준 시각이 같으면 다른 열린 기록이 resumed.from 으로 가리키는 쪽을 빼고 사슬의 끝을 남긴다.
+    const pointed = new Set(open.flatMap((l) => (l.resumed?.from ? [l.resumed.from] : [])))
     const latest = new Map<string, Active>()
-    for (const a of active) {
-      const prev = latest.get(a.launch.worktree)
-      if (!prev || Date.parse(prev.at) < Date.parse(a.at)) latest.set(a.launch.worktree, a)
+    for (const item of active) {
+      const prev = latest.get(item.launch.worktree)
+      const newer = !prev || Date.parse(prev.at) < Date.parse(item.at)
+      const chainEnd = !!prev && Date.parse(prev.at) === Date.parse(item.at) && pointed.has(prev.launch.dispatch) && !pointed.has(item.launch.dispatch)
+      if (newer || chainEnd) latest.set(item.launch.worktree, item)
     }
     const factor = readCodexFactor(repo.path)?.factor ?? null
     let assignments: RepoData["assignments"]

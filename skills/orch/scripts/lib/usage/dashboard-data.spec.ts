@@ -1183,6 +1183,21 @@ test("메인이 넘긴 dispatch 를 resume 해도 지금 도는 dispatch 가 진
   )
 })
 
+test("앞 resume 파일을 나중에 다시 써도 지금 도는 dispatch 가 진행 중 목록에 남는다", () => {
+  const origin = live("origin", NOW - 3 * HOUR, "claude", { work_id: "w-resume" })
+  write(b, "launch-history.jsonl", [origin])
+  rmSync(join(state(b), "launched-workers", "live1.json"))
+  const resumed = (dispatch: string, from: string) => ({ ...origin, dispatch, resumed: { from, session: "s", at: iso(NOW) } })
+  launched(resumed("resume-2", "resume-1"), NOW - 1000)
+  launched(resumed("resume-1", "origin"), NOW)
+  assert.deepEqual(
+    snapshot(ctx())
+      .readActiveRecords()
+      .map((row) => row.active.launch.dispatch),
+    ["resume-2"],
+  )
+})
+
 test("브랜치를 모르는 실행은 다른 브랜치 이력을 진행 중 작업으로 삼지 않는다", () => {
   const other = live("other-branch", NOW - HOUR, "claude", { branch: "feat/other" })
   write(b, "launch-history.jsonl", [other])
