@@ -2201,7 +2201,7 @@ async function executeMain(given: string[], execute: typeof runAsync, admission:
     const wish = cloudWish(a, argv, retryRepo, remoteSelector !== null)
     const queued = await deferLaunch(retryRepo, {
       ...launchWaitRequest(a, argv, retryRepo, reusedTerminal, queueRun, registered),
-      ...(wish?.ok && decided?.limitedTo && !cloudOnlySpec(a.spec) ? { cloudReturned: "맥 한도로 에이전트를 바꿨다" } : wish?.ok ? { cloudPending: true as const } : {}),
+      ...(wish?.ok && wish.codex && decided?.limitedTo ? { cloudReturned: "맥 한도로 에이전트를 바꿨다" } : wish?.ok ? { cloudPending: true as const } : {}),
     })
     out(`LAUNCH-QUEUED ${queued.id} ${queued.reason}`)
     return 0
@@ -2307,7 +2307,7 @@ async function executeMain(given: string[], execute: typeof runAsync, admission:
   const wish = cloudWish(a, argv, retryRepo, remoteSelector !== null)
   if (wish && !wish.ok) err(`경고: 지시서에 cloud 표시가 있지만 클라우드에서 시작하지 않는다. ${wish.reason}`)
   if (local) {
-    const changedAgent = wish?.ok && !!decided?.limitedTo && !cloudOnlySpec(a.spec)
+    const changedAgent = wish?.ok && wish.codex && !!decided?.limitedTo
     const tryCloud = wish?.ok === true && !changedAgent && cloudTurn()
     let limitsNote = ""
     const blocked = tryCloud ? cloudBlock(retryRepo, wish.model, wish.codex, (note) => (limitsNote = note)) : null

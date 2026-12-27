@@ -339,11 +339,11 @@ for (const [name, on, start, kept, own, after] of [
 // ---- 맥에서 쓸 계정의 한도가 모두 찬 때 ----
 
 // 클라우드용 계정의 사용량은 weekly 이고, 이 컴퓨터에서 고른 Claude 와 Codex 계정, Grok 은 모두 소진이다
-const macExhausted = (weekly = 10) => {
+const macExhausted = (weekly = 10, codexUsed = 100) => {
   cloudOpen(weekly)
   const list = accountList(join(tmp, "account"), { now: Date.now(), weekly })
   env.ORCH_SYSTEM_CODEX_HOME = join(tmp, "codex-home")
-  codexUsage(env.ORCH_SYSTEM_CODEX_HOME, 100)
+  codexUsage(env.ORCH_SYSTEM_CODEX_HOME, codexUsed)
   env.GROK_BIN = "fake-grok"
   command("fake-grok", () => result(0, JSON.stringify({ status: "ok", period: "weekly", usedPercent: 100, resetsAt: new Date(Date.now() + 3_600_000).toISOString() })))
   state({
@@ -354,6 +354,15 @@ const macExhausted = (weekly = 10) => {
     },
   })
 }
+
+test("맥 Claude는 소진됐고 Codex에 여유가 있어도 Claude 클라우드 대기를 유지한다", async () => {
+  macExhausted(10, 5)
+  for (let i = 0; i < 2; i++) {
+    const done = await start()
+    assert.equal(done.code, 0, both(done))
+    assert.deepEqual([macStarts(), waits().map((row) => [row.cloudFirst, row.cloud?.provider ?? "claude", row.cloudReturned])], [0, [[true, "claude", undefined]]], both(done))
+  }
+})
 
 for (const [name, only] of [
   ["cloud: true", undefined],
