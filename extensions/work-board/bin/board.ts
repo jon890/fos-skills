@@ -37,6 +37,7 @@
 //   board.ts del <id>
 //   board.ts clear-done <id> | clear-done --all [--except ID,ID]   (끝난 단계 줄을 지우고 남은 단계를 1번부터 다시 매긴다. 진행률은 0/<남은 수> 가 된다)
 //     stages 칸과 worker 줄의 stages 는 새 번호로 바꾸고, 지운 단계를 가리키던 짝은 뺀다. 짝이 모두 빠지면 칸을 지운다
+//     다른 단계 번호를 기다리는 wait 조건도 같은 저장에서 옮긴다. 지운 번호의 대기는 대기 표시를 유지하고 결과의 waits 에 남긴다
 //     명시 progress(N/M)는 0/(M-N) 이 된다. 번호 없는 참고 줄은 그대로다. done 항목, 끝난 단계가 없는 항목,
 //     모든 단계가 끝난 항목(끝난 항목 표시를 유지한다), 같은 번호 단계가 둘 이상인 항목은 건너뛴다. --except 의 항목도 건너뛴다
 //     결과 JSON: {"cleared": [{"id", "removed", "progress", "renumbered": [{"from", "to", "was", "now"}]}], "skipped": [{"id", "reason"}]}
