@@ -1,7 +1,7 @@
 // Markdown 의 줄, 제목 앵커, 링크를 읽는다. adr-docs.ts 와 doc-forms.ts 가 함께 쓴다.
 // 코드 블록과 코드 스팬 안의 글은 제목이나 링크로 읽지 않는다. 앵커 규칙은 adr-docs.ts 머리 주석의 「앵커 슬러그」 에 있다.
 
-import { fenceReader } from "./io.ts"
+import { fenceReader, withoutComments } from "./io.ts"
 
 export const BOM = /^\uFEFF/
 
@@ -39,20 +39,18 @@ export function hiddenFlags(lines: string[]): boolean[] {
 export function prose(text: string, stripSpans = true): string[] {
   const lines = text.replace(BOM, "").split(/\r?\n/)
   const hidden = hiddenFlags(lines)
-  const out = lines.map((line, i) => (hidden[i] ? "" : line))
-  if (!stripSpans) return out
+  // HTML 주석은 코드 줄을 비운 뒤에 지운다. hiddenFlags 가 주석 줄을 숨기면 문서 양식 표시를 잃는다.
+  const out = withoutComments(lines.map((line, i) => (hidden[i] ? "" : line)).join("\n"))
+  if (!stripSpans) return out.split("\n")
   // 여러 줄 코드 스팬: 빈 줄을 넘지 않는 짝 백틱 사이를 지우고 줄 바꿈은 남긴다
-  return out
-    .join("\n")
-    .replace(/(`+)((?:(?!\n[ \t]*\n)[\s\S])*?)\1(?!`)/g, (all) => all.replace(/[^\n]/g, ""))
-    .split("\n")
+  return out.replace(/(`+)((?:(?!\n[ \t]*\n)[\s\S])*?)\1(?!`)/g, (all) => all.replace(/[^\n]/g, "")).split("\n")
 }
 
 export const HEADING = /^ {0,3}(#{1,6})\s+(.*?)\s*$/
 export type InlineLink = { start: number; end: number; text: string; target: string }
 
 export function inlineDestination(line: string, i: number): { target: string; end: number } | undefined {
-  while (line[i] === " ") i++
+  while (i < line.length && /\s/.test(line[i])) i++
   let target: string
   if (line[i] === "<") {
     const close = line.indexOf(">", i)
@@ -73,29 +71,41 @@ export function inlineDestination(line: string, i: number): { target: string; en
     }
     target = line.slice(from, i)
   }
-  const tail = /^\s*(?:(?:"[^"]*"|'[^']*')\s*)?\)/.exec(line.slice(i))
+  // 제목은 따옴표나 괄호로 감싼다. `(제목)` 도 대상이 아니다.
+  const tail = /^\s*(?:(?:"[^"]*"|'[^']*'|\([^)]*\))\s*)?\)/.exec(line.slice(i))
   return tail ? { target, end: i + tail[0].length } : undefined
 }
 
-// 한 줄의 인라인 링크(이미지 포함). 대상 안의 짝이 맞는 괄호는 경로의 일부다(GFM). `guide(v2).md` 를 자르지 않는다.
+// `[` 바로 앞의 `!` 가 이스케이프되지 않았으면 이미지다. 링크의 시작은 그 `!` 다.
+function linkStart(line: string, bracket: number) {
+  if (line[bracket - 1] !== "!") return bracket
+  let slashes = 0
+  for (let i = bracket - 2; i >= 0 && line[i] === "\\"; i--) slashes++
+  return slashes % 2 === 0 ? bracket - 1 : bracket
+}
+
+// 인라인 링크(이미지 포함). 글은 문단 안에서 여러 줄이어도 된다. 대상 안의 짝이 맞는 괄호는 경로의 일부다(GFM). `guide(v2).md` 를 자르지 않는다.
+// 바깥 링크와 그 안의 이미지를 모두 낸다. 대상과 제목 안의 대괄호는 링크가 아니다.
 export function inlineLinks(line: string): InlineLink[] {
   const found: InlineLink[] = []
-  const open = /!?\[([^\]\n]*)\]\(/g
-  let m: RegExpExecArray | null
-  while ((m = open.exec(line))) {
-    const destination = inlineDestination(line, m.index + m[0].length)
+  const destinations: [number, number][] = []
+  for (const [bracket, end] of [...bracketEnds(line)].sort((a, b) => a[0] - b[0])) {
+    if (line[end + 1] !== "(" || destinations.some(([from, to]) => bracket >= from && bracket < to)) continue
+    const destination = inlineDestination(line, end + 2)
     if (!destination?.target) continue
-    found.push({ start: m.index, end: destination.end, text: m[1], target: destination.target })
-    open.lastIndex = destination.end
+    destinations.push([end + 2, destination.end])
+    const start = linkStart(line, bracket)
+    found.push({ start, end: destination.end, text: line.slice(bracket + 1, end), target: destination.target })
   }
   return found
 }
 
-// 인라인 링크를 바꾼 글. fn 이 링크마다 바꿀 글을 낸다.
+// 인라인 링크를 바꾼 글. fn 이 링크마다 바꿀 글을 낸다. 이미 바꾼 범위 안의 안쪽 링크는 다시 바꾸지 않는다.
 export function replaceLinks(line: string, fn: (link: InlineLink) => string): string {
   let out = ""
   let at = 0
   for (const link of inlineLinks(line)) {
+    if (link.start < at) continue
     out += line.slice(at, link.start) + fn(link)
     at = link.end
   }
@@ -162,22 +172,43 @@ export function anchorInfo(text: string): { found: Set<string>; ambiguous: Set<s
 
 export type Link = { line: number; text: string | null; target: string }
 
+// 문단(빈 줄로 갈린 묶음)에서 offset 이 있는 줄. 줄 번호는 1부터가 아니라 base(그 문단의 첫 줄 번호)다.
+function lineOf(lines: string[], offset: number, base: number) {
+  let seen = 0
+  for (let n = 0; n < lines.length; n++) {
+    if (offset <= seen + lines[n].length) return base + n
+    seen += lines[n].length + 1
+  }
+  return base + lines.length - 1
+}
+
 export function linksOf(lines: string[]): Link[] {
   const links: Link[] = []
-  lines.forEach((line, i) => {
-    const def = REFERENCE_DEF.exec(line)
-    if (def) links.push({ line: i + 1, text: null, target: def[2].replace(/^<|>$/g, "") })
-    // 링크 글 안의 대괄호와 이미지도 짝을 맞춰, 바깥 링크와 안쪽 이미지의 대상을 모두 낸다
-    // 대상과 제목 안의 대괄호는 링크가 아니다
+  let i = 0
+  while (i < lines.length) {
+    if (lines[i].trim() === "") {
+      i++
+      continue
+    }
+    let j = i
+    while (j + 1 < lines.length && lines[j + 1].trim() !== "") j++
+    for (let n = i; n <= j; n++) {
+      const def = REFERENCE_DEF.exec(lines[n])
+      if (def) links.push({ line: n + 1, text: null, target: def[2].replace(/^<|>$/g, "") })
+    }
+    // 링크 글은 빈 줄 없이 이어진 문단 안에서 여러 줄일 수 있다. `]` 바로 다음이 `(` 여야 링크다.
+    const paragraphLines = lines.slice(i, j + 1)
+    const paragraph = paragraphLines.join("\n")
     const destinations: [number, number][] = []
-    for (const [start, end] of [...bracketEnds(line)].sort((a, b) => a[0] - b[0])) {
-      if (line[end + 1] !== "(" || destinations.some(([from, to]) => start >= from && start < to)) continue
-      const found = inlineDestination(line, end + 2)
+    for (const [start, end] of [...bracketEnds(paragraph)].sort((a, b) => a[0] - b[0])) {
+      if (paragraph[end + 1] !== "(" || destinations.some(([from, to]) => start >= from && start < to)) continue
+      const found = inlineDestination(paragraph, end + 2)
       if (!found?.target) continue
       destinations.push([end + 2, found.end])
-      links.push({ line: i + 1, text: line.slice(start + 1, end), target: found.target })
+      links.push({ line: lineOf(paragraphLines, start, i + 1), text: paragraph.slice(start + 1, end), target: found.target })
     }
-  })
+    i = j + 1
+  }
   return links
 }
 
@@ -206,43 +237,57 @@ export function bracketEnds(line: string): Map<number, number> {
 // 문서 연결을 셀 때는 본문에서 실제로 쓰인 참조만 푼다. 깨진 링크 검사는 linksOf로 정의도 따로 본다.
 export function* documentLinkTargets(lines: string[]): Generator<string> {
   const definitions = new Map<string, string>()
-  const body = lines.filter((line) => {
+  for (const line of lines) {
     const def = REFERENCE_DEF.exec(line)
-    if (!def) return true
-    const key = referenceKey(def[1])
-    if (!definitions.has(key)) definitions.set(key, def[2].replace(/^<|>$/g, ""))
-    return false
-  })
-  for (const line of body) {
-    const ends = bracketEnds(line)
-    for (let start = 0; start < line.length; start++) {
-      const end = ends.get(start)
-      if (end === undefined) continue
+    if (!def || definitions.has(referenceKey(def[1]))) continue
+    definitions.set(referenceKey(def[1]), def[2].replace(/^<|>$/g, ""))
+  }
+  let i = 0
+  while (i < lines.length) {
+    if (lines[i].trim() === "" || REFERENCE_DEF.exec(lines[i])) {
+      i++
+      continue
+    }
+    let j = i
+    while (j + 1 < lines.length && lines[j + 1].trim() !== "" && !REFERENCE_DEF.exec(lines[j + 1])) j++
+    const paragraph = lines.slice(i, j + 1).join("\n")
+    const ends = bracketEnds(paragraph)
+    const consumed: [number, number][] = []
+    const inside = (at: number) => consumed.some(([from, to]) => at >= from && at < to)
+    for (const [start, end] of [...ends].sort((a, b) => a[0] - b[0])) {
+      if (inside(start)) continue
       const next = end + 1
-      const inline = line[next] === "(" ? inlineDestination(line, next + 1) : undefined
+      const inline = paragraph[next] === "(" ? inlineDestination(paragraph, next + 1) : undefined
       if (inline) {
+        consumed.push([start, inline.end])
         if (inline.target) yield inline.target
-        start = inline.end - 1
         continue
       }
-      const suffixEnd = ends.get(next)
-      const suffix = suffixEnd === undefined ? "" : line.slice(next + 1, suffixEnd)
-      // 뒤에 라벨이 붙으면 그 라벨로 찾는다. 없으면 다음 라벨부터 다시 검사한다.
-      const target = definitions.get(referenceKey(suffix || line.slice(start + 1, end)))
-      if (!target) continue
-      yield target
-      start = suffixEnd ?? end
+      const suffixEnd = paragraph[next] === "[" ? ends.get(next) : undefined
+      const suffix = suffixEnd === undefined ? "" : paragraph.slice(next + 1, suffixEnd)
+      // 뒤에 라벨이 붙으면 그 라벨로 찾는다. 빈 라벨이면 앞 글을 라벨로 쓴다.
+      const target = definitions.get(referenceKey(suffix || paragraph.slice(start + 1, end)))
+      if (suffixEnd !== undefined) consumed.push([start, suffixEnd + 1])
+      if (target) yield target
     }
+    i = j + 1
   }
 }
 
 // 로컬 파일 링크면 [경로, 앵커] 를 낸다. URL 스킴, //, / 로 시작하는 경로는 로컬 파일이 아니다.
+// CommonMark 가 이스케이프하는 ASCII 문장 부호. `%5C` 는 인코딩된 역슬래시라 여기서 풀지 않는다.
+const MD_ESCAPED = /\\([!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~])/g
+
+export function unescapeMarkdown(text: string): string {
+  return text.replace(MD_ESCAPED, "$1")
+}
+
 export function splitLocal(target: string): [string, string] | null {
   if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(target) || target.startsWith("/")) return null
   const hash = target.indexOf("#")
   const pathPart = (hash < 0 ? target : target.slice(0, hash)).replace(/\?.*$/, "")
   const anchor = hash < 0 ? "" : target.slice(hash + 1)
-  return [decode(pathPart), anchor]
+  return [decode(unescapeMarkdown(pathPart)), anchor]
 }
 
 export function decode(text: string) {
