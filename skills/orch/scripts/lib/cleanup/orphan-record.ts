@@ -41,7 +41,7 @@ export function updateEntries(before: Entries, targets: readonly Judged[], now: 
       old = {
         ...record,
         auto_since: at,
-        resumed_at: undefined,
+        resumed_at: record.resumed_at && at,
         would_delete_at: undefined,
         ...(record.temp ? { temp: { ...record.temp, used_at: at } } : { first_seen: at }),
       }

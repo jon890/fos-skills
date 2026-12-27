@@ -7,7 +7,7 @@ import { branches, fx, git, inWorld, runSweep, save, worktree } from "../../test
 import { orphanGit } from "../../tests/fixtures/orphan-git.ts"
 import { ageOrphans, orphanConfig } from "../../tests/fixtures/temp-worktrees.ts"
 import { test } from "../../tests/helpers/repo-path-test.ts"
-import { deletable, GRACE_MS, loadEntries, updateEntries, type Judged } from "../lib/cleanup/orphan-record.ts"
+import { deletable, GRACE_MS, loadEntries, STALL_MS, updateEntries, type Judged } from "../lib/cleanup/orphan-record.ts"
 import { recordLaunch } from "../lib/launch/launched.ts"
 import { merged } from "./steps/prs.ts"
 
@@ -128,6 +128,8 @@ describe("지울 예정 시각의 유예 재계산", () => {
     verdict: { kind: "delete", unknown: false, reasons: [] },
     fingerprint: "same",
   }
+  const path = "/tmp/work"
+  const tempInfo = { run: null, reason: null, left: [], rest: 0, why: null }
 
   for (const [description, plan] of [
     ["시계가 뒤로 가 지울 예정 시각이 미래가 되면", future],
@@ -145,8 +147,6 @@ describe("지울 예정 시각의 유예 재계산", () => {
   }
 
   test("시계가 뒤로 가면 임시 워크트리의 유예 시작과 루프 재개 시각을 바로잡는다", () => {
-    const path = "/tmp/work"
-    const tempInfo = { run: null, reason: null, left: [], rest: 0, why: null }
     const target: Judged = { ...branch, branch: "", path, key: path, temp: { ...tempInfo, finished: false, busy: false, cut: [] } }
     const before = {
       branch: "",
@@ -166,11 +166,38 @@ describe("지울 예정 시각의 유예 재계산", () => {
     assert.equal(next.temp?.used_at, at)
     assert.equal(next.auto_since, at)
     assert.equal(next.would_delete_at, undefined)
-    assert.equal(next.resumed_at, undefined)
+    assert.equal(next.resumed_at, at)
     assert.ok(!("first_seen" in next))
     const due = now + GRACE_MS
     const checked = updateEntries({ [path]: next }, [target], due - 1).entries[path]
     assert.equal(checked.would_delete_at, undefined)
     assert.equal(updateEntries({ [path]: checked }, [target], due).entries[path].would_delete_at, new Date(due).toISOString())
+  })
+
+  test("루프 재개 직후 시계가 뒤로 가도 끝난 임시 워크트리는 1시간 뒤에 지울 예정이 된다", () => {
+    const target: Judged = { ...branch, branch: "", path, key: path, temp: { ...tempInfo, finished: true, busy: false, cut: [] } }
+    const resumed = now + 5 * STALL_MS
+    const before = {
+      branch: "",
+      path,
+      verdict: branch.verdict.kind,
+      reasons: [],
+      fingerprint: branch.fingerprint,
+      auto_since: first,
+      checked_at: new Date(resumed + 7 * 60 * 1000).toISOString(),
+      resumed_at: new Date(resumed).toISOString(),
+      would_delete_at: new Date(resumed - 1000).toISOString(),
+      temp: { ...tempInfo, unowned_since: first, used_at: first, ended: true as const },
+    }
+    const reset = updateEntries({ [path]: before }, [target], now).entries[path]
+    const early = now + STALL_MS - 1
+    const checked = updateEntries({ [path]: reset }, [target], early).entries[path]
+    assert.equal(deletable(reset, checked, early), false)
+    assert.equal(checked.would_delete_at, undefined)
+    const due = now + STALL_MS
+    const planned = updateEntries({ [path]: checked }, [target], due).entries[path]
+    assert.equal(planned.would_delete_at, new Date(due).toISOString())
+    assert.equal(deletable(checked, planned, due), false)
+    assert.equal(deletable(planned, updateEntries({ [path]: planned }, [target], due + 1).entries[path], due + 1), true)
   })
 })
