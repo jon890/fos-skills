@@ -887,21 +887,24 @@ test("주간 관측은 같은 계정의 30분 이내 성공만 쓰고 소진 해
     assert.equal(cloudWeekly({ codex: { ...reading, ...change } }, null, now), null)
 })
 
-test("주간 상한에 닿거나 다른 저장소가 마지막 자리를 잡으면 Codex만 막는다", () =>
+test("5시간 한도를 다 쓰거나 주간 상한에 닿거나 다른 저장소가 마지막 자리를 잡으면 Codex만 막는다", () =>
   world.run(async () => {
     world.config({ cloud: { enabled: true, codex: { enabled: true } } })
     world.machine({ cloud: { codex: { max: 1, repos: { "octo/app": { env: "fixture", account: "system-default" } } } }, limits: { codex_weekly: 70 } })
     process.env.ORCH_SYSTEM_CODEX_HOME = world.root
+    const session = { windowMinutes: 300, usedPercent: 100, resetsAt: world.now + 1 }
     const weekly = { windowMinutes: 10080, usedPercent: 70, resetsAt: world.now + 1 }
     const data = {
       codex: { activeAccountId: null, systemDefault: { providerAccountId: "fixture" } },
-      rateLimits: { codex: { status: "ok", updatedAt: world.now, usageMetadata: { readingAccount: { runtime: "host", accountId: null } }, weekly } },
+      rateLimits: { codex: { status: "ok", updatedAt: world.now, usageMetadata: { readingAccount: { runtime: "host", accountId: null } }, weekly, session } },
     }
     const room = () => codexRoom(world.repo, "octo/app", "gpt", world.now, data)
     assert.match(room().reason, /70%/)
     weekly.usedPercent = 100
     assert.match(room().reason, /소진/)
     weekly.usedPercent = 60
+    assert.match(room().reason, /5시간 한도 소진/)
+    session.usedPercent = 99
     assert.equal(room().ok, true)
     const other = world.addRepo("other")
     await withCloudLock(async () => noteActive(other))

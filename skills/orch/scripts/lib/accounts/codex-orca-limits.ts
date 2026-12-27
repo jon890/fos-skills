@@ -19,14 +19,18 @@ function forAccount(rateLimits: Record<string, unknown>, id: string | null): Rec
 }
 
 export function readCodexOrcaLimits(rateLimits: unknown, id: string | null, now: number): CodexOrcaLimits | null {
-  return readWindows(rateLimits, id, now, false)
+  return readWindows(rateLimits, id, now)
 }
 
 export function cloudWeekly(rateLimits: unknown, id: string | null, now: number): number | null {
-  return readWindows(rateLimits, id, now, true)?.windows.get(10080)?.used ?? null
+  return readWindows(rateLimits, id, now, "weekly")?.windows.get(10080)?.used ?? null
 }
 
-function readWindows(rateLimits: unknown, id: string | null, now: number, weeklyOnly: boolean): CodexOrcaLimits | null {
+export function cloudSessionExhausted(rateLimits: unknown, id: string | null, now: number): boolean {
+  return readWindows(rateLimits, id, now, "session")?.windows.get(300)?.used === 100
+}
+
+function readWindows(rateLimits: unknown, id: string | null, now: number, only?: "weekly" | "session"): CodexOrcaLimits | null {
   if (!isObject(rateLimits)) return null
   const reading = forAccount(rateLimits, id)
   if (!reading || reading.status !== "ok") return null
@@ -39,12 +43,12 @@ function readWindows(rateLimits: unknown, id: string | null, now: number, weekly
     ["weekly", 10080],
     ["monthly", null],
   ] as const) {
-    if (weeklyOnly && key !== "weekly") continue
+    if (only && key !== only) continue
     const window = reading[key]
     if (window == null) continue
     if (!isObject(window)) return null
     const { usedPercent: used, resetsAt, windowMinutes: minutes } = window
-    if (typeof used !== "number" || !Number.isFinite(used) || used < 0 || (weeklyOnly ? used > 100 : used >= 100)) return null
+    if (typeof used !== "number" || !Number.isFinite(used) || used < 0 || (only ? used > 100 : used >= 100)) return null
     if (typeof resetsAt !== "number" || !Number.isSafeInteger(resetsAt) || resetsAt <= now || resetsAt > 8.64e15) return null
     if (expectedMinutes !== null) {
       if (minutes !== expectedMinutes) return null

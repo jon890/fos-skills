@@ -9,7 +9,7 @@
 import { readKeys } from "../../core/config-zone.ts"
 import { loadConfig } from "../config.ts"
 import { loadMachineSection } from "../machine/machine-config.ts"
-import { cloudWeekly, readCodexOrcaLimits } from "../accounts/codex-orca-limits.ts"
+import { cloudSessionExhausted, cloudWeekly, readCodexOrcaLimits } from "../accounts/codex-orca-limits.ts"
 import { parseAccountList, selectedCodexAccount } from "../accounts/worker-account.ts"
 import { readCodexLimits } from "../accounts/codex-limits.ts"
 import { limitClearedAt } from "../worker/limit-cleared.ts"
@@ -539,6 +539,7 @@ export function codexRoom(repo: string, slug: string, model: string, now: number
     const cap = loadMachineSection("limits")?.codex_weekly ?? 100
     if (used === 100) return no("Codex 주간 한도 소진(100%)")
     if (used >= cap) return no(`Codex 주간 사용량 ${used}% (상한 ${cap}%)`)
+    if (cloudSessionExhausted(list.rateLimits, id, now)) return no("Codex 5시간 한도 소진")
     const limits = readCodexLimits(account.home, account.creatorId, now, undefined, limitClearedAt("codex"), readCodexOrcaLimits(list.rateLimits, id, now))(model)
     if (exhaustedWindows(limits.windows, now).length) return no("Codex 실행 계정 한도 소진")
     return { ok: true, target: { env: target.env, home: account.home, slug } }
