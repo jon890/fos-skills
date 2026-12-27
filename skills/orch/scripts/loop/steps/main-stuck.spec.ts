@@ -137,7 +137,7 @@ test("화면에 창이 없으면 멈췄다고 알리지 않고, 상태와 시각
   world.output = T0 + 5 * MIN - 2_000
   tick()
   assert.deepEqual(sent, [])
-  assert.deepEqual(world.record, { stuck: { [MAIN]: { since: T0, told: [], tried: {}, windowFrom: null } } })
+  assert.deepEqual(world.record, { stuck: { [MAIN]: { since: T0, told: [], tried: {}, cleared: {} } } })
   assert.deepEqual(lines, ["MAIN-STUCK-SKIP 화면에 고르는 창이 없다: 종류 permission, 시작 뒤 300초, observedAt 뒤 모름, 마지막 출력 뒤 2초"])
   world.screen = ps({ ...permission(), observedAt: T0 + 4 * MIN })
   world.output = null
@@ -192,6 +192,91 @@ test("창이 없던 세션의 화면 조회는 5분 넘게 이어서 실패할 �
   until(500, () => ({ choice: true }))
   assert.equal(sent.length, 4, "창을 보면 그때는 알린다")
   assert.match(sent[2].text, /멈춰 있다/)
+})
+
+test("창이 없던 세션에서 조회 실패 뒤에 뜬 창은 창을 처음 본 때부터 세고, 오래 쉰 뒤의 조회 실패는 다시 센다", () => {
+  const run = (...looks: [number, Look][]) => {
+    const made = scene()
+    for (const [minute, look] of looks) {
+      made.world.now = T0 + minute * MIN
+      made.world.look = look
+      made.tick()
+    }
+    return made.sent.filter(({ to }) => to === "local").map(({ text }) => text)
+  }
+  const [none, unread, choice]: Look[] = [{ choice: false }, { error: "화면을 읽지 못했다" }, { choice: true }]
+  const failing: [number, Look][] = [10, 11, 12, 13, 14].map((minute) => [minute, unread])
+  assert.deepEqual(run([5, none], ...failing, [15, choice], [19, choice]), [])
+  assert.match(run([5, none], ...failing, [15, choice], [20, choice])[0], /01:05\(KST\)부터 실행 허락 화면에서 멈춰 있다/)
+  assert.deepEqual(run([5, none], [10, unread], [70, choice]), [])
+  assert.deepEqual(run([5, none], [10, unread], [70, unread]), [])
+  assert.equal(run([5, none], [10, unread], [70, unread], [75, unread]).length, 1)
+})
+
+test("확인하지 못했다는 알림이 갔는지 알 수 없어도, 조회 장애가 되풀이될 때 정한 횟수까지만 보낸다", () => {
+  const { world, attempts, tick } = scene()
+  world.down.set("office", true)
+  for (let minute = 5; minute <= 600; minute++) {
+    world.now = T0 + minute * MIN
+    world.look = minute % 60 >= 5 && minute % 60 < 12 ? { error: "화면을 읽지 못했다" } : { choice: false }
+    if (minute === 5) world.look = { choice: false }
+    tick()
+  }
+  assert.equal(attempts.filter((id) => id === "office").length, UNSURE_MAX)
+})
+
+test("보내는 사이 다른 루프가 기록을 풀고 새 창까지 봤으면 새 창을 알리고, 풀지 않았으면 같은 창을 다시 알리지 않는다", () => {
+  const shared = { record: { stuck: {} } as MainStuck }
+  const store = { read: () => structuredClone(shared.record), write: (next: MainStuck) => void (shared.record = structuredClone(next)) }
+  const play = (during: (other: ReturnType<typeof scene>) => void) => {
+    shared.record = { stuck: {} }
+    const other = scene({ ...store, targets: () => [{ id: "local", send: () => ({ ok: true }) }] })
+    let sends = 0
+    const main = scene({
+      ...store,
+      targets: () => [
+        {
+          id: "local",
+          send: () => {
+            sends += 1
+            if (sends === 1) during(other)
+            return { ok: true }
+          },
+        },
+      ],
+    })
+    main.tick()
+    main.world.look = { choice: true }
+    for (let minute = 6; minute <= 30; minute++) {
+      main.world.now = T0 + minute * MIN
+      main.tick()
+    }
+    return sends
+  }
+  // 다른 루프가 보내는 중인 기록을 읽은 뒤 창이 없는 것을 보고, 다음 틱에 새 창을 본다
+  assert.equal(
+    play((other) => {
+      other.world.look = { choice: false }
+      other.tick()
+      other.world.look = { choice: true }
+      other.world.now += 1_000
+      other.tick()
+    }),
+    2,
+  )
+  // 다른 루프는 알리기 전의 기록과 화면을 읽었다. 그 직후 창이 떠 이 루프가 알린다
+  let reads = 0
+  shared.record = { stuck: {} }
+  const late = scene({
+    ...store,
+    read: () => ((reads += 1), reads === 1 ? { stuck: {} } : structuredClone(shared.record)),
+    targets: () => [{ id: "local", send: () => assert.fail("다른 루프는 보내지 않는다") }],
+  })
+  late.world.look = { choice: false }
+  assert.equal(
+    play(() => late.tick()),
+    1,
+  )
 })
 
 test("창을 본 알림을 보내는 사이 다른 루프가 창이 없는 것을 봤으면, 조용하다고 또 알리지 않고 새 창은 알린다", () => {
@@ -711,8 +796,8 @@ test("형식이 다른 기록은 알린 적이 없는 것으로 읽는다", () =
   assert.deepEqual(parseMainStuck([]), { stuck: {} })
   assert.deepEqual(parseMainStuck({ stuck: { a: { since: "x", told: [] }, b: { since: 1, told: ["local", 3] } } }), { stuck: { b: { since: 1, told: ["local"], tried: {} } } })
   const row = { since: 1, told: [], tried: {} }
-  const kept = { a: { ...row, windowFrom: 2 }, b: { ...row, windowFrom: null } }
-  assert.deepEqual(parseMainStuck({ stuck: { ...kept, c: { ...row, windowFrom: "x" } } }), { stuck: { ...kept, c: row } })
+  const kept = { a: { ...row, cleared: { seenFrom: 2, unseenFrom: 3, unseenAt: 4 } }, b: { ...row, cleared: {} } }
+  assert.deepEqual(parseMainStuck({ stuck: { ...kept, c: { ...row, cleared: "x" }, d: { ...row, cleared: { seenFrom: "x" } } } }), { stuck: { ...kept, c: row, d: { ...row, cleared: {} } } })
 })
 
 const roots: string[] = []
