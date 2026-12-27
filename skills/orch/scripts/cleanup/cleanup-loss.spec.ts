@@ -25,7 +25,7 @@ import {
   worktree,
 } from "../../tests/fixtures/cleanup-sweep.ts"
 import { orphanGit } from "../../tests/fixtures/orphan-git.ts"
-import { commitIn, plantRepo } from "../../tests/fixtures/temp-worktrees.ts"
+import { answerNotPushed, commitIn, plantRepo } from "../../tests/fixtures/temp-worktrees.ts"
 import { test } from "../../tests/helpers/repo-path-test.ts"
 import { recordLaunch } from "../lib/launch/launched.ts"
 import { withCleanupGitHub } from "../../tests/fixtures/cleanup-github.ts"
@@ -81,6 +81,7 @@ describe("워크트리와 함께 사라지는 다른 저장소와 전용 ref 가
 
   test("브랜치 밖에서 만든 커밋이 원격에 없으면 남긴다", async () => {
     orphanGit(fx.git)
+    answerNotPushed()
     const path = done("feat-aside")
     git("-C", path, "checkout", "-q", "--detach")
     const sha = commitIn(path)
@@ -91,8 +92,27 @@ describe("워크트리와 함께 사라지는 다른 저장소와 전용 ref 가
     lacks(calls(), "terminal close")
   })
 
+  test("브랜치 밖에서 만든 커밋이 다른 PR 의 head 에만 있으면 지우고, PR 을 조회하지 못하면 남긴다", async () => {
+    orphanGit(fx.git)
+    const path = done("feat-next")
+    // 함께 작업한 other 는 squash 머지되어 원격과 로컬 브랜치가 없다
+    git("-C", path, "checkout", "-q", "-b", "other", "origin/main")
+    const sha = commitIn(path)
+    git("-C", path, "push", "-q", "origin", "HEAD:refs/pull/2/head")
+    git("-C", path, "checkout", "-q", "feat-next")
+    git("-C", fx.repo, "branch", "-D", "other")
+    fx.ghFailOn = ["/pulls?per_page"]
+    const out = await runSweep(["--run", "run_x", "--apply"])
+    exists(path, out)
+    has(out, `건너뜀 ${path}: 브랜치 밖에서 만든 커밋 ${sha.slice(0, 12)} 이 원격에 있는지 확인하지 못했다`)
+    fx.ghFailOn = []
+    fx.rest[`repos/owner/repo/commits/${sha}/pulls?per_page=100`] = [[{ number: 2 }]]
+    gone(path, await runSweep(["--run", "run_x", "--apply"]))
+  })
+
   test("전용 ref 의 커밋이 머지된 PR 에 없으면 남기고, 있으면 지운다", async () => {
     const world = orphanGit(fx.git)
+    answerNotPushed()
     const path = done("feat-refs")
     const lonely = git("-C", fx.repo, "commit-tree", git("-C", fx.repo, "rev-parse", "origin/main^{tree}"), "-p", "origin/main", "-m", "나만 있다")
     world.ownRefs.set(path, { "refs/worktree/keep": `${lonely} commit` })

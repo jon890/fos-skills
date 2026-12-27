@@ -348,6 +348,7 @@ import {
 import type { VerifyRecord } from "../../lib/cleanup/verify-worktrees.schema.ts"
 import { endingOf } from "../../lib/cleanup/temp-judge.ts"
 import { dropTempRecord, registeredMarkers, tempRecordAt, tempRecords, writeTempRecord } from "../../lib/cleanup/temp-records.ts"
+import { inAnyPull } from "../../lib/cleanup/temp-commits.ts"
 import { throwawayOf, type Throwaway } from "../../lib/cleanup/throwaway.ts"
 import { sideCheck } from "../../lib/cleanup/side-commits.ts"
 import { ownRefsCheck, worktreeRefs } from "../../lib/cleanup/worktree-refs.ts"
@@ -1086,7 +1087,10 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
     return keep(reason, `건너뜀 ${path}: ${reason}`)
   }
   const own = worktreeRefs(repo, path, false)
-  const kept = (sha: string) => ({ on: onRemote(repo, args.base, sha) || (m.mergedHead !== null && git(repo, "merge-base", "--is-ancestor", sha, m.mergedHead).code === 0) })
+  const kept = (sha: string) => {
+    const near = onRemote(repo, args.base, sha) || (m.mergedHead !== null && git(repo, "merge-base", "--is-ancestor", sha, m.mergedHead).code === 0)
+    return near ? { on: true as const } : inAnyPull(repo, sha)
+  }
   const refs = own.ok ? ownRefsCheck(own.refs, kept) : own
   if ("reason" in refs) return keep(refs.reason, `건너뜀 ${path}: ${refs.reason}`)
   const side = sideCheck(repo, path, kept, (sha, tips) => rewrittenInto(repo, sha, tips))

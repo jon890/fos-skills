@@ -43,12 +43,26 @@ const WRITES = new Set(["commit", "reset", "merge", "rebase", "cherry-pick", "re
 export function orphanGit(fake: MemoryGit): OrphanGit {
   const state: OrphanGit = { locks: new Map(), stashes: [], marks: new Map(), tagged: new Set(), gitlinks: new Map(), staged: new Map(), ownRefs: new Map() }
   const plain = fake.run.bind(fake)
-  const tips = new Set<string>()
-  // 브랜치의 끝이 될 수 있는 명령 뒤마다 끝 커밋을 적어 둔다
+  // 저장소와 브랜치마다 끝이었던 커밋
+  const tips = new Map<string, Map<string, Set<string>>>()
+  const tipsIn = (lead: string[], call?: Parameters<typeof plain>[1]) => {
+    const key = plain([...lead, "rev-parse", "--path-format=absolute", "--git-common-dir"], call).stdout.trim()
+    if (!tips.has(key)) tips.set(key, new Map())
+    return tips.get(key)!
+  }
+  // 브랜치의 끝이 될 수 있는 명령 뒤마다 끝 커밋을 적어 둔다. 실제 git 처럼 지운 브랜치의 것은 버리고, 이름을 바꾸면 옮긴다
   const base: typeof plain = (args, call) => {
     const done = plain(args, call)
     const at = args.findIndex((a, i) => !a.startsWith("-") && args[i - 1] !== "-C" && args[i - 1] !== "-c")
-    if (WRITES.has(args[at])) for (const sha of plain([...args.slice(0, at), "for-each-ref", "--format=%(objectname)", "refs/heads/"], call).stdout.split("\n")) if (sha) tips.add(sha)
+    if (!WRITES.has(args[at])) return done
+    const lead = args.slice(0, at)
+    const known = tipsIn(lead, call)
+    const rows = plain([...lead, "for-each-ref", "--format=%(objectname) %(refname)", "refs/heads/"], call).stdout.split("\n").filter(Boolean)
+    const now = new Map(rows.map((row) => [row.slice(row.indexOf(" ") + 1), row.split(" ")[0]]))
+    const lostNames = [...known.keys()].filter((name) => !now.has(name))
+    const renamed = args[at] === "branch" && /^(?:-m|-M|--move)$/.test(args[at + 1]) && lostNames.length === 1 ? known.get(lostNames[0]) : undefined
+    for (const name of lostNames) known.delete(name)
+    for (const [name, sha] of now) known.set(name, (known.get(name) ?? new Set(renamed)).add(sha))
     return done
   }
 
@@ -74,7 +88,7 @@ export function orphanGit(fake: MemoryGit): OrphanGit {
       return ok(Object.entries(refs).map(([name, object]) => `${object} ${name}\n`).join(""))
     }
     if (command === "check-ignore" && verb === "-q" && rest.length === 3) return checkIgnore(cwd, rest[2], passed)
-    if (command === "log" && verb === "-g" && rest.includes("--branches")) return ok([...tips].map((sha) => `${sha}\n`).join(""))
+    if (command === "log" && verb === "-g" && rest.includes("--branches")) return ok([...tipsIn(lead, call).values()].flatMap((shas) => [...shas].map((sha) => `${sha}\n`)).join(""))
     if (command === "stash" && verb === "list") return ok(state.stashes.map((title) => `${title}\n`).join(""))
 
     if (command === "worktree" && (verb === "lock" || verb === "unlock")) {
