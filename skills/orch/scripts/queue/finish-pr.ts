@@ -41,6 +41,7 @@
 //        git worktree list 가 실패하거나, git show-ref 가 1 이 아닌 코드로 실패하면 워크트리나 브랜치가 없는 것으로 보지 않는다.
 //        없는 브랜치의 show-ref 는 1 이다. 읽지 못하면 같은 다시 시도 횟수 안에서 다시 읽고, 끝까지 확인하지 못하면
 //        산출물 폴더를 옮기지 않고 FINISH-FAIL 이다.
+//        이번 시도나 앞 시도에서 읽은 워크트리 경로에 남김 줄이 있으면 그 남김을 따른다. 브랜치를 읽지 못해도 일부러 남긴 워크트리를 정리 실패로 보지 않는다.
 //     5. --deploy-workflow 와 --deploy-branch 를 주면, 머지 커밋을 조상으로 가진 커밋의 배포 실행이
 //        성공할 때까지 기다린다(--deploy-timeout). 뒤 커밋의 배포에 합쳐져 머지 커밋의 실행이 skipped 나
 //        cancelled 로 끝나도 뒤 커밋의 실행이 성공하면 성공이다. skipped 만 남으면 배포 브랜치의 원격 끝 커밋으로 판정한다.
@@ -545,6 +546,8 @@ async function cleanupWorker(args: Args, repo: string, branch: string): Promise<
   if (args.baseBranch) sweepArgs.push("--base", args.baseBranch)
   sweepArgs.push(...args.sweepArg)
   let unread: string | null = null
+  // 이번 루프에서 읽은 워크트리 경로. 다음 시도의 목록 조회가 실패해도 남김 줄을 이 경로로 가른다
+  let seenPath: string | null = null
   for (let attempt = 1; attempt <= CLEANUP_TRIES; attempt++) {
     // remote.origin.pruneTags 를 켠 저장소에서는 --prune 이 push 하지 않은 로컬 태그까지 지운다. 이 실행에서만 끈다
     if (!args.guardScoped) retryRefLock(() => git(repo, ["-c", "remote.origin.pruneTags=false", "fetch", "-q", "--prune", "origin"]))
@@ -555,6 +558,13 @@ async function cleanupWorker(args: Args, repo: string, branch: string): Promise<
     }
     const left = worktreePath(repo, branch)
     const exists = localBranchExists(repo, branch)
+    if (left.ok && left.value) seenPath = left.value
+    // 이번 조회가 워크트리가 없다고 하면 예전 경로로 남김을 보지 않는다. 목록을 읽지 못했을 때만 앞서 읽은 경로를 쓴다
+    const pathForKept = left.ok ? left.value : seenPath
+    // 일부러 남긴 워크트리는 브랜치 조회가 실패해도 없는 것으로 보지 않는다. 남김 줄은 워크트리 경로로만 가른다
+    // 다른 워크트리의 남김 줄로는 멈추지 않는다(cleanup/steps/worktrees.ts 의 「남기는 워크트리」)
+    const kept = pathForKept ? keptOnPurpose(done.stdout, pathForKept) : null
+    if (kept) return { clean: false, kept, unread: null }
     if (!left.ok || !exists.ok) {
       unread = [left.ok ? null : left.error, exists.ok ? null : exists.error].filter((part) => part !== null).join("; ")
       if (attempt < CLEANUP_TRIES) await sleep(args.pollInterval * 1000)
@@ -562,10 +572,6 @@ async function cleanupWorker(args: Args, repo: string, branch: string): Promise<
     }
     unread = null
     if (!left.value && !exists.value) return { clean: true, kept: null, unread: null }
-    // 이 PR 의 워크트리를 정리가 끊긴 worker 나 이 세션의 기준 폴더로 일부러 남겼으면 다시 돌려도 같다(cleanup/steps/worktrees.ts 의 「남기는 워크트리」).
-    // 다른 워크트리의 남김 줄로는 멈추지 않는다
-    const kept = left.value ? keptOnPurpose(done.stdout, left.value) : null
-    if (kept) return { clean: false, kept, unread: null }
     if (attempt < CLEANUP_TRIES) await sleep(args.pollInterval * 1000)
   }
   return { clean: false, kept: null, unread }

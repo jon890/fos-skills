@@ -1887,6 +1887,25 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
     assert.equal(real(["show-ref", "--verify", "--quiet", branch], { cwd: c.repo }).code, 0)
   })
 
+  test("기준 폴더로 남긴 워크트리에서 git show-ref 가 실패해도 남김으로 보고 산출물을 옮긴다", async (t) => {
+    const c = setup(t)
+    c.state.orca = { workers: [{ dispatchId: "ctx_w", dispatchStatus: "completed", resource: { worktreeId: `repo::${c.wt}` } }] }
+    const real = c.memory.run.bind(c.memory)
+    const branch = `refs/heads/${c.env.FAKE_BRANCH}`
+    c.memory.run = (args, call) => (args[0] === "show-ref" && args.includes(branch) ? gitUnread() : real(args, call))
+    const handoff = join(c.repo, ".orch", "from-workers", "pr-77")
+    mkdirSync(handoff, { recursive: true })
+    writeFileSync(join(handoff, "body.md"), "본문")
+    const r = await c.finish(["--run", "run_1", ...DEPLOY], { FAKE_SWEEP_REMOVES: "0", FAKE_SWEEP_SAY: "남김 <WT>: 이 세션의 기준 폴더라 지우지 않는다" })
+    assert.equal(r.code, 0, both(r))
+    assert.equal(lastLine(r), "FINISH-DONE", both(r))
+    has(r.stdout, "정리 남음")
+    lacks(r.stdout, "읽지 못해 정리가 끝났는지 확인하지 못했다")
+    assert.equal(starting(c.calls(), "sweep ").length, 1)
+    assert.equal(existsSync(c.wt), true)
+    assert.equal(existsSync(handoff), false)
+  })
+
   test("정리가 일시적인 까닭으로 이 PR 의 워크트리를 남겼으면 다시 정리한다", async (t) => {
     const c = setup(t)
     const r = await c.finish(COMPLETE, { FAKE_SWEEP_REMOVES: "2", FAKE_SWEEP_SAY: "남김 <WT>: 터미널 목록 조회 실패" })
