@@ -34,7 +34,7 @@ import { readCompactMark, unmovedKnowledgeFilesOf } from "../scripts/lib/records
 const LIST_LIMIT = 6
 const READ_BUDGET_MS = 6_000
 const EVENTS_BUDGET_MS = 4_000
-const HEADING = "압축 직후 orch 상태"
+const HEADING = "압축 직후 foreman 상태"
 const EVENTS_HEADING = "보드에 반영 안 된 사건"
 const KNOWLEDGE_HEADING = "지식 점검"
 

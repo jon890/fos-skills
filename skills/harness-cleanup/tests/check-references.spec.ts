@@ -1,7 +1,7 @@
 // check_references 의 명령 경계 테스트. HOME 을 임시 폴더로 바꿔 설치된 스킬과 홈 경로 검사를 고정한다.
 
 import assert from "node:assert/strict"
-import { mkdirSync, unlinkSync } from "node:fs"
+import { chmodSync, mkdirSync, unlinkSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
 import { tempDir } from "../../../modules/testkit/temp.ts"
@@ -36,6 +36,50 @@ const ok = (done: Result) => assert.equal(done.code, 0, done.stdout + done.stder
 const broken = (done: Result) => assert.equal(done.code, 1, done.stdout + done.stderr)
 
 describe("스킬 참조", () => {
+  test("설치된 스킬 문서를 읽을 수 없어도 폴더 이름으로 검사를 계속한다", () => {
+    const c = new Case()
+    const installed = join(c.home, ".claude/skills/local-tool/SKILL.md")
+    write(installed, "---\nname: local-tool\n---\n")
+    chmodSync(installed, 0)
+    try {
+      c.claude("`local-tool` 스킬을 쓴다.\n")
+      ok(c.check())
+    } finally {
+      chmodSync(installed, 0o600)
+    }
+  })
+
+  test("폴더명이나 스킬 이름으로 저장소와 설치본의 문서를 찾는다", () => {
+    const c = new Case()
+    c.repoSkill("skills/orch", "references/example.md")
+    c.doc("skills/orch/SKILL.md", "---\nname: foreman\n---\n")
+    c.doc(".claude-plugin/plugin.json", '{"name":"fos-skills"}')
+    const installed = join(c.home, ".codex/plugins/cache/fos-skills/1/skills/orch")
+    write(join(installed, "SKILL.md"), "---\nname: foreman\n---\n")
+    write(join(installed, "references/installed.md"), "# 설치본\n")
+    c.claude(
+      [
+        "`fos-skills:foreman` 스킬의 `references/example.md` 를 읽는다.",
+        "`fos-skills:orch` 스킬의 `references/example.md` 를 읽는다.",
+        "`foreman` 스킬의 `references/installed.md` 를 읽는다.",
+        "`orch` 스킬의 `references/installed.md` 를 읽는다.",
+      ].join("\n"),
+    )
+    ok(c.check())
+  })
+
+  test("직접 설치한 스킬의 이름으로도 오버레이에서 문서를 찾는다", () => {
+    const c = new Case()
+    const installed = join(c.home, ".claude/skills/orch")
+    write(join(installed, "SKILL.md"), "---\nname: foreman\n---\n")
+    write(join(installed, "references/installed.md"), "# 설치본\n")
+    c.claude("`foreman` 스킬을 쓴다.\n")
+    for (const name of ["orch", "foreman"]) {
+      c.doc(`.claude/${name}-overlay.md`, "`references/installed.md` 를 읽는다.\n")
+    }
+    ok(c.check())
+  })
+
   test("루트에 놓인 플러그인의 스킬을 찾는다", () => {
     const c = new Case()
     c.homeSkill("cache/fos-skills/fos-skills/0123456789ab/plan")

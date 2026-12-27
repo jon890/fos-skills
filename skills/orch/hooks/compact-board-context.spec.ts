@@ -239,11 +239,11 @@ test("worker, Run을 모르는 세션, 압축 이외의 시작에는 출력을 �
 test("보드가 없거나 깨져도 보드 절만 빠지고 지식 점검 절은 나온다", async (t) => {
   const f = fixture(t)
   const only = (context: string) => context.split("\n").slice(0, 2)
-  assert.deepEqual(only(JSON.parse(await f.invoke()).hookSpecificOutput.additionalContext), ["압축 직후 orch 상태", "지식 점검"])
+  assert.deepEqual(only(JSON.parse(await f.invoke()).hookSpecificOutput.additionalContext), ["압축 직후 foreman 상태", "지식 점검"])
   for (const broken of ["{", '{"items":42}', '{"items":[null]}']) {
     writeFileSync(f.boardFile, broken)
     const context: string = JSON.parse(await f.invoke()).hookSpecificOutput.additionalContext
-    assert.deepEqual(only(context), ["압축 직후 orch 상태", "지식 점검"], broken)
+    assert.deepEqual(only(context), ["압축 직후 foreman 상태", "지식 점검"], broken)
     assert.doesNotMatch(context, /진행 중인 보드 항목/)
   }
 })
@@ -344,7 +344,7 @@ test("보드에 반영 안 된 사건을 다른 절보다 먼저 보이고 반�
     "머지한 PR 목록을 읽는다",
   )
   const lines = context.split("\n")
-  assert.deepEqual(lines.slice(0, 3), ["압축 직후 orch 상태", "보드에 반영 안 된 사건", "- missed PR #41 머지 → orch board step missed 2 done"])
+  assert.deepEqual(lines.slice(0, 3), ["압축 직후 foreman 상태", "보드에 반영 안 된 사건", "- missed PR #41 머지 → orch board step missed 2 done"])
   assert.equal(lines[3], "진행 중인 보드 항목")
   assert.doesNotMatch(context, /PR #42 머지 →|PR #43/)
 })
@@ -355,7 +355,7 @@ test("사건 조회가 시간 예산을 넘겨도 기존 복원 목록을 보이
   writeFileSync(f.boardFile, board)
   const context: string = JSON.parse(await f.invoke({ slowGitHub: true })).hookSpecificOutput.additionalContext
   assert.ok(f.githubCalls().length > 0, "사건 자식이 GitHub 를 조회하다 예산을 넘긴다")
-  assert.match(context, /^압축 직후 orch 상태\n진행 중인 보드 항목\n- missed \[doing\] 머지 놓침/)
+  assert.match(context, /^압축 직후 foreman 상태\n진행 중인 보드 항목\n- missed \[doing\] 머지 놓침/)
   assert.doesNotMatch(context, /보드에 반영 안 된 사건/)
   assert.equal(readFileSync(f.boardFile, "utf8"), board)
 })

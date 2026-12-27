@@ -42,6 +42,15 @@ function bump(root: string, args: string[]) {
 }
 
 describe("bump-skill-minor 명령", () => {
+  test("새 스킬 이름으로 기존 폴더의 버전을 올리고 변경 이력 제목을 유지한다", (t) => {
+    const root = fixture(t)
+    write(root, "skills/demo/SKILL.md", SKILL_MD.replace("name: demo", "name: renamed"))
+    const done = command(root, ["renamed", "--date", "2026-11-09", "--note", "옛 옵션을 지웠다", "--apply"])
+    assert.equal(done.code, 0, done.stderr)
+    assert.match(read(root, "skills/demo/SKILL.md"), /version: "0\.4\.0"/)
+    assert.match(read(root, "skills/demo/CHANGELOG.md"), /^# CHANGELOG: demo\n\n## 0\.4\.0 /)
+  })
+
   test("기본은 미리보기라 파일을 바꾸지 않는다", (t) => {
     const root = fixture(t)
     const done = bump(root, ["--note", "옛 옵션을 지웠다"])

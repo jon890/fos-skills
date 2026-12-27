@@ -986,7 +986,7 @@ test("승인한 명령 한 번에서 원래 제목과 여러 줄 본문으로 �
   const launch = launches()[0]
   assert.deepEqual(launch.slice(0, 8), ["agent", "launch", "--agent", "claude", "--worktree", `path:${receiver}`, "--surface", "terminal"])
   const prompt = launch[launch.indexOf("--prompt") + 1]
-  for (const word of ["orch 스킬", "run-current", "run-create", "loop start", "MAIN-EXISTS", "이어받은 worker"]) assert.ok(prompt.includes(word))
+  for (const word of ["foreman 스킬", "run-current", "run-create", "loop start", "MAIN-EXISTS", "이어받은 worker"]) assert.ok(prompt.includes(word))
   assert.doesNotMatch(prompt, /원래 제목|첫 줄/)
   assert.ok(!existsSync(openedFile()))
 })

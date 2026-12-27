@@ -1,9 +1,10 @@
 // 스킬 원본의 위치. 설치 대상(skills/)과 내보내기 전용 원본(export-only-skills/)을 나누고 이름은 그대로 둔다.
 // 옛 커밋과 팀 배치는 저장소 루트에 스킬을 두었으므로, legacy 와 sourcePath 는 루트도 본다.
 
-import { readdirSync, statSync } from "node:fs"
+import { readFileSync, readdirSync, statSync } from "node:fs"
 import { join } from "node:path"
 import { pyStrCompare } from "../../modules/kit/py.ts"
+import { skillName } from "../../modules/kit/skill-name.ts"
 
 export const SKILL_ROOTS = ["skills", "export-only-skills"] as const
 
@@ -53,5 +54,8 @@ export function sourcePath(root: string, name: string): string {
     const path = join(root, parent, name)
     if (isDir(path)) return path
   }
+  const named = [...skillDirs(root, true).values()].filter((dir) => skillName(readFileSync(join(dir, "SKILL.md"), "utf8")) === name)
+  if (named.length > 1) throw new Error(`스킬 원본이 둘이다: ${name}`)
+  if (named.length === 1) return named[0]
   throw new Error(`스킬 원본이 없다: ${name}`)
 }
