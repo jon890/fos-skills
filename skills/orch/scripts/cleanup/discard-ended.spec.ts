@@ -9,11 +9,13 @@ import { test } from "../../tests/helpers/repo-path-test.ts"
 import { callIn, exists, finishedVerify, fx, git, gone, has, hook, inWorld, lacks, save, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
 import { orphanGit, type OrphanGit } from "../../tests/fixtures/orphan-git.ts"
 import { answerNotPushed, commitIn, emptyReflog, plainTemp } from "../../tests/fixtures/temp-worktrees.ts"
+import { withOrphanLock } from "../lib/cleanup/orphan-record.ts"
 import { dedicatedFolder } from "../lib/cleanup/orphan-repos.ts"
 import { writeMarker, writeTempRecord } from "../lib/cleanup/temp-records.ts"
 import type { TempRecord } from "../lib/cleanup/temp-worktrees.schema.ts"
 import { github } from "../lib/github/port.ts"
 import { recordLaunch } from "../lib/launch/launched.ts"
+import { stateFile } from "../lib/state-layout.ts"
 
 const DISCARD = join(import.meta.dirname, "discard.ts")
 const TITLES = ["함께 버릴 수 있음", "사용자에게 물을 것", "PR 을 찾지 못함", "건드리지 않음"] as const
@@ -145,6 +147,30 @@ describe("REQ14: 묶음으로 나누기", () => {
     has((await preview()).groups["사용자에게 물을 것"], path)
   })
 
+  test("안에 다른 git 저장소가 있으면 그 안의 커밋을 알 수 없어 사용자에게 묻는다", async () => {
+    const [clone, bare] = [made("temp-clone"), made("temp-bare")]
+    git("init", "-q", "-b", "main", join(clone, "nested"))
+    commitIn(join(clone, "nested"))
+    for (const dir of ["objects", "refs"]) mkdirSync(join(bare, "origin.git", dir), { recursive: true })
+    writeFileSync(join(bare, "origin.git", "HEAD"), "ref: refs/heads/main\n")
+    const { out, groups } = await preview()
+    has(groups["사용자에게 물을 것"], "안에 든 다른 git 저장소 1개: nested/")
+    has(groups["사용자에게 물을 것"], "안에 든 다른 git 저장소 1개: origin.git/")
+    lacks(out, "--confirm")
+  })
+
+  test("이 세션의 기준 폴더와 브랜치를 rebase 하다 멈춘 것은 건드리지 않는다", async () => {
+    const [session, rebasing] = [made("temp-session"), made("temp-rebase")]
+    const state = join(git("-C", rebasing, "rev-parse", "--absolute-git-dir"), "rebase-merge")
+    mkdirSync(state)
+    writeFileSync(join(state, "head-name"), "refs/heads/feat-r\n")
+    fx.env.ORCH_SESSION_CWD = session
+    const { out, groups } = await preview()
+    has(groups["건드리지 않음"], `${session}: 이 세션의 기준 폴더`)
+    has(groups["건드리지 않음"], `${rebasing}: 브랜치 feat-r 를 rebase 하던 워크트리다`)
+    lacks(out, "--confirm")
+  })
+
   test("모두 비었어도 묶음을 보이고, 확인 명령은 내지 않는다", async () => {
     const { out } = await preview()
     for (const title of TITLES) has(out, `${title} 0개`)
@@ -161,6 +187,85 @@ describe("REQ14: 연결된 PR", () => {
     fx.prs["feat-w"] = ["CLOSED", git("-C", path, "rev-parse", "HEAD")]
     fx.prViews["1"] = { state: "CLOSED" }
     has((await preview()).groups["함께 버릴 수 있음"], "연결된 PR: #1 CLOSED")
+  })
+
+  // origin 의 브랜치에 커밋 하나를 올리고 그 해시를 준다
+  function pushed(branch: string, from?: string): string {
+    const maker = temp("maker", from)
+    const sha = commitIn(maker, `${branch}${from ? 2 : ""}.txt`)
+    git("-C", maker, "push", "-q", "origin", `${sha}:refs/heads/${branch}`)
+    git("-C", fx.repo, "worktree", "remove", "--force", maker)
+    git("-C", fx.repo, "fetch", "-q", "origin")
+    return sha
+  }
+  const launched = (path: string) => inWorld(() => recordLaunch(fx.repo, { dispatch: "ctx_w", terminal: null, worktree: path, run: null, branch: "feat-w" }))
+
+  for (const [what, make] of [
+    ["커밋이 이어지지 않으면", () => [pushed("old"), pushed("feat-w")]],
+    ["옛 PR 이 갈라진 자리에서 새로 시작했으면", () => [pushed("old"), "origin/main"]],
+    [
+      "옛 PR 이 머지된 뒤에서 새로 시작했으면",
+      () => {
+        const old = pushed("main")
+        return [old, pushed("feat-w", old)]
+      },
+    ],
+  ] as const) {
+    test(`이름만 같은 옛 PR 은 끝났다는 근거가 아니다: ${what} 찾지 못한 것이다`, async () => {
+      const [head, at] = make()
+      const path = temp("temp-a", at)
+      writeFileSync(join(path, "new.ts"), "새 작업")
+      launched(path)
+      fx.prs["feat-w"] = ["MERGED", head]
+      fx.prViews["1"] = { state: "MERGED" }
+      has((await preview()).groups["PR 을 찾지 못함"], `${path}: 브랜치 이름이 같은 PR #1 이 거기 띄운 worker 의 것인지 확정하지 못했다`)
+    })
+  }
+
+  test("worker 가 멈춘 뒤 PR 에 커밋이 더 올라갔어도 그 PR 로 찾는다", async () => {
+    const at = pushed("feat-w")
+    const path = temp("temp-a", at)
+    launched(path)
+    fx.prs["feat-w"] = ["CLOSED", pushed("feat-w", at)]
+    fx.prViews["1"] = { state: "CLOSED" }
+    has((await preview()).groups["함께 버릴 수 있음"], "연결된 PR: #1 CLOSED")
+  })
+
+  test("띄우기 기록을 읽지 못하면 worker 가 없던 것으로 보지 않고 건드리지 않는다", async () => {
+    const paths = [pulled("temp-a", { 8: true }), made("temp-b")]
+    fx.prViews["8"] = { state: "MERGED" }
+    const { confirm } = await preview()
+    launched(paths[0])
+    inWorld(() => stateFile(fx.repo, "launched-workers", "ctx_w.json").write((file) => writeFileSync(file, "{")))
+    const { groups } = await preview()
+    for (const path of paths) has(groups["건드리지 않음"], `${path}: 연결된 PR 을 확인하지 못했다 (띄우기 기록 ctx_w.json 을 읽지 못했다)`)
+    const { code, out } = await ended("--confirm", confirm)
+    assert.equal(code, 1, out)
+    for (const path of paths) exists(path, out)
+  })
+
+  test("띄우기 기록이 없어도 worker 목록에 그 자리가 있으면 처음 꺼낸 커밋으로 넘겨짚지 않는다", async () => {
+    const path = pulled("temp-a", { 8: true })
+    fx.prViews["8"] = { state: "MERGED" }
+    fx.allWorkers = [{ dispatchId: "ctx_z", dispatchStatus: "completed", workerState: "done", resource: { worktreeId: `r::${path}`, ownershipState: "owned" } }]
+    has((await preview()).groups["PR 을 찾지 못함"], `${path}: 거기 띄운 worker 의 PR 이 없다`)
+  })
+
+  test("PR 의 상태를 알 수 없으면 건드리지 않고, 상태는 캐시 없이 읽는다", async () => {
+    const path = pulled("temp-a", { 8: true })
+    fx.prViews["8"] = { state: "DRAFT" }
+    has((await preview()).groups["건드리지 않음"], `${path}: 연결된 PR #8 의 상태를 알 수 없다 (DRAFT)`)
+    const caches: unknown[] = []
+    hook("before-cleanup", 0)
+    fx.prViews["8"] = { state: "MERGED" }
+    const { confirm } = await preview()
+    fx.hooks.set(join(fx.repo, ".orch/hooks/before-cleanup.ts"), () => {
+      Object.assign(github().pulls, { viewJson: (_n: number, _fields: string, read: { cache?: boolean }) => (caches.push(read.cache), { ok: true, value: { state: "MERGED" } }) })
+      return { code: 0 }
+    })
+    const { code, out } = await ended("--confirm", confirm)
+    assert.equal(code, 0, out)
+    assert.deepEqual(caches, [false])
   })
 
   test("만든 기록의 PR 과 worker 의 PR 이 다르면 둘 다 끝나야 한다", async () => {
@@ -350,6 +455,20 @@ describe("REQ14: --confirm", () => {
     assert.equal(code, 1, out)
     exists(path, out)
     has(out, `남김 ${path}: 연결된 PR #8 이 열려 있다`)
+  })
+})
+
+describe("REQ14: 쓸 수 있는 때", () => {
+  test("다른 실행이 판정하고 있거나 쓰기 제한에 걸리면 아무것도 지우지 않는다", async () => {
+    const path = made("temp-a")
+    const { confirm } = await preview()
+    const busy = await inWorld(() => withOrphanLock(fx.repo, () => ended("--confirm", confirm)))
+    assert.equal(busy!.value.code, 1, busy!.value.out)
+    has(busy!.value.out, "다른 실행이 주인 없는 대상을 판정하고 있다")
+    const guarded = await ended("--confirm", confirm, "--not-main", " ")
+    assert.equal(guarded.code, 2, guarded.out)
+    has(guarded.out, "NOT-MAIN-REASON")
+    exists(path, guarded.out)
   })
 })
 
