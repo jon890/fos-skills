@@ -6,7 +6,7 @@
 
 export const STORED = {
   path: "~/.config/orch/config.json",
-  summary: "이 맥 하나의 검사와 worker 상한, 사람 없는 인스턴스 여부, 클라우드 세션, 기능 분배를 정하는 머신 설정이다.",
+  summary: "이 맥 하나의 검사와 worker 상한, 사람 없는 인스턴스 여부, 클라우드 세션, 기능 분배, 출근 모드를 정하는 머신 설정이다.",
   cleanup: "사용자가 관리한다. `orch config unset --machine` 으로 키를 지운다.",
 }
 
@@ -81,11 +81,26 @@ export type Distribute = {
   wait_min?: number
 }
 
+// 출근 모드(`orch work on`)와 회사 저장소의 판정이 읽는다(lib/machine/work-mode.ts, lib/machine/work-repo.ts).
+// hosts 와 paths 가 모두 비어 있으면 회사 저장소를 알 수 없어 출근 모드를 켜도 달라지는 것이 없다
+export type Work = {
+  // 출근 모드가 저절로 꺼지는 시각. 이 컴퓨터의 시간대로 읽는 HH:MM, 기본 19:00
+  off_at?: string
+  // 출근한 동안 이 맥에서 새로 띄울 수 있는 개인 저장소 worker 의 수. 양의 안전한 정수, 기본 3. 회사 저장소는 capacity.worker_max 만 본다
+  personal_max?: number
+  // 회사 저장소의 git 원격 호스트. 원격 가운데 하나라도 이 호스트면 회사 저장소다. 대소문자를 가리지 않고 이름 전체를 견준다. 기본 없음.
+  // `orch config set work.hosts '["git.example.com"]' --json --machine` 으로 적는다
+  hosts?: string[]
+  // 회사 저장소를 두는 폴더. 주 checkout 이 이 폴더이거나 그 아래면 회사 저장소다. / 나 ~/ 로 시작한다. 기본 없음
+  paths?: string[]
+}
+
 export type MachineConfig = {
   capacity?: Capacity
   machine?: Machine
   cloud?: Cloud
   distribute?: Distribute
+  work?: Work
   limits?: {
     // 새로 띄우거나 다시 띄울 때 Codex 주간 사용량(%)이 이 값 이상이면 다른 모델을 고른다.
     // 0 이상 100 이하의 수. 없으면 제공자의 소진만 판단한다.

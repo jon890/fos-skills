@@ -1,0 +1,180 @@
+// 출근 모드의 상태 파일과 회사 저장소 판정을 임시 머신 폴더와 가짜 git 으로 본다.
+import assert from "node:assert/strict"
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { homedir, tmpdir } from "node:os"
+import { join } from "node:path"
+import { afterEach, beforeEach, describe, test } from "node:test"
+import { repoGit } from "../../../tests/helpers/repo-git.ts"
+import { machineKnown, machineProblems } from "../../core/machine-config.ts"
+import { withRun, type RunResult } from "../proc.ts"
+import { workSettings } from "./machine-config.ts"
+import { changeWorkMode, clockText, clockToday, savedWorkMode, workMode, workModeFile, workSplit } from "./work-mode.ts"
+import { repoKind, workRepoBlock } from "./work-repo.ts"
+
+const HOUR = 3_600_000
+const NOON = new Date(2026, 11, 28, 12, 0).getTime()
+const answer = (stdout: string, code = 0): RunResult => ({ code, stdout, stderr: "", timedOut: false })
+
+let root: string
+let saved: NodeJS.ProcessEnv
+
+beforeEach(() => {
+  saved = { ...process.env }
+  root = realpathSync(mkdtempSync(join(tmpdir(), "work-mode-")))
+  process.env.ORCH_MACHINE_DIR = join(root, "machine")
+  process.env.ORCH_MACHINE_CONFIG = join(root, "machine.json")
+  process.env.GIT_CEILING_DIRECTORIES = root
+  mkdirSync(join(root, "machine"))
+})
+
+afterEach(() => {
+  for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key]
+  Object.assign(process.env, saved)
+  rmSync(root, { recursive: true, force: true })
+})
+
+const machine = (work: unknown) => writeFileSync(join(root, "machine.json"), JSON.stringify({ work }))
+const turnOn = (until = NOON + 7 * HOUR, at = NOON) => changeWorkMode(() => ({ mode: { at, until, repo: "/repo/a" }, result: null }))
+
+function repoAt(name: string): string {
+  const dir = join(root, name)
+  mkdirSync(join(dir, ".git"), { recursive: true })
+  return dir
+}
+
+// `git remote`, `git remote get-url` 과 `ssh -G` 의 답을 준다. remotes 가 null 이면 원격을 읽지 못한다
+const withRemotes = <T>(remotes: Record<string, string> | null, action: () => T, ssh = "") =>
+  withRun((argv, opts) => {
+    if (argv[0] === "ssh") return answer(ssh)
+    if (!argv.includes("remote")) return repoGit(() => answer("", 1))(argv, opts)
+    if (remotes === null) return answer("", 128)
+    return argv.includes("get-url") ? answer(`${remotes[argv.at(-1)!]}\n`) : answer(Object.keys(remotes).join("\n"))
+  }, action)
+
+describe("상태 파일", () => {
+  test("켠 뒤 꺼질 시각 전까지만 켜져 있다. 상주 루프가 파일을 지우지 않아도 그 시각부터 꺼진 것이다", () => {
+    assert.equal(workMode(NOON), null, "켜지 않았다")
+    turnOn()
+    assert.deepEqual(workMode(NOON + 7 * HOUR - 1), { at: NOON, until: NOON + 7 * HOUR, repo: "/repo/a" })
+    assert.equal(workMode(NOON + 7 * HOUR), null)
+    assert.equal(workMode(NOON + 24 * HOUR), null, "다음 날까지 켜져 있지 않다")
+    assert.equal(savedWorkMode().kind, "saved", "파일은 그대로 있다")
+  })
+
+  test("깨진 파일은 꺼진 것이고, 다시 켜면 고쳐진다", () => {
+    const at = NOON
+    for (const text of ["{", "[]", "null", "{}", '{"at":1,"until":"x","repo":"/r"}', JSON.stringify({ at, until: at + 48 * HOUR, repo: "/r" }), JSON.stringify({ at, until: at - 1, repo: "/r" })]) {
+      writeFileSync(workModeFile(), text)
+      assert.equal(savedWorkMode().kind, "broken", text)
+      assert.equal(workMode(NOON), null, text)
+      assert.equal(workSplit(NOON), null, text)
+    }
+    turnOn()
+    assert.notEqual(workMode(NOON), null)
+  })
+
+  test("시계를 되돌려도 남은 시간이 하루를 넘으면 켜진 것으로 보지 않는다", () => {
+    turnOn()
+    assert.equal(workMode(NOON - 48 * HOUR), null)
+  })
+
+  test("회사 저장소의 목록이 비었거나 머신 설정이 틀리면 켜져 있어도 자리를 나누지 않는다", () => {
+    turnOn()
+    assert.equal(workSplit(NOON), null, "설정이 없다")
+    machine({ personal_max: 2 })
+    assert.equal(workSplit(NOON), null, "목록이 없다")
+    machine({ hosts: ["git.example.com"], personal_max: 0 })
+    assert.equal(workSplit(NOON), null, "설정이 틀렸다")
+    machine({ hosts: ["git.example.com"], personal_max: 2 })
+    assert.equal(workSplit(NOON)?.settings.personalMax, 2)
+    assert.equal(workSplit(NOON + 7 * HOUR), null, "꺼질 시각이 지났다")
+  })
+
+  test("HH:MM 을 그날의 시각으로 읽는다", () => {
+    assert.equal(clockToday("19:00", NOON), NOON + 7 * HOUR)
+    assert.equal(clockText(NOON + 7 * HOUR), "19:00")
+    for (const wrong of ["7:00", "24:00", "19:60", "19", ""]) assert.equal(clockToday(wrong, NOON), null, wrong)
+  })
+})
+
+describe("머신 설정", () => {
+  test("work 절의 키와 기본값", () => {
+    for (const key of ["off_at", "personal_max", "hosts", "paths"]) assert.ok(machineKnown(["work", key]), key)
+    assert.deepEqual(workSettings(), { offAt: "19:00", personalMax: 3, hosts: [], paths: [], split: false })
+    machine({ off_at: "18:30", personal_max: 1, hosts: ["git.example.com"], paths: ["~/work"] })
+    assert.deepEqual(workSettings(), { offAt: "18:30", personalMax: 1, hosts: ["git.example.com"], paths: ["~/work"], split: true })
+  })
+
+  test("틀린 값을 거절한다", () => {
+    const wrong = [
+      { off_at: "7시" },
+      { personal_max: 0 },
+      { personal_max: "3" },
+      { hosts: "git.example.com" },
+      { hosts: ["https://git.example.com/x"] },
+      { hosts: [""] },
+      { paths: ["work"] },
+      { paths: [3] },
+      { other: 1 },
+    ]
+    for (const work of wrong) assert.equal(machineProblems({ work }).length, 1, JSON.stringify(work))
+    assert.deepEqual(machineProblems({ work: { off_at: "00:00", personal_max: 1, hosts: [], paths: ["/work", "~/work/"] } }), [])
+  })
+})
+
+describe("회사 저장소", () => {
+  const settings = { hosts: ["Git.Example.com"], paths: [] as string[] }
+
+  test("원격 가운데 하나라도 호스트가 같으면 회사 저장소다. 이름이 이어지는 다른 호스트는 아니다", () => {
+    const repo = repoAt("app")
+    const kind = (remotes: Record<string, string>) => withRemotes(remotes, () => repoKind(repo, settings))
+    assert.equal(kind({ origin: "https://git.example.com/team/group/app.git" }), "work")
+    assert.equal(kind({ origin: "git@GIT.example.com:team/app.git" }), "work")
+    assert.equal(kind({ origin: "ssh://git@git.example.com:2222/team/app.git" }), "work")
+    assert.equal(kind({ origin: "https://github.com/octo/app.git", upstream: "https://git.example.com/team/app.git" }), "work")
+    assert.equal(kind({ origin: "https://github.com/octo/app.git" }), "personal")
+    assert.equal(kind({ origin: "https://git.example.com.evil.test/a/b.git" }), "personal")
+    assert.equal(kind({ origin: "https://github.com/git.example.com/app.git" }), "personal")
+    assert.equal(kind({}), "personal", "원격이 없다")
+  })
+
+  test("ssh 별칭은 실제 호스트로 풀어 본다", () => {
+    const repo = repoAt("app")
+    assert.equal(
+      withRemotes({ origin: "git@company:team/app.git" }, () => repoKind(repo, settings), "hostname git.example.com\n"),
+      "work",
+    )
+  })
+
+  test("폴더는 마디 단위로 견준다", () => {
+    const [inside, beside] = [repoAt("work/app"), repoAt("work-notes")]
+    const at = { hosts: [], paths: [`${join(root, "work")}/`] }
+    assert.deepEqual(
+      [inside, beside].map((repo) => withRemotes({}, () => repoKind(repo, at))),
+      ["work", "personal"],
+    )
+    assert.equal(
+      withRemotes({}, () => repoKind(inside, { hosts: [], paths: ["~/work"] })),
+      homedir() === root ? "work" : "personal",
+    )
+  })
+
+  test("클라우드에 보내지 않는 확인은 출근 모드가 꺼져 있어도 하고, 확인하지 못하면 막는다", () => {
+    const repo = repoAt("app")
+    const company = { origin: "https://git.example.com/team/app.git" }
+    assert.equal(
+      withRemotes(company, () => workRepoBlock(repo)),
+      null,
+      "설정이 없으면 지금과 같다",
+    )
+    machine({ hosts: ["git.example.com"] })
+    assert.equal(withRemotes(company, () => workRepoBlock(repo))?.work, true)
+    assert.equal(
+      withRemotes({ origin: "https://github.com/octo/app.git" }, () => workRepoBlock(repo)),
+      null,
+    )
+    assert.match(withRemotes(null, () => workRepoBlock(repo))?.reason ?? "", /원격을 읽지 못해/)
+    machine({ hosts: "git.example.com" })
+    assert.match(withRemotes(company, () => workRepoBlock(repo))?.reason ?? "", /work\.hosts/)
+  })
+})
