@@ -5,6 +5,7 @@
 // 상주 루프는 부르지 않는다. 사람이나 메인 세션이 부를 때만 돈다.
 
 import { createHash } from "node:crypto"
+import { existsSync, readdirSync } from "node:fs"
 import { basename, dirname, join } from "node:path"
 import { allWorkers, cached, LookupError, sessionBase, workerWorktree, type WorkerRow } from "../lib/cleanup/ownership.ts"
 import { pullsHolding, REMOTE_HEADS } from "../lib/cleanup/temp-commits.ts"
@@ -29,8 +30,9 @@ type Linked = { kind: "ended"; prs: string } | { kind: "none"; why: string } | {
 
 type Numbers = { numbers: number[] } | { none: string } | { failed: string }
 
-// 워크트리를 만들 때 꺼낸 커밋. 만들 때의 기록만 설명이 비어 있다. git 이 오래된 기록을 지웠으면 가장 앞의 것이 처음이 아니라 null 이다
-function firstCheckedOut(path: string): { sha: string | null } | { failed: string } {
+// 이 워크트리의 HEAD 가 거쳐 간 커밋(shas)과 만들 때 꺼낸 커밋(first). 만들 때의 기록만 설명이 비어 있다.
+// git 이 오래된 기록을 지웠으면 가장 앞의 것이 처음이 아니라 first 는 null 이다
+function headMoves(path: string): { shas: string[]; first: string | null } | { failed: string } {
   const read = (...format: string[]) => git(path, ["reflog", "show", ...format, "HEAD"])
   const texts = read("--format=%gs")
   const moves = read("--format=%H %gd", "--date=unix")
@@ -39,7 +41,8 @@ function firstCheckedOut(path: string): { sha: string | null } | { failed: strin
   const rows = moves.stdout.split("\n").slice(0, -1)
   const said = texts.stdout.split("\n").slice(0, -1)
   if (rows.length !== said.length) return { failed: "읽는 동안 HEAD 가 움직였다" }
-  return { sha: rows.length && said.at(-1) === "" ? rows.at(-1)!.split(" ")[0] : null }
+  const shas = rows.map((row) => row.split(" ")[0])
+  return { shas, first: said.at(-1) === "" ? (shas.at(-1) ?? null) : null }
 }
 
 // 그 PR 이 거기 띄운 worker 의 것이라고 확정할 수 있는지. 같은 이름을 다시 쓴 브랜치의 옛 PR 을 끝났다는 근거로 쓰지 않으려고, 이름이 같아도 커밋을 본다.
@@ -58,10 +61,14 @@ const brokenLaunch = (repo: string) => namesIn(stateFile(repo, "launched-workers
 
 // workerHere 는 띄우기 기록이 없어도 Orca 의 worker 목록에 그 자리의 worker 가 있다는 뜻이다.
 // 이름에 든 숫자는 근거로 쓰지 않는다. 만든 기록이나 거기 띄운 worker 가 있으면 처음 꺼낸 커밋으로 넘겨짚지 않는다
-function linkedNumbers(repo: string, base: string, path: string, { heads }: Seen, workerHere: boolean): Numbers {
+function linkedNumbers(repo: string, base: string, path: string, { heads, tip: now }: Seen, workerHere: boolean): Numbers {
   // 읽지 못한 기록이 이 자리의 worker 와 열린 PR 을 가리킬 수 있다
   const broken = brokenLaunch(repo)
   if (broken) return { failed: `띄우기 기록 ${broken} 을 읽지 못했다` }
+  const moves = headMoves(path)
+  if ("failed" in moves) return moves
+  // 같은 자리에 다시 만든 워크트리에는 옛 worker 의 띄우기 기록과 로컬 브랜치가 남아 있을 수 있다. 여기서 꺼낸 적 없는 커밋이면 이 자리의 작업이 아니다
+  const wasHere = (tip: string) => tip === now || moves.shas.includes(tip)
   const record = tempRecordAt(repo, path)
   const numbers = typeof record !== "string" && "until" in record && "pr" in record.until ? [record.until.pr] : []
   const namesakes: string[] = []
@@ -70,7 +77,7 @@ function linkedNumbers(repo: string, base: string, path: string, { heads }: Seen
       const listed = prList(repo, name)
       if (!listed.ok) return { failed: `worker 브랜치 ${name} 의 PR 조회 실패` }
       for (const pr of listed.prs) {
-        const belongs = provenOwn(repo, name, tip, pr)
+        const belongs = wasHere(tip) ? provenOwn(repo, name, tip, pr) : "other"
         if (belongs === "unknown") return { failed: unread(repo, pr) }
         if (belongs === "own") numbers.push(Number(pr.number))
         else if (name === branch) namesakes.push(`#${pr.number}`)
@@ -84,12 +91,11 @@ function linkedNumbers(repo: string, base: string, path: string, { heads }: Seen
   if (namesakes.length) return { none: `브랜치 이름이 같은 PR ${namesakes.join(", ")} 이 거기 띄운 worker 의 것인지 확정하지 못했다` }
   if (workerHere || launchesAt(repo, path).length) return { none: "거기 띄운 worker 의 PR 이 없다" }
 
-  const first = firstCheckedOut(path)
-  if ("failed" in first) return first
-  if (!first.sha) return { none: "만든 기록이 없고, 처음 꺼낸 커밋도 알 수 없다" }
-  const holding = pullsHolding(repo, first.sha)
+  const { first } = moves
+  if (!first) return { none: "만든 기록이 없고, 처음 꺼낸 커밋도 알 수 없다" }
+  const holding = pullsHolding(repo, first)
   if ("why" in holding) return { failed: holding.why }
-  return holding.numbers.length ? holding : { none: `만든 기록이 없고, 처음 꺼낸 커밋 ${first.sha.slice(0, 12)} 가 든 PR 도 없다` }
+  return holding.numbers.length ? holding : { none: `만든 기록이 없고, 처음 꺼낸 커밋 ${first.slice(0, 12)} 가 든 PR 도 없다` }
 }
 
 // 하나라도 열려 있거나 상태를 모르면 끝난 것이 아니다. 상태는 늘 캐시 없이 읽는다
@@ -109,14 +115,30 @@ function linkedPr(repo: string, base: string, path: string, target: Seen, worker
   return { kind: "ended", prs: states.join(", ") }
 }
 
-// 안에 든 다른 git 저장소. status 는 그 폴더 이름만 내고 안의 커밋은 알리지 않는다. 작업 폴더가 없는(bare) 저장소는 파일로 나온다
-function nestedRepos(path: string): string[] {
+// 작업 폴더가 없는(bare) git 저장소인지. 이름을 바꾼 .git 도 여기에 걸린다
+const bareRepo = (dir: string) => existsSync(join(dir, "HEAD")) && isDir(join(dir, "objects")) && isDir(join(dir, "refs"))
+
+// 폴더 안에서 git 저장소를 찾는다. 찾은 저장소의 안은 더 보지 않고, 심볼릭 링크는 따라가지 않는다
+function reposUnder(root: string, top: string): string[] {
+  const found: string[] = []
+  for (const queue = [top]; queue.length;) {
+    const dir = queue.pop()!
+    const at = join(root, dir)
+    if (existsSync(join(at, ".git")) || bareRepo(at)) found.push(`${dir}/`)
+    else for (const entry of readdirSync(at, { withFileTypes: true })) if (entry.isDirectory()) queue.push(join(dir, entry.name))
+  }
+  return found
+}
+
+// 안에 든 다른 git 저장소. status 는 그 폴더 이름만 내고 안의 커밋은 알리지 않는다. bare 저장소는 파일로 나온다.
+// 이름으로 통째로 버리는 무시 폴더(droppedDirs)는 status 에 나오지 않아 직접 찾는다
+function nestedRepos(path: string, { droppedDirs }: Seen): string[] {
   const status = shown("커밋 안 된 파일", path, "--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=all", "--ignore-submodules=none")
-  return statusEntries(status).flatMap(({ path: file }) => {
+  const listed = statusEntries(status).flatMap(({ path: file }) => {
     if (file.endsWith("/")) return [file]
-    const dir = dirname(file)
-    return basename(file) === "HEAD" && isDir(join(path, dir, "objects")) && isDir(join(path, dir, "refs")) ? [`${dir}/`] : []
+    return basename(file) === "HEAD" && bareRepo(join(path, dirname(file))) ? [`${dirname(file)}/`] : []
   })
+  return [...listed, ...droppedDirs.flatMap((dir) => reposUnder(path, dir))]
 }
 
 // 사라질 것이 커밋 안 된 변경과 추적하지 않는 파일뿐인지. status 에 안 보이게 표시한 파일은 일부러 고쳐 둔 것일 수 있어 사용자에게 묻는다
@@ -157,7 +179,7 @@ async function sortOut(repo: string, base: string): Promise<Groups> {
       const lines: string[] = []
       describe(repo, base, target, (line) => lines.push(line))
       lines.splice(1, 0, `연결된 PR: ${linked.prs}`)
-      const nested = nestedRepos(path)
+      const nested = nestedRepos(path, target)
       if (nested.length) lines.push(`안에 든 다른 git 저장소 ${nested.length}개: ${nested.join(", ")}. 그 안의 커밋이 원격에 있는지는 보지 않았다`)
       groups[!nested.length && onlyFiles(path, target) ? "together" : "ask"].push({ path, lines, confirm: confirmation(target), workerHere })
     } catch (e) {

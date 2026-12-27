@@ -159,6 +159,24 @@ describe("REQ14: 묶음으로 나누기", () => {
     lacks(out, "--confirm")
   })
 
+  test("이름으로 통째로 버리는 무시 폴더 안의 저장소도 사용자에게 묻는다", async () => {
+    writeFileSync(join(fx.repo, ".git", "info", "exclude"), "dist/\nbuild/\n")
+    const [plain, deep, bare] = [made("temp-plain"), made("temp-deep"), made("temp-bare")]
+    for (const path of [plain, deep, bare]) {
+      mkdirSync(join(path, "dist"))
+      writeFileSync(join(path, "dist", "out.js"), "x")
+    }
+    mkdirSync(join(deep, "build", "a"), { recursive: true })
+    git("init", "-q", "-b", "main", join(deep, "build", "a", "site"))
+    for (const dir of ["objects", "refs"]) mkdirSync(join(bare, "dist", dir))
+    writeFileSync(join(bare, "dist", "HEAD"), "ref: refs/heads/main\n")
+    const { groups } = await preview()
+    has(groups["함께 버릴 수 있음"], plain)
+    for (const path of [deep, bare]) has(groups["사용자에게 물을 것"], path)
+    has(groups["사용자에게 물을 것"], "안에 든 다른 git 저장소 1개: build/a/site/")
+    has(groups["사용자에게 물을 것"], "안에 든 다른 git 저장소 1개: dist/")
+  })
+
   test("이 세션의 기준 폴더와 브랜치를 rebase 하다 멈춘 것은 건드리지 않는다", async () => {
     const [session, rebasing] = [made("temp-session"), made("temp-rebase")]
     const state = join(git("-C", rebasing, "rev-parse", "--absolute-git-dir"), "rebase-merge")
@@ -198,11 +216,17 @@ describe("REQ14: 연결된 PR", () => {
     git("-C", fx.repo, "fetch", "-q", "origin")
     return sha
   }
+  // 머지 뒤 원격 브랜치를 지운 것. 커밋은 저장소에 남아 있다
+  function dropped(branch: string): string {
+    const sha = pushed(branch)
+    git("-C", `${fx.repo}-origin.git`, "update-ref", "-d", `refs/heads/${branch}`)
+    return sha
+  }
   const launched = (path: string) => inWorld(() => recordLaunch(fx.repo, { dispatch: "ctx_w", terminal: null, worktree: path, run: null, branch: "feat-w" }))
 
   for (const [what, make] of [
-    ["커밋이 이어지지 않으면", () => [pushed("old"), pushed("feat-w")]],
-    ["옛 PR 이 갈라진 자리에서 새로 시작했으면", () => [pushed("old"), "origin/main"]],
+    ["커밋이 이어지지 않으면", () => [dropped("old"), pushed("feat-w")]],
+    ["옛 PR 이 갈라진 자리에서 새로 시작했으면", () => [dropped("old"), "origin/main"]],
     [
       "옛 PR 이 머지된 뒤에서 새로 시작했으면",
       () => {
@@ -221,6 +245,20 @@ describe("REQ14: 연결된 PR", () => {
       has((await preview()).groups["PR 을 찾지 못함"], `${path}: 브랜치 이름이 같은 PR #1 이 거기 띄운 worker 의 것인지 확정하지 못했다`)
     })
   }
+
+  test("같은 자리에 다시 만든 워크트리는 남아 있는 옛 worker 의 기록과 브랜치로 끝났다고 보지 않는다", async () => {
+    const old = dropped("feat-w")
+    git("-C", fx.repo, "branch", "feat-w", old)
+    const path = temp("temp-a", pushed("other"))
+    launched(path)
+    fx.prs["feat-w"] = ["MERGED", old]
+    fx.prViews["1"] = { state: "MERGED" }
+    has((await preview()).groups["PR 을 찾지 못함"], `${path}: 브랜치 이름이 같은 PR #1 이`)
+    // 그 자리에서 worker 가 쓰던 커밋을 거쳤으면 다른 커밋으로 옮긴 뒤에도 그 worker 의 PR 이다
+    git("-C", path, "checkout", "-q", "--detach", old)
+    git("-C", path, "checkout", "-q", "--detach", "origin/main")
+    has((await preview()).groups["사용자에게 물을 것"], "연결된 PR: #1 MERGED")
+  })
 
   test("worker 가 멈춘 뒤 PR 에 커밋이 더 올라갔어도 그 PR 로 찾는다", async () => {
     const at = pushed("feat-w")
