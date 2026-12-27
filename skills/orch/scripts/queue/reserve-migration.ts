@@ -131,7 +131,7 @@
 
 import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
 import { isObject } from "../core/json.ts"
-import { existsSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs"
+import { existsSync, lstatSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs"
 import { extname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
@@ -331,9 +331,13 @@ function escapeRegExp(text: string): string {
 
 function renameBlocked(root: string, base: string, oldPath: string, newPath: string): string | null {
   if (git(root, ["cat-file", "-e", `origin/${base}:${oldPath}`]).code === 0) return `${oldPath} 는 origin/${base} 에 이미 있어 바꾸지 않는다`
-  if (!existsSync(join(root, oldPath))) return `옛 파일이 없다: ${oldPath}`
-  if (existsSync(join(root, newPath))) return `새 이름의 파일이 이미 있다: ${newPath}`
+  if (!pathEntryExists(root, oldPath)) return `옛 파일이 없다: ${oldPath}`
+  if (pathEntryExists(root, newPath)) return `새 이름의 파일이 이미 있다: ${newPath}`
   return null
+}
+
+function pathEntryExists(root: string, path: string): boolean {
+  return lstatSync(join(root, path), { throwIfNoEntry: false }) !== undefined
 }
 
 function moveReservationFile(root: string, from: string, to: string, tracked: boolean): string | null {
@@ -344,6 +348,7 @@ function moveReservationFile(root: string, from: string, to: string, tracked: bo
     return `git mv 가 실패했다: ${reason}`
   }
   try {
+    if (pathEntryExists(root, to)) return `새 이름의 파일이 이미 있다: ${to}`
     renameSync(join(root, from), join(root, to))
     return null
   } catch (e) {
@@ -368,27 +373,37 @@ function renameForReservation(repo: string, target: Target, reservation: Reserva
   const newPath = reservation.path
   if (oldPath === newPath) return ["RENAME-NONE 같은 번호를 다시 받아 바꿀 것이 없다"]
   if (extname(oldPath) !== extname(newPath)) return [`RENAME-NONE 옛 파일과 새 경로의 확장자가 다르다: ${oldPath}, ${newPath}`]
-  const blocked = renameBlocked(root, target.base, oldPath, newPath)
-  if (blocked) return [`RENAME-NONE ${blocked}`]
   const oldConf = `${oldPath}.conf`
   const newConf = `${newPath}.conf`
-  const hasConf = target.kind === "sql" && existsSync(join(root, oldConf))
-  if (hasConf) {
-    const blockedConf = renameBlocked(root, target.base, oldConf, newConf)
-    if (blockedConf) return [`RENAME-NONE ${blockedConf}`]
-  }
   // 인덱스에 있는 파일만 git mv 다. 예약 직후 아직 커밋하지 않은 새 파일은 이름만 바꾼다
   const isTracked = (path: string) => git(root, ["ls-files", "--error-unmatch", "--", path]).code === 0
+  const confTracked = target.kind === "sql" && isTracked(oldConf)
+  let hasConf = false
+  try {
+    const blocked = renameBlocked(root, target.base, oldPath, newPath)
+    if (blocked) return [`RENAME-NONE ${blocked}`]
+    if (target.kind === "sql") {
+      hasConf = confTracked || pathEntryExists(root, oldConf)
+      if (hasConf) {
+        const blockedConf = renameBlocked(root, target.base, oldConf, newConf)
+        if (blockedConf) return [`RENAME-NONE ${blockedConf}`]
+      } else if (pathEntryExists(root, newConf)) {
+        return [`RENAME-NONE 새 이름의 파일이 이미 있다: ${newConf}`]
+      }
+    }
+  } catch (e) {
+    return [`RENAME-NONE 파일 경로를 확인하지 못했다: ${oneLine(e instanceof Error ? e.message : String(e))}`]
+  }
   const tracked = isTracked(oldPath)
   const failed = moveReservationFile(root, oldPath, newPath, tracked)
   if (failed) return [`RENAME-NONE ${failed}`]
   const renamed = [`RENAMED ${oldPath} ${newPath}`]
   if (hasConf) {
-    const failedConf = moveReservationFile(root, oldConf, newConf, isTracked(oldConf))
+    const failedConf = moveReservationFile(root, oldConf, newConf, confTracked)
     if (failedConf) {
       const rollback = existsSync(join(root, oldPath)) ? `${oldPath} 가 이미 있다` : moveReservationFile(root, newPath, oldPath, tracked)
       if (!rollback) return [`RENAME-NONE ${oldConf}: ${failedConf}`]
-      process.stderr.write(`경고: ${oldConf} 를 옮기지 못했다: ${failedConf}. ${newPath} 도 되돌리지 못했다: ${rollback}\n`)
+      process.stderr.write(`경고: ${oldConf} 를 ${newConf} 로 옮기지 못했다: ${failedConf}. ${newPath} 도 되돌리지 못했다: ${rollback}. SQL 을 커밋하기 전에 설정 파일을 새 경로로 옮긴다\n`)
       return renamed
     }
     renamed.push(`RENAMED ${oldConf} ${newConf}`)

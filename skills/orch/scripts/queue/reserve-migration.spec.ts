@@ -4,7 +4,7 @@
 // 브랜치의 PR 조회(head 조건)에 heads 의 답을 낸다. 그 밖의 목록 조회는 빈 목록이다.
 
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { afterEach, beforeEach, describe, test } from "node:test"
@@ -1654,6 +1654,38 @@ describe("ADR 예약", () => {
     assert.equal(existsSync(join(repo, v5)), false)
   })
 
+  test("새 짝 설정 경로에 끊어진 링크가 있으면 덮어쓰지 않는다", async () => {
+    renameSetup()
+    write(join(repo, v3 + ".conf"), "old\n")
+    symlinkSync("없는-설정", join(repo, v5 + ".conf"))
+    const out = ok(await reserve(again, { cwd: repo }))
+    assert.ok(out.startsWith(`RESERVED api V5 ${v5} new V3\nRENAME-NONE 새 이름의 파일이 이미 있다: ${v5}.conf`), out)
+    assert.equal(readlinkSync(join(repo, v5 + ".conf")), "없는-설정")
+    assert.equal(readFileSync(join(repo, v3 + ".conf"), "utf8"), "old\n")
+    assert.equal(existsSync(join(repo, v5)), false)
+  })
+
+  test("옛 SQL 에 짝이 없어도 새 경로에 다른 설정이 있으면 SQL 을 옮기지 않는다", async () => {
+    renameSetup()
+    write(join(repo, v5 + ".conf"), "executeInTransaction=false\n")
+    const out = ok(await reserve(again, { cwd: repo }))
+    assert.ok(out.startsWith(`RESERVED api V5 ${v5} new V3\nRENAME-NONE 새 이름의 파일이 이미 있다: ${v5}.conf`), out)
+    assert.equal(readFileSync(join(repo, v3), "utf8"), "-- V3__add_index\n")
+    assert.equal(existsSync(join(repo, v5)), false)
+  })
+
+  test("추적 중인 짝 설정 파일이 작업 트리에 없으면 SQL 을 옮기지 않는다", async () => {
+    renameSetup()
+    write(join(repo, v3 + ".conf"), "old\n")
+    git(["add", v3, v3 + ".conf"])
+    rmSync(join(repo, v3 + ".conf"))
+    const out = ok(await reserve(again, { cwd: repo }))
+    assert.ok(out.startsWith(`RESERVED api V5 ${v5} new V3\nRENAME-NONE 옛 파일이 없다: ${v3}.conf`), out)
+    assert.equal(readFileSync(join(repo, v3), "utf8"), "-- V3__add_index\n")
+    assert.equal(git(["ls-files", "--", v3 + ".conf", v5 + ".conf"]), `${v3}.conf\n`)
+    assert.equal(existsSync(join(repo, v5)), false)
+  })
+
   test("짝 설정 파일을 git mv 하지 못하면 SQL 이동도 되돌리고 새 예약만 남긴다", async () => {
     renameSetup()
     write(join(repo, v3 + ".conf"), "old\n")
@@ -1670,6 +1702,21 @@ describe("ADR 예약", () => {
     assert.equal(readFileSync(join(repo, v3 + ".conf"), "utf8"), "old\n")
     assert.equal(existsSync(join(repo, v5)), false)
     assert.equal(existsSync(join(repo, v5 + ".conf")), false)
+  })
+
+  test("짝 설정 파일 이동과 SQL 복구가 모두 실패하면 남은 경로를 경고한다", async () => {
+    renameSetup()
+    write(join(repo, v3 + ".conf"), "old\n")
+    git(["add", v3, v3 + ".conf"])
+    const done = await reserve(again, {
+      cwd: repo,
+      answer: (verb, flags) => (verb === "mv" && flags[1] !== v3 ? { code: 128, stdout: "", stderr: "fatal: index.lock\n", timedOut: false } : null),
+    })
+    assert.equal(ok(done), `RESERVED api V5 ${v5} new V3\nRENAMED ${v3} ${v5}\n`)
+    assert.ok(done.stderr.includes(`${v3}.conf 를 ${v5}.conf 로 옮기지 못했다`), done.stderr)
+    assert.ok(done.stderr.includes(`${v5} 도 되돌리지 못했다`), done.stderr)
+    assert.equal(git(["ls-files", "--", v3, v3 + ".conf", v5, v5 + ".conf"]), `${v3}.conf\n${v5}\n`)
+    assert.equal(reservations().find((r) => r.branch === "feat-a")?.path, v5)
   })
 
   test("머지된 예약을 정리한 뒤 같은 브랜치에 남은 예약 하나의 파일만 이름을 바꾼다", async () => {
