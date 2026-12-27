@@ -7,10 +7,10 @@ import { withProbe } from "../lib/distribution/multi-mac-policy.ts"
 import { withOutside } from "../lib/github/outside.ts"
 import { withRunAsync } from "../lib/proc.ts"
 import { issueAssessment } from "../lib/board/issues.ts"
-import { publish, due, refreshStore } from "../lib/board/refresh-state.ts"
+import { publish, due, questions, refreshStore } from "../lib/board/refresh-state.ts"
 import { parseState } from "../lib/board/refresh-state.schema.ts"
 import { Deferred, HOUR } from "../lib/github/refresh-budget.ts"
-import { checkTargets, refresh } from "./board-refresh.ts"
+import { askLines, checkTargets, refresh } from "./board-refresh.ts"
 
 const repo = "example/app"
 const target = (n: number) => ({ key: repo + "#" + n, repo, number: n })
@@ -532,7 +532,7 @@ for (const count of [16, 20, 25, 46]) {
   })
 }
 
-test("알린 이슈 후보는 근거 PR 을 읽지 못한 회차에 목록에서 빼고 다시 읽으면 되돌린다", async () => {
+test("알린 이슈 후보는 근거 PR 을 읽지 못한 회차에도 마지막 확인 시각과 함께 남고 질문에서는 빠진다", async () => {
   const file = setup([
     { id: "one", title: "일", pr: 1, status: "done", "feature-repo": tmp },
     { id: "x", title: "일", status: "doing", details: ["1. 남은 일"], issue: "https://github.com/example/app/issues/99" },
@@ -545,15 +545,21 @@ test("알린 이슈 후보는 근거 PR 을 읽지 못한 회차에 목록에서
   }
   const all: Answer = (numbers) => Object.fromEntries(numbers.map((n, i) => ["r" + i, n === 1 ? { value: merged } : { value: { ...issue().value, number: n } }]))
   const lost: Answer = (numbers, q) => Object.fromEntries(Object.entries(all(numbers, q)).map(([k, v], i) => [k, numbers[i] === 1 ? null : v]))
-  const listed: boolean[] = []
+  const listed: [boolean, boolean][] = []
+  const confirmed: number[] = []
   await rounds(file, 5000, [all, lost, all], () => {
-    listed.push(
-      refreshStore(file, tmp, tmp)
-        .read()
-        .candidates.some((c) => c.key === repo + "#99"),
-    )
+    const state = refreshStore(file, tmp, tmp).read()
+    const has = (rows: { key: string }[]) => rows.some((c) => c.key === repo + "#99")
+    listed.push([has(state.candidates), has(questions(state, Date.now()).ask)])
+    confirmed.push(state.candidates.find((c) => c.key === repo + "#99")!.at!)
   })
-  assert.deepEqual(listed, [true, false, true])
+  assert.deepEqual(listed, [
+    [true, true],
+    [true, false],
+    [true, true],
+  ])
+  assert.equal(confirmed[1], confirmed[0])
+  assert.ok(confirmed[2] > confirmed[0])
 })
 
 test("앞 회차부터 이어 읽은 브랜치는 이번 회차에 읽은 것으로 치지 않는다", async () => {
@@ -879,4 +885,165 @@ test("업무 하나가 없으면 그 업무만 실패로 남기고 회차 상한
     calls.slice(10, 12).map((c) => c.at(-1)),
     ["11", "12"],
   )
+})
+
+// 회차를 하나씩 부르고 시계는 시나리오가 직접 옮긴다. answer 가 null 이면 GitHub 를 부르면 안 되고, "429" 는 GitHub 의 거절이다
+type Round = (
+  answer: ((numbers: number[], query: string) => unknown) | null,
+  opts?: { ask?: boolean; timeLeft?: number; cli?: Parameters<typeof withRunAsync>[0] },
+) => Promise<{ result: Awaited<ReturnType<typeof refresh>>; asked: number[] }>
+
+async function session(file: string, scenario: (round: Round) => Promise<void>) {
+  mock.timers.enable({ apis: ["Date"], now: Date.now() })
+  try {
+    const done = await run([], {
+      env: { ORCH_MACHINE_DIR: tmp },
+      command: async () => {
+        await scenario(async (answer, { ask = false, timeLeft = 30000, cli = async () => assert.fail("업무 CLI 를 부르지 않는다") } = {}) => {
+          const asked: number[] = []
+          const refreshPage = (q: string | null) => {
+            const ok = (data: unknown) => ({ code: 0, stdout: JSON.stringify(data), stderr: "", timedOut: false })
+            if (!q) return ok({ resources: { graphql: { limit: 5000, remaining: 5000, reset: Date.now() / 1000 + 3600 } } })
+            assert.ok(answer, "GitHub 를 다시 부르지 않는다")
+            const numbers = [...q.matchAll(/number:(\d+)\)/g)].map((m) => Number(m[1]))
+            if (!q.includes("projectItems")) asked.push(...numbers)
+            const data = answer(numbers, q)
+            if (data === "429") return { code: 1, stdout: "", stderr: "HTTP 429", timedOut: false }
+            return ok({ data: { ...(data as object), rateLimit: { cost: 1 } } })
+          }
+          const result = await withRunAsync(cli, () =>
+            withProbe(
+              () => ({ status: 0, stdout: "https://github.com/example/app.git" }),
+              () => withOutside({ refreshPage }, () => refresh(tmp, file, false, false, Date.now() + timeLeft, ask)),
+            ),
+          )
+          // 열린 이슈는 요약 뒤에 상세를 읽어 같은 번호를 두 번 묻는다
+          return { result, asked: [...new Set(asked)] }
+        })
+        return 0
+      },
+    })
+    assert.equal(done.code, 0, done.stderr)
+  } finally {
+    mock.timers.reset()
+  }
+}
+
+// 이슈마다 완료 목록이 다 체크돼 있어 후보가 하나씩 나온다. lost 의 번호는 읽지 못한다
+const completed =
+  (lost: number[] = []) =>
+  (numbers: number[], q: string) =>
+    Object.fromEntries(numbers.map((n, i) => ["r" + i, lost.includes(n) ? null : q.includes("projectItems") ? card(n, "Todo") : { value: { ...issue().value, number: n } }]))
+
+const lines = (file: string) => askLines(refreshStore(file, tmp, tmp).read(), Date.now())
+const starts = (file: string) => lines(file).map((line) => line.split(" ").slice(0, 2).join(" "))
+
+test("q 는 결과가 없으면 읽고, 한 시간 안에는 다시 읽지 않고, 한 시간이 되면 다시 읽는다", async () => {
+  const file = setup([linked(101, "doing")])
+  await session(file, async (round) => {
+    assert.deepEqual((await round(completed(), { ask: true })).asked, [101])
+    assert.deepEqual(starts(file).slice(1), ["후보 " + repo + "#101"])
+    mock.timers.tick(HOUR - 1)
+    await round(null, { ask: true })
+    assert.deepEqual(starts(file).slice(1), ["후보 " + repo + "#101"])
+    mock.timers.tick(1)
+    assert.deepEqual((await round(completed(), { ask: true })).asked, [101])
+    assert.deepEqual(starts(file).slice(1), ["후보 " + repo + "#101"])
+  })
+})
+
+test("q 는 조회에 실패한 대상만 다시 읽고, 또 실패하면 이유와 마지막 상태를 보이며 질문에서 뺀다", async () => {
+  const file = setup([linked(101, "doing"), linked(102, "doing")])
+  await session(file, async (round) => {
+    await round(completed())
+    mock.timers.tick(HOUR)
+    await round(completed([102]))
+    mock.timers.tick(60000)
+    assert.deepEqual((await round(completed([102]), { ask: true })).asked, [102])
+    const out = lines(file)
+    assert.equal(out[0], "BOARD-ASK 물을 후보 1, 뺀 후보 1, 읽지 못한 대상 2")
+    assert.match(out[1], /^후보 example\/app#101 /)
+    assert.match(out[2], /^뺌 example\/app#102 .* · 마지막 확인 \d{4}\. /)
+    assert.match(
+      out.find((line) => line.startsWith("미확인 " + repo + "#102 "))!,
+      /대상 조회 실패 · 마지막 상태 OPEN \d{4}\. /,
+    )
+    // 연결이 끊긴 항목의 후보는 남기지 않는다
+    writeFileSync(file, JSON.stringify({ items: [linked(101, "doing")] }))
+    mock.timers.tick(HOUR)
+    await round(completed(), { ask: true })
+    assert.deepEqual(
+      refreshStore(file, tmp, tmp)
+        .read()
+        .candidates.map((c) => c.key),
+      [repo + "#101"],
+    )
+  })
+})
+
+test("q 는 미룬 대상을 다시 읽고, 이번에도 미뤄지면 질문에서 뺀다", async () => {
+  const file = setup([linked(101, "doing")])
+  await session(file, async (round) => {
+    await round(completed())
+    mock.timers.tick(HOUR)
+    // 판정에 남길 시간보다 짧으면 GitHub 조회를 시작하지 못한다
+    await round(null, { timeLeft: 4000 })
+    mock.timers.tick(60000)
+    await round(null, { ask: true, timeLeft: 4000 })
+    assert.deepEqual(starts(file).slice(1, 3), ["뺌 " + repo + "#101", "미확인 " + repo + "#101"])
+    mock.timers.tick(60000)
+    assert.deepEqual((await round(completed(), { ask: true })).asked, [101])
+    assert.deepEqual(starts(file).slice(1), ["후보 " + repo + "#101"])
+  })
+})
+
+test("q 는 한 시간 안에 읽은 업무는 다시 부르지 않고 실패한 업무만 다시 읽는다", async () => {
+  const file = setup([task(1, "done"), task(2, "done")])
+  dooray(file)
+  const calls: string[] = []
+  const cli = async (args: string[]) => {
+    calls.push(args.at(-1)!)
+    return args.at(-1) === "2" ? { code: 44, timedOut: false, stdout: "", stderr: "없다" } : { code: 0, timedOut: false, stdout: JSON.stringify({ workflowClass: "working" }), stderr: "" }
+  }
+  await session(file, async (round) => {
+    await round(null, { ask: true, cli })
+    mock.timers.tick(60000)
+    await round(null, { ask: true, cli })
+    assert.deepEqual(calls, ["1", "2", "2"])
+    assert.deepEqual(starts(file).slice(1), ["후보 task:dooray:1", "미확인 task:dooray:2"])
+  })
+})
+
+test("근거를 다시 읽지 못해 남긴 후보는 목록에만 두고 새로 알리지 않는다", () => {
+  const state = parseState()
+  const kept = { key: repo + "#1", reason: "완료 근거 확인 필요", revision: "v1" }
+  publish(state, [], "run_1", noop, () => assert.fail("알리지 않는다"), new Map(), [kept])
+  assert.deepEqual(state.candidates, [kept])
+  assert.deepEqual(state.delivery, {})
+})
+
+test("Project 조회를 GitHub 가 거절하면 Project 만의 실패로 넘기지 않고 회차를 멈춘다", async () => {
+  const file = setup([{ ...interim(1), issue: "https://github.com/example/app/issues/2" }])
+  await session(file, async (round) => {
+    const { result } = await round((numbers, q) => (q.includes("projectItems") ? "429" : Object.fromEntries(numbers.map((n, i) => ["r" + i, n === 1 ? pr(1) : plainIssue(n)]))))
+    assert.ok(result.error)
+    assert.doesNotMatch(result.state!.results[repo + "#2/project"].reason!, /Project 조회 실패/)
+    assert.deepEqual(interimDone(file), [false])
+  })
+})
+
+test("GitHub 가 거절한 회차에는 외부 업무도 읽지 않는다", async () => {
+  const file = setup([interim(1), task(2, "done")])
+  dooray(file)
+  let calls = 0
+  await session(file, async (round) => {
+    const { result } = await round(() => "429", {
+      cli: async () => {
+        calls++
+        return { code: 0, timedOut: false, stdout: JSON.stringify({ workflowClass: "working" }), stderr: "" }
+      },
+    })
+    assert.ok(result.error)
+  })
+  assert.equal(calls, 0)
 })
