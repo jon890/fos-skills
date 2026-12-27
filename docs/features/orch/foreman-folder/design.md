@@ -83,11 +83,12 @@
 | `launch-wait-row.ts` | `LaunchRequest.spec` | 예 | 아니오 | `deferLaunch` | `launchWaits` |
 | `cloud-sessions.schema.ts` | `CloudRecord.spec` | 예 | 아니오 | `newCloudRecord` | `cloudRecords` |
 | `cloud-active.schema.ts` | `CloudActive.root` | 예 | 아니오 | `noteActive` | `untrackedClouds` |
-| `approvals.schema.ts` | `Preview.path` | 예 | 아니오 | `keepPreview` | `cardRoot` |
+| `approvals.schema.ts` | `Preview.path` | 예 | 아니오 | `keepPreview`, `htmlPreview`, `saveCardPreview` | `cardRoot` |
 | `approvals.schema.ts` | `source.path` | 예 | 아니오 | `htmlPreview` | `intactSha` |
 | `step-ready.schema.ts`, `step-ready.ts` | `boards`. `boardKey` 는 파일이 있으면 `realpathSync`, 없으면 `resolve` | 예 | 예 | `withBoardNotices` | `withBoardNotices` |
 | `worker-spec-copy.ts` | `copyWorkerSpec` | 예 | 아니오 | `copyWorkerSpec` | `copyWorkerSpec` |
 | `launched-workers.schema.ts` | `spec` | 예 | 아니오 | `recordLaunch` | `readLaunch` |
+| `launched-workers.schema.ts` | `undelivered.spec` | 예 | 아니오 | `saveUndelivered` | `readLaunch` |
 
 `finish.board` 와 `cleanup.board` 는 상대 경로일 수도 있다. `boardPath` 가 `finish.board` 를 읽고, `cleanupSettings` 가 `cleanup.board` 를 읽어 `handoff-cleanup.ts` 의 `main` 이 `boardPath` 에 넘긴다.
 
@@ -95,7 +96,13 @@
 
 `noteActive` 는 `real(orchDir(repo))` 를 적는다. `ORCH_DIR` 이 있으면 그 값의 실제 경로다. 이미 적힌 줄은 끝 슬래시나 링크를 거친 경로일 수 있다. `untrackedClouds` 는 basename 이 폴더 이름인 줄만 작업 폴더로 본다.
 
-`config.json` 의 경로 키는 위 표의 `finish.board`, `cleanup.board`, `finish.specs_dir`, `cleanup.orch_dir`, `cleanup.previews` 다. `overlay.md` 는 절차 글이라 경로 키가 없다. `hooks` 절은 `timeouts` 만 있다. `hooks/` 는 이벤트 스크립트라 경로 키가 없다.
+`config.json` 에서 작업 폴더를 가리킬 수 있는 키는 위 표의 `finish.board`, `cleanup.board`, `finish.specs_dir`, `cleanup.orch_dir`, `cleanup.previews` 다.
+
+`finish.repo`, `cleanup.repo`, `knowledge.repo` 는 체크아웃이나 다른 저장소다. `finish.pid_file` 은 PID 파일이다. `cleanup.trash` 는 휴지통이다. 그 값은 작업 폴더 조각이 없어 행으로 두지 않았다.
+
+`overlay.md` 는 절차 글이라 경로 키가 없다. `hooks` 절은 `timeouts` 만 있다. `hooks/` 는 이벤트 스크립트라 경로 키가 없다.
+
+`htmlPreview` 는 HTML 경로를 `Preview.path` 에 넣는다. 지식 카드는 `saveCardPreview` 의 반환을 `preview.path` 에 넣는다. `resume-worker` 가 받은 지시서 경로를 `undelivered.spec` 에 넣고 `saveUndelivered` 가 저장한다. `resume-twins` 가 그 `spec` 을 읽는다.
 
 `launched-workers.schema.ts` 의 `worktree` 와 `remote-runs.schema.ts` 의 `worktree` 는 워크트리 경로다. 작업 폴더 조각이 없어 행으로 두지 않았다.
 

@@ -70,6 +70,14 @@ test("저장된 경로 표가 필수 필드와 함수를 그 파일에 적는다
   const preview = rowOf(rows, "Preview.path")
   assert.match(preview.파일, /approvals\.schema\.ts/)
   assert.match(preview["읽는 함수"], /cardRoot/)
+  assert.match(preview["쓰는 함수"], /keepPreview/)
+  assert.match(preview["쓰는 함수"], /htmlPreview/)
+  assert.match(preview["쓰는 함수"], /saveCardPreview/)
+
+  const pending = rowOf(rows, "undelivered.spec")
+  assert.match(pending.파일, /launched-workers\.schema\.ts/)
+  assert.match(pending["쓰는 함수"], /saveUndelivered/)
+  assert.match(pending["읽는 함수"], /readLaunch/)
 
   const ready = rowOf(rows, "boardKey")
   assert.match(ready.파일, /step-ready\.ts/)
@@ -85,4 +93,6 @@ test("ORCH_DIR 로 정한 위치와 링크는 옮기지 않는다는 문단이 �
   const text = readFileSync(design, "utf8")
   const kept = text.split(/\n\s*\n/).find((paragraph) => paragraph.includes("ORCH_DIR") && paragraph.includes("링크") && paragraph.includes("옮기지 않는다"))
   assert.ok(kept, "ORCH_DIR, 링크, 옮기지 않는다 가 한 문단에 없다")
+  const skipped = text.split(/\n\s*\n/).find((paragraph) => paragraph.includes("finish.repo") && paragraph.includes("행으로 두지 않았다"))
+  assert.ok(skipped, "작업 폴더 조각이 없는 경로 키를 행으로 두지 않았다는 문단이 없다")
 })
