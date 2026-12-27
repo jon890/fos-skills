@@ -82,14 +82,12 @@ export async function checkTargets(state: State, targets: Map<string, Target>, r
       completed.has(k) ? prior[k] : { ...prior[k], progress: prior[k]?.revision === revisionOf(k) ? prior[k].progress : undefined, revision: revisionOf(k), status: "deferred", reason: "조회 미완료" },
     ]),
   )
-  let details: Read[] = []
   try {
     while (state.pending.length) {
       const rows: Read[] = state.pending.slice(0, 30).map((key) => ({ target: targets.get(key)!, previous: state.results[key].progress }))
       const detail = !!rows[0].previous && rows[0].target.branch === undefined
-      const batch = details.length ? details : rows.filter((r) => (!!r.previous && r.target.branch === undefined) === detail)
-      const deep = details.length > 0 || detail
-      details = []
+      const batch = rows.filter((r) => (!!r.previous && r.target.branch === undefined) === detail)
+      const deep = detail
       const results = await readBatch(batch, deep, query)
       for (const [i, row] of batch.entries()) {
         const key = row.target.key
@@ -112,7 +110,8 @@ export async function checkTargets(state: State, targets: Map<string, Target>, r
           )
             next = last.last
           else {
-            details.push(row)
+            result.progress = next
+            result.reason = "상세 조회 대기"
             continue
           }
         }

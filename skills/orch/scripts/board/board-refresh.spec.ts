@@ -110,6 +110,38 @@ test("남은 페이지부터 복구하고 한도에 막힌 뒷번호는 새 대�
   assert.ok(Object.values(s.results).every((r) => r.status === "ok"))
 })
 
+test("매 회차 요청이 한 번만 허용돼도 요약 다음에는 상세 조회를 끝낸다", async () => {
+  const s = parseState()
+  let saved = ""
+  let calls = 0
+  await assert.rejects(
+    checkTargets(
+      s,
+      targets(1),
+      "rev",
+      [],
+      async () => {
+        if (++calls > 1) throw new Deferred("중단")
+        return { data: { r0: issue() } }
+      },
+      () => (saved = JSON.stringify(s)),
+    ),
+  )
+  const resumed = parseState(saved)
+  await checkTargets(
+    resumed,
+    targets(1),
+    "rev",
+    [],
+    async (q) => {
+      assert.match(q, /body/)
+      return { data: { r0: issue() } }
+    },
+    noop,
+  )
+  assert.deepEqual(resumed.pending, [])
+})
+
 test("연결이 바뀐 뒤 조회 실패가 나도 이전 상세 자료에 새 연결을 붙이지 않는다", async () => {
   const s = parseState()
   const read = async () => ({ data: { r0: issue() } })
