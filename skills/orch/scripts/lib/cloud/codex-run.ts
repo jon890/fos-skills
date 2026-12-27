@@ -39,7 +39,7 @@ function answer(text: unknown, job: Pick<CodexJob, "id" | "branch">) {
     const a: unknown = JSON.parse(String(text))
     if (isObject(a) && a.id === job.id && a.branch === job.branch) {
       if (a.result === "done" && typeof a.head === "string" && /^[0-9a-f]{40}$/.test(a.head)) return { result: "done" as const, head: a.head }
-      if (a.result === "decision" || a.result === "stopped") return { result: a.result as "decision" | "stopped" }
+      if (a.result === "decision" || a.result === "stopped") return { result: a.result, reason: a.reason } as const
     }
   } catch {
     /* 원문은 남기지 않는다 */
@@ -48,13 +48,14 @@ function answer(text: unknown, job: Pick<CodexJob, "id" | "branch">) {
 }
 
 // 한 실행의 한 턴만 인정한다. 연결이 끊긴 것만으로는 원격 종료를 알 수 없다.
-export async function consumeCodex(job: Pick<CodexJob, "repo" | "id" | "branch">, lines: AsyncIterable<string>, exit: Promise<number | null>) {
+export async function consumeCodex(job: Pick<CodexJob, "repo" | "id" | "branch"> & Partial<Pick<CodexJob, "env" | "home">>, lines: AsyncIterable<string>, exit: Promise<number | null>) {
   const { repo, id } = job
   let session = false,
     turn = false,
     completed = false,
     bad = false,
     sawOutput = false
+  let thread: string | undefined
   let last: unknown
   for await (const line of lines) {
     sawOutput = true
@@ -76,6 +77,7 @@ export async function consumeCodex(job: Pick<CodexJob, "repo" | "id" | "branch">
         continue
       }
       session = true
+      thread = event.thread_id
       const dir = codexDir(repo)
       writeFileSync(join(dir, encodeURIComponent(id) + ".json"), JSON.stringify({ thread: event.thread_id } satisfies CodexThread), { mode: 0o600, flag: "wx" })
       updateCloudRecord(repo, id, (row) => {
@@ -102,7 +104,10 @@ export async function consumeCodex(job: Pick<CodexJob, "repo" | "id" | "branch">
   updateCloudRecord(repo, id, (row) => {
     const progress = row.codex
     if (!progress || progress.finishedAt !== undefined) return
-    Object.assign(progress, value, { finishedAt: Date.now() })
+    progress.result = value.result
+    if (value.result === "done") progress.head = value.head
+    if ("reason" in value && saveResultReason(repo, id, value.reason, [job.env, job.home, thread])) progress.hasDiagnostic = true
+    progress.finishedAt = Date.now()
     if (progress.handoff) progress.late = true
   })
 }
@@ -119,13 +124,33 @@ const PRE_REQUEST_ERRORS = new Map([
   ["Error: Not inside a trusted directory and --skip-git-repo-check was not specified.", "Codex CLI가 실행 폴더를 신뢰하지 않았다"],
 ])
 
+const RESULT_REASON_LIMIT = 512
+
+function saveResultReason(repo: string, id: string, reason: unknown, privateValues: (string | undefined)[]): boolean {
+  if (typeof reason !== "string" || !reason.trim() || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(reason)) return false
+  let text = reason.trim()
+  for (const value of privateValues) {
+    if (value) text = text.replaceAll(value, "[가림]")
+  }
+  text = redactIdentifiers(text)
+  const dir = join(machineDir(), "cloud", "codex-result-reasons", basename(codexDir(repo)))
+  try {
+    mkdirSync(dir, { recursive: true, mode: 0o700 })
+    writeFileAtomic(join(dir, encodeURIComponent(id) + ".log"), text.slice(0, RESULT_REASON_LIMIT) + "\n", { mode: 0o600 })
+    return true
+  } catch {
+    return false
+  }
+}
+
+function redactIdentifiers(text: string): string {
+  return text.replace(/(\bthread[_ ]id["']?\s*[:=]\s*["']?)[\w-]+/gi, "$1[식별자]").replace(/\b(?:thread[_-][\w-]+|[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})\b/gi, "[식별자]")
+}
+
 function saveStartError(job: CodexJob, stderr: string) {
   const sessionDir = codexDir(job.repo)
   const dir = join(machineDir(), "cloud", "codex-start-errors")
-  const text = stderr
-    .replaceAll(job.env, "[환경 값]")
-    .replace(/(\bthread[_ ]id["']?\s*[:=]\s*["']?)[\w-]+/gi, "$1[식별자]")
-    .replace(/\b(?:thread[_-][\w-]+|[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})\b/gi, "[식별자]")
+  const text = redactIdentifiers(stderr.replaceAll(job.env, "[환경 값]"))
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 })
     writeFileAtomic(join(dir, basename(sessionDir) + ".log"), text, { mode: 0o600 })

@@ -1,9 +1,10 @@
-import { mkdirSync, statSync } from "node:fs"
-import { join } from "node:path"
+import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs"
+import { basename, join } from "node:path"
 import { codexDir, syncActive, mayHaveCodexJobs } from "./gate.ts"
 import assert from "node:assert/strict"
 import { test } from "../../../tests/helpers/lock-test.ts"
 import { cloudRow, cloudWorld } from "../../../tests/helpers/cloud-world.ts"
+import { machineDir } from "../machine/machine.ts"
 import { consumeCodex } from "./codex-run.ts"
 import { cloudLine, cloudRecords, editCloudRecords, counted } from "./records.ts"
 
@@ -43,6 +44,52 @@ for (const mode of ["완료", "연결 단절", "다른 작업", "두 턴", "답 
       })
       await syncActive(repo)
       assert.ok(!mayHaveCodexJobs(repo))
+    } finally {
+      world.close()
+    }
+  })
+}
+
+for (const [scenario, result, reason] of [
+  ["중단 사유를 가려서 저장", "stopped", "valid"],
+  ["결정이 필요한 이유를 가려서 저장", "decision", "valid"],
+  ["사유가 없어도 중단으로 판정", "stopped", undefined],
+  ["문자열이 아닌 사유가 와도 결정 필요로 판정", "decision", 42],
+  ["여러 줄의 사유가 와도 중단으로 판정", "stopped", "첫 줄\n둘째 줄"],
+] as const) {
+  test("Codex 답에서 " + scenario + "한다", async () => {
+    const world = cloudWorld()
+    try {
+      const { repo } = world
+      const id = "sample"
+      const branch = "feat/sample"
+      const env = "fixture-environment"
+      const thread = "opaqueThreadValue"
+      const uuid = crypto.randomUUID()
+      const raw = reason === "valid" ? `가져오기 오류 ${env} ${thread} ${uuid} ${"가".repeat(600)}` : reason
+      editCloudRecords(repo, (rows) => rows.push(cloudRow(id, repo, { branch, provider: "codex", base: "main", state: "running", codex: { slug: "octo/app", start: "a".repeat(40) } })))
+      const dir = codexDir(repo)
+      mkdirSync(dir, { recursive: true, mode: 0o700 })
+      async function* lines() {
+        yield JSON.stringify({ type: "thread.started", thread_id: thread })
+        yield JSON.stringify({ type: "turn.started" })
+        yield JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: JSON.stringify({ id, branch, result, reason: raw }) } })
+        yield JSON.stringify({ type: "turn.completed" })
+      }
+      await consumeCodex({ id, branch, repo, env }, lines(), Promise.resolve(0))
+      const [row] = cloudRecords(repo)
+      assert.equal(row.codex?.result, result)
+      const file = join(machineDir(), "cloud", "codex-result-reasons", basename(dir), id + ".log")
+      const valid = reason === "valid"
+      assert.equal(existsSync(file), valid)
+      assert.equal(cloudLine(row).includes("맥에 진단 파일 있음"), valid)
+      assert.doesNotMatch(cloudLine(row) + JSON.stringify(row), /가져오기 오류|fixture-environment|opaqueThreadValue/)
+      if (valid) {
+        const saved = readFileSync(file, "utf8")
+        assert.match(saved, /^가져오기 오류 \[가림\] \[가림\] \[식별자\]/)
+        assert.equal(saved.trimEnd().length, 512)
+        assert.equal(statSync(file).mode & 0o777, 0o600)
+      }
     } finally {
       world.close()
     }
