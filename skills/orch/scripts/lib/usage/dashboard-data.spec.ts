@@ -1,6 +1,6 @@
 // 로컬 대시보드 탭 JSON(model-measurement 스펙 REQ8, REQ9). 가짜 기록을 넣은 임시 저장소 둘과 기록 없는 저장소 하나로 본다.
 import assert from "node:assert/strict"
-import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs"
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach } from "node:test"
@@ -899,6 +899,54 @@ test("코디네이터 몫은 고른 기간의 턴만 더하고 단가를 모르�
   assert.deepEqual(part("last-week"), { turns: 1, tokens: M(4_000_000), cost: { value: 20, missing_turns: 0 } })
 })
 
+test("권한이 없는 세션 파일 하나가 있어도 다른 저장소 값은 나오고 코디네이터 비율에 빠진 수로 보인다", () => {
+  const c = onlyAlpha(paid(1, weekStart(NOW) + HOUR, 5))
+  process.env.ORCH_DASHBOARD_REPOS = [a, b].join("\n")
+  const day = join(dir, "home", ".codex", "sessions", "2026", "12", "10")
+  mkdirSync(day, { recursive: true })
+  const blocked = join(day, "rollout-blocked.jsonl")
+  writeFileSync(blocked, "{}\n")
+  chmodSync(blocked, 0)
+  try {
+    const groups = () => tasksJson(snapshot(c), c, "all", "this-week")
+    const shown = groups()
+    assert.ok(shown.find((group) => group.repo === b)!.done.length)
+    assert.equal(shown.find((group) => group.repo === a)!.coordinator.turns, 1)
+    assert.equal(diagnosisJson(snapshot(c), c, a, "this-week").coordinator[0].share.missing, 1)
+    rmSync(join(dir, "home", ".claude"), { recursive: true, force: true })
+    const again = tasksJson(snapshot(ctx()), ctx(), a, "this-week")[0]
+    assert.equal(again.coordinator.status, "토큰 기록 없음")
+    assert.equal(again.done.length, 1)
+  } finally {
+    chmodSync(blocked, 0o644)
+  }
+})
+
+test("Codex 누적값의 일부만 줄면 코디네이터 비용은 마지막 누적값으로 계산한다", () => {
+  const c = onlyAlpha()
+  rmSync(join(dir, "home", ".claude"), { recursive: true, force: true })
+  c.prices = new Map([["gpt-6.2-sol", { input: 5, output: 0 }]])
+  const day = join(dir, "home", ".codex", "sessions", "2026", "12", "10")
+  mkdirSync(day, { recursive: true })
+  const at = (min: number) => new Date(Date.parse("2026-12-10T00:00:00Z") + min * 60_000).toISOString()
+  const count = (min: number, input: number, output: number) =>
+    JSON.stringify({ type: "event_msg", timestamp: at(min), payload: { type: "token_count", info: { total_token_usage: { input_tokens: input, cached_input_tokens: 0, output_tokens: output } } } })
+  writeFileSync(
+    join(day, "rollout-a.jsonl"),
+    [
+      JSON.stringify({ type: "session_meta", timestamp: at(0), payload: { cwd: a } }),
+      JSON.stringify({ type: "turn_context", payload: { model: "gpt-6.2-sol" } }),
+      JSON.stringify({ type: "response_item", payload: { type: "function_call", arguments: JSON.stringify({ cmd: "orca orchestration check" }) } }),
+      count(1, 1000, 100),
+      count(2, 500, 120),
+      count(3, 1100, 130),
+    ].join("\n") + "\n",
+  )
+  const part = tasksJson(snapshot(c), c, a, "this-week")[0].coordinator
+  assert.equal(part.tokens.input, 1100)
+  assert.equal(part.cost.value, (1100 * 5) / 1_000_000)
+})
+
 test("코디네이터가 그 기간에 쉬었으면 단가 없음이 아니라 0 이고 비율은 모름이다", () => {
   const c = onlyAlpha()
   claudeSession(a, "s", [{ at: weekStart(NOW) - HOUR, input: 1_000_000 }], "orca orchestration check")
@@ -991,6 +1039,18 @@ test("실행이 하나도 적히지 않은 PR 줄은 화면에서 손상으로 �
     write(a, "routing-log.jsonl", [{ ...paid(2, at, 5), dispatches }])
     assert.throws(() => recommendationSnapshot(c), /종료 PR 기록 형식 오류/)
   }
+})
+
+test("메인이 넘겨받아 dispatch 가 바뀌어도 같은 워크트리와 브랜치의 진행 중 작업은 보인다", () => {
+  const kept = live("live1", NOW - HOUR, "claude")
+  write(b, "launch-history.jsonl", [kept, live("other-branch", NOW - 2 * HOUR, "claude", { branch: "feat/other" })])
+  rmSync(join(state(b), "launched-workers", "live1.json"))
+  launched({ ...kept, dispatch: "taken" })
+  const running = snapshot(ctx()).readActiveRecords()
+  assert.deepEqual(
+    running.map((row) => [row.active.launch.dispatch, row.record.dispatches.map((item) => item.dispatch)]),
+    [["taken", ["live1"]]],
+  )
 })
 
 test("진행 중 작업에는 같은 워크트리에서 그 브랜치로 띄운 아직 기록되지 않은 실행만 넣는다", () => {
@@ -1200,6 +1260,23 @@ test("한도로 멈춘 뒤 다른 모델이 이어받은 PR 만 멈출 때까지
     ],
   )
   assert.deepEqual([got.extra_total, got.unknown], [15, 1])
+})
+
+test("한도 멈춤이 이어 띄운 dispatch 에 적혀 있어도 원래 작업의 더 든 비용에 넣는다", () => {
+  const at = weekStart(NOW) + 10 * HOUR
+  const stopped = record("test/alpha", 1, iso(at), {}, [run("d1", at - 2 * HOUR, opus, M(1_000_000), { opened_pr: true }), run("next", at - HOUR, sol, M(1_000_000))].reverse())
+  const c = onlyAlpha(stopped)
+  const handoff = () => diagnosisJson(snapshot(c), c, a, "this-week").patterns.find((p) => p.id === "limit-handoff")!
+  write(a, "limit-stops.jsonl", [{ at: iso(at), dispatch: "d1-again", provider: "claude" }])
+  assert.deepEqual(handoff().tasks, [])
+  write(a, "dispatch-links.jsonl", [
+    { at: iso(at - HOUR), before: "d1", after: "d1-resumed" },
+    { at: iso(at), before: "d1-resumed", after: "d1-again" },
+  ])
+  assert.deepEqual(
+    handoff().tasks.map((task) => [task.pr, task.extra]),
+    [[1, 5]],
+  )
 })
 
 test("로컬 테스트 시간은 같은 브랜치에서 첫 실행부터 끝까지 돌린 것만 더한다", () => {
