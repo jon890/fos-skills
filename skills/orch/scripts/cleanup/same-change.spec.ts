@@ -110,11 +110,12 @@ describe("자동 정리의 같은 변경 판정", () => {
   }
 })
 
-test("시계가 뒤로 가 지울 예정 시각이 미래가 되면 유예를 다시 센다", () => {
+describe("지울 예정 시각의 유예 재계산", () => {
   const now = Date.parse("2026-01-01T00:00:00Z")
+  const at = new Date(now).toISOString()
   const first = new Date(now - GRACE_MS).toISOString()
-  const future = new Date(now + 1000).toISOString()
-  const target: Judged = {
+  const future = new Date(now + 2 * GRACE_MS).toISOString()
+  const branch: Judged = {
     key: "branch:work",
     branch: "work",
     path: null,
@@ -127,11 +128,49 @@ test("시계가 뒤로 가 지울 예정 시각이 미래가 되면 유예를 �
     verdict: { kind: "delete", unknown: false, reasons: [] },
     fingerprint: "same",
   }
-  const { key, verdict, ...info } = target
-  const before = { ...info, verdict: verdict.kind, reasons: [], first_seen: first, auto_since: first, would_delete_at: future }
-  const next = updateEntries({ [key]: before }, [target], now).entries[key]
-  assert.equal(next.would_delete_at, undefined)
-  assert.equal(next.first_seen, new Date(now).toISOString())
-  assert.equal(deletable(before, next, now), false)
-  assert.equal(updateEntries({ [key]: next }, [target], now + GRACE_MS - 1).entries[key].would_delete_at, undefined)
+
+  for (const [description, plan] of [
+    ["시계가 뒤로 가 지울 예정 시각이 미래가 되면", future],
+    ["지울 예정 시각을 읽을 수 없으면", "시각 아님"],
+  ]) {
+    test(`${description} 브랜치의 유예를 다시 센다`, () => {
+      const { key, verdict, ...info } = branch
+      const before = { ...info, verdict: verdict.kind, reasons: [], first_seen: first, auto_since: first, would_delete_at: plan }
+      const next = updateEntries({ [key]: before }, [branch], now).entries[key]
+      assert.equal(next.would_delete_at, undefined)
+      assert.equal(next.first_seen, at)
+      assert.equal(deletable(before, next, now), false)
+      assert.equal(updateEntries({ [key]: next }, [branch], now + GRACE_MS - 1).entries[key].would_delete_at, undefined)
+    })
+  }
+
+  test("시계가 뒤로 가면 임시 워크트리의 유예 시작과 루프 재개 시각을 바로잡는다", () => {
+    const path = "/tmp/work"
+    const tempInfo = { run: null, reason: null, left: [], rest: 0, why: null }
+    const target: Judged = { ...branch, branch: "", path, key: path, temp: { ...tempInfo, finished: false, busy: false, cut: [] } }
+    const before = {
+      branch: "",
+      path,
+      verdict: branch.verdict.kind,
+      reasons: [],
+      fingerprint: branch.fingerprint,
+      auto_since: first,
+      checked_at: future,
+      resumed_at: future,
+      would_delete_at: future,
+      temp: { ...tempInfo, unowned_since: first, used_at: first },
+    }
+    const kept: Judged = { ...target, verdict: { kind: "keep", unknown: true, reasons: ["주인을 확인하지 못했다"] } }
+    const next = updateEntries({ [path]: before }, [kept], now).entries[path]
+    assert.equal(next.temp?.unowned_since, first)
+    assert.equal(next.temp?.used_at, at)
+    assert.equal(next.auto_since, at)
+    assert.equal(next.would_delete_at, undefined)
+    assert.equal(next.resumed_at, undefined)
+    assert.ok(!("first_seen" in next))
+    const due = now + GRACE_MS
+    const checked = updateEntries({ [path]: next }, [target], due - 1).entries[path]
+    assert.equal(checked.would_delete_at, undefined)
+    assert.equal(updateEntries({ [path]: checked }, [target], due).entries[path].would_delete_at, new Date(due).toISOString())
+  })
 })
