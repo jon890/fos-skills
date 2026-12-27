@@ -204,14 +204,17 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
     }
     noteBase(row, pr)
     noteDraft(row, pr)
-    const entry = state.ci?.[String(pr.number)]
-    if (!entry || entry.head !== pr.head) return
     const stale = state.ciStale.has(pr.number)
+    const saved = row.ci?.head === pr.head ? row.ci : null
+    // 담당 저장소는 규칙을 읽지 못한 틱에 앞 판정을 넘기지 않는다. 같은 커밋에서 확인한 실패만 기록에서 읽는다
+    const entry = state.ci?.[String(pr.number)] ?? (stale && saved?.state === "failed" ? { head: pr.head, state: saved.state } : undefined)
+    if (!entry || entry.head !== pr.head) return
     if (entry.state === "passed" && !stale) solved(repo, row, "ci")
     if (row.notified.ci && entry.state !== "failed") return
-    const checks = entry.state === "failed" ? ciState(pr.rollup, state.ciNames?.get(pr.number) ?? [], pr.head, ctx.allowNoChecks).checks.filter(failedCheck) : []
-    const ci: CloudCi = { state: entry.state, checks: checks.map((check) => check.name) }
-    if (JSON.stringify(ci) !== JSON.stringify(row.ci)) updateCloudRecord(repo, row.id, (own) => void (own.ci = ci))
+    const checks = entry.state === "failed" && !stale ? ciState(pr.rollup, state.ciNames?.get(pr.number) ?? [], pr.head, ctx.allowNoChecks).checks.filter(failedCheck) : []
+    const ci: CloudCi = stale ? { state: entry.state, checks: saved?.state === entry.state ? saved.checks : [] } : { state: entry.state, checks: checks.map((check) => check.name), head: pr.head }
+    // 옮겨 쓴 실패에 이번 틱의 체크를 섞지 않는다. 옛 기록에 같은 상태가 있으면 그 체크 목록도 보존한다
+    if ((!stale || (!saved && row.ci?.state !== ci.state)) && JSON.stringify(ci) !== JSON.stringify(row.ci)) updateCloudRecord(repo, row.id, (own) => void (own.ci = ci))
     const mode = pr.draft ? "draft" : "open"
     const tellFailure = (relayed: Relayed, detail = "") => {
       if (ciNotice(row, pr.number, pr.url, ci, mode, firstText(relayed) + detail) && relayed.state === "sent" && relayed.problem.outcome === "failed") setProblem(repo, row, "ci", { reported: true })
@@ -226,7 +229,7 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
         else
           tellFailure(
             { state: "skipped", why: "필수 체크 규칙이나 PR 담당 범위를 읽지 못해 새 CI 판정을 확인하지 못했다" },
-            `${detail} 규칙을 다시 읽으면 세션에 보낼 수 있다. 이 PR 을 이어받으려면 먼저 세션을 멈춘다.`,
+            `${detail} 새 판정을 내리면 세션에 보낼 수 있다. 맥에서 이어받으려면 세션을 멈추고 \`orch worker cloud-done --id ${row.id}\` 로 추적을 끝낸 뒤 시작한다.`,
           )
         return
       }
