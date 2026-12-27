@@ -37,6 +37,8 @@
 // 결정 수락 답은 --reply-to 스레드에만 보내며 이미 답이 있으면 다시 보내지 않는다.
 // 보내기 전에 화면을 읽어 사용 한도 화면(limitedScreen)이나 선택 창(core/screen.ts 의 choicePrompt)이면 보내지 않고 6 이다. 보낸 글자가
 // 선택으로 먹힐 수 있다. 활성 dispatch 와 끝난 dispatch 의 --spec 에 적용한다. 구조화 worker 와 화면을 읽지 못한 worker 에는 그대로 보낸다.
+// Codex worker 는 주간 사용량이 머신 설정의 상한(limits.codex_weekly)에 이르렀으면 dispatch 상태와 관계없이 같은 6 으로 거절한다(capBlock).
+// Orca 는 끝난 worker 에게 보낸 답으로도 세션을 깨운다. 함수로 부른 거절은 takeCapRefusals 로 모아, 루프가 할 일이 남은 worker 를 다른 제공자로 바꾼다(loop/steps/codex-cap.ts).
 // 부르는 쪽은 6 을 보내지 못한 것으로 본다. 상주 루프의 CI 실패, 머지, 충돌 알림은 다음 틱에, 머지 마무리는 정한 시간 안에 다시 보낸다.
 // 머지 큐의 보류 이유는 다시 보내지 않고 QUEUE-DROPPED 로 코디네이터에게 대신 전하라고 알린다(queue/steps/finish.ts 의 tellHeld).
 // 갔는지 모르는 것(lib/pr/conflicts.ts 의 lostReason)은 예외다. 시간 초과, 4, Orca 가 받았지만 메시지 id 나 응답을 읽지 못한 5 다. 이미 갔을 수 있어 worker 화면을 확인한 뒤 필요할 때만 전하라고 알린다.
@@ -48,7 +50,7 @@
 // 다른 orch 스크립트는 프로세스를 띄우지 않고 sendToWorker 를 부른다(아래 「함수로 부르기」). CLI 입구(orch worker send)는 그대로다.
 // 짧은 출력은 REPLIED, SENT, DELIVERED, FOLLOW-UP <앞 dispatch> <새 dispatch> <새 Task>,
 // RESUMED, RESTARTED, ENDED, NOTE, FAIL 이다. RESUMED 는 살아 있는 터미널에 이어 띄울 때만 낸다. 복구 자식에는 짧은 출력 신호를 넘긴다.
-// 종료 코드: 0 전달됨, 1 띄우기나 보내기 준비의 실패, 클라우드에서 도는 지시서의 거절(기록을 읽지 못한 때도 같다), 2 사용법/지시서 오류, 3 끝나서 보낼 수 없음, 4 클라우드 세션이나 worker 에 갔는지 모름(자동으로 다시 보내지 않는다), 5 Orca/영수증 오류나 이어 띄우는 중이거나 다른 dispatch 가 이어받았거나 다른 worker 의 질문이라 보내지 않음, 6 한도 화면이나 선택 창이라 보내지 않음.
+// 종료 코드: 0 전달됨, 1 띄우기나 보내기 준비의 실패, 클라우드에서 도는 지시서의 거절(기록을 읽지 못한 때도 같다), 2 사용법/지시서 오류, 3 끝나서 보낼 수 없음, 4 클라우드 세션이나 worker 에 갔는지 모름(자동으로 다시 보내지 않는다), 5 Orca/영수증 오류나 이어 띄우는 중이거나 다른 dispatch 가 이어받았거나 다른 worker 의 질문이라 보내지 않음, 6 한도 화면이나 선택 창, Codex 주간 상한이라 보내지 않음.
 
 import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
 import { orchContext } from "../lib/bundle.ts"
@@ -91,6 +93,7 @@ import { coveredClouds } from "../lib/cloud/gate.ts"
 import { cloudRecords, type CloudRecord } from "../lib/cloud/records.ts"
 import { sendOrder } from "../lib/cloud/resend.ts"
 import { launchHistory, recordHistory } from "../lib/launch/launch-history.ts"
+import { codexCapBlock } from "../lib/accounts/codex-cap.ts"
 import { artifactBoardId, registerBoard, specItemId } from "../lib/board/board.ts"
 import { launchBoardNotice } from "../lib/board/board-window.ts"
 import { dispatchLinks, recordDispatchLink } from "../lib/board/dispatch-links.ts"
@@ -183,8 +186,19 @@ const SHORT_RULES: Rule[] = [
 //     launch-worker 는 그대로 자식으로 띄우고 출력을 모은다.
 //     124 이고 글을 넣는 명령이나 launch-worker 를 부르기 전에 시한이 끝난 것이 확실하면 unsent 를 붙인다. 이때만 다시 보내도 글이 두 번 가지 않는다.
 // maybeSent 는 갔거나 갔을 수 있는 글과 다시 띄우기의 수다. 부르기 직전에 세고 확실히 거절되면 뺀다
-type Call = { capture: boolean; short: boolean; cwd: string; stdout: string; stderr: string; crossRun: boolean; noted: boolean; maybeSent: number }
+type Call = { capture: boolean; short: boolean; settled: boolean; cwd: string; stdout: string; stderr: string; crossRun: boolean; noted: boolean; maybeSent: number }
 const calls = new AsyncLocalStorage<Call>()
+
+// 함수로 부른 보내기 가운데 Codex 주간 상한 때문에 거절한 dispatch. 할 일이 남지 않은 알림(settled)은 넣지 않는다
+const capRefusals = new Set<string>()
+
+export const noteCapRefusal = (dispatch: string): void => void capRefusals.add(dispatch)
+
+export function takeCapRefusals(): string[] {
+  const taken = [...capRefusals]
+  capRefusals.clear()
+  return taken
+}
 
 function current(): Call {
   const call = calls.getStore()
@@ -532,6 +546,21 @@ function screenBlock(dispatch: string, described: Described, spec: string | unde
   }
   const prompt = choicePrompt(lines)
   return prompt && `${dispatch} 가 선택 창(${prompt})에서 기다려 보내지 않았다. orca terminal read --terminal ${handle} --screen 으로 확인하고 창을 닫은 뒤 다시 보낸다`
+}
+
+// Codex worker 이고 주간 사용량이 설정 상한에 이르렀으면 이유와 다음에 할 일, 보내도 되면 null 이다(머리 주석의 6)
+function capBlock(dispatch: string, described: Described): string | null {
+  // 워크트리가 이 컴퓨터에 없으면 이 컴퓨터의 계정으로 도는 worker 가 아니다
+  if (described.worktree && !existsSync(described.worktree)) return null
+  const agent = String(described.settings.agent ?? "") || (readLaunch(mainCheckout(recordPlace(described.worktree)), dispatch)?.agent ?? "")
+  const capped = agent === "codex" ? codexCapBlock() : null
+  if (!capped) return null
+  const release = `할 일이 끝난 worker 면 답하지 않고 orca orchestration worker-release --dispatch ${dispatch} 로 닫는다`
+  const worktree = described.worktree ? shQuote(described.worktree) : "<워크트리>"
+  const go = ACTIVE.has(String(described.status))
+    ? `이어 갈 일이면 전할 말을 지시서의 재개 절에 적고 orch worker relaunch --dispatch ${dispatch} --working-ack 'Codex 주간 상한' 으로 다른 제공자에 넘긴다`
+    : `이어 갈 일이면 닫은 뒤 orch worker launch --spec <지시서> --worktree ${worktree} 로 새로 띄운다. 다른 제공자로 뜬다`
+  return `${dispatch} 는 Codex worker 이고 ${capped}. 깨우지 않으려고 보내지 않았다. ${release}. ${go}`
 }
 
 // 제목은 `answer: ` 와 본문 첫 줄이다. worker-ask 는 제목이 아니라 본문을 답으로 읽는다
@@ -1009,7 +1038,7 @@ function parse(argv: string[]): Args | "help" | null {
 // 호출 문맥 밖에서 부르면 CLI 처럼 출력을 그대로 낸다
 export async function main(argv: string[]): Promise<number> {
   if (calls.getStore()) return send(argv)
-  const cli: Call = { capture: false, short: short(), cwd: process.cwd(), stdout: "", stderr: "", crossRun: false, noted: false, maybeSent: 0 }
+  const cli: Call = { capture: false, short: short(), settled: false, cwd: process.cwd(), stdout: "", stderr: "", crossRun: false, noted: false, maybeSent: 0 }
   return calls.run(cli, () => send(argv))
 }
 
@@ -1130,7 +1159,10 @@ async function send(argv: string[]): Promise<number> {
     const own = coordinatorRun()
     const crossRun = (current().crossRun = !!run && !!own && own !== run)
     if (crossRun) out(`note: ${a.dispatch} 는 다른 Run ${run} 의 worker 다(이 코디네이터는 ${own}). 그 Run 으로 보내고 --from 은 붙이지 않는다`)
-    const blocked = ACTIVE.has(String(status)) || a.spec ? screenBlock(a.dispatch, described, a.spec) : null
+    const capped = capBlock(a.dispatch, described)
+    // 결정을 받았다는 답은 고칠 일이 아니다. 실제 답은 코디네이터가 따로 보낸다
+    if (capped && !decisionAck && current().capture && !current().settled) capRefusals.add(a.dispatch)
+    const blocked = capped ?? (ACTIVE.has(String(status)) || a.spec ? screenBlock(a.dispatch, described, a.spec) : null)
     if (blocked) {
       out(`send-to-worker: ${blocked}`)
       return 6
@@ -1441,7 +1473,8 @@ async function holdWaits(repo: string, spec: string, run: string): Promise<void>
   }
 }
 
-export type SendOptions = { cwd?: string; timeoutMs: number; short?: boolean }
+// settled 는 worker 가 더 고칠 것이 없는 알림(머지됨)이라는 뜻이다. Codex 주간 상한으로 거절돼도 그 worker 를 다른 제공자로 바꾸지 않는다
+export type SendOptions = { cwd?: string; timeoutMs: number; short?: boolean; settled?: boolean }
 
 // 예전 자식은 cwd 에서 돌아 --spec 과 --body-file 의 상대 경로를 그 폴더에서 읽었다. 함수로 부를 때는 그 폴더 기준의 절대 경로로 바꾼다
 function atCwd(args: string[], cwd: string): string[] {
@@ -1458,7 +1491,17 @@ export type SentResult = RunResult & { unsent?: true }
 
 export async function sendToWorker(args: string[], options: SendOptions): Promise<SentResult> {
   captureStreams()
-  const call: Call = { capture: true, short: options.short === true, cwd: options.cwd ?? process.cwd(), stdout: "", stderr: "", crossRun: false, noted: false, maybeSent: 0 }
+  const call: Call = {
+    capture: true,
+    short: options.short === true,
+    settled: options.settled === true,
+    cwd: options.cwd ?? process.cwd(),
+    stdout: "",
+    stderr: "",
+    crossRun: false,
+    noted: false,
+    maybeSent: 0,
+  }
   const deadline = performance.now() + options.timeoutMs
   // 메인 가드의 우회 영수증은 자식 프로세스의 환경에만 남던 값이다. 부른 프로세스에 남기지 않는다
   const receipt = process.env[RECEIPT_ENV]
@@ -1481,7 +1524,7 @@ export async function sendToWorker(args: string[], options: SendOptions): Promis
 
 // CLI 입구(orch worker send). 출력을 모으지 않고 이 프로세스의 stdout, stderr 에 낸다. 테스트는 이 함수를 부른다
 export async function cliMain(argv: string[]): Promise<number> {
-  const cli: Call = { capture: false, short: short(), cwd: process.cwd(), stdout: "", stderr: "", crossRun: false, noted: false, maybeSent: 0 }
+  const cli: Call = { capture: false, short: short(), settled: false, cwd: process.cwd(), stdout: "", stderr: "", crossRun: false, noted: false, maybeSent: 0 }
   try {
     return await calls.run(cli, () => main(argv))
   } catch (e) {

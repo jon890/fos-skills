@@ -23,6 +23,7 @@ import { accountSwitches } from "../lib/usage/account-switches.ts"
 import { LAUNCHER_MARK } from "../lib/commands.ts"
 import { type Locker, withLocker } from "../lib/flock.ts"
 import type { RunOptions, RunResult, Runner } from "../lib/proc.ts"
+import { codexWeekly } from "../../tests/fixtures/codex-cap.ts"
 import { workerPathWithOrch } from "../../tests/fixtures/worker-orch.ts"
 import { main as orch } from "../../bin/orch.ts"
 import { throughEntry } from "../../tests/helpers/entry-start.ts"
@@ -433,6 +434,18 @@ test("Codex 모델이 선택 목록에 없으면 기존 dispatch 와 터미널�
   assert.equal(r.status, 4, r.stdout + r.stderr)
   assert.match(r.stdout, /MODEL-UNAVAILABLE gpt-6-luna medium/)
   assert.deepEqual(writes(), [])
+})
+
+test("Codex 주간 상한에 이르렀으면 Codex 세션을 이어 띄우지 않고 relaunch 를 안내하며, Claude 세션은 그대로 잇는다", async () => {
+  codexTarget()
+  codexWeekly({ ORCH_MACHINE_DIR: join(root, "machine"), ORCH_MACHINE_CONFIG: join(root, "machine.json") })
+  const r = await run()
+  assert.notEqual(r.status, 0)
+  assert.match(r.stdout + r.stderr, /설정 상한 70% 에 이르렀다[^]*orch worker relaunch --dispatch ctx_old/)
+  assert.deepEqual(writes(), [])
+  setState(() => {})
+  const claude = await run()
+  assert.equal(claude.status, 0, claude.stdout + claude.stderr)
 })
 
 test("Codex effort 가 목록에 없으면 재개 전에 거부한다", async () => {
