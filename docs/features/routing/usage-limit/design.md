@@ -39,7 +39,7 @@
 | [model-limits.ts](../../../../skills/orch/scripts/core/model-limits.ts) | 한도 창과 시각을 받아 제공자 한도의 소진과 설정 상한 도달을 판정한다. 파일이나 명령을 읽지 않는다([ADR-028](../../../adr/028-orch-core-layer.md)) |
 | [launch-limits.ts](../../../../skills/orch/scripts/lib/accounts/launch-limits.ts)와 같은 폴더의 제공자별 판독기 | Orca 가 고른 계정을 알아내 그 한도를 읽는다. 파일을 쓰지 않는다 |
 | [codex-cap.ts](../../../../skills/orch/scripts/lib/accounts/codex-cap.ts) | 컴퓨터에서 함께 쓰는 Codex 주간 사용량을 읽어 두고, 지금 Codex 를 써도 되는지 답한다. 비교는 model-limits.ts 에 맡긴다 |
-| [루프의 codex-cap.ts](../../../../skills/orch/scripts/loop/steps/codex-cap.ts) | 상한을 알리고, 도는 worker 와 할 일이 생긴 worker 를 다른 제공자로 바꾼다 |
+| [루프의 codex-cap.ts](../../../../skills/orch/scripts/loop/steps/codex-cap.ts) | 상한을 알리고, 도는 worker 를 다른 제공자로 바꾼다. 할 일을 보내다 거절된 worker 는 [codex-cap-refused.ts](../../../../skills/orch/scripts/loop/steps/codex-cap-refused.ts) 가 같은 방법으로 바꾼다 |
 | [block-codex-exec.ts](../../../../skills/orch/hooks/block-codex-exec.ts) | worker 셸의 `codex` 호출을 막는다 |
 | [stalls.ts](../../../../skills/orch/scripts/loop/steps/stalls.ts), [worker-limited.ts](../../../../skills/orch/scripts/lib/worker/worker-limited.ts) | 실행 중 한도를 감지하고 확인 알림의 시각을 둔다 |
 | [relaunch-worker.ts](../../../../skills/orch/scripts/worker/relaunch-worker.ts) | 다른 조합으로 같은 Task 를 다시 띄운다 |
@@ -186,7 +186,7 @@ Claude 와 Codex 가 같은 코드를 쓴다. 환경을 읽는 `ps -E` 는 macOS
 상한에 이른 worker 바꾸기:
 
 - relaunch 가 띄우기 전 검사에서 거절하면 옛 worker 가 그대로 남아 Codex 를 계속 쓴다. 그래서 루프가 `worker-stop` 으로 멈춘다. 정리가 워크트리를 가져가지 않게 보존 표시를 먼저 쓴다.
-- 옛 worker 를 정리한 뒤 실패하거나 멈추지 못하면 `CODEX-CAP-FAIL` 을 dispatch 마다 한 번 보내고 다음 틱에 다시 한다.
+- 옛 worker 를 정리한 뒤 실패하거나 멈추지 못하면 `CODEX-CAP-FAIL` 을 dispatch 마다 한 번 보내고 다음 틱에 다시 한다. 옛 dispatch 가 이미 끝났어도 보존 표시가 있는 동안 같은 relaunch 를 다시 부른다.
 - 루프가 보내지 못한 CI 실패와 충돌 알림은 각 단계가 다음 틱에 새 worker 에게 보낸다.
 
 이어 띄우기:

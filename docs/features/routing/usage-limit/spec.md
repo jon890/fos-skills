@@ -56,7 +56,7 @@ Claude, Codex, Grok 구독에는 주간, 5시간처럼 기간마다 쓸 수 있�
 | REQ10 | 멈춘 worker 에 맞는 명령을 알린다 | `orch worker adopt` 가 한도에 걸린 worker 에는 relaunch, 재부팅으로 끊긴 worker 에는 resume 이나 새로 띄우는 명령을 낸다 |
 | REQ11 | Codex 주간 사용량에 머신별 상한을 둔다 | `limits.codex_weekly` 에 0 이상 100 이하의 수를 적을 수 있다. 새로 띄우거나 relaunch 할 때 아직 초기화되지 않은 주간 사용량이 상한 이상이면 한도 표의 다음 후보를 고른다. 설정이 없으면 제공자의 소진을 기준으로 고른다 |
 | REQ12 | 상한에 이르면 도는 Codex worker 를 다른 제공자로 바꾼다 | 일하는 중인 Codex worker 를 루프가 relaunch 로 바꾼다. 커밋과 커밋 안 된 변경이 남는다. 대신 띄울 제공자가 없으면 worker 를 멈춰 두고 이유와 다음 명령을 알린다 |
-| REQ13 | 상한에 이르면 쉬는 Codex worker 를 깨우지 않는다 | `orch worker send` 가 Codex worker 에게 보내지 않고 종료 코드 6 과 다음에 할 일을 낸다. 루프가 CI 실패나 충돌처럼 고칠 일을 보내다 거절되면 그 worker 를 다른 제공자로 바꾼다 |
+| REQ13 | 상한에 이르면 쉬는 Codex worker 를 깨우지 않는다 | `orch worker send` 가 Codex worker 에게 보내지 않고 다음에 할 일을 낸다. 루프가 CI 실패나 충돌처럼 고칠 일을 보내다 거절되면 그 worker 를 다른 제공자로 바꾼다 |
 | REQ14 | 상한에 이르면 worker 가 셸에서 Codex 를 부르지 못한다 | worker 터미널의 `codex exec`, `codex review` 를 훅이 거절한다. 사용자나 메인의 터미널과 모델을 부르지 않는 `codex login` 은 통과한다 |
 | REQ15 | 상한에 가까워진 것과 이른 것을 알린다 | 상한보다 10%p 아래에 오면 `CODEX-CAP-NEAR`, 이르면 `CODEX-CAP-REACHED` 를 컴퓨터에서 한 번씩 보낸다. 사용량을 읽지 못하면 `CODEX-CAP-UNKNOWN` 을 한 번 보내고 도는 worker 를 건드리지 않는다 |
 
@@ -73,6 +73,8 @@ REQ12 부터 REQ15 는 `limits.codex_weekly` 를 정한 컴퓨터에서만 동�
 REQ12 는 이 저장소의 루프가 맡은 worker 를 본다. 할 일을 마치고 쉬는 worker, 일시 중지한 worker, 사용자가 맡은 터미널, 이미 한도 화면에 멈춘 worker 는 그대로 둔다. 새 worker 는 앞 대화를 모르고 워크트리와 지시서만 이어받는다.
 
 사용량은 9분에 한 번 새로 읽는다. 그래서 상한을 넘은 뒤 바꾸기까지 그만큼 더 쓸 수 있다. 명령을 실행하는 동안에는 모델을 부르지 않아 사용량이 늘지 않으므로, 도는 명령은 끊지 않고 끝나기를 기다린다.
+
+REQ13 에서 끝난 worker 에게 `--spec` 으로 후속 지시서를 보내면 옛 터미널을 닫고 같은 워크트리에 다른 제공자로 새로 띄운다. 루프가 끝난 worker 의 PR 충돌을 맡길 때도 같다.
 
 REQ13 의 거절은 `orch worker resume`, 메인이 바뀔 때 worker 를 새 Run 으로 옮기는 일, 열린 Codex 터미널에 새 일을 맡기는 띄우기에도 똑같이 적용한다.
 
