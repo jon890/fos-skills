@@ -1940,6 +1940,26 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
     assert.equal(starting(c.calls(), "sweep ").length, CLEANUP_TRIES)
   })
 
+  test("PR 번호로 보드를 찾았고 정리 단계에서 Git 조회가 복구되면 마무리를 이어 간다", async (t) => {
+    const c = setup(t)
+    c.git("worktree", "remove", "--force", c.wt)
+    c.git("branch", "-D", "feat/x")
+    const file = join(c.tmp, "board.json")
+    const handoff = join(c.repo, ".orch", "from-workers", "pr-77")
+    writeFileSync(file, JSON.stringify({ items: [{ id: "a", status: "doing", pr: 77, details: ["1. PR #77"] }] }))
+    mkdirSync(handoff, { recursive: true })
+    const real = c.memory.run.bind(c.memory)
+    let reads = 0
+    c.memory.run = (args, call) => {
+      if (args.join(" ") === "worktree list --porcelain" && ++reads <= CLEANUP_TRIES) return { code: 128, stdout: "", stderr: "fatal: 조회 실패", timedOut: false }
+      return real(args, call)
+    }
+    const r = await c.finish([...COMPLETE, "--board", file])
+    assert.equal(lastLine(r), "FINISH-DONE", both(r))
+    assert.equal(JSON.parse(readFileSync(file, "utf8")).items[0].status, "done")
+    assert.equal(existsSync(handoff), false)
+  })
+
   test("정리가 일시적인 까닭으로 이 PR 의 워크트리를 남겼으면 다시 정리한다", async (t) => {
     const c = setup(t)
     const r = await c.finish(COMPLETE, { FAKE_SWEEP_REMOVES: "2", FAKE_SWEEP_SAY: "남김 <WT>: 터미널 목록 조회 실패" })

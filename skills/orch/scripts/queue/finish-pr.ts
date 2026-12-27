@@ -1090,6 +1090,7 @@ async function finish(args: Args, repo: string): Promise<number> {
   if (managed && (!url || !merge)) return fail("요청에 기록할 PR 주소나 머지 커밋을 읽지 못했다")
   const evidence = request && url && merge ? { url, merge_commit: merge } : null
   if (request && evidence) recordRequestPr(request, { ...evidence, deployment: args.deployWorkflow ? "unknown" : "not_required", deploy_commit: null })
+  if (worktree === undefined) log(`notify: ${branch} 의 워크트리를 조회하지 못해 worker 에게 머지를 알리지 못했다`)
   const ended = worktree ? await tellMerged(args, worktree, merge) : null
   await recordRouting(repo, Number(args.pr), "merged")
   // 옛 실행 기록은 워크트리 경로로 기능 지시서를 찾으므로 워크트리가 있을 때 판정한다
@@ -1100,7 +1101,8 @@ async function finish(args: Args, repo: string): Promise<number> {
   // 기능 PR 도 같다. 끊긴 worker 의 워크트리면 cleanup-sweep 이 남기고, 여기서는 「정리 남음」 만 알린다(사용자 결정 2026-11-20)
   const cleanup: Cleanup = merged.fork ? { clean: true, kept: null } : await cleanupWorker(args, repo, branch)
   const workerClean = cleanup.clean
-  const lookupFailed = worktree === undefined || cleanup.lookupFailed === true
+  // 정리 전에 워크트리를 못 읽었어도 보드 항목을 식별했고 정리까지 확인했다면 이어 갈 수 있다
+  const lookupFailed = cleanup.lookupFailed === true || (worktree === undefined && (!workerClean || item === null))
   if (!workerClean && !lookupFailed) {
     log(
       cleanup.kept === "session"
