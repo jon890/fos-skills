@@ -13,6 +13,7 @@ import { after, before, describe, test } from "node:test"
 import { evalNodeBin } from "../../../modules/testkit/inproc-bin.ts"
 import { withProbe } from "../scripts/lib/distribution/multi-mac-policy.ts"
 import { withGitHub } from "../scripts/lib/github/port.ts"
+import { codexWeekly } from "../tests/fixtures/codex-cap.ts"
 import { fakeBin, type FakeBin } from "../tests/fixtures/fake-bin.ts"
 import { memoryOf } from "../tests/fixtures/github-spec.ts"
 import { makeFixture, probeOf, type Fixture } from "../tests/fixtures/multi-mac.ts"
@@ -34,6 +35,7 @@ import { main as unqueuedHeavy } from "./block-unqueued-heavy.ts"
 import { main as workerDone } from "./block-worker-done.ts"
 import { main as workerTerminalSend } from "./block-worker-terminal-send.ts"
 import { main as worktreePath } from "./block-worktree-path.ts"
+import { main as codexExec } from "./block-codex-exec.ts"
 import { main as zshFlags } from "./block-zsh-flags.ts"
 import { BASH_RULES, matchingRules, type BashRule } from "./lib/bash-rules.ts"
 import { main as requireSpecLine } from "./require-spec-line.ts"
@@ -63,6 +65,7 @@ const MAINS: Record<string, (readInput: () => string) => number | Promise<number
   "block-zsh-flags.ts": zshFlags,
   "block-tool-results.ts": toolResults,
   "block-gh-poll.ts": ghPoll,
+  "block-codex-exec.ts": codexExec,
 }
 
 // 규칙마다 걸리는 명령과, 비슷하지만 걸리지 않는 명령
@@ -167,10 +170,16 @@ const CASES: Record<string, { deny: string[]; pass: string[] }> = {
     ],
     pass: ["while true; do gh pr view 27; sleep 120; done", "until [ -f done ]; do sleep 5; done; gh pr view 27", "gh pr checks 27 --watch --interval 120", "echo 'gh run watch 5'"],
   },
+  // 상한에 이른 사용량은 아래 before 가 놓는다
+  "block-codex-exec.ts": {
+    deny: ["codex exec 'diff 를 리뷰해라'", "cd /x && codex review --base main", "bash -c 'codex exec hi'"],
+    pass: ["codex login status", "codex --version", "echo codex exec", "rg 'codex exec' docs"],
+  },
 }
 
 let fx: Fixture
 let orca: FakeBin
+let machine: { ORCH_MACHINE_DIR: string; ORCH_MACHINE_CONFIG: string }
 before(() => {
   fx = makeFixture()
   mkdirSync(join(fx.repo, ".git"))
@@ -184,6 +193,8 @@ before(() => {
   const launch = { dispatch: DISPATCH, task: "task_test", terminal: HANDLE, branch: "fix/worker", spec, worktree: fx.repo }
   writeFileSync(join(launches, `${DISPATCH}.json`), JSON.stringify(launch))
   const listed = { ok: true, result: { workers: [{ agentTerminalHandle: HANDLE, dispatchId: DISPATCH, runId: "run" }], page: {}, scope: { source: "all" } } }
+  machine = { ORCH_MACHINE_DIR: join(fx.root, "machine"), ORCH_MACHINE_CONFIG: join(fx.root, "machine.json") }
+  codexWeekly(machine)
   orca = fakeBin(fx.root, "fake-orca", [{ args: ["worker-list"], stdout: JSON.stringify(listed) }])
 })
 after(() => rmSync(fx.root, { recursive: true, force: true }))
@@ -195,7 +206,7 @@ const callRule: RunRule = async (file, input) => {
   const memory = memoryOf({ state: { prs: { 42: { state: "OPEN", headRefName: "fix/worker", isCrossRepository: false } } } })
   const done = await inProcess(() => withProbe(probeOf(fx), () => withGitHub(memory, () => MAINS[file](() => input))), {
     cwd: fx.repo,
-    env: { ...fx.env, ORCH_DIR: join(fx.repo, ".orch"), ORCA: orca.path, ORCA_TERMINAL_HANDLE: HANDLE },
+    env: { ...fx.env, ...machine, ORCH_DIR: join(fx.repo, ".orch"), ORCA: orca.path, ORCA_TERMINAL_HANDLE: HANDLE },
     runner: (argv, opts, refuse) => (argv[0] === orca.path ? evalNodeBin(argv, { cwd: opts.cwd, env: opts.env, input: opts.input }) : repoRunner(argv, opts, refuse)),
   })
   return { code: done.code, stdout: done.stdout, stderr: done.stderr }
@@ -340,6 +351,7 @@ const LONG: Record<string, Long[]> = {
   "require-spec-line.ts": of("1", ")", "(("),
   "block-review-cap-comment.ts": of("1", ";", "a;", "cd a;"),
   "block-worktree-path.ts": of("x=$x$x;", "for i in 1; do ", "cd a;", "cd $x;", "cd -;"),
+  "block-codex-exec.ts": [...NESTED, ...of("{ ", "env ")],
   "block-direct-merge.ts": [...of("1", ")", "((", "( ", "cd a;"), { each: (i) => `cd d${i};`, count: 40 }],
   "block-unqueued-heavy.ts": [...NESTED, ...of("{ ", ["${x:-", "}"], "env --watch ")],
   // 백틱이 섞이면 바깥에서 읽은 명령 치환을 `sh -c` 의 글에서 다시 읽는다. 답을 기억하지 않으면 겹마다 두 배가 된다
