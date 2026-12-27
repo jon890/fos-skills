@@ -107,6 +107,31 @@ function endState(repo: string, n: number, what: string): { state: string } | { 
   return state === "MERGED" || state === "CLOSED" ? { state } : { why: `${what} #${n} 의 상태를 알 수 없다 (${state})` }
 }
 
+// 지금 HEAD 가 든 PR. 원격에 없는 병합이면 합친 양쪽이 든 PR 이다. 합쳐 보기만 한 병합은 어느 PR 에도 없고 원격에 없는 커밋으로도 세지 않는다
+function pullsAtHead(repo: string, tip: string): ReturnType<typeof pullsHolding> {
+  const listed = git(repo, ["rev-list", "--topo-order", "--reverse", "--parents", tip, "--not", `--glob=${REMOTE_HEADS}*`])
+  if (listed.code !== 0) return { why: `HEAD 의 이력을 읽지 못했다: ${oneLine(listed.stderr, 200)}` }
+  const local = new Map(
+    listed.stdout
+      .split("\n")
+      .map((row) => row.split(" "))
+      .map(([sha, ...parents]) => [sha, parents] as const),
+  )
+  const numbers = new Set<number>()
+  const seen = new Set<string>()
+  for (const queue = [tip]; queue.length;) {
+    const sha = queue.pop()!
+    if (seen.has(sha)) continue
+    seen.add(sha)
+    const holding = pullsHolding(repo, sha)
+    if ("why" in holding) return holding
+    for (const n of holding.numbers) numbers.add(n)
+    const parents = local.get(sha) ?? []
+    if (!holding.numbers.length && parents.length > 1) queue.push(...parents)
+  }
+  return { numbers: [...numbers] }
+}
+
 // 하나라도 열려 있거나 상태를 모르면 끝난 것이 아니다.
 // 지금 HEAD 가 든 PR 은 막는 근거로만 쓴다. 다른 PR 의 커밋으로 옮겨 일하고 있을 수 있어서다. 끝났어도 연결된 PR 로 세지 않는다
 function linkedPr(repo: string, base: string, path: string, target: Seen, workerHere: boolean): Linked {
@@ -119,7 +144,7 @@ function linkedPr(repo: string, base: string, path: string, target: Seen, worker
     if ("why" in end) return { kind: "blocked", why: end.why }
     states.push(`#${n} ${end.state}`)
   }
-  const here = pullsHolding(repo, target.tip)
+  const here = pullsAtHead(repo, target.tip)
   if ("why" in here) return { kind: "blocked", why: `지금 HEAD 가 든 PR 을 확인하지 못했다 (${here.why})` }
   for (const n of here.numbers.filter((other) => !numbers.includes(other))) {
     const end = endState(repo, n, "지금 HEAD 가 든 PR")

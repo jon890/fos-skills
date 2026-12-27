@@ -374,6 +374,32 @@ describe("REQ14: 연결된 PR", () => {
     })
   }
 
+  for (const [what, onto, other] of [
+    ["열린 PR 에 main 을", "refs/pull/9/head", "main"],
+    ["main 에 열린 PR 을", "main", "refs/pull/9/head"],
+  ] as const) {
+    test(`${what} 합쳐 본 워크트리도 건드리지 않는다. 병합 위에 다시 병합해도 같다`, async () => {
+      const path = made("temp-a")
+      const nine = pushed("nine")
+      const at = { "refs/pull/9/head": nine, main: pushed("main") }
+      git("-C", `${fx.repo}-origin.git`, "update-ref", "refs/pull/9/head", nine)
+      // push 하지 않은 병합은 GitHub 가 422 로 답해 PR 이 없는 것이다
+      fx.prViews["9"] = { state: "OPEN" }
+      git("-C", path, "checkout", "-q", "--detach", at[onto])
+      git("-C", path, "merge", "-q", "--no-ff", "-m", "합친다", at[other])
+      const merges = [git("-C", path, "rev-parse", "HEAD")]
+      const third = pushed("third")
+      git("-C", path, "merge", "-q", "--no-ff", "-m", "합친다", third)
+      merges.push(git("-C", path, "rev-parse", "HEAD"))
+      fx.ghFailOn = []
+      answerPulls(nine, [9])
+      for (const sha of [at.main, third, ...merges]) answerPulls(sha, [])
+      has((await preview()).groups["건드리지 않음"], `${path}: 지금 HEAD 가 든 PR #9 이 열려 있다`)
+      fx.prViews["9"] = { state: "MERGED" }
+      has((await preview()).groups["함께 버릴 수 있음"], `${path} (`)
+    })
+  }
+
   test("지금 HEAD 가 든 PR 이 끝난 것은 연결된 PR 로 세지 않고, 지우기 직전에 다시 열렸으면 남긴다", async () => {
     const plain = pulled("temp-b", { 8: false })
     const path = pulled("temp-a", { 8: true })
