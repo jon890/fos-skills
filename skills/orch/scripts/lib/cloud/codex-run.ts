@@ -108,14 +108,18 @@ export async function consumeCodex(job: Pick<CodexJob, "repo" | "id" | "branch">
 }
 
 export function codexArgs(job: CodexJob) {
-  return ["exec", "--cloud", "--env", job.env, "--json", ...(job.model ? ["--model", job.model] : []), ...(job.effort ? ["--effort", job.effort] : []), job.prompt]
+  const effort = job.effort && job.effort !== "기본" ? ["--effort", job.effort] : []
+  return ["exec", "--cloud", "--env", job.env, "--json", ...(job.model ? ["--model", job.model] : []), ...effort, job.prompt]
 }
 
 const STDERR_LIMIT = 4096
-const CONFIG_REJECTED = "Error: --cloud cannot enforce the local config override model_reasoning_effort"
+const PRE_REQUEST_ERRORS = new Map([
+  ["Error: --cloud cannot enforce the local config override model_reasoning_effort", "Codex CLI가 로컬 추론 강도 설정을 거절했다"],
+  ["Error: Unsupported --effort level for --cloud. Try low, medium, or high.", "클라우드에서 지원하지 않는 추론 강도다"],
+  ["Error: Not inside a trusted directory and --skip-git-repo-check was not specified.", "Codex CLI가 실행 폴더를 신뢰하지 않았다"],
+])
 
 function saveStartError(job: CodexJob, stderr: string) {
-  if (!stderr) return
   const sessionDir = codexDir(job.repo)
   const dir = join(machineDir(), "cloud", "codex-start-errors")
   const text = stderr
@@ -137,10 +141,13 @@ function startCodex(job: CodexJob) {
 type CodexProcess = Pick<ReturnType<typeof startCodex>, "pid" | "stdout" | "stderr"> & EventEmitter
 
 export async function executeCodex(job: CodexJob, start: (job: CodexJob) => CodexProcess = startCodex) {
-  const failed = () =>
+  const failed = () => {
+    const reason = "Codex 실행 파일을 시작하지 못했다"
+    saveStartError(job, reason + "\n")
     updateCloudRecord(job.repo, job.id, (row) => {
-      if (row.state === "running" || row.state === "starting") failCloud(row, "Codex 실행 파일을 시작하지 못했다", Date.now())
+      if (row.state === "running" || row.state === "starting") failCloud(row, reason, Date.now())
     })
+  }
   let child: CodexProcess
   try {
     child = start(job)
@@ -163,16 +170,15 @@ export async function executeCodex(job: CodexJob, start: (job: CodexJob) => Code
   const truncated = stderr.length > STDERR_LIMIT
   // 잘린 줄에는 환경 값이나 식별자의 일부가 남을 수 있다
   const output = truncated ? stderr.slice(0, stderr.lastIndexOf("\n") + 1) : stderr
-  saveStartError(job, output)
+  saveStartError(job, output || "오류 출력을 확인하지 못했다\n")
   // CLI가 요청 전에 거절했다고 확인한 문구만 재실행 근거로 쓴다
-  const rejected = stopped.code === 1 && !stopped.sawOutput && !truncated && output.trim() === CONFIG_REJECTED
+  const rejected = stopped.code === 1 && !stopped.sawOutput && !truncated ? PRE_REQUEST_ERRORS.get(output.trim()) : undefined
   updateCloudRecord(job.repo, job.id, (row) => {
     const c = row.codex
     if (row.state !== "running" || !c || c.sessionAt !== undefined || c.handoff) return
-    if (rejected) failCloud(row, "Codex CLI가 실행 설정을 거절했다", Date.now())
+    if (rejected) failCloud(row, rejected, Date.now())
     else {
       c.handoff = output.startsWith("Error: thread/start failed: gRPC failed; request outcome may be unknown:") ? "서버가 시작 요청을 받았는지 확인하지 못했다" : "시작 여부를 확인하지 못했다"
-      c.remote = "미확인"
       row.note = c.handoff
     }
   })

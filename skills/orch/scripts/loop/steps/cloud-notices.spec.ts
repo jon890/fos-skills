@@ -2,7 +2,7 @@
 import assert from "node:assert/strict"
 import { EventEmitter } from "node:events"
 import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
-import { basename, join } from "node:path"
+import { basename, dirname, join } from "node:path"
 import { PassThrough } from "node:stream"
 import { afterEach, beforeEach, mock } from "node:test"
 import { cloudRow, cloudSpec, cloudWorld, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
@@ -3856,21 +3856,33 @@ test("Codex 인계와 늦은 결과는 한 번씩만 알리고 같은 브랜치�
   assert.equal(resent.length, 0)
 })
 
-for (const [scenario, stderr, expected] of [
-  ["로컬 설정을 거절하면 맥 대기열로 한 번만 돌리고 알린다", "Error: --cloud cannot enforce the local config override model_reasoning_effort", "CLOUD-START-FAILED"],
-  ["요청 결과를 모르는 gRPC 오류는 중복으로 띄울 수 없게 두고 한 번만 알린다", "Error: thread/start failed: gRPC failed; request outcome may be unknown: RpcStatus { code: 3, .. }", "CLOUD-HANDOFF"],
-  ["원인을 모르는 오류도 시작 여부를 확인할 때까지 중복으로 띄울 수 없게 두고 한 번만 알린다", "Error: unexpected failure", "CLOUD-HANDOFF"],
+for (const [scenario, stderr, expected, pushedBranch] of [
+  ["로컬 설정을 거절하면 맥 대기열로 한 번만 돌리고 알린다", "Error: --cloud cannot enforce the local config override model_reasoning_effort", "CLOUD-START-FAILED", false],
+  ["지원하지 않는 추론 강도를 요청 전에 거절하면 맥 대기열로 한 번만 돌리고 알린다", "Error: Unsupported --effort level for --cloud. Try low, medium, or high.", "CLOUD-START-FAILED", false],
+  ["실행 폴더를 신뢰하지 않아 요청 전에 거절하면 맥 대기열로 한 번만 돌리고 알린다", "Error: Not inside a trusted directory and --skip-git-repo-check was not specified.", "CLOUD-START-FAILED", false],
+  [
+    "요청 결과를 모르는 gRPC 오류는 중복 실행을 막고 이미 올라온 브랜치를 한 번 알린다",
+    "Error: thread/start failed: gRPC failed; request outcome may be unknown: RpcStatus { code: 3, .. }",
+    "CLOUD-HANDOFF",
+    true,
+  ],
+  ["원인을 모르는 오류도 시작 여부를 확인할 때까지 중복으로 띄울 수 없게 두고 한 번만 알린다", "Error: unexpected failure", "CLOUD-HANDOFF", false],
+  ["오류를 출력하기 전에 종료하면 진단 파일을 덮어쓰고 중복 실행 없이 인계한다", "", "CLOUD-HANDOFF", false],
 ] as const) {
   test("Codex가 " + scenario, async () => {
     const { repo, root, now } = world
     seed({ provider: "codex", base: "main", url: null, notified: {}, codex: { slug: "octo/app", start: HEADS[0] } })
+    if (pushedBranch) world.remoteBranches = [record().branch]
+    const diagnostic = join(machineDir(), "cloud", "codex-start-errors", basename(codexDir(repo)) + ".log")
+    mkdirSync(dirname(diagnostic), { recursive: true, mode: 0o700 })
+    writeFileSync(diagnostic, "이전 작업의 오류\n", { mode: 0o600 })
     const env = "test-environment"
     const thread = "thread_fixture"
-    const detail = expected === "CLOUD-HANDOFF" ? `env=${env} thread_id=${thread}\n` : ""
+    const detail = stderr && expected === "CLOUD-HANDOFF" ? `env=${env} thread_id=${thread}\n` : ""
     const child = Object.assign(new EventEmitter(), { pid: 1, stdout: new PassThrough(), stderr: new PassThrough() })
     const running = executeCodex({ id: "a", branch: record().branch, repo, slug: "octo/app", env, home: root, prompt: "테스트", model: "", effort: null }, () => child)
     child.stdout.end()
-    child.stderr.end(`${stderr}\n${detail}`)
+    child.stderr.end(stderr ? `${stderr}\n${detail}` : "")
     child.emit("close", 1)
     await running
     await run()
@@ -3881,9 +3893,8 @@ for (const [scenario, stderr, expected] of [
     }
     assert.deepEqual(kinds(), [expected])
     assert.doesNotMatch(sent[0].body + cloudLine(record()) + JSON.stringify(record()), /test-environment|thread_fixture|Error:/)
-    const diagnostic = join(machineDir(), "cloud", "codex-start-errors", basename(codexDir(repo)) + ".log")
     const saved = readFileSync(diagnostic, "utf8")
-    assert.ok(saved.startsWith(stderr + "\n"))
+    assert.ok(saved.startsWith((stderr || "오류 출력을 확인하지 못했다") + "\n"))
     assert.doesNotMatch(saved, /test-environment|thread_fixture/)
     assert.equal(statSync(diagnostic).mode & 0o777, 0o600)
     if (expected === "CLOUD-START-FAILED") {
@@ -3897,6 +3908,9 @@ for (const [scenario, stderr, expected] of [
       assert.equal(wait.cloud, undefined)
       assert.equal(wait.cloudReturned, record().failure)
     } else {
+      const branchStatus = pushedBranch ? "있음" : "없음"
+      assert.ok(sent[0].body.includes("원격 브랜치 " + branchStatus))
+      assert.equal(record().codex!.remote, branchStatus)
       assert.equal(record().state, "running")
       assert.equal(counted(record()), true)
       assert.match(sessionRefusal(repo, record().spec) ?? "", /클라우드에서 도는 중/)
