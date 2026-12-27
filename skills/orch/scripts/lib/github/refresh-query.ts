@@ -32,13 +32,17 @@ type Node = {
 type Connection<T> = { nodes: T[]; pageInfo: { hasNextPage: boolean; endCursor: string | null }; totalCount: number }
 export type Target = { key: string; repo: string; number?: number; branch?: string }
 export type Read = { target: Target; previous?: Snapshot }
+// 요약을 읽은 번호는 본문과 연결까지 읽는다. 브랜치는 요약과 상세가 같다
+export const isDetail = ({ target, previous }: Read) => !!previous && target.branch === undefined
 const pageInfo = "totalCount pageInfo{hasNextPage endCursor}"
 const prFields = "number state headRefName"
 const bodyFields = "body lastEditedAt"
 const timeline = "itemTypes:[CROSS_REFERENCED_EVENT,REOPENED_EVENT]"
 const quote = JSON.stringify
 
-function field({ target: t, previous }: Read, detail: boolean) {
+function field(row: Read) {
+  const { target: t, previous } = row
+  const detail = isDetail(row)
   const [owner, name] = t.repo.split("/")
   const after = previous?.cursor ? ",after:" + quote(previous.cursor) : ""
   const events = detail
@@ -65,7 +69,9 @@ function explicit(pr: Node, repo: string) {
   return completesIssue(pr.body, repo) ?? undefined
 }
 
-function parse(value: unknown, { target: t, previous }: Read, detail: boolean): Snapshot {
+function parse(value: unknown, row: Read): Snapshot {
+  const { target: t, previous } = row
+  const detail = isDetail(row)
   if (t.branch !== undefined) {
     const page = value as Connection<Pr>
     const cursor = next(page)
@@ -96,14 +102,14 @@ function parse(value: unknown, { target: t, previous }: Read, detail: boolean): 
   return { kind: "issue", state: n.state, stamp, edited: n.lastEditedAt, checklist: completedChecklist(n.body), evidence: [...evidence], cursor, reopened }
 }
 
-export async function readBatch(rows: Read[], detail: boolean, query: (text: string, shape: string, connections: number) => Promise<Page>) {
-  const fields = rows.map((row, i) => "r" + i + ":" + field(row, detail))
-  const page = await query("query{rateLimit{cost limit remaining resetAt} " + fields.join(" ") + "}", detail ? "detail" : "metadata", rows.length)
+export async function readBatch(rows: Read[], query: (text: string, shape: string, connections: number) => Promise<Page>) {
+  const fields = rows.map((row, i) => "r" + i + ":" + field(row))
+  const page = await query("query{rateLimit{cost limit remaining resetAt} " + fields.join(" ") + "}", rows.some(isDetail) ? "detail" : "metadata", rows.length)
   return rows.map((row, i) => {
     const key = "r" + i
     if (page.errors?.some((e) => !e.path?.length || e.path[0] === key)) return null
     try {
-      return parse((page.data?.[key] as { value?: unknown })?.value, row, detail)
+      return parse((page.data?.[key] as { value?: unknown })?.value, row)
     } catch {
       return null
     }

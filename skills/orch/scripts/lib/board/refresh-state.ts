@@ -60,11 +60,22 @@ export function recipient(repo: string, key: string): Peer | undefined {
   return config.value.peers.find((p) => p.id === latest.peer.id)
 }
 
+const receiver = (c: Finding, run: string | null) => (c.peer ? "peer:" + c.peer : run)
+const deliveryKey = (to: string, c: Finding) => hash([to, c.key, c.revision])
+
+// 더 알릴 것이 없는 후보다. 받을 쪽이 없으면 이미 적어 둔 후보인지만 본다
+export function settled(state: State, c: Finding, run: string | null) {
+  const to = receiver(c, run)
+  if (!to) return state.candidates.some((old) => old.key === c.key && old.revision === c.revision)
+  const sent = state.delivery[deliveryKey(to, c)]
+  return !!sent && sent.status !== "failed"
+}
+
 export function publish(state: State, candidates: Finding[], run: string | null, save: () => void, send = deliverNotice, peers = new Map<string, Peer>()) {
   state.candidates = candidates
   const groups = new Map<string, Finding[]>()
   for (const c of candidates) {
-    const to = c.peer ? "peer:" + c.peer : run
+    const to = receiver(c, run)
     if (to) groups.set(to, [...(groups.get(to) ?? []), c])
   }
   if (!groups.size) {
@@ -72,7 +83,7 @@ export function publish(state: State, candidates: Finding[], run: string | null,
     return
   }
   for (const [to, rows] of groups) {
-    const fresh = new Map(rows.map((c) => [hash([to, c.key, c.revision]), c]))
+    const fresh = new Map(rows.map((c) => [deliveryKey(to, c), c]))
     for (const key of fresh.keys()) {
       const old = state.delivery[key]
       if (old && old.status !== "failed") fresh.delete(key)

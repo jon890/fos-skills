@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { test } from "node:test"
+import { mock, test } from "node:test"
 import { gitRepo, run, tmp } from "../../tests/helpers/board-sync-world.ts"
 import { withProbe } from "../lib/distribution/multi-mac-policy.ts"
 import { withOutside } from "../lib/github/outside.ts"
@@ -375,6 +375,106 @@ for (const scenario of ["조회 거절", "조회 중 항목 변경", "연결 이
     assert.deepEqual(state.candidates, [])
   })
 }
+
+type Answer = (numbers: number[], query: string) => unknown
+
+// 회차마다 한 시간씩 시계를 옮긴다. limit 의 1% 가 한 회차에 쓸 수 있는 점수다
+async function rounds(file: string, limit: number, answers: Answer[], check: (round: number, result: Awaited<ReturnType<typeof refresh>>, asked: number[][]) => void) {
+  mock.timers.enable({ apis: ["Date"], now: Date.now() })
+  try {
+    const result = await run([], {
+      env: { ORCH_MACHINE_DIR: tmp },
+      command: async () => {
+        for (const [i, answer] of answers.entries()) {
+          const asked: number[][] = []
+          const refreshPage = (q: string | null) => {
+            if (!q) return { code: 0, stdout: JSON.stringify({ resources: { graphql: { limit, remaining: limit, reset: Date.now() / 1000 + 3600 } } }), stderr: "", timedOut: false }
+            const numbers = [...q.matchAll(/number:(\d+)\)/g)].map((m) => Number(m[1]))
+            asked.push(numbers)
+            const data = answer(numbers, q)
+            if (!data) return { code: 1, stdout: "", stderr: "HTTP 502", timedOut: false }
+            return { code: 0, stdout: JSON.stringify({ data: { ...data, rateLimit: { cost: 1 } } }), stderr: "", timedOut: false }
+          }
+          const r = await withProbe(
+            () => ({ status: 0, stdout: "https://github.com/example/app.git" }),
+            () => withOutside({ refreshPage }, () => refresh(tmp, file, true, false, Date.now() + 30000)),
+          )
+          check(i + 1, r, asked)
+          mock.timers.tick(i === 0 ? 10 * 24 * HOUR : HOUR)
+        }
+        return 0
+      },
+    })
+    assert.equal(result.code, 0, result.stderr)
+  } finally {
+    mock.timers.reset()
+  }
+}
+
+const interimDone = (file: string) => JSON.parse(readFileSync(file, "utf8")).items.map((item) => !!item.details[1].done)
+const interim = (n: number) => ({ id: "item-" + n, title: "일", status: "doing", details: ["1. 남은 일", "중간 과정: PR #" + n + " 확인"] })
+const plainIssue = (n: number) => ({ value: { ...issue().value, number: n, body: "할 일" } })
+
+for (const state of ["OPEN", "CLOSED"]) {
+  test("끊긴 회차를 열흘 뒤 이어도 PR 을 다시 읽어 지금 " + (state === "OPEN" ? "열려 있으면 줄을 그대로 둔다" : "닫혀 있으면 줄을 끝낸다"), async () => {
+    const file = setup([{ ...interim(1), issue: "https://github.com/example/app/issues/2" }])
+    const now = { value: { ...pr(1).value, state, updatedAt: "v2" } }
+    const reply = (one: unknown, numbers: number[]) => Object.fromEntries(numbers.map((n, i) => ["r" + i, n === 1 ? one : plainIssue(n)]))
+    await rounds(file, 5000, [(numbers, q) => (q.includes("body") ? null : reply(pr(1), numbers)), (numbers) => reply(now, numbers)], (round, r, asked) => {
+      assert.equal(!!r.error, round === 1)
+      if (round === 2) assert.ok(asked.flat().includes(1))
+      assert.deepEqual(interimDone(file), [round === 2 && state === "CLOSED"])
+    })
+  })
+}
+
+test("한 회차에 다 읽지 못하는 보드도 예산을 지키며 이번에 읽은 항목부터 고쳐 몇 회차 안에 끝낸다", async () => {
+  const file = setup(Array.from({ length: 95 }, (_, i) => interim(i + 1)))
+  const all: Answer = (numbers) => Object.fromEntries(numbers.map((n, i) => ["r" + i, pr(n)]))
+  const done: number[] = []
+  await rounds(file, 300, [all, all, all], (_, r, asked) => {
+    assert.ok(asked.length <= 2)
+    const flags = interimDone(file)
+    const before = done.at(-1) ?? 0
+    done.push(flags.filter(Boolean).length)
+    // 이번에 읽지 않은 항목은 고치지 않는다
+    assert.ok(done.at(-1) - before <= new Set(asked.flat()).size)
+  })
+  assert.deepEqual(done, [0, 35, 95])
+  assert.deepEqual(refreshStore(file, tmp, tmp).read().pending, [])
+})
+
+test("한 회차에 한 번만 조회할 수 있어도 PR 과 이슈가 함께 걸린 항목을 끝낸다", async () => {
+  const file = setup([{ ...interim(1), issue: "https://github.com/example/app/issues/2" }])
+  const both: Answer = (numbers) => Object.fromEntries(numbers.map((n, i) => ["r" + i, n === 1 ? pr(1) : plainIssue(n)]))
+  const done: boolean[] = []
+  await rounds(file, 200, [both, both, both], (_, r, asked) => {
+    assert.equal(asked.length, 1)
+    done.push(interimDone(file)[0])
+  })
+  assert.deepEqual(done, [false, false, true])
+})
+
+test("앞 회차부터 이어 읽은 브랜치는 이번 회차에 읽은 것으로 치지 않는다", async () => {
+  const s = parseState()
+  const branch = new Map([["b", { key: "b", repo, branch: "feature" }]])
+  const page = (more: boolean, n: number) => ({
+    data: { r0: { value: { totalCount: 2, pageInfo: { hasNextPage: more, endCursor: "c" }, nodes: [{ number: n, state: "OPEN", headRefName: "feature" }] } } },
+  })
+  let calls = 0
+  const cut = async () => {
+    if (++calls > 1) throw new Deferred("시간")
+    return page(true, 1)
+  }
+  await assert.rejects(checkTargets(s, branch, "rev", [], cut, noop))
+  const fresh = new Set<string>()
+  await checkTargets(s, branch, "rev", [], async () => page(false, 2), noop, fresh)
+  assert.equal(s.results.b.status, "ok")
+  assert.equal(fresh.size, 0)
+  calls = 0
+  await checkTargets(s, branch, "rev", [], async () => page(++calls === 1, calls), noop, fresh)
+  assert.deepEqual([...fresh], ["b"])
+})
 
 test("이슈 판정만 반복하면 삭제 횟수와 인계를 그대로 두고 기존 닫기 사유를 따른다", async () => {
   const url = "https://github.com/example/app/issues/1"

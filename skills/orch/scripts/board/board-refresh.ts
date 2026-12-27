@@ -9,13 +9,14 @@ import { mainCheckout } from "../lib/git.ts"
 import { readBoard, itemsOfRepo, boardOwnership, foreignPrs } from "../lib/board/board.ts"
 import { boardPath } from "../lib/board/board-file.ts"
 import { issueAssessment, readIssues } from "../lib/board/issues.ts"
-import { consumeRequests, due, hash, publish, refreshStore, recipient } from "../lib/board/refresh-state.ts"
+import { consumeRequests, due, hash, publish, refreshStore, recipient, settled } from "../lib/board/refresh-state.ts"
 import { type Finding, type State } from "../lib/board/refresh-state.schema.ts"
 import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
 import { registeredRuns } from "../lib/coordinator/loop.ts"
+import type { Peer } from "../lib/distribution/handoff-records.ts"
 import { repoIdentity } from "../lib/distribution/multi-mac-policy.ts"
-import { refreshBudget, Deferred, lockBefore } from "../lib/github/refresh-budget.ts"
-import { readBatch, type Read, type Target } from "../lib/github/refresh-query.ts"
+import { refreshBudget, Busy, BUSY_EXIT, Deferred, lockBefore } from "../lib/github/refresh-budget.ts"
+import { isDetail, readBatch, type Read, type Target } from "../lib/github/refresh-query.ts"
 import { boardHelp } from "../lib/help/board.ts"
 import { withRunDeadline } from "../lib/proc.ts"
 import { ownPrs } from "./board-activity.ts"
@@ -69,14 +70,18 @@ function collect(repo: string, file: string, slug: string, now: Date) {
   return { targets, links, records, items, revisions }
 }
 
+type Query = Parameters<typeof readBatch>[1]
+
 // 완료한 묶음만 대기열에서 뺀다. 페이지가 남은 대상은 같은 개정에서만 이어 읽는다.
+// 앞 회차가 남긴 대상이 있으면 그때 성공한 대상은 다시 읽지 않는다. fresh 에는 이번 회차에 읽은 대상만 넣는다.
 export async function checkTargets(
   state: State,
   targets: Map<string, Target>,
   revisions: string | Map<string, string>,
   requests: { key: string; file: string }[],
-  query: Parameters<typeof readBatch>[2],
+  query: Query,
   save: () => void,
+  fresh = new Set<string>(),
 ) {
   // 예약 파일은 머지마다 고유하다. 중단 중 새 예약이 들어오면 해당 이슈만 처음부터 읽는다.
   const priority = new Map<string, string[]>()
@@ -86,9 +91,10 @@ export async function checkTargets(
     const files = priority.get(key)
     return files ? hash([rev, files.sort()]) : rev
   }
-  const keys = [...new Set([...state.pending, ...priority.keys(), ...targets.keys()])].filter((k) => targets.has(k))
+  const left = new Set(state.pending)
+  const keys = [...new Set([...left, ...priority.keys(), ...targets.keys()])].filter((k) => targets.has(k))
   const prior = state.results
-  const completed = new Set(state.pending.length ? keys.filter((k) => prior[k]?.status === "ok" && prior[k].lastRevision === revisionOf(k)) : [])
+  const completed = new Set(left.size ? keys.filter((k) => !left.has(k) && prior[k]?.status === "ok" && prior[k].lastRevision === revisionOf(k)) : [])
   state.pending = keys.filter((k) => !completed.has(k))
   state.results = Object.fromEntries(
     keys.map((k) => [
@@ -96,16 +102,20 @@ export async function checkTargets(
       completed.has(k) ? prior[k] : { ...prior[k], progress: prior[k]?.revision === revisionOf(k) ? prior[k].progress : undefined, revision: revisionOf(k), status: "deferred", reason: "조회 미완료" },
     ]),
   )
+  await readPending(state, targets, query, save, fresh)
+}
+
+async function readPending(state: State, targets: Map<string, Target>, query: Query, save: () => void, fresh: Set<string>) {
+  // 브랜치의 앞 페이지에는 그때의 PR 상태가 있다. 앞 회차부터 이어 읽은 브랜치는 이번에 읽은 것으로 치지 않는다
+  const resumed = new Set(state.pending.filter((k) => state.results[k].progress && targets.get(k)!.branch !== undefined))
   try {
     while (state.pending.length) {
-      const rows: Read[] = state.pending.slice(0, 30).map((key) => ({ target: targets.get(key)!, previous: state.results[key].progress }))
-      const detail = !!rows[0].previous && rows[0].target.branch === undefined
-      const batch = rows.filter((r) => (!!r.previous && r.target.branch === undefined) === detail)
-      const deep = detail
-      const results = await readBatch(batch, deep, query)
+      const batch: Read[] = state.pending.slice(0, 30).map((key) => ({ target: targets.get(key)!, previous: state.results[key].progress }))
+      const results = await readBatch(batch, query)
       for (const [i, row] of batch.entries()) {
         const key = row.target.key
         const result = state.results[key]
+        const deep = isDetail(row)
         let next = results[i]
         if (next?.cursor) {
           result.progress = next
@@ -113,16 +123,9 @@ export async function checkTargets(
           continue
         }
         if (next && !deep && ((next.kind === "issue" && next.state === "OPEN") || (next.kind === "pr" && next.state === "MERGED"))) {
-          const last = prior[key]
-          if (
-            last?.lastRevision === result.revision &&
-            last.last?.stamp === next.stamp &&
-            last.last.state === next.state &&
-            last.last.kind === next.kind &&
-            Date.now() - (last.detailAt ?? 0) < 86400000 &&
-            !priority.has(key)
-          )
-            next = last.last
+          const { last } = result
+          if (result.lastRevision === result.revision && last?.stamp === next.stamp && last.state === next.state && last.kind === next.kind && Date.now() - (result.detailAt ?? 0) < 86400000)
+            next = last
           else {
             result.progress = next
             result.reason = "상세 조회 대기"
@@ -136,7 +139,8 @@ export async function checkTargets(
           result.reason = "대상 조회 실패"
           continue
         }
-        state.results[key] = { revision: result.revision, lastRevision: result.revision, status: "ok", at: Date.now(), detailAt: deep ? Date.now() : prior[key]?.detailAt, last: next }
+        if (!resumed.has(key)) fresh.add(key)
+        state.results[key] = { revision: result.revision, lastRevision: result.revision, status: "ok", at: Date.now(), detailAt: deep ? Date.now() : result.detailAt, last: next }
       }
       save()
     }
@@ -150,10 +154,14 @@ export async function checkTargets(
   }
 }
 
-function reconcile(repo: string, file: string, slug: string, now: Date, data: ReturnType<typeof collect>, state: State, preview: boolean, deadline: number) {
+// 판정마다 근거로 쓴 대상(keys)을 함께 낸다. 이 대상을 모두 이번 회차에 읽었을 때만 고치거나 알린다
+type Based<T> = { keys: string[]; value: T }
+
+function judge(repo: string, file: string, slug: string, now: Date, data: ReturnType<typeof collect>, state: State) {
   const input = reader()
-  const candidates: Finding[] = []
-  const valid = (id: string) => [...(data.links.get(id) ?? [])].every((k) => state.results[k]?.status === "ok")
+  const candidates: Based<Finding>[] = []
+  const linksOf = (id: string) => [...(data.links.get(id) ?? [])]
+  const valid = (id: string) => linksOf(id).every((k) => state.results[k]?.status === "ok")
   const items = new Map(data.items.map((i) => [i.id, i]))
   for (const [key, target] of data.targets) {
     const result = state.results[key]
@@ -166,7 +174,8 @@ function reconcile(repo: string, file: string, slug: string, now: Date, data: Re
     if (snapshot.kind !== "issue" || snapshot.state !== "OPEN") continue
     const connected = data.items.filter((item) => issueKey(item.issue) === key)
     if (connected.some((i) => !valid(i.id))) continue
-    const evidence = [...new Set([...(snapshot.evidence ?? []), ...Object.values(state.results).flatMap((r) => (r.status === "ok" && r.last?.completes === key ? (r.last.evidence ?? []) : []))])]
+    const sources = Object.entries(state.results).filter(([, r]) => r.status === "ok" && r.last?.completes === key)
+    const evidence = [...new Set([...(snapshot.evidence ?? []), ...sources.flatMap(([, r]) => r.last!.evidence ?? [])])]
     if (snapshot.checklist) evidence.push("완료 목록")
     const decision = issueAssessment(repo, key, data.records)?.decision
     if (!evidence.length && !decision) continue
@@ -176,18 +185,23 @@ function reconcile(repo: string, file: string, slug: string, now: Date, data: Re
       .join(", ")
     const reason = decision?.reason === "not planned" ? "기존 판정은 계획 안 함" : decision ? "기존 판정은 완료" : "완료 근거 확인 필요"
     candidates.push({
-      key,
-      reason: [reason, ...evidence, held, snapshot.reopened ? "다시 열린 이슈" : ""].filter(Boolean).join(", "),
-      revision: hash([reason, snapshot.edited, snapshot.reopened, evidence.sort(), held]),
+      keys: [key, ...connected.flatMap((i) => linksOf(i.id)), ...sources.map(([k]) => k)],
+      value: {
+        key,
+        reason: [reason, ...evidence, held, snapshot.reopened ? "다시 열린 이슈" : ""].filter(Boolean).join(", "),
+        revision: hash([reason, snapshot.edited, snapshot.reopened, evidence.sort(), held]),
+      },
     })
   }
   const { report, plans } = audit(repo, file, input, now)
+  const usable = (id: string) => valid(id) && !report.skipped.includes(id)
   for (const c of report.candidates)
-    if (valid(c.id) && !report.skipped.includes(c.id))
-      candidates.push({ key: c.id, reason: c.reason, revision: hash([c.kind, c.step, c.line, c.text, items.get(c.id)?.status, c.kind === "old" ? items.get(c.id)?.stepAt : c.reason]) })
-  const safe = plans.filter((p) => valid(String(p.item.id)) && !report.skipped.includes(String(p.item.id)))
-  const applied = preview ? { fixes: safe.flatMap((p) => p.fixes), failed: [] } : applyPlans(file, safe, localIso(now), deadline)
-  return { candidates, applied }
+    if (usable(c.id))
+      candidates.push({
+        keys: linksOf(c.id),
+        value: { key: c.id, reason: c.reason, revision: hash([c.kind, c.step, c.line, c.text, items.get(c.id)?.status, c.kind === "old" ? items.get(c.id)?.stepAt : c.reason]) },
+      })
+  return { candidates, plans: plans.filter((p) => usable(String(p.item.id))).map((value) => ({ keys: linksOf(String(value.item.id)), value })) }
 }
 
 export async function refresh(repo: string, file: string, auto: boolean, preview: boolean, deadline: number) {
@@ -212,28 +226,19 @@ export async function refresh(repo: string, file: string, auto: boolean, preview
       if (auto) state.auto = Date.now()
       save()
     })
+    const fresh = new Set<string>()
     try {
-      await checkTargets(state, data.targets, data.revisions, requests, budget.query, save)
+      await checkTargets(state, data.targets, data.revisions, requests, budget.query, save, fresh)
     } catch (e) {
       state.finished = Date.now()
       save()
-      return { state, stats: budget.stats, error: (e as Error).message }
+      return { state, stats: budget.stats, error: (e as Error).message, busy: e instanceof Busy }
     }
-    const fresh = readIssues(repo)
-    if (Date.now() >= deadline || revision !== hash([readBoard(file), fresh.items, fresh.closures])) {
-      for (const r of Object.values(state.results)) {
-        r.status = "deferred"
-        r.reason = "조회 중 보드 변경 또는 실행 시한"
-      }
-      save()
-      return { error: "조회 중 보드 변경 또는 실행 시한", stats: budget.stats }
-    }
-    if (auto && !data.targets.size) state.auto = Date.now()
-    const { applied, candidates } = reconcile(repo, file, slug, now, data, state, preview, deadline)
-    if (!preview) {
-      state.finished = Date.now()
-      const peers = new Map()
-      for (const c of candidates) {
+    const run = registeredRuns(repo)[0]?.run ?? null
+    const peers = new Map<string, Peer>()
+    const assess = () => {
+      const found = judge(repo, file, slug, now, data, state)
+      for (const { value: c } of found.candidates) {
         if (!Object.values(data.records.items).some((r) => r.state === "handed-off" && issueKey(r.issue) === c.key)) continue
         const peer = recipient(repo, c.key)
         if (peer) {
@@ -241,12 +246,49 @@ export async function refresh(repo: string, file: string, auto: boolean, preview
           peers.set("peer:" + peer.id, peer)
         }
       }
-      publish(state, candidates, registeredRuns(repo)[0]?.run ?? null, save, undefined, peers)
-      consumeRequests(requests, state)
-      state.finished = Date.now()
+      // 고칠 것과 아직 알리지 않은 후보다
+      const todo: Based<unknown>[] = [...found.plans, ...found.candidates.filter((c) => !settled(state, c.value, run))]
+      return { ...found, todo }
+    }
+    const read = (f: Based<unknown>) => f.keys.every((k) => fresh.has(k))
+    const postpone = (rows: Based<unknown>[]) => (state.pending = [...new Set([...state.pending, ...rows.flatMap((f) => f.keys)])])
+    // 앞 회차에서 이어받은 결과로 나온 판정은 근거를 다시 읽고 새로 판정한다. 읽지 못한 판정만 묶음째 다음 회차로 미룬다
+    let found = assess()
+    let error: string | undefined
+    for (let stale = found.todo.filter((f) => !read(f)); stale.length && !error; stale = found.todo.filter((f) => !read(f))) {
+      state.pending = [...new Set(stale.flatMap((f) => f.keys))].filter((k) => !fresh.has(k))
+      for (const k of state.pending) state.results[k] = { ...state.results[k], progress: undefined, status: "deferred", reason: "다시 확인 대기" }
+      try {
+        await readPending(state, data.targets, budget.query, save, fresh)
+      } catch (e) {
+        error = (e as Error).message
+        postpone(stale)
+      }
+      found = assess()
+    }
+    postpone(found.todo.filter((f) => !read(f)))
+    const issues = readIssues(repo)
+    if (Date.now() >= deadline || revision !== hash([readBoard(file), issues.items, issues.closures])) {
+      const reason = "조회 중 보드 변경 또는 실행 시한"
+      postpone(found.todo)
+      for (const k of state.pending) state.results[k] = { ...state.results[k], status: "deferred", reason }
       save()
-    } else state.candidates = candidates
-    return { state, stats: budget.stats, applied }
+      return { error: reason, stats: budget.stats }
+    }
+    if (auto && !data.targets.size) state.auto = Date.now()
+    const plans = found.plans.filter(read).map((p) => p.value)
+    const candidates = found.candidates.filter((c) => read(c) || settled(state, c.value, run)).map((c) => c.value)
+    if (preview) {
+      state.candidates = candidates
+      return { state, stats: budget.stats, applied: { fixes: plans.flatMap((p) => p.fixes), failed: [] }, error }
+    }
+    const applied = applyPlans(file, plans, localIso(now), deadline)
+    state.finished = Date.now()
+    publish(state, candidates, run, save, undefined, peers)
+    consumeRequests(requests, state)
+    state.finished = Date.now()
+    save()
+    return { state, stats: budget.stats, applied, error }
   })
 }
 
@@ -285,8 +327,9 @@ export async function main(argv: string[], auto = false): Promise<number> {
       if (guard.code) return guard.code
     }
     const result = values.show
-      ? { state: refreshStore(file, repo).read(), error: undefined, applied: undefined, skipped: undefined }
+      ? { state: refreshStore(file, repo).read(), error: undefined, applied: undefined, skipped: undefined, busy: undefined }
       : await withRunDeadline(performance.now() + 30000, () => refresh(repo, file, auto, !!values["dry-run"], start + 30000))
+    if (auto && result.busy) return BUSY_EXIT
     if (auto && result.error) console.error(result.error)
     if (values.json) console.log(JSON.stringify(result))
     else if (!auto) {
@@ -297,6 +340,7 @@ export async function main(argv: string[], auto = false): Promise<number> {
     }
     return result.error || result.applied?.failed.length ? 1 : 0
   } catch (e) {
+    if (auto && e instanceof Busy) return BUSY_EXIT
     console.error("board refresh:", (e as Error).message)
     return 1
   }
