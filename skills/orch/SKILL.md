@@ -1,11 +1,11 @@
 ---
 name: foreman
 description: |
-  foreman(작업반장)은 사용자가 맡긴 일을 Orca worker 에게 나눠 맡기고, 사용자가 정할 것만 묻고, PR 머지와 흔적 정리까지 코디네이터가 책임지는 절차다.
+  foreman(작업반장)은 Orca worker 에게 일을 나눠 맡기고 PR 머지와 정리까지 챙긴다.
   "/foreman", "/orch", "worker 띄워", "worker 로 맡겨", "병렬로 맡겨", "코디네이터", "머지 큐",
   "worker_done 확인", "PR 머지하고 정리" 같은 요청이면 이 스킬을 쓴다.
-  다른 저장소의 일은 worker 를 직접 띄우지 않고 그 저장소 메인 세션에 `orch request send` 로 요청한다.
-  orca 명령 문법과 lifecycle 은 Orca 의 `orchestration` 스킬이 소유한다.
+  다른 저장소의 일은 `orch request send` 로 그 저장소 메인 세션에 맡긴다.
+  Orca 명령과 worker 생명 주기는 `orchestration` 스킬이 맡는다.
 metadata:
   version: "0.251.0"
 ---

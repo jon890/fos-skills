@@ -672,6 +672,7 @@ describe("폴더를 훑는 검사 선택", () => {
     ["skills/orch/hooks/lib/new-rule.ts", "skills/orch/tests/structure/github-port-static.spec.ts"],
     ["skills/orch/hooks/new-hook.ts", "skills/orch/tests/structure/help-limits.spec.ts"],
     ["skills/orch/hooks/hooks.json", "scripts/repo-checks/plugin-manifest.spec.ts"],
+    ["skills/orch/SKILL.md", "skills/orch/tests/structure/docs-size.spec.ts"],
     ["bin/new-entry", "scripts/repo-checks/plugin-manifest.spec.ts"],
     ["export-only-skills/korean-check/references/korean-core.md", "skills/report/tests/skill-doc.spec.ts"],
     ["skills/report/tests/skill-doc.spec.ts", "skills/harness-cleanup/tests/find-test-requirements.spec.ts"],
