@@ -789,6 +789,26 @@ test("기준 브랜치를 합치지 않는 판정은 PR HEAD 의 CI 가 통과�
   }
 })
 
+test("필수 체크 규칙도 라벨을 보더라도 머지 가능 여부를 확인한 뒤 최신 라벨로 이어 쓰기를 판정한다", () => {
+  const withRules: ReadinessPolicy = {
+    ...CARRY,
+    carryOver: { paths: [], labels: ["security"], withoutBaseMerge: true },
+    requiredRules: [{ label: "full", paths: null, require: ["e2e"] }],
+  }
+  const snapshot = carriedWith({
+    labels: undefined,
+    mergeable: undefined,
+    verificationCommit: { ok: true, value: { base: "main", files: ["src/a.ts"], needsBase: true, withoutBase: "b".repeat(40) } },
+  })
+  const ask: ReadinessAsk = { scope: "full", only: ["ci", "conflict", "verification"] }
+  assert.deepEqual(judgeReadiness(snapshot, withRules, ask).need, ["mergeable"])
+  snapshot.facts.mergeable = { ok: true, value: "MERGEABLE" }
+  assert.deepEqual(judgeReadiness(snapshot, withRules, ask).need, ["labels"])
+  snapshot.facts.labels = { ok: true, value: ["security"], head: HEAD }
+  const judged = judgeReadiness(snapshot, withRules, ask)
+  assert.deepEqual([judged.reasons.map((reason) => reason.code), judged.notes], [["verification-stale"], []])
+})
+
 test("조건 3: 필수 체크가 나타나지 않았거나 건너뛰어 막혔으면 재검증을 안내하지 않고 CI 이유만 낸다", () => {
   const skipped = (name: string): FactValues => ({ checks: { ok: true, value: [{ name, status: "COMPLETED", conclusion: "SKIPPED" }], head: HEAD } })
   const required: ReadinessPolicy = { ...CARRY, required: ["Tests"] }

@@ -330,11 +330,18 @@ export function reviewQuotaCandidates(facts: FactValues, policy: ReadinessPolicy
   })
 }
 
-// 필수 체크 규칙에 필요한 값. 라벨을 먼저 읽고, 라벨이 맞거나 라벨 조건이 없는 규칙에 paths 가 있을 때만 바뀐 파일을 읽는다
+// 머지 가능 여부를 기다리는 동안 PR 을 다시 읽을 수 있다. 기준 브랜치를 합치지 않고 이어 쓰는 판정은 그 뒤에 라벨을 읽는다.
+function labelNeeds(ctx: Ctx): FactName[] {
+  const { ask } = ctx
+  const checksConflict = ask.scope === "full" && (!ask.only || ask.only.includes("conflict")) && !ask.skip?.includes("conflict")
+  return chain(ctx, ctx.policy.carryOver?.withoutBaseMerge && checksConflict ? ["mergeable"] : [], () => ["labels"])
+}
+
+// 필수 체크 규칙에 필요한 값. 라벨이 맞거나 라벨 조건이 없는 규칙에 paths 가 있을 때만 바뀐 파일을 읽는다
 function ruleNeeds(ctx: Ctx): FactName[] {
   const rules = ctx.policy.requiredRules ?? []
   if (rules.length === 0) return []
-  const first: FactName[] = rules.some((rule) => rule.label !== null) ? ["labels"] : []
+  const first = rules.some((rule) => rule.label !== null) ? labelNeeds(ctx) : []
   return chain(ctx, first, () => {
     const labels = value(ctx, "labels") ?? []
     return rules.some((rule) => rule.paths !== null && (rule.label === null || labels.includes(rule.label))) ? ["integrationFiles"] : []
@@ -354,7 +361,7 @@ function carryNeeds(ctx: Ctx): FactName[] {
     if (ctx.ask.batchMember) return []
     const commit = value(ctx, "verificationCommit")
     if (typeof commit !== "object" || commit === null) return []
-    const labels: FactName[] = ctx.policy.carryOver?.labels.length ? ["labels"] : []
+    const labels = ctx.policy.carryOver?.labels.length ? labelNeeds(ctx) : []
     return [...labels, ...chain(ctx, ["checks"], () => [...(reviewQuotaCandidates(ctx.facts, ctx.policy).length > 0 ? (["reviewQuota"] as FactName[]) : []), ...ruleNeeds(ctx)])]
   })
 }
