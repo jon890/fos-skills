@@ -84,6 +84,7 @@ test("저장된 경로 표가 필수 필드와 함수를 그 파일에 적는다
   assert.match(assignment["쓰는 함수"], /claimAssignment/)
   assert.match(assignment["읽는 함수"], /claimAssignment/)
   assert.match(assignment["읽는 함수"], /recoverAssignment/)
+  assert.match(assignment["읽는 함수"], /executeMain/)
   assert.equal(assignment["절대 경로인지"], "아니오")
   assert.equal(assignment["키인지"], "예")
 
@@ -108,6 +109,7 @@ test("저장된 경로 표가 필수 필드와 함수를 그 파일에 적는다
   assert.match(history["쓰는 함수"], /recordHistory/)
   assert.match(history["읽는 함수"], /launchHistory/)
   assert.match(history["읽는 함수"], /launchedBefore/)
+  assert.match(history["읽는 함수"], /claimAssignment/)
 
   const oldInput = rowOf(rows, "first_input.spec")
   assert.match(oldInput.파일, /launch-history\.schema\.ts/)
@@ -137,6 +139,10 @@ test("ORCH_DIR 로 정한 위치와 링크는 옮기지 않는다는 문단이 �
   assert.ok(skipped, "작업 폴더 조각이 없는 경로 키를 행으로 두지 않았다는 문단이 없다")
   const sameWork = text.split(/\n\s*\n/).find((paragraph) => paragraph.includes("WorkAssignment.spec") && paragraph.includes("같은 작업"))
   assert.ok(sameWork, "작업 배정 경로로 같은 작업을 찾는 문단이 없다")
+  const joined = text.split(/\n\s*\n/).find((paragraph) => paragraph.includes("executeMain") && paragraph.includes("키와 같은 폴더 꼴"))
+  assert.ok(joined, "배정 경로 비교를 키 꼴로 맞추라는 문단이 없다")
+  const historyKey = text.split(/\n\s*\n/).find((paragraph) => paragraph.includes("이력의 절대 경로") && paragraph.includes("키 꼴"))
+  assert.ok(historyKey, "이력 경로를 배정 키와 비교하는 문단이 없다")
   const keyScope = text.split(/\n\s*\n/).find((paragraph) => paragraph.includes("RequestEvent.key") && paragraph.includes("경로가 아니다"))
   assert.ok(keyScope, "검증 키 가운데 경로가 아닌 출처를 적은 문단이 없다")
   const opened = text.split(/\n\s*\n/).find((paragraph) => paragraph.includes("first_input.spec") && paragraph.includes("restoreFirstInput"))

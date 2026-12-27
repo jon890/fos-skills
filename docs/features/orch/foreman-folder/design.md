@@ -89,11 +89,11 @@
 | `worker-spec-copy.ts` | `copyWorkerSpec` | 예 | 아니오 | `copyWorkerSpec` | `copyWorkerSpec` |
 | `launched-workers.schema.ts` | `spec` | 예 | 아니오 | `recordLaunch` | `readLaunch` |
 | `launched-workers.schema.ts` | `undelivered.spec` | 예 | 아니오 | `saveUndelivered` | `readLaunch` |
-| `work-assignments.schema.ts` | `WorkAssignment.spec` | 아니오 | 예 | `claimAssignment` | `claimAssignment`, `recoverAssignment` |
+| `work-assignments.schema.ts` | `WorkAssignment.spec` | 아니오 | 예 | `claimAssignment` | `claimAssignment`, `recoverAssignment`, `executeMain` |
 | `work-assignments.schema.ts` | `InputSize.sources.spec.path` | 아니오 | 아니오 | `measureInput` | `workAssignments` |
 | `verifications.schema.ts` | `RequestEvent.key` | spec 출처만 | 예 | `registerFrom` | `requestsOf` |
 | `verifications.schema.ts` | `ChoiceEvent.spec.path` | 예 | 아니오 | `registerSpecChoice` | `eventProblem` |
-| `launch-history.schema.ts` | `LaunchHistory.spec` | 예 | 아니오 | `recordHistory` | `launchHistory`, `launchedBefore` |
+| `launch-history.schema.ts` | `LaunchHistory.spec` | 예 | 아니오 | `recordHistory` | `launchHistory`, `launchedBefore`, `claimAssignment` |
 | `launch-history.schema.ts` | `first_input.spec` | 아니오 | 아니오 | 지금 쓰는 함수 없음 | `restoreFirstInput` |
 | `relaunch-hold.schema.ts` | `RelaunchHold.spec` | 예 | 아니오 | `holdRelaunch` | `parseRelaunchHold` |
 
@@ -113,6 +113,8 @@
 
 `claimAssignment` 은 지시서 실경로를 저장소 기준 상대 경로로 `WorkAssignment.spec` 에 넣는다. `recoverAssignment` 도 그 값으로 같은 작업을 찾는다.
 
+`executeMain` 은 그 상대 경로를 저장소에 붙여 지금 지시서의 실경로와 비교한다. 그 비교는 저장 글자를 그대로 붙이지 않고, 키와 같은 폴더 꼴로 맞춘 뒤에 한다.
+
 `measureInput` 은 같은 상대 경로를 `input_size.sources.spec.path` 에 넣는다. 그 경로를 다시 여는 함수는 없다.
 
 `registerFrom` 은 출처가 spec 일 때만 지시서 실경로를 `RequestEvent.key` 에 넣는다. 다른 출처의 키는 경로가 아니다. `requestsOf` 가 spec 키로 이미 요청했는지 본다.
@@ -120,6 +122,8 @@
 `registerSpecChoice` 는 지시서 경로를 `ChoiceEvent.spec.path` 에 넣는다. `eventProblem` 이 그 칸이 글자인지 본다.
 
 `recordHistory` 는 띄우기 기록의 `spec` 을 이력에 복사한다. `launchHistory` 가 읽고, `launchedBefore` 가 `realPath` 로 이미 띄웠는지 본다.
+
+`claimAssignment` 은 이력의 절대 경로를 상대 경로로 바꿔 `WorkAssignment.spec` 과 비교한다. 그 비교도 키 꼴로 맞춘다. 파일을 열 때는 지금 폴더로 바꾼다.
 
 `holdRelaunch` 는 그 지시서 경로를 `RelaunchHold.spec` 에 복사한다. `relaunchHoldAt` 은 worktree 로 맞추고, spec 은 기록에 남는다.
 
