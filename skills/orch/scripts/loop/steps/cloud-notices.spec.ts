@@ -2547,6 +2547,59 @@ test("지금 커밋의 판정이 아니면 첫 CI 결과로 알리지 않는다"
   assert.deepEqual(kinds(), ["CLOUD-PR-CI"])
 })
 
+test("한 틱에 밀린 첫 CI 실패는 규칙을 읽지 못한 다음 틱에 알리지 않고, 규칙을 읽은 틱에 세션에 보낸 뒤 보냈다고 알린다", async () => {
+  opened({ notified: { start: true } })
+  editCloudRecords(
+    world.repo,
+    (rows) => void rows.push({ ...cloudRow("b", world.repo), state: "pr-open", pr: 4, prAt: Date.now(), url: "https://claude.ai/code/session_b", notified: { start: true } }),
+  )
+  prs = [...failing(HEADS[0]), pr(4, { headRefName: "feat/b", body: cloudMark("b"), statusCheckRollup: [check("FAILURE")] })]
+  await run()
+  assert.deepEqual([resent.length, kinds()], [1, ["CLOUD-PR-CI"]])
+  assert.match(sent[0].body, /세션에 고치라고 보냈다/)
+  const copied = () =>
+    run(
+      "all",
+      [],
+      [
+        readOpenPrs,
+        findCloudPrs,
+        async () => ({
+          ci: { 3: { head: HEADS[0], state: "failed" as const }, 4: { head: HEADS[0], state: "failed" as const } },
+          ciNames: new Map([
+            [3, ["test"]],
+            [4, ["test"]],
+          ]),
+          ciStale: new Set([3, 4]),
+        }),
+        notifyClouds,
+      ],
+    )
+  await copied()
+  assert.deepEqual([resent.length, kinds()], [1, ["CLOUD-PR-CI"]], "옮겨 쓴 실패는 세션에 보내지 않고 알리지도 않는다")
+  await run()
+  assert.deepEqual([resent.length, kinds()], [2, ["CLOUD-PR-CI", "CLOUD-PR-CI"]])
+  assert.match(sent[1].body, /b b 작업[\s\S]*세션에 고치라고 보냈다/)
+})
+
+test("옮겨 쓴 첫 CI 실패는 규칙을 기다리는 동안 알리지 않고, 그 시간이 지나면 세션에 보내지 않은 이유를 적어 알린다", async () => {
+  seed({ state: "pr-open", pr: 3, prAt: Date.now(), notified: { start: true } })
+  prs = failing(HEADS[0])
+  await judged("failed")
+  assert.deepEqual([resent.length, kinds(), record().notified.ci], [0, [], undefined])
+  pass(59)
+  await judged("failed")
+  assert.deepEqual([resent.length, kinds()], [0, []])
+  pass(2)
+  await judged("failed")
+  assert.equal(resent.length, 0)
+  assert.deepEqual(kinds(), ["CLOUD-PR-CI"])
+  assert.match(sent[0].body, /클라우드 세션에 보내지 않았다: 필수 체크 규칙을 읽지 못했다/)
+  assert.doesNotMatch(sent[0].body, /세션에 고치라고 보냈다/)
+  await judged("failed", { stale: false })
+  assert.deepEqual([resent.length, kinds()], [0, ["CLOUD-PR-CI"]])
+})
+
 test("필수 체크 규칙을 읽지 못해 옮긴 판정으로는 보낸 횟수를 지우거나, 세션에 보내거나, 오래 걸린다고 알리지 않는다", async () => {
   const problem = { head: HEADS[0], count: 1, at: Date.now() - 61 * MINUTE, outcome: "sent", result: "글을 보냈다" } as const
   opened({ problems: { ci: problem } })

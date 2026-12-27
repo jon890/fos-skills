@@ -2,6 +2,8 @@
 //     CLOUD-STARTED, CLOUD-START-FAILED   시작과 시작 실패. DIGEST 로 모은다
 //     CLOUD-PR-CI                         첫 CI 결과. 통과든 실패든 한 번이다. 결과를 알리기 전에 PR 이 열린 목록에서 사라졌고 머지됐는지 확인하지 못했으면 마지막으로 본 결과를 보내고 끝낸다
 //                                         열린 PR 이 Draft 면 Draft 라고 적는다. 구현 세션이 정할 것을 남기고 멈춘 PR 일 수 있어 할 일이 다르다(lib/help/notices.ts)
+//                                         실패면 세션에 보냈는지, 또는 보내지 않은 이유를 적는다. 앞 틱의 판정을 옮겨 쓴 실패이고 첫 결과를 아직 알리지 않았으면 규칙을 읽은 틱까지 미룬다.
+//                                         규칙을 CI_WAIT_MS 동안 읽지 못하면 보내지 않은 이유를 적어 알리고, 같은 커밋의 그 실패는 세션에 보내지 않는다. 기한 알림과 CI 대기 알림은 이 실패를 맡지 못한다
 //     CLOUD-PR-CLOSED                     결과를 알리기 전에 PR 이 머지되지 않고 닫혔다. CLOUD-PR-CI 대신 한 번 보내고 끝낸다
 //     (알리지 않는다)                     결과를 알리기 전에 PR 이 머지됐다. 할 일이 없어 loop.log 에 CLOUD-MERGED 한 줄만 남기고 끝낸다. 추적하던 PR 은 그 PR 의 base 의 머지 이력(lib/cloud/merged.ts 의 prFate)에 있으면 머지다.
 //                                         없으면 닫힌 PR 까지 든 목록을 틱에 한 번 읽어 머지 시각과 상태를 믿는다. 목록을 읽지 못하면 끝내지 않고 다음 틱에 다시 본다
@@ -90,6 +92,9 @@ const RECHECK_MS = 60 * 60_000
 const QUIET_MS = 30 * 60_000
 // PR 을 찾거나 Ready 가 된 뒤 첫 CI 가 끝나기를 기다리는 시간. Draft 에서는 체크 하나가 도는 시간이다
 const CI_WAIT_MS = 60 * 60_000
+// 옮겨 쓴 실패를 규칙을 읽지 못한 채로 붙잡아 둔 표시. passes.ci 의 why 와 같고, mark 는 아래 값이다. 체크 이름과 결과가 아니므로 진짜 판단과 겹치지 않는다
+const RULES_UNREAD = "필수 체크 규칙을 읽지 못했다"
+const RULES_UNREAD_MARK = "rules-unread"
 // 다시 시도를 다 쓰고 알린 작업 때문에 fetch 하는 간격. 네트워크가 나쁘면 fetch 하나가 1분까지 틱을 잡는다
 const USED_UP_FETCH_MS = 10 * 60_000
 
@@ -190,6 +195,25 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
   // 추적하는 PR 이 열려 있지만 내 PR 로 읽히지 않는지. 루프의 GitHub 계정이나 pipeline.authors 가 바뀌면 그렇다. 닫힌 것이 아니므로 그대로 둔다
   const openElsewhere = (row: CloudRecord): boolean => state.prs.ok && (state.prs.others ?? []).some((one) => one.number === row.pr)
 
+  // 앞 틱에서 옮겨 쓴 실패이고 첫 결과를 아직 알리지 않은 작업. 규칙을 읽은 틱까지 알리지 않는다.
+  // 규칙을 CI_WAIT_MS 동안 읽지 못하면 보내지 않은 이유를 적어 알린다. 그 커밋의 같은 체크는 세션에 보내지 않고, 커밋이나 체크가 바뀌면 보낸다.
+  // 기한 알림은 PR 이 없을 때만, CI 대기는 대기 중일 때만 가서 이 실패를 맡지 못한다
+  const holdCopiedFailure = (row: CloudRecord, pr: OwnPr, ci: CloudCi, checks: CiCheck[]): void => {
+    const held = row.passes?.ci
+    if (held && held.mark !== RULES_UNREAD_MARK) return
+    const same = held?.head === pr.head ? held : null
+    if (!same) {
+      const pass = { head: pr.head, at: now, mark: RULES_UNREAD_MARK, why: RULES_UNREAD }
+      updateCloudRecord(repo, row.id, (entry) => void (entry.passes = { ...entry.passes, ci: pass }))
+      row.passes = { ...row.passes, ci: pass }
+      return
+    }
+    if (now - same.at < CI_WAIT_MS) return
+    if (!ciNotice(row, pr.number, pr.url, ci, pr.draft ? "draft" : "open", `클라우드 세션에 보내지 않았다: ${RULES_UNREAD}`)) return
+    const mark = checks.map((check) => `${check.name} ${check.conclusion}`).join(",")
+    updateCloudRecord(repo, row.id, (entry) => void (entry.passes = { ...entry.passes, ci: { head: pr.head, at: now, mark, why: `클라우드 세션에 보내지 않았다: ${RULES_UNREAD}` } }))
+  }
+
   // 열린 목록에서 추적하는 PR
   const tracked = (row: CloudRecord): void => {
     if (!state.prs.ok || row.pr === null) return
@@ -210,7 +234,16 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
     const checks = entry.state === "failed" ? ciState(pr.rollup, state.ciNames?.get(pr.number) ?? [], pr.head, ctx.allowNoChecks).checks.filter(failedCheck) : []
     const ci: CloudCi = { state: entry.state, checks: checks.map((check) => check.name) }
     if (JSON.stringify(ci) !== JSON.stringify(row.ci)) updateCloudRecord(repo, row.id, (own) => void (own.ci = ci))
-    if (ci.state === "failed" && !state.ciStale.has(pr.number)) {
+    const copied = state.ciStale.has(pr.number)
+    // 규칙을 읽은 틱이다. 옮겨 쓴 실패를 붙잡던 시각은 여기서 끊는다. 이 틱이 바쁘면 다음 규칙을 못 읽는 구간을 처음부터 센다
+    if (ci.state === "failed" && !copied && row.passes?.ci?.mark === RULES_UNREAD_MARK) {
+      updateCloudRecord(repo, row.id, (entry) => {
+        const passes = entry.passes
+        if (passes?.ci?.mark === RULES_UNREAD_MARK) delete passes.ci
+      })
+      if (row.passes) delete row.passes.ci
+    }
+    if (ci.state === "failed" && !copied) {
       const relayed = relay(
         ctx,
         row,
@@ -234,8 +267,9 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
       if (ciNotice(row, pr.number, pr.url, ci, pr.draft ? "draft" : "open", firstText(relayed)) && relayed.state === "sent" && relayed.problem.outcome === "failed")
         setProblem(repo, row, "ci", { reported: true })
     } else if (row.notified.ci) return
+    else if (ci.state === "failed" && copied) holdCopiedFailure(row, pr, ci, checks)
     else if (ci.state !== "pending") ciNotice(row, pr.number, pr.url, ci, pr.draft ? "draft" : "open")
-    else if (!row.notified.ciWait && !state.ciStale.has(pr.number)) ciWait(row, pr)
+    else if (!row.notified.ciWait && !copied) ciWait(row, pr)
   }
   // Draft 에서 Ready 로 바뀐 것을 처음 본 시각을 적는다. 첫 CI 결과를 알린 뒤에는 쓸 일이 없어 적지 않는다
   const noteDraft = (row: CloudRecord, pr: OwnPr): void => {
