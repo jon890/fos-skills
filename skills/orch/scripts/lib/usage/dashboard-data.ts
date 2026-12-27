@@ -176,16 +176,19 @@ function dispatchOrigin(dispatch: string, boundaries: Set<string>, resumes: Map<
   return undefined
 }
 
-function activeAnchor(launch: Launch, history: LaunchHistory[], origin: string | undefined, launched: Set<string>): LaunchHistory | undefined {
+function activeAnchor(launch: Launch, history: LaunchHistory[], origin: string | undefined, predecessor: string | undefined, launched: Set<string>): LaunchHistory | undefined {
   const exact = history.find((row) => row.dispatch === launch.dispatch)
   if (exact || !launch.branch) return exact
-  // 메인 인수는 기존 터미널을 새 Run 에 붙이고 옛 실행 기록을 지운다. 시작에 실패한 새 실행은 제외한다.
+  // 메인 인수는 바로 앞 실행의 기록을 지운다. 앞 실행이 남아 있으면 시작에 실패한 재시도일 수 있다.
+  if (!launch.resumed && predecessor && launched.has(predecessor)) return undefined
   let latest: LaunchHistory | undefined
   for (const row of history) {
     if (row.worktree !== launch.worktree || row.branch !== launch.branch || (launch.work_id && row.work_id !== launch.work_id)) continue
     if (row.dispatch === origin && launch.resumed) return row
-    if (launched.has(row.dispatch) || !launch.terminal || row.terminal !== launch.terminal || !launch.run || row.run === launch.run) continue
+    if (launched.has(row.dispatch) || !launch.terminal || !launch.run || row.run === launch.run) continue
     if (row.dispatch === origin) return row
+    // 연결이 빠진 옛 기록은 같은 터미널을 새 Run 에 붙인 경우에만 복원한다.
+    if (row.terminal !== launch.terminal) continue
     if (!latest || Date.parse(row.at) > Date.parse(latest.at)) latest = row
   }
   return latest
@@ -243,7 +246,7 @@ function loadRepo(repo: Repo): RepoData {
       .flatMap((l) => {
         const origin = dispatchOrigin(l.dispatch, boundaries, resumes)
         if (origin && recorded.has(origin)) return []
-        const anchor = activeAnchor(l, history, origin, launched)
+        const anchor = activeAnchor(l, history, origin, resumes.get(l.dispatch), launched)
         if (!anchor || recorded.has(anchor.dispatch)) return []
         const rows = history.filter((h) => h.worktree === l.worktree && Date.parse(h.at) <= Date.parse(anchor.at) && !recorded.has(h.dispatch) && (!l.branch || !h.branch || h.branch === l.branch))
         return [{ launch: l, rows: rows.length ? rows : [anchor], anchor }]

@@ -1113,6 +1113,29 @@ test("다시 띄우기에 실패한 기록이 더 새로워도 기존 진행 중
   )
 })
 
+test("옛 이력에 터미널이 없어도 메인이 넘겨받은 작업을 보이고 뒤이은 시작 실패는 뺀다", () => {
+  rmSync(join(state(b), "launched-workers", "live1.json"))
+  const original = live("original", NOW - HOUR, "claude", { run: "old-run", terminal: null })
+  const moved = live("moved", NOW - HOUR / 2, "claude", { run: "new-run" })
+  const failed = live("failed", NOW - HOUR / 4, "claude", { run: "new-run" })
+  write(b, "launch-history.jsonl", [original])
+  write(b, "dispatch-links.jsonl", [
+    { before: original.dispatch, after: moved.dispatch, at: iso(NOW - HOUR / 2) },
+    { before: moved.dispatch, after: failed.dispatch, at: iso(NOW - HOUR / 4) },
+  ])
+  launched(moved, NOW - 1000)
+  launched(failed)
+  assert.deepEqual(
+    activeOf().map((r) => r.key),
+    [moved.dispatch],
+  )
+  write(b, "launch-history.jsonl", [{ ...original, terminal: "t" }])
+  assert.deepEqual(
+    activeOf().map((r) => r.key),
+    [moved.dispatch],
+  )
+})
+
 test("다시 띄운 작업은 띄우기 기록이 둘 다 남아 있어도 한 줄이고 두 실행의 비용을 한 번씩 더한다", () => {
   const first = live("live0", NOW - HOUR, "claude")
   const second = live("live1", NOW - HOUR / 2, "claude", { retry_of: "live0" })

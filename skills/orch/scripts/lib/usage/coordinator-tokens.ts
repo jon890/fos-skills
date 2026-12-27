@@ -344,10 +344,8 @@ export function createCoordinatorReader() {
         try {
           return readUsage(file, parse)
         } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-            unread = true
-            unreadable()
-          }
+          unread = true
+          unreadable()
           throw error
         }
       })

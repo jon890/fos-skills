@@ -254,6 +254,10 @@ test("Grok 사용량 파일을 읽지 못하면 다른 세션의 토큰과 누�
   assert.deepEqual([sum(got.turns), got.sessions, got.missing], [100, 1, 1])
   chmodSync(usage, 0o600)
   assert.deepEqual(inputs(reader), [100, 300])
+  rmSync(usage)
+  const removed = reader.turns(checkout, T0, T0 + 3600_000)
+  assert.ok("turns" in removed)
+  assert.deepEqual([sum(removed.turns), removed.sessions, removed.missing], [100, 1, 1])
 })
 
 test("Codex 누적값 일부가 줄었다가 회복하면 worker 판독기와 같은 토큰 수를 낸다", () => {
