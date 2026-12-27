@@ -188,6 +188,21 @@ test("창이 없고 출력도 30분 없으면 조용하다고 한 번만 알리�
   assert.match(sent[2].text, /멈춰 있다/)
 })
 
+test("조용하다고 알린 뒤에는 화면을 읽지 못해도 급한 알림을 보내지 않고, 창을 보면 알린다", () => {
+  const { world, sent, tick } = scene()
+  world.look = { choice: false }
+  world.output = T0
+  world.now = T0 + 30 * MIN
+  tick()
+  world.look = { error: "화면을 읽지 못했다" }
+  tick()
+  assert.equal(sent.length, 2)
+  world.look = { choice: true }
+  tick()
+  assert.equal(sent.length, 4)
+  assert.match(sent[2].text, /멈춰 있다/)
+})
+
 test("마지막 출력 시각을 모르면 조용하다고 알리지 않는다", () => {
   const { world, sent, tick } = scene()
   world.look = { choice: false }
@@ -318,6 +333,9 @@ test("에이전트마다 고르는 창을 알아보고, 명령이 도는 화면�
     ["Claude Code 허락", CLAUDE_PERMISSION, true],
     ["Claude Code 질문", CLAUDE_QUESTION, true],
     ["Claude Code 하위 에이전트의 허락", CLAUDE_AGENT_PERMISSION, true],
+    ["창 아래에 에이전트 목록이 있다", `${CLAUDE_AGENT_PERMISSION}\n\n  ⏺ main\n  ◯ sample-agent  예시 작업`, true],
+    ["입력란 아래에 에이전트 목록이 있다", `${CLAUDE_RUNNING}\n  ⏺ main\n  ◯ sample-agent`, false],
+    ["지나간 창 아래에 main 으로 시작하는 답변이 있다", `${CLAUDE_PERMISSION}\n⏺ main 브랜치를 합쳤다.`, false],
     ["Codex", CODEX_APPROVAL, true],
     ["Grok", GROK_PERMISSION, true],
     ["Grok, 첫 줄이 Always allow", `  Always allow: example-tool\n${GROK_PERMISSION}`, true],
@@ -742,6 +760,8 @@ test("사람 없는 인스턴스면 이 컴퓨터의 알림을 빼고, macOS 알
   assert.match(remote[remote.indexOf("--body") + 1], /^거실 맥 컴퓨터의 shop 저장소의 메인 세션이 2026-12-25 00:50\(KST\)부터 .*다음: .*사용자에게 바로 전한다/)
   const [quietLocal, quietRemote] = [calls.filter((argv) => argv[0] === "osascript")[1], calls.filter((argv) => argv.includes("--on"))[1]]
   assert.equal(calls.filter((argv) => argv[0] === "osascript")[2].at(-1), "orch: shop 메인 세션에 답할 창이 열려 있다")
+  assert.ok(local.join(" ").includes("sound name"))
+  assert.ok(!quietLocal.join(" ").includes("sound name"), "급하지 않은 알림은 소리를 내지 않는다")
   assert.equal(quietLocal.at(-1), "orch: shop 메인 세션이 조용하다")
   assert.equal(quietRemote[quietRemote.indexOf("--subject") + 1], "MAIN-QUIET 거실 맥 shop")
   assert.match(quietRemote[quietRemote.indexOf("--body") + 1], /^거실 맥 컴퓨터의 shop 저장소의 메인 세션이 30분 넘게 조용하다\. .*다음: 급하지 않다\. 사용자를 깨우지 않고/)

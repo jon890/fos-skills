@@ -13,7 +13,7 @@
 // 대상: 이 저장소의 메인 터미널(lib/coordinator/main-coordinator.ts 의 findMain) 하나다. 다른 저장소의 메인은 그 저장소의 루프가 본다.
 // 받는 곳: 이 컴퓨터의 알림(macOS 이고 사람 없는 인스턴스가 아닐 때)과, 저장소 경계 설정에 등록한 상대 컴퓨터의 코디네이터다.
 //     메인 Run 메일함에는 보내지 않는다. 멈춘 세션은 읽지 못한다.
-// 한 번만: 머신 폴더의 main-stuck.json(형식은 main-stuck.schema.ts)에 터미널, 시작 시각, 알린 곳을 적는다. 여러 저장소의 루프가 한 메인을 맡아도 한 번만 간다.
+// 한 번만: 머신 폴더의 main-window.json(형식은 main-stuck.schema.ts)에 터미널, 시작 시각, 알린 곳을 적는다. 여러 저장소의 루프가 한 메인을 맡아도 한 번만 간다.
 //     잠금 안에서 보낼 곳을 먼저 적고, 보내기는 잠금 밖에서 한다. 느린 전송이 잠금을 오래 잡아 다른 루프가 넘겨받는 일을 막는다.
 //     보내지 못한 곳(거절, 두 맥 경계의 거부, orca 없음)에는 간격(retryMs)을 늘려 가며 계속 다시 보낸다. 갔는지 알 수 없으면(시간 초과 등) UNSURE_MAX 번까지만 보낸다.
 //     멈춤이 풀리면 줄을 지운다. 시작 시각이 다르면 새 멈춤이다.
@@ -146,12 +146,23 @@ export function readWaits(): Map<string, Wait> | string {
   return got.ok ? waitsOf(got.data) : failReason("Orca 세션 목록을 읽지 못했다", got.error)
 }
 
+// 화면 끝에 붙는 Claude 의 에이전트 목록(「⏺ main」, 「◯ Explore」)을 뺀다. 창 아래에 있으면 choicePrompt 가 「⏺」 를 새 메시지로 읽어 창을 지나간 것으로 본다
+const AGENT_ROW = /^\s*[⏺◯]\s+\S/u
+const MAIN_ROW = /^\s*[⏺◯]\s+main(?:\s{2,}|\s*$)/u
+
+function withoutAgentList(raw: string[]): string[] {
+  const lines = raw.filter((line) => line.trim())
+  const rows = lines.slice(lines.findLastIndex((line) => !AGENT_ROW.test(line)) + 1)
+  const start = rows.findIndex((line) => MAIN_ROW.test(line))
+  return start < 0 ? lines : lines.slice(0, lines.length - rows.length + start)
+}
+
 export function lookAt(terminal: string): Look {
   const got = orcaJson<unknown>(["terminal", "read", "--terminal", terminal, "--screen"], { timeoutMs: LOCAL_TIMEOUT_MS })
   if (!got.ok) return { error: failReason("화면을 읽지 못했다", got.timedOut ? TIMED_OUT : got.error) }
   // Orca 는 화면을 그리지 못해도 성공으로 답한다. 창이 없는 화면으로 읽으면 진짜 멈춤을 놓친다
   if (!isObject(got.data) || !screenRendered(got.data)) return { error: "Orca 가 화면을 그리지 못했다" }
-  const lines = screenLines(got.data)
+  const lines = withoutAgentList(screenLines(got.data))
   return { choice: choicePrompt(lines) !== null || grokPermission(lines) }
 }
 
@@ -252,12 +263,14 @@ function keyOf(target: Target, notice: Notice): string {
   return notice === "quiet" ? `quiet:${target.id}` : target.id
 }
 
-// 이미 멈췄다고 알린 곳에는 조용하다고 또 알리지 않는다
+// 이미 멈췄다고 알린 곳에는 조용하다고 또 알리지 않는다.
+// 조용하다고 알린 곳에는 창을 봤을 때만 다시 알린다. 창이 없는 것을 확인한 뒤라, 화면을 한 번 읽지 못했다고 급한 알림을 보내지 않는다
 function dueTargets(row: StuckNotice | undefined, notice: Notice, targets: Target[], now: number): Target[] {
   if (!row) return targets
   return targets.filter((target) => {
     const key = keyOf(target, notice)
     const tried = row.tried[key]
+    if (notice === "unseen" && row.told.includes(keyOf(target, "quiet"))) return false
     return !row.told.includes(target.id) && !row.told.includes(key) && (!tried || now - tried.at >= retryMs(tried.count))
   })
 }
@@ -297,7 +310,9 @@ function titleOf(wait: Wait, repo: string, notice: Notice): string {
 
 function sendLocal(wait: Wait, repo: string, notice: Notice): Sent {
   // 글은 스크립트에 끼우지 않고 인자로 넘긴다
-  const script = ["on run argv", 'display notification (item 1 of argv) with title (item 2 of argv) sound name "Ping"', "end run"]
+  // 급하지 않은 알림은 소리를 내지 않는다
+  const sound = notice === "quiet" ? "" : ' sound name "Ping"'
+  const script = ["on run argv", `display notification (item 1 of argv) with title (item 2 of argv)${sound}`, "end run"]
   const done = run(["osascript", ...script.flatMap((line) => ["-e", line]), stuckText(wait, repo, notice), titleOf(wait, repo, notice)], { timeoutMs: LOCAL_TIMEOUT_MS })
   return done.code === 0 ? { ok: true } : { ok: false, unsure: done.timedOut, error: done.stderr || `종료 코드 ${done.code}` }
 }
@@ -335,7 +350,7 @@ export function notifyTargets(repo: string, platform: NodeJS.Platform = process.
 export function notifyMainStuck(ctx: StepContext, _state: StepState): StepResult {
   // Run 이 없는 루프에는 메인이 없다
   if (!ctx.primary) return {}
-  const file = join(machineDir(), "main-stuck.json")
+  const file = join(machineDir(), "main-window.json")
   try {
     watchMainStuck({
       repo: ctx.repo,

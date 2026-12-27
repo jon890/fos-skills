@@ -1,9 +1,10 @@
-// 머신 폴더의 main-stuck.json 의 형식. 읽고 쓰는 곳은 loop/steps/main-stuck.ts 다.
-// 지워져도 멈춰 있는 세션의 알림이 한 번 더 갈 뿐이라 머신 폴더에 둔다. 파일 옆 잠금(main-stuck.json.lock)을 잡은 루프만 고친다.
+// 머신 폴더의 main-window.json 의 형식. 읽고 쓰는 곳은 loop/steps/main-stuck.ts 다.
+// 옛 버전의 루프는 main-stuck.json 에 since 를 stateStartedAt 으로 적고, 값이 다른 줄을 지운다. 버전이 다른 루프가 함께 도는 동안 서로 지우지 않게 이름을 나눴다.
+// 지워져도 멈춰 있는 세션의 알림이 한 번 더 갈 뿐이라 머신 폴더에 둔다. 파일 옆 잠금(main-window.json.lock)을 잡은 루프만 고친다.
 import { isObject } from "../../core/json.ts"
 
 export const STORED = {
-  path: "~/.cache/orch/main-stuck.json",
+  path: "~/.cache/orch/main-window.json",
   summary: "메인 세션이 허락 화면이나 질문 화면에서 멈췄다고 알린 곳을 적어 같은 멈춤을 다시 알리지 않게 한다.",
   cleanup: "멈춤이 풀리면 다음 빠른 틱이 그 터미널의 줄을 지운다. 파일이 지워지면 아직 멈춰 있는 세션을 한 번 더 알린다.",
 }
