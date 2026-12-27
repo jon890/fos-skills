@@ -1,5 +1,5 @@
 import { test, expect } from "claude-code/testing"
-import { START_PROMPT, DECIDE_PROMPT, NIGHT_PROMPT, WRAPUP_PROMPT, PR_LIMIT } from "../hooks/register.js"
+import { START_PROMPT, DECIDE_PROMPT, NIGHT_PROMPT, WRAPUP_PROMPT, PR_LIMIT, checkPrompt, resumePrompt } from "../hooks/register.js"
 
 const BOARD = JSON.stringify({
   updatedAt: "2026-10-22T10:00:00+09:00",
@@ -909,6 +909,82 @@ test("클라우드에서 도는 작업이 없으면 상자를 그리지 않는�
   const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
   expect(await ui.find({ type: "Box", key: "live-clouds" })).toBeFalsy()
   await ui.unmount()
+})
+
+for (const [phase, state, pr] of [
+  ["작업 시작", "running", null],
+  ["PR 열림", "pr-open", 42],
+  ["작업 종료", null, null],
+] as const) {
+  test(`클라우드 ${phase} 상태에 맞춰 항목과 진행 중 수, 확인과 재개 요청문을 그린다`, async ($, on) => {
+    const filled: string[] = []
+    on("prompt.fill", (_, e) => {
+      filled.push(e.text)
+      return { isFilled: true }
+    })
+    const startedAt = "2026-12-24T01:02:00.000Z"
+    const url = "https://example.test/session/board"
+    const sessions = [
+      { id: "legacy", title: "연결 정보 없는 작업", state: "running", startedAt },
+      ...(state
+        ? [
+            { id: "impl", item: "doing", title: "클라우드 구현", state, startedAt, url, pr },
+            { id: "verify", item: "old", title: "클라우드 검증", state: "running", startedAt },
+            { id: "wait", item: "wait", title: "클라우드 문서", state: "running", startedAt },
+          ]
+        : []),
+    ]
+    const items = [
+      { id: "doing", status: "doing", pr: "#9", worktree: "wt-doing", absorbed: ["old"], next: "1. 구현" },
+      { id: "wait", status: "wait", worktree: "wt-wait", next: "1. [ask] 문구 확인\n2. [wait: 검수 회신] 배포" },
+      { id: "other", status: "wait", next: "1. [wait: 검수 회신] 배포" },
+    ]
+    await start(
+      $,
+      on,
+      (argv) =>
+        String(argv[2]).endsWith("/work-board/bin/cloud-sessions.ts") ? { exitCode: 0, stdout: JSON.stringify({ sessions, error: null }), stderr: "" } : { exitCode: 1, stdout: "", stderr: "없음" },
+      JSON.stringify({ items }),
+    )
+    const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
+    let cloudBox
+    for (let i = 0; i < 50 && !cloudBox; i++) cloudBox = await ui.find({ type: "Box", key: "live-clouds" })
+    expect(textOf(cloudBox as Drawn)).toContain("연결 정보 없는 작업")
+    const item = (await ui.find({ type: "Box", key: "item-doing" })) as Drawn
+    const shown = textOf(item)
+    expect(shown).not.toContain("연결 정보 없는 작업")
+    expect(await ui.find({ type: "Text", text: state ? "진행 중  2" : "진행 중  1" })).toBeTruthy()
+    expect(await ui.find({ type: "Text", text: state ? /검수 회신.*항목 2개\(진행 중 1\)/ : /검수 회신.*항목 2개$/ })).toBeTruthy()
+    expect(textOf((await ui.find({ type: "Box", key: "item-wait" })) as Drawn)).toContain("문구 확인")
+    await ui.press({ key: "check-doing" })
+    await ui.press({ key: "check-wait" })
+    expect(filled[1]).toContain("대기 사유를 다시 확인")
+    if (state) {
+      expect(shown).toMatch(/클라우드가 하는 중.*클라우드 구현.*\d\d:\d\d 시작/)
+      expect(shown).toContain("클라우드 검증")
+      expect(shown).toContain("기록 PR")
+      expect(shown).not.toContain("worker 없음")
+      expect(shown).toContain(url)
+      expect(filled[0]).toMatch(/- worker: .*클라우드 구현.*클라우드 검증/)
+      expect(filled[1]).toMatch(/- worker: .*클라우드 문서/)
+      if (pr) {
+        expect(shown.indexOf("[PR #42]")).toBeGreaterThan(-1)
+        expect(shown.indexOf("[PR #42]")).toBeLessThan(shown.indexOf("[PR #9]"))
+      }
+    } else {
+      expect(shown).not.toContain("클라우드가 하는 중")
+      expect(shown).toContain("worker 없음")
+    }
+    await ui.unmount()
+  })
+}
+
+test("로컬 worker 목록을 읽었어도 클라우드 작업을 읽지 못하면 두 요청문에 확인하지 못했다고 적는다", () => {
+  const item = { id: "a", worktree: "wt-a" }
+  expect(checkPrompt(item, null, [], true, null)).toContain("- worker: 확인하지 못함")
+  expect(resumePrompt(item, null, [], true, { sessions: [], error: "기록 오류" })).toContain("- worker: 확인하지 못함")
+  expect(checkPrompt(item, null, [], true, { sessions: [{ id: "legacy", state: "running" }] })).toContain("- worker: 확인하지 못함")
+  expect(resumePrompt(item, null, [], true, { sessions: [], error: null })).toContain("- worker: 없음")
 })
 
 for (const [name, queue] of [

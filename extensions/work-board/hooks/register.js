@@ -9,6 +9,7 @@ import { hasPrRows, prRowsOf, rowMerged, rowPaneText, rowViews, rowsProgress } f
 import { compareFosPluginVersions } from "../../../modules/kit/fos-plugin-version.ts"
 import { boardFormatProblem } from "../../../modules/work-board/format.ts"
 import { prNumbers as prNumberTexts } from "../../../skills/orch/scripts/core/board-pr-stages.ts"
+import { absorbedIds } from "../../../skills/orch/scripts/core/board-details.ts"
 import { actionsIds, currentChecks, FAILED_CONCLUSIONS, FAILED_STATES } from "../../../skills/orch/scripts/core/checks.ts"
 import { normalizeLines, openPrRowTexts, parseStep, stepBody, stepProgress, stepRows, waitCauseGroups, waitCauses, waitReasons } from "./wait-reasons.js"
 import { requestDisplayName, requestView } from "./request-tag.js"
@@ -703,11 +704,11 @@ export function prRowsAfter(rows) {
 }
 
 // 진행 중 항목들의 끝낸 단계 합과 전체 단계 합. missing 은 진행률이 없는 진행 중 항목 수다
-export function overallProgress(items) {
+export function overallProgress(items, clouds) {
   let done = 0
   let total = 0
   let missing = 0
-  for (const item of items.filter((row) => row.status === "doing")) {
+  for (const item of items.filter((row) => boardItemStatus(row, clouds) === "doing")) {
     const match = PROGRESS.exec(itemProgress(item) || "")
     if (!match) missing += 1
     else {
@@ -810,6 +811,26 @@ export function parseCloudView(stdout) {
   if (!value || typeof value !== "object" || !Array.isArray(value.sessions)) throw new Error("클라우드 작업 출력 형식이 달라요")
   const rows = (list) => (Array.isArray(list) ? list : []).filter((row) => row && typeof row.id === "string")
   return { sessions: rows(value.sessions), waits: rows(value.waits), error: value.error || null }
+}
+
+function itemClouds(item, view) {
+  if (!view?.sessions.length) return []
+  const ids = new Set([item.id, ...absorbedIds(item)])
+  return view.sessions.filter((row) => typeof row.item === "string" && ids.has(row.item))
+}
+
+function boardItemStatus(item, view) {
+  return item.status === "doing" || itemClouds(item, view).length > 0 ? "doing" : item.status
+}
+
+// 열린 목록에 없는 번호는 닫혔는지 단정할 수 없어, 클라우드가 일하는 동안 기록으로 표시한다.
+function itemPrDisplay(item, clouds, prs) {
+  const saved = prNumbers(item.pr)
+  if (!clouds.length) return { cloud: [], current: saved, recorded: [] }
+  const cloud = [...new Set(clouds.filter((row) => row.state === "pr-open" && row.pr).map((row) => row.pr))]
+  const other = saved.filter((n) => !cloud.includes(n))
+  const open = new Set((prs ?? []).map((pr) => pr.number))
+  return { cloud, current: other.filter((n) => open.has(n)), recorded: other.filter((n) => !open.has(n)) }
 }
 
 // 클라우드 작업 한 줄. 세션 주소는 링크로 따로 붙인다
@@ -955,19 +976,25 @@ export const CHECK_PROMPT = [
 ].join("\n")
 
 // 요청문의 worker 줄. known 이 false 면 worker 목록을 읽지 못한 것이라 없다고 적지 않는다
-function promptWorker(item, worker, prs, known) {
-  if (worker) return workerLine(worker, prs)
-  return (known ? "없음" : "확인하지 못함") + (item.worktree ? " (워크트리 " + item.worktree + ")" : "")
+function promptWorker(item, worker, prs, known, view) {
+  const clouds = itemClouds(item, view)
+  const cloudKnown = view !== null && !view?.error && !view?.sessions.some((row) => !Object.hasOwn(row, "item"))
+  const parts = [
+    ...(worker ? [workerLine(worker, prs)] : []),
+    ...clouds.map((row) => ["클라우드가 하는 중 · " + cloudText(row), row.url].filter(Boolean).join(" · ")),
+    ...(!cloudKnown && (worker || clouds.length) ? ["클라우드 작업 확인하지 못함"] : []),
+  ]
+  return parts.join(" / ") || (known && cloudKnown ? "없음" : "확인하지 못함") + (item.worktree ? " (워크트리 " + item.worktree + ")" : "")
 }
 
 // 항목 하나의 상태 확인 요청문. 진행 중 항목의 제목 줄을 누르면 입력란에 채운다
-export function checkPrompt(item, worker, prs, known = true) {
+export function checkPrompt(item, worker, prs, known = true, clouds) {
   const steps = stepRows(item)
     .filter((row) => row.step && (row.state === "now" || row.state === "todo"))
     .map((row) => stepBody(row.text))
   const prRows = openPrRowTexts(item)
   const numbers = prNumbers(item.pr)
-  const who = promptWorker(item, worker, prs, known)
+  const who = promptWorker(item, worker, prs, known, clouds)
   return [
     "보드 항목 " + item.id + " 의 지금 상태를 확인하고 다음 단계를 이어 가 줘. (" + (item.title || item.id) + ")",
     "- 끝나지 않은 단계: " + (steps.length ? steps.join(" / ") : prRows.length ? "없음(아래 PR 줄이 남았다)" : "없음"),
@@ -989,10 +1016,10 @@ export const RESUME_PROMPT = [
 ].join("\n")
 
 // 대기 항목 하나의 재개 요청문. 대기 사유를 다시 확인하고 조사를 이어 가게 한다
-export function resumePrompt(item, worker, prs, known = true) {
+export function resumePrompt(item, worker, prs, known = true, clouds) {
   const reasons = waitReasons(item)
   const numbers = prNumbers(item.pr)
-  const who = promptWorker(item, worker, prs, known)
+  const who = promptWorker(item, worker, prs, known, clouds)
   return [
     "보드 항목 " + item.id + " 의 대기 사유를 다시 확인하고 조사를 재개해 줘. (" + (item.title || item.id) + ")",
     "- 대기 사유: " + (reasons.length ? reasons.join(" / ") : "적혀 있지 않음"),
@@ -1043,8 +1070,8 @@ export function causeGroupText({ cause, items, doing, steps }, root) {
 }
 
 // 제목 줄 클릭이 채우는 요청문. 대기 항목은 재개 요청문, 진행 중 항목은 상태 확인 요청문이다
-export function itemPrompt(item, worker, prs, known = true) {
-  return item.status === "wait" ? resumePrompt(item, worker, prs, known) : checkPrompt(item, worker, prs, known)
+export function itemPrompt(item, worker, prs, known = true, clouds) {
+  return item.status === "wait" ? resumePrompt(item, worker, prs, known, clouds) : checkPrompt(item, worker, prs, known, clouds)
 }
 
 // ---- 플러그인 버전 ----
@@ -1184,7 +1211,7 @@ export function updateVisible(install, latest) {
 
 // 상태 줄 한 줄. 실제 상태와 수동 항목을 함께 센다
 export function statusLine(items, state, freshness = null, approvalCount = 0) {
-  const count = (status) => items.filter((item) => item.status === status).length
+  const count = (status) => items.filter((item) => boardItemStatus(item, state.clouds) === status).length
   const pausedLabel = (at) => {
     if (!freshness?.paused) return ""
     const stamp = clockOf(at)
@@ -2223,7 +2250,7 @@ export function register(on) {
     }
     const items = board && Array.isArray(board.items) ? board.items : []
     const rank = (item) => (isBoardPriority(item.priority) ? item.priority : Number.MAX_SAFE_INTEGER + 1)
-    const sectionItems = (status) => items.filter((item) => item.status === status).sort((a, b) => rank(a) - rank(b))
+    const sectionItems = (status) => items.filter((item) => boardItemStatus(item, live.clouds) === status).sort((a, b) => rank(a) - rank(b))
     // 맡은 worker 가 없는 줄. 단계가 idle_min 넘게 worker 없이 남았으면 경과 시간을 붙이고 노란색으로 그린다
     // 판정 명령을 읽지 못했으면 orch 기본값(30분)으로 잰다
     const idleView = (item, rows) => {
@@ -2248,6 +2275,20 @@ export function register(on) {
 
     // 들여 쓴 한 줄. 공백 대신 Box 의 왼쪽 여백으로 들여 써서 줄바꿈된 뒷줄도 같은 자리에서 시작한다
     const indent = (key, left, child) => Box({ key, paddingLeft: left, children: [child] })
+    const cloudRow = (row, inItem = false) =>
+      Box({
+        key: "cloud-" + row.id,
+        paddingLeft: inItem ? 2 : 0,
+        flexDirection: "column",
+        children: [
+          Text({ key: "line", color: row.state === "overdue" ? "yellow" : undefined, wrap: "wrap", children: [(inItem ? "☁ 클라우드가 하는 중 · " : "☁ ") + cloudText(row)] }),
+          ...(row.url
+            ? [indent("url", 2, Link({ key: "link", href: row.url, children: [Text({ color: "cyan", underline: true, wrap: "wrap", children: ["↗ " + row.url] })] }))]
+            : inItem
+              ? []
+              : [dim("url", "  세션 주소를 읽지 못했어요. 웹 목록에서 orch-" + row.id + " 를 찾아요")]),
+        ],
+      })
     const workerActivityLine = (key, label, activity) => {
       const parts = activityParts(key, activity, false)
       return parts.length ? Box({ key, flexDirection: "row", flexWrap: "wrap", columnGap: 1, children: [label, ...parts] }) : label
@@ -2382,13 +2423,13 @@ export function register(on) {
         : [item.title || item.id]
       const mark = Text({ key: "mark", color: section.color, children: [section.mark] })
       const titleView =
-        done || !checkable(item)
+        done || (!checkable(item) && itemClouds(item, live.clouds).length === 0)
           ? Text({ key: "title", dimColor: done, strikethrough: done, bold: !done, wrap: "wrap", children: title })
           : Button({
               key: "check-" + item.id,
               plain: true,
               onPress: () => {
-                fillPrompt($, itemPrompt(item, worker, ownPrs(item, live.prs, rootDir), live.workers !== null))
+                fillPrompt($, itemPrompt(item, worker, ownPrs(item, live.prs, rootDir), live.workers !== null, live.clouds))
                 $.ui.invalidate("ui.render")
               },
               children: [Text({ key: "title", bold: true, wrap: "wrap", children: title })],
@@ -2417,12 +2458,13 @@ export function register(on) {
       })
     // 대기 항목의 첫 원인. 접힌 보기에서도 제목 바로 아래에 그린다
     const firstCause = (item, section) => {
-      const cause = section.status === "wait" ? waitCauses([item])[0] : undefined
+      const cause = item.status === "wait" ? waitCauses([item])[0] : undefined
       return cause ? [indent("cause", 2, causeLine("cause-line", "기다림: ", causeName(cause, items, live.prs, rootDir), causeText(cause, rootDir), { color: section.color }))] : []
     }
     // 진행 중과 대기 항목 둘 이상이 함께 기다리는 원인. 대기 묶음 맨 위에 많이 막는 순서로 보인다
     const sharedCauses = () => {
-      const groups = waitCauseGroups(waitCauses([...sectionItems("wait"), ...sectionItems("doing")]), rootDir)
+      const doing = sectionItems("doing").map((item) => (item.status === "doing" ? item : { ...item, status: "doing" }))
+      const groups = waitCauseGroups(waitCauses([...sectionItems("wait"), ...doing]), rootDir)
       const rest = groups.length - CAUSES_SHOWN
       return groups.length === 0
         ? []
@@ -2441,8 +2483,6 @@ export function register(on) {
     // 항목은 「표시 제목」, 대기 항목의 첫 원인, 막대, 담당·PR 줄(있을 때), 「▶ 지금 단계」, worker 줄을 그린다. 끝낸 단계와 남은 단계는 수 단추로 접는다
     // 완료 항목은 막대 줄이 없다
     const itemView = (item, section) => {
-      // board.ts 는 PR 번호 하나를 숫자로 저장한다. 옛 값(「#9」)과 같게 # 를 붙여 그린다
-      const meta = [item.owner, typeof item.pr === "number" ? "#" + item.pr : item.pr].filter(Boolean)
       const done = section.status === "done"
       const bar = progressBar(itemProgress(item), 10)
       const rows = done ? [] : stepRows(item)
@@ -2450,6 +2490,12 @@ export function register(on) {
       const allRows = workerRowsFor(item, live.workers)
       const working = allRows.filter((row) => row.status === "working" && !(done && row.legacy))
       const itemPrs = ownPrs(item, live.prs, rootDir)
+      const clouds = itemClouds(item, live.clouds)
+      const prDisplay = itemPrDisplay(item, clouds, itemPrs)
+      const current = [...(item.owner ? [item.owner] : []), ...prDisplay.cloud.map((n) => prLink(n)), ...prDisplay.current.map((n) => prLink(n, item))]
+      const separated = (parts) => parts.flatMap((part, i) => (i > 0 ? ["  ·  ", part] : [part]))
+      const meta = separated(current)
+      if (prDisplay.recorded.length) meta.push(...(meta.length ? ["  ·  "] : []), "기록 PR ", ...separated(prDisplay.recorded.map((n) => prLink(n, item))))
       const activity = boardActivity(
         done ? working : allRows,
         rows.map((row) => ({ ...row, number: parseStep(row.text)?.number })),
@@ -2504,20 +2550,21 @@ export function register(on) {
                     key: "meta",
                     dimColor: true,
                     wrap: "wrap",
-                    children: [...(item.owner ? [item.owner] : []), ...prNumbers(item.pr).flatMap((n, i) => [...(item.owner || i > 0 ? ["  ·  "] : []), prLink(n, item)])],
+                    children: meta,
                   }),
                 ),
               ]
             : []),
           ...foldedSteps(item, rows, activity.steps, prLines, prRowsAfter(rows)),
           ...workerViews,
-          ...(!done && working.length === 0 && item.worktree ? [indent("w", 2, idleView(item, rows))] : []),
+          ...clouds.map((row) => cloudRow(row, true)),
+          ...(!done && working.length === 0 && clouds.length === 0 && item.worktree ? [indent("w", 2, idleView(item, rows))] : []),
         ],
       })
     }
 
     // 결정 필요: worker 질문 수와 수동 decide 항목의 남은 줄
-    const decideRows = sectionItems("decide")
+    const decideRows = items.filter((item) => item.status === "decide").sort((a, b) => rank(a) - rank(b))
     const asked = Array.isArray(live.questions) ? live.questions : []
     const questionView = (q) => {
       const worker = Array.isArray(live.workers) ? live.workers.find((w) => w.id === q.dispatch) : null
@@ -2553,7 +2600,11 @@ export function register(on) {
               ...(questionError ? [dim("qe", "읽지 못했어요: " + questionError)] : []),
               ...(live.questionsLimited ? [dim("ql", "최근 질문 100건과 읽지 않은 질문 최대 100건 기준이에요. 더 오래된 미답변은 빠질 수 있어요.")] : []),
               ...asked.map(questionView),
-              ...decideRows.map((item) => itemView(item, SECTIONS[0])),
+              ...decideRows.map((item) =>
+                boardItemStatus(item, live.clouds) === "doing"
+                  ? Text({ key: "decision-" + item.id, wrap: "wrap", children: [(item.title || item.id) + " · 진행 중 항목에서 확인"] })
+                  : itemView(item, SECTIONS[0]),
+              ),
             ]),
           ]
 
@@ -2772,18 +2823,7 @@ export function register(on) {
         : [
             box("live-clouds", "magenta", "클라우드 작업  " + (clouds.error ? "-" : clouds.sessions.length + (clouds.waits.length ? "  대기 " + clouds.waits.length : "")), [
               ...(clouds.error ? [dim("ce", "읽지 못했어요: " + clouds.error)] : []),
-              ...clouds.sessions.map((row) =>
-                Box({
-                  key: "cloud-" + row.id,
-                  flexDirection: "column",
-                  children: [
-                    Text({ key: "line", color: row.state === "overdue" ? "yellow" : undefined, wrap: "wrap", children: ["☁ " + cloudText(row)] }),
-                    row.url
-                      ? indent("url", 2, Link({ key: "link", href: row.url, children: [Text({ color: "cyan", underline: true, wrap: "wrap", children: ["↗ " + row.url] })] }))
-                      : dim("url", "  세션 주소를 읽지 못했어요. 웹 목록에서 orch-" + row.id + " 를 찾아요"),
-                  ],
-                }),
-              ),
+              ...clouds.sessions.map((row) => cloudRow(row)),
               ...clouds.waits.map((row) => Text({ key: "cloud-wait-" + row.id, dimColor: true, wrap: "wrap", children: ["☁ " + cloudWaitText(row)] })),
             ]),
           ]
@@ -2925,7 +2965,7 @@ export function register(on) {
     if (board && !board.error) for (const id of folded) if (!shownFolds.has(id)) folded.delete(id)
 
     // 전체 진행률: 진행 중 항목들의 끝낸 단계 합 / 전체 단계 합
-    const overall = overallProgress(items)
+    const overall = overallProgress(items, live.clouds)
     const overallView = Box({
       key: "overall",
       flexDirection: "row",
