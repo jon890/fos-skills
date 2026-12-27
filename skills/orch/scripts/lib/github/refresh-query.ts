@@ -58,6 +58,8 @@ function next<T>(connection: Connection<T>) {
   return connection.pageInfo.endCursor
 }
 
+const proof = (repo: string, pr: Node) => repo.toLowerCase() + "#" + pr.number + "@" + (pr.lastEditedAt ?? pr.mergedAt)
+
 function explicit(pr: Node, repo: string) {
   if (pr.state !== "MERGED" || !pr.mergedAt || typeof pr.body !== "string" || (pr.lastEditedAt && Date.parse(pr.lastEditedAt) > Date.parse(pr.mergedAt))) return undefined
   return completesIssue(pr.body, repo) ?? undefined
@@ -76,7 +78,8 @@ function parse(value: unknown, { target: t, previous }: Read, detail: boolean): 
   if (!n || n.number !== t.number || !n.updatedAt || !["Issue", "PullRequest"].includes(n.__typename) || !["OPEN", "CLOSED", "MERGED"].includes(n.state)) throw new Error("상태 미확인")
   if (n.__typename === "PullRequest") {
     if (!n.headRefName || typeof n.isDraft !== "boolean") throw new Error("PR 미확인")
-    return { kind: "pr", state: n.state, stamp: n.updatedAt, draft: n.isDraft, head: n.headRefName, completes: detail ? explicit(n, t.repo) : undefined }
+    const completes = detail ? explicit(n, t.repo) : undefined
+    return { kind: "pr", state: n.state, stamp: n.updatedAt, draft: n.isDraft, head: n.headRefName, completes, evidence: completes ? [proof(t.repo, n)] : undefined }
   }
   const events = n.timelineItems
   const stamp = n.updatedAt + "/" + events.totalCount
@@ -88,7 +91,7 @@ function parse(value: unknown, { target: t, previous }: Read, detail: boolean): 
   for (const event of events.nodes) {
     if (event.__typename === "ReopenedEvent") reopened = event.createdAt
     const pr = event.source
-    if (pr?.repository?.nameWithOwner.toLowerCase() === t.repo.toLowerCase() && explicit(pr, t.repo) === t.key) evidence.add("#" + pr.number + "@" + (pr.lastEditedAt ?? pr.mergedAt))
+    if (pr?.repository?.nameWithOwner.toLowerCase() === t.repo.toLowerCase() && explicit(pr, t.repo) === t.key) evidence.add(proof(t.repo, pr))
   }
   return { kind: "issue", state: n.state, stamp, edited: n.lastEditedAt, checklist: completedChecklist(n.body), evidence: [...evidence], cursor, reopened }
 }

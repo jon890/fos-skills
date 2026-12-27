@@ -132,6 +132,26 @@ test("연결이 바뀐 뒤 조회 실패가 나도 이전 상세 자료에 새 �
   assert.equal(s.results[repo + "#1"].lastRevision, "new")
 })
 
+test("같은 완료 PR이 댓글로 갱신돼도 교차 참조와 본문에서 같은 근거를 얻는다", async () => {
+  const state = parseState()
+  const merged = {
+    ...pr(2).value,
+    state: "MERGED",
+    repository: { nameWithOwner: repo },
+    mergedAt: "2026-10-01T00:00:00Z",
+    body: "<!-- orch-completes-issue -->\nhttps://github.com/example/app/issues/1",
+  }
+  const row = issue()
+  row.value.timelineItems.nodes.push({ __typename: "CrossReferencedEvent", source: merged })
+  const read = async () => ({ data: { r0: row, r1: { value: merged } } })
+  await checkTargets(state, targets(1, 2), "rev", [], read, noop)
+  const evidence = state.results[repo + "#1"].last.evidence
+  assert.deepEqual(evidence, [repo + "#2@" + merged.mergedAt])
+  merged.updatedAt = "v2"
+  await checkTargets(state, targets(2), "rev", [], async () => ({ data: { r0: { value: merged } } }), noop)
+  assert.deepEqual(state.results[repo + "#2"].last.evidence, evidence)
+})
+
 test("영수증 저장 전에 죽으면 미확인으로 남기고 거절이 확실할 때만 다시 보낸다", () => {
   const c = [{ key: "x", reason: "완료", revision: "1" }]
   const s = parseState()

@@ -148,8 +148,7 @@ function reconcile(repo: string, file: string, slug: string, now: Date, data: Re
     if (snapshot.kind !== "issue" || snapshot.state !== "OPEN") continue
     const connected = data.items.filter((item) => issueKey(item.issue) === key)
     if (connected.some((i) => !valid(i.id))) continue
-    const evidence = [...(snapshot.evidence ?? [])]
-    for (const r of Object.values(state.results)) if (r.status === "ok" && r.last?.completes === key) evidence.push(r.last.stamp)
+    const evidence = [...new Set([...(snapshot.evidence ?? []), ...Object.values(state.results).flatMap((r) => (r.status === "ok" && r.last?.completes === key ? (r.last.evidence ?? []) : []))])]
     if (snapshot.checklist) evidence.push("완료 목록")
     const decision = issueAssessment(repo, key, data.records)?.decision
     if (!evidence.length && !decision) continue
