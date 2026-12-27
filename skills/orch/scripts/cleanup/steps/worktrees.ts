@@ -43,9 +43,9 @@
 //
 // 바로 지우는 것 (스펙 docs/features/orch/orphan-cleanup/spec.md):
 //     아래 「정리 대상」 가운데 유예 없이 지우는 것은 PR 이 MERGED 이고 worker 행이나 띄우기 기록이 있는 워크트리와 --remove-kept 로 지목한 것뿐이다.
-//     읽지 못한 띄우기 기록이 하나라도 있으면(lib/cleanup/owner-records.ts) 살아 있는 worker 가 있는지 몰라 --remove-kept 로 지목한 것만 지운다. 리뷰와 검증 워크트리, 남은 폴더도 같다.
 //     나머지는 끝난 worker 의 터미널을 닫고 dispatch 를 반납한 뒤 남기고, 주인 없는 것의 판정(orphans.ts)이 유예 뒤 지운다.
 //     지시서도 그대로 두어 `cleanup.specs_days` 의 기한을 따른다
+//     읽지 못한 띄우기 기록이 하나라도 있으면(lib/cleanup/owner-records.ts) 살아 있는 worker 가 있는지 몰라 --remove-kept 로 지목한 것만 지운다. 리뷰와 검증 워크트리, 남은 폴더도 같다.
 //
 // 정리 대상 (브랜치마다):
 //     - 그 브랜치의 PR 이 MERGED 다
