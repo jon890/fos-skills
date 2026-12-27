@@ -147,6 +147,42 @@ function run(argv: string[]): number {
   }
 
   const targets = () => iterTargets(root, false, scope).filter((path) => isRelativeTo(pyResolve(path), root))
+  const repoPlugins = pjoin(root, "plugins")
+  const manifestNames = new Map<string, Set<string>>()
+
+  function pluginNamesAt(dir: string): Set<string> {
+    const cached = manifestNames.get(dir)
+    if (cached) return cached
+    const names = new Set<string>()
+    if (pathParent(dir) === repoPlugins) names.add(pathName(dir))
+    for (const manifest of [".claude-plugin/plugin.json", ".codex-plugin/plugin.json"]) {
+      const file = pjoin(dir, manifest)
+      if (!isFile(file)) continue
+      try {
+        const data: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(readFileSync(file)))
+        if (typeof data === "object" && data !== null && !Array.isArray(data) && typeof (data as Record<string, unknown>).name === "string") names.add((data as Record<string, string>).name)
+      } catch {
+        continue
+      }
+    }
+    manifestNames.set(dir, names)
+    return names
+  }
+
+  function registerQualified(dir: string, names: string[], boundary: string): void {
+    const parts = relativeTo(dir, boundary).split("/")
+    if (parts.some((part, at) => [".claude", ".codex", ".agents"].includes(part) && parts[at + 1] === "skills")) return
+    for (const parent of [dir, ...pathParents(dir)]) {
+      const owners = pluginNamesAt(parent)
+      for (const owner of owners) {
+        for (const name of names) {
+          const key = `${owner}:${name}`
+          qualifiedDirs.set(key, [...(qualifiedDirs.get(key) ?? []), dir])
+        }
+      }
+      if (owners.size || parent === boundary) break
+    }
+  }
 
   function namesIn(dir: string): string[] {
     const folder = pathName(dir)
@@ -166,12 +202,14 @@ function run(argv: string[]): number {
   function installedSkills(): Set<string> {
     const names = new Set<string>()
     const h = home()
-    function register(dir: string, dirs: Map<string, string[]>): void {
+    function register(dir: string, dirs: Map<string, string[]>, pluginBase?: string): void {
       const hasSkill = isFile(pjoin(dir, "SKILL.md"))
-      for (const name of namesIn(dir)) {
+      const skillNames = namesIn(dir)
+      for (const name of skillNames) {
         names.add(name)
         if (hasSkill) dirs.set(name, [...(dirs.get(name) ?? []), dir])
       }
+      if (hasSkill && pluginBase) registerQualified(dir, skillNames, pluginBase)
     }
     for (const base of [pjoin(h, ".claude/skills"), pjoin(h, ".codex/skills"), pjoin(h, ".agents/skills"), pjoin(root, ".claude/skills"), pjoin(root, ".agents/skills"), pjoin(root, "skills")]) {
       if (isDir(base)) for (const folder of readdirSync(base)) register(pjoin(base, folder), standaloneDirs)
@@ -188,7 +226,7 @@ function run(argv: string[]): number {
           // 플러그인 루트. `skills/<이름>/...` 백틱 경로를 이 폴더 기준으로 찾는다
           if (exists(pjoin(step.current, ".claude-plugin/plugin.json"))) pluginRoots.add(step.current)
           if (exists(pjoin(step.current, "SKILL.md"))) {
-            register(step.current, installedDirs)
+            register(step.current, installedDirs, plug)
             if (pathName(pathParent(step.current)) === "skills") pluginRoots.add(pathParent(pathParent(step.current)))
           }
         }
@@ -198,20 +236,12 @@ function run(argv: string[]): number {
 
   // 저장소가 가진 플러그인 이름 — `plugins/<이름>/` 과 plugin.json 의 name
   function pluginNames(): Set<string> {
-    const names = new Set<string>()
-    const pluginsDir = pjoin(root, "plugins")
-    const dirs = isDir(pluginsDir) ? readdirSync(pluginsDir).filter((d) => isDir(pjoin(pluginsDir, d))) : []
-    for (const d of dirs) names.add(d)
-    const manifests = [pjoin(root, ".claude-plugin/plugin.json"), ...dirs.map((d) => pjoin(pluginsDir, d, ".claude-plugin/plugin.json")).filter((p) => exists(p))]
-    for (const manifest of manifests) {
-      try {
-        const data: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(readFileSync(manifest)))
-        if (typeof data === "object" && data !== null && !Array.isArray(data) && typeof (data as Record<string, unknown>).name === "string") names.add((data as Record<string, string>).name)
-      } catch {
-        continue
-      }
-    }
-    return names
+    const nested = isDir(repoPlugins)
+      ? readdirSync(repoPlugins)
+          .map((dir) => pjoin(repoPlugins, dir))
+          .filter(isDir)
+      : []
+    return new Set([root, ...nested].flatMap((dir) => [...pluginNamesAt(dir)]))
   }
 
   // 저장소 안 스킬 이름 → SKILL.md 를 가진 디렉터리들
@@ -220,7 +250,9 @@ function run(argv: string[]): number {
     for (const skillFile of iterTargets(root)) {
       if (pathName(skillFile) === "SKILL.md" && isRelativeTo(pyResolve(skillFile), root)) {
         const dir = pathParent(skillFile)
-        for (const name of namesIn(dir)) dirs.set(name, [...(dirs.get(name) ?? []), dir])
+        const names = namesIn(dir)
+        for (const name of names) dirs.set(name, [...(dirs.get(name) ?? []), dir])
+        registerQualified(dir, names, root)
       }
     }
     return dirs
@@ -339,16 +371,11 @@ function run(argv: string[]): number {
   }
 
   // 같은 줄이 이름으로 부른 스킬 폴더에 그 경로가 있는지.
-  // `plugin:skill` 꼴은 앞쪽이 알려진 플러그인 이름일 때만 스킬 지명으로 받는다
-  function inSiblingSkill(line: string, bare: string, siblings: Map<string, string[]>, plugins: Set<string>): boolean {
-    const unqualified = new Set(findall(SKILL_REF, line).map((match) => match[1]))
-    const named = new Set(unqualified)
-    for (const m of findall(QUALIFIED_SKILL, line)) if (plugins.has(m[1])) named.add(m[2])
-    return [...named].some((name) => {
-      const dirs = [...(siblings.get(name) ?? []), ...(installedDirs.get(name) ?? [])]
-      if (unqualified.has(name)) dirs.push(...(standaloneDirs.get(name) ?? []))
-      return dirs.some((dir) => exists(pjoin(dir, bare)))
-    })
+  // `plugin:skill` 꼴은 해당 플러그인의 스킬에서만 찾는다
+  function inSiblingSkill(line: string, bare: string, siblings: Map<string, string[]>): boolean {
+    const qualified = findall(QUALIFIED_SKILL, line).flatMap((match) => qualifiedDirs.get(`${match[1]}:${match[2]}`) ?? [])
+    const unqualified = findall(SKILL_REF, line).flatMap(([, name]) => [...(siblings.get(name) ?? []), ...(installedDirs.get(name) ?? []), ...(standaloneDirs.get(name) ?? [])])
+    return [...qualified, ...unqualified].some((dir) => exists(pjoin(dir, bare)))
   }
 
   // 설치된 플러그인 루트에 `skills/<이름>/...` 가 있는지. 루트 밖은 그 플러그인의 파일이 아니다
@@ -422,6 +449,7 @@ function run(argv: string[]): number {
   const tracked = trackedTextFiles()
   const installedDirs = new Map<string, string[]>()
   const standaloneDirs = new Map<string, string[]>()
+  const qualifiedDirs = new Map<string, string[]>()
   const pluginRoots = new Set<string>()
   const skills = installedSkills()
   const plugins = pluginNames()
@@ -473,7 +501,7 @@ function run(argv: string[]): number {
         const bases = [root, ...pathParents(f).filter((parent) => isRelativeTo(parent, root))]
         if (bases.some((base) => exists(pjoin(base, bare))) || overlayHas(f, bare)) continue
         // 다른 스킬의 이름과 함께 적은 번들 경로는 그 스킬 폴더에서 찾는다
-        if (BUNDLE_DIRS.some((d) => normalized.startsWith(d)) && inSiblingSkill(line, bare, siblings, plugins)) continue
+        if (BUNDLE_DIRS.some((d) => normalized.startsWith(d)) && inSiblingSkill(line, bare, siblings)) continue
         // 스킬 번들 안의 문서는 번들 root 기준 상대 경로를 쓴다 (예: scripts 아래 파일)
         const bundle = bundleRoot(f)
         if (bundle && exists(pjoin(bundle, bare))) continue
