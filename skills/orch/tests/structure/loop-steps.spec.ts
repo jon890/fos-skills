@@ -53,7 +53,16 @@ test("lifecycle 은 공통 파일만, 단계 파일은 lifecycle 을 import 하�
     imports(lifecycle)
       .filter((from) => from.startsWith("./"))
       .sort(),
-    [...COMMON.map((name) => `./steps/${name}`), "./model-watch.ts", "./plugin-auto-update.ts", "./plugin-hook-trust.ts", "./self-update.ts", "./state-move-tick.ts", "./takeover.ts"].sort(),
+    [
+      ...COMMON.map((name) => `./steps/${name}`),
+      "./model-watch.ts",
+      "./plugin-auto-update.ts",
+      "./plugin-hook-trust.ts",
+      "./refresh.ts",
+      "./self-update.ts",
+      "./state-move-tick.ts",
+      "./takeover.ts",
+    ].sort(),
   )
   for (const file of [...stepFiles, ...COMMON]) {
     const from = imports(readFileSync(join(loop, "steps", file), "utf8"))
@@ -69,6 +78,10 @@ test("lifecycle 은 공통 파일만, 단계 파일은 lifecycle 을 import 하�
   )
   assert.deepEqual(
     imports(readFileSync(join(loop, "self-update.ts"), "utf8")).filter((path) => /lifecycle|orch-loop/.test(path)),
+    [],
+  )
+  assert.deepEqual(
+    imports(readFileSync(join(loop, "refresh.ts"), "utf8")).filter((path) => /lifecycle|orch-loop/.test(path)),
     [],
   )
   const api = await import(new URL("../../scripts/loop/lifecycle.ts", import.meta.url).href)
