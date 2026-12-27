@@ -987,6 +987,27 @@ test("로컬 worker 목록을 읽었어도 클라우드 작업을 읽지 못하�
   expect(resumePrompt(item, null, [], true, { sessions: [], error: null })).toContain("- worker: 없음")
 })
 
+test("다른 저장소의 기록 PR 과 클라우드가 연 PR 의 번호가 같아도 둘 다 보인다", async ($, on) => {
+  const sessions = [{ id: "impl", item: "a", title: "클라우드 구현", state: "pr-open", pr: 42 }]
+  const items = [{ id: "a", status: "doing", pr: 42, "feature-repo": "/other-repo", next: "1. 구현" }]
+  await start(
+    $,
+    on,
+    (argv) => {
+      if (String(argv[2]).endsWith("/work-board/bin/cloud-sessions.ts")) return { exitCode: 0, stdout: JSON.stringify({ sessions }), stderr: "" }
+      if (String(argv[2]).endsWith("/github.ts") && argv[3] === "url") return { exitCode: 0, stdout: "https://github.com/o/r\n", stderr: "" }
+      return { exitCode: 1, stdout: "", stderr: "없음" }
+    },
+    JSON.stringify({ items }),
+  )
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
+  let opened
+  for (let i = 0; i < 50 && !opened; i++) opened = await ui.find({ type: "Link", text: "[PR #42]" })
+  expect(opened?.props.href).toBe("https://github.com/o/r/pull/42")
+  expect(textOf((await ui.find({ type: "Box", key: "item-a" })) as Drawn)).toContain("[PR #42]  ·  기록 PR [PR #42]")
+  await ui.unmount()
+})
+
 for (const [name, queue] of [
   ["큐를 쓰지 않는 저장소", JSON.stringify({ enabled: false, running: false, prs: {}, error: null })],
   ["머지 줄 출력을 읽지 못했을 때", null],

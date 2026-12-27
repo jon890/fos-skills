@@ -824,11 +824,11 @@ function boardItemStatus(item, view) {
 }
 
 // 열린 목록에 없는 번호는 닫혔는지 단정할 수 없어, 클라우드가 일하는 동안 기록으로 표시한다.
-function itemPrDisplay(item, clouds, prs) {
+function itemPrDisplay(item, clouds, prs, root) {
   const saved = prNumbers(item.pr)
   if (!clouds.length) return { cloud: [], current: saved, recorded: [] }
   const cloud = [...new Set(clouds.filter((row) => row.state === "pr-open" && row.pr).map((row) => row.pr))]
-  const other = saved.filter((n) => !cloud.includes(n))
+  const other = saved.filter((n) => !cloud.includes(n) || foreignPr(item, n, root))
   const open = new Set((prs ?? []).map((pr) => pr.number))
   return { cloud, current: other.filter((n) => open.has(n)), recorded: other.filter((n) => !open.has(n)) }
 }
@@ -2241,7 +2241,7 @@ export function register(on) {
       const text = "[" + tag + (label ? " " + label : "") + "]"
       return href ? Link({ key, href, children: [Text({ ...look, children: [text] })] }) : Text({ key, ...look, children: [text] })
     }
-    const prLink = (n, item = null) => tagged("pr-" + n, "PR", repoUrl && !(item && foreignPr(item, n, rootDir)) ? repoUrl + "/pull/" + n : "", "#" + n)
+    const prLink = (n, item = null, key = "pr-" + n) => tagged(key, "PR", repoUrl && !(item && foreignPr(item, n, rootDir)) ? repoUrl + "/pull/" + n : "", "#" + n)
     const chipOf = (item, done) => {
       const chip = taskChip(item, taskTool)
       const claim = claimChip(item)
@@ -2491,8 +2491,8 @@ export function register(on) {
       const working = allRows.filter((row) => row.status === "working" && !(done && row.legacy))
       const itemPrs = ownPrs(item, live.prs, rootDir)
       const clouds = itemClouds(item, live.clouds)
-      const prDisplay = itemPrDisplay(item, clouds, itemPrs)
-      const current = [...(item.owner ? [item.owner] : []), ...prDisplay.cloud.map((n) => prLink(n)), ...prDisplay.current.map((n) => prLink(n, item))]
+      const prDisplay = itemPrDisplay(item, clouds, itemPrs, rootDir)
+      const current = [...(item.owner ? [item.owner] : []), ...prDisplay.cloud.map((n) => prLink(n, null, "cloud-pr-" + n)), ...prDisplay.current.map((n) => prLink(n, item))]
       const separated = (parts) => parts.flatMap((part, i) => (i > 0 ? ["  ·  ", part] : [part]))
       const meta = separated(current)
       if (prDisplay.recorded.length) meta.push(...(meta.length ? ["  ·  "] : []), "기록 PR ", ...separated(prDisplay.recorded.map((n) => prLink(n, item))))
