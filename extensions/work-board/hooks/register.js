@@ -140,9 +140,9 @@ export function prNumbers(value) {
 
 // 번호가 걸린 PR 줄의 저장소를 쓴다. 줄이 없거나 저장소가 비었으면 항목의 저장소를 쓴다.
 function itemPrRepos(item, n, root) {
-  const home = item["feature-repo"] || root
+  const home = typeof item["feature-repo"] === "string" && item["feature-repo"] ? item["feature-repo"] : root
   const linked = prRowsOf(item).flatMap((row) => row.prs.filter((pr) => pr.number === n))
-  return linked.length ? [...new Set(linked.map((pr) => pr.repo || home))] : [home]
+  return linked.length ? [...new Set(linked.map((pr) => (typeof pr.repo === "string" && pr.repo ? pr.repo : home)))] : [home]
 }
 
 // 어느 줄에도 이 저장소의 PR 번호로 연결되어 있지 않은가.
@@ -2525,9 +2525,7 @@ export function register(on) {
       const separated = (parts) => parts.flatMap((part, i) => (i > 0 ? ["  ·  ", part] : [part]))
       const meta = separated(current)
       if (prDisplay.recorded.length) {
-        const recorded = prDisplay.recorded.map(({ number, repo }, i) =>
-          repo ? tagged("recorded-pr-" + i, "PR", "", "#" + number + " " + repo.replace(/\/+$/, "").replace(/.*\//, "")) : prLink(number, item),
-        )
+        const recorded = prDisplay.recorded.map(({ number, repo }, i) => (repo ? tagged("recorded-pr-" + i, "PR", "", "#" + number + " " + repo) : prLink(number, item)))
         meta.push(...(meta.length ? ["  ·  "] : []), "기록 PR ", ...separated(recorded))
       }
       const activity = boardActivity(

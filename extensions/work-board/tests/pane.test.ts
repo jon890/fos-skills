@@ -1008,12 +1008,12 @@ for (const [kind, view, expected] of [
   })
 }
 
-for (const [where, repoFields] of [
-  ["항목의 저장소", { "feature-repo": "/other-repo" }],
+for (const [where, repoFields, paths] of [
+  ["항목의 저장소", { "feature-repo": "/other-repo" }, ["/other-repo"]],
   [
     "두 저장소의 PR 줄",
     {
-      "pr-rows": ["/repo", "/other-repo"].map((repo, i) => ({
+      "pr-rows": ["/repo", "/teams/one/api", "/teams/two/api"].map((repo, i) => ({
         id: "r" + i,
         number: i + 1,
         name: "작업 " + i,
@@ -1023,6 +1023,7 @@ for (const [where, repoFields] of [
         prs: [{ repo, number: 42 }],
       })),
     },
+    ["/teams/one/api", "/teams/two/api"],
   ],
 ] as const) {
   test(`${where}에 기록된 PR 번호가 클라우드가 연 번호와 같아도 저장소를 구별한다`, async ($, on) => {
@@ -1047,9 +1048,11 @@ for (const [where, repoFields] of [
     let opened
     for (let i = 0; i < 50 && !opened; i++) opened = await ui.find({ type: "Link", text: "[PR #42]" })
     expect(opened?.props.href).toBe("https://github.com/o/r/pull/42")
-    expect(textOf((await ui.find({ type: "Box", key: "item-a" })) as Drawn)).toContain("[PR #42]  ·  기록 PR [PR #42 other-repo]")
+    const shown = textOf((await ui.find({ type: "Box", key: "item-a" })) as Drawn)
+    expect(shown).toContain("[PR #42]  ·  기록 PR ")
+    for (const repo of paths) expect(shown).toContain("[PR #42 " + repo + "]")
     await ui.press({ key: "check-a" })
-    expect(filled[0]).toContain("- PR: #42 / 기록 PR #42 (/other-repo)")
+    expect(filled[0]).toContain("- PR: #42 / 기록 PR " + paths.map((repo) => "#42 (" + repo + ")").join(", "))
     await ui.unmount()
   })
 }
