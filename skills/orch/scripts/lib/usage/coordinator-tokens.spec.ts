@@ -243,6 +243,19 @@ test("Codex rollout 하나를 열 수 없어도 읽을 수 있는 세션의 토�
   assert.equal(reader.turns(checkout, T0, T0 + 3600_000).missing, undefined)
 })
 
+test("Grok 사용량 파일을 읽지 못하면 다른 세션의 토큰과 누락 건수를 함께 낸다", { skip: process.getuid?.() === 0 }, () => {
+  grokSession(CALL, 300)
+  const usage = join(dir, "grok", "sessions", encodeURIComponent(checkout), "s1", "usage.json")
+  chmodSync(usage, 0)
+  writeFileSync(join(codexDay(), "rollout-a.jsonl"), lines(codexMeta(), codexCall(), codexCount(1, 100, 0, 1)))
+  const reader = createCoordinatorReader()
+  const got = reader.turns(checkout, T0, T0 + 3600_000)
+  assert.ok("turns" in got)
+  assert.deepEqual([sum(got.turns), got.sessions, got.missing], [100, 1, 1])
+  chmodSync(usage, 0o600)
+  assert.deepEqual(inputs(reader), [100, 300])
+})
+
 test("Codex 누적값 일부가 줄었다가 회복하면 worker 판독기와 같은 토큰 수를 낸다", () => {
   writeFileSync(join(codexDay(), "rollout-a.jsonl"), lines(codexMeta(), codexCall(), codexCount(1, 1000, 0, 100), codexCount(2, 500, 0, 120), codexCount(3, 1100, 0, 130), codexCount(4, 900, 0, 130)))
   const reader = createCoordinatorReader()

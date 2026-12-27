@@ -27,6 +27,7 @@ import { launchHistory } from "../launch/launch-history.ts"
 import type { LaunchHistory } from "../launch/launch-history.schema.ts"
 import { allLaunches } from "../launch/launched.ts"
 import type { Launch } from "../launch/launched-workers.schema.ts"
+import { dispatchLinks } from "../board/dispatch-links.ts"
 import { combineCycles, isAccountCycle, readLimitCycles } from "./limit-cycles.ts"
 import type { LimitCycle } from "./limit-cycles.schema.ts"
 import { parseLimitStops } from "../../loop/steps/limit-stops.schema.ts"
@@ -164,24 +165,27 @@ type RepoData = {
   assignments?: Map<string, WorkAssignment>
 }
 
-function recordedDispatch(dispatch: string, recorded: Set<string>, resumes: Map<string, string>): string | undefined {
+function dispatchOrigin(dispatch: string, boundaries: Set<string>, resumes: Map<string, string>): string | undefined {
   const seen = new Set<string>()
   let current: string | undefined = dispatch
   while (current && !seen.has(current)) {
-    if (recorded.has(current)) return current
+    if (boundaries.has(current)) return current
     seen.add(current)
     current = resumes.get(current)
   }
   return undefined
 }
 
-function activeAnchor(launch: Launch, history: LaunchHistory[]): LaunchHistory | undefined {
+function activeAnchor(launch: Launch, history: LaunchHistory[], origin: string | undefined, launched: Set<string>): LaunchHistory | undefined {
   const exact = history.find((row) => row.dispatch === launch.dispatch)
   if (exact || !launch.branch) return exact
-  // 메인이 이어받아 만든 dispatch 는 이력에 없어서 같은 워크트리와 브랜치의 최근 실행을 쓴다.
+  // 메인 인수는 기존 터미널을 새 Run 에 붙이고 옛 실행 기록을 지운다. 시작에 실패한 새 실행은 제외한다.
   let latest: LaunchHistory | undefined
   for (const row of history) {
     if (row.worktree !== launch.worktree || row.branch !== launch.branch || (launch.work_id && row.work_id !== launch.work_id)) continue
+    if (row.dispatch === origin && launch.resumed) return row
+    if (launched.has(row.dispatch) || !launch.terminal || row.terminal !== launch.terminal || !launch.run || row.run === launch.run) continue
+    if (row.dispatch === origin) return row
     if (!latest || Date.parse(row.at) > Date.parse(latest.at)) latest = row
   }
   return latest
@@ -224,11 +228,22 @@ function loadRepo(repo: Repo): RepoData {
     } catch {
       /* 폴더를 못 읽으면 진행 중 작업이 없다 */
     }
-    const resumes = new Map(launches.flatMap((launch) => (launch.resumed ? [[launch.dispatch, launch.resumed.from] as const] : [])))
+    const resumes = new Map<string, string>()
+    try {
+      for (const { before, after } of dispatchLinks(repo.path).links) if (!resumes.has(after)) resumes.set(after, before)
+    } catch {
+      // 이어 띄운 연결 파일을 못 읽어도 현재 실행 기록은 쓴다.
+    }
+    for (const launch of launches) if (launch.resumed) resumes.set(launch.dispatch, launch.resumed.from)
+    // 다시 띄워 새 이력을 쓴 실행은 별개로 센다.
+    const boundaries = new Set([...recorded, ...history.map((row) => row.dispatch)])
+    const launched = new Set(launches.map((launch) => launch.dispatch))
     const active = launches
-      .filter((l) => l.completion !== "none" && !recordedDispatch(l.dispatch, recorded, resumes))
+      .filter((l) => l.completion !== "none")
       .flatMap((l) => {
-        const anchor = activeAnchor(l, history)
+        const origin = dispatchOrigin(l.dispatch, boundaries, resumes)
+        if (origin && recorded.has(origin)) return []
+        const anchor = activeAnchor(l, history, origin, launched)
         if (!anchor || recorded.has(anchor.dispatch)) return []
         const rows = history.filter((h) => h.worktree === l.worktree && Date.parse(h.at) <= Date.parse(anchor.at) && !recorded.has(h.dispatch) && (!l.branch || !h.branch || h.branch === l.branch))
         return [{ launch: l, rows: rows.length ? rows : [anchor], anchor }]
@@ -254,7 +269,7 @@ function loadRepo(repo: Repo): RepoData {
       corrupt,
       active: [...latest.values()],
       checks: parseLocalChecks(textOf(stateFile(repo.path, "local-checks.jsonl")) ?? ""),
-      stops: new Set(parseLimitStops(textOf(stateFile(repo.path, "limit-stops.jsonl")) ?? "").flatMap((s) => recordedDispatch(s.dispatch, recorded, resumes) ?? [])),
+      stops: new Set(parseLimitStops(textOf(stateFile(repo.path, "limit-stops.jsonl")) ?? "").flatMap((s) => dispatchOrigin(s.dispatch, boundaries, resumes) ?? [])),
       cycles: readLimitCycles(repo.path),
       factor,
       hasRecords: records.length > 0 || active.length > 0,
@@ -580,7 +595,7 @@ export function readCoordinatorTurns(ctx: Context, repo: Repo, deadline: number)
   if (!got) {
     if (Date.now() >= deadline) return { reason: READING }
     got = ctx.coordinator.turns(repo.path, 0, ctx.now, deadline)
-    if (!got.missing && (!("reason" in got) || got.reason !== READING)) ctx.coordinatorTurns?.set(repo.path, got)
+    if (!("reason" in got) || got.reason !== READING) ctx.coordinatorTurns?.set(repo.path, got)
   }
   return got
 }
@@ -594,7 +609,7 @@ function coordinatorPart(ctx: Context, d: RepoData, range: Range, deadline: numb
   let cost = 0,
     noPrice = 0
   for (const t of turns) {
-    const c = coordinatorTurnCost(t, ctx.prices)
+    const c = tokenCost(t.tokens, canonicalModel(t.model), ctx.prices)
     if (c.value === null) {
       if (c.reason === NO_PRICE) noPrice++
     } else cost += c.value
@@ -608,22 +623,6 @@ function coordinatorPart(ctx: Context, d: RepoData, range: Range, deadline: numb
     cost: { ...(turns.length && !priced ? missing(NO_PRICE) : { value: cost, missing_turns: noPrice }), ...incomplete },
     missing: got.missing ?? 0,
   }
-}
-
-function coordinatorTurnCost(turn: Turn, prices: Prices) {
-  const { tokens, model } = turn
-  if (!KEYS.some((key) => (tokens[key] ?? 0) < 0)) return tokenCost(tokens, model, prices)
-  // Codex 누적값의 감소분에도 그 턴의 단가를 적용해 비용이 다시 더해지지 않게 한다.
-  const split = (sign: number): Tokens => ({
-    input: Math.max(0, sign * (tokens.input ?? 0)),
-    output: Math.max(0, sign * (tokens.output ?? 0)),
-    cache_read: Math.max(0, sign * (tokens.cache_read ?? 0)),
-    cache_write: Math.max(0, sign * (tokens.cache_write ?? 0)),
-  })
-  const added = tokenCost(split(1), model, prices)
-  if (added.value === null) return added
-  const removed = tokenCost(split(-1), model, prices)
-  return removed.value === null ? removed : { value: added.value - removed.value }
 }
 
 function specTitle(a: Active): string | null {

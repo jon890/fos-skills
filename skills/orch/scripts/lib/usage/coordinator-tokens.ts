@@ -120,9 +120,30 @@ const parse = (line: string): any => {
 const callsMark = (v: unknown): boolean => JSON.stringify(v ?? "").includes(MARK)
 
 type ClaudeFile = Tail & { coordinator: boolean; turns: Map<string, Turn> }
+type CodexTurn = Omit<Turn, "tokens"> & { tokens: ReturnType<typeof codexTokenDelta> }
 // cwd 는 session_meta 의 실제 경로(아직 못 읽었으면 undefined). 다른 저장소의 rollout 은 첫 줄 뒤에서 멈추고, 그 저장소를 물을 때 이어 읽는다
-type CodexFile = Tail & { cwd: string | null | undefined; coordinator: boolean; last: ReturnType<typeof codexCounts>; model: string | null; turns: Turn[] }
+type CodexFile = Tail & { cwd: string | null | undefined; coordinator: boolean; last: ReturnType<typeof codexCounts>; model: string | null; turns: CodexTurn[] }
 type GrokDir = { coordinator: boolean; history: Tail }
+
+const CODEX_COUNTERS = ["input", "output", "cache_read"] as const
+
+function codexTurnsBefore(turns: CodexTurn[], until: number): CodexTurn[] {
+  const included = turns.filter((turn) => turn.at < until)
+  if (!included.some((turn) => CODEX_COUNTERS.some((key) => turn.tokens[key] < 0))) return included
+  // 감소분은 이미 센 턴을 고치는 값이다. 그 전 턴부터 차감해야 기간 경계 뒤에 음수 토큰과 비용이 생기지 않는다.
+  const remaining = { ...ZERO_CODEX_COUNTS }
+  const corrected: CodexTurn[] = []
+  for (const turn of included.reverse()) {
+    const tokens = { ...turn.tokens }
+    for (const key of CODEX_COUNTERS) {
+      const net = tokens[key] - remaining[key]
+      tokens[key] = Math.max(0, net)
+      remaining[key] = Math.max(0, -net)
+    }
+    if (CODEX_COUNTERS.some((key) => tokens[key] > 0)) corrected.push({ ...turn, tokens })
+  }
+  return corrected.reverse()
+}
 
 // 홈 아래 rollout 목록을 다시 훑는 간격. 이 사이에 새로 생긴 Codex 세션은 다음 훑기에서 보인다
 const LIST_TTL_MS = 30_000
@@ -263,7 +284,7 @@ export function createCoordinatorReader() {
     return read ? f : null
   }
 
-  function codexTurns(checkout: string, deadline: number, unreadable: () => void): { turns: Turn[]; sessions: number } | null {
+  function codexTurns(checkout: string, until: number, deadline: number, unreadable: () => void): { turns: Turn[]; sessions: number } | null {
     const checkouts = new Set([resolve(checkout), realOr(checkout)])
     if (!listed || Date.now() - listed.at > LIST_TTL_MS) {
       const seen = new Set<string>()
@@ -287,7 +308,7 @@ export function createCoordinatorReader() {
       const f = codexFile(real, checkouts, unreadable)
       if (!f?.cwd || !checkouts.has(f.cwd) || !f.coordinator) continue
       sessions++
-      turns.push(...f.turns)
+      turns.push(...codexTurnsBefore(f.turns, until))
     }
     return { turns, sessions }
   }
@@ -318,8 +339,21 @@ export function createCoordinatorReader() {
         },
       )
       if (!exists || !g.coordinator) continue
+      let unread = false
+      const usage = grokTurns(real, (file, parse) => {
+        try {
+          return readUsage(file, parse)
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+            unread = true
+            unreadable()
+          }
+          throw error
+        }
+      })
+      if (unread) continue
       sessions++
-      turns.push(...grokTurns(real, readUsage))
+      turns.push(...usage)
     }
     return { turns, sessions }
   }
@@ -333,7 +367,7 @@ export function createCoordinatorReader() {
       }
       const c = claudeTurns(checkout, deadline, unreadable)
       if (!c) return { reason: READING }
-      const x = codexTurns(checkout, deadline, unreadable)
+      const x = codexTurns(checkout, until, deadline, unreadable)
       if (!x) return { reason: READING }
       const g = grokTurnsOf(checkout, unreadable)
       const sessions = c.sessions + x.sessions + g.sessions
