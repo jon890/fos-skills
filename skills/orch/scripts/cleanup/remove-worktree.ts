@@ -84,6 +84,7 @@ import { loadConfig } from "../lib/config.ts"
 import type { Reclaim } from "../lib/cleanup/docker.ts"
 import { realPath } from "../lib/fs.ts"
 import { orchDir } from "../lib/paths.ts"
+import { workFolderRel } from "../lib/work-folder.ts"
 import { defaultBase, git as gitIn } from "../lib/git.ts"
 import { github } from "../lib/github/port.ts"
 import { closeTerminal, holderRows, idleShellVerdict, orcaTerminals } from "../lib/cleanup/idle-shells.ts"
@@ -116,7 +117,7 @@ const GENERATED = new Set(
   ),
 )
 // orch 가 워크트리에 두는 것. 설정은 worker/make-worktree.ts 가 복사하고 deny 규칙을 더한다. 지시서 사본은 lib/launch/worker-spec-copy.ts 가 둔다
-const OWN_FILES = new Set([".claude/settings.local.json", ".orch/worker-specs"])
+const OWN_FILES = new Set([".claude/settings.local.json", workFolderRel("worker-specs")])
 // 거부 줄에 이름을 낼 설정 파일과 숨긴 파일 수
 const CONFIGS_SHOWN = 10
 // 유휴 셸 터미널을 닫은 뒤 그 셸이 끝나기를 기다리는 시간(초)

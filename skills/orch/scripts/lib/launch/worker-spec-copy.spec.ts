@@ -4,7 +4,13 @@ import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import { test } from "../../../tests/helpers/repo-path-test.ts"
 import { ownMark } from "../spec/common-document.ts"
-import { besideWarnings, copyWorkerSpec, receivedCommon, workerCommonPath as commonAt, workerSpecLine, writeOwnFile, writeWorkerCommon } from "./worker-spec-copy.ts"
+import { besideWarnings, copyWorkerSpec, ORCH_RELATIVE, receivedCommon, workerCommonPath as commonAt, workerSpecLine, writeOwnFile, writeWorkerCommon } from "./worker-spec-copy.ts"
+
+test("작업 폴더 상대 경로 식은 지금 소스와 같다", () => {
+  const expected = /(^|[\s`'"(<[:=])(?:\.\/)?\.orch\/(?=(?:data|from-workers|specs(?=\/(?!spec-common\.md)))\/)/gm
+  assert.equal(ORCH_RELATIVE.source, expected.source)
+  assert.equal(ORCH_RELATIVE.flags, expected.flags)
+})
 import { coordinatorCommandWarning } from "../spec/spec.ts"
 
 test("직접 실행처럼 읽히는 허락 줄만 경고한다", () => {

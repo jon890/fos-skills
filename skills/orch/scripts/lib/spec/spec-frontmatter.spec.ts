@@ -7,7 +7,14 @@ import { join } from "node:path"
 import { describe } from "node:test"
 import { verifySpec, workSpec } from "../../../tests/fixtures/verification-specs.ts"
 import { test } from "../../../tests/helpers/repo-path-test.ts"
-import { allows, deleteSpecFrontmatter, readSpecFrontmatter, retargetReceivedSpec, specOutputPaths, verificationChoiceNotice } from "./spec-frontmatter.ts"
+import { allows, deleteSpecFrontmatter, MANAGED_PATH, readSpecFrontmatter, retargetReceivedSpec, specOutputPaths, verificationChoiceNotice } from "./spec-frontmatter.ts"
+
+test("관리 경로 식은 작업 폴더 대안만 모듈 패턴이고 나머지는 지금과 같다", () => {
+  const expected =
+    /^(?:pr[-_]?(?:body|description)[\w.-]*\.md|body\.md)$|(?:^|\/)\.orch\/data\/|\bpaths root\s*\)\/data\/|\bdocs\/features\/[^\s]+\/tasks\/|\$(?:\{TMPDIR\}|TMPDIR\b)|^scratchpad(?:\/|$)|^\$\(\s*orch paths tmp\s*\)/i
+  assert.equal(MANAGED_PATH.source, expected.source)
+  assert.equal(MANAGED_PATH.flags, expected.flags)
+})
 import { artifactInstruction, boardIdOf, branchesOf, experimentOf, featureSpecOf, featureStagesOf, launchBranch, prRowLine, selectionsOf, specInstruction } from "./spec.ts"
 import { prDecisionOf } from "./completion.ts"
 import { selectionVerdict } from "./selection.ts"

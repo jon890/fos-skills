@@ -25,6 +25,7 @@ import { claudeProjectsDir, findOrphanSessions, type Orphan } from "../../../../
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import { parseSessionReclaim, type ReclaimRun, type ReclaimRuns, type SessionReclaim } from "./session-reclaim.schema.ts"
 import { log, oneLine } from "./shared.ts"
+import { workFolderName } from "../../lib/work-folder.ts"
 
 const DAY_SEC = 86_400
 
@@ -80,7 +81,7 @@ function existingAncestor(start: string, existsDir: (path: string) => boolean): 
 
 // .orch 디렉터리가 있거나 ORCH_DIR 이 주 checkout 안(자기 자신은 아님)이면 orch 저장소다
 function usesOrch(root: string, env: NodeJS.ProcessEnv, existsDir: (path: string) => boolean): boolean {
-  if (existsDir(join(root, ".orch"))) return true
+  if (existsDir(join(root, workFolderName()))) return true
   const configured = env.ORCH_DIR
   if (!configured) return false
   const expanded = expandUser(configured)

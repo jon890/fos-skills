@@ -48,6 +48,7 @@ import { readJobLog } from "../lib/github/action-job-log.ts"
 import { expandArgs } from "../lib/args.ts"
 import { apiTarget, gh, ghJson, readHeadRuns, requiredNames } from "../lib/github/gh.ts"
 import { git, mainCheckout } from "../lib/git.ts"
+import { workFolderName } from "../lib/work-folder.ts"
 import { NO_LIMIT_MS } from "../lib/proc.ts"
 import { shQuote } from "../lib/py.ts"
 import { readLaunch } from "../lib/launch/launched.ts"
@@ -174,7 +175,7 @@ function workerRerunScope(repo: string, worktree: string): RerunScope | null {
 
 // 전체 로그 자리. 작업 폴더의 .orch/scratch/ci-log 가 Git 이 무시하는 곳이면 거기, 아니면 시스템 임시 폴더다(설계 DECISION4)
 function logDir(top: string): string {
-  const local = join(top, ".orch", "scratch", "ci-log")
+  const local = join(top, workFolderName(), "scratch", "ci-log")
   return git(top, ["check-ignore", "-q", join(local, "x.log")]).code === 0 ? local : join(tmpdir(), "orch-ci-log")
 }
 

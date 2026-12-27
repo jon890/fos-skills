@@ -4,11 +4,12 @@
 // 옛 `.omc` 경로의 보드는 읽지 않고, 그 파일만 남았으면 옮길 자리를 알린다. 경로 선택은 path.ts 와 `orch paths check` 의 출력에, 이전 방법은 extensions/work-board/README.md 에 있다.
 // 줄을 통째로 바꾸거나 항목과 단계를 지우는 쓰기는 앞 파일을 `<보드 파일>.bak` 에 한 세대 남긴다.
 // 명령마다 어느 칸을 어떻게 쓰는지는 extensions/work-board/bin/board.ts 의 머리 주석이 정한다.
+import { workFolderRel } from "../../skills/orch/scripts/lib/work-folder.ts"
 import { boardFormatProblem } from "./format.ts"
 import { normalizeLines } from "./item.ts"
 
 export const STORED = {
-  path: ".orch/board.json",
+  path: workFolderRel("board.json"),
   summary: "작업 현황 보드의 항목마다 상태, 단계 줄, PR, 맡은 worker 를 적는다.",
   cleanup:
     "파일은 지우지 않는다. 항목은 `orch board del` 이 지우고, 아침 정리(`orch board tidy`)는 다른 항목에 합친 항목을, 맥 사이 인계는 넘긴 원본 항목을, 시작하지 않고 대기 목록에서 빠진 클라우드 작업은 그때 만든 그대로인 항목을 지운다.",

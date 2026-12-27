@@ -6,7 +6,16 @@ import { MemoryGit } from "../../../../../modules/testkit/git-memory.ts"
 import { tempDir } from "../../../../../modules/testkit/temp.ts"
 import { orphanGit } from "../../../tests/fixtures/orphan-git.ts"
 import { withRun } from "../proc.ts"
-import { classifyIgnored, COMPARE_MAX_FILES, type Ignored } from "./disposable.ts"
+import { classifyIgnored, COMPARE_MAX_FILES, inScratch, ORCH_SPEC, type Ignored } from "./disposable.ts"
+
+test("작업 폴더 지시서 경로는 지금 이름만 맞는다", () => {
+  const expected = /^\.orch\/worker-specs\/(?:spec-common\.md$|[0-9a-f]{12}\/)/
+  assert.equal(ORCH_SPEC.source, expected.source)
+  assert.equal(ORCH_SPEC.flags, expected.flags)
+  assert.equal(inScratch(".orch/scratch"), true)
+  assert.equal(inScratch(".orch/scratch/a"), true)
+  assert.equal(inScratch(".foreman/scratch"), false)
+})
 
 let root = ""
 let main = ""

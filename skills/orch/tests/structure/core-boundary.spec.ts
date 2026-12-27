@@ -137,6 +137,7 @@ const LIB_TOP = [
   "state-unknown.schema",
   "stdout-pipe",
   "terminal-rebind",
+  "work-folder",
 ]
 
 function libTopFiles(lib: string): string[] {

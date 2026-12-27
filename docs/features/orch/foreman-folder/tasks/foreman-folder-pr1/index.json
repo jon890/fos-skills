@@ -1,0 +1,44 @@
+{
+  "name": "foreman-folder-pr1",
+  "description": "작업 폴더 이름 글자를 한 모듈로 모으고, 저장된 경로 목록을 설계에 남긴다. 동작은 바꾸지 않는다.",
+  "pr_scope": "경로를 만드는 코드가 폴더 이름 모듈을 쓰고, 설계에 저장된 경로 목록이 생긴다.",
+  "deferred": [
+    {
+      "what": "두 이름 읽기와 저장된 경로를 읽을 때 바꾸기",
+      "why": "설계의 PR 나눔 2번이다. 이번 PR 은 이름 글자만 모은다.",
+      "after": "이 PR 이 머지된 뒤"
+    },
+    {
+      "what": "폴더 이동과 되돌리기",
+      "why": "설계의 PR 나눔 3번이다. 이름 모듈이 있어야 두 경로를 한 곳에서 고른다.",
+      "after": "두 이름 읽기가 머지된 뒤"
+    },
+    {
+      "what": "하루 뒤 새 worker 붙잡기, 컴퓨터마다 켜는 자동 이동, 스킬 폴더 이름, 문서의 폴더 이름",
+      "why": "설계의 PR 나눔 4번부터 7번이다. 이동 전에는 폴더 이름이 바뀌면 안 된다.",
+      "after": "이동과 되돌리기가 머지된 뒤"
+    }
+  ],
+  "status": "pending",
+  "created_at": "2026-12-28",
+  "spec": "docs/features/orch/foreman-folder/spec.md",
+  "design": "docs/features/orch/foreman-folder/design.md",
+  "verification_plan": "verification-plan.md",
+  "requirements": ["REQ1"],
+  "total_phases": 2,
+  "current_phase": 2,
+  "phases": [
+    {
+      "number": 1,
+      "file": "phase-01.md",
+      "execution_profile": "standard",
+      "requirements": ["REQ1"]
+    },
+    {
+      "number": 2,
+      "file": "phase-02.md",
+      "execution_profile": "standard",
+      "requirements": ["REQ1"]
+    }
+  ]
+}

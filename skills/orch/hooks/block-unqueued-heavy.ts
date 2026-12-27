@@ -36,6 +36,7 @@ import { existsSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path"
 import { repoIdOf } from "../scripts/lib/multi-mac/session-repo.ts"
+import { workFolderName } from "../scripts/lib/work-folder.ts"
 import { ASSIGNMENT, layers, programName } from "../scripts/core/shell-args.ts"
 import { directRun, heredocBody, hookInvocation, MAX_PATH, type Heredoc } from "./shell-text.ts"
 
@@ -531,11 +532,11 @@ function configOf(dir: string): { root: string; file: string } | null {
   if (common === null || basename(common) !== ".git") return null
   const root = dirname(common)
   const configured = process.env.ORCH_DIR
-  const orch = configured ? resolve(root, expandHome(configured)) : join(root, ".orch")
+  const orch = configured ? resolve(root, expandHome(configured)) : join(root, workFolderName())
   const rel = relative(root, orch)
   // 다른 저장소를 맡은 worker 의 ORCH_DIR 이 이 저장소의 설정을 바꾸지 않게 한다
   const inside = rel !== ".." && !rel.startsWith("../") && !isAbsolute(rel)
-  return { root, file: join(inside ? orch : join(root, ".orch"), "config.json") }
+  return { root, file: join(inside ? orch : join(root, workFolderName()), "config.json") }
 }
 
 function rulesOf(dir: string): Rules | null {

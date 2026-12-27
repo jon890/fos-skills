@@ -6,12 +6,13 @@ import { basename, dirname, join, sep } from "node:path"
 import { isObject } from "../../core/json.ts"
 import { SETTINGS_REL, WORKTREE_RULES } from "../../worker/worktree-deny.ts"
 import { git } from "../git.ts"
+import { workFolderName, workFolderNamePattern } from "../work-folder.ts"
 
 // 다시 만들 수 있는 산출물. 폴더는 무시 규칙이 그 폴더를 직접 가리킬 때만 버린다
 export const REBUILDABLE_DIRS = ["node_modules", ".venv", ".gradle", "build", "dist", "out", "target", ".next", "coverage", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"]
 export const REBUILDABLE_FILE = /^\.DS_Store$|\.pyc$|\.tsbuildinfo$/
 // orch 가 워크트리에 쓰는 지시서. 원본이 orch 루트에 있어 버려도 된다
-const ORCH_SPEC = /^\.orch\/worker-specs\/(?:spec-common\.md$|[0-9a-f]{12}\/)/
+export const ORCH_SPEC = new RegExp(`^${workFolderNamePattern()}\\/worker-specs\\/(?:spec-common\\.md$|[0-9a-f]{12}\\/)`)
 
 // 주 checkout 과 비교하는 파일의 상한. 넘으면 비교하지 않고 남긴다
 export const COMPARE_MAX_FILES = 1000
@@ -21,7 +22,10 @@ export const COMPARE_MAX_BYTES = 50 * 1024 * 1024
 export type Ignored = { ok: true; keep: string[]; dropped: string[] } | { ok: false; reason: string }
 
 // worker 가 남긴 출력이라 그 아래에는 이름으로 버리는 규칙을 쓰지 않는다
-export const inScratch = (rel: string): boolean => rel === ".orch/scratch" || rel.startsWith(".orch/scratch/")
+export const inScratch = (rel: string): boolean => {
+  const scratch = `${workFolderName()}/scratch`
+  return rel === scratch || rel.startsWith(`${scratch}/`)
+}
 
 class Unreadable extends Error {}
 
