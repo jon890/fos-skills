@@ -1763,6 +1763,25 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
     assert.equal(JSON.parse(readFileSync(file, "utf8")).items[1].status, "doing")
   })
 
+  test("보드를 읽지 못하고 요청 기록에 이 PR 주소가 있으면 예외로 죽지 않고 정리를 이어 가며 요청을 닫지 않고 FINISH-FAIL 로 끝낸다", async (t) => {
+    const c = setup(t)
+    const record = requestScene(c)
+    const saved = JSON.parse(readFileSync(record, "utf8"))
+    const evidence = { url: "https://git.example.com/owner/repo/pull/77", merge_commit: c.merge, deployment: "not_required", deploy_commit: null }
+    writeFileSync(record, JSON.stringify({ ...saved, pr_evidence: [evidence] }))
+    const before = readFileSync(record, "utf8")
+    const file = join(c.tmp, "board.json")
+    writeFileSync(file, "{")
+    const r = await c.finish(["--board", file])
+    assert.equal(r.code, 1, both(r))
+    assert.equal(lastLine(r), "FINISH-FAIL", both(r))
+    has(r.stdout, "보드를 읽지 못해 보드와 요청을 마무리하지 못했다")
+    lacks(r.stdout, "REQUEST-DONE")
+    assert.equal(readFileSync(record, "utf8"), before)
+    assert.equal(existsSync(c.wt), false)
+    assert.ok(starting(c.calls(), "sweep ").length >= 1)
+  })
+
   test("배포 뒤 할 일이 남은 PR 의 배포가 실패하면 FINISH-DONE 으로 끝내지 않는다", async (t) => {
     const c = setup(t)
     const file = join(c.repo, ".orch", "state", "followups.json")
@@ -1804,6 +1823,68 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
     assert.equal(starting(c.calls(), "sweep ").length, CLEANUP_TRIES)
     assert.equal(c.branchExists(), true)
     assert.equal(existsSync(handoff), true)
+  })
+
+  const gitUnread = (): RunResult => ({ code: 128, stdout: "", stderr: "fatal: git 조회 실패\n", timedOut: false })
+
+  // limit 까지는 워크트리 목록과 브랜치 조회를 128 로 끝낸다. null 이면 계속 실패한다
+  function failGitReads(c: Ctx, limit: number | null): void {
+    const real = c.memory.run.bind(c.memory)
+    const seen = { list: 0, ref: 0 }
+    const branch = `refs/heads/${c.env.FAKE_BRANCH}`
+    c.memory.run = (args, call) => {
+      if (args[0] === "worktree" && args[1] === "list" && args.includes("--porcelain") && (limit === null || ++seen.list <= limit)) return gitUnread()
+      if (args[0] === "show-ref" && args.includes(branch) && (limit === null || ++seen.ref <= limit)) return gitUnread()
+      return real(args, call)
+    }
+  }
+
+  test("git 조회가 실패하면 워크트리와 브랜치가 없는 것으로 보지 않고 산출물을 옮기지 않으며 FINISH-DONE 으로 끝내지 않는다", async (t) => {
+    const c = setup(t)
+    failGitReads(c, null)
+    const handoff = join(c.repo, ".orch", "from-workers", "pr-77")
+    mkdirSync(handoff, { recursive: true })
+    writeFileSync(join(handoff, "body.md"), "본문")
+    const r = await c.finish(COMPLETE, { FAKE_SWEEP_REMOVES: "0" })
+    assert.equal(r.code, 1, both(r))
+    assert.equal(lastLine(r), "FINISH-FAIL", both(r))
+    has(r.stdout, "워크트리나 로컬 브랜치를 읽지 못해 정리가 끝났는지 확인하지 못했다")
+    has(r.stdout, "워크트리를 읽지 못해 이 브랜치의 worker 에게 머지를 알리지 않는다")
+    assert.equal(starting(c.calls(), "sweep ").length, CLEANUP_TRIES)
+    assert.equal(existsSync(c.wt), true)
+    assert.equal(existsSync(join(handoff, "body.md")), true)
+    lacks(r.stdout, "FINISH-DONE")
+    lacks(r.stdout, "휴지통으로 옮김")
+  })
+
+  test("git 조회가 일시적으로 실패하면 다시 시도 안에서 읽고, 워크트리와 브랜치가 없어졌으면 정리를 끝낸다", async (t) => {
+    const c = setup(t)
+    failGitReads(c, 2)
+    const handoff = join(c.repo, ".orch", "from-workers", "pr-77")
+    mkdirSync(handoff, { recursive: true })
+    writeFileSync(join(handoff, "body.md"), "본문")
+    const r = await c.finish(COMPLETE)
+    assert.equal(r.code, 0, both(r))
+    assert.equal(lastLine(r), "FINISH-DONE", both(r))
+    assert.equal(starting(c.calls(), "sweep ").length, 3, both(r))
+    assert.equal(existsSync(c.wt), false)
+    assert.equal(existsSync(handoff), false)
+  })
+
+  test("워크트리 목록에는 없어도 git show-ref 가 실패하면 브랜치가 없는 것으로 보지 않는다", async (t) => {
+    const c = setup(t)
+    c.git("worktree", "remove", "--force", c.wt)
+    const real = c.memory.run.bind(c.memory)
+    const branch = `refs/heads/${c.env.FAKE_BRANCH}`
+    c.memory.run = (args, call) => (args[0] === "show-ref" && args.includes(branch) ? gitUnread() : real(args, call))
+    const handoff = join(c.repo, ".orch", "from-workers", "pr-77")
+    mkdirSync(handoff, { recursive: true })
+    const r = await c.finish(COMPLETE, { FAKE_SWEEP_REMOVES: "0" })
+    assert.equal(r.code, 1, both(r))
+    assert.equal(lastLine(r), "FINISH-FAIL", both(r))
+    has(r.stdout, "git show-ref")
+    assert.equal(existsSync(handoff), true)
+    assert.equal(real(["show-ref", "--verify", "--quiet", branch], { cwd: c.repo }).code, 0)
   })
 
   test("정리가 일시적인 까닭으로 이 PR 의 워크트리를 남겼으면 다시 정리한다", async (t) => {

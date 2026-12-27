@@ -38,6 +38,9 @@
 //        배포 확인보다 먼저 한다. 기능 PR 도 같다
 //        이어서 <orch>/from-workers/pr-<PR 번호>/ 만 휴지통으로 옮긴다. 규칙 밖의 옛 파일은 개수만 알리고 남긴다.
 //        worker 정리가 끝나지 않으면 FINISH-FAIL 로 끝내고 원본을 남긴다. 휴지통 이동만 실패하면 경고하고 계속한다.
+//        git worktree list 가 실패하거나, git show-ref 가 1 이 아닌 코드로 실패하면 워크트리나 브랜치가 없는 것으로 보지 않는다.
+//        없는 브랜치의 show-ref 는 1 이다. 읽지 못하면 같은 다시 시도 횟수 안에서 다시 읽고, 끝까지 확인하지 못하면
+//        산출물 폴더를 옮기지 않고 FINISH-FAIL 이다.
 //     5. --deploy-workflow 와 --deploy-branch 를 주면, 머지 커밋을 조상으로 가진 커밋의 배포 실행이
 //        성공할 때까지 기다린다(--deploy-timeout). 뒤 커밋의 배포에 합쳐져 머지 커밋의 실행이 skipped 나
 //        cancelled 로 끝나도 뒤 커밋의 실행이 성공하면 성공이다. skipped 만 남으면 배포 브랜치의 원격 끝 커밋으로 판정한다.
@@ -97,7 +100,9 @@
 //     마지막 PR 은 pr 칸에 남겨 board-release.ts 가 찾게 한다. 중간 PR 은 pr 칸을 비우고 merged-pr 에 쌓는다
 //     머지를 반영하는 보드 명령에는 --auto merge:<PR> 를 붙여 orch board undo 로 되돌릴 수 있게 한다(PR 잇기는 붙이지 않는다).
 //     그 항목의 auto-undone 에 이 PR 이 있으면(되돌린 PR) 항목을 고치지 않는다
-//     그 항목이 이 PR 을 제외했으면(orch board ignore) 항목을 고르지 않는다. 요청 기록의 PR 주소로 찾은 항목도 같고, 그 요청을 완료로 보내지 않는다
+//     그 항목이 이 PR 을 제외했으면(orch board ignore) 항목을 고르지 않는다. 요청 기록의 PR 주소로 찾은 항목도 같고, 그 요청을 완료로 보내지 않는다.
+//     요청을 PR 주소로 찾았는데 그 항목을 제외했는지 보드에서 읽지 못하면 예외로 죽지 않는다. 워크트리 정리까지는 이어 가고,
+//     보드 항목과 요청은 닫지 않은 채 FINISH-FAIL 이다.
 //
 //     업무 완료는 hooks/after-deploy.ts 가 이벤트의 last_of_task 와 deploy 를 보고 처리한다.
 //
@@ -492,12 +497,26 @@ async function waitMerged(args: Args, repo: string): Promise<Merged | null> {
   }
 }
 
-function worktreePath(repo: string, branch: string): string | null {
-  return worktreeForBranch(git(repo, ["worktree", "list", "--porcelain"]).stdout, branch)
+type Read<T> = { ok: true; value: T } | { ok: false; error: string }
+
+function readFailure(done: RunResult, command: string): string {
+  const detail = oneLine(done.stderr) || oneLine(done.stdout)
+  return detail ? `${command}: ${detail}` : `${command} 가 ${done.code} 로 끝났다`
 }
 
-function localBranchExists(repo: string, branch: string): boolean {
-  return git(repo, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`]).code === 0
+// 그 브랜치를 체크아웃한 워크트리. 없으면 value 는 null 이다. git 이 실패하면 없음이 아니다
+function worktreePath(repo: string, branch: string): Read<string | null> {
+  const done = git(repo, ["worktree", "list", "--porcelain"])
+  if (done.code !== 0) return { ok: false, error: readFailure(done, "git worktree list") }
+  return { ok: true, value: worktreeForBranch(done.stdout, branch) }
+}
+
+// 로컬 브랜치가 있는지. 없는 브랜치는 show-ref 가 1 로 끝나고 value 가 false 다. 그 밖 실패는 없음이 아니다
+function localBranchExists(repo: string, branch: string): Read<boolean> {
+  const done = git(repo, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`])
+  if (done.code === 0) return { ok: true, value: true }
+  if (done.code === 1) return { ok: true, value: false }
+  return { ok: false, error: readFailure(done, "git show-ref") }
 }
 
 // 정리 스크립트를 돌려 그 브랜치의 워크트리와 로컬 브랜치가 사라질 때까지 다시 시도한다. 사라졌으면 true.
@@ -514,9 +533,10 @@ export function keptOnPurpose(output: string, path: string): "lost" | "session" 
   return null
 }
 
-type Cleanup = { clean: boolean; kept: "lost" | "session" | null }
+type Cleanup = { clean: boolean; kept: "lost" | "session" | null; unread: string | null }
 
-// 그래서 보이지 않아도 정리 스크립트를 한 번은 돌린다. 그 스크립트가 PR 을 upstream 이름 등으로 찾아 정리한다
+// 그래서 보이지 않아도 정리 스크립트를 한 번은 돌린다. 그 스크립트가 PR 을 upstream 이름 등으로 찾아 정리한다.
+// 워크트리 목록이나 브랜치를 읽지 못하면 없는 것으로 보지 않고, 같은 횟수 안에서 다시 읽는다
 async function cleanupWorker(args: Args, repo: string, branch: string): Promise<Cleanup> {
   const sweep = process.env.CLEANUP_SWEEP || scriptPath("cleanup-sweep")
   const sweepArgs = ["--repo", repo, "--apply", "--kill-holders"]
@@ -524,6 +544,7 @@ async function cleanupWorker(args: Args, repo: string, branch: string): Promise<
   if (args.run) sweepArgs.push("--run", args.run)
   if (args.baseBranch) sweepArgs.push("--base", args.baseBranch)
   sweepArgs.push(...args.sweepArg)
+  let unread: string | null = null
   for (let attempt = 1; attempt <= CLEANUP_TRIES; attempt++) {
     // remote.origin.pruneTags 를 켠 저장소에서는 --prune 이 push 하지 않은 로컬 태그까지 지운다. 이 실행에서만 끈다
     if (!args.guardScoped) retryRefLock(() => git(repo, ["-c", "remote.origin.pruneTags=false", "fetch", "-q", "--prune", "origin"]))
@@ -533,14 +554,21 @@ async function cleanupWorker(args: Args, repo: string, branch: string): Promise<
       if (line) log(`sweep: ${line.replace(/\r$/, "")}`)
     }
     const left = worktreePath(repo, branch)
-    if (!left && !localBranchExists(repo, branch)) return { clean: true, kept: null }
+    const exists = localBranchExists(repo, branch)
+    if (!left.ok || !exists.ok) {
+      unread = [left.ok ? null : left.error, exists.ok ? null : exists.error].filter((part) => part !== null).join("; ")
+      if (attempt < CLEANUP_TRIES) await sleep(args.pollInterval * 1000)
+      continue
+    }
+    unread = null
+    if (!left.value && !exists.value) return { clean: true, kept: null, unread: null }
     // 이 PR 의 워크트리를 정리가 끊긴 worker 나 이 세션의 기준 폴더로 일부러 남겼으면 다시 돌려도 같다(cleanup/steps/worktrees.ts 의 「남기는 워크트리」).
     // 다른 워크트리의 남김 줄로는 멈추지 않는다
-    const kept = left ? keptOnPurpose(done.stdout, left) : null
-    if (kept) return { clean: false, kept }
+    const kept = left.value ? keptOnPurpose(done.stdout, left.value) : null
+    if (kept) return { clean: false, kept, unread: null }
     if (attempt < CLEANUP_TRIES) await sleep(args.pollInterval * 1000)
   }
-  return { clean: false, kept: null }
+  return { clean: false, kept: null, unread }
 }
 
 // 머리 주석의 단계 2 에서 알릴 worker 행과 그 Run. --run 의 Run 에서 먼저 찾고, 없으면 다른 Run 에서 그 워크트리의 살아 있는 행(lib/worker/worker-state.ts 의 isLive,
@@ -801,42 +829,59 @@ function givenItem(args: Args, repo: string, id: string): string {
   }
 }
 
-// 머리 주석의 「보드 항목」 에서 찾은 항목. 없거나 둘 이상이면 null 이고, 어느 쪽인지 알린다.
-// 그 PR 을 제외한 항목(orch board ignore)은 그 머지로 끝낼 것이 없어 뺀다
-function pickBoardItem(args: Args, repo: string, branch: string, worktree: string | null): { id: string; by: "pr" | "branch"; row?: string } | null {
+type Picked = { item: { id: string; by: "pr" | "branch"; row?: string } | null; unread: string | null }
+
+// 머리 주석의 「보드 항목」 에서 찾은 항목. 없거나 둘 이상이면 item 은 null 이고, 어느 쪽인지 알린다.
+// 그 PR 을 제외한 항목(orch board ignore)은 그 머지로 끝낼 것이 없어 뺀다. 보드를 읽지 못하면 unread 다
+function pickBoardItem(args: Args, repo: string, branch: string, worktree: string | null): Picked {
   const found = findBoardItems(boardPath(repo, args.board), args.pr, branch, worktree, repo)
   if (found === null) {
     const line = missingItemLine(repo, boardPath(repo, args.board), args.pr)
     if (line) log(line)
-    return null
+    return { item: null, unread: null }
   }
   const excluded = excludedItems(args, repo, found.ids)
-  if (excluded.length > 0) log(`보드 ${excluded.join(", ")} 에서 제외한 PR 이라 그 항목을 고치지 않는다: PR ${args.pr}`)
-  const ids = found.ids.filter((id) => !excluded.includes(id))
-  if (ids.length === 0) return null
+  if (excluded.unread) {
+    log(`보드를 읽지 못해 제외한 항목을 확인하지 못했다: ${excluded.unread}`)
+    return { item: null, unread: excluded.unread }
+  }
+  if (excluded.ids.length > 0) log(`보드 ${excluded.ids.join(", ")} 에서 제외한 PR 이라 그 항목을 고치지 않는다: PR ${args.pr}`)
+  const ids = found.ids.filter((id) => !excluded.ids.includes(id))
+  if (ids.length === 0) return { item: null, unread: null }
   if (ids.length > 1) {
     log(`보드 항목이 둘 이상이라 건너뛴다: PR ${args.pr} -> ${ids.join(", ")}`)
-    return null
+    return { item: null, unread: null }
   }
   const row = found.rows?.[ids[0]]
-  return { id: ids[0], by: found.by, ...(row === undefined ? {} : { row }) }
+  return { item: { id: ids[0], by: found.by, ...(row === undefined ? {} : { row }) }, unread: null }
 }
 
-// PR 주소로 찾은 요청. 그 요청의 항목이 이 PR 을 제외했으면 없는 것으로 본다. 그대로 두면 제외한 항목을 닫고 요청 완료까지 보낸다
-function requestOnItem(args: Args, repo: string, request: ReturnType<typeof requestOfPr>): ReturnType<typeof requestOfPr> {
-  if (!request || excludedItems(args, repo, [request.board.to]).length === 0) return request
+// PR 주소로 찾은 요청. 그 요청의 항목이 이 PR 을 제외했으면 request 는 null 이다. 그대로 두면 제외한 항목을 닫고 요청 완료까지 보낸다.
+// 보드를 읽지 못하면 요청이 없을 때처럼 두고, unread 로 알린다. 요청은 닫지 않는다
+function requestOnItem(args: Args, repo: string, request: ReturnType<typeof requestOfPr>): { request: ReturnType<typeof requestOfPr>; unread: string | null } {
+  if (!request) return { request: null, unread: null }
+  const excluded = excludedItems(args, repo, [request.board.to])
+  if (excluded.unread) return { request: null, unread: excluded.unread }
+  if (excluded.ids.length === 0) return { request, unread: null }
   log(`보드 ${request.board.to} 에서 제외한 PR 이라 요청 ${request.id} 을 고치지 않는다: PR ${args.pr}`)
-  return null
+  return { request: null, unread: null }
 }
 
-// ids 가운데 이 PR 을 제외한 항목
-function excludedItems(args: Args, repo: string, ids: string[]): string[] {
+// ids 가운데 이 PR 을 제외한 항목. 보드를 읽지 못하면 ids 는 비우고 unread 에 이유를 담는다
+function excludedItems(args: Args, repo: string, ids: string[]): { ids: string[]; unread: string | null } {
   const file = boardPath(repo, args.board)
-  if (!existsSync(file)) return []
+  if (!existsSync(file)) return { ids: [], unread: null }
   const links = followLinks(repo)
-  return readBoard(file)
-    .filter((item) => ids.includes(item.id) && ignoredPrs(repo, item, links).has(args.pr))
-    .map((item) => item.id)
+  try {
+    return {
+      ids: readBoard(file)
+        .filter((item) => ids.includes(item.id) && ignoredPrs(repo, item, links).has(args.pr))
+        .map((item) => item.id),
+      unread: null,
+    }
+  } catch (e) {
+    return { ids: [], unread: oneLine((e as Error).message) }
+  }
 }
 
 // 동작 묶음을 보드 저장소에 한 번에 쓴다. auto 면 머지 반영으로 기록한다(되돌리기 표시 merge:<PR>).
@@ -1076,12 +1121,20 @@ async function finish(args: Args, repo: string): Promise<number> {
   const localBranch = merged.fork ? "" : branch
   if (merged.fork) log("fork PR 이라 브랜치 이름으로 찾는 worker 알림, 워크트리 정리, 지시서 정리를 건너뛴다")
 
-  // 보드 항목을 워크트리 이름으로도 찾는다. 정리가 워크트리를 지우므로 그 전에 읽는다
-  const worktree = localBranch ? worktreePath(repo, localBranch) : null
+  // 보드 항목을 워크트리 이름으로도 찾는다. 정리가 워크트리를 지우므로 그 전에 읽는다.
+  // 여기서 읽지 못하면 알릴 경로를 모르는 것이다. 없는 워크트리로 보지 않고, 정리 확인은 cleanupWorker 가 다시 읽는다
+  const lookedUp = localBranch ? worktreePath(repo, localBranch) : { ok: true as const, value: null }
+  if (!lookedUp.ok) log(`워크트리를 읽지 못해 이 브랜치의 worker 에게 머지를 알리지 않는다: ${lookedUp.error}`)
+  const worktree = lookedUp.ok ? lookedUp.value : null
   const url = typeof merged.pr.url === "string" ? merged.pr.url : null
   const root = mainCheckout(repo)
-  const matched = args.boardId ? { id: givenItem(args, repo, args.boardId), by: "id" as const } : pickBoardItem(args, repo, localBranch, worktree ? basename(worktree) : null)
-  const found = matched ? requestOfItem(root, matched.id) : url ? requestOnItem(args, repo, requestOfPr(root, url)) : null
+  const picked = args.boardId
+    ? { item: { id: givenItem(args, repo, args.boardId), by: "id" as const }, unread: null as string | null }
+    : pickBoardItem(args, repo, localBranch, worktree ? basename(worktree) : null)
+  const matched = picked.item
+  const looked = matched ? { request: requestOfItem(root, matched.id), unread: null } : url ? requestOnItem(args, repo, requestOfPr(root, url)) : { request: null, unread: null }
+  const boardUnread = picked.unread || looked.unread
+  const found = boardUnread ? null : looked.request
   // 공개 지식 요청은 PR 마무리가 닫지 않는다. 게시 모듈(lib/records/knowledge-public-publish.ts)이 머지 증거를 적고 후보마다 결과가 정해진 뒤 한 번 답한다
   if (found && isPublicRequest(found)) log(`REQUEST-PUBLIC ${found.id} 공개 지식 처리가 후보별 결과로 답한다`)
   const request = found && !isPublicRequest(found) ? found : null
@@ -1094,12 +1147,16 @@ async function finish(args: Args, repo: string): Promise<number> {
   await recordRouting(repo, Number(args.pr), "merged")
   const feature = !merged.fork && featureBranch(repo, branch, args.specsDir ?? undefined)
   const problems: string[] = []
+  if (boardUnread) problems.push(`보드를 읽지 못해 보드와 요청을 마무리하지 못했다: ${boardUnread}`)
   let handoffProblem = false
   // 워크트리는 배포를 기다리기 전에 지운다. 배포 브랜치에 연달아 머지하면 배포 확인이 길어져 머지된 워크트리가 한 시간 넘게 남았다(2026-11-04).
   // 기능 PR 도 같다. 끊긴 worker 의 워크트리면 cleanup-sweep 이 남기고, 여기서는 「정리 남음」 만 알린다(사용자 결정 2026-11-20)
-  const cleanup: Cleanup = merged.fork ? { clean: true, kept: null } : await cleanupWorker(args, repo, branch)
+  const cleanup: Cleanup = merged.fork ? { clean: true, kept: null, unread: null } : await cleanupWorker(args, repo, branch)
   const workerClean = cleanup.clean
-  if (!workerClean) {
+  if (cleanup.unread) {
+    log(`워크트리나 로컬 브랜치를 읽지 못해 정리가 끝났는지 확인하지 못했다: ${cleanup.unread}`)
+    problems.push(`워크트리나 로컬 브랜치를 읽지 못해 정리가 끝났는지 확인하지 못했다: ${cleanup.unread}`)
+  } else if (!workerClean) {
     log(
       cleanup.kept === "session"
         ? `정리 남음: ${branch} 의 워크트리가 이 세션의 기준 폴더다. 이 세션이 다른 폴더로 옮기면 다음 정리가 지운다`
@@ -1160,7 +1217,7 @@ async function finish(args: Args, repo: string): Promise<number> {
   }
   if (pendingFollowup) {
     log(`지시서, 업무 완료, 보드는 배포 뒤 할 일을 끝낸 뒤로 남긴다. 끝내면: ${orchWord()} followup done ${pendingFollowup.pr}`)
-    if (!deployed || handoffProblem) return fail(problems.join("; ") || "배포를 확인하지 못했다")
+    if (!deployed || handoffProblem || cleanup.unread || boardUnread) return fail(problems.join("; ") || "배포를 확인하지 못했다")
     if (String(pendingFollowup.pr) !== args.pr) return fail(`PR ${pendingFollowup.pr} 의 배포 뒤 할 일이 남았다`)
     out("FINISH-DONE")
     return 0
@@ -1416,7 +1473,7 @@ async function finish(args: Args, repo: string): Promise<number> {
       out("HOOK-FAIL after-deploy error")
       problems.push("after-deploy 핸들러가 실패했다")
     }
-    if (!deployed || handoffProblem || (feature && problems.length > 0)) return fail(problems.join("; "))
+    if (!deployed || handoffProblem || cleanup.unread || boardUnread || (feature && problems.length > 0)) return fail(problems.join("; "))
 
     if (managed) {
       const result = finishDeliveryRequest(
