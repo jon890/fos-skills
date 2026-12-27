@@ -1,11 +1,12 @@
 // 저장소마다 코디네이터 세션의 턴 토큰(model-measurement 스펙 REQ9, DECISION20). 임시 홈에 세 제공자의 세션 파일을 만든다.
 import assert from "node:assert/strict"
-import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs"
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, test } from "node:test"
 import { createCoordinatorReader } from "./coordinator-tokens.ts"
 import { claudeProjectName } from "./tokens-claude.ts"
+import { codexUsage } from "./tokens-codex.ts"
 
 const KEYS = ["HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "ORCA_CLAUDE_PROFILES", "ORCA_CODEX_ACCOUNTS", "GROK_HOME"]
 let dir: string, checkout: string, saved: Record<string, string | undefined>
@@ -221,6 +222,41 @@ function inputs(reader = createCoordinatorReader()): Array<number | null> {
   assert.ok("turns" in got, JSON.stringify(got))
   return got.turns.map((turn) => turn.tokens.input)
 }
+
+test("Codex 명령 출력에 orca orchestration 이 있어도 코디네이터로 세지 않는다", () => {
+  const output = codexRow("response_item", { type: "function_call_output", output: CALL })
+  writeFileSync(join(codexDay(), "rollout-a.jsonl"), lines(codexMeta(), codexCall("cat README.md"), output, codexCount(1, 100, 0, 1)))
+  assert.deepEqual(createCoordinatorReader().turns(checkout, T0, T0 + 3600_000), { reason: "기록 없음" })
+})
+
+test("Codex rollout 하나를 열 수 없어도 읽을 수 있는 세션의 토큰은 합산한다", { skip: process.getuid?.() === 0 }, () => {
+  const day = codexDay()
+  const unreadable = join(day, "rollout-a.jsonl")
+  writeFileSync(unreadable, lines(codexMeta(), codexCall(), codexCount(1, 100, 0, 1)))
+  writeFileSync(join(day, "rollout-b.jsonl"), lines(codexMeta(), codexCall(), codexCount(2, 200, 0, 1)))
+  chmodSync(unreadable, 0)
+  const reader = createCoordinatorReader()
+  assert.deepEqual(inputs(reader), [200])
+  assert.equal(reader.turns(checkout, T0, T0 + 3600_000).missing, 1)
+  chmodSync(unreadable, 0o600)
+  assert.deepEqual(inputs(reader), [100, 200])
+  assert.equal(reader.turns(checkout, T0, T0 + 3600_000).missing, undefined)
+})
+
+test("Codex 누적값 일부가 줄었다가 회복하면 worker 판독기와 같은 토큰 수를 낸다", () => {
+  writeFileSync(join(codexDay(), "rollout-a.jsonl"), lines(codexMeta(), codexCall(), codexCount(1, 1000, 0, 100), codexCount(2, 500, 0, 120), codexCount(3, 1100, 0, 130), codexCount(4, 900, 0, 130)))
+  const reader = createCoordinatorReader()
+  for (const [until, expected] of [
+    [Date.parse(at(4)), 1100],
+    [T0 + 3600_000, 900],
+  ]) {
+    const got = reader.turns(checkout, T0, until)
+    assert.ok("turns" in got)
+    const worker = codexUsage({ worktree: checkout, from: T0, until })
+    assert.equal(worker?.tokens.input, expected)
+    assert.equal(sum(got.turns), worker.tokens.input)
+  }
+})
 
 test("주 checkout 에서 다른 명령만 돌린 세션은 글에 orca orchestration 이 나와도 코디네이터로 세지 않는다", () => {
   const none = { reason: "기록 없음" }
