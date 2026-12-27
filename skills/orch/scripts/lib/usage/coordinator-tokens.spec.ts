@@ -370,8 +370,29 @@ test("열 수 없는 rollout 은 건너뛰고 읽은 코디네이터 세션의 �
       got.turns.map((turn) => turn.tokens.input),
       [20],
     )
-    assert.equal(got.unread, 1)
+    assert.equal(got.unread, undefined)
     rmSync(join(day, "rollout-a.jsonl"))
+    assert.deepEqual(createCoordinatorReader().turns(checkout, T0, T0 + 3600_000), { reason: "기록 없음" })
+  } finally {
+    chmodSync(blocked, 0o644)
+  }
+})
+
+test("열 수 없는 Claude 세션 파일은 빠짐으로 세고 읽은 세션의 턴은 남긴다", () => {
+  const project = claudeProject()
+  const blocked = join(project, "blocked.jsonl")
+  writeFileSync(blocked, assistant("b", 1, 999, "orca orchestration check") + "\n")
+  chmodSync(blocked, 0)
+  try {
+    writeFileSync(join(project, "coord.jsonl"), assistant("m1", 2, 20, "orca orchestration check") + "\n")
+    const got = createCoordinatorReader().turns(checkout, T0, T0 + 3600_000)
+    assert.ok("turns" in got)
+    assert.deepEqual(
+      got.turns.map((turn) => turn.tokens.input),
+      [20],
+    )
+    assert.equal(got.unread, 1)
+    rmSync(join(project, "coord.jsonl"))
     assert.deepEqual(createCoordinatorReader().turns(checkout, T0, T0 + 3600_000), { reason: "토큰 기록 없음" })
   } finally {
     chmodSync(blocked, 0o644)

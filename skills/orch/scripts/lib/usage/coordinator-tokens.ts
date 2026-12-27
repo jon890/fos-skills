@@ -8,7 +8,8 @@
 //     Grok    sessions/<주 checkout 인코딩>/<세션>/usage.json 의 turns[]. 판정은 같은 폴더의 chat_history.jsonl 에서 찾는다.
 // 중복: 파일은 실제 경로로 한 번만 읽고, 턴은 Claude message.id, Codex rollout 실제 경로와 사건 순번, Grok 세션 폴더 실제 경로와 턴 번호로 한 번 센다.
 // 파일마다 크기, 수정 시각, 읽은 위치를 기억해 늘어난 끝만 읽는다. 같은 크기로 다시 쓰거나 줄이면 처음부터 읽는다.
-// 열 수 없는 파일은 건너뛴다. 읽은 세션이 있으면 unread 로 세고, 하나도 못 읽었으면 "토큰 기록 없음" 이다. 지워진 파일은 세지 않는다.
+// 열 수 없는 파일은 건너뛴다. 그 checkout 의 Claude 와 Grok 파일을 못 열면 unread 로 센다. Codex rollout 은 열기 전에 저장소를 모르므로 세지 않는다.
+// 읽은 세션이 없으면 unread 가 있을 때만 "토큰 기록 없음" 이고, 아니면 "기록 없음" 이다. 지워진 파일은 세지 않는다.
 // 읽기 시간 상한(deadline)을 넘기면 그때까지 읽은 위치를 남기고 "읽는 중" 을 낸다. 다음 부름이 이어 읽는다.
 // worker 판독기의 결과는 바꾸지 않는다. Codex 증분만 그 판독기와 같은 함수로 계산한다.
 import { closeSync, openSync, readdirSync, readSync, realpathSync, statSync } from "node:fs"
@@ -21,7 +22,8 @@ import { createSessionFileReader } from "./session-files.ts"
 
 export const NO_RECORD = "기록 없음"
 export const READING = "읽는 중"
-export type Turn = { at: number; model: string | null; tokens: Tokens }
+// session 은 Codex rollout 실제 경로다. 비용이 세션 안에서만 음수 증분을 상쇄할 때 쓴다. 화면 JSON 에는 나가지 않는다
+export type Turn = { at: number; model: string | null; tokens: Tokens; session?: string }
 export type CoordinatorTurns = { turns: Turn[]; sessions: number; unread?: number } | { reason: typeof NO_RECORD | typeof READING | typeof NO_TOKENS }
 
 const MARK = "orca orchestration"
@@ -137,7 +139,7 @@ export function createCoordinatorReader() {
   const codex = new Map<string, CodexFile>()
   const grok = new Map<string, GrokDir>()
   const readUsage = createSessionFileReader()
-  // 한 번의 turns() 에서 같은 파일을 두 번 세지 않는다. 열기 전에는 어느 저장소 파일인지 모른다
+  // 한 번의 turns() 에서 그 checkout 파일을 두 번 세지 않는다. Codex rollout 은 저장소를 열기 전에 모르므로 넣지 않는다
   const denied = new Set<string>()
   const noteDenied = (real: string) => {
     denied.add(real)
@@ -252,9 +254,8 @@ export function createCoordinatorReader() {
         c.last = { ...(codexRestarted(now) ? { input: 0, output: 0, cache_read: 0 } : now), cache_write: 0 }
         // 같은 누적값을 다시 낸 사건과, 누적값을 전부 0 으로 되돌린 사건은 턴이 아니다
         if (!delta.input && !delta.output && !delta.cache_read) return
-        c.turns.push({ at, model: c.model, tokens: { input: delta.input, output: delta.output, cache_read: delta.cache_read, cache_write: 0 } })
+        c.turns.push({ at, model: c.model, session: real, tokens: { input: delta.input, output: delta.output, cache_read: delta.cache_read, cache_write: 0 } })
       },
-      () => noteDenied(real),
     )
     return f
   }
