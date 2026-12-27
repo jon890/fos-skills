@@ -21,6 +21,8 @@ foreman(작업반장)은 개발 일을 여러 에이전트에게 나눠 맡기�
 
 **foreman 으로 에이전트에게 일을 나눠 맡기려면 Orca 앱과 `orca` CLI, GitHub CLI(`gh`) 로그인이 필요해요.** Git 과 Node.js 24 이상도 준비해요. [foreman 준비 안내](skills/orch/README.md#준비)
 
+Orca 는 여러 에이전트 세션을 띄우고 관리하는 앱이에요. [Orca 공식 다운로드](https://orca.dev/download)
+
 Orca 없이도 `spec`, `technical-design`, `plan`, `implementation`, `verify`, `docs-consolidate` 는 현재 세션에서 각각 불러 쓸 수 있어요.
 
 Claude Code 를 설치한 뒤 터미널에서 실행해요.
