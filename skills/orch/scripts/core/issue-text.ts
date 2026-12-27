@@ -163,13 +163,16 @@ function evidenceLines(body: string, marker: string): string[] | null {
     start = -1
   // 본문 시작 열은 목록 기호의 길이와 뒤따르는 공백에 따라 달라진다.
   const columns = [0]
+  let emptyItem = false
   for (const [i, line] of lines.entries()) {
-    if (!line.trim()) continue
-    const expanded = line.replace(/^[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)?/, (prefix) => {
-      let result = ""
-      for (const ch of prefix) result += ch === "\t" ? " ".repeat(4 - (result.length % 4)) : ch
-      return result
-    })
+    if (!line.trim()) {
+      if (emptyItem) columns.pop()
+      emptyItem = false
+      continue
+    }
+    emptyItem = false
+    let expanded = ""
+    for (const ch of line) expanded += ch === "\t" ? " ".repeat(4 - (expanded.length % 4)) : ch
     const indent = expanded.search(/\S/)
     if (indent < columns.at(-1)!) fence = ""
     while (columns.length > 1 && indent < columns.at(-1)!) columns.pop()
@@ -184,11 +187,15 @@ function evidenceLines(body: string, marker: string): string[] | null {
     }
     let content = expanded.slice(indent)
     let listed = false
+    const possibleRule = /[-*_]$/.test(line.trimEnd())
     for (;;) {
-      const bullet = /^(?:[-*+]|\d+[.)])( +)/.exec(content)
+      if (possibleRule && /^(?:(?:- *){3,}|(?:\* *){3,}|(?:_ *){3,})$/.test(content)) break
+      const bullet = /^([-*+]|\d{1,9}[.)])( +|$)/.exec(content)
       if (!bullet) break
       listed = true
-      const width = bullet[0].length - (bullet[1].length > 4 ? bullet[1].length - 1 : 0)
+      const padding = bullet[2].length
+      emptyItem = content.length === bullet[0].length
+      const width = bullet[1].length + (padding > 4 || emptyItem ? 1 : padding)
       columns.push(expanded.length - content.length + width)
       content = content.slice(width)
     }
