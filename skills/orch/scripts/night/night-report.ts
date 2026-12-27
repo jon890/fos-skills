@@ -25,8 +25,8 @@ import { itemLine, recordRange, SECTION_ORDER, SECTIONS, type NightRecord } from
 const REPORT_DIR = new URL("../../../report/", import.meta.url)
 export const TITLE = "밤사이 기록 요약"
 const UNKNOWN = "확인하지 못함"
+const MERGED_TITLE = "머지한 PR"
 const DECIDED_TITLE = "대신 정한 것"
-const DAY_MS = 24 * 3600_000
 
 export function writeAtomic(file: string, body: string): void {
   mkdirSync(dirname(file), { recursive: true })
@@ -35,32 +35,33 @@ export function writeAtomic(file: string, body: string): void {
 
 // 머지한 PR -------------------------------------------------------------------
 
-export type MergeHistory = { since: number; history: History } | { problem: string }
+// 이력을 읽기 시작하는 때. git 이 생긴 해보다 앞의 커밋은 없다.
+// 0 을 주면 안 된다. git 은 1억 초보다 작은 `--since=@<초>` 를 시각으로 읽지 않아 커밋을 하나도 내지 않는다(git 2.43 실측)
+const HISTORY_START = Date.UTC(2005, 0, 1)
+
+export type MergeHistory = History | { problem: string }
 
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim()
 
-// 기록들의 시간 범위가 든 머지 이력. 네트워크를 쓰므로 진행 표시 잠금 밖에서 부른다.
-// 범위보다 하루 앞부터 읽는다. 범위 직전에 머지한 PR 의 큐 표시가 범위 안에 있을 때 커밋 시각으로 가려내려는 것이다
-export function readMergeHistory(repo: string, records: readonly NightRecord[]): MergeHistory {
-  const since = Math.min(...records.map((record) => recordRange(record).from)) - DAY_MS
+// 기준 브랜치를 새로 받아 머지 이력을 읽는다. 네트워크를 쓰므로 진행 표시 잠금 밖에서 부른다.
+// 처음부터 읽는다. 오래전에 머지한 PR 의 마무리를 그날 밤에 했으면 큐 표시만 범위 안에 있어, 그 PR 의 커밋을 봐야 가려낼 수 있다
+export function readMergeHistory(repo: string): MergeHistory {
   try {
-    return { since, history: mergedSince(repo, since, { fetch: true }) }
+    return mergedSince(repo, HISTORY_START, { fetch: true })
   } catch (error) {
     return { problem: oneLine((error as Error).message) }
   }
 }
 
 // 기록마다의 시간 범위에 머지한 PR
-export function mergedPrs(read: MergeHistory, records: readonly NightRecord[]): MergedPrs {
-  if ("problem" in read) return read
-  const { history, since } = read
-  if (history.errors.length) return { problem: oneLine(history.errors.join(", ")) }
+export function mergedPrs(history: MergeHistory, records: readonly NightRecord[]): MergedPrs {
+  if ("problem" in history) return history
+  if (history.errors.length || history.unnumbered === null) return { problem: oneLine(history.errors.join(", ")) || "기준 브랜치의 이력을 읽지 못했다" }
   const ranges = records.map(recordRange)
-  if (history.unnumbered === null || ranges.some(({ from }) => from < since)) return { problem: "기준 브랜치의 이력을 읽지 못했다" }
   const within = (at: number) => ranges.some(({ from, to }) => at >= from && at < to)
-  // 같은 PR 이 커밋과 큐 표시에 모두 있으면 앞에 오는 커밋의 시각을 쓴다. 큐 표시는 머지를 확인한 시각이라 더 늦다
+  // 같은 번호가 여럿이면 가장 이른 시각이 머지한 때다. 큐 표시는 머지를 확인한 시각이고, 뒤 커밋은 같은 번호를 다시 적은 것이다
   const at = new Map<number, number>()
-  for (const one of history.merged) if (!at.has(one.number)) at.set(one.number, one.at)
+  for (const one of history.merged) at.set(one.number, Math.min(one.at, at.get(one.number) ?? Infinity))
   const prs = [...at]
     .filter(([, time]) => within(time))
     .sort((a, b) => a[1] - b[1] || a[0] - b[0])
@@ -95,7 +96,7 @@ export function summaryBody({ records, merged }: ReportData): string {
       out.push("")
     }
   }
-  out.push("## 머지한 PR", "", ...mergedLines(merged).map((line) => `- ${line}`), "")
+  out.push(`## ${MERGED_TITLE}`, "", ...mergedLines(merged).map((line) => `- ${line}`), "")
   return out.join("\n")
 }
 
@@ -109,11 +110,15 @@ const section = (id: string, title: string, body: string[]) => `<section id="${i
 
 function tilesHtml({ records, merged }: ReportData, brief: NightBrief): string {
   const count = (name: "ask" | "decided") => records.reduce((sum, record) => sum + record[name].length, 0)
-  const known = "prs" in merged
+  // 세지 못한 커밋이 있으면 카드에서 바로 알린다. 접힌 기록에만 적으면 적은 수를 모두로 읽는다
+  const mergedTile: NightBrief["tiles"][number] =
+    "problem" in merged
+      ? { value: UNKNOWN, label: MERGED_TITLE, tone: "warn" }
+      : { value: String(merged.prs.length), label: `${MERGED_TITLE}${merged.unnumbered ? `. 번호 없는 커밋 ${merged.unnumbered}건은 세지 않음` : ""}`, tone: merged.unnumbered ? "plain" : "ok" }
   // 핵심이 물은 것의 상태를 알려 주면 정할 것이 남았을 때만 주의 색이다
   const waiting = brief.asks.length ? brief.asks.some(({ state }) => state === "decide") : count("ask") > 0
   const tiles: NightBrief["tiles"] = [
-    { value: known ? String(merged.prs.length) : UNKNOWN, label: "머지한 PR", tone: known ? "ok" : "warn" },
+    mergedTile,
     { value: String(count("ask")), label: SECTIONS.ask, tone: waiting ? "warn" : "plain" },
     { value: String(count("decided")), label: DECIDED_TITLE, tone: "plain" },
     ...brief.tiles,
@@ -172,7 +177,7 @@ function briefSections(brief: NightBrief, merged: MergedPrs): string[] {
     )
     out.push(section("changes", "달라진 것", blocks))
   }
-  if (brief.topics.length) out.push(section("topics", "머지한 PR", topicsHtml(brief.topics, merged)))
+  if (brief.topics.length) out.push(section("topics", MERGED_TITLE, topicsHtml(brief.topics, merged)))
   if (brief.decided.length) {
     const items = brief.decided.map(({ what, why }) => `    <li><b>${escapeText(what)}</b><br>${escapeText(why)}</li>`)
     out.push(section("decided", DECIDED_TITLE, ['  <ul class="plain">', ...items, "  </ul>"]))
@@ -189,7 +194,7 @@ function detailSection({ records, merged }: ReportData): string {
   return section("detail", "전체 기록", [
     '  <div class="bar"><button type="button" data-toggle="open">모두 펼치기</button><button type="button" data-toggle="close">모두 접기</button></div>',
     ...details,
-    `<details><summary>머지한 PR 번호</summary><div class="body">\n${list(mergedLines(merged))}\n</div></details>`,
+    `<details><summary>${MERGED_TITLE} 번호</summary><div class="body">\n${list(mergedLines(merged))}\n</div></details>`,
   ])
 }
 
@@ -251,6 +256,10 @@ export function writeReport(file: string, data: ReportData, brief?: NightBrief):
   }
 }
 
+export function writeReportData(base: string, data: ReportData): void {
+  writeAtomic(`${base}.json`, `${JSON.stringify(data, null, 2)}\n`)
+}
+
 // 다시 그릴 자료. 없거나 형식이 다르면 null 이다
 export function readReportData(base: string): ReportData | null {
   try {
@@ -262,7 +271,7 @@ export function readReportData(base: string): ReportData | null {
 
 // 아침 처리의 보고서. 이미 있는 보고서는 다시 쓰지 않는다. HTML 을 만들지 못하면 이유를 적은 .md 를 낸다
 export function summaryReport(base: string, data: ReportData): string {
-  writeAtomic(`${base}.json`, `${JSON.stringify(data, null, 2)}\n`)
+  writeReportData(base, data)
   const html = `${base}.html`
   try {
     if (!existsSync(html)) writeReport(html, data)

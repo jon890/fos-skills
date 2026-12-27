@@ -75,7 +75,7 @@ import {
 import { parseBrief } from "../lib/records/night-brief.schema.ts"
 import { pathOf } from "../lib/paths.ts"
 import { cleanupTrashDir, moveToTrash } from "../lib/spec/spec.ts"
-import { mergedPrs, readMergeHistory, readReportData, summaryBody, summaryReport, writeAtomic, writeReport, type MergeHistory } from "./night-report.ts"
+import { mergedPrs, readMergeHistory, readReportData, summaryBody, summaryReport, writeAtomic, writeReport, writeReportData, type MergeHistory } from "./night-report.ts"
 
 export const UNATTENDED_NOTICE = "NIGHT-UNATTENDED 사람 없는 인스턴스는 밤사이 기록을 쓰지 않는다. 물을 것은 orch relay ask 로 맥에 전한다"
 
@@ -163,8 +163,8 @@ export function morning(repo: string, opts: MorningOptions): number {
   const trash = opts.trash ?? join(cleanupTrashDir(), "night-log")
   const previews = join(pathOf("previews", repo), `night-log-${nightDate(now)}`)
   const reported = readProgress(repo).records
-  const unreported = dueRecords(repo, now).ok.filter((record) => !reported[record.date]?.summary)
-  const merges: MergeHistory = unreported.length ? readMergeHistory(repo, unreported) : { problem: "머지 이력을 읽지 않았다" }
+  const unreported = dueRecords(repo, now).ok.some((record) => !reported[record.date]?.summary)
+  const merges: MergeHistory = unreported ? readMergeHistory(repo) : { problem: "머지 이력을 읽지 않았다" }
   const code = nightStep(repo, opts, now, out, trash, previews, merges)
   if (opts.knowledge !== false) {
     try {
@@ -299,6 +299,11 @@ export function brief(repo: string, file: string, reportPath: string | undefined
     value = JSON.parse(readFileSync(file, "utf8"))
   } catch (e) {
     return refuse([`JSON 을 읽지 못했다: ${file}: ${(e as Error).message}`])
+  }
+  // 아침에 기준 브랜치를 받지 못했으면 한 번 더 읽는다. 읽으면 자료에도 남겨 다음에 다시 받지 않는다
+  if ("problem" in data.merged) {
+    data.merged = mergedPrs(readMergeHistory(repo), data.records)
+    if ("prs" in data.merged) writeReportData(base, data)
   }
   const parsed = parseBrief(value, data.merged)
   if (!parsed.ok) return refuse(parsed.problems)

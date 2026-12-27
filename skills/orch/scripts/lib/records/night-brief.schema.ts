@@ -1,5 +1,5 @@
 // 밤사이 보고서를 다시 그리는 자료(`<보고서>.json`)와, 코디네이터가 `orch night brief --file` 로 주는 핵심 JSON 의 형식. 읽고 쓰고 그리는 곳은 night/night-report.ts 다.
-// 자료는 아침 처리가 보고서를 만들기 직전에 한 번 쓰고 고치지 않는다. 원본 기록이 휴지통으로 간 뒤에도 이 파일로 같은 보고서를 다시 그린다.
+// 자료는 아침 처리가 보고서를 만들기 직전에 쓴다. 그때 머지한 PR 을 확인하지 못했으면 `orch night brief` 가 다시 읽어 그 칸만 채운다. 원본 기록이 휴지통으로 간 뒤에도 이 파일로 같은 보고서를 다시 그린다.
 // 핵심 JSON 은 저장하지 않는다. 부를 때마다 보고서의 핵심을 통째로 바꾼다.
 import { isObject } from "../../core/json.ts"
 import { SECTION_ORDER, type Item, type NightRecord } from "./night-record.schema.ts"
@@ -102,7 +102,7 @@ export function parseBrief(value: unknown, merged: MergedPrs): { ok: true; brief
   const problems: string[] = []
   const brief = emptyBrief()
   unknownKeys(value, Object.keys(brief), "", problems)
-  if (value.lead !== undefined && typeof value.lead !== "string") problems.push("lead 는 글이다")
+  if (value.lead != null && typeof value.lead !== "string") problems.push("lead 는 글이다")
   brief.lead = text(value.lead)
 
   const rows = <T>(name: keyof NightBrief, keys: string[], read: (row: Row, at: string) => T): T[] => {
@@ -127,7 +127,7 @@ export function parseBrief(value: unknown, merged: MergedPrs): { ok: true; brief
     return got
   }
   const optional = (row: Row, key: string, at: string): string => {
-    if (row[key] !== undefined && typeof row[key] !== "string") problems.push(`${at}${key} 는 글이다`)
+    if (row[key] != null && typeof row[key] !== "string") problems.push(`${at}${key} 는 글이다`)
     return text(row[key])
   }
   const oneOf = <T extends string>(got: unknown, allowed: readonly T[], at: string): T => {

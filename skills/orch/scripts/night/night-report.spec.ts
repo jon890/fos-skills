@@ -45,7 +45,12 @@ function gitWith(commits: Commits): Runner {
   return repoGit((argv) => {
     if (argv.includes("symbolic-ref")) return ok("origin/main\n")
     if (argv.includes("fetch")) return commits ? ok("") : { code: 128, stdout: "", stderr: "fatal: 연결하지 못했다\n", timedOut: false }
-    if (argv.includes("log")) return ok((commits ?? []).map(([at, subject]) => `${seoul(at) / 1000}\0${subject}\n`).join(""))
+    if (argv.includes("log")) {
+      // 진짜 git 처럼 1억 초보다 작은 --since=@<초> 에는 커밋을 내지 않는다
+      const since = Number(argv.find((arg) => arg.startsWith("--since=@"))?.slice("--since=@".length))
+      const shown = since < 1e8 ? [] : (commits ?? []).filter(([at]) => seoul(at) / 1000 >= since)
+      return ok(shown.map(([at, subject]) => `${seoul(at) / 1000}\0${subject}\n`).join(""))
+    }
     return { code: 127, stdout: "", stderr: `테스트는 프로세스를 띄우지 않는다: ${argv.join(" ")}\n`, timedOut: false }
   })
 }
@@ -84,15 +89,15 @@ function runMorning(commits: Commits, afterWrite?: (kind: "report" | "decision")
 
 const reportsOf = (lines: string[]) => lines.filter((line) => line.startsWith("NIGHT-REPORT ")).map((line) => line.slice("NIGHT-REPORT ".length))
 const read = (file: string) => readFileSync(file, "utf8")
-const mergedTile = (body: string) => /<b>([^<]*)<\/b><span>머지한 PR<\/span>/.exec(body)?.[1]
+const mergedTile = (body: string) => /<b>([^<]*)<\/b><span>머지한 PR/.exec(body)?.[1]
 const mergedText = (lines: string[]) => lines.slice(lines.indexOf("  ## 머지한 PR") + 1).filter((line) => line.startsWith("  - "))
 
 // orch night brief 를 스크립트의 main 으로 부른다
-async function brief(value: unknown, args: string[] = [], check: ReportCheck = reportCheck) {
+async function brief(value: unknown, args: string[] = [], check: ReportCheck = reportCheck, commits: Commits = []) {
   const file = join(sandbox, "brief.json")
   writeFileSync(file, typeof value === "string" ? value : JSON.stringify(value))
   const env = { HOME: home, ORCH_MACHINE_CONFIG: join(home, "machine.json"), ORCH_DIR: join(repo, ".orch") }
-  return inProcess(() => withReportCheck(check, () => main(["brief", "--file", file, "--repo", repo, ...args])), { cwd: sandbox, env, runner: (argv, opts) => gitWith([])(argv, opts) })
+  return inProcess(() => withReportCheck(check, () => main(["brief", "--file", file, "--repo", repo, ...args])), { cwd: sandbox, env, runner: (argv, opts) => gitWith(commits)(argv, opts) })
 }
 
 const FULL = {
@@ -176,6 +181,33 @@ describe("머지한 PR 세기", () => {
       ["2026-12-11T21:59", "b (#9)"],
     ])
     assert.equal(mergedText(lines)[0], "  - 2건: #8, #7")
+  })
+
+  test("며칠 전에 머지한 PR 을 그날 밤에 마무리해도 세지 않고, 같은 번호를 다시 적은 뒤 커밋이 있어도 머지한 밤에 센다", () => {
+    writeRecord("2026-12-11", { decided: ["22:00 결정"] })
+    inRepo([], () =>
+      stateFile(repo, "merged-at").write((dir) => {
+        mkdirSync(dir, { recursive: true })
+        writeFileSync(join(dir, "7"), "2026-12-11T14:30:00Z\n")
+      }),
+    )
+    const lines = runMorning([
+      ["2026-12-12T07:00", "fix: 후속 (#8)"],
+      ["2026-12-11T23:00", "feat: 색인 (#8)"],
+      ["2026-12-01T10:00", "Merge pull request #7 from me/a"],
+    ])
+    assert.equal(mergedText(lines)[0], "  - 1건: #8")
+  })
+
+  test("번호 있는 머지와 번호 없는 커밋이 섞이면 세지 않은 수를 숫자 카드에 적고 좋음 색을 쓰지 않는다", () => {
+    writeRecord("2026-12-11", { decided: ["22:00 결정"] })
+    const [report] = reportsOf(
+      runMorning([
+        ["2026-12-12T01:00", "색인을 바꾼다"],
+        ["2026-12-11T23:00", "feat: 색인 (#8)"],
+      ]),
+    )
+    assert.ok(read(report).includes('<div class="tile"><b>1</b><span>머지한 PR. 번호 없는 커밋 1건은 세지 않음</span></div>'))
   })
 
   test("기준 브랜치를 받지 못했거나 번호 없는 커밋만 있으면 0 이 아니라 확인하지 못함으로 둔다", () => {
@@ -298,15 +330,18 @@ describe("핵심을 넣어 다시 그리기", () => {
     assert.equal(read(report), before)
   })
 
-  test("머지한 PR 을 확인하지 못한 보고서는 주제를 받지 않고 나머지 핵심은 받는다", async () => {
+  test("머지한 PR 을 다시 읽어도 확인하지 못하면 주제를 받지 않고, 나머지 핵심은 받는다. 읽으면 자료에 남긴다", async () => {
     writeRecord("2026-12-11", { decided: ["22:00 결정"] })
     const [report] = reportsOf(runMorning(null))
-    const refused = await brief(FULL)
+    const refused = await brief(FULL, [], reportCheck, null)
     assert.equal(refused.code, 1)
     assert.match(refused.stdout, /topics 를 뺀다/)
     const { topics: _, ...rest } = FULL
-    assert.equal((await brief(rest)).code, 0)
+    assert.equal((await brief({ ...rest, lead: null }, [], reportCheck, null)).code, 0)
     assert.equal(mergedTile(read(report)), "확인하지 못함")
+    assert.equal((await brief(FULL, [], reportCheck, COMMITS)).code, 0)
+    assert.equal(mergedTile(read(report)), "4")
+    assert.equal((await brief(FULL, [], reportCheck, null)).code, 0)
   })
 
   test("깨진 JSON, 보고한 적 없는 저장소, 자료가 없는 보고서는 거절하고 --file 이 없으면 사용법 오류다", async () => {
