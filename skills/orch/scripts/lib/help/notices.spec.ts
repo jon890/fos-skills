@@ -251,6 +251,21 @@ test("앞 Run 에 남은 worker 는 넘겨받기 옵션 없이 다시 옮기라�
   }
 })
 
+test("Codex PR 에 취소된 체크만 있으면 그 체크를 다시 실행하라고 안내한다", () => {
+  const next = noticeNext("CLOUD-PR-CI", "a Codex\nCodex PR #3에 고칠 CI 실패가 없다. 취소된 체크만 있다.\nhttps://github.com/octo/app/pull/3")
+  assert.equal(next, "취소된 체크를 다시 실행한다")
+})
+
+test("Codex PR 이 리뷰 계정의 사용 한도로만 실패하면 한도가 풀린 뒤 다시 실행하라고 안내한다", () => {
+  const next = noticeNext("CLOUD-PR-CI", "a Codex\nCodex PR #3에 고칠 CI 실패가 없다. 리뷰 계정의 사용 한도로만 실패했다.\nhttps://github.com/octo/app/pull/3")
+  assert.equal(next, "리뷰 계정의 사용 한도가 풀리면 실패한 체크를 다시 실행한다")
+})
+
+test("Codex PR 에 고칠 CI 실패가 있으면 맥에서 이어받는 방법을 안내한다", () => {
+  const next = noticeNext("CLOUD-PR-CI", "a Codex\nCodex PR #3 CI 실패. 맥에서 확인한다")
+  assert.equal(next, "실패를 확인한다. 직접 고치려면 `orch worker cloud-done --id a` 로 추적을 끝내고 맥에서 이어받는다")
+})
+
 test("클라우드 PR 의 제목에 Draft 가 들어도 상태 줄이 Draft 일 때만 정할 것 절을 안내한다", () => {
   const next = (state: string) => noticeNext("CLOUD-PR-CI", `a Draft 다\nPR #3 ${state}\nhttps://github.com/octo/app/pull/3`) ?? ""
   assert.match(next("CI 통과. Draft 다"), /`정할 것` 절/)

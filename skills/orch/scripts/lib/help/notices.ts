@@ -178,6 +178,8 @@ export const NOTICE_NEXT: NextRule[] = [
   // 클라우드 작업
   [/^CLOUD-(?:HANDOFF|LATE) (\S+)/, (m) => `Codex 대화에서 종료와 결과를 확인한다. 끝난 뒤에만 \`orch worker cloud-done --id ${m[1]}\` 로 추적을 끝낸다`],
   [/^CLOUD-(?:CONFLICT|REVIEW) /, "PR의 충돌이나 리뷰를 확인하고 맥에서 이어받는다"],
+  [/^CLOUD-PR-CI \S+ Codex\nCodex PR #\d+에 고칠 CI 실패가 없다\. 취소된 체크만 있다\./, "취소된 체크를 다시 실행한다"],
+  [/^CLOUD-PR-CI \S+ Codex\nCodex PR #\d+에 고칠 CI 실패가 없다\. 리뷰 계정의 사용 한도로만 실패했다\./, "리뷰 계정의 사용 한도가 풀리면 실패한 체크를 다시 실행한다"],
   [/^CLOUD-PR-CI (\S+) Codex[\s\S]*CI 실패/, (m) => `실패를 확인한다. 직접 고치려면 \`orch worker cloud-done --id ${m[1]}\` 로 추적을 끝내고 맥에서 이어받는다`],
   [/^CLOUD-PR-CI [\s\S]*?이미 닫혔거나 머지됐다/, "PR 이 머지됐는지 닫혔는지 본다. 머지됐으면 할 일이 없고, 닫혔으면 다시 맡길지 정한다"],
   [
