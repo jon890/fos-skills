@@ -155,7 +155,7 @@ import { tmpdir } from "node:os"
 import { dirname, join, posix, relative, resolve, sep } from "node:path"
 import { type AdrKind, type AdrName, dirMatchesAdrGlob, matchGlobSegment, parseAdrName, WRITE_GUIDE_ROW, writeGuideOn } from "./adr-paths.ts"
 import { checkForms, type FormResult, kindByPath } from "./doc-forms.ts"
-import { isMain, spawnSync, write } from "./io.ts"
+import { isMain, spawnSync, withoutComments, write } from "./io.ts"
 import {
   anchorInfo,
   BOM,
@@ -1604,12 +1604,13 @@ function maskedLines(lines: string[], hidden: boolean[]): string[] {
   return masked.split("\n")
 }
 
-// HTML 주석 안을 같은 길이의 공백으로 바꾼다. 닫지 않은 주석과 코드 블록 안의 `<!--` 는 주석이 아니다.
+// HTML 주석 안을 같은 길이의 공백으로 바꾼다. 코드 블록 줄은 비운 뒤 주석을 본다. 그 안의 `-->` 는 주석을 닫지 않는다.
 function maskComments(lines: string[], hidden: boolean[]): string[] {
-  const lastEnd = lines.findLastIndex((line) => line.includes("-->"))
+  const view = lines.map((line, index) => (hidden[index] ? "" : line))
+  const lastEnd = view.findLastIndex((line) => line.includes("-->"))
   let inComment = false
   return lines.map((line, index) => {
-    if (hidden[index] && !inComment) return line
+    if (hidden[index]) return line
     let out = ""
     let at = 0
     while (at < line.length) {
@@ -1908,13 +1909,14 @@ function setSuperseded(text: string): { text: string; line: number | null; chang
 function markerPointsAt(text: string, fromFile: string, targetPath: string): boolean {
   const { lines } = splitLines(text)
   const hidden = hiddenFlags(lines)
-  const shown = visibleForLinks(lines, hidden)
+  // 항목이 끝났는지는 주석을 빼기 전의 줄로 본다. 주석만 있는 줄을 빈 줄로 보지 않는다.
+  const shown = maskedLines(lines, hidden)
   let inReplaced = false
   let found = false
   const buf: string[] = []
   const flush = () => {
     if (!found) {
-      for (const link of inlineLinks(buf.join("\n"))) {
+      for (const link of inlineLinks(withoutComments(buf.join("\n")))) {
         if (!/ADR-[A-Za-z]*\d/.test(link.text)) continue
         const local = splitLinkTarget(link.target)
         if (local && resolveRepo(fromFile, local.path) === targetPath) found = true

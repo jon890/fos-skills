@@ -981,6 +981,26 @@ test("주석 안에서 줄이 나뉜 링크는 대체 표시로 보지 않고 �
   assert.equal(again.code, 0, again.out.join("\n") + again.err)
 })
 
+test("코드 블록 안의 주석 닫기는 그 앞 링크를 주석으로 만들지 않는다", () => {
+  for (const code of ["```\n-->\n```\n", "\n    -->\n"]) {
+    const body = `${adr("ADR-001", "가")}<!--\n[관련](../e.md)\n\n${code}`
+    const root = repo({ [OLD]: body, [NEXT]: next, "docs/e.md": "글\n" })
+    const r = replace(root)
+    assert.equal(r.code, 0, r.out.join("\n") + r.err + code)
+    assert.match(read(join(root, MOVED)), /\[관련\]\(\.\.\/\.\.\/e\.md\)/, code)
+  }
+})
+
+test("주석만 있는 줄은 대체 항목을 끊지 않아 같은 문장을 거듭 넣지 않는다", () => {
+  const body = `${adr("ADR-001", "가", "- **대체된 부분**: <!--\n숨긴 줄\n--> [ADR-002](002-b.md)\n")}`
+  const root = repo({ [OLD]: body, [NEXT]: next })
+  const r = replace(root)
+  assert.equal(r.code, 0, r.out.join("\n") + r.err)
+  const moved = read(join(root, MOVED))
+  assert.equal(moved.split("**대체된 부분**").length - 1, 1, moved)
+  assert.match(moved, /--> \[ADR-002\]\(\.\.\/002-b\.md\)/)
+})
+
 test("정의가 없는 참조로 감싼 인라인 링크도 들어오는 링크다", () => {
   const root = repo({
     "docs/README.md": "[목록](other.md)\n",
