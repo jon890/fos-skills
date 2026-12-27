@@ -40,6 +40,7 @@ export async function loadPr(stepContext: StepContext, state: StepState, n: stri
     commandHead: null,
     judgments: 0,
     judgedBase: null,
+    riskSkipped: false,
     hookMergedHead: null,
     followedHead: null,
     pushedHead: null,
