@@ -58,23 +58,23 @@ test("첫 호출 전에 같은 이유로 계속 실패하면 10분에 한 번만
     () => true,
   )
   const failed = { code: 1, timedOut: false, stdout: "", stderr: "GitHub 조회 중단 표시" }
-  const replies = [failed, failed, { ...failed, code: 0, stderr: "" }, failed]
+  const replies = [failed, { ...failed, stderr: "예산 부족" }, failed, { ...failed, code: 0, stderr: "" }, failed]
   let calls = 0
   await withRunAsync(
     async () => replies[calls++],
     async () => {
-      for (let t = 0; t < 1200000; t += 5000) {
+      for (let t = 0; t < 1800000; t += 5000) {
         watcher.tick(t)
         await setImmediate()
       }
-      assert.equal(calls, 2)
-      assert.equal(logs.length, 1)
-      // 성공한 뒤의 실패는 새 일이라 다시 적는다
-      watcher.tick(1200000)
-      await setImmediate()
-      watcher.tick(1215000)
-      await setImmediate()
+      assert.equal(calls, 3)
       assert.equal(logs.length, 2)
+      // 성공한 뒤의 실패는 새 일이라 다시 적는다
+      watcher.tick(1800000)
+      await setImmediate()
+      watcher.tick(1815000)
+      await setImmediate()
+      assert.equal(logs.length, 3)
     },
   )
 })

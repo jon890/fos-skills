@@ -18,15 +18,15 @@ const REST = 600000
 export function refreshWatcher(repo: string, log: (text: string) => void, check = ready) {
   let controller: AbortController | undefined
   let retry = 0
-  let reported = ""
+  const reported = new Set<string>()
   function tick(now = Date.now()) {
     if (controller || now < retry) return
     retry = now + SOON
     // 같은 이유는 성공할 때까지 한 번만 적는다
     const fail = (reason: string) => {
       retry = now + REST
-      if (reason !== reported) log("BOARD-REFRESH " + reason)
-      reported = reason
+      if (!reported.has(reason)) log("BOARD-REFRESH " + reason)
+      reported.add(reason)
     }
     try {
       if (!check(repo)) return
@@ -36,7 +36,7 @@ export function refreshWatcher(repo: string, log: (text: string) => void, check 
       void withRunDeadline(performance.now() + 30000, () => runAsync(args, { cwd: repo, signal, group: true }))
         .then((result) => {
           if (signal.aborted || result.code === BUSY_EXIT) return
-          if (result.code === 0) reported = ""
+          if (result.code === 0) reported.clear()
           else fail(result.stderr.trim() || "새로 고침 보류")
         })
         .catch((error) => fail(error instanceof RunDeadline ? "30초가 지나 중단했다" : error.message))
