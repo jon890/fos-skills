@@ -20,7 +20,7 @@
 자동 머지는 틱마다 CI 감시 뒤, 충돌 처리 앞에 한 번 돈다.
 체크는 CI 감시가 남긴 기록이 아니라 그 틱에 조회한 결과로 판단한다.
 
-대상은 루프가 살피는 Run 의 지시서에 브랜치가 적혀 있고, 이 PC 의 GitHub 계정이 연 열린 PR 이다. 그 밖의 PR 은 코디네이터가 직접 머지한다.
+대상은 루프가 살피는 Run 의 지시서에 브랜치가 적혀 있고, 이 PC 의 GitHub 계정이 연 열린 PR 이다. 그 밖의 PR 은 코디네이터가 직접 머지한다. 저장소에 상대 맥 설정이 있으면 이 맥이 맡은 PR만 판정한다.
 
 그림의 말은 아래와 같다.
 
@@ -149,7 +149,7 @@ PR 브랜치를 연 워크트리에 PR 에 없는 커밋이나 커밋하지 않�
 | --- | --- | --- |
 | 열린 PR 목록 | 모든 PR | `WATCH-ERROR prs`. 조회 한도 때문이면 재설정 시각까지 알리지 않는다([이유](../../orch/orch-events/flow.md#질문과-알림)) |
 | 보드 파일 | 모든 PR | `WATCH-ERROR auto-merge` |
-| 지시서 폴더나 파일 | 그 지시서로 찾을 PR | 없음 |
+| 지시서 폴더나 파일 | 경로가 없으면 그 지시서의 PR. 내용을 읽지 못하면 모든 PR | 경로가 없으면 없다. 내용을 읽지 못하면 `WATCH-ERROR verification` |
 | 필수 체크 규칙 | 그 base 의 PR | `WATCH-ERROR ci`. 조회 한도는 열린 PR 목록과 같다 |
 | PR 의 리뷰, 스레드, 파일 | 그 PR | `WATCH-ERROR auto-merge` |
 | PR 이 지우거나 옮긴 마이그레이션(`migrations.out_of_order` 가 `true` 이고 base 에 같은 번호가 있을 때) | 그 PR | `WATCH-ERROR auto-merge` |
