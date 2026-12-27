@@ -13,7 +13,14 @@ export type CodexJob = CodexTarget & { id: string; branch: string; repo: string;
 
 export function launchCodex(job: CodexJob): Promise<boolean> {
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [fileURLToPath(import.meta.url)], { cwd: job.repo, detached: true, stdio: ["pipe", "ignore", "ignore"] })
+    const start = () => spawn(process.execPath, [fileURLToPath(import.meta.url)], { cwd: job.repo, detached: true, stdio: ["pipe", "ignore", "ignore"] })
+    let child: ReturnType<typeof start>
+    try {
+      child = start()
+    } catch {
+      resolve(false)
+      return
+    }
     child.once("error", () => resolve(false))
     child.stdin.on("error", () => {})
     child.once("spawn", () => {
@@ -106,13 +113,21 @@ export async function executeCodex(job: CodexJob) {
     ...(job.effort ? ["-c", "model_reasoning_effort=" + JSON.stringify(job.effort)] : []),
     job.prompt,
   ]
-  const child = spawn("codex", args, { cwd: job.repo, env: { ...process.env, CODEX_HOME: job.home }, stdio: ["ignore", "pipe", "ignore"] })
+  const failed = () =>
+    updateCloudRecord(job.repo, job.id, (row) => {
+      if (row.state === "running" || row.state === "starting") failCloud(row, "Codex 실행 파일을 시작하지 못했다", Date.now())
+    })
+  const start = () => spawn("codex", args, { cwd: job.repo, env: { ...process.env, CODEX_HOME: job.home }, stdio: ["ignore", "pipe", "ignore"] })
+  let child: ReturnType<typeof start>
+  try {
+    child = start()
+  } catch {
+    failed()
+    return
+  }
   const exit = new Promise<number | null>((resolve) => {
     child.once("error", () => {
-      if (!child.pid)
-        updateCloudRecord(job.repo, job.id, (row) => {
-          if (row.state === "running" || row.state === "starting") failCloud(row, "Codex 실행 파일을 시작하지 못했다", Date.now())
-        })
+      if (!child.pid) failed()
       resolve(null)
     })
     child.once("close", resolve)

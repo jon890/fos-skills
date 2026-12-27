@@ -390,7 +390,8 @@ async function startOne(repo: string, row: LaunchWait, input: Ready, deps: Requi
   if (!mine) return log(`CLOUD-START-SKIP ${row.id} 시작하는 사이 기록이 바뀌어 터미널을 열지 않았다`)
   const { model, effort } = input.meta.worker
   if (exec.provider === "codex") {
-    const started = await deps.codex({ ...exec.target, repo, id: row.id, branch: input.meta.branch!, model, effort: effort ?? null, prompt })
+    const started = await deps.codex({ ...exec.target, repo, id: row.id, branch: input.meta.branch!, model, effort: effort ?? null, prompt }).catch(() => null)
+    if (started === null) return log(`CLOUD-START ${row.id} Codex 시작 여부 미확인`)
     if (!started) {
       updateCloudRecord(repo, row.id, (record) => {
         if (record.state === "running") failCloud(record, "Codex 실행기를 시작하지 못했다", now())

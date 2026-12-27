@@ -50,16 +50,18 @@ beforeEach(() => {
     return null
   }
   const spec = cloudSpec(repo, "a")
-  editCloudRecords(repo, (rows) =>
-    rows.push(
-      cloudRow("a", repo, {
-        spec,
-        launchedAt: Date.now(),
-        state: "running",
-        base: "main",
-        provider: "codex",
-        codex: { slug: "octo/app", start, sessionAt: 1, turnAt: 2, finishedAt: 3, result: "done", head },
-      }),
+  world.run(() =>
+    editCloudRecords(repo, (rows) =>
+      rows.push(
+        cloudRow("a", repo, {
+          spec,
+          launchedAt: Date.now(),
+          state: "running",
+          base: "main",
+          provider: "codex",
+          codex: { slug: "octo/app", start, sessionAt: 1, turnAt: 2, finishedAt: 3, result: "done", head },
+        }),
+      ),
     ),
   )
 })
@@ -128,4 +130,23 @@ test("생성 직후 실제 head가 바뀌면 알리고 자동 연결을 막는�
   assert.equal(requests, 1)
   assert.equal(row().pr, null)
   assert.ok(row().codex.handoff)
+})
+
+test("완료 후 PR 생성 허락을 거두거나 원격 브랜치가 없으면 인계한다", async () => {
+  cloudSpec(world.repo, "a", { lines: ["permissions: [ push ]"] })
+  await tick()
+  assert.match(row().codex.handoff, /허락/)
+  updateCloudRecord(world.repo, "a", (r) => delete r.codex.handoff)
+  cloudSpec(world.repo, "a")
+  remote = null
+  await tick()
+  assert.equal(row().codex.remote, "없음")
+  assert.equal(requests, 0)
+})
+
+test("기한이 지나도 PR 생성 응답을 확인하지 못하면 재요청 없이 인계한다", async () => {
+  await tick()
+  world.run(() => reconcileCodex(world.repo, "a", Date.now() + 3600001))
+  assert.match(row().codex.handoff, /생성 결과/)
+  assert.equal(requests, 1)
 })

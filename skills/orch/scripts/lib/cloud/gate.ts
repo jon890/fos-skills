@@ -525,7 +525,10 @@ export function codexRoom(repo: string, slug: string, model: string, now: number
       const total = active.rows.filter((r) => r.codex).length
       if (total >= max) return no(`Codex 클라우드 동시 수 ${total}/${max}`)
     }
+    const before = Date.now()
     const list = data === undefined ? readAccountList() : data
+    // 계정 조회 중 새 관측이 도착할 수 있다.
+    if (data === undefined) now += Math.max(0, Date.now() - before)
     const accounts = parseAccountList(list, "codex")
     if (!accounts || !isObject(list)) return no("Codex 계정 목록을 읽지 못했다")
     const id = target.account === "system-default" ? null : target.account

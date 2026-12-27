@@ -102,7 +102,12 @@ export function reconcileCodex(repo: string, id: string, now = Date.now(), deps 
       return
     }
     const recover = () => {
-      const pr = deps.find(repo, row)
+      let pr: ReturnType<typeof find>
+      try {
+        pr = deps.find(repo, row)
+      } catch {
+        pr = null
+      }
       if (pr === "absent") return false
       if (pr === null) {
         if (now >= deadline) pass("PR 조회 실패")
@@ -119,6 +124,7 @@ export function reconcileCodex(repo: string, id: string, now = Date.now(), deps 
     }
     if (repoIdentity(repo) !== c.slug) return pass("원격 저장소 불일치")
     if (recover()) return
+    if (c.finishedAt !== undefined && c.finishedAt >= deadline && c.intentAt === undefined) return pass("종료 확인 기한 초과")
     if (c.intentAt !== undefined) {
       if (now >= deadline) pass("PR 생성 결과 미확인")
       return
