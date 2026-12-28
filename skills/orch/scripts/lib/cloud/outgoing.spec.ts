@@ -21,10 +21,12 @@ test("저장소 안의 절대 경로만 상대 경로로 바꾸고, 밖을 가�
     [`cd ${repo} && npm test`, "cd ./ && npm test"],
     [`file://${repo}/docs/a.md`, "docs/a.md"],
     [`${repo}/src/../docs/a.md.`, "docs/a.md."],
+    [`${repo}이다. ${repo}에서는 **${repo}** ${repo}(주 checkout) ${repo}에서.`, "./이다. ./에서는 **./** ./(주 checkout) ./에서."],
+    [`\`cd ${repo} && cat src/a.ts\``, "`cd ./ && cat src/a.ts`"],
   ])
     assert.equal(relative(from), to)
-  const others = ["-notes/a.md", ".old/a.md", "/../other/a.md", "노트/a.md", " copy/a.md", "@v2/a.md"].map((rest) => repo + rest)
-  for (const text of [...others, `/other${repo}/a.md`, "https://example.com/a.md"]) assert.equal(relative(text), text)
+  const others = ["-notes/a.md", ".old/a.md", "/../other/a.md", "노트/a.md", " copy/a.md", " copy 2/a.md", "@v2/a.md", "/..", "/src/../.."].map((rest) => repo + rest)
+  for (const text of [...others, `\`${repo} my old copy/a.md\``, `/other${repo}/a.md`, "https://example.com/a.md"]) assert.equal(relative(text), text)
 })
 
 test("홈 폴더의 경로를 찾고, 경로가 없는 `~/` 와 주소는 찾지 않는다", () => {
@@ -71,5 +73,16 @@ test("공통 규칙에서 저장소 문서와 나란히 적은 홈 폴더의 문
     assert.match(sent(rule), /AGENTS\.md/)
   }
   // 저장소 문서가 없거나 이어 주는 말이 없으면 다른 뜻일 수 있어 둔다
-  for (const rule of [`- \`${home}\` 를 따른다.`, `- \`AGENTS.md\` 를 읽고 말투는 \`${home}\` 를 따른다.`, "- `AGENTS.md`, `~/tools/check.sh` 를 쓴다."]) assert.ok(homePath(sent(rule)), rule)
+  for (const rule of [
+    `- \`AGENTS.md\` 를 읽고, \`${home}\` 를 따른다.`,
+    `- \`docs/a.md\` 의 규칙과 \`${home}\` 의 말투를 지킨다.`,
+    `- \`docs/a.md\` 를 따른다.\n  - \`${home}\` 에 적힌 낱말은 커밋하지 않는다.`,
+    `- \`docs/a.md\` 를 따른다.\n  - \`${home}\``,
+    `- \`${home}\` 를 따른다.`,
+    `- \`AGENTS.md\` 를 읽고 말투는 \`${home}\` 를 따른다.`,
+    "- `AGENTS.md`, `~/tools/check.sh` 를 쓴다.",
+  ]) {
+    assert.ok(homePath(sent(rule)), rule)
+    assert.ok(sent(rule).includes(rule), "규칙의 글을 바꾸지 않는다")
+  }
 })

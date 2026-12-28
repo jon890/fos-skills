@@ -25,19 +25,24 @@ const homes = (): string =>
 // 글에 남은 홈 폴더의 첫 경로. `~/` 처럼 뒤가 없는 말은 경로로 보지 않는다. 고정 지시가 그 글자를 적지 말라고 쓴다
 export const homePath = (text: string): string | null => new RegExp(`${START}(?:${homes()})/[^${END}]+`, "m").exec(text)?.[0] ?? null
 
-// 저장소 경로 바로 뒤에 붙어도 폴더 이름이 아닌 조사
-const PARTICLE = /^(?:에서|에|를|을|의|으로|로|는|은|가|이|와|과|도|만|까지|부터|안에|아래)$/
+// 저장소 경로 바로 뒤에 붙어도 폴더 이름이 아닌 조사, 강조 표시, 문장 부호, 괄호 설명
+const AFTER_ROOT = /^(?:에서는|에서도|에서|에는|에|를|을|의|으로|로|는|은|가|이다|이|와|과|도|만|까지|부터|안에|아래)?\*{0,2}\.?[:!?]*(?:\(.*)?$/
 const ROOT = "./"
 
 // 저장소 경로 뒤에 이어진 글자를 보고 바꿀 글을 정한다. 저장소 밖이거나 폴더 이름의 일부인지 모르면 null 이고 그대로 둔다
 function inside(rest: string): string | null {
-  if (rest.startsWith("/")) {
-    const [, path, tail] = /^(.*?)([.:!?]*)$/s.exec(rest)!
-    const to = posix.normalize(path.replace(/^\/+/, "") || ".")
-    if (to === ".." || to.startsWith("../")) return null
-    return `${to === "." || to === "./" ? ROOT : to}${tail}`
-  }
-  return rest === "" || /^[.:!?]+$/.test(rest) || PARTICLE.test(rest) ? ROOT + rest : null
+  if (!rest.startsWith("/")) return AFTER_ROOT.test(rest) ? ROOT + rest : null
+  // 문장 끝의 마침표만 뗀다. `/..` 의 점은 경로다
+  const [, path, tail] = /^(.*?)((?:(?<![./])\.)?[:!?]*)$/.exec(rest)!
+  const to = posix.normalize(path.replace(/^\/+/, "") || ".")
+  if (to === ".." || to.startsWith("../")) return null
+  return `${to === "." || to === "./" ? ROOT : to}${tail}`
+}
+
+// `app copy/a.md` 나 `app copy 2/a.md` 처럼 빈칸 뒤가 폴더 이름의 나머지일 수 있는지. 따옴표 안이면 닫는 곳까지 본다
+function namedOn(before: string, after: string): boolean {
+  if (/^ [^\s/]+(?: \d+)?\//.test(after)) return true
+  return /["'`]/.test(before) && after.startsWith(" ") && after.split("\n")[0].split(before)[0].includes("/")
 }
 
 export function repoRelative(text: string, repo: string): string {
@@ -49,30 +54,34 @@ export function repoRelative(text: string, repo: string): string {
   for (const root of [...roots, ...short].sort((a, b) => b.length - a.length)) {
     const found = new RegExp(`(?:file://(?:localhost)?|${START})${literal(root)}([^${END}]*)`, "gm")
     text = text.replace(found, (whole, rest: string, at: number, all: string) => {
-      // `app copy/a.md` 처럼 빈칸 뒤가 폴더 이름의 나머지일 수 있다
-      if (rest === "" && /^ [^\s/]+\//.test(all.slice(at + whole.length))) return whole
+      if (rest === "" && namedOn(all[at - 1] ?? "", all.slice(at + whole.length))) return whole
       return inside(rest) ?? whole
     })
   }
   return text
 }
 
-// 공통 규칙의 한 항목이 저장소 문서와 홈 폴더의 문서(`~/.claude/references/x.md`)를 함께 읽으라고 하면 홈 폴더의 것만 뺀다. 클라우드 세션에는 그 파일이 없고, 저장소 문서는 읽어야 한다.
-// 이어 주는 말이 없거나 홀로 적힌 경로, 문서가 아닌 파일은 둔다. 그 규칙을 지키지 못하는 작업이라 맥으로 간다
+// 공통 규칙이 저장소 문서와 홈 폴더의 문서(`~/.claude/references/x.md`)를 나란히 늘어놓으면 홈 폴더의 것만 뺀다. 클라우드 세션에는 그 파일이 없고, 저장소 문서는 읽어야 한다.
+// 이어 주는 말의 양쪽이 모두 문서일 때만 뺀다. 문장 속의 경로를 빼면 규칙의 뜻이 바뀐다. 남은 경로가 있으면 그 규칙을 지키지 못하는 작업이라 맥으로 간다
 function withoutHomeDocs(common: string): string {
-  const path = `(?:${homes()})/[^${END}#]+\\.md(?:#[^${END}]*)?`
-  // 백틱이나 링크로 감싼 꼴과 뒤에 붙은 괄호 설명까지다
-  const doc = `(?:\\[[^\\]\\n]*\\]\\(${path}\\)|\`${path}\`|${path})(?:\\([^)\\n]*\\))?`
-  const joint = "(?:\\s*(?:,\\s*그리고|,|·|및|와|과|그리고)\\s*)"
+  const file = (path: string) => `(?:\\[[^\\]\\n]*\\]\\(${path}\\)|\`${path}\`|${path})(?:\\([^)\\n]*\\))?`
+  const tail = `[^${END}#]+\\.md(?:#[^${END}]*)?`
+  const home = file(`(?:${homes()})/${tail}`)
+  const own = file(`(?!(?:${homes()})/)${tail}`)
+  const joint = "\\s*(?:,\\s*그리고|,|·|및|와|과|그리고)\\s*"
+  const after = new RegExp(`(${own})(?:${joint}${home})+`, "g")
+  const before = new RegExp(`(?:${home}${joint})+(${own})`, "g")
+  // 하위 목록의 한 줄이 문서 하나뿐이거나 뒤에 `: 설명` 만 붙은 꼴
+  const only = (doc: string) => new RegExp(`^\\s+(?:[-*]|\\d+\\.)\\s+${doc}\\s*(?::.*)?$`)
+  const [homeLine, ownLine] = [only(home), only(own)]
   const lines = splitRuleLines(common)
   const drop = new Set<number>()
   for (const item of topItems(common)) {
-    const own = lines.slice(item.head, item.end)
-    if (!/\.md\b/.test(own.join("\n").replace(new RegExp(doc, "g"), ""))) continue
-    own.forEach((line, index) => {
-      if (index > 0 && new RegExp(`^\\s+(?:[-*]|\\d+\\.)\\s+${doc}(?!.*\\.md)`).test(line)) drop.add(item.head + index)
-      else lines[item.head + index] = line.replace(new RegExp(`${joint}${doc}`, "g"), "").replace(new RegExp(`${doc}${joint}`, "g"), "")
-    })
+    const listed = lines.slice(item.head, item.end).some((line) => ownLine.test(line))
+    for (let index = item.head; index < item.end; index++) {
+      if (listed && homeLine.test(lines[index])) drop.add(index)
+      else lines[index] = lines[index].replace(after, "$1").replace(before, "$1")
+    }
   }
   return lines.filter((_, index) => !drop.has(index)).join("\n")
 }

@@ -20,9 +20,9 @@ const inside = (path: string, folder: string): boolean => {
 function hostOf(url: string): { name: string; ssh: boolean } | "local" | null {
   if (/^file:/i.test(url) || /^[./~]/.test(url) || !url.includes(":")) return "local"
   const [, scheme, named] = /^([a-z][a-z\d+.-]*):\/\/(?:[^@/]*@)?(\[[^\]]+\]|[^/:]+)/i.exec(url) ?? []
-  if (scheme) return { name: named.toLowerCase(), ssh: /ssh/i.test(scheme) }
+  if (scheme) return { name: named, ssh: /ssh/i.test(scheme) }
   const scp = /^(?:[^@/:]+@)?([^/:]+):(?!:)/.exec(url)
-  return scp ? { name: scp[1].toLowerCase(), ssh: true } : null
+  return scp ? { name: scp[1], ssh: true } : null
 }
 
 // 원격이 여럿이면 하나라도 회사 호스트일 때 회사 저장소다. 개인 복사본의 upstream 이 회사 저장소여도 코드는 회사의 것이다.
@@ -39,8 +39,10 @@ export function repoKind(given: string, settings: Pick<WorkSettings, "hosts" | "
     const found = hostOf(url)
     if (found === "local") return false
     if (found === null) return null
-    if (hosts.has(found.name)) return true
-    if (!found.ssh || found.name === "github.com") return false
+    // ssh 설정의 별칭은 대소문자를 가려, 풀 때는 받은 글자 그대로 준다
+    const lower = found.name.toLowerCase()
+    if (hosts.has(lower)) return true
+    if (!found.ssh || lower === "github.com") return false
     const name = resolvedHost(found.name, repo)
     return name === null ? null : hosts.has(name.toLowerCase())
   }

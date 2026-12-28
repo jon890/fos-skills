@@ -173,6 +173,21 @@ describe("회사 저장소", () => {
     )
   })
 
+  test("대문자가 든 ssh 별칭은 받은 글자 그대로 푼다", () => {
+    const repo = repoAt("app")
+    for (const url of ["git@Company:team/app.git", "ssh://git@Company/team/app.git"]) {
+      const kind = withRun(
+        (argv, opts) => {
+          if (argv[0] === "ssh") return answer(`hostname ${argv.at(-1) === "Company" ? "git.example.com" : argv.at(-1)}\n`)
+          if (!argv.includes("remote")) return repoGit(() => answer("", 1))(argv, opts)
+          return answer(argv.includes("get-url") ? `${url}\n` : "origin\n")
+        },
+        () => repoKind(repo, settings),
+      )
+      assert.equal(kind, "work", url)
+    }
+  })
+
   test("ssh 설정을 읽지 못한 별칭은 모르는 저장소다", () => {
     const repo = repoAt("app")
     assert.equal(
