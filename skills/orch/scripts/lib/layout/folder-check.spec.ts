@@ -4,7 +4,7 @@ import { mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:
 import { join } from "node:path"
 import { beforeEach, test } from "node:test"
 import { tempDir } from "../../../../../modules/testkit/temp.ts"
-import { folderRepo, orch, proc, type FolderRepo } from "../../../tests/helpers/folder-repo.ts"
+import { BUNDLE, folderRepo, orch, proc, type FolderRepo } from "../../../tests/helpers/folder-repo.ts"
 import { LookupError } from "../cleanup/ownership.ts"
 import { FOLDER_MARKER_TEXT, workFolder } from "../folder-place.ts"
 import { moveFolderWhenIdle, moveWorktreesWhenIdle, placeProblem, worktreesLeft } from "./folder-check.ts"
@@ -173,6 +173,34 @@ test("새 버전 세션, 표시를 남긴 다른 저장소의 루프와 그 자�
     at.inGit(() => workFolder(repo)),
     ".foreman",
   )
+})
+
+test("다른 저장소에서 부른 명령도 --worktree, --spec, 상대 경로의 --repo 가 이 저장소를 가리키면 막고, 상대 경로로 띄운 스크립트도 센다", async () => {
+  const other = join(at.top, "other")
+  mkdirSync(join(other, ".git"), { recursive: true })
+  const tree = join(tempDir("folder-args-"), "a tree")
+  assert.equal(at.git.run(["worktree", "add", "-b", "feat/args", tree], { cwd: repo }).code, 0)
+  const cases: [command: string, cwd: string][] = [
+    [orch("bin/orch.ts", `worker launch --spec /tmp/a.md --worktree ${tree} --watch 0`), other],
+    [orch("bin/orch.ts", `worker launch --worktree=path:${tree}`), other],
+    [orch("bin/orch.ts", `spec lint --spec ${repo}/.orch/specs/a.md`), other],
+    [orch("scripts/status/orch-status.ts", "--repo ../repo"), other],
+    [`node skills/orch/scripts/status/orch-status.ts --repo ${repo}`, BUNDLE],
+    ["node ./skills/orch/scripts/status/orch-status.ts --repo .", BUNDLE],
+  ]
+  for (const [command, cwd] of cases.slice(0, 5)) {
+    at.state.table = [proc(105, command)]
+    at.state.cwds = new Map([[105, cwd]])
+    await kept(/orch 명령이나 훅.*pid 105/)
+  }
+  const [command, cwd] = cases[5]
+  at.state.table = [proc(105, command)]
+  at.state.cwds = null
+  await kept(/pid 105/)
+  at.state.cwds = new Map([[105, other]])
+  await kept(/모르는 버전의 루프나 명령.*pid 105/)
+  at.state.cwds = new Map([[105, cwd]])
+  await moved()
 })
 
 test("부른 명령과 그 부모는 도는 명령으로 세지 않고, 부모의 다른 자식은 센다", async () => {

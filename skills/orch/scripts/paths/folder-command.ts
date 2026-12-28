@@ -74,7 +74,7 @@ async function show(main: string, looks: FolderLooks, out: Out): Promise<number>
   if (reason !== null) out(`FOLDER-WAIT ${reason}`)
   else if (name === OLD_FOLDER) out("FOLDER-READY 지금 옮길 수 있다. 옮기기: orch paths folder try")
   const table = looks.table()
-  const old = table === null ? "프로세스 목록을 읽지 못했다" : versionProblem(table)
+  const old = table === null ? "프로세스 목록을 읽지 못했다" : versionProblem(table, looks)
   // 위에서 이미 낸 이유면 되풀이하지 않는다
   if (old === null) out("FOLDER-VERSIONS 이 컴퓨터의 세션, 루프, 명령이 모두 작업 폴더의 이동을 아는 버전이다")
   else if (old !== reason) out(`FOLDER-VERSIONS ${old}`)

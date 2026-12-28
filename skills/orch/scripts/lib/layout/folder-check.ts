@@ -72,10 +72,10 @@ export function placeProblem(main: string, to: "new" | "old"): string | null {
 // ---- 도는 것 ----
 
 // 이동을 모르는 버전이 아직 도는지. orch paths folder 가 추적 파일 PR 을 받기 전의 확인으로도 낸다
-export function versionProblem(table: Process[]): string | null {
+export function versionProblem(table: Process[], looks: FolderLooks): string | null {
   const sessions = unawareSessions(table)
   if (sessions.length > 0) return `작업 폴더의 이동을 모르는 버전의 세션이 열려 있다(pid ${pids(sessions)}). 다시 열거나, 이 저장소를 쓰지 않으면 orch paths folder ignore-session <pid> 로 뺀다`
-  const runs = unawareRuns(table)
+  const runs = unawareRuns(table, looks.cwds)
   return runs.length > 0 ? `작업 폴더의 이동을 모르는 버전의 루프나 명령이 돈다(pid ${pids(runs)})` : null
 }
 
@@ -93,7 +93,7 @@ export const passesSoon = (reason: string): boolean => reason.startsWith(COMMAND
 function idleProblem(main: string, to: "new" | "old" | "parts", looks: FolderLooks): string | null {
   const table = looks.table()
   if (table === null) return "프로세스 목록을 읽지 못했다"
-  return (to === "new" ? versionProblem(table) : null) ?? busy({ repo: main }, table) ?? commandProblem(main, table, looks)
+  return (to === "new" ? versionProblem(table, looks) : null) ?? busy({ repo: main }, table) ?? commandProblem(main, table, looks)
 }
 
 // 이 저장소가 띄운 dispatch. 파일 이름만 봐, 읽지 못하는 기록의 worker 도 센다
