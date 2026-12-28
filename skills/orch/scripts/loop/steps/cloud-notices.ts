@@ -864,7 +864,7 @@ function relay(place: CloudPlace, given: CloudRecord, pr: OwnPr, problem: Proble
   if (step === "told" && seen && unsent.length) {
     const text = [`${name}: 앞서 보낸 지적이 풀리지 않아 새 스레드도 세션에 보내지 않는다`, ...unsentText].join("\n")
     if (!notify?.("CLOUD-FIX-STUCK", pr, row, text)) return wait()
-    setProblem(repo, row, kind, { noted: [...(seen.noted ?? []), ...unsent] })
+    setProblem(repo, row, kind, { toldHead: pr.head, noted: [...(seen.noted ?? []), ...unsent] })
   }
   // 판단하지 못한 스레드가 있으면 짧은 간격으로 다시 읽는다. 이미 알린 문제는 정한 간격으로만 읽는다
   if ("why" in fix) return skip(fix.why, step === "told" ? undefined : fix.unread?.why)

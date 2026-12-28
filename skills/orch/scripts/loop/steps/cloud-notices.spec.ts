@@ -1643,6 +1643,10 @@ test("더 보내지 않기로 한 때의 커밋을 적고, 그 뒤 새 커밋에
   reviews(thread("one", OWNER))
   await relayRun()
   assert.deepEqual([record().passes?.review?.head, record().problems?.review?.toldHead], [HEADS[2], HEADS[1]])
+  // 새 커밋에서 새 스레드도 보내지 않는다고 다시 알렸으면 그 커밋에서 막힌 것이다
+  reviews(thread("one", OWNER), thread("two", OWNER))
+  await relayRun()
+  assert.deepEqual([stuckKinds(), record().problems?.review?.noted, record().problems?.review?.toldHead], [2, ["two"], HEADS[2]])
 })
 
 // ---- 브랜치에 새 커밋이 없는 작업 ----
