@@ -135,7 +135,7 @@ test("열린 대기가 있으면 상자와 상태 줄에 보이고 24시간 넘�
   expect(await ui.find({ type: "Text", text: /^승인 대기  2$/ })).toBeTruthy()
   expect(await ui.find({ type: "Text", text: /361 마무리 댓글 등록/ })).toBeTruthy()
   expect(h.statuses.some((s) => s.includes("승인 2"))).toBe(true)
-  expect((await ui.find({ type: "Text", text: /^1일$/ })).props.color).toBe("yellow")
+  expect((await ui.find({ type: "Text", text: /^1일$/ })).props.color).toBe("warning")
   expect((await ui.find({ type: "Text", text: /^30분$/ })).props.color).toBeUndefined()
   await ui.unmount()
 })
@@ -255,10 +255,10 @@ test("예전 화면의 버튼은 스크립트가 거절하고 toast 가 스펙 �
   await ui.unmount()
 })
 
-test("real 대기는 대상 환경, 바꿀 것, 되돌리는 법을 빨강으로 보이고 두 번 눌러야 신호가 간다", async ($, on) => {
+test("real 대기는 대상 환경, 바꿀 것, 되돌리는 법을 승인 대기의 색으로 보이고 두 번 눌러야 신호가 간다", async ($, on) => {
   const h = await start($, on, { approvals: file(entry({ id: "real-1", kind: "real", real: { target: "real DB", change: "컬럼 추가", rollback: "컬럼 삭제" } })) })
   const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
-  for (const text of [/대상 환경: real DB/, /바꿀 것: 컬럼 추가/, /되돌리는 법: 컬럼 삭제/]) expect((await ui.find({ type: "Text", text })).props.color).toBe("red")
+  for (const text of [/대상 환경: real DB/, /바꿀 것: 컬럼 추가/, /되돌리는 법: 컬럼 삭제/]) expect((await ui.find({ type: "Text", text })).props.color).toBe("warning")
   await ui.press({ key: "approval:real-1:3:approve" })
   expect(presses(h.calls)).toEqual([])
   expect(h.toasts.some((t) => t.startsWith("real 에 씁니다. 10초 안에 승인을 한 번 더 누르세요"))).toBe(true)

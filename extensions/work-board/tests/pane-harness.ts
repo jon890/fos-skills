@@ -97,6 +97,12 @@ export function elements(tree: unknown, out: Element[] = []): Element[] {
 
 export const byKey = (tree: unknown, key: string) => elements(tree).find((one) => one.props.key === key)
 
+// 접힌 항목을 「자세히」 로 펼친 뒤 다시 그린 트리
+export async function openItem(pane: { render: () => Promise<Element> }, id: string): Promise<Element> {
+  byKey(await pane.render(), "fold-" + id + "-detail")!.props.onPress()
+  return pane.render()
+}
+
 export function textOf(tree: unknown): string {
   if (typeof tree === "string") return tree
   if (Array.isArray(tree)) return tree.map(textOf).join("")
