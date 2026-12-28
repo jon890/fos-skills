@@ -507,15 +507,6 @@ export async function startCloudWaits(repo: string, held: string, given: CloudDe
     }
     if (launchWaits(repo).find((entry) => entry.id === row.id)?.prHold !== undefined) continue
     const { reason: why, fix } = taken as { reason: string; fix?: string }
-    if (row.cloudOnly && macOnly(row.spec)) {
-      await editLaunchWaits(repo, (all) => {
-        const own = all.find((entry) => entry.id === row.id)
-        if (!own || own.outcome || own.held || own.claimedAt !== undefined) return
-        dropOnly(own)
-        clearCloud(own)
-      })
-      continue
-    }
     const reason = row.cloudOnly ? onlyWait(why) : why
     if (row.cloudBlocked === reason && !row.cloudFirst && !(row.cloudOnly && fix)) continue
     await editLaunchWaits(repo, (all) => {

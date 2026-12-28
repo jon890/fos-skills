@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, test } from "node:test"
+import { sshCommandFor } from "../launch/ssh-agent.ts"
 import { repoGit } from "../../../tests/helpers/repo-git.ts"
 import { machineKnown, machineProblems } from "../../core/machine-config.ts"
 import { withRun, type RunResult } from "../proc.ts"
@@ -226,7 +227,11 @@ describe("회사 저장소", () => {
     assert.deepEqual([...new Set(asked)], ["-l git code", "-l worker code", "-p 2222 -l git code"])
     // ssh 를 다른 설정으로 부르면 답을 믿을 수 없다. 열쇠만 고른 것은 괜찮다
     assert.equal(kind("git@code:team/app.git", "ssh -F other.conf"), "unknown")
-    assert.equal(kind("git@code:team/app.git", "ssh -i key -o IdentitiesOnly=yes"), "personal")
+    for (const other of ["ssh -o HostName=git.example.com", "ssh -o 'ProxyCommand=x' -i key", "ssh -i key; other", "ssh -i $(other)", "/opt/wrap"])
+      assert.equal(kind("git@code:team/app.git", other), "unknown", other)
+    // 뒤의 셋은 Codex worker 의 워크트리에 orch 가 적는 값이다
+    for (const own of ["ssh -i key -o IdentitiesOnly=yes", ...["/tmp/agent.sock", "/tmp/a b/agent.sock", "/tmp/it's/s"].map((sock) => sshCommandFor(sock)!)])
+      assert.equal(kind("git@code:team/app.git", own), "personal", own)
   })
 
   test("이름만으로 개인이라고 할 수 없는 호스트는 모르는 저장소다", () => {
@@ -247,6 +252,7 @@ describe("회사 저장소", () => {
     mkdirSync(admin, { recursive: true })
     writeFileSync(join(admin, "config.worktree"), "")
     writeFileSync(join(admin, "gitdir"), `${join(tree, ".git")}\n`)
+    writeFileSync(join(tree, ".git"), "")
     const kind = (from: string) =>
       withRun(
         (argv, opts) => {
@@ -263,6 +269,19 @@ describe("회사 저장소", () => {
     writeFileSync(join(repo, ".git/worktrees/broken/config.worktree"), "")
     writeFileSync(join(admin, "gitdir"), `${join(root, "gone/.git")}\n`)
     assert.equal(kind(repo), "unknown", "기록이 깨진 워크트리는 원격을 알 수 없다")
+  })
+
+  test("연결 워크트리 하나만 회사 폴더에 있어도 회사 저장소다. 치우다 남은 폴더는 보지 않는다", () => {
+    const repo = repoAt("personal/app")
+    const tree = join(root, "company/app-tree")
+    const admin = join(repo, ".git/worktrees/app-tree")
+    mkdirSync(tree, { recursive: true })
+    mkdirSync(admin, { recursive: true })
+    writeFileSync(join(admin, "gitdir"), `${join(tree, ".git")}\n`)
+    const kind = () => withRemotes({}, () => repoKind(repo, { hosts: [], paths: [join(root, "company")] }))
+    assert.equal(kind(), "personal", ".git 파일이 없다")
+    writeFileSync(join(tree, ".git"), "")
+    assert.equal(kind(), "work")
   })
 
   test("폴더는 마디 단위로 견준다", () => {

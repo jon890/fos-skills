@@ -29,8 +29,10 @@ function addressOf(url: string): Address | "local" | null {
   return scp ? { user: scp[1], host: scp[2], ssh: true } : null
 }
 
-// ssh 를 다른 설정으로 부르게 했으면 `ssh -G` 의 답이 실제와 다를 수 있다. 열쇠만 고른 명령은 호스트를 바꾸지 않는다
-const PLAIN_SSH = /^(?:\S*\/)?ssh(?:\s+(?:-i\s*\S+|-o\s*IdentitiesOnly=\w+))*$/
+// ssh 를 다른 설정으로 부르게 했으면 `ssh -G` 의 답이 실제와 다를 수 있다. 열쇠만 고른 명령은 호스트를 바꾸지 않는다.
+// Codex worker 의 워크트리에는 orch 가 IdentityAgent 를 적는다(lib/launch/ssh-agent.ts)
+const WORD = "(?:'[^'\\n]*'|\"[^\"$`\\\\\\n]*\"|[^\\s'\"$`\\\\;&|<>()])+"
+const PLAIN_SSH = new RegExp(`^(?:[^\\s'"$]*/)?ssh(?:\\s+(?:-i\\s*${WORD}|-o\\s*(?=['"]?(?:IdentitiesOnly|IdentityAgent)=)${WORD}))*$`)
 
 function plainSsh(dir: string): boolean {
   if (process.env.GIT_SSH_COMMAND === undefined && process.env.GIT_SSH !== undefined) return PLAIN_SSH.test(process.env.GIT_SSH)
@@ -66,38 +68,40 @@ function isWork(url: string, hosts: Set<string>, dir: string, resolved: Map<stri
   return name.includes(".") && !/^[\d.]+$/.test(name) ? false : null
 }
 
-// 원격을 읽을 폴더. 부른 워크트리와 주 checkout, 그리고 원격을 따로 가질 수 있는(config.worktree) 워크트리다.
-// 대기열은 주 checkout 으로 부르므로, 모두 보아야 띄울 때와 시작할 때의 판정이 같다
-function placesOf(given: string): { places: string[]; broken: boolean } {
+// 저장소의 폴더. 부른 워크트리, 주 checkout, 연결 워크트리다. 대기열은 주 checkout 으로 부르므로, 모두 보아야 띄울 때와 시작할 때의 판정이 같다.
+// remotes 는 그 가운데 원격을 읽을 곳이다. 자기 git 설정(config.worktree)이 없는 연결 워크트리는 주 checkout 과 원격이 같다.
+// `.git` 파일이 없는 워크트리는 치우다 남은 폴더라 건너뛴다. 기록을 읽지 못한 워크트리가 있으면 broken 이다
+function placesOf(given: string): { places: Set<string>; remotes: Set<string>; broken: boolean } {
   const main = mainCheckout(given)
-  const linked: string[] = []
+  const places = new Set([real(given), main])
+  const remotes = new Set(places)
   let broken = false
   const dir = join(main, ".git", "worktrees")
-  if (existsSync(dir)) {
-    for (const name of readdirSync(dir)) {
-      if (!existsSync(join(dir, name, "config.worktree"))) continue
-      try {
-        // 상대 경로로 적는 git 설정도 있다
-        const place = dirname(resolve(dir, name, readFileSync(join(dir, name, "gitdir"), "utf8").trim()))
-        if (existsSync(place)) linked.push(place)
-      } catch {
-        broken = true
-      }
+  for (const name of existsSync(dir) ? readdirSync(dir) : []) {
+    try {
+      // 상대 경로로 적는 git 설정도 있다
+      const link = resolve(dir, name, readFileSync(join(dir, name, "gitdir"), "utf8").trim())
+      if (!existsSync(link)) continue
+      const place = real(dirname(link))
+      places.add(place)
+      if (existsSync(join(dir, name, "config.worktree"))) remotes.add(place)
+    } catch {
+      broken = true
     }
   }
-  return { places: [...new Set([real(given), main, ...linked])], broken }
+  return { places, remotes, broken }
 }
 
 // 원격 가운데 하나라도 회사 호스트면 회사 저장소다. 개인 복사본의 upstream 이 회사 저장소여도 코드는 회사의 것이다.
 // 하나라도 확인하지 못했으면 나머지를 마저 본 뒤 unknown 이다
 export function repoKind(given: string, settings: Pick<WorkSettings, "hosts" | "paths">): RepoKind {
-  const { places, broken } = placesOf(given)
-  if (settings.paths.some((folder) => places.some((place) => inside(place, folder)))) return "work"
-  if (settings.hosts.length === 0) return "personal"
+  const { places, remotes, broken } = placesOf(given)
+  if (settings.paths.some((folder) => [...places].some((place) => inside(place, folder)))) return "work"
+  if (settings.hosts.length === 0) return broken ? "unknown" : "personal"
   const hosts = new Set(settings.hosts.map((host) => host.toLowerCase()))
   const resolved = new Map<string, string | null>()
   let unread = broken
-  for (const place of places) {
+  for (const place of remotes) {
     const listed = git(place, ["remote"])
     if (listed.code !== 0) unread = true
     for (const name of listed.code === 0 ? listed.stdout.split("\n").filter(Boolean) : []) {

@@ -65,18 +65,40 @@ test("홈 폴더, 저장소 밖, 작업 폴더의 경로를 어떤 꼴로 적어
     "%2e%2e/a.md",
     ".%6frch/a.md",
     "/opt/docs/a.md",
+    "$PWD/../other/a.md",
+    "${ROOT}/../a",
+    "/Volumes/Work/rules.yaml",
+    "/private/tmp/a",
+    "/data/plan.pdf",
   ]
   for (const path of [...paths, ...relative]) {
-    for (const text of [`\`${path}\` 을 읽는다`, `"${path}"`, `(${path})`, `[문서](${path})`, `[문서](<${path}>)`, `참고:${path}`, `--file=${path}`, `**${path}**`, `- ${path}`, `["${path}"]`])
+    for (const text of [
+      `\`${path}\` 을 읽는다`,
+      `"${path}"`,
+      `(${path})`,
+      `[문서](${path})`,
+      `[문서](<${path}>)`,
+      `|https://a.b/c|${path}|`,
+      `https://a.b/c,${path}`,
+      `참고:${path}`,
+      `--file=${path}`,
+      `**${path}**`,
+      `- ${path}`,
+      `["${path}"]`,
+    ])
       assert.ok(missing(text), text)
   }
-  for (const path of ["/Users/me/data.json", "/opt/docs/a.md"]) assert.ok(missing(`file://${path}`), path)
+  for (const text of ["file:///Users/me/data.json", "file:///data/plan", "file://localhost/x", "cc -I/Users/me/include"]) assert.ok(missing(text), text)
   for (const text of [
     "경로(`/Users/`, `~/`)를 적지 않는다",
     "https://example.com/Users/me/../.orch/a.md",
     "main...HEAD 와 v1..v2",
     "기다린다...",
-    "`/api/users` 를 부른다",
+    "`GET /api/users/123` 을 부른다",
+    "src/users/list.ts",
+    "app/Users/page.tsx",
+    "src/home/a.ts",
+    "/users/1/orders",
     "docs/orchestration.md",
     "src/a..b.ts",
   ])
