@@ -38,6 +38,14 @@ export type Rejected = { label: string; why: string }
 
 const text = (value: unknown): string => (typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "")
 
+// 두 글이 겹치지 않는 자리에 따로 있는가. 한 문장을 겹치게 잘라 근거와 결과로 나눠 적은 답을 가려낸다.
+// 같은 글이 여러 번 나오면 겹치지 않는 자리가 하나라도 있으면 된다. 한쪽의 첫 자리와 다른 쪽의 마지막 자리만 견주면 안다
+function apart(unit: Unit, a: string, b: string): boolean {
+  const parts = unit.prs.flatMap((pr) => [text(pr.title), text(pr.body)])
+  const before = (part: string, first: string, second: string) => part.indexOf(first) + first.length <= part.lastIndexOf(second)
+  return parts.some((one, i) => one.includes(a) && parts.some((other, j) => other.includes(b) && (i !== j || before(one, a, b) || before(one, b, a))))
+}
+
 function checkCondition(unit: Unit, asked: Asked, row: Record<string, unknown>, at: string): { answer: Answer } | { why: string } {
   if (!VERDICTS.includes(row.verdict as Verdict)) return { why: `verdict 는 ${VERDICTS.join(", ")} 가운데 하나다` }
   const verdict = row.verdict as Verdict
@@ -53,7 +61,7 @@ function checkCondition(unit: Unit, asked: Asked, row: Record<string, unknown>, 
   if ((verdict === "채움" || verdict === "일부") && !quote) return { why: "quote 에 PR 에서 옮긴 근거 문장이 없다" }
   if (verdict === "채움" && (asked.needsResult || row.outside === true)) {
     if (!result) return { why: "운영이나 실제 환경에서 확인할 조건이라 result 에 확인한 결과를 적은 문장이 필요하다" }
-    if (result === quote) return { why: "result 는 quote 와 다른 문장이어야 한다" }
+    if (result === quote || !apart(unit, quote, result)) return { why: "result 는 quote 와 겹치지 않는 다른 문장이어야 한다" }
   }
   return { answer: { verdict, ...(quote ? { quote, pr: source(quote)!.number } : {}), ...(result ? { result } : {}), at } }
 }
@@ -125,7 +133,7 @@ const GUIDE = [
   "조건마다 그 PR 이 조건을 채웠는지 답한다. verdict 는 채움, 일부, 아님, 모름 가운데 하나다. 자료만으로 모르면 모름이다. 조건 아래에 단 설명까지 issueBody 에서 읽고, 설명 가운데 하나라도 남았으면 일부다.",
   "id 가 -all 로 끝나면 적힌 PR 을 모두 합쳐 조건을 채웠는지 답한다.",
   "채움과 일부에는 quote 에 근거 문장을 PR 의 제목이나 본문에서 글자 그대로 옮긴다. 열 글자 이상이다.",
-  "needsResult 가 true 인 조건은 코드를 머지한 것만으로 끝나지 않는다. result 에 확인한 결과를 적은 다른 문장을 옮기고, 그런 문장이 없으면 채움으로 답하지 않는다. needsResult 가 false 여도 운영이나 실제 환경에서 확인해야 끝나는 조건이면 outside 를 true 로 적고 똑같이 한다.",
+  "needsResult 가 true 인 조건은 코드를 머지한 것만으로 끝나지 않는다. result 에 확인한 결과를 적은, quote 와 겹치지 않는 다른 문장을 옮기고, 그런 문장이 없으면 채움으로 답하지 않는다. needsResult 가 false 여도 운영이나 실제 환경에서 확인해야 끝나는 조건이면 outside 를 true 로 적고 똑같이 한다.",
   `조건이 ${WRITTEN} 이면 issueBody 에 글로 적은 조건을 모두 채웠을 때만 채움이다. 일부만 끝냈으면 일부다.`,
   "댓글마다 이슈에 더한 할 일이 있는지 todo 에 true 나 false 로 답한다.",
   "cut 이 true 면 글이 잘렸다. orch board conditions --pending --pr <번호> 로 이슈와 PR 의 전체를 읽는다.",
