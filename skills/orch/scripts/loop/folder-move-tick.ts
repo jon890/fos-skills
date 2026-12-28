@@ -54,7 +54,8 @@ function report(main: string, host: FolderMoveHost): boolean {
   const result = readFolderResult(main, name)
   if (result === null || result.notified) return false
   const text = folderResultText(main, result)
-  if (!host.notify(result.outcome === "moved" ? "FOLDER-MOVED" : "FOLDER-REVERTED", text)) return false
-  host.log(text)
+  const kind = result.outcome === "moved" ? "FOLDER-MOVED" : "FOLDER-REVERTED"
+  if (!host.notify(kind, text)) return false
+  host.log(`${kind} ${text}`)
   return markFolderNotified(main, name, result.at)
 }

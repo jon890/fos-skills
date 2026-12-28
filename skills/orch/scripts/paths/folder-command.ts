@@ -104,7 +104,8 @@ async function change(repo: string, action: "try" | "revert", looks: FolderLooks
     if (action === "revert" && !setFolderHold(main, name, true)) return kept(BUSY)
     if (!setFolderAsk(main, name, { action, at: new Date().toISOString(), reason: null })) return kept(BUSY)
     out(`FOLDER-ASKED ${main} ${action === "try" ? "옮기는" : "되돌리는"} 일을 상주 루프에 맡겼다. 틱이 끝나면 하고 결과를 알린다`)
-    if (reason !== null) out(`FOLDER-WAIT 지금은 기다린다. ${reason}`)
+    // 도는 틱이나 훅은 곧 끝나므로 기다리는 이유로 알리지 않는다
+    if (reason !== null && !passesSoon(reason)) out(`FOLDER-WAIT 지금은 기다린다. ${reason}`)
     return 0
   }
   let answer: FolderAnswer
