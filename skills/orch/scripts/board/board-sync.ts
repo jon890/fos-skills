@@ -26,7 +26,8 @@ import { endCountsAsReport, boardWorkerRows, hasOpenPr, rowsReviewPr, superseded
 // PR 상태나 커밋 같은 자동 줄은 읽기 어렵고 단계와 섞여 보드를 흐린다(사용자 요청).
 //
 //     - pr 칸의 PR 이 MERGED 면 업무의 마지막 PR 인지 판정한다(lib/pr/last-pr.ts 의 judgeLastPr, 규칙은 config.json 의 finish 절
-//       task_pattern, spec_task_pattern, specs_dir). 글에 #N 이 있어도 할 일 자체가 그 머지인 줄(PR #N 머지, 머지 #N)만 끝낸다.
+//       task_pattern, spec_task_pattern, specs_dir). 번호만 언급한 줄은 남기고 PR 하나의 머지가 할 일인 줄만 끝낸다.
+//       앞의 설명과 뒤의 괄호는 허용한다. 예를 들어 설정 수정 PR #N 머지(검토 후)는 끝나고 PR #N 머지 뒤 확인은 남는다.
 //       [wait: PR #N 머지] 뒤에 일이 있으면 표시만 떼고 일을 남긴다. 표시뿐인 줄은 끝낸다. 줄 끝 사건 꼬리표는 별도 사건 경로가 판정한다.
 //       마지막 PR 이어도 남은 단계가 없을 때만 done 으로 바꾼다. 중간이면 pr 칸을 비우고, 하위 항목에 `남은 일: PR #31 #33, 지시서 spec-b.md` 한 줄을 둔다.
 //       그 줄은 단계 줄이 아니라 진행률에 세지 않고, 다음 판정 때 새 줄로 바꾼다
@@ -1326,7 +1327,7 @@ export function main(argv: string[]): number {
         if (!verdict?.retry) {
           const last = verdict?.last !== false
           const held = mergeHeld(steps, num, true)
-          const matched = mergePrSteps(steps, num, absorbed).filter((number) => !held.has(number))
+          const matched = mergePrSteps(steps, num).filter((number) => !held.has(number))
           // 이 PR 의 단계만 끝내고 반영하지 않은 다른 PR 은 pr 칸에 둔다. 합친 항목은 남은 일이 없으면 다음 틱이 닫는다
           const remaining = otherPrs()
           bases.push({

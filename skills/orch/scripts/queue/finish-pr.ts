@@ -77,8 +77,7 @@
 //     단 보드 항목은 판정하지 못했어도(gh 조회 실패는 제외) lib/pr/last-pr.ts 의 closeUnjudged 조건을 모두 만족하면 마지막 PR 로 닫는다.
 //     board-sync.ts 와 같은 조건이다. 업무 번호 규칙이 없는 저장소의 PR 하나짜리 일이 머지 뒤에도 doing 으로 남지 않게 한다.
 //     작업 중인 구현·후속 worker 만 센다. 그 가운데 tellMerged 가 종료를 확인한 dispatch 의 줄은 뺀다(그 줄의 pr 이 비었거나 이 PR 이다).
-//     옛 단계 항목의 어느 단계도(끝난 단계 포함) PR 번호를 적지 않았고 표시([auto], [ask], [wait]) 없는 단계 하나만 남았으면 그 단계를 이 PR 의 단계로 본다.
-//     항목을 닫을 때만 그 단계를 끝낸다. 남은 단계가 둘 이상이면 고르지 않고 지금처럼 둔다
+//     옛 단계 항목에 한 단계만 남았어도 머지가 그 단계의 일인지 알 수 없으면 남긴다.
 //     연동 요청의 항목은 last_of_task 와 지시서 정리를 항목을 닫을 수 있는지로 정하되, 마지막 PR 이 아니라고 판정했으면 거짓이다.
 //     --intermediate 만 예외로, 이번에 반영해 항목을 닫거나 이미 닫은 항목을 다시 마무리하면 참이다(열어 둔 항목을 다시 실행해 닫으면 거짓).
 //     근거 줄의 예: `마지막 PR 판정: 중간(업무 PROJ-12, 남은 PR #31 #33, 남은 지시서 spec-b.md)`
@@ -1008,7 +1007,7 @@ function setBoardLegacy(args: Args, repo: string, item: string, verdict: Verdict
       const unjudged = !verdict.known && !verdict.retry
       const held = mergeHeld(args, repo, row, item, steps, !mode.preview)
       const absorbed = absorbedIds(row).length > 0
-      const matched = mergePrSteps(steps, args.pr, absorbed).filter((number) => !held.has(number))
+      const matched = mergePrSteps(steps, args.pr).filter((number) => !held.has(number))
       const stepsDone = steps.every((step) => step.done || matched.includes(step.number))
       // 단계가 없는 항목은 끝났다는 근거가 없다. board-sync 의 미판정 경로처럼 단계가 하나 이상일 때만 닫는다
       const remaining = managed || unjudged || absorbed ? otherPrs(repo, row, args.pr, links) : []

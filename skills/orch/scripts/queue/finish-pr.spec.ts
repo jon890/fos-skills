@@ -2680,7 +2680,15 @@ describe("finish-pr 보드 항목 찾기", { concurrency: 4 }, () => {
     test(`PR 마무리도 ${stages ? "마일스톤" : "일반"} 항목의 머지 대기를 풀고 번호를 언급한 후속 작업을 남긴다`, async (t) => {
       const c = setup(t)
       const file = join(c.tmp, "board.json")
-      const details = ["1. [wait: PR #77 머지] 설치 확인", "2. #77 다음 PR", "3. PR #77 머지", "4. [wait: PR #77 머지]", "5. [wait: PR #77 머지] [ask] 배포 여부"]
+      const details = [
+        "1. [wait: PR #77 머지] 설치 확인",
+        "2. #77 다음 PR",
+        "3. PR #77 머지",
+        "4. [wait: PR #77 머지]",
+        "5. [wait: PR #77 머지] [ask] 배포 여부",
+        "6. 설정 변경 PR #77 을 머지한다 (검토 후)",
+        "7. PR #77 머지하고 배포 확인",
+      ]
       writeFileSync(file, JSON.stringify({ items: [{ id: "a", status: "doing", pr: 77, stages, details }] }))
       const r = await c.finish(["--board", file, "--complete"])
       assert.equal(r.code, 0, both(r))
@@ -2693,6 +2701,8 @@ describe("finish-pr 보드 항목 찾기", { concurrency: 4 }, () => {
         { text: details[2], done: true },
         { text: details[3], done: true },
         { text: "5. [ask] 배포 여부", done: false },
+        { text: details[5], done: true },
+        { text: details[6], done: false },
       ])
       const { released } = JSON.parse(readFileSync(join(c.env.ORCH_MACHINE_DIR!, "step-ready.json"), "utf8"))
       assert.deepEqual(

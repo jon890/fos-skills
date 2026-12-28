@@ -248,7 +248,7 @@ describe("board-sync", () => {
 
   test("PR 번호를 언급하거나 머지 뒤 할 일을 적은 줄은 한 줄만 남아도 끝내지 않는다", async () => {
     states["7"] = "MERGED"
-    const texts = ["PR #7", "구현 #7", "다음에 확인할 일: PR #7 머지", "PR #7 머지 뒤 확인", "#7 다음 PR", "PR #7 머지와 검증", "다음 (앞 사건: #7 merge)", "[ask] PR #7 머지", "[auto] #7 배포"]
+    const texts = ["PR #7", "구현 #7", "다음에 확인할 일: PR #7 머지 여부", "PR #7 머지 뒤 확인", "#7 다음 PR", "PR #7 머지와 검증", "다음 (앞 사건: #7 merge)", "[ask] PR #7 머지", "[auto] #7 배포"]
     const rows = texts.map((text, index) => ({ id: `item-${index}`, status: "doing", pr: 7, details: [step(`1. ${text}`, false)] }))
     const got = await sync(rows)
     assert.equal(got.code, 0, got.result.stderr)
@@ -703,6 +703,44 @@ describe("board-sync 마일스톤 항목", () => {
     assert.equal(merged.code, 0, merged.result.stderr)
     assert.deepEqual(merged.board["req-7"].details, [step("1. PR #7 머지", true)])
     assert.equal(merged.board["req-7"].status, "done")
+  })
+
+  test("머지 앞의 설명과 뒤의 괄호는 허용하고, 머지 뒤의 할 일은 마일스톤 유무와 관계없이 남긴다", async () => {
+    config({ finish: { task_pattern: "^\\[(PROJ-[0-9]+)\\]" } })
+    states["7"] = "MERGED"
+    states["info:7"] = { title: "[PROJ-1] 작업", headRefName: "feat/a" }
+    const cases: [string, boolean, string?][] = [
+      ["CI 의 집계 job 을 없애는 PR #7 머지", true],
+      ["PR #7 머지(담당자가 리뷰 뒤에 머지한다)", true],
+      ["PR #7 머지 (docker-cache-cap-guide)", true],
+      ["임시 폴더의 판정을 구현하기(#7 머지)", true],
+      ["팀 저장소 PR #7 을 머지한다", true],
+      ["다음에 확인할 일: PR #7 머지", true],
+      ["PR #7 머지 뒤 설치본 확인", false],
+      ["PR #7 머지하고 배포 확인", false],
+      ["#7 결과를 알린다", false],
+      ["[wait: PR #7 머지] 할 일", false, "할 일"],
+      ["[wait: PR #7 머지] 정리 PR #7 머지", false, "정리 PR #7 머지"],
+      ["PR #8 확인 뒤 PR #7 머지", false],
+      ["PR #7 머지 (PR #8 도 기다림)", false],
+    ]
+    const rows = cases.flatMap(([text], i) => [
+      { id: `plain-${i}`, status: "doing", pr: 7, details: [`1. ${text}`] },
+      { id: `stages-${i}`, status: "doing", pr: 7, stages: "merge=2", details: [`1. ${text}`, "2. PR #7 머지"] },
+    ])
+    const first = await sync(rows)
+    const next = await sync(Object.values(first.board))
+    for (const result of [first, next]) {
+      assert.equal(result.code, 0, result.result.stderr)
+      for (const [i, [text, done, left]] of cases.entries()) {
+        const expected = step(`1. ${left ?? text}`, done)
+        const plain = result.board[`plain-${i}`]
+        const staged = result.board[`stages-${i}`]
+        assert.deepEqual(plain.details, [expected], text)
+        assert.deepEqual(staged.details, [expected, step("2. PR #7 머지", true)], text)
+        for (const item of [plain, staged]) assert.equal(item.status, done ? "done" : "doing", text)
+      }
+    }
   })
 
   test("마일스톤의 머지 단계 앞뒤에 있는 후속 작업은 대기 표시를 떼고 다음 동기화에도 남긴다", async () => {

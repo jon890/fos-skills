@@ -4,7 +4,7 @@
 import { linesRev, prRowsRev } from "../../../../../modules/work-board/item.ts"
 import { find, type AutoFlag, type BoardOp } from "../../../../../modules/work-board/ops.ts"
 import { itemView, type Item, type PurePlan } from "../../../../../modules/work-board/store.ts"
-import { absorbedIds, detailLines, detailText, prNumbers, stepPrs, withNote, type BoardDetail, type BoardItem, type BoardStep } from "../../core/board.ts"
+import { detailLines, detailText, prNumbers, stepPrs, withNote, type BoardDetail, type BoardItem, type BoardStep } from "../../core/board.ts"
 import type { WorkerRow } from "../../core/board-workers.ts"
 import { withoutEvidence } from "../../core/evidence.ts"
 import { appendBeforeBasis, withoutWaitBasis } from "../../core/wait-basis.ts"
@@ -74,18 +74,18 @@ export function pickLines(rows: NamedLine[], names: string[]): NamedLine[] {
 
 export { stepPrs }
 
-// 할 일 자체가 머지인 줄만 고른다. 합칠 때 붙인 옛 제목과 옛 표기인 "머지 #N" 도 읽는다.
-// 머지 뒤에 할 일이 이어지면 본문 전체가 이 꼴이 아니므로 남는다.
-function mergeTaskPr(body: string, absorbed: boolean): string | null {
+// 앞에 작업 설명이 붙어도 글이 그 PR 의 머지로 끝나면 머지 단계다. 뒤의 괄호 설명은 떼되,
+// 구현하기(#7 머지)처럼 괄호 안에 머지할 PR 을 적었으면 그 안을 읽는다.
+function mergeTaskPr(body: string): string | null {
   const text = withoutEvidence(body)
     .trim()
-    .replace(/(#[1-9]\d*)[을를](?=\s+머지$)/, "$1")
-  const task = absorbed ? text.replace(/^[^#\n]+:\s+/, "").replace(/^[^#\n]+\s+(?=PR\s+#)/i, "") : text
-  return mergeWaitOf(task) ?? /^(?:PR\s+)?(?:머지|merge)\s+#([1-9]\d*)$/i.exec(task)?.[1] ?? null
+    .replace(/(?:\s*\([^()#]*\))+$/, "")
+  const task = /\(([^()]+)\)$/.exec(text)?.[1].trim() ?? text
+  return /#([1-9]\d*)\s*(?:[을를]\s*)?(?:머지(?:한다|하기)?|merge)\.?$/i.exec(task)?.[1] ?? /^(?:PR\s+)?(?:머지|merge)\s+#([1-9]\d*)$/i.exec(task)?.[1] ?? null
 }
 
 // 줄 끝 사건 꼬리표가 우선이다. 기다리는 조건만 있는 줄은 머지로 끝나고, 뒤에 일이 있으면 표시만 뗀다.
-export function mergePrSteps(steps: BoardStep[], pr: string, absorbed = false): number[] {
+export function mergePrSteps(steps: BoardStep[], pr: string): number[] {
   return steps
     .filter((step) => {
       if (step.done) return false
@@ -93,7 +93,7 @@ export function mergePrSteps(steps: BoardStep[], pr: string, absorbed = false): 
       if (tag) return tag.event === "merge" && tag.pr === pr
       const mark = parseStepMark(step.text)
       if (mark?.mark === "wait") return !mark.body && mergeWaitOf(mark.condition) === pr
-      return !mark?.mark && mergeTaskPr(mark?.body ?? step.text, absorbed) === pr
+      return !mark?.mark && stepPrs(step).length === 1 && mergeTaskPr(mark?.body ?? step.text) === pr
     })
     .map((step) => step.number)
 }
@@ -216,7 +216,7 @@ export function mergedOps(
   // 마일스톤 외에 머지를 명시한 줄과 조건뿐인 대기도 먼저 센다. 완료 지점 뒤의 줄도 이 머지로 끝날 수 있다.
   const events = opts.kinds ?? new Set(Object.values(stages))
   const manual = steps.filter((step) => !events.has(step.number))
-  const closing = new Set(mergePrSteps(manual, pr, absorbedIds(item).length > 0).filter((number) => !opts.held?.has(number)))
+  const closing = new Set(mergePrSteps(manual, pr).filter((number) => !opts.held?.has(number)))
   const advanced = advanceOps(
     id,
     steps.filter((step) => !closing.has(step.number)),
