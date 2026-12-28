@@ -330,10 +330,12 @@ function directiveIssueText(text: string): IssueText | undefined {
   return title ? { title } : undefined
 }
 
-// 지시서 머리의 공개용 칸. 칸이 없거나 비었거나 줄 형식 지시서면 null 이다
-export function directivePublicText(text: string): PublicText | null {
+// 지시서 머리의 공개용 칸. 칸이 없으면 undefined, 칸은 있는데 채운 글이 없으면 null 이다.
+// 분배는 등록한 뒤에 고친 지시서를 형식이 틀려도 읽는다. 칸이 있는데 읽지 못하면 비운 것으로 보아, 지우려던 앞 글을 공개하지 않는다
+export function directivePublicText(text: string): PublicText | null | undefined {
   const spec = readSpecFrontmatter(text)
-  return spec.format === "frontmatter" ? publicText(spec.meta.public) : null
+  if (spec.format === "invalid") return /^["']?public["']?\s*:/m.test(text) ? null : undefined
+  return spec.format === "frontmatter" && spec.meta.public ? publicText(spec.meta.public) : undefined
 }
 
 const TEMPLATE_DIR = ".github/ISSUE_TEMPLATE"
@@ -359,10 +361,12 @@ function composeBody(featureRepo: string, branch: string | null, rec: IssueRecor
   return issueBody(text, link, token, branch && (text.summary || text.done.length > 0) ? issueTemplates(featureRepo, branch) : [])
 }
 
-// 이번에 받은 공개용 글을 기록에 적고 앞 글과 달라졌으면 참이다. 칸이 없는 지시서는 앞 글을 지우지 않는다. 같은 항목의 리뷰나 계획 지시서를 띄웠다고 구현 지시서의 글을 잃으면 스펙의 목표만으로 이슈가 생긴다
+// 이번에 받은 공개용 글로 앞 글을 통째로 바꾸고, 달라졌으면 참이다. null 은 칸을 비운 지시서라 앞 글을 지운다. 공개하면 안 될 글을 알아채고 비웠을 수 있다.
+// undefined 는 칸이 없는 지시서나 지시서 없이 부른 틱이라 앞 글을 둔다. 같은 항목의 리뷰 지시서를 띄웠다고 구현 지시서의 글을 잃지 않게 한다
 function notePublicText(rec: IssueRecord, given: PublicText | null | undefined): boolean {
-  if (!given || JSON.stringify(given) === JSON.stringify(rec.publicText)) return false
-  rec.publicText = given
+  if (given === undefined || JSON.stringify(given) === JSON.stringify(rec.publicText ?? null)) return false
+  if (given) rec.publicText = given
+  else delete rec.publicText
   return true
 }
 
@@ -724,7 +728,7 @@ function hasWordList(): boolean {
 // ensureIssue 와 다른 점: issues.enabled 와 켜기 전 항목(baseline)을 보지 않고, 제목은 보드 항목 제목이며, 스펙이나 목표 절이 없으면 제목만으로 만든다.
 // 공개 저장소이거나 소유자 저장소인지, 비공개 낱말 검사, 맡음 댓글, 보드 issue 칸, 이슈 기록은 같다. 이미 이슈가 있는 항목은 맡음과 연결만 맞춘다.
 // 건너뜀 이유는 기록에 남기지 않는다. 같은 이유를 다시 알리지 않는 일은 부르는 쪽(lib/distribution/distribute.ts)이 대기 항목의 distributeNote 로 한다
-// given 은 함께 넘길 지시서의 공개용 칸이다
+// given 은 함께 넘길 지시서의 공개용 칸이다(directivePublicText)
 export async function ensureIssueForDistribution(repo: string, itemId: string, given?: PublicText | null): Promise<Outcome> {
   return withIssueLock(repo, () => distributionLocked(repo, itemId, given))
 }
@@ -779,7 +783,8 @@ function distributionLocked(repo: string, itemId: string, given?: PublicText | n
   const rec = found ?? freshRecord(itemId, folder ? { repo: repoKey(featureRepo), folder } : null)
   const token = rec.state === "creating" && rec.token ? rec.token : randomUUID().slice(0, 12)
   // 공개용 칸이나 스펙의 목표 절이 있으면 이슈 추적과 같은 본문, 없으면 제목만이다
-  notePublicText(rec, given)
+  // 아래에서 만들지 못하고 끝나도 다음 틱이 앞 글로 만들지 않게 먼저 적는다
+  if (notePublicText(rec, given) && found) save(repo, data, itemId, rec)
   let goal: string | null = null
   let link = ""
   if (folder && facts.defaultBranch) {

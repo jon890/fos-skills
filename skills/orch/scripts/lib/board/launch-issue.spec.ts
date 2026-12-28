@@ -354,6 +354,32 @@ for (const [name, broken, fixed] of [
     } else assert.match(ghState(f).issues[`${SLUG}#1`].body!, /^저장이 멈추지 않는다\.\n\n끝나는 조건:/)
   })
 
+for (const [name, given, body] of [
+  ["칸을 비워", { summary: "{{무엇이 달라지는지}}", done: ["{{끝나는 조건}}"] }, /^기능 A 의 목표 첫 문장이다\. 둘째 문장이다\.\n\n스펙: /],
+  ["끝나는 조건만 채워", { summary: "{{무엇이 달라지는지}}", done: ["새 조건"] }, /^기능 A 의 목표 [^\n]+\n\n끝나는 조건:\n\n- \[ \] 새 조건\n\n스펙: /],
+  ["달라지는 점만 채워", { summary: "새 글이다.", done: ["{{끝나는 조건}}"] }, /^새 글이다\.\n\n스펙: /],
+] as const)
+  test(`이슈를 만들지 못한 뒤 공개용 ${name} 다시 띄우면 앞에 적은 글을 이슈에 쓰지 않는다`, async () => {
+    for (const [broken, fixed] of [
+      [{ fail: ["issue create"] }, { fail: [] }],
+      [{ files: {} }, { files: { [`${SLUG}:main:${FOLDER}/spec.md`]: SPEC_TEXT } }],
+    ]) {
+      const f = issueFixture()
+      emptyBaseline(f)
+      patchGh(f, broken)
+      const launch = (shown: { summary: string; done: string[] }) => inIssues(f, () => prepareIssue(f.repo, launchIssueInput(f.repo, publicSpec("구현한다", FEATURE, shown, "feat-a"))))
+      await launch(SHOWN)
+      assert.deepEqual(issueRecords(f).items["feat-a"].publicText, SHOWN)
+      // 비워 띄운 때에도 만들지 못하면 다음 틱이 만든다
+      await launch({ summary: given.summary, done: [...given.done] })
+      patchGh(f, fixed)
+      await inIssues(f, () => syncIssues(f.repo))
+      const issue = ghState(f).issues[`${SLUG}#1`]
+      assert.match(issue.body!, body)
+      for (const old of [SHOWN.summary, ...SHOWN.done]) assert.ok(!issue.body!.includes(old), old)
+    }
+  })
+
 test("전체 범위에서 스펙을 잠깐 읽지 못하면 빈 이슈를 만들지 않고, 다음 틱이 지시서 제목과 스펙의 목표로 만든다", async () => {
   const f = issueFixture({ config: ALL, items: [], gh: { fail: ["/contents/"] } })
   const prepared = await inIssues(f, () => prepareIssue(f.repo, launchIssueInput(f.repo, publicSpec("구현한다", FEATURE, undefined, "feat-a"))))

@@ -610,7 +610,9 @@ async function handOver(env: Env, plan: Extract<Plan, { state: "on" }>, waiting:
   const instance = picked.instance
   let recorded = false
   try {
-    const written = texts.map(directivePublicText).find((one) => one !== null)
+    // 지시서가 여럿이면 칸이 있는 것을 본다. 채운 것이 비운 것보다 앞선다
+    const shown = texts.map(directivePublicText)
+    const written = shown.find(Boolean) ?? shown.find((one) => one === null)
     const issue = await ensureIssueForDistribution(repo, id, written)
     for (const line of issue.lines) log(line)
     if (!issue.ok || !issue.issue) return held("issue", issue.lines.join(" | ") || "이슈를 만들거나 맡지 못했다")

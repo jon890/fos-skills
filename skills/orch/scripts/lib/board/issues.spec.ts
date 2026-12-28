@@ -221,7 +221,7 @@ test("본문은 깨끗하고 스펙 제목에만 비공개 낱말이 있어도 �
 test("지시서에서 이슈에 쓸 글로 제목과 공개용 칸만 읽는다", async () => {
   const f = issueFixture()
   const read = await inIssues(f, () => launchIssueInput(f.repo, "# 새 일\n\n## 배경\n\n공개하지 않을 배경\n\n## 할 일\n\n공개하지 않을 작업 내용\n"))
-  assert.deepEqual([read.text, read.publicText], [{ title: "새 일" }, null])
+  assert.deepEqual([read.text, read.publicText], [{ title: "새 일" }, undefined])
 })
 
 test("회사 비공개 저장소라 건너뛴 항목은 저장소가 공개로 바뀌어도 자동으로 만들지 않고, 사람이 명령하면 만든다", async () => {
