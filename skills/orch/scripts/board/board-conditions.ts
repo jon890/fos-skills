@@ -16,6 +16,7 @@ import { isObject } from "../core/json.ts"
 import { expandArgs } from "../lib/args.ts"
 import { boardPath } from "../lib/board/board-file.ts"
 import { applyAnswers, BATCH, checkAnswers, material, prCount, readCompare, saveCompare, type Accepted } from "../lib/board/issue-compare.ts"
+import { applyChecks, knownChecks, mayChange, readChecks, resumeChecks, tellAlerts, type Round } from "../lib/board/issue-check.ts"
 import { conditionLines, emptyConditions, readConditions, type Conditions } from "../lib/board/issue-conditions.ts"
 import { writeAccess } from "../lib/board/issue-evidence.ts"
 import { closeByConditions } from "../lib/board/issues.ts"
@@ -24,6 +25,7 @@ import { failReason, saveSummary } from "../lib/board/refresh-summary.ts"
 import { mainCheckout } from "../lib/git.ts"
 import { failureText, github } from "../lib/github/port.ts"
 import { lockBefore, refreshBudget } from "../lib/github/refresh-budget.ts"
+import { registeredRuns } from "../lib/coordinator/loop.ts"
 import { boardHelp } from "../lib/help/board.ts"
 import { withRunDeadline } from "../lib/proc.ts"
 import { readCaller } from "../lib/verification/caller.ts"
@@ -76,7 +78,7 @@ async function readNow(repo: string, file: string, saved: Conditions): Promise<C
   try {
     const data = readCompare(repo)
     await withRunDeadline(performance.now() + ROUND_MS, async () => {
-      const found = await readConditions({ repo, slug: at.repo, budget, canWrite: writeAccess(at.repo, budget), saved, save: () => {}, answers: data.answers })
+      const found = await readConditions({ repo, slug: at.repo, budget, canWrite: writeAccess(at.repo, budget), saved, save: () => {}, answers: data.answers, known: knownChecks(readChecks(repo)) })
       const units = await found.pick([], BATCH, "")
       const letters = [...JSON.stringify(material({ ...data, units }))].length
       console.error(`대조할 이슈와 PR ${found.pairs}쌍. 새로 만들면 첫 자료는 PR ${prCount(units)}개, ${letters}자다`)
@@ -126,6 +128,7 @@ async function answer(repo: string, board: string, path: string): Promise<number
     const state = store.read()
     const listed = (state.conditions ??= emptyConditions())
     let error: string | undefined
+    let writing: Round | undefined
     if (accepted.length) {
       const budget = refreshBudget(repo, store.dir, deadline, () => {}, undefined, undefined, true)
       // 자료를 만든 뒤 이슈나 PR 이 바뀐 답은 빼고 판정한다
@@ -141,20 +144,29 @@ async function answer(repo: string, board: string, path: string): Promise<number
         data.units = before.units
         applyAnswers(data, kept)
       }
+      const canWrite = writeAccess(at.repo, budget)
       try {
-        const found = await withRunDeadline(performance.now() + ROUND_MS, () =>
-          readConditions({ repo, slug: at.repo, budget, canWrite: writeAccess(at.repo, budget), saved: listed, save: () => store.save(state), answers: data.answers, settle }),
-        )
-        data.units = found.keep(data.units)
+        const checks = readChecks(repo)
+        const work = { repo, slug: at.repo, budget, canWrite, deadline, allowed: (key: string) => mayChange(repo, key) }
+        writing = { work, data: checks, saved: listed, run: registeredRuns(repo)[0]?.run ?? null, checked: 0, lines: [], touched: new Set() }
+        const round = writing
+        await withRunDeadline(performance.now() + ROUND_MS, async () => {
+          await resumeChecks(round)
+          const found = await readConditions({ repo, slug: at.repo, budget, canWrite, saved: listed, save: () => store.save(state), answers: data.answers, settle, known: knownChecks(checks) })
+          data.units = found.keep(data.units)
+          await applyChecks(round, found)
+        })
       } catch (e) {
         error = listed.error = (e as Error).message
       }
+      if (writing) tellAlerts(writing)
       saveCompare(repo, data)
       store.save(state)
       const rounds = [...new Set(kept.map((one) => one.unit.round))]
-      if (kept.length) saveSummary(repo, state, { round: randomUUID(), answers: rounds, error: failReason(error, deadline) })
+      if (kept.length || writing?.checked) saveSummary(repo, state, { round: randomUUID(), answers: rounds, checked: writing?.checked, error: failReason(error, deadline) })
     }
     console.log(`BOARD-CONDITIONS-ANSWER 받은 답 ${kept.length}, 거절한 답 ${rejected.length}, 남은 자료 ${data.units.length}`)
+    for (const line of writing?.lines ?? []) console.log(line)
     for (const one of rejected) console.log(`거절 ${one.label}: ${one.why}`)
     if (error) console.log(`답은 저장했다. 목록은 다음 새로 고침이 다시 만든다: ${error}`)
     else if (kept.length) {

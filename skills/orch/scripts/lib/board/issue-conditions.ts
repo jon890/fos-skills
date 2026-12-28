@@ -1,10 +1,24 @@
 // 이슈의 끝나는 조건과 머지된 PR 을 읽어 닫을 목록과 닫지 못하는 이유를 만든다(docs/features/board/board-refresh/design.md 의 「조건으로 닫기」).
-// 읽기만 한다. 체크, 댓글, 닫기, 다시 열기를 하지 않는다. 확인하지 못한 것이 하나라도 있으면 닫을 이슈로 세지 않는다.
+// 읽기만 한다. 체크는 lib/board/issue-check.ts 가 넣는다. 확인하지 못한 것이 하나라도 있으면 닫을 이슈로 세지 않는다.
 import { closeToken, hasOpenTask, issueConditions, issueKey, needsResult, type Condition } from "../../core/issue-text.ts"
 import { claimText, formalClaims, judgeClaims, parseMarker, sameSide } from "../distribution/claims.ts"
 import { loadMachinePolicy } from "../distribution/multi-mac-policy.ts"
-import { readComments, readOpenIssues, readPrFacts, readPrTexts, revOf, type IssueComment, type IssueComments, type OpenIssue, type PrFact, type Query } from "../github/condition-query.ts"
+import {
+  readComments,
+  readIssueNow,
+  readOpenIssues,
+  readPrFacts,
+  readPrTexts,
+  revOf,
+  type IssueComment,
+  type IssueComments,
+  type IssueNow,
+  type OpenIssue,
+  type PrFact,
+  type Query,
+} from "../github/condition-query.ts"
 import type { RefreshBudget } from "../github/refresh-budget.ts"
+import type { Mark } from "./issue-check.schema.ts"
 import type { CanWrite } from "./issue-evidence.ts"
 import { BATCH, emptyAnswers, weight, WRITTEN } from "./issue-compare.ts"
 import type { Asked, Compare, IssueAnswers, Talk, Unit } from "./issue-compare.schema.ts"
@@ -12,8 +26,18 @@ import { readRevertCommits, readRevertStates, type RevertState } from "./issue-r
 import { issueLinks, type IssueLink } from "./issues.ts"
 
 // fill 은 근거 PR 이 채운 조건이다. close 면 이 조건을 채웠을 때 닫을 이슈이고, 아니면 reasons 에 이유가 있다
+// other 는 이 이슈를 정식으로 맡은 다른 인스턴스와, 그쪽이 체크할 조건이다
 // with 는 이슈 단위로 답했을 때 함께 근거가 된 나머지 PR 이다. written 은 체크 칸 없이 글로 적은 조건을 채운 PR 이고, 묻지 않았거나 채우지 못했으면 없다
-export type ConditionRow = { key: string; url: string; title: string; close: boolean; fill: { text: string; pr: number; with?: number[] }[]; written?: number[]; reasons: string[] }
+export type ConditionRow = {
+  key: string
+  url: string
+  title: string
+  close: boolean
+  fill: { text: string; pr: number; with?: number[] }[]
+  written?: number[]
+  reasons: string[]
+  other?: { mac: string; texts: string[] }
+}
 export type Conditions = {
   // 목록을 끝까지 만든 시각
   at?: number
@@ -23,11 +47,16 @@ export type Conditions = {
   // 목록은 만들었지만 메인 세션에 보낼 대조 자료를 만들거나 알리지 못한 이유
   compareError?: string
   rows: ConditionRow[]
+  // 체크하려다 못 한 이슈마다 마지막으로 시도한 시각과 이유
+  tried?: Record<string, { at: number; hold: string }>
   // 읽은 PR. 고친 시각이 그대로면 다시 읽지 않는다
   facts: PrFact[]
 }
 
 export const emptyConditions = (): Conditions => ({ rows: [], facts: [] })
+
+// 이 컴퓨터가 넣은 체크. 열쇠는 조건의 글이다
+export type Known = ReadonlyMap<string, { id: string; prs: number[] }>
 
 export type Judged = {
   issue: OpenIssue
@@ -42,6 +71,7 @@ export type Judged = {
   comments?: IssueComments
   // 메인 세션이 대조한 답
   answers?: IssueAnswers
+  known?: Known
 }
 
 const list = (numbers: number[]) => numbers.map((n) => "#" + n).join(" ")
@@ -86,7 +116,7 @@ function linkReasons(link: IssueLink, boxes: number, prs: number): string[] {
 const known = (c: IssueComment, writers: ReadonlySet<string>) => writers.has(c.login) && (c.editor === null || writers.has(c.editor))
 
 // unread 는 메인이 아직 읽지 않은 댓글이고, 쓰기 권한이 있는 사람이 쓰고 고친 것만 든다
-function talkReasons({ link, comments, writers, self, answers }: Judged): { reasons: string[]; elsewhere: boolean; unread: IssueComment[] } {
+function talkReasons({ link, comments, writers, self, answers }: Judged): { reasons: string[]; elsewhere: boolean; unread: IssueComment[]; other?: string } {
   if (!comments) return { reasons: [], elsewhere: false, unread: [] }
   const reasons: string[] = []
   const judged = judgeClaims(
@@ -108,7 +138,8 @@ function talkReasons({ link, comments, writers, self, answers }: Judged): { reas
   if (strangers) reasons.push(`쓰기 권한이 없는 사람의 댓글 ${strangers}건을 사람이 읽어야 한다`)
   if (todo) reasons.push(`댓글에 더한 할 일이 있다고 답했다: ${todo}건`)
   if (unread.length) reasons.push(`더한 할 일이 있는지 읽지 않은 댓글 ${unread.length}건이 있다`)
-  return { reasons, elsewhere, unread }
+  // 짧은 맡음은 그쪽이 지금 고치는 중이라 알리지 않는다
+  return { reasons, elsewhere, unread, ...(claims.holder && !mine && !claims.pending && !claims.short ? { other: claims.holder.mac } : {}) }
 }
 
 // 체크 표시를 뺀 이슈 본문의 해시. 체크만 바뀐 이슈는 다시 대조하지 않는다
@@ -231,9 +262,15 @@ function judgeIssue(input: Judged): { row: ConditionRow; onlyTalk: boolean } {
   if (stale) reasons.push(`다시 연 뒤에 나온 근거가 없는 조건 ${stale}개가 있다`)
   if (issue.reopened && !boxes.length && !prose) reasons.push("다시 열린 이슈다. 그 뒤에 머지된 PR 과 대조해야 한다")
   if (written && !prose) reasons.push("체크 칸이 아닌 글로 적은 조건이 있어 PR 과 대조해야 한다")
-  // 누가 어느 PR 로 넣은 체크인지 기록이 없다. 되돌린 PR 로 넣은 체크일 수 있다
+  // 이 컴퓨터가 넣은 체크는 기록의 근거 PR 을 본다
+  const known = (text: string) => input.known?.get(text)
+  for (const { text } of boxes.filter((one) => one.checked)) {
+    const fallen = known(text)?.prs.filter((n) => stateOf(n) !== "standing") ?? []
+    if (fallen.length) reasons.push(`체크한 조건의 근거가 되돌려졌을 수 있다(PR ${list(fallen)}): ${text}. orch board conditions undo ${known(text)!.id} 로 체크를 뺀다`)
+  }
+  // 기록이 없으면 누가 어느 PR 로 넣은 체크인지 모른다. 다른 컴퓨터가 되돌린 PR 로 넣은 체크일 수 있다
   const undone = prs.filter((pr) => stateOf(pr.number) !== "standing").map((pr) => pr.number)
-  if (undone.length && boxes.some((one) => one.checked)) reasons.push(`이미 체크한 조건의 근거가 되돌려졌을 수 있다: PR ${list(undone)}`)
+  if (undone.length && boxes.some((one) => one.checked && !known(one.text))) reasons.push(`이미 체크한 조건의 근거가 되돌려졌을 수 있다: PR ${list(undone)}`)
   if (!input.self) reasons.push("머신 정책을 읽지 못해 맡은 쪽을 확인하지 못했다")
   else if (!input.writers.has(input.self.login)) reasons.push("이슈를 쓸 권한이 없다")
   const talk = talkReasons(input)
@@ -246,9 +283,23 @@ function judgeIssue(input: Judged): { row: ConditionRow; onlyTalk: boolean } {
     fill: talk.elsewhere ? [] : fill,
     ...(prose && !talk.elsewhere ? { written: prose } : {}),
     reasons: reasons.length ? [...reasons, ...notes] : [],
+    ...(talk.other && fill.length ? { other: { mac: talk.other, texts: fill.map((one) => one.text) } } : {}),
   }
   return { row, onlyTalk: talk.unread.length > 0 && reasons.length === 1 }
 }
+
+// 지금 체크를 넣을 조건. 판정이 채웠다고 본 것 가운데 체크가 비어 있는 칸이다. 보드나 맡은 쪽을 확인하지 못했거나 쓸 권한이 없으면 없다
+function marksOf(input: Judged, row: ConditionRow): Mark[] {
+  if (!input.comments || input.link.kind === "unread" || !input.self || !input.writers.has(input.self.login)) return []
+  const { boxes, repeated } = issueConditions(input.issue.body)
+  return row.fill.flatMap(({ text, pr, with: rest = [] }) => {
+    const box = boxes.find((one) => one.text === text && !one.checked)
+    return box && !repeated.includes(text) ? [{ text, ...(box.detail === undefined ? {} : { detail: box.detail }), prs: [pr, ...rest] }] : []
+  })
+}
+
+// 이슈 하나를 새로 읽어 판정한 결과
+export type Fresh = { now: IssueNow; marks: Mark[] }
 
 export type ConditionInput = {
   repo: string
@@ -260,6 +311,8 @@ export type ConditionInput = {
   save: () => void
   // 메인 세션이 대조한 답
   answers: Compare["answers"]
+  // 이 컴퓨터가 이슈마다 넣은 체크
+  known?: (key: string) => Known
   // 이슈와 PR 을 읽고 판정하기 전에 부른다. 자료를 만든 뒤 바뀐 것의 답을 answers 에서 뺄 때 쓴다
   settle?: (changed: (unit: Unit) => string | null) => void
 }
@@ -272,10 +325,16 @@ export type Comparison = {
   keep: (units: Unit[]) => Unit[]
   // units 에 더할 자료를 room 자리까지 새로 만든다. 본문과 댓글을 읽는다
   pick: (units: Unit[], room: number, round: string) => Promise<Unit[]>
+  // 체크를 넣을 조건이 있는 이슈의 열쇠
+  ready: () => string[]
+  // 이슈 하나와 근거 PR 을 새로 읽어 다시 판정한다
+  judge: (key: string) => Promise<Fresh>
+  // 새로 읽은 이슈로 목록의 줄을 고친다. body 는 고친 뒤의 본문이고, 없으면 읽은 그대로다
+  update: (fresh: Fresh, body: string | undefined, known: Known) => void
 }
 
 // 목록을 새로 만들어 saved 에 적는다. 끝까지 읽지 못하면 던지고, 앞 목록과 읽은 PR 은 남긴다
-export async function readConditions({ repo, slug, budget, canWrite, saved, save, answers, settle }: ConditionInput): Promise<Comparison> {
+export async function readConditions({ repo, slug, budget, canWrite, saved, save, answers, settle, known }: ConditionInput): Promise<Comparison> {
   const query: Query = (text, shape, connections) => budget.query(text, shape, connections, "conditions")
   const { login, base, issues } = await readOpenIssues(slug, saved.login, query)
   saved.login = login
@@ -323,9 +382,21 @@ export async function readConditions({ repo, slug, budget, canWrite, saved, save
   const talks = new Map<number, IssueComments>()
   const commits = readRevertCommits(repo, base)
   let stateOf: Judged["stateOf"] = () => "unknown"
+  const checked = new Map<string, Known>()
   const inputOf = (issue: OpenIssue): Judged => {
     const key = issueKey(issue.url)!
-    return { issue, link: links.get(key)!, prs: issue.prs.map((pr) => facts.get(pr.number)!), stateOf, writers, self, comments: talks.get(issue.number), answers: answers[key] }
+    if (known && !checked.has(key)) checked.set(key, known(key))
+    return {
+      issue,
+      link: links.get(key)!,
+      prs: issue.prs.map((pr) => facts.get(pr.number)!),
+      stateOf,
+      writers,
+      self,
+      comments: talks.get(issue.number),
+      answers: answers[key],
+      known: checked.get(key),
+    }
   }
   const judge = async (rows: OpenIssue[]) => {
     stateOf = await readRevertStates(repo, slug, facts, commits, query)
@@ -353,7 +424,8 @@ export async function readConditions({ repo, slug, budget, canWrite, saved, save
     await allow(hopeful.flatMap((one) => [...talkers(one), ...marked(one).flatMap((pr) => pr.writers ?? [])]))
     last = await judge(targets)
   }
-  saved.rows = last.map(({ row }) => row).sort((a, b) => Number(b.close) - Number(a.close) || b.fill.length - a.fill.length)
+  const relist = () => (saved.rows = last.map(({ row }) => row).sort((a, b) => Number(b.close) - Number(a.close) || b.fill.length - a.fill.length))
+  relist()
   saved.facts = [...facts.values()].filter((pr) => stamps.has(pr.number))
   saved.at = Date.now()
   delete saved.error
@@ -427,7 +499,41 @@ export async function readConditions({ repo, slug, budget, canWrite, saved, save
     // 목록을 읽은 뒤 바뀐 PR 은 쓴 사람을 확인하지 않은 글이다
     return picked.filter((one) => one.prs.every((pr) => texts.get(pr.number)!.rev === pr.rev)).map((one) => ({ ...one, prs: one.prs.map((pr) => texts.get(pr.number)!) }))
   }
-  return { pairs: targets.reduce((sum, one) => sum + needsOf(inputOf(one), denied).filter((need) => !need.whole).length, 0), keep, pick }
+  // 목록에 있던 이슈의 줄을 바꾼다. 닫혔거나 이제 대상이 아니면 뺀다
+  const replace = (issue: OpenIssue, keepIt: boolean) => {
+    const key = issueKey(issue.url)!
+    last = last.flatMap((one) => (issueKey(one.issue.url) !== key ? [one] : keepIt ? [{ issue, ...judgeIssue(inputOf(issue)) }] : []))
+    relist()
+  }
+
+  const ready = () => last.flatMap(({ issue, row }) => (marksOf(inputOf(issue), row).length ? [row.key] : []))
+
+  const judgeOne = async (key: string): Promise<Fresh> => {
+    const now = await readIssueNow(slug, byKey.get(key)!.number, query)
+    const { issue } = now
+    // 연결한 항목도 지금 보드에서 다시 본다
+    links.set(key, issueLinks(repo, [key]).get(key)!)
+    if (!now.open || !now.authored || now.login !== login) return { now, marks: [] }
+    // 근거로 쓸 PR 과 아직 읽지 않은 PR 을 새로 읽는다
+    const compared = Object.keys(answers[key]?.prs ?? {}).map(Number)
+    await load(issue.prs.filter((pr) => facts.get(pr.number)?.updatedAt !== pr.updatedAt || facts.get(pr.number)!.mark.claims.length || compared.includes(pr.number)).map((pr) => pr.number))
+    byKey.set(key, issue)
+    talks.set(issue.number, now.comments)
+    await allow([...talkers(issue), ...marked(issue).flatMap((pr) => pr.writers ?? [])])
+    const [{ row }] = await judge([issue])
+    return { now, marks: marksOf(inputOf(issue), row) }
+  }
+
+  const update = ({ now }: Fresh, body: string | undefined, mine: Known) => {
+    const issue = body === undefined ? now.issue : { ...now.issue, body }
+    const key = issueKey(issue.url)!
+    byKey.set(key, issue)
+    checked.set(key, mine)
+    talks.set(issue.number, now.comments)
+    replace(issue, now.open && now.authored)
+  }
+
+  return { ready, judge: judgeOne, update, pairs: targets.reduce((sum, one) => sum + needsOf(inputOf(one), denied).filter((need) => !need.whole).length, 0), keep, pick }
 }
 
 // 화면과 명령에 내는 줄. 이유는 닫지 못하는 이슈에만 붙는다
@@ -441,6 +547,7 @@ export function conditionLines(found: Conditions, now: string): string[] {
   return [
     `BOARD-CONDITIONS 닫을 이슈 ${close.length}, 후보 ${rest.length}, 마지막 확인 ${now}`,
     ...(found.error ? [`새 목록을 만들지 못했다: ${found.error}`] : []),
+    ...Object.entries(found.tried ?? {}).map(([key, one]) => `체크하지 않음 ${key}: ${one.hold}`),
     ...(found.compareError ? [`대조 자료를 만들지 못했다: ${found.compareError}`] : []),
     ...close.flatMap((row) => [`닫을 이슈 ${row.url} ${row.title}`, ...filled(row)]),
     ...rest.flatMap((row) => [`후보 ${row.url} ${row.title}`, ...filled(row), ...row.reasons.map((why) => `  이유: ${why}`)]),

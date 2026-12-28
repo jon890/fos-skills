@@ -1,4 +1,4 @@
-// 자동 실행과 수동 실행은 같은 저장 보드의 회차를 공유한다. 원격 쓰기는 설정 issues.auto_close 를 켠 저장소의 이슈 닫기뿐이다(lib/board/issue-evidence.ts).
+// 자동 실행과 수동 실행은 같은 저장 보드의 회차를 공유한다. 원격 쓰기는 둘이다. 설정 issues.auto_close 를 켠 저장소의 이슈 닫기(lib/board/issue-evidence.ts)와, 설정 issues.close_by_conditions 를 켜고 첫 답을 받은 저장소의 체크 넣기(lib/board/issue-check.ts)다.
 import { randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
 import { resolve } from "node:path"
@@ -12,6 +12,7 @@ import { boardPath } from "../lib/board/board-file.ts"
 import { checkSelfWorker } from "../lib/board/approvals.ts"
 import { BATCH, due as dueUnits, prCount, readCompare, saveCompare, waiting, weight } from "../lib/board/issue-compare.ts"
 import type { Compare, Unit } from "../lib/board/issue-compare.schema.ts"
+import { applyChecks, checkLines, knownChecks, mayChange, readChecks, resumeChecks, tellAlerts, type Round } from "../lib/board/issue-check.ts"
 import { emptyConditions, readConditions, type Comparison } from "../lib/board/issue-conditions.ts"
 import { closeByEvidence, writeAccess, type CanWrite } from "../lib/board/issue-evidence.ts"
 import { autoClose, closeByConditions, closeTarget, issueAssessment, readIssues, repoKey } from "../lib/board/issues.ts"
@@ -429,19 +430,19 @@ async function askMain(repo: string, data: Compare, found: Comparison, { id, sta
   saveCompare(repo, data)
   // 자세한 오류에는 orca 명령 전체가 들어 있어 화면에 보일 요약에는 넣지 않는다
   console.error("메인 세션에 알리지 못했다:", sent.error)
-  throw new Error("메인 세션에 알리지 못했다. Orca 가 알림을 거절했다")
+  throw new NoticeRefused("메인 세션에 알리지 못했다. Orca 가 알림을 거절했다")
 }
 
-// 설정 issues.close_by_conditions 를 켠 저장소에서 이슈의 조건으로 닫을 목록을 새로 만든다. 읽기만 한다.
+// Orca 가 알림을 거절했다. GitHub 조회의 시한과 상관없는 실패다
+class NoticeRefused extends Error {}
+
+// 회차 하나의 자리. until 은 GitHub 조회의 시한이다. 나머지는 회차가 채운다. refused 는 대조 자료의 실패가 Orca 의 거절인지다
+export type ListRound = { id: string; start: number; run: string | null; until: number; checked?: number; lines?: string[]; refused?: boolean }
+
+// 설정 issues.close_by_conditions 를 켠 저장소에서 이슈의 조건으로 닫을 목록을 새로 만든다.
+// 사용자의 첫 답이 있으면 끝난 조건에 체크도 넣는다. 답이 없으면 읽기만 한다.
 // 설정을 읽지 못한 회차는 앞 목록을 그대로 둔다. 다른 저장소의 차례라 읽지 못했으면 참을 돌려준다
-export async function listConditions(
-  repo: string,
-  at: Origin,
-  state: Pick<State, "conditions">,
-  budget: ReturnType<typeof refreshBudget>,
-  save: () => void,
-  round: { id: string; start: number; run: string | null },
-): Promise<boolean> {
+export async function listConditions(repo: string, at: Origin, state: Pick<State, "conditions">, budget: ReturnType<typeof refreshBudget>, save: () => void, round: ListRound): Promise<boolean> {
   let busy = false
   const rule = closeByConditions(repo)
   if (rule === "off") {
@@ -458,13 +459,28 @@ export async function listConditions(
   else {
     try {
       const data = readCompare(repo)
-      const found = await readConditions({ repo, slug: at.repo, budget, canWrite: writeAccess(at.repo, budget), saved, save, answers: data.answers })
-      delete saved.compareError
-      save()
+      const checks = readChecks(repo)
+      const canWrite = writeAccess(at.repo, budget)
+      const work = { repo, slug: at.repo, budget, canWrite, deadline: round.until, allowed: (key: string) => mayChange(repo, key) }
+      const writing: Round = { work, data: checks, saved, run: round.run, checked: 0, lines: [], touched: new Set() }
       try {
-        await askMain(repo, data, found, round)
-      } catch (e) {
-        saved.compareError = (e as Error).message
+        await resumeChecks(writing)
+        const found = await readConditions({ repo, slug: at.repo, budget, canWrite, saved, save, answers: data.answers, known: knownChecks(checks) })
+        delete saved.compareError
+        save()
+        await applyChecks(writing, found)
+        save()
+        try {
+          await askMain(repo, data, found, round)
+        } catch (e) {
+          saved.compareError = (e as Error).message
+          round.refused = e instanceof NoticeRefused
+        }
+      } finally {
+        // 뒤에서 실패해도 이미 고친 것은 회차의 결과에 센다
+        round.checked = writing.checked
+        round.lines = writing.lines
+        tellAlerts(writing)
       }
     } catch (e) {
       saved.error = (e as Error).message
@@ -480,7 +496,7 @@ export async function refresh(repo: string, file: string, auto: boolean, preview
   const store = refreshStore(file, repo)
   store.init()
   const requested = Date.now()
-  const round = { id: randomUUID(), start: requested }
+  const round: ListRound = { id: randomUUID(), start: requested, run: null, until: deadline }
   // 요약에 적을 상태. 상태를 읽기 전에 실패했으면 null 이다
   let loaded: State | null = null
   // GitHub 조회를 끝내야 하는 때
@@ -633,7 +649,7 @@ export async function refresh(repo: string, file: string, auto: boolean, preview
     save()
     if (run) for (const line of closed) deliverNotice(run, "ISSUE-CLOSED", line)
     // 보드와 PR 을 맞춘 뒤 남은 시간에 읽는다. 여기서 실패해도 위 결과는 그대로다
-    const waiting = !ask && !error && (await listConditions(repo, at, state, budget, save, { ...round, run }))
+    const waiting = !ask && !error && (await listConditions(repo, at, state, budget, save, Object.assign(round, { run, until: readUntil })))
     // 목록이나 대조 자료를 만들지 못했으면 이슈를 끝까지 맞추지 못한 회차다
     const unlisted = ask || error ? undefined : (state.conditions?.error ?? state.conditions?.compareError)
     // 보드에 조회할 연결이 없으면 이 조회가 회차의 첫 호출이다. 차례를 놓쳤으면 한 시간을 기다리지 않고 가까운 틱에서 다시 한다
@@ -642,18 +658,24 @@ export async function refresh(repo: string, file: string, auto: boolean, preview
       save()
       return { state, stats: budget.stats, applied, closed, error: state.conditions?.error, busy: true }
     }
-    return { state, stats: budget.stats, applied, error, closed, unlisted }
+    return { state, stats: budget.stats, applied, error, closed, unlisted, checks: round.lines }
   }
   return lockBefore(store.lock, deadline, async () => {
     round.start = Date.now()
     try {
-      const result: Awaited<ReturnType<typeof work>> & { skipped?: string; error?: string; busy?: boolean; closed?: string[]; unlisted?: string } = await work()
+      const result: Awaited<ReturnType<typeof work>> & { skipped?: string; error?: string; busy?: boolean; closed?: string[]; unlisted?: string; checks?: string[] } = await work()
       // 건너뛴 회차와 다른 저장소의 차례를 기다리는 자동 회차는 앞 결과를 그대로 둔다
       if (!preview && !result.skipped && !(auto && result.busy))
-        saveSummary(repo, loaded, { round: round.id, closed: result.closed?.length, error: failReason(result.error ?? result.unlisted, until) })
+        saveSummary(repo, loaded, {
+          round: round.id,
+          closed: result.closed?.length,
+          checked: round.checked,
+          // Orca 의 거절은 GitHub 조회의 시한이 아니라 회차의 시한으로 본다
+          error: failReason(result.error ?? result.unlisted, !result.error && round.refused && result.unlisted === loaded?.conditions?.compareError ? deadline : until),
+        })
       return result
     } catch (e) {
-      if (!preview) saveSummary(repo, loaded, { round: round.id, error: failReason((e as Error).message, until) })
+      if (!preview) saveSummary(repo, loaded, { round: round.id, checked: round.checked, error: failReason((e as Error).message, until) })
       throw e
     }
   })
@@ -747,7 +769,7 @@ export async function main(argv: string[], auto = false): Promise<number> {
     // 저장소 이름을 못 읽으면 저장한 결과를 `후보 0` 으로 내지 않고 이유를 낸다
     if (values.show) origin(repo)
     const result = values.show
-      ? { state: refreshStore(file, repo).read(), error: undefined, applied: undefined, skipped: undefined, busy: undefined, closed: undefined }
+      ? { state: refreshStore(file, repo).read(), error: undefined, applied: undefined, skipped: undefined, busy: undefined, closed: undefined, checks: undefined }
       : await withRunDeadline(performance.now() + ROUND_MS, () => refresh(repo, file, auto, !!values["dry-run"], start + ROUND_MS, !!values.ask))
     if (auto && result.busy) return BUSY_EXIT
     if (auto && result.error) console.error(result.error)
@@ -760,6 +782,7 @@ export async function main(argv: string[], auto = false): Promise<number> {
       console.log("BOARD-REFRESH", result.skipped ?? result.error ?? "후보 " + result.state?.candidates.length)
       const held = new Set(result.state ? questions(result.state, Date.now()).held : [])
       for (const line of result.closed ?? []) console.log("ISSUE-CLOSED", line)
+      for (const line of values.show ? checkLines(readChecks(repo)) : (result.checks ?? [])) console.log(line)
       if (result.state) for (const line of waitLines(repo, result.state)) console.log(line)
       const listed = result.state?.conditions
       if (listed)

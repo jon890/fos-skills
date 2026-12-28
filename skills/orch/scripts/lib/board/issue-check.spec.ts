@@ -1,0 +1,472 @@
+// 끝난 조건에 체크를 넣는 회차를 쓰기를 받는 가짜 GitHub 로 돌린다. 스펙: docs/features/board/board-refresh/spec.md REQ2, REQ8
+// 사람이 끼어드는 경우와 중간에 끊긴 경우를 먼저 본다. 사람의 글은 지금 본문에 남거나, 남지 않았을 수 있으면 아무것도 보내지 않고 알린다
+import assert from "node:assert/strict"
+import { createHash } from "node:crypto"
+import { readFileSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { mock, test } from "node:test"
+import { claimMarker, ISSUE, KEY, ME, PEER, type ClaimFixture } from "../../../tests/helpers/claims-fixture.ts"
+import { BODY, CHECKS, edit, fixture, marked, ON, rounds, started, within, world, type Options, type World } from "../../../tests/helpers/conditions-world.ts"
+import { REPO_CONFIG } from "../../../tests/fixtures/multi-mac.ts"
+import { repoConfigPath } from "../distribution/multi-mac-policy.ts"
+import { applyChecks, trace } from "./issue-check.ts"
+import type { Checks } from "./issue-check.schema.ts"
+
+const DONE = BODY.replace("[ ] 조건 하나", "[x] 조건 하나")
+const sha = (body: string) => createHash("sha256").update(body).digest("hex")
+const stored = (f: ClaimFixture): Checks => JSON.parse(readFileSync(CHECKS(f), "utf8"))
+
+type Hooks = Partial<Pick<NonNullable<World["live"]>, "before" | "after">>
+const live = (extra: Partial<World> = {}, hooks: Hooks = {}): World => ({ ...world(extra), live: { calls: [], ...hooks } })
+const patches = (w: World) => w.live!.calls.filter((one) => one === "PATCH issue").length
+
+// n 번째로 name 이 불릴 때 한 번만 한다
+const nth = (name: string, n: number, action: () => void) => {
+  let seen = 0
+  return (got: string) => void (got === name && ++seen === n && action())
+}
+
+async function run(w: World, options: Options = {}, count = 1) {
+  const f = started(fixture(options))
+  const found = await rounds(f, w, count)
+  return { f, found: found!, checks: stored(f) }
+}
+
+// ---- 사람이 끼어드는 경우 ----
+
+test("읽기와 쓰기 사이에 사람이 저장하면 그 글을 되살리고 체크도 넣는다", async () => {
+  const human = BODY + "\n\n사람이 더한 글"
+  const w = live()
+  w.live!.before = nth("PATCH issue", 1, () => edit(w, human))
+  const { checks } = await run(w)
+  assert.equal(w.body, human.replace("[ ]", "[x]"))
+  assert.deepEqual([patches(w), checks.records[0].state, checks.records[0].alert], [2, "done", undefined])
+})
+
+test("이미 고친 적이 있는 이슈에서 같은 초에 사람이 저장해도 그 글을 되살린다", async () => {
+  const at = "2026-12-28T00:00:00.000Z"
+  const human = BODY + "\n같은 초의 글"
+  const w = live({
+    edits: [
+      { id: "b", at, body: BODY },
+      { id: "a", at, body: "처음 글" },
+    ],
+  })
+  w.live!.before = nth("PATCH issue", 1, () => edit(w, human, at))
+  await run(w)
+  assert.equal(w.body, human.replace("[ ]", "[x]"))
+})
+
+test("사람이 읽기와 쓰기 사이에 두 번 저장하면 나중 글을 되살린다", async () => {
+  const w = live()
+  w.live!.before = nth("PATCH issue", 1, () => {
+    edit(w, BODY + "\n첫 글")
+    edit(w, BODY + "\n둘째 글")
+  })
+  await run(w)
+  assert.equal(w.body, DONE + "\n둘째 글")
+})
+
+test("덮은 글에서 사람이 조건을 고쳤거나 지웠으면 체크 없이 사람의 글을 그대로 되살린다", async () => {
+  for (const human of [BODY.replace("조건 하나", "바뀐 조건"), "조건을 모두 지운 글", BODY + "\n- [ ] 조건 하나", BODY.replace("조건 하나", "조건 하나\n  - 더한 설명")]) {
+    const w = live()
+    w.live!.before = nth("PATCH issue", 1, () => edit(w, human))
+    const { checks } = await run(w)
+    assert.equal(w.body, human)
+    assert.deepEqual(checks.records, [])
+  }
+})
+
+test("쓰기와 확인 사이에 사람이 저장하면 그 글을 그대로 두고 더 보내지 않는다", async () => {
+  const w = live()
+  w.live!.after = nth("PATCH issue", 1, () => edit(w, DONE + "\n나중 글"))
+  const { checks } = await run(w)
+  assert.equal(w.body, DONE + "\n나중 글")
+  assert.deepEqual([patches(w), checks.records[0].state, checks.records[0].alert], [1, "done", undefined])
+})
+
+test("덮은 글이 있는데 그 뒤에 또 저장했으면 아무것도 보내지 않고 덮인 개정을 메인에 한 번 알린다", async () => {
+  const w = live({ run: "run_main" })
+  w.live!.before = nth("PATCH issue", 1, () => edit(w, BODY + "\n덮인 글", "2026-12-27T23:59:58Z"))
+  w.live!.after = nth("PATCH issue", 1, () => edit(w, DONE + "\n나중 글"))
+  const { checks } = await run(w, {}, 2)
+  assert.equal(w.body, DONE + "\n나중 글")
+  assert.equal(patches(w), 1)
+  assert.match(checks.records[0].alert!.text, /지금 본문에 없을 수 있다.*8:59:58/)
+  assert.equal(w.notices.filter((one) => /지금 본문에 없을 수 있다/.test(one)).length, 1)
+})
+
+test("덮은 글을 되살리는 사이에 사람이 저장하면 더 보내지 않고 알린다", async () => {
+  const w = live()
+  const first = nth("PATCH issue", 1, () => edit(w, BODY + "\n첫 글"))
+  const second = nth("PATCH issue", 2, () => edit(w, BODY + "\n되살리는 사이의 글"))
+  w.live!.before = (name) => (first(name), second(name))
+  const { checks } = await run(w, {}, 2)
+  assert.equal(patches(w), 2)
+  assert.match(checks.records[0].alert!.text, /지금 본문에 없을 수 있다/)
+  assert.ok(w.edits!.some((one) => one.body.endsWith("되살리는 사이의 글")))
+})
+
+test("되살린 글을 확인하기 전에 사람이 저장하면 그 글을 그대로 둔다", async () => {
+  const w = live()
+  w.live!.before = nth("PATCH issue", 1, () => edit(w, BODY + "\n첫 글"))
+  w.live!.after = nth("PATCH issue", 2, () => edit(w, BODY + "\n마지막 글"))
+  const { checks } = await run(w)
+  assert.deepEqual([w.body, patches(w), checks.records[0].alert], [BODY + "\n마지막 글", 2, undefined])
+})
+
+test("본문에서 바뀌는 것은 체크 글자 하나이고 줄바꿈과 끝의 빈 줄이 남는다", async () => {
+  const body = "앞\r\n\r\n```\r\n- [ ] 조건 하나\r\n```\r\n- [ ] 조건 하나\r\n- [x] 조건 둘\r\n\r\n\r\n"
+  const w = live({ body })
+  await run(w)
+  assert.equal(w.body, body.replace("```\r\n- [ ] 조건 하나\r\n- [x]", "```\r\n- [x] 조건 하나\r\n- [x]"))
+  assert.equal([...body].filter((ch, i) => ch !== w.body[i]).length, 1)
+})
+
+// ---- 중간에 끊긴 경우 ----
+
+// 갈고리가 불리는 자리의 이름을 차례로 모은다. 끊을 자리로 쓴다
+async function steps(make: () => World): Promise<string[]> {
+  const w = make()
+  const seen: string[] = []
+  const { before, after } = w.live!
+  w.live!.before = (name) => (seen.push(`${name} 앞`), before?.(name))
+  w.live!.after = (name) => (seen.push(`${name} 뒤`), after?.(name))
+  await run(w)
+  return seen
+}
+
+// at 번째 자리에서 프로세스를 죽인 뒤 회차를 더 돌린다. 죽은 뒤의 기록은 남지 않게 그때의 파일로 되돌린다
+async function killed(make: () => World, at: number, then: (w: World) => void = () => {}) {
+  const f = started(fixture())
+  const w = make()
+  const { before, after } = w.live!
+  let seen = -1
+  let file = ""
+  const point = (hook: ((name: string) => void) | undefined, name: string) => {
+    if (++seen === at) {
+      file = readFileSync(CHECKS(f), "utf8")
+      w.dead = true
+      throw new Error("프로세스가 끊겼다")
+    }
+    hook?.(name)
+  }
+  w.live!.before = (name) => point(before, name)
+  w.live!.after = (name) => point(after, name)
+  await rounds(f, w, 3, (i) => {
+    if (i !== 2) return
+    writeFileSync(CHECKS(f), file)
+    w.dead = false
+    then(w)
+  })
+  return { f, w, checks: stored(f) }
+}
+
+test("어느 자리에서 끊겨도 다음 회차가 이어 가고 체크와 댓글이 두 번 생기지 않는다", async () => {
+  const points = await steps(() => live())
+  assert.ok(points.length >= 12, points.join())
+  for (const [at, name] of points.entries()) {
+    const { w, checks } = await killed(() => live(), at)
+    const label = `${at} ${name}`
+    assert.deepEqual([w.body, w.comments, checks.claims], [DONE, [], {}], label)
+    // 원래 본문과 체크를 넣은 개정 하나다
+    assert.equal(w.edits!.length, 2, label)
+    // 맡음 댓글을 지우다 끊겼을 때도 기록은 하나다
+    assert.deepEqual(
+      checks.records.map((one) => [one.state, one.alert]),
+      [["done", undefined]],
+      label,
+    )
+  }
+})
+
+test("사람의 글을 덮은 뒤 어느 자리에서 끊겨도 다음 회차가 그 글을 되살린다", async () => {
+  const human = BODY + "\n사람 글"
+  const make = () => live({}, { before: nth("PATCH issue", 1, () => {}) })
+  const over = () => {
+    const w = make()
+    let once = false
+    w.live!.before = (name) => {
+      if (name !== "PATCH issue" || once) return
+      once = true
+      edit(w, human)
+    }
+    return w
+  }
+  const points = await steps(over)
+  for (const [at, name] of points.entries()) {
+    const { w, checks } = await killed(over, at)
+    assert.deepEqual([w.body, w.comments, checks.claims], [DONE + "\n사람 글", [], {}], `${at} ${name}`)
+    assert.ok(
+      checks.records.every((one) => one.state === "done" && !one.alert),
+      `${at} ${name}`,
+    )
+  }
+})
+
+test("체크를 보낸 직후 끊기고 그 사이 사람이 두 번 고쳤으면 나중 글을 덮지 않고 알린다", async () => {
+  const over = () => {
+    const w = live()
+    w.live!.before = nth("PATCH issue", 1, () => edit(w, BODY + "\n덮인 글"))
+    return w
+  }
+  const at = (await steps(over)).indexOf("PATCH issue 뒤")
+  const { w, checks } = await killed(over, at, (one) => {
+    edit(one, "사람이 다시 쓴 글")
+    edit(one, "마지막 글")
+  })
+  assert.deepEqual([w.body, patches(w)], ["마지막 글", 1])
+  assert.match(checks.records[0].alert!.text, /지금 본문에 없을 수 있다/)
+})
+
+test("덮은 채 끊긴 사이 다른 인스턴스가 이슈를 맡았으면 본문을 보내지 않고 알린다", async () => {
+  const over = () => {
+    const w = live()
+    w.live!.before = nth("PATCH issue", 1, () => edit(w, BODY + "\n덮인 글"))
+    return w
+  }
+  const at = (await steps(over)).indexOf("PATCH issue 뒤")
+  const { w, checks } = await killed(over, at, (one) => (one.comments = [{ id: 1, ...claimMarker("jon890", PEER) }]))
+  // 맡음 댓글도 새로 달지 않는다
+  assert.deepEqual(w.live!.calls, ["POST comment", "PATCH issue"])
+  assert.ok(checks.records[0].alert)
+})
+
+test("GitHub 가 받았지만 답을 놓친 쓰기는 다시 보내지 않고 편집 기록에서 찾는다", async () => {
+  const w = live()
+  w.live!.after = nth("PATCH issue", 1, () => {
+    throw new Error("답을 받지 못했다")
+  })
+  const { checks } = await run(w, {}, 2)
+  assert.deepEqual([patches(w), w.body, checks.records[0].state, checks.records.length, w.comments], [1, DONE, "done", 1, []])
+})
+
+test("맡음 댓글의 답을 놓쳤으면 다음 회차가 그 댓글을 찾아 지운 뒤 체크한다", async () => {
+  const w = live()
+  w.live!.after = nth("POST comment", 1, () => {
+    throw new Error("답을 받지 못했다")
+  })
+  const { checks } = await run(w, {}, 2)
+  assert.deepEqual([w.body, w.comments, checks.claims, patches(w)], [DONE, [], {}, 1])
+})
+
+// ---- 덮어쓰기 판정 ----
+
+test("같은 본문의 개정이 둘이고 그 앞에 사람의 글이 있으면 어느 것이 우리 것인지 모른다고 본다", () => {
+  const revision = (id: string, body: string) => ({ id, at: "2026-12-28T00:00:00Z", body })
+  const base = revision("base", "바탕")
+  const attempt = { after: "base", before: sha("바탕"), sent: sha("보낸 글") }
+  const see = (...newer: { id: string; at: string; body: string }[]) => trace({ body: newer[0]?.body ?? "바탕", history: { total: newer.length + 1, edits: [...newer, base] } }, attempt)
+  assert.equal(see().kind, "none")
+  assert.deepEqual(see(revision("1", "보낸 글")), { kind: "ok", edit: "1" })
+  assert.equal(see(revision("3", "보낸 글"), revision("2", "사람 글"), revision("1", "보낸 글")).kind, "unsure")
+  // 체크를 뺐다가 다시 넣은 것이라 사라진 글이 없다
+  assert.deepEqual(see(revision("3", "보낸 글"), revision("2", "바탕"), revision("1", "보낸 글")), { kind: "ok", edit: "1" })
+  assert.equal(see(revision("2", "보낸 글"), revision("1", "사람 글")).kind, "over")
+})
+
+test("바탕 개정을 찾지 못하거나, 개정이 지워졌거나, 맨 앞이 지금 본문과 다르면 확인할 수 없다고 본다", () => {
+  const at = "2026-12-28T00:00:00Z"
+  const attempt = { after: "base", before: sha("바탕"), sent: sha("보낸 글") }
+  const cases = [
+    { body: "보낸 글", history: null },
+    { body: "보낸 글", history: { total: 30, edits: [{ id: "1", at, body: "보낸 글" }] } },
+    { body: "다른 글", history: { total: 1, edits: [{ id: "base", at, body: "바탕" }] } },
+    {
+      body: "보낸 글",
+      history: {
+        total: 3,
+        edits: [
+          { id: "2", at, body: "보낸 글" },
+          { id: "1", at, body: null },
+          { id: "base", at, body: "바탕" },
+        ],
+      },
+    },
+  ]
+  for (const one of cases) assert.equal(trace(one, attempt).kind, "unsure")
+})
+
+test("고친 횟수가 20건이어서 우리 쓰기로 넘어도 덮은 글을 되살린다", async () => {
+  const at = "2026-12-01T00:00:00Z"
+  const edits = Array.from({ length: 20 }, (_, i) => ({ id: `old${i}`, at, body: i ? `옛 글 ${i}` : BODY }))
+  const w = live({ edits })
+  w.live!.before = nth("PATCH issue", 1, () => edit(w, BODY + "\n사람 글"))
+  await run(w)
+  assert.equal(w.body, DONE + "\n사람 글")
+})
+
+// ---- 쓰지 않아야 하는 경우 ----
+
+const left: Partial<Checks> = {
+  records: [
+    {
+      id: "chk-1",
+      issue: KEY,
+      url: ISSUE,
+      state: "writing",
+      at: "2026-12-27T00:00:00Z",
+      marks: [{ text: "조건 하나", prs: [9] }],
+      write: { after: null, before: sha(BODY), sent: sha(DONE), at: "2026-12-27T00:00:00Z", checked: true },
+    },
+  ],
+  claims: { [KEY]: { token: "t1", url: ISSUE, comment: 5, at: "2026-12-27T00:00:00Z" } },
+}
+const answered = { at: "2026-12-27T00:00:00Z", list: "list-1", except: [] as string[] }
+
+test("설정이 꺼졌거나, 읽지 못했거나, 첫 답이 없으면 끊긴 기록과 맡음 댓글이 있어도 GitHub 에 쓰지 않는다", async () => {
+  const cases: [string, Options, Record<string, unknown> | string | null][] = [
+    ["설정 끔", { config: {} }, { start: answered }],
+    ["앞선 닫기의 설정만 켬", { config: { issues: { auto_close: true } } }, { start: answered }],
+    ["머신 설정에만 켬", { config: {}, machine: ON }, { start: answered }],
+    ["설정을 읽지 못함", { config: { issues: { close_by_conditions: "yes" } } }, { start: answered }],
+    ["설정 파일이 깨짐", { config: "{" }, { start: answered }],
+    ["첫 답이 없음", {}, { start: undefined }],
+    ["사용자가 뺀 이슈", {}, { start: { ...answered, except: [KEY] } }],
+    ["기록 파일이 없음", {}, null],
+    ["기록 파일이 깨짐", {}, "{"],
+    ["기록의 형식이 틀림", {}, { start: { at: 1 } }],
+  ]
+  for (const [name, options, file] of cases) {
+    const f = fixture(options)
+    if (typeof file === "string") writeFileSync(CHECKS(f), file)
+    else if (file) started(f, { ...left, ...file })
+    const w = live({ comments: [{ id: 5, ...claimMarker("jon890", ME, { short: "t1" }) }] })
+    await rounds(f, w, 2)
+    assert.deepEqual([w.live!.calls, w.body, w.comments.length], [[], BODY, 1], name)
+  }
+})
+
+test("도는 사이 첫 답이 지워지면 본문을 보내지 않고, 지워진 답을 되살리지 않는다", async () => {
+  const f = started(fixture())
+  const w = live({}, { after: nth("POST comment", 1, () => writeFileSync(CHECKS(f), JSON.stringify({ ...stored(f), start: undefined }))) })
+  await rounds(f, w)
+  assert.deepEqual([w.live!.calls, w.body, stored(f).start], [["POST comment"], BODY, undefined])
+})
+
+test("q 가 부른 회차와 미리 보기는 체크하지 않는다", async () => {
+  const w = live()
+  await rounds(started(fixture()), w, 1, () => {}, true)
+  assert.deepEqual(w.live!.calls, [])
+})
+
+test("머신 정책을 읽지 못하거나 쓸 권한이 없거나 보드를 읽지 못하면 체크하지 않는다", async () => {
+  const cases: [Partial<World>, (f: ClaimFixture) => void][] = [
+    [{}, (f) => writeFileSync(f.env.ORCH_MULTI_MAC_POLICY!, "{")],
+    [{ permissions: { helper: "write" } }, () => {}],
+    [{}, (f) => writeFileSync(join(f.repo, ".orch", "state", "issues.json"), "[")],
+  ]
+  for (const [extra, prepare] of cases) {
+    const f = started(fixture())
+    prepare(f)
+    const w = live(extra)
+    await rounds(f, w).catch(() => {})
+    assert.deepEqual(w.live!.calls, [])
+  }
+})
+
+// ---- 맡음 ----
+
+test("맡은 쪽이 없으면 짧게 맡고 체크한 뒤 맡음 댓글을 지운다. 다음 회차는 다시 쓰지 않는다", async () => {
+  const w = live()
+  const { f, found, checks } = await run(w, {}, 3)
+  assert.deepEqual(w.live!.calls, ["POST comment", "PATCH issue", "DELETE comment"])
+  assert.deepEqual([w.body, w.comments, checks.claims], [DONE, [], {}])
+  const [record] = checks.records
+  assert.deepEqual([record.state, record.marks, record.write, record.edit], ["done", [{ text: "조건 하나", prs: [9] }], undefined, "edit1"])
+  assert.deepEqual([found.rows[0].close, found.rows[0].fill], [true, []])
+  const summary = JSON.parse(readFileSync(join(f.repo, ".orch", "state", "refresh-summary.json"), "utf8"))
+  assert.equal(summary.checked, 0)
+})
+
+test("체크한 회차의 요약에 체크한 조건 수를 적고, 체크만 했으면 메인을 깨우지 않는다", async () => {
+  const w = live({ run: "run_main" })
+  const { f } = await run(w)
+  assert.equal(JSON.parse(readFileSync(join(f.repo, ".orch", "state", "refresh-summary.json"), "utf8")).checked, 1)
+  assert.deepEqual(w.notices, [])
+})
+
+test("이 컴퓨터가 정식으로 맡은 이슈는 맡음 댓글을 더 달지 않고 그대로 둔다", async () => {
+  const w = live({ comments: [{ id: 1, ...claimMarker("jon890", ME) }] })
+  await run(w)
+  assert.deepEqual([w.live!.calls, w.comments.length, w.body], [["PATCH issue"], 1, DONE])
+})
+
+test("다른 컴퓨터가 거의 동시에 먼저 맡았으면 자기 댓글만 지우고 본문을 고치지 않는다", async () => {
+  const w = live({}, {})
+  w.live!.before = nth("POST comment", 1, () => void w.comments.push({ id: 50, ...claimMarker("jon890", PEER) }))
+  const { checks } = await run(w)
+  assert.deepEqual([w.live!.calls, w.body, w.comments.map((c) => c.id), checks.claims], [["POST comment", "DELETE comment"], BODY, [50], {}])
+})
+
+test("두 컴퓨터가 차례로 같은 이슈를 처리해도 체크는 한 번이고 맡음 댓글이 남지 않는다", async () => {
+  const w = live()
+  await rounds(started(fixture()), w)
+  const other = started(fixture())
+  const policy = JSON.parse(readFileSync(other.env.ORCH_MULTI_MAC_POLICY!, "utf8"))
+  writeFileSync(other.env.ORCH_MULTI_MAC_POLICY!, JSON.stringify({ ...policy, self: { id: "env-other", name: "다른 맥" } }))
+  await rounds(other, w)
+  assert.deepEqual([patches(w), w.body, w.comments], [1, DONE, []])
+})
+
+test("고치는 사이 같은 컴퓨터가 정식으로 맡은 댓글은 지우지 않는다", async () => {
+  const w = live()
+  w.live!.after = nth("PATCH issue", 1, () => void (w.comments[0].body = claimMarker("jon890", ME).body))
+  const { checks } = await run(w, {}, 2)
+  assert.deepEqual([w.comments.length, w.live!.calls.includes("DELETE comment"), checks.claims], [1, false, {}])
+})
+
+test("다른 인스턴스가 맡은 이슈는 고치지 않고 등록한 상대에게 한 번만 알린다", async () => {
+  const f = started(fixture())
+  const w = live({ comments: [{ id: 1, ...claimMarker("jon890", PEER) }] })
+  await rounds(f, w, 2, () => writeFileSync(repoConfigPath(f.repo), JSON.stringify(REPO_CONFIG)))
+  assert.deepEqual([w.live!.calls, w.body], [[], BODY])
+  assert.deepEqual(w.notices, [`${KEY} 완료 근거를 다음 보드 새로 고침에서 확인한다.`])
+})
+
+test("이 컴퓨터가 넣은 체크의 근거 PR 이 되돌려지면 체크는 두고 기록 번호와 함께 후보로 남긴다", async () => {
+  const w = live()
+  const f = started(fixture())
+  const found = await rounds(f, w, 2, (i) => i === 2 && (w.prs[9].revertedBy = [10]))
+  const [row] = found!.rows
+  assert.deepEqual([w.body, row.close], [DONE, false])
+  assert.ok(row.reasons.some((one) => one.includes(`orch board conditions undo ${stored(f).records[0].id}`)))
+})
+
+test("한 PR 이 채운 조건 여럿은 한 번에 체크한다", async () => {
+  const body = "- [ ] 하나\n- [ ] 둘\n- [ ] 셋"
+  const w = live({ body, prs: { 9: { body: marked(["하나", "셋"]) } } })
+  await run(w)
+  assert.deepEqual([w.body, patches(w)], ["- [x] 하나\n- [ ] 둘\n- [x] 셋", 1])
+})
+
+test("조회에 쓸 시간이 10초보다 적게 남으면 이슈를 고치기 시작하지 않는다", async () => {
+  const w = live()
+  let once = false
+  w.onAnswer = (_, q) => {
+    if (once || !q.includes("issues(")) return
+    once = true
+    mock.timers.tick(16_000)
+  }
+  await run(w)
+  assert.deepEqual(w.live!.calls, [])
+})
+
+test("한 회차는 이슈를 세 개까지만 고치려 하고, 오래전에 시도한 이슈부터 본다", async () => {
+  const f = started(fixture())
+  const keys = ["a", "b", "c", "d", "e"].map((name, i) => `jon890/${name}#${i + 1}`)
+  const seen: string[] = []
+  const saved = { rows: [], facts: [], tried: { [keys[0]]: { at: 2, hold: "앞 이유" }, [keys[1]]: { at: 1, hold: "앞 이유" } } }
+  const found = {
+    ready: () => keys,
+    judge: async (key: string) => {
+      seen.push(key)
+      throw new Error("읽지 못했다")
+    },
+  }
+  await within(f, live(), async () => {
+    const work = { repo: f.repo, slug: "jon890/fos-skills", budget: {}, canWrite: async () => true, deadline: Date.now() + 20_000, allowed: () => true }
+    await applyChecks({ work, data: stored(f), saved, run: null, checked: 0, lines: [], touched: new Set() } as any, found as any)
+  })
+  assert.deepEqual(seen, [keys[2], keys[3], keys[4]])
+})

@@ -68,4 +68,7 @@ node scripts/docs/render-schema-index.ts --check
 | `skills/orch/scripts/board/board-refresh.ts` | 수정 |
 | `skills/orch/scripts/board/board-conditions.ts` | 수정 |
 | `skills/orch/tests/helpers/conditions-world.ts` | 수정 (쓰기를 받는 가짜 GitHub) |
+| `skills/orch/scripts/lib/state-folders.ts` | 수정 (기록 파일 이름) |
+| `skills/orch/scripts/lib/github/condition-query.ts` | 수정 (이슈 하나 읽기) |
+| `skills/orch/scripts/core/issue-text.ts` | 수정 |
 | `docs/data-schema.md` | 수정 (목차) |

@@ -80,7 +80,7 @@ const history = `body lastEditedAt userContentEdits(first:${EDITS}){totalCount n
 const events = (size: number, fields: string, kinds: string, after = "") =>
   `timelineItems(first:${size},itemTypes:[${kinds}]${after ? ",after:" + quote(after) : ""}){${page} nodes{__typename ... on ReopenedEvent{createdAt} ... on CrossReferencedEvent{source{__typename ... on PullRequest{number state updatedAt baseRefName repository{nameWithOwner} ${fields}}}}}}`
 
-const linkEvents = (after = "") => events(EVENTS, "", "CROSS_REFERENCED_EVENT,REOPENED_EVENT", after)
+const linkEvents = (after: string | null = "") => events(EVENTS, "", "CROSS_REFERENCED_EVENT,REOPENED_EVENT", after ?? "")
 
 function next(connection: Connection<unknown> | undefined): string | null {
   if (!connection?.nodes || typeof connection.pageInfo?.hasNextPage !== "boolean") throw new Error("마지막 페이지인지 확인하지 못했다")
@@ -135,16 +135,21 @@ export async function readOpenIssues(slug: string, login: string | undefined, qu
         found.push(...more.repository.issue.timelineItems.nodes)
         cursor = next(more.repository.issue.timelineItems)
       }
-      const prs = new Map<number, { number: number; updatedAt: string }>()
-      let reopened: string | null = null
-      for (const event of found) {
-        if (event.__typename === "ReopenedEvent" && event.createdAt) reopened = event.createdAt
-        if (mergedHere(event.source, slug, base)) prs.set(event.source!.number, { number: event.source!.number, updatedAt: event.source!.updatedAt })
-      }
-      issues.set(node.number, { number: node.number, url: node.url, title: node.title, body: node.body, updatedAt: node.updatedAt, prs: [...prs.values()], reopened })
+      issues.set(node.number, { number: node.number, url: node.url, title: node.title, body: node.body, updatedAt: node.updatedAt, ...linksOf(found, slug, base) })
     }
     if (!after) return { login: who, base, issues: [...issues.values()] }
   }
+}
+
+// 이슈의 연결 기록에서 기본 브랜치에 머지된 PR 과 마지막으로 다시 연 시각을 고른다
+function linksOf(events: Events["nodes"], slug: string, base: string): Pick<OpenIssue, "prs" | "reopened"> {
+  const prs = new Map<number, { number: number; updatedAt: string }>()
+  let reopened: string | null = null
+  for (const event of events) {
+    if (event.__typename === "ReopenedEvent" && event.createdAt) reopened = event.createdAt
+    if (mergedHere(event.source, slug, base)) prs.set(event.source!.number, { number: event.source!.number, updatedAt: event.source!.updatedAt })
+  }
+  return { prs: [...prs.values()], reopened }
 }
 
 const mergedHere = (pr: Source | null | undefined, slug: string, base: string): boolean =>
@@ -233,30 +238,86 @@ const timesOf = (node: Edited): CheckTimes | null => {
   return known && checkTimes(known)
 }
 
+type TalkNode = { databaseId: number; body: string; createdAt: string; lastEditedAt: string | null; author: Actor; editor: Actor }
+const talkFields = (after?: string | null) => `comments(first:100${after ? ",after:" + quote(after) : ""}){${page} nodes{databaseId body createdAt lastEditedAt author${actor} editor${actor}}}`
+
+function talkOf(c: TalkNode, number: number): IssueComment {
+  // login 은 사람 계정일 때만 채운다. 앱의 댓글은 쓰기 권한을 확인할 수 없다
+  const person = (who: Actor) => (who?.__typename === "User" ? who.login : "")
+  const rev = c.lastEditedAt ?? c.createdAt
+  if (!rev) throw new Error(`이슈 #${number} 의 댓글을 쓴 시각을 읽지 못했다`)
+  return { id: c.databaseId, login: person(c.author), author: c.author?.login ?? "", body: c.body, rev, editor: c.lastEditedAt ? person(c.editor) : null }
+}
+
+// 이슈 하나를 고치기 직전에 새로 읽은 것. history 는 읽지 못했으면 null 이다
+export type IssueNow = { login: string; base: string; open: boolean; authored: boolean; issue: OpenIssue; comments: IssueComments; history: History | null }
+
+// 이슈 하나의 본문, 편집 기록, 댓글, 연결 기록을 끝까지 새로 읽는다
+export async function readIssueNow(slug: string, number: number, query: Query): Promise<IssueNow> {
+  type Node = IssueNode & Edited & { state: string; comments?: Connection<TalkNode>; timelineItems?: Events }
+  type Answer = { defaultBranchRef: { name: string } | null; issue: Node | null }
+  let first: { login: string; base: string; node: Node } | undefined
+  let talks: string | null | undefined
+  let links: string | null | undefined
+  const comments: IssueComment[] = []
+  const events: Events["nodes"] = []
+  while (talks !== null || links !== null) {
+    const parts = [talks === null ? "" : talkFields(talks), links === null ? "" : linkEvents(links)]
+    const { viewer, repository }: { viewer?: { login: string }; repository: Answer } = await ask<Answer>(
+      slug,
+      `defaultBranchRef{name} issue(number:${number}){state number url title updatedAt viewerDidAuthor ${history} ${parts.join(" ")}}`,
+      "conditions-now",
+      3,
+      query,
+      "viewer{login}",
+    )
+    const node = repository.issue
+    if (!viewer?.login || !repository.defaultBranchRef?.name || !node || typeof node.body !== "string") throw new Error(`이슈 #${number} 을 새로 읽지 못했다`)
+    if (first && (first.node.updatedAt !== node.updatedAt || first.node.body !== node.body)) throw new Error("읽는 동안 이슈가 바뀌었다")
+    first ??= { login: viewer.login, base: repository.defaultBranchRef.name, node }
+    if (talks !== null) {
+      talks = next(node.comments)
+      comments.push(...node.comments!.nodes.map((one) => talkOf(one, number)))
+    }
+    if (links !== null) {
+      links = next(node.timelineItems)
+      events.push(...node.timelineItems!.nodes)
+    }
+  }
+  const { login, base, node } = first!
+  return {
+    login,
+    base,
+    open: node.state === "OPEN",
+    authored: node.viewerDidAuthor === true,
+    issue: { number, url: node.url, title: node.title, body: node.body, updatedAt: node.updatedAt, ...linksOf(events, slug, base) },
+    comments: { updatedAt: node.updatedAt, comments, times: timesOf(node) },
+    history: historyOf(node),
+  }
+}
+
+// 본문을 보낸 뒤 덮은 글이 있는지 볼 때 쓴다
+export async function readIssueBody(slug: string, number: number, query: Query): Promise<{ body: string; history: History | null }> {
+  const { repository } = await ask<{ issue: Edited | null }>(slug, `issue(number:${number}){${history}}`, "conditions-body", 1, query)
+  if (typeof repository.issue?.body !== "string") throw new Error(`이슈 #${number} 의 본문을 읽지 못했다`)
+  return { body: repository.issue.body, history: historyOf(repository.issue) }
+}
+
 // 이슈마다 댓글을 끝까지 읽고, 본문의 편집 기록에서 체크가 바뀐 때를 읽는다
 export async function readComments(slug: string, numbers: number[], query: Query): Promise<Map<number, IssueComments>> {
-  type Node = Partial<Edited> & { updatedAt: string; comments: Connection<{ databaseId: number; body: string; createdAt: string; lastEditedAt: string | null; author: Actor; editor: Actor }> }
+  type Node = Partial<Edited> & { updatedAt: string; comments: Connection<TalkNode> }
   const found = new Map<number, IssueComments>()
   const cursors = new Map<number, string | null>(numbers.map((n) => [n, null]))
   while (cursors.size) {
     const batch = [...cursors].slice(0, TALKS)
-    const fields = batch.map(
-      ([n, after]) =>
-        `i${n}:issue(number:${n}){updatedAt ${after ? "" : history} comments(first:100${after ? ",after:" + quote(after) : ""}){${page} nodes{databaseId body createdAt lastEditedAt author${actor} editor${actor}}}}`,
-    )
+    const fields = batch.map(([n, after]) => `i${n}:issue(number:${n}){updatedAt ${after ? "" : history} ${talkFields(after)}}`)
     const { repository } = await ask<Record<string, Node | null>>(slug, fields.join(" "), "conditions-comments", batch.length * 2, query)
     for (const [n] of batch) {
       const issue = repository["i" + n]
       if (!issue) throw new Error(`이슈 #${n} 의 댓글을 읽지 못했다`)
       const row = found.get(n) ?? { updatedAt: issue.updatedAt, comments: [], times: timesOf(issue as Edited) }
       if (row.updatedAt !== issue.updatedAt) throw new Error("읽는 동안 이슈가 바뀌었다")
-      // login 은 사람 계정일 때만 채운다. 앱의 댓글은 쓰기 권한을 확인할 수 없다
-      const person = (who: Actor) => (who?.__typename === "User" ? who.login : "")
-      for (const c of issue.comments.nodes) {
-        const rev = c.lastEditedAt ?? c.createdAt
-        if (!rev) throw new Error(`이슈 #${n} 의 댓글을 쓴 시각을 읽지 못했다`)
-        row.comments.push({ id: c.databaseId, login: person(c.author), author: c.author?.login ?? "", body: c.body, rev, editor: c.lastEditedAt ? person(c.editor) : null })
-      }
+      row.comments.push(...issue.comments.nodes.map((one) => talkOf(one, n)))
       found.set(n, row)
       const cursor = next(issue.comments)
       if (cursor) cursors.set(n, cursor)

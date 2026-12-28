@@ -530,6 +530,18 @@ export function markConditions(body: string, wanted: Pick<Condition, "text" | "d
   return same ? { body: next, changed } : { body, changed: [] }
 }
 
+// 우리 개정 ours 뒤에 그 조건의 체크가 빠진 적이 있는가. 지금 체크가 있으면 다른 사람이 다시 넣은 것이다. 우리 개정을 찾지 못하면 모르므로 거짓이다. 최근 개정이 앞이다
+export function wasUnchecked(edits: { id: string; body: string | null }[], ours: string | undefined, text: string): boolean {
+  const newer = edits.slice(
+    0,
+    Math.max(
+      0,
+      edits.findIndex((one) => one.id === ours),
+    ),
+  )
+  return newer.some((one) => one.body !== null && !issueConditions(one.body).boxes.some((box) => box.text === text && box.checked))
+}
+
 // 본문의 한 개정. body 는 그 개정의 본문 전체다
 export type Revision = { id: string; at: string; body: string }
 // 조건마다 체크가 마지막으로 빠진 때와 들어간 때. 처음 본문에 있던 체크에는 added 가 없다
