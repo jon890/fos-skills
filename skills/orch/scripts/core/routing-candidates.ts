@@ -90,10 +90,11 @@ type StoredSize = { bucket?: string | null; bucket_basis?: "todos"; todo_count?:
 // 할 일 수를 읽었어도 등급을 주지 않는 까닭. 처음 맡긴 지시서인지 모르거나 어느 계획의 작업인지 모른다
 const UNSIZED_REASONS = ["first_dispatch_unverified", "plan_ambiguous"]
 
-// 파일 수를 확인하지 못해 등급이 없으면 할 일 수만으로 정한다. 띄울 때와 저장한 기록을 읽을 때 모두 이 함수를 쓰고, 저장한 값은 고치지 않는다
+// 파일 수를 확인하지 못해 등급이 없으면 할 일 수만으로 정한다. 띄울 때와 저장한 기록을 읽을 때 모두 이 함수를 쓰고, 저장한 값은 고치지 않는다.
+// 0 은 목록이 아닌 꼴로 적은 할 일일 수 있고 파일 수도 없어, 작음으로 보지 않는다
 export function sizedByTodos<T extends StoredSize | null | undefined>(input: T): T {
   const todos = input?.todo_count
-  if (!input || input.bucket || typeof todos !== "number" || UNSIZED_REASONS.includes(input.reason ?? "")) return input
+  if (!input || input.bucket || typeof todos !== "number" || todos < 1 || UNSIZED_REASONS.includes(input.reason ?? "")) return input
   return { ...input, bucket: todos <= 4 ? "small" : todos <= 6 ? "medium" : "large", bucket_basis: "todos" }
 }
 

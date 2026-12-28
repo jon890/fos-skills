@@ -103,6 +103,8 @@ test("할 일 수를 모르거나 계획이 둘 이상인 지시서는 등급이
   const plans = sample(["src/group/"], 2, "계획 `tasks/a/`와 `tasks/b/`")
   for (const [text, reason] of [
     [sample(["src/group/"]).replace("## 할 일", "참고"), "scope_unverified"],
+    // 소제목이나 문단으로 적은 할 일은 0개로 센다
+    [sample(["src/group/"], 0), "scope_unverified"],
     [plans, "plan_ambiguous"],
   ]) {
     const size = measure(text)

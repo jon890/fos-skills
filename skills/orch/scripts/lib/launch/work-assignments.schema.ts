@@ -24,7 +24,7 @@ export type InputSize = {
   // 연결한 계획이 바꾼다고 적은 파일 수
   planned_file_count: number | null
   // 위 수로 정한 등급. 계획이 없으면 앞의 두 수로 정한다. 파일 수를 확인하지 못했으면 할 일 수만으로 정하고,
-  // 할 일 수도 모르거나 reason 이 first_dispatch_unverified, plan_ambiguous 면 null 이다(core/routing-candidates.ts 의 sizedByTodos)
+  // 할 일 수를 모르거나 0 이거나 reason 이 first_dispatch_unverified, plan_ambiguous 면 null 이다(core/routing-candidates.ts 의 sizedByTodos)
   bucket: SizeBucket | null
   // 등급을 할 일 수만으로 정했으면 todos. 파일 수까지 센 등급에는 없다
   bucket_basis?: "todos"
