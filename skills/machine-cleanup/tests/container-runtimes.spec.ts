@@ -4,7 +4,9 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
+import { detectRuntimes } from "../scripts/container_runtimes.ts"
 import { write } from "./helpers.ts"
+import { withHost } from "./host.ts"
 import { PATHS, runtimeBox, type Row, type RuntimeFixture } from "./runtimes-helpers.ts"
 
 const DF = "TYPE TOTAL\nImages 3\n"
@@ -18,6 +20,21 @@ function survey(fixture: RuntimeFixture) {
   const rows = (JSON.parse(readFileSync(out, "utf8")) as { runtimes: Row[] }).runtimes
   return { ...t, done, rows, text: done.stdout }
 }
+
+test("자동 회수 조사는 원격 context 가 설정돼도 가짜 로컬 소켓만 조회한다", () => {
+  const t = runtimeBox({ orbstack: { kb: 1024 } })
+  const socket = t.unix(PATHS.orbstackSocket)
+  const docker = t.box.fake("docker", [{ args: ["--host", socket, "info"] }, { code: 1 }], { recordEnv: ["DOCKER_CONTEXT"] })
+  const { value } = withHost(() => detectRuntimes({ localOnly: true }), { env: t.env({ DOCKER_CONTEXT: "remote", DOCKER_HOST: "ssh://remote.invalid" }) })
+  assert.deepEqual(
+    value.map((rt) => [rt.id, rt.state, rt.endpoint]),
+    [["orbstack", "running", socket]],
+  )
+  assert.deepEqual(
+    docker.calls().map(({ argv, env }) => [argv, env.DOCKER_CONTEXT]),
+    [[["--host", socket, "info"], ""]],
+  )
+})
 
 describe("REQ1 런타임별 줄", () => {
   test("Docker Desktop 이 켜져 있으면 이름, 켜짐, context, 디스크 파일과 크기, system df 가 나온다", () => {

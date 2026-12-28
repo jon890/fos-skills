@@ -3,6 +3,7 @@
 // 종료 코드: 0 응답했다, 1 예시 응답이 없는 명령이다
 
 import { readFileSync } from "node:fs"
+import { setTimeout as sleep } from "node:timers/promises"
 import type { Fixture } from "./demo.ts"
 
 // 명령에 줄 출력. 예시 응답이 없으면 null
@@ -26,7 +27,9 @@ export function respond(tool: string, args: string[], data: Fixture, now: number
 
 if (import.meta.main) {
   const [tool, ...args] = process.argv.slice(2)
-  const answer = respond(tool, args, JSON.parse(readFileSync(process.env.DEMO_FIXTURE ?? "", "utf8")) as Fixture, Date.now())
+  const fixture = JSON.parse(readFileSync(process.env.DEMO_FIXTURE ?? "", "utf8")) as Fixture
+  if (tool === "gh" && args[0] === "api" && fixture.slowApi) await sleep(fixture.slowApi * 1000)
+  const answer = respond(tool, args, fixture, Date.now())
   if (answer === null) {
     process.stderr.write(`예시 응답이 없는 명령: ${tool} ${args.join(" ")}\n`)
     process.exitCode = 1

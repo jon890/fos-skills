@@ -2,6 +2,7 @@
 // overview 는 창 전체(docs/images/board.png), progress 는 진행 중 칸(extensions/work-board/working-indicator.png)이다.
 // full 은 문서에 쓰지 않고 화면을 고치기 전후를 비교할 때 쓴다. 긴 제목, 요청, 함께 기다리는 항목, 클라우드, 실패, 끊긴 worker, 완료를 모두 담는다(demo-full.ts).
 // look-ask, look-none, look-stuck 은 「지금 볼 것」 의 세 경우를 전후로 비교할 때 쓴다(demo-look.ts).
+// sync-idle, sync-running, sync-compare, sync-fail 은 단축키 줄과 상태 맞춤 줄의 네 경우다(demo-sync.ts).
 
 import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
@@ -15,10 +16,14 @@ import { saveText } from "../../../skills/orch/scripts/lib/fs.ts"
 import { verificationFile } from "../../../skills/orch/scripts/lib/verification/store.ts"
 import { fullClouds, fullItems, fullPrs, fullWorkers } from "./demo-full.ts"
 import { LOOK_SCENES, lookClouds, lookItems, lookPrs, lookVerifications, lookWorkers, type LookScene } from "./demo-look.ts"
+import { SYNC_SCENES, syncSummary, type SyncScene } from "./demo-sync.ts"
 
-export type Scene = "overview" | "progress" | "full" | LookScene
+export type Scene = "overview" | "progress" | "full" | LookScene | SyncScene
 export const isLook = (scene: Scene): scene is LookScene => (LOOK_SCENES as readonly Scene[]).includes(scene)
+const isSync = (scene: Scene): scene is SyncScene => (SYNC_SCENES as readonly Scene[]).includes(scene)
 export type Fixture = {
+  // gh api 가 답하기까지 기다리는 초. 회차가 도는 중인 화면을 찍는다
+  slowApi?: number
   run: string
   url: string
   prs: unknown[]
@@ -195,6 +200,7 @@ export function demoData(scene: Scene, now: Date, queuePid: number): Demo {
     approvals: overview ? { seq: 1, entries: [approval] } : null,
     refresh: overview ? {} : { "example-shop/shop-api#426": { revision: "demo", status: "failed", at: Date.parse(ago(78)), last: { kind: "pr", state: "CLOSED", stamp: ago(78) } } },
     fixture: {
+      ...(scene === "sync-running" ? { slowApi: 60 } : {}),
       run: RUN,
       url: REPO_URL,
       prs: full
@@ -265,7 +271,8 @@ export function writeDemo(root: string, scene: Scene, queuePid: number, mainComm
   if (data.approvals) json(join(state, "approvals.json"), data.approvals)
   if (scene === "full") json(join(state, "cloud-sessions.json"), fullClouds(paths.repo, now))
   if (isLook(scene)) json(join(state, "cloud-sessions.json"), lookClouds(scene, paths.repo, now))
-  if (scene === "overview") {
+  if (scene === "overview" || isSync(scene)) {
+    json(join(state, "refresh-summary.json"), syncSummary(isSync(scene) ? scene : "sync-idle", now))
     const startedAt = now.getTime() - 4 * 60_000
     const spec = { path: "delivery-date-check.md", title: "배송 예정일 화면 확인", branch: "delivery-date-check", model: "demo", effort: null }
     const launch = { id: "delivery-date-check", command: "launch" as const, spec: spec.path, args: [], cwd: paths.repo, item: "req-shop-api-12", registeredAt: startedAt, notifiedAt: null }
