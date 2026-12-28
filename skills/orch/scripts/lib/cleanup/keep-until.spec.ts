@@ -2,7 +2,8 @@
 
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { hasTag, judgeMark, lockText, markDue, MARK_NOTICE_MS, parseUntil, readLock, updateMarks } from "./keep-until.ts"
+import { parseKeepRecord, type KeepUntil } from "./keep-records.schema.ts"
+import { hasTag, judgeMark, lockText, markDue, MARK_NOTICE_MS, parseUntil, updateMarks } from "./keep-until.ts"
 
 const NOW = new Date(2026, 11, 20, 12, 0).getTime()
 const ago = (ms: number) => new Date(NOW - ms).toISOString()
@@ -14,40 +15,41 @@ describe("조건 읽기", () => {
     for (const text of ["", "PR #12", "PR #0 머지", "PR #12 머지 뒤", "2026-12-31", "2026-02-31 09:00", "사건 배포"]) assert.equal(parseUntil(text), null, text)
   })
 
-  test("lock 에 적은 조건을 다시 읽고, 사람이 준 이유는 그대로 남는다", () => {
-    for (const [reason, until] of [
-      ["측정 결과 [초안] (PR #3 머지 뒤 볼 것)", { pr: 12 }],
-      ["두 줄\n이유", { at: "2026-12-31 09:00" }],
-    ] as const) {
-      const lock = lockText(reason, until)
-      assert.deepEqual(readLock(lock), { reason, until, broken: false })
-    }
+  test("lock 의 이유 글 끝에 조건을 붙여 git 목록에서도 보이게 한다", () => {
     assert.equal(lockText("다시 볼 것", { pr: 12 }), "다시 볼 것 [orch-until: PR #12 머지]")
-  })
-
-  test("꼬리표가 없거나 끝에 있지 않거나 조건을 읽지 못하면 조건이 없는 표시다", () => {
-    for (const lock of ["", "다시 볼 것", "PR #12 머지", "[orch-until: PR #12 머지] 뒤에 붙은 글"]) assert.equal(readLock(lock).until, null, lock)
-    assert.deepEqual(readLock("a [orch-until: 언젠가]"), { reason: "a", until: null, broken: true })
+    assert.equal(lockText("다시 볼 것", null), "다시 볼 것")
     assert.ok(hasTag("a [orch-until: PR #1 머지]"))
     assert.ok(!hasTag("orch 가 볼 것"))
   })
 })
 
+describe("관리 기록 읽기", () => {
+  const record = { path: "/w", reason: "a", until: { pr: 12, host: "github.example", slug: "o/r" }, ino: "1", mtime_ns: "2" }
+
+  test("칸이 빠졌거나 꼴이 다르면 기록이 없는 것으로 본다", () => {
+    assert.deepEqual(parseKeepRecord(record), record)
+    assert.deepEqual(parseKeepRecord({ ...record, until: { at: "2026-12-31 09:00" } })?.until, { at: "2026-12-31 09:00" })
+    for (const until of [{ pr: 12 }, { pr: 0, host: "h", slug: "o/r" }, { pr: 12, host: "h", slug: "" }, { at: "언젠가" }, { ...record.until, at: "2026-12-31 09:00" }, null])
+      assert.equal(parseKeepRecord({ ...record, until }), null, JSON.stringify(until))
+    for (const key of ["path", "reason", "ino", "mtime_ns"]) assert.equal(parseKeepRecord({ ...record, [key]: undefined }), null, key)
+  })
+})
+
 describe("표시 판정", () => {
-  const pr = lockText("a", { pr: 12 })
-  const cases: [string, string, [number, string][], string, string?][] = [
-    ["머지된 PR 이면 푼다", pr, [[12, "MERGED"]], "release", "PR #12 머지"],
-    ["열린 PR 이면 기다린다", pr, [[12, "OPEN"]], "wait"],
-    ["PR 을 읽지 못했으면 풀지도 알리지도 않는다", pr, [[13, "MERGED"]], "wait"],
-    ["머지하지 않고 닫힌 PR 이면 풀지 않고 까닭을 남긴다", pr, [[12, "CLOSED"]], "stuck", "PR #12 이 머지하지 않고 닫혔다"],
-    ["정한 시각이 되면 푼다", lockText("a", { at: "2026-12-20 12:00" }), [], "release", "2026-12-20 12:00"],
-    ["정한 시각 전이면 기다린다", lockText("a", { at: "2026-12-20 12:01" }), [], "wait"],
-    ["조건이 없으면 까닭을 남긴다", "PR #12 머지", [[12, "MERGED"]], "stuck", "풀리는 조건이 없다"],
-    ["조건을 읽지 못하면 까닭을 남긴다", "a [orch-until: 언젠가]", [], "stuck", "풀리는 조건을 읽지 못했다"],
+  const pr = { pr: 12, host: "github.example", slug: "o/r" }
+  const cases: [string, KeepUntil | null, string | undefined, string, string?, string?][] = [
+    ["머지된 PR 이면 푼다", pr, "MERGED", "release", "PR #12 머지"],
+    ["열린 PR 이면 기다린다", pr, "OPEN", "wait"],
+    ["PR 을 읽지 못했으면 풀지도 알리지도 않는다", pr, undefined, "wait"],
+    ["머지하지 않고 닫힌 PR 이면 풀지 않고 까닭을 남긴다", pr, "CLOSED", "stuck", "PR #12 이 머지하지 않고 닫혔다"],
+    ["정한 시각이 되면 푼다", { at: "2026-12-20 12:00" }, undefined, "release", "2026-12-20 12:00"],
+    ["정한 시각 전이면 기다린다", { at: "2026-12-20 12:01" }, undefined, "wait"],
+    ["기록이 없으면 까닭을 남긴다", null, undefined, "stuck", "풀리는 조건이 없다", "PR #12 머지"],
+    ["이유 글에 꼬리표만 있으면 기록이 없다고 남긴다", null, undefined, "stuck", "이유에 적힌 조건의 관리 기록이 없거나 지금 표시의 것이 아니다", "a [orch-until: 2026-01-02 03:04]"],
   ]
-  for (const [name, lock, states, kind, why] of cases) {
+  for (const [name, until, pulled, kind, why, lock = "a"] of cases) {
     test(name, () => {
-      const state = judgeMark(lock, new Map(states), NOW)
+      const state = judgeMark(lock, until, pulled, NOW)
       assert.equal(state.kind, kind)
       assert.equal("why" in state ? state.why : undefined, why)
     })

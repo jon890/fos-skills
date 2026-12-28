@@ -64,7 +64,7 @@ export const KEEP: HelpDoc = {
   args: "[<워크트리> --reason 이유 [--until 조건]] [--release 워크트리] [--repo DIR] [--not-main 이유]",
   options: [
     ["--reason", "남기는 이유. 표시할 때 필요하다"],
-    ["--until", "이 조건이 차면 상주 루프가 표시를 푼다. `PR #N 머지` 나 `YYYY-MM-DD HH:MM`(이 컴퓨터 시각). 없으면 직접 풀 때까지 남고 7일 뒤 한 번 알린다"],
+    ["--until", "이 조건이 차면 상주 루프가 표시를 푼다. `PR #N 머지` 나 `YYYY-MM-DD HH:MM`(이 컴퓨터 시각). 없으면 직접 풀 때까지 남고 7일 뒤 한 번 알린다. git 으로 풀고 다시 걸면 조건이 사라진다"],
     ["--release", "그 워크트리의 표시를 푼다"],
     ["--repo", "주 checkout(기본 작업 폴더). 목록을 볼 때 쓴다"],
     NOT_MAIN,

@@ -47,6 +47,23 @@ function partialNumbers(stdout: string, numbers: readonly number[]): ReturnType<
   }
 }
 
+function inBatches(target: RepoRef, numbers: readonly number[], ask: (target: RepoRef, chunk: readonly number[]) => Got<Map<number, PrNode>>): Map<number, PrNode> {
+  const found = new Map<number, PrNode>()
+  const todo = numbers.filter((n) => n <= MAX_NUMBER)
+  for (let at = 0; at < todo.length; at += BATCH) {
+    const chunk = todo.slice(at, at + BATCH)
+    const done = ask(target, chunk)
+    for (const [n, node] of done.ok ? done.value : partialNumbers(done.failure.stdout, chunk)) found.set(n, node)
+  }
+  return found
+}
+
+// 정한 저장소의 PR 번호마다 state. GH_REPO 나 origin 이 가리키는 저장소는 보지 않는다. 묶음 조회만 하고 읽지 못한 번호는 담지 않는다
+export function statesIn(ref: RepoRef, numbers: readonly number[], cwd: string): Map<number, string> {
+  const nodes = inBatches(ref, [...new Set(numbers)], (target, chunk) => github().pulls.byNumbers(target, chunk, false, { cwd, lookup: "numbers-batch" }))
+  return new Map([...nodes].flatMap(([n, { state }]) => (PR_STATES.has(state as string) ? [[n, state as string] as const] : [])))
+}
+
 export class PrLookup {
   private readonly heads = new Map<string, Listed>()
   private open: { baseRefName: string; headRefName?: string; headRefOid?: string }[] | null | undefined
@@ -144,8 +161,10 @@ export class PrLookup {
     return new Map([...this.details(numbers)].map(([number, detail]) => [number, detail.state]))
   }
 
-  // 이 실행이 이름으로 이미 읽은 PR 의 번호와 state. 새로 조회하지 않는다
-  knownStates(): Map<number, string> {
+  // 이 실행이 이름으로 이미 읽은 PR 의 번호와 state. 새로 조회하지 않는다. ref 의 저장소에서 읽었다고 확인되지 않으면 비어 있다
+  knownStates(ref: RepoRef): Map<number, string> {
+    const read = this.target && `${this.target.host}/${this.target.owner}/${this.target.name}`
+    if (read?.toLowerCase() !== `${ref.host}/${ref.slug}`.toLowerCase()) return new Map()
     return new Map([...this.heads.values()].flatMap(({ prs }) => prs.map((pr) => [pr.number, pr.state] as const)))
   }
 
@@ -199,15 +218,8 @@ export class PrLookup {
   }
 
   private inBatches(numbers: readonly number[], ask: (target: RepoRef, chunk: readonly number[]) => Got<Map<number, PrNode>>): Map<number, PrNode> {
-    const found = new Map<number, PrNode>()
-    const todo = numbers.filter((n) => n <= MAX_NUMBER)
-    const target = todo.length ? this.repoTarget() : null
-    for (let at = 0; target && at < todo.length; at += BATCH) {
-      const chunk = todo.slice(at, at + BATCH)
-      const done = ask({ host: target.host, slug: `${target.owner}/${target.name}` }, chunk)
-      for (const [n, node] of done.ok ? done.value : partialNumbers(done.failure.stdout, chunk)) found.set(n, node)
-    }
-    return found
+    const target = numbers.some((n) => n <= MAX_NUMBER) ? this.repoTarget() : null
+    return target ? inBatches({ host: target.host, slug: `${target.owner}/${target.name}` }, numbers, ask) : new Map()
   }
 
   // 열린 PR 의 base 와 head 를 한 번 읽는다. 읽지 못했거나 목록이 잘렸으면 null 이다

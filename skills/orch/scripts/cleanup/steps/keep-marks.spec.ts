@@ -1,8 +1,9 @@
-// 조건이 찬 남김 표시를 정리(--orphans)가 푸는지, 풀리지 않는 표시를 한 번만 알리는지 본다. 조건의 판정은 lib/cleanup/keep-until.spec.ts 가 본다.
+// 조건이 찬 남김 표시를 정리(--orphans)가 푸는지, 관리 기록이 지금 잠금의 것일 때만 푸는지, 풀리지 않는 표시를 한 번만 알리는지 본다.
+// 조건의 판정은 lib/cleanup/keep-until.spec.ts 가 본다.
 // 실제 Orca, GitHub 와 워크트리는 건드리지 않는다.
 
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs"
+import { existsSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { beforeEach, describe } from "node:test"
 import { fileURLToPath } from "node:url"
@@ -10,11 +11,13 @@ import { test } from "../../../tests/helpers/repo-path-test.ts"
 import { callIn, exists, finishedVerify, fx, gone, has, inWorld, lacks, runSweep, save, squashMerge, sweepCalls, worktree } from "../../../tests/fixtures/cleanup-sweep.ts"
 import { orphanGit, type OrphanGit } from "../../../tests/fixtures/orphan-git.ts"
 import { ageOrphans, ageTemps, answerNotPushed, plainTemp, recordTemp } from "../../../tests/fixtures/temp-worktrees.ts"
-import { MARK_NOTICE_MS } from "../../lib/cleanup/keep-until.ts"
+import { KEEP_FILE, recordKeep } from "../../lib/cleanup/keep-records.ts"
+import { lockText, MARK_NOTICE_MS } from "../../lib/cleanup/keep-until.ts"
 import { sendTempNotice } from "../../lib/cleanup/orphan-notice.ts"
 import { GRACE_MS, loadOrphans, saveEntries } from "../../lib/cleanup/orphan-record.ts"
 import { dedicatedFolder } from "../../lib/cleanup/orphan-repos.ts"
 import { noticeNext } from "../../lib/help/notices.ts"
+import { releaseMarks } from "./keep-marks.ts"
 import { sweepLine } from "./output.ts"
 import { stateFile } from "../../lib/state-layout.ts"
 
@@ -41,6 +44,18 @@ async function keep(path: string, ...args: string[]): Promise<void> {
   save()
   const done = await callIn(KEEP, ["--repo", fx.repo, path, "--reason", "다시 볼 것", ...args])
   assert.equal(done.status, 0, done.stderr)
+}
+
+const lock = (path: string, reason: string) => assert.equal(fx.git.run(["-C", fx.repo, "worktree", "lock", "--reason", reason, path]).code, 0)
+const unlock = (path: string) => assert.equal(fx.git.run(["-C", fx.repo, "worktree", "unlock", path]).code, 0)
+// 등록 자리(.git/worktrees/<이름>)의 파일
+const placeFile = (path: string, name: string) => join(readFileSync(join(path, ".git"), "utf8").trim().replace("gitdir: ", ""), name)
+
+// 앞서 표시했고 이제 시각이 지난 것. 지난 시각으로는 명령이 표시하지 않아 명령이 남기는 잠금과 기록을 직접 둔다
+function keepPast(path: string): void {
+  const until = { at: "2026-01-02 03:04" }
+  lock(path, lockText("a", until))
+  inWorld(() => recordKeep(fx.repo, path, "a", until))
 }
 
 // 기준에 이미 들어간 워크트리. 표시가 없으면 스스로 지울 대상이다
@@ -135,7 +150,7 @@ describe("조건이 찬 남김 표시", () => {
 
   test("끝난 검증 워크트리도 표시가 풀리면 하루를 기다린다", async () => {
     const path = finishedVerify(join(fx.wts, "check"))
-    world.locks.set(path, "a [orch-until: 2026-01-02 03:04]")
+    keepPast(path)
     has(await judge(), `남김 표시 풂 ${path}`)
     exists(path, await judge())
     ageReleased()
@@ -151,7 +166,7 @@ describe("조건이 찬 남김 표시", () => {
     answerNotPushed()
     const path = recordTemp(plainTemp(join(fx.wts, "temp-a")))
     fx.prViews["7"] = { state: "MERGED" }
-    world.locks.set(path, "a [orch-until: 2026-01-02 03:04]")
+    keepPast(path)
     has(await judge(), `남김 표시 풂 ${path}`)
     for (let i = 0; i < 3; i++) await judge()
     exists(path, "유예 안")
@@ -164,50 +179,75 @@ describe("조건이 찬 남김 표시", () => {
   test("다시 표시하면 푼 기록을 지운다", async () => {
     const path = await mergedWorker("again")
     assert.ok(saved().released![path])
-    world.locks.set(path, "이번에는 직접 푼다")
+    lock(path, "이번에는 직접 푼다")
     await judge()
     assert.equal(saved().released, undefined)
   })
 
   test("정한 시각이 지나면 GitHub 를 부르지 않고 푼다", async () => {
     const path = spent("dated")
-    world.locks.set(path, "다시 볼 것 [orch-until: 2026-01-02 03:04]")
+    keepPast(path)
     has(await judge(), `남김 표시 풂 ${path}: 2026-01-02 03:04`)
     assert.ok(!world.locks.has(path))
   })
 
   test("푼 것을 다음 하루 알림에 한 번 적는다", async () => {
     const path = spent("told")
-    world.locks.set(path, "다시 볼 것 [orch-until: 2026-01-02 03:04]")
+    keepPast(path)
     await judge()
     const [text, ...more] = await notices()
     assert.equal(more.length, 0)
-    has(text, `- ${path}: 2026-01-02 03:04 (표시한 이유: 다시 볼 것)`)
+    has(text, `- ${path}: 2026-01-02 03:04 (표시한 이유: a)`)
     assert.deepEqual(await notices(Date.now() + GRACE_MS + 1000), [])
   })
 
   test("미리 보기는 풀지도 적지도 않는다", async () => {
     const path = spent("dry")
-    world.locks.set(path, "a [orch-until: 2026-01-02 03:04]")
+    keepPast(path)
     has(await runSweep(["--orphans"]), `남김 표시를 풀 것 ${path}: 2026-01-02 03:04`)
     assert.ok(world.locks.has(path))
     assert.deepEqual(saved(), { entries: {} })
   })
 
-  test("확인하는 사이 사람이 다시 표시했으면 풀지 않는다", async () => {
-    const path = spent("raced")
-    await keep(path, "--until", "PR #12 머지")
-    fx.prViews["12"] = { state: "MERGED" }
-    // 표시한 때를 읽느라 등록 자리를 찾는 git 은 판정할 목록을 읽은 뒤, 풀기 직전에 다시 읽기 앞에 부른다
+  // 정리가 released 를 저장한 뒤 처음 부르는 git 앞에 act 를 끼워 넣는다
+  function onReleaseSaved(path: string, act: () => void): void {
     const run = fx.git.run
-    let judged = false
+    let done = false
     fx.git.run = (args, call) => {
-      if (args.includes("refs/heads")) judged = true
-      if (judged && args.includes("--git-common-dir")) world.locks.set(path, "사람이 새로 적은 이유")
+      if (!done && saved().released?.[path]) {
+        done = true
+        act()
+      }
       return run.call(fx.git, args, call)
     }
-    has(await judge(), `남김 표시를 풀지 않는다 ${path}: 확인하는 사이 표시가 바뀌었다`)
-    assert.equal(world.locks.get(path), "사람이 새로 적은 이유")
+  }
+
+  for (const [name, reason] of [
+    ["다른 이유로", "사람이 새로 적은 이유"],
+    ["같은 이유로", "다시 볼 것 [orch-until: PR #12 머지]"],
+  ])
+    test(`유예를 저장하는 사이 사람이 ${name} 다시 표시했으면 풀지 않는다`, async () => {
+      const path = spent("raced")
+      await keep(path, "--until", "PR #12 머지")
+      fx.prViews["12"] = { state: "MERGED" }
+      onReleaseSaved(path, () => {
+        unlock(path)
+        lock(path, reason)
+      })
+      has(await judge(), `남김 표시를 풀지 않는다 ${path}: 확인하는 사이 표시가 바뀌었다`)
+      assert.equal(world.locks.get(path), reason)
+      lacks(await judge(), "남김 표시 풂")
+      assert.equal(saved().released, undefined)
+      assert.ok(saved().marks![path].stuck, "새로 건 표시는 조건 없는 표시다")
+    })
+
+  test("PR 을 묻는 데 걸린 시간만큼 유예가 짧아지지 않는다", async () => {
+    const path = spent("slow")
+    keepPast(path)
+    const start = Date.now()
+    // now 는 조회를 시작한 때다. 조회에 2분이 걸렸다
+    inWorld(() => releaseMarks(fx.repo, {}, true, () => {}, start - 120_000))
+    assert.ok(Date.parse(saved().released![path]) >= start, saved().released![path])
   })
 
   test("지울 예정인 것을 판정한 뒤 표시했다가 바로 조건이 차도, 앞의 유예로 지우지 않는다", async () => {
@@ -221,7 +261,7 @@ describe("조건이 찬 남김 표시", () => {
     fx.git.run = (args, call) => {
       if (!marked && args.includes("refs/heads") && args.includes("for-each-ref")) {
         marked = true
-        world.locks.set(path, "a [orch-until: 2026-01-02 03:04]")
+        keepPast(path)
       }
       return run.call(fx.git, args, call)
     }
@@ -243,7 +283,7 @@ describe("조건이 찬 남김 표시", () => {
     assert.ok(world.locks.has(path), "닫힌 PR")
     ageMarks()
     const [text] = await notices()
-    has(text, `- ${path}: 다시 볼 것`)
+    has(text, `- ${path}: 다시 볼 것 [orch-until: PR #12 머지]`)
     has(text, "PR #12 이 머지하지 않고 닫혔다")
   })
 
@@ -262,6 +302,50 @@ describe("조건이 찬 남김 표시", () => {
     )
   })
 
+  // 관리 기록이 지금 잠금의 것이 아니면 조건 없는 표시다
+  const strangers: [string, (path: string) => void][] = [
+    ["이유 글에 꼬리표만 있다", (path) => lock(path, "review copy [orch-until: PR #12 머지]")],
+    [
+      "풀고 같은 이유로 다시 걸었다",
+      (path) => {
+        const reason = world.locks.get(path)!
+        unlock(path)
+        lock(path, reason)
+      },
+    ],
+    ["기록이 깨졌다", (path) => writeFileSync(placeFile(path, KEEP_FILE), "{")],
+    ["기록이 다른 워크트리의 것이다", (path) => writeFileSync(placeFile(path, KEEP_FILE), readFileSync(placeFile(path, KEEP_FILE), "utf8").replace(path, `${path}-b`))],
+  ]
+  for (const [name, change] of strangers)
+    test(`조건이 차도 풀지 않고 오래되면 알린다: ${name}`, async () => {
+      const path = spent("stranger")
+      if (name !== strangers[0][0]) await keep(path, "--until", "PR #12 머지")
+      change(path)
+      fx.prViews["12"] = { state: "MERGED" }
+      lacks(await judge(), "남김 표시 풂")
+      assert.ok(world.locks.has(path))
+      ageMarks()
+      has((await notices())[0], "이유에 적힌 조건의 관리 기록이 없거나 지금 표시의 것이 아니다")
+    })
+
+  test("PR 의 상태는 표시할 때 확인한 저장소에서만 읽는다", async () => {
+    const path = spent("elsewhere")
+    // 표시할 때는 first/repo 가 답했고, 이번 정리는 owner/repo 의 #1 이 머지된 것을 이미 읽는다
+    fx.prViews["1"] = { state: "OPEN", url: "https://github.example/first/repo/pull/1" }
+    await keep(path, "--until", "PR #1 머지")
+    fx.prs.elsewhere = ["MERGED", ""]
+    spent("known")
+    fx.prs.known = ["MERGED", ""]
+    rmSync(fx.logFile, { force: true })
+    lacks(await judge(), "남김 표시 풂")
+    assert.ok(world.locks.has(path))
+    const asked = sweepCalls("pulls.byNumbers")
+    assert.equal(asked.length, 1, asked.join("\n"))
+    has(asked[0], "first/repo")
+    fx.prViews["1"].state = "MERGED"
+    has(await judge(), `남김 표시 풂 ${path}: PR #1 머지`)
+  })
+
   test("이미 읽은 PR 은 다시 묻지 않고, 나머지 번호는 한 번에 묻는다", async () => {
     const paths = ["one", "two", "three"].map(spent)
     for (const [i, path] of paths.entries()) {
@@ -271,8 +355,9 @@ describe("조건이 찬 남김 표시", () => {
     }
     // 가짜 GitHub 가 브랜치 이름으로 주는 PR 의 번호는 1 이다
     const known = spent("known")
+    fx.prViews["1"] = { state: "OPEN" }
+    await keep(known, "--until", "PR #1 머지")
     fx.prs.known = ["MERGED", ""]
-    world.locks.set(known, "a [orch-until: PR #1 머지]")
     rmSync(fx.logFile, { force: true })
     await judge()
     assert.equal(world.locks.size, 0)
@@ -299,23 +384,17 @@ describe("오래 남은 남김 표시", () => {
     assert.match(noticeNext("TEMP-WORKTREE-KEPT 0 x") ?? "", /7일 넘은 남김 표시/)
   })
 
-  // 실제 git 은 등록 자리(.git/worktrees/<이름>)에 표시한 때의 파일을 둔다. 메모리 가짜는 만들지 않는다
-  function lockFile(path: string, name: string, at: number): void {
-    const place = join(fx.repo, ".git", "worktrees", name)
-    mkdirSync(place, { recursive: true })
-    writeFileSync(join(place, "gitdir"), `${join(path, ".git")}\n`)
-    writeFileSync(join(place, "locked"), "a\n")
-    utimesSync(join(place, "locked"), new Date(at), new Date(at))
-  }
+  // utimes 는 밀리초를 반올림할 수 있어 초 단위 시각만 준다
+  const lockedSince = (path: string, at: number) => utimesSync(placeFile(path, "locked"), new Date(at), new Date(at))
 
   test("이 기능 전에 한 표시도 git 이 적은 때부터 7일을 세고, 같은 이유로 다시 표시하면 새로 센다", async () => {
     const path = spent("old")
-    world.locks.set(path, "a")
-    lockFile(path, "old", Date.now() - MARK_NOTICE_MS - 60_000)
+    lock(path, "a")
+    lockedSince(path, Date.now() - MARK_NOTICE_MS - 60_000)
     await judge()
     assert.equal((await notices()).length, 1, "처음 본 차례에 바로 알린다")
-    const again = Date.now() - 60_000
-    lockFile(path, "old", again)
+    const again = Math.floor(Date.now() / 1000 - 60) * 1000
+    lockedSince(path, again)
     await judge()
     assert.deepEqual(saved().marks![path], { lock: "a", since: new Date(again).toISOString(), stuck: "풀리는 조건이 없다" })
   })

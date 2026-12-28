@@ -1,37 +1,37 @@
-// 남김 표시(git worktree lock)를 읽어 조건이 찬 것을 푼다. 조건과 판정은 lib/cleanup/keep-until.ts 가 갖는다.
+// 남김 표시(git worktree lock)를 읽어 조건이 찬 것을 푼다. 판정은 lib/cleanup/keep-until.ts, 조건을 적은 관리 기록은 lib/cleanup/keep-records.ts 가 갖는다.
+// 기록이 지금 잠금 파일의 것일 때만 조건을 본다. PR 의 상태는 기록에 적힌 저장소의 것만 쓴다.
 // 표시마다 표시한 때와 저절로 풀리지 않는 까닭을 orphans.json 의 marks 에 적는다. 오래 남은 표시를 알리는 것은 lib/cleanup/orphan-notice.ts 다.
-// PR 의 상태는 이번 정리가 이미 읽은 것을 먼저 쓰고, 나머지만 묶어 한 번 묻는다. 읽지 못한 번호는 다음 차례가 다시 묻는다.
+// 이번 정리가 같은 저장소에서 이미 읽은 PR 을 먼저 쓰고, 나머지만 저장소마다 묶어 한 번 묻는다. 읽지 못한 번호는 다음 차례가 다시 묻는다.
 
-import { statSync } from "node:fs"
-import { join } from "node:path"
-import { judgeMark, readLock, updateMarks } from "../../lib/cleanup/keep-until.ts"
+import type { KeepRecord } from "../../lib/cleanup/keep-records.schema.ts"
+import { readKeep, sameKeep } from "../../lib/cleanup/keep-records.ts"
+import { judgeMark, updateMarks } from "../../lib/cleanup/keep-until.ts"
 import { appendHistory, GRACE_MS, loadOrphans, saveEntries } from "../../lib/cleanup/orphan-record.ts"
 import type { Entries } from "../../lib/cleanup/orphans.schema.ts"
-import { gitPlace } from "../../lib/cleanup/worktree-refs.ts"
+import { realPath } from "../../lib/fs.ts"
 import { oneLine } from "../../lib/output.ts"
+import { statesIn } from "../../lib/pr/pr-lookup.ts"
 import { lookupOf } from "./prs.ts"
 import { git, lockedWorktrees, worktrees, type Log } from "./shared.ts"
-import { realPath } from "../../lib/fs.ts"
 
-// 표시한 때(ms). git 은 표시할 때 등록 자리에 locked 파일을 쓰고 풀 때 지운다. 읽지 못하면 null 이다
-function lockedAt(repo: string, path: string): number | null {
-  try {
-    const place = gitPlace(repo, path, true)
-    return place === null ? null : Math.floor(statSync(join(place, "locked")).mtimeMs)
-  } catch {
-    return null
+const refKey = (ref: { host: string; slug: string }): string => `${ref.host}/${ref.slug}`
+const prKey = (pr: { host: string; slug: string; pr: number }): string => `${refKey(pr)}#${pr.pr}`
+
+// prKey 마다 state. 읽지 못한 것은 담지 않는다
+function prStates(repo: string, records: readonly (KeepRecord | null)[]): Map<string, string> {
+  const prs = records.flatMap((record) => (record && "pr" in record.until ? [record.until] : []))
+  const states = new Map<string, string>()
+  for (const ref of new Map(prs.map((pr) => [refKey(pr), pr])).values()) {
+    const numbers = prs.filter((pr) => refKey(pr) === refKey(ref)).map(({ pr }) => pr)
+    const known = lookupOf(repo).knownStates(ref)
+    const asked = statesIn(
+      ref,
+      numbers.filter((pr) => !known.has(pr)),
+      repo,
+    )
+    for (const [pr, state] of [...known, ...asked]) states.set(prKey({ ...ref, pr }), state)
   }
-}
-
-function prStates(repo: string, locks: ReadonlyMap<string, string>): Map<number, string> {
-  const numbers = [...locks.values()].flatMap((lock) => {
-    const { until } = readLock(lock)
-    return until && "pr" in until ? [until.pr] : []
-  })
-  if (!numbers.length) return new Map()
-  const known = lookupOf(repo).knownStates()
-  const rest = numbers.filter((number) => !known.has(number))
-  return rest.length ? new Map([...known, ...lookupOf(repo).batchStates(rest)]) : known
+  return states
 }
 
 const orUndefined = <T extends object>(value: T): T | undefined => (Object.keys(value).length ? value : undefined)
@@ -40,31 +40,40 @@ const orUndefined = <T extends object>(value: T): T | undefined => (Object.keys(
 export function releaseMarks(repo: string, entries: Entries, apply: boolean, log: Log, now = Date.now()): void {
   const locks = lockedWorktrees(repo)
   if (!locks) return log("남김 표시 확인 건너뜀: git worktree 목록을 읽지 못했다")
-  const states = prStates(repo, locks)
-  const found = [...locks].map(([path, lock]) => ({ path, lock, lockedAt: lockedAt(repo, path), state: judgeMark(lock, states, now) }))
+  const read = [...locks].map(([path, lock]) => ({ path, lock, ...readKeep(repo, path) }))
+  const states = prStates(
+    repo,
+    read.map(({ record }) => record),
+  )
+  const found = read.map((mark) => {
+    const until = mark.record?.until ?? null
+    return { ...mark, state: judgeMark(mark.lock, until, until && "pr" in until ? states.get(prKey(until)) : undefined, now) }
+  })
   const saved = loadOrphans(repo)
   let marks = updateMarks(saved.marks ?? {}, found, now)
   const branches = new Map(worktrees(repo).map(([path, branch]) => [realPath(path), branch]))
   let released = Object.fromEntries(Object.entries(saved.released ?? {}).filter(([path, at]) => branches.has(path) && !locks.has(path) && now - Date.parse(at) < GRACE_MS))
   if (apply) saveEntries(repo, entries, { marks: orUndefined(marks), released: orUndefined(released) })
-  for (const { path, lock, state } of found) {
-    if (state.kind !== "release") continue
+  for (const { path, record, state } of found) {
+    if (state.kind !== "release" || !record) continue
     if (!apply) {
       log(`남김 표시를 풀 것 ${path}: ${state.why}`)
       continue
     }
-    // PR 을 묻는 사이 사람이 풀었거나 다른 이유로 다시 표시했으면 그 표시는 이 조건의 것이 아니다
-    if (lockedWorktrees(repo)?.get(path) !== lock) {
-      log(`남김 표시를 풀지 않는다 ${path}: 확인하는 사이 표시가 바뀌었다`)
-      continue
-    }
     const branch = branches.get(path) ?? ""
-    const at = new Date(now).toISOString()
+    // 앞의 조회에 걸린 시간만큼 유예가 짧아지지 않게 시각을 새로 읽는다
+    const at = new Date().toISOString()
     delete entries[path]
     if (branch) delete entries[`branch:${branch}`]
     // 풀기 앞에 적는다. 풀고 나서 끊기면 유예 없이 지우는 정리가 이 워크트리를 바로 지울 수 있다
     released = { ...released, [path]: at }
     saveEntries(repo, entries, { released })
+    // 판정한 뒤에 사람이 풀었거나 다시 표시했으면 이 조건의 것이 아니다. 이유가 같아도 잠금 파일이 다르다.
+    // released 는 그대로 둔다. 다시 표시한 것이면 다음 차례가 지우고, 푼 것이면 하루 더 남을 뿐이다
+    if (!sameKeep(repo, record)) {
+      log(`남김 표시를 풀지 않는다 ${path}: 확인하는 사이 표시가 바뀌었다`)
+      continue
+    }
     const done = git(repo, "worktree", "unlock", path)
     if (done.code !== 0) {
       log(`남김 표시 풀기 실패 ${path}: ${oneLine(done.err)}`)
@@ -73,7 +82,7 @@ export function releaseMarks(repo: string, entries: Entries, apply: boolean, log
     log(`남김 표시 풂 ${path}: ${state.why}`)
     const { [path]: _, ...rest } = marks
     marks = rest
-    saveEntries(repo, entries, { marks: orUndefined(marks), unmarked: [...(loadOrphans(repo).unmarked ?? []), { path, reason: readLock(lock).reason, until: state.why, at }] })
+    saveEntries(repo, entries, { marks: orUndefined(marks), unmarked: [...(loadOrphans(repo).unmarked ?? []), { path, reason: record.reason, until: state.why, at }] })
     const tip = branch ? git(repo, "rev-parse", "--verify", "-q", `refs/heads/${branch}`) : git(path, "rev-parse", "--verify", "-q", "HEAD")
     appendHistory(repo, [{ at, event: "unmarked", key: path, branch, tip: tip.out, reason: `남김 표시의 조건이 찼다: ${state.why}` }])
   }

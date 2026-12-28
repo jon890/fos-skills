@@ -17,7 +17,7 @@ import { oneLine } from "../output.ts"
 import { shQuote } from "../py.ts"
 import { stateFile } from "../state-layout.ts"
 import { brokenOwnerRecords } from "./owner-records.ts"
-import { markDue, readLock } from "./keep-until.ts"
+import { markDue } from "./keep-until.ts"
 import type { KeptCause, KeptWhy } from "./orphan-judge.ts"
 import { GRACE_MS, loadOrphans, saveEntries, withOrphanLock } from "./orphan-record.ts"
 import { aliveRuns, memo, ReceiverUnknown, recordedMain, registeredMain, sendRemovedNotice } from "./orphan-removed.ts"
@@ -137,7 +137,7 @@ function marksNotice(repo: string, { marks = {}, unmarked = [] }: Orphans, now: 
     ...unmarked.map(({ path, reason, until }) => `- ${path}: ${until} (표시한 이유: ${oneLine(reason)})`),
     ...(due.length ? [`저절로 풀리지 않는 남김 표시 ${due.length}개가 7일 넘게 남아 있다. 이 표시들은 다시 알리지 않는다.`] : []),
     ...due.flatMap(([path, mark]) => [
-      `- ${path}: ${oneLine(readLock(mark.lock).reason) || "(이유 없음)"}`,
+      `- ${path}: ${oneLine(mark.lock) || "(이유 없음)"}`,
       `  까닭: ${mark.stuck}. 표시한 때 ${mark.since}`,
       `  풀기: ${orchWord()} cleanup keep --release ${shQuote(path)} --repo ${shQuote(repo)}`,
     ]),
