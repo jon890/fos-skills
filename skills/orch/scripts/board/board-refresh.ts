@@ -427,6 +427,8 @@ export async function refresh(repo: string, file: string, auto: boolean, preview
     if (auto && !due(state, Date.now())) return { skipped: "한 시간 이내" }
     if (!preview && (state.finished ?? 0) >= requested) return { skipped: "겹친 회차", state }
     if (Date.now() >= deadline) return { skipped: "실행 시한" }
+    // 차례를 놓친 자동 회차는 시작 시각을 남기지 않아 가까운 틱에서 다시 돈다
+    const again = auto && state.auto === undefined
     const at = origin(repo)
     const now = new Date()
     const requests = store.requests()
@@ -534,7 +536,8 @@ export async function refresh(repo: string, file: string, auto: boolean, preview
       save()
     }
     // GitHub 대조를 마친 뒤에 읽는다. 느린 연결기가 GitHub 대조를 늦추지 않는다
-    const taskCandidates = await readExternal()
+    // 다시 도는 회차에서 방금 읽은 업무는 다시 부르지 않는다. 앞 후보는 아래 kept 에 남는다
+    const taskCandidates = again && readRecently(state.tasks) ? [] : await readExternal()
     if (outdated()) {
       const reason = "조회 중 보드 변경 또는 실행 시한"
       postpone(found.todo)

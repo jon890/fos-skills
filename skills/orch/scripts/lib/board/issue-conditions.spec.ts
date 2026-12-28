@@ -11,7 +11,7 @@ import { conditionBlock } from "../../core/issue-text.ts"
 import { HOUR, shareLeft } from "../github/refresh-budget.ts"
 import { machineGhDir } from "../github/gh-rate-limit.ts"
 import { withOutside } from "../github/outside.ts"
-import { withRun, type RunResult } from "../proc.ts"
+import { withRun, withRunAsync, type RunResult } from "../proc.ts"
 import type { Conditions } from "./issue-conditions.ts"
 import { closeByConditions, issueLinks, tellsConditions } from "./issues.ts"
 import { refreshStore } from "./refresh-state.ts"
@@ -478,6 +478,41 @@ test("연결이 없는 저장소의 자동 회차가 다른 저장소에 차례�
   } finally {
     mock.timers.reset()
   }
+})
+
+test("차례를 기다리며 다시 도는 회차는 방금 읽은 외부 업무를 다시 부르지 않고 그 후보를 남긴다", async () => {
+  const url = "https://example.dooray.com/project/tasks/2"
+  const f = fixture({ config: { ...ON, board: { task: { adapter: "dooray", web_url: "https://example.dooray.com", project: "proj" } } }, item: { status: "done", issue: "", task: url } })
+  const w = world()
+  let calls = 0
+  mock.timers.enable({ apis: ["Date"], now: NOW })
+  try {
+    await within(f, w, () =>
+      withRunAsync(
+        async () => {
+          calls++
+          return { code: 0, timedOut: false, stdout: JSON.stringify({ id: "2", workflowClass: "working", updatedAt: "v1" }), stderr: "" }
+        },
+        async () => {
+          const ledger = join(machineGhDir(), "refresh-github.com.json")
+          mkdirSync(dirname(ledger), { recursive: true })
+          for (let i = 0; i < 3; i++) {
+            writeFileSync(ledger, JSON.stringify({ entries: [], queue: [{ id: "other", at: Date.now() }], pause: 0, last: 0, blocked: [] }))
+            const found = await refresh(f.repo, f.board, true, false, Date.now() + 30000)
+            assert.equal(found.busy, true)
+            assert.deepEqual(
+              found.state?.candidates.map((c) => c.key),
+              ["task:dooray:2"],
+            )
+            mock.timers.tick(15_000)
+          }
+        },
+      ),
+    )
+  } finally {
+    mock.timers.reset()
+  }
+  assert.equal(calls, 1)
 })
 
 test("gh 계정이 바뀌면 앞 계정의 이슈가 아니라 지금 계정의 이슈를 읽는다", async () => {
