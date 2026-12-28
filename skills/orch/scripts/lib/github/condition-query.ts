@@ -299,9 +299,12 @@ export async function readIssueNow(slug: string, number: number, query: Query): 
   }
 }
 
+// readIssueBody 가 보내는 조회
+export const BODY_READ = { shape: "conditions-body", connections: 1 }
+
 // 본문을 보낸 뒤 덮은 글이 있는지 볼 때 쓴다
 export async function readIssueBody(slug: string, number: number, query: Query): Promise<IssueBody> {
-  const { repository } = await ask<{ issue: Edited | null }>(slug, `issue(number:${number}){${history}}`, "conditions-body", 1, query)
+  const { repository } = await ask<{ issue: Edited | null }>(slug, `issue(number:${number}){${history}}`, BODY_READ.shape, BODY_READ.connections, query)
   if (typeof repository.issue?.body !== "string") throw new Error(`이슈 #${number} 의 본문을 읽지 못했다`)
   return { body: repository.issue.body, history: historyOf(repository.issue) }
 }

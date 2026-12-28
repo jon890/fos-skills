@@ -305,6 +305,49 @@ test("REST 쓰기는 조회와 다른 한도로 한 번씩 예약하고 예산�
   )
 })
 
+test("보낸 뒤 이어서 할 호출의 시간이나 몫이 없으면 쓰기를 보내지 않고, 보내도 되는지는 그다음에 묻는다", async (t) => {
+  await shared(
+    t,
+    async (round) => {
+      const budget = round("a")
+      await budget.query("q", "batch", 1)
+      // 한도를 확인한 호출도 여기에 센다
+      const before = budget.stats.rest
+      const after = { ms: 1000, shape: "batch", points: 2, rest: 1 }
+      let asked = 0
+      const ready = () => void asked++
+      // 한도 300 의 1% 는 3 이다. 조회 1점을 이미 썼다
+      for (const more of [{ ms: 10 * HOUR }, { points: 3 }, { rest: 3 }, { share: "conditions" as const }])
+        await assert.rejects(budget.rest(["repos/x"], { after: { ...after, ...more }, ready }), /확인할 시간이나 조회 몫/)
+      assert.equal(asked, 0)
+      const stop = () => {
+        throw new Error("꺼졌다")
+      }
+      await assert.rejects(budget.rest(["repos/x"], { after, ready: stop }), /꺼졌다/)
+      assert.equal(budget.stats.rest, before)
+      await budget.rest(["repos/x"], { after, ready })
+      assert.deepEqual([asked, budget.stats.rest], [1, before + 1])
+    },
+    300,
+  )
+})
+
+test("이미 보낸 쓰기를 확인하는 조회는 따로 둔 몫이 찼어도 보내지만 시간당 1% 는 지킨다", async (t) => {
+  await shared(
+    t,
+    async (round) => {
+      const budget = round("a")
+      // 한도 400 의 몫은 2 이고 1% 는 4 다
+      await budget.query("q", "batch", 1, "conditions")
+      await assert.rejects(budget.query("q", "batch", 1, "conditions"), /시간당 몫/)
+      await budget.query("q", "batch", 1, "conditions", true)
+      await budget.query("q", "batch", 1, "conditions", true)
+      await assert.rejects(budget.query("q", "batch", 1, "conditions", true), /시간당 예산/)
+    },
+    400,
+  )
+})
+
 test("REST 응답 본문의 글이나 권한 거절로는 멈추지 않고 한도 거절일 때만 모든 회차를 멈춘다", async (t) => {
   await shared(t, async (round, clock) => {
     const budget = round("a")

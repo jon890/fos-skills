@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { test } from "node:test"
+import { mock, test } from "node:test"
 import { claimMarker, ISSUE, KEY, ME, PEER, type ClaimFixture } from "../../../tests/helpers/claims-fixture.ts"
 import { BODY, CHECKS, command, edit, fixture, marked, rounds, started, world, type World } from "../../../tests/helpers/conditions-world.ts"
 import { main as conditions } from "../../board/board-conditions.ts"
@@ -532,6 +532,28 @@ test("새로 고침의 시간당 상한이 찼어도 되돌린다", async () => 
     ["undo", id],
   )
   assert.deepEqual([got.code, w.body], [0, BODY])
+})
+
+test("되돌리는 본문을 보내기 직전에 확인할 시간이 모자라면 보내지 않고, 다시 부르면 되돌린다", async () => {
+  const { f, w, undo } = await checked()
+  mock.timers.enable({ apis: ["Date"], now: Date.now() })
+  try {
+    let once = false
+    // 맡음 댓글을 단 뒤 이슈를 다시 읽으면 바로 본문을 보낸다
+    w.onAnswer = (_, q) => {
+      if (once || !w.live!.calls.includes("POST comment") || !/ issue\(number:7\)\{state /.test(q)) return
+      once = true
+      mock.timers.tick(85_000)
+    }
+    const got = await undo()
+    assert.ok(once)
+    assert.deepEqual([got.code, patches(w), w.body, stored(f).records[0].state], [1, 0, DONE, "done"], got.out)
+    assert.match(got.err, /확인할 시간이나 조회 몫이 모자라/)
+    const again = await undo()
+    assert.deepEqual([again.code, w.body, w.comments], [0, BODY, []], again.err)
+  } finally {
+    mock.timers.reset()
+  }
 })
 
 test("새로 고침의 --show 는 체크한 기록의 번호와 근거 PR 을 보이고, 끊긴 기록과 알림을 먼저 보인다", async () => {

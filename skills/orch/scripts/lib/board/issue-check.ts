@@ -11,9 +11,9 @@ import { lockFile } from "../distribution/handoff-records.ts"
 import type { SelfMac } from "../distribution/machine-policy.schema.ts"
 import { loadMachinePolicy } from "../distribution/multi-mac-policy.ts"
 import { saveText, savedText } from "../fs.ts"
-import { readIssueBody, readIssueNow, type IssueBody, type IssueNow } from "../github/condition-query.ts"
+import { BODY_READ, readIssueBody, readIssueNow, type IssueBody, type IssueNow } from "../github/condition-query.ts"
 import { withGhCaller } from "../github/gh-caller.ts"
-import { Deferred, lockBefore, Refused, type RefreshBudget } from "../github/refresh-budget.ts"
+import { Deferred, lockBefore, pointsOf, Refused, type Gate, type RefreshBudget } from "../github/refresh-budget.ts"
 import { stateFile } from "../state-layout.ts"
 import { parseChecks, type Attempt, type CheckRecord, type Checks } from "./issue-check.schema.ts"
 import type { Comparison, Conditions, Fresh, Known } from "./issue-conditions.ts"
@@ -26,6 +26,8 @@ const CHECK_MAX = 3
 const START_MS = 10_000
 // 답을 받지 못했거나 편집 기록에 보이지 않는 쓰기를 다시 판단하기까지 기다리는 시간
 const SETTLE_MS = 60_000
+// 본문을 보낸 뒤 이어서 할 호출 하나에 남겨 두는 시간
+const CALL_MS = 1_500
 
 const file = (repo: string) => stateFile(repo, "issue-conditions.json")
 const sha = (body: string): string => createHash("sha256").update(body).digest("hex")
@@ -100,10 +102,16 @@ export type Work = {
 // 쓰기 직전에 설정이나 첫 답이 사라졌다
 class Stopped extends Error {}
 
+// sure 는 이미 보낸 쓰기를 확인하고 덮은 글을 되살리는 조회다. 이슈 조건 조회의 몫이 찼어도 미루지 않는다
 const query =
-  (work: Work): Parameters<typeof readIssueNow>[2] =>
+  (work: Work, sure = false): Parameters<typeof readIssueNow>[2] =>
   (text, shape, connections) =>
-    work.budget.query(text, shape, connections, "conditions")
+    work.budget.query(text, shape, connections, "conditions", sure)
+
+// 본문을 보내기 전에 남아 있어야 하는 시간과 몫. 처음 보낼 때는 확인, 되살리기, 그 확인까지 남기고, 되살릴 때는 그 확인만 남긴다
+const CHECK_POINTS = pointsOf(BODY_READ.connections)
+const FIRST: Gate["after"] = { ms: 4 * CALL_MS, shape: BODY_READ.shape, points: 2 * CHECK_POINTS, rest: 1, share: "conditions" }
+const AGAIN: Gate["after"] = { ms: 2 * CALL_MS, shape: BODY_READ.shape, points: CHECK_POINTS, rest: 0 }
 
 // 보내지 못한 것이 확실한 실패인가. 요청 전에 미뤘거나 GitHub 가 한도로 거절했다
 const unsent = (e: unknown): boolean => e instanceof Deferred || e instanceof Refused || e instanceof Stopped
@@ -111,15 +119,18 @@ const old = (at: string): boolean => Date.now() - Date.parse(at) >= SETTLE_MS
 const kst = (at: string): string => new Date(at).toLocaleString("ko-KR", { timeZone: "Asia/Seoul" })
 const numberOf = (url: string): number => issueRef(url, "")!.number
 
-function write(work: Work, key: string, args: string[]) {
-  if (!work.allowed(key)) throw new Stopped("설정이 꺼졌거나 사용자의 첫 답이 없어 이슈를 바꾸지 않는다")
-  return work.budget.rest(args)
+// 허락은 호출 장부의 잠금을 얻고 보내기 직전에 본다. 잠금을 기다리는 사이 설정이 꺼질 수 있다
+function write(work: Work, key: string, args: string[], after?: Gate["after"]) {
+  const ready = () => {
+    if (!work.allowed(key)) throw new Stopped("설정이 꺼졌거나 사용자의 첫 답이 없어 이슈를 바꾸지 않는다")
+  }
+  return work.budget.rest(args, { after, ready })
 }
 
-async function sendBody(work: Work, record: CheckRecord, body: string, attempt: Attempt, save: () => void, forget: () => void): Promise<void> {
+async function sendBody(work: Work, record: CheckRecord, body: string, attempt: Attempt, after: Gate["after"], save: () => void, forget: () => void): Promise<void> {
   let status: number
   try {
-    ;({ status } = await write(work, record.issue, ["-X", "PATCH", `repos/${work.slug}/issues/${numberOf(record.url)}`, "-f", `body=${body}`]))
+    ;({ status } = await write(work, record.issue, ["-X", "PATCH", `repos/${work.slug}/issues/${numberOf(record.url)}`, "-f", `body=${body}`], after))
   } catch (e) {
     if (unsent(e)) forget()
     else {
@@ -230,7 +241,7 @@ async function settle(work: Work, data: Checks, record: CheckRecord, hold: () =>
   let held = false
   for (;;) {
     // 이미 시작한 쓰기의 확인이다. 자동 회차도 다른 서비스의 몫 때문에 쉬지 않는다
-    const now = await withGhCaller("board close issue", () => readIssueBody(work.slug, numberOf(record.url), query(work)))
+    const now = await withGhCaller("board close issue", () => readIssueBody(work.slug, numberOf(record.url), query(work, true)))
     const sent = record.write!
     if (sent.again) {
       const found = trace(now, sent.again)
@@ -263,7 +274,7 @@ async function settle(work: Work, data: Checks, record: CheckRecord, hold: () =>
     const next = redo(found.human, sent)
     sent.again = { after: found.edit, before: sent.sent, sent: sha(next.body), at: new Date().toISOString(), texts: next.changed }
     save()
-    await sendBody(work, record, next.body, sent.again, save, () => {
+    await sendBody(work, record, next.body, sent.again, AGAIN, save, () => {
       delete sent.again
       save()
     })
@@ -403,7 +414,7 @@ async function checkIssue(work: Work, data: Checks, key: string, judge: (key: st
       data.records.push(record)
       const save = () => saveChecks(work.repo, data)
       save()
-      await sendBody(work, record, next.body, record.write!, save, () => {
+      await sendBody(work, record, next.body, record.write!, FIRST, save, () => {
         data.records.splice(data.records.indexOf(record), 1)
         save()
       })
@@ -417,10 +428,11 @@ async function checkIssue(work: Work, data: Checks, key: string, judge: (key: st
 
 // 끊긴 기록 하나를 이어 처리한다
 async function resumeRecord(work: Work, data: Checks, record: CheckRecord): Promise<Settled> {
-  const read = () => readIssueNow(work.slug, numberOf(record.url), query(work))
+  const read = () => readIssueNow(work.slug, numberOf(record.url), query(work, true))
+  const hold = async () => (await takeHold(work, data, record.issue, record.url, await read(), read)) === null
   return await inLocks(work, record.issue, async () => {
     try {
-      return await settle(work, data, record, async () => (await takeHold(work, data, record.issue, record.url, await read(), read)) === null)
+      return await settle(work, data, record, () => withGhCaller("board close issue", hold))
     } finally {
       await release(work, data, record.issue)
     }
@@ -594,7 +606,7 @@ async function undoRecord(work: Work, data: Checks, id: string): Promise<{ ok: b
       record.write = { ...attemptOf(now, next), checked: false }
       const save = () => saveChecks(work.repo, data)
       save()
-      await sendBody(work, record, next.body, record.write, save, () => {
+      await sendBody(work, record, next.body, record.write, FIRST, save, () => {
         record.state = "done"
         delete record.write
         save()

@@ -9,6 +9,9 @@ import { claimMarker, ISSUE, KEY, ME, PEER, type ClaimFixture } from "../../../t
 import { BODY, CHECKS, edit, fixture, marked, ON, rounds, started, within, world, type Options, type World } from "../../../tests/helpers/conditions-world.ts"
 import { REPO_CONFIG } from "../../../tests/fixtures/multi-mac.ts"
 import { repoConfigPath } from "../distribution/multi-mac-policy.ts"
+import { machineGhDir } from "../github/gh-rate-limit.ts"
+import type { Ledger } from "../github/refresh-budget.schema.ts"
+import { HOUR } from "../github/refresh-budget.ts"
 import { applyChecks, trace } from "./issue-check.ts"
 import type { Checks } from "./issue-check.schema.ts"
 
@@ -25,6 +28,10 @@ const nth = (name: string, n: number, action: () => void) => {
   let seen = 0
   return (got: string) => void (got === name && ++seen === n && action())
 }
+
+const answered = { at: "2026-12-27T00:00:00Z", list: "list-1", except: [] as string[] }
+// 앞 회차가 끝난 뒤의 시각
+const LATER = Date.parse("2026-12-28T03:00:00Z")
 
 async function run(w: World, options: Options = {}, count = 1) {
   const f = started(fixture(options))
@@ -263,6 +270,112 @@ test("맡음 댓글의 답을 놓쳤으면 다음 회차가 그 댓글을 찾아
   assert.deepEqual([w.body, w.comments, checks.claims, patches(w)], [DONE, [], {}, 1])
 })
 
+// ---- 보낸 뒤 확인할 시간과 몫 ----
+
+const ledger = () => join(machineGhDir(), "refresh-github.com.json")
+const book = (): Ledger => JSON.parse(readFileSync(ledger(), "utf8"))
+const spent = () => book().entries.reduce((sum, e) => sum + (e.resource === "core" ? 0 : e.points), 0)
+const FULL = { points: 25, limit: 5000, account: "다른 계정", share: "conditions" } as const
+
+test("본문을 보내기 직전에 확인할 시간이나 조회 몫이 모자라면 보내지 않고, 다음 회차가 체크한다", async () => {
+  const limited = (limit: number) => ({ cost: 1, limit, remaining: limit, resetAt: "2026-12-28T00:59:00Z" })
+  const short: [string, (page: any) => void][] = [
+    ["시간", () => mock.timers.tick(20_000)],
+    ["이슈 조건 조회의 몫", (page) => (page.data.rateLimit = limited(200 * (spent() + 1)))],
+    ["시간당 1%", (page) => (page.data.rateLimit = limited(100 * (spent() + 1)))],
+  ]
+  for (const [name, squeeze] of short) {
+    const w = live()
+    let once = false
+    // 맡음 댓글을 단 뒤 PR 을 읽으면 바로 본문을 보낸다
+    w.onAnswer = (page, q) => {
+      if (once || !w.live!.calls.includes("POST comment") || !/p9:pullRequest/.test(q)) return
+      once = true
+      squeeze(page)
+    }
+    const f = started(fixture())
+    const found = await rounds(f, w)
+    assert.ok(once, name)
+    assert.deepEqual([patches(w), w.body, stored(f).records], [0, BODY, []], name)
+    assert.match(Object.values(found!.tried!)[0].hold, /확인할 시간이나 조회 몫이 모자라/, name)
+    await rounds(f, w, 1, () => {}, false, LATER)
+    assert.deepEqual([w.body, w.comments], [DONE, []], name)
+  }
+})
+
+test("본문을 보낸 뒤 이슈 조건 조회의 몫이 차도 덮은 글을 확인하고 되살린다", async () => {
+  const w = live()
+  const human = BODY + "\n사람 글"
+  w.live!.before = nth("PATCH issue", 1, () => {
+    edit(w, human)
+    const now = book()
+    now.entries.push({ at: Date.now(), ...FULL })
+    writeFileSync(ledger(), JSON.stringify(now))
+  })
+  const { checks } = await run(w)
+  assert.deepEqual([w.body, checks.records[0]?.state], [human.replace("[ ]", "[x]"), "done"])
+})
+
+test("끊긴 쓰기를 이어 받는 회차도 이슈 조건 조회의 몫이 찼다고 되살리는 일을 미루지 않는다", async () => {
+  const over = () => {
+    const w = live()
+    w.live!.before = nth("PATCH issue", 1, () => edit(w, BODY + "\n사람 글"))
+    return w
+  }
+  const at = (await steps(over)).indexOf("PATCH issue 뒤")
+  let took: number | undefined
+  const { w, checks } = await killed(over, at, (one) => {
+    const start = Date.now()
+    one.live!.after = nth("PATCH issue", 1, () => (took = Date.now() - start))
+    writeFileSync(ledger(), JSON.stringify({ entries: [{ at: start, ...FULL }], queue: [], pause: 0, last: 0, blocked: [] }))
+  })
+  assert.deepEqual([w.body, checks.records[0]?.state], [DONE + "\n사람 글", "done"])
+  assert.ok(took! < HOUR)
+})
+
+test("덮은 글을 되살리기 전에 확인할 시간이 모자라면 보내지 않고, 다음 회차가 되살린다", async () => {
+  const w = live()
+  const human = BODY + "\n사람 글"
+  w.live!.before = nth("PATCH issue", 1, () => edit(w, human))
+  w.live!.after = nth("read body", 1, () => mock.timers.tick(23_000))
+  const f = started(fixture())
+  await rounds(f, w)
+  const [record] = stored(f).records
+  assert.deepEqual([patches(w), record.state, record.write?.again], [1, "writing", undefined])
+  await rounds(f, w, 1, () => {}, false, LATER)
+  assert.deepEqual([patches(w), w.body], [2, human.replace("[ ]", "[x]")])
+})
+
+test("호출 장부의 잠금을 기다리는 사이 설정을 끄거나 첫 답을 지우면 시작한 쓰기도 보내지 않는다", async () => {
+  const stops: [string, (f: ClaimFixture) => void][] = [
+    ["설정 끔", (f) => writeFileSync(join(f.repo, ".orch", "config.json"), "{}")],
+    ["첫 답을 지움", (f) => writeFileSync(CHECKS(f), JSON.stringify({ ...stored(f), start: undefined }))],
+    ["이슈를 뺌", (f) => writeFileSync(CHECKS(f), JSON.stringify({ ...stored(f), start: { ...answered, except: [KEY] } }))],
+  ]
+  // 쓰기를 기록한 뒤 처음 잡는 장부 잠금이 그 쓰기의 것이다
+  const writes: [string, (checks: Checks) => boolean, string[]][] = [
+    ["맡음 댓글", (checks) => !!checks.claims[KEY], []],
+    ["본문", (checks) => !!checks.records.length, ["POST comment"]],
+  ]
+  for (const [name, stop] of stops)
+    for (const [what, sending, calls] of writes) {
+      const f = started(fixture())
+      const w = live()
+      let once = false
+      const { lock } = f
+      f.lock = (file, fn, wait) => {
+        if (!once && file.endsWith("refresh-github.com.json.lock") && sending(stored(f))) {
+          once = true
+          stop(f)
+        }
+        return lock(file, fn, wait)
+      }
+      await rounds(f, w)
+      assert.ok(once)
+      assert.deepEqual([w.live!.calls, w.body, stored(f).records], [calls, BODY, []], `${name} ${what}`)
+    }
+})
+
 // ---- 덮어쓰기 판정 ----
 
 test("같은 본문의 개정이 둘이고 그 앞에 사람의 글이 있으면 어느 것이 우리 것인지 모른다고 본다", () => {
@@ -325,7 +438,6 @@ const left: Partial<Checks> = {
   ],
   claims: { [KEY]: { token: "t1", url: ISSUE, comment: 5, at: "2026-12-27T00:00:00Z" } },
 }
-const answered = { at: "2026-12-27T00:00:00Z", list: "list-1", except: [] as string[] }
 
 test("설정이 꺼졌거나, 읽지 못했거나, 첫 답이 없으면 끊긴 기록과 맡음 댓글이 있어도 GitHub 에 쓰지 않는다", async () => {
   const cases: [string, Options, Record<string, unknown> | string | null][] = [
