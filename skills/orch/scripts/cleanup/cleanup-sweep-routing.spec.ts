@@ -4,7 +4,9 @@ import { join } from "node:path"
 import { fx, runSweepFull } from "../../tests/fixtures/cleanup-sweep.ts"
 import { afterEach, beforeEach, mock, type TestContext } from "node:test"
 import { test } from "../../tests/helpers/command-test.ts"
-import { recordRouting, storeFollowUps, sweepRouting } from "../lib/usage/routing-log.ts"
+import { cloudRow } from "../../tests/helpers/cloud-world.ts"
+import { editCloudRecords } from "../lib/cloud/records.ts"
+import { BACKFILL_LIMIT, recordRouting, storeFollowUps, sweepRouting } from "../lib/usage/routing-log.ts"
 import { FOLLOW_UP_MS } from "../lib/usage/routing-follow-up.ts"
 import { QUIET_TTL } from "../lib/usage/closed-prs.ts"
 import { markFinishStarted } from "../lib/queue/finish-marks.ts"
@@ -139,6 +141,31 @@ test("cleanup CLI가 apply일 때만 run 없이 routing을 쓴다", async () => 
   const recorded = JSON.parse(readFileSync(join(state, "routing-log.jsonl"), "utf8"))
   assert.equal(recorded.pr, 7)
   assert.equal(recorded.outcome, "closed")
+})
+
+test("머지 마무리가 끝날 때마다 부르는 정리도 지난 클라우드 PR 을 상한만큼만 채우고, 5분 안의 다음 마무리는 채우지 않는다", async () => {
+  const numbers = Array.from({ length: BACKFILL_LIMIT + 3 }, (_, i) => 101 + i)
+  for (const number of numbers) {
+    const pr = { ...PR, number, url: `https://github.com/test/repo/pull/${number}`, headRefName: `feat/${number}` }
+    fx.ghRaw[`feat/${number}`] = JSON.stringify([pr])
+    fx.prViews[`${number}`] = pr
+  }
+  fx.env.ORCH_MACHINE_DIR = join(fx.tmp, "machine")
+  // 앞 fixture 의 기록 폴더가 아니라 정리하는 저장소에 적는다
+  const orch = process.env.ORCH_DIR
+  delete process.env.ORCH_DIR
+  editCloudRecords(
+    fx.repo,
+    (all) => void all.push(...numbers.map((pr) => cloudRow(`job${pr}`, fx.repo, { branch: `feat/${pr}`, state: "ended", launchedAt: Date.parse("2026-11-06T01:00:00Z"), pr, prBy: "mark" }))),
+  )
+  process.env.ORCH_DIR = orch
+  const rows = () => readFileSync(join(fx.repo, ".orch/state/routing-log.jsonl"), "utf8").trim().split("\n").length
+  // finish-pr.ts 의 cleanupWorker 가 부르는 인자
+  const done = await runSweepFull(["--apply", "--kill-holders"])
+  assert.ok(!done.stderr.includes("ROUTING-LOG-FAIL"), done.stderr)
+  assert.equal(rows(), BACKFILL_LIMIT)
+  await runSweepFull(["--apply", "--kill-holders"])
+  assert.equal(rows(), BACKFILL_LIMIT)
 })
 
 test("finish가 worker 종료를 기다리는 동안 sweep이 먼저 값을 굳히지 않는다", async () => {
