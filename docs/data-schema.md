@@ -218,7 +218,7 @@
 | `~/.cache/orch/disk-notice.json` | 디스크 여유가 기준 아래라고 마지막으로 알린 시각을 적어 24시간 안에 다시 알리지 않게 한다. | [`disk-notice.schema.ts`](../skills/orch/scripts/loop/steps/disk-notice.schema.ts) |
 | `~/.cache/orch/distribute/ledger.json` | 이 맥이 다른 인스턴스로 넘겨 두고 끝나지 않은 기능을 적어 인스턴스마다의 상한을 모든 저장소가 함께 센다. | [`handoff-ledger.schema.ts`](../skills/orch/scripts/lib/distribution/handoff-ledger.schema.ts) |
 | `~/.cache/orch/distribute/lock` | 넘김 장부를 한 번에 한 프로세스만 고치게 하는 잠금이다. | [`handoff-ledger-lock.schema.ts`](../skills/orch/scripts/lib/distribution/handoff-ledger-lock.schema.ts) |
-| `~/.cache/orch/docker-cache.json` | Docker 빌드 캐시를 상한까지 줄이는 작업을 마지막으로 끝낸 시각과 이어진 실패 날수를 적어, 여러 저장소의 루프가 하루 한 번만 줄이게 한다. | [`docker-cache.schema.ts`](../skills/orch/scripts/loop/steps/docker-cache.schema.ts) |
+| `~/.cache/orch/docker-cache.json` | Docker 빌드 캐시를 상한을 넘지 않게 줄이는 작업을 마지막으로 끝낸 시각과 이어진 실패 날수를 적어, 여러 저장소의 루프가 하루 한 번만 줄이게 한다. | [`docker-cache.schema.ts`](../skills/orch/scripts/loop/steps/docker-cache.schema.ts) |
 | `~/.cache/orch/docker-cache.lock` | Docker 빌드 캐시를 줄이는 작업을 컴퓨터에 하나로 두는 잠금이다. | [`docker-cache-lock.schema.ts`](../skills/orch/scripts/loop/steps/docker-cache-lock.schema.ts) |
 | `~/.cache/orch/github/budget-headers.json` | 실제 조회의 응답 헤더로 읽은 남은 GitHub 한도를 이 머신의 orch 프로세스가 5분 동안 나눠 쓰게 한다. | [`gh-budget-headers.schema.ts`](../skills/orch/scripts/lib/github/gh-budget-headers.schema.ts) |
 | `~/.cache/orch/github/budget.json` | `gh api rate_limit` 로 읽은 남은 GitHub 한도를 이 머신의 orch 프로세스가 1분 동안 나눠 쓰게 한다. | [`gh-budget.schema.ts`](../skills/orch/scripts/lib/github/gh-budget.schema.ts) |
