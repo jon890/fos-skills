@@ -1,4 +1,5 @@
-// 주 Run 이 자기 저장소와 자체 메인이 없는 담당 저장소의 대기 목록을 다시 시도하고 지연과 결과를 알린다.
+// 상주 루프가 자기 저장소와 자체 루프가 없는 담당 저장소의 대기를 다시 시도하고 지연과 결과를 알린다.
+// 두 루프가 모두 없으면 등록한 Run 의 루프가 맥 공용 차례 등록부에서 저장소를 찾아 그 Run 의 대기를 다시 시도한다.
 //
 // 한 틱에 여러 건  띄울 여유(lib/machine/machine-capacity.ts 의 launchBlock)가 있는 동안 맨 앞부터 차례로 띄운다(받은 요청 99). 한 건이 자리를 받으면(선점되거나 끝나면) 증원 간격
 //                  (머신 설정 capacity.grow_interval_sec)을 기다린 뒤 여유를 다시 보고 다음 건을 띄운다. 여유가 없거나, 다시 대기로 끝나거나
@@ -15,7 +16,7 @@
 //                  클라우드에서 시작해 볼 루프를 찾지 못한 담당 저장소에서는 이유를 적고 남긴다.
 //                  기다리는 동안 지시서를 고쳤을 수 있어 틱의 처음과 맥 재시도 직전에 표시를 지시서의 현재 값으로 맞춘다. 지시서를 읽지 못하면 표시를 그대로 둔다.
 //                  읽지 못한 채 남은 항목은 LAUNCH-WAIT-SPEC 으로 한 번만 알리고(cloudSpecLost), 다시 읽힌 뒤 또 잃으면 다시 알린다. 그동안 30분 알림은 보내지 않는다.
-// 30분 알림        LAUNCH-WAIT-LONG 둘째 줄에 막는 것(이 저장소의 앞 요청이나 마지막으로 뜨지 못한 이유)을 적는다.
+// 30분 알림        LAUNCH-WAIT-LONG 둘째 줄에 막는 것을 적는다. 다른 저장소의 차례에 양보했던 경우 지금도 막는 요청이 있는지 다시 본다.
 // 실패 알림        LAUNCH-WAIT-FAILED 는 거부 이유 줄(`거부: `, `REFUSED `, `...-REFUSED `)을 맨 앞에 두고 출력 끝을 그 뒤에 붙인다.
 //                  거부 이유 줄이 없으면 오류 줄(ERROR_LINE)을 맨 앞에 둔다. 경고 줄로 끝나는 출력의 끝만 보이면 원인이 묻힌다.
 //                  전체 출력은 <상태 폴더>/resume/launch-fail-<대기 id>/output.log 에 남기고 알림 끝에 그 경로를 적는다. 비밀값 꼴은 알림과 파일 모두에서 가린다.
@@ -35,14 +36,14 @@
 // 알림 방식        LAUNCH-WAIT-LONG 과 LAUNCH-WAIT-STARTED 는 DIGEST 로 모으고(lib/coordinator/notice-digest.ts), 실패와 결과 모름은 바로 보낸다.
 // 클라우드         중단된 클라우드 시작을 맥 재시도보다 먼저 복구하고, 표시한 항목도 맥 재시도보다 먼저 시작한다(lib/cloud/dispatch.ts). 정리를 기다려 미룬
 //                  표시한 항목(cloudPending)은 맥이 막혀 있어도 다시 띄워 본다.
-// 담당 저장소      자기 메인이 있으면 그 루프가 맡는다. 없으면 클라우드 표시한 항목은 맡은 메인(lib/cloud/gate.ts 의 cloudKeeper. 루프가 살아 있는 메인만 후보다) 하나의 루프만 시작한다.
+// 담당 저장소      자기 루프가 돌면 그 루프가 맡는다. 클라우드 표시한 항목의 시작은 맡은 메인(lib/cloud/gate.ts 의 cloudKeeper) 하나의 루프가 한다.
 //                  그 저장소의 GitHub 연결 실패는 그 호스트에만 표시해(withRepoGithub) 메인 저장소의 단계를 막지 않는다.
 //                  같은 저장소를 맡은 다른 메인의 루프는 표시를 지우지 않고 맥의 차례만 다시 시도한다. 맡은 메인이 바뀌는 사이에는 그 저장소의 재시도 잠금이 한 루프만 시작하게 한다.
 //                  맡은 메인을 찾지 못하면(ORCH_DIR 을 쓰는 루프는 기본 자리에 등록이 없다) 표시를 지워 맥에서 띄운다. 시작한 세션은 cloud-covered.ts 가 추적한다.
 import { constants } from "node:os"
 import { dirname } from "node:path"
 import { fileURLToPath } from "node:url"
-import { mkdirSync, readFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync } from "node:fs"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { findSecret, SECRET_PATTERNS } from "../../core/knowledge-secrets.ts"
 import { needsRecovery, recoverClouds, replayLock, startCloudWaits, type CloudDeps } from "../../lib/cloud/dispatch.ts"
@@ -52,7 +53,7 @@ import { unfinishedClouds } from "../../lib/cloud/records.ts"
 import { syncWorkPlaces } from "../../lib/cloud/work-place.ts"
 import { specMeta } from "../../lib/spec/spec-frontmatter.ts"
 import { launchSkipsPr } from "../../lib/spec/completion.ts"
-import { defaultBase, git } from "../../lib/git.ts"
+import { defaultBase, git, mainCheckout } from "../../lib/git.ts"
 import { remoteHost } from "../../lib/github/gh-call.ts"
 import { ghHostTicks } from "../../lib/github/gh-tick.ts"
 import { handoffHold } from "../../lib/distribution/handoff-hold.ts"
@@ -77,7 +78,6 @@ import {
   onlyWait,
   syncCloudOnly,
   syncOpenPrHold,
-  waitsForMac,
   type LaunchWait,
   type OpenPrGate,
 } from "../../lib/launch/launch-queue.ts"
@@ -85,7 +85,7 @@ import { LAUNCH_RETRY, limitWaiting, nextRetry, readRetry, retryText, retryWaiti
 import { checkPostponed, type LookupRound, reconcileWaitingAssignments, recoverAssignment } from "../../lib/launch/work-assignment.ts"
 import type { Launch } from "../../lib/launch/launched-workers.schema.ts"
 import { launchesAt, readLaunch, recordLaunch } from "../../lib/launch/launched.ts"
-import { TURN_BUSY_MS } from "../../lib/machine/launch-turn.ts"
+import { describeWaiter, earlierWaiter, TURN_BUSY_MS, waitingRepositories } from "../../lib/machine/launch-turn.ts"
 import { launchBlock, observe, reserveWorker } from "../../lib/machine/machine-capacity.ts"
 import { growIntervalSec } from "../../lib/machine/machine-config.ts"
 import { workSplit } from "../../lib/machine/work-mode.ts"
@@ -94,7 +94,7 @@ import { acquireQueueLock, releaseQueueLock } from "../../lib/queue/queue-lock.t
 import { LIVE_WORKER } from "../../lib/worker/worker-state.ts"
 import { LIVE_DISPATCH, workerFor, workerRows } from "../../lib/worker/workers.ts"
 import { DIGEST_KINDS } from "../../lib/coordinator/notice-digest.ts"
-import { coveredRepos, findMain, runCoordinators } from "../../lib/coordinator/main-coordinator.ts"
+import { coveredRepos, launchLoopRuns, otherLaunchLoop, runCoordinators } from "../../lib/coordinator/main-coordinator.ts"
 import { repoName } from "../../lib/coordinator/requests.ts"
 import { deliverNotice, notifyRun } from "../../lib/coordinator/run-notice.ts"
 import { real } from "../../lib/fs.ts"
@@ -417,9 +417,9 @@ function runArgument(args: string[]): string | undefined {
   }
 }
 
-function requestedRun(repo: string, row: LaunchWait, primary: string): string {
+function registeredBy(repo: string, row: LaunchWait): string | undefined {
   // 이미 저장된 대기 항목에는 run 칸이 없을 수 있다.
-  return row.run || runArgument(row.args) || (row.resumeDispatch && readLaunch(repo, row.resumeDispatch)?.run) || primary
+  return row.run || runArgument(row.args) || (row.resumeDispatch && readLaunch(repo, row.resumeDispatch)?.run) || undefined
 }
 
 // 알림을 받을 Run. 기다리는 동안 다른 Run 이 메인을 넘겨받아 등록에서 빠졌으면 옛 Run 에는 읽을 코디네이터가 없어 지금 메인으로 보낸다.
@@ -449,6 +449,12 @@ type Attempt = "started" | "failed" | "queued"
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
 // 30분 알림의 둘째 줄. 같은 저장소의 앞 요청이 먼저면 그것을, 아니면 마지막으로 뜨지 못한 이유를 적는다
+function lastBlocker(repo: string, row: LaunchWait, now: number): string | undefined {
+  if (row.lastTry?.cause !== "turn") return row.lastTry?.reason
+  const ahead = earlierWaiter({ repo: turnRepo(repo, row, now), registeredAt: row.registeredAt }, now)
+  return ahead ? describeWaiter(ahead) : undefined
+}
+
 function blocker(repo: string, row: LaunchWait, rows: LaunchWait[], now: number): string {
   if (row.held) return `막는 것: ${heldText(repo, row)}${row.prHold === undefined ? "" : `. 열린 PR 상한에도 걸려 있다: ${row.prHold}`}`
   if (row.prHold !== undefined) return `막는 것: ${row.prHold}. 열린 PR 이 줄면 등록한 순서로 띄운다`
@@ -459,13 +465,15 @@ function blocker(repo: string, row: LaunchWait, rows: LaunchWait[], now: number)
   const passed = limitWaiting(row) && row.lastTry !== undefined && row.lastTry.reason !== row.retry?.reason
   const waiting = row.retry && !passed ? `막는 것: ${retryText(row.retry)}${cloud}` : null
   if (waiting && retryWaiting(row, now)) return waiting
-  const ahead = rows.find((entry) => waitsForMac(entry, now))
+  const ahead = nextLaunchWait(rows, now)
   if (ahead && ahead.id !== row.id) {
-    return `막는 것: 이 저장소에 먼저 등록한 요청 ${ahead.id}${ahead.lastTry ? `(마지막 이유: ${ahead.lastTry.reason})` : ""}${cloud}`
+    const reason = lastBlocker(repo, ahead, now)
+    return `막는 것: 이 저장소에 먼저 등록한 요청 ${ahead.id}${reason ? `(마지막 이유: ${reason})` : ""}${cloud}`
   }
   // 다시 확인할 시각이 지났지만 아직 시도하지 않은 항목은 원래 초기화 시각을 보인다
   if (waiting && limitWaiting(row)) return waiting
-  return (row.lastTry ? `막는 것: ${row.lastTry.reason}` : "막는 것: 루프가 아직 이 요청을 시도하지 않았다") + cloud
+  const reason = lastBlocker(repo, row, now)
+  return (reason ? `막는 것: ${reason}` : row.lastTry ? "막는 것: 앞서 양보한 차례가 풀렸다. 다음 시도에서 자리를 다시 확인한다" : "막는 것: 루프가 아직 이 요청을 시도하지 않았다") + cloud
 }
 
 // 표시한 작업이 맥에서 시작했을 때 알림에 더하는 이유
@@ -490,6 +498,8 @@ export async function retryLaunchWaits(
     cloud?: CloudDeps | false | "leave"
     // 이 루프에 등록된 Run. 주지 않으면 알림을 요청한 Run 에 그대로 보낸다
     runs?: readonly { run: string | null }[]
+    // 등록한 Run 의 루프가 대신 볼 때는 그 루프에 등록된 Run 의 항목만 재시도하고 알린다
+    accepts?: (row: LaunchWait) => boolean
     // 이번 틱이 이미 읽은 열린 내 PR. 읽지 못했으면 null 이고, 주지 않으면 공유 목록의 캐시를 읽는다
     openPrs?: OpenPrs | null
     // 이번 틱의 조회. 다른 Run 이나 저장소를 정리하다 시간을 넘겼으면 끊긴 실행의 확인을 미룬다
@@ -502,6 +512,7 @@ export async function retryLaunchWaits(
     log(`WORK-ASSIGNMENT-RECOVERY-FAIL ${oneLine(error)}`)
   }
   const clock = deps.now ?? Date.now
+  const accepts = deps.accepts ?? (() => true)
   const waits = launchWaits(repo)
   // 틱마다 등록부의 시각을 갱신해 이 루프가 살아 있음을 알린다. 비었으면 지운다
   publishLaunchTurn(repo, waits, clock())
@@ -523,7 +534,7 @@ export async function retryLaunchWaits(
     return false
   }
   const noticeTo = (row: LaunchWait): string => {
-    const asked = requestedRun(repo, row, run)
+    const asked = registeredBy(repo, row) ?? run
     return deps.runs ? noticeRun(asked, deps.runs, run) : asked
   }
   const update = (id: string, edit: (row: LaunchWait) => void) =>
@@ -636,13 +647,14 @@ export async function retryLaunchWaits(
   // 클라우드 시작이 끊겨 기록과 대기 항목이 함께 남은 작업. 다음 틱의 복구가 정하므로 이번 틱의 맥 재시도에서 뺀다
   let interrupted = new Set<string>()
   const targetOf = (row: LaunchWait): { target: string; from: string | undefined } => {
-    const target = requestedRun(repo, row, run)
+    const target = registeredBy(repo, row) ?? run
     return { target, from: deps.coordinator ? deps.coordinator(target) : deps.replay ? "" : coordinatorFor(target) }
   }
   // 클라우드에서만 시작하는데 지시서를 읽지 못하는 항목. 거절하지 않고 남기므로 사람이 알 길은 이 알림뿐이다
   const specLost = (row: LaunchWait) => Boolean(row.cloudOnly) && row.command === "launch" && !row.outcome && row.claimedAt === undefined && specMeta(row.spec) === null
   const tellLostSpecs = async () => {
     for (const row of launchWaits(repo)) {
+      if (!accepts(row)) continue
       const lost = specLost(row)
       if (lost === Boolean(row.cloudSpecLost)) continue
       const text = `${row.id} ${row.spec}\n클라우드에서만 시작하는 작업의 지시서가 없거나 비었거나 형식이 틀리다. 띄우지도 넘기지도 않고 기다린다`
@@ -658,7 +670,8 @@ export async function retryLaunchWaits(
   const settlePending = async () => {
     if (!cloudEnabled(repo)) return
     for (const row of launchWaits(repo).filter(
-      (entry) => entry.cloudPending && entry.prHold === undefined && !entry.held && !entry.outcome && entry.claimedAt === undefined && (limitWaiting(entry) || !retryWaiting(entry, clock())),
+      (entry) =>
+        accepts(entry) && entry.cloudPending && entry.prHold === undefined && !entry.held && !entry.outcome && entry.claimedAt === undefined && (limitWaiting(entry) || !retryWaiting(entry, clock())),
     )) {
       if (specLost(row)) {
         // 띄우기를 다시 부르면 지시서가 없다고 실패해 항목이 빠진다. 되살릴 때까지 남긴다
@@ -693,6 +706,7 @@ export async function retryLaunchWaits(
         // 앞 실행이 끊겨 선점만 남은 항목은 이미 worker 를 띄웠을 수 있다. 자동으로 같은 요청을 다시 실행하지 않는다
         const lost = rows.find((row) => !row.outcome && row.claimedAt !== undefined && !launchClaimActive(row))
         if (lost) {
+          if (!accepts(lost)) return
           // 이번 틱에 띄운 실행이면 프로세스는 끝났어도 결과 처리가 남았을 수 있다. 그 결과를 기다린다
           const tracked = running.get(lost.id)
           if (tracked) {
@@ -708,7 +722,7 @@ export async function retryLaunchWaits(
           clock(),
         )
         // 정리가 아직 끝나지 않은 항목은 같은 틱에 두 번 띄워 보지 않는다
-        if (!next || (next.cloudPending && settled.has(next.id))) return
+        if (!next || !accepts(next) || (next.cloudPending && settled.has(next.id))) return
         if (!first && clock() >= deadline) return
         if (pace) {
           await sleep(growIntervalSec() * 1000)
@@ -780,6 +794,7 @@ export async function retryLaunchWaits(
     const rows = launchWaits(repo)
     const told = new Set(rows.filter((row) => row.outcome).map((row) => row.id))
     for (const row of rows) {
+      if (!accepts(row)) continue
       if (row.outcome) {
         await sendOutcome(row)
       } else if (
@@ -808,7 +823,7 @@ export async function retryLaunchWaits(
       }
     }
     // 클라우드 시작이 이번 틱에 결과를 붙인 항목. 알림을 보내지 못한 항목은 다음 틱에 다시 보낸다
-    for (const row of launchWaits(repo)) if (row.cloudOnly && row.outcome && !told.has(row.id)) await sendOutcome(row)
+    for (const row of launchWaits(repo)) if (accepts(row) && row.cloudOnly && row.outcome && !told.has(row.id)) await sendOutcome(row)
     await syncCloudOnly(repo)
     await retry()
     if (failures.length) throw new Error(failures.join(" | "))
@@ -865,20 +880,25 @@ export const withRepoName = (text: string, repo: string): string => text.replace
 
 const cloudWait = (row: LaunchWait) => Boolean(row.cloud || row.cloudPending || row.cloudFirst || row.cloudOnly)
 
-async function retryCoveredLaunchWaits(repo: string, run: string, ctx: StepContext, cloud: CloudDeps, lookups: LookupRound): Promise<void> {
+async function retryOtherLaunchWaits(repo: string, run: string, ctx: StepContext, cloud: CloudDeps, lookups: LookupRound, covered: boolean): Promise<void> {
   // 기다리지 않는다. 담당 저장소 하나가 멈춰 있으면 루프 전체가 늦어진다
   const doubt = folderDoubt(repo)
   if (doubt !== null) throw new Error(`${repoName(repo)}: ${doubt}`)
   await inCoveredRepo(async (home) => {
-    if (findMain(repo).kind !== "none") return
+    if (launchLoopRuns(repo).length > 0) return
     // 클라우드 표시한 항목이 없으면 맡은 메인을 찾느라 Orca 를 부르지 않는다. 그 뒤에 들어온 항목은 다음 틱이 본다.
     // 출근한 동안에는 표시가 없던 항목도 클라우드로 옮길 수 있어 함께 본다
     const waits = launchWaits(repo)
-    const by = waits.some(cloudWait) || (workSplit() !== null && waits.some((row) => row.command === "launch" && !row.outcome)) ? coveredBy(ctx.repo, repo) : "other"
-    if (by === "own") return
+    const runs = new Set([run, ...ctx.runs.flatMap((entry) => entry.run ?? [])])
+    const accepts = (row: LaunchWait) => runs.has(registeredBy(repo, row) ?? "")
+    // 담당 목록에 없으면 등록한 Run 의 대기만 맡고, 담당 루프가 생기면 다음 틱부터 넘긴다
+    if (!covered && (!waits.some(accepts) || otherLaunchLoop(repo) === true)) return
+    const hasCloudWork = waits.some(cloudWait) || (workSplit() !== null && waits.some((row) => row.command === "launch" && !row.outcome))
+    const by = covered && hasCloudWork ? coveredBy(ctx.repo, repo) : "other"
     const retry = () =>
       retryLaunchWaits(repo, run, {
-        cloud: by === "mine" ? cloud : by === "none" ? false : "leave",
+        cloud: !covered || by === "none" ? false : by === "mine" ? cloud : "leave",
+        ...(!covered ? { accepts } : {}),
         runs: ctx.runs,
         lookups,
         notify: (target, kind, text, pr, options) => {
@@ -899,15 +919,19 @@ export async function checkLaunchQueue(ctx: StepContext, state: StepState, cloud
   let error: string | null = null
   const postponed: NonNullable<LookupRound["postponed"]> = []
   const lookups: LookupRound = { timedOut: false, postponed }
-  for (const repo of new Set([ctx.repo, ...coveredRepos(ctx.repo)])) {
+  const own = mainCheckout(ctx.repo)
+  const covered = new Set(coveredRepos(ctx.repo))
+  const queued = waitingRepositories().sort((a, b) => a.registeredAt - b.registeredAt || (a.repo < b.repo ? -1 : Number(a.repo > b.repo)))
+  const repos = new Set([...queued.map((entry) => entry.repo).filter(existsSync), own, ...covered])
+  for (const repo of repos) {
     try {
-      if (repo === ctx.repo) {
+      if (repo === own) {
         const openPrs = state.prs.ok ? { count: state.prs.mine.length, branches: new Set(state.prs.mine.map((pr) => pr.branch)) } : null
         await retryLaunchWaits(repo, ctx.primary, { runs: ctx.runs, openPrs, cloud, lookups })
         for (const { run } of ctx.runs) {
           if (run && run !== ctx.primary) await reconcileWaitingAssignments(repo, run, workerRows, lookups)
         }
-      } else await retryCoveredLaunchWaits(repo, ctx.primary, ctx, cloud, lookups)
+      } else await retryOtherLaunchWaits(repo, ctx.primary, ctx, cloud, lookups, covered.has(repo))
     } catch (e) {
       const message = oneLine(e)
       log(`LAUNCH-WAIT-ERROR ${message}`)
@@ -917,7 +941,7 @@ export async function checkLaunchQueue(ctx: StepContext, state: StepState, cloud
   // 앞 틱에서 시간을 넘긴 확인은 모든 Run 과 저장소를 본 뒤에 한다
   await checkPostponed(postponed, lookups, async ({ repo, check }) => {
     try {
-      await (repo === ctx.repo ? check() : inCoveredRepo(check))
+      await (repo === own ? check() : inCoveredRepo(check))
     } catch (e) {
       log(`WORK-ASSIGNMENT-RECOVERY-FAIL ${oneLine(e)}`)
     }

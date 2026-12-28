@@ -212,6 +212,7 @@
 //     branch   워크트리의 현재 브랜치. 없으면 null
 //     agent, model, effort   WORKER_ARGS 의 값. 없으면 null
 //
+// 대기를 등록할 때 맡을 상주 루프가 없으면 LAUNCH-QUEUED 줄에 자동 재시도가 멈춘 이유와 해결 방법을 적는다.
 // 종료 코드: 0 LAUNCHED, LAUNCH-QUEUED, 1 STALLED-START, LAUNCH-WAITING-PERSON, 거부, 실행 실패, before-launch 가 막음, 리뷰 PR head 를 받거나 꺼내지 못함, 2 사용법 오류, --repo 를 저장소 루트로 풀지 못함(lib/coordinator/main-coordinator.ts 의 resolveRepoArg), orch 폴더 미이전, 설정 파일 오류,
 //            3 --terminal 의 터미널이 에이전트를 인식하지 못함(agent_unconfigured),
 //            4 --agent 에 없는 --model, 그 모델이 지원하지 않는 --effort, `후보 밖:` 으로 고른 낡은 세대(MODEL-OUTDATED)(worktree 를 만들기 전에 멈춘다),
@@ -327,6 +328,7 @@ import {
   admitLaunch,
   CloudRefused,
   deferLaunch,
+  launchWaitLoopWarning,
   dropHanded,
   releaseHeld,
   type LaunchRequest,
@@ -1929,6 +1931,7 @@ async function executeMain(given: string[], execute: typeof runAsync, admission:
   let retryRepo = a.repo || process.cwd()
   // admitLaunch 가 REPLAY_ID 를 지우므로 먼저 읽는다
   const queueReplay = Boolean(process.env[REPLAY_ID])
+  const waitWarning = (id: string) => (queueReplay ? "" : launchWaitLoopWarning(retryRepo, id))
   let madeWorktree: string | null = null
   const markRetry: MarkRetry = (retry) => {
     if (!queueReplay || !retry) return
@@ -2308,7 +2311,7 @@ async function executeMain(given: string[], execute: typeof runAsync, admission:
       ...(changedAgent ? { cloudReturned: CHANGED_AGENT } : wish?.ok ? { cloudPending: true as const } : {}),
     })
     if (place) out(placeLine(place, wish?.ok === true && !changedAgent, wish && !wish.ok ? wish.reason : changedAgent ? CHANGED_AGENT : agent))
-    out(`LAUNCH-QUEUED ${queued.id} ${queued.reason}`)
+    out(`LAUNCH-QUEUED ${queued.id} ${queued.reason}${waitWarning(queued.id)}`)
     return 0
   }
   // 번호와 워크트리를 만들기 직전에 다시 조회한다. 준비 중 계정이 바뀌었으면 새 계정으로 한도를 읽는다.
@@ -2429,13 +2432,14 @@ async function executeMain(given: string[], execute: typeof runAsync, admission:
       if (first) {
         await raiseCloudWaits(retryRepo, err, { id: first.id })
         if (place) out(placeLine(place, true, null))
+        const warning = waitWarning(first.id)
         if (first.hold) {
-          out(`LAUNCH-QUEUED ${first.id} ${first.hold}. 열린 PR 이 줄면 상주 루프가 등록한 순서로 띄운다. 클라우드를 먼저 본다`)
+          out(`LAUNCH-QUEUED ${first.id} ${first.hold}. 열린 PR 이 줄면 상주 루프가 등록한 순서로 띄운다. 클라우드를 먼저 본다${warning}`)
           return 0
         }
         out(
           `LAUNCH-QUEUED ${first.id} 클라우드에서 먼저 시작한다. 상주 루프가 다음 틱에 시작하고 결과를 알린다. 시작하지 못하면 맥에서 띄운다. ` +
-            `루프가 멈췄으면 같은 명령을 다시 불러 맥에서 띄운다${limitsNote}`,
+            `루프가 멈췄으면 같은 명령을 다시 불러 맥에서 띄운다${limitsNote}${warning}`,
         )
         return 0
       }
@@ -2454,7 +2458,7 @@ async function executeMain(given: string[], execute: typeof runAsync, admission:
     if (place) out(placeLine(place, cloudOnlySpec(a.spec) !== null, wish && !wish.ok ? wish.reason : changedAgent ? CHANGED_AGENT : (agent ?? blocked ?? lastBlocked)))
     if ("id" in capacity) {
       await raiseCloudWaits(retryRepo, err, { id: capacity.id })
-      out(`LAUNCH-QUEUED ${capacity.id} ${capacity.reason}${tryCloud ? cloudNote(retryRepo, capacity.id, blocked, limitsNote) : ""}`)
+      out(`LAUNCH-QUEUED ${capacity.id} ${capacity.reason}${tryCloud ? cloudNote(retryRepo, capacity.id, blocked, limitsNote) : ""}${waitWarning(capacity.id)}`)
       return 0
     }
     if (blocked) err(`경고: 클라우드에서 먼저 시작하지 못해 맥에서 띄운다. ${blocked}`)

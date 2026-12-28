@@ -1,6 +1,7 @@
 // 저장소마다 띄우기 요청을 등록 순서대로 보존한다. 목록 쓰기와 루프 재시도는 서로 다른 잠금을 쓴다.
 // 다시 시도하는 요청(REPLAY_ID)은 앞에 결과 없는 항목이 모두 다른 실행에 선점됐을 때만 띄운다. 루프가 한 틱에 여러 건을 차례로 띄울 수 있게 하려는 것이다.
 // 뜨지 못한 이유는 그 항목의 lastTry 에 남겨 맥 공용 차례 등록부(lib/machine/launch-turn.ts)와 30분 대기 알림이 쓴다.
+// 차례에 들 항목이 없어도 대기가 남으면 등록부에 경로를 남겨 등록한 Run 의 루프가 찾게 한다.
 // 시작 전에 잠깐의 문제로 거절된 요청은 retry 에 다음 시각을 적고 남긴다(launch-retry.ts). 그때까지 맥의 차례와 맥 공용 차례에 들지 않아 뒤의 요청을 막지 않는다.
 //   기다리는 동안 같은 띄우기를 직접 다시 부르면 그 실행이 항목을 가져간다.
 // 같은 지시서의 후속 지시가 worker 에게 갔는지 모르는 항목은 held 를 적어 붙잡는다(worker/send-to-worker.ts). 어느 차례에도 들지 않고 다른 인스턴스에 넘기지도 않는다.
@@ -34,7 +35,7 @@ import { allWorkers, LookupError } from "../cleanup/ownership.ts"
 import { optionValue } from "../args.ts"
 import { withIssueLock } from "../board/issues.ts"
 import { boardMoved, dropWaitItem, linkCloudIssue, raisable, raiseWaitItem, restWaitItem, validWaitBoard, type WaitBoard } from "../cloud/board.ts"
-import { cloudEnabled, cloudOnlyProblem, MAC_FIX } from "../cloud/gate.ts"
+import { atDefaultRoot, cloudEnabled, cloudOnlyProblem, MAC_FIX } from "../cloud/gate.ts"
 import { cloudRecords, counted, freshId, sessionRefusal, unfinishedClouds, type CloudRecord } from "../cloud/records.ts"
 import { loadConfig } from "../config.ts"
 import { locked } from "../flock.ts"
@@ -48,12 +49,12 @@ import type { LaunchRequest, LaunchWait as WaitRow, ModelSwap } from "./launch-w
 import { allLaunches } from "./launched.ts"
 import type { Launch } from "./launched-workers.schema.ts"
 import { parseStarts, type Start } from "./open-pr-starts.schema.ts"
-import { loopStatus } from "../coordinator/loop.ts"
+import { launchLoopRuns, otherLaunchLoop } from "../coordinator/main-coordinator.ts"
 import { reviewPrOfSpec, verifySpecOf } from "../review/review.ts"
 import { reserveWorker, type WorkerLease } from "../machine/machine-capacity.ts"
 import { workSplit } from "../machine/work-mode.ts"
 import { repoKind } from "../machine/work-repo.ts"
-import { ensure, pathOf } from "../paths.ts"
+import { ensure, orchDir, pathOf } from "../paths.ts"
 import { noPrInstruction } from "../spec/completion.ts"
 import { branchesOf, launchBranch } from "../spec/spec.ts"
 import { cloudOnlySpec, readSpecFrontmatter, specMeta, type SpecFrontmatter } from "../spec/spec-frontmatter.ts"
@@ -161,8 +162,14 @@ export function launchClaimActive(row: LaunchWait): boolean {
   return row.claimedBy !== undefined && row.claimedIdentity !== undefined && sameIdentity(row.claimedIdentity, identity(row.claimedBy))
 }
 
-function waitingReason(repo: string, reason: string): string {
-  return loopStatus(repo, Date.now()).alive ? reason : `${reason}. 상주 루프가 꺼져 있으면 자동으로 다시 띄우지 못한다. orch loop status 로 확인하고 다시 시작한다`
+export function launchWaitLoopWarning(repo: string, id: string): string {
+  const row = launchWaits(repo).find((entry) => entry.id === id)
+  if (!row || row.outcome || row.claimedAt !== undefined) return ""
+  if (launchLoopRuns(repo).length > 0) return ""
+  const other = orchDir(repo) === orchDir(repo, "") ? atDefaultRoot(() => otherLaunchLoop(mainCheckout(repo), row.run)) : false
+  if (other === true) return ""
+  const reason = other === false ? "맡을 상주 루프가 없어 자동으로 다시 시도하지 않는다" : "맡을 상주 루프를 확인하지 못했다. 없으면 자동으로 다시 시도하지 않는다"
+  return `. ${reason}. 이 저장소의 루프를 켜거나, 실행 중인 루프의 담당 목록(pipeline.main_repos)에 이 저장소를 더한다`
 }
 
 // 붙잡은 항목의 이유와 확인할 명령. 코디네이터는 담당 저장소가 아닌 폴더에 있을 수 있어 wait-drop 에 저장소를 적는다
@@ -191,10 +198,15 @@ function freeHeld(row: LaunchWait): boolean {
 // 맥의 차례를 기다리는 항목. 붙잡혔거나, 클라우드에서 아직 시작해 보지 않았거나, 클라우드에서만 시작하거나, 열린 PR 상한에 걸렸거나, 다시 시도할 시각이 되지 않은 항목은 아니다
 export const waitsForMac = (row: LaunchWait, now: number): boolean => !row.outcome && !row.cloudFirst && !row.cloudOnly && row.prHold === undefined && !row.held && !retryWaiting(row, now)
 
-// 이 저장소에서 차례를 아직 못 받은 가장 이른 요청을 맥 공용 등록부에 적는다. 없으면 지운다
+// 차례를 아직 못 받은 가장 이른 요청을 맥 공용 등록부에 적는다. 그 차례 밖의 대기만 있으면 발견용으로 경로를 남긴다
 export function publishLaunchTurn(repo: string, rows: LaunchWait[], now = Date.now()): void {
   const waiting = rows.filter((row) => waitsForMac(row, now) && row.claimedAt === undefined).sort((a, b) => a.registeredAt - b.registeredAt)
   const head = workFirst(waiting, now).at(0) ?? null
+  if (!head && rows[0]) {
+    const row = rows[0]
+    publishWaiting(repo, { id: row.id, registeredAt: row.registeredAt, lastTry: { at: now, cause: "other", reason: "" } }, now)
+    return
+  }
   publishWaiting(repo, head && { id: head.id, registeredAt: head.registeredAt, target: turnRepo(repo, head, now), ...(head.lastTry ? { lastTry: head.lastTry } : {}) }, now)
 }
 
@@ -779,7 +791,7 @@ async function queueCloudOnly(repo: string, request: LaunchRequest, meta: SpecFr
     takeLimit(row, request)
     markOnly(repo, row, request)
     const hold = holdStart(repo, gate, rows, row)
-    return { id: row.id, reason: waitingReason(repo, hold ?? "클라우드에서만 시작하는 작업이라 맥에서 띄우지 않고 기다린다") }
+    return { id: row.id, reason: hold ?? "클라우드에서만 시작하는 작업이라 맥에서 띄우지 않고 기다린다" }
   })
 }
 
@@ -884,7 +896,7 @@ export async function admitLaunch(
     else rows.push(row)
     if (limitWaiting(row)) delete row.retry
     row.prHold = reason
-    return { id: row.id, reason: replay ? reason : waitingReason(repo, reason) }
+    return { id: row.id, reason }
   }
   // admitted 는 맥의 자리를 잡은 뒤인가다
   const check = (rows: LaunchWait[], failure?: Pick<LastTry, "reason" | "cause" | "retryAt">, admitted = false) => {
@@ -940,11 +952,11 @@ export async function admitLaunch(
       // 클라우드에서 시작할 수 없어 부른 요청이다. 이제 맥의 차례를 기다린다
       markCloud(same, request)
       if (failure) recordTry(same, failure)
-      return { id: same.id, reason: waitingReason(repo, failure?.reason ?? "이 저장소에 먼저 등록된 요청이 있다") }
+      return { id: same.id, reason: failure?.reason ?? "이 저장소에 먼저 등록된 요청이 있다" }
     }
     if (same) {
       if (same.claimedAt === undefined) markCloud(same, request)
-      return { id: same.id, reason: waitingReason(repo, "이미 같은 요청을 등록했다") }
+      return { id: same.id, reason: "이미 같은 요청을 등록했다" }
     }
     const row: LaunchWait = {
       ...request,
@@ -954,7 +966,7 @@ export async function admitLaunch(
     }
     if (failure) recordTry(row, failure)
     rows.push(row)
-    return { id: row.id, reason: waitingReason(repo, failure?.reason ?? "이 저장소에 먼저 등록된 요청이 있다") }
+    return { id: row.id, reason: failure?.reason ?? "이 저장소에 먼저 등록된 요청이 있다" }
   }
   // 상한에 걸린 요청은 맥의 자리를 잡아 보지 않는다
   if (gate) {
@@ -999,7 +1011,7 @@ export async function deferLaunch(repo: string, request: LaunchRequest, reason =
   const only = request.command === "launch" && cloudOnlySpec(request.spec) !== null
   if (only) requireCloud(request)
   const mark = (row: LaunchWait) => (only ? markOnly(repo, row, request) : markCloud(row, request))
-  const queued = await editLaunchWaits(repo, (rows) => {
+  return editLaunchWaits(repo, (rows) => {
     if (replay) {
       const own = replayedRow(rows, replay, request)
       if (own.held) return stillHeld(own)
@@ -1023,7 +1035,6 @@ export async function deferLaunch(repo: string, request: LaunchRequest, reason =
     rows.push(row)
     return { id: row.id, reason: failure.reason }
   })
-  return { id: queued.id, reason: waitingReason(repo, queued.reason) }
 }
 
 // 다른 맥에 넘긴 기능의 대기 항목은 클라우드에서 시작하지 않게 한다. 인계가 끝나면 보드 항목이 지워져, 뒤에서는 어느 대기 항목이 그 기능인지 알 수 없다.

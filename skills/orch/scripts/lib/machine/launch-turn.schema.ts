@@ -1,10 +1,11 @@
 // 머신 폴더 worker-launch/waiting/<저장소 해시>.json 의 형식. 읽고 쓰는 곳은 lib/machine/launch-turn.ts 이고, 무엇이 차례를 막는지도 그 파일 머리 주석의 "양보" 에 있다.
-// 파일 이름은 저장소 경로의 SHA-1 앞 16자다. 저장소마다 아직 차례를 못 받은 가장 이른 요청 하나만 적는다
+// 파일 이름은 저장소 경로의 SHA-1 앞 16자다. 저장소마다 아직 차례를 못 받은 가장 이른 요청을 적는다.
+// 맥의 차례 밖에만 대기가 남아 있으면 루프가 저장소를 찾도록 cause other 로 적는다.
 import { objectOr } from "../../core/json.ts"
 
 export const STORED = {
   path: "~/.cache/orch/worker-launch/waiting/<저장소 해시>.json",
-  summary: "이 저장소에서 worker 띄우기 차례를 아직 못 받은 가장 이른 요청이다.",
+  summary: "worker 띄우기 차례를 아직 못 받은 가장 이른 요청 또는 대기 저장소를 찾는 기록이다.",
   cleanup: "기다리는 요청이 없으면 그 저장소가 지운다. 지워도 되고, 다음 틱이 다시 적는다.",
 }
 
