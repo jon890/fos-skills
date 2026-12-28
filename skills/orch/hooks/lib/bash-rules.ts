@@ -9,14 +9,15 @@
 //     따옴표나 역슬래시로 쪼갠 낱말(`g"h"`, `me\rge`)도 셸과 규칙은 한 낱말로 읽는다. 그래서 정규식은 searchText 가 만든 글에 댄다.
 //     따옴표 안, 주석, heredoc 본문을 빼는 일은 규칙이 한다. 여기서는 빼지 않는다.
 
-import { readFileSync, statSync } from "node:fs"
+import { readFileSync, realpathSync, statSync } from "node:fs"
 import { createRequire } from "node:module"
 import { dirname, join, resolve } from "node:path"
+import { machineConfigPath } from "../../scripts/lib/machine/machine.ts"
 import { workFolderName } from "../../scripts/lib/work-folder.ts"
 import type { shortPolls } from "../block-gh-poll.ts"
 import type { gatedCalls } from "../block-unapproved.ts"
 import type { unqueuedHeavy } from "../block-unqueued-heavy.ts"
-import { approvalSettings, sessionDirs } from "./approval-config.ts"
+import type * as ApprovalConfig from "./approval-config.ts"
 
 // text 는 searchText 가 만든 글, command 는 원문, cwd 는 명령이 도는 폴더다.
 // last 가 있는 규칙은 다른 규칙이 모두 통과시킨 뒤에 돈다. 통과시키면서 기록을 쓰는 규칙이라, 다른 규칙이 막을 명령에 쓰지 않게 한다.
@@ -51,27 +52,34 @@ function needsCrossMac(text: string, command: string): boolean {
   return opened >= 6 || (opened > 0 && CUT_WORD.test(text))
 }
 
-// 이 폴더의 저장소가 정한 감쌀 명령(heavy.require_slot). 없거나 읽지 못하면 빈 목록이다.
-// 모든 명령이 거치므로 모듈을 더 읽지 않고 `.git` 과 설정 파일만 본다. 정확한 판정은 규칙이 한다
+// 이 폴더가 속한 저장소의 설정 파일. 저장소가 아니면 null 이다.
+// 모든 명령이 거치므로 모듈을 더 읽지 않고 `.git` 만 본다. 정확한 판정은 규칙이 한다
+function configFileOf(cwd: string): string | null {
+  for (let dir = resolve(cwd); ; dir = dirname(dir)) {
+    const mark = join(dir, ".git")
+    const stat = statSync(mark, { throwIfNoEntry: false })
+    if (stat) {
+      const common = stat.isDirectory()
+        ? mark
+        : resolve(
+            dir,
+            readFileSync(mark, "utf8")
+              .replace(/^gitdir: /, "")
+              .trim(),
+          ).replace(/\/worktrees\/[^/]+$/, "")
+      return join(dirname(common), workFolderName(), "config.json")
+    }
+    if (dir === dirname(dir)) return null
+  }
+}
+
+// 이 폴더의 저장소가 정한 감쌀 명령(heavy.require_slot). 없거나 읽지 못하면 빈 목록이다
 function requiredHere(cwd: string): RegExp[] {
   try {
-    for (let dir = resolve(cwd); ; dir = dirname(dir)) {
-      const mark = join(dir, ".git")
-      const stat = statSync(mark, { throwIfNoEntry: false })
-      if (stat) {
-        const common = stat.isDirectory()
-          ? mark
-          : resolve(
-              dir,
-              readFileSync(mark, "utf8")
-                .replace(/^gitdir: /, "")
-                .trim(),
-            ).replace(/\/worktrees\/[^/]+$/, "")
-        const { heavy } = JSON.parse(readFileSync(join(dirname(common), workFolderName(), "config.json"), "utf8"))
-        return heavy.require_slot.map((source: string) => new RegExp(source))
-      }
-      if (dir === dirname(dir)) return []
-    }
+    const file = configFileOf(cwd)
+    if (file === null) return []
+    const { heavy } = JSON.parse(readFileSync(file, "utf8"))
+    return heavy.require_slot.map((source: string) => new RegExp(source))
   } catch {
     return []
   }
@@ -120,10 +128,30 @@ function needsGhPoll(text: string, command: string, cwd: string): boolean {
   }
 }
 
-// 어떤 명령인지 설정이 정한다. 설정 파일 둘만 읽고 실행 파일 이름이 없으면 끝낸다. cd 는 다른 저장소의 설정을 볼 수 있어 판정을 그대로 부른다
+const approvalConfig = () => createRequire(import.meta.url)("./approval-config.ts") as typeof ApprovalConfig
+
+// 머신이나 저장소의 설정에 approval 절이 있을 수 있는가. 대부분 없으므로 설정 모듈을 불러오기 전에 파일만 본다. 읽지 못한 파일은 규칙이 이유를 알리게 참으로 둔다
+function mayNeedApproval(cwd: string): boolean {
+  if (process.env.ORCH_DIR) return true
+  const folders = [cwd, process.env.CLAUDE_PROJECT_DIR].filter((dir) => dir !== undefined && dir !== "")
+  return [machineConfigPath(), ...folders.map((dir) => configFileOf(realpathSync(dir)))].some((file) => {
+    if (file === null) return false
+    try {
+      const config = JSON.parse(readFileSync(file, "utf8"))
+      return config?.approval !== undefined
+    } catch (error) {
+      const { code } = error as NodeJS.ErrnoException
+      return code !== "ENOENT" && code !== "ENOTDIR"
+    }
+  })
+}
+
+// 어떤 명령인지 설정이 정한다. 설정에 있는 실행 파일의 이름이 명령에 없으면 끝낸다. cd 는 다른 저장소의 설정을 볼 수 있어 판정을 그대로 부른다
 function needsUnapproved(text: string, command: string, cwd: string): boolean {
   try {
     if (!/cd|pushd/.test(command)) {
+      if (!mayNeedApproval(cwd)) return false
+      const { approvalSettings, sessionDirs } = approvalConfig()
       const { shapes, problems } = approvalSettings(sessionDirs(cwd))
       if (problems.length === 0 && !shapes.some(([program]) => text.includes(program))) return false
     }
@@ -135,7 +163,10 @@ function needsUnapproved(text: string, command: string, cwd: string): boolean {
   }
 }
 
-const approvalOn = (cwd: string): boolean => approvalSettings(sessionDirs(cwd)).shapes.length > 0
+function approvalOn(cwd: string): boolean {
+  const { approvalSettings, sessionDirs } = approvalConfig()
+  return approvalSettings(sessionDirs(cwd)).shapes.length > 0
+}
 
 export const BASH_RULES: readonly BashRule[] = [
   { file: "block-cross-mac.ts", needs: needsCrossMac },
