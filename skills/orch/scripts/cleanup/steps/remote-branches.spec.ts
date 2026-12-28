@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict"
 import { mkdirSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { beforeEach, describe, test, type TestContext } from "node:test"
 import { calls, exists, fx, git, has, inWorld, lacks, remoteBranches, renamedWorktree, runSweep, worktree } from "../../../tests/fixtures/cleanup-sweep.ts"
 import { breakLaunch } from "../../../tests/fixtures/temp-worktrees.ts"
@@ -13,6 +13,7 @@ import { stateFile } from "../../lib/state-layout.ts"
 import { editRemoteKeep } from "../../lib/cleanup/remote-keep.ts"
 import { editCloudRecords, newCloudRecord } from "../../lib/cloud/records.ts"
 import { pathOf } from "../../lib/paths.ts"
+import { recordLaunch } from "../../lib/launch/launched.ts"
 
 const APPLY = ["--remote-branches", "--apply"]
 
@@ -357,7 +358,8 @@ describe("PR 이력이 없는 원격 브랜치", () => {
   test("같은 브랜치의 진행 중인 지시서가 있으면 기준에 들어간 브랜치와 닫힌 PR 의 브랜치를 남긴다", async (t) => {
     folded("feat-active")
     closedPr("feat-active-pr", remoteOnly("feat-active-pr"), { number: 7, state: "CLOSED" })
-    const path = join(fx.tmp, "spec.md")
+    const path = inWorld(() => join(pathOf("specs", fx.repo), "active.md"))
+    mkdirSync(dirname(path), { recursive: true })
     writeFileSync(path, "브랜치: `feat-active`\n브랜치: `feat-active-pr`\n")
     fx.tasks = [{ id: "task_running", status: "running", spec: path }]
     identities(t)
@@ -370,7 +372,8 @@ describe("PR 이력이 없는 원격 브랜치", () => {
   test("진행 중인 작업의 지시서나 그 목록을 읽지 못하면 저장소의 삭제를 멈춘다", async (t) => {
     folded("feat-unknown-work")
     identities(t)
-    fx.tasks = [{ id: "task_running", status: "running", spec: join(fx.tmp, "missing.md") }]
+    const missing = inWorld(() => join(pathOf("specs", fx.repo), "missing.md"))
+    fx.tasks = [{ id: "task_running", status: "running", spec: missing }]
     let out = await runSweep(APPLY, { code: 2 })
     kept("feat-unknown-work", out)
     has(out, "지시서에서 브랜치를 읽지 못했다")
@@ -378,6 +381,38 @@ describe("PR 이력이 없는 원격 브랜치", () => {
     out = await runSweep(APPLY, { code: 2 })
     kept("feat-unknown-work", out)
     has(out, "지시서 목록을 읽지 못했다")
+  })
+
+  test("다른 저장소의 경로처럼 보이는 글자가 오래된 Task 에 남아 있어도 이 저장소의 정리를 이어 간다", async () => {
+    closedPr("feat-closed", remoteOnly("feat-closed"), { number: 7, state: "CLOSED" })
+    fx.tasks = [{ id: "task_foreign", status: "running", spec: "확인 자료 /some-other-plan/phase-05.md /some-other-plan/phase-06.md" }]
+    const out = await runSweep(APPLY)
+    deleted("feat-closed", out)
+    assert.equal(out.split("\n").filter((line) => line.includes("이 저장소의 지시서가 아닌 경로")).length, 1, out)
+    has(out, "/some-other-plan/phase-05.md")
+  })
+
+  test("저장소를 모르는 worker 가 있으면 PR 없는 브랜치를 남기고 끝 커밋이 같은 닫힌 PR 의 브랜치는 정리한다", async (t) => {
+    folded("feat-ambiguous")
+    closedPr("feat-from-pr", remoteOnly("feat-from-pr"), { number: 7, state: "CLOSED" })
+    fx.tasks = [{ id: "task_worker", status: "running", spec: "" }]
+    fx.allWorkers = [{ taskId: "task_worker", dispatchId: "ctx_unknown", dispatchStatus: "running", runId: "run_unknown" }]
+    identities(t)
+    const out = await runSweep(APPLY)
+    kept("feat-ambiguous", out)
+    deleted("feat-from-pr", out)
+    has(out, "저장소를 확인하지 못한 worker")
+  })
+
+  test("워크트리 경로가 없는 worker 도 이 저장소의 띄우기 기록에서 브랜치를 찾는다", async () => {
+    closedPr("feat-launch", remoteOnly("feat-launch"), { number: 7, state: "CLOSED" })
+    fx.tasks = [{ id: "task_worker", status: "running", spec: "" }]
+    fx.allWorkers = [{ taskId: "task_worker", dispatchId: "ctx_launch", dispatchStatus: "running", runId: "run_own" }]
+    inWorld(() => recordLaunch(fx.repo, { dispatch: "ctx_launch", branch: "feat-launch", worktree: join(fx.tmp, "old"), run: "run_own", terminal: null }))
+    const out = await runSweep(APPLY)
+    kept("feat-launch", out)
+    has(out, "진행 중인 작업이 쓴다")
+    lacks(out, "저장소를 확인하지 못한 worker")
   })
 
   test("대기열과 클라우드에 걸린 지시서의 브랜치는 워크트리가 없어도 남긴다", async (t) => {

@@ -20,14 +20,17 @@
 //     작성자 목록이 잘렸을 수 있으면 삭제할 브랜치 이름으로 다시 읽어 예전 PR 의 남김 표시도 확인한다.
 //     PR 이 없는 브랜치는 끝 커밋을 이 저장소에 보관한 뒤 지운다. 지운 이름, 끝 커밋과 복원 명령을 정리 기록에 적는다.
 import { appendFileSync } from "node:fs"
-import { realPath, savedText, saveText } from "../../lib/fs.ts"
+import { inside, isFile, realPath, savedText, saveText } from "../../lib/fs.ts"
+import { join } from "node:path"
+import { pathOf } from "../../lib/paths.ts"
+import { WORK_FOLDER_NAMES } from "../../lib/work-folder.ts"
 import { stateFile } from "../../lib/state-layout.ts"
 import { withOwnerLock } from "../../lib/owner-lock.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
 import { allLaunches } from "../../lib/launch/launched.ts"
 import { unfinishedClouds } from "../../lib/cloud/records.ts"
 import { isLive } from "../../lib/worker/worker-state.ts"
-import { workerWorktree } from "../../lib/cleanup/ownership.ts"
+import { rowHandles, workerWorktree } from "../../lib/cleanup/ownership.ts"
 import { branchesOf, branchUnreadable } from "../../lib/spec/spec.ts"
 import { remoteKeepReason, remotePrState } from "../../lib/cleanup/remote-keep.ts"
 import type { RemoteBranchDeletion } from "../../lib/cleanup/remote-branches-history.schema.ts"
@@ -52,6 +55,7 @@ const MIN_AGE_SECONDS = 7 * 24 * 60 * 60
 
 type Deletion = { name: string; tip: string; pr?: ClosedPr }
 type Unmerged = { name: string; tip: string; why: string }
+type ActiveBranches = { branches: Set<string>; detachedHeads: Set<string>; unattributed: number }
 
 type ClosedPr = { body?: unknown; number: number; state: string; headRefName: string; headRefOid: string; baseRefName: string; isCrossRepository: boolean }
 
@@ -155,24 +159,63 @@ function usedRemoteNames(repo: string, worktreeBranches: ReadonlySet<string>): M
 }
 
 // 대기열과 클라우드 기록 자체도 다시 읽는다. 앞 단계의 지시서 정리 때 읽은 목록에 들어 있지 않을 수 있다.
-async function activeBranches(ctx: StepContext): Promise<Set<string> | string> {
-  const { repo, args } = ctx
+async function activeBranches(ctx: StepContext, specsDir: string | null): Promise<ActiveBranches | string> {
+  const { repo, args, terminals, log } = ctx
   try {
     const live = await args.allLiveSpecs?.()
     if (!live) return "진행 중인 작업의 지시서 목록을 읽지 못했다"
-    const paths = new Set([...live, ...queuedSpecPaths(repo)])
-    const branches = new Set(unfinishedClouds(repo).flatMap((row) => [row.branch, row.specBranch].filter(Boolean)))
+    const main = git(repo, "branch", "--show-current")
+    if (main.code !== 0) return "주 checkout 의 브랜치를 읽지 못했다"
+    const trees = new Map([[realPath(repo), main.out], ...worktrees(repo).map(([path, name]): [string, string] => [realPath(path), name])])
+    const dirs = [pathOf("specs", repo), ...(specsDir ? [specsDir] : [])]
+    for (const path of trees.keys()) for (const folder of WORK_FOLDER_NAMES) dirs.push(join(path, folder, "worker-specs"))
+    const roots = dirs.map(realPath)
+    const localSpec = (path: string): boolean => roots.some((root) => inside(path, root))
+    const cloud = unfinishedClouds(repo)
+    const branches = new Set(cloud.flatMap((row) => [row.branch, row.specBranch].filter(Boolean)))
+    const required = new Set(queuedSpecPaths(repo))
+    const paths = new Set([...required, ...[...live].filter(localSpec)])
+    const ignored = [...live].filter((path) => !paths.has(path) && !isFile(path))
+    if (ignored.length) log(`이 저장소의 지시서가 아닌 경로 ${ignored.length}개 건너뜀 (${ignored.slice(0, 5).join(", ")})`)
+
+    const workers = (await args.allWorkers()).filter(isLive)
+    const launches = new Map(allLaunches(repo).map((launch) => [launch.dispatch, launch]))
+    const terminalPaths = new Map(terminals.flatMap((row) => (typeof row.worktreePath === "string" ? [[row.handle, realPath(row.worktreePath)] as const] : [])))
+    const detachedHeads = new Set<string>()
+    let unattributed = 0
+    for (const worker of workers) {
+      const launch = typeof worker.dispatchId === "string" ? launches.get(worker.dispatchId) : undefined
+      const knownPaths = [workerWorktree(worker), ...[...rowHandles(worker)].map((handle) => terminalPaths.get(handle))]
+      const own = [...trees.keys()].filter((tree) => knownPaths.some((path) => path && inside(path, tree)))
+      if (launch?.branch) branches.add(launch.branch)
+      if (launch?.spec && !launch.branch && !own.length) {
+        const spec = realPath(launch.spec)
+        required.add(spec)
+        paths.add(spec)
+      }
+      if (launch && !launch.branch && !launch.spec && !own.length) return "이 저장소에서 도는 worker 의 워크트리나 브랜치를 읽지 못했다"
+      for (const tree of own) {
+        const name = trees.get(tree)
+        if (name) branches.add(name)
+        else {
+          const head = git(tree, "rev-parse", "--verify", "HEAD")
+          if (head.code !== 0 || !head.out) return `진행 중인 worker 의 끝 커밋을 읽지 못했다: ${tree}`
+          detachedHeads.add(head.out)
+        }
+      }
+      // Run 하나가 여러 저장소를 맡을 수 있다. 워크트리나 띄우기 기록으로 연결되지 않은 worker 가 있으면
+      // PR 으로 끝 커밋을 되찾을 수 있는 가지까지만 정리한다.
+      if (!launch && !knownPaths.some(Boolean)) unattributed++
+    }
     for (const path of paths) {
       const text = readText(path)
       if (text === null || branchUnreadable(text)) return `진행 중인 작업의 지시서에서 브랜치를 읽지 못했다: ${path}`
-      for (const name of branchesOf(text)) branches.add(name)
+      const names = branchesOf(text)
+      if (!names.length && required.has(path) && !cloud.some((row) => realPath(row.spec) === path && row.specBranch)) return `진행 중인 작업의 지시서에 브랜치가 없다: ${path}`
+      for (const name of names) branches.add(name)
     }
-    const workers = (await args.allWorkers()).filter(isLive)
-    const dispatches = new Set(workers.map((row) => row.dispatchId))
-    const worktreePaths = new Set(workers.map(workerWorktree))
-    for (const launch of allLaunches(repo)) if (launch.branch && dispatches.has(launch.dispatch)) branches.add(launch.branch)
-    for (const [path, name] of worktrees(repo)) if (name && worktreePaths.has(realPath(path))) branches.add(name)
-    return branches
+    if (unattributed) log(`저장소를 확인하지 못한 worker ${unattributed}개가 있어 PR 없는 원격 브랜치를 남긴다`)
+    return { branches, detachedHeads, unattributed }
   } catch (e) {
     return `진행 중인 작업 기록을 읽지 못했다: ${(e as Error).message}`
   }
@@ -185,24 +228,24 @@ function readBase(repo: string, base: string, tip: string | undefined): string |
   return git(repo, "rev-parse", "--verify", "-q", ref).out === tip && hasCommit(repo, tip) ? tip : null
 }
 
-function myOldCommits(repo: string, tip: string, base: string, emails: ReadonlySet<string>, now: number): boolean {
+function commitKeepReason(repo: string, tip: string, base: string, emails: ReadonlySet<string>, now: number): string | null {
   const format = "--format=%at%x00%ct%x00%ae"
   let got = git(repo, "log", format, tip, "--not", base)
-  if (got.code !== 0) return false
+  const missing = "끝 커밋의 작성자나 시각을 읽지 못했다"
+  if (got.code !== 0) return missing
   // 기준에 커밋이 이미 모두 있으면 끝 커밋을 본다. 나머지는 브랜치에만 있는 커밋을 모두 확인한다.
   if (!got.out) got = git(repo, "log", format, "-1", tip)
-  return (
-    got.code === 0 &&
-    got.out !== "" &&
-    lines(got.out).every((line) => {
-      const [authored, committed, email, extra] = line.split("\0")
-      if (!authored || !committed || !email || extra !== undefined) return false
-      const address = email.toLowerCase().replace(/^\d+\+(?=[^@]+@users\.noreply\.github\.com$)/, "")
-      if (!emails.has(address) && !emails.has(email.toLowerCase())) return false
-      const dates = [Number(authored), Number(committed)]
-      return dates.every((date) => Number.isSafeInteger(date) && date > 0 && now / 1000 - date >= MIN_AGE_SECONDS)
-    })
-  )
+  if (got.code !== 0 || !got.out) return missing
+  for (const line of lines(got.out)) {
+    const [authored, committed, email, extra] = line.split("\0")
+    if (!authored || !committed || !email || extra !== undefined) return missing
+    const address = email.toLowerCase().replace(/^\d+\+(?=[^@]+@users\.noreply\.github\.com$)/, "")
+    if (!emails.has(address) && !emails.has(email.toLowerCase())) return "내가 작성한 커밋인지 확인하지 못했다"
+    const dates = [Number(authored), Number(committed)]
+    if (!dates.every((date) => Number.isSafeInteger(date) && date > 0)) return missing
+    if (dates.some((date) => now / 1000 - date < MIN_AGE_SECONDS)) return "커밋 뒤 7일이 지나지 않았다"
+  }
+  return null
 }
 
 function notices(ctx: StepContext, heads: ReadonlyMap<string, string>, unmerged: Unmerged[]): void {
@@ -292,7 +335,7 @@ async function sweepRemoteBranches(ctx: StepContext, state: StepState): Promise<
   if (typeof open === "string") return skipped(open)
   const used = usedRemoteNames(repo, state.remaining)
   if (typeof used === "string") return skipped(used)
-  const active = await activeBranches(ctx)
+  const active = await activeBranches(ctx, state.specsDir)
   if (typeof active === "string") return skipped(active)
   const byName = new Map<string, ClosedPr[]>()
   for (const pr of prs) byName.set(pr.headRefName, [...(byName.get(pr.headRefName) ?? []), pr])
@@ -314,11 +357,11 @@ async function sweepRemoteBranches(ctx: StepContext, state: StepState): Promise<
     if (group.some((pr) => pr.isCrossRepository)) reason = "fork 의 브랜치다"
     else if (longLivedReason(repo, name, base)) reason = "보호 브랜치다"
     else if (used.has(name)) reason = used.get(name)
-    else if (active.has(name)) reason = "진행 중인 작업이 쓴다"
+    else if (active.branches.has(name) || active.detachedHeads.has(tip)) reason = "진행 중인 작업이 쓴다"
     else if (open.bases.has(name)) reason = "열린 PR 의 base 다"
     else if (open.heads.has(name)) reason = "열린 PR 의 head 다"
     if (reason) {
-      if (group.length) log(`원격 브랜치 남김 ${name}: ${reason}`)
+      if (group.length || !apply) log(`원격 브랜치 남김 ${name}: ${reason}`)
       continue
     }
     if (group.length) {
@@ -341,15 +384,23 @@ async function sweepRemoteBranches(ctx: StepContext, state: StepState): Promise<
       continue
     }
     if (baseTip === undefined) baseTip = readBase(repo, base, heads.get(base))
-    if (!baseTip || !hasCommit(repo, tip) || !myOldCommits(repo, tip, baseTip, emails, now)) continue
+    const keep = !baseTip ? "원격 기준 브랜치를 받지 못했다" : !hasCommit(repo, tip) ? "원격 끝 커밋을 받지 못했다" : commitKeepReason(repo, tip, baseTip, emails, now)
+    if (keep || !baseTip) {
+      if (!apply && keep) log(`원격 브랜치 남김 ${name}: ${keep}`)
+      continue
+    }
     // 끝 커밋이 내 것이어도 다른 사람이 만든 PR 이 하나라도 있으면 PR 없는 지우기 대상으로 보지 않는다.
     const history = ghList(repo, { state: "all", head: name, limit: 1, fields: "number" }, apply)
     if (typeof history === "string") return skipped(history)
-    if (history.length) continue
+    if (history.length || active.unattributed) {
+      if (!apply) log(`원격 브랜치 남김 ${name}: ${history.length ? "같은 이름의 PR 이력이 있다" : "저장소를 확인하지 못한 worker 가 있다"}`)
+      continue
+    }
     const ancestor = isAncestor(repo, tip, baseTip)
     if (ancestor === true || (ancestor === false && (rewrittenInto(repo, tip, [baseTip]) || squashedInto(repo, tip, baseTip)))) {
       deletions.push({ name, tip })
     } else if (ancestor === false) unmerged.push({ name, tip, why: "기준에 모든 변경이 들어갔는지 확인하지 못했다" })
+    else if (!apply) log(`원격 브랜치 남김 ${name}: 기준과의 커밋 관계를 읽지 못했다`)
   }
   const openBeforeDelete = apply && deletions.length ? openRefs(repo, true) : open
   if (typeof openBeforeDelete === "string") return skipped(openBeforeDelete)
