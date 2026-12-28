@@ -9,8 +9,6 @@
 // 그 두 키는 절이 틀리면 ConfigError 를 그대로 던진다. unattended() 처럼 넘어가지 않는다.
 
 import { existsSync, readFileSync } from "node:fs"
-import { homedir } from "node:os"
-import { join } from "node:path"
 import { ConfigError } from "../../core/config.ts"
 import { machineDistribute, type MachineDistribute } from "../../core/distribute.ts"
 import {
@@ -30,11 +28,10 @@ import {
   machineValueProblems,
 } from "../../core/machine-config.ts"
 import { isObject } from "../../core/json.ts"
+import { machineConfigPath } from "./machine.ts"
 import type { Capacity, MachineConfig } from "./machine-config.schema.ts"
 
-export function machineConfigPath(): string {
-  return process.env.ORCH_MACHINE_CONFIG || join(homedir(), ".config", "orch", "config.json")
-}
+export { machineConfigPath }
 
 function parse(file: string): unknown {
   try {

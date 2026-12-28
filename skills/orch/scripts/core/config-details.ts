@@ -166,6 +166,10 @@ export const CONFIG_DETAILS: Readonly<Record<string, string>> = {
   "distribute.enabled": `${BOOL}. 인스턴스별 상한과 대기 시간은 머신 설정(orch config show --machine distribute)이 둔다`,
   "distribute.instances": "타입: 겹치지 않는 인스턴스 id 문자열 목록",
 
+  "approval.commands":
+    '타입: 문자열 목록. 예: ["chat send", "cloud deploy run"]. 낱말이 차례로 맞는 명령만 막으므로 같은 도구의 조회는 적지 않으면 통과한다. npx 로 부르는 도구는 npx 부터 적는다. 모든 저장소에 적용할 꼴은 머신 설정의 같은 키에 적고(orch config set approval.commands \'[...]\' --json --machine), 두 목록을 합쳐 본다',
+  "approval.skip_options": '타입: 옵션 이름 목록. 예: ["--preview-only", "-h"]. `--dry-run=false` 처럼 끈 값은 통과시키지 않는다',
+
   "knowledge.repo": "타입: 비지 않은 문자열",
   "knowledge.layers": "타입: 겹치지 않는 비지 않은 문자열 목록. 있으면 orch knowledge add 의 층 값이 그 가운데 하나여야 한다",
   "knowledge.search": "타입: 비지 않은 문자열 목록(argv)",
