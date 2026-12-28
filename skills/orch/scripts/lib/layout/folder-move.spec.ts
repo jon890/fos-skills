@@ -346,6 +346,25 @@ test("치운 기록이 있는데 되돌리지 못하고 물러나면, 이유에 
   assert.match((answer as { reason: string }).reason, /멈췄다.*\.foreman\/store-gate\/late-\d+/)
 })
 
+test("옛 버전의 폴더를 치우지도 못하고 물러나면, 치웠다고 알리지 않고 그 파일을 그 자리에 둔다", { skip: process.getuid?.() === 0 }, () => {
+  done(move())
+  try {
+    const answer = withMoveProbe(
+      (step) => {
+        if (step !== "표지 파일 지우기") return
+        put(".orch/board.json", '{"items":["옛 버전"]}')
+        chmodSync(repo, 0o555)
+      },
+      () => move("old"),
+    )
+    assert.equal(answer.kind, "deferred")
+    assert.doesNotMatch((answer as { reason: string }).reason, /late-/)
+  } finally {
+    chmodSync(repo, 0o755)
+  }
+  assert.equal(read(".orch/board.json"), '{"items":["옛 버전"]}')
+})
+
 // ---- 옛 버전이 옛 자리에 쓰는 경우 ----
 
 const LATE = /^store-gate\/late-\d+(-\d+)?$/

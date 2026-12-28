@@ -26,7 +26,7 @@ import { moveUnfinished } from "../state-move.ts"
 import { isLive } from "../worker/worker-state.ts"
 import { ownWorktree } from "../worker/worktree-scope.ts"
 import { NEW_FOLDER, OLD_FOLDER, type WorkFolderName } from "../work-folder.ts"
-import { commandsIn, orchRun, unawareRuns, unawareSessions } from "./folder-process.ts"
+import { commandsIn, unawareRuns, unawareSessions } from "./folder-process.ts"
 import { busy, processTable, withIdleLocks, type Process } from "./move-check.ts"
 
 // 바깥을 보는 자리. 테스트가 프로세스 목록과 worker 목록을 준다
@@ -82,7 +82,7 @@ export function versionProblem(table: Process[], looks: FolderLooks): string | n
 function commandProblem(main: string, table: Process[], looks: FolderLooks): string | null {
   const runs = commandsIn(main, table, looks.cwds)
   if (runs.length === 0) return null
-  const names = [...new Set(runs.map((one) => orchRun(one.command)!.script.split("/").at(-1)!))]
+  const names = [...new Set(runs.map((one) => one.script.split("/").at(-1)!))]
   return `${COMMAND_RUNS}(${shown(names)}, pid ${pids(runs)})`
 }
 

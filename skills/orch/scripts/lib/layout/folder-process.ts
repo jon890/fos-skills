@@ -3,8 +3,9 @@
 
 import { existsSync, readFileSync, statSync } from "node:fs"
 import { homedir } from "node:os"
-import { dirname, isAbsolute, join, resolve } from "node:path"
+import { dirname, isAbsolute, join, resolve, sep } from "node:path"
 import { mainCheckout } from "../git.ts"
+import { isWorkFolderName } from "../work-folder.ts"
 import { machineDir } from "../machine/machine.ts"
 import { knowsFolderMove, readSessionMark } from "../machine/session-version.ts"
 import { cwdAll } from "../process.ts"
@@ -15,19 +16,30 @@ import { parseIgnoredSessions, type IgnoredSessions } from "./folder-ignored.sch
 
 // node 가 실행한 orch 스크립트. 번들 폴더의 이름에 공백이 있을 수 있어 낱말로 나누지 않고, node 의 옵션 바로 뒤에서 시작하는 경로만 본다.
 // 인자로 orch 파일을 받은 다른 명령(타입 검사, 편집기)은 세지 않는다.
-// 상대 경로로 띄웠으면 bundle 도 상대 경로다. 그 프로세스의 작업 폴더로 푼다
 const NODE = /^(?:\S*\/)?(?:node|bun|deno)(?:\s+(?:(?:--import|--require|-r)\s+\S+|-\S+))*\s+/
 const SCRIPT = /^((?:.*?\/)?)(skills\/orch\/(?:bin\/orch\.ts|(?:scripts|hooks)\/[\w./-]+\.ts)|extensions\/work-board\/bin\/[\w-]+\.ts)(?=\s|$)/
 
-export type OrchRun = { bundle: string; script: string; args: string }
+// 상대 경로는 그 프로세스의 작업 폴더로 푼다. 번들을 알아내지 못하면 bundle 이 null 이다
+export type OrchRun = { bundle: string | null; script: string; args: string }
 
-export function orchRun(command: string): OrchRun | null {
+const ORCH_HOME = join(import.meta.dirname, "../../..")
+
+export function orchRun(command: string, cwdOf: () => string | null = () => null): OrchRun | null {
   const node = NODE.exec(command)
   if (node === null || isTestCommand(command)) return null
   const rest = command.slice(node[0].length)
-  const found = SCRIPT.exec(rest)
-  if (found === null || /\.[cm]?[jt]s\s/.test(found[1])) return null
-  return { bundle: found[1].replace(/\/$/, "") || (found[1] ? "/" : "."), script: found[2], args: rest.slice(found[0].length).trim() }
+  const split = (text: string): OrchRun | null => {
+    const found = SCRIPT.exec(text)
+    if (found === null || /\.[cm]?[jt]s\s/.test(found[1])) return null
+    return { bundle: isAbsolute(found[1]) ? found[1].replace(/(.)\/$/, "$1") : null, script: found[2], args: text.slice(found[0].length).trim() }
+  }
+  if (rest.startsWith("/")) return split(rest)
+  const file = /^\S+\.ts(?=\s|$)/.exec(rest)?.[0]
+  if (file === undefined) return split(rest)
+  const cwd = cwdOf()
+  if (cwd !== null) return split(resolve(cwd, file) + rest.slice(file.length))
+  // 작업 폴더를 모르면 skills/orch 안에서 띄운 스크립트일 수 있는지도 이름으로 본다
+  return split(rest) ?? (existsSync(join(ORCH_HOME, file)) ? { bundle: null, script: join("skills/orch", file), args: rest.slice(file.length).trim() } : null)
 }
 
 const loopMode = (run: OrchRun): "foreground" | "tick" | null => {
@@ -120,13 +132,11 @@ export function unawareRuns(table: Process[], cwds: Cwds = readCwds): Process[] 
   }
   return table.filter((one) => {
     if (one.pid === process.pid) return false
-    const run = orchRun(one.command)
+    const run = orchRun(one.command, () => whereOf(one.pid))
     if (run === null) return false
     // 틱 자식은 루프가 띄운다. 부모가 표시를 남긴 루프면 같은 번들이다
     if (loopMode(run) !== null) return !ancestors(one.pid, byPid).some(marked)
-    if (isAbsolute(run.bundle)) return !knowsFolderMove(run.bundle)
-    const cwd = whereOf(one.pid)
-    return cwd === null || !knowsFolderMove(resolve(cwd, run.bundle))
+    return run.bundle === null || !knowsFolderMove(run.bundle)
   })
 }
 
@@ -134,24 +144,24 @@ export function unawareRuns(table: Process[], cwds: Cwds = readCwds): Process[] 
 
 const expand = (path: string): string => (path.startsWith("~/") ? join(homedir(), path.slice(2)) : path)
 
-function mainOf(dir: string): string | null {
-  const full = expand(dir)
-  return existsSync(full) ? mainCheckout(full) : null
-}
-
-// 인자의 경로가 든 저장소. 아직 없는 파일이면 있는 상위 폴더로 본다
+// 경로가 든 저장소. 작업 폴더 안의 경로면 그 바로 위가 저장소다. git 이 아닌 홈은 이렇게만 알 수 있다. 아직 없는 파일이면 있는 상위 폴더로 본다
 function mainAt(path: string): string {
-  let at = path
+  const parts = path.split(sep)
+  const inFolder = parts.findIndex((part, n) => n > 0 && isWorkFolderName(part))
+  let at = inFolder < 0 ? path : parts.slice(0, inFolder).join(sep) || sep
   while (!existsSync(at) && at !== dirname(at)) at = dirname(at)
   return mainCheckout(statSync(at, { throwIfNoEntry: false })?.isDirectory() === false ? dirname(at) : at)
 }
+
+// 있는지 보지 않아도 경로라고 알 수 있는 상대 경로. feat/a 같은 브랜치 이름과 구분한다
+const plainlyPath = (word: string): boolean => /^\.{1,2}(?:\/|$)/.test(word) || word.split("/").some(isWorkFolderName)
 
 // 인자에서 경로로 볼 낱말. 공백이 든 경로는 다음 옵션 앞까지 이어 붙여 있는 것을 고른다
 function pathWords(args: string): string[] {
   const words = args.split(/\s+/).filter(Boolean)
   return words.flatMap((word, n) => {
     const first = word.replace(/^--[\w-]+=/, "").replace(/^path:/, "")
-    if (!/^(?:\/|~\/|\.{1,2}(?:\/|$))/.test(first) && !(first.includes("/") && !first.includes("://"))) return []
+    if (!plainlyPath(first) && (!first.includes("/") || first.includes("://"))) return []
     let [whole, best] = [first, first]
     for (const next of words.slice(n + 1)) {
       if (next.startsWith("--")) break
@@ -165,34 +175,38 @@ function pathWords(args: string): string[] {
 // 저장소 main 에서 도는 orch 명령과 훅. 부른 명령과 그 부모는 세지 않는다. 상주 루프는 잠금(loop.lock)으로 보므로 여기서는 그 자식만 센다.
 // 인자의 경로가 하나라도 main 의 것이면 이 저장소의 명령이다. 다른 저장소에서 --worktree 나 --spec 으로 이 저장소의 일을 할 수 있다.
 // 다른 저장소의 명령은 --repo 나, 자식의 --repo 나, 작업 폴더로 알아본다. 그래도 모르면 이 저장소로 본다
-export function commandsIn(main: string, table: Process[], cwds: Cwds = readCwds): Process[] {
+export function commandsIn(main: string, table: Process[], cwds: Cwds = readCwds): (Process & { script: string })[] {
   const byPid = new Map(table.map((one) => [one.pid, one]))
   const own = new Set([process.pid, ...ancestors(process.pid, byPid)])
-  const runs = table.filter((one) => {
-    const run = own.has(one.pid) ? null : orchRun(one.command)
-    return run !== null && !waitsLong(run) && !runsLoop(run)
-  })
   const whereOf = cwdReader(cwds)
-  const touches = (one: Process): boolean =>
-    pathWords(orchRun(one.command)!.args).some((word) => {
+  const runs = table.flatMap((one) => {
+    const run = own.has(one.pid) ? null : orchRun(one.command, () => whereOf(one.pid))
+    return run === null || waitsLong(run) || runsLoop(run) ? [] : [{ one, run }]
+  })
+  const touches = ({ one, run }: (typeof runs)[number]): boolean =>
+    pathWords(run.args).some((word) => {
       const path = expand(word)
       if (isAbsolute(path)) return mainAt(path) === main
       const cwd = whereOf(one.pid)
-      return cwd !== null && existsSync(resolve(cwd, path)) && mainAt(resolve(cwd, path)) === main
+      if (cwd === null) return plainlyPath(path)
+      const full = resolve(cwd, path)
+      return (plainlyPath(path) || existsSync(full)) && mainAt(full) === main
     })
-  const repoOf = (one: Process): string | null => {
+  const repoOf = ({ one }: (typeof runs)[number]): string | null => {
     const named = repoArgOf(one.command)
     if (named !== null) return named
     // 상대 경로로 준 --repo 는 작업 폴더의 저장소와 다를 수 있다
     const given = /(?:^|\s)--repo[=\s]+(\S+)/.exec(one.command)?.[1]
     const cwd = whereOf(one.pid)
-    if (given !== undefined) return cwd === null ? null : mainOf(resolve(cwd, expand(given)))
-    const child = runs.find((other) => other.ppid === one.pid && repoArgOf(other.command) !== null)
-    if (child) return repoArgOf(child.command)
-    return cwd === null ? null : mainOf(cwd)
+    if (given !== undefined) return cwd === null ? null : mainAt(resolve(cwd, expand(given)))
+    const child = runs.find((other) => other.one.ppid === one.pid && repoArgOf(other.one.command) !== null)
+    if (child) return repoArgOf(child.one.command)
+    return cwd === null ? null : mainAt(cwd)
   }
-  return runs.filter((one) => {
-    const repo = repoOf(one)
-    return repo === null || repo === main || touches(one)
-  })
+  return runs
+    .filter((each) => {
+      const repo = repoOf(each)
+      return repo === null || repo === main || touches(each)
+    })
+    .map(({ one, run }) => ({ ...one, script: run.script }))
 }

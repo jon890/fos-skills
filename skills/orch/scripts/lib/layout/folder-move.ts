@@ -199,7 +199,7 @@ function setAside(main: string, base: WorkFolderName, record: FolderMoveRecord):
 }
 
 function finish(main: string, name: WorkFolderName, record: FolderMoveRecord): FolderResult {
-  const late = [...new Set(record.late)].filter((place) => kindOf(join(main, name, place)) !== null)
+  const late = setAsidePlaces(main, name, record)
   const result: FolderResult = { at: new Date().toISOString(), outcome: name === NEW_FOLDER ? "moved" : "reverted", late, notified: false }
   step("결과", () => put(main, name, LAST, result))
   rmSync(join(main, name, ASK), { force: true })
@@ -337,9 +337,14 @@ function moveNew(main: string, record: FolderMoveRecord): FolderAnswer {
   }
 }
 
-// 물러나면서 진행 기록과 함께 사라질, 치운 폴더의 자리
-const asideText = (main: string, record: FolderMoveRecord): string =>
-  record.late.length === 0 ? "" : `. 그사이 옛 버전이 ${OLD_FOLDER} 에 만든 파일을 따로 뒀다: ${record.late.map((place) => join(main, NEW_FOLDER, place)).join(", ")}`
+// 치우기로 적은 자리 가운데 실제로 치운 것
+const setAsidePlaces = (main: string, name: WorkFolderName, record: FolderMoveRecord): string[] => [...new Set(record.late)].filter((place) => kindOf(join(main, name, place)) !== null)
+
+// 물러나면 진행 기록과 함께 사라질, 치운 폴더의 자리
+function asideText(main: string, record: FolderMoveRecord): string {
+  const places = setAsidePlaces(main, NEW_FOLDER, record).map((place) => join(main, NEW_FOLDER, place))
+  return places.length === 0 ? "" : `. 그사이 옛 버전이 ${OLD_FOLDER} 에 만든 파일을 따로 뒀다: ${places.join(", ")}`
+}
 
 function moveOld(main: string, record: FolderMoveRecord): FolderAnswer {
   try {

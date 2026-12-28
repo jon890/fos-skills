@@ -186,20 +186,44 @@ test("다른 저장소에서 부른 명령도 --worktree, --spec, 상대 경로�
     [orch("bin/orch.ts", `spec lint --spec ${repo}/.orch/specs/a.md`), other],
     [orch("scripts/status/orch-status.ts", "--repo ../repo"), other],
     [`node skills/orch/scripts/status/orch-status.ts --repo ${repo}`, BUNDLE],
+    [orch("bin/orch.ts", "spec lint --spec ../repo/.orch/new.md"), other],
+    [`node scripts/status/orch-status.ts --repo ${repo}`, join(BUNDLE, "skills/orch")],
     ["node ./skills/orch/scripts/status/orch-status.ts --repo .", BUNDLE],
   ]
-  for (const [command, cwd] of cases.slice(0, 5)) {
+  for (const [command, cwd] of cases.slice(0, -1)) {
     at.state.table = [proc(105, command)]
     at.state.cwds = new Map([[105, cwd]])
     await kept(/orch 명령이나 훅.*pid 105/)
   }
-  const [command, cwd] = cases[5]
+  const [command, cwd] = cases.at(-1)!
   at.state.table = [proc(105, command)]
   at.state.cwds = null
   await kept(/pid 105/)
   at.state.cwds = new Map([[105, other]])
   await kept(/모르는 버전의 루프나 명령.*pid 105/)
   at.state.cwds = new Map([[105, cwd]])
+  await moved()
+})
+
+test("git 저장소가 아닌 홈을 옮길 때도, 다른 저장소에서 홈의 작업 폴더 안 파일을 인자로 준 명령이 돌면 막는다", async () => {
+  const home = join(at.top, "home")
+  mkdirSync(join(home, ".orch/specs"), { recursive: true })
+  writeFileSync(join(home, ".orch/board.json"), "{}")
+  const other = join(at.top, "other")
+  mkdirSync(join(other, ".git"), { recursive: true })
+  at.state.table = [proc(105, orch("bin/orch.ts", `spec lint --spec ${home}/.orch/specs/a.md`))]
+  at.state.cwds = new Map([[105, other]])
+  const answer = await at.inGit(() => moveFolderWhenIdle(home, "new", at.looks))
+  assert.match((answer as { reason?: string }).reason ?? "", /pid 105/)
+  at.state.table = []
+  assert.equal((await at.inGit(() => moveFolderWhenIdle(home, "new", at.looks))).kind, "done")
+})
+
+test("작업 폴더를 읽지 못한 프로세스가 skills/orch 안에서 띄운 스크립트일 수 있으면 막고, 다른 상대 경로 스크립트는 막지 않는다", async () => {
+  at.state.cwds = null
+  at.state.table = [proc(105, "node scripts/status/orch-status.ts")]
+  await kept(/pid 105/)
+  at.state.table = [proc(105, "node scripts/build-site.ts")]
   await moved()
 })
 
