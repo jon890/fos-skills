@@ -8,7 +8,7 @@ import { basename, join } from "node:path"
 import { test } from "node:test"
 import { tmp, board, states, setStates, run, sync, load, step, worker, git, gitRepo, launched } from "../../tests/helpers/board-sync-world.ts"
 import type { Json } from "../../tests/helpers/board-sync-world.ts"
-import { liveDispatches } from "./board-activity.ts"
+import { commandStatus, liveDispatches } from "./board-activity.ts"
 import { keptForeignPrs } from "./board-sync.ts"
 import { setRecord, updateFollowState } from "../lib/board/board-follow-state.ts"
 import { recordUnmatched, unmatchedRecords } from "../lib/board/board-unmatched.ts"
@@ -618,10 +618,10 @@ test("자기 저장소의 사라진 워크트리는 끊김이 되고, 함께 있
   ])
 })
 
-for (const [name, broken] of [
-  ["띄우기 기록 폴더", "launched-workers"],
-  ["띄우기 이력", "launch-history.jsonl"],
-]) {
+for (const [name, broken, code] of [
+  ["띄우기 기록 폴더", "launched-workers", 0],
+  ["띄우기 이력", "launch-history.jsonl", 1],
+] as const) {
   test(`${name}를 읽지 못하면 아무 worker 줄도 끝내지 않는다`, async () => {
     const mine = repoWith(join(tmp, "mine"), ["d-mine"])
     const path = join(mine.env.ORCH_DIR, "state", broken)
@@ -632,10 +632,41 @@ for (const [name, broken] of [
     const items = [{ id: "a", status: "doing", worktree: "removed", details: [step("1. 구현", false)], workers: [worker("impl", "removed", "d-mine"), worker("follow", "theirs", "d-theirs")] }]
     writeFileSync(join(tmp, "state.json"), JSON.stringify(states))
     writeFileSync(board, JSON.stringify({ items }))
-    await run(["--board", board, "--repo", mine.repo], { env: mine.env }).catch(() => {})
+    const result = await run(["--board", board, "--repo", mine.repo], { env: mine.env })
+    assert.equal(result.code, code, result.stdout + result.stderr)
+    assert.match(result.stderr, /띄우기 이력을 읽지 못해/)
     assert.deepEqual(load().a, items[0])
   })
 }
+
+test("done 항목의 작업 중 줄도 dispatch 가 살아 있으면 워크트리 폴더가 안 보여도 끊김으로 적지 않는다", async () => {
+  const mine = repoWith(join(tmp, "mine"), ["d-mine"])
+  setStates({ workers: [liveWorker("d-mine")] })
+  const item = { id: "a", status: "done", worktree: "removed", workers: [worker("verify", "removed", "d-mine")] }
+  const got = await syncFrom(mine, [item], [], { ORCA_TERMINAL_HANDLE: "term-main" })
+  assert.deepEqual(statuses(got.board.a), [["d-mine", "working"]])
+  assert.equal(got.board.a.worktree, "removed")
+})
+
+test("폴더가 안 보이는 살아 있는 worker 가 있으면 단계 명령이 그 항목을 wait 로 내리지 않는다", async () => {
+  const mine = repoWith(join(tmp, "mine"), ["d-mine"])
+  const item = { id: "a", status: "doing", details: [step("1. [wait: 사용자] 답", false)], workers: [worker("impl", "removed", "d-mine")] }
+  writeFileSync(board, JSON.stringify({ items: [item] }))
+  const settle = async (dispatchStatus: string) => {
+    writeFileSync(join(tmp, "state.json"), JSON.stringify({ workers: [{ ...liveWorker("d-mine"), dispatchStatus }] }))
+    let status: string | null = null
+    await run([], {
+      env: { ...mine.env, ORCA_TERMINAL_HANDLE: "term-main" },
+      command: () => {
+        status = commandStatus(mine.repo, board, [item])(item, false)
+        return 0
+      },
+    })
+    return status
+  }
+  // null 은 상태를 그대로 둔다는 뜻이다
+  assert.deepEqual([await settle("dispatched"), await settle("failed")], [null, "wait"])
+})
 
 test("살아 있는 dispatch 의 작업 중 줄은 워크트리 폴더가 안 보여도 끊김으로 적지 않는다", async () => {
   const mine = repoWith(join(tmp, "mine"), ["d-mine", "d-gone"])
@@ -678,7 +709,7 @@ test("상주 루프의 Run 이 등록돼 있으면 Orca 터미널 밖에서도 �
   const boardOnly = repoWith(join(tmp, "mine"), [])
   setStates({ workers: [liveWorker("d-live"), { dispatchId: "d-end", dispatchStatus: "completed", taskId: "task-end" }] })
   writeFileSync(join(tmp, "state.json"), JSON.stringify(states))
-  let got: { live: string[]; errors: string[] } | undefined
+  let got: { dispatches: string[]; errors: string[] } | undefined
   await run([], {
     env: boardOnly.env,
     command: () => {
@@ -687,7 +718,7 @@ test("상주 루프의 Run 이 등록돼 있으면 Orca 터미널 밖에서도 �
       return 0
     },
   })
-  assert.deepEqual(got, { live: ["d-live"], errors: [] })
+  assert.deepEqual(got, { dispatches: ["d-live"], errors: [] })
 })
 
 test("다른 저장소가 띄운 살아 있는 worker 의 줄은 이 저장소의 루프가 끊김으로 쓰지 않아 되살린 줄이 다음 틱에도 working 이다", async () => {

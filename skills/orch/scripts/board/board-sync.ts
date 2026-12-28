@@ -212,20 +212,7 @@ import { parseStepMark } from "../../../../extensions/work-board/hooks/step-mark
 import { stageTag, parseEventTag } from "../../../../extensions/work-board/hooks/event-tags.js"
 import { emit, short } from "../lib/output.ts"
 import { lineProblem } from "../../../../extensions/work-board/hooks/line-rules.js"
-import {
-  activityRepo,
-  currentBranch,
-  itemActivity,
-  linkedPrs,
-  liveDispatches,
-  ownPrs,
-  prNumber,
-  prSnapshot,
-  undonePrs,
-  waitedPrs as waitedPrsOf,
-  workerActivity,
-  type PrSnapshot,
-} from "./board-activity.ts"
+import { activityRepo, currentBranch, itemActivity, linkedPrs, ownPrs, prNumber, prSnapshot, undonePrs, waitedPrs as waitedPrsOf, workerActivity, type PrSnapshot } from "./board-activity.ts"
 import { baseTarget, finishRunning, followUpPrs, linkBase, openPrOps, prToLink, prToReflect, rowTargets, tagReached, type LinkTarget } from "./board-links.ts"
 
 const USAGE = "사용법: board-sync.ts [--board PATH] [--repo DIR] [--dry-run]"
@@ -598,20 +585,18 @@ export function main(argv: string[]): number {
       return 2
     }
   }
-  const reviewOrigins = reviewOriginsByItem(repo, items)
-  const read = activityRepo(repo, items)
-  if (read.ownershipError !== null) err(`board-sync: 띄우기 이력을 읽지 못해 폴더가 없다는 이유로 worker 줄을 끝내지 않는다: ${read.ownershipError}`)
+  let reviewOrigins: ReturnType<typeof reviewOriginsByItem>
+  try {
+    reviewOrigins = reviewOriginsByItem(repo, items)
+  } catch (e) {
+    err(`board-sync: 띄우기 이력을 읽지 못해 보드를 맞추지 않는다: ${(e as Error).message}`)
+    return 1
+  }
   // 머리 주석의 「살아 있는 dispatch」. 루프는 끊김 줄을 이미 판정해 --worker-revivals 로 주므로 루프 밖에서만 다시 묻는다
-  const openRows = items.filter((item) => item.status !== "done").flatMap(boardWorkerRows)
-  const asked = openRows.flatMap((row) => {
-    if (!row.dispatch || Object.hasOwn(workerEnds, row.dispatch) || Object.hasOwn(workerRevivals, row.dispatch)) return []
-    return (row.status === "lost" && !inLoop) || (row.status === "working" && read.gone(row.worktree)) ? [row.dispatch] : []
-  })
-  const alive = liveDispatches([repo, boardRepo(repo, board)], new Set(asked))
-  for (const error of alive.errors) err(`board-sync: Orca worker 목록을 읽지 못해 폴더로 판단한다: ${error.replace(/\s+/g, " ")}`)
-  for (const id of alive.live) workerRevivals[id] = "working"
-  const liveWorktrees = new Set(items.flatMap(boardWorkerRows).flatMap((row) => (row.dispatch && workerRevivals[row.dispatch] === "working" ? [row.worktree] : [])))
-  const activity = { ...read, gone: (worktree: string) => read.gone(worktree) && !liveWorktrees.has(worktree) }
+  const activity = activityRepo(repo, items, { board, ends: workerEnds, revivals: workerRevivals, askLost: !inLoop })
+  if (activity.ownershipError !== null) err(`board-sync: 띄우기 이력을 읽지 못해 폴더가 없다는 이유로 worker 줄을 끝내지 않는다: ${activity.ownershipError}`)
+  for (const error of activity.live.errors) err(`board-sync: Orca worker 목록을 읽지 못해 폴더로 판단한다: ${error.replace(/\s+/g, " ")}`)
+  for (const id of activity.live.dispatches) workerRevivals[id] = "working"
   const { ownItems, gone, foreign: isForeign, autoAdvance } = activity
   if (activity.cloudsError !== null) err(`board-sync: 클라우드 작업 기록을 읽지 못해 기다리는 항목을 wait 로 내리지 않는다: ${activity.cloudsError}`)
   // 다른 저장소의 항목(itemsOfRepo)은 PR 번호가 같아도 판정하지 않는다. 이 저장소의 worker 가 끝낸 항목은 띄우기 이력에 없어도 본다

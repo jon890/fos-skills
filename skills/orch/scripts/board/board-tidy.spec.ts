@@ -972,7 +972,6 @@ test("정리에 앞선 동기화가 바꾼 항목은 그날 결과에만 보인�
 })
 
 test("합친 뒤 워크트리가 정리돼 동기화가 그 칸을 비워도 되돌릴 수 있다", async () => {
-  history("d1", "bare", "bare.md")
   states["5"] = "OPEN"
   git(tmp, "worktree", "add", "-q", "--detach", join(tmp, "bare"))
   save(onPr("a", { worktree: "bare", workers: [worker("impl", "bare", "d1", { status: "done", pr: 5 })] }), onPr("b"))
@@ -1102,7 +1101,6 @@ test("고르지 않은 두 항목만 남았으면 다음 날 후보로 다시 �
 
 // 아래 테스트가 지키는 조건이 틀리면 되돌릴 사본을 잃거나, 남의 PR 과 요청으로 단계를 끝내거나, 명령에 준 인자가 앞뒤의 보드 맞추기에 닿지 않는다
 test("보낸 요청의 항목을 닫을 때 작업 공간 칸을 비우고, 되돌린 뒤 동기화가 그 칸을 비워도 다시 닫지 않는다", async () => {
-  history("d1", "bare", "bare.md")
   recvRepo()
   record(RECV(), "done", { from: "req-recv-1" })
   git(tmp, "worktree", "add", "-q", "--detach", join(tmp, "bare"))
@@ -1180,7 +1178,6 @@ test("없어진 항목만 사람이 되살린 합치기는 되돌린 것으로 �
 })
 
 test("보드를 되돌린 뒤 끊기고 그 사이 동기화가 작업 공간 칸을 비웠어도, 되돌리기를 다시 부르면 마친다", async () => {
-  history("d1", "bare", "bare.md")
   states["5"] = "OPEN"
   git(tmp, "worktree", "add", "-q", "--detach", join(tmp, "bare"))
   save(onPr("a", { worktree: "bare", workers: [worker("impl", "bare", "d1", { status: "done", pr: 5 })] }), onPr("b"))

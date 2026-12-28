@@ -51,6 +51,7 @@ import { eventNumbers, stagesOf } from "../lib/board/milestones.ts"
 import { CloudRecordsError, cloudRecords, counted } from "../lib/cloud/records.ts"
 import { ConfigError, loadConfig } from "../lib/config.ts"
 import { registeredRuns } from "../lib/coordinator/loop.ts"
+import { boardRepo } from "../lib/coordinator/main-guard.ts"
 import { git } from "../lib/git.ts"
 import { github } from "../lib/github/port.ts"
 import { pyStr } from "../lib/py.ts"
@@ -112,10 +113,12 @@ export type ActivityRepo = {
   // 항목의 worker 줄을 띄운 저장소. own 은 모두 이 저장소이거나 줄이 없다, mixed 는 다른 저장소의 줄이 섞였다, others 는 모두 다른 저장소다.
   // foreign 과 달리 워크트리 이름이 겹쳐도 dispatch 로 가린다. 띄우기 이력이 없거나 읽지 못하면 own 이다
   rowsOf: (item: Record<string, unknown>) => "own" | "mixed" | "others"
-  // 워크트리가 사라졌는지. 목록이나 띄우기 이력을 읽지 못했거나 이 저장소가 띄우지 않은 worker 면 사라졌다고 보지 않는다
+  // 워크트리가 사라졌는지. 목록이나 띄우기 이력을 읽지 못했거나, 이 저장소가 띄우지 않은 worker 거나, 그 워크트리의 dispatch 가 살아 있으면 사라졌다고 보지 않는다
   gone: (worktree: string) => boolean
   // 띄우기 이력을 읽지 못한 이유. 이때 gone 은 늘 거짓이다
   ownershipError: string | null
+  // 이번에 Orca 에 물어 살아 있다고 받은 dispatch 와, 읽지 못한 이유
+  live: { dispatches: string[]; errors: string[] }
   // null 이면 설정을 읽지 못해 상태를 바꾸지 않는다. 그 이유는 autoAdvanceError 다. 파일이 없으면 자동 진행은 켜져 있다
   autoAdvance: boolean | null
   autoAdvanceError: string | null
@@ -124,7 +127,16 @@ export type ActivityRepo = {
   cloudsError: string | null
 }
 
-export function activityRepo(repo: string, items: Record<string, unknown>[]): ActivityRepo {
+// Orca 에 살아 있는지 물을 때 쓰는 것. board 는 보드 파일이고, ends 와 revivals 는 루프가 이미 판정한 dispatch 라 다시 묻지 않는다.
+// askLost 면 done 이 아닌 항목의 끊김 줄도 묻는다. 작업 중 줄은 항목 상태와 관계없이 폴더가 없어 보일 때 묻는다
+export type LiveInput = {
+  board?: string
+  ends?: Record<string, "done" | "lost">
+  revivals?: Record<string, string>
+  askLost?: boolean
+}
+
+export function activityRepo(repo: string, items: Record<string, unknown>[], { board, ends = {}, revivals = {}, askLost = false }: LiveInput = {}): ActivityRepo {
   const paths = worktreePaths(repo)
   const folders = worktreeFolders(repo)
   const opened = new Map([...paths].map(([branch, path]) => [path, branch]))
@@ -147,6 +159,17 @@ export function activityRepo(repo: string, items: Record<string, unknown>[]): Ac
     if (!(e instanceof CloudRecordsError)) throw e
     cloudsError = e.message
   }
+  // 폴더로만 본 판정. Orca 의 살아 있음은 이보다 먼저다
+  const folderGone = (worktree: string): boolean => unread === null && folders !== null && !branches.has(worktree) && !unlaunched.has(worktree)
+  const rows = items.flatMap((item) => boardWorkerRows(item).map((row) => ({ row, closed: item.status === "done" })))
+  const asked = rows.flatMap(({ row, closed }) => {
+    if (!row.dispatch || Object.hasOwn(ends, row.dispatch) || Object.hasOwn(revivals, row.dispatch)) return []
+    const doubted = row.status === "working" ? folderGone(row.worktree) : row.status === "lost" && askLost && !closed
+    return doubted ? [row.dispatch] : []
+  })
+  const live = liveDispatches([repo, boardRepo(repo, board)], new Set(asked))
+  const alive = new Set([...live.dispatches, ...Object.keys(revivals).filter((id) => revivals[id] === "working")])
+  const liveWorktrees = new Set(rows.flatMap(({ row }) => (row.dispatch && alive.has(row.dispatch) ? [row.worktree] : [])))
   return {
     branches,
     checkedOut: new Set(paths.keys()),
@@ -158,8 +181,9 @@ export function activityRepo(repo: string, items: Record<string, unknown>[]): Ac
       const theirs = rows.filter((row) => (row.dispatch ? !dispatches.has(row.dispatch) : foreignWorktrees.has(row.worktree)))
       return theirs.length === 0 ? "own" : theirs.length === rows.length ? "others" : "mixed"
     },
-    gone: (worktree) => unread === null && folders !== null && !branches.has(worktree) && !unlaunched.has(worktree),
+    gone: (worktree) => folderGone(worktree) && !liveWorktrees.has(worktree),
     ownershipError: unread,
+    live,
     autoAdvance,
     autoAdvanceError,
     clouds,
@@ -170,8 +194,8 @@ export function activityRepo(repo: string, items: Record<string, unknown>[]): Ac
 // 폴더 판단보다 먼저 보는 Orca 목록. asked 가운데 아직 열려 있고 끝났다고 판정하지 않는 dispatch 를 낸다(core/board-workers.ts 의 workerRevivals 가 working 으로 보는 것).
 // 볼 Run 은 repos 에 등록된 상주 루프의 Run 이다. 등록이 없으면 부른 터미널에 묶인 Run 이고, Orca 터미널도 아니면 묻지 않는다.
 // 읽지 못한 Run 은 errors 에 담는다. 그 Run 의 dispatch 는 살아 있는 것으로 보지 않아 폴더로 판단한다
-export function liveDispatches(repos: string[], asked: ReadonlySet<string>): { live: string[]; errors: string[] } {
-  if (asked.size === 0) return { live: [], errors: [] }
+export function liveDispatches(repos: string[], asked: ReadonlySet<string>): ActivityRepo["live"] {
+  if (asked.size === 0) return { dispatches: [], errors: [] }
   const registered = [...new Set(repos.flatMap((repo) => registeredRuns(repo).map((entry) => entry.run)))]
   const runs = registered.length > 0 ? registered : process.env.ORCA_TERMINAL_HANDLE?.trim() ? [null] : []
   const errors: string[] = []
@@ -182,7 +206,7 @@ export function liveDispatches(repos: string[], asked: ReadonlySet<string>): { l
     return []
   })
   const states = workerRevivals(rows, new Set(), asked)
-  return { live: [...asked].filter((id) => states[id] === "working"), errors }
+  return { dispatches: [...asked].filter((id) => states[id] === "working"), errors }
 }
 
 // 항목이나 worker 줄의 브랜치. worktree 의 워크트리가 지금 연 브랜치이고, 없으면 적힌 branch 다. 둘 다 없으면 빈 글이다.
@@ -389,7 +413,7 @@ export function statusItems(repo: string, file: string, items: Record<string, un
 // 동기화가 이 자리에서 상태를 정하지 않는 항목(다른 저장소의 항목, 리뷰·검증, 보고를 기다리는 항목)과 볼 PR 이 있는 항목은 null 이다.
 // PR 상태는 조회 실패로 답하므로 itemActivity 가 그대로 둔다. closed 는 그 명령이 단계를 끝냈는지다
 export function commandStatus(repo: string, file: string, items: Record<string, unknown>[]): (item: Record<string, unknown>, closed: boolean) => "wait" | "doing" | null {
-  const activity = activityRepo(repo, items)
+  const activity = activityRepo(repo, items, { board: file })
   const settles = statusItems(repo, file, items)
   return (item, closed) => {
     if (!settles(item)) return null
