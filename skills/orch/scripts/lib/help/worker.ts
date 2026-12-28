@@ -13,6 +13,7 @@ const ACKS: [string, string][] = [
   ["--lint-ack", "이유. spec-lint 가 막은 지시서로 띄운다"],
   ["--grade-ack", "이유. 낮은 리뷰 모델로 띄운다"],
 ]
+const IMPL: [string, string] = ["--impl-agent", "리뷰할 PR 을 구현한 제공자"]
 const WATCH: [string, string] = ["--watch", "시작을 지켜볼 초"]
 
 // `orch worker --help` 의 동작 목록 뒤에 붙는 글. 명령 여럿을 이어서 쓰는 순서다
@@ -33,27 +34,28 @@ export const WORKER_GUIDE = `띄운 결과
 export const LAUNCH: HelpDoc = {
   command: "orch worker launch",
   purpose:
-    "지시서를 검사하고 워크트리를 만들어 worker 를 띄운다. 후속 지시는 orch worker send --spec, 끊긴 worker 는 orch worker resume 이 먼저다. `--` 뒤를 비우면 지시서 worker 칸의 조합이다. 다른 조합은 거부한다.",
+    "지시서를 검사하고 워크트리를 만들어 worker 를 띄운다. 후속 지시는 orch worker send --spec, 끊긴 worker 는 orch worker resume 이 먼저다. `--` 뒤를 비우면 지시서의 worker 칸을 쓴다. 다른 조합은 거부한다.",
   args: "--spec <지시서> (--name <이름> | --worktree <폴더> | --task <Task>) [옵션] [-- <worker 인자>]",
   options: [
-    ["--spec", "지시서 파일"],
+    ["--spec", "지시서"],
     ["--name, --base", "새 워크트리 이름, 갈라낼 브랜치"],
-    ["--worktree", "기존 워크트리에서 띄운다"],
-    ["--resume-remote", "원격에 있는 지시서의 branch 를 이어받는다"],
+    ["--worktree", "기존 워크트리"],
+    ["--resume-remote", "원격의 지시서 branch 를 이어받는다"],
     ["--task", "다시 띄울 Task"],
-    ["--retry-of", "실패한 dispatch. --task 와 함께"],
+    ["--retry-of", "실패한 dispatch(--task)"],
     ["--origin, --continued-from, --follows", "returned 나 stopped, 앞 dispatch, 까닭 없는 앞 dispatch"],
     ["--limited-provider", "이번에 건너뛸 제공자"],
     ["--no-pr", "PR 없는 일. 다시 띄울 때도 준다"],
     ["--open-pr-ack", "초과 이유"],
-    ["--preflight", "검사만 한다. --task 와 함께"],
+    ["--preflight", "검사만(--task)"],
     WATCH,
     ...ACKS,
+    IMPL,
     RUN,
     REPO,
     NOT_MAIN,
   ],
-  exit: "0 띄웠거나 대기 목록에 넣었다, 1 거부나 실패, 2 사용법 오류, 3 터미널을 이어 쓸 수 없다, 4 쓸 수 없는 모델이나 effort, 5 지시서 검사가 막았다",
+  exit: "0 띄움이나 대기, 1 거부나 실패, 2 사용법 오류, 3 터미널을 이어 쓸 수 없다, 4 쓸 수 없는 모델이나 effort, 5 지시서 검사가 막았다",
 }
 
 export const SEND: HelpDoc = {

@@ -2,7 +2,7 @@
 //
 // 사용법:
 //     launch-worker.ts --spec FILE (--repo DIR --name NAME | --worktree DIR | --repo DIR --task ID)
-//         [--task ID [--retry-of DISPATCH] [--preflight]] [--base BRANCH] [--resume-remote] [--run ID] [--watch SEC] [--lint-ack REASON] [--dirty-ack REASON] [--grade-ack REASON] [--open-pr-ack REASON] -- WORKER_ARGS...
+//         [--task ID [--retry-of DISPATCH] [--preflight]] [--base BRANCH] [--resume-remote] [--run ID] [--watch SEC] [--lint-ack REASON] [--dirty-ack REASON] [--grade-ack REASON] [--impl-agent claude|codex|grok] [--open-pr-ack REASON] -- WORKER_ARGS...
 //
 //     --spec           지시서. spec-line 으로 첫 지시 줄을 만든다. 허락 범위(`permissions`, 기존 줄 형식은 `허락:`)가 없으면 거부한다.
 //                      `worker 선택:` 줄(형식은 lib/spec/spec.ts 의 selectionsOf)이 없거나 빠진 요소가 있거나, 그 줄의 에이전트, 모델, effort 가
@@ -29,6 +29,7 @@
 //     --dirty-ack      커밋 안 된 변경이 이어 할 일의 것이라 그대로 띄우는 이유. 빈 값은 사용법 오류다.
 //                      이유는 `dirty-ack: <이유>` 줄로 출력한다. 끊긴 worker 를 이어 띄울 때 쓴다(순서는 orch worker --help)
 //     --grade-ack      리뷰 모델이 구현 모델보다 낮지만 의도한 것이라 그대로 띄우는 이유. 빈 값은 사용법 오류다. 이유는 `grade-ack: <이유>` 줄로 출력한다(0-0-0)
+//     --impl-agent     리뷰할 PR 을 구현한 제공자. 클라우드 기록과 맥의 이력이 달라 구현한 쪽을 모를 때 준다. 주면 기록보다 먼저 쓴다(0-0-0)
 //     --open-pr-ack    열린 PR 상한(설정 pipeline.max_open_prs)을 이번 한 번만 넘기는 이유. 빈 값은 사용법 오류다. `open-pr-ack: <이유>` 줄로 출력하고
 //                      띄운 기록과 이력의 open_pr_ack, 기다리는 항목의 openPrAck 에 남긴다. 이미 기다리는 같은 지시서에 주면 그 항목이 이유를 받는다.
 //                      --task, --worktree, --resume-remote, --terminal 과 kind 가 work 가 아닌 지시서는 상한을 보지 않아 필요 없다(newWorkOf)
@@ -57,6 +58,7 @@
 //     0-0-0. `리뷰 PR:` 이 있는 지시서는 리뷰 모델이 구현 모델보다 낮은 등급이면 거부한다(사용자 결정 2026-12-18). 구현 모델은 그 PR 브랜치의 띄우기 이력에 남은
 //        실제 실행 설정이고, 등급은 core/model-table.ts 의 MODEL_GRADES 다. 같은 브랜치를 여러 모델이 만들었으면 가장 높은 등급과 대조한다.
 //        추첨과 한도 대체도 낮은 후보를 뺀다. 남는 후보가 없으면 띄우지 않는다. --grade-ack 이 있으면 대조하지 않는다.
+//        클라우드 기록과 맥의 이력에 있는 제공자가 달라 구현한 쪽을 모르면 --impl-agent 를 받기 전에는 띄우지 않는다. 지시서를 만든 뒤에 이력이 달라졌을 수 있다. 보안 리뷰와 이어 띄우기는 보지 않는다.
 //        PR 이나 구현 모델의 등급을 알 수 없으면 경고하고 띄운다(직접 연 PR, 이력 도입 전). --terminal 은 모델을 바꾸지 못해 보지 않는다.
 //     0-0. 지시서의 조합 그대로 세대를 정한다(교대 없음, worker-model-choice 스펙 REQ1). 사용 한도가 소진됐으면 한도 표에 적힌 대체 모델로 바꾼다.
 //        옛 저장소 설정 worker.prefer_provider 가 남아 있으면 띄우기를 막지 않고 지우라는 경고 한 줄을 낸다. 제공자는 바꾸지 않는다.
@@ -378,7 +380,7 @@ import { rethrowUnavailable } from "../lib/folder-place.ts"
 
 const USAGE = [
   "사용법: launch-worker.ts --spec FILE (--repo DIR --name NAME | --worktree DIR | --repo DIR --task ID)",
-  "            [--task ID [--retry-of DISPATCH] [--preflight]] [--base BRANCH] [--resume-remote] [--run ID] [--watch SEC] [--lint-ack REASON] [--dirty-ack REASON] [--grade-ack REASON] [--open-pr-ack REASON]",
+  "            [--task ID [--retry-of DISPATCH] [--preflight]] [--base BRANCH] [--resume-remote] [--run ID] [--watch SEC] [--lint-ack REASON] [--dirty-ack REASON] [--grade-ack REASON] [--impl-agent claude|codex|grok] [--open-pr-ack REASON]",
   "            [--origin returned|stopped --continued-from DISPATCH | --follows DISPATCH] [--limited-provider claude,codex,grok] -- WORKER_ARGS...",
 ].join("\n")
 // worker-start 는 에이전트가 뜰 때까지, make-worktree 는 fetch 와 worktree add 가 끝날 때까지 기다린다. 기본 60초로는 모자랄 수 있다
@@ -976,17 +978,17 @@ function effectiveOf(output: string): Effective | null {
   }
 }
 
-// 리뷰 PR 의 구현 제공자와 리뷰 모델이 지켜야 할 등급. 모르는 값은 null 이다
-export function reviewTarget(repo: string, pr: number, table: ModelTable = MODEL_TABLE): { agent: string | null; floor: ReviewFloor | null } {
-  const unknown = { agent: null, floor: null }
+// 리뷰 PR 의 구현 제공자와 리뷰 모델이 지켜야 할 등급. 모르는 값은 null 이고, unsure 는 기록이 서로 달라 구현한 쪽을 정하지 못한 것이다
+export function reviewTarget(repo: string, pr: number, table: ModelTable = MODEL_TABLE): { agent: string | null; floor: ReviewFloor | null; unsure: boolean } {
+  const unknown = { agent: null, floor: null, unsure: false }
   try {
     const view = jsonResult<{ headRefName: string }>(github().pulls.viewJson(pr, "headRefName,url", { cwd: repo, repoFromCwd: true, timeoutMs: 10_000 }))
     if (!view.ok || typeof view.data?.headRefName !== "string") return unknown
-    const { found: implementer, all } = implementationOf(repo, pr, view.data.headRefName)
+    const { found: implementer, all, unsure } = implementationOf(repo, pr, view.data.headRefName)
     const floor = reviewFloorOf(all, table)
     const execution = launchHistory(repo).find((entry) => entry.dispatch === implementer?.dispatch)?.effective
-    if (!implementer || (execution?.model_unverified && !execution.agent)) return { agent: null, floor }
-    return { agent: implementer.agent, floor }
+    if (!implementer || (execution?.model_unverified && !execution.agent)) return { agent: null, floor, unsure }
+    return { agent: implementer.agent, floor, unsure }
   } catch {
     return unknown
   }
@@ -1306,6 +1308,7 @@ type Args = {
   lintAck: string | null
   dirtyAck: string | null
   gradeAck: string | null
+  implAgent: string | null
   openPrAck: string | null
   resumeRemote: boolean
   preflight: boolean
@@ -1408,6 +1411,7 @@ function parse(argv: string[]): Args | "help" {
     "lint-ack": { type: "string" },
     "dirty-ack": { type: "string" },
     "grade-ack": { type: "string" },
+    "impl-agent": { type: "string" },
     "open-pr-ack": { type: "string" },
     "resume-remote": { type: "boolean", default: false },
     preflight: { type: "boolean", default: false },
@@ -1433,6 +1437,8 @@ function parse(argv: string[]): Args | "help" {
   if (dirtyAck === "") throw usage("--dirty-ack 에는 그대로 띄우는 이유를 적는다")
   const gradeAck = values["grade-ack"] === undefined ? null : (values["grade-ack"] as string).trim()
   if (gradeAck === "") throw usage("--grade-ack 에는 낮은 리뷰 모델로 띄우는 이유를 적는다")
+  const implAgent = (values["impl-agent"] as string | undefined) ?? null
+  if (implAgent !== null && !["claude", "codex", "grok"].includes(implAgent)) throw usage("--impl-agent 는 claude, codex, grok 가운데 하나다")
   const openPrAck = values["open-pr-ack"] === undefined ? null : (values["open-pr-ack"] as string).trim()
   if (openPrAck === "") throw usage("--open-pr-ack 에는 열린 PR 상한을 넘기는 이유를 적는다")
   const resumeRemote = values["resume-remote"] as boolean
@@ -1463,6 +1469,7 @@ function parse(argv: string[]): Args | "help" {
     lintAck,
     dirtyAck,
     gradeAck,
+    implAgent,
     openPrAck,
     resumeRemote,
     preflight: values.preflight as boolean,
@@ -1857,6 +1864,7 @@ function keptOptions(a: Args): string[] {
     ["--lint-ack", a.lintAck],
     ["--dirty-ack", a.dirtyAck],
     ["--grade-ack", a.gradeAck],
+    ["--impl-agent", a.implAgent],
     ["--open-pr-ack", a.openPrAck],
     ["--limited-provider", a.limitedProviders.join(",") || null],
     ["--origin", a.origin],
@@ -2018,7 +2026,14 @@ async function executeMain(given: string[], execute: typeof runAsync, admission:
 
   // 머리 주석의 「0-0-0」
   const guardedPr = reusedTerminal ? null : reviewPrOfSpec(requestText)
-  const review = guardedPr === null ? null : reviewTarget(retryRepo, guardedPr)
+  const target = guardedPr === null ? null : reviewTarget(retryRepo, guardedPr)
+  if (target?.unsure && a.implAgent === null && !continuing && rowId !== "security-review") {
+    err(
+      `거부: 클라우드 기록과 맥의 이력에 있는 제공자가 달라 리뷰 PR #${guardedPr} 을 구현한 쪽을 모른다. orch worker cloud-list 와 PR 로 확인하고 --impl-agent claude|codex|grok 를 준다. 지시서의 리뷰 모델이 구현한 쪽과 같은 제공자면 지시서를 고친다`,
+    )
+    return 1
+  }
+  const review = target && a.implAgent !== null ? { ...target, agent: a.implAgent } : target
   if (review && !review.floor) err(`경고: 리뷰 PR #${guardedPr} 의 구현 모델 등급을 확인하지 못해 리뷰 모델이 낮은지 대조하지 않는다`)
   const gradeProblem = (candidate: Candidate): string | null => {
     const low = review?.floor ? belowReviewFloor(candidate, review.floor, MODEL_TABLE) : null

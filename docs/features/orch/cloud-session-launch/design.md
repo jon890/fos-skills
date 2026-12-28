@@ -137,7 +137,7 @@ Codex 지시서를 바꾸는 때는 다음과 같다.
 - 두 조합과 이유는 대기 항목의 `cloudSwap` 에 적는다. 시작한 작업의 기록에도 그 항목의 사본으로 남아 `orch worker cloud-list` 와 `CLOUD-STARTED` 에 보인다.
 - 시작 직전에 지금 지시서와 설정으로 다시 정하고, 달라졌으면 대기 항목의 `cloudSwap` 과 제공자도 고친다. 기다리는 사이 Codex 클라우드를 켜거나 끄거나, 지시서에 `cloud: only` 를 더해도 새 제공자로 시작한다. 맥의 차례로 돌아가면 `clearCloud` 가 지워 원래 Codex 로 뜬다.
 
-리뷰 지시서를 만들 때는 지시서의 에이전트가 아니라 실제로 띄운 모델을 구현한 쪽으로 본다(`lib/review/implementation-history.ts`). PR 에 연결된 클라우드 작업이 먼저이고, 연결을 모르는 클라우드 기록과 맥의 이력이 서로 다르면 정하지 않고 `--impl-agent` 를 달라고 한다.
+리뷰 지시서를 만들 때는 지시서의 에이전트가 아니라 실제로 띄운 모델을 구현한 쪽으로 본다(`lib/review/implementation-history.ts`). PR 에 연결된 클라우드 작업이 먼저이고, 연결을 모르는 클라우드 기록과 맥의 이력이 서로 다르면 정하지 않고 `--impl-agent` 를 달라고 한다. 지시서를 만든 뒤에 이력이 달라졌을 수 있어 `orch worker launch` 도 같은 확인을 하고, 모르면 `--impl-agent` 를 받기 전에는 띄우지 않는다.
 
 Claude 지시서는 적은 모델로 시작한다. 기준과 다르면 `WORK-PLACE 클라우드` 줄에 권장 모델을 붙인다.
 

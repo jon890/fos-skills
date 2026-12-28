@@ -41,6 +41,8 @@ import { test as lockTest } from "../../tests/helpers/lock-test.ts"
 import { MemoryGitHub } from "../../tests/fixtures/github-memory-model.ts"
 import { withGitHub } from "../lib/github/port.ts"
 import { reviewTarget } from "./launch-worker.ts"
+import { cloudRow } from "../../tests/helpers/cloud-world.ts"
+import { editCloudRecords } from "../lib/cloud/records.ts"
 import { fakeSleeps } from "../../tests/helpers/fake-waits.ts"
 
 useLaunchWorld()
@@ -357,14 +359,14 @@ describe("리뷰 worker 준비", () => {
   })
 
   // 두 후보의 비율을 반씩 두고 띄운 뒤, 저장된 최초 배정을 돌려준다
-  const drawReview = async (row: string, agent: string, candidates: object[]) => {
+  const drawReview = async (row: string, agent: string, candidates: object[], extra: string[] = []) => {
     const [text, choice] = [readFileSync(spec, "utf8"), candidates[0]]
     writeFileSync(spec, `${text}담당: \`src/a.ts\`\n## 할 일\n1. 검토한다\n`)
     mkdirSync(env.ORCH_MACHINE_DIR!, { recursive: true })
     const rows = [{ id: row, default_candidate: choice, distribution: "ready", policy_version: "p", candidates: candidates.map((one) => ({ ...one, rank: 1, ratio: 0.5 })) }]
     writeFileSync(join(env.ORCH_MACHINE_DIR!, "routing-policy.json"), JSON.stringify({ recalculated_at: Date.now(), catalog: candidates, rows }))
     state({ next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
-    const r = await launch(["--repo", proj, "--name", "review-pr-5"], false)
+    const r = await launch(["--repo", proj, "--name", "review-pr-5", ...extra], false)
     assert.equal(r.code, 0, both(r))
     assert.match(lines("orca orchestration worker-start")[0], new RegExp(`--agent ${agent} `))
     return JSON.parse(readFileSync(join(proj, ".orch/state/work-assignments.json"), "utf8"))[0].allocation
@@ -384,6 +386,21 @@ describe("리뷰 worker 준비", () => {
     writeFileSync(spec, readFileSync(spec, "utf8").replace(/^리뷰 PR: .*\n/m, ""))
     const allocation = await drawReview("review", "codex", [solHigh, opusHigh])
     assert.deepEqual([allocation.kind, allocation.selected], ["default", solHigh])
+  })
+
+  test("클라우드 기록과 맥의 이력이 달라 구현한 쪽을 모르면 띄우지 않고, --impl-agent 를 주면 그 제공자를 뺀 후보로 띄운다", async () => {
+    implementedBy("codex", "gpt-6.2-sol", "high")
+    const cloud = { branch: "feat/impl", specBranch: "feat/impl", launchedAt: 1_800_000_000_000, state: "running" as const }
+    withWorldGit(() => editCloudRecords(proj, (rows) => void rows.push(cloudRow("c1", proj, cloud))))
+    const args = chooseReviewer(solHigh.agent, solHigh.model, solHigh.effort)
+    const refused = await reviewLaunch(args)
+    assert.equal(refused.code, 1, both(refused))
+    assert.match(refused.stderr, /거부: 클라우드 기록과 맥의 이력.*--impl-agent/)
+    assert.deepEqual([existsSync(reviewWt), lines("orca orchestration worker-start")], [false, []])
+    const wrong = await reviewLaunch(args, "--impl-agent", "gemini")
+    assert.equal(wrong.code, 2, both(wrong))
+    const allocation = await drawReview("review", "claude", [solHigh, opusHigh], ["--impl-agent", "codex"])
+    assert.deepEqual(allocation.shares, [{ ...opusHigh, ratio: 1 }])
   })
 
   test("보안 리뷰도 구현 모델보다 낮으면 거절하고 같은 등급 이상의 Claude 를 알린다", async () => {
