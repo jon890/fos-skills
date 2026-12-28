@@ -1,11 +1,13 @@
 // 남김 표시(orch cleanup keep)가 정리의 삭제보다 앞서는지 본다. 실제 Orca 와 워크트리는 건드리지 않는다.
 
 import assert from "node:assert/strict"
-import { realpathSync } from "node:fs"
+import { mkdirSync, readFileSync, realpathSync, statSync } from "node:fs"
+import { dirname, join } from "node:path"
 import { beforeEach, describe } from "node:test"
 import { fileURLToPath } from "node:url"
 import { test } from "../../tests/helpers/repo-path-test.ts"
 import { branches, callIn, calls, exists, fx, gone, has, lacks, REMOVE, runSweep, save, squashMerge, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
+import { KEEP_FILE } from "../lib/cleanup/keep-records.ts"
 import { orphanGit, type OrphanGit } from "../../tests/fixtures/orphan-git.ts"
 
 const KEEP = fileURLToPath(new URL("./keep-worktree.ts", import.meta.url))
@@ -16,6 +18,8 @@ beforeEach(() => {
 })
 
 const keep = (...args: string[]) => callIn(KEEP, ["--repo", fx.repo, ...args])
+
+const recordFile = (path: string) => join(readFileSync(join(path, ".git"), "utf8").trim().replace("gitdir: ", ""), KEEP_FILE)
 
 function merged(name: string): string {
   const path = worktree(name)
@@ -31,6 +35,64 @@ describe("남김 표시", () => {
     has((await keep()).stdout, `${realpathSync(path)}  측정 결과가 들어 있다`)
     assert.equal((await keep("--release", path)).status, 0)
     has((await keep()).stdout, "남김 표시한 워크트리가 없다")
+  })
+
+  test("조건을 주면 관리 기록을 남기고 목록에 이유와 조건을 나눠 보인다", async () => {
+    const [byPr, byTime] = [worktree("by-pr"), worktree("by-time")]
+    fx.prViews["12"] = { state: "OPEN" }
+    save()
+    assert.equal((await keep(byPr, "--reason", "다시 볼 것", "--until", "#12 merge")).status, 0)
+    assert.equal((await keep(byTime, "--reason", "다시 볼 것", "--until", "2999-01-02 03:04")).status, 0)
+    assert.equal(world.locks.get(realpathSync(byPr)), "다시 볼 것 [orch-until: PR #12 머지]")
+    const listed = (await keep()).stdout
+    has(listed, `${realpathSync(byPr)}  다시 볼 것 (풀리는 조건: PR #12 머지)`)
+    has(listed, `${realpathSync(byTime)}  다시 볼 것 (풀리는 조건: 2999-01-02 03:04)`)
+    const { ino, mtime_ns, ...record } = JSON.parse(readFileSync(recordFile(byPr), "utf8"))
+    assert.deepEqual(record, { path: realpathSync(byPr), reason: "다시 볼 것", until: { pr: 12, host: "github.example", slug: "owner/repo" } })
+    const { ino: seen, mtimeNs } = statSync(join(dirname(recordFile(byPr)), "locked"), { bigint: true })
+    assert.deepEqual([ino, mtime_ns], [String(seen), String(mtimeNs)])
+  })
+
+  test("관리 기록을 쓰지 못하면 표시는 남기고 조건으로 풀리지 않는다고 알린다", async () => {
+    const path = worktree("unrecorded")
+    // 기록할 자리에 폴더가 있어 쓰기가 실패한다
+    mkdirSync(join(recordFile(path), "x"), { recursive: true })
+    const done = await keep(path, "--reason", "다시 볼 것", "--until", "2999-01-02 03:04")
+    assert.equal(done.status, 1)
+    has(done.stdout, "남김 표시했다")
+    has(done.stderr, "조건이 차도 저절로 풀리지 않는다")
+    assert.ok(world.locks.has(realpathSync(path)))
+    lacks((await keep()).stdout, "풀리는 조건:")
+  })
+
+  test("읽을 수 없는 조건과 조건 자리에 섞인 이유는 사용법 오류다", async () => {
+    const path = worktree("misused")
+    for (const args of [
+      [path, "--reason", "a", "--until", "배포 뒤"],
+      [path, "--reason", "a", "--until", "2026-12-31"],
+      [path, "--until", "PR #12 머지"],
+      ["--release", path, "--until", "PR #12 머지"],
+      [path, "--reason", "a [orch-until: PR #12 머지]"],
+    ])
+      assert.equal((await keep(...args)).status, 2, args.join(" "))
+    assert.equal(world.locks.size, 0)
+  })
+
+  test("이미 찼거나 찰 수 없거나 확인하지 못한 조건으로는 표시하지 않는다", async () => {
+    const path = worktree("refused")
+    Object.assign(fx.prViews, { "1": { state: "MERGED" }, "2": { state: "CLOSED" } })
+    save()
+    for (const [until, why] of [
+      ["2026-01-02 03:04", "이미 지난 시각이다"],
+      ["PR #1 머지", "이미 머지됐다"],
+      ["PR #2 머지", "이미 머지하지 않고 닫혔다"],
+      ["PR #3 머지", "PR #3 의 상태를 읽지 못했다"],
+    ]) {
+      const done = await keep(path, "--reason", "a", "--until", until)
+      assert.equal(done.status, 1, until)
+      has(done.stderr, why)
+    }
+    assert.equal(world.locks.size, 0)
   })
 
   test("다른 도구가 이유 없이 건 lock 도 목록에 보인다", async () => {

@@ -7,7 +7,7 @@
 import { appendFileSync, mkdirSync } from "node:fs"
 import { dirname } from "node:path"
 import { acquireLock, releaseLock } from "../coordinator/events.ts"
-import { savedText, saveText } from "../fs.ts"
+import { realPath, savedText, saveText } from "../fs.ts"
 import { stateFile } from "../state-layout.ts"
 import type { OrphanHistory } from "./orphan-history.schema.ts"
 import type { KeptCause, Verdict } from "./orphan-judge.ts"
@@ -138,6 +138,19 @@ export function loadOrphans(repo: string): Orphans {
 
 export function loadEntries(repo: string): Entries {
   return loadOrphans(repo).entries
+}
+
+// 아래 releasedByLoop 이 참일 때 남기는 이유
+export const RELEASED = "남김 표시가 풀린 지 하루가 지나지 않았다"
+
+// 조건이 차서 루프가 표시를 푼 지 하루가 지나지 않은 워크트리인지. 그동안에는 유예 없이 지우지 않는다. 기록이나 시각을 읽지 못하면 그렇다고 본다
+export function releasedByLoop(repo: string, path: string): boolean {
+  try {
+    const at = loadOrphans(repo).released?.[realPath(path)]
+    return at !== undefined && !(Date.now() - Date.parse(at) >= GRACE_MS)
+  } catch {
+    return true
+  }
 }
 
 // 항목 옆의 다른 칸(임시 워크트리를 알린 시각)은 patch 로 준 것만 바꾸고 남긴다

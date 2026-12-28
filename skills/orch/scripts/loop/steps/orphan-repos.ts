@@ -26,7 +26,7 @@ const START_LIMIT_MS = 120_000
 const START_LIMIT_SHARED_MS = 30_000
 
 // 자식 출력에서 loop.log 에 남길 줄. 대상마다의 줄은 그 저장소의 기록에 있다
-const KEPT_LINE = /^(?:주인 없음 (?:합계|건너뜀:|알림:|알림 실패:|지움|지우지 않음|지우지 않고|삭제 멈춤:|다음 차례로 넘김:)|ORPHAN-DEFERRED )/
+const KEPT_LINE = /^(?:주인 없음 (?:합계|건너뜀:|알림:|알림 실패:|지움|지우지 않음|지우지 않고|삭제 멈춤:|다음 차례로 넘김:)|빈 셸 터미널 닫|남김 표시 (?:풂|풀기 실패)|ORPHAN-DEFERRED )/
 
 export async function sweepOtherRepos(ctx: StepContext, _state: StepState, ending: typeof stopping = stopping): Promise<StepResult> {
   if (process.env.ORCH_DIR) return {}

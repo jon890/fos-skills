@@ -11,6 +11,7 @@ import { appendBeforeBasis, withoutWaitBasis } from "../../core/wait-basis.ts"
 import { advanceSteps, mergedList, prMergeEditLines } from "../../core/milestones.ts"
 import type { StageKind, Stages } from "../../core/board-pr-stages.ts"
 import type { LinkPlan } from "../../core/feature-link.ts"
+import { mergeWaitOf } from "../../core/step-ready.ts"
 import { STEP } from "../../../../../extensions/work-board/hooks/event-tags.js"
 import { parseStepMark, withStepMark } from "../../../../../extensions/work-board/hooks/step-marks.js"
 
@@ -18,7 +19,7 @@ import { parseStepMark, withStepMark } from "../../../../../extensions/work-boar
 export function mergeWaitPr(step: BoardStep): string | null {
   const mark = parseStepMark(step.text)
   if (mark?.mark !== "wait") return null
-  return /^(?:PR\s+)?#([1-9]\d*)\s+(?:머지|merge)$/i.exec(mark.condition ?? "")?.[1] ?? null
+  return mergeWaitOf(mark.condition)
 }
 
 // wait 단계에서 맨 앞 wait 표시만 뗀 글과 그렇게 고치는 동작. 뒤에 다른 표시가 있으면([wait: …] [auto] 구현) 그 표시가 남는다.

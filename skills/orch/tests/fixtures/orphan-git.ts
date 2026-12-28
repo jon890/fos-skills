@@ -1,12 +1,12 @@
 // git 메모리 가짜에 주인 없는 워크트리 판정이 쓰는 명령을 덧붙인다. 가짜가 이미 답하는 명령은 그대로 넘긴다.
-//   worktree lock, unlock 과 list --porcelain 의 locked 줄
+//   worktree lock, unlock 과 list --porcelain 의 locked 줄. 실제 git 처럼 등록 자리(.git/worktrees/<이름>)에 locked 파일을 만들고 지운다
 //   ls-files --others --ignored --directory, ls-files -v
 //   stash list --format=%gs
 //   워크트리 전용 ref(refs/worktree/ 와 그 이웃)의 for-each-ref. 그 워크트리나 그 등록 자리에서 부를 때만 보인다
 //   log -g --branches --format=%H. 브랜치의 끝이었던 커밋을 모두 낸다
 //   bundle create, verify, list-heads 와 bundle 파일에서 받는 fetch. 파일에는 이름과 해시, 기준에 있어 뺀 ref 를 JSON 으로 적는다
 //   전역 --no-optional-locks, status 의 --ignore-submodules=none
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { basename, isAbsolute, join, relative, sep } from "node:path"
 import type { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
 
@@ -109,9 +109,16 @@ export function orphanGit(fake: MemoryGit): OrphanGit {
       const reason = at < 0 ? "" : rest[at + 1]
       const given = rest.at(-1)!
       const target = real(isAbsolute(given) ? given : join(cwd, given))
-      if (verb === "unlock") return state.locks.delete(target) ? ok() : failed(128, `fatal: '${given}' is not locked\n`)
+      const place = readFileSync(join(target, ".git"), "utf8").trim().replace("gitdir: ", "")
+      if (verb === "unlock") {
+        rmSync(join(place, "locked"), { force: true })
+        return state.locks.delete(target) ? ok() : failed(128, `fatal: '${given}' is not locked\n`)
+      }
       if (state.locks.has(target)) return failed(128, `fatal: '${given}' is already locked\n`)
       state.locks.set(target, reason)
+      mkdirSync(place, { recursive: true })
+      writeFileSync(join(place, "gitdir"), `${join(target, ".git")}\n`)
+      writeFileSync(join(place, "locked"), reason)
       return ok()
     }
     if (command === "worktree" && verb === "list" && rest.includes("--porcelain")) {
@@ -122,6 +129,16 @@ export function orphanGit(fake: MemoryGit): OrphanGit {
         return reason === undefined ? block : `${block}\nlocked${reason ? ` ${quoted(reason)}` : ""}`
       })
       return { ...done, stdout: blocks.join("\n\n") }
+    }
+    // 실제 git 은 폴더가 없어도 잠긴 등록은 남긴다. 가짜는 잠금을 모르므로, 잠긴 것의 폴더를 잠깐 만들어 두고 부른다
+    if (command === "worktree" && verb === "prune") {
+      const away = [...state.locks.keys()].filter((path) => !existsSync(path))
+      for (const path of away) mkdirSync(path, { recursive: true })
+      try {
+        return passed()
+      } finally {
+        for (const path of away) rmdirSync(path)
+      }
     }
     // 실제 git 은 잠긴 워크트리를 지우지 않는다(--force 두 번이 아니면)
     if (command === "worktree" && verb === "remove") {
