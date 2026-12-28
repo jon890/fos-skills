@@ -68,7 +68,7 @@ node scripts/run-tests.ts scripts/release scripts/repo-checks .claude/skills/doc
 ## 5. 문서 PR
 
 `docs/` 로 시작하는 브랜치에서 문서 변경만 커밋하고 main 대상 PR 을 연다. 스크립트 규칙을 고쳤으면 그 커밋은 따로 나눈다.
-본문 양식은 `ai-sdt:create-pr` 를 따르고, 아래를 넣는다.
+본문 양식은 팀 플러그인의 `create-pr` 스킬을 따르고, 아래를 넣는다.
 
 - 1단계 출력 전체와, 줄마다 고친 방법
 - 2단계 발견. 발견마다 문서 `파일:줄`, 원본, 고친 내용
@@ -77,7 +77,7 @@ node scripts/run-tests.ts scripts/release scripts/repo-checks .claude/skills/doc
 
 ## doctor 알림 설치
 
-`orch doctor --run` 이 부르는 `session-resume` 핸들러로 어긋남을 한 줄로 알린다. 출력은 `[hook session-resume] DOCS-DRIFT <N>건. …` 꼴이다.
+`orch doctor --run` 이 부르는 `session-resume` 핸들러로 어긋남을 한 줄로 알린다. 출력은 `[hook session-resume] DOCS-DRIFT <N>건. …` 형식이다.
 orch 루트(`.orch/`)는 git 이 무시해 핸들러를 커밋할 수 없다. PC 마다 주 checkout 에서 한 번 설치한다.
 
 ```bash

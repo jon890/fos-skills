@@ -1,6 +1,6 @@
 // store/board/issues.json 의 형식. 읽고 쓰는 곳은 lib/board/issues.ts 다. 설계: docs/features/orch/issue-tracking/design.md 「이슈 기록」.
 // 기록 하나를 읽고 판단하고 GitHub 를 부르는 동안 store/board/handoffs/.lock 을 잡는다. 옆 파일에 쓰고 rename 한다.
-import { issueKey, mergedComment, mergedPrNumbers, type Skip } from "../../core/issue-text.ts"
+import { issueKey, mergedComment, mergedPrNumbers, type PublicText, type Skip } from "../../core/issue-text.ts"
 
 export const STORED = {
   path: "store/board/issues.json",
@@ -17,8 +17,8 @@ export type IssueState = "creating" | "prepared" | "linked" | "skipped" | "close
 // retry: spec(스펙 해시가 바뀜), words(비공개 낱말 목록이 생김), never(`orch board issue` 로만 다시 판단)
 export type Reason = Skip & { text: string; retry?: "spec" | "words" | "never" }
 
-// 지시서의 제목과 배경 첫 줄
-export type IssueText = { title: string; background: string }
+// 지시서나 보드 항목의 제목. 옛 기록에는 지시서의 배경 첫 줄(background)도 있지만 이슈에 쓰지 않는다
+export type IssueText = { title: string }
 
 // 보드 항목 하나의 연결과 마지막으로 본 상태. 시각은 모두 ISO 8601 UTC 다
 export type IssueRecord = {
@@ -43,6 +43,8 @@ export type IssueRecord = {
   specSha: string | null
   // 연결하기 전까지 남긴다
   launchText?: IssueText
+  // 띄운 지시서의 공개용 칸. 만들기가 뒤로 밀려도 같은 글로 만들게 연결하기 전까지 남긴다
+  publicText?: PublicText
   // 기본 브랜치에서 스펙을 찾은 뒤 이슈 본문에 링크를 더한다
   pendingSpecLink?: true
   // 마지막으로 본 항목 상태

@@ -10,6 +10,7 @@ import {
   issueRef,
   issueToken,
   prIssueProblems,
+  publicText,
   repoAllowed,
   specGoal,
   specIssueLine,
@@ -69,10 +70,71 @@ test("목표 절이 없거나 빈 스펙은 목표가 없다", () => {
 test("이슈 본문은 목표, 스펙 링크, 토큰 표지이고 표지에서 토큰을 다시 읽는다", () => {
   const link = specUrl("jon890/fos-skills", "main", "docs/features/orch/issue-tracking/")
   assert.equal(link, "https://github.com/jon890/fos-skills/blob/main/docs/features/orch/issue-tracking/spec.md")
-  const body = issueBody("목표다.", link, "tok-1")
+  const body = issueBody({ summary: "목표다.", done: [] }, link, "tok-1")
   assert.equal(body, `목표다.\n\n스펙: ${link}\n\n<!-- orch-issue tok-1 -->`)
   assert.equal(issueToken(body), "tok-1")
   assert.equal(issueToken("표지 없음"), null)
+})
+
+const TEXT = { summary: "저장이 멈추지 않는다.", done: ["큰 파일도 저장된다", "실패하면 이유가 보인다"] }
+const LIST = "- [ ] 큰 파일도 저장된다\n- [ ] 실패하면 이유가 보인다"
+const LINK = "https://github.com/jon890/fos-skills/blob/main/docs/a/spec.md"
+
+test("이슈 본문은 달라지는 점, 끝나는 조건의 체크 목록, 스펙 링크, 표지 순서이고 없는 글은 자리를 남기지 않는다", () => {
+  assert.equal(issueBody(TEXT, LINK, "t"), `${TEXT.summary}\n\n끝나는 조건:\n\n${LIST}\n\n스펙: ${LINK}\n\n<!-- orch-issue t -->`)
+  assert.equal(issueBody({ summary: "", done: [] }, "", "t"), "<!-- orch-issue t -->")
+})
+
+test("공개용 글이 만들기 표지를 예로 들어도 본문 끝의 우리 표지로 이슈를 찾는다", () => {
+  const body = issueBody({ summary: "본문이 `<!-- orch-issue old-1 -->` 뿐이던 것을 고친다.", done: [] }, "", "tok-2")
+  assert.equal(issueToken(body), "tok-2")
+})
+
+test("공개용 칸의 줄바꿈은 빈칸으로 바꾸고, 채우지 않은 자리표시는 쓰지 않는다", () => {
+  assert.deepEqual(publicText({ summary: "첫 줄이고\n## 둘째 줄이다.", done: ["조건", "{{끝나는 조건}}"] }), { summary: "첫 줄이고 ## 둘째 줄이다.", done: ["조건"] })
+  assert.deepEqual(publicText({ summary: "틀의 {{이름}} 을 채운다.", done: ["조건"] })?.summary, "틀의 {{이름}} 을 채운다.")
+  assert.equal(publicText({ summary: "{{무엇이 달라지는지}}", done: ["{{끝나는 조건}}"] }), null)
+  assert.equal(publicText(undefined), null)
+})
+
+const TEMPLATE = [
+  "---",
+  "name: 기능",
+  "about: '## 요약'",
+  "---",
+  "<!-- 안내",
+  "## 목표",
+  "-->",
+  "## 📌 변경 사항 (Summary)",
+  "무엇이 바뀌나요?",
+  "```md",
+  "## 완료 기준",
+  "```",
+  "## 재현 방법 설명",
+  "1. 화면을 연다",
+  "### 완료 조건:",
+  "- [ ] 조건을 적는다",
+  "## 스크린샷",
+  "",
+].join("\r\n")
+
+test("양식이 있으면 맞는 절 제목 아래에 글을 넣고, 채우지 못한 절과 양식의 안내 글은 뺀다", () => {
+  const body = issueBody(TEXT, LINK, "t", [TEMPLATE])
+  assert.equal(body, `## 📌 변경 사항 (Summary)\n\n${TEXT.summary}\n\n### 완료 조건:\n\n${LIST}\n\n스펙: ${LINK}\n\n<!-- orch-issue t -->`)
+})
+
+test("양식에 맞는 절이 없는 글은 기본 모양으로 붙이고, 맞는 절이 하나도 없으면 기본 모양 그대로다", () => {
+  assert.equal(issueBody(TEXT, "", "t", ["## Acceptance criteria\n\n## Environment\n"]), `${TEXT.summary}\n\n## Acceptance criteria\n\n${LIST}\n\n<!-- orch-issue t -->`)
+  assert.equal(issueBody(TEXT, "", "t", ["## References\n\n## Summary\n"]), `## Summary\n\n${TEXT.summary}\n\n끝나는 조건:\n\n${LIST}\n\n<!-- orch-issue t -->`)
+  assert.equal(issueBody(TEXT, LINK, "t", ["**변경 사항**\n\n## 재현 순서\n"]), issueBody(TEXT, LINK, "t"))
+})
+
+test("양식이 여럿이면 글이 들어갈 절이 가장 많은 것을, 같으면 앞선 것을 쓴다", () => {
+  const bug = "## 설명\n\n## 재현 순서\n"
+  const feature = "## 목표\n\n## 완료 기준\n"
+  const other = "## 개요\n\n## 인수 조건\n"
+  assert.match(issueBody(TEXT, "", "t", [bug, feature, other]), /^## 목표\n/)
+  assert.match(issueBody({ ...TEXT, done: [] }, "", "t", [bug, feature, other]), /^## 설명\n/)
 })
 
 test("공개 저장소와 내 소유 비공개 저장소에만 이슈를 만든다", () => {

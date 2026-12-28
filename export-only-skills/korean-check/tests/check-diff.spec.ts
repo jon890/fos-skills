@@ -1116,7 +1116,7 @@ function repositoryMarkdownFiles(root: string, tracked = git(root, "ls-files", "
 describe("저장소 제외 목록", () => {
   function makeRepo() {
     const root = initRepo(tempDir())
-    for (const name of ["owned.md", "with space.md", "CHANGELOG.md", "plugins/nhn-dev/skills/nhncloud-cli/references/rds-mysql.md", "plugins/nhn-dev/skills/nhncloud-cli-extra/owned.md"])
+    for (const name of ["owned.md", "with space.md", "CHANGELOG.md", "plugins/team-plugin/skills/nhncloud-cli/references/rds-mysql.md", "plugins/team-plugin/skills/nhncloud-cli-extra/owned.md"])
       write(join(root, name), "장애를 트리아지한다.\n")
     git(root, "add", ".")
     return root
@@ -1126,15 +1126,15 @@ describe("저장소 제외 목록", () => {
   test("목록이 없으면 소유 문서와 패키지 문서를 모두 남기고 CHANGELOG 는 뺀다", () => {
     const files = repositoryMarkdownFiles(makeRepo())
     assert.ok(files.includes("owned.md") && files.includes("with space.md"))
-    assert.ok(files.includes("plugins/nhn-dev/skills/nhncloud-cli/references/rds-mysql.md"))
+    assert.ok(files.includes("plugins/team-plugin/skills/nhncloud-cli/references/rds-mysql.md"))
     assert.ok(!files.includes("CHANGELOG.md"))
   })
   test("디렉터리 제외는 형제 디렉터리와 소유 문서를 숨기지 않는다", () => {
     const root = makeRepo()
-    exclude(root, "# 외부 패키지 사본\n\nplugins/nhn-dev/skills/nhncloud-cli/\n")
+    exclude(root, "# 외부 패키지 사본\n\nplugins/team-plugin/skills/nhncloud-cli/\n")
     const files = repositoryMarkdownFiles(root)
-    assert.ok(!files.includes("plugins/nhn-dev/skills/nhncloud-cli/references/rds-mysql.md"))
-    assert.ok(files.includes("plugins/nhn-dev/skills/nhncloud-cli-extra/owned.md") && files.includes("owned.md"))
+    assert.ok(!files.includes("plugins/team-plugin/skills/nhncloud-cli/references/rds-mysql.md"))
+    assert.ok(files.includes("plugins/team-plugin/skills/nhncloud-cli-extra/owned.md") && files.includes("owned.md"))
   })
   test("파일 제외 뒤에도 직접 넘기면 검사한다", () => {
     const root = makeRepo()

@@ -90,7 +90,10 @@ export type CodexProgress = {
   finishedAt?: number
   hasDiagnostic?: boolean
   result?: "done" | "decision" | "stopped" | "invalid"
+  // 답에 적힌 커밋. 완료 답에는 늘 있고, 결정 필요와 중단 답에는 push 한 커밋이 있을 때만 있다
   head?: string
+  // 결정 필요나 중단 답의 head 가 원격 작업 브랜치의 마지막 커밋인지 맥에서 확인한 결과
+  headRemote?: "일치" | "불일치" | "미확인"
   // 완료 답의 설명. 환경 값, 식별자, 주소를 가린 뒤 남긴다(codex-text.ts)
   text?: { title?: string; summary?: string; checks?: string }
   intentAt?: number
@@ -264,7 +267,8 @@ function validCodex(row: Record<string, unknown>): boolean {
     (c.text === undefined || (isObject(c.text) && [c.text.title, c.text.summary, c.text.checks].every(optional(text)))) &&
     [c.ciHead, c.conflictHead, c.reviewHead].every(optional(text)) &&
     [c.late, c.merged, c.hasDiagnostic].every(optional((v) => typeof v === "boolean")) &&
-    (c.remote === undefined || ["있음", "없음", "미확인"].includes(String(c.remote)))
+    (c.remote === undefined || ["있음", "없음", "미확인"].includes(String(c.remote))) &&
+    (c.headRemote === undefined || ["일치", "불일치", "미확인"].includes(String(c.headRemote)))
   )
 }
 

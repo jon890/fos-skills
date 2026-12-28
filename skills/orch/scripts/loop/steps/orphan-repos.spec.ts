@@ -268,10 +268,14 @@ describe("실패한 저장소", () => {
 
   test("이 루프의 로그에는 합계와 알림 결과만 남기고 대상마다의 줄은 남기지 않는다", async () => {
     target("a")
-    child = () => ({ stdout: "주인 없음 알림 대상 /a/left: 커밋이 남았다\n주인 없음 합계 지울대상=0 알림대상=1\n주인 없음 알림: 1개\n주인 없음 알림 실패: 응답이 없다\n" })
+    child = () => ({
+      stdout:
+        "주인 없음 알림 대상 /a/left: 커밋이 남았다\n주인 없음 합계 지울대상=0 알림대상=1\n주인 없음 알림: 1개\n주인 없음 알림 실패: 응답이 없다\n남김 표시 풂 /a/held: PR #1 머지\n빈 셸 터미널 닫음 term_1 (/a/left)\n",
+    })
     await step()
     assert.doesNotMatch(log(), /알림 대상 /)
-    for (const kept of ["주인 없음 합계 지울대상=0 알림대상=1", "주인 없음 알림: 1개", "주인 없음 알림 실패: 응답이 없다"]) assert.ok(log().includes(kept), kept)
+    for (const kept of ["주인 없음 합계 지울대상=0 알림대상=1", "주인 없음 알림: 1개", "주인 없음 알림 실패: 응답이 없다", "남김 표시 풂 /a/held: PR #1 머지", "빈 셸 터미널 닫음 term_1 (/a/left)"])
+      assert.ok(log().includes(kept), kept)
   })
 
   test("보는 중에 루프가 종료 신호를 받으면 남은 저장소는 본 것으로 적지 않는다", async () => {

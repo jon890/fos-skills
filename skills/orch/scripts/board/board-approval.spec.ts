@@ -1844,3 +1844,47 @@ test("다른 저장소가 옛 꼴 id 로 올린 지식 카드는 자기 카드�
 test("check 도움말이 다른 저장소의 지식 카드를 누가 확인하는지 알린다", () => {
   assert.match(APPROVAL_CHECK.purpose, /다른 저장소의 지식 카드.*그 카드를 올린 저장소의 메인 세션이 부른다/)
 })
+
+test("--then-run 은 실행할 명령을 낱말로 저장하고 승인 뒤 할 일에도 보인다", async () => {
+  const f = fixture()
+  try {
+    const bound = ["--then-run", "HOST=a API_TOKEN=abc chat send --room '1 2'"]
+    assert.equal((await f.add("demo", "post", bound)).code, 0)
+    const card = f.read().entries.at(-1)
+    assert.deepEqual(card?.thenRun, ["HOST=a", "chat", "send", "--room", "1 2"])
+    assert.equal(card?.then, "실행할 명령: HOST=a chat send --room '1 2'")
+    assert.equal((await f.add("demo", "post", [...bound, "--then", "보고한다"])).code, 0)
+    assert.equal(f.read().entries.at(-1)?.then, "보고한다 / 실행할 명령: HOST=a chat send --room '1 2'")
+    assert.doesNotMatch(readFileSync(f.file, "utf8"), /abc/)
+    const kept = await f.add("demo", "post", ["--keep-open", "--then-run", "chat send --room 9"])
+    assert.equal(kept.code, 0)
+    assert.match(kept.err, /--then-run 의 명령을 묶지 않았다/)
+  } finally {
+    f.clean()
+  }
+})
+
+test("--then-run 은 변수나 연산자가 있는 글과 command 종류를 저장하지 않고 2 로 거절한다", async () => {
+  const f = fixture()
+  try {
+    for (const text of ["", "chat send $ROOM", "chat send 1; ls", "HOST=a", "chat send | tee x"]) {
+      const bad = await f.add("demo", "post", ["--then-run", text])
+      assert.equal(bad.code, 2, text)
+      assert.match(bad.err, /대상까지 적는다/)
+    }
+    assert.match((await f.add("demo", "post", ["--then-run", "bash -c 'chat send 1'"])).err, /sh -c 의 글이 아니라/)
+    const secret = await f.add("demo", "post", ["--then-run", "chat send 1 --token abc"])
+    assert.match(secret.err, /비밀값이 든 인자 앞까지만/)
+    const mixed = await f.add("demo", "post", ["--then-run", `CONFIG='{"host":"a","token":"fake"}' chat send 1`])
+    assert.equal(mixed.code, 2)
+    assert.match(mixed.err, /비밀값만 가려낼 수 없는 값/)
+    assert.doesNotMatch(mixed.err, /fake/)
+    assert.doesNotMatch(secret.err, /abc/)
+    const command = await f.run(["add", "demo", "--title", "제목", "--kind", "command", "--command", "chat send 1", "--run", "R", "--then-run", "chat send 1"])
+    assert.equal(command.code, 2)
+    assert.match(command.err, /command 종류에 주지 않는다/)
+    assert.equal(existsSync(f.file), false)
+  } finally {
+    f.clean()
+  }
+})

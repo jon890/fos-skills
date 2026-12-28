@@ -118,6 +118,7 @@
 //     - 출력을 읽는 쪽이 먼저 닫혀도(`| head -1`) 남은 출력만 버리고 큐를 끝까지 돌려 그 결과로 끝난다(merge_queue.ts 의 outliveReaders).
 //     - `| tail` 처럼 이으면 셸은 뒤 명령의 코드를 낸다. 코드를 읽을 때는 잇지 않거나 pipefail 을 켠다.
 
+import { leaveAutomatic } from "../lib/github/gh-caller.ts"
 import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
 import type { ChildProcess } from "node:child_process"
 import { setTimeout as sleep } from "node:timers/promises"
@@ -640,6 +641,8 @@ if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realp
   process.on("SIGTERM", onSignal)
   process.on("SIGINT", onSignal)
   process.on("SIGHUP", onSignal)
+  // 상주 루프가 띄웠어도 이미 시작한 머지다. 자동 조회로 쉬지 않게 한다(lib/github/gh-caller.ts)
+  leaveAutomatic("queue merge")
   outliveReaders()
 
   void endWith(process, main(process.argv.slice(2)))

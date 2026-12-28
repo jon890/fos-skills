@@ -5,10 +5,11 @@
 // machineProblems 는 파일 전체의 문제를 `<경로>: <이유>` 글로 모은다. 던지지 않는다.
 // 읽는 쪽은 절마다 따로 본다(machineSectionProblems). 한 절의 문제가 다른 절을 읽지 못하게 만들지 않는다.
 
+import { APPROVAL } from "./config-keys.ts"
 import { DISTRIBUTE_MACHINE_KEYS, machineDistributeProblems } from "./distribute.ts"
 import { isObject } from "./json.ts"
 
-export const MACHINE_SECTIONS: readonly string[] = ["capacity", "distribute", "machine", "cloud", "limits", "work", "issues"]
+export const MACHINE_SECTIONS: readonly string[] = ["capacity", "distribute", "machine", "cloud", "limits", "work", "issues", "approval"]
 export const CAPACITY_KEYS: readonly string[] = ["slot_max", "worker_max", "open_cpu", "close_cpu", "min_mem", "launch_cpu", "grow_interval_sec"]
 export const DEFAULT_SLOT_MAX = 4
 export const DEFAULT_WORKER_MAX = 10
@@ -16,6 +17,7 @@ export const DEFAULT_WORKER_MAX = 10
 export const DEFAULT_UNATTENDED_WORKER_MAX = 3
 export const MACHINE_KEYS: readonly string[] = ["unattended", "session_keep_days", "disk_free_gb"]
 export const CLOUD_KEYS: readonly string[] = ["account", "max", "waiting_max", "weekly_limit", "deadline_min", "codex"]
+export const LIMITS_KEYS: readonly string[] = ["codex_weekly", "github_rest_reserve", "github_graphql_reserve"]
 export const DEFAULT_CLOUD_MAX = 2
 export const DEFAULT_CLOUD_WAITING_MAX = 12
 export const DEFAULT_CLOUD_WEEKLY_LIMIT = 80
@@ -41,9 +43,10 @@ const KEYS: Record<string, readonly string[]> = {
   distribute: DISTRIBUTE_MACHINE_KEYS,
   machine: MACHINE_KEYS,
   cloud: CLOUD_KEYS,
-  limits: ["codex_weekly"],
+  limits: LIMITS_KEYS,
   work: WORK_KEYS,
   issues: ["auto_close"],
+  approval: Object.keys(APPROVAL),
 }
 
 export function machineKnown(names: string[]): boolean {
@@ -86,7 +89,10 @@ export function machineSectionProblems(raw: unknown, section: string): string[] 
     for (const [key, value] of Object.entries(body)) {
       if (!KEYS[section].includes(key)) found.push(`${section}.${key}: 모르는 키다. ${KEYS[section].join(", ")} 중 하나다`)
       else if (section === "capacity" && key === "min_mem") continue
-      else if (section === "machine") {
+      else if (section === "approval") {
+        const read = APPROVAL[key as keyof typeof APPROVAL].form(value)
+        if (!read.ok) found.push(`approval.${key}${read.at ?? ""}: ${read.reason}`)
+      } else if (section === "machine") {
         const problem = machineKeyProblem(key, value)
         if (problem) found.push(problem)
       } else if (section === "work" && key !== "personal_max") {
@@ -114,7 +120,7 @@ export function machineSectionProblems(raw: unknown, section: string): string[] 
           found.push("cloud.codex: 양의 정수 max와 repos의 저장소별 env, account를 확인한다")
       } else if (section === "cloud" && key === "account") {
         if (typeof value !== "string" || !/^[\w-]+$/.test(value)) found.push("cloud.account: Orca 의 Claude 계정 id 여야 한다")
-      } else if (section === "limits" || (section === "cloud" && key === "weekly_limit") || (section === "capacity" && PERCENT_KEYS.includes(key))) {
+      } else if ((section === "limits" && key === "codex_weekly") || (section === "cloud" && key === "weekly_limit") || (section === "capacity" && PERCENT_KEYS.includes(key))) {
         if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 100) found.push(`${section}.${key}: 0 이상 100 이하의 수여야 한다`)
       } else if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) found.push(`${section}.${key}: 양의 정수여야 한다`)
     }

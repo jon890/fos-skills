@@ -81,6 +81,14 @@ export type Distribute = {
   wait_min?: number
 }
 
+// Bash 훅(hooks/block-unapproved.ts)이 저장소 설정의 approval 절과 합쳐 읽는다. 키의 뜻은 저장소 설정과 같다(`orch config show --all approval`)
+export type ApprovalGate = {
+  // 사용자 승인 기록이 있어야 실행할 명령의 꼴. 기본은 빈 목록이고, 비어 있으면 훅은 아무것도 막지 않는다
+  commands?: string[]
+  // 있으면 승인 없이 통과시킬 옵션. `--dry-run` 과 `--help` 에 더한다
+  skip_options?: string[]
+}
+
 // 출근 모드(`orch work on`)와 회사 저장소의 판정이 읽는다(lib/machine/work-mode.ts, lib/machine/work-repo.ts).
 // hosts 와 paths 가 모두 비어 있으면 회사 저장소를 알 수 없어 출근 모드를 켜도 달라지는 것이 없다
 export type Work = {
@@ -96,6 +104,7 @@ export type Work = {
 }
 
 export type MachineConfig = {
+  approval?: ApprovalGate
   capacity?: Capacity
   machine?: Machine
   cloud?: Cloud
@@ -106,6 +115,12 @@ export type MachineConfig = {
     // 도는 Codex worker 는 상주 루프가 다른 제공자로 바꾸고, 쉬는 Codex worker 에게는 메시지를 보내지 않고, worker 의 `codex exec` 는 훅이 막는다.
     // 사용자가 직접 연 Codex 창은 막지 않는다. 0 이상 100 이하의 수. 없으면 제공자의 소진만 판단한다.
     codex_weekly?: number
+    // 이 컴퓨터의 자동 조회(상주 루프, 머지 큐가 기다리며 되풀이하는 확인, 보드의 자동 새로 고침)가 남겨 둘 github.com 의 REST 요청 수.
+    // 응답 헤더의 남은 수가 이보다 적은 한도 카운터로는 초기화 시각까지 자동 조회를 보내지 않는다. 사람이 부른 명령, 이미 시작한 머지와 쓰기는 보낸다.
+    // 양의 안전한 정수, 기본 없음. 없으면 남기지 않는다. GitHub 의 한도(개인 계정은 시간당 5,000)보다 작게 적는다. 읽는 곳은 lib/github/gh-counters.ts 다
+    github_rest_reserve?: number
+    // 위와 같고 GraphQL 의 점수다
+    github_graphql_reserve?: number
   }
   // 보드 새로 고침의 이슈 닫기(lib/board/issues.ts 의 autoClose)가 읽는다. 옛 버전은 이 절을 모르는 절로 거절할 수 있어, 이 컴퓨터의 모든 루프가 새 버전인 뒤에 적는다
   issues?: {

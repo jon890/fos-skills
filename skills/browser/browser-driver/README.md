@@ -59,13 +59,16 @@ node browser_driver.ts install
 2. 본체가 플러그인 설치 캐시 안에 있으면 그 플러그인의 데이터 폴더에 있는 `browser.config.json`. 파일이 없어도 이 경로를 낸다
 3. 본체가 설치 캐시 밖에 있으면 Claude 설정 폴더의 `plugins/data/*/browser.config.json`. 파일이 정확히 하나일 때만 쓴다
 
-2번의 판정은 `driver/config.ts` 의 실체 경로가 `<루트>/plugins/cache/<마켓플레이스>/<플러그인>/<버전>/skills/browser/browser-driver/driver/config.ts` 꼴인지 본다.
+2번의 판정은 `driver/config.ts` 의 실체 경로가 `<루트>/plugins/cache/<마켓플레이스>/<플러그인>/<버전>/skills/browser/browser-driver/driver/config.ts` 형식인지 본다.
 맞으면 데이터 폴더는 `<루트>/plugins/data/<플러그인>-<마켓플레이스>/` 다. 이 이름 규칙은 Claude Code 2.1.286 에서 실측했다.
+
 Codex 설치본(`<CODEX_HOME>/plugins/cache/…`)은 `<CODEX_HOME>/config.toml` 이 파일로 있고 데이터 폴더가 없다.
 이때는 Claude Code 와 같은 설정을 쓰도록 `<Claude 설정 폴더>/plugins/data/<플러그인>-<마켓플레이스>/` 를 본다.
 Claude 설정 폴더는 `CLAUDE_CONFIG_DIR` 가 비어 있지 않으면 그 값이고, 아니면 `~/.claude` 다 (Codex 0.159.3 에서 실측).
+
 저장소 체크아웃을 직접 부르거나 그 체크아웃에 연결된 `~/.claude/scripts/` 링크로 부르면 3번에서 찾는다.
 후보가 없거나 둘 이상이면 어느 것도 고르지 않는다. 둘 이상일 때는 후보 목록과 `BROWSER_CONFIG` 지정 안내를 stderr 에 경고로 낸다.
+
 예전 버전이 읽던 `~/.claude/browser.config.json` 은 읽지 않는다. 고른 파일이 없는데 이 파일이 있으면 옮기는 명령을 stderr 에 경고로 낸다.
 캐시 안에서 실행할 때는 해당 플러그인의 데이터 파일이 없어도 다른 플러그인의 설정을 찾지 않는다.
 읽기만 하고 폴더를 만들거나 파일을 옮기지 않는다. 데이터 폴더는 설치만으로는 생기지 않으므로 `install` 이 `mkdir -p` 를 먼저 안내한다.
@@ -181,7 +184,7 @@ ego 0.6.5 부터는 page 를 쓴 스크립트의 출력 뒤에 공간 상태 줄
 - 공간이 아직 없을 때 `open` 두 개를 동시에 부르면 둘 다 `p1` 을 받을 수 있다. 첫 `open` 이 핸들을 낸 뒤 다음 `open` 을 부른다.
 - 작업마다 공간을 나누려면 `BROWSER_EGO_SPACE` 에 기준 이름을 준다.
   `open`, `pages`, `reset` 은 그 이름과 번호를 붙인 공간에서 에이전트가 가진 공간을 고른다.
-  이름이 똑같은 공간이 먼저이고, 번호는 드라이버가 붙이는 ` #2` 꼴만 인정한다. `양식 등록 #2 후속` 은 다른 작업의 공간으로 본다.
+  이름이 똑같은 공간이 먼저이고, 번호는 드라이버가 붙이는 ` #2` 형식만 인정한다. `양식 등록 #2 후속` 은 다른 작업의 공간으로 본다.
   변수의 앞뒤 공백은 제거한다. 변수가 없거나 빈 문자열이면 기존 이름을 쓰고,
   공백뿐이거나 줄바꿈이 든 값은 종료 코드 2로 거절한다.
 

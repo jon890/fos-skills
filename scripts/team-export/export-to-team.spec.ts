@@ -68,8 +68,13 @@ function acknowledge(e: Env): void {
   publishSource(e)
 }
 
-function runWith(e: Env, args: string[], gh?: (args: string[]) => string) {
+// env 는 환경 변수이고, config 는 원본 클론의 git 설정 team-export.* 이다
+type Place = { env?: Record<string, string>; config?: Record<string, string> }
+
+function runWith(e: Env, args: string[], gh?: (args: string[]) => string, { env = { TEAM_SKILLS_DIR: e.team, TEAM_PLUGIN: "team-plugin" }, config = {} }: Place = {}) {
   const previous = useSpawn(((command: string, argv: string[], options: { cwd?: string; input?: Buffer; encoding?: string }) => {
+    const key = command === "git" && argv.includes("config") ? /^team-export\.(.+)$/.exec(argv.at(-1) ?? "")?.[1] : undefined
+    if (key) return { status: key in config ? 0 : 1, stdout: Buffer.from(key in config ? `${config[key]}\n` : ""), stderr: Buffer.alloc(0) }
     if (command === "git") return memory.spawn(argv, options.input)
     assert.equal(command, "gh")
     assert.ok(gh, "GitHub 조회를 예상하지 않았다")
@@ -77,7 +82,7 @@ function runWith(e: Env, args: string[], gh?: (args: string[]) => string) {
     return { status: 0, stdout: gh(argv) }
   }) as never)
   try {
-    const { result, ...output } = captureOutput(() => runExport(args, e.repo, { TEAM_SKILLS_DIR: e.team }))
+    const { result, ...output } = captureOutput(() => runExport(args, e.repo, env))
     return { code: result, ...output }
   } finally {
     useSpawn(previous)
@@ -144,6 +149,34 @@ describe("export-to-team 인자", () => {
     assert.equal(done.stdout, `팀 저장소가 없어 건너뛴다: ${e.team}\n`)
   })
 
+  test("환경 변수가 없으면 클론의 git 설정에서 팀 저장소의 위치와 플러그인 이름을 읽는다", (t) => {
+    const e = setup(t)
+    const byEnv = run(e)
+    const byConfig = runWith(e, [], undefined, { env: {}, config: { dir: e.team, plugin: "team-plugin" } })
+    assert.deepEqual(byConfig, byEnv)
+    const both = runWith(e, [], undefined, { env: { TEAM_SKILLS_DIR: e.team, TEAM_PLUGIN: "team-plugin" }, config: { dir: "/없는/폴더", plugin: "다른/이름" } })
+    assert.deepEqual(both, byEnv)
+  })
+
+  test("팀 저장소의 위치를 정하지 않았으면 조회는 정하는 법을 알리고 건너뛰고, 적용은 2 다", (t) => {
+    const e = setup(t)
+    const look = runWith(e, [], undefined, { env: {} })
+    assert.equal(look.code, 0, look.stderr)
+    assert.match(look.stdout, /git config team-export\.dir/)
+    const apply = runWith(e, ["--apply"], undefined, { env: {} })
+    assert.equal(apply.code, 2, apply.stdout)
+    assert.match(apply.stderr, /git config team-export\.dir/)
+  })
+
+  test("플러그인 이름이 없거나 폴더 이름이 아니면 다른 폴더를 읽지 않고 2 다", (t) => {
+    const e = setup(t)
+    for (const plugin of ["", "../other"]) {
+      const done = runWith(e, [], undefined, { env: { TEAM_SKILLS_DIR: e.team, TEAM_PLUGIN: plugin } })
+      assert.equal(done.code, 2, done.stdout)
+      assert.match(done.stderr, /git config team-export\.plugin/)
+    }
+  })
+
   test("적용이나 첫 대조를 시켰는데 팀 저장소가 없으면 건너뛴 성공으로 끝내지 않고 2 다", (t) => {
     const e = setup(t)
     e.team = join(e.team, "missing")
@@ -177,7 +210,7 @@ describe("export-to-team 인자", () => {
       return { status: 0, stdout: Buffer.from(`${e.team}\n`) }
     }) as never)
     try {
-      const done = captureOutput(() => runExport(["--apply"], e.repo, { TEAM_SKILLS_DIR: nested }))
+      const done = captureOutput(() => runExport(["--apply"], e.repo, { TEAM_SKILLS_DIR: nested, TEAM_PLUGIN: "team-plugin" }))
       assert.equal(done.result, 2, done.stdout + done.stderr)
       assert.match(done.stderr, /팀 워크트리의 루트를 준다/)
     } finally {
@@ -296,9 +329,9 @@ describe("export-to-team 원본과 어긋남", () => {
   test("팀 스킬 링크가 본체 밖을 가리키거나 본체의 상위 폴더가 링크면 비교하지 않고 2 다", (t) => {
     const e = setup(t)
     const link = join(e.team, "skills/browser")
-    write(join(e.team, "plugins/nhn-dev/skills/browser/NOTE.md"), "committed\n")
+    write(join(e.team, "plugins/team-plugin/skills/browser/NOTE.md"), "committed\n")
     write(join(e.team, "..", "outside/NOTE.md"), "committed\n")
-    symlinkSync("../plugins/nhn-dev/skills/browser", link)
+    symlinkSync("../plugins/team-plugin/skills/browser", link)
     assert.doesNotMatch(run(e).stdout, /skills\/browser\//)
     const refused = (reason: string) => {
       const done = run(e)
@@ -310,8 +343,8 @@ describe("export-to-team 원본과 어긋남", () => {
     symlinkSync("../../outside", link)
     refused("본체 밖")
     rmSync(link)
-    symlinkSync("../plugins/nhn-dev/skills/browser", link)
-    for (const parent of ["plugins/nhn-dev/skills", "plugins/nhn-dev", "plugins"]) {
+    symlinkSync("../plugins/team-plugin/skills/browser", link)
+    for (const parent of ["plugins/team-plugin/skills", "plugins/team-plugin", "plugins"]) {
       const moved = join(e.team, "..", `moved-${parent.replaceAll("/", "-")}`)
       renameSync(join(e.team, parent), moved)
       symlinkSync(moved, join(e.team, parent))
@@ -323,9 +356,9 @@ describe("export-to-team 원본과 어긋남", () => {
 
   test("팀 스킬 링크의 본체가 없거나 다시 링크면 비교하지 않고 2 다", (t) => {
     const e = setup(t)
-    const bodies = join(e.team, "plugins/nhn-dev/skills")
+    const bodies = join(e.team, "plugins/team-plugin/skills")
     write(join(bodies, "elsewhere/NOTE.md"), "committed\n")
-    symlinkSync("../plugins/nhn-dev/skills/browser", join(e.team, "skills/browser"))
+    symlinkSync("../plugins/team-plugin/skills/browser", join(e.team, "skills/browser"))
     for (const linked of [false, true]) {
       if (linked) symlinkSync("elsewhere", join(bodies, "browser"))
       const done = run(e)
@@ -435,10 +468,10 @@ describe("원본에서 없앤 스킬", () => {
   test("없앤 스킬이 링크로 놓여 있으면 링크도 지워 다음 내보내기가 기록을 읽는다", (t) => {
     const e = setup(t)
     const [old] = retiredNames
-    const body = join(e.team, "plugins/nhn-dev/skills", old)
+    const body = join(e.team, "plugins/team-plugin/skills", old)
     write(join(body, "NOTE.md"), "committed\n")
     write(join(body, "CHANGELOG.md"), "## 1.0.0\n")
-    symlinkSync(`../plugins/nhn-dev/skills/${old}`, join(e.team, "skills", old))
+    symlinkSync(`../plugins/team-plugin/skills/${old}`, join(e.team, "skills", old))
     publishTeam(e)
     acknowledge(e)
 
@@ -808,9 +841,9 @@ describe("팀 main 기준과 쓰기 전 검사", () => {
   test("정해진 역방향 링크는 본체에 적용하고 경로를 벗어나는 링크는 쓰기 전에 막는다", (t) => {
     const e = setup(t)
     const browser = join(e.team, "skills/browser")
-    const body = join(e.team, "plugins/nhn-dev/skills/browser")
+    const body = join(e.team, "plugins/team-plugin/skills/browser")
     write(join(body, "NOTE.md"), "team\n")
-    symlinkSync("../plugins/nhn-dev/skills/browser", browser)
+    symlinkSync("../plugins/team-plugin/skills/browser", browser)
     publishTeam(e)
     acknowledge(e)
     apply(e)

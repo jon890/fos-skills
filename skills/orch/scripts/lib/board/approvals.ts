@@ -8,10 +8,12 @@ import { emptyFile, parseFile, type Approval, type ApprovalFile } from "../../co
 import { applyPress, latest, prune, revertPress, signalMatches, stateReason } from "../../core/approvals.ts"
 import type { CheckFacts, PressInput } from "../../core/approvals.ts"
 import { isObject } from "../../core/json.ts"
+import { ASSIGNMENT } from "../../core/shell-args.ts"
 import { payloadOf, recipientOf, senderOf, subjectOf } from "../../core/message-fields.ts"
 import { orcaJson } from "../orca.ts"
 import { inside, realPath, savedText, withStateLock } from "../fs.ts"
 import { makeParent, orchDir, pathOf } from "../paths.ts"
+import { shQuote } from "../py.ts"
 import { stateFile, type StateFile } from "../state-layout.ts"
 import { approvalRoot } from "./board-file.ts"
 import { bodyRelation } from "./preview-bodies.ts"
@@ -125,6 +127,12 @@ export function latestRefusal(file: ApprovalFile, id: string, version: number): 
   if (!newest) return "기록 없음"
   if (newest.version !== version) return `최신 카드는 v${newest.version} 다`
   return isAnswered(newest) ? `v${version} 에 이미 답했다: ${stateReason(newest)}` : null
+}
+
+// 낱말로 나눈 명령을 셸에 그대로 넣을 수 있는 글로 잇는다. 앞에 붙은 환경 변수는 값만 따옴표로 감싸야 대입으로 읽힌다
+export function commandText(words: readonly string[]): string {
+  const command = words.findIndex((word) => !ASSIGNMENT.test(word))
+  return words.map((word, i) => (command < 0 || i < command ? word.slice(0, word.indexOf("=") + 1) + shQuote(word.slice(word.indexOf("=") + 1)) : shQuote(word))).join(" ")
 }
 
 export function previewSha(file: string): string | null {

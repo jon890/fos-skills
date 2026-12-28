@@ -217,7 +217,7 @@ ORCH_SCRIPTS_DIR="$(git rev-parse --show-toplevel)/skills/orch/scripts" orch loo
 - **의존**: 새 npm 의존은 루트 `package.json` 에 정확한 버전으로 적고 `package-lock.json` 을 함께 커밋해요. `node_modules` 는 커밋하지 않아요. 의존을 쓰는 파일은 `scripts/repo-checks/runtime-policy.json` 의 `bare_imports` 에 더해요.
 - **Node 버전**: 최소 버전의 원본은 같은 파일의 `min_node` 예요. 진입 파일이 줄 머리에 적은 `const MIN_NODE = [a, b]` 를 저장소 검사가 이 값과 대조해요.
 - **주석**: 한국어로 쓰고, 함정에는 이유를 적어요. 사용법, 옵션, 종료 코드는 머리 주석이 갖고 문서에는 옮겨 적지 않아요. orch 명령은 `--help` 가 가져요.
-- **부르는 꼴**: 스킬 문서에서는 `node "$SKILL_DIR/scripts/<이름>.ts"` 로 불러요. orch 는 `orch <묶음> <동작>` 으로 부르고, orch 스크립트끼리는 진입점을 거치지 않고 파일 경로로 불러요.
+- **부르는 방식**: 스킬 문서에서는 `node "$SKILL_DIR/scripts/<이름>.ts"` 로 불러요. orch 는 `orch <묶음> <동작>` 으로 부르고, orch 스크립트끼리는 진입점을 거치지 않고 파일 경로로 불러요.
 - **orch 의 오류 출력**: 조회 실패처럼 코디네이터가 알아야 하는 것은 표준 출력에 대문자로 시작하는 줄(`WATCH-ERROR`, `HOOK-FAIL`)로 내요. 하네스는 표준 오류를 알림으로 보내지 않아요.
 
 파일을 새로 만들거나 옮겼으면 아래 검사를 돌려요. 허용하지 않은 Python, 셸 파일과 JS 진입, 패키지 import 를 파일 이름과 함께 내요.
@@ -237,8 +237,8 @@ node scripts/repo-checks/runtime-policy.ts --pending
 - `browser-driver` 의 소유자는 `browser` 스킬이에요. 팀 저장소에는 `skills/browser` 아래에 스킬과 함께 들어가요.
 - 스킬은 이 도구를 저장소 안에서 찾고, 없으면 개인이 걸어 둔 것으로 내려가요.
 - 이 플러그인의 루트 `bin/` 에는 orch 실행기 `orch` 하나만 있어요. `browser-driver` 는 PATH 명령으로 넣지 않아요.
-  - Claude Code 는 켜진 플러그인마다 루트 `bin/` 을 PATH 에 넣어요. PATH 의 `browser-driver` 는 팀 플러그인 `nhn-dev` 가 가져요. 여기에도 두면 어느 쪽이 실행될지 PATH 순서가 정하고, 두 사본의 버전도 달라요.
-  - 명령을 이 플러그인으로 옮기지도 않아요. `nhn-dev` 만 설치한 팀원이 그 명령을 잃어요.
+  - Claude Code 는 켜진 플러그인마다 루트 `bin/` 을 PATH 에 넣어요. PATH 의 `browser-driver` 는 팀 플러그인이 가져요. 여기에도 두면 어느 쪽이 실행될지 PATH 순서가 정하고, 두 사본의 버전도 달라요.
+  - 명령을 이 플러그인으로 옮기지도 않아요. 팀 플러그인만 설치한 팀원이 그 명령을 잃어요.
   - `orch` 하나를 허용한 것은 사용자 결정(2026-11-04)이에요. 이 플러그인만 쓰는 이름이라 겹치지 않아요. 근거는 [orch-cli 스펙](features/orch/orch-cli/spec.md)의 DECISION4 에 있어요.
 
 `extensions/work-board/` 는 작업 현황 창 `/board` 를 그리는 mod 예요.
@@ -271,7 +271,16 @@ foreman 이 보드를 고치는 `extensions/work-board/bin/board.ts` 도 여기 
 
 ## 공용 스킬 내보내기
 
-`TEAM_SKILLS_DIR` 에 팀 워크트리의 루트를 지정해요. 기본 경로는 `~/projects/AiSdtSkill` 이에요.
+팀 저장소의 위치와 플러그인 이름은 공개하지 않으려고 이 저장소에 적지 않아요. 클론마다 한 번 아래처럼 정해요. 값은 그 클론의 `.git/config` 에만 남아요.
+
+```bash
+git config team-export.dir "$TEAM_WORKTREE"
+git config team-export.plugin "$TEAM_PLUGIN"
+```
+
+`team-export.dir` 은 팀 워크트리의 루트이고, `team-export.plugin` 은 팀의 `skills/<이름>` 이 상대 링크일 때 본체가 있는 `plugins/<플러그인>` 의 이름이에요.
+한 번만 다른 워크트리를 쓰려면 `TEAM_SKILLS_DIR` 과 `TEAM_PLUGIN` 환경 변수를 줘요. 환경 변수가 설정보다 앞서요.
+
 원본 저장소에서 `git fetch origin` 으로 원본 main을 가져온 뒤 매주 아래 명령으로 미반영 팀 변경을 확인해요. 명령이 팀 main을 새로 받아 커밋, 파일, 연결된 PR을 보여 줘요. PR을 찾지 못한 변경도 목록에 남아요.
 
 ```bash

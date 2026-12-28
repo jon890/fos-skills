@@ -188,6 +188,9 @@
 //                 --active 로 받지 않았고 이 지시서로 띄운 기록(lib/launch/launched.ts, 지금 파일이 생긴 뒤의 lib/launch/launch-history.ts 행)도 없으면 오류다.
 //                 기록을 읽지 못하면 막지 않고 경고한다.
 //                 오류는 `orch spec migrate` 를 안내하고, launch-worker 의 --lint-ack 으로 넘기지 못한다(docs/features/orch/spec-frontmatter/spec.md 의 REQ5)
+//     이슈        띄우면 GitHub 이슈를 만들 수 있는 지시서(lib/board/issues.ts 의 launchMayCreateIssue)인데 공개용 칸(프론트매터 `public`)이 없거나
+//                 틀의 자리표시를 채우지 않았다. 이슈 본문은 지시서에서 이 칸만 써서, 비면 제목이나 스펙의 목표만 남는다. 새 작업(work)과 줄 형식 지시서만 본다.
+//                 이미 만들어 둔 지시서와 대기 중인 지시서를 막지 않게 경고이고 종료 코드에 넣지 않는다. 오류로 올릴 조건은 docs/features/orch/issue-tracking/design.md 의 「남긴 것」 에 있다
 //     클라우드    저장소의 cloud.enabled 가 켜졌고 지시서에 `cloud: true` 가 있는데 클라우드 세션에 맡길 수 없는 지시서다(lib/cloud/gate.ts 의 cloudSpecProblems).
 //                 구현 단계 지시서는 확인된 스펙과 기술 설계가 origin/<base> 에 없어도 같은 오류다(같은 파일의 featureDocs).
 //                 본문의 `~/`, `/Users/`, `.orch/` 경로와, 독립 검증이 필요한지 적지 않은 것은 경고다.
@@ -203,7 +206,7 @@
 //
 // 짧은 출력(진입점의 orch spec lint, lib/output.ts): 막을 발견은 `SPEC-ERROR <줄>`, 경고는 `SPEC-WARN <줄>` 이고 줄 끝에 할 일(lib/help/spec.ts 의 lintLine)이 붙는다. stderr 의 요약은 그대로다.
 // 종료 코드:
-//     0  막을 발견이 없다(경로, 공통, 임시, 제목, 보드, 완료, 완료 시점, 완료 보고, PR 여부, 머지 보류, Grok 경고는 있을 수 있다)
+//     0  막을 발견이 없다(경로, 공통, 임시, 제목, 보드, 완료, 완료 시점, 완료 보고, PR 여부, 머지 보류, 이슈, Grok 경고는 있을 수 있다)
 //     1  겹침, 코디네이터, 소유, 없음, 금지, 선택, 루프, 단계, 원격, 허락, 인계(공통 지시서 사본 포함), 첨부, 자료, 보드(id 설명 경고 제외), 전환(설정을 켠 저장소의 새 지시서), 오버레이 중 하나 이상
 //     2  사용법 오류, 또는 저장소, 지시서, origin/<base>, config.json 을 읽지 못했다.
 //        --overlay 없이 orch 작업 폴더를 옮기기 전에 돌려도 2 다(lib/paths.ts 머리 주석의 「옛 구조」)
@@ -249,6 +252,8 @@ import { readMoves } from "../lib/cleanup/legacy-handoff.ts"
 import { reviewPrOf, reviewPrOfSpec, verifySpecOf } from "../lib/review/review.ts"
 import { prDecisionOf } from "../lib/spec/completion.ts"
 import { boardPath } from "../lib/board/board-file.ts"
+import { launchMayCreateIssue } from "../lib/board/issues.ts"
+import { publicText } from "../core/issue-text.ts"
 import { boardQuery, readBoard } from "../lib/board/board.ts"
 import { itemById, type BoardItem } from "../core/board.ts"
 import { findBoardItem, similarItems, startStageProblem } from "../core/board-find.ts"
@@ -1317,6 +1322,31 @@ function prRowErrors(spec: Spec, item: BoardItem | undefined, id: string, review
   return []
 }
 
+// 머리 주석의 「이슈」. 설정이나 보드를 읽지 못하면 보지 않는다
+function publicTextWarnings(spec: Spec, repoRoot: string): Draft[] {
+  const { document, text } = spec
+  const yaml = document.format === "frontmatter"
+  if (yaml ? document.meta.kind !== "work" : verifySpecOf(text)) return []
+  const written = yaml ? publicText(document.meta.public) : null
+  const empty = [...(written?.summary ? [] : ["`public.summary`"]), ...(written?.done.length ? [] : ["`public.done`"])]
+  if (empty.length === 0 || interimOf(text) !== null) return []
+  try {
+    if (!launchMayCreateIssue(repoRoot, text, spec.path)) return []
+  } catch (error) {
+    rethrowUnavailable(error)
+    return []
+  }
+  const fix = yaml ? "" : ". 줄 형식에는 이 칸이 없으므로 `orch spec migrate` 로 바꾼 뒤 적는다"
+  return [
+    draft(
+      spec.name,
+      yaml ? document.line(["public"]) : 1,
+      "이슈",
+      `띄우면 GitHub 이슈를 만드는 지시서인데 ${empty.join(", ")} 가 비었다. 지시서의 배경과 할 일은 이슈에 옮기지 않는다. 무엇이 달라지는지 한두 문장과 끝나는 조건을 공개해도 되는 글로 적는다${fix}`,
+    ),
+  ]
+}
+
 // 머리 주석의 「전환」. 설정 worker.require_frontmatter 가 켜졌는지. 설정을 읽지 못하면 막지 않고 경고로 남긴다
 function requiresFrontmatter(root: string, warnings: Draft[]): boolean {
   try {
@@ -1564,7 +1594,8 @@ function lint(
     }
     if (!launched.has(spec.key))
       errors.push(...selectionErrors(spec, repo.root), ...loopErrors(spec, repo.root, source), ...featureStageErrors(spec), ...boardErrors(spec, repo.root, source, worktree))
-    if (targets.has(spec.key) && !launched.has(spec.key)) warnings.push(...commonRefWarnings(spec), ...recommendWarnings(spec, repo.root, recommend), ...besidePaths(spec, repo))
+    if (targets.has(spec.key) && !launched.has(spec.key))
+      warnings.push(...commonRefWarnings(spec), ...recommendWarnings(spec, repo.root, recommend), ...besidePaths(spec, repo), ...publicTextWarnings(spec, repo.root))
     const remote = targets.has(spec.key) ? remoteWithCodex(text) : null
     if (remote) errors.push(draft(spec.name, remote.no, "원격", `허락 줄의 \`${remote.phrase}\` 와 codex 선택이 함께 있다. ${REMOTE_HINT}`))
     const risky = targets.has(spec.key) ? riskyGrokChoice(text) : null
@@ -1764,7 +1795,7 @@ export function lintSpecs(options: LintOptions): Finding[] {
 }
 
 // stderr 요약에서 따로 세는 경고 종류와 순서. 여기 없고 아래 FORMAT_KINDS 도 아닌 경고는 「경로 경고」 로 센다
-const COUNTED_KINDS = ["겹침 경고", "제목", "공통", "보드", "완료", "임시", "본문", "공통 참조", "Grok", "폴더", "새 명령", "추천", "머지 보류", "계획 경로", "시작 전 실측", "클라우드"]
+const COUNTED_KINDS = ["겹침 경고", "제목", "공통", "보드", "완료", "임시", "본문", "공통 참조", "Grok", "폴더", "새 명령", "추천", "머지 보류", "계획 경로", "시작 전 실측", "클라우드", "이슈"]
 // 요약에 세지 않는 형식 경고
 const FORMAT_KINDS = new Set(["전환", "프론트매터", "작업 경로"])
 

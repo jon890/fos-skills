@@ -6,7 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, test } from "node:test"
 import type { TestContext } from "node:test"
-import { MemoryGitHub } from "../../tests/fixtures/github-memory-model.ts"
+import { MemoryGitHub, setMemoryReserve } from "../../tests/fixtures/github-memory-model.ts"
 import { FAKE_GIT } from "../../tests/fixtures/queue-fake-git.ts"
 import { fail, ghRestWorld, restPull } from "../../tests/helpers/gh-rest-world.ts"
 import { testReport } from "../../tests/helpers/in-process.ts"
@@ -214,6 +214,33 @@ describe("머지 요청과 한도", () => {
   })
 })
 
+describe("다른 서비스의 몫을 남기려고 자동 조회를 쉬는 동안", () => {
+  const pending = [{ name: "CI", status: "IN_PROGRESS", conclusion: null }]
+
+  test("체크가 끝난 PR 은 머지 직전의 확인과 머지가 모두 나가 쉬지 않고 머지한다", async (t) => {
+    t.after(() => setMemoryReserve(null))
+    const c = setup(t)
+    c.write({ 1: c.pr() })
+    setMemoryReserve({ until: soon() })
+    const r = await c.run("1")
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    assert.doesNotMatch(r.stdout, /API-WAIT/)
+    assert.deepEqual(c.merges(), ["pulls.merge 1"])
+  })
+
+  test("CI 를 기다리며 되풀이하는 확인만 쉬고, 쉰 뒤 처음부터 다시 판정해 머지한다", async (t) => {
+    t.after(() => setMemoryReserve(null))
+    const c = setup(t)
+    c.write({ 1: c.pr({ statusCheckRollup: pending }), transition: { after: 2, pr: { statusCheckRollup: passed } } })
+    setMemoryReserve({ until: soon() })
+    const r = await c.run("--required", "CI", "1")
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    assert.match(r.stdout, /API-WAIT 1 다른 서비스 몫\(1000\)을 남기려고 \d\d:\d\d 까지 쉰다\(.*한도 초과가 아니라 횟수로 세지 않는다\)/)
+    assert.doesNotMatch(r.stdout, /^STOP /m)
+    assert.deepEqual(c.merges(), ["pulls.merge 1"])
+  })
+})
+
 describe("before-merge 의 합치기 요청과 한도", () => {
   test("한도로 거절된 합치기는 요청 횟수로 세지 않아, 풀린 뒤 합쳐서 머지한다", async (t) => {
     const c = setup(t)
@@ -298,6 +325,23 @@ describe("대기 하나", () => {
       }
       await assert.rejects(waits.wait(refused, "조회"), LimitStop)
     })
+  })
+
+  test("다른 서비스의 몫을 남기려고 쉰 조회는 몇 번이든 초기화 시각까지 기다리고 포기 횟수로 세지 않는다", async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-23T00:00:00Z") })
+    const w = world(t)
+    const waits = new LimitWaits(w.stepContext, w.state, "1")
+    const until = Date.now() + 1200_000
+    const held = new GhRateLimit("github.com", "core", until, false, undefined, { resource: "core", remaining: 900, limit: 5000, reset: until / 1000, until, reserve: 1000 })
+    await quiet(t, async () => {
+      for (let i = 1; i <= LIMIT_WAITS + 2; i++) {
+        assert.equal(await waits.wait(held, "조회"), false)
+        assert.equal(w.total(), i * 1201)
+      }
+      // 한도 초과의 횟수는 그대로 남아 있다
+      assert.equal(await waits.wait(new GhRateLimit("github.com", "core", until, false), "조회"), true)
+    })
+    assert.equal(w.state.limitGaveUp, false)
   })
 
   test("풀리는 시각을 알면 그 뒤를 큐마다 45초 안에서 흩어 다시 시작하고, 모르면 흩지 않는다", async (t) => {

@@ -1,14 +1,14 @@
 // 루프가 끝나도 실행기는 살아 있어야 한다. 작업 입력은 파이프로만 받고 원본 이벤트와 오류는 출력하지 않는다.
 import { spawn } from "node:child_process"
 import type { EventEmitter } from "node:events"
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { basename, join } from "node:path"
 import { createInterface } from "node:readline"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { isObject } from "../../core/json.ts"
 import { machineDir } from "../machine/machine.ts"
-import { answerText, redactIdentifiers, redactValues } from "./codex-text.ts"
+import { answerText, hasSecret, redactIdentifiers, redactValues } from "./codex-text.ts"
 import type { CodexThread } from "./codex-thread.schema.ts"
 import { editCloudRecords, failCloud, updateCloudRecord, type CloudRecord } from "./records.ts"
 import { codexDir, type CodexTarget } from "./gate.ts"
@@ -35,12 +35,15 @@ export function launchCodex(job: CodexJob): Promise<boolean> {
   })
 }
 
+const isCommit = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{40}$/.test(value)
+
 function answer(text: unknown, job: Pick<CodexJob, "id" | "branch">) {
   try {
     const a: unknown = JSON.parse(String(text))
     if (isObject(a) && a.id === job.id && a.branch === job.branch) {
-      if (a.result === "done" && typeof a.head === "string" && /^[0-9a-f]{40}$/.test(a.head)) return { result: "done" as const, head: a.head, given: a }
-      if (a.result === "decision" || a.result === "stopped") return { result: a.result, reason: a.reason } as const
+      if (a.result === "done" && isCommit(a.head)) return { result: "done" as const, head: a.head, given: a }
+      // head 는 선택이다. 끝내지 못했어도 push 한 커밋이 있으면 적는다. 없거나 형식이 틀리면 없는 것으로 읽는다
+      if (a.result === "decision" || a.result === "stopped") return { result: a.result, reason: a.reason, ...(isCommit(a.head) ? { head: a.head } : {}) } as const
     }
   } catch {
     /* 원문은 남기지 않는다 */
@@ -106,8 +109,8 @@ export async function consumeCodex(job: Pick<CodexJob, "repo" | "id" | "branch">
     const progress = rows.find((row) => row.id === id)?.codex
     if (!progress || progress.finishedAt !== undefined) return
     progress.result = value.result
+    if ("head" in value) progress.head = value.head
     if (value.result === "done") {
-      progress.head = value.head
       // 원문은 남기지 않고 가린 글만 PR 에 쓰려고 남긴다
       const text = answerText(value.given, [job.env, job.home, thread])
       if (text) progress.text = text
@@ -146,6 +149,23 @@ const RESULT_REASON_FILES = 5
 
 const resultReasonDir = (repo: string) => join(machineDir(), "cloud", "codex-result-reasons", basename(codexDir(repo)))
 const resultReasonFile = (dir: string, id: string) => join(dir, encodeURIComponent(id) + ".log")
+
+const REASON_LINE_LIMIT = 120
+
+// 알림과 목록에 보일 이유 한 줄. 이미 가려 저장한 글을 자른다. 사유가 없거나 파일이 지워졌거나 토큰, 비밀번호, 인증 헤더의 꼴이 있으면 null 이다.
+// 맥에서만 보이는 글에 쓴다. GitHub 에 쓰는 글에는 넣지 않는다
+export function codexReason(repo: string, row: CloudRecord): string | null {
+  if (!row.codex?.hasDiagnostic) return null
+  try {
+    // 알림 줄의 `다음:` 으로 읽히지 않게 바꾼다
+    const line = readFileSync(resultReasonFile(resultReasonDir(repo), row.id), "utf8")
+      .trim()
+      .replaceAll("다음:", "다음 -")
+    return line && !hasSecret(line) ? Array.from(line).slice(0, REASON_LINE_LIMIT).join("") : null
+  } catch {
+    return null
+  }
+}
 
 function pruneResultReasons(repo: string, current: string, rows: CloudRecord[]): void {
   const dir = resultReasonDir(repo)

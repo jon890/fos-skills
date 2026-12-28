@@ -23,6 +23,7 @@ export type Section =
   | "distribute"
   | "knowledge"
   | "cloud"
+  | "approval"
 
 export type Config = Partial<Record<Section, Record<string, unknown>>>
 
@@ -49,6 +50,7 @@ export const SECTIONS: readonly Section[] = [
   "distribute",
   "knowledge",
   "cloud",
+  "approval",
 ]
 
 export class ConfigError extends Error {}

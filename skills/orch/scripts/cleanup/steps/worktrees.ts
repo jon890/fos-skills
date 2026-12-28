@@ -14,7 +14,7 @@
 //       - cherry 판정은 통과했는데 커밋 안 된 변경이나 원격에 없는 커밋으로 `건너뜀` 이 되면 터미널을 닫지 않고 dispatch 도 반납하지 않는다.
 //         그 변경과 커밋은 그 터미널의 worker 가 만든 것일 수 있어, 워크트리와 함께 남겨 다음 실행이 다시 판정한다
 //     --kill-holders 와 --merged-head 는 MERGED 일 때만이다. CLOSED PR 의 head 는 머지된 커밋이 아니다.
-//     열린 PR 의 끝난 dispatch 터미널은 그대로 남긴다.
+//     열린 PR 의 끝난 dispatch 터미널은 이 단계가 그대로 남긴다. 에이전트까지 끝난 빈 셸은 끝난 지 하루 뒤 ended-shells.ts 가 닫는다.
 //
 // 머지가 끝난 worktree 와 로컬 브랜치, 그 worker 터미널과 지시서를 찾아 정리한다.
 //
@@ -43,6 +43,7 @@
 //
 // 바로 지우는 것 (스펙 docs/features/orch/orphan-cleanup/spec.md):
 //     아래 「정리 대상」 가운데 유예 없이 지우는 것은 PR 이 MERGED 이고 worker 행이나 띄우기 기록이 있는 워크트리와 --remove-kept 로 지목한 것뿐이다.
+//     조건이 차서 남김 표시를 푼 워크트리(keep-marks.ts)는 풀고 하루가 지나기 전에는 --remove-kept 로 지목한 것만 지운다. 리뷰와 검증 워크트리도 같다.
 //     나머지는 끝난 worker 의 터미널을 닫고 dispatch 를 반납한 뒤 남기고, 주인 없는 것의 판정(orphans.ts)이 유예 뒤 지운다.
 //     지시서도 그대로 두어 `cleanup.specs_days` 의 기한을 따른다
 //     읽지 못한 띄우기 기록이 하나라도 있으면(lib/cleanup/owner-records.ts) 살아 있는 worker 가 있는지 몰라 지우지 않는다. --remove-kept 로 지목한 것, 리뷰와 검증 워크트리, 남은 폴더도 같다.
@@ -213,7 +214,7 @@
 //
 // 이어 쓴 터미널 (--run):
 //     orch worker resume 과 launch-worker --terminal 은 직접 연 터미널을 worker-start --terminal 로 잇는다. Orca 는 그 터미널을
-//     `ownershipState` external, `retainedReason` external_terminal 로 적어 소유 확인이 「터미널 소유 상태 조회 실패」 로 남겼다(2026-11-20 AiSdtSkill).
+//     `ownershipState` external, `retainedReason` external_terminal 로 적어 소유 확인이 「터미널 소유 상태 조회 실패」 로 남겼다(2026-11-20 실측).
 //     끝난 dispatch 이고 그 dispatch 의 띄우기 기록(lib/launch/launched.ts)이 이 경로와 바로 그 터미널을 적었으면 소유 확인에서 뺀다. 닫는 시점은 위와 같다.
 //     external 인지는 삭제 직전에 새로 읽은 worker 행으로 본다. 스냅샷 뒤에 사용자가 넘겨받았으면 그 상태로 막는다.
 //     기록이 없거나 다른 터미널을 적었거나 터미널이 비어 있으면 예전처럼 남긴다.
@@ -350,6 +351,7 @@ import type { VerifyRecord } from "../../lib/cleanup/verify-worktrees.schema.ts"
 import { endingOf } from "../../lib/cleanup/temp-judge.ts"
 import { dropTempRecord, registeredMarkers, tempRecordAt, tempRecords, writeTempRecord } from "../../lib/cleanup/temp-records.ts"
 import { lookAt } from "../../lib/cleanup/last-look.ts"
+import { RELEASED, releasedByLoop } from "../../lib/cleanup/orphan-record.ts"
 import { brokenOwnerReason } from "../../lib/cleanup/owner-records.ts"
 import { inAnyPull } from "../../lib/cleanup/temp-commits.ts"
 import { throwawayOf, type Throwaway } from "../../lib/cleanup/throwaway.ts"
@@ -548,9 +550,10 @@ function verifyUnfinished(repo: string, sha: string, since: number, shared: bool
   return reported.some(({ events }) => verifyingNow(events)) ? `${waiting}. 그 브랜치에 끝나지 않은 검증이 있다` : null
 }
 
-// 기록한 검증 워크트리에 열린 터미널과 프로세스를 새로 읽어 닫을 빈 셸 터미널이나 남길 이유를 낸다. 조건은 머리 주석의 「기록한 검증 워크트리」 가 정한다.
+// 워크트리에 열린 터미널과 프로세스를 새로 읽어 닫을 빈 셸 터미널이나 남길 이유를 낸다. 조건은 머리 주석의 「기록한 검증 워크트리」 가 정한다.
+// 끝난 worker 의 빈 터미널 닫기(ended-shells.ts)도 부른다.
 // 터미널의 소유는 verifyShellOwner 가 따로 본다
-function verifyShells(path: string): { close: string[] } | { keep: string; next: string | null } {
+export function verifyShells(path: string): { close: string[] } | { keep: string; next: string | null } {
   const kept = (reason: string, next: string | null = null) => ({ keep: reason, next })
   const terminals = liveTerminals()?.filter((terminal) => !terminalExited(terminal)) ?? null
   if (terminals === null) return kept("터미널 목록 조회 실패")
@@ -916,6 +919,8 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
   if (s.marks === null) return keep("남김 표시 확인 실패", `남김 ${path}: 남김 표시 확인 실패`)
   const mark = s.marks.get(realPath(path))
   if (mark !== undefined) return keep(keepMarkReason(mark), `남김 ${path}: ${keepMarkReason(mark)}`)
+  // 조건이 차서 푼 표시도 하루 동안은 같게 본다. 리뷰와 검증 워크트리를 포함해 유예 없이 지우는 길을 모두 막고, 쓰고 있을 터미널도 닫지 않는다
+  if (!args.removeKept.has(realPath(path)) && releasedByLoop(repo, path)) return keep(RELEASED, `남김 ${path}: ${RELEASED}`)
   const mine = workersAt(workers, path, terminals)
   // 경로가 worker 행에 없고 띄우기 기록에만 있는 dispatch 의 행도 이 경로의 것이다
   const launchedHere = new Set(launchesAt(repo, path).map((launch) => launch.dispatch))

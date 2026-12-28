@@ -27,13 +27,13 @@
 | `githooks/` | `commit-msg`(python3) | | `post-commit`(bash) |
 
 - Python 파일 124개, 약 2만 3천 줄. 제3자 패키지는 없다. 테스트 파일 54개 가운데 40개가 명령을 subprocess 로 실행한다.
-- 문서 39개가 `python3` 를 94번 부른다(`git grep -c python3 -- '*.md'`). 셸은 `bash "$SKILL_DIR/scripts/<이름>.sh"` 꼴로 부른다.
+- 문서 39개가 `python3` 를 94번 부른다(`git grep -c python3 -- '*.md'`). 셸은 `bash "$SKILL_DIR/scripts/<이름>.sh"` 형식으로 부른다.
 - TypeScript 가 Python 을 부르는 곳: orch 의 `merge_queue.ts:610` 과 `orch-loop.ts:2116` 이 `review-fix/scripts/review_threads.py` 를 `python3` 로 띄운다. `lib/proc.ts` 의 `scriptCommand` 는 저장소 핸들러처럼 사용자가 준 `.py` 를 띄우는 경로라 이번 대상이 아니다.
 - CI(`.github/workflows/ci.yml`)는 `Plugin tests` job 이 node 테스트를 명령 하나로, `Python tests` job 이 폴더마다 `unittest discover` 를 돈다. `Python tests` job 은 `jq`, `zsh` 를 설치한다. main 에 필수 검사(branch protection)는 없다.
 - `plugin-version.yml` 이 `python3 scripts/bump-plugin-version.py` 와 `python3 -c` 를 부른다.
 - 저장소 밖에서 옛 경로를 부르는 곳:
   - korean-check README 가 팀원에게 `~/.claude/scripts/korean-style-check.py --hook`, `check-readability.py --hook` 을 PostToolUse 훅으로 걸라고 안내한다.
-  - 팀 저장소(AiSdtSkill)의 `plugins/nhn-dev/bin/browser-driver` 가 `tools/browser-driver/browser_driver.py` 를 부른다. 팀 CI(`validate.yml`, self-hosted)가 내보낸 `plan`, `implementation`, `review-fix`, `korean-check`, `content-preview`, `browser-driver` 의 Python 테스트를 `unittest` 로 돈다. 팀 README 는 「Node.js 20 이상」 이라고 적는다.
+  - 팀 저장소의 `plugins/<팀 플러그인>/bin/browser-driver` 가 `tools/browser-driver/browser_driver.py` 를 부른다. 팀 CI(`validate.yml`, self-hosted)가 내보낸 `plan`, `implementation`, `review-fix`, `korean-check`, `content-preview`, `browser-driver` 의 Python 테스트를 `unittest` 로 돈다. 팀 README 는 「Node.js 20 이상」 이라고 적는다.
   - 사용자 머신의 `~/.claude/scripts/korean-style-check.py`, `check-readability.py` 링크가 옛 경로를 가리켜 깨져 있었다. 코디네이터가 2026-11-04 에 새 경로로 고쳤다.
 - Node 24.22 는 타입 제거 실행에 경고를 내지 않는다(로컬 실측).
 

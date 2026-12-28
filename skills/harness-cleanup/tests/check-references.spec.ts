@@ -133,9 +133,9 @@ describe("스킬 참조", () => {
 
   test("플러그인 디렉터리 이름과 plugin.json 의 name 은 스킬 참조로 읽지 않는다", () => {
     const c = new Case()
-    c.repoSkill("plugins/nhn-dev/skills/dooray-cli")
+    c.repoSkill("plugins/team-tools/skills/dooray-cli")
     c.repo.file(".claude-plugin/plugin.json", '{"name": "my-plugin"}')
-    c.claude("`nhn-dev` 스킬 과 `my-plugin` skill\n")
+    c.claude("`team-tools` 스킬 과 `my-plugin` skill\n")
     ok(c.check())
   })
 
@@ -151,7 +151,7 @@ describe("스킬 참조", () => {
 
   test("알 수 없는 이름은 플러그인이 있어도 보고한다", () => {
     const c = new Case()
-    c.repoSkill("plugins/nhn-dev/skills/dooray-cli")
+    c.repoSkill("plugins/team-tools/skills/dooray-cli")
     c.claude("`no-such-skill` 스킬\n")
     const done = c.check()
     broken(done)
@@ -188,9 +188,9 @@ describe("형제 스킬의 파일 참조", () => {
 
   test("플러그인 이름을 붙인 형제 스킬의 경로는 깨진 참조가 아니다", () => {
     const c = new Case()
-    c.repoSkill("plugins/nhn-dev/skills/dooray-cli", "references/mention-link.md")
-    c.repoSkill("plugins/ai-sdt/skills/weekly-report")
-    c.doc("plugins/ai-sdt/skills/weekly-report/references/format.md", "`nhn-dev:dooray-cli` 스킬의 `references/mention-link.md` 가 소유한다.\n")
+    c.repoSkill("plugins/team-tools/skills/dooray-cli", "references/mention-link.md")
+    c.repoSkill("plugins/team-docs/skills/weekly-report")
+    c.doc("plugins/team-docs/skills/weekly-report/references/format.md", "`team-tools:dooray-cli` 스킬의 `references/mention-link.md` 가 소유한다.\n")
     ok(c.check())
   })
 
@@ -204,9 +204,9 @@ describe("형제 스킬의 파일 참조", () => {
 
   test("이름 붙인 형제 스킬에 파일이 없으면 깨진 참조다", () => {
     const c = new Case()
-    c.repoSkill("plugins/nhn-dev/skills/dooray-cli", "references/other.md")
-    c.repoSkill("plugins/ai-sdt/skills/weekly-report")
-    c.doc("plugins/ai-sdt/skills/weekly-report/references/format.md", "`nhn-dev:dooray-cli` 스킬의 `references/mention-link.md` 가 소유한다.\n")
+    c.repoSkill("plugins/team-tools/skills/dooray-cli", "references/other.md")
+    c.repoSkill("plugins/team-docs/skills/weekly-report")
+    c.doc("plugins/team-docs/skills/weekly-report/references/format.md", "`team-tools:dooray-cli` 스킬의 `references/mention-link.md` 가 소유한다.\n")
     const done = c.check()
     broken(done)
     assert.ok(done.stdout.includes("[경로] references/mention-link.md"))
@@ -214,9 +214,9 @@ describe("형제 스킬의 파일 참조", () => {
 
   test("모르는 접두는 형제 지명이 아니다", () => {
     const c = new Case()
-    c.repoSkill("plugins/nhn-dev/skills/dooray-cli", "references/mention-link.md")
-    c.repoSkill("plugins/ai-sdt/skills/weekly-report")
-    c.doc("plugins/ai-sdt/skills/weekly-report/references/format.md", "`foo:dooray-cli` 의 `references/mention-link.md` 가 소유한다.\n")
+    c.repoSkill("plugins/team-tools/skills/dooray-cli", "references/mention-link.md")
+    c.repoSkill("plugins/team-docs/skills/weekly-report")
+    c.doc("plugins/team-docs/skills/weekly-report/references/format.md", "`foo:dooray-cli` 의 `references/mention-link.md` 가 소유한다.\n")
     broken(c.check())
   })
 
@@ -230,9 +230,9 @@ describe("형제 스킬의 파일 참조", () => {
 
   test("한글 바로 뒤에 붙은 plugin:skill 꼴은 지명으로 읽지 않는다", () => {
     const c = new Case()
-    c.repoSkill("plugins/nhn-dev/skills/dooray-cli", "references/mention-link.md")
-    c.repoSkill("plugins/ai-sdt/skills/weekly-report")
-    c.doc("plugins/ai-sdt/skills/weekly-report/references/format.md", "한글nhn-dev:dooray-cli 의 `references/mention-link.md` 가 소유한다.\n")
+    c.repoSkill("plugins/team-tools/skills/dooray-cli", "references/mention-link.md")
+    c.repoSkill("plugins/team-docs/skills/weekly-report")
+    c.doc("plugins/team-docs/skills/weekly-report/references/format.md", "한글team-tools:dooray-cli 의 `references/mention-link.md` 가 소유한다.\n")
     broken(c.check())
   })
 })

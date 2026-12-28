@@ -232,7 +232,7 @@ console.log(JSON.stringify({ ok: true, result }))
 })
 
 // orch worker resume 은 직접 연 터미널을 worker-start --terminal 로 잇는다. Orca 는 그 터미널을 external / external_terminal 로 적는다
-// (2026-11-20 AiSdtSkill grm-weekly-default 의 worker-show 실측). resume 은 새 dispatch 와 그 터미널을 launched-workers 에 기록한다
+// (2026-11-20 팀 저장소 worker 의 worker-show 실측). resume 은 새 dispatch 와 그 터미널을 launched-workers 에 기록한다
 function resumedTerminal(path: string, record: Row | false = {}): void {
   ownTerminal(path, { record })
   const worker = fx.workers[0]

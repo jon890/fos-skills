@@ -2,6 +2,7 @@
 // 클라우드 세션은 여기서 시작하지 않는다. 시작은 상주 루프(lib/cloud/dispatch.ts)만 한다.
 import { parseArgs } from "node:util"
 import { cloudAccount, cloudLoop, cloudRepo, coveredClouds, untrackedClouds } from "../lib/cloud/gate.ts"
+import { codexReason } from "../lib/cloud/codex-run.ts"
 import { cloudLine, cloudRecords, endCloud, unfinished, updateCloudRecord } from "../lib/cloud/records.ts"
 import { makeClone } from "../lib/cloud/start.ts"
 import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
@@ -40,7 +41,7 @@ function list(repo: string, json: boolean): number {
     broken = error
   }
   if (json) console.log(JSON.stringify(places.flatMap((place) => place.rows.map(({ row: _row, ...rest }) => ({ ...rest, repo: place.repo })))))
-  else for (const place of places) for (const row of place.rows) console.log(`${cloudLine(row)}${place.tag(row)}`)
+  else for (const place of places) for (const row of place.rows) console.log(`${cloudLine(row, Date.now(), codexReason(place.repo, row))}${place.tag(row)}`)
   if (broken) throw broken
   return failed ? 1 : 0
 }

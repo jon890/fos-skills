@@ -473,7 +473,7 @@ gh 를 부르는 비용은 아래와 같이 정했다.
 테스트는 스크립트 옆의 `*.spec.ts` 다. 조건의 뜻은 `core/merge-readiness.spec.ts`, 체크 판단은 `core/checks.spec.ts`, 값 읽기는 `lib/pr/merge-readiness.spec.ts` 에서 본다.
 
 출력 줄을 그대로 고정한 기록은 `skills/orch/tests/golden/` 의 `gate` 와 `loop` 에 있다.
-호출부 테스트(`queue/queue-gate.spec.ts`, `queue/merge-queue.spec.ts`, `loop/orch-loop-auto-merge.spec.ts`)에는 통과 하나, 걸림 하나와 출력 꼴을 남긴다.
+호출부 테스트(`queue/queue-gate.spec.ts`, `queue/merge-queue.spec.ts`, `loop/orch-loop-auto-merge.spec.ts`)에는 통과 하나, 걸림 하나와 출력 형식을 남긴다.
 
 `skills/orch/tests/structure/core-boundary.spec.ts` 가 core 파일의 import 와 외부 상태 접근을 검사한다.
 

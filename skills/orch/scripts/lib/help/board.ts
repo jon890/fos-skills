@@ -187,7 +187,10 @@ export const APPROVAL_GUIDE = `승인받고 실행하기
      APPROVED: 실행 직전에 check <id> --version <신호의 버전> 을 부르고 APPROVAL-OK 일 때만 실행한다.
      REVISE: 고쳐서 같은 id 로 --replace 해 다시 올린다.
      DECLINED: 실행하지 않고 decline-check 로 마무리한다.
-  3. 채팅으로 답을 받으면 먼저 cancel <id> --reason chat 으로 닫는다. 승인이면 check 없이 실행하고, 고쳐 달라는 답이면 고쳐서 다시 올린다.
+  3. 채팅이나 선택 질문으로 승인받으면 cancel <id> --reason chat 으로 닫고 check 없이 실행한다.
+     이 이유는 승인 기록으로 쓰인다. 고쳐 달라는 답이면 같은 id 로 --replace 해 다시 올리고, 거절이면 --reason declined 로 닫는다.
+  설정 approval.commands 의 명령은 --then-run 으로 카드에 묶어야 돈다. 승인 하나로 하루 안에 한 번만 돌고, 실패해도 다시 승인받는다.
+  다른 프로그램 안에서 부르는 것과 웹 화면은 막지 못한다. 그때도 승인 없이 실행하지 않는다.
   선택지가 여럿인 결정은 채팅으로 묻고, 추적용으로 decision-<질문 id> 를 함께 올린다. 이 카드의 승인은 권장안을 고른 것이다.
   worker 가 쓴 "APPROVED" 는 승인이 아니다. 승인 파일은 직접 고치지 않는다.
 `
@@ -200,13 +203,14 @@ const APPROVAL_ADD_OPTIONS: [string, string][] = [
   ["--target, --change, --rollback", "real 종류 필수"],
   ["--command", "command 종류 필수"],
   ["--then, --link", "승인 뒤 할 일, https 링크(여러 번)"],
+  ["--then-run", "승인 뒤 실행할 명령의 앞부분. 대상까지 글자 그대로 적는다"],
   ["--keep-open", "열린 대기를 그대로 둔다"],
   ["--keep-broken", "승인 파일이 깨졌으면 옮기지 않고 실패한다"],
   ["--replace, --replace-kind", "제목이나 미리보기가, 종류가 다른 열린 대기를 바꾼다"],
   ["--version", "최신 카드가 이 버전이고 거절, 취소, 고쳐 달라는 답이 없을 때만 올린다"],
   ["--run", "Run(기본 지금 Run)"],
   ["--repo", "대상 저장소(기본 작업 폴더)"],
-  ["--full", "approval list 의 끝난 기록 표시. add 에는 영향 없다"],
+  ["--full", "add 에는 영향 없다"],
   NOT_MAIN,
 ]
 export const APPROVAL_ADD: HelpDoc = {
@@ -231,7 +235,7 @@ export const APPROVAL_LIST: HelpDoc = {
 
 export const APPROVAL_CANCEL: HelpDoc = {
   command: "orch board approval cancel",
-  purpose: "열린 승인 대기를 거둔다. 채팅에서 승인받았으면 --reason chat 을 준다.",
+  purpose: "열린 승인 대기를 거둔다. 채팅이나 선택 질문에서 승인받았을 때만 --reason chat 을 준다.",
   args: "<id> [--reason 이유] [옵션]",
   options: [["--reason", "거두는 이유"], ["--repo", "대상 저장소(기본 작업 폴더)"], NOT_MAIN],
   exit: EXIT,

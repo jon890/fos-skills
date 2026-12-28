@@ -53,8 +53,8 @@ import { reviewCheckName } from "../../core/merge-readiness.ts"
 import { readyCommand } from "../../core/verification.ts"
 import { lostReason, SEND_MS } from "../../lib/pr/conflicts.ts"
 import { fire } from "../../lib/coordinator/events.ts"
-import { currentChecks, hasCancelled } from "../../core/checks.ts"
-import { cancelledOnly, ciState, failedCheck, readHeadRuns, requiredCiState, requiredNames } from "../../lib/github/gh.ts"
+import { currentChecks, hasCancelled, type HeadRun } from "../../core/checks.ts"
+import { cancelledOnly, ciState, failedCheck, readHeadRuns, requiredCiState, requiredNames, reservedError, withGhReserveErrors } from "../../lib/github/gh.ts"
 import { outside } from "../../lib/github/outside.ts"
 import type { CiCheck, Names } from "../../lib/github/gh.ts"
 import { readReviewQuotaDetail } from "../../lib/pr/merge-readiness.ts"
@@ -79,14 +79,15 @@ function prInput(pr: OwnPr): Record<string, unknown> {
 const CANCELLED_ONLY = "취소만 있음"
 
 // 실패한 체크 가운데 리뷰 계정의 사용 한도로 실패한 리뷰 체크의 이름과 읽은 초기화 시각(머리 주석의 「리뷰 한도」).
-// 읽지 못하면 한도로 보지 않는다. 고칠 실패로 알리는 쪽이 실패를 숨기는 쪽보다 낫다
+// 읽지 못하면 한도로 보지 않는다. 고칠 실패로 알리는 쪽이 실패를 숨기는 쪽보다 낫다. 다른 서비스의 몫을 남기려고 쉰 것이면 던진다. 부르는 쪽이 다음 틱에 다시 본다
 export function reviewQuotaOf(ctx: Pick<Context, "repo" | "autoMerge">, pr: OwnPr, failed: CiCheck[]): { names: string[]; resets: string[] } {
   const configured = ctx.autoMerge.review?.checks ?? []
   const rows = failed.filter((check) => reviewCheckName(check.name, configured)).map((check) => ({ name: check.name, status: check.status, conclusion: check.conclusion, detailsUrl: check.url }))
   if (rows.length === 0) return { names: [], resets: [] }
   try {
-    return readReviewQuotaDetail(ctx.repo, pr.host, pr.slug, rows)
+    return withGhReserveErrors(() => readReviewQuotaDetail(ctx.repo, pr.host, pr.slug, rows))
   } catch (e) {
+    if (reservedError(e)) throw e
     log(`orch-loop: #${pr.number} 리뷰 한도를 확인하지 못했다: ${oneLine(e)}`)
     return { names: [], resets: [] }
   }
@@ -230,7 +231,22 @@ async function watchCi(
       continue
     }
     judgedNames.set(pr.number, names.names)
-    const runs = hasCancelled(currentChecks(pr.rollup, pr.head)) ? (readHeadRuns(ctx.repo, pr.host, pr.slug, pr.head) ?? []) : []
+    // 다른 서비스의 몫을 남기려고 조회를 쉬어 이 PR 을 판정하지 못했다. 앞 판정을 두고 다음 틱에 다시 본다
+    const postpone = (e: Error) => {
+      if (before) ci[key] = before
+      else delete ci[key]
+      stale.add(pr.number)
+      errors.push(e.message)
+    }
+    let runs: HeadRun[] = []
+    try {
+      if (hasCancelled(currentChecks(pr.rollup, pr.head))) runs = withGhReserveErrors(() => readHeadRuns(ctx.repo, pr.host, pr.slug, pr.head)) ?? []
+    } catch (e) {
+      // 실행 목록을 읽지 못하면 취소를 실패로 알린다. 쉰 것은 다르다
+      if (!reservedError(e)) throw e
+      postpone(e)
+      continue
+    }
     const judged = ciState(pr.rollup, names.names, pr.head, ctx.allowNoChecks, runs)
     // 최신화는 필수 체크만 본다(refresh.ts 머리 주석의 「최신화」). 알림은 지금처럼 state 로 판정한다
     const required = requiredCiState(pr.rollup, names.names, pr.head, ctx.allowNoChecks, runs)
@@ -259,7 +275,14 @@ async function watchCi(
     } else if (entry.state === "failed" && cloudFirst.has(pr.number)) {
       // 취소나 리뷰 한도만 있는 첫 결과는 코드 실패가 아니다. 표시를 남겨야 같은 커밋에서 뒤이어 난 진짜 실패를 다음 틱이 알린다
       const failed = judged.checks.filter(failedCheck)
-      const kind = firstFailureKind(ctx, pr, failed)
+      let kind: ReturnType<typeof firstFailureKind>
+      try {
+        kind = firstFailureKind(ctx, pr, failed)
+      } catch (e) {
+        if (!reservedError(e)) throw e
+        postpone(e)
+        continue
+      }
       if (kind) {
         entry[kind] = true
         if (sameState && before[kind]) continue
@@ -288,8 +311,9 @@ async function watchCi(
         let baseFailed = false
         if (!cancelled && fixable.length > 0) {
           try {
-            baseFailed = outside().baseWorkflowFailed(ctx.repo, pr.host, pr.slug, pr.base, fixable)
+            baseFailed = withGhReserveErrors(() => outside().baseWorkflowFailed(ctx.repo, pr.host, pr.slug, pr.base, fixable))
           } catch (e) {
+            if (reservedError(e)) throw e
             log(`orch-loop: base CI 를 확인하지 못했다: ${oneLine(e)}`)
           }
         }
@@ -314,6 +338,10 @@ async function watchCi(
                 : await tellWorker(ctx, pr, fixable, lookup, quota)
         if (fixable.length > 0 && quotaNames.length > 0) told.text += `; 리뷰 계정 한도: ${quotaNames.join(", ")}(${resetText(quota.resets)})`
       } catch (e) {
+        if (reservedError(e)) {
+          postpone(e)
+          continue
+        }
         told = { text: `보내지 못했다(${oneLine(e)})`, run: null, delivery: "unknown" }
       }
       // 한도 실패만 있는 HEAD 는 다음 틱에 다시 판정한다. 뒤에 끝난 다른 체크의 실패를 놓치지 않으려는 것이다(머리 주석의 「리뷰 한도」)

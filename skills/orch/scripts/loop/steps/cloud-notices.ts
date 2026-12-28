@@ -41,7 +41,7 @@
 //     담당 저장소의 작업은 cloud-covered.ts 가 sendCloudNotices 에 그 저장소의 PR 과 CI 판정, 보내는 방법을 주어 돈다.
 import { limitText } from "../../lib/github/gh-budget.ts"
 import { rateLimited, rateLimitedAt } from "../../lib/github/gh-rate-limit.ts"
-import { apiTarget, cancelledOnly, ciState, failedCheck, requiredNames } from "../../lib/github/gh.ts"
+import { apiTarget, cancelledOnly, ciState, failedCheck, requiredNames, reservedError, withGhReserveErrors } from "../../lib/github/gh.ts"
 import { allOwnPrs, cloudPrOf, hideSession, prBasis, type AnyPr } from "../../lib/cloud/track.ts"
 import { actualOf } from "../../lib/cloud/prompt.ts"
 import {
@@ -63,9 +63,12 @@ import {
 } from "../../lib/cloud/confirm.ts"
 import { syncActive } from "../../lib/cloud/gate.ts"
 import { mergedSince, prFate, pushedBranches, type History } from "../../lib/cloud/merged.ts"
+import { headRemoteOf, remoteHead } from "../../lib/cloud/codex-pr.ts"
+import { codexReason } from "../../lib/cloud/codex-run.ts"
 import { cloudRecords, CODEX_DIAGNOSTIC_NOTE, endCloud, foundPr, movedHead, PR_GONE, seePrs, unfinished, updateCloudRecord, type CloudCi, type CloudRecord } from "../../lib/cloud/records.ts"
 import { INTERRUPTED, nudge, resend, sendOrder } from "../../lib/cloud/resend.ts"
 import { ConfigError } from "../../lib/config.ts"
+import { shQuote } from "../../lib/py.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
 import { repoIdentity } from "../../lib/distribution/multi-mac-policy.ts"
 import { isObject } from "../../core/json.ts"
@@ -146,6 +149,7 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
     return true
   }
   const notify = notifier(ctx, deliver, failures)
+  const unread: Unread = (why) => void failures.push(why)
   const ciNotice = (row: CloudRecord, number: number, url: string, ci: CloudCi | null, pr: "open" | "draft" | "closed" | "unknown", order = "") => {
     const actual = row.actual ? modelText(row.actual.model, row.actual.effort) : "모름"
     const text = (what: string) => `PR #${number} ${ciText(ci)}${what}\n${url}\n요청한 모델: ${modelText(row.model, row.effort)}, 실제 모델: ${actual}${order && `\n${order}`}`
@@ -221,7 +225,9 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
     let checks = entry.state === "failed" && !stale ? ciState(pr.rollup, state.ciNames?.get(pr.number) ?? [], pr.head, ctx.allowNoChecks).checks.filter(failedCheck) : []
     if (row.codex && entry.state === "failed") {
       if (stale || row.codex.ciHead === pr.head) return
-      const { failed, fixable } = fixableChecks(ctx, pr, checks)
+      const read = unlessReserved(() => fixableChecks(ctx, pr, checks), unread)
+      if (read === null) return
+      const { failed, fixable } = read
       if (!fixable.length) {
         if (!row.notified.ci) {
           const reason = failed.length ? "리뷰 계정의 사용 한도로만 실패했다" : "취소된 체크만 있다"
@@ -278,7 +284,7 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
           })`,
           settleMs: 0,
           mark: checks.map((check) => `${check.name} ${check.conclusion}`).join(","),
-          read: () => ciFix(ctx, pr, checks),
+          read: () => unlessReserved(() => ciFix(ctx, pr, checks), unread),
         },
         row.notified.ci ? notify : null,
       )
@@ -580,6 +586,36 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
     if (done && still) updateCloudRecord(repo, row.id, (entry) => void (entry.notified.idle = true))
   }
 
+  // 인계 뒤에 push 했을 수 있고, 늦게 온 답의 커밋은 인계를 기록할 때 확인하지 못했다. 알리기 전에 원격을 다시 읽어 적는다
+  const lateRemote = (row: CloudRecord): void => {
+    const c = row.codex!
+    const remote = remoteHead(repo, row)
+    const found = {
+      remote: remote === undefined ? ("미확인" as const) : remote === null ? ("없음" as const) : ("있음" as const),
+      ...(c.head && c.result !== "done" ? { headRemote: headRemoteOf(c.head, remote) } : {}),
+    }
+    Object.assign(c, found)
+    updateCloudRecord(repo, row.id, (entry) => void (entry.codex && Object.assign(entry.codex, found)))
+  }
+  // Codex 의 인계와 늦은 결과 알림. 맥에서만 보이는 글이라 이유와 지시서 경로를 적는다
+  const codexText = (row: CloudRecord, what: string, end: string): string => {
+    const c = row.codex!
+    const commit = c.head && c.headRemote ? c.head.slice(0, 8) : null
+    const head = !commit
+      ? ""
+      : c.headRemote === "일치"
+        ? ` 원격 브랜치의 마지막 커밋이 답의 커밋 ${commit} 이다.`
+        : c.headRemote === "불일치"
+          ? ` 원격 브랜치의 커밋이 답의 커밋 ${commit} 과 다르다.`
+          : ` 답의 커밋 ${commit} 이 원격 브랜치에 있는지 확인하지 못했다.`
+    const reason = codexReason(repo, row)
+    const why = reason ? `\n이유: ${reason}` : ""
+    const note = c.hasDiagnostic && !reason ? ` (${CODEX_DIAGNOSTIC_NOTE})` : ""
+    // 원격에 브랜치가 있으면 클라우드에서 다시 시작할 수 없어 맥에서 이어받는다. 이 줄로 `다음:` 을 만든다(lib/help/notices.ts). PR 이 있으면 이어받을 일이 아니다
+    const resume = c.remote === "있음" && row.pr === null ? `\n이어받을 지시서: ${shQuote(row.spec)}\n이어받을 저장소: ${shQuote(repo)}` : ""
+    return `${what}. 원격 브랜치 ${c.remote}(${row.branch}).${head} ${end}${note}${why}${resume}`
+  }
+
   try {
     const rows = cloudRecords(repo)
     if (rows.length === 0) return null
@@ -593,15 +629,17 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
       if (row.state === "ended" || row.state === "starting") continue
       if (row.codex) {
         const c = row.codex
-        const diagnostic = c.hasDiagnostic ? ` (${CODEX_DIAGNOSTIC_NOTE})` : ""
         if (c.handoff) {
           // 시작 실행기는 원격 조회를 기다리지 않고 인계를 기록한다
           if (!row.notified.handoff && c.remote === undefined) {
             const found = repoIdentity(repo) === c.slug ? remoteBranch(repo, row.branch) : null
             c.remote = found === null ? "미확인" : found ? "있음" : "없음"
           }
-          if (!row.notified.handoff && !send(row, "handoff", "CLOUD-HANDOFF", `Codex ${c.handoff}. 원격 브랜치 ${c.remote}. 맥에서 확인한다${diagnostic}`)) continue
-          if (c.late && !row.notified.late) send(row, "late", "CLOUD-LATE", `인계 뒤 Codex 결과가 도착했다(${c.result}). PR은 만들지 않았다${diagnostic}`)
+          if (!row.notified.handoff && !send(row, "handoff", "CLOUD-HANDOFF", codexText(row, `Codex ${c.handoff}`, "맥에서 확인한다"))) continue
+          if (c.late && !row.notified.late) {
+            lateRemote(row)
+            send(row, "late", "CLOUD-LATE", codexText(row, `인계 뒤 Codex 결과가 도착했다(${c.result})`, "PR은 만들지 않았다"))
+          }
         } else {
           if (c.turnAt !== undefined && !row.notified.start) send(row, "start", "CLOUD-STARTED", "Codex 실행을 확인했다")
           if (row.state === "pr-open") tracked(row)
@@ -843,6 +881,17 @@ function firstText(relayed: Relayed): string {
 
 const HOW_TO_FIX = "고친 뒤 검사를 돌리고 같은 브랜치에 push 한다. 이미 push 한 커밋은 rebase 하거나 강제로 push 하지 않는다. 이미 고쳤으면 다시 하지 않는다."
 
+// 다른 서비스의 몫을 남기려고 조회를 쉬었으면 고칠 실패인지 아직 모른다. 이유를 남기고 null 을 낸다. 다음 틱에 다시 본다
+function unlessReserved<T>(read: () => T, unread: Unread): T | null {
+  try {
+    return read()
+  } catch (error) {
+    if (!reservedError(error)) throw error
+    unread(error.message)
+    return null
+  }
+}
+
 function fixableChecks(place: CloudPlace, pr: OwnPr, checks: CiCheck[]) {
   // 밀린 취소도 여기 들 수 있어 취소는 고칠 실패로 보내지 않는다
   const failed = checks.filter((check) => !cancelledOnly([check]))
@@ -855,8 +904,9 @@ function ciFix(place: CloudPlace, pr: OwnPr, checks: CiCheck[]): Fix {
   if (failed.length === 0) return { why: "취소된 체크만 있다" }
   if (fixable.length === 0) return { why: "리뷰 계정의 사용 한도로만 실패했다" }
   try {
-    if (outside().baseWorkflowFailed(place.repo, pr.host, pr.slug, pr.base, fixable)) return { why: `${pr.base} 에서도 같은 워크플로가 실패한다` }
+    if (withGhReserveErrors(() => outside().baseWorkflowFailed(place.repo, pr.host, pr.slug, pr.base, fixable))) return { why: `${pr.base} 에서도 같은 워크플로가 실패한다` }
   } catch (error) {
+    if (reservedError(error)) throw error
     log(`orch-loop: base CI 를 확인하지 못했다: ${oneLine(error)}`)
   }
   return {

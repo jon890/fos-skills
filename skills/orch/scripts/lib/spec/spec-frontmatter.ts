@@ -98,6 +98,8 @@ function buildSchema(z: typeof Z) {
       plan_handoff: z.literal(true).optional(),
     }),
     permissions: z.array(z.enum(PERMISSIONS)),
+    // GitHub 이슈에 그대로 공개하는 글. 무엇이 달라지는지 한두 문장과 끝나는 조건이다. 이슈 본문은 지시서에서 이 칸만 쓴다(core/issue-text.ts 의 publicText)
+    public: z.strictObject({ summary: text, done: z.array(text).min(1) }).optional(),
     pr_base: text.optional(),
     follow_up: z.literal(true).optional(),
     // 클라우드 세션에서 시작하는 작업(lib/cloud/gate.ts).

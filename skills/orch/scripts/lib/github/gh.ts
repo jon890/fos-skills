@@ -17,7 +17,7 @@ import { run } from "../proc.ts"
 import { apiHostname, GhRateLimit, remoteHost } from "./gh-call.ts"
 import type { BudgetResources } from "./gh-budget.schema.ts"
 import type { Slowdown } from "./gh-rate-limit.ts"
-import { BUDGET_RESOURCES, HEADER_SHARE, leastRemaining, machineAccountKey, machineGhDir, readBudget, recordBudget, resourcesSlowdown } from "./gh-rate-limit.ts"
+import { BUDGET_RESOURCES, HEADER_SHARE, leastRemaining, machineAccountKey, machineGhDir, readBudget, recordBudget, reservedBudget, resourcesSlowdown } from "./gh-rate-limit.ts"
 import { failureText, github } from "./port.ts"
 import type { GhFailure } from "./port.ts"
 import type { HeadRun } from "../../core/checks.ts"
@@ -28,6 +28,7 @@ import { parseVisibility } from "../private-words.ts"
 // gh() 한 벌의 몸통은 lib/github/gh-call.ts 에 있다. 호출부는 지금처럼 이 파일에서 import 한다
 export {
   apiHostname,
+  earlierReset,
   gh,
   GH_TICK_SKIPPED,
   ghBin,
@@ -39,10 +40,12 @@ export {
   ghRetryable,
   parseNames,
   remoteHost,
+  reservedError,
   RULES_JQ,
   rulesPlanLimited,
   throwOnGhRateLimit,
   withGhRateLimitErrors,
+  withGhReserveErrors,
   withGhRetryableErrors,
   withGhTrace,
 } from "./gh-call.ts"
@@ -110,7 +113,8 @@ export function ghBudgetSlowdown(cwd: string, now = Date.now()): Slowdown {
           const got = github().checks.rateLimitHeaders(host, name, { cwd })
           if (got.ok && got.value) probed[name] = got.value
         } catch (e) {
-          if (e instanceof GhRateLimit && e.resetAt) probed[name] = { remaining: 0, limit: 5000, reset: e.resetAt / 1000 }
+          if (e instanceof GhRateLimit && e.reserved) probed[name] = reservedBudget(e.reserved)
+          else if (e instanceof GhRateLimit && e.resetAt) probed[name] = { remaining: 0, limit: 5000, reset: e.resetAt / 1000 }
         }
       }
       headers = probed
