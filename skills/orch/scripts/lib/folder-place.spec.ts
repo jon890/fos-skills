@@ -10,6 +10,7 @@ import { configOf } from "../../hooks/lib/repo-config.ts"
 import { boardPathIn } from "../../../../modules/work-board/path.ts"
 import { fakePs } from "../../tests/helpers/fake-ps.ts"
 import { relinkBoard } from "./board/board-relink.ts"
+import { handlerFile } from "./coordinator/events.ts"
 import { ConfigError, loadConfig, updateConfig, type Config } from "./config.ts"
 import { moveFolder } from "./layout/folder-move.ts"
 import { FOLDER_MARKER_TEXT, folderDoubt, folderState, makeFolder, visitOther, StateUnavailable, startFolder, trackedPath, usesWorkFolder, workFolder, worktreeFolder } from "./folder-place.ts"
@@ -469,6 +470,34 @@ test("추적하는 hooks 가 폴더를 가리키는 링크면 거기서 찾고, 
   inGit(() => assert.equal(pathOf("hooks", repo), join(repo, ".foreman/hooks")))
   mkdirSync(join(repo, ".orch/hooks"))
   inGit(() => assert.equal(pathOf("hooks", repo), join(repo, ".orch/hooks")))
+})
+
+test("추적하는 hooks 가 폴더를 가리키는 링크여도 거절 핸들러를 찾고, 같은 핸들러가 지금 폴더에도 있으면 막는다", () => {
+  put(".orch/board.json")
+  put("shared/hooks/before-launch.ts", "")
+  put("shared/hooks/sub/a.ts", "")
+  mkdirSync(join(repo, ".foreman"))
+  symlinkSync("../shared/hooks", join(repo, ".foreman/hooks"))
+  inGit(() => assert.equal(handlerFile("before-launch", repo), null, "추적하지 않는 링크는 다른 도구의 것이다"))
+  track(".foreman/hooks")
+  inGit(() => {
+    assert.equal(handlerFile("before-launch", repo), join(repo, ".foreman/hooks/before-launch.ts"))
+    assert.equal(trackedPath(repo, "hooks/sub"), join(repo, ".foreman/hooks/sub"))
+    assert.equal(handlerFile("worker-start", repo), null, "링크 안에도 없는 핸들러는 없다")
+  })
+  put(".orch/hooks/before-launch.ts", "")
+  inGit(() => assert.throws(() => handlerFile("before-launch", repo), StateUnavailable))
+})
+
+test("보통 폴더인 hooks 에서는 추적하는 핸들러만 다른 폴더에서 찾고, 추적하지 않는 파일은 지금 폴더의 것으로 본다", () => {
+  put(".orch/board.json")
+  put(".foreman/hooks/before-launch.ts", "")
+  track(".foreman/hooks/before-launch.ts")
+  put(".foreman/hooks/worker-start.ts", "")
+  inGit(() => {
+    assert.equal(handlerFile("before-launch", repo), join(repo, ".foreman/hooks/before-launch.ts"))
+    assert.equal(handlerFile("worker-start", repo), null)
+  })
 })
 
 // ---- 워크트리 ----

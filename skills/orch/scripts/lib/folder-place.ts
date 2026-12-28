@@ -354,6 +354,15 @@ function linkKind(path: string): "dir" | "file" | null {
   return stat ? (stat.isDirectory() ? "dir" : "file") : null
 }
 
+// 작업 폴더 안의 상위 폴더 가운데 git 이 추적하는 링크가 있는지. git 의 목록에는 링크만 있고 그 안의 파일은 없다
+function inTrackedLink(main: string, under: string, tracked: ReadonlySet<string>): boolean {
+  const parts = under.split("/")
+  return parts.some((_, i) => {
+    const parent = parts.slice(0, i).join("/")
+    return i > 1 && tracked.has(parent) && linkKind(join(main, parent)) === "file"
+  })
+}
+
 // 추적할 수 있는 파일(overlay.md, config.json, specs/spec-common.md, hooks/, bin/)의 지금 자리. 이름을 옮기는 PR 을 받은 때와 폴더를 옮긴 때가 달라
 // 추적 파일만 다른 이름의 폴더에 있을 수 있다. 있는 쪽을 내고, 양쪽에 있으면 던진다. 폴더(hooks, bin)는 한쪽에만 있을 때만 그쪽이다.
 // 추적하지 않는 파일도 드는 specs 는 폴더로 묻지 않고 spec-common.md 만 묻는다
@@ -365,7 +374,7 @@ export function trackedPath(main: string, rel: string, name: WorkFolderName = wo
   if (thereKind === null) return here
   const under = relative(main, there).split(sep).join("/")
   const tracked = trackedFiles(main)
-  if (thereKind === "file" ? !tracked.has(under) : ![...tracked].some((file) => file.startsWith(`${under}/`))) return here
+  if (!inTrackedLink(main, under, tracked) && (thereKind === "file" ? !tracked.has(under) : ![...tracked].some((file) => file.startsWith(`${under}/`)))) return here
   if (linkKind(here) === null) return there
   if (kindOf(there) === "dir") return here
   throw unavailable(blockedText(`같은 파일이 ${here} 와 ${there} 에 함께 있다`))
