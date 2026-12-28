@@ -2511,6 +2511,35 @@ test("맥 차례에서 빠진 대기도 등록한 Run 의 루프가 찾아 30분
   assert.ok(launchWaits(other)[0].notifiedAt)
 })
 
+test("다른 저장소의 루프가 사용자 지정 작업 폴더의 대기를 찾아 알리고 같은 폴더에서 띄운다", async () => {
+  await registerUncovered(other, "default", "run_o")
+  const custom = join(other, "custom-orch")
+  process.env.ORCH_DIR = "custom-orch"
+  await registerUncovered(other, "custom")
+  await editLaunchWaits(other, (rows) => {
+    rows[0].registeredAt = Date.now() - WAIT_NOTICE_MS
+  })
+  delete process.env.ORCH_DIR
+  await coveredTick()
+  const digest = JSON.parse(readFileSync(join(repo, ".orch/state/notice-digest", `${runKey("run_a")}.json`), "utf8"))
+  assert.match(digest.items[0].text, /custom\.md/)
+  process.env.ORCH_CAPACITY_FORCE = "open"
+  const { launches } = await coveredTick({
+    launch: async (name) => {
+      assert.equal(process.env.ORCH_DIR, custom)
+      return started(name)
+    },
+  })
+  assert.deepEqual(launches, ["custom"])
+  assert.equal(process.env.ORCH_DIR, undefined)
+  assert.deepEqual(
+    launchWaits(other).map((row) => row.run),
+    ["run_o"],
+  )
+  process.env.ORCH_DIR = custom
+  assert.deepEqual(launchWaits(other), [])
+})
+
 test("등록한 Run 의 루프와 새 담당 루프가 같은 대기를 보아도 한 번만 띄운다", async () => {
   await registerUncovered(other, "away")
   process.env.ORCH_CAPACITY_FORCE = "open"

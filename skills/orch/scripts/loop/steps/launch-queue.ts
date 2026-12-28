@@ -41,7 +41,7 @@
 //                  같은 저장소를 맡은 다른 메인의 루프는 표시를 지우지 않고 맥의 차례만 다시 시도한다. 맡은 메인이 바뀌는 사이에는 그 저장소의 재시도 잠금이 한 루프만 시작하게 한다.
 //                  맡은 메인을 찾지 못하면(ORCH_DIR 을 쓰는 루프는 기본 자리에 등록이 없다) 표시를 지워 맥에서 띄운다. 시작한 세션은 cloud-covered.ts 가 추적한다.
 import { constants } from "node:os"
-import { dirname } from "node:path"
+import { dirname, isAbsolute } from "node:path"
 import { fileURLToPath } from "node:url"
 import { existsSync, mkdirSync, readFileSync } from "node:fs"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
@@ -61,6 +61,7 @@ import { lastLaunchOfTask, latestTerminal, launchForRetry, launchHistory, record
 import {
   editLaunchWaits,
   launchClaimActive,
+  launchWaitRoot,
   heldText,
   launchWaits,
   newWorkOfSpec,
@@ -832,24 +833,31 @@ export async function retryLaunchWaits(
   }
 }
 
-// 담당 저장소의 기본 상태 폴더와 GitHub 저장소로 work 를 돌린다. 이 루프의 ORCH_DIR 과 GH_REPO 는 메인 저장소의 것이라 비우고 끝나면 되돌린다.
+// 다른 대기의 작업 폴더와 GitHub 저장소로 work 를 돌린다. 메인의 환경은 비웠다가 끝나면 되돌린다.
 // home 은 그 사이에 메인 저장소의 값으로 할 일이다. 메인 루프가 읽는 묶음 알림을 적을 때 쓴다
 const HOME_ENV = ["ORCH_DIR", "GH_REPO"] as const
 
-export async function inCoveredRepo<T>(work: (home: <R>(action: () => R) => R) => Promise<T>): Promise<T> {
+export async function inCoveredRepo<T>(work: (home: <R>(action: () => R) => R) => Promise<T>, root?: string): Promise<T> {
   const own = HOME_ENV.map((name) => [name, process.env[name]] as const)
-  const clear = () => HOME_ENV.forEach((name) => delete process.env[name])
-  const restore = () => {
-    for (const [name, value] of own) if (value !== undefined) process.env[name] = value
+  const away = () => {
+    delete process.env.GH_REPO
+    if (root === undefined) delete process.env.ORCH_DIR
+    else process.env.ORCH_DIR = root
   }
-  clear()
+  const restore = () => {
+    for (const [name, value] of own) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+  }
+  away()
   try {
     return await work((action) => {
       restore()
       try {
         return action()
       } finally {
-        clear()
+        away()
       }
     })
   } finally {
@@ -880,9 +888,11 @@ export const withRepoName = (text: string, repo: string): string => text.replace
 
 const cloudWait = (row: LaunchWait) => Boolean(row.cloud || row.cloudPending || row.cloudFirst || row.cloudOnly)
 
-async function retryOtherLaunchWaits(repo: string, run: string, ctx: StepContext, cloud: CloudDeps, lookups: LookupRound, covered: boolean): Promise<void> {
+type WaitLocation = { repo: string; root?: string }
+
+async function retryOtherLaunchWaits({ repo, root }: WaitLocation, run: string, ctx: StepContext, cloud: CloudDeps, lookups: LookupRound, covered: boolean): Promise<void> {
   // 기다리지 않는다. 담당 저장소 하나가 멈춰 있으면 루프 전체가 늦어진다
-  const doubt = folderDoubt(repo)
+  const doubt = root === undefined ? folderDoubt(repo) : null
   if (doubt !== null) throw new Error(`${repoName(repo)}: ${doubt}`)
   await inCoveredRepo(async (home) => {
     if (launchLoopRuns(repo).length > 0) return
@@ -892,7 +902,7 @@ async function retryOtherLaunchWaits(repo: string, run: string, ctx: StepContext
     const runs = new Set([run, ...ctx.runs.flatMap((entry) => entry.run ?? [])])
     const accepts = (row: LaunchWait) => runs.has(registeredBy(repo, row) ?? "")
     // 담당 목록에 없으면 등록한 Run 의 대기만 맡고, 담당 루프가 생기면 다음 틱부터 넘긴다
-    if (!covered && (!waits.some(accepts) || otherLaunchLoop(repo) === true)) return
+    if (!covered && (!waits.some(accepts) || (root === undefined && otherLaunchLoop(repo) === true))) return
     const hasCloudWork = waits.some(cloudWait) || (workSplit() !== null && waits.some((row) => row.command === "launch" && !row.outcome))
     const by = covered && hasCloudWork ? coveredBy(ctx.repo, repo) : "other"
     const retry = () =>
@@ -903,14 +913,14 @@ async function retryOtherLaunchWaits(repo: string, run: string, ctx: StepContext
         lookups,
         notify: (target, kind, text, pr, options) => {
           const named = withRepoName(text, repo)
-          // 담당 저장소의 기본 경로로 재시도하되, 묶음 알림은 메인 루프가 읽는 곳에 기록한다
+          // 원래 경로로 재시도하되, 묶음 알림은 메인 루프가 읽는 곳에 기록한다
           return DIGEST_KINDS.has(kind) ? home(() => deliverNotice(target, kind, named, pr, { ...options, repo: ctx.repo })) : deliverNotice(target, kind, named, pr, options)
         },
       })
     // 할 일이 없으면 원격 주소도 읽지 않는다
     if (launchWaits(repo).length > 0 || unfinishedClouds(repo).length > 0) await withRepoGithub(repo, retry)
     else await retry()
-  })
+  }, root)
 }
 
 // cloud 는 테스트가 세션 시작을 바꿔 끼울 때만 준다
@@ -920,18 +930,24 @@ export async function checkLaunchQueue(ctx: StepContext, state: StepState, cloud
   const postponed: NonNullable<LookupRound["postponed"]> = []
   const lookups: LookupRound = { timedOut: false, postponed }
   const own = mainCheckout(ctx.repo)
+  const homeRoot = launchWaitRoot(own)
   const covered = new Set(coveredRepos(ctx.repo))
   const queued = waitingRepositories().sort((a, b) => a.registeredAt - b.registeredAt || (a.repo < b.repo ? -1 : Number(a.repo > b.repo)))
-  const repos = new Set([...queued.map((entry) => entry.repo).filter(existsSync), own, ...covered])
-  for (const repo of repos) {
+  const locations = new Map<string, WaitLocation>()
+  const add = ({ repo, root }: WaitLocation) => locations.set(JSON.stringify([repo, root]), { repo, root })
+  for (const { repo, root } of queued) if (existsSync(repo) && (root === undefined || (isAbsolute(root) && existsSync(root)))) add({ repo, root })
+  add({ repo: own, root: homeRoot })
+  for (const repo of covered) add({ repo })
+  for (const location of locations.values()) {
+    const { repo, root } = location
     try {
-      if (repo === own) {
+      if (repo === own && root === homeRoot) {
         const openPrs = state.prs.ok ? { count: state.prs.mine.length, branches: new Set(state.prs.mine.map((pr) => pr.branch)) } : null
         await retryLaunchWaits(repo, ctx.primary, { runs: ctx.runs, openPrs, cloud, lookups })
         for (const { run } of ctx.runs) {
           if (run && run !== ctx.primary) await reconcileWaitingAssignments(repo, run, workerRows, lookups)
         }
-      } else await retryOtherLaunchWaits(repo, ctx.primary, ctx, cloud, lookups, covered.has(repo))
+      } else await retryOtherLaunchWaits(location, ctx.primary, ctx, cloud, lookups, root === undefined && covered.has(repo))
     } catch (e) {
       const message = oneLine(e)
       log(`LAUNCH-WAIT-ERROR ${message}`)
@@ -939,9 +955,9 @@ export async function checkLaunchQueue(ctx: StepContext, state: StepState, cloud
     }
   }
   // 앞 틱에서 시간을 넘긴 확인은 모든 Run 과 저장소를 본 뒤에 한다
-  await checkPostponed(postponed, lookups, async ({ repo, check }) => {
+  await checkPostponed(postponed, lookups, async ({ repo, root, check }) => {
     try {
-      await (repo === own ? check() : inCoveredRepo(check))
+      await (repo === own && root === process.env.ORCH_DIR ? check() : inCoveredRepo(check, root))
     } catch (e) {
       log(`WORK-ASSIGNMENT-RECOVERY-FAIL ${oneLine(e)}`)
     }

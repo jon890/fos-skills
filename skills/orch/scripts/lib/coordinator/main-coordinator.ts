@@ -171,18 +171,18 @@ export function launchLoopRuns(repo: string, now = Date.now()): string[] {
   return runs.length > 0 ? runs : loop.state.run ? [loop.state.run] : []
 }
 
-// 다른 저장소의 루프는 기본 위치에서만 이 대기를 읽는다. run 이 없으면 담당 목록으로만 찾는다
-export function otherLaunchLoop(repo: string, run?: string): boolean | null {
+// 사용자 지정 작업 폴더의 대기는 그 폴더를 쓰는 루프나 등록한 Run 의 루프가 맡는다
+export function otherLaunchLoop(repo: string, run?: string, customRoot = false): boolean | null {
   const listed = registeredCheckouts()
   if (!listed.ok) return null
   let skipped = false
   for (const via of listed.repos) {
-    if (via === repo) continue
+    if (via === repo && !customRoot) continue
     const found = visitOther(
       via,
       () => {
         const runs = launchLoopRuns(via)
-        return (run !== undefined && runs.includes(run)) || (runs.length > 0 && coveredRepos(via).includes(repo))
+        return (run !== undefined && runs.includes(run)) || (!customRoot && runs.length > 0 && coveredRepos(via).includes(repo))
       },
       () => void (skipped = true),
     )

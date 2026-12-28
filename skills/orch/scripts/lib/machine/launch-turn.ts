@@ -10,7 +10,7 @@
 //         출근한 동안 회사 저장소의 요청(turn.work) 앞에 있는 개인 저장소의 요청. 개인 자리가 차서 기다리는 일이 회사 일을 막지 않는다
 //         등록하거나 마지막으로 시도한 뒤 TURN_IDLE_MS 가 지나도록 다시 시도하지 않은 요청. 루프가 살아 있어도 그 요청을 시도하지 못하는 경우다
 // 발견  등록한 Run 의 루프도 이 파일에서 대기 저장소를 찾는다. 차례에 들 항목이 없으면 cause other 로 경로를 남긴다.
-//       발견에는 낡은 기록도 쓰되 실제 대기 목록을 다시 읽는다.
+//       발견에는 낡은 기록도 쓰되 실제 대기 목록을 다시 읽는다. 사용자 지정 작업 폴더의 기록은 기본 위치의 기록과 따로 둔다.
 
 import { createHash } from "node:crypto"
 import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs"
@@ -32,15 +32,16 @@ function waitingDir(): string {
   return join(machineDir(), "worker-launch", "waiting")
 }
 
-function fileOf(repo: string): string {
-  return join(waitingDir(), `${createHash("sha1").update(repo).digest("hex").slice(0, 16)}.json`)
+function fileOf(repo: string, root?: string): string {
+  const key = root === undefined ? repo : JSON.stringify([repo, root])
+  return join(waitingDir(), `${createHash("sha1").update(key).digest("hex").slice(0, 16)}.json`)
 }
 
 // head 가 null 이면 이 저장소는 기다리는 요청이 없다.
 // 띄우기는 받은 --repo(워크트리나 심볼릭 링크일 수 있다)로, 루프는 주 checkout 으로 부른다. 한 저장소가 둘로 남아 자기 요청에 양보하지 않게 주 checkout 으로 맞춘다
-export function publishWaiting(given: string, head: WaitingHead | null, now = Date.now()): void {
+export function publishWaiting(given: string, head: WaitingHead | null, now = Date.now(), root?: string): void {
   const repo = mainCheckout(given)
-  const file = fileOf(repo)
+  const file = fileOf(repo, root)
   const target = head?.target && mainCheckout(head.target)
   if (head === null) {
     rmSync(file, { force: true })
@@ -49,6 +50,7 @@ export function publishWaiting(given: string, head: WaitingHead | null, now = Da
   mkdirSync(waitingDir(), { recursive: true })
   const entry: Waiting = {
     repo,
+    ...(root === undefined ? {} : { root }),
     ...(target && target !== repo ? { target } : {}),
     registeredAt: head.registeredAt,
     seenAt: now,

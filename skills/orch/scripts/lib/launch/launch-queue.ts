@@ -39,6 +39,7 @@ import { atDefaultRoot, cloudEnabled, cloudOnlyProblem, MAC_FIX } from "../cloud
 import { cloudRecords, counted, freshId, sessionRefusal, unfinishedClouds, type CloudRecord } from "../cloud/records.ts"
 import { loadConfig } from "../config.ts"
 import { locked } from "../flock.ts"
+import { real } from "../fs.ts"
 import { apiTarget, isOwnPr, ownAuthors } from "../github/gh.ts"
 import { github, jsonResult } from "../github/port.ts"
 import { mainCheckout } from "../git.ts"
@@ -54,7 +55,7 @@ import { reviewPrOfSpec, verifySpecOf } from "../review/review.ts"
 import { reserveWorker, type WorkerLease } from "../machine/machine-capacity.ts"
 import { workSplit } from "../machine/work-mode.ts"
 import { repoKind } from "../machine/work-repo.ts"
-import { ensure, orchDir, pathOf } from "../paths.ts"
+import { ensure, givenRoot, pathOf } from "../paths.ts"
 import { noPrInstruction } from "../spec/completion.ts"
 import { branchesOf, launchBranch } from "../spec/spec.ts"
 import { cloudOnlySpec, readSpecFrontmatter, specMeta, type SpecFrontmatter } from "../spec/spec-frontmatter.ts"
@@ -166,10 +167,17 @@ export function launchWaitLoopWarning(repo: string, id: string): string {
   const row = launchWaits(repo).find((entry) => entry.id === id)
   if (!row || row.outcome || row.claimedAt !== undefined) return ""
   if (launchLoopRuns(repo).length > 0) return ""
-  const other = orchDir(repo) === orchDir(repo, "") ? atDefaultRoot(() => otherLaunchLoop(mainCheckout(repo), row.run)) : false
+  const customRoot = launchWaitRoot(repo) !== undefined
+  const other = atDefaultRoot(() => otherLaunchLoop(mainCheckout(repo), row.run, customRoot))
   if (other === true) return ""
   const reason = other === false ? "맡을 상주 루프가 없어 자동으로 다시 시도하지 않는다" : "맡을 상주 루프를 확인하지 못했다. 없으면 자동으로 다시 시도하지 않는다"
-  return `. ${reason}. 이 저장소의 루프를 켜거나, 실행 중인 루프의 담당 목록(pipeline.main_repos)에 이 저장소를 더한다`
+  const fix = customRoot ? "이 작업 폴더를 쓰는 루프나 등록한 Run 의 루프를 켠다" : "이 저장소의 루프를 켜거나, 실행 중인 루프의 담당 목록(pipeline.main_repos)에 이 저장소를 더한다"
+  return `. ${reason}. ${fix}`
+}
+
+export function launchWaitRoot(repo: string): string | undefined {
+  const given = givenRoot(mainCheckout(repo), process.env.ORCH_DIR)
+  return given && !given.moves ? real(given.root) : undefined
 }
 
 // 붙잡은 항목의 이유와 확인할 명령. 코디네이터는 담당 저장소가 아닌 폴더에 있을 수 있어 wait-drop 에 저장소를 적는다
@@ -202,12 +210,13 @@ export const waitsForMac = (row: LaunchWait, now: number): boolean => !row.outco
 export function publishLaunchTurn(repo: string, rows: LaunchWait[], now = Date.now()): void {
   const waiting = rows.filter((row) => waitsForMac(row, now) && row.claimedAt === undefined).sort((a, b) => a.registeredAt - b.registeredAt)
   const head = workFirst(waiting, now).at(0) ?? null
+  const root = launchWaitRoot(repo)
   if (!head && rows[0]) {
     const row = rows[0]
-    publishWaiting(repo, { id: row.id, registeredAt: row.registeredAt, lastTry: { at: now, cause: "other", reason: "" } }, now)
+    publishWaiting(repo, { id: row.id, registeredAt: row.registeredAt, lastTry: { at: now, cause: "other", reason: "" } }, now, root)
     return
   }
-  publishWaiting(repo, head && { id: head.id, registeredAt: head.registeredAt, target: turnRepo(repo, head, now), ...(head.lastTry ? { lastTry: head.lastTry } : {}) }, now)
+  publishWaiting(repo, head && { id: head.id, registeredAt: head.registeredAt, target: turnRepo(repo, head, now), ...(head.lastTry ? { lastTry: head.lastTry } : {}) }, now, root)
 }
 
 // 요청의 대상 저장소. 만들어 둔 워크트리, --repo, 띄운 폴더 순이다
