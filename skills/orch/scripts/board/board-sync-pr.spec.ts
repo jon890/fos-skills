@@ -13,6 +13,7 @@ import { ghArgv } from "../lib/github/gh-port.ts"
 import { withGitHub } from "../lib/github/port.ts"
 import type { PrFacts, PrListQuery, PrRow } from "../lib/github/types.ts"
 import { PrLookup } from "../lib/pr/pr-lookup.ts"
+import { notifyAuto } from "../lib/board/board-auto-notice.ts"
 import { main } from "./board-sync.ts"
 
 describe("board-sync", () => {
@@ -202,6 +203,47 @@ describe("board-sync", () => {
     assert.deepEqual(got.board.only.details, [step(wait, true)])
     assert.equal(got.board.work.status, "doing")
     assert.deepEqual(got.board.work.details, [step(wait, true), step("2. 확인", false)])
+  })
+
+  test("동기화 기록으로 남은 일을 알리고, 머지 직후와 다음 동기화에 닫힌 항목 모두 완료를 바로 알린다", async () => {
+    gitRepo()
+    states["7"] = "MERGED"
+    const merged = { status: "doing", pr: 7, details: ["1. PR #7 머지"] }
+    const result = await sync([
+      { ...merged, id: "follow", details: [...merged.details, "2. [wait: PR #7 머지] 설치 확인", "3. #7 다음 PR"] },
+      { ...merged, id: "done" },
+      { ...merged, id: "combined", stages: "merge=1", absorbed: ["old"] },
+    ])
+    assert.equal(result.code, 0, result.result.stderr)
+    assert.equal(result.board.combined.status, "doing")
+    const notices = async () => {
+      const sent: { text: string; now: boolean }[] = []
+      const got = await run([], {
+        command: () => {
+          notifyAuto(tmp, board, "run", (_kind, _pr, text, _run, now) => sent.push({ text, now }))
+          return 0
+        },
+      })
+      assert.equal(got.code, 0, got.stderr)
+      return sent
+    }
+    const first = await notices()
+    assert.equal(first.length, 3)
+    assert.match(first[0].text, /2\. 설치 확인.*orch board step follow 2 done.*3\. #7 다음 PR.*orch board step follow 3 done/)
+    assert.deepEqual(
+      first.map(({ now }) => now),
+      [false, true, false],
+    )
+    assert.match(first[1].text, /BOARD-AUTO done .*항목 완료/)
+    assert.deepEqual(await notices(), [])
+    const next = await run(["--board", board, "--repo", tmp])
+    assert.equal(next.code, 0, next.stderr)
+    assert.equal(load().combined.status, "done")
+    const closed = await notices()
+    assert.equal(closed.length, 1)
+    assert.equal(closed[0].now, true)
+    assert.match(closed[0].text, /BOARD-AUTO combined .*항목 완료/)
+    assert.deepEqual(await notices(), [])
   })
 
   test("PR 번호를 언급하거나 머지 뒤 할 일을 적은 줄은 한 줄만 남아도 끝내지 않는다", async () => {
