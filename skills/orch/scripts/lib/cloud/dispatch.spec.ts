@@ -1,13 +1,15 @@
 // 시작하는 도중 다른 쪽이 기록을 바꿔도 두 번 시작하지 않는지 본다. 틱 전체의 순서와 중단 복구는 loop/steps/launch-queue-cloud.spec.ts 가 본다.
 import { machineProblems } from "../../core/machine-config.ts"
-import { codexArgs } from "./codex-run.ts"
+import { EventEmitter } from "node:events"
+import { PassThrough } from "node:stream"
+import { codexArgs, executeCodex, type CodexJob } from "./codex-run.ts"
 import assert from "node:assert/strict"
 import { mkdirSync, readFileSync, renameSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { afterEach, beforeEach } from "node:test"
 import { POLICY } from "../../../tests/fixtures/multi-mac.ts"
 import { claimMarker, ME, PEER } from "../../../tests/helpers/claims-data.ts"
-import { cloudRow, cloudSpec, cloudWorld, waitRow, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
+import { cloudRow, cloudSpec, cloudWorld, CODEX_WORKER, openCodex, waitRow, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
 import { test } from "../../../tests/helpers/lock-test.ts"
 import { memoryLock } from "../../../tests/helpers/heavy-slot-world.ts"
 import { linkedWorktree } from "../../../tests/helpers/repo-git.ts"
@@ -819,3 +821,127 @@ test("작은 고침에서 물결표가 든 환경 값을 Codex 실행 인자에 
   assert.equal(record().state, "running")
   assert.equal(started, 0)
 })
+
+// ---- Codex 클라우드의 전용 작업 ----
+
+const BASE_SHA = "a".repeat(40)
+
+// 원격 기준 커밋이 BASE_SHA 인 저장소. files 는 그 커밋의 파일이다
+function codexRemote(files: Record<string, string> = {}) {
+  const extra = world.extra!
+  world.extra = (argv, opts) => {
+    if (argv.includes("fetch")) return answer()
+    if (argv.includes("FETCH_HEAD^{commit}") || argv.includes(`${BASE_SHA}^{commit}`)) return answer(BASE_SHA)
+    if (argv.includes("refs/heads/main")) return answer(BASE_SHA + "\trefs/heads/main")
+    const last = argv.at(-1)!
+    if (last.startsWith(`${BASE_SHA}:`)) {
+      const text = files[last.slice(BASE_SHA.length + 1)]
+      return text === undefined ? answer("", 128) : answer(argv.includes("cat-file") ? "blob\n" : text)
+    }
+    return extra(argv, opts)
+  }
+}
+
+async function queueCodex(lines: string[] = ["cloud: only"], repo = world.repo) {
+  const spec = cloudSpec(repo, "a", { lines: [CODEX_WORKER, ...lines] })
+  const only = lines.includes("cloud: only")
+  await editLaunchWaits(
+    repo,
+    (rows) =>
+      void rows.push(waitRow("a", repo, { spec, args: ["--spec", "a.md", "--name", "a"], cloud: { provider: "codex", key: null, issue: null }, ...(only ? { cloudOnly: true as const } : {}) })),
+  )
+}
+
+// 대기열 한 틱. run 은 Codex 실행기를 대신하고, 맥에서 다시 띄운 것과 알림을 모은다
+function codexTicks(run: (job: CodexJob) => Promise<boolean> = async () => true) {
+  const jobs: CodexJob[] = []
+  const notices: string[] = []
+  const tick = () =>
+    world.run(() =>
+      retryLaunchWaits(world.repo, "run_a", {
+        now: () => world.now,
+        sleep: async () => {},
+        coordinator: () => "term",
+        notify: (_run, kind, text) => {
+          notices.push(`${kind} ${text}`)
+          return { ok: true, id: "sent" }
+        },
+        replay: async (row) => {
+          replayed.push(row.id)
+          return answer("LAUNCHED ctx_1 term /tmp/wt")
+        },
+        cloud: {
+          start,
+          codex: async (job) => {
+            jobs.push(job)
+            return run(job)
+          },
+        },
+      }),
+    )
+  return { jobs, notices, tick }
+}
+
+test("Codex 전용 작업은 주간 상한에 이른 동안 이유를 보이며 기다리고, 맥에서 띄우지 않고 여유가 생기면 클라우드에서 시작한다", async () => {
+  const weekly = openCodex(world, { used: 70, cap: 70 })
+  codexRemote()
+  await queueCodex()
+  const { jobs, tick } = codexTicks()
+  await tick()
+  await tick()
+  const [row] = launchWaits(world.repo)
+  assert.deepEqual([jobs.length, replayed, row.outcome], [0, [], undefined])
+  assert.match(row.cloudBlocked!, /맥에서는 띄우지 않고 기다린다\. Codex 주간 사용량 70% \(상한 70%\)/)
+  weekly.usedPercent = 10
+  await tick()
+  assert.deepEqual([jobs.length, waiting(), record().provider, started], [1, [], "codex", 0])
+})
+
+test("Codex 전용 작업의 환경 설정이 빠졌으면 기다리지 않고 고칠 방법과 함께 거절하며 맥에서도 띄우지 않는다", async () => {
+  openCodex(world, { repos: {} })
+  codexRemote()
+  await queueCodex()
+  const { jobs, notices, tick } = codexTicks()
+  await tick()
+  assert.deepEqual([jobs.length, replayed, waiting()], [0, [], []])
+  assert.match(notices.join("\n"), /거부: .*환경과 계정이 없다.*cloud\.codex/)
+})
+
+test("Codex 전용 작업이 세션 없이 실패하면 정한 횟수까지만 다시 시작하고 한 번 알린다", async () => {
+  openCodex(world)
+  codexRemote()
+  await queueCodex()
+  const { jobs, notices, tick } = codexTicks(async () => false)
+  for (let i = 0; i < 6; i++) await tick()
+  assert.deepEqual([jobs.length, replayed, waiting()], [3, [], []])
+  assert.equal(notices.filter((line) => line.includes("3번 시작하지 못해")).length, 1, notices.join("\n"))
+})
+
+// Codex 실행 파일을 대신한다. 표준 출력 없이 stderr 를 쓰고 code 로 끝난다
+function fakeCodex(code: number, stderr: string) {
+  return () => {
+    const child = Object.assign(new EventEmitter(), { pid: 1, stdout: new PassThrough(), stderr: new PassThrough() })
+    process.nextTick(() => {
+      child.stdout.end()
+      child.stderr.end(stderr)
+      process.nextTick(() => child.emit("close", code))
+    })
+    return child
+  }
+}
+
+for (const [name, code, stderr, attempts] of [
+  ["CLI 가 모르는 인자라고 거절하면 세션이 없어 다시 시작하고", 2, "error: unexpected argument '--effort' found\n\nUsage: codex exec\n", 3],
+  ["서버가 요청을 받았는지 모르면 다시 시작하지 않고", 1, "Error: thread/start failed: gRPC failed; request outcome may be unknown: fixture\n", 1],
+] as const)
+  test(`Codex 전용 작업에서 ${name} 자리를 두 번 잡지 않는다`, async () => {
+    openCodex(world)
+    codexRemote()
+    await queueCodex()
+    const { jobs, tick } = codexTicks(async (job) => {
+      await executeCodex(job, fakeCodex(code, stderr))
+      return true
+    })
+    for (let i = 0; i < 5; i++) await tick()
+    assert.deepEqual([jobs.length, replayed], [attempts, []])
+  })

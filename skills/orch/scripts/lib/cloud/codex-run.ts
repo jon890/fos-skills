@@ -127,6 +127,14 @@ const PRE_REQUEST_ERRORS = new Map([
   ["Error: Not inside a trusted directory and --skip-git-repo-check was not specified.", "Codex CLI가 실행 폴더를 신뢰하지 않았다"],
 ])
 
+// CLI 가 모르는 인자를 거절하면 요청을 보내기 전에 종료 코드 2 로 끝난다
+const UNKNOWN_ARGUMENT = /^error: unexpected argument /
+
+function preRequestRejection(code: number | null, output: string): string | undefined {
+  if (code === 2 && UNKNOWN_ARGUMENT.test(output)) return "Codex CLI가 실행 인자를 거절했다"
+  return code === 1 ? PRE_REQUEST_ERRORS.get(output.trim()) : undefined
+}
+
 const RESULT_REASON_LIMIT = 512
 const RESULT_REASON_FILES = 5
 
@@ -244,7 +252,7 @@ export async function executeCodex(job: CodexJob, start: (job: CodexJob) => Code
   const output = truncated ? stderr.slice(0, stderr.lastIndexOf("\n") + 1) : stderr
   saveStartError(job, output || "오류 출력을 확인하지 못했다\n")
   // CLI가 요청 전에 거절했다고 확인한 문구만 재실행 근거로 쓴다
-  const rejected = stopped.code === 1 && !stopped.sawOutput && !truncated ? PRE_REQUEST_ERRORS.get(output.trim()) : undefined
+  const rejected = !stopped.sawOutput && !truncated ? preRequestRejection(stopped.code, output) : undefined
   updateCloudRecord(job.repo, job.id, (row) => {
     const c = row.codex
     if (row.state !== "running" || !c || c.sessionAt !== undefined || c.handoff) return

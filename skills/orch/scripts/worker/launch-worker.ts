@@ -1720,7 +1720,7 @@ function cloudWish(a: Args, argv: string[], repo: string, remote: boolean): { ok
   const spec = readSpecFrontmatter(readFileSync(a.spec, "utf8"))
   if (spec.format !== "frontmatter" || !spec.meta.cloud || !cloudEnabled(repo)) return null
   const codex = spec.meta.worker.agent === "codex"
-  if (codex && (!codexEnabled(repo) || spec.meta.loop.none === undefined || spec.meta.cloud === "only")) return null
+  if (codex && !codexEnabled(repo)) return null
   if (!codex && spec.meta.worker.agent !== "claude") return null
   const given = [
     [a.resumeRemote, "--resume-remote"],
@@ -2202,7 +2202,7 @@ async function executeMain(given: string[], execute: typeof runAsync, admission:
     const wish = cloudWish(a, argv, retryRepo, remoteSelector !== null)
     const queued = await deferLaunch(retryRepo, {
       ...launchWaitRequest(a, argv, retryRepo, reusedTerminal, queueRun, registered),
-      ...(wish?.ok && wish.codex && decided?.limitedTo ? { cloudReturned: "맥 한도로 에이전트를 바꿨다" } : wish?.ok ? { cloudPending: true as const } : {}),
+      ...(wish?.ok && wish.codex && decided?.limitedTo && !cloudOnlySpec(a.spec) ? { cloudReturned: "맥 한도로 에이전트를 바꿨다" } : wish?.ok ? { cloudPending: true as const } : {}),
     })
     out(`LAUNCH-QUEUED ${queued.id} ${queued.reason}`)
     return 0
@@ -2308,7 +2308,8 @@ async function executeMain(given: string[], execute: typeof runAsync, admission:
   const wish = cloudWish(a, argv, retryRepo, remoteSelector !== null)
   if (wish && !wish.ok) err(`경고: 지시서에 cloud 표시가 있지만 클라우드에서 시작하지 않는다. ${wish.reason}`)
   if (local) {
-    const changedAgent = wish?.ok && wish.codex && !!decided?.limitedTo
+    // cloud: only 는 맥에서 띄우지 않아 맥의 한도로 바꾼 담당을 따르지 않는다. 따르면 대기 항목이 띄우기를 끝없이 다시 거친다
+    const changedAgent = wish?.ok && wish.codex && !!decided?.limitedTo && !cloudOnlySpec(a.spec)
     const tryCloud = wish?.ok === true && !changedAgent && cloudTurn()
     let limitsNote = ""
     const blocked = tryCloud ? cloudBlock(retryRepo, wish.model, wish.codex, (note) => (limitsNote = note)) : null
