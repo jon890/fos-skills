@@ -1,7 +1,7 @@
 // 자동 반영 알림(docs/features/board/board-follow/design.md 「반영 알림」). 루프 보드 단계가 board-sync 뒤에 부른다(loop/steps/board.ts).
 //
 // 보드 항목의 되돌리기 기록(auto-undo, board.ts 의 「자동 반영 기록」)마다 주 Run 에 한 번 알린다.
-// 기본 전송은 DIGEST 로 모은다(lib/coordinator/notice-digest.ts 의 DIGEST_KINDS). 반영이 맞는지는 사람이 보드에서 확인하고, 바로 깨울 일이 아니다.
+// 머지로 단계를 끝내 항목까지 닫았으면 바로 알린다. 나머지는 DIGEST 로 모은다(lib/coordinator/notice-digest.ts 의 DIGEST_KINDS).
 //   BOARD-AUTO <id> <종류> PR #<N> <끝낸 단계> -> <더한 단계>, 되돌리기: orch board undo <id>
 // PR 줄이 있는 항목은 머지됨이 된 줄(`PR1 저장`)을 끝낸 단계 자리에, 새로 생긴 줄을 더한 단계 자리에 함께 적는다.
 // 끝낸 단계는 before 에서 끝나지 않았고 after 에서 끝난 줄, 더한 단계는 before 에 없던 줄이다. 여럿이면 `; ` 로 붙이고 없으면 `-` 다.
@@ -17,9 +17,14 @@ import { existsSync, readFileSync, realpathSync, mkdirSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { withFileLock } from "../../../../../modules/file-lock.ts"
+import { parseEventTag, stageTag } from "../../../../../extensions/work-board/hooks/event-tags.js"
+import { parseStepMark } from "../../../../../extensions/work-board/hooks/step-marks.js"
+import type { BoardStep } from "../../core/board.ts"
 import { boardWorkerRows } from "../../core/board-workers.ts"
+import { eventNumbers } from "../../core/milestones.ts"
 import { isObject } from "../../core/json.ts"
-import { boardOwnership, readBoard } from "./board.ts"
+import { boardOwnership, itemSteps, readBoard } from "./board.ts"
+import { mergeWaitStep, stepPrs } from "./board-ops.ts"
 import { mainCheckout } from "../git.ts"
 import { machineDir } from "../machine/machine.ts"
 import { boardRepo } from "../coordinator/main-guard.ts"
@@ -35,8 +40,22 @@ export const autoNoticeFile = (): string => join(machineDir(), "board-auto-notif
 
 const isLine = (value: unknown): value is Line => isObject(value) && typeof value.text === "string"
 
+// 대기를 푼 줄은 바꾸기 전 조건을, 글에 PR 번호만 있는 줄은 현재 보드를 본다. 바뀌지 않은 줄은 되돌리기 기록에 없다.
+function remainingWork(item: Record<string, unknown>, record: AutoRecord, steps: BoardStep[]): string[] {
+  if (record.kind !== "merge" || item.status === "done") return []
+  const events = eventNumbers(item)
+  return steps.flatMap((step) => {
+    if (step.done || events.has(step.number) || stageTag(step.text) || parseEventTag(step.text)) return []
+    const was = record.before?.lines?.[step.number]
+    const now = record.after?.lines?.[step.number]
+    const released = isLine(was) && isLine(now) && now.text === step.text && mergeWaitStep({ ...was, number: step.number }, record.pr)
+    if (!released && (parseStepMark(step.text)?.mark || !stepPrs(step).includes(record.pr))) return []
+    return [`${step.text} (끝났으면 orch board step ${item.id} ${step.number} done)`]
+  })
+}
+
 // 알림 한 줄. 줄 열쇠 rest:<칸>(단계가 아닌 줄)는 단계가 아니라 보지 않는다
-export function autoNoticeLine(id: string, record: AutoRecord): string {
+function autoNotice(id: string, record: AutoRecord, item?: Record<string, unknown>): { text: string; now: boolean; pending: boolean } {
   const before = record.before?.lines ?? {}
   const after = record.after?.lines ?? {}
   const numbers = Object.keys(after)
@@ -62,17 +81,27 @@ export function autoNoticeLine(id: string, record: AutoRecord): string {
     else if (merged(now) && !merged(was)) closed.push(label(now))
   }
   const list = (texts: string[]) => texts.join("; ") || "-"
-  return `BOARD-AUTO ${id} ${record.kind} PR #${record.pr} ${list(closed)} -> ${list(added)}, 되돌리기: orch board undo ${id}`
+  const steps = item ? itemSteps(item) : []
+  const now = closed.length > 0 && (rowsAfter.status === "done" || item?.status === "done")
+  // 합친 항목 등은 마지막 단계가 끝난 다음 틱에 닫힌다. 사람이 끝낼 일이 남아 있으면 완료를 더 알리지 않는다.
+  const pending = !now && closed.length > 0 && item?.status === "doing" && steps.length > 0 && steps.every((step) => step.done)
+  const left = item ? remainingWork(item, record, steps) : []
+  const result = now ? ", 항목 완료" : left.length ? `, 남은 일 ${list(left)}` : ""
+  return { text: `BOARD-AUTO ${id} ${record.kind} PR #${record.pr} ${list(closed)} -> ${list(added)}${result}, 되돌리기: orch board undo ${id}`, now, pending }
+}
+
+export function autoNoticeLine(id: string, record: AutoRecord): string {
+  return autoNotice(id, record).text
 }
 
 function readNotified(file: string): AutoNotified {
   return existsSync(file) ? parseAutoNotified(JSON.parse(readFileSync(file, "utf8"))) : {}
 }
 
-export type Send = (kind: string, pr: number | null, text: string, run: string | null) => void
+export type Send = (kind: string, pr: number | null, text: string, run: string | null, now: boolean) => void
 
 // 맡는 저장소의 항목 가운데 새 기록이 있는 항목마다 알린다. 보낸 항목 id 목록을 돌려준다
-export function notifyAuto(repo: string, board: string, run: string | null, send: Send = (kind, pr, text, target) => sendNotice(kind, pr, text, target, repo)): string[] {
+export function notifyAuto(repo: string, board: string, run: string | null, send: Send = (kind, pr, text, target, now) => sendNotice(kind, pr, text, target, repo, now)): string[] {
   if (!run || !existsSync(board)) return []
   const items = readBoard(board) as Record<string, unknown>[]
   const recorded = items.filter((item) => isObject(item["auto-undo"]) && typeof (item["auto-undo"] as AutoRecord).at === "string" && (item["auto-undo"] as AutoRecord).kind !== "audit")
@@ -107,13 +136,15 @@ export function notifyAuto(repo: string, board: string, run: string | null, send
         const record = item["auto-undo"] as AutoRecord
         const key = `${real}#${id}`
         const stamp = `${record.kind}:${record.pr}@${record.at}`
-        if (notified[key] === stamp || !mine(item)) continue
+        const pending = `${stamp}:steps-done`
+        if (notified[key] === stamp || (notified[key] === pending && item.status !== "done") || !mine(item)) continue
         try {
-          send("BOARD-AUTO", Number(record.pr) || null, autoNoticeLine(id, record), run)
+          const notice = autoNotice(id, record, item)
+          send("BOARD-AUTO", Number(record.pr) || null, notice.text, run, notice.now)
+          notified[key] = notice.pending ? pending : stamp
         } catch {
           continue
         }
-        notified[key] = stamp
         sent.push(id)
         changed = true
       }

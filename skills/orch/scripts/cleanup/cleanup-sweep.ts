@@ -25,6 +25,7 @@ import { forgetLookups } from "./steps/prs.ts"
 import { forgetReleased } from "./steps/terminals.ts"
 import { withRun } from "../lib/proc.ts"
 import { defaultBase } from "../lib/git.ts"
+import { withCleanupDocker } from "../lib/cleanup/docker-endpoint.ts"
 import { allLaunches } from "../lib/launch/launched.ts"
 import { writeFileSync } from "node:fs"
 import { join } from "node:path"
@@ -97,7 +98,7 @@ async function fireAfterCleanup({ repo, log }: StepContext, { report }: StepStat
 }
 
 export function main(argv: string[], runner?: Runner): Promise<number> {
-  return runner ? withRun(runner, () => executeMain(argv)) : executeMain(argv)
+  return withCleanupDocker(() => (runner ? withRun(runner, () => executeMain(argv)) : executeMain(argv)))
 }
 
 async function executeMain(argv: string[]): Promise<number> {

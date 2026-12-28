@@ -269,13 +269,13 @@ describe("다른 루프와 PR 머지", () => {
     assert.deepEqual(texts("a"), ["1. 조사", "2. PR #9 배포 지표를 본다"])
   })
 
-  test("끝낸 단계의 푼 기록은 지워, 같은 글로 새로 더한 단계는 머지가 지금처럼 끝낸다", async () => {
+  test("끝낸 단계의 대기 기록은 지우므로 같은 글로 새로 더한 머지 단계는 끝난다", async () => {
     states["9"] = "OPEN"
-    save([item("a", "doing", [`1. ${PAST} PR #9 확인`], { pr: "9" })])
+    save([item("a", "doing", [`1. ${PAST} PR #9 머지`], { pr: "9" })])
     await tick()
-    save([{ ...read().a, details: [step("1. PR #9 확인", true)] }])
+    save([{ ...read().a, details: [step("1. PR #9 머지", true)] }])
     await tick()
-    save([{ ...read().a, details: [step("1. PR #9 확인", true), step("2. PR #9 확인", false)] }])
+    save([{ ...read().a, details: [step("1. PR #9 머지", true), step("2. PR #9 머지", false)] }])
     states["9"] = "MERGED"
     await tick()
     assert.equal((read().a.details as { done: boolean }[])[1].done, true)

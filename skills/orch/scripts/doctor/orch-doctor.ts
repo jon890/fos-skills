@@ -211,6 +211,7 @@
 // 주인 없이 남은 것 판정:
 //     루프가 적은 orphans.json(lib/cleanup/orphan-record.ts)에서 남은 작업이 24시간 넘게 있는 것과 지울 예정인 것을 ORPHAN-KEPT 로 낸다.
 //     임시 워크트리(브랜치 없는 워크트리)는 사용 중이거나 확인하지 못해 남긴 것도 낸다. TEMP-WORKTREE-KEPT 로 알리는 것과 같은 목록이다(lib/cleanup/orphan-notice.ts 의 tempKept).
+//     정리에서 Docker 목록을 읽지 못했으면 그때 시도한 접속 주소와 할 일을 DOCKER-UNREAD 로 낸다.
 //     남김 표시한 경로와 KEPT-LOST 로 낸 경로는 뺀다. 경고라 종료 코드를 바꾸지 않는다.
 //     폴더가 사라진 워크트리는 `branch:` 로 적힌 것만 낸다(다른 저장소의 루프가 prune 하지 않고 적은 것). 등록이 남아 discard 가 거절하므로 그 등록을 지우는 명령을 앞에 붙인다.
 //     경로로 적힌 것은 다음 판정이 고쳐 적으므로 뺀다
@@ -1494,7 +1495,14 @@ function orphanLines(repo: string, now: number, skip: (path: string) => boolean)
   } catch (e) {
     return [...lines, `ORPHAN-KEPT 확인 불가: ${(e as Error).message.split("\n")[0]}`]
   }
+  const dockerIssues = new Set<string>()
   for (const [key, entry] of Object.entries(entries)) {
+    if (entry.path && !skip(entry.path) && existsSync(entry.path) && Array.isArray(entry.reasons)) {
+      for (const reason of entry.reasons) {
+        const unread = /^(?:compose 파일이 있는데 )?Docker (?:컨테이너 목록을|컨테이너 정보를) 읽지 못했다/.test(reason)
+        if (unread) dockerIssues.add(reason)
+      }
+    }
     if (entry.temp) {
       if (entry.path && !skip(entry.path) && existsSync(entry.path) && (tempKept(entry, now) || entry.would_delete_at)) lines.push(...tempLines(repo, entry.path, entry, broken.length > 0))
       continue
@@ -1514,7 +1522,7 @@ function orphanLines(repo: string, now: number, skip: (path: string) => boolean)
       `  안내: ${plannedOr(entry)}. ${broken.length ? UNREAD_OWNER : `위 명령은 사라질 것만 보인다${moved}`}${path ? `. 남기려면 ${orchWord()} cleanup keep ${shQuote(path)} --reason <이유> --until <조건>${repoOption(repo)}` : ""}`,
     )
   }
-  return lines
+  return [...lines, ...[...dockerIssues].map((reason) => `DOCKER-UNREAD ${reason}`)]
 }
 
 function executable(file: string): boolean {

@@ -6,7 +6,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { beforeEach, describe } from "node:test"
 import { linkBin } from "../../../../../modules/testkit/fake-bin.ts"
-import { exists, finishedVerify, fx, git, has, lacks, runSweep, squashMerge, worktree } from "../../../tests/fixtures/cleanup-sweep.ts"
+import { DEFAULT_DOCKER_CONTEXT, exists, finishedVerify, fx, git, has, lacks, runSweep, squashMerge, worktree } from "../../../tests/fixtures/cleanup-sweep.ts"
 import { test } from "../../../tests/helpers/repo-path-test.ts"
 
 let stateFile: string
@@ -40,6 +40,11 @@ const fs = require('node:fs')
 const file = process.env.DOCKER_STATE
 const st = JSON.parse(fs.readFileSync(file, 'utf8'))
 const argv = process.argv.slice(2)
+if (argv[0] === 'context' && argv[1] === 'ls') {
+  console.log(${JSON.stringify(DEFAULT_DOCKER_CONTEXT)})
+  process.exit(0)
+}
+if (argv[0] === '--context' && argv[1] === 'default') argv.splice(0, 2)
 st.calls.push(argv.join(' '))
 fs.writeFileSync(file, JSON.stringify(st))
 if (argv[0] === 'info') console.log('daemon-1')

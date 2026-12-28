@@ -1,4 +1,5 @@
 import { boardApprovalReader } from "../../../skills/orch/scripts/lib/board-queries/board-approval-view.ts"
+import { boardSummaryReader } from "../../../skills/orch/scripts/lib/board-queries/board-refresh-view.ts"
 import { readBoardWorkerList, readBoardWorkers } from "../../../skills/orch/scripts/lib/board-queries/board-worker-list.ts"
 import { readBoardTerminals } from "../../../skills/orch/scripts/lib/board-queries/board-terminal-list.ts"
 import { autoAlertKind, isQuestionCandidate, STOP_NOTES, stopReason as stopReasonOf } from "../../../skills/orch/scripts/lib/board-queries/board-question-alerts.ts"
@@ -18,6 +19,7 @@ import { normalizeLines, openPrRowTexts, parseStep, stepBody, stepPrNumbers, ste
 import { requestView } from "./request-tag.js"
 import { parseStepMark } from "./step-marks.js"
 import { PR_MS, createNetworkPoll } from "./network-poll.js"
+import { comparedHere, failedToast, refreshLine, refreshToast } from "./refresh-line.js"
 import { updateSchedules, visibleSchedules, sortSchedules, scheduleDays, scheduleParts, scheduleDetail, scheduleSoon } from "./schedules.js"
 // 단계 줄과 대기 사유는 wait-reasons.js 가 갖는다. 이 창의 이름으로 불러 쓰던 곳(테스트, orch 훅)을 위해 다시 내보낸다
 export { openPrRowTexts, parseStep, stepBody, stepProgress, stepRows, waitReasons } from "./wait-reasons.js"
@@ -58,6 +60,8 @@ export { openPrRowTexts, parseStep, stepBody, stepProgress, stepRows, waitReason
 //          루프가 그 세션에 고치라고 보낸 기록(problems)으로 실패한 PR 이 고치는 중인지 막혔는지를 가린다(fixState).
 //   3-2. 승인 대기: 훅의 파일 API 로 읽고 orch 가 해석한 열린 대기. 「승인 대기」 상자와 상태 줄의 「승인 n」 을 그리고,
 //        사람이 「승인」, 「고쳐 달라」 를 누르면 bin/approvals.ts press 를 불러 orch 에 기록과 신호를 맡긴다.
+//   3-3. 상태 맞춤: orch 의 새로 고침 회차가 남긴 요약 파일(store/board/refresh-summary.json). 단축키 줄 위의 결과 줄이 이것만 읽어 한 시간 회차의 결과도 보인다.
+//        「끝난 업무 맞추기」(u)는 bin/refresh.ts 로 회차를 바로 돌린다. 글은 refresh-line.js 가 갖는다.
 //   4. 플러그인 버전: 이 mod 가 실린 설치본($.plugin.root)과 원격 main 의 커밋, plugin.json version 을 비교한다.
 // 색은 상자마다 하나다. 진행 중 노랑, 대기 하늘색, 완료 초록, 클라우드 자주색이고 진행 막대는 그 상자의 색이다. 링크는 하늘색, PR 꼬리표는 자주색이다.
 // 상태의 빨강은 아무도 고치지 않는 실패와 충돌, 막힘, 끊기거나 멈춘 worker 에만 쓴다. 고치는 중은 노랑이고 멈춘 클라우드 작업의 검사는 흐리다.
@@ -225,6 +229,8 @@ const SELF_RETRY_MS = 10000 // worker 여부를 모를 때(조회 실패나 Orca
 // worker 조회 33초, 저장 잠금 5초, 발송 30초, 신호 확인 10초, 복구 잠금 5초를 모두 거치면 약 83초다. 여기에 여유를 더한다.
 // 이보다 짧으면 기록을 쓴 뒤 창이 자식을 끊어 기록만 남는다
 const PRESS_TIMEOUT_MS = 90000
+// 회차를 시작해도 되는지 확인하는 50초와 회차의 30초(orch 의 board-refresh.ts)에 프로세스를 띄우는 여유를 더한다
+const REFRESH_TIMEOUT_MS = 90000
 const REAL_ARM_MS = 10000 // real 대기의 「승인」 을 처음 누른 뒤 다시 눌러야 하는 기한
 const APPROVAL_OLD_MS = 24 * 60 * 60 * 1000
 const APPROVAL_KINDS = { post: "글 등록", spec: "스펙 확인", step: "단계 진행 허락", real: "real 쓰기", command: "직접 실행" }
@@ -277,6 +283,14 @@ let approvalsRoot = "" // 승인 대기를 읽는 주 checkout
 let approvalSelfFull = false // released 까지 읽은 전체 조회가 한 번 성공했는지. 그 전에는 --live 로 넘어가지 않는다
 let approvalReaderSkips = 0 // 조회 준비가 실패한 동안 5초마다 다시 부르지 않고 열두 번에 한 번만 부른다
 const pressing = new Map()
+
+let summaryRoot = "" // 요약을 읽는 주 checkout
+let readSummaryView = null
+let summaryView = null // boardSummaryReader 의 답. 아직 읽지 않았으면 null 이다
+let summaryBusy = false
+let refreshing = false // u 로 누른 회차가 도는 중이다
+let refreshFailure = null // 요약에 없는 실패. 형식은 refresh-line.js 의 머리 주석에 있다. 그 뒤에 끝난 회차가 있으면 보이지 않는다
+const pressedRounds = new Set() // 이 창에서 누른 회차의 번호. 그 대조가 끝나면 한 번 더 알리고 지운다
 
 // 플러그인 버전. install 은 설치본(installOf), latest 는 main 의 { commit, version } 이나 { error }, 아직 읽지 않았으면 undefined
 let plugin = { name: "", repository: "", install: null, error: "", latest: undefined, installedNewer: "", reloadFailedVersion: "" }
@@ -671,11 +685,12 @@ export function watchedWorkers(items, workers, marks = null, cloudRows = new Map
     let owners = working.filter(({ status }) => status !== "done").map(({ item }) => item)
     if (owners.length === 0 && !ended.some(({ row }) => row.dispatch === worker.id)) {
       const before = ended.filter(({ row, status }) => row.worktree === worker.worktree && ["doing", "wait"].includes(status))
-      // dispatch 가 없는 옛 줄은 같은 worker 인지 바로 알 수 없다. 줄이 끝난 뒤 파일과 커밋이 바뀐 적이 없으면 그 줄의 worker 로 본다
-      const workedAt = marks?.[worker.id]?.workedAt
-      const same = working.length === 0 && typeof workedAt === "number" && before.some(({ row }) => !row.dispatch && workedAt <= Date.parse(row.endedAt || ""))
       const endedAt = ({ row }) => Date.parse(row.endedAt || "") || 0
-      if (!same && before.length > 0) owners = [before.reduce((last, one) => (endedAt(one) > endedAt(last) ? one : last)).item]
+      const last = before.length > 0 ? before.reduce((late, one) => (endedAt(one) > endedAt(late) ? one : late)) : null
+      // dispatch 가 없는 옛 줄은 같은 worker 인지 바로 알 수 없다. 가장 늦게 끝난 줄이 그렇고, 그 뒤 파일과 커밋이 바뀐 적이 없으면 그 줄의 worker 로 본다
+      const workedAt = marks?.[worker.id]?.workedAt
+      const same = last && !last.row.dispatch && working.length === 0 && typeof workedAt === "number" && workedAt <= endedAt(last)
+      if (last && !same) owners = [last.item]
     }
     for (const item of new Set(owners)) found.set(item, [...(found.get(item) ?? []), worker])
   }
@@ -2252,6 +2267,80 @@ async function loadApprovalSelf($, live) {
   $.ui.invalidate("ui.render")
 }
 
+// 새로 고침 회차의 요약을 읽는다. 이 창에서 누른 회차의 대조가 끝났으면 한 번 알린다
+async function loadSummary($) {
+  if (summaryBusy) return
+  summaryBusy = true
+  try {
+    const root = await boardRoot($)
+    if (root !== summaryRoot) {
+      summaryRoot = root
+      summaryView = null
+      const script = $.plugin.root + "/skills/orch/scripts/lib/board-queries/board-refresh-summary.ts"
+      readSummaryView = root
+        ? boardSummaryReader(() => run($, ["node", "--disable-warning=ExperimentalWarning", script, root]), {
+            exists: (file) => $.fs.exists(file),
+            read: (file) => $.fs.read(file),
+          })
+        : null
+    }
+    if (!readSummaryView) return
+    const before = JSON.stringify(summaryView)
+    summaryView = await readSummaryView()
+    if (comparedHere(summaryView.summary, pressedRounds)) {
+      for (const round of summaryView.summary.answers) pressedRounds.delete(round)
+      $.ui.toast(refreshToast(summaryView.summary))
+    }
+    if (JSON.stringify(summaryView) !== before) $.ui.invalidate("ui.render")
+  } finally {
+    summaryBusy = false
+  }
+}
+
+// bin/refresh.ts 의 답. 회차를 돌리지 못했으면 던진다
+async function runRefresh($) {
+  const root = (await boardRoot($)) || (await startFolder($))
+  const result = await $.process.run(["node", "--disable-warning=ExperimentalWarning", $.plugin.root + "/extensions/work-board/bin/refresh.ts", "--repo", root], {
+    timeoutMs: REFRESH_TIMEOUT_MS,
+    ...(root ? { cwd: root } : {}),
+  })
+  if (result.timedOut === true) throw new Error(REFRESH_TIMEOUT_MS / 1000 + "초 안에 끝나지 않았어요")
+  if (result.exitCode !== 0) throw new Error(firstErrorLine(result.stderr || "종료 코드 " + result.exitCode))
+  let answer
+  try {
+    answer = JSON.parse(result.stdout)
+  } catch {
+    throw new Error("새로 고침의 답을 읽지 못했어요")
+  }
+  if (!answer || (!answer.summary && !answer.reason)) throw new Error("새로 고침의 답을 읽지 못했어요")
+  return answer
+}
+
+// 「끝난 업무 맞추기」. 입력란과 모델을 거치지 않는다. 도는 동안 다시 누르면 무시한다
+async function refreshNow($) {
+  if (refreshing) return
+  refreshing = true
+  $.ui.invalidate("ui.render")
+  try {
+    const success = summaryView?.summary?.success
+    let failure = null
+    try {
+      const { own, summary, reason } = await runRefresh($)
+      if (own && summary) pressedRounds.add(summary.round)
+      if (reason) failure = { reason, changed: summary, ...(summary ? { success } : {}) }
+      else $.ui.toast(refreshToast(summary))
+    } catch (error) {
+      failure = { reason: String(error?.message || error), changed: null }
+    }
+    refreshFailure = failure && { ...failure, at: await $.clock.now() }
+    if (failure) $.ui.toast(failedToast(failure.reason, failure.changed))
+    await loadSummary($)
+  } finally {
+    refreshing = false
+    $.ui.invalidate("ui.render")
+  }
+}
+
 // 터미널 링크(file://)가 로컬 파일을 여는지는 터미널마다 달라 버튼으로 연다
 async function openPreview($, path) {
   try {
@@ -2429,11 +2518,13 @@ export function register(on) {
     await loadApprovalSelf($, false)
     await loadFile($)
     await loadApprovals($, true)
+    await loadSummary($)
     if (approvalSelf.worker !== true) {
       networkPoll.input(await $.clock.now())
       $.clock.every(FILE_MS, () => loadFile($))
       $.clock.every(FILE_MS, () => loadInstalledNewer($))
       $.clock.every(FILE_MS, () => loadApprovals($))
+      $.clock.every(FILE_MS, () => loadSummary($))
       $.clock.every(SELF_LIVE_MS, () => {
         if (approvalSelf.worker !== true && approvals.open.length > 0 && approvalSelf.known) return loadApprovalSelf($, true)
       })
@@ -2454,6 +2545,7 @@ export function register(on) {
     await loadMotionSetting($)
     await loadFile($)
     await loadApprovals($, true)
+    await loadSummary($)
     networkPoll.input(await $.clock.now())
     loadLive($)
     void pollNetwork($, true)
@@ -3553,6 +3645,7 @@ export function register(on) {
       ],
     })
 
+    const syncLine = refreshLine(summaryView, refreshFailure, now)
     const nothing = !board && live.workers === null && live.prs === null
     const updatedAt = Math.max(live.at || 0, Date.parse(board?.updatedAt) || 0)
     const updated = updatedAt ? new Date(updatedAt) : null
@@ -3595,6 +3688,7 @@ export function register(on) {
         ...prViews,
         ...scheduleView,
         ...sectionViews,
+        ...(syncLine ? [dim("refresh-line", syncLine)] : []),
         // 단축키는 맨 아래 한 줄이다. 버튼 폭의 합이 창보다 넓으면 다음 줄로 넘긴다. flexWrap 이 없으면 오른쪽 버튼이 잘린다(R4)
         Box({
           key: "shortcut-row",
@@ -3618,6 +3712,15 @@ export function register(on) {
               plain: true,
               onPress: () => {
                 fillPrompt($, DECIDE_PROMPT)
+              },
+            }),
+            Button({
+              key: "refresh-now",
+              label: refreshing ? "맞추는 중" : "끝난 업무 맞추기",
+              hotkey: "u",
+              plain: true,
+              onPress: () => {
+                void refreshNow($)
               },
             }),
             Button({
