@@ -20,24 +20,32 @@ test("전체 테스트는 결과 폴더를 runner 임시 폴더 아래 고정 �
   assert.match(step("Run repository test runner"), /run: node scripts\/run-tests\.ts .*--out "\$RUNNER_TEMP\/run-tests"/)
 })
 
-test("전체 테스트는 matrix 의 shard 마다 자기 몫을 돌고, 이름이 Tests 인 job 이 모든 shard 와 checks 의 통과를 확인한다", () => {
+test("전체 테스트는 matrix 의 shard 마다 자기 몫을 돌고, 갈래 하나가 실패해도 나머지는 끝까지 돈다", () => {
   // shard 인자는 matrix 길이에서 만든다. 목록만 늘리면 shard 수가 바뀐다
   assert.match(step("Run repository test runner"), /--shard "\$\(\(\$\{\{ strategy\.job-index \}\} \+ 1\)\)\/\$\{\{ strategy\.job-total \}\}"/)
   assert.match(workflow, /^ {6}fail-fast: false$/m)
-  // 머지 게이트의 필수 검사 이름(queue.required 의 Tests)은 모으는 job 이 갖는다
-  const summary = workflow.slice(workflow.indexOf("\n  tests:"))
-  assert.match(summary, /^ {4}name: Tests$/m)
-  assert.match(summary, /^ {4}needs: \[shard, checks\]$/m)
-  assert.match(summary, /^ {4}if: \$\{\{ !cancelled\(\) \}\}$/m)
-  assert.match(summary, /needs\.shard\.result \}\}" = success/)
-  assert.match(summary, /needs\.checks\.result \}\}" = success/)
 })
 
-// checks job 의 본문(다음 job 앞까지)
+test("job 은 서로 기다리지 않고, 머지 게이트의 필수 검사(queue.required)가 보는 이름을 그대로 낸다", () => {
+  // 앞 job 을 기다리는 job 은 runner 를 한 번 더 기다린다
+  assert.doesNotMatch(workflow, /^ {4}needs:/m)
+  // 이름이 바뀌거나 job 이 늘면 queue.required 도 함께 바꿔야 한다. 빠진 job 은 실패해도 머지를 막지 못한다
+  const jobs = workflow.slice(workflow.indexOf("\njobs:"))
+  assert.deepEqual(
+    [...jobs.matchAll(/^ {4}name: (.+)$/gm)].map(([, name]) => name),
+    ["Tests shard ${{ matrix.shard }}", "Checks"],
+  )
+  assert.deepEqual(
+    [...jobs.matchAll(/^ {2}([\w-]+):$/gm)].map(([, id]) => id),
+    ["shard", "checks"],
+  )
+})
+
+// checks job 의 본문. 마지막 job 이다
 function checksJob(): string {
   const start = workflow.indexOf("\n  checks:")
   assert.ok(start >= 0, "checks job 이 있다")
-  return workflow.slice(start, workflow.indexOf("\n  tests:"))
+  return workflow.slice(start)
 }
 
 test("플러그인 테스트와 tsc 와 lint 는 갈래가 아니라 checks job 이 돌고, 갈래는 tsc 도 플러그인 테스트도 돌지 않는다", () => {
