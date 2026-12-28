@@ -100,7 +100,10 @@ export const DONE: HelpDoc = {
     ["--reason", "결과 요약"],
     ...CLOSE,
     ["--scope-version", "확인한 범위 버전(get 의 scope_version)"],
-    ["--result-file", "결과 JSON {merged_prs, deployment, summary}. PR 이 없으면 summary 를 쓰고, 마무리를 거치지 않은 PR 의 배포는 직접 확인해 summary 에 근거를 적는다"],
+    [
+      "--result-file",
+      "결과 JSON {merged_prs, deployment, summary}. PR 이 없으면 summary 를 쓰고, 마무리를 거치지 않은 PR 의 배포는 직접 확인해 summary 에 근거를 적는다. 마무리가 배포 성공을 남기지 못한 PR 은 머지 커밋이 든 성공한 실행의 주소(.../actions/runs/<번호>)를 summary 에 적는다",
+    ],
     JSON_OUT,
     RUN,
     REPO,

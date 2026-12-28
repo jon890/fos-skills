@@ -10,6 +10,7 @@ import { parseLaunchHistory } from "../launch/launch-history.schema.ts"
 import { orchDir } from "../paths.ts"
 import { stateFile } from "../state-layout.ts"
 import { linkedDispatches } from "./dispatch-links.ts"
+import { folderDoubt } from "../folder-place.ts"
 
 function dispatchesAt(root: string): Set<string> {
   const history = savedText(stateFile({ root }, "launch-history.jsonl")) ?? ""
@@ -25,6 +26,7 @@ export function dispatchUnknown(repo: string): (dispatch: string) => boolean {
     const listed = registeredCheckouts()
     if (!listed.ok) return null
     const here = mainCheckout(repo)
+    if (listed.repos.some((one) => one !== here && folderDoubt(one) !== null)) return null
     const roots = new Set([orchDir(repo), ...listed.repos.filter((one) => one !== here).map((one) => orchDir(one, ""))])
     return [...roots].filter((root) => existsSync(root)).map((root) => ({ root, dispatches: dispatchesAt(root) }))
   }

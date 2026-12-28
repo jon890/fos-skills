@@ -11,10 +11,11 @@ import { bundleRoot } from "../bundle.ts"
 import { ConfigError, loadConfig } from "../config.ts"
 import type { Config } from "../config.ts"
 import { defaultBase, git, mainCheckout } from "../git.ts"
-import { expandUser, pathOf } from "../paths.ts"
+import { trackedFile, expandUser } from "../paths.ts"
 import { shQuote } from "../py.ts"
 import { CONDITIONAL_RULES, nameIssues, outsideFences, splitRuleLines, topItems } from "./common-rules.ts"
 import { readSpecFrontmatter } from "./spec-frontmatter.ts"
+import { livePath, livePathOr } from "../folder-paths.ts"
 
 export const COMMON_FILE = "spec-common.md"
 const OWN_MARK = /^\uFEFF?<!--\s*orch-common:\s*own\b/
@@ -25,7 +26,7 @@ const SLOT = /\{\{([A-Z_]+)\}\}/g
 // 저장소 파일의 자리. finish.specs_dir 가 있으면 그 폴더다(주 checkout 기준)
 export function commonFile(repo: string, config?: Config): string {
   const dir = (config ?? loadConfig(repo)).finish?.specs_dir
-  return join(typeof dir === "string" && dir ? resolve(mainCheckout(repo), dir) : pathOf("specs", repo), COMMON_FILE)
+  return typeof dir === "string" && dir ? livePath(join(resolve(mainCheckout(repo), dir), COMMON_FILE)) : trackedFile(repo, join("specs", COMMON_FILE))
 }
 
 // 지시서가 가리키는 공통 지시서. 옛 형식은 지시서와 같은 폴더의 파일이다. 상대 경로는 저장소 루트, 지시서 폴더 순으로 찾는다
@@ -34,8 +35,8 @@ export function commonRefOf(spec: string, repo: string): string {
   const document = readSpecFrontmatter(readFileSync(spec, "utf8"))
   if (document.format !== "frontmatter") return join(dir, COMMON_FILE)
   const ref = expandUser(document.meta.common)
-  if (isAbsolute(ref)) return ref
-  const candidates = [join(mainCheckout(repo), ref), join(dir, ref)]
+  if (isAbsolute(ref)) return livePath(ref)
+  const candidates = [livePath(join(mainCheckout(repo), ref)), livePath(join(dir, ref))]
   return candidates.find((file) => existsSync(file)) ?? candidates[0]
 }
 
@@ -49,7 +50,7 @@ export const isOwn = (text: string): boolean => OWN_MARK.test(text)
 
 // 정리 표시가 가리키는 보관한 원본
 export function keptOriginal(text: string): string | null {
-  return isOwn(text) ? (/보관한 원본 (.+?) 를 읽는다 -->/.exec(splitRuleLines(text)[0])?.[1] ?? null) : null
+  return isOwn(text) ? livePathOr(/보관한 원본 (.+?) 를 읽는다 -->/.exec(splitRuleLines(text)[0])?.[1] ?? null) : null
 }
 
 export type CommonState = "own" | "absent" | "copy"
@@ -112,6 +113,33 @@ export function slotValues(repo: string, config: Config, common: CommonValues = 
     BASE: typeof base === "string" && base ? base : null,
     ...Object.fromEntries((Object.keys(COMMON_VALUES) as CommonValueName[]).map((name) => [COMMON_VALUES[name], values[name] ?? null])),
   }
+}
+
+// 틀이 만든 「먼저 읽을 문서」 줄에서 저장소 설정(worker.common.read_first)이 넣은 홈 폴더의 `.md` 항목만 뺀다. 홈 폴더를 볼 수 없는 클라우드 세션에 보낼 때 쓴다(lib/cloud/outgoing.ts).
+// 지금의 틀과 설정으로 만든 줄과 글자 그대로 같은 줄만 바꾼다. 사람이 적은 규칙과, 쉼표로 나눈 항목이 아닌 꼴은 고치지 않는다
+export function withoutHomeReadFirst(text: string, repo: string): string {
+  const slot = COMMON_VALUES.read_first
+  let given: SlotValues
+  try {
+    given = slotValues(repo, loadConfig(repo))
+  } catch (error) {
+    if (error instanceof ConfigError) return text
+    throw error
+  }
+  const value = given[slot]
+  if (typeof value !== "string") return text
+  const kept = value.split(", ").filter((item) => !/^`~\/[^`\s]+\.md`$/.test(item))
+  if (kept.length === 0) kept.push(valueDefaults(trackedFiles(mainCheckout(repo))).read_first as string)
+  const shared = { ...given, [slot]: kept.join(", ") }
+  const usable = (line: string) => line.includes(`{{${slot}}}`) && [...line.matchAll(SLOT)].every(([, name]) => typeof given[name] === "string")
+  const swap = new Map(
+    splitRuleLines(commonTemplate())
+      .filter(usable)
+      .map((line) => [fillLine(line, given), fillLine(line, shared)]),
+  )
+  return splitRuleLines(text)
+    .map((line) => swap.get(line) ?? line)
+    .join("\n")
 }
 
 // ---- 합치기 -----------------------------------------------------------------------------------------------------

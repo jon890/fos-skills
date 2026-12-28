@@ -3,12 +3,12 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "no
 import { join } from "node:path"
 import { test, type TestContext } from "node:test"
 import { boardSnapshot, homeBoardNote, nodeTestEnv } from "../../../scripts/run-tests.ts"
-import { BOARD_FILE, defaultBoardPath, withGitTop } from "../../work-board/path.ts"
+import { defaultBoardPath, withGitTop } from "../../work-board/path.ts"
 import { tempDir } from "../temp.ts"
 
 function fixture(t: TestContext) {
   const home = tempDir("runner-home-", t)
-  const board = join(home, BOARD_FILE)
+  const board = join(home, ".orch/board.json")
   mkdirSync(join(home, ".orch"), { recursive: true })
   writeFileSync(board, "{}")
   return { home, board }
@@ -27,7 +27,7 @@ test("실행기가 넘기는 임시 홈에서 git 밖 폴더의 기본 보드는
     () => "",
     () => defaultBoardPath(tempDir("runner-cwd-", t), env.HOME),
   )
-  assert.equal(fallback, join(testHome, BOARD_FILE))
+  assert.equal(fallback, join(testHome, ".orch/board.json"))
   assert.equal(existsSync(fallback), false)
   assert.equal(readFileSync(board, "utf8"), "{}")
   assert.equal(statSync(board, { bigint: true }).mtimeNs, before)

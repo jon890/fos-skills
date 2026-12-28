@@ -72,10 +72,10 @@ import { followLinks, ignoredPrs } from "../board/board-unmatched.ts"
 import { boardRepo } from "../coordinator/main-guard.ts"
 import { readState } from "../state-layout.ts"
 import { worktreePaths } from "../worker/workers.ts"
-import { workFolderName } from "../work-folder.ts"
+import { WORK_FOLDER_NAMES } from "../work-folder.ts"
 import type { workerRows } from "../worker/workers.ts"
 
-export const SKIP_DIRS: ReadonlySet<string> = new Set([".git", "node_modules", "build", "dist", "out", ".gradle", ".omc", workFolderName(), ".venv", "__pycache__", "target"])
+export const SKIP_DIRS: ReadonlySet<string> = new Set([".git", "node_modules", "build", "dist", "out", ".gradle", ".omc", ...WORK_FOLDER_NAMES, ".venv", "__pycache__", "target"])
 // 큰 워크트리에서 틱이 길어지지 않게 보는 파일 수의 상한이다. 넘으면 그때까지 본 가장 늦은 시각을 쓴다
 export const MTIME_BUDGET = 4000
 

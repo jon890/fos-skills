@@ -34,7 +34,7 @@
 //   RELAY-CLOSED <번호> <설명>, RELAY-LATE <번호>, RELAY-RESENT <번호> <무엇>, RELAY-UNREACHABLE <번호> <항목>, RELAY-UNACKED <번호> <무엇>,
 //   HANDOFF-PULL <항목> <인계> <환경>, HANDOFF-PULL-RECEIVED <항목> <인계>, HANDOFF-PULL-RESENT <항목> <인계>, HANDOFF-PULL-UNANSWERED <항목> <인계>
 
-import { mkdirSync, writeFileSync } from "node:fs"
+import { writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { parseStepMark } from "../../../../../extensions/work-board/hooks/step-marks.js"
 import { applyAdd, applyCancel } from "../../core/approvals.ts"
@@ -81,6 +81,7 @@ import { locked } from "../flock.ts"
 import { dismissQuestion } from "../coordinator/questions.ts"
 import { readRelay, readRelays, writeRelay, type RelayRecord } from "./relay-records.ts"
 import { sendToWorker } from "../../worker/send-to-worker.ts"
+import { makeFolder } from "../folder-place.ts"
 
 export type Lines = string[]
 export type Result = { code: number; lines: Lines }
@@ -193,7 +194,7 @@ const cardId = (id: string) => `relay-${id}`
 
 function cardPreview(repo: string, rec: RelayRecord, environment: string): string {
   const file = join(pathOf("previews", repo), cardId(rec.id), `r${rec.rev}.md`)
-  mkdirSync(dirname(file), { recursive: true })
+  makeFolder(dirname(file))
   const how = rec.kind === "notice" ? "원격 인스턴스 세션에서 답한다. 맥에서 답을 보내지 않는다." : `답은 \`orch relay answer ${rec.id} --answer <답>\` 으로 보낸다.`
   writeFileSync(
     file,

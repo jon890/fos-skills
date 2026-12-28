@@ -143,3 +143,24 @@ test("볼 저장소가 하나도 없으면 통과로 보지 않고 이유와 함
   assert.deepEqual([plain.code, plain.rows], [2, []])
   assert.match(plain.err, /Orca 에 등록된 저장소 1개 가운데 orch 설정이나 공통 지시서가 있는 곳이 없다/)
 })
+
+test("등록된 저장소 하나의 작업 폴더를 정하지 못하면 그 저장소만 이유와 함께 알리고 나머지를 본다", async () => {
+  const w = world()
+  const good = w.add("a-good", GOOD, `${ownMark()}\n`)
+  const blocked = w.add("b-blocked", GOOD, `${ownMark()}\n`)
+  const moving = w.add("c-moving", GOOD, `${ownMark()}\n`)
+  for (const name of [".orch", ".foreman"]) {
+    mkdirSync(join(blocked, name), { recursive: true })
+    writeFileSync(join(blocked, name, "board.json"), "{}")
+  }
+  mkdirSync(join(moving, ".orch/store-gate"))
+  writeFileSync(join(moving, ".orch/store-gate/folder-move.json"), "{}")
+  const started = Date.now()
+  const got = await w.run()
+  assert.equal(got.code, 1, got.err)
+  assert.equal(got.rows.length, 3, got.rows.join("\n"))
+  assert.equal(got.rows[0], `COMMON-OK ${good}`)
+  assert.ok(got.rows[1].startsWith(`COMMON-FAIL ${blocked} `) && got.rows[1].includes("정할 수 없다"), got.rows[1])
+  assert.ok(got.rows[2].startsWith(`COMMON-FAIL ${moving} `) && got.rows[2].includes("바꾸는 중"), got.rows[2])
+  assert.ok(Date.now() - started < 10_000, "멈춘 이동을 30초 기다리지 않는다")
+})

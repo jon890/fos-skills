@@ -12,6 +12,7 @@ import { isFile } from "../fs.ts"
 import { runInherit, scriptCommand } from "../proc.ts"
 import { stateFile } from "../state-layout.ts"
 import { askRerun, finishRunning, takeRerun } from "./finish-claim.ts"
+import { liveArgs } from "../folder-paths.ts"
 
 // 머지 큐 실행과 마무리 띄우기를 바꿔 넣는 자리다. 운영 경로는 아래 기본 함수를 쓰고, 테스트가 withLaunch 로 바꾼다
 export type Launcher = { runInherit: typeof runInherit; launch: typeof launch; pause: (ms: number) => Promise<void> }
@@ -71,7 +72,9 @@ export function extendFinish(repo: string, pr: string): void {
 }
 
 // 앞서 띄운 마무리가 머지를 이어 기다리게 한다. 돌고 있으면 기한을 늘리고, 머지를 보지 못한 채 끝났으면 같은 인자로 다시 띄운다. 다시 띄우지 못하면 이유다
-export async function keepFinish(repo: string, pr: string, args: string[]): Promise<string | null> {
+// 묶음 기록의 인자는 폴더를 옮기기 전에 적은 것일 수 있다. pid 파일과 --config, --finish-arg 로 받은 경로가 든다
+export async function keepFinish(repo: string, pr: string, recorded: string[]): Promise<string | null> {
+  const args = liveArgs(recorded, repo)
   if (finishRunning(repo, pr)) {
     extendFinish(repo, pr)
     // 표시를 보기 전에 끝난 마무리면 아래에서 새로 띄운다. 새 마무리는 시작하면서 표시를 지운다

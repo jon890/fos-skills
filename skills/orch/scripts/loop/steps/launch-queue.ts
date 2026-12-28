@@ -49,6 +49,7 @@ import { needsRecovery, recoverClouds, replayLock, startCloudWaits, type CloudDe
 import type { OpenPrs } from "../../core/open-pr-limit.ts"
 import { cloudEnabled, cloudKeeper, prBaseOf } from "../../lib/cloud/gate.ts"
 import { unfinishedClouds } from "../../lib/cloud/records.ts"
+import { syncWorkPlaces } from "../../lib/cloud/work-place.ts"
 import { specMeta } from "../../lib/spec/spec-frontmatter.ts"
 import { launchSkipsPr } from "../../lib/spec/completion.ts"
 import { defaultBase, git } from "../../lib/git.ts"
@@ -65,6 +66,7 @@ import {
   nextLaunchWait,
   openPrGate,
   publishLaunchTurn,
+  turnRepo,
   releaseCloudFirst,
   REPLAY_FROM,
   REPLAY_ID,
@@ -86,6 +88,7 @@ import { launchesAt, readLaunch, recordLaunch } from "../../lib/launch/launched.
 import { TURN_BUSY_MS } from "../../lib/machine/launch-turn.ts"
 import { launchBlock, observe, reserveWorker } from "../../lib/machine/machine-capacity.ts"
 import { growIntervalSec } from "../../lib/machine/machine-config.ts"
+import { workSplit } from "../../lib/machine/work-mode.ts"
 import { runAsync, scriptCommand, type RunResult } from "../../lib/proc.ts"
 import { acquireQueueLock, releaseQueueLock } from "../../lib/queue/queue-lock.ts"
 import { LIVE_WORKER } from "../../lib/worker/worker-state.ts"
@@ -100,6 +103,7 @@ import { stateFile } from "../../lib/state-layout.ts"
 import { replacementHandle, senderRejectedText } from "../../lib/terminal-rebind.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import { log, oneLine } from "./shared.ts"
+import { folderDoubt } from "../../lib/folder-place.ts"
 
 const workerScripts = {
   launch: fileURLToPath(new URL("../../worker/launch-worker.ts", import.meta.url)),
@@ -733,7 +737,8 @@ export async function retryLaunchWaits(
             observe: async () => observed,
             reuseTerminal: next.reuseTerminal,
             replaceTerminal: next.replaceTerminal,
-            turn: { repo, registeredAt: next.registeredAt },
+            takesOver: next.takesOver,
+            turn: { repo: turnRepo(repo, next, clock()), registeredAt: next.registeredAt },
           })
           if ("reason" in capacity) {
             await update(next.id, (entry) => {
@@ -789,9 +794,12 @@ export async function retryLaunchWaits(
         })
       }
     }
-    if (deps.cloud === false) await releaseCloudFirst(repo, "이 저장소에 자기 상주 루프가 없어 클라우드에서 시작하지 못한다. 이 저장소를 맡은 메인의 루프도 찾지 못했다")
-    else if (deps.cloud !== "leave") {
+    if (deps.cloud === false) {
+      await syncWorkPlaces(repo, log, { now: clock(), mark: false })
+      await releaseCloudFirst(repo, "이 저장소에 자기 상주 루프가 없어 클라우드에서 시작하지 못한다. 이 저장소를 맡은 메인의 루프도 찾지 못했다")
+    } else if (deps.cloud !== "leave") {
       try {
+        await syncWorkPlaces(repo, log, { now: clock() })
         await settlePending()
         await startCloudWaits(repo, held, { now: clock, log, gate: readGate, ...deps.cloud })
       } catch (error) {
@@ -858,10 +866,15 @@ export const withRepoName = (text: string, repo: string): string => text.replace
 const cloudWait = (row: LaunchWait) => Boolean(row.cloud || row.cloudPending || row.cloudFirst || row.cloudOnly)
 
 async function retryCoveredLaunchWaits(repo: string, run: string, ctx: StepContext, cloud: CloudDeps, lookups: LookupRound): Promise<void> {
+  // 기다리지 않는다. 담당 저장소 하나가 멈춰 있으면 루프 전체가 늦어진다
+  const doubt = folderDoubt(repo)
+  if (doubt !== null) throw new Error(`${repoName(repo)}: ${doubt}`)
   await inCoveredRepo(async (home) => {
     if (findMain(repo).kind !== "none") return
-    // 클라우드 표시한 항목이 없으면 맡은 메인을 찾느라 Orca 를 부르지 않는다. 그 뒤에 들어온 항목은 다음 틱이 본다
-    const by = launchWaits(repo).some(cloudWait) ? coveredBy(ctx.repo, repo) : "other"
+    // 클라우드 표시한 항목이 없으면 맡은 메인을 찾느라 Orca 를 부르지 않는다. 그 뒤에 들어온 항목은 다음 틱이 본다.
+    // 출근한 동안에는 표시가 없던 항목도 클라우드로 옮길 수 있어 함께 본다
+    const waits = launchWaits(repo)
+    const by = waits.some(cloudWait) || (workSplit() !== null && waits.some((row) => row.command === "launch" && !row.outcome)) ? coveredBy(ctx.repo, repo) : "other"
     if (by === "own") return
     const retry = () =>
       retryLaunchWaits(repo, run, {

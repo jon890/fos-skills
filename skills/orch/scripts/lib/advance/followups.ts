@@ -50,6 +50,7 @@ import { stateFile, type StateFile } from "../state-layout.ts"
 import { launchDetached, scriptCommand } from "../proc.ts"
 import { scriptPath } from "../commands.ts"
 import { askRerun, finishRunning } from "../queue/finish-claim.ts"
+import { liveArgs, livePathOr } from "../folder-paths.ts"
 
 export type { Followup } from "../../core/followups.schema.ts"
 
@@ -302,7 +303,7 @@ function withoutRun(args: string[]): string[] {
 
 async function restartFinish(repo: string, pr: number, runId: string | undefined, notMain: string | undefined, item: Followup | null): Promise<{ ok: boolean; line: string }> {
   // 처음 마무리가 --finish-log-dir 로 다른 pid 파일을 썼으면 같은 자리를 이어 쓴다. 도는지는 pid 파일이 아니라 실행권으로 본다
-  const pidFile = item?.pid_file ?? join(pathOf("queue", repo), `finish-${pr}.pid`)
+  const pidFile = livePathOr(item?.pid_file) ?? join(pathOf("queue", repo), `finish-${pr}.pid`)
   const dir = dirname(pidFile)
   makeParent(join(dir, "x"), repo)
   // 도는 마무리가 이미 대기 경로를 지났을 수 있어, 끝날 때 한 번 더 돌게 표시를 남긴다(규칙은 lib/queue/finish-claim.ts 머리 주석).
@@ -311,7 +312,7 @@ async function restartFinish(repo: string, pr: number, runId: string | undefined
   askRerun(repo, pr)
   if (finishRunning(repo, pr)) return { ok: true, line: `FINISH-RUNNING ${pr} ${pidFile}` }
   const outFile = join(dir, `finish-${pr}.out`)
-  const finishArgs = item?.finish_args ?? []
+  const finishArgs = liveArgs(item?.finish_args ?? [], repo)
   const replay = runId ? withoutRun(finishArgs) : finishArgs
   const args = [String(pr), "--repo", repo, "--pid-file", pidFile, ...replay, ...(runId ? ["--run", runId] : []), ...(notMain !== undefined ? ["--not-main", notMain] : [])]
   const cmd = scriptCommand(process.env.FINISH_PR || scriptPath("finish-pr"), args)

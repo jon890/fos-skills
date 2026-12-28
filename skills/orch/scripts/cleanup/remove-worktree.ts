@@ -84,7 +84,7 @@ import { loadConfig } from "../lib/config.ts"
 import type { Reclaim } from "../lib/cleanup/docker.ts"
 import { realPath } from "../lib/fs.ts"
 import { orchDir } from "../lib/paths.ts"
-import { workFolderRel } from "../lib/work-folder.ts"
+import { WORK_FOLDER_NAMES } from "../lib/work-folder.ts"
 import { defaultBase, git as gitIn } from "../lib/git.ts"
 import { github } from "../lib/github/port.ts"
 import { closeTerminal, holderRows, idleShellVerdict, orcaTerminals } from "../lib/cleanup/idle-shells.ts"
@@ -102,6 +102,7 @@ import { CLEANUP_NEXT, WORKTREE } from "../lib/help/cleanup.ts"
 import { renderHelp, usageError } from "../lib/help/format.ts"
 import { nextAction, splitNext, withNext } from "../lib/help/next.ts"
 import type { Rule } from "../lib/output.ts"
+import { folderDoubt } from "../lib/folder-place.ts"
 
 // 할 일을 붙일 줄. 지운 줄과 진행 줄에는 붙이지 않는다
 const NEEDS_NEXT = /^(?:거부:|남김:|브랜치 남김|없음:|git worktree 가 아니다|유휴 셸 터미널 닫기 실패)/
@@ -117,7 +118,7 @@ const GENERATED = new Set(
   ),
 )
 // orch 가 워크트리에 두는 것. 설정은 worker/make-worktree.ts 가 복사하고 deny 규칙을 더한다. 지시서 사본은 lib/launch/worker-spec-copy.ts 가 둔다
-const OWN_FILES = new Set([".claude/settings.local.json", workFolderRel("worker-specs")])
+const OWN_FILES = new Set([".claude/settings.local.json", ...WORK_FOLDER_NAMES.map((name) => `${name}/worker-specs`)])
 // 거부 줄에 이름을 낼 설정 파일과 숨긴 파일 수
 const CONFIGS_SHOWN = 10
 // 유휴 셸 터미널을 닫은 뒤 그 셸이 끝나기를 기다리는 시간(초)
@@ -746,6 +747,12 @@ async function executeMain(argv: string[]): Promise<number> {
     return 1
   }
   const repo = dirname(common.stdout.trim())
+  // 폴더 이름을 바꾸는 중이거나 어느 폴더인지 모르면 띄운 기록을 믿을 수 없다. 살아 있는 worker 의 워크트리일 수 있어 남긴다
+  const unsure = folderDoubt(repo)
+  if (unsure) {
+    out(`남김: ${unsure} (${target})`)
+    return 1
+  }
   // 메인만 살아 있고 루프가 꺼진 저장소에도 써야 해서 메인인지 대신 다른 저장소를 맡은 루프가 불렀는지 본다
   const problem = values["other-repo"] ? otherRepoProblem(repo) : null
   if (problem) {
@@ -776,7 +783,7 @@ async function executeMain(argv: string[]): Promise<number> {
   // 뒤의 확인은 그 뒤의 대기(최대 ORCH_HOOK_WAIT 초)와 git 확인 사이에 사용자가 터미널을 넘겨받은 경우를 잡는다.
   // 앞의 확인만 있으면 그사이 넘겨받은 터미널의 워크트리를 지운다.
   const owned = async (): Promise<boolean> => {
-    const reason = await blocker(target)
+    const reason = (await blocker(target)) || folderDoubt(repo)
     if (reason) out(`남김: ${reason} (${target})`)
     return !reason
   }

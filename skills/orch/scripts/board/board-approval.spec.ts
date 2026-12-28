@@ -67,6 +67,7 @@ function fixture() {
     },
   }
   const runner = (argv: string[], opts: RunOptions, refuse: Runner): RunResult => {
+    if (argv.includes("ls-files")) return answer({ stdout: "" })
     if (argv[0] !== ORCA) return repoGit(refuse)(argv, opts)
     const args = argv.slice(1)
     calls.push(args)
@@ -129,6 +130,33 @@ test("spec.md 를 --then 없이 spec 카드로 올리면 승인 뒤 할 일을 �
   assert.ok(then.filled?.startsWith(`${spec} 제목 아래에 \`확인: YYYY-MM-DD\``), then.filled ?? "")
   assert.equal(then.given, "직접 적은 일")
   assert.equal(then.html, null)
+})
+test("함께 쓰는 보드의 저장소가 어느 폴더를 쓸지 정하지 못하면 카드가 없다고 하지 않고, 자기 저장소에 새 승인 파일을 만들지 않는다", async () => {
+  const f = fixture()
+  const board = realpathSync(mkdtempSync(join(tmpdir(), "approval-blocked-")))
+  try {
+    mkdirSync(join(board, ".git"))
+    writeFileSync(join(f.root, ".orch/config.json"), JSON.stringify({ finish: { board: join(board, ".orch/board.json") } }))
+    const here = { ORCH_DIR: undefined }
+    const add = (id: string) => f.run(["add", id, "--title", "제목", "--kind", "post", "--preview", f.preview, "--run", "R"], here)
+    assert.equal((await add("one")).code, 0)
+    const boardFile = join(board, ".orch/state/approvals.json")
+    const before = readFileSync(boardFile, "utf8")
+    mkdirSync(join(board, ".foreman"))
+    writeFileSync(join(board, ".foreman/board.json"), "{}")
+    for (const call of [() => f.run(["list"], here), () => f.run(["check", "one"], here), () => add("two"), () => f.run(["cancel", "one"], here)]) {
+      const done = await call().catch((error: Error) => ({ code: 1, out: "", err: error.message }))
+      assert.equal(done.code, 1)
+      assert.match(done.out + done.err, /STATE-FOLDER .*정할 수 없다/)
+    }
+    assert.equal(readFileSync(boardFile, "utf8"), before)
+    assert.equal(existsSync(f.file), false, "자기 저장소에 승인 파일이 생기지 않는다")
+    rmSync(join(board, ".foreman"), { recursive: true })
+    assert.match((await f.run(["list"], here)).out, /APPROVAL one post/)
+  } finally {
+    f.clean()
+    rmSync(board, { recursive: true, force: true })
+  }
 })
 test("finish.board 가 다른 루트의 보드를 가리키면 승인 카드를 그 루트의 승인 파일에 올리고 거두고 조회한다", async () => {
   const f = fixture()

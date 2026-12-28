@@ -6,7 +6,7 @@ import { test } from "node:test"
 import { withLocker } from "../flock.ts"
 import { withGhCaller } from "./gh-caller.ts"
 import { recordResponse } from "./gh-counters.ts"
-import { machineAccountKey } from "./gh-rate-limit.ts"
+import { HEADER_SHARE, machineAccountKey, recordBudget } from "./gh-rate-limit.ts"
 import { withOutside } from "./outside.ts"
 import { canReserve, refreshBudget, type RefreshBudget, HOUR } from "./refresh-budget.ts"
 
@@ -306,3 +306,69 @@ test("REST 응답 본문의 글이나 권한 거절로는 멈추지 않고 한�
     await assert.rejects(round("b").query("q", "batch", 1), /중단 표시/)
   })
 })
+
+// 호출 한도를 끈 서버는 rate_limit 이 404 이고 본문의 rateLimit 이 null 이다. 헤더에는 한도 값이 남아 다른 조회가 공유한다
+for (const header of [true, false]) {
+  for (const host of ["ghe.example.com", "github.com"]) {
+    const failed = host === "github.com"
+    test(`rateLimit 이 null 인 ${host} 응답은 ${failed ? "실패다" : "받는다"}: 공유 한도 값이 ${header ? "있다" : "없다"}`, async (t) => {
+      const root = mkdtempSync(join(tmpdir(), "refresh-"))
+      t.after(() => rmSync(root, { recursive: true, force: true }))
+      let now = 10000
+      if (header) recordBudget(root, machineAccountKey(process.env), host, { graphql: { limit: 5000, remaining: 5000, reset: 1000 } }, now, HEADER_SHARE)
+      const asked = { limit: 0, query: 0 }
+      const ok = (data: unknown) => ({ code: 0, stdout: JSON.stringify(data), stderr: "", timedOut: false })
+      const off = {
+        code: 1,
+        stdout: "HTTP/2.0 404 Not Found\n\n" + JSON.stringify({ message: "Rate limiting is not enabled." }),
+        stderr: "gh: Rate limiting is not enabled. (HTTP 404)",
+        timedOut: false,
+      }
+      const round = (id: string) =>
+        refreshBudget(
+          ".",
+          id,
+          50000,
+          () => {},
+          root,
+          () => now,
+          undefined,
+          undefined,
+          host,
+        )
+      await withLocker(
+        async (_, fn) => fn(),
+        () =>
+          withOutside(
+            {
+              refreshPage(q) {
+                if (!q) {
+                  asked.limit++
+                  // github.com 은 rate_limit 이 값을 주는데 본문만 null 인 경우를 본다
+                  return failed ? ok({ resources: { graphql: { limit: 5000, remaining: 5000, reset: 1000 } } }) : off
+                }
+                asked.query++
+                return ok({ data: { rateLimit: null } })
+              },
+            },
+            async () => {
+              const first = round("a")
+              if (failed) {
+                await assert.rejects(first.query("query", "batch", 1), /조회 비용 미확인/)
+                return
+              }
+              // 한 회차에서 두 번, 다음 회차에서 한 번 더 읽는다
+              await first.query("query", "batch", 1)
+              await first.query("query", "batch", 1)
+              now += 1500
+              const second = round("b")
+              await second.query("query", "batch", 1)
+              assert.deepEqual([first.stats.graphql, first.stats.points, second.stats.graphql], [2, 4, 1])
+              assert.equal(asked.query, 3)
+              assert.equal(asked.limit, header ? 0 : 2)
+            },
+          ),
+      )
+    })
+  }
+}

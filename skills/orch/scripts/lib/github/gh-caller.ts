@@ -67,6 +67,7 @@ export const GH_CALLERS: Readonly<Record<string, "automatic" | "direct">> = {
   "loop notifyFollowups": "automatic",
   "loop notifyNightLog": "automatic",
   "loop checkLaunchQueue": "automatic",
+  "loop endWorkMode": "automatic",
   "loop distributeStep": "automatic",
   "loop recordTestTimes": "automatic",
   "loop recordCycles": "automatic",

@@ -34,6 +34,7 @@ import { coveredBy, inCoveredRepo, withRepoGithub, withRepoName } from "./launch
 import { LATE_MS } from "./merged.ts"
 import { openPrs } from "./prs.ts"
 import { log, oneLine, type OwnPr, type Prs } from "./shared.ts"
+import { folderDoubt } from "../../lib/folder-place.ts"
 
 // 열린 PR 목록이 있어야 볼 수 있는 작업
 const watching = (row: CloudRecord) => row.state === "running" || row.state === "overdue" || row.state === "pr-open"
@@ -174,6 +175,11 @@ export async function trackCoveredClouds(ctx: StepContext, _state: StepState): P
       if (failures.length || keys.some((key) => ctx.previous[key])) reportReasons(report, source, failures, startedAt)
     }
     const failed = (error: unknown) => [oneLine(error)]
+    const doubt = folderDoubt(repo)
+    if (doubt !== null) {
+      settle([doubt])
+      continue
+    }
     await inCoveredRepo(async (home) => {
       const deliver: SendCloud = (kind, _pr, row, text, run, immediate) => {
         const body = row.codex

@@ -26,6 +26,7 @@ import { withRun, withRunAsync, type RunOptions, type RunResult } from "../lib/p
 import { MemoryGitHub, portCallLine } from "../../tests/fixtures/github-memory-model.ts"
 import { callMain } from "../../tests/fixtures/in-process.ts"
 import * as sweep from "../../tests/fixtures/cleanup-sweep.ts"
+import { moveFolder } from "../../tests/helpers/moved-folder.ts"
 import { orphanGit } from "../../tests/fixtures/orphan-git.ts"
 import { plantRepo } from "../../tests/fixtures/temp-worktrees.ts"
 import { unsaved } from "./remove-worktree.ts"
@@ -292,6 +293,56 @@ describe("이 세션의 기준 폴더", () => {
   test("상주 루프가 물려받은 기준 폴더 값은 지금 세션의 값이 아닐 수 있어 보지 않는다", async () => {
     const r = await removeWorktree({}, [], { env: { ORCH_SESSION_CWD: wt, ORCH_FROM_LOOP: "1" } })
     assert.equal(r.code, 0, r.out)
+    assert.equal(existsSync(wt), false)
+  })
+})
+
+describe("작업 폴더의 이름을 바꾸는 저장소", () => {
+  const put = (path: string, text = "{}") => {
+    mkdirSync(dirname(join(repo, path)), { recursive: true })
+    writeFileSync(join(repo, path), text)
+  }
+
+  test("이름을 바꾸는 중이거나 어느 폴더인지 정할 수 없으면 워크트리를 지우지 않고 이유를 알린다", async () => {
+    put(".orch/store-gate/folder-move.json")
+    const moving = await removeWorktree({})
+    assert.equal(moving.code, 1, moving.out)
+    has(moving.out, "남김: 작업 폴더의 이름을 바꾸는 중이다")
+    rmSync(join(repo, ".orch/store-gate"), { recursive: true })
+    put(".orch/board.json")
+    put(".foreman/state/loop.json")
+    const unsure = await removeWorktree({})
+    assert.equal(unsure.code, 1, unsure.out)
+    has(unsure.out, "어느 폴더를 쓸지 정할 수 없다")
+    assert.equal(existsSync(wt), true)
+  })
+
+  test("확인하는 사이 이름을 바꾸기 시작하면 삭제 직전의 확인이 워크트리를 남긴다", async (t) => {
+    const real = memoryGit.run.bind(memoryGit)
+    let started = false
+    t.mock.method(memoryGit, "run", (args: string[], call?: { cwd?: string }) => {
+      if (!started && args.includes("status")) {
+        started = true
+        put(".orch/store-gate/folder-move.json")
+      }
+      return real(args, call)
+    })
+    const kept = await removeWorktree({})
+    assert.equal(started, true)
+    assert.equal(kept.code, 1, kept.out)
+    has(kept.out, "남김: 작업 폴더의 이름을 바꾸는 중이다")
+    assert.equal(existsSync(wt), true)
+  })
+
+  test("폴더를 옮긴 저장소의 워크트리는 어느 이름으로 남은 지시서 사본이든 설정 파일로 보지 않고 지운다", async () => {
+    moveFolder(repo)
+    writeFileSync(join(repo, ".git/info/exclude"), "/.orch\n/.foreman/\n", { flag: "a" })
+    for (const name of [".orch", ".foreman"]) {
+      mkdirSync(join(wt, name, "worker-specs/0123456789ab"), { recursive: true })
+      writeFileSync(join(wt, name, "worker-specs/0123456789ab/config.json"), "{}")
+    }
+    const gone = await removeWorktree({})
+    assert.equal(gone.code, 0, gone.out)
     assert.equal(existsSync(wt), false)
   })
 })

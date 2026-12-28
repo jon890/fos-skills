@@ -368,7 +368,14 @@ test("decide 항목은 끝나지 않은 줄을 세고 줄이 없는 항목은 1 
 })
 
 test("상태 줄은 질문과 수동 decide 를 합쳐 결정 필요로 센다", () => {
-  const line = statusLine([{ status: "decide" }, { status: "doing" }], { questions: 2, workers: [{}, {}], prs: [{ fail: 1 }, { fail: 0 }] })
+  const line = statusLine([{ status: "decide" }, { status: "doing" }], {
+    questions: 2,
+    workers: [{}, {}],
+    prs: [
+      { fail: 1, failed: ["backend"] },
+      { fail: 0, failed: [] },
+    ],
+  })
   expect(line).toBe("결정 필요 3 · worker 2 · PR 2(CI 실패 1) · 진행 1   /board")
   expect(statusLine([], { questions: null, workers: null, prs: null })).toBe("")
   expect(statusLine([], { questions: null, errors: { questions: "offline" } })).toContain("결정 필요 확인 불가")
@@ -491,7 +498,7 @@ test("Ready 이고 필수 검사가 통과한 PR 을 머지 가능으로 보고 
     pr(5, false, "DIRTY"),
   ]
   expect(mergeVerdict(prs[2]).label).toBe("머지 가능")
-  expect(mergeVerdict(prs[3]).label).toBe("CI 실패")
+  expect(mergeVerdict(prs[3]).label).toBe("✗ 실패 backend")
   expect(mergeVerdict(prs[0]).label).toBe("CI 통과, Ready 전")
   expect(sortPullRequests(prs).map((p) => p.number)).toEqual([3, 2, 4, 5, 1])
 })
@@ -616,7 +623,7 @@ test("workers 칸이 없는 옛 항목은 worktree 칸의 살아 있는 worker �
 test("workerRowLine 은 리뷰 줄에 대상 PR 번호와 CI 요약을, 구현 줄에 워크트리 이름의 PR 을 붙인다", () => {
   const prs = [
     { number: 7, branch: "feat/a", pass: 3, fail: 0, pending: 1 },
-    { number: 9, branch: "owner/wb", pass: 2, fail: 1, pending: 0 },
+    { number: 9, branch: "owner/wb", pass: 2, fail: 1, pending: 0, failed: ["test"] },
   ]
   expect(workerRowLine({ ...rowOf({ role: "review", worktree: "wr", pr: 7 }), live: { id: "d", state: "ready" } }, prs)).toBe("리뷰 wr  PR #7 CI 3/4 · 진행 1")
   expect(workerRowLine({ ...rowOf({ role: "verify", worktree: "wr", pr: 99 }), live: null }, prs)).toBe("검증 wr  PR #99")
@@ -641,4 +648,25 @@ test("unmappedWorkers 는 done 항목의 작업 중 줄 worker 도 붙은 것으
     { id: "open", status: "doing", worktree: "wa", workers: [rowOf()] },
   ]
   expect(unmappedWorkers(items, workers).map((worker) => worker.id)).toEqual(["d3", "d4"])
+})
+
+const checked = (...checks: [string, string][]) =>
+  parsePullRequests(JSON.stringify([{ number: 1, title: "t", headRefName: "b", mergeStateStatus: "CLEAN", statusCheckRollup: checks.map(([name, conclusion]) => ({ name, conclusion })) }]))[0]
+
+test("취소만 있으면 검사 멈춤이고 머지 가능이 아니다", () => {
+  for (const pr of [checked(["build", "CANCELLED"], ["lint", "SUCCESS"]), checked(["build", "CANCELLED"], ["test", "CANCELLED"], ["required", "FAILURE"]), checked(["required", "CANCELLED"])]) {
+    expect(mergeVerdict(pr)).toMatchObject({ label: "검사 멈춤", color: undefined, dim: true, stopped: true, failed: [] })
+  }
+})
+
+test("실패한 검사 이름은 둘까지 적고 모으는 검사는 다른 실패가 있으면 빼고 센다", () => {
+  const pr = checked(["a", "FAILURE"], ["b", "TIMED_OUT"], ["c", "FAILURE"], ["d", "FAILURE"], ["e", "FAILURE"], ["shard", "CANCELLED"], ["required", "FAILURE"])
+  expect(mergeVerdict(pr).label).toBe("✗ 실패 a, b 외 3")
+  expect(checkSummary(pr)).toBe("CI 0/7 · 실패 5 · 취소 1")
+})
+
+test("선택 검사의 실패와 취소는 실패나 멈춤으로 세지 않는다", () => {
+  expect(mergeVerdict(checked(["claude-review", "CANCELLED"], ["build", "SUCCESS"])).label).toBe("머지 가능")
+  expect(checkSummary(checked(["claude-review", "CANCELLED"], ["build", "SUCCESS"]))).toBe("CI 1/2")
+  expect(mergeVerdict(checked(["claude-review", "CANCELLED"], ["required", "FAILURE"])).label).toBe("✗ 실패 required")
 })

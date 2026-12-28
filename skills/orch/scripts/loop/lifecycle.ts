@@ -90,6 +90,7 @@
 // 스스로 다시 뜨기: 틱 출력 전에 설치본을 보고 처음 바뀌었을 때 LOOP-STALE 을 쓴다.
 //     그 뒤 빠른 틱과 느린 틱의 STALE-BUNDLE 줄은 옮기지 않고, 이 저장소의 마무리·머지 큐를 최대 60분 기다린다. 설정 오류는 기다리지 않는다.
 //     생존 타이머를 멈추고 새 루프를 넘겨받기 모드로 띄운 뒤 잠금을 넘긴다. 새 loop.json 확인 뒤 옛 루프가 끝난다.
+//     기다리는 사이 신호를 받았으면 띄우지 않고 그 신호의 종료 코드로 끝난다. 마지막 Run 이 빠졌으면 띄우지 않고 다음 틱 전에 LOOP-EMPTY 로 끝난다.
 //     넘겨받는 루프는 Run 등록을 지우거나 다시 만들지 않는다. 실패하면 잠금을 되찾고 옛 루프가 계속 돈다.
 //     등록된 Run 마다 LOOP-UPDATED 는 DIGEST 로 모으고 LOOP-UPDATE-FAIL 은 바로 한 번 보낸다. 전송 실패는 로그에만 남긴다.
 //
@@ -1312,9 +1313,14 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
   const settle = async (lastCode: number): Promise<number | null> => {
     let answer: UpdateAnswer | null = null
     for (;;) {
-      switch (afterTickStep({ once, unsaved, slowRunning: slow !== null, update: answer })) {
+      const halted = missingRepo(ctx.repo)
+      // 등록은 넘기기 직전에만 새로 읽는다. 끝내는 중이면 폴더가 없을 수 있어 읽지 않는다
+      const left = !halted && answer === "go" ? registeredRuns(ctx.repo).length : runs.length
+      switch (afterTickStep({ once, stopping: halted, unsaved, slowRunning: slow !== null, update: answer, hadRuns, runs: left })) {
         case "end":
           return 0
+        case "stop":
+          return signalCode(stopping() ?? "SIGTERM")
         case "wait-save":
           if (!(await saved())) return signalCode(stopping() ?? "SIGTERM")
           break

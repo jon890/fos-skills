@@ -8,7 +8,7 @@ import type { RunResult } from "../proc.ts"
 import type { CiCheck } from "../../core/checks.ts"
 
 export type Outside = {
-  refreshPage(query: string | null, cwd: string, timeoutMs: number): RunResult
+  refreshPage(query: string | null, cwd: string, timeoutMs: number, host: string): RunResult
   // 한도 카운터의 지금 헤더를 읽는 실제 조회 하나(doctor/gh-usage-report.ts). 한도를 1 쓴다. 막힌 때에도 헤더를 보려고 한도 초과 표시, 남길 몫, 캐시를 거치지 않는다
   counterHead(query: string[], cwd: string): RunResult
   // 보드 새로 고침이 이슈를 닫을 때 쓰는 REST 호출 하나. args 는 `gh api` 뒤의 인자이고 출력은 응답 머리말과 본문이다
@@ -23,9 +23,10 @@ export type Outside = {
 
 const real: Outside = {
   // 예약 하나가 실제 요청 하나와 맞도록 자동 페이지 순회와 거절 뒤 확인 호출을 하지 않는다.
-  refreshPage: (query, cwd, timeoutMs) =>
-    run([ghBin(), "api", "--hostname", "github.com", "-i", ...(query === null ? ["rate_limit"] : ["graphql", "-f", "query=" + query])], { cwd, timeoutMs, killSignal: "SIGKILL" }),
+  refreshPage: (query, cwd, timeoutMs, host) =>
+    run([ghBin(), "api", "--hostname", host, "-i", ...(query === null ? ["rate_limit"] : ["graphql", "-f", "query=" + query])], { cwd, timeoutMs, killSignal: "SIGKILL" }),
   counterHead: (query, cwd) => run([ghBin(), "api", "--hostname", "github.com", "-i", ...query], { cwd, timeoutMs: 15_000 }),
+  // 이슈 닫기는 github.com 이슈만 다룬다. 다른 호스트의 저장소는 이슈를 조회하지 않아 부를 일이 없다
   refreshRest: (args, cwd, timeoutMs) => run([ghBin(), "api", "--hostname", "github.com", "-i", ...args], { cwd, timeoutMs, killSignal: "SIGKILL" }),
   deployRuns: (q, read) =>
     gh(["run", "list", "--branch", q.branch, "--workflow", q.workflow, "--limit", "15", "--json", "headSha,status,conclusion"], {

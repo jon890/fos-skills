@@ -3,7 +3,6 @@
 // 등록 실패를 알리고 멈출지, 경고만 낼지는 부르는 쪽이 정한다.
 
 import { randomUUID } from "node:crypto"
-import { readFileSync } from "node:fs"
 import { basename } from "node:path"
 import {
   assignEvents,
@@ -20,7 +19,6 @@ import {
 } from "../../core/verification.ts"
 import type { RegisterSource } from "../../core/verification.ts"
 import type { Assignee, VerificationActor, VerificationEvent } from "../../core/verifications.schema.ts"
-import { realPath } from "../fs.ts"
 import { github } from "../github/port.ts"
 import type { Launch } from "../launch/launched-workers.schema.ts"
 import { reviewPrOfSpec, verifyTargetOfSpec } from "../review/review.ts"
@@ -28,6 +26,7 @@ import { verificationNeedOf, workerRoleOf } from "../spec/spec.ts"
 import { usedForImplementation } from "./caller.ts"
 import { requirePushed } from "./remote-target.ts"
 import { AlreadyMerged, readVerification, registerVerification, verificationRecords, withVerificationLock } from "./store.ts"
+import { fileKey, keyPath, readLive } from "../folder-paths.ts"
 
 export type WorkerRef = { dispatch: string; terminal: string | null }
 const stamp = () => ({ at: new Date().toISOString(), newId: randomUUID })
@@ -65,9 +64,11 @@ function registered(events: readonly VerificationEvent[], target: VerifyTarget, 
 
 // 검증을 등록한다. 이미 등록한 요청이면 GitHub 를 부르지 않고 끝낸다. 머지된 PR 이면 막을 머지가 없어 아무것도 적지 않는다
 export function registerFrom(repo: string, target: VerifyTarget, input: Register): void {
-  const { source, key, reason, by, assignee, pause } = input
+  const { source, reason, by, assignee, pause } = input
+  // 지시서 출처의 키는 경로다. 폴더를 옮긴 뒤 같은 지시서를 다시 등록하지 않게 키 꼴로 적고 비교한다
+  const key = source === "spec" ? keyPath(input.key) : input.key
   const read = readVerification(repo, target.branch)
-  if (read.ok && registered(read.events ?? [], target, input)) return
+  if (read.ok && registered(read.events ?? [], target, { ...input, key })) return
   try {
     registerVerification(repo, target.branch, {
       pr: target.pr,
@@ -140,7 +141,7 @@ export function registerSpec(repo: string, spec: string, text: string, key: stri
   if (workerRoleOf(text) !== "verify") {
     const need = verificationNeedOf(text)
     if (!need) return null
-    registerFrom(repo, need, { source: "spec", key: realPath(spec), reason: need.reason })
+    registerFrom(repo, need, { source: "spec", key: fileKey(spec), reason: need.reason })
     return { branch: need.branch, pr: need.pr, verify: false }
   }
   // 이미 등록한 번호면 GitHub 를 부르지 않는다. 대기열에서 기다리는 동안 PR 이 닫혔거나 GitHub 가 잠시 끊겨도 띄운다
@@ -204,7 +205,7 @@ export function carriedNumber(launch: Launch | null): { verification?: string } 
   if (!launch) return {}
   if (launch.verification) return { verification: launch.verification }
   try {
-    return launch.spec && workerRoleOf(readFileSync(launch.spec, "utf8")) === "verify" ? { verification: launch.dispatch } : {}
+    return launch.spec && workerRoleOf(readLive(launch.spec)) === "verify" ? { verification: launch.dispatch } : {}
   } catch {
     return {}
   }

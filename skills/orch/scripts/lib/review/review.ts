@@ -40,6 +40,7 @@ import { outsideFences } from "../spec/common-rules.ts"
 import { readSpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import { boardWorkerRows, hasWorkRows } from "../../core/board-workers.ts"
 import { prNumbers } from "../../core/board.ts"
+import { readLive } from "../folder-paths.ts"
 
 const BRANCH = /^(?:pr-(\d+)|review\/pr-(\d+)(?:-[A-Za-z0-9._-]+)?)$/
 const SPEC_NAME = /^spec-review-pr-(\d+)(?:-[^/]*)?\.md$/
@@ -128,7 +129,7 @@ export function verifySpecAt(repo: string, worktree: string): string | null {
     if (!launch.spec) continue
     let text: string | null
     try {
-      text = readFileSync(launch.spec, "utf8")
+      text = readLive(launch.spec)
     } catch {
       text = null
     }
@@ -232,7 +233,7 @@ export function reviewOriginsByItem(repo: string, items: Record<string, unknown>
   for (const row of [...launchHistory(repo)].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))) {
     if (!row.spec || row.dispatch === excludeDispatch) continue
     try {
-      const text = readFileSync(row.spec, "utf8")
+      const text = readLive(row.spec)
       const explicit = boardIdOf(text)?.id
       const ids = explicit
         ? [explicit]
@@ -280,7 +281,7 @@ export function reviewPrsByItem(repo: string, excludeDispatch = ""): Map<string,
   for (const row of rows) {
     if (!row.spec || row.dispatch === excludeDispatch) continue
     try {
-      const text = readFileSync(row.spec, "utf8")
+      const text = readLive(row.spec)
       const item = boardIdOf(text)?.id
       if (item) byItem.set(item, reviewPrOfSpec(text))
     } catch {

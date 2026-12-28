@@ -96,6 +96,7 @@ import {
   type Section,
 } from "../lib/records/night-log.ts"
 import { parseBrief } from "../lib/records/night-brief.schema.ts"
+import { livePathOr } from "../lib/folder-paths.ts"
 import { pathOf } from "../lib/paths.ts"
 import { cleanupTrashDir, moveToTrash } from "../lib/spec/spec.ts"
 import { mergedBody, mergedPrs, readMergeHistory, readReportData, summaryBody, summaryReport, writeAtomic, writeReport, writeReportData, type MergeHistory } from "./night-report.ts"
@@ -411,7 +412,7 @@ export function brief(repo: string, file: string, reportPath: string | undefined
     for (const reason of reasons) out(`NIGHT-BRIEF-REFUSED ${reason.replace(/\s+/g, " ")}`)
     return 1
   }
-  const report = reportPath ? resolve(reportPath) : readProgress(repo).lastReport
+  const report = reportPath ? resolve(reportPath) : livePathOr(readProgress(repo).lastReport)
   if (!report) return refuse(["보고한 보고서가 없다. --report 로 NIGHT-REPORT 줄의 경로를 준다"])
   const base = report.replace(/\.(?:html|md)$/, "")
   const data = readReportData(base)

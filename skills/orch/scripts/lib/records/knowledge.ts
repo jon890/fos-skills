@@ -8,7 +8,7 @@
 
 import { splitNext } from "../help/next.ts"
 import { spawnSync } from "node:child_process"
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { basename, dirname, join } from "node:path"
 import { bundleKeyFromCard, parseBundleKey } from "../../core/knowledge-bundle-key.ts"
 import { bundleCardId, ownCardKey } from "./knowledge-card.ts"
@@ -71,6 +71,7 @@ import { candidatesHash, matchesTopic, PAYLOAD_KIND, PAYLOAD_VERSION, type Paylo
 import { publicCacheDir, type PublicRead, readPublicDocs } from "./knowledge-public-read.ts"
 import { previewDir, save, saveSnapshot, underLock, writeState } from "./knowledge-state.ts"
 import { knowledgeDir, scan, sendCandidates } from "./knowledge-read.ts"
+import { makeFolder } from "../folder-place.ts"
 
 export { previewDir } from "./knowledge-state.ts"
 export { bundleCardId } from "./knowledge-card.ts"
@@ -209,7 +210,7 @@ function recordRepeatedDrop(repo: string, dir: string, note: string): string | u
   const same = dropped.filter((candidate) => sameDropReason(dropReasonOf(candidate.values["상태"] ?? ""), note)).map((candidate) => candidate.id)
   const listed = same.sort().join(", ")
   const shown = oneLine(note)
-  mkdirSync(folder, { recursive: true })
+  makeFolder(folder)
   try {
     writeFileSync(
       file,
@@ -779,7 +780,7 @@ export function bundleStep(repo: string, opts: BundleOptions = {}): number {
     const unknownDates = stale.unknown + publicUnknown
     const counts = unknownDates > 0 ? `${summary} 날짜 모름 ${unknownDates}` : summary
     const file = join(previewDir(repo, key), "bundle.md")
-    mkdirSync(dirname(file), { recursive: true })
+    makeFolder(dirname(file))
     const markdown = renderBundle({ date: key, settings, picked: still, overlaps, byId, waiting, waitingState: synced.waiting, summary: counts })
     day.snapshot = saveSnapshot(repo, key, markdown, candidates)
     save(file, markdown)
@@ -1034,7 +1035,7 @@ function prepareSelfBody(repo: string, date: string, chat: boolean, approved: Re
       return 1
     }
     const file = selfBodyFile(repo, date)
-    mkdirSync(dirname(file), { recursive: true })
+    makeFolder(dirname(file))
     save(
       file,
       sendBody(
@@ -1322,7 +1323,7 @@ export async function sendBundle(repo: string, opts: SendOptions): Promise<numbe
     if (day.applied) return { empty: true }
     writeState(repo, state)
     if (!ids.length) return { empty: true }
-    mkdirSync(dirname(file), { recursive: true })
+    makeFolder(dirname(file))
     save(file, body)
     for (const { candidate, count } of fresh) {
       const kept = splitExtra(dir, candidate, count)

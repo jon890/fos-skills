@@ -12,7 +12,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { workFolderName, workFolderRel } from "../../skills/orch/scripts/lib/work-folder.ts"
+import { OLD_FOLDER, workFolderRel } from "../../skills/orch/scripts/lib/work-folder.ts"
 
 // env 는 그 단계에만 더하는 환경 변수다(커밋 시각 GIT_COMMITTER_DATE 처럼). 대조할 때도 가짜에 같은 값을 준다
 // input 은 그 단계의 표준 입력이다(check-ignore --stdin)
@@ -35,6 +35,7 @@ export const STEPS: Step[] = [
   g(".", "보내는 맥 저장소를 만든다", "init", "-q", "-b", "main", "a"),
   g("a", "원격을 더한다", "remote", "add", "origin", "<root>/origin.git"),
   g("a", "원격 주소를 읽는다", "remote", "get-url", "origin"),
+  g("a", "올리는 주소를 모두 읽는다", "remote", "get-url", "--push", "--all", "--", "origin"),
   gErr("a", "없는 원격 주소", "remote", "get-url", "upstream"),
   g("a", "빈 커밋", "commit", "-q", "--allow-empty", "-m", "init"),
   g("a", "main 을 올린다", "push", "-q", "origin", "HEAD:refs/heads/main"),
@@ -142,9 +143,9 @@ export const STEPS: Step[] = [
   g("a", "만든 브랜치 확인", "rev-parse", "--verify", "--quiet", "refs/heads/feat/none"),
   { write: `a/${workFolderRel("board.json")}`, text: "{}\n" },
   g("a", "주 checkout 의 추적하지 않는 폴더", "status", "--porcelain"),
-  g("a", "무시하지 않은 폴더", "check-ignore", "-q", "--no-index", `${workFolderName()}/`),
-  { write: "a/.git/info/exclude", text: `# git ls-files --others --exclude-from=.git/info/exclude\n${workFolderName()}/\n` },
-  g("a", "무시한 폴더", "check-ignore", "-q", "--no-index", `${workFolderName()}/`),
+  g("a", "무시하지 않은 폴더", "check-ignore", "-q", "--no-index", `${OLD_FOLDER}/`),
+  { write: "a/.git/info/exclude", text: `# git ls-files --others --exclude-from=.git/info/exclude\n${OLD_FOLDER}/\n` },
+  g("a", "무시한 폴더", "check-ignore", "-q", "--no-index", `${OLD_FOLDER}/`),
   g("a", "무시한 뒤 상태", "status", "--porcelain"),
   gErr(".", "git 밖", "rev-parse", "--show-toplevel"),
   // 정리 도구(cleanup sweep, remove-worktree)와 그 테스트가 부르는 꼴

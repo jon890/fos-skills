@@ -15,12 +15,14 @@ import { ConfigError, loadConfig } from "../config.ts"
 import { savedText, saveText, real } from "../fs.ts"
 import type { LaunchWait } from "../launch/launch-wait-row.ts"
 import { cloudSettings, loadMachineSection } from "../machine/machine-config.ts"
+import { workRepoBlock } from "../machine/work-repo.ts"
 import { withOwnerLock } from "../owner-lock.ts"
 import { launchBranch } from "../spec/spec.ts"
 import { cloudOnlySpec } from "../spec/spec-frontmatter.ts"
 import { stateFile, type StatePlace } from "../state-layout.ts"
 import { parseCloudRecords, type CloudRecord, type CloudState, type CloudWork, type OrderKind, type OrderOutcome, type PrBasis } from "./cloud-sessions.schema.ts"
 import { orderText, startText } from "./confirm.ts"
+import { livePathOr, liveWait } from "../folder-paths.ts"
 
 export type { CloudCi, CloudRecord, CloudState, PrBasis } from "./cloud-sessions.schema.ts"
 
@@ -41,7 +43,8 @@ function parse(raw: string | null, where: string): CloudRecord[] {
   }
   const rows = parseCloudRecords(value)
   if (!rows) throw new CloudRecordsError(`클라우드 작업 기록의 형식이 틀렸다(${where})`)
-  return rows
+  // 만든 뒤 폴더를 옮겼으면 지시서와 돌려보낼 대기 줄의 경로가 옛 이름이다
+  return rows.map((row) => ({ ...row, spec: livePathOr(row.spec), row: liveWait(row.row) }))
 }
 
 export function cloudRecords(place: StatePlace): CloudRecord[] {
@@ -310,12 +313,28 @@ export function freshId(records: CloudRecord[], id: string): string {
 
 // ---- 다시 띄우기 거부 ----
 
+export const MAC_FIX = "맥에서 띄우려면 지시서의 `cloud` 줄을 지운다"
 export const ENABLE_FIX = "`orch config set cloud.enabled true` 로 켠다"
 export const ACCOUNT_FIX = "`orch config set cloud.account <Orca 의 Claude 계정 id> --machine` 으로 정한다"
 export const CODEX_ENABLE_FIX = "`orch config set cloud.codex.enabled true` 로 켠다"
 
-// 저장소가 클라우드 시작을 켰는지. 설정이 틀렸으면 꺼진 것으로 본다
-export function cloudEnabled(repo: string): boolean {
+// 회사 저장소이거나 개인 저장소라고 확인하지 못해 클라우드로 보내지 않는 이유. 판정은 lib/machine/work-repo.ts 한 곳이 한다. fix 가 없으면 기다리면 풀릴 수 있다
+export function workBarred(repo: string): { reason: string; fix?: string } | null {
+  const block = workRepoBlock(repo)
+  if (!block) return null
+  return { reason: block.reason, ...(block.settled ? { fix: MAC_FIX } : block.fix ? { fix: block.fix } : {}) }
+}
+
+// 이 저장소에서 클라우드를 쓰지 않는 이유. 쓰면 null 이다. 회사 저장소면 설정을 켜라고 안내하지 않는다
+export function cloudOff(repo: string): { reason: string; fix?: string } | null {
+  return workBarred(repo) ?? (switchedOn(repo) ? null : { reason: "이 저장소의 cloud.enabled 가 꺼져 있다", fix: ENABLE_FIX })
+}
+
+// 저장소가 클라우드 시작을 켰고 회사 저장소가 아닌지
+export const cloudEnabled = (repo: string): boolean => switchedOn(repo) && workBarred(repo) === null
+
+// 저장소 설정의 cloud.enabled. 설정이 틀렸으면 꺼진 것으로 본다
+function switchedOn(repo: string): boolean {
   try {
     return readKeys(loadConfig(repo), "cloud", ["enabled"]).enabled === true
   } catch (error) {
@@ -343,7 +362,8 @@ function onlyRefusal(repo: string, spec: string | null): string | null {
   const meta = cloudOnlySpec(spec)
   if (!meta) return null
   const no = (reason: string, fix: string) => `클라우드에서만 시작하는 지시서(cloud: only)인데 ${reason}. ${fix}`
-  if (!cloudEnabled(repo)) return no("이 저장소의 cloud.enabled 가 꺼져 있다", ENABLE_FIX)
+  const off = cloudOff(repo)
+  if (off) return no(off.reason, off.fix ?? "잠시 뒤 다시 띄운다")
   const codex = meta.worker.agent === "codex"
   if (codex && !codexEnabled(repo)) return no("이 저장소의 cloud.codex.enabled 가 꺼져 있다", CODEX_ENABLE_FIX)
   try {

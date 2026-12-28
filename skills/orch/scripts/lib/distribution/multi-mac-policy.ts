@@ -39,7 +39,7 @@ import { join } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { mask as maskText, pieces, stripHeredocs } from "../../../hooks/shell-text.ts"
 import { isObject } from "../../core/json.ts"
-import { orchDir } from "../paths.ts"
+import { trackedFile, orchDir } from "../paths.ts"
 import { matchedEntry, parseVisibility, readPrivateWords, repoVisibility, type Visibility } from "../private-words.ts"
 import { machinePolicyProblems, type MachinePolicy } from "./machine-policy.schema.ts"
 import { normalizeRepoConfig, repoConfigProblems, type RepoConfig, type RepoPeer, type StoredRepoConfig } from "./repo-peers.schema.ts"
@@ -57,9 +57,9 @@ export const LEGACY_CONFIG_FILE = "multi-mac.json"
 // legacy: none 은 새 이름을 읽거나 어느 쪽도 없다, only-old 는 옛 이름만 있어 옛 이름을 읽는다, both 는 둘 다 있어 새 이름만 읽는다
 export type ConfigFile = { file: string; legacy: "none" | "only-old" | "both"; old: string }
 
-export function pickConfigFile(dir: string): ConfigFile {
-  const file = join(dir, CONFIG_FILE)
-  const old = join(dir, LEGACY_CONFIG_FILE)
+export function pickConfigFile(dir: string, at = (name: string) => join(dir, name)): ConfigFile {
+  const file = at(CONFIG_FILE)
+  const old = at(LEGACY_CONFIG_FILE)
   const hasNew = existsSync(file)
   const hasOld = existsSync(old)
   if (hasNew) return { file, legacy: hasOld ? "both" : "none", old }
@@ -78,7 +78,7 @@ export function machinePolicyPath(): string {
 }
 
 export function repoConfigFile(cwd: string): ConfigFile {
-  return pickConfigFile(orchDir(cwd))
+  return pickConfigFile(orchDir(cwd), (name) => trackedFile(cwd, name))
 }
 
 export function repoConfigPath(cwd: string): string {
@@ -182,6 +182,18 @@ export function repoIdentity(cwd: string, resolveHost: (alias: string) => string
   const ssh = !/^(?:https?|git):\/\//.test(done.stdout.trim())
   if (parsed.host === "github.com" || (ssh && resolveHost(parsed.host) === "github.com")) return parsed.repo
   return null
+}
+
+// origin 의 호스트와 이름이다. github.com 이 아닌 호스트(GitHub Enterprise)도 답하므로, 저장소를 밖으로 보내도 되는지 정할 때는 쓰지 않고 repoIdentity 를 쓴다.
+// ssh 형식은 ssh 설정의 별칭을 푼다. *.github.com 은 gh 처럼 github.com 으로 본다
+export function originRepository(cwd: string, resolveHost: (alias: string) => string | null = sshHostname): { host: string; repo: string } | null {
+  const done = probe("git", ["remote", "get-url", "origin"], { cwd, timeout: 3_000 })
+  if (done.status !== 0) return null
+  const parsed = parseRemote(done.stdout)
+  if (!parsed) return null
+  const ssh = !/^(?:https?|git):\/\//.test(done.stdout.trim())
+  const host = ssh && parsed.host !== "github.com" ? (resolveHost(parsed.host) ?? parsed.host) : parsed.host
+  return { host: host.endsWith(".github.com") ? "github.com" : host, repo: parsed.repo }
 }
 
 // orca 인자 한 벌. word.dynamic 은 셸이 펼칠 변수나 명령 치환이 있었다는 뜻이다(훅만 안다. 래퍼에서는 늘 false)

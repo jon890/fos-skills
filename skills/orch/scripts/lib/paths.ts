@@ -1,6 +1,7 @@
 // orch 작업 폴더의 경로를 한 곳에서 정한다. orch 명령은 경로 문자열을 따로 갖지 않고 이 모듈에서 받는다.
 //
-// 루트는 ORCH_DIR 환경 변수다. 상대경로면 주 checkout 기준이다. 없으면 <주 checkout>/.orch 다.
+// 루트는 ORCH_DIR 환경 변수다. 상대경로면 주 checkout 기준이다. 없으면 <주 checkout>/.orch 이고, 폴더를 옮긴 저장소면 .foreman 이다.
+// 어느 이름인지는 lib/folder-place.ts 가 부를 때마다 정한다. 정하지 못하면 StateUnavailable 을 던지므로 경로를 기억해 두지 않는다.
 // 주 checkout 은 lib/git.ts 의 mainCheckout 이 정한다. 워크트리에서 불러도 같은 폴더를 가리켜, 워크트리를 지울 때
 // 지시서와 큐가 함께 사라지지 않는다. git 밖이거나 bare 저장소면 주어진 폴더를 그대로 쓴다.
 // ORCH_DIR 을 쓰면 orch 명령을 부르는 모든 환경(코디네이터 셸, 훅)에 같은 값을 둔다.
@@ -48,9 +49,8 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { orchWord } from "./commands.ts"
 import { inside, real } from "./fs.ts"
 import { git, gitMemoKey, gitMayFind, mainCheckout } from "./git.ts"
-import { workFolderName } from "./work-folder.ts"
-
-const DEFAULT_ROOT = workFolderName()
+import { makeFolder, trackedPath, workFolder, unavailable } from "./folder-place.ts"
+import { FOLDER_MARK, NEW_FOLDER, OLD_FOLDER } from "./work-folder.ts"
 
 export const NAMES: Readonly<Record<string, string>> = Object.freeze({
   overlay: "overlay.md",
@@ -87,16 +87,51 @@ export function expandUser(value: string): string {
   return value.startsWith("~/") ? join(homedir(), value.slice(2)) : value
 }
 
-export function orchDir(repo: string, env = process.env.ORCH_DIR): string {
-  const root = mainCheckout(repo)
-  if (!env) return join(root, DEFAULT_ROOT)
+// ORCH_DIR 이나 넘겨받은 값이 정한 루트. 없거나 기본 위치를 그대로 적었으면 null 이다.
+// moves 는 기본 위치를 다른 글자(끝의 /, 링크를 거친 저장소 경로)로 적은 것이다. 폴더를 옮기면 함께 움직이고, 옮기지 않은 동안에는 적힌 글자를 쓴다
+export function givenRoot(main: string, env: string | undefined): { root: string; moves: boolean } | null {
+  if (!env) return null
   const dir = expandUser(env)
-  return isAbsolute(dir) ? dir : join(root, dir)
+  const root = isAbsolute(dir) ? dir : join(main, dir)
+  if (root === join(main, OLD_FOLDER)) return null
+  const own = resolve(root)
+  const named = basename(own) === OLD_FOLDER || (basename(own) === NEW_FOLDER && existsSync(join(own, FOLDER_MARK)))
+  const moves = named && (dirname(own) === main || real(dirname(own)) === real(main))
+  if (!moves) refuseMovedRoot(own)
+  return { root, moves }
 }
+
+// 다른 저장소의 옛 폴더를 가리킨 ORCH_DIR. 그 저장소가 옮겨졌으면 거기에는 표지 파일만 있다. 빈 기록으로 읽지 않게 멈춘다
+function refuseMovedRoot(root: string): void {
+  if (basename(root) !== OLD_FOLDER || statSync(root, { throwIfNoEntry: false })?.isDirectory()) return
+  const fresh = join(dirname(root), NEW_FOLDER)
+  if (existsSync(join(fresh, FOLDER_MARK))) throw unavailable(`STATE-FOLDER ORCH_DIR 이 가리키는 ${root} 는 ${fresh} 로 옮겨졌다. 읽거나 쓰지 않았다. ORCH_DIR 을 ${fresh} 로 바꿔 다시 부른다`)
+}
+
+export function orchDir(repo: string, env = process.env.ORCH_DIR): string {
+  const main = mainCheckout(repo)
+  const given = givenRoot(main, env)
+  if (given && !given.moves) return given.root
+  const name = workFolder(main)
+  return given && basename(given.root) === name ? given.root : join(main, name)
+}
+
+// git 이 추적할 수 있는 이름. 이름을 옮기는 PR 을 받은 때와 폴더를 옮긴 때가 달라 다른 이름의 폴더에 있을 수 있다.
+// specs 는 추적하지 않는 지시서도 들어 폴더로는 루트를 따르고, spec-common.md 만 trackedFile 로 찾는다
+const TRACKED: ReadonlySet<string> = new Set(["overlay", "config", "hooks", "bin"])
 
 export function pathOf(name: string, repo: string, override?: string): string {
   if (!Object.hasOwn(NAMES, name)) throw new Error(`모르는 이름: ${name}. ${Object.keys(NAMES).join(", ")} 중 하나다`)
-  return join(orchDir(repo, override), NAMES[name])
+  return TRACKED.has(name) ? trackedFile(repo, NAMES[name], override) : join(orchDir(repo, override), NAMES[name])
+}
+
+// 추적할 수 있는 파일의 지금 자리(lib/folder-place.ts 의 trackedPath). rel 은 루트 기준이다
+export function trackedFile(repo: string, rel: string, override = process.env.ORCH_DIR): string {
+  const main = mainCheckout(repo)
+  const given = givenRoot(main, override)
+  if (given && !given.moves) return join(given.root, rel)
+  const path = trackedPath(main, rel)
+  return given && path === join(main, basename(given.root), rel) ? join(given.root, rel) : path
 }
 
 const ignoredMemo = new Map<string, "ignored" | "no-git">()
@@ -143,7 +178,7 @@ export function ensureIgnored(repo: string, override?: string): string | null {
 // 이름의 폴더(파일이면 부모 폴더)를 만들고 git 이 루트를 무시하게 한다. 경로를 돌려준다.
 export function ensure(name: string, repo: string): string {
   const target = pathOf(name, repo)
-  mkdirSync(FILES.has(name) ? dirname(target) : target, { recursive: true })
+  makeFolder(FILES.has(name) ? dirname(target) : target)
   ensureIgnored(repo)
   return target
 }
@@ -151,7 +186,7 @@ export function ensure(name: string, repo: string): string {
 // target 의 부모 폴더를 만든다. target 이 루트 안이면 git 이 루트를 무시하게 한다.
 export function makeParent(target: string, repo: string): void {
   const parent = dirname(resolve(target))
-  mkdirSync(parent, { recursive: true })
+  makeFolder(parent)
   // macOS 의 임시 폴더는 /var 와 /private/var 로 갈리므로 실경로로도 비교한다.
   const full = join(real(parent), basename(target))
   const root = orchDir(repo)

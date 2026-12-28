@@ -24,7 +24,7 @@
 //   newWork 와 openPrAck 는 등록할 때 정한 값을 끝까지 쓴다. 워크트리를 만든 뒤 다시 시도하면 인자가 --worktree 로 바뀌어 이어 고치는 일로 보이기 때문이다.
 import { randomUUID } from "node:crypto"
 import { existsSync, readFileSync } from "node:fs"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { issueKey } from "../../core/issue-text.ts"
 import { isObject } from "../../core/json.ts"
@@ -40,6 +40,7 @@ import { loadConfig } from "../config.ts"
 import { locked } from "../flock.ts"
 import { apiTarget, isOwnPr, ownAuthors } from "../github/gh.ts"
 import { github, jsonResult } from "../github/port.ts"
+import { mainCheckout } from "../git.ts"
 import { publishWaiting, type LastTry } from "../machine/launch-turn.ts"
 import { finished, readRecords, recordedAtOf } from "../distribution/handoff-records.ts"
 import { limitWaiting, retryWaiting } from "./launch-retry.ts"
@@ -50,14 +51,20 @@ import { parseStarts, type Start } from "./open-pr-starts.schema.ts"
 import { loopStatus } from "../coordinator/loop.ts"
 import { reviewPrOfSpec, verifySpecOf } from "../review/review.ts"
 import { reserveWorker, type WorkerLease } from "../machine/machine-capacity.ts"
+import { workSplit } from "../machine/work-mode.ts"
+import { repoKind } from "../machine/work-repo.ts"
 import { ensure, pathOf } from "../paths.ts"
 import { noPrInstruction } from "../spec/completion.ts"
 import { branchesOf, launchBranch } from "../spec/spec.ts"
 import { cloudOnlySpec, readSpecFrontmatter, specMeta, type SpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import { identity, sameIdentity } from "../process.ts"
 import { shQuote } from "../py.ts"
+import { liveWait, readLive } from "../folder-paths.ts"
+import { rethrowUnavailable } from "../folder-place.ts"
 
 export const REPLAY_ID = "ORCH_LAUNCH_WAIT_ID"
+// relaunch 가 돌던 worker 를 끈 뒤 부르는 띄우기에 준다. 요청의 takesOver 가 된다
+export const TAKES_OVER = "ORCH_LAUNCH_TAKES_OVER"
 export const REPLAY_RUN = "ORCH_LAUNCH_WAIT_RUN"
 export const REPLAY_FROM = "ORCH_LAUNCH_WAIT_FROM"
 // 띄우기가 worker-start 를 부르기 직전에 stderr 로 내는 표지. 뒤에 워크트리 경로가 온다. 대기열 루프가 판정 줄 없이 끝난 실행에서 읽는다
@@ -79,6 +86,7 @@ const cloudFields = (row: Record<string, unknown>) =>
   (row.cloudOnly === undefined || row.cloudOnly === true) &&
   (row.cloudSpecLost === undefined || row.cloudSpecLost === true) &&
   (row.cloudFailures === undefined || Number.isInteger(row.cloudFailures)) &&
+  (row.workAt === undefined || Number.isFinite(row.workAt)) &&
   validWaitBoard(row.waitBoard) &&
   textOrNone(row.cloudBlocked) &&
   textOrNone(row.cloudReturned)
@@ -115,7 +123,7 @@ function list(file: string): LaunchWait[] {
     }
     // cloudFirst 를 모르는 옛 버전의 루프는 cloud 만 지우고 cloudFirst 를 남긴다. 그대로 두면 맥과 클라우드가 모두 건너뛴다
     for (const row of rows) if (!row.cloud || row.cloudReturned !== undefined) delete row.cloudFirst
-    return rows
+    return rows.map((row: LaunchWait) => liveWait(row))
   } catch (e) {
     const code = (e as NodeJS.ErrnoException).code
     if (code === "ENOENT" || code === "ENOTDIR") return []
@@ -178,14 +186,34 @@ export const waitsForMac = (row: LaunchWait, now: number): boolean => !row.outco
 
 // 이 저장소에서 차례를 아직 못 받은 가장 이른 요청을 맥 공용 등록부에 적는다. 없으면 지운다
 export function publishLaunchTurn(repo: string, rows: LaunchWait[], now = Date.now()): void {
-  const waiting = rows.filter((row) => waitsForMac(row, now) && row.claimedAt === undefined)
-  const head = waiting.reduce<LaunchWait | null>((best, row) => (best === null || row.registeredAt < best.registeredAt ? row : best), null)
-  publishWaiting(repo, head && { id: head.id, registeredAt: head.registeredAt, ...(head.lastTry ? { lastTry: head.lastTry } : {}) }, now)
+  const waiting = rows.filter((row) => waitsForMac(row, now) && row.claimedAt === undefined).sort((a, b) => a.registeredAt - b.registeredAt)
+  const head = workFirst(waiting, now).at(0) ?? null
+  publishWaiting(repo, head && { id: head.id, registeredAt: head.registeredAt, target: turnRepo(repo, head, now), ...(head.lastTry ? { lastTry: head.lastTry } : {}) }, now)
+}
+
+// 요청의 대상 저장소. 만들어 둔 워크트리, --repo, 띄운 폴더 순이다
+function targetRepo({ worktree, args, cwd }: Pick<LaunchRequest, "worktree" | "args" | "cwd">): string {
+  return resolve(cwd, worktree ?? optionValue(args, "--repo") ?? "")
+}
+
+// 출근한 동안 개인 자리의 상한에 막힌 요청이 그 상한을 보지 않는 요청을 막지 않게 앞뒤를 바꾼다. 꺼져 있으면 그대로 돌려준다.
+// 회사 저장소의 요청(ORCH_DIR 로 여러 저장소가 한 목록을 쓸 때만 섞인다), 돌던 worker 를 끄고 이어 띄우는 요청, 나머지 순이다.
+// 저장소 사이의 차례는 lib/machine/launch-turn.ts 가 본다
+function workFirst<T extends Pick<LaunchRequest, "worktree" | "args" | "cwd" | "takesOver">>(rows: T[], now: number): T[] {
+  const split = workSplit(now)
+  if (!split) return rows
+  const rank = new Map(rows.map((row) => [row, process.env.ORCH_DIR && repoKind(targetRepo(row), split.settings) === "work" ? 0 : row.takesOver ? 1 : 2]))
+  return [...rows].sort((a, b) => rank.get(a)! - rank.get(b)!)
+}
+
+// 자리와 차례를 볼 때 쓰는 저장소. 출근한 동안 여러 저장소가 한 목록을 쓰면 목록을 가진 저장소가 아니라 요청의 실제 저장소로 회사인지 판정한다
+export function turnRepo(repo: string, row: Pick<LaunchRequest, "worktree" | "args" | "cwd">, now: number): string {
+  return process.env.ORCH_DIR && workSplit(now) ? mainCheckout(targetRepo(row)) : repo
 }
 
 // 다시 시도할 수 있는 항목. 앞에 결과 없는 항목이 모두 살아 있는 실행에 선점됐을 때만 그 뒤를 띄운다
 export function nextLaunchWait(rows: LaunchWait[], now = Date.now()): LaunchWait | undefined {
-  for (const row of rows) {
+  for (const row of workFirst(rows, now)) {
     if (!waitsForMac(row, now)) continue
     if (row.claimedAt === undefined) return row
     if (!launchClaimActive(row)) return undefined
@@ -241,7 +269,7 @@ const runsOn = (clouds: CloudRecord[], own: string, item: string): boolean =>
 
 const specMetaOf = (row: LaunchWait): SpecFrontmatter | null => {
   try {
-    const spec = readSpecFrontmatter(readFileSync(row.spec!, "utf8"))
+    const spec = readSpecFrontmatter(readLive(row.spec!))
     return spec.format === "frontmatter" ? spec.meta : null
   } catch {
     return null
@@ -336,7 +364,7 @@ export async function raiseCloudWaits(repo: string, log: (line: string) => void,
   // 올릴 항목이면 raiseWaitItem 의 입력을 낸다. 보드에 두지 않거나 이름이 겹친 항목은 틱마다 잠금을 잡지 않게 잠금 앞에서도 본다
   const targetOf = (row: LaunchWait) => {
     if (!waits(row)) return null
-    const text = readFileSync(row.spec!, "utf8")
+    const text = readLive(row.spec!)
     const spec = readSpecFrontmatter(text)
     if (spec.format !== "frontmatter" || !spec.meta.branch || held?.(row, spec.meta)) return null
     const target = { meta: spec.meta, text, branch: spec.meta.branch, known: row.item ?? null, name: optionValue(row.args, "--name") ?? row.id }
@@ -465,7 +493,7 @@ function opensPr(launch: Launch): boolean {
     if (meta?.kind !== "work" || meta.merge?.by !== "human") return false
   }
   try {
-    return newWorkOfSpec(readFileSync(launch.spec ?? "", "utf8"), false) === "pr"
+    return newWorkOfSpec(readLive(launch.spec ?? ""), false) === "pr"
   } catch {
     return launch.completion !== "none"
   }
@@ -537,7 +565,7 @@ function recordTry(row: LaunchWait, failure: Pick<LastTry, "reason" | "cause" | 
   row.lastTry = { ...failure, at, ...(lockBusy ? { busySince: row.lastTry?.busySince ?? at } : {}) }
 }
 
-function clearCloud(row: LaunchWait): void {
+export function clearCloud(row: LaunchWait): void {
   delete row.cloud
   delete row.cloudPending
   delete row.cloudFirst
@@ -546,7 +574,7 @@ function clearCloud(row: LaunchWait): void {
 }
 
 // 지시서가 더는 `cloud: only` 가 아닌 항목에서 그 표시와, 그 표시 때문에 적은 이유와 횟수를 지운다
-function dropOnly(row: LaunchWait): void {
+export function dropOnly(row: LaunchWait): void {
   if (!row.cloudOnly) return
   delete row.cloudOnly
   delete row.cloudFailures
@@ -560,6 +588,7 @@ function markCloud(row: LaunchWait, request: LaunchRequest): void {
   // 루프가 적은 이유는 맥에서 다시 시도한 뒤에도 남긴다
   const blocked = request.cloudBlocked ?? row.cloudBlocked
   clearCloud(row)
+  if (request.workAt !== undefined) row.workAt = request.workAt
   if (request.cloudReturned) row.cloudReturned = request.cloudReturned
   if (row.cloudReturned !== undefined) return
   if (request.cloud) {
@@ -811,6 +840,7 @@ export async function admitLaunch(
   if (waited?.newWork) request = { ...request, newWork: waited.newWork, ...(waited.openPrAck === undefined ? {} : { openPrAck: waited.openPrAck }) }
   const gate = await requestGate(repo, request)
   // 차례는 등록 시각 순이다. 다시 시도하는 요청은 등록했던 시각을, 새 요청은 지금을 쓴다
+  const takesOver = request.takesOver || waited?.takesOver
   const turn = { repo, registeredAt: waited?.registeredAt ?? Date.now() }
   // 켰거나 도는 작업이 있는 저장소는 자리를 확정할 때마다 대기 목록 잠금 안에서 클라우드 기록을 본다. 루프가 같은 지시서를 시작하는 중일 수 있다
   const cloud = cloudInUse(repo)
@@ -838,7 +868,9 @@ export async function admitLaunch(
     if (cloud) refuseCloud(repo, request)
     const hold = held(rows)
     if (hold) return hold
-    const head = rows.find((row) => waitsForMac(row, Date.now()))
+    const now = Date.now()
+    const order = workFirst<LaunchRequest>([...rows, request], now)
+    const head = rows.find((row) => waitsForMac(row, now) && order.indexOf(row) < order.indexOf(request))
     if (replay) {
       const own = replayedRow(rows, replay, request)
       markCloud(own, request)
@@ -880,6 +912,7 @@ export async function admitLaunch(
     }
     // 바로 띄우지 못해 차례를 기다린다. 다시 부른 것이 확인을 마쳤다는 뜻이라 붙잡은 표시를 지운다
     if (same) freeHeld(same)
+    if (same && request.takesOver) same.takesOver = true
     if (same?.cloudFirst) {
       // 클라우드에서 시작할 수 없어 부른 요청이다. 이제 맥의 차례를 기다린다
       markCloud(same, request)
@@ -912,7 +945,7 @@ export async function admitLaunch(
     const queued = await editLaunchWaits(repo, (rows) => check(rows))
     if (queued) return queued
   }
-  const admitted = await reserve({ reuseTerminal: request.reuseTerminal, replaceTerminal: request.replaceTerminal, turn })
+  const admitted = await reserve({ reuseTerminal: request.reuseTerminal, replaceTerminal: request.replaceTerminal, takesOver, turn })
   if ("reason" in admitted) {
     const queued = await editLaunchWaits(repo, (rows) => check(rows, admitted))
     if (queued) return queued
@@ -978,8 +1011,9 @@ export async function keepOffCloud(repo: string, feature: { ids: string[]; issue
   const onBranch = (row: LaunchWait) => {
     if (!feature.branch || !row.spec) return false
     try {
-      return branchesOf(readFileSync(row.spec, "utf8"))[0] === feature.branch
-    } catch {
+      return branchesOf(readLive(row.spec))[0] === feature.branch
+    } catch (error) {
+      rethrowUnavailable(error)
       return false
     }
   }
@@ -1037,7 +1071,8 @@ export function replayHandedOver(repo: string, branch: string | null | undefined
     )
     if (!record) return null
     return `브랜치 ${branch} 의 기능을 인계 ${record.id} 로 다른 인스턴스(${record.peer.environment})에 ${record.state === "preparing" ? "넘기려고 표시했다" : "넘겼다"}. 여기서 시작하지 않는다`
-  } catch {
+  } catch (error) {
+    rethrowUnavailable(error)
     return null
   }
 }

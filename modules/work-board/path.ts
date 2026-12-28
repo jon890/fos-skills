@@ -1,10 +1,13 @@
 import { existsSync } from "node:fs"
 import { homedir } from "node:os"
-import { join } from "node:path"
+import { basename, dirname, join, resolve } from "node:path"
 import { gitExec } from "../kit/git-exec.ts"
-import { BOARD_FILE, LEGACY_BOARD_FILES } from "./locations.ts"
+import { isWorktree, workFolder } from "../../skills/orch/scripts/lib/folder-place.ts"
+import { mainCheckout } from "../../skills/orch/scripts/lib/git.ts"
+import { isWorkFolderName } from "../../skills/orch/scripts/lib/work-folder.ts"
+import { BOARD_NAME, LEGACY_BOARD_FILES } from "./locations.ts"
 
-export { BOARD_FILE, LEGACY_BOARD_FILES } from "./locations.ts"
+export { LEGACY_BOARD_FILES } from "./locations.ts"
 
 // 받은 폴더가 속한 git 작업 트리의 최상위. git 밖이면 '' 다. git 은 modules/kit/git-exec.ts 로 불러 테스트가 withGitExec 로 바꿔 끼운다
 export function gitTop(cwd: string): string {
@@ -40,14 +43,20 @@ export function boardRoot(cwd: string, home: string = homedir()): string {
   return topOf(cwd) || home
 }
 
-// 루트 아래 보드 파일. 옛 위치(LEGACY_BOARD_FILES)는 읽지 않는다
+// 루트 아래 보드 파일. 옛 위치(LEGACY_BOARD_FILES)는 읽지 않는다. 워크트리의 폴더 이름은 주 checkout 을 따른다
 export function boardPathIn(root: string): string {
-  return join(root, BOARD_FILE)
+  return join(root, workFolder(isWorktree(root) ? mainCheckout(root) : root), BOARD_NAME)
+}
+
+// `<루트>/<작업 폴더>/board.json` 꼴인 보드 파일의 루트. 다른 꼴이면 null 이다
+export function boardRootOf(file: string): string | null {
+  const folder = dirname(resolve(file))
+  return basename(file) === BOARD_NAME && isWorkFolderName(basename(folder)) ? dirname(folder) : null
 }
 
 // 새 보드가 없는데 루트 아래 옛 위치에 남은 첫 보드 파일. 옮길 자리를 알릴 때 쓰고, 없으면 null 이다
 export function legacyBoardIn(root: string): string | null {
-  if (existsSync(join(root, BOARD_FILE))) return null
+  if (existsSync(boardPathIn(root))) return null
   return LEGACY_BOARD_FILES.map((path) => join(root, path)).find((path) => existsSync(path)) ?? null
 }
 
