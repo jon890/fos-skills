@@ -15,7 +15,7 @@ import { readIssueBody, readIssueNow, type IssueBody, type IssueNow } from "../g
 import { withGhCaller } from "../github/gh-caller.ts"
 import { Deferred, lockBefore, Refused, type RefreshBudget } from "../github/refresh-budget.ts"
 import { stateFile } from "../state-layout.ts"
-import { parseChecks, type Attempt, type CheckRecord, type Checks, type Mark } from "./issue-check.schema.ts"
+import { parseChecks, type Attempt, type CheckRecord, type Checks } from "./issue-check.schema.ts"
 import type { Comparison, Conditions, Fresh, Known } from "./issue-conditions.ts"
 import type { CanWrite } from "./issue-evidence.ts"
 import { closeByConditions } from "./issues.ts"
@@ -137,8 +137,21 @@ async function sendBody(work: Work, record: CheckRecord, body: string, attempt: 
   save()
 }
 
-// done 은 고쳤다, dropped 는 보내지 못했다, held 는 확실하지 않아 알릴 것을 남겼다, later 는 다음 회차에 다시 본다
-type Settled = { end: "done" | "dropped" | "held" | "later"; now: IssueBody }
+// done 은 고쳤다, dropped 는 보내지 못했다, held 는 확실하지 않아 알릴 것을 남겼다, later 는 다음 회차에 다시 본다. texts 는 확인을 마친 뒤 실제로 바꾼 조건이다
+type Settled = { end: "done"; now: IssueBody; texts: string[] } | { end: "dropped" | "held" | "later"; now: IssueBody }
+
+// 되돌리며 빼지 않은 조건마다 그 이유를 낸다. changed 는 뺀 조건이다
+function leftOf({ marks, edit }: CheckRecord, { body, history }: IssueBody, changed: string[]): string[] {
+  const { boxes } = issueConditions(body)
+  return marks
+    .filter((mark) => !changed.includes(mark.text))
+    .map((mark) => {
+      const same = boxes.filter((one) => one.text === mark.text && one.detail === mark.detail)
+      if (same.length === 1 && !same[0].checked) return `이미 체크가 빠져 있다: ${mark.text}`
+      const again = same.length === 1 && checkOwner(history?.edits ?? [], edit, mark.text) === "gone"
+      return again ? `그 뒤에 빠졌다가 다시 들어간 체크라 건드리지 않았다: ${mark.text}` : `조건의 글이나 설명이 바뀌어 건드리지 않았다: ${mark.text}`
+    })
+}
 
 // 보낸 뒤의 확인. 끊긴 기록도 여기서 이어 간다. hold 는 사람의 글을 되살려 보내기 전에 이 이슈를 맡는다
 async function settle(work: Work, data: Checks, record: CheckRecord, hold: () => Promise<boolean>): Promise<Settled> {
@@ -159,9 +172,8 @@ async function settle(work: Work, data: Checks, record: CheckRecord, hold: () =>
     const { again, checked, texts } = record.write!
     const ours = !checked ? texts : again ? again.texts : found?.kind === "over" ? redo(found.human, record.write!).changed : texts
     record.marks = record.marks.filter((mark) => ours.includes(mark.text))
-    // 되돌리다 멈췄으면 우리가 뺀 체크가 사람의 글로 다시 들어갔을 수 있다. 다시 부른 되돌리기는 지금부터의 편집만 사람의 것으로 본다
-    if (!checked) record.edit = now.history?.edits[0]?.id ?? record.edit
-    else if (found?.kind === "over") record.edit = found.edit
+    // 되돌리다 멈췄으면 체크를 넣은 개정을 그대로 둔다. 우리가 뺀 뒤에 다시 들어간 체크는 사람의 것이다
+    if (checked && found?.kind === "over") record.edit = found.edit
     delete record.write
     save()
     return { end: "held", now }
@@ -179,10 +191,17 @@ async function settle(work: Work, data: Checks, record: CheckRecord, hold: () =>
     } else {
       record.state = "undone"
       record.undoneAt = new Date().toISOString()
+      // 우리가 뺀 뒤 사람이 벌써 다시 넣은 체크도 함께 알린다
+      const back = issueConditions(now.body).boxes.filter((one) => one.checked)
+      record.left = leftOf(
+        record,
+        now,
+        texts.filter((text) => !back.some((one) => one.text === text)),
+      )
     }
     delete record.write
     save()
-    return { end: "done", now }
+    return { end: "done", now, texts }
   }
   // 덮은 사람의 글에 이번에 바꾸기로 한 조건만 다시 바꾼 본문. 되돌릴 때 사람의 체크로 보고 뺀 조건은 여기서도 건드리지 않는다
   const redo = (human: Revision, { texts }: Attempt) =>
@@ -511,19 +530,22 @@ export async function undoCheck(work: Work, data: Checks, id: string): Promise<{
   return done
 }
 
+const undone = ({ url, left = [] }: CheckRecord, texts: string[]) => ({ ok: true, lines: [texts.length ? `${url} 조건 ${texts.length}개의 체크를 뺐다` : `${url} 뺄 체크가 없다`, ...left] })
+
 async function undoRecord(work: Work, data: Checks, id: string): Promise<{ ok: boolean; lines: string[] }> {
   const record = data.records.find((one) => one.id === id)
   if (!record) return { ok: false, lines: [`이 컴퓨터에 기록 ${id} 가 없다. 그 기록을 남긴 컴퓨터에서 부른다. 번호는 orch board refresh --show 에 있다`] }
-  if (record.state === "undone") return { ok: true, lines: [`${id} 는 이미 되돌렸다`] }
+  if (record.state === "undone") return { ok: true, lines: [`${id} 는 이미 되돌렸다`, ...(record.left ?? [])] }
   if (record.write) {
     const undoing = record.state === "undoing"
     const { texts } = record.write
     const left = undoing ? record.marks.filter((mark) => !texts.includes(mark.text)).map((mark) => `이번에 건드리지 않은 조건: ${mark.text}`) : []
-    const { end } = await resumeRecord(work, data, record)
+    const done = await resumeRecord(work, data, record)
+    const { end } = done
     if (end === "later") return { ok: false, lines: ["앞서 보낸 글을 편집 기록에서 아직 확인하지 못했다. 1분 뒤에 다시 부른다"] }
     if (end === "held") return { ok: false, lines: [`${record.url} ${record.alert!.text}. 확인한 뒤 다시 부른다`, ...left] }
     if (end === "dropped" && !undoing) return { ok: true, lines: [`${id} 는 이슈에 넣지 못한 체크라 되돌릴 것이 없다`] }
-    if (end === "done" && undoing) return { ok: true, lines: [`${record.url} 조건 ${texts.length}개의 체크를 뺐다`, ...left] }
+    if (done.end === "done" && undoing) return undone(record, done.texts)
   }
   const { issue: key, url } = record
   return await inLocks(work, key, async () => {
@@ -531,22 +553,18 @@ async function undoRecord(work: Work, data: Checks, id: string): Promise<{ ok: b
     const read = async () => (now = await readIssueNow(work.slug, numberOf(url), query(work)))
     // 그 뒤에 사람이 뺐다가 다시 넣은 체크는 사람의 것이라 두고, 글이나 설명이 바뀐 조건도 건드리지 않는다
     const plan = () => {
-      const { boxes } = issueConditions(now.issue.body)
-      const same = (mark: Mark) => boxes.filter((one) => one.text === mark.text && one.detail === mark.detail)
       const ours = record.marks.filter((mark) => checkOwner(now.history?.edits ?? [], record.edit, mark.text) !== "gone")
       const next = markConditions(now.issue.body, ours, false)
-      const left = record.marks.flatMap((mark) => {
-        if (next.changed.includes(mark.text)) return []
-        if (same(mark).length === 1 && !same(mark)[0].checked) return [`이미 체크가 빠져 있다: ${mark.text}`]
-        return [ours.includes(mark) ? `조건의 글이나 설명이 바뀌어 건드리지 않았다: ${mark.text}` : `그 뒤에 빠졌다가 다시 들어간 체크라 건드리지 않았다: ${mark.text}`]
-      })
-      return { next, left }
+      return { next, left: leftOf(record, { body: now.issue.body, history: now.history }, next.changed) }
     }
     const close = (left: string[]) => {
       record.state = "undone"
       record.undoneAt = new Date().toISOString()
+      record.left = left
+      // 되돌리기를 다시 부른 사람은 앞의 알림을 보고 확인했다
+      delete record.alert
       saveChecks(work.repo, data)
-      return { ok: true, lines: [`${url} 뺄 체크가 없다`, ...left] }
+      return undone(record, [])
     }
     if (!plan().next.changed.length) return close(plan().left)
     try {
@@ -565,9 +583,9 @@ async function undoRecord(work: Work, data: Checks, id: string): Promise<{ ok: b
         delete record.write
         save()
       })
-      const { end } = await settle(work, data, record, async () => true)
-      if (end === "done") return { ok: true, lines: [`${url} 조건 ${next.changed.length}개의 체크를 뺐다`, ...left] }
-      return { ok: false, lines: [end === "held" ? `${url} ${record.alert!.text}. 확인한 뒤 다시 부른다` : "보낸 글을 편집 기록에서 아직 확인하지 못했다. 1분 뒤에 다시 부른다", ...left] }
+      const done = await settle(work, data, record, async () => true)
+      if (done.end === "done") return undone(record, done.texts)
+      return { ok: false, lines: [done.end === "held" ? `${url} ${record.alert!.text}. 확인한 뒤 다시 부른다` : "보낸 글을 편집 기록에서 아직 확인하지 못했다. 1분 뒤에 다시 부른다", ...left] }
     } finally {
       await release(work, data, key)
     }

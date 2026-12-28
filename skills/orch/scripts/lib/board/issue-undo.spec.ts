@@ -217,20 +217,93 @@ test("되돌리는 사이 사람이 저장해도 사람이 다시 넣은 체크�
   }
 })
 
-test("되돌리는 사이 사람이 앞뒤로 저장하면 더 보내지 않고, 확인한 뒤 다시 부르면 마친다", async () => {
-  const { w, undo } = await checked()
-  let once = false
-  w.live!.before = (name) => void (name === "PATCH issue" && !once && edit(w, DONE + "\n덮인 글"))
-  w.live!.after = (name) => {
-    if (name !== "PATCH issue" || once) return
-    once = true
-    edit(w, DONE + "\n나중 글")
+// 다음에 name 이 불릴 때 한 번만 한다
+const once = (w: World, hook: "before" | "after", name: string, action: () => void) => {
+  w.live![hook] = (got) => {
+    if (got !== name) return
+    delete w.live![hook]
+    action()
   }
+}
+
+test("되돌리는 사이 사람이 앞뒤로 저장하면 더 보내지 않고 알린다. 다시 부르면 그 뒤에 들어간 체크는 사람의 것으로 두고 마친다", async () => {
+  const { f, w, undo } = await checked()
+  // 나중 글에는 우리가 뺀 체크가 다시 들어 있다
+  once(w, "before", "PATCH issue", () => edit(w, DONE + "\n덮인 글"))
+  once(w, "after", "PATCH issue", () => edit(w, DONE + "\n나중 글"))
   const got = await undo()
   assert.deepEqual([got.code, w.body, patches(w)], [1, DONE + "\n나중 글", 1])
   assert.match(got.out, /지금 본문에 없을 수 있다/)
-  assert.equal((await undo()).code, 0)
-  assert.equal(w.body, BODY + "\n나중 글")
+  const again = await undo()
+  assert.deepEqual([again.code, w.body, patches(w)], [0, DONE + "\n나중 글", 1])
+  assert.match(again.out, /뺄 체크가 없다[^]*다시 들어간 체크라 건드리지 않았다: 조건 하나/)
+  assert.deepEqual([stored(f).records[0].state, stored(f).records[0].alert], ["undone", undefined])
+})
+
+test("되돌리기가 알림으로 끝난 뒤 사람이 직접 다시 넣은 체크는 다시 불러도 빼지 않는다", async () => {
+  const { w, undo } = await checked()
+  once(w, "before", "PATCH issue", () => edit(w, DONE + "\n덮인 글"))
+  once(w, "after", "PATCH issue", () => edit(w, BODY + "\n나중 글"))
+  assert.equal((await undo()).code, 1)
+  edit(w, DONE + "\n나중 글")
+  const got = await undo()
+  assert.deepEqual([got.code, w.body], [0, DONE + "\n나중 글"], got.err)
+  assert.match(got.out, /다시 들어간 체크라 건드리지 않았다: 조건 하나/)
+})
+
+test("보낸 글이 편집 기록에 끝내 보이지 않아 알림으로 끝났으면, 다시 불러 남은 체크를 뺀다", async () => {
+  const { f, w, undo } = await checked()
+  // GitHub 가 받았다고 답했지만 본문과 개정이 바뀌지 않은 경우다
+  const [body, edits] = [w.body, [...w.edits!]]
+  once(w, "after", "PATCH issue", () => Object.assign(w, { body, edits }))
+  assert.match((await undo()).out, /1분 뒤에 다시 부른다/)
+  writeFileSync(CHECKS(f), readFileSync(CHECKS(f), "utf8").replaceAll(/"at":"2026[^"]*"/g, '"at":"2026-12-01T00:00:00.000Z"'))
+  assert.match((await undo()).out, /지금 본문에 없을 수 있다/)
+  const got = await undo()
+  assert.deepEqual([got.code, w.body], [0, BODY], got.err)
+})
+
+test("되돌리는 사이 사람이 조건의 글이나 설명을 고치면 실제로 뺀 수와 남은 조건을 알리고, 다시 불러도 알린다", async () => {
+  const body = "- [ ] 하나\n- [ ] 둘"
+  const all = body.replaceAll("[ ]", "[x]")
+  for (const human of [all.replace("하나", "하나\n  - 더한 설명"), all.replace("하나", "고친 하나")])
+    for (const dies of [false, true]) {
+      const { f, w, undo } = await checked({ body, prs: { 9: { body: marked(["하나", "둘"]) } } })
+      once(w, "before", "PATCH issue", () => edit(w, human))
+      let file = ""
+      if (dies)
+        once(w, "after", "PATCH issue", () => {
+          file = readFileSync(CHECKS(f), "utf8")
+          w.dead = true
+          throw new Error("프로세스가 끊겼다")
+        })
+      let got = await undo()
+      if (dies) {
+        writeFileSync(CHECKS(f), file)
+        w.dead = false
+        got = await undo()
+      }
+      assert.deepEqual([got.code, w.body], [0, human.replace("[x] 둘", "[ ] 둘")], got.err)
+      assert.match(got.out, /조건 1개의 체크를 뺐다[^]*바뀌어 건드리지 않았다: 하나/)
+      assert.match((await undo()).out, /이미 되돌렸다[^]*바뀌어 건드리지 않았다: 하나/)
+    }
+})
+
+test("우리가 뺀 직후 사람이 다시 넣은 체크는 남기고, 뺀 수와 함께 알린다", async () => {
+  const { w, undo } = await checked()
+  once(w, "after", "PATCH issue", () => edit(w, DONE + "\n나중 글"))
+  const got = await undo()
+  assert.deepEqual([got.code, w.body], [0, DONE + "\n나중 글"], got.err)
+  assert.match(got.out, /조건 1개의 체크를 뺐다[^]*다시 들어간 체크라 건드리지 않았다: 조건 하나/)
+})
+
+test("되돌리는 사이 사람이 체크 하나를 먼저 뺐으면 우리가 뺀 수만 센다", async () => {
+  const body = "- [ ] 하나\n- [ ] 둘"
+  const { w, undo } = await checked({ body, prs: { 9: { body: marked(["하나", "둘"]) } } })
+  once(w, "before", "PATCH issue", () => edit(w, "- [ ] 하나\n- [x] 둘\n\n사람 글"))
+  const got = await undo()
+  assert.deepEqual([got.code, w.body], [0, body + "\n\n사람 글"], got.err)
+  assert.match(got.out, /조건 1개의 체크를 뺐다[^]*이미 체크가 빠져 있다: 하나/)
 })
 
 // 조건 셋을 체크한 뒤 사람이 첫 조건을 뺐다가 다시 넣은 기록
@@ -240,27 +313,8 @@ async function mixed() {
   const all = body.replaceAll("[ ]", "[x]")
   edit(got.w, all.replace("[x] 하나", "[ ] 하나"))
   edit(got.w, all)
-  return { ...got, all, last: "- [x] 하나\n- [ ] 둘\n- [ ] 셋" }
+  return { ...got, last: "- [x] 하나\n- [ ] 둘\n- [ ] 셋" }
 }
-
-test("되돌리기가 알림으로 끝난 뒤 다시 불러도 사람이 다시 넣은 체크는 빼지 않는다", async () => {
-  const { w, undo, all, last } = await mixed()
-  for (const [hook, text] of [
-    ["before", "덮인 글"],
-    ["after", "나중 글"],
-  ] as const)
-    w.live![hook] = (name) => {
-      if (name !== "PATCH issue") return
-      delete w.live![hook]
-      edit(w, `${all}\n\n${text}`)
-    }
-  const first = await undo()
-  assert.equal(first.code, 1)
-  assert.match(first.out, /건드리지 않았다: 하나/)
-  const got = await undo()
-  assert.deepEqual([got.code, w.body], [0, last + "\n\n나중 글"], got.err)
-  assert.match(got.out, /조건 2개의 체크를 뺐다/)
-})
 
 test("되돌리기가 끊긴 뒤 이어 가면 실제로 뺀 조건 수와 건드리지 않은 조건을 알린다", async () => {
   const { f, w, undo, last } = await mixed()
@@ -277,7 +331,7 @@ test("되돌리기가 끊긴 뒤 이어 가면 실제로 뺀 조건 수와 건�
   const got = await undo()
   assert.deepEqual([got.code, w.body], [0, last], got.err)
   assert.match(got.out, /조건 2개의 체크를 뺐다/)
-  assert.match(got.out, /건드리지 않은 조건: 하나/)
+  assert.match(got.out, /다시 들어간 체크라 건드리지 않았다: 하나/)
 })
 
 test("체크를 넣다 알림으로 끝났으면 사람이 먼저 넣은 체크는 기록에 남기지 않아 되돌리기가 빼지 않는다", async () => {
