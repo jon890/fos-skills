@@ -57,7 +57,7 @@ import { otherBuild } from "../lib/machine/docker-build.ts"
 import { dockerCacheGb } from "../lib/machine/machine-config.ts"
 import { machineDir } from "../lib/machine/machine.ts"
 import { OwnerLockBusy, withOwnerLock } from "../lib/owner-lock.ts"
-import { groupGone, holderOf, type Holder } from "../lib/holder.ts"
+import { groupGone, holderOf, type GroupWait, type Holder } from "../lib/holder.ts"
 import { killGroup, run, runAsync, type RunOptions, type RunResult } from "../lib/proc.ts"
 import { Queue } from "../slot/heavy-slot.ts"
 import { dockerCacheFile, doneToday, readDockerCache, withinDay } from "./steps/docker-cache.ts"
@@ -387,6 +387,11 @@ export async function runDockerCacheJob(io: JobIo): Promise<void> {
 // 그룹에 남은 프로세스가 이 명령인지 가릴 글. docker 가 buildx 플러그인을 띄우면 앞의 이름은 바뀌고 prune 부터는 그대로다
 const groupMark = (args: string[]): string => args.slice(1).join(" ")
 
+// 명령이 끝난 뒤 남은 그룹을 기다리는 값. spentMs 는 명령을 띄운 뒤 지난 시간이다. 이미 시간을 넘겨 끊은 명령의 그룹은 바로 끝낸다
+export function groupWait(timedOut: boolean, spentMs: number): GroupWait {
+  return { limitMs: timedOut ? 0 : PRUNE_MS - spentMs, graceMs: GROUP_KILL_MS, pollMs: GROUP_POLL_MS, kill: (pid) => killGroup(pid, "SIGKILL") }
+}
+
 // 지우는 명령을 띄우고 그룹이 모두 끝난 뒤에 돌아온다. 래퍼가 먼저 죽으면 runAsync 는 진짜 docker 가 남아 있어도 끝난다. 줄이기의 시간 제한까지 기다리고, 넘기면 그룹에 KILL 을 보낸다.
 // 그래도 남으면 잠금과 빌드 자리는 그 그룹이 끝날 때까지 놓이지 않는다
 async function runPrune(env: NonNullable<RunOptions["env"]>, args: string[], ready: (pid: number) => Promise<void>): Promise<RunResult> {
@@ -402,7 +407,7 @@ async function runPrune(env: NonNullable<RunOptions["env"]>, args: string[], rea
       await ready(pid)
     },
   })
-  if (holder) await groupGone(holder, { limitMs: done.timedOut ? 0 : PRUNE_MS - (performance.now() - began), graceMs: GROUP_KILL_MS, pollMs: GROUP_POLL_MS, kill: (pid) => killGroup(pid, "SIGKILL") })
+  if (holder) await groupGone(holder, groupWait(done.timedOut, performance.now() - began))
   return done
 }
 

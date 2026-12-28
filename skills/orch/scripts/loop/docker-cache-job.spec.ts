@@ -15,7 +15,7 @@ import { withLocker } from "../lib/flock.ts"
 import { withRun, type RunOptions, type RunResult } from "../lib/proc.ts"
 import { withPidTable } from "../lib/process.ts"
 import { Queue } from "../slot/heavy-slot.ts"
-import { engineEnv, LIMIT_OPTIONS, main, nextRun, pruneArgs, pruneOptions, reclaimableBytes, WAITER } from "./docker-cache-job.ts"
+import { engineEnv, groupWait, LIMIT_OPTIONS, main, nextRun, pruneArgs, pruneOptions, reclaimableBytes, WAITER } from "./docker-cache-job.ts"
 
 const GB = 1e9
 const GIB = 1024 ** 3
@@ -667,6 +667,8 @@ describe("이미지 빌드", () => {
         if (!table.live.has(pid)) throw Object.assign(new Error("ESRCH"), { code: "ESRCH" })
       },
       ps(argv: string[]): string {
+        // -ww 가 없으면 ps 가 긴 명령줄을 잘라 산 명령을 끝난 것으로 볼 수 있다
+        if (argv.includes("pgid=,stat=,command=")) assert.ok(argv.includes("-ww"))
         if (argv.includes("pgid=,stat=,command=")) return `${COMMAND_PID} ${table.state} /x/docker builder prune -f --max-used-space 20000000000\n`
         if (argv.includes("lstart=")) return table.later
         return argv.some((arg) => arg.includes("lstart=")) ? [DEAD_PID, COMMAND_PID].map((pid) => `${pid} ${table.later} node x\n`).join("") : ""
@@ -757,6 +759,46 @@ describe("이미지 빌드", () => {
     assert.equal(r.prunes.length, 1)
     assert.equal(existsSync(join(m.machineDir, "docker-cache.lock")), false)
     assert.deepEqual(readdirSync(join(m.machineDir, "docker-build-slot")), [])
+  })
+
+  test("시간을 넘겨 끊었는데 그룹이 남았으면 그룹 전체에 KILL 을 보낸다. 그 번호를 다른 프로세스가 다시 썼으면 보내지 않는다", async (t) => {
+    const kills: unknown[][] = []
+    const table = processes()
+    t.mock.method(process, "kill", (...args: unknown[]) => {
+      kills.push(args)
+      table.live.delete(-COMMAND_PID)
+      return true
+    })
+    for (const [reused, sent] of [
+      [false, [[-COMMAND_PID, "SIGKILL"]]],
+      [true, []],
+    ] as const) {
+      const m = machine()
+      const proc = join(m.root, "proc")
+      const stat = (ticks: number) => writeFileSync(join(proc, String(COMMAND_PID), "stat"), `${COMMAND_PID} (x) S ${Array(18).fill(0).join(" ")} ${ticks} 0`)
+      for (const dir of ["sys/kernel/random", String(COMMAND_PID)]) mkdirSync(join(proc, dir), { recursive: true })
+      writeFileSync(join(proc, "sys/kernel/random/boot_id"), "boot-1\n")
+      stat(4242)
+      m.setup.env = { ORCH_MEMORY_ROOT: m.root }
+      m.setup.ps = (argv) => table.ps(argv)
+      m.engines.colima.prune = () => ({ code: 124, timedOut: true })
+      m.setup.running = async () => {
+        table.live.add(-COMMAND_PID)
+        if (reused) {
+          table.live.add(COMMAND_PID)
+          stat(4243)
+        }
+      }
+      kills.length = 0
+      await withPidTable(table, () => m.go())
+      assert.deepEqual(kills, sent)
+    }
+  })
+
+  test("남은 그룹은 줄이기의 시간 제한까지만 기다리고, 끝낸 뒤에도 남으면 10초 뒤 그만둔다", () => {
+    const pick = ({ limitMs, graceMs }: ReturnType<typeof groupWait>) => [limitMs, graceMs]
+    assert.deepEqual(pick(groupWait(false, 60_000)), [29 * 60_000, 10_000])
+    assert.deepEqual(pick(groupWait(true, 60_000)), [0, 10_000])
   })
 
   // 테스트가 프로세스를 띄우지 않아(test-speed DECISION20) 지킴이의 동작은 글로만 고정한다. 바꿀 때는 래퍼를 먼저 죽이고 진짜 명령이 끝나는지 직접 돌려 본다
