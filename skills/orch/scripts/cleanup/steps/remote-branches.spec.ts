@@ -238,6 +238,17 @@ describe("닫힌 PR 의 원격 브랜치 남김 표시", () => {
     has(out, "기다리는 PR #44 상태를 읽지 못했다")
   })
 
+  test("남김 표시를 여는 기호가 깨져도 표시의 이름이 있으면 브랜치를 남긴다", async () => {
+    closedPr("feat-broken-marker", remoteOnly("feat-broken-marker"), {
+      number: 7,
+      state: "CLOSED",
+      body: '본문\n<!- orch-keep-branch {"reason":"보관","until":{"forever":true}} -->',
+    })
+    const out = await runSweep(APPLY)
+    kept("feat-broken-marker", out)
+    has(out, "브랜치 남김 표시 형식을 읽지 못했다")
+  })
+
   test("날짜 표시가 아직 지나지 않았으면 남기고, 지난 브랜치는 지운다", async () => {
     marked({ reason: "내일 다시 본다", until: { at: "2999-01-01T00:00:00.000Z" } })
     closedPr("feat-retired", remoteOnly("feat-retired"), {

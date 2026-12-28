@@ -32,9 +32,8 @@ function isUntil(value: unknown): value is RemoteKeepUntil {
 }
 
 export function readRemoteKeep(body: string): { line: string; mark: Mark } | { error: string } | null {
-  const markStart = /<!--\s*orch-keep-branch\b/
-  if (!markStart.test(body)) return null
-  const found = body.split("\n").filter((line) => markStart.test(line))
+  const found = body.split("\n").filter((line) => line.includes(TAG))
+  if (!found.length) return null
   if (found.length !== 1) return { error: "브랜치 남김 표시 형식을 읽지 못했다" }
   const line = found[0]
   const tag = line.trim()
