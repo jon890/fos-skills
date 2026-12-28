@@ -125,7 +125,7 @@ import { CheckPending, CheckStop, HeadChanged, Stop, StepState, Usage } from "./
 import { DECLINED_BOT_OPTION, parseArgs } from "./steps/options.ts"
 import { followedBaseMerge, gatePr } from "./steps/pr.ts"
 import type { GatePr } from "./steps/pr.ts"
-import { log, nap, slowedPoll, stop } from "./steps/runtime.ts"
+import { log, nap, resumeDelay, slowedPoll, stop } from "./steps/runtime.ts"
 import { readQueueEnv } from "./steps/setup.ts"
 
 const SCRIPT = fileURLToPath(import.meta.url)
@@ -314,7 +314,9 @@ async function gate(stepContext: StepContext, state: StepState, n: string, reque
         const seconds = Math.max(1, Math.ceil((retryAt - Date.now()) / 1000))
         if (!state.o.wait || seconds >= (stepContext.waitLeft?.() ?? 0)) return last
         process.stderr.write(`API-WAIT ${n} ${pending}\n`)
-        await nap(stepContext, seconds)
+        // 같은 한도를 기다린 다른 검사와 한꺼번에 다시 묻지 않게 흩는다. 남은 대기 시간을 넘기면 흩지 않는다
+        const spread = reset === undefined ? 0 : resumeDelay(stepContext) / 1000
+        await nap(stepContext, seconds + spread < (stepContext.waitLeft?.() ?? Infinity) ? seconds + spread : seconds)
       }
     }
   }
