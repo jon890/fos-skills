@@ -868,6 +868,11 @@ test("Codex는 따로 켜고 작은 고침, 구현 단계, 클라우드 전용 �
   meta.cloud = true
   assert.deepEqual(cloudSpecProblems(meta), [])
   for (const grant of ["push", "pr-create"]) assert.ok(cloudSpecProblems({ ...meta, permissions: [grant] }).length)
+  assert.deepEqual(
+    cloudSpecProblems({ ...meta, merge: { draft: "배포 뒤에 연다" } }).map((problem) => problem.path),
+    [["merge", "draft"]],
+    "맥이 Ready 로 여는 PR 에는 Draft 로 남길 일을 받지 않는다",
+  )
   assert.deepEqual(cloudSpecProblems({ ...meta, loop: { spec: SPEC, stages: "implementation 2/3" } }), [])
   assert.ok(cloudSpecProblems({ ...meta, loop: { spec: SPEC, stages: "plan, implementation" } }).length, "다른 단계가 섞이면 받지 않는다")
 })

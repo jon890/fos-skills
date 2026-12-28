@@ -29,7 +29,9 @@ const GAP = "(?:[ \\t]*[\\r\\n\\u2028\\u2029]\\s*)?"
 const spread = (atoms: string[]) => atoms.join(GAP)
 const HEX = "[\\da-f]"
 const UUID = [8, 4, 4, 4, 12].map((length) => spread(Array<string>(length).fill(HEX))).join(`${GAP}-${GAP}`)
-const TAIL = `[\\w-](?:${GAP}[\\w-])*`
+// 다음 줄까지 잇는 것은 앞 조각에 숫자가 있고 다음 줄이 숫자 든 네 글자 이상으로 시작할 때다. thread-safe 뒤의 글은 남긴다
+const BREAK = "[ \\t]*[\\r\\n\\u2028\\u2029]\\s*"
+const TAIL = `(?:[\\w-]*\\d[\\w-]*(?:${BREAK}(?=[\\w-]*\\d)[\\w-]{4,})*|[\\w-]+)`
 const ASSIGNED = new RegExp(`(\\b${spread([..."thread"])}${GAP}[_ ]${GAP}${spread([..."id"])}["']?\\s*[:=]\\s*["']?)${TAIL}`, "gi")
 const NAMED = new RegExp(`\\b(?:(?:${spread([..."thread"])}${GAP}[_-]|${spread([..."task_e_"])})${GAP}${TAIL}|${UUID}\\b)`, "gi")
 
@@ -44,7 +46,7 @@ function redactAddresses(text: string): string {
       .replace(/\b[a-z][\w+.-]{0,30}:\/\/\S+/gi, "[주소]")
       // 끝이 글자인 도메인만 메일이다. typescript@5.4.2 같은 버전 표기는 남긴다
       .replace(/[\w.+-]{1,64}@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}/gi, "[메일]")
-      .replace(/\b(?:www\.\S+|(?:[\w-]{1,63}\.){1,8}(?:com|net|org|io|ai|dev|app|kr)\b(?::\d+)?\/[^\s)\]"'`]*)/gi, "[주소]")
+      .replace(/(?<![\w.-])(?:www\.\S+|(?:[\w-]{1,63}\.){1,8}(?:com|net|org|io|ai|dev|app|kr|co|corp|internal|local|lan|intra)(?![\w-]|\.[a-z])(?::\d+)?(?:\/[^\s)\]"'`]*)?)/gi, "[주소]")
       .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, "[주소]")
       .replace(/(?<![\w.])(?:~|\/(?:Users|home))\/[^\s"'`)\]]*/g, "[경로]")
   )

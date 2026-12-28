@@ -133,6 +133,9 @@ export function cloudSpecProblems(meta: SpecFrontmatter, _defaultBranch?: string
   }
   if (meta.worker.agent === "codex") {
     if (!meta.permissions.includes("push")) found.push({ path: ["permissions"], text: "Codex 클라우드에 push 허락이 없다" })
+    // Codex 의 PR 은 맥이 Ready 로 연다. Draft 로 남겨야 하는 일을 받으면 머지 대상이 된다
+    if (meta.merge?.draft !== undefined)
+      found.push({ path: ["merge", "draft"], text: "Codex 클라우드의 PR 은 Draft 로 열지 못한다. `merge.draft` 를 적은 일은 맥에서 띄우거나 worker.agent 를 claude 로 적는다" })
   } else if (meta.worker.agent !== "claude") found.push({ path: ["worker", "agent"], text: "이 에이전트는 클라우드에 맡길 수 없다" })
   if (!meta.permissions.includes("pr-create")) found.push({ path: ["permissions"], text: "클라우드 작업은 PR 로 끝난다. permissions 에 pr-create 가 없다" })
   if (meta.reserve !== undefined) found.push({ path: ["reserve"], text: "번호 예약은 맥에서만 한다. 예약이 있는 지시서는 클라우드에 맡길 수 없다" })

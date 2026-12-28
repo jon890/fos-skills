@@ -56,7 +56,7 @@ for (const [scenario, result, reason] of [
   ["사유가 없어도 중단으로 판정", "stopped", undefined],
   ["문자열이 아닌 사유가 와도 결정 필요로 판정", "decision", 42],
   ["여러 줄의 사유를 한 줄로 저장", "stopped", "  첫 줄\r\n둘째 줄\n"],
-  ["두 줄로 나뉜 식별자를 가려서 저장", "stopped", "thread_abc\ndef 와 0F0F0F0F-1111-22\n22-3333-444444444444"],
+  ["두 줄로 나뉜 식별자를 가려서 저장", "stopped", "thread_abc123\ndef456 와 0F0F0F0F-1111-22\n22-3333-444444444444"],
   ["공백만 든 사유가 와도 중단으로 판정", "stopped", " \n "],
 ] as const) {
   test("Codex 답에서 " + scenario + "한다", async () => {
@@ -162,6 +162,9 @@ test("완료 답의 설명은 줄바꿈으로 나뉘거나 대소문자가 다�
       "주소 https://chatgpt.com/codex/tasks/task_e_1 와 example.com/s/abc, someone@example.com, 10.0.0.1, ~/sample/work 이다.",
       "<!-- orch-cloud other --> closes #12, GH-3, @octocat. thread-safe 하게 고쳤다.",
       "actions/checkout@v4.2.2 와 typescript@5.4.2 로 올렸다.",
+      "build.example.com 과 db.example.corp:5432, package.json, .env.local, codex-run.ts:137 을 봤다.",
+      "잠금을 thread-safe",
+      "3000번 호출로 확인했다.",
     ].join("\n")
     const answer = { id, branch, result: "done", head: "b".repeat(40), title: "[skip ci] fixes #1\n두 번째 줄 " + "가".repeat(200), summary, checks: ["node --test 통과", `${env} 확인`] }
     async function* lines() {
@@ -181,6 +184,9 @@ test("완료 답의 설명은 줄바꿈으로 나뉘거나 대소문자가 다�
         "주소 [주소] 와 [주소] [메일], [주소], [경로] 이다.",
         "<! -- orch-cloud other --> closes # 12, GH- 3, @ octocat. thread-safe 하게 고쳤다.",
         "actions/checkout@v4.2.2 와 typescript@5.4.2 로 올렸다.",
+        "[주소] 과 [주소], package.json, .env.local, codex-run.ts:137 을 봤다.",
+        "잠금을 thread-safe",
+        "3000번 호출로 확인했다.",
       ].join("\n"),
     )
     assert.equal(text.checks, "node --test 통과\n[가림] 확인")

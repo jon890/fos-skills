@@ -60,7 +60,7 @@ function find(repo: string, row: CloudRecord) {
 
 function permitted(repo: string, row: CloudRecord) {
   const meta = specMeta(row.spec)
-  return meta?.branch === row.branch && meta.permissions.includes("pr-create") && (prBaseOf(meta) ?? ghRepoFacts(repo, row.codex!.slug).defaultBranch) === row.base
+  return meta?.branch === row.branch && meta.permissions.includes("pr-create") && meta.merge?.draft === undefined && (prBaseOf(meta) ?? ghRepoFacts(repo, row.codex!.slug).defaultBranch) === row.base
 }
 
 // 보드에 이슈가 연결된 작업은 본문에 그 주소가 없으면 머지 검사가 막는다. 읽지 못하면 줄 없이 열어 그 검사가 알리게 한다
