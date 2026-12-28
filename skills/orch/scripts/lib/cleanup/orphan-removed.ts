@@ -94,7 +94,7 @@ export async function sendRemovedNotice(repo: string, run: string | null, send: 
       }
       run = main
     }
-    send("ORPHAN-REMOVED", null, [`저장소 ${repo}`, `주인이 없고 남은 작업도 없어 ${items.length}개를 지웠다.`, ...items.map((item) => itemText(repo, item))].join("\n"), run)
+    send("ORPHAN-REMOVED", null, [`저장소 ${repo}`, `주인이 없어 ${items.length}개를 지웠다.`, ...items.map((item) => itemText(repo, item))].join("\n"), run)
     saveRemoved(repo, [])
     return items.length
   })

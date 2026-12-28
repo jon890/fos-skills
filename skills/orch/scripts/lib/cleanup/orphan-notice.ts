@@ -189,7 +189,9 @@ function dailyNotice(repo: string, saved: Orphans, now: number): DailyNotice {
   if (temps || (due && day.worth && daysPast(saved.temp_notified_at, now, TEMP_NOTICE_MS))) {
     return { notice: { text: [...(due ? day.lines : []), ...(temps ? [temps.text] : [])].join("\n"), count: temps?.count ?? 1 }, patch: { temp_notified_at: at, ...counted } }
   }
-  return { notice: null, patch: !saved.daily || (due && !day.worth) ? counted : null }
+  // 알릴 임시 워크트리가 하루 제한만 기다리면 셈도 그 알림까지 미룬다. 여기서 새로 시작하면 두 시각이 어긋난 채 날마다 빠진다
+  const waiting = Object.values(saved.entries).some((entry) => tempKept(entry, now))
+  return { notice: null, patch: !saved.daily || (due && !day.worth && !waiting) ? counted : null }
 }
 
 // 남긴 임시 워크트리를 저장소의 주 Run 에 알리고 그 수를 돌려준다. 보내지 못하면 던지고 시각을 적지 않는다

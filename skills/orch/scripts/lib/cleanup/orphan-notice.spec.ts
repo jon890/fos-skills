@@ -270,6 +270,17 @@ describe("하루 셈", () => {
     assert.match(texts[1], /^하루 셈: 지움 0개, 남김 1개\(고친 파일 1\)\n임시 워크트리 1개를/)
   })
 
+  test("셈을 시작한 때와 임시 워크트리를 알린 때가 달라도 하루 셈이 빠지지 않고, 알림은 하루에 하나다", async () => {
+    const path = join(fx.repo, "worktrees", "repo", "temp-a")
+    put({ [path]: { verdict: "notify", reasons: ["커밋 안 된 변경 1개"], path, branch: "", cause: "changes", temp } }, { temp_notified_at: new Date(START - GRACE_MS / 2).toISOString() })
+    for (let hour = 0; hour < 24 * 5; hour++) await send(hour / 24)
+    assert.equal(texts.length, 5)
+    assert.deepEqual(
+      texts.map((text) => text.startsWith("하루 셈")),
+      [false, true, true, true, true],
+    )
+  })
+
   test("루프가 꺼진 저장소의 셈은 저장소의 알림을 받을 Run 하나에 보낸다", async () => {
     put(branchEntry("a", { cause: "changes" }))
     const other = (days: number) => world(() => sendOtherRepoNotice(fx.repo, "run_loop", START + days * GRACE_MS))
