@@ -447,7 +447,7 @@ function syncBoards(record: RequestRecord, again = false): { record: RequestReco
   // 두 경로를 모두 알 때만 같은 보드로 본다. 한쪽이라도 모르면 보낸 쪽 반영을 끝난 것으로 적지 않는다
   const shared = fromFile !== null && "path" in fromFile && "path" in toFile && fromFile.path === toFile.path
   const wanted = (side: BoardSide) => (recover ? pending.includes(side) : !again || retry.includes(side))
-  // 저장하는 제목은 요청 제목 그대로다. 보낸 곳과 번호는 칸과 항목 id 로 남기고 보드 창이 requestDisplayName 으로 그린다
+  // 저장하는 제목은 요청 제목 그대로다. 보낸 곳과 번호는 칸과 항목 id 로 남기고 보드 창이 제목 뒤에 흐리게 붙인다
   const put = (side: BoardSide, repo: string, file: ReturnType<typeof boardFileOf>, item: string, tag: Fields, head: string): BoardOutcome =>
     "error" in file ? { repo, item, result: "failed", error: file.error } : writeItem(repo, file.path, item, record.title, tag, head, line, closed, pending.includes(side), recover, again)
   const to = wanted("to") ? put("to", record.repo, toFile, record.board.to, record.repo !== record.from.repo ? { "request-from": repoName(record.from.repo) } : {}, receiverBoardHead(record)) : null
@@ -493,7 +493,7 @@ export function replyPlan(record: RequestRecord): { target: string; unreachable:
 }
 
 // 사람에게 전하는 요청 이름 「REQ46 「보드 단계 정리」」 이다. 꼴은 work-board 의 requestDisplayName 하나다.
-// 명령 출력 줄 끝과 알림 본문이 이 함수를 쓴다. 알림 제목과 보드 창은 requestDisplayName 을 직접 쓴다.
+// 명령 출력 줄 끝과 알림 본문이 이 함수를 쓴다. 알림 제목은 requestDisplayName 을 직접 쓴다.
 // 명령 인자와 기록 파일 이름은 R46 을 그대로 쓴다
 export function requestName(record: Pick<RequestRecord, "number" | "title">): string {
   return requestDisplayName(record.number, record.title)
