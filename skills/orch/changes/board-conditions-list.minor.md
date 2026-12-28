@@ -1,4 +1,0 @@
-- 이슈의 끝나는 조건과 머지된 PR 을 읽어 닫을 이슈와 닫지 못하는 이유를 보여 주는 `orch board conditions` 가 생겼어요. 이슈는 바꾸지 않아요.
-- 저장소 설정 `issues.close_by_conditions` 를 켜면 한 시간마다 목록을 새로 만들어요. 기본은 꺼짐이고, 켜기 전에는 `--dry-run` 으로 미리 볼 수 있어요.
-- 설정을 켠 저장소의 worker 는 `orch board conditions --pr-block <이슈>` 로 끝낸 조건을 PR 본문에 적으라는 안내를 받아요.
-- 다시 열린 이슈를 새 근거로 닫을 때 되돌린 PR 은 근거로 세지 않아요.
