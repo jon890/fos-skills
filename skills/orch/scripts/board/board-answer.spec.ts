@@ -168,6 +168,41 @@ test("작업 항목의 참고 줄은 고를 줄로 세지 않는다", async () =
   save([item({ status: "decide", details: [line("1. 색을 정한다"), line("참고: 배경")] })])
   assert.match((await orch(["answer", "x", "--text", "파랑"])).out, /^BOARD-ANSWER x 1 status=decide left=1/)
   assert.deepEqual(handled(), ["사용자 답: 파랑 (항목 x: 1. 색을 정한다)"])
+  // 참고 줄만 남은 뒤 다시 부르면 같은 답은 넘어가고 다른 답은 거절한다
+  await ok(["answer", "x", "--text", "파랑"], "BOARD-ANSWER x already")
+  const other = await orch(["answer", "x", "--text", "빨강"])
+  assert.equal(other.code, 1)
+  assert.match(other.out, /오늘 다른 답도 남았다.*--undo/)
+  assert.equal(handled().length, 1)
+})
+
+test("답한 줄을 clear-done 으로 지운 뒤에도 줄 없이 답하면 남은 할 일을 끝내지 않는다", async () => {
+  save([item({ details: [line("1. [ask] 색을 정한다"), line("2. 구현")] })])
+  await ok(["answer", "x", "--text", "파랑"], "BOARD-ANSWER x 1 status=doing left=1")
+  assert.equal((await orch(["clear-done", "x"])).code, 0)
+  for (const answer of ["빨강", "파랑"]) {
+    const again = await orch(["answer", "x", "--text", answer])
+    assert.equal(again.code, 1, again.out)
+    assert.match(again.out, /고른다: 1\. 구현\. .*orch night add/)
+  }
+  assert.deepEqual(items()[0].details, [line("1. 구현")])
+  assert.equal(handled().length, 1)
+})
+
+test("하나뿐인 줄에 답하다 보드 저장 앞에서 끊겨도 다시 부르면 이어 간다", async () => {
+  save([item({ details: [line("1. 색을 정한다")] }), item({ id: "note", status: "decide", title: "색을 정한다", details: [line("참고: 배경")] })])
+  for (const [id, output] of [
+    ["x", "BOARD-ANSWER x 1 status=doing left=0"],
+    ["note", "BOARD-ANSWER note L1 status=done left=0"],
+  ]) {
+    boardWriteSeam.before = () => {
+      throw new Error("끊김")
+    }
+    assert.equal((await orch(["answer", id, "--text", "파랑"])).code, 1)
+    delete boardWriteSeam.before
+    await ok(["answer", id, "--text", "파랑"], output)
+  }
+  assert.equal(handled().length, 2)
 })
 
 test("작업 항목에 줄 없이 답하다 보드 저장 앞에서 끊겨도 다시 부르면 이어 간다", async () => {
