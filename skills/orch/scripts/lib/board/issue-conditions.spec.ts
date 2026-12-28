@@ -4,219 +4,16 @@ import assert from "node:assert/strict"
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { mock, test } from "node:test"
-import { claimFixture, claimMarker, inClaim, ISSUE, KEY, ME, PEER, type ClaimFixture } from "../../../tests/helpers/claims-fixture.ts"
+import { claimMarker, inClaim, ISSUE, KEY, ME, PEER, type ClaimFixture } from "../../../tests/helpers/claims-fixture.ts"
+import { BODY, command as run, fixture, marked, NOW, ON, readOnly, rounds, row, SLUG, within, world, type Options, type World } from "../../../tests/helpers/conditions-world.ts"
 import { main as conditionsMain } from "../../board/board-conditions.ts"
 import { refresh } from "../../board/board-refresh.ts"
 import { conditionBlock } from "../../core/issue-text.ts"
 import { HOUR, shareLeft } from "../github/refresh-budget.ts"
 import { machineGhDir } from "../github/gh-rate-limit.ts"
-import { withOutside } from "../github/outside.ts"
-import { withRun, withRunAsync, type RunResult } from "../proc.ts"
-import type { Conditions } from "./issue-conditions.ts"
+import { withRunAsync } from "../proc.ts"
 import { closeByConditions, issueLinks, tellsConditions } from "./issues.ts"
 import { refreshStore } from "./refresh-state.ts"
-
-const SLUG = "jon890/fos-skills"
-const NOW = Date.parse("2026-12-28T00:00:00Z")
-const MERGED = "2026-12-20T00:00:00Z"
-const BODY = "끝나는 조건:\n\n- [ ] 조건 하나\n- [x] 조건 둘"
-const ON = { issues: { close_by_conditions: true } }
-
-type Pr = {
-  body?: string
-  author?: string
-  editors?: string[]
-  edits?: number
-  deleted?: boolean
-  editedAt?: string
-  mergedAt?: string
-  base?: string
-  state?: string
-  repo?: string
-  revertedBy?: number[]
-  more?: boolean
-  updated?: string
-}
-type World = {
-  body: string
-  prs: Record<number, Pr>
-  reopened?: string
-  comments: { id: number; login: string; body: string; bot?: boolean }[]
-  permissions: Record<string, string>
-  viewer: string
-  // 기본 브랜치의 되돌림 커밋
-  log: { sha: string; message: string }[]
-  fetchFails?: boolean
-  // 읽은 질의와, 권한 조회가 아닌 REST 호출
-  queries: string[]
-  others: string[][]
-  onAnswer?: (page: any, q: string) => void
-}
-
-const marked = (conditions = ["조건 하나"]) => conditionBlock(ISSUE, conditions)
-
-// 기본은 PR 9 가 남은 조건을 끝냈다고 적은 이슈다. 보드에는 연결이 없다
-const world = (extra: Partial<World> = {}): World => ({
-  body: BODY,
-  prs: { 9: { body: marked() } },
-  comments: [],
-  permissions: { jon890: "admin", helper: "write", outsider: "read" },
-  viewer: "jon890",
-  log: [],
-  queries: [],
-  others: [],
-  ...extra,
-})
-
-function github(w: World) {
-  const http = (status: number, body: unknown) => ({ code: status < 400 ? 0 : 1, stdout: `HTTP/2.0 ${status} x\r\n\r\n${JSON.stringify(body)}`, stderr: "", timedOut: false })
-  const user = (login: string, bot = false) => ({ __typename: bot ? "Bot" : "User", login })
-  const whole = <T>(nodes: T[], more = false) => ({ pageInfo: { hasNextPage: more, endCursor: more ? "next" : null }, nodes })
-  const source = (n: number, body = "") => {
-    const pr = w.prs[n] ?? {}
-    return { __typename: "PullRequest", number: n, state: pr.state ?? "MERGED", updatedAt: pr.updated ?? "1", baseRefName: pr.base ?? "main", repository: { nameWithOwner: pr.repo ?? SLUG }, body }
-  }
-  const crossed = (n: number, body = "") => ({ __typename: "CrossReferencedEvent", source: source(n, body) })
-  const answer = (q: string, data: unknown) => {
-    const body = { data }
-    w.onAnswer?.(body, q)
-    return http(200, body)
-  }
-  return {
-    refreshPage(q: string | null) {
-      const bucket = { limit: 5000, remaining: 4900, reset: Date.now() / 1000 + 3600 }
-      if (q === null) return http(200, { resources: { graphql: bucket, core: bucket } })
-      assert.doesNotMatch(q, /mutation/)
-      w.queries.push(q)
-      const rateLimit = { cost: 1 }
-      const repository: Record<string, unknown> = { defaultBranchRef: { name: "main" } }
-      if (q.includes("viewer{login}")) {
-        const events = [...(w.reopened ? [{ __typename: "ReopenedEvent", createdAt: w.reopened }] : []), ...Object.keys(w.prs).map((n) => crossed(Number(n)))]
-        const issue = { number: 7, url: ISSUE, title: "이슈 제목", body: w.body, updatedAt: "1", viewerDidAuthor: true, timelineItems: whole(events) }
-        if (q.includes("issues(")) repository.issues = whole(q.includes(`createdBy:"${w.viewer}"`) ? [issue] : [])
-        return answer(q, { rateLimit, viewer: { login: w.viewer }, repository })
-      }
-      if (q.includes(":pullRequest(")) {
-        for (const [, id] of q.matchAll(/p(\d+):pullRequest/g)) {
-          const n = Number(id)
-          const pr = w.prs[n] ?? {}
-          const editors = pr.editors ?? []
-          repository["p" + n] = {
-            ...source(n, pr.body),
-            mergedAt: pr.mergedAt ?? MERGED,
-            lastEditedAt: pr.editedAt ?? null,
-            mergeCommit: { oid: String(n).padStart(40, "a") },
-            author: user(pr.author ?? "helper"),
-            userContentEdits: { totalCount: pr.edits ?? editors.length, nodes: editors.map((login) => ({ deletedAt: pr.deleted ? MERGED : null, editor: user(login) })) },
-            timelineItems: whole(
-              (pr.revertedBy ?? []).map((by) => crossed(by, `Reverts ${SLUG}#${n}`)),
-              pr.more,
-            ),
-          }
-        }
-        return answer(q, { rateLimit, repository })
-      }
-      if (q.includes("comments(")) {
-        const comments = w.comments.map((c) => ({ databaseId: c.id, body: c.body, author: user(c.login, c.bot) }))
-        return answer(q, { rateLimit, repository: { i7: { updatedAt: "1", comments: whole(comments) } } })
-      }
-      // 보드에 연결한 이슈를 읽는 지금까지의 새로 고침 질의
-      const page = { ...whole([]), totalCount: 0 }
-      const rows = [...q.matchAll(/(r\d+):repository[^}]*?number:(\d+)\)/g)].map(([, row, n]) => [
-        row,
-        {
-          value: q.includes("projectItems")
-            ? { number: Number(n), projectItems: page }
-            : { __typename: "Issue", number: Number(n), state: "OPEN", updatedAt: "1", body: w.body, lastEditedAt: null, timelineItems: page },
-        },
-      ])
-      return answer(q, { rateLimit, ...Object.fromEntries(rows) })
-    },
-    refreshRest(args: readonly string[]) {
-      const login = /collaborators\/(.+)\/permission$/.exec(args[0])?.[1]
-      if (args.length === 1 && login) return w.permissions[login] ? http(200, { permission: w.permissions[login] }) : http(404, {})
-      w.others.push([...args])
-      return http(500, {})
-    },
-  }
-}
-
-type Options = { config?: unknown; machine?: unknown; item?: Record<string, unknown> | null; record?: Record<string, unknown> | null; closure?: Record<string, unknown>; handoff?: boolean }
-
-// item 을 주지 않으면 보드에 연결이 없다
-function fixture({ config = ON, machine, item = null, record = null, closure }: Options = {}): ClaimFixture {
-  const f = claimFixture([], {}, item)
-  writeFileSync(join(f.repo, ".orch", "config.json"), typeof config === "string" ? config : JSON.stringify(config))
-  f.env.ORCH_MACHINE_DIR = join(f.root, "machine")
-  f.env.ORCH_MACHINE_CONFIG = join(f.root, "machine-config.json")
-  f.env.ORCH_GH_CACHE = "0"
-  if (machine) writeFileSync(f.env.ORCH_MACHINE_CONFIG, JSON.stringify(machine))
-  const file = join(f.repo, ".orch", "state", "issues.json")
-  mkdirSync(dirname(file), { recursive: true })
-  const linked = record && {
-    item: "feat-a",
-    feature: null,
-    issue: ISSUE,
-    source: "explicit",
-    repo: f.repo,
-    state: "linked",
-    lastStatus: "done",
-    mergedPrs: null,
-    finalPr: null,
-    missing: 0,
-    linkedAt: MERGED,
-    ...record,
-  }
-  writeFileSync(file, JSON.stringify({ baseline: {}, items: linked ? { "feat-a": linked } : {}, closures: closure ? { [KEY]: closure } : {} }))
-  return f
-}
-
-// git 의 fetch 와 되돌림 커밋만 바꿔 답하고, 그 밖의 명령(gh, orca)은 없어야 한다
-function within<T>(f: ClaimFixture, w: World, action: () => Promise<T>): Promise<T> {
-  const reply = (code: number, stdout = ""): RunResult => ({ code, stdout, stderr: "", timedOut: false })
-  return inClaim(f, () =>
-    withRun(
-      ([exe, ...args], opts = {}) => {
-        assert.equal(exe, "git", [exe, ...args].join(" "))
-        assert.ok(!args.includes("push"))
-        if (args.includes("fetch")) return reply(w.fetchFails ? 1 : 0)
-        if (args.includes("rev-list")) return reply(1)
-        if (args.includes("log")) return reply(0, w.log.map((c) => `${c.sha}\0${c.message}\x01\n`).join(""))
-        return f.git.run(args, { cwd: opts.cwd ?? f.repo, input: opts.input })
-      },
-      () => withOutside(github(w), action),
-    ),
-  )
-}
-
-// 쓰기 호출이 하나도 없다. 새로 고침의 REST 와 GitHub 포트를 모두 본다
-function readOnly(f: ClaimFixture, w: World): void {
-  assert.deepEqual(w.others, [])
-  assert.deepEqual(JSON.parse(readFileSync(f.state, "utf8")).calls ?? [], [])
-}
-
-async function rounds(f: ClaimFixture, w: World, count = 1, before: (round: number) => void = () => {}, ask = false): Promise<Conditions | undefined> {
-  mock.timers.enable({ apis: ["Date"], now: NOW })
-  try {
-    return await within(f, w, async () => {
-      for (let i = 1; i <= count; i++) {
-        before(i)
-        await refresh(f.repo, f.board, !ask, false, Date.now() + 30000, ask)
-        mock.timers.tick(HOUR)
-      }
-      readOnly(f, w)
-      return refreshStore(f.board, f.repo).read().conditions
-    })
-  } finally {
-    mock.timers.reset()
-  }
-}
-
-async function row(w: World, options: Options = {}) {
-  const found = await rounds(fixture(options), w)
-  assert.equal(found?.error, undefined)
-  return found!.rows[0]
-}
 
 const linkedDone: Options = { item: { status: "done" }, record: {} }
 
@@ -377,7 +174,7 @@ test("q 가 부른 회차는 질문을 기다리는 사람이 있어 목록을 �
 })
 
 test("바뀌지 않은 PR 은 다음 회차에 다시 읽지 않고, 닫을 이슈의 PR 은 되돌려졌는지 다시 읽는다", async () => {
-  const reads = (w: World) => w.queries.filter((q) => q.includes(":pullRequest(")).length
+  const reads = (w: World) => w.queries.filter((q) => /p\d+:pullRequest/.test(q)).length
   const idle = world({ prs: { 9: {} } })
   await rounds(fixture(), idle, 3)
   assert.equal(reads(idle), 1)
@@ -548,19 +345,7 @@ test("조건 조회는 시간당 예산의 절반까지만 쓰고 한 시간이 
 
 // ---- orch board conditions ----
 
-async function command(f: ClaimFixture, w: World, args: string[]) {
-  const out: string[] = []
-  const err: string[] = []
-  const log = mock.method(console, "log", (line: string) => void out.push(line))
-  const error = mock.method(console, "error", (line: string) => void err.push(line))
-  try {
-    const code = await within(f, w, () => conditionsMain([...args, "--repo", f.repo]))
-    return { code, out: out.join("\n"), err: err.join("\n") }
-  } finally {
-    log.mock.restore()
-    error.mock.restore()
-  }
-}
+const command = (f: ClaimFixture, w: World, args: string[]) => run(f, w, conditionsMain, args)
 
 test("orch board conditions 는 저장한 목록과 후보의 이유를 GitHub 를 부르지 않고 낸다", async () => {
   const f = fixture()

@@ -22,7 +22,11 @@ const KEYS = ["\x1b[B", "\r", "/board", "\r"]
 // progress 장면은 두 항목을 펼쳐 찍는다. 창으로 포커스를 옮겨(ctrl+x, tab) 둘째 항목의 「자세히」, 첫 항목의 「자세히」 를 누르고 입력란으로 돌아온다
 // 펼치면 그 아래에 단추가 늘어서 아래 항목부터 누른다. 앞의 단추는 「나머지 PR」 과 항목 제목이다
 const FOLD_KEY_MS = 700
-const FOLD_KEYS: Record<Scene, string[]> = { overview: [], full: [], progress: ["\x18", "\t", "\t", "\t", "\t", "\t", "\t", "\r", "\x1b[Z", "\x1b[Z", "\r", "\x18", "\t"] }
+// sync-running 장면은 창으로 포커스를 옮겨 u 를 누르고 입력란으로 돌아온다
+const FOLD_KEYS: Partial<Record<Scene, string[]>> = {
+  progress: ["\x18", "\t", "\t", "\t", "\t", "\t", "\t", "\r", "\x1b[Z", "\x1b[Z", "\r", "\x18", "\t"],
+  "sync-running": ["\x18", "\t", "u", "\x18", "\t"],
+}
 
 export function demoEnv(home: string, demo: DemoPaths): NodeJS.ProcessEnv {
   return {
@@ -88,7 +92,7 @@ export async function capture(base: string, scene: Scene, pluginDir: string, cla
         await wait(KEY_MS)
       }
       await wait(BOARD_MS)
-      for (const key of FOLD_KEYS[scene]) {
+      for (const key of FOLD_KEYS[scene] ?? []) {
         terminal.stdin.write(key)
         await wait(FOLD_KEY_MS)
       }

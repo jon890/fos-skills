@@ -1,5 +1,6 @@
 // 이슈의 끝나는 조건과 근거 PR 을 묶어 읽는다(docs/features/board/board-refresh/design.md 의 「조건으로 닫기」). 읽기만 한다.
 // 판정은 lib/board/issue-conditions.ts 가 한다. 끝 페이지까지 읽지 못하면 던지거나 읽지 못했다고 적는다.
+import { createHash } from "node:crypto"
 import { conditionMark, revertedNumbers, type ConditionMark } from "../../core/issue-text.ts"
 import type { Page } from "./refresh-budget.ts"
 
@@ -18,6 +19,8 @@ export type OpenIssue = {
 // 머지된 PR 하나에서 조건 판정에 쓰는 것만 남긴 값. 본문은 저장하지 않는다
 export type PrFact = {
   number: number
+  // 제목과 본문의 해시. 대조의 답을 이 값에 묶는다
+  rev: string
   updatedAt: string
   mergedAt: string
   // 기본 브랜치에 머지됐다
@@ -31,7 +34,13 @@ export type PrFact = {
   // 이 PR 을 되돌린다고 적은, 기본 브랜치에 머지된 PR. 이 PR 을 가리키는 PR 이 많아 다 읽지 못했으면 null 이다
   revertedBy: number[] | null
 }
-export type IssueComments = { updatedAt: string; comments: { id: number; login: string; author: string; body: string }[] }
+// rev 는 마지막으로 고친 시각이고, 고친 적이 없으면 쓴 시각이다. editor 는 마지막으로 고친 계정이다. 고친 적이 없으면 null, 사람 계정인지 확인하지 못했으면 빈 문자열이다
+export type IssueComment = { id: number; login: string; author: string; body: string; rev: string; editor: string | null }
+export type IssueComments = { updatedAt: string; comments: IssueComment[] }
+// 대조할 때 메인 세션이 읽는 PR 의 글. more 는 파일이 100개를 넘어 이름을 다 넣지 못했다는 뜻이다
+export type PrText = { number: number; rev: string; title: string; body: string; files: string[]; more: boolean }
+
+export const revOf = (...parts: string[]): string => createHash("sha256").update(JSON.stringify(parts)).digest("hex")
 
 type Actor = { __typename: string; login: string } | null
 type Connection<T> = { nodes: T[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } }
@@ -41,6 +50,7 @@ type IssueNode = { number: number; url: string; title: string; body: string; upd
 type PrNode = {
   number: number
   state: string
+  title: string
   body: string
   updatedAt: string
   mergedAt: string | null
@@ -147,7 +157,7 @@ function writersOf(pr: PrNode): string[] | null {
 export async function readPrFacts(slug: string, numbers: number[], query: Query, save: (facts: PrFact[]) => void = () => {}): Promise<{ base: string; facts: PrFact[] }> {
   const all: PrFact[] = []
   let base = ""
-  const fields = `number state body updatedAt mergedAt lastEditedAt baseRefName mergeCommit{oid} author${actor} userContentEdits(first:${EDITS}){totalCount nodes{deletedAt editor${actor}}} ${events(EVENTS, "body", "CROSS_REFERENCED_EVENT")}`
+  const fields = `number state title body updatedAt mergedAt lastEditedAt baseRefName mergeCommit{oid} author${actor} userContentEdits(first:${EDITS}){totalCount nodes{deletedAt editor${actor}}} ${events(EVENTS, "body", "CROSS_REFERENCED_EVENT")}`
   for (const batch of chunks([...new Set(numbers)], PRS)) {
     const { repository } = await ask<Record<string, PrNode | null> & { defaultBranchRef: { name: string } | null }>(
       slug,
@@ -160,11 +170,12 @@ export async function readPrFacts(slug: string, numbers: number[], query: Query,
     base = repository.defaultBranchRef.name
     const facts = batch.map((n): PrFact => {
       const pr: PrNode | null = repository["p" + n]
-      if (pr?.number !== n || pr.state !== "MERGED" || !pr.mergedAt || typeof pr.body !== "string") throw new Error(`PR #${n} 을 읽지 못했다`)
+      if (pr?.number !== n || pr.state !== "MERGED" || !pr.mergedAt || typeof pr.body !== "string" || typeof pr.title !== "string") throw new Error(`PR #${n} 을 읽지 못했다`)
       const more = next(pr.timelineItems) !== null
       const revertedBy = pr.timelineItems.nodes.flatMap(({ source }) => (mergedHere(source, slug, base) && revertedNumbers(source!.body, slug).includes(n) ? [source!.number] : []))
       return {
         number: n,
+        rev: revOf(pr.title, pr.body),
         updatedAt: pr.updatedAt,
         mergedAt: pr.mergedAt,
         onBase: pr.baseRefName === base,
@@ -181,14 +192,34 @@ export async function readPrFacts(slug: string, numbers: number[], query: Query,
   return { base, facts: all }
 }
 
+// 대조할 PR 의 본문과 바뀐 파일 이름을 읽는다
+export async function readPrTexts(slug: string, numbers: number[], query: Query): Promise<Map<number, PrText>> {
+  type Node = { number: number; title: string; body: string; files: { totalCount: number; nodes: { path: string }[] } | null }
+  const found = new Map<number, PrText>()
+  for (const batch of chunks([...new Set(numbers)], PRS)) {
+    const fields = batch.map((n) => `t${n}:pullRequest(number:${n}){number title body files(first:100){totalCount nodes{path}}}`)
+    const { repository } = await ask<Record<string, Node | null>>(slug, fields.join(" "), "conditions-texts", batch.length, query)
+    for (const n of batch) {
+      const pr = repository["t" + n]
+      if (pr?.number !== n || typeof pr.title !== "string" || typeof pr.body !== "string") throw new Error(`PR #${n} 의 본문을 읽지 못했다`)
+      const files = (pr.files?.nodes ?? []).map((one) => one.path)
+      found.set(n, { number: n, rev: revOf(pr.title, pr.body), title: pr.title, body: pr.body, files, more: !pr.files || pr.files.totalCount > files.length })
+    }
+  }
+  return found
+}
+
 // 이슈마다 댓글을 끝까지 읽는다
 export async function readComments(slug: string, numbers: number[], query: Query): Promise<Map<number, IssueComments>> {
-  type Node = { updatedAt: string; comments: Connection<{ databaseId: number; body: string; author: Actor }> }
+  type Node = { updatedAt: string; comments: Connection<{ databaseId: number; body: string; createdAt: string; lastEditedAt: string | null; author: Actor; editor: Actor }> }
   const found = new Map<number, IssueComments>()
   const cursors = new Map<number, string | null>(numbers.map((n) => [n, null]))
   while (cursors.size) {
     const batch = [...cursors].slice(0, TALKS)
-    const fields = batch.map(([n, after]) => `i${n}:issue(number:${n}){updatedAt comments(first:100${after ? ",after:" + quote(after) : ""}){${page} nodes{databaseId body author${actor}}}}`)
+    const fields = batch.map(
+      ([n, after]) =>
+        `i${n}:issue(number:${n}){updatedAt comments(first:100${after ? ",after:" + quote(after) : ""}){${page} nodes{databaseId body createdAt lastEditedAt author${actor} editor${actor}}}}`,
+    )
     const { repository } = await ask<Record<string, Node | null>>(slug, fields.join(" "), "conditions-comments", batch.length, query)
     for (const [n] of batch) {
       const issue = repository["i" + n]
@@ -196,7 +227,12 @@ export async function readComments(slug: string, numbers: number[], query: Query
       const row = found.get(n) ?? { updatedAt: issue.updatedAt, comments: [] }
       if (row.updatedAt !== issue.updatedAt) throw new Error("읽는 동안 이슈가 바뀌었다")
       // login 은 사람 계정일 때만 채운다. 앱의 댓글은 쓰기 권한을 확인할 수 없다
-      for (const c of issue.comments.nodes) row.comments.push({ id: c.databaseId, login: c.author?.__typename === "User" ? c.author.login : "", author: c.author?.login ?? "", body: c.body })
+      const person = (who: Actor) => (who?.__typename === "User" ? who.login : "")
+      for (const c of issue.comments.nodes) {
+        const rev = c.lastEditedAt ?? c.createdAt
+        if (!rev) throw new Error(`이슈 #${n} 의 댓글을 쓴 시각을 읽지 못했다`)
+        row.comments.push({ id: c.databaseId, login: person(c.author), author: c.author?.login ?? "", body: c.body, rev, editor: c.lastEditedAt ? person(c.editor) : null })
+      }
       found.set(n, row)
       const cursor = next(issue.comments)
       if (cursor) cursors.set(n, cursor)

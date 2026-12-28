@@ -168,6 +168,7 @@ function github(w: World) {
           mergedAt: AFTER,
           lastEditedAt: null,
           baseRefName: "main",
+          title: "PR",
           mergeCommit: { oid: n.padStart(40, "a") },
           author: actor("helper"),
         }

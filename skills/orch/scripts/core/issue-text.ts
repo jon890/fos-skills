@@ -423,7 +423,8 @@ export function withheldComment(token: string): string {
 
 // ---- 이슈의 끝나는 조건 ----
 
-export type Condition = { text: string; checked: boolean }
+// detail 은 체크 칸 아래에 단 설명의 원문이다. 없으면 칸이 없다
+export type Condition = { text: string; checked: boolean; detail?: string }
 // repeated 는 두 번 이상 나온 조건 글이다. 어느 칸을 가리키는지 알 수 없어 저절로 채우지 않는다.
 // written 은 체크 칸이 아닌 글로 적은 조건이 있다는 뜻이다. PR 과 대조해야 채웠는지 안다
 export type IssueConditions = { boxes: Condition[]; repeated: string[]; written: boolean }
@@ -442,9 +443,13 @@ export function issueConditions(body: string): IssueConditions {
   let lists = false
   let named = false
   let written = false
-  for (const row of scan(body, "", true).rows) {
+  const raw = body.replaceAll("\r\n", "\n").split("\n")
+  for (const [i, row] of scan(body, "", true).rows.entries()) {
+    // 설명은 조건 글에 이어 붙이지 않은, 체크 칸보다 안쪽에 쓴 줄이다. 코드와 인용도 설명으로 본다
+    const detail = (of: Condition) => (of.detail = of.detail ? `${of.detail}\n${raw[i].trimEnd()}` : raw[i].trimEnd())
     if (row.kind === "blank" || row.kind === "hidden") {
       if (box) box.more = false
+      if (box && row.kind === "hidden" && raw[i].search(/\S/) >= box.column) detail(box.row)
       continue
     }
     if (!row.listed) {
@@ -463,6 +468,7 @@ export function issueConditions(body: string): IssueConditions {
         box.more = true
         continue
       }
+      if (box && row.indent >= box.column) detail(box.row)
       if (row.kind === "indented") continue
       if (!box || row.indent < box.column) box = null
       if (DONE_NAMES.includes(name) || (/[:：]\W*$/.test(row.content) && DONE_NAMES.some((one) => name.includes(one)))) {
@@ -482,8 +488,10 @@ export function issueConditions(body: string): IssueConditions {
     }
     lists = true
     // 체크 칸 아래에 단 목록은 그 조건의 설명이다
-    if (box && row.indent >= box.column) box.closed = true
-    else {
+    if (box && row.indent >= box.column) {
+      box.closed = true
+      detail(box.row)
+    } else {
       box = null
       if (section !== null) written = true
     }

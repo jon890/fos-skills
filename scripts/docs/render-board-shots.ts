@@ -3,10 +3,12 @@
 // 임시 폴더의 예시 저장소에서 실제 Claude Code 를 띄운다. 실제 홈 폴더, API 키, Orca, GitHub 는 쓰지 않는다. 두 장면을 동시에 띄운다.
 //
 // 필요한 것: claude, python3(가상 터미널), npm(xterm.js 를 임시 폴더에 받는다), Chrome, D2Coding 글꼴. CI 에서는 돌리지 않는다.
-// 사용: node scripts/docs/render-board-shots.ts [--out 폴더] [--cols 칸] [--full] [--plugin 폴더] [--claude 경로] [--chrome 경로]
+// 사용: node scripts/docs/render-board-shots.ts [--out 폴더] [--cols 칸] [--full | --look | --sync] [--plugin 폴더] [--claude 경로] [--chrome 경로]
 //   --out     사진을 문서 자리 대신 이 폴더에 board.png, working-indicator.png 로 쓰고 화면 글자를 같은 이름의 .txt 로 남긴다
 //   --cols    터미널 칸 수(기본 174). 좁은 창을 볼 때 줄인다. 문서 사진이 바뀌지 않게 --out 과 함께만 받는다
 //   --full    문서 사진 대신 모든 경우를 담은 긴 화면 한 장을 full.png 로 찍는다. 화면을 고치기 전후를 비교할 때 --out 과 함께 쓴다
+//   --look    「지금 볼 것」 의 세 경우를 look-ask.png(할 일이 있음), look-none.png(없음), look-stuck.png(오래 막힌 것이 있음)로 찍는다. --out 과 함께 쓴다
+//   --sync    단축키 줄과 상태 맞춤 줄의 네 경우를 sync-idle.png(평소), sync-running.png(도는 중), sync-compare.png(대조 중), sync-fail.png(실패)로 찍는다. --out 과 함께 쓴다
 //   --plugin  이 작업 트리 대신 그 폴더의 보드를 그린다. 지난 버전을 git archive 로 푼 폴더를 준다. --out 과 함께만 받는다
 //   --claude  claude 실행 파일(기본은 PATH 의 claude)
 //   --chrome  Chrome 실행 파일(기본은 macOS 의 Google Chrome)
@@ -20,10 +22,12 @@ import { parseArgs } from "node:util"
 import { isMain } from "../../modules/kit/is-main.ts"
 import { capture } from "./board-shot/capture.ts"
 import type { Scene } from "./board-shot/demo.ts"
+import { LOOK_SCENES } from "./board-shot/demo-look.ts"
+import { SYNC_SCENES } from "./board-shot/demo-sync.ts"
 import { draw, fetchXterm } from "./board-shot/draw.ts"
 
 const ROOT = join(import.meta.dirname, "..", "..")
-const USAGE = "usage: render-board-shots.ts [-h] [--out DIR] [--cols N] [--full] [--plugin DIR] [--claude CLAUDE] [--chrome CHROME]"
+const USAGE = "usage: render-board-shots.ts [-h] [--out DIR] [--cols N] [--full | --look | --sync] [--plugin DIR] [--claude CLAUDE] [--chrome CHROME]"
 const COLS = 174
 const ROWS = 90
 const FULL_ROWS = 170 // 긴 화면이 스크롤 없이 모두 보이는 줄 수
@@ -55,6 +59,8 @@ export async function main(argv: string[]): Promise<number> {
         out: { type: "string" },
         cols: { type: "string" },
         full: { type: "boolean" },
+        look: { type: "boolean" },
+        sync: { type: "boolean" },
         plugin: { type: "string" },
         claude: { type: "string" },
         chrome: { type: "string", default: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" },
@@ -72,7 +78,8 @@ export async function main(argv: string[]): Promise<number> {
   if (!Number.isInteger(cols) || cols < 100) return usageError("--cols 는 100 이상의 정수다. 더 좁으면 창이 대화 옆에 붙지 않는다")
   if (values.out === "") return usageError("--out 에 폴더를 준다")
   if (values.cols !== undefined && !values.out) return usageError("--cols 는 --out 과 함께 준다")
-  if ((values.full || values.plugin !== undefined) && !values.out) return usageError("--full 과 --plugin 은 --out 과 함께 준다")
+  if ((values.full || values.look || values.sync || values.plugin !== undefined) && !values.out) return usageError("--full, --look, --sync, --plugin 은 --out 과 함께 준다")
+  if ([values.full, values.look, values.sync].filter(Boolean).length > 1) return usageError("--full, --look, --sync 는 하나만 준다")
   const claude =
     values.claude ??
     (process.env.PATH ?? "")
@@ -86,9 +93,10 @@ export async function main(argv: string[]): Promise<number> {
   try {
     fetchXterm(join(base, "vendor"))
     if (values.out) mkdirSync(values.out, { recursive: true })
-    const size = { cols, rows: values.full ? FULL_ROWS : ROWS }
+    const size = { cols, rows: values.full || values.look ? FULL_ROWS : ROWS }
     const plugin = values.plugin ? realpathSync(values.plugin) : ROOT
-    const shots = values.full ? [{ scene: "full" as const, path: "full.png" }] : SHOTS
+    const compared: Scene[] = values.full ? ["full"] : values.look ? [...LOOK_SCENES] : values.sync ? [...SYNC_SCENES] : []
+    const shots = compared.length > 0 ? compared.map((scene) => ({ scene, path: `${scene}.png` })) : SHOTS
     // 한쪽이 실패해도 다른 쪽이 끝나기를 기다린다. 먼저 나가면 쓰는 중인 임시 폴더를 지우게 된다
     const results = await Promise.allSettled(
       shots.map(async ({ scene, path }) => {

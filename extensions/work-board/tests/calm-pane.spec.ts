@@ -1,4 +1,4 @@
-// 창이 지금 볼 것을 맨 위에 모으고 나머지를 접는지, 상자와 상태마다 정한 색을 쓰는지 본다. 고치는 중과 막힘은 상주 루프가 클라우드 작업에 남긴 기록(problems)으로 가린다.
+// 창이 사용자가 할 일만 맨 위에 모으고 나머지를 접는지(지금 볼 것의 내용은 look-now.spec.ts), 상자와 상태마다 정한 색을 쓰는지 본다. 고치는 중과 막힘은 상주 루프가 클라우드 작업에 남긴 기록(problems)으로 가린다.
 //
 // 실행: node --test extensions/work-board/tests/calm-pane.spec.ts
 
@@ -73,7 +73,7 @@ test("담당이 고치는 중인 실패는 접힌 화면에 줄로 나오지 않
   assert.equal(pane.state.calls.filter((argv) => argv[0] === "gh").length, 0)
 })
 
-test("루프가 더 보내지 않기로 한 작업은 접혀 있어도 지금 볼 것에 막힘으로 보인다", async () => {
+test("막힌 작업은 접힌 상자에 코디네이터가 처리 중인 수로만 보이고, 펼치면 막힌 이유가 빨갛게 보인다", async () => {
   const pane = await board({
     prs: [failing(41), mergeable(42), mergeable(43)],
     clouds: [
@@ -84,13 +84,17 @@ test("루프가 더 보내지 않기로 한 작업은 접혀 있어도 지금 �
     ],
   })
   const tree = await pane.render()
-  const look = byKey(tree, "look-now")
-  assert.equal(textOf(byKey(look, "look-cloud-ci")), "✗ ☁ ci 작업  ·  [PR #41]  ·  막힘 · 실패 quality · 자동으로 더 고치지 않아요")
-  assert.match(textOf(byKey(look, "look-cloud-review")), /막힘 · 리뷰 지적/)
-  assert.equal(byKey(look, "look-cloud-solved"), undefined)
-  assert.ok(colored(byKey(look, "look-cloud-ci"), "red").length > 0)
-  // 같은 PR 을 실패 줄로 한 번 더 적지 않는다
-  assert.equal(byKey(look, "look-pr-41"), undefined)
+  assert.equal(textOf(byKey(tree, "look-now")), "지금 볼 것이 없어요")
+  assert.deepEqual(redTexts(tree), [])
+  assert.equal(textOf(byKey(tree, "fold-live-prs-rest")), "나머지 PR 1개 (코디네이터가 처리 중 1)")
+  // 실패한 PR 의 작업은 PR 로만 센다. 클라우드 상자에는 리뷰 지적으로 막힌 작업만 센다
+  assert.equal(textOf(byKey(tree, "fold-live-clouds-rows")), "클라우드 작업  도는 중 3  ·  코디네이터가 처리 중 1")
+  press(tree, "fold-live-clouds-rows")
+  const opened = await pane.render()
+  assert.match(textOf(byKey(opened, "cloud-ci")), /막힘 · 실패 quality · 자동으로 더 고치지 않아요/)
+  assert.match(textOf(byKey(opened, "cloud-review")), /막힘 · 리뷰 지적/)
+  assert.doesNotMatch(textOf(byKey(opened, "cloud-solved")), /막힘/)
+  assert.ok(colored(byKey(opened, "cloud-ci"), "red").length > 0)
 })
 
 test("막힌 작업은 검사가 취소됐거나 없거나 선택 검사만 실패해도 풀린 것으로 보지 않는다", async () => {
@@ -99,11 +103,12 @@ test("막힌 작업은 검사가 취소됐거나 없거나 선택 검사만 실�
     "모으는 검사의 실패와 취소": openPr(41, [check("required", "FAILURE"), check("quality", "CANCELLED")]),
     "선택 검사의 실패": openPr(41, [check("quality", "SUCCESS"), check("claude-review", "FAILURE")], { mergeStateStatus: "UNSTABLE" }),
     "검사 없음": openPr(41, []),
-    "새 커밋의 검사 중": openPr(41, [check("quality", "")]),
   }
   for (const [name, pr] of Object.entries(prs)) {
-    const tree = await (await board({ prs: [pr], clouds: [{ id: "a", pr: 41, problems: { ci: stuck() } }] })).render()
-    assert.match(textOf(byKey(byKey(tree, "look-now"), "look-cloud-a")), /막힘 · 실패/, name)
+    const pane = await board({ prs: [pr], clouds: [{ id: "a", pr: 41, problems: { ci: stuck() } }] })
+    press(await pane.render(), "fold-live-clouds-rows")
+    const tree = await pane.render()
+    assert.match(textOf(byKey(tree, "cloud-a")), /막힘 · 실패/, name)
     assert.deepEqual(redTexts(byKey(tree, "live-prs")), [], name)
   }
 })
@@ -148,34 +153,37 @@ test("조회가 한 번 실패해도 펼친 상자는 펼친 채 남는다", asy
   )
 })
 
-test("기록이 없거나 읽지 못한 실패와 충돌은 고치는 중이라고 하지 않고 지금 볼 것에 보인다", async () => {
+// 접힌 열린 PR 상자를 펼친 뒤 다시 그린 트리
+const opened = async (setup: Setup) => {
+  const pane = await board(setup)
+  press(await pane.render(), "fold-live-prs-rest")
+  return pane.render()
+}
+
+const verdict = (tree: unknown, number: number) => said(byKey(byKey(tree, "pr-" + number), "verdict"))
+
+test("기록이 없거나 읽지 못한 실패와 충돌은 고치는 중이라고 하지 않고, 펼친 상자에 이유를 보인다", async () => {
   const prs = [failing(41), openPr(42, [], { mergeStateStatus: "DIRTY" })]
   for (const clouds of [null, [], [{ id: "a", pr: 41 }], [{ id: "a", pr: 77, problems: { ci: sent() } }]]) {
-    const tree = await (await board({ prs, clouds })).render()
-    const look = byKey(tree, "look-now")
-    assert.equal(said(byKey(look, "look-pr-41")), "✗[PR #41] 작업 41  @dev  실패 quality", JSON.stringify(clouds))
-    assert.match(textOf(byKey(look, "look-pr-42")), /충돌/)
+    const tree = await opened({ prs, clouds })
+    assert.deepEqual([verdict(tree, 41), verdict(tree, 42)], ["✗ 실패 quality", "충돌"], JSON.stringify(clouds))
+    assert.match(said(byKey(tree, "fold-live-prs-rest")), /코디네이터가 처리 중 2/)
     assert.doesNotMatch(textOf(tree), /고치는 중/)
-    assert.equal(/읽지 못한 것: 클라우드 작업/.test(textOf(look)), clouds === null)
+    assert.equal(/읽지 못한 것: 클라우드 작업/.test(textOf(byKey(tree, "look-now"))), clouds === null)
   }
 })
 
-test("보낸 뒤 새로 실패했으면 검사가 도는 동안만 고치는 중이고, 모두 끝났으면 다시 보낼 때까지 지금 볼 것에 보인다", async () => {
+test("보낸 뒤 새로 실패했으면 검사가 도는 동안만 고치는 중이고, 모두 끝났으면 다시 보낼 때까지 실패로 보인다", async () => {
   const clouds = [{ id: "a", pr: 41, problems: { ci: sent(20) } }]
   const later = check("quality", "FAILURE", 5)
-  const running = await (await board({ prs: [openPr(41, [later, check("test", "")])], clouds })).render()
-  assert.equal(byKey(running, "look-pr-41"), undefined)
-  assert.match(textOf(byKey(running, "live-prs")), /고치는 중 1/)
-  const ended = await (await board({ prs: [openPr(41, [later])], clouds })).render()
-  assert.ok(byKey(ended, "look-pr-41"))
+  assert.equal(verdict(await opened({ prs: [openPr(41, [later, check("test", "")])], clouds }), 41), "고치는 중")
+  assert.equal(verdict(await opened({ prs: [openPr(41, [later])], clouds }), 41), "✗ 실패 quality")
 })
 
 test("실패와 충돌이 함께 있으면 둘 다 보냈을 때만 고치는 중이다", async () => {
   const prs = [failing(41, { mergeStateStatus: "DIRTY" })]
-  const one = await (await board({ prs, clouds: [{ id: "a", pr: 41, problems: { ci: sent() } }] })).render()
-  assert.match(said(byKey(one, "look-pr-41")), /충돌 · 실패 quality/)
-  const both = await (await board({ prs, clouds: [{ id: "a", pr: 41, problems: { ci: sent(), conflict: sent() } }] })).render()
-  assert.equal(byKey(both, "look-pr-41"), undefined)
+  assert.equal(verdict(await opened({ prs, clouds: [{ id: "a", pr: 41, problems: { ci: sent() } }] }), 41), "충돌 · ✗ 실패 quality")
+  assert.equal(verdict(await opened({ prs, clouds: [{ id: "a", pr: 41, problems: { ci: sent(), conflict: sent() } }] }), 41), "고치는 중")
 })
 
 test("상자 제목과 항목 표시, 진행 막대는 진행 중 노랑, 대기 하늘색, 완료 초록, 클라우드 자주색이고 링크는 하늘색, PR 꼬리표는 자주색이다", async () => {
@@ -208,21 +216,25 @@ test("상자 제목과 항목 표시, 진행 막대는 진행 중 노랑, 대기
   assert.ok(colored(byKey(tree, "live-prs"), "green").length > 0)
 })
 
-test("빨강은 아무도 고치지 않는 실패와 충돌, 막힌 작업, 끊긴 worker, 정할 것에 쓴다", async () => {
+test("접힌 화면의 빨강은 끊긴 worker 와 정할 것뿐이고, 실패와 충돌, 막힌 작업은 펼쳤을 때만 빨갛다", async () => {
   const lost = { id: "a", title: "끊긴 일", status: "doing", details: [{ text: "1. 구현", done: false }], workers: [{ role: "impl", worktree: "t", dispatch: "d1", status: "lost", at: ago(60) }] }
   const decide = { id: "d", title: "정할 것", status: "decide", details: [{ text: "1. 방식을 정한다", done: false }] }
-  const tree = await (
-    await board({
-      items: [lost, decide],
-      prs: [failing(41), openPr(42, [], { mergeStateStatus: "DIRTY" }), failing(43)],
-      clouds: [{ id: "s", pr: 43, problems: { ci: stuck() } }],
-    })
-  ).render()
-  assert.deepEqual(redTexts(byKey(tree, "look-pr-41")), ["✗", "실패 quality"])
-  assert.deepEqual(redTexts(byKey(tree, "look-pr-42")), ["✗", "충돌"])
-  assert.deepEqual(redTexts(byKey(tree, "look-cloud-s")), ["✗ ☁ ", "막힘 · 실패 quality · 자동으로 더 고치지 않아요"])
-  assert.deepEqual(redTexts(byKey(tree, "item-a")), ["⚠ 끊긴 worker 1"])
-  assert.ok(redTexts(byKey(tree, "live-decide")).includes("결정 필요  1"))
+  const pane = await board({
+    items: [lost, decide],
+    prs: [failing(41), openPr(42, [], { mergeStateStatus: "DIRTY" }), failing(43)],
+    clouds: [{ id: "s", pr: 43, problems: { ci: stuck() } }],
+  })
+  const folded = await pane.render()
+  assert.deepEqual(redTexts(byKey(folded, "live-prs")), [])
+  assert.deepEqual(redTexts(byKey(folded, "live-clouds")), [])
+  assert.deepEqual(redTexts(byKey(folded, "item-a")), ["⚠ 끊긴 worker 1"])
+  assert.ok(redTexts(byKey(folded, "live-decide")).includes("결정 필요  1"))
+  for (const key of ["fold-live-prs-rest", "fold-live-clouds-rows"]) press(await pane.render(), key)
+  const tree = await pane.render()
+  assert.ok(redTexts(byKey(tree, "pr-41")).includes("✗ 실패 quality"))
+  assert.ok(redTexts(byKey(tree, "pr-42")).includes("충돌"))
+  assert.ok(redTexts(byKey(tree, "pr-43")).includes("막힘 · ✗ 실패 quality"))
+  assert.deepEqual(redTexts(byKey(tree, "cloud-s")), ["막힘 · 실패 quality · 자동으로 더 고치지 않아요"])
 })
 
 test("고치는 중이거나, 멈췄거나, 기한이 지났거나, 기다리는 작업과 PR 은 모두 펼쳐도 빨갛지 않다", async () => {
@@ -257,14 +269,6 @@ test("읽지 못한 원천이 있거나 아직 읽지 않았으면 지금 볼 �
   for (const text of [before, look]) assert.doesNotMatch(text, /없어요/)
 })
 
-test("작성자로 거르면 다른 작성자의 고칠 PR 이 있다는 것을 지금 볼 것에 적는다", async () => {
-  const pane = await board({ prs: [failing(41, { author: { login: "zoe" } }), mergeable(42)] })
-  press(await pane.render(), "pr-author")
-  const look = byKey(await pane.render(), "look-now")
-  assert.equal(byKey(look, "look-pr-41"), undefined)
-  assert.match(textOf(look), /다른 작성자의 고칠 PR 1개/)
-})
-
 test("진행 중 항목은 접힌 채 제목, 막대 줄, 지금 단계만 보이고 끊긴 worker 의 수를 적으며, 자세히를 눌러야 나머지를 편다", async () => {
   const item = {
     id: "a",
@@ -294,7 +298,7 @@ test("접힌 항목과 PR 줄의 긴 제목은 자르지 않고 다음 줄로 �
     { id: "b", title: "짧은 제목", status: "doing", details: steps(2) },
     { id: "c", title: long, status: "wait", details: [{ text: "1. [wait: PR #42 머지]", done: false }] },
   ]
-  const tree = await (await board({ items, prs: [{ ...failing(41), title: long }] })).render()
+  const tree = await (await board({ items, prs: [{ ...mergeable(41), title: long }] })).render()
   const texts = (box: string, key: string) => elements(byKey(byKey(tree, box), key)).filter((one) => one.type === "Text")
   for (const { id, title } of items) {
     const head = byKey(byKey(tree, "item-" + id), "head")
@@ -307,16 +311,8 @@ test("접힌 항목과 PR 줄의 긴 제목은 자르지 않고 다음 줄로 �
     assert.equal(now.props.paddingLeft, 2, id)
     assert.deepEqual([now.props.children[0].props.key, now.props.children[0].props.width, now.props.children[0].props.flexShrink], ["bar", 23, 0], id)
   }
-  for (const [box, key] of [
-    ["look-now", "look-pr-41"],
-    ["live-prs", "pr-41"],
-  ]) {
-    assert.ok(textOf(byKey(byKey(tree, box), key)).includes(long), key)
-    assert.ok(
-      texts(box, key).every((one) => one.props.wrap !== "truncate"),
-      key,
-    )
-  }
+  assert.ok(textOf(byKey(byKey(tree, "live-prs"), "pr-41")).includes(long))
+  assert.ok(texts("live-prs", "pr-41").every((one) => one.props.wrap !== "truncate"))
 })
 
 test("단계가 100개여도 접힌 막대의 글은 잘리지 않고, 칸을 넘칠 때만 퍼센트를 뺀다", async () => {
@@ -333,10 +329,12 @@ test("단계가 100개여도 접힌 막대의 글은 잘리지 않고, 칸을 �
 test("클라우드 줄의 시작 시각은 펼쳤을 때만 보인다", async () => {
   const pane = await board({ clouds: [{ id: "late", state: "overdue" }, { id: "fine" }] })
   const tree = await pane.render()
-  assert.match(textOf(tree), /late 작업 {2}· {2}기한 지남/)
+  assert.equal(textOf(byKey(tree, "live-clouds")), "클라우드 작업  도는 중 2  ·  코디네이터가 처리 중 1")
   assert.doesNotMatch(textOf(tree), /\d\d:\d\d 시작/)
   press(tree, "fold-live-clouds-rows")
-  assert.match(textOf(byKey(await pane.render(), "live-clouds")), /fine 작업 {2}· {2}작업 중 {2}· {2}\d\d:\d\d 시작/)
+  const rows = textOf(byKey(await pane.render(), "live-clouds"))
+  assert.match(rows, /late 작업 {2}· {2}기한 지남/)
+  assert.match(rows, /fine 작업 {2}· {2}작업 중 {2}· {2}\d\d:\d\d 시작/)
 })
 
 test("열린 PR 50개, 진행 중 20개, 클라우드 20개에서 고칠 것이 없으면 빨간 글자가 없고 접힌 줄이 정해진 수를 넘지 않는다", async () => {

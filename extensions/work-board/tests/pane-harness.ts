@@ -111,12 +111,19 @@ export function textOf(tree: unknown): string {
   return tree ? textOf((tree as Element).props?.label ?? (tree as Element).props?.children ?? "") : ""
 }
 
+// 창이 --prs 로 넘긴 PR 마다의 독립 검증 판정. waits 에 적지 않은 PR 은 막지 않는다(clear)
+export function verificationsFor(argv: string[], waits: Record<number, string> = {}) {
+  const pulls = JSON.parse(argv[argv.indexOf("--prs") + 1]) as { number: number; head: string }[]
+  return Object.fromEntries(pulls.map(({ number, head }) => [number, { head, state: waits[number] ?? "clear" }]))
+}
+
 // Orca 의 worker 목록과 PR 목록으로 답하는 run
-export function liveRun({ workers = [], prs = [], activePrs = [] }: { workers?: object[]; prs?: object[]; activePrs?: number[] }) {
+export function liveRun({ workers = [], prs = [], activePrs = [], verifications = {} }: { workers?: object[]; prs?: object[]; activePrs?: number[]; verifications?: Record<number, string> }) {
   return (argv: string[]): Answer | null => {
     if (argv.includes("run-current")) return { stdout: JSON.stringify({ ok: true, result: { run: { id: "run_1" } } }) }
     if (argv.includes("worker-list")) return { stdout: JSON.stringify({ ok: true, result: { workers } }) }
-    if (argv.some((arg) => arg.endsWith("/merge-queue.ts"))) return { stdout: JSON.stringify({ enabled: true, running: true, prs: {}, activePrs, error: null }) }
+    if (argv.some((arg) => arg.endsWith("/merge-queue.ts")))
+      return { stdout: JSON.stringify({ enabled: true, running: true, prs: {}, activePrs, error: null, verifications: verificationsFor(argv, verifications) }) }
     if (argv.at(-1) === "prs") return { stdout: JSON.stringify(prs) }
     if (argv.at(-1) === "url") return { stdout: "https://example.invalid/o/r\n" }
     return null
