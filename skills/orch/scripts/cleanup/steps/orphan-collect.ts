@@ -12,6 +12,7 @@ import { peekFollowups } from "../../lib/advance/followups.ts"
 import { classifyIgnored, ignoresFolder, inScratch, REBUILDABLE_DIRS, REBUILDABLE_FILE } from "../../lib/cleanup/disposable.ts"
 import { finishedReclaims, orphanContainers, reclaimCandidates, sharedProjects, type Runner } from "../../lib/cleanup/docker.ts"
 import { cleanupDockerRunner } from "../../lib/cleanup/docker-endpoint.ts"
+import { releaseGraceAt } from "../../lib/cleanup/orphan-record.ts"
 import { brokenOwnerRecords } from "../../lib/cleanup/owner-records.ts"
 import { nestedReposCheck } from "../../lib/cleanup/nested-repos.ts"
 import { bundlesLocal, keptRef, type Save } from "../../lib/cleanup/orphan-bundle.ts"
@@ -100,6 +101,7 @@ export type Target = {
   // 폴더가 사라진 워크트리의 커밋이 이 컴퓨터에만 있다고 확인되지 않았는지. 지우는 근거로는 쓰지 않고 하루 셈의 까닭을 가르는 데만 쓴다
   pushed: boolean
   fingerprint: string
+  releaseGrace?: "wait" | "skip"
 }
 
 export type Collected = { ok: true; targets: Target[] } | { ok: false; reason: string }
@@ -229,6 +231,10 @@ export function hiddenFiles(out: string): string[] {
     .split("\0")
     .filter((line) => /^[a-zS] /.test(line))
     .map((line) => line.slice(2))
+}
+
+export function worktreeStatus(path: string) {
+  return gitExact(path, ["--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=all", "--ignore-submodules=none"])
 }
 
 // `status --porcelain -z` 의 경로. 이름 바꿈(R, C)은 옛 경로가 다음 항목이다
@@ -367,6 +373,7 @@ export async function collectOrphans({
     const tip = candidate.temp ? headOf() : tipOf(branch)
     const outside = path !== null && !inside(path, realPath(dedicatedFolder(repo)))
     const missing = path !== null && isMissing(path)
+    const releaseGrace = path !== null && !skipUnseen ? releaseGraceAt(repo, path) : "none"
     const checks: Checks = {}
     const target: Target = {
       // 그 저장소의 루프가 켜지면 등록을 prune 해 워크트리 없는 브랜치가 된다. 처음 본 시각이 이어지게 같은 키를 쓴다
@@ -392,6 +399,7 @@ export async function collectOrphans({
       saves: [],
       pushed: false,
       fingerprint: "",
+      ...(releaseGrace !== "none" && { releaseGrace: "wait" as const }),
     }
     targets.push(target)
     const { temp, stuck } = target
@@ -566,7 +574,7 @@ export async function collectOrphans({
 
         // 커밋 안 된 변경
         // 첫 항목의 앞 공백이 잘리면 경로가 어긋나므로 trim 하지 않는 git 으로 읽는다
-        const status = gitExact(path, ["--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=all", "--ignore-submodules=none"])
+        const status = worktreeStatus(path)
         const flagged = gitExact(path, ["ls-files", "-v", "-z"])
         const entries = status.code === 0 ? statusEntries(status.stdout) : []
         const hidden = flagged.code === 0 ? hiddenFiles(flagged.stdout) : []
@@ -634,12 +642,32 @@ export async function collectOrphans({
       }
       target.fingerprint = traced ? hash.digest("hex").slice(0, 16) : ""
       settle()
+      if (
+        releaseGrace === "recent" &&
+        path &&
+        !missing &&
+        target.verdict.kind === "delete" &&
+        !target.saves.length &&
+        terminals.ok &&
+        !here.length &&
+        fetched().ok &&
+        isAncestor(repo, tip, `refs/remotes/origin/${base}`) === true &&
+        headOf() === tip &&
+        processesAbsent(path, holders) &&
+        orphanContainers(path, false, [], docker, { requireReadable: true }).state === "pass"
+      )
+        target.releaseGrace = "skip"
     } catch (e) {
       fail(checks, unknown(`확인하지 못했다 (${(e as Error).message.split("\n")[0]})`))
       settle()
     }
   }
   return { ok: true, targets }
+}
+
+function processesAbsent(path: string, holders: Once<{ pid: string; cwd: string }[]>): boolean {
+  const listed = holders()
+  return listed.ok && !listed.value.some((holder) => inside(holder.cwd, path))
 }
 
 function holdsFiles(dir: string): boolean {

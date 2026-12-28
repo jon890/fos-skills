@@ -313,7 +313,7 @@ import {
 } from "./terminals.ts"
 import { branchTip, deleteRemote, ensureCommit, merged, openHeadReason, openHeadsNow, ownPr, prCandidates, protectedReason, remotePlan, unpushed } from "./prs.ts"
 import type { RemotePlan } from "./prs.ts"
-import { RECENT_OUTPUT_MS, hasCompose } from "./orphan-collect.ts"
+import { RECENT_OUTPUT_MS, hasCompose, hiddenFiles, worktreeStatus } from "./orphan-collect.ts"
 import { deleteSpecFiles, liveSpecsAllRuns, specsKept, trashLaunchedSpecs } from "./specs.ts"
 import { deleteBranch } from "../../lib/cleanup/delete-branch.ts"
 import { finishStarted } from "../../lib/queue/finish-marks.ts"
@@ -326,8 +326,9 @@ import { isObject } from "../../core/json.ts"
 import { liveReviewPrs, liveVerify, originBranch, reviewPrState, verifyOriginKept } from "../../lib/review/review.ts"
 import { blocker as ownershipBlocker, LookupError, rowHandles, sessionBase, workerWorktree } from "../../lib/cleanup/ownership.ts"
 import { realPath } from "../../lib/fs.ts"
-import { dockerWorktreeBlocker, finishedReclaims, reclaimCandidates, sharedProjects, unreadDockerDetail } from "../../lib/cleanup/docker.ts"
+import { dockerWorktreeBlocker, finishedReclaims, orphanContainers, reclaimCandidates, sharedProjects, unreadDockerDetail } from "../../lib/cleanup/docker.ts"
 import { cleanupDockerChildEnv } from "../../lib/cleanup/docker-endpoint.ts"
+import { classifyIgnored } from "../../lib/cleanup/disposable.ts"
 import { jsonEqual } from "../../core/json.ts"
 import { ConfigError, loadConfig } from "../../lib/config.ts"
 import type { Reclaim } from "../../lib/cleanup/docker.ts"
@@ -355,7 +356,8 @@ import type { VerifyRecord } from "../../lib/cleanup/verify-worktrees.schema.ts"
 import { endingOf } from "../../lib/cleanup/temp-judge.ts"
 import { dropTempRecord, registeredMarkers, tempRecordAt, tempRecords, writeTempRecord } from "../../lib/cleanup/temp-records.ts"
 import { lookAt } from "../../lib/cleanup/last-look.ts"
-import { RELEASED, releasedByLoop } from "../../lib/cleanup/orphan-record.ts"
+import { RELEASED, releaseGraceAt } from "../../lib/cleanup/orphan-record.ts"
+import { git as gitExact } from "../../lib/git.ts"
 import { brokenOwnerReason } from "../../lib/cleanup/owner-records.ts"
 import { inAnyPull } from "../../lib/cleanup/temp-commits.ts"
 import { throwawayOf, type Throwaway } from "../../lib/cleanup/throwaway.ts"
@@ -494,6 +496,7 @@ async function sweepThrowaway(repo: string, path: string, kind: Throwaway, args:
   }
   // PR 을 읽고 받는 사이에 생긴 커밋은 워크트리와 함께 사라진다
   if (git(path, "rev-parse", "HEAD").out !== head.out) return skip("HEAD 가 확인한 뒤 바뀌었다")
+  if (!(await releaseAllowsCleanup(repo, path, args))) return skip(RELEASED)
   const unread = brokenOwnerReason(repo)
   if (unread) return skip(unread)
   const origin = kind.kind === "verify" ? originBranch(path) : null
@@ -648,6 +651,7 @@ async function sweepRecordedVerify(s: Sweep, path: string, record: VerifyRecord,
   if ("keep" in shells) return keep(shells.keep, shells.next)
   const opened = shells.close.filter((handle) => !seen.close.includes(handle))
   if (opened.length) return keep(`확인하는 사이 터미널이 열렸다(${opened.join(", ")})`)
+  if (!(await releaseAllowsCleanup(repo, path, args))) return keep(RELEASED)
   closeTerminals(shells.close, args.apply, log, "유휴 셸 터미널")
   if (args.apply && shells.close.length) {
     // 닫고 기다리는 사이 커밋이나 터미널이 생길 수 있어 처음부터 다시 본다
@@ -846,6 +850,51 @@ function unreadDockerReason(path: string, detail: string): string | null {
   }
 }
 
+async function canSkipReleaseGrace(repo: string, path: string, args: Args): Promise<boolean> {
+  const target = realPath(path)
+  try {
+    const marks = lockedWorktrees(repo)
+    if (!marks || marks.has(target)) return false
+    const launched = new Set(launchesAt(repo, target).map((launch) => launch.dispatch))
+    const workers = await args.allWorkers()
+    const terminals = liveTerminals()
+    if (!terminals || terminals.some((t) => under(terminalPath(t) ?? "", target))) return false
+    if (workersAt(workers, target, terminals).some(isLive) || workers.some((w) => launched.has(String(w.dispatchId)) && isLive(w))) return false
+    if (fetchOnce(repo, args.base) !== null) return false
+    const inBase = (sha: string) => git(repo, "merge-base", "--is-ancestor", sha, `refs/remotes/origin/${args.base}`).code === 0
+    const { code, out } = git(path, "rev-parse", "--verify", "HEAD")
+    if (code !== 0 || !out || !inBase(out)) return false
+    const refs = worktreeRefs(repo, target, false)
+    if (!refs.ok || refs.refs.some(({ sha }) => !inBase(sha))) return false
+    if (
+      sideCheck(
+        repo,
+        target,
+        (sha) => ({ on: inBase(sha) }),
+        () => false,
+      ).state !== "pass"
+    )
+      return false
+    if (orphanContainers(target, false, [], undefined, { requireReadable: true }).state !== "pass") return false
+    const main = mainCheckout(repo)
+    const ignored = classifyIgnored({ worktree: path, main })
+    if (!ignored.ok || ignored.keep.length) return false
+    const holders = cwdHolders(target)
+    if (!holders.ok || holders.holders.length) return false
+    const status = worktreeStatus(path)
+    const flagged = gitExact(path, ["ls-files", "-v", "-z"])
+    return status.code === 0 && status.stdout === "" && flagged.code === 0 && !hiddenFiles(flagged.stdout).length && !unsaved(path, main) && git(path, "rev-parse", "--verify", "HEAD").out === out
+  } catch {
+    return false
+  }
+}
+
+function releaseAllowsCleanup(repo: string, path: string, args: Args): boolean | Promise<boolean> {
+  if (args.removeKept.has(realPath(path))) return true
+  const grace = releaseGraceAt(repo, path)
+  return grace === "none" || (grace === "recent" && canSkipReleaseGrace(repo, path, args))
+}
+
 // 끊긴 worker 로 남기는 이유. 줄 문구는 스펙 REQ1 이 정했다
 function heldReason(held: Held): string {
   if (held.kind === "lost") return `끊긴 worker ${held.dispatch}, 다시 띄우거나 직접 정리한다`
@@ -927,8 +976,7 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
   if (s.marks === null) return keep("남김 표시 확인 실패", `남김 ${path}: 남김 표시 확인 실패`)
   const mark = s.marks.get(realPath(path))
   if (mark !== undefined) return keep(keepMarkReason(mark), `남김 ${path}: ${keepMarkReason(mark)}`)
-  // 조건이 차서 푼 표시도 하루 동안은 같게 본다. 리뷰와 검증 워크트리를 포함해 유예 없이 지우는 길을 모두 막고, 쓰고 있을 터미널도 닫지 않는다
-  if (!args.removeKept.has(realPath(path)) && releasedByLoop(repo, path)) return keep(RELEASED, `남김 ${path}: ${RELEASED}`)
+  if (!(await releaseAllowsCleanup(repo, path, args))) return keep(RELEASED, `남김 ${path}: ${RELEASED}`)
   const mine = workersAt(workers, path, terminals)
   // 경로가 worker 행에 없고 띄우기 기록에만 있는 dispatch 의 행도 이 경로의 것이다
   const launchedHere = new Set(launchesAt(repo, path).map((launch) => launch.dispatch))
@@ -1248,6 +1296,7 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
     if (now.ok) look = now.value
   }
   const plan = remotePlan(repo, branch, m.pr)
+  if (!(await releaseAllowsCleanup(repo, path, args))) return keep(RELEASED, `남김 ${path}: ${RELEASED}`)
   // 경로의 터미널은 끝난 워크트리(PR MERGED, PR 없이 끝남)일 때만 모두 닫는다. cherry 로만 판정한 브랜치는 막 만든 브랜치일 수 있다.
   // 머지 없이 CLOSED 가 된 내 PR 이면 그 dispatch 가 쓴 터미널만 닫는다
   // 끝난 탭은 위의 확인에서 열린 터미널로 세지 않았다. 셸이 다시 열렸으면 다른 터미널을 닫기 전에 멈춘다

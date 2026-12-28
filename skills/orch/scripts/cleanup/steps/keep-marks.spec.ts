@@ -8,9 +8,9 @@ import { join } from "node:path"
 import { beforeEach, describe } from "node:test"
 import { fileURLToPath } from "node:url"
 import { test } from "../../../tests/helpers/repo-path-test.ts"
-import { callIn, exists, finishedVerify, fx, gone, has, inWorld, lacks, runSweep, save, squashMerge, sweepCalls, worktree } from "../../../tests/fixtures/cleanup-sweep.ts"
+import { callIn, deadTab, exists, finishedVerify, fx, git, gone, has, inWorld, lacks, runSweep, save, squashMerge, sweepCalls, worktree } from "../../../tests/fixtures/cleanup-sweep.ts"
 import { orphanGit, type OrphanGit } from "../../../tests/fixtures/orphan-git.ts"
-import { ageOrphans, ageTemps, answerNotPushed, plainTemp, recordTemp } from "../../../tests/fixtures/temp-worktrees.ts"
+import { ageOrphans, ageTemps, answerNotPushed, commitIn, plainTemp, recordTemp } from "../../../tests/fixtures/temp-worktrees.ts"
 import { KEEP_FILE, recordKeep } from "../../lib/cleanup/keep-records.ts"
 import { lockText, MARK_NOTICE_MS } from "../../lib/cleanup/keep-until.ts"
 import { sendTempNotice } from "../../lib/cleanup/orphan-notice.ts"
@@ -84,7 +84,7 @@ function ageMarks(): void {
 }
 
 describe("조건이 찬 남김 표시", () => {
-  test("PR 이 머지되면 표시가 풀리고, 유예를 처음부터 센 뒤에야 지운다", async () => {
+  test("PR 이 머지되어 표시가 풀린 작업에 남은 것이 없으면 곧바로 지울 예정으로 적고 다음 차례에 지운다", async () => {
     const path = spent("held")
     await judge()
     ageOrphans()
@@ -106,10 +106,8 @@ describe("조건이 찬 남김 표시", () => {
     await judge()
     exists(path, "푼 다음 차례")
     const entry = saved().entries[path]
-    assert.equal(entry.would_delete_at, undefined)
+    assert.ok(entry.would_delete_at)
     assert.ok(Date.now() - Date.parse(entry.first_seen!) < GRACE_MS)
-    ageOrphans()
-    await judge()
     gone(path, await judge())
   })
 
@@ -156,12 +154,10 @@ describe("조건이 찬 남김 표시", () => {
     assert.equal(saved().released, undefined)
   })
 
-  test("끝난 검증 워크트리도 표시가 풀리면 하루를 기다린다", async () => {
+  test("기준 브랜치에 있고 남은 작업과 사용자가 없는 검증 워크트리는 표시가 풀리면 하루를 기다리지 않는다", async () => {
     const path = finishedVerify(join(fx.wts, "check"))
     keepPast(path)
     has(await judge(), `남김 표시 풂 ${path}`)
-    exists(path, await judge())
-    ageReleased()
     gone(path, await judge())
   })
 
@@ -170,9 +166,12 @@ describe("조건이 찬 남김 표시", () => {
     gone(path, await judge("--remove-kept", path))
   })
 
-  test("끝나는 조건이 이미 찬 임시 워크트리도 표시가 풀리면 하루를 기다린다", async () => {
+  test("끝나는 조건이 찬 임시 워크트리라도 기준 브랜치 밖에 있으면 표시가 풀린 뒤 하루를 기다린다", async () => {
     answerNotPushed()
-    const path = recordTemp(plainTemp(join(fx.wts, "temp-a")))
+    const path = plainTemp(join(fx.wts, "temp-a"))
+    const sha = commitIn(path)
+    git("-C", fx.repo, "push", "origin", `${sha}:refs/heads/backup`)
+    recordTemp(path)
     fx.prViews["7"] = { state: "MERGED" }
     keepPast(path)
     has(await judge(), `남김 표시 풂 ${path}`)
@@ -182,6 +181,37 @@ describe("조건이 찬 남김 표시", () => {
     ageTemps()
     await judge()
     gone(path, await judge())
+  })
+
+  for (const [reason, change] of [
+    ["추적 파일에 커밋하지 않은 변경이 있으면", (path: string) => writeFileSync(join(path, "tracked.txt"), "고친 내용")],
+    ["추적하지 않는 파일이 있으면", (path: string) => writeFileSync(join(path, "draft.txt"), "남길 초안")],
+    ["기준 어디에도 없는 커밋이 있으면", (path: string) => commitIn(path)],
+    ["셸이 끝났어도 터미널이 남아 있으면", (path: string) => (fx.terminals = [deadTab(path, "term_released")])],
+    ["경로를 쓰는 프로세스가 있으면", (path: string) => (fx.processes = [{ pid: 972, cwd: path, command: "node server.js" }])],
+  ] as const) {
+    test(`${reason} 표시가 풀려도 유예 전에 지울 예정으로 적지 않는다`, async () => {
+      commitIn(fx.repo, "tracked.txt")
+      git("-C", fx.repo, "push", "origin", "main")
+      const path = spent("release-check")
+      keepPast(path)
+      has(await judge(), `남김 표시 풂 ${path}`)
+      change(path)
+      exists(path, await judge())
+      exists(path, await judge())
+      assert.equal(saved().entries[path].would_delete_at, undefined)
+    })
+  }
+
+  test("유예 없이 지울 예정으로 적은 뒤 터미널이 다시 생기면 예정 표시를 거둔다", async () => {
+    const path = spent("new-terminal")
+    keepPast(path)
+    await judge()
+    await judge()
+    assert.ok(saved().entries[path].would_delete_at)
+    fx.terminals = [deadTab(path, "term_reopened")]
+    exists(path, await judge())
+    assert.equal(saved().entries[path].would_delete_at, undefined)
   })
 
   test("다시 표시하면 푼 기록을 지운다", async () => {

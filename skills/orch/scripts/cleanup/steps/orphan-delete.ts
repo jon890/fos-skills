@@ -10,7 +10,7 @@ import { deleteBranch } from "../../lib/cleanup/delete-branch.ts"
 import { closeRechecked, closeTerminal, exitedTab, holderRows, idleShellVerdict, orcaTerminals } from "../../lib/cleanup/idle-shells.ts"
 import { lookAt } from "../../lib/cleanup/last-look.ts"
 import { bundle, bundlesLocal, restoreCommand } from "../../lib/cleanup/orphan-bundle.ts"
-import { appendHistory, loadOrphans, saveEntries } from "../../lib/cleanup/orphan-record.ts"
+import { appendHistory, loadOrphans, RELEASED, saveEntries } from "../../lib/cleanup/orphan-record.ts"
 import { liveRepoMain, noteRemoved, pendingRemoved } from "../../lib/cleanup/orphan-removed.ts"
 import { loopPresent } from "../../lib/cleanup/orphan-repos.ts"
 import type { Entries, RemovedCause } from "../../lib/cleanup/orphans.schema.ts"
@@ -114,6 +114,7 @@ async function confirm({ ctx, base }: Job, target: Target): Promise<string | nul
   const now = collected.targets.find((one) => one.key === target.key)
   if (!now) throw new Kept("판정한 대상이 그 자리에 없다")
   if (now.verdict.kind !== "delete") throw new Kept(now.verdict.reasons.join(", "))
+  if (target.releaseGrace === "skip" && now.releaseGrace === "wait") throw new Kept(RELEASED)
   if (now.branch !== branch || now.tip !== tip) throw new Kept("판정한 뒤 끝 커밋이 바뀌었다")
   if (!now.fingerprint || now.fingerprint !== target.fingerprint) throw new Kept("판정한 뒤 내용이 바뀌었다")
   if (temp) {
