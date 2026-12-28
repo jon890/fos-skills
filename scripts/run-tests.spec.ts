@@ -488,7 +488,7 @@ describe("run-tests", () => {
     )
   })
 
-  test("--background 는 결과 폴더와 분리 실행 인자를 넘기고 --wait 는 끝 줄을 읽는다", async () => {
+  test("--background 는 결과 폴더와 분리 실행 인자를 넘기고 --wait 는 끝 줄을 읽는다", async (t) => {
     const root = tempDir()
     const out = join(root, "out")
     write(root, "t/a.spec.mjs", PASS)
@@ -505,9 +505,21 @@ describe("run-tests", () => {
     assert.deepEqual(child.args.slice(1), [files, "--out", out])
     assert.equal(child.options.detached, true)
     assert.equal(child.unref, true)
+    // 끝 줄이 없는 동안의 기다림은 실제로 쉬지 않고 시계만 옮긴다
+    let now = Date.now()
+    const waits: number[] = []
+    t.mock.method(Date, "now", () => now)
+    t.mock.method(globalThis, "setTimeout", ((resume: () => void, ms: number) => {
+      waits.push(ms)
+      now += ms
+      setImmediate(resume)
+    }) as never)
     const early = await runner(root, ["--wait", out, "--max-wait", "1"], {}, () => true)
+    t.mock.restoreAll()
     assert.equal(early.code, 3, early.out + early.err)
     assert.match(early.out, /같은 명령으로 다시 기다린다/)
+    // 조회 간격 2초를 한 번 쉰 뒤 기한이 지난 것을 본다
+    assert.deepEqual(waits, [2000])
     const finished = await runner(root, ["--out", out, files])
     const done = await runner(root, ["--wait", out, "--max-wait", "60"])
     assert.equal(done.code, 0, done.out + done.err)
