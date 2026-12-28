@@ -67,7 +67,9 @@ function doc(node: Body): Doc {
 
 // undefined 는 아직 읽지 않음, null 은 끝까지 읽음이다
 function nextCursor(connection: Connection<unknown>): string | null {
-  if (!connection.pageInfo.hasNextPage) return null
+  const more: unknown = connection.pageInfo?.hasNextPage
+  if (typeof more !== "boolean") throw new Error("마지막 페이지인지 확인하지 못했다")
+  if (!more) return null
   if (!connection.pageInfo.endCursor) throw new Error("다음 페이지를 확인하지 못했다")
   return connection.pageInfo.endCursor
 }

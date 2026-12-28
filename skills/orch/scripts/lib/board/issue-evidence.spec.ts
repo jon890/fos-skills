@@ -5,14 +5,16 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { mock, test } from "node:test"
 import { claimFixture, claimMarker, inClaim, ISSUE, KEY, ME, PEER, type ClaimFixture } from "../../../tests/helpers/claims-fixture.ts"
-import { refresh } from "../../board/board-refresh.ts"
+import { listComplete, refresh } from "../../board/board-refresh.ts"
 import { main as claimMain } from "../../board/board-claim.ts"
 import { issueClaimLock } from "../distribution/claims.ts"
 import { locked } from "../flock.ts"
 import { HOUR } from "../github/refresh-budget.ts"
 import { withOutside } from "../github/outside.ts"
+import { insertedChecklist } from "../../core/issue-text.ts"
+import { parseState } from "./refresh-state.schema.ts"
 import { autoClose, syncIssues } from "./issues.ts"
-import { refreshStore } from "./refresh-state.ts"
+import { publish, refreshStore } from "./refresh-state.ts"
 
 const SLUG = "jon890/fos-skills"
 const NOW = Date.parse("2026-12-28T00:00:00Z")
@@ -26,7 +28,7 @@ type Doc = { id: string; url: string; number: number; body: string; created: str
 type Comment = { id: number; login: string; body: string; edited?: boolean }
 type World = {
   issue: Doc & { state: string; updated: number }
-  prs: (Doc & { mergedAt: string })[]
+  prs: (Doc & { mergedAt: string; repo?: string })[]
   reopened: { id: string; at: string }[]
   comments: Comment[]
   permissions: Record<string, string>
@@ -36,6 +38,10 @@ type World = {
   reads: number
   // 근거를 n 번째로 읽기 직전에 부른다
   onProof?: (world: World, n: number) => void
+  // 주면 근거의 댓글과 사건을 이 수만큼 나눠 준다
+  pageSize?: number
+  // 응답을 보내기 직전에 고친다. proof 는 닫기 직전의 근거 조회인지다
+  onAnswer?: (page: any, q: string, proof: boolean) => void
   onWrite?: (args: string[], world: World) => { status: number; stdout?: string } | undefined
 }
 
@@ -93,12 +99,26 @@ function github(w: World) {
     userContentEdits: d.unreadable ? null : { nodes: d.edits.map((e) => ({ editedAt: e.at, deletedAt: e.deleted ? e.at : null, diff: e.body, editor: actor(e.editor) })) },
   })
   const page = { hasNextPage: false, endCursor: null }
+  // 연결의 after 커서 뒤부터 한 쪽을 준다. 쪽 크기가 없으면 모두 준다
+  const cut = (q: string, name: string, all: unknown[]) => {
+    const from = Number(new RegExp(`${name}\\([^)]*after:"(\\d+)"`).exec(q)?.[1] ?? 0)
+    const to = from + (w.pageSize ?? all.length)
+    return { pageInfo: { hasNextPage: to < all.length, endCursor: to < all.length ? String(to) : null }, nodes: all.slice(from, to) }
+  }
+  const answer = (q: string, data: unknown, proof = false) => {
+    const body = { data }
+    w.onAnswer?.(body, q, proof)
+    return http(200, body)
+  }
   const events = () => ({
     totalCount: w.reopened.length + w.prs.length,
     pageInfo: page,
     nodes: [
       ...w.reopened.map((r) => ({ __typename: "ReopenedEvent", id: r.id, createdAt: r.at })),
-      ...w.prs.map((p) => ({ __typename: "CrossReferencedEvent", source: { __typename: "PullRequest", state: "MERGED", mergedAt: p.mergedAt, repository: { nameWithOwner: SLUG }, ...doc(p) } })),
+      ...w.prs.map((p) => ({
+        __typename: "CrossReferencedEvent",
+        source: { __typename: "PullRequest", state: "MERGED", mergedAt: p.mergedAt, repository: { nameWithOwner: p.repo ?? SLUG }, ...doc(p) },
+      })),
     ],
   })
   return {
@@ -108,15 +128,21 @@ function github(w: World) {
       const rateLimit = { cost: 1 }
       if (q.includes("viewer{login}")) {
         w.onProof?.(w, ++w.reads)
-        const comments = { pageInfo: page, nodes: w.comments.map((c) => ({ databaseId: c.id, body: c.body, lastEditedAt: c.edited ? AFTER : null, author: actor(c.login) })) }
-        const issue = { ...doc(w.issue), state: w.issue.state, updatedAt: String(w.issue.updated), comments, timelineItems: events() }
-        return http(200, { data: { rateLimit, viewer: { login: w.viewer }, repository: { visibility: "PUBLIC", owner: { __typename: "User", login: "jon890" }, issue } } })
+        const comments = w.comments.map((c) => ({ databaseId: c.id, body: c.body, lastEditedAt: c.edited ? AFTER : null, author: actor(c.login) }))
+        const issue = {
+          ...doc(w.issue),
+          state: w.issue.state,
+          updatedAt: String(w.issue.updated),
+          ...(q.includes("comments(") ? { comments: cut(q, "comments", comments) } : {}),
+          ...(q.includes("timelineItems(") ? { timelineItems: cut(q, "timelineItems", events().nodes) } : {}),
+        }
+        return answer(q, { rateLimit, viewer: { login: w.viewer }, repository: { visibility: "PUBLIC", owner: { __typename: "User", login: "jon890" }, issue } }, true)
       }
       const rows = [...q.matchAll(/(r\d+):repository[^}]*?number:(\d+)\)/g)].map(([, row, n]) => {
         if (q.includes("projectItems")) return [row, { value: { number: Number(n), projectItems: { totalCount: 0, pageInfo: page, nodes: [] } } }]
         return [row, { value: { __typename: "Issue", ...doc(w.issue), state: w.issue.state, updatedAt: String(w.issue.updated), timelineItems: events() } }]
       })
-      return http(200, { data: { rateLimit, ...Object.fromEntries(rows) } })
+      return answer(q, { rateLimit, ...Object.fromEntries(rows) })
     },
     refreshRest(args: readonly string[]) {
       const permission = /collaborators\/(.+)\/permission$/.exec(args[0])
@@ -268,6 +294,70 @@ const holds: Record<string, { change: (w: World) => void; hold: RegExp }> = {
   "앱이 근거를 썼으면": { change: (w) => (w.bots = ["jon890"]), hold: /쓰기 권한/ },
   "권한자가 다른 줄만 고쳤으면": { change: (w) => (w.issue.edits[1].body = LIST + "\n\n앞 글"), hold: /쓰기 권한/ },
   "권한자가 남이 쓴 목록에 체크만 했으면": { change: (w) => (w.issue.edits[1].body = LIST.replaceAll("[x]", "[ ]")), hold: /쓰기 권한/ },
+  "이미 있던 체크 줄에 글을 붙였으면": {
+    change: (w) => {
+      w.issue.edits[1].body = "<!-- orch-completion-checklist -->\n- [x] 배포한다"
+      w.issue.body = w.issue.edits[0].body = "<!-- orch-completion-checklist -->\n- [x] 배포한다 (실패해서 다시 해야 한다)"
+    },
+    hold: /쓰기 권한/,
+  },
+  "권한자가 남이 쓴 목록 위에 표식만 붙였으면": { change: (w) => (w.issue.edits[1].body = "- [x] 새 일 하나\n- [ ] 새 일 둘"), hold: /쓰기 권한/ },
+  "근거 PR 이 다른 저장소의 PR 이면": {
+    change: (w) => {
+      w.issue.edits[0].editor = "outsider"
+      w.prs = [mergedPr({ repo: "other/app" })]
+    },
+    hold: /쓰기 권한/,
+  },
+  "근거 PR 의 본문을 머지 뒤에 고쳤으면": {
+    change: (w) => {
+      w.issue.edits[0].editor = "outsider"
+      w.prs = [
+        mergedPr({
+          edits: [
+            { at: "2026-12-23T00:00:00Z", editor: "helper", body: COMPLETES },
+            { at: AFTER, editor: "helper", body: "앞 글" },
+          ],
+        }),
+      ]
+    },
+    hold: /쓰기 권한/,
+  },
+  "지금 계정에 쓰기 권한이 없으면": { change: (w) => ((w.permissions.reader = "read"), (w.viewer = "reader")), hold: /이슈를 쓸 권한이 없다/ },
+  "저장소가 비공개이고 다른 소유자의 것이면": {
+    change: (w) => (w.onAnswer = (page, _, proof) => proof && Object.assign(page.data.repository, { visibility: "PRIVATE", owner: { __typename: "Organization", login: "company" } })),
+    hold: /비공개 저장소/,
+  },
+  "근거 조회에 부분 오류가 섞였으면": {
+    change: (w) => (w.onAnswer = (page, _, proof) => proof && (page.errors = [{ path: ["repository", "issue", "timelineItems"], message: "일부 실패" }])),
+    hold: /완료 근거를 읽지 못했다/,
+  },
+  "마지막 쪽인지 알 수 없으면": {
+    change: (w) => (w.onAnswer = (page, _, proof) => proof && (page.data.repository.issue.comments.pageInfo = { endCursor: null })),
+    hold: /마지막 페이지/,
+  },
+  "쪽을 넘기는 사이에 이슈가 바뀌었으면": {
+    change: (w) => {
+      w.pageSize = 1
+      w.comments.push({ id: 2, login: "outsider", body: "글" })
+      w.onProof = (now, n) => n === 2 && now.issue.updated++
+    },
+    hold: /읽는 동안 이슈가 바뀌었다/,
+  },
+  "뒤쪽 댓글에서 이미 놓은 이슈면": {
+    change: (w) => {
+      w.pageSize = 1
+      w.comments.push({ id: 2, ...claimMarker("jon890", ME, { kind: "release" }) })
+    },
+    hold: /맡은 쪽 없음/,
+  },
+  "뒤쪽 사건에서 다시 열렸으면": {
+    change: (w) => {
+      w.pageSize = 1
+      w.reopened.push({ id: "RE_2", at: "2026-12-27T00:00:00Z" })
+    },
+    hold: /다시 연 뒤에 쓴 완료 근거가 없다/,
+  },
   "앞 개정이 지워져 비교할 수 없으면": { change: (w) => (w.issue.edits[1].deleted = true), hold: /쓰기 권한/ },
   "PR 근거가 있어도 이슈 본문에 할 일이 남았으면": {
     change: (w) => {
@@ -352,7 +442,10 @@ test("닫은 뒤 사람이 다시 열면 같은 근거로 닫지 않고, 그 뒤
     if (i === 6) {
       assert.equal(closes(w), 1)
       const body = "<!-- orch-completion-checklist -->\n- [x] 다시 연 뒤의 일"
-      w.issue.edits = [{ at: later, editor: "helper", body }, w.issue.edits[0]]
+      w.issue.edits = [
+        { at: later, editor: "helper", body },
+        { at: "2026-12-28T02:10:00Z", editor: "helper", body: "목록을 지운 글" },
+      ]
       w.issue.body = body
       w.issue.updated++
     }
@@ -506,4 +599,94 @@ test("한 회차에 정한 수까지만 닫고 나머지는 다음 회차에 닫
   }
   assert.deepEqual(closed, [0, 3, 2])
   assert.ok(existsSync(refreshStore(f.board, f.repo, f.env.ORCH_MACHINE_DIR).dir))
+})
+
+for (const [name, broken] of Object.entries<(page: any, q: string) => void>({
+  "이슈 조회가 실패한": (page, q) => !q.includes("projectItems") && (page.errors = [{ path: ["r0"], message: "실패" }]),
+  "이슈는 읽었지만 연결된 PR 조회가 실패한": (page, q) => {
+    for (const [, row, n] of q.matchAll(/(r\d+):repository[^}]*?number:(\d+)\)/g)) if (n === "9") page.errors = [{ path: [row], message: "실패" }]
+  },
+})) {
+  test(`켠 뒤 ${name} 회차는 첫 회차로 치지 않고, 목록을 알린 다음 회차에야 닫는다`, async () => {
+    const w = world()
+    const f = fixture({ item: { pr: 9 } })
+    let round = 0
+    w.onAnswer = (page, q, proof) => {
+      if (proof) return
+      for (const [, row, n] of q.matchAll(/(r\d+):repository[^}]*?number:(\d+)\)/g))
+        if (n === "9") page.data[row] = { value: { __typename: "PullRequest", number: 9, state: "CLOSED", updatedAt: "v", isDraft: false, headRefName: "b" } }
+      if (round === 1) broken(page, q)
+    }
+    const results = await rounds(f, w, 3, (i) => {
+      round = i
+      assert.equal(closes(w), 0)
+    })
+    assert.equal(candidate(results[0]), undefined)
+    assert.ok(candidate(results[1])?.closable)
+    assert.equal(closes(w), 1)
+  })
+}
+
+test("Project 를 읽을 권한이 없는 저장소에서도 첫 회차 다음에 닫는다", async () => {
+  const w = world()
+  w.onAnswer = (page, q) => {
+    if (q.includes("projectItems")) Object.assign(page, { data: undefined, errors: [{ type: "INSUFFICIENT_SCOPES", message: "scopes" }] })
+  }
+  const [, second] = await rounds(fixture(), w, 2)
+  assert.equal(second.state!.results[KEY + "/project"].status, "failed")
+  assert.equal(closes(w), 1)
+})
+
+test("목록을 다 읽고 알림까지 보낸 회차만 첫 회차로 친다", () => {
+  const state = (extra: object) => ({ ...parseState(), ...extra })
+  const read = (status: string, key = KEY) => ({ results: { [key]: { revision: "r", status } } })
+  assert.equal(listComplete(state(read("ok")) as never, true), true)
+  assert.equal(listComplete(state(read("ok")) as never, false), false)
+  assert.equal(listComplete(state(read("ok")) as never, true, "실행 시한"), false)
+  assert.equal(listComplete(state({ ...read("ok"), pending: [KEY] }) as never, true), false)
+  assert.equal(listComplete(state(read("failed")) as never, true), false)
+  assert.equal(listComplete(state(read("deferred")) as never, true), false)
+  assert.equal(listComplete(state(read("failed", KEY + "/project")) as never, true), true)
+})
+
+test("목록 알림을 보내지 못했거나 도착했는지 모르면 알린 것으로 치지 않는다", () => {
+  const rows = [{ key: KEY, reason: "근거", revision: "1" }]
+  const send = (result: object) =>
+    publish(
+      parseState(),
+      rows,
+      "run",
+      () => {},
+      () => result as never,
+    )
+  assert.equal(send({ ok: true, id: "1" }), true)
+  assert.equal(send({ ok: false, error: "거절" }), false)
+  assert.equal(send({ ok: false, error: "시간 초과", unconfirmed: true }), false)
+})
+
+test("조회가 끊긴 회차에는 읽은 이슈도 닫으려 하지 않는다", async () => {
+  const w = world()
+  let round = 0
+  w.onAnswer = (_, q) => {
+    // Project 를 읽다가 조회 시한이 지난다. 판정할 시간은 남아 있다
+    if (round === 2 && q.includes("projectItems")) mock.timers.tick(26000)
+  }
+  const [, second] = await rounds(fixture(), w, 2, (i) => (round = i))
+  assert.match(second.error!, /시한/)
+  assert.deepEqual(second.state!.closing!.tried, {})
+  assert.equal(w.reads, 0)
+})
+
+test("댓글 응답을 놓치고 댓글도 찾지 못하면 새로 달지 않고 끝낼 방법을 알린다", async () => {
+  const w = world()
+  w.onWrite = (args) => (args[0].endsWith("/comments") ? { status: 0, stdout: "" } : undefined)
+  const results = await rounds(fixture(), w, 4)
+  assert.equal(w.writes.length, 1)
+  assert.match(candidate(results[3])!.hold!, /직접 닫는다/)
+})
+
+test("앞 개정에 표식이 있으면 목록을 통째로 바꿔도 새로 넣은 것으로 보지 않는다", () => {
+  assert.equal(insertedChecklist(LIST, "처음 쓴 글"), true)
+  assert.equal(insertedChecklist(LIST, "<!-- orch-completion-checklist -->\n- [x] 옛 일"), false)
+  assert.equal(insertedChecklist(LIST, "- 새 일 하나"), false)
 })

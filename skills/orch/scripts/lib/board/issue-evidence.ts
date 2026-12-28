@@ -23,6 +23,9 @@ import { autoClose, closeTarget, readIssues, writeIssues } from "./issues.ts"
 
 const WRITE = ["admin", "maintain", "write"]
 
+// 댓글이 달렸는지 모르면 새로 달지 않는다. 사람이 끝낼 방법을 함께 알린다
+const LOST_COMMENT = "앞서 단 완료 댓글을 찾지 못해 새로 달지 않는다. 끝난 이슈면 직접 닫는다. 자동으로 닫으려면 이슈를 닫았다가 다시 열고 완료 근거를 새로 쓴다"
+
 type Evidence = { reason: string; rev: BodyRevision; source: Login }
 // closed 는 코디네이터에게 알릴 줄이다. approval 은 쓰기 권한자가 이슈에 달면 근거가 인정되는 댓글이다
 export type CloseResult = { closed: string } | { hold: string; approval?: string }
@@ -129,10 +132,11 @@ async function close(repo: string, key: string, budget: Pick<RefreshBudget, "que
   const again = (data.closures[key].again ??= {})
   const entry = (again[proof.reopened.id] ??= { evidence: [], comment: { token: randomUUID(), login: viewer } })
   const { token } = entry.comment
-  if (entry.comment.login.toLowerCase() !== viewer.toLowerCase()) return { hold: "완료 댓글을 쓴 계정과 지금 계정이 다르다" }
+  if (entry.comment.login.toLowerCase() !== viewer.toLowerCase()) return { hold: `완료 댓글을 쓴 계정과 지금 계정이 다르다. gh 를 ${entry.comment.login} 계정으로 바꾼다` }
   const mine = proof.comments.filter((c) => c.author.toLowerCase() === viewer.toLowerCase() && closeToken(c.body) === token)
   const attempted = entry.evidence.length > 0
-  if (mine.length > 1 || (attempted && !mine.length)) return { hold: "기존 완료 댓글을 한 건으로 확인하지 못했다" }
+  if (mine.length > 1) return { hold: "같은 완료 댓글이 여러 건이다. 이슈에서 한 건만 남기고 지운다" }
+  if (attempted && !mine.length) return { hold: LOST_COMMENT }
   const text = evidenceComment(
     kept.map((one) => one.reason),
     token,
@@ -154,7 +158,7 @@ async function close(repo: string, key: string, budget: Pick<RefreshBudget, "que
     const id = Number((posted.body as { id?: unknown } | null)?.id)
     if (posted.status !== 201 || !Number.isSafeInteger(id)) {
       if (posted.status >= 400 && posted.status < 500) forget()
-      return { hold: "완료 댓글을 달지 못했다" }
+      return { hold: "완료 댓글을 달지 못했다. 다음 회차에 댓글이 달렸는지 다시 본다" }
     }
     entry.comment.id = id
     writeIssues(repo, data)

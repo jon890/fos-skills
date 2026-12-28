@@ -92,18 +92,16 @@ export function unread(old: Finding[], next: Finding[], linked: (key: string) =>
   })
 }
 
-// kept 는 근거를 다시 읽지 못해 남긴 후보다. 목록에만 두고 새로 알리지 않는다
-export function publish(state: State, candidates: Finding[], run: string | null, save: () => void, send = deliverNotice, peers = new Map<string, Peer>(), kept: Finding[] = []) {
+// 이번에 보낸 알림이 모두 도착했으면 참이다. 보낼 것이 없어도 참이다. kept 는 근거를 다시 읽지 못해 남긴 후보다. 목록에만 두고 새로 알리지 않는다
+export function publish(state: State, candidates: Finding[], run: string | null, save: () => void, send = deliverNotice, peers = new Map<string, Peer>(), kept: Finding[] = []): boolean {
   state.candidates = [...candidates, ...kept]
   const groups = new Map<string, Finding[]>()
   for (const c of candidates) {
     const to = receiver(c, run)
     if (to) groups.set(to, [...(groups.get(to) ?? []), c])
   }
-  if (!groups.size) {
-    save()
-    return
-  }
+  let delivered = true
+  if (!groups.size) save()
   for (const [to, rows] of groups) {
     const fresh = new Map(rows.map((c) => [deliveryKey(to, c), c]))
     for (const key of fresh.keys()) {
@@ -130,7 +128,9 @@ export function publish(state: State, candidates: Finding[], run: string | null,
           ]),
         )
       : send("BOARD-REFRESH", to, "새 보드 후보 " + fresh.size + "건. orch board refresh --show 로 근거를 확인한다. 사용자에게 바로 묻지 않는다.")
+    delivered &&= sent.ok
     for (const key of fresh.keys()) state.delivery[key] = sent.ok ? { status: "sent", receipt: sent.id } : { status: sent.unconfirmed ? "unknown" : "failed" }
     save()
   }
+  return delivered
 }

@@ -328,6 +328,13 @@ function overview(repo: string, file: string, state: State, applied: Partial<Pic
   return { ...report, fixes: [], failed: [], overwrites: [], ...applied, applied: !preview }
 }
 
+// 이번 회차가 닫을 목록을 빠짐없이 알렸는가. 읽지 못한 이슈나 PR 이 있으면 목록에 빠진 이슈가 있을 수 있다.
+// Project 칸은 닫기에 쓰지 않고 권한이 없는 저장소에서는 늘 실패하므로 보지 않는다
+export function listComplete(state: State, delivered: boolean, error?: string): boolean {
+  const unread = Object.entries(state.results).some(([key, r]) => !key.endsWith("/project") && (r.status === "failed" || r.status === "deferred"))
+  return delivered && !error && !state.pending.length && !unread
+}
+
 // 닫을 목록을 알린 다음 회차부터 오래전에 시도한 이슈부터 닫는다. 닫지 못한 이유는 후보에 붙인다. 닫은 이슈의 알림 줄을 돌려준다
 async function closeListed(repo: string, state: State, listed: Finding[], budget: ReturnType<typeof refreshBudget>, deadline: number, save: () => void): Promise<string[]> {
   const { tried } = state.closing!
@@ -506,9 +513,9 @@ export async function refresh(repo: string, file: string, auto: boolean, preview
     const closed = state.closing?.armed && !ask && !error ? await closeListed(repo, state, listed, budget, readUntil, save) : []
     const remaining = candidates.filter((c) => state.results[c.key]?.last?.state !== "CLOSED" || !c.closable)
     state.finished = Date.now()
-    publish(state, remaining, run, save, undefined, peers, kept)
+    const delivered = publish(state, remaining, run, save, undefined, peers, kept)
     // 대상을 모두 읽고 닫을 목록을 알린 뒤에야 닫기를 시작한다. 처음 켠 저장소의 옛 이슈를 알리지 않고 닫지 않게 한다
-    if (state.closing && !error && !state.pending.length) state.closing.armed ??= Date.now()
+    if (state.closing && listComplete(state, delivered, error)) state.closing.armed ??= Date.now()
     if (state.closing) for (const key of Object.keys(state.closing.tried)) if (!data.targets.has(key)) delete state.closing.tried[key]
     consumeRequests(requests, state)
     state.finished = Date.now()

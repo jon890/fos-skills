@@ -404,7 +404,7 @@ export const BOARD_HELP: Record<string, HelpDoc> = {
   "board refresh": {
     command: "orch board refresh",
     purpose:
-      "한 시간마다 루프가 하는 보드 조사를 지금 실행한다. 확실한 고침은 audit --apply 와 같다. 이슈의 완료 근거는 후보로 남기고, `orch config show --all issues.auto_close` 의 설정을 켜야 닫는다. 이슈가 놓인 Project 의 Status 칸(Done, 완료)과 dooray 업무의 상태가 보드와 다르면 후보로 남기고, 칸과 업무는 바꾸지 않는다. 비교할 수 없는 연결은 조회 미지원으로 보이고, 업무는 회차마다 10건까지 읽는다. 실패하거나 미룬 대상은 마지막 성공과 이유를 보인다. 새 후보가 있을 때만 주 Run 에 알리고 사용자에게 바로 묻지 않는다.",
+      "한 시간마다 루프가 하는 보드 조사를 지금 실행한다. 확실한 고침은 audit --apply 와 같다. 이슈의 완료 근거는 후보로 남긴다. 다시 열린 이슈만 `issues.auto_close` 를 켜면 새 근거로 닫는다(`orch config show --all issues.auto_close`). 이슈가 놓인 Project 의 Status 칸(Done, 완료)과 dooray 업무의 상태가 보드와 다르면 후보로 남기고, 칸과 업무는 바꾸지 않는다. 비교할 수 없는 연결은 조회 미지원으로 보이고, 업무는 회차마다 10건까지 읽는다. 실패하거나 미룬 대상은 마지막 성공과 이유를 보인다. 새 후보가 있을 때만 주 Run 에 알리고 사용자에게 바로 묻지 않는다.",
     args: "[--dry-run | --show] [--ask] [--json] [옵션]",
     options: [
       REPO,

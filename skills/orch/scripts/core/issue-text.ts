@@ -256,9 +256,10 @@ const bareLine = (line: string): string =>
     .replace(/^[-*+] (?:\[[ xX]\] )?/, "")
     .trim()
 
-// 마지막 편집자가 완료 목록 전체를 새로 넣었는가. 한 줄이라도 앞 개정에 있던 글이면 다른 사람이 쓴 목록에 체크만 한 것일 수 있다
+// 마지막 편집자가 완료 목록 전체를 새로 넣었는가. 앞 개정에 표식이 있었으면 옛 목록을 고친 것일 수 있어 받지 않는다.
+// 표식만 새로 붙인 때도, 한 줄이라도 앞 개정에 있던 글이면 다른 사람이 쓴 목록일 수 있다
 export function insertedChecklist(body: string, before: string): boolean {
-  if (!completedChecklist(body)) return false
+  if (!completedChecklist(body) || before.includes(CHECKLIST)) return false
   const old = new Set(before.split(/\r?\n/).map(bareLine))
   const lines = evidenceLines(body, CHECKLIST)!
   const end = lines.findIndex((line) => !line.trim())
