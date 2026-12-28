@@ -78,8 +78,9 @@ function setup(t: TestContext) {
 
   // 첫 큐가 잠금을 쥐고 도는 동안 나머지 큐를 건다. 첫 큐의 넘김 폴더는 1001, 나머지는 2001 부터다.
   // hosted 가 false 면 첫 큐는 merge-with-finish 가 띄우지 않은 큐다. onCall 은 GitHub 를 부를 때마다 불린다.
-  // again 은 나머지 큐가 끝난 뒤 한 번 더 거는 큐의 인자다
-  function meet(state: Json, first: string[], others: string[][], options: { hosted?: boolean; onCall?: () => void; again?: string[] } = {}) {
+  // again 은 나머지 큐가 끝난 뒤 한 번 더 거는 큐의 인자다.
+  // next 는 첫 큐가 잠금을 놓자마자 거는 큐의 인자다. 기다리던 큐의 타이머보다 먼저 이어져 늘 잠금을 잡는다
+  function meet(state: Json, first: string[], others: string[][], options: { hosted?: boolean; onCall?: () => void; again?: string[]; next?: string[] } = {}) {
     return world(state, async (memory) => {
       const later: Promise<number>[] = []
       let calls = 0
@@ -92,7 +93,8 @@ function setup(t: TestContext) {
         }
       })
       const code = await start(first, options.hosted === false ? null : 1001)
-      assert.equal(later.length, others.length + (options.again ? 1 : 0), "나머지 큐를 걸기 전에 첫 큐가 끝났다")
+      if (options.next) later.push(start(options.next, 2201))
+      assert.equal(later.length, others.length + (options.again ? 1 : 0) + (options.next ? 1 : 0), "나머지 큐를 걸기 전에 첫 큐가 끝났다")
       return [code, ...(await Promise.all(later))]
     })
   }
@@ -218,16 +220,11 @@ describe("직접 건 머지 큐의 넘김", () => {
     const c = setup(t)
     // 3 이 CI 를 기다리는 동안 2 가 잠금 주인이 바뀐 것을 볼 시간을 준다
     c.env.MERGE_QUEUE_SLEEP_SCALE = "0.001"
-    const r = await c.meet(
-      { "1": pr(1), "2": pr(2), "3": waiting(3) },
-      [...ARGS, "1"],
-      [
-        [...ARGS, "3"],
-        [...ARGS, "2"],
-      ],
-    )
+    const r = await c.meet({ "1": pr(1), "2": pr(2), "3": waiting(3) }, [...ARGS, "1"], [[...ARGS, "2"]], { next: [...ARGS, "3"] })
     assert.deepEqual(r.codes, [0, 0, 0], r.out + r.err)
     assert.deepEqual(r.merged, [1, 2, 3], r.out + r.err)
+    assert.equal(count(r.out, "QUEUE-WAIT"), 1, "앞 큐가 놓은 잠금은 3 이 기다리지 않고 잡는다")
+    assert.equal(count(r.out, "JOIN-WAIT 2 "), 2, "2 는 앞 큐와 3 에 차례로 넘긴다")
     assert.match(r.out, /2 넘겨받은 PR 을 차례 PR 3 보다 먼저 머지했다/)
   })
 

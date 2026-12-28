@@ -348,6 +348,7 @@ import { ghTransient, gitTransient, retryLine, type LaunchRetry } from "../lib/l
 import { resolveRepoArg } from "../lib/coordinator/main-coordinator.ts"
 import type { WorkerLease } from "../lib/machine/machine-capacity.ts"
 import { loadMachineSection } from "../lib/machine/machine-config.ts"
+import { withRepoReads } from "../lib/machine/work-repo.ts"
 import { releaseRelaunchesAt } from "../lib/launch/relaunch-hold.ts"
 import { blockedWindows, chooseWithinLimits, exhaustedWindows, refusalLines, withUsageCap, type LimitEvidence } from "../core/model-limits.ts"
 import { keepHookTrust, pendingSummary, type HookTrust } from "../lib/accounts/codex-hook-trust.ts"
@@ -1681,7 +1682,8 @@ export function missingSpecMessage(spec: string, trashRoot = process.env.ORCH_TR
 // lint 는 지시서 검사 함수다. 테스트가 가짜를 넣는다(머리 주석의 「1-1」)
 export async function main(argv: string[], runner?: Runner, asyncRunner: typeof runAsync = runAsync, lint: SpecLint = lintSpecs, random = Math.random): Promise<number> {
   const admission: Admission = {}
-  const execute = () => executeMain(argv, asyncRunner, admission, lint, random)
+  // 회사 저장소의 판정이 읽은 원격을 이 명령 안에서 다시 쓴다
+  const execute = () => withRepoReads(() => executeMain(argv, asyncRunner, admission, lint, random))
   try {
     return await (runner ? withRun(runner, execute) : execute())
   } finally {

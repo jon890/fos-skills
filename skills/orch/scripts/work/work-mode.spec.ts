@@ -10,6 +10,7 @@ import { FOLDER_RECORD } from "../lib/work-folder.ts"
 import { tellListeners, WORK_OFF, WORK_ON, workListeners, type Listeners } from "../lib/coordinator/work-notice.ts"
 import { noticeBody } from "../lib/help/notices.ts"
 import { savedWorkMode, workMode, workModeFile } from "../lib/machine/work-mode.ts"
+import { repoKind } from "../lib/machine/work-repo.ts"
 import { withRun, type RunResult } from "../lib/proc.ts"
 import { endWorkMode } from "../loop/steps/work-mode.ts"
 import { main, type WorkDeps } from "./work-mode.ts"
@@ -309,4 +310,16 @@ test("작업 폴더를 정하지 못한 저장소가 있어도 멈추지 않고,
   assert.ok("failures" in found)
   assert.deepEqual([found.listeners, found.failures.map((one) => one.repo)], [[], [stuck]])
   assert.match(found.failures[0].error, /이름을 바꾸는 중/)
+})
+
+test("켜는 명령은 자기 저장소의 원격을 한 번만 읽는다. 메인을 찾을 때 같은 저장소를 다시 묻는다", () => {
+  let reads = 0
+  const git = repoGit((argv) => {
+    if (argv.at(-1) === "remote") reads++
+    return answer()
+  })
+  const listeners: WorkDeps["listeners"] = (at, settings) => ({ listeners: [{ run: "run_app", places: [{ repo: at, kind: repoKind(at, settings), cloud: false }] }], failures: [] })
+  const quiet = () => {}
+  const code = withRun(git, () => main(["on", "--repo", repo], { now: () => now, out: quiet, err: quiet, send, listeners, caller: () => ({ kind: "caller", run: "run_me" }) }))
+  assert.deepEqual([code, reads, sent.length], [0, 1, 1])
 })
