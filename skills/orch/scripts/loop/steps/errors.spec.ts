@@ -84,11 +84,11 @@ test("쉰 이유만 있으면 한도를 나누지 않는 출처도 고장으로 
   t.after(() => setLogFile(log))
   const until = new Date(Date.now() + 40 * 60_000).toISOString()
   const held = `gh pr view 7 가 종료 코드 1 로 끝났다: GH-RESERVED ${until} core: 쉰다`
-  const { report, errors } = reporter({ repo: root, primary: "R", previous: { "done@R": `${held}; PR 이 없다` } } as unknown as StepContext)
-  report("done", held, { run: "R" })
-  assert.deepEqual(errors, { "done-reserved@R": until })
+  const { report, errors } = reporter({ repo: root, primary: null, previous: { done: `${held}; PR 이 없다` } } as unknown as StepContext)
+  report("done", held)
+  assert.deepEqual(errors, { "done-reserved": until })
   assert.doesNotMatch(readFileSync(join(root, "loop.log"), "utf8"), /WATCH-ERROR/)
-  report("done", `${held}; PR 이 없다`, { run: "R" })
+  report("done", `${held}; PR 이 없다`)
   assert.match(readFileSync(join(root, "loop.log"), "utf8"), /WATCH-ERROR done: .*PR 이 없다/)
 })
 
