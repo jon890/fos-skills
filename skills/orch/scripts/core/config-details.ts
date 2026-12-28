@@ -162,6 +162,7 @@ export const CONFIG_DETAILS: Readonly<Record<string, string>> = {
   "issues.enabled": `${BOOL}. 켤 때 이미 있는 기능 항목은 기존 항목으로 남아 이슈를 자동으로 만들지 않는다`,
   "issues.scope": "타입: feature 나 all",
   "issues.link_from_task": `${BOOL}. 다른 인스턴스에서 받은 기능에도 적용한다. 받는 저장소에서 꺼져 있으면 업무에서 연결한 이슈는 끝나도 열린 채로 남는다`,
+  "issues.auto_close": `${BOOL}. 저장소 설정이 머신 설정보다 우선한다. 모든 저장소에서 켜려면 orch config set issues.auto_close true --machine 을 쓴다. 옛 버전은 머신 설정의 이 절을 거절할 수 있어 이 컴퓨터의 모든 루프가 새 버전인 뒤에 켠다. 켠 뒤 첫 회차는 닫을 목록만 알린다. 닫혔다가 사람이 다시 연 이슈를, 연결 항목이 모두 끝나고 다시 연 뒤에 쓴 근거가 있을 때 닫는다. 근거는 이슈 본문의 <!-- orch-completion-checklist --> 바로 다음에 붙은 모두 체크한 목록이나, 머지된 PR 본문의 <!-- orch-completes-issue --> 바로 다음 줄에 적은 이슈 주소다. 쓰기 권한자가 통째로 쓴 근거만 인정한다. 그 밖에는 orch board refresh --show 의 승인 댓글을 쓰기 권한자가 이슈에 그대로 단다. 마지막 확인과 닫기 사이에 사람이 고친 것은 막지 못한다. 잘못 닫혔으면 이슈를 다시 연다`,
   "issues.project": "타입: <owner>/<번호> 문자열",
   "distribute.enabled": `${BOOL}. 인스턴스별 상한과 대기 시간은 머신 설정(orch config show --machine distribute)이 둔다`,
   "distribute.instances": "타입: 겹치지 않는 인스턴스 id 문자열 목록",
