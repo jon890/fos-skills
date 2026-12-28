@@ -319,6 +319,17 @@ test("접힌 항목과 PR 줄의 긴 제목은 자르지 않고 다음 줄로 �
   }
 })
 
+test("단계가 100개여도 접힌 막대의 글은 잘리지 않고, 칸을 넘칠 때만 퍼센트를 뺀다", async () => {
+  const items = ["9/14", "99/100", "100/100"].map((progress, i) => ({ id: "p" + i, title: "항목 " + i, status: "doing", progress, details: [{ text: "1. 구현", done: false }] }))
+  const pane = await board({ items })
+  const tree = await pane.render()
+  const bars = items.map(({ id }) => byKey(byKey(tree, "item-" + id), "bar")!)
+  assert.deepEqual(bars.map(textOf), ["██████░░░░ 9/14 (64%)", "██████████ 99/100 (99%)", "██████████ 100/100"])
+  for (const bar of bars) assert.ok(textOf(bar).length <= bar.props.width)
+  press(tree, "fold-p2-detail")
+  assert.equal(textOf(byKey(byKey(await pane.render(), "item-p2"), "bar")), "██████████ 100/100 (100%)")
+})
+
 test("클라우드 줄의 시작 시각은 펼쳤을 때만 보인다", async () => {
   const pane = await board({ clouds: [{ id: "late", state: "overdue" }, { id: "fine" }] })
   const tree = await pane.render()

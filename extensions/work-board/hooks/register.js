@@ -682,7 +682,7 @@ export function foldLists(rows) {
 
 // 단계 줄의 표시 칸 폭과 그 칸에 그릴 표시. 본문의 앞 표시(✓ [x] [ ] ▶ ◇)는 이 칸으로 옮긴다
 export const STEP_MARK_WIDTH = 2
-// 접힌 항목의 막대 칸 폭. 「██████████ 12/14 (86%)」 가 들어간다
+// 접힌 항목의 막대 칸 폭. 「██████████ 12/14 (86%)」 가 들어간다. 「100/100 (100%)」 처럼 넘치면 괄호 안 퍼센트를 뺀다
 const BAR_CELL = 23
 
 export function stepMark(row) {
@@ -2749,7 +2749,8 @@ export function register(on) {
       const lead = working.find((row) => (row.role === "impl" || row.role === "follow") && row.worktree === item.worktree)
       // 그 worker 가 없으면 일하고 있는 다른 줄(리뷰, 검증)의 worker 를 넘긴다
       const worker = (lead && lead.live) || workerFor(item, live.workers) || working.find((row) => row.live)?.live || null
-      const barView = bar ? Text({ color: section.color, wrap: "truncate", children: [bar] }) : Text({ dimColor: true, children: ["진행률 없음"] })
+      const barText = (text) => (text ? Text({ color: section.color, wrap: "truncate", children: [text] }) : Text({ dimColor: true, children: ["진행률 없음"] }))
+      const barView = barText(bar)
       // 펼칠 것이 없는 항목에는 단추를 두지 않는다
       const more = foldable && (meta.length || rows.length || lines.length || allRows.length || clouds.length || item.worktree || chipOf(item, false))
       if (more) shownFolds.add(item.id + ":detail")
@@ -2764,7 +2765,7 @@ export function register(on) {
         const stalled = working.length === 0 && clouds.length === 0 && item.worktree ? idleStepMinutes(item, rows, now, idleMin) : null
         // 막대 칸의 폭이 같아 항목마다 막대도, 뒤의 글도 같은 열에서 시작한다. 뒤의 글이 길면 다음 줄로 넘어간다
         const sides = [
-          Box({ key: "bar", width: BAR_CELL, flexShrink: 0, children: [barView] }),
+          Box({ key: "bar", width: BAR_CELL, flexShrink: 0, children: [barText(bar && bar.length > BAR_CELL ? bar.replace(/ \(\d+%\)$/, "") : bar)] }),
           ...(detail ? [detail] : []),
           ...(cause ? [Text({ key: "cause-line", color: section.color, wrap: "wrap", children: [causeWaitText(cause, rootDir)] })] : []),
           ...(activity.active ? [workingBadge()] : []),
