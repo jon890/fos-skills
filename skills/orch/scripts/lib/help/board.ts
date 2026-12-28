@@ -393,6 +393,14 @@ export const BOARD_HELP: Record<string, HelpDoc> = {
     ],
     exit: EXIT,
   },
+  "board routine": {
+    command: "orch board routine",
+    purpose:
+      "보드 창의 요청문이 가리키는 절차를 낸다. 글만 내고 아무것도 바꾸지 않는다. start 오늘 시작, decide 정할 것 묻기, night 오늘 마무리, wrapup 세션 끝내기, feedback 피드백 반영, check 진행 중 항목의 상태 확인, resume 대기 항목의 재개, worker 는 worker 의 질문과 막힘과 자동 알림 규칙이다. start, decide, night 뒤에는 worker 규칙이 붙는다.",
+    args: "<start|decide|night|wrapup|feedback|check|resume|worker>",
+    options: [],
+    exit: "0 절차를 냈다, 2 사용법 오류",
+  },
   "board tidy": TIDY,
   "board release": RELEASE,
   "board follow": FOLLOW,

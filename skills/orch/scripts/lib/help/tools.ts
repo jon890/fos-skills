@@ -30,6 +30,7 @@ export const QUESTION_GUIDE = `사용자에게 묻기
      - 이름: 고르면 무엇이 달라지는지(둘 이상)
      권장: 이름. 이유
   4. worker 의 질문이면 고른 답을 orch worker send --reply-to 로 보낸다.
+  5. AskUserQuestion 으로 물을 때는 항목마다 배경, 선택지, 권장안과 이유를 먼저 보인 뒤 4개씩 묻고, 권장안은 첫 선택지에 (Recommended) 를 붙인다.
 승인만 받을 일(외부 게시, 스펙 확인, real 쓰기)은 orch board approval --help, 답을 받을 수 없으면 orch night add --section ask.
 `
 

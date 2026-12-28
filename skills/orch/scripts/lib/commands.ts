@@ -390,6 +390,7 @@ const ROWS: Row[] = [
     readOnly: (args) => hasFlag(args, "show") || hasFlag(args, "dry-run"),
     usage: "orch board refresh [--dry-run | --show] [--json]",
   },
+  { group: "board", verb: "routine", script: "board/board-routine.ts", context: [], readOnly: () => true, usage: "orch board routine <start|decide|night|wrapup|feedback|check|resume|worker>" },
   { group: "board", verb: "sync", script: "board/board-sync.ts", context: ["repo"], legacy: { name: "board-sync", flags: [] }, usage: "orch board sync" },
   {
     group: "board",
