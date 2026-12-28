@@ -96,6 +96,8 @@ export const STATE_FOLDERS = {
     "board-unmatched.json",
     "board-checks.json",
     "issues.json",
+    "issue-compare.json",
+    "refresh-summary.json",
     "task-links.json",
     "fix-drafts.json",
     "spec-cards.json",

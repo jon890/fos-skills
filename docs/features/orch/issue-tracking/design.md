@@ -67,7 +67,7 @@
 | `issues.scope` | `feature` | 만드는 범위. `feature` 는 기능 항목만, `all` 은 버그 수정을 포함한 모든 새 작업 항목이다 |
 | `issues.link_from_task` | false | 업무 참조로 이슈를 연결하고, 그 연결에 따른 닫기를 허용한다. `issues.enabled` 와 별도로 읽는다 |
 | `issues.auto_close` | 머신 설정, 없으면 false | 다시 열린 이슈를 [새 완료 근거로 닫는다](../../board/board-refresh/design.md#새-근거로-닫기) |
-| `issues.close_by_conditions` | false | 이슈의 끝나는 조건과 머지된 PR 을 읽어 [닫을 목록을 만든다](../../board/board-refresh/design.md#조건으로-닫기). 머신 설정에서는 읽지 않는다 |
+| `issues.close_by_conditions` | false | 이슈의 끝나는 조건과 머지된 PR 을 읽고 메인 세션의 대조를 받아 [닫을 목록을 만든다](../../board/board-refresh/design.md#조건으로-닫기). 머신 설정에서는 읽지 않는다 |
 | `issues.project` | 없음 | 새 이슈를 넣을 GitHub Project. `<owner>/<번호>` 로 적는다 |
 
 설정은 기능 폴더가 있는 저장소(`feature-repo` 칸, 없으면 보드의 저장소)에서 읽는다. 여러 저장소가 보드 하나를 함께 써도 저장소마다 따로 켠다.

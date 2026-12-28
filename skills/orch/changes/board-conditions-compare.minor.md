@@ -1,0 +1,4 @@
+- `issues.close_by_conditions` 를 켠 저장소에서 PR 에 끝난 조건을 적지 않았어도, 메인 세션이 이슈의 조건과 머지된 PR 을 대조해 목록에 반영해요. 이슈는 아직 바꾸지 않아요.
+- 메인 세션은 `orch board conditions --pending` 으로 자료를 읽고 `orch board conditions answer --file <JSON>` 으로 답해요. PR 에 없는 근거 문장처럼 틀린 답은 이유와 함께 거절해요.
+- 보드 새로 고침이 끝날 때마다 결과나 실패 이유를 `store/board/refresh-summary.json` 에 남겨요.
+- `orch board refresh` 는 메인 세션인지 확인한 뒤부터 30초를 세요. worker 가 부르면 거절해요.
