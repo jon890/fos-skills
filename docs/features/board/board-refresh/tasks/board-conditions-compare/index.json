@@ -1,0 +1,54 @@
+{
+  "name": "board-conditions-compare",
+  "description": "이슈의 조건과 머지된 PR 을 메인 세션이 대조하고 회차의 결과를 요약 파일로 남긴다",
+  "pr_scope": "대조 자료와 알림, 답 받기, 판정 반영, 회차 요약과 시한. GitHub 에 쓰지 않는다.",
+  "deferred": [
+    {
+      "what": "체크 넣기와 체크 되돌리기",
+      "why": "이슈 본문을 고치는 쓰기라 따로 독립 검증을 받는다",
+      "after": "이 PR 의 머지"
+    },
+    {
+      "what": "첫 답과 닫기, 다시 열기",
+      "why": "이슈를 닫는 쓰기라 따로 독립 검증을 받는다",
+      "after": "체크 넣기의 머지"
+    },
+    {
+      "what": "단축키와 결과 줄",
+      "why": "보드 창만 고치고 이 PR 의 요약 파일을 읽는다",
+      "after": "이 PR 의 머지"
+    }
+  ],
+  "status": "pending",
+  "created_at": "2026-12-28",
+  "spec": "docs/features/board/board-refresh/spec.md",
+  "design": "docs/features/board/board-refresh/design.md",
+  "verification_plan": "verification-plan.md",
+  "requirements": [
+    "REQ3",
+    "REQ8",
+    "REQ10"
+  ],
+  "total_phases": 2,
+  "current_phase": 1,
+  "phases": [
+    {
+      "number": 1,
+      "file": "phase-01.md",
+      "execution_profile": "standard",
+      "requirements": [
+        "REQ3",
+        "REQ8"
+      ]
+    },
+    {
+      "number": 2,
+      "file": "phase-02.md",
+      "execution_profile": "standard",
+      "requirements": [
+        "REQ3",
+        "REQ10"
+      ]
+    }
+  ]
+}
