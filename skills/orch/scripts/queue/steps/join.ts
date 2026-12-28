@@ -108,5 +108,9 @@ export function closeJoins(state: StepState, reason: string): void {
   if (!state.joinDir) return
   state.joinSeen.clear()
   state.joinLater.clear()
-  for (const entry of pendingJoins(state)) settleJoin(state, entry, "declined", reason)
+  for (const entry of pendingJoins(state)) {
+    // 다시 보려고 남겨 둔 넘김은 이 큐가 머지 전 명령을 냈을 수 있다. 알리지 않으면 넘긴 쪽이 같은 HEAD 에 다시 낸다
+    const ran = state.commandsDone.get(String(entry.pr))
+    settleJoin(state, entry, "declined", reason, ran ? { ran } : {})
+  }
 }

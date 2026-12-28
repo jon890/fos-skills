@@ -448,9 +448,10 @@ export async function waitChecks(stepContext: StepContext, state: StepState, opt
   const n = state.p.n
   if (state.mode === "quick") {
     // 앞지르기는 기다리지 않는다. 지금 모두 통과했고 끝난 지 SETTLED_SEC 가 지났을 때만 이어 간다
-    // 공유 캐시에서 이미 끝나지 않은 것으로 보이면 캐시를 건너뛰어 다시 읽지 않는다. 머지할 PR 은 아래에서 새로 읽어 판정한다
+    // 공유 캐시에서 이미 끝나지 않은 것으로 보이면 캐시를 건너뛰어 다시 읽지 않는다. 머지할 PR 은 아래에서 새로 읽어 판정한다.
+    // 넘겨받은 PR 은 거절하면 이 큐가 다시 보지 않아, 캐시가 옛 값일 수 있으니 새로 읽는다
     const shared = await queueChecks(stepContext, state)
-    const checks = shared?.state === "pending" ? shared : await queueChecks(stepContext, state, true)
+    const checks = shared?.state === "pending" && state.expectHead === null ? shared : await queueChecks(stepContext, state, true)
     const f = checks?.failed.length
     const pending = checks?.pending
     const missing = checks?.missing.length

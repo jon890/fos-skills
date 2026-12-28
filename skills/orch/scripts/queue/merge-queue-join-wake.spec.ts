@@ -31,6 +31,8 @@ type Meet = {
   joins?: { at: number; prs: number[] }
   // 잘 때마다 부른다. now 는 지금까지 잔 초다
   onSleep?: (now: number, w: World) => void
+  // GitHub 를 부를 때마다 부른다
+  onCall?: (method: string, args: unknown[], w: World) => void
 }
 
 // PR 1 을 든 큐를 돌린다. 넘기는 쪽은 상주 루프처럼 reply 없이 넘김 파일을 쓴다
@@ -44,6 +46,7 @@ async function meet(t: TestContext, options: Meet, w = stepsWorld(t)) {
   // 차례 PR 의 체크를 읽은 조회와 그 시각
   const queries: string[] = []
   w.before = (method, args) => {
+    options.onCall?.(method, args, w)
     if (method === "pulls.merge") {
       mergedAt[String(args[0])] = now
       confirming = true
@@ -131,6 +134,25 @@ test("체크가 끝난 지 60초가 안 된 넘김은 거절하지 않고, 60초
   assert.ok(r.mergedAt["2"] >= 85 && r.mergedAt["2"] <= 90, `머지한 시각 ${r.mergedAt["2"]}`)
   assert.equal(times(r.stdout, WOKE), 2, r.stdout)
   assert.equal(r.joined(2)?.status, "merged")
+})
+
+test("첫 조회가 도는 중인 옛 값을 내도 넘김은 새로 읽어 머지한다", async (t) => {
+  // PR 2 의 첫 조회는 옛 값(도는 중)이고 그 뒤의 조회는 끝난 값이다. 공유 캐시에 옛 값이 남은 때다
+  let read = false
+  const r = await meet(t, {
+    given: { 1: pr(1, { statusCheckRollup: THREE_RUNNING }), 2: pr(2, { statusCheckRollup: RUNNING }) },
+    args: ["--poll-min-sec", "600", "--poll-max-sec", "600"],
+    joins: { at: 30, prs: [2] },
+    onSleep: (now, w) => {
+      if (now >= 600) w.change(1, { statusCheckRollup: CI })
+    },
+    onCall: (method, args, w) => {
+      if (read || method !== "checks.rollup" || String(args[0]) !== "2") return
+      read = true
+      w.change(2, { statusCheckRollup: CI })
+    },
+  })
+  assert.deepEqual(r.merged, ["2 abc", "1 abc"], r.stdout + r.stderr)
 })
 
 test("겹치거나 체크가 끝나지 않은 넘김은 머지되지 않고, 큐가 되풀이해 깨지 않는다", async (t) => {
