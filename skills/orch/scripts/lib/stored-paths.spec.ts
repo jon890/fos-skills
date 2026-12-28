@@ -371,8 +371,8 @@ test("클라우드 자리를 세는 사이 그 저장소의 폴더가 되돌려�
   const dir = join(process.env.ORCH_MACHINE_DIR!, "cloud/active")
   mkdirSync(dir, { recursive: true })
   noteActive(other)
-  // 자리를 구하면서 두 번, 구한 자리에 폴더가 있는지 한 번 본다
-  for (const nth of [1, 2, 3]) {
+  // 자리를 구하면서 한 번, 구한 자리에 폴더가 있는지 한 번 본다
+  for (const nth of [1, 2]) {
     moveFolder(other)
     const count = () => world.run(countActive)
     assert.deepEqual(await beforeRead(join(other, ".foreman"), () => moveFolderBack(other), count, nth, "existsSync"), { ok: true, count: 1 }, `${nth}번째`)
