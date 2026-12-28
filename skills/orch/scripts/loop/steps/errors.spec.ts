@@ -78,6 +78,30 @@ test("몫을 남기려고 쉰 뒤에 걸린 첫 한도는 새 한도로 보고, 
   assert.equal(previous["prs-limited"], null)
 })
 
+test("쉰 이유만 있으면 한도를 나누지 않는 출처도 고장으로 알리지 않고, 다른 실패가 섞이면 알린다", (t) => {
+  const root = tempDir("errors-step-", t)
+  const log = setLogFile(join(root, "loop.log"))
+  t.after(() => setLogFile(log))
+  const until = new Date(Date.now() + 40 * 60_000).toISOString()
+  const held = `gh pr view 7 가 종료 코드 1 로 끝났다: GH-RESERVED ${until} core: 쉰다`
+  const { report, errors } = reporter({ repo: root, primary: "R", previous: { "done@R": `${held}; PR 이 없다` } } as unknown as StepContext)
+  report("done", held, { run: "R" })
+  assert.deepEqual(errors, { "done-reserved@R": until })
+  assert.doesNotMatch(readFileSync(join(root, "loop.log"), "utf8"), /WATCH-ERROR/)
+  report("done", `${held}; PR 이 없다`, { run: "R" })
+  assert.match(readFileSync(join(root, "loop.log"), "utf8"), /WATCH-ERROR done: .*PR 이 없다/)
+})
+
+test("쉰 이유와 실제 한도가 섞이면 한도의 시각을 기한으로 적는다", (t) => {
+  const root = tempDir("errors-step-", t)
+  const log = setLogFile(join(root, "loop.log"))
+  t.after(() => setLogFile(log))
+  const [soon, later] = [10, 40].map((min) => new Date(Date.now() + min * 60_000).toISOString())
+  const { report, errors } = reporter({ repo: root, primary: null, previous: {} } as unknown as StepContext)
+  report("prs", null, { limited: { why: `#1: GH-RESERVED ${soon} core: 쉰다; #2: RATE-LIMITED ${later}` } })
+  assert.equal(errors["prs-limited"], later)
+})
+
 test("로그 파일에는 쉰다는 같은 줄을 한 번만 남기고, 쉬는 시각이 바뀐 줄과 다른 줄은 남긴다", (t) => {
   const logged = join(tempDir("errors-step-", t), "loop.log")
   const previous = setLogFile(logged)
