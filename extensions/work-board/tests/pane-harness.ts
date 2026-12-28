@@ -2,11 +2,11 @@
 // register.js 의 상태는 모듈에 남으므로 부를 때마다 새 모듈로 불러온다
 type Element = { type: string; props: Record<string, any> }
 type Answer = { exitCode?: number; stdout?: string; stderr?: string }
-type Options = { files?: Record<string, string | (() => string)>; run?: (argv: string[]) => Answer | null | undefined | Promise<Answer | null | undefined> }
+type Options = { files?: Record<string, string | (() => string)>; run?: (argv: string[]) => Answer | null | undefined | Promise<Answer | null | undefined>; visible?: boolean }
 
 let loaded = 0
 
-export async function paneHarness({ files = {}, run }: Options = {}) {
+export async function paneHarness({ files = {}, run, visible = false }: Options = {}) {
   const { register } = await import("../hooks/register.js?pane=" + ++loaded)
   const hooks = new Map<string, Function>()
   const timers: { ms: number; fn: Function }[] = []
@@ -49,7 +49,7 @@ export async function paneHarness({ files = {}, run }: Options = {}) {
       invalidate() {},
       status() {},
       toast: (text: string) => void state.toasts.push(text),
-      panes: async () => [],
+      panes: async () => (visible ? [{ id: "work-board", isPlaced: true, isShown: true }] : []),
       resolve: () => Object.fromEntries(["Box", "Text", "Button", "Link", "Input"].map((type) => [type, element(type)])),
     },
     process: {

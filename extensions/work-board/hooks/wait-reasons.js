@@ -4,6 +4,10 @@ import { waitEventOf, waitTimeMs } from "../../../skills/orch/scripts/core/step-
 import { STEP, hideEventTag, parseEventTag, stageTag } from "./event-tags.js"
 import { parseStepMark } from "./step-marks.js"
 import { hiddenStageLine, prRowsOf, rowMerged, rowText } from "../../../modules/work-board/pr-rows.ts"
+import { withoutEvidence } from "../../../skills/orch/scripts/core/evidence.ts"
+import { prStages } from "../../../skills/orch/scripts/core/milestones.ts"
+import { prNumbers } from "../../../skills/orch/scripts/core/board-pr-stages.ts"
+import { boardWorkerRows } from "../../../skills/orch/scripts/core/board-workers.ts"
 
 const DONE_MARKS = ["✓", "[x]", "[X]"]
 const LEAD_MARK = /^\s*(✓|\[[xX ]\]|▶|◇)\s*/
@@ -40,7 +44,7 @@ export function stepBody(text) {
 }
 
 // stepRows 의 줄에 사건 꼬리표를 떼기 전 글(raw)을 붙인 것. 외부 대기 판정이 꼬리표를 본다
-function stepRowsWithRaw(item) {
+export function stepRowsWithRaw(item) {
   const shown = (lines) => lines.filter((line) => !hiddenStageLine(item, line.text.trim(), line.done))
   const details = shown(normalizeLines(item.details))
   const counted = stepProgress(details) ? "details" : "next"
@@ -156,6 +160,30 @@ function rowCause(item, row) {
   if (tag) return prCause(item, Number(tag.pr), tag.event)
   if (mark?.mark !== "wait" && !WAIT_WORDS.test(row.text)) return null
   return textCause(item, mark ? mark.body : stepBody(row.text))
+}
+
+// 단계 번호가 같은 참고 쪽 줄에는 저장된 사건·확인을 붙이지 않는다. 줄이 직접 가리키는 PR은 어느 쪽이든 보인다.
+export function stepPrNumbers(item, row) {
+  if (!row.step) return []
+  const fromText = [...withoutEvidence(parseStepMark(row.raw).body).matchAll(/#([1-9]\d*)(?![A-Za-z0-9])/g)].map((match) => match[1])
+  const cause = rowCause(item, row)
+  const refs = new Set(cause?.kind === "pr" ? [String(cause.pr), ...fromText] : fromText)
+  if (row.counted) {
+    const step = parseStep(row.raw).number
+    const linked = [
+      item.pr,
+      ...boardWorkerRows(item)
+        .filter((worker) => worker.role === "impl" || worker.role === "follow")
+        .map((worker) => worker.pr),
+    ]
+    for (const pr of prNumbers(linked)) {
+      if (Object.values(prStages(item, pr) || {}).includes(step)) refs.add(pr)
+    }
+    for (const check of Array.isArray(item.checks) ? item.checks : []) {
+      if (check?.step === step && check.pr) refs.add(String(check.pr))
+    }
+  }
+  return [...refs].map(Number)
 }
 
 // 기다림의 원인. 열린 줄마다 무엇을 기다리는지 하나씩 읽어 줄 순서대로 낸다. 인자는 보드 항목 목록뿐이고 완료 항목은 뺀다.

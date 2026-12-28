@@ -6,6 +6,8 @@ import { join } from "node:path"
 import { spawnSync } from "../../lib/spawn.ts"
 import { newCloudRecord } from "../../../skills/orch/scripts/lib/cloud/records.ts"
 import { workFolderName } from "../../../skills/orch/scripts/lib/work-folder.ts"
+import { refreshStore } from "../../../skills/orch/scripts/lib/board/refresh-state.ts"
+import type { Result } from "../../../skills/orch/scripts/lib/board/refresh-state.schema.ts"
 
 export type Scene = "overview" | "progress"
 export type Fixture = {
@@ -16,7 +18,7 @@ export type Fixture = {
   questions: unknown[]
   terminals: { handle: string; ago: number }[]
 }
-export type Demo = { board: unknown; config: unknown; loopLog: string; queueTurn: unknown; approvals: unknown; fixture: Fixture }
+export type Demo = { board: unknown; config: unknown; loopLog: string; queueTurn: unknown; approvals: unknown; fixture: Fixture; refresh: Record<string, Result> }
 
 const RUN = "run_demo"
 const REPO_URL = "https://github.com/example-shop/shop-api"
@@ -110,7 +112,7 @@ export function demoData(scene: Scene, now: Date, queuePid: number): Demo {
           stepAt: ago(6),
           pr: 421,
           stages: "pr=2,merge=3",
-          details: [line("1. 구현", true), line("2. PR", true), line("3. 머지"), line("4. dev 배포 확인")],
+          details: [line("1. 구현", true), line("2. PR", true), line("3. 배송 예정일 표시와 날짜가 없는 주문의 처리 확인 (#421 merge)"), line("4. dev 배포 확인")],
           workers: [{ role: "impl", worktree: "delivery-date", branch: "delivery-date", dispatch: "d0", status: "done", at: ago(90), pr: 421 }],
         },
       ]
@@ -138,7 +140,7 @@ export function demoData(scene: Scene, now: Date, queuePid: number): Demo {
           stages: "pr=2,merge=4",
           worktree: "pay-retry",
           branch: "pay-retry",
-          details: [line("1. 구현", true), line("2. PR", true), line("3. 리뷰 반영"), line("4. 머지")],
+          details: [line("1. 구현", true), line("2. PR", true), line("3. 결제 재시도와 중복 결제 방지 확인 (#425, #426)"), line("4. 머지")],
           workers: [{ role: "follow", worktree: "pay-retry", branch: "pay-retry", dispatch: "d3", status: "working", at: ago(90), pr: 425, "todo-steps": "1=3" }],
         },
       ]
@@ -179,6 +181,7 @@ export function demoData(scene: Scene, now: Date, queuePid: number): Demo {
     loopLog: `tick 1 ${ago(9)}\nAUTO-MERGE-WAIT #423 CI pending\n`,
     queueTurn: { pid: queuePid, prs: [421], pr: 421, phase: "머지", since: ago(4), held: [], run: RUN },
     approvals: overview ? { seq: 1, entries: [approval] } : null,
+    refresh: overview ? {} : { "example-shop/shop-api#426": { revision: "demo", status: "failed", at: Date.parse(ago(78)), last: { kind: "pr", state: "CLOSED", stamp: ago(78) } } },
     fixture: {
       run: RUN,
       url: REPO_URL,
@@ -187,7 +190,10 @@ export function demoData(scene: Scene, now: Date, queuePid: number): Demo {
             pr(421, "feat(order): 주문 목록에 배송 예정일을 보여 준다", "delivery-date", "CLEAN", checks(6)),
             pr(423, "feat(order): 주문 부분 취소 화면을 만든다", "cancel-screen", "BLOCKED", checks(5, 1)),
           ]
-        : [pr(425, "feat(pay): 결제가 실패하면 한 번 더 시도한다", "pay-retry", "CLEAN", checks(6)), pr(428, "feat(notify): 알림 설정 화면을 만든다", "notify-screen", "CLEAN", checks(6))],
+        : [
+            { ...pr(425, "feat(pay): 결제가 실패하면 한 번 더 시도한다", "pay-retry", "BLOCKED", checks(6)), reviewDecision: "REVIEW_REQUIRED" },
+            pr(428, "feat(notify): 알림 설정 화면을 만든다", "notify-screen", "CLEAN", checks(6)),
+          ],
       workers: overview
         ? [worker("d1", "cancel-screen", "working"), worker("d2", "cancel-message", "needs-input")]
         : [worker("d1", "notify-screen", "working"), worker("d2", "notify-quiet-hours", "needs-input"), worker("d3", "pay-retry", "working")],
@@ -214,6 +220,9 @@ export function writeDemo(root: string, scene: Scene, queuePid: number, mainComm
   const data = demoData(scene, now, queuePid)
   json(paths.fixture, data.fixture)
   json(join(paths.repo, workFolderName(), "board.json"), data.board)
+  const refresh = refreshStore(join(paths.repo, workFolderName(), "board.json"), paths.repo, join(root, "machine"))
+  refresh.init()
+  refresh.save({ ...refresh.read(), results: data.refresh })
   json(join(paths.repo, workFolderName(), "config.json"), data.config)
   json(join(state, "queue-turn", `${queuePid}.json`), data.queueTurn)
   writeFileSync(join(state, "loop.log"), data.loopLog)
@@ -238,6 +247,7 @@ export function writeDemo(root: string, scene: Scene, queuePid: number, mainComm
   const env = { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" }
   for (const args of [
     ["init", "-q", "-b", "main"],
+    ["remote", "add", "origin", REPO_URL],
     ["add", "-A"],
     ["commit", "-qm", "예시 저장소"],
   ]) {
