@@ -10,7 +10,7 @@ import { git, mainCheckout } from "../lib/git.ts"
 import { apiHostname, ghResource } from "../lib/github/gh.ts"
 import { callKind, ghLogFile, queryKind } from "../lib/github/gh-budget.ts"
 import type { GhCounter, GhCounterShare } from "../lib/github/gh-counters.schema.ts"
-import { counterHeaders, counterOf, noteResponse, readCounters, recordResponse, reserveFor, settled } from "../lib/github/gh-counters.ts"
+import { type CounterHeaders, counterHeaders, counterOf, different, noteResponse, readCounters, recordResponse, reserveFor } from "../lib/github/gh-counters.ts"
 import { parseGhCall, type GhCall } from "../lib/github/gh-log.schema.ts"
 import { activeMark, clockOf, machineAccountKey, machineGhDir, readMarks } from "../lib/github/gh-rate-limit.ts"
 import { outside } from "../lib/github/outside.ts"
@@ -80,22 +80,32 @@ const spent = (call: GhCall) => !call.cacheHit && !call.notModified && !call.ref
 // 기록 한 줄의 한도 자원. 기록에는 인자가 없어 명령과 REST 종류로 정한다
 const resourceOf = (call: GhCall) => ghResource(call.command === "api" ? ["api", call.endpoint ?? ""] : call.command.split(" "))
 
-// 카운터마다 한 번만 묻는다. 어느 조회가 어느 카운터인지는 앞 응답들이 알려 준다. 앞 응답이 지금 값과 멀면 두 카운터가 하나로 묶인 것일 수 있어 다시 묻는다. 처음이라 모르면 PR 목록과 실행 목록을 하나씩 묻는다(2026-12-28 실측으로 서로 다른 카운터였다)
+// PR 목록, 실행 목록, GraphQL 을 하나씩 묻는다. 앞의 둘은 서로 다른 카운터였다(2026-12-28 실측). 앞 응답으로 같은 카운터라고 짐작해 하나만 묻지 않는다.
+// 창이 같은 때 시작한 두 카운터는 하나로 적혀 있을 수 있어, 묻지 않은 쪽의 바닥난 한도가 보이지 않는다
 function probe(repo: string, slug: string | null, share: GhCounterShare, now: number): { share: GhCounterShare; read: Set<string>; asked: Map<string, number>; lines: string[] } {
   const queries = [...(slug ? [[`repos/${slug}/pulls?per_page=1`], [`repos/${slug}/actions/runs?per_page=1`]] : [["user"]]), ["graphql", "-f", "query=query{viewer{login}}"]]
-  const asked = new Map<string, number>()
+  const answers: { kind: string; seen: CounterHeaders }[] = []
   const lines: string[] = []
   for (const query of queries) {
     const kind = queryKind(["api", ...query])
-    if (asked.has(counterOf(share, kind)?.id ?? "") && settled(share, kind)) continue
     const done = outside().counterHead(query, repo)
     const seen = counterHeaders(done.stdout)
     if (!seen || seen.reset * 1000 <= now) {
       lines.push(`GH-COUNTER-UNREAD ${GITHUB} ${kind} 응답에서 한도 헤더를 읽지 못했다: ${oneLine(done.stderr.trim() || `종료 코드 ${done.code}`).slice(0, 200)}`)
       continue
     }
-    share = noteResponse(share, kind, seen, now)
+    answers.push({ kind, seen })
     if (process.env.ORCH_GH_CACHE !== "0") recordResponse(machineGhDir(), share.account, share.host, kind, done.stdout, now)
+  }
+  // 하나로 적혀 있던 카운터가 둘로 드러났으면 그 기록을 버리고 이번 응답으로 다시 적는다
+  const [first, second] = answers
+  const merged = counterOf(share, first?.kind ?? "")?.id
+  if (merged !== undefined && merged === counterOf(share, second?.kind ?? "")?.id && different(first.seen, second.seen))
+    share = { ...share, counters: share.counters.filter((counter) => counter.id !== merged), kinds: Object.fromEntries(Object.entries(share.kinds).filter(([, last]) => last.id !== merged)) }
+  // 적은 쪽부터 적는다. 많은 쪽을 먼저 적으면 적은 응답이 앞 종류를 잊게 한다
+  const asked = new Map<string, number>()
+  for (const { kind, seen } of answers.toSorted((a, b) => a.seen.used - b.seen.used)) {
+    share = noteResponse(share, kind, seen, now)
     const { id } = counterOf(share, kind)!
     asked.set(id, (asked.get(id) ?? 0) + 1)
   }

@@ -1,5 +1,5 @@
 // 이 저장소의 호출 기록을 세고, 한도 카운터의 지금 상태와 이 컴퓨터의 최근 한 시간 표를 낸다(gh-usage-report.ts).
-// 카운터는 실제 조회의 헤더로 읽으므로 카운터마다 한 번 GitHub 에 묻는다. 묻지 못하면 이유를 줄로 내고 나머지를 낸다.
+// 카운터는 실제 조회의 헤더로 읽으므로 PR 목록, 실행 목록, GraphQL 을 하나씩 GitHub 에 묻는다. 묻지 못하면 이유를 줄로 내고 나머지를 낸다.
 // 종료 코드: 0 냈다, 1 있는 기록을 읽지 못했다, 2 사용법 오류
 import { statSync } from "node:fs"
 import { optionValue } from "../lib/args.ts"

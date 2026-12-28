@@ -109,6 +109,19 @@ test("두 조회가 번갈아 물으며 사용 수가 빠르게 늘어도, 헤�
     ["runs", 180, 4100],
   ] as const
   assert.equal(holdAfter(t, split, "issues comments", false), true)
+  // 잠시 셋으로 적혔다가 아무도 가리키지 않는 옛 값이 남은 때
+  const left = [
+    ["files", 0, 500],
+    ["runs", 0, 500],
+    ["pulls", 0, 1300],
+    ["files", 225, 3100],
+    ["pulls", 226, 1350],
+    ["runs", 300, 4500],
+    ["pulls", 301, 1400],
+    ["files", 310, 4600],
+    ["pulls", 900, 4700],
+  ] as const
+  assert.equal(holdAfter(t, left, "issues comments", false), true)
 })
 
 test("초기화 시각이 지난 카운터는 버리고 새 응답으로 다시 안다", () => {

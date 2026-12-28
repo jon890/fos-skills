@@ -156,31 +156,35 @@ test("카운터마다 실제 조회 한 번의 헤더로 사용, 남음, 초기�
   ])
 })
 
-test("묻는 조회들이 같은 카운터인 것을 알면 한 번만 묻는다", async () => {
+test("두 조회가 같은 카운터의 값을 답하면 한 줄로 보인다", async () => {
   const repo = repoWithCalls("here", 0)
-  const asked: string[] = []
-  const same: Answer = (argv, cwd) => (argv.join(" ").includes("/actions/runs") ? (asked.push("runs"), head("core", 4101, RESET)) : answers(asked)(argv, cwd))
-  await usage(["--repo", repo], repo, same)
-  assert.equal(asked.filter((line) => line === "runs").length, 1)
-  await usage(["--repo", repo], repo, same)
-  assert.equal(asked.filter((line) => line === "runs").length, 1)
-  assert.equal(asked.filter((line) => line.includes("/pulls")).length, 2)
+  const same: Answer = (argv, cwd) => (argv.join(" ").includes("/actions/runs") ? head("core", 4101, RESET) : answers([])(argv, cwd))
+  const done = await usage(["--repo", repo], repo, same)
+  const lines = done.stdout.split("\n").filter((line) => line.startsWith("GH-COUNTER github.com core"))
+  assert.equal(lines.length, 1, done.stdout)
+  assert.match(lines[0], /used=4101 .* kinds=.*pulls.*runs|used=4101 .* kinds=.*runs.*pulls/)
 })
 
-test("창이 같은 때 시작해 하나로 보이던 두 카운터는, 한쪽이 갑자기 늘면 둘 다 다시 물어 나눠 보인다", async () => {
-  const repo = repoWithCalls("here", 0)
-  writeFileSync(join(repo, "machine.json"), JSON.stringify({ limits: { github_rest_reserve: 1000 } }))
-  let used = { pulls: 1, runs: 1 }
-  const answer: Answer = (argv, cwd) => {
-    const line = argv.join(" ")
-    return line.includes("/pulls") ? head("core", used.pulls, RESET) : line.includes("/actions/runs") ? head("core", used.runs, RESET) : answers([])(argv, cwd)
-  }
-  await usage(["--repo", repo], repo, answer)
-  used = { pulls: 4100, runs: 20 }
-  const done = await usage(["--repo", repo], repo, answer)
-  const lines = done.stdout.split("\n").filter((line) => line.startsWith("GH-COUNTER github.com core"))
-  assert.deepEqual(lines.map((line) => /used=\d+/.exec(line)![0] + / blocked=\S+/.exec(line)![0]).toSorted(), ["used=20 blocked=no", "used=4100 blocked=reserve"])
-})
+for (const [pulls, runs] of [
+  [4100, 20],
+  [20, 4100],
+  [200, 4100],
+])
+  test(`하나로 적혀 있던 두 카운터의 값이 PR 목록 ${pulls}, 실행 목록 ${runs} 로 갈리면 둘로 나눠 보인다`, async () => {
+    const repo = repoWithCalls("here", 0)
+    writeFileSync(join(repo, "machine.json"), JSON.stringify({ limits: { github_rest_reserve: 1000 } }))
+    let used = { pulls: 1, runs: 1 }
+    const answer: Answer = (argv, cwd) => {
+      const line = argv.join(" ")
+      return line.includes("/pulls") ? head("core", used.pulls, RESET) : line.includes("/actions/runs") ? head("core", used.runs, RESET) : answers([])(argv, cwd)
+    }
+    await usage(["--repo", repo], repo, answer)
+    used = { pulls, runs }
+    const done = await usage(["--repo", repo], repo, answer)
+    const lines = done.stdout.split("\n").filter((line) => line.startsWith("GH-COUNTER github.com core"))
+    const row = (count: number, kind: string) => `used=${count} blocked=${count > 4000 ? "reserve" : "no"} kinds=repos/*/*/${kind}`
+    assert.deepEqual(lines.map((line) => line.match(/used=\d+|blocked=\S+|kinds=\S+/g)!.join(" ")).toSorted(), [row(pulls, "pulls"), row(runs, "actions/runs")].toSorted())
+  })
 
 test("최근 한 시간을 저장소, 부른 곳, 명령마다 실제 호출, 304, 거절, 보내지 않은 것으로 나눠 많은 순으로 보이고 회사용 서버는 따로 보인다", async () => {
   const repo = repoWithCalls("here", 0)

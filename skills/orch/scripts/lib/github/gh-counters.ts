@@ -117,10 +117,9 @@ export function counterOf(share: GhCounterShare, kind: string): GhCounter | unde
   return share.counters.find((counter) => counter.id === share.kinds[kind]?.id)
 }
 
-// 이 종류가 직접 받은 값이 카운터의 지금 값과 이어지는가. 아니면 다른 카운터가 하나로 묶여 있을 수 있다
-export function settled(share: GhCounterShare, kind: string): boolean {
-  const counter = counterOf(share, kind)
-  return counter !== undefined && share.kinds[kind].remaining - counter.remaining <= LATE_USED
+// 같은 때 받은 두 응답이 다른 카운터인가. 초기화 시각이 같으면 사용 수로 가린다
+export function different(a: CounterHeaders, b: CounterHeaders): boolean {
+  return a.resource === b.resource && (Math.abs(a.reset - b.reset) > RESET_JITTER_SEC || Math.abs(a.used - b.used) > LATE_USED)
 }
 
 // 두 조회 종류가 다른 카운터인 것이 확실한가. 하나라도 모르면 거짓이다
@@ -160,8 +159,9 @@ export function reserveHold(root: string, query: ReserveQuery, now = Date.now())
   // 헤더를 볼 수 있는 조회는 제 응답으로 모자란 것을 본 뒤에 쉰다. 창이 같은 때 시작한 카운터 둘은 하나로 묶여 있을 수 있어, 다른 종류의 응답만 보고 쉬면
   // 넉넉한 쪽도 응답을 받지 못해 초기화 시각까지 갈라지지 않는다. 대신 종류마다 한 번은 더 나간다
   if (own && query.showsHead && share.kinds[query.kind].remaining >= reserve) return null
-  // 볼 수 없는 조회는 끝내 모르므로 그 자원의 카운터를 모두 본다
-  const counters = own ? [own] : query.showsHead ? [] : share.counters.filter((counter) => counter.resource === query.resource)
+  // 볼 수 없는 조회는 끝내 모르므로 그 자원의 카운터를 모두 본다. 어느 조회도 가리키지 않는 것은 갈리며 남은 옛 값일 수 있어 뺀다
+  const owned = new Set(Object.values(share.kinds).map((last) => last.id))
+  const counters = own ? [own] : query.showsHead ? [] : share.counters.filter((counter) => counter.resource === query.resource && owned.has(counter.id))
   if (counters.length === 0 || counters.some((counter) => counter.remaining >= reserve)) return null
   const first = counters.toSorted((a, b) => a.reset - b.reset)[0]
   const { resource, remaining, limit, reset } = first

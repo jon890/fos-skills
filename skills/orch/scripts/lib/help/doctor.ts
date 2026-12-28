@@ -50,7 +50,7 @@ export const GH_USAGE: HelpDoc = {
   command: "orch doctor gh-usage",
   purpose: `gh 호출 수와 캐시 적중, GitHub 한도 카운터의 지금 상태, 이 컴퓨터의 최근 1시간 표를 낸다.
 GH-USAGE 는 이 저장소의 기록이다. not-modified 는 304 라 REST 한도를 쓰지 않은 호출이고 calls 에 넣지 않는다.
-GH-COUNTER 는 카운터마다 한 번 물은 응답 헤더다. REST(core)는 카운터가 둘일 수 있다. blocked 의 rate-limit 은 모든 조회가, reserve 는 자동 조회만 쉬는 것이다. reserve 는 머신 설정 limits.github_rest_reserve, github_graphql_reserve 다.
+GH-COUNTER 는 PR 목록, 실행 목록, GraphQL 을 하나씩 물은 응답 헤더다. REST(core)는 카운터가 둘일 수 있다. blocked 의 rate-limit 은 모든 조회가, reserve 는 자동 조회만 쉬는 것이다. reserve 는 머신 설정 limits.github_rest_reserve, github_graphql_reserve 다.
 outside-orch 는 계정 사용 수에서 이 컴퓨터의 orch 호출(orch)을 뺀 값이다. GraphQL 은 점수라 어림값이다.
 GH-CALLS 는 호스트마다 저장소 | 부른 곳 | 명령이다. refused 는 거절, held 는 보내지 않은 것이다.
 RATE-LIMITED <시각> 이면 그때까지 기다린다. gh run watch 는 --interval 120 이상을 준다. 방금 바뀐 값은 ORCH_GH_CACHE=0 으로 읽는다.`,
