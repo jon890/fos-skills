@@ -391,16 +391,17 @@ async function closeListed(repo: string, state: State, listed: Finding[], budget
 }
 
 // 설정 issues.close_by_conditions 를 켠 저장소에서 이슈의 조건으로 닫을 목록을 새로 만든다. 읽기만 한다.
-// 설정을 읽지 못한 회차는 앞 목록을 그대로 둔다
-export async function listConditions(repo: string, at: Origin, state: Pick<State, "conditions">, budget: ReturnType<typeof refreshBudget>, save: () => void) {
+// 설정을 읽지 못한 회차는 앞 목록을 그대로 둔다. 다른 저장소의 차례라 읽지 못했으면 참을 돌려준다
+export async function listConditions(repo: string, at: Origin, state: Pick<State, "conditions">, budget: ReturnType<typeof refreshBudget>, save: () => void): Promise<boolean> {
+  let busy = false
   const rule = closeByConditions(repo)
   if (rule === "off") {
-    if (!state.conditions) return
+    if (!state.conditions) return false
     delete state.conditions
     save()
-    return
+    return false
   }
-  if (rule === "unread" && !state.conditions) return
+  if (rule === "unread" && !state.conditions) return false
   const saved = (state.conditions ??= emptyConditions())
   if (rule === "unread") saved.error = "설정 issues.close_by_conditions 를 읽지 못했다"
   else if (at.host !== "github.com") saved.error = "github.com 의 저장소만 읽는다"
@@ -409,9 +410,11 @@ export async function listConditions(repo: string, at: Origin, state: Pick<State
       await readConditions({ repo, slug: at.repo, budget, canWrite: writeAccess(at.repo, budget), saved, save })
     } catch (e) {
       saved.error = (e as Error).message
+      busy = e instanceof Busy
     }
   }
   save()
+  return busy
 }
 
 // ask 는 `q` 가 부르는 회차다. 한 시간 안에 읽은 대상은 다시 읽지 않고 그 결과로 후보를 낸다. 보드는 이번에 읽은 근거로만 고친다
@@ -564,7 +567,13 @@ export async function refresh(repo: string, file: string, auto: boolean, preview
     save()
     if (run) for (const line of closed) deliverNotice(run, "ISSUE-CLOSED", line)
     // 보드와 PR 을 맞춘 뒤 남은 시간에 읽는다. 여기서 실패해도 위 결과는 그대로다
-    if (!ask && !error) await listConditions(repo, at, state, budget, save)
+    const waiting = !ask && !error && (await listConditions(repo, at, state, budget, save))
+    // 보드에 조회할 연결이 없으면 이 조회가 회차의 첫 호출이다. 차례를 놓쳤으면 한 시간을 기다리지 않고 가까운 틱에서 다시 한다
+    if (waiting && auto && !data.targets.size) {
+      delete state.auto
+      save()
+      return { state, stats: budget.stats, applied, closed, error: state.conditions?.error, busy: true }
+    }
     return { state, stats: budget.stats, applied, error, closed }
   })
 }

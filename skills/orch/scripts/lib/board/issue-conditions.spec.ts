@@ -9,10 +9,11 @@ import { main as conditionsMain } from "../../board/board-conditions.ts"
 import { refresh } from "../../board/board-refresh.ts"
 import { conditionBlock } from "../../core/issue-text.ts"
 import { HOUR, shareLeft } from "../github/refresh-budget.ts"
+import { machineGhDir } from "../github/gh-rate-limit.ts"
 import { withOutside } from "../github/outside.ts"
 import { withRun, type RunResult } from "../proc.ts"
 import type { Conditions } from "./issue-conditions.ts"
-import { closeByConditions, issueLinks } from "./issues.ts"
+import { closeByConditions, issueLinks, tellsConditions } from "./issues.ts"
 import { refreshStore } from "./refresh-state.ts"
 
 const SLUG = "jon890/fos-skills"
@@ -420,6 +421,63 @@ test("PR 을 읽다 끊긴 회차는 읽은 PR 을 남기고 다음 회차가 �
     reads.map((q) => q.includes("p100:")),
     [true, false, false, true],
   )
+})
+
+test("새로 읽은 PR 이 다른 이슈를 닫을 수 있게 바꿔도 그 이슈의 댓글까지 읽고 정한다", async () => {
+  // 이슈 7 의 PR 9 는 PR 10 이 되돌렸고, 이슈 8 은 PR 10 만 가리킨다. 둘째 회차 전에 PR 11 이 PR 10 을 되돌리지만 고친 시각은 그대로다
+  const other = ISSUE.replace(/7$/, "8")
+  const w = world({ prs: { 9: { body: marked(), revertedBy: [10] }, 10: { body: conditionBlock(other, ["여덟"]) } }, comments: [{ id: 1, login: "helper", body: "- [ ] 남은 일" }] })
+  w.onAnswer = (page, q) => {
+    const { repository } = page.data
+    if (repository?.issues?.nodes.length) {
+      const [seven] = repository.issues.nodes
+      const only = (n: number) => ({ ...seven.timelineItems, nodes: seven.timelineItems.nodes.filter((e: any) => e.source?.number === n) })
+      repository.issues.nodes = [
+        { ...seven, timelineItems: only(9) },
+        { ...seven, number: 8, url: other, body: "- [ ] 여덟", timelineItems: only(10) },
+      ]
+    }
+    if (q.includes("i8:issue")) repository.i8 = { updatedAt: "1", comments: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] } }
+  }
+  const found = await rounds(fixture(), w, 2, (i) => i === 2 && (w.prs[10].revertedBy = [11]))
+  // 되돌림 PR 11 이 살아 있으므로 PR 10 의 표식은 쓰지 않고, PR 9 는 다시 근거가 된다
+  const seven = found!.rows.find((one) => one.key === KEY)!
+  assert.deepEqual([seven.close, seven.fill], [false, [{ text: "조건 하나", pr: 9 }]])
+  assert.match(seven.reasons.join(), /댓글에 끝나지 않은 할 일/)
+})
+
+test("worker 안내는 이슈가 PR 을 올릴 저장소의 것이고 그 저장소가 설정을 켰을 때만 붙인다", async () => {
+  const f = fixture()
+  assert.equal(await inClaim(f, () => tellsConditions(f.repo, ISSUE)), true)
+  assert.equal(await inClaim(f, () => tellsConditions(f.repo, "https://github.com/other/app/issues/7")), false)
+  const off = fixture({ config: {} })
+  assert.equal(await inClaim(off, () => tellsConditions(off.repo, ISSUE)), false)
+})
+
+test("연결이 없는 저장소의 자동 회차가 다른 저장소에 차례를 양보하면 한 시간을 기다리지 않고 다음 틱에 다시 읽는다", async () => {
+  const f = fixture()
+  const w = world()
+  mock.timers.enable({ apis: ["Date"], now: NOW })
+  try {
+    await within(f, w, async () => {
+      // 다른 저장소가 먼저 기다리고 있다
+      const ledger = join(machineGhDir(), "refresh-github.com.json")
+      mkdirSync(dirname(ledger), { recursive: true })
+      writeFileSync(ledger, JSON.stringify({ entries: [], queue: [{ id: "other", at: NOW }], pause: 0, last: 0, blocked: [] }))
+      const first = await refresh(f.repo, f.board, true, false, Date.now() + 30000)
+      assert.equal(first.busy, true)
+      assert.equal(w.queries.length, 0)
+      // 앞 저장소가 끝났다. 순서는 남아 있다
+      const book = JSON.parse(readFileSync(ledger, "utf8"))
+      writeFileSync(ledger, JSON.stringify({ ...book, queue: book.queue.filter((one: { id: string }) => one.id !== "other") }))
+      mock.timers.tick(60_000)
+      const second = await refresh(f.repo, f.board, true, false, Date.now() + 30000)
+      assert.equal(second.state?.conditions?.rows[0]?.close, true, JSON.stringify(second))
+      readOnly(f, w)
+    })
+  } finally {
+    mock.timers.reset()
+  }
 })
 
 test("gh 계정이 바뀌면 앞 계정의 이슈가 아니라 지금 계정의 이슈를 읽는다", async () => {

@@ -122,6 +122,16 @@ test("붙일 글은 그대로 읽히고, 비워 둔 확인 줄은 결과가 없�
   assert.equal(needsResult("테스트를 더한다"), false)
 })
 
+test("인용이나 코드처럼 시작하는 조건 글도 붙인 그대로 읽고, 함께 적은 조건을 버리지 않는다", () => {
+  const texts = issueConditions("- [ ] > 90% 커버리지\n- [ ] >= 3 개\n- [ ] ``` 로 감싼다\n- [ ] 다른 조건").boxes.map((one) => one.text)
+  assert.equal(texts.length, 4)
+  const found = conditionMark(conditionBlock(ISSUE, texts), "jon890/fos-skills")
+  assert.deepEqual(
+    found.claims[0]?.conditions.map((one) => one.text),
+    texts,
+  )
+})
+
 test("되돌리는 PR 과 커밋의 글에서 되돌린 번호와 해시를 읽고, 예시와 다른 저장소는 읽지 않는다", () => {
   assert.deepEqual(revertedNumbers("Reverts jon890/fos-skills#12\n\nReverts #13", "jon890/fos-skills"), [12, 13])
   assert.deepEqual(revertedNumbers("Reverts other/repo#12\n\n> Reverts #14\n\n이 PR 은 Reverts #15 를 설명한다", "jon890/fos-skills"), [])

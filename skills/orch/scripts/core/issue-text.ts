@@ -503,11 +503,12 @@ export type ConditionClaim = { issue: string; conditions: { text: string; result
 export type ConditionMark = { claims: ConditionClaim[]; problem?: string }
 
 export function conditionMark(body: string, repo: string): ConditionMark {
-  const { lines, start, repeated } = scan(body, CONDITIONS, true)
+  const { start, repeated } = scan(body, CONDITIONS, true)
   if (repeated) return { claims: [], problem: "조건 표식이 두 번 있다" }
   if (start < 0) return { claims: [] }
   const broken = (why: string): ConditionMark => ({ claims: [], problem: `조건 표식의 형식이 틀렸다. ${why}` })
-  const block = lines.slice(start)
+  // 표식 아래는 원문으로 읽는다. 조건 글이 `>` 나 코드 표시로 시작해도 인용이나 코드로 보고 버리지 않는다
+  const block = body.replaceAll("\r\n", "\n").split("\n").slice(start)
   const end = block.findIndex((line) => !line.trim())
   const claims: ConditionClaim[] = []
   for (const line of block.slice(0, end < 0 ? undefined : end).map((one) => one.trimEnd())) {

@@ -170,6 +170,11 @@ export function closeByConditions(featureRepo: string): "on" | "off" | "unread" 
   }
 }
 
+// repo 에서 띄우는 worker 에게 끝낸 조건을 PR 에 적으라고 안내할지. 표식은 이슈와 같은 저장소의 PR 만 근거라, 다른 저장소의 이슈면 안내하지 않는다
+export function tellsConditions(repo: string, issue: string): boolean {
+  return parseIssueUrl(issue)?.repo.toLowerCase() === repoIdentity(repo)?.toLowerCase() && closeByConditions(repo) === "on"
+}
+
 type BoardRead = { ok: true; items: Record<string, unknown>[] } | { ok: false; error: string }
 
 // missingOk 가 거짓이면 보드 파일이 없는 것도 읽기 실패로 본다. 닫기는 파일이 사라진 보드를 빈 보드로 읽지 않는다

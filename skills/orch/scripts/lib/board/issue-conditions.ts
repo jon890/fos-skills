@@ -33,7 +33,7 @@ export type Judged = {
   writers: ReadonlySet<string>
   // 이 컴퓨터가 맡았는지 보는 값. 정책을 읽지 못했으면 null 이다
   self: { login: string; mac: string } | null
-  // 닫거나 채울 것이 있는 이슈만 읽는다
+  // 닫거나 채울 것이 있는 이슈만 읽는다. 없으면 닫을 이슈로 세지 않는다
   comments?: IssueComments
 }
 
@@ -120,7 +120,7 @@ export function judgeIssue(input: Judged): ConditionRow {
   else if (!input.writers.has(input.self.login)) reasons.push("이슈를 쓸 권한이 없다")
   const talk = talkReasons(input)
   reasons.push(...talk.reasons)
-  return { key, url: issue.url, title: issue.title, close: !reasons.length, fill: talk.elsewhere ? [] : fill, reasons: reasons.length ? [...reasons, ...notes] : [] }
+  return { key, url: issue.url, title: issue.title, close: !reasons.length && !!input.comments, fill: talk.elsewhere ? [] : fill, reasons: reasons.length ? [...reasons, ...notes] : [] }
 }
 
 export type ConditionInput = {
@@ -178,12 +178,13 @@ export async function readConditions({ repo, slug, budget, canWrite, saved, save
   // 표식이 있는 PR 을 쓴 사람만 권한을 확인한다
   const marked = (issue: OpenIssue) => issue.prs.map((pr) => facts.get(pr.number)!).filter((pr) => pr.mark.claims.length)
   await allow([login, ...targets.flatMap((one) => marked(one).flatMap((pr) => pr.writers ?? []))])
-  const first = await judge(targets)
+  let last = await judge(targets)
 
-  // 닫거나 채울 것이 있는 이슈만 댓글을 읽는다. 그 PR 은 새로 읽는다. PR 의 고친 시각은 다른 PR 이 되돌려도 바뀌지 않을 수 있다
-  const hopeful = first.filter(({ row }) => row.close || row.fill.length).map(({ issue }) => issue)
-  let last = first
-  if (hopeful.length) {
+  // 닫거나 채울 것이 있는 이슈만 댓글을 읽는다. 그 PR 은 새로 읽는다. PR 의 고친 시각은 다른 PR 이 되돌려도 바뀌지 않을 수 있다.
+  // 새로 읽은 PR 이 다른 이슈의 판정을 바꿀 수 있어, 댓글을 읽지 않은 이슈가 남지 않을 때까지 되풀이한다
+  for (;;) {
+    const hopeful = last.filter(({ row, issue }) => (!row.reasons.length || row.fill.length) && !talks.has(issue.number)).map(({ issue }) => issue)
+    if (!hopeful.length) break
     await load([...new Set(hopeful.flatMap((one) => one.prs.map((pr) => pr.number)))].filter((n) => !fresh.has(n)))
     const numbers = hopeful.map((one) => one.number)
     for (const [n, row] of await readComments(slug, numbers, query)) talks.set(n, row)
