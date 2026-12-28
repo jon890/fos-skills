@@ -165,7 +165,7 @@ describe("REQ2 알 수 없는 런타임과 원격 엔진", () => {
     assert.ok(!t.text.includes("켜서 조사하기"))
   })
 
-  test("localOnly 면 맥 밖의 엔진을 목록에 넣지 않고 그 엔진에 연결하지도 않는다", () => {
+  test("localOnly 면 맥 밖의 엔진을 목록에 넣지 않고, 그 엔진과 누구의 것인지 모르는 소켓에 연결하지도 않는다", () => {
     const calls: string[] = []
     const contexts = [
       { Name: "prod", DockerEndpoint: "ssh://deploy@prod.example.com" },
@@ -185,12 +185,13 @@ describe("REQ2 알 수 없는 런타임과 원격 엔진", () => {
         ids(true).filter((id) => /^(?:remote|unknown):/.test(id)),
         ["unknown:rancher"],
       )
-      assert.ok(calls.includes("docker --context rancher info"))
+      assert.ok(!calls.includes("docker --context rancher info"))
       assert.deepEqual(
         calls.filter((call) => /prod|lab/.test(call)),
         [],
       )
       assert.ok(ids(false).includes("remote:prod"), "주지 않으면 전처럼 목록에 넣는다")
+      assert.ok(calls.includes("docker --context rancher info"))
     } finally {
       restoreHost(before)
     }

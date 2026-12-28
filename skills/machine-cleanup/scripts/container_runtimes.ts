@@ -15,6 +15,7 @@
 // 종료 코드: 0 조사 완료(런타임이 없어도 0), 1 --json-out 파일을 쓸 수 없음.
 
 import { readdirSync, readFileSync, writeFileSync } from "node:fs"
+import { basename, dirname } from "node:path"
 import { readArgs, type Entry } from "./cli.ts"
 import { isMain, runText, which, write } from "./io.ts"
 import { pySplitLines, pyStrCompare } from "./kit/py.ts"
@@ -134,10 +135,30 @@ export function dockerResponds(context: string, timeoutSec = 15): boolean {
 
 const appDirs = (environ: Record<string, string | undefined> = process.env): string[] => (environ.MAC_CLEANUP_APP_DIRS ?? "/Applications:~/Applications").split(":").filter(Boolean).map(expanduser)
 
+const hasApp = (def: RuntimeDef): boolean => def.apps.some((app) => appDirs().some((dir) => exists(`${dir}/${app}`)))
+
 function installed(def: RuntimeDef): boolean {
-  if (def.apps.some((app) => appDirs().some((dir) => exists(`${dir}/${app}`)))) return true
+  if (hasApp(def)) return true
   if (def.dataDirs.some((dir) => exists(expanduser(dir)))) return true
   return def.cli !== null && def.kind !== "colima" && which(def.cli) !== null
+}
+
+// 이 컴퓨터에 설치된 런타임이 자기 폴더에 만든 것으로 확인한 소켓의 실제 주소. 확인하지 못하면 null 이다. 사람의 승인 없이 지우는 자동 정리(orch 의 상주 루프)가 쓴다.
+// `unix://` 주소만으로는 이 컴퓨터의 엔진인지 알 수 없다. ssh 전달이나 프록시가 만든 소켓은 뒤에 원격 엔진이 있다. 그래서 둘을 모두 본다
+//   소켓    링크를 푼 자리가 그 런타임의 소켓 경로다. 그 경로의 소켓이 다른 곳을 가리키는 링크면 아니다
+//   설치    VM 디스크 파일이 있거나, 앱이나 전용 CLI 가 있다. Colima 는 디스크 파일만 본다
+// 설치된 런타임의 소켓 경로에 사람이 직접 전달 소켓을 만들어 둔 경우는 가리지 못한다
+export function ownSocket(rt: Runtime): string | null {
+  const path = rt.endpoint === null ? null : unixPath(rt.endpoint)
+  const def = RUNTIMES.find((d) => d.kind === rt.kind)
+  if (!path || !def || !rt.local) return null
+  const real = socketKey(path)
+  const own = socketsOf(def.kind, rt.profile ?? "default").some((socket) => {
+    const at = expanduser(socket)
+    return `${pyResolve(dirname(at))}/${basename(at)}` === real
+  })
+  const present = rt.disk_path !== null || (def.kind !== "colima" && (hasApp(def) || (def.cli !== null && which(def.cli) !== null)))
+  return own && present ? `unix://${real}` : null
 }
 
 // 설치된 Colima 프로필 이름. 디스크 디렉터리, 프로필 설정 파일, 그 프로필의 소켓을 가리키는 `colima`/`colima-<프로필>` context 에서 모은다
@@ -182,7 +203,7 @@ function diskInfo(path: string): [string | null, number | null] {
 type Instance = { def: RuntimeDef; profile: string; id: string; label: string; sockets: string[]; matched: string[] }
 
 // 런타임 목록을 만든다. 종류 순서(Docker Desktop, OrbStack, Colima 프로필 이름순) 뒤에 알 수 없는 런타임, 이 맥 밖의 엔진 순이다.
-// localOnly 면 이 맥 밖의 엔진을 목록에 넣지 않고 그 엔진에 연결하지도 않는다. 사람이 지켜보지 않는 자동 정리(orch 의 상주 루프)가 쓴다
+// localOnly 면 이 맥 밖의 엔진을 목록에 넣지 않고 그 엔진에 연결하지도 않는다. 이 컴퓨터의 런타임 것으로 확인하지 못한 소켓(ownSocket)도 뒤에 원격 엔진이 있을 수 있어, 목록에는 넣지만 연결하지 않고 켜지지 않은 것으로 둔다. 사람이 지켜보지 않는 자동 정리(orch 의 상주 루프)가 쓴다
 export function detectRuntimes({ localOnly = false }: { localOnly?: boolean } = {}): Runtime[] {
   const contexts = listContexts()
   const instances: Instance[] = []
@@ -248,12 +269,12 @@ export function detectRuntimes({ localOnly = false }: { localOnly?: boolean } = 
       }
       context = expected
     }
-    out.push({
+    const rt: Runtime = {
       id: inst.id,
       kind: def.kind,
       label: inst.label,
       profile: def.kind === "colima" ? profile : null,
-      state: dockerResponds(context) ? "running" : "stopped",
+      state: "stopped",
       local: true,
       context,
       contexts: inst.matched.length ? [...inst.matched].sort(pyStrCompare) : [context],
@@ -263,7 +284,9 @@ export function detectRuntimes({ localOnly = false }: { localOnly?: boolean } = 
       start_command: startOf(def.kind, profile),
       reclaim: def.reclaim,
       note: null,
-    })
+    }
+    if ((!localOnly || ownSocket(rt) !== null) && dockerResponds(context)) rt.state = "running"
+    out.push(rt)
   }
   for (const names of unknownByKey.values()) {
     const context = pickContext([...names].sort(pyStrCompare), null)!
@@ -272,7 +295,7 @@ export function detectRuntimes({ localOnly = false }: { localOnly?: boolean } = 
       kind: "unknown",
       label: "알 수 없는 런타임",
       profile: null,
-      state: dockerResponds(context) ? "running" : "unresponsive",
+      state: !localOnly && dockerResponds(context) ? "running" : "unresponsive",
       local: true,
       context,
       contexts: [...names].sort(pyStrCompare),
