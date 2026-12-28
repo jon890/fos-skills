@@ -999,6 +999,24 @@ test("q 는 조회에 실패한 대상만 다시 읽고, 또 실패하면 이유
   })
 })
 
+test("조회가 거절된 회차에도 보드에서 뺀 항목의 후보는 남기지 않고, 남은 항목의 후보는 지키고 둔다", async () => {
+  const stalled = (n: number) => ({ ...linked(n, "doing"), stepAt: "2020-01-01T00:00:00.000Z" })
+  const file = setup([stalled(101), stalled(102)])
+  const keys = () =>
+    refreshStore(file, tmp, tmp)
+      .read()
+      .candidates.map((c) => c.key)
+      .sort()
+  await session(file, async (round) => {
+    await round(completed())
+    assert.deepEqual(keys(), [repo + "#101", repo + "#102", "item-101", "item-102"].sort())
+    mock.timers.tick(HOUR)
+    writeFileSync(file, JSON.stringify({ items: [stalled(101)] }))
+    await round(() => "429", { ask: true })
+    assert.deepEqual(keys(), [repo + "#101", "item-101"].sort())
+  })
+})
+
 test("q 는 미룬 대상을 다시 읽고, 이번에도 미뤄지면 질문에서 뺀다", async () => {
   const file = setup([linked(101, "doing")])
   await session(file, async (round) => {

@@ -343,6 +343,12 @@ export async function refresh(repo: string, file: string, auto: boolean, preview
     const trusted = (k: string) => fresh.has(k) || recent.has(k) || readTaskKeys.has(k)
     const linked = (k: string) => data.targets.has(k) || tasks.targets.has(k)
     const groups = [...data.links].filter(([id]) => id).map(([, keys]) => keys)
+    const open = new Set(data.items.filter((i) => i.status !== "done").map((i) => String(i.id)))
+    // 후보의 대상과 근거가 아직 보드에 있는지 본다. 조사 후보의 key 는 항목 id 라 그 항목의 연결을 보고, 나머지는 조회 대상 키다
+    const onBoard = (c: Finding) => {
+      if (open.has(c.key)) return (c.keys ?? []).every((k) => data.links.get(c.key)?.has(k))
+      return (data.targets.has(c.key) || tasks.targets.has(c.key)) && (c.keys ?? [c.key]).every(linked)
+    }
     const run = registeredRuns(repo)[0]?.run ?? null
     const statuses = new Map(data.items.map((i) => [i.id, i]))
     // 업무는 GitHub 장부 밖이라 GitHub 조회의 성패와 따로 읽는다. 이번에 읽었거나 이미 알린 차이만 낸다
@@ -364,6 +370,8 @@ export async function refresh(repo: string, file: string, auto: boolean, preview
     } catch (e) {
       // 예산이나 시한으로 끊겼으면 이번에 다 읽은 항목은 판정한다. 거절과 응답 오류는 회차를 그만둔다
       if (!(e instanceof Deferred) || !fresh.size) {
+        // 조회에 실패해도 보드에서 빠진 항목의 후보는 남기지 않는다
+        state.candidates = state.candidates.filter(onBoard)
         // 거절과 다른 저장소 차례가 아니면 업무는 읽는다. GitHub 의 후보와 보드는 그대로 둔다.
         // 방금 읽었으면 업무 후보도 그대로 둔다
         if (external && !(e instanceof Refused) && !(e instanceof Busy) && !(auto && readRecently(state.tasks))) {
@@ -428,7 +436,7 @@ export async function refresh(repo: string, file: string, auto: boolean, preview
     const plans = found.plans.filter((p) => p.keys.every((k) => fresh.has(k))).map((p) => p.value)
     const confirmed = (keys: string[]) => Math.min(Date.now(), ...keys.map((k) => state.results[k]?.at ?? Date.now()))
     const candidates = [...found.candidates.filter((c) => read(c) || settled(state, c.value, run)).map((c) => ({ ...c.value, keys: c.keys, at: confirmed(c.keys) })), ...taskCandidates]
-    const kept = unread(state.candidates, candidates, linked, trusted)
+    const kept = unread(state.candidates.filter(onBoard), candidates, linked, trusted)
     if (preview) {
       state.candidates = [...candidates, ...kept]
       return { state, stats: budget.stats, applied: { fixes: plans.flatMap((p) => p.fixes), failed: [] }, error }
