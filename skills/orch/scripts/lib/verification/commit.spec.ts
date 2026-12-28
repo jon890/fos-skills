@@ -1058,6 +1058,12 @@ describe("버전 번호만 바뀐 겹침", () => {
       "  '\nmetadata:\n  version: VERSION\nmodel: y\n  '",
       // 값이 다음 줄까지 이어진다
       "version: VERSION\n  설명\nname: x",
+      "metadata:\n  version: VERSION\n    설명\nname: x",
+      // 값이 빈 키의 다음 줄에서 연 따옴표가 맨 왼쪽 줄로 이어진다. 느슨한 YAML 파서는 전체를 description 으로 읽는다
+      'name: x\ndescription:\n  "규칙\nversion: VERSION\nmodel: y\n  끝"',
+      'name: x\ndescription:\n  "규칙\nmetadata:\n  version: VERSION\nmodel: y\n  끝"',
+      // metadata 가 있어도 version 은 다른 키의 것이다
+      "metadata:\n  author: y\nengine: |\n  version: VERSION",
     ]) {
       const make = (version: string, first?: string) => `---\n${head.replace("VERSION", version)}\n---\n\n${guide(first)}`
       const v = versionWorld(t, { start: make("1.0.0"), mine: make("1.0.0", "PR") })
