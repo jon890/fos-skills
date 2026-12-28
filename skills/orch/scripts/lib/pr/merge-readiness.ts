@@ -853,7 +853,7 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
     const problem = fetchPrRefs(c)
     if (problem) return fail(`독립 검증 확인에 필요한 base 나 HEAD 를 받지 못했다: ${problem}`)
     const { repo, head, base, host, slug } = c.target
-    const landed = (sha: string) => landedCommit({ repo, host, slug, base }, sha)
+    const landed = (sha: string) => landedCommit({ repo, host, slug, base }, sha, c.ask.fresh === true)
     return judgeVerifiedCommit({ repo, head, base, verified, carry: c.policy.carryOver, landed }, (sha) => void git(c, "fetch", "-q", "origin", sha))
   },
   // 다른 저장소에서 온 PR 의 브랜치 이름은 이 저장소의 워크트리와 우연히 같을 수 있어 보지 않는다
