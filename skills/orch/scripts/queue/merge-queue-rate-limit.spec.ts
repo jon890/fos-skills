@@ -13,6 +13,7 @@ import { testReport } from "../../tests/helpers/in-process.ts"
 import { queueIn, shell } from "../../tests/helpers/queue-world.ts"
 import type { HookFake } from "../../tests/helpers/queue-world.ts"
 import { gh, GhRateLimit, withGhRateLimitErrors } from "../lib/github/gh.ts"
+import { resumeSpread } from "../lib/github/gh-rate-limit.ts"
 import { withGitHub } from "../lib/github/port.ts"
 import { withRun } from "../lib/proc.ts"
 import { repoGit } from "../../tests/helpers/repo-git.ts"
@@ -22,6 +23,7 @@ import { StepState } from "./steps/model.ts"
 import type { StepContext } from "./steps/model.ts"
 import { parseArgs } from "./steps/options.ts"
 import { endTurn } from "./steps/pr.ts"
+import { resumeDelay } from "./steps/runtime.ts"
 
 type Json = Record<string, unknown>
 const HEAD = "a".repeat(40)
@@ -296,6 +298,31 @@ describe("대기 하나", () => {
       }
       await assert.rejects(waits.wait(refused, "조회"), LimitStop)
     })
+  })
+
+  test("풀리는 시각을 알면 그 뒤를 큐마다 45초 안에서 흩어 다시 시작하고, 모르면 흩지 않는다", async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-23T00:00:00Z") })
+    assert.deepEqual([resumeSpread(() => 0), resumeSpread(() => 0.5), resumeSpread(() => 0.999999)], [0, 22_500, 44_999])
+    for (const [resetAt, seconds] of [
+      [Date.now() + 1200_000, 1201 + 30],
+      [undefined, 60],
+    ] as const) {
+      const w = world(t)
+      w.stepContext.resumeSpread = () => 30_000
+      await quiet(t, () => new LimitWaits(w.stepContext, w.state, "1").wait(new GhRateLimit("github.com", "graphql", resetAt, resetAt === undefined), "조회"))
+      assert.equal(w.total(), seconds)
+    }
+  })
+
+  test("사람이 터미널에서 직접 부른 명령은 흩지 않는다", (t) => {
+    const context: StepContext = { script: "", here: "", sleepScale: 1 }
+    t.mock.method(Math, "random", () => 0.5)
+    const was = process.stdout.isTTY
+    t.after(() => void (process.stdout.isTTY = was))
+    process.stdout.isTTY = true
+    assert.equal(resumeDelay(context), 0)
+    process.stdout.isTTY = false
+    if (!process.stderr.isTTY) assert.equal(resumeDelay(context), 22_500)
   })
 
   test("한도 조회가 많이 남았다고 답해도 거절한 구간의 초기화 시각까지 한 번에 기다려 대기 횟수를 다 쓰지 않는다", async (t) => {

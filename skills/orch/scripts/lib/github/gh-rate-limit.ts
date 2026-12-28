@@ -141,6 +141,14 @@ export function mergeMarks(marks: readonly RateLimitMark[], mark: RateLimitMark,
   return [...marks.filter((old) => old.until > now && !(old.account === next.account && old.host === next.host && old.resource === next.resource)), next]
 }
 
+// 한도가 풀리기를 기다리던 자동 프로세스가 풀린 뒤 더 기다리는 시간의 상한(ms). 여러 큐가 같은 초에 모든 조회를 다시 시작하면 두 번째 한도에 걸리고 새 한도를 한꺼번에 쓴다.
+// PR 20개인 큐가 시작 조회를 마치는 데 42초가 걸린 측정(2026-12-28)에 맞췄다. 한 시간을 기다린 뒤라 이만큼 늦어도 결과가 달라지지 않는다
+export const RESUME_SPREAD_MS = 45_000
+
+export function resumeSpread(random: () => number = Math.random): number {
+  return Math.floor(random() * RESUME_SPREAD_MS)
+}
+
 export function rateLimitedLine(until: number): string {
   return `${RATE_LIMITED} ${new Date(until).toISOString()}`
 }

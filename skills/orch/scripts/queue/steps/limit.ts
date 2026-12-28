@@ -7,7 +7,7 @@ import { TURN_PHASES } from "../../lib/queue/queue-turn.ts"
 import type { StepContext, StepState } from "./model.ts"
 import { Stop } from "./model.ts"
 import { turn } from "./pr.ts"
-import { log, nap, refuseWhenStopping } from "./runtime.ts"
+import { clock, log, nap, refuseWhenStopping, resumeDelay } from "./runtime.ts"
 
 // 대기 하나의 상한. GitHub 의 기본 한도는 1시간마다 풀린다
 const MAX_WAIT_MS = 60 * 60_000
@@ -19,13 +19,6 @@ const NAP_SEC = 60
 
 // 기다려도 계속 거절돼 포기했다
 export class LimitStop extends Stop {}
-
-const two = (value: number) => String(value).padStart(2, "0")
-
-function clock(ms: number): string {
-  const at = new Date(ms)
-  return `${two(at.getMonth() + 1)}-${two(at.getDate())} ${two(at.getHours())}:${two(at.getMinutes())}`
-}
 
 function resetOf(error: GhRateLimit, cwd: string, now: number): number | undefined {
   try {
@@ -115,7 +108,9 @@ export class LimitWaits {
     const backoff = now + (reset !== undefined && step === 0 ? 1 : BACKOFF_SEC[step]) * 1000
     // 늦은 쪽이 풀리면 그쪽으로 읽을 수 있으므로 그보다 오래 자지 않는다
     const least = free ? Math.min(backoff, this.freeUntil + 1000) : backoff
-    const until = Math.min(Math.max(least, (reset ?? 0) + 1000), now + MAX_WAIT_MS)
+    // 같은 한도를 기다린 다른 큐와 한꺼번에 다시 시작하지 않게 풀리는 시각 뒤를 흩는다
+    const opens = reset === undefined || reset <= now ? 0 : reset + 1000 + resumeDelay(stepContext)
+    const until = Math.min(Math.max(least, opens), now + MAX_WAIT_MS)
     const at = clock(until)
     log(
       `${API_WAIT} ${n} GitHub API 한도(${error.resource})로 ${what}하지 못했다. ${reset === undefined ? "초기화 시각을 몰라 " : ""}${at} 까지 기다린다(${free ? `${clock(this.freeUntil)} 전이라 횟수로 세지 않는다` : `${step + 1}/${LIMIT_WAITS}`})`,
