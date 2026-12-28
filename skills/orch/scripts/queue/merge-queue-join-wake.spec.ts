@@ -35,6 +35,8 @@ type Meet = {
   onCall?: (method: string, args: unknown[], w: World, offer: (n: number) => void) => void
   // 잠 밖에서 흐른 초. 앞지르기에 시간이 드는 것처럼 onCall 이 늘린다
   clock?: { spent: number }
+  // 시스템 시계가 단조 시계보다 앞선 초. 잔 초가 at 을 넘으면 바뀐다
+  jump?: { at: number; seconds: number }
 }
 
 // PR 1 을 든 큐를 돌린다. 넘기는 쪽은 상주 루프처럼 reply 없이 넘김 파일을 쓴다
@@ -47,8 +49,11 @@ async function meet(t: TestContext, options: Meet, w = stepsWorld(t)) {
   const mergedAt: Record<string, number> = {}
   // 차례 PR 의 체크를 읽은 조회와 그 시각
   const queries: string[] = []
-  // 큐가 보는 단조 시계를 잔 초와 잠 밖에서 흐른 초에 맞춘다
-  t.mock.method(performance, "now", () => (now + (options.clock?.spent ?? 0)) * 1000)
+  // 큐가 보는 단조 시계와 시스템 시계를 잔 초와 잠 밖에서 흐른 초에 맞춘다
+  const base = Date.now()
+  const elapsed = () => now + (options.clock?.spent ?? 0)
+  t.mock.method(performance, "now", () => elapsed() * 1000)
+  t.mock.method(Date, "now", () => base + (elapsed() + (options.jump && now >= options.jump.at ? options.jump.seconds : 0)) * 1000)
   w.before = (method, args) => {
     options.onCall?.(method, args, w, offer)
     if (method === "pulls.merge") {
@@ -120,25 +125,52 @@ test("조회 간격이 네 배로 늘어난 큐가 자는 동안 넘겨진 준�
   assert.equal(r.joined(2)?.status, "merged")
 })
 
-test("체크가 끝난 지 60초가 안 된 넘김은 거절하지 않고, 60초가 지나면 차례 PR 보다 먼저 머지한다", async (t) => {
-  // 큐가 보는 시계를 잔 초에 맞춘다. PR 2 의 체크는 넘기기 5초 전에 끝났다
-  const base = Date.now()
-  let clock = 0
-  t.mock.method(Date, "now", () => base + clock * 1000)
-  const finished = new Date(base + 25_000).toISOString()
-  const r = await meet(t, {
+// 차례 PR 은 600초에 통과하고 PR 2 는 30초에 넘긴다. PR 2 의 체크는 넘기기 5초 전에 끝났다
+function justSettled(): Meet {
+  const finished = new Date(Date.now() + 25_000).toISOString()
+  return {
     given: { 1: pr(1, { statusCheckRollup: THREE_RUNNING }), 2: pr(2, { statusCheckRollup: [{ ...CI[0], completedAt: finished }] }) },
     args: ["--poll-min-sec", "600", "--poll-max-sec", "600"],
     joins: { at: 30, prs: [2] },
     onSleep: (now, w) => {
-      clock = now
       if (now >= 600) w.change(1, { statusCheckRollup: CI })
     },
-  })
+  }
+}
+
+test("체크가 끝난 지 60초가 안 된 넘김은 거절하지 않고, 60초가 지나면 차례 PR 보다 먼저 머지한다", async (t) => {
+  const r = await meet(t, justSettled())
   assert.deepEqual(r.merged, ["2 abc", "1 abc"], r.stdout + r.stderr)
   assert.ok(r.mergedAt["2"] >= 85 && r.mergedAt["2"] <= 90, `머지한 시각 ${r.mergedAt["2"]}`)
   assert.equal(times(r.stdout, WOKE), 2, r.stdout)
   assert.equal(r.joined(2)?.status, "merged")
+})
+
+for (const [name, seconds] of [
+  ["2분 앞으로", 120],
+  ["10분 뒤로", -600],
+] as const) {
+  test(`처음 미룬 뒤 시스템 시계가 ${name} 가도 남은 시간만 기다리고 머지한다`, async (t) => {
+    const r = await meet(t, { ...justSettled(), jump: { at: 35, seconds } })
+    assert.deepEqual(r.merged, ["2 abc", "1 abc"], r.stdout + r.stderr)
+    assert.ok(r.mergedAt["2"] >= 85 && r.mergedAt["2"] <= 90, `머지한 시각 ${r.mergedAt["2"]}`)
+  })
+}
+
+test("다시 볼 때 더 늦게 끝난 체크가 있으면 그 시각으로 다시 세고, 시스템 시계가 앞으로 가도 덜 기다리지 않는다", async (t) => {
+  const options = justSettled()
+  // 처음 끝난 시각보다 25초 늦게(50초에) 끝난 체크가 붙는다
+  const later = new Date(Date.now() + 50_000).toISOString()
+  const r = await meet(t, {
+    ...options,
+    jump: { at: 60, seconds: 120 },
+    onSleep: (now, w) => {
+      if (now === 50) w.change(2, { statusCheckRollup: [CI[0], { ...CI[0], name: "lint", completedAt: later }] })
+      options.onSleep?.(now, w)
+    },
+  })
+  assert.deepEqual(r.merged, ["2 abc", "1 abc"], r.stdout + r.stderr)
+  assert.ok(r.mergedAt["2"] >= 110 && r.mergedAt["2"] <= 115, `머지한 시각 ${r.mergedAt["2"]}`)
 })
 
 test("첫 조회가 도는 중인 옛 값을 내도 넘김은 새로 읽어 머지한다", async (t) => {

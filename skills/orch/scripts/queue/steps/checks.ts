@@ -172,6 +172,22 @@ function settledSec(checks: Judged): number {
   return latest && Number.isFinite(at) ? (Date.now() - at) / 1000 : -1
 }
 
+// 앞지르는 PR 이 체크가 끝난 뒤 SETTLED_SEC 를 채우기까지 남은 초다. 채웠으면 0 이고 끝난 시각을 모르면 null 이다.
+// 처음 볼 때만 시스템 시계로 남은 초를 구하고 그 뒤에는 단조 시계로 센다. 시스템 시계가 바뀌어도 덜 기다리거나 더 오래 기다리지 않는다.
+// 더 늦게 끝난 체크가 보이면 GitHub 가 적은 두 시각의 차이만큼 시한을 민다
+function settleLeft(state: StepState, checks: Judged): number | null {
+  const latest = Date.parse(checkTime(checks, SETTLED_JQ))
+  if (!Number.isFinite(latest)) return null
+  const key = `${state.p.n} ${state.p.ph}`
+  const seen = state.settleWait.get(key)
+  const now = performance.now()
+  const full = SETTLED_SEC * 1000
+  // 로컬 시계가 늦어 방금보다 뒤에 끝난 것으로 보여도 SETTLED_SEC 만 기다린다
+  const until = Math.min(now + full, seen ? seen.until + latest - seen.latest : latest + full - Date.now() + now)
+  state.settleWait.set(key, { latest, until })
+  return Math.max(0, Math.ceil((until - now) / 1000))
+}
+
 // 앞지르기를 시도하지 않을 뒤 PR 과 그 이유. PR 을 읽기 전에 열린 PR 공유 목록 한 벌(lib/github/gh-open-prs.ts, 상주 루프와 60초 나눠 쓴다)로 본다.
 // 후보마다 PR 을 읽으면 조회가 큐에 든 PR 수의 제곱으로 늘어난다. 도는 중이거나 Draft 인 PR 과 앞서 걸린 PR(state.blocked)만 빼고, 머지 판정은 시도에서 새로 읽어 한다.
 // 목록을 읽지 못하면 null 이다
@@ -461,11 +477,11 @@ export async function waitChecks(stepContext: StepContext, state: StepState, opt
       if (f) state.blocked.set(n, { head: state.p.ph, why, checks: true })
       throw new NotReady(why)
     }
-    const settled = settledSec(checks)
-    if (settled < SETTLED_SEC) {
+    const left = settleLeft(state, checks)
+    if (left !== 0) {
       const why = `체크가 끝난 지 ${SETTLED_SEC}초가 지나지 않았다`
-      // 끝난 시각이 없으면 언제 풀릴지 모른다. 로컬 시계가 늦어 음수면 SETTLED_SEC 만 기다린다
-      throw checkTime(checks, SETTLED_JQ) ? new NotSettled(why, Math.min(SETTLED_SEC, Math.ceil(SETTLED_SEC - settled))) : new NotReady(why)
+      // 끝난 시각이 없으면 언제 풀릴지 모른다
+      throw left === null ? new NotReady(why) : new NotSettled(why, left)
     }
     return checks
   }

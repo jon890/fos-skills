@@ -76,7 +76,7 @@ export function pendingJoins(state: StepState): JoinEntry[] {
     const entry = readJoin(join(state.joinDir, name))
     if (!entry || entry.status !== "pending") continue
     const key = seenKey(entry)
-    if (!state.joinSeen.has(key) && (state.joinLater.get(key) ?? 0) <= Date.now()) found.push(entry)
+    if (!state.joinSeen.has(key) && (state.joinLater.get(key) ?? 0) <= performance.now()) found.push(entry)
   }
   return found.sort((a, b) => a.pr - b.pr)
 }

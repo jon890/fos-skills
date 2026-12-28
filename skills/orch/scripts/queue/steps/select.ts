@@ -211,7 +211,7 @@ async function overtakeJoins(stepContext: StepContext, state: StepState, i: numb
     } else if (result.kind === "not-ready" && result.retryIn !== undefined) {
       // 시간이 지나면 풀리는 이유라 결과를 적지 않고 그때 다시 본다
       log(`${m} 아직 앞지르지 않는다: ${result.reason}. ${result.retryIn}초 뒤 다시 본다`)
-      state.joinLater.set(seenKey(entry), Date.now() + result.retryIn * 1000)
+      state.joinLater.set(seenKey(entry), performance.now() + result.retryIn * 1000)
     } else {
       const reason = result.kind === "not-ready" ? result.reason : "앞지르기 중에 다시 미뤘다"
       log(`${m} 앞지르지 않는다: ${reason}`)

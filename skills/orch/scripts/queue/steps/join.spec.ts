@@ -49,7 +49,7 @@ test("머지 큐가 끝날 때까지 남은 넘김에 이 큐가 낸 머지 전 
   const state = new StepState(parseArgs(["1"]))
   state.joinDir = tempDir("queue-join-", t)
   offer(state.joinDir, 2)
-  state.joinLater.set("2", Date.now() + 60_000)
+  state.joinLater.set("2", performance.now() + 60_000)
   const ran = { head: "a".repeat(40), base: "b".repeat(40) }
   state.commandsDone.set("2", ran)
 
