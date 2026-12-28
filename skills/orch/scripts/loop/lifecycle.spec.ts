@@ -1085,6 +1085,23 @@ describe("도는 루프", () => {
     )
   })
 
+  test("Run 이 없는 루프의 틱 실패는 Run 이름 없는 키에 적어 다음 틱에도 남는다", async () => {
+    config({ pipeline: { tick_sec: 0.02, slow_sec: 3600 } })
+    // 틱이 시작할 때 적혀 있는 이유
+    const seen: Json[] = []
+    const r = await loop(["--foreground"], {}, async (args) => {
+      await nextTurn()
+      if (args.includes("--slow")) return { ...line(), code: 4 }
+      seen.push(loopState()!.errors as Json)
+      // Run 이 없던 루프는 등록했다 빼서 끝낸다
+      if (seen.length === 3) register("r1")
+      if (seen.length === 4) rmSync(orchFile("state", "loop-runs", "r1.json"))
+      return { ...line(), code: 3 }
+    })
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    for (const errors of seen.slice(1, 3)) assert.deepEqual(errors, { tick: "종료 코드 3", "slow-tick": "종료 코드 4" })
+  })
+
   test("느린 틱이 slow_sec 을 넘겨 돌면 겹쳐 띄우지 않고, 상태 옮기기도 그 틱이 끝난 뒤에 한다", async () => {
     config({ pipeline: { tick_sec: 0.02, slow_sec: 0.05 } })
     let release = () => {}
