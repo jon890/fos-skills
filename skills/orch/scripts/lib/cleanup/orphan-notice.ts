@@ -2,6 +2,7 @@
 // 보내기에 성공했을 때만 알린 시각을 적어, 실패하면 다음 틱이 다시 보낸다. Run 이 없으면 보내지도 적지도 않는다.
 // 루프가 꺼진 다른 저장소의 것은 대상마다 받을 Run 을 골라 Run 마다 하나로 모은다(sendOtherRepoNotice).
 // 임시 워크트리는 TEMP-WORKTREE-KEPT 로 따로 알린다. 남긴 것 모두를 저장소마다 하루 한 번 Run 하나에 보내고, 지우거나 치울 때까지 날마다 되풀이한다.
+// 하루에 한 번, 스스로 지운 수와 남긴 수를 까닭마다 센 한 줄(하루 셈)을 같은 알림에 넣는다. 남긴 임시 워크트리가 없으면 지운 것이 있거나 남긴 것이 늘었을 때만 보낸다.
 
 import { existsSync } from "node:fs"
 import { orchWord } from "../commands.ts"
@@ -12,12 +13,13 @@ import { realPath } from "../fs.ts"
 import { allLaunches } from "../launch/launched.ts"
 import type { Launch } from "../launch/launched-workers.schema.ts"
 import { shQuote } from "../py.ts"
+import { stateFile } from "../state-layout.ts"
 import { brokenOwnerRecords } from "./owner-records.ts"
-import type { KeptWhy } from "./orphan-judge.ts"
+import type { KeptCause, KeptWhy } from "./orphan-judge.ts"
 import { GRACE_MS, loadOrphans, saveEntries, withOrphanLock } from "./orphan-record.ts"
 import { aliveRuns, memo, ReceiverUnknown, recordedMain, registeredMain, sendRemovedNotice } from "./orphan-removed.ts"
 import { loopPresent } from "./orphan-repos.ts"
-import type { Entries, Entry, Orphans } from "./orphans.schema.ts"
+import type { Entries, Entry, Orphans, RemovedCause } from "./orphans.schema.ts"
 
 // 알림 하나에 이름을 적는 무시 파일 수
 const NAMES_SHOWN = 10
@@ -122,16 +124,83 @@ function tempNotice(repo: string, { entries, temp_notified_at }: Orphans, now: n
   return { text: [`임시 워크트리 ${kept.length}개를 하루 넘게 지우지 못하고 남겼다.`, ...groups].join("\n"), count: kept.length }
 }
 
+const KEPT_TITLE: Record<KeptCause | "blocked", string> = {
+  changes: "고친 파일",
+  commits: "이 컴퓨터에만 있는 커밋",
+  work: "그 밖의 남은 작업",
+  outside: "전용 폴더 밖",
+  busy: "사용 중",
+  unsure: "확인하지 못함",
+  blocked: "지우려다 막힘",
+}
+const REMOVED_TITLE: Record<RemovedCause, string> = { base: "기준 브랜치에 있던 커밋", remote: "원격에 있던 커밋", local: "이 컴퓨터에만 있어 보관한 커밋" }
+// 알림 하나에 적는 되살리는 명령 수
+const RESTORES_SHOWN = 10
+
+// 하루 셈에서 남긴 것으로 세는 까닭. 유예를 기다리거나 지울 예정인 것은 세지 않아 null 이다
+function keptAs(entry: Entry, now: number): KeptCause | "blocked" | null {
+  const since = entry.temp ? entry.temp.unowned_since : entry.first_seen
+  if (!since || !daysPast(since, now, GRACE_MS)) return null
+  if (entry.blocked) return "blocked"
+  // 갈래를 적지 않던 버전의 항목도 센다
+  return entry.verdict === "delete" ? null : (entry.cause ?? entry.temp?.why ?? (entry.verdict === "notify" ? "work" : "unsure"))
+}
+
+function grouped<K extends string>(titles: Record<K, string>, counts: Partial<Record<K, number>>): string {
+  const parts = (Object.keys(titles) as K[]).flatMap((key) => (counts[key] ? [`${titles[key]} ${counts[key]}`] : []))
+  return parts.length ? `(${parts.join(", ")})` : ""
+}
+
+type Day = { kept: number; lines: string[]; worth: boolean }
+
+// 마지막 셈 뒤 하루의 셈. worth 는 이것만으로도 알릴 만한지다
+function dayOf(repo: string, { entries, daily, removed }: Orphans, now: number): Day {
+  const counts: Partial<Record<KeptCause | "blocked", number>> = {}
+  for (const entry of Object.values(entries)) {
+    const why = keptAs(entry, now)
+    if (why) counts[why] = (counts[why] ?? 0) + 1
+  }
+  const kept = Object.values(counts).reduce((sum, n) => sum + n, 0)
+  const gone = removed ? removed.base + removed.remote + removed.local : 0
+  const grown = gone === 0 && daily ? kept - daily.kept : 0
+  const restore = removed?.restore ?? []
+  const more = restore.length - RESTORES_SHOWN
+  const lines = [
+    `하루 셈: 지움 ${gone}개${removed ? grouped(REMOVED_TITLE, removed) : ""}, 남김 ${kept}개${grouped(KEPT_TITLE, counts)}${grown > 0 ? `. 지운 것은 없고 남긴 것이 전날보다 ${grown}개 늘었다` : ""}`,
+    ...(restore.length ? ["보관한 커밋 되살리기:", ...restore.slice(0, RESTORES_SHOWN).map((command) => `- ${command}`)] : []),
+    ...(more > 0 ? [`- 밖 ${more}개는 ${stateFile(repo, "orphan-history.jsonl")} 의 restore 칸에 있다`] : []),
+  ]
+  return { kept, lines, worth: gone > 0 || grown > 0 }
+}
+
+// 저장소에 하루 한 번 보내는 알림과, 보낸 뒤(보낼 것이 없으면 바로) 적을 값. 하루 셈은 셈을 시작한 때부터 하루마다 넣는다
+type DailyNotice = { notice: { text: string; count: number } | null; patch: Omit<Orphans, "entries"> | null }
+
+function dailyNotice(repo: string, saved: Orphans, now: number): DailyNotice {
+  // 셀 것이 생긴 적 없는 저장소에는 기록을 만들지 않는다
+  if (!saved.daily && !saved.removed && !Object.keys(saved.entries).length) return { notice: null, patch: null }
+  const at = new Date(now).toISOString()
+  const temps = tempNotice(repo, saved, now)
+  const day = dayOf(repo, saved, now)
+  const due = saved.daily !== undefined && daysPast(saved.daily.at, now, TEMP_NOTICE_MS)
+  const start = { daily: { at, kept: day.kept } }
+  // 하루를 센 것이 아니면 지운 수를 이어 센다
+  const counted = due ? { ...start, removed: undefined } : saved.daily ? {} : start
+  if (temps || (due && day.worth && daysPast(saved.temp_notified_at, now, TEMP_NOTICE_MS))) {
+    return { notice: { text: [...(due ? day.lines : []), ...(temps ? [temps.text] : [])].join("\n"), count: temps?.count ?? 1 }, patch: { temp_notified_at: at, ...counted } }
+  }
+  return { notice: null, patch: !saved.daily || (due && !day.worth) ? counted : null }
+}
+
 // 남긴 임시 워크트리를 저장소의 주 Run 에 알리고 그 수를 돌려준다. 보내지 못하면 던지고 시각을 적지 않는다
 export async function sendTempNotice(repo: string, run: string | null, now = Date.now(), send: typeof sendNotice = sendNotice): Promise<number> {
   if (!run) return 0
   const done = await withOrphanLock(repo, async () => {
     const saved = loadOrphans(repo)
-    const notice = tempNotice(repo, saved, now)
-    if (!notice) return 0
-    send("TEMP-WORKTREE-KEPT", null, notice.text, run, repo)
-    saveEntries(repo, saved.entries, { temp_notified_at: new Date(now).toISOString() })
-    return notice.count
+    const { notice, patch } = dailyNotice(repo, saved, now)
+    if (notice) send("TEMP-WORKTREE-KEPT", null, notice.text, run, repo)
+    if (patch) saveEntries(repo, saved.entries, patch)
+    return notice?.count ?? 0
   })
   return done?.value ?? 0
 }
@@ -188,7 +257,8 @@ export async function sendOtherRepoNotice(repo: string, noticeRun: string | null
     const saved = loadOrphans(repo)
     const { entries } = saved
     const due = dueEntries(entries, now)
-    const temp = tempNotice(repo, saved, now)
+    const { notice: temp, patch } = dailyNotice(repo, saved, now)
+    if (!temp && patch) saveEntries(repo, entries, patch)
     const records = recordsNotice(repo, saved, now)
     if (!due.length && !temp && !records) return 0
     const receiver = receiverOf(repo, noticeRun)
@@ -223,8 +293,8 @@ export async function sendOtherRepoNotice(repo: string, noticeRun: string | null
     }
     // 저장소 하나의 알림
     const whole = [
-      ...(records ? [{ kind: "ORPHAN-KEPT" as const, text: records, count: 1, mark: "records_notified_at" as const }] : []),
-      ...(temp ? [{ kind: "TEMP-WORKTREE-KEPT" as const, ...temp, mark: "temp_notified_at" as const }] : []),
+      ...(records ? [{ kind: "ORPHAN-KEPT" as const, text: records, count: 1, mark: { records_notified_at: new Date(now).toISOString() } }] : []),
+      ...(temp ? [{ kind: "TEMP-WORKTREE-KEPT" as const, ...temp, mark: patch! }] : []),
     ]
     for (const { kind, text, count, mark } of whole) {
       try {
@@ -233,7 +303,7 @@ export async function sendOtherRepoNotice(repo: string, noticeRun: string | null
         if (!run || present) failed.add(present ?? "받을 코디네이터가 없다")
         else {
           send(kind, null, `저장소 ${repo}\n${text}`, run)
-          saveEntries(repo, entries, { [mark]: new Date(now).toISOString() })
+          saveEntries(repo, entries, mark)
           notified += count
         }
       } catch (e) {
