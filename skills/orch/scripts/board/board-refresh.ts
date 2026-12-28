@@ -15,7 +15,7 @@ import { readRecently, readTasks, taskFindings, taskTargets } from "../lib/board
 import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
 import { registeredRuns } from "../lib/coordinator/loop.ts"
 import type { Peer } from "../lib/distribution/handoff-records.ts"
-import { repoIdentity } from "../lib/distribution/multi-mac-policy.ts"
+import { originRepository } from "../lib/distribution/multi-mac-policy.ts"
 import { refreshBudget, Busy, BUSY_EXIT, Deferred, HOUR, Refused, lockBefore } from "../lib/github/refresh-budget.ts"
 import { isDetail, readBatch, type Read, type Snapshot, type Target } from "../lib/github/refresh-query.ts"
 import { boardHelp } from "../lib/help/board.ts"
@@ -38,7 +38,17 @@ function reader(): AuditReader {
   }
 }
 
-function collect(repo: string, file: string, slug: string, now: Date) {
+// 조회할 호스트와 저장소다. scope 는 조회 대상 키의 앞부분이고, github.com 이 아니면 호스트를 붙인다.
+// 그래야 호스트가 다른 같은 이름의 저장소가 저장한 조회 결과를 나눠 쓰지 않는다. github.com 의 키는 그대로라 앞서 저장한 기록을 읽는다
+function origin(repo: string) {
+  const found = originRepository(repo)
+  if (!found) throw new Error("GitHub 저장소를 확인할 수 없다. origin 이 없거나 <호스트>/<owner>/<저장소> 꼴이 아니다. git remote get-url origin 을 확인한다")
+  return { ...found, scope: found.host === "github.com" ? found.repo : found.host + "/" + found.repo }
+}
+
+type Origin = ReturnType<typeof origin>
+
+function collect(repo: string, file: string, at: Origin, now: Date) {
   const targets = new Map<string, Target>()
   const links = new Map<string, Set<string>>()
   const items = readBoard(file)
@@ -48,9 +58,11 @@ function collect(repo: string, file: string, slug: string, now: Date) {
     if (!links.has(id)) links.set(id, new Set())
     links.get(id)!.add(target.key)
   }
-  const number = (id: string, n: number) => add(id, { key: slug + "#" + n, repo: slug, number: n })
+  const number = (id: string, n: number) => add(id, { key: at.scope + "#" + n, repo: at.repo, number: n })
+  // 이슈 주소는 github.com 것만 읽는다. 다른 호스트의 저장소에서 조회하면 그 호스트의 같은 이름 저장소를 읽으므로 뺀다
+  const address = (url: unknown) => (at.host === "github.com" ? parseIssueAddress(url) : null)
   const issue = (id: string, url: unknown) => {
-    const parsed = parseIssueAddress(url)
+    const parsed = address(url)
     if (parsed) add(id, { key: issueKey(url)!, repo: parsed.repo.toLowerCase(), number: parsed.number })
   }
   const local = itemsOfRepo(repo, file, items, { byRows: true })
@@ -61,7 +73,7 @@ function collect(repo: string, file: string, slug: string, now: Date) {
     const foreign = ignored.get(item.id)
     if (!foreign) return
     for (const n of numbers) if (!foreign.has(String(n))) number(item.id, n)
-    for (const branch of branches) add(item.id, { key: slug + ":" + branch, repo: slug, branch })
+    for (const branch of branches) add(item.id, { key: at.scope + ":" + branch, repo: at.repo, branch })
   }
   audit(repo, file, input, now)
   for (const item of local) {
@@ -72,7 +84,7 @@ function collect(repo: string, file: string, slug: string, now: Date) {
   // Project 칸은 끝난 항목의 이슈까지 본다. 이 대상은 PR 과 이슈 판정을 막지 않게 links 에 넣지 않는다
   const cards = new Map<string, string[]>()
   for (const item of local) {
-    const parsed = parseIssueAddress(item.issue)
+    const parsed = address(item.issue)
     if (!parsed) continue
     const key = issueKey(item.issue)! + "/project"
     targets.set(key, { key, repo: parsed.repo.toLowerCase(), number: parsed.number, project: true })
@@ -249,7 +261,7 @@ function cardFindings(key: string, ids: string[], items: Map<unknown, Record<str
   })
 }
 
-function judge(repo: string, file: string, slug: string, now: Date, data: ReturnType<typeof collect>, state: State) {
+function judge(repo: string, file: string, at: Origin, now: Date, data: ReturnType<typeof collect>, state: State) {
   const input = reader()
   const candidates: Based<Finding>[] = []
   const linksOf = (id: string) => [...(data.links.get(id) ?? [])]
@@ -259,7 +271,7 @@ function judge(repo: string, file: string, slug: string, now: Date, data: Return
     const result = state.results[key]
     if (target.project || result.status !== "ok" || !result.last) continue
     const snapshot = result.last
-    if (target.repo === slug) {
+    if (target.repo === at.repo) {
       if (snapshot.kind === "branch") input.heads.set(target.branch!, snapshot.prs ?? null)
       else if (snapshot.kind === "pr" || snapshot.kind === "issue") input.refs.set(target.number!, { kind: snapshot.kind, state: snapshot.state, draft: !!snapshot.draft, head: snapshot.head ?? "" })
     }
@@ -304,9 +316,9 @@ function judge(repo: string, file: string, slug: string, now: Date, data: Return
 
 // `q` 가 보고하는 네 묶음이다. 원격을 다시 부르지 않고 지금 보드와 저장한 조회 결과로 만든다. 고친 것은 이 회차에 쓴 것만 적는다
 function overview(repo: string, file: string, state: State, applied: Partial<Pick<AuditReport, "fixes" | "failed" | "overwrites">> | undefined, preview: boolean): AuditReport {
-  const slug = repoIdentity(repo)?.toLowerCase() ?? ""
+  const at = origin(repo)
   const now = new Date()
-  const { report } = judge(repo, file, slug, now, collect(repo, file, slug, now), state)
+  const { report } = judge(repo, file, at, now, collect(repo, file, at, now), state)
   return { ...report, fixes: [], failed: [], overwrites: [], ...applied, applied: !preview }
 }
 
@@ -320,11 +332,10 @@ export async function refresh(repo: string, file: string, auto: boolean, preview
     if (auto && !due(state, Date.now())) return { skipped: "한 시간 이내" }
     if (!preview && (state.finished ?? 0) >= requested) return { skipped: "겹친 회차", state }
     if (Date.now() >= deadline) return { skipped: "실행 시한" }
-    const slug = repoIdentity(repo)?.toLowerCase()
-    if (!slug) throw new Error("GitHub 저장소를 확인할 수 없다")
+    const at = origin(repo)
     const now = new Date()
     const requests = store.requests()
-    const data = collect(repo, file, slug, now)
+    const data = collect(repo, file, at, now)
     const revision = hash([data.items, data.records.items, data.records.closures])
     const save = () => {
       if (!preview) store.save(state)
@@ -332,10 +343,11 @@ export async function refresh(repo: string, file: string, auto: boolean, preview
     const tasks = taskTargets(repo, data.local, data.items)
     const external = [...tasks.targets.values()].some((t) => t.id)
     // 판정할 시간과 외부 업무를 읽을 시간을 남긴다. 조회가 끝까지 시한을 쓰면 고치기 전에 부모가 중단한다
-    const budget = refreshBudget(repo, store.dir, deadline - JUDGE_MS - (external ? TASK_RESERVE_MS : 0), () => {
+    const begin = () => {
       if (auto) state.auto = Date.now()
       save()
-    })
+    }
+    const budget = refreshBudget(repo, store.dir, deadline - JUDGE_MS - (external ? TASK_RESERVE_MS : 0), begin, undefined, undefined, at.host)
     const fresh = new Set<string>()
     const recent = new Set<string>()
     const readTaskKeys = new Set<string>()
@@ -391,7 +403,7 @@ export async function refresh(repo: string, file: string, auto: boolean, preview
     }
     const peers = new Map<string, Peer>()
     const assess = () => {
-      const found = judge(repo, file, slug, now, data, state)
+      const found = judge(repo, file, at, now, data, state)
       for (const { value: c } of found.candidates) {
         if (!Object.values(data.records.items).some((r) => r.state === "handed-off" && issueKey(r.issue) === c.key)) continue
         const peer = recipient(repo, c.key)
@@ -499,6 +511,8 @@ export async function main(argv: string[], auto = false): Promise<number> {
       const guard = guardWrite(boardRepo(cwd, file), "board refresh", values["not-main"])
       if (guard.code) return guard.code
     }
+    // 저장소 이름을 못 읽으면 저장한 결과를 `후보 0` 으로 내지 않고 이유를 낸다
+    if (values.show) origin(repo)
     const result = values.show
       ? { state: refreshStore(file, repo).read(), error: undefined, applied: undefined, skipped: undefined, busy: undefined }
       : await withRunDeadline(performance.now() + 30000, () => refresh(repo, file, auto, !!values["dry-run"], start + 30000, !!values.ask))

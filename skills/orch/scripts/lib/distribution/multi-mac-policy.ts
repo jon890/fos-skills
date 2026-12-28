@@ -184,6 +184,18 @@ export function repoIdentity(cwd: string, resolveHost: (alias: string) => string
   return null
 }
 
+// origin 의 호스트와 이름이다. github.com 이 아닌 호스트(GitHub Enterprise)도 답하므로, 저장소를 밖으로 보내도 되는지 정할 때는 쓰지 않고 repoIdentity 를 쓴다.
+// ssh 형식은 ssh 설정의 별칭을 푼다. *.github.com 은 gh 처럼 github.com 으로 본다
+export function originRepository(cwd: string, resolveHost: (alias: string) => string | null = sshHostname): { host: string; repo: string } | null {
+  const done = probe("git", ["remote", "get-url", "origin"], { cwd, timeout: 3_000 })
+  if (done.status !== 0) return null
+  const parsed = parseRemote(done.stdout)
+  if (!parsed) return null
+  const ssh = !/^(?:https?|git):\/\//.test(done.stdout.trim())
+  const host = ssh && parsed.host !== "github.com" ? (resolveHost(parsed.host) ?? parsed.host) : parsed.host
+  return { host: host.endsWith(".github.com") ? "github.com" : host, repo: parsed.repo }
+}
+
 // orca 인자 한 벌. word.dynamic 은 셸이 펼칠 변수나 명령 치환이 있었다는 뜻이다(훅만 안다. 래퍼에서는 늘 false)
 // plain 은 따옴표가 처음 나오기 전까지의 글자 수다(따옴표가 있는 낱말만). NAME="값" 이 대입인지 가리는 데 쓴다
 export type Word = { text: string; dynamic: boolean; quoted?: boolean; plain?: number }

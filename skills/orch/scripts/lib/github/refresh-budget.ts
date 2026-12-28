@@ -9,7 +9,6 @@ import { splitHeaders } from "./gh-etag.ts"
 import { activeMark, headerResetAt, HEADER_SHARE, leastRemaining, machineAccountKey, machineGhDir, markUntil, rateLimitOutput, readBudget, readMarks } from "./gh-rate-limit.ts"
 
 export const HOUR = 3600000
-const HOST = "github.com"
 
 export type Page = { data?: Record<string, unknown>; errors?: { path?: unknown[]; type?: string; message?: string }[] }
 
@@ -48,9 +47,10 @@ export function canReserve(entries: Entry[], budget: Observation, account: strin
   return budget.reset * 1000 > now && limit > 0 && spent + points <= Math.floor(limit / 100) && budget.remaining - pending - points >= budget.limit / 10
 }
 
-export function refreshBudget(repo: string, id: string, deadline: number, begin: () => void, root = machineGhDir(), clock = Date.now) {
+// 호출 한도는 호스트마다 다르므로 장부도 호스트마다 나눈다
+export function refreshBudget(repo: string, id: string, deadline: number, begin: () => void, root = machineGhDir(), clock = Date.now, host = "github.com") {
   mkdirSync(root, { recursive: true, mode: 0o700 })
-  const file = join(root, "refresh-github.com.json")
+  const file = join(root, "refresh-" + host + ".json")
   const account = machineAccountKey(process.env)
   const stats = { graphql: 0, points: 0, rest: 0 }
   let started = false
@@ -72,7 +72,7 @@ export function refreshBudget(repo: string, id: string, deadline: number, begin:
         const save = () => writeFileAtomic(file, JSON.stringify(book), { mode: 0o600 })
         book.entries = book.entries.filter((e) => now - e.at < HOUR)
         book.queue = book.queue.filter((e) => now - e.at < 180000)
-        if (book.pause > now || book.blocked.includes(shape) || ["graphql", "core"].some((r) => activeMark(readMarks(root), account, HOST, r, now))) throw new Deferred("GitHub 조회 중단 표시")
+        if (book.pause > now || book.blocked.includes(shape) || ["graphql", "core"].some((r) => activeMark(readMarks(root), account, host, r, now))) throw new Deferred("GitHub 조회 중단 표시")
         if (!started && !book.queue.some((e) => e.id === id)) book.queue.push({ id, at: now })
         if ((!started && book.queue[0].id !== id) || (book.last > 0 && now - book.last < 1000 && !started)) {
           save()
@@ -89,7 +89,7 @@ export function refreshBudget(repo: string, id: string, deadline: number, begin:
           save()
           if (q === null) stats.rest++
           else stats.graphql++
-          const response = outside().refreshPage(q, repo, left())
+          const response = outside().refreshPage(q, repo, left(), host)
           const { head, body } = splitHeaders(response.stdout)
           const failure = head + "\n" + response.stderr
           let page
@@ -115,7 +115,7 @@ export function refreshBudget(repo: string, id: string, deadline: number, begin:
           }
           return page
         }
-        const shared = leastRemaining(readBudget(root, account, HOST, now), readBudget(root, account, HOST, now, HEADER_SHARE), now).graphql
+        const shared = leastRemaining(readBudget(root, account, host, now), readBudget(root, account, host, now, HEADER_SHARE), now).graphql
         if (!observed || observed.reset * 1000 <= now || now - observedAt >= 60000) {
           observed = shared ? { limit: Number(shared.limit), remaining: Number(shared.remaining), reset: Number(shared.reset) } : call(null).resources?.graphql
           observedAt = now

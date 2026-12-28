@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { mock, test } from "node:test"
 import { gitRepo, run, tmp } from "../../tests/helpers/board-sync-world.ts"
@@ -1082,4 +1082,89 @@ test("GitHub 가 거절한 회차에는 외부 업무도 읽지 않는다", asyn
     assert.ok(result.error)
   })
   assert.equal(calls, 0)
+})
+
+const GHE = "ghe.example.com"
+const gheRepo = GHE + "/" + repo
+type Call = { host: string; q: string }
+
+// origin 주소가 remote 인 저장소에서 action 을 돌린다. ssh 별칭은 GHE 호스트로 풀고, GitHub 에 보낸 호스트와 질의를 calls 에 남긴다
+async function onOrigin(remote: string | null, action: (calls: Call[]) => unknown) {
+  const calls: Call[] = []
+  const probe = (command: string) => {
+    if (command === "ssh") return { status: 0, stdout: "hostname " + GHE + "\n" }
+    return remote === null ? { status: 2, stdout: "" } : { status: 0, stdout: remote }
+  }
+  const refreshPage = (q: string | null, _cwd: string, _timeoutMs: number, host: string) => {
+    calls.push({ host, q: q ?? "rate_limit" })
+    const numbers = [...(q ?? "").matchAll(/number:(\d+)\)/g)].map((m) => Number(m[1]))
+    const data = q
+      ? { data: { ...Object.fromEntries(numbers.map((n, i) => ["r" + i, pr(n)])), rateLimit: { cost: 1 } } }
+      : { resources: { graphql: { limit: 5000, remaining: 5000, reset: Date.now() / 1000 + 3600 } } }
+    return { code: 0, stdout: JSON.stringify(data), stderr: "", timedOut: false }
+  }
+  return run([], {
+    env: { ORCH_MACHINE_DIR: tmp },
+    command: async () => {
+      const code = await withProbe(probe, () => withOutside({ refreshPage }, () => action(calls)))
+      return typeof code === "number" ? code : 0
+    },
+  })
+}
+
+const withPr = () => setup([{ id: "a", title: "일", status: "doing", issue: "https://github.com/example/app/issues/7", details: ["1. 남은 일", "중간 과정: PR #1 확인"] }])
+
+test("GitHub Enterprise 저장소의 새로 고침은 그 호스트로 조회하고 github.com 이슈 주소는 읽지 않는다", async () => {
+  const file = withPr()
+  const done = await onOrigin("git@ghe-alias:Example/App.git", async (calls) => {
+    const result = await refresh(tmp, file, false, false, Date.now() + 30000)
+    assert.equal(result.error, undefined)
+    assert.deepEqual([...new Set(calls.map((c) => c.host))], [GHE])
+    const queries = calls.map((c) => c.q).join("\n")
+    assert.match(queries, /repository\(owner:"example",name:"app"\)\{value:issueOrPullRequest\(number:1\)/)
+    assert.doesNotMatch(queries, /number:7\)|projectItems/)
+    assert.deepEqual(Object.keys(result.state!.results), [gheRepo + "#1"])
+  })
+  assert.equal(done.code, 0, done.stderr)
+  assert.ok(existsSync(join(tmp, "github", "refresh-" + GHE + ".json")), "호출 예약은 그 호스트의 장부에 적는다")
+})
+
+test("호스트가 다른 같은 이름의 저장소가 저장한 조회 결과는 다시 쓰지 않는다", async (t) => {
+  // 두 회차가 같은 밀리초에 돌면 겹친 회차로 건너뛴다
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() })
+  const file = withPr()
+  const before = readFileSync(file, "utf8")
+  const first = await onOrigin("https://github.com/example/app.git", async (calls) => {
+    await refresh(tmp, file, false, false, Date.now() + 30000, true)
+    assert.ok(calls.every((c) => c.host === "github.com"))
+    assert.ok(Object.keys(refreshStore(file, tmp).read().results).includes(repo + "#1"))
+  })
+  assert.equal(first.code, 0, first.stderr)
+  t.mock.timers.tick(1000)
+  // 첫 회차가 끝낸 보드 줄을 되돌려 같은 PR 을 다시 조회하게 한다
+  writeFileSync(file, before)
+  const second = await onOrigin("https://" + GHE + "/example/app.git", async (calls) => {
+    await refresh(tmp, file, false, false, Date.now() + 30000, true)
+    assert.ok(
+      calls.some((c) => c.host === GHE && /number:1\)/.test(c.q)),
+      "한 시간 안에 읽은 github.com 결과를 쓰지 않고 다시 읽는다",
+    )
+    assert.deepEqual(Object.keys(refreshStore(file, tmp).read().results), [gheRepo + "#1"])
+  })
+  assert.equal(second.code, 0, second.stderr)
+})
+
+test("저장소 이름을 읽지 못하면 --show 와 --ask 가 후보 0 대신 이유를 낸다", async () => {
+  withPr()
+  for (const remote of [null, "/srv/git/app.git"])
+    for (const args of [["--show"], ["--show", "--ask"], ["--ask", "--dry-run"]]) {
+      const done = await onOrigin(remote, async (calls) => {
+        const code = await main(["--repo", tmp, ...args])
+        assert.deepEqual(calls, [])
+        return code
+      })
+      assert.equal(done.code, 1, args.join(" "))
+      assert.match(done.stderr, /board refresh: GitHub 저장소를 확인할 수 없다.*git remote get-url origin/)
+      assert.doesNotMatch(done.stdout, /후보|BOARD-ASK/)
+    }
 })

@@ -1,6 +1,6 @@
 export const STORED = {
-  path: "~/.cache/orch/github/refresh-github.com.json",
-  summary: "모든 저장소의 보드 새로 고침이 공유하는 호출 예약과 대기 순서를 기록한다.",
+  path: "~/.cache/orch/github/refresh-<호스트>.json",
+  summary: "같은 호스트를 쓰는 저장소의 보드 새로 고침이 공유하는 호출 예약과 대기 순서를 기록한다.",
   cleanup: "호출은 한 시간, 대기 순서는 3분 뒤 지운다.",
 }
 
