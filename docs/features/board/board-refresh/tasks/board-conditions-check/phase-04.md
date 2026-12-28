@@ -66,3 +66,8 @@ node scripts/docs/render-schema-index.ts --check
 | `docs/features/board/board-refresh/design.md` | 수정 |
 | `docs/features/orch/issue-tracking/design.md` | 수정 |
 | `docs/features/orch/issue-tracking/spec.md` | 수정 (맡음 규칙의 짧은 맡음) |
+| `docs/features/orch/multi-mac/design.md` | 수정 (맡음 댓글의 칸) |
+| `skills/orch/scripts/lib/github/refresh-budget.schema.ts` | 수정 |
+| `skills/orch/scripts/lib/board/issue-check.schema.ts` | 수정 |
+| `skills/orch/scripts/lib/board/issue-compare.spec.ts` | 수정 |
+| `skills/orch/tests/helpers/conditions-world.ts` | 수정 |

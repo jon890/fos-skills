@@ -701,6 +701,15 @@ export function waitLines(repo: string, state: State): string[] {
   return ["자동 닫기 시작 전: " + (blocks.join(", ") || "켠 뒤 끝까지 읽은 회차가 아직 없다")]
 }
 
+// 기록이 깨졌어도 나머지 결과는 보인다. 그동안 새로 고침은 이슈를 바꾸지 않는다
+function shownChecks(repo: string): string[] {
+  try {
+    return checkLines(readChecks(repo))
+  } catch (e) {
+    return [`체크한 기록을 읽지 못했다: ${(e as Error).message}`]
+  }
+}
+
 const seen = (at?: number) => (at ? new Date(at).toLocaleString("ko-KR", { timeZone: "Asia/Seoul" }) : "")
 
 // `--ask` 의 출력. `대조` 는 메인 세션이 먼저 답할 것이다. `후보` 만 묻고, `뺌` 과 `미확인` 은 이유와 마지막 상태를 보이기만 한다
@@ -782,7 +791,7 @@ export async function main(argv: string[], auto = false): Promise<number> {
       console.log("BOARD-REFRESH", result.skipped ?? result.error ?? "후보 " + result.state?.candidates.length)
       const held = new Set(result.state ? questions(result.state, Date.now()).held : [])
       for (const line of result.closed ?? []) console.log("ISSUE-CLOSED", line)
-      for (const line of values.show ? checkLines(readChecks(repo)) : (result.checks ?? [])) console.log(line)
+      for (const line of values.show ? shownChecks(repo) : (result.checks ?? [])) console.log(line)
       if (result.state) for (const line of waitLines(repo, result.state)) console.log(line)
       const listed = result.state?.conditions
       if (listed)

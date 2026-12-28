@@ -326,8 +326,8 @@ export function started(f: ClaimFixture, extra: Record<string, unknown> = {}): C
   return f
 }
 
-export async function rounds(f: ClaimFixture, w: World, count = 1, before: (round: number) => void = () => {}, ask = false): Promise<Conditions | undefined> {
-  mock.timers.enable({ apis: ["Date"], now: NOW })
+export async function rounds(f: ClaimFixture, w: World, count = 1, before: (round: number) => void = () => {}, ask = false, now = NOW): Promise<Conditions | undefined> {
+  mock.timers.enable({ apis: ["Date"], now })
   try {
     return await within(f, w, async () => {
       for (let i = 1; i <= count; i++) {

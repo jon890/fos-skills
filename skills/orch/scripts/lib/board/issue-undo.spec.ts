@@ -1,0 +1,232 @@
+// 넣은 체크를 `orch board conditions undo` 로 빼는 일을 쓰기를 받는 가짜 GitHub 로 돌린다. 스펙: docs/features/board/board-refresh/spec.md REQ9
+import assert from "node:assert/strict"
+import { createHash } from "node:crypto"
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { test } from "node:test"
+import { claimMarker, ISSUE, KEY, ME, PEER, type ClaimFixture } from "../../../tests/helpers/claims-fixture.ts"
+import { BODY, CHECKS, command, edit, fixture, marked, rounds, started, world, type World } from "../../../tests/helpers/conditions-world.ts"
+import { main as conditions } from "../../board/board-conditions.ts"
+import { main as refresh } from "../../board/board-refresh.ts"
+import { machineGhDir } from "../github/gh-rate-limit.ts"
+import { HOUR } from "../github/refresh-budget.ts"
+import type { Checks } from "./issue-check.schema.ts"
+
+const DONE = BODY.replace("[ ] 조건 하나", "[x] 조건 하나")
+const sha = (body: string) => createHash("sha256").update(body).digest("hex")
+const stored = (f: ClaimFixture): Checks => JSON.parse(readFileSync(CHECKS(f), "utf8"))
+const patches = (w: World) => w.live!.calls.filter((one) => one === "PATCH issue").length
+
+// 앞 호출과의 간격을 실제 시계로 기다리지 않게 호출 장부를 비우고 부른다
+const promptly = (argv: string[]) => {
+  rmSync(join(machineGhDir(), "refresh-github.com.json"), { force: true })
+  return conditions(argv)
+}
+
+// 되돌린 시각은 실제 시계다. 그 뒤의 회차를 돌리고 목록을 끝까지 읽었는지 본다
+async function later(f: ClaimFixture, w: World, count = 1) {
+  const found = (await rounds(f, w, count, () => {}, false, Date.now() + 2 * HOUR))!
+  assert.equal(found.error, undefined)
+  return found
+}
+
+// 회차가 체크를 넣은 저장소와 그 기록 번호. 쓰기 기록은 비운다
+async function checked(extra: Partial<World> = {}) {
+  const f = started(fixture())
+  const w: World = { ...world(extra), live: { calls: [] } }
+  await rounds(f, w)
+  const { id } = stored(f).records[0]
+  w.live!.calls = []
+  return { f, w, id, undo: () => command(f, w, promptly, ["undo", id]) }
+}
+
+test("되돌리면 그 기록이 넣은 체크만 빠지고 다음 회차가 다시 넣지 않는다", async () => {
+  const { f, w, undo } = await checked()
+  assert.equal(w.body, DONE)
+  const got = await undo()
+  assert.equal(got.code, 0, got.err)
+  assert.match(got.out, /조건 1개의 체크를 뺐다/)
+  // 사람이 처음부터 넣어 둔 조건 둘의 체크는 그대로다
+  assert.equal(w.body, BODY)
+  assert.deepEqual([w.live!.calls, w.comments], [["POST comment", "PATCH issue", "DELETE comment"], []])
+  w.live!.calls = []
+  const found = await later(f, w, 2)
+  assert.deepEqual([w.live!.calls, w.body, found.rows[0].fill], [[], BODY, []])
+  assert.equal(stored(f).records[0].state, "undone")
+})
+
+test("되돌린 뒤에 머지된 PR 이 같은 조건을 채우면 다시 체크한다", async () => {
+  const { f, w, undo } = await checked()
+  await undo()
+  // 되돌린 시각은 실제 시계라 그보다 뒤의 머지로 만든다
+  w.prs[11] = { body: marked(), mergedAt: "2100-01-01T00:00:00Z" }
+  await later(f, w)
+  assert.equal(w.body, DONE)
+})
+
+test("같은 명령을 다시 부르면 아무것도 보내지 않고 이미 되돌렸다고 한다", async () => {
+  const { w, undo } = await checked()
+  await undo()
+  w.live!.calls = []
+  const got = await undo()
+  assert.deepEqual([got.code, w.live!.calls], [0, []])
+  assert.match(got.out, /이미 되돌렸다/)
+})
+
+test("설정을 껐거나, 읽지 못하거나, 첫 답이 지워졌어도 되돌릴 수 있다", async () => {
+  for (const change of [
+    (f: ClaimFixture) => writeFileSync(join(f.repo, ".orch", "config.json"), "{}"),
+    (f: ClaimFixture) => writeFileSync(join(f.repo, ".orch", "config.json"), JSON.stringify({ issues: { close_by_conditions: "yes" } })),
+    (f: ClaimFixture) => writeFileSync(CHECKS(f), JSON.stringify({ ...stored(f), start: undefined })),
+  ]) {
+    const { f, w, undo } = await checked()
+    change(f)
+    assert.equal((await undo()).code, 0)
+    assert.equal(w.body, BODY)
+  }
+})
+
+test("worker 로 확인된 터미널만 거절하고, 확인하지 못한 일반 터미널은 되돌린다", async () => {
+  for (const [extra, code] of [
+    [{ workers: ["term_x"] }, 1],
+    [{ orcaFails: ["worker-list"] }, 0],
+    [{}, 0],
+  ] as const) {
+    const { f, w, undo } = await checked()
+    f.env.ORCA_TERMINAL_HANDLE = "term_x"
+    Object.assign(w, extra)
+    const got = await undo()
+    assert.deepEqual([got.code, w.body], [code, code ? DONE : BODY])
+    if (code) assert.match(got.err, /worker 는 되돌리지 않는다/)
+  }
+})
+
+test("다른 인스턴스가 맡은 이슈면 거절하고 GitHub 에 쓰지 않는다", async () => {
+  const { w, undo } = await checked()
+  w.comments.push({ id: 1, ...claimMarker("jon890", PEER) })
+  const got = await undo()
+  assert.deepEqual([got.code, w.live!.calls, w.body], [1, [], DONE])
+  assert.match(got.out, /다른 쪽이 맡았/)
+})
+
+test("없는 번호는 거절하고 번호를 보는 곳을 알린다", async () => {
+  const { f, w } = await checked()
+  const got = await command(f, w, conditions, ["undo", "chk-0"])
+  assert.deepEqual([got.code, w.live!.calls], [1, []])
+  assert.match(got.out, /이 컴퓨터에 기록 chk-0 가 없다/)
+  assert.equal((await command(f, w, conditions, ["undo"])).code, 2)
+})
+
+test("글이나 설명이 바뀐 조건은 건드리지 않고 알리고, 나머지는 뺀다", async () => {
+  const body = "- [ ] 하나\n- [ ] 둘\n- [ ] 셋"
+  const { w, undo } = await checked({ body, prs: { 9: { body: marked(["하나", "둘", "셋"]) } } })
+  edit(w, "- [x] 바뀐 하나\n- [x] 둘\n  - 더한 설명\n- [x] 셋")
+  const got = await undo()
+  assert.equal(w.body, "- [x] 바뀐 하나\n- [x] 둘\n  - 더한 설명\n- [ ] 셋")
+  assert.match(got.out, /건드리지 않았다: 하나/)
+  assert.match(got.out, /건드리지 않았다: 둘/)
+})
+
+test("사람이 체크를 뺐다가 다시 넣은 조건은 사람의 체크라 빼지 않는다", async () => {
+  const { w, undo } = await checked()
+  edit(w, BODY)
+  edit(w, DONE)
+  const got = await undo()
+  assert.deepEqual([got.code, w.live!.calls, w.body], [0, [], DONE])
+  assert.match(got.out, /다시 들어간 체크라/)
+})
+
+test("되돌리는 사이 사람이 저장하면 그 글을 되살리고 체크만 뺀다", async () => {
+  const { w, undo } = await checked()
+  let once = false
+  w.live!.before = (name) => {
+    if (name !== "PATCH issue" || once) return
+    once = true
+    edit(w, DONE + "\n사람 글")
+  }
+  assert.equal((await undo()).code, 0)
+  assert.equal(w.body, BODY + "\n사람 글")
+})
+
+test("되돌리는 사이 사람이 앞뒤로 저장하면 더 보내지 않고, 확인한 뒤 다시 부르면 마친다", async () => {
+  const { w, undo } = await checked()
+  let once = false
+  w.live!.before = (name) => void (name === "PATCH issue" && !once && edit(w, DONE + "\n덮인 글"))
+  w.live!.after = (name) => {
+    if (name !== "PATCH issue" || once) return
+    once = true
+    edit(w, DONE + "\n나중 글")
+  }
+  const got = await undo()
+  assert.deepEqual([got.code, w.body, patches(w)], [1, DONE + "\n나중 글", 1])
+  assert.match(got.out, /지금 본문에 없을 수 있다/)
+  assert.equal((await undo()).code, 0)
+  assert.equal(w.body, BODY + "\n나중 글")
+})
+
+test("되돌리다 어느 자리에서 끊겨도 같은 명령이 되돌리기를 마친다", async () => {
+  // 되돌린 본문은 체크하기 전의 본문과 같다. 보내기 전에 끊겼을 때 옛 개정을 보낸 것으로 보지 않는지도 함께 본다
+  const names: string[] = []
+  const first = await checked()
+  first.w.live!.before = (name) => void names.push(`${name} 앞`)
+  first.w.live!.after = (name) => void names.push(`${name} 뒤`)
+  await first.undo()
+  assert.ok(names.length >= 12, names.join())
+  for (const [at, name] of names.entries()) {
+    const { f, w, undo } = await checked()
+    let seen = -1
+    let file = ""
+    const stop = () => {
+      if (++seen !== at) return
+      file = readFileSync(CHECKS(f), "utf8")
+      w.dead = true
+      throw new Error("프로세스가 끊겼다")
+    }
+    w.live!.before = stop
+    w.live!.after = stop
+    await undo()
+    writeFileSync(CHECKS(f), file)
+    w.dead = false
+    // 끊긴 시각을 1분 앞으로 옮겨, 답을 기다리는 시간이 지난 것으로 만든다
+    writeFileSync(CHECKS(f), readFileSync(CHECKS(f), "utf8").replaceAll(/"at":"2026[^"]*"/g, '"at":"2026-12-01T00:00:00.000Z"'))
+    const got = await undo()
+    assert.deepEqual([got.code, w.body, patches(w), w.comments, stored(f).claims, stored(f).records[0].state], [0, BODY, 1, [], {}, "undone"], `${at} ${name} ${got.out} ${got.err}`)
+  }
+})
+
+test("설정을 끈 뒤 남은 끊긴 기록과 맡음 댓글을 되돌리기로 정리한다", async () => {
+  const at = "2026-12-01T00:00:00Z"
+  const f = started(fixture({ config: {} }), {
+    records: [{ id: "chk-1", issue: KEY, url: ISSUE, state: "writing", at, marks: [{ text: "조건 하나", prs: [9] }], write: { after: null, before: sha(BODY), sent: sha(DONE), at, checked: true } }],
+    claims: { [KEY]: { token: "t1", url: ISSUE, comment: 5, at } },
+  })
+  const w: World = { ...world({ comments: [{ id: 5, ...claimMarker("jon890", ME, { short: "t1" }) }] }), live: { calls: [] } }
+  const got = await command(f, w, conditions, ["undo", "chk-1"])
+  assert.deepEqual([got.code, w.body, w.comments, stored(f).records, stored(f).claims], [0, BODY, [], [], {}])
+  assert.match(got.out, /되돌릴 것이 없다/)
+})
+
+test("새로 고침의 시간당 상한이 찼어도 되돌린다", async () => {
+  const { f, w, id } = await checked()
+  const spent = { at: Date.now(), points: 50, limit: 5000, account: "다른 계정" }
+  const got = await command(
+    f,
+    w,
+    (argv) => {
+      mkdirSync(machineGhDir(), { recursive: true })
+      writeFileSync(join(machineGhDir(), "refresh-github.com.json"), JSON.stringify({ entries: [spent, { ...spent, resource: "core" }], queue: [], pause: 0, last: 0, blocked: [] }))
+      return conditions(argv)
+    },
+    ["undo", id],
+  )
+  assert.deepEqual([got.code, w.body], [0, BODY])
+})
+
+test("새로 고침의 --show 는 체크한 기록의 번호와 근거 PR 을 보이고, 끊긴 기록과 알림을 먼저 보인다", async () => {
+  const { f, w, id, undo } = await checked()
+  const show = async () => (await command(f, w, refresh, ["--show"])).out
+  assert.match(await show(), new RegExp(`체크함 ${id} ${ISSUE} 조건 1개\\(PR #9\\)`))
+  assert.match(await show(), /조건\(PR #9\): 조건 하나/)
+  await undo()
+  assert.match(await show(), new RegExp(`되돌림 ${id}`))
+})

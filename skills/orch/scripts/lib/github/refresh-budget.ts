@@ -56,13 +56,14 @@ export function shareLeft(entries: Entry[], share: Entry["share"], limit: number
 const tag = (resource: Resource) => (resource === "core" ? { resource } : {})
 const resourceOf = (e: Entry): Resource => e.resource ?? "graphql"
 
-export function canReserve(entries: Entry[], budget: Observation, account: string, now: number, points: number, resource: Resource = "graphql") {
+// uncounted 면 시간당 1% 의 상한은 보지 않고, 실제로 남은 한도만 본다
+export function canReserve(entries: Entry[], budget: Observation, account: string, now: number, points: number, resource: Resource = "graphql", uncounted = false) {
   const recent = entries.filter((e) => now - e.at < HOUR && resourceOf(e) === resource)
   const limit = recent.reduce((v, e) => Math.min(v, e.limit), budget.limit)
-  const spent = recent.reduce((v, e) => v + e.points, 0)
+  const spent = recent.reduce((v, e) => v + (e.uncounted ? 0 : e.points), 0)
   // 공유 관측값이 최대 5분 전이므로 그 뒤 예약을 모두 차감한다.
   const pending = recent.filter((e) => e.account === account && now - e.at <= HEADER_SHARE.ms).reduce((v, e) => v + e.points, 0)
-  return budget.reset * 1000 > now && limit > 0 && spent + points <= Math.floor(limit / 100) && budget.remaining - pending - points >= budget.limit / 10
+  return budget.reset * 1000 > now && limit > 0 && (uncounted || spent + points <= Math.floor(limit / 100)) && budget.remaining - pending - points >= budget.limit / 10
 }
 
 // 사람이 부른 회차가 차례를 다시 묻는 간격과, 묻지 않은 지 이만큼 지나면 끝난 것으로 보는 시간
@@ -81,7 +82,8 @@ export type RestAnswer = { status: number; body: unknown }
 export type RefreshBudget = ReturnType<typeof refreshBudget>
 
 // wait 이 참이면 다른 저장소가 조회하는 동안 시한까지 차례를 기다린다. 사람이 부른 회차만 준다.
-// 호출 한도는 호스트마다 다르므로 장부도 host 마다 나눈다
+// 호출 한도는 호스트마다 다르므로 장부도 host 마다 나눈다.
+// uncounted 는 사람이 부른 되돌리기만 준다. 시간당 상한이 찼다고 잘못 넣은 체크를 못 빼는 일이 없게 한다. 실제 남은 한도와 중단 표시, 차례는 그대로 지킨다
 export function refreshBudget(
   repo: string,
   id: string,
@@ -92,6 +94,7 @@ export function refreshBudget(
   wait = false,
   pause: (ms: number) => Promise<unknown> = sleep,
   host = "github.com",
+  uncounted = false,
 ) {
   mkdirSync(root, { recursive: true, mode: 0o700 })
   const file = join(root, "refresh-" + host + ".json")
@@ -158,11 +161,11 @@ export function refreshBudget(
     const latest = observed[resource]
     if (!latest || ![latest.limit, latest.remaining, latest.reset].every(Number.isFinite)) throw new Deferred("남은 한도 미확인")
     const budget = { ...latest, limit: Math.min(latest.limit, shared[resource]?.limit ?? Infinity), remaining: Math.min(latest.remaining, shared[resource]?.remaining ?? Infinity) }
-    if (!shareLeft(book.entries, share, budget.limit, clock(), points)) {
+    if (!uncounted && !shareLeft(book.entries, share, budget.limit, clock(), points)) {
       save()
       throw new Deferred("이슈 조건 조회의 시간당 몫을 다 썼다")
     }
-    if (!canReserve(book.entries, budget, account, clock(), points, resource)) {
+    if (!canReserve(book.entries, budget, account, clock(), points, resource, uncounted)) {
       if (budget.limit > 0 && !book.entries.some((e) => resourceOf(e) === resource && e.limit === budget.limit && e.points === 0 && e.at > now - 60000))
         book.entries.push({ at: now, account, points: 0, limit: budget.limit, ...tag(resource) })
       save()
@@ -170,7 +173,7 @@ export function refreshBudget(
     }
     // 알려 준 시각 뒤의 한 번은 시간당 예산까지 통과해 보낼 때만 쓴다
     reserve(true)
-    const entry: Entry = { at: clock(), points, account, limit: budget.limit, ...tag(resource), ...(share ? { share } : {}) }
+    const entry: Entry = { at: clock(), points, account, limit: budget.limit, ...tag(resource), ...(share && !uncounted ? { share } : {}), ...(uncounted ? { uncounted: true as const } : {}) }
     book.entries.push(entry)
     return send(book, entry, save)
   }

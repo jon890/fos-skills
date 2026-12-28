@@ -28,7 +28,7 @@ export type CheckRecord = {
   state: "writing" | "done" | "undoing" | "undone"
   at: string
   marks: Mark[]
-  // 체크를 넣은 우리 개정의 id. 확인하지 못했으면 없다
+  // 체크를 넣은 우리 개정의 id. 확인하지 못했으면 없다. 되돌리다 멈췄으면 그때의 마지막 개정이다. 이 뒤에 빠졌다가 다시 들어간 체크는 사람의 것으로 본다
   edit?: string
   write?: Write
   // 사람의 글이 가려졌을 수 있다는 알림. told 면 메인 세션에 알렸다

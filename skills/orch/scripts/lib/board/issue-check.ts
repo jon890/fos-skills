@@ -150,10 +150,12 @@ async function settle(work: Work, data: Checks, record: CheckRecord, hold: () =>
     delete record.write
     save()
   }
-  const alert = (body: string, at?: string): Settled => {
+  const alert = ({ body, history }: { body: string; history: History | null }, at?: string): Settled => {
     const where = at ? `이슈의 편집 기록에서 ${kst(at)} 개정을` : "이슈의 최근 편집 기록을"
     record.alert = { text: `이슈 본문을 고치는 사이 사람이 저장한 글이 지금 본문에 없을 수 있다. ${where} 확인한다` }
     record.state = "done"
+    // 되돌리다 멈췄으면 우리가 뺀 체크가 사람의 글로 다시 들어갔을 수 있다. 다시 부른 되돌리기는 지금부터의 편집만 사람의 것으로 본다
+    if (!record.write!.checked) record.edit = history?.edits[0]?.id ?? record.edit
     delete record.write
     save()
     return { end: "held", body }
@@ -184,9 +186,9 @@ async function settle(work: Work, data: Checks, record: CheckRecord, hold: () =>
     if (sent.again) {
       const found = trace(now, sent.again)
       if (found.kind === "ok") return finish(now.body, found.edit)
-      if (found.kind !== "none") return alert(now.body, found.human?.at)
+      if (found.kind !== "none") return alert(now, found.human?.at)
       if ((sent.again.accepted || sent.again.lost) && !old(sent.again.at)) return { end: "later", body: now.body }
-      if (sent.again.accepted) return alert(now.body)
+      if (sent.again.accepted) return alert(now)
       // 되살리는 글을 보내지 못했다. 처음 보낸 글부터 다시 본다
       delete sent.again
       save()
@@ -195,13 +197,13 @@ async function settle(work: Work, data: Checks, record: CheckRecord, hold: () =>
     if (found.kind === "ok") return finish(now.body, found.edit)
     if (found.kind === "none") {
       if ((sent.accepted || sent.lost) && !old(sent.at)) return { end: "later", body: now.body }
-      if (sent.accepted) return alert(now.body)
+      if (sent.accepted) return alert(now)
       drop()
       return { end: "dropped", body: now.body }
     }
-    if (found.kind === "unsure" || !found.last) return alert(now.body, found.human?.at)
+    if (found.kind === "unsure" || !found.last) return alert(now, found.human?.at)
     if (!held) {
-      if (!(await hold())) return alert(now.body, found.human.at)
+      if (!(await hold())) return alert(now, found.human.at)
       held = true
       continue
     }
@@ -468,6 +470,20 @@ export function tellAlerts({ work: { repo }, data, run }: Pick<Round, "work" | "
 
 // 이 기록이 넣은 체크만 뺀다. 돌려주는 줄은 사용자에게 보일 결과다. 중간에 끊기면 같은 명령이 남은 것만 한다
 export async function undoCheck(work: Work, data: Checks, id: string): Promise<{ ok: boolean; lines: string[] }> {
+  const key = data.records.find((one) => one.id === id)?.issue
+  const done = await undoRecord(work, data, id)
+  // 앞서 끝내기 직전에 끊겨 남은 맡음 댓글을 지운다
+  if (key && data.claims[key]) await inLocks(work, key, () => release(work, data, key))
+  // 부른 사람이 화면에서 보았으므로 메인 세션에 또 알리지 않는다
+  const record = data.records.find((one) => one.id === id)
+  if (record?.alert && !record.alert.told) {
+    record.alert.told = true
+    saveChecks(work.repo, data)
+  }
+  return done
+}
+
+async function undoRecord(work: Work, data: Checks, id: string): Promise<{ ok: boolean; lines: string[] }> {
   const record = data.records.find((one) => one.id === id)
   if (!record) return { ok: false, lines: [`이 컴퓨터에 기록 ${id} 가 없다. 그 기록을 남긴 컴퓨터에서 부른다. 번호는 orch board refresh --show 에 있다`] }
   if (record.state === "undone") return { ok: true, lines: [`${id} 는 이미 되돌렸다`] }

@@ -20,6 +20,15 @@ test("저장소와 인증을 합친 한 시간 예산과 인증별 남은 10%를
   assert.equal(canReserve([], budget, "a", 10000000, 1), false)
 })
 
+test("시간당 상한에 세지 않는 호출은 상한이 차도 나가지만 실제로 남은 10%는 지키고, 다른 호출의 몫을 줄이지 않는다", () => {
+  const budget = { limit: 5000, remaining: 4000, reset: 10000 }
+  const full = [{ account: "a", limit: 5000, at: 0, points: 50 }]
+  assert.equal(canReserve(full, budget, "a", 1, 1), false)
+  assert.equal(canReserve(full, budget, "a", 1, 1, "graphql", true), true)
+  assert.equal(canReserve(full, { ...budget, remaining: 550 }, "a", 1, 1, "graphql", true), false)
+  assert.equal(canReserve([{ account: "a", limit: 5000, at: 0, points: 50, uncounted: true }], budget, "b", 1, 50), true)
+})
+
 // 거절과 비용 초과는 한도를 넉넉히 둔다. 작으면 예산 부족이 먼저 막아 중단 표시를 확인하지 못한다
 const refusals = {
   "HTTP 429 거절": { code: 1, body: {}, stderr: "HTTP 429" },
