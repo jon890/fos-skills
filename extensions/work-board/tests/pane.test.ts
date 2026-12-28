@@ -966,6 +966,8 @@ for (const [phase, state, pr] of [
       expect(shown).not.toContain("worker 없음")
       expect((await ui.find({ type: "Link", text: "클라우드 구현" }))?.props.href).toBe(url)
       expect(filled[0]).toMatch(/- worker: .*클라우드 구현.*클라우드 검증/)
+      // 창에서는 접은 세션 주소가 복사하는 요청문에는 그대로 남는다
+      expect(filled[0]).toContain(url)
       expect(filled[1]).toMatch(/- worker: .*클라우드 문서/)
       if (pr) {
         expect(shown.indexOf("[PR #42]")).toBeGreaterThan(-1)
