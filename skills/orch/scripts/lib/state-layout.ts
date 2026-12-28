@@ -18,7 +18,7 @@
 // 옮기는 쪽과 겹치지 않는 방법:
 //   구간은 store-gate/ 에 자기 표시를 만든 뒤 진행 기록 store-gate/move.json 을 본다. 있으면 표시를 지우고 기다린다.
 //   옮기는 쪽은 진행 기록을 먼저 만들고 표시가 없어지기를 기다린다. 서로 자기 것을 만든 뒤 상대를 보므로 함께 진행하지 않는다.
-//   표시의 이름은 state-section-mark.schema.ts 가 정의한다. 죽은 프로세스가 남긴 표시는 pid 와 시작 시각으로 구분한다.
+//   표시는 lib/usage-mark.ts 가 만들고 지운다. 이름은 state-section-mark.schema.ts 가 정의한다. 죽은 프로세스가 남긴 표시는 pid 와 시작 시각으로 구분한다.
 //   한 프로세스에서 겹친 구간은 바깥 구간의 표시와 배치를 함께 쓴다.
 //   작업 폴더의 이름(.orch, .foreman)도 바뀔 수 있다. 기다릴 때마다, 표시를 만든 직후, 표시를 만들지 못했을 때 lib/folder-place.ts 로 다시 정하고,
 //     달라졌으면 만든 표시를 지우고 지금 자리에서 처음부터 한다. 표시 없이 읽었으면 읽은 뒤에도 보고, 달라졌으면 다시 읽는다.
@@ -31,17 +31,17 @@
 // 오류(StateUnavailable): 기다리는 한도(명령 30초, 훅 2초. limitStateWait)를 넘으면 STATE-MOVING, 배치를 알 수 없으면 STATE-LAYOUT 으로
 //   시작하는 글이다. 아무도 잡지 않으면 그 글을 stdout 에 내고 1 로 끝난다.
 
-import { randomUUID } from "node:crypto"
-import { closeSync, existsSync, mkdirSync, openSync, statSync, unlinkSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs"
 import { basename, dirname, join, resolve, sep } from "node:path"
 import { blockedText, folderNow, folderState, movingText, startFolder, StateUnavailable, stateWaitMs, unavailable, waitBriefly, waitForMove, withHeldFolder } from "./folder-place.ts"
 import { asStateFile, plainFile, type StateFile } from "./fs.ts"
 import { mainCheckout } from "./git.ts"
 import { peek } from "./owner-lock.ts"
-import { ensureIgnored, givenRoot } from "./paths.ts"
+import { ensureIgnored, givenRoot, refuseMovedRoot } from "./paths.ts"
 import { folderOf, isWholeFolder, MARKER_TEXT, type Layout, type StateName } from "./state-folders.ts"
 import { moverAlive, resumeMove } from "./state-move.ts"
-import { isWorkFolderName, otherFolderName, type WorkFolderName } from "./work-folder.ts"
+import { createMark, dropMark, GATE } from "./usage-mark.ts"
+import { FOLDER_RECORD, isWorkFolderName, type WorkFolderName } from "./work-folder.ts"
 
 export { asStateFile, plainFile, type StateFile }
 export { limitStateWait, StateUnavailable } from "./folder-place.ts"
@@ -49,7 +49,6 @@ export { folderOf, MARKER_TEXT, RETIRED_NAMES, STATE_FOLDERS, type Layout, type 
 
 const OLD_DIR = "state"
 const NEW_DIR = "store"
-const GATE = "store-gate"
 // orch 루트 바로 아래에서 상태가 쓰는 이름. 오래된 폴더를 옮기는 정리(cleanup/handoff-cleanup.ts)가 건드리지 않는다
 export const STATE_ROOT_NAMES: readonly string[] = [OLD_DIR, NEW_DIR, GATE, `${OLD_DIR}.moving`, `${NEW_DIR}.moving`]
 
@@ -87,7 +86,12 @@ const anchorKey = (anchor: Anchor): string => ("main" in anchor ? anchor.main : 
 
 // 지금 루트. 폴더 이름을 바꾸는 중이면 null 이다
 function rootNow(anchor: Anchor): string | null {
-  if ("fixed" in anchor) return anchor.fixed
+  if ("fixed" in anchor) {
+    // 다른 저장소의 작업 폴더를 ORCH_DIR 로 함께 쓰는 자리다. 그 폴더도 옮겨진다
+    if (!isWorkFolderName(basename(anchor.fixed))) return anchor.fixed
+    refuseMovedRoot(anchor.fixed)
+    return existsSync(join(anchor.fixed, FOLDER_RECORD)) ? null : anchor.fixed
+  }
   const name = folderNow(anchor.main)
   if (name === null) return null
   return anchor.spelled !== undefined && basename(anchor.spelled) === name ? anchor.spelled : join(anchor.main, name)
@@ -140,31 +144,6 @@ function layoutAt(root: string): Layout {
   throw unavailable(`STATE-LAYOUT ${root} 의 상태 배치를 알 수 없다(state: ${word(old)}, store: ${word(fresh)}). 상태를 읽거나 쓰지 않았다. 두 자리를 사람이 확인한다`)
 }
 
-const markPrefix = `${process.pid}-${Math.round(performance.timeOrigin)}-${randomUUID().slice(0, 8)}`
-let marks = 0
-
-function createMark(gate: string): string {
-  const mark = join(gate, `${markPrefix}-${marks++}`)
-  closeSync(openSync(mark, "wx"))
-  return mark
-}
-
-// 표시를 만든 직후 이름이 바뀌었으면 표시도 새 폴더로 함께 옮겨졌다. 그대로 두면 이 프로세스가 끝날 때까지 다음 이동이 기다린다
-function leave(mark: string | null): void {
-  if (mark === null) return
-  const gate = dirname(mark)
-  const root = dirname(gate)
-  const roots = isWorkFolderName(basename(root)) ? [root, join(dirname(root), otherFolderName(basename(root) as WorkFolderName))] : [root]
-  for (const at of roots) {
-    try {
-      unlinkSync(join(at, GATE, basename(mark)))
-      return
-    } catch (error) {
-      if (!["ENOENT", "ENOTDIR"].includes(codeOf(error) ?? "")) throw error
-    }
-  }
-}
-
 // 루트를 정하고 표시를 만든다. 읽을 상태가 없거나, 쓸 권한이 없는 폴더를 읽을 때는 표시가 null 이다
 function enter(anchor: Anchor, place: StatePlace, write: boolean, waitMs: number): { root: string; mark: string | null } {
   const started = Date.now()
@@ -209,15 +188,15 @@ function enter(anchor: Anchor, place: StatePlace, write: boolean, waitMs: number
     try {
       now = rootNow(anchor)
     } catch (error) {
-      leave(mark)
+      dropMark(mark)
       throw error
     }
     if (now !== root) {
-      leave(mark)
+      dropMark(mark)
       continue
     }
     if (!existsSync(move)) return { root, mark }
-    leave(mark)
+    dropMark(mark)
     // 옮기는 쪽이 마치며 잠금을 놓는 순간과 겹칠 수 있어, 이어서 세 번 죽은 것으로 보일 때만 이어 한다
     orphan = moverAlive(peek(join(gate, "mover.lock"))?.owner ?? "") ? 0 : orphan + 1
     if (orphan > 2) {
@@ -302,7 +281,7 @@ function section<T>(place: StatePlace, write: boolean, work: (state: StateSectio
     } finally {
       if (mark !== null) {
         openSections.delete(key)
-        leave(mark)
+        dropMark(mark)
       }
     }
   }

@@ -140,6 +140,7 @@ const LIB_TOP = [
   "stdout-pipe",
   "terminal-rebind",
   "work-folder",
+  "usage-mark",
 ]
 
 function libTopFiles(lib: string): string[] {

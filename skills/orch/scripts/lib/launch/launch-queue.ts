@@ -61,6 +61,7 @@ import { identity, sameIdentity } from "../process.ts"
 import { shQuote } from "../py.ts"
 import { liveWait, readLive } from "../folder-paths.ts"
 import { rethrowUnavailable } from "../folder-place.ts"
+import { withFolderFile } from "../usage-mark.ts"
 
 export const REPLAY_ID = "ORCH_LAUNCH_WAIT_ID"
 // relaunch 가 돌던 worker 를 끈 뒤 부르는 띄우기에 준다. 요청의 takesOver 가 된다
@@ -225,22 +226,24 @@ export function nextLaunchWait(rows: LaunchWait[], now = Date.now()): LaunchWait
 // 부르는 쪽이 인계 잠금을 쥐고 있을 수 있다(board/board-handoff.ts 의 handingOver). 이슈 잠금도 같은 파일이라 여기서 이슈를 고치면 영구히 멈춘다. 되돌릴 일만 파일에 남긴다
 export async function editLaunchWaits<T>(repo: string, edit: (rows: LaunchWait[], left: LaunchWait[]) => T): Promise<T> {
   const dir = ensure("queue", repo)
-  const file = join(dir, "launch-wait.json")
-  return locked(join(dir, "launch-wait.lock"), () => {
-    const all = list(file)
-    const rows = all.filter((row) => !isDropped(row))
-    const left = all.filter(isDropped)
-    const raised = rows.filter((row) => row.waitBoard)
-    const before = JSON.stringify([...rows, ...left])
-    const result = edit(rows, left)
-    left.push(...leftBehind(repo, raised, rows))
-    const after = JSON.stringify([...rows, ...left])
-    publishLaunchTurn(repo, rows)
-    if (before !== after) {
-      writeFileAtomic(file, after + "\n", { mode: 0o600 })
-    }
-    return result
-  })
+  // 잠금을 기다리는 사이 작업 폴더의 이름이 바뀌었을 수 있어 잡은 뒤의 자리를 쓴다. 다른 저장소의 루프도 이 목록을 고친다
+  return locked(join(dir, "launch-wait.lock"), () =>
+    withFolderFile(join(dir, "launch-wait.json"), (file) => {
+      const all = list(file)
+      const rows = all.filter((row) => !isDropped(row))
+      const left = all.filter(isDropped)
+      const raised = rows.filter((row) => row.waitBoard)
+      const before = JSON.stringify([...rows, ...left])
+      const result = edit(rows, left)
+      left.push(...leftBehind(repo, raised, rows))
+      const after = JSON.stringify([...rows, ...left])
+      publishLaunchTurn(repo, rows)
+      if (before !== after) {
+        writeFileAtomic(file, after + "\n", { mode: 0o600 })
+      }
+      return result
+    }),
+  )
 }
 
 // ---- 기다리는 작업의 보드 ----

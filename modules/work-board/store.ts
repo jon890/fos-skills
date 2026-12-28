@@ -35,6 +35,7 @@ import { LockTimeout, withFileLock, type Lock } from "../file-lock.ts"
 import { parseBoard } from "./board.schema.ts"
 import { applyOp, autoRefusal, backsUp, find, localIso, recordAuto, snapshot, stepKey, type Board, type BoardOp, type OpValue, type Refusal, type Warning } from "./ops.ts"
 import { makeFolder } from "../../skills/orch/scripts/lib/folder-place.ts"
+import { withFolderFile } from "../../skills/orch/scripts/lib/usage-mark.ts"
 
 export { fieldOf, itemObject, itemView, stepsOf } from "./ops.ts"
 export type { Board, BoardOp, Item, OpValue, Refusal, RefusalKind, Warning, WarningKind } from "./ops.ts"
@@ -74,9 +75,14 @@ const hashOf = (bytes: Buffer | null): string => (bytes === null ? "없음" : cr
 
 const AGAIN = Symbol("again")
 
+// 작업 폴더의 이름을 바꾸는 중이면 끝날 때까지 기다리고, 그동안 지금 자리의 보드를 읽고 고친다. 다른 저장소의 루프도 이 보드를 고친다
 export function transact(file: string, plan: PurePlan, opts: TxOptions = {}): TxResult {
   // 폴더와 잠금 파일을 만들기 전에 본다
   refuseRealHomeInTest(file)
+  return withFolderFile(file, (live) => transactAt(live, plan, opts))
+}
+
+function transactAt(file: string, plan: PurePlan, opts: TxOptions): TxResult {
   const recompute = opts.recompute ?? true
   const now = opts.now ?? (() => new Date())
   const dir = dirname(file)
