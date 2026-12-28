@@ -454,6 +454,25 @@ describe("리뷰 worker 준비", () => {
     assert.deepEqual([existsSync(reviewWt), lines("orca orchestration worker-start")], [false, []])
   })
 
+  test("Codex 의 hook 이 신뢰를 기다려도 구현한 쪽을 몰라 띄우지 못하는 것이면 그 이유를 안내한다", async () => {
+    unsure("codex", "gpt-6.2-sol")
+    const args = chooseReviewer(solHigh.agent, solHigh.model, solHigh.effort)
+    // key 와 currentHash 가 없는 응답이라 자동으로 신뢰하지 않는다
+    const hook = { eventName: "preToolUse", command: "/plugins/x/bin/hook", source: "plugin", pluginId: "x@market", enabled: true, trustStatus: "untrusted" }
+    const models = [{ slug: "gpt-6.2-sol", visibility: "list", supported_reasoning_levels: [{ effort: "high" }] }]
+    env.CODEX_HOME = join(tmp, "codex-home")
+    env.CODEX_BIN = linkBin(
+      tmp,
+      "codex",
+      `
+      if (process.argv[2] === 'hooks-list') console.log(JSON.stringify({ id: 2, result: { data: [{ cwd: '/', hooks: [${JSON.stringify(hook)}], warnings: [], errors: [] }] } }))
+      else console.log(${JSON.stringify(JSON.stringify({ models }))})`,
+    )
+    const r = await limited(args)
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stderr, /거부: 리뷰 PR #5 을 구현한 쪽을 모른다\..*--impl-agent/)
+  })
+
   test("알려 준 구현 제공자는 대기 항목에 남아 차례가 됐을 때 다시 묻지 않고, 다시 띄울 때는 같은 확인을 거친다", async () => {
     unsure("codex", "gpt-6.2-sol")
     const args = chooseReviewer(solHigh.agent, solHigh.model, solHigh.effort)

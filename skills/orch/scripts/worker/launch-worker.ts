@@ -1156,6 +1156,15 @@ export function decideSettings(
   let rest: () => Iterable<Prepared> = function* () {
     for (const c of alternatives()) if (!opts.belowFloor?.(c) && !opts.ownReview?.(c, true) && !hooksPending(c)) yield c
   }
+  // 한도가 남았는데도 자기 PR 을 리뷰할 수 있어 뺀 조합의 이유
+  const skippedReview = (): string | null => {
+    if (!opts.ownReview) return null
+    for (const c of alternatives()) {
+      const why = opts.ownReview(c, true)
+      if (why && !blockedWindows(evidenceOf(c).windows, now).length) return why
+    }
+    return null
+  }
   let hookReason: string | null = null
   // 한도 판정까지 끝나야 실제로 띄울 조합을 알므로 경고는 그 뒤에 낸다
   let hookWarning: ((result: string) => string) | null = null
@@ -1166,6 +1175,8 @@ export function decideSettings(
     const home = codexHome("codex")?.home ?? "~/.codex"
     const pendingText = pendingSummary(hookTrust!.pending)
     const advice = `사람이 CODEX_HOME="${home}" codex 를 한 번 열어 「Hooks need review」 에서 hook 을 검토하고 신뢰를 고르면 다시 codex 로 띄운다`
+    const own = others.length === 0 ? (opts.ownReview?.(initial, false) ?? skippedReview()) : null
+    if (own) return reject(own, 1)
     if (others.length === 0) return reject(`Codex 계정 홈의 hook 이 신뢰를 기다려(${pendingText}) codex 가 시작 화면에서 멈춘다. 한도 표의 순서에 대신 띄울 Claude 모델이 없다. ${advice}`, 1)
     ;[start] = others
     rest = () => all.filter((c) => c !== start)
@@ -1184,7 +1195,7 @@ export function decideSettings(
       : initial.agent === "grok" && !choice.blocked.some(({ windows }) => windows.some((w) => w.usageCap !== undefined))
         ? `Grok 과 행 ${selection.row} 의 다른 후보 모두 사용 한도가 남지 않았다`
         : "한도 표의 순서에서 고를 수 있는 모델이 모두 사용 한도에 걸렸다"
-    const skipped = opts.ownReview && [...alternatives()].map((candidate) => opts.ownReview!(candidate, true)).find((why) => why !== null)
+    const skipped = skippedReview()
     // 한 모델은 띄우기를 막는 창이 모두 풀려야 쓸 수 있다
     const retryAt = Math.min(...choice.blocked.map((entry) => Math.max(...entry.windows.map((window) => window.resetsAt ?? Infinity))))
     return {
@@ -2047,7 +2058,7 @@ async function executeMain(given: string[], execute: typeof runAsync, admission:
   }
   if (a.gradeAck !== null && gradeProblem(requested)) out(`grade-ack: ${a.gradeAck}`)
   const belowFloor = review?.floor && a.gradeAck === null ? gradeProblem : undefined
-  // 자기 PR 을 리뷰하게 되는 조합의 이유. 한도와 배정까지 보고 고른 조합을 decideSettings 가 견주므로 모든 띄우기 길이 거친다. 보안 리뷰는 구현 제공자와 관계없이 Claude 다.
+  // 자기 PR 을 리뷰하게 되는 조합의 이유. 한도와 배정까지 보고 고른 조합을 decideSettings 가 확인하므로 모든 띄우기 길이 거친다. 보안 리뷰는 구현 제공자와 관계없이 Claude 다.
   // 한도 때문에 알려 준 제공자로 바뀌는 것(replaced)은 전처럼 두고 리뷰에 표시한다
   const ownReview = (candidate: Candidate, replaced: boolean): string | null => {
     if (!review || rowId === "security-review") return null
