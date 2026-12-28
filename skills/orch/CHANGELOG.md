@@ -1,5 +1,10 @@
 # CHANGELOG: orch
 
+## 0.262.0 (2026-12-28)
+
+- 결정 필요 항목에 답을 받으면 `orch board answer <항목> --text "<답>"` 하나로 답을 기록하고 보드에서 비워요. 같은 답이면 항목을 여럿 적을 수 있어요.
+- 번호 없는 줄은 `orch board show --full` 에 `L3` 처럼 번호가 붙어요. `orch board mark <항목> L3` 으로 끝내고 `--undo` 로 되돌려요.
+
 ## 0.261.0 (2026-12-28)
 
 - `queue.verification_carry_over.bot_overlap`에 파일과 봇을 적으면, 그 봇만 바꾼 겹침에서는 위험한 PR도 앞 독립 검증을 이어 써요. 봇은 GitHub 계정으로 확인해요.
@@ -101,8 +106,3 @@
 - PR 을 합쳐 보거나 검토할 임시 워크트리를 `orch worktree temp-add` 로 만들고, 용도와 끝나는 조건(PR 이나 dispatch)을 함께 기록해요.
 - 끝난 PR 이나 끊긴 dispatch 를 조건으로 주면 만들지 않고 이유와 다음 할 일을 알려요.
 - 정리는 이 명령으로 만든 워크트리를 지우지 않고 남겨요.
-
-## 0.242.0 (2026-12-26)
-
-- 클라우드 세션은 Markdown 을 고쳤으면 PR 을 열기 전에 `adr-docs.ts check --changed-since` 로 바뀐 문서의 링크와 ADR 위반을 고쳐요.
-- 작업 저장소가 fos-skills 가 아니면 공개 저장소를 clone 해 검사기를 쓰고, clone 이 실패하거나 검사가 실행되지 않으면 PR 본문에 적어요.
