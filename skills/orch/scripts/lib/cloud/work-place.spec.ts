@@ -134,6 +134,8 @@ test("클라우드를 켜지 않은 저장소, Codex 클라우드를 켜지 않�
   assert.match(reasonOf(place([codex])), /cloud\.codex\.enabled/)
   world.config({ cloud: { enabled: true, codex: { enabled: true } } })
   assert.equal(place([codex])?.cloud, true)
+  const stage = ["loop: { spec: docs/features/pay/spec.md, stages: implementation 2/3 }", "permissions: [ push, pr-create, review-comment ]"]
+  assert.equal(place([codex, ...stage])?.cloud, true, "구현 단계도 맡긴다")
   world.config({})
   assert.match(reasonOf(place()), /cloud\.enabled 가 꺼져/)
 })

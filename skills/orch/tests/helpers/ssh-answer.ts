@@ -17,5 +17,7 @@ export function remoteAnswer(argv: string[], remotes: Remotes): RunResult {
   if (!argv.includes("get-url")) return answer(Object.keys(remotes).join("\n"))
   const urls = remotes[argv.at(-1)!]
   if (urls === undefined) return answer("", 2)
-  return answer(typeof urls === "string" ? `${urls}\n` : urls[argv.includes("--push") ? "push" : "fetch"].map((url) => `${url}\n`).join(""))
+  const all = typeof urls === "string" ? [urls] : urls[argv.includes("--push") ? "push" : "fetch"]
+  // 실제 git 처럼 --all 이 없으면 첫 주소만 낸다
+  return answer((argv.includes("--all") ? all : all.slice(0, 1)).map((url) => `${url}\n`).join(""))
 }

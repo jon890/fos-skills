@@ -1,6 +1,6 @@
 // 이미 기다리던 항목이 시작할 때의 출근 모드를 따르는지 상주 루프의 대기열 단계로 본다. 세션 시작과 다시 띄우기는 가짜 함수로 답한다.
 import assert from "node:assert/strict"
-import { mkdirSync, writeFileSync } from "node:fs"
+import { mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { afterEach, beforeEach } from "node:test"
 import { accountList, CLOUD_ACCOUNT } from "../../../tests/fixtures/cloud-accounts.ts"
@@ -289,6 +289,28 @@ test("확인하는 사이 저장하는 중이라 해석할 수 없는 지시서�
       launchWaits(world.repo).map((one) => [one.id, one.cloudOnly]),
       waits ? [["a", undefined]] : [],
     )
+  }
+})
+
+test("확인하는 사이 지시서를 지웠으면 전처럼 끝내고, 다른 이유로 읽지 못하면 남긴다", async () => {
+  for (const [change, left] of [
+    [() => {}, []],
+    [(file: string) => mkdirSync(file), ["a"]],
+  ] as const) {
+    await editLaunchWaits(world.repo, (rows) => void rows.splice(0))
+    world.config({ cloud: { enabled: true } })
+    const row = plain("a", { cloud: issue, cloudFirst: true, cloudOnly: true }, ["cloud: only"])
+    await queue(row)
+    world.config({ cloud: { enabled: false } })
+    let done = false
+    during(
+      (argv) => !done && argv.includes("get-url"),
+      () => ((done = true), rmSync(row.spec!), change(row.spec!)),
+    )
+    told = []
+    for (let i = 0; i < 2; i++) await tick()
+    assert.ok(done)
+    assert.deepEqual([launchWaits(world.repo).map((one) => one.id), told], [left, [left.length ? "LAUNCH-WAIT-SPEC" : "LAUNCH-WAIT-FAILED"]])
   }
 })
 
