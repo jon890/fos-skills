@@ -10,6 +10,7 @@ import { defaultBase } from "../git.ts"
 import { clearCloud, editLaunchWaits, fitCloud, launchWaits, type LaunchWait } from "../launch/launch-queue.ts"
 import type { ModelSwap } from "../launch/launch-wait-row.ts"
 import { clockText, workSplit } from "../machine/work-mode.ts"
+import { withDirectReads } from "../machine/work-repo.ts"
 import { readSpecFrontmatter, type FrontmatterRead, type SpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import { commonRefOf, readCommonDocument } from "../spec/common-document.ts"
 import { cloudOrderNotices, cloudSpecProblems, cloudStage, codexOff, prBaseOf } from "./gate.ts"
@@ -113,7 +114,8 @@ export function sendRefusal(repo: string, file: string, { text, auto, meta }: { 
     if (!choice.ok) return choice.reason
     if (!sameWorker(choice.meta.worker, meta.worker)) return MODEL_MOVED
   }
-  return cloudOff(repo)?.reason ?? null
+  // 보내면 되돌릴 수 없어 이 틱이 앞서 읽은 원격도, 설정이 같은 다른 워크트리의 답도 쓰지 않는다
+  return withDirectReads(() => cloudOff(repo))?.reason ?? null
 }
 
 // 지금 지시서가 맥에서만 하는 일이라고 적었는지
