@@ -327,12 +327,14 @@ test("설정이 없으면 같은 응답의 차례에 몫을 남기기 전과 같
 })
 
 // PR 단건과 실행 목록의 카운터가 모두 모자란 채로 시작한다. 헤더를 볼 수 없는 명령은 REST 로 답하는 gh run list 다
-function hiddenWorld(t: TestContext) {
+function hiddenWorld(t: TestContext, asked = true) {
   const w = world(t)
   w.left.pulls = 900
   w.left.runs = 800
-  w.pull(1)
-  w.runs(1)
+  if (asked) {
+    w.pull(1)
+    w.runs(1)
+  }
   let sent = 0
   w.rest.graphql = () => (sent++, { code: 0, stdout: "[]", stderr: "", timedOut: false })
   const list = (branch = "main", caller = "loop syncBoard") => {
@@ -362,6 +364,18 @@ test("먼저 풀린 카운터의 새 값을 모르면 헤더를 볼 수 없는 �
   assert.equal(w.pull(3).code, 0)
   assert.equal(w.list(), true)
   assert.equal(w.list(), true)
+})
+
+test("늦은 시각을 먼저 알린 조회에 더 이른 시각을 알렸으면, 그 시각이 지난 뒤 한 번 나간다", (t) => {
+  const w = hiddenWorld(t, false)
+  w.runs(1)
+  assert.equal(w.list(), false)
+  t.mock.timers.tick(MIN)
+  w.pull(1)
+  assert.equal(w.list(), false)
+  t.mock.timers.tick(20 * MIN)
+  assert.equal(w.list(), true)
+  assert.equal(w.list(), false)
 })
 
 test("카운터가 창마다 곧바로 다시 모자라도, 쉬라고 알린 조회는 알려 준 시각이 지나면 한 번 나간다", (t) => {

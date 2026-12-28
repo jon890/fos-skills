@@ -7,7 +7,7 @@ import { isObject } from "../../core/json.ts"
 export const STORED = {
   path: "~/.cache/orch/github/counters.json",
   summary: "GitHub 응답 헤더로 배운 한도 카운터마다의 사용 수와, 어느 조회가 어느 카운터에 드는지와, 몫을 남기려고 쉬게 한 조회에 알려 준 시각을 적어 이 머신의 orch 프로세스가 함께 쓴다.",
-  cleanup: "새 응답을 적을 때 초기화 시각이 지난 카운터를 뺀다. 지워도 된다. 지우면 다음 응답부터 다시 배운다.",
+  cleanup: "초기화 시각이 지난 카운터는 새 값을 알 때나 한 시간 뒤에, 쉬게 한 조회에 알려 준 시각은 하루 뒤에 뺀다. 지워도 된다. 지우면 다음 응답부터 다시 배운다.",
 }
 
 export type GhCounter = {

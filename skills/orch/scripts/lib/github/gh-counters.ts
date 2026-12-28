@@ -181,10 +181,12 @@ export function reserveHold(root: string, query: ReserveQuery, now = Date.now())
   // 풀린 카운터의 새 값을 아직 모르면, 헤더를 볼 수 없는 조회는 처음 묻는 것도 한 번 보낸다
   const unread = !query.showsHead && share.counters.some((counter) => counter.resource === query.resource && !live(counter, now))
   const due = told === undefined ? unread : told <= now
-  if (hold ? due || told === undefined : told <= now) {
+  // 이미 알린 조회에는 더 이른 시각을 알릴 때만 고쳐 적는다. 뒤로 미루면 끝없이 밀릴 수 있다
+  const next = !hold ? (due ? undefined : told) : due || told === undefined ? hold.until : Math.min(told, hold.until)
+  if (next !== told) {
     const kept = Object.fromEntries(Object.entries(share.told).filter(([one, until]) => one !== id && until > now - TOLD_MS))
     try {
-      writeShare(root, { ...share, told: hold ? { ...kept, [id]: hold.until } : kept }, now)
+      writeShare(root, { ...share, told: next === undefined ? kept : { ...kept, [id]: next } }, now)
     } catch {
       /* 적지 못하면 알려 준 시각 뒤의 조회를 쉬게 하지 않을 뿐이다. */
     }
