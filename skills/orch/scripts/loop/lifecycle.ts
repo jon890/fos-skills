@@ -1297,7 +1297,7 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
     update.failed = heirEntry(target)
     return false
   }
-  // 상태를 새 배치로 옮긴다(state-move-tick.ts)
+  // 등록된 Run 에 모두 알린다. 한 곳에라도 보냈으면 참이다
   const tellRuns = (kind: string, text: string): boolean => {
     let sent = false
     for (const run of registeredRuns(ctx.repo)) {
@@ -1310,6 +1310,7 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
     }
     return sent
   }
+  // 상태를 새 배치로 옮긴다(state-move-tick.ts)
   const moveState = (): void => moveStateTick(ctx.repo, { log, notify: tellRuns })
   // 작업 폴더의 이름을 바꾸거나 그 결과를 알린다(folder-move-tick.ts). 참이면 자신을 다시 띄운다. 알릴 Run 이 없으면 loop.log 로 충분하다
   const moveFolder = (): Promise<boolean> => moveFolderTick(ctx.repo, { log, notify: (kind, text) => registeredRuns(ctx.repo).length === 0 || tellRuns(kind, text) })
