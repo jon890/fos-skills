@@ -46,6 +46,13 @@ export function lockBefore<T>(file: string, deadline: number, fn: () => T, clock
 
 type Resource = "graphql" | "core"
 
+// 이슈의 조건을 읽는 조회(lib/board/issue-conditions.ts)는 시간당 예산의 절반까지만 쓴다. 보드와 PR 을 맞추는 조회의 몫을 남긴다
+export function shareLeft(entries: Entry[], share: Entry["share"], limit: number, now: number, points: number): boolean {
+  if (!share) return true
+  const spent = entries.filter((e) => e.share === share && now - e.at < HOUR).reduce((v, e) => v + e.points, 0)
+  return spent + points <= Math.floor(limit / 200)
+}
+
 const tag = (resource: Resource) => (resource === "core" ? { resource } : {})
 const resourceOf = (e: Entry): Resource => e.resource ?? "graphql"
 
@@ -100,10 +107,10 @@ export function refreshBudget(
   }
 
   // 호출 하나를 예약하고 보낸다. send 는 장부 잠금 안에서 요청 하나를 보내고 결과를 해석한다. read 는 다른 서비스의 몫을 남기려고 쉴 수 있는 조회이고 쓰기에는 없다
-  async function reserved<T>(resource: Resource, points: number, shape: string, read: Read | null, send: (book: Ledger, entry: Entry, save: () => void) => T): Promise<T> {
+  async function reserved<T>(resource: Resource, points: number, shape: string, read: Read | null, send: (book: Ledger, entry: Entry, save: () => void) => T, share?: Entry["share"]): Promise<T> {
     for (;;) {
       try {
-        return await lockBefore(file + ".lock", deadline, () => attempt(resource, points, shape, read, send), clock)
+        return await lockBefore(file + ".lock", deadline, () => attempt(resource, points, shape, read, send, share), clock)
       } catch (error) {
         if (!wait || started || !(error instanceof Busy) || clock() + MANUAL_POLL_MS >= deadline) throw error
         await pause(MANUAL_POLL_MS)
@@ -111,7 +118,7 @@ export function refreshBudget(
     }
   }
 
-  function attempt<T>(resource: Resource, points: number, shape: string, read: Read | null, send: (book: Ledger, entry: Entry, save: () => void) => T): T {
+  function attempt<T>(resource: Resource, points: number, shape: string, read: Read | null, send: (book: Ledger, entry: Entry, save: () => void) => T, share?: Entry["share"]): T {
     const now = clock()
     left()
     const book: Ledger = existsSync(file) ? parseLedger(readFileSync(file, "utf8")) : { entries: [], queue: [], pause: 0, last: 0, blocked: [] }
@@ -151,6 +158,10 @@ export function refreshBudget(
     const latest = observed[resource]
     if (!latest || ![latest.limit, latest.remaining, latest.reset].every(Number.isFinite)) throw new Deferred("남은 한도 미확인")
     const budget = { ...latest, limit: Math.min(latest.limit, shared[resource]?.limit ?? Infinity), remaining: Math.min(latest.remaining, shared[resource]?.remaining ?? Infinity) }
+    if (!shareLeft(book.entries, share, budget.limit, clock(), points)) {
+      save()
+      throw new Deferred("이슈 조건 조회의 시간당 몫을 다 썼다")
+    }
     if (!canReserve(book.entries, budget, account, clock(), points, resource)) {
       if (budget.limit > 0 && !book.entries.some((e) => resourceOf(e) === resource && e.limit === budget.limit && e.points === 0 && e.at > now - 60000))
         book.entries.push({ at: now, account, points: 0, limit: budget.limit, ...tag(resource) })
@@ -159,7 +170,7 @@ export function refreshBudget(
     }
     // 알려 준 시각 뒤의 한 번은 시간당 예산까지 통과해 보낼 때만 쓴다
     reserve(true)
-    const entry: Entry = { at: clock(), points, account, limit: budget.limit, ...tag(resource) }
+    const entry: Entry = { at: clock(), points, account, limit: budget.limit, ...tag(resource), ...(share ? { share } : {}) }
     book.entries.push(entry)
     return send(book, entry, save)
   }
@@ -216,9 +227,9 @@ export function refreshBudget(
     return page
   }
 
-  const query = (text: string, shape: string, connections: number): Promise<Page> => {
+  const query = (text: string, shape: string, connections: number, share?: Entry["share"]): Promise<Page> => {
     const points = Math.max(1, Math.ceil(connections / 100)) + 1
-    return reserved("graphql", points, shape, { kind: GRAPHQL_KIND, asked: shape }, (book, entry, save) => {
+    const send = (book: Ledger, entry: Entry, save: () => void) => {
       stats.graphql++
       const page = answer(book, save, () => counted(GRAPHQL_KIND, outside().refreshPage(text, repo, left(), host)))
       const rate = page.data?.rateLimit
@@ -243,7 +254,8 @@ export function refreshBudget(
       if (rate.cost > points) throw new Error("예약보다 큰 조회 비용")
       left()
       return page
-    })
+    }
+    return reserved("graphql", points, shape, { kind: GRAPHQL_KIND, asked: shape }, send, share)
   }
 
   // REST 한 번을 예약해 보낸다. 쓰기도 이 함수로 보낸다. 상태 코드가 없는 응답은 결과를 모르므로 던진다

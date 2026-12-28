@@ -199,7 +199,7 @@
 | 경로 | 담는 것 | 형식 |
 | --- | --- | --- |
 | `~/.cache/orch/board-auto-notified.json` | 보드 항목에 자동으로 반영한 일을 알린 기록을 적어 같은 반영을 한 번만 알리게 한다. | [`board-auto-notified.schema.ts`](../skills/orch/scripts/lib/board/board-auto-notified.schema.ts) |
-| `~/.cache/orch/board-refresh/<보드 해시>/<저장소 해시>/state.json` | 저장 보드별 마지막 조회와 남은 페이지, 외부 업무 상태, 후보별 전달 결과를 기록한다. | [`refresh-state.schema.ts`](../skills/orch/scripts/lib/board/refresh-state.schema.ts) |
+| `~/.cache/orch/board-refresh/<보드 해시>/<저장소 해시>/state.json` | 저장 보드별 마지막 조회와 남은 페이지, 외부 업무 상태, 후보별 전달 결과, 이슈의 조건으로 닫을 목록을 기록한다. | [`refresh-state.schema.ts`](../skills/orch/scripts/lib/board/refresh-state.schema.ts) |
 | `~/.cache/orch/capacity/last.json` | 3초 안에 다시 부른 쪽이 재지 않고 쓰는 직전 맥 상태 판단이다. | [`capacity-last.schema.ts`](../skills/orch/scripts/lib/machine/capacity-last.schema.ts) |
 | `~/.cache/orch/capacity/lock` | 맥 상태 판단의 파일을 한 프로세스만 고치게 하는 잠금이다. | [`capacity-lock.schema.ts`](../skills/orch/scripts/lib/machine/capacity-lock.schema.ts) |
 | `~/.cache/orch/capacity/log-pruned` | 맥 상태 판단 기록 `log.jsonl` 을 마지막으로 정리한 시각이다. | [`capacity-log-pruned.schema.ts`](../skills/orch/scripts/lib/machine/capacity-log-pruned.schema.ts) |

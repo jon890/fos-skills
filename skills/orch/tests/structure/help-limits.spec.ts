@@ -128,6 +128,7 @@ const BOARD_OPTIONS: Record<string, object> = {
   "board handoff": flags(parsed("board/board-handoff.ts")),
   "board sync": flags(parsed("board/board-sync.ts").filter((name) => !SYNC_INTERNAL.includes(name))),
   "board refresh": flags(parsed("board/board-refresh.ts")),
+  "board conditions": flags(parsed("board/board-conditions.ts")),
   "board audit": flags(parsed("board/board-audit.ts")),
   "board routine": {},
   "board tidy": flags(parsed("board/board-tidy.ts")),

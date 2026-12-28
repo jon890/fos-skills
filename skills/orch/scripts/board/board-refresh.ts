@@ -8,8 +8,9 @@ import { expandArgs } from "../lib/args.ts"
 import { mainCheckout } from "../lib/git.ts"
 import { readBoard, itemsOfRepo, boardOwnership, foreignPrs } from "../lib/board/board.ts"
 import { boardPath } from "../lib/board/board-file.ts"
+import { emptyConditions, readConditions } from "../lib/board/issue-conditions.ts"
 import { closeByEvidence, writeAccess, type CanWrite } from "../lib/board/issue-evidence.ts"
-import { autoClose, closeTarget, issueAssessment, readIssues, repoKey } from "../lib/board/issues.ts"
+import { autoClose, closeByConditions, closeTarget, issueAssessment, readIssues, repoKey } from "../lib/board/issues.ts"
 import { announced, consumeRequests, due, hash, publish, questions, refreshStore, recipient, settled, unread } from "../lib/board/refresh-state.ts"
 import { type Finding, type State } from "../lib/board/refresh-state.schema.ts"
 import { readRecently, readTasks, taskFindings, taskTargets } from "../lib/board/task-refresh.ts"
@@ -44,7 +45,7 @@ function reader(): AuditReader {
 
 // 조회할 호스트와 저장소다. scope 는 조회 대상 키의 앞부분이고, github.com 이 아니면 호스트를 붙인다.
 // 그래야 호스트가 다른 같은 이름의 저장소가 저장한 조회 결과를 나눠 쓰지 않는다. github.com 의 키는 그대로라 앞서 저장한 기록을 읽는다
-function origin(repo: string) {
+export function origin(repo: string) {
   const found = originRepository(repo)
   if (!found) throw new Error("GitHub 저장소를 확인할 수 없다. origin 이 없거나 <호스트>/<owner>/<저장소> 꼴이 아니다. git remote get-url origin 을 확인한다")
   return { ...found, scope: found.host === "github.com" ? found.repo : found.host + "/" + found.repo }
@@ -389,6 +390,30 @@ async function closeListed(repo: string, state: State, listed: Finding[], budget
   return closed
 }
 
+// 설정 issues.close_by_conditions 를 켠 저장소에서 이슈의 조건으로 닫을 목록을 새로 만든다. 읽기만 한다.
+// 설정을 읽지 못한 회차는 앞 목록을 그대로 둔다
+export async function listConditions(repo: string, at: Origin, state: Pick<State, "conditions">, budget: ReturnType<typeof refreshBudget>, save: () => void) {
+  const rule = closeByConditions(repo)
+  if (rule === "off") {
+    if (!state.conditions) return
+    delete state.conditions
+    save()
+    return
+  }
+  if (rule === "unread" && !state.conditions) return
+  const saved = (state.conditions ??= emptyConditions())
+  if (rule === "unread") saved.error = "설정 issues.close_by_conditions 를 읽지 못했다"
+  else if (at.host !== "github.com") saved.error = "github.com 의 저장소만 읽는다"
+  else {
+    try {
+      await readConditions({ repo, slug: at.repo, budget, canWrite: writeAccess(at.repo, budget), saved, save })
+    } catch (e) {
+      saved.error = (e as Error).message
+    }
+  }
+  save()
+}
+
 // ask 는 `q` 가 부르는 회차다. 한 시간 안에 읽은 대상은 다시 읽지 않고 그 결과로 후보를 낸다. 보드는 이번에 읽은 근거로만 고친다
 export async function refresh(repo: string, file: string, auto: boolean, preview: boolean, deadline: number, ask = false) {
   const store = refreshStore(file, repo)
@@ -538,6 +563,8 @@ export async function refresh(repo: string, file: string, auto: boolean, preview
     state.finished = Date.now()
     save()
     if (run) for (const line of closed) deliverNotice(run, "ISSUE-CLOSED", line)
+    // 보드와 PR 을 맞춘 뒤 남은 시간에 읽는다. 여기서 실패해도 위 결과는 그대로다
+    if (!ask && !error) await listConditions(repo, at, state, budget, save)
     return { state, stats: budget.stats, applied, error, closed }
   })
 }
@@ -617,6 +644,11 @@ export async function main(argv: string[], auto = false): Promise<number> {
       const held = new Set(result.state ? questions(result.state, Date.now()).held : [])
       for (const line of result.closed ?? []) console.log("ISSUE-CLOSED", line)
       if (result.state) for (const line of waitLines(repo, result.state)) console.log(line)
+      const listed = result.state?.conditions
+      if (listed)
+        console.log(
+          `조건으로 닫을 이슈 ${listed.rows.filter((one) => one.close).length}, 후보 ${listed.rows.filter((one) => !one.close).length}${listed.error ? `, 새 목록을 만들지 못했다: ${listed.error}` : ""}. orch board conditions 로 본다`,
+        )
       for (const c of result.state?.candidates ?? []) {
         console.log(c.key, c.reason + (held.has(c) && c.at ? " · 마지막 확인 " + seen(c.at) : ""))
         for (const line of holdLines(c)) console.log(line)
