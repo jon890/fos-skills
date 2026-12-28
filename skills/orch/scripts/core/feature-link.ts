@@ -11,7 +11,7 @@
 //   폴더를 옮기거나 문서 안의 경로만 고친 파일(pathOnly)은 근거가 아니다. 문서 폴더를 정리한 PR 이 그 기능의 스펙이나 설계 PR 로 붙지 않게 한다.
 // 판정: 단계가 없으면 skip, 둘 이상이면 hold ambiguous, 첫 미완료 기능 단계와 이름이 다르면 hold stage-mismatch, 같으면 link 다.
 import { blankCode } from "../../../../modules/kit/code-fence.ts"
-import { advanceLines, featureStageOfLine, type FeatureStage, type FollowFrom } from "./feature-stages.ts"
+import { advanceLines, featureStageOfLine, nextPendingStep, type FeatureStage, type FollowFrom } from "./feature-stages.ts"
 import type { BoardStep } from "./board.ts"
 
 // pathOnly 는 옮기거나 경로만 고쳐 내용이 그대로인 파일이다(markPathOnly). 단계 근거로 세지 않는다
@@ -162,14 +162,10 @@ export function linkStages(input: LinkInput, folder: string, source: "files" | "
   return (["spec", "technical-design", "implementation"] as StageName[]).filter((stage) => found.has(stage))
 }
 
-// 첫 미완료 기능 단계 줄. 기능 단계 줄이 아닌 열린 줄은 건너뛴다
+// 첫 미완료 기능 단계 줄. 기능 단계 줄이 아닌 열린 줄은 건너뛰고, 고르는 규칙은 nextPendingStep 을 따른다
 export function firstOpenFeatureStep(steps: BoardStep[]): { step: BoardStep; stage: FeatureStage } | null {
-  for (const step of steps) {
-    if (step.done) continue
-    const stage = featureStageOfLine(step.text)
-    if (stage) return { step, stage }
-  }
-  return null
+  const step = nextPendingStep(steps.filter((one) => featureStageOfLine(one.text)))
+  return step ? { step, stage: featureStageOfLine(step.text)! } : null
 }
 
 export const stageLabel = (stage: FeatureStage | null | undefined): string | null => (stage ? (stage.name === "implementation" ? `implementation ${stage.part}/${stage.total}` : stage.name) : null)

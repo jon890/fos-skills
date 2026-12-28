@@ -176,60 +176,92 @@ test("객체 payload도 문자열 payload와 같이 dispatch와 질문 본문을
   expect(parseQuestions(JSON.stringify({ messages: [q] }), "r")).toEqual([{ id: "q", type: "question", dispatch: "d", text: "결정: 저장 형식\n권장: JSON", at: "2026-10-26T10:00:00Z", repeats: 0 }])
 })
 
-test("질문 100건 상한은 조회 범위를 표시하고 답변 기록 상한은 오류로 표시한다", async () => {
-  const q = { id: "q", type: "escalation", run_id: "r", to_handle: "run:r", from_handle: "dispatch:d" }
-  let replies = []
+const ASKED_AT = "2026-12-26T10:00:00Z"
+const NEWER = "2026-12-26T10:00:01Z"
+const OLDER = "2026-12-26T09:59:59Z"
+
+function ask(id: string, from = "dispatch:busy", at = ASKED_AT) {
+  return { id, type: "question", run_id: "r", to_handle: "run:r", from_handle: from, created_at: at }
+}
+
+function answer(id: string) {
+  return { id: "answer-" + id, type: "status", run_id: "r", to_handle: "dispatch:busy", thread_id: id, created_at: ASKED_AT }
+}
+
+function noise(count: number, at = NEWER) {
+  return Array.from({ length: count }, (_, i) => ({ id: "noise-" + i, type: "status", run_id: "r", created_at: at }))
+}
+
+function mailbox(questions: ReturnType<typeof ask>[], inboxes: Record<string, unknown[]> = {}) {
+  const calls: [string, number][] = []
   const $ = {
     process: {
-      run: async (argv) => ({
-        exitCode: 0,
-        stderr: "",
-        stdout: JSON.stringify({
-          messages: argv.includes("check") ? Array(100).fill(q) : replies,
-        }),
-      }),
+      run: async (argv: string[]) => {
+        let messages: unknown[] = questions
+        if (argv.includes("inbox")) {
+          const handle = argv[argv.indexOf("--terminal") + 1]
+          const limit = Number(argv[argv.indexOf("--limit") + 1])
+          calls.push([handle, limit])
+          messages = (inboxes[handle] ?? []).slice(0, limit)
+        }
+        return { exitCode: 0, stderr: "", stdout: JSON.stringify({ messages }) }
+      },
     },
   }
+  return { $, calls }
+}
+
+test("질문 후보가 100건이면 조회 범위를 표시한다", async () => {
+  const { $ } = mailbox(Array(100).fill(ask("q")))
   expect((await queryQuestions($, "r")).limited).toBe(true)
-  replies = Array(200).fill({ id: "follow", type: "status", from_handle: "dispatch:other", run_id: "r" })
-  let failure = ""
-  try {
-    await queryQuestions($, "r")
-  } catch (error) {
-    failure = error.message
-  }
-  expect(failure).toContain("답변 기록 한도")
-  replies[0] = { id: "answer", thread_id: "q", from_handle: "run:r", to_handle: "dispatch:d", run_id: "r" }
-  expect((await queryQuestions($, "r")).questions).toEqual([])
 })
 
-test("한도에 닿은 handle 이 있어도 다른 handle 의 회신으로 답한 질문은 오류 없이 빠진다", async () => {
-  const q = { id: "q", type: "question", run_id: "r", to_handle: "run:r", from_handle: "term_w", thread_id: "q" }
-  const reply = { id: "ans", type: "status", run_id: "r", thread_id: "q", from_handle: "term_c", to_handle: "dispatch:open" }
-  const noise = Array.from({ length: 200 }, (_, i) => ({ id: "n" + i, type: "status", run_id: "r", from_handle: "term_x", to_handle: "term_w" }))
-  const inboxes = { term_w: noise, "dispatch:open": [reply] }
-  const $ = {
-    process: {
-      run: async (argv) => ({
-        exitCode: 0,
-        stderr: "",
-        stdout: JSON.stringify({
-          messages: argv.includes("check") ? [q] : inboxes[argv[argv.indexOf("--terminal") + 1]],
-        }),
-      }),
-    },
-  }
-  const active = [{ id: "open", terminal: "term_w" }]
-  expect((await queryQuestions($, "r", active)).questions).toEqual([])
-  // 회신이 어느 handle 에도 없으면 잘린 term_w 기록에 있을 수 있어 오류다
-  inboxes["dispatch:open"] = []
-  let failure = ""
-  try {
-    await queryQuestions($, "r", active)
-  } catch (error) {
-    failure = error.message
-  }
-  expect(failure).toContain("답변 기록 한도")
+test("500건 뒤의 답을 찾고 같은 worker 와 다른 worker 의 미답변 질문을 남긴다", async () => {
+  const { $, calls } = mailbox([ask("answered"), ask("latest", "dispatch:busy", NEWER), ask("open", "dispatch:open")], {
+    "dispatch:busy": [...noise(517), answer("answered")],
+  })
+  const result = await queryQuestions($, "r")
+  expect(result.questions.map((m) => m.id)).toEqual(["latest", "open"])
+  expect(result.unverified).toBe(0)
+  expect(calls).toEqual([
+    ["dispatch:busy", 200],
+    ["dispatch:open", 200],
+    ["dispatch:busy", 500],
+    ["dispatch:busy", 1000],
+  ])
+})
+
+test("1000건을 읽어도 확인할 수 없는 질문은 묶기 전 개수로 세고 확인된 질문은 보여 준다", async () => {
+  const { $, calls } = mailbox([ask("first"), ask("second"), ask("latest", "dispatch:busy", "2026-12-26T10:00:02Z"), ask("open", "dispatch:open")], {
+    "dispatch:busy": noise(1001),
+  })
+  const result = await queryQuestions($, "r")
+  expect(result.questions.map((m) => [m.id, m.repeats])).toEqual([
+    ["latest", 0],
+    ["open", 0],
+  ])
+  expect(result.unverified).toBe(2)
+  expect(calls.map(([, limit]) => limit)).toEqual([200, 200, 500, 1000])
+})
+
+test("200번째 메시지가 질문보다 이르면 메일함을 다시 읽지 않는다", async () => {
+  const { $, calls } = mailbox([ask("q")], { "dispatch:busy": [...noise(199), ...noise(2, OLDER)] })
+  const result = await queryQuestions($, "r")
+  expect(result.questions.map((m) => m.id)).toEqual(["q"])
+  expect(result.unverified).toBe(0)
+  expect(calls).toEqual([["dispatch:busy", 200]])
+})
+
+test("다른 메일함에서 답을 찾으면 한도에 닿은 메일함을 다시 읽지 않는다", async () => {
+  const { $, calls } = mailbox([ask("q", "term_w")], { term_w: noise(1000), "dispatch:busy": [answer("q")] })
+  const active = [{ id: "busy", terminal: "term_w" }]
+  const result = await queryQuestions($, "r", active)
+  expect(result.questions).toEqual([])
+  expect(result.unverified).toBe(0)
+  expect(calls).toEqual([
+    ["term_w", 200],
+    ["dispatch:busy", 200],
+  ])
 })
 
 test("프로세스 출력이 잘렸으면 JSON 파싱 전에 한도 오류로 표시한다", async () => {

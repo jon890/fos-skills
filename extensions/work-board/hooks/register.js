@@ -1,3 +1,4 @@
+import { MAX_REPLY_LIMIT, REPLY_LIMIT, replyCoverage } from "../../../skills/orch/scripts/core/question-reply-coverage.ts"
 import { boardApprovalReader } from "../../../skills/orch/scripts/lib/board-queries/board-approval-view.ts"
 import { boardSummaryReader } from "../../../skills/orch/scripts/lib/board-queries/board-refresh-view.ts"
 import { readBoardWorkerList, readBoardWorkers } from "../../../skills/orch/scripts/lib/board-queries/board-worker-list.ts"
@@ -219,7 +220,6 @@ const VERSION_TIMEOUT_MS = 10000
 // claude plugin update 는 저장소를 받아 캐시에 복사한다
 const UPDATE_TIMEOUT_MS = 180000
 const QUESTION_HISTORY_LIMIT = 100 // Orca check --all/--peek 의 고정 상한
-const REPLY_LIMIT = 200
 // bin/github.ts 의 PR_LIMIT 와 같은 값. 그 파일은 node 모듈을 불러와 이 훅에서 import 하지 않는다
 export const PR_LIMIT = 100
 const PRS_SHOWN = 30 // 접힌 열린 PR 상자가 그리는 PR 수의 한도
@@ -323,6 +323,10 @@ export function parseQuestions(stdout, runId, keyOf = null, shown = null) {
   if (data.ok === false) throw new Error("질문 기록 조회 실패")
   const rows = (data.result || data).messages
   if (!Array.isArray(rows) || rows.some((m) => !m || typeof m !== "object")) throw new Error("질문 기록을 읽지 못했어요")
+  return pendingQuestions(rows, runId, keyOf, shown)
+}
+
+function pendingQuestions(rows, runId, keyOf = null, shown = null, grouped = true) {
   const messages = rows.filter((m) => !runId || m.run_id === runId)
   const answered = new Set(messages.filter((m) => m.thread_id && m.id !== m.thread_id && m.to_handle && m.to_handle !== "run:" + (runId || m.run_id)).map((m) => m.thread_id))
   const asked = [...new Map(messages.filter((m) => isQuestionCandidate(m) && m.id && m.to_handle === "run:" + (runId || m.run_id)).map((m) => [m.id, m])).values()].map((m, order) => {
@@ -340,6 +344,10 @@ export function parseQuestions(stdout, runId, keyOf = null, shown = null) {
     const last = group.filter((q) => q.answered).reduce((a, b) => (!a || later(b, a) ? b : a), null)
     const open = group.filter((q) => !q.answered && (!last || later(q, last)) && (!shown || shown(q.message)))
     if (open.length === 0) continue
+    if (!grouped) {
+      pending.push(...open.map((q) => ({ ...q, repeats: 0 })))
+      continue
+    }
     const newest = open.reduce((a, b) => (later(b, a) ? b : a))
     pending.push({ ...newest, repeats: open.length - 1 })
   }
@@ -445,42 +453,39 @@ export async function queryQuestions($, runId, active = null) {
   const handlesOf = (m) => [...new Set([m.from_handle, dispatchOf(m) && "dispatch:" + dispatchOf(m), workerOf(m) && "dispatch:" + workerOf(m)].filter(Boolean))]
   const threads = new Set(questions.map((m) => m.id))
   const replies = []
-  const full = []
-  // 같은 handle 은 한 번만 읽는다. 네 개씩 조회해 프로세스 수를 제한한다.
-  const handles = [
-    ...new Set(
-      questions.flatMap((m) => {
-        const own = handlesOf(m)
-        if (own.length === 0) throw new Error("질문 발신자가 없어요")
-        return own
-      }),
-    ),
-  ]
-  for (let i = 0; i < handles.length; i += 4) {
-    const batches = await Promise.all(
-      handles.slice(i, i + 4).map(async (handle) => {
-        const rows = messageRows(await run($, ["orca", "orchestration", "inbox", "--terminal", handle, "--limit", String(REPLY_LIMIT), "--full", "--json"]))
-        if (rows.length >= REPLY_LIMIT) full.push(handle)
-        return rows.filter((m) => threads.has(m.thread_id))
-      }),
-    )
-    replies.push(...batches.flat())
+  const byId = new Map(questions.map((m) => [m.id, m]))
+  for (const question of questions) {
+    if (handlesOf(question).length === 0) throw new Error("질문 발신자가 없어요")
   }
-  // 한도에 닿은 handle 의 질문이라도 다른 handle 에서 온 회신으로 답한 것이 확인되면 오류가 아니다.
-  // 모든 회신을 합쳐도 미답변으로 남는 질문이 있을 때만 잘린 기록에 회신이 있을 수 있다고 본다.
-  const unsure = questions.filter((m) => handlesOf(m).some((handle) => full.includes(handle)))
-  if (unsure.length && parseQuestions(JSON.stringify({ messages: [...unsure, ...replies] }), runId, workerOf, notAutoAlert).length) {
-    throw new Error("답변 기록 한도에 닿아 답변 여부를 확인할 수 없어요")
+  const unresolved = () => pendingQuestions([...questions, ...replies], runId, workerOf, notAutoAlert, false).map((q) => byId.get(q.id))
+  const coverage = replyCoverage(handlesOf, unresolved)
+  for (const { handles, limit } of coverage.batches(questions)) {
+    // 같은 단계에서는 네 개씩 조회해 프로세스 수를 제한한다.
+    for (let i = 0; i < handles.length; i += 4) {
+      const batches = await Promise.all(
+        handles.slice(i, i + 4).map(async (handle) => {
+          try {
+            const rows = messageRows(await run($, ["orca", "orchestration", "inbox", "--terminal", handle, "--limit", String(limit), "--full", "--json"]))
+            coverage.record(handle, limit, rows)
+            return rows.filter((m) => threads.has(m.thread_id))
+          } catch (error) {
+            if (limit === REPLY_LIMIT) throw error
+            return []
+          }
+        }),
+      )
+      replies.push(...batches.flat())
+    }
   }
+  const unverified = unresolved().filter(coverage.incomplete)
   // 답을 기다리는 worker. orch 루프의 askers(snapshot().pending) 와 같은 뜻이다. 턴만 끝낸 멈춤 보고는 세지 않는다.
   // 루프와 다른 점: 살아 있는 worker 의 질문(alive)만 본다. 끝난 dispatch 의 미답변 질문이 남은 터미널에 새 dispatch 가 붙으면
   // 루프는 그 새 worker 를 기다리는 것으로 보고 보드는 멈춤으로 볼 수 있다. 끝난 dispatch 의 답은 읽지 않으므로 맞출 수 없다
-  const byId = new Map(questions.map((m) => [m.id, m]))
-  const pending = parseQuestions(JSON.stringify({ messages: [...questions, ...replies] }), runId, workerOf)
+  const confirmed = (m) => !coverage.incomplete(m)
+  const pending = pendingQuestions([...questions, ...replies], runId, workerOf, confirmed)
   const asking = [
     ...new Set(
-      pending
-        .map((q) => byId.get(q.id))
+      [...pendingQuestions([...questions, ...replies], runId, workerOf).map((q) => byId.get(q.id)), ...unverified]
         .flatMap((m) => (m ? [dispatchOf(m), m.from_handle, workerOf(m)] : []))
         .filter(Boolean),
     ),
@@ -497,7 +502,8 @@ export async function queryQuestions($, runId, active = null) {
     if (!before || at >= before.at) notes.set(worker + "\n" + kind, { worker, kind, at, text, reason: stopReasonOf(m) })
   }
   return {
-    questions: parseQuestions(JSON.stringify({ messages: [...questions, ...replies] }), runId, workerOf, notAutoAlert),
+    questions: pendingQuestions([...questions, ...replies], runId, workerOf, (m) => notAutoAlert(m) && confirmed(m)),
+    unverified: unverified.length,
     alerts,
     asking,
     askingDispatches: pending.map((q) => workerOf(byId.get(q.id))).filter(Boolean),
@@ -1826,6 +1832,7 @@ async function loadLive($) {
         const result = await queryQuestions($, next.runId, next.workers)
         next.questions = result.questions
         next.questionsLimited = result.limited
+        next.questionsUnverified = result.unverified
         next.alertNotes = result.notes
         asking = result.asking
         next.askingDispatches = result.askingDispatches
@@ -3093,12 +3100,13 @@ export function register(on) {
     }
     const questionError = live.errors.questions
     const decideView = () =>
-      decideCount(decideRows) + asked.length === 0 && !questionError
+      decideCount(decideRows) + asked.length === 0 && !questionError && !live.questionsUnverified
         ? []
         : [
             part("live-decide", questionError ? undefined : "red", questionError ? "결정 필요  확인 불가" : "결정 필요  " + (decideCount(decideRows) + asked.length), [
               ...(questionError ? [dim("qe", "읽지 못했어요: " + questionError)] : []),
               ...(live.questionsLimited ? [dim("ql", "최근 질문 100건과 읽지 않은 질문 최대 100건 기준이에요. 더 오래된 미답변은 빠질 수 있어요.")] : []),
+              ...(live.questionsUnverified ? [dim("qu", `질문 ${live.questionsUnverified}개의 답변 여부를 확인하지 못했어요. 최근 메시지 ${MAX_REPLY_LIMIT}개까지 읽어요.`)] : []),
               ...asked.map(questionView),
               ...decideRows.map((item) =>
                 boardItemStatus(item, cloudRows) === "doing"

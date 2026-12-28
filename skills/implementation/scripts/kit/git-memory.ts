@@ -1394,6 +1394,7 @@ export class MemoryGit {
     const { repo, tree } = this.locate(cwd)
     const sha = this.resolveRev(repo, tree, args[1])
     if (sha && repo.objects.has(sha)) return ok()
+    if (/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(args[1])) return fail(1, "")
     return fail(128, `fatal: Not a valid object name ${args[1]}\n`)
   }
 
