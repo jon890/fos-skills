@@ -243,19 +243,35 @@ describe("작업 틀", () => {
   // 작은 고침으로 채운다. 안내 주석은 그대로다
   function filled(): string {
     write(join(specs, "spec-common.md"), readFileSync(TEMPLATE, "utf8"))
-    const values: Record<string, string> = { 브랜치: "retry", SPECS_DIR: specs, "담당 경로": "src/net/retry.ts", 에이전트: "codex", 모델: "gpt-6.2-sol", effort: "low", "선택 표의 행": "small-fix" }
+    const values: Record<string, string> = {
+      브랜치: "retry",
+      SPECS_DIR: specs,
+      "담당 경로": "src/net/retry.ts",
+      에이전트: "codex",
+      모델: "gpt-6.2-sol",
+      effort: "low",
+      "선택 표의 행": "small-fix",
+      "지금 값과 맞출 값": "재시도 테스트 실패 1건에서 0건",
+      "재는 명령": "`node --test src/net/retry.spec.ts`",
+      "그대로 있어야 하는 동작이나 조건": "재시도 횟수",
+      "멈출 때의 시간 한도나 시도 횟수": "30분 또는 시도 3회",
+    }
     return template
       .replace(/loop:\n {2}spec: .*\n {2}stages: .*\n/, "loop: {none: 작은 고침이다}\n")
       .replace(/board:\n {2}id: .*\n/, "board: {none: 별도 항목 없이 한다}\n")
       .replace(/\{\{(?!채울 것)([^}]+)\}\}/g, (_, name: string) => values[name] ?? "재시도 안내를 고친다")
   }
 
-  test("칸을 채우고 안내 주석을 지운 작업 틀은 spec-lint 를 통과한다", () => {
+  test("목표와 채점 절을 채우거나 지운 작업 틀은 spec-lint 를 통과한다", () => {
     const text = filled().replace(/<!--[\s\S]*?-->\n/, "")
     assert.ok(!text.includes("<!--"), "안내 주석은 한 덩어리여야 한 번에 지운다")
-    const result = lint([write(join(specs, "spec-retry-message.md"), text)])
-    assert.equal(result.code, 0, result.stdout)
-    assert.doesNotMatch(result.stdout, /채움/)
+    const withoutGoal = text.replace(/^## 목표와 채점\n[\s\S]*?(?=^## 할 일\n)/m, "")
+    assert.notEqual(withoutGoal, text, "작업 틀에 목표와 채점 절이 있어야 한다")
+    for (const body of [text, withoutGoal]) {
+      const result = lint([write(join(specs, "spec-retry-message.md"), body)])
+      assert.equal(result.code, 0, result.stdout)
+      assert.doesNotMatch(result.stdout, /채움/)
+    }
   })
 
   test("안내 주석이 남으면 채움 경고가 나와 worker 에게 넘어가기 전에 알 수 있다", () => {
