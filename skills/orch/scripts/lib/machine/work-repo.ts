@@ -35,11 +35,11 @@ type Read = { urls: string[]; read: boolean; sshCommand?: string | null }
 
 // 다 읽은 답만 넣는다. dirs 는 워크트리마다, configs 는 git 설정 전체가 같은 워크트리끼리(readChecked), hosts 는 ssh 별칭마다의 답이다.
 // 워크트리의 목록은 판정할 때마다 새로 본다. 그 사이 만든 워크트리도 빠지지 않는다.
-// direct 면 보내기 직전의 확인이다. 다른 워크트리의 답을 쓰지 않고 워크트리마다 읽으며, 읽는 사이 설정이 바뀌었는지도 모두 본다
-type Memory = { dirs: Map<string, Read>; configs: Map<string, Read>; hosts: Map<string, string>; direct: boolean }
+// direct 가 있으면 보내기 직전의 확인이다. 다른 워크트리의 답을 쓰지 않고 워크트리마다 읽으며, 읽는 사이 설정이 바뀌었는지도 모두 본다. 처음 읽은 설정을 워크트리마다 담아 마지막에 비교한다
+type Memory = { dirs: Map<string, Read>; configs: Map<string, Read>; hosts: Map<string, string>; direct: Map<string, string> | null }
 
 const memories = new AsyncLocalStorage<Memory>()
-const emptyMemory = (): Memory => ({ dirs: new Map(), configs: new Map(), hosts: new Map(), direct: false })
+const emptyMemory = (): Memory => ({ dirs: new Map(), configs: new Map(), hosts: new Map(), direct: null })
 // 구간 밖에서는 판정 하나가 끝나면 버린다. 상주 루프의 부모처럼 오래 도는 프로세스에 옛 답이 남지 않는다
 const memoryNow = (): Memory => memories.getStore() ?? emptyMemory()
 
@@ -51,7 +51,7 @@ export const withRepoReads = <T>(action: () => T): T => memories.run(emptyMemory
 export function withDirectReads<T>(action: () => T): T {
   const memory = memoryNow()
   for (const answers of [memory.dirs, memory.configs, memory.hosts]) answers.clear()
-  return memories.run({ ...memory, direct: true }, action)
+  return memories.run({ ...memory, direct: new Map() }, action)
 }
 
 // ---- 원격 -------------------------------------------------------------------------------------------------------
@@ -135,11 +135,20 @@ function readChecked(dir: string, main: string, memory: Memory): Read {
   const from = readRemotes(dir)
   if (configOf(dir) !== config || (config === null && memory.direct)) return { ...from, read: false }
   if (config === null) return from
+  memory.direct?.set(dir, config)
   // 같은 키가 여럿이면 마지막 값이 `git config --get` 의 답이다. 값 없이 키만 적은 것은 빈 값이다
   const command = [...config.matchAll(/\0core\.sshcommand(?:\n([^\0]*))?(?=\0)/g)].at(-1)
   from.sshCommand = command ? (command[1] ?? "").trim() : null
   if (key !== null && from.read) memory.configs.set(key, from)
   return from
+}
+
+// 모든 워크트리를 읽은 뒤에도 워크트리의 목록과 설정이 처음 읽은 것과 같은지. 나중 워크트리를 읽는 동안 앞의 것이 바뀐 것을 잡는다.
+// readChecked 의 앞뒤 비교를 이것으로 합치지 않는다. 원격을 읽는 동안만 다른 브랜치였다가 돌아온 워크트리는 여기서는 같아 보인다
+function unchanged(given: string, { places }: Worktrees, configs: Map<string, string>): boolean {
+  for (const [dir, config] of configs) if (configOf(dir) !== config) return false
+  const now = worktreesOf(given)
+  return !now.lost && now.places.size === places.size && [...now.places].every((dir) => places.has(dir))
 }
 
 function remotesOf(given: string, memory: Memory): Remotes {
@@ -155,6 +164,10 @@ function remotesOf(given: string, memory: Memory): Remotes {
     }
     found.read &&= from.read
     for (const url of from.urls) found.urls.push({ url, dir, from })
+  }
+  if (memory.direct && found.read && !unchanged(given, found, memory.direct)) {
+    found.read = false
+    memory.dirs.clear()
   }
   return found
 }

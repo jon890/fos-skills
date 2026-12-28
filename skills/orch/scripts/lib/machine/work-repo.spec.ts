@@ -24,6 +24,8 @@ let configs: Record<string, string | (string | undefined)[]>
 // `ssh -G` 의 답. null 이면 풀지 못한다
 let sshHost: string | null
 let asked: string[]
+// `git remote` 로 이 워크트리를 읽기 바로 앞에 할 일
+let before: (dir: string) => void
 
 beforeEach(() => {
   saved = { ...process.env }
@@ -38,6 +40,7 @@ beforeEach(() => {
   configs = {}
   sshHost = "github.com"
   asked = []
+  before = () => {}
 })
 
 afterEach(() => {
@@ -57,7 +60,10 @@ const run = <T>(action: () => T): T =>
     if (argv[0] === "ssh") return (asked.push("ssh"), sshHost === null ? answer("", 255) : answer(`hostname ${sshHost}\n`))
     const dir = argv[2]
     if (argv.includes("remote")) {
-      if (!argv.includes("get-url")) asked.push(`remote ${dir.slice(root.length + 1)}`)
+      if (!argv.includes("get-url")) {
+        before(dir)
+        asked.push(`remote ${dir.slice(root.length + 1)}`)
+      }
       const url = dir in urls ? urls[dir] : OWN
       return url === null ? answer("", 128) : remoteAnswer(argv, { origin: url })
     }
@@ -274,6 +280,50 @@ for (const [name, listings] of [
       "앞뒤를 모두 읽지 못해도 보내지 않는다",
     )
   })
+
+test("보내기 직전에는 모든 워크트리를 읽은 뒤 목록과 설정을 다시 본다. 바뀌었으면 보내지 않고 기억하지 않으며, 그대로면 보낸다", () => {
+  const [w1, w2] = ["w1", "w2"].map(tree)
+  const own = entry("local", ".git/config", `remote.origin.url\n${OWN}`)
+  const company = common() + entry("local", "/etc/work.inc", `remote.origin.url\n${COMPANY}`)
+  const same = { [repo]: own, [w1]: common(), [w2]: common() }
+  const changes: [string, () => void, boolean][] = [
+    ["그대로다", () => {}, true],
+    ["앞에서 읽은 w1 이 회사 원격이 생기는 브랜치로 옮겼다", () => ((urls = { [w1]: COMPANY }), (configs = { ...same, [w1]: company })), false],
+    ["앞에서 읽은 w1 의 설정을 읽지 못한다", () => (configs = { ...same, [w1]: [] }), false],
+    ["워크트리가 새로 생겼다", () => (urls[tree("w3")] = COMPANY), false],
+  ]
+  for (const [name, change, sent] of changes) {
+    urls = {}
+    configs = { ...same }
+    before = (dir) => {
+      if (dir !== w2) return
+      before = () => {}
+      change()
+    }
+    run(() =>
+      withRepoReads(() => {
+        const block = withDirectReads(() => workRepoBlock(repo))
+        assert.equal(block === null, sent, name)
+        assert.equal(block?.settled, undefined, `${name}: 다음 틱이 다시 본다`)
+        reads()
+        kind()
+        assert.equal(reads().includes("remote app"), !sent, `${name}: 바뀌었으면 이 판정이 읽은 것을 기억하지 않는다`)
+      }),
+    )
+  }
+})
+
+test("회사 브랜치의 워크트리가 원격을 읽는 동안만 개인 브랜치였다가 돌아와도 보내지 않는다", () => {
+  const [w1, w2] = ["w1", "w2"].map(tree)
+  const company = common() + entry("local", "/etc/work.inc", `remote.origin.url\n${COMPANY}`)
+  configs = { [repo]: entry("local", ".git/config", `remote.origin.url\n${OWN}`), [w1]: company, [w2]: common() }
+  // w1 의 원격은 개인 주소로 읽히고, w2 를 읽을 때는 이미 회사 브랜치로 돌아와 있다
+  before = (dir) => {
+    if (dir === w1) configs[w1] = common()
+    if (dir === w2) configs[w1] = company
+  }
+  assert.ok(run(() => withDirectReads(() => workRepoBlock(repo))))
+})
 
 test("설정에 UTF-8 이 아닌 바이트가 있으면 서로 다른 설정이 같아 보이므로 워크트리마다 읽는다", () => {
   const [w1, w2] = ["w1", "w2"].map(tree)
