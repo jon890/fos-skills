@@ -10,8 +10,14 @@
 //   넘기는 중에는 받는 맥의 맡음(인계 번호가 있으면 같아야 한다)만 유효하다. 그 밖의 맡음은 진 맡음(lost)이다.
 // GitHub 호출은 lib/github/gh.ts 의 gh 를 캐시 없이 쓴다. GH 환경 변수로 대역 실행 파일을 준다.
 
+import { createHash } from "node:crypto"
+import { mkdirSync } from "node:fs"
+import { join } from "node:path"
+import { issueKey } from "../../core/issue-text.ts"
 import { writeBoard } from "../board/board-file.ts"
+import { locked } from "../flock.ts"
 import { github } from "../github/port.ts"
+import { machineDir } from "../machine/machine.ts"
 import type { GhFailure, Got } from "../github/port.ts"
 import { readRecords, reclaimVerification, writeRecord, type HandoffRecord } from "./handoff-records.ts"
 import type { SelfMac } from "./machine-policy.schema.ts"
@@ -102,6 +108,21 @@ export function claimText(state: Pick<ClaimState, "holder" | "pending">): string
   if (state.pending) return `넘기는 중: ${state.pending.from.name} → ${state.pending.toName}`
   if (state.holder) return `맡음: ${sideText(state.holder)}`
   return "맡은 쪽 없음"
+}
+
+// ---- 맡음 잠금 ----
+
+// 이슈 하나의 닫기, 놓음, 넘김을 이 컴퓨터에서 차례로 하는 잠금. 저장소의 인계 잠금(lockFile)을 함께 잡으면 그 안에서 잡는다. key 는 issueKey 다
+export function issueClaimLock(key: string): string {
+  const dir = join(machineDir(), "issue-claims")
+  mkdirSync(dir, { recursive: true, mode: 0o700 })
+  return join(dir, createHash("sha256").update(key).digest("hex") + ".lock")
+}
+
+// 이슈 주소가 없거나 틀렸으면 잠그지 않는다. 부른 함수가 스스로 거절한다
+export async function withClaimLock<T>(url: unknown, fn: () => T | Promise<T>): Promise<T> {
+  const key = issueKey(url)
+  return key ? locked(issueClaimLock(key), fn) : fn()
 }
 
 // ---- GitHub ----

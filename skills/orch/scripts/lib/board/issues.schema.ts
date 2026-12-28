@@ -89,6 +89,17 @@ type Closure = {
   legacyBodies?: string[]
   // 마지막으로 알린 보류 이유 줄. 같은 줄은 다시 알리지 않고, 닫으면 지운다
   hold?: string
+  // 사람이 다시 연 뒤 새 완료 근거로 닫은 기록. 열쇠는 다시 연 사건의 GitHub 노드 id 다. 위의 칸은 모두 첫 닫기의 기록이다
+  again?: Record<string, Reclosure>
+}
+
+type Reclosure = {
+  // 닫기에 쓴 본문 개정(`<노드 id>@<개정 시각>`). 다시 열리면 이 근거로 닫지 않는다
+  evidence: string[]
+  // 완료 근거 댓글. 뜻은 Closure.comment 와 같다
+  comment: { token: string; login: string; id?: number }
+  // 이슈를 닫았다
+  closed?: boolean
 }
 
 export type IssuesData = {

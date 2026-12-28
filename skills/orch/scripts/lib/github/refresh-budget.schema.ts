@@ -4,9 +4,12 @@ export const STORED = {
   cleanup: "호출은 한 시간, 대기 순서는 3분 뒤 지운다.",
 }
 
-export type Entry = { at: number; points: number; limit: number; account: string }
+// resource 가 없으면 graphql 이다
+export type Entry = { at: number; points: number; limit: number; account: string; resource?: "core" }
 export type Observation = { limit: number; remaining: number; reset: number }
-export type Ledger = { entries: Entry[]; queue: { id: string; at: number }[]; pause: number; last: number; blocked: string[] }
+// manual 은 사람이 부른 회차가 지금 기다린다는 표시다. at 은 마지막으로 차례를 물은 시각이다
+export type Waiting = { id: string; at: number; manual?: true }
+export type Ledger = { entries: Entry[]; queue: Waiting[]; pause: number; last: number; blocked: string[] }
 
 export function parseLedger(text: string): Ledger {
   const value: Ledger = JSON.parse(text)

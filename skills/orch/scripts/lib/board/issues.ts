@@ -22,6 +22,7 @@ import { isFeatureItem } from "../../core/feature-stages.ts"
 import { stepChecksOf } from "../../core/step-check.ts"
 import {
   closeDecision,
+  closeStamp,
   issueBody,
   issueKey,
   issueRef,
@@ -44,6 +45,7 @@ import { boardPath, writeBoard } from "./board-file.ts"
 import { boardSteps, readBoard, specItemId } from "./board.ts"
 import { claimIssue, ClaimError, claimText, currentLogin, failLine, parseIssueUrl, permissionReader, readClaims, sameSide, syncClaim, TIMED_OUT, type ClaimContext } from "../distribution/claims.ts"
 import { ConfigError, loadConfig } from "../config.ts"
+import { loadMachineSection } from "../machine/machine-config.ts"
 import { reviewPrOfSpec } from "../review/review.ts"
 import { locked } from "../flock.ts"
 import { realPath, savedText, saveText } from "../fs.ts"
@@ -140,6 +142,17 @@ export function issuesConfig(featureRepo: string): IssuesConfig {
     scope: section?.scope === "all" ? "all" : "feature",
     linkFromTask: section?.link_from_task === true,
     project: project ? { owner: project[1], number: project[2] } : null,
+  }
+}
+
+// 새 완료 근거로 이슈를 닫을지. 저장소 설정이 머신 설정보다 우선한다. 어느 쪽이든 읽지 못하거나 값이 틀리면 닫지 않는다
+export function autoClose(featureRepo: string): boolean {
+  try {
+    const own = loadConfig(featureRepo).issues?.auto_close
+    return own === undefined ? loadMachineSection("issues")?.auto_close === true : own === true
+  } catch (e) {
+    if (e instanceof ConfigError) return false
+    throw e
   }
 }
 
@@ -1442,8 +1455,9 @@ function returnedItems(handoffs: HandoffRecord[], records: IssueRecord[], key: s
 }
 
 // 관찰 횟수와 닫기 기록을 건드리지 않는다. 새로 고침과 실제 닫기가 같은 연결을 판정한다.
-export function issueAssessment(repo: string, key: string, data = readIssues(repo)) {
-  if (data.closures[key]?.closed) return null
+// reopened 를 주면 이미 닫은 기록이 있는 이슈의 연결을 본다. 사람이 다시 연 이슈에 새 근거가 생겼을 때만 준다
+export function issueAssessment(repo: string, key: string, data = readIssues(repo), reopened = false) {
+  if (!!data.closures[key]?.closed !== reopened) return null
   const board = readBoardItems(repo, false)
   if (!board.ok) return null
   const items = recordsOf(board.items)
@@ -1509,17 +1523,48 @@ export function issueAssessment(repo: string, key: string, data = readIssues(rep
   return { decision, board, items, records }
 }
 
+// 닫을 이슈의 연결과 설정을 확인한다. 연결 항목이 남아 있으면 null, 연결은 끝났지만 닫을 수 없으면 problem 이 있다. GitHub 를 부르지 않는다.
+// 상주 루프의 닫기와 새 완료 근거의 닫기가 함께 쓴다
+export function closeTarget(repo: string, key: string, data: IssuesData, reopened = false) {
+  const assessment = issueAssessment(repo, key, data, reopened)
+  if (!assessment?.decision) return null
+  const { decision, board, items, records } = assessment
+  const url = records[0].issue!
+  const issue = parseIssueUrl(url)!
+  const m = machine()
+  const taskRepos = new Set<string>()
+  let mismatch = false
+  for (const rec of records) {
+    const item = itemOfRecord(items, rec)
+    const rowRepo = featureRepoOfRecord(repo, rec, item)
+    if (repoIdentity(rowRepo)?.toLowerCase() !== issue.repo.toLowerCase() || (item && repoKey(featureRepoOf(repo, item)) !== repoKey(rowRepo))) mismatch = true
+    if (rec.source === "task") taskRepos.add(rowRepo)
+  }
+  const taskLinkProblem = () => ([...taskRepos].some((one) => !issuesConfig(one).linkFromTask) ? "설정 issues.link_from_task 가 꺼져 있다" : null)
+  const snapshot = closeBoardSnapshot(board.items)
+  return {
+    decision,
+    label: records[0].item ?? key,
+    url,
+    issue,
+    featureRepo: featureRepoOfRecord(repo, records[0], itemOfRecord(items, records[0])),
+    machine: m,
+    problem: !m.ok ? m.reason : mismatch ? "이슈에 연결한 항목의 저장소를 확인하지 못했다" : taskLinkProblem(),
+    taskLinkProblem,
+    allowed: (facts: Parameters<typeof taskRepoAllowed>[0], owner: string) => (taskRepos.size ? taskRepoAllowed(facts, owner) : repoAllowed(facts, owner)),
+    boardUnchanged: () => {
+      const fresh = readBoardItems(repo, false)
+      return fresh.ok && closeBoardSnapshot(fresh.items) === snapshot
+    },
+  }
+}
+
 function closeSharedIssue(repo: string, key: string): string[] {
   const data = readIssues(repo)
   const closure = (data.closures[key] ??= {})
-  const assessment = issueAssessment(repo, key, data)
-  if (!assessment) return []
-  const { decision, board, items, records } = assessment
-  if (!decision) return []
-  const label = records[0].item ?? key
-  const url = records[0].issue!
-  const issue = parseIssueUrl(url)!
-  const featureRepo = featureRepoOfRecord(repo, records[0], itemOfRecord(items, records[0]))
+  const target = closeTarget(repo, key, data)
+  if (!target) return []
+  const { decision, label, url, issue, featureRepo, machine: m, taskLinkProblem, boardUnchanged } = target
   const hold = (reason: string, kind = "ISSUE-CLOSE-HOLD"): string[] => {
     const line = `${kind} ${label}: ${reason}`
     if (closure.hold === line) return []
@@ -1527,21 +1572,9 @@ function closeSharedIssue(repo: string, key: string): string[] {
     writeIssues(repo, data)
     return [line]
   }
-  const m = machine()
   if (!m.ok) return hold(m.reason)
-  const taskRepos = new Set<string>()
-  for (const rec of records) {
-    const item = itemOfRecord(items, rec)
-    const rowRepo = featureRepoOfRecord(repo, rec, item)
-    if (repoIdentity(rowRepo)?.toLowerCase() !== issue.repo.toLowerCase() || (item && repoKey(featureRepoOf(repo, item)) !== repoKey(rowRepo)))
-      return hold("이슈에 연결한 항목의 저장소를 확인하지 못했다")
-    if (rec.source === "task") taskRepos.add(rowRepo)
-  }
-  const taskLinkDisabled = () => [...taskRepos].some((repo) => !issuesConfig(repo).linkFromTask)
-  const disabledReason = "설정 issues.link_from_task 가 꺼져 있다"
-  if (taskLinkDisabled()) return hold(disabledReason)
-  const facts = ghRepoFacts(featureRepo, issue.repo)
-  const allowed = taskRepos.size ? taskRepoAllowed(facts, m.owner) : repoAllowed(facts, m.owner)
+  if (target.problem) return hold(target.problem)
+  const allowed = target.allowed(ghRepoFacts(featureRepo, issue.repo), m.owner)
   if (!allowed.ok) return hold(allowed.reason)
   const state = issueState(featureRepo, issue.repo, issue.number)
   if (!state.ok) return hold(state.reason, "ISSUE-ERROR")
@@ -1555,22 +1588,22 @@ function closeSharedIssue(repo: string, key: string): string[] {
   const cwd = featureRepo
   const context = { cwd, issue }
   const apiOptions = { cwd, cache: false, timeoutMs: NO_LIMIT_MS } as const
-  const snapshot = closeBoardSnapshot(board.items)
-  const boardUnchanged = () => {
-    const fresh = readBoardItems(repo, false)
-    return fresh.ok && closeBoardSnapshot(fresh.items) === snapshot
+  const disabled = () => {
+    const reason = taskLinkProblem()
+    return reason ? hold(reason) : null
   }
   try {
     const login = currentLogin(cwd)
     if (!permissionReader(context)(login)) return hold("이슈를 쓸 권한이 없다")
     const { state: ownership, comments } = readClaims(context)
     if (ownership.pending || (ownership.holder && !sameSide(ownership.holder, { login, mac: m.self.id }))) return hold(claimText(ownership))
-    if (taskLinkDisabled()) return hold(disabledReason)
+    const early = disabled()
+    if (early) return early
     const previous = closure.comment
     if (decision.reason === "completed") {
       const body = mergedComment(decision.prs)
       const marker = previous ?? { token: randomUUID(), login }
-      const stamp = `<!-- orch-issue-close ${marker.token} -->`
+      const stamp = closeStamp(marker.token)
       const desired = `${body}\n\n${stamp}`
       if (marker.login.toLowerCase() !== login.toLowerCase()) return hold("완료 댓글을 쓴 계정과 지금 계정이 다르다")
       const authored = comments.filter((comment) => comment.login.toLowerCase() === login.toLowerCase())
@@ -1596,13 +1629,14 @@ function closeSharedIssue(repo: string, key: string): string[] {
       delete closure.legacyBodies
       writeIssues(repo, data)
     } else if (previous && !previous.id) {
-      const stamp = `<!-- orch-issue-close ${previous.token} -->`
+      const stamp = closeStamp(previous.token)
       const found = comments.filter((comment) => comment.login.toLowerCase() === previous.login.toLowerCase() && comment.body.split("\n").at(-1) === stamp)
       if (found.length !== 1) return hold("기존 완료 댓글을 한 건으로 확인하지 못했다")
       previous.id = found[0].id
     }
     if (!boardUnchanged()) return []
-    if (taskLinkDisabled()) return hold(disabledReason)
+    const late = disabled()
+    if (late) return late
     closure.reason = decision.reason
     writeIssues(repo, data)
     const done = github().issues.close(url, decision.reason, apiOptions)
