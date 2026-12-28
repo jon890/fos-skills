@@ -33,7 +33,7 @@
 - `plugin-version.yml` 이 `python3 scripts/bump-plugin-version.py` 와 `python3 -c` 를 부른다.
 - 저장소 밖에서 옛 경로를 부르는 곳:
   - korean-check README 가 팀원에게 `~/.claude/scripts/korean-style-check.py --hook`, `check-readability.py --hook` 을 PostToolUse 훅으로 걸라고 안내한다.
-  - 팀 저장소(AiSdtSkill)의 `plugins/nhn-dev/bin/browser-driver` 가 `tools/browser-driver/browser_driver.py` 를 부른다. 팀 CI(`validate.yml`, self-hosted)가 내보낸 `plan`, `implementation`, `review-fix`, `korean-check`, `content-preview`, `browser-driver` 의 Python 테스트를 `unittest` 로 돈다. 팀 README 는 「Node.js 20 이상」 이라고 적는다.
+  - 팀 저장소의 `plugins/<팀 플러그인>/bin/browser-driver` 가 `tools/browser-driver/browser_driver.py` 를 부른다. 팀 CI(`validate.yml`, self-hosted)가 내보낸 `plan`, `implementation`, `review-fix`, `korean-check`, `content-preview`, `browser-driver` 의 Python 테스트를 `unittest` 로 돈다. 팀 README 는 「Node.js 20 이상」 이라고 적는다.
   - 사용자 머신의 `~/.claude/scripts/korean-style-check.py`, `check-readability.py` 링크가 옛 경로를 가리켜 깨져 있었다. 코디네이터가 2026-11-04 에 새 경로로 고쳤다.
 - Node 24.22 는 타입 제거 실행에 경고를 내지 않는다(로컬 실측).
 

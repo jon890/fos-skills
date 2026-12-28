@@ -12,12 +12,13 @@
 //
 // --apply 와 --update-branch 에 --source-ref 를 주면 원본 main에 머지된 그 커밋을 쓴다. 기본값은 origin/main이다.
 // --team-changes 에 --cached 를 주면 가져오기와 PR 조회 없이 로컬 origin/main을 읽는다. 커밋 훅에서 쓴다.
-// TEAM_SKILLS_DIR 은 팀 워크트리의 루트다 (기본 ~/projects/AiSdtSkill).
+// 팀 저장소의 위치와 플러그인 이름은 공개하지 않으려고 코드에 적지 않고 이 클론의 git 설정에서 읽는다. 환경 변수가 있으면 그 값을 쓴다.
+//   TEAM_SKILLS_DIR, git config team-export.dir      팀 워크트리의 루트
+//   TEAM_PLUGIN, git config team-export.plugin       팀의 skills/<이름> 이 링크일 때 본체가 있는 plugins/<플러그인> 의 이름
 //
 // 종료 코드: 0 성공, 1 읽기 전용 파일 차이, 2 잘못된 인자나 확인할 수 없는 기준과 경로, 3 미반영 팀 변경.
 
 import { lstatSync, readdirSync, readFileSync, readlinkSync, statSync } from "node:fs"
-import { homedir } from "node:os"
 import { join, posix } from "node:path"
 import { pyDecode, pyPathCompare, pySplitLines } from "../../modules/kit/py.ts"
 import { isDir, SKILL_ROOTS } from "../lib/skill_paths.ts"
@@ -257,11 +258,17 @@ function sourceSnapshot(repo: string, sha?: string, skill?: string): Snapshot {
   return files
 }
 
-function previewTeam(team: string): Snapshot {
+// 이 클론의 git 설정에 적은 값. 없으면 빈 글이다
+const setting = (repo: string, key: string): string =>
+  gitResult(repo, ["config", "--get", `team-export.${key}`])
+    .stdout.toString()
+    .trim()
+
+function previewTeam(team: string, plugin: string): Snapshot {
   const files: Snapshot = new Map()
   for (const name of TEAM_SKILLS) {
     let dir = join(team, "skills", name)
-    const canonical = join(team, "plugins", "nhn-dev", "skills", name)
+    const canonical = join(team, "plugins", plugin, "skills", name)
     const info = lstatSync(dir, { throwIfNoEntry: false })
     if (!info) continue
     if (info.isSymbolicLink()) {
@@ -269,7 +276,7 @@ function previewTeam(team: string): Snapshot {
       if (
         posix.isAbsolute(target) ||
         posix.normalize(posix.join(posix.dirname(dir), target)) !== canonical ||
-        ["plugins", "plugins/nhn-dev", "plugins/nhn-dev/skills"].some((path) => !lstatSync(join(team, path), { throwIfNoEntry: false })?.isDirectory())
+        ["plugins", `plugins/${plugin}`, `plugins/${plugin}/skills`].some((path) => !lstatSync(join(team, path), { throwIfNoEntry: false })?.isDirectory())
       ) {
         throw new ExportError(`팀 스킬 링크가 정해진 본체를 가리키지 않는다: skills/${name}`)
       }
@@ -297,7 +304,7 @@ function driftLines(before: Snapshot, after: Snapshot): string[] {
   )
 }
 
-function preview(repo: string, team: string, sourceRef: string, sourceSha?: string): number {
+function preview(repo: string, team: string, plugin: string, sourceRef: string, sourceSha?: string): number {
   const head = gitResult(repo, ["rev-parse", "HEAD"])
   let description = "작업 트리 (git 저장소 아님)"
   if (sourceSha) description = `${sourceRef} (${sourceSha})`
@@ -307,7 +314,7 @@ function preview(repo: string, team: string, sourceRef: string, sourceSha?: stri
     if (git(repo, ["--no-optional-locks", "status", "--porcelain", "--", ...roots]).length) description += ", 커밋하지 않은 변경 있음"
   }
   console.log(`원본: ${description}`)
-  const lines = driftLines(previewTeam(team), sourceSnapshot(repo, sourceSha))
+  const lines = driftLines(previewTeam(team, plugin), sourceSnapshot(repo, sourceSha))
   if (!lines.length) {
     console.log("팀 저장소의 사본이 원본과 같다.")
     return 0
@@ -395,15 +402,24 @@ export function main(argv: string[], repo = REPO_DIR, env = process.env): number
   apply ||= Boolean(updateBranch)
 
   const sourceSha = sourceRef ? commit(repo, sourceRef) : undefined
-  const teamDir = posix.normalize(env.TEAM_SKILLS_DIR || join(homedir(), "projects/AiSdtSkill")).replace(/(.)\/$/, "$1")
+  const given = env.TEAM_SKILLS_DIR || setting(repo, "dir")
+  if (!given) {
+    const missing = "팀 저장소의 위치를 정하지 않았다. git config team-export.dir <팀 워크트리의 루트> 로 정한다"
+    if (apply || firstReviewFile) throw new ExportError(missing)
+    console.log(`팀 저장소가 없어 건너뛴다: ${missing}`)
+    return 0
+  }
+  const teamDir = posix.normalize(given).replace(/(.)\/$/, "$1")
   if (!isDir(teamDir)) {
     if (apply || firstReviewFile) throw new ExportError(`팀 저장소가 없다: ${teamDir}`)
     console.log(`팀 저장소가 없어 건너뛴다: ${teamDir}`)
     return 0
   }
+  const plugin = env.TEAM_PLUGIN || setting(repo, "plugin")
+  if (!/^\w[\w.-]*$/.test(plugin)) throw new ExportError("팀 플러그인의 이름을 정하지 않았거나 폴더 이름이 아니다. git config team-export.plugin <이름> 으로 정한다")
   if (!apply && !report && !firstReviewFile) {
     if (!lstatSync(join(teamDir, "skills"), { throwIfNoEntry: false })?.isDirectory()) throw new ExportError("팀의 skills 경로를 확인한다")
-    return preview(repo, teamDir, sourceRef, sourceSha)
+    return preview(repo, teamDir, plugin, sourceRef, sourceSha)
   }
 
   const sourceMain = commit(repo, MAIN)
@@ -414,7 +430,7 @@ export function main(argv: string[], repo = REPO_DIR, env = process.env): number
   const team = validateTeamRoot(teamDir)
   if (!cached) git(team, ["fetch", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--no-auto-maintenance", "origin", `+refs/heads/main:${MAIN}`])
   const teamMain = commit(team, MAIN)
-  const readTeam = teamReader(team, TEAM_SKILLS)
+  const readTeam = teamReader(team, TEAM_SKILLS, plugin)
   if (firstReviewFile) return firstReview(repo, firstReviewFile, sourceMain, team, teamMain, readTeam)
   const point = reviewPoint(repo, sourceMain, team, teamMain, TEAM_SKILLS, readTeam)
   if (reportTeamChanges(team, point.teamCommit, teamMain, readTeam, !cached)) return 3

@@ -213,7 +213,7 @@
 //
 // 이어 쓴 터미널 (--run):
 //     orch worker resume 과 launch-worker --terminal 은 직접 연 터미널을 worker-start --terminal 로 잇는다. Orca 는 그 터미널을
-//     `ownershipState` external, `retainedReason` external_terminal 로 적어 소유 확인이 「터미널 소유 상태 조회 실패」 로 남겼다(2026-11-20 AiSdtSkill).
+//     `ownershipState` external, `retainedReason` external_terminal 로 적어 소유 확인이 「터미널 소유 상태 조회 실패」 로 남겼다(2026-11-20 실측).
 //     끝난 dispatch 이고 그 dispatch 의 띄우기 기록(lib/launch/launched.ts)이 이 경로와 바로 그 터미널을 적었으면 소유 확인에서 뺀다. 닫는 시점은 위와 같다.
 //     external 인지는 삭제 직전에 새로 읽은 worker 행으로 본다. 스냅샷 뒤에 사용자가 넘겨받았으면 그 상태로 막는다.
 //     기록이 없거나 다른 터미널을 적었거나 터미널이 비어 있으면 예전처럼 남긴다.
