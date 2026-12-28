@@ -37,7 +37,7 @@ import { repoGit, repoRunner } from "../../tests/helpers/repo-git.ts"
 import { withPidTable } from "../lib/process.ts"
 import { withRun, type Runner, type RunResult } from "../lib/proc.ts"
 import { readLast, updateLast } from "../lib/state-move.ts"
-import { aliveSec, givenParent, handleSignals, PARENT_ENV, stopRun, Usage, withExit, withInstalled, withLockWait, type ExitHooks, type TickRunner } from "./lifecycle.ts"
+import { aliveSec, givenParent, handleSignals, PARENT_ENV, shutDown, stopRun, Usage, withExit, withInstalled, withLockWait, type ExitHooks, type TickRunner } from "./lifecycle.ts"
 import { HANDOVER_ENV, heirEntry, withHeirSpawn } from "./self-update.ts"
 import { pendingRuns } from "./takeover.ts"
 
@@ -999,6 +999,107 @@ describe("도는 루프", () => {
         await until(() => spawned() === 1, "마무리가 끝난 뒤 넘기지 않았다")
       })
     })
+  })
+
+  test("빠른 틱의 결과를 쓰지 못하면 새 버전이 있어도 쓸 때까지 넘기지 않고, 쓴 뒤에 넘긴다", async (t) => {
+    config({ pipeline: { tick_sec: 0.02 } })
+    const disk = fillable(t, orchFile("state", "loop.json"))
+    await withNewBundle(async (spawned) => {
+      let ticks = 0
+      const done = loop(["--run", "r1", "--foreground"], { ORCH_LOOP_ALIVE_SEC: "0.05" }, async () => {
+        ticks++
+        if (ticks === 1) disk.full = true
+        else rmSync(orchFile("state", "loop-runs", "r1.json"))
+        return line({ "told:conflicts": "PR #7 을 알렸다" })
+      })
+      // 생존 타이머가 다시 쓰기에 거듭 실패하는 동안에도 넘기지 않는다
+      await until(() => (logText().match(/alive_at 을 쓰지 못했다/g)?.length ?? 0) >= 3, "다시 쓰려 하지 않았다")
+      assert.deepEqual([ticks, spawned()], [1, 0])
+      disk.full = false
+      const r = await done
+      assert.equal(r.code, 0, r.stdout + r.stderr)
+      assert.equal(spawned(), 1)
+    })
+    assert.match(logText(), /^LOOP-UNSAVED [^]*^LOOP-SAVED [^]*^LOOP-UPDATE-FAIL /m)
+    assert.equal((loopState()!.errors as Json)["told:conflicts"], "PR #7 을 알렸다")
+  })
+
+  test("틱이 도는 동안 멈춤 신호를 받으면 끊긴 틱을 알리거나 새 버전으로 넘기지 않고 143 으로 끝난다", async () => {
+    config({ pipeline: { tick_sec: 0.02 } })
+    const { codes, hooks } = exits()
+    let ticks = 0
+    await withNewBundle(async (spawned) => {
+      const r = await withExit(hooks, () =>
+        loop(["--run", "r1", "--foreground"], {}, async () => {
+          ticks++
+          shutDown("SIGTERM")
+          return { code: 143, stdout: "", stderr: "", timedOut: false }
+        }),
+      )
+      assert.equal(r.code, 143, r.stdout + r.stderr)
+      assert.deepEqual([codes, ticks, spawned()], [[143], 1, 0])
+    })
+    assert.deepEqual(events(), [])
+    assert.deepEqual([loopState()?.ticks, loopState()?.errors], [0, {}])
+  })
+
+  test("쓰지 못한 결과를 기다리는 동안 멈춤 신호를 받으면 넘기지도 다음 틱을 돌지도 않고 143 으로 끝난다", async (t) => {
+    config({ pipeline: { tick_sec: 0.02 } })
+    const disk = fillable(t, orchFile("state", "loop.json"))
+    const { codes, hooks } = exits()
+    let ticks = 0
+    await withNewBundle(async (spawned) => {
+      const r = await withExit(hooks, async () => {
+        const done = loop(["--run", "r1", "--foreground"], {}, async () => {
+          ticks++
+          disk.full = true
+          return line()
+        })
+        await until(() => logText().includes("LOOP-UNSAVED"), "쓰지 못한 것을 남기지 않았다")
+        shutDown("SIGTERM")
+        return done
+      })
+      assert.equal(r.code, 143, r.stdout + r.stderr)
+      assert.deepEqual([codes, ticks, spawned()], [[143], 1, 0])
+    })
+  })
+
+  test("틱 실패를 알리지 못하면 보낸 것으로 적지 않고 다음 틱의 같은 실패에 한 번 알린다", async () => {
+    config({ pipeline: { tick_sec: 0.02 } })
+    // 모아 보내기 파일 자리에 폴더가 있어 알림을 쌓지 못한다
+    const digest = orchFile("state", "notice-digest", "r1.json")
+    mkdirSync(digest, { recursive: true })
+    // 틱이 시작할 때 적혀 있는 이유
+    const seen: unknown[] = []
+    const r = await loop(["--run", "r1", "--foreground"], {}, async () => {
+      seen.push((loopState()!.errors as Json)["tick@r1"])
+      if (seen.length === 2) rmSync(digest, { recursive: true })
+      if (seen.length === 3) rmSync(orchFile("state", "loop-runs", "r1.json"))
+      return seen.length === 3 ? line() : { ...line(), code: 3 }
+    })
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    assert.deepEqual(seen, [undefined, undefined, "종료 코드 3"])
+    assert.deepEqual(
+      events().map((e) => e.text),
+      ["tick: 종료 코드 3"],
+    )
+  })
+
+  test("Run 이 없는 루프의 틱 실패는 Run 이름 없는 키에 적어 다음 틱에도 남는다", async () => {
+    config({ pipeline: { tick_sec: 0.02, slow_sec: 3600 } })
+    // 틱이 시작할 때 적혀 있는 이유
+    const seen: Json[] = []
+    const r = await loop(["--foreground"], {}, async (args) => {
+      await nextTurn()
+      if (args.includes("--slow")) return { ...line(), code: 4 }
+      seen.push(loopState()!.errors as Json)
+      // Run 이 없던 루프는 등록했다 빼서 끝낸다
+      if (seen.length === 3) register("r1")
+      if (seen.length === 4) rmSync(orchFile("state", "loop-runs", "r1.json"))
+      return { ...line(), code: 3 }
+    })
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    for (const errors of seen.slice(1, 3)) assert.deepEqual(errors, { tick: "종료 코드 3", "slow-tick": "종료 코드 4" })
   })
 
   test("느린 틱이 slow_sec 을 넘겨 돌면 겹쳐 띄우지 않고, 상태 옮기기도 그 틱이 끝난 뒤에 한다", async () => {
