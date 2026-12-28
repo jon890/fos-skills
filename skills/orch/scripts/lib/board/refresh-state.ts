@@ -69,10 +69,33 @@ export function recipient(repo: string, key: string): Peer | undefined {
     .filter((r) => issueKey(r.issue) === key)
     .sort((a, b) => recordedAtOf(b) - recordedAtOf(a))[0]
   if (latest?.role !== "send" || latest.state !== "done" || latest.pullSettledAt) return
+  return peerById(repo, key.split("#")[0], latest.peer.id)
+}
+
+// 이 저장소에 등록했고 머신 정책도 허락한 상대
+export function peerById(repo: string, slug: string, id: string): Peer | undefined {
   const policy = loadMachinePolicy()
   const config = loadRepoConfig(repoConfigPath(repo))
-  if (!config.ok || !policy.ok || !allowedPeers(policy.value, key.split("#")[0]).includes(latest.peer.id)) return
-  return config.value.peers.find((p) => p.id === latest.peer.id)
+  if (!config.ok || !policy.ok || !allowedPeers(policy.value, slug).includes(id)) return
+  return config.value.peers.find((p) => p.id === id)
+}
+
+// 다른 인스턴스의 코디네이터에게 완료 근거가 있는 이슈를 알린다
+export function tellPeer(peer: Peer, keys: string[]) {
+  return noticeOutcome(
+    orcaJson<Record<string, unknown>>([
+      "orchestration",
+      "send",
+      "--on",
+      peer.environment,
+      "--to",
+      peer.coordinator,
+      "--subject",
+      "보드 이슈 완료 후보",
+      "--body",
+      keys.map((key) => key + " 완료 근거를 다음 보드 새로 고침에서 확인한다.").join("\n"),
+    ]),
+  )
 }
 
 const receiver = (c: Finding, run: string | null) => (c.peer ? "peer:" + c.peer : run)
@@ -122,19 +145,9 @@ export function publish(state: State, candidates: Finding[], run: string | null,
     if (!fresh.size) continue
     const peer = peers.get(to)
     const sent = peer
-      ? noticeOutcome(
-          orcaJson<Record<string, unknown>>([
-            "orchestration",
-            "send",
-            "--on",
-            peer.environment,
-            "--to",
-            peer.coordinator,
-            "--subject",
-            "보드 이슈 완료 후보",
-            "--body",
-            [...fresh.values()].map((c) => c.key + " 완료 근거를 다음 보드 새로 고침에서 확인한다.").join("\n"),
-          ]),
+      ? tellPeer(
+          peer,
+          [...fresh.values()].map((c) => c.key),
         )
       : send(to, "BOARD-REFRESH", "새 보드 후보 " + fresh.size + "건. orch board refresh --show 로 근거를 확인한다. 사용자에게 바로 묻지 않는다.")
     for (const key of fresh.keys()) state.delivery[key] = sent.ok ? { status: "sent", receipt: sent.id } : { status: sent.unconfirmed ? "unknown" : "failed" }

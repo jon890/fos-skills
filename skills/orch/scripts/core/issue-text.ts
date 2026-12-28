@@ -434,7 +434,14 @@ const DONE_NAMES = SECTION_NAMES.done.map(sectionName)
 
 // 본문의 체크 칸을 모두 조건으로 읽는다. 여러 줄로 쓴 조건은 한 줄로 합친다. 뒷줄만 바뀌어도 다른 조건으로 보게 하려는 것이다
 export function issueConditions(body: string): IssueConditions {
+  const { at: _, ...found } = readBoxes(body)
+  return found
+}
+
+// at 은 조건마다 체크 칸이 있는 줄 번호(0부터)다
+function readBoxes(body: string): IssueConditions & { at: number[] } {
   const boxes: Condition[] = []
+  const at: number[] = []
   // 앞에서 읽은 체크 칸. more 는 다음 줄이 그 글에 이어지는지, column 은 그 글이 시작하는 열이다
   let box: { row: Condition; column: number; more: boolean; closed: boolean } | null = null
   // 조건 제목 아래에 있으면 제목의 등급이다. 0 은 `끝나는 조건:` 처럼 제목 기호 없이 쓴 줄이다
@@ -483,6 +490,7 @@ export function issueConditions(body: string): IssueConditions {
     if (task) {
       const condition = { text: oneLine(task[2]), checked: task[1] !== " " }
       boxes.push(condition)
+      at.push(i)
       box = { row: condition, column: row.column, more: true, closed: false }
       continue
     }
@@ -497,7 +505,60 @@ export function issueConditions(body: string): IssueConditions {
     }
   }
   const texts = boxes.map((one) => one.text)
-  return { boxes, repeated: [...new Set(texts.filter((one, i) => texts.indexOf(one) !== i))], written: boxes.length ? written : lists || named }
+  return { boxes, repeated: [...new Set(texts.filter((one, i) => texts.indexOf(one) !== i))], written: boxes.length ? written : lists || named, at }
+}
+
+// 고른 조건의 체크 글자 하나씩만 바꾼 본문. 줄바꿈과 다른 글자는 원문 그대로다. changed 는 바꾼 조건의 글이다.
+// 글이나 아래 설명이 달라진 조건, 같은 글이 두 번 있는 조건, 이미 그 상태인 조건은 두고 넘어간다.
+// 바꾼 본문을 다시 읽어 고른 조건 말고 달라진 것이 있으면 아무것도 바꾸지 않는다
+export function markConditions(body: string, wanted: Pick<Condition, "text" | "detail">[], checked: boolean): { body: string; changed: string[] } {
+  const { boxes, repeated, at } = readBoxes(body)
+  const lines = body.split("\n")
+  const changed: string[] = []
+  for (const [i, box] of boxes.entries()) {
+    if (box.checked === checked || repeated.includes(box.text) || !wanted.some((one) => one.text === box.text && one.detail === box.detail)) continue
+    const line = lines[at[i]]
+    const open = line.indexOf("[")
+    if (!/^\[[ xX]\]/.test(line.slice(open))) continue
+    lines[at[i]] = line.slice(0, open + 1) + (checked ? "x" : " ") + line.slice(open + 2)
+    changed.push(box.text)
+  }
+  const next = lines.join("\n")
+  const after = readBoxes(next).boxes
+  const same =
+    after.length === boxes.length && after.every((one, i) => one.text === boxes[i].text && one.detail === boxes[i].detail && one.checked === (changed.includes(one.text) ? checked : boxes[i].checked))
+  return same ? { body: next, changed } : { body, changed: [] }
+}
+
+// 우리 개정 ours 가 넣은 체크가 아직 우리 것인가. gone 이면 그 뒤에 빠진 적이 있어, 지금 있는 체크는 다른 사람이 다시 넣은 것이다.
+// 우리 개정을 찾지 못하거나 그 뒤의 개정이 지워졌으면 unknown 이다. 최근 개정이 앞이다
+export function checkOwner(edits: { id: string; body: string | null }[], ours: string | undefined, text: string): "ours" | "gone" | "unknown" {
+  const at = edits.findIndex((one) => one.id === ours)
+  if (at < 0) return "unknown"
+  const newer = edits.slice(0, at)
+  if (newer.some((one) => one.body !== null && !issueConditions(one.body).boxes.some((box) => box.text === text && box.checked))) return "gone"
+  return newer.some((one) => one.body === null) ? "unknown" : "ours"
+}
+
+// 본문의 한 개정. body 는 그 개정의 본문 전체다
+export type Revision = { id: string; at: string; body: string }
+// 조건마다 체크가 마지막으로 빠진 때와 들어간 때. added 는 빈 칸에 체크한 때만 적는다. 처음부터 있던 체크나 체크한 채 글만 고친 조건에는 없다
+export type CheckTimes = Map<string, { removed?: string; added?: string }>
+
+// 편집 기록을 처음부터 따라가며 체크가 바뀐 때를 찾는다. revisions 는 최근 것이 앞이다. 체크한 조건의 줄이 없어진 것도 빠진 것으로 본다.
+// restored 는 우리가 덮은 사람의 글을 되살린 개정의 id 다. 거기서 빠진 체크는 사람이 뺀 것이 아니라 세지 않는다
+export function checkTimes(revisions: Revision[], restored: readonly string[] = []): CheckTimes {
+  const times: CheckTimes = new Map()
+  let before = new Map<string, boolean>()
+  for (const one of [...revisions].reverse()) {
+    // 같은 글의 칸이 여럿이면 하나라도 체크했을 때 체크한 것으로 본다. 겹친 줄을 지운 것이 새 체크로 보이지 않는다
+    const now = new Map<string, boolean>()
+    for (const box of issueConditions(one.body).boxes) now.set(box.text, box.checked || !!now.get(box.text))
+    for (const [text, checked] of before) if (checked && !now.get(text) && !restored.includes(one.id)) times.set(text, { ...times.get(text), removed: one.at })
+    for (const [text, checked] of now) if (checked && before.get(text) === false) times.set(text, { ...times.get(text), added: one.at })
+    before = now
+  }
+  return times
 }
 
 // 해 본 결과가 있어야 채울 수 있는 조건. 코드를 머지한 것만으로는 끝나지 않는다
@@ -543,8 +604,8 @@ export function conditionMark(body: string, repo: string): ConditionMark {
 }
 
 // worker 가 PR 본문에 붙일 글. 이 PR 로 끝낸 줄만 남기고 지운다. 결과가 있어야 하는 조건에는 빈 `확인:` 줄을 두고, 비워 두면 채우지 않은 것으로 읽는다
-export function conditionBlock(url: string, conditions: string[]): string {
-  return [CONDITIONS, `- ${url}`, ...conditions.flatMap((one) => [`  - ${one}`, ...(needsResult(one) ? ["    - 확인:"] : [])])].join("\n")
+export function conditionBlock(url: string, conditions: Pick<Condition, "text" | "detail">[]): string {
+  return [CONDITIONS, `- ${url}`, ...conditions.flatMap(({ text, detail }) => [`  - ${text}`, ...(needsResult(`${text}\n${detail ?? ""}`) ? ["    - 확인:"] : [])])].join("\n")
 }
 
 // PR 본문이 되돌린다고 적은 같은 저장소의 PR 번호. GitHub 의 되돌리기 단추가 `Reverts <owner>/<repo>#<번호>` 를 쓴다

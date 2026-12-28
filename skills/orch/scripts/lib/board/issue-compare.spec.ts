@@ -5,7 +5,7 @@ import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { mock, test } from "node:test"
 import { claimMarker, PEER, type ClaimFixture } from "../../../tests/helpers/claims-fixture.ts"
-import { BODY, command, fixture, marked, NOW, readOnly, within, world, type Options, type Pr, type World } from "../../../tests/helpers/conditions-world.ts"
+import { BODY, command, fixture, marked, NOW, readOnly, started, within, world, type Options, type Pr, type World } from "../../../tests/helpers/conditions-world.ts"
 import { moveFolder } from "../../../tests/helpers/moved-folder.ts"
 import { main as conditionsMain } from "../../board/board-conditions.ts"
 import { askLines, refresh } from "../../board/board-refresh.ts"
@@ -32,8 +32,8 @@ type Play = {
 }
 
 // 회차와 답을 차례로 돌린다. 끝나면 쓰기 호출이 없었는지 본다
-async function play(w: World, options: Options, act: (p: Play) => Promise<void>): Promise<void> {
-  const f = fixture(options)
+async function play(w: World, options: Options, act: (p: Play) => Promise<void>, prepare = (f: ClaimFixture) => f): Promise<void> {
+  const f = prepare(fixture(options))
   let rows: ConditionRow[] = []
   let units: Unit[] = []
   const look = () =>
@@ -69,7 +69,7 @@ async function play(w: World, options: Options, act: (p: Play) => Promise<void>)
         }
       },
     })
-    readOnly(f, w)
+    if (!w.live) readOnly(f, w)
   } finally {
     mock.timers.reset()
   }
@@ -595,4 +595,27 @@ test("answer 와 --pending 의 옵션을 섞거나 빠뜨리면 사용법 오류
   const f = fixture()
   for (const args of [["answer"], ["--file", "x"], ["--pr", "9"], ["--pending", "--pr", "x"], ["--pending", "--dry-run"], ["answer", "--file", "x", "--json"], ["start"]])
     assert.equal((await command(f, plain(), conditionsMain, args)).code, 2, args.join(" "))
+})
+
+test("첫 답을 받은 저장소는 대조 답을 받은 자리에서 체크하고, 받지 않은 저장소는 이슈를 바꾸지 않는다", async () => {
+  for (const [prepare, body] of [
+    [started, BODY.replace("[ ]", "[x]")],
+    [(f: ClaimFixture) => f, BODY],
+  ] as const) {
+    const w: World = { ...plain(), live: { calls: [] } }
+    await play(
+      w,
+      {},
+      async ({ f, round, answer }) => {
+        await round()
+        const got = await answer([yes])
+        assert.equal(got.code, 0, got.out + got.err)
+        assert.equal(/ISSUE-CHECKED .*undo chk-/.test(got.out), body !== BODY)
+        assert.equal(await within(f, w, async () => readSummary(f.repo)!.checked), body === BODY ? 0 : 1)
+        await round()
+      },
+      prepare,
+    )
+    assert.deepEqual([w.body, w.comments, w.live!.calls.length], [body, [], body === BODY ? 0 : 3])
+  }
 })

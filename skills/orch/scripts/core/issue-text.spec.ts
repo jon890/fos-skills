@@ -8,6 +8,8 @@ import {
   conditionBlock,
   conditionMark,
   issueConditions,
+  markConditions,
+  checkTimes,
   needsResult,
   revertedCommits,
   revertedNumbers,
@@ -76,6 +78,75 @@ test("체크 칸이 있어도 조건 제목 아래에 일반 목록이 있으면
   assert.equal(issueConditions("끝나는 조건:\n\n- [ ] 하나\n\n참고 링크:\n- 링크").written, false)
 })
 
+test("조건 하나에 체크하면 본문에서 그 글자 하나만 바뀐다", () => {
+  const bodies = [
+    "- [ ] 하나\r\n- [ ] 둘\r\n\r\n",
+    "앞 글\n\n```\n- [ ] 하나\n```\n\n1. [ ] 하나\n- [ ] 둘\n\n\n",
+    "> - [ ] 하나\n\n<!--\n- [ ] 하나\n-->\n* [ ]  하나\n\t- 설명 [ ] 표시\n- [x] 셋  \n",
+    "- - [ ] 하나\n    이어진 줄은 다르다\n- [ ] 둘 [ ] 셋",
+  ]
+  for (const body of bodies) {
+    const target = issueConditions(body).boxes[0]
+    const done = markConditions(body, [target], true)
+    assert.deepEqual(done.changed, [target.text])
+    const changed = [...body].flatMap((ch, i) => (ch === done.body[i] ? [] : [i]))
+    assert.deepEqual([done.body.length, changed.length, done.body[changed[0]]], [body.length, 1, "x"], JSON.stringify(body))
+    assert.equal(markConditions(done.body, [target], false).body, body)
+  }
+})
+
+test("여러 줄로 쓴 조건은 첫 줄의 체크만 바뀐다", () => {
+  const body = "- [ ] 앞줄\r\n  뒷줄 [ ] 표시\r\n- [ ] 다른 것\r\n"
+  assert.equal(markConditions(body, [{ text: "앞줄 뒷줄 [ ] 표시" }], true).body, "- [x] 앞줄\r\n  뒷줄 [ ] 표시\r\n- [ ] 다른 것\r\n")
+})
+
+test("같은 글이 두 번 있거나, 글이나 아래 설명이 바뀌었거나, 이미 체크한 조건은 바꾸지 않는다", () => {
+  const cases: [string, { text: string; detail?: string }][] = [
+    ["- [ ] 하나\n- [ ] 하나", { text: "하나" }],
+    ["- [ ] 바뀐 글", { text: "하나" }],
+    ["- [ ] 하나\n  - 더한 설명", { text: "하나" }],
+    ["- [x] 하나", { text: "하나" }],
+  ]
+  for (const [body, one] of cases) assert.deepEqual(markConditions(body, [one], true), { body, changed: [] })
+})
+
+test("편집 기록에서 조건마다 체크가 마지막으로 빠진 때와 들어간 때를 읽는다", () => {
+  const history = ["- [x] 하나\n- [ ] 둘", "- [ ] 하나\n- [x] 둘", "- [x] 둘", "- [ ] 하나\n- [x] 둘"].map((body, i) => ({ id: String(i), at: `t${i}`, body })).reverse()
+  assert.deepEqual(
+    [...checkTimes(history)],
+    [
+      ["하나", { removed: "t1" }],
+      ["둘", { added: "t1" }],
+    ],
+  )
+  assert.equal(checkTimes([]).size, 0)
+})
+
+test("우리가 되살린 개정에서 빠진 체크는 뺀 때로 세지 않고, 그 뒤에 사람이 뺀 체크는 센다", () => {
+  const bodies = ["- [ ] 하나", "- [ ] 하나\n  - 설명", "- [x] 하나", "- [ ] 하나\n  - 설명", "- [x] 하나\n  - 설명", "- [ ] 하나\n  - 설명"]
+  const history = bodies.map((body, i) => ({ id: String(i), at: `t${i}`, body })).reverse()
+  assert.deepEqual(checkTimes(history.slice(2)).get("하나"), { added: "t2", removed: "t3" })
+  assert.deepEqual(checkTimes(history.slice(2), ["3"]).get("하나"), { added: "t2" })
+  assert.deepEqual(checkTimes(history, ["3"]).get("하나"), { added: "t4", removed: "t5" })
+})
+
+test("체크한 채 글만 고친 조건은 체크가 새로 들어간 것으로 보지 않는다", () => {
+  const history = ["- [x] 화면이 열린다", "- [x] 화면이 열린디"].map((body, i) => ({ id: String(i), at: `t${1 - i}`, body }))
+  assert.deepEqual([...checkTimes(history)], [["화면이 열린디", { removed: "t1" }]])
+})
+
+test("같은 글의 조건이 두 번 있을 때 겹친 줄을 지운 것은 새 체크로 보지 않는다", () => {
+  for (const twice of ["- [x] 하나\n- [ ] 하나", "- [ ] 하나\n- [x] 하나"]) {
+    const history = ["- [x] 하나", twice].map((body, i) => ({ id: String(i), at: `t${1 - i}`, body }))
+    assert.equal(checkTimes(history).size, 0)
+  }
+})
+
+test("아래 설명에만 운영에서 확인하라고 적은 조건에도 확인 줄을 둔다", () => {
+  const { boxes } = issueConditions("- [ ] 새 화면이 열린다\n  - 운영 환경에서 확인한다")
+  assert.match(conditionBlock("https://github.com/jon890/fos-skills/issues/12", boxes), /새 화면이 열린다\n {4}- 확인:$/)
+})
+
 const MARK = "<!-- orch-completes-conditions -->"
 const claim = `${MARK}\n- https://github.com/jon890/fos-skills/issues/12\n  - 조건 하나\n  - 운영에서 확인한다\n    - 확인: 200 을 받았다`
 
@@ -113,7 +184,7 @@ test("조건 표식이 두 번 있거나 형식이 틀리면 한 줄도 쓰지 �
 })
 
 test("붙일 글은 그대로 읽히고, 비워 둔 확인 줄은 결과가 없는 것으로 읽는다", () => {
-  const found = conditionMark(conditionBlock("https://github.com/jon890/fos-skills/issues/12", ["코드를 고친다", "운영에 배포한다"]), "jon890/fos-skills")
+  const found = conditionMark(conditionBlock("https://github.com/jon890/fos-skills/issues/12", [{ text: "코드를 고친다" }, { text: "운영에 배포한다" }]), "jon890/fos-skills")
   assert.deepEqual(found.claims[0].conditions, [
     { text: "코드를 고친다", result: null },
     { text: "운영에 배포한다", result: null },
@@ -125,7 +196,13 @@ test("붙일 글은 그대로 읽히고, 비워 둔 확인 줄은 결과가 없�
 test("인용이나 코드처럼 시작하는 조건 글도 붙인 그대로 읽고, 함께 적은 조건을 버리지 않는다", () => {
   const texts = issueConditions("- [ ] > 90% 커버리지\n- [ ] >= 3 개\n- [ ] ``` 로 감싼다\n- [ ] 다른 조건").boxes.map((one) => one.text)
   assert.equal(texts.length, 4)
-  const found = conditionMark(conditionBlock(ISSUE, texts), "jon890/fos-skills")
+  const found = conditionMark(
+    conditionBlock(
+      ISSUE,
+      texts.map((text) => ({ text })),
+    ),
+    "jon890/fos-skills",
+  )
   assert.deepEqual(
     found.claims[0]?.conditions.map((one) => one.text),
     texts,

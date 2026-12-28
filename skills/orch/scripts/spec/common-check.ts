@@ -5,6 +5,7 @@
 //   COMMON-OK <저장소>               정리했고 빠진 값이 없다. 공통 지시서가 없는 저장소는 값만 본다
 //   COMMON-COPY <저장소> [빠진 값]   옛 사본이 남았다
 //   COMMON-VALUES <저장소> <빠진 값> 값이 빠졌다
+//   COMMON-SCOPE <저장소> <경로:줄> 작업 범위를 예상 파일로 좁히던 옛 문장이 남았다
 //   COMMON-FAIL <저장소> <이유>      설정이나 파일을 읽지 못했거나 규칙 이름이 틀렸다. 작업 폴더를 정하지 못한 등록 저장소도 이 줄로 알리고 나머지를 본다
 // 종료 코드: 0 모두 COMMON-OK, 1 하나라도 아니다, 2 인자가 틀렸거나 등록 목록을 읽지 못했거나 볼 저장소가 하나도 없다.
 // 아무것도 보지 않은 것을 통과로 보지 않는다.
@@ -17,7 +18,8 @@ import { folderDoubt } from "../lib/folder-place.ts"
 import { mainCheckout } from "../lib/git.ts"
 import { orcaJson } from "../lib/orca.ts"
 import { trackedFile, pathOf } from "../lib/paths.ts"
-import { COMMON_FILE, readCommonDocument } from "../lib/spec/common-document.ts"
+import { COMMON_FILE, readCommonDocument, readMaybe } from "../lib/spec/common-document.ts"
+import { oldScopeLines } from "../lib/spec/common-rules.ts"
 import { renderHelp, usageLine } from "../lib/help/format.ts"
 import { SPEC_HELP } from "../lib/help/spec.ts"
 import { shQuote } from "../lib/py.ts"
@@ -41,6 +43,8 @@ export function checkRepo(repo: string): { ok: boolean; line: string } {
       )
     if (done.missing.length) return bad("VALUES", done.missing.map((row) => row.name).join(", "), done.missing.map((row) => row.fix).join(" / "))
     if (done.errors.length) return bad("FAIL", done.errors.join("; "))
+    const scope = done.state === "own" ? oldScopeLines(readMaybe(done.file) ?? "") : []
+    if (scope.length) return bad("SCOPE", scope.map((line) => `${done.file}:${line}`).join(", "), "목표와 할 일이 정하는 범위에 맞게 저장소 문장을 확인한다")
     return { ok: true, line: `COMMON-OK ${repo}` }
   } catch (e) {
     return bad("FAIL", (e as Error).message.split("\n")[0])

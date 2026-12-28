@@ -142,6 +142,7 @@
 | `store/board/handoffs/noticed.json` | 거절했지만 읽은 것으로 적지 않은 인계, 질문 전달, 주소 변경 메시지 가운데 이미 알린 것의 id 를 적는다. | [`handoff-noticed.schema.ts`](../skills/orch/scripts/lib/distribution/handoff-noticed.schema.ts) |
 | `store/board/handoffs/seen.json` | `orch board handoff --sync` 가 처리를 끝낸 인계 메시지와 질문 전달 메시지의 id 를 적는다. | [`handoff-seen.schema.ts`](../skills/orch/scripts/lib/distribution/handoff-seen.schema.ts) |
 | `store/board/issue-compare.json` | 이슈의 끝나는 조건과 머지된 PR 을 대조하라고 메인 세션에 보낸 자료와, 코드의 검사를 통과한 답을 적는다. | [`issue-compare.schema.ts`](../skills/orch/scripts/lib/board/issue-compare.schema.ts) |
+| `store/board/issue-conditions.json` | 이슈의 조건으로 닫기를 시작해도 된다는 사용자의 첫 답과, 이슈 본문의 체크를 넣고 뺀 기록, 덮은 글을 되살린 개정, 고치는 동안 단 짧은 맡음 댓글을 적는다. | [`issue-check.schema.ts`](../skills/orch/scripts/lib/board/issue-check.schema.ts) |
 | `store/board/issues.json` | 보드 항목과 GitHub 이슈의 연결, 이슈를 닫은 기록, 이슈 기능을 켜기 전부터 있던 항목을 적는다. | [`issues.schema.ts`](../skills/orch/scripts/lib/board/issues.schema.ts) |
 | `store/board/refresh-summary.json` | 마지막 보드 새로 고침이나 대조 답이 끝난 때와 바꾼 수, 확인할 것의 수, 실패 이유를 적는다. | [`refresh-summary.schema.ts`](../skills/orch/scripts/lib/board/refresh-summary.schema.ts) |
 | `store/board/relay/<질문 번호>.json` | 원격 인스턴스와 맥 사이에 전하는 질문 하나의 본문, 답, 송신 시각을 적는다. | [`relay.schema.ts`](../skills/orch/scripts/lib/distribution/relay.schema.ts) |

@@ -31,7 +31,7 @@ import { randomUUID } from "node:crypto"
 import { existsSync, readFileSync, realpathSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { basename, isAbsolute, join, relative, sep } from "node:path"
-import { captured, handingOver, handoffCommit, handoffEnv, Refused, runRelayFollowups, sendHandoff, syncHandoffs, type Env } from "../../board/board-handoff.ts"
+import { captured, capturedAsync, handingOver, handoffCommit, handoffEnv, Refused, runRelayFollowups, sendHandoff, syncHandoffs, type Env } from "../../board/board-handoff.ts"
 import { boardWorkerRows } from "../../core/board-workers.ts"
 import {
   candidates,
@@ -54,7 +54,7 @@ import { specGoal } from "../../core/issue-text.ts"
 import { notifyAddress } from "./address-notice.ts"
 import { boardPath } from "../board/board-file.ts"
 import { readBoard } from "../board/board.ts"
-import { claimContext, ClaimError, parseIssueUrl, readClaims, sameSide, withClaimLock } from "./claims.ts"
+import { claimContext, ClaimError, formalClaims, parseIssueUrl, readClaims, sameSide, withClaimLock } from "./claims.ts"
 import { readConfigFile } from "../config.ts"
 import { locked } from "../flock.ts"
 import { ghRepoVisibility } from "../github/gh.ts"
@@ -298,7 +298,7 @@ function collectLines(lines: string[], notices: Notice[], log: (line: string) =>
 }
 
 async function syncInbox(env: Env, run: string, relayOnly: boolean, notices: Notice[], log: (line: string) => void): Promise<void> {
-  const done = await locked(lockFile(env.repo), () => captured(() => syncHandoffs(env, run, { relayOnly })))
+  const done = await locked(lockFile(env.repo), () => capturedAsync(() => syncHandoffs(env, run, { relayOnly })))
   // HANDOFF-SKIP 은 상대 등록이나 머신 정책을 고치면 풀리는 보류만 알린다. 보류한 메시지는 읽은 것으로 적지 않고 noticed.json 에 남아 줄도 한 번만 나온다.
   // 다시 봐도 같아 끝낸 메시지는 여기서 고칠 것이 없어 기록에만 남긴다
   const noticed = readNoticed(env.repo)
@@ -466,7 +466,7 @@ function factsOf(repo: string, id: string, item: Item, waiting: Waiting): Facts 
   let holder: Facts["holder"] = "none"
   if (issue) {
     const ctx = claimContext(repo, issue)
-    const { state } = readClaims(ctx)
+    const state = formalClaims(readClaims(ctx).state, { login: ctx.login, mac: ctx.self.id })
     holder = state.pending ? "other" : !state.holder ? "none" : sameSide(state.holder, { login: ctx.login, mac: ctx.self.id }) ? "self" : "other"
   }
   return {
