@@ -179,6 +179,8 @@ describe("docker-gate: 빌드를 시작하기 전에 공유 Docker VM 의 여유
   test("실제로 이미지를 빌드하는 프로세스만 빌드로 본다", () => {
     for (const line of [
       "docker build .",
+      "docker image build -t x .",
+      "docker --context c builder build .",
       "/opt/homebrew/bin/docker --context c buildx build -t x .",
       "/x/cli-plugins/docker-buildx buildx build .",
       "docker buildx bake",
@@ -192,6 +194,10 @@ describe("docker-gate: 빌드를 시작하기 전에 공유 Docker VM 의 여유
     }
     for (const line of [
       "docker run build",
+      "docker image ls",
+      "docker image rm build",
+      "docker builder prune -f --max-used-space 20000000000",
+      "docker-buildx buildx prune",
       "docker compose up -d",
       "docker-compose up --build",
       "docker compose logs build",

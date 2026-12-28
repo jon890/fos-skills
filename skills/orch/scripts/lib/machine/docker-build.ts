@@ -33,7 +33,9 @@ export function isBuild(commandLine: string): boolean {
   const count = globalCount(args)
   if (count === null) return false
   const [sub, ...tail] = args.slice(count)
-  if (sub === "buildx") return ["build", "b", "bake"].includes(verb(tail, BUILDX_VALUE_OPTIONS))
+  // `docker builder` 는 buildx 의 다른 이름이고, buildx 없이 돌면 `docker builder build` 가 옛 빌더의 빌드다
+  if (sub === "buildx" || sub === "builder") return ["build", "b", "bake"].includes(verb(tail, BUILDX_VALUE_OPTIONS))
+  if (sub === "image") return tail[0] === "build"
   if (sub === "compose") return verb(tail, COMPOSE_VALUE_OPTIONS) === "build"
   return sub === "build"
 }
