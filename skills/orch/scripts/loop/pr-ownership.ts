@@ -3,7 +3,7 @@
 // 번호와 근거(prBy)는 같은 틱에서 앞서 도는 클라우드 PR 찾기(steps/cloud-prs.ts)가 적는다. 근거가 없는 옛 기록도 그때 지금 본문으로 채운다.
 import { issueKey } from "../core/issue-text.ts"
 import { cloudRecords, ofFeature, surePr } from "../lib/cloud/records.ts"
-import { parseIssueUrl, readClaims } from "../lib/distribution/claims.ts"
+import { formalClaims, parseIssueUrl, readClaims } from "../lib/distribution/claims.ts"
 import { readRecords, recordedAtOf, type HandoffRecord } from "../lib/distribution/handoff-records.ts"
 import { launchHistory } from "../lib/launch/launch-history.ts"
 import { allLaunches } from "../lib/launch/launched.ts"
@@ -60,7 +60,7 @@ function localBranches(repo: string): (pr: number, branch: string) => boolean {
       if (item.branch !== branch) continue
       const issue = parseIssueUrl(item.issue)
       if (!issue) continue
-      const { state } = readClaims({ cwd: repo, issue })
+      const state = formalClaims(readClaims({ cwd: repo, issue }).state, { mac: self.id })
       if (!state.pending && state.holder?.mac === self.id) return true
     }
     return false

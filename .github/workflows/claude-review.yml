@@ -1,0 +1,263 @@
+name: Claude 리뷰
+
+# PR 을 Claude 가 리뷰한다. 판단 기준은 docs/code-review.md, 범위 계산과 게시는 scripts/pr/claude-review.ts 가 갖는다.
+# claude-review 체크의 성공은 지금 HEAD 를 끝까지 봤고 머지를 막는 지적(P0, P1, P2)이 없다는 뜻이다. 다시 부르는 방법은 docs/contributing.md 에 있다.
+#
+# 공개 저장소다. pull_request 는 포크 PR 에 비밀값을 주지 않는다. 포크 코드와 비밀값이 만나는 pull_request_target 을 쓰지 않는다.
+# 모델을 부르는 job 은 읽기 권한만, 게시하는 job 은 쓰기 권한만 갖고 PR 의 코드를 받지 않는다.
+on:
+  pull_request:
+    # edited 는 PR 의 base 를 바꿨을 때 새로 들어온 변경을 보려는 것이다. 제목이나 본문만 고쳤으면 볼 변경이 없어 모델을 부르지 않고 앞 결과대로 끝난다.
+    # 이때 job 을 건너뛰지 않는다. 건너뛴 체크가 앞의 성공을 가린다.
+    types: [opened, reopened, ready_for_review, synchronize, edited]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: 리뷰할 PR 번호
+        required: true
+        type: string
+      full:
+        description: 지난 리뷰와 상관없이 PR 전체를 다시 본다
+        type: boolean
+        default: false
+
+permissions: {}
+
+# 새 push 와 손으로 부른 실행은 앞 리뷰를 취소한다.
+# Ready 전환과 PR 글 수정은 취소하지 않고 기다린다. 같은 커밋에서 Draft 와 Ready 를 오가면, 앞 리뷰가 끝난 뒤 새로 볼 변경이 없음을 확인하고 모델을 부르지 않는다.
+# Draft 라 건너뛸 실행은 묶음을 따로 둔다. Ready 전환과 push 가 겹치면 옛 Draft 값을 담은 push 이벤트가 뒤에 와서 돌던 리뷰를 취소하고 자기는 건너뛴다.
+concurrency:
+  group: claude-review-${{ github.event.pull_request.number || inputs.pr_number }}${{ github.event.pull_request.draft && '-draft' || '' }}
+  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' || github.event.action == 'synchronize' }}
+
+env:
+  PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
+
+jobs:
+  # 볼 범위를 정하고, diff 가 크면 파일 단위로 나눈다. 모델을 부르지 않고 비밀값도 받지 않는다.
+  prepare:
+    name: claude-review-prepare
+    # 닫힌 PR 의 글을 고쳐도 edited 가 오므로 열린 PR 만 본다.
+    # action 은 봇이 부른 실행을 거절하므로 봇의 PR 은 뺀다. 손으로 부른 실행의 포크 확인은 prepare 단계가 한다.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.state == 'open' &&
+       !github.event.pull_request.draft &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       github.event.pull_request.user.type != 'Bot')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      needed: ${{ steps.prepare.outputs.needed }}
+      skipped: ${{ steps.prepare.outputs.skipped }}
+      head: ${{ steps.prepare.outputs.head }}
+      ancestor: ${{ steps.prepare.outputs.ancestor }}
+      model: ${{ steps.prepare.outputs.model }}
+      scope: ${{ steps.prepare.outputs.scope }}
+      schema: ${{ steps.prepare.outputs.schema }}
+      key: ${{ steps.prepare.outputs.key }}
+      parts: ${{ steps.prepare.outputs.parts }}
+      matrix: ${{ steps.prepare.outputs.matrix }}
+    steps:
+      # refs/pull/<번호>/head 는 이 저장소의 PR head 다. 범위를 계산하려고 이력을 모두 받는다.
+      - name: PR head 받기
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: refs/pull/${{ env.PR_NUMBER }}/head
+          fetch-depth: 0
+          persist-credentials: false
+      # PR 이 고친 스크립트나 지시문, 기준을 쓰지 않는다.
+      - name: 리뷰 도구를 기본 브랜치에서 받기
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: .claude-review/tools
+          persist-credentials: false
+          sparse-checkout: |
+            /package.json
+            /.github/
+            /docs/code-review.md
+            /modules/kit/is-main.ts
+            /scripts/pr/
+            /skills/pr-review/references/new-adr.md
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          check-latest: true
+          package-manager-cache: false
+      # 기본 브랜치에 도구가 없으면(이 workflow 를 처음 들여오는 PR) 건너뛴다. 뒤 job 도 건너뛰어 claude-review 는 성공이 되지 않는다.
+      - name: 볼 범위와 입력 준비
+        id: prepare
+        if: hashFiles('.claude-review/tools/scripts/pr/claude-review.ts') != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVIEW_FULL: ${{ inputs.full || false }}
+        run: node .claude-review/tools/scripts/pr/claude-review.ts prepare .claude-review/input
+      - name: 부분마다 읽을 입력 넘기기
+        if: steps.prepare.outputs.needed == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: claude-review-input
+          path: .claude-review/input
+          include-hidden-files: true
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
+
+  # 부분마다 하나씩 동시에 돈다. 작은 PR 은 부분이 하나다.
+  # 한 부분이 실패해도 나머지는 끝까지 돌려, 실패한 job 만 다시 돌리면 되게 한다.
+  # 주간 한도가 풀린 뒤에도 그렇게 하도록 입력과 결과를 14일 보관한다.
+  run:
+    # 머지 큐는 <리뷰 체크>-run 이라는 이름의 job 만 리뷰 계정의 사용 한도로 실패했는지 본다(core/merge-readiness.ts 의 reviewCheckName).
+    # 이름에 부분 번호를 붙이면 한도로 실패한 부분을 일반 CI 실패로 읽는다. 번호는 단계 이름에 적는다.
+    name: claude-review-run
+    needs: prepare
+    if: needs.prepare.outputs.needed == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      # 준비한 뒤 새 커밋이 올라와도 모든 부분이 같은 커밋을 읽는다. 모델이 부르는 쪽까지 읽도록 저장소 전체를 받는다.
+      - name: PR head 받기
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ needs.prepare.outputs.head }}
+          fetch-depth: 0
+          persist-credentials: false
+      # 비밀값이 있는 실행에서 PR 이 고친 스크립트나 지시문, 기준을 쓰지 않는다.
+      - name: 리뷰 도구를 기본 브랜치에서 받기
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: .claude-review/tools
+          persist-credentials: false
+          sparse-checkout: |
+            /package.json
+            /.github/
+            /docs/code-review.md
+            /modules/kit/is-main.ts
+            /scripts/pr/
+            /skills/pr-review/references/new-adr.md
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          check-latest: true
+          package-manager-cache: false
+      - name: 읽을 입력 받기
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          name: claude-review-input
+          path: .claude-review/input
+      # github_token 을 주면 action 이 Claude App 의 쓰기 토큰을 받지 않고 이 job 의 읽기 권한만 쓴다.
+      # 도구는 읽기뿐이고, 저장소 밖과 토큰이 남는 자리(/proc, .git)는 읽지 못한다.
+      - name: Claude 가 읽고 JSON 을 낸다${{ matrix.part.label }}
+        id: claude
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          prompt: ${{ matrix.part.prompt }}
+          claude_args: |
+            --model ${{ needs.prepare.outputs.model }}
+            --tools Read,Grep,Glob
+            --disallowedTools "Read(//proc/**),Read(./.git/**)"
+            --permission-mode dontAsk
+            --setting-sources user
+            --json-schema '${{ needs.prepare.outputs.schema }}'
+      # 앞 단계가 실패해도 돌아 이유를 게시 job 에 넘긴다. 토큰은 값이 아니라 있는지(true, false)만 받는다.
+      - name: 결과나 실패한 이유 기록
+        if: ${{ !cancelled() }}
+        env:
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+          REVIEW_KEY: ${{ needs.prepare.outputs.key }}
+          REVIEW_PART: ${{ matrix.part.number }}
+          REVIEW_RESULT: ${{ steps.claude.outputs.structured_output }}
+          REVIEW_TOKEN_READY: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
+        run: node .claude-review/tools/scripts/pr/claude-review.ts record .claude-review/result
+      - name: 결과 넘기기
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: claude-review-result-${{ matrix.part.number }}
+          path: .claude-review/result
+          include-hidden-files: true
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
+
+  publish:
+    # 건너뛴 job 에서도 이름이 그대로 남도록 표현식을 쓰지 않는다.
+    # 손으로 부른 실행의 job 은 기본 브랜치 커밋에 붙는다. PR HEAD 의 체크는 마지막 단계가 따로 만든다.
+    name: claude-review
+    needs: [prepare, run]
+    # 앞 job 이 실패해도 돌아 체크를 실패로 남긴다. 준비를 건너뛰었으면(Draft, 포크, 봇, 도구 없음) 함께 건너뛴다.
+    if: ${{ !cancelled() && (needs.prepare.result == 'failure' || needs.prepare.outputs.needed != '') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+      checks: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          check-latest: true
+          package-manager-cache: false
+      # 받지 못한 부분은 게시 단계가 번호를 적고 실패한다.
+      - name: 부분마다 낸 결과 받기
+        if: needs.prepare.outputs.needed == 'true'
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          pattern: claude-review-result-*
+          path: .claude-review/result
+          merge-multiple: true
+      - name: 리뷰 게시
+        id: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVIEW_PREPARE: ${{ needs.prepare.result }}
+          REVIEW_JOB: ${{ needs.run.result }}
+          REVIEW_NEEDED: ${{ needs.prepare.outputs.needed }}
+          REVIEW_SKIPPED: ${{ needs.prepare.outputs.skipped }}
+          REVIEW_HEAD: ${{ needs.prepare.outputs.head }}
+          REVIEW_ANCESTOR: ${{ needs.prepare.outputs.ancestor }}
+          REVIEW_SCOPE: ${{ needs.prepare.outputs.scope }}
+          REVIEW_KEY: ${{ needs.prepare.outputs.key }}
+          REVIEW_PARTS: ${{ needs.prepare.outputs.parts }}
+        run: node scripts/pr/claude-review.ts publish .claude-review/result
+      # 앞 실행의 claude-review-run 이 실패나 취소로 남아 머지를 막지 않게 그 이름의 체크도 같은 결과로 남긴다.
+      # 시작 시각을 적어야 머지 큐가 앞 실행보다 나중 것으로 고른다. 링크는 이 job 의 로그라 한도로 실패했는지도 읽을 수 있다.
+      - name: 손으로 부른 결과를 PR HEAD 의 체크로 남기기
+        if: always() && github.event_name == 'workflow_dispatch' && needs.prepare.outputs.head != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD: ${{ needs.prepare.outputs.head }}
+          CONCLUSION: ${{ job.status }}
+          REASON: ${{ steps.publish.outputs.reason || '실행 로그를 본다' }}
+          JOB_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/job/${{ job.check_run_id }}
+        run: |
+          started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          for name in claude-review-run claude-review; do
+            gh api "repos/$GITHUB_REPOSITORY/check-runs" --method POST --silent \
+              -f name="$name" -f head_sha="$HEAD" -f status=completed \
+              -f started_at="$started" \
+              -f conclusion="$CONCLUSION" -f details_url="$JOB_URL" \
+              -f "output[title]=Claude 리뷰" -f "output[summary]=$REASON"
+          done

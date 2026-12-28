@@ -36,6 +36,7 @@ export const RULE_NAMES: readonly string[] = [
   "docs-with-code",
   "migration",
   "verify",
+  "regression-test",
   "heavy-queue",
   "wait-for-checks",
   "integration-evidence",
@@ -120,6 +121,12 @@ export const RETIRED_RULES: Readonly<Record<string, string>> = {
 
 const LINE_BREAK = /\r\n|[\n\r\u2028\u2029]/
 export const splitRuleLines = (text: string): string[] => text.split(LINE_BREAK)
+
+// 옛 범위 규칙의 문구를 알린다. 코드 블록의 예시와 HTML 표지는 판정에서 뺀다.
+export function oldScopeLines(text: string): number[] {
+  const old = /지시서\s+범위(?:를\s+넘는\s+변경|\s*밖의\s+파일은\s+고치지\s+않는다)|PLAN-PATHS-MISSING.*모아.*묻는다/
+  return outsideFences(splitRuleLines(text)).flatMap((line, index) => (old.test(line.replace(/<!--.*?-->/g, "")) ? [index + 1] : []))
+}
 
 // 최상위 목록 항목. 들여쓴 줄과 그 사이 빈 줄까지 한 항목이고 끝의 빈 줄은 뺀다. 줄 번호는 0부터이고 end 는 다음 줄이다
 export type TopItem = { head: number; end: number; lines: string[]; name: string | null }

@@ -190,3 +190,14 @@ test("확인에 45초가 걸려도 회차는 그 뒤부터 30초를 쓰고, 50�
     }
   }
 })
+
+test("조회는 제때 끝났고 그 뒤 Orca 가 알림을 거절하면 시간이 모자랐다고 적지 않고 진짜 이유만 적는다", async () => {
+  await clocked(async () => {
+    const f = fixture()
+    const w = world({ run: "run_main", prs: { 9: { body: "표식 없는 PR 의 본문" } }, noticeFails: "failed" })
+    // 조회의 시한 25초와 회차의 시한 30초 사이에 거절한다
+    w.onOrca = (name) => void (name === "send" && mock.timers.tick(27_000))
+    await round(f, w)
+    assert.equal((await summary(f, w))!.error, "메인 세션에 알리지 못했다. Orca 가 알림을 거절했다")
+  })
+})

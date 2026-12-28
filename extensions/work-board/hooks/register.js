@@ -38,7 +38,7 @@ export { openPrRowTexts, parseStep, stepBody, stepProgress, stepRows, waitReason
 //      worktree 는 그 항목을 맡은 worker 의 워크트리 이름이다. 창이 그 worker 상태를 항목 아래에 붙인다.
 //      workers 는 항목 아래 worker 줄 목록이다(modules/work-board/board.schema.ts 의 Worker). 창은 저장된 status 를 읽기만 하고 판정하지 않는다.
 //        작업 중(working) 줄은 한 줄씩 「⚙ 역할 워크트리  PR #N CI …  Orca 상태」 로 그린다(리뷰·검증 줄의 PR 은 줄의 pr, 곧 대상 PR).
-//        끊김(lost) 줄은 「⚠ 끊김 역할 워크트리」 로, 끝남(done) 줄은 「✓ 끝난 worker N」 한 줄로 묶는다. 접힌 항목은 끊기거나 멈춘 worker 의 수만 막대 줄에 적는다. 그 줄은 단추라 누르면 끝남 줄만 그 아래에 펼친다.
+//        끊김(lost) 줄은 「⚠ 끊김 역할 워크트리」 로, 끝남(done) 줄은 「✓ 끝난 worker N」 한 줄로 묶는다. 접힌 항목은 끊기거나 멈춘 worker 의 수만 막대 줄에 적는다. 그 줄은 버튼이라 누르면 끝남 줄만 그 아래에 펼친다.
 //        완료 항목은 작업 중 줄만 그린다. 작업 중 줄이 있으면 「worker 없음」 을 그리지 않는다.
 //        workers 칸이 없는 옛 항목은 worktree 칸의 worker 하나를 붙인다(workerRowsFor).
 //      status: decide(결정 필요), doing(진행 중), wait(대기), done(완료)
@@ -744,7 +744,7 @@ export function stepSummary(rows, progress) {
 }
 
 // 요약 줄을 눌러 펼칠 줄. 번호 있는 단계 줄만이고 참고 줄은 빠진다(참고 줄은 foldedSteps 가 목록을 펼친 항목에서만 함께 그린다)
-// 위아래는 지금 단계 줄보다 앞에 적혔는지 뒤에 적혔는지로 정한다(foldedSteps). 줄이 없으면 그 요약은 단추가 아니다
+// 위아래는 지금 단계 줄보다 앞에 적혔는지 뒤에 적혔는지로 정한다(foldedSteps). 줄이 없으면 그 요약은 버튼이 아니다
 export function foldLists(rows) {
   return {
     done: rows.filter((row) => row.step && row.state === "done"),
@@ -2699,7 +2699,7 @@ export function register(on) {
     // 단계 한 줄: 표시 칸(끝냄 ✓, 지금 ▶, 남음과 참고 줄은 빈칸)과 본문. 모든 줄의 번호와 본문이 같은 열에서 시작하고,
     // 본문이 줄바꿈되면 뒷줄도 본문 열에서 시작한다. 끝낸 줄은 취소선과 흐림, 지금 단계는 굵게, 참고 줄은 흐리게 그린다
     // 활동 표시(작업 중, 답 기다림, 터미널 이동)는 본문과 한 칸씩 띄운다. extra 는 제 간격을 글에 담고 있어 그 한 칸을 더하지 않는다
-    // extra 는 본문 뒤에 붙일 것이다. 글이면 흐리게 붙이고, 노드 배열이면(접힌 보기의 요약 단추) 본문과 가로로 늘어놓는다
+    // extra 는 본문 뒤에 붙일 것이다. 글이면 흐리게 붙이고, 노드 배열이면(접힌 보기의 요약 버튼) 본문과 가로로 늘어놓는다
     const stepLine = (key, row, extra, activity, activityKey = key) => {
       const look = row.state === "done" ? { dimColor: true, strikethrough: true } : row.state === "now" ? { bold: true } : row.state === "note" ? { dimColor: true } : {}
       const parts = activityParts(activityKey, activity)
@@ -2727,9 +2727,9 @@ export function register(on) {
       })
     }
 
-    // 요약 줄을 누르는 단추. 접힌 글은 요약 글 그대로고 펼친 글은 뒤에 「 접기」 를 붙인다
+    // 요약 줄을 누르는 버튼. 접힌 글은 요약 글 그대로고 펼친 글은 뒤에 「 접기」 를 붙인다
     // 수 하나(「끝낸 단계 2개」)가 두 줄로 갈리지 않도록 그 안의 띄어쓰기는 줄바꿈하지 않는 공백(U+00A0)으로 쓴다
-    const shownFolds = new Set() // 이번 그림에서 단추로 그린 「<항목 id>:<종류>」
+    const shownFolds = new Set() // 이번 그림에서 버튼으로 그린 「<항목 id>:<종류>」
     const nbsp = (text) => text.replace(/ /g, "\u00a0")
     // text 의 띄어쓰기는 부르는 쪽이 정한다. glue 는 「접기」 앞에 둘 공백이다
     const foldButton = (item, kind, text, glue = " ", look = { dimColor: true }) => {
@@ -2782,7 +2782,7 @@ export function register(on) {
         children: [line, ...(lost ? [dim("url", "  세션 주소를 읽지 못했어요. 웹 목록에서 orch-" + row.id + " 를 찾아요")] : [])],
       })
     }
-    // 항목 아래의 클라우드 작업은 요약 한 줄이고 단추다
+    // 항목 아래의 클라우드 작업은 요약 한 줄이고 버튼이다
     const itemClouds = (item, rows) => {
       if (rows.length === 0) return []
       shownFolds.add(item.id + ":cloud")
@@ -2792,9 +2792,9 @@ export function register(on) {
     }
 
     // 접힌 보기의 단계 한 줄: 지금 단계 뒤에 끝낸 단계와 남은 단계의 수를 붙인다
-    // 수는 줄이 있으면 단추다. 누르면 그 줄들을 적힌 순서대로 지금 단계 줄 위아래에 끼운다
+    // 수는 줄이 있으면 버튼이다. 누르면 그 줄들을 적힌 순서대로 지금 단계 줄 위아래에 끼운다
     // 지금 단계 줄보다 앞에 적힌 줄은 위, 뒤에 적힌 줄은 아래다. 단계를 순서와 다르게 끝내도 적힌 순서를 지킨다
-    // 줄이 없으면(수가 progress 값에서 났다) 지금처럼 글만 그린다. 진행 중과 대기 항목만 단추를 그린다
+    // 줄이 없으면(수가 progress 값에서 났다) 지금처럼 글만 그린다. 진행 중과 대기 항목만 버튼을 그린다
     // 지금 단계가 없으면 수가 줄 맨 앞에 온다. 그때는 끝낸 단계 앞에 ✓ 를 붙여 표시 칸에서 시작하고, 끝낸 단계가 없으면 본문 열에서 시작한다
     // prLines 는 PR 줄이다. 접힌 보기에서도 모두 그리고, 순서가 prAfter 인 단계 줄(설계 단계) 바로 뒤에 끼운다
     const foldedSteps = (item, rows, activity, prLines = [], prAfter = -1) => {
@@ -2941,7 +2941,7 @@ export function register(on) {
     }
 
     // 진행 중과 대기 항목은 접혀 제목, 막대 줄, 「▶ 지금 단계」 다. 대기 항목은 지금 단계 대신 막대 줄에 첫 원인을 적는다.
-    // 「자세히」 로 펼친 항목과 결정 필요 항목은 「표시 제목」, 대기 항목의 첫 원인, 막대, 담당·PR 줄(있을 때), 「▶ 지금 단계」, worker 줄을 그린다. 끝낸 단계와 남은 단계는 수 단추로 접는다
+    // 「자세히」 로 펼친 항목과 결정 필요 항목은 「표시 제목」, 대기 항목의 첫 원인, 막대, 담당·PR 줄(있을 때), 「▶ 지금 단계」, worker 줄을 그린다. 끝낸 단계와 남은 단계는 수 버튼으로 접는다
     // 완료 항목은 막대 줄이 없다
     const itemView = (item, section) => {
       const done = section.status === "done"
@@ -2982,7 +2982,7 @@ export function register(on) {
       const worker = (lead && lead.live) || workerFor(item, live.workers) || working.find((row) => row.live)?.live || null
       const barText = (text) => (text ? Text({ color: section.color, wrap: "truncate", children: [text] }) : Text({ dimColor: true, children: ["진행률 없음"] }))
       const barView = barText(bar)
-      // 펼칠 것이 없는 항목에는 단추를 두지 않는다
+      // 펼칠 것이 없는 항목에는 버튼을 두지 않는다
       const more = foldable && (meta.length || rows.length || lines.length || allRows.length || clouds.length || item.worktree || chipOf(item, false))
       if (more) shownFolds.add(item.id + ":detail")
       const detail = more ? foldButton(item, "detail", "자세히") : null
@@ -3024,7 +3024,7 @@ export function register(on) {
         if (row.status === "lost") return indent(key, 2, Text({ key, color: "red", bold: true, wrap: "wrap", children: ["⚠ 끊김 " + (ROLE_LABELS[row.role] || row.role) + " " + row.worktree] }))
         return indent(key, 2, Text({ key, dimColor: true, wrap: "wrap", children: ["✓ " + workerRowLine({ ...row, live: null }, itemPrs)] }))
       }
-      // 끝난 worker 는 요약 한 줄이고 단추다. 펼치면 그 줄 아래에 끝난 줄만 그린다(작업 중과 끊김 줄은 그대로다)
+      // 끝난 worker 는 요약 한 줄이고 버튼이다. 펼치면 그 줄 아래에 끝난 줄만 그린다(작업 중과 끊김 줄은 그대로다)
       const ended = allRows.filter((row) => row.status === "done")
       const pressable = !done && checkable(item)
       const endedOpen = pressable && folded.has(item.id + ":workers")
@@ -3303,7 +3303,7 @@ export function register(on) {
     const looseList = Array.isArray(loose) ? loose : []
     const looseRows = looseList.map((worker) => ({ status: "working", dispatch: worker.id, worktree: worker.worktree }))
     const looseActivity = boardActivity(looseRows, [], activityInput).workers
-    // 상자는 접혀 있고 제목 줄이 단추다. 멈췄거나 오류를 낸 worker 의 수는 접힌 제목에도 적는다
+    // 상자는 접혀 있고 제목 줄이 버튼이다. 멈췄거나 오류를 낸 worker 의 수는 접힌 제목에도 적는다
     const workerBox = () => {
       if (live.errors.workers) return box("live-workers", "yellow", "worker  -", [dim("we", "읽지 못했어요: " + live.errors.workers)])
       shownFolds.add("live-workers:rows")
@@ -3322,7 +3322,7 @@ export function register(on) {
     const workerView = !live.errors.workers && looseList.length === 0 ? [] : [workerBox()]
 
     // 클라우드에서 도는 작업과 시작을 기다리는 작업. 없으면 상자를 그리지 않는다. 기록이 깨졌으면 작업을 놓치지 않게 이유와 읽은 쪽을 함께 보인다
-    // 상자는 접혀 있고 제목 줄이 단추다. 접힌 채로는 읽지 못한 이유만 보인다. 기한이 지났거나 막힌 작업은 제목에 수로만 세고, 이유는 펼친 줄에 있다
+    // 상자는 접혀 있고 제목 줄이 버튼이다. 접힌 채로는 읽지 못한 이유만 보인다. 기한이 지났거나 막힌 작업은 제목에 수로만 세고, 이유는 펼친 줄에 있다
     const cloudBox = (clouds) => {
       const foldable = clouds.sessions.length + clouds.waits.length > 0
       if (foldable) shownFolds.add("live-clouds:rows")
@@ -3410,7 +3410,7 @@ export function register(on) {
         ],
       })
     }
-    // 접힌 상자는 머지할 수 있거나 머지 중인 것만 줄로 보이고, 나머지는 수를 적은 단추 하나로 접는다. 실패와 충돌의 이유는 펼친 줄에 있다
+    // 접힌 상자는 머지할 수 있거나 머지 중인 것만 줄로 보이고, 나머지는 수를 적은 버튼 하나로 접는다. 실패와 충돌의 이유는 펼친 줄에 있다
     const prRows = () => {
       const lines = sortedPrs.filter((pr) => ["merge", "merging"].includes(groupOf(pr))).slice(0, PRS_SHOWN)
       const rest = sortedPrs.filter((pr) => !lines.includes(pr))
@@ -3519,7 +3519,7 @@ export function register(on) {
         children: [Text({ bold: true, children: ["지금 볼 것"] }), ...parts, ...notes],
       })
     }
-    // 상자 아래 한 줄. 고치는 중과 그 밖의 수는 열린 PR 상자의 단추에 있다
+    // 상자 아래 한 줄. 고치는 중과 그 밖의 수는 열린 PR 상자의 버튼에 있다
     const countsView = () => {
       const groups = groupTexts(allPrs, { merge: "머지 가능", verify: PR_GROUPS.verify, running: PR_GROUPS.running, stopped: PR_GROUPS.stopped })
       const texts = [
@@ -3555,7 +3555,7 @@ export function register(on) {
       return [box("section-" + section.status, section.color, section.label + "  " + rows.length, [...causes, ...views], section.status === "done" ? 0 : 1)]
     }
 
-    // 접힌 보기에서 단추가 사라진 목록(줄이 비었거나 항목이 사라짐)은 펼침 상태를 버린다. 다시 생기면 접힌 채 나온다
+    // 접힌 보기에서 버튼이 사라진 목록(줄이 비었거나 항목이 사라짐)은 펼침 상태를 버린다. 다시 생기면 접힌 채 나온다
     // 보드를 읽지 못한 동안에는 지우지 않는다
     const lookNow = lookView()
     const counts = countsView()
@@ -3629,7 +3629,7 @@ export function register(on) {
           ),
         ]
       : []
-    // 이번 조회만 실패한 상자는 단추가 없어도 펼친 상태를 남긴다. 다음 조회가 성공하면 그대로 이어진다
+    // 이번 조회만 실패한 상자는 버튼이 없어도 펼친 상태를 남긴다. 다음 조회가 성공하면 그대로 이어진다
     if (live.errors.prs) shownFolds.add("live-prs:rest")
     if (live.errors.clouds) {
       shownFolds.add("live-clouds:rows")

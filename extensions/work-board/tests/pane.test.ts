@@ -189,7 +189,7 @@ const keys = async (ui, id) => {
   return (box.children as Drawn[]).map((child) => child.props.key)
 }
 
-// 누르기 전에 단추가 그려질 때까지 기다린다. 보드를 읽는 동안에는 단추가 아직 없다
+// 누르기 전에 버튼이 그려질 때까지 기다린다. 보드를 읽는 동안에는 버튼이 아직 없다
 const pressDrawn = async (ui, key) => {
   const until = Date.now() + 3000
   while (!(await ui.find({ type: "Button", key })) && Date.now() < until) await new Promise((done) => setTimeout(done, 50))
@@ -347,7 +347,7 @@ test("열린 PR 이 30개를 넘으면 나머지를 접고 눌러서 펼치고 �
   await ui.unmount()
 })
 
-test("모두 머지할 수 있는 열린 PR 30개는 접어도 모두 보이고, 단추는 검사 수를 펼친다", async ($, on) => {
+test("모두 머지할 수 있는 열린 PR 30개는 접어도 모두 보이고, 버튼은 검사 수를 펼친다", async ($, on) => {
   const { ui, shown } = await mountPrs($, on, 30)
   expect(await shown()).toBe(30)
   expect(await shownText(ui, "pr-1")).not.toContain("CI ")
@@ -1346,7 +1346,7 @@ test("workers 칸이 없는 옛 항목은 지금 그림과 같고 worker 가 없
   await ui.unmount()
 })
 
-// 접힌 보기의 요약 줄(「끝낸 단계 n개」, 「남은 단계 n개」, 「✓ 끝난 worker N」)은 항목별로 펼치고 접는 단추다 (board-summary-toggle)
+// 접힌 보기의 요약 줄(「끝낸 단계 n개」, 「남은 단계 n개」, 「✓ 끝난 worker N」)은 항목별로 펼치고 접는 버튼이다 (board-summary-toggle)
 const FOLD_ROWS = [
   row(),
   row({ role: "follow", worktree: "wf", dispatch: "d3", status: "done", at: "2026-11-13T03:00:00Z", endedAt: "2026-11-13T03:30:00Z" }),
@@ -1371,7 +1371,7 @@ const FOLD_BOARD = () =>
 const folds = async (ui) => (await ui.findAll({ type: "Button" })).map((b) => String(b.props.key)).filter((k) => k.startsWith("fold-") && !k.startsWith("fold-live-") && !k.endsWith("-detail"))
 const foldTexts = async (ui, id) => (await texts(ui, id)).filter((line) => /^(f[dt]-|steps:|wd)/.test(line))
 
-test("요약 줄은 단추이고 누른 항목의 그 목록만 펼쳐진다 (REQ1, REQ6, REQ7)", async ($, on) => {
+test("요약 줄은 버튼이고 누른 항목의 그 목록만 펼쳐진다 (REQ1, REQ6, REQ7)", async ($, on) => {
   await start($, on, liveWorkers, FOLD_BOARD())
   const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
   await openItems(ui, "a", "b", "w")
@@ -1399,7 +1399,7 @@ test("요약 줄은 단추이고 누른 항목의 그 목록만 펼쳐진다 (RE
   await ui.unmount()
 })
 
-test("펼친 단추를 다시 누르면 접히고, 펼친 글에 「접기」 가 보인다 (REQ2)", async ($, on) => {
+test("펼친 버튼을 다시 누르면 접히고, 펼친 글에 「접기」 가 보인다 (REQ2)", async ($, on) => {
   await start($, on, liveWorkers, FOLD_BOARD())
   const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
   await openItems(ui, "a")
@@ -1413,7 +1413,7 @@ test("펼친 단추를 다시 누르면 접히고, 펼친 글에 「접기」 �
   await ui.unmount()
 })
 
-test("끝난 worker 를 펼치면 끝난 줄만 단추 아래에 생기고 작업 중과 끊김 줄 자리는 그대로다 (REQ8)", async ($, on) => {
+test("끝난 worker 를 펼치면 끝난 줄만 버튼 아래에 생기고 작업 중과 끊김 줄 자리는 그대로다 (REQ8)", async ($, on) => {
   const lost = row({ role: "verify", worktree: "wl", dispatch: "d5", status: "lost", pr: 7, at: "2026-11-13T05:00:00Z", endedAt: "2026-11-13T05:10:00Z" })
   await start($, on, liveWorkers, WORKER_BOARD([{ id: "a", title: "w", status: "doing", worktree: "wa", details: FOLD_STEPS, workers: [...FOLD_ROWS, lost] }]))
   const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
@@ -1427,7 +1427,7 @@ test("끝난 worker 를 펼치면 끝난 줄만 단추 아래에 생기고 작�
   await ui.unmount()
 })
 
-test("줄이 없는 요약은 단추가 아니고, 단계가 없는 항목에는 단추가 없다 (REQ7)", async ($, on) => {
+test("줄이 없는 요약은 버튼이 아니고, 단계가 없는 항목에는 버튼이 없다 (REQ7)", async ($, on) => {
   await start(
     $,
     on,
@@ -1475,7 +1475,7 @@ test("지금 단계가 없으면 끝낸 단계 수가 ✓ 를 붙이고 다른 �
   await ui.unmount()
 })
 
-test("완료 항목과 결정 항목에는 요약 단추가 없고, 완료 칸을 펼쳐도 그렇다", async ($, on) => {
+test("완료 항목과 결정 항목에는 요약 버튼이 없고, 완료 칸을 펼쳐도 그렇다", async ($, on) => {
   await start(
     $,
     on,
@@ -1526,7 +1526,7 @@ test("단계를 순서와 다르게 끝내도 펼친 줄은 적힌 자리대로 
   await ui.unmount()
 })
 
-test("목록이 비어 단추가 사라지면 펼침 상태를 버려 다시 생겨도 접힌 채 나온다 (REQ3)", async ($, on) => {
+test("목록이 비어 버튼이 사라지면 펼침 상태를 버려 다시 생겨도 접힌 채 나온다 (REQ3)", async ($, on) => {
   const step = (n, done) => ({ text: n + ". 단계", done })
   let details = [step(1, true), step(2, false), step(3, false)]
   await start($, on, liveWorkers, () => WORKER_BOARD([{ id: "a", title: "첫째", status: "doing", details }]))
@@ -1535,7 +1535,7 @@ test("목록이 비어 단추가 사라지면 펼침 상태를 버려 다시 생
   const reload = () => $.session.start({ cwd: "/repo", surface: "terminal", isInteractive: true })
   await ui.press({ key: "fold-a-todo" })
   expect((await foldTexts(ui, "a")).map((line) => line.split(":")[0])).toEqual(["steps", "ft-0"])
-  // 남은 단계를 모두 끝내면 남은 단계 단추가 사라진다
+  // 남은 단계를 모두 끝내면 남은 단계 버튼이 사라진다
   details = [step(1, true), step(2, true), step(3, true)]
   await reload()
   expect(await ui.find({ type: "Button", key: "fold-a-todo" })).toBeUndefined()

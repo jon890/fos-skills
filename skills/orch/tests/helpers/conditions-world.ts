@@ -40,6 +40,9 @@ export type World = {
   body: string
   prs: Record<number, Pr>
   reopened?: string
+  // 이슈 본문의 편집 기록. 최근 것이 앞이고 맨 앞은 지금 본문이어야 한다. total 은 실제로 고친 횟수다
+  edits?: { id?: string; at: string; body: string; deleted?: boolean }[]
+  total?: number
   comments: { id: number; login: string; body: string; bot?: boolean; editor?: string; editedAt?: string }[]
   // 등록한 메인 Run. 있어야 알린다. notices 는 그 Run 에 보낸 알림의 글이다
   run?: string
@@ -59,9 +62,27 @@ export type World = {
   queries: string[]
   others: string[][]
   onAnswer?: (page: any, q: string) => void
+  // 쓰기를 받는 GitHub 다. 없으면 쓰기 호출은 실패하고 readOnly 가 잡는다. calls 에 보낸 쓰기가 `<방법> <대상>` 으로 남는다.
+  // before 는 호출이 GitHub 에 닿기 전, after 는 GitHub 가 처리한 뒤 답을 받기 전에 부른다. 이름은 calls 와 같고 읽기는 `read now`, `read body`, `GET comment` 다
+  // dead 면 프로세스가 죽은 것이라 모든 호출이 실패한다
+  dead?: boolean
+  live?: { calls: string[]; before?: (name: string) => void; after?: (name: string) => void }
 }
 
-export const marked = (conditions = ["조건 하나"]) => conditionBlock(ISSUE, conditions)
+// 사람이나 다른 컴퓨터가 이슈 본문을 저장한다. 처음 고치면 원래 본문도 개정으로 남고, 같은 본문이면 개정이 늘지 않는다
+export function edit(w: World, body: string, at = new Date().toISOString()): void {
+  if (body === w.body) return
+  const edits = (w.edits ??= [])
+  if (!edits.length) edits.push({ id: "edit0", at: "2026-12-01T00:00:00Z", body: w.body })
+  edits.unshift({ id: `edit${edits.length}`, at, body })
+  w.body = body
+}
+
+export const marked = (conditions = ["조건 하나"]) =>
+  conditionBlock(
+    ISSUE,
+    conditions.map((text) => ({ text })),
+  )
 
 // 기본은 PR 9 가 남은 조건을 끝냈다고 적은 이슈다. 보드에는 연결이 없다
 export const world = (extra: Partial<World> = {}): World => ({
@@ -75,6 +96,15 @@ export const world = (extra: Partial<World> = {}): World => ({
   others: [],
   notices: [],
   ...extra,
+})
+
+const edited = ({ body, edits = [], total = edits.length }: World) => ({
+  body,
+  lastEditedAt: edits[0]?.at ?? null,
+  userContentEdits: {
+    totalCount: total,
+    nodes: edits.slice(0, 20).map((one, i) => ({ id: one.id ?? `edit${edits.length - i}`, editedAt: one.at, deletedAt: one.deleted ? one.at : null, diff: one.deleted ? null : one.body })),
+  },
 })
 
 function github(w: World) {
@@ -91,14 +121,63 @@ function github(w: World) {
     w.onAnswer?.(body, q)
     return http(200, body)
   }
+  const talk = () =>
+    w.comments.map((c) => ({
+      databaseId: c.id,
+      body: c.body,
+      createdAt: MERGED,
+      lastEditedAt: c.editedAt ?? null,
+      author: user(c.login, c.bot),
+      editor: c.editor ? user(c.editor) : c.editedAt ? user(c.login) : null,
+    }))
+  // 쓰기를 받는 GitHub. 이름을 정하고 앞뒤의 갈고리를 부른다
+  const live = <T>(name: string, action: () => T): T => {
+    w.live?.before?.(name)
+    const done = action()
+    if (!/^(read|GET)/.test(name)) w.live!.calls.push(name)
+    w.live?.after?.(name)
+    return done
+  }
+  const write = (args: readonly string[]) => {
+    const method = args[0] === "-X" ? args[1] : args.includes("-f") ? "POST" : "GET"
+    const path = args[0] === "-X" ? args[2] : args[0]
+    const body = args.find((one) => one.startsWith("body="))?.slice(5) ?? ""
+    const id = Number(/issues\/comments\/(\d+)$/.exec(path)?.[1])
+    if (id)
+      return live(`${method} comment`, () => {
+        const found = w.comments.find((c) => c.id === id)
+        if (!found) return http(404, {})
+        if (method === "DELETE") w.comments = w.comments.filter((c) => c !== found)
+        return method === "DELETE" ? { ...http(204, null), stdout: "HTTP/2.0 204 No Content\r\n\r\n" } : http(200, { id, body: found.body })
+      })
+    if (method === "POST" && path.endsWith("/issues/7/comments"))
+      return live("POST comment", () => {
+        const next = Math.max(100, ...w.comments.map((c) => c.id)) + 1
+        w.comments.push({ id: next, login: w.viewer, body })
+        return http(201, { id: next })
+      })
+    assert.ok(method === "PATCH" && path.endsWith("/issues/7") && !args.some((one) => one.startsWith("state")), args.join(" "))
+    return live("PATCH issue", () => {
+      edit(w, body)
+      return http(200, { body })
+    })
+  }
   return {
     refreshPage(q: string | null) {
+      if (w.dead) throw new Error("프로세스가 끊겼다")
       const bucket = { limit: 5000, remaining: 4900, reset: Date.now() / 1000 + 3600 }
       if (q === null) return http(200, { resources: { graphql: bucket, core: bucket } })
       assert.doesNotMatch(q, /mutation/)
       w.queries.push(q)
       const rateLimit = { cost: 1 }
       const repository: Record<string, unknown> = { defaultBranchRef: { name: "main" } }
+      if (/ issue\(number:7\)\{state /.test(q))
+        return live("read now", () => {
+          const events = [...(w.reopened ? [{ __typename: "ReopenedEvent", createdAt: w.reopened }] : []), ...Object.keys(w.prs).map((n) => crossed(Number(n)))]
+          repository.issue = { state: "OPEN", number: 7, url: ISSUE, title: "이슈 제목", updatedAt: "1", viewerDidAuthor: true, ...edited(w), comments: whole(talk()), timelineItems: whole(events) }
+          return answer(q, { rateLimit, viewer: { login: w.viewer }, repository })
+        })
+      if (/\{issue\(number:7\)\{body /.test(q)) return live("read body", () => answer(q, { rateLimit, repository: { issue: edited(w) } }))
       if (q.includes("viewer{login}")) {
         const events = [...(w.reopened ? [{ __typename: "ReopenedEvent", createdAt: w.reopened }] : []), ...Object.keys(w.prs).map((n) => crossed(Number(n)))]
         const issue = { number: 7, url: ISSUE, title: "이슈 제목", body: w.body, updatedAt: "1", viewerDidAuthor: true, timelineItems: whole(events) }
@@ -135,15 +214,8 @@ function github(w: World) {
         return answer(q, { rateLimit, repository })
       }
       if (q.includes("comments(")) {
-        const comments = w.comments.map((c) => ({
-          databaseId: c.id,
-          body: c.body,
-          createdAt: MERGED,
-          lastEditedAt: c.editedAt ?? null,
-          author: user(c.login, c.bot),
-          editor: c.editor ? user(c.editor) : c.editedAt ? user(c.login) : null,
-        }))
-        return answer(q, { rateLimit, repository: { i7: { updatedAt: "1", comments: whole(comments) } } })
+        const comments = talk()
+        return answer(q, { rateLimit, repository: { i7: { updatedAt: "1", ...edited(w), comments: whole(comments) } } })
       }
       // 보드에 연결한 이슈를 읽는 지금까지의 새로 고침 질의
       const page = { ...whole([]), totalCount: 0 }
@@ -158,8 +230,10 @@ function github(w: World) {
       return answer(q, { rateLimit, ...Object.fromEntries(rows) })
     },
     refreshRest(args: readonly string[]) {
+      if (w.dead) throw new Error("프로세스가 끊겼다")
       const login = /collaborators\/(.+)\/permission$/.exec(args[0])?.[1]
       if (args.length === 1 && login) return w.permissions[login] ? http(200, { permission: w.permissions[login] }) : http(404, {})
+      if (w.live) return write(args)
       w.others.push([...args])
       return http(500, {})
     },
@@ -248,8 +322,16 @@ export function readOnly(f: ClaimFixture, w: World): void {
   assert.deepEqual(JSON.parse(readFileSync(f.state, "utf8")).calls ?? [], [])
 }
 
-export async function rounds(f: ClaimFixture, w: World, count = 1, before: (round: number) => void = () => {}, ask = false): Promise<Conditions | undefined> {
-  mock.timers.enable({ apis: ["Date"], now: NOW })
+// 첫 답을 받은 저장소로 만든다. 답을 적는 명령은 아직 없다
+export const CHECKS = (f: ClaimFixture) => join(f.repo, ".orch", "state", "issue-conditions.json")
+
+export function started(f: ClaimFixture, extra: Record<string, unknown> = {}): ClaimFixture {
+  writeFileSync(CHECKS(f), JSON.stringify({ start: { at: MERGED, list: "list-1", except: [] }, records: [], claims: {}, told: {}, ...extra }))
+  return f
+}
+
+export async function rounds(f: ClaimFixture, w: World, count = 1, before: (round: number) => void = () => {}, ask = false, now = NOW): Promise<Conditions | undefined> {
+  mock.timers.enable({ apis: ["Date"], now })
   try {
     return await within(f, w, async () => {
       for (let i = 1; i <= count; i++) {
@@ -257,7 +339,7 @@ export async function rounds(f: ClaimFixture, w: World, count = 1, before: (roun
         await refresh(f.repo, f.board, !ask, false, Date.now() + 30000, ask)
         mock.timers.tick(HOUR)
       }
-      readOnly(f, w)
+      if (!w.live) readOnly(f, w)
       return refreshStore(f.board, f.repo).read().conditions
     })
   } finally {

@@ -165,7 +165,7 @@ async function openItem(ui, ...ids: string[]) {
 type Node = { props: { key?: string }; children: (Node | string)[] }
 const visibleText = (node: Node | string | undefined): string => (typeof node === "string" ? node : node?.children?.map(visibleText).join("") || "")
 
-test("좁은 보드의 펼친 항목에서 실제 활동과 답변 대기를 구분하고 두 단추가 같은 터미널로 이동한다", async ($, on) => {
+test("좁은 보드의 펼친 항목에서 실제 활동과 답변 대기를 구분하고 두 버튼이 같은 터미널로 이동한다", async ($, on) => {
   const { state, switches, toasts, scheduled } = await start($, on)
   const ui = await $.ui.mount(PANE)
   await openItem(ui, "a")

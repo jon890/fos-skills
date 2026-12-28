@@ -1,8 +1,10 @@
-// `orch board conditions` 는 이슈의 끝나는 조건으로 닫을 목록과 닫지 못하는 이유를 내고, 메인 세션의 대조를 받는다. 이슈를 바꾸지 않는다.
+// `orch board conditions` 는 이슈의 끝나는 조건으로 닫을 목록과 닫지 못하는 이유를 내고, 메인 세션의 대조를 받는다.
+// 이슈를 바꾸는 것은 answer 와 undo 뿐이다. answer 는 사용자의 첫 답이 있는 저장소에서만 체크를 넣는다.
 //   인자 없음: 마지막 새로 고침이 저장한 목록. GitHub 를 부르지 않는다
 //   --dry-run: 지금 읽어 보이고 저장하지 않는다. 설정을 켜기 전에 볼 수 있다
 //   --pending [--pr <번호>]: 메인 세션이 대조할 자료를 JSON 으로 낸다. GitHub 를 부르지 않는다
 //   answer --file <JSON>: 대조한 답을 검사해 저장하고 목록을 다시 판정한다. 메인 세션만 부른다
+//   undo <기록 번호>: 그 기록이 넣은 체크만 뺀다. 설정을 꺼도 되고 worker 로 확인됐을 때만 거절한다
 //   --pr-block <이슈>: worker 가 PR 본문에 붙일 글. 표준 출력에는 붙일 글만 낸다
 // 설계: docs/features/board/board-refresh/design.md 의 「조건으로 닫기」
 //
@@ -16,6 +18,7 @@ import { isObject } from "../core/json.ts"
 import { expandArgs } from "../lib/args.ts"
 import { boardPath } from "../lib/board/board-file.ts"
 import { applyAnswers, BATCH, checkAnswers, material, prCount, readCompare, saveCompare, type Accepted } from "../lib/board/issue-compare.ts"
+import { applyChecks, knownChecks, mayChange, readChecks, resumeChecks, tellAlerts, undoCheck, type Round } from "../lib/board/issue-check.ts"
 import { conditionLines, emptyConditions, readConditions, type Conditions } from "../lib/board/issue-conditions.ts"
 import { writeAccess } from "../lib/board/issue-evidence.ts"
 import { closeByConditions } from "../lib/board/issues.ts"
@@ -24,6 +27,7 @@ import { failReason, saveSummary } from "../lib/board/refresh-summary.ts"
 import { mainCheckout } from "../lib/git.ts"
 import { failureText, github } from "../lib/github/port.ts"
 import { lockBefore, refreshBudget } from "../lib/github/refresh-budget.ts"
+import { registeredRuns } from "../lib/coordinator/loop.ts"
 import { boardHelp } from "../lib/help/board.ts"
 import { withRunDeadline } from "../lib/proc.ts"
 import { readCaller } from "../lib/verification/caller.ts"
@@ -31,6 +35,8 @@ import { origin } from "./board-refresh.ts"
 
 const ROUND_MS = 30_000
 const GUARD_MS = 50_000
+// 사람이 부르는 되돌리기는 도는 회차가 끝나기를 기다린 뒤에도 끝낼 수 있게 넉넉히 준다
+const UNDO_MS = 90_000
 const OPTIONS = {
   repo: { type: "string" },
   "dry-run": { type: "boolean" },
@@ -60,7 +66,7 @@ function prBlock(repo: string, value: string): number {
   if (!found || found.pull_request) throw new Error(`#${issue.number} 는 이슈가 아니다`)
   const { boxes, repeated } = issueConditions(typeof found.body === "string" ? found.body : "")
   for (const text of repeated) console.error(`같은 글의 조건이 두 번 있어 뺐다: ${text}`)
-  const left = boxes.filter((one) => !one.checked && !repeated.includes(one.text)).map((one) => one.text)
+  const left = boxes.filter((one) => !one.checked && !repeated.includes(one.text))
   if (!left.length) {
     console.error("체크 칸으로 적은 남은 조건이 없다. PR 본문에 표식을 넣지 않는다")
     return 1
@@ -76,7 +82,18 @@ async function readNow(repo: string, file: string, saved: Conditions): Promise<C
   try {
     const data = readCompare(repo)
     await withRunDeadline(performance.now() + ROUND_MS, async () => {
-      const found = await readConditions({ repo, slug: at.repo, budget, canWrite: writeAccess(at.repo, budget), saved, save: () => {}, answers: data.answers })
+      const checks = readChecks(repo)
+      const found = await readConditions({
+        repo,
+        slug: at.repo,
+        budget,
+        canWrite: writeAccess(at.repo, budget),
+        saved,
+        save: () => {},
+        answers: data.answers,
+        known: knownChecks(checks),
+        restored: checks.restored,
+      })
       const units = await found.pick([], BATCH, "")
       const letters = [...JSON.stringify(material({ ...data, units }))].length
       console.error(`대조할 이슈와 PR ${found.pairs}쌍. 새로 만들면 첫 자료는 PR ${prCount(units)}개, ${letters}자다`)
@@ -126,6 +143,7 @@ async function answer(repo: string, board: string, path: string): Promise<number
     const state = store.read()
     const listed = (state.conditions ??= emptyConditions())
     let error: string | undefined
+    let writing: Round | undefined
     if (accepted.length) {
       const budget = refreshBudget(repo, store.dir, deadline, () => {}, undefined, undefined, true)
       // 자료를 만든 뒤 이슈나 PR 이 바뀐 답은 빼고 판정한다
@@ -141,20 +159,40 @@ async function answer(repo: string, board: string, path: string): Promise<number
         data.units = before.units
         applyAnswers(data, kept)
       }
+      const canWrite = writeAccess(at.repo, budget)
       try {
-        const found = await withRunDeadline(performance.now() + ROUND_MS, () =>
-          readConditions({ repo, slug: at.repo, budget, canWrite: writeAccess(at.repo, budget), saved: listed, save: () => store.save(state), answers: data.answers, settle }),
-        )
-        data.units = found.keep(data.units)
+        const checks = readChecks(repo)
+        const work = { repo, slug: at.repo, budget, canWrite, deadline, allowed: (key: string) => mayChange(repo, key) }
+        writing = { work, data: checks, saved: listed, run: registeredRuns(repo)[0]?.run ?? null, checked: 0, lines: [], touched: new Set() }
+        const round = writing
+        await withRunDeadline(performance.now() + ROUND_MS, async () => {
+          await resumeChecks(round)
+          const found = await readConditions({
+            repo,
+            slug: at.repo,
+            budget,
+            canWrite,
+            saved: listed,
+            save: () => store.save(state),
+            answers: data.answers,
+            settle,
+            known: knownChecks(checks),
+            restored: checks.restored,
+          })
+          data.units = found.keep(data.units)
+          await applyChecks(round, found)
+        })
       } catch (e) {
         error = listed.error = (e as Error).message
       }
+      if (writing) tellAlerts(writing)
       saveCompare(repo, data)
       store.save(state)
       const rounds = [...new Set(kept.map((one) => one.unit.round))]
-      if (kept.length) saveSummary(repo, state, { round: randomUUID(), answers: rounds, error: failReason(error, deadline) })
+      if (kept.length || writing?.checked) saveSummary(repo, state, { round: randomUUID(), answers: rounds, checked: writing?.checked, error: failReason(error, deadline) })
     }
     console.log(`BOARD-CONDITIONS-ANSWER 받은 답 ${kept.length}, 거절한 답 ${rejected.length}, 남은 자료 ${data.units.length}`)
+    for (const line of writing?.lines ?? []) console.log(line)
     for (const one of rejected) console.log(`거절 ${one.label}: ${one.why}`)
     if (error) console.log(`답은 저장했다. 목록은 다음 새로 고침이 다시 만든다: ${error}`)
     else if (kept.length) {
@@ -163,6 +201,26 @@ async function answer(repo: string, board: string, path: string): Promise<number
     }
     return rejected.length || error ? 1 : 0
   })
+}
+
+// 기록 하나가 넣은 체크를 뺀다. 사용자가 일반 터미널에서도 부르므로, worker 로 확인됐을 때만 거절한다
+async function undo(repo: string, board: string, id: string): Promise<number> {
+  const caller = await withRunDeadline(performance.now() + GUARD_MS, () => readCaller(repo, "")).catch(() => null)
+  if (caller?.ok && caller.caller.kind === "worker") throw new Error("worker 는 되돌리지 않는다. 메인 세션이나 사용자가 부른다")
+  const at = githubRepo(repo)
+  const store = refreshStore(board, repo)
+  store.init()
+  const deadline = Date.now() + UNDO_MS
+  const ok = await withRunDeadline(performance.now() + UNDO_MS, () =>
+    lockBefore(store.lock, deadline, async () => {
+      const budget = refreshBudget(repo, store.dir, deadline, () => {}, undefined, undefined, true, undefined, undefined, true)
+      return await undoCheck({ repo, slug: at.repo, budget, canWrite: writeAccess(at.repo, budget), deadline, allowed: () => true }, readChecks(repo), id, (lines) => {
+        console.log(`BOARD-CONDITIONS-UNDO ${id}`)
+        for (const line of lines) console.log(line)
+      })
+    }),
+  )
+  return ok ? 0 : 1
 }
 
 export async function main(argv: string[]): Promise<number> {
@@ -181,14 +239,15 @@ export async function main(argv: string[]): Promise<number> {
     return 0
   }
   const answering = verbs[0] === "answer"
+  const undoing = verbs[0] === "undo"
   const pr = values.pr === undefined ? undefined : /^#?([1-9]\d*)$/.exec(values.pr)?.[1]
-  const modes = [answering, values.pending, values["dry-run"], values["pr-block"] !== undefined].filter(Boolean).length
+  const modes = [answering, undoing, values.pending, values["dry-run"], values["pr-block"] !== undefined].filter(Boolean).length
   if (
-    verbs.length > (answering ? 1 : 0) ||
+    verbs.length !== (undoing ? 2 : answering ? 1 : 0) ||
     modes > 1 ||
     answering !== (values.file !== undefined) ||
     (values.pr !== undefined && (!values.pending || !pr)) ||
-    (values.json && (answering || values["pr-block"] !== undefined))
+    (values.json && (answering || undoing || values["pr-block"] !== undefined))
   ) {
     console.error(boardHelp("conditions", []))
     return 2
@@ -202,6 +261,7 @@ export async function main(argv: string[]): Promise<number> {
       console.log("보드가 없어 건너뛴다")
       return 0
     }
+    if (undoing) return await undo(repo, file, verbs[1])
     if (answering) return await answer(repo, file, values.file!)
     if (values.pending) {
       // 끈 뒤 다음 회차가 자료를 지우기 전에도 묻지 않는다

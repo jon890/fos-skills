@@ -332,9 +332,9 @@ describe("orch board claim, unclaim", () => {
       [[], ["number", "received", "repo"]],
     ] as const) {
       const e = setup([...comments])
-      const kept = await inClaim(e, () => {
+      const kept = await inClaim(e, async () => {
         for (const [id, patch] of records) writeRecord(e.repo, { ...base, id: `ho-20260101000000-${id}`, ...patch })
-        assert.equal(claimIssue(claimContext(e.repo, ISSUE)).ok, true)
+        assert.equal((await claimIssue(claimContext(e.repo, ISSUE))).ok, true)
         return readRecords(e.repo).flatMap((r) => (r.verificationTargets ? [r.id.split("-")[2]] : []))
       })
       assert.deepEqual(kept.sort(), want)

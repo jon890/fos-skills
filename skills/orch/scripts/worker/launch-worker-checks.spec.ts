@@ -617,10 +617,10 @@ describe("spec-lint 검사", () => {
     })
 
     test("확인받은 스펙이 없는 기능 지시서는 워크트리를 만들기 전에 5 로 멈춘다", async () => {
-      writeFileSync(spec, "# 일\n허락: push 는 허락했다.\n\n## 할 일\n1. 화면에 취소 단추를 더한다\n")
+      writeFileSync(spec, "# 일\n허락: push 는 허락했다.\n\n## 할 일\n1. 화면에 취소 버튼을 더한다\n")
       const r = await launch(["--repo", proj, "--name", "x", "--base", "main", "--", ...CLAUDE])
       assert.equal(r.code, 5, both(r))
-      assert.match(r.stderr, /spec\.md:5: 루프: `## 할 일` 아래 첫 줄이 .* 가운데 하나가 아니다: 화면에 취소 단추를 더한다/)
+      assert.match(r.stderr, /spec\.md:5: 루프: `## 할 일` 아래 첫 줄이 .* 가운데 하나가 아니다: 화면에 취소 버튼을 더한다/)
       assert.match(r.stderr, /--lint-ack/)
       assert.deepEqual(lines("make "), [])
       assert.deepEqual(lines("orca orchestration worker-start"), [])
@@ -1184,7 +1184,7 @@ describe("진입점 종료 코드", () => {
       delete env[FAKE_LINT_ENV]
       assert.equal(gitCommand(["init", "-q", "-b", "main", worktree]).code, 0)
       assert.equal(gitCommand(["-C", worktree, "commit", "-q", "--allow-empty", "-m", "init"]).code, 0)
-      writeFileSync(spec, "# 일\n허락: push는 허락했다.\n브랜치: `feat/x`\n## 할 일\n" + (example.lint ? "화면에 취소 단추를 더한다\n" : "루프 없이: 테스트 지시서다\n"))
+      writeFileSync(spec, "# 일\n허락: push는 허락했다.\n브랜치: `feat/x`\n## 할 일\n" + (example.lint ? "화면에 취소 버튼을 더한다\n" : "루프 없이: 테스트 지시서다\n"))
       const args = ["--worktree", worktree, "--watch", "0", ...(example.extra ?? []), "--", ...(example.terminal ? ["--terminal", "term_cli"] : CODEX)]
       state(example.values)
       const real = await launch(args)
@@ -1204,7 +1204,7 @@ describe("진입점에서 실제 지시서 검사 결과를 받는다", () => {
       delete env[FAKE_LINT_ENV]
       writeFileSync(
         spec,
-        "# 일\n허락: push는 허락했다.\n브랜치: `feat/x`\n## 할 일\n" + (example.code === 5 ? "화면에 취소 단추를 더한다\n" : "루프 없이: 테스트 지시서다\n`src/not-found.ts`를 만든다\n"),
+        "# 일\n허락: push는 허락했다.\n브랜치: `feat/x`\n## 할 일\n" + (example.code === 5 ? "화면에 취소 버튼을 더한다\n" : "루프 없이: 테스트 지시서다\n`src/not-found.ts`를 만든다\n"),
       )
       const args = ["--worktree", worktree, "--watch", "0", "--", ...CLAUDE]
       const values = { next_ids: ["ctx_spec"], dispatches: { ctx_spec: shown("input_accepted") } }

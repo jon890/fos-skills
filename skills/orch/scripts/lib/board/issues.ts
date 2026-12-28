@@ -473,7 +473,7 @@ function writeProblem(featureRepo: string, url: string, source: IssueRecord["sou
 }
 
 // 만든 뒤 또는 붙인 뒤의 남은 단계. 맡음, 보드 칸, Project, 요청 연결. 각 단계는 다시 불러도 같은 결과다. checked 는 부른 쪽이 writeProblem 을 이미 보았다는 뜻이다
-function finish(ctx: Ctx, rec: IssueRecord, m: Extract<Machine, { ok: true }>, cfg: IssuesConfig, force: boolean, checked = false): Outcome {
+async function finish(ctx: Ctx, rec: IssueRecord, m: Extract<Machine, { ok: true }>, cfg: IssuesConfig, force: boolean, checked = false): Promise<Outcome> {
   const url = rec.issue!
   const issue = parseIssueUrl(url)!
   const { before } = ctx
@@ -488,7 +488,7 @@ function finish(ctx: Ctx, rec: IssueRecord, m: Extract<Machine, { ok: true }>, c
   let claim
   try {
     const cc: ClaimContext = { cwd: ctx.featureRepo, issue, self: m.self, login: currentLogin(ctx.featureRepo) }
-    claim = claimIssue(cc)
+    claim = await claimIssue(cc)
   } catch (e) {
     const reason = (e as Error).message
     return failed(`맡음을 확인하지 못했다: ${reason}`, reason, e instanceof ClaimError ? e.failure : undefined)
@@ -582,7 +582,7 @@ function takeRecord(data: IssuesData, key: string, input: EnsureInput): IssueRec
   return { ...found, item: input.item }
 }
 
-function ensureLocked(repo: string, input: EnsureInput, cfg: IssuesConfig, label: string): Outcome {
+async function ensureLocked(repo: string, input: EnsureInput, cfg: IssuesConfig, label: string): Promise<Outcome> {
   const data = readIssues(repo)
   const key = input.key ?? input.item ?? featureKey(input.featureRepo, input.folder!)
   const force = input.force === true
@@ -750,7 +750,7 @@ export async function ensureIssueForDistribution(repo: string, itemId: string, g
   return withIssueLock(repo, () => distributionLocked(repo, itemId, given))
 }
 
-function distributionLocked(repo: string, itemId: string, given?: PublicText | null): Outcome {
+async function distributionLocked(repo: string, itemId: string, given?: PublicText | null): Promise<Outcome> {
   const fail = (line: string): Outcome => ({ ok: false, lines: [line], issue: null })
   const item = boardItem(repo, itemId)
   if (!item) return fail(skipLine(itemId, "보드에 항목이 없다"))
@@ -770,7 +770,7 @@ function distributionLocked(repo: string, itemId: string, given?: PublicText | n
   const known = boardIssue ?? found?.issue ?? null
   // 첫 틱 전에는 업무 참조가 기록에 없으므로 보드의 업무 칸도 본다
   if (!boardIssue && (found?.source === "task" || found?.taskRef || (!known && hasTaskWork(featureRepo, item, found)))) {
-    const linked = attachFromTask(repo, { item: itemId, featureRepo, folder: folder || undefined })
+    const linked = await attachFromTask(repo, { item: itemId, featureRepo, folder: folder || undefined })
     if (linked && (linked.ok || linked.lines.length)) return linked
     // 앞서 알린 이유로 또 붙이지 못하면 줄이 없다. 부르는 쪽이 거절한 이유를 알 수 있게 기록의 이유를 붙인다
     const reason = readIssues(repo).items[itemId]?.reason?.text
@@ -855,7 +855,7 @@ export async function attachIssue(repo: string, input: AttachInput): Promise<Out
   return withIssueLock(repo, () => attachLocked(repo, input))
 }
 
-function attachLocked(repo: string, input: AttachInput): Outcome {
+async function attachLocked(repo: string, input: AttachInput): Promise<Outcome> {
   const data = readIssues(repo)
   const key = input.key ?? input.item ?? featureKey(input.featureRepo, input.folder ?? "")
   const label = input.item ?? key
@@ -904,7 +904,7 @@ function attachLocked(repo: string, input: AttachInput): Outcome {
   if (input.taskRef) rec.taskRef = input.taskRef
   if (rec.source === "explicit") delete rec.taskRef
   rec.state = "prepared"
-  const result = finish(ctx, rec, m, cfg, input.source !== "task", true)
+  const result = await finish(ctx, rec, m, cfg, input.source !== "task", true)
   if (result.ok) result.lines.unshift(`ISSUE-ATTACHED ${label} ${target.url}`)
   return result
 }
@@ -915,7 +915,7 @@ function hasTaskWork(featureRepo: string, item: Record<string, unknown> | undefi
 }
 
 // null 은 업무 참조가 없어서 기존 생성 경로를 계속 쓸 수 있다는 뜻이다.
-function attachFromTask(repo: string, input: Omit<AttachInput, "ref">, refs?: string[]): Outcome | null {
+async function attachFromTask(repo: string, input: Omit<AttachInput, "ref">, refs?: string[]): Promise<Outcome | null> {
   const data = readIssues(repo)
   const key = input.key ?? input.item!
   const old = data.items[key]
@@ -947,7 +947,7 @@ function attachFromTask(repo: string, input: Omit<AttachInput, "ref">, refs?: st
   if (!keep) hold(old ?? freshRecord(input.item, input.folder ? { repo: repoKey(featureRepo), folder: input.folder } : null), data)
   const reason = board && !board.ok ? "보드 업무 칸을 확인하지 못했다" : slug ? candidate.reason : "origin 이 GitHub 저장소가 아니다"
   if (!reason && candidate.target) {
-    const outcome = attachLocked(repo, { ...input, featureRepo, key, ref: candidate.target.url, source: "task", taskRef })
+    const outcome = await attachLocked(repo, { ...input, featureRepo, key, ref: candidate.target.url, source: "task", taskRef })
     if (outcome.ok) return outcome
     if (keep && !outcome.refused) return { ...outcome, stopped: true }
     const line = outcome.lines[0]?.replace(/^(?:ISSUE-(?:ATTACH-REFUSED|SKIP|ERROR) .*?: |CLAIM-REFUSED \S+ )/, "")
@@ -1031,7 +1031,7 @@ export function launchMayCreateIssue(repo: string, text: string, specFile: strin
 
 // 이슈 기록이 있는 항목 id 로 시작할 때 worker 에게 줄 이슈를 정한다. 이슈 잠금 안에서 부른다. null 이면 이 기록과 상관없이 준비를 이어 간다.
 // 주는 이슈는 이슈 칸에 이미 있거나, key 를 함께 주어 시작한 뒤 연결까지 끝낼 이슈다. 틱은 두 경우 모두 옛 항목이 없어졌다고 닫지 않는다
-function startRecorded(repo: string, input: LaunchInput, id: string): Prepared | null {
+async function startRecorded(repo: string, input: LaunchInput, id: string): Promise<Prepared | null> {
   const data = readIssues(repo)
   const rec = data.items[id]
   if (!rec?.issue || !["prepared", "linked", "handed-off"].includes(rec.state)) return null
@@ -1081,7 +1081,7 @@ function startRecorded(repo: string, input: LaunchInput, id: string): Prepared |
   if (!prepared) {
     if (rec.source === "task" && !item?.issue) {
       // 업무 참조로 이은 이슈는 그 출처와 설정을 지키도록 업무 연결로 다시 붙인다. 이슈 칸에 이미 적혀 있으면 붙일 것이 없어 아래에서 연결한다
-      const task = attachFromTask(repo, { item: id, featureRepo: input.featureRepo, board: false, key: id, folder: input.folder ?? undefined }, input.taskRef ?? (item?.task ? [] : [url]))
+      const task = await attachFromTask(repo, { item: id, featureRepo: input.featureRepo, board: false, key: id, folder: input.folder ?? undefined }, input.taskRef ?? (item?.task ? [] : [url]))
       if (task?.stopped) return stop(task.lines, task.failure)
       return task ? { ...task, ok: true, key: id, item: id } : give(null)
     }
@@ -1092,7 +1092,7 @@ function startRecorded(repo: string, input: LaunchInput, id: string): Prepared |
     save(repo, data, id, rec)
     return give(url, [skipLine(id, m.reason)], id)
   }
-  const { ok, lines, failure, refused } = finish(ctx, rec, m, issuesConfig(input.featureRepo), false)
+  const { ok, lines, failure, refused } = await finish(ctx, rec, m, issuesConfig(input.featureRepo), false)
   // 업무 이슈가 이슈 칸에 있으면 띄우기의 시작 전 맡음 확인이 거절한다
   if (refused && rec.source !== "task") return input.review ? give(null) : refuse(lines)
   return ok || prepared || item ? give(url, lines, id) : stop(lines, failure)
@@ -1174,7 +1174,7 @@ export async function prepareIssue(repo: string, input: LaunchInput): Promise<Pr
 // worker 시작과 보드 연결 뒤. prepared 기록을 항목 id 로 옮기고 보드 칸을 적는다
 export async function linkPreparedIssue(repo: string, item: string, key: string | null): Promise<string[]> {
   if (!key) return []
-  return withIssueLock(repo, () => {
+  return withIssueLock(repo, async () => {
     const data = readIssues(repo)
     const rec = data.items[key]
     if (!rec || (rec.state !== "prepared" && !rec.taskRef && !rec.launchText)) return []
@@ -1187,7 +1187,7 @@ export async function linkPreparedIssue(repo: string, item: string, key: string 
     const featureRepo = rec.repo ?? rec.feature?.repo ?? mainCheckout(repo)
     if (rec.taskRef || rec.source === "task") {
       save(repo, data, item, rec)
-      return attachFromTask(repo, { item, featureRepo, folder: rec.feature?.folder })?.lines ?? []
+      return (await attachFromTask(repo, { item, featureRepo, folder: rec.feature?.folder }))?.lines ?? []
     }
     if (!rec.issue) {
       save(repo, data, item, rec)
@@ -1199,7 +1199,7 @@ export async function linkPreparedIssue(repo: string, item: string, key: string 
       save(repo, data, item, rec)
       return [skipLine(item, m.reason)]
     }
-    return finish(ctx, rec, m, issuesConfig(featureRepo), false).lines
+    return (await finish(ctx, rec, m, issuesConfig(featureRepo), false)).lines
   })
 }
 
@@ -1216,7 +1216,7 @@ export async function noteBeforeBoardCreate(repo: string, id: string): Promise<b
 }
 
 export async function createBoardIssue(repo: string, id: string): Promise<string[]> {
-  return withIssueLock(repo, () => {
+  return withIssueLock(repo, async () => {
     const row = boardItem(repo, id)
     if (!row || row.issue || issueCreationBlockedByStatus(row.status)) return []
     const featureRepo = featureRepoOf(repo, row)
@@ -1224,8 +1224,8 @@ export async function createBoardIssue(repo: string, id: string): Promise<string
     if (!cfg.enabled || cfg.scope !== "all") return []
     const input = { item: id, featureRepo, folder: typeof row.feature === "string" ? row.feature : undefined }
     const known = readIssues(repo).items[id]
-    const linked = hasTaskWork(featureRepo, row, known) ? attachFromTask(repo, input) : null
-    return (linked ?? ensureLocked(repo, input, cfg, id)).lines
+    const linked = hasTaskWork(featureRepo, row, known) ? await attachFromTask(repo, input) : null
+    return (linked ?? (await ensureLocked(repo, input, cfg, id))).lines
   })
 }
 
@@ -1399,7 +1399,7 @@ export function adoptLinkedIssue(repo: string, item: Record<string, unknown>, so
   return []
 }
 
-function syncPrepared(repo: string, key: string): string[] {
+async function syncPrepared(repo: string, key: string): Promise<string[]> {
   const data = readIssues(repo)
   const rec = data.items[key]
   if (!rec?.issue || (rec.state !== "prepared" && rec.state !== "creating" && !rec.refused)) return []
@@ -1430,7 +1430,7 @@ function syncPrepared(repo: string, key: string): string[] {
     if (problem) return skip(ctx, rec, { text: problem, reason: problem, kind: "temporary" }, `ISSUE-ATTACH-REFUSED ${id}: ${problem}`, false).lines
     const previous = rec.reason?.text
     if (rec.refused) reuseRecord(ctx, rec)
-    const done = finish(ctx, rec, m, issuesConfig(featureRepo), false, true)
+    const done = await finish(ctx, rec, m, issuesConfig(featureRepo), false, true)
     return !done.ok && data.items[id].reason?.text === previous ? [] : done.lines
   }
   if (!rec.orphanNotified && Date.now() - Date.parse(rec.createdAt) > ORPHAN_MS) {

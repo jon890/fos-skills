@@ -414,7 +414,7 @@ export const BOARD_HELP: Record<string, HelpDoc> = {
   "board refresh": {
     command: "orch board refresh",
     purpose:
-      "한 시간마다 루프가 하는 보드 조사를 지금 실행한다. 확실한 고침은 audit --apply 와 같다. 이슈의 완료 근거는 후보로 남긴다. 다시 열린 이슈만 `issues.auto_close` 를 켜면 새 근거로 닫는다(`orch config show --all issues.auto_close`). 이슈가 놓인 Project 의 Status 칸(Done, 완료)과 dooray 업무의 상태가 보드와 다르면 후보로 남기고, 칸과 업무는 바꾸지 않는다. 비교할 수 없는 연결은 조회 미지원으로 보이고, 업무는 회차마다 10건까지 읽는다. 실패하거나 미룬 대상은 마지막 성공과 이유를 보인다. origin 의 호스트로 조회하며, 이슈 연결은 github.com 저장소만 본다. 새 후보나 대조할 PR 이 있을 때만 주 Run 에 알리고 사용자에게 바로 묻지 않는다. worker 가 부르면 거절한다. 메인 세션인지 확인하는 데 50초, 그 뒤 회차에 30초까지 쓴다. 끝나면 결과나 실패 이유를 보드 창이 읽을 요약으로 남긴다.",
+      "한 시간마다 루프가 하는 보드 조사를 지금 실행한다. 확실한 고침은 audit --apply 와 같다. 이슈의 완료 근거는 후보로 남긴다. 조건으로 닫기를 시작한 저장소에서는 끝난 조건에 체크를 넣는다. 다시 열린 이슈만 `issues.auto_close` 를 켜면 새 근거로 닫는다(`orch config show --all issues.auto_close`). 이슈가 놓인 Project 의 Status 칸(Done, 완료)과 dooray 업무의 상태가 보드와 다르면 후보로 남기고, 칸과 업무는 바꾸지 않는다. 업무는 회차마다 10건까지 읽는다. 실패하거나 미룬 대상은 마지막 성공과 이유를 보인다. origin 의 호스트로 조회하며, 이슈 연결은 github.com 저장소만 본다. 새 후보나 대조할 PR 이 있을 때만 주 Run 에 알리고 사용자에게 바로 묻지 않는다. worker 가 부르면 거절한다. 메인 세션인지 확인하는 데 50초, 그 뒤 회차에 30초까지 쓴다. 끝나면 결과나 실패 이유를 보드 창이 읽을 요약으로 남긴다.",
     args: "[--dry-run | --show] [--ask] [--json] [옵션]",
     options: [
       REPO,
@@ -424,7 +424,7 @@ export const BOARD_HELP: Record<string, HelpDoc> = {
         "q 가 부른다. 이슈를 닫지 않는다. 네 묶음 보고도 낸다. 결과가 없거나 한 시간이 지났거나 실패, 미룬 대상만 다시 읽는다. `대조` 줄은 메인 세션이 먼저 답한다. `후보` 줄만 사용자에게 묻고, `뺌` 과 `미확인` 줄은 이유와 마지막 상태를 보이고 질문에서 뺀다",
       ],
       ["--dry-run", "보드에 적용하거나 알리지 않고 조회한다. 공용 호출 예산은 차감한다"],
-      ["--show", "조회 없이 저장한 결과를 본다."],
+      ["--show", "조회 없이 저장한 결과를 본다. 체크한 기록의 번호도 보인다"],
       ["--json", "조회 기록과 전달 결과를 JSON으로 낸다"],
     ],
     exit: EXIT,
@@ -432,15 +432,16 @@ export const BOARD_HELP: Record<string, HelpDoc> = {
   "board conditions": {
     command: "orch board conditions",
     purpose:
-      "이슈의 끝나는 조건과 머지된 PR 을 대조한 결과를 보고, 메인 세션의 대조를 받는다. 이슈를 바꾸지 않는다. `닫을 이슈` 는 조건이 모두 채워졌거나 머지된 PR 이 채운 이슈다. `후보` 는 닫지 못하는 이유를 함께 낸다. 목록은 `issues.close_by_conditions` 를 켠 저장소에서 한 시간마다 새로 만든다. 대상은 지금 gh 계정이 만든 열린 이슈다. PR 에 끝난 조건을 적지 않았으면 메인 세션에 알림이 간다. 메인 세션은 `--pending` 으로 자료를 읽고 `answer` 로 답한다. 코드는 자료에 없는 조건, PR 에 없는 근거 문장, 그 사이 바뀐 이슈와 PR 의 답을 이유와 함께 거절한다. worker 의 답은 받지 않는다.",
-    args: "[--dry-run] [--json] | --pending [--pr <번호>] | answer --file <JSON> | --pr-block <이슈>",
+      "이슈의 끝나는 조건과 머지된 PR 을 대조한 결과를 보고, 메인 세션의 대조를 받는다. 끝난 조건의 체크는 사용자가 첫 답을 한 저장소에만 넣는다(답을 적는 명령은 아직 없다). `닫을 이슈` 는 조건이 모두 채워졌거나 머지된 PR 이 채운 이슈다. `후보` 는 닫지 못하는 이유를 함께 낸다. 목록은 `issues.close_by_conditions` 를 켠 저장소에서 한 시간마다 만들고, 지금 gh 계정이 만든 열린 이슈만 본다. PR 에 끝난 조건을 적지 않았으면 메인 세션이 알림을 받고 `--pending` 으로 읽어 `answer` 로 답한다. 자료나 PR 에 없는 답과 worker 의 답은 거절한다.",
+    args: "[--dry-run] [--json] | --pending [--pr <번호>] | answer --file <JSON> | undo <기록 번호> | --pr-block <이슈>",
     options: [
       REPO,
       ["--dry-run", "설정과 관계없이 지금 읽고, 결과를 저장하지 않는다. 대조할 쌍의 수와 첫 자료의 글자 수도 낸다. 공용 호출 예산은 차감한다"],
       ["--json", "목록을 JSON 으로 낸다"],
       ["--pending", "메인 세션이 대조할 자료와 답의 예시를 JSON 으로 낸다. GitHub 를 부르지 않는다"],
-      ["--pr", "--pending 과 함께 준다. 그 PR 의 자료를 자르지 않고 낸다"],
+      ["--pr", "--pending 과 함께 준다. 그 PR 의 자료를 모두 낸다"],
       ["--file", "answer 와 함께 준다. 대조한 답을 적은 JSON 파일이다"],
+      ["undo <기록 번호>", "그 기록이 넣은 체크만 뺀다. 번호는 `orch board refresh --show` 에 있다. 체크를 넣은 컴퓨터에서 부른다. 멈추면 다시 부른다"],
       ["--pr-block", "이슈 번호나 주소. 남은 조건을 PR 본문에 붙일 글로 낸다. 이 PR 로 끝낸 줄만 남긴다. `확인:` 줄이 비면 채우지 않은 것으로 읽는다"],
     ],
     exit: EXIT,

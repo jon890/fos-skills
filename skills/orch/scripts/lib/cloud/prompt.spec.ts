@@ -162,6 +162,14 @@ test("구현 단계는 스펙과 설계에 없는 결정을 고르지 않고 Dra
   assert.match(text, /요구사항마다 구현한 곳, 확인한 방법과 결과/)
 })
 
+test("클라우드 구현 단계는 필요한 파일을 예상 목록 밖에서도 고치고 명령의 출력과 저장 형식 변경은 결정으로 남긴다", () => {
+  for (const text of [stagePrompt(), codex([`loop: { spec: ${DOCS.spec}, stages: implementation 2/3 }`], DOCS)]) {
+    assert.match(text, /꼭 필요한?.*파일이면 이 목록 밖이어도 고치고|꼭 필요하거나.*파일이면 이 목록 밖이어도 고치고/)
+    assert.match(text, /공개된 명령의 출력이나 저장 형식 변경/)
+    assert.doesNotMatch(text, /지시서 범위를 넘는 변경/)
+  }
+})
+
 test("작은 작업과 구현 단계 모두 fos-skills 파일이 없으면 공개 저장소를 clone 하고, 저장소 추가 도구는 부르지 말라고 지시한다", () => {
   for (const text of [prompt(), stagePrompt()]) {
     assert.ok(
@@ -224,7 +232,7 @@ test("작은 작업의 본문은 구현 단계를 받기 전과 같다", () => {
 
 ## 규칙
 - 스펙과 계획 없이 바로 구현한다. PR 본문에 확인한 방법과 결과를 적는다.
-- 화면이나 외부 API 계약 변경, 기록된 결정을 뒤집는 일, 지시서 범위를 넘는 변경, 데이터 삭제가 필요하면 하지 않고 PR 본문에 적는다.
+- 화면이나 외부 API 계약 변경, 공개된 명령의 출력이나 저장 형식 변경, 기록된 결정을 뒤집는 일, 데이터 삭제가 필요하면 하지 않고 PR 본문에 적는다.
 
 ## 작업 지시
 
@@ -288,11 +296,14 @@ test("Codex 는 목록 밖이어도 꼭 필요하거나 저장소 검사가 요�
 test("Codex 는 답할 사람이 없어 묻지 않고, 작은 고침의 기술 판단은 가장 작은 변경으로 정하며 정해진 일만 decision 으로 답하게 한다", () => {
   const small = codex()
   assert.match(small, /답할 사람이 없다\. 질문하고 멈추지 않는다\. 기술 판단이 필요하면 지시를 만족하는 가장 작은 변경을 고르고 이유를 summary 에 적는다/)
-  assert.match(small, /화면이나 외부 API 계약 변경, 기록된 결정을 뒤집는 일, 데이터 삭제가 필요하면 하지 않고 `decision` 으로 답한다/)
+  assert.match(small, /화면이나 외부 API 계약 변경, 공개된 명령의 출력이나 저장 형식 변경, 기록된 결정을 뒤집는 일, 데이터 삭제가 필요하면 하지 않고 `decision` 으로 답한다/)
   assert.match(small, /확인한 방법과 결과는 마지막 답의 checks 에 적는다/)
   const stage = codex([`loop: { spec: ${DOCS.spec}, stages: implementation 2/3 }`], DOCS)
   // 승인된 설계에 적힌 API 변경까지 decision 이 되지 않게, 구현 단계는 스펙과 설계에 없는 것만 묻는다
-  assert.match(stage, /- 스펙과 설계에 없는 화면이나 외부 API 계약 변경, 기록된 결정을 뒤집는 일, 데이터 삭제나 그 밖의 결정이 필요하면 하지 않고 `decision` 으로 답한다/)
+  assert.match(
+    stage,
+    /- 스펙과 설계에 없는 화면이나 외부 API 계약 변경, 공개된 명령의 출력이나 저장 형식 변경, 기록된 결정을 뒤집는 일, 데이터 삭제나 그 밖의 결정이 필요하면 하지 않고 `decision` 으로 답한다/,
+  )
   for (const text of [small, stage]) assert.doesNotMatch(text, /데이터 삭제이 필요하면|데이터 삭제나 그 밖의 결정가 필요하면/)
   assert.doesNotMatch(stage, /- 화면이나 외부 API 계약 변경/)
   assert.doesNotMatch(stage, /가장 작은 변경을 고르고/)

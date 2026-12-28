@@ -141,7 +141,7 @@ export function boardActivity(
   const shown = (step: StepActivity) => ({
     working: step.queue === true || step.workers.size > 0,
     answering: step.answering,
-    // 큐가 관여하거나 일하는 worker 를 하나로 특정하지 못하면 터미널 단추를 붙이지 않는다
+    // 큐가 관여하거나 일하는 worker 를 하나로 특정하지 못하면 터미널 버튼을 붙이지 않는다
     terminal: !step.queue && step.workers.size === 1 ? step.workers.values().next().value?.terminal : undefined,
   })
   return {
