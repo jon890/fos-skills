@@ -281,7 +281,7 @@ export function codexPrompt(input: Pick<PromptInput, "id" | "title" | "meta" | "
     "기존 의존성을 설치할 때 쓴 lockfile과 시작 커밋의 lockfile이 다르거나 일치하는지 확인할 수 없으면 저장소의 설치 명령으로 다시 설치한다. 설치 실패로 검사를 돌릴 수 없으면 중단한다.",
     [
       aloneLine(stage !== null, "기술 판단", "summary 에"),
-      `${stage ? "스펙과 설계에 없는 " : ""}화면이나 외부 API 계약 변경, 기록된 결정을 뒤집는 일, 데이터 삭제${stage ? "나 그 밖의 결정" : ""}이 필요하면 하지 않고 \`decision\` 으로 답한다.`,
+      `${stage ? "스펙과 설계에 없는 " : ""}화면이나 외부 API 계약 변경, 기록된 결정을 뒤집는 일, 데이터 삭제${stage ? "나 그 밖의 결정이" : "가"} 필요하면 하지 않고 \`decision\` 으로 답한다.`,
       ...scopeLines(meta, "작업 지시를 끝내는 데 꼭 필요하거나 저장소 검사가 요구하는", "summary 에", "하고 검사를 통과한 커밋을 push 한 뒤 `stopped` 로 답하고 reason 에 필요한 파일을 적는다."),
     ]
       .map((line) => `- ${line}`)
