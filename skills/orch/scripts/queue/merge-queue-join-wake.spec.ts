@@ -313,6 +313,31 @@ test("넘김 네 건이 이어 와도 차례 PR 의 체크를 정해진 간격 �
   )
 })
 
+test("넘김 네 건이 한꺼번에 와도 조회 간격이 지나면 남은 넘김을 두고 차례 PR 의 체크를 읽는다", async (t) => {
+  const clock = { spent: 0 }
+  const read: number[] = []
+  const r = await meet(t, {
+    given: Object.fromEntries([1, 2, 3, 4, 5].map((n) => [n, pr(n, n === 1 ? { statusCheckRollup: THREE_RUNNING } : {})])),
+    args: ["--poll-min-sec", "300", "--poll-max-sec", "300"],
+    joins: { at: 30, prs: [5, 4, 3, 2] },
+    clock,
+    onCall: (method, args, w) => {
+      if (method === "checks.rollup" && String(args[0]) === "1") read.push(performance.now() / 1000)
+      if (method !== "pulls.merge" || String(args[0]) === "1") return
+      clock.spent += 100
+      if (String(args[0]) === "2") w.change(1, { statusCheckRollup: CI })
+    },
+  })
+  assert.deepEqual(r.merged, ["2 abc", "3 abc", "4 abc", "1 abc"], r.stdout + r.stderr)
+  assert.equal(
+    read.find((at) => at > 30),
+    330,
+    `${read}`,
+  )
+  // 남은 넘김은 대기로 남는다. 큐가 끝날 때까지 다음 대기가 없으면 closeJoins 가 거절로 적는다
+  assert.equal(r.joined(5)?.status, "pending")
+})
+
 test("1초가 안 걸리는 앞지르기가 이어져도 쓴 시간을 모아 간격에서 빼고 차례 PR 의 체크를 읽는다", async (t) => {
   const clock = { spent: 0 }
   const next = chain(9)

@@ -271,8 +271,8 @@ function takesJoins(state: StepState): boolean {
 type Sleep = { seconds: number; slept: number; settledByRest: boolean; away: number }
 
 // 넘김에 대기를 미룰 때 남기는 값. 같은 PR 의 같은 HEAD 로 돌아온 대기는 체크를 읽지 않고 남은 잠부터 이어 한다.
-// sleep 이 null 이면 자기 전에 미룬 것이라 돌아와 간격을 정한다. deferredAt 은 미룬 단조 시각(ms)이다
-type PausedWait = { n: string; head: string; waited: number; idle: number; attempt: number; notes: number; probing: boolean; checks: NonNullable<Judged>; sleep: Sleep | null; deferredAt: number }
+// deferredAt 은 미룬 단조 시각(ms)이다
+type PausedWait = { n: string; head: string; waited: number; idle: number; attempt: number; notes: number; probing: boolean; checks: NonNullable<Judged>; sleep: Sleep; deferredAt: number }
 
 // 큐 하나에 미룬 대기는 많아야 하나다
 const pausedWaits = new WeakMap<StepState, PausedWait>()
@@ -289,6 +289,12 @@ function deferForJoins(stepContext: StepContext, state: StepState, tried: Set<st
     throw new Deferred(state.p.n, files, "join")
   }
   for (const key of keys) tried.add(key)
+}
+
+// 넘김에 미룬 차례 PR 의 다음 조회 시각이 지났는지 본다. 남은 간격에서 앞지르기에 쓴 시간을 빼는 셈은 waitChecks 와 같다
+export function pausedWaitDue(state: StepState): boolean {
+  const paused = pausedWaits.get(state)
+  return !!paused && paused.sleep.away + performance.now() - paused.deferredAt >= (paused.sleep.seconds - paused.sleep.slept) * 1000
 }
 
 function takePausedWait(state: StepState): PausedWait | null {
@@ -557,7 +563,6 @@ export async function waitChecks(stepContext: StepContext, state: StepState, opt
       }
       if (stepContext.waitLeft?.() === 0) throw new CheckPending(progress)
       if (opts.firstWait) deferFirstWait(stepContext, state)
-      deferForJoins(stepContext, state, tried, { waited, idle, attempt, notes, probing, checks, sleep: null })
       if (Math.floor(waited / WAIT_NOTE_SEC) > notes) {
         notes = Math.floor(waited / WAIT_NOTE_SEC)
         log(progress)
@@ -588,7 +593,8 @@ export async function waitChecks(stepContext: StepContext, state: StepState, opt
     let probeAt = probing && !sleep.settledByRest && nearDone(state, checks) ? (Math.floor(sleep.slept / step) + 1) * step : Infinity
     // 간격이 0 이어도 한 번은 자서 신호를 받을 틈을 준다
     do {
-      if (sleep.slept < sleep.seconds) deferForJoins(stepContext, state, tried, { waited, idle, attempt, notes, probing, checks, sleep })
+      // 새로 읽었으면 간격이 0 이어도 넘김을 본다. 돌아온 대기는 남은 간격이 있을 때만 다시 미룬다
+      if (!resumed || sleep.slept < sleep.seconds) deferForJoins(stepContext, state, tried, { waited, idle, attempt, notes, probing, checks, sleep })
       const part = Math.min(sleep.seconds - sleep.slept, probeAt - sleep.slept, takesJoins(state) ? JOIN_LOOK_SEC : Infinity)
       await nap(stepContext, part)
       sleep.slept += part

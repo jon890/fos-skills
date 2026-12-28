@@ -4,7 +4,7 @@ import { claimFile, releaseByToken } from "../../lib/queue/pr-claim.ts"
 import { ConfigError } from "../../lib/config.ts"
 import { TURN_PHASES } from "../../lib/queue/queue-turn.ts"
 import { notifyConflict, tellHeld } from "./finish.ts"
-import { notWorthTrying } from "./checks.ts"
+import { notWorthTrying, pausedWaitDue } from "./checks.ts"
 import { joinable, pendingJoins, refuseJoin, seenKey, settleJoin } from "./join.ts"
 import { processPr } from "./merge.ts"
 import { restPaths } from "./rest.ts"
@@ -218,6 +218,8 @@ async function overtakeJoins(stepContext: StepContext, state: StepState, i: numb
       log(`${m} 앞지르지 않는다: ${reason}`)
       settleJoin(state, entry, "declined", reason, outcome)
     }
+    // 차례 PR 의 조회 시각이 지났으면 남은 넘김은 대기로 두고 돌아간다. 한꺼번에 온 넘김이 차례 PR 의 판정을 밀지 않게 한다
+    if (deferred.why === "join" && pausedWaitDue(state)) break
   }
   return null
 }
