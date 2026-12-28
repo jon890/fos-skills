@@ -134,8 +134,9 @@ import { endCountsAsReport, boardWorkerRows, hasOpenPr, rowsReviewPr, superseded
 //     같은 틱에 다른 PR 을 잇는 동작에는 붙이지 않는다. 붙이면 되돌릴 때 방금 이은 PR 까지 풀린다.
 //     PR 없는 보고, 배포, 시각 대기, 끊김 줄 반영은 기록하지 않는다. merged-pr 와 auto-undone 의 PR 을 함께 이미 반영한 PR 로 본다
 // 거절된 항목: 보드가 한 항목의 명령을 거절하면 그 항목만 저장하지 않고 `BOARD-SYNC-SKIP <id> refused: <이유>` 를 낸다. 다른 항목은 계속 반영한다
-// 종료 코드: 0 반영했다(또는 --dry-run, 건너뛰거나 거절된 항목이 있어도), 1 보드를 읽지 못했거나 보드 잠금을 얻지 못했다, 2 사용법 오류
+// 종료 코드: 0 반영했다(또는 --dry-run, 건너뛰거나 거절된 항목이 있어도), 1 보드나 띄우기 이력을 읽지 못했거나 보드 잠금을 얻지 못했다, 2 사용법 오류
 
+import { StateUnavailable } from "../lib/state-layout.ts"
 import { reviewPrOfItem, reviewPrsByItem, reviewOriginsByItem, isReviewItem } from "../lib/review/review.ts"
 import { loadNotified, saveNotified, staleKey, textRev } from "../lib/board/board-stale.ts"
 import { withNext } from "../lib/help/next.ts"
@@ -589,6 +590,8 @@ export function main(argv: string[]): number {
   try {
     reviewOrigins = reviewOriginsByItem(repo, items)
   } catch (e) {
+    // 상태 배치를 옮기는 중이라는 오류는 그 글 그대로 내는 처리(lib/state-layout.ts)에 맡긴다
+    if (e instanceof StateUnavailable) throw e
     err(`board-sync: 띄우기 이력을 읽지 못해 보드를 맞추지 않는다: ${(e as Error).message}`)
     return 1
   }
