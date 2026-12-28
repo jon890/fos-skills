@@ -13,7 +13,7 @@ export const STORED = {
 export type Lane = "short" | "long"
 
 export type SlotEntry = {
-  // 검사를 감싼 heavy-slot 프로세스. 파일 이름과 같다. 자리를 쥔 쪽이 띄운 자식을 함께 주인으로 적은 등록(Queue.shareWith)이면 그 자식이다
+  // 검사를 감싼 heavy-slot 프로세스. 파일 이름과 같다. 자리를 쥔 쪽이 띄운 명령을 함께 주인으로 적은 등록(Queue.shareWith)이면 그 명령의 그룹 번호다
   pid: number
   // 대기열 순서. 검사를 처음 부른 시각(ns)이고 작을수록 먼저다. 원격에서 돌아와 다시 등록해도 처음 값을 쓴다. 문서만 바꾼 검사는 30분을 뺀 값이다. 같으면 pid 가 작은 쪽이 먼저다
   ticket: number
@@ -41,6 +41,11 @@ export type SlotEntry = {
   started_at?: number
   // 메모리 때문에 기다린 시간이 HEAVY_MEM_ALERT_SEC(기본 15분)에 이르면 한 번 적는다. 상주 루프가 읽어 알린다(lib/machine/heavy-hold.ts 의 memoryAlerts)
   mem_alert?: MemAlert
+  // 등록한 프로세스의 시계와 관계없는 시작 값(lib/holder.ts 의 startKey). 읽지 못했으면 null 이다. 이 칸이 있는 등록은 등록 시각 대신 이 값으로 pid 가 다시 쓰였는지 가린다.
+  // 빌드 캐시를 줄이는 작업(loop/docker-cache-job.ts)의 등록에만 있다
+  start?: string | null
+  // pid 가 그룹 번호라는 표시. 그룹에 프로세스가 하나라도 돌면 산 등록이다
+  group?: true
 }
 
 // command 는 명령줄, need 와 left 는 필요한 양과 그때 남은 양을 사람이 읽는 글로 적은 것이다

@@ -127,7 +127,7 @@
 // 순서와 자리 판정에는 쓰지 않는다.
 // 등록이나 자리 잡기에서 잠금을 기다리는 중에 INT, TERM, HUP 을 받으면 기다림을 멈추고 128+신호 번호로 끝난다.
 // 등록 전이면 지울 등록이 없고, 등록 뒤면 반납할 때 잠금을 다시 기다려 등록을 지운다.
-// 끝난 pid 의 등록은 다음 검사에서 회수한다. 등록 파일을 쓴 뒤에 시작한 대기열 밖 프로세스가 그 pid 를 쓰고 있거나, 부모가 거두지 않은 좀비여도 끝난 것이다(entryAlive).
+// 끝난 pid 의 등록은 다음 검사에서 회수한다. 등록 파일을 쓴 뒤에 시작한 대기열 밖 프로세스가 그 pid 를 쓰고 있거나, 부모가 거두지 않은 좀비여도 끝난 것이다(entryAlive). start 칸이 있는 등록은 시계와 관계없는 값으로 본다(lib/holder.ts).
 // 정상 종료와 INT, TERM, HUP 때는 명령이 끝난 뒤 자리를 반납한다.
 // 신호를 받으면 명령의 프로세스 그룹에 TERM 을 보내고 KILL 유예(기본 10초, ORCH_KILL_GRACE_SEC) 뒤에도 살아 있으면 KILL 을 보낸다.
 // macOS 에서는 slot 폴더와 명령의 TMPDIR 를 실경로로 푼다. 기본 slot 폴더는 저장소 밖 머신 폴더라 모든 저장소와 워크트리가 함께 쓴다.
@@ -161,6 +161,7 @@ import { memLimit } from "../lib/machine/capacity-limits.ts"
 import type { Observed } from "../lib/machine/capacity-last.schema.ts"
 import { describe, observe } from "../lib/machine/machine-capacity.ts"
 import { freeText, memoryBudget, readMemory } from "../lib/machine/memory.ts"
+import { entryHolder, holderOf, holderRunning } from "../lib/holder.ts"
 import { entryAlive, entryChecker, type EntryAlive } from "../lib/machine/entry-alive.ts"
 import { earlierShares, enoughFor, judgeNeed, leftText, needText, neverText, type NeedVerdict } from "../lib/machine/memory-need.ts"
 import { holdMaxSec, overHeld } from "../lib/machine/heavy-hold.ts"
@@ -356,6 +357,7 @@ export class Queue {
   private memAlert?: MemAlert
   private readonly raiseMs: number
   private readonly lockWith?: Lock
+  private readonly exact: boolean
 
   constructor(
     root: string,
@@ -375,6 +377,8 @@ export class Queue {
       slotMax?: number
       raiseMs?: number
       lock?: Lock
+      // 등록에 시계와 관계없는 시작 값을 적는다(SlotEntry 의 start)
+      exact?: boolean
     } = {},
   ) {
     mkdirSync(root, { recursive: true, mode: 0o700 })
@@ -392,6 +396,7 @@ export class Queue {
     this.slotMax = opts.slotMax ?? slots
     this.raiseMs = opts.raiseMs ?? 120_000
     this.lockWith = opts.lock
+    this.exact = opts.exact ?? false
     this.entry = join(this.root, `${this.pid}.json`)
   }
 
@@ -422,7 +427,8 @@ export class Queue {
     const isLive = entryChecker(files, this.isAlive)
     const rows: SlotEntry[] = []
     for (const { pid, file } of files) {
-      if (!isLive(pid)) {
+      const holder = entryHolder(file)
+      if (!(holder ? holderRunning(holder) : isLive(pid))) {
         rmSync(file, { force: true })
         continue
       }
@@ -448,6 +454,7 @@ export class Queue {
         row.weight = this.weight
         row.lane = this.lane
       }
+      if (this.exact) row.start = holderOf(this.pid).start
       if (this.needGb !== undefined) row.need_gb = this.needGb
       if (this.memAlert) row.mem_alert = this.memAlert
       this.written = true
@@ -533,15 +540,15 @@ export class Queue {
     })
   }
 
-  // 자리를 쥔 채 띄운 자식도 주인으로 적는다. 같은 자리를 자식의 pid 로 한 번 더 등록해, 이 프로세스만 죽고 자식이 일을 계속하는 동안 자리를 넘기지 않는다.
-  // 자식의 등록은 다른 등록처럼 그 pid 가 끝나면 회수된다. 자식이 일을 시작하기 전에 부른다
+  // 자리를 쥔 채 띄운 명령의 그룹도 주인으로 적는다. 같은 자리를 그 그룹 번호로 한 번 더 등록해, 이 프로세스만 죽고 명령이 일을 계속하는 동안 자리를 넘기지 않는다.
+  // 그 등록은 그룹이 모두 끝나면 회수된다. 명령이 일을 시작하기 전에 부른다
   private shared = false
   shareWith(pid: number): Promise<void> {
     return this.lock(() => {
       const own = JSON.parse(readFileSync(this.entry, "utf8")) as SlotEntry
       if (!own.held) throw new Error(`queue entry does not hold a slot: ${this.entry}`)
       this.shared = true
-      writeFileAtomic(join(this.root, `${pid}.json`), JSON.stringify({ ...own, pid }))
+      writeFileAtomic(join(this.root, `${pid}.json`), JSON.stringify({ ...own, ...holderOf(pid, true) }))
     })
   }
 
@@ -778,7 +785,7 @@ export class Queue {
       await this.lock(() => {
         const mine = this.readOwnWeight()
         rmSync(this.entry, { force: true })
-        // 끝난 자식의 등록을 회수한다. 살아 있으면 남긴다
+        // 끝난 명령의 등록을 회수한다. 살아 있으면 남긴다
         if (this.shared) this.rows()
         if (this.mode !== "machine") return
         const rows = this.rows()

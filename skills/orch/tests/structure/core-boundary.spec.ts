@@ -111,6 +111,7 @@ const LIB_TOP = [
   "flock",
   "fs",
   "git",
+  "holder",
   "install-record",
   "orca",
   "orca-rejected-flags",

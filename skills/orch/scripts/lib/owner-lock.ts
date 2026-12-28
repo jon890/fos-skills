@@ -8,8 +8,8 @@
 //   회수: owner 의 pid 가 죽었거나 owner 가 깨졌으면 잠금을 그 잠금만의 묘비 이름(<잠금>.dead-<owner 와 inode 의 해시>)으로 rename 한다.
 //     같은 죽은 잠금을 둘이 함께 읽어도 먼저 옮긴 쪽만 성공한다. 늦은 쪽은 묘비가 이미 있어(비어 있지 않은 디렉터리) rename 이 실패하므로,
 //     그 사이 새 주인이 잡은 잠금을 옮기지 않는다. 잠금 경로가 비는 것은 죽은 잠금을 옮긴 직후뿐이다(PR 558 리뷰의 회수 경합)
-//   함께 쥐기: 쥔 프로세스가 띄운 자식도 주인으로 적을 수 있다. 잠금 안의 child 파일에 `<pid> <적은 시각(epoch ms)>` 을 둔다. owner 가 죽어도 이 자식이 살아 있으면
-//     회수하지 않는다. 쥔 쪽만 혼자 죽고 자식이 일을 계속하는 동안 다음 쪽이 같은 일을 겹쳐 하지 않게 하려는 것이다
+//   주인을 자세히 적기: exact 를 주면 잠금 안의 holders 파일에 쥔 프로세스를 시계와 관계없는 값과 함께 적는다(lib/holder.ts). 이 파일이 있으면 owner 대신 이것으로 판정한다.
+//     쥔 프로세스가 띄운 명령의 그룹도 주인으로 더할 수 있다. 쥔 쪽만 혼자 죽고 명령이 일을 계속하는 동안 다음 쪽이 같은 일을 겹쳐 하지 않게 하려는 것이다
 //   놓기: owner 가 내 토큰일 때 잠금을 <잠금>.released-<토큰> 으로 rename 한 뒤 지운다
 // 묘비와 남은 임시 디렉터리는 한 시간이 지나면 다음 잡기가 지운다. 묘비는 회수한 시각부터 센다. 회수가 그보다 오래 멈추면 막지 못한다.
 // waitMs 안에 잡지 못하면 OwnerLockBusy 를 던진다. 부르는 쪽은 실패로 끝내고 잠금 없이 넘어가지 않는다.
@@ -22,7 +22,8 @@ import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, uti
 import { basename, dirname, join } from "node:path"
 import { writeFileAtomic } from "../../../../modules/kit/atomic-write.ts"
 import { asStateFile, type StateFile } from "./fs.ts"
-import { alive, sameProcess, zombie } from "./process.ts"
+import { holderOf, holderRunning, parseHolder, type Holder } from "./holder.ts"
+import { alive, sameProcess } from "./process.ts"
 
 export class OwnerLockBusy extends Error {}
 
@@ -93,24 +94,25 @@ export function modifiedAt(path: string): number {
 function held(lock: string, seen: Seen): boolean {
   const found = /^(\d+) (?:(\d{13})-)?\S+$/.exec(seen.owner.trim())
   if (found === null) return false
-  return running(Number(found[1]), modifiedAt(lock), found[2] === undefined ? undefined : Number(found[2])) || childAlive(lock)
+  const holders = readHolders(lock)
+  if (holders) return holders === "unread" || holders.some(holderRunning)
+  return holderAlive(Number(found[1]), modifiedAt(lock), found[2] === undefined ? undefined : Number(found[2]))
 }
 
-// 부모가 먼저 끝난 프로세스는 거둘 쪽이 없으면 좀비로 남는다. 좀비는 끝난 것이다. 주인과 함께 적은 자식을 같은 기준으로 본다
-function running(pid: number, lockedAt: number, origin?: number): boolean {
-  return holderAlive(pid, lockedAt, origin) && !zombie(pid, join(process.env.ORCH_MEMORY_ROOT || "/", "proc"))
-}
-
-// 머리 주석의 「함께 쥐기」. owner 가 죽은 뒤에 부르므로 child 는 더 바뀌지 않는다. 파일이 있는데 읽지 못하면 살아 있다고 본다
-function childAlive(lock: string): boolean {
+// 머리 주석의 「주인을 자세히 적기」. 파일이 없거나 형식이 다르면 null, 있는데 읽지 못하면 unread 다
+function readHolders(lock: string): Holder[] | "unread" | null {
   let text: string
   try {
-    text = readFileSync(join(lock, "child"), "utf8")
+    text = readFileSync(join(lock, "holders"), "utf8")
   } catch (e) {
-    return (e as NodeJS.ErrnoException).code !== "ENOENT"
+    return (e as NodeJS.ErrnoException).code === "ENOENT" ? null : "unread"
   }
-  const found = /^(\d+) (\d{13})$/.exec(text)
-  return found !== null && running(Number(found[1]), Number(found[2]))
+  try {
+    const rows = (JSON.parse(text) as unknown[]).map(parseHolder)
+    return rows.length > 0 && rows.every((row) => row !== null) ? rows : null
+  } catch {
+    return null
+  }
 }
 
 // 머리 주석의 「회수」. 본 죽은 잠금을 내가 옮겼으면 true
@@ -185,8 +187,9 @@ function sweepLeftovers(lock: string): void {
 
 // lock 이 상태 파일의 손잡이면 시도할 때와 놓을 때마다 경로를 다시 구한다. work 는 그 사이에 돈다.
 // work 가 Promise 를 돌려주면 끝날 때까지 잠금을 쥔다(lib/flock.ts 의 locked 와 같다).
-// work 는 자식의 pid 를 주인으로 함께 적는 함수를 받는다(머리 주석의 「함께 쥐기」). 다시 부르면 앞의 자식을 대신한다. 자식이 일을 시작하기 전에 부른다
-export function withOwnerLock<T>(lock: string | StateFile, work: (shareWith: (pid: number) => void) => T, opts: { waitMs?: number; pollMs?: number } = {}): T {
+// work 는 띄운 명령의 그룹 번호를 주인으로 함께 적는 함수를 받는다(머리 주석의 「주인을 자세히 적기」). 다시 부르면 앞의 명령을 대신한다. 명령이 일을 시작하기 전에 부른다.
+// 끝났을 때 그 그룹이 남아 있으면 잠금을 놓지 않는다. 그룹이 끝난 뒤 다음 쪽이 회수한다
+export function withOwnerLock<T>(lock: string | StateFile, work: (shareWith: (pid: number) => void) => T, opts: { waitMs?: number; pollMs?: number; exact?: boolean } = {}): T {
   const file = asStateFile(lock)
   const { waitMs = 5000, pollMs = 50 } = opts
   const token = `${process.pid} ${Math.round(performance.timeOrigin)}-${randomUUID()}`
@@ -211,10 +214,19 @@ export function withOwnerLock<T>(lock: string | StateFile, work: (shareWith: (pi
     }
     Atomics.wait(pause, 0, 0, pollMs)
   }
-  const free = () => file.release((path) => release(path, token, token.split(" ")[1]))
-  const shareWith = (pid: number) => file.write((path) => writeFileAtomic(join(path, "child"), `${pid} ${Date.now()}`))
+  let shared: Holder | undefined
+  const free = () => {
+    if (shared && holderRunning(shared)) return
+    file.release((path) => release(path, token, token.split(" ")[1]))
+  }
+  const writeHolders = () => file.write((path) => writeFileAtomic(join(path, "holders"), JSON.stringify([holderOf(process.pid), ...(shared ? [shared] : [])])))
+  const shareWith = (pid: number) => {
+    shared = holderOf(pid, true)
+    writeHolders()
+  }
   let result: T
   try {
+    if (opts.exact) writeHolders()
     result = work(shareWith)
   } catch (e) {
     free()

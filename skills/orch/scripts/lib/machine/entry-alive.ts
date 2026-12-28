@@ -15,9 +15,6 @@ export type EntryAlive = (pid: number, reused?: () => boolean) => boolean
 // 한 번 확인한 pid 를 다시 묻지 않아, 이미 기다리던 검사는 그 pid 가 나중에 다른 프로그램에 다시 쓰인 것을 모른다
 const REUSE_SLACK_MS = 2_000
 
-// 대기열에 등록하는 명령. 검사와 이미지 빌드, 빌드 캐시 줄이기(loop/docker-cache-job.ts)와 그 작업이 함께 적은 명령이다
-const QUEUED = /\b(heavy|docker)-slot\.(ts|py)\b|\bslot (heavy|docker)\b|\bdocker-cache-job\.ts\b|\bdocker builder prune\b/
-
 // 산 pid 가운데 등록을 쓴 뒤에 시작한 다른 프로그램이 물려받은 것. since 는 등록 파일을 마지막으로 쓴 시각(epoch ms)이다.
 // 자리를 잡는 쪽은 queue.lock 을 쥔 채 부르므로 등록이 몇 개든 ps 를 한 번만 띄운다. 매번 새로 읽는다.
 // 시계가 바뀌면 산 검사의 시작 시각도 늦게 나온다. 명령줄까지 대기열 명령이 아닐 때만 남으로 보고, 읽지 못한 pid 는 넣지 않아 등록을 남긴다
@@ -36,7 +33,7 @@ function reusedPids(entries: { pid: number; since: number }[]): Set<number> {
     const wrote = since.get(Number(m[1]))
     const started = startMs(m[2])
     if (wrote === undefined || started === null || started <= wrote + REUSE_SLACK_MS) continue
-    if (!QUEUED.test(m[3])) reused.add(Number(m[1]))
+    if (!/\b(heavy|docker)-slot\.(ts|py)\b|\bslot (heavy|docker)\b/.test(m[3])) reused.add(Number(m[1]))
   }
   return reused
 }

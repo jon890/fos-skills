@@ -12,11 +12,12 @@ import { run } from "./proc.ts"
 // keepOnUnknownError 는 기존 캐시 잠금처럼 ESRCH 로 확인한 종료만 회수할 때 쓴다.
 // 정수가 아니거나 1 미만이면 process.kill 을 부르지 않는다. process.kill(0, 0) 은 자기 프로세스 그룹에 보내져 늘 성공하므로
 // 깨진 pid 파일이 살아 있는 것으로 읽혀 잠금이 회수되지 않는다.
+// group 이면 pid 가 그룹 번호인 프로세스 묶음에 묻는다. 하나라도 있으면 참이다
 
-export function alive(pid: number, options: { keepOnUnknownError?: boolean } = {}): boolean {
+export function alive(pid: number, options: { keepOnUnknownError?: boolean; group?: boolean } = {}): boolean {
   if (!Number.isInteger(pid) || pid < 1) return false
   try {
-    signal(pid, 0)
+    signal(options.group ? -pid : pid, 0)
     return true
   } catch (e) {
     const code = (e as NodeJS.ErrnoException).code
