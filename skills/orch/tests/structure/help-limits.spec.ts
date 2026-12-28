@@ -73,8 +73,8 @@ const RUN_OWN = [...QUEUE_VALUE_OPTIONS, "--declined-bot", ...matched("queue/ste
 const EDIT = ["repo", "board", "not-main"]
 const BOARD_EDIT: Record<string, string[]> = {
   set: ["title", "reason", "priority", "feature", "task", "task-ref", ...EDIT],
-  step: ["on", ...EDIT],
-  "add-step": ["on", ...EDIT],
+  step: ["on", "only-then", "no-alert", ...EDIT],
+  "add-step": ["on", "only-then", "no-alert", ...EDIT],
   show: ["json", ...EDIT],
   del: ["force", "done", ...EDIT],
   "clear-done": ["all", ...EDIT],
