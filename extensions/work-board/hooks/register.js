@@ -595,6 +595,7 @@ export function workerFor(item, workers) {
 }
 
 // 어느 항목에도 붙지 않은 worker 만 고른다. 붙은 것은 done 이 아닌 항목의 worktree 와, 모든 항목(done 포함)의 작업 중 줄의 dispatch·worktree 다.
+// 끝난 줄의 dispatch 도 붙은 것이다. 일을 마쳤는데 Orca 에 dispatch 가 열린 채 남은 worker 를 새 worker 로 보이지 않는다
 export function unmappedWorkers(items, workers) {
   if (!Array.isArray(workers)) return workers
   const claimed = new Set(items.filter((item) => item.status !== "done" && item.worktree).map((item) => item.worktree))
@@ -602,8 +603,8 @@ export function unmappedWorkers(items, workers) {
   for (const item of items) {
     if (!Array.isArray(item.workers)) continue
     for (const row of item.workers) {
-      if (!row || typeof row !== "object" || row.status !== "working") continue
-      if (row.worktree) claimed.add(row.worktree)
+      if (!row || typeof row !== "object" || !["working", "done"].includes(row.status)) continue
+      if (row.worktree && row.status === "working") claimed.add(row.worktree)
       if (row.dispatch) dispatches.add(row.dispatch)
     }
   }
@@ -629,6 +630,15 @@ export function workerRowsFor(item, workers) {
   }
   const live = workerFor(item, workers)
   return live ? [{ role: "impl", worktree: item.worktree, status: "working", live, legacy: true }] : []
+}
+
+// 항목의 막대 줄에 「확인할 worker」 로 셀 살아 있는 worker. 끝난 줄의 worker 는 뒤에 알림이 오거나 dispatch 가 열린 채 남아도 세지 않는다.
+// 끝난 줄과 같은 워크트리에 다른 dispatch 가 돌면 그 일을 이어 맡은 worker 다. items 의 작업 중 줄이 이미 맡고 있지 않을 때만 여기서 센다
+export function watchedWorkers(rows, items) {
+  const working = items.flatMap((item) => (Array.isArray(item.workers) ? item.workers : [])).filter((row) => row && row.status === "working")
+  const held = (worker) => working.some((row) => (row.dispatch ? row.dispatch === worker.id : row.worktree === worker.worktree))
+  const live = rows.filter((row) => row.live && (row.status === "working" || (row.status === "done" && row.dispatch && row.live.id !== row.dispatch && !held(row.live)))).map((row) => row.live)
+  return [...new Set(live)]
 }
 
 // worker 줄 한 줄의 글: 「<역할> <워크트리>」 뒤에 PR 과 CI, ready 가 아닌 Orca 상태.
@@ -2763,7 +2773,7 @@ export function register(on) {
         const line = lines.find((line) => line.state === "now") || lines.find((line) => line.state === "todo")
         const said = step ? "▶ " + stepBody(step.text) + (step.check ? "  확인 대기" : "") : line ? "▶ " + line.text : clouds.length ? "☁ 클라우드 " + clouds.length + "개" : ""
         const lost = allRows.filter((row) => row.status === "lost").length
-        const noted = allRows.filter((row) => row.status !== "lost" && row.live && workerNotes(row.live, live.marks, live.alertNotes).length > 0).length
+        const noted = watchedWorkers(allRows, items).filter((worker) => workerNotes(worker, live.marks, live.alertNotes).length > 0).length
         const stalled = working.length === 0 && clouds.length === 0 && item.worktree ? idleStepMinutes(item, rows, now, idleMin) : null
         // 막대 칸의 폭이 같아 항목마다 막대도, 뒤의 글도 같은 열에서 시작한다. 뒤의 글이 길면 다음 줄로 넘어간다
         const sides = [
