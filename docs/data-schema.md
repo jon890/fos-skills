@@ -352,7 +352,7 @@ worker 와 코디네이터가 사용자에게 묻는 결정 질문의 본문 형
 
 ## 요청 응답
 
-`orch request` 의 연동 JSON 은 [`requests.ts`](../skills/orch/scripts/lib/coordinator/requests.ts) 의 `RequestResponse` 가, 실패의 꼴과 오류 코드는 [`orch-request.ts`](../skills/orch/scripts/request/orch-request.ts) 의 `RequestFailure` 주석이 정의한다.
+`orch request` 의 연동 JSON 은 [`requests.ts`](../skills/orch/scripts/lib/coordinator/requests.ts) 의 `RequestResponse` 가, 실패의 형식과 오류 코드는 [`orch-request.ts`](../skills/orch/scripts/request/orch-request.ts) 의 `RequestFailure` 주석이 정의한다.
 
 ## 보드 파일
 

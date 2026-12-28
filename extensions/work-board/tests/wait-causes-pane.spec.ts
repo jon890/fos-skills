@@ -31,16 +31,16 @@ const groupTexts = (tree: unknown) =>
 
 test("대기 항목은 접힌 채로 제목 바로 아래 한 줄에 첫 원인을 보이고, 진행 중 항목과 원인이 없는 항목에는 줄이 없다", async () => {
   const { tree } = await drawn([item("a", "wait", ["1. 구현", "2. [wait: 기획 답] 문구", "3. [wait: PR #12 머지]"]), item("b", "wait", ["1. 구현"]), item("c", "doing", ["1. [wait: 디자인]"])])
-  assert.deepEqual(keysOf(byKey(tree, "item-a")).slice(0, 3), ["head", "cause", "bar"])
+  assert.deepEqual(keysOf(byKey(tree, "item-a")), ["head", "now"])
   assert.equal(causeOf(tree, "a"), "기다림: 기획 답")
-  assert.equal(byKey(byKey(tree, "item-b"), "cause"), undefined)
-  assert.equal(byKey(byKey(tree, "item-c"), "cause"), undefined)
+  assert.equal(byKey(byKey(tree, "item-b"), "cause-line"), undefined)
+  assert.equal(byKey(byKey(tree, "item-c"), "cause-line"), undefined)
 })
 
 test("원인 줄과 묶은 줄의 글은 모두 줄바꿈하지 않고 자른다", async () => {
   const long = "아주 긴 이름 ".repeat(20).trim()
   const { tree } = await drawn([item("a", "wait", ["1. [wait: PR #12 머지]"]), item("b", "wait", ["1. [wait: PR #12 머지]"])], [openPr(12, long)])
-  for (const key of ["cause", "wait-cause-0"]) {
+  for (const key of ["cause-line", "wait-cause-0"]) {
     const line = byKey(tree, key)
     const outer = elements(line).filter((one) => one.type === "Text")
     assert.ok(outer.length > 0)

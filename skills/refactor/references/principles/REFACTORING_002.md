@@ -30,7 +30,7 @@ REFACTORING_002
 ## 판단 기준
 
 - **찾는 신호**: 하나라도 보이면 아래 기준으로 판정한다.
-  - 같은 꼴의 `static final String`이 여러 클래스에 있다.
+  - 같은 형식의 `static final String`이 여러 클래스에 있다.
   - `"글자".equals(...)`나 글자 `switch`가 되풀이된다.
   - `Set<String>`이나 `Map<String, …>`의 키가 정해진 이름이다.
   - 종류를 하나 더할 때 여러 파일의 글자를 함께 고친다.
