@@ -39,6 +39,7 @@ import { handOverStatePath, stateFile, type StateFile } from "../state-layout.ts
 import { releaseClaim, takeClaim } from "../queue/pr-claim.ts"
 import { shQuote } from "../py.ts"
 import { notifyRun } from "./run-notice.ts"
+import { receiverNotes } from "../../core/request-consent.ts"
 import { closingSection, type HarvestLine, isKnowledgeDelivery, SECTION_TITLE, withSection } from "../../core/knowledge-harvest.ts"
 import { isPublicDelivery } from "../../core/knowledge-public.ts"
 import { chosenLines, requestWorkerLines } from "../records/knowledge-harvest.ts"
@@ -309,6 +310,12 @@ export function runLabel(record: Pick<RequestRecord, "from">): string {
   return record.from.run === null ? "Run 없는 세션" : `Run ${record.from.run}`
 }
 
+// 확인 생략 문장이나 화면 변경이 있는 요청에 붙이는 안내. 없으면 빈 줄도 더하지 않는다
+function noteBlock(title: string, body: string): string[] {
+  const notes = receiverNotes(title, body)
+  return notes.length ? [...notes, ""] : []
+}
+
 export function requestText(record: RequestRecord): string {
   const word = orchWord()
   const repo = shQuote(record.repo)
@@ -319,6 +326,7 @@ export function requestText(record: RequestRecord): string {
     "",
     record.body,
     "",
+    ...noteBlock(record.title, record.body),
     ...(record.issue ? [`이슈: ${record.issue}`, ""] : []),
     `답(받음·보류·거절 가운데 하나): ${word} request accept ${record.number} --repo ${repo} | ${word} request hold ${record.number} --reason "<이유>" --repo ${repo} | ${word} request reject ${record.number} --reason "<이유>" --repo ${repo}`,
     `끝낼 때: 이 요청의 보드 항목을 확인한 뒤 worker 지시서에 \`보드 항목 id: ${record.board.to}\` 를 두면 마지막 PR 마무리가 완료를 보낸다. 그 밖은 ${word} request done ${record.number} --repo ${repo}${record.delivery_id === undefined ? "" : " --scope-version <버전> --result-file <JSON>"}${knowledge} 나 ${word} request fail ${record.number} --reason "<이유>" --repo ${repo}${knowledge}`,
@@ -552,7 +560,7 @@ export function sendNotice(target: string, input: { repo: string; fromRepo: stri
           .slice(0, room - 1)
           .join("")
           .trimEnd()}…`
-  const text = [input.body.trim(), "", `답하지 않아도 되는 알림이다. 요청 번호와 보드 항목이 없다. 보낸 저장소: ${input.fromRepo}`].join("\n")
+  const text = [input.body.trim(), "", ...noteBlock(input.title, input.body), `답하지 않아도 되는 알림이다. 요청 번호와 보드 항목이 없다. 보낸 저장소: ${input.fromRepo}`].join("\n")
   const sent = notifyRun(target, "REQUEST-NOTICE", text, null, {
     subject: `${head}「${title}」`,
     repo: input.repo,
