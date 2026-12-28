@@ -881,10 +881,10 @@ test("클라우드에서 도는 작업을 시작 시각, 세션 주소와 함께
     String(argv[2]).endsWith("/work-board/bin/cloud-sessions.ts") ? { exitCode: 0, stdout: JSON.stringify({ sessions, error: null }), stderr: "" } : { exitCode: 1, stdout: "", stderr: "없음" },
   )
   const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
-  let found
-  for (let i = 0; i < 50 && !found; i++) found = await ui.find({ type: "Box", key: "live-clouds" })
-  expect(textOf(found as Drawn)).toMatch(/클라우드 작업  1[^]*오타 고치기  ·  작업 중  ·  \d\d:\d\d 시작/)
-  expect((await ui.find({ type: "Link", text: "↗ " + url }))?.props.href).toBe(url)
+  await pressDrawn(ui, "fold-live-clouds-rows")
+  const found = await ui.find({ type: "Box", key: "live-clouds" })
+  expect(textOf(found as Drawn)).toMatch(/클라우드 작업  도는 중 1  접기[^]*오타 고치기  ·  작업 중  ·  \d\d:\d\d 시작/)
+  expect((await ui.find({ type: "Link", text: "오타 고치기" }))?.props.href).toBe(url)
   await ui.unmount()
 })
 
@@ -896,9 +896,9 @@ test("클라우드에서 시작하기를 기다리는 작업만 있어도 상자
       : { exitCode: 1, stdout: "", stderr: "없음" },
   )
   const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
-  let found
-  for (let i = 0; i < 50 && !found; i++) found = await ui.find({ type: "Box", key: "live-clouds" })
-  expect(textOf(found as Drawn)).toMatch(/클라우드 작업  0  대기 1[^]*문서 고치기  ·  시작 대기  ·  동시 수가 찼다/)
+  await pressDrawn(ui, "fold-live-clouds-rows")
+  const found = await ui.find({ type: "Box", key: "live-clouds" })
+  expect(textOf(found as Drawn)).toMatch(/클라우드 작업  대기 1  접기[^]*문서 고치기  ·  시작 대기  ·  동시 수가 찼다/)
   await ui.unmount()
 })
 
@@ -947,9 +947,9 @@ for (const [phase, state, pr] of [
       JSON.stringify({ items }),
     )
     const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
-    let cloudBox
-    for (let i = 0; i < 50 && !cloudBox; i++) cloudBox = await ui.find({ type: "Box", key: "live-clouds" })
-    expect(textOf(cloudBox as Drawn)).toContain("연결 정보 없는 작업")
+    await pressDrawn(ui, "fold-live-clouds-rows")
+    if (state) await pressDrawn(ui, "fold-doing-cloud")
+    expect(textOf((await ui.find({ type: "Box", key: "live-clouds" })) as Drawn)).toContain("연결 정보 없는 작업")
     const item = (await ui.find({ type: "Box", key: "item-doing" })) as Drawn
     const shown = textOf(item)
     expect(shown).not.toContain("연결 정보 없는 작업")
@@ -960,11 +960,11 @@ for (const [phase, state, pr] of [
     await ui.press({ key: "check-wait" })
     expect(filled[1]).toContain("대기 사유를 다시 확인")
     if (state) {
-      expect(shown).toMatch(/클라우드가 하는 중.*클라우드 구현.*\d\d:\d\d 시작/)
+      expect(shown).toMatch(/☁ 클라우드 2개.*클라우드 구현.*\d\d:\d\d 시작/)
       expect(shown).toContain("클라우드 검증")
       expect(shown).toContain("기록 PR")
       expect(shown).not.toContain("worker 없음")
-      expect(shown).toContain(url)
+      expect((await ui.find({ type: "Link", text: "클라우드 구현" }))?.props.href).toBe(url)
       expect(filled[0]).toMatch(/- worker: .*클라우드 구현.*클라우드 검증/)
       expect(filled[1]).toMatch(/- worker: .*클라우드 문서/)
       if (pr) {
@@ -973,7 +973,7 @@ for (const [phase, state, pr] of [
         expect(filled[0]).toContain("- PR: #42 / 기록 PR #9")
       }
     } else {
-      expect(shown).not.toContain("클라우드가 하는 중")
+      expect(shown).not.toContain("☁")
       expect(shown).toContain("worker 없음")
     }
     await ui.unmount()
@@ -1070,9 +1070,7 @@ test("흡수한 항목과 같은 id 가 다시 생기면 클라우드 작업을 
     JSON.stringify({ items }),
   )
   const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
-  let cloudBox
-  for (let i = 0; i < 50 && !cloudBox; i++) cloudBox = await ui.find({ type: "Box", key: "live-clouds" })
-  expect(cloudBox).toBeTruthy()
+  await pressDrawn(ui, "fold-old-cloud")
   expect(textOf((await ui.find({ type: "Box", key: "section-doing" })) as Drawn)).toContain("새 항목 작업")
   expect(textOf((await ui.find({ type: "Box", key: "section-wait" })) as Drawn)).toContain("combined")
   expect(textOf((await ui.find({ type: "Box", key: "item-combined" })) as Drawn)).not.toContain("새 항목 작업")
@@ -1501,6 +1499,174 @@ test("/board 를 새로 열면 펼쳐 둔 요약이 모두 접혀 있다 (REQ3)"
   await $.command.run({ command: "board" })
   expect((await foldTexts(ui, "a")).map((line) => line.split(":")[0])).toEqual(["steps", "wd"])
   expect((await foldTexts(ui, "b")).map((line) => line.split(":")[0])).toEqual(["steps", "wd"])
+  await ui.unmount()
+})
+
+// 클라우드 작업은 항목 아래 한 줄과 상자 제목 줄로 접고, 사람이 볼 작업만 접힌 채 보인다 (board-summary-toggle)
+const SESSION_URL = "https://claude.ai/code/session_"
+const cloudJob = (id: string, item: string, state = "running", pr: number | null = null) => ({ id, item, title: id + " 작업", state, pr, url: SESSION_URL + id })
+const CLOUD_BOARD = JSON.stringify({
+  items: [
+    { id: "a", title: "첫째", status: "doing", next: "1. 구현" },
+    { id: "b", title: "둘째", status: "doing", next: "1. 구현" },
+  ],
+})
+
+// view 는 cloud-sessions.ts 의 출력이다. 부를 때마다 새로 읽어 테스트가 중간에 바꿀 수 있다
+const cloudRun =
+  (view: () => object, prs: object[] = []) =>
+  (argv: string[]) => {
+    const ok = (stdout: string) => ({ exitCode: 0, stdout, stderr: "" })
+    if (String(argv[2]).endsWith("/work-board/bin/cloud-sessions.ts")) return ok(JSON.stringify(view()))
+    if (String(argv[2]).endsWith("/github.ts") && argv[3] === "prs") return ok(JSON.stringify(prs))
+    if (String(argv[2]).endsWith("/github.ts") && argv[3] === "url") return ok("https://github.com/o/r\n")
+    return { exitCode: 1, stdout: "", stderr: "없음" }
+  }
+
+const sessionLinks = async (ui) => (await ui.findAll({ type: "Link" })).map((link) => String(link.props.href)).filter((href) => href.startsWith(SESSION_URL))
+const shownText = async (ui, key: string) => textOf((await ui.find({ type: "Box", key })) as Drawn)
+
+const until = async (done: () => Promise<boolean>) => {
+  const limit = Date.now() + 3000
+  while (!(await done()) && Date.now() < limit) await new Promise((next) => setTimeout(next, 50))
+}
+
+const FOLD_CLOUDS = [cloudJob("a1", "a"), cloudJob("a2", "a", "pr-open", 41), { ...cloudJob("a3", "a", "pr-open", 43), url: null }, cloudJob("b1", "b")]
+const FOLD_VIEW = () => ({ sessions: FOLD_CLOUDS, waits: [{ id: "w", title: "기다리는 작업", reason: "동시 수가 찼다" }] })
+
+test("클라우드 작업은 처음에 접혀 있어 항목 아래 한 줄과 상자 제목의 수만 보인다", async ($, on) => {
+  await start($, on, cloudRun(FOLD_VIEW), CLOUD_BOARD)
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
+  await until(async () => Boolean(await ui.find({ type: "Button", key: "fold-a-cloud" })))
+  expect(textOf((await ui.find({ type: "Button", key: "fold-a-cloud" })) as Drawn)).toBe("☁ 클라우드 3개  ·  PR 열림 2")
+  expect(textOf((await ui.find({ type: "Button", key: "fold-b-cloud" })) as Drawn)).toBe("☁ 클라우드 1개")
+  expect(await shownText(ui, "item-a")).not.toContain("a1 작업")
+  expect(await shownText(ui, "live-clouds")).toBe("클라우드 작업  도는 중 4  ·  대기 1")
+  expect(await sessionLinks(ui)).toEqual([])
+  await ui.unmount()
+})
+
+test("누른 항목의 클라우드 작업만 펼쳐지고 다시 누르면 접힌다", async ($, on) => {
+  await start($, on, cloudRun(FOLD_VIEW), CLOUD_BOARD)
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
+  await pressDrawn(ui, "fold-a-cloud")
+  expect(textOf((await ui.find({ type: "Button", key: "fold-a-cloud" })) as Drawn)).toBe("☁ 클라우드 3개  ·  PR 열림 2 접기")
+  // 주소는 따로 줄을 두지 않고 제목에, PR 링크는 번호에 건다
+  expect((await ui.find({ type: "Link", text: "a1 작업" }))?.props.href).toBe(SESSION_URL + "a1")
+  expect((await ui.find({ type: "Link", text: "[PR #41]" }))?.props.href).toBe("https://github.com/o/r/pull/41")
+  expect(await sessionLinks(ui)).toEqual([SESSION_URL + "a1", SESSION_URL + "a2"])
+  expect(await shownText(ui, "item-a")).not.toContain(SESSION_URL)
+  expect(await shownText(ui, "item-a")).toContain("a3 작업")
+  expect(await shownText(ui, "item-b")).not.toContain("b1 작업")
+  expect(await shownText(ui, "live-clouds")).not.toContain("작업 중")
+
+  await ui.press({ key: "fold-a-cloud" })
+  expect(await shownText(ui, "item-a")).not.toContain("a1 작업")
+  expect(await sessionLinks(ui)).toEqual([])
+
+  // 상자를 펼치면 도는 작업 전부와 기다리는 작업이 보이고 항목은 접힌 채다
+  await ui.press({ key: "fold-live-clouds-rows" })
+  const box = await shownText(ui, "live-clouds")
+  for (const text of ["클라우드 작업  도는 중 4  ·  대기 1  접기", "a1 작업", "b1 작업", "기다리는 작업  ·  시작 대기", "웹 목록에서 orch-a3 를 찾아요"]) expect(box).toContain(text)
+  expect(await shownText(ui, "item-a")).not.toContain("a1 작업")
+  await ui.press({ key: "fold-live-clouds-rows" })
+  expect(await shownText(ui, "live-clouds")).toBe("클라우드 작업  도는 중 4  ·  대기 1")
+  await ui.unmount()
+})
+
+test("기한이 지났거나 되돌리는 중이거나 PR 검사가 실패한 클라우드 작업은 접혀 있어도 한 줄씩 보인다", async ($, on) => {
+  const sessions = [
+    cloudJob("late", "a", "overdue"),
+    cloudJob("back", "a", "ended"),
+    cloudJob("red", "a", "pr-open", 42),
+    // 머지에 필요 없는 검사만 실패한 PR 은 열린 PR 상자처럼 실패로 보지 않는다
+    cloudJob("optional", "a", "pr-open", 44),
+    cloudJob("fine", "a"),
+  ]
+  const prs = [
+    { number: 42, title: "실패", headRefName: "x", statusCheckRollup: [{ name: "test", conclusion: "FAILURE" }] },
+    { number: 44, title: "선택", headRefName: "y", statusCheckRollup: [{ name: "claude-review", conclusion: "FAILURE" }] },
+  ]
+  await start(
+    $,
+    on,
+    cloudRun(() => ({ sessions }), prs),
+    CLOUD_BOARD,
+  )
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
+  await until(async () => (await shownText(ui, "live-clouds")).includes("CI 실패"))
+  for (const key of ["item-a", "live-clouds"]) {
+    const shown = await shownText(ui, key)
+    expect(shown).toMatch(/late 작업  ·  기한 지남/)
+    expect(shown).toMatch(/back 작업  ·  시작하지 못해 되돌리는 중/)
+    expect(shown).toMatch(/red 작업  ·  PR 열림  ·  \[PR #42\]  ·  CI 실패/)
+    expect(shown).not.toContain("optional 작업")
+    expect(shown).not.toContain("fine 작업")
+  }
+  expect(await shownText(ui, "live-clouds")).toContain("클라우드 작업  도는 중 4  ·  기한 지남 1")
+  expect(await sessionLinks(ui)).toEqual([])
+  await ui.unmount()
+})
+
+test("클라우드 기록을 읽지 못한 이유는 접혀 있어도 보인다", async ($, on) => {
+  await start(
+    $,
+    on,
+    cloudRun(() => ({ sessions: [], waits: [{ id: "w", title: "기다리는 작업" }], error: "기록을 읽지 못했다" })),
+    CLOUD_BOARD,
+  )
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
+  await until(async () => Boolean(await ui.find({ type: "Box", key: "live-clouds" })))
+  expect(await shownText(ui, "live-clouds")).toBe("클라우드 작업  -읽지 못했어요: 기록을 읽지 못했다")
+  await ui.unmount()
+})
+
+test("펼친 클라우드 작업은 창을 다시 열거나 사라졌다 다시 생기면 접힌 채 나온다", async ($, on) => {
+  let view: object = FOLD_VIEW()
+  await start(
+    $,
+    on,
+    cloudRun(() => view),
+    CLOUD_BOARD,
+  )
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
+  const open = async () => {
+    await pressDrawn(ui, "fold-a-cloud")
+    await pressDrawn(ui, "fold-live-clouds-rows")
+  }
+  const closed = async () => [await shownText(ui, "item-a"), await shownText(ui, "live-clouds")].every((shown) => !shown.includes("a1 작업"))
+
+  await open()
+  expect(await closed()).toBe(false)
+  await $.command.run({ command: "board" })
+  await until(closed)
+  expect(await closed()).toBe(true)
+
+  await open()
+  const reload = () => $.session.start({ cwd: "/repo", surface: "terminal", isInteractive: true })
+  view = { sessions: [], waits: [] }
+  await reload()
+  await until(async () => !(await ui.find({ type: "Box", key: "live-clouds" })))
+  expect(await ui.find({ type: "Button", key: "fold-a-cloud" })).toBeUndefined()
+  view = FOLD_VIEW()
+  await reload()
+  await until(async () => Boolean(await ui.find({ type: "Button", key: "fold-a-cloud" })))
+  expect(await closed()).toBe(true)
+  await ui.unmount()
+})
+
+test("클라우드 작업이 없으면 항목 아래 줄도 상자도 없다", async ($, on) => {
+  await start(
+    $,
+    on,
+    cloudRun(() => ({ sessions: [], waits: [] })),
+    CLOUD_BOARD,
+  )
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
+  expect(await ui.find({ type: "Box", key: "item-a" })).toBeTruthy()
+  expect(await ui.find({ type: "Box", key: "live-clouds" })).toBeFalsy()
+  expect(await ui.find({ type: "Button", key: "fold-a-cloud" })).toBeUndefined()
+  expect(await shownText(ui, "item-a")).not.toContain("☁")
   await ui.unmount()
 })
 

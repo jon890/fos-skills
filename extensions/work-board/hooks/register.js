@@ -39,7 +39,7 @@ export { openPrRowTexts, parseStep, stepBody, stepProgress, stepRows, waitReason
 //      details 에 단계 줄이 있으면 그것을, 없으면 next 의 줄을 센다. 참고 줄은 세지 않는다.
 //      progress(「끝낸 단계/전체 단계」, 예: 7/10)가 있으면 그 값을 우선한다.
 //      창 맨 위에 진행 중(doing) 항목들의 끝낸 단계 합 / 전체 단계 합을 전체 진행률로 그린다.
-//      항목은 접혀 「표시 제목 막대」 와 「▶ 지금 단계」, worker 줄만 보인다. 요약 줄(「끝낸 단계 n개」, 「남은 단계 n개」, 「✓ 끝난 worker N」)을 누르면 그 항목의 그 목록만 펼친다.
+//      항목은 접혀 「표시 제목 막대」 와 「▶ 지금 단계」, worker 줄만 보인다. 요약 줄(「끝낸 단계 n개」, 「남은 단계 n개」, 「✓ 끝난 worker N」, 「☁ 클라우드 N개」)을 누르면 그 항목의 그 목록만 펼친다.
 //      완료 칸은 기본으로 접혀 있고 눌러서 펼치고 접는다. 펼친 줄의 끝낸 줄은 취소선으로 보인다.
 //   2. 실제 상태: orca orchestration(이 세션이 묶인 run 의 worker 와 답을 기다리는 질문)과 gh(열린 PR, CI).
 //      결정 필요 상자에는 worker 의 question 과 worker 가 직접 보낸 escalation 만 넣는다. Orca 자동 알림(autoAlertKind)은 빼고,
@@ -48,6 +48,7 @@ export { openPrRowTexts, parseStep, stepBody, stepProgress, stepRows, waitReason
 //   3-1. 머지 줄: 같은 플러그인의 bin/merge-queue.ts 출력. orch 설정, 상태 파일과 루프 로그에서 PR 마다 머지 가능 여부와 대기 이유를 읽고
 //        gh 는 부르지 않는다. 열린 PR 상자의 PR 아래 한 줄로 붙인다. 큐를 쓰지 않는 저장소에서는 붙이지 않는다.
 //   3-1-1. 클라우드 작업: 같은 플러그인의 bin/cloud-sessions.ts 출력. orch 의 기록 파일과 대기 목록만 읽는다. 도는 작업도 기다리는 작업도 없으면 상자도 없다.
+//          항목 아래 줄과 상자는 접혀 있다. 접힌 채로는 기한이 지난 작업, 시작하지 못해 되돌리는 작업, 연 PR 의 검사가 실패한 작업만 한 줄씩 보인다(cloudNeedsLook).
 //   3-2. 승인 대기: 훅의 파일 API 로 읽고 orch 가 해석한 열린 대기. 「승인 대기」 상자와 상태 줄의 「승인 n」 을 그리고,
 //        사람이 「승인」, 「고쳐 달라」 를 누르면 bin/approvals.ts press 를 불러 orch 에 기록과 신호를 맡긴다.
 //   4. 플러그인 버전: 이 mod 가 실린 설치본($.plugin.root)과 원격 main 의 커밋, plugin.json version 을 비교한다.
@@ -230,7 +231,7 @@ let legacyBoard = null
 let raw = ""
 let now = 0
 let doneOpen = false // 완료 칸을 펼친다. 눌러서 펼치고 접는다. 창 메모리에만 둔다
-let folded = new Set() // 접힌 보기에서 요약 줄을 눌러 펼친 목록. 「<항목 id>:<종류>」 (종류: done, todo, workers). 열린 PR 의 나머지는 「live-prs:rest」 다. 창 메모리에만 둔다
+let folded = new Set() // 접힌 보기에서 요약 줄을 눌러 펼친 목록. 「<항목 id>:<종류>」 (종류: done, todo, workers, cloud). 열린 PR 의 나머지는 「live-prs:rest」, 클라우드 작업 상자는 「live-clouds:rows」 다. 창 메모리에만 둔다
 let authorFilter = "" // a: 열린 PR 을 이 작성자의 것만 보인다. 빈 값은 전체다
 
 // 실제 상태. 읽지 못한 원천은 error 에 이유를 남기고 나머지는 그린다.
@@ -738,9 +739,11 @@ export function progressBar(progress, width = 20) {
 // 머지에 필요 없는 검사. 이것만 실패한 UNSTABLE 은 머지 가능으로 본다(pr-merge 스킬의 규칙)
 const OPTIONAL_CHECKS = ["claude-review"]
 
+const blockingChecks = (pr) => (pr.failed || []).filter((name) => !OPTIONAL_CHECKS.includes(name))
+
 // PR 하나의 머지 판정. rank 는 정렬 순서다(작을수록 위)
 export function mergeVerdict(pr) {
-  const blocking = (pr.failed || []).filter((name) => !OPTIONAL_CHECKS.includes(name))
+  const blocking = blockingChecks(pr)
   if (pr.merge === "DIRTY") return { label: "충돌", color: "red", rank: pr.draft ? 4 : 2 }
   if (blocking.length > 0) return { label: "CI 실패", color: "red", rank: pr.draft ? 4 : 2 }
   if (pr.pending > 0) return { label: "검사 중", color: "yellow", rank: pr.draft ? 4 : 1 }
@@ -852,10 +855,26 @@ function itemPrDisplay(item, clouds, prs, root) {
   return { cloud, current, recorded }
 }
 
-// 클라우드 작업 한 줄. 세션 주소는 링크로 따로 붙인다
-export function cloudText(row) {
+// 클라우드 작업의 상태와 시작 시각
+function cloudStatus(row) {
   const at = clockOf(row.startedAt)
-  return [row.title || row.id, CLOUD_STATES[row.state] || "시작하지 못해 되돌리는 중", ...(at ? [at + " 시작"] : []), ...(row.pr ? ["PR #" + row.pr] : [])].join("  ·  ")
+  return [CLOUD_STATES[row.state] || "시작하지 못해 되돌리는 중", ...(at ? [at + " 시작"] : [])]
+}
+
+// 연 PR 의 검사가 실패했는가. 창이 이미 읽은 열린 PR 목록(prs)만 본다
+function cloudCiFailed(row, prs) {
+  const pr = row.pr && (prs ?? []).find((one) => one.number === row.pr)
+  return Boolean(pr) && blockingChecks(pr).length > 0
+}
+
+// 접혀 있어도 한 줄로 보일 작업: 기한이 지났거나, 시작하지 못해 되돌리는 중이거나, 연 PR 의 검사가 실패했다
+export function cloudNeedsLook(row, prs) {
+  return row.state === "overdue" || !CLOUD_STATES[row.state] || cloudCiFailed(row, prs)
+}
+
+// 클라우드 작업 한 줄의 글. 요청문에 쓴다
+export function cloudText(row) {
+  return [row.title || row.id, ...cloudStatus(row), ...(row.pr ? ["PR #" + row.pr] : [])].join("  ·  ")
 }
 
 // 클라우드에서 시작하기를 기다리는 작업 한 줄
@@ -2260,26 +2279,12 @@ export function register(on) {
         borderStyle: "round",
         padding: 1,
         gap: 1,
-        children: [Text({ bold: true, color, children: [label] }), ...children],
+        children: [typeof label === "string" ? Text({ bold: true, color, children: [label] }) : label, ...children],
       })
     const dim = (key, text) => Text({ key, dimColor: true, wrap: "wrap", children: [text] })
 
     // 들여 쓴 한 줄. 공백 대신 Box 의 왼쪽 여백으로 들여 써서 줄바꿈된 뒷줄도 같은 자리에서 시작한다
     const indent = (key, left, child) => Box({ key, paddingLeft: left, children: [child] })
-    const cloudRow = (row, inItem = false) =>
-      Box({
-        key: "cloud-" + row.id,
-        paddingLeft: inItem ? 2 : 0,
-        flexDirection: "column",
-        children: [
-          Text({ key: "line", color: row.state === "overdue" ? "yellow" : undefined, wrap: "wrap", children: [(inItem ? "☁ 클라우드가 하는 중 · " : "☁ ") + cloudText(row)] }),
-          ...(row.url
-            ? [indent("url", 2, Link({ key: "link", href: row.url, children: [Text({ color: "cyan", underline: true, wrap: "wrap", children: ["↗ " + row.url] })] }))]
-            : inItem
-              ? []
-              : [dim("url", "  세션 주소를 읽지 못했어요. 웹 목록에서 orch-" + row.id + " 를 찾아요")]),
-        ],
-      })
     const workerActivityLine = (key, label, activity) => {
       const parts = activityParts(key, activity, false)
       return parts.length ? Box({ key, flexDirection: "row", flexWrap: "wrap", columnGap: 1, children: [label, ...parts] }) : label
@@ -2321,7 +2326,7 @@ export function register(on) {
     const shownFolds = new Set() // 이번 그림에서 단추로 그린 「<항목 id>:<종류>」
     const nbsp = (text) => text.replace(/ /g, "\u00a0")
     // text 의 띄어쓰기는 부르는 쪽이 정한다. glue 는 「접기」 앞에 둘 공백이다
-    const foldButton = (item, kind, text, glue = " ") => {
+    const foldButton = (item, kind, text, glue = " ", look = { dimColor: true }) => {
       const open = folded.has(item.id + ":" + kind)
       return Button({
         key: "fold-" + item.id + "-" + kind,
@@ -2331,8 +2336,43 @@ export function register(on) {
           if (!folded.delete(id)) folded.add(id)
           $.ui.invalidate("ui.render")
         },
-        children: [Text({ dimColor: true, children: [text + (open ? glue + "접기" : "")] })],
+        children: [Text({ ...look, children: [text + (open ? glue + "접기" : "")] })],
       })
+    }
+
+    // 클라우드 작업 한 줄. 펼친 줄(open)만 제목에 세션 주소를 건다. 링크를 못 그리는 터미널은 Link 가 주소를 글자로 붙인다
+    const cloudRow = (row, open, inItem = false) => {
+      const failed = cloudCiFailed(row, live.prs)
+      const title = row.title || row.id
+      const line = Text({
+        key: "line",
+        color: failed ? "red" : row.state === "overdue" ? "yellow" : undefined,
+        wrap: "wrap",
+        children: [
+          "☁ ",
+          open && row.url ? Link({ key: "link", href: row.url, children: [Text({ color: "cyan", underline: true, children: [title] })] }) : title,
+          "  ·  " + cloudStatus(row).join("  ·  "),
+          ...(row.pr ? ["  ·  ", prLink(row.pr, null, "cloud-row-pr")] : []),
+          ...(failed ? ["  ·  CI 실패"] : []),
+        ],
+      })
+      const lost = open && !row.url && !inItem
+      return Box({
+        key: "cloud-" + row.id,
+        paddingLeft: inItem ? 4 : 0,
+        flexDirection: "column",
+        children: [line, ...(lost ? [dim("url", "  세션 주소를 읽지 못했어요. 웹 목록에서 orch-" + row.id + " 를 찾아요")] : [])],
+      })
+    }
+    // 접힌 목록에는 사람이 볼 작업만 남긴다
+    const cloudRowsShown = (rows, open, inItem) => (open ? rows : rows.filter((row) => cloudNeedsLook(row, live.prs))).map((row) => cloudRow(row, open, inItem))
+    // 항목 아래의 클라우드 작업은 요약 한 줄이고 단추다
+    const itemClouds = (item, rows) => {
+      if (rows.length === 0) return []
+      shownFolds.add(item.id + ":cloud")
+      const opened = rows.filter((row) => row.state === "pr-open").length
+      const summary = "☁ 클라우드 " + rows.length + "개" + (opened ? "  ·  PR 열림 " + opened : "")
+      return [indent("cloud", 2, foldButton(item, "cloud", summary)), ...cloudRowsShown(rows, folded.has(item.id + ":cloud"), true)]
     }
 
     // 접힌 보기의 단계 한 줄: 지금 단계 뒤에 끝낸 단계와 남은 단계의 수를 붙인다
@@ -2554,7 +2594,7 @@ export function register(on) {
             : []),
           ...foldedSteps(item, rows, activity.steps, prLines, prRowsAfter(rows)),
           ...workerViews,
-          ...clouds.map((row) => cloudRow(row, true)),
+          ...itemClouds(item, clouds),
           ...(!done && working.length === 0 && clouds.length === 0 && item.worktree ? [indent("w", 2, idleView(item, rows))] : []),
         ],
       })
@@ -2813,17 +2853,25 @@ export function register(on) {
           ]
 
     // 클라우드에서 도는 작업과 시작을 기다리는 작업. 없으면 상자를 그리지 않는다. 기록이 깨졌으면 작업을 놓치지 않게 이유와 읽은 쪽을 함께 보인다
+    // 상자는 접혀 있고 제목 줄이 단추다. 접힌 채로는 읽지 못한 이유와 사람이 볼 작업만 보인다
+    const cloudBox = (clouds) => {
+      const foldable = clouds.sessions.length + clouds.waits.length > 0
+      if (foldable) shownFolds.add("live-clouds:rows")
+      const open = foldable && folded.has("live-clouds:rows")
+      const counts = [
+        ["도는 중", clouds.sessions.filter((row) => CLOUD_STATES[row.state]).length],
+        ["대기", clouds.waits.length],
+        ["기한 지남", clouds.sessions.filter((row) => row.state === "overdue").length],
+      ].flatMap(([label, count]) => (count > 0 ? [label + " " + count] : []))
+      const title = "클라우드 작업" + (clouds.error ? "  -" : counts.length ? "  " + counts.join("  ·  ") : "")
+      return box("live-clouds", "magenta", foldable ? foldButton({ id: "live-clouds" }, "rows", title, "  ", { bold: true, color: "magenta" }) : title, [
+        ...(clouds.error ? [dim("ce", "읽지 못했어요: " + clouds.error)] : []),
+        ...cloudRowsShown(clouds.sessions, open, false),
+        ...(open ? clouds.waits.map((row) => Text({ key: "cloud-wait-" + row.id, dimColor: true, wrap: "wrap", children: ["☁ " + cloudWaitText(row)] })) : []),
+      ])
+    }
     const clouds = live.clouds
-    const cloudView =
-      !clouds || (clouds.sessions.length === 0 && clouds.waits.length === 0 && !clouds.error)
-        ? []
-        : [
-            box("live-clouds", "magenta", "클라우드 작업  " + (clouds.error ? "-" : clouds.sessions.length + (clouds.waits.length ? "  대기 " + clouds.waits.length : "")), [
-              ...(clouds.error ? [dim("ce", "읽지 못했어요: " + clouds.error)] : []),
-              ...clouds.sessions.map((row) => cloudRow(row)),
-              ...clouds.waits.map((row) => Text({ key: "cloud-wait-" + row.id, dimColor: true, wrap: "wrap", children: ["☁ " + cloudWaitText(row)] })),
-            ]),
-          ]
+    const cloudView = !clouds || (clouds.sessions.length === 0 && clouds.waits.length === 0 && !clouds.error) ? [] : [cloudBox(clouds)]
 
     // 열린 PR: Draft/Ready, CI 요약, 머지 상태
     // 작성자 거르기: 지금 열린 PR 에 없는 작성자로 걸러 있으면 전체로 본다
@@ -2960,6 +3008,7 @@ export function register(on) {
     }
     const scheduleView = activeSchedules.length ? [box("schedules", "blue", "예약  " + activeSchedules.length + "  · 이 세션 한정", activeSchedules.map(scheduleRow))] : []
     if (board && !board.error) for (const id of folded) if (!shownFolds.has(id)) folded.delete(id)
+    if (!shownFolds.has("live-clouds:rows")) folded.delete("live-clouds:rows")
 
     // 전체 진행률: 진행 중 항목들의 끝낸 단계 합 / 전체 단계 합
     const overall = overallProgress(items, cloudRows)
