@@ -10,7 +10,7 @@ const tests = dirname(fileURLToPath(import.meta.url))
 const scripts = resolve(tests, "../../scripts")
 const core = join(scripts, "core")
 // core 가 함께 쓰는 modules 파일. 외부 상태를 읽지 않는 함수만 둔 파일이고, 이 파일도 아래에서 같은 규칙으로 검사한다(ADR-028)
-const SHARED = [resolve(tests, "../../../../modules/kit/code-fence.ts")]
+const SHARED = [resolve(tests, "../../../../modules/kit/code-fence.ts"), resolve(tests, "../../../../modules/test-summary.ts")]
 
 function sources(root: string): string[] {
   return readdirSync(root, { withFileTypes: true }).flatMap((entry) =>

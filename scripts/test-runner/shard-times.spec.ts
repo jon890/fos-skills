@@ -1,15 +1,30 @@
-// CI 갈래를 파일별 시간으로 나누는 규칙(shard-times.ts)을 본다. gh 를 부르는 갱신 경로는 보지 않는다.
+// CI 갈래를 파일별 시간으로 나누는 규칙(shard-times.ts)과 요약에서 표의 시간을 고르는 일을 본다. gh 를 부르는 갱신 경로는 보지 않는다.
 
 import assert from "node:assert/strict"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
-import { formatShardTimes, loadShardTimes, medianTimes, parseSummaryTimes, SHARD_TIMES, splitByTime } from "./shard-times.ts"
+import { formatShardTimes, loadShardTimes, medianTimes, runTimes, SHARD_TIMES, splitByTime } from "./shard-times.ts"
 
-test("요약에서 통과한 테스트 파일의 초만 읽고, 실패한 파일과 tsc 줄과 끝 줄은 뺀다", () => {
-  const text = ["통과 a.spec.ts 3.2s", "실패 b.spec.ts 9.0s (종료 1) 로그: /tmp/x", "통과 tsc 26.4s", "통과 c.spec.ts 0.5s", "결과: 통과 3, 실패 1, 전체 4, 걸린 시간 30.0s, shard 1/2"].join("\n")
-  assert.deepEqual(parseSummaryTimes(text), { "a.spec.ts": 3.2, "c.spec.ts": 0.5 })
+const end = (part: string) => `결과: 통과 1, 실패 0, 전체 1, 걸린 시간 30.0s, shard ${part}`
+
+test("통과한 테스트 파일의 초만 읽고, tsc 줄과 spec 이 아닌 파일은 뺀다", () => {
+  const text = ["통과 a.spec.ts 3.2s", "통과 tsc 26.4s", "통과 scripts/b.ts 1.0s", "통과 c.spec.ts 0.5s", end("1/1")].join("\n")
+  assert.deepEqual(runTimes([text]), { "a.spec.ts": 3.2, "c.spec.ts": 0.5 })
+})
+
+test("실패한 파일의 시간은 쓰지 않는다. 다른 shard 의 요약에 통과 줄이 있어도 뺀다", () => {
+  const first = ["실패 a.spec.ts 9.0s (종료 코드 1) 로그: /tmp/x", "통과 b.spec.ts 1.0s", end("1/2")].join("\n")
+  const second = ["통과 a.spec.ts 3.0s", end("2/2")].join("\n")
+  assert.deepEqual(runTimes([first, second]), { "b.spec.ts": 1 })
+})
+
+test("끊긴 실행은 온전한 기록으로 치지 않는다. 끝 줄이 없거나 shard 가 빠지면 버린다", () => {
+  const first = ["통과 a.spec.ts 3.0s", end("1/2")].join("\n")
+  assert.equal(runTimes([first, "통과 b.spec.ts 1.0s"]), null)
+  assert.equal(runTimes([first]), null)
+  assert.equal(runTimes([]), null)
 })
 
 test("실행마다의 시간에서 파일별 중앙값을 내고, 한 번만 나온 파일은 그 값을 쓴다", () => {
