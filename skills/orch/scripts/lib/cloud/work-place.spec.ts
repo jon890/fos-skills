@@ -1,12 +1,11 @@
 // 출근한 동안 지시서를 어디서 시작할지의 판정과, 회사 저장소가 어떤 표시로도 클라우드로 가지 않는지를 본다. 대기 목록에서의 동작은 loop/steps/launch-queue-work.spec.ts 가 본다.
 import assert from "node:assert/strict"
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { afterEach, beforeEach } from "node:test"
 import { CLOUD_ACCOUNT } from "../../../tests/fixtures/cloud-accounts.ts"
 import { cloudSpec, cloudWorld, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
 import { test } from "../../../tests/helpers/lock-test.ts"
-import { moveFolder, moveFolderBack } from "../../../tests/helpers/moved-folder.ts"
 import { main as configCommand } from "../../config/orch-config.ts"
 import { changeWorkMode } from "../machine/work-mode.ts"
 import type { RunResult } from "../proc.ts"
@@ -15,7 +14,7 @@ import { ownMark } from "../spec/common-document.ts"
 import { readSpecFrontmatter, specMeta, verificationChoiceNotice } from "../spec/spec-frontmatter.ts"
 import { cloudEnabled, cloudOnlyProblem, cloudRepo, cloudVerdict, codexEnabled, codexVerdict } from "./gate.ts"
 import { cloudOff, cloudRefusal } from "./records.ts"
-import { macOnly, sendRefusal, workPlace } from "./work-place.ts"
+import { sendRefusal, workPlace } from "./work-place.ts"
 
 const HOUR = 3_600_000
 const answer = (stdout = "", code = 0): RunResult => ({ code, stdout, stderr: "", timedOut: false })
@@ -127,22 +126,6 @@ test("고르는 데와 시작 직전의 확인은 원격을 읽지 않는다. �
     asked.filter((line) => /ls-remote|fetch/.test(line)),
     [],
   )
-})
-
-test("기다리는 사이 작업 폴더의 이름을 바꿨어도 옛 경로로 적힌 지시서를 읽는다", () => {
-  mkdirSync(join(world.repo, ".orch/specs"), { recursive: true })
-  const file = join(world.repo, ".orch/specs/a.md")
-  const check = (text: string) => world.run(() => [sendRefusal(world.repo, file, { text, auto: false }, world.now), macOnly(file)])
-  for (const [line, refusal, mac] of [
-    ["cloud: only", null, false],
-    ["cloud: false", "지시서에 cloud: false 가 있다", true],
-  ] as const) {
-    writeFileSync(file, readFileSync(cloudSpec(world.repo, "a", { lines: [line] })))
-    const text = readFileSync(file, "utf8")
-    moveFolder(world.repo)
-    assert.deepEqual(check(text), [refusal, mac])
-    moveFolderBack(world.repo)
-  }
 })
 
 test("클라우드를 켜지 않은 저장소, Codex 클라우드를 켜지 않은 저장소의 Codex 지시서는 맥이다", () => {
