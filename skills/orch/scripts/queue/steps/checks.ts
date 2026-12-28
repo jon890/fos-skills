@@ -291,10 +291,20 @@ function deferForJoins(stepContext: StepContext, state: StepState, tried: Set<st
   for (const key of keys) tried.add(key)
 }
 
-// 넘김에 미룬 차례 PR 의 다음 조회 시각이 지났는지 본다. 남은 간격에서 앞지르기에 쓴 시간을 빼는 셈은 waitChecks 와 같다
+// 미룬 뒤 흐른 ms 에, 앞서 남긴 1초 미만을 더한 것
+function awayMs(paused: PausedWait): number {
+  return paused.sleep.away + performance.now() - paused.deferredAt
+}
+
+// 남은 간격을 다 썼는지 본다. 간격이 소수 초여도 pausedWaitDue 와 돌아온 대기가 같은 답을 낸다
+function usedUp(sleep: Sleep, away: number): boolean {
+  return away >= (sleep.seconds - sleep.slept) * 1000
+}
+
+// 넘김에 미룬 차례 PR 의 다음 조회 시각이 지났는지 본다
 export function pausedWaitDue(state: StepState): boolean {
   const paused = pausedWaits.get(state)
-  return !!paused && paused.sleep.away + performance.now() - paused.deferredAt >= (paused.sleep.seconds - paused.sleep.slept) * 1000
+  return !!paused && usedUp(paused.sleep, awayMs(paused))
 }
 
 function takePausedWait(state: StepState): PausedWait | null {
@@ -583,10 +593,10 @@ export async function waitChecks(stepContext: StepContext, state: StepState, opt
     // 앞지르기에 쓴 시간은 다음 조회까지 남은 간격에서 뺀다. 남은 간격이 없으면 새 넘김이 있어도 미루지 않고 체크부터 읽는다.
     // 대기 한도와 필수 체크가 나타나지 않은 시간에는 잔 초만 센다
     if (resumed) {
-      sleep.away += performance.now() - resumed.deferredAt
-      const whole = Math.floor(sleep.away / 1000)
-      sleep.away -= whole * 1000
-      sleep.seconds = Math.max(sleep.slept, sleep.seconds - whole)
+      const away = awayMs(resumed)
+      const whole = Math.floor(away / 1000)
+      sleep.seconds = usedUp(sleep, away) ? sleep.slept : sleep.seconds - whole
+      sleep.away = away - whole * 1000
     }
     const step = NEAR_DONE_SEC * (stepContext.slowdown ?? 1)
     // REST 로 다음에 볼 때. 미뤘다가 이어 자도 보던 때를 그대로 지킨다

@@ -338,6 +338,24 @@ test("넘김 네 건이 한꺼번에 와도 조회 간격이 지나면 남은 �
   assert.equal(r.joined(5)?.status, "pending")
 })
 
+test("조회 간격이 소수 초여도 시각이 지났으면 다음 넘김보다 차례 PR 의 체크를 먼저 읽는다", async (t) => {
+  const clock = { spent: 0 }
+  // 2.5초 전에 시작한 체크다. --ci-expected-sec 75 면 30초에 정하는 간격이 42.5초쯤이다
+  const startedAt = new Date(Date.now() - 2500).toISOString()
+  const r = await meet(t, {
+    given: Object.fromEntries([1, 2, 3].map((n) => [n, pr(n, n === 1 ? { statusCheckRollup: THREE_RUNNING.map((check) => ({ ...check, startedAt })) } : {})])),
+    args: ["--poll-min-sec", "30", "--poll-max-sec", "300", "--ci-expected-sec", "75"],
+    joins: { at: 30, prs: [2, 3] },
+    clock,
+    onCall: (method, args, w) => {
+      if (method !== "pulls.merge" || String(args[0]) !== "2") return
+      clock.spent += 42.7
+      w.change(1, { statusCheckRollup: CI })
+    },
+  })
+  assert.deepEqual(r.merged, ["2 abc", "1 abc"], r.stdout + r.stderr)
+})
+
 test("1초가 안 걸리는 앞지르기가 이어져도 쓴 시간을 모아 간격에서 빼고 차례 PR 의 체크를 읽는다", async (t) => {
   const clock = { spent: 0 }
   const next = chain(9)
