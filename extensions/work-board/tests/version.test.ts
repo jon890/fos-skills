@@ -50,12 +50,12 @@ async function start($, on, { installed = "1.4.0", remote = { commit: NEW, versi
 const head = async (ui) => textOf(await ui.find({ type: "Box", key: "updated-at" })).replace(/^\d\d:\d\d 업데이트/, "HH:MM 업데이트")
 const version = async (ui) => ((await ui.find({ type: "Box", key: "updated-at" })).children as Drawn[])[1]
 
-test("머리 줄에 갱신 시각과 작업 트리의 version·커밋, main 의 최신 version 을 보이고 뒤처지면 노란색이다 (R1, R2)", async ($, on) => {
+test("머리 줄에 갱신 시각과 작업 트리의 version·커밋, main 의 최신 version 을 보이고 뒤처지면 흐리지 않게 쓴다 (R1, R2)", async ($, on) => {
   await start($, on)
   for (const surface of ["terminal", "desktop"] as const) {
     const ui = await $.ui.mount({ ...PANE, surface })
     expect(await head(ui)).toBe("HH:MM 업데이트  ·  fos-skills 작업 트리 1.4.0 (de0cb6d) → 최신 1.5.0 (b1e2c09)")
-    expect((await version(ui)).props.color).toBe("yellow")
+    expect((await version(ui)).props?.dimColor).toBeFalsy()
     // 작업 트리는 claude plugin update 로 갱신하지 않으므로 p 가 없다
     expect(await ui.find({ type: "Button", key: "update-plugin" })).toBeFalsy()
     await ui.unmount()

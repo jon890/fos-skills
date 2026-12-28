@@ -19,6 +19,10 @@ const KEY_MS = 3_000
 const BOARD_MS = 15_000
 // 폴더 신뢰 확인에서 허용을 고르고 보드를 연다
 const KEYS = ["\x1b[B", "\r", "/board", "\r"]
+// progress 장면은 두 항목을 펼쳐 찍는다. 창으로 포커스를 옮겨(ctrl+x, tab) 둘째 항목의 「자세히」, 첫 항목의 「자세히」 를 누르고 입력란으로 돌아온다
+// 펼치면 그 아래에 단추가 늘어서 아래 항목부터 누른다. 앞의 단추는 「나머지 PR」 과 항목 제목이다
+const FOLD_KEY_MS = 700
+const FOLD_KEYS: Record<Scene, string[]> = { overview: [], progress: ["\x18", "\t", "\t", "\t", "\t", "\t", "\t", "\r", "\x1b[Z", "\x1b[Z", "\r", "\x18", "\t"] }
 
 export function demoEnv(home: string, demo: DemoPaths): NodeJS.ProcessEnv {
   return {
@@ -84,6 +88,10 @@ export async function capture(base: string, scene: Scene, pluginDir: string, cla
         await wait(KEY_MS)
       }
       await wait(BOARD_MS)
+      for (const key of FOLD_KEYS[scene]) {
+        terminal.stdin.write(key)
+        await wait(FOLD_KEY_MS)
+      }
       return Buffer.concat(chunks)
     } finally {
       // 입력을 닫으면 pty_bridge.py 가 Claude Code 를 끝낸다
