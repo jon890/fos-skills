@@ -1,11 +1,14 @@
-import { parseLedger, type Ledger, type Entry, type Observation } from "./refresh-budget.schema.ts"
+import { parseLedger, type Ledger, type Entry, type Observation, type Waiting } from "./refresh-budget.schema.ts"
 // 새로 고침 전용 장부다. 일반 머지와 CI 감시는 이 잠금을 잡지 않는다.
 import { existsSync, mkdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
+import { setTimeout as sleep } from "node:timers/promises"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { locked } from "../flock.ts"
 import { outside } from "./outside.ts"
+import type { RunResult } from "../proc.ts"
 import { splitHeaders } from "./gh-etag.ts"
+import { queryKind, readOnly } from "./gh-budget.ts"
 import { recordResponse, reserveHold } from "./gh-counters.ts"
 import { activeMark, headerResetAt, HEADER_SHARE, leastRemaining, machineAccountKey, machineGhDir, markUntil, rateLimitOutput, readBudget, readMarks, reservedLine } from "./gh-rate-limit.ts"
 
@@ -40,8 +43,13 @@ export function lockBefore<T>(file: string, deadline: number, fn: () => T, clock
   })
 }
 
-export function canReserve(entries: Entry[], budget: Observation, account: string, now: number, points: number) {
-  const recent = entries.filter((e) => now - e.at < HOUR)
+type Resource = "graphql" | "core"
+
+const tag = (resource: Resource) => (resource === "core" ? { resource } : {})
+const resourceOf = (e: Entry): Resource => e.resource ?? "graphql"
+
+export function canReserve(entries: Entry[], budget: Observation, account: string, now: number, points: number, resource: Resource = "graphql") {
+  const recent = entries.filter((e) => now - e.at < HOUR && resourceOf(e) === resource)
   const limit = recent.reduce((v, e) => Math.min(v, e.limit), budget.limit)
   const spent = recent.reduce((v, e) => v + e.points, 0)
   // 공유 관측값이 최대 5분 전이므로 그 뒤 예약을 모두 차감한다.
@@ -49,113 +57,191 @@ export function canReserve(entries: Entry[], budget: Observation, account: strin
   return budget.reset * 1000 > now && limit > 0 && spent + points <= Math.floor(limit / 100) && budget.remaining - pending - points >= budget.limit / 10
 }
 
-export function refreshBudget(repo: string, id: string, deadline: number, begin: () => void, root = machineGhDir(), clock = Date.now) {
+// 사람이 부른 회차가 차례를 다시 묻는 간격과, 묻지 않은 지 이만큼 지나면 끝난 것으로 보는 시간
+const MANUAL_POLL_MS = 500
+const MANUAL_GONE_MS = 5000
+
+// 지금 기다리는 사람의 회차가 있으면 그 가운데 먼저 온 쪽이, 없으면 맨 앞의 회차가 차례다.
+// 자동 회차는 다음 틱에야 다시 묻는다. 사람이 그 틱까지 기다리면 시한을 넘기므로 먼저 보낸다. 자동 회차의 순서는 그대로 남는다
+const turn = (queue: Waiting[], now: number) => (queue.find((e) => e.manual && now - e.at < MANUAL_GONE_MS) ?? queue.find((e) => !e.manual))?.id
+
+// 몫을 남기려고 쉴 수 있는 조회. asked 는 같은 조회를 알아보는 값이다(gh-counters.ts 의 ReserveQuery)
+type Read = { kind: string; asked: unknown }
+const GRAPHQL_KIND = "api graphql"
+
+export type RestAnswer = { status: number; body: unknown }
+export type RefreshBudget = ReturnType<typeof refreshBudget>
+
+// wait 이 참이면 다른 저장소가 조회하는 동안 시한까지 차례를 기다린다. 사람이 부른 회차만 준다
+export function refreshBudget(repo: string, id: string, deadline: number, begin: () => void, root = machineGhDir(), clock = Date.now, wait = false, pause: (ms: number) => Promise<unknown> = sleep) {
   mkdirSync(root, { recursive: true, mode: 0o700 })
   const file = join(root, "refresh-github.com.json")
   const account = machineAccountKey(process.env)
   const stats = { graphql: 0, points: 0, rest: 0 }
   let started = false
-  let observed: Observation | undefined
+  let observed: Partial<Record<Resource, Observation>> = {}
   let observedAt = 0
   const left = () => {
     const ms = deadline - clock()
     if (ms <= 0) throw new Deferred("실행 시한")
     return ms
   }
-  async function query(text: string, shape: string, connections: number): Promise<Page> {
-    return lockBefore(
-      file + ".lock",
-      deadline,
-      () => {
-        const now = clock()
-        left()
-        const book: Ledger = existsSync(file) ? parseLedger(readFileSync(file, "utf8")) : { entries: [], queue: [], pause: 0, last: 0, blocked: [] }
-        const save = () => writeFileAtomic(file, JSON.stringify(book), { mode: 0o600 })
-        book.entries = book.entries.filter((e) => now - e.at < HOUR)
-        book.queue = book.queue.filter((e) => now - e.at < 180000)
-        if (book.pause > now || book.blocked.includes(shape) || ["graphql", "core"].some((r) => activeMark(readMarks(root), account, HOST, r, now))) throw new Deferred("GitHub 조회 중단 표시")
-        if (!started && !book.queue.some((e) => e.id === id)) book.queue.push({ id, at: now })
-        if ((!started && book.queue[0].id !== id) || (book.last > 0 && now - book.last < 1000 && !started)) {
-          save()
-          throw new Busy("다른 저장소 차례")
-        }
-        if (!started) book.queue.shift()
-        // 자동 회차만 쉰다. 사람이 부른 새로 고침은 보낸다. 알려 준 시각 뒤의 한 번을 쓰므로 보낼 차례가 온 뒤에 본다
-        const hold = reserveHold(root, { account, host: HOST, resource: "graphql", kind: "api graphql", showsHead: true, asked: [repo, shape] }, now)
-        if (hold) {
-          save()
-          throw new Deferred(reservedLine(hold))
-        }
-        function call(q: string | null) {
-          left()
-          if (!started) {
-            begin()
-            started = true
-          }
-          book.last = clock()
-          save()
-          if (q === null) stats.rest++
-          else stats.graphql++
-          const response = outside().refreshPage(q, repo, left())
-          const { head, body } = splitHeaders(response.stdout)
-          const failure = head + "\n" + response.stderr
-          if (q !== null) recordResponse(root, account, HOST, "api graphql", response.stdout, clock())
-          let page
-          try {
-            page = JSON.parse(body)
-          } catch {
-            page = null
-          }
-          const errors: Page["errors"] = page?.errors
-          if (
-            rateLimitOutput(failure) ||
-            /^HTTP\/\S+ (403|429)/.test(head) ||
-            errors?.some((e) => e.type === "RATE_LIMITED" || rateLimitOutput(e.message ?? "")) ||
-            (!page?.data && rateLimitOutput(body))
-          ) {
-            book.pause = markUntil(headerResetAt(head, clock()), clock())
-            save()
-            throw new Refused("GitHub가 조회를 거절해 이번 회차를 중단했다")
-          }
-          if (!page || (response.code !== 0 && !page.data)) {
-            const scope = errors?.some((e) => e.type === "INSUFFICIENT_SCOPES")
-            throw new Error(scope ? "gh 토큰의 권한이 부족하다. Project 조회에는 read:project 가 필요하다" : "GitHub 응답을 확인하지 못했다")
-          }
-          return page
-        }
-        const shared = leastRemaining(readBudget(root, account, HOST, now), readBudget(root, account, HOST, now, HEADER_SHARE), now).graphql
-        if (!observed || observed.reset * 1000 <= now || now - observedAt >= 60000) {
-          observed = shared ? { limit: Number(shared.limit), remaining: Number(shared.remaining), reset: Number(shared.reset) } : call(null).resources?.graphql
-          observedAt = now
-        }
-        if (!observed || ![observed.limit, observed.remaining, observed.reset].every(Number.isFinite)) throw new Deferred("남은 한도 미확인")
-        const budget = { ...observed, limit: Math.min(observed.limit, shared?.limit ?? Infinity), remaining: Math.min(observed.remaining, shared?.remaining ?? Infinity) }
-        const points = Math.max(1, Math.ceil(connections / 100)) + 1
-        if (!canReserve(book.entries, budget, account, clock(), points)) {
-          if (budget.limit > 0 && !book.entries.some((e) => e.limit === budget.limit && e.points === 0 && e.at > now - 60000)) book.entries.push({ at: now, account, points: 0, limit: budget.limit })
-          save()
-          throw new Deferred("시간당 예산 또는 남은 한도 부족")
-        }
-        const entry = { at: clock(), points, account, limit: budget.limit }
-        book.entries.push(entry)
-        const page = call(text)
-        const rate = page.data?.rateLimit
-        if (!Number.isSafeInteger(rate?.cost) || rate.cost < 0) throw new Error("GitHub 조회 비용 미확인")
-        entry.points = rate.cost
-        stats.points += rate.cost
-        if (rate.cost > points) book.blocked.push(shape)
-        if (rate.limit > 0 && Number.isFinite(rate.remaining) && Number.isFinite(Date.parse(rate.resetAt))) {
-          entry.limit = Math.min(entry.limit, rate.limit)
-          observed = { limit: rate.limit, remaining: rate.remaining, reset: Date.parse(rate.resetAt) / 1000 }
-          observedAt = clock()
-        }
-        save()
-        if (rate.cost > points) throw new Error("예약보다 큰 조회 비용")
-        left()
-        return page
-      },
-      clock,
-    )
+
+  // 호출 하나를 예약하고 보낸다. send 는 장부 잠금 안에서 요청 하나를 보내고 결과를 해석한다. read 는 다른 서비스의 몫을 남기려고 쉴 수 있는 조회이고 쓰기에는 없다
+  async function reserved<T>(resource: Resource, points: number, shape: string, read: Read | null, send: (book: Ledger, entry: Entry, save: () => void) => T): Promise<T> {
+    for (;;) {
+      try {
+        return await lockBefore(file + ".lock", deadline, () => attempt(resource, points, shape, read, send), clock)
+      } catch (error) {
+        if (!wait || started || !(error instanceof Busy) || clock() + MANUAL_POLL_MS >= deadline) throw error
+        await pause(MANUAL_POLL_MS)
+      }
+    }
   }
-  return { query, stats }
+
+  function attempt<T>(resource: Resource, points: number, shape: string, read: Read | null, send: (book: Ledger, entry: Entry, save: () => void) => T): T {
+    const now = clock()
+    left()
+    const book: Ledger = existsSync(file) ? parseLedger(readFileSync(file, "utf8")) : { entries: [], queue: [], pause: 0, last: 0, blocked: [] }
+    const save = () => writeFileAtomic(file, JSON.stringify(book), { mode: 0o600 })
+    book.entries = book.entries.filter((e) => now - e.at < HOUR)
+    book.queue = book.queue.filter((e) => now - e.at < (e.manual ? MANUAL_GONE_MS : 180000))
+    if (book.pause > now || book.blocked.includes(shape) || ["graphql", "core"].some((r) => activeMark(readMarks(root), account, HOST, r, now))) throw new Deferred("GitHub 조회 중단 표시")
+    if (!started) {
+      const mine = book.queue.find((e) => e.id === id && !!e.manual === wait)
+      if (!mine) book.queue.push({ id, at: now, ...(wait ? { manual: true as const } : {}) })
+      else if (wait) mine.at = now
+      if (turn(book.queue, now) !== id || (book.last > 0 && now - book.last < 1000)) {
+        save()
+        throw new Busy("다른 저장소 차례")
+      }
+      book.queue = book.queue.filter((e) => e.id !== id)
+    }
+    // 자동 회차의 조회만 쉰다. 사람이 부른 새로 고침과 쓰기는 보낸다. 알려 준 시각 뒤의 한 번을 쓰므로 보낼 차례가 온 뒤에 본다
+    const hold = read && reserveHold(root, { account, host: HOST, resource, kind: read.kind, showsHead: true, asked: [repo, read.asked] }, now)
+    if (hold) {
+      save()
+      throw new Deferred(reservedLine(hold))
+    }
+    const shared = leastRemaining(readBudget(root, account, HOST, now), readBudget(root, account, HOST, now, HEADER_SHARE), now)
+    const seen = observed[resource]
+    if (!seen || seen.reset * 1000 <= now || now - observedAt >= 60000) {
+      const known = shared[resource]
+      if (known) observed = { ...observed, [resource]: { limit: Number(known.limit), remaining: Number(known.remaining), reset: Number(known.reset) } }
+      else {
+        // 한도 확인은 어느 한도도 쓰지 않는다
+        stats.rest++
+        observed = answer(book, save, () => outside().refreshPage(null, repo, left())).resources ?? {}
+      }
+      observedAt = now
+    }
+    const latest = observed[resource]
+    if (!latest || ![latest.limit, latest.remaining, latest.reset].every(Number.isFinite)) throw new Deferred("남은 한도 미확인")
+    const budget = { ...latest, limit: Math.min(latest.limit, shared[resource]?.limit ?? Infinity), remaining: Math.min(latest.remaining, shared[resource]?.remaining ?? Infinity) }
+    if (!canReserve(book.entries, budget, account, clock(), points, resource)) {
+      if (budget.limit > 0 && !book.entries.some((e) => resourceOf(e) === resource && e.limit === budget.limit && e.points === 0 && e.at > now - 60000))
+        book.entries.push({ at: now, account, points: 0, limit: budget.limit, ...tag(resource) })
+      save()
+      throw new Deferred("시간당 예산 또는 남은 한도 부족")
+    }
+    const entry: Entry = { at: clock(), points, account, limit: budget.limit, ...tag(resource) }
+    book.entries.push(entry)
+    return send(book, entry, save)
+  }
+
+  const counted = (kind: string, response: RunResult): RunResult => {
+    recordResponse(root, account, HOST, kind, response.stdout, clock())
+    return response
+  }
+
+  // 요청을 보내기 직전에 장부를 저장하고, 한도 거절이면 모든 회차를 멈춘다. 응답 본문의 JSON 을 돌려준다
+  function sent(book: Ledger, save: () => void, request: () => RunResult, refused: (response: { head: string; body: string; stderr: string; page: Page | null }) => boolean) {
+    left()
+    if (!started) {
+      begin()
+      started = true
+    }
+    book.last = clock()
+    save()
+    const response = request()
+    const { head, body } = splitHeaders(response.stdout)
+    let page
+    try {
+      page = JSON.parse(body)
+    } catch {
+      page = null
+    }
+    if (refused({ head, body, stderr: response.stderr, page })) {
+      book.pause = markUntil(headerResetAt(head, clock()), clock())
+      save()
+      throw new Refused("GitHub가 조회를 거절해 이번 회차를 중단했다")
+    }
+    return { page, head, code: response.code }
+  }
+
+  function answer(book: Ledger, save: () => void, request: () => RunResult) {
+    const { page, code } = sent(
+      book,
+      save,
+      request,
+      ({ head, body, stderr, page }) =>
+        !!rateLimitOutput(head + "\n" + stderr) ||
+        /^HTTP\/\S+ (403|429)/.test(head) ||
+        !!page?.errors?.some((e) => e.type === "RATE_LIMITED" || rateLimitOutput(e.message ?? "")) ||
+        (!page?.data && !!rateLimitOutput(body)),
+    )
+    const errors: Page["errors"] = page?.errors
+    if (!page || (code !== 0 && !page.data)) {
+      const scope = errors?.some((e) => e.type === "INSUFFICIENT_SCOPES")
+      throw new Error(scope ? "gh 토큰의 권한이 부족하다. Project 조회에는 read:project 가 필요하다" : "GitHub 응답을 확인하지 못했다")
+    }
+    return page
+  }
+
+  const query = (text: string, shape: string, connections: number): Promise<Page> => {
+    const points = Math.max(1, Math.ceil(connections / 100)) + 1
+    return reserved("graphql", points, shape, { kind: GRAPHQL_KIND, asked: shape }, (book, entry, save) => {
+      stats.graphql++
+      const page = answer(book, save, () => counted(GRAPHQL_KIND, outside().refreshPage(text, repo, left())))
+      const rate = page.data?.rateLimit
+      if (!Number.isSafeInteger(rate?.cost) || rate.cost < 0) throw new Error("GitHub 조회 비용 미확인")
+      entry.points = rate.cost
+      stats.points += rate.cost
+      if (rate.cost > points) book.blocked.push(shape)
+      if (rate.limit > 0 && Number.isFinite(rate.remaining) && Number.isFinite(Date.parse(rate.resetAt))) {
+        entry.limit = Math.min(entry.limit, rate.limit)
+        observed.graphql = { limit: rate.limit, remaining: rate.remaining, reset: Date.parse(rate.resetAt) / 1000 }
+        observedAt = clock()
+      }
+      save()
+      if (rate.cost > points) throw new Error("예약보다 큰 조회 비용")
+      left()
+      return page
+    })
+  }
+
+  // REST 한 번을 예약해 보낸다. 쓰기도 이 함수로 보낸다. 상태 코드가 없는 응답은 결과를 모르므로 던진다
+  const rest = (args: readonly string[]): Promise<RestAnswer> => {
+    const call = ["api", ...args]
+    const kind = queryKind(call)
+    return reserved("core", 1, "rest", readOnly(call) ? { kind, asked: args } : null, (book, _entry, save) => {
+      stats.rest++
+      const statusOf = (head: string) => Number(/^HTTP\/\S+ (\d{3})/.exec(head)?.[1])
+      // 성공한 응답에는 이슈나 댓글의 글이 들어 있어 본문에서 한도 문구를 찾지 않는다. 잠긴 이슈처럼 권한 때문에 받은 403 은 그 호출만 실패다
+      const { page, head } = sent(
+        book,
+        save,
+        () => counted(kind, outside().refreshRest(args, repo, left())),
+        ({ head, body, stderr }) => {
+          const status = statusOf(head)
+          if (status < 400) return false
+          return status === 429 || !!rateLimitOutput(stderr + "\n" + body) || headerResetAt(head, clock()) !== undefined
+        },
+      )
+      const status = statusOf(head)
+      if (!status) throw new Error("GitHub 응답을 확인하지 못했다")
+      return { status, body: page }
+    })
+  }
+  return { query, rest, stats }
 }

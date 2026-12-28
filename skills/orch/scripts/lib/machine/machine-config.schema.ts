@@ -98,4 +98,10 @@ export type MachineConfig = {
     // 위와 같고 GraphQL 의 점수다
     github_graphql_reserve?: number
   }
+  // 보드 새로 고침의 이슈 닫기(lib/board/issues.ts 의 autoClose)가 읽는다. 옛 버전은 이 절을 모르는 절로 거절할 수 있어, 이 컴퓨터의 모든 루프가 새 버전인 뒤에 적는다
+  issues?: {
+    // 저장소 설정에 issues.auto_close 가 없는 모든 저장소에서 쓰는 값. 기본 false.
+    // `orch config set issues.auto_close true --machine` 으로 적는다. 이 절이 틀리면 꺼진 것으로 본다
+    auto_close?: boolean
+  }
 }

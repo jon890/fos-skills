@@ -98,7 +98,7 @@ export function repoUrlOnly(args: string[]): boolean {
   return args[0] === "repo" && args[1] === "view" && option(args, "--json") === "url"
 }
 
-function readOnly(args: string[]): boolean {
+export function readOnly(args: string[]): boolean {
   if (READ_COMMANDS.has(args.slice(0, 2).join(" ")) || UNCACHED_READS.has(args.slice(0, 2).join(" "))) return true
   if (args[0] !== "api") return false
   if (args.includes("graphql")) return defaultTtl(args) > 0

@@ -1,5 +1,6 @@
 // 상주 루프의 시작과 멈춤, 한 저장소에 하나만 돌게 하는 잠금, 틱 자식을 띄우고 결과를 loop.json 에 합치는 부모(--foreground)다.
 // 사용법과 종료 코드는 orch-loop.ts 머리 주석이, 틱 자식이 하는 일은 steps/ 의 단계 파일이 소유한다.
+// 틱 사이에 할 일의 차례(저장, 느린 틱, 넘기기, 상태 옮기기)는 core/loop-next-step.ts 가 정하고, 여기서는 그 답대로 실행한다.
 // 틱 자식이 끝날 때마다(--once 가 아니면) 플러그인 자동 갱신(plugin-auto-update.ts), 하루 한 번의 모델 감지(model-watch.ts), 하루 한 번의 배정 스냅샷(lib/usage/routing-policy.ts)을 부른다. 실패는 loop.log 에만 남는다.
 //
 // 한 저장소에 하나: --foreground 는 시작할 때 state/loop.lock 을 wx 로 만들어 자기 pid 를 적고, 끝날 때 자기 pid 가 든 잠금만 지운다.
@@ -136,6 +137,7 @@ import {
   writeLoop,
 } from "../lib/coordinator/loop.ts"
 import { ciEntries, errorEntries, restartEntries, stallEntries, type LoopState } from "../core/loop.schema.ts"
+import { afterTickStep, causeKey, failureStep, runsStep, slowTickStep, type UpdateAnswer } from "../core/loop-next-step.ts"
 import { namesIn } from "../lib/fs.ts"
 import { markStreakSent, watchStreak } from "../lib/coordinator/notice-digest.ts"
 import { orcaJson } from "../lib/orca.ts"
@@ -986,9 +988,8 @@ export function tickCause(stdout: string[], stderr: string[]): string | null {
   return error?.slice(0, 200) ?? null
 }
 
-export function causeKey(reason: string): string {
-  return reason.replace(/\d+/g, "#")
-}
+// 원인을 견주는 꼴은 core/loop-next-step.ts 가 갖는다
+export { causeKey }
 
 // 틱 자식 출력의 마지막 줄이 결과 줄이면 그 값, 아니면 null
 function resultLine(out: string[]): TickResult | null {
@@ -1211,16 +1212,31 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
   let slow: Promise<void> | null = null
   let slowAt = Number.NEGATIVE_INFINITY
   // 남은 GitHub 한도가 낮으면 slow_sec 에 배수를 곱해 느린 틱을 늦춘다(lib/github/gh.ts 의 ghBudgetSlowdown). 첫 느린 틱은 바로 띄운다.
-  // slow_sec 이 지난 뒤에만 한도를 읽고, 배수가 바뀔 때만 GH-SLOWDOWN 한 줄을 남긴다
+  // 배수가 바뀔 때만 GH-SLOWDOWN 한 줄을 남긴다. 언제 읽고 띄울지는 core/loop-next-step.ts 의 slowTickStep 이 정한다
   let slowFactor = 1
-  const slowDue = (elapsedMs: number): boolean => {
-    const period = (ctx.slowSec as number) * 1000
-    if (elapsedMs < period) return false
-    if (!Number.isFinite(elapsedMs)) return true
+  const budgetFactor = (): number => {
     const slowdown = ghBudgetSlowdown(ctx.repo)
     if (slowdown.factor !== slowFactor) log(slowdownLine(slowdown, "느린 틱(정리, 보드 동기화)"))
-    slowFactor = slowdown.factor
-    return elapsedMs >= period * slowdown.factor
+    return (slowFactor = slowdown.factor)
+  }
+  const slowDue = (): boolean => {
+    const at = { periodMs: split ? (ctx.slowSec as number) * 1000 : null, running: slow !== null, elapsedMs: Date.now() - slowAt }
+    const step = slowTickStep({ ...at, factor: null })
+    return (step === "read-budget" ? slowTickStep({ ...at, factor: budgetFactor() }) : step) === "start"
+  }
+  // 틱이 끝난 이유를 errors 에 적고, 원인이 바뀌었으면 알린다. 알리지 못했으면 적지 않아 다음 틱의 같은 실패가 다시 알린다
+  const noteReason = (source: "tick" | "slow-tick", reason: string | null): void => {
+    const key = state.run ? `${source}@${state.run}` : source
+    if (reason !== null) log(`WATCH-ERROR ${source}: ${reason}`)
+    if (failureStep(state.errors[key], reason) === "tell") {
+      try {
+        sendNotice("WATCH-ERROR", null, `${source}: ${reason}`, state.run, ctx.repo)
+      } catch (e) {
+        log(`orch-loop: Orca 알림을 보내지 못했다: ${oneLine(e)}`)
+        return
+      }
+    }
+    state.errors[key] = reason
   }
   // 잠금을 잃어 끝내는 중이다. 이 루프가 끊은 느린 틱을 실패로 알리지 않는다
   let lost = false
@@ -1232,20 +1248,7 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
         const { result } = parsed
         const reason = done.timedOut ? `${Math.round(slowTickLimitMs(ctx.slowSec as number) / 1000)}초를 넘겨 끊었다` : parsed.reason
         if (result) for (const [source, value] of Object.entries(result.errors ?? {})) state.errors[source] = value ?? null
-        const key = state.run ? `slow-tick@${state.run}` : "slow-tick"
-        if (reason !== null) {
-          log(`WATCH-ERROR slow-tick: ${reason}`)
-          if (causeKey(state.errors[key] ?? "") !== causeKey(reason)) {
-            try {
-              sendNotice("WATCH-ERROR", null, `slow-tick: ${reason}`, state.run, ctx.repo)
-              state.errors[key] = reason
-            } catch (e) {
-              log(`orch-loop: Orca 알림을 보내지 못했다: ${oneLine(e)}`)
-            }
-          }
-        }
-        // 알리지 못했으면 적지 않아 다음 느린 틱의 같은 실패가 다시 알린다
-        if (reason === null || causeKey(state.errors[key] ?? "") === causeKey(reason)) state.errors[key] = reason
+        noteReason("slow-tick", reason)
         dropStaleErrors(state.errors, runs, state.run)
         if (missingRepo(ctx.repo)) return
         saveResult()
@@ -1254,6 +1257,83 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
       .finally(() => {
         slow = null
       })
+  // 새 버전으로 다시 뜰지 정한다(self-update.ts 의 decide). 기다리는 이유가 바뀔 때만 한 줄을 남긴다
+  const judgeUpdate = (lastCode: number): UpdateAnswer => {
+    const next = decide({ ...update, now: Date.now(), busy: update.target ? busyReason(ctx.repo) : null, lastCode })
+    if (next.kind === "wait" && next.reason !== update.waitReason) {
+      log(`LOOP-STALE-WAIT ${next.reason}`)
+      update.waitReason = next.reason
+    }
+    return next.kind
+  }
+  // 이 루프가 끝나야 하면(넘겼거나 다른 루프에 잠금을 잃었다) 참이다. 거짓이면 이 진입점을 다시 시도하지 않고 계속 돈다
+  const handOverTo = async (target: string): Promise<boolean> => {
+    const outcome = await handOver({
+      ctx,
+      state,
+      lock,
+      entry: heirEntry(target),
+      hadRuns,
+      stopTimer,
+      startTimer,
+      oldVersion: state.bundle_version || "-",
+      newVersion: bundleVersion(target) || "-",
+      oldBundle: ownBundle(),
+      newBundle: target,
+      lockPid,
+      createLock,
+      args: passArgs(ctx),
+      waitMs: startWaitMs(),
+      noticeSuffix: pluginUpdateNoticeSuffix(readUpdateReport(updateStateDir()), bundleVersion(target)),
+    })
+    if (outcome !== "failed") return true
+    update.failed = heirEntry(target)
+    return false
+  }
+  // 상태를 새 배치로 옮긴다(state-move-tick.ts)
+  const moveState = (): void => {
+    moveStateTick(ctx.repo, {
+      log,
+      notify: (kind, text) => {
+        let sent = false
+        for (const run of registeredRuns(ctx.repo)) {
+          try {
+            sendNotice(kind, null, text, run.run, ctx.repo)
+            sent = true
+          } catch (e) {
+            log(`NOTICE-FAIL ${kind} ${oneLine(e)}`)
+          }
+        }
+        return sent
+      },
+    })
+  }
+  // 빠른 틱의 결과를 다룬 뒤의 일을 core/loop-next-step.ts 의 afterTickStep 이 정한 차례로 한다. 루프를 끝낼 종료 코드를 내고, 이어 돌면 null 이다
+  const settle = async (lastCode: number): Promise<number | null> => {
+    let answer: UpdateAnswer | null = null
+    for (;;) {
+      switch (afterTickStep({ once, unsaved, slowRunning: slow !== null, update: answer })) {
+        case "end":
+          return 0
+        case "wait-save":
+          if (!(await saved())) return signalCode(stopping() ?? "SIGTERM")
+          break
+        case "judge-update":
+          answer = judgeUpdate(lastCode)
+          break
+        case "wait-slow":
+          await slow
+          break
+        case "hand-over":
+          return (await handOverTo(update.target as string)) ? 0 : null
+        case "move-state":
+          moveState()
+          return null
+        case "rest":
+          return null
+      }
+    }
+  }
   const refresh = once || tickRunner ? null : refreshWatcher(ctx.repo, log)
   const pluginHooks = once ? null : watchPluginHookTrust(ctx.repo, log)
   try {
@@ -1267,15 +1347,16 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
         if (slow) await exitScope().hooks.stopChildren("SIGTERM", TICK_STOP_GRACE_MS)
         return lostTo(owner)
       }
-      runs = registeredRuns(ctx.repo).map((entry) => entry.run)
-      if (hadRuns && runs.length === 0) {
-        if (slow) {
-          await slow
-          // 기다리는 동안 살아 있는 루프를 보고 합류한 Run 이 있으면 끝내지 않는다
-          runs = registeredRuns(ctx.repo).map((entry) => entry.run)
-        }
+      const runsNext = () => {
+        runs = registeredRuns(ctx.repo).map((entry) => entry.run)
+        return runsStep({ hadRuns, runs: runs.length, slowRunning: slow !== null })
       }
-      if (hadRuns && runs.length === 0) {
+      let step = runsNext()
+      while (step === "wait-slow") {
+        await slow
+        step = runsNext()
+      }
+      if (step === "end") {
         log("LOOP-EMPTY 등록된 Run 이 없어 루프를 끝낸다")
         return 0
       }
@@ -1295,7 +1376,7 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
       // 느린 틱의 결과를 쓰지 못한 것은 여기서 기다린다
       if (!(await saved())) return signalCode(stopping() ?? "SIGTERM")
       refresh?.tick()
-      if (split && slow === null && slowDue(Date.now() - slowAt)) {
+      if (slowDue()) {
         slowAt = Date.now()
         log(`slow-tick ${n} ${iso()}`)
         slow = runSlow(n)
@@ -1365,19 +1446,9 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
       }
       const { reason } = tickResult(done, update.target !== null)
       state.ticks = n
-      const tickKey = state.run ? `tick@${state.run}` : "tick"
-      if (reason !== null) {
-        log(`WATCH-ERROR tick: ${reason}`)
-        if (causeKey(state.errors[tickKey] ?? "") !== causeKey(reason)) {
-          try {
-            sendNotice("WATCH-ERROR", null, `tick: ${reason}`, state.run, ctx.repo)
-            state.errors[tickKey] = reason
-          } catch (e) {
-            log(`orch-loop: Orca 알림을 보내지 못했다: ${oneLine(e)}`)
-          }
-        }
-      }
-      if (reason === null || causeKey(state.errors[tickKey] ?? "") === causeKey(reason)) state.errors[tickKey] = reason
+      noteReason("tick", reason)
+      // 아래의 연속 실패 알림은 Run 이 있을 때만 센다
+      const tickKey = `tick@${state.run}`
       if (state.run && watchStreak(ctx.repo, tickKey, reason === null ? null : causeKey(reason))) {
         try {
           sendNotice("WATCH-ERROR", null, `${basename(ctx.repo)} 루프: tick: ${reason}`, state.run, ctx.repo, true)
@@ -1390,61 +1461,8 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
       if (missingRepo(ctx.repo)) return signalCode(stopping() ?? "SIGTERM")
       state.alive_at = iso()
       saveResult()
-      if (once) return 0
-      // 새 루프도 loop.json 을 읽어 이어받는다. 쓰기 전에는 넘기지 않는다
-      if (!(await saved())) return signalCode(stopping() ?? "SIGTERM")
-      const next = decide({ ...update, now: Date.now(), busy: update.target ? busyReason(ctx.repo) : null, lastCode: done.code })
-      if (next.kind === "wait" && next.reason !== update.waitReason) {
-        log(`LOOP-STALE-WAIT ${next.reason}`)
-        update.waitReason = next.reason
-      }
-      if (next.kind === "go" && update.target) {
-        if (slow) {
-          await slow
-          // 방금 끝난 느린 틱의 결과도 쓰고 넘긴다. handOver 첫머리의 쓰기가 실패하면 루프가 끝난다
-          if (!(await saved())) return signalCode(stopping() ?? "SIGTERM")
-        }
-        const report = readUpdateReport(updateStateDir())
-        const suffix = pluginUpdateNoticeSuffix(report, bundleVersion(update.target))
-        const outcome = await handOver({
-          ctx,
-          state,
-          lock,
-          entry: heirEntry(update.target),
-          hadRuns,
-          stopTimer,
-          startTimer,
-          oldVersion: state.bundle_version || "-",
-          newVersion: bundleVersion(update.target) || "-",
-          oldBundle: ownBundle(),
-          newBundle: update.target,
-          lockPid,
-          createLock,
-          args: passArgs(ctx),
-          waitMs: startWaitMs(),
-          noticeSuffix: suffix,
-        })
-        if (outcome !== "failed") return 0
-        update.failed = heirEntry(update.target)
-      }
-      // 틱 자식과 느린 틱이 모두 끝났고 스스로 다시 뜰 일이 없을 때만 상태를 새 배치로 옮긴다(state-move-tick.ts)
-      if (slow === null && next.kind === "none") {
-        moveStateTick(ctx.repo, {
-          log,
-          notify: (kind, text) => {
-            let sent = false
-            for (const run of registeredRuns(ctx.repo)) {
-              try {
-                sendNotice(kind, null, text, run.run, ctx.repo)
-                sent = true
-              } catch (e) {
-                log(`NOTICE-FAIL ${kind} ${oneLine(e)}`)
-              }
-            }
-            return sent
-          },
-        })
-      }
+      const code = await settle(done.code)
+      if (code !== null) return code
       await sleep(ctx.tickSec * 1000)
     }
   } finally {

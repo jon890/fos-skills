@@ -80,7 +80,7 @@ async function jobLog(passed: boolean, spec: string, env: Record<string, string 
   process.env = { ...savedEnv, HEAVY_SLOT_HELD: undefined, GITHUB_ACTIONS: undefined, RUN_TESTS_NO_RECORD: "1", ...env }
   console.log = (line: string) => lines.push(...line.split("\n"))
   try {
-    assert.equal(await main(["t/a.spec.ts", "--out", join(root, "out")], { cwd: root, launch }), passed ? 0 : 1)
+    assert.equal(await main(["t/a.spec.ts", "--out", join(root, "out")], { cwd: root, launch, loadPerCpu: 0 }), passed ? 0 : 1)
   } finally {
     useSpawn(savedSpawn)
     console.log = savedLog

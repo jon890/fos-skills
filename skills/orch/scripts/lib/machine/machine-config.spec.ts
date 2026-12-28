@@ -326,3 +326,15 @@ test("다른 서비스에 남길 GitHub 몫은 양의 정수만 받고, 100 보�
   }
   assert.deepEqual(JSON.parse((await run(["show", "limits", "--machine"])).stdout), { github_rest_reserve: 1000, github_graphql_reserve: 1000 })
 })
+
+test("머신 설정에서 이슈 자동 닫기를 켜고 끄며, 틀린 값은 거절하고 다른 절은 그대로 읽는다", async () => {
+  for (const value of ["true", "false"]) {
+    const set = await run(["set", "issues.auto_close", value, "--machine"])
+    assert.equal(set.status, 0, set.stderr)
+    assert.deepEqual(JSON.parse((await run(["show", "issues", "--machine"])).stdout), { auto_close: value === "true" })
+  }
+  const bad = await run(["set", "issues.auto_close", '"yes"', "--json", "--machine"])
+  assert.equal(bad.status, 1)
+  assert.match(bad.stderr, /issues\.auto_close: true 나 false 여야 한다/)
+  assert.deepEqual(machineProblems({ issues: { other: true } }), ["issues.other: 모르는 키다. auto_close 중 하나다"])
+})

@@ -11,6 +11,8 @@ const FULL: [string, string] = ["--full", "모든 줄과 세부 줄도 낸다"]
 const NOT_MAIN: [string, string] = ["--not-main", "이유. 메인이 아닌 Run 에서 우회해 바꾼다"]
 const COMMON: [string, string][] = [REPO, BOARD, FULL, NOT_MAIN]
 const EXIT = "0 성공, 1 거절, 2 사용법이나 설정 오류"
+const BASIS: [string, string] = ["--only-then, --no-alert", "날짜 대기에 필수(40자). 그때만 가능, 알림 없음"]
+const BASIS_ARGS = '[--only-then|--no-alert "<이유>"]'
 
 // `orch board --help` 의 동작 목록 뒤에 붙는 글. 누가 무엇을 고치는지와 단계에 적는 것이다
 export const BOARD_GUIDE = `누가 고치나(보드가 없는 저장소는 건너뛴다. board.json 은 직접 고치지 않는다)
@@ -48,12 +50,12 @@ export const SET: HelpDoc = {
 export const STEP: HelpDoc = {
   command: "orch board step",
   purpose: `단계를 고친다. auto, ask, wait, plain 은 표시만 바꾼다. 글은 처음 봐도 알게 적는다("로컬 확인용 자리" 대신 "확인용 서버로 다시 확인한다").
-  [auto] 이미 허락돼 묻지 않고 띄운다. 기능 루프의 다음 단계, 배포, 리뷰 반영, 머지, 회차 뒤 정리에 붙이고, 근거로 (스펙: <경로>), (계획: <경로>), (앞 사건: #N merge), PR 없는 보고 뒤면 (앞 사건: 보고) 중 하나를 적는다. 앞 사건만 근거인 기능 단계 줄은 auto-check 없이 STEP-READY 의 다음: 대로 띄운다. board.auto_advance 가 false 면 다음 단계 줄은 [ask] 다.
-  [ask] 사용자에게 묻는다. 새 결정, 지시서의 허락 밖인 real 쓰기와 배포.
+  [auto] 허락돼 묻지 않고 띄운다. 기능 루프의 다음 단계, 배포, 리뷰 반영, 머지, 회차 뒤 정리에 붙이고 (스펙: <경로>), (계획: <경로>), (앞 사건: #N merge), 보고 뒤면 (앞 사건: 보고) 중 하나를 적는다. 앞 사건만 근거인 기능 단계는 auto-check 없이 띄운다. board.auto_advance 가 false 면 다음 단계는 [ask] 다.
+  [ask] 사용자에게 묻는다. 새 결정, 허락 밖의 real 쓰기와 배포.
   [wait] 기다린다. \`YYYY-MM-DD HH:MM\`(이 컴퓨터 시각), \`PR #N 머지\`, \`사건 <이름>\`(board.wait_events)은 저절로 풀린다. 시각은 표시만 뗀다. \`PR #N 머지\` 는 연결된 PR 이면 단계가 끝나고, 다른 항목의 PR 이면 할 일로 바뀐다. 그 밖은 \`누구/무엇\` 40자 안, 풀리면 done.
-사건 단계([pr], [merge], [deploy], [release], 줄 끝 \`(#N merge)\`)는 그 사건이 끝내므로 표시하지 않는다.`,
-  args: '<항목> <번호> done|undo | text "<글>" [--on "<PR> <사건>"] | auto|ask|plain | wait ["<조건>"]',
-  options: [["--on", "text 와만. 줄 끝에 (#PR 사건)을 단다. 사건은 pr, merge, deploy, release"], ...COMMON],
+사건 단계([merge] 같은 꼬리표, 줄 끝 \`(#N merge)\`)는 표시하지 않는다.`,
+  args: `<항목> <번호> done|undo | text "<글>" [--on "<PR> <사건>"] | auto|ask|plain | wait ["<조건>"] ${BASIS_ARGS}`,
+  options: [["--on", "text 와만. 줄 끝에 (#PR 사건)을 단다"], BASIS, ...COMMON],
   exit: EXIT,
 }
 
@@ -61,8 +63,8 @@ export const ADD_STEP: HelpDoc = {
   command: "orch board add-step",
   purpose:
     '단계를 더한다. 사용자 마일스톤만 80자 안으로, 처음 보는 사람도 알게 적는다("로컬 확인용 자리" 대신 "확인용 서버로 다시 확인한다"). 앞에 [auto], [ask], [wait: 누구/무엇] 표시를 붙일 수 있다(고르는 법은 step --help). [wait: PR #N 머지] 는 연결된 PR 이면 단계가 끝나고, 다른 항목의 PR 이면 할 일로 바뀐다. 표시 없는 줄은 코디네이터가 끝낸다. --on 을 붙인 줄은 그 사건이 끝낸다. 하나라도 붙이면 나머지 줄과 항목 상태는 코디네이터가 고치므로, PR 이 끝낼 줄마다 붙인다. 띄우기가 단계를 만든 항목(stages 칸이 있다)에는 붙이지 않는다. stages 칸도 --on 줄도 없는 항목은 글에 적은 #N PR 이 머지되면 끝나므로, 머지 뒤에 할 일이면 `(앞 사건: #N merge)` 로 적는다.',
-  args: '<항목> "<글>" [--on "<PR> <사건>"]',
-  options: [["--on", "줄 끝에 (#PR 사건)을 단다. 사건은 pr, merge, deploy, release"], ...COMMON],
+  args: `<항목> "<글>" [--on "<PR> <사건>"] ${BASIS_ARGS}`,
+  options: [["--on", "줄 끝에 (#PR 사건)을 단다. 사건은 pr, merge, deploy, release"], BASIS, ...COMMON],
   exit: EXIT,
 }
 
@@ -319,7 +321,7 @@ export const SYNC: HelpDoc = {
 export const AUDIT: HelpDoc = {
   command: "orch board audit",
   purpose:
-    "보드 전체를 PR, 이슈의 실제 상태와 한 번에 대조한다. 사용자가 할 것, 막고 있는 것(원인마다 기다리는 항목과 단계, 많이 막는 순서), 진행 중, 정리할 것의 네 묶음을 낸다. --apply 는 확실한 것만 고친다: 항목의 doing 과 wait, 끝난 PR 의 `중간 과정:` 줄, 머지된 다른 항목의 PR 을 기다리던 표시. 나머지(끝난 번호를 가리키는 단계, 저절로 풀리지 않는 대기, 사흘 넘게 그대로인 항목, 동기화 전인 항목)는 후보로만 낸다. 읽지 못한 것은 고치지 않는다. 고친 것은 orch board undo <항목> 으로 되돌린다.",
+    "보드 전체를 PR, 이슈의 실제 상태와 한 번에 대조한다. 사용자가 할 것, 막고 있는 것(원인마다 기다리는 항목과 단계, 많이 막는 순서), 진행 중, 정리할 것의 네 묶음을 낸다. --apply 는 확실한 것만 고친다: 항목의 doing 과 wait, 끝난 PR 의 `중간 과정:` 줄, 머지된 다른 항목의 PR 을 기다리던 표시. 나머지(끝난 번호를 가리키는 단계, 저절로 풀리지 않는 대기, 이유 없는 날짜 대기, 사흘 넘게 그대로인 항목, 동기화 전인 항목)는 후보로만 낸다. 읽지 못한 것은 고치지 않는다. 고친 것은 orch board undo <항목> 으로 되돌린다.",
   args: "[--apply] [--json] [옵션]",
   options: [["--apply", "확실한 것을 고친다. 없으면 읽기만 한다"], ["--json", "같은 자료를 JSON 하나로"], ...COMMON.filter(([name]) => name !== "--full")],
   exit: "0 성공(보드가 없으면 건너뛴다), 1 보드를 읽지 못했거나 고치지 못한 항목이 있음, 2 사용법 오류",
@@ -404,17 +406,17 @@ export const BOARD_HELP: Record<string, HelpDoc> = {
   "board refresh": {
     command: "orch board refresh",
     purpose:
-      "한 시간마다 루프가 하는 보드 조사를 지금 실행한다. 확실한 고침은 audit --apply 와 같다. 이슈는 닫지 않고 완료 근거를 후보로 남긴다. 이슈가 놓인 Project 의 Status 칸(Done, 완료)과 dooray 업무의 상태가 보드와 다르면 후보로 남기고, 칸과 업무는 바꾸지 않는다. 비교할 수 없는 연결은 조회 미지원으로 보이고, 업무는 회차마다 10건까지 읽는다. 실패하거나 미룬 대상은 마지막 성공과 이유를 보인다. 새 후보가 있을 때만 주 Run 에 알리고 사용자에게 바로 묻지 않는다.",
+      "한 시간마다 루프가 하는 보드 조사를 지금 실행한다. 확실한 고침은 audit --apply 와 같다. 이슈의 완료 근거는 후보로 남긴다. 다시 열린 이슈만 `issues.auto_close` 를 켜면 새 근거로 닫는다(`orch config show --all issues.auto_close`). 이슈가 놓인 Project 의 Status 칸(Done, 완료)과 dooray 업무의 상태가 보드와 다르면 후보로 남기고, 칸과 업무는 바꾸지 않는다. 비교할 수 없는 연결은 조회 미지원으로 보이고, 업무는 회차마다 10건까지 읽는다. 실패하거나 미룬 대상은 마지막 성공과 이유를 보인다. 새 후보가 있을 때만 주 Run 에 알리고 사용자에게 바로 묻지 않는다.",
     args: "[--dry-run | --show] [--ask] [--json] [옵션]",
     options: [
       REPO,
       NOT_MAIN,
       [
         "--ask",
-        "q 가 부른다. 네 묶음 보고도 낸다. 결과가 없거나 한 시간이 지났거나 실패, 미룬 대상만 다시 읽는다. `후보` 줄만 사용자에게 묻고, `뺌` 과 `미확인` 줄은 이유와 마지막 상태를 보이고 질문에서 뺀다",
+        "q 가 부른다. 이슈를 닫지 않는다. 네 묶음 보고도 낸다. 결과가 없거나 한 시간이 지났거나 실패, 미룬 대상만 다시 읽는다. `후보` 줄만 사용자에게 묻고, `뺌` 과 `미확인` 줄은 이유와 마지막 상태를 보이고 질문에서 뺀다",
       ],
       ["--dry-run", "보드에 적용하거나 알리지 않고 조회한다. 공용 호출 예산은 차감한다"],
-      ["--show", "조회 없이 저장한 결과를 본다"],
+      ["--show", "조회 없이 저장한 결과를 본다."],
       ["--json", "조회 기록과 전달 결과를 JSON으로 낸다"],
     ],
     exit: EXIT,

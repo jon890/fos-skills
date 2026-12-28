@@ -1,5 +1,6 @@
 // pipeline.slow_sec 이 있으면 느린 단계(정리, 보드 동기화)를 따로 돈다(orch-loop.ts 머리 주석의 「느린 단계」).
 // 부모 루프는 테스트 프로세스에서 --foreground 로 돌고, 틱 자식은 테스트가 정한 함수가 대신한다. 느린 틱은 끝내라는 신호가 올 때까지 기다린다.
+// slow_sec 이 지났는지와 배수, 기다릴지의 판정은 core/loop-next-step.spec.ts 가 본다. 여기서는 루프가 그 답대로 하는지 본다.
 // 루프는 Run 등록을 지우면 다음 틱에서 LOOP-EMPTY 로 끝난다. 그것으로 테스트마다 루프를 멈춘다.
 import assert from "node:assert/strict"
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
@@ -174,19 +175,18 @@ test("느린 틱이 도는 동안 다른 루프에 잠금을 잃으면, 느린 �
   assert.deepEqual(loop.notices(), [])
 })
 
-test("slow_sec 이 지나면 정리를 다시 돈다", async (t) => {
-  const loop = setup(t, { tick_sec: 0.05, slow_sec: 1 })
-  let sweeps = 0
-  const run = startLoop(t, loop, async () => {
-    sweeps += 1
-    return ok()
-  })
-  await run.wait(() => sweeps >= 2, "정리가 다시 돌지 않았다")
-})
+// 루프가 보는 시계를 앞으로 옮긴다. slow_sec 이 지나기를 실제로 기다리지 않는다
+function clock(t: TestContext): (ms: number) => void {
+  const real = Date.now
+  let ahead = 0
+  t.mock.method(Date, "now", () => real() + ahead)
+  return (ms) => void (ahead += ms)
+}
 
-test("남은 GitHub 한도가 20% 미만이면 slow_sec 이 지나도 정리를 바로 다시 돌지 않고 늦춘 까닭을 남긴다", async (t) => {
+test("남은 GitHub 한도가 20% 미만이면 slow_sec 이 지나도 정리를 바로 다시 돌지 않고 늦춘 까닭을 남기며, 배수만큼 지나면 다시 돈다", async (t) => {
   // 남은 한도 읽기는 ORCH_GH_CACHE=0 이면 하지 않는다. 이 테스트만 켜고 공유 파일은 임시 orch 폴더(ORCH_DIR)에 둔다
-  const loop = setup(t, { tick_sec: 0.05, slow_sec: 1 }, { ORCH_GH_CACHE: "1" })
+  const loop = setup(t, { tick_sec: 0.05, slow_sec: 60 }, { ORCH_GH_CACHE: "1" })
+  const advance = clock(t)
   const reset = Math.floor(Date.now() / 1000) + 1800
   const memory = new MemoryGitHub({ rateLimits: { graphql: { remaining: 300, limit: 5000, reset } } })
   let sweeps = 0
@@ -199,11 +199,17 @@ test("남은 GitHub 한도가 20% 미만이면 slow_sec 이 지나도 정리를 
     },
     memory,
   )
-  await run.wait(() => memory.calls.some((call) => call.method === "checks.rateLimitReset"), "slow_sec 이 지났는데 남은 한도를 읽지 않았다")
+  const read = () => memory.calls.some((call) => call.method === "checks.rateLimitReset")
+  await run.wait(() => loop.state()?.ticks >= 3, "빠른 틱이 돌지 않았다")
+  assert.deepEqual([sweeps, read()], [1, false], "slow_sec 이 지나기 전에는 한도를 읽지 않는다")
+  advance(60_000)
+  await run.wait(read, "slow_sec 이 지났는데 남은 한도를 읽지 않았다")
   const after = loop.state().ticks
   await run.wait(() => loop.state()?.ticks >= after + 5, "빠른 틱이 돌지 않았다")
-  // 배수 4 라 4초가 지나기 전에는 정리를 다시 띄우지 않는다
+  // 배수 4 라 slow_sec 의 네 배가 지나기 전에는 정리를 다시 띄우지 않는다
   assert.equal(sweeps, 1)
+  advance(180_000)
+  await run.wait(() => sweeps === 2, "배수만큼 지났는데 정리가 다시 돌지 않았다")
   const r = await run.stop()
   assert.equal(r.code, 0, r.stdout + r.stderr)
   // 부모 루프의 줄은 loop.log 에 남는다
@@ -225,7 +231,7 @@ test("느린 틱이 시간 상한을 넘기면 끊고 WATCH-ERROR slow-tick 을 
 })
 
 test("느린 틱 실패를 알리지 못하면 보낸 것으로 적지 않고, 다음 느린 틱의 같은 실패에 알린다", async (t) => {
-  const loop = setup(t, { tick_sec: 0.05, slow_sec: 1 })
+  const loop = setup(t, { tick_sec: 0.05, slow_sec: 0.05 })
   // 모아 보내기 파일 자리에 폴더가 있어 알림을 쌓지 못한다
   const digest = join(loop.orch, "state", "notice-digest", "r.json")
   mkdirSync(digest, { recursive: true })

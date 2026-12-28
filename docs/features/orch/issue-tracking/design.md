@@ -65,6 +65,7 @@
 | `issues.enabled` | false | 이 저장소의 새 항목에 이슈를 만든다 |
 | `issues.scope` | `feature` | 만드는 범위. `feature` 는 기능 항목만, `all` 은 버그 수정을 포함한 모든 새 작업 항목이다 |
 | `issues.link_from_task` | false | 업무 참조로 이슈를 연결하고, 그 연결에 따른 닫기를 허용한다. `issues.enabled` 와 별도로 읽는다 |
+| `issues.auto_close` | 머신 설정, 없으면 false | 다시 열린 이슈를 [새 완료 근거로 닫는다](../../board/board-refresh/design.md#새-근거로-닫기) |
 | `issues.project` | 없음 | 새 이슈를 넣을 GitHub Project. `<owner>/<번호>` 로 적는다 |
 
 설정은 기능 폴더가 있는 저장소(`feature-repo` 칸, 없으면 보드의 저장소)에서 읽는다. 여러 저장소가 보드 하나를 함께 써도 저장소마다 따로 켠다.
@@ -295,6 +296,8 @@ worker 에게 주는 이슈는 이슈 칸에 이미 있거나, 시작한 뒤 연
 - 업무 참조로 연결한 항목이 하나라도 있는데 `issues.link_from_task` 가 꺼져 있다. 그 항목만 빼고 닫지 않는다.
 
 만들거나 직접 붙인 이슈는 `issues.enabled` 를 끈 뒤에도 닫는다.
+
+닫은 이슈를 사람이 다시 열면 상주 루프는 다시 닫지 않는다. 다시 연 뒤의 새 근거로 닫는 일은 [보드 새로 고침](../../board/board-refresh/design.md#새-근거로-닫기)이 맡는다.
 
 업무 참조로 연결했다는 출처는 인계할 때 받는 맥에도 전달한다. 그래서 설정을 끈 받는 맥도 그런 이슈를 자동으로 닫지 않는다.
 

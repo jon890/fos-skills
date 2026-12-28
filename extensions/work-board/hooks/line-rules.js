@@ -1,14 +1,15 @@
 // 보드 줄 규칙. 단계 줄과 하위 줄을 쓰는 명령(step-add, step-edit, step-mark wait, detail-add, detail-edit)이 쓴다.
 // 어기면 고칠 꼴을 문자열로 돌려주고, 지키면 null 이다. 긴 줄과 확인 기록이 쌓이면 보드를 읽을 수 없어서 둔다.
 import { parseStepMark } from "./step-marks.js"
+import { WAIT_BASIS_REF } from "../../../skills/orch/scripts/core/wait-basis.ts"
 
 export const MAX_BODY = 80
 export const MAX_WAIT = 40
 // 스크립트가 쓰고 바꾸는 줄은 규칙 밖이다
 const SCRIPT_LINE = /^\s*(?:(?:✓|\[[xX ]\]|▶|◇)\s*)?(?:남은 일|중간 과정):/
-// 줄 끝의 참조는 글자 수에서 뺀다: 사건 꼬리표 (#N 사건), 근거 (스펙|계획|앞 사건: …), 공백 없는 낱말 하나(워크트리 이름).
+// 줄 끝의 참조는 글자 수에서 뺀다: 사건 꼬리표 (#N 사건), 근거 (스펙|계획|앞 사건: …), 날짜 대기의 이유 (그때만|알림 없음: …), 공백 없는 낱말 하나(워크트리 이름).
 // 그 밖의 괄호 글은 본문으로 센다. 괄호로 80자를 피하지 못하게 하려는 것이다
-const REF = String.raw`\((?:#[1-9]\d* (?:pr|merge|deploy|release)|(?:스펙|계획|앞 사건)\s*:[^()]*|[^()\s]{1,60})\)`
+const REF = String.raw`(?:${WAIT_BASIS_REF}|\((?:#[1-9]\d* (?:pr|merge|deploy|release)|(?:스펙|계획|앞 사건)\s*:[^()]*|[^()\s]{1,60})\))`
 const TRAILING_REFS = new RegExp(String.raw`(?:\s*${REF})+\s*$`)
 const LOG_LINE = /^\s*(?:확인|지금)\s*[(（]|^\s*끝난 것\s*:/
 const EVENT_OR_BASIS = /(?:\s*\((?:#[1-9]\d* (?:pr|merge|deploy|release)|(?:스펙|계획|앞 사건)\s*:[^()]*)\))+\s*$/

@@ -8,7 +8,7 @@ import { withGhCaller } from "./gh-caller.ts"
 import { recordResponse } from "./gh-counters.ts"
 import { machineAccountKey } from "./gh-rate-limit.ts"
 import { withOutside } from "./outside.ts"
-import { canReserve, refreshBudget, HOUR } from "./refresh-budget.ts"
+import { canReserve, refreshBudget, type RefreshBudget, HOUR } from "./refresh-budget.ts"
 
 test("저장소와 인증을 합친 한 시간 예산과 인증별 남은 10%를 지킨다", () => {
   const budget = { limit: 5000, remaining: 501, reset: 10000 }
@@ -87,23 +87,30 @@ test("보드의 자동 새로 고침은 다른 서비스의 몫보다 적게 남
     rmSync(root, { recursive: true, force: true })
   })
   process.env.ORCH_MACHINE_CONFIG = join(root, "config.json")
-  writeFileSync(process.env.ORCH_MACHINE_CONFIG, JSON.stringify({ limits: { github_graphql_reserve: 2000 } }))
-  const now = Date.now()
+  writeFileSync(process.env.ORCH_MACHINE_CONFIG, JSON.stringify({ limits: { github_graphql_reserve: 2000, github_rest_reserve: 2000 } }))
+  let now = Date.now()
   const reset = Math.floor(now / 1000) + 1800
-  const head = `HTTP/2.0 200 OK\r\nX-Ratelimit-Limit: 5000\r\nX-Ratelimit-Used: 3500\r\nX-Ratelimit-Remaining: 1500\r\nX-Ratelimit-Reset: ${reset}\r\nX-Ratelimit-Resource: graphql\r\n\r\n`
-  recordResponse(root, machineAccountKey(process.env), "github.com", "api graphql", head, now)
+  const head = (resource: string) =>
+    `HTTP/2.0 200 OK\r\nX-Ratelimit-Limit: 5000\r\nX-Ratelimit-Used: 3500\r\nX-Ratelimit-Remaining: 1500\r\nX-Ratelimit-Reset: ${reset}\r\nX-Ratelimit-Resource: ${resource}\r\n\r\n`
+  recordResponse(root, machineAccountKey(process.env), "github.com", "api graphql", head("graphql"), now)
   let calls = 0
-  const round = (id: string, caller: string) =>
-    withGhCaller(caller, () =>
-      refreshBudget(
-        ".",
-        id,
-        now + 50_000,
-        () => {},
-        root,
-        () => now,
-      ).query("query", "batch", 1),
+  const sent: string[] = []
+  const round = (id: string, caller: string, ask: (budget: RefreshBudget) => Promise<unknown> = (budget) => budget.query("query", "batch", 1)) => {
+    // 회차 사이의 간격
+    now += 1500
+    return withGhCaller(caller, () =>
+      ask(
+        refreshBudget(
+          ".",
+          id,
+          now + 50_000,
+          () => {},
+          root,
+          () => now,
+        ),
+      ),
     )
+  }
   const ok = (data: unknown) => ({ code: 0, stdout: JSON.stringify(data), stderr: "", timedOut: false })
   await withLocker(
     async (_, fn) => fn(),
@@ -111,9 +118,13 @@ test("보드의 자동 새로 고침은 다른 서비스의 몫보다 적게 남
       withOutside(
         {
           refreshPage(q) {
-            if (!q) return ok({ resources: { graphql: { limit: 5000, remaining: 1500, reset } } })
+            if (!q) return ok({ resources: { graphql: { limit: 5000, remaining: 1500, reset }, core: { limit: 5000, remaining: 1500, reset } } })
             calls++
             return ok({ data: { rateLimit: { cost: 1 } } })
+          },
+          refreshRest(args) {
+            sent.push(args.at(-1)!)
+            return { ...ok({}), stdout: `${head("core")}{}` }
           },
         },
         async () => {
@@ -121,7 +132,114 @@ test("보드의 자동 새로 고침은 다른 서비스의 몫보다 적게 남
           assert.equal(calls, 0)
           await round("b", "board refresh")
           assert.equal(calls, 1)
+          // 이슈를 닫는 회차의 REST 도 조회만 쉬고 쓰기는 보낸다
+          const read = (n: number) => (budget: RefreshBudget) => budget.rest([`repos/o/r/issues/${n}`])
+          await round("c", "board auto-refresh", read(1))
+          await assert.rejects(round("d", "board auto-refresh", read(2)), /GH-RESERVED \S+ core: /)
+          await round("d", "board auto-refresh", (budget) => budget.rest(["-X", "PATCH", "repos/o/r/issues/2", "-f", "state=closed"]))
+          await round("e", "board refresh", read(3))
+          assert.deepEqual(sent, ["repos/o/r/issues/1", "state=closed", "repos/o/r/issues/3"])
         },
       ),
   )
+})
+
+// 회차마다 장부를 나눠 쓰는 가짜 GitHub 와 시계. 기다리면 시계만 옮긴다
+async function shared(
+  t: { after: (fn: () => void) => void },
+  scenario: (round: (id: string, wait?: boolean, deadline?: number) => ReturnType<typeof refreshBudget>, clock: { now: number; waited: number; onWait?: () => Promise<unknown> }) => Promise<void>,
+  limit = 5000,
+) {
+  const root = mkdtempSync(join(tmpdir(), "refresh-"))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const clock: { now: number; waited: number; onWait?: () => Promise<unknown> } = { now: 10000, waited: 0 }
+  const answer = (status: number, data: unknown) => ({ code: 0, stdout: `HTTP/2.0 ${status} x\r\n\r\n${JSON.stringify(data)}`, stderr: "", timedOut: false })
+  const bucket = { limit, remaining: limit - 1, reset: 1000 }
+  const pause = async (ms: number) => {
+    clock.now += ms
+    clock.waited++
+    await clock.onWait?.()
+  }
+  await withLocker(
+    async (_, fn) => fn(),
+    () =>
+      withOutside(
+        {
+          refreshPage: (q) => answer(200, q ? { data: { rateLimit: { cost: 1 } } } : { resources: { graphql: bucket, core: bucket } }),
+          refreshRest: ([path]) => {
+            if (path === "글") return answer(200, { body: "API rate limit exceeded 를 고친다" })
+            if (path === "잠김") return answer(403, { message: "locked" })
+            if (path === "한도") return answer(403, { message: "You have exceeded a secondary rate limit" })
+            return answer(path === "없음" ? 404 : 201, { id: 1 })
+          },
+        },
+        () =>
+          scenario(
+            (id, wait = false, deadline = 60000) =>
+              refreshBudget(
+                ".",
+                id,
+                deadline,
+                () => {},
+                root,
+                () => clock.now,
+                wait,
+                pause,
+              ),
+            clock,
+          ),
+      ),
+  )
+}
+
+test("사람이 부른 회차는 다른 저장소의 조회가 끝나길 기다렸다가 자동 회차보다 먼저 읽고, 자동 회차는 바로 끝낸다", async (t) => {
+  await shared(t, async (round, clock) => {
+    await round("a").query("q", "batch", 1)
+    await assert.rejects(round("b").query("q", "batch", 1), /차례/)
+    assert.equal(clock.waited, 0)
+    await round("me", true).query("q", "batch", 1)
+    assert.equal(clock.waited, 2)
+    clock.now += 1500
+    await round("b").query("q", "batch", 1)
+  })
+})
+
+test("사람이 부른 회차도 시한 안에 차례가 오지 않으면 끝난다", async (t) => {
+  await shared(t, async (round, clock) => {
+    const busy = round("a")
+    await busy.query("q", "batch", 1)
+    // 다른 저장소가 쉬지 않고 읽는다
+    clock.onWait = () => busy.rest(["repos/x"]).catch(() => {})
+    await assert.rejects(round("me", true, 13000).query("q", "batch", 1), /차례|시한/)
+    assert.ok(clock.now <= 13000)
+  })
+})
+
+test("REST 쓰기는 조회와 다른 한도로 한 번씩 예약하고 예산을 넘으면 보내지 않는다", async (t) => {
+  await shared(
+    t,
+    async (round) => {
+      const budget = round("a")
+      await budget.query("q", "batch", 1)
+      assert.deepEqual(await budget.rest(["없음"]), { status: 404, body: { id: 1 } })
+      await budget.rest(["repos/x"])
+      await budget.rest(["repos/x"])
+      // 한도 300 의 1% 는 3 이다
+      await assert.rejects(budget.rest(["repos/x"]), /예산/)
+      // 조회 한도는 따로 센다
+      await budget.query("q", "batch", 1)
+    },
+    300,
+  )
+})
+
+test("REST 응답 본문의 글이나 권한 거절로는 멈추지 않고 한도 거절일 때만 모든 회차를 멈춘다", async (t) => {
+  await shared(t, async (round, clock) => {
+    const budget = round("a")
+    assert.equal((await budget.rest(["글"])).status, 200)
+    assert.equal((await budget.rest(["잠김"])).status, 403)
+    await assert.rejects(budget.rest(["한도"]), /거절해/)
+    clock.now += 1500
+    await assert.rejects(round("b").query("q", "batch", 1), /중단 표시/)
+  })
 })
