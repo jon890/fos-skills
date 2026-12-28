@@ -11,7 +11,7 @@ const FULL: [string, string] = ["--full", "모든 줄과 세부 줄도 낸다"]
 const NOT_MAIN: [string, string] = ["--not-main", "이유. 메인이 아닌 Run 에서 우회해 바꾼다"]
 const COMMON: [string, string][] = [REPO, BOARD, FULL, NOT_MAIN]
 const EXIT = "0 성공, 1 거절, 2 사용법이나 설정 오류"
-const BASIS: [string, string] = ["--only-then, --no-alert", "날짜 대기의 이유(40자)"]
+const BASIS: [string, string] = ["--only-then, --no-alert", "날짜 대기에 필수(40자). 그때만 가능, 알림 없음"]
 const BASIS_ARGS = '[--only-then|--no-alert "<이유>"]'
 
 // `orch board --help` 의 동작 목록 뒤에 붙는 글. 누가 무엇을 고치는지와 단계에 적는 것이다
@@ -53,7 +53,7 @@ export const STEP: HelpDoc = {
   [auto] 허락돼 묻지 않고 띄운다. 기능 루프의 다음 단계, 배포, 리뷰 반영, 머지, 회차 뒤 정리에 붙이고 (스펙: <경로>), (계획: <경로>), (앞 사건: #N merge), 보고 뒤면 (앞 사건: 보고) 중 하나를 적는다. 앞 사건만 근거인 기능 단계는 auto-check 없이 띄운다. board.auto_advance 가 false 면 다음 단계는 [ask] 다.
   [ask] 사용자에게 묻는다. 새 결정, 허락 밖의 real 쓰기와 배포.
   [wait] 기다린다. \`YYYY-MM-DD HH:MM\`(이 컴퓨터 시각), \`PR #N 머지\`, \`사건 <이름>\`(board.wait_events)은 저절로 풀린다. 시각은 표시만 뗀다. \`PR #N 머지\` 는 연결된 PR 이면 단계가 끝나고, 다른 항목의 PR 이면 할 일로 바뀐다. 그 밖은 \`누구/무엇\` 40자 안, 풀리면 done.
-사건 단계([pr] [merge] [deploy] [release], 줄 끝 \`(#N merge)\`)는 표시하지 않는다.`,
+사건 단계([merge] 같은 꼬리표, 줄 끝 \`(#N merge)\`)는 표시하지 않는다.`,
   args: `<항목> <번호> done|undo | text "<글>" [--on "<PR> <사건>"] | auto|ask|plain | wait ["<조건>"] ${BASIS_ARGS}`,
   options: [["--on", "text 와만. 줄 끝에 (#PR 사건)을 단다"], BASIS, ...COMMON],
   exit: EXIT,
@@ -321,7 +321,7 @@ export const SYNC: HelpDoc = {
 export const AUDIT: HelpDoc = {
   command: "orch board audit",
   purpose:
-    "보드 전체를 PR, 이슈의 실제 상태와 한 번에 대조한다. 사용자가 할 것, 막고 있는 것(원인마다 기다리는 항목과 단계, 많이 막는 순서), 진행 중, 정리할 것의 네 묶음을 낸다. --apply 는 확실한 것만 고친다: 항목의 doing 과 wait, 끝난 PR 의 `중간 과정:` 줄, 머지된 다른 항목의 PR 을 기다리던 표시. 나머지(끝난 번호를 가리키는 단계, 저절로 풀리지 않는 대기, 사흘 넘게 그대로인 항목, 동기화 전인 항목)는 후보로만 낸다. 읽지 못한 것은 고치지 않는다. 고친 것은 orch board undo <항목> 으로 되돌린다.",
+    "보드 전체를 PR, 이슈의 실제 상태와 한 번에 대조한다. 사용자가 할 것, 막고 있는 것(원인마다 기다리는 항목과 단계, 많이 막는 순서), 진행 중, 정리할 것의 네 묶음을 낸다. --apply 는 확실한 것만 고친다: 항목의 doing 과 wait, 끝난 PR 의 `중간 과정:` 줄, 머지된 다른 항목의 PR 을 기다리던 표시. 나머지(끝난 번호를 가리키는 단계, 저절로 풀리지 않는 대기, 이유 없는 날짜 대기, 사흘 넘게 그대로인 항목, 동기화 전인 항목)는 후보로만 낸다. 읽지 못한 것은 고치지 않는다. 고친 것은 orch board undo <항목> 으로 되돌린다.",
   args: "[--apply] [--json] [옵션]",
   options: [["--apply", "확실한 것을 고친다. 없으면 읽기만 한다"], ["--json", "같은 자료를 JSON 하나로"], ...COMMON.filter(([name]) => name !== "--full")],
   exit: "0 성공(보드가 없으면 건너뛴다), 1 보드를 읽지 못했거나 고치지 못한 항목이 있음, 2 사용법 오류",

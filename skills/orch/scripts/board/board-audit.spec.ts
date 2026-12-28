@@ -859,4 +859,11 @@ describe("이유 없는 날짜 대기", () => {
     assert.deepEqual(linesOf("old"), ["1. 알림이 왔는지 본다"])
     assert.equal(byId("old").status, "doing")
   })
+
+  test("표시와 이유만 있던 줄은 시각이 지나면 할 일 글을 채우고 이유를 뒤에 남긴다", async () => {
+    save(item("old", "wait", ["1. [wait: 2026-01-01 09:00] (그때만: 19시 회차)"]))
+    const synced = await call(where(), syncMain)
+    assert.equal(synced.code, 0, synced.stdout + synced.stderr)
+    assert.deepEqual(linesOf("old"), ["1. 기다리던 시각이 지난 뒤 할 일 (그때만: 19시 회차)"])
+  })
 })

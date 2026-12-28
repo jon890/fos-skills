@@ -348,7 +348,7 @@ test("이유는 하나만, 40자 안으로, 날짜 대기에만 준다", async (
 
 test("PR 머지, 사건, 사람을 기다리는 단계에는 이유를 묻지 않는다", async () => {
   save([item({ details: ["1. 확인"] })])
-  for (const condition of ["PR #12 머지", "사건 release-done", "운영 팀 회신", "사용자 확인"]) {
+  for (const condition of ["PR #12 머지", "사건 release-done", "사건 deploy-2099-01-01", "운영 팀 회신", "사용자 확인"]) {
     const result = await orch(["step", "x", "1", "wait", condition])
     assert.equal(result.code, 0, condition + result.err)
     assert.equal(stepTexts()[0], `1. [wait: ${condition}] 확인`)
@@ -356,4 +356,13 @@ test("PR 머지, 사건, 사람을 기다리는 단계에는 이유를 묻지 �
   await ok(["step", "x", "1", "text", "1. [wait] 고친 글"], "BOARD-STEP x 1 text")
   const added = await orch(["add-step", "x", "[wait: PR #13 머지] 정리한다"])
   assert.equal(added.code, 0, added.err)
+})
+
+test("줄 규칙보다 먼저 적힌 긴 옛 줄에도 날짜 대기의 이유를 붙이고, 본문을 고치면 줄 규칙을 다시 본다", async () => {
+  const long = "가".repeat(81)
+  save([item({ details: [`1. ${long}`, "2. 확인(운영) 뒤 재시작"] })])
+  await ok(["step", "x", "1", "wait", "2099-01-01 09:00", "--no-alert", "결제"], "BOARD-STEP x 1 wait")
+  await ok(["step", "x", "2", "wait", "2099-01-01 09:00", "--only-then", "회차"], "BOARD-STEP x 2 wait status=wait")
+  assert.deepEqual(stepTexts(), [`1. [wait: 2099-01-01 09:00] ${long} (알림 없음: 결제)`, "2. [wait: 2099-01-01 09:00] 확인(운영) 뒤 재시작 (그때만: 회차)"])
+  await refused(["step", "x", "1", "text", `1. [wait: 2099-01-01 09:00] ${long}나`, "--no-alert", "결제"], /80자 안/)
 })
