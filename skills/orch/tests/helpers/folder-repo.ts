@@ -42,6 +42,8 @@ export function folderRepo() {
   process.env.ORCH_MACHINE_DIR = join(top, "machine")
   delete process.env.ORCH_DIR
 
+  // 색인이 깨져 git 이 추적 목록을 내지 못하는 상황
+  const listing = { broken: false }
   const state = { table: [] as Process[] | null, cwds: new Map<number, string>() as Map<number, string> | null, workers: [] as Record<string, unknown>[], asked: 0 }
   const looks: FolderLooks = {
     table: () => state.table,
@@ -59,7 +61,13 @@ export function folderRepo() {
     track,
     state,
     looks,
-    inGit: <T>(body: () => T): T => withRun((argv, opts) => (argv[0] === "git" ? git.run(argv.slice(1), opts) : fakePs(refuse)(argv, opts)), body),
+    listing,
+    inGit: <T>(body: () => T): T =>
+      withRun((argv, opts) => {
+        if (argv[0] !== "git") return fakePs(refuse)(argv, opts)
+        if (listing.broken && argv.includes("ls-files")) return { code: 128, stdout: "", stderr: "fatal: index file corrupt\n", timedOut: false }
+        return git.run(argv.slice(1), opts)
+      }, body),
     // 훅이 남긴 세션 표시. folder 를 주지 않으면 이동을 모르는 버전이다
     mark(pid: number, folder?: "self" | "all"): void {
       const dir = join(top, "machine/session-versions")

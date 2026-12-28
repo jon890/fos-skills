@@ -2,7 +2,8 @@
 // 설계: docs/features/orch/foreman-folder/design.md 「이동 조건」 「되돌리기」.
 //
 // 옮길 때 보는 것(되돌릴 때는 4 부터 본다):
-//   1. 폴더의 모양(placeProblem): 기본 위치의 실제 폴더이고, 추적 파일 PR 을 받았고, 새 이름을 다른 도구가 쓰지 않고, 주 checkout 의 .git 이 폴더다
+//   1. 폴더의 모양(placeProblem): 기본 위치의 실제 폴더이고, 추적 파일 PR 을 받았고, 새 이름을 다른 도구가 쓰지 않고, 주 checkout 의 .git 이 폴더다.
+//      추적 목록을 읽을 수 있는지는 되돌릴 때도 본다
 //   2. 이 컴퓨터의 세션이 모두 이동을 아는 버전이다. 훅이 남긴 표시(lib/machine/session-version.ts)로 보고, 표시가 없으면 옛 버전이다
 //   3. 상주 루프와 도는 orch 명령이 모두 이동을 아는 번들에서 돈다. 다른 저장소의 것도 본다. 모르는 번들은 공유한 보드를 고칠 때 사용 표시를 남기지 않는다
 //   4. 이 저장소의 살아 있는 worker, 머지 큐, 마무리와 오래 쥐는 잠금이 없다. 클라우드 작업은 세지 않는다
@@ -15,7 +16,7 @@ import { existsSync, lstatSync, statSync } from "node:fs"
 import { join } from "node:path"
 import { allWorkers, LookupError, workerWorktree, type WorkerRow } from "../cleanup/ownership.ts"
 import { everMoved, moveFolder, movePartsHeld, partsLeft, type FolderAnswer } from "./folder-move.ts"
-import { folderState, isWorktree, trackedIn, untrackedIn, workFolder } from "../folder-place.ts"
+import { folderState, isWorktree, trackedIn, trackedProblem, untrackedIn, workFolder } from "../folder-place.ts"
 import { inside, namesIn, realPath } from "../fs.ts"
 import { git, mainCheckout } from "../git.ts"
 import { allLaunches } from "../launch/launched.ts"
@@ -51,7 +52,7 @@ export function placeProblem(main: string, to: "new" | "old"): string | null {
   const [old, fresh] = [join(main, OLD_FOLDER), join(main, NEW_FOLDER)]
   if (to === "old") {
     if (state.name === OLD_FOLDER) return "이미 옛 위치를 쓴다"
-    return statSync(old, { throwIfNoEntry: false })?.isDirectory() ? `옛 브랜치를 꺼내 ${old} 폴더가 있다. 지금 브랜치를 꺼낸 뒤 다시 부른다` : null
+    return statSync(old, { throwIfNoEntry: false })?.isDirectory() ? `옛 브랜치를 꺼내 ${old} 폴더가 있다. 지금 브랜치를 꺼낸 뒤 다시 부른다` : trackedProblem(main)
   }
   if (state.name === NEW_FOLDER) return "이미 새 위치를 쓴다"
   const stat = lstatSync(old, { throwIfNoEntry: false })
@@ -62,6 +63,8 @@ export function placeProblem(main: string, to: "new" | "old"): string | null {
   if (moveUnfinished(old)) return "상태 파일을 옮기는 일이 끝나지 않았다"
   const freshStat = lstatSync(fresh, { throwIfNoEntry: false })
   if (freshStat && !freshStat.isDirectory()) return `${fresh} 가 폴더가 아니다. 다른 도구가 쓰는 이름이면 옮기지 못한다`
+  const unread = trackedProblem(main)
+  if (unread !== null) return unread
   if (freshStat && untrackedIn(main, NEW_FOLDER)) return `${fresh} 에 git 이 추적하지 않는 파일이 있다. 다른 도구가 쓰는 폴더면 옮기지 못한다`
   const waiting = trackedIn(main, OLD_FOLDER)
   if (waiting.length > 0) return `추적 파일 PR 을 기다린다. git 이 ${OLD_FOLDER} 의 ${shown(waiting)} 을 추적한다`
@@ -154,7 +157,8 @@ export async function moveFolderWhenIdle(repo: string, to: "new" | "old", looks:
 
 // 진행 기록을 쓴 뒤에는 폴더 판단이 "옮기는 중" 이라, 그사이 바뀔 수 있는 추적 파일만 다시 본다
 function stillFits(main: string, to: "new" | "old"): string | null {
-  if (to === "old") return null
+  const unread = trackedProblem(main)
+  if (unread !== null || to === "old") return unread
   if (trackedIn(main, OLD_FOLDER).length > 0) return "그사이 옛 브랜치를 꺼냈다"
   return existsSync(join(main, NEW_FOLDER)) && untrackedIn(main, NEW_FOLDER) ? `그사이 ${NEW_FOLDER} 에 추적하지 않는 파일이 생겼다` : null
 }

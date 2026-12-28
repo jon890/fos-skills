@@ -77,6 +77,7 @@ const SHAPES: [name: string, reason: RegExp, make: () => void][] = [
       writeFileSync(join(repo, ".git"), `gitdir: ${join(at.top, "real-git")}\n`)
     },
   ],
+  ["git 추적 목록을 읽지 못하면", /추적 목록을 읽지 못했다.*index file corrupt/, () => void (at.listing.broken = true)],
 ]
 for (const [name, reason, make] of SHAPES)
   test(`${name} 이유를 내고 옮기지 않는다`, async () => {
@@ -329,6 +330,25 @@ test("worker 목록을 읽은 뒤 worker 를 띄웠거나 옛 버전 세션이 �
   const answer = await move()
   assert.deepEqual(answer, { kind: "deferred", reason: "그사이 worker 를 띄웠다" })
   assert.equal(at.has(".orch/board.json"), true)
+})
+
+test("worker 목록을 읽은 뒤 git 추적 목록을 읽지 못하게 되면 옮기기와 되돌리기 모두 물러난다", async () => {
+  at.put(".foreman/overlay.md", "설정\n")
+  at.track(".foreman/overlay.md")
+  const { workers } = at.looks
+  const breaking = async () => {
+    at.listing.broken = true
+    return workers()
+  }
+  for (const to of ["new", "old"] as const) {
+    at.looks.workers = breaking
+    await kept(/추적 목록을 읽지 못했다/, to)
+    await kept(/추적 목록을 읽지 못했다/, to)
+    at.listing.broken = false
+    at.looks.workers = workers
+    await moved(to)
+  }
+  assert.equal(at.has(".foreman/overlay.md"), true, "추적 파일은 받은 자리에 있다")
 })
 
 // ---- 되돌리기 ----

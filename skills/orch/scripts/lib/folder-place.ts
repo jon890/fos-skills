@@ -106,18 +106,34 @@ const exists = (path: string): boolean => kindOf(path) !== null
 
 const indexMemo = new Map<string, { stamp: string; files: ReadonlySet<string> }>()
 
-// 두 작업 폴더에서 git 이 추적하는 파일(주 checkout 기준 경로). git 밖이거나 읽지 못하면 없는 것으로 본다. 그러면 추적하지 않는 자료로 보여 막는 쪽이 된다.
+// 두 작업 폴더에서 git 이 추적하는 파일(주 checkout 기준 경로). git 밖의 폴더면 비었고, 저장소인데 읽지 못했으면 그 이유다.
 // 색인 파일이 그대로면 앞 답을 쓴다. 옛 브랜치를 꺼낸 저장소에서 구간마다 git 을 띄우지 않게 하려는 것이다
-function trackedFiles(main: string): ReadonlySet<string> {
+function listTracked(main: string): ReadonlySet<string> | { problem: string } {
   const index = statSync(join(main, ".git", "index"), { throwIfNoEntry: false, bigint: true })
   const stamp = index ? `${index.ino} ${index.size} ${index.mtimeNs}` : null
   const memo = indexMemo.get(main)
   if (memo && memo.stamp === stamp) return memo.files
   const listed = git(main, ["ls-files", "-z", "--", OLD_FOLDER, NEW_FOLDER])
-  const files = new Set(listed.code === 0 ? listed.stdout.split("\0").filter(Boolean) : [])
-  if (stamp === null || listed.code !== 0) indexMemo.delete(main)
+  if (listed.code !== 0) {
+    indexMemo.delete(main)
+    return exists(join(main, ".git")) ? { problem: `git 의 추적 목록을 읽지 못했다(${listed.stderr.trim().split("\n")[0] || `종료 코드 ${listed.code}`})` } : new Set()
+  }
+  const files = new Set(listed.stdout.split("\0").filter(Boolean))
+  if (stamp === null) indexMemo.delete(main)
   else indexMemo.set(main, { stamp, files })
   return files
+}
+
+// 폴더를 고르는 판단이 쓴다. 읽지 못하면 없는 것으로 본다. 그러면 추적하지 않는 자료로 보여 막는 쪽이 된다
+function trackedFiles(main: string): ReadonlySet<string> {
+  const listed = listTracked(main)
+  return "problem" in listed ? new Set() : listed
+}
+
+// 추적 목록을 읽지 못한 이유. 옮기는 쪽은 빈 목록과 구분해야 한다. 추적 파일이 없는 것으로 보면 git 이 추적하는 자리를 벗어난다
+export function trackedProblem(main: string): string | null {
+  const listed = listTracked(main)
+  return "problem" in listed ? listed.problem : null
 }
 
 // target 이 추적하지 않는 파일이거나 그런 파일을 하나라도 담은 폴더인지. 빈 폴더와 .DS_Store 는 세지 않는다
@@ -130,9 +146,11 @@ function hasUntracked(main: string, target: string, tracked: () => ReadonlySet<s
 
 export const untrackedIn = (main: string, name: WorkFolderName, rel = ""): boolean => hasUntracked(main, join(main, name, rel), () => trackedFiles(main))
 
-// 그 폴더에서 git 이 추적하는 파일의 폴더 기준 경로. 작업 트리에 없는 것도 든다
+// 그 폴더에서 git 이 추적하는 파일의 폴더 기준 경로. 작업 트리에 없는 것도 든다. 목록을 읽지 못하면 던진다
 export function trackedIn(main: string, name: WorkFolderName): string[] {
-  return [...trackedFiles(main)].filter((file) => file.startsWith(`${name}/`)).map((file) => file.slice(name.length + 1))
+  const listed = listTracked(main)
+  if ("problem" in listed) throw new Error(listed.problem)
+  return [...listed].filter((file) => file.startsWith(`${name}/`)).map((file) => file.slice(name.length + 1))
 }
 
 // 도구의 자료(보드, 상태, 대기 목록)가 있는지. 추적 파일만 있는 폴더와 구분한다

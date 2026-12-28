@@ -179,6 +179,26 @@ test("추적 파일을 모으거나 돌려놓다 멈춘 뒤에도 추적하는 �
   check(snapshots(() => done(move("old"))))
 })
 
+test("되돌리다 git 추적 목록을 읽지 못하면 추적 파일을 빠뜨린 채 끝내지 않고, 읽을 수 있게 되면 다음 명령이 받은 자리에 돌려놓는다", () => {
+  put(".foreman/overlay.md", "설정\n")
+  track(".foreman/overlay.md")
+  const before = files()
+  done(move())
+  let broken = false
+  const run = git.run.bind(git)
+  git.run = (args, opts) => (broken && args.includes("ls-files") ? { code: 128, stdout: "", stderr: "fatal: index file corrupt\n", timedOut: false } : run(args, opts))
+  const breaking = (step: string) => void (broken ||= step === "이름 되돌리기")
+  assert.throws(
+    () => withMoveProbe(breaking, () => move("old")),
+    (error) => error instanceof StateUnavailable && /추적 목록을 읽지 못했다/.test(error.message),
+  )
+  assert.throws(now, StateUnavailable, "읽지 못하는 동안에는 끝난 것으로 보지 않는다")
+  broken = false
+  assert.equal(now(), ".orch")
+  same(files(), before)
+  assert.equal(status(), "")
+})
+
 test("git 저장소가 아닌 홈의 작업 폴더도 옮기고 되돌린다", () => {
   rmSync(join(repo, ".git"), { recursive: true })
   git = new MemoryGit()
