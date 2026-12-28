@@ -20,7 +20,7 @@ import { conditionLines, emptyConditions, readConditions, type Conditions } from
 import { writeAccess } from "../lib/board/issue-evidence.ts"
 import { closeByConditions } from "../lib/board/issues.ts"
 import { refreshStore } from "../lib/board/refresh-state.ts"
-import { saveSummary } from "../lib/board/refresh-summary.ts"
+import { failReason, saveSummary } from "../lib/board/refresh-summary.ts"
 import { mainCheckout } from "../lib/git.ts"
 import { failureText, github } from "../lib/github/port.ts"
 import { lockBefore, refreshBudget } from "../lib/github/refresh-budget.ts"
@@ -152,7 +152,7 @@ async function answer(repo: string, board: string, path: string): Promise<number
       saveCompare(repo, data)
       store.save(state)
       const rounds = [...new Set(kept.map((one) => one.unit.round))]
-      if (kept.length) saveSummary(repo, state, { round: randomUUID(), answers: rounds, error })
+      if (kept.length) saveSummary(repo, state, { round: randomUUID(), answers: rounds, error: failReason(error, deadline) })
     }
     console.log(`BOARD-CONDITIONS-ANSWER 받은 답 ${kept.length}, 거절한 답 ${rejected.length}, 남은 자료 ${data.units.length}`)
     for (const one of rejected) console.log(`거절 ${one.label}: ${one.why}`)
@@ -204,6 +204,11 @@ export async function main(argv: string[]): Promise<number> {
     }
     if (answering) return await answer(repo, file, values.file!)
     if (values.pending) {
+      // 끈 뒤 다음 회차가 자료를 지우기 전에도 묻지 않는다
+      if (closeByConditions(repo) === "off") {
+        console.log("설정 issues.close_by_conditions 가 꺼져 있다. 대조할 자료가 없다")
+        return 0
+      }
       console.log(JSON.stringify(material(readCompare(repo), pr ? Number(pr) : undefined), null, 2))
       return 0
     }

@@ -6,6 +6,7 @@ import type { ClaimFixture } from "../../../tests/helpers/claims-fixture.ts"
 import { command, fixture, NOW, readOnly, within, world, type World } from "../../../tests/helpers/conditions-world.ts"
 import { main, refresh } from "../../board/board-refresh.ts"
 import { HOUR } from "../github/refresh-budget.ts"
+import { RunDeadline } from "../proc.ts"
 import { readSummary } from "./refresh-summary.ts"
 import { parseSummary } from "./refresh-summary.schema.ts"
 
@@ -67,6 +68,45 @@ test("회차가 오류를 던지고 끝나도 이유를 요약에 남긴다", as
     const got = (await summary(f, w))!
     assert.ok(got.error)
     assert.equal(got.success, undefined)
+  })
+})
+
+test("GitHub 응답이 늦어 시한을 넘긴 회차는 시간이 모자랐다는 이유를 적고 성공으로 치지 않는다", async () => {
+  await clocked(async () => {
+    const f = fixture()
+    const w = world()
+    w.onAnswer = (page) => {
+      mock.timers.tick(26_000)
+      delete page.data
+    }
+    await round(f, w)
+    const got = (await summary(f, w))!
+    assert.match(got.error!, /^시간이 모자라 끝내지 못했다/)
+    assert.equal(got.success, undefined)
+  })
+})
+
+test("실행 시한으로 중단돼 오류 글이 비어 있어도 실패로 적는다", async () => {
+  await clocked(async () => {
+    const f = fixture()
+    const w = world()
+    w.onAnswer = () => {
+      mock.timers.tick(30_000)
+      throw new RunDeadline()
+    }
+    await round(f, w).catch(() => {})
+    const got = (await summary(f, w))!
+    assert.match(got.error!, /^시간이 모자라 끝내지 못했다/)
+    assert.equal(got.success, undefined)
+  })
+})
+
+test("시한이 남았는데 실패한 회차에는 시간이 모자랐다고 적지 않는다", async () => {
+  await clocked(async () => {
+    const f = fixture()
+    const w = world({ fetchFails: true })
+    await round(f, w)
+    assert.doesNotMatch((await summary(f, w))!.error!, /시간이 모자라/)
   })
 })
 

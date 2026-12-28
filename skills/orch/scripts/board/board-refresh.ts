@@ -16,7 +16,7 @@ import { emptyConditions, readConditions, type Comparison } from "../lib/board/i
 import { closeByEvidence, writeAccess, type CanWrite } from "../lib/board/issue-evidence.ts"
 import { autoClose, closeByConditions, closeTarget, issueAssessment, readIssues, repoKey } from "../lib/board/issues.ts"
 import { announced, consumeRequests, due, hash, publish, questions, refreshStore, recipient, settled, unread } from "../lib/board/refresh-state.ts"
-import { saveSummary, sentUnits, stuckIssues } from "../lib/board/refresh-summary.ts"
+import { failReason, saveSummary, sentUnits, stuckIssues } from "../lib/board/refresh-summary.ts"
 import { type Finding, type State } from "../lib/board/refresh-state.schema.ts"
 import { readRecently, readTasks, taskFindings, taskTargets } from "../lib/board/task-refresh.ts"
 import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
@@ -427,7 +427,9 @@ async function askMain(repo: string, data: Compare, found: Comparison, { id, sta
   if (sent.ok || sent.unconfirmed) return
   for (const [one, asked, at] of before) Object.assign(one, { asked, at })
   saveCompare(repo, data)
-  throw new Error("메인 세션에 알리지 못했다: " + sent.error)
+  // 자세한 오류에는 orca 명령 전체가 들어 있어 화면에 보일 요약에는 넣지 않는다
+  console.error("메인 세션에 알리지 못했다:", sent.error)
+  throw new Error("메인 세션에 알리지 못했다. Orca 가 알림을 거절했다")
 }
 
 // 설정 issues.close_by_conditions 를 켠 저장소에서 이슈의 조건으로 닫을 목록을 새로 만든다. 읽기만 한다.
@@ -481,6 +483,8 @@ export async function refresh(repo: string, file: string, auto: boolean, preview
   const round = { id: randomUUID(), start: requested }
   // 요약에 적을 상태. 상태를 읽기 전에 실패했으면 null 이다
   let loaded: State | null = null
+  // GitHub 조회를 끝내야 하는 때
+  let until = deadline
   const work = async () => {
     const state = (loaded = store.read())
     if (auto && !due(state, Date.now())) return { skipped: "한 시간 이내" }
@@ -499,7 +503,7 @@ export async function refresh(repo: string, file: string, auto: boolean, preview
     const tasks = taskTargets(repo, data.local, data.items)
     const external = [...tasks.targets.values()].some((t) => t.id)
     // 판정할 시간과 외부 업무를 읽을 시간을 남긴다. 조회가 끝까지 시한을 쓰면 고치기 전에 부모가 중단한다
-    const readUntil = deadline - JUDGE_MS - (external ? TASK_RESERVE_MS : 0)
+    const readUntil = (until = deadline - JUDGE_MS - (external ? TASK_RESERVE_MS : 0))
     const begin = () => {
       if (auto) state.auto = Date.now()
       save()
@@ -645,10 +649,11 @@ export async function refresh(repo: string, file: string, auto: boolean, preview
     try {
       const result: Awaited<ReturnType<typeof work>> & { skipped?: string; error?: string; busy?: boolean; closed?: string[]; unlisted?: string } = await work()
       // 건너뛴 회차와 다른 저장소의 차례를 기다리는 자동 회차는 앞 결과를 그대로 둔다
-      if (!preview && !result.skipped && !(auto && result.busy)) saveSummary(repo, loaded, { round: round.id, closed: result.closed?.length, error: result.error ?? result.unlisted })
+      if (!preview && !result.skipped && !(auto && result.busy))
+        saveSummary(repo, loaded, { round: round.id, closed: result.closed?.length, error: failReason(result.error ?? result.unlisted, until) })
       return result
     } catch (e) {
-      if (!preview) saveSummary(repo, loaded, { round: round.id, error: (e as Error).message })
+      if (!preview) saveSummary(repo, loaded, { round: round.id, error: failReason((e as Error).message, until) })
       throw e
     }
   })

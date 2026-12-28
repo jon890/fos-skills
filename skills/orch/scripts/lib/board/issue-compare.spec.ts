@@ -146,6 +146,36 @@ test("운영에서 확인한 결과 문장이 PR 에 있으면 운영 조건도 
   })
 })
 
+// 운영 조건의 근거(quote)와 결과(result)를 PR 의 같은 자리에서 자른 경우와, 다른 자리에서 옮긴 경우
+const STEP = "운영에서 확인하는 절차를 문서에 적었다"
+const SEEN = "운영에서 200 응답을 받았다"
+const overlaps: Record<string, { pr: Pr; quote: string; result: string; ok: boolean }> = {
+  "결과가 근거 문장의 앞부분이면 거절한다": { pr: { body: STEP }, quote: STEP, result: "운영에서 확인하는 절차", ok: false },
+  "근거가 결과 문장의 뒷부분이면 거절한다": { pr: { body: STEP }, quote: "절차를 문서에 적었다", result: STEP, ok: false },
+  "한 문장에서 겹치게 자른 두 조각이면 거절한다": { pr: { body: STEP }, quote: "운영에서 확인하는 절차를", result: "확인하는 절차를 문서에 적었다", ok: false },
+  "줄바꿈만 달라도 자리가 겹치면 거절한다": { pr: { body: STEP.replace("절차를 ", "절차를\n") }, quote: STEP, result: "절차를\n문서에 적었다", ok: false },
+  "제목에서 겹치게 잘라도 거절한다": { pr: { title: STEP, body: "" }, quote: STEP, result: "운영에서 확인하는 절차", ok: false },
+  "본문의 다른 자리에서 옮긴 결과면 받는다": { pr: { body: `${STEP}\n${SEEN}` }, quote: STEP, result: SEEN, ok: true },
+  "근거는 제목에, 결과는 본문에 있으면 받는다": { pr: { title: STEP, body: SEEN }, quote: STEP, result: SEEN, ok: true },
+  "결과가 근거 안에도 있지만 겹치지 않는 자리에 또 있으면 받는다": { pr: { body: `${STEP} 그리고 ${SEEN}\n\n확인: ${SEEN}` }, quote: `${STEP} 그리고 ${SEEN}`, result: SEEN, ok: true },
+  "근거와 결과가 여러 번 나와도 모든 자리가 겹치면 거절한다": {
+    pr: { body: "하나둘셋넷다섯 하나둘셋넷다섯 하나둘셋넷다섯" },
+    quote: "하나둘셋넷다섯 하나둘셋넷다섯",
+    result: "둘셋넷다섯 하나둘셋넷다섯",
+    ok: false,
+  },
+}
+for (const [name, one] of Object.entries(overlaps))
+  test("운영에서 확인할 조건에 답할 때 " + name, async () => {
+    await play(plain({ body: OPS_BODY, prs: { 9: one.pr } }), {}, async ({ round, row, answer }) => {
+      await round()
+      const got = await answer([{ ...OPS, quote: one.quote, result: one.result }])
+      assert.equal(got.code, one.ok ? 0 : 1, got.out + got.err)
+      if (!one.ok) assert.match(got.out, /겹치지 않는 다른 문장/)
+      assert.equal(row().close, one.ok)
+    })
+  })
+
 // 자료를 만든 뒤 바뀐 것마다 하나
 const moved: Record<string, { change: (w: World) => void; why: RegExp }> = {
   "PR 본문이 바뀌면": { change: (w) => Object.assign(w.prs[9], { body: PROOF + "\n조건 하나는 아직 남았다", updated: "2" }), why: /PR #9 이 바뀌었다/ },
@@ -360,7 +390,7 @@ test("알림을 Orca 가 거절하면 알린 횟수에 세지 않고 이유를 �
     const got = await round()
     assert.match(String((got as { unlisted?: string }).unlisted), /알리지 못했다/)
     assert.equal(units()[0].asked, 0)
-    await within(f, w, async () => assert.match(readSummary(f.repo)!.error!, /알리지 못했다/))
+    await within(f, w, async () => assert.equal(readSummary(f.repo)!.error, "메인 세션에 알리지 못했다. Orca 가 알림을 거절했다"))
     w.noticeFails = "unknown"
     await round()
     assert.equal(units()[0].asked, 1)
@@ -374,13 +404,16 @@ test("설정을 끈 저장소에는 자료와 알림이 없다", async () => {
   })
 })
 
-test("설정을 켰다가 끄면 답을 받지 않고 다음 회차가 자료를 지운다", async () => {
+test("설정을 켰다가 끄면 자료를 내지도 답을 받지도 않고, 다음 회차가 자료를 지운다", async () => {
   await play(plain(), {}, async ({ round, units, w, f, answer }) => {
     await round()
     writeFileSync(join(f.repo, ".orch", "config.json"), "{}")
     const got = await answer([yes])
     assert.equal(got.code, 1)
     assert.match(got.err, /꺼져 있거나/)
+    const pending = await command(f, w, conditionsMain, ["--pending"])
+    assert.match(pending.out, /꺼져 있다/)
+    assert.doesNotMatch(pending.out, /7-9|조건 하나/, "끈 직후에도 남은 자료를 내지 않는다")
     await round()
     assert.deepEqual([units(), w.notices.length], [[], 1])
   })
