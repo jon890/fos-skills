@@ -667,5 +667,6 @@ test("실패한 검사 이름은 둘까지 적고 모으는 검사는 다른 실
 
 test("선택 검사의 실패와 취소는 실패나 멈춤으로 세지 않는다", () => {
   expect(mergeVerdict(checked(["claude-review", "CANCELLED"], ["build", "SUCCESS"])).label).toBe("머지 가능")
+  expect(checkSummary(checked(["claude-review", "CANCELLED"], ["build", "SUCCESS"]))).toBe("CI 1/2")
   expect(mergeVerdict(checked(["claude-review", "CANCELLED"], ["required", "FAILURE"])).label).toBe("✗ 실패 required")
 })

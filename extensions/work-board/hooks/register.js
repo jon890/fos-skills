@@ -747,14 +747,15 @@ const OPTIONAL_CHECKS = ["claude-review"]
 // 다른 검사의 결과를 모으기만 하는 검사. 이름으로만 알아본다. 검사 하나가 정말 실패해도 나머지가 취소될 수 있어, 실패와 취소의 수로 추측하지 않는다
 const AGGREGATE_CHECKS = ["required"]
 
+const neededChecks = (names) => (names || []).filter((name) => !OPTIONAL_CHECKS.includes(name))
+
 // 머지에 필요한 검사의 결과. failed 는 실패로 보일 검사 이름이고, stopped 는 실패 없이 취소되어 다시 돌려야 하는지다.
 // 모으는 검사만 실패했고 취소가 있으면 멈춤이다. 취소가 없으면 이유를 모르므로 실패다
 function checkResult(pr) {
-  const needed = (names) => (names || []).filter((name) => !OPTIONAL_CHECKS.includes(name))
-  const failed = needed(pr.failed)
+  const failed = neededChecks(pr.failed)
   const own = failed.filter((name) => !AGGREGATE_CHECKS.includes(name))
   if (own.length > 0) return { failed: own, stopped: false }
-  return needed(pr.cancelled).length > 0 ? { failed: [], stopped: true } : { failed, stopped: false }
+  return neededChecks(pr.cancelled).length > 0 ? { failed: [], stopped: true } : { failed, stopped: false }
 }
 
 // 「✗ 실패 quality, lint 외 3」. 이름은 둘까지 적는다
@@ -1041,7 +1042,7 @@ export function checkSummary(pr) {
   if (total === 0) return "CI 없음"
   const parts = ["CI " + pr.pass + "/" + total]
   const failed = mergeVerdict(pr).failed.length
-  const cancelled = pr.cancelled?.length ?? 0
+  const cancelled = neededChecks(pr.cancelled).length
   if (failed > 0) parts.push("실패 " + failed)
   if (cancelled > 0) parts.push("취소 " + cancelled)
   if (pr.pending > 0) parts.push("진행 " + pr.pending)
@@ -3048,7 +3049,7 @@ export function register(on) {
                               columnGap: 1,
                               children: [
                                 Text({
-                                  color: verdict.failed.length > 0 ? undefined : verdict.color,
+                                  color: verdict.failed.length > 0 && pr.merge !== "DIRTY" ? undefined : verdict.color,
                                   dimColor: verdict.dim,
                                   bold: verdict.rank === 0,
                                   children: [verdict.rank === 0 ? "●" : pr.draft ? "○" : "◐"],
