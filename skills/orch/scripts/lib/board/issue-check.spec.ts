@@ -77,6 +77,19 @@ test("덮은 글에서 사람이 조건을 고쳤거나 지웠으면 체크 없�
   }
 })
 
+test("사람이 같은 조건 일부를 먼저 체크했으면 더 보내지 않고, 우리가 넣은 조건만 기록에 남긴다", async () => {
+  const body = "- [ ] 하나\n- [ ] 둘"
+  // 뒤에 사람이 글을 더 저장해도 사라진 글이 없으므로 알리지 않는다
+  for (const later of [false, true]) {
+    const w = live({ body, prs: { 9: { body: marked(["하나", "둘"]) } } })
+    w.live!.before = nth("PATCH issue", 1, () => edit(w, "- [x] 하나\n- [ ] 둘"))
+    w.live!.after = nth("PATCH issue", 1, () => later && edit(w, w.body + "\n더한 글"))
+    const { checks } = await run(w)
+    const [record] = checks.records
+    assert.deepEqual([patches(w), w.body, record.state, record.alert, record.marks.map((one) => one.text)], [1, "- [x] 하나\n- [x] 둘" + (later ? "\n더한 글" : ""), "done", undefined, ["둘"]])
+  }
+})
+
 test("쓰기와 확인 사이에 사람이 저장하면 그 글을 그대로 두고 더 보내지 않는다", async () => {
   const w = live()
   w.live!.after = nth("PATCH issue", 1, () => edit(w, DONE + "\n나중 글"))
@@ -431,6 +444,24 @@ test("이 컴퓨터가 넣은 체크의 근거 PR 이 되돌려지면 체크는 
   const [row] = found!.rows
   assert.deepEqual([w.body, row.close], [DONE, false])
   assert.ok(row.reasons.some((one) => one.includes(`orch board conditions undo ${stored(f).records[0].id}`)))
+})
+
+test("사람이 뺐다가 다시 넣은 체크는 옛 기록의 PR 로 판정하지 않고 되돌리기를 안내하지 않는다", async () => {
+  // PR 11 이 되돌려졌으면 기록의 PR 9 가 그대로여도 닫을 이슈가 아니다. PR 9 가 되돌려져도 사람의 체크에 undo 를 권하지 않는다
+  for (const undone of [11, 9]) {
+    const w = live()
+    const found = await rounds(started(fixture()), w, 2, (i) => {
+      if (i !== 2) return
+      edit(w, BODY)
+      w.prs[11] = {}
+      edit(w, DONE)
+      w.prs[undone].revertedBy = [12]
+    })
+    const [row] = found!.rows
+    assert.equal(row.close, false)
+    assert.ok(row.reasons.includes(`이미 체크한 조건의 근거가 되돌려졌을 수 있다: PR #${undone}`), row.reasons.join())
+    assert.ok(!row.reasons.join().includes("conditions undo"))
+  }
 })
 
 test("한 PR 이 채운 조건 여럿은 한 번에 체크한다", async () => {

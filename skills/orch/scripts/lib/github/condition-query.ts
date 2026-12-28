@@ -36,8 +36,8 @@ export type PrFact = {
 }
 // rev 는 마지막으로 고친 시각이고, 고친 적이 없으면 쓴 시각이다. editor 는 마지막으로 고친 계정이다. 고친 적이 없으면 null, 사람 계정인지 확인하지 못했으면 빈 문자열이다
 export type IssueComment = { id: number; login: string; author: string; body: string; rev: string; editor: string | null }
-// times 는 조건마다 체크가 빠지고 들어간 때다. 편집 기록이 20건을 넘거나 지워져 모르면 null 이다
-export type IssueComments = { updatedAt: string; comments: IssueComment[]; times: CheckTimes | null }
+// times 는 조건마다 체크가 빠지고 들어간 때다. 편집 기록이 20건을 넘거나 지워져 모르면 null 이다. history 는 본문의 최근 편집 기록이고, 읽지 못했으면 null 이다
+export type IssueComments = { updatedAt: string; comments: IssueComment[]; times: CheckTimes | null; history: History | null }
 // 이슈 본문의 편집 기록. 최근 20건이고 최근 것이 앞이다. body 가 null 이면 지워진 개정이다. 고친 적이 없으면 비어 있고, 처음 고치면 원래 본문도 개정으로 남는다
 export type History = { total: number; edits: (Omit<Revision, "body"> & { body: string | null })[] }
 // 대조할 때 메인 세션이 읽는 PR 의 글. more 는 파일이 100개를 넘어 이름을 다 넣지 못했다는 뜻이다
@@ -291,7 +291,7 @@ export async function readIssueNow(slug: string, number: number, query: Query): 
     open: node.state === "OPEN",
     authored: node.viewerDidAuthor === true,
     issue: { number, url: node.url, title: node.title, body: node.body, updatedAt: node.updatedAt, ...linksOf(events, slug, base) },
-    comments: { updatedAt: node.updatedAt, comments, times: timesOf(node) },
+    comments: { updatedAt: node.updatedAt, comments, times: timesOf(node), history: historyOf(node) },
     history: historyOf(node),
   }
 }
@@ -315,7 +315,7 @@ export async function readComments(slug: string, numbers: number[], query: Query
     for (const [n] of batch) {
       const issue = repository["i" + n]
       if (!issue) throw new Error(`이슈 #${n} 의 댓글을 읽지 못했다`)
-      const row = found.get(n) ?? { updatedAt: issue.updatedAt, comments: [], times: timesOf(issue as Edited) }
+      const row = found.get(n) ?? { updatedAt: issue.updatedAt, comments: [], times: timesOf(issue as Edited), history: historyOf(issue as Edited) }
       if (row.updatedAt !== issue.updatedAt) throw new Error("읽는 동안 이슈가 바뀌었다")
       row.comments.push(...issue.comments.nodes.map((one) => talkOf(one, n)))
       found.set(n, row)

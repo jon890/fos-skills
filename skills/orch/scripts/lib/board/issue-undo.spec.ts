@@ -160,6 +160,19 @@ test("되돌리는 사이 사람이 저장하면 그 글을 되살리고 체크�
   assert.equal(w.body, BODY + "\n사람 글")
 })
 
+test("되돌리는 사이 사람이 체크 하나를 먼저 뺐으면 나머지까지 빼고 바로 마친다", async () => {
+  const body = "- [ ] 하나\n- [ ] 둘"
+  const { f, w, undo } = await checked({ body, prs: { 9: { body: marked(["하나", "둘"]) } } })
+  w.live!.before = (name) => {
+    if (name !== "PATCH issue") return
+    delete w.live!.before
+    edit(w, "- [ ] 하나\n- [x] 둘")
+  }
+  const got = await undo()
+  assert.equal(got.code, 0, got.err)
+  assert.deepEqual([w.body, patches(w), stored(f).records[0].state], [body, 1, "undone"])
+})
+
 test("되돌리는 사이 사람이 앞뒤로 저장하면 더 보내지 않고, 확인한 뒤 다시 부르면 마친다", async () => {
   const { w, undo } = await checked()
   let once = false

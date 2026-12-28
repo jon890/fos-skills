@@ -78,7 +78,11 @@ export function edit(w: World, body: string, at = new Date().toISOString()): voi
   w.body = body
 }
 
-export const marked = (conditions = ["조건 하나"]) => conditionBlock(ISSUE, conditions)
+export const marked = (conditions = ["조건 하나"]) =>
+  conditionBlock(
+    ISSUE,
+    conditions.map((text) => ({ text })),
+  )
 
 // 기본은 PR 9 가 남은 조건을 끝냈다고 적은 이슈다. 보드에는 연결이 없다
 export const world = (extra: Partial<World> = {}): World => ({

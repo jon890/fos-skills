@@ -1,6 +1,6 @@
 // 이슈의 끝나는 조건과 머지된 PR 을 읽어 닫을 목록과 닫지 못하는 이유를 만든다(docs/features/board/board-refresh/design.md 의 「조건으로 닫기」).
 // 읽기만 한다. 체크는 lib/board/issue-check.ts 가 넣는다. 확인하지 못한 것이 하나라도 있으면 닫을 이슈로 세지 않는다.
-import { closeToken, hasOpenTask, issueConditions, issueKey, needsResult, type Condition } from "../../core/issue-text.ts"
+import { closeToken, hasOpenTask, issueConditions, issueKey, needsResult, wasUnchecked, type Condition } from "../../core/issue-text.ts"
 import { claimText, formalClaims, judgeClaims, parseMarker, sameSide } from "../distribution/claims.ts"
 import { loadMachinePolicy } from "../distribution/multi-mac-policy.ts"
 import {
@@ -55,8 +55,8 @@ export type Conditions = {
 
 export const emptyConditions = (): Conditions => ({ rows: [], facts: [] })
 
-// 이 컴퓨터가 넣은 체크. 열쇠는 조건의 글이다
-export type Known = ReadonlyMap<string, { id: string; prs: number[] }>
+// 이 컴퓨터가 넣은 체크. 열쇠는 조건의 글이고 edit 은 체크를 넣은 개정의 id 다
+export type Known = ReadonlyMap<string, { id: string; prs: number[]; edit?: string }>
 
 export type Judged = {
   issue: OpenIssue
@@ -221,7 +221,8 @@ function judgeIssue(input: Judged): { row: ConditionRow; onlyTalk: boolean } {
   const reasons = linkReasons(link, boxes.length, prs.length)
   const notes: string[] = []
   const fill: ConditionRow["fill"] = []
-  const texts = new Set(boxes.map((one) => one.text))
+  // 운영에서 확인하라는 말은 조건 아래의 설명에만 있을 수 있다
+  const texts = new Map(boxes.map((one) => [one.text, `${one.text}\n${one.detail ?? ""}`]))
   // 다시 열린 이슈의 체크는 다시 연 뒤에 나온 근거가 있어야 채운 것으로 본다
   const open = openBoxes(input, boxes)
   for (const pr of prs) {
@@ -235,7 +236,7 @@ function judgeIssue(input: Judged): { row: ConditionRow; onlyTalk: boolean } {
     }
     for (const { text, result } of claimed) {
       if (!texts.has(text)) notes.push(`PR #${pr.number} 가 적은 조건이 지금 이슈에 없다: ${text}`)
-      else if (needsResult(text) && !result) notes.push(`PR #${pr.number} 에 확인한 결과가 없다: ${text}`)
+      else if (needsResult(texts.get(text)!) && !result) notes.push(`PR #${pr.number} 에 확인한 결과가 없다: ${text}`)
       else if (!repeated.includes(text) && open.some((one) => one.text === text) && !fill.some((one) => one.text === text)) {
         const stale = staleFor(pr, input, text)
         if (stale) notes.push(`PR #${pr.number} 의 표식을 쓰지 않는다. ${stale}: ${text}`)
@@ -262,15 +263,20 @@ function judgeIssue(input: Judged): { row: ConditionRow; onlyTalk: boolean } {
   if (stale) reasons.push(`다시 연 뒤에 나온 근거가 없는 조건 ${stale}개가 있다`)
   if (issue.reopened && !boxes.length && !prose) reasons.push("다시 열린 이슈다. 그 뒤에 머지된 PR 과 대조해야 한다")
   if (written && !prose) reasons.push("체크 칸이 아닌 글로 적은 조건이 있어 PR 과 대조해야 한다")
-  // 이 컴퓨터가 넣은 체크는 기록의 근거 PR 을 본다
-  const known = (text: string) => input.known?.get(text)
+  // 이 컴퓨터가 넣은 체크는 기록의 근거 PR 을 본다. 우리가 넣은 뒤에 빠졌다가 다시 들어간 체크는 다른 사람의 것이라 기록을 쓰지 않는다
+  const known = (text: string) => {
+    const mine = input.known?.get(text)
+    return mine && !wasUnchecked(input.comments?.history?.edits ?? [], mine.edit, text) ? mine : undefined
+  }
+  // 편집 기록을 다 알지 못하면 우리 체크가 그대로인지도 모른다
+  const blurred = !!input.comments && !input.comments.times
   for (const { text } of boxes.filter((one) => one.checked)) {
     const fallen = known(text)?.prs.filter((n) => stateOf(n) !== "standing") ?? []
     if (fallen.length) reasons.push(`체크한 조건의 근거가 되돌려졌을 수 있다(PR ${list(fallen)}): ${text}. orch board conditions undo ${known(text)!.id} 로 체크를 뺀다`)
   }
   // 기록이 없으면 누가 어느 PR 로 넣은 체크인지 모른다. 다른 컴퓨터가 되돌린 PR 로 넣은 체크일 수 있다
   const undone = prs.filter((pr) => stateOf(pr.number) !== "standing").map((pr) => pr.number)
-  if (undone.length && boxes.some((one) => one.checked && !known(one.text))) reasons.push(`이미 체크한 조건의 근거가 되돌려졌을 수 있다: PR ${list(undone)}`)
+  if (undone.length && boxes.some((one) => one.checked && (blurred || !known(one.text)))) reasons.push(`이미 체크한 조건의 근거가 되돌려졌을 수 있다: PR ${list(undone)}`)
   if (!input.self) reasons.push("머신 정책을 읽지 못해 맡은 쪽을 확인하지 못했다")
   else if (!input.writers.has(input.self.login)) reasons.push("이슈를 쓸 권한이 없다")
   const talk = talkReasons(input)

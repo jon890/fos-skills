@@ -51,7 +51,7 @@ export function mayChange(repo: string, key?: string): boolean {
 
 // 이 컴퓨터가 넣은 체크. 조건마다 기록 번호와 근거 PR 이다
 export function knownChecks({ records }: Checks): (key: string) => Known {
-  return (key) => new Map(records.filter((one) => one.issue === key && one.state === "done").flatMap(({ id, marks }) => marks.map((mark) => [mark.text, { id, prs: mark.prs }])))
+  return (key) => new Map(records.filter((one) => one.issue === key && one.state === "done").flatMap(({ id, edit, marks }) => marks.map((mark) => [mark.text, { id, prs: mark.prs, edit }])))
 }
 
 // ---- 덮어쓰기 확인 ----
@@ -160,11 +160,11 @@ async function settle(work: Work, data: Checks, record: CheckRecord, hold: () =>
     save()
     return { end: "held", body }
   }
-  const finish = (body: string, edit: string): Settled => {
-    const { again, checked } = record.write!
-    if (checked) {
+  // texts 는 우리가 넣은 조건이다. 보낸 조건 가운데 일부만 우리 것일 때 준다
+  const finish = (body: string, edit: string, texts?: string[]): Settled => {
+    if (record.write!.checked) {
       record.edit = edit
-      if (again) record.marks = record.marks.filter((mark) => again.texts.includes(mark.text))
+      if (texts) record.marks = record.marks.filter((mark) => texts.includes(mark.text))
       if (!record.marks.length) {
         drop()
         return { end: "dropped", body }
@@ -178,6 +178,12 @@ async function settle(work: Work, data: Checks, record: CheckRecord, hold: () =>
     save()
     return { end: "done", body }
   }
+  // 덮은 사람의 글에 체크를 바꾸면 보낸 본문이 되는가. 사람이 같은 조건 일부를 직접 바꾼 것뿐이라 사라진 글이 없다. 나머지 조건의 글을 낸다
+  const merged = (found: Trace, { sent }: Attempt): string[] | null => {
+    if (found.kind !== "over") return null
+    const next = markConditions(found.human.body, record.marks, record.write!.checked)
+    return sha(next.body) === sent ? next.changed : null
+  }
   let held = false
   for (;;) {
     // 이미 시작한 쓰기의 확인이다. 자동 회차도 다른 서비스의 몫 때문에 쉬지 않는다
@@ -185,7 +191,8 @@ async function settle(work: Work, data: Checks, record: CheckRecord, hold: () =>
     const sent = record.write!
     if (sent.again) {
       const found = trace(now, sent.again)
-      if (found.kind === "ok") return finish(now.body, found.edit)
+      const rest = merged(found, sent.again)
+      if (found.kind === "ok" || (found.kind === "over" && rest)) return finish(now.body, found.edit, rest ?? sent.again.texts)
       if (found.kind !== "none") return alert(now, found.human?.at)
       if ((sent.again.accepted || sent.again.lost) && !old(sent.again.at)) return { end: "later", body: now.body }
       if (sent.again.accepted) return alert(now)
@@ -201,6 +208,8 @@ async function settle(work: Work, data: Checks, record: CheckRecord, hold: () =>
       drop()
       return { end: "dropped", body: now.body }
     }
+    const rest = merged(found, sent)
+    if (found.kind === "over" && rest) return finish(now.body, found.edit, rest)
     if (found.kind === "unsure" || !found.last) return alert(now, found.human?.at)
     if (!held) {
       if (!(await hold())) return alert(now, found.human.at)

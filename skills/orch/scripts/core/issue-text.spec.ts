@@ -122,6 +122,16 @@ test("편집 기록에서 조건마다 체크가 마지막으로 빠진 때와 �
   assert.equal(checkTimes([]).size, 0)
 })
 
+test("체크한 채 글만 고친 조건은 체크가 새로 들어간 것으로 보지 않는다", () => {
+  const history = ["- [x] 화면이 열린다", "- [x] 화면이 열린디"].map((body, i) => ({ id: String(i), at: `t${1 - i}`, body }))
+  assert.deepEqual([...checkTimes(history)], [["화면이 열린디", { removed: "t1" }]])
+})
+
+test("아래 설명에만 운영에서 확인하라고 적은 조건에도 확인 줄을 둔다", () => {
+  const { boxes } = issueConditions("- [ ] 새 화면이 열린다\n  - 운영 환경에서 확인한다")
+  assert.match(conditionBlock("https://github.com/jon890/fos-skills/issues/12", boxes), /새 화면이 열린다\n {4}- 확인:$/)
+})
+
 const MARK = "<!-- orch-completes-conditions -->"
 const claim = `${MARK}\n- https://github.com/jon890/fos-skills/issues/12\n  - 조건 하나\n  - 운영에서 확인한다\n    - 확인: 200 을 받았다`
 
@@ -159,7 +169,7 @@ test("조건 표식이 두 번 있거나 형식이 틀리면 한 줄도 쓰지 �
 })
 
 test("붙일 글은 그대로 읽히고, 비워 둔 확인 줄은 결과가 없는 것으로 읽는다", () => {
-  const found = conditionMark(conditionBlock("https://github.com/jon890/fos-skills/issues/12", ["코드를 고친다", "운영에 배포한다"]), "jon890/fos-skills")
+  const found = conditionMark(conditionBlock("https://github.com/jon890/fos-skills/issues/12", [{ text: "코드를 고친다" }, { text: "운영에 배포한다" }]), "jon890/fos-skills")
   assert.deepEqual(found.claims[0].conditions, [
     { text: "코드를 고친다", result: null },
     { text: "운영에 배포한다", result: null },
@@ -171,7 +181,13 @@ test("붙일 글은 그대로 읽히고, 비워 둔 확인 줄은 결과가 없�
 test("인용이나 코드처럼 시작하는 조건 글도 붙인 그대로 읽고, 함께 적은 조건을 버리지 않는다", () => {
   const texts = issueConditions("- [ ] > 90% 커버리지\n- [ ] >= 3 개\n- [ ] ``` 로 감싼다\n- [ ] 다른 조건").boxes.map((one) => one.text)
   assert.equal(texts.length, 4)
-  const found = conditionMark(conditionBlock(ISSUE, texts), "jon890/fos-skills")
+  const found = conditionMark(
+    conditionBlock(
+      ISSUE,
+      texts.map((text) => ({ text })),
+    ),
+    "jon890/fos-skills",
+  )
   assert.deepEqual(
     found.claims[0]?.conditions.map((one) => one.text),
     texts,

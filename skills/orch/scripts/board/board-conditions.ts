@@ -66,7 +66,7 @@ function prBlock(repo: string, value: string): number {
   if (!found || found.pull_request) throw new Error(`#${issue.number} 는 이슈가 아니다`)
   const { boxes, repeated } = issueConditions(typeof found.body === "string" ? found.body : "")
   for (const text of repeated) console.error(`같은 글의 조건이 두 번 있어 뺐다: ${text}`)
-  const left = boxes.filter((one) => !one.checked && !repeated.includes(one.text)).map((one) => one.text)
+  const left = boxes.filter((one) => !one.checked && !repeated.includes(one.text))
   if (!left.length) {
     console.error("체크 칸으로 적은 남은 조건이 없다. PR 본문에 표식을 넣지 않는다")
     return 1

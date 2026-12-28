@@ -42,6 +42,10 @@ const unfilled: Record<string, { world: Partial<World>; why: RegExp }> = {
   "표식의 형식이 틀렸으면": { world: { prs: { 9: { body: marked() + "\n  메모" } } }, why: /형식이 틀렸다/ },
   "운영에서 확인할 조건에 결과가 없으면": { world: { body: "- [ ] 운영에서 확인한다", prs: { 9: { body: marked(["운영에서 확인한다"]) } } }, why: /확인한 결과가 없다/ },
   "이슈 전체를 끝냈다는 옛 표식만 있으면": { world: { prs: { 9: { body: `<!-- orch-completes-issue -->\n${ISSUE}` } } }, why: /채우지 못한 조건 1개/ },
+  "운영에서 확인하라는 말이 조건의 아래 설명에만 있고 결과가 없으면": {
+    world: { body: "- [ ] 새 화면이 열린다\n  - 운영 환경에서 확인한다", prs: { 9: { body: marked(["새 화면이 열린다"]) } } },
+    why: /확인한 결과가 없다/,
+  },
   "PR 이 되돌려졌으면": { world: { prs: { 9: { body: marked(), revertedBy: [10] } } }, why: /되돌려졌다/ },
   "기본 브랜치 커밋이 머지 커밋을 되돌렸으면": { world: { log: [{ sha: "b".repeat(40), message: `Revert\n\nThis reverts commit ${"9".padStart(40, "a")}.` }] }, why: /되돌려졌다/ },
   "이 PR 을 가리키는 PR 을 다 읽지 못했으면": { world: { prs: { 9: { body: marked(), more: true } } }, why: /되돌려졌는지 확인하지 못했다/ },
@@ -123,6 +127,15 @@ test("이미 체크한 조건이 있는데 가리키는 PR 하나가 되돌려�
   const found = await row(world({ prs: { 9: { body: marked() }, 8: { revertedBy: [10] } } }))
   assert.deepEqual(found.fill, [{ text: "조건 하나", pr: 9 }])
   assert.match(found.reasons.join(), /되돌려졌을 수 있다: PR #8/)
+})
+
+test("다시 열린 이슈에서 체크한 조건의 글만 고친 것은 새 근거가 아니고, 체크를 뺐다가 다시 넣은 것은 새 근거다", async () => {
+  const reopened = "2026-12-10T00:00:00Z"
+  const [on, off, typo] = ["- [x] 화면이 열린다", "- [ ] 화면이 열린다", "- [x] 화면이 열린디"]
+  const revisions = (...bodies: string[]) => bodies.map((body, i) => ({ at: `2026-12-1${i + 1}T00:00:00Z`, body })).reverse()
+  const kept = await row(world({ reopened, body: on, prs: { 9: {} }, edits: revisions(typo, on) }))
+  assert.match(kept.reasons.join(), /다시 연 뒤에 나온 근거가 없는 조건 1개/)
+  assert.equal((await row(world({ reopened, body: on, prs: { 9: {} }, edits: revisions(on, off, on) }))).close, true)
 })
 
 test("다시 열린 이슈는 남아 있는 체크도 다시 연 뒤에 머지된 PR 이 채워야 목록에 오른다", async () => {
@@ -223,7 +236,7 @@ test("PR 을 읽다 끊긴 회차는 읽은 PR 을 남기고 다음 회차가 �
 test("새로 읽은 PR 이 다른 이슈를 닫을 수 있게 바꿔도 그 이슈의 댓글까지 읽고 정한다", async () => {
   // 이슈 7 의 PR 9 는 PR 10 이 되돌렸고, 이슈 8 은 PR 10 만 가리킨다. 둘째 회차 전에 PR 11 이 PR 10 을 되돌리지만 고친 시각은 그대로다
   const other = ISSUE.replace(/7$/, "8")
-  const w = world({ prs: { 9: { body: marked(), revertedBy: [10] }, 10: { body: conditionBlock(other, ["여덟"]) } }, comments: [{ id: 1, login: "helper", body: "- [ ] 남은 일" }] })
+  const w = world({ prs: { 9: { body: marked(), revertedBy: [10] }, 10: { body: conditionBlock(other, [{ text: "여덟" }]) } }, comments: [{ id: 1, login: "helper", body: "- [ ] 남은 일" }] })
   w.onAnswer = (page, q) => {
     const { repository } = page.data
     if (repository?.issues?.nodes.length) {
@@ -379,7 +392,7 @@ test("--pr-block 은 남은 조건만 붙일 글로 내고, 체크한 조건과 
   writeFileSync(f.state, JSON.stringify(state))
   const got = await command(f, world(), ["--pr-block", "7"])
   assert.equal(got.code, 0, got.err)
-  assert.equal(got.out, conditionBlock(ISSUE, ["하나", "운영에서 본다"]))
+  assert.equal(got.out, conditionBlock(ISSUE, [{ text: "하나" }, { text: "운영에서 본다" }]))
   assert.match(got.err, /겹침/)
   assert.equal((await command(f, world(), ["--pr-block", "https://github.com/other/repo/issues/7"])).code, 1)
   state.issues[KEY].body = "문장"

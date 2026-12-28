@@ -544,19 +544,17 @@ export function wasUnchecked(edits: { id: string; body: string | null }[], ours:
 
 // 본문의 한 개정. body 는 그 개정의 본문 전체다
 export type Revision = { id: string; at: string; body: string }
-// 조건마다 체크가 마지막으로 빠진 때와 들어간 때. 처음 본문에 있던 체크에는 added 가 없다
+// 조건마다 체크가 마지막으로 빠진 때와 들어간 때. added 는 빈 칸에 체크한 때만 적는다. 처음부터 있던 체크나 체크한 채 글만 고친 조건에는 없다
 export type CheckTimes = Map<string, { removed?: string; added?: string }>
 
 // 편집 기록을 처음부터 따라가며 체크가 바뀐 때를 찾는다. revisions 는 최근 것이 앞이다. 체크한 조건의 줄이 없어진 것도 빠진 것으로 본다
 export function checkTimes(revisions: Revision[]): CheckTimes {
   const times: CheckTimes = new Map()
-  let before: Set<string> | null = null
+  let before = new Map<string, boolean>()
   for (const one of [...revisions].reverse()) {
-    const now = new Set(issueConditions(one.body).boxes.flatMap((box) => (box.checked ? [box.text] : [])))
-    if (before) {
-      for (const text of before) if (!now.has(text)) times.set(text, { ...times.get(text), removed: one.at })
-      for (const text of now) if (!before.has(text)) times.set(text, { ...times.get(text), added: one.at })
-    }
+    const now = new Map(issueConditions(one.body).boxes.map((box) => [box.text, box.checked]))
+    for (const [text, checked] of before) if (checked && !now.get(text)) times.set(text, { ...times.get(text), removed: one.at })
+    for (const [text, checked] of now) if (checked && before.get(text) === false) times.set(text, { ...times.get(text), added: one.at })
     before = now
   }
   return times
@@ -605,8 +603,8 @@ export function conditionMark(body: string, repo: string): ConditionMark {
 }
 
 // worker 가 PR 본문에 붙일 글. 이 PR 로 끝낸 줄만 남기고 지운다. 결과가 있어야 하는 조건에는 빈 `확인:` 줄을 두고, 비워 두면 채우지 않은 것으로 읽는다
-export function conditionBlock(url: string, conditions: string[]): string {
-  return [CONDITIONS, `- ${url}`, ...conditions.flatMap((one) => [`  - ${one}`, ...(needsResult(one) ? ["    - 확인:"] : [])])].join("\n")
+export function conditionBlock(url: string, conditions: Pick<Condition, "text" | "detail">[]): string {
+  return [CONDITIONS, `- ${url}`, ...conditions.flatMap(({ text, detail }) => [`  - ${text}`, ...(needsResult(`${text}\n${detail ?? ""}`) ? ["    - 확인:"] : [])])].join("\n")
 }
 
 // PR 본문이 되돌린다고 적은 같은 저장소의 PR 번호. GitHub 의 되돌리기 단추가 `Reverts <owner>/<repo>#<번호>` 를 쓴다
