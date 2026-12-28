@@ -2,7 +2,7 @@
 
 foreman(작업반장)은 개발 일을 여러 에이전트에게 나눠 맡기고 PR 머지와 뒷정리까지 챙겨 줘요. 사람은 요구사항이나 머지 허용 여부처럼 직접 정할 것에만 답하면 돼요.
 
-<img src="docs/images/board.png" width="340" alt="작업 현황 창에 전체 진행률, 승인 대기, 정할 질문, 열린 PR, 진행 중인 작업이 보인다">
+<img src="docs/images/board.png" width="340" alt="작업 현황 창 맨 위에 승인 대기와 정할 질문이 모여 있고, 그 아래에 열린 PR 과 진행 중인 작업이 접혀 보인다">
 
 예시 데이터로 찍은 [`/board` 작업 현황](extensions/work-board/README.md)이에요.
 
