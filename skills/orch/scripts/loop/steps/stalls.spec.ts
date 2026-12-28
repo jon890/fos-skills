@@ -8,6 +8,7 @@ import { dirname, join } from "node:path"
 import { test } from "node:test"
 import type { TestContext } from "node:test"
 import { MemoryGit } from "../../../../../modules/testkit/git-memory.ts"
+import { codexWeekly } from "../../../tests/fixtures/codex-cap.ts"
 import { writeMemorySpec } from "../../../tests/fixtures/github-spec.ts"
 import { lastJson, memoryLoopRepo, tickCall } from "../../../tests/helpers/loop-tick.ts"
 import { noticeHead } from "../../../tests/helpers/notice-head.ts"
@@ -16,7 +17,7 @@ import type { RunResult } from "../../lib/proc.ts"
 const SCREEN = "• 테스트를 고쳤다.\n■ Selected model is at capacity. Please try a different model.\n› Ask Codex to do anything\n  ? for shortcuts"
 
 // 모델 오류로 멈춘 worker d1 이 있는 저장소. 보내기는 진입점의 짧은 출력까지 흉내 내 answer 로 끝난다
-function setup(t: TestContext, answer: { code: number; full?: string; short?: string }) {
+function setup(t: TestContext, answer: { code: number; full?: string; short?: string }, capped = false) {
   const tmp = realpathSync(mkdtempSync(join(tmpdir(), "loop-stalls-")))
   t.after(() => rmSync(tmp, { recursive: true, force: true }))
   const repo = join(tmp, "repo")
@@ -40,6 +41,12 @@ function setup(t: TestContext, answer: { code: number; full?: string; short?: st
   }
   delete env.ORCH_DIR
   delete env.NODE_OPTIONS
+  if (capped) {
+    mkdirSync(join(tmp, "wt"))
+    env.ORCH_MACHINE_CONFIG = join(tmp, "machine.json")
+    codexWeekly(env)
+  }
+  const kinds: string[] = []
   const sends: string[] = []
   const stalled: string[] = []
   const logs: string[] = []
@@ -47,11 +54,17 @@ function setup(t: TestContext, answer: { code: number; full?: string; short?: st
   const orca = (args: string[]): RunResult => {
     if (args[1] === "send" && args.includes("--payload")) {
       const { kind } = JSON.parse(args[args.indexOf("--payload") + 1]) as { kind: string }
+      kinds.push(kind)
       if (kind === "WORKER-STALLED") stalled.push(noticeHead(args[args.indexOf("--body") + 1]))
     }
     if (args[1] === "send") return reply({ message: { id: "notice" } })
     if (args[1] === "worker-list")
-      return reply({ workers: [{ taskId: "t1", dispatchId: "d1", dispatchStatus: "running", agentTerminalHandle: "tA", resource: { worktreeId: `r::${join(tmp, "wt")}` } }], page: {} })
+      return reply({
+        workers: [
+          { taskId: "t1", dispatchId: "d1", dispatchStatus: "running", agentTerminalHandle: "tA", projection: { provider: { id: "codex" } }, resource: { worktreeId: `r::${join(tmp, "wt")}` } },
+        ],
+        page: {},
+      })
     if (args[1] === "check" || args[1] === "inbox") return reply({ messages: [] })
     if (args[0] === "terminal" && args[1] === "read") return reply({ terminal: { tail: SCREEN.split("\n") } })
     return reply({})
@@ -68,7 +81,7 @@ function setup(t: TestContext, answer: { code: number; full?: string; short?: st
     write(state("loop.json"), JSON.stringify({ pid: 999999, errors, stalls }))
     return (stalls as Record<string, { fired: boolean; ticks: number }>).d1
   }
-  return { tick, sends, stalled, logs }
+  return { tick, sends, stalled, logs, kinds }
 }
 
 const UNREAD = "orca orchestration send 실패: orca orchestration send 의 출력이 JSON 이 아니다: {"
@@ -103,4 +116,15 @@ test("「계속 진행해」 를 보내지 못한 것이 확실하면(5) 바로 
   assert.equal(sends.length, 1)
   assert.deepEqual(stalled, ["d1 error 2틱 tA"])
   assert.match(logs.join(""), /다시 진행시키지 못했다: worker send 가 5 로 끝났다: .*runtime_unavailable/)
+})
+
+test("「계속 진행해」 가 Codex 주간 상한으로 거절되면 같은 틱에 그 worker 를 다른 제공자로 바꾸려 한다", async (t) => {
+  const refused = "d1 는 Codex worker 이고 Codex 주간 사용량 88% 가 설정 상한 70% 에 이르렀다"
+  const { tick, sends, stalled, logs, kinds } = setup(t, { code: 6, full: `send-to-worker: ${refused}`, short: `FAIL ${refused}` }, true)
+  await tick()
+  await tick()
+  assert.equal(sends.length, 1)
+  assert.match(logs.join(""), /CODEX-CAP-MOVE d1/)
+  assert.deepEqual(stalled, [], "멈춘 worker 로 따로 알리지 않는다")
+  assert.ok(kinds.includes("CODEX-CAP-REACHED"), kinds.join(" "))
 })

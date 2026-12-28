@@ -143,6 +143,8 @@ flowchart TD
 
 사용 한도 화면은 이 흐름을 타지 않는다. 루프가 틱 수와 관계없이 한도 멈춤마다 `WORKER-LIMITED` 를 한 번 보낸다. 다시 일하다 또 한도에 걸리면 새로 알린다.
 
+Codex 주간 사용량이 머신 설정의 상한(`limits.codex_weekly`)에 이른 동안에는 Codex worker 에 "계속 진행해" 를 보내지 않는다. 루프가 그 worker 를 다른 제공자로 바꾼다([사용 한도 스펙](../../routing/usage-limit/spec.md)의 REQ12, REQ13).
+
 멈춤을 판정하는 기준은 `skills/orch/scripts/loop/steps/stalls.ts` 머리 주석에 있다.
 
 이렇게 정한 이유는 다음과 같다.
