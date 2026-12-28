@@ -89,7 +89,7 @@ register.js 의 버튼 → bin/approvals.ts press → recordPress → applyPress
 - 같은 사용자 권한으로 승인 파일과 Orca 메시지를 함께 꾸미는 것
 - 훅이 읽지 못하는 꼴로 `press` 를 부르는 것. 스크립트 파일 안에서 부르거나 다른 이름의 사본을 쓰는 경우다
 - `ORCA_TERMINAL_HANDLE` 을 바꿔 부르는 것
-- 설정이 정한 명령을 훅이 읽지 못하는 꼴로 부르는 것. 스크립트나 다른 프로그램 안에서 부르기, `xargs` 나 `find -exec`, 변수에 담은 명령, 셸에 넘기는 heredoc 이 그렇다
+- 설정이 정한 명령을 훅이 읽지 못하는 방식으로 부르는 것. 스크립트나 다른 프로그램 안에서 부르기, `xargs` 나 `find -exec`, 변수에 담은 명령, 셸에 넘기는 heredoc 이 그렇다
 - 웹 화면이나 다른 도구(MCP 등)로 같은 일을 하는 것
 - Codex 세션에서 부르는 것. Codex 훅에는 이 진입점을 등록하지 않는다. 다른 Bash 규칙도 같다
 - 사용자가 채팅으로 승인하지 않았는데 코디네이터가 `cancel --reason chat` 을 부르는 것. 채팅 답은 코드가 확인할 수 없다
@@ -101,9 +101,9 @@ register.js 의 버튼 → bin/approvals.ts press → recordPress → applyPress
 
 ### 명령을 막는 훅
 
-[`block-unapproved.ts`](../../../../skills/orch/hooks/block-unapproved.ts) 가 Bash 명령을 단순 명령으로 나누고, 설정의 꼴에 맞는 것마다 승인을 하나씩 찾는다. 명령을 읽는 코드는 무거운 명령을 막는 훅과 같다. 따옴표 안의 글, 주석, heredoc 본문은 명령으로 보지 않는다.
+[`block-unapproved.ts`](../../../../skills/orch/hooks/block-unapproved.ts) 가 Bash 명령을 단순 명령으로 나누고, 설정의 형식에 맞는 것마다 승인을 하나씩 찾는다. 명령을 읽는 코드는 무거운 명령을 막는 훅과 같다. 따옴표 안의 글, 주석, heredoc 본문은 명령으로 보지 않는다.
 
-꼴과 앞부분을 비교하는 규칙은 [`core/approval-command.ts`](../../../../skills/orch/scripts/core/approval-command.ts) 에, 어느 승인을 쓸 수 있는지는 `core/approvals.ts` 의 `runGrant` 와 `pickGrants` 에 있다.
+형식과 앞부분을 비교하는 규칙은 [`core/approval-command.ts`](../../../../skills/orch/scripts/core/approval-command.ts) 에, 어느 승인을 쓸 수 있는지는 `core/approvals.ts` 의 `runGrant` 와 `pickGrants` 에 있다.
 
 1. 설정을 읽는다. 명령이 도는 폴더, 세션을 띄운 폴더, 명령 안에서 `cd` 로 옮긴 폴더의 저장소 설정과 컴퓨터 설정을 합친다.
 2. 부른 터미널이나 카드를 올린 터미널이 worker 인지 본다. 띄운 기록을 먼저 보고, 없으면 Orca 의 작업 중인 worker 목록을 4초 안에 읽는다.
