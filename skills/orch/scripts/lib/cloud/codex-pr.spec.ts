@@ -250,6 +250,12 @@ test("작업 표시, 닫는 낱말, 백틱, 주소가 든 완료 답을 받아 �
   assert.doesNotMatch(body, /#12|chatgpt\.com/)
 })
 
+test("시작한 뒤 지시서에 Draft 로 남길 이유가 적히면 Ready PR 을 열지 않고 인계한다", async () => {
+  cloudSpec(world.repo, "a", { lines: ["cloud: true", "merge: { draft: 배포 뒤에 연다 }"] })
+  await tick()
+  assert.deepEqual([requests, row().codex?.handoff], [0, "PR 생성 허락 또는 지시서 확인 실패"])
+})
+
 test("보드에 이슈가 연결된 작업의 PR 본문에는 머지 검사가 보는 이슈 줄이 들어간다", async () => {
   const issue = "https://github.com/octo/app/issues/7"
   updateCloudRecord(world.repo, "a", (r) => (r.row.cloud = { provider: "codex", key: null, issue }))
