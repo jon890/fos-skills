@@ -9,13 +9,14 @@
 //   4. 이 저장소의 살아 있는 worker, 머지 큐, 마무리와 오래 쥐는 잠금이 없다. 클라우드 작업은 세지 않는다
 //   5. 이 저장소에서 도는 orch 명령과 훅이 없다. 상태와 보드 밖의 파일은 사용 표시 없이 쓰기 때문이다
 // worker 목록은 Orca 를 불러 오래 걸리므로 진행 기록을 쓰기 전에 읽고, 그 뒤에는 띄운 기록이 그대로인지만 본다. 나머지는 진행 기록을 쓴 뒤 모두 다시 본다.
+// 그때 사용자가 기다리는 사이 맡긴 일을 바꾸거나 이동을 보류했는지도 본다(calledOff).
 //
 // 워크트리의 worker-specs 와 scratch 는 폴더를 옮긴 뒤 따로 옮긴다(moveWorktreesWhenIdle). 같은 진행 기록으로 저장소의 명령을 멈춰 두고 4, 5 를 다시 본다.
 
 import { existsSync, lstatSync, statSync } from "node:fs"
 import { join } from "node:path"
 import { allWorkers, LookupError, workerWorktree, type WorkerRow } from "../cleanup/ownership.ts"
-import { everMoved, moveFolder, movePartsHeld, partsLeft, type FolderAnswer } from "./folder-move.ts"
+import { everMoved, folderHeld, moveFolder, movePartsHeld, partsLeft, readFolderAsk, type FolderAnswer, type FolderAsk } from "./folder-move.ts"
 import { folderState, isWorktree, trackedIn, trackedProblem, untrackedIn, workFolder } from "../folder-place.ts"
 import { inside, namesIn, realPath } from "../fs.ts"
 import { git, mainCheckout } from "../git.ts"
@@ -141,9 +142,11 @@ export async function folderProblem(repo: string, to: "new" | "old", looks: Fold
 
 const deferred = (reason: string): FolderAnswer => ({ kind: "deferred", reason })
 
-// 조건을 보고 네 잠금을 잡은 뒤 이름을 바꾸거나 되돌린다. 죽은 이동이 있으면 먼저 끝낸다
-export async function moveFolderWhenIdle(repo: string, to: "new" | "old", looks: FolderLooks = REAL_LOOKS): Promise<FolderAnswer> {
+// 조건을 보고 네 잠금을 잡은 뒤 이름을 바꾸거나 되돌린다. 죽은 이동이 있으면 먼저 끝낸다.
+// ask 는 상주 루프가 읽은 맡긴 일이다. 주지 않으면 지금 적힌 것을 읽는다
+export async function moveFolderWhenIdle(repo: string, to: "new" | "old", looks: FolderLooks = REAL_LOOKS, ask?: FolderAsk): Promise<FolderAnswer> {
   const main = mainCheckout(repo)
+  const asked = ask ?? readFolderAsk(main, nameBefore(to))
   // 상태 구간을 열면 죽은 상태 옮기기와 죽은 폴더 이동을 이어서 끝낸다
   if (folderState(main).kind !== "blocked") readState({ repo: main }, () => {})
   const early = placeProblem(main, to) ?? idleProblem(main, to, looks)
@@ -152,7 +155,19 @@ export async function moveFolderWhenIdle(repo: string, to: "new" | "old", looks:
   const problem = workerProblem(workers)
   if (problem !== null) return deferred(problem)
   const { stamp } = workers as { stamp: string }
-  return withIdleLocks({ repo: main }, (lost) => moveFolder(main, { to, recheck: () => lost() ?? stillFits(main, to) ?? launchedSince(main, stamp) ?? idleProblem(main, to, looks) }))
+  return withIdleLocks({ repo: main }, (lost) =>
+    moveFolder(main, { to, recheck: () => lost() ?? calledOff(main, to, asked) ?? stillFits(main, to) ?? launchedSince(main, stamp) ?? idleProblem(main, to, looks) }),
+  )
+}
+
+const nameBefore = (to: "new" | "old"): WorkFolderName => (to === "new" ? OLD_FOLDER : NEW_FOLDER)
+
+// worker 목록을 기다리는 사이 사용자가 맡긴 일을 취소하거나 바꿨거나 이동을 보류했는지. try 는 보류를 먼저 풀므로, 옮길 때 보류가 있으면 그 뒤에 생긴 것이다.
+// 되돌리기의 보류는 맡길 때 함께 적으므로 보지 않는다. 이 확인 뒤에는 mover.lock 을 쥐고 있어 명령이 두 파일을 바꾸지 못하고 다시 부르라고 답한다
+function calledOff(main: string, to: "new" | "old", asked: FolderAsk | null): string | null {
+  const name = nameBefore(to)
+  if (to === "new" && folderHeld(main, name)) return "그사이 이 저장소의 이동을 보류했다"
+  return readFolderAsk(main, name)?.at === asked?.at ? null : "그사이 맡긴 일을 취소하거나 바꿨다"
 }
 
 // 진행 기록을 쓴 뒤에는 폴더 판단이 "옮기는 중" 이라, 그사이 바뀔 수 있는 추적 파일만 다시 본다

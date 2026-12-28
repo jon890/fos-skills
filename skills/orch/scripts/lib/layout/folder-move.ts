@@ -14,7 +14,7 @@
 //   ready 를 적고 사용 표시가 없어지기를 기다린다 → 조건을 다시 본다 → work 를 적는다 → 무시 줄을 더하고 .foreman 의 추적 파일을 .orch 로 모으고 이동 표시를 쓴다
 //   → .orch 를 .foreman 으로 바꾼다 → .orch 자리에 표지 파일을 만든다 → 결과를 적고 진행 기록을 지운다
 // 되돌리는 차례:
-//   ready 와 보류를 적고 기다린다 → 조건을 다시 본다 → work 를 적는다 → 표지를 지우고 .foreman 을 .orch 로 바꾼다
+//   보류와 ready 를 적고 기다린다 → 조건을 다시 본다(물러나면 여기서 적은 보류를 지운다) → work 를 적는다 → 표지를 지우고 .foreman 을 .orch 로 바꾼다
 //   → 추적 파일을 git 이 추적하는 자리에 둔다 → 결과를 적고 이동 표시와 진행 기록을 지운다
 // 죽은 일(finishDead)은 진행 기록이 있는 폴더와 stage 만 보고 정한다. 이름을 바꾸기 전에 죽은 옮기기는 이어 하지 않고 돌려놓는다.
 //   다음 명령은 2초만 쓸 수 있는 훅일 수 있어 조건을 다시 볼 수 없고, 그사이 옛 버전이 .orch 에서 일을 시작했을 수 있다.
@@ -98,9 +98,11 @@ export function markFolderNotified(main: string, name: WorkFolderName, at: strin
 export function setFolderHold(main: string, name: WorkFolderName, on: boolean): boolean {
   return change(main, name, () => {
     if (!on) rmSync(join(main, name, HOLD), { force: true })
-    else if (!folderHeld(main, name)) put(main, name, HOLD, { at: new Date().toISOString() } satisfies FolderHold)
+    else if (!folderHeld(main, name)) putHold(main, name)
   })
 }
+
+const putHold = (main: string, name: WorkFolderName): void => put(main, name, HOLD, { at: new Date().toISOString() } satisfies FolderHold)
 
 // null 이면 맡긴 일을 지운다
 export function setFolderAsk(main: string, name: WorkFolderName, ask: FolderAsk | null): boolean {
@@ -367,17 +369,21 @@ function moveOld(main: string, record: FolderMoveRecord): FolderAnswer {
   }
 }
 
+// hold 면 보류를 먼저 적는다. 물러날 때 여기서 적은 것만 지워, 사용자가 취소한 되돌리기가 보류를 남기지 않는다.
 // 진행 기록을 쓰고, 도는 구간이 끝나기를 기다리고, 조건을 다시 본 뒤 work 를 한다. 진행 기록이 있는 동안 새 명령은 시작하지 못한다
-function withRecord<T>(main: string, name: WorkFolderName, record: FolderMoveRecord, options: Omit<FolderMoveOptions, "to">, work: () => T): { value: T } | { reason: string } {
+function withRecord<T>(main: string, name: WorkFolderName, record: FolderMoveRecord, options: Omit<FolderMoveOptions, "to"> & { hold?: boolean }, work: () => T): { value: T } | { reason: string } {
   const gate = gateOf(main, name)
   const done = holdMover(
     join(gate, "mover.lock"),
     (): { value: T } | { reason: string } => {
+      const holds = options.hold === true && !folderHeld(main, name)
       const withdraw = (reason: string) => {
+        if (holds) rmSync(join(main, name, HOLD), { force: true })
         dropRecord(main, name)
         return { reason }
       }
       try {
+        if (holds) putHold(main, name)
         writeRecord(main, name, record)
         const reason = waitForSections(gate, options.waitMs ?? 5_000) ?? withHeldFolder(main, name, () => options.recheck?.() ?? null)
         if (reason !== null) return withdraw(reason)
@@ -397,9 +403,8 @@ export function moveFolder(main: string, options: FolderMoveOptions): FolderAnsw
   const from = options.to === "new" ? OLD_FOLDER : NEW_FOLDER
   const state = folderState(main)
   if (state.kind !== "use" || state.name !== from || kindOf(join(main, from)) !== "dir") return { kind: "deferred", reason: `${join(main, from)} 이 지금 쓰는 작업 폴더가 아니다` }
-  if (options.to === "old" && !setFolderHold(main, from, true)) return { kind: "deferred", reason: "다른 프로세스가 작업 폴더나 상태를 옮기는 중이다" }
   const record = newRecord(options.to)
-  const done = withRecord(main, from, record, options, () => (options.to === "new" ? moveNew(main, record) : moveOld(main, record)))
+  const done = withRecord(main, from, record, { ...options, hold: options.to === "old" }, () => (options.to === "new" ? moveNew(main, record) : moveOld(main, record)))
   return "reason" in done ? { kind: "deferred", reason: done.reason } : done.value
 }
 

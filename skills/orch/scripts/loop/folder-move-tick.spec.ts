@@ -4,7 +4,8 @@ import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { beforeEach, test } from "node:test"
 import { folderRepo, proc, type FolderRepo } from "../../tests/helpers/folder-repo.ts"
-import { moveFolder, readFolderAsk, readFolderResult, setFolderAsk } from "../lib/layout/folder-move.ts"
+import { folderHeld, moveFolder, readFolderAsk, readFolderResult, setFolderAsk } from "../lib/layout/folder-move.ts"
+import { folderCommand } from "../paths/folder-command.ts"
 import { moveFolderTick } from "./folder-move-tick.ts"
 
 let at: FolderRepo
@@ -59,6 +60,51 @@ test("조건이 맞지 않으면 이유를 한 번만 적고 맡은 일을 남�
   assert.match(logs[0], /^FOLDER-WAIT .*pid 101/)
   assert.match(readFolderAsk(at.repo, ".orch")?.reason ?? "", /pid 101/)
   at.state.table = []
+  assert.equal(await tick(), true)
+})
+
+// 루프가 worker 목록을 기다리는 사이 사용자가 다른 터미널에서 부른 명령
+function meanwhile(...words: string[]): void {
+  const { workers } = at.looks
+  at.looks.workers = async () => {
+    at.looks.workers = workers
+    assert.equal(await folderCommand(at.repo, words, () => {}, { looks: at.looks, looping: () => true }), 0)
+    return workers()
+  }
+}
+
+const user = (...words: string[]) => at.inGit(() => folderCommand(at.repo, words, () => {}, { looks: at.looks, looping: () => true }))
+
+for (const [from, asked, cancel, held] of [
+  [".orch", "try", "revert", true],
+  [".foreman", "revert", "try", false],
+  [".foreman", "revert", "enable", false],
+] as const) {
+  test(`루프가 worker 목록을 기다리는 사이 맡긴 ${asked} 를 ${cancel} 로 취소하면 폴더를 바꾸지 않고, 취소한 뒤의 보류를 그대로 둔다`, async () => {
+    if (from === ".foreman") at.inGit(() => moveFolder(at.repo, { to: "new" }))
+    online = false
+    assert.equal(await user(asked), 0)
+    const before = at.files()
+    meanwhile(cancel)
+    // 앞 이동의 결과는 여기서 보지 않는다. 알림 없이 맡은 일만 돌린다
+    const last = readFolderResult(at.repo, from)
+    if (last) at.put(`${from}/store-gate/folder-last.json`, JSON.stringify({ ...last, notified: true }))
+    assert.equal(await tick(), false)
+    assert.deepEqual([at.files(), folderHeld(at.repo, from), readFolderAsk(at.repo, from)], [before, held, null])
+    assert.equal(at.has(`${from}/store-gate/folder-move.json`), false, "진행 기록이 남지 않는다")
+    assert.match(logs[0], /^FOLDER-WAIT 그사이 (맡긴 일을 취소하거나 바꿨다|이 저장소의 이동을 보류했다)/)
+    assert.equal(await tick(), false)
+    assert.deepEqual(at.files(), before)
+  })
+}
+
+test("루프가 worker 목록을 기다리는 사이 이동을 다시 맡기면 그 틱은 물러나고 다음 틱에 옮긴다", async () => {
+  ask("try", ".orch")
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  meanwhile("try")
+  assert.equal(await tick(), false)
+  assert.equal(at.has(".orch/board.json"), true)
+  assert.equal(readFolderAsk(at.repo, ".orch")?.action, "try", "새로 맡긴 일은 남는다")
   assert.equal(await tick(), true)
 })
 

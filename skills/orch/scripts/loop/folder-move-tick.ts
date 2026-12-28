@@ -4,7 +4,7 @@
 // 부르는 때: 상태 옮기기(state-move-tick.ts)와 같다. 틱 자식과 느린 틱이 모두 끝났고 스스로 다시 뜰 일이 없을 때다.
 // 하는 일:
 //   1. 아직 알리지 않은 결과가 있으면 알리고 true 를 낸다. 다른 명령이 이어서 끝낸 결과도 여기서 나간다. 부모는 자신을 다시 띄운다
-//   2. 맡은 일이 있으면 조건을 보고 한다. 하지 못하면 이유를 적고 다음 틱에 다시 본다
+//   2. 맡은 일이 있으면 조건을 보고 한다. 하지 못하면 이유를 적고 다음 틱에 다시 본다. 조건을 보는 사이 사용자가 취소하거나 바꿨으면 하지 않는다
 //   3. 옮긴 적이 있으면 워크트리의 worker-specs 와 scratch 를 저장소의 이름에 맞춘다
 // 알렸다는 표시를 적은 뒤에만 true 다. 표시 없이 다시 뜨면 틱마다 다시 뜬다.
 //
@@ -33,7 +33,7 @@ export async function moveFolderTick(repo: string, host: FolderMoveHost): Promis
     const looks = host.looks ?? REAL_LOOKS
     const ask = readFolderAsk(main, name)
     if (ask !== null) {
-      const answer = await moveFolderWhenIdle(repo, ask.action === "try" ? "new" : "old", looks)
+      const answer = await moveFolderWhenIdle(repo, ask.action === "try" ? "new" : "old", looks, ask)
       if (answer.kind === "done") return report(main, host)
       if (answer.reason === ask.reason) return false
       host.log(`FOLDER-WAIT ${answer.reason}`)
