@@ -40,7 +40,7 @@ import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { mask as maskText, pieces, stripHeredocs } from "../../../hooks/shell-text.ts"
 import { isObject } from "../../core/json.ts"
 import { orchDir } from "../paths.ts"
-import { matchedEntry, parseVisibility, readPrivateWords, repoVisibility, type Visibility } from "../private-words.ts"
+import { matchedEntry, readPrivateWords, repoVisibility, visibilityAnswer, type Visibility } from "../private-words.ts"
 import { machinePolicyProblems, type MachinePolicy } from "./machine-policy.schema.ts"
 import { normalizeRepoConfig, repoConfigProblems, type RepoConfig, type RepoPeer, type StoredRepoConfig } from "./repo-peers.schema.ts"
 
@@ -259,7 +259,7 @@ function single(call: OrcaCall, name: string): Word | null {
 function quickVisibility(cwd: string): Visibility {
   return repoVisibility(cwd, (dir) => {
     const done = probe(process.env.GH || "gh", ["repo", "view", "--json", "visibility", "--jq", ".visibility"], { cwd: dir, timeout: 5_000 })
-    return done.status === 0 ? parseVisibility(done.stdout.trim()) : "unknown"
+    return visibilityAnswer(done)
   })
 }
 

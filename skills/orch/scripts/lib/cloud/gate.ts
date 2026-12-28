@@ -45,6 +45,7 @@ import type { SpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import { parseCloudActive, type CloudActive } from "./cloud-active.schema.ts"
 import { startPhase, unconfirmed } from "./confirm.ts"
 import { memoryNote, recallLimits, rememberLimits } from "./limit-memory.ts"
+import { keptRepoFacts } from "./repo-memory.ts"
 import { ACCOUNT_FIX, cloudEnabled, cloudRecords, counted, ENABLE_FIX, unfinished, type CloudRecord } from "./records.ts"
 
 export { cloudEnabled } from "./records.ts"
@@ -73,12 +74,12 @@ export function cloudTarget(queueRepo: string, request: { args: string[]; cwd: s
   return own === other ? { ok: true } : { ok: false, reason: `작업의 대상 저장소(${other})가 대기 목록을 가진 저장소(${own})와 달라 맥에서만 띄운다`, fix: MAC_FIX }
 }
 
-// 회사 저장소를 보내지 않으려고 github.com 의 공개 저장소이거나 머신 정책의 owner 가 가진 저장소만 받는다. 확인하지 못하면 거절한다.
+// 회사 저장소를 보내지 않으려고 github.com 의 공개 저장소이거나 머신 정책의 owner 가 가진 저장소만 받는다. 확인하지 못하면 거절한다. GitHub 한도 때문이면 앞서 읽은 값으로 본다(repo-memory.ts).
 // 정책은 비공개 저장소일 때만 필요하다. 읽지 못했으면 소유자를 견줄 수 없어 정책의 오류를 이유로 낸다. 머신 설정 오류처럼 기다려도 풀리지 않는 이유다
 export function cloudRepo(repo: string): Verdict<{ slug: string; base: string }> {
   const slug = repoIdentity(repo)
   if (!slug) return { ok: false, reason: "origin 이 github.com 저장소인지 확인하지 못했다", fix: MAC_FIX }
-  const facts = ghRepoFacts(repo, slug)
+  const facts = keptRepoFacts(slug, ghRepoFacts(repo, slug))
   const policy = loadMachinePolicy()
   const allowed = repoAllowed(facts, policy.ok ? policy.value.owner : "")
   const no = (reason: string, fix?: string) => ({ ok: false as const, reason: `이 저장소에서는 클라우드 세션을 쓸 수 없다: ${reason}`, ...(fix ? { fix } : {}) })

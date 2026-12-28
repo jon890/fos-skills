@@ -99,6 +99,39 @@ test("회사 저장소이거나 공개 여부를 확인하지 못한 저장소�
   blocked(/github\.com/)
 })
 
+test("GitHub 한도가 바닥나도 전에 읽은 저장소는 6시간까지 시작할 수 있고, 처음 보는 저장소는 막힌다", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: world.now })
+  const limited = () => {
+    world.github.failNext("repos.info", { kind: "rateLimit", resource: "core", resetAt: Date.now() + 1200_000 })
+    return world.run(() => cloudRepo(world.repo))
+  }
+  const first = limited()
+  assert.ok(!first.ok)
+  assert.match(first.reason, /공개 여부를 읽지 못했다/)
+  const read = world.run(() => cloudRepo(world.repo))
+  assert.ok(read.ok)
+  t.mock.timers.tick(6 * 3600_000 - 1)
+  assert.deepEqual(limited(), read)
+  world.remote = "git@github.com:octo/other.git"
+  assert.equal(limited().ok, false, "다른 저장소의 값을 쓰지 않는다")
+  world.remote = "git@github.com:octo/app.git"
+  t.mock.timers.tick(1)
+  assert.equal(limited().ok, false, "읽은 지 6시간이 지났다")
+})
+
+test("한도가 아닌 실패이거나 그사이 비공개로 바뀐 것을 읽었으면 전에 읽은 공개를 쓰지 않는다", () => {
+  policy()
+  assert.equal(world.run(() => cloudRepo(world.repo)).ok, true)
+  world.github.failNext("repos.info", { kind: "exit", code: 1, stderr: "HTTP 502" })
+  assert.equal(world.run(() => cloudRepo(world.repo)).ok, false)
+  world.facts = { visibility: "private", private: true, owner: { login: "company", type: "Organization" }, default_branch: "main" }
+  assert.equal(world.run(() => cloudRepo(world.repo)).ok, false)
+  world.github.failNext("repos.info", { kind: "rateLimit", resource: "core", resetAt: Date.now() + 1200_000 })
+  const got = world.run(() => cloudRepo(world.repo))
+  assert.ok(!got.ok)
+  assert.match(got.reason, /비공개 저장소/)
+})
+
 test("비공개여도 머신 정책의 owner 가 가진 저장소는 시작할 수 있다", () => {
   policy()
   world.facts = { visibility: "private", private: true, owner: { login: "octo", type: "User" }, default_branch: "main" }

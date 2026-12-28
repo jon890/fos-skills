@@ -9,7 +9,7 @@ import { after, before, describe, test } from "node:test"
 import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
 import { withGitExec, type GitExec } from "../../../../modules/kit/git-exec.ts"
 import { privateWordsLines } from "../doctor/orch-doctor.ts"
-import type { Visibility } from "./private-words.ts"
+import type { Visibility, VisibilityAnswer } from "./private-words.ts"
 import {
   commentRows,
   devicePolicyPath,
@@ -27,7 +27,9 @@ import {
   repoKey,
   repoVisibility as rememberedVisibility,
   textFindings,
+  VISIBILITY_KEEP_MS,
   VISIBILITY_TTL_MS,
+  visibilityAnswer,
 } from "./private-words.ts"
 
 const WORD = "example-secret"
@@ -269,6 +271,62 @@ describe("공개 여부 기억(REQ6)", () => {
     assert.equal(calls, 1)
     repoVisibility(dir, lookup, FAILED_TTL_MS)
     assert.equal(calls, 2)
+  })
+
+  test("한도 때문에 다시 읽지 못하면 전에 읽은 공개를 6시간까지 이어 쓰고, 그동안 10분에 한 번만 묻는다", () => {
+    const dir = repo()
+    const asked: number[] = []
+    let answer: VisibilityAnswer = "public"
+    const at = (now: number) =>
+      repoVisibility(
+        dir,
+        () => {
+          asked.push(now)
+          return answer
+        },
+        now,
+      )
+    assert.equal(at(0), "public")
+    answer = "limited"
+    assert.equal(at(VISIBILITY_TTL_MS), "public")
+    assert.equal(at(VISIBILITY_TTL_MS + FAILED_TTL_MS - 1), "public")
+    assert.equal(at(VISIBILITY_TTL_MS + FAILED_TTL_MS), "public")
+    assert.deepEqual(asked, [0, VISIBILITY_TTL_MS, VISIBILITY_TTL_MS + FAILED_TTL_MS])
+    assert.equal(at(VISIBILITY_KEEP_MS), "unknown", "읽은 지 6시간이 지났다")
+    answer = "private"
+    assert.equal(at(VISIBILITY_KEEP_MS + FAILED_TTL_MS), "private", "한도가 풀리면 새 값을 쓴다")
+  })
+
+  test("한도 때문에 읽지 못해도 처음 보는 저장소와 전에 비공개로 읽은 저장소는 읽지 못한 것으로 본다", () => {
+    const first = repo()
+    assert.equal(
+      repoVisibility(first, () => "limited", 0),
+      "unknown",
+    )
+    const dir = repo()
+    repoVisibility(dir, () => "private", 0)
+    assert.equal(
+      repoVisibility(dir, () => "limited", VISIBILITY_TTL_MS),
+      "unknown",
+      "공개로 바뀌었을 수 있어 낱말 검사를 건너뛰지 않는다",
+    )
+  })
+
+  test("한도가 아닌 실패로 읽지 못하면 전에 읽은 공개를 이어 쓰지 않는다", () => {
+    const dir = repo()
+    repoVisibility(dir, () => "public", 0)
+    assert.equal(
+      repoVisibility(dir, () => "unknown", VISIBILITY_TTL_MS),
+      "unknown",
+    )
+  })
+
+  test("gh 의 한도 실패만 한도로 가려낸다", () => {
+    const failed = (stderr: string) => visibilityAnswer({ status: 1, stdout: "", stderr })
+    for (const text of ["GraphQL: API rate limit already exceeded for user ID 1.", "You have exceeded a secondary rate limit.", "RATE-LIMITED 2026-12-28T00:00:00.000Z\nAPI rate limit exceeded"])
+      assert.equal(failed(text), "limited", text)
+    for (const text of ["", "error connecting to api.github.com", "HTTP 404: Not Found"]) assert.equal(failed(text), "unknown", text)
+    assert.equal(visibilityAnswer({ status: 0, stdout: "PUBLIC\n" }), "public")
   })
 
   test("gh 의 답은 PUBLIC 만 공개, PRIVATE 와 INTERNAL 만 비공개이고 그 밖은 읽지 못한 것이다", () => {

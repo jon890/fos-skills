@@ -16,6 +16,7 @@
 //
 // 공개 여부(repoVisibility): 머신 폴더(ORCH_MACHINE_DIR, 없으면 ~/.cache/orch)의 repo-visibility.json 에 저장소(공통 git 폴더)마다 기억한다. 형식은 repo-visibility.schema.ts 가 정한다.
 //     읽은 값은 VISIBILITY_TTL_MS, 읽지 못한 결과는 FAILED_TTL_MS 동안 다시 묻지 않는다. 읽지 못하면 unknown 이고 부르는 쪽이 공개로 보고 검사한다.
+//     GitHub 한도 때문에 읽지 못했으면(limited) 전에 읽은 public 을 VISIBILITY_KEEP_MS 까지 이어 쓴다. private 은 이어 쓰지 않는다. 그사이 공개로 바뀌었으면 낱말 검사를 건너뛰게 되기 때문이다.
 //     조회는 부르는 쪽이 넘긴다. 훅은 gh 를 직접 부르고(ghVisibility), 머지 전 검사와 doctor 는 lib/github/gh.ts 를 거친다.
 //
 // 명령줄(훅 폴더의 사본으로 dispatch.mjs 가 부른다):
@@ -29,7 +30,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFil
 import { homedir, userInfo } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
-import type { RepoVisibility, Visibility } from "./repo-visibility.schema.ts"
+import type { Remembered, RepoVisibility, Visibility } from "./repo-visibility.schema.ts"
 
 // git 실행. 테스트는 modules/kit/git-exec.ts 의 withGitExec 로 바꿔 끼운다. 이 파일은 훅이 사본으로 부르므로 그 모듈을 불러오지 않고 같은 열쇠의 자리를 읽는다
 type GitExec = (args: string[], opts: { cwd?: string; maxBuffer?: number }) => { code: number; stdout: string; stderr: string }
@@ -44,12 +45,17 @@ function gitExec(args: string[], opts: { cwd?: string; maxBuffer?: number } = {}
 
 export const VISIBILITY_TTL_MS = 60 * 60 * 1000
 export const FAILED_TTL_MS = 10 * 60 * 1000
+// 한도 때문에 다시 읽지 못하는 동안 앞서 읽은 값을 쓰는 상한. 한도는 한 시간마다 풀리므로 몇 번 이어 바닥나도 넘기고,
+// 비공개로 바꾼 것을 하루 안에는 알게 한다. 평소에는 VISIBILITY_TTL_MS 마다 다시 읽는다
+export const VISIBILITY_KEEP_MS = 6 * 60 * 60 * 1000
 const MAX_BUFFER = 256 * 1024 * 1024
 const SCISSORS = /^# -+ >8 -+$/
 // 거절 출력의 첫 줄. 훅 본체가 이 줄로 「낱말이 있다」 와 「검사기가 예외로 1 을 냈다」 를 구분한다
 export const REFUSED_HEAD = "orch 커밋 검사: 비공개 낱말 목록("
 
 export type { Visibility } from "./repo-visibility.schema.ts"
+// 조회의 답. limited 는 GitHub 한도 때문에 읽지 못한 것이다
+export type VisibilityAnswer = Visibility | "limited"
 export type PrivateWord = { word: string; line: number }
 // where 는 사람이 읽는 위치, entry 는 걸린 낱말의 목록 줄 번호다
 export type Finding = { where: string; entry: number }
@@ -262,10 +268,10 @@ function readRemembered(): RepoVisibility {
   }
 }
 
-function remember(key: string, visibility: Visibility, now: number): void {
+function remember(key: string, entry: Remembered): void {
   const file = visibilityFile()
   const data = readRemembered()
-  data[key] = { visibility, at: now }
+  data[key] = entry
   // 옆 파일에 쓴 뒤 rename 한다. 쓰지 못해도 다음 조회가 다시 물을 뿐이다
   try {
     mkdirSync(dirname(file), { recursive: true })
@@ -284,23 +290,40 @@ export function parseVisibility(value: unknown): Visibility {
   return "unknown"
 }
 
+// `gh repo view` 의 결과. 한도 문구는 lib/github/gh-rate-limit.ts 의 rateLimitOutput 과 같다. 이 파일은 훅의 사본으로 돌아 그 모듈을 불러오지 못한다
+export function visibilityAnswer(done: { status: number | null; stdout: string; stderr?: string | null }): VisibilityAnswer {
+  if (done.status === 0) return parseVisibility(done.stdout.trim())
+  return /\bsecondary rate limit\b|\bAPI rate limit (?:already )?exceeded\b|\bRATE_LIMITED\b|\bHTTP 429\b/i.test(done.stderr ?? "") ? "limited" : "unknown"
+}
+
 // 훅이 쓰는 조회. GH 환경 변수로 실행 파일을 바꾼다(lib/github/gh.ts 와 같다)
-export function ghVisibility(cwd: string): Visibility {
+export function ghVisibility(cwd: string): VisibilityAnswer {
   const done = spawnSync(process.env.GH || "gh", ["repo", "view", "--json", "visibility", "--jq", ".visibility"], { cwd, encoding: "utf8", timeout: 20_000 })
-  return done.status === 0 ? parseVisibility(done.stdout.trim()) : "unknown"
+  return visibilityAnswer(done)
 }
 
 // 공개 여부. 기억한 값이 기한 안이면 조회하지 않는다
-export function repoVisibility(cwd: string, lookup: (cwd: string) => Visibility = ghVisibility, now: number = Date.now()): Visibility {
+export function repoVisibility(cwd: string, lookup: (cwd: string) => VisibilityAnswer = ghVisibility, now: number = Date.now()): Visibility {
   const key = repoKey(cwd)
-  if (key === null) return lookup(cwd)
+  if (key === null) {
+    const answer = lookup(cwd)
+    return answer === "limited" ? "unknown" : answer
+  }
   const known = readRemembered()[key]
   if (known && typeof known.at === "number" && ["public", "private", "unknown"].includes(known.visibility)) {
     const ttl = known.visibility === "unknown" ? FAILED_TTL_MS : VISIBILITY_TTL_MS
     if (now - known.at < ttl && now >= known.at) return known.visibility
   }
-  const visibility = lookup(cwd)
-  remember(key, visibility, now)
+  // 전에 public 으로 읽은 시각. 상한이 지났으면 null 이다
+  const readAt = known?.visibility === "public" && typeof known.at === "number" && now >= known.at && now - known.at < VISIBILITY_KEEP_MS ? known.at : null
+  if (readAt !== null && typeof known.limitedAt === "number" && now >= known.limitedAt && now - known.limitedAt < FAILED_TTL_MS) return "public"
+  const answer = lookup(cwd)
+  if (answer === "limited" && readAt !== null) {
+    remember(key, { visibility: "public", at: readAt, limitedAt: now })
+    return "public"
+  }
+  const visibility = answer === "limited" ? "unknown" : answer
+  remember(key, { visibility, at: now })
   return visibility
 }
 
@@ -317,7 +340,7 @@ function refuse(found: Finding[]): number {
 }
 
 // opts 는 테스트가 작업 폴더와 공개 여부 조회를 바꿔 끼우는 자리다. 명령줄은 지금 폴더와 gh 조회를 쓴다
-export function main(argv: string[], opts: { cwd?: string; lookup?: (cwd: string) => Visibility } = {}): number {
+export function main(argv: string[], opts: { cwd?: string; lookup?: (cwd: string) => VisibilityAnswer } = {}): number {
   const cwd = opts.cwd ?? process.cwd()
   const words = readPrivateWords()
   if (words.length === 0) return 0
