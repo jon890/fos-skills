@@ -165,22 +165,25 @@ function rowCause(item, row) {
 // 단계 번호가 같은 참고 쪽 줄에는 저장된 사건·확인을 붙이지 않는다. 줄이 직접 가리키는 PR은 어느 쪽이든 보인다.
 export function stepPrNumbers(item, row) {
   if (!row.step) return []
-  const fromText = [...withoutEvidence(parseStepMark(row.raw).body).matchAll(/#([1-9]\d*)(?![A-Za-z0-9])/g)].map((match) => match[1])
+  const parsed = parseStepMark(row.raw)
+  const body = withoutEvidence(parsed.body)
+  const linked = prNumbers([
+    item.pr,
+    ...boardWorkerRows(item)
+      .filter((worker) => worker.role === "impl" || worker.role === "follow")
+      .map((worker) => worker.pr),
+  ])
+  const known = new Set([...linked, ...prNumbers(item["merged-pr"]), ...prRowsOf(item).flatMap((one) => one.prs.map((pr) => String(pr.number)))])
+  const explicit = [...body.matchAll(/\bPRs?\s+#\d+(?![A-Za-z0-9])(?:\s*[,/]\s*#\d+(?![A-Za-z0-9]))*/gi)].flatMap((match) => [...prNumbers(match[0])])
+  const knownInText = [...body.matchAll(/(?<![\w/.-])#([1-9]\d*)(?![A-Za-z0-9])/g)].map((match) => match[1]).filter((pr) => known.has(pr))
   const cause = rowCause(item, row)
-  const refs = new Set(cause?.kind === "pr" ? [String(cause.pr), ...fromText] : fromText)
+  const refs = new Set([...(cause?.kind === "pr" ? [String(cause.pr)] : []), ...explicit, ...knownInText])
   if (row.counted) {
-    const step = parseStep(row.raw).number
-    const linked = [
-      item.pr,
-      ...boardWorkerRows(item)
-        .filter((worker) => worker.role === "impl" || worker.role === "follow")
-        .map((worker) => worker.pr),
-    ]
-    for (const pr of prNumbers(linked)) {
-      if (Object.values(prStages(item, pr) || {}).includes(step)) refs.add(pr)
+    for (const pr of linked) {
+      if (Object.values(prStages(item, pr) || {}).includes(parsed.number)) refs.add(pr)
     }
     for (const check of Array.isArray(item.checks) ? item.checks : []) {
-      if (check?.step === step && check.pr) refs.add(String(check.pr))
+      if (check?.step === parsed.number && check.pr) refs.add(String(check.pr))
     }
   }
   return [...refs].map(Number)

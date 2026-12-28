@@ -28,11 +28,11 @@ async function pane(items: object[], prs: object[], saved: Record<string, PrRefr
 }
 
 test("사람이 쓴 단계 글 아래에 여러 PR의 상태를 보이고 열린 PR 상자와 같은 리뷰 대기를 쓴다", async () => {
-  const text = "2. CI가 통과하면 배송 날짜가 없는 주문 표시를 확인하고 머지한다 (#41, #42, #43) (앞 사건: #99 merge)"
+  const text = "2. CI가 통과하면 배송 날짜가 없는 주문 표시를 확인하고 머지한다 (PR #41, #42, #43) (앞 사건: #99 merge)"
   const board = await pane(
     [{ id: "order", status: "doing", details: [step("1. 머지 (#42 merge)", true), step(text)] }],
     [openPr(41, { mergeStateStatus: "BLOCKED", reviewDecision: "REVIEW_REQUIRED" })],
-    { "/repo": { results: { 42: { state: "MERGED", status: "ok", at: NOW - 1000 }, 43: { state: "CLOSED", status: "failed", at: NOW - 60 * 60 * 1000 } } } },
+    { "/repo": { results: { 42: { state: "MERGED", status: "ok", at: NOW - 60 * 60 * 1000 }, 43: { state: "CLOSED", status: "failed", at: NOW - 60 * 60 * 1000 } } } },
   )
   const tree = await board.render()
   const view = byKey(tree, "steps-with-prs")!
@@ -40,7 +40,7 @@ test("사람이 쓴 단계 글 아래에 여러 PR의 상태를 보이고 열린
   const [body, statuses] = view.props.children
   assert.ok(textOf(body).includes(text))
   assert.equal(statuses.props.flexDirection, "column")
-  assert.deepEqual(statuses.props.children.map(textOf), ["PR #41 리뷰 대기", "PR #42 머지됨", "PR #43 닫힘 · 조회 실패 · 오래됨"])
+  assert.deepEqual(statuses.props.children.map(textOf), ["PR #41 리뷰 대기", "PR #42 머지됨 · 오래됨", "PR #43 닫힘 · 조회 실패 · 오래됨"])
   assert.ok(statuses.props.children.every((child: { props: { wrap: string } }) => child.props.wrap === "wrap"))
   const opened = byKey(byKey(tree, "live-prs"), "pr-41")
   const status = byKey(statuses, "/repo#41")!.props.children[2]
@@ -100,6 +100,13 @@ test("살아 있는 목록을 읽지 못하면 마지막 상태를 보이고 최
   const tree = await board.render()
   assert.equal(textOf(byKey(byKey(tree, "steps-with-prs"), "/repo#44")), "PR #44 머지됨")
   assert.equal(textOf(byKey(byKey(tree, "steps-with-prs"), "/repo#45")), "PR #45 머지 가능 · 조회 실패")
+})
+
+test("이슈 번호와 저장소가 붙은 다른 PR 참조를 현재 저장소의 PR로 표시하지 않는다", async () => {
+  const board = await pane([{ id: "order", status: "doing", pr: 41, details: [step("1. 이슈 #12에 답하고 example/parcel#41도 확인")] }], [openPr(41)], {})
+  const tree = await board.render()
+  assert.match(textOf(byKey(tree, "steps")), /이슈 #12에 답하고 example\/parcel#41도 확인/)
+  assert.equal(byKey(tree, "steps-with-prs"), undefined)
 })
 
 test("새로 고침 기록에서 같은 저장소의 PR 상태만 읽고 손상된 기록은 조회 실패로 보낸다", (t) => {

@@ -140,7 +140,7 @@ export function demoData(scene: Scene, now: Date, queuePid: number): Demo {
           stages: "pr=2,merge=4",
           worktree: "pay-retry",
           branch: "pay-retry",
-          details: [line("1. 구현", true), line("2. PR", true), line("3. 결제 재시도와 중복 결제 방지 확인 (#425, #426)"), line("4. 머지")],
+          details: [line("1. 구현", true), line("2. PR", true), line("3. 결제 재시도와 중복 결제 방지 확인 (PR #425, #426)"), line("4. 머지")],
           workers: [{ role: "follow", worktree: "pay-retry", branch: "pay-retry", dispatch: "d3", status: "working", at: ago(90), pr: 425, "todo-steps": "1=3" }],
         },
       ]

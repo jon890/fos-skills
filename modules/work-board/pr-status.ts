@@ -29,10 +29,10 @@ export function linkedPrStatus(ref: PrRef, done: boolean, now: number, saved: Pr
           ? { label: last.draft ? "초안" : "열림" }
           : undefined
   const at = useLive ? open.at : last?.at
-  const stale = at !== undefined && now - at >= 60 * 60 * 1000
+  const stale = !ref.merged && at !== undefined && now - at >= 60 * 60 * 1000
   const failed = saved?.failed || last?.status === "failed" || (listFailed && (useLive || !state))
   const notice = failed ? "조회 실패" : last?.status === "deferred" ? "조회 대기" : ""
-  if (done && merged && !notice && !stale) return null
+  if (done && merged && !notice) return null
   return {
     label: state?.label ?? (notice || "확인 전"),
     color: state?.color ?? (notice ? "yellow" : undefined),
