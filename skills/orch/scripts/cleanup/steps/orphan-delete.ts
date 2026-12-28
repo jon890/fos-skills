@@ -219,7 +219,7 @@ function lookNow(repo: string, path: string, missing: boolean): string {
 }
 
 // look 은 마지막 확인을 시작하기 전에 읽은 값이다(lib/cleanup/last-look.ts)
-async function dropWorktree({ ctx }: Job, { path, tip, branch }: Target, missing: boolean, look: string): Promise<void> {
+async function dropWorktree({ ctx }: Job, { path, tip, branch, releaseGrace }: Target, missing: boolean, look: string): Promise<void> {
   const { repo, args, log } = ctx
   if (missing) {
     if (existsSync(path!)) throw new Kept("없던 워크트리 폴더가 다시 생겼다")
@@ -243,7 +243,7 @@ async function dropWorktree({ ctx }: Job, { path, tip, branch }: Target, missing
     ...(args.otherRepo ? ["--other-repo"] : []),
     ...(args.notMain === undefined ? [] : ["--not-main", args.notMain]),
   ]
-  const done = await removeWorktree(given, args.removeTimeoutSec)
+  const done = await removeWorktree(given, args.removeTimeoutSec, releaseGrace === "skip")
   const said = (done.out || done.err).split("\n").filter(Boolean)
   // 지운 뒤에 시간을 넘긴 것은 지운 것이다
   if (done.code !== 0 && existsSync(path!)) {

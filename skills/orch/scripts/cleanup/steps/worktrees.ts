@@ -324,7 +324,7 @@ import { heldDispatch, isFinished, isLive, judge, readScreens, screenHandles } f
 import type { Held } from "../../lib/worker/worker-state.ts"
 import { isObject } from "../../core/json.ts"
 import { liveReviewPrs, liveVerify, originBranch, reviewPrState, verifyOriginKept } from "../../lib/review/review.ts"
-import { blocker as ownershipBlocker, LookupError, rowHandles, sessionBase, workerWorktree } from "../../lib/cleanup/ownership.ts"
+import { blocker as ownershipBlocker, KEEP_NEW_TERMINALS, LookupError, rowHandles, sessionBase, workerWorktree } from "../../lib/cleanup/ownership.ts"
 import { realPath } from "../../lib/fs.ts"
 import { dockerWorktreeBlocker, finishedReclaims, orphanContainers, reclaimCandidates, sharedProjects, unreadDockerDetail } from "../../lib/cleanup/docker.ts"
 import { cleanupDockerChildEnv } from "../../lib/cleanup/docker-endpoint.ts"
@@ -382,9 +382,9 @@ export function withRemoveWorktree<T>(remove: RemoveWorktree, action: () => T): 
 }
 
 // 삭제 명령을 부른다. orphan-delete.ts 도 쓴다
-export async function removeWorktree(args: string[], timeoutSec: number): Promise<{ code: number; out: string; err: string }> {
+export async function removeWorktree(args: string[], timeoutSec: number, keepNewTerminals = false): Promise<{ code: number; out: string; err: string }> {
   const injected = removers.getStore()
-  const env = cleanupDockerChildEnv()
+  const env = { ...cleanupDockerChildEnv(), ...(keepNewTerminals && { [KEEP_NEW_TERMINALS]: realPath(args[0]) }) }
   return injected ? await injected(args, env) : run(scriptCommand(REMOVE, args), { timeoutSec, env })
 }
 
@@ -453,7 +453,7 @@ function sweepVerifyOrigin(repo: string, origin: string, args: Args, log: Log): 
 }
 
 // 리뷰나 검증 워크트리를 지운다. 조건은 머리 주석의 「리뷰 워크트리」 와 「검증 워크트리」 가 정한다
-async function sweepThrowaway(repo: string, path: string, kind: Throwaway, args: Args, terminals: Terminal[], log: Log, report: Report): Promise<void> {
+async function sweepThrowaway(repo: string, path: string, kind: Throwaway, args: Args, terminals: Terminal[], log: Log, report: Report, skipReleaseGrace: boolean): Promise<void> {
   const noun = kind.kind === "review" ? "리뷰 워크트리" : "검증 워크트리"
   const tag = kind.kind === "review" ? `#${kind.n}` : basename(kind.spec)
   const skip = (reason: string, next: string | null = null) => {
@@ -496,12 +496,14 @@ async function sweepThrowaway(repo: string, path: string, kind: Throwaway, args:
   }
   // PR 을 읽고 받는 사이에 생긴 커밋은 워크트리와 함께 사라진다
   if (git(path, "rev-parse", "HEAD").out !== head.out) return skip("HEAD 가 확인한 뒤 바뀌었다")
-  if (!(await releaseAllowsCleanup(repo, path, args))) return skip(RELEASED)
   const unread = brokenOwnerReason(repo)
   if (unread) return skip(unread)
   const origin = kind.kind === "verify" ? originBranch(path) : null
-  const used = closeExitedTabs(terminals, path, true, log) ?? usedAfterTabs(terminals, path)
-  if (used) return skip(used)
+  if (!(await releaseStillAllowsCleanup(repo, path, args, skipReleaseGrace))) return skip(RELEASED)
+  if (!skipReleaseGrace) {
+    const used = closeExitedTabs(terminals, path, true, log) ?? usedAfterTabs(terminals, path)
+    if (used) return skip(used)
+  }
   const done = git(repo, "worktree", "remove", path)
   if (done.code === 0) {
     log(`${noun} 삭제 ${path} (${tag})`)
@@ -513,7 +515,7 @@ async function sweepThrowaway(repo: string, path: string, kind: Throwaway, args:
 }
 
 // 브랜치 없는 워크트리 가운데 리뷰와 검증 워크트리만 지운다. 나머지는 임시 워크트리라 `--orphans` 의 판정이 맡는다(머리 주석의 「임시 워크트리」)
-async function sweepDetached(repo: string, path: string, args: Args, terminals: Terminal[], log: Log, report: Report): Promise<void> {
+async function sweepDetached(repo: string, path: string, args: Args, terminals: Terminal[], log: Log, report: Report, skipReleaseGrace: boolean): Promise<void> {
   const skip = (reason: string, line: string) => {
     log(line)
     report.skipped.push({ path, reason })
@@ -524,7 +526,7 @@ async function sweepDetached(repo: string, path: string, args: Args, terminals: 
     return skip(reason, `남김 ${path}: ${reason}`)
   }
   const throwaway = throwawayOf(repo, path)
-  if (throwaway !== null) return sweepThrowaway(repo, path, throwaway, args, terminals, log, report)
+  if (throwaway !== null) return sweepThrowaway(repo, path, throwaway, args, terminals, log, report, skipReleaseGrace)
   skip("브랜치가 없다(detached)", `건너뜀 ${path}: 브랜치가 없다(detached)`)
 }
 
@@ -611,7 +613,7 @@ function verifyLeft(repo: string, path: string, name: string, moved: boolean): s
 }
 
 // 기록한 검증 워크트리를 지운다. 조건은 머리 주석의 「기록한 검증 워크트리」 가 정한다. closed 는 빈 셸을 닫고 다시 보는 것이라는 뜻이다
-async function sweepRecordedVerify(s: Sweep, path: string, record: VerifyRecord, closed = false): Promise<void> {
+async function sweepRecordedVerify(s: Sweep, path: string, record: VerifyRecord, skipReleaseGrace: boolean, closed = false): Promise<void> {
   const { repo, args, log, report, overlaps } = s
   const tag = `기록 ${record.name}`
   const keep = (reason: string, next: string | null = null) => {
@@ -632,6 +634,7 @@ async function sweepRecordedVerify(s: Sweep, path: string, record: VerifyRecord,
   if (unfinished) return keep(unfinished)
   const seen = verifyShells(path)
   if ("keep" in seen) return keep(seen.keep, seen.next)
+  if (skipReleaseGrace && seen.close.length) return keep(RELEASED)
   if (closed && seen.close.length) return keep(`빈 셸을 닫은 뒤에도 Orca 터미널이 있다(${seen.close.join(", ")})`)
   // 소유 조회는 오래 걸릴 수 있어 먼저 한다. 그사이 바뀐 것은 아래에서 다시 본다
   const owner = seen.close.length ? await verifyShellOwner(args, path, seen.close) : ""
@@ -651,12 +654,12 @@ async function sweepRecordedVerify(s: Sweep, path: string, record: VerifyRecord,
   if ("keep" in shells) return keep(shells.keep, shells.next)
   const opened = shells.close.filter((handle) => !seen.close.includes(handle))
   if (opened.length) return keep(`확인하는 사이 터미널이 열렸다(${opened.join(", ")})`)
-  if (!(await releaseAllowsCleanup(repo, path, args))) return keep(RELEASED)
-  closeTerminals(shells.close, args.apply, log, "유휴 셸 터미널")
-  if (args.apply && shells.close.length) {
+  if (!(await releaseStillAllowsCleanup(repo, path, args, skipReleaseGrace))) return keep(RELEASED)
+  if (!skipReleaseGrace) closeTerminals(shells.close, args.apply, log, "유휴 셸 터미널")
+  if (!skipReleaseGrace && args.apply && shells.close.length) {
     // 닫고 기다리는 사이 커밋이나 터미널이 생길 수 있어 처음부터 다시 본다
     await waitFree(path, args.wait, args.pollInterval)
-    return sweepRecordedVerify(s, path, record, true)
+    return sweepRecordedVerify(s, path, record, skipReleaseGrace, true)
   }
   // 겹친 다른 정리가 셸을 닫았거나 사용자가 셸을 끝냈으면 셸이 없어도 그 전에 고친 것이 있을 수 있다. 그래서 나이나 셸과 관계없이 지우기 직전에 언제나 본다.
   // 커밋하면 변경이 없어지므로 HEAD 를 나중에 읽는다
@@ -670,6 +673,7 @@ async function sweepRecordedVerify(s: Sweep, path: string, record: VerifyRecord,
   }
   const unread = brokenOwnerReason(repo)
   if (unread) return keep(unread)
+  if (!(await releaseStillAllowsCleanup(repo, path, args, skipReleaseGrace))) return keep(RELEASED)
   const done = git(repo, "worktree", "remove", "--force", path)
   if (done.code !== 0) return keep(`삭제 실패: ${done.err}`)
   dropVerifyRecord(repo, record.name)
@@ -889,10 +893,9 @@ async function canSkipReleaseGrace(repo: string, path: string, args: Args): Prom
   }
 }
 
-function releaseAllowsCleanup(repo: string, path: string, args: Args): boolean | Promise<boolean> {
-  if (args.removeKept.has(realPath(path))) return true
-  const grace = releaseGraceAt(repo, path)
-  return grace === "none" || (grace === "recent" && canSkipReleaseGrace(repo, path, args))
+function releaseStillAllowsCleanup(repo: string, path: string, args: Args, skipReleaseGrace: boolean): boolean | Promise<boolean> {
+  if (skipReleaseGrace) return canSkipReleaseGrace(repo, path, args)
+  return args.removeKept.has(realPath(path)) || releaseGraceAt(repo, path) === "none"
 }
 
 // 끊긴 worker 로 남기는 이유. 줄 문구는 스펙 REQ1 이 정했다
@@ -976,7 +979,10 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
   if (s.marks === null) return keep("남김 표시 확인 실패", `남김 ${path}: 남김 표시 확인 실패`)
   const mark = s.marks.get(realPath(path))
   if (mark !== undefined) return keep(keepMarkReason(mark), `남김 ${path}: ${keepMarkReason(mark)}`)
-  if (!(await releaseAllowsCleanup(repo, path, args))) return keep(RELEASED, `남김 ${path}: ${RELEASED}`)
+  const forced = args.removeKept.has(realPath(path))
+  const releaseGrace = forced ? "none" : releaseGraceAt(repo, path)
+  const skipReleaseGrace = releaseGrace === "recent"
+  if (releaseGrace === "unknown" || (skipReleaseGrace && !(await canSkipReleaseGrace(repo, path, args)))) return keep(RELEASED, `남김 ${path}: ${RELEASED}`)
   const mine = workersAt(workers, path, terminals)
   // 경로가 worker 행에 없고 띄우기 기록에만 있는 dispatch 의 행도 이 경로의 것이다
   const launchedHere = new Set(launchesAt(repo, path).map((launch) => launch.dispatch))
@@ -993,7 +999,7 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
     // 기록이 남은 채 같은 경로를 worker 가 다시 쓰면 그 worker 의 판정을 따른다
     if (record && mine.length === 0 && launchedHere.size === 0) {
       if (keepUnreadOwner()) return
-      return sweepRecordedVerify(s, path, record)
+      return sweepRecordedVerify(s, path, record, skipReleaseGrace)
     }
   }
   const outsideRun = Boolean(args.run) && mine.length === 0
@@ -1055,7 +1061,7 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
     if (owner) return keep(owner, `남김: ${owner} (${path})`)
     if (keepQueuedWorktree()) return
     if (throwawayOf(repo, path) !== null && keepUnreadOwner()) return
-    return sweepDetached(repo, path, args, terminals, log, report)
+    return sweepDetached(repo, path, args, terminals, log, report, skipReleaseGrace)
   }
   const unfinished = await tempUnfinished(repo, path, args)
   if (unfinished) return keep(unfinished, `남김 ${path}: ${unfinished}`)
@@ -1079,7 +1085,6 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
     if (unread !== null) log(`원격을 받지 못했다: ${unread}. PR 이 MERGED 인 것만 지우고 나머지는 다음 회차에 다시 판단한다`)
   }
   // 머지 없이 CLOSED 가 된 내 PR 의 끝난 dispatch 터미널. 워크트리를 남기더라도 터미널은 닫고 dispatch 를 반납한다
-  const forced = args.removeKept.has(realPath(path))
   const target = realPath(path)
   const dispatches = new Set(launches.map((launch) => launch.dispatch))
   const handles = new Set<unknown>(launches.flatMap((launch) => (launch.terminal ? [launch.terminal] : [])))
@@ -1260,13 +1265,13 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
   // 끝난 worker 의 터미널을 두면 그 판정이 주인이 있다고 보므로 여기서 닫는다. 사용자가 연 셸은 worker 행이 가리키지 않아 닫지 않는다
   if (!forced && !(byPr && (known.length || launchedHere.size))) {
     const own = new Set<unknown>(known.flatMap((row) => [...rowHandles(row)]))
-    if (byNoPr)
+    if (!skipReleaseGrace && byNoPr)
       closeTerminals(
         terminalsAt(terminals, path).filter((handle) => own.has(handle)),
         args.apply,
         log,
       )
-    else if (closing && m.pr) closeForClosedPr(closing, m.pr, args.apply, log, "  ")
+    else if (!skipReleaseGrace && closing && m.pr) closeForClosedPr(closing, m.pr, args.apply, log, "  ")
     releaseDispatches(mine, args.apply, log, "  ")
     const reason = `${m.why}. 바로 지우지 않고 주인 없는 것의 판정(--orphans)에 맡긴다`
     return keep(reason, `남김 ${path}: ${reason}`)
@@ -1296,25 +1301,28 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
     if (now.ok) look = now.value
   }
   const plan = remotePlan(repo, branch, m.pr)
-  if (!(await releaseAllowsCleanup(repo, path, args))) return keep(RELEASED, `남김 ${path}: ${RELEASED}`)
   // 경로의 터미널은 끝난 워크트리(PR MERGED, PR 없이 끝남)일 때만 모두 닫는다. cherry 로만 판정한 브랜치는 막 만든 브랜치일 수 있다.
   // 머지 없이 CLOSED 가 된 내 PR 이면 그 dispatch 가 쓴 터미널만 닫는다
   // 끝난 탭은 위의 확인에서 열린 터미널로 세지 않았다. 셸이 다시 열렸으면 다른 터미널을 닫기 전에 멈춘다
   const seen = terminals
-  const revived = closeExitedTabs(seen, path, args.apply, log)
-  if (revived) return keep(revived, `남김 ${path}: ${revived}`)
-  if (byDone) closeTerminals(openAt(seen, path), args.apply, log)
-  else if (closing && m.pr) {
-    // 끝난 탭은 위에서 이미 닫았다
-    const tabs = exitedAt(seen, path)
-    const left = closing.filter((handle) => !tabs.includes(handle))
-    closeForClosedPr(left, m.pr, args.apply, log, "  ")
+  if (!(await releaseStillAllowsCleanup(repo, path, args, skipReleaseGrace))) return keep(RELEASED, `남김 ${path}: ${RELEASED}`)
+  if (!skipReleaseGrace) {
+    const revived = closeExitedTabs(seen, path, args.apply, log)
+    if (revived) return keep(revived, `남김 ${path}: ${revived}`)
+    if (byDone) closeTerminals(openAt(seen, path), args.apply, log)
+    else if (closing && m.pr) {
+      // 끝난 탭은 위에서 이미 닫았다
+      const tabs = exitedAt(seen, path)
+      const left = closing.filter((handle) => !tabs.includes(handle))
+      closeForClosedPr(left, m.pr, args.apply, log, "  ")
+    }
   }
   releaseDispatches(mine, args.apply, log, "  ")
   // 남은 프로세스를 끌지 정하는 판정. 터미널은 위에서 닫으므로 화면은 보지 않는다. PR 없이 끝난 워크트리는 화면까지 보고 이미 done 이다
   const finished = byDone ? judge({ rows: mine, pr: byPr ? (m.pr ?? { state: "MERGED" }) : "none", ahead: 0 }) : null
   if (!args.apply) {
     const pids = holderPids(path, REAL_HOST)
+    if (skipReleaseGrace && pids.length) return keep(RELEASED, `남김 ${path}: ${RELEASED}`)
     if (pids.length && byDone && onlyIdleShells(pids, REAL_HOST)) {
       log(`  남은 프로세스 ${pids.length} 개가 유휴 셸뿐이면 그 Orca 터미널을 닫고 다시 시도한다`)
     } else if (pids.length && args.killHolders) {
@@ -1335,7 +1343,8 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
   }
 
   let next: string | null = null
-  let pids = await waitFree(path, args.wait, args.pollInterval)
+  let pids = skipReleaseGrace ? holderPids(path, REAL_HOST) : await waitFree(path, args.wait, args.pollInterval)
+  if (skipReleaseGrace && pids.length) return keep(RELEASED, `남김 ${path}: ${RELEASED}`)
   if (pids.length && byDone && onlyIdleShells(pids, REAL_HOST)) {
     // worker 를 반납한 뒤나 워크트리를 화면에서 열 때 Orca 가 띄운 빈 셸이 폴더를 붙잡는다. 터미널과 worker 를 다시 읽어 그 터미널을 닫는다.
     // 소유 상태는 캐시를 거치지 않고 새로 읽는다. 기다리는 사이 사용자가 넘겨받았을 수 있다
@@ -1386,14 +1395,15 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
   if (keepQueuedWorktree()) return
   if (orphan && !(await checkOrphanUse())) return
   if (nestedWorktrees(repo, path).length) return keep("안에 다른 워크트리가 있다", `건너뜀 ${path}: 안에 다른 워크트리가 있다`)
-  const used = usedAfterTabs(seen, path)
+  if (!(await releaseStillAllowsCleanup(repo, path, args, skipReleaseGrace))) return keep(RELEASED, `남김 ${path}: ${RELEASED}`)
+  const used = skipReleaseGrace ? null : usedAfterTabs(seen, path)
   if (used) return keep(used, `남김 ${path}: ${used}`)
   // after-cleanup 은 저장소의 정리가 끝난 뒤 cleanup-sweep.ts 가 한 번 낸다. 워크트리마다 또 나지 않게 한다
   const removeArgs = [path, "--delete-branch", "--skip-event", "--look", look, ...(m.mergedHead ? ["--merged-head", m.mergedHead] : [])]
   if (args.notMain !== undefined) removeArgs.push("--not-main", args.notMain)
   for (const ref of received) removeArgs.push("--fetched", ref)
   // remove-worktree.ts 는 OMC session-end hook 이 끝나기를 ORCH_HOOK_WAIT 초(기본 180)까지 기다린다
-  const removed = await removeWorktree(removeArgs, args.removeTimeoutSec)
+  const removed = await removeWorktree(removeArgs, args.removeTimeoutSec, skipReleaseGrace)
   const said = removed.out || removed.err
   log(`  ${said.replaceAll("\n", "\n  ")}`)
   if (removed.code !== 0) {

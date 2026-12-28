@@ -19,6 +19,7 @@ import {
   gone,
   has,
   hook,
+  idleShell,
   inWorld,
   lacks,
   runSweep,
@@ -28,7 +29,7 @@ import {
   worktree,
 } from "../../../tests/fixtures/cleanup-sweep.ts"
 import { orphanGit, type OrphanGit } from "../../../tests/fixtures/orphan-git.ts"
-import { ageOrphans, ageTemps, answerNotPushed, commitIn, plainTemp, recordTemp } from "../../../tests/fixtures/temp-worktrees.ts"
+import { ageOrphans, ageTemps, answerNotPushed, commitIn, onRemover, plainTemp, recordTemp } from "../../../tests/fixtures/temp-worktrees.ts"
 import { KEEP_FILE, recordKeep } from "../../lib/cleanup/keep-records.ts"
 import { lockText, MARK_NOTICE_MS } from "../../lib/cleanup/keep-until.ts"
 import { sendTempNotice } from "../../lib/cleanup/orphan-notice.ts"
@@ -257,6 +258,39 @@ describe("조건이 찬 남김 표시", () => {
     has(out, "남김 표시가 풀린 지 하루가 지나지 않았다")
     assert.deepEqual(sweepCalls("terminal close"), [])
   })
+
+  for (const scenario of ["반납 뒤 열린 빈 터미널", "반납 뒤 생긴 프로세스", "삭제 명령이 시작된 뒤 열린 터미널"] as const) {
+    test(`머지된 작업의 유예를 건너뛴 뒤 사용 중이면 워크트리를 남긴다 (${scenario})`, async () => {
+      const path = spent("released-worker")
+      squashMerge("released-worker", path)
+      inWorld(() => saveEntries(fx.repo, {}, { released: { [path]: new Date().toISOString() } }))
+      fx.workers = [{ dispatchId: "ctx_released", workerState: "succeeded", dispatchStatus: "completed", resource: { worktreeId: `x::${path}`, releaseState: "retained" } }]
+      fx.runs = { run_x: fx.workers }
+      const shell = idleShell(path, "term_released")
+      if (scenario === "반납 뒤 열린 빈 터미널") {
+        fx.spawnOnRelease = shell
+      } else if (scenario === "반납 뒤 생긴 프로세스") {
+        fx.answers.set(join(fx.bin, "orca"), (args) => {
+          if (args[1] === "worker-release") {
+            const file = join(fx.tmp, "state.json")
+            const state = JSON.parse(readFileSync(file, "utf8"))
+            state.processes.push({ pid: 502, cwd: path, command: "node server.js" })
+            writeFileSync(file, JSON.stringify(state))
+          }
+          return null
+        })
+      } else {
+        onRemover(path, () => {
+          fx.terminals = [{ handle: shell.handle, worktreePath: path }]
+          fx.processes = shell.processes
+        })
+      }
+      const out = await judge("--run", "run_x", "--kill-holders")
+      exists(path, out)
+      assert.deepEqual(sweepCalls("terminal close"), [])
+      assert.deepEqual(sweepCalls("kill"), [])
+    })
+  }
 
   test("다시 표시하면 푼 기록을 지운다", async () => {
     const path = await mergedWorker("again")
