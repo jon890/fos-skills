@@ -1,7 +1,8 @@
 // queue.up_to_date_when 이 risky 일 때, 기준 브랜치에 뒤처진 PR 을 최신화해야 하는지 정한다(설계 docs/features/merge/merge-readiness/technical-design.md 의 "설정").
 // 머지 큐, 묶을 PR 고르기, 상주 루프의 최신화가 함께 쓴다. 뒤처졌는지는 부르는 쪽이 먼저 본다.
 // 위험한 PR 은 queue.verification_carry_over 의 reverify_paths 나 reverify_labels 에 맞는 PR 이다. 라벨이나 파일을 읽지 못해도 위험한 것으로 본다.
-// 위험한 PR 이라도 봇만 바꾼 겹침(bot_overlap)으로 앞 독립 검증을 이어 쓰고 있으면 최신화를 요구하지 않는다. 통과한 독립 검증이 없으면 이 예외도 없다
+// 위험한 PR 이라도 봇만 바꾼 겹침(bot_overlap)으로 앞 독립 검증을 이어 쓰고 있으면 최신화를 요구하지 않는다. 통과한 독립 검증이 없으면 이 예외도 없다.
+// 봇이 바꿨는지 확인하지 못한 버전 번호의 겹침(versions)이 있으면 면제하지 않는다
 
 import { carriedCommit } from "../../core/merge-readiness.ts"
 import { verificationCarryOverOf } from "../../core/queue-settings.ts"
@@ -31,7 +32,7 @@ export async function riskyUpdate(target: PrTarget, baseSha: string, read: ReadO
   if (risk === null || !carry.botOverlap) return risk
   const { reasons, snapshot } = await checkReadiness(target, { scope: "full", only: ["verification"], mergesBase: true }, read)
   const carried = carriedCommit(snapshot.facts)
-  return reasons.length === 0 && carried?.botOnly && (!carried.needsBase || carried.withoutBase) ? null : risk
+  return reasons.length === 0 && carried?.botOnly && !carried.versions && (!carried.needsBase || carried.withoutBase) ? null : risk
 
   async function riskOf(): Promise<string | null> {
     const files = touchedFiles(target.repo, baseSha, target.head)
