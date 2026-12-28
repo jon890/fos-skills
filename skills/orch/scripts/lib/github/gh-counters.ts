@@ -49,7 +49,7 @@ export function counterHeaders(text: string): CounterHeaders | null {
 
 const live = (counter: GhCounter, now: number) => counter.reset * 1000 > now
 
-// own 은 같은 조회 종류가 마지막으로 든 카운터인가
+// own 은 같은 조회 종류가 마지막으로 든 카운터거나, 어느 종류의 것인지 잊어 주인을 기다리는 카운터인가
 function sameCounter(counter: GhCounter, own: boolean, seen: CounterHeaders, now: number): boolean {
   if (counter.resource !== seen.resource || Math.abs(counter.reset - seen.reset) > RESET_JITTER_SEC) return false
   if (counter.resource !== "core") return true
@@ -62,17 +62,24 @@ export function noteResponse(share: GhCounterShare, kind: string, seen: CounterH
   const counters = share.counters.filter((counter) => live(counter, now))
   const kinds = Object.fromEntries(Object.entries(share.kinds).filter(([, last]) => counters.some((counter) => counter.id === last.id)))
   if (seen.reset * 1000 <= now) return { ...share, counters, kinds }
-  const [match] = counters.filter((counter) => sameCounter(counter, counter.id === kinds[kind]?.id, seen, now)).toSorted((a, b) => Math.abs(a.used - seen.used) - Math.abs(b.used - seen.used))
+  const held = new Set(Object.values(kinds).map((last) => last.id))
+  const own = (counter: GhCounter) => counter.id === kinds[kind]?.id || !held.has(counter.id)
+  const [match] = counters.filter((counter) => sameCounter(counter, own(counter), seen, now)).toSorted((a, b) => Math.abs(a.used - seen.used) - Math.abs(b.used - seen.used))
   if (match) {
     const next = { ...match, limit: seen.limit, used: Math.max(match.used, seen.used), remaining: Math.min(match.remaining, seen.remaining), at: now }
     const before = kinds[kind]?.id === match.id ? kinds[kind].remaining : seen.remaining
-    return { ...share, counters: counters.map((counter) => (counter === match ? next : counter)), kinds: { ...kinds, [kind]: { id: match.id, remaining: Math.min(before, seen.remaining) } } }
+    const moved = { ...kinds, [kind]: { id: match.id, remaining: Math.min(before, seen.remaining) } }
+    // 이 창에서 처음 묻는 종류가 빨리 는 값을 받으면 같은 카운터가 새 카운터로 적힌다. 앞 종류가 그리로 옮겨 아무도 가리키지 않게 된 카운터는 버린다.
+    // 남은 수가 많은 채로 두면 헤더를 볼 수 없는 조회가 초기화 시각까지 쉬지 않는다
+    const left = kinds[kind]?.id
+    const stale = (counter: GhCounter) => counter.id === left && counter.used < seen.used && !Object.values(moved).some((last) => last.id === left)
+    return { ...share, counters: counters.filter((counter) => !stale(counter)).map((counter) => (counter === match ? next : counter)), kinds: moved }
   }
   // 사용 수가 훨씬 적은 응답이 와 초기화 시각이 같은 카운터가 이제야 둘로 갈렸으면, 하나로 보던 동안 적은 조회 종류는 어느 쪽인지 모른다. 잊고 다음 응답에서 다시 배운다
   // 훨씬 많은 응답이면 갈린 것이 아니라 그사이 빨리 는 것일 수 있다. 그때 잊으면 서로 앞 카운터를 잃어 카운터가 계속 늘어난다
   const twins = counters.filter((counter) => counter.resource === seen.resource && counter.used > seen.used && Math.abs(counter.reset - seen.reset) <= RESET_JITTER_SEC).map((counter) => counter.id)
   const kept = Object.fromEntries(Object.entries(kinds).filter(([, last]) => !twins.includes(last.id)))
-  const id = `${seen.resource}-${seen.reset}-${now}`
+  const id = `${seen.resource}-${seen.reset}-${now}-${seen.used}`
   return { ...share, counters: [...counters, { id, ...seen, at: now }], kinds: { ...kept, [kind]: { id, remaining: seen.remaining } } }
 }
 
@@ -108,6 +115,12 @@ export function recordResponse(root: string, account: string, host: string, kind
 // 이 조회 종류가 마지막으로 든 카운터. 모르거나 창이 지났으면 undefined 다
 export function counterOf(share: GhCounterShare, kind: string): GhCounter | undefined {
   return share.counters.find((counter) => counter.id === share.kinds[kind]?.id)
+}
+
+// 이 종류가 직접 받은 값이 카운터의 지금 값과 이어지는가. 아니면 다른 카운터가 하나로 묶여 있을 수 있다
+export function settled(share: GhCounterShare, kind: string): boolean {
+  const counter = counterOf(share, kind)
+  return counter !== undefined && share.kinds[kind].remaining - counter.remaining <= LATE_USED
 }
 
 // 두 조회 종류가 다른 카운터인 것이 확실한가. 하나라도 모르면 거짓이다

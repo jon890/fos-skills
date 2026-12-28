@@ -10,7 +10,7 @@ import { git, mainCheckout } from "../lib/git.ts"
 import { apiHostname, ghResource } from "../lib/github/gh.ts"
 import { callKind, ghLogFile, queryKind } from "../lib/github/gh-budget.ts"
 import type { GhCounter, GhCounterShare } from "../lib/github/gh-counters.schema.ts"
-import { counterHeaders, counterOf, noteResponse, readCounters, recordResponse, reserveFor } from "../lib/github/gh-counters.ts"
+import { counterHeaders, counterOf, noteResponse, readCounters, recordResponse, reserveFor, settled } from "../lib/github/gh-counters.ts"
 import { parseGhCall, type GhCall } from "../lib/github/gh-log.schema.ts"
 import { activeMark, clockOf, machineAccountKey, machineGhDir, readMarks } from "../lib/github/gh-rate-limit.ts"
 import { outside } from "../lib/github/outside.ts"
@@ -80,14 +80,14 @@ const spent = (call: GhCall) => !call.cacheHit && !call.notModified && !call.ref
 // 기록 한 줄의 한도 자원. 기록에는 인자가 없어 명령과 REST 종류로 정한다
 const resourceOf = (call: GhCall) => ghResource(call.command === "api" ? ["api", call.endpoint ?? ""] : call.command.split(" "))
 
-// 카운터마다 한 번만 묻는다. 어느 조회가 어느 카운터인지는 앞 응답들이 알려 준다. 처음이라 모르면 PR 목록과 실행 목록을 하나씩 묻는다(2026-12-28 실측으로 서로 다른 카운터였다)
+// 카운터마다 한 번만 묻는다. 어느 조회가 어느 카운터인지는 앞 응답들이 알려 준다. 앞 응답이 지금 값과 멀면 두 카운터가 하나로 묶인 것일 수 있어 다시 묻는다. 처음이라 모르면 PR 목록과 실행 목록을 하나씩 묻는다(2026-12-28 실측으로 서로 다른 카운터였다)
 function probe(repo: string, slug: string | null, share: GhCounterShare, now: number): { share: GhCounterShare; read: Set<string>; asked: Map<string, number>; lines: string[] } {
   const queries = [...(slug ? [[`repos/${slug}/pulls?per_page=1`], [`repos/${slug}/actions/runs?per_page=1`]] : [["user"]]), ["graphql", "-f", "query=query{viewer{login}}"]]
   const asked = new Map<string, number>()
   const lines: string[] = []
   for (const query of queries) {
     const kind = queryKind(["api", ...query])
-    if (asked.has(counterOf(share, kind)?.id ?? "")) continue
+    if (asked.has(counterOf(share, kind)?.id ?? "") && settled(share, kind)) continue
     const done = outside().counterHead(query, repo)
     const seen = counterHeaders(done.stdout)
     if (!seen || seen.reset * 1000 <= now) {

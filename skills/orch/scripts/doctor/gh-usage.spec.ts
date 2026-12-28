@@ -167,6 +167,21 @@ test("묻는 조회들이 같은 카운터인 것을 알면 한 번만 묻는다
   assert.equal(asked.filter((line) => line.includes("/pulls")).length, 2)
 })
 
+test("창이 같은 때 시작해 하나로 보이던 두 카운터는, 한쪽이 갑자기 늘면 둘 다 다시 물어 나눠 보인다", async () => {
+  const repo = repoWithCalls("here", 0)
+  writeFileSync(join(repo, "machine.json"), JSON.stringify({ limits: { github_rest_reserve: 1000 } }))
+  let used = { pulls: 1, runs: 1 }
+  const answer: Answer = (argv, cwd) => {
+    const line = argv.join(" ")
+    return line.includes("/pulls") ? head("core", used.pulls, RESET) : line.includes("/actions/runs") ? head("core", used.runs, RESET) : answers([])(argv, cwd)
+  }
+  await usage(["--repo", repo], repo, answer)
+  used = { pulls: 4100, runs: 20 }
+  const done = await usage(["--repo", repo], repo, answer)
+  const lines = done.stdout.split("\n").filter((line) => line.startsWith("GH-COUNTER github.com core"))
+  assert.deepEqual(lines.map((line) => /used=\d+/.exec(line)![0] + / blocked=\S+/.exec(line)![0]).toSorted(), ["used=20 blocked=no", "used=4100 blocked=reserve"])
+})
+
 test("최근 한 시간을 저장소, 부른 곳, 명령마다 실제 호출, 304, 거절, 보내지 않은 것으로 나눠 많은 순으로 보이고 회사용 서버는 따로 보인다", async () => {
   const repo = repoWithCalls("here", 0)
   const other = repoWithCalls("company", 0)

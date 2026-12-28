@@ -92,6 +92,23 @@ test("하나로 묶인 두 카운터 가운데 한쪽이 모자라도, 다른 �
 test("두 조회가 번갈아 물으며 사용 수가 빠르게 늘어도, 헤더를 볼 수 없는 조회도 쉰다", (t) => {
   const steps = Array.from({ length: 11 }, (_, i) => [i % 2 ? "files" : "pulls", i * 30, 1 + i * 450] as const)
   assert.equal(holdAfter(t, steps, "issues comments", false), true)
+  // 이 창에서 처음 묻는 종류가 크게 는 값을 받은 때
+  const first = [
+    ["pulls", 0, 1],
+    ["files", 60, 4100],
+    ["pulls", 61, 4101],
+  ] as const
+  assert.equal(holdAfter(t, first, "issues comments", false), true)
+  // 두 카운터가 갈라져 앞 종류를 잊은 바로 뒤에 둘 다 크게 는 때
+  const split = [
+    ["pulls", 0, 1000],
+    ["files", 0, 1000],
+    ["runs", 60, 20],
+    ["pulls", 120, 3500],
+    ["files", 125, 4400],
+    ["runs", 180, 4100],
+  ] as const
+  assert.equal(holdAfter(t, split, "issues comments", false), true)
 })
 
 test("초기화 시각이 지난 카운터는 버리고 새 응답으로 다시 안다", () => {
