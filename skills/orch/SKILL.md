@@ -7,7 +7,7 @@ description: |
   다른 저장소의 일은 `orch request send` 로 그 저장소 메인 세션에 맡긴다.
   Orca 명령과 worker 생명 주기는 `orchestration` 스킬이 맡는다.
 metadata:
-  version: "0.273.0"
+  version: "0.275.0"
 ---
 
 # foreman

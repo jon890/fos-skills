@@ -60,6 +60,21 @@ test("PR 을 넘긴 뒤 작업 폴더를 옮겨도 넘긴 쪽이 기다리는 �
   assert.equal(readJoin(join(repo, ".foreman/state/queue-join/a/reply.json"))?.status, "merged")
 })
 
+test("머지 큐가 끝날 때까지 남은 넘김에 이 큐가 낸 머지 전 명령이 있으면 거절과 함께 알린다", (t) => {
+  const state = new StepState(parseArgs(["1"]))
+  state.joinDir = tempDir("queue-join-", t)
+  offer(state.joinDir, 2)
+  state.joinLater.set("2", performance.now() + 60_000)
+  const ran = { head: "a".repeat(40), base: "b".repeat(40) }
+  state.commandsDone.set("2", ran)
+
+  closeJoins(state, "큐가 끝났다")
+
+  const declined = readJoin(joinFile(state.joinDir, 2))
+  assert.equal(declined?.status, "declined")
+  assert.deepEqual(declined.ran, ran)
+})
+
 test("상주 루프가 다시 넘긴 PR 은 보지 않고, 직접 건 큐가 새로 넘긴 PR 은 다시 본다", (t) => {
   const state = new StepState(parseArgs(["1"]))
   state.joinDir = tempDir("queue-join-", t)
