@@ -52,16 +52,37 @@ function asksModel(args: string[]): boolean {
   return !HARMLESS.has(args[at] ?? "")
 }
 
-function callsCodex(lexer: Lexer | null, scripts = new Scripts(), seen = new Set<Lexer>()): boolean {
+// 실제로 실행되는 명령(감싼 셸과 `sh -c` 의 글 안까지) 가운데 test 가 참인 것이 있는가. program 은 파일 이름, args 는 그 뒤의 낱말이다
+export function someCommand(lexer: Lexer | null, test: (program: string, args: string[]) => boolean, scripts = new Scripts(), seen = new Set<Lexer>()): boolean {
   if (!lexer || seen.has(lexer)) return false
   seen.add(lexer)
   return lexer.commands.some(({ words }) => {
     const { at } = commandAt(words)
     const { starts, script } = layers(words, at)
     const last = starts.at(-1)
-    if (last !== undefined && words[last] && programName(words[last].text) === "codex" && asksModel(words.slice(last + 1).map((word: Word) => word.text))) return true
-    return script !== null && callsCodex(scripts.read(script), scripts, seen)
+    if (
+      last !== undefined &&
+      words[last] &&
+      test(
+        programName(words[last].text),
+        words.slice(last + 1).map((word: Word) => word.text),
+      )
+    )
+      return true
+    return script !== null && someCommand(scripts.read(script), test, scripts, seen)
   })
+}
+
+const callsCodex = (lexer: Lexer | null): boolean => someCommand(lexer, (program, args) => program === "codex" && asksModel(args))
+
+// 동기 조회를 훅의 제한 시간 안에서 부른다. 시간을 넘기거나 실패하면 null 이다. TERM 을 무시하는 프로그램이 훅을 붙잡지 않게 KILL 로 끊는다
+export function withinHook(action: () => string | null): string | null {
+  const runner = currentRunner()
+  try {
+    return withRunDeadline(performance.now() + LOOKUP_MS, () => withRun((argv, opts) => runner(argv, { ...opts, killSignal: "SIGKILL" }), action))
+  } catch {
+    return null
+  }
 }
 
 // 상한을 먼저 본다. 루프가 적어 둔 값이면 파일만 읽는다. worker 확인은 orca 를 부른다
@@ -70,9 +91,7 @@ async function denial(): Promise<string | null> {
   if (!handle) return null
   const deadline = Date.now() + LOOKUP_MS
   try {
-    const runner = currentRunner()
-    // TERM 을 무시하는 프로그램이 훅을 붙잡지 않게 KILL 로 끊는다
-    const capped = withRunDeadline(performance.now() + LOOKUP_MS, () => withRun((argv, opts) => runner(argv, { ...opts, killSignal: "SIGKILL" }), codexCapBlock))
+    const capped = withinHook(codexCapBlock)
     if (!capped) return null
     const workers = await activeWorkers([handle], { deadline })
     if (!workers.ok || !workers.found.has(handle)) return null

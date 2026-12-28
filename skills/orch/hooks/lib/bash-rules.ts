@@ -136,6 +136,7 @@ export const BASH_RULES: readonly BashRule[] = [
   { file: "block-tool-results.ts", needs: all(/tool-results/) },
   { file: "block-gh-poll.ts", needs: needsGhPoll },
   { file: "block-codex-exec.ts", needs: all(/codex/) },
+  { file: "block-codex-wake.ts", needs: all(/orchestration/, /send|reply/) },
 ]
 
 // 원문, 따옴표와 역슬래시를 뺀 글 두 벌을 이어 낸다. 줄 잇기는 규칙마다 공백으로 바꾸거나 지우므로 둘 다 둔다

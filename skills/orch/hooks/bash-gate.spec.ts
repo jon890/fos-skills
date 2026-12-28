@@ -36,6 +36,7 @@ import { main as workerDone } from "./block-worker-done.ts"
 import { main as workerTerminalSend } from "./block-worker-terminal-send.ts"
 import { main as worktreePath } from "./block-worktree-path.ts"
 import { main as codexExec } from "./block-codex-exec.ts"
+import { main as codexWake } from "./block-codex-wake.ts"
 import { main as zshFlags } from "./block-zsh-flags.ts"
 import { BASH_RULES, matchingRules, type BashRule } from "./lib/bash-rules.ts"
 import { main as requireSpecLine } from "./require-spec-line.ts"
@@ -66,6 +67,7 @@ const MAINS: Record<string, (readInput: () => string) => number | Promise<number
   "block-tool-results.ts": toolResults,
   "block-gh-poll.ts": ghPoll,
   "block-codex-exec.ts": codexExec,
+  "block-codex-wake.ts": codexWake,
 }
 
 // 규칙마다 걸리는 명령과, 비슷하지만 걸리지 않는 명령
@@ -175,6 +177,10 @@ const CASES: Record<string, { deny: string[]; pass: string[] }> = {
     deny: ["codex exec 'diff 를 리뷰해라'", "cd /x && codex review --base main", "bash -c 'codex exec hi'"],
     pass: ["codex login status", "codex --version", "echo codex exec", "rg 'codex exec' docs"],
   },
+  "block-codex-wake.ts": {
+    deny: [`orca orchestration send --to dispatch:${DISPATCH} --body hi`, "cd /x && $ORCA orchestration reply --id msg_q --body hi"],
+    pass: ["orca orchestration send --to run:r --body hi", "orca orchestration reply --id msg_other --body hi", "echo orca orchestration send --to dispatch:x"],
+  },
 }
 
 let fx: Fixture
@@ -195,7 +201,11 @@ before(() => {
   const listed = { ok: true, result: { workers: [{ agentTerminalHandle: HANDLE, dispatchId: DISPATCH, runId: "run" }], page: {}, scope: { source: "all" } } }
   machine = { ORCH_MACHINE_DIR: join(fx.root, "machine"), ORCH_MACHINE_CONFIG: join(fx.root, "machine.json") }
   codexWeekly(machine)
-  orca = fakeBin(fx.root, "fake-orca", [{ args: ["worker-list"], stdout: JSON.stringify(listed) }])
+  orca = fakeBin(fx.root, "fake-orca", [
+    { args: ["worker-list"], stdout: JSON.stringify(listed) },
+    { args: ["worker-show"], stdout: JSON.stringify({ ok: true, result: { dispatch: { id: DISPATCH }, worker: { startOptions: { agent: "codex" } } } }) },
+    { args: ["inbox"], stdout: JSON.stringify({ ok: true, result: { messages: [{ id: "msg_q", from_handle: `dispatch:${DISPATCH}` }] } }) },
+  ])
 })
 after(() => rmSync(fx.root, { recursive: true, force: true }))
 
@@ -351,6 +361,7 @@ const LONG: Record<string, Long[]> = {
   "require-spec-line.ts": of("1", ")", "(("),
   "block-review-cap-comment.ts": of("1", ";", "a;", "cd a;"),
   "block-worktree-path.ts": of("x=$x$x;", "for i in 1; do ", "cd a;", "cd $x;", "cd -;"),
+  "block-codex-wake.ts": [...NESTED, ...of("{ ", "env ")],
   "block-codex-exec.ts": [...NESTED, ...of("{ ", "env ")],
   "block-direct-merge.ts": [...of("1", ")", "((", "( ", "cd a;"), { each: (i) => `cd d${i};`, count: 40 }],
   "block-unqueued-heavy.ts": [...NESTED, ...of("{ ", ["${x:-", "}"], "env --watch ")],
