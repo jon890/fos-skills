@@ -22,7 +22,7 @@ const LIST = "<!-- orch-completion-checklist -->\n- [x] 새 일 하나\n- [x] �
 const COMPLETES = `<!-- orch-completes-issue -->\n${ISSUE}`
 
 type Edit = { at: string; editor: string; body: string; deleted?: boolean }
-type Doc = { id: string; url: string; number: number; body: string; created: string; author: string; edits: Edit[] }
+type Doc = { id: string; url: string; number: number; body: string; created: string; author: string; edits: Edit[]; unreadable?: boolean }
 type Comment = { id: number; login: string; body: string; edited?: boolean }
 type World = {
   issue: Doc & { state: string; updated: number }
@@ -90,7 +90,7 @@ function github(w: World) {
     createdAt: d.created,
     lastEditedAt: d.edits[0]?.at ?? null,
     author: actor(d.author),
-    userContentEdits: { nodes: d.edits.map((e) => ({ editedAt: e.at, deletedAt: e.deleted ? e.at : null, diff: e.body, editor: actor(e.editor) })) },
+    userContentEdits: d.unreadable ? null : { nodes: d.edits.map((e) => ({ editedAt: e.at, deletedAt: e.deleted ? e.at : null, diff: e.body, editor: actor(e.editor) })) },
   })
   const page = { hasNextPage: false, endCursor: null }
   const events = () => ({
@@ -221,6 +221,19 @@ test("머지된 PR 이 이슈 전체 완료를 적었으면 그 PR 번호를 근
   const [, second] = await rounds(fixture(), w, 2)
   assert.equal(second.closed?.length, 1, candidate(second)?.hold)
   assert.match(w.comments.at(-1)!.body, /PR #9/)
+})
+
+test("편집 기록을 읽지 못한 PR 은 근거에서만 빼고, 다른 근거로는 닫는다", async () => {
+  const w = world()
+  w.prs = [mergedPr({ unreadable: true })]
+  await rounds(fixture(), w, 2)
+  assert.equal(closes(w), 1)
+  assert.doesNotMatch(w.comments.at(-1)!.body, /PR #9/)
+  const only = world()
+  Object.assign(only.issue, { body: "글", edits: [] })
+  only.prs = [mergedPr({ unreadable: true })]
+  await rounds(fixture(), only, 2)
+  assert.deepEqual(only.writes, [])
 })
 
 test("쓰기 권한자가 지금 개정을 승인하면 외부 기여자의 근거로 닫고, 고친 승인이나 옛 개정의 승인은 받지 않는다", async () => {

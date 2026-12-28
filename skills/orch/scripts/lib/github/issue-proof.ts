@@ -49,8 +49,10 @@ const EVENTS = 50
 const quote = JSON.stringify
 const user = (who: Actor): Login => (who?.__typename === "User" ? who.login : null)
 
+const readable = (node: Body) => [node.id, node.url, node.body, node.createdAt].every((v) => typeof v === "string") && !!node.userContentEdits
+
 function doc(node: Body): Doc {
-  if (![node.id, node.url, node.body, node.createdAt].every((v) => typeof v === "string") || !node.userContentEdits) throw new Error("본문이나 편집 기록을 읽지 못했다")
+  if (!readable(node) || !node.userContentEdits) throw new Error("본문이나 편집 기록을 읽지 못했다")
   return {
     url: node.url,
     id: node.id,
@@ -102,7 +104,9 @@ export async function readIssueProof(slug: string, number: number, query: (text:
       for (const event of issue.timelineItems.nodes) {
         if (event.__typename === "ReopenedEvent") proof.reopened = { id: event.id!, at: event.createdAt! }
         const pr = event.source
-        if (pr?.__typename !== "PullRequest" || pr.state !== "MERGED" || !pr.mergedAt || pr.repository.nameWithOwner.toLowerCase() !== slug.toLowerCase()) continue
+        if (pr?.__typename !== "PullRequest" || pr.state !== "MERGED" || !pr.mergedAt || pr.repository?.nameWithOwner.toLowerCase() !== slug.toLowerCase()) continue
+        // 읽지 못한 PR 은 근거로 쓰지 않을 뿐이다. 그 PR 하나가 다른 근거까지 막지 않게 한다
+        if (!readable(pr)) continue
         if (!proof.merged.some((one) => one.id === pr.id)) proof.merged.push({ ...doc(pr), mergedAt: pr.mergedAt })
       }
       events = nextCursor(issue.timelineItems)
