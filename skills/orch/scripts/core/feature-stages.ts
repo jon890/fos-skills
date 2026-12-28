@@ -122,16 +122,20 @@ export function openFeatureStageLine<T extends { text: string; done: boolean }>(
   })
 }
 
-// 다음에 진행할 끝나지 않은 줄. 보통은 첫 줄이다. 첫 줄이 구현 뒤 단계(verify, docs-consolidate)이고 뒤에 열린 구현 단계 줄이 있으면 그 구현 줄이다.
-// 남은 구현 때문에 열어 둔 verify 줄이 다음 차수 줄 앞에 남는다. `[ask]`, `[wait]` 줄과 기능 단계가 아닌 줄에서는 멈춘다.
+// 남은 구현 때문에 열어 둔 줄인가. `[ask]`, `[wait]` 가 아닌 verify, docs-consolidate 줄이다
+function heldStageLine(text: string): boolean {
+  const stage = featureStageOfLine(text)
+  return !/^\s*\d+[.)]?\s+\[(?:ask|wait)/.test(text) && Boolean(stage) && ORDER.indexOf(stage!.name) > ORDER.indexOf("implementation")
+}
+
+// 다음에 진행할 끝나지 않은 줄. 보통은 첫 줄이다. 첫 줄이 열어 둔 구현 뒤 단계(heldStageLine)이고 뒤에 열린 구현 단계 줄이 있으면 그 구현 줄이다.
+// 그 사이에 다른 끝나지 않은 줄(대기, 사용자 확인, 앞 단계)이 있으면 그 줄에서 멈춘다.
 // 다른 세션 PR 연결(core/feature-link.ts)과 자동 진행(lib/advance/auto-advance.ts)이 함께 쓴다
 export function nextPendingStep<T extends { text: string; done: boolean }>(steps: T[]): T | undefined {
   const open = steps.filter((step) => !step.done)
-  const first = open[0]
-  if (!first || /^\s*\d+[.)]?\s+\[(?:ask|wait)/.test(first.text)) return first
-  const stage = featureStageOfLine(first.text)
-  if (!stage || ORDER.indexOf(stage.name) <= ORDER.indexOf("implementation")) return first
-  return open.find((step) => featureStageOfLine(step.text)?.name === "implementation") ?? first
+  const at = open.findIndex((step) => featureStageOfLine(step.text)?.name === "implementation")
+  if (at < 1 || !heldStageLine(open[0].text)) return open[0]
+  return open.slice(1, at).find((step) => !heldStageLine(step.text)) ?? open[at]
 }
 
 export function isFeatureItem(item: Record<string, unknown>): boolean {
