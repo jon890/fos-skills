@@ -208,3 +208,17 @@ test("5/5 가 끝난 뒤 4/5 에 연결한 다른 세션 PR 은 끝난 5/5 줄�
   const plan = advanceLines(steps, [four], [{ name: "implementation", part: 4, total: 5 }], { pr: "99", auto: true })
   assert.equal(plan.add, null)
 })
+
+test("verify 가 열린 채 다음 차수 줄이 뒤에 있어도 implementation 2/2 verify worker 는 두 줄을 이어받고 그 PR 머지로 모두 끝난다", (t) => {
+  const repo = tempDir("feature-split-", t)
+  const item = featureItem([{ ...row(1, 1201), "feature-steps": "3,4" }], "3. 기능 implementation 1/2")
+  item.details.push({ text: "4. 기능 verify", done: false })
+  merge(repo, item, "1201", false)
+  const board = { items: [item] }
+  const added = applyOp({ kind: "worker-add", id: item.id, role: "impl", fields: { worktree: "pr2", pr: "1202" }, featureStages: ["기능 implementation 2/2", "기능 verify"] } as never, board as never)
+  assert.ok(added.ok, JSON.stringify(added))
+  const taken = (board.items[0].workers as Row[]).find((worker) => worker.worktree === "pr2")!
+  assert.equal(taken["feature-steps"], "5,4", "열린 verify 줄을 맡지 않고 새 줄을 만들었다")
+  const { lines } = merge(repo, board.items[0], "1202", false)
+  assert.deepEqual(lines.slice(2, 5), ["✓ 3. 기능 implementation 1/2", "✓ 4. 기능 verify", "✓ 5. 기능 implementation 2/2 (앞 사건: #1201 merge)"])
+})

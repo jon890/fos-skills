@@ -192,6 +192,16 @@ function finishedParts(steps: BoardStep[], covered: BoardStep[]): Set<number> {
   )
 }
 
+// 구현을 세기 시작하는 차수. 줄이 있거나 이번에 끝내는 차수 가운데 가장 앞이다. 그보다 앞선 차수(2/2 줄만 있는 항목의 1)는 끝난 것으로 본다
+function firstLinedPart(steps: BoardStep[], covered: BoardStep[]): number {
+  return Math.min(
+    ...[...steps, ...covered].flatMap((step) => {
+      const stage = featureStageOfLine(step.text)
+      return stage?.name === "implementation" ? [stage.part!] : []
+    }),
+  )
+}
+
 // 열린 구현 단계 줄 가운데 차수가 아직 끝나지 않은 것이 있는가
 function openImplementationLine(steps: BoardStep[], finished: Set<number>): boolean {
   return steps.some((step) => {
@@ -207,8 +217,7 @@ function implementationTotal(steps: BoardStep[], stages: FeatureStage[]): number
 }
 
 // covered 다음의 단계. 뒤 차수가 먼저 끝났으면(5/5 가 4/5 보다 먼저 머지) 그 차수는 건너뛴다.
-// 구현 다음으로 넘어갈 자리인데 끝난 차수 사이에 줄 없는 차수가 비었고 열린 구현 줄도 없으면, 항목이 멈추지 않게 그 차수를 다음으로 한다.
-// 끝난 차수보다 앞선 빈 차수(3/3 줄만 있는 항목의 1, 2)는 만들지 않는다
+// 구현 다음으로 넘어갈 자리인데 가장 앞 차수(firstLinedPart) 뒤에 줄 없는 차수가 비었고 열린 구현 줄도 없으면, 항목이 멈추지 않게 그 차수를 다음으로 한다
 function nextAfterCovered(steps: BoardStep[], covered: BoardStep[], stages: FeatureStage[]): FeatureStage | null {
   const finished = finishedParts(steps, covered)
   const next = nextFeatureStage(
@@ -221,16 +230,17 @@ function nextAfterCovered(steps: BoardStep[], covered: BoardStep[], stages: Feat
   )
   if (next?.name === "implementation" || !stages.some((stage) => stage.name === "implementation") || openImplementationLine(steps, finished)) return next
   const total = implementationTotal(steps, stages)
-  for (let part = Math.min(...finished) + 1; part < total; part++) if (!finished.has(part)) return { name: "implementation", part, total }
+  for (let part = firstLinedPart(steps, covered); part < total; part++) if (!finished.has(part)) return { name: "implementation", part, total }
   return next
 }
 
-// covered 를 끝내도 끝나지 않는 구현 차수가 있는가. 열린 구현 단계 줄이 있거나, 1부터 전체 수까지 가운데 끝나지 않은 차수가 있다.
+// covered 를 끝내도 끝나지 않는 구현 차수가 있는가. 열린 구현 단계 줄이 있거나, 가장 앞 차수(firstLinedPart)부터 전체 수까지 가운데 끝나지 않은 차수가 있다.
 // 아직 띄우지 않은 차수는 단계 줄이 없어 줄만 보면 놓친다
 function implementationRemains(steps: BoardStep[], covered: BoardStep[], stages: FeatureStage[]): boolean {
   const finished = finishedParts(steps, covered)
   const total = implementationTotal(steps, stages)
-  return Array.from({ length: total }, (_, index) => index + 1).some((part) => !finished.has(part)) || openImplementationLine(steps, finished)
+  for (let part = firstLinedPart(steps, covered); part <= total; part++) if (!finished.has(part)) return true
+  return openImplementationLine(steps, finished)
 }
 
 const beyondImplementation = (stage: FeatureStage | null | undefined): boolean => Boolean(stage) && ORDER.indexOf(stage!.name) > ORDER.indexOf("implementation")

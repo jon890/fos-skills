@@ -268,3 +268,11 @@ test("기술 설계 절 안의 코드 블록 주석을 제목으로 보고 절�
   assert.deepEqual(judge(spec(10)).stages, ["technical-design"])
   assert.deepEqual(judge(spec(12)).stages, [])
 })
+
+test("남은 구현 때문에 열린 verify 줄이 다음 차수 줄보다 앞에 있으면 구현 PR 을 그 차수 줄에 연결한다", () => {
+  const held = steps(["기능 implementation 1/2", true], ["기능 verify", false], ["[auto] 기능 implementation 2/2 (앞 사건: #70 merge)", false])
+  const verdict = linkVerdict(["implementation"], held, false, from)
+  assert.equal(verdict.kind, "link")
+  assert.deepEqual((verdict as { plan: { done: number[]; add: string | null } }).plan.done, [held[2].number])
+  assert.equal((verdict as { plan: { add: string | null } }).plan.add, null, "열린 verify 줄이 있는데 verify 줄을 또 더했다")
+})
