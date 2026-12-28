@@ -8,7 +8,7 @@ import { ADVANCE_REASONS as R, autoAdvanceOf, eventDone, itemBusy, judgeAdvance 
 import type { AdvanceInput, AdvanceVerdict, BoardView } from "../../core/auto-advance.ts"
 import { parseEvidence, type Evidence } from "../../core/evidence.ts"
 import { boardWorkerRows } from "../../core/board-workers.ts"
-import { featureStageOfLine, nextFeatureStage, sameFeatureStage } from "../../core/feature-stages.ts"
+import { featureStageOfLine, nextFeatureStage, nextPendingStep, sameFeatureStage } from "../../core/feature-stages.ts"
 import { boardSteps, prNumbers, readBoard } from "../board/board.ts"
 import { boardPath } from "../board/board-file.ts"
 import { ignoredPrs } from "../board/board-unmatched.ts"
@@ -33,7 +33,7 @@ export function mayHaveStepMark(item: Record<string, unknown>): boolean {
 export function firstPendingStep(file: string, item: Record<string, unknown>): PendingStep | null {
   const steps = boardSteps(String(item.id), file)
   if (!steps) throw new Error(`단계 목록을 읽지 못했다: ${item.id}`)
-  const step = steps.find((row) => !row.done)
+  const step = nextPendingStep(steps)
   if (!step) return null
   const parsed = parseStepMark(step.text)
   const event = eventNumbers(item).has(step.number) || stageTag(step.text) !== null

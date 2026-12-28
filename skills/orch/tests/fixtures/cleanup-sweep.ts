@@ -24,6 +24,7 @@ import { evalNodeBin, isNodeBin } from '../../../../modules/testkit/inproc-bin.t
 import { withHookExec, type HookExec } from '../../scripts/lib/coordinator/events.ts'
 import { recordLaunch } from '../../scripts/lib/launch/launched.ts'
 import { withRun, withRunAsync, type RunOptions, type RunResult } from '../../scripts/lib/proc.ts'
+import { withCleanupDocker } from '../../scripts/lib/cleanup/docker-endpoint.ts'
 import { withRemoveWorktree, type RemoveWorktree } from '../../scripts/cleanup/steps/worktrees.ts'
 import { main as removeMain } from '../../scripts/cleanup/remove-worktree.ts'
 import { main as sweepMain } from '../../scripts/cleanup/cleanup-sweep.ts'
@@ -33,6 +34,7 @@ import { callMain } from './in-process.ts'
 export const SCRIPT = fileURLToPath(new URL('../../scripts/cleanup/cleanup-sweep.ts', import.meta.url))
 export const REMOVE = fileURLToPath(new URL('../../scripts/cleanup/remove-worktree.ts', import.meta.url))
 export const HOOK = 'node /x/oh-my-claudecode/dist/hooks/session-end/worker.js --omc-session-end-worker {}'
+export const DEFAULT_DOCKER_CONTEXT = JSON.stringify({ Name: 'default', DockerEndpoint: 'unix:///var/run/docker.sock', Current: true })
 
 export type Row = Record<string, unknown>
 export type Proc = { pid: number | 'SWEEP'; ppid?: number; cwd: string; command: string; terminal?: string; ignores?: string[] }
@@ -233,6 +235,9 @@ beforeEach(() => {
   delete fx.env.ORCH_SESSION_CWD
   delete fx.env.ORCH_SWEEP_CACHE
   delete fx.env.ORCH_FROM_LOOP
+  delete fx.env.DOCKER_HOST
+  delete fx.env.DOCKER_CONTEXT
+  delete fx.env.ORCH_CLEANUP_DOCKER_PIN
   delete fx.env.ORCH_HOOK_WAIT
   delete fx.env.GIT_DIR
   fx.prs = {}
@@ -310,10 +315,16 @@ export function route(argv: string[], opts: RunOptions = {}): RunResult {
   // 이름만 준 명령(lsof, ps)은 PATH 에서 찾되 가짜 폴더 것만 쓴다. 이 PC 의 실행 파일은 부르지 않는다
   const file = argv[0].includes('/') ? resolve(opts.cwd ?? process.cwd(), argv[0]) : onPath(argv[0], env)
   if (!argv[0].includes('/') && (!file || !file.startsWith(fx.bin + '/'))) throw new Error(`정리 테스트 세계가 모르는 명령: ${argv.join(' ')}`)
-  const answer = file ? fx.answers.get(file)?.(argv.slice(1), env) : null
+  let args = argv.slice(1)
+  // 공통 Docker 가짜는 한 엔진만 가진다. 다른 엔진을 쓰는 테스트는 자기 가짜로 전체 명령을 확인한다.
+  if (file === join(fx.bin, 'docker')) {
+    if (args[0] === 'context' && args[1] === 'ls') return result(0, DEFAULT_DOCKER_CONTEXT)
+    if (args[0] === '--context' && args[1] === 'default') args = args.slice(2)
+  }
+  const answer = file ? fx.answers.get(file)?.(args, env) : null
   if (answer) return answer
   if (!file || !existsSync(file)) return result(127, '', `${argv[0]}: 실행 파일이 없다\n`)
-  if (isNodeBin(file)) return evalNodeBin([file, ...argv.slice(1)], { cwd: opts.cwd, env: opts.env, input: opts.input })
+  if (isNodeBin(file)) return evalNodeBin([file, ...args], { cwd: opts.cwd, env: opts.env, input: opts.input })
   throw new Error(`정리 테스트 세계가 모르는 명령: ${argv.join(' ')}`)
 }
 
@@ -348,9 +359,21 @@ async function captured(prefix: string, call: () => Promise<number>, cwd?: strin
 }
 
 // 정리 단계가 부르는 삭제 명령. 같은 프로세스에서 remove-worktree.ts 의 main 을 부른다
-const removeInProcess: RemoveWorktree = async (args) => {
-  const done = await captured('remove-worktree', () => removeMain(args))
-  return { code: done.code, out: done.stdout.trim(), err: done.stderr.trim() }
+const removeInProcess: RemoveWorktree = async (args, env) => {
+  const previous = Object.fromEntries(Object.keys(env ?? {}).map((key) => [key, process.env[key]]))
+  const setEnv = (values: NodeJS.ProcessEnv) => {
+    for (const [key, value] of Object.entries(values)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  }
+  setEnv(env ?? {})
+  try {
+    const done = await captured('remove-worktree', () => withCleanupDocker(() => removeMain(args)))
+    return { code: done.code, out: done.stdout.trim(), err: done.stderr.trim() }
+  } finally {
+    setEnv(previous)
+  }
 }
 
 // 다른 명령이 자식으로 띄우는 정리 명령(finish-pr.ts 의 cleanup-sweep.ts). 같은 프로세스에서 main 을 부른다

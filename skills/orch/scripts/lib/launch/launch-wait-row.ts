@@ -14,6 +14,9 @@ export type LaunchRequest = {
   args: string[]
   cwd: string
   run?: string
+  // 등록한 Run 의 루프가 있던 저장소. 그 저장소에서 Run 을 넘겨받을 때만 대기를 넘긴다
+  originRepo?: string
+  originRoot?: string
   worktree?: string
   reuseTerminal?: string
   replaceTerminal?: string
@@ -49,6 +52,8 @@ export type LaunchWait = LaunchRequest & {
   id: string
   registeredAt: number
   notifiedAt: number | null
+  // 일반 30분 알림과 별도로, 대기를 넘겨받지 못한다고 마지막으로 알린 Run
+  unownedNotifiedRun?: string
   claimedAt?: number
   claimedBy?: number
   claimedIdentity?: string

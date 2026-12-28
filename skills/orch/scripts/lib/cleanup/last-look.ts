@@ -5,10 +5,15 @@
 import { createHash } from "node:crypto"
 import { readKeys } from "../../core/config-zone.ts"
 import { loadConfig } from "../config.ts"
+import { inside, realPath } from "../fs.ts"
 import { git } from "../git.ts"
 import { oneLine } from "../output.ts"
+import { cwdHolders } from "../process.ts"
 import { classifyIgnored } from "./disposable.ts"
+import { orphanContainers } from "./docker.ts"
+import { orcaTerminals } from "./idle-shells.ts"
 import { nestedRepos } from "./nested-repos.ts"
+import { REQUIRE_UNUSED_WORKTREE } from "./ownership.ts"
 import { gitPlace, worktreeRefs } from "./worktree-refs.ts"
 
 export type Look = { ok: true; value: string } | { ok: false; reason: string }
@@ -31,10 +36,27 @@ export function lookAt(repo: string, path: string, missing = false): Look {
     if (!refs.ok) return refs
     const moves = read("reflog", "show", "--format=%H %gd", "--date=unix", "HEAD")
     const seen = [read("rev-parse", "--verify", "HEAD^{commit}"), read("branch", "--show-current"), moves, refs.refs, repos.found]
+    if (!missing && process.env[REQUIRE_UNUSED_WORKTREE] === realPath(path)) {
+      const reason = keptIgnored(repo, path, repo) ?? worktreeUseReason(path)
+      if (reason) return { ok: false, reason }
+    }
     return { ok: true, value: createHash("sha256").update(JSON.stringify(seen)).digest("hex") }
   } catch (e) {
     return { ok: false, reason: `지우기 바로 앞의 상태를 읽지 못했다: ${oneLine((e as Error).message)}` }
   }
+}
+
+// 유예를 건너뛸 때는 쓰는 경로를 확인한다. 끝난 작업이 만든 컨테이너나 빈 셸도 보이면 남긴다.
+export function worktreeUseReason(path: string): string | null {
+  const target = realPath(path)
+  const docker = orphanContainers(target, false, [], undefined, { requireReadable: true })
+  if (docker.state !== "pass") return docker.reason
+  const terminals = orcaTerminals()
+  if (!terminals || terminals.some((t) => t.worktreePath && typeof t.worktreePath !== "string")) return "터미널 목록 조회 실패"
+  if (terminals.some((t) => typeof t.worktreePath === "string" && t.worktreePath && inside(realPath(t.worktreePath), target))) return "그 경로에 터미널이 있다"
+  const users = cwdHolders(target)
+  if (!users.ok) return users.error
+  return users.holders.length ? "그 경로를 쓰는 프로세스가 있다" : null
 }
 
 // 남길 무시 파일이 있거나 읽지 못한 이유. 없으면 null 이다. main 은 주 checkout 이다

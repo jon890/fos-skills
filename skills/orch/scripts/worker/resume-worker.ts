@@ -76,7 +76,7 @@ import { carriedNumber, moveAssignee } from "../lib/verification/register.ts"
 import { codexCapBlock } from "../lib/accounts/codex-cap.ts"
 import { launchLimits } from "../lib/accounts/launch-limits.ts"
 import { recordAccountSwitch } from "../lib/usage/account-switches.ts"
-import { admitLaunch, REPLAY_FROM, REPLAY_ID, replayHandedOver, resumeRefusal, START_FENCED } from "../lib/launch/launch-queue.ts"
+import { admitLaunch, launchWaitLoopWarning, REPLAY_FROM, REPLAY_ID, replayHandedOver, resumeRefusal, START_FENCED } from "../lib/launch/launch-queue.ts"
 import type { WorkerLease } from "../lib/machine/machine-capacity.ts"
 import { withRepoReads } from "../lib/machine/work-repo.ts"
 import { boardWorkerRows } from "../core/board-workers.ts"
@@ -334,7 +334,8 @@ function waitItem(repo: string, dispatchId: string, spec: string | null): { item
 }
 
 async function resume(dispatchId: string, runFlag: string | undefined, repo: string, timeoutMs: number, admission: { lease?: WorkerLease }, args: string[]): Promise<number> {
-  const replayFrom = process.env[REPLAY_ID] ? process.env[REPLAY_FROM] : undefined
+  const queueReplay = Boolean(process.env[REPLAY_ID])
+  const replayFrom = queueReplay ? process.env[REPLAY_FROM] : undefined
   const target = judge(dispatchId, runFlag, repo)
   const refusal = resumeRefusal(readLaunch(repo, dispatchId)?.spec ?? null)
   if (refusal) throw targetFail(refusal, `지시서의 cloud 줄을 지운 뒤 ${orchWord()} worker resume --dispatch ${shQuote(dispatchId)}`)
@@ -365,7 +366,8 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
   })
   if ("id" in capacity) {
     dropResumeLock(dir)
-    emit(launchNext(`LAUNCH-QUEUED ${capacity.id} ${capacity.reason}`))
+    const warning = queueReplay ? "" : launchWaitLoopWarning(repo, capacity.id)
+    emit(launchNext(`LAUNCH-QUEUED ${capacity.id} ${capacity.reason}${warning}`))
     return 0
   }
   admission.lease = capacity.lease ?? undefined

@@ -113,8 +113,8 @@ export function isRegistered(repo: string, run: string, rootOverride?: string): 
   return runFile(repo, run, rootOverride).read(readRunFile)?.run === run
 }
 
-export function registeredRuns(repo: string): RunEntry[] {
-  const entries = stateFile(repo, "loop-runs").read((dir) => {
+export function registeredRuns(repo: string, rootOverride?: string): RunEntry[] {
+  const entries = stateFile({ repo, dir: rootOverride }, "loop-runs").read((dir) => {
     let names: string[]
     try {
       names = readdirSync(dir)

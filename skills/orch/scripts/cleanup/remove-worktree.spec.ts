@@ -136,6 +136,8 @@ beforeEach(() => {
     ORCA: join(bin, "orca"),
     GH: join(bin, "gh"),
     DOCKER: join(bin, "docker"),
+    DOCKER_HOST: undefined,
+    DOCKER_CONTEXT: undefined,
     ORCH_GH_CACHE: "0",
   }
   // Orca 터미널 안에서 돌려도 이 변수가 가짜 orca 로 새지 않게 한다. 대기 시간은 테스트가 직접 정한다
@@ -192,7 +194,12 @@ else console.log(JSON.stringify({ ok: true, result: {} }))
   fake(
     bin,
     "docker",
-    `st.dockerCalls = [...(st.dockerCalls || []), argv.join(' ')]
+    `if (argv[0] === 'context' && argv[1] === 'ls') {
+  console.log(${JSON.stringify(sweep.DEFAULT_DOCKER_CONTEXT)})
+  process.exit(0)
+}
+if (argv[0] === '--context' && argv[1] === 'default') argv.splice(0, 2)
+st.dockerCalls = [...(st.dockerCalls || []), argv.join(' ')]
 fs.writeFileSync(file, JSON.stringify(st))
 const rows = (st.docker || { containers: [] }).containers
 const volumes = (st.docker || {}).volumes || []
@@ -2049,7 +2056,7 @@ describe("Docker 자원", () => {
   test("Docker 데몬이 꺼져 있으면 경고 한 줄을 내고 0 이다", async () => {
     const r = await removeWorktree({ dockerDown: true })
     assert.equal(r.code, 0, r.out)
-    has(r.out, "Docker 정리 건너뜀: 데몬에 연결할 수 없어 컨테이너 0개로 본다")
+    has(r.out, "Docker 정리 건너뜀: 컨테이너 0개로 본다")
     assert.equal(existsSync(wt), false)
   })
 

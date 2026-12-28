@@ -45,6 +45,19 @@ async function leftover(name: string): Promise<string> {
 }
 
 describe("doctor 의 ORPHAN-KEPT", () => {
+  test("루프가 Docker 주소에 접속하지 못했으면 doctor 가 하루를 기다리지 않고 주소와 할 일을 알린다", async () => {
+    const path = worktree("docker-unread", { commits: 0 })
+    writeFileSync(join(path, "compose.yaml"), "services: {}\n")
+    fx.env.DOCKER = join(fx.tmp, "offline-docker")
+    fx.env.DOCKER_HOST = "unix:///tmp/offline.sock"
+    fx.answers.set(fx.env.DOCKER, () => ({ code: 1, stdout: "", stderr: "permission denied", timedOut: false }))
+    await runSweep(["--orphans", "--apply"])
+    const text = lines()
+    has(text, "DOCKER-UNREAD")
+    has(text, "unix:///tmp/offline.sock")
+    has(text, "다음: Docker 를 켜고")
+  })
+
   test("남은 작업이 24시간 넘게 있으면 경로마다 한 줄과 버리는 명령을 낸다", async () => {
     const path = await leftover("old")
     lacks(lines(), "ORPHAN-KEPT")

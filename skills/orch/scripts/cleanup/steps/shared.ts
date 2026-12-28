@@ -78,9 +78,9 @@ export function lines(text: string): string[] {
 }
 
 // 옛 명령의 run 과 같게 stdout 과 stderr 의 앞뒤 공백을 지운다. 시간을 넘기면 1 과 그 이유다
-export function run(argv: string[], opts: { cwd?: string; timeoutSec?: number } = {}): { code: number; out: string; err: string } {
+export function run(argv: string[], opts: { cwd?: string; timeoutSec?: number; env?: Record<string, string | undefined> } = {}): { code: number; out: string; err: string } {
   const seconds = opts.timeoutSec ?? RUN_TIMEOUT_SEC
-  const done = runCommand(argv, { cwd: opts.cwd, timeoutMs: seconds * 1000 })
+  const done = runCommand(argv, { cwd: opts.cwd, timeoutMs: seconds * 1000, env: opts.env })
   // 1 로 내면 merge-base --is-ancestor 의 "아님" 과 구별되지 않는다
   if (done.timedOut) return { code: 124, out: "", err: `${argv.join(" ")} 가 ${seconds}초 안에 끝나지 않았다` }
   return { code: done.code, out: done.stdout.trim(), err: done.stderr.trim() }

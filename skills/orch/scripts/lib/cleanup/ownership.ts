@@ -47,6 +47,8 @@ export const JOBS = 16
 // 기다리는 사이 터미널을 사용자가 넘겨받아도 옛 소유 상태로 닫지 않는다. 조회 실패는 다음 호출이 다시 시도한다.
 export const MAX_AGE = Infinity
 const QUERY_TIMEOUT_MS = 30_000
+// 유예를 건너뛴 자식 명령은 새로 나타난 터미널을 닫지 않고 마지막 확인을 강화한다.
+export const REQUIRE_UNUSED_WORKTREE = "ORCH_CLEANUP_REQUIRE_UNUSED_WORKTREE"
 
 export class LookupError extends Error {}
 
@@ -370,6 +372,7 @@ export async function blocker(worktree: string, ignore: ReadonlySet<unknown> = n
       if (inside(realPath(path), target)) handles.add(terminal.handle)
     }
     if (handles.size === 0) return ""
+    if (process.env[REQUIRE_UNUSED_WORKTREE] === target) return "그 경로에 새 터미널이 있다"
     for (const row of await workers()) {
       if (![...rowHandles(row)].some((handle) => handles.has(handle) && !ignore.has(handle))) continue
       const state = resourceOf(row).ownershipState
