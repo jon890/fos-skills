@@ -945,3 +945,74 @@ for (const [name, code, stderr, attempts] of [
     for (let i = 0; i < 5; i++) await tick()
     assert.deepEqual([jobs.length, replayed], [attempts, []])
   })
+
+const STAGE_LINES = ["cloud: only", `loop: { spec: ${FEATURE}/spec.md, stages: implementation 2/3 }`, "permissions: [ push, pr-create, review-comment ]"]
+
+// 주 checkout 이 받아 둔 origin/main 에는 두 문서가 있고, 세션이 시작할 커밋의 파일은 fresh 다
+async function queueCodexStage(fresh: Record<string, string>, lines = STAGE_LINES) {
+  await queueStage(DOCS, DOCS)
+  await editLaunchWaits(world.repo, (rows) => void rows.splice(0))
+  codexRemote(fresh)
+  await queueCodex(lines)
+}
+
+test("Codex 구현 단계는 시작 커밋의 스펙과 설계를 확인하고 맡은 단계를 담은 본문으로 시작한다", async () => {
+  openCodex(world)
+  await queueCodexStage(DOCS)
+  const { jobs, tick } = codexTicks()
+  await tick()
+  assert.deepEqual([jobs.length, waiting(), record().provider], [1, [], "codex"], launchWaits(world.repo)[0]?.cloudBlocked)
+  for (const part of ["`docs/features/pay/spec.md`", "`docs/features/pay/design.md`", "`implementation 2/3`", "`decision`"]) assert.ok(jobs[0].prompt.includes(part), part)
+})
+
+for (const [name, fresh, reason] of [
+  ["스펙이 없으면", {}, /스펙 `docs\/features\/pay\/spec\.md` 이 origin\/main 에 없다/],
+  ["스펙에 확인 줄이 없으면", { ...DOCS, [`${FEATURE}/spec.md`]: "# 결제\n" }, /`확인: YYYY-MM-DD` 줄이 없다/],
+  ["기술 설계가 없으면", { [`${FEATURE}/spec.md`]: DOCS[`${FEATURE}/spec.md`] }, /기술 설계 .* origin\/main 에 없고/],
+] as const)
+  test(`Codex 구현 단계는 받아 둔 문서가 있어도 시작 커밋에 ${name} 시작하지 않고 이유를 알린다`, async () => {
+    openCodex(world)
+    await queueCodexStage(fresh)
+    const { jobs, notices, tick } = codexTicks()
+    await tick()
+    assert.deepEqual([jobs.length, replayed, cloudRecords(world.repo), waiting()], [0, [], [], []])
+    assert.match(notices.join("\n"), reason)
+  })
+
+test("Codex 전용 작업이 시작 커밋을 받는 사이 다른 저장소가 마지막 자리를 잡으면 시작하지 않고 기다린다", async () => {
+  openCodex(world, { max: 1 })
+  codexRemote()
+  await queueCodex()
+  const other = world.addRepo("other")
+  await world.run(() => withCloudLock(() => noteActive(other)))
+  const answers = world.extra!
+  let taken = false
+  world.extra = (argv, opts) => {
+    if (!taken && argv.includes("fetch")) {
+      taken = true
+      editCloudRecords(other, (rows) => void rows.push(cloudRow("b", other, { state: "running", launchedAt: 1, provider: "codex", base: "main", codex: { slug: "octo/other", start: BASE_SHA } })))
+    }
+    return answers(argv, opts)
+  }
+  const { jobs, tick } = codexTicks()
+  await tick()
+  const [row] = launchWaits(world.repo)
+  assert.deepEqual([taken, jobs.length, replayed, cloudRecords(world.repo), row.outcome], [true, 0, [], [], undefined])
+  assert.match(row.cloudBlocked!, /맥에서는 띄우지 않고 기다린다\. Codex 클라우드 동시 수 1\/1/)
+})
+
+test("Codex 구현 단계를 시작하면 맥에서 띄운 것처럼 보드의 단계와 PR 줄을 맡는다", async () => {
+  openCodex(world)
+  const prRow = (number: number) => ({ id: `r${number}`, number, name: `${number}번`, requirements: ["REQ1"], after: [], status: "계획 전", prs: [] })
+  board({ id: "pay", title: "결제", status: "doing", feature: FEATURE, "feature-repo": world.repo, "pr-rows-design": "c0", "pr-rows": [prRow(1), prRow(2)], details: ["1. 기능 technical-design"] })
+  await queueCodexStage(DOCS, [...STAGE_LINES, "board: { id: pay, pr_row: 2 }"])
+  const { jobs, tick } = codexTicks()
+  await tick()
+  assert.equal(jobs.length, 1, launchWaits(world.repo)[0]?.cloudBlocked)
+  const [item] = world.run(() => readBoard(boardPath(world.repo))) as unknown as { workers: Record<string, unknown>[] }[]
+  assert.deepEqual(
+    item.workers.map((one) => [one["pr-row"], one.branch, one.status]),
+    [["r2", "feat/a", "done"]],
+  )
+  assert.equal(record().item, "pay")
+})

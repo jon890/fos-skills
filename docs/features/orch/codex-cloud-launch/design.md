@@ -21,13 +21,15 @@
 
 ## 인터페이스와 데이터
 
-### 작은 고침 시작하기
+### 시작하기
 
 이 맥의 모든 루프와 플러그인을 새 버전으로 바꾼 뒤에 설정한다. 이전 버전은 맥 설정의 `cloud.codex`를 알지 못해 클라우드 설정 전체를 거부하고 Codex 작업을 Claude 작업으로 센다.
 
 1. Codex에서 대상 저장소를 연결한 환경을 게시한다. 맥에서 `orch config set cloud.codex --json --machine '{"max":3,"repos":{"owner/repo":{"env":"<환경 값>","account":"<Orca 계정>"}}}'`로 설정한다. 기존 설정이 있으면 다른 저장소도 함께 넣는다. 기본 계정은 `system-default`로 적는다. 실행기는 이 계정의 홈과 주간 관측을 함께 확인한다.
 2. 대상 저장소에서 `orch config set cloud.enabled true`와 `orch config set cloud.codex.enabled true`를 실행한다. 환경과 계정은 저장소 설정이나 지시서에 쓰지 않는다.
-3. 작은 고침 지시서에 `cloud: true`, `worker.agent`에 `codex`, `loop.none`에 작은 고침인 이유를 적고 `permissions`에 `push`와 `pr-create`를 넣는다. 구현 단계와 `cloud: only`는 후속 PR에서 지원한다.
+3. 지시서에 `cloud: true`와 `worker.agent: codex`를 적고 일의 종류에 맞춰 나머지를 적는다. 맥에서는 띄우지 않을 일은 `cloud: only`로 적는다. 자리와 사용량은 기다리고, 설정이나 계정이 빠졌으면 고칠 방법과 함께 거절한다.
+   - 작은 고침: `loop.none`에 작은 고침인 이유를 적고 `permissions`에 `push`와 `pr-create`를 넣는다.
+   - 구현 단계: `loop.spec`과 `loop.stages`(구현 단계 하나)를 적고 `permissions`에 `push`, `pr-create`, `review-comment`를 넣는다. 확인 줄이 있는 스펙과 기술 설계가 원격 기준 브랜치에 있어야 시작한다.
 4. `orch worker cloud-list`로 확인한다. 종료 여부가 불확실하면 코디네이터가 대화를 확인하고 실제로 끝난 뒤에만 `orch worker cloud-done --id <작업 번호>`를 실행한다. `orch config set cloud.codex.enabled false`로 새 시작을 꺼도 기존 작업은 계속 확인한다.
 
 [기록 형식](../../../../skills/orch/scripts/lib/cloud/cloud-sessions.schema.ts)에 제공자와 Codex 진행 정보를 선택 항목으로 더한다. 제공자가 없는 기록은 Claude다. `records.ts`만 잠금 안에서 기록을 바꾼다. 맥의 기존 활성 저장소 목록에서 제공자별로 자리를 센다. Codex 상한은 맥 설정으로 바꾸며 기본은 3이다. 요청 직전부터 종료 확인 또는 `cloud-done`까지 센다. PR 발견이나 인계만으로 자리를 돌려주지 않는다.

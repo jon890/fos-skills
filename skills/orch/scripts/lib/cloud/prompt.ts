@@ -115,11 +115,23 @@ export const STAGE_RULES: Readonly<Record<string, CloudRule>> = {
   },
 }
 
+// Codex 의 구현 단계에 보낼 때 STAGE_RULES 위에 덮는 값. Codex 세션은 PR 을 만들지 않아 PR 에 적으라는 말 대신 마지막 답의 칸에 적게 한다.
+// 정할 것이 남은 채 done 으로 답하면 덜 끝낸 구현의 PR 이 열리므로 decision 이나 stopped 로 답하게 한다
+export const CODEX_STAGE_RULES: Readonly<Record<string, CloudRule>> = {
+  "technical-decisions": { to: "기술 판단은 묻지 않고 권장안으로 진행한다. 고른 안과 이유를 마지막 답의 summary 에 적는다." },
+  "loop-with-spec": { to: "스펙과 기술 설계는 이미 확인된 것으로 보고 다시 정하지 않는다. 코드와 어긋나 지킬 수 없으면 `decision` 으로 답한다." },
+  "feature-evidence": { to: "마지막 답의 summary 에 요구사항마다 구현한 곳을, checks 에 확인한 방법과 결과를 적는다. 확인하지 못한 인수 조건은 이유와 함께 checks 에 적는다." },
+  "ask-only": { to: "스펙과 설계에 없는 화면이나 외부 API 계약 변경, 기록된 결정을 뒤집는 일, 지시서 범위를 넘는 변경, 데이터 삭제가 필요하면 하지 않고 `decision` 으로 답한다." },
+  migration: { to: "번호가 붙는 마이그레이션이나 ADR 이 필요하면 만들지 않고 `stopped` 로 답한다." },
+}
+
 const MARK = /\s*<!--\s*orch-rule:[^>]*-->/g
 const LOCAL = /\b(?:orch|orca)\b|`gh pr|코디네이터|허락|워크트리/
 
 export function cloudRules(common: string, stage = false, codex = false): string {
-  const table = stage ? { ...CLOUD_RULES, ...STAGE_RULES } : CLOUD_RULES
+  const table = stage ? { ...CLOUD_RULES, ...STAGE_RULES, ...(codex ? CODEX_STAGE_RULES : {}) } : CLOUD_RULES
+  // Codex 에 보내지 않는 이름. 구현 단계는 번호 파일 규칙을 바꾼 문장으로 보낸다
+  const skipped = ["pr-permission", "pr-attribution", "integration-evidence", "permission-denied", ...(stage ? [] : ["migration"])]
   const lines = splitRuleLines(common)
   const items = new Map(topItems(common).map((item) => [item.head, item]))
   const kept: string[] = []
@@ -130,7 +142,7 @@ export function cloudRules(common: string, stage = false, codex = false): string
       continue
     }
     const rule = (item.name && Object.hasOwn(table, item.name) ? table[item.name] : null) ?? "keep"
-    if (codex && item.name && ["pr-permission", "pr-attribution", "integration-evidence", "migration", "permission-denied"].includes(item.name)) {
+    if (codex && item.name && skipped.includes(item.name)) {
       index = item.end - 1
       continue
     }
@@ -174,6 +186,16 @@ const stageLines = (meta: SpecFrontmatter, docs: FeatureDocs): string[] => [
   "기술 판단은 권장안으로 진행하고 고른 안과 이유를 PR 본문의 결정 절에 적는다.",
   "스펙과 설계에 없는 결정이 필요하면 고르지 않는다. 그 결정 없이 할 수 있는 데까지 구현하고 PR 을 Draft 로 둔다. PR 본문의 `정할 것` 절에 정할 내용, 고를 수 있는 안, 권장안, 남은 일을 적는다.",
 ]
+
+// Codex 세션에 구현 단계에서만 더하는 문장
+const codexStageLines = (meta: SpecFrontmatter, docs: FeatureDocs): string =>
+  [
+    `${whichPr(meta)}맡은 단계는 \`${meta.loop.stages!.trim()}\` 하나다. 스펙, 기술 설계, 독립 검증, 문서 통합 단계는 하지 않는다.`,
+    docs.design === docs.spec
+      ? `구현하기 전에 스펙 \`${docs.spec}\` 을 끝까지 읽는다. 기술 설계는 그 안의 \`## 기술 설계\` 절이다.`
+      : `구현하기 전에 스펙 \`${docs.spec}\` 과 기술 설계 \`${docs.design}\` 를 끝까지 읽는다.`,
+    "스펙과 설계에 없는 결정이 필요하면 고르지 않는다. 그 결정 없이 할 수 있는 데까지 구현해 push 한 뒤 `decision` 으로 답하고 reason 에 정할 내용을 적는다. 결정이 남았는데 `done` 으로 답하지 않는다.",
+  ].join("\n")
 
 // 플러그인이 없는 세션이 스킬 파일을 받을 공개 저장소. .claude-plugin/plugin.json 의 repository 와 같은지 테스트가 확인한다
 export const PLUGIN_REPOSITORY = "https://github.com/jon890/fos-skills"
@@ -227,8 +249,9 @@ ${body.replace(/^\s*#\s[^\n]*\n/, "").trim()}
 `
 }
 
-export function codexPrompt(input: Pick<PromptInput, "id" | "title" | "meta" | "body" | "common" | "base">, slug: string, start: string): string {
-  const { id, title, meta, body, common, base } = input
+export function codexPrompt(input: Pick<PromptInput, "id" | "title" | "meta" | "docs" | "body" | "common" | "base">, slug: string, start: string): string {
+  const { id, title, meta, docs, body, common, base } = input
+  const stage = docs ? cloudStage(meta) : null
   return [
     `작업 ${id}. 아래 지시보다 이 실행 조건이 우선한다.`,
     `/workspace 아래의 대상 저장소 폴더로 이동한다. origin이 github.com/${slug}인지 확인하고 다르거나 확인할 수 없으면 중단한다.`,
@@ -245,7 +268,8 @@ export function codexPrompt(input: Pick<PromptInput, "id" | "title" | "meta" | "
     `다음 경로 안에서만 고친다. ${JSON.stringify(meta.paths)}`,
     "검사를 통과하면 커밋하고 지정한 브랜치만 강제 옵션 없이 push한다. PR과 댓글은 만들지 않는다. 결정을 대신 내리지 않는다.",
     `마지막 답은 JSON 하나다. 완료는 ${JSON.stringify({ id, branch: meta.branch, result: "done", head: "push한 전체 커밋 해시" })}, 결정 필요는 result를 decision, 중단은 stopped로 바꾸고 head를 뺀다. decision과 stopped에는 환경 값, 계정, 스레드 식별자를 빼고 한 문장으로 이유를 reason에 적는다.`,
-    cloudRules(common, false, true),
+    ...(stage && docs ? [codexStageLines(meta, docs)] : []),
+    cloudRules(common, stage !== null, true),
     title,
     body,
   ].join("\n\n")

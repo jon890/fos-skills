@@ -204,8 +204,9 @@ export function startBase(repo: string, defaultBranch: string, meta: SpecFrontma
 
 // 시작할 브랜치와, 구현 단계 지시서의 스펙과 기술 설계. 지시서 검사와 시작 직전 확인이 함께 쓴다. 작은 작업이면 docs 가 null 이고, pr_base 가 다른 브랜치일 때만 git 을 부른다.
 // 세션은 원격의 그 브랜치에서 시작하므로 작업 폴더나 다른 PR 에만 있는 문서는 없는 것으로 본다. repo 가 받아 둔 origin/<base> 를 읽고 새로 받지 않는다.
-// 설계의 자리는 lib/board/design-table.ts 와 같다. 스펙 옆의 design.md 이고, 없으면 스펙의 `## 기술 설계` 절이다
-export function featureDocs(repo: string, defaultBranch: string, meta: SpecFrontmatter): Verdict<{ docs: FeatureDocs | null }> {
+// 설계의 자리는 lib/board/design-table.ts 와 같다. 스펙 옆의 design.md 이고, 없으면 스펙의 `## 기술 설계` 절이다.
+// at 은 세션이 시작할 커밋이다. 주면 origin/<base> 대신 그 커밋의 문서를 읽는다. 이유에는 브랜치 이름을 그대로 적는다
+export function featureDocs(repo: string, defaultBranch: string, meta: SpecFrontmatter, at?: string): Verdict<{ docs: FeatureDocs | null }> {
   const start = startBase(repo, defaultBranch, meta)
   if (!start.ok) return start
   const { base } = start
@@ -214,10 +215,11 @@ export function featureDocs(repo: string, defaultBranch: string, meta: SpecFront
   const spec = posix.normalize(given)
   if (/^(?:\/|~|\.\.(?:\/|$))/.test(spec)) return { ok: false, reason: `스펙 \`${given}\` 이 저장소 안의 경로가 아니다`, fix: "loop.spec 에 저장소 루트에서 시작하는 상대경로를 적는다" }
   const ref = `origin/${base}`
-  if (git(repo, ["rev-parse", "--verify", "-q", `${ref}^{commit}`]).code !== 0) return { ok: false, reason: `${ref} 를 읽지 못해 스펙과 기술 설계를 확인하지 못했다` }
+  const from = at ?? ref
+  if (git(repo, ["rev-parse", "--verify", "-q", `${from}^{commit}`]).code !== 0) return { ok: false, reason: `${ref} 를 읽지 못해 스펙과 기술 설계를 확인하지 못했다` }
   const read = (path: string): string | null => {
-    if (git(repo, ["cat-file", "-t", `${ref}:${path}`]).stdout.trim() !== "blob") return null
-    const shown = git(repo, ["show", `${ref}:${path}`])
+    if (git(repo, ["cat-file", "-t", `${from}:${path}`]).stdout.trim() !== "blob") return null
+    const shown = git(repo, ["show", `${from}:${path}`])
     return shown.code === 0 ? shown.stdout : null
   }
   const text = read(spec)
