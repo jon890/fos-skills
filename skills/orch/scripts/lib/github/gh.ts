@@ -129,14 +129,18 @@ export function ghRepoVisibility(cwd: string): VisibilityAnswer {
   return parseVisibility((got.value as { visibility?: unknown } | null)?.visibility)
 }
 
-// 저장소의 공개 여부, 소유자, 기본 브랜치를 `gh api repos/<slug>` 한 번으로 읽는다. 공유 캐시를 쓴다. 읽지 못하면 visibility 가 unknown 이고, 호출이 실패했으면 failure 에 실패 종류가 있다. limited 는 GitHub 한도 때문에 읽지 못한 것이다.
+// 저장소의 공개 여부, 소유자, 기본 브랜치를 `gh api repos/<slug>` 한 번으로 읽는다. 공유 캐시를 쓴다. 읽지 못하면 visibility 가 unknown 이고, 호출이 실패했으면 failure 에 실패 종류가 있다. limited 는 GitHub 한도 때문에 읽지 못한 것이고, denied 는 저장소가 없거나 볼 권한이 없다는 답이다.
 // 기능 이슈를 만들 수 있는 저장소인지 정할 때 쓴다(lib/board/issues.ts)
-export type RepoFacts = { visibility: Visibility; owner: string | null; ownerType: string | null; defaultBranch: string | null; failure?: GhFailure["kind"]; limited?: true }
+export type RepoFacts = { visibility: Visibility; owner: string | null; ownerType: string | null; defaultBranch: string | null; failure?: GhFailure["kind"]; limited?: true; denied?: true }
 
 export function ghRepoFacts(cwd: string, slug: string): RepoFacts {
   const got = github().repos.info({ host: "", slug }, "api", { cwd })
   const unknown: RepoFacts = { visibility: "unknown", owner: null, ownerType: null, defaultBranch: null }
-  if (!got.ok) return { ...unknown, failure: got.failure.kind, ...(rateLimited(failureText(got.failure)) ? { limited: true as const } : {}) }
+  if (!got.ok) {
+    const text = failureText(got.failure)
+    const why = rateLimited(text) ? { limited: true as const } : /\bHTTP (?:401|403|404|451)\b/.test(text) ? { denied: true as const } : {}
+    return { ...unknown, failure: got.failure.kind, ...why }
+  }
   if (!got.value || typeof got.value !== "object") return unknown
   const data = got.value as { visibility?: unknown; private?: unknown; owner?: { login?: unknown; type?: unknown }; default_branch?: unknown }
   const word = typeof data.visibility === "string" ? data.visibility.toUpperCase() : null

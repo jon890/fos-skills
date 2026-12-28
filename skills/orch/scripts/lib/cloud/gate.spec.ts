@@ -119,6 +119,20 @@ test("GitHub 한도가 바닥나도 전에 읽은 저장소는 6시간까지 시
   assert.equal(limited().ok, false, "읽은 지 6시간이 지났다")
 })
 
+test("저장소를 볼 수 없다는 답을 받은 뒤에는 한도가 바닥나도 전에 읽은 공개를 쓰지 않고, 잠깐의 실패로는 잊지 않는다", () => {
+  const failing = (stderr: string) => {
+    world.github.failNext("repos.info", { kind: "exit", code: 1, stderr })
+    return world.run(() => cloudRepo(world.repo)).ok
+  }
+  const limited = () => {
+    world.github.failNext("repos.info", { kind: "rateLimit", resource: "core", resetAt: Date.now() + 1200_000 })
+    return world.run(() => cloudRepo(world.repo)).ok
+  }
+  assert.equal(world.run(() => cloudRepo(world.repo)).ok, true)
+  assert.deepEqual([failing("gh: HTTP 502"), limited()], [false, true])
+  assert.deepEqual([failing("gh: Not Found (HTTP 404)"), limited()], [false, false])
+})
+
 test("한도가 아닌 실패이거나 그사이 비공개로 바뀐 것을 읽었으면 전에 읽은 공개를 쓰지 않는다", () => {
   policy()
   assert.equal(world.run(() => cloudRepo(world.repo)).ok, true)
