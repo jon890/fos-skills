@@ -6,7 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, test } from "node:test"
 import type { TestContext } from "node:test"
-import { emptyMemoryState, MemoryGitHub } from "../../tests/fixtures/github-memory-model.ts"
+import { emptyMemoryState, MemoryGitHub, setMemoryReserve } from "../../tests/fixtures/github-memory-model.ts"
 import { BOT, BOT_SETTING, receipt, REVIEWED_AT } from "../../tests/fixtures/codex-review.ts"
 import { callIn, shell } from "../../tests/helpers/queue-world.ts"
 import type { MemoryReviews } from "../../tests/fixtures/github-memory-model.ts"
@@ -365,6 +365,35 @@ const blockedReview = (row: Row): MemoryReviews => ({
 const report = (t: TestContext, name: string, world: World) => t.diagnostic(`${name}: GraphQL ${world.count("graphql")}, REST ${world.count("rest")}, PR 조회 ${prReads(world)}`)
 const has = (text: string, part: string) => assert.ok(text.includes(part), `없다: ${part}\n${text}`)
 const lacks = (text: string, part: string) => assert.ok(!text.includes(part), `있다: ${part}\n${text}`)
+
+describe("CI 를 기다리다 REST 조회를 다른 서비스의 몫 때문에 쉬는 동안", () => {
+  for (const [what, failure] of [
+    ["연결에 실패하면", { kind: "offline" }],
+    ["한도로 거절되면", { kind: "rateLimit", resource: "graphql" }],
+  ] as const) {
+    test(`대신 부른 GraphQL 도 ${what} PR 을 빼지 않고, 쉬는 시각 뒤에 다시 판정해 머지한다`, async (t) => {
+      t.after(() => setMemoryReserve(null))
+      const c = setup(t, { 1: pr("1", { checks: [{ name: "CI", doneAt: 600 }] }) })
+      const until = Date.now() + 20 * 60_000
+      setMemoryReserve({ until, only: (method) => method === "repos.rest" })
+      let failed = 0
+      c.world.before = (method) => {
+        // 첫 확인은 답을 받는다. 되풀이하는 확인부터 GraphQL 이 답을 주지 못한다
+        if (!["checks.rollup", "pulls.view"].includes(method) || c.world.clock === 0 || Date.now() >= until) return
+        failed++
+        c.world.failNext(method, failure.kind === "offline" ? failure : { ...failure, resetAt: until + 30 * 60_000 })
+      }
+      const r = await c.queue("1")
+      assert.equal(r.code, 0, both(r))
+      assert.ok(failed > 0)
+      assert.match(r.stdout, /API-WAIT 1 다른 서비스 몫\(1000\)을 남기려고 \d\d:\d\d 까지 쉰다/)
+      lacks(r.stdout, "STOP ")
+      assert.deepEqual(c.world.merged(), ["1"])
+      // 쉬는 시각 전에는 다시 판정하지 않고, GraphQL 이 풀리는 늦은 시각까지 기다리지도 않는다
+      assert.ok(c.world.clock >= 20 * 60 && c.world.clock < 30 * 60, String(c.world.clock))
+    })
+  }
+})
 
 describe("조회 수", () => {
   // 고치기 전: GraphQL 20, 60, 120 회에 REST 2, 6, 12 회
