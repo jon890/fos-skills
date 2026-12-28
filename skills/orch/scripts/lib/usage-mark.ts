@@ -7,9 +7,9 @@
 import { randomUUID } from "node:crypto"
 import { closeSync, mkdirSync, openSync, statSync, unlinkSync } from "node:fs"
 import { basename, dirname, join, resolve, sep } from "node:path"
-import { livePath } from "./folder-paths.ts"
+import { livePath, livePathOr } from "./folder-paths.ts"
 import { folderNow, holdsFolder, isWorktree, workFolder, withHeldFolder } from "./folder-place.ts"
-import { real } from "./fs.ts"
+import { real, type StateFile } from "./fs.ts"
 import { isWorkFolderName, otherFolderName } from "./work-folder.ts"
 
 export const GATE = "store-gate"
@@ -86,4 +86,10 @@ export function withFolderFile<T>(given: string, work: (file: string) => T): T {
       dropMark(mark)
     }
   }
+}
+
+// 작업 폴더 안의 파일을 상태 파일의 손잡이처럼 다룬다. 쥔 채로 오래 일하는 잠금이 쓴다. 그사이 폴더를 옮겨도 놓을 때 지금 자리의 잠금을 푼다
+export function folderFile(path: string): StateFile {
+  const live = <T>(work: (file: string) => T): T => withFolderFile(path, work)
+  return { read: live, write: live, release: live, beside: (suffix) => folderFile(path + suffix), toString: () => livePathOr(path) }
 }

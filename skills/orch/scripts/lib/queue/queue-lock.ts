@@ -2,6 +2,7 @@
 import { closeSync, openSync, readFileSync, statSync, unlinkSync, writeSync } from "node:fs"
 import { randomUUID } from "node:crypto"
 import { reclaim } from "../coordinator/events.ts"
+import { StateUnavailable } from "../folder-place.ts"
 import { asStateFile, type StateFile } from "../fs.ts"
 import { identity, sameIdentity } from "../process.ts"
 import { isQueueCommand } from "./queue-process.ts"
@@ -51,6 +52,9 @@ function live(file: string, seen: string): boolean {
   return queueLockLive(seen, () => ageOf(file), identity)
 }
 
+// 이 프로세스가 놓지 못한 잠금의 내용. 이 프로세스가 살아 있어 다른 규칙으로는 회수할 수 없다
+const unreleased = new Set<string>()
+
 // 기다리지 않고 한 번 잡는다. 회수 경합에서 내 파일이 바뀌었으면 안전하게 거절한다.
 export function acquireQueueLock(lock: string | StateFile): string | null {
   const own = identity(process.pid)
@@ -65,8 +69,11 @@ export function acquireQueueLock(lock: string | StateFile): string | null {
         if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
         const seen = content(file)
         if (seen === null) continue
-        if (live(file, seen)) return null
-        if (reclaim(file, seen) === "retry") continue
+        if (!unreleased.has(seen) && live(file, seen)) return null
+        if (reclaim(file, seen) === "retry") {
+          unreleased.delete(seen)
+          continue
+        }
         return null
       }
       try {
@@ -89,7 +96,10 @@ export function releaseQueueLock(lock: string | StateFile, token: string): void 
       if (ownsQueueLock(file, token)) unlinkSync(file)
     })
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return
+    // 작업 폴더를 옮기는 중이라 놓지 못했다. 이 프로세스가 다음에 잡을 때 넘겨받는다
+    if (error instanceof StateUnavailable) unreleased.add(token)
+    throw error
   }
 }
 

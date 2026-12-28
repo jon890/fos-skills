@@ -12,7 +12,7 @@
 import { git } from "../git.ts"
 import { launchCodex, type CodexJob } from "./codex-run.ts"
 import { codexDir, codexRoom, codexVerdict, type CodexTarget } from "./gate.ts"
-import { existsSync, mkdirSync } from "node:fs"
+import { mkdirSync } from "node:fs"
 import { join } from "node:path"
 import { issueKey } from "../../core/issue-text.ts"
 import { lintSpecs, renderFinding, fixedRecommend } from "../../spec/spec-lint.ts"
@@ -56,7 +56,9 @@ import { localPath, localReason, outgoingText } from "./outgoing.ts"
 import { cloudOff, cloudRecords, editCloudRecords, failCloud, freshId, newCloudRecord, retryCloud, runCloud, sessionRefusal, updateCloudRecord, updateStarting, type CloudRecord } from "./records.ts"
 import { macOnly, MODEL_MOVED, NO_CLOUD, sendRefusal, startChoice } from "./work-place.ts"
 import { refreshClone, startCloudSession, type CloudStart, type StartInput } from "./start.ts"
-import { readLive as readLiveFile } from "../folder-paths.ts"
+import { existsMoved, readLive as readLiveFile } from "../folder-paths.ts"
+import type { StateFile } from "../fs.ts"
+import { folderFile } from "../usage-mark.ts"
 
 type Say = (line: string) => void
 
@@ -184,14 +186,14 @@ function onBoard(repo: string, row: LaunchWait): string | null {
   const own = boardItemOf(repo, row.item ?? null)
   if (own) return String(own.id)
   const key = issueKey(row.cloud?.issue)
-  if (key === null || !existsSync(boardPath(repo))) return null
+  if (key === null || !existsMoved(boardPath(repo))) return null
   return (readBoard(boardPath(repo)).find((item) => issueKey(item.issue) === key)?.id as string | undefined) ?? null
 }
 
 const nameOf = (row: LaunchWait): string => optionValue(row.args, "--name") ?? row.id
 
 const madeByWait = (repo: string, row: LaunchWait): string | null => {
-  if (!row.waitBoard?.copy || !existsSync(boardPath(repo))) return null
+  if (!row.waitBoard?.copy || !existsMoved(boardPath(repo))) return null
   const item = madeItem(readBoard(boardPath(repo)), row.waitBoard)
   return item ? String(item.id) : null
 }
@@ -505,7 +507,8 @@ export type CloudDeps = {
 }
 
 // 대기 목록 재시도 잠금. 복구, 클라우드 시작, 맥 재시도가 이 잠금 안에서 차례로 돈다
-export const replayLock = (repo: string): string => join(pathOf("queue", repo), "launch-wait-replay.lock")
+// 다른 저장소의 루프도 틱이 끝날 때까지 쥐므로, 그사이 폴더를 옮겨도 풀 수 있게 손잡이로 낸다
+export const replayLock = (repo: string): StateFile => folderFile(join(pathOf("queue", repo), "launch-wait-replay.lock"))
 
 // 잠금 없이 시작하면 다른 틱의 복구가 시작 중인 기록을 끊긴 것으로 본다
 function requireLock(repo: string, held: string): void {

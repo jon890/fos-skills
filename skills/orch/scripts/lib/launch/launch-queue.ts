@@ -61,7 +61,7 @@ import { branchesOf, launchBranch } from "../spec/spec.ts"
 import { cloudOnlySpec, readSpecFrontmatter, specMeta, type SpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import { identity, sameIdentity } from "../process.ts"
 import { shQuote } from "../py.ts"
-import { liveWait, readLive } from "../folder-paths.ts"
+import { liveWait, readLive, readMoved } from "../folder-paths.ts"
 import { rethrowUnavailable } from "../folder-place.ts"
 import { withFolderFile } from "../usage-mark.ts"
 
@@ -105,7 +105,7 @@ const cloudFields = (row: Record<string, unknown>) =>
 
 function list(file: string): LaunchWait[] {
   try {
-    const rows = JSON.parse(readFileSync(file, "utf8"))
+    const rows = JSON.parse(readMoved(file))
     if (
       !Array.isArray(rows) ||
       !rows.every(
@@ -140,6 +140,7 @@ function list(file: string): LaunchWait[] {
     for (const row of rows) if (!row.cloud || row.cloudReturned !== undefined) delete row.cloudFirst
     return rows.map((row: LaunchWait) => liveWait(row))
   } catch (e) {
+    rethrowUnavailable(e)
     const code = (e as NodeJS.ErrnoException).code
     if (code === "ENOENT" || code === "ENOTDIR") return []
     throw new Error(`띄우기 대기 목록을 읽지 못했다 (${file}): ${(e as Error).message}`, { cause: e })
@@ -150,7 +151,8 @@ export function launchWaits(repo: string): LaunchWait[] {
   return savedRows(repo).filter((row) => !isDropped(row))
 }
 
-const savedRows = (repo: string): LaunchWait[] => list(join(pathOf("queue", repo), "launch-wait.json"))
+const waitsFile = (repo: string): string => join(pathOf("queue", repo), "launch-wait.json")
+const savedRows = (repo: string): LaunchWait[] => list(waitsFile(repo))
 
 // 목록에서 빠졌지만 보드를 아직 되돌리지 않은 줄. 결과를 붙여 두어 이 값을 모르는 옛 버전도 다시 띄우지 않는다
 const DROPPED = "LAUNCH-WAIT-DROPPED"
@@ -223,6 +225,16 @@ export function publishLaunchTurn(repo: string, rows: LaunchWait[], now = Date.n
     return
   }
   publishWaiting(repo, head && { id: head.id, registeredAt: head.registeredAt, target: turnRepo(repo, head, now), ...(head.lastTry ? { lastTry: head.lastTry } : {}) }, now, root)
+}
+
+// 대기 목록을 읽어 맥 공용 차례 등록부를 맞추고 그 목록을 낸다. 빈 목록이면 등록부의 기록을 지운다.
+// 다른 저장소의 루프는 그 기록으로만 이 목록을 찾는다. 폴더를 옮기는 사이의 읽기를 빈 목록으로 보고 지우면 요청이 뜨지 않으므로 읽기와 지우기를 한 사용 표시 안에서 한다
+export function refreshLaunchTurn(repo: string, now = Date.now()): LaunchWait[] {
+  return withFolderFile(waitsFile(repo), (file) => {
+    const rows = list(file).filter((row) => !isDropped(row))
+    publishLaunchTurn(repo, rows, now)
+    return rows
+  })
 }
 
 // 요청의 대상 저장소. 만들어 둔 워크트리, --repo, 띄운 폴더 순이다

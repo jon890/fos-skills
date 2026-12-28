@@ -27,7 +27,7 @@ import { reserveWorker } from "../../lib/machine/machine-capacity.ts"
 import { withRun, withRunAsync, type RunOptions, type RunResult, type Runner } from "../../lib/proc.ts"
 import { acquireQueueLock, releaseQueueLock } from "../../lib/queue/queue-lock.ts"
 import { LIMIT_RECHECK_MS, RETRY_DELAYS_MS, retryLine, type LaunchRetry } from "../../lib/launch/launch-retry.ts"
-import { earlierWaiter, publishWaiting, TURN_BUSY_MS, TURN_IDLE_MS } from "../../lib/machine/launch-turn.ts"
+import { earlierWaiter, publishWaiting, TURN_BUSY_MS, TURN_IDLE_MS, waitingRepositories } from "../../lib/machine/launch-turn.ts"
 import { identity } from "../../lib/process.ts"
 import { replayLock } from "../../lib/cloud/dispatch.ts"
 import { baseArg, checkLaunchQueue, coordinatorFor, exitText, failureText, noPrArg, retryLaunchWaits, startCallWorktree } from "./launch-queue.ts"
@@ -40,7 +40,7 @@ import { readLaunch, recordLaunch } from "../../lib/launch/launched.ts"
 import { launchInProcess } from "../../../tests/helpers/launch-worker-inproc.ts"
 import { inProcess } from "../../../tests/helpers/in-process.ts"
 import { loopCall, QUIET_DISK } from "../../../tests/helpers/loop-inproc.ts"
-import { moveFolder, startFolderMove } from "../../../tests/helpers/moved-folder.ts"
+import { beforeRead, moveFolder, moveFolderBack, moveWhenIdle, startFolderMove } from "../../../tests/helpers/moved-folder.ts"
 import { unknownFlag } from "../../../tests/helpers/orca-flags.ts"
 import { inprocAsyncRunner } from "../../../tests/fixtures/orch-script-inproc.ts"
 import { main as orch } from "../../../bin/orch.ts"
@@ -2717,6 +2717,32 @@ test("대기를 둔 다른 저장소의 작업 폴더를 옮겨도 루프가 옮
   assert.deepEqual(launches, ["shared"])
   assert.ok(statSync(join(shared, ".orch")).isFile())
 })
+
+for (const [name, from, to, move, back] of [
+  ["옮겨져도", ".orch", ".foreman", moveFolder, moveFolderBack],
+  ["되돌려져도", ".foreman", ".orch", moveFolderBack, moveFolder],
+] as const) {
+  test(`다른 저장소의 대기 목록을 읽기 직전에 그 폴더가 ${name} 등록부의 발견 기록을 지우지 않고 다음 틱에 한 번 띄운다`, async () => {
+    await registerUncovered(other, "away")
+    if (from === ".foreman") moveFolder(other)
+    const file = join(other, from, "queue/launch-wait.json")
+    // 한 틱이 목록을 여러 번 읽고 그중 하나의 결과로 등록부를 고친다. 어느 읽기와 겹쳐도 같아야 한다
+    for (const nth of [1, 2, 3, 4]) {
+      let moved = false
+      const act = () => void (moved = moveWhenIdle(other, move))
+      await beforeRead(file, act, () => coveredTick(), nth)
+      assert.equal(waitingRepositories().length, 1, `${nth}번째 읽기`)
+      if (moved) back(other)
+    }
+    move(other)
+    assert.equal(JSON.parse(readFileSync(join(other, to, "queue/launch-wait.json"), "utf8")).length, 1)
+    process.env.ORCH_CAPACITY_FORCE = "open"
+    const launch = async (one: string) => started(one)
+    assert.deepEqual((await coveredTick({ launch })).launches, ["away"])
+    assert.deepEqual((await coveredTick({ launch })).launches, [])
+    assert.deepEqual(waitingRepositories(), [])
+  })
+}
 
 test("등록한 Run 의 루프와 새 담당 루프가 같은 대기를 보아도 한 번만 띄운다", async () => {
   await registerUncovered(other, "away")

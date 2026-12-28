@@ -8,21 +8,23 @@ import { dirname, join } from "node:path"
 import { afterEach, beforeEach } from "node:test"
 import { cloudRow, cloudWorld, waitRow, type CloudWorld } from "../../tests/helpers/cloud-world.ts"
 import { test } from "../../tests/helpers/lock-test.ts"
-import { moveFolder, moveFolderBack } from "../../tests/helpers/moved-folder.ts"
+import { beforeRead, moveFolder, moveFolderBack, startFolderMove } from "../../tests/helpers/moved-folder.ts"
 import { boardKey, readBoardNotices, readyFile, withBoardNotices } from "./advance/step-ready.ts"
 import { finishFollowup } from "./advance/followups.ts"
 import { checkWaitEvents, waitEventsFile } from "./advance/wait-events.ts"
 import { autoNoticeFile, notifyAuto } from "./board/board-auto-notice.ts"
+import { readBoard } from "./board/board.ts"
 import { boardPath } from "./board/board-file.ts"
 import { approvalsFile, intactSha, readApprovals } from "./board/approvals.ts"
 import { refreshStore } from "./board/refresh-state.ts"
 import { cleanupSettings } from "./cleanup/cleanup-settings.ts"
 import { legacyHandoffRefusals, movesFile, pruneMoves, readMoves } from "./cleanup/legacy-handoff.ts"
 import { countActive, noteActive, untrackedClouds } from "./cloud/gate.ts"
+import { replayLock } from "./cloud/dispatch.ts"
 import { cloudFile, cloudRecords, editCloudRecords } from "./cloud/records.ts"
 import { loadConfig } from "./config.ts"
 import { registeredRuns, registerRun } from "./coordinator/loop.ts"
-import { folderState } from "./folder-place.ts"
+import { folderState, limitStateWait, stateWaitMs, StateUnavailable } from "./folder-place.ts"
 import { savedText, saveText } from "./fs.ts"
 import { launchHistory } from "./launch/launch-history.ts"
 import { launchWaits } from "./launch/launch-queue.ts"
@@ -31,6 +33,7 @@ import { readLaunch, recordLaunch, saveUndelivered, type Launch } from "./launch
 import { holdRelaunch, relaunchHoldAt } from "./launch/relaunch-hold.ts"
 import { claimAssignment, restoreFirstInput, workAssignments } from "./launch/work-assignment.ts"
 import { groupOutcome, withDetached } from "./proc.ts"
+import { acquireQueueLock, releaseQueueLock } from "./queue/queue-lock.ts"
 import { stateFile } from "./state-layout.ts"
 import { runSpecPaths } from "./spec/spec.ts"
 import { registerFrom } from "./verification/register.ts"
@@ -118,6 +121,57 @@ test("다른 저장소의 작업 폴더에 둔 대기는 그 폴더를 옮기고
   assert.deepEqual(roots(), [join(repo, ".orch")])
   publishWaiting(other, null, 3, join(repo, ".orch"))
   assert.deepEqual(roots(), [])
+})
+
+// 지시서 정리는 대기 목록에 없는 지시서를 지우고, 설정이 비면 클라우드에서만 시작하는 대기를 실패로 끝낸다. 옮기는 순간에 읽어도 없는 것으로 보지 않아야 한다
+for (const [name, rel, text, read, expected] of [
+  ["대기 목록", "queue/launch-wait.json", () => JSON.stringify([waitRow("a", repo)]), () => launchWaits(repo).map((row) => row.id), ["a"]],
+  ["설정", "config.json", () => '{"cloud":{"enabled":true}}', () => loadConfig(repo).cloud, { enabled: true }],
+  ["보드", "board.json", () => '{"items":[{"id":"a","title":"글","status":"todo"}]}', () => readBoard(boardPath(repo)).map((item) => item.id), ["a"]],
+] as const) {
+  test(`${name}: 경로를 구한 뒤 읽기 직전에 폴더를 옮기거나 되돌려도 지금 자리에서 읽는다`, async () => {
+    put(rel, text())
+    assert.deepEqual(await beforeRead(at(".orch", rel), () => moveFolder(repo), read), expected)
+    assert.deepEqual(await beforeRead(at(".foreman", rel), () => moveFolderBack(repo), read), expected)
+  })
+}
+
+test("대기 목록 재시도 잠금을 쥔 사이 폴더를 옮기거나 되돌려도 잠금을 푼다", () => {
+  put("queue/launch-wait.json", "[]")
+  for (const [name, move] of [
+    [".foreman", moveFolder],
+    [".orch", moveFolderBack],
+  ] as const) {
+    const lock = replayLock(repo)
+    const token = acquireQueueLock(lock)
+    assert.ok(token, `${name} 으로 바꾸기 전`)
+    move(repo)
+    releaseQueueLock(lock, token)
+    assert.equal(existsSync(at(name, "queue/launch-wait-replay.lock")), false, name)
+  }
+})
+
+test("옮기기가 멈춰 재시도 잠금을 풀지 못했으면 같은 루프의 다음 틱이 넘겨받는다", () => {
+  put("queue/launch-wait.json", "[]")
+  const token = acquireQueueLock(replayLock(repo))
+  assert.ok(token)
+  const lock = replayLock(repo)
+  const before = stateWaitMs()
+  const record = startFolderMove(repo)
+  limitStateWait(40)
+  try {
+    assert.throws(() => releaseQueueLock(lock, token), StateUnavailable)
+  } finally {
+    limitStateWait(before)
+  }
+  rmSync(dirname(record), { recursive: true })
+  moveFolder(repo)
+  assert.ok(existsSync(at(".foreman", "queue/launch-wait-replay.lock")))
+  const next = acquireQueueLock(replayLock(repo))
+  assert.ok(next)
+  assert.equal(acquireQueueLock(replayLock(repo)), null, "새로 쥔 잠금은 넘겨받지 않는다")
+  releaseQueueLock(replayLock(repo), next)
+  assert.equal(existsSync(at(".foreman", "queue/launch-wait-replay.lock")), false)
 })
 
 test("클라우드 기록의 지시서와 되돌릴 대기 줄", () => {
@@ -309,6 +363,21 @@ test("컴퓨터 전체의 클라우드 자리는 옮긴 저장소도 한 줄로 
   })
   noteActive(other)
   assert.deepEqual(names(), [line])
+})
+
+test("클라우드 자리를 세는 사이 그 저장소의 폴더가 되돌려져도 저장소가 사라진 것으로 보고 줄을 지우지 않는다", async () => {
+  const other = world.addRepo("other")
+  editCloudRecords(other, (rows) => void rows.push(cloudRow("a", other)))
+  const dir = join(process.env.ORCH_MACHINE_DIR!, "cloud/active")
+  mkdirSync(dir, { recursive: true })
+  noteActive(other)
+  // 자리를 구하면서 두 번, 구한 자리에 폴더가 있는지 한 번 본다
+  for (const nth of [1, 2, 3]) {
+    moveFolder(other)
+    const count = () => world.run(countActive)
+    assert.deepEqual(await beforeRead(join(other, ".foreman"), () => moveFolderBack(other), count, nth, "existsSync"), { ok: true, count: 1 }, `${nth}번째`)
+    assert.equal(readdirSync(dir).length, 1, `${nth}번째`)
+  }
 })
 
 test("다른 저장소가 폴더를 정하지 못하면 클라우드 자리의 줄을 지우지 않고, 어느 저장소인지와 이유를 알린다", () => {

@@ -67,7 +67,7 @@ import {
   newWorkOfSpec,
   nextLaunchWait,
   openPrGate,
-  publishLaunchTurn,
+  refreshLaunchTurn,
   turnRepo,
   releaseCloudFirst,
   REPLAY_FROM,
@@ -541,9 +541,8 @@ export async function retryLaunchWaits(
   const accepts = deps.accepts ?? (() => true)
   const skip = new Set(deps.skip)
   const unownedNotice = new Map(deps.unownedNotice)
-  const waits = launchWaits(repo)
   // 틱마다 등록부의 시각을 갱신해 이 루프가 살아 있음을 알린다. 비었으면 지운다
-  publishLaunchTurn(repo, waits, clock())
+  const waits = refreshLaunchTurn(repo, clock())
   if (waits.length === 0 && !needsRecovery(repo)) return
   const lock = replayLock(repo)
   const held = acquireQueueLock(lock)
