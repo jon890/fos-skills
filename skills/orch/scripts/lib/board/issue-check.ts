@@ -155,8 +155,12 @@ async function settle(work: Work, data: Checks, record: CheckRecord, hold: () =>
     const where = human ? `이슈의 편집 기록에서 ${kst(human.at)} 개정을` : "이슈의 최근 편집 기록을"
     record.alert = { text: `이슈 본문을 고치는 사이 사람이 저장한 글이 지금 본문에 없을 수 있다. ${where} 확인한다` }
     record.state = "done"
+    // 사람이 바꾼 조건은 우리 기록에서 뺀다. 남겨 두면 다음 되돌리기가 사람의 체크까지 뺀다
+    const { again, checked, texts } = record.write!
+    const ours = !checked ? texts : again ? again.texts : found?.kind === "over" ? redo(found.human, record.write!).changed : texts
+    record.marks = record.marks.filter((mark) => ours.includes(mark.text))
     // 되돌리다 멈췄으면 우리가 뺀 체크가 사람의 글로 다시 들어갔을 수 있다. 다시 부른 되돌리기는 지금부터의 편집만 사람의 것으로 본다
-    if (!record.write!.checked) record.edit = now.history?.edits[0]?.id ?? record.edit
+    if (!checked) record.edit = now.history?.edits[0]?.id ?? record.edit
     else if (found?.kind === "over") record.edit = found.edit
     delete record.write
     save()
@@ -513,11 +517,13 @@ async function undoRecord(work: Work, data: Checks, id: string): Promise<{ ok: b
   if (record.state === "undone") return { ok: true, lines: [`${id} 는 이미 되돌렸다`] }
   if (record.write) {
     const undoing = record.state === "undoing"
+    const { texts } = record.write
+    const left = undoing ? record.marks.filter((mark) => !texts.includes(mark.text)).map((mark) => `이번에 건드리지 않은 조건: ${mark.text}`) : []
     const { end } = await resumeRecord(work, data, record)
     if (end === "later") return { ok: false, lines: ["앞서 보낸 글을 편집 기록에서 아직 확인하지 못했다. 1분 뒤에 다시 부른다"] }
-    if (end === "held") return { ok: false, lines: [`${record.url} ${record.alert!.text}. 확인한 뒤 다시 부른다`] }
+    if (end === "held") return { ok: false, lines: [`${record.url} ${record.alert!.text}. 확인한 뒤 다시 부른다`, ...left] }
     if (end === "dropped" && !undoing) return { ok: true, lines: [`${id} 는 이슈에 넣지 못한 체크라 되돌릴 것이 없다`] }
-    if (end === "done" && undoing) return { ok: true, lines: [`${record.url} 조건 ${record.marks.length}개의 체크를 뺐다`] }
+    if (end === "done" && undoing) return { ok: true, lines: [`${record.url} 조건 ${texts.length}개의 체크를 뺐다`, ...left] }
   }
   const { issue: key, url } = record
   return await inLocks(work, key, async () => {
@@ -561,7 +567,7 @@ async function undoRecord(work: Work, data: Checks, id: string): Promise<{ ok: b
       })
       const { end } = await settle(work, data, record, async () => true)
       if (end === "done") return { ok: true, lines: [`${url} 조건 ${next.changed.length}개의 체크를 뺐다`, ...left] }
-      return { ok: false, lines: [end === "held" ? `${url} ${record.alert!.text}. 확인한 뒤 다시 부른다` : "보낸 글을 편집 기록에서 아직 확인하지 못했다. 1분 뒤에 다시 부른다"] }
+      return { ok: false, lines: [end === "held" ? `${url} ${record.alert!.text}. 확인한 뒤 다시 부른다` : "보낸 글을 편집 기록에서 아직 확인하지 못했다. 1분 뒤에 다시 부른다", ...left] }
     } finally {
       await release(work, data, key)
     }

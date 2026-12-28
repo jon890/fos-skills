@@ -233,6 +233,77 @@ test("되돌리는 사이 사람이 앞뒤로 저장하면 더 보내지 않고,
   assert.equal(w.body, BODY + "\n나중 글")
 })
 
+// 조건 셋을 체크한 뒤 사람이 첫 조건을 뺐다가 다시 넣은 기록
+async function mixed() {
+  const body = "- [ ] 하나\n- [ ] 둘\n- [ ] 셋"
+  const got = await checked({ body, prs: { 9: { body: marked(["하나", "둘", "셋"]) } } })
+  const all = body.replaceAll("[ ]", "[x]")
+  edit(got.w, all.replace("[x] 하나", "[ ] 하나"))
+  edit(got.w, all)
+  return { ...got, all, last: "- [x] 하나\n- [ ] 둘\n- [ ] 셋" }
+}
+
+test("되돌리기가 알림으로 끝난 뒤 다시 불러도 사람이 다시 넣은 체크는 빼지 않는다", async () => {
+  const { w, undo, all, last } = await mixed()
+  for (const [hook, text] of [
+    ["before", "덮인 글"],
+    ["after", "나중 글"],
+  ] as const)
+    w.live![hook] = (name) => {
+      if (name !== "PATCH issue") return
+      delete w.live![hook]
+      edit(w, `${all}\n\n${text}`)
+    }
+  const first = await undo()
+  assert.equal(first.code, 1)
+  assert.match(first.out, /건드리지 않았다: 하나/)
+  const got = await undo()
+  assert.deepEqual([got.code, w.body], [0, last + "\n\n나중 글"], got.err)
+  assert.match(got.out, /조건 2개의 체크를 뺐다/)
+})
+
+test("되돌리기가 끊긴 뒤 이어 가면 실제로 뺀 조건 수와 건드리지 않은 조건을 알린다", async () => {
+  const { f, w, undo, last } = await mixed()
+  let file = ""
+  w.live!.after = (name) => {
+    if (name !== "PATCH issue" || file) return
+    file = readFileSync(CHECKS(f), "utf8")
+    w.dead = true
+    throw new Error("프로세스가 끊겼다")
+  }
+  await undo()
+  writeFileSync(CHECKS(f), file)
+  w.dead = false
+  const got = await undo()
+  assert.deepEqual([got.code, w.body], [0, last], got.err)
+  assert.match(got.out, /조건 2개의 체크를 뺐다/)
+  assert.match(got.out, /건드리지 않은 조건: 하나/)
+})
+
+test("체크를 넣다 알림으로 끝났으면 사람이 먼저 넣은 체크는 기록에 남기지 않아 되돌리기가 빼지 않는다", async () => {
+  const f = started(fixture())
+  const body = "- [ ] 하나\n- [ ] 둘"
+  const w: World = { ...world({ body, prs: { 9: { body: marked(["하나", "둘"]) } } }), live: { calls: [] } }
+  const once = (hook: "before" | "after", text: string) => {
+    w.live![hook] = (name) => {
+      if (name !== "PATCH issue") return
+      delete w.live![hook]
+      edit(w, text)
+    }
+  }
+  once("before", "- [x] 하나\n- [ ] 둘\n\n사람 글")
+  once("after", "- [x] 하나\n- [x] 둘\n\n나중 글")
+  await rounds(f, w)
+  const [record] = stored(f).records
+  assert.ok(record.alert)
+  assert.deepEqual(
+    record.marks.map((one) => one.text),
+    ["둘"],
+  )
+  const got = await command(f, w, promptly, ["undo", record.id])
+  assert.deepEqual([got.code, w.body], [0, "- [x] 하나\n- [ ] 둘\n\n나중 글"], got.err)
+})
+
 test("되돌리다 어느 자리에서 끊겨도 같은 명령이 되돌리기를 마친다", async () => {
   // 되돌린 본문은 체크하기 전의 본문과 같다. 보내기 전에 끊겼을 때 옛 개정을 보낸 것으로 보지 않는지도 함께 본다
   const names: string[] = []
