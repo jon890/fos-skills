@@ -47,6 +47,7 @@ import { dispatchCost, NO_PRICE, NO_TOKENS, recordCost, recordTokens, tokenCost,
 import {
   collectCandidateObservations,
   collectRoutingCohorts,
+  sizedByTodos,
   executionCosts,
   median,
   mergeMinutes,
@@ -759,7 +760,7 @@ export function taskCardsJson(s: Snapshot, ctx: Context, repo: string, period: P
     const cost = totalExecutionCost(r, executionCosts(r, opts))
     cardFor(workerOf(opener)).tasks.push({
       ...taskRow(s, ctx, d, r, r.outcome === "merged" ? "머지" : "닫힘", minutesOf(r), cost),
-      input_size: r.input_size?.bucket ?? null,
+      input_size: sizedByTodos(r.input_size)?.bucket ?? null,
       row: kind,
       ended_at: new Date(endOf(r)).toISOString(),
     })
@@ -856,7 +857,7 @@ export function taskLogJson(s: Snapshot, repo: string, key: string, ctx?: Contex
       steps,
       status: record.outcome,
       ...(record.allocation ? { allocation: record.allocation } : {}),
-      input_size: record.input_size ?? null,
+      input_size: sizedByTodos(record.input_size) ?? null,
       size: record.size ?? null,
       cost,
       tokens: recordTokens(record, s.factor) ?? missing(NO_TOKENS),
@@ -865,7 +866,7 @@ export function taskLogJson(s: Snapshot, repo: string, key: string, ctx?: Contex
       reviews,
       follow_up: record.follow_up ?? null,
       exclusions: [
-        ...(!record.input_size?.bucket ? ["입력 크기 미기록"] : []),
+        ...(!sizedByTodos(record.input_size)?.bucket ? ["입력 크기 미기록"] : []),
         ...(cost.value === null ? [cost.reason] : []),
         ...(record.outcome === "closed" ? ["닫힌 PR은 머지 기준 지표에서 제외"] : []),
         ...(record.outcome === "merged" && mergeMinutes(record).value === null ? ["머지 시간 미기록"] : []),
