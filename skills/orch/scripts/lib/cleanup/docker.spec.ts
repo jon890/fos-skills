@@ -28,6 +28,7 @@ import type { DockerIndex, DockerResources } from "./docker-index.schema.ts"
 import { recordLaunch } from "../launch/launched.ts"
 import { withRun } from "../proc.ts"
 import type { RunResult } from "../proc.ts"
+import { dockerSession } from "./docker-endpoint.ts"
 
 const WT = "/repo/worktrees/feat-a"
 const DAEMON = "daemon-1"
@@ -45,6 +46,100 @@ function compose(id: string, project: string, dir: string, extra: Partial<Contai
 
 const ok = (stdout = ""): RunResult => ({ code: 0, stdout, stderr: "", timedOut: false })
 const fail = (stderr: string, code = 1): RunResult => ({ code, stdout: "", stderr, timedOut: false })
+
+describe("정리할 Docker 엔진", () => {
+  const local = (name: string, current = false) => ({ Name: name, Current: current, DockerEndpoint: `unix:///tmp/${name}.sock` })
+  const stopped = "dial unix /tmp/default.sock: connect: connection refused"
+
+  function engine(rows = [local("default", true), local("colima")], replies: Record<string, RunResult> = {}, env: NodeJS.ProcessEnv = {}) {
+    const calls: string[][] = []
+    const { runner } = dockerSession((args) => {
+      calls.push(args)
+      if (args[0] === "context" && args[1] === "ls") return ok(rows.map((row) => JSON.stringify(row)).join("\n"))
+      if (args[1] === "default") return fail(stopped)
+      return replies[args[1]] ?? ok()
+    }, env)
+    return { runner, calls }
+  }
+
+  test("현재 로컬 context 가 응답하면 다른 context 에 접속하지 않는다", () => {
+    const { runner, calls } = engine([local("desktop", true), local("colima")])
+    assert.equal(runner(["ps"]).code, 0)
+    assert.deepEqual(
+      calls.slice(1).map((args) => args.slice(0, 2)),
+      [
+        ["--context", "desktop"],
+        ["--context", "desktop"],
+      ],
+    )
+  })
+
+  test("현재 소켓이 꺼져 있으면 로컬에서 응답한 Colima 를 읽기와 삭제에 함께 쓰고 현재 context 는 바꾸지 않는다", () => {
+    const { runner, calls } = engine()
+    assert.equal(runner(["container", "inspect", "a"]).code, 0)
+    assert.equal(runner(["rm", "a"]).code, 0)
+    assert.deepEqual(calls.slice(-2), [
+      ["--context", "colima", "container", "inspect", "a"],
+      ["--context", "colima", "rm", "a"],
+    ])
+    assert.equal(calls.filter((args) => args[0] === "context").length, 1)
+    assert.deepEqual(calls[0]?.slice(0, 2), ["context", "ls"])
+  })
+
+  for (const [variable, value, flag] of [
+    ["DOCKER_CONTEXT", "default", "--context"],
+    ["DOCKER_HOST", "unix:///tmp/custom.sock", "--host"],
+  ] as const) {
+    test(`${variable} 로 고른 엔진이 꺼져 있으면 주소를 알리고 다른 엔진을 찾지 않는다`, () => {
+      const { runner, calls } = engine(undefined, { [value]: fail(stopped) }, { [variable]: value })
+      const reason = runner(["ps"]).unavailable?.reason ?? ""
+      assert.match(reason, /unix:\/\/\/tmp\/(?:default|custom)\.sock/)
+      assert.match(reason, /다음: Docker 를 켜고/)
+      assert.deepEqual(
+        calls.filter((args) => args[0] !== "context").map((args) => args.slice(0, 2)),
+        [[flag, value]],
+      )
+    })
+  }
+
+  test("후보 목록의 SSH 주소와 TCP 주소를 건너뛰고 로컬 소켓만 확인한다", () => {
+    const { runner, calls } = engine([local("default", true), { ...local("ssh"), DockerEndpoint: "ssh://remote" }, { ...local("tcp"), DockerEndpoint: "tcp://remote:2376" }, local("colima")])
+    assert.equal(runner(["ps"]).code, 0)
+    assert.deepEqual(
+      calls.slice(1).map((args) => args[1]),
+      ["default", "colima", "colima"],
+    )
+  })
+
+  test("명시한 주소가 로컬 소켓을 쓰지 않으면 접속 없이 남긴다", () => {
+    const { runner, calls } = engine(undefined, {}, { DOCKER_HOST: "ssh://remote" })
+    assert.match(runner(["ps"]).unavailable?.reason ?? "", /ssh:\/\/remote/)
+    assert.deepEqual(calls, [])
+  })
+
+  test("응답하는 로컬 엔진이 여럿이면 둘의 이름을 알리고 삭제 명령을 보내지 않는다", () => {
+    const { runner, calls } = engine([local("default", true), local("colima"), local("desktop")])
+    const reason = runner(["rm", "a"]).unavailable?.reason ?? ""
+    assert.match(reason, /colima.*desktop/)
+    assert.match(reason, /다음: .* DOCKER_CONTEXT/)
+    assert.ok(calls.every((args) => !args.includes("rm")))
+  })
+
+  test("접속 권한을 확인할 수 없는 로컬 데몬이 있으면 다른 소켓에 연결돼도 컨테이너가 없다고 판단하지 않는다", () => {
+    const { runner, calls } = engine([local("default", true), local("locked"), local("colima")], { locked: fail("permission denied") })
+    const result = runner(["rm", "a"]).unavailable
+    assert.equal(result?.stopped, false)
+    assert.match(result.reason, /locked.*permission denied/)
+    assert.ok(calls.every((args) => !args.includes("rm")))
+  })
+
+  test("모든 로컬 소켓이 꺼져 있으면 확인한 주소를 함께 알린다", () => {
+    const { runner } = engine(undefined, { colima: fail("dial unix /tmp/colima.sock: connect: connection refused") })
+    const result = runner(["ps"]).unavailable
+    assert.equal(result?.stopped, true)
+    assert.match(result.reason, /unix:\/\/\/tmp\/default.sock.*unix:\/\/\/tmp\/colima.sock/)
+  })
+})
 
 type Info = { id: string; tags?: string[]; labels?: Record<string, string>; size?: number; digests?: string[]; identity?: unknown }
 type Vol = { name: string; labels: Record<string, string>; size?: string }
@@ -1476,7 +1571,7 @@ describe("워크트리를 막는 컨테이너", () => {
         ["소켓이 없다", fail("dial unix /run/docker.sock: connect: no such file or directory"), false],
         ["소켓이 연결을 거절했다", fail(refused), false],
         ["까닭을 표준 출력에 냈다", { ...fail(""), stdout: refused }, false],
-        ["원격 데몬이 연결을 거절했다", fail("dial tcp 10.0.0.1:2375: connect: connection refused"), false],
+        ["원격 데몬이 연결을 거절했다", fail("dial tcp 10.0.0.1:2375: connect: connection refused"), true],
         ["안내가 가리키는 소켓이 없다", fail(cannot("none.sock")), false],
         ["안내가 가리키는 소켓이 있다", fail(cannot("live.sock")), true],
         ["거절 글을 냈어도 시간을 넘겼다", { ...fail(refused), timedOut: true }, true],
@@ -1579,7 +1674,9 @@ describe("워크트리를 막는 컨테이너", () => {
         [null, lost],
       ]) {
         const why = `${lost.stderr} ${replies.indexOf(lost)}`
-        assert.deepEqual(look(true, [], replies), { state: "unknown", reason: "compose 파일이 있는데 Docker 컨테이너 목록을 읽지 못했다" }, why)
+        const held = look(true, [], replies)
+        assert.equal(held.state, "unknown", why)
+        assert.ok("reason" in held && held.reason.includes(lost.stderr), why)
         assert.deepEqual(look(false, [], replies), { state: "pass" }, why)
       }
       // 첫 조회만 실패하면 도는 컨테이너는 둘째 목록에 있어도 막는 이유로 보지 않으므로, 모름이 아니면 통과한다

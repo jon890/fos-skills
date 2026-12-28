@@ -326,7 +326,8 @@ import { isObject } from "../../core/json.ts"
 import { liveReviewPrs, liveVerify, originBranch, reviewPrState, verifyOriginKept } from "../../lib/review/review.ts"
 import { blocker as ownershipBlocker, LookupError, rowHandles, sessionBase, workerWorktree } from "../../lib/cleanup/ownership.ts"
 import { realPath } from "../../lib/fs.ts"
-import { dockerWorktreeBlocker, finishedReclaims, reclaimCandidates, sharedProjects } from "../../lib/cleanup/docker.ts"
+import { dockerWorktreeBlocker, finishedReclaims, reclaimCandidates, sharedProjects, unreadDockerDetail } from "../../lib/cleanup/docker.ts"
+import { cleanupDockerChildEnv } from "../../lib/cleanup/docker-endpoint.ts"
 import { jsonEqual } from "../../core/json.ts"
 import { ConfigError, loadConfig } from "../../lib/config.ts"
 import type { Reclaim } from "../../lib/cleanup/docker.ts"
@@ -371,7 +372,7 @@ const REMOVE = scriptPath("remove-worktree")
 
 // 삭제 명령(remove-worktree.ts)을 부르는 자리. 운영은 자식으로 띄운다.
 // 테스트는 withRemoveWorktree 로 같은 프로세스의 main 을 끼운다(테스트에서 프로세스를 띄우지 않는다, 사용자 결정 2026-12-14). 시간 제한은 실제 실행으로만 본다
-export type RemoveWorktree = (args: string[]) => Promise<{ code: number; out: string; err: string }>
+export type RemoveWorktree = (args: string[], env?: Record<string, string | undefined>) => Promise<{ code: number; out: string; err: string }>
 const removers = new AsyncLocalStorage<RemoveWorktree>()
 
 export function withRemoveWorktree<T>(remove: RemoveWorktree, action: () => T): T {
@@ -381,7 +382,8 @@ export function withRemoveWorktree<T>(remove: RemoveWorktree, action: () => T): 
 // 삭제 명령을 부른다. orphan-delete.ts 도 쓴다
 export async function removeWorktree(args: string[], timeoutSec: number): Promise<{ code: number; out: string; err: string }> {
   const injected = removers.getStore()
-  return injected ? await injected(args) : run(scriptCommand(REMOVE, args), { timeoutSec })
+  const env = cleanupDockerChildEnv()
+  return injected ? await injected(args, env) : run(scriptCommand(REMOVE, args), { timeoutSec, env })
 }
 
 // 치운 워크트리의 브랜치와 그 원격 브랜치 계획
@@ -836,11 +838,11 @@ function noPrBlocker(s: Sweep, branch: string, path: string, mine: WorkerRow[], 
 }
 
 // Docker 컨테이너 목록을 읽지 못했을 때 남기는 이유. compose 파일이 없으면 null 이다
-function unreadDockerReason(path: string): string | null {
+function unreadDockerReason(path: string, detail: string): string | null {
   try {
-    return hasCompose(path) ? "compose 파일이 있는데 Docker 컨테이너 목록을 읽지 못했다" : null
+    return hasCompose(path) ? `compose 파일이 있는데 Docker ${detail}` : null
   } catch (e) {
-    return `Docker 컨테이너 목록을 읽지 못했고 compose 파일이 있는지도 확인하지 못했다 (${(e as Error).message.split("\n")[0]})`
+    return `Docker 컨테이너 목록을 읽지 못했고 compose 파일이 있는지도 확인하지 못했다 (${(e as Error).message.split("\n")[0]}). ${detail}`
   }
 }
 
@@ -1166,7 +1168,8 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
     }
     // dockerWorktreeBlocker 는 목록을 읽지 못했을 때만 log 를 부른다. 그 줄은 컨테이너가 없다고 보고 지울 때만 낸다
     const unread: string[] = []
-    const reason = dockerWorktreeBlocker(target, (line) => unread.push(line), own, undefined, { sharedProjects: shared }) ?? (unread.length ? unreadDockerReason(path) : null)
+    const reason =
+      dockerWorktreeBlocker(target, (line) => unread.push(line), own, undefined, { sharedProjects: shared }) ?? (unread.length ? unreadDockerReason(path, unreadDockerDetail(unread[0])) : null)
     if (reason) return keep(reason, `남김 ${path}: ${reason}`)
     for (const line of unread) log(line)
   }

@@ -11,7 +11,10 @@ import { test } from "../../tests/helpers/repo-path-test.ts"
 import { CLEANUP_NEXT } from "../lib/help/cleanup.ts"
 import { nextAction } from "../lib/help/next.ts"
 import { recordLaunch } from "../lib/launch/launched.ts"
-import { exists, fx, git, gone, has, lacks, runSweep, runSweepFull, squashMerge, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
+import { DEFAULT_DOCKER_CONTEXT, exists, fx, git, gone, has, lacks, runSweep, runSweepFull, squashMerge, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
+import { orphanGit } from "../../tests/fixtures/orphan-git.ts"
+import { answerNotPushed, plainTemp, recordTemp } from "../../tests/fixtures/temp-worktrees.ts"
+import { dedicatedFolder } from "../lib/cleanup/orphan-repos.ts"
 import { sweepLine } from "./steps/output.ts"
 
 let dockerState: string
@@ -44,6 +47,11 @@ const fs = require('node:fs')
 const file = process.env.DOCKER_STATE
 const st = JSON.parse(fs.readFileSync(file, 'utf8'))
 const argv = process.argv.slice(2)
+if (argv[0] === 'context' && argv[1] === 'ls') {
+  console.log(${JSON.stringify(DEFAULT_DOCKER_CONTEXT)})
+  process.exit(0)
+}
+if (argv[0] === '--context' && argv[1] === 'default') argv.splice(0, 2)
 st.calls.push(argv.join(' '))
 fs.writeFileSync(file, JSON.stringify(st))
 if (argv[0] === 'info') console.log('daemon-1')
@@ -159,7 +167,9 @@ describe("컨테이너 목록을 읽지 못한 워크트리", () => {
   // 공통 도우미는 없는 실행 파일에 실제와 다른 문구를 내므로 실제 답을 직접 준다
   function dockerFails(code: number, stderr: string): void {
     fx.env.DOCKER = join(fx.bin, "no-docker")
-    fx.answers.set(fx.env.DOCKER, () => ({ code, stdout: "", stderr, timedOut: false }))
+    fx.answers.set(fx.env.DOCKER, (args) =>
+      code !== 127 && args[0] === "context" ? { code: 0, stdout: DEFAULT_DOCKER_CONTEXT, stderr: "", timedOut: false } : { code, stdout: "", stderr, timedOut: false },
+    )
   }
 
   for (const [scenario, code, stderr] of [
@@ -177,7 +187,8 @@ describe("컨테이너 목록을 읽지 못한 워크트리", () => {
       const out = await runSweep(APPLY)
       for (const path of [top, nested, named, prefixed]) {
         exists(path, out)
-        has(out, `남김 ${path}: ${UNREAD}. 다음: ${CHECK_DOCKER}\n`)
+        has(out, `남김 ${path}: ${UNREAD} (`)
+        has(out, "다음: Docker 를 켜고 현재 context 또는 DOCKER_HOST 의 소켓을 확인한다")
       }
       gone(plain, out)
       // 컨테이너가 없다고 봤다는 줄은 지우는 워크트리의 정리 바로 앞에만 있다
@@ -194,7 +205,7 @@ describe("컨테이너 목록을 읽지 못한 워크트리", () => {
     fx.git.run = (args, call) => (args.join(" ") === `-C ${unread} ls-files -z` ? { code: 128, stdout: "", stderr: "fatal: index file corrupt\n", timedOut: false } : run(args, call))
     const out = await runSweep(APPLY)
     exists(unread, out)
-    has(out, `남김 ${unread}: Docker 컨테이너 목록을 읽지 못했고 compose 파일이 있는지도 확인하지 못했다 (추적 파일 목록을 읽지 못했다). 다음: ${CHECK_DOCKER}\n`)
+    has(out, `남김 ${unread}: Docker 컨테이너 목록을 읽지 못했고 compose 파일이 있는지도 확인하지 못했다 (추적 파일 목록을 읽지 못했다).`)
     gone(next, out)
   })
 
@@ -235,4 +246,51 @@ describe("컨테이너 목록을 읽지 못한 워크트리", () => {
     }
     assert.equal(next("남김 /w/a: Docker 컨테이너 web 가 경로를 쓴다"), null)
   })
+})
+
+test("현재 Docker 가 꺼진 정리는 Colima 에서 끝난 임시 워크트리만 지우고 변경 파일과 컨테이너가 쓰는 경로를 남긴다", async () => {
+  orphanGit(fx.git)
+  fx.wts = dedicatedFolder(fx.repo)
+  answerNotPushed()
+  writeFileSync(join(fx.repo, "compose.yaml"), "services: {}\n")
+  git("-C", fx.repo, "add", "compose.yaml")
+  git("-C", fx.repo, "commit", "-m", "compose")
+  git("-C", fx.repo, "push", "origin", "main")
+  const clean = recordTemp(plainTemp())
+  const dirty = plainTemp(join(fx.wts, "dirty-temp"))
+  const mounted = plainTemp(join(fx.wts, "mounted-temp"))
+  writeFileSync(join(dirty, "compose.yaml"), "services: {local: {}}\n")
+  fx.prViews["7"] = { state: "MERGED" }
+  config({ docker: { containers: [{ label: "test.reclaim", name: "disposable" }] } })
+
+  const calls: string[][] = []
+  fx.env.DOCKER = join(fx.tmp, "docker-contexts")
+  const contexts = [
+    DEFAULT_DOCKER_CONTEXT,
+    JSON.stringify({ Name: "colima", Current: false, DockerEndpoint: "unix:///tmp/colima.sock" }),
+    JSON.stringify({ Name: "other", Current: false, DockerEndpoint: "ssh://remote" }),
+  ].join("\n")
+  const containers = [
+    { Id: "hold", Name: "/holder", State: { Running: true }, Mounts: [{ Type: "bind", Source: mounted }] },
+    { Id: "old", Name: "/disposable", State: { Running: false }, Config: { Labels: { "test.reclaim": "yes" } } },
+  ]
+  fx.answers.set(fx.env.DOCKER, (args) => {
+    calls.push(args)
+    if (args[0] === "context" && args[1] === "ls") return { code: 0, stdout: contexts, stderr: "", timedOut: false }
+    if (args[1] === "default") return { code: 1, stdout: "", stderr: "dial unix /var/run/docker.sock: connect: connection refused", timedOut: false }
+    assert.deepEqual(args.slice(0, 2), ["--context", "colima"])
+    const stdout = args[2] === "ps" ? "hold\nold\n" : args[3] === "inspect" ? JSON.stringify(containers) : ""
+    return { code: 0, stdout, stderr: "", timedOut: false }
+  })
+  const preview = await runSweep(["--orphans"])
+  has(preview, `주인 없음 지울 예정 ${clean}`)
+  has(preview, `주인 없음 알림 대상 ${dirty}: 커밋 안 된 변경`)
+  has(preview, `주인 없음 남김 ${mounted}: Docker 컨테이너 holder 가 경로를 쓴다`)
+  await runSweep(["--orphans", "--apply"])
+  const out = await runSweep(["--orphans", "--apply"])
+  gone(clean, out)
+  exists(dirty, out)
+  exists(mounted, out)
+  assert.ok(calls.some((args) => args.join(" ") === "--context colima rm -v old"))
+  assert.ok(calls.filter((args) => args[1] === "default").every((args) => args[2] === "ps"))
 })

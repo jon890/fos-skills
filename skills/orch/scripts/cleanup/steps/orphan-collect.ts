@@ -10,7 +10,8 @@ import { existsSync, lstatSync, readdirSync } from "node:fs"
 import { basename, join } from "node:path"
 import { peekFollowups } from "../../lib/advance/followups.ts"
 import { classifyIgnored, ignoresFolder, inScratch, REBUILDABLE_DIRS, REBUILDABLE_FILE } from "../../lib/cleanup/disposable.ts"
-import { defaultRunner, finishedReclaims, orphanContainers, reclaimCandidates, sharedProjects } from "../../lib/cleanup/docker.ts"
+import { finishedReclaims, orphanContainers, reclaimCandidates, sharedProjects, type Runner } from "../../lib/cleanup/docker.ts"
+import { cleanupDockerRunner } from "../../lib/cleanup/docker-endpoint.ts"
 import { brokenOwnerRecords } from "../../lib/cleanup/owner-records.ts"
 import { nestedReposCheck } from "../../lib/cleanup/nested-repos.ts"
 import { bundlesLocal, keptRef, type Save } from "../../lib/cleanup/orphan-bundle.ts"
@@ -349,11 +350,12 @@ export async function collectOrphans({
   const config = once("설정", () => loadConfig(repo))
   const extraRebuildable = once("cleanup.orphan.rebuildable 설정", () => readKeys(loadConfig(repo), "cleanup", ["orphan"]).orphan?.rebuildable ?? [])
   // 대상마다 같은 docker 조회를 되풀이하지 않는다
-  const dockerMemo = new Map<string, ReturnType<typeof defaultRunner>>()
-  const docker: typeof defaultRunner = (args) => {
+  const selectedDocker = cleanupDockerRunner()
+  const dockerMemo = new Map<string, ReturnType<Runner>>()
+  const docker: Runner = (args) => {
     const key = JSON.stringify(args)
     let done = dockerMemo.get(key)
-    if (!done) dockerMemo.set(key, (done = defaultRunner(args)))
+    if (!done) dockerMemo.set(key, (done = selectedDocker(args)))
     return done
   }
 
