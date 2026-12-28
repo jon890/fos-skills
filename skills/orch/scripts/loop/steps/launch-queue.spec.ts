@@ -26,6 +26,8 @@ import {
 import { reserveWorker } from "../../lib/machine/machine-capacity.ts"
 import { withRun, withRunAsync, type RunOptions, type RunResult, type Runner } from "../../lib/proc.ts"
 import { acquireQueueLock, releaseQueueLock } from "../../lib/queue/queue-lock.ts"
+import { limitStateWait, StateUnavailable, stateWaitMs } from "../../lib/folder-place.ts"
+import { FOLDER_LAST } from "../../lib/work-folder.ts"
 import { LIMIT_RECHECK_MS, RETRY_DELAYS_MS, retryLine, type LaunchRetry } from "../../lib/launch/launch-retry.ts"
 import { earlierWaiter, publishWaiting, TURN_BUSY_MS, TURN_IDLE_MS, waitingRepositories } from "../../lib/machine/launch-turn.ts"
 import { identity } from "../../lib/process.ts"
@@ -2716,6 +2718,60 @@ test("대기를 둔 다른 저장소의 작업 폴더를 옮겨도 루프가 옮
   })
   assert.deepEqual(launches, ["shared"])
   assert.ok(statSync(join(shared, ".orch")).isFile())
+})
+
+// 다른 저장소의 폴더를 ORCH_DIR 로 함께 쓰는 루프가 재시도 잠금을 쥔 사이 그 폴더의 되돌리기가 멈춘 상황이다. 되돌린 뒤 이 루프는 옛 경로를 가리켜 대기 처리를 시작하지 못한다
+test("되돌리기가 멈춰 재시도 잠금을 풀지 못한 루프는 다음 회차에 지금 폴더에서 그 잠금을 풀고, 쥐고 있는 잠금은 두 번째 루프에 넘기지 않는다", async () => {
+  const shared = join(dirname(other), "shared")
+  mkdirSync(join(shared, ".git"), { recursive: true })
+  mkdirSync(join(shared, ".orch"))
+  moveFolder(shared)
+  process.env.ORCH_DIR = join(shared, ".foreman")
+  await registerUncovered(other, "shared")
+  const lock = replayLock(repo)
+  const token = acquireQueueLock(lock)
+  assert.ok(token)
+
+  const record = startFolderMove(shared, ".foreman")
+  const wait = stateWaitMs()
+  limitStateWait(40)
+  try {
+    assert.throws(() => releaseQueueLock(lock, token), StateUnavailable)
+  } finally {
+    limitStateWait(wait)
+  }
+  // 아직 옮기는 중인 회차는 30초를 다시 기다리지 않고 잠금을 남겨 둔다
+  delete process.env.ORCH_DIR
+  const before = performance.now()
+  assert.deepEqual((await coveredTick()).launches, [])
+  process.env.ORCH_DIR = join(shared, ".foreman")
+  assert.ok(performance.now() - before < 10_000, "이동이 끝나기를 기다리지 않는다")
+  assert.equal(readFileSync(join(shared, ".foreman/queue/launch-wait-replay.lock"), "utf8"), token)
+
+  rmSync(record)
+  rmSync(join(dirname(record), "mover.lock"), { recursive: true })
+  moveFolderBack(shared)
+  writeFileSync(join(shared, ".orch", FOLDER_LAST), JSON.stringify({ at: "x", outcome: "reverted" }))
+  const left = join(shared, ".orch/queue/launch-wait-replay.lock")
+  assert.equal(readFileSync(left, "utf8"), token, "되돌린 폴더에 잠금이 남았다")
+  await assert.rejects(coveredTick(), /STATE-FOLDER ORCH_DIR/)
+  assert.equal(existsSync(left), false, "다음 회차가 지금 폴더에서 잠금을 푼다")
+
+  // 푼 뒤 다른 루프가 쥔 잠금은 다음 회차도 지우지 않는다. 쥐고 있는 동안 두 번째 루프는 시작하지 않는다
+  process.env.ORCH_DIR = join(shared, ".orch")
+  const held = acquireQueueLock(replayLock(repo))
+  assert.ok(held)
+  process.env.ORCH_DIR = join(shared, ".foreman")
+  await assert.rejects(coveredTick(), /STATE-FOLDER ORCH_DIR/)
+  assert.equal(readFileSync(left, "utf8"), held)
+  delete process.env.ORCH_DIR
+  process.env.ORCH_CAPACITY_FORCE = "open"
+  const launch = async (name: string) => started(name)
+  assert.deepEqual((await coveredTick({ launch })).launches, [])
+  process.env.ORCH_DIR = join(shared, ".orch")
+  releaseQueueLock(replayLock(repo), held)
+  delete process.env.ORCH_DIR
+  assert.deepEqual((await coveredTick({ launch })).launches, ["shared"])
 })
 
 for (const [name, from, to, move, back] of [

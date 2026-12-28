@@ -92,7 +92,7 @@ import { launchBlock, observe, reserveWorker } from "../../lib/machine/machine-c
 import { growIntervalSec } from "../../lib/machine/machine-config.ts"
 import { workSplit } from "../../lib/machine/work-mode.ts"
 import { runAsync, scriptCommand, type RunResult } from "../../lib/proc.ts"
-import { acquireQueueLock, releaseQueueLock } from "../../lib/queue/queue-lock.ts"
+import { acquireQueueLock, releaseLeftLocks, releaseQueueLock } from "../../lib/queue/queue-lock.ts"
 import { LIVE_WORKER } from "../../lib/worker/worker-state.ts"
 import { LIVE_DISPATCH, workerFor, workerRows } from "../../lib/worker/workers.ts"
 import { DIGEST_KINDS } from "../../lib/coordinator/notice-digest.ts"
@@ -1034,6 +1034,9 @@ async function retryOtherLaunchWaits({ repo, root }: WaitLocation, run: string, 
 
 // cloud 는 테스트가 세션 시작을 바꿔 끼울 때만 준다
 export async function checkLaunchQueue(ctx: StepContext, state: StepState, cloud: CloudDeps = {}): Promise<StepResult> {
+  // 이 프로세스가 앞서 놓지 못한 재시도 잠금부터 놓는다. ORCH_DIR 이 옮기기 전 경로면 아래에서 오류로 끝나 놓을 기회가 없다.
+  // 상주 루프는 틱마다 프로세스가 새로 떠서, 거기서 남은 잠금은 프로세스가 끝난 뒤 다음 틱이나 다른 루프가 회수한다
+  for (const left of releaseLeftLocks()) log(`LAUNCH-WAIT-ERROR 재시도 잠금을 놓지 못했다: ${left}`)
   if (!ctx.primary) return {}
   let error: string | null = null
   const postponed: NonNullable<LookupRound["postponed"]> = []
