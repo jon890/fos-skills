@@ -1,11 +1,12 @@
 // 남김 표시(git worktree lock)를 읽어 조건이 찬 것을 푼다. 판정은 lib/cleanup/keep-until.ts, 조건을 적은 관리 기록은 lib/cleanup/keep-records.ts 가 갖는다.
-// 기록이 지금 잠금 파일의 것일 때만 조건을 본다. PR 의 상태는 기록에 적힌 저장소의 것만 쓴다.
+// 기록이 지금 잠금 파일의 것일 때만 조건을 보고, 폴더가 없는 워크트리의 표시는 조건이 차도 풀지 않는다. PR 의 상태는 기록에 적힌 저장소의 것만 쓴다.
 // 표시마다 표시한 때와 저절로 풀리지 않는 까닭을 orphans.json 의 marks 에 적는다. 오래 남은 표시를 알리는 것은 lib/cleanup/orphan-notice.ts 다.
 // 이번 정리가 같은 저장소에서 이미 읽은 PR 을 먼저 쓰고, 나머지만 저장소마다 묶어 한 번 묻는다. 읽지 못한 번호는 다음 차례가 다시 묻는다.
 
+import { existsSync } from "node:fs"
 import type { KeepRecord } from "../../lib/cleanup/keep-records.schema.ts"
 import { readKeep, sameKeep } from "../../lib/cleanup/keep-records.ts"
-import { judgeMark, updateMarks } from "../../lib/cleanup/keep-until.ts"
+import { judgeMark, updateMarks, type MarkState } from "../../lib/cleanup/keep-until.ts"
 import { appendHistory, GRACE_MS, loadOrphans, saveEntries } from "../../lib/cleanup/orphan-record.ts"
 import type { Entries } from "../../lib/cleanup/orphans.schema.ts"
 import { realPath } from "../../lib/fs.ts"
@@ -45,10 +46,14 @@ export function releaseMarks(repo: string, entries: Entries, apply: boolean, log
     repo,
     read.map(({ record }) => record),
   )
-  const found = read.map((mark) => {
-    const until = mark.record?.until ?? null
-    return { ...mark, state: judgeMark(mark.lock, until, until && "pr" in until ? states.get(prKey(until)) : undefined, now) }
-  })
+  const judge = ({ path, lock, record, unread }: (typeof read)[number]): MarkState => {
+    if (unread) return { kind: "wait" }
+    const until = record?.until ?? null
+    const state = judgeMark(lock, until, until && "pr" in until ? states.get(prKey(until)) : undefined, now)
+    // 떼어 둔 디스크처럼 폴더가 보이지 않는 워크트리는 표시가 없으면 git worktree prune 이 등록과 HEAD 를 바로 지운다
+    return state.kind === "release" && !existsSync(path) ? { kind: "stuck", why: `조건은 찼지만(${state.why}) 폴더가 없어 풀지 않았다. 풀면 git 이 등록을 지운다` } : state
+  }
+  const found = read.map((mark) => ({ ...mark, state: judge(mark) }))
   const saved = loadOrphans(repo)
   let marks = updateMarks(saved.marks ?? {}, found, now)
   const branches = new Map(worktrees(repo).map(([path, branch]) => [realPath(path), branch]))

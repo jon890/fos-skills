@@ -42,17 +42,36 @@ export function recordKeep(repo: string, path: string, reason: string, until: Ke
   writeFileAtomic(join(place, KEEP_FILE), `${JSON.stringify(record)}\n`)
 }
 
-// 표시한 때(ms)와, 지금 잠금 파일에 맞는 기록. 어느 쪽이든 읽지 못하거나 맞지 않으면 null 이다
-export function readKeep(repo: string, path: string): { lockedAt: number | null; record: KeepRecord | null } {
+// 기록 파일의 글. 파일이 없으면 null 이고, 다른 까닭으로 읽지 못하면 던진다
+function recordText(place: string): string | null {
+  try {
+    return readFileSync(join(place, KEEP_FILE), "utf8")
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return null
+    throw e
+  }
+}
+
+function parsed(text: string | null): KeepRecord | null {
+  try {
+    return text === null ? null : parseKeepRecord(JSON.parse(text))
+  } catch {
+    return null
+  }
+}
+
+// 표시한 때(ms)와, 지금 잠금 파일에 맞는 기록. 기록이 없거나 깨졌거나 맞지 않으면 record 가 null 이다.
+// unread 는 이번에 읽지 못해 기록이 있는지 모른다는 것이다. 부르는 쪽은 풀지도 알리지도 않고 다음 차례를 기다린다
+export function readKeep(repo: string, path: string): { lockedAt: number | null; record: KeepRecord | null; unread: boolean } {
   let lockedAt: number | null = null
   try {
     const place = placeOf(repo, path)
     const lock = readLockFile(place)
     lockedAt = Number(BigInt(lock.mtime_ns) / 1_000_000n)
-    const record = parseKeepRecord(JSON.parse(readFileSync(join(place, KEEP_FILE), "utf8")))
-    return { lockedAt, record: record && matches(lock, path, record) ? record : null }
+    const record = parsed(recordText(place))
+    return { lockedAt, record: record && matches(lock, path, record) ? record : null, unread: false }
   } catch {
-    return { lockedAt, record: null }
+    return { lockedAt, record: null, unread: true }
   }
 }
 

@@ -6,7 +6,7 @@
 //   log -g --branches --format=%H. 브랜치의 끝이었던 커밋을 모두 낸다
 //   bundle create, verify, list-heads 와 bundle 파일에서 받는 fetch. 파일에는 이름과 해시, 기준에 있어 뺀 ref 를 JSON 으로 적는다
 //   전역 --no-optional-locks, status 의 --ignore-submodules=none
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { basename, isAbsolute, join, relative, sep } from "node:path"
 import type { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
 
@@ -129,6 +129,16 @@ export function orphanGit(fake: MemoryGit): OrphanGit {
         return reason === undefined ? block : `${block}\nlocked${reason ? ` ${quoted(reason)}` : ""}`
       })
       return { ...done, stdout: blocks.join("\n\n") }
+    }
+    // 실제 git 은 폴더가 없어도 잠긴 등록은 남긴다. 가짜는 잠금을 모르므로, 잠긴 것의 폴더를 잠깐 만들어 두고 부른다
+    if (command === "worktree" && verb === "prune") {
+      const away = [...state.locks.keys()].filter((path) => !existsSync(path))
+      for (const path of away) mkdirSync(path, { recursive: true })
+      try {
+        return passed()
+      } finally {
+        for (const path of away) rmdirSync(path)
+      }
     }
     // 실제 git 은 잠긴 워크트리를 지우지 않는다(--force 두 번이 아니면)
     if (command === "worktree" && verb === "remove") {

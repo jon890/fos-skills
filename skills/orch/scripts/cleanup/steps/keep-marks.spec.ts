@@ -3,7 +3,7 @@
 // 실제 Orca, GitHub 와 워크트리는 건드리지 않는다.
 
 import assert from "node:assert/strict"
-import { existsSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { beforeEach, describe } from "node:test"
 import { fileURLToPath } from "node:url"
@@ -292,7 +292,7 @@ describe("조건이 찬 남김 표시", () => {
     fx.prViews["12"] = { state: "MERGED" }
     const paths = Object.entries(locks).map(([name, reason]) => {
       const path = spent(name)
-      world.locks.set(path, reason)
+      lock(path, reason)
       return path
     })
     lacks(await judge(), "남김 표시 풂")
@@ -327,6 +327,34 @@ describe("조건이 찬 남김 표시", () => {
       ageMarks()
       has((await notices())[0], "이유에 적힌 조건의 관리 기록이 없거나 지금 표시의 것이 아니다")
     })
+
+  for (const [name, breakRead] of [
+    ["잠금 파일", (path: string) => rmSync(placeFile(path, "locked"))],
+    // 폴더를 읽으려 하면 ENOENT 가 아닌 오류가 난다
+    ["기록 파일", (path: string) => (rmSync(placeFile(path, KEEP_FILE)), mkdirSync(placeFile(path, KEEP_FILE)))],
+  ] as const)
+    test(`${name}을 읽지 못한 차례에는 풀지도 알리지도 않는다`, async () => {
+      const path = spent("unread")
+      keepPast(path)
+      breakRead(path)
+      lacks(await judge(), "남김 표시 풂")
+      assert.ok(world.locks.has(path))
+      assert.equal(saved().marks![path].stuck, undefined)
+      ageMarks()
+      assert.deepEqual(await notices(), [])
+    })
+
+  test("폴더가 보이지 않는 워크트리는 조건이 차도 풀지 않고 오래되면 알린다. 돌아오면 푼다", async () => {
+    const path = spent("unplugged")
+    keepPast(path)
+    renameSync(path, `${path}-away`)
+    lacks(await judge(), "남김 표시 풂")
+    assert.ok(world.locks.has(path))
+    ageMarks()
+    has((await notices())[0], "조건은 찼지만(2026-01-02 03:04) 폴더가 없어 풀지 않았다")
+    renameSync(`${path}-away`, path)
+    has(await judge(), `남김 표시 풂 ${path}`)
+  })
 
   test("PR 의 상태는 표시할 때 확인한 저장소에서만 읽는다", async () => {
     const path = spent("elsewhere")
@@ -371,8 +399,8 @@ describe("조건이 찬 남김 표시", () => {
 describe("오래 남은 남김 표시", () => {
   test("조건 없는 옛 표시는 7일 뒤 한 묶음으로 한 번만 알린다", async () => {
     const [a, b] = [spent("old-a"), spent("old-b")]
-    world.locks.set(a, "측정 결과가 들어 있다")
-    world.locks.set(b, "")
+    lock(a, "측정 결과가 들어 있다")
+    lock(b, "")
     await judge()
     assert.deepEqual(await notices(), [], "7일이 지나지 않았다")
     ageMarks()
@@ -400,7 +428,7 @@ describe("오래 남은 남김 표시", () => {
   })
 
   test("보내지 못하면 다음 차례에 다시 알린다", async () => {
-    world.locks.set(spent("failed"), "a")
+    lock(spent("failed"), "a")
     await judge()
     ageMarks()
     await assert.rejects(
