@@ -254,7 +254,7 @@
 | `~/.cache/orch/worker-launch/allowance.json` | 이 맥이 worker 수를 마지막으로 늘린 시각과 그때의 수다. | [`worker-launch-allowance.schema.ts`](../skills/orch/scripts/lib/machine/worker-launch-allowance.schema.ts) |
 | `~/.cache/orch/worker-launch/launch.lock` | 모든 저장소가 worker 를 띄울 자리를 한 번에 하나씩 확인하게 하는 잠금이다. | [`worker-launch-lock.schema.ts`](../skills/orch/scripts/lib/machine/worker-launch-lock.schema.ts) |
 | `~/.cache/orch/worker-launch/start-<uuid>.json` | 띄우는 중이라 Orca 목록에 아직 없는 worker 의 자리 예약이다. | [`worker-launch-start.schema.ts`](../skills/orch/scripts/lib/machine/worker-launch-start.schema.ts) |
-| `~/.cache/orch/worker-launch/waiting/<저장소 해시>.json` | 이 저장소에서 worker 띄우기 차례를 아직 못 받은 가장 이른 요청이다. | [`launch-turn.schema.ts`](../skills/orch/scripts/lib/machine/launch-turn.schema.ts) |
+| `~/.cache/orch/worker-launch/waiting/<저장소 해시>.json` | worker 띄우기 차례를 아직 못 받은 가장 이른 요청 또는 대기 저장소를 찾는 기록이다. | [`launch-turn.schema.ts`](../skills/orch/scripts/lib/machine/launch-turn.schema.ts) |
 | `~/.cache/orch/worker-limited.json` | worker 의 사용 한도를 마지막으로 기록한 시각과 Run, 제공자마다의 한도 확인 기록이다. | [`worker-limited.schema.ts`](../skills/orch/scripts/lib/worker/worker-limited.schema.ts) |
 | `~/.cache/orch/worker-lists/<해시>.json` | Run 하나의 worker 목록을 끝까지 읽은 기억이라, 상주 루프의 틱과 살아 있는 worker 만 보는 명령이 끝난 기록을 다시 읽지 않게 한다. | [`worker-lists.schema.ts`](../skills/orch/scripts/lib/worker/worker-lists.schema.ts) |
 | `~/.cache/orch/worker-pauses/<해시>.json` | `orch worker pause` 로 멈춘 worker 의 표시라, 있는 동안 루프가 그 worker 를 다시 움직이지 않는다. | [`pause.schema.ts`](../skills/orch/scripts/lib/worker/pause.schema.ts) |
