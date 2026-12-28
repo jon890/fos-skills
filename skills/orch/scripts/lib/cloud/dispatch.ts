@@ -60,9 +60,20 @@ type Say = (line: string) => void
 // 클라우드에서만 시작하는 항목이 세션 없이 끝나도 되는 횟수. 루프가 이어진 오류를 알리는 횟수와 같다
 export const START_FAILURES = STREAK_LIMIT
 
-// 항목의 실패를 확정하는 한 곳. 확인하는 사이 지시서를 맥 전용으로 바꿨으면 끝내지 않는다. 클라우드 표시는 syncCloudOnly 가 지운다
+// 지금 지시서가 아직 cloud: only 인지. 저장하는 중이라 읽거나 해석하지 못하면 아니라고 본다. 파일이 없어진 것은 바꾸는 중으로 보지 않는다
+function stillOnly(file: string): boolean {
+  try {
+    const spec = readSpecFrontmatter(readFileSync(file, "utf8"))
+    return spec.format === "frontmatter" && spec.meta.cloud === "only"
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT"
+  }
+}
+
+// 항목의 실패를 확정하는 한 곳. 지금 지시서를 읽어 아직 cloud: only 일 때만 끝낸다. 확인하는 사이 고쳤으면 syncCloudOnly 가 표시를 맞춘다.
+// 읽지 못한 항목은 남아 다음 틱에 다시 본다. 깨진 채로 있으면 상주 루프가 LAUNCH-WAIT-SPEC 으로 알린다
 function giveUp(row: LaunchWait, text: string): void {
-  if (!macOnly(row.spec)) row.outcome = { kind: "LAUNCH-WAIT-FAILED", text }
+  if (stillOnly(row.spec!)) row.outcome = { kind: "LAUNCH-WAIT-FAILED", text }
 }
 
 // ---- 복구 ----
