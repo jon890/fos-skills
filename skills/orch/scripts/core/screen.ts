@@ -56,6 +56,10 @@
 //     확인한 문구는 OTHER_ACCOUNT 하나다. 선택지 글과 창의 나머지 모양은 확인하지 못해 판정에 쓰지 않는다. 문구가 바뀌면 draft 로 남는다.
 //     선택 창(choicePrompt)과 같이, 문구 아래에 빈 입력란이나 새 메시지, 상태 줄이 있으면 지나간 창이거나 답변 본문이라 세지 않는다. 좁은 화면에서 나뉜 줄은 이어서 본다.
 //
+// Grok 의 허락 창(grokPermission): 「A permission rule may apply to this action」 문구나 「No, reject」 선택지가 화면 맨 아래에 떠 있는지다.
+//     선택지에 번호가 붙는지 확인하지 못해 번호로 찾는 선택 창과 따로 둔다. 선택 창에 넣으면 창 안의 글에 한도 문구가 있을 때
+//     사용 한도 화면(lib/worker/sessions.ts 의 limitedScreen)으로 읽힌다. 지나간 창과 답변 본문은 선택 창과 같이 뺀다.
+//
 // 멈춤 해시(stallHash): 마지막 메시지 묶음과, 입력란 위 화면에 있는 오류 줄의 수로 만든다. Codex 의 오류 묶음은 「■ 」 한 줄뿐이라,
 //     이어 가게 한 worker 가 같은 오류로 다시 끝나면 묶음이 앞과 같다. 그때 화면에 오류 줄이 하나 늘어 해시가 바뀐다.
 //     앞 오류 줄이 화면 위로 밀려나 같은 수로 보이면 같은 멈춤으로 센다. 화면이 그만큼 바뀌는 동안 작업 중 화면을 보는 일이 많아 드물다.
@@ -74,6 +78,7 @@ const BLOCK_LIMIT = 40
 
 const PERMISSION = /Do you want to (proceed|make this edit|create)|Would you like to (run|make|apply)|Allow command\?/u
 const LIMIT_REQUEST = /^\s*Request a limit increase\b/u
+const GROK_PERMISSION = /\bA permission rule may apply to this action\b|^\s*(?:[❯›>]\s*)?(?:\d+\.\s+)?No, reject\b/u
 const OTHER_ACCOUNT = /\bThis session belongs to another account\b/u
 const OPTION = /^\s*([❯›]\s*)?(\d+)\.\s+\S/u
 const YES_NO = /\((?:y|n)\)\s*$/u
@@ -228,6 +233,11 @@ function openPrompt(raw: string[]): string[] {
 // 머리 주석의 「다른 계정의 세션」
 export function otherAccountPrompt(raw: string[]): boolean {
   return OTHER_ACCOUNT.test(openPrompt(raw).join(" ").replace(/\s+/gu, " "))
+}
+
+// 머리 주석의 「Grok 의 허락 창」
+export function grokPermission(raw: string[]): boolean {
+  return openPrompt(raw).some((line) => GROK_PERMISSION.test(line))
 }
 
 // 머리 주석의 「선택 창」. 찾은 줄, 없으면 null

@@ -23,12 +23,15 @@ export type InputSize = {
   owned_file_count: number | null
   // 연결한 계획이 바꾼다고 적은 파일 수
   planned_file_count: number | null
-  // 위 수로 정한 등급. 계획이 없으면 앞의 두 수로 정한다. 필요한 수를 확인하지 못했으면 null
+  // 위 수로 정한 등급. 계획이 없으면 앞의 두 수로 정한다. 파일 수를 확인하지 못했으면 할 일 수만으로 정하고,
+  // 할 일 수를 모르거나 0 이거나 reason 이 first_dispatch_unverified, plan_ambiguous 면 null 이다(core/routing-candidates.ts 의 sizedByTodos)
   bucket: SizeBucket | null
+  // 등급을 할 일 수만으로 정했으면 todos. 파일 수까지 센 등급에는 없다
+  bucket_basis?: "todos"
   // 근거로 읽은 문서. spec 은 지시서, plan 은 확인한 계획 파일들의 경로와 내용 해시다.
   // plan_linked 는 지시서가 계획을 가리키는지이며 계획이 없으면 false 다. initial_dispatch 는 문서 대신 띄울 때 센 수로 복원한 dispatch 다
   sources: { spec?: DocumentVersion; plan?: DocumentVersion[]; plan_linked?: boolean; initial_dispatch?: string }
-  // 근거가 빠진 까닭. 등급을 정했으면 없다. 기록이 없거나 시작을 확인하지 못했으면 당시 크기를 확정하지 않고 first_dispatch_unverified 를 적는다
+  // 근거가 빠진 까닭. 파일 수까지 세어 등급을 정했으면 없고, 할 일 수만으로 정했으면 파일 수를 못 센 까닭이 남는다. 기록이 없거나 시작을 확인하지 못했으면 당시 크기를 확정하지 않고 first_dispatch_unverified 를 적는다
   reason?: string
 }
 

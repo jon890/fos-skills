@@ -147,8 +147,16 @@ export const NIGHT_HELP: Record<string, HelpDoc> = {
     command: "orch night add",
     purpose:
       "밤사이 기록에 한 줄을 남긴다. 시각과 상관없이 사용자 대신 정했거나(decided), 루프 알림이나 worker 막힘을 처리했거나(handled), 답을 받을 수 없어 묻기를 미룬(ask) 그 자리에서 적는다. 파일은 직접 고치지 않는다. 사람 없는 원격 인스턴스는 거절하며 `orch relay ask` 로 묻는다.",
-    args: "--section decided|handled|ask --text <한 줄> [--repo DIR]",
-    options: [["--section", "decided, handled, ask"], ["--text", "한 줄. decided 는 무엇을 왜, ask 는 질문, 배경, 권장안"], AT, ["--run", "받지만 쓰지 않는다"]],
+    args: '--section decided|handled|ask --text <한 줄> [--item <항목>] [--recommend "<권장안>"] [--keep] [--repo DIR]',
+    options: [
+      ["--section", "decided, handled, ask"],
+      ["--text", "한 줄. decided 는 무엇을 왜, ask 는 질문과 배경"],
+      ["--item", "ask 만. 덧붙일 보드 항목. 아침에 새 항목 대신 그 항목의 [ask] 줄이 된다"],
+      ["--recommend", "ask 만. 권장안 한 줄"],
+      ["--keep", "ask 만. 권장안이 지금대로 두기라는 표시. 거절하고 decided 로 적게 한다"],
+      AT,
+      ["--run", "받지만 쓰지 않는다"],
+    ],
     exit: "0 적음, 1 거절, 2 사용법 오류",
   },
   "night check": {
@@ -228,6 +236,33 @@ const FEEDBACK_RULES: NextRule[] = [
   [/^READ-FAIL /, "그 저장소의 후보 파일 형식이나 폴더 권한을 고친 뒤 다시 부른다"],
 ]
 
+const askLater = (id: string, step: number) => `오늘 결정 목록에서 함께 묻고, 답을 받아 미룬 일을 이어 갈 때 orch board step ${id} ${step} done`
+
+// 있던 항목에 넣은 질문 줄은 1번이 아니라 그 줄의 번호를 안내한다
+export const nightAskNext = (line: string, id: string, step: number) => withNext(line, askLater(id, step))
+
+// 안내한 명령을 그대로 붙여 넣을 수 있게 작은따옴표로 감싼다
+const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`
+
+// `orch night add --section ask --keep` 의 거절. 질문만 옮기면 기록에서 무엇을 정했는지 알 수 없어 지금대로 둔다는 말과 권장안을 붙인다
+export const nightKeepRefused = (question: string, recommend: string | null, repo: string | undefined) => {
+  const decided = `${question} (지금대로 둔다${recommend ? `: ${recommend}` : ""})`
+  return withNext("NIGHT-REFUSED 권장안이 지금대로 두기인 것은 묻지 않는다", `orch night add --section decided --text ${quote(decided)}${repo === undefined ? "" : ` --repo ${quote(repo)}`}`)
+}
+
+// `orch night add --item` 의 거절
+export const nightItemRefused = (reason: string) => withNext(`NIGHT-REFUSED ${reason}`, "orch board list 로 항목 id 를 확인해 다시 부른다. 새 질문이면 --item 을 빼고 적는다")
+
+// 적은 질문의 NIGHT-ADDED 줄에 붙이는 안내. open 은 함께 낸 NIGHT-OPEN 줄 수, total 은 보드의 열린 결정 필요 항목 수다
+export function nightAskAddedNext(line: string, { recommended, open, total }: { recommended: boolean; open: number; total: number }): string {
+  const hints = [
+    recommended ? "" : '같은 명령에 --recommend "<권장안>" 을 붙여 다시 부른다. 앞의 줄에 권장안을 더한다',
+    open ? `아래 NIGHT-OPEN 항목에 덧붙일 질문이면 같은 --text 에 --item <항목 id> 를 붙여 다시 부른다. 앞의 줄을 그 항목으로 옮긴다` : "",
+    total > open ? `나머지 ${total - open}개는 orch board list --status decide 로 본다` : "",
+  ].filter(Boolean)
+  return withNext(line, hints.length ? hints.join(". ") : null)
+}
+
 const NIGHT_RULES: NextRule[] = [
   [/^NIGHT-BROKEN /, "그 파일을 고칠지 사용자에게 묻고, 고쳤으면 같은 명령을 다시 돌린다"],
   [/^NIGHT-REPORT .+\.md$/, "HTML 을 만들지 못했다. 이유와 요약만 채팅에 알린다"],
@@ -239,7 +274,7 @@ const NIGHT_RULES: NextRule[] = [
   [/^NIGHT-BRIEF-REFUSED /, "JSON 이나 경로를 고쳐 같은 명령을 다시 부른다"],
   [/^NIGHT-BRIEF-FAIL /, "있던 보고서를 그대로 열고 이유를 함께 알린다"],
   [/^NIGHT-REPORTED /, "이미 보고했다. 다시 보고하지 않는다"],
-  [/^NIGHT-ASK (\S+)/, (m) => `오늘 결정 목록에서 함께 묻고, 답을 받아 미룬 일을 이어 갈 때 orch board step ${m[1]} 1 done`],
+  [/^NIGHT-ASK (\S+)/, (m) => askLater(m[1], 1)],
   [/^NIGHT-ASKED (night-ask-\S+)/, (m) => `옛 승인 카드다. 미답 질문을 결정 목록에 함께 모으고, 채팅에서 답받으면 orch board approval cancel ${m[1]} --reason chat`],
 ]
 

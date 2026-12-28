@@ -76,6 +76,7 @@ export function main(argv: string[]): number {
     const weights = got.size_weights
     const output = [
       weights ? `입력 크기 비중 ${SIZE_BUCKETS.map((size) => `${size} ${number(weights[size] * 100)}%`).join(", ")}` : "판단 보류 · 크기 비중 없음",
+      ...(got.size_works ? [`크기 비중을 정한 작업 ${got.size_works.total}건 · 할 일 수로만 등급을 정한 작업 ${got.size_works.todos_only}건`] : []),
       ...(got.held_reason ? [`순위를 다시 계산하지 못했다 · ${got.held_reason}`] : []),
       `현재 기본 후보 ${got.default_candidate ? workerName(got.default_candidate) : "없음"}`,
       ...(got.distribution === "withheld" ? ["배정 비율 없음"] : []),
