@@ -40,6 +40,7 @@ import { readLaunch, recordLaunch } from "../../lib/launch/launched.ts"
 import { launchInProcess } from "../../../tests/helpers/launch-worker-inproc.ts"
 import { inProcess } from "../../../tests/helpers/in-process.ts"
 import { loopCall, QUIET_DISK } from "../../../tests/helpers/loop-inproc.ts"
+import { moveFolder, startFolderMove } from "../../../tests/helpers/moved-folder.ts"
 import { unknownFlag } from "../../../tests/helpers/orca-flags.ts"
 import { inprocAsyncRunner } from "../../../tests/fixtures/orch-script-inproc.ts"
 import { main as orch } from "../../../bin/orch.ts"
@@ -2691,6 +2692,30 @@ test("다른 저장소의 루프가 사용자 지정 작업 폴더의 대기를 
   )
   process.env.ORCH_DIR = custom
   assert.deepEqual(launchWaits(other), [])
+})
+
+test("대기를 둔 다른 저장소의 작업 폴더를 옮겨도 루프가 옮긴 폴더에서 찾아 띄우고, 옮기는 중이면 기다리지 않고 다음 틱에 본다", async () => {
+  const shared = join(dirname(other), "shared")
+  mkdirSync(join(shared, ".git"), { recursive: true })
+  mkdirSync(join(shared, ".orch"))
+  process.env.ORCH_DIR = join(shared, ".orch")
+  await registerUncovered(other, "shared")
+  delete process.env.ORCH_DIR
+  process.env.ORCH_CAPACITY_FORCE = "open"
+  const record = startFolderMove(shared)
+  const before = performance.now()
+  assert.deepEqual((await coveredTick()).launches, [])
+  assert.ok(performance.now() - before < 10_000, "이동이 끝나기를 기다리지 않는다")
+  rmSync(dirname(record), { recursive: true })
+  moveFolder(shared)
+  const { launches } = await coveredTick({
+    launch: async (name) => {
+      assert.equal(process.env.ORCH_DIR, join(shared, ".foreman"))
+      return started(name)
+    },
+  })
+  assert.deepEqual(launches, ["shared"])
+  assert.ok(statSync(join(shared, ".orch")).isFile())
 })
 
 test("등록한 Run 의 루프와 새 담당 루프가 같은 대기를 보아도 한 번만 띄운다", async () => {

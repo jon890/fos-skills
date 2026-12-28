@@ -26,6 +26,7 @@ import { folderState } from "./folder-place.ts"
 import { savedText, saveText } from "./fs.ts"
 import { launchHistory } from "./launch/launch-history.ts"
 import { launchWaits } from "./launch/launch-queue.ts"
+import { publishWaiting, waitingRepositories } from "./machine/launch-turn.ts"
 import { readLaunch, recordLaunch, saveUndelivered, type Launch } from "./launch/launched.ts"
 import { holdRelaunch, relaunchHoldAt } from "./launch/relaunch-hold.ts"
 import { claimAssignment, restoreFirstInput, workAssignments } from "./launch/work-assignment.ts"
@@ -95,6 +96,28 @@ test("대기 목록의 지시서와 다시 부를 인자", () => {
   put("queue/launch-wait.json", JSON.stringify([waitRow("a", repo, { spec, args: ["--spec", spec] })]))
   follows("specs/a.md", () => launchWaits(repo)[0].spec)
   follows("specs/a.md", () => launchWaits(repo)[0].args[1])
+})
+
+test("대기를 등록한 루프의 작업 폴더", () => {
+  put("queue/launch-wait.json", JSON.stringify([waitRow("a", repo, { originRepo: repo, originRoot: join(repo, ".orch") })]))
+  assert.equal(launchWaits(repo)[0].originRoot, join(repo, ".orch"))
+  moveFolder(repo)
+  assert.equal(launchWaits(repo)[0].originRoot, join(repo, ".foreman"))
+})
+
+test("다른 저장소의 작업 폴더에 둔 대기는 그 폴더를 옮기고 되돌려도 등록부에 한 줄로 남고 지금 폴더를 가리킨다", () => {
+  const other = world.addRepo("other")
+  const head = { id: "a", registeredAt: 1 }
+  const roots = () => waitingRepositories().map((row) => row.root)
+  publishWaiting(other, head, 1, join(repo, ".orch"))
+  moveFolder(repo)
+  assert.deepEqual(roots(), [join(repo, ".foreman")])
+  publishWaiting(other, head, 2, join(repo, ".foreman"))
+  assert.deepEqual(roots(), [join(repo, ".foreman")])
+  moveFolderBack(repo)
+  assert.deepEqual(roots(), [join(repo, ".orch")])
+  publishWaiting(other, null, 3, join(repo, ".orch"))
+  assert.deepEqual(roots(), [])
 })
 
 test("클라우드 기록의 지시서와 되돌릴 대기 줄", () => {

@@ -105,7 +105,7 @@ import { stateFile } from "../../lib/state-layout.ts"
 import { replacementHandle, senderRejectedText } from "../../lib/terminal-rebind.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import { log, oneLine } from "./shared.ts"
-import { folderDoubt, visitOther } from "../../lib/folder-place.ts"
+import { folderDoubt, followsMove, visitOther } from "../../lib/folder-place.ts"
 
 const workerScripts = {
   launch: fileURLToPath(new URL("../../worker/launch-worker.ts", import.meta.url)),
@@ -961,8 +961,9 @@ const cloudWait = (row: LaunchWait) => Boolean(row.cloud || row.cloudPending || 
 type WaitLocation = { repo: string; root?: string }
 
 async function retryOtherLaunchWaits({ repo, root }: WaitLocation, run: string, ctx: StepContext, cloud: CloudDeps, lookups: LookupRound, covered: boolean, origin: WaitLocation): Promise<void> {
-  // 기다리지 않는다. 담당 저장소 하나가 멈춰 있으면 루프 전체가 늦어진다
-  const doubt = root === undefined ? folderDoubt(repo) : null
+  // 기다리지 않는다. 담당 저장소 하나가 멈춰 있으면 루프 전체가 늦어진다. root 가 다른 저장소의 작업 폴더면 그 저장소를 본다
+  const place = root === undefined ? repo : followsMove(root) ? dirname(root) : null
+  const doubt = place === null ? null : folderDoubt(place)
   if (doubt !== null) throw new Error(`${repoName(repo)}: ${doubt}`)
   await inCoveredRepo(async (home) => {
     if (launchLoopRuns(repo).length > 0) return

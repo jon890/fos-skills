@@ -88,6 +88,8 @@
 | `config-keys.ts` | `cleanup.previews` | 둘 다 | 아니오 | `updateConfig` | `cleanupSettings` |
 | `launch-wait-row.ts` | `LaunchRequest.spec` | 예 | 아니오 | `deferLaunch` | `launchWaits` |
 | `launch-wait-row.ts` | `LaunchRequest.args` | 받은 경로 인자 | 아니오 | `deferLaunch` | `launchWaits` |
+| `launch-wait-row.ts` | `LaunchRequest.originRoot` | 예 | 아니오 | `launchWaitRequest` | `launchWaits` |
+| `launch-turn.schema.ts` | `Waiting.root`. 파일 이름은 이 경로의 해시 | 예 | 둘 다 | `publishWaiting` | `waitingRepositories` |
 | `cloud-sessions.schema.ts` | `CloudRecord.spec` | 예 | 아니오 | `newCloudRecord` | `cloudRecords` |
 | `cloud-active.schema.ts` | `CloudActive.root` | 예 | 아니오 | `noteActive` | `untrackedClouds` |
 | `gate.ts` | `active/` 의 파일 이름. orch 루트의 해시 | 예 | 예 | `noteActive` | `countActive` |
