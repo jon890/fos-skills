@@ -324,11 +324,10 @@ import { heldDispatch, isFinished, isLive, judge, readScreens, screenHandles } f
 import type { Held } from "../../lib/worker/worker-state.ts"
 import { isObject } from "../../core/json.ts"
 import { liveReviewPrs, liveVerify, originBranch, reviewPrState, verifyOriginKept } from "../../lib/review/review.ts"
-import { blocker as ownershipBlocker, KEEP_NEW_TERMINALS, LookupError, rowHandles, sessionBase, workerWorktree } from "../../lib/cleanup/ownership.ts"
+import { blocker as ownershipBlocker, LookupError, REQUIRE_UNUSED_WORKTREE, rowHandles, sessionBase, workerWorktree } from "../../lib/cleanup/ownership.ts"
 import { realPath } from "../../lib/fs.ts"
-import { dockerWorktreeBlocker, finishedReclaims, orphanContainers, reclaimCandidates, sharedProjects, unreadDockerDetail } from "../../lib/cleanup/docker.ts"
+import { dockerWorktreeBlocker, finishedReclaims, reclaimCandidates, sharedProjects, unreadDockerDetail } from "../../lib/cleanup/docker.ts"
 import { cleanupDockerChildEnv } from "../../lib/cleanup/docker-endpoint.ts"
-import { classifyIgnored } from "../../lib/cleanup/disposable.ts"
 import { jsonEqual } from "../../core/json.ts"
 import { ConfigError, loadConfig } from "../../lib/config.ts"
 import type { Reclaim } from "../../lib/cleanup/docker.ts"
@@ -355,7 +354,7 @@ import {
 import type { VerifyRecord } from "../../lib/cleanup/verify-worktrees.schema.ts"
 import { endingOf } from "../../lib/cleanup/temp-judge.ts"
 import { dropTempRecord, registeredMarkers, tempRecordAt, tempRecords, writeTempRecord } from "../../lib/cleanup/temp-records.ts"
-import { lookAt } from "../../lib/cleanup/last-look.ts"
+import { keptIgnored, lookAt, worktreeUseReason } from "../../lib/cleanup/last-look.ts"
 import { RELEASED, releaseGraceAt } from "../../lib/cleanup/orphan-record.ts"
 import { git as gitExact } from "../../lib/git.ts"
 import { brokenOwnerReason } from "../../lib/cleanup/owner-records.ts"
@@ -382,9 +381,9 @@ export function withRemoveWorktree<T>(remove: RemoveWorktree, action: () => T): 
 }
 
 // 삭제 명령을 부른다. orphan-delete.ts 도 쓴다
-export async function removeWorktree(args: string[], timeoutSec: number, keepNewTerminals = false): Promise<{ code: number; out: string; err: string }> {
+export async function removeWorktree(args: string[], timeoutSec: number, requireUnused = false): Promise<{ code: number; out: string; err: string }> {
   const injected = removers.getStore()
-  const env = { ...cleanupDockerChildEnv(), ...(keepNewTerminals && { [KEEP_NEW_TERMINALS]: realPath(args[0]) }) }
+  const env = { ...cleanupDockerChildEnv(), ...(requireUnused && { [REQUIRE_UNUSED_WORKTREE]: realPath(args[0]) }) }
   return injected ? await injected(args, env) : run(scriptCommand(REMOVE, args), { timeoutSec, env })
 }
 
@@ -861,9 +860,7 @@ async function canSkipReleaseGrace(repo: string, path: string, args: Args): Prom
     if (!marks || marks.has(target)) return false
     const launched = new Set(launchesAt(repo, target).map((launch) => launch.dispatch))
     const workers = await args.allWorkers()
-    const terminals = liveTerminals()
-    if (!terminals || terminals.some((t) => under(terminalPath(t) ?? "", target))) return false
-    if (workersAt(workers, target, terminals).some(isLive) || workers.some((w) => launched.has(String(w.dispatchId)) && isLive(w))) return false
+    if (workersAt(workers, target).some(isLive) || workers.some((w) => launched.has(String(w.dispatchId)) && isLive(w))) return false
     if (fetchOnce(repo, args.base) !== null) return false
     const inBase = (sha: string) => git(repo, "merge-base", "--is-ancestor", sha, `refs/remotes/origin/${args.base}`).code === 0
     const { code, out } = git(path, "rev-parse", "--verify", "HEAD")
@@ -879,15 +876,19 @@ async function canSkipReleaseGrace(repo: string, path: string, args: Args): Prom
       ).state !== "pass"
     )
       return false
-    if (orphanContainers(target, false, [], undefined, { requireReadable: true }).state !== "pass") return false
     const main = mainCheckout(repo)
-    const ignored = classifyIgnored({ worktree: path, main })
-    if (!ignored.ok || ignored.keep.length) return false
-    const holders = cwdHolders(target)
-    if (!holders.ok || holders.holders.length) return false
     const status = worktreeStatus(path)
     const flagged = gitExact(path, ["ls-files", "-v", "-z"])
-    return status.code === 0 && status.stdout === "" && flagged.code === 0 && !hiddenFiles(flagged.stdout).length && !unsaved(path, main) && git(path, "rev-parse", "--verify", "HEAD").out === out
+    return (
+      status.code === 0 &&
+      status.stdout === "" &&
+      flagged.code === 0 &&
+      !hiddenFiles(flagged.stdout).length &&
+      !unsaved(path, main) &&
+      !keptIgnored(repo, path, main) &&
+      !worktreeUseReason(target) &&
+      git(path, "rev-parse", "--verify", "HEAD").out === out
+    )
   } catch {
     return false
   }

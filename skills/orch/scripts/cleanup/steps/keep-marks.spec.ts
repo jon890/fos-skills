@@ -292,6 +292,52 @@ describe("조건이 찬 남김 표시", () => {
     })
   }
 
+  for (const [kind, worker] of [
+    ["compose 컨테이너", true],
+    ["마운트만 한 컨테이너", true],
+    ["무시 파일", true],
+    ["compose 컨테이너", false],
+    ["마운트만 한 컨테이너", false],
+  ] as const) {
+    test(`유예를 건너뛴 ${worker ? "머지된" : "주인 없는"} 워크트리의 삭제 명령이 시작된 뒤 생긴 ${kind} 때문에 남긴다`, async () => {
+      const path = spent("late-use")
+      if (worker) {
+        squashMerge("late-use", path)
+        fx.workers = [{ dispatchId: "ctx_released", workerState: "succeeded", dispatchStatus: "completed", resource: { worktreeId: `x::${path}` } }]
+        fx.runs = { run_x: fx.workers }
+      }
+      inWorld(() => saveEntries(fx.repo, {}, { released: { [path]: new Date().toISOString() } }))
+      const args = worker ? ["--run", "run_x"] : []
+      if (!worker) {
+        exists(path, await judge(...args))
+        assert.ok(saved().entries[path].would_delete_at)
+      }
+
+      if (kind === "무시 파일") writeFileSync(join(fx.repo, ".git", "info", "exclude"), "data/\n")
+      let active = false
+      const dockerCalls: string[][] = []
+      fx.answers.set(join(fx.bin, "docker"), (argv) => {
+        dockerCalls.push(argv)
+        const labels = kind === "compose 컨테이너" ? { "com.docker.compose.project.working_dir": path } : {}
+        const mounts = kind === "마운트만 한 컨테이너" ? [{ Type: "bind", Source: path }] : []
+        const row = { Id: "new", Name: "/new", State: { Running: true }, Config: { Labels: labels }, Mounts: mounts }
+        const stdout = active && argv[0] === "ps" ? "new\n" : argv[1] === "inspect" ? JSON.stringify([row]) : ""
+        return { code: 0, stdout, stderr: "", timedOut: false }
+      })
+      const opened = onRemover(path, () => {
+        if (kind === "무시 파일") {
+          mkdirSync(join(path, "data"))
+          writeFileSync(join(path, "data", "result.csv"), "남길 결과\n")
+        } else active = true
+      })
+      const out = await judge(...args)
+      assert.ok(opened(), out)
+      exists(path, out)
+      has(out, kind === "무시 파일" ? "남길 무시 파일이 있다" : "Docker 컨테이너 new 가 경로를 쓴다")
+      assert.ok(dockerCalls.every((argv) => argv[0] !== "rm"))
+    })
+  }
+
   test("다시 표시하면 푼 기록을 지운다", async () => {
     const path = await mergedWorker("again")
     assert.ok(saved().released![path])
