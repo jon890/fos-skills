@@ -3106,7 +3106,7 @@ export function register(on) {
             part("live-decide", questionError ? undefined : "red", questionError ? "결정 필요  확인 불가" : "결정 필요  " + (decideCount(decideRows) + asked.length), [
               ...(questionError ? [dim("qe", "읽지 못했어요: " + questionError)] : []),
               ...(live.questionsLimited ? [dim("ql", "최근 질문 100건과 읽지 않은 질문 최대 100건 기준이에요. 더 오래된 미답변은 빠질 수 있어요.")] : []),
-              ...(live.questionsUnverified ? [dim("qu", `worker 의 질문 ${live.questionsUnverified}개는 답했는지 확인하지 못했어요. 메시지는 최근 ${MAX_REPLY_LIMIT}개까지 읽어요.`)] : []),
+              ...(live.questionsUnverified ? [dim("qu", `질문 ${live.questionsUnverified}개의 답변 여부를 확인하지 못했어요. 최근 메시지 ${MAX_REPLY_LIMIT}개까지 읽어요.`)] : []),
               ...asked.map(questionView),
               ...decideRows.map((item) =>
                 boardItemStatus(item, cloudRows) === "doing"
