@@ -8,7 +8,7 @@
 //   --cols    터미널 칸 수(기본 174). 좁은 창을 볼 때 줄인다. 문서 사진이 바뀌지 않게 --out 과 함께만 받는다
 //   --full    문서 사진 대신 모든 경우를 담은 긴 화면 한 장을 full.png 로 찍는다. 화면을 고치기 전후를 비교할 때 --out 과 함께 쓴다
 //   --look    「지금 볼 것」 의 세 경우를 look-ask.png(할 일이 있음), look-none.png(없음), look-stuck.png(오래 막힌 것이 있음)로 찍는다. --out 과 함께 쓴다
-//   --sync    단축키 줄과 상태 맞춤 줄의 네 경우를 sync-idle.png(평소), sync-running.png(도는 중), sync-compare.png(대조 중), sync-fail.png(실패)로 찍는다. --out 과 함께 쓴다
+//   --sync    단축키 줄과 상태 동기화 줄의 네 경우를 sync-idle.png(평소), sync-running.png(도는 중), sync-compare.png(대조 중), sync-fail.png(실패)로 찍는다. --out 과 함께 쓴다
 //   --plugin  이 작업 트리 대신 그 폴더의 보드를 그린다. 지난 버전을 git archive 로 푼 폴더를 준다. --out 과 함께만 받는다
 //   --claude  claude 실행 파일(기본은 PATH 의 claude)
 //   --chrome  Chrome 실행 파일(기본은 macOS 의 Google Chrome)

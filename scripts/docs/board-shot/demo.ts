@@ -2,7 +2,7 @@
 // overview 는 창 전체(docs/images/board.png), progress 는 진행 중 칸(extensions/work-board/working-indicator.png)이다.
 // full 은 문서에 쓰지 않고 화면을 고치기 전후를 비교할 때 쓴다. 긴 제목, 요청, 함께 기다리는 항목, 클라우드, 실패, 끊긴 worker, 완료를 모두 담는다(demo-full.ts).
 // look-ask, look-none, look-stuck 은 「지금 볼 것」 의 세 경우를 전후로 비교할 때 쓴다(demo-look.ts).
-// sync-idle, sync-running, sync-compare, sync-fail 은 단축키 줄과 상태 맞춤 줄의 네 경우다(demo-sync.ts).
+// sync-idle, sync-running, sync-compare, sync-fail 은 단축키 줄과 상태 동기화 줄의 네 경우다(demo-sync.ts).
 
 import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
