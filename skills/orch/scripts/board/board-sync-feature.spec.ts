@@ -458,6 +458,6 @@ test("머지 반영 뒤 항목을 닫거나 다른 단계를 끝낸 틱의 변�
   ])
   assert.equal(next.code, 0, next.result.stderr)
   assert.equal(next.board.close.status, "done")
-  assert.equal((next.board.step.details as Json[])[2].done, true)
+  assert.deepEqual((next.board.step.details as Json[])[2], step("3. 답", false))
   assert.deepEqual([next.board.close["auto-undo"], next.board.step["auto-undo"]], [close["auto-undo"], other["auto-undo"]])
 })

@@ -4,7 +4,8 @@ export const LIMITED_PAUSE_MS = 30 * 60_000
 export type ReadyNotice = {
   // 알린 단계 글. 사건 꼬리표를 뗀 글이다
   step: string
-  mark: "auto" | "ask"
+  // plain 은 시각 대기가 풀려 할 차례가 된 표시 없는 단계다. 알림 기록에는 남기지 않고 푼 단계의 기록에 알렸다고 적는다(lib/advance/step-ready.ts)
+  mark: "auto" | "ask" | "plain"
   // 알린 시각(ms)
   at: number
   // 다시 알리는 데 쓴 사용 한도 알림의 시각(ms). 다시 알린 적이 없으면 null 이다
@@ -20,7 +21,7 @@ export type ReadyStep = {
   active: boolean
   done: boolean
   step: string | null
-  mark: "auto" | "ask" | "wait" | null
+  mark: "auto" | "ask" | "wait" | "plain" | null
   busy: boolean | null
   launched: boolean
   once?: boolean
@@ -48,7 +49,7 @@ export function readyNotices(
       continue
     }
     if (before && before.step === row.step) records[key] = before
-    if (!row.active || !row.step || (row.mark !== "auto" && row.mark !== "ask")) continue
+    if (!row.active || !row.step || (row.mark !== "auto" && row.mark !== "ask" && row.mark !== "plain")) continue
     if (gated && row.busy) continue
     const same = before?.step === row.step
     const again = same && gated && !row.launched && limitedAt !== null && now - limitedAt >= LIMITED_PAUSE_MS && before.at < limitedAt + LIMITED_PAUSE_MS && before.again !== limitedAt
@@ -78,7 +79,7 @@ export function waitEventOf(condition: string | null): string | null {
   return parts && WAIT_EVENT_NAME.test(parts[1]) ? parts[1] : null
 }
 
-// 사람 차례. [ask] 와, 시각도 사건도 아닌 [wait] 다. 시각 wait 와 맞는 사건 wait 는 루프가 끝낸다.
+// 사람 차례. [ask] 와, 시각도 사건도 아닌 [wait] 다. 시각 wait 는 시각이 지나면 루프가 표시를 떼고, 맞는 사건 wait 는 루프가 끝낸다.
 // 다른 저장소 회신처럼 글만 있는 조건은 사람이 끝낸다(표시의 뜻은 orch board step --help).
 export function humanTurn(mark: string | null, condition: string | null): boolean {
   if (mark === "ask") return true

@@ -35,7 +35,7 @@ export function demoEnv(home: string, demo: DemoPaths): NodeJS.ProcessEnv {
     FORCE_HYPERLINK: "1",
     TMPDIR: home,
     DEMO_FIXTURE: demo.fixture,
-    ORCH_MACHINE_DIR: join(home, "machine"),
+    ORCH_MACHINE_DIR: join(demo.repo, "..", "machine"),
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
     DISABLE_AUTOUPDATER: "1",
   }

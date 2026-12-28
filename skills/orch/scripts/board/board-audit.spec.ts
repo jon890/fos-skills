@@ -245,7 +245,7 @@ describe("--apply 가 고치지 않는 것", () => {
     assert.deepEqual(candidates(report, "sync"), [
       ["linked", null, "연결된 PR #5 의 머지를 동기화가 반영할 차례다"],
       ["tag", null, "1번 단계의 사건(#8 merge)이 일어났다"],
-      ["time", null, "1번 단계가 기다리던 시각이 지났다"],
+      ["time", null, "1번 단계가 기다리던 시각이 지나 대기 표시를 뗄 차례다"],
     ])
     assert.deepEqual(candidates(report, "ended"), [])
   })
@@ -650,11 +650,8 @@ describe("동기화가 반영하지 않는 머지", () => {
     assert.deepEqual(candidates(await audit(), "stuck"), [])
   })
 
-  test("시각이 지난 대기나 일어난 사건은 동기화가 먼저 끝내므로, 그것만 남은 머지는 동기화 전 후보로 낸다", async () => {
-    for (const [line, rest] of [
-      ["2. [wait: 2026-12-25 09:00] 지표 확인", {}],
-      ["2. 앞 작업 (#8 merge)", { feature: "shop" }],
-    ] as const) {
+  test("일어난 사건은 동기화가 먼저 끝내므로 그것만 남은 머지는 동기화 전 후보로 내고, 지난 시각 대기는 단계가 남아 반영하지 않는 머지로 낸다", async () => {
+    for (const [line, rest] of [["2. 앞 작업 (#8 merge)", { feature: "shop" }]] as const) {
       Object.assign(states, { 8: "MERGED" })
       save(item("a", "doing", ["1. PR 머지", line], { pr: 5, stages: "merge=1", ...rest }))
       const report = await audit()
@@ -663,9 +660,11 @@ describe("동기화가 반영하지 않는 머지", () => {
       await syncTwice()
       assert.match(String(byId("a")["merged-pr"]), /5/, line)
     }
-    // 아직 오지 않은 시각은 동기화가 끝내지 않는다
-    save(item("a", "doing", ["1. PR 머지", "2. [wait: 2099-12-25 09:00] 지표 확인"], { pr: 5, stages: "merge=1" }))
-    assert.equal(candidates(await audit(), "stuck").length, 1)
+    // 시각 대기는 지났든 아니든 동기화가 단계를 끝내지 않는다
+    for (const at of ["2026-12-25 09:00", "2099-12-25 09:00"]) {
+      save(item("a", "doing", ["1. PR 머지", `2. [wait: ${at}] 지표 확인`], { pr: 5, stages: "merge=1" }))
+      assert.equal(candidates(await audit(), "stuck").length, 1, at)
+    }
   })
 
   test("동기화가 이번에 worker 줄에 연결할 PR 은 반영되지 않는 머지로 내지 않는다", async () => {
