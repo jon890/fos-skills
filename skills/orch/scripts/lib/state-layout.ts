@@ -41,7 +41,7 @@ import { ensureIgnored, givenRoot, refuseMovedRoot } from "./paths.ts"
 import { folderOf, isWholeFolder, MARKER_TEXT, type Layout, type StateName } from "./state-folders.ts"
 import { moverAlive, resumeMove } from "./state-move.ts"
 import { createMark, dropMark, GATE } from "./usage-mark.ts"
-import { FOLDER_RECORD, isWorkFolderName, type WorkFolderName } from "./work-folder.ts"
+import { isWorkFolderName, type WorkFolderName } from "./work-folder.ts"
 
 export { asStateFile, plainFile, type StateFile }
 export { limitStateWait, StateUnavailable } from "./folder-place.ts"
@@ -89,8 +89,9 @@ function rootNow(anchor: Anchor): string | null {
   if ("fixed" in anchor) {
     // 다른 저장소의 작업 폴더를 ORCH_DIR 로 함께 쓰는 자리다. 그 폴더도 옮겨진다
     if (!isWorkFolderName(basename(anchor.fixed))) return anchor.fixed
+    if (folderState(dirname(anchor.fixed)).kind === "moving") return null
     refuseMovedRoot(anchor.fixed)
-    return existsSync(join(anchor.fixed, FOLDER_RECORD)) ? null : anchor.fixed
+    return anchor.fixed
   }
   const name = folderNow(anchor.main)
   if (name === null) return null

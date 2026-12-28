@@ -33,7 +33,7 @@ import { peek } from "../owner-lock.ts"
 import { ignoreFolders } from "../paths.ts"
 import { holdMover, moverAlive, step, waitForSections } from "../state-move.ts"
 import { GATE } from "../usage-mark.ts"
-import { FOLDER_MARK, FOLDER_RECORD, NEW_FOLDER, OLD_FOLDER, WORK_FOLDER_NAMES, type WorkFolderName } from "../work-folder.ts"
+import { FOLDER_LAST as LAST, FOLDER_MARK, FOLDER_RECORD, NEW_FOLDER, OLD_FOLDER, WORK_FOLDER_NAMES, type WorkFolderName } from "../work-folder.ts"
 
 export type { FolderAsk, FolderResult }
 export type FolderAnswer = { kind: "done"; result: FolderResult } | { kind: "deferred"; reason: string }
@@ -73,7 +73,6 @@ function put(main: string, name: WorkFolderName, rel: string, value: unknown): v
   renameSync(temporary, join(main, name, rel))
 }
 
-const LAST = `${GATE}/folder-last.json`
 const HOLD = `${GATE}/folder-hold.json`
 const ASK = `${GATE}/folder-ask.json`
 
@@ -135,6 +134,12 @@ const newRecord = (direction: FolderMoveRecord["direction"]): FolderMoveRecord =
 function dropEmpty(dir: string): void {
   if (kindOf(dir) !== "dir") return
   for (const entry of readdirSync(dir, { withFileTypes: true })) if (entry.isDirectory()) dropEmpty(join(dir, entry.name))
+  dropBare(dir)
+}
+
+// 하위 폴더는 비어 있어도 남긴다
+function dropBare(dir: string): void {
+  if (kindOf(dir) !== "dir") return
   const left = readdirSync(dir)
   if (left.some((name) => name !== ".DS_Store")) return
   for (const name of left) rmSync(join(dir, name), { force: true })
@@ -148,6 +153,16 @@ function carry(main: string, rel: string, from: WorkFolderName, to: WorkFolderNa
   if (kindOf(target) !== null) throw new Error(`같은 파일이 ${source} 와 ${target} 에 함께 있다`)
   mkdirSync(dirname(target), { recursive: true })
   step("추적 파일", () => renameSync(source, target))
+}
+
+// 추적 파일을 .foreman 으로 돌려놓고, 그래서 빈 .orch 쪽 폴더를 지운다. 빈 hooks 나 bin 이 남으면 추적 폴더를 거기로 찾는다.
+// 파일만 옮기고 죽었을 수 있어 이미 옮긴 파일의 폴더도 본다
+function returnTracked(main: string, files: readonly string[]): void {
+  const old = join(main, OLD_FOLDER)
+  for (const rel of files) {
+    if (kindOf(join(main, NEW_FOLDER, rel)) === null) carry(main, rel, OLD_FOLDER, NEW_FOLDER)
+    for (let dir = dirname(join(old, rel)); dir !== old; dir = dirname(dir)) dropBare(dir)
+  }
 }
 
 function untrackedFiles(main: string, name: WorkFolderName, dir = ""): string[] {
@@ -215,7 +230,7 @@ function finishNew(main: string, record: FolderMoveRecord): FolderResult {
 }
 
 function finishOld(main: string, record: FolderMoveRecord): FolderResult {
-  for (const rel of trackedIn(main, NEW_FOLDER)) if (kindOf(join(main, NEW_FOLDER, rel)) === null) carry(main, rel, OLD_FOLDER, NEW_FOLDER)
+  returnTracked(main, trackedIn(main, NEW_FOLDER))
   return finish(main, OLD_FOLDER, record)
 }
 
@@ -241,7 +256,7 @@ function renameBack(main: string, record: FolderMoveRecord): void {
 // 이름을 바꾸기 전에 물러난다. 모은 추적 파일을 돌려놓는다
 function undo(main: string, record: FolderMoveRecord): void {
   step("이동 표시 지우기", () => rmSync(join(main, OLD_FOLDER, FOLDER_MARK), { force: true }))
-  for (const rel of record.tracked) if (kindOf(join(main, NEW_FOLDER, rel)) === null) carry(main, rel, OLD_FOLDER, NEW_FOLDER)
+  returnTracked(main, record.tracked)
   dropRecord(main, OLD_FOLDER)
 }
 
@@ -322,6 +337,10 @@ function moveNew(main: string, record: FolderMoveRecord): FolderAnswer {
   }
 }
 
+// 물러나면서 진행 기록과 함께 사라질, 치운 폴더의 자리
+const asideText = (main: string, record: FolderMoveRecord): string =>
+  record.late.length === 0 ? "" : `. 그사이 옛 버전이 ${OLD_FOLDER} 에 만든 파일을 따로 뒀다: ${record.late.map((place) => join(main, NEW_FOLDER, place)).join(", ")}`
+
 function moveOld(main: string, record: FolderMoveRecord): FolderAnswer {
   try {
     record.stage = "work"
@@ -334,7 +353,7 @@ function moveOld(main: string, record: FolderMoveRecord): FolderAnswer {
     } catch (failed) {
       throw stuck(main, failed)
     }
-    return { kind: "deferred", reason: `되돌리지 못해 그대로 두었다: ${messageOf(error)}` }
+    return { kind: "deferred", reason: `되돌리지 못해 그대로 두었다: ${messageOf(error)}${asideText(main, record)}` }
   }
   try {
     return { kind: "done", result: finishOld(main, record) }

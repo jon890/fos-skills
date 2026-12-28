@@ -8,11 +8,11 @@
 // 비용: 새 폴더가 없는 저장소는 파일 확인 세 번이고 git 을 띄우지 않는다. git 은 두 폴더가 함께 있을 때 추적 파일을 가리려고만 부른다.
 // 옮기기와 되돌리기는 lib/layout/folder-move.ts 가 한다. 여기서는 옮기던 프로세스가 죽은 이동을 만났을 때 이어서 끝내기만 부른다.
 
-import { lstatSync, mkdirSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs"
+import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { basename, dirname, join, relative, resolve, sep } from "node:path"
 import { git, mainCheckout } from "./git.ts"
-import { FOLDER_MARK, FOLDER_RECORD, isWorkFolderName, NEW_FOLDER, OLD_FOLDER, otherFolderName, type WorkFolderName } from "./work-folder.ts"
+import { FOLDER_LAST, FOLDER_MARK, FOLDER_RECORD, isWorkFolderName, NEW_FOLDER, OLD_FOLDER, otherFolderName, type WorkFolderName } from "./work-folder.ts"
 
 // 옮긴 저장소의 .orch 자리에 두는 표지 파일의 글. 옛 버전이 그 자리에 폴더를 다시 만들지 못하게 막는다
 export const FOLDER_MARKER_TEXT = `orch 작업 폴더를 ${NEW_FOLDER} 으로 옮겼다. 이 파일은 옛 버전이 ${OLD_FOLDER} 폴더를 다시 만들지 못하게 막는다. 지우지 않는다.\n`
@@ -249,6 +249,17 @@ export function visitOther<T>(repo: string, work: () => T, onSkip?: (why: string
   return undefined
 }
 
+// 옛 이름으로 되돌린 저장소인지. 새 이름을 가리키는 옛 설정(ORCH_DIR)을 옮기지 않은 채 새 이름을 쓰던 저장소와 구분한다
+export function folderReverted(main: string): boolean {
+  if (exists(join(main, NEW_FOLDER, FOLDER_MARK))) return false
+  try {
+    const last = JSON.parse(readFileSync(join(main, OLD_FOLDER, FOLDER_LAST), "utf8")) as { outcome?: unknown } | null
+    return last?.outcome === "reverted"
+  } catch {
+    return false
+  }
+}
+
 // ---- 폴더 만들기 ----
 
 // 새 저장소를 시작한다. 주 checkout 바로 아래의 작업 폴더는 이 함수만 만든다. 다른 곳이 만들면 옮기는 사이 옛 자리에 폴더가 다시 생긴다.
@@ -289,7 +300,7 @@ export function makeFolder(dir: string): string | undefined {
   if (!exists(current)) {
     const state = folderState(main)
     // ORCH_DIR 이 새 이름을 직접 가리킨 저장소다. 옮긴 폴더가 아니다. ORCH_DIR 없이 온 새 이름은 되돌리기 전에 구한 경로라 만들지 않는다
-    if (state.kind === "use" && state.name === OLD_FOLDER && parts[at] === NEW_FOLDER && givenByEnv(current)) return mkdirSync(full, { recursive: true })
+    if (state.kind === "use" && state.name === OLD_FOLDER && parts[at] === NEW_FOLDER && givenByEnv(current) && !folderReverted(main)) return mkdirSync(full, { recursive: true })
     first = startFolder(main)
   }
   for (const part of parts.slice(at + 1)) {

@@ -49,7 +49,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { orchWord } from "./commands.ts"
 import { inside, real } from "./fs.ts"
 import { git, gitMemoKey, gitMayFind, mainCheckout } from "./git.ts"
-import { makeFolder, trackedPath, workFolder, unavailable } from "./folder-place.ts"
+import { folderReverted, makeFolder, trackedPath, workFolder, unavailable } from "./folder-place.ts"
 import { FOLDER_MARK, NEW_FOLDER, OLD_FOLDER } from "./work-folder.ts"
 
 export const NAMES: Readonly<Record<string, string>> = Object.freeze({
@@ -95,14 +95,18 @@ export function givenRoot(main: string, env: string | undefined): { root: string
   const root = isAbsolute(dir) ? dir : join(main, dir)
   if (root === join(main, OLD_FOLDER)) return null
   const own = resolve(root)
-  const named = basename(own) === OLD_FOLDER || (basename(own) === NEW_FOLDER && existsSync(join(own, FOLDER_MARK)))
+  const named = basename(own) === OLD_FOLDER || (basename(own) === NEW_FOLDER && (existsSync(join(own, FOLDER_MARK)) || folderReverted(dirname(own))))
   const moves = named && (dirname(own) === main || real(dirname(own)) === real(main))
   if (!moves) refuseMovedRoot(own)
   return { root, moves }
 }
 
-// 다른 저장소의 옛 폴더를 가리킨 ORCH_DIR. 그 저장소가 옮겨졌으면 거기에는 표지 파일만 있다. 빈 기록으로 읽지 않게 멈춘다
+// 다른 저장소의 작업 폴더를 가리킨 ORCH_DIR. 그 저장소가 옮겨졌거나 되돌려졌으면 거기에는 기록이 없다. 빈 기록으로 읽거나 두 번째 기록을 만들지 않게 멈춘다
 export function refuseMovedRoot(root: string): void {
+  if (basename(root) === NEW_FOLDER && folderReverted(dirname(root))) {
+    const old = join(dirname(root), OLD_FOLDER)
+    throw unavailable(`STATE-FOLDER ORCH_DIR 이 가리키는 ${root} 는 ${old} 로 되돌려졌다. 읽거나 쓰지 않았다. ORCH_DIR 을 ${old} 로 바꿔 다시 부른다`)
+  }
   if (basename(root) !== OLD_FOLDER || statSync(root, { throwIfNoEntry: false })?.isDirectory()) return
   const fresh = join(dirname(root), NEW_FOLDER)
   if (existsSync(join(fresh, FOLDER_MARK))) throw unavailable(`STATE-FOLDER ORCH_DIR 이 가리키는 ${root} 는 ${fresh} 로 옮겨졌다. 읽거나 쓰지 않았다. ORCH_DIR 을 ${fresh} 로 바꿔 다시 부른다`)

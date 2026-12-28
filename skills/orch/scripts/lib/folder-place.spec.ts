@@ -13,7 +13,7 @@ import { ensure, orchDir, pathOf, trackedFile } from "./paths.ts"
 import { withRun } from "./proc.ts"
 import { commonFile } from "./spec/common-document.ts"
 import { readState, writeState } from "./state-layout.ts"
-import { FOLDER_MARK, FOLDER_RECORD } from "./work-folder.ts"
+import { FOLDER_LAST, FOLDER_MARK, FOLDER_RECORD } from "./work-folder.ts"
 
 let git: MemoryGit
 let repo = ""
@@ -316,6 +316,28 @@ test("ORCH_DIR 이 옮겨진 다른 저장소의 옛 폴더를 가리키면 빈 
     assert.equal(orchDir(repo), join(other, ".foreman"))
   })
   delete process.env.ORCH_DIR
+})
+
+test("되돌린 저장소의 .foreman 을 가리키던 ORCH_DIR 은 새 폴더를 만들지 않는다. 다른 저장소면 멈추고, 자기 저장소면 옛 위치를 따른다", () => {
+  const other = join(dirname(repo), "other")
+  mkdirSync(join(other, ".orch/store-gate"), { recursive: true })
+  mkdirSync(join(repo, ".orch/store-gate"), { recursive: true })
+  const fresh = join(other, ".foreman")
+  inGit(() => {
+    assert.equal(orchDir(repo, fresh), fresh, "되돌린 적이 없으면 적힌 대로 쓴다")
+    for (const at of [other, repo]) writeFileSync(join(at, ".orch", FOLDER_LAST), JSON.stringify({ at: "x", outcome: "reverted" }))
+    process.env.ORCH_DIR = fresh
+    for (const read of [() => orchDir(repo), () => readState(repo, () => {}), () => writeState(repo, () => {})])
+      assert.throws(read, /STATE-FOLDER ORCH_DIR 이 가리키는 .*\.foreman 는 .*\.orch 로 되돌려졌다/)
+    for (const dir of [".foreman", join(repo, ".foreman")]) {
+      process.env.ORCH_DIR = dir
+      assert.equal(orchDir(repo), join(repo, ".orch"))
+      writeState(repo, (state) => writeFileSync(state.at("loop.log"), "줄\n"))
+      assert.throws(() => makeFolder(join(repo, ".foreman/queue")), { code: "ENOENT" })
+    }
+  })
+  delete process.env.ORCH_DIR
+  assert.deepEqual([existsSync(fresh), existsSync(join(repo, ".foreman"))], [false, false])
 })
 
 test("기본 위치를 ORCH_DIR 로 적은 저장소도 폴더를 옮기면 함께 움직인다. 끝의 / 와 링크를 거친 경로도 같고, 다른 위치는 그대로다", () => {

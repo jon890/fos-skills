@@ -25,6 +25,7 @@ import {
   type FolderAnswer,
   type FolderResult,
 } from "./folder-move.ts"
+import { pathOf } from "../paths.ts"
 import { withRun } from "../proc.ts"
 import { withMoveProbe } from "../state-move.ts"
 import { readState, stateFile } from "../state-layout.ts"
@@ -155,6 +156,27 @@ test("추적 파일 PR 을 받은 저장소는 옮긴 뒤와 되돌린 뒤 모�
   done(move("old"))
   same(files(), { ...named(".orch"), ...tracked })
   assert.equal(status(), "")
+  assert.equal(
+    inGit(() => pathOf("hooks", repo)),
+    join(repo, ".foreman/hooks"),
+    "빈 .orch/hooks 가 남아 추적하는 훅을 가리지 않는다",
+  )
+})
+
+test("추적 파일을 모으거나 돌려놓다 멈춘 뒤에도 추적하는 훅 폴더를 받은 자리에서 찾는다", () => {
+  put(".foreman/hooks/merged.ts", "훅\n")
+  track(".foreman/hooks/merged.ts")
+  const check = (snaps: Snap[]) => {
+    for (const snap of snaps) {
+      snap.restore()
+      const name = now()
+      const hooks = inGit(() => pathOf("hooks", repo))
+      assert.deepEqual(readdirSync(hooks), ["merged.ts"], `${snap.step} ${name}`)
+    }
+  }
+  check(snapshots(() => done(move())))
+  if (now() !== ".foreman") done(move())
+  check(snapshots(() => done(move("old"))))
 })
 
 test("git 저장소가 아닌 홈의 작업 폴더도 옮기고 되돌린다", () => {
@@ -309,6 +331,19 @@ test("이름을 바꿀 권한이 없으면 원래대로 돌려놓고, 되돌리�
   assert.match((locked("old") as { reason: string }).reason, /그대로 두었다/)
   assert.equal(now(), ".foreman")
   same(files(), MOVED())
+})
+
+test("치운 기록이 있는데 되돌리지 못하고 물러나면, 이유에 치운 자리를 함께 적는다", () => {
+  done(move())
+  const answer = withMoveProbe(
+    (step) => {
+      if (step === "표지 파일 지우기") put(".orch/board.json", '{"items":["옛 버전"]}')
+      if (step === "늦게 생긴 폴더") throw new Error("멈췄다")
+    },
+    () => move("old"),
+  )
+  assert.equal(answer.kind, "deferred")
+  assert.match((answer as { reason: string }).reason, /멈췄다.*\.foreman\/store-gate\/late-\d+/)
 })
 
 // ---- 옛 버전이 옛 자리에 쓰는 경우 ----
