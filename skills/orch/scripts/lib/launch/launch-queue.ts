@@ -572,7 +572,7 @@ export function clearCloud(row: LaunchWait): void {
 }
 
 // 지시서가 더는 `cloud: only` 가 아닌 항목에서 그 표시와, 그 표시 때문에 적은 이유와 횟수를 지운다
-function dropOnly(row: LaunchWait): void {
+export function dropOnly(row: LaunchWait): void {
   if (!row.cloudOnly) return
   delete row.cloudOnly
   delete row.cloudFailures

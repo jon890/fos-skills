@@ -6,9 +6,10 @@ import { afterEach, beforeEach } from "node:test"
 import { accountList, CLOUD_ACCOUNT } from "../../../tests/fixtures/cloud-accounts.ts"
 import { cloudSpec, cloudWorld, waitRow, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
 import { test } from "../../../tests/helpers/lock-test.ts"
-import { cloudRecords } from "../../lib/cloud/records.ts"
+import { sshAnswer } from "../../../tests/helpers/ssh-answer.ts"
+import { cloudRecords, editCloudRecords } from "../../lib/cloud/records.ts"
 import { cloudClone } from "../../lib/cloud/start.ts"
-import { editLaunchWaits, launchWaits, queueCloudFirst, REPLAY_ID, type LaunchWait } from "../../lib/launch/launch-queue.ts"
+import { editLaunchWaits, launchWaits, queueCloudFirst, REPLAY_ID, waitsForMac, type LaunchWait } from "../../lib/launch/launch-queue.ts"
 import { changeWorkMode } from "../../lib/machine/work-mode.ts"
 import type { RunResult } from "../../lib/proc.ts"
 import { ownMark } from "../../lib/spec/common-document.ts"
@@ -33,6 +34,8 @@ beforeEach(() => {
   const clone = cloudClone("octo/app")
   mkdirSync(join(clone, ".git"), { recursive: true })
   world.extra = (argv, opts) => {
+    const other = sshAnswer(argv)
+    if (other) return other
     if (argv.includes("ls-files")) return answer("src/a/x.ts\0")
     if (argv.includes("remote")) return answer(argv.includes("get-url") ? `${remote}\n` : "origin\n")
     if (argv[0] === "git" && (argv.includes(clone) || opts.cwd === clone)) return answer()
@@ -189,13 +192,55 @@ test("자리를 잡은 뒤 보내기 전에 출근 모드가 끝나면 자리를
   )
 })
 
+test("직접 표시한 작업도 준비하는 사이 지시서가 바뀌면 옛 본문을 보내지 않는다. 맥 전용이 되면 cloud: only 였어도 맥에서 기다린다", async () => {
+  for (const mark of ["cloud: true", "cloud: only"]) {
+    for (const when of ["fetch", "starting"]) {
+      await editLaunchWaits(world.repo, (rows) => void rows.splice(0))
+      editCloudRecords(world.repo, (rows) => void rows.splice(0))
+      started = []
+      const only = mark === "cloud: only" ? { cloudOnly: true as const } : {}
+      await queue(plain("a", { cloud: issue, cloudFirst: true, ...only }, [mark]))
+      let done = false
+      during(
+        (argv) => !done && (when === "starting" ? starting() : argv.includes("fetch") && argv.some((arg) => arg.includes("octo__app"))),
+        () => ((done = true), void cloudSpec(world.repo, "a", { lines: ["cloud: false"] })),
+      )
+      await tick()
+      const label = `${mark} ${when}`
+      assert.ok(done, label)
+      assert.deepEqual(started, [], label)
+      assert.deepEqual(
+        cloudRecords(world.repo).map((row) => row.state),
+        when === "starting" ? ["ended"] : [],
+        label,
+      )
+      const [row] = launchWaits(world.repo)
+      assert.deepEqual([row.id, waitsForMac(row, world.now), row.cloudOnly], ["a", true, undefined], label)
+    }
+  }
+})
+
+test("직접 표시한 작업의 본문만 바뀌어도 옛 본문을 보내지 않고, 다음 틱에 새 본문을 보낸다", async () => {
+  await queue(plain("a", { cloud: issue, cloudFirst: true, cloudOnly: true }, ["cloud: only"]))
+  let done = false
+  during(
+    (argv) => !done && argv.includes("fetch") && argv.some((arg) => arg.includes("octo__app")),
+    () => ((done = true), void cloudSpec(world.repo, "a", { lines: ["cloud: only"], body: "- 새 줄이다.\n" })),
+  )
+  await tick()
+  assert.deepEqual(started, [])
+  const prompts: string[] = []
+  await tick({ start: async (input: { prompt: string }) => (prompts.push(input.prompt), { kind: "started", url: "https://claude.ai/code/session_fake01" }) })
+  assert.match(prompts.join(""), /새 줄이다/)
+})
+
 test("고른 뒤 공통 지시서에 홈 폴더의 경로가 들어오면 보내지 않는다", async () => {
   await queue(plain("a", { cloud: issue, cloudFirst: true, workAt: world.now }))
   turnOn()
   writeFileSync(join(world.repo, "spec-common.md"), `${ownMark()}\n\n# 공통\n\n- 검사는 \`~/tools/check.sh\` 로 한다.\n`)
   await tick()
   assert.deepEqual(started, [])
-  assert.match(String(flags()[0][4]), /이 컴퓨터의 경로 ~\/tools\/check\.sh/)
+  assert.match(String(flags()[0][4]), /없는 경로 ~\/tools\/check\.sh/)
 })
 
 test("회사 저장소에서는 기다리던 항목에 어떤 표시가 있어도 클라우드에서 시작하지 않는다", async () => {

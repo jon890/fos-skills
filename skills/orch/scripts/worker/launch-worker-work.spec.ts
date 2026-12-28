@@ -80,7 +80,7 @@ test("맥에서만 되는 일은 맥에서 뜨고 이유를 알린다", async ()
   assert.deepEqual([macStarts(), placeOf(marked.stdout)], [1, ["WORK-PLACE 맥 지시서에 cloud: false 가 있다"]], both(marked))
   mark([], "- `/Users/me/data.json` 과 견준다.\n")
   const local = await start()
-  assert.match(placeOf(local.stdout).join("\n"), /^WORK-PLACE 맥 보낼 글에 이 컴퓨터의 경로 \/Users\/me\/data\.json 가 있다/)
+  assert.match(placeOf(local.stdout).join("\n"), /^WORK-PLACE 맥 보낼 글에 클라우드 세션에 없는 경로 \/Users\/me\/data\.json 가 있어/)
   assert.equal(macStarts(), 2, both(local))
 })
 

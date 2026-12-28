@@ -26,6 +26,8 @@ import { lockFile, readRecords } from "../distribution/handoff-records.ts"
 import { locked } from "../flock.ts"
 import { claimStartRefusal, issueStartRefusal } from "../launch/claim-start.ts"
 import {
+  clearCloud,
+  dropOnly,
   editLaunchWaits,
   holdStart,
   keepOffCloud,
@@ -48,9 +50,9 @@ import { readSpecFrontmatter, type SpecFrontmatter } from "../spec/spec-frontmat
 import { boardItemOf, boardMoved, cloudBoardItem, cloudIssue, linkCloudIssue, madeItem, noteWaitBoard, takenItem } from "./board.ts"
 import { cloudSpecProblems, cloudTarget, cloudVerdict, featureDocs, MAC_FIX, noteActive, prBaseOf, roomLeft, withCloudLock, type CloudAccount, type FeatureDocs, type Verdict } from "./gate.ts"
 import { macWork, remoteWork, type MacWork } from "./mac-work.ts"
-import { homePath, homeReason, outgoingText } from "./outgoing.ts"
+import { localPath, localReason, outgoingText } from "./outgoing.ts"
 import { cloudOff, cloudRecords, editCloudRecords, failCloud, freshId, newCloudRecord, runCloud, sessionRefusal, updateCloudRecord, updateStarting, type CloudRecord } from "./records.ts"
-import { placeChanged, workPlace } from "./work-place.ts"
+import { macOnly, sendRefusal, workPlace } from "./work-place.ts"
 import { refreshClone, startCloudSession, type CloudStart, type StartInput } from "./start.ts"
 
 type Say = (line: string) => void
@@ -78,7 +80,9 @@ function onlyAgain(record: CloudRecord, records: CloudRecord[]): LaunchWait {
 }
 
 function macAgain(record: CloudRecord): LaunchWait {
-  const { cloud: _cloud, cloudPending: _pending, cloudFirst: _first, cloudBlocked: _blocked, ...row } = record.row
+  const row = { ...record.row }
+  dropOnly(row)
+  clearCloud(row)
   return { ...row, cloudReturned: record.failure ?? "이유를 읽지 못했다" }
 }
 
@@ -89,7 +93,8 @@ async function returnRows(repo: string): Promise<void> {
   if (back.length === 0) return
   await editLaunchWaits(repo, (rows) => {
     for (const record of back) {
-      const back = record.row.cloudOnly ? onlyAgain(record, records) : macAgain(record)
+      // 그 사이 맥에서만 하는 일로 바꾼 지시서는 cloud: only 였어도 맥에서 기다린다
+      const back = record.row.cloudOnly && !macOnly(record.row.spec) ? onlyAgain(record, records) : macAgain(record)
       if (rows.some((row) => row.id === back.id)) continue
       const at = rows.findIndex((other) => other.registeredAt > back.registeredAt)
       rows.splice(at < 0 ? rows.length : at, 0, back)
@@ -306,7 +311,6 @@ function takeRoom(repo: string, row: LaunchWait, input: Ready, clock: () => numb
       const room = codexRoom(repo, exec.target.slug, input.meta.worker.model, now)
       if (!room.ok) return room
       exec.target = room.target
-      if (readFileSync(row.spec!, "utf8") !== input.text) return { ok: false as const, reason: "대기 중 지시서가 바뀌었다" }
     } else {
       const room = roomLeft(exec.settings, now)
       if (!room.ok) return room
@@ -318,7 +322,7 @@ function takeRoom(repo: string, row: LaunchWait, input: Ready, clock: () => numb
       if (!own?.cloud || own.outcome || own.held || own.claimedAt !== undefined) return { ok: false, reason: "그 사이 대기 항목이 바뀌었다" }
       const hold = holdStart(repo, gate, rows, own)
       if (hold) return { ok: false, reason: hold }
-      const changed = input.auto ? placeChanged(repo, own.spec!, clock()) : null
+      const changed = sendRefusal(repo, own.spec!, input, clock())
       if (changed) return { ok: false, reason: changed }
       const { meta, title } = input
       const effort = meta.worker.effort ?? null
@@ -374,9 +378,9 @@ async function startOne(repo: string, row: LaunchWait, input: Ready, deps: Requi
     issue,
     ...(exec.provider === "codex" ? { codex: { slug: exec.target.slug, start: exec.start } } : {}),
   })
-  // 보드와 이슈를 맞추는 사이 모드가 끝났을 수 있고, 공통 지시서는 고른 뒤에 바뀌었을 수 있다. 잡은 자리를 풀고 맥의 차례로 돌린다
-  const home = auto ? homePath(prompt) : null
-  const changed = auto ? (home ? homeReason(home) : placeChanged(repo, row.spec!, now())) : null
+  // 보드와 이슈를 맞추는 사이 지시서나 모드가 바뀌었을 수 있고, 공통 지시서는 고른 뒤에 바뀌었을 수 있다. 시작 기록을 끝내고 되돌린다
+  const local = auto ? localPath(prompt, repo) : null
+  const changed = local ? localReason(local) : sendRefusal(repo, row.spec!, input, now())
   if (changed) {
     if (updateStarting(repo, row.id, (record) => failCloud(record, changed, now()))) await returnRows(repo)
     return log(`CLOUD-START-SKIP ${row.id} ${changed}`)
@@ -503,6 +507,15 @@ export async function startCloudWaits(repo: string, held: string, given: CloudDe
     }
     if (launchWaits(repo).find((entry) => entry.id === row.id)?.prHold !== undefined) continue
     const { reason: why, fix } = taken as { reason: string; fix?: string }
+    if (row.cloudOnly && macOnly(row.spec)) {
+      await editLaunchWaits(repo, (all) => {
+        const own = all.find((entry) => entry.id === row.id)
+        if (!own || own.outcome || own.held || own.claimedAt !== undefined) return
+        dropOnly(own)
+        clearCloud(own)
+      })
+      continue
+    }
     const reason = row.cloudOnly ? onlyWait(why) : why
     if (row.cloudBlocked === reason && !row.cloudFirst && !(row.cloudOnly && fix)) continue
     await editLaunchWaits(repo, (all) => {
