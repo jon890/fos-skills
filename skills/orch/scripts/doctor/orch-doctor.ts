@@ -1205,8 +1205,9 @@ function checkFeedback(repo: string, config: unknown): { lines: string[]; trash:
   let count = found.candidates.filter((candidate) => counted(candidate) && (coreRepo || !isCore(candidate))).length + (coreRepo ? found.legacy.length : 0)
   if (coreRepo) {
     try {
-      for (const { dir: otherDir, repo: other } of feedbackFolders(feedbackRepos())) {
-        if (realPath(otherDir) === realPath(dir)) continue
+      for (const { dir: otherDir, repo: other, unread } of feedbackFolders(feedbackRepos())) {
+        // 읽지 못한 저장소는 visitOther 가 REPO-SKIP 으로 알렸다
+        if (unread !== undefined || realPath(otherDir) === realPath(dir)) continue
         const remote = scanFeedback(otherDir)
         const withHeld = delegated || feedbackReviewer(readConfigFile(other.path).value) !== null
         count += remote.candidates.filter((candidate) => counted(candidate, withHeld) && isCore(candidate)).length + remote.legacy.length

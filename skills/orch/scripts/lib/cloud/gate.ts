@@ -29,7 +29,7 @@ import { expandArgs, optionValue } from "../args.ts"
 import { ConfigError } from "../config.ts"
 import { handlerFile } from "../coordinator/events.ts"
 import { loopStatus, registeredRuns } from "../coordinator/loop.ts"
-import { coveredRepos, findMain, registeredCheckouts, resolveRepoArg } from "../coordinator/main-coordinator.ts"
+import { coveredRepos, findMain, registeredCheckouts, resolveRepoArg, unseenMain } from "../coordinator/main-coordinator.ts"
 import { loadMachinePolicy, repoIdentity } from "../distribution/multi-mac-policy.ts"
 import { locked } from "../flock.ts"
 import { real } from "../fs.ts"
@@ -456,14 +456,20 @@ export function cloudKeeper(repo: string, now = Date.now()): CloudKeeper {
   if (!listed.ok) return unknown(listed.error)
   const target = real(repo)
   const idle: string[] = []
+  let skipped: string | null = null
   for (const via of listed.repos) {
     if (via === target) continue
-    // 폴더를 정하지 못한 저장소의 루프는 상태를 읽지 못해 이 일을 맡을 수 없다. 건너뛰고 다른 메인을 찾는다
-    const loop = visitOther(via, () => (coveredRepos(via).includes(target) ? servingLoop(via, now) : null))
+    // 폴더를 정하지 못한 저장소는 건너뛰고 다른 메인을 찾는다. 찾지 못하면 그 저장소의 루프가 맡았을 수 있어 없다고 하지 않는다
+    const loop = visitOther(
+      via,
+      () => (coveredRepos(via).includes(target) ? servingLoop(via, now) : null),
+      (why) => void (skipped ??= unseenMain(via, why)),
+    )
     if (!loop) continue
     if (loop.ok) return { kind: "main", repo: via }
     idle.push(loop.dead === null ? `${basename(via)}: Run 없음` : `${basename(via)}: ${loop.dead}`)
   }
+  if (skipped !== null) return unknown(skipped)
   return { kind: "none", reason: idle.length ? `${reason}. 이 저장소를 맡은 메인의 상주 루프도 돌지 않는다(${idle.join(", ")})` : reason }
 }
 

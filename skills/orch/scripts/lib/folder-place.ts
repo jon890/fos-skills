@@ -209,8 +209,9 @@ export function folderDoubt(repo: string): string | null {
 const skipped = new Map<string, string>()
 
 // 여러 저장소를 훑는 코드가 다른 저장소 하나를 볼 때 쓴다. 그 저장소의 폴더를 정하지 못하면 기다리지 않고 undefined 를 낸다.
-// 한 저장소가 막혔다고 나머지까지 멈추지 않게 하려는 것이다. 건너뛴 저장소와 이유는 한 줄로 알리고, 같은 이유는 한 프로세스에서 한 번만 낸다
-export function visitOther<T>(repo: string, work: () => T): T | undefined {
+// 한 저장소가 막혔다고 나머지까지 멈추지 않게 하려는 것이다. 건너뛴 저장소와 이유는 한 줄로 알리고, 같은 이유는 한 프로세스에서 한 번만 낸다.
+// 끝까지 찾지 못했을 때 「없다」 로 답하는 함수는 onSkip 으로 이유를 받아, 건너뛴 저장소가 있으면 모른다고 답한다
+export function visitOther<T>(repo: string, work: () => T, onSkip?: (why: string) => void): T | undefined {
   let why = folderDoubt(repo)
   if (why === null) {
     try {
@@ -224,6 +225,7 @@ export function visitOther<T>(repo: string, work: () => T): T | undefined {
   }
   if (skipped.get(repo) !== why) process.stderr.write(`REPO-SKIP ${repo} 를 보지 않고 건너뛴다. ${why}\n`)
   skipped.set(repo, why)
+  onSkip?.(why)
   return undefined
 }
 
