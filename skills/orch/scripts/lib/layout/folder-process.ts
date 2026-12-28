@@ -24,13 +24,17 @@ export type OrchRun = { bundle: string | null; script: string; args: string }
 
 const BUNDLE = join(import.meta.dirname, "../../../../..")
 
+// scripts/lib 에는 import 만 하는 모듈이 많다. index.ts 나 config.ts 처럼 흔한 이름의 다른 프로그램을 orch 로 보지 않게, 거기서는 직접 실행하는 파일만 센다
+const runnable = (file: string): boolean =>
+  !/\.(?:spec|schema)\.ts$/.test(file) && (!file.startsWith("skills/orch/scripts/lib/") || /import\.meta\.main|process\.argv/.test(readFileSync(join(BUNDLE, file), "utf8")))
+
 // 이 번들의 orch 스크립트 가운데 적힌 상대 경로로 끝나는 것. 어느 폴더에서 띄웠는지 모를 때만 쓴다
 function scriptEndingWith(file: string): string | null {
   const tail = `/${file.replace(/^(?:\.{1,2}\/)+/, "")}`
   for (const dir of ["skills/orch/bin", "skills/orch/scripts", "skills/orch/hooks", "extensions/work-board/bin"]) {
     // 스킬만 내보낸 번들에는 보드 폴더가 없다
     if (!existsSync(join(BUNDLE, dir))) continue
-    const found = readdirSync(join(BUNDLE, dir), { recursive: true, encoding: "utf8" }).find((name) => `/${dir}/${name}`.endsWith(tail))
+    const found = readdirSync(join(BUNDLE, dir), { recursive: true, encoding: "utf8" }).find((name) => `/${dir}/${name}`.endsWith(tail) && runnable(`${dir}/${name}`))
     if (found !== undefined) return `${dir}/${found}`
   }
   return null

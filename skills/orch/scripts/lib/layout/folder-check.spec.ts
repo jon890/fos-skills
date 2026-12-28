@@ -249,11 +249,11 @@ test("다른 작업 폴더 안에 둔 저장소도 거기서 도는 명령과 �
 
 test("작업 폴더를 읽지 못한 프로세스가 skills/orch 안에서 띄운 스크립트일 수 있으면 막고, 다른 상대 경로 스크립트는 막지 않는다", async () => {
   at.state.cwds = null
-  for (const script of ["scripts/status/orch-status.ts", "status/orch-status.ts", "../bin/orch.ts", "orch.ts"]) {
+  for (const script of ["scripts/status/orch-status.ts", "status/orch-status.ts", "../bin/orch.ts", "orch.ts", "wait-important.ts"]) {
     at.state.table = [proc(105, `node ${script} --repo ${repo}`)]
     await kept(/pid 105/)
   }
-  at.state.table = [proc(105, "node scripts/build-site.ts")]
+  at.state.table = ["scripts/build-site.ts", "index.ts", "worker.ts", "config.ts"].map((file, n) => proc(105 + n, `node ${file}`))
   await moved()
 })
 
