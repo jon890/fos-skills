@@ -60,6 +60,7 @@ const owner = (dir: string): string => [personal, company].find((repo) => dir ==
 const git = <T>(action: () => T): T =>
   withRun(
     fakePs((argv, opts) => {
+      if (argv.includes("remote") && argv.includes(join(root, "unread"))) return answer("", 128)
       // 워크트리에서 읽어도 그 저장소의 원격이다
       if (argv.includes("remote")) return answer(remoteLines({ origin: owner(argv[argv.indexOf("-C") + 1] ?? "") === company ? "https://git.example.com/team/app.git" : personalUrl }))
       return repoGit(() => answer("", 1))(argv, opts)
@@ -105,6 +106,14 @@ test("터미널이 없는 옛 기록은 개인 자리에도 세지 않는다", a
   const rows = [worker(personal), worker(personal), stale]
   assert.match(why(await reserve(personal, rows, { terminals: () => "목록을 읽지 못했다" })), /상한 3\/3/)
   assert.equal(why(await reserve(personal, rows, { terminals: () => new Map() })), "띄움")
+})
+
+test("원격을 읽지 못한 저장소의 요청은 회사 작업일 수 있어 개인 상한으로 막지 않는다", async () => {
+  turnOn()
+  const busy = [worker(personal), worker(personal), worker(personal)]
+  const unread = join(root, "unread")
+  mkdirSync(join(unread, ".git"), { recursive: true })
+  assert.equal(why(await reserve(unread, busy)), "띄움")
 })
 
 test("호스트를 확신할 수 없는 원격이 있는 개인 저장소도 개인 상한을 지킨다", async () => {

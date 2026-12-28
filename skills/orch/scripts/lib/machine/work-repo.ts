@@ -135,20 +135,23 @@ function plainSsh(dir: string): boolean {
   return set.code === 1 || (set.code === 0 && PLAIN_SSH.test(set.stdout.trim()))
 }
 
-function onlyGithub({ urls, read, whole }: Remotes, hostOf: Resolve): boolean {
-  const isGithub = ({ url, dir }: { url: string; dir: string }): boolean => {
+// 원격이 모두 정확히 github.com 이면 null 이다. settled 는 원격을 다 읽고 정한 답이라 기다려도 풀리지 않는 것이다
+function notGithub({ urls, read, whole }: Remotes, hostOf: Resolve): { settled: boolean } | null {
+  const hosts = urls.map(({ url, dir }) => {
     const address = addressOf(url)
-    if (!address) return false
-    return address.ssh ? hostOf(address) === CLOUD_HOST && plainSsh(dir) : address.host === CLOUD_HOST && address.port === undefined
-  }
-  return read && whole && urls.length > 0 && urls.every(isGithub)
+    if (!address?.ssh) return address?.port === undefined ? (address?.host ?? "") : ""
+    const host = hostOf(address)
+    return host === null || plainSsh(dir) ? host : ""
+  })
+  if (read && whole && hosts.length > 0 && hosts.every((host) => host === CLOUD_HOST)) return null
+  return { settled: read && !hosts.includes(null) }
 }
 
 const CONFIG_FIX = "머신 설정의 work 절을 고친다(`orch config show work --machine`)"
 
 // 회사 저장소이거나 개인 저장소라고 확인하지 못해 클라우드로 보내지 않는 이유. 출근 모드가 꺼져 있어도 본다. 회사 목록이 비어 있으면 나누지 않아 null 이다.
-// 설정이 틀렸으면 막고 고칠 방법(fix)을 준다
-export function workRepoBlock(repo: string): { reason: string; work?: true; fix?: string } | null {
+// 설정이 틀렸으면 막고 고칠 방법(fix)을 준다. settled 면 기다려도 풀리지 않는다
+export function workRepoBlock(repo: string): { reason: string; work?: true; settled?: true; fix?: string } | null {
   let settings: WorkSettings
   try {
     settings = workSettings()
@@ -159,6 +162,9 @@ export function workRepoBlock(repo: string): { reason: string; work?: true; fix?
   if (!settings.split) return null
   const remotes = remotesOf(repo)
   const hostOf = resolver()
-  if (kindOf(remotes, settings, hostOf) === "work") return { reason: "회사 저장소라 클라우드로 보내지 않는다(머신 설정 work.hosts, work.paths)", work: true }
-  return onlyGithub(remotes, hostOf) ? null : { reason: `개인 저장소라고 확인하지 못해 클라우드로 보내지 않는다(워크트리마다 git 원격이 모두 ${CLOUD_HOST} 여야 한다)` }
+  if (kindOf(remotes, settings, hostOf) === "work") return { reason: "회사 저장소라 클라우드로 보내지 않는다(머신 설정 work.hosts, work.paths)", work: true, settled: true }
+  const other = notGithub(remotes, hostOf)
+  if (!other) return null
+  const reason = `개인 저장소라고 확인하지 못해 클라우드로 보내지 않는다(워크트리마다 git 원격이 모두 ${CLOUD_HOST} 여야 한다)`
+  return { reason, ...(other.settled ? { settled: true } : {}) }
 }

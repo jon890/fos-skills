@@ -262,6 +262,24 @@ test("회사 저장소인지 확인하는 사이 cloud: only 를 맥 전용으�
   }
 })
 
+test("원격이 github.com 이 아닌 저장소에서 기다리던 cloud: only 는 이유와 함께 끝내고, 원격을 읽지 못했으면 기다린다", async () => {
+  for (const [url, waits] of [
+    ["https://gitlab.com/team/app.git", false],
+    ["", true],
+  ] as const) {
+    await editLaunchWaits(world.repo, (rows) => void rows.splice(0))
+    remote = "git@github.com:octo/app.git"
+    await queue(plain("a", { cloud: issue, cloudFirst: true, cloudOnly: true }, ["cloud: only"]))
+    remote = url
+    await tick()
+    assert.deepEqual(started, [])
+    assert.deepEqual(
+      launchWaits(world.repo).map((row) => row.id),
+      waits ? ["a"] : [],
+    )
+  }
+})
+
 test("직접 표시한 작업의 본문만 바뀌어도 옛 본문을 보내지 않고, 다음 틱에 새 본문을 보낸다", async () => {
   await queue(plain("a", { cloud: issue, cloudFirst: true, cloudOnly: true }, ["cloud: only"]))
   let done = false

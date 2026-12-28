@@ -217,6 +217,7 @@ describe("회사 저장소", () => {
       "https://me:a@b@github.com/a.git",
       "https://git%2eexample.com/a.git",
       "http://github.com/a.git",
+      "https://github.com:8443/a.git",
       "https://gitlab.com/octo/app.git",
       "git@github.com.:octo/app.git",
       "[git@github.com]:a.git",
@@ -226,6 +227,9 @@ describe("회사 저장소", () => {
       "ext::ssh github.com %S a.git",
     ])
       assert.match(cloudBlock({ origin: own, other: url }, same)?.reason ?? "", /개인 저장소라고 확인하지 못해/, url)
+    // 다 읽고 정한 답은 기다려도 풀리지 않는다. 읽지 못한 원격과 풀지 못한 별칭은 풀릴 수 있다
+    const settled = [{ origin: "https://gitlab.com/a.git" }, {}, null, { origin: "git@code:a.git" }].map((remotes) => cloudBlock(remotes)?.settled)
+    assert.deepEqual(settled, [true, true, undefined, undefined])
     assert.match(cloudBlock({})?.reason ?? "", /확인하지 못해/, "원격이 없다")
     assert.match(cloudBlock(null)?.reason ?? "", /확인하지 못해/, "읽지 못했다")
     // 올리는 주소만 다르거나, 부분 복제의 표시가 붙은 줄

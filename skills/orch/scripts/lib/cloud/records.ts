@@ -315,11 +315,11 @@ export const MAC_FIX = "맥에서 띄우려면 지시서의 `cloud` 줄을 지�
 export const ENABLE_FIX = "`orch config set cloud.enabled true` 로 켠다"
 export const ACCOUNT_FIX = "`orch config set cloud.account <Orca 의 Claude 계정 id> --machine` 으로 정한다"
 
-// 이 저장소를 회사 저장소로 봐 클라우드로 보내지 않는 이유. 판정은 lib/machine/work-repo.ts 한 곳이 한다. fix 가 없으면 기다리면 풀릴 수 있다
+// 회사 저장소이거나 개인 저장소라고 확인하지 못해 클라우드로 보내지 않는 이유. 판정은 lib/machine/work-repo.ts 한 곳이 한다. fix 가 없으면 기다리면 풀릴 수 있다
 export function workBarred(repo: string): { reason: string; fix?: string } | null {
   const block = workRepoBlock(repo)
   if (!block) return null
-  return { reason: block.reason, ...(block.work ? { fix: MAC_FIX } : block.fix ? { fix: block.fix } : {}) }
+  return { reason: block.reason, ...(block.settled ? { fix: MAC_FIX } : block.fix ? { fix: block.fix } : {}) }
 }
 
 // 이 저장소에서 클라우드를 쓰지 않는 이유. 쓰면 null 이다. 회사 저장소면 설정을 켜라고 안내하지 않는다

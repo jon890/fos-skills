@@ -164,7 +164,7 @@
 
 머신 설정 `work.hosts`, `work.paths` 의 회사 저장소를 가장 먼저 막는다. 판정은 `lib/machine/work-repo.ts` 한 곳이고, 저장소 허용(`cloudRepo`)과 켜짐(`records.ts` 의 `cloudOff`)이 함께 쓴다. 그래서 설정 명령, 띄우기, 대기 목록, 시작 직전 확인, Codex 가 같은 이유로 막는다. 출근 모드와는 상관없다.
 
-회사 저장소가 아니어도 개인 저장소라고 확인하지 못하면 막는다. 원격이 모두 정확히 github.com 이어야 한다([출근 모드](../machine-load/design.md#출근-모드)). `cloud` 를 직접 적은 지시서도 같다. `work` 절이 틀려도 막는다. 두 목록이 비면 `repoAllowed` 만 본다.
+회사 저장소가 아니어도 개인 저장소라고 확인하지 못하면 막는다. 원격이 모두 정확히 github.com 이어야 한다([출근 모드](../machine-load/design.md#출근-모드)). `cloud` 를 직접 적은 지시서도 같다. 원격을 다 읽고 정한 답은 기다려도 풀리지 않으므로 `cloud: only` 항목을 고칠 방법과 함께 끝내고, 원격이나 별칭을 읽지 못했으면 기다린다. `work` 절이 틀려도 막는다. 두 목록이 비면 `repoAllowed` 만 본다.
 
 저장소 허용은 `repoAllowed`(`core/issue-text.ts`)로 설정 명령과 시작 직전에 본다. github.com 의 공개 저장소이거나 머신 정책의 `owner` 가 가진 저장소만 받는다. 확인하지 못하면 거절한다.
 한도는 `readClaudeLimits` 에 정해 둔 계정을 넘겨 읽는다. `cloud.weekly_limit` 은 전체 주간 사용량과 그 모델만의 주간 사용량에 모두 적용한다.
