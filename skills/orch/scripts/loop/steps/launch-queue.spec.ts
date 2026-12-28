@@ -2541,6 +2541,23 @@ test("먼저 등록한 Run 의 루프가 살아 있으면 뒤 요청의 Run 은 
   assert.equal(launchWaits(other).length, 2)
 })
 
+test("앞 Run 의 루프를 확인할 수 없어도 뒤 요청은 띄우고 앞 요청의 Run 은 바꾸지 않는다", async () => {
+  const broken = join(root, "unreadable")
+  mkdirSync(join(broken, ".git"), { recursive: true })
+  writeFileSync(join(broken, ".orch"), "작업 폴더가 막혔다\n")
+  await registerUncovered(other, "first", "run_o")
+  await registerUncovered(other, "second")
+  await editLaunchWaits(other, (rows) => {
+    rows[0].originRepo = repo
+  })
+  process.env.ORCH_CAPACITY_FORCE = "open"
+  assert.deepEqual((await coveredTick({ repos: [broken], launch: async (name) => started(name) })).launches, ["second"])
+  assert.deepEqual(
+    launchWaits(other).map((row) => row.run),
+    ["run_o"],
+  )
+})
+
 test("저장소의 Run 을 넘겨받은 루프가 같은 저장소에서 등록한 대기의 이름과 인자를 함께 바꾸고 알린다", async () => {
   await registerUncovered(other, "away", "run_old")
   await editLaunchWaits(other, (rows) => {
@@ -2573,9 +2590,42 @@ test("등록한 Run 이 없는 예전 대기는 등록했던 저장소의 루프
   const { launches } = await coveredTick()
   const row = launchWaits(other)[0]
   assert.deepEqual(launches, [])
-  assert.ok(row.notifiedAt)
+  assert.equal(row.unownedNotifiedRun, "run_a")
   await coveredTick()
-  assert.equal(launchWaits(other)[0].notifiedAt, row.notifiedAt)
+  assert.equal(launchWaits(other)[0].unownedNotifiedRun, row.unownedNotifiedRun)
+})
+
+test("이전 Run 에 이미 알렸어도 새 Run 에 오래 남은 재개 요청과 끝이 불확실한 요청을 한 번씩 알린다", async () => {
+  await registerUncovered(other, "resume", "run_o")
+  await registerUncovered(other, "claimed", "run_o")
+  const old = Date.now() - WAIT_NOTICE_MS - 1_000
+  await editLaunchWaits(other, (rows) => {
+    Object.assign(rows[0], { command: "resume", originRepo: repo, registeredAt: old, notifiedAt: old + 1 })
+    Object.assign(rows[1], { originRepo: repo, claimedAt: old + 2, registeredAt: old, notifiedAt: old + 1 })
+  })
+  const first = await coveredTick()
+  assert.deepEqual(first.launches, [])
+  assert.match(first.sent.join("\n"), /시작 여부/)
+  assert.deepEqual((await coveredTick()).sent, [])
+  const digest = JSON.parse(readFileSync(join(repo, ".orch/state/notice-digest", `${runKey("run_a")}.json`), "utf8"))
+  assert.equal(digest.items.filter((item: { text: string }) => item.text.includes("넘겨받지 못했다")).length, 1)
+  assert.deepEqual(
+    launchWaits(other).map((row) => row.notifiedAt),
+    [old + 1, old + 1],
+  )
+})
+
+test("등록한 저장소를 알 수 없는 옛 항목은 발견한 루프가 한 번 알리고 다른 Run 으로 띄우지 않는다", async () => {
+  await registerUncovered(other, "legacy-unassigned", "run_old")
+  await editLaunchWaits(other, (rows) => {
+    const old = Date.now() - WAIT_NOTICE_MS - 1_000
+    Object.assign(rows[0], { registeredAt: old, notifiedAt: old + 1 })
+  })
+  process.env.ORCH_CAPACITY_FORCE = "open"
+  assert.deepEqual((await coveredTick()).launches, [])
+  assert.equal(launchWaits(other)[0].unownedNotifiedRun, "run_a")
+  assert.deepEqual((await coveredTick({ ctx: { primary: "run_o" } })).launches, [])
+  assert.equal(launchWaits(other)[0].unownedNotifiedRun, "run_a")
 })
 
 test("담당하지 않는 다른 저장소의 대기 파일이 깨져도 자기 루프 오류로 올리지 않는다", async () => {

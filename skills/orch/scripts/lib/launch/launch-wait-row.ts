@@ -52,6 +52,8 @@ export type LaunchWait = LaunchRequest & {
   id: string
   registeredAt: number
   notifiedAt: number | null
+  // 일반 30분 알림과 별도로, 대기를 넘겨받지 못한다고 마지막으로 알린 Run
+  unownedNotifiedRun?: string
   claimedAt?: number
   claimedBy?: number
   claimedIdentity?: string

@@ -524,7 +524,7 @@ export async function retryLaunchWaits(
     skip?: ReadonlySet<string>
     // 넘겨받을 항목은 재시도 잠금을 쥔 뒤 대기 목록에서 다시 확인한다
     transfer?: ReadonlyMap<string, string>
-    unownedNotice?: ReadonlySet<string>
+    unownedNotice?: ReadonlyMap<string, "origin" | "unassigned">
     origin?: WaitLocation
     // 이번 틱이 이미 읽은 열린 내 PR. 읽지 못했으면 null 이고, 주지 않으면 공유 목록의 캐시를 읽는다
     openPrs?: OpenPrs | null
@@ -539,7 +539,8 @@ export async function retryLaunchWaits(
   }
   const clock = deps.now ?? Date.now
   const accepts = deps.accepts ?? (() => true)
-  const skip = deps.skip ?? new Set<string>()
+  const skip = new Set(deps.skip)
+  const unownedNotice = new Map(deps.unownedNotice)
   const waits = launchWaits(repo)
   // 틱마다 등록부의 시각을 갱신해 이 루프가 살아 있음을 알린다. 비었으면 지운다
   publishLaunchTurn(repo, waits, clock())
@@ -569,6 +570,19 @@ export async function retryLaunchWaits(
       const row = rows.find((entry) => entry.id === id)
       if (row) edit(row)
     })
+  const tellUnowned = async (row: LaunchWait) => {
+    const audience = unownedNotice.get(row.id)
+    if (audience === undefined || row.unownedNotifiedRun === run || (audience === "unassigned" && row.unownedNotifiedRun !== undefined)) return
+    const claimed = row.claimedAt !== undefined
+    const result = row.outcome ?? (claimed && !launchClaimActive(row) ? unknownOutcome : undefined)
+    if (!result && now - row.registeredAt < WAIT_NOTICE_MS) return
+    const name = `${row.id} ${row.spec ?? row.command}`
+    const reason = claimed
+      ? "앞 실행이 이 요청을 잡고 시작 결과를 기다리고 있다. worker 목록에서 시작 여부를 확인한다."
+      : `등록한 Run 을 확인하거나 넘겨받지 못했다. orch worker wait-list --repo ${shQuote(repo)} 로 대기 상태를 확인한다`
+    const content = result ? `${name}\n${result.text}` : `worker 띄우기 대기 30분 ${name}\n${reason}`
+    if (notify(result?.kind ?? "LAUNCH-WAIT-LONG", content)) await update(row.id, (entry) => void (entry.unownedNotifiedRun = run))
+  }
   const sendOutcome = async (row: LaunchWait) => {
     const outcome = row.outcome
     if (!outcome || !notify(outcome.kind, `${row.id} ${row.spec ?? row.command}\n${outcome.text}`, noticeTo(row))) return
@@ -817,8 +831,15 @@ export async function retryLaunchWaits(
     const transferable = new Set<string>()
     if (deps.transfer?.size && deps.origin) {
       const stillHere = launchLoopRuns(deps.origin.repo, deps.origin.root ?? "")
-      for (const previous of new Set(deps.transfer.values())) {
-        if (!stillHere.includes(previous) && atDefaultRoot(() => otherLaunchLoop(repo, previous, true)) === false) transferable.add(previous)
+      const checked = new Map<string, boolean | null>()
+      for (const [id, previous] of deps.transfer) {
+        if (!checked.has(previous)) checked.set(previous, stillHere.includes(previous) || atDefaultRoot(() => otherLaunchLoop(repo, previous, true)))
+        const available = checked.get(previous)
+        if (available === false) transferable.add(previous)
+        if (available === null) {
+          skip.add(id)
+          unownedNotice.set(id, "origin")
+        }
       }
     }
     if (transferable.size > 0 || (deps.origin && waits.some((row) => accepts(row) && row.originRepo === undefined))) {
@@ -841,11 +862,10 @@ export async function retryLaunchWaits(
     const turnRows = rows.filter((row) => !skip.has(row.id))
     const told = new Set(rows.filter((row) => row.outcome).map((row) => row.id))
     for (const row of rows) {
-      if (deps.unownedNotice?.has(row.id) && row.notifiedAt === null && now - row.registeredAt >= WAIT_NOTICE_MS) {
-        const text = `worker 띄우기 대기 30분 ${row.id} ${row.spec ?? row.command}\n등록한 Run 을 확인하거나 넘겨받지 못했다. orch worker wait-list --repo ${shQuote(repo)} 로 대기 상태를 확인한다`
-        if (notify("LAUNCH-WAIT-LONG", text)) await update(row.id, (entry) => void (entry.notifiedAt = now))
+      if (!accepts(row)) {
+        await tellUnowned(row)
+        continue
       }
-      if (!accepts(row)) continue
       if (row.outcome) {
         await sendOutcome(row)
       } else if (
@@ -963,7 +983,7 @@ async function retryOtherLaunchWaits({ repo, root }: WaitLocation, run: string, 
     const otherRuns = new Map<string, boolean | null>()
     const skip = new Set<string>()
     const transfer = new Map<string, string>()
-    const unownedNotice = new Set<string>()
+    const unownedNotice = new Map<string, "origin" | "unassigned">()
     if (!covered) {
       for (const row of waits) {
         if (accepts(row)) continue
@@ -974,13 +994,19 @@ async function retryOtherLaunchWaits({ repo, root }: WaitLocation, run: string, 
             owner,
             atDefaultRoot(() => otherLaunchLoop(repo, owner, true)),
           )
-        if (owner && otherRuns.get(owner) !== false) continue
+        const other = owner ? otherRuns.get(owner) : null
+        if (other === true) continue
         const sameOrigin = row.originRepo === origin.repo && row.originRoot === origin.root
-        if (sameOrigin && owner && row.command === "launch" && (row.outcome || row.claimedAt === undefined)) {
+        if (sameOrigin && owner && other === false && row.command === "launch" && (row.outcome || row.claimedAt === undefined)) {
           transfer.set(row.id, owner)
           continue
         }
-        if (sameOrigin || (!row.originRepo && mainCheckout(row.cwd) === origin.repo)) unownedNotice.add(row.id)
+        if (sameOrigin) unownedNotice.set(row.id, "origin")
+        else if (!row.originRepo) {
+          const from = mainCheckout(row.cwd)
+          if (from === origin.repo) unownedNotice.set(row.id, "origin")
+          else if (from === repo || atDefaultRoot(() => launchLoopRuns(from).length === 0)) unownedNotice.set(row.id, "unassigned")
+        }
         skip.add(row.id)
       }
       if (!waits.some(accepts) && transfer.size === 0 && unownedNotice.size === 0) return

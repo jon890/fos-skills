@@ -116,6 +116,7 @@ function list(file: string): LaunchWait[] {
           (row.run === undefined || typeof row.run === "string") &&
           textOrNone(row.originRepo) &&
           textOrNone(row.originRoot) &&
+          textOrNone(row.unownedNotifiedRun) &&
           Array.isArray(row.args) &&
           row.args.every((arg: unknown) => typeof arg === "string") &&
           (row.worktree === undefined || typeof row.worktree === "string") &&
