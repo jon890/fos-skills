@@ -512,7 +512,8 @@ export async function startCloudWaits(repo: string, held: string, given: CloudDe
     await editLaunchWaits(repo, (all) => {
       const own = all.find((entry) => entry.id === row.id)
       if (!own?.cloud || own.outcome || own.held) return
-      if (own.cloudOnly && fix) return giveUp(own, `거부: 클라우드에서만 시작하는 작업인데 ${why}. ${fix}`)
+      // 확인하는 사이 맥 전용으로 바꾼 항목은 끝내지 않는다. 표시는 syncCloudOnly 가 지운다
+      if (own.cloudOnly && fix && !macOnly(own.spec)) return giveUp(own, `거부: 클라우드에서만 시작하는 작업인데 ${why}. ${fix}`)
       own.cloudBlocked = reason
       delete own.cloudFirst
     })

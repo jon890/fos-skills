@@ -51,8 +51,8 @@ const decoded = (text: string): string =>
     }
   })
 
-// 이 컴퓨터의 폴더로 시작하는 절대 경로. `/api/users/1` 같은 주소의 경로와 가르려고 첫 마디를 본다
-const MACHINE = /^\/(?:Users|Volumes|private|home|root|tmp|var|opt|etc|usr|mnt|srv|Applications|Library|System)\/./
+// 이 컴퓨터의 폴더로 시작하는 절대 경로의 첫 마디. `/api/users/1` 같은 주소의 경로와 가르려고 본다
+const MACHINE = "/(?:Users|Volumes|private|home|root|tmp|var|opt|etc|usr|mnt|srv|Applications|Library|System)"
 
 // 클라우드 세션에 없는 첫 경로. 홈 폴더, 저장소의 절대 경로, 저장소 밖(`../`), git 이 추적하지 않는 작업 폴더(.orch), 이 컴퓨터의 폴더와 파일의 절대 경로다.
 // `~/` 처럼 뒤가 없는 말은 경로로 보지 않는다. 고정 지시가 그 글자를 적지 말라고 쓴다
@@ -64,7 +64,7 @@ export function localPath(text: string, repo: string): string | null {
   // 앞에 이름이 붙은 `src/Users/a.ts` 는 저장소의 폴더다. `-I/Users/me` 처럼 옵션에 붙은 것은 경로다
   const start = "(?:(?<![\\w.-])|(?<=(?<![\\w-])-[A-Za-z]))"
   const own = homedir() === "/" ? "" : `|${start}${literal(homedir())}`
-  const home = new RegExp(`(?:~(?:[a-z_][\\w.-]*)?|\\$HOME|\\$\\{HOME\\}|${start}/Users${own})/[^${END}]+`).exec(plain)
+  const home = new RegExp(`(?:~(?:[a-z_][\\w.-]*)?|\\$HOME|\\$\\{HOME\\}|${start}${MACHINE}${own})/[^${END}]+`).exec(plain)
   if (home) return home[0]
   const root = new RegExp(`(?:${rootsOf(repo).map(literal).join("|")})[^${END}]*`, "i").exec(plain)
   if (root) return root[0]
@@ -72,7 +72,7 @@ export function localPath(text: string, repo: string): string | null {
   for (const token of plain.split(/[\s`'"()[\]<>{},;|*!?=:]+/)) {
     const path = posix.normalize(token)
     // 변수 뒤의 `..` 는 어디로 가는지 모른다. 정규화하면 사라지므로 먼저 본다
-    if (/(?:^|\$.*)\/\.\.(?![\w.])/.test(token) || OUTSIDE.test(path) || folder.test(path) || MACHINE.test(path) || /^\/.+\.[a-z]\w*(?![\w/])/i.test(path)) return token
+    if (/(?:^|\$.*)\/\.\.(?![\w.])/.test(token) || OUTSIDE.test(path) || folder.test(path) || /^\/.+\.[a-z]\w*(?![\w/])/i.test(path)) return token
   }
   return null
 }

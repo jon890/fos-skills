@@ -220,6 +220,26 @@ test("직접 표시한 작업도 준비하는 사이 지시서가 바뀌면 옛 
   }
 })
 
+test("확인하는 사이 cloud: only 를 맥 전용으로 바꾸면, 설정을 고쳐야 하는 이유로 막혀도 끝내지 않고 맥에서 기다린다", async () => {
+  for (const changed of [false, true]) {
+    await editLaunchWaits(world.repo, (rows) => void rows.splice(0))
+    await queue(plain("a", { cloud: issue, cloudFirst: true, cloudOnly: true }, ["cloud: only"]))
+    world.machine({ work: { hosts: ["git.example.com"] } })
+    let done = false
+    if (changed)
+      during(
+        (argv) => !done && argv.includes("get-url"),
+        () => ((done = true), void cloudSpec(world.repo, "a", { lines: ["cloud: false"] })),
+      )
+    await tick()
+    assert.equal(done, changed)
+    assert.deepEqual(
+      launchWaits(world.repo).map((row) => [row.id, row.cloudOnly, row.outcome]),
+      changed ? [["a", undefined, undefined]] : [],
+    )
+  }
+})
+
 test("직접 표시한 작업의 본문만 바뀌어도 옛 본문을 보내지 않고, 다음 틱에 새 본문을 보낸다", async () => {
   await queue(plain("a", { cloud: issue, cloudFirst: true, cloudOnly: true }, ["cloud: only"]))
   let done = false

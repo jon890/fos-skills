@@ -88,7 +88,8 @@ test("홈 폴더, 저장소 밖, 작업 폴더의 경로를 어떤 꼴로 적어
     ])
       assert.ok(missing(text), text)
   }
-  for (const text of ["file:///Users/me/data.json", "file:///data/plan", "file://localhost/x", "cc -I/Users/me/include"]) assert.ok(missing(text), text)
+  for (const text of ["file:///Users/me/data.json", "file:///data/plan", "file://localhost/x", "cc -I/Users/me/include", "cc -I/Volumes/SDK/include", "참고/Volumes/Work/a"])
+    assert.ok(missing(text), text)
   for (const text of [
     "경로(`/Users/`, `~/`)를 적지 않는다",
     "https://example.com/Users/me/../.orch/a.md",
