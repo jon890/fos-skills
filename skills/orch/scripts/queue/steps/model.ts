@@ -5,7 +5,6 @@ import type { RequiredRule } from "../../core/config-keys.ts"
 import type { GateWait } from "./gate-waits.schema.ts"
 import type { DeclinedBotDecision, LocalAllowance, Reason } from "../../core/merge-readiness.ts"
 import type { ConfigError } from "../../lib/config.ts"
-import type { HeadFacts } from "../../lib/github/types.ts"
 
 // 첫 판정 뒤에 base 가 움직여 다시 판정하는 횟수의 상한. 넘으면 멈춘다
 export const REJUDGE_LIMIT = 5
@@ -152,9 +151,9 @@ export type Options = {
   batchResume?: string
 }
 
-// HEAD 의 체크 가운데 롤업에 있는 것(counted)과 롤업에 없던 것(extra). retryAt(ms) 전에는 폴링에서 롤업을 다시 읽지 않는다. 한도로 읽지 못한 것을 알렸으면 toldUntil(ms) 까지 다시 알리지 않는다.
+// HEAD 의 체크 가운데 롤업에 있는 것(counted)과 롤업에 없던 것(extra). retryAt(ms) 전에는 폴링에서 롤업을 다시 읽지 않는다.
 // 막는 쪽으로만 쓴다. 이 값으로 체크를 빼고 통과시키지 않는다
-export type RestProof = { head: string; counted: Set<string>; extra: Set<string>; retryAt: number; toldUntil?: number }
+export type RestProof = { head: string; counted: Set<string>; extra: Set<string>; retryAt: number }
 
 // 앞지르기에 걸린 까닭. update 는 base 최신화, docs 는 문서 PR 의 갱신, clash 는 앞 PR 과의 겹침이다
 type BlockedBy = "update" | "docs" | "clash"
@@ -275,13 +274,6 @@ export class StepState {
   restRepo: { host: string; slug: string } | null | undefined = undefined
   // PR 번호에서 REST 의 체크를 체크 롤업(GraphQL)과 맞춰 본 결과(steps/rest.ts 의 confirmed)
   restProof = new Map<string, RestProof>()
-  // PR 번호에서 HEAD 가 정하는 값(steps/head-facts.ts). 맞지 않는 응답을 받은 PR 은 물은 HEAD 와 기준 커밋을 적어 다시 묻지 않는다
-  headFacts = new Map<string, HeadFacts>()
-  headFactsMissed = new Map<string, string>()
-  // 묶음 조회가 실패했으면 이 시각까지 다시 묻지 않는다
-  headFactsRetryAt = 0
-  // 기준 브랜치에서 방금 읽은 그 커밋. merged 는 읽을 때까지 이 큐가 머지한 수다
-  baseTips = new Map<string, { sha: string | null; at: number; merged: number }>()
   // 첫 체크 대기에서 앞지를 PR 이 있는지 이미 본 차례 PR. 한 번만 본다(steps/checks.ts 의 deferFirstWait)
   firstDeferred = new Set<string>()
   // 독립 검증이나 로컬 변경 때문에 뺀 PR 번호와 그 이유 이름. 이 PR 뒤에서 건너뛴 묶음의 PR 도 보류 기록에 적는다(steps/select.ts)

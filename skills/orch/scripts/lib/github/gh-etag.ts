@@ -23,8 +23,8 @@ export const ETAG_MAX_ENTRIES = 1000
 export const ETAG_KEEP_MS = 24 * 3600_000
 
 const PREFIX = "etag-"
-// PR 하나와 목록, 바뀐 파일, 커밋 목록, 커밋이 속한 PR, 커밋의 체크 실행과 상태, Actions 실행 목록과 실행 하나, 워크플로 하나의 실행 목록
-const REPEATED = /^repos\/[^/]+\/[^/]+\/(?:pulls(?:\/\d+(?:\/(?:files|commits))?)?|commits\/[^/]+\/(?:check-runs|status|pulls)|actions\/runs(?:\/\d+)?|actions\/workflows\/[^/?]+\/runs)(?:\?.*)?$/
+// PR 하나와 목록, 바뀐 파일, 커밋 목록, 커밋의 체크 실행과 상태, Actions 실행 목록과 실행 하나, 워크플로 하나의 실행 목록
+const REPEATED = /^repos\/[^/]+\/[^/]+\/(?:pulls(?:\/\d+(?:\/(?:files|commits))?)?|commits\/[^/]+\/(?:check-runs|status)|actions\/runs(?:\/\d+)?|actions\/workflows\/[^/?]+\/runs)(?:\?.*)?$/
 
 // 조건부로 물을 수 있는 조회의 경로. `gh api [--hostname <호스트>] <경로>` 꼴만 받는다. 이어 읽기, --jq, 쓰기는 null 이다
 export function conditionalPath(args: readonly string[]): string | null {
@@ -32,8 +32,8 @@ export function conditionalPath(args: readonly string[]): string | null {
   return args[0] === "api" && rest.length === 1 && REPEATED.test(rest[0]) ? rest[0] : null
 }
 
-// 끝까지 이어 읽는 목록(--paginate --slurp) 가운데 거의 늘 한 쪽인 것. 100행을 넘는 PR 의 커밋이나 파일, 커밋 하나가 속한 PR 이 100개를 넘는 일은 드물다
-const ONE_PAGE = /^repos\/[^/]+\/[^/]+\/(?:pulls\/\d+\/(?:files|commits)|commits\/[^/]+\/pulls)\?per_page=100$/
+// 끝까지 이어 읽는 목록(--paginate --slurp) 가운데 되풀이해 묻고 거의 늘 한 쪽인 것. 커밋이 속한 PR 이다
+const ONE_PAGE = /^repos\/[^/]+\/[^/]+\/commits\/[^/]+\/pulls\?per_page=100$/
 
 // 첫 쪽을 조건부로 먼저 물을 목록의 경로. `gh api [--hostname <호스트>] <경로> --paginate --slurp` 꼴만 받는다
 export function conditionalList(args: readonly string[]): string | null {

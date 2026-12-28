@@ -60,12 +60,6 @@ export type PrRow = Record<string, unknown> & { number: number; state: string }
 export type BatchRead = { cwd: string } & Pick<GhOptions, "lookup">
 // PR 번호 묶음 조회의 한 노드. 응답에 없으면 그 번호는 담지 않는다
 export type PrNode = Record<string, unknown>
-// PR 의 HEAD 가 정하는 값(pr-queries.ts 의 headFactsQuery). 모두 한 응답에서 읽었다.
-// files 는 REST 의 파일 목록과 같은 이름으로 맞춘 것이고, 100개를 넘거나 이름을 바꾼 파일이 있으면 null 이다. GraphQL 에는 옛 경로가 없다.
-// commits 는 PR 의 최근 커밋이고 마지막이 HEAD 다. runs 는 HEAD 의 Actions 실행 번호에서 그 실행의 event 와 워크플로 번호로 간다
-export type HeadFile = { filename: string; status: string }
-export type HeadRunFact = { event: string; workflow: number }
-export type HeadFacts = { head: string; base: string; baseSha: string; files: HeadFile[] | null; commits: string[]; runs: Record<string, HeadRunFact> }
 // 대시보드 제목 조회의 열쇠. 숫자는 PR 번호, 글은 열린 PR 의 head 브랜치다
 export type TitleKey = number | string
 // 작성자 답글 조회의 대상. comments 는 PR 의 일반 댓글, lineComments 는 줄 댓글이다
@@ -132,8 +126,6 @@ export interface GitHub {
     // PR 번호마다 state(withHead 면 headRefName 도). 캐시를 건너뛰고 새로 읽는다.
     // read.draft 면 isDraft 도 읽고 pr view 처럼 공유 캐시를 쓴다(보드 맞추기의 상태 조회)
     byNumbers(ref: RepoRef, numbers: readonly number[], withHead: boolean, read: BatchRead & { draft?: true }): Got<Map<number, PrNode>>
-    // PR 번호마다 state 와 HEAD 가 정하는 값. 캐시 없이 한 번에 읽는다. facts 는 응답 안의 값이 서로 맞지 않으면 null 이다(머지 큐)
-    headFacts(ref: RepoRef, numbers: readonly number[], read: { cwd: string }): Got<Map<number, { state: string; facts: HeadFacts | null }>>
     // 번호마다 PR 이나 이슈의 상태(pr-queries.ts 의 refsQuery). 캐시를 건너뛰고 새로 읽는다. 없는 번호는 담지 않는다(orch board audit)
     refsByNumbers(ref: RepoRef, numbers: readonly number[], read: BatchRead): Got<Map<number, PrNode>>
     // 브랜치마다 닫힌 PR(pr-queries.ts 의 closedQuery) 응답 JSON 그대로. 별칭 h<i> 가 i 번째 브랜치다. 캐시 없이 30초 안에 읽는다(처리 기록 훑기)

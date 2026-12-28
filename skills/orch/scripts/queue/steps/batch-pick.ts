@@ -23,7 +23,6 @@ import { askReadiness, loadPr, readOptions, workerFixes } from "./gate.ts"
 import { Stop, type Pr, type StepContext, type StepState } from "./model.ts"
 import { docsOnly, fetchPrRefs, overlapFiles, prFiles } from "./overlap.ts"
 import { gatePr, type GatePr } from "./pr.ts"
-import { batchesFacts } from "./head-facts.ts"
 import { restPaths, restRepo } from "./rest.ts"
 import { riskyReason } from "./update.ts"
 
@@ -161,14 +160,10 @@ export async function judgeMember(stepContext: StepContext, state: StepState, n:
     await loadPr(stepContext, state, n, now)
     const { p } = state
     view.pull = p
-    const paths = restPaths(state, n, ask.fresh === true) ?? prFiles(stepContext, state)
+    const paths = restPaths(state, n) ?? prFiles(stepContext, state)
     if (paths === null) return rejected("바뀐 파일을 읽지 못했다")
     view.paths = paths
-    // 고를 때는 방금 읽은 PR 을 다시 묻지 않는다. 이미 묶은 PR 을 머지하기 전에 다시 볼 때는 지금 값을 읽는다.
-    // 충돌 여부가 아직 계산 중이면 그 값으로 20초를 기다리지 않게 새로 읽는다. 회사용 서버의 조회는 바꾸지 않는다
-    const again = ask.again || ask.fresh || !batchesFacts(restRepo(state)) || now.rest?.mergeable === "UNKNOWN"
-    const seen = again ? undefined : { pr: now.rest }
-    const readiness = await askReadiness(stepContext, state, { batchMember: { head: p.ph }, requireQuotaConfirmation: true, ...(ask.fresh ? { fresh: true } : {}) }, seen)
+    const readiness = await askReadiness(stepContext, state, { batchMember: { head: p.ph }, requireQuotaConfirmation: true, ...(ask.fresh ? { fresh: true } : {}) })
     const verification = readiness.snapshot.facts.verification
     view.events = verification?.ok ? verification.value : null
     view.notes = readiness.notes

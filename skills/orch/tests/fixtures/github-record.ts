@@ -347,20 +347,6 @@ function synthetic(): Scenario[] {
   add('by-numbers', 'pulls.byNumbers', [SYN_REF, [5], true, { cwd }], [
     { args: ['api', 'graphql', '--hostname', 'github.com', '-f', `query=${numbersText}`], opts: { cwd, refresh: true }, result: ok(JSON.stringify({ data: { repository: { n0: { state: 'MERGED', headRefName: 'feat' } } } }) + '\n') },
   ], { prs: { 5: { ...pr5, state: 'MERGED' } } })
-  const factFields = 'state headRefOid baseRefName changedFiles baseRef { target { oid } } files(first: 100) { totalCount nodes { path changeType } } commits(last: 11) { nodes { commit { oid } } } tip: commits(last: 1) { nodes { commit { oid checkSuites(first: 50) { nodes { workflowRun { databaseId event workflow { databaseId } } } } } } }'
-  const factNode = {
-    state: 'OPEN', headRefOid: head, baseRefName: 'main', changedFiles: 1, baseRef: { target: { oid: 'b'.repeat(40) } },
-    files: { totalCount: 1, nodes: [{ path: 'src/a.ts', changeType: 'ADDED' }] },
-    commits: { nodes: [{ commit: { oid: head } }] },
-    tip: { nodes: [{ commit: { oid: head, checkSuites: { nodes: [{ workflowRun: { databaseId: 9, event: 'pull_request', workflow: { databaseId: 3 } } }, { workflowRun: null }] } } }] },
-  }
-  add('head-facts', 'pulls.headFacts', [SYN_REF, [5], { cwd }], [
-    { args: ['api', 'graphql', '--hostname', 'github.com', '-f', `query=query { repository(owner: "octo-owner", name: "fos-skills") { n0: pullRequest(number: 5) { ${factFields} } } }`], opts: { cwd, cache: false }, result: ok(JSON.stringify({ data: { repository: { n0: factNode } } }) + '\n') },
-  ], {
-    prs: { 5: { ...open5, headRefOid: head, baseRefName: 'main', baseRefOid: 'b'.repeat(40), commits: [{ oid: head }] } },
-    files: { 5: [{ filename: 'src/a.ts', status: 'added' }] },
-    headRuns: { [head]: { workflow_runs: [{ id: 9, event: 'pull_request', workflow_id: 3 }] } },
-  })
   const refFields = '__typename ... on PullRequest { state isDraft headRefName } ... on Issue { issueState: state }'
   const refsText = `query { repository(owner: "octo-owner", name: "fos-skills") { n0: issueOrPullRequest(number: 5) { ${refFields} } n1: issueOrPullRequest(number: 7) { ${refFields} } } }`
   const refNodes = { n0: { __typename: 'PullRequest', state: 'MERGED', isDraft: false, headRefName: 'feat' }, n1: { __typename: 'Issue', issueState: 'CLOSED' } }

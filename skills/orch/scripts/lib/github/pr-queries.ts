@@ -2,7 +2,7 @@
 // 질의 글이 캐시 열쇠가 되므로 옮기기 전과 한 글자도 다르지 않게 둔다.
 
 import { isObject } from "../../core/json.ts"
-import type { HeadFacts, HeadFile, HeadRunFact, PrRow, TitleKey } from "./types.ts"
+import type { PrRow, TitleKey } from "./types.ts"
 
 export const PR_STATES = new Set(["MERGED", "OPEN", "CLOSED"])
 // GraphQL 로 읽는 필드. gh pr list 의 --json 이름과 같고 author 만 { login } 으로 고쳐 읽는다
@@ -55,59 +55,6 @@ export function parseHeads(data: unknown, heads: readonly string[]): Map<string,
 
 export function numbersQuery(owner: string, name: string, numbers: readonly number[], withHead: boolean, withDraft = false): string {
   return `query { repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { ${numbers.map((n, i) => `n${i}: pullRequest(number: ${n}) { state${withHead ? " headRefName" : ""}${withDraft ? " isDraft" : ""} }`).join(" ")} } }`
-}
-
-// headFactsQuery 가 PR 마다 읽는 커밋, 파일, 체크 묶음의 수. 커밋은 이전 리뷰 상태를 거슬러 보는 수(lib/pr/merge-readiness.ts 의 INHERIT_COMMITS)와 같다
-export const HEAD_COMMITS = 11
-const HEAD_FILES = 100
-const HEAD_SUITES = 50
-
-// PR 의 HEAD 가 정하는 값을 번호마다 묻는다. 한 질의의 PR 수와 점수는 docs/features/orch/github-port/design.md 에 있다
-export function headFactsQuery(owner: string, name: string, numbers: readonly number[]): string {
-  const fields = [
-    "state headRefOid baseRefName changedFiles baseRef { target { oid } }",
-    `files(first: ${HEAD_FILES}) { totalCount nodes { path changeType } }`,
-    `commits(last: ${HEAD_COMMITS}) { nodes { commit { oid } } }`,
-    `tip: commits(last: 1) { nodes { commit { oid checkSuites(first: ${HEAD_SUITES}) { nodes { workflowRun { databaseId event workflow { databaseId } } } } } } }`,
-  ].join(" ")
-  return `query { repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { ${numbers.map((n, i) => `n${i}: pullRequest(number: ${n}) { ${fields} }`).join(" ")} } }`
-}
-
-const nodesOf = (value: unknown): Record<string, unknown>[] => (isObject(value) && Array.isArray(value.nodes) ? value.nodes.filter(isObject) : [])
-const commitOf = (node: Record<string, unknown>): Record<string, unknown> => (isObject(node.commit) ? node.commit : {})
-// GraphQL 의 changeType 에서 REST 의 status 로. 이름을 바꾸거나 복사한 파일은 옛 경로가 있어야 해 없다
-const FILE_STATUS: Record<string, string> = { ADDED: "added", DELETED: "removed", MODIFIED: "modified", CHANGED: "changed" }
-
-function headFiles(node: Record<string, unknown>): HeadFile[] | null {
-  const rows = nodesOf(node.files)
-  const files = rows.flatMap((row) => {
-    const status = FILE_STATUS[String(row.changeType)]
-    return typeof row.path === "string" && status ? [{ filename: row.path, status }] : []
-  })
-  const total = isObject(node.files) ? node.files.totalCount : null
-  return files.length > 0 && files.length === rows.length && files.length === total && files.length === node.changedFiles ? files : null
-}
-
-// 커밋 목록의 끝이 HEAD 가 아니면 push 를 아직 다 반영하지 않은 응답이다. 파일도 옛 것일 수 있어 모두 버린다
-function headFacts(node: Record<string, unknown>): HeadFacts | null {
-  const { headRefOid: head, baseRefName: base } = node
-  const target = isObject(node.baseRef) && isObject(node.baseRef.target) ? node.baseRef.target.oid : null
-  const commits = nodesOf(node.commits).map((row) => commitOf(row).oid)
-  const tip = nodesOf(node.tip).map(commitOf).at(-1)
-  if (typeof head !== "string" || !head || typeof base !== "string" || !base || typeof target !== "string" || !target) return null
-  if (!commits.every((oid) => typeof oid === "string") || commits.at(-1) !== head || tip?.oid !== head) return null
-  const runs: Record<string, HeadRunFact> = {}
-  for (const suite of nodesOf(tip.checkSuites)) {
-    const run = isObject(suite.workflowRun) ? suite.workflowRun : null
-    const workflow = isObject(run?.workflow) ? run.workflow.databaseId : null
-    if (typeof run?.databaseId === "number" && typeof run.event === "string" && typeof workflow === "number") runs[run.databaseId] = { event: run.event, workflow }
-  }
-  return { head, base, baseSha: target, files: headFiles(node), commits: commits as string[], runs }
-}
-
-// headFactsQuery 의 응답에서 번호마다 상태와 값
-export function parseHeadFacts(data: unknown, numbers: readonly number[]): Map<number, { state: string; facts: HeadFacts | null }> {
-  return new Map([...parseNumbers(data, numbers)].flatMap(([n, node]) => (PR_STATES.has(String(node.state)) ? [[n, { state: String(node.state), facts: headFacts(node) }] as const] : [])))
 }
 
 // 번호가 PR 인지 이슈인지 모를 때 쓰는 질의(orch board audit). 두 state 는 타입이 달라 한 이름으로 묻지 못해 이슈 쪽에 별칭을 붙인다

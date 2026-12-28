@@ -7,10 +7,8 @@ import type { Migration, QueueItem } from "../../lib/pr/auto-merge.ts"
 import { loadConfig } from "../../lib/config.ts"
 import { github } from "../../lib/github/port.ts"
 import { completePullFiles } from "../../lib/pr/pr-files.ts"
-import { addedPaths, pullRequestFiles } from "../../lib/pr/reservations.ts"
-import type { HeadRead } from "../../lib/queue/head-facts.ts"
-import { fetchFacts } from "./head-facts.ts"
-import { restFiles, restPr, restRepo } from "./rest.ts"
+import { addedPaths } from "../../lib/pr/reservations.ts"
+import { restFiles, restPr } from "./rest.ts"
 import { Usage } from "./model.ts"
 import type { StepState } from "./model.ts"
 import { out } from "./runtime.ts"
@@ -59,12 +57,9 @@ export function orderedMigrations(items: QueueItem[], manual: number[][]): { ord
 
 type Slug = { current: { slug: string; host: string } | null }
 
-// 큐 인자 하나의 PR 이 더한 마이그레이션. 읽지 못하면 Usage 다. seen 은 큐의 PR 을 한 번에 읽은 값이고, 파일을 다 읽지 못한 PR 만 따로 읽는다
-function readItem(state: StepState, item: string, i: number, dirs: Record<string, string[]>, slug: Slug, seen?: HeadRead): QueueItem {
+// 큐 인자 하나의 PR 이 더한 마이그레이션. 읽지 못하면 Usage 다
+function readItem(state: StepState, item: string, i: number, dirs: Record<string, string[]>, slug: Slug): QueueItem {
   const pr = Number(item.split(":")[0])
-  const files = seen?.facts?.files
-  if (seen?.state === "MERGED") return { pr, readyAt: new Date(i).toISOString(), migrations: [] }
-  if (files) return { pr, readyAt: new Date(i).toISOString(), migrations: migrations(pullRequestFiles(files), dirs) }
   const now = restPr(state, String(pr))
   const listed = now && now.state !== "MERGED" ? restFiles(state, String(pr)) : []
   const read = now && listed ? { ok: true as const, value: { state: now.state, files: listed } } : github().pulls.view(pr, "files,state", { cwd: state.repoDir })
@@ -79,9 +74,7 @@ function readItem(state: StepState, item: string, i: number, dirs: Record<string
 
 function readItems(state: StepState, dirs: Record<string, string[]>): QueueItem[] {
   const slug: Slug = { current: null }
-  const numbers = [...new Set(state.o.items.map((item) => Number(item.split(":")[0])))]
-  const seen = fetchFacts(state, restRepo(state), numbers)
-  return state.o.items.map((item, i) => readItem(state, item, i, dirs, slug, seen?.get(Number(item.split(":")[0]))))
+  return state.o.items.map((item, i) => readItem(state, item, i, dirs, slug))
 }
 
 // 이 큐의 PR 가운데 마이그레이션을 더하는 것이 있는가. 읽지 못하면 Usage 다

@@ -38,7 +38,6 @@ import { apiTarget, checkSnapshot, ghRepoVisibility, readHeadRuns } from "../git
 import type { CheckSnapshot } from "../github/gh.ts"
 import { github, renderShape } from "../github/port.ts"
 import type { PrTextKind } from "../github/port.ts"
-import type { HeadFile } from "../github/types.ts"
 import { callerGitSshEnv, git as repoGit, mainCheckout } from "../git.ts"
 import { orcaJson } from "../orca.ts"
 import { oneLine } from "../output.ts"
@@ -81,10 +80,8 @@ type RestReads = {
   // 부른 시점의 PR HEAD. 바뀐 파일 목록에는 HEAD 가 없어, 목록을 읽은 뒤의 HEAD 를 붙이는 데 쓴다
   headNow(): string | null
   createdAt(): string | null
-  // PR 의 최근 커밋(옛 것부터 count 개 이상)과 그때의 HEAD. fresh 면 기억한 커밋을 쓰지 않는다
-  commits(count: number, fresh: boolean): { headRefOid: string; commits: { oid: string }[] } | null
-  // 같은 HEAD 와 기준 커밋에서 기억한 바뀐 파일. 없으면 null 이고 새로 읽는다
-  files?(): HeadFile[] | null
+  // PR 의 최근 커밋(옛 것부터 count 개 이상)과 그때의 HEAD
+  commits(count: number): { headRefOid: string; commits: { oid: string }[] } | null
 }
 export type ReadOptions = {
   // 이미 읽은 값이나 그 값을 읽는 함수. 함수는 core 가 그 값을 달라고 할 때만 불리고, undefined 를 돌려주면 여기의 방법으로 읽는다
@@ -397,7 +394,7 @@ function inheritedReviewQuota(c: ReadContext): Fact<Facts["inheritedReviewQuota"
   const { target } = c
   const cwd = c.read.ghRepo ?? target.repo
   const remaining = new Set(missingReviewChecks(c.snapshot.facts, c.policy))
-  const byRest = c.read.rest?.commits(INHERIT_COMMITS, c.ask.fresh === true)
+  const byRest = c.read.rest?.commits(INHERIT_COMMITS)
   const got = byRest ? { ok: true as const, value: byRest } : github().pulls.view(target.number, "commits,headRefOid", { cwd })
   const pr = got.ok ? (got.value as { commits?: unknown; headRefOid?: unknown } | null) : null
   if (typeof pr?.headRefOid !== "string" || !Array.isArray(pr.commits)) return fail("이전 커밋의 리뷰 상태 조회 실패")
@@ -466,7 +463,7 @@ async function field(c: ReadContext, jsonField: string, jq: string): Promise<str
   }
 }
 
-type FilesContext = Pick<ReadContext, "target" | "read" | "files" | "filesCapped"> & { ask?: ReadContext["ask"] }
+type FilesContext = Pick<ReadContext, "target" | "read" | "files" | "filesCapped">
 
 function changedFiles(c: FilesContext): PrFile[] | null {
   if (c.files !== undefined) return c.files
@@ -483,9 +480,6 @@ function changedFiles(c: FilesContext): PrFile[] | null {
 }
 
 function apiChangedFiles(c: FilesContext): PrFile[] | null {
-  // 새로 읽으라는 판정(fresh)은 기억한 목록을 쓰지 않는다
-  const known = c.ask?.fresh === true ? null : (c.read.rest?.files?.() ?? null)
-  if (known) return known.map((file) => ({ previous_filename: null, ...file }))
   const done = github().pulls.files(repoRef(c.target), c.target.number, "lines")
   if (!done.ok) return null
   {

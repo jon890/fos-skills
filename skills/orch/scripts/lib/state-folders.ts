@@ -60,7 +60,6 @@ export const STATE_FOLDERS = {
     "verifications",
     "verification-holds.json",
     "landed-commits.json",
-    "head-facts.json",
     "batches",
     "migration-reservations.json",
     "migration-reservations.lock",
