@@ -2157,13 +2157,19 @@ async function loadApprovals($, force = false) {
         exists: (file) => $.fs.exists(file),
         read: (file) => $.fs.read(file),
       })
-    } catch {
-      /* 조회를 준비하지 못하면 승인 대기를 보이지 않는다 */
+    } catch (failure) {
+      // 앞서 준비한 조회가 있으면 그것으로 읽는다. 없으면 승인이 없는 것처럼 보이지 않게 이유를 남긴다
+      if (!readApprovalView) approvals = { ...approvals, error: String(failure.message || failure) }
     }
   }
   if (!readApprovalView) return
-  const { open = [], error = "" } = await readApprovalView()
-  approvals = { open, error }
+  try {
+    const { open = [], error = "" } = await readApprovalView()
+    approvals = { open, error }
+  } catch (failure) {
+    // 파일을 읽다 난 오류로 창의 시작을 멈추지 않는다. 앞서 읽은 승인은 남긴다
+    approvals = { ...approvals, error: String(failure.message || failure) }
+  }
   if (approvalForm && !approvals.open.some((e) => sameApproval(e, approvalForm))) approvalForm = null
   // worker 터미널인지는 승인 대기가 있을 때만 읽는다. 조회가 무겁다
   if (approvals.open.length > 0 && !approvalSelf.known) void loadApprovalSelf($, false)

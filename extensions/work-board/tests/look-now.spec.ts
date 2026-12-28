@@ -31,6 +31,10 @@ const failing = (number: number, extra: object = {}) => openPr(number, { mergeSt
 const cloud = (id: string, extra: object = {}) => ({ id, title: id + " 작업", state: "running", startedAt: ago(90), url: null, item: null, pr: null, ...extra })
 
 type Setup = {
+  // 승인 파일을 읽을 때 부른다. 던지면 읽기 오류다
+  approvalFile?: () => string
+  // 승인 파일의 경로를 묻는 명령의 답. null 이면 정상으로 답한다
+  approvalPath?: () => { exitCode: number; stderr: string } | null
   items?: object[]
   prs?: object[]
   clouds?: object[]
@@ -42,10 +46,10 @@ type Setup = {
   queue?: (argv: string[]) => { exitCode?: number; stdout?: string; stderr?: string }
 }
 
-async function board({ items = [], clouds = [], approvals = [], marks = [], alerts = [], queue, ...live }: Setup) {
+async function board({ items = [], clouds = [], approvals = [], marks = [], alerts = [], queue, approvalFile, approvalPath, ...live }: Setup) {
   const orca = liveRun(live)
   const pane = await paneHarness({
-    files: { "/repo/board.json": JSON.stringify({ items }), "/repo/approvals.json": JSON.stringify({ entries: approvals }) },
+    files: { "/repo/board.json": JSON.stringify({ items }), "/repo/approvals.json": approvalFile ?? JSON.stringify({ entries: approvals }) },
     visible: true,
     run(argv) {
       const script = argv.find((arg) => arg.endsWith(".ts")) ?? ""
@@ -53,6 +57,7 @@ async function board({ items = [], clouds = [], approvals = [], marks = [], aler
       if (script.endsWith("/worker-marks.ts")) return { stdout: JSON.stringify({ settings: { idleMin: 30, exited: true }, workers: marks, error: null }) }
       if (script.endsWith("/pr-refresh.ts")) return { stdout: JSON.stringify({ "/repo": { results: {} } }) }
       if (script.endsWith("/merge-queue.ts") && queue) return queue(argv)
+      if (script.endsWith("/board-approvals.ts") && approvalPath) return approvalPath()
       if (argv.includes("check")) return { stdout: JSON.stringify({ ok: true, result: { messages: alerts } }) }
       if (argv.includes("inbox")) return { stdout: JSON.stringify({ ok: true, result: { messages: [] } }) }
       return orca(argv)
@@ -122,6 +127,46 @@ test("리뷰 지적이 막힌 클라우드 작업도 그 PR 이 방금 움직였
   }
   assert.equal(await shown(5), "")
   assert.equal(await shown(80), "● 막힌 클라우드 작업 1개, 가장 오래된 것 1시간")
+})
+
+const deploy = { id: "deploy", version: 1, kind: "step", title: "배포 허락", state: "open", run: "run_1", terminal: null, preview: null, item: null, step: null, createdAt: ago(5) }
+
+test("승인 파일의 경로를 묻지 못하면 볼 것이 없다고 하지 않고, 다른 할 일이 있어도 승인을 읽지 못했다고 알린다", async () => {
+  let failed = true
+  const approvalPath = () => (failed ? { exitCode: 1, stderr: "상태 폴더를 읽지 못했다" } : null)
+  const items = [{ id: "login", title: "계정 로그인", status: "doing", details: [{ text: "1. [ask] 비밀번호를 넣는다", done: false }] }]
+  for (const own of [[], items]) {
+    failed = true
+    const pane = await board({ items: own, approvals: [deploy], approvalPath })
+    const look = looked(await pane.render())
+    assert.ok(look.includes("승인 대기를 읽지 못했어요: 상태 폴더를 읽지 못했다"), look)
+    assert.ok(look.includes("읽지 못한 것: 승인 대기"), look)
+    assert.equal(look.includes("직접 할 일"), own.length > 0)
+    // 다시 읽히면 알림이 사라지고 승인이 보인다
+    failed = false
+    for (let i = 0; i < 13; i++) await pane.tick(5000)
+    const later = looked(await pane.render())
+    assert.ok(later.includes("배포 허락") && !later.includes("읽지 못"), later)
+  }
+})
+
+test("창을 시작할 때 승인 파일을 읽다 오류가 나도 /board 와 주기 갱신이 등록되고, 다시 읽히면 승인이 보인다", async () => {
+  let failed = true
+  const pane = await board({
+    approvalFile: () => {
+      if (failed) throw new Error("EACCES")
+      return JSON.stringify({ entries: [deploy] })
+    },
+  })
+  assert.deepEqual(pane.state.commands, ["board"])
+  assert.match(looked(await pane.render()), /승인 대기를 읽지 못했어요: EACCES/)
+  failed = false
+  await pane.tick(5000)
+  assert.match(looked(await pane.render()), /배포 허락/)
+  // 보던 중에 읽지 못하면 앞서 읽은 승인을 남기고 읽지 못했다고 함께 알린다
+  failed = true
+  await pane.tick(5000)
+  assert.match(looked(await pane.render()), /승인 대기를 읽지 못했어요: EACCES.*배포 허락/)
 })
 
 // ---- 막힘을 지우는 규칙 ----

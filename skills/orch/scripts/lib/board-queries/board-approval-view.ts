@@ -61,14 +61,23 @@ export async function boardApprovalReader(repo: string, pluginRoot: string, run:
   let file = await ask()
   let missing = 0
   let seen = false
+  let lost = ""
   return async () => {
     if (!(await files.exists(file))) {
-      // 있던 파일이 없어졌으면 바로, 처음부터 없었으면 가끔 다시 묻는다. 묻지 못하면 앞 경로를 쓴다
-      if (seen || ++missing % ASK_AGAIN === 0) file = await ask().catch(() => file)
+      // 있던 파일이 없어졌으면 바로, 처음부터 없었으면 가끔 다시 묻는다. 묻지 못하면 앞 경로를 쓰고, 다시 물을 때까지 읽지 못했다고 한다
+      if (seen || ++missing % ASK_AGAIN === 0) {
+        try {
+          file = await ask()
+          lost = ""
+        } catch (error) {
+          lost = (error as Error).message
+        }
+      }
       seen = false
-      if (!(await files.exists(file))) return { open: [] }
+      if (!(await files.exists(file))) return lost ? { error: lost } : { open: [] }
     }
     seen = true
+    lost = ""
     return openApprovals(await files.read(file))
   }
 }
