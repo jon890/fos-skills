@@ -138,6 +138,6 @@ claude plugin update fos-skills@fos-skills
 
 - 의존 설치: `npm ci --ignore-scripts`
 - 테스트: `node scripts/run-tests.ts` 와 `claude plugin test .`
-- PR 은 draft 없이 main 으로 열고, CI 의 `Tests` job 이 통과해야 머지해요.
+- PR 은 draft 없이 main 으로 열고, CI 의 모든 `Tests shard` 와 `Checks` job 이 통과해야 머지해요.
 
 옵션, 저장소 구조, 스킬을 더할 때 고칠 곳, 버전 규칙은 [docs/contributing.md](docs/contributing.md) 에 있어요.

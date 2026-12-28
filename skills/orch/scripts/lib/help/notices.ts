@@ -166,6 +166,11 @@ export const NOTICE_NEXT: NextRule[] = [
         ? nextStage(m[1])
         : `\`orch board auto-check ${m[1]}\` 이 AUTO-OK 면 사용자에게 다시 묻지 않고 띄운다. 지시서의 board.id 와 board.step 에 항목과 단계 번호를 적고, 답에 "다음 단계 자동 진행: <무엇을>, <agent·모델>, <묻지 않은 이유(근거)>" 한 줄을 쓴다. AUTO-REJECT 면 띄우지 않고 이유를 확인한다. 근거가 없거나 이미 띄운 단계는 \`orch board step\` 으로 ask 로 바꿔 사용자에게 묻는다`,
   ],
+  [
+    /^STEP-READY (\S+) plain (?:(\d+)[.)])?/,
+    (m) =>
+      `기다리던 시각이 지나 이 단계의 차례다. 단계는 끝나지 않았다. 단계 글의 일을 하고(맡길 일이면 지시서의 board.id 와 board.step 에 항목과 단계 번호를 적어 띄운다), 일이 끝난 뒤 \`orch board step ${m[1]} ${m[2] ?? "<번호>"} done\` 으로 끝낸다. 지시서나 사용자가 허락하지 않은 일이면 먼저 사용자에게 묻는다`,
+  ],
   [/^STEP-READY (\S+) ask \d+[.)]?\s+(?:\[ask\]\s*)?기능 (?:spec|technical-design|plan|implementation(?:\s+\d+\/\d+)?|verify|docs-consolidate)\s*(?:[:(（]|$)/, (m) => nextStage(m[1])],
   [
     /^STEP-READY (\S+) ask (?:(\d+)[.)])?/,
@@ -247,7 +252,7 @@ export const NOTICE_NEXT: NextRule[] = [
   ],
   [
     /^TEMP-WORKTREE-KEPT /,
-    "먼저 `orch cleanup discard --ended --repo <본문의 저장소>` 로 PR 이 끝난 것을 모아 본다. 확인용 파일만 남은 묶음(함께 버릴 수 있음)은 메인 세션이 목록을 읽고 `--confirm` 으로 버린다. 원격에 없는 커밋이나 다시 만들 수 없는 파일이 있는 것은 버려도 되는지 사용자에게 묻는다. 나머지 가운데 쓰지 않는 것은 본문의 버리기 명령으로 사라질 것을 보고 사용자에게 확인받은 뒤에만 `--confirm` 을 붙인다. 계속 쓸 것은 남기기 명령으로 표시한다. 그대로 두면 하루 뒤 다시 온다",
+    "`하루 셈` 만 있으면 할 일이 없다. 필요한 브랜치만 되살리기 명령으로 받는다. 남은 것이 있으면 먼저 `orch cleanup discard --ended --repo <본문의 저장소>` 로 PR 이 끝난 것을 모아 본다. 확인용 파일만 남은 묶음(함께 버릴 수 있음)은 메인 세션이 목록을 읽고 `--confirm` 으로 버린다. 원격에 없는 커밋이나 다시 만들 수 없는 파일이 있는 것은 버려도 되는지 사용자에게 묻는다. 나머지 가운데 쓰지 않는 것은 본문의 버리기 명령으로 사라질 것을 보고 사용자에게 확인받은 뒤에만 `--confirm` 을 붙인다. 계속 쓸 것은 남기기 명령으로 표시한다. 그대로 두면 하루 뒤 다시 온다",
   ],
   [/^ORPHAN-REMOVED /, "이 저장소의 루프가 꺼진 동안 다른 저장소의 루프가 지웠다. 필요한 브랜치면 본문의 되살리기 명령을 실행한다. 스스로 지우지 않게 하려면 `cleanup.orphan.delete` 를 false 로 둔다"],
   [/^LEGACY-NOTICE /, "옛 루프가 전하지 못한 알림이다. 아직 유효한 것만 처리한다"],

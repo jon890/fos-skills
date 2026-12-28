@@ -12,6 +12,9 @@ import { endCountsAsReport, boardWorkerRows, hasOpenPr, rowsReviewPr, superseded
 //     보고는 그 항목의 가장 최근 구현·후속 줄(지금 담당자)의 것만 받는다. 다시 연 항목에서 앞 담당자의 옛 보고가 새 단계를 끝내지 않게 한다.
 //     리뷰·검증 항목과 기능 항목(기능 단계 줄은 feature-advance 가 맡는다)과 done 항목은 보지 않는다
 // --worker-revivals 도 루프 내부용이다. 끊김으로 적힌 줄의 dispatch 와 working|done 객체를 받아 줄을 되살린다(끊김 표시는 한 번 본 순간 상태로 굳지 않는다).
+//     살아 있는 dispatch: Orca 의 살아 있음은 폴더 판단보다 먼저다. working 으로 받은 줄은 워크트리 폴더가 안 보여도 되살리고 끊김으로 적지 않는다.
+//         받은 값이 없어도 끊김으로 쓰려는 작업 중 줄은 Orca 에 먼저 묻고, 루프 밖에서 부르면 끊김 줄도 물어 살아 있으면 되살린다(board/board-activity.ts 의 liveDispatches).
+//         끝남(done)으로 접힌 줄은 되돌리지 않는다. worker-dismiss 와 사람이 부른 worker-end 가 남기는 줄과 모양이 같아 사람이 끝낸 줄인지 알 수 없다.
 //     done 은 그 dispatch 나 같은 Task 의 더 새 dispatch 가 성공한 줄과, 줄의 PR 이 머지된 뒤 process_exited 로 끝난 줄이다.
 //     superseded 는 같은 Task 가 다른 워크트리에서 새로 뜬 줄이다. done 으로 접되 끝남이 보고로 세어지는 줄은 끊김으로 둔다. 판정은 루프(core/board-workers.ts)가 한다.
 //   되살림이 없는 끊김 줄은 같은 워크트리에 더 늦은 다른 dispatch 의 줄이 있거나, 워크트리가 없어졌고 열린 PR 이 없으면 done 으로 고친다.
@@ -50,6 +53,9 @@ import { endCountsAsReport, boardWorkerRows, hasOpenPr, rowsReviewPr, superseded
 //       wait 표시만 떼므로 뒤에 다른 표시가 있으면 남는다([wait: …] [auto] 구현 은 [auto] 구현). 보드가 거절할 줄(번호가 겹친 줄 따위)은 그 줄만 두고 `BOARD-UNMATCHED` 로 한 번 알린다.
 //       PR 이 머지 없이 닫혔을 때도 그대로 두고 `BOARD-UNMATCHED` 로 한 번 알린다(lib/board/board-unmatched.ts). 줄 끝 꼬리표로 기다리는 다른 항목의 PR 도 같다. 조회하지 못했으면 그대로 둔다.
 //       이 저장소의 항목(itemsOfRepo)이고 다른 저장소가 띄운 worker 줄이 없을 때만 본다. 그 밖에는 어느 저장소의 PR 번호인지 알 수 없다. 되돌린 PR(auto-undone)은 보지 않는다
+//     - 시각 대기: `[wait: YYYY-MM-DD HH:MM]` 의 시각이 지나면 단계를 끝내지 않고 wait 표시만 뗀다. 첫 미완료 단계가 아니어도 떼고, 뒤의 표시([auto], [ask])는 남긴다.
+//       시각이 지난 것은 그 단계의 일을 한 것이 아니기 때문이다. 작업 단계가 됐으면 위 「기다리는 단계」 규칙으로 doing 으로 올린다. 푼 단계는 lib/advance/step-ready.ts 에 적어
+//       루프가 할 차례를 알리게 하고, 풀기 전에 띄운 worker 의 보고와 리뷰 완료로는 끝내지 않는다. 사건 꼬리표가 있는 줄은 그 사건이 끝내므로 적지 않는다
 //     - 단계 목록은 보드 저장소(modules/work-board/ops.ts 의 stepsOf)로 읽고, 고칠 명령은 항목마다 저장소 트랜잭션 하나로 저장한다.
 //       gh 조회는 잠금 밖에서 한 번 하고(조회표), 잠금 안에서는 그 결과만으로 지금 줄을 다시 계산한다. 조회표에 없는 값이 필요하면
 //       그 항목만 저장하지 않고 다음 틱에 다시 읽는다. 알림과 기록 같은 부수 효과는 저장 결과를 본 뒤에 한다
@@ -91,6 +97,8 @@ import { endCountsAsReport, boardWorkerRows, hasOpenPr, rowsReviewPr, superseded
 // GitHub 조회 묶기: 브랜치별 머지 PR 과 PR 상태는 이번 틱에 볼 항목들의 브랜치와 번호를 모아 한 번에 읽는다(lib/pr/pr-lookup.ts).
 //     물을 것이 하나뿐이거나, 묶음으로 읽지 못했거나, 그 브랜치의 PR 이 더 있을 수 있으면 예전처럼 하나씩 읽는다. 묶음 실패를 「PR 없음」 으로 읽지 않는다
 //
+// 폴더가 없다는 판정은 이 저장소가 띄운 줄에만 한다. 띄우기 이력이 비어 있으면 dispatch 가 있는 줄은 모두 남의 줄이고, 이력을 읽지 못하면 어느 줄도 폴더로 끝내지 않는다.
+//
 // 사용법:
 //     board-sync.ts [--board PATH] [--repo DIR] [--dry-run]
 //
@@ -126,8 +134,9 @@ import { endCountsAsReport, boardWorkerRows, hasOpenPr, rowsReviewPr, superseded
 //     같은 틱에 다른 PR 을 잇는 동작에는 붙이지 않는다. 붙이면 되돌릴 때 방금 이은 PR 까지 풀린다.
 //     PR 없는 보고, 배포, 시각 대기, 끊김 줄 반영은 기록하지 않는다. merged-pr 와 auto-undone 의 PR 을 함께 이미 반영한 PR 로 본다
 // 거절된 항목: 보드가 한 항목의 명령을 거절하면 그 항목만 저장하지 않고 `BOARD-SYNC-SKIP <id> refused: <이유>` 를 낸다. 다른 항목은 계속 반영한다
-// 종료 코드: 0 반영했다(또는 --dry-run, 건너뛰거나 거절된 항목이 있어도), 1 보드를 읽지 못했거나 보드 잠금을 얻지 못했다, 2 사용법 오류
+// 종료 코드: 0 반영했다(또는 --dry-run, 건너뛰거나 거절된 항목이 있어도), 1 보드나 띄우기 이력을 읽지 못했거나 보드 잠금을 얻지 못했다, 2 사용법 오류
 
+import { StateUnavailable } from "../lib/state-layout.ts"
 import { reviewPrOfItem, reviewPrsByItem, reviewOriginsByItem, isReviewItem } from "../lib/review/review.ts"
 import { loadNotified, saveNotified, staleKey, textRev } from "../lib/board/board-stale.ts"
 import { withNext } from "../lib/help/next.ts"
@@ -194,11 +203,12 @@ import { boardPath } from "../lib/board/board-file.ts"
 import { mayHaveCodexJobs } from "../lib/cloud/gate.ts"
 import { prWritten } from "../lib/cloud/board.ts"
 import { cloudRecords, noteSyncedPr, type CloudRecord } from "../lib/cloud/records.ts"
-import { transact } from "../../../../modules/work-board/store.ts"
+import { transact, type Plan } from "../../../../modules/work-board/store.ts"
 import { boardFormatProblem } from "../../../../modules/work-board/format.ts"
 import { applyOp, find, normalizeItem, type Board, type BoardOp, type Fields, type Item } from "../../../../modules/work-board/ops.ts"
 import { createHash } from "node:crypto"
 import { waitTimeMs } from "../core/step-ready.ts"
+import { pruneReleased, readReleased, recordReleased, releasedBody, releasedHeld } from "../lib/advance/step-ready.ts"
 import { parseStepMark } from "../../../../extensions/work-board/hooks/step-marks.js"
 import { stageTag, parseEventTag } from "../../../../extensions/work-board/hooks/event-tags.js"
 import { emit, short } from "../lib/output.ts"
@@ -259,10 +269,15 @@ type Decision = {
   linked: { pr: number; branch: string; items: string[] }[]
   // 단계가 기다리는 다른 항목의 PR 마다 저절로 풀리지 않는 까닭(closed, stuck). null 이면 그런 까닭이 없다. 조회하지 못한 PR 은 없다
   waited: Map<string, "closed" | "stuck" | null>
+  // 이번에 시각 대기를 푼 단계. 저장한 뒤 적는다(lib/advance/step-ready.ts 의 recordReleased)
+  released: { step: string; told: boolean }[]
 }
 
 // 조회표에 없는 질문이 잠금 안의 판정에서 나왔다. 그 항목은 다음 틱에 다시 판정한다
 class RetryLater extends Error {}
+
+// 푼 단계를 적지 못해 보드를 저장하지 않는다
+class ReleaseUnrecorded extends Error {}
 
 // 조회표(설계 「board-sync 와 board-follow 의 계획 함수」). 잠금 밖의 첫 판정은 기록 모드로 돌며 외부 조회를 실제로 부르고 값(과 예외)을 남긴다.
 // 잠금 안의 계획 함수는 replay() 로 받은 조회표로 같은 판정을 돈다. 남긴 값만 돌려주고, 없는 질문이면 RetryLater 를 던진다.
@@ -571,8 +586,20 @@ export function main(argv: string[]): number {
       return 2
     }
   }
-  const reviewOrigins = reviewOriginsByItem(repo, items)
-  const activity = activityRepo(repo, items)
+  let reviewOrigins: ReturnType<typeof reviewOriginsByItem>
+  try {
+    reviewOrigins = reviewOriginsByItem(repo, items)
+  } catch (e) {
+    // 상태 배치를 옮기는 중이라는 오류는 그 글 그대로 내는 처리(lib/state-layout.ts)에 맡긴다
+    if (e instanceof StateUnavailable) throw e
+    err(`board-sync: 띄우기 이력을 읽지 못해 보드를 맞추지 않는다: ${(e as Error).message}`)
+    return 1
+  }
+  // 머리 주석의 「살아 있는 dispatch」. 루프는 끊김 줄을 이미 판정해 --worker-revivals 로 주므로 루프 밖에서만 다시 묻는다
+  const activity = activityRepo(repo, items, { board, ends: workerEnds, revivals: workerRevivals, askLost: !inLoop })
+  if (activity.ownershipError !== null) err(`board-sync: 띄우기 이력을 읽지 못해 폴더가 없다는 이유로 worker 줄을 끝내지 않는다: ${activity.ownershipError}`)
+  for (const error of activity.live.errors) err(`board-sync: Orca worker 목록을 읽지 못해 폴더로 판단한다: ${error.replace(/\s+/g, " ")}`)
+  for (const id of activity.live.dispatches) workerRevivals[id] = "working"
   const { ownItems, gone, foreign: isForeign, autoAdvance } = activity
   if (activity.cloudsError !== null) err(`board-sync: 클라우드 작업 기록을 읽지 못해 기다리는 항목을 wait 로 내리지 않는다: ${activity.cloudsError}`)
   // 다른 저장소의 항목(itemsOfRepo)은 PR 번호가 같아도 판정하지 않는다. 이 저장소의 worker 가 끝낸 항목은 띄우기 이력에 없어도 본다
@@ -744,6 +771,17 @@ export function main(argv: string[]): number {
   // 판정이 메모리의 줄에 찍는 끝난 시각. 잠금 밖과 안의 판정이 같은 입력을 보도록 틱마다 하나로 둔다
   const stamp = new Date(now).toISOString()
   const requestItems = deliveryRequestItems(root)
+  // 시각 대기를 푼 단계. 같은 보드를 보는 다른 저장소의 루프가 틱 중에 풀 수 있어 판정할 때마다 읽는다. 읽지 못하면 한 번 알리고 없는 것으로 본다
+  let releasedUnreadable = false
+  const releasedRows = (): ReturnType<typeof readReleased> => {
+    try {
+      return readReleased(board)
+    } catch (e) {
+      if (!releasedUnreadable) err(`board-sync: 시각 대기를 푼 단계의 기록을 읽지 못했다: ${(e as Error).message}`)
+      releasedUnreadable = true
+      return []
+    }
+  }
   // 항목 하나의 판정. 외부 조회는 조회표(look)로만 하고, 출력 줄과 기록은 결과에 담는다. 잠금 밖에서 한 번(기록), 잠금 안의 계획 함수에서
   // 다시(남긴 값만) 부르므로 바깥 상태를 바꾸지 않는다. item 은 그 판정이 고쳐도 되는 보드의 항목이다
   const decide = (item: Record<string, unknown>, look: Lookups, supersededRows: Set<WorkerRow>): Decision => {
@@ -760,7 +798,10 @@ export function main(argv: string[]): number {
     // 이 저장소가 맡지 않는 항목이다. 아무것도 쓰지 않는다
     const unpicked: string[] = []
     const waited: Decision["waited"] = new Map()
-    const skip = (): Decision => ({ skip: true, cmds: [], finish: false, logs, notice: null, reflected: null, unpicked, linked: [], waited })
+    // 이번 틱에 시각 대기를 푼 단계. released 는 저장한 뒤 적을 글이다
+    const timeFreed = new Map<number, string>()
+    const released: Decision["released"] = []
+    const skip = (): Decision => ({ skip: true, cmds: [], finish: false, logs, notice: null, reflected: null, unpicked, linked: [], waited, released: [] })
     const cmds: BoardOp[] = []
     const after: BoardOp[] = []
     // 갈래는 끝낼 단계(after), 반영한 PR(reflected), 닫자는 근거(bases)만 낸다. 닫을지와 닫는 동작은 갈래가 끝난 뒤 한곳에서 정한다
@@ -788,14 +829,13 @@ export function main(argv: string[]): number {
     // 끝난 worker 의 워크트리가 정리됐으면 칸을 비운다. done 항목도 본다
     const workerRows = boardWorkerRows(item)
     const missing = new Set<string>()
-    // 끊김으로 적힌 줄을 다시 판정한 결과로 고친다. 워크트리가 없어진 줄은 작업 중으로 되살리지 않는다. 성공으로 끝난 줄은 머지 뒤 정리로 워크트리가 지워졌어도 done 으로 고친다.
+    // 끊김으로 적힌 줄을 다시 판정한 결과로 고친다. working 은 워크트리 폴더가 안 보여도 되살린다(머리 주석의 「살아 있는 dispatch」). 성공으로 끝난 줄은 머지 뒤 정리로 워크트리가 지워졌어도 done 으로 고친다.
     // 닫힌 항목에는 작업 중으로 되살리지 않고 성공으로 끝난 것만 고친다. 고친 줄은 이번 틱의 뒤 판정이 같은 값으로 보게 메모리 값도 바꾼다
     for (const row of workerRows.filter((row) => row.status === "lost" && row.dispatch && Object.hasOwn(workerRevivals, row.dispatch))) {
       const revival = workerRevivals[row.dispatch!]
       // 대체돼 접는 줄은 성공 보고가 아니다. 끝남이 보고나 리뷰 완료로 세어지는 줄은 접으면 단계나 항목이 닫히므로 끊김으로 둔다
       if (revival === "superseded" && endCountsAsReport(item, row)) continue
       if (revival === "working" && item.status === "done") continue
-      if (revival === "working" && gone(row.worktree)) continue
       const ended = revival !== "working"
       // 끝남으로 고치는 줄은 대표 칸을 지키며 접는다(foldLostOps). 작업 중으로 되살리는 줄은 worker-add 가 대표 칸을 이 줄로 옮긴다
       if (ended) cmds.push(...foldLostOps(id, item, row as WorkerRow & { dispatch: string }))
@@ -831,7 +871,7 @@ export function main(argv: string[]): number {
       cmds.push({ kind: "set", id, fields: { worktree: "" } })
     // 머지나 보고를 반영하지 못해 다음 틱으로 미룰 때 쓸 결정. 단계는 두고, 앞에서 정한 worker 줄과 워크트리 칸은 저장한다. 그 사실은 단계 판정과 무관하다
     const rowOps = [...cmds]
-    const rowsOnly = (): Decision => ({ skip: false, cmds: extendUndo(item, rowOps), finish: false, logs, notice: null, reflected: null, unpicked, linked: [], waited })
+    const rowsOnly = (): Decision => ({ skip: false, cmds: extendUndo(item, rowOps), finish: false, logs, notice: null, reflected: null, unpicked, linked: [], waited, released: [] })
     const old = (Array.isArray(item.details) ? item.details : []) as Detail[]
     const reportSteps = !SKIP_STATUS.has(String(item.status)) && old.some((detail) => isWorkerReportStep(textOf(detail))) ? itemSteps(item) : []
     const reportStep = reportSteps.find((step) => !step.done && isWorkerReportStep(step.text))
@@ -860,7 +900,7 @@ export function main(argv: string[]): number {
         },
       )
     }
-    // 시각 대기는 첫 미완료 여부와 무관하게 그 줄만 끝낸다. 상태는 바꾸지 않는다.
+    // 머리 주석의 「시각 대기」. 단계는 끝내지 않고 표시만 뗀다
     if (item.status !== "done" && JSON.stringify([item.details, item.next]).includes("[wait:")) {
       const steps = itemSteps(item)
       const events = eventNumbers(item)
@@ -868,8 +908,42 @@ export function main(argv: string[]): number {
         if (step.done || events.has(step.number) || stageTag(step.text) !== null) continue
         const mark = parseStepMark(step.text)
         const at = mark?.mark === "wait" ? waitTimeMs(mark.condition) : null
-        if (at !== null && at <= now) after.push(stepOp(id, step.number))
+        if (at === null || at > now) continue
+        // 보드는 명령 하나를 거절하면 묶음을 모두 저장하지 않는다. 사본에 먼저 해 보고, 거절되면 그 줄만 두고 알린다
+        const { text, ops } = withoutWait(id, step, "기다리던 시각이 지난 뒤 할 일")
+        const copy: Board = { items: [structuredClone(item) as Item] }
+        if (!ops.every((op) => applyOp(op, copy).ok)) {
+          out(`BOARD-SYNC-SKIP ${id} wait-stuck: ${step.number} 번 단계의 시각 대기 표시를 떼지 못했다. orch board step 으로 고친다`)
+          continue
+        }
+        after.push(...ops)
+        timeFreed.set(step.number, text)
+        // [auto], [ask] 는 그 표시의 알림이 가고, 사건 꼬리표 단계는 사건이 끝낸다. 둘 다 따로 알리지 않는다
+        released.push({ step: releasedBody(text), told: Boolean(parseEventTag(step.text)) || parseStepMark(text)?.mark !== null })
+        out(`board-sync: ${id} 의 ${step.number} 번 단계가 기다리던 시각이 지나 wait 표시를 뗀다. 단계는 끝내지 않는다`)
       }
+    }
+    // 시각 대기를 푼 단계 가운데 이 근거로 끝내지 않을 것의 번호. rowAt 에 띄운 worker 의 보고는 그보다 뒤에 푼 단계를 끝내지 않는다.
+    // rowAt 이 없으면(어느 단계를 했는지 말하지 않는 리뷰 완료) 푼 단계를 모두 남긴다
+    const heldSteps = (steps: BoardStep[], rowAt?: unknown): Set<number> => {
+      const open = steps.filter((step) => !step.done)
+      if (open.length === 0) return new Set()
+      const started = Date.parse(String(rowAt ?? ""))
+      const held = new Set(
+        releasedRows()
+          .filter((row) => row.item === id && !(started >= row.at))
+          .map((row) => row.step),
+      )
+      return new Set(open.filter((step) => held.has(releasedBody(step.text))).map((step) => step.number))
+    }
+    const heldNotice = (held: Set<number>, why: string): void => {
+      if (held.size > 0) out(`board-sync: ${id} 의 ${[...held].join(",")} 번 단계는 ${why} 끝내지 않는다. 일이 끝났으면 orch board step ${id} <번호> done`)
+    }
+    // PR 머지가 끝내지 않을 푼 단계. tell 이면 남긴 이유를 한 줄 낸다
+    const mergeHeld = (steps: BoardStep[], pr: string, tell = false): Set<number> => {
+      const held = steps.some((step) => !step.done) ? releasedHeld(releasedRows(), item, steps, pr) : new Set<number>()
+      if (tell) heldNotice(held, "시각 대기를 푼 단계이고 이 PR 의 worker 가 맡은 단계로 적혀 있지 않아 PR 머지로")
+      return held
     }
     const reviewItems = q.reviewItems()
     const reviewOnly = isReviewItem(item, reviewOrigins)
@@ -890,10 +964,12 @@ export function main(argv: string[]): number {
       const steps = itemSteps(item)
       // 대상 PR 이 머지됐으면 그 머지만 기다리던 단계도 끝낸다
       const merged = review && reviewMerged() ? review[1] : null
+      const held = heldSteps(steps)
       const waits = steps.filter((one) => !one.done && parseStepMark(one.text)?.mark === "wait" && !(merged && mergeWaitStep(one, merged)))
-      after.push(...steps.filter((one) => !one.done && !waits.includes(one)).map((one) => stepOp(id, one.number)))
-      bases.push({ by: "review", left: { wait: waits.length > 0 } })
+      after.push(...steps.filter((one) => !one.done && !waits.includes(one) && !held.has(one.number)).map((one) => stepOp(id, one.number)))
+      bases.push({ by: "review", left: { wait: waits.length > 0 || held.size > 0 } })
       waitNotice(waits)
+      heldNotice(held, "시각 대기를 푼 단계라 리뷰 완료로")
     } else if (review) {
       // 리뷰 브랜치에는 구현 PR 을 연결하지 않는다. 리뷰 완료 보고나 대상 PR 머지로만 끝낸다.
     } else if (featureReporter && !SKIP_STATUS.has(String(item.status))) {
@@ -914,7 +990,9 @@ export function main(argv: string[]): number {
         .sort((a, b) => String(a.at ?? "").localeCompare(String(b.at ?? "")))
         .at(-1)
       // 줄만 끝낸 뒤 단계 쓰기에 실패했어도 다음 틱에서 보고 단계를 끝낼 수 있다.
-      if (reporter && (reporter.status === "done" || (reporter.dispatch && workerEnds[reporter.dispatch] === "done"))) {
+      const held = heldSteps([reportStep], reporter?.at)
+      heldNotice(held, "시각 대기를 풀기 전에 띄운 worker 의 보고로")
+      if (reporter && held.size === 0 && (reporter.status === "done" || (reporter.dispatch && workerEnds[reporter.dispatch] === "done"))) {
         after.push(stepOp(id, reportStep.number))
         const left = reportSteps.filter((one) => !one.done && one.number !== reportStep.number)
         bases.push({ by: "report", left: { step: left.length > 0 } })
@@ -957,9 +1035,12 @@ export function main(argv: string[]): number {
       }
       // 번호 없는 보고는 짝의 단계 번호만 끝낸다. 짝이 없으면 여기서 끝내는 단계가 없다.
       const owned = numberless ? new Set(pairs.values()) : new Set<number>()
-      const closing = steps.filter(
+      const reported = steps.filter(
         (step) => !step.done && !eventStep(step) && !scheduled.has(step.number) && parseStepMark(step.text)?.mark !== "wait" && (owned.has(step.number) || explicit.has(step.number)),
       )
+      const held = heldSteps(reported, reports[0]?.at)
+      const closing = reported.filter((step) => !held.has(step.number))
+      heldNotice(held, "시각 대기를 풀기 전에 띄운 worker 의 보고로")
       after.push(...closing.map((one) => stepOp(id, one.number)))
       if (unknown.length > 0) out(`board-sync: ${id} 에 worker_done 이 적은 할 일 ${unknown.join(",")} 의 단계가 없어 건너뛴다(PR 없는 지시서로 만든 단계만 옮긴다)`)
       bases.push({ by: "workerSteps", left: { prWork: !noPr, step: steps.length === 0 || steps.some((step) => !step.done && !scheduled.has(step.number) && !closing.includes(step)) } })
@@ -1143,16 +1224,17 @@ export function main(argv: string[]): number {
           // 열린 PR 의 [pr] 단계만 끝냈다
         } else if (settings !== null && reflectedNow.has(num)) {
           // 이미 반영한 PR 이다. 배포가 남았으면 배포만 보고, 아니면 단계가 모두 끝났을 때만 항목을 닫는다.
-          // 머지 틱에 시각 wait 를 먼저 닫아도 advanceSteps 는 원본 단계를 보므로, 그 틱에는 항목을 닫지 않고 다음 틱에 닫는다.
+          // 머지 틱에 시각 wait 표시를 떼도 advanceSteps 는 원본 단계를 보므로 남고, 다음 틱부터는 푼 기록(held)이 남긴다.
+          const held = mergeHeld(steps, num)
           const releaseWait = (step: BoardStep) => mergeWaitStep(step, num)
           // 배포를 기다리는 동안 이은 후속 PR 이 열려 있으면 아직 마지막 PR 이 아니다. 배포 단계는 마지막으로 머지된 PR 의 배포로 끝낸다
           if (deployPending() && openNumbers.length === 0 && q.deploymentFor(num, deploy as { workflow: string; branch: string }) === "success") {
-            const got = advanceOps(id, steps, own, "deploy", { last: foreignPending.length === 0, doneAfter, kinds, releaseWait })
+            const got = advanceOps(id, steps, own, "deploy", { last: foreignPending.length === 0, doneAfter, kinds, releaseWait, held })
             after.push(...aroundClose(got).steps)
             bases.push({ by: "deployed", left: { doneAfter: !got.done } })
           } else if (!deployPending()) {
             const reachedKind = (["release", "deploy", "merge"] as const).find((kind) => own[kind] !== undefined && steps.some((step) => step.number === own[kind] && step.done)) ?? "merge"
-            const got = advanceOps(id, steps, own, reachedKind, { last: true, doneAfter, kinds, releaseWait })
+            const got = advanceOps(id, steps, own, reachedKind, { last: true, doneAfter, kinds, releaseWait, held })
             // 이미 반영한 머지다. 다시 연 수동 단계를 끝내지 않고, 닫을 단계가 없을 때만 항목을 닫는다
             bases.push({
               by: "reflected",
@@ -1170,12 +1252,13 @@ export function main(argv: string[]): number {
           // 같은 칸에 다른 열린(또는 머지됐지만 아직 반영하지 않은) PR 이 남았으면 마지막 PR 이 아니다. 판정 함수와 배포를 보지 않고 자기 묶음만 끝낸다.
           // 한 틱에 머지 하나만 반영한다. 끝낼 단계와 남은 PR 을 이 틱에 읽은 줄로 계산하므로, 둘째 머지는 다음 틱에 반영된 줄로 다시 계산한다
           const remaining = otherPrs()
+          const held = mergeHeld(steps, num, true)
           if (absorbed) {
-            after.push(...absorbedMergeOps({ ...item, details }, steps, own, num, { doneAfter, remaining, kinds }))
+            after.push(...absorbedMergeOps({ ...item, details }, steps, own, num, { doneAfter, remaining, kinds, held }))
             reflected = { pr: num, steps }
           } else if (remaining.length > 0) {
             // 마지막 PR 이 아니라 닫자는 근거를 내지 않는다
-            after.push(...mergedOps({ ...item, details }, steps, own, num, "merge", { last: false, doneAfter, note: null, remaining, kinds }).ops)
+            after.push(...mergedOps({ ...item, details }, steps, own, num, "merge", { last: false, doneAfter, note: null, remaining, kinds, held }).ops)
             reflected = { pr: num, steps }
           } else {
             const rules = q.rules()
@@ -1192,7 +1275,7 @@ export function main(argv: string[]): number {
               const last = verdict?.last ?? true
               const reached = deployPending() && q.deploymentFor(num, deploy as { workflow: string; branch: string }) === "success" ? "deploy" : "merge"
               const note = verdict?.last === false ? noteLine(verdict.prs, verdict.specs) : null
-              const got = mergedOps({ ...item, details }, steps, own, num, reached, { last, doneAfter, note, kinds })
+              const got = mergedOps({ ...item, details }, steps, own, num, reached, { last, doneAfter, note, kinds, held })
               if (last && !got.done) waitNotice(steps.filter((step) => !step.done && parseStepMark(step.text)?.mark === "wait" && !mergeWaitStep(step, num)))
               const reflect = (merge: { ops: BoardOp[] }): void => {
                 const around = aroundClose(merge)
@@ -1227,7 +1310,8 @@ export function main(argv: string[]): number {
         if (verdict?.retry) hold = true
         if (!verdict?.retry) {
           const last = verdict?.last !== false
-          const matched = mergePrSteps(steps, num)
+          const held = mergeHeld(steps, num, true)
+          const matched = mergePrSteps(steps, num).filter((number) => !held.has(number))
           // 이 PR 의 단계만 끝내고 반영하지 않은 다른 PR 은 pr 칸에 둔다. 합친 항목은 남은 일이 없으면 다음 틱이 닫는다
           const remaining = otherPrs()
           bases.push({
@@ -1279,7 +1363,7 @@ export function main(argv: string[]): number {
       const planned = [...cmds, ...after]
       const closing = new Set(stepNumbers(planned, id))
       // 머리 주석의 「다른 항목의 PR 머지」. 머지를 반영하는 틱에는 하지 않는다. 그 동작 묶음에는 되돌리기 표시가 붙고, 되돌릴 때 이 표시까지 풀린다
-      const unmarked = new Map<number, string>()
+      const unmarked = new Map<number, string>(timeFreed)
       const reflecting = advance !== null || reflected !== null || autoPr !== null
       if (!reflecting) {
         for (const { step, pr } of waitedPrs(item, ignored)) {
@@ -1364,7 +1448,7 @@ export function main(argv: string[]): number {
     // 단계를 끝내거나 항목을 닫는 묶음은 다른 일의 반영이라 머지 기록에 더하지 않는다
     if (!reflectPr && !finish && !commands.some((op) => op.kind === "step" || op.kind === "step-mark" || op.kind === "step-edit" || op.kind === "feature-advance"))
       commands = extendUndo(item, commands)
-    return { skip: false, cmds: commands, finish, logs, notice: staleNotice, reflected, unpicked, linked, waited }
+    return { skip: false, cmds: commands, finish, logs, notice: staleNotice, reflected, unpicked, linked, waited, released }
   }
 
   const look = new Lookups()
@@ -1419,7 +1503,7 @@ export function main(argv: string[]): number {
     let final = null as Decision | null
     // 못 맞춘 머지 기록은 저장한 판정이 본 항목으로 남긴다
     let seen = null as Item | null
-    const result = transact(board, (fresh) => {
+    const plan = (fresh: Board): Plan => {
       final = null
       seen = null
       const it = find(fresh, id)
@@ -1432,7 +1516,28 @@ export function main(argv: string[]): number {
         throw e
       }
       return final.skip ? [] : final.cmds
-    })
+    }
+    // 푼 단계는 표시를 뗀 보드를 저장하기 전에 적는다. 저장한 뒤에 적으면 같은 보드를 보는 다른 루프가 그 사이에 옛 완료 보고로 끝낼 수 있다.
+    // 적지 못하면 저장하지 않고 다음 틱에 다시 푼다
+    const recordBeforeSave = (): void => {
+      try {
+        recordReleased(
+          board,
+          (final?.released ?? []).map((one) => ({ item: id, ...one })),
+          now,
+        )
+      } catch (e) {
+        throw new ReleaseUnrecorded((e as Error).message)
+      }
+    }
+    let result: ReturnType<typeof transact>
+    try {
+      result = transact(board, plan, { beforeSave: recordBeforeSave })
+    } catch (e) {
+      if (!(e instanceof ReleaseUnrecorded)) throw e
+      err(`board-sync: ${id} 의 시각 대기를 푼 단계를 적지 못해 표시를 두고 다음 틱에 다시 푼다: ${e.message}`)
+      continue
+    }
     const used: Decision = final ?? first
     print(used.logs)
     remember(id, used.notice)
@@ -1478,6 +1583,12 @@ export function main(argv: string[]): number {
       }
     }
     if (notifiedChanged) saveNotified(repo, notified)
+    // 끝난 단계의 푼 기록을 지운다. 못 지워도 동기화는 마친다
+    try {
+      pruneReleased(board)
+    } catch (error) {
+      err(`board-sync: 끝난 단계의 시각 대기 기록을 지우지 못했다: ${(error as Error).message}`)
+    }
   }
   if (!dryRun) {
     const records = unmatchedRecords(repo)

@@ -13,7 +13,7 @@ import { retryRefLock } from "../pr/pr-files.ts"
 import type { RunResult } from "../proc.ts"
 import { sshEnv } from "../verification/remote-target.ts"
 
-// origin 의 브랜치를 받아 두는 전용 자리. 임시 워크트리의 근거로만 쓴다
+// origin 의 브랜치를 받아 두는 전용 자리. 커밋이 원격에 있다는 근거로만 쓴다
 export const REMOTE_HEADS = "refs/orch/remote-heads/"
 const REMOTE_MS = 120_000
 
@@ -69,13 +69,18 @@ function inPullHead(repo: string, sha: string, n: number): RemoteCheck {
   return { on: inside.code === 0 }
 }
 
+// 그 커밋이 fetchRemoteHeads 가 받은 origin 의 브랜치 가운데 하나에라도 있는지
+export function onRemoteBranch(repo: string, sha: string): RemoteCheck {
+  const heads = git(repo, ["for-each-ref", "--contains", sha, "--format=%(refname)", REMOTE_HEADS])
+  if (heads.code !== 0) return unsure(`받은 브랜치의 이력을 읽지 못했다: ${gitError(heads)}`)
+  return { on: heads.stdout.trim() !== "" }
+}
+
 // 그 커밋이 원격에 있는지. fetchRemoteHeads 가 받은 브랜치의 이력을 먼저 보고, 없으면 그 커밋이 든 PR 의 head 를 본다.
 // 머지 뒤 브랜치를 지운 PR 의 커밋은 PR head 에만 남는다. 하나라도 확인하지 못했고 있는 곳을 찾지 못했으면 모름이다
 export function commitOnRemote(repo: string, sha: string): RemoteCheck {
-  const heads = git(repo, ["for-each-ref", "--contains", sha, "--format=%(refname)", REMOTE_HEADS])
-  if (heads.code !== 0) return unsure(`받은 브랜치의 이력을 읽지 못했다: ${gitError(heads)}`)
-  if (heads.stdout.trim()) return { on: true }
-  return inAnyPull(repo, sha)
+  const seen = onRemoteBranch(repo, sha)
+  return seen.on === false ? inAnyPull(repo, sha) : seen
 }
 
 // 그 커밋이 든 PR 의 head 만 본다. 받은 브랜치(REMOTE_HEADS)를 새로 받지 않은 곳에서 부른다

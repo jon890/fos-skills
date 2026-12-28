@@ -2,8 +2,7 @@
 // 스펙: docs/features/repo/test-speed/spec.md 의 REQ1 부터 REQ4, REQ9, REQ10. 설계: docs/features/repo/test-speed/design.md 「기록 줄」, 「판단」.
 //
 // 결과 파일
-//   run-tests  scripts/run-tests.ts 의 summary.txt. `통과 <이름> <초>s`, `실패 <이름> <초>s (<이유>) …` 줄과 끝 줄
-//              `결과: 통과 P, 실패 F, 전체 T, 걸린 시간 Ss` 다. 끝 줄이 없으면 끊긴 shard 다. tsc, plugin test 같은 단계 줄은 파일이 아니라 뺀다
+//   run-tests  scripts/run-tests.ts 의 summary.txt. 해석과 끝까지 돈 실행인지의 판단은 modules/test-summary.ts 가 맡는다(CI 갈래 시간 표와 같이 쓴다)
 //   junit      JUnit XML. testsuite 하나가 묶음 하나다(Gradle 은 테스트 클래스, Playwright 는 spec 파일). 이름은 file 속성, 없으면 name 속성이다.
 //              failures, errors 속성이 0 보다 크거나 안의 testcase 에 failure, error 가 있으면 실패다. 걸린 시간은 time 속성이다
 //
@@ -15,8 +14,10 @@
 //   절대    최근 줄이 min_samples 이상이면 중앙값을 file_sec, total_sec 과 비교한다
 //   느려짐  최근 줄이 min_samples 이상이고 4주 전 줄이 samples 개 모두 있을 때만, 최근 중앙값이 4주 전 중앙값의 (1 + slowdown_pct/100) 배를 넘는지 본다
 //
-// core 경계: core 안의 상대 모듈만 import 한다(skills/orch/tests/structure/core-boundary.spec.ts).
+// core 경계: core 안의 상대 모듈과 경계 검사의 SHARED 에 적은 modules 파일만 import 한다(skills/orch/tests/structure/core-boundary.spec.ts).
 
+import { allShards, mergeFiles, parseRunTestsSummary, round } from "../../../../modules/test-summary.ts"
+import type { Shard } from "../../../../modules/test-summary.ts"
 import { DEFAULT_TEST_TIMES as TABLE_DEFAULT } from "./config-keys.ts"
 import type { TimesFormat } from "./config-keys.ts"
 import { configError, readKeys } from "./config-zone.ts"
@@ -29,7 +30,8 @@ export const KEEP_DAYS = 56
 export const COMPARE_DAYS = 28
 export const TOP_LIMIT = 10
 
-export type { TimesFormat }
+export type { Shard, TimesFormat }
+export { allShards, parseRunTestsSummary }
 
 export type TestTimesSettings = {
   workflow: string | null
@@ -46,40 +48,9 @@ export type TestTimesSettings = {
 // 키 정의 표(config-keys.ts 의 TEST_TIMES)의 기본값을 다시 내보낸다
 export const DEFAULT_TEST_TIMES: TestTimesSettings = TABLE_DEFAULT
 
-// part 는 run-tests 끝 줄의 `, shard I/N` 이다. 없으면 null(나누지 않은 실행이나 junit)
-export type Shard = { files: Record<string, number>; failed: string[]; totalSec: number; complete: boolean; part: { index: number; count: number } | null }
-
 export type Reason = "file_sec" | "total_sec" | "slowdown"
 export type Judged = { path: string; medianSec: number; reasons: Reason[] }
 export type Judgement = { files: Judged[]; total: { medianSec: number; reasons: Reason[] } | null; recent: number }
-
-const END = /^결과: 통과 \d+, 실패 \d+, 전체 \d+, 걸린 시간 ([\d.]+)s(?:, shard (\d+)\/(\d+))?$/
-const LINE = /^(통과|실패) (.+?) ([\d.]+)s(?: |$)/
-
-// 단계 줄(tsc, plugin test, node 단계)은 파일이 아니다. 파일 이름에는 경로 구분자나 확장자가 있다
-function isFileName(name: string): boolean {
-  return !/\s/.test(name) && (name.includes("/") || /\.\w+$/.test(name))
-}
-
-export function parseRunTestsSummary(text: string): Shard {
-  const shard: Shard = { files: {}, failed: [], totalSec: 0, complete: false, part: null }
-  for (const raw of text.split("\n")) {
-    const line = raw.trim()
-    const end = END.exec(line)
-    if (end) {
-      shard.totalSec = Number(end[1])
-      shard.complete = true
-      if (end[2]) shard.part = { index: Number(end[2]), count: Number(end[3]) }
-      continue
-    }
-    const m = LINE.exec(line)
-    if (!m || !isFileName(m[2])) continue
-    if (m[1] === "통과") shard.files[m[2]] = Number(m[3])
-    else if (!shard.failed.includes(m[2])) shard.failed.push(m[2])
-  }
-  for (const name of shard.failed) delete shard.files[name]
-  return shard
-}
 
 function attr(attrs: string, name: string): string | null {
   const m = new RegExp(`(?:^|\\s)${name}\\s*=\\s*("([^"]*)"|'([^']*)')`).exec(attrs)
@@ -115,33 +86,10 @@ export function parseJunit(xml: string): Shard {
   return shard
 }
 
-export function round(n: number): number {
-  return Math.round(n * 10) / 10
-}
-
-// 받은 요약이 모든 shard 를 갖췄는가. 끝 줄 없는 요약이 있거나, `shard I/N` 의 1..N 가운데 빠진 몫이 있으면 아니다.
-// 몫 표시가 없는 요약(나누지 않은 실행, junit)은 개수를 셀 수 없어 끝 줄만 본다
-export function allShards(shards: Shard[]): boolean {
-  if (shards.length === 0 || shards.some((shard) => !shard.complete)) return false
-  const parts = shards.map((shard) => shard.part).filter((part): part is { index: number; count: number } => part !== null)
-  if (parts.length === 0) return true
-  const count = parts[0].count
-  const seen = new Set(parts.map((part) => part.index))
-  return parts.every((part) => part.count === count) && seen.size === count && parts.length === shards.length
-}
-
 // shard 들을 기록 줄 하나로 합친다. 끊긴 shard 가 있는지는 부르는 쪽이 먼저 본다(allShards)
 export function mergeShards(shards: Shard[], meta: { source: "ci" | "local"; run: string | null; sha: string | null; at: string; machine?: Machine }): TimesRecord {
-  const files: Record<string, number> = {}
-  const failed: string[] = []
-  let total = 0
-  for (const shard of shards) {
-    total += shard.totalSec
-    for (const name of shard.failed) if (!failed.includes(name)) failed.push(name)
-    // 같은 묶음이 여러 결과 파일에 나오면(Playwright 의 브라우저별 파일) 시간을 더한다
-    for (const [name, sec] of Object.entries(shard.files)) files[name] = round((files[name] ?? 0) + sec)
-  }
-  for (const name of failed) delete files[name]
+  const { files, failed } = mergeFiles(shards)
+  const total = shards.reduce((sum, shard) => sum + shard.totalSec, 0)
   return { v: 1, source: meta.source, run: meta.run, sha: meta.sha, at: meta.at, totalSec: round(total), files, failed, machine: meta.machine ?? null }
 }
 

@@ -50,8 +50,8 @@ export const STEP: HelpDoc = {
   purpose: `단계를 고친다. auto, ask, wait, plain 은 표시만 바꾼다. 글은 처음 봐도 알게 적는다("로컬 확인용 자리" 대신 "확인용 서버로 다시 확인한다").
   [auto] 이미 허락돼 묻지 않고 띄운다. 기능 루프의 다음 단계, 배포, 리뷰 반영, 머지, 회차 뒤 정리에 붙이고, 근거로 (스펙: <경로>), (계획: <경로>), (앞 사건: #N merge), PR 없는 보고 뒤면 (앞 사건: 보고) 중 하나를 적는다. 앞 사건만 근거인 기능 단계 줄은 auto-check 없이 STEP-READY 의 다음: 대로 띄운다. board.auto_advance 가 false 면 다음 단계 줄은 [ask] 다.
   [ask] 사용자에게 묻는다. 새 결정, 지시서의 허락 밖인 real 쓰기와 배포.
-  [wait] 기다린다. \`YYYY-MM-DD HH:MM\`(이 컴퓨터 시각), \`PR #N 머지\`, \`사건 <이름>\`(설정 board.wait_events)은 저절로 풀린다. \`PR #N 머지\` 는 연결된 PR 이면 단계가 끝나고, 다른 항목의 PR 이면 할 일로 바뀐다. 그 밖은 \`누구/무엇\` 40자 안으로 적고 풀리면 done 으로 끝낸다.
-사건 단계([pr], [merge], [deploy], [release], 줄 끝 \`(#N merge)\`)는 그 사건이 끝낸다. 표시하지 않는다.`,
+  [wait] 기다린다. \`YYYY-MM-DD HH:MM\`(이 컴퓨터 시각), \`PR #N 머지\`, \`사건 <이름>\`(board.wait_events)은 저절로 풀린다. 시각은 표시만 뗀다. \`PR #N 머지\` 는 연결된 PR 이면 단계가 끝나고, 다른 항목의 PR 이면 할 일로 바뀐다. 그 밖은 \`누구/무엇\` 40자 안, 풀리면 done.
+사건 단계([pr], [merge], [deploy], [release], 줄 끝 \`(#N merge)\`)는 그 사건이 끝내므로 표시하지 않는다.`,
   args: '<항목> <번호> done|undo | text "<글>" [--on "<PR> <사건>"] | auto|ask|plain | wait ["<조건>"]',
   options: [["--on", "text 와만. 줄 끝에 (#PR 사건)을 단다. 사건은 pr, merge, deploy, release"], ...COMMON],
   exit: EXIT,

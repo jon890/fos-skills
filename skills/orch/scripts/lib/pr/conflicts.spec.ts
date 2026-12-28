@@ -17,6 +17,7 @@ import type { PrFacts } from "../github/types.ts"
 import { withRun } from "../proc.ts"
 import type { RunResult } from "../proc.ts"
 import { MemoryGitHub } from "../../../tests/fixtures/github-memory-model.ts"
+import { fakeWaits } from "../../../tests/helpers/fake-waits.ts"
 
 const oid = (number: number) => number.toString(16).padStart(40, "0")
 
@@ -82,7 +83,8 @@ test("원격에 PR 브랜치와 같은 이름의 태그가 있어도 브랜치�
   )
 })
 
-test("기준 브랜치만 받고, 다른 프로세스와 ref 잠금이 부딪히면 다시 받는다", () => {
+test("기준 브랜치만 받고, 다른 프로세스와 ref 잠금이 부딪히면 다시 받는다", (t) => {
+  const waits = fakeWaits(t)
   const sha = oid(9)
   const lost = `error: cannot lock ref 'refs/remotes/origin/main': is at ${oid(1)} but expected ${oid(2)}`
   for (const [stderr, failures, fetches, ok] of [
@@ -100,6 +102,7 @@ test("기준 브랜치만 받고, 다른 프로세스와 ref 잠금이 부딪히
     const got = withRun(runner, () => baseHead("/repo", "main"))
     assert.deepEqual(calls, Array(fetches).fill("fetch -q origin +refs/heads/main:refs/remotes/origin/main"))
     assert.deepEqual(got, ok ? { ok: true, sha } : { ok: false, error: `git fetch origin main 실패: ${stderr}` })
+    assert.deepEqual(waits.splice(0), [100, 200, 300].slice(0, fetches - 1))
   }
 })
 

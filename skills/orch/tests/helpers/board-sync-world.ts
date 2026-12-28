@@ -41,12 +41,19 @@ export async function run(args: string[], opts: { env?: Record<string, string>; 
   const command = () => withBoardGitHub(tmp, () => (opts.command ?? main)(args))
   const result = await inProcess(() => withLocker((opts.locks ?? memoryLock()).lock, () => withGitTop(topOrTmp, command)), {
     cwd: tmp,
-    env: { ORCA: orca, ...opts.env },
+    // 시각 대기를 푼 단계의 기록이 이 맥의 orch 머신 폴더에 쓰이지 않게 임시 폴더로 정한다
+    env: { ORCA: orca, ORCH_MACHINE_DIR: join(tmp, "machine"), ...opts.env },
     runner: ([command, ...argv], call, refuse) => {
       if (command === "git") return memoryGit.run(argv, call)
-      if (command !== orca || !argv.includes("worker-show")) return refuse([command, ...argv])
+      if (command !== orca || !(argv.includes("worker-show") || argv.includes("worker-list"))) return refuse([command, ...argv])
+      const { dispatches, workers } = JSON.parse(readFileSync(join(tmp, "state.json"), "utf8"))
+      // worker-list 는 state.json 에 workers 를 둔 테스트만 답한다. 배열이면 그 행이고, 글이면 그 이유로 실패한다
+      if (argv.includes("worker-list")) {
+        if (workers === undefined) return refuse([command, ...argv])
+        const listed = Array.isArray(workers) ? { ok: true, result: { workers } } : { ok: false, error: { code: "runtime_unavailable", message: workers } }
+        return { code: listed.ok ? 0 : 1, stdout: JSON.stringify(listed) + "\n", stderr: "", timedOut: false }
+      }
       appendFileSync(join(tmp, "orca-calls.log"), argv.join(" ") + "\n")
-      const { dispatches } = JSON.parse(readFileSync(join(tmp, "state.json"), "utf8"))
       const id = argv[argv.indexOf("--dispatch") + 1]
       const status = dispatches?.[id]
       const reply = status === undefined ? { ok: false, error: { code: "dispatch_not_found", message: `Dispatch ${id} was not found.` } } : { ok: true, result: { dispatch: { id, status } } }
@@ -94,6 +101,13 @@ export async function sync(items: Json[], extra: string[] = [], opts: { env?: Re
 export function load(): Record<string, Json> {
   const items = (JSON.parse(readFileSync(board, "utf8")) as { items: Json[] }).items
   return Object.fromEntries(items.map((item) => [String(item.id), item]))
+}
+
+// 이 저장소가 띄운 dispatch 를 띄우기 이력에 적는다. 이력에 없는 dispatch 의 줄은 남의 줄이라, 워크트리가 안 보여도 끝내지 않는다
+export function launched(...dispatches: string[]): void {
+  mkdirSync(join(tmp, ".orch/state"), { recursive: true })
+  const rows = dispatches.map((dispatch) => JSON.stringify({ at: "2026-01-01T00:00:00Z", dispatch, worktree: join(tmp, "wt", "x"), spec: join(tmp, "x.md") }) + "\n")
+  writeFileSync(join(tmp, ".orch/state/launch-history.jsonl"), rows.join(""))
 }
 
 export const step = (text: string, done: boolean): Json => ({ text, done })

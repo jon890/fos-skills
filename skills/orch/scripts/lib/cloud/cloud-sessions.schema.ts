@@ -9,7 +9,7 @@ import type { InputSize } from "../launch/work-assignments.schema.ts"
 
 export const STORED = {
   path: "store/workers/cloud-sessions.json",
-  summary: "클라우드 작업의 제공자, 상태, PR과 알림, Claude 세션 주소와 추가 지시, Codex 실행 결과와 PR 생성 시도, 인계를 기록한다.",
+  summary: "클라우드 작업의 제공자, 상태, PR과 알림, Claude 세션 주소와 추가 지시, Codex 실행 결과와 답의 설명, PR 생성 시도, 인계를 기록한다.",
   cleanup: "지우지 않는다. 끝나지 않은 작업은 `orch worker cloud-done --id <id>` 로 끝낸다.",
 }
 
@@ -91,6 +91,8 @@ export type CodexProgress = {
   hasDiagnostic?: boolean
   result?: "done" | "decision" | "stopped" | "invalid"
   head?: string
+  // 완료 답의 설명. 환경 값, 식별자, 주소를 가린 뒤 남긴다(codex-text.ts)
+  text?: { title?: string; summary?: string; checks?: string }
   intentAt?: number
   handoff?: string
   remote?: "있음" | "없음" | "미확인"
@@ -259,6 +261,7 @@ function validCodex(row: Record<string, unknown>): boolean {
     (c.result === undefined || ["done", "decision", "stopped", "invalid"].includes(String(c.result))) &&
     (c.result !== "done" || (text(c.head) && /^[a-f0-9]{40}$/.test(c.head) && time(c.turnAt) && time(c.finishedAt))) &&
     texts(c.reviews) &&
+    (c.text === undefined || (isObject(c.text) && [c.text.title, c.text.summary, c.text.checks].every(optional(text)))) &&
     [c.ciHead, c.conflictHead, c.reviewHead].every(optional(text)) &&
     [c.late, c.merged, c.hasDiagnostic].every(optional((v) => typeof v === "boolean")) &&
     (c.remote === undefined || ["있음", "없음", "미확인"].includes(String(c.remote)))

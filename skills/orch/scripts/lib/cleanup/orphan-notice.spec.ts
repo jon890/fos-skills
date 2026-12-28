@@ -12,8 +12,8 @@ import { ProcessTable } from "../../../tests/fixtures/process-table.ts"
 import { loopFile, registerRun } from "../coordinator/loop.ts"
 import { saveText } from "../fs.ts"
 import { recordLaunch } from "../launch/launched.ts"
-import { sendOrphanNotice, sendOtherRepoNotice } from "./orphan-notice.ts"
-import { GRACE_MS, loadEntries, saveEntries } from "./orphan-record.ts"
+import { sendOrphanNotice, sendOtherRepoNotice, sendTempNotice } from "./orphan-notice.ts"
+import { GRACE_MS, loadEntries, loadOrphans, saveEntries } from "./orphan-record.ts"
 import type { Entries } from "./orphans.schema.ts"
 
 let orca: OrcaRuns
@@ -195,5 +195,103 @@ describe("여러 Run 으로 나눠 보내기", () => {
     orca.refuses.clear()
     await notify()
     assert.deepEqual(receivers(), ["run_loop", "run_owner"])
+  })
+})
+
+describe("하루 셈", () => {
+  const START = Date.parse("2026-12-28T00:00:00Z")
+  const old = new Date(START - GRACE_MS - 1000).toISOString()
+  const temp = { run: null, reason: null, left: [], rest: 0, why: "work" as const, unowned_since: old }
+  const branchEntry = (name: string, over: Partial<Entries[string]>): Entries => ({
+    [`branch:${name}`]: { verdict: "notify", reasons: ["까닭"], path: null, branch: name, first_seen: old, notified_at: old, ...over },
+  })
+  const put = (entries: Entries, patch: Parameters<typeof saveEntries>[2] = {}) => world(() => saveEntries(fx.repo, entries, patch))
+  const saved = () => world(() => loadOrphans(fx.repo))
+  let texts: string[]
+  // 셈을 시작한 때부터 days 일 뒤에 보낸다
+  const send = (days: number, fail = false) =>
+    world(() =>
+      sendTempNotice(fx.repo, "run_loop", START + days * GRACE_MS, (_kind, _pr, text) => {
+        if (fail) throw new Error("보내지 못했다")
+        texts.push(text)
+      }),
+    )
+
+  beforeEach(() => {
+    texts = []
+  })
+
+  test("지운 수와 남긴 수를 까닭마다 묶어 한 줄로 내고, 보관한 커밋의 되살리는 명령을 붙인다. 하루에 한 번이고 다음 날은 새로 센다", async () => {
+    put({
+      ...branchEntry("a", { cause: "changes" }),
+      ...branchEntry("b", { cause: "commits" }),
+      ...branchEntry("c", { cause: "commits" }),
+      ...branchEntry("fresh", { cause: "commits", first_seen: new Date(START).toISOString() }),
+      ...branchEntry("planned", { verdict: "delete" }),
+      ...branchEntry("stuck", { verdict: "delete", blocked: "거부" }),
+    })
+    assert.equal(await send(0), 0)
+    put(
+      world(() => loadEntries(fx.repo)),
+      { removed: { base: 2, remote: 1, local: 0, restore: ["git fetch x"] } },
+    )
+    assert.equal(await send(0.5), 0)
+    await assert.rejects(send(1, true))
+    assert.equal(await send(1), 1)
+    assert.equal(await send(1.1), 0)
+    assert.deepEqual(texts[0].split("\n"), [
+      "하루 셈: 지움 3개(기준 브랜치에 있던 커밋 2, 원격에 있던 커밋 1), 남김 5개(고친 파일 1, 이 컴퓨터에만 있는 커밋 3, 지우려다 막힘 1)",
+      "보관한 커밋 되살리기:",
+      "- git fetch x",
+    ])
+    assert.equal(saved().removed, undefined)
+    assert.equal(await send(2), 0, "지운 것도 늘어난 것도 없으면 보내지 않는다")
+    assert.equal(texts.length, 1)
+  })
+
+  test("지운 것이 없고 남긴 것이 전날보다 늘었으면 그 사실을 적는다. 그대로거나 줄었으면 알리지 않는다", async () => {
+    put({ ...branchEntry("a", { cause: "changes" }), ...branchEntry("b", { cause: "changes" }) })
+    await send(0)
+    put(branchEntry("a", { cause: "changes" }))
+    assert.equal(await send(1), 0)
+    put({ ...branchEntry("a", { cause: "changes" }), ...branchEntry("b", { cause: "commits" }) })
+    assert.equal(await send(1.5), 0)
+    assert.equal(await send(2), 1)
+    assert.deepEqual(texts, ["하루 셈: 지움 0개, 남김 2개(고친 파일 1, 이 컴퓨터에만 있는 커밋 1). 지운 것은 없고 남긴 것이 전날보다 1개 늘었다"])
+  })
+
+  test("남긴 임시 워크트리의 알림이 있는 날은 그 알림에 함께 넣어 하나만 보낸다", async () => {
+    const path = join(fx.repo, "worktrees", "repo", "temp-a")
+    put({ [path]: { verdict: "notify", reasons: ["커밋 안 된 변경 1개"], path, branch: "", cause: "changes", temp } })
+    assert.equal(await send(0), 1)
+    assert.ok(!texts[0].includes("하루 셈"), "하루를 세기 전이다")
+    assert.equal(await send(1), 1)
+    assert.equal(texts.length, 2)
+    assert.match(texts[1], /^하루 셈: 지움 0개, 남김 1개\(고친 파일 1\)\n임시 워크트리 1개를/)
+  })
+
+  test("셈을 시작한 때와 임시 워크트리를 알린 때가 달라도 하루 셈이 빠지지 않고, 알림은 하루에 하나다", async () => {
+    const path = join(fx.repo, "worktrees", "repo", "temp-a")
+    put({ [path]: { verdict: "notify", reasons: ["커밋 안 된 변경 1개"], path, branch: "", cause: "changes", temp } }, { temp_notified_at: new Date(START - GRACE_MS / 2).toISOString() })
+    for (let hour = 0; hour < 24 * 5; hour++) await send(hour / 24)
+    assert.equal(texts.length, 5)
+    assert.deepEqual(
+      texts.map((text) => text.startsWith("하루 셈")),
+      [false, true, true, true, true],
+    )
+  })
+
+  test("루프가 꺼진 저장소의 셈은 저장소의 알림을 받을 Run 하나에 보낸다", async () => {
+    put(branchEntry("a", { cause: "changes" }))
+    const other = (days: number) => world(() => sendOtherRepoNotice(fx.repo, "run_loop", START + days * GRACE_MS))
+    assert.equal((await other(0)).notified, 0)
+    put(
+      world(() => loadEntries(fx.repo)),
+      { removed: { base: 1, remote: 0, local: 0, restore: [] } },
+    )
+    assert.equal((await other(1)).notified, 1)
+    assert.equal((await other(1)).notified, 0)
+    assert.deepEqual(receivers(), ["run_loop"])
+    assert.ok(orca.sent[0].body.includes("하루 셈: 지움 1개"), orca.sent[0].body)
   })
 })
