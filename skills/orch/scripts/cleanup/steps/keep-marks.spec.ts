@@ -213,10 +213,14 @@ describe("조건이 찬 남김 표시", () => {
   function onReleaseSaved(path: string, act: () => void): void {
     const run = fx.git.run
     let done = false
+    let reading = false
     fx.git.run = (args, call) => {
-      if (!done && saved().released?.[path]) {
-        done = true
-        act()
+      if (!done && !reading) {
+        // 기록을 읽는 데도 git 을 부를 수 있다
+        reading = true
+        done = saved().released?.[path] !== undefined
+        reading = false
+        if (done) act()
       }
       return run.call(fx.git, args, call)
     }
@@ -240,6 +244,14 @@ describe("조건이 찬 남김 표시", () => {
       assert.equal(saved().released, undefined)
       assert.ok(saved().marks![path].stuck, "새로 건 표시는 조건 없는 표시다")
     })
+
+  test("유예를 저장하는 사이 폴더가 사라졌으면 풀지 않는다", async () => {
+    const path = spent("moved")
+    keepPast(path)
+    onReleaseSaved(path, () => renameSync(path, `${path}-away`))
+    has(await judge(), `남김 표시를 풀지 않는다 ${path}: 확인하는 사이 폴더나 그 안의 .git 이 사라졌다`)
+    assert.ok(world.locks.has(path))
+  })
 
   test("PR 을 묻는 데 걸린 시간만큼 유예가 짧아지지 않는다", async () => {
     const path = spent("slow")

@@ -78,12 +78,15 @@ async function keepReason({ repo, args }: StepContext, shell: Shell, waits: Retu
   if (waiting.state !== "pass") return waiting.reason
   const broken = brokenOwnerReason(repo)
   if (broken) return broken
+  const held = heldReason(repo, path)
+  if (held) return held
+  // 앞의 확인을 하는 사이 셸이 일을 시작했을 수 있어 닫기 바로 앞에서 마지막으로 본다
   const shells = verifyShells(path)
   if ("keep" in shells) return shells.keep
-  return shells.close.includes(handle) ? heldReason(repo, path) : "터미널이 이미 닫혔다"
+  return shells.close.includes(handle) ? null : "터미널이 이미 닫혔다"
 }
 
-// 워크트리를 남기기로 한 이유. 대상을 모은 뒤 표시했을 수 있어 닫기 직전에 새로 읽는다. 없으면 null 이다
+// 워크트리를 남기기로 한 이유. 대상을 모은 뒤 표시했을 수 있어 새로 읽는다. 없으면 null 이다
 function heldReason(repo: string, path: string): string | null {
   const marks = lockedWorktrees(repo)
   if (!marks) return "남김 표시를 읽지 못했다"

@@ -36,6 +36,9 @@ function prStates(repo: string, records: readonly (KeepRecord | null)[]): Map<st
   return states
 }
 
+// 워크트리의 `.git` 이 보이는지
+const hasTree = (path: string): boolean => existsSync(join(path, ".git"))
+
 const orUndefined = <T extends object>(value: T): T | undefined => (Object.keys(value).length ? value : undefined)
 
 // entries 는 이번 판정의 항목이다. 푸는 워크트리의 항목은 표시한 것으로 판정돼 이미 빠졌고, 판정한 뒤에 바뀐 것까지 지워 유예를 처음부터 센다
@@ -52,9 +55,7 @@ export function releaseMarks(repo: string, entries: Entries, apply: boolean, log
     const until = record?.until ?? null
     const state = judgeMark(lock, until, until && "pr" in until ? states.get(prKey(until)) : undefined, now)
     // 떼어 둔 디스크처럼 `.git` 이 보이지 않는 워크트리는 표시가 없으면 git worktree prune 이 등록과 HEAD 를 바로 지운다. git 은 폴더가 아니라 `.git` 을 본다
-    return state.kind === "release" && !existsSync(join(path, ".git"))
-      ? { kind: "stuck", why: `조건은 찼지만(${state.why}) 폴더나 그 안의 .git 이 없어 풀지 않았다. 풀면 git 이 등록을 지운다` }
-      : state
+    return state.kind === "release" && !hasTree(path) ? { kind: "stuck", why: `조건은 찼지만(${state.why}) 폴더나 그 안의 .git 이 없어 풀지 않았다. 풀면 git 이 등록을 지운다` } : state
   }
   const found = read.map((mark) => ({ ...mark, state: judge(mark) }))
   const saved = loadOrphans(repo)
@@ -80,6 +81,10 @@ export function releaseMarks(repo: string, entries: Entries, apply: boolean, log
     // released 는 그대로 둔다. 다시 표시한 것이면 다음 차례가 지우고, 푼 것이면 하루 더 남을 뿐이다
     if (!sameKeep(repo, record)) {
       log(`남김 표시를 풀지 않는다 ${path}: 확인하는 사이 표시가 바뀌었다`)
+      continue
+    }
+    if (!hasTree(path)) {
+      log(`남김 표시를 풀지 않는다 ${path}: 확인하는 사이 폴더나 그 안의 .git 이 사라졌다`)
       continue
     }
     const done = git(repo, "worktree", "unlock", path)

@@ -192,4 +192,22 @@ describe("끝난 일의 빈 터미널", () => {
     has(await sweep(), "자식이 있는 셸")
     assert.deepEqual(closed(), [])
   })
+
+  test("남김 표시를 읽는 사이 셸이 명령을 시작했으면 닫지 않는다", async () => {
+    during(() => {
+      const run = fx.git.run
+      let started = false
+      fx.git.run = (args, call) => {
+        const listed = run.call(fx.git, args, call)
+        if (!started && args.includes("worktree") && args.includes("--porcelain")) {
+          started = true
+          fx.processes.push({ pid: 951, ppid: Number(fx.processes[0].pid), cwd: path, command: "npm test", terminal: "term_1" })
+          saveNow()
+        }
+        return listed
+      }
+    })
+    has(await sweep(), "자식이 있는 셸")
+    assert.deepEqual(closed(), [])
+  })
 })
