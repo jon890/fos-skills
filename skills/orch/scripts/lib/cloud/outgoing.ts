@@ -35,9 +35,13 @@ function inside(rest: string): string | null {
   // 문장 끝의 마침표만 뗀다. `/..` 의 점은 경로다
   const [, path, tail] = /^(.*?)((?:(?<![./])\.)?[:!?]*)$/.exec(rest)!
   const to = posix.normalize(path.replace(/^\/+/, "") || ".")
-  if (to === ".." || to.startsWith("../")) return null
+  // `..` 뒤에 조사나 강조 표시가 붙은 것도 저장소 밖이다
+  if (/^\.\.(?![\w.-])/.test(to)) return null
   return `${to === "." || to === "./" ? ROOT : to}${tail}`
 }
+
+// 뒤에 붙은 괄호가 설명인지. `app(1)` 이나 `app(사본)/a.md` 는 옆에 둔 다른 폴더다
+const noted = (text: string): boolean => /^\((?=[가-힣])[^)\n]*\)(?![\w./가-힣-])/.test(text)
 
 // `app copy/a.md` 나 `app copy 2/a.md` 처럼 빈칸 뒤가 폴더 이름의 나머지일 수 있는지. 따옴표 안이면 닫는 곳까지 본다
 function namedOn(before: string, after: string): boolean {
@@ -55,6 +59,8 @@ export function repoRelative(text: string, repo: string): string {
     const found = new RegExp(`(?:file://(?:localhost)?|${START})${literal(root)}([^${END}]*)`, "gm")
     text = text.replace(found, (whole, rest: string, at: number, all: string) => {
       if (rest === "" && namedOn(all[at - 1] ?? "", all.slice(at + whole.length))) return whole
+      const paren = rest.startsWith("/") ? -1 : rest.indexOf("(")
+      if (paren >= 0 && !noted(all.slice(at + whole.length - rest.length + paren))) return whole
       return inside(rest) ?? whole
     })
   }

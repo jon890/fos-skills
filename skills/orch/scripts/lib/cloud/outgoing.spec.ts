@@ -25,7 +25,23 @@ test("저장소 안의 절대 경로만 상대 경로로 바꾸고, 밖을 가�
     [`\`cd ${repo} && cat src/a.ts\``, "`cd ./ && cat src/a.ts`"],
   ])
     assert.equal(relative(from), to)
-  const others = ["-notes/a.md", ".old/a.md", "/../other/a.md", "노트/a.md", " copy/a.md", " copy 2/a.md", "@v2/a.md", "/..", "/src/../.."].map((rest) => repo + rest)
+  const others = [
+    "-notes/a.md",
+    ".old/a.md",
+    "/../other/a.md",
+    "노트/a.md",
+    " copy/a.md",
+    " copy 2/a.md",
+    "@v2/a.md",
+    "/..",
+    "/src/../..",
+    "/..에서",
+    "/..**",
+    "(1)/a.md",
+    "(1) 를",
+    "(old)/a.md",
+    "(사본)/a.md",
+  ].map((rest) => repo + rest)
   for (const text of [...others, `\`${repo} my old copy/a.md\``, `/other${repo}/a.md`, "https://example.com/a.md"]) assert.equal(relative(text), text)
 })
 
