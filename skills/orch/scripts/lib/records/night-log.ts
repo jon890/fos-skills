@@ -13,7 +13,7 @@ import { stateFile, type StateFile } from "../state-layout.ts"
 import { emptyProgress, parseProgress, type Progress } from "./night-log.schema.ts"
 import { parseRecord, SECTION_ORDER, SECTIONS, TITLE, type Item, type NightRecord } from "./night-record.schema.ts"
 
-export { emptyRecord, parseRecord, SECTION_ORDER, SECTIONS, type Item, type NightRecord, type Parsed, type Section } from "./night-record.schema.ts"
+export { askText, emptyRecord, parseAsk, parseRecord, renderAsk, SECTION_ORDER, SECTIONS, type AskParts, type Item, type NightRecord, type Parsed, type Section } from "./night-record.schema.ts"
 
 export const NIGHT_TIME_ZONE = "Asia/Seoul"
 export const NIGHT_BOUNDARY_HOUR = 6
