@@ -122,7 +122,7 @@ test("정할 것 묻기 절차는 새로 고침, 후보 대조, 네 묶음 보�
   assert.match(lines[1], /^1\. orch board refresh --ask 를 부른다/)
   assert.match(lines[2], /^2\. .*이유와 마지막 상태.*질문에서 뺀다/)
   assert.match(lines[3], /^3\. .*후보로만 낸 것.*대조해 orch board 명령으로 고친다/)
-  assert.match(lines[4], /^4\. 사용자가 할 것, 막고 있는 것, 진행 중, 이번에 정리한 것.*표 하나로/)
+  assert.match(lines[4], /^4\. 명령이 낸 사용자가 할 것, 막고 있는 것, 진행 중, 이번에 정리한 것.*표 하나로/)
   assert.match(lines[5], /^5\. .*사용자가 정할 것만.*이미 정했거나 외부 답을 기다리는 것은 빼고/)
   assert.match(lines[6], /^6\. .*AskUserQuestion/)
   has(DECIDE_PROMPT, ["내가 정할 것만", "이번에도 못 읽으면", "질문에서 빼", "표 하나로"])
