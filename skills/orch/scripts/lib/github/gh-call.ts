@@ -174,16 +174,18 @@ export function gh(args: string[], opts: GhOptions = {}): GhResult {
   })
   // REST 가 연결에 실패해 이번 틱이 막혔으면 gh pr 도 건너뛴다. 건너뜀 대신 첫 실패의 이유를 돌려준다
   if (rest && (rest.code === 0 || ghTickOffline())) return rest
-  return limit ? withEarlierReset(graphql, limit) : graphql()
+  return limit ? withEarlierReset(graphql, limit, opts.host ?? "github.com") : graphql()
 }
 
 // REST 와 GraphQL 이 모두 한도로 막혔으면 더 빨리 풀리는 쪽의 시각을 알린다. 그때 다시 물으면 풀린 쪽으로 읽는다.
 // 먼저 풀린다던 쪽이 다시 거절할 수 있어 예외에는 늦은 쪽의 시각도 싣는다. 머지 큐가 그 전의 거절을 대기 횟수로 세지 않는다(queue/steps/limit.ts)
 type RestLimit = { until: number; resource: string; reserved?: ReserveHold }
 
-function withEarlierReset(graphql: () => GhResult, rest: RestLimit): GhResult {
+// REST 를 다른 서비스의 몫 때문에 쉬었으면, GraphQL 이 다른 까닭으로 실패해도 쉰 조회를 받는 범위에는 쉰 것으로 던진다. 쉬지 않았으면 REST 가 답했을 조회다
+function withEarlierReset(graphql: () => GhResult, rest: RestLimit, host: string): GhResult {
   try {
     const result = graphql()
+    if (result.code !== 0 && rest.reserved && retryableErrors.getStore() === "reserve") throwOnGhReserve(rest.reserved, host)
     if (result.rateLimitedUntil === undefined || result.rateLimitedUntil <= rest.until) return result
     return { ...result, rateLimitedUntil: rest.until, reserved: rest.reserved, stderr: `${rest.reserved ? reservedLine(rest.reserved) : rateLimitedLine(rest.until)}\n${result.stderr}` }
   } catch (error) {

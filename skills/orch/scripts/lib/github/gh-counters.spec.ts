@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { test, type TestContext } from "node:test"
-import { fail, ghRestWorld } from "../../../tests/helpers/gh-rest-world.ts"
+import { fail, ghRestWorld, LIMITED } from "../../../tests/helpers/gh-rest-world.ts"
 import { gh, GhRateLimit, reservedError, withGhRateLimitErrors, withGhReserveErrors } from "./gh.ts"
 import { withGhCaller } from "./gh-caller.ts"
 import type { GhCounterShare } from "./gh-counters.schema.ts"
@@ -44,6 +44,21 @@ test("두 카운터의 창이 같은 때 시작했으면 사용 수가 갈리는
   share = noteResponse(share, "pulls", seen(2001, SEC + 3600), NOW + 10 * MIN + 2000)
   assert.ok(apart(share, "pulls", "files"))
   assert.equal(counterOf(share, "pulls")?.used, 2001)
+})
+
+test("같은 조회의 사용 수가 얼마나 빨리 늘었든 같은 카운터고, REST 가 아닌 자원은 초기화 시각이 같으면 늘 한 카운터다", () => {
+  let share = noteResponse(empty, "pulls", seen(500, SEC + 3600), NOW)
+  share = noteResponse(share, "files", seen(1000, SEC + 1200), NOW)
+  share = noteResponse(share, "pulls", seen(4500, SEC + 3600), NOW + MIN)
+  assert.deepEqual(share.counters.map((counter) => counter.remaining).toSorted(), [4000, 500])
+  assert.ok(apart(share, "pulls", "files"))
+  const graphql = (used: number) => ({ ...seen(used, SEC + 1200), resource: "graphql" })
+  share = noteResponse(empty, "api graphql a", graphql(3900), NOW)
+  share = noteResponse(share, "api graphql b", graphql(4900), NOW + MIN)
+  assert.deepEqual(
+    share.counters.map((counter) => counter.remaining),
+    [100],
+  )
 })
 
 test("초기화 시각이 지난 카운터는 버리고 새 응답으로 다시 안다", () => {
@@ -132,6 +147,23 @@ test("몫 쉼만 던지는 범위에서는 한도 초과와 다른 실패를 지
   assert.equal(limited.code, 1)
   assert.match(limited.stderr, /^RATE-LIMITED /)
   assert.throws(() => withGhRateLimitErrors(() => w.pull(2)), GhRateLimit)
+})
+
+test("REST 조회를 쉰 뒤 GraphQL 이 다른 까닭으로 실패해도, 몫 쉼을 던지는 범위에는 쉰 것으로 알리고 답을 받으면 그 답을 쓴다", (t) => {
+  const w = world(t)
+  w.pull(1)
+  const view = (n: number) => w.rest.run(() => withGhCaller("loop checkCi", () => gh(["pr", "view", String(n), "--json", "state"], { cwd: w.rest.repo })))
+  let n = 30
+  for (const answer of [LIMITED, fail("error connecting to api.github.com\n")]) {
+    w.rest.graphql = () => answer
+    assert.throws(() => withGhReserveErrors(() => view(++n)), reservedError, answer.stderr)
+    assert.equal(view(++n).code, 1)
+  }
+  t.mock.timers.setTime(NOW + 15 * MIN)
+  w.rest.graphql = () => ({ code: 0, stdout: '{"state":"OPEN"}', stderr: "", timedOut: false })
+  w.rest.rateLimit = () => ({ resources: {} })
+  const answered = withGhReserveErrors(() => view(50))
+  assert.equal(answered.code, 0, answered.stderr)
 })
 
 test("한쪽 카운터가 한도 초과로 거절돼도 다른 카운터의 조회는 나간다", (t) => {

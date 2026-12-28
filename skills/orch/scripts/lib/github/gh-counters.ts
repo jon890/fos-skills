@@ -4,7 +4,9 @@
 // 다른 쪽이다. 어느 조회가 어느 쪽인지 코드에 적지 않는다. 조회 종류(queryKind)마다 마지막 응답의 카운터를 기억한다(머신 폴더의 github/counters.json. 형식은 gh-counters.schema.ts).
 // 같은 카운터로 보는 조건은 셋이다(sameCounter).
 //   자원이 같다. 초기화 시각이 RESET_JITTER_SEC 안이다(같은 카운터도 응답마다 1초쯤 다르다).
-//   사용 수가 앞 응답에서 이어진 값이다. 오래 쉰 뒤에는 두 카운터의 창이 같은 때 시작해 초기화 시각만으로는 나뉘지 않는다.
+//   REST 는 사용 수가 앞 응답에서 이어진 값이다. 오래 쉰 뒤에는 두 카운터의 창이 같은 때 시작해 초기화 시각만으로는 나뉘지 않는다.
+//   같은 조회 종류의 앞 카운터면 얼마나 늘었든 이어진 것으로 본다. 다른 서비스가 몰아 쓰는 때 카운터가 없는 둘로 갈리면 몫을 지키지 못한다.
+//   카운터가 둘인 것을 본 자원은 REST 뿐이라, 나머지는 자원과 초기화 시각만 본다.
 // 초기화 시각이 지난 카운터는 버린다. 그 뒤의 첫 조회는 나가고, 그 응답이 새 창을 알려 준다.
 //
 // 남길 몫(reserveHold): 머신 설정 limits.github_rest_reserve, limits.github_graphql_reserve 가 있으면, 카운터의 남은 수가 그보다 적은 동안 자동 조회를
@@ -47,10 +49,12 @@ export function counterHeaders(text: string): CounterHeaders | null {
 
 const live = (counter: GhCounter, now: number) => counter.reset * 1000 > now
 
-function sameCounter(counter: GhCounter, seen: CounterHeaders, now: number): boolean {
+// own 은 같은 조회 종류가 마지막으로 든 카운터인가
+function sameCounter(counter: GhCounter, own: boolean, seen: CounterHeaders, now: number): boolean {
   if (counter.resource !== seen.resource || Math.abs(counter.reset - seen.reset) > RESET_JITTER_SEC) return false
+  if (counter.resource !== "core") return true
   const grown = LATE_USED + (Math.max(0, now - counter.at) / 1000) * USED_PER_SEC
-  return seen.used >= counter.used - LATE_USED && seen.used <= counter.used + grown
+  return seen.used >= counter.used - LATE_USED && (own || seen.used <= counter.used + grown)
 }
 
 // 응답 하나를 더한 기록. 맞는 카운터가 여럿이면 사용 수가 가까운 쪽이다
@@ -58,7 +62,7 @@ export function noteResponse(share: GhCounterShare, kind: string, seen: CounterH
   const counters = share.counters.filter((counter) => live(counter, now))
   const kinds = Object.fromEntries(Object.entries(share.kinds).filter(([, id]) => counters.some((counter) => counter.id === id)))
   if (seen.reset * 1000 <= now) return { ...share, counters, kinds }
-  const [match] = counters.filter((counter) => sameCounter(counter, seen, now)).toSorted((a, b) => Math.abs(a.used - seen.used) - Math.abs(b.used - seen.used))
+  const [match] = counters.filter((counter) => sameCounter(counter, counter.id === kinds[kind], seen, now)).toSorted((a, b) => Math.abs(a.used - seen.used) - Math.abs(b.used - seen.used))
   if (match) {
     const next = { ...match, limit: seen.limit, used: Math.max(match.used, seen.used), remaining: Math.min(match.remaining, seen.remaining), at: now }
     return { ...share, counters: counters.map((counter) => (counter === match ? next : counter)), kinds: { ...kinds, [kind]: match.id } }
