@@ -108,8 +108,8 @@ export class LimitWaits {
     const backoff = now + (reset !== undefined && step === 0 ? 1 : BACKOFF_SEC[step]) * 1000
     // 늦은 쪽이 풀리면 그쪽으로 읽을 수 있으므로 그보다 오래 자지 않는다
     const least = free ? Math.min(backoff, this.freeUntil + 1000) : backoff
-    // 같은 한도를 기다린 다른 큐와 한꺼번에 다시 시작하지 않게 풀리는 시각 뒤를 흩는다
-    const opens = reset === undefined || reset <= now ? 0 : reset + 1000 + resumeDelay(stepContext)
+    // 같은 한도를 기다린 다른 큐와 한꺼번에 다시 시작하지 않게 풀리는 시각 뒤를 흩는다. 이미 요청한 머지의 확인과 뒤처리는 늦추지 않는다
+    const opens = reset === undefined || reset <= now ? 0 : reset + 1000 + (this.asked ? 0 : resumeDelay(stepContext))
     const until = Math.min(Math.max(least, opens), now + MAX_WAIT_MS)
     const at = clock(until)
     log(

@@ -314,6 +314,15 @@ describe("대기 하나", () => {
     }
   })
 
+  test("이미 머지를 요청했으면 한도가 풀리자마자 확인과 뒤처리를 이어가고 흩지 않는다", async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-23T00:00:00Z") })
+    const w = world(t)
+    w.stepContext.resumeSpread = () => 30_000
+    const refused = new GhRateLimit("github.com", "graphql", Date.now() + 1200_000, false)
+    await quiet(t, () => new LimitWaits(w.stepContext, w.state, "1", true).wait(refused, "머지 결과를 확인"))
+    assert.equal(w.total(), 1201)
+  })
+
   test("사람이 터미널에서 직접 부른 명령은 흩지 않는다", (t) => {
     const context: StepContext = { script: "", here: "", sleepScale: 1 }
     t.mock.method(Math, "random", () => 0.5)
