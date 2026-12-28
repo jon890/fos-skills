@@ -449,11 +449,14 @@ test("대기 목록으로 돌아가는 작업은 그 지시서만 막고 다른 
   assert.equal(cloudRefusal(world.repo, null), null)
 })
 
-test("Codex 구현 단계에 전용 대기를 요청하면 맥에서 시작하는 방법을 안내한다", () => {
-  const implementation = cloudSpec(world.repo, "implementation", {
+test("Codex 전용 지시서는 cloud.codex.enabled 를 켠 저장소에서만 기다리고 Claude 계정 설정은 보지 않는다", () => {
+  const only = cloudSpec(world.repo, "implementation", {
     lines: ["cloud: only", "worker: { agent: codex, model: gpt-5.6, effort: medium, row: small-fix, reason: 작은 변경, outside: 테스트 }", "loop: { spec: docs/spec.md, stages: implementation }"],
   })
-  assert.match(cloudRefusal(world.repo, implementation) ?? "", /구현 단계는 cloud 표시를 지우고/)
+  assert.match(cloudRefusal(world.repo, only) ?? "", /cloud\.codex\.enabled 가 꺼져 있다/)
+  world.config({ cloud: { enabled: true, codex: { enabled: true } } })
+  world.machine({})
+  assert.equal(cloudRefusal(world.repo, only), null)
 })
 
 test("클라우드에서만 시작하는 지시서는 머신 설정이 틀리면 멈추지 않고 거부 이유를 낸다", () => {

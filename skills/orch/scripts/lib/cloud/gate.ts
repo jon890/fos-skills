@@ -6,8 +6,6 @@
 //             저장소 경로로 다시 구하면 ORCH_DIR 이 자기 기록을 가리켜 다른 저장소의 작업을 놓친다.
 //             루트는 실제 경로로 적는다. 끝 슬래시나 링크를 거친 글자로 적으면 같은 기록이 두 줄이 되어 도는 작업을 두 번 센다.
 //             적는 일과 루프가 맞추는 일은 cloud/launch.lock 안에서 한다. 루트가 없어진 줄은 세는 쪽이 잠금 없이도 지운다. 머신 폴더를 지우면 루프가 다시 적을 때까지 그 저장소를 세지 못한다.
-import { readKeys } from "../../core/config-zone.ts"
-import { loadConfig } from "../config.ts"
 import { loadMachineSection } from "../machine/machine-config.ts"
 import { cloudSessionExhausted, cloudWeekly, readCodexOrcaLimits } from "../accounts/codex-orca-limits.ts"
 import { parseAccountList, selectedCodexAccount } from "../accounts/worker-account.ts"
@@ -45,9 +43,9 @@ import type { SpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import { parseCloudActive, type CloudActive } from "./cloud-active.schema.ts"
 import { startPhase, unconfirmed } from "./confirm.ts"
 import { memoryNote, recallLimits, rememberLimits } from "./limit-memory.ts"
-import { ACCOUNT_FIX, cloudEnabled, cloudRecords, counted, ENABLE_FIX, unfinished, type CloudRecord } from "./records.ts"
+import { ACCOUNT_FIX, cloudEnabled, cloudRecords, CODEX_ENABLE_FIX, codexEnabled, counted, ENABLE_FIX, unfinished, type CloudRecord } from "./records.ts"
 
-export { cloudEnabled } from "./records.ts"
+export { cloudEnabled, codexEnabled } from "./records.ts"
 
 // fix 는 기다려도 풀리지 않는 이유를 고칠 방법이다. 없으면 자리나 한도처럼 기다리면 풀릴 수 있다. 클라우드에서만 시작하는 작업(cloud: only)이 기다릴지 정할 때만 쓴다
 export type Verdict<T = unknown> = ({ ok: true } & T) | { ok: false; reason: string; fix?: string }
@@ -138,8 +136,10 @@ export function cloudSpecProblems(meta: SpecFrontmatter, _defaultBranch?: string
     )
   }
   if (meta.worker.agent === "codex") {
-    if (meta.cloud === "only" || meta.loop.none === undefined) found.push({ path: ["cloud"], text: "Codex 클라우드는 cloud: true 로 표시한 작은 고침만 맡는다" })
     if (!meta.permissions.includes("push")) found.push({ path: ["permissions"], text: "Codex 클라우드에 push 허락이 없다" })
+    // Codex 의 PR 은 맥이 Ready 로 연다. Draft 로 남겨야 하는 일을 받으면 머지 대상이 된다
+    if (meta.merge?.draft !== undefined)
+      found.push({ path: ["merge", "draft"], text: "Codex 클라우드의 PR 은 Draft 로 열지 못한다. `merge.draft` 를 적은 일은 맥에서 띄우거나 worker.agent 를 claude 로 적는다" })
   } else if (meta.worker.agent !== "claude") found.push({ path: ["worker", "agent"], text: "이 에이전트는 클라우드에 맡길 수 없다" })
   if (!meta.permissions.includes("pr-create")) found.push({ path: ["permissions"], text: "클라우드 작업은 PR 로 끝난다. permissions 에 pr-create 가 없다" })
   if (meta.reserve !== undefined) found.push({ path: ["reserve"], text: "번호 예약은 맥에서만 한다. 예약이 있는 지시서는 클라우드에 맡길 수 없다" })
@@ -211,8 +211,9 @@ export function startBase(repo: string, defaultBranch: string, meta: SpecFrontma
 
 // 시작할 브랜치와, 구현 단계 지시서의 스펙과 기술 설계. 지시서 검사와 시작 직전 확인이 함께 쓴다. 작은 작업이면 docs 가 null 이고, pr_base 가 다른 브랜치일 때만 git 을 부른다.
 // 세션은 원격의 그 브랜치에서 시작하므로 작업 폴더나 다른 PR 에만 있는 문서는 없는 것으로 본다. repo 가 받아 둔 origin/<base> 를 읽고 새로 받지 않는다.
-// 설계의 자리는 lib/board/design-table.ts 와 같다. 스펙 옆의 design.md 이고, 없으면 스펙의 `## 기술 설계` 절이다
-export function featureDocs(repo: string, defaultBranch: string, meta: SpecFrontmatter): Verdict<{ docs: FeatureDocs | null }> {
+// 설계의 자리는 lib/board/design-table.ts 와 같다. 스펙 옆의 design.md 이고, 없으면 스펙의 `## 기술 설계` 절이다.
+// at 은 세션이 시작할 커밋이다. 주면 origin/<base> 대신 그 커밋의 문서를 읽는다. 이유에는 브랜치 이름을 그대로 적는다
+export function featureDocs(repo: string, defaultBranch: string, meta: SpecFrontmatter, at?: string): Verdict<{ docs: FeatureDocs | null }> {
   const start = startBase(repo, defaultBranch, meta)
   if (!start.ok) return start
   const { base } = start
@@ -221,10 +222,11 @@ export function featureDocs(repo: string, defaultBranch: string, meta: SpecFront
   const spec = posix.normalize(given)
   if (/^(?:\/|~|\.\.(?:\/|$))/.test(spec)) return { ok: false, reason: `스펙 \`${given}\` 이 저장소 안의 경로가 아니다`, fix: "loop.spec 에 저장소 루트에서 시작하는 상대경로를 적는다" }
   const ref = `origin/${base}`
-  if (git(repo, ["rev-parse", "--verify", "-q", `${ref}^{commit}`]).code !== 0) return { ok: false, reason: `${ref} 를 읽지 못해 스펙과 기술 설계를 확인하지 못했다` }
+  const from = at ?? ref
+  if (git(repo, ["rev-parse", "--verify", "-q", `${from}^{commit}`]).code !== 0) return { ok: false, reason: `${ref} 를 읽지 못해 스펙과 기술 설계를 확인하지 못했다` }
   const read = (path: string): string | null => {
-    if (git(repo, ["cat-file", "-t", `${ref}:${path}`]).stdout.trim() !== "blob") return null
-    const shown = git(repo, ["show", `${ref}:${path}`])
+    if (git(repo, ["cat-file", "-t", `${from}:${path}`]).stdout.trim() !== "blob") return null
+    const shown = git(repo, ["show", `${from}:${path}`])
     return shown.code === 0 ? shown.stdout : null
   }
   const text = read(spec)
@@ -516,51 +518,84 @@ function activeRoots(): string[] {
   })
 }
 
-export function codexEnabled(repo: string): boolean {
-  return cloudEnabled(repo) && readKeys(loadConfig(repo), "cloud", ["codex"]).codex?.enabled === true
-}
-
 export type CodexTarget = { env: string; home: string; slug: string }
 
-export function codexRoom(repo: string, slug: string, model: string, now: number, data?: unknown): Verdict<{ target: CodexTarget }> {
-  const no = (reason: string) => ({ ok: false as const, reason })
+const CODEX_TARGET_FIX = "`orch config set cloud.codex --json --machine` 으로 저장소의 env 와 account 를 정한다"
+
+// Codex 설정과 실행 계정 확인. 사람이 고쳐야 하는 이유에는 fix 를 붙이고, 읽기 실패처럼 다음에 풀릴 수 있는 이유에는 붙이지 않는다
+type CodexMachine = NonNullable<ReturnType<typeof loadMachineSection<"cloud">>>["codex"]
+type CodexRepo = NonNullable<CodexMachine>["repos"][string]
+
+const codexNo = (reason: string, fix?: string) => ({ ok: false as const, reason, ...(fix ? { fix } : {}) })
+
+function codexFailure(error: unknown) {
+  return error instanceof ConfigError ? codexNo("머신 설정을 읽지 못했다", error.message) : codexNo("Codex 설정이나 사용량을 읽지 못했다")
+}
+
+function codexConfig(repo: string, slug: string): Verdict<{ target: CodexRepo; max: number }> {
+  if (!codexEnabled(repo)) return codexNo("cloud.codex.enabled 가 꺼져 있다", CODEX_ENABLE_FIX)
+  if (repoIdentity(repo) !== slug) return codexNo("원격 저장소를 확인하지 못했다")
+  const config = loadMachineSection("cloud")?.codex
+  const target = config?.repos[slug]
+  return target ? { ok: true, target, max: config.max ?? 3 } : codexNo("맥 설정 cloud.codex.repos 에 저장소의 환경과 계정이 없다", CODEX_TARGET_FIX)
+}
+
+function codexAccount(target: CodexRepo, list: unknown): Verdict<{ home: string; id: string | null; creatorId: string }> {
+  const accounts = parseAccountList(list, "codex")
+  if (!accounts || !isObject(list)) return codexNo("Codex 계정 목록을 읽지 못했다")
+  const id = target.account === "system-default" ? null : target.account
+  if (id !== null && !accounts.accounts.some((account) => account.id === id)) return codexNo("맥 설정의 Codex 계정이 Orca 에 없다", CODEX_TARGET_FIX)
+  const account = selectedCodexAccount({ ...accounts.result, activeAccountIdsByRuntime: { host: id } })
+  if (!account.home || !account.creatorId || account.id !== id) return codexNo("Codex 실행 계정을 확인하지 못했다")
+  return { ok: true, home: account.home, id, creatorId: account.creatorId }
+}
+
+// 기다려도 풀리지 않는 Codex 설정 문제. 계정 목록만 읽고 자리와 사용량은 보지 않는다
+function codexSetupProblem(repo: string, slug: string): string | null {
   try {
-    if (!codexEnabled(repo) || repoIdentity(repo) !== slug) return no("Codex 클라우드 설정이나 원격 저장소를 확인한다")
-    const config = loadMachineSection("cloud")?.codex
-    const target = config?.repos[slug]
-    if (!target) return no("맥 설정 cloud.codex.repos 에 저장소의 환경과 계정이 없다")
-    const max = config?.max ?? 3
+    const config = codexConfig(repo, slug)
+    const found = config.ok ? codexAccount(config.target, readAccountList("codex")) : config
+    return !found.ok && found.fix ? `${found.reason}. ${found.fix}` : null
+  } catch (error) {
+    const failed = codexFailure(error)
+    return failed.fix ? `${failed.reason}. ${failed.fix}` : null
+  }
+}
+
+export function codexRoom(repo: string, slug: string, model: string, now: number, data?: unknown): Verdict<{ target: CodexTarget }> {
+  try {
+    const config = codexConfig(repo, slug)
+    if (!config.ok) return config
     if (existsSync(activeDir())) {
       const active = activeRecords()
       if (!active.ok) return active
       const total = active.rows.filter((r) => r.codex).length
-      if (total >= max) return no(`Codex 클라우드 동시 수 ${total}/${max}`)
+      if (total >= config.max) return codexNo(`Codex 클라우드 동시 수 ${total}/${config.max}`)
     }
     const before = Date.now()
     const list = data === undefined ? readAccountList() : data
     // 계정 조회 중 새 관측이 도착할 수 있다.
     if (data === undefined) now += Math.max(0, Date.now() - before)
-    const accounts = parseAccountList(list, "codex")
-    if (!accounts || !isObject(list)) return no("Codex 계정 목록을 읽지 못했다")
-    const id = target.account === "system-default" ? null : target.account
-    const account = selectedCodexAccount({ ...accounts.result, activeAccountIdsByRuntime: { host: id } })
-    if (!account.home || !account.creatorId || account.id !== id) return no("Codex 실행 계정을 확인하지 못했다")
-    const used = cloudWeekly(list.rateLimits, id, now)
-    if (used === null) return no("Codex 주간 사용량을 확인하지 못했다")
+    const account = codexAccount(config.target, list)
+    if (!account.ok) return account
+    const { home, id, creatorId } = account
+    const rateLimits = isObject(list) ? list.rateLimits : null
+    const used = cloudWeekly(rateLimits, id, now)
+    if (used === null) return codexNo("Codex 주간 사용량을 확인하지 못했다")
     const cap = loadMachineSection("limits")?.codex_weekly ?? 100
-    if (used === 100) return no("Codex 주간 한도 소진(100%)")
-    if (used >= cap) return no(`Codex 주간 사용량 ${used}% (상한 ${cap}%)`)
-    if (cloudSessionExhausted(list.rateLimits, id, now)) return no("Codex 5시간 한도 소진")
-    const limits = readCodexLimits(account.home, account.creatorId, now, undefined, limitClearedAt("codex"), readCodexOrcaLimits(list.rateLimits, id, now))(model)
-    if (exhaustedWindows(limits.windows, now).length) return no("Codex 실행 계정 한도 소진")
-    return { ok: true, target: { env: target.env, home: account.home, slug } }
-  } catch {
-    return no("Codex 설정이나 사용량을 읽지 못했다")
+    if (used === 100) return codexNo("Codex 주간 한도 소진(100%)")
+    if (used >= cap) return codexNo(`Codex 주간 사용량 ${used}% (상한 ${cap}%)`)
+    if (cloudSessionExhausted(rateLimits, id, now)) return codexNo("Codex 5시간 한도 소진")
+    const limits = readCodexLimits(home, creatorId, now, undefined, limitClearedAt("codex"), readCodexOrcaLimits(rateLimits, id, now))(model)
+    if (exhaustedWindows(limits.windows, now).length) return codexNo("Codex 실행 계정 한도 소진")
+    return { ok: true, target: { env: config.target.env, home, slug } }
+  } catch (error) {
+    return codexFailure(error)
   }
 }
 
 export function codexVerdict(repo: string, model: string, now = Date.now()) {
-  if (!codexEnabled(repo)) return { ok: false as const, reason: "cloud.codex.enabled 가 꺼져 있다" }
+  if (!codexEnabled(repo)) return { ok: false as const, reason: "cloud.codex.enabled 가 꺼져 있다", fix: CODEX_ENABLE_FIX }
   const allowed = cloudRepo(repo)
   if (!allowed.ok) return allowed
   const room = codexRoom(repo, allowed.slug, model, now)
@@ -595,10 +630,15 @@ export function cloudVerdict(repo: string, model: string, now = Date.now()): Ver
 // `cloud: only` 인 지시서를 기다려도 클라우드에서 시작할 수 없는 이유와 고칠 방법. 자리, 한도, 읽기 실패처럼 풀릴 수 있는 이유는 null 이다. 네트워크를 쓰므로 잠금 밖에서 부른다
 export function cloudOnlyProblem(repo: string, meta: SpecFrontmatter): string | null {
   if (handlerFile("before-launch", repo)) return `before-launch 핸들러가 있는 저장소는 맥에서만 띄운다. ${MAC_FIX}`
-  const account = cloudAccount()
-  if (!account.ok && account.fix) return `${account.reason}. ${account.fix}`
+  const codex = meta.worker.agent === "codex"
+  if (!codex) {
+    const account = cloudAccount()
+    if (!account.ok && account.fix) return `${account.reason}. ${account.fix}`
+  }
   const allowed = cloudRepo(repo)
   if (!allowed.ok && allowed.fix) return `${allowed.reason}. ${allowed.fix}`
+  const setup = codex && allowed.ok ? codexSetupProblem(repo, allowed.slug) : null
+  if (setup) return setup
   const [problem] = cloudSpecProblems(meta)
   if (problem) return `${problem.text}. 지시서를 고친다`
   // 기본 브랜치를 읽지 못했으면 pr_base 와 문서는 시작 직전에 다시 본다
