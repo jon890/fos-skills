@@ -42,6 +42,7 @@
 //     출근한 동안(lib/machine/work-mode.ts 의 workSplit) 개인 저장소의 요청은 개인 저장소 worker 가 work.personal_max 개 이상이면 cause max 로 기다린다.
 //     개인 worker 의 수는 Orca 목록의 워크트리와 시작 예약의 저장소로 센다. 저장소를 모르면 개인으로 센다. 이미 도는 worker 와 그 자리를 이어 쓰는 띄우기는 막지 않는다.
 //     회사 저장소의 요청은 맥 전체 상한만 보고, 개인 저장소의 앞선 요청에 양보하지 않는다.
+//     한 번도 관측되지 않았고 자원이 없는 unsupervised 기록은 그 터미널이 목록에 없으면 자리에 세지 않는다. 목록을 읽지 못하면 센다.
 //     띄우지 못하면 { reason, cause } 를 낸다. 잠금 경쟁이나 증원 간격이면 다시 시도할 시각도 낸다.
 //     파일(머신 폴더의 worker-launch/)의 형식은 worker-launch-lock.schema.ts, worker-launch-allowance.schema.ts, worker-launch-start.schema.ts 가 정의한다.
 
@@ -310,6 +311,21 @@ function activeLocalWorkers(rows: WorkerRow[]): WorkerRow[] {
   })
 }
 
+// 터미널이 없는 옛 기록인가. 모양이 맞는 행이 있을 때만 목록을 읽는다. 목록을 읽지 못했거나 handle 이 없으면 아니라고 본다
+function staleRecord(row: WorkerRow, terminals: () => ReturnType<typeof terminalFacts>): boolean {
+  const projection = objectOr(row.projection)
+  const neverObserved =
+    row.workerState === "unsupervised" &&
+    objectOr(projection.stage).worker === "unsupervised" &&
+    objectOr(projection.liveness).verdict === "unverifiable" &&
+    objectOr(projection.evidence).lastObservedAt === null &&
+    objectOr(projection.resource).state === "absent"
+  if (!neverObserved) return false
+  const handles = [...rowHandles(row)]
+  const list = terminals()
+  return typeof list !== "string" && handles.length > 0 && !handles.some((handle) => list.has(handle as string))
+}
+
 // 사람이 읽는 간격과 조사. 60 의 배수면 분으로 쓴다
 function growWait(sec: number): string {
   return sec % 60 === 0 ? `${sec / 60}분을` : `${sec}초를`
@@ -379,7 +395,9 @@ export async function reserveWorker(
       return { reason: error.message, cause: "other" }
     }
     const now = clock()
-    const activeRows = activeLocalWorkers(rows)
+    let terminalList: ReturnType<typeof terminalFacts> | undefined
+    const readTerminals = () => (terminalList ??= (deps.terminals ?? terminalFacts)(3_000))
+    const activeRows = activeLocalWorkers(rows).filter((row) => !staleRecord(row, readTerminals))
     const active = new Set(activeRows.map((row) => row.agentTerminalHandle || row.dispatchId || row))
     const terminals = new Set(activeRows.flatMap((row) => [...rowHandles(row)]))
     const listed = new Set(rows.map((row) => row.dispatchId))
@@ -388,7 +406,6 @@ export async function reserveWorker(
     let provisional = committed
     let pending = 0
     const pendingRepos: (string | undefined)[] = []
-    let terminalList: ReturnType<typeof terminalFacts> | undefined
     const replacing = new Set<string>()
     for (const name of readdirSync(dir).filter((name) => name.startsWith("start-") && name.endsWith(".json"))) {
       const file = join(dir, name)
@@ -401,10 +418,10 @@ export async function reserveWorker(
       const running = typeof start.identity === "string" && sameIdentity(start.identity, identity(start.pid))
       let pendingStart = running || Math.abs(now - Math.max(start.startedAt ?? 0, start.at)) < WORKER_START_MS
       if (!visible && start.terminal) {
-        terminalList ??= (deps.terminals ?? terminalFacts)(3_000)
+        const list = readTerminals()
         // 닫힘을 확인하거나 dispatch 목록에 들어오기 전에는 이미 실행 중인 에이전트의 자리를 지킨다.
-        pendingStart = typeof terminalList === "string" || terminalList.has(start.terminal)
-        if (start.terminal === deps.reuseTerminal && typeof terminalList !== "string" && terminalList.has(start.terminal)) return { lease: null }
+        pendingStart = typeof list === "string" || list.has(start.terminal)
+        if (start.terminal === deps.reuseTerminal && typeof list !== "string" && list.has(start.terminal)) return { lease: null }
       }
       // 준비 중에는 예약의 시각만 본다. 확정 거절로 예약을 지우면 이 시각도 사라진다.
       const raisedAt = start.startedAt ?? start.at

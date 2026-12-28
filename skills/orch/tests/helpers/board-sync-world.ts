@@ -41,7 +41,8 @@ export async function run(args: string[], opts: { env?: Record<string, string>; 
   const command = () => withBoardGitHub(tmp, () => (opts.command ?? main)(args))
   const result = await inProcess(() => withLocker((opts.locks ?? memoryLock()).lock, () => withGitTop(topOrTmp, command)), {
     cwd: tmp,
-    env: { ORCA: orca, ...opts.env },
+    // 시각 대기를 푼 단계의 기록이 이 맥의 orch 머신 폴더에 쓰이지 않게 임시 폴더로 정한다
+    env: { ORCA: orca, ORCH_MACHINE_DIR: join(tmp, "machine"), ...opts.env },
     runner: ([command, ...argv], call, refuse) => {
       if (command === "git") return memoryGit.run(argv, call)
       if (command !== orca || !argv.includes("worker-show")) return refuse([command, ...argv])

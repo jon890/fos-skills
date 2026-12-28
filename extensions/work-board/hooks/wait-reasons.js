@@ -4,6 +4,8 @@ import { waitEventOf, waitTimeMs } from "../../../skills/orch/scripts/core/step-
 import { STEP, hideEventTag, parseEventTag, stageTag } from "./event-tags.js"
 import { parseStepMark } from "./step-marks.js"
 import { hiddenStageLine, prRowsOf, rowMerged, rowText } from "../../../modules/work-board/pr-rows.ts"
+import { withoutEvidence } from "../../../skills/orch/scripts/core/evidence.ts"
+import { prNumbers, stagesOf } from "../../../skills/orch/scripts/core/board-pr-stages.ts"
 
 const DONE_MARKS = ["✓", "[x]", "[X]"]
 const LEAD_MARK = /^\s*(✓|\[[xX ]\]|▶|◇)\s*/
@@ -40,7 +42,7 @@ export function stepBody(text) {
 }
 
 // stepRows 의 줄에 사건 꼬리표를 떼기 전 글(raw)을 붙인 것. 외부 대기 판정이 꼬리표를 본다
-function stepRowsWithRaw(item) {
+export function stepRowsWithRaw(item) {
   const shown = (lines) => lines.filter((line) => !hiddenStageLine(item, line.text.trim(), line.done))
   const details = shown(normalizeLines(item.details))
   const counted = stepProgress(details) ? "details" : "next"
@@ -156,6 +158,37 @@ function rowCause(item, row) {
   if (tag) return prCause(item, Number(tag.pr), tag.event)
   if (mark?.mark !== "wait" && !WAIT_WORDS.test(row.text)) return null
   return textCause(item, mark ? mark.body : stepBody(row.text))
+}
+
+// 단계 번호가 같은 참고 쪽 줄에는 저장된 사건·확인을 붙이지 않는다. 줄이 직접 가리키는 PR은 어느 쪽이든 보인다.
+export function stepPrNumbers(item, row) {
+  if (!row.step) return []
+  const parsed = parseStepMark(row.raw)
+  const body = withoutEvidence(parsed.body)
+  const workers = (Array.isArray(item.workers) ? item.workers : []).filter((worker) => worker?.role === "impl" || worker?.role === "follow")
+  const linked = prNumbers([item.pr, ...workers.map((worker) => worker.pr)])
+  const known = new Set([...linked, ...prNumbers(item["merged-pr"]), ...prRowsOf(item).flatMap((one) => one.prs.map((pr) => String(pr.number)))])
+  const explicit = [...body.matchAll(/\bPRs?\s*#\d+(?![A-Za-z0-9])(?:\s*[,/]\s*#\d+(?![A-Za-z0-9]))*/gi)].flatMap((match) => [...match[0].matchAll(/#(\d+)/g)].map((part) => part[1]))
+  const knownInText = [...body.matchAll(/(?<![\w/.-])#([1-9]\d*)(?![A-Za-z0-9])/g)].map((match) => match[1]).filter((pr) => known.has(pr))
+  const cause = rowCause(item, row)
+  const refs = new Set([...(cause?.kind === "pr" ? [String(cause.pr)] : []), ...explicit, ...knownInText])
+  if (row.counted) {
+    const base = stagesOf(item)
+    const groups = new Map()
+    // 최근 후속 worker의 PR·머지 단계가 항목의 같은 단계를 대신한다. 배포와 릴리스는 항목에 하나씩이다.
+    for (const worker of workers.sort((a, b) => String(a.at ?? "").localeCompare(String(b.at ?? "")))) {
+      const stages = stagesOf(worker)
+      if (stages?.merge !== undefined) for (const number of prNumbers(worker.pr)) groups.set(number, stages)
+    }
+    for (const pr of linked) {
+      const own = groups.get(pr) || base
+      if ([own?.pr, own?.merge, base?.deploy, base?.release].includes(parsed.number)) refs.add(pr)
+    }
+    for (const check of Array.isArray(item.checks) ? item.checks : []) {
+      if (check?.step === parsed.number && check.pr) refs.add(String(check.pr))
+    }
+  }
+  return [...refs].map(Number)
 }
 
 // 기다림의 원인. 열린 줄마다 무엇을 기다리는지 하나씩 읽어 줄 순서대로 낸다. 인자는 보드 항목 목록뿐이고 완료 항목은 뺀다.

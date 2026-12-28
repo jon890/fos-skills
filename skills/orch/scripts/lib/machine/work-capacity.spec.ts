@@ -94,6 +94,19 @@ test("개인 저장소 worker 가 3개면 개인 요청은 기다리고, 회사 
   assert.match(why(await reserve(company, [...busy, ...others])), /^max 맥 전체 worker 상한 10\/10/)
 })
 
+test("터미널이 없는 옛 기록은 개인 자리에도 세지 않는다", async () => {
+  turnOn()
+  const old = {
+    workerState: "unsupervised",
+    dispatchStatus: "dispatched",
+    projection: { stage: { worker: "unsupervised" }, liveness: { verdict: "unverifiable" }, evidence: { lastObservedAt: null }, resource: { state: "absent" } },
+  }
+  const stale = { ...worker(personal), ...old } as unknown as WorkerRow
+  const rows = [worker(personal), worker(personal), stale]
+  assert.match(why(await reserve(personal, rows, { terminals: () => "목록을 읽지 못했다" })), /상한 3\/3/)
+  assert.equal(why(await reserve(personal, rows, { terminals: () => new Map() })), "띄움")
+})
+
 test("호스트를 확신할 수 없는 원격이 있는 개인 저장소도 개인 상한을 지킨다", async () => {
   turnOn()
   personalUrl = "https://192.168.0.10/git/app.git"
