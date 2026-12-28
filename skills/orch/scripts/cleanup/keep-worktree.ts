@@ -23,7 +23,7 @@ import { parseArgs } from "node:util"
 import { waitTimeMs } from "../core/step-ready.ts"
 import { expandArgs } from "../lib/args.ts"
 import type { KeepUntil } from "../lib/cleanup/keep-records.schema.ts"
-import { readKeep, recordKeep, replaceKeep, withKeepLock } from "../lib/cleanup/keep-records.ts"
+import { CHANGED, lockNow, readKeep, recordKeep, replaceKeep, requireSame, withKeepLock, type LockFile } from "../lib/cleanup/keep-records.ts"
 import { hasTag, lockText, parseUntil, untilText, type Until } from "../lib/cleanup/keep-until.ts"
 import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
 import { realPath } from "../lib/fs.ts"
@@ -118,6 +118,14 @@ export function main(argv: string[]): number {
   // 폴더가 사라진 표시도 풀 수 있게, 경로에서 저장소를 찾지 못하면 --repo 나 작업 폴더를 본다
   const from = target && existsSync(target) ? target : (values.repo ?? process.cwd())
   const repo = mainCheckout(from)
+  // 바꾸거나 풀기로 정한 표시. 목록보다 먼저 읽어, 그 뒤에 바뀐 것은 잠금을 얻은 뒤의 확인이 알아본다
+  let seen: LockFile | null = null
+  try {
+    if (target !== null) seen = lockNow(repo, target)
+  } catch (e) {
+    err(`keep-worktree: 지금 표시를 읽지 못했다(${oneLine((e as Error).message)}): ${target}`)
+    return 1
+  }
   const marks = lockedWorktrees(repo)
   if (!marks) {
     err(`keep-worktree: git worktree 목록을 읽지 못했다: ${repo}`)
@@ -145,6 +153,12 @@ export function main(argv: string[]): number {
   // 누가 건 표시든 바꾸는 명령
   const again = `${orchWord()} cleanup keep --release ${shQuote(target)} --repo ${shQuote(repo)} --reason <이유> --until <조건>`
   const now = marked === undefined ? null : readKeep(repo, target)
+  // 기다리는 사이 다른 명령이 표시를 바꿨을 때 이어서 할 일
+  const next = (e: unknown): string => {
+    if ((e as Error).message !== CHANGED) return ""
+    const place = `--release ${shQuote(target)} --repo ${shQuote(repo)}`
+    return `\n다음: ${orchWord()} cleanup keep --repo ${shQuote(repo)} 로 지금 표시를 본다. 그래도 ${reason ? `바꾸려면 ${again}` : `풀려면 ${orchWord()} cleanup keep ${place}`}`
+  }
   if (reason && !release && now && !now.record) {
     const why = now.unread ? "관리 기록을 읽지 못해" : "조건 없이 하던 때의 표시거나 다른 도구의 lock 이라, orch 가 건 것인지 확인할 수 없어"
     err(
@@ -159,11 +173,11 @@ export function main(argv: string[]): number {
   }
   if (checked && now) {
     try {
-      replaceKeep(repo, target, release ? null : now.record, reason!, checked)
+      replaceKeep(repo, target, seen, reason!, checked)
     } catch (e) {
       const lost = now.record && !readKeep(repo, target).record
       err(
-        `keep-worktree: 표시를 바꾸지 못했다(${oneLine((e as Error).message)}). ${lost ? "앞의 조건이 차도 저절로 풀리지 않는다. 표시 목록을 보고 다시 실행한다" : "앞의 표시는 건드리지 않았다"}: ${target}`,
+        `keep-worktree: 표시를 바꾸지 못했다(${oneLine((e as Error).message)}). ${lost ? "앞의 조건이 차도 저절로 풀리지 않는다. 표시 목록을 보고 다시 실행한다" : "앞의 표시는 건드리지 않았다"}: ${target}${next(e)}`,
       )
       return 1
     }
@@ -171,6 +185,7 @@ export function main(argv: string[]): number {
     return 0
   }
   const write = (): number => {
+    requireSame(repo, target, seen)
     const done = git(repo, checked ? ["worktree", "lock", "--reason", lockText(reason!, checked), target] : ["worktree", "unlock", target])
     if (done.code !== 0) {
       err(`keep-worktree: ${done.stderr.trim()}`)
@@ -191,7 +206,7 @@ export function main(argv: string[]): number {
   try {
     return withKeepLock(repo, write)
   } catch (e) {
-    err(`keep-worktree: ${checked ? "표시하지 않았다" : "표시를 풀지 않았다"}(${oneLine((e as Error).message)}): ${target}`)
+    err(`keep-worktree: ${checked ? "표시하지 않았다" : "표시를 풀지 않았다"}(${oneLine((e as Error).message)}): ${target}${next(e)}`)
     return 1
   }
 }

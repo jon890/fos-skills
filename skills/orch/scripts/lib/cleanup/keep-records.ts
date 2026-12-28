@@ -14,11 +14,12 @@ import { gitPlace } from "./worktree-refs.ts"
 
 export const KEEP_FILE = "orch-keep-until.json"
 
-const CHANGED = "그 사이 표시가 바뀌었거나 풀렸다"
+export const CHANGED = "그 사이 표시가 바뀌었거나 풀렸다"
 
 const lockedFile = (place: string): string => join(place, "locked")
 
-type LockFile = { ino: string; mtime_ns: string; text: string }
+// 잠금 파일을 알아볼 값. 풀고 다시 걸면 이유가 같아도 바뀐다
+export type LockFile = { ino: string; mtime_ns: string; text: string }
 
 // 글과 알아볼 값은 연 파일 하나에서 읽는다. 사이에 다시 걸어도 두 잠금의 값이 섞이지 않는다
 function readLockFile(file: string): LockFile {
@@ -39,6 +40,24 @@ function placeOf(repo: string, path: string): string {
 
 const matches = (lock: LockFile, path: string, record: KeepRecord): boolean =>
   record.path === path && record.ino === lock.ino && record.mtime_ns === lock.mtime_ns && lockText(record.reason, record.until) === lock.text
+
+// 지금 표시의 잠금 파일. 표시가 없으면 null 이고, 읽지 못하면 던진다
+export function lockNow(repo: string, path: string): LockFile | null {
+  const place = gitPlace(repo, path, true)
+  try {
+    return place === null ? null : readLockFile(lockedFile(place))
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return null
+    throw e
+  }
+}
+
+const sameLock = (a: LockFile | null, b: LockFile | null): boolean => a?.ino === b?.ino && a?.mtime_ns === b?.mtime_ns && a?.text === b?.text
+
+// withKeepLock 안에서, 잠금을 얻기 전에 읽은 표시(seen)가 그대로인지 본다. 기다리는 사이 다른 명령이 바꿨으면 던진다
+export function requireSame(repo: string, path: string, seen: LockFile | null): void {
+  if (!sameLock(lockNow(repo, path), seen)) throw new Error(CHANGED)
+}
 
 // 같은 저장소의 keep 이 표시와 기록을 고치는 일을 한 번에 하나만 돌게 한다. 다른 명령이 쥐고 있으면 기다리고, 끝내 잡지 못하면 던진다.
 // 잠금은 공용 git 폴더에 둔다. worktrees/ 안에 두면 git 이 깨진 등록으로 본다
@@ -63,17 +82,18 @@ function writeRecord(place: string, lock: LockFile, kept: Pick<KeepRecord, "path
   return text
 }
 
-// 지금 있는 표시의 이유와 조건을 한 번에 바꾼다. mine 은 orch 가 건 것으로 확인한 기록이고, null 이면 누가 건 것이든 바꾼다.
+// 지금 있는 표시의 이유와 조건을 한 번에 바꾼다. old 는 부르는 쪽이 바꾸기로 정할 때 읽은 표시다. 지금 표시가 그것이 아니면 바꾸지 않는다.
 // 새 잠금 파일을 옆에 다 쓰고, 그 파일의 기록을 적은 뒤, 이름을 바꿔 덮는다. 어느 단계가 실패해도 표시는 풀리지 않는다. 실패하면 앞의 기록을 되돌리고 던진다.
 // 한계: 다른 도구는 이 잠금을 모른다. 마지막 확인과 이름 바꾸기 사이의 순간에 git 으로 풀고 다시 걸면 그 표시를 덮는다
-export function replaceKeep(repo: string, path: string, mine: KeepRecord | null, reason: string, until: KeepUntil): void {
-  withKeepLock(repo, () => replaceLocked(placeOf(repo, path), path, mine, reason, until))
+// 한계: 기록을 쓰고 이름을 바꾸기 앞에 프로세스가 죽으면 앞의 표시는 남고 조건만 읽지 못한다. `keep --release` 에 이유와 조건을 함께 주면 되돌린다
+export function replaceKeep(repo: string, path: string, old: LockFile | null, reason: string, until: KeepUntil): void {
+  withKeepLock(repo, () => replaceLocked(placeOf(repo, path), path, old, reason, until))
 }
 
-function replaceLocked(place: string, path: string, mine: KeepRecord | null, reason: string, until: KeepUntil): void {
+function replaceLocked(place: string, path: string, old: LockFile | null, reason: string, until: KeepUntil): void {
   const file = lockedFile(place)
   const seen = currentLock(file)
-  if (mine && !matches(seen, path, mine)) throw new Error(CHANGED)
+  if (!sameLock(seen, old)) throw new Error(CHANGED)
   const before = recordText(place)
   let written: string | null = null
   try {
@@ -81,8 +101,7 @@ function replaceLocked(place: string, path: string, mine: KeepRecord | null, rea
       beforeRename: (temporary) => {
         // 이름을 바꿔도 inode 와 바뀐 시각은 그대로다
         written = writeRecord(place, readLockFile(temporary), { path, reason, until })
-        const now = currentLock(file)
-        if (now.ino !== seen.ino || now.mtime_ns !== seen.mtime_ns || now.text !== seen.text) throw new Error(CHANGED)
+        if (!sameLock(currentLock(file), seen)) throw new Error(CHANGED)
       },
     })
   } catch (e) {

@@ -8,7 +8,7 @@ import { beforeEach, describe, type TestContext } from "node:test"
 import { fileURLToPath } from "node:url"
 import { test } from "../../tests/helpers/repo-path-test.ts"
 import { branches, callIn, calls, exists, fx, gone, has, inWorld, lacks, REMOVE, runSweep, save, squashMerge, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
-import { KEEP_FILE, readKeep, recordKeep, replaceKeep } from "../lib/cleanup/keep-records.ts"
+import { KEEP_FILE, lockNow, readKeep, recordKeep, replaceKeep } from "../lib/cleanup/keep-records.ts"
 import { lockText } from "../lib/cleanup/keep-until.ts"
 import { tryTake } from "../lib/owner-lock.ts"
 import { orphanGit, type OrphanGit } from "../../tests/fixtures/orphan-git.ts"
@@ -244,7 +244,7 @@ describe("이미 한 표시를 다시 표시하기", () => {
   test("바꾸는 사이 다른 쪽이 다시 표시했으면 그 표시를 덮지 않고, 새 조건의 기록을 남기지 않는다", async () => {
     const path = realpathSync(worktree("raced"))
     assert.equal((await keep(path, "--reason", "처음", ...LATER)).status, 0)
-    const mine = record(path)!
+    const mine = inWorld(() => lockNow(fx.repo, path))
     fx.git.run(["-C", fx.repo, "worktree", "unlock", path])
     fx.git.run(["-C", fx.repo, "worktree", "lock", "--reason", "다른 도구", path])
     assert.throws(() => inWorld(() => replaceKeep(fx.repo, path, mine, "나중", { forever: true })), /그 사이 표시가 바뀌었거나 풀렸다/)
@@ -255,9 +255,8 @@ describe("이미 한 표시를 다시 표시하기", () => {
     assert.ok(!existsSync(lockFile(path)), "풀린 표시를 다시 만들지 않는다")
   })
 
-  // 관리 기록을 새로 쓰는 이름 바꾸기의 앞이나 뒤에 act 를 한 번 부른다
-  function aroundRecord(t: TestContext, path: string, act: () => void, after: boolean): () => boolean {
-    const file = recordFile(path)
+  // file 로 이름을 바꾸기의 앞이나 뒤에 act 를 한 번 부른다
+  function aroundRename(t: TestContext, file: string, act: () => void, after: boolean): () => boolean {
     const rename = fs.renameSync
     let done = false
     const run = () => {
@@ -278,6 +277,8 @@ describe("이미 한 표시를 다시 표시하기", () => {
     return () => done
   }
 
+  const keepLock = () => join(fx.repo, ".git", "orch-keep.lock")
+
   // 잠금을 기다리는 시간을 실제로 보내지 않는다
   function skipWait(t: TestContext): void {
     let now = Date.now()
@@ -287,10 +288,10 @@ describe("이미 한 표시를 다시 표시하기", () => {
   test("표시를 바꾸는 사이 다른 keep 이 같은 표시를 바꾸려 하면 끼어들지 못하고, 먼저 한 쪽의 조건이 남는다", async (t) => {
     const path = realpathSync(worktree("serial"))
     assert.equal((await keep(path, "--reason", "처음", ...LATER)).status, 0)
-    const mine = record(path)!
-    const raced = aroundRecord(
+    const mine = inWorld(() => lockNow(fx.repo, path))
+    const raced = aroundRename(
       t,
-      path,
+      recordFile(path),
       () => {
         skipWait(t)
         assert.throws(() => inWorld(() => replaceKeep(fx.repo, path, mine, "둘째", { at: "2999-05-06 07:08" })), /잠금을 .*초 안에 잡지 못했다/)
@@ -306,7 +307,7 @@ describe("이미 한 표시를 다시 표시하기", () => {
     const [fresh, marked] = [realpathSync(worktree("busy-mark")), realpathSync(worktree("busy-release"))]
     assert.equal((await keep(marked, "--reason", "처음", ...LATER)).status, 0)
     // 살아 있는 프로세스가 쥔 잠금
-    assert.ok(tryTake(join(fx.repo, ".git", "orch-keep.lock"), `${process.pid} other`))
+    assert.ok(tryTake(keepLock(), `${process.pid} other`))
     skipWait(t)
     for (const [args, said] of [
       [[fresh, "--reason", "a", ...LATER], "표시하지 않았다"],
@@ -321,15 +322,54 @@ describe("이미 한 표시를 다시 표시하기", () => {
     assert.equal(record(marked)?.reason, "처음")
   })
 
+  const waited: [string, (path: string) => string[], string][] = [
+    ["풀기는 새 표시를 풀지", (path) => ["--release", path], "표시를 풀지 않았다"],
+    ["누가 건 것이든 바꾸기는 새 표시를 덮지", (path) => ["--release", path, "--reason", "나중", "--forever"], "앞의 표시는 건드리지 않았다"],
+    ["바꾸기는 새 표시를 덮지", (path) => [path, "--reason", "나중", "--forever"], "앞의 표시는 건드리지 않았다"],
+  ]
+  for (const [name, args, said] of waited)
+    test(`잠금을 기다리는 사이 다른 keep 이 표시를 바꿨으면 ${name} 않고 이유와 다시 부를 명령을 알린다`, async (t) => {
+      const path = realpathSync(worktree("waited"))
+      assert.equal((await keep(path, "--reason", "처음", ...LATER)).status, 0)
+      const until = { at: "2999-05-06 07:08" }
+      // 이 명령이 표시를 읽고 잠금을 얻기 바로 앞에 앞선 명령이 바꾸기를 끝낸다
+      const raced = aroundRename(t, keepLock(), () => inWorld(() => replaceKeep(fx.repo, path, lockNow(fx.repo, path), "둘째", until)), false)
+      const done = await keep(...args(path))
+      assert.ok(raced())
+      assert.equal(done.status, 1, done.stdout)
+      for (const part of [said, "그 사이 표시가 바뀌었거나 풀렸다", "다음: ", `cleanup keep --release ${path}`]) has(done.stderr, part)
+      assert.equal(world.locks.has(path), true)
+      assert.deepEqual([record(path)?.reason, record(path)?.until], ["둘째", until])
+    })
+
+  test("잠금을 기다리는 사이 다른 keep 이 먼저 표시했으면 새로 표시하지 않고 그 표시와 조건을 남긴다", async (t) => {
+    const path = realpathSync(worktree("first-mark"))
+    const until = { at: "2999-05-06 07:08" }
+    const raced = aroundRename(
+      t,
+      keepLock(),
+      () => {
+        fx.git.run(["-C", fx.repo, "worktree", "lock", "--reason", lockText("둘째", until), path])
+        inWorld(() => recordKeep(fx.repo, path, "둘째", until))
+      },
+      false,
+    )
+    const done = await keep(path, "--reason", "나중", "--forever")
+    assert.ok(raced())
+    assert.equal(done.status, 1, done.stdout)
+    for (const part of ["표시하지 않았다(그 사이 표시가 바뀌었거나 풀렸다)", "다음: "]) has(done.stderr, part)
+    assert.equal(record(path)?.reason, "둘째")
+  })
+
   test("바꾸다 실패했을 때 기록이 자기가 쓴 것이 아니면 되돌리지 않아 새 표시의 조건이 남는다", async (t) => {
     const path = realpathSync(worktree("not-mine"))
     assert.equal((await keep(path, "--reason", "처음", ...LATER)).status, 0)
-    const mine = record(path)!
+    const mine = inWorld(() => lockNow(fx.repo, path))
     const until = { at: "2999-05-06 07:08" }
     // 잠금을 모르는 옛 버전이 그사이 풀고 다시 표시했다
-    const raced = aroundRecord(
+    const raced = aroundRename(
       t,
-      path,
+      recordFile(path),
       () => {
         fx.git.run(["-C", fx.repo, "worktree", "unlock", path])
         fx.git.run(["-C", fx.repo, "worktree", "lock", "--reason", lockText("둘째", until), path])
