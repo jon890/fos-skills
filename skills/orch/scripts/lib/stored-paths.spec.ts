@@ -3,7 +3,7 @@
 // finishArgs(lib/queue/finish-launch.spec.ts), JoinEntry.reply(queue/steps/join.spec.ts), copyWorkerSpec(lib/launch/worker-spec-copy.spec.ts), Progress.lastReport(night/night-report.spec.ts)
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { afterEach, beforeEach } from "node:test"
 import { cloudRow, cloudWorld, waitRow, type CloudWorld } from "../../tests/helpers/cloud-world.ts"
@@ -156,6 +156,41 @@ test("깨진 설정은 폴더를 옮기는 순간에 읽어도 설정이 없는 
     move(repo)
   }
 })
+
+// 링크가 있는지를 읽은 자리가 아닌 옛 자리에서 보면, 옮긴 뒤의 끊긴 링크를 설정 없음으로 보고 기본 보드를 고친다
+for (const [name, from, move] of [
+  ["옮기는", ".orch", moveFolder],
+  ["되돌리는", ".foreman", moveFolderBack],
+] as const) {
+  test(`함께 쓰는 폴더의 끊긴 설정 링크를 폴더를 ${name} 순간에 읽어도 설정 오류를 내고 기본 보드를 고치지 않는다`, async () => {
+    const board = put("board.json", '{"items":[{"id":"a","title":"글","status":"doing","workers":[{"role":"impl","worktree":"wt","dispatch":"ctx_a","branch":"feat/a","pr":null,"status":"doing"}]}]}')
+    const before = readFileSync(board, "utf8")
+    // 읽기 직전과, 읽지 못한 뒤 링크가 있는지 보기 직전에 하나씩 겹친다
+    for (const call of ["readFileSync", "lstatSync"] as const) {
+      const shared = world.addRepo(`shared-${call}`)
+      rmSync(join(shared, ".orch/config.json"), { force: true })
+      symlinkSync("absent.json", join(shared, ".orch/config.json"))
+      if (from === ".foreman") moveFolder(shared)
+      process.env.ORCH_DIR = join(shared, from)
+      try {
+        await assert.rejects(
+          beforeRead(
+            join(shared, from, "config.json"),
+            () => move(shared),
+            async () => relinkBoard(repo, join(repo, "wt"), null, "ctx_a", "ctx_b"),
+            1,
+            call,
+          ),
+          ConfigError,
+          call,
+        )
+      } finally {
+        delete process.env.ORCH_DIR
+      }
+      assert.equal(readFileSync(board, "utf8"), before, call)
+    }
+  })
+}
 
 test("다른 저장소의 보드가 옮겨지는 순간에도 이어 띄운 worker 의 줄을 고치고 자동 단계를 띄운 기록을 남긴다", async () => {
   const other = world.addRepo("other")

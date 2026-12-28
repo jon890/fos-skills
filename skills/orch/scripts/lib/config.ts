@@ -27,10 +27,10 @@ import { isObject } from "../core/json.ts"
 import { SECTIONS } from "../core/config.ts"
 import { ConfigError, RemovedConfigError, REMOVED_CONFIG_KEYS, REMOVED_SECTIONS } from "../core/config.ts"
 import type { Config } from "../core/config.ts"
-import { chmodSync, lstatSync, realpathSync, statSync } from "node:fs"
+import { chmodSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs"
 import { dirname, resolve } from "node:path"
 import { orchWord } from "./commands.ts"
-import { liveSetting, readMoved } from "./folder-paths.ts"
+import { livePath, liveSetting } from "./folder-paths.ts"
 import { mainCheckout } from "./git.ts"
 import { ensure, pathOf } from "./paths.ts"
 import { shQuote } from "./py.ts"
@@ -40,18 +40,28 @@ import { makeFolder, rethrowUnavailable } from "./folder-place.ts"
 const missing = (error: unknown): boolean => ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")
 
 // 설정 파일의 글. 파일도 링크도 없으면 null 이다. 가리키는 파일이 없는 링크와 다른 읽기 실패는 던진다.
-// 없는 것으로 보면 기본값으로 바뀌어 클라우드가 꺼지거나 다른 보드를 쓴다. 폴더를 옮기는 사이면 지금 자리에서 읽는다
+// 없는 것으로 보면 기본값으로 바뀌어 클라우드가 꺼지거나 다른 보드를 쓴다.
+// 읽기와 링크 확인은 같은 자리에서 한다. 그사이 폴더가 옮겨져 자리가 달라졌으면 지금 자리에서 둘 다 다시 한다
 function configText(file: string): string | null {
-  try {
-    return readMoved(file)
-  } catch (error) {
-    if (!missing(error)) throw error
+  for (let at = file; ;) {
     try {
-      lstatSync(file)
-    } catch (e) {
-      if (missing(e)) return null
+      return readFileSync(at, "utf8")
+    } catch (error) {
+      if (!missing(error)) throw error
+      if (linked(at)) throw error
+      const live = livePath(file)
+      if (live === at) return null
+      at = live
     }
-    throw error
+  }
+}
+
+function linked(path: string): boolean {
+  try {
+    lstatSync(path)
+    return true
+  } catch (error) {
+    return !missing(error)
   }
 }
 

@@ -42,8 +42,8 @@ export function moveWhenIdle(repo: string, move: (repo: string) => void): boolea
 }
 
 // work 가 도는 동안 file 을 nth 번째로 읽기 직전에 act 를 한 번 부른다. 경로를 구한 뒤 읽기 전에 다른 프로세스가 폴더를 옮긴 상황을 만든다
-// name 을 existsSync 로 주면 있는지 보기 직전이다
-export async function beforeRead<T>(file: string, act: () => void, work: () => T | Promise<T>, nth = 1, name: "readFileSync" | "existsSync" = "readFileSync"): Promise<T> {
+// name 을 existsSync 나 lstatSync 로 주면 있는지 보기 직전이다
+export async function beforeRead<T>(file: string, act: () => void, work: () => T | Promise<T>, nth = 1, name: "readFileSync" | "existsSync" | "lstatSync" = "readFileSync"): Promise<T> {
   const real = fs[name] as (...args: unknown[]) => unknown
   let seen = 0
   const hooked = (...args: unknown[]) => {
