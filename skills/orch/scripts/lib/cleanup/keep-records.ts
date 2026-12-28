@@ -7,6 +7,8 @@ import { closeSync, fstatSync, openSync, readFileSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { parseKeepRecord, type KeepRecord, type KeepUntil } from "./keep-records.schema.ts"
+import { git } from "../git.ts"
+import { withOwnerLock } from "../owner-lock.ts"
 import { lockText } from "./keep-until.ts"
 import { gitPlace } from "./worktree-refs.ts"
 
@@ -38,39 +40,53 @@ function placeOf(repo: string, path: string): string {
 const matches = (lock: LockFile, path: string, record: KeepRecord): boolean =>
   record.path === path && record.ino === lock.ino && record.mtime_ns === lock.mtime_ns && lockText(record.reason, record.until) === lock.text
 
+// 같은 저장소의 keep 이 표시와 기록을 고치는 일을 한 번에 하나만 돌게 한다. 다른 명령이 쥐고 있으면 기다리고, 끝내 잡지 못하면 던진다.
+// 잠금은 공용 git 폴더에 둔다. worktrees/ 안에 두면 git 이 깨진 등록으로 본다
+export function withKeepLock<T>(repo: string, work: () => T): T {
+  const common = git(repo, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
+  if (common.code !== 0) throw new Error("저장소의 git 폴더를 찾지 못했다")
+  return withOwnerLock(join(common.stdout.trim(), "orch-keep.lock"), work)
+}
+
 // 방금 건 표시의 기록을 적는다. 쓰지 못하거나 잠금이 그 표시의 것이 아니면 던진다
 export function recordKeep(repo: string, path: string, reason: string, until: KeepUntil): void {
   const place = placeOf(repo, path)
   writeRecord(place, readLockFile(lockedFile(place)), { path, reason, until })
 }
 
-function writeRecord(place: string, lock: LockFile, kept: Pick<KeepRecord, "path" | "reason" | "until">): void {
+// 쓴 글을 돌려준다
+function writeRecord(place: string, lock: LockFile, kept: Pick<KeepRecord, "path" | "reason" | "until">): string {
   const record: KeepRecord = { ...kept, ino: lock.ino, mtime_ns: lock.mtime_ns }
   if (!matches(lock, kept.path, record)) throw new Error(CHANGED)
-  writeFileAtomic(join(place, KEEP_FILE), `${JSON.stringify(record)}\n`)
+  const text = `${JSON.stringify(record)}\n`
+  writeFileAtomic(join(place, KEEP_FILE), text)
+  return text
 }
 
 // 지금 있는 표시의 이유와 조건을 한 번에 바꾼다. mine 은 orch 가 건 것으로 확인한 기록이고, null 이면 누가 건 것이든 바꾼다.
-// 새 잠금 파일을 옆에 다 쓰고, 그 파일의 기록을 적은 뒤, 이름을 바꿔 덮는다. 어느 단계가 실패해도 표시는 풀리지 않는다. 실패하면 앞의 기록을 되돌리고 던진다
+// 새 잠금 파일을 옆에 다 쓰고, 그 파일의 기록을 적은 뒤, 이름을 바꿔 덮는다. 어느 단계가 실패해도 표시는 풀리지 않는다. 실패하면 앞의 기록을 되돌리고 던진다.
+// 한계: 다른 도구는 이 잠금을 모른다. 마지막 확인과 이름 바꾸기 사이의 순간에 git 으로 풀고 다시 걸면 그 표시를 덮는다
 export function replaceKeep(repo: string, path: string, mine: KeepRecord | null, reason: string, until: KeepUntil): void {
-  const place = placeOf(repo, path)
+  withKeepLock(repo, () => replaceLocked(placeOf(repo, path), path, mine, reason, until))
+}
+
+function replaceLocked(place: string, path: string, mine: KeepRecord | null, reason: string, until: KeepUntil): void {
   const file = lockedFile(place)
   const seen = currentLock(file)
   if (mine && !matches(seen, path, mine)) throw new Error(CHANGED)
   const before = recordText(place)
-  let recorded = false
+  let written: string | null = null
   try {
     writeFileAtomic(file, `${lockText(reason, until)}\n`, {
       beforeRename: (temporary) => {
-        recorded = true
         // 이름을 바꿔도 inode 와 바뀐 시각은 그대로다
-        writeRecord(place, readLockFile(temporary), { path, reason, until })
+        written = writeRecord(place, readLockFile(temporary), { path, reason, until })
         const now = currentLock(file)
         if (now.ino !== seen.ino || now.mtime_ns !== seen.mtime_ns || now.text !== seen.text) throw new Error(CHANGED)
       },
     })
   } catch (e) {
-    if (recorded) restoreRecord(place, before)
+    if (written !== null) restoreRecord(place, written, before)
     throw e
   }
 }
@@ -83,9 +99,11 @@ function currentLock(file: string): LockFile {
   }
 }
 
+// 지금 기록이 이 명령이 쓴 것(written)일 때만 앞의 글(before)로 되돌린다. 다른 명령이 쓴 기록은 그 표시의 조건이라 건드리지 않는다.
 // 되돌리지 못하면 앞의 표시가 조건 없는 표시로 남는다. 알리는 것은 부르는 쪽이 기록을 다시 읽어 한다
-function restoreRecord(place: string, before: string | null): void {
+function restoreRecord(place: string, written: string, before: string | null): void {
   try {
+    if (recordText(place) !== written) return
     if (before === null) rmSync(join(place, KEEP_FILE), { force: true })
     else writeFileAtomic(join(place, KEEP_FILE), before)
   } catch {

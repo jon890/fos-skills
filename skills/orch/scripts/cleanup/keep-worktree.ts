@@ -23,7 +23,7 @@ import { parseArgs } from "node:util"
 import { waitTimeMs } from "../core/step-ready.ts"
 import { expandArgs } from "../lib/args.ts"
 import type { KeepUntil } from "../lib/cleanup/keep-records.schema.ts"
-import { readKeep, recordKeep, replaceKeep } from "../lib/cleanup/keep-records.ts"
+import { readKeep, recordKeep, replaceKeep, withKeepLock } from "../lib/cleanup/keep-records.ts"
 import { hasTag, lockText, parseUntil, untilText, type Until } from "../lib/cleanup/keep-until.ts"
 import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
 import { realPath } from "../lib/fs.ts"
@@ -170,22 +170,30 @@ export function main(argv: string[]): number {
     out(`남김 표시를 바꿨다 ${target}: ${markText(reason!, checked)}. 앞의 표시: ${now.record ? markText(now.record.reason, now.record.until) : marked || "(이유 없음)"}`)
     return 0
   }
-  const done = git(repo, checked ? ["worktree", "lock", "--reason", lockText(reason!, checked), target] : ["worktree", "unlock", target])
-  if (done.code !== 0) {
-    err(`keep-worktree: ${done.stderr.trim()}`)
-    return 1
-  }
-  if (checked) {
-    try {
-      recordKeep(repo, target, reason!, checked)
-    } catch (e) {
-      out(`남김 표시했다 ${target}: ${reason}`)
-      err(`keep-worktree: 풀리는 조건을 기록하지 못했다(${oneLine((e as Error).message)}). 표시는 남았고 조건이 차도 저절로 풀리지 않는다. 다음: ${again}`)
+  const write = (): number => {
+    const done = git(repo, checked ? ["worktree", "lock", "--reason", lockText(reason!, checked), target] : ["worktree", "unlock", target])
+    if (done.code !== 0) {
+      err(`keep-worktree: ${done.stderr.trim()}`)
       return 1
     }
+    if (checked) {
+      try {
+        recordKeep(repo, target, reason!, checked)
+      } catch (e) {
+        out(`남김 표시했다 ${target}: ${reason}`)
+        err(`keep-worktree: 풀리는 조건을 기록하지 못했다(${oneLine((e as Error).message)}). 표시는 남았고 조건이 차도 저절로 풀리지 않는다. 다음: ${again}`)
+        return 1
+      }
+    }
+    out(checked ? `남김 표시했다 ${target}: ${markText(reason!, checked)}` : `남김 표시를 풀었다 ${target}`)
+    return 0
   }
-  out(checked ? `남김 표시했다 ${target}: ${markText(reason!, checked)}` : `남김 표시를 풀었다 ${target}`)
-  return 0
+  try {
+    return withKeepLock(repo, write)
+  } catch (e) {
+    err(`keep-worktree: ${checked ? "표시하지 않았다" : "표시를 풀지 않았다"}(${oneLine((e as Error).message)}): ${target}`)
+    return 1
+  }
 }
 
 if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
