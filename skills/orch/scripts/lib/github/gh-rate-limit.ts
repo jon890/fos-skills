@@ -8,8 +8,7 @@
 // 한 계정의 응답이 초기화 시각이 다른 두 구간에서 올 때가 있다(2026-12-24 실측: 같은 때 여섯 번 물어 다섯 번은 5,002 사용, 한 번은 343 사용).
 // 그래서 남은 한도가 많다는 응답으로 이미 적은 표시를 지우거나 앞당기지 않는다(mergeMarks).
 // 모두 없으면 UNKNOWN_RESET_MS 뒤로 적는다. 어느 경우든 MAX_MARK_MS 를 넘겨 적지 않는다. GraphQL 과 REST 한도는 한 시간 단위다.
-// GitHub 가 한 계정의 REST 를 카운터 둘로 세므로(gh-counters.ts) 표시에 거절된 조회 종류(kind)를 함께 적는다. 다른 카운터인 것이 확실한 조회는 막지 않는다.
-// 제 카운터를 모르는 조회는 헤더로 알 수 있을 때만 한 번 보내 보고, 그 밖에는 전처럼 막는다. 자동 조회가 다른 서비스의 몫을 남기고 쉬는 것(`GH-RESERVED`)은 한도 초과가 아니라 이 표시를 적지 않는다.
+// 자동 조회가 다른 서비스의 몫을 남기고 쉬는 것(`GH-RESERVED`, gh-counters.ts)은 한도 초과가 아니라 이 표시를 적지 않는다.
 // `ORCH_GH_CACHE=0` 이면 캐시와 함께 이 표시도 쓰지 않는다. 테스트가 가짜 한도 오류로 실제 저장소에 표시를 남기지 않게 하려는 것이다.
 // 판정은 순수 함수이고 파일 읽기와 쓰기만 readMarks, recordMark 가 한다. 쓰는 곳은 lib/github/gh-budget.ts 의 budgetGh 다.
 //
@@ -134,21 +133,17 @@ export function exemptFromMark(args: readonly string[]): boolean {
   return args[0] === "api" && args.includes("rate_limit")
 }
 
-// 걸리는 표시 가운데 가장 늦게 풀리는 것. passes 는 거절된 조회 종류를 받아 이 조회는 보내도 되는지 답한다(gh-budget.ts 의 sharedMark). 주지 않으면 모두 막는다
-export function activeMark(marks: readonly RateLimitMark[], account: string, host: string, resource: string, now: number, passes: (refused: string) => boolean = () => false): RateLimitMark | null {
+export function activeMark(marks: readonly RateLimitMark[], account: string, host: string, resource: string, now: number): RateLimitMark | null {
   const key = host.toLowerCase()
-  const blocking = marks.filter((mark) => mark.account === account && mark.host === key && mark.resource === resource && mark.until > now && !(mark.kind !== undefined && passes(mark.kind)))
-  return blocking.reduce<RateLimitMark | null>((latest, mark) => (latest && latest.until >= mark.until ? latest : mark), null)
+  return marks.find((mark) => mark.account === account && mark.host === key && mark.resource === resource && mark.until > now) ?? null
 }
 
-// 지난 표시를 빼고 같은 인증 주체, 호스트, 자원, 조회 종류의 표시를 하나로 합친다. 아직 남은 표시가 더 늦으면 그 시각을 지킨다.
+// 지난 표시를 빼고 같은 인증 주체, 호스트, 자원의 표시를 하나로 합친다. 아직 남은 표시가 더 늦으면 그 시각을 지킨다.
 // 초기화 시각을 모르는 거절이 적는 짧은 표시가 앞서 읽은 초기화 시각을 앞당기지 않게 한다
 export function mergeMarks(marks: readonly RateLimitMark[], mark: RateLimitMark, now: number): RateLimitMark[] {
-  const host = mark.host.toLowerCase()
-  const same = (old: RateLimitMark) => old.account === mark.account && old.host === host && old.resource === mark.resource && old.kind === mark.kind
-  const left = marks.filter((old) => old.until > now)
-  const until = Math.max(mark.until, ...left.filter(same).map((old) => old.until))
-  return [...left.filter((old) => !same(old)), { ...mark, host, until }]
+  const until = Math.max(mark.until, activeMark(marks, mark.account, mark.host, mark.resource, now)?.until ?? 0)
+  const next = { ...mark, host: mark.host.toLowerCase(), until }
+  return [...marks.filter((old) => old.until > now && !(old.account === next.account && old.host === next.host && old.resource === next.resource)), next]
 }
 
 // 한도가 풀리기를 기다리던 자동 프로세스가 풀린 뒤 더 기다리는 시간의 상한(ms). 여러 큐가 같은 초에 모든 조회를 다시 시작하면 두 번째 한도에 걸리고 새 한도를 한꺼번에 쓴다.

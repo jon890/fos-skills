@@ -74,15 +74,18 @@ export function refreshBudget(repo: string, id: string, deadline: number, begin:
         book.entries = book.entries.filter((e) => now - e.at < HOUR)
         book.queue = book.queue.filter((e) => now - e.at < 180000)
         if (book.pause > now || book.blocked.includes(shape) || ["graphql", "core"].some((r) => activeMark(readMarks(root), account, HOST, r, now))) throw new Deferred("GitHub 조회 중단 표시")
-        // 자동 회차만 쉰다. 사람이 부른 새로 고침은 보낸다
-        const hold = reserveHold(root, { account, host: HOST, resource: "graphql", kind: "api graphql", showsHead: true }, now)
-        if (hold) throw new Deferred(reservedLine(hold))
         if (!started && !book.queue.some((e) => e.id === id)) book.queue.push({ id, at: now })
         if ((!started && book.queue[0].id !== id) || (book.last > 0 && now - book.last < 1000 && !started)) {
           save()
           throw new Busy("다른 저장소 차례")
         }
         if (!started) book.queue.shift()
+        // 자동 회차만 쉰다. 사람이 부른 새로 고침은 보낸다. 알려 준 시각 뒤의 한 번을 쓰므로 보낼 차례가 온 뒤에 본다
+        const hold = reserveHold(root, { account, host: HOST, resource: "graphql", kind: "api graphql", showsHead: true, asked: [repo, shape] }, now)
+        if (hold) {
+          save()
+          throw new Deferred(reservedLine(hold))
+        }
         function call(q: string | null) {
           left()
           if (!started) {

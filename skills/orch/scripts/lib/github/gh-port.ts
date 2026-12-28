@@ -559,7 +559,7 @@ export const ghPort: GitHub = {
     },
     async unresolvedThreads(ref, pr, command) {
       // 이 명령은 gh() 를 지나지 않아 여기서 묻는다
-      const held = heldQuery(ref.host, "graphql", "review threads")
+      const held = heldQuery(ref.host, "graphql", "review threads", [ref.slug, pr.number])
       if (held) return { ok: false, failure: { kind: "exit", code: held.code, stdout: held.stdout, stderr: held.stderr, command: `bash -c ${command}` } }
       const [owner, repo] = ref.slug.split("/")
       const env = { PR: String(pr.number), BRANCH: pr.branch, OWNER: owner ?? "", REPO: repo ?? "", GH_HOST: ref.host, ORCH_GH_CACHE: "0" }

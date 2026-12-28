@@ -8,12 +8,12 @@ import { fail, ghRestWorld, LIMITED } from "../../../tests/helpers/gh-rest-world
 import { gh, GhRateLimit, reservedError, withGhRateLimitErrors, withGhReserveErrors } from "./gh.ts"
 import { withGhCaller } from "./gh-caller.ts"
 import type { GhCounterShare } from "./gh-counters.schema.ts"
-import { apart, counterOf, noteResponse, recordResponse, reserveHold } from "./gh-counters.ts"
+import { counterOf, noteResponse, recordResponse, reserveHold } from "./gh-counters.ts"
 
 const NOW = Date.parse("2026-12-28T02:00:00Z")
 const MIN = 60_000
 const SEC = NOW / 1000
-const empty: GhCounterShare = { account: "a", host: "github.com", counters: [], kinds: {} }
+const empty: GhCounterShare = { account: "a", host: "github.com", counters: [], kinds: {}, told: {} }
 const seen = (used: number, reset: number, limit = 5000) => ({ resource: "core", limit, used, remaining: limit - used, reset })
 
 test("초기화 시각이 다른 응답은 다른 카운터고, 1초 다른 것은 같은 카운터다", () => {
@@ -21,7 +21,7 @@ test("초기화 시각이 다른 응답은 다른 카운터고, 1초 다른 것�
   share = noteResponse(share, "files", seen(913, SEC + 3000), NOW + 1000)
   share = noteResponse(share, "pull", seen(3060, SEC + 1201), NOW + 2000)
   assert.equal(share.counters.length, 2)
-  assert.ok(apart(share, "pulls", "files"))
+  assert.notEqual(share.kinds.pulls.id, share.kinds.files.id)
   assert.equal(share.kinds.pull.id, share.kinds.pulls.id)
   assert.equal(counterOf(share, "pulls")?.used, 3060)
 })
@@ -43,7 +43,7 @@ test("두 카운터의 창이 같은 때 시작했으면 사용 수가 갈리는
   // 나뉜 순간의 pulls 는 어느 쪽인지 다시 확인한다
   assert.equal(counterOf(share, "pulls"), undefined)
   share = noteResponse(share, "pulls", seen(2001, SEC + 3600), NOW + 10 * MIN + 2000)
-  assert.ok(apart(share, "pulls", "files"))
+  assert.notEqual(share.kinds.pulls.id, share.kinds.files.id)
   assert.equal(counterOf(share, "pulls")?.used, 2001)
 })
 
@@ -52,7 +52,7 @@ test("같은 조회의 사용 수가 얼마나 빨리 늘었든 같은 카운터
   share = noteResponse(share, "files", seen(1000, SEC + 1200), NOW)
   share = noteResponse(share, "pulls", seen(4500, SEC + 3600), NOW + MIN)
   assert.deepEqual(share.counters.map((counter) => counter.remaining).toSorted(), [4000, 500])
-  assert.ok(apart(share, "pulls", "files"))
+  assert.notEqual(share.kinds.pulls.id, share.kinds.files.id)
   const graphql = (used: number) => ({ ...seen(used, SEC + 1200), resource: "graphql" })
   share = noteResponse(empty, "api graphql a", graphql(3900), NOW)
   share = noteResponse(share, "api graphql b", graphql(4900), NOW + MIN)
@@ -73,7 +73,7 @@ function holdAfter(t: TestContext, steps: readonly (readonly [kind: string, sec:
     `HTTP/2.0 200 OK\r\nX-Ratelimit-Limit: 5000\r\nX-Ratelimit-Used: ${used}\r\nX-Ratelimit-Remaining: ${5000 - used}\r\nX-Ratelimit-Reset: ${SEC + 3600}\r\nX-Ratelimit-Resource: core\r\n\r\n[]`
   for (const [name, sec, used] of steps) recordResponse(root, "a", "github.com", name, head(used), NOW + sec * 1000)
   const now = NOW + (steps.at(-1)![1] + 1) * 1000
-  return withGhCaller("loop checkCi", () => reserveHold(root, { account: "a", host: "github.com", resource: "core", kind, showsHead }, now)) !== null
+  return withGhCaller("loop checkCi", () => reserveHold(root, { account: "a", host: "github.com", resource: "core", kind, showsHead, asked: kind }, now)) !== null
 }
 
 test("하나로 묶인 두 카운터 가운데 한쪽이 모자라도, 다른 쪽 조회는 제 응답으로 모자란 것을 볼 때까지 나간다", (t) => {
@@ -220,6 +220,12 @@ test("REST 조회를 쉰 뒤 GraphQL 이 다른 까닭으로 실패해도, 몫 �
   for (const answer of [LIMITED, fail("error connecting to api.github.com\n")]) {
     w.rest.graphql = () => answer
     assert.throws(() => withGhReserveErrors(() => view(++n)), reservedError, answer.stderr)
+    // 머지 큐의 범위에서도 기다릴 시각을 받는다. GraphQL 의 한도가 더 일찍 풀리면 그 시각과 쉬는 시각을 함께 받는다
+    assert.throws(
+      () => withGhRateLimitErrors(() => view(++n)),
+      (error: unknown) => error instanceof GhRateLimit && (reservedError(error) ? error.resetAt : error.laterResetAt) === NOW + 20 * MIN,
+      answer.stderr,
+    )
     assert.equal(view(++n).code, 1)
   }
   t.mock.timers.setTime(NOW + 15 * MIN)
@@ -250,33 +256,129 @@ test("REST 는 한도 초과이고 GraphQL 은 몫 때문에 쉬어도, 몫 쉼�
   assert.throws(() => withGhReserveErrors(() => run(() => gh(["pr", "view", "9", "--json", "state"], { cwd: w.rest.repo }))), reservedError)
 })
 
-test("한쪽 카운터가 한도 초과로 거절돼도 다른 카운터의 조회는 나간다", (t) => {
-  const w = world(t, null)
-  w.pull(1)
-  w.runs(1)
-  w.rest.restFailure = fail(
-    "gh: API rate limit exceeded for user ID 1. (HTTP 403)\n",
-    `HTTP/2.0 403 Forbidden\r\nX-Ratelimit-Limit: 5000\r\nX-Ratelimit-Used: 5000\r\nX-Ratelimit-Remaining: 0\r\nX-Ratelimit-Reset: ${w.left.reset}\r\nX-Ratelimit-Resource: core\r\n\r\n{}`,
-  )
-  assert.equal(w.pull(2).code, 1)
-  w.rest.restFailure = null
-  const before = w.rest.calls.length
-  const held = w.pull(3)
-  assert.match(held.stderr, /^RATE-LIMITED /)
-  assert.equal(w.rest.calls.length, before)
-  assert.equal(w.runs(2).code, 0)
-  assert.equal(w.rest.calls.length, before + 1)
+// 한도 응답 하나. 사용 수가 빨리 는 PR 조회와 실행 목록이 서로 다른 카운터로 적히는 차례를 만든다
+const LIMIT_HEAD = (used: number, reset: number) =>
+  `X-Ratelimit-Limit: 5000\r\nX-Ratelimit-Used: ${used}\r\nX-Ratelimit-Remaining: ${5000 - used}\r\nX-Ratelimit-Reset: ${reset}\r\nX-Ratelimit-Resource: core\r\n`
+
+test("거절된 자원은 사용 수로 카운터가 갈려 보여도 모두 막고, 표시에는 조회 종류를 적지 않는다", (t) => {
+  for (const limits of [null, { github_rest_reserve: 10 }]) {
+    const w = world(t, limits)
+    const reset = SEC + 20 * 60
+    w.rest.limitHead = (path) => LIMIT_HEAD(/\/pulls/.test(path) ? 4100 : 3900, reset)
+    assert.equal(w.runs(1).code, 0)
+    t.mock.timers.tick(1000)
+    assert.equal(w.pull(1).code, 0)
+    w.rest.restFailure = fail("gh: API rate limit exceeded for user ID 1. (HTTP 403)\n", `HTTP/2.0 403 Forbidden\r\n${LIMIT_HEAD(5000, reset)}\r\n{}`)
+    assert.equal(w.pull(2).code, 1)
+    w.rest.restFailure = null
+    const before = w.rest.calls.length
+    for (const held of [w.pull(3), w.runs(2), w.runs(3, "pr status")]) assert.match(held.stderr, /^RATE-LIMITED /)
+    assert.equal(w.rest.calls.length, before)
+    const marks = JSON.parse(readFileSync(join(process.env.ORCH_MACHINE_DIR!, "github/rate-limit.json"), "utf8"))
+    assert.deepEqual(
+      marks.map((mark: object) => Object.keys(mark).toSorted()),
+      [["account", "at", "host", "resource", "until"]],
+    )
+    t.mock.timers.reset()
+  }
 })
 
-test("설정이 없으면 보내는 인자와 결과가 지금과 같고 멈추지 않는다", (t) => {
+test("설정이 없으면 같은 응답의 차례에 몫을 남기기 전과 같은 요청을 보낸다", (t) => {
   const w = world(t, null)
-  for (let n = 1; n <= 3; n++) assert.equal(w.pull(n).code, 0)
-  assert.equal(w.rest.calls.length, 3)
-  w.rest.graphql = () => ({ code: 0, stdout: "{}", stderr: "", timedOut: false })
-  const args = ["api", "graphql", "-f", "query=query{repository{id}}"]
-  const done = w.rest.run(() => withGhCaller("loop checkCi", () => gh(args, { cwd: w.rest.repo })))
-  assert.equal(done.stdout, "{}")
-  assert.deepEqual(w.rest.calls.at(-1), ["graphql", ...args])
+  const { rest } = w
+  rest.graphql = () => ({ code: 0, stdout: "[]", stderr: "", timedOut: false })
+  const paths = [1, 2].map((n) => `repos/o/r/pulls/${n}`)
+  const runs = "repos/o/r/actions/runs/1"
+  for (const path of [...paths, runs]) rest.rest.set(path, { path })
+  const query = ["api", "graphql", "-f", "query=query{repository{id}}"]
+  const list = ["run", "list", "--limit", "1", "--json", "status"]
+  const ask = (args: string[]) => rest.run(() => withGhCaller("loop checkCi", () => gh(args, { cwd: rest.repo, cache: false }))).code
+  // 같은 창에서 사용 수가 크게 다른 두 답, 거절, 초기화 뒤를 차례로 지난다
+  rest.limitHead = (path) => LIMIT_HEAD(/\/pulls/.test(path) ? 4100 : 3900, w.left.reset)
+  const round = () => [["api", paths[0]], ["api", runs], query, list, ["api", paths[1]]].map(ask)
+  assert.deepEqual(round(), [0, 0, 0, 0, 0])
+  rest.restFailure = fail("gh: API rate limit exceeded for user ID 1. (HTTP 403)\n", `HTTP/2.0 403 Forbidden\r\n${LIMIT_HEAD(5000, w.left.reset)}\r\n{}`)
+  assert.equal(ask(["api", paths[0]]), 1)
+  rest.restFailure = null
+  assert.deepEqual(round(), [1, 1, 0, 1, 1])
+  t.mock.timers.tick(20 * MIN + 1000)
+  w.left.reset += 3600
+  assert.deepEqual(round(), [0, 0, 0, 0, 0])
+  // 몫을 남기는 기능이 없던 버전에서 같은 차례를 돌려 받은 목록이다. 거절 뒤에는 GraphQL 만 나간다
+  const tagged = (arg: string) => arg.replace(/W\/"[0-9a-f]+"/, "<etag>")
+  const again = "-H If-None-Match: <etag>"
+  assert.deepEqual(
+    rest.calls.map((call) => call.slice(1).map(tagged).join(" ")),
+    [
+      `api ${paths[0]} -i`,
+      `api ${runs} -i`,
+      query.join(" "),
+      list.join(" "),
+      `api ${paths[1]} -i`,
+      `api ${paths[0]} -i ${again}`,
+      query.join(" "),
+      `api ${paths[0]} -i ${again}`,
+      `api ${runs} -i ${again}`,
+      query.join(" "),
+      list.join(" "),
+      `api ${paths[1]} -i ${again}`,
+    ],
+  )
+})
+
+// PR 단건과 실행 목록의 카운터가 모두 모자란 채로 시작한다. 헤더를 볼 수 없는 명령은 REST 로 답하는 gh run list 다
+function hiddenWorld(t: TestContext) {
+  const w = world(t)
+  w.left.pulls = 900
+  w.left.runs = 800
+  w.pull(1)
+  w.runs(1)
+  let sent = 0
+  w.rest.graphql = () => (sent++, { code: 0, stdout: "[]", stderr: "", timedOut: false })
+  const list = (branch = "main", caller = "loop syncBoard") => {
+    const before = sent
+    w.rest.run(() => withGhCaller(caller, () => gh(["run", "list", "--branch", branch, "--json", "status"], { cwd: w.rest.repo, cache: false })))
+    return sent > before
+  }
+  return { ...w, list }
+}
+
+test("먼저 풀린 카운터의 새 값을 모르면 헤더를 볼 수 없는 조회를 한 번씩 보내고, 새 값이 넉넉하면 계속 보낸다", (t) => {
+  const w = hiddenWorld(t)
+  assert.equal(w.list(), false)
+  t.mock.timers.tick(20 * MIN + 1000)
+  assert.equal(w.list(), true)
+  // 쉬라고 알린 적이 없는 조회와 다른 단계의 같은 조회도 한 번은 나간다
+  assert.equal(w.list("release"), true)
+  assert.equal(w.list("main", "loop notifyFollowups"), true)
+  // 답에서 한도를 알 수 없으므로 되풀이해 보내지 않는다
+  assert.equal(w.list(), false)
+  assert.equal(w.list("release"), false)
+  // 다른 카운터의 답이 와도 풀린 카운터를 잊지 않는다
+  w.runs(2, "pr status")
+  assert.equal(w.list("next"), true)
+  w.left.reset += 3600
+  w.left.pulls = 4999
+  assert.equal(w.pull(3).code, 0)
+  assert.equal(w.list(), true)
+  assert.equal(w.list(), true)
+})
+
+test("카운터가 창마다 곧바로 다시 모자라도, 쉬라고 알린 조회는 알려 준 시각이 지나면 한 번 나간다", (t) => {
+  const w = hiddenWorld(t)
+  for (let round = 0; round < 4; round++) {
+    assert.equal(w.list(), false, `${round}`)
+    assert.equal(w.pull(2).code, 1, `${round}`)
+    t.mock.timers.tick(60 * MIN)
+    w.left.reset += 3600
+    // 사람이 부른 조회와 같은 종류의 다른 자동 조회가 먼저 새 창의 모자란 값을 받는다
+    w.pull(100 + round)
+    w.runs(100 + round)
+    assert.equal(w.pull(2).code, 0, `${round}`)
+    assert.equal(w.list(), true, `${round}`)
+    // 앞 응답의 공유 캐시가 지난다
+    t.mock.timers.tick(5 * MIN)
+  }
 })
 
 test("설정 값이 틀렸거나 헤더가 없는 응답이면 멈추지 않는다", (t) => {

@@ -18,9 +18,6 @@ export type RateLimitMark = {
   host: string
   // 한도의 종류(graphql, core, search)
   resource: string
-  // 거절된 조회 종류(gh-budget.ts 의 queryKind). 이 종류와 다른 카운터인 조회는 막지 않는다(gh-budget.ts 의 sharedMark). 어느 카운터인지 모르는 거절과
-  // 옛 버전이 적은 표시에는 없고, 그런 표시는 자원 전체를 막는다. 옛 버전은 이 칸을 보지 않는다
-  kind?: string
   // 이 시각(ms)까지 같은 인증 주체, 호스트, 자원의 gh 호출을 실행하지 않는다
   until: number
   // 적은 시각(ms)
@@ -32,12 +29,6 @@ export function parseMarks(value: unknown): RateLimitMark[] {
   if (!Array.isArray(value)) return []
   return value.filter(
     (mark): mark is RateLimitMark =>
-      isObject(mark) &&
-      typeof mark.account === "string" &&
-      typeof mark.host === "string" &&
-      typeof mark.resource === "string" &&
-      (mark.kind === undefined || typeof mark.kind === "string") &&
-      Number.isFinite(mark.until) &&
-      Number.isFinite(mark.at),
+      isObject(mark) && typeof mark.account === "string" && typeof mark.host === "string" && typeof mark.resource === "string" && Number.isFinite(mark.until) && Number.isFinite(mark.at),
   )
 }

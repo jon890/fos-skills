@@ -6,7 +6,7 @@ import { isObject } from "../../core/json.ts"
 
 export const STORED = {
   path: "~/.cache/orch/github/counters.json",
-  summary: "GitHub 응답 헤더로 배운 한도 카운터마다의 사용 수와, 어느 조회가 어느 카운터에 드는지를 적어 이 머신의 orch 프로세스가 함께 쓴다.",
+  summary: "GitHub 응답 헤더로 배운 한도 카운터마다의 사용 수와, 어느 조회가 어느 카운터에 드는지와, 몫을 남기려고 쉬게 한 조회에 알려 준 시각을 적어 이 머신의 orch 프로세스가 함께 쓴다.",
   cleanup: "새 응답을 적을 때 초기화 시각이 지난 카운터를 뺀다. 지워도 된다. 지우면 다음 응답부터 다시 배운다.",
 }
 
@@ -36,6 +36,8 @@ export type GhCounterShare = {
   counters: GhCounter[]
   // 조회 종류(gh-counters.ts 의 queryKind)마다 마지막 응답. 저장소 이름, 번호, SHA 는 `*` 로 가려 있다
   kinds: Record<string, KindSeen>
+  // 몫을 남기려고 쉬게 한 조회(부른 곳, 저장소, 인자의 해시)마다 알려 준 시각(ms). 그 시각이 지나면 한 번 보낸다
+  told: Record<string, number>
 }
 
 const isCounter = (value: unknown): value is GhCounter =>
@@ -52,6 +54,7 @@ export function parseCounterShares(value: unknown): GhCounterShare[] {
     const kinds = Object.fromEntries(
       Object.entries(share.kinds).filter((entry): entry is [string, KindSeen] => isObject(entry[1]) && typeof entry[1].id === "string" && typeof entry[1].remaining === "number"),
     )
-    return [{ account: share.account, host: share.host, counters: share.counters.filter(isCounter), kinds }]
+    const told = Object.fromEntries(Object.entries(isObject(share.told) ? share.told : {}).filter((entry): entry is [string, number] => Number.isFinite(entry[1])))
+    return [{ account: share.account, host: share.host, counters: share.counters.filter(isCounter), kinds, told }]
   })
 }

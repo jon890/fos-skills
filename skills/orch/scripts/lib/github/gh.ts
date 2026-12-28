@@ -28,6 +28,7 @@ import { parseVisibility } from "../private-words.ts"
 // gh() 한 벌의 몸통은 lib/github/gh-call.ts 에 있다. 호출부는 지금처럼 이 파일에서 import 한다
 export {
   apiHostname,
+  earlierReset,
   gh,
   GH_TICK_SKIPPED,
   ghBin,

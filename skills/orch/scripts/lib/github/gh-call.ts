@@ -181,23 +181,28 @@ export function gh(args: string[], opts: GhOptions = {}): GhResult {
 // 먼저 풀린다던 쪽이 다시 거절할 수 있어 예외에는 늦은 쪽의 시각도 싣는다. 머지 큐가 그 전의 거절을 대기 횟수로 세지 않는다(queue/steps/limit.ts)
 type RestLimit = { until: number; resource: string; reserved?: ReserveHold }
 
-// REST 를 다른 서비스의 몫 때문에 쉬었으면, GraphQL 이 한도나 연결 때문에 실패해도 쉰 조회를 받는 범위에는 쉰 것으로 던진다. 쉬지 않았으면 REST 가 답했을 조회다.
+// REST 를 다른 서비스의 몫 때문에 쉬었으면, GraphQL 이 한도나 연결 때문에 실패해도 예외를 받는 범위에는 쉰 것으로 던진다. 쉬지 않았으면 REST 가 답했을 조회다.
 // 그런 PR 이 없다는 답처럼 GitHub 이 답한 실패는 그대로 돌려준다
 function withEarlierReset(graphql: () => GhResult, rest: RestLimit, host: string): GhResult {
   try {
     const result = graphql()
-    if (rest.reserved && retryableErrors.getStore() === "reserve" && allCallsFail(result)) throwOnGhReserve(rest.reserved, host)
+    if (rest.reserved && allCallsFail(result)) throwOnGhReserve(rest.reserved, host)
     if (result.rateLimitedUntil === undefined || result.rateLimitedUntil <= rest.until) return result
     return { ...result, rateLimitedUntil: rest.until, reserved: rest.reserved, stderr: `${rest.reserved ? reservedLine(rest.reserved) : rateLimitedLine(rest.until)}\n${result.stderr}` }
   } catch (error) {
     if (!(error instanceof GhRateLimit)) throw error
     // 쉰 조회만 받는 범위에서는 REST 가 한도로 막혔어도 쉬었다는 까닭을 잃지 않는다
     if (error.reserved && retryableErrors.getStore() === "reserve") throw error
-    const own = error.resetAt
-    if (own === undefined) throw new GhRateLimit(error.host, rest.resource, rest.until, error.secondary, undefined, rest.reserved)
-    if (own <= rest.until) throw new GhRateLimit(error.host, error.resource, own, error.secondary, rest.until, error.reserved)
-    throw new GhRateLimit(error.host, rest.resource, rest.until, error.secondary, own, rest.reserved)
+    throw earlierReset(error, rest)
   }
+}
+
+// 대신 부른 GraphQL 도 한도로 막혔을 때 던질 예외. 머지 큐가 REST 로 읽던 값(queue/steps/rest.ts)도 같은 규칙으로 고른다
+export function earlierReset(error: GhRateLimit, rest: RestLimit): GhRateLimit {
+  const own = error.resetAt
+  if (own === undefined) return new GhRateLimit(error.host, rest.resource, rest.until, error.secondary, undefined, rest.reserved)
+  if (own <= rest.until) return new GhRateLimit(error.host, error.resource, own, error.secondary, rest.until, error.reserved)
+  return new GhRateLimit(error.host, rest.resource, rest.until, error.secondary, own, rest.reserved)
 }
 
 // gh 가 기준 저장소를 고를 때 보는 원격 주소, `gh repo set-default` 의 값, 주소를 바꿔 쓰는 insteadOf 설정. upstream 을 더하거나 기준을 바꾸면 달라진다.
@@ -302,9 +307,9 @@ function ghDirect(args: string[], opts: GhOptions): GhResult {
 }
 
 // gh() 를 지나지 않는 자동 조회(gh-port.ts 의 리뷰 스레드)가 보내기 전에 묻는다. 쉬어야 하면 gh() 가 돌려줄 것과 같은 실패다. 머지 전 검사와 머지 큐 안에서는 gh() 처럼 던진다
-export function heldQuery(host: string, resource: string, kind: string, cwd?: string): GhResult | null {
+export function heldQuery(host: string, resource: string, kind: string, asked: unknown): GhResult | null {
   if (process.env.ORCH_GH_CACHE === "0") return null
-  const hold = reserveHold(machineGhDir(), { account: machineAccountKey(process.env), host: apiHostname(host, cwd), resource, kind, showsHead: false })
+  const hold = reserveHold(machineGhDir(), { account: machineAccountKey(process.env), host: apiHostname(host), resource, kind, showsHead: false, asked })
   if (!hold) return null
   throwOnGhReserve(hold, host)
   return reservedResult(hold)
