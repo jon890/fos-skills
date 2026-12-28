@@ -247,6 +247,30 @@ describe("구조 검사", () => {
     }
   })
 
+  test("자체 닫힘은 태그 이름의 대소문자를 가리지 않고, 바로 뒤에서 같은 이름으로 닫았거나 SVG 안일 때만 삼키지 않는다", () => {
+    const s = setup()
+    const checked = (markup: string) => {
+      const done = s.run([s.write(DECK.replace("<h1>안녕 1</h1>", `${markup}<h1>안녕 1</h1>`))])
+      return [done.code, done.stdout]
+    }
+    for (const [markup, tag] of [
+      ["<script/>", "script"],
+      ["<TITLE/>", "title"],
+      ["<SCRIPT />", "script"],
+      // 끝 태그 이름 뒤에는 공백, / 나 > 가 와야 한다
+      ["<title/></titlex>", "title"],
+      ["<title/></title-x>", "title"],
+      ["<title/></textarea>", "title"],
+      // 다른 태그를 지난 뒤의 끝 태그는 바로 닫은 것이 아니다
+      ["<title/><b></b></title>", "title"],
+    ]) {
+      assert.deepEqual(checked(markup), [1, `· 장 2개\n${bad(`6줄: <${tag}/> 는 닫힌 태그가 아니다. </${tag}> 로 닫는다`)}`], markup)
+    }
+    for (const markup of ["<title/></TITLE>", "<TITLE/>글</title>", "<Title/></tItLe >", "<title/></title/>", "<textarea/></TextArea\n>", "<SVG><TITLE/></SVG>"]) {
+      assert.deepEqual(checked(markup), [0, "· 장 2개\n통과\n"], markup)
+    }
+  })
+
   test("주석, script, style, 속성 값 안의 태그와 장 안의 section 은 짝을 흐트러뜨리지 않는다", () => {
     const s = setup()
     const body = DECK.replace("body{color:#000}", 'body{content:"<section>"}')
