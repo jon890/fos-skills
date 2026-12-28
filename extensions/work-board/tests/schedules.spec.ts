@@ -210,6 +210,7 @@ test("시각뿐인 머리말은 제목으로 쓰지 않고 그 뒤에서 일의 
     "9시에서 18시",
     "매일 09:00/18:00",
     "매주 월수금에",
+    "오늘 점심 12시",
   ])
     assert.equal(promptParts("[" + head + "] PR 확인").title, "PR 확인", head)
   for (const [prompt, [title, detail]] of Object.entries(titles)) assert.deepEqual(promptParts(prompt), { title, detail }, prompt)
