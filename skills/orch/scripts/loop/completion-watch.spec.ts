@@ -22,7 +22,8 @@ import { prReadyCases } from "../../tests/fixtures/pr-ready-cases.ts"
 import { loopFile, registerRun } from "../lib/coordinator/loop.ts"
 import { launchedAt, launchHistory } from "../lib/launch/launch-history.ts"
 import { sendOrcaRun, type SendOrcaRun } from "../../tests/helpers/send-orca-fake.ts"
-import { MemoryGitHub } from "../../tests/fixtures/github-memory-model.ts"
+import { MemoryGitHub, setMemoryReserve } from "../../tests/fixtures/github-memory-model.ts"
+import { withGhCaller } from "../lib/github/gh-caller.ts"
 import type { MemoryFailure } from "../../tests/fixtures/github-memory-model.ts"
 import { withGitHub } from "../lib/github/port.ts"
 import type { PrFacts } from "../lib/github/types.ts"
@@ -595,6 +596,25 @@ test("PR 이 열린 채 온 근거 없는 완료는 worker 에게 되돌리고 D
   assert.deepEqual(state().returned, ["d1", "pr:7"])
   assert.deepEqual(state().suspects, [])
   assert.match(notices()[0].argv.join(" "), /새 dispatch d2/)
+})
+test("다른 서비스의 몫 때문에 PR 조회를 쉬면, 띄운 기록이 없는 완료 보고도 처리한 것으로 적지 않고 다음 틱에 다시 본다", async (t) => {
+  t.after(() => setMemoryReserve(null))
+  const sent = bounceSetup()
+  forgetLaunch(repo, "d1")
+  const sha = "c".repeat(40)
+  const ready = { id: "r1", type: "status", run_id: "R", task_id: "task", dispatch_id: "d1", from_handle: "worker", body: `준비됨 #7, head ${sha}`, created_at: "2026-11-10T00:00:30Z" }
+  githubHas({ 7: { headRefName: "feat/x", headRefOid: sha, title: "제목", url: "u", state: "MERGED" } })
+  bounceRules([done("d1")], [ready])
+  setMemoryReserve({ until: Date.now() + 40 * 60_000 })
+  await assert.rejects(
+    withGhCaller("loop checkReports", () => watch()),
+    /GH-RESERVED /,
+  )
+  assert.ok(!(existsSync(join(repo, ".orch", "state", "done-seen.json")) && state().ids.includes("d1")))
+  assert.deepEqual(sent(), [])
+  setMemoryReserve(null)
+  await withGhCaller("loop checkReports", () => watch())
+  assert.ok(state().ids.includes("d1"))
 })
 test("같은 PR 은 한 번만 되돌리고 이어 맡은 worker 가 또 일찍 끝내면 DONE-SUSPECT 로 알린다", async () => {
   const sent = bounceSetup()

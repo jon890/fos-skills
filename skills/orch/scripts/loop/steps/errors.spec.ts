@@ -6,7 +6,7 @@ import { test } from "node:test"
 import { tempDir } from "../../../../../modules/testkit/temp.ts"
 import type { StepContext } from "./context.ts"
 import { clearLimits, dropStaleErrors, reporter, stableReason } from "./errors.ts"
-import { setLogFile } from "./shared.ts"
+import { log as writeLog, setLogFile } from "./shared.ts"
 
 for (const source of ["queue-turn", "queue-stuck", "task-links", "pr-rows", "step-checks"])
   test(`주 Run 이 바뀌면 ${source} 의 옛 키를 지워, 그 Run 이 다시 주 Run 이 됐을 때 같은 실패를 알린다`, () => {
@@ -55,4 +55,14 @@ test("오류 줄에서는 비공개 낱말을 가리고, 이전 이유와 견주
   report("auto-merge", reason, { detail: null })
   assert.equal(readFileSync(logged, "utf8"), "WATCH-ERROR auto-merge: #1 의 /work/***/wt 를 읽지 못했다\n")
   assert.deepEqual(errors, { "auto-merge": reason })
+})
+
+test("로그 파일에는 쉰다는 같은 줄을 한 번만 남기고, 쉬는 시각이 바뀐 줄과 다른 줄은 남긴다", (t) => {
+  const logged = join(tempDir("errors-step-", t), "loop.log")
+  const previous = setLogFile(logged)
+  t.after(() => setLogFile(previous))
+  const first = "board-sync: 다시 본다: GH-RESERVED 2026-12-28T02:20:00.000Z core: 쉰다"
+  const second = first.replace("02:20", "03:20")
+  for (const line of [first, "BOARD-SYNC 0", first, "BOARD-SYNC 0", second, first]) writeLog(line)
+  assert.deepEqual(readFileSync(logged, "utf8").trim().split("\n"), [first, "BOARD-SYNC 0", "BOARD-SYNC 0", second])
 })

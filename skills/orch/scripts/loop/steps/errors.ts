@@ -26,12 +26,13 @@
 //     기한이 지난 뒤 시작한 일도 한도에 걸리면 WATCH-ERROR 로 알린다. 한도에 걸리지 않은 틱이 기한을 지운다.
 //     열린 PR 을 읽지 못한 틱은 ci, conflicts, external-prs 를 건너뛰므로 이미 지난 기한을 지운다(prs.ts 의 readOpenPrs). 남겨 두면 뒤에 걸린 새 한도를 바로 알린다.
 //     남은 기한은 둔다. 지우면 이어지는 한도를 계속 미룬다. 느린 틱은 이 단계들을 원래 돌지 않으므로 지우지 않는다.
+//     다른 서비스의 몫을 남기려고 쉰 것(GH-RESERVED. lib/github/gh-counters.ts)은 정한 대로 한 일이라 기한이 지나도 알리지 않는다. 쉬는 시각마다 `WATCH-RESERVED <출처>: …` 를 한 번 남기고, 기한 자리에는 쉬는 시각을 둔다.
 //     한도와 다른 실패가 함께 있으면 다른 실패를 알리고 한도는 로그에만 남긴다. 이유가 여럿인 출처는 잇기 전에 나눈다(splitLimited).
 //     원인을 뺀 이유에는 한도일 때만 원인을 붙인다(limitCause). 늘 붙이면 요청 번호만 바뀐 같은 실패를 틱마다 다시 알린다.
 //     지금 쓰는 출처는 cleanup, prs, ci, conflicts, external-prs, cloud-notices, cloud:<이름> 이다. cloud 는 한도를 받을 일이 없다. 이슈 연결의 실패는 loop.log 에만 남는다.
 
 import { markStreakSent, watchStreak } from "../../lib/coordinator/notice-digest.ts"
-import { MAX_MARK_MS, rateLimited, rateLimitedAt, UNKNOWN_RESET_MS } from "../../lib/github/gh-rate-limit.ts"
+import { MAX_MARK_MS, rateLimited, rateLimitedAt, reservedOnly, UNKNOWN_RESET_MS } from "../../lib/github/gh-rate-limit.ts"
 import { ghTickOffline, ghTransportError } from "../../lib/github/gh-tick.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
 import { mask, readPrivateWords } from "../../lib/private-words.ts"
@@ -163,15 +164,23 @@ export function reporter(ctx: StepContext): { report: Report; errors: Record<str
     let text = opts.text ?? `${source}: ${given}${opts.detail ? `: ${opts.detail.slice(0, DETAIL_MAX)}` : ""}`
     if (opts.limited) {
       const { why, startedAt = Date.now() } = opts.limited
-      const saved = Date.parse(String(previous[limitKey]))
-      const deadline = Number.isFinite(saved) ? saved : limitDeadline(why, Date.now())
-      errors[limitKey] = new Date(deadline).toISOString()
-      const at = rateLimitedAt(why)
-      log(`WATCH-LIMITED ${source}: GitHub 조회 한도 때문에 건너뛰었다. ${at === undefined ? "풀리는 시각을 모른다" : `${new Date(at).toISOString()} 에 풀린다`}: ${why}`)
-      if (reason === null) {
-        if (startedAt < deadline) return
-        steady = reason = "GitHub 조회 한도가 재설정 시각을 넘겨서도 풀리지 않는다"
-        text = `${source}: ${reason}: ${why.slice(0, DETAIL_MAX)}`
+      // 다른 서비스의 몫을 남기려고 쉰 것은 정한 대로 한 일이다. 쉬는 시각마다 로그에 한 번만 남기고 알리지 않는다
+      if (reservedOnly(why)) {
+        const until = new Date(rateLimitedAt(why) ?? Date.now()).toISOString()
+        errors[limitKey] = until
+        if (previous[limitKey] !== until) log(`WATCH-RESERVED ${source}: 다른 서비스의 GitHub 몫을 남기려고 ${until} 까지 자동 조회를 쉰다: ${why}`)
+        if (reason === null) return
+      } else {
+        const saved = Date.parse(String(previous[limitKey]))
+        const deadline = Number.isFinite(saved) ? saved : limitDeadline(why, Date.now())
+        errors[limitKey] = new Date(deadline).toISOString()
+        const at = rateLimitedAt(why)
+        log(`WATCH-LIMITED ${source}: GitHub 조회 한도 때문에 건너뛰었다. ${at === undefined ? "풀리는 시각을 모른다" : `${new Date(at).toISOString()} 에 풀린다`}: ${why}`)
+        if (reason === null) {
+          if (startedAt < deadline) return
+          steady = reason = "GitHub 조회 한도가 재설정 시각을 넘겨서도 풀리지 않는다"
+          text = `${source}: ${reason}: ${why.slice(0, DETAIL_MAX)}`
+        }
       }
     }
     // 연결 장애를 가릴 때는 자세한 이유를 보지 않는다. 함께 있는 다른 실패가 연결 장애로 가려지지 않게 한다

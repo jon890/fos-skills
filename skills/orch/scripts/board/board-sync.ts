@@ -1,4 +1,5 @@
 import { hasPrRows, rowsItemDone } from "../../../../modules/work-board/pr-rows.ts"
+import { reservedError, withGhReserveErrors } from "../lib/github/gh.ts"
 import { github, jsonResult } from "../lib/github/port.ts"
 import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
 import { loopCaller } from "../lib/coordinator/main-guard-context.ts"
@@ -1461,11 +1462,21 @@ export function main(argv: string[]): number {
       }
     }
   }
+  // 다른 서비스의 몫을 남기려고 쉰 조회 때문에 이번에 판정하지 않은 까닭. 조회 실패를 "뒤 PR 이 없다", "막을 것이 없다" 로 읽는 판정이 있어(prFiles, featureAdvance, openPrsKnown)
+  // 쉰 조회가 필요한 항목은 단계를 끝내거나 줄을 접지 않고 다음 틱에 다시 본다
+  let reserved: string | null = null
   for (const item of items) {
     const id = String(item.id)
     if (sharedLoop && !ownItems.has(id)) continue
     // 잠금 밖의 첫 판정. 외부 조회를 실제로 부르며 조회표를 채운다
-    const first = decide(item, look, supersededRows)
+    let first: Decision
+    try {
+      first = withGhReserveErrors(() => decide(item, look, supersededRows))
+    } catch (error) {
+      if (!reservedError(error)) throw error
+      reserved ??= error.message
+      continue
+    }
     if (dryRun) {
       print(first.logs)
       if (first.skip || first.cmds.length === 0) continue
@@ -1557,6 +1568,7 @@ export function main(argv: string[]): number {
     changed.push(id)
     brief(`BOARD ${id} ${used.finish ? "done" : "updated"}`)
   }
+  if (reserved !== null) err(`board-sync: GitHub 조회를 쉬어, 그 조회가 필요한 항목은 그대로 두고 다음 틱에 다시 본다: ${reserved}`)
   // 알린 기록은 dry-run 이 아닐 때만 남긴다. 보드에서 사라진 항목의 기록은 지운다
   if (!dryRun) {
     for (const id of Object.keys(notified)) {

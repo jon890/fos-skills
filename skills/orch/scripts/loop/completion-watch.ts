@@ -37,6 +37,7 @@ import { classify, context, isReport, noPrInstruction, payload, priorReadyOf, RE
 import { senderOf } from "../core/message-fields.ts"
 import { mergeNotice } from "../core/merge-notice.ts"
 import { orcaJson } from "../lib/orca.ts"
+import { reservedOnly } from "../lib/github/gh-rate-limit.ts"
 import { github, jsonResult } from "../lib/github/port.ts"
 import { linkBoardPr, prTaskRef } from "../lib/board/board.ts"
 import { boardPath } from "../lib/board/board-file.ts"
@@ -282,7 +283,8 @@ export async function watchCompletions(repo: string, run: string, base: string, 
         const got = jsonResult<Json>(github().pulls.viewJson(String(verified.pr), PR_FIELDS, { cwd: repo }))
         // 이 저장소가 띄우지 않은 dispatch(기록 없음)의 PR 번호는 다른 저장소의 것일 수 있다. 여러 저장소의 루프가 한 Run 에 있으면
         // 남의 PR 번호로 조회가 실패하므로, 그 dispatch 는 건너뛰고 띄운 저장소의 루프가 맡는다
-        if (!got.ok && !launch) {
+        // 다른 서비스의 몫을 남기려고 조회를 쉰 것이면 어느 저장소의 PR 인지 아직 모른다. 아래에서 던져 다음 틱에 다시 본다
+        if (!got.ok && !launch && !reservedOnly(got.error)) {
           passed(message)
           return
         }

@@ -41,7 +41,8 @@ import { ConfigError } from "../../lib/config.ts"
 import type { Log, Owners, Pr } from "./shared.ts"
 import { PrLookup, cachedMerged, rememberMerged } from "../../lib/pr/pr-lookup.ts"
 import { apiTarget, isOwnPr, readOwnAuthors } from "../../lib/github/gh.ts"
-import { github, jsonResult } from "../../lib/github/port.ts"
+import { reservedOnly } from "../../lib/github/gh-rate-limit.ts"
+import { failureText, github, jsonResult } from "../../lib/github/port.ts"
 import { isObject } from "../../core/json.ts"
 import { defaultBase } from "../../lib/git.ts"
 import { withNext } from "../../lib/help/next.ts"
@@ -146,9 +147,10 @@ export function isAncestor(repo: string, a: string, b: string): boolean | null {
 
 // `gh pr view --json commits` 가 돌려주는 PR 의 커밋 해시 집합. 조회가 실패하거나 모양이 다르면 null 이다.
 // update-branch 로 합친 머지 커밋도 목록에 든다. gh 는 커밋을 앞쪽 100 개까지만 준다.
-function prCommitOids(repo: string, pr: Pr): Set<string> | null {
+// 다른 서비스의 몫을 남기려고 자동 정리가 조회를 쉬었으면 "reserved" 다
+function prCommitOids(repo: string, pr: Pr): Set<string> | "reserved" | null {
   const done = github().pulls.viewJson(String(pr.number), "commits", { cwd: repo })
-  if (!done.ok) return null
+  if (!done.ok) return reservedOnly(failureText(done.failure)) ? "reserved" : null
   const data: unknown = done.value
   if (!isObject(data) || !Array.isArray(data.commits)) return null
   const oids = new Set<string>()
@@ -162,7 +164,7 @@ function prCommitOids(repo: string, pr: Pr): Set<string> | null {
 // PR HEAD 와 정확히 같을 때만 인정하는 것이 기본이다. 다만 머지 큐의 update-branch 로 PR HEAD 가 앞서 가고
 // 저장소가 merge commit 으로 머지하면, 머지 뒤 브랜치의 커밋이 모두 base 에 들어가 0 개이면서 끝 커밋이 PR HEAD 와 다르다.
 // 이때는 끝 커밋이 그 PR 의 커밋 목록에 있을 때만 인정한다. 막 만든 브랜치의 끝 커밋은 base 의 옛 커밋이라 목록에 없다.
-// 목록을 읽지 못하면 인정하지 않는다. 열린 PR 이면 모름이다.
+// 목록을 읽지 못하면 인정하지 않는다. 열린 PR 이면 모름이다. 조회를 쉰 것이면 닫힌 PR 도 모름이다. "PR 이 없다" 로 읽혀 터미널이 닫히지 않게 한다.
 function belongsTo(repo: string, ref: string, base: string, pr: Pr): Belongs {
   const head = pr.headRefOid
   if (!truthy(head)) return "unknown"
@@ -174,6 +176,7 @@ function belongsTo(repo: string, ref: string, base: string, pr: Pr): Belongs {
   if (count.code !== 0) return "unknown"
   if (count.out === "" || count.out === "0") {
     const oids = prCommitOids(repo, pr)
+    if (oids === "reserved") return "unknown"
     if (!oids) return pr.state === "OPEN" ? "unknown" : "other"
     return oids.has(tip.out) ? "own" : "other"
   }

@@ -11,6 +11,7 @@ import { tmpdir } from "node:os"
 import { delimiter, dirname, join } from "node:path"
 import { after, afterEach, before, beforeEach, describe, test } from "node:test"
 import { batchMember, batchPull, batchRecord, putBatch } from "../../tests/fixtures/batch-record.ts"
+import { setMemoryReserve } from "../../tests/fixtures/github-memory-model.ts"
 import { memoryCalls, prsState, writeMemorySpec } from "../../tests/fixtures/github-spec.ts"
 import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
 import { memoryLoopRepo, must, tickCall } from "../../tests/helpers/loop-tick.ts"
@@ -301,6 +302,22 @@ describe("update-branch", () => {
     )
     assert.match(output, /^REFRESH #7 .*위험한 경로를 바꿨다: modules\/api\/A\.java$/m)
     assert.doesNotMatch(output, /REFRESH(-WAIT)? #8/)
+  })
+
+  test("up_to_date_when risky 에서 라벨 조회를 다른 서비스의 몫 때문에 쉬면 위험한 것으로 보지 않고 다음 틱으로 미룬다", async (t) => {
+    t.after(() => setMemoryReserve(null))
+    const carry = { enabled: true, reverify_paths: ["modules/api/**"], reverify_labels: ["security"] }
+    config({ refresh_slots: 5 }, { up_to_date_when: "risky", shared_paths: undefined, verification_carry_over: carry })
+    const web = branch("feat-8", { "modules/web/W.java": "web8\n" })
+    advanceMain({ "contracts/a.yaml": "b\n" })
+    prs({ number: 8, name: "feat-8", head: web.head, labels: [{ name: "Security" }] })
+    setMemoryReserve({ until: Date.now() + 40 * 60_000, only: (_method, command) => /\blabels\b/.test(command) })
+    const output = await once()
+    assert.deepEqual(updates(), [], output)
+    assert.match(output, /^REFRESH-WAIT #8 GH-RESERVED /m)
+    setMemoryReserve(null)
+    await once()
+    assert.deepEqual(updates(), [[8, web.head]])
   })
 
   test("Ready PR 은 본문에 옛 머지 보류 줄이 있어도 최신화한다", async () => {

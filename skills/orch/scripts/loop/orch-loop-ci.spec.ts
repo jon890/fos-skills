@@ -9,6 +9,7 @@ import { fakeBin } from "../../tests/fixtures/fake-bin.ts"
 import type { FakeBin } from "../../tests/fixtures/fake-bin.ts"
 import { memoryCalls, writeMemorySpec } from "../../tests/fixtures/github-spec.ts"
 import type { MemorySpec } from "../../tests/fixtures/github-spec.ts"
+import { setMemoryReserve } from "../../tests/fixtures/github-memory-model.ts"
 import type { MemoryFailure, MemoryGitHub, MemoryMethod, MemoryState } from "../../tests/fixtures/github-memory-model.ts"
 import { POLICY, REPO_CONFIG } from "../../tests/fixtures/multi-mac.ts"
 import { queuedNotices } from "../../tests/fixtures/queued-notices.ts"
@@ -1096,6 +1097,19 @@ describe("worker 에게 보내기", () => {
         events().map((line) => [line.kind, line.text, line.queued]),
         [["CI-FAILED", "#1 test: 취소만 있음", true]],
       )
+      assert.equal(received("ci-failed").length, 1)
+    })
+
+    test("실행 목록 조회를 다른 서비스의 몫 때문에 쉬면 취소를 실패로 알리지 않고, 다시 읽은 틱에 알린다", async (t) => {
+      t.after(() => setMemoryReserve(null))
+      worker(1, "running")
+      github([pr(1, [{ ...attempt("CANCELLED", OLD), detailsUrl: "https://github.com/owner/repo/actions/runs/11/job/22" }])])
+      setMemoryReserve({ until: Date.now() + 40 * 60_000, only: (method) => method === "checks.headRuns" })
+      await once()
+      assert.deepEqual(events(), [])
+      assert.equal(received("ci-failed").length, 0)
+      setMemoryReserve(null)
+      await once()
       assert.equal(received("ci-failed").length, 1)
     })
 

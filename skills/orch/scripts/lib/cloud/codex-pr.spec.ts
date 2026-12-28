@@ -6,6 +6,9 @@ import { cloudRecords, editCloudRecords, updateCloudRecord } from "./records.ts"
 import { cloudMark } from "./prompt.ts"
 import { reconcileCodex } from "./codex-pr.ts"
 import { linkCloudPrs } from "../../loop/steps/cloud-prs.ts"
+import { setMemoryReserve } from "../../../tests/fixtures/github-memory-model.ts"
+import { throwOnGhReserve } from "../github/gh-call.ts"
+import { withGhCaller } from "../github/gh-caller.ts"
 
 let world: CloudWorld
 const head = "b".repeat(40)
@@ -185,5 +188,40 @@ test("기한이 지나도 PR 생성 응답을 확인하지 못하면 재요청 �
   await tick()
   world.run(() => reconcileCodex(world.repo, "a", Date.now() + 3600001))
   assert.match(row().codex.handoff, /생성 결과/)
+  assert.equal(requests, 1)
+})
+
+test("다른 서비스의 몫 때문에 PR 조회를 쉬면 기한이 지났어도 사람에게 넘기지 않고, 풀린 뒤 PR 을 찾는다", async () => {
+  const until = Date.now() + 60_000
+  const list = world.github.pulls.list
+  world.github.pulls.list = () => {
+    throwOnGhReserve({ resource: "core", remaining: 900, limit: 5000, reserve: 1000, reset: until / 1000, until }, "github.com")
+    return { ok: false, failure: { kind: "exit", code: 1, stdout: "", stderr: "GH-RESERVED", command: "gh pr list" } }
+  }
+  updateCloudRecord(world.repo, "a", (r) => (r.launchedAt = 1))
+  await tick()
+  assert.equal(row().state, "running")
+  assert.equal(row().codex.handoff, undefined)
+  assert.equal(requests, 0)
+  world.github.pulls.list = list
+  prs = [pr()]
+  await tick()
+  assert.equal(row().pr, 7)
+})
+
+test("다른 서비스의 몫 때문에 기준 브랜치 조회를 쉬면 PR 을 만들거나 만들었다고 적지 않고, 풀린 뒤 만든다", async (t) => {
+  t.after(() => setMemoryReserve(null))
+  let asked = 0
+  for (const from of [1, 2]) {
+    asked = 0
+    setMemoryReserve({ until: Date.now() + 60_000, only: (method) => method === "repos.info" && ++asked >= from })
+    await withGhCaller("loop findCloudPrs", tick)
+    assert.equal(asked, from)
+    assert.equal(row().codex.handoff, undefined)
+    assert.equal(row().codex.intentAt, undefined)
+    assert.equal(requests, 0)
+  }
+  setMemoryReserve(null)
+  await withGhCaller("loop findCloudPrs", tick)
   assert.equal(requests, 1)
 })

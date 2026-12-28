@@ -53,8 +53,8 @@ import { reviewCheckName } from "../../core/merge-readiness.ts"
 import { readyCommand } from "../../core/verification.ts"
 import { lostReason, SEND_MS } from "../../lib/pr/conflicts.ts"
 import { fire } from "../../lib/coordinator/events.ts"
-import { currentChecks, hasCancelled } from "../../core/checks.ts"
-import { cancelledOnly, ciState, failedCheck, readHeadRuns, requiredCiState, requiredNames } from "../../lib/github/gh.ts"
+import { currentChecks, hasCancelled, type HeadRun } from "../../core/checks.ts"
+import { cancelledOnly, ciState, failedCheck, readHeadRuns, requiredCiState, requiredNames, reservedError, withGhReserveErrors } from "../../lib/github/gh.ts"
 import { outside } from "../../lib/github/outside.ts"
 import type { CiCheck, Names } from "../../lib/github/gh.ts"
 import { readReviewQuotaDetail } from "../../lib/pr/merge-readiness.ts"
@@ -230,7 +230,17 @@ async function watchCi(
       continue
     }
     judgedNames.set(pr.number, names.names)
-    const runs = hasCancelled(currentChecks(pr.rollup, pr.head)) ? (readHeadRuns(ctx.repo, pr.host, pr.slug, pr.head) ?? []) : []
+    let runs: HeadRun[] = []
+    try {
+      if (hasCancelled(currentChecks(pr.rollup, pr.head))) runs = withGhReserveErrors(() => readHeadRuns(ctx.repo, pr.host, pr.slug, pr.head)) ?? []
+    } catch (e) {
+      // 실행 목록을 읽지 못하면 취소를 실패로 알린다. 다른 서비스의 몫을 남기려고 쉰 것이면 앞 판정을 두고 다음 틱에 다시 본다
+      if (!reservedError(e)) throw e
+      if (before) ci[key] = before
+      stale.add(pr.number)
+      errors.push(e.message)
+      continue
+    }
     const judged = ciState(pr.rollup, names.names, pr.head, ctx.allowNoChecks, runs)
     // 최신화는 필수 체크만 본다(refresh.ts 머리 주석의 「최신화」). 알림은 지금처럼 state 로 판정한다
     const required = requiredCiState(pr.rollup, names.names, pr.head, ctx.allowNoChecks, runs)
