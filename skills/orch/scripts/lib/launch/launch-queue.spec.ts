@@ -91,6 +91,15 @@ test("대기를 맡을 루프가 없으면 등록 결과에 자동 재시도 중
   assert.deepEqual(ids(), [queued.id])
 })
 
+test("Run 을 남기지 않은 옛 요청을 같은 명령으로 다시 등록하면 기존 항목에 지금 Run 을 기록한다", async () => {
+  const entry = request("old")
+  const before = await admitLaunch(world.repo, entry)
+  const after = await admitLaunch(world.repo, { ...entry, run: "run_current" })
+  assert.ok("id" in before && "id" in after)
+  assert.equal(after.id, before.id)
+  assert.equal(waits()[0].run, "run_current")
+})
+
 // 지시서를 쓰고 그 지시서의 띄우기 요청을 낸다
 const request = (name: string, extra: Partial<LaunchRequest> = {}, lines: string[] = []): LaunchRequest => ({
   command: "launch",

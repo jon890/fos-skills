@@ -18,6 +18,7 @@ import {
   publishLaunchTurn,
   REPLAY_ID,
   REPLAY_RUN,
+  REPLAY_SKIP,
   START_FENCED,
   WAIT_NOTICE_MS,
   type LaunchRequest,
@@ -587,7 +588,7 @@ test("워크트리를 만든 뒤 거절됐으면 그 워크트리로 이어 띄�
   assert.deepEqual([row.args, row.worktree], [args, other])
 })
 
-async function checkQueuedLaunch(loopOwnsRepo: boolean, customRoot?: "absolute" | "relative", fenced = false): Promise<void> {
+async function checkQueuedLaunch(loopOwnsRepo: boolean, customRoot?: "absolute" | "relative", fenced = false, implicitRun = false): Promise<void> {
   // 프로세스를 띄우지 않는다. git 은 메모리 가짜, orca 와 gh 는 함수가 답하고, launch-worker, worker wait-list, 루프 틱은 진입점 함수를 이 프로세스에서 부른다
   const git = new MemoryGit()
   for (const args of [
@@ -623,6 +624,7 @@ async function checkQueuedLaunch(loopOwnsRepo: boolean, customRoot?: "absolute" 
       return reply({ message: { id: "sent" } })
     }
     if (group === "repo") return reply({ repo: { externalWorktreeVisibility: "hide" }, repos: [{ path: repo }] })
+    if (verb === "run-current") return reply({ run: { id: "run_a" } })
     if (verb === "run-list")
       return reply({
         runs: [
@@ -652,7 +654,7 @@ async function checkQueuedLaunch(loopOwnsRepo: boolean, customRoot?: "absolute" 
   }
   const asyncRunner = (argv: string[], opts: RunOptions, sync: Runner) => inprocAsyncRunner(async (a, o) => sync(a, o))(argv, opts)
   const call = { env: fakeEnv, cwd: repo, runner, asyncRunner }
-  const args = ["--worktree", repo, "--spec", spec, "--run", "run_a", "--", "--agent", "claude", "--model", "claude-opus-5-5", "--effort", "medium"]
+  const args = ["--worktree", repo, "--spec", spec, ...(implicitRun ? [] : ["--run", "run_a"]), "--", "--agent", "claude", "--model", "claude-opus-5-5", "--effort", "medium"]
   // 처음 띄우기는 launch-worker 의 main 이다. 진짜 지시서 검사를 써서 루프의 다시 띄우기와 같은 검사를 받는다
   let first: RunResult | null = null
   await steps()
@@ -664,6 +666,8 @@ async function checkQueuedLaunch(loopOwnsRepo: boolean, customRoot?: "absolute" 
     assert.equal(launched.code, 0, first ? first.stdout + first.stderr : launched.stderr)
     assert.match(first!.stdout, /^LAUNCH-QUEUED /m)
     assert.match(first!.stdout, /맡을 상주 루프가 없어 자동으로 다시 시도하지 않는다/)
+    assert.match(first!.stdout, /다음: 앞의 안내에 따라 상주 루프를 확인하거나 켠다/)
+    assert.equal(launchWaits(repo)[0].run, "run_a")
     assert.equal(reached, null)
     assert.deepEqual(launched.spawned, [])
     // orch worker wait-list --json 은 진입점(bin/orch.ts)의 main 이 고른 스크립트(worker/launch-wait.ts)의 main 을 이 프로세스에서 부른다
@@ -679,7 +683,7 @@ async function checkQueuedLaunch(loopOwnsRepo: boolean, customRoot?: "absolute" 
     const orchDirOverride = customRoot === "absolute" ? loopRoot : customRoot === "relative" ? "custom-orch" : undefined
     if (!loopOwnsRepo) {
       mkdirSync(loopRoot, { recursive: true })
-      writeFileSync(join(loopRoot, "config.json"), JSON.stringify({ pipeline: { main_repos: ["../repo"] } }))
+      if (!implicitRun) writeFileSync(join(loopRoot, "config.json"), JSON.stringify({ pipeline: { main_repos: ["../repo"] } }))
       await editLaunchWaits(repo, (rows) => {
         rows[0].registeredAt = Date.now() - WAIT_NOTICE_MS
       })
@@ -696,6 +700,7 @@ async function checkQueuedLaunch(loopOwnsRepo: boolean, customRoot?: "absolute" 
     }
     await tick(1)
     assert.equal(reached, null)
+    if (implicitRun) assert.equal(launchWaits(repo)[0].originRepo, other)
     if (!loopOwnsRepo) {
       const digest = JSON.parse(readFileSync(join(loopRoot, "state/notice-digest", `${runKey("run_a")}.json`), "utf8"))
       assert.ok(digest.items.some((item: { kind: string; text: string }) => item.kind === "LAUNCH-WAIT-LONG" && item.text.includes(spec)))
@@ -720,6 +725,7 @@ async function checkQueuedLaunch(loopOwnsRepo: boolean, customRoot?: "absolute" 
 }
 
 test("메모리 여유가 생기면 루프가 자기 저장소의 띄우기 대기를 다시 시도한다", () => checkQueuedLaunch(true))
+test("Run 옵션 없이 띄운 대기에 현재 Run 을 기록하고 다른 저장소의 같은 Run 루프가 다시 시도한다", () => checkQueuedLaunch(false, undefined, false, true))
 test("메인 루프가 절대경로 작업 폴더를 써도 담당 저장소의 대기를 재시도하고 알림을 받는다", () => checkQueuedLaunch(false, "absolute"))
 test("메인 루프가 상대경로 작업 폴더를 써도 담당 저장소의 대기를 재시도하고 알림을 받는다", () => checkQueuedLaunch(false, "relative"))
 test("조회 뒤 시작이 거절되면 다시 묶는 명령과 루프 시작을 알리고 증원 간격을 새로 걸지 않는다", () => checkQueuedLaunch(true, undefined, true))
@@ -2484,6 +2490,98 @@ test("담당 목록에 없는 저장소는 틱에 등록된 Run 의 명의로 �
   })
   assert.deepEqual(launches, ["away"])
   assert.deepEqual(launchWaits(other), [])
+})
+
+test("루프가 없는 Run 의 앞 요청을 남겨 두고 뒤 요청이 원래 대기 목록에서 자리를 받는다", async () => {
+  await registerUncovered(other, "stopped", "run_stopped")
+  await registerUncovered(other, "ready")
+  await editLaunchWaits(other, (rows) => {
+    rows[0].claimedAt = 1
+  })
+  process.env.ORCH_CAPACITY_FORCE = "open"
+  const { launches } = await coveredTick({
+    launch: async (name, opts) => {
+      const row = launchWaits(other).find((entry) => entry.id === opts.env?.[REPLAY_ID])
+      assert.ok(row)
+      process.env[REPLAY_ID] = row.id
+      const skip = opts.env?.[REPLAY_SKIP]
+      if (skip) process.env[REPLAY_SKIP] = skip
+      try {
+        const admitted = await admitLaunch(other, row, async () => ({ lease: null }))
+        assert.ok("lease" in admitted && admitted.replayed)
+        // 자리를 받았다는 결과를 남긴 뒤 초기 선점이 해제된 상황을 돌려준다
+        await editLaunchWaits(other, (rows) => {
+          const started = rows.find((entry) => entry.id === row.id)!
+          delete started.claimedAt
+          delete started.claimedBy
+          delete started.claimedIdentity
+        })
+        return started(name)
+      } finally {
+        delete process.env[REPLAY_ID]
+        delete process.env[REPLAY_SKIP]
+      }
+    },
+  })
+  assert.deepEqual(launches, ["ready"])
+  assert.equal(launchWaits(other)[0].run, "run_stopped")
+  assert.equal(launchWaits(other)[0].claimedAt, 1)
+})
+
+test("먼저 등록한 Run 의 루프가 살아 있으면 뒤 요청의 Run 은 기다린다", async () => {
+  const owner = join(root, "owner")
+  mkdirSync(join(owner, ".git"), { recursive: true })
+  mkdirSync(join(owner, ".orch/state"), { recursive: true })
+  writeFileSync(join(owner, ".orch/state/loop.json"), JSON.stringify({ pid: process.pid, run: "run_o", repo: owner, tick_sec: 60, alive_at: new Date().toISOString() }))
+  await registerUncovered(other, "first", "run_o")
+  await registerUncovered(other, "second")
+  process.env.ORCH_CAPACITY_FORCE = "open"
+  const { launches } = await coveredTick({ repos: [owner] })
+  assert.deepEqual(launches, [])
+  assert.equal(launchWaits(other).length, 2)
+})
+
+test("저장소의 Run 을 넘겨받은 루프가 같은 저장소에서 등록한 대기의 이름과 인자를 함께 바꾸고 알린다", async () => {
+  await registerUncovered(other, "away", "run_old")
+  await editLaunchWaits(other, (rows) => {
+    const row = rows[0]
+    row.originRepo = repo
+    row.args.push("--run", "run_old", "--", "--run=worker-option")
+    row.registeredAt = Date.now() - WAIT_NOTICE_MS
+  })
+  const { launches: closed } = await coveredTick()
+  assert.deepEqual(closed, [])
+  const row = launchWaits(other)[0]
+  assert.ok(row.notifiedAt)
+  assert.equal(row.run, "run_a")
+  assert.equal(row.args[0], "--run=run_a")
+  assert.ok(!row.args.includes("run_old"))
+  assert.equal(row.args.at(-1), "--run=worker-option")
+  process.env.ORCH_CAPACITY_FORCE = "open"
+  const { launches } = await coveredTick({ launch: async (name) => started(name) })
+  assert.deepEqual(launches, ["away"])
+  assert.deepEqual(launchWaits(other), [])
+})
+
+test("등록한 Run 이 없는 예전 대기는 등록했던 저장소의 루프가 한 번 알리고 남긴다", async () => {
+  await registerUncovered(other, "legacy")
+  await editLaunchWaits(other, (rows) => {
+    delete rows[0].run
+    rows[0].cwd = repo
+    rows[0].registeredAt = Date.now() - WAIT_NOTICE_MS
+  })
+  const { launches } = await coveredTick()
+  const row = launchWaits(other)[0]
+  assert.deepEqual(launches, [])
+  assert.ok(row.notifiedAt)
+  await coveredTick()
+  assert.equal(launchWaits(other)[0].notifiedAt, row.notifiedAt)
+})
+
+test("담당하지 않는 다른 저장소의 대기 파일이 깨져도 자기 루프 오류로 올리지 않는다", async () => {
+  await registerUncovered(other, "broken")
+  writeFileSync(join(other, ".orch/queue/launch-wait.json"), "{")
+  assert.equal((await coveredTick()).error, null)
 })
 
 test("담당 목록에 없는 저장소라도 다른 담당 루프가 살아 있으면 등록한 Run 의 루프가 양보한다", async () => {

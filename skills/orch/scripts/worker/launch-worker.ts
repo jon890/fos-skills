@@ -329,6 +329,7 @@ import {
   CloudRefused,
   deferLaunch,
   launchWaitLoopWarning,
+  launchWaitRoot,
   dropHanded,
   releaseHeld,
   type LaunchRequest,
@@ -347,7 +348,7 @@ import {
   verificationNumber,
 } from "../lib/launch/launch-queue.ts"
 import { ghTransient, gitTransient, retryLine, type LaunchRetry } from "../lib/launch/launch-retry.ts"
-import { resolveRepoArg } from "../lib/coordinator/main-coordinator.ts"
+import { launchLoopRuns, otherLoopRepo, resolveRepoArg } from "../lib/coordinator/main-coordinator.ts"
 import type { WorkerLease } from "../lib/machine/machine-capacity.ts"
 import { loadMachineSection } from "../lib/machine/machine-config.ts"
 import { withRepoReads } from "../lib/machine/work-repo.ts"
@@ -1838,12 +1839,20 @@ function launchWaitRequest(a: Args, argv: string[], repo: string, terminal: stri
   const newWork = newWorkOf(a, terminal)
   const takesOver = Boolean(process.env[TAKES_OVER]) && a.task !== ""
   delete process.env[TAKES_OVER]
+  const caller = run ? null : callerRun()
+  const owner = run || (caller?.kind === "caller" ? caller.run : null)
+  const checkout = mainCheckout(process.cwd())
+  const fromHere = owner && checkout !== mainCheckout(repo) && launchLoopRuns(checkout).includes(owner)
+  const originRepo = owner && (fromHere ? checkout : otherLoopRepo(repo, owner))
+  const originRoot = fromHere ? launchWaitRoot(checkout) : undefined
   return {
     command: "launch",
     spec: realPath(a.spec),
     args: argv,
     cwd: process.cwd(),
-    ...(run ? { run } : {}),
+    ...(owner ? { run: owner } : {}),
+    ...(originRepo ? { originRepo } : {}),
+    ...(originRoot ? { originRoot } : {}),
     ...(picked ? { item: picked } : {}),
     ...(fields.stage ? { stage: fields.stage } : {}),
     ...(a.worktree ? { worktree: realPath(a.worktree.replace(/^path:/, "")) } : {}),

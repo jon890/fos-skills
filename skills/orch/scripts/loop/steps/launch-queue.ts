@@ -48,7 +48,7 @@ import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { findSecret, SECRET_PATTERNS } from "../../core/knowledge-secrets.ts"
 import { needsRecovery, recoverClouds, replayLock, startCloudWaits, type CloudDeps } from "../../lib/cloud/dispatch.ts"
 import type { OpenPrs } from "../../core/open-pr-limit.ts"
-import { cloudEnabled, cloudKeeper, prBaseOf } from "../../lib/cloud/gate.ts"
+import { atDefaultRoot, cloudEnabled, cloudKeeper, prBaseOf } from "../../lib/cloud/gate.ts"
 import { unfinishedClouds } from "../../lib/cloud/records.ts"
 import { syncWorkPlaces } from "../../lib/cloud/work-place.ts"
 import { specMeta } from "../../lib/spec/spec-frontmatter.ts"
@@ -73,6 +73,7 @@ import {
   REPLAY_FROM,
   REPLAY_ID,
   REPLAY_RUN,
+  REPLAY_SKIP,
   START_CALL,
   START_FENCED,
   WAIT_NOTICE_MS,
@@ -395,13 +396,14 @@ const unknownOutcome = {
   text: "앞 실행의 결과를 받지 못했다. worker 목록에서 시작 여부를 확인한다.",
 }
 
-function replay(row: LaunchWait, run: string, from: string) {
+function replay(row: LaunchWait, run: string, from: string, skip: ReadonlySet<string>) {
   return runAsync(scriptCommand(workerScripts[row.command], row.args), {
     cwd: row.cwd,
     env: {
       [REPLAY_ID]: row.id,
       [REPLAY_RUN]: run,
       [REPLAY_FROM]: from,
+      [REPLAY_SKIP]: [...skip].join(","),
       ORCH_OUTPUT: "short",
     },
     timeoutMs: RETRY_TIMEOUT_MS,
@@ -421,6 +423,23 @@ function runArgument(args: string[]): string | undefined {
 function registeredBy(repo: string, row: LaunchWait): string | undefined {
   // 이미 저장된 대기 항목에는 run 칸이 없을 수 있다.
   return row.run || runArgument(row.args) || (row.resumeDispatch && readLaunch(repo, row.resumeDispatch)?.run) || undefined
+}
+
+// 예전 Run 인자는 제거하고 워커에게 넘기는 -- 뒤의 인자는 그대로 둔다
+function transferRun(row: LaunchWait, run: string): void {
+  const args = []
+  for (let i = 0; i < row.args.length; i++) {
+    const arg = row.args[i]
+    if (arg === "--") {
+      args.push(...row.args.slice(i))
+      break
+    }
+    if (/^--run?$/.test(arg)) i++
+    else if (!/^--run?=/.test(arg)) args.push(arg)
+  }
+  row.args = [`--run=${run}`, ...args]
+  row.run = run
+  row.notifiedAt = null
 }
 
 // 알림을 받을 Run. 기다리는 동안 다른 Run 이 메인을 넘겨받아 등록에서 빠졌으면 옛 Run 에는 읽을 코디네이터가 없어 지금 메인으로 보낸다.
@@ -501,6 +520,12 @@ export async function retryLaunchWaits(
     runs?: readonly { run: string | null }[]
     // 등록한 Run 의 루프가 대신 볼 때는 그 루프에 등록된 Run 의 항목만 재시도하고 알린다
     accepts?: (row: LaunchWait) => boolean
+    // 담당 목록 밖에서 다른 루프도 맡지 않은 요청은 뒤 요청의 차례를 막지 않는다
+    skip?: ReadonlySet<string>
+    // 넘겨받을 항목은 재시도 잠금을 쥔 뒤 대기 목록에서 다시 확인한다
+    transfer?: ReadonlyMap<string, string>
+    unownedNotice?: ReadonlySet<string>
+    origin?: WaitLocation
     // 이번 틱이 이미 읽은 열린 내 PR. 읽지 못했으면 null 이고, 주지 않으면 공유 목록의 캐시를 읽는다
     openPrs?: OpenPrs | null
     // 이번 틱의 조회. 다른 Run 이나 저장소를 정리하다 시간을 넘겼으면 끊긴 실행의 확인을 미룬다
@@ -514,6 +539,7 @@ export async function retryLaunchWaits(
   }
   const clock = deps.now ?? Date.now
   const accepts = deps.accepts ?? (() => true)
+  const skip = deps.skip ?? new Set<string>()
   const waits = launchWaits(repo)
   // 틱마다 등록부의 시각을 갱신해 이 루프가 살아 있음을 알린다. 비었으면 지운다
   publishLaunchTurn(repo, waits, clock())
@@ -619,7 +645,7 @@ export async function retryLaunchWaits(
   // 띄운 실행이 자리를 받을 때까지(선점하거나 끝날 때까지) 기다린다
   const launch = async (row: LaunchWait, target: string, from: string, running: Map<string, Promise<Attempt>>): Promise<Attempt> => {
     let done: Attempt | null = null
-    const task = (deps.replay ?? replay)(row, target, from)
+    const task = (deps.replay ?? replay)(row, target, from, skip)
       .then((result) => finish(row, result, target, from))
       .then((attempt) => {
         done = attempt
@@ -703,7 +729,7 @@ export async function retryLaunchWaits(
       let pace = false
       for (let first = true; ; first = false) {
         await syncHold(held)
-        const rows = launchWaits(repo)
+        const rows = launchWaits(repo).filter((row) => !skip.has(row.id))
         // 앞 실행이 끊겨 선점만 남은 항목은 이미 worker 를 띄웠을 수 있다. 자동으로 같은 요청을 다시 실행하지 않는다
         const lost = rows.find((row) => !row.outcome && row.claimedAt !== undefined && !launchClaimActive(row))
         if (lost) {
@@ -788,13 +814,37 @@ export async function retryLaunchWaits(
     }
   }
   try {
+    const transferable = new Set<string>()
+    if (deps.transfer?.size && deps.origin) {
+      const stillHere = launchLoopRuns(deps.origin.repo, deps.origin.root ?? "")
+      for (const previous of new Set(deps.transfer.values())) {
+        if (!stillHere.includes(previous) && atDefaultRoot(() => otherLaunchLoop(repo, previous, true)) === false) transferable.add(previous)
+      }
+    }
+    if (transferable.size > 0 || (deps.origin && waits.some((row) => accepts(row) && row.originRepo === undefined))) {
+      await editLaunchWaits(repo, (rows) => {
+        for (const row of rows) {
+          const previous = deps.transfer?.get(row.id)
+          if (previous && transferable.has(previous) && row.command === "launch" && (row.outcome || row.claimedAt === undefined) && registeredBy(repo, row) === previous) transferRun(row, run)
+          if (deps.origin && accepts(row) && row.originRepo === undefined) {
+            row.originRepo = deps.origin.repo
+            if (deps.origin.root !== undefined) row.originRoot = deps.origin.root
+          }
+        }
+      })
+    }
     await recoverClouds(repo, now)
     await syncCloudOnly(repo)
     await tellLostSpecs()
     await syncHold()
     const rows = launchWaits(repo)
+    const turnRows = rows.filter((row) => !skip.has(row.id))
     const told = new Set(rows.filter((row) => row.outcome).map((row) => row.id))
     for (const row of rows) {
+      if (deps.unownedNotice?.has(row.id) && row.notifiedAt === null && now - row.registeredAt >= WAIT_NOTICE_MS) {
+        const text = `worker 띄우기 대기 30분 ${row.id} ${row.spec ?? row.command}\n등록한 Run 을 확인하거나 넘겨받지 못했다. orch worker wait-list --repo ${shQuote(repo)} 로 대기 상태를 확인한다`
+        if (notify("LAUNCH-WAIT-LONG", text)) await update(row.id, (entry) => void (entry.notifiedAt = now))
+      }
       if (!accepts(row)) continue
       if (row.outcome) {
         await sendOutcome(row)
@@ -803,7 +853,7 @@ export async function retryLaunchWaits(
         !row.cloudSpecLost &&
         row.claimedAt === undefined &&
         now - row.registeredAt >= WAIT_NOTICE_MS &&
-        notify("LAUNCH-WAIT-LONG", `worker 띄우기 대기 30분 ${row.id} ${row.spec ?? row.command}\n${blocker(repo, row, rows, now)}`, noticeTo(row))
+        notify("LAUNCH-WAIT-LONG", `worker 띄우기 대기 30분 ${row.id} ${row.spec ?? row.command}\n${blocker(repo, row, turnRows, now)}`, noticeTo(row))
       ) {
         await update(row.id, (entry) => {
           entry.notifiedAt = now
@@ -890,7 +940,7 @@ const cloudWait = (row: LaunchWait) => Boolean(row.cloud || row.cloudPending || 
 
 type WaitLocation = { repo: string; root?: string }
 
-async function retryOtherLaunchWaits({ repo, root }: WaitLocation, run: string, ctx: StepContext, cloud: CloudDeps, lookups: LookupRound, covered: boolean): Promise<void> {
+async function retryOtherLaunchWaits({ repo, root }: WaitLocation, run: string, ctx: StepContext, cloud: CloudDeps, lookups: LookupRound, covered: boolean, origin: WaitLocation): Promise<void> {
   // 기다리지 않는다. 담당 저장소 하나가 멈춰 있으면 루프 전체가 늦어진다
   const doubt = root === undefined ? folderDoubt(repo) : null
   if (doubt !== null) throw new Error(`${repoName(repo)}: ${doubt}`)
@@ -898,17 +948,49 @@ async function retryOtherLaunchWaits({ repo, root }: WaitLocation, run: string, 
     if (launchLoopRuns(repo).length > 0) return
     // 클라우드 표시한 항목이 없으면 맡은 메인을 찾느라 Orca 를 부르지 않는다. 그 뒤에 들어온 항목은 다음 틱이 본다.
     // 출근한 동안에는 표시가 없던 항목도 클라우드로 옮길 수 있어 함께 본다
-    const waits = launchWaits(repo)
+    let waits: LaunchWait[]
+    try {
+      waits = launchWaits(repo)
+    } catch (error) {
+      if (covered) throw error
+      log(`LAUNCH-WAIT-SKIP ${repoName(repo)}: ${oneLine(error)}`)
+      return
+    }
     const runs = new Set([run, ...ctx.runs.flatMap((entry) => entry.run ?? [])])
     const accepts = (row: LaunchWait) => runs.has(registeredBy(repo, row) ?? "")
     // 담당 목록에 없으면 등록한 Run 의 대기만 맡고, 담당 루프가 생기면 다음 틱부터 넘긴다
-    if (!covered && (!waits.some(accepts) || (root === undefined && otherLaunchLoop(repo) === true))) return
+    if (!covered && (waits.length === 0 || (root === undefined && otherLaunchLoop(repo) === true))) return
+    const otherRuns = new Map<string, boolean | null>()
+    const skip = new Set<string>()
+    const transfer = new Map<string, string>()
+    const unownedNotice = new Set<string>()
+    if (!covered) {
+      for (const row of waits) {
+        if (accepts(row)) continue
+        const owner = registeredBy(repo, row)
+        if (owner && row.originRepo && launchLoopRuns(row.originRepo, row.originRoot ?? "").includes(owner)) continue
+        if (owner && !otherRuns.has(owner))
+          otherRuns.set(
+            owner,
+            atDefaultRoot(() => otherLaunchLoop(repo, owner, true)),
+          )
+        if (owner && otherRuns.get(owner) !== false) continue
+        const sameOrigin = row.originRepo === origin.repo && row.originRoot === origin.root
+        if (sameOrigin && owner && row.command === "launch" && (row.outcome || row.claimedAt === undefined)) {
+          transfer.set(row.id, owner)
+          continue
+        }
+        if (sameOrigin || (!row.originRepo && mainCheckout(row.cwd) === origin.repo)) unownedNotice.add(row.id)
+        skip.add(row.id)
+      }
+      if (!waits.some(accepts) && transfer.size === 0 && unownedNotice.size === 0) return
+    }
     const hasCloudWork = waits.some(cloudWait) || (workSplit() !== null && waits.some((row) => row.command === "launch" && !row.outcome))
     const by = covered && hasCloudWork ? coveredBy(ctx.repo, repo) : "other"
     const retry = () =>
       retryLaunchWaits(repo, run, {
         cloud: !covered || by === "none" ? false : by === "mine" ? cloud : "leave",
-        ...(!covered ? { accepts } : {}),
+        ...(!covered ? { accepts, skip, transfer, unownedNotice, origin } : {}),
         runs: ctx.runs,
         lookups,
         notify: (target, kind, text, pr, options) => {
@@ -947,7 +1029,7 @@ export async function checkLaunchQueue(ctx: StepContext, state: StepState, cloud
         for (const { run } of ctx.runs) {
           if (run && run !== ctx.primary) await reconcileWaitingAssignments(repo, run, workerRows, lookups)
         }
-      } else await retryOtherLaunchWaits(location, ctx.primary, ctx, cloud, lookups, root === undefined && covered.has(repo))
+      } else await retryOtherLaunchWaits(location, ctx.primary, ctx, cloud, lookups, root === undefined && covered.has(repo), { repo: own, root: homeRoot })
     } catch (e) {
       const message = oneLine(e)
       log(`LAUNCH-WAIT-ERROR ${message}`)

@@ -69,6 +69,8 @@ export const REPLAY_ID = "ORCH_LAUNCH_WAIT_ID"
 export const TAKES_OVER = "ORCH_LAUNCH_TAKES_OVER"
 export const REPLAY_RUN = "ORCH_LAUNCH_WAIT_RUN"
 export const REPLAY_FROM = "ORCH_LAUNCH_WAIT_FROM"
+// 루프가 이번 틱에서 맡을 루프가 없다고 확인한 앞 항목
+export const REPLAY_SKIP = "ORCH_LAUNCH_WAIT_SKIP"
 // 띄우기가 worker-start 를 부르기 직전에 stderr 로 내는 표지. 뒤에 워크트리 경로가 온다. 대기열 루프가 판정 줄 없이 끝난 실행에서 읽는다
 export const START_CALL = "LAUNCH-START-CALL"
 export const START_FENCED = "LAUNCH-START-FENCED"
@@ -112,6 +114,8 @@ function list(file: string): LaunchWait[] {
           (row.command === "launch" || row.command === "resume") &&
           typeof row.cwd === "string" &&
           (row.run === undefined || typeof row.run === "string") &&
+          textOrNone(row.originRepo) &&
+          textOrNone(row.originRoot) &&
           Array.isArray(row.args) &&
           row.args.every((arg: unknown) => typeof arg === "string") &&
           (row.worktree === undefined || typeof row.worktree === "string") &&
@@ -796,6 +800,7 @@ async function queueCloudOnly(repo: string, request: LaunchRequest, meta: SpecFr
       rows.push(row)
     }
     if (replay && row.held) return stillHeld(row)
+    if (!replay) rememberWaitRun(row, request)
     freeHeld(row)
     takeLimit(row, request)
     markOnly(repo, row, request)
@@ -806,6 +811,18 @@ async function queueCloudOnly(repo: string, request: LaunchRequest, meta: SpecFr
 
 const sameRequest = (row: LaunchWait, request: LaunchRequest): boolean =>
   !row.outcome && row.command === request.command && (request.command === "launch" ? row.spec === request.spec : row.resumeDispatch === request.resumeDispatch)
+
+// 같은 명령을 다시 등록하면 Run 을 남기지 않았던 옛 항목을 그대로 이어서 맡긴다
+function rememberWaitRun(row: LaunchWait, request: LaunchRequest): void {
+  if (row.claimedAt !== undefined || !request.run) return
+  const owner = row.run || optionValue(row.args, "--run") || optionValue(row.args, "--ru")
+  if (owner && owner !== request.run) return
+  row.run = request.run
+  if (!row.originRepo && request.originRepo) {
+    row.originRepo = request.originRepo
+    if (request.originRoot) row.originRoot = request.originRoot
+  }
+}
 
 // 다시 시도하는 항목. 결과가 붙었거나 선점됐거나 요청이 다르면 던진다
 function replayedRow(rows: LaunchWait[], id: string, request: LaunchRequest): LaunchWait {
@@ -839,7 +856,10 @@ export async function queueCloudFirst(repo: string, request: LaunchRequest & { c
       return held(own)
     }
     const same = rows.find((row) => sameRequest(row, request))
-    if (same) takeLimit(same, request)
+    if (same) {
+      rememberWaitRun(same, request)
+      takeLimit(same, request)
+    }
     // 지시서를 only 에서 true 로 고친 항목이다. 표시를 지우고 새 요청처럼 클라우드에서 먼저 시작해 본다
     if (same?.cloudOnly && same.claimedAt === undefined) {
       markCloud(same, request)
@@ -876,6 +896,8 @@ export async function admitLaunch(
   let taken: WaitBoard | undefined
   const replay = process.env[REPLAY_ID]
   delete process.env[REPLAY_ID]
+  const skip = new Set(replay ? (process.env[REPLAY_SKIP] ?? "").split(",") : [])
+  delete process.env[REPLAY_SKIP]
   const only = request.command === "launch" ? cloudOnlySpec(request.spec) : null
   if (only) return queueCloudOnly(repo, request, only, replay)
   const refusal = request.command === "resume" ? resumeRefusal(request.spec) : null
@@ -893,7 +915,10 @@ export async function admitLaunch(
     const own = replay ? replayedRow(rows, replay, request) : rows.find((row) => sameRequest(row, request))
     if (own?.claimedAt !== undefined) return null
     if (replay && own?.held) return stillHeld(own)
-    if (own) takeLimit(own, request)
+    if (own) {
+      if (!replay) rememberWaitRun(own, request)
+      takeLimit(own, request)
+    }
     const reason = holdReason(repo, gate, rows, own ?? request)
     if (!reason) {
       delete own?.prHold
@@ -923,7 +948,7 @@ export async function admitLaunch(
       // 앞 항목이 아직 띄울 차례를 넘기지 않았다. 앞 실행이 끝나 결과를 정리하는 중일 수 있어 실패로 끝내지 않고 다시 대기한다
       // 클라우드 기록과 함께 남은 항목은 루프의 복구가 정하므로 차례를 막지 않는다
       const held = new Set(cloud ? unfinishedClouds(repo).map((row) => row.id) : [])
-      const next = nextLaunchWait(rows.filter((row) => !held.has(row.id)))
+      const next = nextLaunchWait(rows.filter((row) => !held.has(row.id) && !skip.has(row.id)))
       if (next?.id !== replay) {
         const ahead = next ? "이 저장소의 앞 요청이 먼저 차례를 기다린다" : "이 저장소의 앞 요청이 끝나 결과를 정리하는 중이다"
         recordTry(own, failure ?? { reason: ahead, cause: "busy" })
@@ -955,7 +980,10 @@ export async function admitLaunch(
       return null
     }
     // 바로 띄우지 못해 차례를 기다린다. 다시 부른 것이 확인을 마쳤다는 뜻이라 붙잡은 표시를 지운다
-    if (same) freeHeld(same)
+    if (same) {
+      rememberWaitRun(same, request)
+      freeHeld(same)
+    }
     if (same && request.takesOver) same.takesOver = true
     if (same?.cloudFirst) {
       // 클라우드에서 시작할 수 없어 부른 요청이다. 이제 맥의 차례를 기다린다
@@ -1032,6 +1060,7 @@ export async function deferLaunch(repo: string, request: LaunchRequest, reason =
     const same = rows.find((row) => sameRequest(row, request))
     if (same) {
       if (same.claimedAt === undefined) {
+        rememberWaitRun(same, request)
         freeHeld(same)
         mark(same)
         recordTry(same, failure)

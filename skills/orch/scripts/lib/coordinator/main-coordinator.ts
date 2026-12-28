@@ -164,10 +164,10 @@ export function registeredCheckouts(): { ok: true; repos: string[] } | { ok: fal
 }
 
 // 자기 저장소, 담당 저장소, 등록한 Run 의 대기를 다시 볼 수 있는 루프의 Run 목록이다
-export function launchLoopRuns(repo: string, now = Date.now()): string[] {
-  const loop = loopStatus(repo, now)
+export function launchLoopRuns(repo: string, rootOverride?: string): string[] {
+  const loop = loopStatus(repo, Date.now(), rootOverride)
   if (!loop.alive) return []
-  const runs = registeredRuns(repo).map((entry) => entry.run)
+  const runs = registeredRuns(repo, rootOverride).map((entry) => entry.run)
   return runs.length > 0 ? runs : loop.state.run ? [loop.state.run] : []
 }
 
