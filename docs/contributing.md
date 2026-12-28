@@ -217,7 +217,7 @@ ORCH_SCRIPTS_DIR="$(git rev-parse --show-toplevel)/skills/orch/scripts" orch loo
 - **의존**: 새 npm 의존은 루트 `package.json` 에 정확한 버전으로 적고 `package-lock.json` 을 함께 커밋해요. `node_modules` 는 커밋하지 않아요. 의존을 쓰는 파일은 `scripts/repo-checks/runtime-policy.json` 의 `bare_imports` 에 더해요.
 - **Node 버전**: 최소 버전의 원본은 같은 파일의 `min_node` 예요. 진입 파일이 줄 머리에 적은 `const MIN_NODE = [a, b]` 를 저장소 검사가 이 값과 대조해요.
 - **주석**: 한국어로 쓰고, 함정에는 이유를 적어요. 사용법, 옵션, 종료 코드는 머리 주석이 갖고 문서에는 옮겨 적지 않아요. orch 명령은 `--help` 가 가져요.
-- **부르는 꼴**: 스킬 문서에서는 `node "$SKILL_DIR/scripts/<이름>.ts"` 로 불러요. orch 는 `orch <묶음> <동작>` 으로 부르고, orch 스크립트끼리는 진입점을 거치지 않고 파일 경로로 불러요.
+- **부르는 방식**: 스킬 문서에서는 `node "$SKILL_DIR/scripts/<이름>.ts"` 로 불러요. orch 는 `orch <묶음> <동작>` 으로 부르고, orch 스크립트끼리는 진입점을 거치지 않고 파일 경로로 불러요.
 - **orch 의 오류 출력**: 조회 실패처럼 코디네이터가 알아야 하는 것은 표준 출력에 대문자로 시작하는 줄(`WATCH-ERROR`, `HOOK-FAIL`)로 내요. 하네스는 표준 오류를 알림으로 보내지 않아요.
 
 파일을 새로 만들거나 옮겼으면 아래 검사를 돌려요. 허용하지 않은 Python, 셸 파일과 JS 진입, 패키지 import 를 파일 이름과 함께 내요.

@@ -267,7 +267,7 @@ orch worker report --ready <PR> --verification <needed 또는 not-needed>
 
 ### 앞 통과를 이어 쓰는 판정
 
-`queue.verification_carry_over` 를 켠 저장소에서만 돈다(DECISION23). 값의 꼴은 `core/config-keys.ts` 의 QUEUE 표가 갖는다. 끄거나 적지 않은 저장소는 위 판정에서 끝난다.
+`queue.verification_carry_over` 를 켠 저장소에서만 돈다(DECISION23). 값의 형식은 `core/config-keys.ts` 의 QUEUE 표가 갖는다. 끄거나 적지 않은 저장소는 위 판정에서 끝난다.
 위 4번이나 5번의 파일 비교에 걸렸을 때만 본다. 1번, 2번, 3번과 병합 충돌에 걸린 PR 은 지금처럼 다시 검증한다. 검증 뒤에 붙은 코드 커밋도 2번에서 막힌다.
 
 | DECISION23 의 조건 | 확인하는 방법 |

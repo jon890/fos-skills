@@ -27,7 +27,7 @@
 | `githooks/` | `commit-msg`(python3) | | `post-commit`(bash) |
 
 - Python 파일 124개, 약 2만 3천 줄. 제3자 패키지는 없다. 테스트 파일 54개 가운데 40개가 명령을 subprocess 로 실행한다.
-- 문서 39개가 `python3` 를 94번 부른다(`git grep -c python3 -- '*.md'`). 셸은 `bash "$SKILL_DIR/scripts/<이름>.sh"` 꼴로 부른다.
+- 문서 39개가 `python3` 를 94번 부른다(`git grep -c python3 -- '*.md'`). 셸은 `bash "$SKILL_DIR/scripts/<이름>.sh"` 형식으로 부른다.
 - TypeScript 가 Python 을 부르는 곳: orch 의 `merge_queue.ts:610` 과 `orch-loop.ts:2116` 이 `review-fix/scripts/review_threads.py` 를 `python3` 로 띄운다. `lib/proc.ts` 의 `scriptCommand` 는 저장소 핸들러처럼 사용자가 준 `.py` 를 띄우는 경로라 이번 대상이 아니다.
 - CI(`.github/workflows/ci.yml`)는 `Plugin tests` job 이 node 테스트를 명령 하나로, `Python tests` job 이 폴더마다 `unittest discover` 를 돈다. `Python tests` job 은 `jq`, `zsh` 를 설치한다. main 에 필수 검사(branch protection)는 없다.
 - `plugin-version.yml` 이 `python3 scripts/bump-plugin-version.py` 와 `python3 -c` 를 부른다.

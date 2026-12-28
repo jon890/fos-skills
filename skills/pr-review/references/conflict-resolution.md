@@ -32,7 +32,7 @@ git grep -nE "^(<<<<<<< |=======$|>>>>>>> )" -- . ; echo "exit=$?"   # exit 1 �
 
 ## rebase 한 뒤의 push
 
-PR 에 이미 올라간 커밋이 바뀌어 앞서 받은 push 명령은 거절된다. 같은 브랜치에서 [fix.md](fix.md) 2단계를 다시 돌리면 아래 꼴의 강제 푸시 명령이 나온다. 원격과 브랜치는 그대로고, 조건은 rebase 전 PR head 커밋이다.
+PR 에 이미 올라간 커밋이 바뀌어 앞서 받은 push 명령은 거절된다. 같은 브랜치에서 [fix.md](fix.md) 2단계를 다시 돌리면 아래 형식의 강제 푸시 명령이 나온다. 원격과 브랜치는 그대로고, 조건은 rebase 전 PR head 커밋이다.
 
 ```bash
 git push --force-with-lease=refs/heads/<head 브랜치>:<rebase 전 PR head 커밋> <원격> HEAD:refs/heads/<head 브랜치>
