@@ -62,7 +62,8 @@ function worktreesOf(given: string): Worktrees {
 type Remotes = Worktrees & { urls: { url: string; dir: string }[]; read: boolean }
 
 // 워크트리마다 원격 이름을 읽고, 이름마다 받는 주소와 올리는 주소를 모두 읽는다. insteadOf, config.worktree, includeIf 는 git 이 이미 적용한 값이다.
-// `git remote -v` 는 쓰지 않는다. 받는 주소가 여럿이고 올리는 주소가 따로 있으면 첫 받는 주소만 낸다
+// `git remote -v` 는 쓰지 않는다. 받는 주소가 여럿이고 올리는 주소가 따로 있으면 첫 받는 주소만 낸다.
+// 이름 앞의 `--` 는 하이픈으로 시작하는 이름을 옵션으로 읽지 않게 한다
 function remotesOf(given: string): Remotes {
   const found: Remotes = { ...worktreesOf(given), urls: [], read: true }
   for (const dir of found.places) {
@@ -70,7 +71,7 @@ function remotesOf(given: string): Remotes {
     if (listed.code !== 0) found.read = false
     for (const name of listed.code === 0 ? listed.stdout.split("\n").filter(Boolean) : []) {
       for (const push of [[], ["--push"]]) {
-        const all = git(dir, ["remote", "get-url", ...push, "--all", name])
+        const all = git(dir, ["remote", "get-url", ...push, "--all", "--", name])
         const urls = all.code === 0 ? all.stdout.split("\n").filter(Boolean) : []
         if (urls.length === 0) found.read = false
         found.urls.push(...urls.map((url) => ({ url, dir })))

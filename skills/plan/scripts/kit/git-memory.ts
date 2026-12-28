@@ -508,8 +508,8 @@ export class MemoryGit {
       repo.remotes.set(args[1], args[2])
       return ok()
     }
-    // 원격마다 주소가 하나라 --all 과 --push 를 주어도 그 주소다
-    const names = args.slice(1).filter((arg) => arg !== "--all" && arg !== "--push")
+    // 원격마다 주소가 하나라 --all 과 --push 를 주어도 그 주소다. `--` 는 옵션의 끝이다
+    const names = args.slice(1).filter((arg) => arg !== "--all" && arg !== "--push" && arg !== "--")
     if (args[0] === "get-url" && names.length === 1) {
       const url = repo.remotes.get(names[0])
       return url === undefined ? fail(2, `error: No such remote '${names[0]}'\n`) : ok(`${url}\n`)

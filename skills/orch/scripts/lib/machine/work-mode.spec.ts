@@ -231,6 +231,7 @@ describe("회사 저장소", () => {
     assert.deepEqual(settled, [true, true, undefined, undefined])
     assert.match(cloudBlock({})?.reason ?? "", /확인하지 못해/, "원격이 없다")
     assert.match(cloudBlock(null)?.reason ?? "", /확인하지 못해/, "읽지 못했다")
+    assert.equal(cloudBlock({ origin: own, "-backup": own }), null, "하이픈으로 시작하는 원격 이름")
     // 한 이름의 주소를 모두 본다. 받는 주소가 여럿이고 올리는 주소가 따로 있어도 같다
     const both = (fetch: string[], push: string[]) => cloudBlock({ origin: { fetch, push } })
     const company = "https://git.example.com/team/app.git"
