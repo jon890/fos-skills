@@ -169,6 +169,38 @@ test("창을 시작할 때 승인 파일을 읽다 오류가 나도 /board 와 �
   assert.match(looked(await pane.render()), /승인 대기를 읽지 못했어요: EACCES.*배포 허락/)
 })
 
+test("보던 승인 파일이 없어진 뒤 경로를 묻지 못하거나 파일을 해석할 수 없으면 앞서 읽은 승인의 수와 버튼을 남기고, 다시 읽히면 새 목록으로 바꾼다", async () => {
+  const file = "/repo/approvals.json"
+  const good = JSON.stringify({ entries: [deploy] })
+  const breaks: Record<string, (files: Record<string, unknown>) => void> = {
+    "상태 폴더를 읽지 못했다": (files) => void delete files[file],
+    JSON: (files) => void (files[file] = "{깨짐"),
+    "승인 파일 꼴이 틀려요": (files) => void (files[file] = '{"seq":1}'),
+  }
+  const buttons = (tree: unknown) =>
+    elements(byKey(tree, "approvals"))
+      .filter((one) => one.type === "Button")
+      .map((one) => said(one))
+  for (const [reason, breakFile] of Object.entries(breaks)) {
+    let failed = false
+    const pane = await board({ approvals: [deploy], approvalPath: () => (failed ? { exitCode: 1, stderr: "상태 폴더를 읽지 못했다" } : null) })
+    const before = buttons(await pane.render())
+    assert.ok(before.length >= 2, "승인과 고쳐 달라 버튼")
+    failed = true
+    breakFile(pane.state.files)
+    await pane.tick(5000)
+    const tree = await pane.render()
+    const look = looked(tree)
+    assert.ok(look.includes("승인 대기  1") && look.includes("배포 허락") && look.includes("승인 대기를 읽지 못했어요") && look.includes(reason), look)
+    assert.deepEqual(buttons(tree), before, reason)
+    failed = false
+    pane.state.files[file] = good.replace("배포 허락", "새 승인")
+    await pane.tick(5000)
+    const later = looked(await pane.render())
+    assert.ok(later.includes("새 승인") && !later.includes("배포 허락") && !later.includes("읽지 못"), later)
+  }
+})
+
 // ---- 막힘을 지우는 규칙 ----
 
 const stuckClouds = [cloud("a", { state: "pr-open", pr: 41, problems: { ci: { state: "stuck", at: ago(90), head: OLD } } })]

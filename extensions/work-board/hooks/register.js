@@ -2172,10 +2172,11 @@ async function loadApprovals($, force = false) {
   }
   if (!readApprovalView) return
   try {
-    const { open = [], error = "" } = await readApprovalView()
+    // 이유만 온 답이면 앞서 읽은 승인을 남긴다
+    const { open = approvals.open, error = "" } = await readApprovalView()
     approvals = { open, error }
   } catch (failure) {
-    // 파일을 읽다 난 오류로 창의 시작을 멈추지 않는다. 앞서 읽은 승인은 남긴다
+    // 파일을 읽다 난 오류로 창의 시작을 멈추지 않는다
     approvals = { ...approvals, error: String(failure.message || failure) }
   }
   if (approvalForm && !approvals.open.some((e) => sameApproval(e, approvalForm))) approvalForm = null
