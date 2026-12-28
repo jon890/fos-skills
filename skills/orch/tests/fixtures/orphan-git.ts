@@ -4,8 +4,9 @@
 //   stash list --format=%gs
 //   워크트리 전용 ref(refs/worktree/ 와 그 이웃)의 for-each-ref. 그 워크트리나 그 등록 자리에서 부를 때만 보인다
 //   log -g --branches --format=%H. 브랜치의 끝이었던 커밋을 모두 낸다
+//   bundle create, verify, list-heads 와 bundle 파일에서 받는 fetch. 파일에는 이름과 해시, 기준에 있어 뺀 ref 를 JSON 으로 적는다
 //   전역 --no-optional-locks, status 의 --ignore-submodules=none
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs"
 import { basename, isAbsolute, join, relative, sep } from "node:path"
 import type { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
 
@@ -89,6 +90,18 @@ export function orphanGit(fake: MemoryGit): OrphanGit {
     }
     if (command === "check-ignore" && verb === "-q" && rest.length === 3) return checkIgnore(cwd, rest[2], passed)
     if (command === "log" && verb === "-g" && rest.includes("--branches")) return ok([...tipsIn(lead, call).values()].flatMap((shas) => [...shas].map((sha) => `${sha}\n`)).join(""))
+    if (command === "bundle") return bundle(lead, rest.slice(1), call)
+    if (command === "fetch" && verb?.endsWith(".bundle")) {
+      const heads = bundleHeads(verb)
+      if (!heads) return failed(128, `fatal: invalid bundle ${verb}\n`)
+      for (const pair of rest.slice(2)) {
+        const [from, to] = pair.split(":")
+        if (!heads[from]) return failed(128, `fatal: couldn't find remote ref ${from}\n`)
+        const done = base([...lead, "update-ref", to, heads[from]], call)
+        if (done.code !== 0) return done
+      }
+      return ok()
+    }
     if (command === "stash" && verb === "list") return ok(state.stashes.map((title) => `${title}\n`).join(""))
 
     if (command === "worktree" && (verb === "lock" || verb === "unlock")) {
@@ -142,6 +155,33 @@ export function orphanGit(fake: MemoryGit): OrphanGit {
       )
     }
     return passed()
+  }
+
+  function bundleHeads(file: string): Record<string, string> | null {
+    try {
+      return JSON.parse(readFileSync(file, "utf8")).heads
+    } catch {
+      return null
+    }
+  }
+
+  // 실제 git 처럼 뺀 ref 의 이력에 있는 것은 담지 않고, 담을 것이 하나도 없으면 실패한다
+  function bundle(lead: string[], [verb, file, ...refs]: string[], call?: Parameters<typeof base>[1]): Result {
+    if (verb !== "create") {
+      const heads = bundleHeads(file)
+      if (!heads) return failed(1, `error: '${file}' does not look like a v2 or v3 bundle file\n`)
+      return ok(verb === "list-heads" ? Object.entries(heads).map(([ref, sha]) => `${sha} ${ref}\n`).join("") : "")
+    }
+    const heads: Record<string, string> = {}
+    const without = refs.filter((ref) => ref.startsWith("^")).map((ref) => ref.slice(1))
+    for (const ref of refs.filter((one) => !one.startsWith("^"))) {
+      const sha = base([...lead, "rev-parse", "--verify", "-q", ref], call)
+      if (sha.code !== 0) return failed(128, `fatal: bad revision '${ref}'\n`)
+      if (!without.some((one) => base([...lead, "merge-base", "--is-ancestor", ref, one], call).code === 0)) heads[ref] = sha.stdout.trim()
+    }
+    if (!Object.keys(heads).length) return failed(128, "fatal: Refusing to create empty bundle.\n")
+    writeFileSync(file, JSON.stringify({ heads }))
+    return ok()
   }
 
   // 폴더를 물을 때 실제 git 이 답하는 값(git 2.x 로 확인). `name/*` 처럼 안만 무시하는 규칙은 `name/` 로 물으면 0, `name` 으로 물으면 1 이다.

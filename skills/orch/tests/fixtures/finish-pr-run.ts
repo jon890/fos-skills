@@ -9,6 +9,7 @@ import { boardWriteSeam } from '../../scripts/lib/board/board-file.ts'
 import { opArgs } from '../../scripts/lib/board/board-ops.ts'
 import type { RunResult } from '../../scripts/lib/proc.ts'
 import { main } from '../../scripts/queue/finish-pr.ts'
+import { replaceSleeps } from '../helpers/fake-waits.ts'
 import { callIn } from '../helpers/queue-world.ts'
 import type { Bins, HookFake } from '../helpers/queue-world.ts'
 import { raceWrites } from './board-write-race.ts'
@@ -18,6 +19,10 @@ import { withFinishGitHub } from './finish-github.ts'
 const result = (stdout = ''): RunResult => ({ code: 0, stdout, stderr: '', timedOut: false })
 
 export function finishWorld(git: MemoryGit, orca: string, task: string, hooks: Record<string, HookFake>) {
+  // 마무리의 폴링 간격과 머지, 배포, worker 완료 기한을 실제로 기다리지 않는다. 시계는 실제 시간에 쉬겠다고 한 만큼을 더하고 뒤의 호출에서도 되돌아가지 않는다.
+  // 같은 파일의 테스트가 동시에 돌므로 전역은 inProcess 가 하나씩 돌리는 호출 안에서만 바꾼다
+  const slept: number[] = []
+  let skipped = 0
   const bins: Bins = {
     git: (argv, opts) => git.run(argv.slice(1), opts),
     orca,
@@ -48,8 +53,18 @@ export function finishWorld(git: MemoryGit, orca: string, task: string, hooks: R
     },
   }
   return {
+    // 마무리가 쉬겠다고 한 간격(ms)
+    slept,
     finish: (argv: string[], env: NodeJS.ProcessEnv, entry: (args: string[]) => Promise<number> = main) =>
       callIn(async () => {
+        const realNow = Date.now
+        const restoreSleeps = replaceSleeps(
+          () => realNow() + skipped,
+          (ms) => {
+            slept.push(ms)
+            skipped += ms
+          },
+        )
         const previous = boardWriteSeam.before
         if (env.BOARD_RACE) raceWrites(env.BOARD_RACE as RaceMode, env.BOARD_RACE_LOG)
         else {
@@ -62,6 +77,7 @@ export function finishWorld(git: MemoryGit, orca: string, task: string, hooks: R
           return await withFinishGitHub(() => entry(argv))
         } finally {
           boardWriteSeam.before = previous
+          restoreSleeps()
         }
       }, env, bins, { hooks }),
     syncBoard: (argv: string[], env: NodeJS.ProcessEnv) => callIn(() => withFinishGitHub(() => syncBoard(argv)), env, bins),

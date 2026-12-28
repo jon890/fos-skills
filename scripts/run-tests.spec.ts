@@ -405,6 +405,26 @@ describe("run-tests", () => {
     assert.match(second.out, /^결과: 통과 2, 실패 0, 전체 2, 걸린 시간 [\d.]+s, shard 2\/2$/m)
   })
 
+  test("시간 표가 낡으면 --shard 와 --changed 가 다시 쓰는 명령을 한 줄 알리고 통과는 그대로며, 갓 쓴 표에서는 알리지 않는다", async () => {
+    const table = (files: string[]) => JSON.stringify({ files: Object.fromEntries(files.map((file) => [file, 1])) })
+    const root = gitRepo({ "t/a.spec.ts": PASS, "t/b.spec.ts": PASS, "scripts/test-runner/shard-times.json": table(["t/a.spec.ts"]) })
+    git(root, "add", "-A")
+    git(root, "commit", "-qm", "init")
+    const notice = /^테스트 시간 표가 낡았다: 테스트 파일 2개 가운데 1개가 표에 없다\. 다시 쓰기: node scripts\/test-runner\/shard-times\.ts$/gm
+    for (const args of [
+      ["--shard", "1/1"],
+      ["--changed", "--base", "HEAD"],
+    ]) {
+      const stale = await runner(root, args)
+      assert.equal(stale.code, 0, stale.out + stale.err)
+      assert.equal(stale.out.match(notice)?.length, 1, stale.out)
+    }
+    write(root, "scripts/test-runner/shard-times.json", table(["t/a.spec.ts", "t/b.spec.ts"]))
+    const fresh = await runner(root, ["--shard", "1/1"])
+    assert.equal(fresh.code, 0, fresh.out + fresh.err)
+    assert.doesNotMatch(fresh.out, /시간 표가 낡았다/)
+  })
+
   test("폴더를 인자로 주면 그 아래 *.spec.ts 다", async () => {
     const root = tempDir()
     write(root, "x/tests/a.spec.ts", PASS)
@@ -488,7 +508,7 @@ describe("run-tests", () => {
     )
   })
 
-  test("--background 는 결과 폴더와 분리 실행 인자를 넘기고 --wait 는 끝 줄을 읽는다", async () => {
+  test("--background 는 결과 폴더와 분리 실행 인자를 넘기고 --wait 는 끝 줄을 읽는다", async (t) => {
     const root = tempDir()
     const out = join(root, "out")
     write(root, "t/a.spec.mjs", PASS)
@@ -505,9 +525,21 @@ describe("run-tests", () => {
     assert.deepEqual(child.args.slice(1), [files, "--out", out])
     assert.equal(child.options.detached, true)
     assert.equal(child.unref, true)
+    // 끝 줄이 없는 동안의 기다림은 실제로 쉬지 않고 시계만 옮긴다
+    let now = Date.now()
+    const waits: number[] = []
+    t.mock.method(Date, "now", () => now)
+    t.mock.method(globalThis, "setTimeout", ((resume: () => void, ms: number) => {
+      waits.push(ms)
+      now += ms
+      setImmediate(resume)
+    }) as never)
     const early = await runner(root, ["--wait", out, "--max-wait", "1"], {}, () => true)
+    t.mock.restoreAll()
     assert.equal(early.code, 3, early.out + early.err)
     assert.match(early.out, /같은 명령으로 다시 기다린다/)
+    // 조회 간격 2초를 한 번 쉰 뒤 기한이 지난 것을 본다
+    assert.deepEqual(waits, [2000])
     const finished = await runner(root, ["--out", out, files])
     const done = await runner(root, ["--wait", out, "--max-wait", "60"])
     assert.equal(done.code, 0, done.out + done.err)

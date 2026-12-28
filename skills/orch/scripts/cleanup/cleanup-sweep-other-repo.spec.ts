@@ -214,6 +214,19 @@ describe("폴더가 사라진 워크트리 등록", () => {
     lacks(orca.sent[0].body, "prune")
   })
 
+  test("커밋이 원격에 있으면 하루 셈에서 이 컴퓨터에만 있는 커밋으로 세지 않는다", async () => {
+    for (const path of [worktree("pushed"), worktree("mine", { push: false })]) rmSync(path, { recursive: true, force: true })
+    await sweep()
+    const seen = ["pushed", "mine"].map((name) => entries()[`branch:${name}`])
+    assert.deepEqual(
+      seen.map((entry) => [entry.verdict, entry.cause]),
+      [
+        ["notify", "work"],
+        ["notify", "commits"],
+      ],
+    )
+  })
+
   test("전용 폴더 밖이면 커밋이 모두 들어갔어도 알림 대상이다", async () => {
     fx.wts = join(fx.tmp, "old-place")
     const path = merged("moved")
@@ -272,8 +285,9 @@ describe("루프가 꺼진 저장소의 삭제", () => {
       const path = merged("done")
       const tip = git("-C", fx.repo, "rev-parse", "refs/heads/done")
       const key = plainBranch("plain")
+      const pushed = worktree("pushed")
       set()
-      await planned(path, key)
+      await planned(path, key, pushed)
       await sweep()
       assert.equal(removedNotices().length, 1)
       const [{ run, body }] = removedNotices()
@@ -282,6 +296,7 @@ describe("루프가 꺼진 저장소의 삭제", () => {
       has(body, path)
       has(body, `branch done ${tip}`)
       has(body, "branch plain ")
+      assert.match(body, /되살리기: git -C \S+ fetch \S+-pushed\.bundle refs\/heads\/pushed:refs\/heads\/pushed/)
       await sweep()
       assert.equal(removedNotices().length, 1)
     })

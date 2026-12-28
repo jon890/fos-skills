@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, 
 import { basename, join } from "node:path"
 import { afterEach, beforeEach } from "node:test"
 import { accountList, CLOUD_ACCOUNT } from "../../../tests/fixtures/cloud-accounts.ts"
-import { cloudRow, cloudSpec, cloudWorld, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
+import { cloudRow, cloudSpec, cloudWorld, openCodex, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
 import { test } from "../../../tests/helpers/lock-test.ts"
 import { linkedWorktree } from "../../../tests/helpers/repo-git.ts"
 import { registerRun } from "../coordinator/loop.ts"
@@ -858,17 +858,47 @@ test("지시서 검사는 첫 절과 어긋나는 지시를 그 줄의 경고로
 import { codexRoom, codexEnabled } from "./gate.ts"
 import { cloudWeekly, readCodexOrcaLimits } from "../accounts/codex-orca-limits.ts"
 
-test("Codex는 따로 켜고 작은 고침에 push와 PR 허락이 모두 있어야 한다", () => {
+test("Codex는 따로 켜고 작은 고침, 구현 단계, 클라우드 전용 작업에 push와 PR 허락이 모두 있어야 한다", () => {
   assert.equal(codexEnabled(world.repo), false)
   world.config({ cloud: { enabled: true, codex: { enabled: true } } })
   assert.equal(codexEnabled(world.repo), true)
   const meta = metaOf("{ none: 작은 고침 }")
   meta.worker.agent = "codex"
-  assert.ok(cloudSpecProblems(meta).length)
+  assert.deepEqual(cloudSpecProblems(meta), [], "cloud: only 도 받는다")
   meta.cloud = true
   assert.deepEqual(cloudSpecProblems(meta), [])
   for (const grant of ["push", "pr-create"]) assert.ok(cloudSpecProblems({ ...meta, permissions: [grant] }).length)
-  assert.ok(cloudSpecProblems({ ...meta, loop: { spec: SPEC, stages: "implementation" } }).length)
+  assert.deepEqual(
+    cloudSpecProblems({ ...meta, merge: { draft: "배포 뒤에 연다" } }).map((problem) => problem.path),
+    [["merge", "draft"]],
+    "맥이 Ready 로 여는 PR 에는 Draft 로 남길 일을 받지 않는다",
+  )
+  assert.deepEqual(cloudSpecProblems({ ...meta, loop: { spec: SPEC, stages: "implementation 2/3" } }), [])
+  assert.ok(cloudSpecProblems({ ...meta, loop: { spec: SPEC, stages: "plan, implementation" } }).length, "다른 단계가 섞이면 받지 않는다")
+})
+
+test("Codex 전용 지시서는 설정과 계정이 빠지면 고칠 방법과 함께 거절하고, 자리와 사용량과 조회 실패는 기다린다", () => {
+  const problem = () => {
+    const meta = metaOf("{ none: 작은 고침 }")
+    meta.worker.agent = "codex"
+    return world.run(() => cloudOnlyProblem(world.repo, meta))
+  }
+  openCodex(world)
+  assert.equal(problem(), null)
+  openCodex(world, { used: 100 })
+  assert.equal(problem(), null, "사용량은 기다리면 풀린다")
+  openCodex(world, { repos: {} })
+  assert.match(problem()!, /환경과 계정이 없다.*cloud\.codex/)
+  openCodex(world, { account: "gone" })
+  assert.match(problem()!, /계정이 Orca 에 없다/)
+  openCodex(world)
+  world.accounts = null
+  assert.equal(problem(), null, "계정 목록을 읽지 못한 것은 다음에 풀릴 수 있다")
+  openCodex(world)
+  world.machine({ cloud: { codex: { max: 0 } } })
+  assert.match(problem()!, /머신 설정을 읽지 못했다/)
+  world.config({ cloud: { enabled: true } })
+  assert.match(problem()!, /cloud\.codex\.enabled/)
 })
 
 test("주간 관측은 같은 계정의 30분 이내 성공만 쓰고 소진 해제 판정은 100%를 받지 않는다", () => {

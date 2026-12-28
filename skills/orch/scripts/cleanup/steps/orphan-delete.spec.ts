@@ -592,6 +592,7 @@ describe("지우지 않는 것", () => {
     world.stashes.push("WIP on stashed: 1234567 고치던 것")
     const other = worktree("other-base")
     fx.prs["other-base"] = ["MERGED", git("-C", other, "rev-parse", "HEAD"), false, "feature/parent"]
+    git("-C", fx.repo, "push", "-q", "origin", "--delete", "other-base")
     git("-C", fx.repo, "worktree", "remove", other)
     await planned()
     const out = await sweep()
@@ -660,6 +661,8 @@ describe("워크트리와 함께 사라지는 다른 저장소와 전용 ref", (
     exists(path, await sweep())
     assert.deepEqual([entries()[path].verdict, entries()[path].reasons], ["notify", [`브랜치 밖에서 만든 커밋이 원격에 없다: ${sha.slice(0, 12)}`]])
     git("-C", path, "push", "-q", "origin", `${sha}:refs/heads/saved`)
+    exists(path, await sweep())
+    ageOrphans()
     exists(path, await sweep())
     assert.ok(entries()[path].would_delete_at)
     gone(path, await sweep())

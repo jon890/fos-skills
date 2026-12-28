@@ -1745,12 +1745,10 @@ function cloudWish(a: Args, argv: string[], repo: string, remote: boolean): Clou
 }
 
 // 지시서의 에이전트를 클라우드에서 띄우지 않는 이유. 없으면 null 이다
-function agentBlock(repo: string, { worker, loop, cloud }: SpecFrontmatter): string | null {
+function agentBlock(repo: string, { worker }: SpecFrontmatter): string | null {
   if (worker.agent === "claude") return null
   if (worker.agent !== "codex") return `${worker.agent} 는 클라우드에서 띄우지 않는다`
-  if (!codexEnabled(repo)) return "이 저장소의 cloud.codex.enabled 가 꺼져 있다"
-  if (loop.none === undefined) return "Codex 클라우드는 loop.none 을 적은 지시서만 맡는다"
-  return cloud === "only" ? "Codex 는 cloud: only 를 맡지 않는다" : null
+  return codexEnabled(repo) ? null : "이 저장소의 cloud.codex.enabled 가 꺼져 있다"
 }
 
 const workAt = (wish: CloudWish | null): Pick<LaunchRequest, "workAt"> => (wish?.workAt === undefined ? {} : { workAt: wish.workAt })
@@ -2238,7 +2236,7 @@ async function executeMain(given: string[], execute: typeof runAsync, admission:
     if (!registered) return 1
     const wish = cloudWish(a, argv, retryRepo, remoteSelector !== null)
     const { place, agent } = placeNow()
-    const changedAgent = wish?.ok === true && wish.codex && !!decided?.limitedTo
+    const changedAgent = wish?.ok === true && wish.codex && !!decided?.limitedTo && !cloudOnlySpec(a.spec)
     const queued = await deferLaunch(retryRepo, {
       ...launchWaitRequest(a, argv, retryRepo, reusedTerminal, queueRun, registered),
       ...workAt(wish),
@@ -2350,7 +2348,8 @@ async function executeMain(given: string[], execute: typeof runAsync, admission:
   const { place, agent } = placeNow()
   if (wish && !wish.ok && wish.workAt === undefined) err(`경고: 지시서에 cloud 표시가 있지만 클라우드에서 시작하지 않는다. ${wish.reason}`)
   if (local) {
-    const changedAgent = wish?.ok && wish.codex && !!decided?.limitedTo
+    // cloud: only 는 맥에서 띄우지 않아 맥의 한도로 바꾼 담당을 따르지 않는다. 따르면 대기 항목이 띄우기를 끝없이 다시 거친다
+    const changedAgent = wish?.ok && wish.codex && !!decided?.limitedTo && !cloudOnlySpec(a.spec)
     const tryCloud = wish?.ok === true && !changedAgent && cloudTurn()
     let limitsNote = ""
     // 루프가 다시 부른 요청이 앞서 클라우드에서 시작하지 못한 이유

@@ -227,6 +227,17 @@ describe("임시 워크트리의 기록", () => {
     assert.ok(run(woke, back + 30 * MINUTE, back + STALL_MS, temp())["/w/a"].would_delete_at)
   })
 
+  test("보관할 것이 잠깐 사용 중이어도 하루를 다시 세지 않는다. 남은 작업이 됐다가 풀리면 다시 센다", () => {
+    const saved = target("delete", { saves: true })
+    const at = (hours: number) => START + hours * 60 * MINUTE
+    const day = run({}, START, at(20), saved)
+    const used = run(day, at(20.5), at(20.5), target("keep"))
+    assert.ok(run(used, at(21), at(24), saved)["/w/a"].would_delete_at)
+    const worked = run(day, at(20.5), at(20.5), target("notify"))
+    assert.equal(run(worked, at(21), at(44.5), saved)["/w/a"].would_delete_at, undefined)
+    assert.ok(run(worked, at(21), at(45), saved)["/w/a"].would_delete_at)
+  })
+
   test("같은 자리에서 브랜치를 꺼내거나 놓으면 시각을 이어 세지 않는다", () => {
     const branch = run({}, START, START + GRACE_MS)
     assert.ok(branch["/w/a"].would_delete_at)

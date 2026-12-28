@@ -74,6 +74,7 @@ export function ageOrphans(): void {
     for (const entry of Object.values(all)) {
       if (entry.temp) continue
       entry.first_seen = past
+      if (entry.save_since) entry.save_since = past
       if (entry.auto_since) entry.auto_since = past
     }
     saveEntries(fx.repo, all)

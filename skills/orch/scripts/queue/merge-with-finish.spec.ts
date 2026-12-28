@@ -17,6 +17,7 @@ import { linkedWorktree, repoGit } from "../../tests/helpers/repo-git.ts"
 import { FAKE_GIT } from "../../tests/fixtures/queue-fake-git.ts"
 import { signalCode } from "../lib/proc.ts"
 import type { RunOptions } from "../lib/proc.ts"
+import { fakeSleeps } from "../../tests/helpers/fake-waits.ts"
 
 type Json = Record<string, unknown>
 type WrapOptions = {
@@ -240,6 +241,7 @@ test("이미 시작한 큐가 코드 2 로 멈추면 머지된 PR 을 마무리�
 
 test("TERM 에 끝나지 않는 마무리를 정리할 때도 큐가 거절한 종료 코드로 끝난다", async (t) => {
   const c = setup(t)
+  const waits = fakeSleeps(t)
   const result = await c.wrap(["--no-sweep", "1"], { KEEP_FINISH: "1" }, { runQueue: () => 2, stubborn: true })
   assert.equal(result.code, 2, both(result))
   const pid = Number(readFileSync(join(c.logs, "finish-1.pid"), "utf8"))
@@ -247,6 +249,8 @@ test("TERM 에 끝나지 않는 마무리를 정리할 때도 큐가 거절한 �
     [-pid, "SIGTERM"],
     [-pid, "SIGKILL"],
   ])
+  // TERM 을 보내고 1초 기다린 뒤에 KILL 을 보낸다
+  assert.deepEqual(waits, [1000])
 })
 
 describe("merge-with-finish 도움말", () => {

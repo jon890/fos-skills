@@ -408,7 +408,7 @@ export const ISSUES = {
 // 켤 수 있는 저장소인지는 orch config set 과 시작 직전에 확인한다(docs/features/orch/cloud-session-launch/design.md 의 「설정」)
 export const CLOUD = {
   codex: optional(objectOf("enabled 를 담은 객체여야 한다"), "Codex 시작을 끈다", "맥 설정 cloud.codex 에 max(기본 3)와 repos(저장소별 환경과 계정)를 둔다", {
-    fields: { enabled: { text: "cloud.enabled 와 함께 켜면 표시한 Codex 작은 고침을 클라우드에서 먼저 시작한다", default: { kind: "value", value: false } } },
+    fields: { enabled: { text: "cloud.enabled 와 함께 켜면 표시한 Codex 작은 고침과 구현 단계를 클라우드에서 먼저 시작한다", default: { kind: "value", value: false } } },
   }),
   enabled: valued(
     bool,
@@ -897,17 +897,18 @@ export const FINISH = {
   worker_done_timeout: valued(finiteNumberLike, 10, "머지 뒤 worker 의 dispatch 가 끝나기를 기다리는 한도(분). 0 이면 알리기만 한다", SAME_AS_ABSENT),
 } as const satisfies SectionKeys
 
-// 주인 없는 워크트리의 판정(rebuildable, cleanup/steps/orphan-collect.ts)과 삭제(delete, cleanup/steps/orphan-delete.ts)의 설정
-type OrphanSettings = { rebuildable?: string[]; delete?: boolean }
-const ORPHAN_KEYS = ["rebuildable", "delete"]
+// 주인 없는 워크트리의 판정(rebuildable, cleanup/steps/orphan-collect.ts), 삭제(delete, cleanup/steps/orphan-delete.ts), 커밋 보관(bundle_local, lib/cleanup/orphan-bundle.ts)의 설정
+type OrphanSettings = { rebuildable?: string[]; delete?: boolean; bundle_local?: boolean }
+const ORPHAN_KEYS = ["rebuildable", "delete", "bundle_local"]
 
 const orphanSettings: Form<OrphanSettings> = (raw) =>
   isObject(raw) &&
   Object.keys(raw).every((key) => ORPHAN_KEYS.includes(key)) &&
   (raw.rebuildable === undefined || stringList(raw.rebuildable).ok) &&
-  (raw.delete === undefined || typeof raw.delete === "boolean")
+  (raw.delete === undefined || typeof raw.delete === "boolean") &&
+  (raw.bundle_local === undefined || typeof raw.bundle_local === "boolean")
     ? ok({ ...(raw as OrphanSettings) })
-    : fail("rebuildable 문자열 목록과 delete 참거짓만 담은 객체여야 한다")
+    : fail("rebuildable 문자열 목록과 delete, bundle_local 참거짓만 담은 객체여야 한다")
 
 // ---- cleanup 절 -----------------------------------------------------------------------------------------------
 // 읽는 곳: cleanup/handoff-cleanup.ts 의 cleanupSettings(명령줄 값이 있는 키는 지금처럼 설정 값을 보지 않는다),
@@ -966,7 +967,7 @@ export const CLEANUP = {
   orphan: optional(
     orphanSettings,
     "이름을 더하지 않고 지운다",
-    "주인 없는 워크트리와 브랜치의 설정. rebuildable 에 지워도 다시 만들 수 있는 산출물 이름을 더한다. delete 가 false 면 지우지 않고 판정만 기록한다",
+    "주인 없는 워크트리와 브랜치의 설정. rebuildable 에 지워도 다시 만들 수 있는 산출물 이름을 더한다. delete 가 false 면 지우지 않고 판정만 기록한다. bundle_local 이 true 면 이 컴퓨터에만 있는 커밋도 휴지통에 보관하고 지운다",
     SAME_AS_ABSENT,
   ),
 } as const satisfies SectionKeys

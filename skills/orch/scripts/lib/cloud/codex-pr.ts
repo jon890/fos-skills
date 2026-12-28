@@ -2,6 +2,7 @@
 import { isObject } from "../../core/json.ts"
 import { repoIdentity } from "../distribution/multi-mac-policy.ts"
 import { git } from "../git.ts"
+import { matchedEntry, readPrivateWords } from "../private-words.ts"
 import { ghRepoFacts } from "../github/gh.ts"
 import { github } from "../github/port.ts"
 import { withOwnerLock } from "../owner-lock.ts"
@@ -9,6 +10,8 @@ import { specMeta } from "../spec/spec-frontmatter.ts"
 import { cloudSettings } from "../machine/machine-config.ts"
 import { STALL_MS } from "./confirm.ts"
 import { cloudMark } from "./prompt.ts"
+import { cloudIssue } from "./board.ts"
+import { quoted } from "./codex-text.ts"
 import { prBaseOf } from "./gate.ts"
 import { cloudFile, cloudRecords, foundPr, endCloud, movedHead, PR_GONE, updateCloudRecord, type CloudRecord } from "./records.ts"
 
@@ -58,21 +61,50 @@ function find(repo: string, row: CloudRecord) {
 
 function permitted(repo: string, row: CloudRecord) {
   const meta = specMeta(row.spec)
-  return meta?.branch === row.branch && meta.permissions.includes("pr-create") && (prBaseOf(meta) ?? ghRepoFacts(repo, row.codex!.slug).defaultBranch) === row.base
+  return meta?.branch === row.branch && meta.permissions.includes("pr-create") && meta.merge?.draft === undefined && (prBaseOf(meta) ?? ghRepoFacts(repo, row.codex!.slug).defaultBranch) === row.base
+}
+
+// 보드에 이슈가 연결된 작업은 본문에 그 주소가 없으면 머지 검사가 막는다. 읽지 못하면 줄 없이 열어 그 검사가 알리게 한다
+function issueLine(repo: string, row: CloudRecord): string[] {
+  try {
+    const issue = cloudIssue(repo, row.item, { key: row.row.cloud?.key ?? null, issue: row.row.cloud?.issue ?? null })
+    return issue ? ["", `이슈: ${issue}`] : []
+  } catch {
+    return []
+  }
+}
+
+// 사용자의 비공개 낱말이 든 칸은 넣지 않는다. 줄바꿈으로 나뉜 낱말도 본다. 낱말은 어디에도 출력하지 않는다
+function withoutPrivate() {
+  const words = readPrivateWords()
+  return (text: string | undefined) => (text !== undefined && [text, text.replace(/\s*\n\s*/g, "")].every((one) => matchedEntry(one, words) === null) ? text : undefined)
 }
 
 function create(repo: string, row: CloudRecord) {
   const c = row.codex!
+  const shared = withoutPrivate()
+  const summary = shared(c.text?.summary)
+  const checks = shared(c.text?.checks)
+  const specTitle = shared(row.title)
+  const title = shared(c.text?.title) ?? specTitle ?? "Codex 클라우드 작업"
   const body = [
     cloudMark(row.id),
+    "",
+    "## 배경",
+    specTitle ?? "지시서 제목은 넣지 않았습니다.",
+    ...issueLine(repo, row).filter((line) => shared(line) !== undefined),
     "",
     "## 변경",
     `Codex 클라우드에서 작업한 \`${row.branch}\` 브랜치를 \`${row.base}\`에 반영합니다.`,
     "",
+    summary ? quoted(summary) : "클라우드의 답에 변경 설명이 없습니다.",
+    "",
     "## 확인",
+    checks ? quoted(checks) : "클라우드의 답에 확인한 방법이 없습니다.",
+    "",
     `맥에서 시작 커밋 ${c.start}과 원격 작업 커밋 ${c.head}의 관계와 변경을 확인했습니다.`,
   ].join("\n")
-  github().pulls.create({ host: "github.com", slug: c.slug }, { head: row.branch, base: row.base!, title: row.title, body }, { cwd: repo })
+  github().pulls.create({ host: "github.com", slug: c.slug }, { head: row.branch, base: row.base!, title, body }, { cwd: repo })
 }
 
 const io = { remoteHead, changed, find, permitted, create }

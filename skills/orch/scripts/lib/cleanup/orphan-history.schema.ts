@@ -15,12 +15,16 @@ export type OrphanHistory = {
   key: string
   // 임시 워크트리면 빈 글이다
   branch: string
-  // 브랜치 끝 커밋의 전체 해시. 임시 워크트리면 HEAD 다. 지운 브랜치는 `git branch <branch> <tip>` 으로 되살린다
+  // 브랜치 끝 커밋의 전체 해시. 임시 워크트리면 HEAD 다. 되살리는 명령은 restore 칸에 있다
   tip: string
   // 판정 이유를 쉼표로 이은 글. discarded 나 deleted 인데 브랜치를 지우지 않았으면 "브랜치 남김" 이 붙는다
   reason: string
   // discarded 와 deleted 에만 있다. 지운 워크트리의 경로이고 브랜치만 있던 대상이면 null 이다
   path?: string | null
+  // deleted 에만 있다. 지운 브랜치와, 기준 브랜치에 없어 보관한 커밋을 되살리는 셸 명령. 되살릴 것이 없으면 없다
+  restore?: string
+  // deleted 에만 있다. 커밋을 보관한 git bundle 의 경로. 휴지통에 있어 휴지통을 비우면 사라진다
+  bundle?: string
   // discarded 에만 있다. 함께 버린 무시 파일의 상대 경로. 다시 만들 수 있는 것은 넣지 않는다
   ignored?: string[]
 }

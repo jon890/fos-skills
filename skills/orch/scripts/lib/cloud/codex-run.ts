@@ -8,6 +8,7 @@ import { createInterface } from "node:readline"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { isObject } from "../../core/json.ts"
 import { machineDir } from "../machine/machine.ts"
+import { answerText, redactIdentifiers, redactValues } from "./codex-text.ts"
 import type { CodexThread } from "./codex-thread.schema.ts"
 import { editCloudRecords, failCloud, updateCloudRecord, type CloudRecord } from "./records.ts"
 import { codexDir, type CodexTarget } from "./gate.ts"
@@ -38,7 +39,7 @@ function answer(text: unknown, job: Pick<CodexJob, "id" | "branch">) {
   try {
     const a: unknown = JSON.parse(String(text))
     if (isObject(a) && a.id === job.id && a.branch === job.branch) {
-      if (a.result === "done" && typeof a.head === "string" && /^[0-9a-f]{40}$/.test(a.head)) return { result: "done" as const, head: a.head }
+      if (a.result === "done" && typeof a.head === "string" && /^[0-9a-f]{40}$/.test(a.head)) return { result: "done" as const, head: a.head, given: a }
       if (a.result === "decision" || a.result === "stopped") return { result: a.result, reason: a.reason } as const
     }
   } catch {
@@ -105,7 +106,12 @@ export async function consumeCodex(job: Pick<CodexJob, "repo" | "id" | "branch">
     const progress = rows.find((row) => row.id === id)?.codex
     if (!progress || progress.finishedAt !== undefined) return
     progress.result = value.result
-    if (value.result === "done") progress.head = value.head
+    if (value.result === "done") {
+      progress.head = value.head
+      // 원문은 남기지 않고 가린 글만 PR 에 쓰려고 남긴다
+      const text = answerText(value.given, [job.env, job.home, thread])
+      if (text) progress.text = text
+    }
     progress.finishedAt = Date.now()
     if ("reason" in value && saveResultReason(repo, id, value.reason, [job.env, job.home, thread])) {
       progress.hasDiagnostic = true
@@ -126,6 +132,14 @@ const PRE_REQUEST_ERRORS = new Map([
   ["Error: Unsupported --effort level for --cloud. Try low, medium, or high.", "클라우드에서 지원하지 않는 추론 강도다"],
   ["Error: Not inside a trusted directory and --skip-git-repo-check was not specified.", "Codex CLI가 실행 폴더를 신뢰하지 않았다"],
 ])
+
+// CLI 가 모르는 인자를 거절하면 요청을 보내기 전에 종료 코드 2 로 끝난다
+const UNKNOWN_ARGUMENT = /^error: unexpected argument /
+
+function preRequestRejection(code: number | null, output: string): string | undefined {
+  if (code === 2 && UNKNOWN_ARGUMENT.test(output)) return "Codex CLI가 실행 인자를 거절했다"
+  return code === 1 ? PRE_REQUEST_ERRORS.get(output.trim()) : undefined
+}
 
 const RESULT_REASON_LIMIT = 512
 const RESULT_REASON_FILES = 5
@@ -156,48 +170,25 @@ function pruneResultReasons(repo: string, current: string, rows: CloudRecord[]):
 
 function saveResultReason(repo: string, id: string, reason: unknown, privateValues: (string | undefined)[]): boolean {
   if (typeof reason !== "string") return false
-  const line = redactValues(reason, privateValues)
+  // 줄바꿈을 공백으로 바꾸기 전에 가린다. 바꾼 뒤에는 나뉜 식별자를 찾지 못한다
+  const line = redactIdentifiers(redactValues(reason, privateValues))
     .trim()
     .replace(/[\r\n\u2028\u2029]+/g, " ")
   if (!line || /[\p{Cc}\p{Cf}]/u.test(line)) return false
-  const text = redactIdentifiers(line)
   const dir = resultReasonDir(repo)
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 })
-    writeFileAtomic(resultReasonFile(dir, id), text.slice(0, RESULT_REASON_LIMIT) + "\n", { mode: 0o600 })
+    writeFileAtomic(resultReasonFile(dir, id), line.slice(0, RESULT_REASON_LIMIT) + "\n", { mode: 0o600 })
     return true
   } catch {
     return false
   }
 }
 
-// 서로 겹치는 값도 원문에서 범위를 찾아 한 번에 가린다.
-function redactValues(text: string, values: (string | undefined)[]): string {
-  const matches: { start: number; end: number }[] = []
-  for (const value of values) {
-    if (!value) continue
-    for (let start = text.indexOf(value); start !== -1; start = text.indexOf(value, start + 1)) {
-      matches.push({ start, end: start + value.length })
-    }
-  }
-
-  let masked = ""
-  let end = 0
-  for (const match of matches.sort((a, b) => a.start - b.start)) {
-    if (match.start >= end) masked += text.slice(end, match.start) + "[가림]"
-    end = Math.max(end, match.end)
-  }
-  return masked + text.slice(end)
-}
-
-function redactIdentifiers(text: string): string {
-  return text.replace(/(\bthread[_ ]id["']?\s*[:=]\s*["']?)[\w-]+/gi, "$1[식별자]").replace(/\b(?:thread[_-][\w-]+|[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})\b/gi, "[식별자]")
-}
-
 function saveStartError(job: CodexJob, stderr: string) {
   const sessionDir = codexDir(job.repo)
   const dir = join(machineDir(), "cloud", "codex-start-errors")
-  const text = redactIdentifiers(stderr.replaceAll(job.env, "[환경 값]"))
+  const text = redactIdentifiers(redactValues(redactValues(stderr, [job.env], "[환경 값]"), [job.home]))
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 })
     writeFileAtomic(join(dir, basename(sessionDir) + ".log"), text, { mode: 0o600 })
@@ -244,7 +235,7 @@ export async function executeCodex(job: CodexJob, start: (job: CodexJob) => Code
   const output = truncated ? stderr.slice(0, stderr.lastIndexOf("\n") + 1) : stderr
   saveStartError(job, output || "오류 출력을 확인하지 못했다\n")
   // CLI가 요청 전에 거절했다고 확인한 문구만 재실행 근거로 쓴다
-  const rejected = stopped.code === 1 && !stopped.sawOutput && !truncated ? PRE_REQUEST_ERRORS.get(output.trim()) : undefined
+  const rejected = !stopped.sawOutput && !truncated ? preRequestRejection(stopped.code, output) : undefined
   updateCloudRecord(job.repo, job.id, (row) => {
     const c = row.codex
     if (row.state !== "running" || !c || c.sessionAt !== undefined || c.handoff) return
