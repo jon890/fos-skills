@@ -5,7 +5,7 @@
 //   COMMON-OK <저장소>               정리했고 빠진 값이 없다. 공통 지시서가 없는 저장소는 값만 본다
 //   COMMON-COPY <저장소> [빠진 값]   옛 사본이 남았다
 //   COMMON-VALUES <저장소> <빠진 값> 값이 빠졌다
-//   COMMON-FAIL <저장소> <이유>      설정이나 파일을 읽지 못했거나 규칙 이름이 틀렸다
+//   COMMON-FAIL <저장소> <이유>      설정이나 파일을 읽지 못했거나 규칙 이름이 틀렸다. 작업 폴더를 정하지 못한 등록 저장소도 이 줄로 알리고 나머지를 본다
 // 종료 코드: 0 모두 COMMON-OK, 1 하나라도 아니다, 2 인자가 틀렸거나 등록 목록을 읽지 못했거나 볼 저장소가 하나도 없다.
 // 아무것도 보지 않은 것을 통과로 보지 않는다.
 import { existsSync, realpathSync } from "node:fs"
@@ -13,6 +13,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 import { expandArgs } from "../lib/args.ts"
+import { folderDoubt } from "../lib/folder-place.ts"
 import { mainCheckout } from "../lib/git.ts"
 import { orcaJson } from "../lib/orca.ts"
 import { trackedFile, pathOf } from "../lib/paths.ts"
@@ -52,7 +53,7 @@ function registered(): string[] {
   if (!got.ok) throw new Error(got.error)
   if (!Array.isArray(got.data.repos)) throw new Error("orca repo list 의 repos 가 배열이 아니다")
   const roots = got.data.repos.flatMap((row) => (typeof row.path === "string" && existsSync(row.path) ? [mainCheckout(row.path)] : []))
-  const found = [...new Set(roots)].filter((repo) => existsSync(pathOf("config", repo)) || existsSync(trackedFile(repo, join("specs", COMMON_FILE)))).sort()
+  const found = [...new Set(roots)].filter((repo) => folderDoubt(repo) !== null || existsSync(pathOf("config", repo)) || existsSync(trackedFile(repo, join("specs", COMMON_FILE)))).sort()
   if (!found.length) throw new Error(`Orca 에 등록된 저장소 ${got.data.repos.length}개 가운데 orch 설정이나 공통 지시서가 있는 곳이 없다. 한 저장소만 보려면 --repo 를 준다`)
   return found
 }
@@ -78,7 +79,11 @@ export function main(argv: string[]): number {
     process.stderr.write(`common-check: 볼 저장소를 정하지 못했다: ${(e as Error).message}\n`)
     return 2
   }
-  const rows = repos.map(checkRepo)
+  // 등록된 저장소를 모두 볼 때는 멈춘 이동 하나를 기다리지 않는다
+  const rows = repos.map((repo) => {
+    const doubt = values.repo === undefined ? folderDoubt(repo) : null
+    return doubt === null ? checkRepo(repo) : { ok: false, line: `COMMON-FAIL ${repo} ${doubt}` }
+  })
   for (const { line } of rows) console.log(line)
   return rows.every((row) => row.ok) ? 0 : 1
 }
