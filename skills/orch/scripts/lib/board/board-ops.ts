@@ -7,6 +7,7 @@ import { itemView, type Item, type PurePlan } from "../../../../../modules/work-
 import { detailLines, detailText, prNumbers, withNote, type BoardDetail, type BoardItem, type BoardStep } from "../../core/board.ts"
 import type { WorkerRow } from "../../core/board-workers.ts"
 import { withoutEvidence } from "../../core/evidence.ts"
+import { appendBeforeBasis, withoutWaitBasis } from "../../core/wait-basis.ts"
 import { advanceSteps, mergedList, prMergeEditLines } from "../../core/milestones.ts"
 import type { StageKind, Stages } from "../../core/board-pr-stages.ts"
 import type { LinkPlan } from "../../core/feature-link.ts"
@@ -25,8 +26,9 @@ export function mergeWaitPr(step: BoardStep): string | null {
 // 표시뿐이던 줄은 표시를 떼면 빈 단계가 되므로 할 일(filler)을 채운다. 그 글에 PR 번호를 적으면 다음 틱에 갱신 필요로 알리므로 적지 않는다
 export function withoutWait(id: string, step: BoardStep, filler = "기다리던 PR 이 머지된 뒤 할 일"): { text: string; ops: BoardOp[] } {
   const number = String(step.number)
-  const empty = parseStepMark(step.text)?.body === ""
-  const filled = empty ? `${step.text.trimEnd()} ${filler}` : step.text
+  // 날짜 대기의 이유만 남은 줄도 표시뿐인 줄이다
+  const empty = parseStepMark(withoutWaitBasis(step.text))?.body === ""
+  const filled = empty ? appendBeforeBasis(step.text, filler) : step.text
   const plain = withStepMark(filled, null)
   if (plain !== null) return { text: plain, ops: [...(empty ? [{ kind: "step-edit", id, number, text: filled } as const] : []), { kind: "step-mark", id, number, mark: "plain" }] }
   const text = (STEP.exec(filled)?.[0] ?? "") + (parseStepMark(filled)?.body ?? "")
