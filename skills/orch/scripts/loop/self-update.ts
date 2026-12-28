@@ -181,6 +181,8 @@ type HandoverOptions = {
   args: string[]
   waitMs: number
   noticeSuffix?: string
+  // 버전이 그대로인 다시 뜨기다. 왜 다시 떴는지는 부른 쪽이 이미 알렸다
+  quiet?: boolean
 }
 
 function replaceLock(lock: StateFile, pid: number): void {
@@ -285,7 +287,7 @@ export async function handOver(opts: HandoverOptions): Promise<"handed" | "faile
           if (stopping()) return lose()
           if (pid !== undefined && Number(readLoop(ctx.repo)?.pid) === pid) {
             log(`LOOP-HANDOVER ${pid} ${opts.oldVersion} ${opts.newVersion}`)
-            notices(opts, "LOOP-UPDATED", updatedText(basename(ctx.repo), opts.oldVersion, opts.newVersion, opts.oldBundle, opts.newBundle) + (opts.noticeSuffix || ""))
+            if (!opts.quiet) notices(opts, "LOOP-UPDATED", updatedText(basename(ctx.repo), opts.oldVersion, opts.newVersion, opts.oldBundle, opts.newBundle) + (opts.noticeSuffix || ""))
             heir = null
             dropStderr(stderrFile)
             stderrFile = null

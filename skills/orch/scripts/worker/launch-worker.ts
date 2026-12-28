@@ -373,6 +373,7 @@ import { commonRefOf, readCommonDocument } from "../lib/spec/common-document.ts"
 import { cloudOnlySpec, readSpecFrontmatter, specDiagnostics, specOutputPaths, type SpecFrontmatter } from "../lib/spec/spec-frontmatter.ts"
 import { prRowsOf } from "../../../../modules/work-board/pr-rows.ts"
 import { rethrowUnavailable } from "../lib/folder-place.ts"
+import { movePartsBeforeLaunch } from "../lib/layout/folder-move.ts"
 
 const USAGE = [
   "사용법: launch-worker.ts --spec FILE (--repo DIR --name NAME | --worktree DIR | --repo DIR --task ID)",
@@ -2467,6 +2468,7 @@ async function executeMain(given: string[], execute: typeof runAsync, admission:
       return 1
     }
     if (dirty.length > 0) out(`dirty-ack: ${a.dirtyAck}`)
+    if (!passthru.includes("--terminal")) movePartsBeforeLaunch(worktree, a.spec)
   }
 
   const repo = a.repo || mainCheckout(worktree)

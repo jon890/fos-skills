@@ -117,6 +117,8 @@ import { homedir } from "node:os"
 import { setImmediate as nextTurn, setTimeout as sleep } from "node:timers/promises"
 import { isObject } from "../core/json.ts"
 import { bundleVersion, currentBundle, ownBundle } from "../lib/bundle.ts"
+import { livePathOr } from "../lib/folder-paths.ts"
+import { markSession } from "../lib/machine/session-version.ts"
 import { envMs } from "../lib/env.ts"
 import { notifyAddress } from "../lib/distribution/address-notice.ts"
 import { issueClosed } from "../lib/distribution/distribute.ts"
@@ -147,6 +149,7 @@ import { slowdownLine } from "../lib/github/gh-rate-limit.ts"
 import { short } from "../lib/output.ts"
 import { makeParent } from "../lib/paths.ts"
 import { stateFile, type StateFile } from "../lib/state-layout.ts"
+import { moveFolderTick } from "./folder-move-tick.ts"
 import { moveStateTick } from "./state-move-tick.ts"
 import { refreshInChild } from "../lib/config-reference-stamp.ts"
 import { NO_LIMIT_MS, runAsync, scriptCommand, signalCode, STOP_GRACE_MS, stopChildren, stopping } from "../lib/proc.ts"
@@ -221,7 +224,7 @@ export function aliveSec(): number {
 }
 
 function passArgs(ctx: Context): string[] {
-  return ["--repo", ctx.repo, ...(ctx.run ? ["--run", ctx.run] : []), ...(ctx.specsDir ? ["--specs-dir", ctx.specsDir] : [])]
+  return ["--repo", ctx.repo, ...(ctx.run ? ["--run", ctx.run] : []), ...(ctx.specsDir ? ["--specs-dir", livePathOr(ctx.specsDir)] : [])]
 }
 
 // 잠금을 얻으면 null, 살아 있는 다른 루프가 쥐고 있으면 그 pid 다.
@@ -1140,6 +1143,8 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
   process.on("exit", () => releaseLock(lock))
   // 플러그인 갱신으로 새 번들의 루프가 뜨면 진입점을 거치지 않는다. 이 번들의 기본값으로 설정 참고 파일을 맞춘다(실패해도 루프는 돈다)
   refreshInChild(ctx.repo, fileURLToPath(new URL("..", import.meta.url)))
+  // 작업 폴더의 이동을 아는 루프라는 표시. 저장소의 checkout 에서 도는 루프는 파일이 새로워져도 옛 코드로 돌 수 있어, 경로가 아니라 이 표시로 본다
+  await markSession(process.pid, { fresh: true })
   const state = openState(ctx, handover, process.pid)
   // 다시 시작 알림은 보내면 loop.json 의 기록에서도 지운다. 같은 객체다
   const restartNotices = (state.restart_notices ??= {})
@@ -1268,7 +1273,7 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
     return next.kind
   }
   // 이 루프가 끝나야 하면(넘겼거나 다른 루프에 잠금을 잃었다) 참이다. 거짓이면 이 진입점을 다시 시도하지 않고 계속 돈다
-  const handOverTo = async (target: string): Promise<boolean> => {
+  const handOverTo = async (target: string, quiet = false): Promise<boolean> => {
     const outcome = await handOver({
       ctx,
       state,
@@ -1286,29 +1291,28 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
       args: passArgs(ctx),
       waitMs: startWaitMs(),
       noticeSuffix: pluginUpdateNoticeSuffix(readUpdateReport(updateStateDir()), bundleVersion(target)),
+      quiet,
     })
     if (outcome !== "failed") return true
     update.failed = heirEntry(target)
     return false
   }
   // 상태를 새 배치로 옮긴다(state-move-tick.ts)
-  const moveState = (): void => {
-    moveStateTick(ctx.repo, {
-      log,
-      notify: (kind, text) => {
-        let sent = false
-        for (const run of registeredRuns(ctx.repo)) {
-          try {
-            sendNotice(kind, null, text, run.run, ctx.repo)
-            sent = true
-          } catch (e) {
-            log(`NOTICE-FAIL ${kind} ${oneLine(e)}`)
-          }
-        }
-        return sent
-      },
-    })
+  const tellRuns = (kind: string, text: string): boolean => {
+    let sent = false
+    for (const run of registeredRuns(ctx.repo)) {
+      try {
+        sendNotice(kind, null, text, run.run, ctx.repo)
+        sent = true
+      } catch (e) {
+        log(`NOTICE-FAIL ${kind} ${oneLine(e)}`)
+      }
+    }
+    return sent
   }
+  const moveState = (): void => moveStateTick(ctx.repo, { log, notify: tellRuns })
+  // 작업 폴더의 이름을 바꾸거나 그 결과를 알린다(folder-move-tick.ts). 참이면 자신을 다시 띄운다. 알릴 Run 이 없으면 loop.log 로 충분하다
+  const moveFolder = (): Promise<boolean> => moveFolderTick(ctx.repo, { log, notify: (kind, text) => registeredRuns(ctx.repo).length === 0 || tellRuns(kind, text) })
   // 빠른 틱의 결과를 다룬 뒤의 일을 core/loop-next-step.ts 의 afterTickStep 이 정한 차례로 한다. 루프를 끝낼 종료 코드를 내고, 이어 돌면 null 이다
   const settle = async (lastCode: number): Promise<number | null> => {
     let answer: UpdateAnswer | null = null
@@ -1334,7 +1338,7 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
           return (await handOverTo(update.target as string)) ? 0 : null
         case "move-state":
           moveState()
-          return null
+          return (await moveFolder()) && (await handOverTo(ownBundle(), true)) ? 0 : null
         case "rest":
           return null
       }
@@ -1388,6 +1392,7 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
         slow = runSlow(n)
       }
       log(`tick ${n} ${iso()}`)
+      await markSession(process.pid)
       const done = await runTick([...passArgs(ctx), "--tick", "--tick-number", String(n), ...(split ? ["--fast"] : [])], {
         cwd: ctx.repo,
         timeoutMs: NO_LIMIT_MS,
