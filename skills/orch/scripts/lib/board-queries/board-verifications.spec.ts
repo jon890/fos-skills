@@ -8,12 +8,14 @@ import { join } from "node:path"
 import { tempDir } from "../../../../../modules/testkit/temp.ts"
 import { main as mergeQueue } from "../../../../../extensions/work-board/bin/merge-queue.ts"
 import { renderVerification, type VerificationEvent } from "../../core/verifications.schema.ts"
+import { moveFolder, startFolderMove } from "../../../tests/helpers/moved-folder.ts"
 import { inProcess } from "../../../tests/helpers/in-process.ts"
 import { repoRunner } from "../../../tests/helpers/repo-git.ts"
 import { test } from "../../../tests/helpers/repo-path-test.ts"
 import { saveText } from "../fs.ts"
+import { limitStateWait } from "../state-layout.ts"
 import { verificationFile } from "../verification/store.ts"
-import { judgeVerification } from "./board-verifications.ts"
+import { judgeVerification, readBoardVerifications } from "./board-verifications.ts"
 
 const HEAD = "a".repeat(40)
 const OLD = "b".repeat(40)
@@ -69,4 +71,29 @@ test("merge-queue.ts 는 자동 머지를 켜지 않은 저장소에서도 PR �
   assert.deepEqual(view.verifications, { 7: { head: HEAD, state: "wait" }, 8: { head: HEAD, state: "clear" }, 9: { head: HEAD, state: "unknown" } })
   const wrong = await inProcess(async () => mergeQueue(["--repo", repo, "--prs", '[{"number":1}]']), { cwd: repo, runner: repoRunner, env: { ORCH_DIR: undefined } })
   assert.equal(wrong.code, 2)
+})
+
+test("작업 폴더를 옮긴 저장소에서도 검증을 기다리는 PR 을 알아보고, 옮기는 중이면 머지할 수 있다고 하지 않는다", async (t) => {
+  const repo = realpathSync(tempDir("board-verification-moved-", t))
+  mkdirSync(join(repo, ".git"))
+  mkdirSync(join(repo, ".orch/state"), { recursive: true })
+  const read = () => readBoardVerifications(repo, [PULL])[PULL.number].state
+  const states: string[] = []
+  await inProcess(
+    async () => {
+      saveText(verificationFile(repo, PULL.branch), renderVerification(PULL.branch, [request]))
+      moveFolder(repo)
+      states.push(read())
+      startFolderMove(repo, ".foreman")
+      limitStateWait(50)
+      try {
+        states.push(read())
+      } finally {
+        limitStateWait(30_000)
+      }
+      return 0
+    },
+    { cwd: repo, runner: repoRunner, env: { ORCH_DIR: undefined } },
+  )
+  assert.deepEqual(states, ["wait", "unknown"])
 })

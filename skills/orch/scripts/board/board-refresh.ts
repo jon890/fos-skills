@@ -732,7 +732,7 @@ export async function main(argv: string[], auto = false): Promise<number> {
   }
   try {
     const cwd = resolve(values.repo ?? ".")
-    const file = boardPath(cwd)
+    let file = boardPath(cwd)
     if (!existsSync(file)) {
       console.log("보드가 없어 건너뛴다")
       return 0
@@ -741,6 +741,8 @@ export async function main(argv: string[], auto = false): Promise<number> {
     if (!auto && !values.show && !values["dry-run"]) {
       const code = await guardRound(boardRepo(cwd, file), values["not-main"])
       if (code) return code
+      // 확인하는 사이 보드가 있는 저장소의 작업 폴더를 옮겼을 수 있다
+      file = boardPath(cwd)
       // 확인이 느려도 회차는 30초를 온전히 쓴다
       start = Date.now()
     }

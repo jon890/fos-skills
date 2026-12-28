@@ -1,11 +1,12 @@
 // 메인 세션이 이슈의 조건과 머지된 PR 을 대조하는 길을 가짜 GitHub 와 Orca 로 끝까지 돌린다. 스펙: docs/features/board/board-refresh/spec.md REQ3, REQ8
 // 모든 회차와 답에서 GitHub 에 쓰는 호출이 없는지 함께 본다
 import assert from "node:assert/strict"
-import { readFileSync, writeFileSync } from "node:fs"
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { mock, test } from "node:test"
 import { claimMarker, PEER, type ClaimFixture } from "../../../tests/helpers/claims-fixture.ts"
 import { BODY, command, fixture, marked, NOW, readOnly, within, world, type Options, type Pr, type World } from "../../../tests/helpers/conditions-world.ts"
+import { moveFolder } from "../../../tests/helpers/moved-folder.ts"
 import { main as conditionsMain } from "../../board/board-conditions.ts"
 import { askLines, refresh } from "../../board/board-refresh.ts"
 import { HOUR } from "../github/refresh-budget.ts"
@@ -125,6 +126,23 @@ for (const [name, one] of Object.entries(wrong))
       assert.equal(units().length, 1, "자료는 남아 다시 답할 수 있다")
     })
   })
+
+test("보드가 있는 저장소의 폴더가 메인 세션인지 확인하는 사이에 옮겨져도 답을 옮긴 폴더에 저장하고 옛 폴더를 다시 만들지 않는다", async () => {
+  await play(plain(), {}, async ({ round, row, answer, units, w, f }) => {
+    await round()
+    let moved = false
+    w.onOrca = () => {
+      if (!moved) moveFolder(f.repo)
+      moved = true
+    }
+    const got = await answer([yes])
+    assert.equal(got.code, 0, got.out + got.err)
+    assert.equal(moved, true)
+    assert.deepEqual([units(), row().close], [[], true])
+    assert.ok(existsSync(join(f.repo, ".foreman", "state", "issue-compare.json")))
+    assert.ok(statSync(join(f.repo, ".orch")).isFile())
+  })
+})
 
 test("답 하나가 틀리면 그 답만 거절하고, 같은 조건에 답이 둘이면 둘 다 거절한다", async () => {
   await play(plain({ body: "- [ ] 조건 하나\n- [ ] 조건 셋\n- [ ] 조건 넷" }), {}, async ({ round, row, answer, units }) => {
