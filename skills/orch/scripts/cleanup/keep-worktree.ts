@@ -3,33 +3,55 @@
 // 다른 도구가 건 lock 도 표시로 본다. 표시한 워크트리는 루프 정리, cleanup worktree, cleanup discard 가 모두 남긴다.
 //
 // 사용법:
-//     keep-worktree.ts <경로> --reason <이유>   표시한다
-//     keep-worktree.ts --release <경로>         표시를 푼다
-//     keep-worktree.ts                          표시 목록
+//     keep-worktree.ts <경로> --reason <이유> [--until <조건>]   표시한다
+//     keep-worktree.ts --release <경로>                          표시를 푼다
+//     keep-worktree.ts                                           표시 목록
+//
+// --until 을 주면 그 조건이 찼을 때 상주 루프의 정리가 표시를 푼다(steps/keep-marks.ts). 조건의 형식은 lib/cleanup/keep-until.ts 가 갖는다.
+// 표시할 때 이미 찼거나 찰 수 없는 조건은 거절한다. 틀린 PR 번호는 읽지 못한 것과 구분되지 않아 뒤에는 알릴 수 없다.
 //
 // 종료 코드: 0 했다, 1 못 했거나 NOT-MAIN 거절, 2 사용법 오류
 
 import { existsSync, realpathSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
+import { waitTimeMs } from "../core/step-ready.ts"
 import { expandArgs } from "../lib/args.ts"
+import { hasTag, lockText, parseUntil, readLock, untilText, type Until } from "../lib/cleanup/keep-until.ts"
 import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
 import { realPath } from "../lib/fs.ts"
 import { git, mainCheckout } from "../lib/git.ts"
 import { KEEP } from "../lib/help/cleanup.ts"
 import { renderHelp, usageError } from "../lib/help/format.ts"
+import { lookupOf } from "./steps/prs.ts"
 import { keepMarkReason, lockedWorktrees, worktrees } from "./steps/shared.ts"
 
 const OPTIONS = {
   ...MAIN_GUARD_OPTIONS,
   repo: { type: "string" },
   reason: { type: "string" },
+  until: { type: "string" },
   release: { type: "string" },
   help: { type: "boolean", short: "h" },
 } as const
 
 const out = (line: string) => process.stdout.write(`${line}\n`)
 const err = (line: string) => process.stderr.write(`${line}\n`)
+
+// 사람에게 보일 표시의 글
+function markText(lock: string): string {
+  const { reason, until } = readLock(lock)
+  return until ? `${reason} (풀리는 조건: ${untilText(until)})` : lock
+}
+
+// 이 조건으로 표시하면 안 되는 이유. 괜찮으면 null 이다
+function refusedUntil(repo: string, until: Until): string | null {
+  if ("at" in until) return waitTimeMs(until.at)! <= Date.now() ? `이미 지난 시각이다: ${until.at}` : null
+  const state = lookupOf(repo).states([until.pr]).get(until.pr)
+  if (state === "OPEN") return null
+  if (state === undefined) return `PR #${until.pr} 의 상태를 읽지 못했다. 번호가 맞는지 보고 다시 하거나, --until 없이 표시한다`
+  return `PR #${until.pr} 은 이미 ${state === "MERGED" ? "머지됐다" : "머지하지 않고 닫혔다"}`
+}
 
 export function main(argv: string[]): number {
   let parsed
@@ -47,10 +69,19 @@ export function main(argv: string[]): number {
   const release = values.release !== undefined
   const given = release ? values.release! : positionals[0]
   const reason = values.reason?.trim()
+  const until = values.until === undefined ? null : parseUntil(values.until.trim())
   const misused =
     positionals.length > 1 || (release && (positionals.length > 0 || reason !== undefined)) || (!release && given === undefined && reason !== undefined) || (!release && given !== undefined && !reason)
   if (misused) {
     err(usageError(KEEP, "keep-worktree: 표시는 경로와 --reason, 풀기는 --release <경로> 다"))
+    return 2
+  }
+  if (values.until !== undefined && (release || !reason || !until)) {
+    err(usageError(KEEP, "keep-worktree: --until 은 표시할 때만 주고, 값은 `PR #N 머지` 나 `YYYY-MM-DD HH:MM`(이 컴퓨터 시각)이다"))
+    return 2
+  }
+  if (reason && hasTag(reason)) {
+    err(usageError(KEEP, "keep-worktree: --reason 에 `[orch-until:` 을 적지 않는다. 조건은 --until 로 준다"))
     return 2
   }
   const target = given === undefined ? null : realPath(given)
@@ -64,7 +95,7 @@ export function main(argv: string[]): number {
   }
   if (target === null) {
     if (!marks.size) out("남김 표시한 워크트리가 없다")
-    for (const [path, why] of marks) out(`${path}  ${why || "(이유 없음)"}`)
+    for (const [path, lock] of marks) out(`${path}  ${markText(lock) || "(이유 없음)"}`)
     return 0
   }
   if (!worktrees(repo).some(([path]) => realPath(path) === target)) {
@@ -82,12 +113,18 @@ export function main(argv: string[]): number {
     err(`keep-worktree: 이미 ${keepMarkReason(marked)} 이다. 이유를 바꾸려면 --release 뒤 다시 표시한다: ${target}`)
     return 1
   }
-  const done = git(repo, release ? ["worktree", "unlock", target] : ["worktree", "lock", "--reason", reason!, target])
+  const refused = until && refusedUntil(repo, until)
+  if (refused) {
+    err(`keep-worktree: 표시하지 않았다. ${refused}`)
+    return 1
+  }
+  const lock = release ? "" : lockText(reason!, until)
+  const done = git(repo, release ? ["worktree", "unlock", target] : ["worktree", "lock", "--reason", lock, target])
   if (done.code !== 0) {
     err(`keep-worktree: ${done.stderr.trim()}`)
     return 1
   }
-  out(release ? `남김 표시를 풀었다 ${target}` : `남김 표시했다 ${target}: ${reason}`)
+  out(release ? `남김 표시를 풀었다 ${target}` : `남김 표시했다 ${target}: ${markText(lock)}`)
   return 0
 }
 

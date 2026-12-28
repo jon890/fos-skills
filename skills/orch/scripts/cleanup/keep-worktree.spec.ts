@@ -33,6 +33,48 @@ describe("남김 표시", () => {
     has((await keep()).stdout, "남김 표시한 워크트리가 없다")
   })
 
+  test("조건을 주면 lock 의 이유에 적고 목록에 이유와 조건을 나눠 보인다", async () => {
+    const [byPr, byTime] = [worktree("by-pr"), worktree("by-time")]
+    fx.prViews["12"] = { state: "OPEN" }
+    save()
+    assert.equal((await keep(byPr, "--reason", "다시 볼 것", "--until", "#12 merge")).status, 0)
+    assert.equal((await keep(byTime, "--reason", "다시 볼 것", "--until", "2999-01-02 03:04")).status, 0)
+    assert.equal(world.locks.get(realpathSync(byPr)), "다시 볼 것 [orch-until: PR #12 머지]")
+    const listed = (await keep()).stdout
+    has(listed, `${realpathSync(byPr)}  다시 볼 것 (풀리는 조건: PR #12 머지)`)
+    has(listed, `${realpathSync(byTime)}  다시 볼 것 (풀리는 조건: 2999-01-02 03:04)`)
+  })
+
+  test("읽을 수 없는 조건과 조건 자리에 섞인 이유는 사용법 오류다", async () => {
+    const path = worktree("misused")
+    for (const args of [
+      [path, "--reason", "a", "--until", "배포 뒤"],
+      [path, "--reason", "a", "--until", "2026-12-31"],
+      [path, "--until", "PR #12 머지"],
+      ["--release", path, "--until", "PR #12 머지"],
+      [path, "--reason", "a [orch-until: PR #12 머지]"],
+    ])
+      assert.equal((await keep(...args)).status, 2, args.join(" "))
+    assert.equal(world.locks.size, 0)
+  })
+
+  test("이미 찼거나 찰 수 없거나 확인하지 못한 조건으로는 표시하지 않는다", async () => {
+    const path = worktree("refused")
+    Object.assign(fx.prViews, { "1": { state: "MERGED" }, "2": { state: "CLOSED" } })
+    save()
+    for (const [until, why] of [
+      ["2026-01-02 03:04", "이미 지난 시각이다"],
+      ["PR #1 머지", "이미 머지됐다"],
+      ["PR #2 머지", "이미 머지하지 않고 닫혔다"],
+      ["PR #3 머지", "PR #3 의 상태를 읽지 못했다"],
+    ]) {
+      const done = await keep(path, "--reason", "a", "--until", until)
+      assert.equal(done.status, 1, until)
+      has(done.stderr, why)
+    }
+    assert.equal(world.locks.size, 0)
+  })
+
   test("다른 도구가 이유 없이 건 lock 도 목록에 보인다", async () => {
     const path = worktree("locked")
     world.locks.set(realpathSync(path), "")

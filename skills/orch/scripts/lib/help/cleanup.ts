@@ -61,8 +61,14 @@ export const WORKTREE: HelpDoc = {
 export const KEEP: HelpDoc = {
   command: "orch cleanup keep",
   purpose: "정리에서 남길 워크트리를 이유와 함께 표시한다(git worktree lock). 경로 없이 부르면 표시 목록을 낸다.",
-  args: "[<워크트리> --reason 이유] [--release 워크트리] [--repo DIR] [--not-main 이유]",
-  options: [["--reason", "남기는 이유. 표시할 때 필요하다"], ["--release", "그 워크트리의 표시를 푼다"], ["--repo", "주 checkout(기본 작업 폴더). 목록을 볼 때 쓴다"], NOT_MAIN],
+  args: "[<워크트리> --reason 이유 [--until 조건]] [--release 워크트리] [--repo DIR] [--not-main 이유]",
+  options: [
+    ["--reason", "남기는 이유. 표시할 때 필요하다"],
+    ["--until", "이 조건이 차면 상주 루프가 표시를 푼다. `PR #N 머지` 나 `YYYY-MM-DD HH:MM`(이 컴퓨터 시각). 없으면 직접 풀 때까지 남고 7일 뒤 한 번 알린다"],
+    ["--release", "그 워크트리의 표시를 푼다"],
+    ["--repo", "주 checkout(기본 작업 폴더). 목록을 볼 때 쓴다"],
+    NOT_MAIN,
+  ],
   exit: "0 했다, 1 못 했거나 NOT-MAIN 거절, 2 사용법 오류",
 }
 

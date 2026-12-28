@@ -4,8 +4,8 @@ import type { KeptCause, KeptWhy, Verdict } from "./orphan-judge.ts"
 
 export const STORED = {
   path: "store/notices/orphans.json",
-  summary: "주인 없이 남은 워크트리와 브랜치, 임시 워크트리마다 판정과, 처음 본 시각, 알린 시각, 지울 예정 시각을 적는다.",
-  cleanup: "주인이나 남김 표시가 확인되거나 대상이 사라지면 그 항목을 지운다.",
+  summary: "주인 없이 남은 워크트리와 브랜치, 임시 워크트리마다 판정과, 처음 본 시각, 알린 시각, 지울 예정 시각을 적고, 남김 표시마다 표시한 때와 알린 시각을 적는다.",
+  cleanup: "주인이나 남김 표시가 확인되거나 대상이 사라지면 그 항목을 지운다. 남김 표시가 풀리면 그 표시의 기록도 지운다.",
 }
 
 // 알림과 이력에 쓸 대상의 사실
@@ -102,7 +102,26 @@ export type Orphans = {
   daily?: { at: string; kept: number }
   // 마지막 하루 셈 뒤에 스스로 지운 것
   removed?: RemovedCount
+  // 지금 있는 남김 표시. 열쇠는 워크트리의 실경로다. 없으면 칸이 없다
+  marks?: Marks
+  // 마지막 TEMP-WORKTREE-KEPT 뒤에 조건이 차서 루프가 푼 표시
+  unmarked?: Unmarked[]
 }
+
+// 남김 표시(git worktree lock) 하나. 조건을 읽고 판정하는 곳은 lib/cleanup/keep-until.ts 다
+export type KeptMark = {
+  // lock 의 이유 글 전체. 바뀌었으면 다른 표시다
+  lock: string
+  // 표시한 때(ISO 8601 UTC). git 이 적은 lock 파일의 시각이고, 읽지 못했으면 정리가 처음 본 때다
+  since: string
+  // 저절로 풀리지 않는 까닭. 풀릴 조건을 기다리거나 상태를 읽지 못했으면 없다
+  stuck?: string
+  // 오래 남았다고 알린 시각. 있으면 다시 알리지 않는다
+  notified_at?: string
+}
+export type Marks = Record<string, KeptMark>
+// until 은 찬 조건이다
+export type Unmarked = { path: string; reason: string; until: string; at: string }
 
 // 스스로 지운 수를 까닭마다 센 것과, 보관한 커밋을 되살리는 명령.
 // base 는 커밋이 기준 브랜치에 있던 것, remote 는 원격에 있던 것, local 은 이 컴퓨터에만 있어 보관한 것이다

@@ -1,5 +1,6 @@
 // 주인 없이 남은 워크트리와 브랜치를 판정해 기록하고(--orphans), 앞 차례에 지울 예정으로 적은 것을 지운다(orphan-delete.ts).
 // 임시 워크트리(브랜치 없는 워크트리)도 여기서 판정한다. 설정 cleanup.orphan.delete 가 거짓이면 기록만 한다.
+// 조건이 찬 남김 표시를 푸는 것(keep-marks.ts)도 여기서 부른다.
 // --apply 가 없으면 기록을 쓰지 않고 판정만 낸다. 알림은 상주 루프가 기록을 읽어 보낸다(lib/cleanup/orphan-notice.ts).
 // 루프가 꺼진 다른 저장소(--other-repo)에서는 알릴 루프가 없으므로 이 단계가 판정 뒤에 알림까지 보낸다.
 
@@ -12,6 +13,7 @@ import { loadConfig } from "../../lib/config.ts"
 import { defaultBase } from "../../lib/git.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import { collectOrphans, type Target } from "./orphan-collect.ts"
+import { releaseMarks } from "./keep-marks.ts"
 import { deleteOrphans, deletionOff } from "./orphan-delete.ts"
 
 const LABEL = { delete: "지울 대상", notify: "알림 대상", keep: "남김" } as const
@@ -83,9 +85,13 @@ export async function cleanupOrphans(ctx: StepContext, state: StepState): Promis
       log(`주인 없음 ${planned ? "지울 예정" : LABEL[verdict.kind]} ${key}${verdict.reasons.length ? `: ${verdict.reasons.join(", ")}` : ""}`)
     }
     log(`주인 없음 합계 지울대상=${count.delete} 알림대상=${count.notify} 남김=${count.keep} 주인있음=${count.owned} 표시=${count.marked} 모름=${unsure}`)
+    if (args.apply) {
+      saveEntries(repo, update.entries)
+      appendHistory(repo, update.history)
+    }
+    // 판정한 뒤에 푼다. 이번 판정은 표시한 것으로 보고 항목을 지웠으므로, 다음 차례가 유예를 처음부터 센다
+    releaseMarks(repo, update.entries, args.apply, log)
     if (!args.apply) return
-    saveEntries(repo, update.entries)
-    appendHistory(repo, update.history)
     const ready = targets.filter(({ key }) => deletable(before[key], update.entries[key], now))
     if (!ready.length) return
     const off = deletionOff(repo)

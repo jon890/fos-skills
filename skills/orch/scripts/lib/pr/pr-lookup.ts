@@ -144,6 +144,11 @@ export class PrLookup {
     return new Map([...this.details(numbers)].map(([number, detail]) => [number, detail.state]))
   }
 
+  // 이 실행이 이름으로 이미 읽은 PR 의 번호와 state. 새로 조회하지 않는다
+  knownStates(): Map<number, string> {
+    return new Map([...this.heads.values()].flatMap(({ prs }) => prs.map((pr) => [pr.number, pr.state] as const)))
+  }
+
   // states 와 같지만 묶음 조회만 한다. 읽지 못한 번호를 하나씩 다시 묻지 않아 호출이 BATCH 개마다 한 번으로 정해진다.
   // 번호가 많고 다음 실행이 다시 물어도 되는 정리가 쓴다
   batchStates(numbers: readonly number[]): Map<number, string> {
