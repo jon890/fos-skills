@@ -1,7 +1,7 @@
 // 이슈의 끝나는 조건과 머지된 PR 을 읽어 닫을 목록과 닫지 못하는 이유를 만든다(docs/features/board/board-refresh/design.md 의 「조건으로 닫기」).
 // 읽기만 한다. 체크, 댓글, 닫기, 다시 열기를 하지 않는다. 확인하지 못한 것이 하나라도 있으면 닫을 이슈로 세지 않는다.
 import { closeToken, hasOpenTask, issueConditions, issueKey, needsResult } from "../../core/issue-text.ts"
-import { claimText, judgeClaims, parseMarker, sameSide } from "../distribution/claims.ts"
+import { claimText, formalClaims, judgeClaims, parseMarker, sameSide } from "../distribution/claims.ts"
 import { loadMachinePolicy } from "../distribution/multi-mac-policy.ts"
 import { readComments, readOpenIssues, readPrFacts, readPrTexts, revOf, type IssueComment, type IssueComments, type OpenIssue, type PrFact, type Query } from "../github/condition-query.ts"
 import type { RefreshBudget } from "../github/refresh-budget.ts"
@@ -72,10 +72,11 @@ const known = (c: IssueComment, writers: ReadonlySet<string>) => writers.has(c.l
 function talkReasons({ link, comments, writers, self, answers }: Judged): { reasons: string[]; elsewhere: boolean; unread: IssueComment[] } {
   if (!comments) return { reasons: [], elsewhere: false, unread: [] }
   const reasons: string[] = []
-  const claims = judgeClaims(
+  const judged = judgeClaims(
     comments.comments.map((c) => ({ id: c.id, login: c.login, body: c.body })),
     (login) => writers.has(login),
   )
+  const claims = self ? formalClaims(judged, self) : judged
   const mine = !claims.pending && sameSide(claims.holder, self)
   const elsewhere = !!claims.pending || (!!claims.holder && !mine)
   if (elsewhere) reasons.push(`다른 쪽이 맡았거나 넘기는 중이다(${claimText(claims)})`)

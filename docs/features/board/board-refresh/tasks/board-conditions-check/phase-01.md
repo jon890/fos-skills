@@ -26,6 +26,7 @@
 ### 1. `skills/orch/scripts/lib/distribution/claims.ts`
 
 - 표시에 짧은 맡음 칸 `short`(기록에 남긴 토큰)를 더한다. 판정 결과에 지금 맡음이 짧은 맡음인지 담는다. 같은 쪽의 정식 맡음이 뒤에 있으면 정식 맡음이다. 넘기는 중에는 짧은 맡음이 받는 맡음이 되지 않는다.
+- 상대의 짧은 맡음은 넘김을 받았거나 회신한 근거로 쓰지 않는다.
 - 자기 컴퓨터의 짧은 맡음을 맡은 쪽 없음으로 바꾸는 함수를 두고 시작 확인, 놓음, 넘김에 쓴다.
 - 맡는 함수는 맡음 잠금을 잡고, 자기 짧은 맡음을 만나면 댓글을 고쳐 정식 맡음으로 바꾼다.
 
@@ -40,7 +41,7 @@
 ## 검증
 
 ```bash
-node scripts/run-tests.ts skills/orch/scripts/lib/distribution/claims-short.spec.ts skills/orch/scripts/lib/distribution/claims.spec.ts skills/orch/scripts/board/handoff-verification.spec.ts
+node scripts/run-tests.ts skills/orch/scripts/lib/distribution/claims-short.spec.ts skills/orch/scripts/lib/distribution/claims.spec.ts skills/orch/scripts/board/handoff-verification.spec.ts skills/orch/scripts/board/handoff-transfer.spec.ts skills/orch/scripts/lib/board/issues.spec.ts skills/orch/scripts/lib/board/issue-evidence.spec.ts skills/orch/scripts/loop/pr-ownership.spec.ts skills/orch/scripts/lib/distribution/distribute-tick-receive.spec.ts
 node scripts/run-tests.ts --tsc-only
 ```
 
@@ -55,6 +56,6 @@ node scripts/run-tests.ts --tsc-only
 | `skills/orch/scripts/loop/pr-ownership.ts` | 수정 (짧은 맡음 구분) |
 | `skills/orch/scripts/board/board-claim.ts` | 수정 |
 | `skills/orch/scripts/board/board-handoff.ts` | 수정 (비동기) |
-| `skills/orch/scripts/board/handoff-verification.spec.ts` | 수정 |
 | `skills/orch/scripts/lib/board/issues.ts` | 수정 (비동기) |
 | `skills/orch/scripts/lib/board/issue-evidence.ts` | 수정 (짧은 맡음 구분) |
+| `skills/orch/scripts/lib/board/issue-conditions.ts` | 수정 (짧은 맡음 구분) |

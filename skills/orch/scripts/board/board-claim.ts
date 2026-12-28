@@ -18,7 +18,7 @@ import { resolve } from "node:path"
 import { parseArgs } from "node:util"
 import { boardPath } from "../lib/board/board-file.ts"
 import { readBoard } from "../lib/board/board.ts"
-import { claimContext, claimIssue, claimText, ClaimError, readClaims, releaseIssue, syncClaim as syncClaimLines, withClaimLock, type ClaimState } from "../lib/distribution/claims.ts"
+import { claimContext, claimIssue, claimText, ClaimError, formalClaims, readClaims, releaseIssue, syncClaim as syncClaimLines, withClaimLock, type ClaimState } from "../lib/distribution/claims.ts"
 import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
 import { boardHelp, boardUsage, CLAIM_NEXT } from "../lib/help/board.ts"
 import { withNext } from "../lib/help/next.ts"
@@ -62,12 +62,12 @@ export async function main(argv: string[]): Promise<number> {
     if (!item) throw new ClaimError(`보드에 항목이 없다: ${id}`)
     const ctx = claimContext(repo, item.issue)
     if (values.check) {
-      const { state } = readClaims(ctx)
+      const state = formalClaims(readClaims(ctx).state, { login: ctx.login, mac: ctx.self.id })
       syncClaim(board, id, item, state)
       process.stdout.write(`CLAIM-CHECK ${id} ${claimText(state)}\n`)
       return 0
     }
-    const result = action === "claim" ? claimIssue(ctx) : await withClaimLock(item.issue, () => releaseIssue(ctx))
+    const result = action === "claim" ? await claimIssue(ctx) : await withClaimLock(item.issue, () => releaseIssue(ctx))
     syncClaim(board, id, item, result.state)
     if (!result.ok) {
       process.stdout.write(`${withNext(`CLAIM-REFUSED ${id} ${result.reason}`, CLAIM_NEXT)}\n`)

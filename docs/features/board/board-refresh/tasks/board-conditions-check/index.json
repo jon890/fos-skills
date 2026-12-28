@@ -12,7 +12,7 @@
   "verification_plan": "verification-plan.md",
   "requirements": ["REQ2", "REQ3", "REQ8", "REQ9"],
   "total_phases": 4,
-  "current_phase": 1,
+  "current_phase": 2,
   "phases": [
     { "number": 1, "file": "phase-01.md", "execution_profile": "deep", "requirements": ["REQ2"] },
     { "number": 2, "file": "phase-02.md", "execution_profile": "deep", "requirements": ["REQ8", "REQ9"] },
