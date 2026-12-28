@@ -117,6 +117,7 @@
 | `batches.schema.ts` | `members[].finishArgs` | pid 파일과 받은 경로 인자 | 아니오 | `finishBaseArgs`, `openBatch` | `keepFinish` |
 | `queue-join.schema.ts` | `JoinEntry.reply` | 예 | 아니오 | `reply` | `settleJoin` |
 | `hooks-log.schema.ts` | `HookLogLine.handler` | 작업 폴더만 | 아니오 | `fire` | 지금 쓰는 함수 없음 |
+| `night-log.schema.ts` | `Progress.lastReport` | 예 | 아니오 | `nightStep` | `brief` |
 | `from-workers-moves.schema.ts` | `Move.from` | 예 | 아니오 | `migrateLegacyHandoff` | `readMoves`, `legacyHandoffRefusal` |
 | `from-workers-moves.schema.ts` | `Move.to` | 작업 폴더와 휴지통 | 아니오 | `migrateLegacyHandoff` | `readMoves`, `pruneMoves`, `legacyHandoffRefusal` |
 

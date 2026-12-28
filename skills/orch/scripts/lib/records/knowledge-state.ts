@@ -1,5 +1,4 @@
 // 지식 후보와 묶음 상태를 같은 잠금에서 다룬다. 승인 파일도 쓰면 지식 잠금을 먼저 얻는다.
-import {} from "node:fs"
 import { dirname, join, sep } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { withFileLock } from "../../../../../modules/file-lock.ts"

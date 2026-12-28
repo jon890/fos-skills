@@ -1,6 +1,6 @@
 // 저장된 경로의 표(docs/features/orch/foreman-folder/design.md)의 줄마다, .orch 일 때 적은 기록을 폴더를 옮긴 뒤와 되돌린 뒤에 읽는다.
 // 단계 하나를 통째로 돌려야 하는 줄은 그 단계의 테스트가 본다: queue.log, joins[].log(loop/steps/auto-merge.spec.ts), entries[].log(loop/steps/bot-prs.spec.ts),
-// finishArgs(lib/queue/finish-launch.spec.ts), JoinEntry.reply(queue/steps/join.spec.ts), copyWorkerSpec(lib/launch/worker-spec-copy.spec.ts)
+// finishArgs(lib/queue/finish-launch.spec.ts), JoinEntry.reply(queue/steps/join.spec.ts), copyWorkerSpec(lib/launch/worker-spec-copy.spec.ts), Progress.lastReport(night/night-report.spec.ts)
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"

@@ -197,6 +197,12 @@ test("저장된 경로 표가 필수 필드와 함수를 그 파일에 적는다
   assert.match(reply["쓰는 함수"], /reply/)
   assert.match(reply["읽는 함수"], /settleJoin/)
 
+  const report = rowOf(rows, "Progress.lastReport")
+  assert.match(report.파일, /night-log\.schema\.ts/)
+  assert.equal(report["절대 경로인지"], "예")
+  assert.match(report["쓰는 함수"], /nightStep/)
+  assert.match(report["읽는 함수"], /brief/)
+
   const handler = rowOf(rows, "HookLogLine.handler")
   assert.match(handler.파일, /hooks-log\.schema\.ts/)
   assert.match(handler["절대 경로인지"], /작업 폴더만/)
