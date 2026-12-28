@@ -235,6 +235,37 @@ test("조용하다는 알림을 보내지 못했거나 갔는지 모르면, 화�
   }
 })
 
+test("화면을 읽지 못하는 동안 조용하다는 알림은 전에 보내 본 곳에만, 출력이 계속 없을 때만 다시 보낸다", () => {
+  // local 에는 조용하다고 알렸고, office 에는 확인하지 못했다는 알림이 거절됐다
+  const mixed = scene()
+  mixed.world.record = { stuck: { [MAIN]: { since: T0, told: ["quiet:local"], tried: { office: { at: T0 + 60 * MIN, count: 1, unsure: 0 } } } } }
+  mixed.world.look = { error: "화면을 읽지 못했다" }
+  mixed.world.output = T0
+  mixed.world.now = T0 + 61 * MIN
+  mixed.tick()
+  assert.deepEqual(mixed.sent, [])
+  mixed.world.now = T0 + 70 * MIN
+  mixed.tick()
+  assert.deepEqual(
+    mixed.sent.map(({ to, text }) => [to, /확인하지 못했다\. Orca/.test(text)]),
+    [["office", true]],
+  )
+  // office 에 보낸 조용하다는 알림이 거절됐다
+  for (const [output, count] of [
+    [T0 + 60 * MIN, 0],
+    [T0, 1],
+    [null, 1],
+  ] as const) {
+    const made = scene()
+    made.world.record = { stuck: { [MAIN]: { since: T0, told: ["quiet:local"], tried: { "quiet:office": { at: T0 + 30 * MIN, count: 1, unsure: 0 } } } } }
+    made.world.look = { error: "화면을 읽지 못했다" }
+    made.world.output = output
+    made.world.now = T0 + 61 * MIN
+    made.tick()
+    assert.equal(made.sent.length, count, `마지막 출력 ${output}`)
+  }
+})
+
 test("마지막 출력 시각을 모르면 조용하다고 알리지 않는다", () => {
   const { world, sent, tick } = scene()
   world.look = { choice: false }

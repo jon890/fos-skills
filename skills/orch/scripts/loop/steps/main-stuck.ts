@@ -199,8 +199,8 @@ export function watchMainStuck(deps: MainStuckDeps): void {
   const targets = mine ? deps.targets() : []
   if (mine && targets.length === 0) deps.log(`MAIN-STUCK-NOWHERE ${terminal}`)
   // 화면은 잠금 밖에서 읽는다. 잠금 안의 조회가 늘면 잠금의 낡음 기준을 넘을 수 있다
-  const notice = terminal !== null && mine ? pickNotice(deps, terminal, waiting, targets) : null
-  if (notice === null && !recorded) return
+  const pick = terminal !== null && mine ? pickNotice(deps, terminal, waiting, targets) : null
+  if (pick === null && !recorded) return
 
   const claimed = deps.lock(() => {
     // 잠금을 기다리는 사이 다른 루프가 새 멈춤을 알렸을 수 있다. 앞에서 읽은 목록으로 그 기록을 지우지 않게 다시 읽는다
@@ -213,9 +213,9 @@ export function watchMainStuck(deps: MainStuckDeps): void {
     const record: MainStuck = { stuck: Object.fromEntries(Object.entries(before.stuck).filter(([key, row]) => now.get(key)?.since === row.since)) }
     const wait = terminal === null ? undefined : now.get(terminal)
     // 시작 시각이 다르면 화면을 본 뒤 새로 멈춘 것이다. 다음 틱에 화면을 다시 보고 알린다
-    const due = terminal !== null && notice !== null && overdue(wait) && wait.since === waiting?.since ? claim(record, terminal, wait, notice, targets, deps.nowMs()) : []
+    const due = terminal !== null && pick !== null && overdue(wait) && wait.since === waiting?.since ? claim(record, terminal, wait, pick, deps.nowMs()) : []
     if (due.length > 0 || Object.keys(record.stuck).length !== Object.keys(before.stuck).length) deps.write(record)
-    return wait && notice !== null && due.length > 0 ? { wait, notice, due } : null
+    return wait && pick !== null && due.length > 0 ? { wait, notice: pick.notice, due } : null
   }, CLAIM_WAIT_MS)
   if (terminal === null || claimed === null) return
   const results = claimed.due.map((target) => {
@@ -240,8 +240,10 @@ function mainTerminal(deps: MainStuckDeps): string | null {
   return main.kind === "main" ? main.terminal : null
 }
 
-// 화면을 읽어 보낼 알림을 고른다. 보내지 않을 것이면 null 이다
-function pickNotice(deps: MainStuckDeps, terminal: string, wait: Wait, targets: Target[]): Notice | null {
+type Pick = { notice: Notice; targets: Target[] }
+
+// 화면을 읽어 보낼 알림과 받는 곳을 고른다. 보내지 않을 것이면 null 이다
+function pickNotice(deps: MainStuckDeps, terminal: string, wait: Wait, targets: Target[]): Pick | null {
   const stored = deps.read().stuck[terminal]
   const row = stored?.since === wait.since ? stored : undefined
   // 모두 알렸거나 다시 보낼 때가 아니면 화면을 읽지 않는다
@@ -249,15 +251,20 @@ function pickNotice(deps: MainStuckDeps, terminal: string, wait: Wait, targets: 
   const look = deps.look(terminal)
   if ("error" in look) {
     deps.log(`MAIN-STUCK-UNSEEN ${terminal} ${oneLine(look.error)}`)
-    // 창이 없는 것을 확인하고 보낸 조용하다는 알림이 아직 가지 않았으면 그것을 다시 보낸다
-    return dueTargets(row, "unseen", targets, deps.nowMs()).length > 0 ? "unseen" : "quiet"
+    const unseen = dueTargets(row, "unseen", targets, deps.nowMs())
+    if (unseen.length > 0) return { notice: "unseen", targets: unseen }
+    // 창이 없는 것을 확인하고 보낸 조용하다는 알림이 아직 가지 않은 곳에만 다시 보낸다. 그사이 출력이 나왔으면 보내지 않는다
+    const pending = targets.filter((target) => row?.tried[keyOf(target, "quiet")])
+    if (pending.length === 0) return null
+    const output = deps.lastOutputAt(terminal)
+    return output !== null && deps.nowMs() - output < QUIET_MS ? null : { notice: "quiet", targets: pending }
   }
-  if (look.choice) return "seen"
+  if (look.choice) return { notice: "seen", targets }
   const output = deps.lastOutputAt(terminal)
   const now = deps.nowMs()
   const after = (at: number | null) => (at === null ? "모름" : `${Math.floor((now - at) / 1000)}초`)
   deps.log(`MAIN-STUCK-SKIP 화면에 고르는 창이 없다: 종류 ${wait.kind}, 시작 뒤 ${after(wait.startedAt)}, observedAt 뒤 ${after(wait.observedAt)}, 마지막 출력 뒤 ${after(output)}`)
-  return output !== null && now - output >= QUIET_MS ? "quiet" : null
+  return output !== null && now - output >= QUIET_MS ? { notice: "quiet", targets } : null
 }
 
 // 기록에 적는 받는 곳의 이름. 조용하다고 알린 뒤에 창이 뜨면 멈췄다고 다시 알리게 따로 적는다
@@ -279,7 +286,7 @@ function dueTargets(row: StuckNotice | undefined, notice: Notice, targets: Targe
 }
 
 // 지금 보낼 곳을 고르고 보내기 시작했다고 record 에 적는다. 다른 루프는 이 기록을 보고 같은 곳에 보내지 않는다
-function claim(record: MainStuck, terminal: string, wait: Wait, notice: Notice, targets: Target[], now: number): Target[] {
+function claim(record: MainStuck, terminal: string, wait: Wait, { notice, targets }: Pick, now: number): Target[] {
   const row = record.stuck[terminal] ?? { since: wait.since, told: [], tried: {} }
   const due = dueTargets(row, notice, targets, now)
   if (due.length === 0) return due
