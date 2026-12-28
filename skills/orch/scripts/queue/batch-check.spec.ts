@@ -60,6 +60,7 @@ function fakeGit(world: World) {
     if (args.join(" ") === "remote") return result("origin\n")
     if (args[0] === "config") return result("", 1)
     if (args[0] === "merge-base") return result("mb\n")
+    if (args[0] === "ls-remote") return result(`${"b".repeat(40)}\trefs/heads/main\n`)
     // 충돌 없이 합쳐진 트리
     if (args[0] === "merge-tree") return result(`${"e".repeat(40)}\n`)
     if (args[0] === "diff" && args.at(-1) === "origin/main") return result((world.baseFiles ?? []).map((file) => `${file}\n`).join(""))

@@ -38,6 +38,7 @@ import { apiTarget, checkSnapshot, ghRepoVisibility, readHeadRuns } from "../git
 import type { CheckSnapshot } from "../github/gh.ts"
 import { github, renderShape } from "../github/port.ts"
 import type { PrTextKind } from "../github/port.ts"
+import type { HeadFile } from "../github/types.ts"
 import { callerGitSshEnv, git as repoGit, mainCheckout } from "../git.ts"
 import { orcaJson } from "../orca.ts"
 import { oneLine } from "../output.ts"
@@ -82,6 +83,8 @@ type RestReads = {
   createdAt(): string | null
   // PR 의 최근 커밋(옛 것부터 count 개 이상)과 그때의 HEAD
   commits(count: number): { headRefOid: string; commits: { oid: string }[] } | null
+  // 같은 HEAD 와 기준 커밋에서 기억한 바뀐 파일. 없으면 null 이고 새로 읽는다
+  files?(): HeadFile[] | null
 }
 export type ReadOptions = {
   // 이미 읽은 값이나 그 값을 읽는 함수. 함수는 core 가 그 값을 달라고 할 때만 불리고, undefined 를 돌려주면 여기의 방법으로 읽는다
@@ -463,7 +466,7 @@ async function field(c: ReadContext, jsonField: string, jq: string): Promise<str
   }
 }
 
-type FilesContext = Pick<ReadContext, "target" | "read" | "files" | "filesCapped">
+type FilesContext = Pick<ReadContext, "target" | "read" | "files" | "filesCapped"> & { ask?: ReadContext["ask"] }
 
 function changedFiles(c: FilesContext): PrFile[] | null {
   if (c.files !== undefined) return c.files
@@ -480,6 +483,9 @@ function changedFiles(c: FilesContext): PrFile[] | null {
 }
 
 function apiChangedFiles(c: FilesContext): PrFile[] | null {
+  // 새로 읽으라는 판정(fresh)은 기억한 목록을 쓰지 않는다
+  const known = c.ask?.fresh === true ? null : (c.read.rest?.files?.() ?? null)
+  if (known) return known.map((file) => ({ previous_filename: null, ...file }))
   const done = github().pulls.files(repoRef(c.target), c.target.number, "lines")
   if (!done.ok) return null
   {

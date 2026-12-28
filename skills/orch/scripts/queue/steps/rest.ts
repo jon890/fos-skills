@@ -3,6 +3,7 @@
 //
 // 여기 함수가 null 이면 REST 로 읽지 못한 것이다(저장소를 정하지 못함, 조회 실패, 쪽을 다 읽지 못함, REST 한도).
 // 부르는 쪽은 예전처럼 GraphQL 로 다시 읽는다. null 을 통과나 빈 값으로 읽지 않는다.
+// HEAD 가 정하는 값(바뀐 파일, 최근 커밋, 실행의 종류)은 여러 PR 을 GraphQL 한 번으로 묶어 읽고 기억한 것을 먼저 쓴다(head-facts.ts). PR 마다 REST 로 읽으면 REST 한도가 먼저 바닥나기 때문이다.
 // 이름과 값은 여기서 gh pr view 의 것으로 맞춘다. 판정하는 코드는 어디서 읽었는지 모른다.
 
 import { autoMergeConfig } from "../../core/auto-merge.ts"
@@ -12,14 +13,15 @@ import { reviewCheckName } from "../../core/merge-readiness.ts"
 import { loadConfig } from "../../lib/config.ts"
 import type { CheckSnapshot } from "../../lib/github/gh.ts"
 import { checkSnapshot, GhRateLimit, readHeadRuns } from "../../lib/github/gh.ts"
-import type { CallRead } from "../../lib/github/types.ts"
+import type { CallRead, HeadFile, HeadRunFact } from "../../lib/github/types.ts"
 import { github } from "../../lib/github/port.ts"
 import { authorOf, findRepo, parsePr, pickFields, type RestPr } from "../../lib/github/rest-pr.ts"
 import type { ReadOptions } from "../../lib/pr/merge-readiness.ts"
 import { GITHUB_PR_FILES_MAX } from "../../lib/pr/pr-files.ts"
 import { pullRequestFiles } from "../../lib/pr/reservations.ts"
+import { knownCommits, knownFiles, knownRuns, rememberRuns } from "./head-facts.ts"
 import type { GhPr, StepState } from "./model.ts"
-import { git } from "./runtime.ts"
+import { clock, git, log } from "./runtime.ts"
 
 type Json = Record<string, unknown>
 
@@ -113,6 +115,8 @@ function withWorkflows(state: StepState, rows: Json[], head: string, fresh: bool
   const twice = rows.filter((row) => actionsIds(str(row.detailsUrl)) && names.indexOf(row.name) !== names.lastIndexOf(row.name))
   if (twice.length === 0) return rows
   const repo = restRepo(state)
+  const known = knownRuns(state, repo) ?? {}
+  if (twice.every((row) => known[runOf(row) ?? 0])) return rows.map((row) => (twice.includes(row) ? { ...row, workflowName: `workflow:${known[runOf(row) ?? 0].workflow}` } : row))
   const runs = repo && headRuns(state, repo, head, fresh)
   if (!runs) return null
   const found: Json[] = []
@@ -166,7 +170,7 @@ function confirmed(state: StepState, n: string, snapshot: CheckSnapshot, fresh: 
     if (blocking.some((row) => stays(row))) return []
     const unsure = unsureRequired(rows, required).filter((named) => blocking.length === 0 || !named.some(real))
     if (unsure.length === 0) return []
-    const runs = runFacts(state, head)
+    const runs = runFacts(state, head, rows)
     if (blocking.some((row) => stays(row, runs))) return []
     return unsure.filter((named) => !named.some((row) => (runs.get(runOf(row) ?? 0)?.event ?? "dynamic") !== "dynamic")).flat()
   }
@@ -189,6 +193,8 @@ function confirmed(state: StepState, n: string, snapshot: CheckSnapshot, fresh: 
     // 취소는 새 실행에 밀린 것일 수 있어 확실한 실패로 보지 않는다
     if (waiting || blocking.some((row) => failed(row) && real(row) && row.conclusion !== "CANCELLED")) {
       proof.retryAt = rollup?.resetAt ?? Date.now() + ROLLUP_RETRY_MS
+      // 한도를 기다리는 줄(API-WAIT) 없이 체크 대기로 보이므로 까닭과 풀리는 시각을 알린다. 이 뒤로는 retryAt 까지 다시 읽지 않아 한 번만 나온다
+      if (rollup) log(`CHECK-WAIT ${n} GitHub API 한도(${rollup.resource})로 체크 롤업을 읽지 못했다. ${clock(proof.retryAt)} 까지 REST 로 읽은 체크만 보고 기다린다`)
       return held()
     }
     if (rollup) throw rollup
@@ -217,12 +223,19 @@ export function reviewChecks(state: StepState): string[] {
 
 const runOf = (row: Json): number | undefined => actionsIds(str(row.detailsUrl))?.run
 
-// 실행 번호에서 바뀌지 않는 값(event 와 워크플로). 바뀌지 않으므로 공유 캐시(30초)를 쓴다. 읽지 못한 실행은 결과에 없다
-type Workflows = ReadonlyMap<number, { event: string; workflow: number }>
+// 실행 번호에서 바뀌지 않는 값(event 와 워크플로). 바뀌지 않으므로 기억한 값이나 공유 캐시(30초)를 쓴다. 읽지 못한 실행은 결과에 없다
+type Workflows = ReadonlyMap<number, HeadRunFact>
 
-function runFacts(state: StepState, head: string): Workflows {
-  const facts = new Map<number, { event: string; workflow: number }>()
-  for (const run of eventRuns(state, head)) if (typeof run.id === "number" && typeof run.workflow_id === "number") facts.set(run.id, { event: str(run.event), workflow: run.workflow_id })
+// 체크 행의 실행을 모두 기억하고 있으면 실행 목록을 묻지 않는다
+function runFacts(state: StepState, head: string, rows: Json[]): Workflows {
+  const repo = restRepo(state)
+  const known = knownRuns(state, repo) ?? {}
+  const facts = new Map(Object.entries(known).map(([id, fact]) => [Number(id), fact]))
+  if (rows.map(runOf).every((id) => id === undefined || facts.has(id))) return facts
+  const found: Record<string, HeadRunFact> = {}
+  for (const run of eventRuns(state, head)) if (typeof run.id === "number" && typeof run.workflow_id === "number") found[run.id] = { event: str(run.event), workflow: run.workflow_id }
+  rememberRuns(state, repo, head, found)
+  for (const [id, fact] of Object.entries(found)) facts.set(Number(id), fact)
   return facts
 }
 
@@ -308,6 +321,8 @@ const COMMITS_MAX = 250
 function restCommits(state: StepState, n: string, pr: RestPr, count: number): { headRefOid: string; commits: { oid: string }[] } | null {
   const total = pr.commitCount ?? 0
   if (total < 1 || total > COMMITS_MAX) return null
+  const known = pr.headRefOid === state.p.ph ? knownCommits(state, restRepo(state)) : null
+  if (known && known.length >= Math.min(count, total)) return { headRefOid: pr.headRefOid, commits: known.map((oid) => ({ oid })) }
   const last = Math.ceil(total / PER_PAGE)
   const first = Math.max(1, Math.ceil((total - count + 1) / PER_PAGE))
   const oids: string[] = []
@@ -367,6 +382,7 @@ export function restReads(state: StepState, wait: (seconds: number) => Promise<v
         const found = current()
         return found && restCommits(state, n, found, count)
       },
+      files: () => knownFiles(state, restRepo(state), () => fileRows(state, n)),
     },
   }
 }
@@ -389,9 +405,11 @@ export function restFiles(state: StepState, n: string): ReturnType<typeof pullRe
   return rows && pullRequestFiles(rows)
 }
 
-// 겹침을 볼 경로. 이름을 바꾼 파일은 옛 경로도 넣는다. 읽지 못한 행이 있으면 null 이다
-export function restPaths(state: StepState, n: string): string[] | null {
-  const rows = fileRows(state, n)
+// 겹침을 볼 경로. 이름을 바꾼 파일은 옛 경로도 넣는다. 읽지 못한 행이 있으면 null 이다. fresh 면 기억한 목록을 쓰지 않는다
+export function restPaths(state: StepState, n: string, fresh = false): string[] | null {
+  const read = () => fileRows(state, n)
+  const known: HeadFile[] | null = !fresh && state.pr?.n === n ? knownFiles(state, restRepo(state), read) : null
+  const rows = known ?? read()
   if (!rows?.every((row) => isObject(row) && str(row.filename))) return null
   return (rows as Json[]).flatMap((row) => [str(row.filename), str(row.previous_filename)]).filter(Boolean)
 }

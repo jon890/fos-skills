@@ -160,10 +160,12 @@ export async function judgeMember(stepContext: StepContext, state: StepState, n:
     await loadPr(stepContext, state, n, now)
     const { p } = state
     view.pull = p
-    const paths = restPaths(state, n) ?? prFiles(stepContext, state)
+    const paths = restPaths(state, n, ask.fresh === true) ?? prFiles(stepContext, state)
     if (paths === null) return rejected("바뀐 파일을 읽지 못했다")
     view.paths = paths
-    const readiness = await askReadiness(stepContext, state, { batchMember: { head: p.ph }, requireQuotaConfirmation: true, ...(ask.fresh ? { fresh: true } : {}) })
+    // 고를 때는 방금 읽은 PR 을 다시 묻지 않는다. 이미 묶은 PR 을 머지하기 전에 다시 볼 때는 지금 값을 읽는다
+    const seen = ask.again || ask.fresh ? undefined : { pr: now.rest }
+    const readiness = await askReadiness(stepContext, state, { batchMember: { head: p.ph }, requireQuotaConfirmation: true, ...(ask.fresh ? { fresh: true } : {}) }, seen)
     const verification = readiness.snapshot.facts.verification
     view.events = verification?.ok ? verification.value : null
     view.notes = readiness.notes

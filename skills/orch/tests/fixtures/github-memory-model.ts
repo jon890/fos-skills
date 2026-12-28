@@ -12,15 +12,15 @@ import type { RunResult } from '../../scripts/lib/proc.ts'
 import { ghArgv } from '../../scripts/lib/github/gh-port.ts'
 import type { Invocation } from '../../scripts/lib/github/gh-port.ts'
 import { createHash } from 'node:crypto'
-import type { CheckSnapshot, GhFailure, GitHub, Got, IssueComment, PrFacts, PrListQuery, PrRow, PrText, PrTextKind, RateLimits } from '../../scripts/lib/github/types.ts'
+import type { CheckSnapshot, GhFailure, GitHub, Got, HeadFacts, HeadFile, IssueComment, PrFacts, PrListQuery, PrRow, PrText, PrTextKind, RateLimits } from '../../scripts/lib/github/types.ts'
 import { CONNECTIONS, readReviewPages, withCause } from '../../scripts/lib/github/review-pages.ts'
-import { CLOSED_FIELDS, CLOSED_PAGE } from '../../scripts/lib/github/pr-queries.ts'
+import { CLOSED_FIELDS, CLOSED_PAGE, HEAD_COMMITS } from '../../scripts/lib/github/pr-queries.ts'
 import type { Connection, ReviewPageRequest } from '../../scripts/lib/github/review-pages.ts'
 
 export type MemoryMethod =
   | 'repos.requiredChecks' | 'repos.currentUser' | 'repos.permission' | 'repos.info'
   | 'repos.behindBy' | 'repos.rest' | 'repos.urlAsync' | 'repos.createBranch' | 'repos.deleteBatchBranch'
-  | 'pulls.byHeads' | 'pulls.closedByHeads' | 'pulls.byNumbers' | 'pulls.refsByNumbers' | 'pulls.replyRows' | 'pulls.titlesAsync'
+  | 'pulls.byHeads' | 'pulls.closedByHeads' | 'pulls.byNumbers' | 'pulls.headFacts' | 'pulls.refsByNumbers' | 'pulls.replyRows' | 'pulls.titlesAsync'
   | 'pulls.view' | 'pulls.files' | 'pulls.texts' | 'pulls.reviews' | 'pulls.unresolvedThreads' | 'pulls.updateBranch'
   | 'pulls.viewJson' | 'pulls.list' | 'pulls.merge' | 'pulls.editBase' | 'pulls.setDraft' | 'pulls.comment' | 'pulls.create' | 'pulls.edit' | 'pulls.close'
   | 'checks.rollup' | 'checks.headRuns' | 'checks.run' | 'checks.job' | 'checks.runJobs' | 'checks.commitStatuses'
@@ -159,6 +159,20 @@ export class MemoryGitHub implements GitHub {
   // 넣어 둔 실패(failNext)가 없을 때 이 호출을 실패시킬지. 테스트 도우미가 명령줄 조각으로 실패를 꾸밀 때 덮어쓴다
   protected failureOf(_method: MemoryMethod, _call: Invocation): MemoryFailure | undefined {
     return undefined
+  }
+
+  private headFactsOf(n: number, pr: Record<string, unknown>): HeadFacts | null {
+    const { headRefOid: head, baseRefName: base, baseRefOid: baseSha, commits } = pr
+    if (typeof head !== 'string' || typeof base !== 'string' || typeof baseSha !== 'string') return null
+    const rows = (this.state.files[String(n)] ?? []) as HeadFile[]
+    const whole = rows.length > 0 && rows.length <= 100 && rows.every((row) => !['renamed', 'copied'].includes(row.status))
+    const runs = (this.state.headRuns[head] as { workflow_runs?: { id: number; event: string; workflow_id: number }[] } | undefined)?.workflow_runs ?? []
+    return {
+      head, base, baseSha,
+      files: whole ? rows.map(({ filename, status }) => ({ filename, status })) : null,
+      commits: Array.isArray(commits) ? commits.slice(-HEAD_COMMITS).map((commit: { oid: string }) => commit.oid) : [head],
+      runs: Object.fromEntries(runs.map((run) => [run.id, { event: run.event, workflow: run.workflow_id }])),
+    }
   }
 
   // 호출을 기록하고 꾸민 실패가 있으면 gh() 와 같게 뒤처리한 실패 값을 돌려준다.
@@ -358,6 +372,12 @@ export class MemoryGitHub implements GitHub {
       () => new Map(numbers.flatMap((n) => {
         const pr = this.pr(n)
         return pr ? [[n, { state: pr.state ?? 'OPEN', ...(withHead ? { headRefName: pr.headRefName ?? null } : {}) }] as const] : []
+      }))),
+    // PR 의 값은 prs, 파일은 files, 실행은 headRuns 에서 읽는다. 기준 브랜치의 커밋은 PR 의 baseRefOid 다
+    headFacts: (ref, numbers, read) => this.answer('pulls.headFacts', [ref, numbers, read], ghArgv.headFacts(ref, numbers, read), ref.host,
+      () => new Map(numbers.flatMap((n) => {
+        const pr = this.pr(n)
+        return pr ? [[n, { state: String(pr.state ?? 'OPEN'), facts: this.headFactsOf(n, pr) }] as const] : []
       }))),
     refsByNumbers: (ref, numbers, read) => this.answer('pulls.refsByNumbers', [ref, numbers, read], ghArgv.refsByNumbers(ref, numbers, read), ref.host,
       () => new Map(numbers.flatMap((n): [number, Record<string, unknown>][] => {

@@ -13,6 +13,7 @@ import type { MemoryReviews } from "../../tests/fixtures/github-memory-model.ts"
 import type { Done } from "../../tests/helpers/queue-world.ts"
 import { withGitHub } from "../lib/github/port.ts"
 import type { RunResult } from "../lib/proc.ts"
+import { main as batchCheckMain } from "./batch-check.ts"
 import { main as gateMain } from "./gate.ts"
 import { main as queueMain } from "./merge_queue.ts"
 import { StepState } from "./steps/model.ts"
@@ -36,14 +37,16 @@ type Pr = {
   // 코드 줄 댓글 수. 0 이면 리뷰 스레드도 없다
   comments?: number
   title?: string
+  // HEAD 앞의 커밋
+  past?: string[]
 }
 type Row = Pr & { n: number; head: string; branch: string; merged: boolean; seenMain: number }
 
 // gh 가 GraphQL 로 읽거나 쓰는 메서드. 나머지는 REST 다(lib/github/gh-call.ts 의 ghResource)
-const GRAPHQL = new Set(["pulls.view", "pulls.viewJson", "pulls.list", "pulls.merge", "pulls.editBase", "pulls.reviews", "pulls.unresolvedThreads", "checks.rollup"])
+const GRAPHQL = new Set<string>(["pulls.view", "pulls.headFacts", "pulls.viewJson", "pulls.list", "pulls.merge", "pulls.editBase", "pulls.reviews", "pulls.unresolvedThreads", "checks.rollup"])
 const REF = "owner/repo"
 const sha = (n: number, version: number) => `${n}${version}`.padEnd(40, "a")
-const jobUrl = (run: number) => `https://git.example.com/${REF}/actions/runs/${run}/job/${run}0`
+const jobUrl = (host: string, run: number) => `https://${host}/${REF}/actions/runs/${run}/job/${run}0`
 const mainSha = (index: number) => `b${index}`.padEnd(40, "0")
 
 class World extends MemoryGitHub {
@@ -51,6 +54,12 @@ class World extends MemoryGitHub {
   // main 에 차례로 들어온 변경 파일. 길이가 main 의 위치다
   readonly landed: string[][] = [["seed"]]
   clock = 0
+  // PR 과 저장소 주소의 호스트. 여러 PR 의 값을 묶어 읽는 것은 github.com 에서만 한다
+  readonly host: string
+  // PR 과 상관없는 REST 답. 주소의 질의는 뗀다
+  fixed: Record<string, unknown> = {}
+  // REST 파일 목록의 행. 없으면 files 를 고친 파일로 준다
+  fileRows: ((row: Row) => Json[]) | null = null
   // 참이면 그 호출을 GraphQL 한도로 거절한다
   limited: (method: string, args: unknown[]) => boolean = () => false
   // 호출마다 답하기 전에 부른다. 검사하는 사이 바뀌는 상태를 꾸민다
@@ -65,8 +74,9 @@ class World extends MemoryGitHub {
   reviewOf: ((row: Row) => MemoryReviews) | null = null
   private versions = 0
 
-  constructor(prs: Record<string, Pr>) {
+  constructor(prs: Record<string, Pr>, host = "git.example.com") {
     super(emptyMemoryState())
+    this.host = host
     for (const [n, pr] of Object.entries(prs)) this.rows.set(n, { ...pr, n: Number(n), head: sha(Number(n), 0), branch: `b${n}`, merged: false, seenMain: 1 })
     this.onEveryCall((method, args) => {
       this.before(method, args)
@@ -143,7 +153,7 @@ class World extends MemoryGitHub {
     this.state.mergeStdout = "merged\n"
     this.state.requiredChecks = { main: [] }
     this.state.user = "me"
-    this.state.repo = { url: `https://git.example.com/${REF}`, visibility: "PRIVATE" }
+    this.state.repo = { url: `https://${this.host}/${REF}`, visibility: "PRIVATE" }
     for (const row of this.rows.values()) {
       const n = String(row.n)
       this.state.threads[n] = "0"
@@ -163,7 +173,7 @@ class World extends MemoryGitHub {
       if (this.extraRuns.length > 0 && this.listedRuns !== null) (this.state.headRuns[row.head] as { workflow_runs: Json[] }).workflow_runs.push(...this.extraRuns)
       for (const check of row.checks) if (check.run && check.summary) this.state.checkRuns[`${check.run}0`] = { output: { summary: check.summary } }
       if (this.reviewOf) this.state.reviews[n] = this.reviewOf(row)
-      this.state.files[n] = row.files.map((filename) => ({ filename, status: "modified" }))
+      this.state.files[n] = this.fileRows?.(row) ?? row.files.map((filename) => ({ filename, status: "modified" }))
       this.state.prs[n] = {
         state: row.merged ? "MERGED" : "OPEN",
         title: row.title ?? "제목",
@@ -171,10 +181,12 @@ class World extends MemoryGitHub {
         labels: [],
         author: { login: "me", is_bot: false },
         createdAt: "2026-01-01T00:00:00Z",
-        url: `https://git.example.com/${REF}/pull/${n}`,
+        url: `https://${this.host}/${REF}/pull/${n}`,
         headRefOid: row.head,
         headRefName: row.branch,
         baseRefName: "main",
+        baseRefOid: mainSha(this.landed.length),
+        commits: this.commitsOf(row).map((oid) => ({ oid })),
         isCrossRepository: false,
         isDraft: row.draft ?? false,
         mergeable: row.mergeable === false ? "CONFLICTING" : row.mergeable === null ? "UNKNOWN" : "MERGEABLE",
@@ -185,7 +197,7 @@ class World extends MemoryGitHub {
           ...row.checks
             .filter((check) => !check.hidden)
             .map((check) => ({
-              ...(check.run ? { detailsUrl: jobUrl(check.run), workflowName: "ci" } : {}),
+              ...(check.run ? { detailsUrl: jobUrl(this.host, check.run), workflowName: "ci" } : {}),
               __typename: "CheckRun",
               name: check.name,
               status: this.done(check) ? "COMPLETED" : "IN_PROGRESS",
@@ -199,11 +211,18 @@ class World extends MemoryGitHub {
     }
   }
 
+  private commitsOf(row: Row): string[] {
+    return [...(row.past ?? []), row.head]
+  }
+
   private restValue(endpoint: string): unknown {
     const [path, query = ""] = endpoint.replace(`repos/${REF}/`, "").split("?")
     const page = Number(new URLSearchParams(query).get("page") ?? 1)
     const slice = <T>(rows: T[]) => rows.slice((page - 1) * 100, page * 100)
+    if (path in this.fixed) return this.fixed[path]
     if (path === "pulls") return []
+    const listed = /^pulls\/(\d+)\/commits$/.exec(path)
+    if (listed) return slice(this.commitsOf(this.rows.get(listed[1])!).map((oid) => ({ sha: oid })))
     const pull = /^pulls\/(\d+)$/.exec(path)
     if (pull) {
       const row = this.rows.get(pull[1])
@@ -220,13 +239,13 @@ class World extends MemoryGitHub {
         labels: [],
         user: { login: "me", type: "User" },
         created_at: "2026-01-01T00:00:00Z",
-        html_url: `https://git.example.com/${REF}/pull/${row.n}`,
+        html_url: `https://${this.host}/${REF}/pull/${row.n}`,
         head: { sha: row.head, ref: row.branch, repo: { full_name: REF } },
         base: { ref: "main", repo: { full_name: REF } },
         mergeable,
         mergeable_state: row.mergeState ?? (mergeable === null ? "unknown" : mergeable ? "clean" : "dirty"),
         review_comments: row.comments ?? 1,
-        commits: 1,
+        commits: this.commitsOf(row).length,
       }
     }
     const commit = /^commits\/([^/]+)\/(check-runs|status)$/.exec(path)
@@ -241,7 +260,7 @@ class World extends MemoryGitHub {
       name: check.name,
       status: this.done(check) ? "completed" : "in_progress",
       conclusion: this.done(check) ? (check.conclusion ?? "SUCCESS").toLowerCase() : null,
-      details_url: check.run ? jobUrl(check.run) : null,
+      details_url: check.run ? jobUrl(this.host, check.run) : null,
       started_at: this.startedAt(check),
       completed_at: this.done(check) ? this.time(check.doneAt) : null,
     }))
@@ -253,7 +272,7 @@ class World extends MemoryGitHub {
     const out = (stdout = "", code = 0): RunResult => ({ code, stdout, stderr: "", timedOut: false })
     const main = () => mainSha(this.landed.length)
     const byRef = (ref: string) => [...this.rows.values()].find((row) => ref === row.head || ref === `origin/${row.branch}`)
-    if (args[0] === "remote") return out(args[1] === "get-url" ? `https://git.example.com/${REF}.git\n` : "origin\n")
+    if (args[0] === "remote") return out(args[1] === "get-url" ? `https://${this.host}/${REF}.git\n` : "origin\n")
     if (args[0] === "config") return out("", 1)
     if (args.includes("--is-inside-work-tree")) return out("true\n")
     if (args[0] === "rev-parse") {
@@ -277,7 +296,7 @@ class World extends MemoryGitHub {
 
 const SCALE = 1e-6
 
-function setup(t: TestContext, prs: Record<string, Pr>, config: Json = {}) {
+function setup(t: TestContext, prs: Record<string, Pr>, config: Json = {}, host?: string) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "queue-rest-")))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   mkdirSync(join(dir, ".orch"), { recursive: true })
@@ -285,7 +304,7 @@ function setup(t: TestContext, prs: Record<string, Pr>, config: Json = {}) {
   writeFileSync(join(dir, ".orch", "config.json"), JSON.stringify(config))
   // 한 테스트가 여러 번 부르면 앞 가짜 시계를 먼저 걷는다. 겹쳐 덮으면 테스트가 끝나도 앞의 가짜가 남아 뒤 테스트의 호출까지 겹겹이 기록한다
   t.mock.reset()
-  const world = new World(prs)
+  const world = new World(prs, host)
   // 큐가 자는 시간(SCALE 배)만큼 시계를 넘기고 바로 깨운다. 그 밖의 타이머는 그대로다
   const real = { now: Date.now, timeout: globalThis.setTimeout }
   t.mock.method(Date, "now", () => real.now() + world.clock * 1000)
@@ -314,6 +333,9 @@ function setup(t: TestContext, prs: Record<string, Pr>, config: Json = {}) {
     commands,
     queue: (...args: string[]): Promise<Done> => call(queueMain, ["--required", "CI", "--no-sweep", "--keep-branch", ...args]),
     gate: (...args: string[]): Promise<Done> => call(gateMain, ["--required", "CI", ...args]),
+    batchCheck: (...args: string[]): Promise<Done> => call(batchCheckMain, args),
+    env,
+    dir,
   }
 }
 
@@ -819,6 +841,8 @@ describe("GitHub 가 체크 롤업에서 빼는 체크", () => {
     const r = await c.queue("1")
     assert.equal(r.code, 0, both(r))
     assert.deepEqual(c.world.merged(), ["1"])
+    // 말없이 오래 기다리지 않고 까닭과 풀리는 시각을 알린다
+    assert.match(r.stdout, /^\d\d:\d\d CHECK-WAIT 1 GitHub API 한도\(graphql\)로 체크 롤업을 읽지 못했다\. \d\d-\d\d \d\d:\d\d 까지 /m)
   })
 
   for (const [name, listed] of [
@@ -1391,5 +1415,142 @@ describe("머지 전 검사 --wait", () => {
     const first = await keys()
     assert.ok(first.some((key) => key.startsWith("rest-head:1:")))
     assert.deepEqual(await keys(), first)
+  })
+})
+
+describe("HEAD 가 정하는 값을 여러 PR 에 한 번에 읽는다", () => {
+  const COUNT = 20
+  const names = numbers(COUNT)
+  const PAST = "7".repeat(40)
+  const REVIEW = { auto_review: { review_checks: ["review"] } }
+  const FIXED = { [`repos/${REF}`]: { default_branch: "main", allow_merge_commit: true }, "rules/branches/main": [[]], "branches/main": { protected: false } }
+  // 체크는 Actions 실행이고 리뷰 체크는 아직 없다. 리뷰를 기다리는 PR 에서는 앞 커밋의 리뷰 상태도 찾는다
+  const waiting = (n: string): Pr => pr(n, { checks: [{ name: "CI", doneAt: -600, run: Number(n) }], past: [PAST] })
+  const batchWorld = (t: TestContext, host = "github.com") => {
+    const c = setup(t, many(names, waiting), { queue: { batch: { enabled: true, risky_paths: ["src/auth/**"] }, required: ["CI"], ...REVIEW } }, host)
+    c.world.fixed = FIXED
+    c.world.state.commitStatuses[PAST] = { statuses: [] }
+    // 다른 프로세스와 나눠 쓰는 기록을 켠다. 메모리 모델은 응답 캐시를 흉내 내지 않는다
+    c.env.ORCH_GH_CACHE = "1"
+    return c
+  }
+  // 종류마다 REST 호출 수. PR 번호와 커밋은 뗀다
+  const kinds = (world: World): Record<string, number> => {
+    const found: Record<string, number> = {}
+    for (const { method, args } of world.calls) {
+      const rest =
+        method === "repos.rest"
+          ? String(args[1])
+              .replace(`repos/${REF}/`, "")
+              .replace(/\?.*$/, "")
+              .replace(/\/\d+/, "/n")
+              .replace(/[0-9a-f]{40}/, "<head>")
+          : method
+      found[rest] = (found[rest] ?? 0) + 1
+    }
+    return found
+  }
+  // HEAD 가 정하는 값을 PR 마다 묻는 REST 조회의 수
+  const perPr = (world: World) => {
+    const found = kinds(world)
+    return { files: found["pulls.files"] ?? 0, commits: found["pulls/n/commits"] ?? 0, runs: found["checks.headRuns"] ?? 0, batch: found["pulls.headFacts"] ?? 0 }
+  }
+  const NONE = { files: 0, commits: 0, runs: 0, batch: 0 }
+  // 묶을 수 있는지 한 번 보고, 그동안의 호출만 센다. 메모리 모델은 응답 캐시를 흉내 내지 않아 실제로는 실행 목록의 두 번째 조회가 GitHub 에 가지 않는다
+  const checked = async (c: ReturnType<typeof setup>, ...prs: string[]) => {
+    c.world.calls.length = 0
+    const r = await c.batchCheck(...prs)
+    assert.equal(r.code, 1, both(r))
+    return { stdout: r.stdout, ...perPr(c.world) }
+  }
+  const rename = (row: Row, ref = row.head): Json[] => [
+    { filename: `modules/m${row.n}/b.ts`, previous_filename: `modules/m${row.n}/a.ts`, status: "renamed", contents_url: `https://api.github.com/x?ref=${ref}` },
+  ]
+
+  test(`PR ${COUNT}개를 묶을 수 있는지 볼 때 PR 마다 묻지 않고 한 번에 읽으며, 다음 실행은 적어 둔 값을 쓴다`, async (t) => {
+    const c = batchWorld(t)
+    const { stdout, ...first } = await checked(c, ...names)
+    assert.deepEqual(first, { ...NONE, batch: 1 })
+    // 고치기 전: REST 243, GraphQL 20
+    assert.deepEqual([c.world.count("rest"), c.world.count("graphql")], [123, 21], JSON.stringify(kinds(c.world)))
+    assert.deepEqual(await checked(c, ...names), { stdout, ...NONE })
+  })
+
+  test("묶어 읽지 못하면 PR 마다 REST 로 읽어 같은 답을 내고, 실패한 묶음 조회를 되풀이하지 않는다", async (t) => {
+    const { stdout } = await checked(batchWorld(t), ...names)
+    const failing = batchWorld(t)
+    failing.world.limited = (method) => method === "pulls.headFacts"
+    assert.deepEqual(await checked(failing, ...names), { stdout, files: COUNT * 2, commits: COUNT, runs: COUNT * 2, batch: 1 })
+  })
+
+  test("회사용 서버의 저장소는 지금처럼 PR 마다 읽는다", async (t) => {
+    assert.deepEqual({ ...(await checked(batchWorld(t, "git.example.com"), ...names)), stdout: "" }, { stdout: "", files: COUNT * 2, commits: COUNT, runs: COUNT * 2, batch: 0 })
+  })
+
+  test("push 해 HEAD 가 바뀐 PR 의 파일과 커밋은 기억한 값을 쓰지 않고 다시 읽는다", async (t) => {
+    const c = batchWorld(t)
+    await checked(c, ...names)
+    const row = c.world.rows.get("2")!
+    c.world.push("2")
+    row.files = ["src/auth/login.ts"]
+    const { stdout, ...reads } = await checked(c, ...names)
+    assert.deepEqual(reads, { ...NONE, batch: 1 })
+    assert.match(stdout, /#?2 .*src\/auth\/login\.ts/)
+  })
+
+  test("기준 브랜치가 움직이면 바뀐 파일을 다시 읽는다", async (t) => {
+    const c = batchWorld(t)
+    await checked(c, ...names)
+    c.world.landed.push(["modules/other/a.ts"])
+    const { stdout: _, ...reads } = await checked(c, ...names)
+    assert.deepEqual(reads, { ...NONE, batch: 1 })
+  })
+
+  test("이름을 바꾼 파일이 있는 PR 은 옛 경로를 REST 로 한 번 읽어 기억하고, 다른 HEAD 의 목록이면 기억하지 않는다", async (t) => {
+    const c = batchWorld(t)
+    c.world.fileRows = (row) => (row.n === 3 ? rename(row) : row.files.map((filename) => ({ filename, status: "modified" })))
+    assert.equal((await checked(c, ...names)).files, 1)
+    assert.equal((await checked(c, ...names)).files, 0)
+    const stale = batchWorld(t)
+    stale.world.fileRows = (row) => (row.n === 3 ? rename(row, "0".repeat(40)) : row.files.map((filename) => ({ filename, status: "modified" })))
+    assert.ok((await checked(stale, ...names)).files > 1)
+    assert.ok((await checked(stale, ...names)).files > 1)
+  })
+
+  test("위험 경로에서 밖으로 옮긴 파일은 기억한 목록에서도 옛 경로로 가려낸다", async (t) => {
+    const c = batchWorld(t)
+    c.world.fileRows = (row) => (row.n === 3 ? [{ ...rename(row)[0], previous_filename: "src/auth/login.ts" }] : row.files.map((filename) => ({ filename, status: "modified" })))
+    const first = await checked(c, ...names)
+    const again = await checked(c, ...names)
+    assert.match(first.stdout, /3 .*src\/auth\/login\.ts/)
+    assert.equal(again.stdout, first.stdout)
+    assert.equal(again.files, 0)
+  })
+
+  test(`마이그레이션 설정이 있는 큐가 PR ${COUNT}개를 머지할 때, 머지 직전에는 기억한 값을 쓰지 않고 PR 과 파일을 새로 읽는다`, async (t) => {
+    const c = setup(
+      t,
+      many(names, (n) => pr(n, { checks: [{ name: "CI", doneAt: -600, run: Number(n) }] })),
+      { migrations: { dirs: { app: "app" } } },
+      "github.com",
+    )
+    const r = await c.queue(...names)
+    assert.equal(r.code, 0, both(r))
+    assert.deepEqual(c.world.merged(), names)
+    // 고치기 전: REST 360, GraphQL 40. 늘어난 GraphQL 은 머지로 기준 브랜치가 움직일 때마다 남은 PR 을 한 번에 다시 읽은 것이다
+    assert.deepEqual([c.world.count("rest"), c.world.count("graphql")], [260, 60], JSON.stringify(kinds(c.world)))
+    let from = 0
+    for (const n of names) {
+      const to = c.world.calls.findIndex(({ method, args }) => method === "pulls.merge" && String(args[0]) === n)
+      const calls = c.world.calls.slice(from, to)
+      const fresh = calls.slice(calls.findLastIndex(({ method }) => method === "pulls.headFacts") + 1)
+      assert.ok(
+        fresh.some(({ method, args }) => method === "pulls.files" && String(args[1]) === n),
+        `${n} 파일`,
+      )
+      const last = calls.at(-1)!
+      assert.deepEqual([last.method, String(last.args[1]), (last.args[2] as { cache?: boolean }).cache], ["repos.rest", `repos/${REF}/pulls/${n}`, false])
+      from = to
+    }
   })
 })
