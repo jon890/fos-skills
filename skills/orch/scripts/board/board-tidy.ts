@@ -163,7 +163,7 @@ function prEnd(item: Item, steps: TidyFacts["steps"], prs: TidyFacts["prs"]): Ti
   const { pr } = prs[0]
   const isOpen = (number: number | undefined): number | undefined => (open.some((step) => step.number === number) ? number : undefined)
   const stages = prStages(item, pr)
-  const named = mergePrSteps(steps, pr)
+  const named = mergePrSteps(steps, pr, absorbedIds(item).length > 0)
   const prStep = isOpen(stages?.pr)
   const merge = isOpen(stages?.merge) ?? (named.length === 1 ? named[0] : undefined)
   if (merge === undefined || !open.every((step) => step.number === merge || step.number === prStep || named.includes(step.number))) return null
@@ -176,7 +176,7 @@ function linkOf(item: Item, steps: TidyFacts["steps"], prs: TidyFacts["prs"]): T
   const { pr } = prs[0]
   const isOpen = (number: number | undefined): number | undefined => (steps.some((step) => step.number === number && !step.done) ? number : undefined)
   const stages = prStages(item, pr)
-  const named = mergePrSteps(steps, pr)
+  const named = mergePrSteps(steps, pr, absorbedIds(item).length > 0)
   const prStep = isOpen(stages?.pr)
   if (!stages && named.length > 1) return "unclear"
   const merge = stages ? isOpen(stages.merge) : named[0]
@@ -225,7 +225,10 @@ function lookAt(repo: string, file: string, snapshots: Map<string, PrSnapshot>):
       ignored: [...ignoredPrs(repo, item, links)],
       end: prEnd(item, steps, prs),
       link,
-      shared: link && link !== "unclear" ? (steps.find((step) => !step.done && ![link.merge, link.prStep].includes(step.number) && mergePrSteps([step], link.pr).length > 0)?.text ?? null) : null,
+      shared:
+        link && link !== "unclear"
+          ? (steps.find((step) => !step.done && ![link.merge, link.prStep].includes(step.number) && mergePrSteps([step], link.pr, absorbedIds(item).length > 0).length > 0)?.text ?? null)
+          : null,
       waits: waitsOf(steps),
       working: worker.listed,
       holding: closing.listed,
@@ -436,8 +439,8 @@ function bundle(repo: string, proposal: Pick<TidyProposal, "title" | "ids">, wor
     merged = made.item
     merges = made.merges
   }
-  // 합친 항목의 PR 머지는 그 번호가 적힌 단계를 모두 끝낸다. 머지 뒤에도 할 일이면 사라지므로 합치지 않는다
-  const extra = link ? stepsOf(merged).steps.find((step) => mergePrSteps([step], link.pr).length > 0 && !merges.includes(step.number)) : undefined
+  // 합치면서 머지로 끝낼 단계가 새로 생기면 다른 작업의 단계까지 닫히므로 합치지 않는다
+  const extra = link ? stepsOf(merged).steps.find((step) => mergePrSteps([step], link.pr, true).length > 0 && !merges.includes(step.number)) : undefined
   if (extra) return { problem: `PR #${link!.pr} 머지로 함께 끝나는 단계가 있다: ${extra.text}` }
   const at = (item: Item) => world.items.findIndex((one) => one.id === item.id)
   return { before: parts.map(({ item }) => ({ item, at: at(item) })), after: world.status({ ...merged, status: joinedStatus(parts.map(({ item }) => item.status)) }) }

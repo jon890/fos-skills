@@ -1,5 +1,5 @@
 // 보드의 첫 미완료 단계와 알림 기록. worker·PR 목록은 틱에서 받은 값만 쓴다.
-// 시각 대기를 푼 단계도 같은 파일에 적는다(step-ready.schema.ts 의 ReleasedStep). 표시 없는 단계는 이 기록이 있을 때만 알린다.
+// 시각이나 PR 머지 대기를 푼 단계도 같은 파일에 적는다(step-ready.schema.ts 의 ReleasedStep). 표시 없는 단계는 이 기록이 있을 때만 알린다.
 // 알림 기록은 보드 파일마다 하나다: <머신 폴더>/step-ready.json(형식은 step-ready.schema.ts).
 // 여러 저장소의 루프가 finish.board 로 같은 보드를 보면 저장소마다 기록이 따로라 같은 단계 알림이 루프 수만큼 갔다(2026-11-20 OCR).
 // 잠금 안에서 읽고, 보내고, 쓴다. 그 보드의 기록이 아직 없으면 저장소의 옛 기록(state/step-ready.json)에서 이어받는다.
@@ -55,7 +55,7 @@ export function boardReadySteps(repo: string, live: LiveSteps | null, branches: 
     ...items.map((item) => {
       const released = untold.filter((row) => row.item === item.id)
       const step = item.status === "done" || (!mayHaveStepMark(item) && released.length === 0) ? null : firstPendingStep(file, item)
-      // 시각 대기가 풀려 할 차례가 된 표시 없는 단계. 사건 단계는 그 사건이 끝내므로 아니다
+      // 대기가 풀려 할 차례가 된 표시 없는 단계. 사건 단계는 그 사건이 끝내므로 아니다
       const plain =
         step !== null &&
         parseStepMark(step.text)?.mark === null &&
@@ -98,7 +98,7 @@ export function readReleased(board: string): ReleasedStep[] {
   return parseReleased(readStored(readyFile()))[boardKey(board)] ?? []
 }
 
-// 시각 대기를 푼 단계 가운데 pr 의 머지가 끝내지 않는 것의 번호. 시각이 지나 할 차례가 된 일은 머지만으로 했다고 볼 수 없다.
+// 대기를 푼 단계 가운데 pr 의 머지가 끝내지 않는 것의 번호. 할 차례가 된 일은 머지만으로 했다고 볼 수 없다.
 // 푼 뒤에 띄운 그 PR 의 worker 가 맡았다고 적은 단계(feature-steps, todo-steps)는 뺀다
 export function releasedHeld(released: ReleasedStep[], item: Record<string, unknown>, steps: BoardStep[], pr: string): Set<number> {
   const rows = boardWorkerRows(item).filter((row) => (row.role === "impl" || row.role === "follow") && prNumbers(row.pr).has(pr))
@@ -149,7 +149,7 @@ export function pruneReleased(board: string): void {
   )
 }
 
-// 방금 시각 대기를 푼 단계를 적는다. told 는 따로 알릴 것이 없는 단계([auto], [ask] 는 그 표시의 알림이 간다)다. 같은 단계를 다시 풀면 푼 시각을 새로 적는다.
+// 방금 대기를 푼 단계를 적는다. 머지 알림이나 [auto], [ask] 알림이 가면 told 로 따로 알리지 않는다. 같은 단계를 다시 풀면 푼 시각을 새로 적는다.
 // 끝난 항목과 끝난 단계의 옛 기록은 이때 지운다
 export function recordReleased(board: string, added: Omit<ReleasedStep, "at">[], now: number): void {
   if (added.length === 0) return

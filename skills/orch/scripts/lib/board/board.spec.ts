@@ -170,16 +170,16 @@ describe("findBoardItems", () => {
 })
 
 describe("intermediateOps", () => {
-  test("남은 일 줄을 바꾸고 그 PR 의 끝나지 않은 단계를 끝내고 PR 을 merged-pr 로 옮긴다", () => {
+  test("남은 일 줄을 바꾸고 머지 단계만 끝내고 PR 을 merged-pr 로 옮긴다", () => {
     const steps = [
-      { number: 1, done: false, text: "1. PR #77" },
+      { number: 1, done: false, text: "1. PR #77 머지" },
       { number: 2, done: true, text: "2. PR #77 확인" },
       { number: 3, done: false, text: "3. PR #770" },
     ]
     const note = noteLine(["#78"], ["spec-b.md"])
     assert.equal(note, "남은 일: PR #78, 지시서 spec-b.md")
-    assert.deepEqual(intermediateCommands("a", ["1. PR #77", "남은 일: 옛 줄"], steps, "77", note), [
-      ["set", "a", "--detail", "1. PR #77", "--detail", "남은 일: PR #78, 지시서 spec-b.md"],
+    assert.deepEqual(intermediateCommands("a", ["1. PR #77 머지", "남은 일: 옛 줄"], steps, "77", note), [
+      ["set", "a", "--detail", "1. PR #77 머지", "--detail", "남은 일: PR #78, 지시서 spec-b.md"],
       ["step", "a", "1"],
       ["set", "a", "--pr", "", "--merged-pr", "77"],
     ])

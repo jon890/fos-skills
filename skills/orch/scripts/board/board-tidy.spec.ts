@@ -475,10 +475,13 @@ test("승인 카드 기록을 읽지 못하면 아무것도 합치거나 닫지 
   )
 })
 
-test("PR 번호가 적힌 다른 할 일이 남은 항목은 같은 PR 이어도 합치지 않고, 이미 합친 항목에는 셋째 항목을 더 합친다", async () => {
+test("번호를 언급한 후속 작업이 있으면 자동으로 합치지 않고 명시한 머지만 남아 있으면 더 합친다", async () => {
   states["5"] = "OPEN"
   save(onPr("a", { stages: "merge=1", details: [step("1. PR #5 머지", false), step("2. PR #5 반영 뒤 문서 고치기", false)] }), onPr("b"))
-  assert.match(await tidy(), /합치지 않았다: PR #5 머지로 함께 끝나는 단계가 있다: 2\. PR #5 반영/)
+  const result = await tidy()
+  assert.doesNotMatch(result, /머지로 함께 끝나는 단계/)
+  assert.match(result, /2\. PR #5 반영 뒤 문서 고치기/)
+  assert.deepEqual(byId("a")!.details[1], step("2. PR #5 반영 뒤 문서 고치기", false))
   assert.equal(items().length, 2)
   nextDay()
   save(onPr("a"), onPr("b", { details: [step("1. 정리 PR #5 머지", false)] }), onPr("c", { details: [step("1. 문서 PR #5 머지", false)] }))

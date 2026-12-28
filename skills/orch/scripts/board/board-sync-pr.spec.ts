@@ -36,7 +36,7 @@ describe("board-sync", () => {
     assert.equal(result.board["review-pr-8"].status, "doing")
   })
 
-  test("리뷰 항목의 대상 PR 머지를 기다리는 단계는 머지되면 끝내고, 머지 전이나 다른 조건이면 남긴다", async () => {
+  test("리뷰 대상 PR 이 머지되면 대기 표시만 떼고 다음 동기화에도 결과 정리를 남긴다", async () => {
     const details = ["1. 리뷰", "2. [wait: #7 머지] 결과 정리"]
     const row = (extra: string[] = []) => [{ id: "review-pr-7", status: "doing", details: [...details, ...extra] }]
 
@@ -46,16 +46,27 @@ describe("board-sync", () => {
 
     states["7"] = "MERGED"
     states["8"] = "OPEN"
-    const done = await sync(row())
-    assert.equal(done.board["review-pr-7"].status, "done")
-    assert.ok((done.board["review-pr-7"].details as Json[]).every((detail) => detail.done))
+    const merged = await sync(row())
+    const next = await sync([merged.board["review-pr-7"]])
+    for (const result of [merged, next]) {
+      assert.equal(result.board["review-pr-7"].status, "doing")
+      assert.deepEqual(result.board["review-pr-7"].details, [step("1. 리뷰", true), step("2. 결과 정리", false)])
+    }
 
     const other = await sync(row(["3. [wait: #8 머지] 뒤 확인"]))
     assert.equal(other.board["review-pr-7"].status, "doing")
     assert.deepEqual(
       (other.board["review-pr-7"].details as Json[]).map((detail) => Boolean(detail.done)),
-      [true, true, false],
+      [true, false, false],
     )
+  })
+
+  test("리뷰 대상 PR 의 번호를 적은 후속 작업은 대상 PR 이 머지돼도 남긴다", async () => {
+    states["7"] = "MERGED"
+    const details = ["1. 리뷰", "2. #7 다음 PR 준비"]
+    const result = await sync([{ id: "review-pr-7", status: "doing", details }])
+    assert.equal(result.board["review-pr-7"].status, "doing")
+    assert.deepEqual(result.board["review-pr-7"].details, [step(details[0], true), step(details[1], false)])
   })
 
   test("리뷰 중인 항목은 대표 브랜치의 PR 을 잇지 않고 다른 PR 의 사건으로 단계를 끝내지 않는다", async () => {
@@ -97,7 +108,7 @@ describe("board-sync", () => {
 
   test("board.ts 를 띄우지 않고 보드 저장소로 항목을 done 으로 바꾼다", async () => {
     states["7"] = "MERGED"
-    const r = await sync([{ id: "a", status: "doing", pr: "#7", details: ["1. 구현 #7"] }], [])
+    const r = await sync([{ id: "a", status: "doing", pr: "#7", details: ["1. PR #7 머지"] }], [])
     assert.equal(r.code, 0, r.result.stderr)
     assert.equal(r.board.a.status, "done")
   })
@@ -105,7 +116,7 @@ describe("board-sync", () => {
   test("짧은 출력은 BOARD <id> 와 BOARD-SYNC 판정 줄이고 설명 줄이 없다", async () => {
     states["7"] = "MERGED"
     writeFileSync(join(tmp, "state.json"), JSON.stringify(states))
-    writeFileSync(board, JSON.stringify({ items: [{ id: "a", status: "doing", pr: "#7", details: ["1. 구현 #7"] }] }))
+    writeFileSync(board, JSON.stringify({ items: [{ id: "a", status: "doing", pr: "#7", details: ["1. PR #7 머지"] }] }))
     // 이번 호출의 ORCH_OUTPUT 신호가 짧은 출력에 반영되는지 본다
     const r = await run(["--board", board, "--repo", tmp], { env: { ORCH_OUTPUT: "short" } })
     assert.equal(r.code, 0, r.stderr)
@@ -123,7 +134,7 @@ describe("board-sync", () => {
     assert.match(r.result.stdout, /BOARD-UNMATCHED a PR #7/)
   })
 
-  test("끝나지 않은 단계가 둘이면 그 PR 번호의 단계만 끝내고 pr 칸을 비운다", async () => {
+  test("PR 머지 단계를 끝내고 검증과 번호가 비슷한 후속 PR 은 남긴다", async () => {
     states["7"] = "MERGED"
     const r = await sync([{ id: "a", status: "doing", pr: "#7", details: ["1. PR #7 머지", "2. dev 테스트", "3. 후속 PR #70"] }])
     assert.equal(r.code, 0, r.result.stderr)
@@ -132,7 +143,7 @@ describe("board-sync", () => {
     assert.deepEqual(r.board.a.details, [step("1. PR #7 머지", true), step("2. dev 테스트", false), step("3. 후속 PR #70", false)])
   })
 
-  test("끝나지 않은 단계가 하나면 항목을 끝낸다", async () => {
+  test("남은 일이 머지 자체인 옛 단계도 PR 이 머지되면 끝난다", async () => {
     states["7"] = "MERGED"
     const r = await sync([{ id: "a", status: "doing", pr: "#7", details: ["✓ 1. 구현", "2. 머지 #7"] }])
     assert.equal(r.board.a.status, "done")
@@ -145,17 +156,80 @@ describe("board-sync", () => {
     const r = await sync([{ id: "rotation", status: "doing", pr: 2466, details: ["37. PR #2466 반영", waiting] }])
     assert.equal(r.code, 0, r.result.stderr)
     assert.notEqual(r.board.rotation.status, "done")
-    assert.deepEqual(r.board.rotation.details, [step("37. PR #2466 반영", true), step(waiting, false)])
+    assert.deepEqual(r.board.rotation.details, [step("37. PR #2466 반영", false), step(waiting, false)])
   })
 
-  test("PR 2466 머지에서 같은 PR 머지 조건만 끝내고 다른 PR 과 사건 대기를 남긴다", async () => {
+  test("PR 머지로 같은 PR 의 대기 표시만 떼고 다른 PR 과 사건 대기는 그대로 둔다", async () => {
     states["2466"] = "MERGED"
     const same = "1. [wait: PR #2466 머지] 다음 단계 준비"
     const other = "2. [wait: #2467 merge] 후속 PR 반영 준비 (#2466)"
     const event = "3. [wait: 사건 dev-deploy] PR #2466 배포 확인"
     const r = await sync([{ id: "merge-wait", status: "doing", pr: 2466, details: [same, other, event] }])
     assert.equal(r.code, 0, r.result.stderr)
-    assert.deepEqual(r.board["merge-wait"].details, [step(same, true), step(other, false), step(event, false)])
+    assert.deepEqual(r.board["merge-wait"].details, [step("1. 다음 단계 준비", false), step(other, false), step(event, false)])
+  })
+
+  test("연결된 PR 하나를 기다리던 여러 단계는 머지 뒤에도 할 일로 남고 항목은 열려 있다", async () => {
+    states["7"] = "MERGED"
+    const details = ["1. PR #7 머지", "2. [wait: PR #7 머지] 로컬에서 처음부터 끝까지 확인", "3. [wait: #7 merge] [auto] 통합 검사", "4. [wait: PR #7 머지] [ask] 배포 여부 확인", "5. #7 다음 PR 준비"]
+    const result = await sync([{ id: "follow", status: "wait", pr: 7, details }])
+    assert.equal(result.code, 0, result.result.stderr)
+    const item = result.board.follow
+    assert.equal(item.status, "doing")
+    assert.equal(item.pr, undefined)
+    assert.equal(item["merged-pr"], 7)
+    assert.deepEqual(item.details, [
+      step(details[0], true),
+      step("2. 로컬에서 처음부터 끝까지 확인", false),
+      step("3. [auto] 통합 검사", false),
+      step("4. [ask] 배포 여부 확인", false),
+      step(details[4], false),
+    ])
+    assert.match(result.result.stdout, /orch board step follow 5 done/)
+    const again = await sync([item])
+    assert.deepEqual(again.board.follow, item)
+    assert.doesNotMatch(again.result.stdout, /갱신 필요/)
+  })
+
+  test("머지 조건만 적은 대기 단계는 끝내고, 뒤에 할 일을 적은 단계는 끝내지 않는다", async () => {
+    states["7"] = "MERGED"
+    const wait = "1. [wait: PR #7 머지]"
+    const got = await sync([
+      { id: "only", status: "doing", pr: 7, details: [wait] },
+      { id: "work", status: "doing", pr: 7, details: [wait, "2. [wait: PR #7 머지] 확인"] },
+    ])
+    assert.equal(got.board.only.status, "done")
+    assert.deepEqual(got.board.only.details, [step(wait, true)])
+    assert.equal(got.board.work.status, "doing")
+    assert.deepEqual(got.board.work.details, [step(wait, true), step("2. 확인", false)])
+  })
+
+  test("PR 번호를 언급하거나 머지 뒤 할 일을 적은 줄은 한 줄만 남아도 끝내지 않는다", async () => {
+    states["7"] = "MERGED"
+    const texts = ["PR #7", "구현 #7", "다음에 확인할 일: PR #7 머지", "PR #7 머지 뒤 확인", "#7 다음 PR", "PR #7 머지와 검증", "다음 (앞 사건: #7 merge)", "[ask] PR #7 머지", "[auto] #7 배포"]
+    const rows = texts.map((text, index) => ({ id: `item-${index}`, status: "doing", pr: 7, details: [step(`1. ${text}`, false)] }))
+    const got = await sync(rows)
+    assert.equal(got.code, 0, got.result.stderr)
+    for (const row of rows) {
+      assert.notEqual(got.board[row.id].status, "done", row.details[0].text)
+      assert.deepEqual(got.board[row.id].details, row.details)
+    }
+  })
+
+  test("같은 PR 의 머지 꼬리표는 단계를 끝내고, 번호만 있는 줄과 다음 일은 남긴다", async () => {
+    states["7"] = "MERGED"
+    const got = await sync([{ id: "tags", status: "doing", pr: 7, details: ["1. 구현 (#7 merge)", "2. #7 다음 PR", "3. [wait: PR #7 머지] 확인", "4. 배포 (#7 deploy)"] }])
+    assert.equal(got.board.tags.status, "doing")
+    assert.deepEqual(got.board.tags.details, [step("1. 구현 (#7 merge)", true), step("2. #7 다음 PR", false), step("3. 확인", false), step("4. 배포 (#7 deploy)", false)])
+  })
+
+  test("배포 꼬리표가 아직 기다리는 중이어도 연결된 PR 의 머지 대기는 풀린다", async () => {
+    states["7"] = "MERGED"
+    const details = ["1. [wait: PR #7 머지] 배포 (#7 deploy)", "2. [wait: PR #7 머지] 설치 확인", "3. [wait: PR #7 머지]"]
+    const got = await sync([{ id: "deploy", status: "doing", pr: 7, details }])
+    assert.equal(got.code, 0, got.result.stderr)
+    assert.deepEqual(got.board.deploy.details, [step("1. 배포 (#7 deploy)", false), step("2. 설치 확인", false), step(details[2], true)])
+    assert.equal(got.board.deploy.status, "doing")
   })
 
   test("merge 사건을 지정한 대기 단계는 지정한 PR 이 머지될 때 끝낸다", async () => {
@@ -227,7 +301,7 @@ describe("board-sync", () => {
 
   test("--dry-run 은 보드를 고치지 않고 바뀔 항목과 부를 명령을 낸다", async () => {
     states["7"] = "MERGED"
-    const items = [{ id: "a", status: "doing", pr: "7", details: ["1. 구현 #7"] }]
+    const items = [{ id: "a", status: "doing", pr: "7", details: ["1. PR #7 머지"] }]
     const before = JSON.stringify({ items })
     const r = await sync(items, ["--dry-run"])
     assert.equal(r.code, 0, r.result.stderr)
@@ -237,20 +311,20 @@ describe("board-sync", () => {
 
   test("--board-bin 은 더 받지 않아 사용법 오류 2 로 끝나고 보드를 고치지 않는다", async () => {
     states["7"] = "MERGED"
-    const r = await sync([{ id: "a", status: "doing", pr: "7", details: ["1. 구현 #7"] }], ["--board-bin", join(tmp, "board.ts")])
+    const r = await sync([{ id: "a", status: "doing", pr: "7", details: ["1. PR #7 머지"] }], ["--board-bin", join(tmp, "board.ts")])
     assert.equal(r.code, 2)
     assert.equal(r.board.a.status, "doing")
     assert.match(r.result.stderr, /사용법: board-sync\.ts/)
   })
 
-  test("조회 중 사람이 제목과 단계 글을 고쳐도 통째 저장이 그 글을 덮지 않고 머지 반영과 함께 남긴다(REQ2)", async () => {
+  test("조회 중 사람이 머지 단계를 다른 일로 고치면 새 글을 보존하고 끝내지 않는다", async () => {
     states["7"] = "MERGED"
     states.editOnce = { board, id: "a", fields: { title: "사람이 고친 제목" }, firstLine: "1. 구현 #7 사람이 고침" }
-    const r = await sync([{ id: "a", status: "doing", title: "원래 제목", pr: "#7", details: ["1. 구현 #7", "남은 일: PR 9"] }])
+    const r = await sync([{ id: "a", status: "doing", title: "원래 제목", pr: "#7", details: ["1. PR #7 머지", "남은 일: PR 9"] }])
     assert.equal(r.code, 0, r.result.stderr)
-    assert.equal(r.board.a.status, "done")
+    assert.equal(r.board.a.status, "doing")
     assert.equal(r.board.a.title, "사람이 고친 제목")
-    assert.deepEqual(r.board.a.details, [step("1. 구현 #7 사람이 고침", true)])
+    assert.deepEqual(r.board.a.details, [step("1. 구현 #7 사람이 고침", false)])
   })
 
   test("조회 중 사람이 pr 칸에 새 PR 을 더하면 그 항목은 다음 틱으로 미루고 사람 값을 남기며, 다음 항목은 반영한다(REQ2)", async () => {
@@ -260,7 +334,7 @@ describe("board-sync", () => {
     const r = await sync(
       [
         { id: "a", status: "doing", pr: "#7", stages: "pr=1,merge=2", details: ["1. PR", "2. 머지"] },
-        { id: "b", status: "doing", pr: "#8", details: ["1. 구현 #8"] },
+        { id: "b", status: "doing", pr: "#8", details: ["1. PR #8 머지"] },
       ],
       [],
       { env: { ORCH_OUTPUT: "short" } },
@@ -323,7 +397,7 @@ test("pr 칸이 비어도 같은 브랜치의 머지 PR 로 남은 단계를 끝
 })
 
 test("후속 단계가 여럿 남아 비운 PR 은 다음 틱에 다시 연결하지 않는다", async () => {
-  await sync([{ id: "a", status: "doing", branch: "feat/a", details: ["1. PR #9", "2. 검증"] }])
+  await sync([{ id: "a", status: "doing", branch: "feat/a", details: ["1. PR #9 머지", "2. 검증"] }])
   writeFileSync(
     join(tmp, "state.json"),
     JSON.stringify({
@@ -338,7 +412,7 @@ test("후속 단계가 여럿 남아 비운 PR 은 다음 틱에 다시 연결�
     assert.equal(r.code, 0, r.stderr)
     assert.equal(load().a.status, "doing")
     assert.equal(load().a.pr, undefined)
-    assert.deepEqual(load().a.details, [step("1. PR #9", true), step("2. 검증", false)])
+    assert.deepEqual(load().a.details, [step("1. PR #9 머지", true), step("2. 검증", false)])
   }
 })
 
@@ -364,10 +438,10 @@ describe("board-sync 마지막 PR 판정", () => {
     states["7"] = "MERGED"
     states["info:7"] = { title: "[PROJ-1] 마무리", headRefName: "feat/b" }
     states.open = [{ number: 8, title: "[PROJ-2] 다른 업무" }]
-    const r = await sync([{ id: "a", status: "doing", pr: "#7", details: ["1. PR #7", "2. dev 확인", "3. 문서"] }])
+    const r = await sync([{ id: "a", status: "doing", pr: "#7", details: ["1. PR #7 머지", "2. dev 확인", "3. 문서"] }])
     assert.equal(r.code, 0, r.result.stderr)
     assert.equal(r.board.a.status, "doing")
-    assert.deepEqual(r.board.a.details, [step("1. PR #7", true), step("2. dev 확인", false), step("3. 문서", false)])
+    assert.deepEqual(r.board.a.details, [step("1. PR #7 머지", true), step("2. dev 확인", false), step("3. 문서", false)])
     assert.match(r.result.stdout, /a 마지막 PR 판정: 마지막\(업무 PROJ-1, 남은 PR 없음, 남은 지시서 없음\)/)
   })
 
@@ -375,12 +449,12 @@ describe("board-sync 마지막 PR 판정", () => {
     rules()
     states["7"] = "MERGED"
     states["info:7"] = { title: "[PROJ-1] 마무리", headRefName: "feat/b" }
-    const r = await sync([{ id: "a", status: "doing", pr: "#7", details: ["1. PR #7", "2. [wait: 기획 확인] 기획 확인"] }])
+    const r = await sync([{ id: "a", status: "doing", pr: "#7", details: ["1. PR #7 머지", "2. [wait: 기획 확인] 기획 확인"] }])
     assert.equal(r.code, 0, r.result.stderr)
     assert.equal(r.board.a.status, "doing")
     assert.equal(r.board.a.pr, undefined)
     assert.equal(r.board.a["merged-pr"], 7)
-    assert.deepEqual(r.board.a.details, [step("1. PR #7", true), step("2. [wait: 기획 확인] 기획 확인", false)])
+    assert.deepEqual(r.board.a.details, [step("1. PR #7 머지", true), step("2. [wait: 기획 확인] 기획 확인", false)])
   })
 
   test("같은 업무의 열린 PR 이나 지시서가 남으면 그 PR 단계만 끝내고 남은 일을 적는다", async () => {
@@ -389,12 +463,12 @@ describe("board-sync 마지막 PR 판정", () => {
     states["7"] = "MERGED"
     states["info:7"] = { title: "[PROJ-1] 앞부분", headRefName: "feat/b" }
     states.open = [{ number: 9, title: "[PROJ-1] 뒷부분" }]
-    const r = await sync([{ id: "a", status: "doing", pr: "7", details: ["1. PR #7", "2. 마무리", "남은 일: 옛 줄"] }])
+    const r = await sync([{ id: "a", status: "doing", pr: "7", details: ["1. PR #7 머지", "2. 마무리", "남은 일: 옛 줄"] }])
     assert.equal(r.code, 0, r.result.stderr)
     assert.equal(r.board.a.status, "doing")
     assert.equal(r.board.a.pr, undefined)
     assert.equal(r.board.a["merged-pr"], 7)
-    assert.deepEqual(r.board.a.details, [step("1. PR #7", true), step("2. 마무리", false), step("남은 일: PR #9, 지시서 spec-c.md", false)])
+    assert.deepEqual(r.board.a.details, [step("1. PR #7 머지", true), step("2. 마무리", false), step("남은 일: PR #9, 지시서 spec-c.md", false)])
   })
 
   test("남은 단계가 하나여도 중간 PR 이면 done 으로 바꾸지 않는다", async () => {
@@ -432,11 +506,11 @@ describe("board-sync 마지막 PR 판정", () => {
       JSON.stringify({ id: "R1", number: 1, repo: tmp, title: "연동 요청", state: "accepted", from: { repo: tmp, run: "r" }, delivery_id: "approval", board: { to: "integrated" }, scope_version: 2 }),
     )
     writeFileSync(join(dir, "R2.json"), JSON.stringify({ id: "R2", number: 2, repo: tmp, title: "기존 요청", state: "accepted", from: { repo: tmp, run: "r" }, board: { to: "legacy" } }))
-    const r = await sync(["integrated", "legacy", "ordinary"].map((id, index) => ({ id, status: "doing", pr: String(index + 7), details: [`1. PR #${index + 7}`] })))
+    const r = await sync(["integrated", "legacy", "ordinary"].map((id, index) => ({ id, status: "doing", pr: String(index + 7), details: [`1. PR #${index + 7} 머지`] })))
     assert.equal(r.code, 0, r.result.stderr)
     assert.equal(r.board.integrated.status, "doing")
     assert.equal(r.board.integrated.pr, "7")
-    assert.deepEqual(r.board.integrated.details, [step("1. PR #7", false)], "마무리가 적을 표시를 먼저 덮지 않는다")
+    assert.deepEqual(r.board.integrated.details, [step("1. PR #7 머지", false)], "마무리가 적을 표시를 먼저 덮지 않는다")
     assert.equal(r.board.legacy.status, "done")
     assert.equal(r.board.ordinary.status, "done")
   })
@@ -547,7 +621,7 @@ describe("board-sync 마지막 PR 판정", () => {
     assert.equal(r.code, 0, r.result.stderr)
     assert.equal(r.board.a.status, "doing")
     assert.match(r.result.stdout, /BOARD-UNMATCHED a PR #7/)
-    assert.match(r.result.stdout, /PR 번호의 단계만 끝냄\(판정하지 못했다: PR 제목, 브랜치 이름, 보드 업무 번호에서 업무 번호를 찾지 못했다/)
+    assert.match(r.result.stdout, /머지 단계만 끝냄\(판정하지 못했다: PR 제목, 브랜치 이름, 보드 업무 번호에서 업무 번호를 찾지 못했다/)
   })
 
   test("done 이 아닌 항목이면 wait 이어도 같은 브랜치의 열린 PR 을 연결한다", async () => {
@@ -576,6 +650,41 @@ describe("board-sync 마일스톤 항목", () => {
     assert.equal(r.code, 0, r.result.stderr)
     assert.equal(r.board.a.status, "doing")
     assert.deepEqual(r.board.a.details, [step("1. PR", true), step("2. 머지", false)])
+  })
+
+  test("요청 항목의 PR 머지 단계에는 연결된 번호를 붙이고 머지되면 항목을 닫는다", async () => {
+    states["7"] = "OPEN"
+    const opened = await sync([{ id: "req-7", "request-from": "repo", status: "doing", pr: 7, stages: "merge=1", details: ["1. PR 머지"] }])
+    assert.deepEqual(opened.board["req-7"].details, [step("1. PR #7 머지", false)])
+    states["7"] = "MERGED"
+    const merged = await sync([opened.board["req-7"]])
+    assert.equal(merged.code, 0, merged.result.stderr)
+    assert.deepEqual(merged.board["req-7"].details, [step("1. PR #7 머지", true)])
+    assert.equal(merged.board["req-7"].status, "done")
+  })
+
+  test("마일스톤의 머지 단계 앞뒤에 있는 후속 작업은 대기 표시를 떼고 다음 동기화에도 남긴다", async () => {
+    config({ finish: { task_pattern: "^\\[(PROJ-[0-9]+)\\]" } })
+    states["7"] = "MERGED"
+    states["info:7"] = { title: "[PROJ-1] 작업", headRefName: "feat/a" }
+    const details = ["1. [wait: PR #7 머지] 화면 확인", "2. #7 다음 PR", "3. PR 머지", "4. [wait: PR #7 머지] 배포 확인", "5. [wait: PR #7 머지]"]
+    const first = await sync([{ id: "milestone", status: "doing", pr: 7, stages: "merge=3", details }])
+    const next = await sync([first.board.milestone])
+    for (const result of [first, next]) {
+      assert.equal(result.code, 0, result.result.stderr)
+      assert.equal(result.board.milestone.status, "doing")
+      assert.deepEqual(result.board.milestone.details, [step("1. 화면 확인", false), step(details[1], false), step("3. PR #7 머지", true), step("4. 배포 확인", false), step(details[4], true)])
+    }
+  })
+
+  test("합친 항목은 옮겨 온 머지 단계까지 끝내되 같은 번호를 언급하거나 기다리던 일은 남긴다", async () => {
+    states["7"] = "MERGED"
+    const details = ["1. PR #7 머지", "2. 이전 작업: 정리 PR #7 머지", "3. 이전 작업: #7 다음 PR", "4. [wait: PR #7 머지] 새 버전 확인"]
+    const got = await sync([{ id: "combined", absorbed: ["old"], status: "doing", pr: 7, stages: "merge=1", details }])
+    assert.equal(got.code, 0, got.result.stderr)
+    assert.deepEqual(got.board.combined.details, [step(details[0], true), step(details[1], true), step(details[2], false), step("4. 새 버전 확인", false)])
+    assert.equal(got.board.combined.status, "doing")
+    assert.equal((await sync([got.board.combined])).board.combined.status, "doing")
   })
 
   test("pr 칸이 비면 branch 로 머지된 PR 을 찾고, 판정 규칙이 없으면 마지막 PR 로 보고 기본 done 지점(merge)에서 done 으로 바꾼다", async () => {
@@ -658,6 +767,18 @@ describe("board-sync 마일스톤 항목", () => {
     assert.match(r.result.stdout, /마지막 PR 을 판정하지 못했지만 모든 단계가 끝났고 열린 PR, 작업 중 worker, 남은 일 줄이 없어 done 으로 바꾼다/)
   })
 
+  test("마지막 PR 판정 규칙이 없어도 마일스톤의 머지를 반영하고 후속 작업은 남긴다", async () => {
+    states["7"] = "MERGED"
+    const details = ["1. PR 머지", "2. [wait: PR #7 머지] 설치 확인", "3. #7 다음 PR"]
+    const first = await sync([{ id: "later", status: "doing", pr: 7, stages: "merge=1", details }])
+    const again = await sync([first.board.later])
+    for (const result of [first, again]) {
+      assert.equal(result.code, 0, result.result.stderr)
+      assert.equal(result.board.later.status, "doing")
+      assert.deepEqual(result.board.later.details, [step("1. PR #7 머지", true), step("2. 설치 확인", false), step(details[2], false)])
+    }
+  })
+
   test("마지막 PR 판정 규칙을 읽지 못하면 모든 단계가 끝나도 done 으로 바꾸지 않는다", async () => {
     config({ finish: { task_pattern: "[" } })
     states["7"] = "MERGED"
@@ -666,7 +787,7 @@ describe("board-sync 마일스톤 항목", () => {
     assert.equal(r.code, 0, r.result.stderr)
     assert.equal(r.board.a.status, "doing")
     assert.deepEqual(r.board.a.details, details)
-    assert.match(r.result.stderr, /마지막 PR 판정 규칙을 읽지 못해 PR 번호의 단계만 끝낸다/)
+    assert.match(r.result.stderr, /마지막 PR 판정 규칙을 읽지 못해 머지 단계만 끝낸다/)
     assert.match(r.result.stdout, /마지막 PR 판정 규칙을 읽지 못해 done 으로 바꾸지 않는다/)
   })
 
@@ -928,7 +1049,7 @@ describe("board-sync 의 GitHub 조회 묶기", () => {
     const numbers = Array.from({ length: 20 }, (_, i) => i + 1)
     const items = [
       ...numbers.map((n) => ({ id: `branch-${n}`, status: "doing", branch: `feat/${n}`, details: ["1. 구현"] })),
-      ...numbers.map((n) => ({ id: `pr-${n}`, status: "doing", pr: 100 + n, details: [`1. 구현 #${100 + n}`] })),
+      ...numbers.map((n) => ({ id: `pr-${n}`, status: "doing", pr: 100 + n, details: [`1. PR #${100 + n} 머지`] })),
     ]
     const prs = Object.fromEntries(numbers.map((n) => [100 + n, pr(n % 2 ? "MERGED" : "OPEN", `other/${n}`)]))
     const got = await sameAsBefore(items, prs)
@@ -949,7 +1070,7 @@ describe("board-sync 의 GitHub 조회 묶기", () => {
   })
 
   test("물을 브랜치와 PR 이 하나뿐이면 저장소 주소를 묻지 않고 바로 읽는다", async () => {
-    const got = await syncWith([{ id: "a", status: "doing", pr: 7, details: ["1. 구현 #7"] }], { 7: pr("MERGED", "feat/a") })
+    const got = await syncWith([{ id: "a", status: "doing", pr: 7, details: ["1. PR #7 머지"] }], { 7: pr("MERGED", "feat/a") })
     assert.equal(got.board.a.status, "done")
     assert.deepEqual([got.total, got.viewed], [1, [7]])
   })
@@ -970,8 +1091,8 @@ describe("board-sync 의 GitHub 조회 묶기", () => {
     const items = [
       { id: "a", status: "doing", branch: "feat/a", details: ["1. 구현"] },
       { id: "b", status: "doing", branch: "feat/b", details: ["1. 구현"] },
-      { id: "c", status: "doing", pr: 8, details: ["1. 구현 #8"] },
-      { id: "d", status: "doing", pr: 9, details: ["1. 구현 #9"] },
+      { id: "c", status: "doing", pr: 8, details: ["1. PR #8 머지"] },
+      { id: "d", status: "doing", pr: 9, details: ["1. PR #9 머지"] },
     ]
     const prs = { 6: pr("MERGED", "feat/a"), 7: pr("MERGED", "feat/b"), 8: pr("MERGED", "feat/c"), 9: pr("MERGED", "feat/d") }
     const got = await sameAsBefore(items, prs, { missingHeads: ["feat/a"], missingNumbers: [8] })
@@ -988,7 +1109,7 @@ describe("board-sync 의 GitHub 조회 묶기", () => {
 
   test("묶음이 실패하면 모두 하나씩 읽고, 그것도 실패한 PR 은 닫지 않는다", async () => {
     const items = [
-      { id: "a", status: "doing", pr: 8, details: ["1. 구현 #8"] },
+      { id: "a", status: "doing", pr: 8, details: ["1. PR #8 머지"] },
       { id: "b", status: "doing", pr: 9, details: ["✓ 1. 구현"] },
     ]
     const got = await sameAsBefore(items, { 8: pr("MERGED", "feat/a"), 9: pr("CLOSED", "feat/b") }, { failures: ["graphql", "pr view 9"] })

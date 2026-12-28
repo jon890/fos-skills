@@ -4,7 +4,7 @@
 import { linesRev, prRowsRev } from "../../../../../modules/work-board/item.ts"
 import { find, type AutoFlag, type BoardOp } from "../../../../../modules/work-board/ops.ts"
 import { itemView, type Item, type PurePlan } from "../../../../../modules/work-board/store.ts"
-import { detailLines, detailText, prNumbers, withNote, type BoardDetail, type BoardItem, type BoardStep } from "../../core/board.ts"
+import { absorbedIds, detailLines, detailText, prNumbers, stepPrs, withNote, type BoardDetail, type BoardItem, type BoardStep } from "../../core/board.ts"
 import type { WorkerRow } from "../../core/board-workers.ts"
 import { withoutEvidence } from "../../core/evidence.ts"
 import { appendBeforeBasis, withoutWaitBasis } from "../../core/wait-basis.ts"
@@ -12,7 +12,7 @@ import { advanceSteps, mergedList, prMergeEditLines } from "../../core/milestone
 import type { StageKind, Stages } from "../../core/board-pr-stages.ts"
 import type { LinkPlan } from "../../core/feature-link.ts"
 import { mergeWaitOf } from "../../core/step-ready.ts"
-import { STEP } from "../../../../../extensions/work-board/hooks/event-tags.js"
+import { STEP, parseEventTag } from "../../../../../extensions/work-board/hooks/event-tags.js"
 import { parseStepMark, withStepMark } from "../../../../../extensions/work-board/hooks/step-marks.js"
 
 // 조건 전체가 PR 하나의 머지인 wait 단계가 기다리는 PR 번호. `PR #N 머지`, `#N merge` 만 읽고 그 밖의 단계는 null 이다
@@ -72,23 +72,52 @@ export function pickLines(rows: NamedLine[], names: string[]): NamedLine[] {
   return [...new Set(picked)]
 }
 
-// 단계 글이 가리키는 PR 번호(#N). 근거 괄호 안의 번호는 뺀다.
-// 뒤에 영문자나 숫자가 이어지면 `#49dfc2f9` 같은 다른 id 라 번호로 보지 않는다. `#49를` 처럼 한글이 붙은 것은 번호다
-export function stepPrs(step: BoardStep): string[] {
-  return [...new Set([...withoutEvidence(step.text).matchAll(/#([1-9]\d*)(?![A-Za-z0-9])/g)].map((found) => found[1]))]
+export { stepPrs }
+
+// 할 일 자체가 머지인 줄만 고른다. 합칠 때 붙인 옛 제목과 옛 표기인 "머지 #N" 도 읽는다.
+// 머지 뒤에 할 일이 이어지면 본문 전체가 이 꼴이 아니므로 남는다.
+function mergeTaskPr(body: string, absorbed: boolean): string | null {
+  const text = withoutEvidence(body)
+    .trim()
+    .replace(/(#[1-9]\d*)[을를](?=\s+머지$)/, "$1")
+  const task = absorbed ? text.replace(/^[^#\n]+:\s+/, "").replace(/^[^#\n]+\s+(?=PR\s+#)/i, "") : text
+  return mergeWaitOf(task) ?? /^(?:PR\s+)?(?:머지|merge)\s+#([1-9]\d*)$/i.exec(task)?.[1] ?? null
 }
 
-// 일반 단계는 근거 괄호 밖의 번호를 본다. wait 단계는 조건 전체가 그 PR 머지를 가리켜야 한다.
-// 줄 끝 사건 꼬리표는 호출자가 별도로 처리한다.
-export function mergePrSteps(steps: BoardStep[], pr: string): number[] {
+// 줄 끝 사건 꼬리표가 우선이다. 기다리는 조건만 있는 줄은 머지로 끝나고, 뒤에 일이 있으면 표시만 뗀다.
+export function mergePrSteps(steps: BoardStep[], pr: string, absorbed = false): number[] {
   return steps
     .filter((step) => {
       if (step.done) return false
+      const tag = parseEventTag(step.text)
+      if (tag) return tag.event === "merge" && tag.pr === pr
       const mark = parseStepMark(step.text)
-      if (mark?.mark !== "wait") return stepPrs(step).includes(pr)
-      return mergeWaitStep(step, pr)
+      if (mark?.mark === "wait") return !mark.body && mergeWaitOf(mark.condition) === pr
+      return !mark?.mark && mergeTaskPr(mark?.body ?? step.text, absorbed) === pr
     })
     .map((step) => step.number)
+}
+
+// 보드 동기화와 PR 마무리가 같은 대기 표시를 뗀다. 사건 꼬리표를 함께 적었으면 그 사건이 단계를 끝낸다.
+export function mergeWaitOps(id: string, steps: BoardStep[], pr: string): BoardOp[] {
+  return steps.flatMap((step) => {
+    if (step.done || !mergeWaitStep(step, pr) || !parseStepMark(step.text)?.body) return []
+    const tag = parseEventTag(step.text)
+    if (tag?.event === "merge" && tag.pr === pr) return []
+    return withoutWait(id, step).ops
+  })
+}
+
+// 실제로 저장할 동작에서 머지 대기를 푼 줄만 고른다. 표시가 없어진 뒤에도 다음 사건이 그 일을 끝내지 않게 기록한다.
+export function releasedMergeWaits(steps: BoardStep[], ops: BoardOp[]): { number: number; text: string }[] {
+  return ops.flatMap((op) => {
+    if (op.kind !== "step-edit" && !(op.kind === "step-mark" && op.mark === "plain")) return []
+    const step = steps.find((one) => one.number === Number(op.number))
+    if (!step || !mergeWaitPr(step)) return []
+    const text = withoutWait(op.id, step).text
+    if (op.kind === "step-edit" && op.text !== text) return []
+    return [{ number: step.number, text }]
+  })
 }
 
 // 끊김 줄 하나를 끝남으로 접는 동작. 같은 dispatch 로 다시 쓰고(배정 시각을 지킨다) 끝낸다.
@@ -147,7 +176,7 @@ export function sameLinesPlan(id: string, rev: string, ops: BoardOp[], prRev?: s
 export { leftWork } from "../../../../../modules/work-board/ops.ts"
 
 // 사건 하나로 끝낼 동작(core/milestones.ts 의 advanceSteps). done 이면 단계를 끝낸 뒤 done 으로 바꾸고 worktree 칸을 비운다
-// held 는 시각 대기를 푼 단계의 번호다(lib/advance/step-ready.ts 의 releasedHeld). 표시가 없어도 wait 처럼 남긴다
+// held 는 대기를 푼 단계의 번호다(lib/advance/step-ready.ts 의 releasedHeld). 표시가 없어도 wait 처럼 남긴다
 export function advanceOps(
   id: string,
   steps: BoardStep[],
@@ -156,7 +185,11 @@ export function advanceOps(
   opts: Parameters<typeof advanceSteps>[3] & { held?: ReadonlySet<number> },
 ): { ops: BoardOp[]; done: boolean } {
   // 확인 대기([wait]) 판정은 단계 표시 파서가 있는 이쪽이 맡는다. core 는 호출자가 알린 줄만 남긴다
-  const plan = advanceSteps(steps, stages, reached, { ...opts, holdWait: (step) => parseStepMark(step.text)?.mark === "wait" || opts.held?.has(step.number) === true })
+  // 완료 지점 앞에 적힌 후속 작업도 PR 번호를 언급했다는 이유로 함께 끝내지 않는다.
+  const plan = advanceSteps(steps, stages, reached, {
+    ...opts,
+    holdWait: (step) => parseStepMark(step.text)?.mark === "wait" || opts.held?.has(step.number) === true || stepPrs(step).length > 0,
+  })
   const ops: BoardOp[] = plan.steps.map((number) => ({ kind: "step", id, number: String(number) }))
   if (plan.done) ops.push({ kind: "set", id, status: "done", fields: { worktree: "" } })
   return { ops, done: plan.done }
@@ -180,17 +213,28 @@ export function mergedOps(
   const details = (Array.isArray(item.details) ? item.details : []) as BoardDetail[]
   const next = opts.note === undefined ? details : withNote(details, opts.last ? null : opts.note)
   const same = next.length === details.length && next.every((d, i) => detailText(d) === detailText(details[i]))
-  const advanced = advanceOps(id, steps, stages, reached, {
-    last: opts.last,
-    doneAfter: opts.doneAfter,
-    kinds: opts.kinds,
-    held: opts.held,
-    releaseWait: (step) => mergeWaitStep(step, pr),
-  })
+  // 마일스톤 외에 머지를 명시한 줄과 조건뿐인 대기도 먼저 센다. 완료 지점 뒤의 줄도 이 머지로 끝날 수 있다.
+  const events = opts.kinds ?? new Set(Object.values(stages))
+  const manual = steps.filter((step) => !events.has(step.number))
+  const closing = new Set(mergePrSteps(manual, pr, absorbedIds(item).length > 0).filter((number) => !opts.held?.has(number)))
+  const advanced = advanceOps(
+    id,
+    steps.filter((step) => !closing.has(step.number)),
+    stages,
+    reached,
+    {
+      last: opts.last,
+      doneAfter: opts.doneAfter,
+      kinds: opts.kinds,
+      held: opts.held,
+    },
+  )
   const merged = mergedList(item["merged-pr"], pr)
   return {
     ops: [
       ...(same ? [] : [{ kind: "set", id, detail: detailLines(next) } as BoardOp]),
+      ...mergeWaitOps(id, manual, pr),
+      ...[...closing].map((number): BoardOp => ({ kind: "step", id, number: String(number) })),
       ...advanced.ops,
       opts.last ? { kind: "set", id, fields: { "merged-pr": merged } } : { kind: "set", id, fields: { pr: (opts.remaining ?? []).join(", "), "merged-pr": merged } },
     ],
@@ -199,7 +243,7 @@ export function mergedOps(
 }
 
 // 합친 항목(absorbed 칸이 있다)에 머지를 반영하는 동작. board-sync.ts 와 finish-pr.ts 가 함께 쓴다.
-// 마지막 PR 인지 보지 않고, 그 PR 의 묶음과 글에 그 PR 을 적은 단계만 끝낸다. 남은 일 줄은 다른 작업의 것일 수 있어 그대로 둔다.
+// 마지막 PR 인지 보지 않고, 그 PR 의 묶음과 머지 자체가 할 일인 단계만 끝낸다. 남은 일 줄은 다른 작업의 것일 수 있어 그대로 둔다.
 // 여기서는 닫지 않는다. board-sync 가 다음에 남은 일(leftWork)이 없는 것을 보고 닫는다
 export function absorbedMergeOps(
   item: BoardItem | Record<string, unknown>,
@@ -208,10 +252,7 @@ export function absorbedMergeOps(
   pr: string,
   opts: { doneAfter: StageKind | null; remaining: string[]; kinds: Map<number, StageKind>; held?: ReadonlySet<number> },
 ): BoardOp[] {
-  const { ops } = mergedOps(item, steps, stages, pr, "merge", { ...opts, last: false, note: undefined })
-  const closing = new Set(ops.flatMap((op) => (op.kind === "step" ? [Number(op.number)] : [])))
-  const named = mergePrSteps(steps, pr).filter((number) => !closing.has(number) && !opts.held?.has(number))
-  return [...ops.slice(0, -1), ...named.map((number): BoardOp => ({ kind: "step", id: String(item.id), number: String(number) })), ops.at(-1)!]
+  return mergedOps(item, steps, stages, pr, "merge", { ...opts, last: false, note: undefined }).ops
 }
 
 // [pr] 단계가 없는 묶음의 머지 줄에 그 PR 번호를 적는 step-edit 동작(core/milestones.ts 의 prMergeEditLines)
@@ -229,15 +270,14 @@ export function intermediateOps(
   pr: string,
   note: string | null | undefined,
   merged: unknown = null,
-  held: ReadonlySet<number> = new Set(),
+  closing: number[] = mergePrSteps(steps, pr),
 ): BoardOp[] {
   const next = note === undefined ? details : withNote(details, note)
   const same = next.length === details.length && next.every((d, i) => d === details[i])
   return [
     ...(same ? [] : [{ kind: "set", id, detail: detailLines(next) } as BoardOp]),
-    ...mergePrSteps(steps, pr)
-      .filter((n) => !held.has(n))
-      .map((n): BoardOp => ({ kind: "step", id, number: String(n) })),
+    ...mergeWaitOps(id, steps, pr),
+    ...closing.map((n): BoardOp => ({ kind: "step", id, number: String(n) })),
     { kind: "set", id, fields: { pr: "", "merged-pr": [...new Set([...prNumbers(merged), pr])].join(", ") } },
   ]
 }

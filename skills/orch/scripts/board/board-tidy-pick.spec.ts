@@ -441,13 +441,13 @@ for (const [name, rows, reason] of [
   ["다른 저장소에서 받은 요청이면", () => [todo("a", "가"), todo("b", "나", { "request-from": "/other" })], /다른 저장소에서 받은 요청이다/],
   [
     "PR 의 머지로 끝낼 단계를 정하지 못하면",
-    () => [todo("a", "가"), withPr("b", "나", 5, { stages: undefined, details: [step("1. PR #5 머지", false), step("2. PR #5 배포", false)] })],
+    () => [todo("a", "가"), withPr("b", "나", 5, { stages: undefined, details: [step("1. PR #5 머지", false), step("2. #5 merge", false)] })],
     /하나로 정하지 못한다/,
   ],
   [
-    "PR 이 머지될 때 다른 할 일까지 끝나게 되면",
-    () => [todo("a", "가", { details: [step("1. PR #5 반영 뒤 문서 고치기", false)] }), withPr("b", "나", 5)],
-    /PR #5 머지로 함께 끝나는 단계가 있다: 1\. PR #5 반영 뒤 문서 고치기/,
+    "묶을 때 선택하지 않은 단계까지 같은 PR 머지로 끝나면",
+    () => [todo("a", "가", { details: [step("1. PR #5 머지", false)] }), withPr("b", "나", 5)],
+    /PR #5 머지로 함께 끝나는 단계가 있다: 1\. PR #5 머지/,
   ],
   ["한 항목은 업무 번호만, 다른 항목은 업무 주소만 있으면", () => [todo("a", "가", { "task-ref": "P/1" }), todo("b", "나", { task: "https://t/2" })], /업무 주소가 같은지 알 수 없다/],
   ["아직 오지 않은 사건 꼬리표가 있으면", () => [todo("a", "가"), todo("b", "나", { details: [step("1. 배포 (#7 deploy)", false)] })], /사건 꼬리표가 있다/],
