@@ -171,6 +171,31 @@ CI 는 PR 과 main push 에서 돌아요. 각 shard 가 `node scripts/run-tests.
 
 각 shard 는 파일별 시간이 든 `summary.txt` 를 `test-times-<shard>` artifact 로 14일 동안 올려요. orch 상주 루프가 설정 `test_times.workflow` 를 가진 저장소에서 이 기록을 모아 느린 테스트를 보드에 올려요. 느린 테스트를 줄일 때는 `orch test-times bench` 로 전후 시간을 재고, 빼거나 줄인 확인을 PR 본문에 적어요.
 
+### Claude 리뷰
+
+`.github/workflows/claude-review.yml` 이 PR 을 [코드 리뷰 지침](code-review.md)으로 리뷰하고 줄 댓글을 달아요. PR 을 열거나, Ready 로 바꾸거나, 새 커밋을 올리거나, base 나 글을 고치면 돌아요. Draft, 포크, 봇의 PR 에서는 돌지 않아요.
+
+두 번째부터는 지난 리뷰 뒤의 변경과 앞 지적만 봐요. base 를 바꿔 리뷰하지 않은 변경이 들어오면 전체를 다시 봐요. 글만 고치거나 같은 커밋에서 Draft 와 Ready 를 오가면 모델을 다시 부르지 않아요.
+
+`claude-review` 체크는 지금 HEAD 를 끝까지 봤고 P0, P1, P2 지적이 남지 않았을 때만 성공해요. 실패한 이유는 그 job 의 로그 끝에 있어요.
+
+| 실패한 이유 | 할 일 |
+| --- | --- |
+| 고칠 지적이 있다 | 고쳐서 push 해요. 고칠 것이 없으면 근거를 답글로 달고 스레드를 해결한 뒤 실행 전체를 다시 돌려요 |
+| 토큰이 없거나 사용 한도에 걸렸다 | 토큰을 넣거나 한도가 풀린 뒤 실패한 job 만 다시 돌려요. 14일이 지났으면 실행 전체를 다시 돌려요 |
+| 끝까지 보지 못했다 | 실행 전체를 다시 돌려요 |
+
+지금 HEAD 에서 돈 실행이 있으면 그 실행을 다시 돌려요. `gh workflow run` 은 지금 HEAD 에서 돈 실행이 없거나 PR 전체를 처음부터 다시 볼 때만 써요. 새로 부른 실행은 앞 실행의 실패한 체크를 대신하지 못할 수 있어요.
+
+```bash
+gh run rerun <실행 번호>                                          # 실행 전체
+gh run rerun <실행 번호> --failed                                 # 실패한 job 만
+gh workflow run claude-review.yml -f pr_number=<PR 번호> -f full=true   # PR 전체를 처음부터 다시 리뷰
+```
+
+- 모델은 저장소 secret `CLAUDE_CODE_OAUTH_TOKEN` 으로 불러요. 토큰은 `claude setup-token` 으로 만들어요.
+- 리뷰 도구와 지시문은 기본 브랜치의 것을 써요. `scripts/pr/` 나 `.github/prompts/claude-review.md` 를 고친 PR 은 머지한 뒤의 리뷰부터 바뀐 동작이 나와요.
+
 ## PR
 
 - PR 은 draft 없이 main 으로 열어요.
@@ -252,6 +277,7 @@ foreman 이 보드를 고치는 `extensions/work-board/bin/board.ts` 도 여기 
 | `scripts/team-export/export-to-team.ts` | 미반영 팀 변경을 조회하고 공용 스킬을 팀 저장소로 내보내요 |
 | `githooks/install.ts` | `githooks/` 의 훅을 `.git/hooks` 에 걸어요. `pre-commit` 은 스테이징된 변경 조각과 코드를, `commit-msg` 는 커밋 메시지의 금지어를 검사해요. `post-commit` 은 받아 둔 팀 main에서 미반영 변경을 확인해요 |
 | `scripts/run-tests.ts` | node 테스트와 tsc 를 함께 돌고 결과 폴더에 요약을 남겨요. 시작할 때 변경 이력 조각 형식을 먼저 검사해요. 사용법은 위 "테스트" 절에 있어요. 인자 없는 전체 실행은 끝에 `orch test-times record` 로 걸린 시간을 로컬 기록에 남기고(`RUN_TESTS_NO_RECORD=1` 이면 남기지 않아요), 이 기록은 느린 테스트 판단에 쓰이지 않아요 |
+| `scripts/pr/claude-review.ts` | PR 의 Claude 리뷰가 볼 범위를 정하고 결과를 게시해요. `claude-review.yml` workflow 가 불러요. 하는 일은 위 "Claude 리뷰" 에 있어요 |
 | `scripts/test-runner/test-select.ts` | `--changed` 가 바뀐 파일에서 영향받는 테스트를 고르는 모듈이에요. 규칙은 파일 맨 위 설명에 있어요 |
 | `scripts/repo-checks/sync-kit.ts` | `modules/kit/` 의 원본으로 스킬과 도구의 복사본을 맞춰요. `--check` 로 다른 복사본을 찾아요 |
 | `scripts/repo-checks/runtime-policy.ts` | 남은 Python 과 셸 파일, 허용한 JS 진입을 `scripts/repo-checks/runtime-policy.json` 과 대조해 새 파일을 막아요. 새 스크립트는 TypeScript 로 써요([ADR-025](adr/025-script-runtime-typescript.md)) |
