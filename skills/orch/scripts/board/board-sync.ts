@@ -202,7 +202,7 @@ import { boardFormatProblem } from "../../../../modules/work-board/format.ts"
 import { applyOp, find, normalizeItem, type Board, type BoardOp, type Fields, type Item } from "../../../../modules/work-board/ops.ts"
 import { createHash } from "node:crypto"
 import { waitTimeMs } from "../core/step-ready.ts"
-import { readReleased, recordReleased, releasedBody } from "../lib/advance/step-ready.ts"
+import { pruneReleased, readReleased, recordReleased, releasedBody, releasedHeld } from "../lib/advance/step-ready.ts"
 import { parseStepMark } from "../../../../extensions/work-board/hooks/step-marks.js"
 import { stageTag, parseEventTag } from "../../../../extensions/work-board/hooks/event-tags.js"
 import { emit, short } from "../lib/output.ts"
@@ -922,6 +922,12 @@ export function main(argv: string[]): number {
     const heldNotice = (held: Set<number>, why: string): void => {
       if (held.size > 0) out(`board-sync: ${id} 의 ${[...held].join(",")} 번 단계는 ${why} 끝내지 않는다. 일이 끝났으면 orch board step ${id} <번호> done`)
     }
+    // PR 머지가 끝내지 않을 푼 단계. tell 이면 남긴 이유를 한 줄 낸다
+    const mergeHeld = (steps: BoardStep[], pr: string, tell = false): Set<number> => {
+      const held = steps.some((step) => !step.done) ? releasedHeld(releasedRows(), item, steps, pr) : new Set<number>()
+      if (tell) heldNotice(held, "시각 대기를 푼 단계이고 이 PR 의 worker 가 맡은 단계로 적혀 있지 않아 PR 머지로")
+      return held
+    }
     const reviewItems = q.reviewItems()
     const reviewOnly = isReviewItem(item, reviewOrigins)
     const target = reviewOnly ? (rowsReviewPr(item) ?? reviewPrOfItem(id, reviewItems)) : null
@@ -1201,16 +1207,17 @@ export function main(argv: string[]): number {
           // 열린 PR 의 [pr] 단계만 끝냈다
         } else if (settings !== null && reflectedNow.has(num)) {
           // 이미 반영한 PR 이다. 배포가 남았으면 배포만 보고, 아니면 단계가 모두 끝났을 때만 항목을 닫는다.
-          // 머지 틱에 시각 wait 를 먼저 닫아도 advanceSteps 는 원본 단계를 보므로, 그 틱에는 항목을 닫지 않고 다음 틱에 닫는다.
+          // 머지 틱에 시각 wait 표시를 떼도 advanceSteps 는 원본 단계를 보므로 남고, 다음 틱부터는 푼 기록(held)이 남긴다.
+          const held = mergeHeld(steps, num)
           const releaseWait = (step: BoardStep) => mergeWaitStep(step, num)
           // 배포를 기다리는 동안 이은 후속 PR 이 열려 있으면 아직 마지막 PR 이 아니다. 배포 단계는 마지막으로 머지된 PR 의 배포로 끝낸다
           if (deployPending() && openNumbers.length === 0 && q.deploymentFor(num, deploy as { workflow: string; branch: string }) === "success") {
-            const got = advanceOps(id, steps, own, "deploy", { last: foreignPending.length === 0, doneAfter, kinds, releaseWait })
+            const got = advanceOps(id, steps, own, "deploy", { last: foreignPending.length === 0, doneAfter, kinds, releaseWait, held })
             after.push(...aroundClose(got).steps)
             bases.push({ by: "deployed", left: { doneAfter: !got.done } })
           } else if (!deployPending()) {
             const reachedKind = (["release", "deploy", "merge"] as const).find((kind) => own[kind] !== undefined && steps.some((step) => step.number === own[kind] && step.done)) ?? "merge"
-            const got = advanceOps(id, steps, own, reachedKind, { last: true, doneAfter, kinds, releaseWait })
+            const got = advanceOps(id, steps, own, reachedKind, { last: true, doneAfter, kinds, releaseWait, held })
             // 이미 반영한 머지다. 다시 연 수동 단계를 끝내지 않고, 닫을 단계가 없을 때만 항목을 닫는다
             bases.push({
               by: "reflected",
@@ -1228,12 +1235,13 @@ export function main(argv: string[]): number {
           // 같은 칸에 다른 열린(또는 머지됐지만 아직 반영하지 않은) PR 이 남았으면 마지막 PR 이 아니다. 판정 함수와 배포를 보지 않고 자기 묶음만 끝낸다.
           // 한 틱에 머지 하나만 반영한다. 끝낼 단계와 남은 PR 을 이 틱에 읽은 줄로 계산하므로, 둘째 머지는 다음 틱에 반영된 줄로 다시 계산한다
           const remaining = otherPrs()
+          const held = mergeHeld(steps, num, true)
           if (absorbed) {
-            after.push(...absorbedMergeOps({ ...item, details }, steps, own, num, { doneAfter, remaining, kinds }))
+            after.push(...absorbedMergeOps({ ...item, details }, steps, own, num, { doneAfter, remaining, kinds, held }))
             reflected = { pr: num, steps }
           } else if (remaining.length > 0) {
             // 마지막 PR 이 아니라 닫자는 근거를 내지 않는다
-            after.push(...mergedOps({ ...item, details }, steps, own, num, "merge", { last: false, doneAfter, note: null, remaining, kinds }).ops)
+            after.push(...mergedOps({ ...item, details }, steps, own, num, "merge", { last: false, doneAfter, note: null, remaining, kinds, held }).ops)
             reflected = { pr: num, steps }
           } else {
             const rules = q.rules()
@@ -1250,7 +1258,7 @@ export function main(argv: string[]): number {
               const last = verdict?.last ?? true
               const reached = deployPending() && q.deploymentFor(num, deploy as { workflow: string; branch: string }) === "success" ? "deploy" : "merge"
               const note = verdict?.last === false ? noteLine(verdict.prs, verdict.specs) : null
-              const got = mergedOps({ ...item, details }, steps, own, num, reached, { last, doneAfter, note, kinds })
+              const got = mergedOps({ ...item, details }, steps, own, num, reached, { last, doneAfter, note, kinds, held })
               if (last && !got.done) waitNotice(steps.filter((step) => !step.done && parseStepMark(step.text)?.mark === "wait" && !mergeWaitStep(step, num)))
               const reflect = (merge: { ops: BoardOp[] }): void => {
                 const around = aroundClose(merge)
@@ -1285,7 +1293,8 @@ export function main(argv: string[]): number {
         if (verdict?.retry) hold = true
         if (!verdict?.retry) {
           const last = verdict?.last !== false
-          const matched = mergePrSteps(steps, num)
+          const held = mergeHeld(steps, num, true)
+          const matched = mergePrSteps(steps, num).filter((number) => !held.has(number))
           // 이 PR 의 단계만 끝내고 반영하지 않은 다른 PR 은 pr 칸에 둔다. 합친 항목은 남은 일이 없으면 다음 틱이 닫는다
           const remaining = otherPrs()
           bases.push({
@@ -1557,6 +1566,12 @@ export function main(argv: string[]): number {
       }
     }
     if (notifiedChanged) saveNotified(repo, notified)
+    // 끝난 단계의 푼 기록을 지운다. 못 지워도 동기화는 마친다
+    try {
+      pruneReleased(board)
+    } catch (error) {
+      err(`board-sync: 끝난 단계의 시각 대기 기록을 지우지 못했다: ${(error as Error).message}`)
+    }
   }
   if (!dryRun) {
     const records = unmatchedRecords(repo)

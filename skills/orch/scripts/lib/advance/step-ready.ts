@@ -17,6 +17,7 @@ import type { ReadyStep } from "../../core/step-ready.ts"
 import { firstPendingStep, mayHaveStepMark, pastEvidence } from "./auto-advance.ts"
 import { itemSteps, prNumbers, readBoard } from "../board/board.ts"
 import type { BoardItem } from "../../core/board.ts"
+import type { BoardStep } from "../../core/board-details.ts"
 import { boardPath } from "../board/board-file.ts"
 import { followLinks, ignoredPrs } from "../board/board-unmatched.ts"
 import { eventNumbers } from "../board/milestones.ts"
@@ -96,6 +97,57 @@ export function readReleased(board: string): ReleasedStep[] {
   return parseReleased(readStored(readyFile()))[boardKey(board)] ?? []
 }
 
+// 시각 대기를 푼 단계 가운데 pr 의 머지가 끝내지 않는 것의 번호. 시각이 지나 할 차례가 된 일은 머지만으로 했다고 볼 수 없다.
+// 푼 뒤에 띄운 그 PR 의 worker 가 맡았다고 적은 단계(feature-steps, todo-steps)는 뺀다
+export function releasedHeld(released: ReleasedStep[], item: Record<string, unknown>, steps: BoardStep[], pr: string): Set<number> {
+  const rows = boardWorkerRows(item).filter((row) => (row.role === "impl" || row.role === "follow") && prNumbers(row.pr).has(pr))
+  const assigned = (row: Record<string, unknown>): number[] =>
+    [
+      ...String(row["feature-steps"] ?? "").split(","),
+      ...String(row["todo-steps"] ?? "")
+        .split(",")
+        .map((pair) => pair.split("=")[1]),
+    ].map(Number)
+  const held = (step: BoardStep) =>
+    released.some((one) => one.item === item.id && one.step === releasedBody(step.text) && !rows.some((row) => Date.parse(String(row.at)) >= one.at && assigned(row).includes(step.number)))
+  return new Set(steps.filter((step) => !step.done && held(step)).map((step) => step.number))
+}
+
+// 끝난 항목과 끝난 단계의 기록을 뺀다. 남겨 두면 같은 글로 새로 더한 단계까지 푼 단계로 본다
+function stillOpen(board: string, rows: ReleasedStep[]): ReleasedStep[] {
+  const open = new Map(
+    readBoard(board).map((item) => [
+      item.id,
+      new Set(
+        item.status === "done"
+          ? []
+          : itemSteps(item)
+              .filter((step) => !step.done)
+              .map((step) => releasedBody(step.text)),
+      ),
+    ]),
+  )
+  return rows.filter((row) => open.get(row.item)?.has(row.step))
+}
+
+// 동기화가 틱마다 끝난 단계의 푼 기록을 지운다. 지울 것이 없으면 잠그지 않는다
+export function pruneReleased(board: string): void {
+  const rows = readReleased(board)
+  if (rows.length === 0 || stillOpen(board, rows).length === rows.length) return
+  const file = readyFile()
+  const key = boardKey(board)
+  withFileLock(
+    file,
+    () => {
+      const stored = readStored(file)
+      const released = parseReleased(stored)
+      released[key] = stillOpen(board, released[key] ?? [])
+      writeStored(file, stored === null ? {} : parseBoardNotices(stored), released, key)
+    },
+    { waitMs: 5_000, staleMs: 10 * 60_000 },
+  )
+}
+
 // 방금 시각 대기를 푼 단계를 적는다. told 는 따로 알릴 것이 없는 단계([auto], [ask] 는 그 표시의 알림이 간다)다. 같은 단계를 다시 풀면 푼 시각을 새로 적는다.
 // 끝난 항목과 끝난 단계의 옛 기록은 이때 지운다
 export function recordReleased(board: string, added: Omit<ReleasedStep, "at">[], now: number): void {
@@ -109,20 +161,8 @@ export function recordReleased(board: string, added: Omit<ReleasedStep, "at">[],
       const stored = readStored(file)
       const boards = stored === null ? {} : parseBoardNotices(stored)
       const released = parseReleased(stored)
-      const open = new Map(
-        readBoard(board).map((item) => [
-          item.id,
-          new Set(
-            item.status === "done"
-              ? []
-              : itemSteps(item)
-                  .filter((step) => !step.done)
-                  .map((step) => releasedBody(step.text)),
-          ),
-        ]),
-      )
       const same = (a: { item: string; step: string }, b: { item: string; step: string }) => a.item === b.item && a.step === b.step
-      released[key] = [...(released[key] ?? []).filter((row) => open.get(row.item)?.has(row.step) && !added.some((one) => same(one, row))), ...added.map((one) => ({ ...one, at: now }))]
+      released[key] = [...stillOpen(board, released[key] ?? []).filter((row) => !added.some((one) => same(one, row))), ...added.map((one) => ({ ...one, at: now }))]
       writeStored(file, boards, released)
     },
     // 보드 잠금 안에서 부른다. 알림을 보내는 다른 루프를 오래 기다리면 보드를 쓰는 다른 명령이 밀린다
@@ -206,8 +246,9 @@ export function readBoardNotices(file: string): Record<string, Notices> {
 }
 
 // 보드의 앞 기록을 받아 새 기록을 내는 일을 잠금 안에서 돌린다. 같은 보드를 보는 다른 루프는 기다렸다가 이 기록을 본다.
-// 표시 없는 단계의 알림(mark plain)은 알림 기록에 두지 않고 푼 단계의 기록에 알렸다고 적는다
-export function withBoardNotices(repo: string, board: string, work: (previous: Notices) => Notices, useLegacy = true): void {
+// 표시 없는 단계의 알림(mark plain)은 알림 기록에 두지 않고 푼 단계의 기록에 알렸다고 적는다. 그래서 잠금 밖에서 읽은 단계는
+// untold 로 걸러, 그 사이 다른 루프가 알린 plain 을 다시 보내지 않는다
+export function withBoardNotices(repo: string, board: string, work: (previous: Notices, untold: (steps: ReadyStep[]) => ReadyStep[]) => Notices, useLegacy = true): void {
   const file = readyFile()
   mkdirSync(dirname(file), { recursive: true })
   const key = boardKey(board)
@@ -217,7 +258,9 @@ export function withBoardNotices(repo: string, board: string, work: (previous: N
       const stored = readStored(file)
       const boards = stored === null ? {} : parseBoardNotices(stored)
       const released = parseReleased(stored)
-      const records = work(boards[key] ?? (useLegacy ? readLegacyNotices(repo) : {}))
+      const untold = (steps: ReadyStep[]) =>
+        steps.filter((one) => one.mark !== "plain" || (released[key] ?? []).some((row) => !row.told && row.item === one.id && row.step === releasedBody(one.step ?? "")))
+      const records = work(boards[key] ?? (useLegacy ? readLegacyNotices(repo) : {}), untold)
       for (const [id, notice] of Object.entries(records)) {
         if (notice.mark !== "plain") continue
         const body = releasedBody(notice.step)

@@ -216,7 +216,7 @@ import { featureBranch } from "../lib/pr/feature-evidence.ts"
 import { pathOf, requireMigrated } from "../lib/paths.ts"
 import { restReleasing } from "../lib/state-layout.ts"
 import { peekFollowups } from "../lib/advance/followups.ts"
-import { readReleased, releasedBody } from "../lib/advance/step-ready.ts"
+import { readReleased, releasedBody, releasedHeld } from "../lib/advance/step-ready.ts"
 import { baseRefspec, retryRefLock } from "../lib/pr/merge-readiness.ts"
 import { cleanupPrHandoff } from "../lib/pr/pr-handoff.ts"
 import { run, runAsync, scriptCommand, withRun } from "../lib/proc.ts"
@@ -973,18 +973,29 @@ function soleOpenStep(steps: BoardStep[], released: ReadonlySet<string>): number
   return open.length === 1 && !parseStepMark(open[0].text)?.mark && !released.has(releasedBody(open[0].text)) ? open[0].number : null
 }
 
-// 보드 동기화가 시각 대기를 풀어 둔 이 항목의 단계 글. 읽지 못하면 알리고 없는 것으로 본다
-function releasedSteps(args: Args, repo: string, item: string): Set<string> {
+// 보드 동기화가 시각 대기를 푼 단계의 기록. 읽지 못하면 알리고 없는 것으로 본다
+function releasedRows(args: Args, repo: string): ReturnType<typeof readReleased> {
   try {
-    return new Set(
-      readReleased(boardPath(repo, args.board))
-        .filter((row) => row.item === item)
-        .map((row) => row.step),
-    )
+    return readReleased(boardPath(repo, args.board))
   } catch (error) {
     log(`시각 대기를 푼 단계의 기록을 읽지 못했다: ${(error as Error).message}`)
-    return new Set()
+    return []
   }
+}
+
+function releasedSteps(args: Args, repo: string, item: string): Set<string> {
+  return new Set(
+    releasedRows(args, repo)
+      .filter((row) => row.item === item)
+      .map((row) => row.step),
+  )
+}
+
+// 이 PR 머지가 끝내지 않는 푼 단계(releasedHeld). 반영을 미리 볼 때는 알리지 않는다
+function mergeHeld(args: Args, repo: string, row: Record<string, unknown>, item: string, steps: BoardStep[], tell: boolean): Set<number> {
+  const held = releasedHeld(releasedRows(args, repo), { ...row, id: item }, steps, args.pr)
+  if (tell && held.size > 0) log(`보드 ${item} 의 ${[...held].join(",")} 번 단계는 시각 대기를 푼 단계라 PR 머지로 끝내지 않는다. 일이 끝났으면 orch board step ${item} <번호> done`)
+  return held
 }
 
 function setBoardLegacy(args: Args, repo: string, item: string, verdict: Verdict, own: Own, managed: boolean, mode: BoardFinish, links: FollowLinks): "done" | "doing" | false {
@@ -994,7 +1005,8 @@ function setBoardLegacy(args: Args, repo: string, item: string, verdict: Verdict
     item,
     (row, steps) => {
       const unjudged = !verdict.known && !verdict.retry
-      const numbered = mergePrSteps(steps, args.pr)
+      const held = mergeHeld(args, repo, row, item, steps, !mode.preview)
+      const numbered = mergePrSteps(steps, args.pr).filter((number) => !held.has(number))
       const absorbed = absorbedIds(row).length > 0
       const sole = unjudged && !absorbed ? soleOpenStep(steps, releasedSteps(args, repo, item)) : null
       const matched = sole === null ? numbered : [sole]
@@ -1012,6 +1024,7 @@ function setBoardLegacy(args: Args, repo: string, item: string, verdict: Verdict
         args.pr,
         absorbed ? undefined : last ? null : noteLine(verdict.prs, verdict.specs),
         row["merged-pr"],
+        held,
       )
       // 번호 없는 단계는 항목을 닫을 때만 끝낸다. 닫지 않으면 지금처럼 둔다
       if (sole !== null && done) cmds.splice(cmds.length - 1, 0, { kind: "step", id: item, number: String(sole) })
@@ -1046,8 +1059,9 @@ function setBoardMilestone(args: Args, repo: string, item: string, stages: Stage
     (row, steps) => {
       const remaining = otherPrs(repo, row, args.pr, links)
       // 합친 항목은 마지막 PR 인지 보지 않고 이 PR 의 단계만 끝낸다. 남은 일이 없으면 board-sync 가 닫는다
+      const held = mergeHeld(args, repo, row, item, steps, !mode.preview)
       if (absorbedIds(row).length > 0)
-        return { cmds: absorbedMergeOps({ ...row, id: item }, steps, prStages(row, args.pr) ?? stages, args.pr, { doneAfter, remaining, kinds: eventKinds(row) }), value: "doing" as const }
+        return { cmds: absorbedMergeOps({ ...row, id: item }, steps, prStages(row, args.pr) ?? stages, args.pr, { doneAfter, remaining, kinds: eventKinds(row), held }), value: "doing" as const }
       const final = mode.allowClose && last && remaining.length === 0
       if (!mode.preview && last && remaining.length > 0) log(`pr 칸에 다른 PR ${remaining.join(", ")} 가 남아 마지막 PR 로 보지 않고 PR ${args.pr} 의 묶음만 끝낸다`)
       const ownStages = prStages(row, args.pr) ?? stages
@@ -1058,6 +1072,7 @@ function setBoardMilestone(args: Args, repo: string, item: string, stages: Stage
           note: isLast || last ? null : noteLine(verdict.prs, verdict.specs),
           remaining,
           kinds: eventKinds(row),
+          held,
         })
       let made = commands(final)
       if (mode.allowClose && !verdict.known && !verdict.retry) {

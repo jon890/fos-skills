@@ -43,6 +43,7 @@ import { github, jsonResult } from "../lib/github/port.ts"
 import { boardSettings, eventKinds, stagesOf } from "../lib/board/milestones.ts"
 import { boardPath, writeBoard } from "../lib/board/board-file.ts"
 import { followLinks, ignoredPrs } from "../lib/board/board-unmatched.ts"
+import { readReleased, releasedHeld } from "../lib/advance/step-ready.ts"
 import { parseEventTag } from "../../../../extensions/work-board/hooks/event-tags.js"
 import { absorbedIds } from "../core/board.ts"
 import { emit, short } from "../lib/output.ts"
@@ -300,10 +301,18 @@ export function main(argv: string[]): number {
     // 릴리스 단계는 항목에 하나라 묶음은 항목 stages 그대로다. kinds 로 후속 묶음의 사건 단계를 수동 단계로 세지 않는다
     // 합친 항목은 릴리스 단계만 끝내고 앞의 수동 단계를 남긴다. 남은 일이 없으면 board-sync 가 닫는다
     const kinds = eventKinds(item)
+    // 시각 대기를 푼 단계는 릴리스로도 끝내지 않는다. 기록을 읽지 못하면 알리고 이 항목은 건너뛴다
+    let held: Set<number>
+    try {
+      held = releasedHeld(readReleased(board), item, steps, pr)
+    } catch (error) {
+      err(`board-release: ${id} 의 시각 대기를 푼 단계의 기록을 읽지 못해 건너뛴다: ${(error as Error).message}`)
+      continue
+    }
     const made =
       absorbedIds(item).length > 0
-        ? { ops: [{ kind: "step", id, number: String(stages.release) } as const, ...absorbedMergeOps(item, steps, stages, pr, { doneAfter, remaining: [], kinds })], done: false }
-        : mergedOps(item, steps, stages, pr, "release", { last: true, doneAfter, note: null, kinds })
+        ? { ops: [{ kind: "step", id, number: String(stages.release) } as const, ...absorbedMergeOps(item, steps, stages, pr, { doneAfter, remaining: [], kinds, held })], done: false }
+        : mergedOps(item, steps, stages, pr, "release", { last: true, doneAfter, note: null, kinds, held })
     const ops = rewriteFirst(made.ops)
     if (dryRun) {
       changed.push(id)

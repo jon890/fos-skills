@@ -119,9 +119,16 @@ export function sameLinesPlan(id: string, rev: string, ops: BoardOp[], prRev?: s
 export { leftWork } from "../../../../../modules/work-board/ops.ts"
 
 // 사건 하나로 끝낼 동작(core/milestones.ts 의 advanceSteps). done 이면 단계를 끝낸 뒤 done 으로 바꾸고 worktree 칸을 비운다
-export function advanceOps(id: string, steps: BoardStep[], stages: Stages, reached: StageKind, opts: Parameters<typeof advanceSteps>[3]): { ops: BoardOp[]; done: boolean } {
+// held 는 시각 대기를 푼 단계의 번호다(lib/advance/step-ready.ts 의 releasedHeld). 표시가 없어도 wait 처럼 남긴다
+export function advanceOps(
+  id: string,
+  steps: BoardStep[],
+  stages: Stages,
+  reached: StageKind,
+  opts: Parameters<typeof advanceSteps>[3] & { held?: ReadonlySet<number> },
+): { ops: BoardOp[]; done: boolean } {
   // 확인 대기([wait]) 판정은 단계 표시 파서가 있는 이쪽이 맡는다. core 는 호출자가 알린 줄만 남긴다
-  const plan = advanceSteps(steps, stages, reached, { ...opts, holdWait: (step) => parseStepMark(step.text)?.mark === "wait" })
+  const plan = advanceSteps(steps, stages, reached, { ...opts, holdWait: (step) => parseStepMark(step.text)?.mark === "wait" || opts.held?.has(step.number) === true })
   const ops: BoardOp[] = plan.steps.map((number) => ({ kind: "step", id, number: String(number) }))
   if (plan.done) ops.push({ kind: "set", id, status: "done", fields: { worktree: "" } })
   return { ops, done: plan.done }
@@ -139,7 +146,7 @@ export function mergedOps(
   stages: Stages,
   pr: string,
   reached: StageKind,
-  opts: { last: boolean; doneAfter: StageKind | null; note: string | null | undefined; remaining?: string[]; kinds?: Map<number, StageKind> },
+  opts: { last: boolean; doneAfter: StageKind | null; note: string | null | undefined; remaining?: string[]; kinds?: Map<number, StageKind>; held?: ReadonlySet<number> },
 ): { ops: BoardOp[]; done: boolean } {
   const id = String(item.id)
   const details = (Array.isArray(item.details) ? item.details : []) as BoardDetail[]
@@ -149,6 +156,7 @@ export function mergedOps(
     last: opts.last,
     doneAfter: opts.doneAfter,
     kinds: opts.kinds,
+    held: opts.held,
     releaseWait: (step) => mergeWaitStep(step, pr),
   })
   const merged = mergedList(item["merged-pr"], pr)
@@ -170,11 +178,11 @@ export function absorbedMergeOps(
   steps: BoardStep[],
   stages: Stages,
   pr: string,
-  opts: { doneAfter: StageKind | null; remaining: string[]; kinds: Map<number, StageKind> },
+  opts: { doneAfter: StageKind | null; remaining: string[]; kinds: Map<number, StageKind>; held?: ReadonlySet<number> },
 ): BoardOp[] {
   const { ops } = mergedOps(item, steps, stages, pr, "merge", { ...opts, last: false, note: undefined })
   const closing = new Set(ops.flatMap((op) => (op.kind === "step" ? [Number(op.number)] : [])))
-  const named = mergePrSteps(steps, pr).filter((number) => !closing.has(number))
+  const named = mergePrSteps(steps, pr).filter((number) => !closing.has(number) && !opts.held?.has(number))
   return [...ops.slice(0, -1), ...named.map((number): BoardOp => ({ kind: "step", id: String(item.id), number: String(number) })), ops.at(-1)!]
 }
 
@@ -186,12 +194,22 @@ export function prMergeOps(item: BoardItem | Record<string, unknown>, prs: strin
 // 중간 PR 을 옛 단계 항목(stages 칸이 없다)에 반영하는 동작. 남은 일 줄을 바꾸고, 그 PR 의 단계를 끝내고, pr 칸을 비우고 merged-pr 에 쌓는다.
 // merged-pr 에 적은 PR 은 board-sync 가 다시 연결하지도 다시 판정하지도 않는다. 남은 일 줄이 단계가 아니라 단계 번호는 그대로다.
 // note 가 undefined 면 남은 일 줄을 그대로 둔다. merged 는 항목의 지금 merged-pr 칸이다. 업무 하나에 중간 PR 이 여럿이면 앞 PR 을 지우지 않고 뒤에 더한다
-export function intermediateOps(id: string, details: BoardDetail[], steps: BoardStep[], pr: string, note: string | null | undefined, merged: unknown = null): BoardOp[] {
+export function intermediateOps(
+  id: string,
+  details: BoardDetail[],
+  steps: BoardStep[],
+  pr: string,
+  note: string | null | undefined,
+  merged: unknown = null,
+  held: ReadonlySet<number> = new Set(),
+): BoardOp[] {
   const next = note === undefined ? details : withNote(details, note)
   const same = next.length === details.length && next.every((d, i) => d === details[i])
   return [
     ...(same ? [] : [{ kind: "set", id, detail: detailLines(next) } as BoardOp]),
-    ...mergePrSteps(steps, pr).map((n): BoardOp => ({ kind: "step", id, number: String(n) })),
+    ...mergePrSteps(steps, pr)
+      .filter((n) => !held.has(n))
+      .map((n): BoardOp => ({ kind: "step", id, number: String(n) })),
     { kind: "set", id, fields: { pr: "", "merged-pr": [...new Set([...prNumbers(merged), pr])].join(", ") } },
   ]
 }

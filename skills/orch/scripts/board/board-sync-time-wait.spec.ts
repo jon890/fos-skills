@@ -48,20 +48,22 @@ async function tick(extra: string[] = []): Promise<void> {
 }
 
 // 루프 한 틱의 다음 단계 알림. 보낸 알림의 제목을 낸다. 알림 함수가 부르는 git 도 메모리 모델로 답하게 run 안에서 부른다
-async function tell(): Promise<string[]> {
+// loops 는 같은 보드를 보는 루프 수다. 모두 보드를 읽은 뒤 차례로 보낸다
+async function tell(loops = 1): Promise<string[]> {
   const sent: string[] = []
   await run([], {
     env: { ORCH_DIR: join(tmp, ".orch"), ORCH_MACHINE_DIR: join(tmp, "machine") },
     command: () => {
-      const steps = boardReadySteps(tmp, { paths: new Set(), dispatches: new Set() }, new Map(), [])
-      withBoardNotices(tmp, file, (previous) => {
-        const result = readyNotices(previous, steps, Date.now(), null)
-        for (const { id, key, kind, notice } of result.fire) {
-          result.records[key] = notice
-          sent.push(`${kind} ${id} ${notice.mark} ${notice.step}`)
-        }
-        return result.records
-      })
+      const read = Array.from({ length: loops }, () => boardReadySteps(tmp, { paths: new Set(), dispatches: new Set() }, new Map(), []))
+      for (const steps of read)
+        withBoardNotices(tmp, file, (previous, untold) => {
+          const result = readyNotices(previous, untold(steps), Date.now(), null)
+          for (const { id, key, kind, notice } of result.fire) {
+            result.records[key] = notice
+            sent.push(`${kind} ${id} ${notice.mark} ${notice.step}`)
+          }
+          return result.records
+        })
       return 0
     },
   })
@@ -208,5 +210,74 @@ describe("시각이 풀린 단계와 옛 완료 보고", () => {
     rmSync(records)
     await tick()
     assert.deepEqual(texts("a"), ["1. 확인"])
+  })
+})
+
+describe("다른 루프와 PR 머지", () => {
+  test("두 루프가 알림 기록을 저장하기 전에 각각 보드를 읽어도 STEP-READY plain 은 한 번만 간다", async () => {
+    save([item("a", "doing", [`1. ${PAST} 확인`])])
+    await tick()
+    assert.equal((await tell(2)).length, 1)
+  })
+
+  const lines = (mark = "") => ["1. PR", `2. ${PAST} ${mark}예외를 줄인다`, "3. 머지"]
+  const stages = { stages: "pr=1,merge=3", pr: "9" }
+
+  test("시각이 풀린 단계는 마일스톤 머지가 끝내지 않고 항목이 done 이 되지 않는다. 같은 틱에 머지돼도, 다음 틱에 머지돼도, [auto] 가 남아도 같다", async () => {
+    for (const [mark, first] of [
+      ["", "MERGED"],
+      ["", "OPEN"],
+      ["[auto] ", "OPEN"],
+    ]) {
+      states["9"] = first
+      save([item("a", "doing", lines(mark), stages)])
+      await tick()
+      states["9"] = "MERGED"
+      for (let n = 0; n < 2; n++) await tick()
+      assert.equal(texts("a")[1], `2. ${mark}예외를 줄인다`, `${mark}${first}`)
+      assert.notEqual(read().a.status, "done", `${mark}${first}`)
+      // 손으로 끝내면 다음 틱이 머지를 마저 반영해 항목을 닫는다
+      save([{ ...read().a, details: (read().a.details as Json[]).map((row, at) => (at === 1 ? { ...row, done: true } : row)) }])
+      await tick()
+      assert.equal(read().a.status, "done", `${mark}${first}`)
+      rmSync(join(tmp, "machine"), { recursive: true, force: true })
+    }
+  })
+
+  test("푼 뒤에 띄운 worker 가 맡았다고 적은 단계는 그 PR 머지가 끝내고, 풀기 전에 띄운 worker 의 것은 남긴다", async () => {
+    for (const [at, closed] of [
+      ["2099-01-01T00:00:00Z", true],
+      ["2026-01-01T00:00:00Z", false],
+    ] as const) {
+      states["9"] = "OPEN"
+      save([item("a", "doing", lines(), stages)])
+      await tick()
+      save([{ ...read().a, workers: [worker("impl", "w", "d9", { status: "done", pr: 9, "todo-steps": "1=2", at })] }])
+      states["9"] = "MERGED"
+      await tick()
+      assert.equal((read().a.details as { done: boolean }[])[1].done, closed, at)
+      rmSync(join(tmp, "machine"), { recursive: true, force: true })
+    }
+  })
+
+  test("PR 번호를 적은 풀린 단계도 그 PR 머지가 끝내지 않는다", async () => {
+    states["9"] = "OPEN"
+    save([item("a", "doing", ["1. 조사", `2. ${PAST} PR #9 배포 지표를 본다`], { pr: "9" })])
+    await tick()
+    states["9"] = "MERGED"
+    for (let n = 0; n < 2; n++) await tick()
+    assert.deepEqual(texts("a"), ["1. 조사", "2. PR #9 배포 지표를 본다"])
+  })
+
+  test("끝낸 단계의 푼 기록은 지워, 같은 글로 새로 더한 단계는 머지가 지금처럼 끝낸다", async () => {
+    states["9"] = "OPEN"
+    save([item("a", "doing", [`1. ${PAST} PR #9 확인`], { pr: "9" })])
+    await tick()
+    save([{ ...read().a, details: [step("1. PR #9 확인", true)] }])
+    await tick()
+    save([{ ...read().a, details: [step("1. PR #9 확인", true), step("2. PR #9 확인", false)] }])
+    states["9"] = "MERGED"
+    await tick()
+    assert.equal((read().a.details as { done: boolean }[])[1].done, true)
   })
 })
