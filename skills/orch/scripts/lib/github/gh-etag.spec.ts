@@ -300,3 +300,30 @@ test("이어 읽기 가운데 PR 의 커밋과 파일, 커밋이 속한 PR 만 �
   assert.equal(list("repos/o/r/pulls/7/files?per_page=100", "--paginate", "--jq", ".[]"), null)
   assert.equal(list("repos/o/r/pulls/7/files", "--paginate", "--slurp"), null)
 })
+
+test("첫 쪽이 100개로 가득 찬 목록은 적지 않아, 다음 쪽이 생긴 것을 놓치지 않는다", (t) => {
+  const world = ghRestWorld(t)
+  const rows = (n: number) => Array.from({ length: n }, (_, i) => ({ sha: `s${i}` }))
+  for (const [n, kept] of [
+    [100, 0],
+    [99, 1],
+  ]) {
+    world.rest.set(COMMITS, rows(n))
+    assert.deepEqual(JSON.parse(fresh(world, listCall).stdout), [rows(n)])
+    assert.equal(files(world).length, kept, `${n}개`)
+  }
+})
+
+test("회사용 서버의 이어 읽기는 첫 쪽을 따로 묻지 않고 원래 인자 그대로 부른다", (t) => {
+  const world = ghRestWorld(t)
+  const asked: string[][] = []
+  const call = ["api", "--hostname", "git.example.com", COMMITS, "--paginate", "--slurp"]
+  withRun(
+    (argv) => {
+      if (argv[0] === "gh") asked.push(argv.slice(1))
+      return { code: 0, stdout: "[[]]", stderr: "", timedOut: false }
+    },
+    () => gh(call, { cwd: world.repo, cache: false }),
+  )
+  assert.deepEqual(asked, [call])
+})

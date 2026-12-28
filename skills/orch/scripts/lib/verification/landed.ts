@@ -1,7 +1,7 @@
 // 기준 브랜치의 커밋을 정한 봇의 PR 이 넣었는지 본다(설계 docs/features/merge/verify-before-merge/design.md 의 "봇만 바꾼 겹침").
 // 계정은 GitHub 가 PR 과 커밋에 연결한 것이다. 커밋에 적힌 git 이름과 메일은 읽지 않는다.
 // 같은 커밋의 답은 바뀌지 않아 landed-commits.json 에 적어 두고 다시 묻지 않는다. 읽지 못한 답은 적지 않는다.
-// "머지된 PR 이 없다" 는 답은 나중에 바뀔 수 있어 저장소 gh 캐시에만 NONE_SEC 동안 둔다. orch 가 PR 을 머지하면 그 캐시는 바로 풀린다(lib/github/gh-scope.ts 의 any 범위).
+// "머지된 PR 이 없다" 는 답은 나중에 바뀔 수 있어 저장소 gh 캐시에만 NONE_SEC 동안 둔다. orch 가 PR 을 머지하면 그 캐시는 바로 풀린다(lib/github/gh-scope.ts 의 any 범위). github.com 에서만 기억한다.
 // 옛 답이 남아도 봇만 바꾼 겹침을 확인하지 못한 것으로 보아 기준 브랜치를 합치거나 다시 검증할 뿐이고, 통과로 바뀌지는 않는다.
 
 import { isObject } from "../../core/json.ts"
@@ -69,7 +69,7 @@ export function landedCommit(source: Source, sha: string, fresh = false): Fact<L
     }
   }
 
-  const pulls = read(`commits/${sha}/pulls`, { cacheKey: `landed:${base}`, ttlSeconds: noneSec, refresh: fresh })
+  const pulls = read(`commits/${sha}/pulls`, host === "github.com" ? { cacheKey: `landed:${base}`, ttlSeconds: noneSec, refresh: fresh } : undefined)
   if (!pulls.ok) return fail(oneLine(pulls.error))
   const merged = mergedInto(pulls.data, source, sha)
   if (merged.length !== 1) return fail(merged.length === 0 ? "머지된 PR 이 없다" : "머지된 PR 이 여럿이다")

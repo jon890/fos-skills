@@ -99,11 +99,23 @@ export function splitHeaders(stdout: string): { head: string; body: string } {
 
 const notModified = (result: RunResult): boolean => result.code !== 0 && (/^HTTP\/[\d.]+ 304\b/.test(result.stdout) || /^gh: HTTP 304\b/m.test(result.stderr))
 
+const PAGE_ROWS = 100
+
+// 배열로 읽히지 않으면 가득 찬 것으로 본다
+function rowsOf(body: string): number {
+  try {
+    const rows: unknown = JSON.parse(body)
+    return Array.isArray(rows) ? rows.length : PAGE_ROWS
+  } catch {
+    return PAGE_ROWS
+  }
+}
+
 export type ConditionalResult = RunResult & { notModified?: true }
 
 // 조건부로 한 번 묻는다. 304 면 기록해 둔 본문을 성공으로 돌려준다. 보낸 기록이 없는데 304 가 오면 조건 없이 한 번 다시 묻는다.
 // 실패한 응답은 머리말을 붙인 채 돌려준다. 한도 초과의 초기화 시각이 거기 있다. 부르는 쪽이 읽은 뒤 splitHeaders 로 뗀다
-// more 를 주면 다음 쪽이 있는 응답을 적지 않고 more 의 결과를 준다
+// more 를 주면 다음 쪽이 있는 응답을 적지 않고 more 의 결과를 준다. 첫 쪽이 가득 찬 응답도 적지 않는다. 다음 쪽이 생겨도 첫 쪽의 본문은 그대로라 304 가 올 수 있다
 export function conditionalRun(args: readonly string[], key: string, store: EtagStore, run: (args: string[]) => RunResult, more?: () => RunResult): ConditionalResult {
   const known = store.read(key)
   const first = run([...args, "-i", ...(known ? ["-H", `If-None-Match: ${known.etag}`] : [])])
@@ -113,7 +125,7 @@ export function conditionalRun(args: readonly string[], key: string, store: Etag
   const { head, body } = splitHeaders(result.stdout)
   if (more && (!head || /^link:.*\brel="next"/im.test(head) || !body.trimStart().startsWith("["))) return more()
   const etag = /^etag: *((?:W\/)?"[^"\r\n]*")\s*$/im.exec(head)?.[1]
-  if (etag) store.write(key, { etag, body })
+  if (etag && !(more && rowsOf(body) >= PAGE_ROWS)) store.write(key, { etag, body })
   return { ...result, stdout: body }
 }
 

@@ -219,7 +219,8 @@ function ghDirect(args: string[], opts: GhOptions): GhResult {
   }
   // 되풀이해 묻는 REST 조회는 조건부 요청으로 보낸다. 기록은 캐시 폴더에 있어 캐시를 끈 실행에서는 쓰지 않는다
   const single = limit ? conditionalPath(args) : null
-  const path = single ?? (limit ? conditionalList(args) : null)
+  // 이어 읽기를 첫 쪽부터 묻는 것은 github.com 에서만 한다. 회사용 서버의 조회는 바꾸지 않는다
+  const path = single ?? (limit?.host === "github.com" ? conditionalList(args) : null)
   const ask = () => {
     if (!limit || !path) return execute(args)
     return (single ? conditionalRun : conditionalListRun)(args, etagKey(limit.machineAccount, limit.host, path), etagStore(repo), execute)

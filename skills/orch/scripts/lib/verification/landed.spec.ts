@@ -142,13 +142,13 @@ test("한 번 읽은 커밋은 GitHub 에 다시 묻지 않고, 봇 목록이 �
 })
 
 // 아래는 실제 gh() 의 응답 캐시까지 지난다
-function cached(t: TestContext) {
+function cached(t: TestContext, host = "github.com") {
   const world = ghRestWorld(t)
   const pulls = `repos/o/r/commits/${SHA}/pulls?per_page=100`
   world.rest.set(pulls, [])
   world.rest.set(COMMITS, [row()])
   world.graphql = () => ({ code: 0, stdout: "", stderr: "", timedOut: false })
-  const read = (fresh = false) => world.run(() => landedCommit({ repo: world.repo, host: "github.com", slug: "o/r", base: "main" }, SHA, fresh))
+  const read = (fresh = false) => world.run(() => landedCommit({ repo: world.repo, host, slug: "o/r", base: "main" }, SHA, fresh))
   const asked = () => world.calls.length
   return { world, read, asked, land: () => void world.rest.set(pulls, [pull()]) }
 }
@@ -188,4 +188,10 @@ test("조회가 실패한 답은 기억하지 않는다", (t) => {
   c.world.restFailure = null
   c.land()
   assert.equal(c.read().ok, true)
+})
+
+test("회사용 서버에서는 머지된 PR 이 없다는 답을 기억하지 않고 매번 묻는다", (t) => {
+  const c = cached(t, "git.example.com")
+  for (let i = 0; i < 3; i++) assert.equal(c.read().ok, false)
+  assert.equal(c.asked(), 3)
 })
