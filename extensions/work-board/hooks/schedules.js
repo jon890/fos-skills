@@ -127,12 +127,39 @@ export function whenText(at, now) {
   return (days === 0 ? "오늘 " : days === 1 ? "내일 " : pad(date.getMonth() + 1) + "/" + pad(date.getDate()) + " ") + clock(date)
 }
 
-// 프롬프트 첫 줄의 첫 [...] 안 글이 제목이다. 없거나 비었으면 첫 줄을 짧게 자른다
-export function promptTitle(prompt, max = 40) {
-  const first = String(prompt).trim().split(/\r?\n/)[0].trim()
-  const tag = first.match(/\[([^\]]+)\]/)
-  const title = tag?.[1].trim() || first
-  return title.length > max ? title.slice(0, max - 1) + "…" : title
+// 시각과 날짜만 적은 머리말인가. 「알람 28일 19:04」, 「예약 12/28 09:00」, 「내일 오전 9시」 는 무슨 일인지 말하지 않아 제목으로 쓰지 않는다
+const TIME_WORDS = /예약|알람|알림|오늘|내일|모레|매일|매주|평일|오전|오후|[월화수목금토일]요일|\d+(?:년|월|일|시간?|분)|\d{4}-\d\d-\d\d|\d{1,2}\/\d{1,2}|\d{1,2}:\d\d|KST/g
+const timeOnly = (text) => text.replace(TIME_WORDS, "").trim() === ""
+const TITLE_MAX = 80 // 문장 하나가 길어도 줄이 창을 차지하지 않게 한다. 전문은 펼친 자리에 있다
+const COLON_MAX = 30 // 「사용량 비교: …」 처럼 앞의 짧은 이름만 제목으로 본다
+
+const cut = (text, max) => (text.length > max ? text.slice(0, max - 1) + "…" : text)
+
+// 프롬프트에서 무슨 일인지 알리는 제목과 덧붙일 한 문장을 뽑는다.
+// 머리말 [...] 에 일의 이름이 있으면 그 이름이 제목이다. 시각뿐인 머리말은 빼고, 「이름: 설명」 이면 이름을, 아니면 첫 문장을 제목으로 쓴다
+export function promptParts(prompt) {
+  const lines = String(prompt)
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+  let text = lines[0] || ""
+  const head = /^\[([^\]]*[^\]\s][^\]]*)\]\s*/.exec(text) || /^\(([^)]*[^)\s][^)]*)\)\s*/.exec(text)
+  const name = head ? head[1].trim() : ""
+  let title = ""
+  if (head && timeOnly(name)) text = text.slice(head[0].length) || lines[1] || name
+  else if (head && text.startsWith("[")) {
+    title = name
+    text = text.slice(head[0].length)
+  }
+  if (!title) {
+    const colon = text.slice(0, COLON_MAX).indexOf(": ")
+    const stop = text.indexOf(". ")
+    const end = colon > 0 ? colon : stop > 0 ? stop : text.length
+    title = text.slice(0, end).replace(/\.$/, "")
+    text = text.slice(end + 2)
+  }
+  const stop = text.indexOf(". ")
+  return { title: cut(title, TITLE_MAX), detail: (stop > 0 ? text.slice(0, stop) : text).replace(/\.$/, "").trim() }
 }
 
 function numbers(text, max) {
@@ -162,9 +189,43 @@ export function sortSchedules(rows) {
   return [...rows].sort((a, b) => a.next - b.next)
 }
 
-// 접힌 줄: 다음 실행, 반복(↻)과 한 번(1회) 표시, 제목, 사람이 읽는 주기
-export function scheduleLine(row, now) {
-  return whenText(row.next, now) + "  " + (row.recurring ? "↻" : "1회") + " " + promptTitle(row.prompt) + " · " + cronText(row)
+// 다음 실행까지 남은 시간. 열 시간 안이면 분까지 쓴다
+export function leftText(ms) {
+  const minutes = Math.max(1, Math.round(ms / MINUTE))
+  if (minutes < 60) return minutes + "분 뒤"
+  if (minutes >= 24 * 60) return Math.floor(minutes / (24 * 60)) + "일 뒤"
+  const rest = minutes < 10 * 60 ? minutes % 60 : 0
+  return Math.floor(minutes / 60) + "시간" + (rest ? " " + rest + "분" : "") + " 뒤"
+}
+
+// 반복 예약의 짧은 주기. 하루 한 번이면 시각이 이미 앞에 있어 「매일」 만 쓴다. 읽는 말이 없으면 식 대신 「반복」 이고 식은 펼친 자리에 있다
+export function repeatText(row) {
+  const text = cronText(row)
+  if (text === row.cron) return "반복"
+  return /^매일 \d\d:\d\d$/.test(text) ? "매일" : text
+}
+
+// 날짜 머리 줄. 「오늘 12/28 (월)」, 「내일 12/29 (화)」, 그 뒤는 「12/30 (수)」
+function dayText(at, now) {
+  const date = new Date(at)
+  const day = whenText(at, now).split(" ")[0]
+  return (/^\d/.test(day) ? "" : day + " ") + (date.getMonth() + 1) + "/" + date.getDate() + " (" + "일월화수목금토"[date.getDay()] + ")"
+}
+
+// 다음 실행 순서로 세운 예약을 날짜마다 묶는다
+export function scheduleDays(rows, now) {
+  const days = []
+  for (const row of rows) {
+    const name = dayText(row.next, now)
+    if (days.at(-1)?.name !== name) days.push({ name, rows: [] })
+    days.at(-1).rows.push(row)
+  }
+  return days
+}
+
+// 예약 한 줄에 보일 글: 시각, 제목, 남은 시간, 반복 주기(한 번만 돌면 빈 글), 덧붙일 한 문장
+export function scheduleParts(row, now) {
+  return { time: clock(new Date(row.next)), ...promptParts(row.prompt), left: leftText(row.next - now), repeat: row.recurring ? repeatText(row) : "" }
 }
 
 // 펼친 자리: 원래 식, 만료, 세션 한정 안내, 프롬프트 전문

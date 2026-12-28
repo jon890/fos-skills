@@ -16,7 +16,7 @@ import { actionsIds, currentChecks, FAILED_CONCLUSIONS, FAILED_STATES } from "..
 import { normalizeLines, openPrRowTexts, parseStep, stepBody, stepPrNumbers, stepProgress, stepRows, stepRowsWithRaw, waitCauseGroups, waitCauses, waitReasons } from "./wait-reasons.js"
 import { requestView } from "./request-tag.js"
 import { PR_MS, createNetworkPoll } from "./network-poll.js"
-import { updateSchedules, visibleSchedules, sortSchedules, scheduleLine, scheduleDetail, scheduleSoon } from "./schedules.js"
+import { updateSchedules, visibleSchedules, sortSchedules, scheduleDays, scheduleParts, scheduleDetail, scheduleSoon } from "./schedules.js"
 // 단계 줄과 대기 사유는 wait-reasons.js 가 갖는다. 이 창의 이름으로 불러 쓰던 곳(테스트, orch 훅)을 위해 다시 내보낸다
 export { openPrRowTexts, parseStep, stepBody, stepProgress, stepRows, waitReasons } from "./wait-reasons.js"
 /** @typedef {import('../../../types/index.d.ts').BoardSchedule} BoardSchedule */
@@ -684,6 +684,8 @@ export function foldLists(rows) {
 export const STEP_MARK_WIDTH = 2
 // 접힌 항목의 막대 칸 폭. 「██████████ 12/14 (86%)」 가 들어간다. 「100/100 (100%)」 처럼 넘치면 괄호 안 퍼센트를 뺀다
 const BAR_CELL = 23
+// 예약 줄의 시각 칸 폭. 「19:04」 뒤에 세 칸을 띄운다
+const SCHEDULE_CELL = 8
 
 export function stepMark(row) {
   return row.state === "done" ? "✓" : row.state === "now" ? "▶" : " "
@@ -3310,32 +3312,73 @@ export function register(on) {
     const cloudViews = cloudView()
     const prViews = prView()
     const sectionViews = SECTIONS.slice(1).flatMap(manualView)
-    // 예약은 다음 실행 순서다. 한 시간 안에 도는 줄은 노란색이다. 줄을 누르면 원래 식, 만료, 프롬프트 전문을 펼친다
-    // 펼침 상태는 단계 요약 줄과 같은 folded 에 「schedule:<예약 id>:detail」 로 둔다
+    // 예약은 다음 실행 순서이고 날짜마다 묶는다. 왼쪽 칸은 시각, 오른쪽은 무슨 일인지다. 한 시간 안에 도는 줄은 시각과 남은 시간이 노란색이다
+    // 제목을 누르면 원래 식, 만료, 프롬프트 전문을 펼친다. 펼침 상태는 단계 요약 줄과 같은 folded 에 「schedule:<예약 id>:detail」 로 둔다
     const scheduleNow = await $.clock.now()
     const activeSchedules = sortSchedules(visibleSchedules(schedules, scheduleNow))
     const scheduleRow = (row) => {
       const id = "schedule:" + row.id + ":detail"
       shownFolds.add(id)
       const open = folded.has(id)
+      const soon = scheduleSoon(row, scheduleNow)
+      const { time, title, left, repeat, detail } = scheduleParts(row, scheduleNow)
       return Box({
         key: "schedule-" + row.id,
-        flexDirection: "column",
+        flexDirection: "row",
+        paddingLeft: 2,
         children: [
-          Button({
-            key: "fold-" + id,
-            plain: true,
-            onPress: () => {
-              if (!folded.delete(id)) folded.add(id)
-              $.ui.invalidate("ui.render")
-            },
-            children: [Text({ wrap: "wrap", ...(scheduleSoon(row, scheduleNow) ? { color: "yellow", bold: true } : {}), children: [scheduleLine(row, scheduleNow) + (open ? "  접기" : "")] })],
+          Box({ key: "time", width: SCHEDULE_CELL, flexShrink: 0, children: [Text({ bold: true, color: soon ? "yellow" : "cyan", children: [time] })] }),
+          Box({
+            key: "what",
+            flexDirection: "column",
+            flexShrink: 1,
+            children: [
+              Button({
+                key: "fold-" + id,
+                plain: true,
+                onPress: () => {
+                  if (!folded.delete(id)) folded.add(id)
+                  $.ui.invalidate("ui.render")
+                },
+                children: [
+                  Text({
+                    wrap: "wrap",
+                    children: [
+                      Text({ bold: true, children: [title] }),
+                      Text({ ...(soon ? { color: "yellow" } : { dimColor: true }), children: ["  " + left] }),
+                      ...(repeat ? [Text({ color: "magenta", children: ["  ↻ " + repeat] })] : []),
+                      ...(open ? [Text({ dimColor: true, children: ["  접기"] })] : []),
+                    ],
+                  }),
+                ],
+              }),
+              ...(open
+                ? scheduleDetail(row).map((line, i) => Text({ key: "schedule-" + row.id + "-" + i, dimColor: true, wrap: "wrap", children: [line] }))
+                : detail
+                  ? [Text({ key: "detail", dimColor: true, wrap: "truncate", children: [detail] })]
+                  : []),
+            ],
           }),
-          ...(open ? scheduleDetail(row).map((line, i) => Box({ key: "schedule-" + row.id + "-" + i, paddingLeft: 2, children: [Text({ dimColor: true, wrap: "wrap", children: [line] })] })) : []),
         ],
       })
     }
-    const scheduleView = activeSchedules.length ? [box("schedules", "blue", "예약  " + activeSchedules.length + "  · 이 세션 한정", activeSchedules.map(scheduleRow))] : []
+    const scheduleHead = () =>
+      Text({
+        children: [Text({ bold: true, color: "blue", children: ["예약  " + activeSchedules.length] }), Text({ dimColor: true, children: ["  이 세션을 닫으면 사라져요"] })],
+      })
+    const scheduleView = activeSchedules.length
+      ? [
+          box(
+            "schedules",
+            "blue",
+            scheduleHead(),
+            scheduleDays(activeSchedules, scheduleNow).map((day) =>
+              Box({ key: "day-" + day.name, flexDirection: "column", gap: 1, children: [Text({ bold: true, children: [day.name] }), ...day.rows.map(scheduleRow)] }),
+            ),
+            1,
+          ),
+        ]
+      : []
     // 이번 조회만 실패한 상자는 단추가 없어도 펼친 상태를 남긴다. 다음 조회가 성공하면 그대로 이어진다
     if (live.errors.prs) shownFolds.add("live-prs:rest")
     if (live.errors.clouds) {
