@@ -1,0 +1,19 @@
+{
+  "name": "codex-cloud-pr2",
+  "description": "Codex 클라우드의 구현 단계와 클라우드 전용 작업",
+  "pr_scope": "Codex 클라우드가 기능 구현 단계와 cloud: only 작업을 맡고, 실제 실행에서 찾은 거절 판정, 가림, PR 본문을 고친다.",
+  "deferred": [],
+  "status": "pending",
+  "created_at": "2026-12-28",
+  "spec": "docs/features/orch/codex-cloud-launch/spec.md",
+  "design": "docs/features/orch/codex-cloud-launch/design.md",
+  "verification_plan": "verification-plan.md",
+  "requirements": ["REQ1", "REQ2", "REQ3", "REQ4"],
+  "total_phases": 3,
+  "current_phase": 1,
+  "phases": [
+    { "number": 1, "file": "phase-01.md", "execution_profile": "standard", "requirements": ["REQ1", "REQ2"] },
+    { "number": 2, "file": "phase-02.md", "execution_profile": "standard", "requirements": ["REQ1"] },
+    { "number": 3, "file": "phase-03.md", "execution_profile": "standard", "requirements": ["REQ3", "REQ4"] }
+  ]
+}
