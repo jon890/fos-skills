@@ -60,6 +60,9 @@ test("독립 검증 칸이 없는 옛 지시서도 제목이나 목표, 할 일�
     ["`loginForm` 을 고친다.", "login"],
     ["사용자 데이터를 수정한다.", "데이터를 수정"],
     ["데이터 변경", "데이터 변경"],
+    ["탈퇴한 사용자 데이터를 영구히 지운다.", "데이터를 영구히 지운"],
+    ["계정 기록을 지우는 API 를 더한다.", "계정 기록을 지우"],
+    ["회원 정보를 지웠을 때의 글을 고친다.", "회원 정보를 지웠"],
     ["DB 스키마를 바꾼다.", "스키마"],
     ["기록의 저장 형식을 바꾼다.", "저장 형식"],
     ["payments 를 고친다.", "payment"],
@@ -72,7 +75,7 @@ test("독립 검증 칸이 없는 옛 지시서도 제목이나 목표, 할 일�
   const { meta, body } = read([CODEX])
   const titled = swapCodex(world.repo, { meta, title: "회원 삭제", body })
   assert.deepEqual("swap" in titled && titled.swap.to, OPUS, "제목")
-  for (const other of ["author 이름을 고친다.", "안 쓰는 줄을 제거하고 주석을 지운다.", "데이터 구조의 설명을 변경한다."])
+  for (const other of ["author 이름을 고친다.", "안 쓰는 줄을 제거하고 주석을 지운다.", "쓰지 않는 문서를 지운다.", "데이터를 읽는다. 쓰지 않는 줄을 지운다.", "데이터 구조의 설명을 변경한다."])
     assert.deepEqual(pickedFor([CODEX], `\n${other}\n`), [SONNET, "할 일이 1개다"], other)
 })
 
