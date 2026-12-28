@@ -67,8 +67,10 @@ test("저장소가 다른 같은 번호를 구분하고 PR 줄의 수동 문구�
             id: "r1",
             number: 1,
             name: "배송 화면",
-            status: "구현 중",
+            status: "리뷰 대기",
+            open: { status: "리뷰 대기", wait: "리뷰 보류" },
             progress: { text: "사람이 쓴 확인 메모", status: "구현 중" },
+            "wait-note": "사람이 적은 기다림",
             prs: [
               { repo: "", number: 51 },
               { repo: "/other/parcel", number: 51 },
@@ -84,7 +86,9 @@ test("저장소가 다른 같은 번호를 구분하고 PR 줄의 수동 문구�
   )
   const tree = await board.render()
   const view = byKey(tree, "pr-row-r1-with-prs")!
-  assert.match(textOf(byKey(view, "pr-row-r1")), /사람이 쓴 확인 메모/)
+  const heading = textOf(byKey(view, "pr-row-r1"))
+  assert.match(heading, /사람이 쓴 확인 메모.*사람이 적은 기다림/)
+  assert.doesNotMatch(heading, /리뷰 대기|리뷰 보류/)
   assert.deepEqual(view.props.children[1].props.children.map(textOf), ["PR #51 검사 중", "parcel PR #51 초안", "PR #52 CI 실패"])
   assert.ok(byKey(byKey(tree, "steps-with-prs"), "/other/parcel#51"))
 })

@@ -34,6 +34,7 @@ export function linkedPrStatus(ref: PrRef, done: boolean, now: number, saved: Pr
   const notice = failed ? "조회 실패" : last?.status === "deferred" ? "조회 대기" : ""
   if (done && merged && !notice) return null
   return {
+    known: Boolean(state),
     label: state?.label ?? (notice || "확인 전"),
     color: state?.color ?? (notice ? "yellow" : undefined),
     note: [state && notice, stale && "오래됨"].filter(Boolean).join(" · "),

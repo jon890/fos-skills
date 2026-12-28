@@ -2313,12 +2313,14 @@ export function register(on) {
     // 들여 쓴 한 줄. 공백 대신 Box 의 왼쪽 여백으로 들여 써서 줄바꿈된 뒷줄도 같은 자리에서 시작한다
     const indent = (key, left, child) => Box({ key, paddingLeft: left, children: [child] })
     const openPrs = new Map((live.prs || []).map((pr) => [pr.number, { ...openPrStatus(pr, live.queue), at: Date.parse(prsReadAt), draft: pr.draft }]))
-    const withPrStatuses = (line, key, refs, done) => {
+    const withPrStatuses = (draw, key, refs, done) => {
+      let known = false
       const statuses = uniquePrRefs(refs).flatMap((ref) => {
         const local = ref.repo === rootDir
         const saved = prRefresh.board === boardPath && Object.hasOwn(prRefresh.repos, ref.repo) ? prRefresh.repos[ref.repo] : undefined
         const status = linkedPrStatus(ref, done, now, saved, local ? openPrs.get(ref.number) : undefined, local && Boolean(live.errors.prs))
         if (!status) return []
+        known ||= status.known
         const name = (local ? "" : ref.repo.split("/").filter(Boolean).at(-1) + " ") + "PR #" + ref.number
         return [
           Text({
@@ -2333,6 +2335,7 @@ export function register(on) {
           }),
         ]
       })
+      const line = draw(known)
       return statuses.length ? Box({ key: key + "-with-prs", flexDirection: "column", children: [line, Box({ flexDirection: "column", paddingLeft: 2 + STEP_MARK_WIDTH, children: statuses })] }) : line
     }
     const cloudRow = (row, inItem = false) =>
@@ -2421,7 +2424,7 @@ export function register(on) {
             merged: (repo === (item["feature-repo"] || rootDir) && reflected.has(number)) || mergedInRows.some((pr) => pr.number === number && (pr.repo || item["feature-repo"] || rootDir) === repo),
           })),
         )
-        return withPrStatuses(stepLine(key, row, extra, work, activityKey), key, refs, row.state === "done")
+        return withPrStatuses(() => stepLine(key, row, extra, work, activityKey), key, refs, row.state === "done")
       }
       const summary = stepSummary(rows, item.progress)
       const lists = foldLists(rows)
@@ -2584,9 +2587,10 @@ export function register(on) {
       const prLines = done
         ? []
         : prRowLines(item).map((line) => {
-            const prs = prRowsOf(item).find((row) => row.id === line.id)?.prs || []
-            const refs = prs.map((pr) => ({ ...pr, repo: pr.repo || item["feature-repo"] || rootDir }))
-            return withPrStatuses(prRowLine(item, line, line.id ? activity.rows.get(line.id) : undefined), "pr-row-" + line.key, refs, line.state === "done")
+            const row = prRowsOf(item).find((row) => row.id === line.id)
+            const refs = (row?.prs || []).map((pr) => ({ ...pr, repo: pr.repo || item["feature-repo"] || rootDir }))
+            const draw = (known) => prRowLine(item, known && row ? { ...line, text: rowPaneText(row, true) } : line, line.id ? activity.rows.get(line.id) : undefined)
+            return withPrStatuses(draw, "pr-row-" + line.key, refs, line.state === "done")
           })
       // 제목 버튼의 요청문에는 대표 줄(작업 중 구현·후속 줄 가운데 worktree 칸과 같은 것)의 worker 하나를 넘긴다
       const lead = working.find((row) => (row.role === "impl" || row.role === "follow") && row.worktree === item.worktree)
