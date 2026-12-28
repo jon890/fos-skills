@@ -128,14 +128,14 @@
 - 설정에서 작업 폴더를 가리킬 수 있는 키는 표의 `finish.*`, `cleanup.*` 다. 설정을 읽는 `loadConfig` 가 한 번에 바꾼다. `finish.repo`, `cleanup.repo`, `knowledge.repo`, `finish.pid_file`, `cleanup.trash` 와 기록의 워크트리, 로그 본문, 대화 기록 경로는 작업 폴더 조각이 없어 행으로 두지 않았다.
 - `newCloudRecord` 는 대기 줄을 `row` 로 복사하므로 그 안의 `spec` 과 `args` 도 함께 바꾼다.
 - `untrackedClouds` 는 basename 이 두 폴더 이름 가운데 하나인 줄만 작업 폴더로 본다.
-- `claimAssignment` 과 `recoverAssignment` 는 저장소 기준 상대 경로인 `WorkAssignment.spec` 으로 같은 작업을 찾는다. `executeMain` 은 지금 지시서 경로를 키와 같은 폴더 꼴로 맞춘 뒤에 비교한다. 이력의 절대 경로와 비교할 때도 키 꼴로 맞춘다.
+- `claimAssignment` 과 `recoverAssignment` 는 저장소 기준 상대 경로인 `WorkAssignment.spec` 으로 같은 작업을 찾는다. `executeMain` 은 지금 지시서 경로를 키와 같은 폴더 형식으로 맞춘 뒤에 비교한다. 이력의 절대 경로와 비교할 때도 키 형식으로 맞춘다.
 - `RequestEvent.key` 는 출처가 spec 일 때만 지시서 경로다. 다른 출처의 키는 경로가 아니다.
 - `first_input.spec` 과 `first_input.plan[].path` 는 옛 이력에만 있고 `restoreFirstInput` 이 연다.
 - `members[].finishArgs` 에는 `--pid-file` 말고도 큐가 받은 `--config` 와 `--finish-arg` 의 값이 든다. 옛 `finish_args` 도 같다.
 - `InputSize.sources`, `ChoiceEvent.spec.path`, `HookLogLine.handler` 와 모델 확인 기록의 명령 경로는 다시 여는 함수가 없어 바꾸지 않는다. 사람이 읽는 기록이다.
-- 지시서 본문의 절대 경로는 저장 레코드가 아니다. `copyWorkerSpec` 이 사본을 만들 때 바꾼다. 사본의 이름은 키 꼴의 해시라 같은 지시서를 다시 보내면 같은 파일에 쓴다.
+- 지시서 본문의 절대 경로는 저장 레코드가 아니다. `copyWorkerSpec` 이 사본을 만들 때 바꾼다. 사본의 이름은 키 형식의 해시라 같은 지시서를 다시 보내면 같은 파일에 쓴다.
 - 정리 표시에는 `applyMigration` 이 적은 보관한 원본(`stateFile("common-rules")`)의 경로가 있다. 폴더를 옮기면 옛 자리를 가리키므로 `keptOriginal` 이 읽을 때 바꾼다.
-- 진입점은 `orch <묶음> <동작>` 꼴의 명령만 지난다. 스크립트를 경로로 직접 부르는 옛 꼴의 인자는 바꾸지 않는다.
+- 진입점은 `orch <묶음> <동작>` 형식의 명령만 지난다. 스크립트를 경로로 직접 부르는 옛 형식의 인자는 바꾸지 않는다.
 
 ### 명령
 

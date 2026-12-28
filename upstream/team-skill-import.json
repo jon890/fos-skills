@@ -1,5 +1,5 @@
 {
-  "teamCommit": "3d79ead4773eb0adb3b7bf909aca415f6d1c6242",
+  "teamCommit": "087fb13561832be89c6529f71a461b28b330999e",
   "reviewed": [
     {
       "skill": "content-preview",
@@ -49,7 +49,7 @@
     {
       "skill": "korean-check",
       "disposition": "imported",
-      "reason": "팀 금지어를 그대로 반영하고 정본 문서를 고쳤다"
+      "reason": "형식을 뜻하는 낱말의 금지어와, 서버와 요청의 동작을 실제 동작으로 쓰는 기준과 고친 예를 그대로 반영했다. 새 금지어에 걸리는 이 저장소의 문서도 함께 고쳤다."
     },
     {
       "skill": "presentation",

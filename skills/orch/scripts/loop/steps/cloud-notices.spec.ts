@@ -3899,11 +3899,67 @@ test("Codex 인계와 늦은 결과는 한 번씩만 알리고 같은 브랜치�
   assert.equal(resent.length, 0)
 })
 
-test("Codex 중단 알림은 사유 파일이 있다는 표시만 보낸다", async () => {
+test("Codex 중단 알림은 사유 파일이 지워졌으면 파일이 있었다는 표시만 보낸다", async () => {
   seed({ provider: "codex", base: "main", url: null, codex: { slug: "octo/app", start: HEADS[0], result: "stopped", finishedAt: 2, handoff: "작업 중단", remote: "없음", hasDiagnostic: true } })
   await run()
   assert.deepEqual(kinds(), ["CLOUD-HANDOFF"])
   assert.match(sent[0].body, /맥에 진단 파일 있음/)
+  assert.doesNotMatch(sent[0].body, /이유:|이어받을|--resume-remote/)
+})
+
+test("Codex 결정 필요 알림은 이유 한 줄, 브랜치 이름, 답의 커밋과 맥에서 이어받는 방법을 보인다", async () => {
+  const { repo } = world
+  seed({
+    provider: "codex",
+    base: "main",
+    url: null,
+    codex: { slug: "octo/app", start: HEADS[0], result: "decision", head: HEADS[1], headRemote: "일치", finishedAt: 2, handoff: "결정 필요", remote: "있음", hasDiagnostic: true },
+  })
+  const file = join(machineDir(), "cloud", "codex-result-reasons", basename(codexDir(repo)), "a.log")
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
+  writeFileSync(file, "응답 형식을 바꿔야 한다\n", { mode: 0o600 })
+  await run()
+  const { body } = sent[0]
+  assert.ok(body.includes(`원격 브랜치 있음(feat/a). 원격 브랜치의 마지막 커밋이 답의 커밋 ${HEADS[1].slice(0, 8)} 이다.`), body)
+  assert.ok(body.includes("\n이유: 응답 형식을 바꿔야 한다\n"), body)
+  assert.doesNotMatch(body, /맥에 진단 파일 있음/)
+  const next = body.split("\n").filter((line) => line.startsWith("다음: "))
+  assert.equal(next.length, 1, body)
+  assert.match(next[0], /cloud-done --id a --repo .*orch worker launch --spec .*a\.md.* --repo .* --name <워크트리 이름> --resume-remote/)
+  assert.match(next[0], /`cloud: only` 가 있으면 그 줄을 먼저 지운다/)
+})
+
+test("Codex 인계 뒤 온 결과의 커밋이 원격 브랜치와 다르면 늦은 결과 알림에 다르다고 적는다", async () => {
+  const fallback = world.extra!
+  world.extra = (argv, opts) =>
+    argv.includes("ls-remote") && argv.includes("--exit-code") ? { code: 0, stdout: `${HEADS[0]}\trefs/heads/feat/a\n`, stderr: "", timedOut: false } : fallback(argv, opts)
+  seed({
+    provider: "codex",
+    base: "main",
+    url: null,
+    notified: { start: true, handoff: true },
+    codex: { slug: "octo/app", start: HEADS[0], result: "stopped", head: HEADS[1], finishedAt: 2, handoff: "기한 초과", remote: "없음", late: true },
+  })
+  await run()
+  assert.deepEqual(kinds(), ["CLOUD-LATE"])
+  assert.ok(sent[0].body.includes(`원격 브랜치 있음(feat/a). 원격 브랜치의 커밋이 답의 커밋 ${HEADS[1].slice(0, 8)} 과 다르다.`), sent[0].body)
+  assert.match(sent[0].body, /--resume-remote/)
+  assert.deepEqual([record().codex!.remote, record().codex!.headRemote], ["있음", "불일치"])
+})
+
+test("Codex 늦은 결과에서 원격을 읽지 못하면 앞서 본 브랜치가 있다고 하지 않고 미확인으로 적는다", async () => {
+  const fallback = world.extra!
+  world.extra = (argv, opts) => (argv.includes("ls-remote") && argv.includes("--exit-code") ? { code: 128, stdout: "", stderr: "fatal", timedOut: false } : fallback(argv, opts))
+  seed({
+    provider: "codex",
+    base: "main",
+    url: null,
+    notified: { start: true, handoff: true },
+    codex: { slug: "octo/app", start: HEADS[0], result: "stopped", finishedAt: 2, handoff: "기한 초과", remote: "있음", late: true },
+  })
+  await run()
+  assert.ok(sent[0].body.includes("원격 브랜치 미확인(feat/a)."), sent[0].body)
+  assert.doesNotMatch(sent[0].body, /--resume-remote/)
 })
 
 for (const [scenario, stderr, expected, pushedBranch] of [

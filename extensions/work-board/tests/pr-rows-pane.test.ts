@@ -146,12 +146,19 @@ async function waitFor<T>(read: () => Promise<T>, ready: (value: T) => boolean) 
   return value
 }
 
+// 접힌 항목을 「자세히」 로 펼친다. 보드를 새로 열면 다시 접힌다
+async function openItem(ui, id: string) {
+  await waitFor(() => ui.find({ type: "Button", key: "fold-" + id + "-detail" }), Boolean)
+  await ui.press({ key: "fold-" + id + "-detail" })
+}
+
 type Node = { props: { key?: string }; children: (Node | string)[] }
 const visibleText = (node: Node | string | undefined): string => (typeof node === "string" ? node : node?.children?.map(visibleText).join("") || "")
 
-test("접힌 보드에서 머지된 PR 줄은 한 줄로 묶여 설계 단계 아래에 오고, 미머지 줄은 번호와 이름, 실제 PR, 진행, 기다림을 한 줄에 보인다", async ($, on) => {
+test("펼친 항목에서 머지된 PR 줄은 한 줄로 묶여 설계 단계 아래에 오고, 미머지 줄은 번호와 이름, 실제 PR, 진행, 기다림을 한 줄에 보인다", async ($, on) => {
   await start($, on)
   const ui = await $.ui.mount(PANE)
+  await openItem(ui, "a")
   const item = await waitFor(
     () => ui.find({ type: "Box", key: "item-a" }),
     (node) => visibleText(node).includes("답 기다림"),
@@ -173,6 +180,7 @@ test("접힌 보드에서 머지된 PR 줄은 한 줄로 묶여 설계 단계 �
 test("앞 PR 이 큐 차례에서 체크를 기다리고 뒤 PR 의 worker 가 답을 기다리면 각자 줄에 작업 중과 답 기다림이 보인다", async ($, on) => {
   const { state, switches, toasts } = await start($, on)
   const ui = await $.ui.mount(PANE)
+  await openItem(ui, "a")
   const line = (id: string) => ui.find({ type: "Box", key: "pr-row-" + id })
   const back = await waitFor(
     () => line("r4"),
@@ -192,6 +200,7 @@ test("앞 PR 이 큐 차례에서 체크를 기다리고 뒤 PR 의 worker 가 �
   // 사용자가 답하면 두 PR 줄이 함께 작업 중이다
   state.approved = true
   await $.command.run({ command: "board" })
+  await openItem(ui, "a")
   const working = await waitFor(
     () => line("r4"),
     (node) => visibleText(node).includes("작업 중"),
@@ -209,6 +218,7 @@ test("앞 PR 이 큐 차례에서 체크를 기다리고 뒤 PR 의 worker 가 �
   // 같은 줄에 일하는 worker 가 둘이면 단추를 붙이지 않는다
   state.side = true
   await $.command.run({ command: "board" })
+  await openItem(ui, "a")
   await waitFor(
     () => ui.find({ type: "Button", key: "terminal-open-a-row-r4" }),
     (button) => !button,
@@ -219,6 +229,7 @@ test("앞 PR 이 큐 차례에서 체크를 기다리고 뒤 PR 의 worker 가 �
   // 큐 차례를 직접 확인하지 못한 다음 조회에서는 앞 줄의 표시가 사라진다
   state.queue = "inferred"
   await $.command.run({ command: "board" })
+  await openItem(ui, "a")
   expect(
     visibleText(
       await waitFor(

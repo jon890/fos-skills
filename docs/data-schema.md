@@ -207,7 +207,7 @@
 | `~/.cache/orch/capacity/samples.json` | 맥 상태를 판단할 때 CPU 여유를 세는 최근 3분의 CPU 누적 시간 표본이다. | [`capacity-samples.schema.ts`](../skills/orch/scripts/lib/machine/capacity-samples.schema.ts) |
 | `~/.cache/orch/capacity/state.json` | 이 맥이 새 검사를 받을 수 있는지(열림과 닫힘) 마지막으로 판단한 상태다. | [`capacity-state.schema.ts`](../skills/orch/scripts/lib/machine/capacity-state.schema.ts) |
 | `~/.cache/orch/cloud/active/<해시>.json` | 동시 수에 셀 클라우드 작업이 있는 orch 루트 하나를 적어, 이 맥의 모든 저장소가 그 수를 함께 센다. | [`cloud-active.schema.ts`](../skills/orch/scripts/lib/cloud/cloud-active.schema.ts) |
-| `~/.cache/orch/cloud/codex-result-reasons/<저장소 해시>/<작업 번호>.log` | Codex 중단과 결정 요청의 사유에서 환경 값과 식별자를 가린 뒤 최대 512자로 줄여 맥에만 남긴다. | [`codex-result-reason.schema.ts`](../skills/orch/scripts/lib/cloud/codex-result-reason.schema.ts) |
+| `~/.cache/orch/cloud/codex-result-reasons/<저장소 해시>/<작업 번호>.log` | Codex 중단과 결정 요청의 사유에서 환경 값과 식별자를 가린 뒤 최대 512자로 줄여 맥에만 남기고 알림과 cloud-list 는 120자까지 보인다. | [`codex-result-reason.schema.ts`](../skills/orch/scripts/lib/cloud/codex-result-reason.schema.ts) |
 | `~/.cache/orch/cloud/codex-start-errors/<저장소 해시>.log` | Codex가 스레드 생성 신호 없이 끝났을 때의 짧은 stderr를 맥에만 보관한다. | [`codex-start-error.schema.ts`](../skills/orch/scripts/lib/cloud/codex-start-error.schema.ts) |
 | `~/.cache/orch/cloud/codex/<저장소 해시>/<작업 번호>.json` | 맥에만 Codex 스레드 식별자를 두고 저장소의 Codex 작업이 모두 끝나면 다음 동기화에서 폴더째 지운다. | [`codex-thread.schema.ts`](../skills/orch/scripts/lib/cloud/codex-thread.schema.ts) |
 | `~/.cache/orch/cloud/jobs/<작업 id>.json` | 클라우드 세션을 시작하는 스크립트에 넘기는 실행 폴더, 계정 폴더, claude 인자다. | [`cloud-job.schema.ts`](../skills/orch/scripts/lib/cloud/cloud-job.schema.ts) |
@@ -352,7 +352,7 @@ worker 와 코디네이터가 사용자에게 묻는 결정 질문의 본문 형
 
 ## 요청 응답
 
-`orch request` 의 연동 JSON 은 [`requests.ts`](../skills/orch/scripts/lib/coordinator/requests.ts) 의 `RequestResponse` 가, 실패의 꼴과 오류 코드는 [`orch-request.ts`](../skills/orch/scripts/request/orch-request.ts) 의 `RequestFailure` 주석이 정의한다.
+`orch request` 의 연동 JSON 은 [`requests.ts`](../skills/orch/scripts/lib/coordinator/requests.ts) 의 `RequestResponse` 가, 실패의 형식과 오류 코드는 [`orch-request.ts`](../skills/orch/scripts/request/orch-request.ts) 의 `RequestFailure` 주석이 정의한다.
 
 ## 보드 파일
 

@@ -44,7 +44,7 @@
 
 다른 스킬의 기능은 import 하지 않고 자식 프로세스로 부른다. orch 만 다른 스킬을 import 할 수 있다. 지금 규칙의 원본은 [의존 방향](../../../code-architecture.md#의존-방향)이다. 폴더 밖 import 와 다른 스킬 import 는 [`exported-imports.spec.ts`](../../../../scripts/team-export/exported-imports.spec.ts) 가 막는다.
 
-### 공통 꼴 모듈 `kit`
+### 공통 형식 모듈 `kit`
 
 옮긴 명령은 옛 Python 명령과 같은 글자를 내야 한다. JSON 표기, 줄여 쓴 옵션, 셸 따옴표를 Python 처럼 처리하는 함수가 여러 스킬에 필요했다.
 

@@ -1,5 +1,0 @@
-- `limits.github_rest_reserve` 와 `limits.github_graphql_reserve` 를 정하면 자동 조회가 그만큼의 GitHub 한도를 다른 서비스에 남겨요.
-- 남은 수가 몫보다 적으면 상주 루프, 머지 큐의 CI 대기, 보드의 자동 새로 고침만 초기화 시각까지 쉬어요. 사람이 부른 명령과 머지는 나가요.
-- REST 한도의 두 카운터를 응답 헤더로 구분해, 한쪽만 몫보다 적으면 다른 쪽 조회는 계속해요.
-- `orch doctor gh-usage` 가 카운터마다 남은 한도, 초기화 시각, 막힘과 orch 밖에서 쓴 수를 보여요.
-- `orch doctor gh-usage` 에 이 컴퓨터의 최근 한 시간 호출을 저장소와 명령마다 나눈 표가 나와요.

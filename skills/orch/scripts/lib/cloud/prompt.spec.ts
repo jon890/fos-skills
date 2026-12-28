@@ -7,7 +7,7 @@ import { commonTemplate } from "../spec/common-document.ts"
 import { RULE_NAMES, topItems } from "../spec/common-rules.ts"
 import { readSpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import type { FeatureDocs } from "./gate.ts"
-import { actualOf, CLOUD_RULES, cloudMark, cloudPrompt, cloudRules, codexPrompt, PLUGIN_REPOSITORY, STAGE_RULES } from "./prompt.ts"
+import { actualOf, CLOUD_RULES, CODEX_RULES, CODEX_STAGE_RULES, cloudMark, cloudPrompt, cloudRules, codexPrompt, PLUGIN_REPOSITORY, STAGE_RULES } from "./prompt.ts"
 
 let world: CloudWorld
 beforeEach(() => {
@@ -268,4 +268,51 @@ test("Codex 구현 단계의 본문은 맡은 단계와 두 문서를 담고, �
   assert.doesNotMatch(text, /PR 본문|Draft|gh pr create/)
   const small = codexPrompt({ ...input, docs: null }, "octo/app", "a".repeat(40))
   assert.doesNotMatch(small, /맡은 단계는|기술 설계/)
+})
+
+const codex = (lines: string[] = [], docs: FeatureDocs | null = null) => {
+  const document = readSpecFrontmatter(readFileSync(cloudSpec(world.repo, "a", { lines: ["cloud: true", ...lines], body: "" }), "utf8"))
+  assert.ok(document.format === "frontmatter")
+  return codexPrompt({ id: "id-1", meta: document.meta, docs, title: "", body: "", common: commonTemplate(), base: "main" }, "octo/app", "a".repeat(40))
+}
+
+test("Codex 는 목록 밖이어도 꼭 필요하거나 저장소 검사가 요구하는 파일을 고치고 summary 에 이유를 남기게 한다", () => {
+  for (const text of [codex(), codex([`loop: { spec: ${DOCS.spec}, stages: implementation 2/3 }`], DOCS)]) {
+    assert.match(text, /고칠 것으로 예상한 파일: `src\/a\/`\. 작업 지시를 끝내는 데 꼭 필요하거나 저장소 검사가 요구하는 파일이면 이 목록 밖이어도 고치고, 그 파일과 이유를 summary 에 적는다/)
+    assert.match(text, /그렇게 고친 파일은 지시서 범위 안으로 본다\. 꼭 필요하지 않은 정리나 개선은 목록 밖에서 하지 않는다/)
+    assert.match(text, /작업 지시가 고치지 말라고 적은 파일.*고치지 않는다.*`stopped` 로 답하고 reason 에 필요한 파일을 적는다/)
+    assert.doesNotMatch(text, /다음 경로 안에서만|PR 본문/)
+  }
+})
+
+test("Codex 는 답할 사람이 없어 묻지 않고, 작은 고침의 기술 판단은 가장 작은 변경으로 정하며 정해진 일만 decision 으로 답하게 한다", () => {
+  const small = codex()
+  assert.match(small, /답할 사람이 없다\. 질문하고 멈추지 않는다\. 기술 판단이 필요하면 지시를 만족하는 가장 작은 변경을 고르고 이유를 summary 에 적는다/)
+  assert.match(small, /화면이나 외부 API 계약 변경, 기록된 결정을 뒤집는 일, 데이터 삭제가 필요하면 하지 않고 `decision` 으로 답한다/)
+  assert.match(small, /확인한 방법과 결과는 마지막 답의 checks 에 적는다/)
+  const stage = codex([`loop: { spec: ${DOCS.spec}, stages: implementation 2/3 }`], DOCS)
+  // 승인된 설계에 적힌 API 변경까지 decision 이 되지 않게, 구현 단계는 스펙과 설계에 없는 것만 묻는다
+  assert.match(stage, /- 스펙과 설계에 없는 화면이나 외부 API 계약 변경, 기록된 결정을 뒤집는 일, 데이터 삭제나 그 밖의 결정이 필요하면 하지 않고 `decision` 으로 답한다/)
+  assert.doesNotMatch(stage, /- 화면이나 외부 API 계약 변경/)
+  assert.doesNotMatch(stage, /가장 작은 변경을 고르고/)
+})
+
+test("Codex 는 decision 이나 stopped 로 끝낼 때도 검사를 통과한 커밋을 먼저 push 하고 head 를 적게 하며 PR 은 만들지 않게 한다", () => {
+  const text = codex()
+  assert.match(
+    text,
+    /`decision` 이나 `stopped` 로 끝낼 때도 검사를 통과한 커밋이 있으면 답하기 전에 지정한 브랜치를 먼저 push한다\. 검사를 통과하지 못한 변경은 push하지 않는다\..*PR과 댓글은 만들지 않는다/,
+  )
+  assert.match(text, /중단은 stopped로 바꾸고 title, summary, checks를 뺀다\. 검사를 통과한 커밋을 push했으면 head에 그 전체 커밋 해시를 적고, 없으면 head를 뺀다/)
+})
+
+test("Codex 는 끝내지 못할 때 목록 밖에서 고친 파일과 이유를 커밋 메시지에 남기게 한다", () => {
+  assert.match(codex(), /`decision` 과 `stopped` 답에는 summary 가 없으므로, 예상 목록 밖의 파일을 고쳤으면 그 파일과 이유를 커밋 메시지에도 적는다/)
+})
+
+test("Codex 에서 바꾸는 규칙은 모두 있는 이름이고 orch 명령과 코디네이터, PR 본문을 시키지 않는다", () => {
+  for (const [name, rule] of [...Object.entries(CODEX_RULES), ...Object.entries(CODEX_STAGE_RULES)]) {
+    assert.ok([...RULE_NAMES].includes(name), name)
+    if (typeof rule === "object") assert.doesNotMatch(rule.to, /`(?:orch|orca) |worker_done|코디네이터|PR 본문/, name)
+  }
 })

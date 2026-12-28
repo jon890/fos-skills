@@ -6,7 +6,7 @@
 
 요점은 셋이다.
 
-- 읽기는 잠그지 않는다. 보드 규칙이 정해진 꼴의 결과를 만들고, `orch board` 는 그것을 값이나 한 줄 글로 바꾸기만 한다.
+- 읽기는 잠그지 않는다. 보드 규칙이 정해진 형식의 결과를 만들고, `orch board` 는 그것을 값이나 한 줄 글로 바꾸기만 한다.
 - 지우기는 잠금 안에서 상태를 확인하고 지운다. 그 사이 다시 연 항목을 지우지 않는다.
 - 지우기 전 사본 `.bak` 은 저장이 확정된 뒤에만 바꾼다.
 
@@ -73,7 +73,7 @@ flowchart TD
 
 감싸기는 보드 항목의 값을 스스로 풀지 않는다. 옛 보드의 줄 변환, 숫자 id 맞추기, 진행률 셈이 두 곳에 생기면 어긋나기 때문이다.
 
-감싸기가 맡는 것은 인자 꼴 검사, 보드 파일 찾기, 한 줄 출력, 못 맞춘 머지 기록을 읽어 `BOARD-UNMATCHED` 줄과 `unmatched` 를 더하는 일이다. 그 뒤 기능이 더한 메인 세션 확인과 이슈 기록도 여기서 한다.
+감싸기가 맡는 것은 인자 형식 검사, 보드 파일 찾기, 한 줄 출력, 못 맞춘 머지 기록을 읽어 `BOARD-UNMATCHED` 줄과 `unmatched` 를 더하는 일이다. 그 뒤 기능이 더한 메인 세션 확인과 이슈 기록도 여기서 한다.
 
 ## 인터페이스와 데이터
 
@@ -81,7 +81,7 @@ flowchart TD
 
 ### `board.ts` 에 더하는 것
 
-`board.ts` 를 직접 부를 때의 꼴이다. `orch board` 도 같은 동작을 쓴다.
+`board.ts` 를 직접 부를 때의 형식이다. `orch board` 도 같은 동작을 쓴다.
 
 | 호출 | 하는 일 | stdout | 거절(종료 코드 1) |
 | --- | --- | --- | --- |
@@ -96,7 +96,7 @@ flowchart TD
 - `get` 은 값이 비면 `value` 를 `null` 로 내고 종료 코드 4 다. 다른 동작은 4 를 내지 않는다.
 - 새 동작은 정해진 수보다 많은 위치 인자를 사용법 오류로 거절한다.
 - `del-done --all` 은 id 를 받지 않으므로 숫자 id 항목도 지운다. 지울 것이 없으면 보드 파일, `.bak`, `updatedAt` 을 건드리지 않고, 보드 파일이 없으면 만들지 않는다.
-- 옵션 없는 `del <id>` 는 전과 같다. 상태를 보지 않고, 없는 id 여도 종료 코드 0 이고, `.bak` 을 남기지 않는다. `orch board` 는 이 꼴을 쓰지 않는다.
+- 옵션 없는 `del <id>` 는 전과 같다. 상태를 보지 않고, 없는 id 여도 종료 코드 0 이고, `.bak` 을 남기지 않는다. `orch board` 는 이 형식을 쓰지 않는다.
 
 **빈 id 는 거절한다.** 셸 변수가 비어 `orch board del "$id"` 가 빈 글을 넘길 수 있다. 이것을 "인자 없음" 으로 읽어 모두 지우면 항목 하나를 지우려던 호출이 끝난 항목을 전부 지운다. 그래서 모두 지우려면 `--all` 을 꼭 적는다.
 
@@ -135,7 +135,7 @@ flowchart TD
 
 ### 항목 객체
 
-`show --json`, `list --json`, `board.ts item`, `items` 가 같은 꼴을 낸다.
+`show --json`, `list --json`, `board.ts item`, `items` 가 같은 형식을 낸다.
 
 ```json
 {"id":"order-api","title":"주문 이력 조회 API","status":"doing","pr":877,"branch":"feat/order-history","stepAt":"2026-11-12T09:10:00+09:00","progress":[1,2],"lines":[{"number":1,"done":true,"text":"1. 구현","in":"details"},{"number":2,"done":false,"text":"2. [ask] 머지 (#70 merge)","in":"details"}]}
@@ -144,7 +144,7 @@ flowchart TD
 - **저장된 칸**: 항목에 그 칸이 있을 때만 넣고 값과 타입을 그대로 둔다. `pr` 은 숫자일 수도 글일 수도 있다. 어떤 칸이 나오는지는 [`ops.ts`](../../../../modules/work-board/ops.ts) 의 `itemObject` 가 원본이다.
 - **`progress`**: `[끝낸, 전체]` 또는 `null` 이다. 저장된 `progress` 칸의 글은 넣지 않는다.
 - **`lines`**: 줄이 든 두 칸 `details`(하위 줄)와 `next`(다음 할 일)를 이 순서로 풀어 낸, 빈 줄을 뺀 모든 줄이다. `in` 은 그 줄이 있던 칸이다. `number` 는 단계 줄에만 있고 참고 줄은 `null` 이다.
-- **PR 줄**: 기능 하나를 여러 PR 로 나눈 항목이면 PR 마다의 줄을 담은 `pr-rows` 도 나온다. 꼴은 [`ops.ts`](../../../../modules/work-board/ops.ts) 에 있다.
+- **PR 줄**: 기능 하나를 여러 PR 로 나눈 항목이면 PR 마다의 줄을 담은 `pr-rows` 도 나온다. 형식은 [`ops.ts`](../../../../modules/work-board/ops.ts) 에 있다.
 
 `was` 와 `rev` 는 넣지 않는다(스펙 DECISION10). `details` 와 `next` 는 `lines` 로 풀어 냈으므로 따로 넣지 않는다. 제목 칸이 없는 항목은 여기에도 `title` 이 없다. id 로 대신하는 것은 `get title` 과 `list` 한 줄뿐이다.
 
