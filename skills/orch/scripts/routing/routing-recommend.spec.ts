@@ -76,6 +76,7 @@ test("하루 스냅샷의 순위와 비율 및 크기별 실측을 보여 준다
   assert.equal(result.status, 0, result.stderr)
   assert.match(result.stdout, /rank=1 candidate="codex gpt-6\.2-sol medium" verdict=- prs=6 merged=6 weighted_cost_usd=[\d.]+ weighted_minutes=60 top=yes ratio=/)
   assert.match(result.stdout, /CI 실패 0 · 관측 6건/)
+  assert.match(result.stdout, /^크기 비중을 정한 작업 1건 · 할 일 수로만 등급을 정한 작업 0건$/m)
   assert.match(result.stdout, /ROUTING-RECOMMEND-TOP row=impl-planned candidate="codex gpt-6\.2-sol medium"/)
 })
 

@@ -12,7 +12,7 @@ export const STORED = {
 export type RecordProgress = {
   // 이 기록을 담아 보고한 요약의 id(`summary-<해시 12자>`). 아직 보고하지 않았으면 null. 옛 파일의 옛 카드 id(`night-summary-<해시 12자>`)는 그대로 읽는다
   summary: string | null
-  // 열쇠는 물을 항목의 해시 12자, 값은 보드에 올린 결정 필요 항목의 id 나 옛 질문 카드의 id 다
+  // 열쇠는 물을 항목의 해시 12자, 값은 보드에 올린 결정 필요 항목의 id, --item 의 질문 줄을 넣은 항목의 id, 옛 질문 카드의 id 가운데 하나다
   asks: Record<string, string>
 }
 

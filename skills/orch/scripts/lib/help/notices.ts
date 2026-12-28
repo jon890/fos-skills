@@ -47,6 +47,9 @@ const NOTHING = [
   "BOARD-PR-ROW-KEPT",
   "BOARD-PR-ROW-UNASSIGNED",
   "BOT-PR-QUEUED",
+  "CODEX-CAP-MOVED",
+  "CODEX-CAP-NEAR",
+  "CODEX-CAP-REACHED",
   "CLOUD-CI-WAIT",
   "CLOUD-IDLE",
   "CLOUD-PR-BASE",
@@ -93,6 +96,9 @@ export const NOTICE_NEXT: NextRule[] = [
   [/^WORKER-IDLE \S+ exited /, LOST],
   [/^WORKER-IDLE (\S+)/, (m) => `\`orch worker continue --dispatch ${m[1]}\``],
   [/^WORKER-STALLED (\S+)/, (m) => `\`orch worker screen <터미널>\` 로 화면을 보고 \`orch worker send --dispatch ${m[1]} --no-reply --body "<이어서 할 일>"\``],
+  [/^CODEX-CAP-STOPPED (\S+)/, "본문의 이유를 해결한다. 제공자가 없어서면 한도가 풀리는 시각과 멈춘 일을 사용자에게 알린다. 지시서에 재개 절을 적고 본문의 명령으로 다시 띄운다"],
+  [/^CODEX-CAP-FAIL (\S+)/, (m) => `이유를 해결한다. 그 worker 가 Codex 를 계속 쓰면 \`orca orchestration worker-stop --dispatch ${m[1]}\` 로 멈춘다. 워크트리는 남는다`],
+  [/^CODEX-CAP-UNKNOWN /, "`orca account list` 로 Codex 사용량이 보이는지 확인한다. 상한을 지켜야 하면 도는 Codex worker 를 직접 확인한다"],
   [/^WORKER-LIMITED /, "다시 띄우기 전에 할 일은 `orch worker relaunch --help`. Orca 가 같은 worker 에 대해 보낸 한도 경보에는 답하지 않는다. 답하면 worker 가 깨어나 다시 한도에 걸린다"],
   [/^DONE-SUSPECT [\s\S]*(?:되돌리지 않았다|이어 맡기지 못했다)/, ""],
   [
@@ -159,6 +165,11 @@ export const NOTICE_NEXT: NextRule[] = [
       followStageLine(m[2])
         ? nextStage(m[1])
         : `\`orch board auto-check ${m[1]}\` 이 AUTO-OK 면 사용자에게 다시 묻지 않고 띄운다. 지시서의 board.id 와 board.step 에 항목과 단계 번호를 적고, 답에 "다음 단계 자동 진행: <무엇을>, <agent·모델>, <묻지 않은 이유(근거)>" 한 줄을 쓴다. AUTO-REJECT 면 띄우지 않고 이유를 확인한다. 근거가 없거나 이미 띄운 단계는 \`orch board step\` 으로 ask 로 바꿔 사용자에게 묻는다`,
+  ],
+  [
+    /^STEP-READY (\S+) plain (?:(\d+)[.)])?/,
+    (m) =>
+      `기다리던 시각이 지나 이 단계의 차례다. 단계는 끝나지 않았다. 단계 글의 일을 하고(맡길 일이면 지시서의 board.id 와 board.step 에 항목과 단계 번호를 적어 띄운다), 일이 끝난 뒤 \`orch board step ${m[1]} ${m[2] ?? "<번호>"} done\` 으로 끝낸다. 지시서나 사용자가 허락하지 않은 일이면 먼저 사용자에게 묻는다`,
   ],
   [/^STEP-READY (\S+) ask \d+[.)]?\s+(?:\[ask\]\s*)?기능 (?:spec|technical-design|plan|implementation(?:\s+\d+\/\d+)?|verify|docs-consolidate)\s*(?:[:(（]|$)/, (m) => nextStage(m[1])],
   [
@@ -228,6 +239,7 @@ export const NOTICE_NEXT: NextRule[] = [
   [/^STATE-MOVE-WAIT /, "세션 때문이면 적힌 세션을 다시 열고, 다른 이유면 그 이유를 해결한다. 옮기는 일은 상주 루프가 한다"],
   [/^LOOP-RESTARTED /, "`orch status` 로 그사이 놓친 일이 있는지 본다"],
   [/^MAIN-STUCK /, "그 컴퓨터의 세션은 스스로 풀지 못한다. 받은 글을 사용자에게 바로 전한다. 원격으로 대신 누르지 않는다"],
+  [/^MAIN-QUIET /, "급하지 않다. 사용자를 깨우지 않고, 깨어 있을 때 받은 글을 전한다. 원격으로 대신 누르지 않는다"],
   [/^MAIN-TAKEN /, "이 세션은 그 저장소에 쓰는 명령을 멈춘다"],
   [/^NOT-MAIN /, "명령과 이유를 읽고 지금 하는 일과 겹치는지 본다"],
   [/^WATCH-ERROR /, "세 번 이어져 바로 온 알림이면 이유를 고친다. 모아서 왔으면 다음 틱에 풀린다"],
@@ -240,7 +252,7 @@ export const NOTICE_NEXT: NextRule[] = [
   ],
   [
     /^TEMP-WORKTREE-KEPT /,
-    "먼저 `orch cleanup discard --ended --repo <본문의 저장소>` 로 PR 이 끝난 것을 모아 본다. 확인용 파일만 남은 묶음(함께 버릴 수 있음)은 메인 세션이 목록을 읽고 `--confirm` 으로 버린다. 원격에 없는 커밋이나 다시 만들 수 없는 파일이 있는 것은 버려도 되는지 사용자에게 묻는다. 나머지 가운데 쓰지 않는 것은 본문의 버리기 명령으로 사라질 것을 보고 사용자에게 확인받은 뒤에만 `--confirm` 을 붙인다. 계속 쓸 것은 남기기 명령으로 표시한다. 그대로 두면 하루 뒤 다시 온다",
+    "`하루 셈` 만 있으면 할 일이 없다. 필요한 브랜치만 되살리기 명령으로 받는다. 남은 것이 있으면 먼저 `orch cleanup discard --ended --repo <본문의 저장소>` 로 PR 이 끝난 것을 모아 본다. 확인용 파일만 남은 묶음(함께 버릴 수 있음)은 메인 세션이 목록을 읽고 `--confirm` 으로 버린다. 원격에 없는 커밋이나 다시 만들 수 없는 파일이 있는 것은 버려도 되는지 사용자에게 묻는다. 나머지 가운데 쓰지 않는 것은 본문의 버리기 명령으로 사라질 것을 보고 사용자에게 확인받은 뒤에만 `--confirm` 을 붙인다. 계속 쓸 것은 남기기 명령으로 표시한다. 그대로 두면 하루 뒤 다시 온다",
   ],
   [/^ORPHAN-REMOVED /, "이 저장소의 루프가 꺼진 동안 다른 저장소의 루프가 지웠다. 필요한 브랜치면 본문의 되살리기 명령을 실행한다. 스스로 지우지 않게 하려면 `cleanup.orphan.delete` 를 false 로 둔다"],
   [/^LEGACY-NOTICE /, "옛 루프가 전하지 못한 알림이다. 아직 유효한 것만 처리한다"],

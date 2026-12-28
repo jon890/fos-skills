@@ -1,6 +1,6 @@
 // 지울 예정으로 적은 주인 없는 워크트리, 브랜치, 임시 워크트리를 지운다. orphans.ts 가 판정을 적은 뒤 같은 잠금 안에서 부른다.
 // 순서와 규칙은 docs/features/orch/orphan-cleanup/design.md 의 "자동 삭제의 순서" 가 갖는다.
-//   확인 -> before-cleanup -> 확인 -> 빈 셸 닫기 -> 확인 -> 워크트리(삭제 명령이 지우기 바로 앞에서 다시 본다) -> 브랜치 -> 기록 -> dispatch 반납
+//   확인 -> before-cleanup -> 확인 -> 기준에 없는 커밋 보관 -> 빈 셸 닫기 -> 확인 -> 워크트리(삭제 명령이 지우기 바로 앞에서 다시 본다) -> 브랜치 -> 기록 -> dispatch 반납
 // 확인마다 모든 조건을 캐시 없이 다시 모으고, 판정 때와 하나라도 다르거나 모르는 것이 있으면 남긴다.
 // 프로세스를 끄지 않고, --force 로 지우지 않고, 원격 브랜치를 지우지 않는다.
 
@@ -9,11 +9,13 @@ import { readKeys } from "../../core/config-zone.ts"
 import { deleteBranch } from "../../lib/cleanup/delete-branch.ts"
 import { closeTerminal, holderRows, idleShellVerdict, orcaTerminals } from "../../lib/cleanup/idle-shells.ts"
 import { lookAt } from "../../lib/cleanup/last-look.ts"
-import { appendHistory, saveEntries } from "../../lib/cleanup/orphan-record.ts"
+import { bundle, bundlesLocal, restoreCommand } from "../../lib/cleanup/orphan-bundle.ts"
+import { appendHistory, loadOrphans, saveEntries } from "../../lib/cleanup/orphan-record.ts"
 import { liveRepoMain, noteRemoved, pendingRemoved } from "../../lib/cleanup/orphan-removed.ts"
 import { loopPresent } from "../../lib/cleanup/orphan-repos.ts"
-import type { Entries } from "../../lib/cleanup/orphans.schema.ts"
+import type { Entries, RemovedCause } from "../../lib/cleanup/orphans.schema.ts"
 import { allWorkers, LookupError, rowHandles, sessionBase } from "../../lib/cleanup/ownership.ts"
+import { commitOnRemote, fetchRemoteHeads, onRemoteBranch, REMOTE_HEADS } from "../../lib/cleanup/temp-commits.ts"
 import { dropTempRecord } from "../../lib/cleanup/temp-records.ts"
 import { loadConfig } from "../../lib/config.ts"
 import { fire } from "../../lib/coordinator/events.ts"
@@ -23,10 +25,11 @@ import { github } from "../../lib/github/port.ts"
 import { oneLine } from "../../lib/output.ts"
 import { NO_LIMIT_MS, run } from "../../lib/proc.ts"
 import { cwdHolders } from "../../lib/process.ts"
+import { shQuote } from "../../lib/py.ts"
 import { LIVE_DISPATCH } from "../../lib/worker/workers.ts"
 import type { StepContext, StepState } from "./context.ts"
 import { collectOrphans, countsAsOwn, ownCandidates, RECENT_OUTPUT_MS, unread, type Target } from "./orphan-collect.ts"
-import { forgetLookups, openHeadsNow } from "./prs.ts"
+import { forgetLookups, isAncestor, openHeadsNow } from "./prs.ts"
 import type { Pr } from "./shared.ts"
 import { releaseDispatches } from "./terminals.ts"
 import { removeWorktree } from "./worktrees.ts"
@@ -88,6 +91,7 @@ async function confirm({ ctx, base }: Job, target: Target): Promise<string | nul
   const { repo, args } = ctx
   const off = deletionOff(repo)
   if (off) throw new Stopped(off)
+  if (target.saves.some((save) => save.local) && !bundlesLocal(repo)) throw new Kept("이 컴퓨터에만 있는 커밋이 있고 설정 cleanup.orphan.bundle_local 이 꺼졌다")
   const main = args.otherRepo ? mainOf(repo) : null
   forgetLookups()
   openPrNow(repo, base, target)
@@ -131,6 +135,40 @@ function mainOf(repo: string): string | null {
   } catch (e) {
     throw new Stopped(`지운 것을 알릴 메인 코디네이터를 확인하지 못했다: ${oneLine((e as Error).message)}`)
   }
+}
+
+type Archive = { file: string; refs: string[]; cause: RemovedCause }
+
+// 기준에 없는 커밋을 보관하고 그 파일을 돌려준다. 보관할 것이 없으면 null 이다. 보관하지 못하면 던진다.
+// 판정 때 원격에 있던 커밋은 원격을 새로 받아 아직 있는지 다시 본다. 근거가 된 원격 브랜치가 그사이 지워졌을 수 있다
+function archive({ ctx, base }: Job, { branch, tip, saves }: Target): Archive | null {
+  if (!saves.length) return null
+  const { repo, args } = ctx
+  const failed = fetchRemoteHeads(repo)
+  if (failed) throw new Kept(failed)
+  const fresh = `${REMOTE_HEADS}${base}`
+  const left = saves.filter(({ sha }) => isAncestor(repo, sha, fresh) !== true)
+  if (!left.length) return null
+  for (const { sha, ref, local } of left) {
+    if (local) continue
+    // 브랜치의 끝은 판정처럼 원격의 브랜치만 근거로 삼는다
+    const seen = ref.startsWith("refs/heads/") ? onRemoteBranch(repo, sha) : commitOnRemote(repo, sha)
+    if (seen.on === null) throw new Kept(seen.why)
+    if (!seen.on) throw new Kept(`판정한 뒤 원격에서 커밋 ${sha.slice(0, 12)} 이 사라졌다`)
+  }
+  // 끝 커밋이 squash 머지로 들어간 브랜치면 그 커밋은 기준에 없다. 되살리는 명령이 git 의 정리 뒤에도 돌게 함께 담는다
+  const own = left.some((save) => save.ref === `refs/heads/${branch}`)
+  const all = own || isAncestor(repo, tip, fresh) === true ? left : [{ sha: tip, ref: `refs/heads/${branch}`, local: false }, ...left]
+  const done = bundle(repo, args.trash, `${tip.slice(0, 12)}-${branch}`, all, fresh)
+  // 휴지통에 쓸 수 없는 것처럼 저절로 풀리지 않는 까닭일 수 있어 막힌 것으로 적는다
+  if ("why" in done) throw new Kept(`지우기 전에 커밋을 보관하지 못했다: ${done.why}`, true)
+  return { file: done.file, refs: all.map((save) => save.ref), cause: left.some((save) => save.local) ? "local" : own ? "remote" : "base" }
+}
+
+const WHY: Record<RemovedCause, string> = {
+  base: "주인이 없고 커밋이 모두 기준 브랜치에 있다",
+  remote: "주인이 없고 커밋이 모두 원격에 있다",
+  local: "주인이 없고 이 컴퓨터에만 있는 커밋을 보관했다",
 }
 
 function cwdUsers(path: string): string[] {
@@ -211,11 +249,17 @@ async function dropWorktree({ ctx }: Job, { path, tip, branch }: Target, missing
 }
 
 // 지웠다. 뒷일이 실패해도 지운 것은 되돌리지 않고 나머지를 이어 간다
-async function settle({ ctx, state, entries }: Job, target: Target, missing: boolean, left: string | null, main: string | null): Promise<void> {
+async function settle({ ctx, state, entries }: Job, target: Target, missing: boolean, left: string | null, main: string | null, kept: Archive | null): Promise<void> {
   const { repo, log } = ctx
   const { key, path, branch, tip, temp } = target
-  const why = temp ? "주인이 없고 커밋이 모두 원격에 있다" : "주인이 없고 커밋이 모두 기준 브랜치에 있다"
-  const reason = left ? `${why}, 브랜치 남김: ${left}` : why
+  const cause = kept?.cause ?? (temp ? "remote" : "base")
+  const reason = left ? `${WHY[cause]}, 브랜치 남김: ${left}` : WHY[cause]
+  // 남은 브랜치는 되살릴 것이 없다
+  const refs = (kept?.refs ?? []).filter((ref) => !left || ref !== `refs/heads/${branch}`)
+  const restore = [
+    ...(kept && refs.length ? [restoreCommand(repo, kept.file, refs)] : []),
+    ...(branch && !left && !refs.includes(`refs/heads/${branch}`) ? [`git -C ${shQuote(repo)} branch ${shQuote(branch)} ${tip}`] : []),
+  ].join(" && ")
   const attempt = (what: string, act: () => void) => {
     try {
       act()
@@ -223,18 +267,19 @@ async function settle({ ctx, state, entries }: Job, target: Target, missing: boo
       log(`주인 없음 ${what} 실패 ${key} (끝 커밋 ${tip}): ${oneLine((e as Error).message)}`)
     }
   }
-  log(`주인 없음 지움 ${key}${path && branch ? ` (브랜치 ${branch})` : ""}: 끝 커밋 ${tip}${left ? `, 브랜치 남김: ${left}` : ""}`)
+  log(`주인 없음 지움 ${key}${path && branch ? ` (브랜치 ${branch})` : ""}: 끝 커밋 ${tip}${kept ? `, 보관 ${kept.file}` : ""}${left ? `, 브랜치 남김: ${left}` : ""}`)
   if (path && !missing) {
     state.report.removed.push(path)
     state.report.skipped = state.report.skipped.filter((one) => realPath(one.path) !== path)
   }
   const at = new Date().toISOString()
-  attempt("이력 적기", () => appendHistory(repo, [{ at, event: "deleted", key, branch, tip, reason, path }]))
-  if (main) attempt("알림 적기", () => noteRemoved(repo, { at, path, branch, tip, reason, ...(left && { branch_left: true }) }))
+  attempt("이력 적기", () => appendHistory(repo, [{ at, event: "deleted", key, branch, tip, reason, path, ...(restore && { restore }), ...(kept && { bundle: kept.file }) }]))
+  if (main) attempt("알림 적기", () => noteRemoved(repo, { at, path, branch, tip, reason, ...(left && { branch_left: true }), ...(restore && { restore }) }))
   attempt("기록 고치기", () => {
     if (temp?.record) dropTempRecord(repo, temp.record.name)
     delete entries[key]
-    saveEntries(repo, entries)
+    const counted = loadOrphans(repo).removed ?? { base: 0, remote: 0, local: 0, restore: [] }
+    saveEntries(repo, entries, { removed: { ...counted, [cause]: counted[cause] + 1, restore: [...counted.restore, ...(kept && restore ? [restore] : [])] } })
   })
   if (!target.lost.length) return
   try {
@@ -265,6 +310,8 @@ async function deleteOne(job: Job, target: Target): Promise<void> {
     if (verdict.result !== "pass" && verdict.result !== "none") throw new Kept(`저장소 핸들러 거부${verdict.reason ? ` (${oneLine(verdict.reason)})` : ""}`, true)
   }
   await confirm(job, target)
+  // 보관하지 못하면 셸도 닫지 않는다. 이 뒤에 생긴 커밋은 아래의 확인이 끝 커밋과 지문으로 알아본다
+  const kept = archive(job, target)
   if (path && !missing) await closeShells(path, log)
   // 확인이 보지 못한 뒤의 변화는 지우는 쪽이 이 값으로 알아본다. 그래서 확인보다 먼저 읽는다
   const look = path ? lookNow(repo, path, missing) : ""
@@ -275,7 +322,7 @@ async function deleteOne(job: Job, target: Target): Promise<void> {
   const left = done && done.kind !== "deleted" && done.kind !== "gone" ? done.reason : null
   // 브랜치만 있던 대상이면 지운 것이 없다
   if (left && !path) throw new Kept(left, done!.kind === "refused")
-  await settle(job, target, missing, left, main)
+  await settle(job, target, missing, left, main, kept)
 }
 
 // 오래 막힌 것이 다른 것의 차례를 막지 않게, 시도한 적이 없는 것과 오래전에 시도한 것부터 본다

@@ -778,7 +778,7 @@ describe("board-sync 마일스톤 항목", () => {
     const line = `1. PR ${"가".repeat(76)}`
     const r = await sync([{ id: "a", status: "doing", pr: 123, stages: "merge=1", details: [step(line, false), step("2. [wait: 2020-01-01 00:00] 확인", false)] }])
     assert.equal(r.code, 0, r.result.stderr)
-    assert.deepEqual(r.board.a.details, [step(line, false), step("2. [wait: 2020-01-01 00:00] 확인", true)])
+    assert.deepEqual(r.board.a.details, [step(line, false), step("2. 확인", false)])
   })
 
   test("워크트리가 새 브랜치를 열었으면 그 브랜치의 PR 을 이으며 대표 브랜치 칸도 바꾼다", async () => {

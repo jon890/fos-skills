@@ -30,6 +30,7 @@
 //        갔는지 모르면(lib/pr/conflicts.ts 의 lostReason) `머지 알림이 갔는지 모른다(<까닭>)` 를 남기고 알린 worker 처럼 기다린다. 시간 초과, 4, Orca 가 받았지만 메시지 id 나 응답을 읽지 못한 5 다.
 //        글을 넣기 전에 시한이 끝난 124 는 보내지 못한 것이다. 한도 화면이나 선택 창이라 보내지 않은 6 은 예외로, 같은 --worker-done-timeout 안에서
 //        보낼 수 있을 때까지 다시 보낸다. 시간이 지나도 6 이면 `머지를 알리지 못했다` 를 남기고, 알린 worker 와 같은 기준으로 멈추되 `worker 멈춤` 줄에 알리지 못했다고 적는다. worker 목록을 읽지 못하면 알리지 않고 그 사실을 남긴다.
+//        Codex 주간 상한이라 거절한 6 은 다시 보내지도 기다리지도 않는다. 입력을 기다리는 worker 면 바로 멈춘다.
 //        출력 줄은 `notify: ` 로 시작한다
 //     3. worker 종료 대기 뒤 lib/usage/routing-log.ts로 PR 관측값을 기록한다. 기록 실패는 정리를 막지 않는다.
 //        GitHub 조회 한도에 걸리면 줄을 쓰지 않는다. 마무리가 끝난 뒤의 정리(같은 파일의 sweepRouting)가 적는다.
@@ -216,6 +217,7 @@ import { featureBranch } from "../lib/pr/feature-evidence.ts"
 import { pathOf, requireMigrated } from "../lib/paths.ts"
 import { restReleasing } from "../lib/state-layout.ts"
 import { peekFollowups } from "../lib/advance/followups.ts"
+import { readReleased, releasedBody, releasedHeld } from "../lib/advance/step-ready.ts"
 import { baseRefspec, retryRefLock } from "../lib/pr/merge-readiness.ts"
 import { cleanupPrHandoff } from "../lib/pr/pr-handoff.ts"
 import { run, runAsync, scriptCommand, withRun } from "../lib/proc.ts"
@@ -245,6 +247,7 @@ import { objectOr } from "../core/json.ts"
 import { emit, oneLine, short } from "../lib/output.ts"
 import type { Rule } from "../lib/output.ts"
 import { orchWord, scriptPath } from "../lib/commands.ts"
+import { capRefused } from "../lib/accounts/codex-cap.ts"
 import { sendToWorker } from "../worker/send-to-worker.ts"
 import { liveOrQueuedSpecs } from "../cleanup/steps/specs.ts"
 
@@ -666,10 +669,11 @@ async function tellMerged(args: Args, worktree: string, merge: string): Promise<
   const beforeNotice = await waitForExit(Date.now() + grace)
   if (beforeNotice !== null) return exited(beforeNotice)
   const body = mergeNotice(args.pr, merge)
-  const tell = () => sendToWorker(["--dispatch", dispatch, "--body", body, "--run", runId, "--no-reply"], { cwd: worktree, timeoutMs: SEND_TIMEOUT_MS })
+  const tell = () => sendToWorker(["--dispatch", dispatch, "--body", body, "--run", runId, "--no-reply"], { cwd: worktree, timeoutMs: SEND_TIMEOUT_MS, settled: true })
   let done = await tell()
   // 6 은 한도 화면이나 선택 창이라 보내지 않은 것이다. 상주 루프는 마무리가 돈 PR 을 보지 않으므로 여기서 시간 안에 다시 보낸다
-  while (done.code === 6 && Date.now() < deadline) {
+  // Codex 주간 상한은 기다려도 풀리지 않아 다시 보내지 않는다
+  while (done.code === 6 && !capRefused(done) && Date.now() < deadline) {
     const ended = await waitForExit(Math.min(deadline, Date.now() + grace))
     if (ended !== null) return exited(ended)
     done = await tell()
@@ -677,6 +681,7 @@ async function tellMerged(args: Args, worktree: string, merge: string): Promise<
   for (const line of (done.stdout + done.stderr).split("\n")) {
     if (line) log(`notify: ${line.replace(/\r$/, "")}`)
   }
+  const capped = capRefused(done)
   // 갔는지 모르면 갔을 수 있어 기다린다. 1 과 글을 넣기 전에 끝난 시한은 보내지 못한 것이다
   const lost = lostReason(done)
   if (lost === null && done.code !== 0 && done.code !== 6) {
@@ -684,20 +689,23 @@ async function tellMerged(args: Args, worktree: string, merge: string): Promise<
     return null
   }
   // 끝까지 보내지 못한 worker 도 아래에서 한 번 더 보고, 입력을 기다리면 멈춘다. 알린 worker 가 시간 안에 끝나지 않은 때와 같다
-  if (done.code === 6) log(`notify: ${dispatch} 가 한도 화면이나 선택 창에 있어 ${args.workerDoneTimeout}분 동안 머지를 알리지 못했다`)
+  if (capped) log(`notify: ${dispatch} 는 Codex 주간 상한이라 깨우지 않는다. 머지를 알리지 않고 정리한다`)
+  else if (done.code === 6) log(`notify: ${dispatch} 가 한도 화면이나 선택 창에 있어 ${args.workerDoneTimeout}분 동안 머지를 알리지 못했다`)
   else if (lost !== null) log(`notify: ${dispatch} 에 PR #${args.pr} 머지 알림이 갔는지 모른다(${lost}). ${args.workerDoneTimeout}분까지 끝나기를 기다린다`)
   else log(`notify: ${dispatch} 에 PR #${args.pr} 머지를 알렸다. ${args.workerDoneTimeout}분까지 끝나기를 기다린다`)
   // 시한 무렵에 창이 닫혀 이제야 전달됐으면 worker 가 읽고 끝낼 시간을 준다
-  const afterNotice = await waitForExit(done.code === 6 ? deadline : Math.max(deadline, Date.now() + grace))
+  const afterNotice = await waitForExit(capped ? Date.now() : done.code === 6 ? deadline : Math.max(deadline, Date.now() + grace))
   if (afterNotice !== null) return exited(afterNotice)
   // 머지된 PR 의 worker 가 알림 뒤에도 worker_done 없이 입력을 기다린다. 완료 보고가 코디네이터에 닿지 않은 것이라(PR #1094) 멈춰야 정리가 워크트리를 지운다
   if (args.workerDoneTimeout > 0 && stopIdle(dispatch)) {
     log(
-      done.code === 6
-        ? `notify: worker 멈춤: ${dispatch} 에 머지를 알리지 못한 채 ${args.workerDoneTimeout}분이 지났고, 입력을 기다리고 있어 멈췄다`
-        : lost !== null
-          ? `notify: worker 멈춤: ${dispatch} 에 머지 알림이 갔는지 모른 채 ${args.workerDoneTimeout}분이 지났고, 입력을 기다리고 있어 멈췄다`
-          : `notify: worker 멈춤: ${dispatch} 가 머지 알림 뒤 ${args.workerDoneTimeout}분 동안 worker_done 없이 입력을 기다려 멈췄다`,
+      capped
+        ? `notify: worker 멈춤: ${dispatch} 는 Codex 주간 상한이라 머지를 알리지 않았고, 입력을 기다리고 있어 멈췄다`
+        : done.code === 6
+          ? `notify: worker 멈춤: ${dispatch} 에 머지를 알리지 못한 채 ${args.workerDoneTimeout}분이 지났고, 입력을 기다리고 있어 멈췄다`
+          : lost !== null
+            ? `notify: worker 멈춤: ${dispatch} 에 머지 알림이 갔는지 모른 채 ${args.workerDoneTimeout}분이 지났고, 입력을 기다리고 있어 멈췄다`
+            : `notify: worker 멈춤: ${dispatch} 가 머지 알림 뒤 ${args.workerDoneTimeout}분 동안 worker_done 없이 입력을 기다려 멈췄다`,
     )
     const rows = workerRows(runId)
     const status = rows.ok ? String(rows.rows.find((r) => r.dispatchId === dispatch)?.dispatchStatus ?? "") : ""
@@ -879,9 +887,11 @@ function linkRowPr(args: Args, repo: string, item: string, worktree: string): bo
 
 function setBoardDone(args: Args, repo: string, item: string): boolean | "held" {
   const got = boardRow(args, repo, item)
-  const waits = got?.steps.filter((step) => !step.done && parseStepMark(step.text)?.mark === "wait") ?? []
+  // 시각 대기를 푼 단계는 표시가 없어도 아직 할 일이다
+  const released = releasedSteps(args, repo, item)
+  const waits = got?.steps.filter((step) => !step.done && (parseStepMark(step.text)?.mark === "wait" || released.has(releasedBody(step.text)))) ?? []
   if (waits.length > 0) {
-    log(`보드 ${item} 는 끝나지 않은 wait 단계가 남아 done 으로 바꾸지 않는다: ${waits.map((step) => step.text).join(", ")}`)
+    log(`보드 ${item} 는 끝나지 않은 wait 단계나 시각 대기를 푼 단계가 남아 done 으로 바꾸지 않는다: ${waits.map((step) => step.text).join(", ")}`)
     return "held"
   }
   return board(args, repo, [{ kind: "set", id: item, status: "done", fields: { worktree: "", pr: "" }, next: [""] }], true) === true
@@ -963,11 +973,36 @@ const WRITE_BOARD: BoardFinish = { preview: false, allowClose: true }
 // 판정하지 못한 PR 의 옛 단계 항목에서 글에 PR 번호가 없는 이 PR 의 단계. 끝난 단계까지 어느 단계도 PR 번호를 적지 않았고,
 // 남은 단계가 하나뿐일 때만 그 단계다. 끝난 단계에 PR 번호가 있으면 그 항목은 PR 단계를 번호로 적으므로 남은 번호 없는 단계는 수동 단계다. 업무 번호 규칙이 없는 저장소의 PR 하나짜리 항목은 단계 글에 PR 번호를 적지 않아
 // 머지 뒤에도 단계가 남고 항목이 doing 으로 남았다(PR #1094). 남은 단계가 둘 이상이면 추정하지 않는다.
-// [auto], [ask], [wait] 표시가 있는 단계는 다음에 할 일이나 승인, 기다림이라 이 PR 이 끝낸 일로 보지 않는다
-function soleOpenStep(steps: BoardStep[]): number | null {
+// [auto], [ask], [wait] 표시가 있는 단계는 다음에 할 일이나 승인, 기다림이라 이 PR 이 끝낸 일로 보지 않는다. 시각 대기를 푼 단계(released)도 같다
+function soleOpenStep(steps: BoardStep[], released: ReadonlySet<string>): number | null {
   if (steps.some((step) => /#\d/.test(withoutEvidence(step.text)))) return null
   const open = steps.filter((step) => !step.done)
-  return open.length === 1 && !parseStepMark(open[0].text)?.mark ? open[0].number : null
+  return open.length === 1 && !parseStepMark(open[0].text)?.mark && !released.has(releasedBody(open[0].text)) ? open[0].number : null
+}
+
+// 보드 동기화가 시각 대기를 푼 단계의 기록. 읽지 못하면 알리고 없는 것으로 본다
+function releasedRows(args: Args, repo: string): ReturnType<typeof readReleased> {
+  try {
+    return readReleased(boardPath(repo, args.board))
+  } catch (error) {
+    log(`시각 대기를 푼 단계의 기록을 읽지 못했다: ${(error as Error).message}`)
+    return []
+  }
+}
+
+function releasedSteps(args: Args, repo: string, item: string): Set<string> {
+  return new Set(
+    releasedRows(args, repo)
+      .filter((row) => row.item === item)
+      .map((row) => row.step),
+  )
+}
+
+// 이 PR 머지가 끝내지 않는 푼 단계(releasedHeld). 반영을 미리 볼 때는 알리지 않는다
+function mergeHeld(args: Args, repo: string, row: Record<string, unknown>, item: string, steps: BoardStep[], tell: boolean): Set<number> {
+  const held = releasedHeld(releasedRows(args, repo), { ...row, id: item }, steps, args.pr)
+  if (tell && held.size > 0) log(`보드 ${item} 의 ${[...held].join(",")} 번 단계는 시각 대기를 푼 단계라 PR 머지로 끝내지 않는다. 일이 끝났으면 orch board step ${item} <번호> done`)
+  return held
 }
 
 function setBoardLegacy(args: Args, repo: string, item: string, verdict: Verdict, own: Own, managed: boolean, mode: BoardFinish, links: FollowLinks): "done" | "doing" | false {
@@ -977,9 +1012,10 @@ function setBoardLegacy(args: Args, repo: string, item: string, verdict: Verdict
     item,
     (row, steps) => {
       const unjudged = !verdict.known && !verdict.retry
-      const numbered = mergePrSteps(steps, args.pr)
+      const held = mergeHeld(args, repo, row, item, steps, !mode.preview)
+      const numbered = mergePrSteps(steps, args.pr).filter((number) => !held.has(number))
       const absorbed = absorbedIds(row).length > 0
-      const sole = unjudged && !absorbed ? soleOpenStep(steps) : null
+      const sole = unjudged && !absorbed ? soleOpenStep(steps, releasedSteps(args, repo, item)) : null
       const matched = sole === null ? numbered : [sole]
       const stepsDone = steps.every((step) => step.done || matched.includes(step.number))
       // 단계가 없는 항목은 끝났다는 근거가 없다. board-sync 의 미판정 경로처럼 단계가 하나 이상일 때만 닫는다
@@ -995,6 +1031,7 @@ function setBoardLegacy(args: Args, repo: string, item: string, verdict: Verdict
         args.pr,
         absorbed ? undefined : last ? null : noteLine(verdict.prs, verdict.specs),
         row["merged-pr"],
+        held,
       )
       // 번호 없는 단계는 항목을 닫을 때만 끝낸다. 닫지 않으면 지금처럼 둔다
       if (sole !== null && done) cmds.splice(cmds.length - 1, 0, { kind: "step", id: item, number: String(sole) })
@@ -1029,8 +1066,9 @@ function setBoardMilestone(args: Args, repo: string, item: string, stages: Stage
     (row, steps) => {
       const remaining = otherPrs(repo, row, args.pr, links)
       // 합친 항목은 마지막 PR 인지 보지 않고 이 PR 의 단계만 끝낸다. 남은 일이 없으면 board-sync 가 닫는다
+      const held = mergeHeld(args, repo, row, item, steps, !mode.preview)
       if (absorbedIds(row).length > 0)
-        return { cmds: absorbedMergeOps({ ...row, id: item }, steps, prStages(row, args.pr) ?? stages, args.pr, { doneAfter, remaining, kinds: eventKinds(row) }), value: "doing" as const }
+        return { cmds: absorbedMergeOps({ ...row, id: item }, steps, prStages(row, args.pr) ?? stages, args.pr, { doneAfter, remaining, kinds: eventKinds(row), held }), value: "doing" as const }
       const final = mode.allowClose && last && remaining.length === 0
       if (!mode.preview && last && remaining.length > 0) log(`pr 칸에 다른 PR ${remaining.join(", ")} 가 남아 마지막 PR 로 보지 않고 PR ${args.pr} 의 묶음만 끝낸다`)
       const ownStages = prStages(row, args.pr) ?? stages
@@ -1041,6 +1079,7 @@ function setBoardMilestone(args: Args, repo: string, item: string, stages: Stage
           note: isLast || last ? null : noteLine(verdict.prs, verdict.specs),
           remaining,
           kinds: eventKinds(row),
+          held,
         })
       let made = commands(final)
       if (mode.allowClose && !verdict.known && !verdict.retry) {

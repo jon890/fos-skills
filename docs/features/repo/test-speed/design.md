@@ -41,7 +41,9 @@ REQ8 의 검증 명령을 공통 지시서 틀에 바로 적지 않는 이유는
 | 도구 | 가진 곳 | 책임 |
 | --- | --- | --- |
 | 골라 돌리기 | 실행기와 [`test-select.ts`](../../../../scripts/test-runner/test-select.ts) | 바뀐 파일을 찾고 테스트를 고른다. orch 를 import 하지 않는다 |
-| 판단 | orch 의 [`core/test-times.ts`](../../../../skills/orch/scripts/core/test-times.ts) | 결과 파일 해석, 중앙값과 기준 판단, 주간 목록. 파일과 네트워크를 만지지 않는다 |
+| 요약 해석 | [`modules/test-summary.ts`](../../../../modules/test-summary.ts) | 실행기의 요약 파일 해석, 끝까지 돈 실행인지의 판단, shard 합치기. 판단과 갈래 시간 표가 함께 쓴다 |
+| 판단 | orch 의 [`core/test-times.ts`](../../../../skills/orch/scripts/core/test-times.ts) | JUnit 결과 해석, 중앙값과 기준 판단, 주간 목록. 파일과 네트워크를 만지지 않는다 |
+| 갈래 시간 표 | [`shard-times.ts`](../../../../scripts/test-runner/shard-times.ts) | CI shard 를 나누는 표를 다시 쓰고, 낡았는지 본다 |
 | 기록 | orch 의 [`lib/records/test-times.ts`](../../../../skills/orch/scripts/lib/records/test-times.ts) | 기록 파일 읽기와 쓰기, CI 조회, 보드 반영 |
 | 명령 | orch 의 [`orch-test-times.ts`](../../../../skills/orch/scripts/test-times/orch-test-times.ts) | 사람과 worker 가 부르는 `orch test-times` |
 | 전후 비교 | orch 의 [`bench.ts`](../../../../skills/orch/scripts/test-times/bench.ts) | 두 쪽을 번갈아 재고 표를 낸다. 기록 파일을 읽거나 쓰지 않는다 |
@@ -231,6 +233,14 @@ shard 마다 요약 파일 `summary.txt` 하나를 `test-times-<shard>` artifact
 
 타입 검사와 플러그인 테스트는 shard 와 나란히 도는 별도 job(`checks`)이 맡는다. 이 job 은 artifact 를 올리지 않는다. 몫 표시가 없는 요약이 섞이면 상주 루프가 그 실행을 끊긴 실행으로 보기 때문이다.
 
+### 갈래 시간 표
+
+CI 는 [`shard-times.json`](../../../../scripts/test-runner/shard-times.json) 의 파일별 시간으로 테스트를 두 shard 에 나눈다. 같은 표로 영역 대표 테스트도 고른다.
+
+`node scripts/test-runner/shard-times.ts` 가 `main` 에서 성공한 최근 CI 3회의 artifact 를 받아 파일마다 중앙값을 쓴다. 요약은 상주 루프와 같은 코드로 읽어, 끝 줄이 없거나 shard 가 빠진 실행은 건너뛴다. 실패한 파일의 시간은 쓰지 않는다.
+
+표는 사람이 다시 쓴다. 표에 없는 테스트 파일이 10% 를 넘으면 실행기가 다시 쓰는 명령을 한 줄로 알린다(DECISION16). 종료 코드는 바뀌지 않는다. 표 파일이 없는 저장소에는 알리지 않는다.
+
 ### 전후 비교
 
 ```bash
@@ -291,6 +301,16 @@ worker 의 검증을 골라 돌리기로 바꾸고 전체를 CI 에 맡긴 결�
 - DECISION12 전에는 `docs/contributing.md` 하나를 바꾸면 테스트 463개가 골라졌다(2026-12-24 측정). 파일 이름을 예외로 적는 방법은 새 목록이 생길 때마다 빠져서 고르지 않았다.
 - DECISION14 의 2초는 대표를 한 파일씩 돌아도 1~2분 안에 끝나게 정한 값이다. 대표가 느려지면 `QUICK_TEST_SEC` 를 낮춘다.
 - DECISION13 전에는 DECISION12 를 적용한 뒤에도 190개가 남았다(2026-12-24 측정). 실행기와 구조 검사가 테스트를 이름이나 폴더로 가리키기 때문이다.
+
+### 갈래 시간 표의 결정
+
+| ID | 결정 | 답 | 누가 | 근거 |
+| --- | --- | --- | --- | --- |
+| DECISION15 | 요약 해석이 두 벌일 때 남길 것 | 상주 루프의 해석을 `modules/` 로 옮겨 함께 쓴다 | 작성자 2026-12-28 | 표 쪽은 끊긴 실행의 일부 시간을 받아들였다 |
+| DECISION16 | 표가 낡았다고 알리는 비율 | 테스트 파일의 10% 넘게 표에 없을 때 | 작성자 2026-12-28 | 다시 쓴 직후는 0.2%, 지금은 42.6% 다 |
+
+- DECISION15: 두 해석은 끝 줄 없는 요약, 빠진 shard, 한 요약에서 실패하고 다른 요약에서 통과한 파일에 다른 답을 냈다. 모두 상주 루프의 답을 남겨 루프의 기록은 바뀌지 않는다. `scripts/` 를 import 할 수 없는 스킬과 orch 를 import 하지 않는 실행기가 함께 볼 자리가 `modules/` 다.
+- DECISION16: 표를 2026-12-14 에 다시 쓴 직후에는 562개 가운데 1개가 빠졌고, 8일 뒤 11.1%, 2026-12-28 에는 962개 가운데 410개였다. 다시 쓴 직후와 며칠 동안 더한 테스트에는 알리지 않는다. 시간만 바뀐 파일은 이 비율에 드러나지 않는다.
 
 ### 기록과 알림의 결정
 

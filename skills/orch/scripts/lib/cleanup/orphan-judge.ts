@@ -64,6 +64,16 @@ export function keptWhy(checks: Checks, verdict: Verdict): KeptWhy | null {
   return !ownerUnsure && busyNow(checks) ? "busy" : "unsure"
 }
 
+// 하루 셈(lib/cleanup/orphan-notice.ts)에서 남긴 것을 묶는 까닭. 남은 작업을 고친 파일(changes)과 커밋(commits)과 나머지로 더 나눈다
+export type KeptCause = KeptWhy | "changes" | "commits"
+
+// pushed 는 막은 커밋이 이 컴퓨터에만 있는 것은 아니라는 뜻이다(orphan-collect.ts 의 Target)
+export function keptCause(checks: Checks, verdict: Verdict, pushed: boolean): KeptCause | null {
+  const why = keptWhy(checks, verdict)
+  if (why !== "work") return why
+  return checks.changes?.state === "block" ? "changes" : checks.commits?.state === "block" && !pushed ? "commits" : "work"
+}
+
 export function judge(checks: Checks, { outside }: { outside: boolean }): Verdict {
   const rows = (Object.keys(CHECKS) as CheckName[]).map((name) => ({ kind: CHECKS[name], check: checks[name] ?? unknown(`확인하지 않았다(${name})`) }))
   const failed = rows.flatMap(({ kind, check }) => (check.state === "pass" ? [] : [{ kind, state: check.state, reason: check.reason }]))
