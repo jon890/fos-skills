@@ -1,5 +1,5 @@
 import { test, expect } from "claude-code/testing"
-import { START_PROMPT, DECIDE_PROMPT, NIGHT_PROMPT, WRAPUP_PROMPT, PR_LIMIT } from "../hooks/register.js"
+import { START_PROMPT, DECIDE_PROMPT, NIGHT_PROMPT, WRAPUP_PROMPT, PR_LIMIT, parsePullRequests, statusLine } from "../hooks/register.js"
 
 const BOARD = JSON.stringify({
   updatedAt: "2026-10-22T10:00:00+09:00",
@@ -1596,12 +1596,12 @@ test("기한이 지났거나 되돌리는 중이거나 PR 검사가 실패한 �
     CLOUD_BOARD,
   )
   const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
-  await until(async () => (await shownText(ui, "live-clouds")).includes("CI 실패"))
+  await until(async () => (await shownText(ui, "live-clouds")).includes("✗ 실패"))
   for (const key of ["item-a", "live-clouds"]) {
     const shown = await shownText(ui, key)
     expect(shown).toMatch(/late 작업  ·  기한 지남/)
     expect(shown).toMatch(/back 작업  ·  시작하지 못해 되돌리는 중/)
-    expect(shown).toMatch(/red 작업  ·  PR 열림  ·  \[PR #42\]  ·  CI 실패/)
+    expect(shown).toMatch(/red 작업  ·  PR 열림  ·  \[PR #42\]  ·  ✗ 실패 test/)
     expect(shown).not.toContain("optional 작업")
     expect(shown).not.toContain("fine 작업")
   }
@@ -1733,5 +1733,128 @@ test("창은 orch 가 정한 공유 보드 파일을 읽는다", async ($, on) =
   expect(await ui.find({ type: "Text", text: /단계 항목/ })).toBeTruthy()
   expect(await ui.find({ type: "Text", text: /주 checkout 항목/ })).toBeUndefined()
   expect(reads).not.toContain("/repo/.orch/board.json")
+  await ui.unmount()
+})
+
+// 검사 결과: 취소만 있으면 멈춤이고, 진짜 실패만 검사 이름을 빨갛게 쓴다. 네 자리가 같은 판정을 쓴다
+const check = (name: string, conclusion = "SUCCESS") => ({ name, conclusion })
+
+const checkedPr = (number: number, checks: object[], extra: object = {}) => ({
+  number,
+  title: "작업 " + number,
+  headRefName: "b" + number,
+  mergeStateStatus: "BLOCKED",
+  statusCheckRollup: checks,
+  ...extra,
+})
+
+const CANCELLED_SHARDS = [check("Tests shard 1", "CANCELLED"), check("Tests shard 2", "CANCELLED"), check("Checks", "CANCELLED")]
+const STOPPED_PR = checkedPr(61, [...CANCELLED_SHARDS, check("required", "FAILURE")])
+const BROKEN_PR = checkedPr(62, [check("quality", "FAILURE"), ...CANCELLED_SHARDS, check("required", "FAILURE")])
+const UNKNOWN_PR = checkedPr(63, [check("lint"), check("required", "FAILURE")])
+
+const checkBoard = (numbers: number[]) =>
+  JSON.stringify({
+    items: [
+      {
+        id: "a",
+        title: "첫째",
+        status: "doing",
+        next: "1. 구현",
+        "pr-rows": numbers.map((number, i) => ({ id: "r" + i, number: i + 1, name: "화면 " + number, status: "리뷰 대기", prs: [{ repo: "", number }] })),
+      },
+    ],
+  })
+
+// 빨간 글의 목록. 빨간 Text 안은 더 내려가지 않는다
+const redTexts = (node: Drawn | string): string[] => (typeof node === "string" ? [] : node.props?.color === "red" ? [textOf(node)] : node.children.flatMap(redTexts))
+
+// PR 하나가 보이는 세 자리(항목 아래 PR 줄, 열린 PR 상자, 클라우드 줄)를 그린 대로 돌려준다. row 는 pr-rows 안의 순서다
+const places = async (ui, number: number, row: number) =>
+  Promise.all(["pr-row-r" + row + "-with-prs", "pr-" + number, "cloud-job" + number].map(async (key) => (await ui.find({ type: "Box", key })) as Drawn))
+
+const startChecks = async ($, on, prs: { number: number }[], answer: (argv: string[]) => object | null = () => null) => {
+  const sessions = prs.map((pr) => cloudJob("job" + pr.number, "a", "pr-open", pr.number))
+  const run = cloudRun(() => ({ sessions }), prs)
+  await start($, on, (argv) => (answer(argv) as ReturnType<typeof run>) ?? run(argv), checkBoard(prs.map((pr) => pr.number)))
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
+  await until(async () => Boolean(await ui.find({ type: "Box", key: "pr-" + prs[0].number })))
+  await until(async () => Boolean(await ui.find({ type: "Box", key: "live-clouds" })))
+  await ui.press({ key: "fold-live-clouds-rows" })
+  return ui
+}
+
+test("취소 여럿과 required 실패만 있으면 네 자리 모두 검사 멈춤이고 빨강이 없다", async ($, on) => {
+  const ui = await startChecks($, on, [STOPPED_PR])
+  for (const place of await places(ui, 61, 0)) {
+    expect(textOf(place)).toContain("검사 멈춤")
+    expect(textOf(place)).not.toContain("실패 quality")
+    expect(textOf(place)).not.toContain("✗")
+    expect(textOf(place)).not.toContain("머지 가능")
+    expect(redTexts(place)).toEqual([])
+  }
+  expect((await ui.find({ type: "Text", text: /^검사 멈춤$/ }))?.props.dimColor).toBe(true)
+  expect(await shownText(ui, "pr-61")).toContain("CI 0/4 · 취소 3")
+  expect(await shownText(ui, "live-prs")).toContain("머지 가능 0")
+  expect(statusLine([], { prs: parsePullRequests(JSON.stringify([STOPPED_PR])) })).toBe("PR 1   /board")
+  // 접으면 멈춘 작업은 한 줄로 남지 않는다
+  await ui.press({ key: "fold-live-clouds-rows" })
+  expect(await shownText(ui, "live-clouds")).not.toContain("job61 작업")
+  await ui.unmount()
+})
+
+test("진짜 실패 하나와 취소 여럿이면 네 자리 모두 그 검사 이름만 빨갛게 쓴다", async ($, on) => {
+  const ui = await startChecks($, on, [BROKEN_PR])
+  const [row, box, cloud] = await places(ui, 62, 0)
+  for (const place of [row, box, cloud]) {
+    expect(redTexts(place)).toEqual(["✗ 실패 quality"])
+    expect(textOf(place)).not.toContain("검사 멈춤")
+  }
+  expect(statusLine([], { prs: parsePullRequests(JSON.stringify([BROKEN_PR])) })).toBe("PR 1(CI 실패 1)   /board")
+  // 접어도 실패한 작업은 남는다
+  await ui.press({ key: "fold-live-clouds-rows" })
+  expect(await shownText(ui, "live-clouds")).toContain("job62 작업")
+  await ui.unmount()
+})
+
+test("required 만 실패하고 취소가 없으면 실패이고, 네 자리의 수와 말이 같다", async ($, on) => {
+  const prs = [STOPPED_PR, BROKEN_PR, UNKNOWN_PR]
+  const ui = await startChecks($, on, prs)
+  const said = [[], ["✗ 실패 quality"], ["✗ 실패 required"]]
+  for (const [i, pr] of prs.entries()) {
+    for (const place of await places(ui, pr.number, i)) expect(redTexts(place)).toEqual(said[i])
+  }
+  const failing = said.filter((one) => one.length > 0).length
+  expect(statusLine([], { prs: parsePullRequests(JSON.stringify(prs)) })).toBe("PR 3(CI 실패 " + failing + ")   /board")
+  await ui.unmount()
+})
+
+test("초안이어도 멈춤과 실패를 가리지 않는다", async ($, on) => {
+  const prs = [
+    { ...STOPPED_PR, isDraft: true },
+    { ...BROKEN_PR, isDraft: true },
+  ]
+  const ui = await startChecks($, on, prs)
+  for (const place of (await places(ui, 61, 0)).slice(0, 2)) {
+    expect(textOf(place)).toMatch(/초안\s+·\s+검사 멈춤/)
+    expect(redTexts(place)).toEqual([])
+  }
+  for (const place of (await places(ui, 62, 1)).slice(0, 2)) {
+    expect(textOf(place)).toMatch(/초안\s+·\s+✗ 실패 quality/)
+    expect(redTexts(place)).toEqual(["✗ 실패 quality"])
+  }
+  await ui.unmount()
+})
+
+test("멈춘 PR 아래에는 큐의 머지 가능 줄과 체크 실패 대기 줄을 붙이지 않는다", async ($, on) => {
+  const stopped = (number: number) => ({ ...STOPPED_PR, number, headRefName: "b" + number })
+  const queue = { "61": { place: "ready" }, "64": { place: "out", reason: "CI failed" }, "65": { place: "out", reason: "지시서 보류: 사람" } }
+  const ui = await startChecks($, on, [stopped(61), stopped(64), stopped(65)], (argv) =>
+    argv.some((arg) => arg.endsWith("/merge-queue.ts")) ? { exitCode: 0, stdout: JSON.stringify({ enabled: true, running: true, prs: queue, error: null }), stderr: "" } : null,
+  )
+  await until(async () => (await shownText(ui, "pr-65")).includes("지시서 보류"))
+  expect(await shownText(ui, "pr-61")).not.toContain("머지 가능")
+  expect(await shownText(ui, "pr-64")).not.toContain("체크 실패")
+  expect(await shownText(ui, "pr-65")).toContain("대기: 지시서 보류")
   await ui.unmount()
 })
