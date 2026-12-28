@@ -163,6 +163,34 @@ export function registeredCheckouts(): { ok: true; repos: string[] } | { ok: fal
   return { ok: true, repos: uniqueCheckouts(paths.filter((path) => path !== null)) }
 }
 
+// 자기 저장소, 담당 저장소, 등록한 Run 의 대기를 다시 볼 수 있는 루프의 Run 목록이다
+export function launchLoopRuns(repo: string, rootOverride?: string): string[] {
+  const loop = loopStatus(repo, Date.now(), rootOverride)
+  if (!loop.alive) return []
+  const runs = registeredRuns(repo, rootOverride).map((entry) => entry.run)
+  return runs.length > 0 ? runs : loop.state.run ? [loop.state.run] : []
+}
+
+// 사용자 지정 작업 폴더의 대기는 그 폴더를 쓰는 루프나 등록한 Run 의 루프가 맡는다
+export function otherLaunchLoop(repo: string, run?: string, customRoot = false): boolean | null {
+  const listed = registeredCheckouts()
+  if (!listed.ok) return null
+  let skipped = false
+  for (const via of listed.repos) {
+    if (via === repo && !customRoot) continue
+    const found = visitOther(
+      via,
+      () => {
+        const runs = launchLoopRuns(via)
+        return (run !== undefined && runs.includes(run)) || (!customRoot && runs.length > 0 && coveredRepos(via).includes(repo))
+      },
+      () => void (skipped = true),
+    )
+    if (found) return true
+  }
+  return skipped ? null : false
+}
+
 // ORCH_DIR 은 호출한 저장소 설정이다. 다른 저장소의 등록은 그 주 checkout 의 기본 루트에서 읽는다. 작업 폴더를 정하지 못한 저장소는 건너뛰고 한 줄로 알린다.
 // 건너뛴 저장소가 있어도, 목록을 읽지 못한 때처럼 null 이다. 여기서 시작을 거절하면 관계없는 저장소 하나가 막혀도 이 컴퓨터의 루프를 모두 시작하지 못한다
 export function otherLoopRepo(repo: string, run: string): string | null {

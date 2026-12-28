@@ -424,7 +424,7 @@ const LOOKUP_MS = 10_000
 // 한 틱의 조회. 한 번 시간을 넘기면 Orca 가 응답하지 않는 것으로 보고 나머지 조회를 다음 틱으로 미룬다.
 // postponed 를 주면 앞 틱에서 시간을 넘긴 확인을 바로 하지 않고 거기에 모은다. 부른 쪽이 다른 확인을 모두 마친 뒤 since 가 이른 것부터 부른다.
 // 한 터미널이 계속 시간을 넘겨도 그 뒤의 Run 과 저장소가 틱마다 미뤄지지 않게 한다
-export type LookupRound = { timedOut: boolean; postponed?: { repo: string; since: string; check: () => Promise<unknown> }[] }
+export type LookupRound = { timedOut: boolean; postponed?: { repo: string; root?: string; since: string; check: () => Promise<unknown> }[] }
 
 // 끊긴 것으로 보이는 실행. Orca 가 배정만 버리고 에이전트는 계속 돌 수 있어 worker-state.ts 의 judge 처럼 화면을 본다.
 // judge 와 달리 화면을 읽지 못하면 끊긴 것으로 보지 않는다. 다른 컴퓨터의 실행(server 칸이 있는 행도)은 터미널 칸이 비어 오고 여기서 화면을 볼 수 없어 늘 모르는 것이다.
@@ -556,7 +556,7 @@ export async function reconcileWaitingAssignments(repo: string, run: string, rea
   const judged = await settle(pending, (current) => (current.lookup_timed_out_at ? { timedOut: true } : round))
   const late = judged.flatMap((entry) => {
     const since = entry.current.lookup_timed_out_at
-    return since && entry.outcome === "unknown" ? [{ repo, since, check: () => settle([entry], () => round) }] : []
+    return since && entry.outcome === "unknown" ? [{ repo, root: process.env.ORCH_DIR, since, check: () => settle([entry], () => round) }] : []
   })
   if (round.postponed) round.postponed.push(...late)
   else await checkPostponed(late, round, (entry) => entry.check())
