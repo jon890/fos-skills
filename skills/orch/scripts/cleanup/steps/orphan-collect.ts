@@ -1,4 +1,4 @@
-// 주인 없는 워크트리와 브랜치를 판정할 값을 모은다. 읽기만 한다(origin 의 기준 브랜치 fetch 는 한다. 임시 워크트리가 있으면 origin 의 브랜치를 전용 자리에도 받는다).
+// 주인 없는 워크트리와 브랜치를 판정할 값을 모은다. 읽기만 한다(origin 의 기준 브랜치 fetch 는 한다. 임시 워크트리나 기준에 없는 커밋이 있으면 origin 의 브랜치를 전용 자리에도 받는다).
 // 대상은 주 checkout 을 뺀 브랜치 워크트리와, 어느 워크트리도 쓰지 않는 로컬 브랜치, 임시 워크트리다. 기준, release/*, 열린 PR 의 base 는 뺀다.
 // 임시 워크트리는 브랜치 없는 워크트리에서 리뷰와 검증 워크트리(worktrees.ts 가 지운다)를 뺀 나머지다. 커밋은 기준이 아니라 원격에 있는지 본다(lib/cleanup/temp-commits.ts).
 // develop, staging 처럼 오래 쓰는 브랜치와 저장소의 기본 브랜치도 뺀다(prs.ts 의 longLivedReason). 사람이 이름을 준 확인(only)은 빼지 않는다.
@@ -13,11 +13,12 @@ import { classifyIgnored, ignoresFolder, inScratch, REBUILDABLE_DIRS, REBUILDABL
 import { defaultRunner, finishedReclaims, orphanContainers, reclaimCandidates, sharedProjects } from "../../lib/cleanup/docker.ts"
 import { brokenOwnerRecords } from "../../lib/cleanup/owner-records.ts"
 import { nestedReposCheck } from "../../lib/cleanup/nested-repos.ts"
+import { bundlesLocal, keptRef, type Save } from "../../lib/cleanup/orphan-bundle.ts"
 import { holderRows, idleShellVerdict, loginShell } from "../../lib/cleanup/idle-shells.ts"
 import { dedicatedFolder } from "../../lib/cleanup/orphan-repos.ts"
 import { block, CHECKS, judge, PASS, unknown, worst, type Check, type CheckName, type Checks, type Verdict } from "../../lib/cleanup/orphan-judge.ts"
 import { blocker, listedTerminals, LookupError, rowHandles, workerWorktree, type WorkerRow } from "../../lib/cleanup/ownership.ts"
-import { commitOnRemote, fetchRemoteHeads, lastMove, LEFT_MAX, localCommits } from "../../lib/cleanup/temp-commits.ts"
+import { commitOnRemote, fetchRemoteHeads, lastMove, LEFT_MAX, localCommits, onRemoteBranch, type RemoteCheck } from "../../lib/cleanup/temp-commits.ts"
 import { cutDispatches, endingOf, type Ending } from "../../lib/cleanup/temp-judge.ts"
 import { tempRecordAt } from "../../lib/cleanup/temp-records.ts"
 import type { TempRecord } from "../../lib/cleanup/temp-worktrees.schema.ts"
@@ -92,6 +93,9 @@ export type Target = {
   lost: string[]
   // 이 워크트리에만 있는 ref 와 그 커밋(lib/cleanup/worktree-refs.ts). 없으면 빈 글이다
   refs: string
+  // 기준 브랜치에 없어 지우기 전에 보관할 커밋(lib/cleanup/orphan-bundle.ts). 브랜치의 끝과, 워크트리와 함께 사라지는 전용 ref 와 브랜치 밖의 커밋이다.
+  // squash 머지처럼 같은 변경이 기준에 있는 끝 커밋과 임시 워크트리의 커밋은 넣지 않는다. 직전 확인(recheck)에서는 비어 있다
+  saves: Save[]
   fingerprint: string
 }
 
@@ -106,14 +110,14 @@ export type CollectInput = {
   cutBefore?: (key: string) => readonly string[]
   // 이 대상만 본다(cleanup discard, orphan-delete.ts)
   only?: { path?: string; branch?: string }
-  // 판정한 뒤 지우기 직전의 확인(orphan-delete.ts). only 와 함께 쓴다. 커밋이 어디에 있는지는 원격에 다시 묻지 않고 끝 커밋과 워크트리 전용 ref 가 판정 때와 같은지만 본다.
+  // 판정한 뒤 지우기 직전의 확인(orphan-delete.ts). only 와 함께 쓴다. 커밋이 어디에 있는지는 다시 묻지 않고 끝 커밋과 워크트리 전용 ref 가 판정 때와 같은지만 본다. 원격에만 있는 커밋은 orphan-delete.ts 가 보관하면서 새로 확인한다.
   // 오래 쓰는 브랜치는 only 여도 뺀다
   recheck?: { tip: string; refs: string }
   // 폴더가 사라진 워크트리의 브랜치를 워크트리 없는 브랜치의 조건으로 판정한다. prune 하지 않는 다른 저장소(--other-repo)에서 쓴다
   missingAsBranch?: boolean
   // 저장소 폴더 안의 `verify-` 워크트리를 건너뛴다. 쓰는 중인지 알 수 없는 다른 저장소(--other-repo)에서 쓴다
   skipVerify?: boolean
-  // 안에 든 다른 저장소, 워크트리 전용 ref, 브랜치 밖의 커밋, 읽지 못한 주인 기록을 보지 않는다. 사람이 보고 버리는 discard 만 쓴다. 그 확인값과 거부하는 조건은 이것들에 달라지지 않는다
+  // 안에 든 다른 저장소, 워크트리 전용 ref, 브랜치 밖의 커밋, 기준에 없는 커밋이 원격의 다른 브랜치에 있는지, 읽지 못한 주인 기록을 보지 않는다. 사람이 보고 버리는 discard 만 쓴다. 그 확인값과 거부하는 조건은 이것들에 달라지지 않는다
   skipUnseen?: boolean
 }
 
@@ -334,7 +338,7 @@ export async function collectOrphans({
   const processes = once("프로세스", psRows)
   // 이름만 적으면 이름이 같은 태그를 받고 origin/<기준> 은 옛 커밋으로 남는다
   const fetched = once("origin fetch", () => (fetchBase(repo, base).code === 0 ? true : null))
-  // 임시 워크트리가 있을 때만 부른다
+  // 임시 워크트리나 기준에 없는 커밋이 있을 때만 부른다
   const heads = once("origin 의 브랜치", () => {
     const failed = fetchRemoteHeads(repo)
     if (failed) throw new Error(failed)
@@ -381,6 +385,7 @@ export async function collectOrphans({
       sequence: null,
       lost: [],
       refs: "",
+      saves: [],
       fingerprint: "",
     }
     targets.push(target)
@@ -482,16 +487,30 @@ export async function collectOrphans({
       } else {
         checks.stash = stashCheck(stashes, branch)
         checks.commits = recheck ? tipCheck(tip, recheck.tip) : commitsCheck(repo, base, branch, tip, prs, fetched)
+        // 기준에 없는 커밋도 지금 원격의 브랜치에 있으면 잃지 않는다. 기준을 받지 못했으면 원격도 확인할 수 없다.
+        // 폴더가 사라진 워크트리는 고친 파일이 없는지 알 수 없고, 옮긴 것이면 등록을 지웠을 때 git worktree repair 로 살릴 수 없어 넣지 않는다
+        if (!recheck && !skipUnseen && !missing && checks.commits.state !== "pass" && tip && fetched().ok) {
+          const got = heads()
+          const seen: RemoteCheck = got.ok ? onRemoteBranch(repo, tip) : { on: null, why: got.reason }
+          if (seen.on === null) checks.commits = unknown(seen.why)
+          else if (seen.on || (checks.commits.state === "block" && bundlesLocal(repo))) {
+            target.saves.push({ sha: tip, ref: `refs/heads/${branch}`, local: !seen.on })
+            checks.commits = PASS
+          }
+        }
         const ahead = git(repo, "rev-list", "--count", `origin/${base}..refs/heads/${branch}`)
         target.ahead = ahead.code === 0 ? Number(ahead.out) : null
       }
       if (path !== null && !skipUnseen) {
         const own = worktreeRefs(repo, path, missing)
         target.refs = own.ok ? own.refs.map(({ sha, name }) => `${sha} ${name}`).join("\n") : ""
-        const kept = (sha: string) => {
-          if (!temp && isAncestor(repo, sha, `refs/remotes/origin/${base}`) === true) return { on: true as const }
+        const kept = (sha: string): RemoteCheck => {
+          if (!temp && isAncestor(repo, sha, `refs/remotes/origin/${base}`) === true) return { on: true }
           const got = heads()
-          return got.ok ? commitOnRemote(repo, sha) : { on: null, why: got.reason }
+          const seen: RemoteCheck = got.ok ? commitOnRemote(repo, sha) : { on: null, why: got.reason }
+          if (temp || recheck || seen.on === null || (!seen.on && !bundlesLocal(repo))) return seen
+          if (!target.saves.some((save) => save.ref === keptRef(sha))) target.saves.push({ sha, ref: keptRef(sha), local: !seen.on })
+          return { on: true }
         }
         const same = recheck && (target.refs === recheck.refs ? PASS : unknown("판정한 뒤 이 워크트리에만 있는 ref 가 바뀌었다"))
         checks.commits = worst(checks.commits!, !own.ok ? unknown(own.reason) : (same ?? ownRefsCheck(own.refs, kept)))

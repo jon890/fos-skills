@@ -592,6 +592,7 @@ describe("지우지 않는 것", () => {
     world.stashes.push("WIP on stashed: 1234567 고치던 것")
     const other = worktree("other-base")
     fx.prs["other-base"] = ["MERGED", git("-C", other, "rev-parse", "HEAD"), false, "feature/parent"]
+    git("-C", fx.repo, "push", "-q", "origin", "--delete", "other-base")
     git("-C", fx.repo, "worktree", "remove", other)
     await planned()
     const out = await sweep()

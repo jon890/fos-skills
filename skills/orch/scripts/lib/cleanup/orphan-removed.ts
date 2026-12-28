@@ -71,10 +71,10 @@ export function noteRemoved(repo: string, item: RemovedItem): void {
   saveRemoved(repo, [...pendingRemoved(repo), item])
 }
 
-function itemText(repo: string, { path, branch, tip, reason, branch_left }: RemovedItem): string {
+function itemText(repo: string, { path, branch, tip, reason, branch_left, restore }: RemovedItem): string {
   const what = path ? `${path}${branch ? ` (브랜치 ${branch})` : ""}` : `브랜치 ${branch}`
-  const restore = branch && !branch_left ? `\n  되살리기: git -C ${shQuote(repo)} branch ${shQuote(branch)} ${tip}` : ""
-  return `- ${what}: 끝 커밋 ${tip}\n  이유: ${reason}${restore}`
+  const command = restore ?? (branch && !branch_left ? `git -C ${shQuote(repo)} branch ${shQuote(branch)} ${tip}` : "")
+  return `- ${what}: 끝 커밋 ${tip}\n  이유: ${reason}${command && `\n  되살리기: ${command}`}`
 }
 
 // 적어 둔 것을 보내고 보낸 수를 돌려준다. run 은 그 저장소에서 도는 루프의 주 Run 이고, 루프가 꺼진 저장소면 null 이라 메인을 다시 찾는다.
