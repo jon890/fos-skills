@@ -154,12 +154,21 @@ async function waitFor<T>(read: () => Promise<T>, ready: (value: T) => boolean) 
   return value
 }
 
+// 접힌 항목을 「자세히」 로 펼친다. 보드를 새로 열면 다시 접힌다
+async function openItem(ui, ...ids: string[]) {
+  for (const id of ids) {
+    await waitFor(() => ui.find({ type: "Button", key: "fold-" + id + "-detail" }), Boolean)
+    await ui.press({ key: "fold-" + id + "-detail" })
+  }
+}
+
 type Node = { props: { key?: string }; children: (Node | string)[] }
 const visibleText = (node: Node | string | undefined): string => (typeof node === "string" ? node : node?.children?.map(visibleText).join("") || "")
 
-test("접힌 좁은 보드에서 실제 활동과 답변 대기를 구분하고 두 단추가 같은 터미널로 이동한다", async ($, on) => {
+test("좁은 보드의 펼친 항목에서 실제 활동과 답변 대기를 구분하고 두 단추가 같은 터미널로 이동한다", async ($, on) => {
   const { state, switches, toasts, scheduled } = await start($, on)
   const ui = await $.ui.mount(PANE)
+  await openItem(ui, "a")
   const item = (id: string) => ui.find({ type: "Box", key: "item-" + id })
   const first = await waitFor(
     () => item("a"),
@@ -192,6 +201,7 @@ test("접힌 좁은 보드에서 실제 활동과 답변 대기를 구분하고 
 test("작업 중 표시는 단계 본문과 터미널 이동 사이를 한 칸씩 띄우고, 뒤의 단계 수에는 그 한 칸을 더하지 않는다", async ($, on) => {
   await start($, on)
   const ui = await $.ui.mount(PANE)
+  await openItem(ui, "a")
   const steps = await waitFor(
     () => ui.find({ type: "Box", key: "a-activity-1" }),
     (node) => visibleText(node).includes("작업 중"),
@@ -212,6 +222,7 @@ test("세션 시작 훅 없이 연 대화형 보드에서 작업 중 표시가 �
   const { frames, calls } = await start($, on, true, BOARD, { startSession: false })
   expect(frames).toHaveLength(0)
   const ui = await $.ui.mount({ ...PANE, surface: "desktop" })
+  await openItem(ui, "a")
   const badge = (mark: string) => ui.find({ type: "Text", text: mark + " 작업 중" })
   expect(await waitFor(() => badge("·"), Boolean)).toBeTruthy()
   expect(frames).toHaveLength(1)
@@ -296,15 +307,18 @@ test(
 test("사용자가 답하면 두 단계가 함께 일하고 워커 조회가 끊기면 이전 표시가 사라진다", async ($, on) => {
   const { state } = await start($, on)
   const ui = await $.ui.mount(PANE)
+  await openItem(ui, "a")
   const item = () => ui.find({ type: "Box", key: "item-a" })
   expect(visibleText(await waitFor(item, (node) => visibleText(node).includes("답 기다림")))).toContain("답 기다림")
   state.approved = true
   await $.command.run({ command: "board" })
+  await openItem(ui, "a")
   const dev = () => ui.find({ type: "Box", key: "a-activity-2" })
   expect(visibleText(await waitFor(dev, (node) => visibleText(node).includes("작업 중")))).toContain("개발● 작업 중")
   expect(visibleText(await ui.find({ type: "Box", key: "a-activity-1" }))).toContain("스펙● 작업 중")
   state.broken = true
   await $.command.run({ command: "board" })
+  await openItem(ui, "a")
   expect(visibleText(await waitFor(item, (node) => !visibleText(node).includes("작업 중")))).not.toContain("작업 중")
   expect(await ui.find({ type: "Button", key: "terminal-open-a-w-0" })).toBeUndefined()
   await ui.unmount()
@@ -323,6 +337,7 @@ test("직접 확인한 머지 차례만 접힌 보드에 보이고 다음 조회
   const board = JSON.stringify({ items: [{ ...first, pr: 41, stages: "merge=2" }, queueItem("workerless", 42), queueItem("waiting", 43)] })
   const { state, scheduled } = await start($, on, false, board)
   const ui = await $.ui.mount(PANE)
+  await openItem(ui, "a", "workerless")
   const item = (id: string) => ui.find({ type: "Box", key: "item-" + id })
   const workerless = () => item("workerless")
   const direct = await waitFor(workerless, (node) => visibleText(node).includes("작업 중"))
@@ -338,15 +353,18 @@ test("직접 확인한 머지 차례만 접힌 보드에 보이고 다음 조회
 
   state.queue = "inferred"
   await $.command.run({ command: "board" })
+  await openItem(ui, "a", "workerless")
   expect(visibleText(await waitFor(workerless, (node) => !visibleText(node).includes("작업 중")))).not.toContain("작업 중")
   expect(await ui.find({ type: "Button", key: "terminal-open-a-activity-1" })).toBeTruthy()
 
   state.queue = "direct"
   state.broken = true
   await $.command.run({ command: "board" })
+  await openItem(ui, "a", "workerless")
   expect(visibleText(await waitFor(workerless, (node) => visibleText(node).includes("작업 중")))).toContain("작업 중")
   state.queue = "failed"
   await $.command.run({ command: "board" })
+  await openItem(ui, "a", "workerless")
   expect(visibleText(await waitFor(workerless, (node) => !visibleText(node).includes("작업 중")))).not.toContain("작업 중")
   await ui.unmount()
 })

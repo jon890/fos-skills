@@ -40,7 +40,7 @@ public:
 - public: 이 작업의 GitHub 이슈에 그대로 공개된다. 처음 보는 사람이 무엇을 하는 일인지 알게 쓰고, 비공개 이름과 운영 정보는 적지 않는다. 지시서의 다른 글은 이슈에 옮기지 않는다. 이슈를 만들지 않는 저장소나 이슈가 이미 있는 항목이면 지운다.
 필요할 때만 더하는 칸
 - merge: {draft: <이유>} 는 다른 배포를 기다려야 하는 PR 을 Draft 로 연다. ready_when: <조건> 과 pr-ready 허락을 함께 쓰면 worker 가 조건을 확인해 Ready 로 바꾼다. 사람이 머지하면 merge: {by: human}.
-- merge: {verification: <이유>} 는 구현하지 않은 담당자가 독립 검증을 통과시키기 전까지 이 PR 을 머지하지 않게 한다. 띄울 때 등록되고, 검증은 templates/spec-verify.md 로 따로 맡긴다(orch verification --help). 클라우드에 맡기는 일에도 쓴다. 검증은 맥에서 한다.
+- merge: {verification: <이유>} 는 구현하지 않은 담당자가 독립 검증을 통과시키기 전까지 이 PR 을 머지하지 않게 한다. 띄울 때 등록되고, 검증은 templates/spec-verify.md 로 따로 맡긴다(orch verification --help). 클라우드에 맡기는 일에도 쓴다. 검증은 맥에서 한다. 출근한 동안 Codex 대신 Claude 로 시작하는 일은 이 칸이 있으면 할 일이 적어도 Opus 로 뜬다.
 - merge: {no_verification: <이유>} 는 독립 검증이 필요 없다고 미리 고른다. cloud: only 에만 쓰고 verification 과 함께 쓰지 않는다. 클라우드 세션은 스스로 고를 수 없어, 두 칸이 모두 없으면 그 PR 은 자동 머지되지 않는다. 삭제, 저장 형식, 머지 판정, 권한, 비밀값을 다루는 일은 verification 을 쓴다.
 - follow_up: true 는 같은 브랜치에 뒤이을 PR 이 있다는 뜻이다. pr_base 는 PR 의 기준 브랜치다.
 - reserve: {requests: [{kind: sql, module: <모듈>, name: <영문 이름>}]} 는 마이그레이션(sql, java)과 번호 붙은 ADR(adr)의 번호를 띄울 때 잡는다. 저장소 설정 migrations.out_of_order 를 켜지 않은 저장소에서는 Flyway out-of-order 도 켜지 않는다.

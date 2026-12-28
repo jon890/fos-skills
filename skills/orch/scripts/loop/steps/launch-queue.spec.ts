@@ -2351,7 +2351,7 @@ async function coveredTick(over: { runList?: boolean; workers?: Record<string, u
   }
   const refuse: Runner = () => failed
   const runner: Runner = (argv, opts = {}) =>
-    argv[0] === "orca" ? orca(argv.slice(1)) : argv[0] === "ps" ? { ...failed, code: 0, stdout: "Mon Dec 14 00:00:00 2026 node x\n" } : repoGit(refuse)(argv, opts)
+    argv[0] === "orca" ? orca(argv.slice(1)) : argv[0] === "ps" ? { ...failed, code: 0, stdout: "Mon Dec 14 00:00:00 2026 node orch-loop.ts --foreground\n" } : repoGit(refuse)(argv, opts)
   process.env.ORCA = "orca"
   const ctx = { repo, primary: "run_a", runs: [{ run: "run_a", specsDir: null }], previous: {}, ...over.ctx } as unknown as StepContext
   const step = await withRun(runner, () =>

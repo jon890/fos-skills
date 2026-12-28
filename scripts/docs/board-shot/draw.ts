@@ -62,21 +62,33 @@ export function cellWidth(text: string): number {
   return [...text].reduce((sum, char) => sum + (/[\u1100-\u115f\u2e80-\u303e\u3041-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6]/.test(char) ? 2 : 1), 0)
 }
 
-// 보드 창에서 자를 자리. overview 는 전체 진행률 줄부터, progress 는 진행 중 상자의 위 테두리부터 진행 중 상자의 아래 테두리까지다.
+// 보드 창에서 자를 자리. overview 는 지금 볼 것 상자부터 맨 아래 단축키 줄까지, progress 는 진행 중 상자의 위 테두리부터 아래 테두리까지다.
 // 대화와 창을 나누는 첫 세로줄 다음 칸이 왼쪽 끝이다. 창이나 상자를 찾지 못하면 오류를 낸다
+// full 은 고치기 전 화면에도 쓰므로 상자 이름을 보지 않고 창에서 글자가 있는 줄을 모두 담는다
 export function cropOf(lines: string[], scene: Scene): Crop {
   const pane = lines.map((text) => (text.includes("│") ? text.slice(text.indexOf("│") + 1) : ""))
-  const box = pane.findIndex((text) => /진행 중\s+\d/.test(text))
+  if (scene === "full") {
+    if (!pane.some((text) => text.includes("작업 중"))) throw new Error("보드가 worker 조회를 마치기 전에 찍혔다. 다시 돌린다")
+    const written = (text: string) => text.trim() !== ""
+    const top = pane.findIndex(written)
+    const end = pane.findLastIndex(written)
+    const line = lines[top]
+    const left = cellWidth(line.slice(0, line.indexOf("│"))) + 1
+    return { top, end, left, right: left + Math.max(...pane.map((text) => cellWidth(text.trimEnd()))) }
+  }
+  const box = pane.findIndex((text) => /│ 진행 중 {2}\d/.test(text)) // 수 한 줄의 「진행 중 2」 와 가린다
   if (box < 0) throw new Error("화면에 보드의 진행 중 칸이 없다")
-  // worker 와 터미널 조회가 끝나야 붙는 표시다
-  if (!pane.some((text) => text.includes("작업 중")) || !pane.some((text) => text.includes("터미널 이동"))) throw new Error("보드가 worker 조회를 마치기 전에 찍혔다. 다시 돌린다")
-  let top = scene === "overview" ? pane.findIndex((text) => text.includes("전체 진행률")) : box
-  if (top < 0) throw new Error("화면에 전체 진행률 줄이 없다")
-  if (scene === "progress") while (top >= 0 && !pane[top].includes("╭")) top -= 1
-  const end = pane.findIndex((text, at) => at > box && text.includes("╰"))
-  if (top < 0 || end < 0) throw new Error("진행 중 칸의 테두리가 화면 밖으로 잘렸다. 줄 수를 늘린다")
+  // worker 와 터미널 조회가 끝나야 붙는 표시다. 「터미널 이동」 은 펼친 항목에만 있다
+  const ready = scene === "overview" ? ["작업 중"] : ["작업 중", "터미널 이동"]
+  if (!ready.every((word) => pane.some((text) => text.includes(word)))) throw new Error("보드가 worker 조회를 마치기 전에 찍혔다. 다시 돌린다")
+  let top = scene === "overview" ? pane.findIndex((text) => text.includes("지금 볼 것")) : box
+  if (top < 0) throw new Error("화면에 지금 볼 것 상자가 없다")
+  while (top >= 0 && !pane[top].includes("╭")) top -= 1
+  const bottom = pane.findIndex((text, at) => at > box && text.includes("╰"))
+  const end = scene === "overview" ? pane.findLastIndex((text) => text.includes("작성자: ")) : bottom
+  if (top < 0 || bottom < 0 || end < bottom) throw new Error("진행 중 칸의 테두리나 단축키 줄이 화면 밖으로 잘렸다. 줄 수를 늘린다")
   const left = cellWidth(lines[box].slice(0, lines[box].indexOf("│"))) + 1
-  return { top, end, left, right: left + cellWidth(pane[end].trimEnd()) }
+  return { top, end, left, right: left + cellWidth(pane[bottom].trimEnd()) }
 }
 
 function pageOf(ansi: Buffer, vendor: string, size: Size): string {

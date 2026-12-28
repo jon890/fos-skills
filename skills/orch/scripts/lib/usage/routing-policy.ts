@@ -163,7 +163,19 @@ export function routingRecommendation(snapshot: Snapshot | null, row: string | n
   const chosen = row && rows.includes(row) ? row : row && !fallback ? null : (rows[0] ?? null)
   const stored = snapshot?.rows.find((entry) => entry?.id === chosen)
   const { id: _id, candidates: saved, ...policy } = stored ?? holdRow(chosen ?? "", undefined, null)
-  const candidates = [...(saved ?? [])].sort((a, b) => (a.rank ?? Infinity) - (b.rank ?? Infinity) || compareCandidate(a, b))
+  const main = policy.default_candidate
+  const isMain = (candidate: PolicyCandidate) => main !== null && sameCandidate(candidate, main)
+  // 순위가 있으면 순위대로고 같은 순위는 이름 순이다. 순위가 없으면 지금 일을 맡는 기본 후보, 실적이 많은 후보 순이고, 고를 수 없는 후보는 맨 뒤다
+  const candidates = [...(saved ?? [])].sort(
+    (a, b) =>
+      (a.rank ?? Infinity) - (b.rank ?? Infinity) ||
+      (a.rank === null || a.rank === undefined ? 0 : compareCandidate(a, b)) ||
+      Number(b.eligible) - Number(a.eligible) ||
+      Number(isMain(b)) - Number(isMain(a)) ||
+      (b.merged ?? 0) - (a.merged ?? 0) ||
+      (b.prs ?? 0) - (a.prs ?? 0) ||
+      compareCandidate(a, b),
+  )
   const recommendations = candidates.filter(({ rank }) => rank === 1)
   const tableDefault = rowWorkers(table, chosen)[0]
   return {

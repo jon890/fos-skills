@@ -1,10 +1,12 @@
 // orch worker wait-list / wait-drop 의 진입점이다. 대기 목록은 lib/launch/launch-queue.ts 가 소유한다.
 import { parseArgs } from "node:util"
 import { mainCheckout } from "../lib/git.ts"
+import { swapText } from "../lib/cloud/records.ts"
 import { dropLaunchWait, heldText, launchWaits } from "../lib/launch/launch-queue.ts"
 import { renderHelp, usageLine } from "../lib/help/format.ts"
 import { WAIT_DROP, WAIT_LIST } from "../lib/help/worker.ts"
 import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
+import { withRepoReads } from "../lib/machine/work-repo.ts"
 
 export async function main([command, ...args]: string[]): Promise<number> {
   const { values } = parseArgs({
@@ -31,7 +33,7 @@ export async function main([command, ...args]: string[]): Promise<number> {
                 ? ` 클라우드에서도 시작하지 못함: ${row.cloudBlocked}`
                 : ""
         console.log(
-          `${row.id} ${new Date(row.registeredAt).toISOString()} ${row.command} ${row.spec ?? row.args.join(" ")}${row.held ? ` 붙잡음: ${heldText(repo, row)}` : ""}${row.prHold ? ` 열린 PR 이 줄기를 기다림: ${row.prHold}` : ""}${row.prHold && row.cloudFirst ? "" : cloud}`,
+          `${row.id} ${new Date(row.registeredAt).toISOString()} ${row.command} ${row.spec ?? row.args.join(" ")}${row.held ? ` 붙잡음: ${heldText(repo, row)}` : ""}${row.prHold ? ` 열린 PR 이 줄기를 기다림: ${row.prHold}` : ""}${row.prHold && row.cloudFirst ? "" : cloud}${row.cloudSwap ? ` 클라우드에서 시작할 모델: ${swapText(row.cloudSwap)}` : ""}`,
         )
       }
     return 0
@@ -49,7 +51,7 @@ export async function main([command, ...args]: string[]): Promise<number> {
 
 // 테스트는 main 을 같은 프로세스에서 부른다. 불러오기만 해서는 돌지 않는다
 if (import.meta.main)
-  main(process.argv.slice(2)).then(
+  withRepoReads(() => main(process.argv.slice(2))).then(
     (code) => {
       process.exitCode = code
     },

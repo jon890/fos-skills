@@ -231,6 +231,8 @@ async function loop(args: string[], extra: NodeJS.ProcessEnv = {}, tick?: TickRu
     orca,
     hook: async (_argv, opts) => hook(opts.input),
     tick,
+    // loop.json 의 pid 는 이 테스트 프로세스다. 빈 답이면 생존 판정이 다른 프로그램으로 본다
+    ps: () => "node orch-loop.ts --foreground\n",
     gitRunner: runGit,
     extra: (argv) => {
       if (argv.includes(env.LAUNCH_WORKER!)) {

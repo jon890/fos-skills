@@ -108,6 +108,7 @@ import { commonRefOf, readCommonDocument } from "../lib/spec/common-document.ts"
 import { holdForFix } from "../lib/board/fix-hold.ts"
 import { recordWorkerHold } from "../lib/advance/movement.ts"
 import { machineDir } from "../lib/machine/machine.ts"
+import { withRepoReads } from "../lib/machine/work-repo.ts"
 import { withOwnerLock } from "../lib/owner-lock.ts"
 import { renderHelp, usageError } from "../lib/help/format.ts"
 import { SEND } from "../lib/help/worker.ts"
@@ -1540,7 +1541,7 @@ export async function sendToWorker(args: string[], options: SendOptions): Promis
 export async function cliMain(argv: string[]): Promise<number> {
   const cli: Call = { capture: false, short: short(), settled: false, cwd: process.cwd(), stdout: "", stderr: "", crossRun: false, noted: false, maybeSent: 0 }
   try {
-    return await calls.run(cli, () => main(argv))
+    return await calls.run(cli, () => withRepoReads(() => main(argv)))
   } catch (e) {
     calls.run(cli, () => err(`send-to-worker: ${(e as Error)?.stack ?? String(e)}`))
     return 1

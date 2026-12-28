@@ -13,7 +13,7 @@ import { readKeys } from "../../core/config-zone.ts"
 import { issueKey } from "../../core/issue-text.ts"
 import { ConfigError, loadConfig } from "../config.ts"
 import { savedText, saveText, real } from "../fs.ts"
-import type { LaunchWait } from "../launch/launch-wait-row.ts"
+import type { LaunchWait, ModelSwap } from "../launch/launch-wait-row.ts"
 import { cloudSettings, loadMachineSection } from "../machine/machine-config.ts"
 import { workRepoBlock } from "../machine/work-repo.ts"
 import { withOwnerLock } from "../owner-lock.ts"
@@ -113,6 +113,11 @@ export function ofFeature(row: CloudRecord, feature: { ids: unknown[]; issue: un
 
 export const CODEX_DIAGNOSTIC_NOTE = "맥에 진단 파일 있음"
 
+// 지시서와 다른 모델로 시작할 때의 글. 시작 줄, 대기 목록, 클라우드 작업 목록, 시작 알림이 함께 쓴다
+const named = ({ agent, model, effort }: ModelSwap["from"]): string => `${agent} ${model} ${effort}`
+
+export const swapText = ({ from, to, reason }: ModelSwap): string => `${named(from)} 대신 ${named(to)}(${reason})`
+
 // 상태 명령과 목록 명령이 함께 쓰는 한 줄. 읽는 쪽이 칸을 나눌 수 있게 빈 칸은 `-` 로 둔다
 // reason 은 Codex 의 중단, 결정 사유 한 줄(codex-run.ts 의 codexReason)이다. 없으면 진단 파일이 있다는 것만 적는다
 export function cloudLine(row: CloudRecord, now = Date.now(), reason: string | null = null): string {
@@ -135,6 +140,7 @@ export function cloudLine(row: CloudRecord, now = Date.now(), reason: string | n
     `시작 ${new Date(row.startedAt).toISOString()}`,
     `주소 ${row.url ?? "모름"}`,
     `PR ${row.pr === null ? "-" : `#${row.pr}`}`,
+    ...(row.row.cloudSwap ? [`모델 바꿈 ${swapText(row.row.cloudSwap)}`] : []),
     `실제 모델 ${actual}`,
     ...(row.order ? [orderText(row.order)] : []),
   ]
@@ -300,6 +306,13 @@ export function failCloud(row: CloudRecord, reason: string, now: number): void {
   row.returning = true
   // 시작 실패 알림(loop/steps/cloud-notices.ts)은 맥의 대기 목록으로 되돌렸다고 알린다. 클라우드에서만 시작하는 작업은 되풀이해 실패했을 때 대기열 단계가 한 번 알린다
   if (row.row.cloudOnly) row.notified.failed = true
+}
+
+// 세션을 만들지 않고 끝낸 뒤 클라우드의 차례로 되돌린다. 맥으로 되돌렸다는 시작 실패 알림은 보내지 않는다
+export function retryCloud(row: CloudRecord, reason: string, now: number): void {
+  failCloud(row, reason, now)
+  row.again = true
+  row.notified.failed = true
 }
 
 // 끝난 기록이 id 를 쓰고 있으면 다시 시작할 때 쓸 새 id, 아니면 그대로다. 기록은 id 로 찾으므로 한 id 의 기록은 하나여야 한다.

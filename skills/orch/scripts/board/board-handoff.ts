@@ -170,6 +170,7 @@ import { adoptLinkedIssue, noteDeletingLocked, readIssues, repoKey } from "../li
 import { issueKey } from "../core/issue-text.ts"
 import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
 import { unattended } from "../lib/machine/machine-config.ts"
+import { withRepoReads } from "../lib/machine/work-repo.ts"
 import { environmentPeers, loadMachinePolicy, loadRepoConfig, repoConfigPath, repoIdentity, setRepoCoordinator } from "../lib/distribution/multi-mac-policy.ts"
 import { orcaJson } from "../lib/orca.ts"
 import { ensure } from "../lib/paths.ts"
@@ -1613,4 +1614,4 @@ export async function main(argv: string[]): Promise<number> {
   }
 }
 
-if (import.meta.main) process.exitCode = await main(process.argv.slice(2))
+if (import.meta.main) process.exitCode = await withRepoReads(() => main(process.argv.slice(2)))
