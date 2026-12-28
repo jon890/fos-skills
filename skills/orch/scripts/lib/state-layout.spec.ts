@@ -681,6 +681,7 @@ const HAND_OVER = new Set<string>([
   "skills/orch/scripts/lib/coordinator/main-guard-context.ts",
   // 보드 창이 읽는다. 기억한 경로에 파일이 없으면 창이 다시 묻는다
   "skills/orch/scripts/lib/board-queries/board-approvals.ts",
+  "skills/orch/scripts/lib/board-queries/board-refresh-summary.ts",
   // perl 이 파일을 열어 flock 으로 쥔다. 쥔 채 옮겨져도 같은 파일이라 풀리지 않는다
   "skills/orch/scripts/lib/distribution/handoff-records.ts",
   // 정리 명령이 옮길 후보다. 옮길 때 구간을 다시 열고, 그사이 상태가 옮겨졌으면 파일이 없어 남긴다

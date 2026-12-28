@@ -16,6 +16,7 @@
     "extensions/work-board/hooks/step-marks.js",
     "extensions/work-board/hooks/line-rules.js",
     "extensions/work-board/hooks/network-poll.js",
+    "extensions/work-board/hooks/refresh-line.js",
     "extensions/work-board/hooks/register.js",
     "extensions/work-board/hooks/request-tag.js",
     "extensions/work-board/hooks/schedules.js",

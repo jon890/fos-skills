@@ -11,14 +11,14 @@
 //          배포와 릴리스의 흐름은 저장소마다 달라 코어가 기본값으로 정하지 않는다.
 //          배포 워크플로가 있어도 배포 단계를 저절로 만들지 않는다. 그 저장소가 board.steps 로 정한다
 // 항목에는 사건과 단계 번호의 짝을 stages 칸(`pr=1,merge=2,deploy=3,release=4`)으로 저장한다. stages 칸이 없는 항목은
-// 옛 「할 일」 단계 항목이라 이 모듈을 쓰지 않고 예전 규칙(PR 번호가 적힌 단계만 끝낸다)으로 처리한다.
+// 옛 「할 일」 단계 항목이라 이 모듈을 쓰지 않고 머지 자체가 할 일인 단계만 골라 끝낸다.
 //
 // 사건: pr(PR 이 열렸다), merge(머지됐다), deploy(배포 워크플로가 성공했다), release(릴리스에 들어갔다). 이 순서로 앞선다.
 //     사건 하나는 그 사건과 앞 사건의 단계를 모두 끝낸다. 업무의 중간 PR 은 deploy 까지만 끝내고, 마지막 PR 만 release 와 done 으로 간다.
 // done 지점: board.done_after(기본 merge)의 사건 단계다. 항목에 그 사건 단계가 없으면 항목에 있는 가장 늦은 사건 단계다.
 //     마지막 PR 이 그 지점에 닿으면 그 번호까지의 남은 단계(수동 단계 포함)를 끝내고 done 으로 바꾸고 worktree 칸을 비운다.
 //     holdWait 가 참인 단계(확인 대기)는 번호가 그 지점 앞이어도 끝내지 않는다. 그 단계가 남아 있으면 done 으로 바꾸지 않는다.
-//     조건 전체가 이번 PR 머지인 대기만 예외로, 호출자가 releaseWait 로 알린 줄은 머지와 함께 끝낸다.
+//     머지 조건만 있고 본문이 없는 줄은 호출자가 먼저 끝낸다. 뒤에 할 일이 있으면 대기 표시만 뗀다.
 //     그 뒤 번호의 사건 단계는 그대로 둔다. 그 뒤에 끝나지 않은 수동 단계가 있으면 done 으로 바꾸지 않고 사건 단계만 끝낸다.
 //     여러 PR 로 나눈 항목의 다음 PR 단계를 남긴 채 done 이 된 일이 있었다(2026-11-02 gersang-lab b87-asset-object-storage)
 //
@@ -160,12 +160,12 @@ export function doneStep(stages: Stages, doneAfter: StageKind | null): number | 
 // 사건 하나로 끝낼 단계. reached 와 그 앞 사건의 끝나지 않은 단계를 끝낸다.
 // 중간 PR(last 가 false)은 deploy 까지만 끝내고 done 으로 가지 않는다. 마지막 PR 이 done 지점에 닿았고 그 뒤에 남은 수동 단계가 없으면
 // 그 번호까지의 남은 단계를 끝내고 done 으로 바꾸고 worktree 칸을 비운다. done 은 done 으로 바꾸는지다.
-// holdWait 가 참인 줄은 확인이 올 때까지 남긴다. releaseWait 가 참인 줄은 이번 사건으로 끝나는 대기라 함께 끝낸다
+// holdWait 가 참인 줄은 확인이 올 때까지 남긴다.
 export function advanceSteps(
   steps: BoardStep[],
   stages: Stages,
   reached: StageKind,
-  opts: { last: boolean; doneAfter: StageKind | null; kinds?: Map<number, StageKind>; holdWait?: (step: BoardStep) => boolean; releaseWait?: (step: BoardStep) => boolean },
+  opts: { last: boolean; doneAfter: StageKind | null; kinds?: Map<number, StageKind>; holdWait?: (step: BoardStep) => boolean },
 ): { steps: number[]; done: boolean } {
   const top = opts.last ? stageOrder(reached) : Math.min(stageOrder(reached), stageOrder("deploy"))
   const numbers = new Set(STAGE_KINDS.filter((kind) => stageOrder(kind) <= top && stages[kind] !== undefined).map((kind) => stages[kind] as number))
@@ -179,7 +179,7 @@ export function advanceSteps(
     return kind !== undefined && pointKind !== null ? stageOrder(kind) <= stageOrder(pointKind) : number <= (point as number)
   }
   // 사건 단계 번호는 표시와 상관없이 사건이 끝낸다. 그 밖 확인 대기는 호출자가 holdWait 로 알린 줄만 남긴다
-  const heldWait = (step: BoardStep): boolean => !numbers.has(step.number) && opts.releaseWait?.(step) !== true && opts.holdWait?.(step) === true
+  const heldWait = (step: BoardStep): boolean => !numbers.has(step.number) && opts.holdWait?.(step) === true
   const closing = steps.filter((step) => !step.done && (numbers.has(step.number) || (reaches && within(step.number) && !heldWait(step))))
   // done 지점 뒤의 사건 단계(release 처럼 나중 사건이 끝낸다)만 남길 수 있다. 수동 단계가 남으면 아직 할 일이 있어 done 으로 가지 않는다
   const events = kinds ? new Set(kinds.keys()) : new Set(Object.values(stages))

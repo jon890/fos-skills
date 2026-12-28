@@ -10,7 +10,7 @@ import { deleteBranch } from "../../lib/cleanup/delete-branch.ts"
 import { closeRechecked, closeTerminal, exitedTab, holderRows, idleShellVerdict, orcaTerminals } from "../../lib/cleanup/idle-shells.ts"
 import { lookAt } from "../../lib/cleanup/last-look.ts"
 import { bundle, bundlesLocal, restoreCommand } from "../../lib/cleanup/orphan-bundle.ts"
-import { appendHistory, loadOrphans, saveEntries } from "../../lib/cleanup/orphan-record.ts"
+import { appendHistory, loadOrphans, RELEASED, saveEntries } from "../../lib/cleanup/orphan-record.ts"
 import { liveRepoMain, noteRemoved, pendingRemoved } from "../../lib/cleanup/orphan-removed.ts"
 import { loopPresent } from "../../lib/cleanup/orphan-repos.ts"
 import type { Entries, RemovedCause } from "../../lib/cleanup/orphans.schema.ts"
@@ -114,6 +114,7 @@ async function confirm({ ctx, base }: Job, target: Target): Promise<string | nul
   const now = collected.targets.find((one) => one.key === target.key)
   if (!now) throw new Kept("판정한 대상이 그 자리에 없다")
   if (now.verdict.kind !== "delete") throw new Kept(now.verdict.reasons.join(", "))
+  if (target.releaseGrace === "skip" && now.releaseGrace === "wait") throw new Kept(RELEASED)
   if (now.branch !== branch || now.tip !== tip) throw new Kept("판정한 뒤 끝 커밋이 바뀌었다")
   if (!now.fingerprint || now.fingerprint !== target.fingerprint) throw new Kept("판정한 뒤 내용이 바뀌었다")
   if (temp) {
@@ -218,7 +219,7 @@ function lookNow(repo: string, path: string, missing: boolean): string {
 }
 
 // look 은 마지막 확인을 시작하기 전에 읽은 값이다(lib/cleanup/last-look.ts)
-async function dropWorktree({ ctx }: Job, { path, tip, branch }: Target, missing: boolean, look: string): Promise<void> {
+async function dropWorktree({ ctx }: Job, { path, tip, branch, releaseGrace }: Target, missing: boolean, look: string): Promise<void> {
   const { repo, args, log } = ctx
   if (missing) {
     if (existsSync(path!)) throw new Kept("없던 워크트리 폴더가 다시 생겼다")
@@ -242,7 +243,7 @@ async function dropWorktree({ ctx }: Job, { path, tip, branch }: Target, missing
     ...(args.otherRepo ? ["--other-repo"] : []),
     ...(args.notMain === undefined ? [] : ["--not-main", args.notMain]),
   ]
-  const done = await removeWorktree(given, args.removeTimeoutSec)
+  const done = await removeWorktree(given, args.removeTimeoutSec, releaseGrace === "skip")
   const said = (done.out || done.err).split("\n").filter(Boolean)
   // 지운 뒤에 시간을 넘긴 것은 지운 것이다
   if (done.code !== 0 && existsSync(path!)) {
@@ -318,7 +319,8 @@ async function deleteOne(job: Job, target: Target): Promise<void> {
   await confirm(job, target)
   // 보관하지 못하면 셸도 닫지 않는다. 이 뒤에 생긴 커밋은 아래의 확인이 끝 커밋과 지문으로 알아본다
   const kept = archive(job, target)
-  if (path && !missing) await closeShells(path, log)
+  // 유예를 건너뛴 작업의 터미널이 새로 보이면 직전 확인에서 멈춘다.
+  if (path && !missing && target.releaseGrace !== "skip") await closeShells(path, log)
   // 확인이 보지 못한 뒤의 변화는 지우는 쪽이 이 값으로 알아본다. 그래서 확인보다 먼저 읽는다
   const look = path ? lookNow(repo, path, missing) : ""
   const main = await confirm(job, target)

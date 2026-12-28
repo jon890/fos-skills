@@ -9,14 +9,14 @@ export const STORED = {
   path: "~/.cache/orch/step-ready.json",
   summary: "다음 단계라고 이미 알린 보드 단계를 보드마다 적어 같은 단계를 한 번만 알리게 한다.",
   cleanup:
-    "같은 단계의 기록은 worker 가 떠도 남기고, 단계 글이 바뀌거나 항목이 끝나면 지운다. 시각 대기를 푼 단계의 기록은 그 단계가 끝나거나 항목이 끝난 뒤 다음에 풀 때 지운다. 보드 파일이 없어진 기록은 쓸 때 지운다.",
+    "같은 단계의 기록은 worker 가 떠도 남기고, 단계 글이 바뀌거나 항목이 끝나면 지운다. 대기를 푼 단계의 기록은 그 단계가 끝나거나 항목이 끝난 뒤 다음에 풀 때 지운다. 보드 파일이 없어진 기록은 쓸 때 지운다.",
 }
 
 // 열쇠는 항목 id 다. PR 줄의 알림은 줄마다 따로라 `<항목 id>#<줄 id>` 같은 열쇠를 쓴다(core/step-ready.ts 의 ReadyStep.key).
 // 값의 필드는 core/step-ready.ts 의 ReadyNotice 다
 export type Notices = Record<string, ReadyNotice>
 
-// 시각 대기를 푼 단계. 보드 동기화(board/board-sync.ts)가 적는다. 풀기 전에 띄운 worker 의 보고와 리뷰 완료로 그 단계를 끝내지 않게 하고,
+// 시각이나 PR 머지 대기를 푼 단계. 보드 동기화와 PR 마무리가 적는다. 풀기 전에 띄운 worker 의 보고와 리뷰 완료로 그 단계를 끝내지 않게 하고,
 // 표시 없는 단계가 할 차례가 되면 한 번 알리게 한다
 export type ReleasedStep = {
   item: string
@@ -24,7 +24,7 @@ export type ReleasedStep = {
   step: string
   // 푼 시각(ms)
   at: number
-  // 표시 없는 단계의 차례를 알렸는지. [auto], [ask] 가 남은 단계는 그 표시의 알림이 가므로 처음부터 참이다
+  // 표시 없는 단계의 차례를 알렸는지. 머지 알림이나 [auto], [ask] 알림이 가는 단계는 처음부터 참이다
   told: boolean
 }
 
@@ -66,11 +66,11 @@ export function parseBoardNotices(value: unknown): Record<string, Notices> {
 // 보드의 실제 경로에서 그 보드의 푼 단계로. 칸이 없으면 빈 기록이고, 꼴이 다르면 던진다
 export function parseReleased(value: unknown): Record<string, ReleasedStep[]> {
   if (!isObject(value) || value.released === undefined) return {}
-  if (!isObject(value.released)) throw new Error("시각 대기를 푼 단계의 기록이 객체가 아니다")
+  if (!isObject(value.released)) throw new Error("대기를 푼 단계의 기록이 객체가 아니다")
   const released: Record<string, ReleasedStep[]> = {}
   for (const [key, rows] of Object.entries(value.released)) {
     const valid = (row: unknown): boolean => isObject(row) && typeof row.item === "string" && typeof row.step === "string" && Number.isFinite(row.at) && typeof row.told === "boolean"
-    if (!Array.isArray(rows) || !rows.every(valid)) throw new Error(`시각 대기를 푼 단계의 기록을 읽지 못했다: ${key}`)
+    if (!Array.isArray(rows) || !rows.every(valid)) throw new Error(`대기를 푼 단계의 기록을 읽지 못했다: ${key}`)
     released[key] = rows as ReleasedStep[]
   }
   return released

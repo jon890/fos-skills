@@ -37,10 +37,12 @@ test("자동 진행 표시는 단계 명령의 도움말에, 다음 단계에 �
   assert.equal(read("templates", "spec-common.md").split("orch-rule: remaining-prs").length - 1, 1)
 })
 
-test("단계 명령의 도움말은 PR 대기의 두 뜻과 처음 보는 사람도 아는 글의 예를 담는다", () => {
+test("단계 도움말은 머지 뒤 할 일과 머지로 끝낼 단계, 처음 보는 사람도 아는 글의 예를 담는다", () => {
   for (const command of ["board step", "board add-step"]) {
     const help = renderHelp(HELP[command])
-    assert.match(help, /PR #N 머지.{0,12}연결된 PR 이면 단계가 끝나고, 다른 항목의 PR 이면 할 일로 바뀐다/, command)
+    assert.match(help, /\[wait: PR #N 머지\] 확인.*확인만 남고.*표시뿐이면 끝난다/, command)
+    assert.match(help, /#N 참조만으로는 끝나지 않는다/, command)
+    assert.ok(help.includes('--on "<PR> merge"'), command)
     assert.ok(help.includes('"로컬 확인용 자리" 대신 "확인용 서버로 다시 확인한다"'), command)
   }
 })

@@ -8,6 +8,8 @@ import { delimiter, join } from "node:path"
 import { test } from "node:test"
 import { autoMergeOn } from "../../skills/orch/scripts/lib/board-queries/board-merge-queue.ts"
 import { readBoardVerifications } from "../../skills/orch/scripts/lib/board-queries/board-verifications.ts"
+import { summaryOf } from "../../skills/orch/scripts/lib/board-queries/board-refresh-view.ts"
+import { refreshLine } from "../../extensions/work-board/hooks/refresh-line.js"
 import { withRun } from "../../skills/orch/scripts/lib/proc.ts"
 import { repoGit } from "../../skills/orch/tests/helpers/repo-git.ts"
 import { captureOutput } from "../../modules/testkit/capture.ts"
@@ -15,6 +17,7 @@ import { tempDir } from "../../modules/testkit/temp.ts"
 import { useSpawn } from "../lib/spawn.ts"
 import { capture, demoEnv } from "./board-shot/capture.ts"
 import { demoData, type Scene, writeDemo } from "./board-shot/demo.ts"
+import { SYNC_SCENES } from "./board-shot/demo-sync.ts"
 import { cellWidth, completePng, cropOf } from "./board-shot/draw.ts"
 import { respond } from "./board-shot/fake-cli.ts"
 import { main } from "./render-board-shots.ts"
@@ -24,7 +27,7 @@ const NOW = new Date("2026-12-23T05:00:00Z")
 const gitPlace = repoGit((argv) => {
   throw new Error(`예시 저장소의 위치 말고 다른 명령을 불렀다: ${argv.join(" ")}`)
 })
-const SCENES: Scene[] = ["overview", "progress", "full", "look-ask", "look-none", "look-stuck"]
+const SCENES: Scene[] = ["overview", "progress", "full", "look-ask", "look-none", "look-stuck", ...SYNC_SCENES]
 
 test("예시 데이터의 주소는 모두 예시 저장소와 example.com 이고 메일 주소와 홈 폴더 경로가 없다", () => {
   for (const scene of SCENES) {
@@ -50,6 +53,28 @@ test("비교 장면의 저장소는 자동 머지를 켜지 않았고, 검증을
     false,
   )
   assert.ok(!existsSync(join(demo.repo, ".orch", "state", "queue-turn", "7.json")))
+})
+
+test("상태 맞춤의 네 장면은 창이 읽는 요약을 남기고, 찍는 때와 상관없이 승인받은 사진과 같은 글을 보인다", (t) => {
+  const before = useSpawn((() => ({ status: 0, stdout: "", stderr: "" })) as never)
+  t.after(() => useSpawn(before))
+  // 한국 시간으로 날짜가 바뀐 직후다. 줄의 시각은 돌리는 컴퓨터의 시간대로 나오므로 글만 비교한다
+  const now = new Date("2026-12-27T15:10:00Z")
+  const lines = Object.fromEntries(
+    SYNC_SCENES.map((scene) => {
+      const demo = writeDemo(join(tempDir("board-shot-", t), scene), scene, 7, "abc1234", now)
+      const summary = summaryOf(JSON.parse(readFileSync(join(demo.repo, ".orch", "state", "refresh-summary.json"), "utf8")))
+      assert.ok(summary, scene)
+      assert.equal(summary.success?.slice(0, 10), "2026-12-28", scene)
+      return [scene, refreshLine({ summary }, null, Date.parse(summary.at)).replace(/\d\d:\d\d/, "")]
+    }),
+  )
+  assert.deepEqual(lines, {
+    "sync-idle": "상태 맞춤  · 이슈 3개 닫음 · 확인할 것 2개",
+    "sync-running": "상태 맞춤  · 이슈 3개 닫음 · 확인할 것 2개",
+    "sync-compare": "상태 맞춤  · PR 3개 대조 중 · 확인할 것 2개",
+    "sync-fail": "맞추지 못함: GitHub 조회 한도가 모자람 · 마지막 성공 ",
+  })
 })
 
 test("가짜 orca 는 터미널의 마지막 출력 시각을 지금 기준으로 내고, 예시에 없는 명령은 응답하지 않는다", () => {
@@ -170,6 +195,8 @@ test("문서 사진 자리에 좁은 창을 쓰려 하거나 claude, Chrome 이 
     [["--cols", "120"], /--out/],
     [["--look"], /--out/],
     [["--look", "--full", "--out", "/tmp/x"], /하나만/],
+    [["--sync", "--look", "--out", "/tmp/x"], /하나만/],
+    [["--sync"], /--out/],
     [["--cols", "20", "--out", "/tmp/x"], /100 이상/],
     [["--out", "", "--claude", "/없는/claude"], /--out 에 폴더/],
     [["--claude", "/없는/claude"], /claude 실행 파일/],

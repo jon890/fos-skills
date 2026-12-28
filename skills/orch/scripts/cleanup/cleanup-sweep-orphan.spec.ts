@@ -7,7 +7,7 @@ import { moveFolder } from "../../tests/helpers/moved-folder.ts"
 import { recordLaunch } from "../lib/launch/launched.ts"
 import { cleanupBranches } from "./steps/branches.ts"
 import type { StepContext, StepState } from "./steps/context.ts"
-import { branches, calls, exists, fx, git, gone, handedOver, has, inWorld, lacks, runSweep, runSweepFull, squashMerge, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
+import { DEFAULT_DOCKER_CONTEXT, branches, calls, exists, fx, git, gone, handedOver, has, inWorld, lacks, runSweep, runSweepFull, squashMerge, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
 
 function launch(name: string, directory: string): void {
   recordLaunch(fx.repo, { dispatch: `dispatch-${name}`, branch: name, worktree: directory, run: "old", terminal: null })
@@ -204,18 +204,24 @@ for (const [scenario, stderr] of [
 ]) {
   test(`${scenario} 컨테이너가 없다고 보고 워크트리를 지운다`, async () => {
     const directory = orphan("docker-offline")
-    fx.env.DOCKER = fakeBin(fx.tmp, "offline-docker", [{ args: ["ps"], code: 1, stderr }]).path
+    fx.env.DOCKER = fakeBin(fx.tmp, "offline-docker", [
+      { args: ["context", "ls"], stdout: DEFAULT_DOCKER_CONTEXT },
+      { args: ["ps"], code: 1, stderr },
+    ]).path
     const out = await runSweep(apply)
-    has(out, "데몬에 연결할 수 없어 컨테이너 0개로 본다")
+    has(out, "컨테이너 0개로 본다")
     gone(directory, out)
   })
 }
 
 test("Docker 데몬의 목록 조회가 권한 오류로 실패하면 워크트리를 남긴다", async () => {
   const directory = orphan("docker-denied")
-  fx.env.DOCKER = fakeBin(fx.tmp, "denied-docker", [{ args: ["ps"], code: 1, stderr: "Error response from daemon: permission denied" }]).path
+  fx.env.DOCKER = fakeBin(fx.tmp, "denied-docker", [
+    { args: ["context", "ls"], stdout: DEFAULT_DOCKER_CONTEXT },
+    { args: ["ps"], code: 1, stderr: "Error response from daemon: permission denied" },
+  ]).path
   const out = await runSweep(apply)
-  has(out, "Docker 컨테이너 목록을 읽지 못했다 (Error response from daemon: permission denied)")
+  has(out, 'Docker 컨테이너 목록을 읽지 못했다 (default "unix:///var/run/docker.sock": Error response from daemon: permission denied)')
   exists(directory, out)
 })
 
@@ -227,6 +233,7 @@ for (const [scenario, source] of [
     const directory = orphan("docker-mounted")
     const inspect = [{ Id: "live", Name: "/holder", State: { Running: true }, Mounts: [{ Type: "bind", Source: source(directory) }] }]
     const docker = fakeBin(fx.tmp, "mount-docker", [
+      { args: ["context", "ls"], stdout: DEFAULT_DOCKER_CONTEXT },
       { args: ["ps"], stdout: "live\n" },
       { args: ["container", "inspect", "live"], stdout: JSON.stringify(inspect) },
     ])
@@ -234,6 +241,6 @@ for (const [scenario, source] of [
     const out = await runSweep(apply)
     has(out, "Docker 컨테이너 holder 가 경로를 쓴다")
     exists(directory, out)
-    assert.ok(!docker.calls().some((call) => call.argv[0] === "rm"))
+    assert.ok(!docker.calls().some((call) => call.argv.includes("rm")))
   })
 }

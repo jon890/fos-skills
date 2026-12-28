@@ -26,15 +26,15 @@ export function loopCases(): Record<string, Input> {
       { args: ['--json', 'mergeCommit', '--jq', '.mergeCommit.oid'], stdout: `${MERGE}\n` },
       { args: ['run', 'list'], stdout: json([]) },
       { stdout: '[]\n' },
-    ], [{ id: 'a', status: 'doing', pr: '#7', details: ['1. 구현 #7'] }]),
+    ], [{ id: 'a', status: 'doing', pr: '#7', details: ['1. PR #7 머지'] }]),
     // PR 상태 조회가 실패하면 고치지 않는다
-    'board-sync/view-fails': boardSync([{ code: 1, stderr: 'HTTP 502\n' }], [{ id: 'a', status: 'doing', pr: '#7', details: ['1. 구현 #7'] }]),
+    'board-sync/view-fails': boardSync([{ code: 1, stderr: 'HTTP 502\n' }], [{ id: 'a', status: 'doing', pr: '#7', details: ['1. PR #7 머지'] }]),
     // 마지막 PR 판정 규칙이 있다. 머지한 PR 의 제목과 브랜치, 같은 업무의 열린 PR 과 머지된 PR 을 읽는다
     'board-sync/last-pr': boardSync([
       { args: ['--json', 'state,isDraft'], stdout: json({ state: 'MERGED', isDraft: false }) },
       { args: ['--json', 'title,headRefName,headRefOid'], stdout: json({ title: 'TASK-1 example', headRefName: 'feat', headRefOid: HEAD }) },
       { args: ['--state', 'open'], stdout: json([{ number: 8, title: 'TASK-1 next', headRefName: 'feat-2' }]) },
       { stdout: '[]\n' },
-    ], [{ id: 'a', status: 'doing', pr: '#7', details: ['1. 구현 #7'] }], { finish: { task_pattern: '(TASK-\\d+)' } }),
+    ], [{ id: 'a', status: 'doing', pr: '#7', details: ['1. PR #7 머지'] }], { finish: { task_pattern: '(TASK-\\d+)' } }),
   }
 }
