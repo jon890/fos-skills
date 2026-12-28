@@ -506,7 +506,7 @@ function slotAt(words: Word[], starts: number[]): number | null {
 }
 
 // at 에서 시작하는 명령이 `orch slot heavy ...` 인가. 실행 파일은 `node .../orch.ts` 나 변수로도 부른다
-function inSlot(words: Word[], at: number): boolean {
+export function inSlot(words: Word[], at: number): boolean {
   const slot = [at, at + 1, at + 2].find((i) => words[i]?.text === "slot") ?? at
   return slot > at && words[slot + 1]?.text === "heavy" && /(?:^|\/)orch(?:\.ts)?$|^\$/.test(words[slot - 1].text)
 }

@@ -29,7 +29,8 @@ import { writeFileAtomic } from "../../../../modules/kit/atomic-write.ts"
 import { BODY_SKIPPED, isMarkdown, PREVIEW_RAW, renderApprovalPreview } from "../lib/board/approval-preview.ts"
 import { legacyHandoffRefusal } from "../lib/cleanup/legacy-handoff.ts"
 import { parseArgs } from "node:util"
-import { literalWords, splitAssignments } from "../core/approval-command.ts"
+import { isSecretArgument, literalWords, splitAssignments } from "../core/approval-command.ts"
+import { layers } from "../core/shell-args.ts"
 import { applyAdd, applyCancel, applyUsed, checkVerdict, formatLine, latest, stateReason, validateAdd } from "../core/approvals.ts"
 import type { AddInput, AddResult, CheckFacts, CheckReason } from "../core/approvals.ts"
 import type { Approval, ApprovalKind, Preview } from "../core/approvals.schema.ts"
@@ -177,7 +178,12 @@ function thenRunOf(value: string | undefined, kind: string | undefined): string[
   if (kind === "command") return "--then-run 은 command 종류에 주지 않는다. 사용자가 칠 명령은 --command 에 적는다"
   // 비밀값인 환경 변수는 견주지 않으므로 승인 파일에도 남기지 않는다
   const { env, words } = splitAssignments(literalWords(value) ?? [])
-  return words.length > 0 ? [...env, ...words] : "--then-run 에는 실행할 명령 하나를 변수, 명령 치환, 연산자 없이 대상까지 적는다"
+  if (words.length === 0) return "--then-run 에는 실행할 명령 하나를 변수, 명령 치환, 연산자 없이 대상까지 적는다"
+  if (words.some(isSecretArgument)) return "--then-run 에는 비밀값이 든 인자 앞까지만 적는다. 승인 파일에 남는다"
+  // 훅은 실행 도구를 벗긴 명령부터 견준다
+  const { starts, script } = layers(words.map((text) => ({ text })))
+  if (starts.length > 1 || script) return "--then-run 에는 timeout, sudo, sh -c 같은 실행 도구를 빼고 실제로 실행할 명령부터 적는다"
+  return [...env, ...words]
 }
 
 const kindRefusal = (openKind: string, next: string) => `열린 ${openKind} 대기가 있다. 다른 종류(${next})로 바꾸려면 --replace-kind 를 준다`

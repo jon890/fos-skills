@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { covers, isOptionName, literalAt, literalWords, shapeEnd, shapeWords, skipsRun, splitAssignments } from "./approval-command.ts"
+import { covers, isOptionName, isSecretArgument, literalAt, literalWords, shapeEnd, shapeWords, skipsRun, splitAssignments } from "./approval-command.ts"
 
 const SEND = ["chat", "send"]
 const call = (words: string[], env: string[] | null = [], literal = words.length) => ({ shape: SEND, env, words, literal })
@@ -48,6 +48,9 @@ test("앞부분의 낱말이 처음부터 모두 같고 대상이 있어야 맞�
     ["chat", "send", "--text", "x", "--room", "1"],
   ])
     assert.ok(!covers(bound, call(words)), words.join(" "))
+  // 붙여 쓴 짧은 옵션도 같은 옵션이다
+  assert.ok(!covers(["chat", "send", "5", "-R", "a"], call(["chat", "send", "5", "-R", "a", "-Rb"])))
+  for (const target of [["--room=1"], ["--room", "-100"]]) assert.ok(covers([...SEND, ...target], call([...SEND, ...target, "--text", "x"])), target.join(" "))
   // 대상이 없는 앞부분은 명령 전체가 같을 때만 맞는다
   assert.ok(covers(["chat", "send"], call(["chat", "send"])))
   assert.ok(!covers(["chat", "send"], call(["chat", "send", "1"])))
@@ -64,5 +67,10 @@ test("앞에 붙은 환경 변수도 같아야 하고, 이름이 비밀값인 �
   assert.ok(!covers(bound, call(words)))
   assert.ok(!covers(words, call(words, ["HOST=a"])))
   assert.ok(!covers(words, call(words, null)))
-  assert.deepEqual(splitAssignments(["HOST=a", "API_KEY=x", "MONKEY=1", "chat", "B=2"]), { env: ["HOST=a", "MONKEY=1"], words: ["chat", "B=2"] })
+  assert.deepEqual(splitAssignments(["HOST=a", "API_KEY=x", "DB_URL=pg://u:pw@h/d", "GH_PAT=x", "MONKEY=1", "chat", "B=2"]), { env: ["HOST=a", "MONKEY=1"], words: ["chat", "B=2"] })
+})
+
+test("비밀값이 든 인자를 옵션의 이름과 주소의 비밀번호로 가려낸다", () => {
+  for (const word of ["--token", "--api-key=x", "--db-password", "https://me:pw@host/a"]) assert.ok(isSecretArgument(word), word)
+  for (const word of ["--room", "--author", "--keyword", "token", "https://host:80/a@b", "-k"]) assert.ok(!isSecretArgument(word), word)
 })

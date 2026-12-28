@@ -1872,6 +1872,10 @@ test("--then-run 은 변수나 연산자가 있는 글과 command 종류를 저�
       assert.equal(bad.code, 2, text)
       assert.match(bad.err, /대상까지 적는다/)
     }
+    assert.match((await f.add("demo", "post", ["--then-run", "timeout 60 chat send 1"])).err, /실행 도구를 빼고/)
+    const secret = await f.add("demo", "post", ["--then-run", "chat send 1 --token abc"])
+    assert.match(secret.err, /비밀값이 든 인자 앞까지만/)
+    assert.doesNotMatch(secret.err, /abc/)
     const command = await f.run(["add", "demo", "--title", "제목", "--kind", "command", "--command", "chat send 1", "--run", "R", "--then-run", "chat send 1"])
     assert.equal(command.code, 2)
     assert.match(command.err, /command 종류에 주지 않는다/)

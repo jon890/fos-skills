@@ -2,10 +2,11 @@
 // 쓰는 곳: 설정 검사(core/config-keys.ts, core/machine-config.ts), `orch board approval add --then-run`, Bash 훅(hooks/block-unapproved.ts).
 // 훅의 사전 확인이 Bash 명령마다 읽는다. 무거운 모듈을 불러오지 않는다.
 //
-// 꼴: `chat send` 처럼 명령과 하위 명령을 공백 하나로 이은 글. 실행 파일은 이름만 견준다(`/opt/bin/chat send` 도 맞는다).
+// 꼴: `chat send` 처럼 명령과 하위 명령을 공백 하나로 이은 글. 실행 파일은 폴더를 빼고 이름만 견준다(`/opt/bin/chat send` 도 맞는다).
 //     낱말 사이의 옵션과 그 값일 수 있는 낱말 하나는 건너뛴다(`chat --profile work send`).
 // 승인의 앞부분: 낱말이 처음부터 차례로 같아야 맞는다. 꼴만 적고 대상을 적지 않은 앞부분은 명령 전체와 같을 때만 맞는다.
-//     앞부분에 있는 옵션이 뒤에 다시 나오면 맞지 않는다. 뒤의 값이 대상을 바꿀 수 있다.
+//     대상은 옵션이 아닌 낱말, `--room=1` 처럼 값을 붙인 옵션, 음수다.
+//     앞부분에 있는 옵션이 뒤에 다시 나오면 맞지 않는다. 뒤의 값이 대상을 바꿀 수 있다. 짧은 옵션은 값을 붙여 쓸 수 있어(`-Ro/b`) 앞 두 글자로 견준다.
 //     명령 앞의 환경 변수도 같아야 한다. 이름이 비밀값인 변수는 견주지 않고 어디에도 적지 않는다.
 
 import { ASSIGNMENT, programName } from "./shell-args.ts"
@@ -66,7 +67,7 @@ export function literalWords(source: string): string[] | null {
 // words 의 from 에서 시작하는 명령이 꼴에 맞으면 마지막 낱말의 다음 자리, 아니면 null 이다. word 는 자리의 낱말을 낸다
 export function shapeEnd(shape: readonly string[], word: (i: number) => string | undefined, from = 0): number | null {
   const program = word(from)
-  if (program === undefined || (program !== shape[0] && programName(program) !== shape[0])) return null
+  if (program === undefined || programName(program) !== programName(shape[0])) return null
   let at = from + 1
   for (const want of shape.slice(1)) {
     while (word(at) !== want) {
@@ -83,19 +84,25 @@ export function shapeEnd(shape: readonly string[], word: (i: number) => string |
 
 const OFF = /^(?:false|no|none|off|0|)$/i
 
-// 실제로 쓰지 않는 호출인가. `--dry-run=false` 와 `--` 뒤의 글은 옵션으로 보지 않는다
-export function skipsRun(words: readonly string[], options: readonly string[]): boolean {
+// 실제로 쓰지 않는 호출인가. 꺼진 값(`--dry-run=false`, `--dry-run no`)과 `--` 뒤의 글은 옵션으로 보지 않는다.
+// literal 은 자리의 낱말이 글자 그대로인가다. `--dry-run=$X` 처럼 켜졌는지 모르는 것도 보지 않는다
+export function skipsRun(words: readonly string[], options: readonly string[], literal: (i: number) => boolean = () => true): boolean {
   const end = words.indexOf("--")
   return (end < 0 ? words : words.slice(0, end)).some((word, i, all) => {
     const cut = word.indexOf("=")
-    if (cut < 0) return options.includes(word) && !/^false$/i.test(all[i + 1] ?? "")
-    return options.includes(word.slice(0, cut)) && !OFF.test(word.slice(cut + 1))
+    if (cut < 0) return options.includes(word) && !(i + 1 < all.length && OFF.test(all[i + 1]))
+    return options.includes(word.slice(0, cut)) && literal(i) && !OFF.test(word.slice(cut + 1))
   })
 }
 
-const SECRET = /TOKEN|SECRET|PASSW|CREDENTIAL|(?:^|_)(?:API)?KEY(?:_|$)/i
+const SECRET = /TOKEN|SECRET|PASSW|CREDENTIAL|(?:^|_)(?:PASS|PAT|AUTH|(?:API)?KEY)(?:_|$)/i
+// 비밀번호가 든 주소(`scheme://user:password@host`)
+const SECRET_URL = /:\/\/[^/\s@:]*:[^/\s@]+@/
 
-export const isSecretAssignment = (word: string): boolean => SECRET.test(word.slice(0, word.indexOf("=")))
+export const isSecretAssignment = (word: string): boolean => SECRET.test(word.slice(0, word.indexOf("="))) || SECRET_URL.test(word)
+
+// 비밀값이 든 인자(`--token abc` 의 옵션, 비밀번호가 든 주소)인가. 승인 파일과 안내에 남기지 않는다
+export const isSecretArgument = (word: string): boolean => SECRET.test((/^--?([A-Za-z][\w-]*)/.exec(word)?.[1] ?? "").replaceAll("-", "_")) || SECRET_URL.test(word)
 
 // 앞에 붙은 환경 변수와 명령을 나눈다. 비밀값인 변수는 뺀다
 export function splitAssignments(words: readonly string[]): { env: string[]; words: string[] } {
@@ -108,7 +115,10 @@ export function splitAssignments(words: readonly string[]): { env: string[]; wor
 // env 는 명령에 붙은 환경 변수(비밀값 제외)이고, 값을 알 수 없는 것이 있으면 null 이다
 export type GatedCall = { shape: readonly string[]; env: readonly string[] | null; words: readonly string[]; literal: number }
 
-const optionName = (word: string) => /^--?[A-Za-z0-9][\w-]*/.exec(word)?.[0] ?? null
+const optionName = (word: string) => /^(?:--[A-Za-z0-9][\w-]*|-[A-Za-z])/.exec(word)?.[0] ?? null
+
+// 값 없이 이름만 있는 옵션. 대상일 수 없다
+export const isBareOption = (word: string) => word.startsWith("-") && !word.includes("=") && !/^-\d/.test(word)
 
 export function covers(thenRun: readonly string[], call: GatedCall): boolean {
   const { env, words } = splitAssignments(thenRun)
@@ -117,7 +127,7 @@ export function covers(thenRun: readonly string[], call: GatedCall): boolean {
   if (programName(words[0]) !== programName(call.words[0]) || words.some((word, i) => i > 0 && word !== call.words[i])) return false
   if (words.length === call.words.length) return true
   const end = shapeEnd(call.shape, (i) => words[i])
-  if (end === null || !words.slice(end).some((word) => !word.startsWith("-"))) return false
+  if (end === null || words.slice(end).every(isBareOption)) return false
   const named = new Set(words.map(optionName).filter((name) => name !== null))
   return !call.words.slice(words.length).some((word) => named.has(optionName(word) ?? ""))
 }

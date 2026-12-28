@@ -228,6 +228,23 @@ describe("승인 기록이 없는 명령", () => {
     assert.ok(entries().every(({ ranAt }) => ranAt))
   })
 
+  test("같은 명령을 두 번 이어 부를 때 안내대로 카드를 하나씩 올리면 통과한다", async () => {
+    const twice = `${SEND} && ${SEND}`
+    await approveInChat(await follow(await denies(twice)))
+    const second = await denies(twice)
+    assert.match(second, /승인은 쓸 수 있지만 이 호출에는 승인이 더 있어야 한다/)
+    await approveInChat(await follow(second))
+    await passes(twice)
+  })
+
+  test("값을 붙여 쓴 옵션과 음수도 대상으로 본다", async () => {
+    for (const target of ["--room=1234", "--room -100123"]) {
+      const command = `chat send ${target} --text "$(cat body.md)"`
+      await approveInChat(await follow(await denies(command)))
+      await passes(command)
+    }
+  })
+
   test("반복문이나 함수 안의 명령은 승인이 있어도 막는다", async () => {
     await approved("send", "chat send --room 1234")
     for (const command of [
@@ -252,7 +269,7 @@ describe("승인 기록이 없는 명령", () => {
 
   test("대상이 변수면 묶을 카드를 안내하지 않고 글자 그대로 적으라고 한다", async () => {
     const denied = await denies('chat send "$ROOM"')
-    assert.match(denied, /글자 그대로 적고/)
+    assert.match(denied, /글자 그대로 앞에 적고/)
     assert.doesNotMatch(denied, /--then-run/)
   })
 
@@ -268,6 +285,51 @@ describe("승인 기록이 없는 명령", () => {
     await denies(SEND, { cwd: worktree })
     await approved("send", "chat send --room 1234")
     await passes(SEND, { cwd: worktree })
+  })
+})
+
+describe("승인이 넓게 쓰이지 않는다", () => {
+  test("반복문의 조건에 든 명령 치환도 여러 번 도는 것으로 본다", async () => {
+    await approved("send", "chat send --room 1234")
+    for (const command of [`until out=$(${SEND}); do sleep 5; done`, `while [ "$(${SEND})" != ok ]; do sleep 1; done`, `repeat 3; do ${SEND}; done`, `repeat 3 ${SEND}`])
+      assert.match(await denies(command), /여러 번 돌 수 있어/, command)
+    await passes(`while [ -f x ]; do ls; done; x=$(${SEND})`)
+  })
+
+  test("sh -c 와 eval 의 바깥에서 붙인 환경 변수도 비교한다", async () => {
+    await approved("send", "chat send --room 1234")
+    const inner = "'chat send --room 1234'"
+    for (const command of [
+      `CHAT_HOST=other bash -c ${inner}`,
+      `export CHAT_HOST=other; bash -c ${inner}`,
+      `env CHAT_HOST=other sh -c ${inner}`,
+      `CHAT_HOST=other eval ${inner}`,
+      "declare -x CHAT_HOST=other; chat send --room 1234",
+    ])
+      await denies(command)
+    await passes(`bash -c ${inner}`)
+  })
+
+  test("큰따옴표로 넘긴 글 안의 변수는 값을 알 수 없어 승인과 묶지 않는다", async () => {
+    const denied = await denies(`bash -c "chat send --room '$ROOM'"`)
+    assert.match(denied, /글자 그대로 앞에 적고/)
+    assert.doesNotMatch(denied, /--then-run/)
+  })
+
+  test("카드에 묶이지 않은 뒤의 인자를 사용자에게 보인다", async () => {
+    const hidden = await denies('chat send --format json --room "$ROOM" --text x')
+    assert.match(hidden, /묶이지 않은 뒤의 인자: --room \$ROOM --text x/)
+    const long = await denies(`chat send 5 --text '${"가".repeat(1600)}' --host other`)
+    assert.match(long, /…\(1600자\) --host other/)
+    assert.doesNotMatch(await denies(SEND), /묶이지 않은/)
+  })
+
+  test("비밀값이 든 인자는 안내에 남기지 않고 그 앞까지만 묶는다", async () => {
+    for (const command of ["chat send --room 1234 --token abcdef --text x", "chat send --room 1234 --api-key=abcdef", "chat send --room 1234 https://me:abcdef@host/x"]) {
+      const denied = await denies(command)
+      assert.doesNotMatch(denied, /abcdef/, command)
+      assert.match(denied, /--then-run 'chat send --room 1234'/, command)
+    }
   })
 })
 
@@ -287,6 +349,11 @@ describe("걸리는 명령과 걸리지 않는 명령", () => {
       "'chat' \"send\" --room 1",
       "timeout 5 chat send --room 1",
       "cloud deploy run api",
+      "eval chat send --room 1 --text x",
+      "orch slot heavy -- chat send --room 1",
+      "orch slot heavy -- bash -c 'chat send --room 1'",
+      "coproc chat send --room 1",
+      "noglob chat send --room 1",
     ])
       await denies(command)
   })
@@ -307,7 +374,15 @@ describe("걸리는 명령과 걸리지 않는 명령", () => {
   test("조회와 --dry-run, --help 는 막지 않는다", async () => {
     for (const command of ["chat list --room 1234", "cloud deploy status", "cloud deploy list run", "chat send --room 1 --dry-run", "cloud deploy run --help", "chat --help send"])
       await passes(command)
-    for (const command of ["chat send --room 1 --dry-run=false", "chat send --room 1 -- --dry-run", "chat send --text '--dry-run 없이'"]) await denies(command)
+    for (const command of [
+      "chat send --room 1 --dry-run=false",
+      "chat send --room 1 -- --dry-run",
+      "chat send --text '--dry-run 없이'",
+      "chat send --dry-run=$DRY",
+      "chat send --dry-run=${DRY:-false}",
+      "chat send --dry-run no",
+    ])
+      await denies(command)
   })
 
   test("뺄 옵션을 설정으로 더할 수 있다", async () => {
@@ -328,6 +403,12 @@ describe("설정", () => {
         return 0
       })
     }
+  })
+
+  test("꼴의 실행 파일을 경로로 적어도 이름으로 맞춘다", async () => {
+    settings({ commands: ["./bin/chat.ts send"] })
+    await denies("/repo/bin/chat.ts send --room 1")
+    await denies("./bin/chat.ts send --room 1")
   })
 
   test("머신 설정과 저장소 설정의 목록을 합친다", async () => {
@@ -430,7 +511,7 @@ describe("worker 터미널", () => {
     launched(
       "---\nversion: 1\nkind: work\nbranch: feat/a\npaths: [src]\ncommon: common.md\nworker: {agent: codex, model: m, effort: high, row: impl, reason: 시험}\nboard: {none: 시험}\nloop: {none: 시험}\npermissions: [push, pr-create, review-comment]\n---\n# 일\n",
     )
-    for (const command of ["git push -u origin HEAD", "gh pr create --title t", "git push && gh pr review 3 --comment -b x"]) await passes(command, { env: WORKER })
+    for (const command of ["git push -u origin HEAD", "gh pr create --title t", "git push && gh pr review 3 --comment -b '- good'"]) await passes(command, { env: WORKER })
     for (const command of ["gh pr merge 3", "gh pr review 3 --approve", "gh pr review 3 -ab x", "git push && chat send --room 1", SEND])
       assert.match(await denies(command, { env: WORKER }), /permissions/, command)
     launched("허락: push 한다.")

@@ -152,7 +152,7 @@ function needsUnapproved(text: string, command: string, cwd: string): boolean {
       if (!mayNeedApproval(cwd)) return false
       const { approvalSettings, sessionDirs } = approvalConfig()
       const { shapes, problems } = approvalSettings(sessionDirs(cwd))
-      if (problems.length === 0 && !shapes.some(([program]) => text.includes(program))) return false
+      if (problems.length === 0 && !shapes.some(([program]) => text.includes(program.slice(program.lastIndexOf("/") + 1)))) return false
     }
     const rule = createRequire(import.meta.url)("../block-unapproved.ts") as { gatedCalls: typeof gatedCalls }
     const { calls, problems } = rule.gatedCalls(command, cwd)
