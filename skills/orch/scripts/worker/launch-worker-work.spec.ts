@@ -113,3 +113,10 @@ test("회사 저장소는 켜져 있든 아니든, 지시서에 cloud: true 가 
   assert.match(only.stderr, /cloud: only.*회사 저장소라 클라우드로 보내지 않는다/)
   assert.deepEqual([macStarts(), waits()], [3, []])
 })
+
+test("Codex 클라우드를 켜지 않은 저장소의 Codex 지시서는 그 이유로 맥에 보낸다", async () => {
+  turnOn()
+  mark(["cloud: true", "worker: { agent: codex, model: gpt-6.1-sol, effort: medium, row: small-fix, reason: 작은 변경, outside: 시험 }"])
+  const done = await start()
+  assert.deepEqual(placeOf(done.stdout), ["WORK-PLACE 맥 이 저장소의 cloud.codex.enabled 가 꺼져 있다"], both(done))
+})

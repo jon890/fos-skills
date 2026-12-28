@@ -13,7 +13,7 @@ import { ConfigError } from "../core/config.ts"
 import { cloudEnabled } from "../lib/cloud/records.ts"
 import { callerRun } from "../lib/coordinator/main-guard.ts"
 import { notifyRun } from "../lib/coordinator/notice-transport.ts"
-import { offText, onText, settingsForOff, tellListeners, WORK_OFF, WORK_ON, workListeners, type Listener } from "../lib/coordinator/work-notice.ts"
+import { offText, onText, onlyLeft, settingsForOff, tellListeners, WORK_OFF, WORK_ON, workListeners, type Listener } from "../lib/coordinator/work-notice.ts"
 import { mainCheckout } from "../lib/git.ts"
 import { renderHelp, usageLine } from "../lib/help/format.ts"
 import { WORK_MODE_OFF, WORK_MODE_ON, WORK_MODE_STATUS } from "../lib/help/work.ts"
@@ -71,11 +71,11 @@ export function main([command, ...args]: string[], deps: WorkDeps = {}): number 
   const repo = mainCheckout(values.repo ?? process.cwd())
   if (command === "status") return status(values.json === true, settings, now(), out)
 
-  const tell = (kind: typeof WORK_ON | typeof WORK_OFF, text: (listener: Listener) => string): void => {
+  const tell = (kind: typeof WORK_ON | typeof WORK_OFF, text: (listener: Listener) => string, left?: string[]): void => {
     const found = (deps.listeners ?? workListeners)(repo, settings, now())
     if ("error" in found) return out(`WORK-NOTICE-FAIL 메인 세션을 찾지 못해 다른 세션에 알리지 못했다: ${found.error}. 바뀐 상태는 이미 모든 저장소가 따른다`)
     const caller = (deps.caller ?? callerRun)()
-    const { told, failed } = tellListeners(found, kind, text, { except: caller.kind === "caller" ? caller.run : null, send: deps.send })
+    const { told, failed } = tellListeners(onlyLeft(found, left), kind, text, { except: caller.kind === "caller" ? caller.run : null, send: deps.send })
     if (told.length > 0) out(`WORK-NOTICE ${told.length}개 메인 세션에 알렸다: ${told.join(", ")}`)
     for (const line of failed) out(`WORK-NOTICE-FAIL ${line}`)
   }
@@ -90,7 +90,7 @@ export function main([command, ...args]: string[], deps: WorkDeps = {}): number 
     const text = offText(ended.mode.until > now() ? "사용자가 퇴근했다" : `${clockText(ended.mode.until)} 이 지났다`)
     out(`WORK-MODE off ${text}`)
     // 목록이 비어 있으면 켤 때도 알리지 않았다
-    if (settings.split) tell(WORK_OFF, () => text)
+    if (settings.split) tell(WORK_OFF, () => text, ended.mode.left?.repos)
     return 0
   }
 
@@ -101,14 +101,18 @@ export function main([command, ...args]: string[], deps: WorkDeps = {}): number 
     err(`--until 은 19:00 처럼 HH:MM 이어야 한다: ${clock}`)
     return 2
   }
-  const { mode, changed } = changeWorkMode<{ mode: WorkMode | null; changed: boolean }>(() => {
+  const { mode, changed, past } = changeWorkMode<{ mode: WorkMode | null; changed: boolean; past?: true }>(() => {
     const current = workMode(at)
     // 이미 켜져 있고 시각을 새로 주지 않았으면 앞서 정한 시각을 지킨다
     if (current && (values.until === undefined || until === current.until)) return { result: { mode: current, changed: false } }
-    if (until <= at) return { result: { mode: null, changed: false } }
+    if (until <= at) return { result: { mode: current, changed: false, past: true } }
     const next: WorkMode = { at: current?.at ?? at, until, repo }
     return { mode: next, result: { mode: next, changed: true } }
   })
+  if (mode && past) {
+    err(`바꾸지 않았다. ${clock} 이 이미 지났고, 출근 모드는 ${clockText(mode.until)} 까지 켜져 있다. 끄려면 orch work off 를 부른다`)
+    return 1
+  }
   if (!mode) {
     err(`켜지 않았다. ${clock} 이 이미 지났다. 다음 날로 넘기지 않으므로 오늘 몇 시까지인지 준다: orch work on --until HH:MM`)
     return 1

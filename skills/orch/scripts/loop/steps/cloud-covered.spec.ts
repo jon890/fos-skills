@@ -4,6 +4,7 @@ import assert from "node:assert/strict"
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { basename, join } from "node:path"
 import { afterEach, beforeEach } from "node:test"
+import { CLOUD_ACCOUNT } from "../../../tests/fixtures/cloud-accounts.ts"
 import { cloudRow, cloudSpec, cloudWorld, waitRow, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
 import { memoryOf, type ListAnswer } from "../../../tests/fixtures/github-spec.ts"
 import type { MemoryMethod } from "../../../tests/fixtures/github-memory-model.ts"
@@ -16,6 +17,7 @@ import { cloudClone, type CloudStart, type StartInput } from "../../lib/cloud/st
 import { ghNetworkObservations, ghTickOffline, withGhTick } from "../../lib/github/gh-tick.ts"
 import { boardPath } from "../../lib/board/board-file.ts"
 import type { LoopState } from "../../core/loop.schema.ts"
+import { changeWorkMode } from "../../lib/machine/work-mode.ts"
 import { registerRun } from "../../lib/coordinator/loop.ts"
 import { editLaunchWaits, launchWaits } from "../../lib/launch/launch-queue.ts"
 import { ownMark } from "../../lib/spec/common-document.ts"
@@ -736,4 +738,20 @@ test("담당 저장소의 Codex 시작 실패도 묶음 알림을 기다리지 �
     ["CLOUD-START-FAILED"],
   )
   assert.match(sent[0].body, /Codex CLI가 실행 설정을 거절했다/)
+})
+
+test("출근 모드를 켜기 전에 맥을 기다리던 담당 저장소의 항목도 메인의 루프가 클라우드의 차례로 옮긴다", async () => {
+  world.machine({ cloud: { account: CLOUD_ACCOUNT }, work: { hosts: ["git.example.com"] } })
+  const answers = world.extra!
+  world.extra = (argv, opts) => (argv.includes("remote") && !argv.includes("get-url") ? answer("origin\n") : answers(argv, opts))
+  // 다시 시도할 시각을 기다리게 해, 표시한 뒤 실제 띄우기 명령을 부르지 않는다
+  const retry = { count: 1, at: Date.now() + 60 * MINUTE, reason: "잠깐의 문제" }
+  await editLaunchWaits(world.repo, (all) => void all.push(waitRow("a", world.repo, { spec: cloudSpec(world.repo, "a", { lines: [] }), retry })))
+  const marked = () => launchWaits(world.repo).map((row) => [row.id, row.cloudPending ?? false, row.workAt ?? null])
+  await launch()
+  assert.deepEqual(marked(), [["a", false, null]])
+  const at = Date.now() - MINUTE
+  changeWorkMode(() => ({ mode: { at, until: at + 60 * MINUTE, repo: hub }, result: null }))
+  await launch()
+  assert.deepEqual(marked(), [["a", true, at]])
 })

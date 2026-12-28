@@ -336,6 +336,8 @@ export async function reserveWorker(
     now?: () => number
     reuseTerminal?: string
     replaceTerminal?: string
+    // 방금 끈 worker 의 일을 이어받는 띄우기(orch worker relaunch). 출근한 동안의 개인 상한만 보지 않는다
+    takesOver?: boolean
     turn?: { repo: string; registeredAt: number }
     probe?: boolean
   } = {},
@@ -426,7 +428,7 @@ export async function reserveWorker(
     if (replaces && replacing.has(replaces)) return { reason: "같은 터미널을 다시 띄우는 중이다", cause: "other" }
     const replacement = replaces && terminals.has(replaces) ? replaces : undefined
     if (occupied + (replacement ? 0 : 1) > max) return { reason: `맥 전체 worker 상한 ${occupied}/${max}`, cause: "max" }
-    if (share?.personal && !replacement) {
+    if (share?.personal && !replacement && !deps.takesOver) {
       const personal = new Set(activeRows.filter((row) => share.isPersonal(workerWorktree(row))).map((row) => row.agentTerminalHandle || row.dispatchId || row)).size + pendingPersonal
       if (personal >= share.max) return { reason: `출근한 동안 맥의 개인 저장소 worker 상한 ${personal}/${share.max}. 나머지 자리는 회사 저장소가 쓴다`, cause: "max" }
     }

@@ -59,6 +59,7 @@ import { orchWord, scriptPath } from "../lib/commands.ts"
 import { real, realPath } from "../lib/fs.ts"
 import { mainCheckout } from "../lib/git.ts"
 import { launchLimits, type LimitProvider } from "../lib/accounts/launch-limits.ts"
+import { TAKES_OVER } from "../lib/launch/launch-queue.ts"
 import { launchForRetry, launchHistory } from "../lib/launch/launch-history.ts"
 import { readLaunch } from "../lib/launch/launched.ts"
 import { closeTerminal, orcaJson } from "../lib/orca.ts"
@@ -579,7 +580,8 @@ async function relaunch(given: Args, t: Target, execute: typeof runAsync): Promi
   if (a.dirtyAck) args.push("--dirty-ack", a.dirtyAck)
   const launched = await execute(scriptCommand(launcher, [...args, "--", ...a.passthru]), {
     timeoutMs: Number(a.watch ?? 90) * 1000 + LAUNCH_MS,
-    env,
+    // 끈 worker 의 자리를 이어받는다. 출근한 동안의 개인 저장소 상한 때문에 돌던 일이 멈추지 않게 한다
+    env: LIVE_DISPATCH.has(t.status) ? { ...env, [TAKES_OVER]: "1" } : env,
   })
   relay(launched)
   if (launched.code === 0 && /^LAUNCH-QUEUED \S+/m.test(launched.stdout)) return 0

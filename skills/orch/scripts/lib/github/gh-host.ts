@@ -6,7 +6,12 @@ import { run } from "../proc.ts"
 const hostnames = new Map<string, string>()
 
 export function apiHostname(host: string, cwd?: string): string {
-  if (host.includes(".") || !/^[a-z\d][a-z\d-]*$/i.test(host)) return host
+  return host.includes(".") || !/^[a-z\d][a-z\d-]*$/i.test(host) ? host : sshHostname(host, cwd)
+}
+
+// ssh 설정의 Host 이름을 실제 호스트로 푼다. 점이나 밑줄이 든 별칭도 푼다. 별칭이 아니면 받은 이름 그대로다
+export function sshHostname(host: string, cwd?: string): string {
+  if (!/^[a-z\d][\w.-]*$/i.test(host)) return host
   let name = hostnames.get(host)
   if (name === undefined) {
     name = run(["ssh", "-G", host], { cwd }).stdout.match(/^hostname (\S+)$/m)?.[1] ?? host

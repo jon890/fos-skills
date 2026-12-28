@@ -210,6 +210,45 @@ test("꺼질 시각이 지나면 루프 하나가 파일을 지우고 모든 메
   assert.equal(sent.length, 3)
 })
 
+test("저절로 꺼진 것을 일부에 알리지 못하면 다음 틱에 그 메인에만 다시 알리고, 한 시간이 지나면 그만둔다", () => {
+  work("on")
+  sent = []
+  now = new Date(2026, 11, 28, 19, 0).getTime()
+  const tried: string[] = []
+  const failing: NonNullable<WorkDeps["send"]> = (run, kind, text) => (tried.push(run), run === "run_blog" ? { ok: false, error: "시간 초과" } : send(run, kind, text))
+  const quiet = join(root, "quiet")
+  const partly = { ...(found as Listeners), failures: [{ repo: quiet, error: "run-list 실패" }] }
+  step({ send: failing, listeners: () => partly })
+  assert.deepEqual(tried, ["run_me", "run_blog", "run_company"])
+  assert.equal(workMode(now), null, "파일이 남아도 꺼진 것이다")
+  tried.length = 0
+  step({ send: failing, listeners: () => partly })
+  assert.deepEqual(tried, ["run_blog"])
+  // 앞서 확인하지 못한 저장소의 메인을 이제 찾았다
+  step({ listeners: () => ({ listeners: [...(found as Listeners).listeners, { run: "run_quiet", places: [{ repo: quiet, kind: "personal", cloud: false }] }], failures: [] }) })
+  assert.deepEqual(
+    sent.map(([run]) => run),
+    ["run_me", "run_company", "run_blog", "run_quiet"],
+  )
+  assert.equal(savedWorkMode().kind, "none")
+
+  now = MORNING
+  work("on")
+  now = new Date(2026, 11, 28, 19, 0).getTime()
+  step({ send: failing })
+  now += HOUR
+  step({ send: failing })
+  assert.equal(savedWorkMode().kind, "none")
+})
+
+test("켜져 있을 때 지난 시각을 주면 바꾸지 않고 언제까지 켜져 있는지 말한다", () => {
+  work("on")
+  now += HOUR
+  assert.equal(work("on", "--until", "10:00"), 1)
+  assert.match(output(), /바꾸지 않았다. 10:00 이 이미 지났고, 출근 모드는 19:00 까지 켜져 있다/)
+  assert.ok(workMode(now))
+})
+
 test("저절로 꺼진 뒤 아무 루프도 알리지 않았으면 off 가 알린다", () => {
   work("on")
   now += 24 * HOUR

@@ -4,7 +4,7 @@
 import { ConfigError } from "../../core/config.ts"
 import { real } from "../fs.ts"
 import { git, mainCheckout } from "../git.ts"
-import { apiHostname, remoteHost } from "../github/gh-host.ts"
+import { remoteHost, sshHostname } from "../github/gh-host.ts"
 import { expandUser } from "../paths.ts"
 import { workSettings, type WorkSettings } from "./machine-config.ts"
 
@@ -30,7 +30,7 @@ export function repoKind(given: string, settings: Pick<WorkSettings, "hosts" | "
     const url = git(repo, ["remote", "get-url", name])
     if (url.code !== 0) unread = true
     const host = url.code === 0 ? remoteHost(url.stdout.trim()) : undefined
-    if (host && (hosts.has(host.toLowerCase()) || hosts.has(apiHostname(host, repo).toLowerCase()))) return "work"
+    if (host && (hosts.has(host.toLowerCase()) || (!/^https?:/i.test(url.stdout) && hosts.has(sshHostname(host, repo).toLowerCase())))) return "work"
   }
   if (unread) return "unknown"
   return "personal"

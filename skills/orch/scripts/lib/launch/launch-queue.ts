@@ -40,6 +40,7 @@ import { loadConfig } from "../config.ts"
 import { locked } from "../flock.ts"
 import { apiTarget, isOwnPr, ownAuthors } from "../github/gh.ts"
 import { github, jsonResult } from "../github/port.ts"
+import { mainCheckout } from "../git.ts"
 import { publishWaiting, type LastTry } from "../machine/launch-turn.ts"
 import { finished, readRecords, recordedAtOf } from "../distribution/handoff-records.ts"
 import { limitWaiting, retryWaiting } from "./launch-retry.ts"
@@ -60,6 +61,8 @@ import { identity, sameIdentity } from "../process.ts"
 import { shQuote } from "../py.ts"
 
 export const REPLAY_ID = "ORCH_LAUNCH_WAIT_ID"
+// relaunch 가 돌던 worker 를 끈 뒤 부르는 띄우기에 준다. 요청의 takesOver 가 된다
+export const TAKES_OVER = "ORCH_LAUNCH_TAKES_OVER"
 export const REPLAY_RUN = "ORCH_LAUNCH_WAIT_RUN"
 export const REPLAY_FROM = "ORCH_LAUNCH_WAIT_FROM"
 // 띄우기가 worker-start 를 부르기 직전에 stderr 로 내는 표지. 뒤에 워크트리 경로가 온다. 대기열 루프가 판정 줄 없이 끝난 실행에서 읽는다
@@ -181,9 +184,9 @@ export const waitsForMac = (row: LaunchWait, now: number): boolean => !row.outco
 
 // 이 저장소에서 차례를 아직 못 받은 가장 이른 요청을 맥 공용 등록부에 적는다. 없으면 지운다
 export function publishLaunchTurn(repo: string, rows: LaunchWait[], now = Date.now()): void {
-  const waiting = rows.filter((row) => waitsForMac(row, now) && row.claimedAt === undefined)
-  const head = waiting.reduce<LaunchWait | null>((best, row) => (best === null || row.registeredAt < best.registeredAt ? row : best), null)
-  publishWaiting(repo, head && { id: head.id, registeredAt: head.registeredAt, ...(head.lastTry ? { lastTry: head.lastTry } : {}) }, now)
+  const waiting = rows.filter((row) => waitsForMac(row, now) && row.claimedAt === undefined).sort((a, b) => a.registeredAt - b.registeredAt)
+  const head = workFirst(waiting, now).at(0) ?? null
+  publishWaiting(repo, head && { id: head.id, registeredAt: head.registeredAt, target: turnRepo(repo, head, now), ...(head.lastTry ? { lastTry: head.lastTry } : {}) }, now)
 }
 
 // 요청의 대상 저장소. 만들어 둔 워크트리, --repo, 띄운 폴더 순이다
@@ -198,6 +201,11 @@ function workFirst<T extends Pick<LaunchRequest, "worktree" | "args" | "cwd">>(r
   if (!split) return rows
   const work = new Set(rows.filter((row) => repoKind(targetRepo(row), split.settings) === "work"))
   return [...rows.filter((row) => work.has(row)), ...rows.filter((row) => !work.has(row))]
+}
+
+// 자리와 차례를 볼 때 쓰는 저장소. 출근한 동안 여러 저장소가 한 목록을 쓰면 목록을 가진 저장소가 아니라 요청의 실제 저장소로 회사인지 판정한다
+export function turnRepo(repo: string, row: Pick<LaunchRequest, "worktree" | "args" | "cwd">, now: number): string {
+  return process.env.ORCH_DIR && workSplit(now) ? mainCheckout(targetRepo(row)) : repo
 }
 
 // 다시 시도할 수 있는 항목. 앞에 결과 없는 항목이 모두 살아 있는 실행에 선점됐을 때만 그 뒤를 띄운다
@@ -829,6 +837,7 @@ export async function admitLaunch(
   if (waited?.newWork) request = { ...request, newWork: waited.newWork, ...(waited.openPrAck === undefined ? {} : { openPrAck: waited.openPrAck }) }
   const gate = await requestGate(repo, request)
   // 차례는 등록 시각 순이다. 다시 시도하는 요청은 등록했던 시각을, 새 요청은 지금을 쓴다
+  const takesOver = request.takesOver || waited?.takesOver
   const turn = { repo, registeredAt: waited?.registeredAt ?? Date.now() }
   // 켰거나 도는 작업이 있는 저장소는 자리를 확정할 때마다 대기 목록 잠금 안에서 클라우드 기록을 본다. 루프가 같은 지시서를 시작하는 중일 수 있다
   const cloud = cloudInUse(repo)
@@ -900,6 +909,7 @@ export async function admitLaunch(
     }
     // 바로 띄우지 못해 차례를 기다린다. 다시 부른 것이 확인을 마쳤다는 뜻이라 붙잡은 표시를 지운다
     if (same) freeHeld(same)
+    if (same && request.takesOver) same.takesOver = true
     if (same?.cloudFirst) {
       // 클라우드에서 시작할 수 없어 부른 요청이다. 이제 맥의 차례를 기다린다
       markCloud(same, request)
@@ -932,7 +942,7 @@ export async function admitLaunch(
     const queued = await editLaunchWaits(repo, (rows) => check(rows))
     if (queued) return queued
   }
-  const admitted = await reserve({ reuseTerminal: request.reuseTerminal, replaceTerminal: request.replaceTerminal, turn })
+  const admitted = await reserve({ reuseTerminal: request.reuseTerminal, replaceTerminal: request.replaceTerminal, takesOver, turn })
   if ("reason" in admitted) {
     const queued = await editLaunchWaits(repo, (rows) => check(rows, admitted))
     if (queued) return queued

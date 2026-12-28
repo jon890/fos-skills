@@ -66,6 +66,7 @@ import {
   nextLaunchWait,
   openPrGate,
   publishLaunchTurn,
+  turnRepo,
   releaseCloudFirst,
   REPLAY_FROM,
   REPLAY_ID,
@@ -87,6 +88,7 @@ import { launchesAt, readLaunch, recordLaunch } from "../../lib/launch/launched.
 import { TURN_BUSY_MS } from "../../lib/machine/launch-turn.ts"
 import { launchBlock, observe, reserveWorker } from "../../lib/machine/machine-capacity.ts"
 import { growIntervalSec } from "../../lib/machine/machine-config.ts"
+import { workSplit } from "../../lib/machine/work-mode.ts"
 import { runAsync, scriptCommand, type RunResult } from "../../lib/proc.ts"
 import { acquireQueueLock, releaseQueueLock } from "../../lib/queue/queue-lock.ts"
 import { LIVE_WORKER } from "../../lib/worker/worker-state.ts"
@@ -734,7 +736,8 @@ export async function retryLaunchWaits(
             observe: async () => observed,
             reuseTerminal: next.reuseTerminal,
             replaceTerminal: next.replaceTerminal,
-            turn: { repo, registeredAt: next.registeredAt },
+            takesOver: next.takesOver,
+            turn: { repo: turnRepo(repo, next, clock()), registeredAt: next.registeredAt },
           })
           if ("reason" in capacity) {
             await update(next.id, (entry) => {
@@ -864,8 +867,10 @@ const cloudWait = (row: LaunchWait) => Boolean(row.cloud || row.cloudPending || 
 async function retryCoveredLaunchWaits(repo: string, run: string, ctx: StepContext, cloud: CloudDeps, lookups: LookupRound): Promise<void> {
   await inCoveredRepo(async (home) => {
     if (findMain(repo).kind !== "none") return
-    // 클라우드 표시한 항목이 없으면 맡은 메인을 찾느라 Orca 를 부르지 않는다. 그 뒤에 들어온 항목은 다음 틱이 본다
-    const by = launchWaits(repo).some(cloudWait) ? coveredBy(ctx.repo, repo) : "other"
+    // 클라우드 표시한 항목이 없으면 맡은 메인을 찾느라 Orca 를 부르지 않는다. 그 뒤에 들어온 항목은 다음 틱이 본다.
+    // 출근한 동안에는 표시가 없던 항목도 클라우드로 옮길 수 있어 함께 본다
+    const waits = launchWaits(repo)
+    const by = waits.some(cloudWait) || (workSplit() !== null && waits.some((row) => row.command === "launch" && !row.outcome)) ? coveredBy(ctx.repo, repo) : "other"
     if (by === "own") return
     const retry = () =>
       retryLaunchWaits(repo, run, {

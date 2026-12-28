@@ -24,7 +24,8 @@ export const TURN_IDLE_MS = 10 * 60_000
 export const TURN_BUSY_MS = 2 * 60_000
 
 export type LastTry = { at: number; reason: string; cause: WaitCause; retryAt?: number; busySince?: number }
-export type WaitingHead = { id: string; registeredAt: number; lastTry?: LastTry }
+// target 은 요청의 실제 저장소가 목록을 가진 저장소와 다를 때만 준다
+export type WaitingHead = { id: string; registeredAt: number; target?: string; lastTry?: LastTry }
 
 function waitingDir(): string {
   return join(machineDir(), "worker-launch", "waiting")
@@ -46,6 +47,7 @@ export function publishWaiting(given: string, head: WaitingHead | null, now = Da
   mkdirSync(waitingDir(), { recursive: true })
   const entry: Waiting = {
     repo,
+    ...(head.target && head.target !== repo ? { target: head.target } : {}),
     registeredAt: head.registeredAt,
     seenAt: now,
     id: head.id,
@@ -89,9 +91,9 @@ export function earlierWaiter(turn: { repo: string; registeredAt: number }, now:
       continue
     }
     if (entry === null) continue
-    if (entry.repo === repo || !blocks(entry, now)) continue
+    if (entry.repo === repo || entry.target === repo || !blocks(entry, now)) continue
     const earlier = entry.registeredAt < turn.registeredAt || (entry.registeredAt === turn.registeredAt && entry.repo < repo)
-    if (earlier && (best === null || entry.registeredAt < best.registeredAt) && !skip(entry.repo)) best = entry
+    if (earlier && (best === null || entry.registeredAt < best.registeredAt) && !skip(entry.target ?? entry.repo)) best = entry
   }
   return best
 }
@@ -100,5 +102,5 @@ export function earlierWaiter(turn: { repo: string; registeredAt: number }, now:
 export function describeWaiter(entry: Waiting): string {
   const id = entry.id ? ` ${entry.id}` : ""
   const why = entry.reason ? `. 그 요청의 마지막 이유: ${entry.reason}` : ". 그 요청은 아직 시도하지 않았다"
-  return `다른 저장소(${entry.repo})에서 먼저 등록한 띄우기 요청${id}(${new Date(entry.registeredAt).toISOString()})이 차례를 기다린다${why}`
+  return `다른 저장소(${entry.target ?? entry.repo})에서 먼저 등록한 띄우기 요청${id}(${new Date(entry.registeredAt).toISOString()})이 차례를 기다린다${why}`
 }

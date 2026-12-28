@@ -146,6 +146,13 @@ describe("회사 저장소", () => {
     )
   })
 
+  test("점이나 밑줄이 든 ssh 별칭도 푼다. https 주소는 ssh 설정을 보지 않는다", () => {
+    const repo = repoAt("app")
+    const kind = (url: string) => withRemotes({ origin: url }, () => repoKind(repo, settings), "hostname git.example.com\n")
+    for (const alias of ["work.git", "work_git", "git.example.com-me"]) assert.equal(kind(`git@${alias}:team/app.git`), "work", alias)
+    assert.equal(kind("https://code.example.org/team/app.git"), "personal")
+  })
+
   test("폴더는 마디 단위로 견준다", () => {
     const [inside, beside] = [repoAt("work/app"), repoAt("work-notes")]
     const at = { hosts: [], paths: [`${join(root, "work")}/`] }

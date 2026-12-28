@@ -8,7 +8,7 @@ import { test } from "../../../tests/helpers/lock-test.ts"
 import { fakePs } from "../../../tests/helpers/fake-ps.ts"
 import { linkedWorktree, repoGit } from "../../../tests/helpers/repo-git.ts"
 import type { WorkerRow } from "../cleanup/ownership.ts"
-import { admitLaunch, editLaunchWaits, nextLaunchWait, type LaunchWait } from "../launch/launch-queue.ts"
+import { admitLaunch, editLaunchWaits, nextLaunchWait, publishLaunchTurn, type LaunchWait } from "../launch/launch-queue.ts"
 import { withRun, type RunResult } from "../proc.ts"
 import { publishWaiting } from "./launch-turn.ts"
 import { reserveWorker } from "./machine-capacity.ts"
@@ -105,6 +105,21 @@ test("상한보다 많이 돌고 있어도 끊지 않고 새로 띄우지만 않
   assert.equal(why(await reserve(personal, rows, { replaceTerminal: String(rows[0].agentTerminalHandle), terminals: () => new Map() })), "띄움")
 })
 
+test("돌던 worker 를 끄고 이어 띄우는 요청은 개인 상한을 보지 않고, 기다리다 다시 시도할 때도 같다", async () => {
+  turnOn()
+  const rows = Array.from({ length: 4 }, () => worker(personal))
+  assert.match(why(await reserve(personal, rows)), /상한 4\/3/)
+  assert.equal(why(await reserve(personal, rows, { takesOver: true })), "띄움")
+  const asked: unknown[] = []
+  const request = { command: "launch" as const, spec: join(personal, "a.md"), args: ["--task", "t1"], cwd: personal }
+  const full = async (deps?: { takesOver?: boolean }) => (asked.push(deps?.takesOver), { reason: "맥 전체 worker 상한 10/10", cause: "max" as const })
+  const queued = await git(() => admitLaunch(personal, { ...request, takesOver: true }, full))
+  assert.ok("id" in queued)
+  process.env.ORCH_LAUNCH_WAIT_ID = queued.id
+  await git(() => admitLaunch(personal, request, full))
+  assert.deepEqual(asked, [true, true])
+})
+
 test("아직 Orca 목록에 없는 시작 예약도 저장소대로 센다", async () => {
   turnOn()
   machine({ personal_max: 1 })
@@ -153,6 +168,14 @@ test("ORCH_DIR 로 여러 저장소가 한 대기 목록을 쓸 때도 앞의 �
   assert.equal(git(() => nextLaunchWait(rows, now))?.id, "p1", "켜기 전에는 등록 순서다")
   turnOn()
   assert.equal(git(() => nextLaunchWait(rows, now))?.id, "c1")
+  // 목록을 가진 저장소가 아니라 요청의 실제 저장소로 차례를 본다
+  const other = join(root, "other")
+  mkdirSync(join(other, ".git"), { recursive: true })
+  git(() => publishLaunchTurn(other, [rows[0]], now))
+  assert.equal(why(await reserve(company, [])), "띄움", "기다리는 p1 은 개인 저장소의 요청이다")
+  git(() => publishLaunchTurn(other, rows, now))
+  assert.equal(why(await reserve(company, [], { turn: { repo: company, registeredAt: rows[1].registeredAt } })), "띄움", "c1 은 자기 요청에 양보하지 않는다")
+  assert.match(why(await reserve(personal, [])), new RegExp(`^turn 다른 저장소\\(${company}\\)에서 먼저 등록한 띄우기 요청 c1\\(`))
   await git(() => editLaunchWaits(personal, (all) => void all.push(rows[0])))
   const request = { command: "launch" as const, spec: join(company, "c2.md"), args: ["--repo", company, "--spec", "c2.md"], cwd: personal }
   const admitted = await git(() => admitLaunch(company, request, async () => ({ lease: null })))
