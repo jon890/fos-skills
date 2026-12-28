@@ -328,3 +328,29 @@ test("보드에 이슈가 연결된 작업의 PR 본문에는 머지 검사가 �
   await tick()
   assert.ok(body.includes(`\n이슈: ${issue}\n`), body)
 })
+
+for (const [name, observed, checked, shown] of [
+  ["같으면 일치로", head, "일치", "있음"],
+  ["다르면 불일치로", start, "불일치", "있음"],
+  ["브랜치가 없으면 불일치로", null, "불일치", "없음"],
+  ["조회하지 못하면 미확인으로", undefined, "미확인", "미확인"],
+] as const)
+  test("결정 필요 답의 커밋이 원격 브랜치의 커밋과 " + name + " 적고 PR 은 열지 않는다", async () => {
+    world.run(() => updateCloudRecord(world.repo, "a", (entry) => (entry.codex!.result = "decision")))
+    remote = observed
+    await tick()
+    const c = row().codex!
+    assert.deepEqual([c.handoff, c.remote, c.headRemote, requests, row().pr], ["결정 필요", shown, checked, 0, null])
+  })
+
+test("head 가 없는 중단 답은 원격 커밋을 대조하지 않고 인계만 한다", async () => {
+  world.run(() =>
+    updateCloudRecord(world.repo, "a", (entry) => {
+      entry.codex!.result = "stopped"
+      delete entry.codex!.head
+    }),
+  )
+  await tick()
+  const c = row().codex!
+  assert.deepEqual([c.handoff, c.remote, c.headRemote, requests], ["작업 중단", "있음", undefined, 0])
+})
