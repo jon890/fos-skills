@@ -8,6 +8,7 @@ import { describe, test } from "node:test"
 import {
   branches,
   calls,
+  deadTab,
   exists,
   freshGoneBranch,
   fx,
@@ -21,6 +22,7 @@ import {
   inWorld,
   lacks,
   mergedWorkerWithTerminal,
+  revive,
   runSweep,
   squashMerge,
   sweepCalls,
@@ -93,6 +95,35 @@ describe("Orca 가 worker 반납 뒤 띄운 빈 셸", () => {
     exists(path, out)
     lacks(calls(), "terminal close")
   })
+
+  for (const [name, lingers] of [
+    ["첫 셸이 끝나 쓰는 프로세스가 없어져도 지우지", false],
+    ["첫 셸의 프로세스가 남아 있으면 --kill-holders 로 끄지도 지우지도", true],
+  ] as const)
+    test(`빈 셸을 닫는 동안 뒤 탭의 셸이 다시 열렸으면 ${name} 않고 이유를 적는다`, async () => {
+      const path = releasedWorkerWithShell("feat-revived")
+      fx.runs = { run_x: fx.workers }
+      fx.spawnOnRelease = null
+      const processes = idleShell(path, "term_shell").processes.map((one) => (lingers ? { ...one, terminal: undefined } : one))
+      const file = join(fx.tmp, "state.json")
+      // 반납하면 Orca 가 빈 셸과 끝난 탭을 남긴다. 셸을 닫는 동안 그 탭에서 다른 폴더의 셸이 다시 열린다
+      fx.answers.set(join(fx.bin, "orca"), (args) => {
+        const state = JSON.parse(readFileSync(file, "utf8"))
+        if (args[1] === "worker-release") Object.assign(state, { terminals: [{ handle: "term_shell", worktreePath: path }, deadTab(path)], processes })
+        else if (args[1] === "close") revive(state)
+        else return null
+        writeFileSync(file, JSON.stringify(state))
+        return null
+      })
+      const out = await runSweep(["--run", "run_x", "--kill-holders", "--apply"])
+      exists(path, out)
+      has(out, `남김 ${path}: 확인하는 사이 끝난 탭에서 셸이 다시 열렸다(터미널 term_dead)`)
+      assert.deepEqual(
+        sweepCalls("terminal close").map((call) => /--terminal (\S+)/.exec(call)?.[1]),
+        ["term_shell"],
+      )
+      assert.deepEqual(killCalls(), [])
+    })
 
   test("전체 worker 목록은 함께 쓰되 삭제 후보마다 끝난 Run 의 소유를 새로 읽는다", async () => {
     const paths = ["feat-once-a", "feat-once-b"].map((name) => {

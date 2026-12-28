@@ -70,6 +70,12 @@ describe("요청과 메인 확인 출력의 할 일", () => {
     assert.match(knowledgeNext("KNOWLEDGE-PUBLIC-HOLD R3 설정이 없다"), /사용자에게 확인받은 뒤/)
   })
 
+  test("확인 생략 거절은 문장을 빼거나 원문을 붙이라 하고 보내기와 받기 도움말에 그 규칙이 있다", () => {
+    assert.match(request("REQUEST-CONSENT-UNQUOTED 걸린 문장"), /빼거나.*`> ` 로 시작하는 줄에 원문 그대로/)
+    assert.match(requestHelp("send"), /`> ` 줄로 원문 인용해야 보낸다/)
+    assert.match(requestHelp("accept"), /`> ` 인용이 그 일을 가리키는지 확인하고.*앞뒤 사진/)
+  })
+
   test("동작을 알면 그 도움말만, 모르면 동작마다 사용법 한 줄을 낸다", () => {
     assert.match(requestHelp("send"), /사용법: orch request send .*\n[\s\S]*종료 코드: /)
     assert.equal(requestUsage("send").split("\n").length, 1)

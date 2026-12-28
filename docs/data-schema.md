@@ -140,7 +140,9 @@
 | `store/board/handoffs/<인계 번호>.json` | 맥 사이에 보내거나 받은 인계 하나의 상태와 상대, 브랜치, 다시 보내기와 가져오기 시각을 적는다. | [`handoff.schema.ts`](../skills/orch/scripts/lib/distribution/handoff.schema.ts) |
 | `store/board/handoffs/noticed.json` | 거절했지만 읽은 것으로 적지 않은 인계, 질문 전달, 주소 변경 메시지 가운데 이미 알린 것의 id 를 적는다. | [`handoff-noticed.schema.ts`](../skills/orch/scripts/lib/distribution/handoff-noticed.schema.ts) |
 | `store/board/handoffs/seen.json` | `orch board handoff --sync` 가 처리를 끝낸 인계 메시지와 질문 전달 메시지의 id 를 적는다. | [`handoff-seen.schema.ts`](../skills/orch/scripts/lib/distribution/handoff-seen.schema.ts) |
+| `store/board/issue-compare.json` | 이슈의 끝나는 조건과 머지된 PR 을 대조하라고 메인 세션에 보낸 자료와, 코드의 검사를 통과한 답을 적는다. | [`issue-compare.schema.ts`](../skills/orch/scripts/lib/board/issue-compare.schema.ts) |
 | `store/board/issues.json` | 보드 항목과 GitHub 이슈의 연결, 이슈를 닫은 기록, 이슈 기능을 켜기 전부터 있던 항목을 적는다. | [`issues.schema.ts`](../skills/orch/scripts/lib/board/issues.schema.ts) |
+| `store/board/refresh-summary.json` | 마지막 보드 새로 고침이나 대조 답이 끝난 때와 바꾼 수, 확인할 것의 수, 실패 이유를 적는다. | [`refresh-summary.schema.ts`](../skills/orch/scripts/lib/board/refresh-summary.schema.ts) |
 | `store/board/relay/<질문 번호>.json` | 원격 인스턴스와 맥 사이에 전하는 질문 하나의 본문, 답, 송신 시각을 적는다. | [`relay.schema.ts`](../skills/orch/scripts/lib/distribution/relay.schema.ts) |
 | `store/board/relay/notice.json` | 상주 루프가 답하지 않은 질문을 마지막으로 알린 주 Run 을 적는다. | [`relay-notice.schema.ts`](../skills/orch/scripts/lib/distribution/relay-notice.schema.ts) |
 | `store/board/requests/R<n>.json` | 이 저장소가 다른 메인에게서 받은 요청 하나의 상태, 답 이력, 범위, 결과를 적는다. | [`request.schema.ts`](../skills/orch/scripts/lib/coordinator/request.schema.ts) |
@@ -199,7 +201,7 @@
 | 경로 | 담는 것 | 형식 |
 | --- | --- | --- |
 | `~/.cache/orch/board-auto-notified.json` | 보드 항목에 자동으로 반영한 일을 알린 기록을 적어 같은 반영을 한 번만 알리게 한다. | [`board-auto-notified.schema.ts`](../skills/orch/scripts/lib/board/board-auto-notified.schema.ts) |
-| `~/.cache/orch/board-refresh/<보드 해시>/<저장소 해시>/state.json` | 저장 보드별 마지막 조회와 남은 페이지, 외부 업무 상태, 후보별 전달 결과를 기록한다. | [`refresh-state.schema.ts`](../skills/orch/scripts/lib/board/refresh-state.schema.ts) |
+| `~/.cache/orch/board-refresh/<보드 해시>/<저장소 해시>/state.json` | 저장 보드별 마지막 조회와 남은 페이지, 외부 업무 상태, 후보별 전달 결과, 이슈의 조건으로 닫을 목록을 기록한다. | [`refresh-state.schema.ts`](../skills/orch/scripts/lib/board/refresh-state.schema.ts) |
 | `~/.cache/orch/capacity/last.json` | 3초 안에 다시 부른 쪽이 재지 않고 쓰는 직전 맥 상태 판단이다. | [`capacity-last.schema.ts`](../skills/orch/scripts/lib/machine/capacity-last.schema.ts) |
 | `~/.cache/orch/capacity/lock` | 맥 상태 판단의 파일을 한 프로세스만 고치게 하는 잠금이다. | [`capacity-lock.schema.ts`](../skills/orch/scripts/lib/machine/capacity-lock.schema.ts) |
 | `~/.cache/orch/capacity/log-pruned` | 맥 상태 판단 기록 `log.jsonl` 을 마지막으로 정리한 시각이다. | [`capacity-log-pruned.schema.ts`](../skills/orch/scripts/lib/machine/capacity-log-pruned.schema.ts) |
@@ -266,7 +268,7 @@
 | 경로 | 담는 것 | 형식 |
 | --- | --- | --- |
 | `.orch/board.json` | 작업 현황 보드의 항목마다 상태, 단계 줄, PR, 맡은 worker 를 적는다. | [`board.schema.ts`](../modules/work-board/board.schema.ts) |
-| `<공용 git 폴더>/worktrees/<이름>/orch-keep-until.json` | `orch cleanup keep --until` 로 건 남김 표시의 풀리는 조건과, 그 조건이 어느 잠금 파일의 것인지 적는다. | [`keep-records.schema.ts`](../skills/orch/scripts/lib/cleanup/keep-records.schema.ts) |
+| `<공용 git 폴더>/worktrees/<이름>/orch-keep-until.json` | `orch cleanup keep` 으로 건 남김 표시의 풀리는 조건이나 끝이 없다는 것과, 그것이 어느 잠금 파일의 것인지 적는다. | [`keep-records.schema.ts`](../skills/orch/scripts/lib/cleanup/keep-records.schema.ts) |
 | `config.reference.jsonc` | 활성 설정 키의 기본값과 설명을 주석과 함께 적은 참고 파일이다. | [`config-reference-file.schema.ts`](../skills/orch/scripts/lib/config-reference-file.schema.ts) |
 | `data/knowledge-public-repo/store.json` | 받은 공개 지식 후보마다의 결과, 묶음마다의 원고와 게시 PR, 요청마다의 회신 여부를 적는다. | [`knowledge-public-store.schema.ts`](../skills/orch/scripts/lib/records/knowledge-public-store.schema.ts) |
 | `feedback/<slug>.md` | 스킬과 도구의 개선 후보 하나를 근거, 판단, 상태와 함께 적는다. | [`feedback.schema.ts`](../skills/orch/scripts/lib/records/feedback.schema.ts) |

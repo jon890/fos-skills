@@ -67,6 +67,8 @@ export type CloudProblem = Omit<CloudOrder, "kind" | "earlier"> & {
   reported?: true
   // 더 보내지 않는다는 것을 메인에게 알렸다
   told?: true
+  // 더 보내지 않기로 한 때의 PR HEAD. 보드 창이 그 뒤에 새 커밋이 왔는지 보는 데 쓴다. 이 칸이 생기기 전의 기록에는 없다
+  toldHead?: string
 }
 
 export type CloudPass = {
@@ -245,6 +247,7 @@ const problem = (value: unknown) =>
   text(value.head) &&
   time(value.count) &&
   optional(time)(value.movedAt) &&
+  optional(text)(value.toldHead) &&
   texts(value.threads) &&
   texts(value.unread) &&
   texts(value.noted) &&

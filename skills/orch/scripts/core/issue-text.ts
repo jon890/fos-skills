@@ -6,6 +6,7 @@
 //   앞의 둘은 지시서 머리의 공개용 칸에서 온다. 칸이 없으면 기능 스펙의 `## 목표` 절 첫 문단의 앞 두 문장만 쓴다. 지시서의 다른 글은 쓰지 않는다.
 //   토큰은 만들기 응답을 놓친 뒤 같은 이슈를 찾는 값이다.
 // PR 본문: 이슈 주소나 같은 저장소의 `#<번호>` 가 있어야 하고, GitHub 의 닫는 낱말 뒤에 그 이슈가 오면 안 된다.
+// 끝나는 조건: 이슈 본문의 조건과, PR 이 끝냈다고 적은 조건을 읽는다(docs/features/board/board-refresh/design.md 의 「조건으로 닫기」).
 
 import { prNumbers } from "./board-details.ts"
 
@@ -261,10 +262,18 @@ export function sharedCloseDecision(decisions: CloseDecision[]): { reason: "comp
 const CHECKLIST = "<!-- orch-completion-checklist -->"
 const COMPLETES = "<!-- orch-completes-issue -->"
 const APPROVE = "<!-- orch-approve-completion v1 -->"
+const CONDITIONS = "<!-- orch-completes-conditions -->"
 
-// 예시 코드와 인용 글은 근거로도, 남은 할 일로도 보지 않는다. start 는 표식 다음 줄이고, 표식이 없거나 두 번 있으면 -1 이다
-function scan(body: string, marker: string): { lines: string[]; start: number; open: boolean } {
+// 본문 한 줄. hidden 은 코드, 인용, 주석이다. indented 는 코드이거나 앞 문단이 이어진 글이다.
+// content 는 목록 기호를 뗀 글이고, column 은 그 글이 시작하는 열이다
+type Row = { kind: "blank" | "hidden" | "indented" | "text"; listed: boolean; indent: number; column: number; content: string }
+
+// 예시 코드와 인용 글은 근거로도, 남은 할 일로도 보지 않는다. start 는 표식 다음 줄이고, 표식이 없거나 두 번 있으면 -1 이다.
+// skipComments 를 주면 여러 줄 주석 안의 글도 뺀다. 화면에 보이지 않는 체크 칸을 조건으로 읽지 않게 한다
+function scan(body: string, marker: string, skipComments = false): { lines: string[]; start: number; open: boolean; repeated: boolean; rows: Row[] } {
   const lines = body.replaceAll("\r\n", "\n").split("\n")
+  const rows: Row[] = lines.map((line) => ({ kind: line.trim() ? "hidden" : "blank", listed: false, indent: 0, column: 0, content: "" }))
+  let comment = false
   let fence = "",
     start = -1,
     repeated = false,
@@ -273,6 +282,11 @@ function scan(body: string, marker: string): { lines: string[]; start: number; o
   const columns = [0]
   let emptyItem = false
   for (const [i, line] of lines.entries()) {
+    if (comment) {
+      lines[i] = ""
+      comment = !line.includes("-->")
+      continue
+    }
     if (!line.trim()) {
       if (emptyItem) columns.pop()
       emptyItem = false
@@ -285,6 +299,7 @@ function scan(body: string, marker: string): { lines: string[]; start: number; o
     if (indent < columns.at(-1)!) fence = ""
     while (columns.length > 1 && indent < columns.at(-1)!) columns.pop()
     if (indent >= columns.at(-1)! + 4) {
+      if (!fence) rows[i] = { kind: "indented", listed: false, indent, column: indent, content: expanded.slice(indent) }
       lines[i] = ""
       continue
     }
@@ -317,14 +332,20 @@ function scan(body: string, marker: string): { lines: string[]; start: number; o
       lines[i] = ""
       continue
     }
+    if (skipComments && content.startsWith("<!--") && !content.includes("-->")) {
+      lines[i] = ""
+      comment = true
+      continue
+    }
     if (listed && content.startsWith("[ ]")) open = true
+    rows[i] = { kind: "text", listed, indent, column: listed ? columns.at(-1)! : indent, content }
     if (line.trimEnd() === marker) {
       repeated = start !== -1
       if (repeated) break
       start = i + 1
     }
   }
-  return { lines, start: repeated ? -1 : start, open }
+  return { lines, start: repeated ? -1 : start, open, repeated, rows }
 }
 
 function evidenceLines(body: string, marker: string): string[] | null {
@@ -400,6 +421,144 @@ export function withheldComment(token: string): string {
   return ["완료 근거를 확인했지만 닫기 직전에 이슈가 바뀌어 닫지 않았습니다.", closeStamp(token)].join("\n\n")
 }
 
+// ---- 이슈의 끝나는 조건 ----
+
+// detail 은 체크 칸 아래에 단 설명의 원문이다. 없으면 칸이 없다
+export type Condition = { text: string; checked: boolean; detail?: string }
+// repeated 는 두 번 이상 나온 조건 글이다. 어느 칸을 가리키는지 알 수 없어 저절로 채우지 않는다.
+// written 은 체크 칸이 아닌 글로 적은 조건이 있다는 뜻이다. PR 과 대조해야 채웠는지 안다
+export type IssueConditions = { boxes: Condition[]; repeated: string[]; written: boolean }
+
+const oneLine = (value: string): string => value.replace(/\s+/g, " ").trim()
+const DONE_NAMES = SECTION_NAMES.done.map(sectionName)
+
+// 본문의 체크 칸을 모두 조건으로 읽는다. 여러 줄로 쓴 조건은 한 줄로 합친다. 뒷줄만 바뀌어도 다른 조건으로 보게 하려는 것이다
+export function issueConditions(body: string): IssueConditions {
+  const boxes: Condition[] = []
+  // 앞에서 읽은 체크 칸. more 는 다음 줄이 그 글에 이어지는지, column 은 그 글이 시작하는 열이다
+  let box: { row: Condition; column: number; more: boolean; closed: boolean } | null = null
+  // 조건 제목 아래에 있으면 제목의 등급이다. 0 은 `끝나는 조건:` 처럼 제목 기호 없이 쓴 줄이다
+  let section: number | null = null
+  let sectionList = false
+  let lists = false
+  let named = false
+  let written = false
+  const raw = body.replaceAll("\r\n", "\n").split("\n")
+  for (const [i, row] of scan(body, "", true).rows.entries()) {
+    // 설명은 조건 글에 이어 붙이지 않은, 체크 칸보다 안쪽에 쓴 줄이다. 코드와 인용도 설명으로 본다
+    const detail = (of: Condition) => (of.detail = of.detail ? `${of.detail}\n${raw[i].trimEnd()}` : raw[i].trimEnd())
+    if (row.kind === "blank" || row.kind === "hidden") {
+      if (box) box.more = false
+      if (box && row.kind === "hidden" && raw[i].search(/\S/) >= box.column) detail(box.row)
+      continue
+    }
+    if (!row.listed) {
+      const heading = row.kind === "text" ? /^(#{1,6})\s/.exec(row.content) : null
+      const name = sectionName(row.content)
+      if (heading) {
+        box = null
+        if (DONE_NAMES.some((one) => name.includes(one))) {
+          section = heading[1].length
+          named = true
+        } else if (section === 0 || (section !== null && heading[1].length <= section)) section = null
+        continue
+      }
+      if (box && !box.closed && (box.more || row.indent >= box.column)) {
+        box.row.text = oneLine(`${box.row.text} ${row.content}`)
+        box.more = true
+        continue
+      }
+      if (box && row.indent >= box.column) detail(box.row)
+      if (row.kind === "indented") continue
+      if (!box || row.indent < box.column) box = null
+      if (DONE_NAMES.includes(name) || (/[:：]\W*$/.test(row.content) && DONE_NAMES.some((one) => name.includes(one)))) {
+        section = 0
+        sectionList = false
+        named = true
+      } else if (section === 0 && sectionList) section = null
+      continue
+    }
+    if (section === 0) sectionList = true
+    const task = /^\[([ xX])\]\s+(\S.*)$/.exec(row.content)
+    if (task) {
+      const condition = { text: oneLine(task[2]), checked: task[1] !== " " }
+      boxes.push(condition)
+      box = { row: condition, column: row.column, more: true, closed: false }
+      continue
+    }
+    lists = true
+    // 체크 칸 아래에 단 목록은 그 조건의 설명이다
+    if (box && row.indent >= box.column) {
+      box.closed = true
+      detail(box.row)
+    } else {
+      box = null
+      if (section !== null) written = true
+    }
+  }
+  const texts = boxes.map((one) => one.text)
+  return { boxes, repeated: [...new Set(texts.filter((one, i) => texts.indexOf(one) !== i))], written: boxes.length ? written : lists || named }
+}
+
+// 해 본 결과가 있어야 채울 수 있는 조건. 코드를 머지한 것만으로는 끝나지 않는다
+const OUTSIDE = /운영|배포|실서버|프로덕션|스테이징|실제\s*(?:모델|환경|서버|기기|데이터|계정|저장소)|\b(?:prod|production|staging|deploy(?:ed|ment)?|real model)\b/i
+
+export const needsResult = (condition: string): boolean => OUTSIDE.test(condition)
+
+// PR 본문이 끝냈다고 적은 조건. result 는 `확인:` 줄의 글이고 없으면 null 이다
+export type ConditionClaim = { issue: string; conditions: { text: string; result: string | null }[] }
+// problem 이 있으면 형식이 틀려 이 PR 의 표식을 쓰지 않는다
+export type ConditionMark = { claims: ConditionClaim[]; problem?: string }
+
+export function conditionMark(body: string, repo: string): ConditionMark {
+  const { start, repeated } = scan(body, CONDITIONS, true)
+  if (repeated) return { claims: [], problem: "조건 표식이 두 번 있다" }
+  if (start < 0) return { claims: [] }
+  const broken = (why: string): ConditionMark => ({ claims: [], problem: `조건 표식의 형식이 틀렸다. ${why}` })
+  // 표식 아래는 원문으로 읽는다. 조건 글이 `>` 나 코드 표시로 시작해도 인용이나 코드로 보고 버리지 않는다
+  const block = body.replaceAll("\r\n", "\n").split("\n").slice(start)
+  const end = block.findIndex((line) => !line.trim())
+  const claims: ConditionClaim[] = []
+  for (const line of block.slice(0, end < 0 ? undefined : end).map((one) => one.trimEnd())) {
+    const last = claims.at(-1)
+    const url = /^- (\S+)$/.exec(line)?.[1]
+    const text = /^ {2}- (\S.*)$/.exec(line)?.[1]
+    const result = /^ {4}- 확인:(.*)$/.exec(line)?.[1]
+    if (url) {
+      const issue = parseIssueAddress(url)
+      if (!issue || !sameRepo(issue.repo, repo)) return broken("같은 저장소의 이슈 주소가 아니다")
+      if (claims.some((one) => one.issue === issueKey(url))) return broken("같은 이슈가 두 번 있다")
+      claims.push({ issue: issueKey(url)!, conditions: [] })
+    } else if (text && last) {
+      if (last.conditions.some((one) => one.text === oneLine(text))) return broken("같은 조건이 두 번 있다")
+      last.conditions.push({ text: oneLine(text), result: null })
+    } else if (result !== undefined && last?.conditions.at(-1)?.result === null) last.conditions.at(-1)!.result = result.trim() || null
+    else return broken("이슈 주소, 조건, 확인 줄만 둔다")
+  }
+  if (!claims.length || claims.some((one) => !one.conditions.length)) return broken("표식 바로 다음 줄에 이슈 주소와 조건을 적는다")
+  // 빈 줄 뒤에 이어 쓴 줄을 조용히 버리지 않는다
+  const rest = block.slice(end < 0 ? block.length : end).find((line) => line.trim())
+  if (rest && (/^\s+- /.test(rest) || (/^- (\S+)$/.test(rest) && parseIssueAddress(rest.slice(2))))) return broken("표식 아래 줄 사이에 빈 줄이 있다")
+  return { claims }
+}
+
+// worker 가 PR 본문에 붙일 글. 이 PR 로 끝낸 줄만 남기고 지운다. 결과가 있어야 하는 조건에는 빈 `확인:` 줄을 두고, 비워 두면 채우지 않은 것으로 읽는다
+export function conditionBlock(url: string, conditions: string[]): string {
+  return [CONDITIONS, `- ${url}`, ...conditions.flatMap((one) => [`  - ${one}`, ...(needsResult(one) ? ["    - 확인:"] : [])])].join("\n")
+}
+
+// PR 본문이 되돌린다고 적은 같은 저장소의 PR 번호. GitHub 의 되돌리기 단추가 `Reverts <owner>/<repo>#<번호>` 를 쓴다
+export function revertedNumbers(body: string, repo: string): number[] {
+  const found = scan(body, "").lines.flatMap((line) => {
+    const m = /^\s*Reverts\s+(?:([\w.-]+\/[\w.-]+))?#([1-9]\d*)\b/i.exec(line)
+    return m && (!m[1] || sameRepo(m[1], repo)) ? [Number(m[2])] : []
+  })
+  return [...new Set(found)]
+}
+
+// 커밋 글이 되돌린다고 적은 커밋 해시
+export const revertedCommits = (message: string): string[] => [...message.matchAll(/\bThis reverts commit ([0-9a-f]{7,40})\b/gi)].map((m) => m[1].toLowerCase())
+
 // ---- PR 본문 ----
 
 const CLOSING = "close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved"
@@ -423,9 +582,11 @@ export function prIssueProblems(body: string, issueUrl: string, opts: { exempt: 
   return problems
 }
 
-// worker 지시서 줄에 더하는 안내
-export function issueLine(url: string): string {
-  return `이슈: ${url}. PR 본문에 이 줄을 그대로 두고 closes, fixes, resolves 같은 닫는 낱말을 쓰지 않는다`
+// worker 지시서 줄에 더하는 안내. conditions 는 이슈의 저장소가 issues.close_by_conditions 를 켰는지다
+export function issueLine(url: string, conditions = false): string {
+  const line = `이슈: ${url}. PR 본문에 이 줄을 그대로 두고 closes, fixes, resolves 같은 닫는 낱말을 쓰지 않는다`
+  if (!conditions) return line
+  return `${line}. 이 PR 로 이슈의 조건을 끝냈으면 \`orch board conditions --pr-block ${url}\` 가 낸 글에서 끝낸 조건의 줄만 남겨 PR 본문에 넣는다. 조건 글은 고치지 않고, \`확인:\` 줄에는 직접 확인한 결과를 적는다. 끝낸 조건이 없으면 넣지 않는다`
 }
 
 // 지시서 머리(첫 `## ` 앞)의 `이슈: <번호 또는 주소>` 값

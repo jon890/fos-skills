@@ -1357,6 +1357,17 @@ export async function sendBundle(repo: string, opts: SendOptions): Promise<numbe
   }
   const sent = (deps.deliver ?? deliverDefault)({ to: prepared.to, repo: mainCheckout(repo), run: prepared.run, title: `지식 묶음 ${key}`, bodyFile: prepared.file, deliveryId: prepared.deliveryId })
   if (sent.number === null) {
+    // 확인 생략 문장의 거절은 아무것도 기록하지 않는다. 고정한 본문을 두면 후보를 고쳐도 같은 본문으로 계속 거절되므로 다음에 후보에서 다시 만든다
+    if (sent.error?.startsWith("REQUEST-CONSENT-UNQUOTED ")) {
+      underLock(repo, () => {
+        const state = readKnowledgeState(repo)
+        const day = state.days[key]
+        if (day?.delivery?.id !== prepared.deliveryId || day.delivery.number) return
+        delete day.plain
+        writeState(repo, state)
+      })
+      warn("후보 파일에서 걸린 문장을 고치거나 orch knowledge set --id <id> --status 뺌 --note <이유> 로 빼고 다시 send 한다")
+    }
     out(`KNOWLEDGE-SEND-FAIL ${sent.error ?? "요청 번호를 받지 못했다"}`)
     return 1
   }

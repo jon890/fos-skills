@@ -325,7 +325,7 @@ const ROWS: Row[] = [
     usage: "orch cleanup sweep [--apply]",
   },
   { group: "cleanup", verb: "worktree", script: "cleanup/remove-worktree.ts", legacy: { name: "remove-worktree", flags: [] }, usage: "orch cleanup worktree <워크트리>" },
-  { group: "cleanup", verb: "keep", script: "cleanup/keep-worktree.ts", context: ["repo"], usage: "orch cleanup keep [<워크트리> --reason 이유 [--until 조건] | --release <워크트리>]" },
+  { group: "cleanup", verb: "keep", script: "cleanup/keep-worktree.ts", context: ["repo"], usage: "orch cleanup keep [<워크트리> --reason 이유 (--until 조건 | --forever) | --release <워크트리>]" },
   { group: "cleanup", verb: "discard", script: "cleanup/discard.ts", context: ["repo"], usage: "orch cleanup discard <워크트리|브랜치> | --ended [--confirm <지문>]" },
   { group: "cleanup", verb: "handoff", script: "cleanup/handoff-cleanup.ts", context: ["repo", "run"], legacy: { name: "handoff-cleanup", flags: [] }, usage: "orch cleanup handoff [--apply]" },
   // board
@@ -391,6 +391,14 @@ const ROWS: Row[] = [
     context: ["repo"],
     readOnly: (args) => hasFlag(args, "show") || hasFlag(args, "dry-run"),
     usage: "orch board refresh [--dry-run | --show] [--ask] [--json]",
+  },
+  {
+    group: "board",
+    verb: "conditions",
+    script: "board/board-conditions.ts",
+    context: ["repo"],
+    readOnly: (args) => !args.includes("answer"),
+    usage: "orch board conditions [--dry-run] [--json] | --pending [--pr <번호>] | answer --file <JSON> | --pr-block <이슈>",
   },
   { group: "board", verb: "routine", script: "board/board-routine.ts", context: [], readOnly: () => true, usage: "orch board routine <start|decide|night|wrapup|feedback|check|resume|worker>" },
   { group: "board", verb: "sync", script: "board/board-sync.ts", context: ["repo"], legacy: { name: "board-sync", flags: [] }, usage: "orch board sync" },

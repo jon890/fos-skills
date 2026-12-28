@@ -64,6 +64,20 @@ export function statesIn(ref: RepoRef, numbers: readonly number[], cwd: string):
   return new Map([...nodes].flatMap(([n, { state }]) => (PR_STATES.has(state as string) ? [[n, state as string] as const] : [])))
 }
 
+// 정한 저장소의 번호마다 PR 이나 이슈의 상태. statesIn 처럼 그 저장소에만 묶어 묻는다
+export function refsIn(ref: RepoRef, numbers: readonly number[], cwd: string): Map<number, NumberRef> {
+  return numberRefs(inBatches(ref, [...new Set(numbers)], (target, chunk) => github().pulls.refsByNumbers(target, chunk, { cwd, lookup: "numbers-batch" })))
+}
+
+function numberRefs(nodes: Map<number, PrNode>): Map<number, NumberRef> {
+  const found = new Map<number, NumberRef>()
+  for (const [n, { __typename: type, state, issueState, isDraft, headRefName }] of nodes) {
+    if (type === "PullRequest" && PR_STATES.has(state as string)) found.set(n, { kind: "pr", state: state as string, draft: isDraft === true, head: String(headRefName ?? "") })
+    if (type === "Issue" && (issueState === "OPEN" || issueState === "CLOSED")) found.set(n, { kind: "issue", state: issueState, draft: false, head: "" })
+  }
+  return found
+}
+
 export class PrLookup {
   private readonly heads = new Map<string, Listed>()
   private open: { baseRefName: string; headRefName?: string; headRefOid?: string }[] | null | undefined
@@ -202,14 +216,8 @@ export class PrLookup {
 
   // 번호마다 PR 이나 이슈의 상태. 묶음 조회만 하고 읽지 못한 번호는 담지 않는다
   refs(numbers: readonly number[]): Map<number, NumberRef> {
-    const found = new Map<number, NumberRef>()
     const read = { cwd: this.repo, lookup: "numbers-batch" as const }
-    for (const [n, node] of this.inBatches([...new Set(numbers)], (target, chunk) => github().pulls.refsByNumbers(target, chunk, read))) {
-      const { __typename: type, state, issueState, isDraft, headRefName } = node
-      if (type === "PullRequest" && PR_STATES.has(state as string)) found.set(n, { kind: "pr", state: state as string, draft: isDraft === true, head: String(headRefName ?? "") })
-      if (type === "Issue" && (issueState === "OPEN" || issueState === "CLOSED")) found.set(n, { kind: "issue", state: issueState, draft: false, head: "" })
-    }
-    return found
+    return numberRefs(this.inBatches([...new Set(numbers)], (target, chunk) => github().pulls.refsByNumbers(target, chunk, read)))
   }
 
   private batchNumbers(numbers: readonly number[], includeHead: boolean, draft?: true): Map<number, Record<string, unknown>> {

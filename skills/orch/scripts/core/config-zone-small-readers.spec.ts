@@ -18,7 +18,7 @@ import { repoDistribute } from "./distribute.ts"
 import { ConfigError } from "../lib/config.ts"
 import type { Config } from "../lib/config.ts"
 import { eventTimeoutSec } from "../lib/coordinator/events.ts"
-import { issuesConfig } from "../lib/board/issues.ts"
+import { closeByConditions, issuesConfig } from "../lib/board/issues.ts"
 import { configuredLayers, knowledgeSettings } from "../lib/records/knowledge.ts"
 import { reviewSources } from "../lib/usage/routing-log.ts"
 import { readonlyTools } from "../lib/advance/step-checks.ts"
@@ -101,6 +101,7 @@ test("표의 value 기본값은 실제 읽는 함수가 쓰는 값과 같다", (
     "issues.enabled": issues.enabled,
     "issues.scope": issues.scope,
     "issues.link_from_task": issues.linkFromTask,
+    "issues.close_by_conditions": closeByConditions(repo) === "on",
     "distribute.enabled": repoDistribute(undefined).value.enabled,
   }
   for (const section of SMALL) {

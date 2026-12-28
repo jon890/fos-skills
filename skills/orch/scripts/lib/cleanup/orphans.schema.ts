@@ -104,6 +104,8 @@ export type Orphans = {
   removed?: RemovedCount
   // 지금 있는 남김 표시. 열쇠는 워크트리의 실경로다. 없으면 칸이 없다
   marks?: Marks
+  // 표시의 이유에 적힌 PR 의 상태를 마지막으로 물은 시각(ISO 8601 UTC). 실패했어도 적어, 저장소에서 하루에 한 번만 묻는다
+  mark_prs_at?: string
   // 마지막 TEMP-WORKTREE-KEPT 뒤에 조건이 차서 루프가 푼 표시
   unmarked?: Unmarked[]
   // 조건이 차서 루프가 표시를 푼 워크트리의 실경로와 그 시각(ISO 8601 UTC). 하루 동안 유예 없이 지우는 길을 막는다. 하루가 지나거나, 워크트리가 사라지거나, 다시 표시하면 지운다
@@ -118,8 +120,12 @@ export type KeptMark = {
   since: string
   // 저절로 풀리지 않는 까닭. 풀릴 조건을 기다리거나 상태를 읽지 못했으면 없다
   stuck?: string
-  // 오래 남았다고 알린 시각. 있으면 다시 알리지 않는다
+  // 조건 없는 표시의 이유에 적힌 이 저장소의 PR 이 모두 머지되거나 닫혔으면 그 PR 과 상태. 읽지 못했거나 열린 것이 있으면 없다
+  ended?: string
+  // 알린 시각. 있으면 오래 남았다고 다시 알리지 않는다
   notified_at?: string
+  // ended 를 알린 시각. 있으면 이 표시를 다시 알리지 않고 PR 도 다시 묻지 않는다
+  ended_notified_at?: string
 }
 export type Marks = Record<string, KeptMark>
 // until 은 찬 조건이다

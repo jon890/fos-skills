@@ -1500,6 +1500,24 @@ describe("기능 이슈(docs/features/orch/issue-tracking)", () => {
     assert.equal(boardItems(f).find((row) => row.id === "feat-a")?.issue, "https://github.com/jon890/fos-skills/issues/1")
   })
 
+  test("조건으로 닫기를 끈 저장소의 worker 가 받는 이슈 안내 글은 그대로다", async () => {
+    const config = JSON.parse(readFileSync(f.config, "utf8"))
+    const plain = "이슈: https://github.com/jon890/fos-skills/issues/1. PR 본문에 이 줄을 그대로 두고 closes, fixes, resolves 같은 닫는 낱말을 쓰지 않는다"
+    issueSpec()
+    writeFileSync(f.config, JSON.stringify({ ...config, issues: { ...config.issues, auto_close: true } }))
+    assert.equal((await launchIssue()).code, 0)
+    assert.ok(startSpec().includes(plain))
+    assert.doesNotMatch(startSpec(), /board conditions|조건/)
+  })
+
+  test("조건으로 닫기를 켠 저장소의 worker 는 이슈 안내 뒤에 조건 명령을 받는다", async () => {
+    const config = JSON.parse(readFileSync(f.config, "utf8"))
+    issueSpec()
+    writeFileSync(f.config, JSON.stringify({ ...config, issues: { ...config.issues, close_by_conditions: true } }))
+    assert.equal((await launchIssue()).code, 0)
+    assert.match(startSpec(), /닫는 낱말을 쓰지 않는다\. .*orch board conditions --pr-block https:\/\/github\.com\/jon890\/fos-skills\/issues\/1/)
+  })
+
   test("전체 범위로 루프 없는 새 항목을 띄우면 worker 지시서에 이슈 주소가 먼저 들어간다", async () => {
     writeFileSync(f.config, JSON.stringify({ issues: { enabled: true, scope: "all" } }))
     writeFileSync(spec, "# 저장 오류를 고친다\n\n보드 항목 id: bug\n허락: push 와 draft PR 생성은 사용자가 허락했다.\n\n## 배경\n저장이 끊긴다.\n\n## 할 일\n루프를 쓰지 않는다(기존 동작을 고친다).\n")
