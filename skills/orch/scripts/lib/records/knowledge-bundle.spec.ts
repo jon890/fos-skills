@@ -19,6 +19,8 @@ import { addCandidate, bundleStep, type BundleDeps, setStatus } from "./knowledg
 import { bundleDue, readKnowledgeState } from "./knowledge-due.ts"
 import { bundleCardId } from "./knowledge-card.ts"
 import { docPath, parseDoc, renderDoc } from "../../core/knowledge-public.ts"
+import { check as checkReadability, isLong, shownBlocks } from "../../../../../export-only-skills/korean-check/scripts/check-readability.ts"
+import { buildMatchers, loadTerms, rulesPath, scan as scanWords } from "../../../../../export-only-skills/korean-check/scripts/korean-style-check.ts"
 import type { PublicFile, PublicRead } from "./knowledge-public-read.ts"
 
 const NOW = new Date("2026-12-12T01:00:00Z") // 한국 시간 10:00, 묶음 날짜 2026-12-12
@@ -130,7 +132,7 @@ describe("묶음 본문과 겹침 검색", () => {
     assert.equal(code, 0)
     const line = lines.find((l) => l.startsWith("KNOWLEDGE-BUNDLE "))
     assert.ok(line, lines.join("\n"))
-    assert.match(line, /층별 company=1,team=3 새 쪽 1 겹침 1 확인 못 함 2 고침 0 보류 0 저장소 문서 0 회신 기다림 0 회신 꼴 다름 0/)
+    assert.match(line, /층별 company=1,team=3 새 쪽 1 겹침 1 확인 못 함 2 고침 0 보류 0 저장소 문서 0 회신 기다림 0 회신 형식 다름 0/)
     const body = readFileSync(join(repo, ".orch/previews/knowledge-2026-12-12/bundle.md"), "utf8")
     assert.match(body, new RegExp(`#### ${hit} 배포 절차\\n\\n- 겹침: team/deploy.md\\n`))
     assert.match(body, new RegExp(`#### ${fresh} 휴가 신청\\n\\n- 겹침: 새 쪽`))
@@ -143,7 +145,23 @@ describe("묶음 본문과 겹침 검색", () => {
     config({ repo: context, search: ["find"] })
     add("team", "배포 절차")
     bundle(fakeSearch({ "배포 절차": '{"results": []}\n' }))
-    assert.match(readFileSync(join(repo, ".orch/previews/knowledge-2026-12-12/bundle.md"), "utf8"), /겹침 확인 못 함: 출력 꼴이 다르다/)
+    assert.match(readFileSync(join(repo, ".orch/previews/knowledge-2026-12-12/bundle.md"), "utf8"), /겹침 확인 못 함: 출력 형식이 다르다/)
+  })
+
+  test("도구가 묶음에 넣는 글은 표기 검사를 통과하고, 찾은 쪽이 많아도 한 줄이 문단 길이를 넘지 않는다", () => {
+    config({ repo: context, search: ["find"], layers: ["team", "company"] })
+    const id = add("team", "배포 절차")
+    for (const topic of ["휴가 신청", "빌드 서버", "로그 보관", "장비 신청"]) add("team", topic)
+    add("team", "설치 문서", undefined, { repoDoc: "docs/setup.md" })
+    const many = Array.from({ length: 12 }, (_, n) => `team/deploy/service-number-${n + 1}/release-guide.md`)
+    bundle(fakeSearch({ "배포 절차": many.map((one) => `${one}\t2026-12-01\n`).join(""), "빌드 서버": "FAIL", "로그 보관": "SLOW", "장비 신청": '{"results": []}\n' }))
+
+    const file = join(repo, ".orch/previews/knowledge-2026-12-12/bundle.md")
+    const body = readFileSync(file, "utf8")
+    assert.ok(body.includes(`#### ${id} 배포 절차\n\n- 겹침: 12곳\n${many.map((one) => `  - ${one}\n`).join("")}`), body)
+    assert.deepEqual(scanWords(file, buildMatchers(loadTerms(rulesPath())))[0], [], "금지어")
+    assert.deepEqual(checkReadability(file), [], "읽기 검사")
+    assert.deepEqual(shownBlocks(body.split("\n")).filter(isLong), [], "긴 문단")
   })
 
   test("묶음 전체 검색 시간 한도를 넘기면 남은 후보는 겹침 확인 못 함: 검색 시간 한도다", () => {
