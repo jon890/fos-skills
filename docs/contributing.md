@@ -161,7 +161,11 @@ node skills/orch/tests/fixtures/loop-order-run.ts
 
 ### CI
 
-CI 는 PR 과 main push 에서 돌아요. 각 shard 가 `node scripts/run-tests.ts --shard` 로 맡은 테스트를 돌려요. shard 는 `scripts/test-runner/shard-times.json` 의 파일별 시간으로 고르게 나눠요. 테스트를 옮겨 시간이 크게 바뀌면 `node scripts/test-runner/shard-times.ts` 로 이 파일을 다시 써요.
+CI 는 PR 과 main push 에서 돌아요. 각 shard 가 `node scripts/run-tests.ts --shard` 로 맡은 테스트를 돌려요. shard 는 `scripts/test-runner/shard-times.json` 의 파일별 시간으로 고르게 나눠요.
+
+이 시간 표는 `node scripts/test-runner/shard-times.ts` 로 다시 써서 커밋해요. `gh` 로 CI 의 artifact 를 받을 수 있어야 해요. 끝까지 돌지 않은 실행은 건너뛰어요.
+
+표에 없는 테스트 파일이 10% 를 넘으면 `run-tests.ts` 가 이 명령을 한 줄로 알려요. 인자 없는 실행, `--shard`, `--changed`(`--list` 제외)에서 나오고 실패로 치지 않아요. `--background` 로 띄우면 `--wait` 출력이 아니라 결과 폴더의 `runner.log` 에 남아요. 테스트를 옮겨 시간만 크게 바뀐 것은 알리지 않으니 그때도 다시 써요.
 
 플러그인 테스트, 타입 검사, Oxlint, Oxfmt, 빈 줄 검사는 `Checks` job 이 shard 와 나란히 돌려요. 결과를 모으는 job 은 없어요. runner 를 한 번 더 기다리지 않게 하려는 것이에요.
 

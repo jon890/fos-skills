@@ -10,6 +10,7 @@ import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
 import { main as orch } from "../../bin/orch.ts"
 import { callIn } from "../../tests/helpers/queue-world.ts"
 import { freshReference, startScript, throughEntry } from "../../tests/helpers/entry-start.ts"
+import { fakeWaits } from "../../tests/helpers/fake-waits.ts"
 import { main as ciLog } from "./ci-log.ts"
 import { cleanLog, parseTarget, pickLines, splitChecks } from "../core/ci-log.ts"
 import { splitNext } from "../lib/help/next.ts"
@@ -667,12 +668,15 @@ test("--rerun 은 여러 번 조회한 뒤 한도에 걸리면 WAITING 과 따�
     jobs: { 10: { id: 10, name: "A", status: "completed", conclusion: "failure", run_id: 1, run_attempt: 1, html_url: jobUrlOf(1, 10) } },
     runs: { 1: [runOf(1, "in_progress")] },
   })
+  const waits = fakeWaits(t)
   const r = await c.run(["#7", "--rerun", "--max-wait", "1"])
   assert.equal(r.status, 3, r.stderr)
+  // 한도 1초를 조회 간격 20ms 씩 쉬며 채운 뒤 그만둔다
+  assert.deepEqual(waits, Array(50).fill(20))
   assert.ok(r.lines.includes("WAITING https://github.com/o/r/actions/runs/1"))
   assert.ok(r.lines.includes("NEXT orch ci log '#7' --rerun --max-wait 1"), r.stdout)
-  // 회차 확인 한 번과 대기 안의 조회가 적어도 한 번이다. 몇 번 더 조회할지는 컴퓨터 부하에 달려 세지 않는다
-  assert.ok(c.gotCalls().filter((line) => line.endsWith("actions/runs/1")).length >= 2)
+  // 회차 확인 한 번, 첫 조회 한 번, 쉰 뒤마다 한 번
+  assert.equal(c.gotCalls().filter((line) => line.endsWith("actions/runs/1")).length, 52)
   assert.ok(!c.gotCalls().some((line) => line.includes("POST")))
 })
 

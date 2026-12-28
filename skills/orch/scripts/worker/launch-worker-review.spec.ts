@@ -41,6 +41,7 @@ import { test as lockTest } from "../../tests/helpers/lock-test.ts"
 import { MemoryGitHub } from "../../tests/fixtures/github-memory-model.ts"
 import { withGitHub } from "../lib/github/port.ts"
 import { reviewTarget } from "./launch-worker.ts"
+import { fakeSleeps } from "../../tests/helpers/fake-waits.ts"
 
 useLaunchWorld()
 
@@ -1393,13 +1394,17 @@ describe("worker 셸의 orch 판정", () => {
     assert.equal(lines("orca terminal close").length, 1)
   })
 
-  test("원격 터미널 읽기가 멎어도 대기 한도 안에서 끝내고 띄우지 않으며 터미널을 닫는다", async () => {
+  test("원격 터미널 읽기가 멎어도 대기 한도 안에서 끝내고 띄우지 않으며 터미널을 닫는다", async (t) => {
+    const waits = fakeSleeps(t)
     withoutOrchOnPath(false)
     env.LAUNCH_PROBE_WAIT = "1"
+    env.LAUNCH_PROBE_POLL = "5"
     state({ next_ids: ["ctx_1"], screen: probeScreen("/r/orch", "/r/node"), read_delay: 6, dispatches: { ctx_1: shown("input_accepted") } })
     const r = await launch(["--worktree", worktree, "--", ...CODEX, "--on", "macbook"])
     assert.equal(r.code, 1, both(r))
     assert.match(r.stderr, /1초 안에 확인 터미널의 결과를 읽지 못했다/)
+    // 조회 간격 5초보다 남은 한도 1초가 짧아 남은 만큼만 한 번 쉰다
+    assert.deepEqual(waits, [1000])
     assert.equal(lines("orca terminal close").length, 1)
   })
 

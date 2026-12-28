@@ -10,7 +10,7 @@ import { acquireLock, releaseLock } from "../coordinator/events.ts"
 import { savedText, saveText } from "../fs.ts"
 import { stateFile } from "../state-layout.ts"
 import type { OrphanHistory } from "./orphan-history.schema.ts"
-import type { Verdict } from "./orphan-judge.ts"
+import type { KeptCause, Verdict } from "./orphan-judge.ts"
 import { parseOrphans, type Entries, type Entry, type OrphanInfo, type Orphans, type TempInfo } from "./orphans.schema.ts"
 
 // 처음 주인이 없어진 때부터 알리고 지울 때까지의 시간
@@ -18,8 +18,8 @@ export const GRACE_MS = 24 * 60 * 60 * 1000
 // 확인 간격이 이보다 길면 루프가 멈췄던 것으로 보고, 다시 돈 뒤 이 시간이 지나기 전에는 지울 예정으로 적지 않는다
 export const STALL_MS = 60 * 60 * 1000
 
-// 판정할 대상 하나. cleanup/steps/orphan-collect.ts 의 Target 에서 뽑는다
-export type Judged = OrphanInfo & { key: string; verdict: Verdict; fingerprint: string; stuck?: string[]; temp?: JudgedTemp }
+// 판정할 대상 하나. cleanup/steps/orphan-collect.ts 의 Target 에서 뽑는다. saves 는 지우기 전에 보관할 커밋이 있는지다
+export type Judged = OrphanInfo & { key: string; verdict: Verdict; fingerprint: string; stuck?: string[]; cause?: KeptCause | null; saves?: boolean; temp?: JudgedTemp }
 
 // 임시 워크트리의 판정. finished 는 생성 기록의 조건이 끝나 유예가 없다는 것이고, busy 는 사용 중인 것을 확인했다는 것이다.
 // cut 은 그 워크트리에서 끊기거나 실패한 dispatch 다(TempTimes 의 cut). 읽지 못했으면 null
@@ -46,7 +46,7 @@ export function updateEntries(before: Entries, targets: readonly Judged[], now: 
         ...(record.temp ? { temp: { ...record.temp, used_at: at } } : { first_seen: at }),
       }
     }
-    const { key, verdict, fingerprint, stuck, temp: judgedTemp, ...info } = target
+    const { key, verdict, fingerprint, stuck, cause, saves, temp: judgedTemp, ...info } = target
     const { finished = false, busy = false, cut: seenCut = null, ...facts } = judgedTemp ?? {}
     const temp = judgedTemp && { ...(facts as TempInfo), unowned_since: old?.temp?.unowned_since ?? at }
     const usedAt = temp ? old?.temp?.used_at : old?.first_seen
@@ -63,12 +63,13 @@ export function updateEntries(before: Entries, targets: readonly Judged[], now: 
     // 알림 대상이 아닌 모름은 항목을 그대로 두고 이유만 바꾼다. 지울 예정 시각은 남기되 새로 적지 않는다
     // 임시 워크트리는 사용 중인 것이 확인됐으면 다른 조건이 모름이어도 쓴 것으로 적는다
     if (verdict.kind === "keep" && verdict.unknown && !busy) {
-      const { stuck: _, would_delete_at: planned, ...rest } = old ?? ({ branch: target.branch, path: target.path } as Partial<Entry>)
+      const { stuck: _, cause: __, would_delete_at: planned, ...rest } = old ?? ({ branch: target.branch, path: target.path } as Partial<Entry>)
       entries[key] = {
         ...rest,
         ...(planned && rest.auto_since && { would_delete_at: planned }),
         ...(temp && { temp: { ...temp, ...(usedAt && { used_at: usedAt }), ...(old?.temp?.ended && { ended: true }), ...(old?.temp?.cut && { cut: old.temp.cut }) } }),
         ...(stuck?.length && { stuck }),
+        ...(cause && { cause }),
         verdict: verdict.kind,
         reasons: verdict.reasons,
       }
@@ -90,6 +91,7 @@ export function updateEntries(before: Entries, targets: readonly Judged[], now: 
       reasons: verdict.reasons,
       ...(temp ? { temp: { ...temp, used_at: since, ...(ended && { ended: true as const }), ...(cut.length && { cut }) } } : { first_seen: since }),
       ...(stuck?.length && { stuck }),
+      ...(cause && { cause }),
       fingerprint: fingerprint || (old?.fingerprint ?? ""),
     }
     // 임시 워크트리는 모름이 오래 이어진 것을 알리므로 모름인 확인을 세지 않는다
@@ -97,12 +99,17 @@ export function updateEntries(before: Entries, targets: readonly Judged[], now: 
     if (checked) next.checked_at = checked
     const resumed = stalled ? at : fresh ? undefined : old?.resumed_at
     if (resumed) next.resumed_at = resumed
-    if (old?.notified_at) next.notified_at = old.notified_at
+    // 남은 작업으로 알린 것도 push 하거나 설정을 켜면 바로 지울 대상이 된다. 그때부터 하루를 다시 세어, PR 을 열기 전에 지우지 않는다.
+    // 잠깐 사용 중인 것은 남은 작업이 아니라 세던 시각을 이어 둔다
+    const saveSince = verdict.kind === "delete" && saves ? (old?.save_since ?? at) : verdict.kind === "keep" ? old?.save_since : undefined
+    if (saveSince) next.save_since = saveSince
+    // 지울 대상이 됐으면 앞의 알림은 옛것이다. 지우려다 막히면 다시 알린다
+    if (old?.notified_at && (!saveSince || old.save_since)) next.notified_at = old.notified_at
     const autoSince = old?.auto_since ?? at
     next.auto_since = autoSince
-    const waited = now - Math.max(Date.parse(since), Date.parse(autoSince)) >= GRACE_MS
+    const waited = now - Math.max(Date.parse(since), Date.parse(autoSince), saveSince ? Date.parse(saveSince) : 0) >= GRACE_MS
     const due = verdict.kind === "delete" && ((finished && !cut.length) || waited) && (!next.resumed_at || now - Date.parse(next.resumed_at) >= STALL_MS)
-    const planned = old?.auto_since ? old.would_delete_at : undefined
+    const planned = old?.auto_since && (!saveSince || old.save_since) ? old.would_delete_at : undefined
     if (verdict.kind === "delete" && !changed && planned) next.would_delete_at = planned
     else if (due) next.would_delete_at = at
     if (verdict.kind === "delete" && !changed) {
