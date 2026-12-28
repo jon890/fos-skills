@@ -64,6 +64,21 @@
    "git": [
     "remote",
     "get-url",
+    "--push",
+    "--all",
+    "origin"
+   ],
+   "note": "올리는 주소를 모두 읽는다",
+   "expect": {
+    "code": 0,
+    "stdout": "<root>/origin.git\n"
+   }
+  },
+  {
+   "cwd": "a",
+   "git": [
+    "remote",
+    "get-url",
     "upstream"
    ],
    "note": "없는 원격 주소",

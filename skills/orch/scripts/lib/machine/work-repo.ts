@@ -25,12 +25,19 @@ export function repoKind(given: string, settings: Pick<WorkSettings, "hosts" | "
   const listed = git(repo, ["remote"])
   if (listed.code !== 0) return "unknown"
   const hosts = new Set(settings.hosts.map((host) => host.toLowerCase()))
+  const isWork = (url: string): boolean => {
+    const host = remoteHost(url)
+    return host !== undefined && (hosts.has(host.toLowerCase()) || (!/^https?:/i.test(url) && hosts.has(sshHostname(host, repo).toLowerCase())))
+  }
   let unread = false
   for (const name of listed.stdout.split("\n").filter(Boolean)) {
-    const url = git(repo, ["remote", "get-url", name])
-    if (url.code !== 0) unread = true
-    const host = url.code === 0 ? remoteHost(url.stdout.trim()) : undefined
-    if (host && (hosts.has(host.toLowerCase()) || (!/^https?:/i.test(url.stdout) && hosts.has(sshHostname(host, repo).toLowerCase())))) return "work"
+    // 한 이름에 주소가 여럿일 수 있고, 올리는 주소는 받는 주소와 다를 수 있다. 하나라도 읽지 못하면 나머지를 마저 본 뒤 unknown 이다
+    for (const push of [[], ["--push"]]) {
+      const listed = git(repo, ["remote", "get-url", ...push, "--all", name])
+      const urls = listed.code === 0 ? listed.stdout.split("\n").filter(Boolean) : []
+      if (urls.length === 0) unread = true
+      if (urls.some(isWork)) return "work"
+    }
   }
   if (unread) return "unknown"
   return "personal"

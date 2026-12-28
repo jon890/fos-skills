@@ -138,6 +138,30 @@ describe("회사 저장소", () => {
     assert.equal(kind({}), "personal", "원격이 없다")
   })
 
+  test("한 이름의 주소를 모두 본다. 올리는 주소만 회사 호스트여도 회사 저장소고, 하나라도 읽지 못하면 모르는 것이다", () => {
+    const repo = repoAt("app")
+    const [own, company, alias] = ["https://github.com/octo/app.git", "https://git.example.com/team/app.git", "git@company:team/app.git"]
+    // null 은 읽지 못한 주소다
+    const kind = (urls: string[] | null, pushes: string[] | null) =>
+      withRun(
+        (argv, opts) => {
+          if (argv[0] === "ssh") return answer("hostname git.example.com\n")
+          if (!argv.includes("remote")) return repoGit(() => answer("", 1))(argv, opts)
+          if (!argv.includes("get-url")) return answer("origin\n")
+          assert.ok(argv.includes("--all"), argv.join(" "))
+          const found = argv.includes("--push") ? pushes : urls
+          return found ? answer(found.map((url) => `${url}\n`).join("")) : answer("", 2)
+        },
+        () => repoKind(repo, settings),
+      )
+    assert.equal(kind([own, company], [own]), "work")
+    assert.equal(kind([own], [own, company]), "work")
+    assert.equal(kind([own, alias], [own]), "work")
+    assert.equal(kind([own, own], [own]), "personal")
+    assert.equal(kind([own], null), "unknown")
+    assert.equal(kind(null, [company]), "work", "다른 주소가 회사 호스트면 회사 저장소다")
+  })
+
   test("ssh 별칭은 실제 호스트로 풀어 본다", () => {
     const repo = repoAt("app")
     assert.equal(
