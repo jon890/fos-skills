@@ -277,6 +277,26 @@ test("정말 멈췄거나 오류를 낸 worker 는 전처럼 세고, 펼치면 �
   assert.match(said(await openItem(pane, "a")), /리뷰 review-tree {2}멈춤 · 터미널 종료/)
 })
 
+test("완료 칸에 있는 항목의 worker 가 같은 워크트리를 이어 맡아 멈추면 접힌 화면의 앞 항목에 센다", async () => {
+  const closed = { id: "b", title: "마친 일", status: "done", details: [{ text: "1. 확인", done: true }], workers: [row({ dispatch: "d2", status: "working", endedAt: null })] }
+  assert.equal(await noted({ items: [reviewed(row()), closed], workers: [workerRow("d2", "review-tree")], marks: [exited("d2")] }), "확인할 worker 1")
+})
+
+test("끝난 줄에 dispatch 가 없어도 이어 맡은 worker 가 멈추면 세고, 끝난 뒤 움직인 적이 없는 worker 는 끝난 worker 로 본다", async () => {
+  const items = [{ ...reviewed(row({ dispatch: null })), worktree: "review-tree" }]
+  const workers = [workerRow("d2", "review-tree")]
+  const at = (minutes: number) => ({ ...exited("d2"), workedAt: Date.parse(ago(minutes)) })
+  // 줄은 500분 전에 끝났다
+  assert.equal(await noted({ items, workers, marks: [exited("d2")] }), "확인할 worker 1")
+  assert.equal(await noted({ items, workers, marks: [at(300)] }), "확인할 worker 1")
+  assert.equal(await noted({ items, workers, marks: [at(510)] }), "")
+})
+
+test("같은 워크트리의 앞뒤 worker 가 모두 끝났으면 뒤 worker 의 dispatch 가 열려 있어도 앞 줄에 세지 않는다", async () => {
+  const items = [reviewed(row(), row({ dispatch: "d2", at: ago(400), endedAt: ago(300) }))]
+  assert.equal(await noted({ items, workers: [workerRow("d2", "review-tree")], marks: [exited("d2")] }), "")
+})
+
 test("한 worker 가 여러 줄에 걸려도 한 번만 센다", () => {
   const live = { id: "d2", worktree: "t" }
   const rows = [
