@@ -144,6 +144,7 @@ describe("스크립트 폴더", () => {
       "loop/plugin-hook-trust.ts": "orch-loop 부모가 Codex 설치본의 변경을 감지하고 훅 신뢰를 갱신할 때 쓴다",
       "loop/self-update.ts": "orch-loop 의 부모가 옛 번들 판정과 다시 뜨기에 쓰는 모듈이다. 직접 실행하지 않는다",
       "loop/state-move-tick.ts": "orch-loop 의 부모가 틱 사이에 상태를 새 배치로 옮기는 모듈이다. 직접 실행하지 않는다",
+      "night/night-report.ts": "night-log 가 밤사이 보고서를 만들고 핵심을 넣어 다시 그릴 때 부르는 모듈이다. 직접 실행하지 않는다",
       "paths/state-layout-command.ts": "orch paths layout 이 부르는 모듈이다. 직접 실행하지 않는다",
       "loop/takeover.ts": "orch-loop --start 의 메인 넘겨받기가 쓰는 worker 옮기기 모듈이다. 직접 실행하지 않는다",
       "loop/refresh.ts": "상주 루프가 한 시간마다 별도 자식으로 보드를 조사한다",

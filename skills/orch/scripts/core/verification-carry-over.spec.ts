@@ -46,6 +46,12 @@ for (const [name, value, at] of [
   ["백슬래시로 폴더를 나눈 경로", { enabled: true, reverify_paths: "src\\auth\\**" }, "reverify_paths"],
   ["// 가 든 경로", { enabled: true, reverify_paths: "src//auth" }, "reverify_paths"],
   ["빈 라벨 목록", { enabled: true, reverify_paths: "a/**", reverify_labels: [] }, "reverify_labels"],
+  ["봇이 없는 봇 예외", { enabled: true, reverify_paths: "a/**", bot_overlap: { paths: "c.json" } }, "bot_overlap.bots"],
+  ["경로가 없는 봇 예외", { enabled: true, reverify_paths: "a/**", bot_overlap: { bots: "x" } }, "bot_overlap.paths"],
+  ["/ 로 시작하는 봇 예외 경로", { enabled: true, reverify_paths: "a/**", bot_overlap: { paths: "/c.json", bots: "x" } }, "bot_overlap.paths"],
+  ["계정 이름이 아닌 봇", { enabled: true, reverify_paths: "a/**", bot_overlap: { paths: "c.json", bots: ["a b"] } }, "bot_overlap.bots"],
+  ["봇 예외의 모르는 키", { enabled: true, reverify_paths: "a/**", bot_overlap: { paths: "c.json", bots: "x", labels: "y" } }, "bot_overlap.labels"],
+  ["꺼 둔 설정의 틀린 봇 예외", { enabled: false, bot_overlap: true }, "bot_overlap"],
   ["모르는 하위 키", { enabled: true, reverify_paths: "a/**", paths: "b/**" }, "verification_carry_over.paths"],
 ] as const) {
   test(`${name}은 설정 오류로 거절하고 틀린 자리를 알린다`, () => {
@@ -63,6 +69,13 @@ test("경로는 문자열 하나나 목록으로 적고 라벨은 대소문자�
   assert.equal(matches("src/auth/**", "src/auth/줄\n바꿈.ts"), true)
   assert.equal(matches([".github/**", "src/..config/**"], ".github/workflows/ci.yml"), true)
   assert.deepEqual(read({ enabled: true, reverify_paths: "a/**", reverify_labels: "Security" })!.labels, ["security"])
+})
+
+test("봇 예외의 봇은 app/이름, 이름[bot], 이름을 모두 같은 봇 계정으로 읽고, 적지 않으면 예외가 없다", () => {
+  const read1 = read({ enabled: true, reverify_paths: "a/**", bot_overlap: { paths: ["c.json"], bots: ["app/Release-Bot", "release-bot[bot]", "release-bot"] } })
+  assert.deepEqual(read1!.botOverlap!.bots, Array(3).fill("app/release-bot"))
+  assert.equal(read1!.botOverlap!.paths[0].test("c.json"), true)
+  assert.equal("botOverlap" in read({ enabled: true, reverify_paths: "a/**" })!, false)
 })
 
 test("폴더 이름만 적어도 그 아래 파일을 다시 검증할 경로로 본다", () => {

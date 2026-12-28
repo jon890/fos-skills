@@ -218,6 +218,7 @@ const NIGHT: Record<string, string[]> = {
   add: ["section", "text", "repo", "run"],
   check: ["repo", "run"],
   morning: ["repo", "run", "not-main"],
+  brief: ["file", "report", "repo", "run"],
 }
 const FOLLOWUP: Record<string, string[]> = {
   list: ["all", "repo"],

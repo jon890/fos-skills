@@ -55,6 +55,32 @@ p{margin:8px 0}
 .concl strong.hd{font-size:17px;line-height:1.55}
 .concl p{margin:0;font-size:15px;color:#33403f}
 
+/* 숫자 카드 */
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:20px 0 0}
+.tile{background:var(--card);border:1px solid var(--line);border-top:4px solid var(--accent);border-radius:8px;padding:12px 16px}
+.tile b{display:block;font-size:30px;line-height:1.25;font-variant-numeric:tabular-nums}
+.tile span{font-size:13.5px;color:var(--muted);line-height:1.45;display:block}
+.tile.ok{border-top-color:var(--yes)}.tile.ok b{color:var(--yes)}
+.tile.warn{border-top-color:var(--part)}.tile.warn b{color:var(--part)}
+
+/* 막대 */
+.bars{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 18px;margin:14px 0}
+.bars .row{display:grid;grid-template-columns:150px 170px 1fr;gap:4px 16px;padding:11px 0;border-bottom:1px solid var(--line);align-items:center}
+.bars .row:last-child{border-bottom:0}
+.bars .name{font-weight:700;font-size:15px;line-height:1.4}
+.bars .track{display:flex;align-items:center;gap:8px;font-weight:700;font-size:14px}
+.bars .fill{height:16px;border-radius:3px;background:var(--accent)}
+.bars .what{font-size:14.5px;line-height:1.55;color:#33403f}
+
+/* 전과 후 */
+.ba{display:grid;grid-template-columns:1fr 1fr;border:1px solid var(--line);border-radius:8px;overflow:hidden;margin:12px 0;background:var(--card)}
+.ba h3{grid-column:1/3;margin:0;padding:10px 16px;font-size:16px;border-bottom:1px solid var(--line)}
+.ba div{padding:10px 16px;font-size:14.5px;line-height:1.6}
+.ba .old{color:var(--muted);border-right:1px solid var(--line)}
+.ba .new{background:var(--yes-bg)}
+.ba small{display:block;font-weight:700;font-size:12px}
+@media(max-width:640px){.tiles{grid-template-columns:1fr 1fr}.bars .row{grid-template-columns:1fr}.ba{grid-template-columns:1fr}.ba h3{grid-column:1}.ba .old{border-right:0}}
+
 /* 표와 상태 칩 */
 .tw{overflow-x:auto;-webkit-overflow-scrolling:touch;border:1px solid var(--line);border-radius:8px;background:var(--card);margin:14px 0}
 table{border-collapse:collapse;width:100%;font-size:14px;line-height:1.55}
@@ -177,6 +203,22 @@ footer{margin-top:56px;color:var(--muted);font-size:13px}
   </div>
 </section>
 
+<!-- 컴포넌트: 숫자 카드. 머리 바로 뒤에 둔다. 큰 숫자(b)와 설명(span). 색은 ok 좋음, warn 주의, 없으면 보통
+<div class="tiles">
+  <div class="tile ok"><b>97%</b><span>캐시 적중률</span></div>
+  <div class="tile warn"><b>5분</b><span>가격이 낡을 수 있는 시간</span></div>
+  <div class="tile"><b>2</b><span>비교한 방식</span></div>
+</div>
+-->
+<!-- 컴포넌트: 막대. 묶음마다 이름, 막대와 건수, 한 줄 설명. fill 의 width 는 가장 큰 묶음을 104px 로 두고 비례로 줄인다
+<div class="bars">
+  <div class="row"><div class="name">상품 조회</div><div class="track"><span class="fill" style="width:104px"></span>8건</div><div class="what">조회 경로에 캐시를 더했다.</div></div>
+  <div class="row"><div class="name">가격 변경</div><div class="track"><span class="fill" style="width:26px"></span>2건</div><div class="what">변경 이벤트를 구독한다.</div></div>
+</div>
+-->
+<!-- 컴포넌트: 전과 후. 달라진 것 하나에 하나. 왼쪽(old)이 전, 오른쪽(new)이 후다
+<div class="ba"><h3>가격 반영</h3><div class="old"><small>전에는</small>최대 5분 뒤에 보였다.</div><div class="new"><small>이제는</small>바로 보인다.</div></div>
+-->
 <!-- 컴포넌트: 비교표. 범례(.legend) → 표 감싸개(.tw) → table.wide. 칩: y 예, p 일부, n 아니오, x 미확인. 고른 행에 tr.pick -->
 <section id="compare">
   <h2><span class="no">2</span>선택지 비교</h2>

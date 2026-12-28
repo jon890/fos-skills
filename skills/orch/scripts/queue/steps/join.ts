@@ -44,7 +44,7 @@ export function writeJoin(file: string, entry: JoinEntry): void {
 }
 
 // 큐가 넘김을 받는 설정인가. 앞지르기가 차례 PR 의 CI 를 쓸모없게 만들지 않는 큐만 받는다.
-// --stop-on-hold 는 앞지르지 않고, --up-to-date-when always 는 앞질러 머지하면 차례 PR 이 다시 뒤처져 update-branch 와 CI 를 한 번 더 한다.
+// --stop-on-hold 는 앞지르지 않고, --up-to-date-when always 와 risky 는 앞질러 머지하면 차례 PR 이 다시 뒤처져 update-branch 와 CI 를 한 번 더 한다.
 // 묶음(--batch)도 여러 PR 의 CI 하나를 기다리는 중이라 받지 않는다
 export function joinable(state: StepState): boolean {
   const o = state.o

@@ -49,6 +49,16 @@ export function recordDue(date: string, now: Date): boolean {
   return date < nightDate(now)
 }
 
+// 기록이 다루는 시간 범위(ms). 첫 항목의 시각부터 기록이 끝나는 다음 날 06시 직전까지다. 항목이 없으면 그 날짜의 06시부터다
+export function recordRange(record: NightRecord): { from: number; to: number } {
+  const boundary = `${String(NIGHT_BOUNDARY_HOUR).padStart(2, "0")}:00`
+  // 한국 시간에는 서머타임이 없어 +09:00 으로 고정한다. 06시 전의 시각은 다음 날이다
+  const at = (time: string) => Date.parse(`${record.date}T${time}:00+09:00`) + (time < boundary ? 24 * 3600_000 : 0)
+  const start = at(boundary)
+  const times = SECTION_ORDER.flatMap((section) => record[section].map(({ time }) => at(time)))
+  return { from: times.length ? Math.min(...times) : start, to: start + 24 * 3600_000 }
+}
+
 export function nightDir(repo: string): string {
   return pathOf("night-log", repo)
 }

@@ -21,7 +21,7 @@ export const SAMPLES: Record<string, Record<string, Sample>> = {
     verify_merged_when: { good: ['overlap', 'code', 'always'], bad: ['never', '', 1] },
     docs_glob: { good: ['docs/**', ['docs/**', '*.md']], bad: ['', [], [''], 1] },
     method: { good: ['merge', 'squash', 'rebase'], bad: ['fast', '', 1] },
-    up_to_date_when: { good: ['always', 'overlap'], bad: ['sometimes', 1] },
+    up_to_date_when: { good: ['always', 'overlap', 'risky'], bad: ['sometimes', 1] },
     shared_paths: { good: ['^shared/', ['^a/', '^b/']], bad: ['(', '', [], 5] },
     shared_groups: { good: [{ migration: '^db/migration/' }, { contract: ['^docs/contract\\.md$', '^tests/contract/'], e2e: '^test/e2e/' }], bad: [{}, { 'a b': '^x/' }, { m: '(' }, { m: '' }, { m: [] }, ['^x/'], 5] },
     unit_prefix: { good: ['modules/'], bad: ['', 1] },
@@ -33,8 +33,8 @@ export const SAMPLES: Record<string, Record<string, Sample>> = {
       bad: [{}, 'x', [{}], [{ when: {}, require: 'a' }], [{ when: { label: '' }, require: 'a' }], [{ when: { label: 'a' }, require: [] }], [{ when: { paths: [] }, require: 'a' }], [{ when: { label: 'a' }, require: 'b', x: 1 }]],
     },
     verification_carry_over: {
-      good: [{ enabled: false }, { enabled: true, reverify_paths: ['src/auth/**'] }, { enabled: true, reverify_paths: 'src/pay/**', reverify_labels: ['security'] }],
-      bad: [true, [], {}, { enabled: true }, { enabled: 'true', reverify_paths: 'a/**' }, { enabled: true, reverify_paths: [] }, { enabled: true, reverify_paths: '/a/**' }, { enabled: true, reverify_paths: 'a/**', reverify_labels: [] }, { enabled: true, reverify_paths: 'a/**', x: 1 }],
+      good: [{ enabled: false }, { enabled: true, reverify_paths: ['src/auth/**'] }, { enabled: true, reverify_paths: 'src/pay/**', reverify_labels: ['security'] }, { enabled: true, reverify_paths: 'a/**', bot_overlap: { paths: ['contract.json'], bots: ['app/release-bot'] } }],
+      bad: [{ enabled: true, reverify_paths: 'a/**', bot_overlap: { paths: 'a' } }, true, [], {}, { enabled: true }, { enabled: 'true', reverify_paths: 'a/**' }, { enabled: true, reverify_paths: [] }, { enabled: true, reverify_paths: '/a/**' }, { enabled: true, reverify_paths: 'a/**', reverify_labels: [] }, { enabled: true, reverify_paths: 'a/**', x: 1 }],
     },
     batch: {
       good: [{ enabled: false }, { enabled: true, risky_paths: ['src/auth/**'] }, { enabled: true, risky_paths: 'src/pay' }],

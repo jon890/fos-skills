@@ -244,7 +244,9 @@ orch worker report --ready <PR> --verification <needed 또는 not-needed>
 5. `B` 와 `H` 를 `git merge-tree --write-tree` 로 합친 결과 `R` 을 본다. 충돌하면 재검증 필요다. 문서와 그림, 2번이 허용한 계획 폴더 삭제를 뺀 파일이 `B` 와도 `V` 와도 다르면 재검증 필요다. `R` 을 만들지 못하면 확인하지 못한 것으로 본다.
    `M` 부터 `V` 까지 PR 이 고친 파일이 `R` 에서 `B` 와 같고 `V` 와 다르면 PR 의 변경이 사라진 것이라 재검증 필요다. 기준 브랜치에 먼저 들어온 변경을 PR 이 합친 뒤 기준 브랜치가 되돌렸을 때다.
 
-2번은 스펙 DECISION22의 문서 경로에서 허용된 확장자(`md`, `mdx`, `txt`, `png`, `jpg`, `jpeg`, `gif`, `svg`, `webp`, `pdf`)를 적용한다. 스킬 지침이 있는 폴더는 비교하는 git 트리에서 확인한다. `V`에 있던 계획 폴더가 `H`에서 통째로 없어졌으면 그 삭제도 허용한다.
+2번은 스펙 DECISION22의 문서 경로에서 허용된 확장자(`md`, `mdx`, `txt`, `png`, `jpg`, `jpeg`, `gif`, `svg`, `webp`, `pdf`)를 적용한다.
+
+`docs/` 밖에서는 `queue.docs_glob` 에 맞는 `.md` 만 문서로 본다(DECISION28). 스킬 지침이 있는 폴더는 비교하는 git 트리에서 확인한다. `V`에 있던 계획 폴더가 `H`에서 통째로 없어졌으면 그 삭제도 허용한다.
 계획 폴더는 기존 `planDeletionOnly` 의 폴더 판별을 함수로 빼서 함께 쓴다. `planDeletionOnly` 자체는 삭제 커밋만 있을 때만 받아서, 문서 커밋과 기준 브랜치 병합이 섞이면 쓸 수 없다.
 
 4번의 PR 이 고친 파일은 `M` 부터 `V` 까지 바뀐 파일과, `V` 뒤에 붙은 부모 하나짜리 커밋이 바꾼 파일을 합친 것이다. 지금 HEAD 의 diff 만 쓰지 않는다. 기준 브랜치에 같은 변경이 먼저 들어온 뒤 합치면 그 파일이 diff 에서 사라져, 합쳤는지에 따라 답이 달라지기 때문이다.
@@ -260,7 +262,7 @@ orch worker report --ready <PR> --verification <needed 또는 not-needed>
 
 기준 브랜치 이름은 저장하지 않고 PR 의 현재 값을 쓴다. 기준 브랜치가 바뀌면 새 `B` 로 `M` 부터 다시 계산한다.
 
-이 판정은 GitHub API 를 부르지 않는다. 이어 쓰는 설정에 라벨이 있을 때 라벨을 읽는 것만 예외다. PR 의 HEAD, 브랜치, 기준 브랜치는 부르는 쪽이 이미 읽은 값을 쓴다. 머지 직전의 기준 브랜치 재조회는 기존 `isDraft` 조회에 칸만 더하므로 호출 수가 늘지 않는다. git fetch 는 기존 `fetchPrRefs` 를 쓴다.
+이 판정은 GitHub API 를 부르지 않는다. 이어 쓰는 설정에 라벨이 있을 때 라벨을 읽는 것과 [봇만 바꾼 겹침](#봇만-바꾼-겹침)을 확인하는 것만 예외다. PR 의 HEAD, 브랜치, 기준 브랜치는 부르는 쪽이 이미 읽은 값을 쓴다. 머지 직전의 기준 브랜치 재조회는 기존 `isDraft` 조회에 칸만 더하므로 호출 수가 늘지 않는다. git fetch 는 기존 `fetchPrRefs` 를 쓴다.
 검증 기록이 없는 PR 은 파일이 없다는 것만 확인하고 git 도 부르지 않는다.
 
 ### 앞 통과를 이어 쓰는 판정
@@ -273,7 +275,7 @@ orch worker report --ready <PR> --verification <needed 또는 not-needed>
 | (1) 충돌 없음 | 5번의 `git merge-tree` 결과 |
 | (2) 더하고 뺀 줄이 같다 | 검증한 때의 변경 `M`..`V` 와 머지될 변경 `B`..`R` 을 파일마다 비교한다. 문서와 그림, 2번이 허용한 계획 폴더 삭제는 뺀다 |
 | (3) CI | 막던 파일의 내용이 `H` 와 `R` 에서 다르면 기준 브랜치를 먼저 합친다. `without_base_merge` 를 켜면 현재 `H` 의 CI 를 본다(DECISION25). 큐가 따로 최신화를 요구하면 합친 HEAD 에서 다시 판정한다 |
-| (4) 경로와 라벨 | PR 이 고친 파일(4번)이 설정의 경로에 하나라도 맞거나 설정의 라벨이 PR 에 있으면 이어 쓰지 않는다 |
+| (4) 경로와 라벨 | PR 이 고친 파일(4번)이 설정의 경로에 하나라도 맞거나 설정의 라벨이 PR 에 있으면 이어 쓰지 않는다. [봇만 바꾼 겹침](#봇만-바꾼-겹침)은 예외다 |
 
 (2)의 비교는 바뀐 경로의 집합이 같고, 경로마다 `git diff -U0` 의 덩어리(더한 줄과 뺀 줄, 파일 권한과 생성, 삭제)가 순서까지 같아야 통과다. 줄 번호와 앞뒤 문맥은 비교하지 않는다. 양쪽에서 앞뒤 내용이 모두 같은 파일은 글을 비교하지 않는다.
 
@@ -301,6 +303,45 @@ orch worker report --ready <PR> --verification <needed 또는 not-needed>
 라벨은 경로와 줄 비교를 통과한 PR 에서만 읽는다. 읽지 못하면 `verification-lookup` 으로 보류한다. 머지 직전에도 다시 읽어, 그 사이 붙은 라벨을 지킨다.
 기준 브랜치를 합치지 않고 이어 쓰면 검증 기록을 잠근 뒤 판정에 쓴 기준 커밋을 원격 값과 비교한다. 값이 바뀌었으면 머지 요청 전에 다시 판정한다.
 `merge` 사건의 `carried` 와 `orch verification status <PR>`, 큐 출력에 이어 쓴 이유를 적는다. 합친 커밋의 CI 를 확인하지 않았으면 함께 알린다.
+
+### 봇만 바꾼 겹침
+
+`queue.verification_carry_over.bot_overlap` 을 적은 저장소에서 위 (4)의 예외다(DECISION26). (1), (2), (3)과, 병합이 다시 검증할 경로로 옮긴 파일을 막는 조건은 그대로 본다.
+
+공통 조상 `M` 부터 `B` 까지 기준 브랜치의 첫 부모 이력에서, 겹친 파일을 바꾼 커밋을 모두 찾는다. 아래를 하나라도 어기거나 확인하지 못하면 다시 검증한다.
+
+| 조건 | 확인하는 방법 |
+| --- | --- |
+| 겹친 파일이 모두 `paths` 에 맞는다 | 문서도 빼지 않고 센다. 먼저 보고, 어기면 GitHub 를 부르지 않는다 |
+| 커밋이 정한 봇의 PR 로 들어왔다 | `commits/<커밋>/pulls` 에서 머지 커밋이 같은 PR 하나를 찾고, PR 을 연 계정의 종류가 `Bot` 이고 `bots` 에 있는지 본다 |
+| 그 PR 에 봇의 커밋 하나만 있다 | `pulls/<번호>/commits` 의 `author` 와 `committer` 계정을 본다. `committer` 는 `web-flow` 여도 된다 |
+| 들어온 내용이 봇의 커밋과 같다 | 겹친 파일마다 두 커밋의 더하고 뺀 줄을 로컬 git 으로 비교한다 |
+
+마지막 조건은 봇의 PR 을 합치는 커밋을 사람이 직접 만들어 push 한 경우를 막는다. GitHub 는 그 커밋도 PR 의 머지 커밋으로 적는다.
+
+계정은 GitHub 가 연결한 값이고 커밋에 적힌 git 이름은 읽지 않는다. GitHub 는 커밋의 메일로 계정을 연결하므로, 쓰기 권한이 있는 사람이 봇의 메일로 만든 커밋을 봇의 PR 브랜치에 강제 push 하면 가려내지 못한다. 건너뛴 리뷰를 인정하는 기존 판정(`lib/queue/bot-commits.ts`)과 같은 한계다.
+
+GitHub 호출은 겹친 파일이 있고 나머지 조건을 모두 지난 PR 에서만 한다. 커밋을 넣은 PR 과 계정은 `store/merge/landed-commits.json` 에 적어 다시 묻지 않는다. 읽지 못한 답과 PR 이 없다는 답은 적지 않는다.
+
+기본 브랜치가 아닌 기준 브랜치에서는 GitHub 가 머지된 PR 을 알려 주지 않을 수 있다. 그때는 확인하지 못한 것이라 다시 검증한다.
+
+켜는 예시다. 위험한 PR 에만 최신화를 요구하는 [`risky`](../merge-readiness/technical-design.md#설정)를 함께 켰다.
+
+```json
+{
+  "queue": {
+    "require_up_to_date": true,
+    "up_to_date_when": "risky",
+    "verification_carry_over": {
+      "enabled": true,
+      "reverify_paths": ["src/auth/**"],
+      "reverify_labels": ["security"],
+      "without_base_merge": true,
+      "bot_overlap": { "paths": ["api/contract.json"], "bots": ["app/release-bot"] }
+    }
+  }
+}
+```
 
 ### PR 연결
 
