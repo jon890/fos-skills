@@ -9,6 +9,8 @@ import { specMeta } from "../spec/spec-frontmatter.ts"
 import { cloudSettings } from "../machine/machine-config.ts"
 import { STALL_MS } from "./confirm.ts"
 import { cloudMark } from "./prompt.ts"
+import { cloudIssue } from "./board.ts"
+import { quoted } from "./codex-text.ts"
 import { prBaseOf } from "./gate.ts"
 import { cloudFile, cloudRecords, foundPr, endCloud, movedHead, PR_GONE, updateCloudRecord, type CloudRecord } from "./records.ts"
 
@@ -61,18 +63,37 @@ function permitted(repo: string, row: CloudRecord) {
   return meta?.branch === row.branch && meta.permissions.includes("pr-create") && (prBaseOf(meta) ?? ghRepoFacts(repo, row.codex!.slug).defaultBranch) === row.base
 }
 
+// 보드에 이슈가 연결된 작업은 본문에 그 주소가 없으면 머지 검사가 막는다. 읽지 못하면 줄 없이 열어 그 검사가 알리게 한다
+function issueLine(repo: string, row: CloudRecord): string[] {
+  try {
+    const issue = cloudIssue(repo, row.item, { key: row.row.cloud?.key ?? null, issue: row.row.cloud?.issue ?? null })
+    return issue ? ["", `이슈: ${issue}`] : []
+  } catch {
+    return []
+  }
+}
+
 function create(repo: string, row: CloudRecord) {
   const c = row.codex!
+  const { title, summary, checks } = c.text ?? {}
   const body = [
     cloudMark(row.id),
+    "",
+    "## 배경",
+    row.title,
+    ...issueLine(repo, row),
     "",
     "## 변경",
     `Codex 클라우드에서 작업한 \`${row.branch}\` 브랜치를 \`${row.base}\`에 반영합니다.`,
     "",
+    summary ? quoted(summary) : "클라우드의 답에 변경 설명이 없습니다.",
+    "",
     "## 확인",
+    checks ? quoted(checks) : "클라우드의 답에 확인한 방법이 없습니다.",
+    "",
     `맥에서 시작 커밋 ${c.start}과 원격 작업 커밋 ${c.head}의 관계와 변경을 확인했습니다.`,
   ].join("\n")
-  github().pulls.create({ host: "github.com", slug: c.slug }, { head: row.branch, base: row.base!, title: row.title, body }, { cwd: repo })
+  github().pulls.create({ host: "github.com", slug: c.slug }, { head: row.branch, base: row.base!, title: title ?? row.title, body }, { cwd: repo })
 }
 
 const io = { remoteHead, changed, find, permitted, create }

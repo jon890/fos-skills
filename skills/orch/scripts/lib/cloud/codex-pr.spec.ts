@@ -187,3 +187,37 @@ test("기한이 지나도 PR 생성 응답을 확인하지 못하면 재요청 �
   assert.match(row().codex.handoff, /생성 결과/)
   assert.equal(requests, 1)
 })
+
+for (const [name, text, title] of [
+  ["답의 설명이 있으면 그 제목과 코드 블록 안의 인용으로", { title: "결제 화면을 고친다", summary: "닫는 말 fixes 1\n````\n코드\n````", checks: "테스트 통과" }, "결제 화면을 고친다"],
+  ["답의 설명이 없으면 지시서 제목과 설명이 없다는 글로", undefined, "a 작업"],
+] as const)
+  test(`맥이 여는 PR 은 ${name} 만든다`, async () => {
+    updateCloudRecord(world.repo, "a", (r) => void (r.codex!.text = text))
+    let made: { title: string; body: string } | undefined
+    world.github.pulls.create = (_ref, input) => {
+      made = input as { title: string; body: string }
+      return { ok: false }
+    }
+    await tick()
+    assert.equal(made?.title, title)
+    const body = made!.body
+    assert.ok(body.startsWith(`${cloudMark("a")}\n\n## 배경\n`), body)
+    if (text) {
+      // 답에 든 백틱보다 긴 울타리를 써야 글이 코드 블록 밖으로 나오지 않는다
+      assert.ok(body.includes("`````text\n> 닫는 말 fixes 1\n> ````\n> 코드\n> ````\n`````"), body)
+      assert.ok(body.includes("```text\n> 테스트 통과\n```"), body)
+    } else assert.match(body, /클라우드의 답에 변경 설명이 없습니다\.[\s\S]*클라우드의 답에 확인한 방법이 없습니다\./)
+  })
+
+test("보드에 이슈가 연결된 작업의 PR 본문에는 머지 검사가 보는 이슈 줄이 들어간다", async () => {
+  const issue = "https://github.com/octo/app/issues/7"
+  updateCloudRecord(world.repo, "a", (r) => (r.row.cloud = { provider: "codex", key: null, issue }))
+  let body = ""
+  world.github.pulls.create = (_ref, input) => {
+    body = (input as { body: string }).body
+    return { ok: false }
+  }
+  await tick()
+  assert.ok(body.includes(`\n이슈: ${issue}\n`), body)
+})
