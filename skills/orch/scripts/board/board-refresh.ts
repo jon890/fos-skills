@@ -21,7 +21,7 @@ import { isDetail, readBatch, type Read, type Snapshot, type Target } from "../l
 import { boardHelp } from "../lib/help/board.ts"
 import { withRunDeadline } from "../lib/proc.ts"
 import { ownPrs } from "./board-activity.ts"
-import { audit, applyPlans, type AuditReader } from "./board-audit.ts"
+import { audit, applyPlans, auditText, type AuditReader, type AuditReport } from "./board-audit.ts"
 
 // 판정과 저장에 남겨 둘 시간과, GitHub 조회 뒤 외부 업무를 읽을 시간
 const JUDGE_MS = 5000
@@ -299,7 +299,15 @@ function judge(repo: string, file: string, slug: string, now: Date, data: Return
         keys: linksOf(c.id),
         value: { key: c.id, reason: c.reason, revision: hash([c.kind, c.step, c.line, c.text, items.get(c.id)?.status, c.kind === "old" ? items.get(c.id)?.stepAt : c.reason]) },
       })
-  return { candidates, plans: plans.filter((p) => usable(String(p.item.id))).map((value) => ({ keys: linksOf(String(value.item.id)), value })) }
+  return { report, candidates, plans: plans.filter((p) => usable(String(p.item.id))).map((value) => ({ keys: linksOf(String(value.item.id)), value })) }
+}
+
+// `q` 가 보고하는 네 묶음이다. 원격을 다시 부르지 않고 지금 보드와 저장한 조회 결과로 만든다. 고친 것은 이 회차에 쓴 것만 적는다
+function overview(repo: string, file: string, state: State, applied: Partial<Pick<AuditReport, "fixes" | "failed" | "overwrites">> | undefined, preview: boolean): AuditReport {
+  const slug = repoIdentity(repo)?.toLowerCase() ?? ""
+  const now = new Date()
+  const { report } = judge(repo, file, slug, now, collect(repo, file, slug, now), state)
+  return { ...report, fixes: [], failed: [], overwrites: [], ...applied, applied: !preview }
 }
 
 // ask 는 `q` 가 부르는 회차다. 한 시간 안에 읽은 대상은 다시 읽지 않고 그 결과로 후보를 낸다. 보드는 이번에 읽은 근거로만 고친다
@@ -491,7 +499,8 @@ export async function main(argv: string[], auto = false): Promise<number> {
     if (values.json) console.log(JSON.stringify(result))
     else if (!auto && values.ask) {
       if (result.skipped || result.error) console.log("BOARD-REFRESH", result.skipped ?? result.error)
-      console.log(askLines(result.state ?? refreshStore(file, repo).read(), Date.now()).join("\n"))
+      const state = result.state ?? refreshStore(file, repo).read()
+      console.log([...auditText(overview(repo, file, state, result.applied, !!values["dry-run"])), ...askLines(state, Date.now())].join("\n"))
     } else if (!auto) {
       console.log("BOARD-REFRESH", result.skipped ?? result.error ?? "후보 " + result.state?.candidates.length)
       const held = new Set(result.state ? questions(result.state, Date.now()).held : [])

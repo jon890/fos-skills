@@ -10,7 +10,7 @@ import { issueAssessment } from "../lib/board/issues.ts"
 import { publish, due, questions, refreshStore } from "../lib/board/refresh-state.ts"
 import { parseState } from "../lib/board/refresh-state.schema.ts"
 import { Deferred, HOUR } from "../lib/github/refresh-budget.ts"
-import { askLines, checkTargets, refresh } from "./board-refresh.ts"
+import { askLines, checkTargets, main, refresh } from "./board-refresh.ts"
 
 const repo = "example/app"
 const target = (n: number) => ({ key: repo + "#" + n, repo, number: n })
@@ -890,7 +890,8 @@ test("업무 하나가 없으면 그 업무만 실패로 남기고 회차 상한
 // 회차를 하나씩 부르고 시계는 시나리오가 직접 옮긴다. answer 가 null 이면 GitHub 를 부르면 안 되고, "429" 는 GitHub 의 거절이다
 type Round = (
   answer: ((numbers: number[], query: string) => unknown) | null,
-  opts?: { ask?: boolean; timeLeft?: number; cli?: Parameters<typeof withRunAsync>[0] },
+  opts?: { ask?: boolean; timeLeft?: number; cli?: Parameters<typeof withRunAsync>[0]; command?: string[] },
+  // command 를 주면 refresh 대신 그 인자로 명령 진입점을 부른다. 그때 result 는 종료 코드다
 ) => Promise<{ result: Awaited<ReturnType<typeof refresh>>; asked: number[] }>
 
 async function session(file: string, scenario: (round: Round) => Promise<void>) {
@@ -899,7 +900,7 @@ async function session(file: string, scenario: (round: Round) => Promise<void>) 
     const done = await run([], {
       env: { ORCH_MACHINE_DIR: tmp },
       command: async () => {
-        await scenario(async (answer, { ask = false, timeLeft = 30000, cli = async () => assert.fail("업무 CLI 를 부르지 않는다") } = {}) => {
+        await scenario(async (answer, { ask = false, timeLeft = 30000, cli = async () => assert.fail("업무 CLI 를 부르지 않는다"), command } = {}) => {
           const asked: number[] = []
           const refreshPage = (q: string | null) => {
             const ok = (data: unknown) => ({ code: 0, stdout: JSON.stringify(data), stderr: "", timedOut: false })
@@ -914,11 +915,11 @@ async function session(file: string, scenario: (round: Round) => Promise<void>) 
           const result = await withRunAsync(cli, () =>
             withProbe(
               () => ({ status: 0, stdout: "https://github.com/example/app.git" }),
-              () => withOutside({ refreshPage }, () => refresh(tmp, file, false, false, Date.now() + timeLeft, ask)),
+              () => withOutside({ refreshPage }, () => (command ? main(command) : refresh(tmp, file, false, false, Date.now() + timeLeft, ask))),
             ),
           )
           // 열린 이슈는 요약 뒤에 상세를 읽어 같은 번호를 두 번 묻는다
-          return { result, asked: [...new Set(asked)] }
+          return { result: result as Awaited<ReturnType<typeof refresh>>, asked: [...new Set(asked)] }
         })
         return 0
       },
@@ -949,6 +950,23 @@ test("q 는 결과가 없으면 읽고, 한 시간 안에는 다시 읽지 않�
     mock.timers.tick(1)
     assert.deepEqual((await round(completed(), { ask: true })).asked, [101])
     assert.deepEqual(starts(file).slice(1), ["후보 " + repo + "#101"])
+  })
+})
+
+test("q 의 출력은 GitHub 를 다시 부르지 않고 네 묶음 보고를 먼저 낸 뒤 물을 후보를 낸다", async () => {
+  const file = setup([linked(101, "doing")])
+  await session(file, async (round) => {
+    await round(completed())
+    const printed: string[] = []
+    const log = mock.method(console, "log", (line: string) => void printed.push(line))
+    try {
+      await round(null, { command: ["--ask", "--dry-run", "--repo", tmp] })
+    } finally {
+      log.mock.restore()
+    }
+    const out = printed.join("\n")
+    for (const section of ["BOARD-AUDIT ", "사용자가 할 것 ", "막고 있는 것 ", "진행 중 1", "정리할 것 "]) assert.ok(out.includes(section), section + "\n" + out)
+    assert.ok(out.indexOf("BOARD-AUDIT ") < out.indexOf("BOARD-ASK 물을 후보 1"), out)
   })
 })
 
