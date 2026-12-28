@@ -12,6 +12,9 @@ import { endCountsAsReport, boardWorkerRows, hasOpenPr, rowsReviewPr, superseded
 //     보고는 그 항목의 가장 최근 구현·후속 줄(지금 담당자)의 것만 받는다. 다시 연 항목에서 앞 담당자의 옛 보고가 새 단계를 끝내지 않게 한다.
 //     리뷰·검증 항목과 기능 항목(기능 단계 줄은 feature-advance 가 맡는다)과 done 항목은 보지 않는다
 // --worker-revivals 도 루프 내부용이다. 끊김으로 적힌 줄의 dispatch 와 working|done 객체를 받아 줄을 되살린다(끊김 표시는 한 번 본 순간 상태로 굳지 않는다).
+//     살아 있는 dispatch: Orca 의 살아 있음은 폴더 판단보다 먼저다. working 으로 받은 줄은 워크트리 폴더가 안 보여도 되살리고 끊김으로 적지 않는다.
+//         받은 값이 없어도 끊김으로 쓰려는 작업 중 줄은 Orca 에 먼저 묻고, 루프 밖에서 부르면 끊김 줄도 물어 살아 있으면 되살린다(board/board-activity.ts 의 liveDispatches).
+//         끝남(done)으로 접힌 줄은 되돌리지 않는다. worker-dismiss 와 사람이 부른 worker-end 가 남기는 줄과 모양이 같아 사람이 끝낸 줄인지 알 수 없다.
 //     done 은 그 dispatch 나 같은 Task 의 더 새 dispatch 가 성공한 줄과, 줄의 PR 이 머지된 뒤 process_exited 로 끝난 줄이다.
 //     superseded 는 같은 Task 가 다른 워크트리에서 새로 뜬 줄이다. done 으로 접되 끝남이 보고로 세어지는 줄은 끊김으로 둔다. 판정은 루프(core/board-workers.ts)가 한다.
 //   되살림이 없는 끊김 줄은 같은 워크트리에 더 늦은 다른 dispatch 의 줄이 있거나, 워크트리가 없어졌고 열린 PR 이 없으면 done 으로 고친다.
@@ -93,6 +96,8 @@ import { endCountsAsReport, boardWorkerRows, hasOpenPr, rowsReviewPr, superseded
 //
 // GitHub 조회 묶기: 브랜치별 머지 PR 과 PR 상태는 이번 틱에 볼 항목들의 브랜치와 번호를 모아 한 번에 읽는다(lib/pr/pr-lookup.ts).
 //     물을 것이 하나뿐이거나, 묶음으로 읽지 못했거나, 그 브랜치의 PR 이 더 있을 수 있으면 예전처럼 하나씩 읽는다. 묶음 실패를 「PR 없음」 으로 읽지 않는다
+//
+// 폴더가 없다는 판정은 이 저장소가 띄운 줄에만 한다. 띄우기 이력이 비어 있으면 dispatch 가 있는 줄은 모두 남의 줄이고, 이력을 읽지 못하면 어느 줄도 폴더로 끝내지 않는다.
 //
 // 사용법:
 //     board-sync.ts [--board PATH] [--repo DIR] [--dry-run]
@@ -207,7 +212,20 @@ import { parseStepMark } from "../../../../extensions/work-board/hooks/step-mark
 import { stageTag, parseEventTag } from "../../../../extensions/work-board/hooks/event-tags.js"
 import { emit, short } from "../lib/output.ts"
 import { lineProblem } from "../../../../extensions/work-board/hooks/line-rules.js"
-import { activityRepo, currentBranch, itemActivity, linkedPrs, ownPrs, prNumber, prSnapshot, undonePrs, waitedPrs as waitedPrsOf, workerActivity, type PrSnapshot } from "./board-activity.ts"
+import {
+  activityRepo,
+  currentBranch,
+  itemActivity,
+  linkedPrs,
+  liveDispatches,
+  ownPrs,
+  prNumber,
+  prSnapshot,
+  undonePrs,
+  waitedPrs as waitedPrsOf,
+  workerActivity,
+  type PrSnapshot,
+} from "./board-activity.ts"
 import { baseTarget, finishRunning, followUpPrs, linkBase, openPrOps, prToLink, prToReflect, rowTargets, tagReached, type LinkTarget } from "./board-links.ts"
 
 const USAGE = "사용법: board-sync.ts [--board PATH] [--repo DIR] [--dry-run]"
@@ -581,7 +599,19 @@ export function main(argv: string[]): number {
     }
   }
   const reviewOrigins = reviewOriginsByItem(repo, items)
-  const activity = activityRepo(repo, items)
+  const read = activityRepo(repo, items)
+  if (read.ownershipError !== null) err(`board-sync: 띄우기 이력을 읽지 못해 폴더가 없다는 이유로 worker 줄을 끝내지 않는다: ${read.ownershipError}`)
+  // 머리 주석의 「살아 있는 dispatch」. 루프는 끊김 줄을 이미 판정해 --worker-revivals 로 주므로 루프 밖에서만 다시 묻는다
+  const openRows = items.filter((item) => item.status !== "done").flatMap(boardWorkerRows)
+  const asked = openRows.flatMap((row) => {
+    if (!row.dispatch || Object.hasOwn(workerEnds, row.dispatch) || Object.hasOwn(workerRevivals, row.dispatch)) return []
+    return (row.status === "lost" && !inLoop) || (row.status === "working" && read.gone(row.worktree)) ? [row.dispatch] : []
+  })
+  const alive = liveDispatches([repo, boardRepo(repo, board)], new Set(asked))
+  for (const error of alive.errors) err(`board-sync: Orca worker 목록을 읽지 못해 폴더로 판단한다: ${error.replace(/\s+/g, " ")}`)
+  for (const id of alive.live) workerRevivals[id] = "working"
+  const liveWorktrees = new Set(items.flatMap(boardWorkerRows).flatMap((row) => (row.dispatch && workerRevivals[row.dispatch] === "working" ? [row.worktree] : [])))
+  const activity = { ...read, gone: (worktree: string) => read.gone(worktree) && !liveWorktrees.has(worktree) }
   const { ownItems, gone, foreign: isForeign, autoAdvance } = activity
   if (activity.cloudsError !== null) err(`board-sync: 클라우드 작업 기록을 읽지 못해 기다리는 항목을 wait 로 내리지 않는다: ${activity.cloudsError}`)
   // 다른 저장소의 항목(itemsOfRepo)은 PR 번호가 같아도 판정하지 않는다. 이 저장소의 worker 가 끝낸 항목은 띄우기 이력에 없어도 본다
@@ -811,14 +841,13 @@ export function main(argv: string[]): number {
     // 끝난 worker 의 워크트리가 정리됐으면 칸을 비운다. done 항목도 본다
     const workerRows = boardWorkerRows(item)
     const missing = new Set<string>()
-    // 끊김으로 적힌 줄을 다시 판정한 결과로 고친다. 워크트리가 없어진 줄은 작업 중으로 되살리지 않는다. 성공으로 끝난 줄은 머지 뒤 정리로 워크트리가 지워졌어도 done 으로 고친다.
+    // 끊김으로 적힌 줄을 다시 판정한 결과로 고친다. working 은 워크트리 폴더가 안 보여도 되살린다(머리 주석의 「살아 있는 dispatch」). 성공으로 끝난 줄은 머지 뒤 정리로 워크트리가 지워졌어도 done 으로 고친다.
     // 닫힌 항목에는 작업 중으로 되살리지 않고 성공으로 끝난 것만 고친다. 고친 줄은 이번 틱의 뒤 판정이 같은 값으로 보게 메모리 값도 바꾼다
     for (const row of workerRows.filter((row) => row.status === "lost" && row.dispatch && Object.hasOwn(workerRevivals, row.dispatch))) {
       const revival = workerRevivals[row.dispatch!]
       // 대체돼 접는 줄은 성공 보고가 아니다. 끝남이 보고나 리뷰 완료로 세어지는 줄은 접으면 단계나 항목이 닫히므로 끊김으로 둔다
       if (revival === "superseded" && endCountsAsReport(item, row)) continue
       if (revival === "working" && item.status === "done") continue
-      if (revival === "working" && gone(row.worktree)) continue
       const ended = revival !== "working"
       // 끝남으로 고치는 줄은 대표 칸을 지키며 접는다(foldLostOps). 작업 중으로 되살리는 줄은 worker-add 가 대표 칸을 이 줄로 옮긴다
       if (ended) cmds.push(...foldLostOps(id, item, row as WorkerRow & { dispatch: string }))
