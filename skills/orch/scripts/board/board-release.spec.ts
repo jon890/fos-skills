@@ -226,11 +226,15 @@ describe("board-release", () => {
     mkdirSync(machine, { recursive: true })
     writeFileSync(board, JSON.stringify({ items: [] }))
     writeFileSync(join(machine, "step-ready.json"), JSON.stringify({ released: { [realpathSync(board)]: [{ item: "a", step: "지표 확인", at: 1, told: true }] } }))
-    const details = [step("1. PR 머지", true), step("2. 지표 확인", false), step("3. 릴리스", false)]
-    const r = await release([{ id: "a", status: "doing", "merged-pr": 7, pr: 7, stages: "merge=1,release=3", details }], ["--release", "100"], { ORCH_MACHINE_DIR: machine })
+    const details = [step("1. 구현", true), step("2. 지표 확인", false), step("3. PR 머지", true), step("4. 릴리스", false)]
+    const r = await release([{ id: "a", status: "doing", "merged-pr": 7, pr: 7, stages: "merge=3,release=4", details }], ["--release", "100"], { ORCH_MACHINE_DIR: machine })
     assert.equal(r.code, 0, r.result.stderr)
-    assert.notEqual(r.board.a.status, "done")
-    assert.equal((r.board.a.details as Json[])[1].done, false)
+    assert.notEqual(r.board.a.status, "done", r.result.stdout)
+    assert.deepEqual(
+      (r.board.a.details as Json[]).map((d) => d.done),
+      [true, false, true, true],
+      r.result.stdout + r.result.stderr,
+    )
   })
 
   test("끝나지 않은 후속 묶음 단계가 있어도 수동 단계로 세지 않고 릴리스 반영이 done 으로 바꾼다", async () => {
