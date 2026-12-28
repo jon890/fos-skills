@@ -165,21 +165,28 @@ test("두 조회가 같은 카운터의 값을 답하면 한 줄로 보인다", 
   assert.match(lines[0], /used=4101 .* kinds=.*pulls.*runs|used=4101 .* kinds=.*runs.*pulls/)
 })
 
-for (const [pulls, runs] of [
-  [4100, 20],
-  [20, 4100],
-  [200, 4100],
-])
-  test(`하나로 적혀 있던 두 카운터의 값이 PR 목록 ${pulls}, 실행 목록 ${runs} 로 갈리면 둘로 나눠 보인다`, async () => {
+// 앞에 적힌 사용 수. null 이면 그 조회를 아직 모르는 때다
+for (const [before, pulls, runs] of [
+  [[1, 1], 4100, 20],
+  [[1, 1], 20, 4100],
+  [[1, 1], 200, 4100],
+  [[500, null], 4100, 1500],
+  [[1, null], 4100, 20],
+  [[null, 500], 1500, 4100],
+  [[500, 1500], 2000, 4300],
+] as [[number | null, number | null], number, number][])
+  test(`창이 같은 때 시작한 두 카운터가 PR 목록 ${pulls}, 실행 목록 ${runs} 를 답하면 앞 기록 ${before.join(", ")} 과 상관없이 둘로 나눠 보인다`, async () => {
     const repo = repoWithCalls("here", 0)
     writeFileSync(join(repo, "machine.json"), JSON.stringify({ limits: { github_rest_reserve: 1000 } }))
-    let used = { pulls: 1, runs: 1 }
+    let [usedPulls, usedRuns] = before
+    const unread = { code: 1, stdout: "", stderr: "offline" }
     const answer: Answer = (argv, cwd) => {
       const line = argv.join(" ")
-      return line.includes("/pulls") ? head("core", used.pulls, RESET) : line.includes("/actions/runs") ? head("core", used.runs, RESET) : answers([])(argv, cwd)
+      const used = line.includes("/pulls") ? usedPulls : line.includes("/actions/runs") ? usedRuns : undefined
+      return used === undefined ? answers([])(argv, cwd) : used === null ? unread : head("core", used, RESET)
     }
     await usage(["--repo", repo], repo, answer)
-    used = { pulls, runs }
+    ;[usedPulls, usedRuns] = [pulls, runs]
     const done = await usage(["--repo", repo], repo, answer)
     const lines = done.stdout.split("\n").filter((line) => line.startsWith("GH-COUNTER github.com core"))
     const row = (count: number, kind: string) => `used=${count} blocked=${count > 4000 ? "reserve" : "no"} kinds=repos/*/*/${kind}`
