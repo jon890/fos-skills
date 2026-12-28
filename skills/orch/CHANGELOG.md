@@ -1,5 +1,13 @@
 # CHANGELOG: orch
 
+## 0.287.0 (2026-12-28)
+
+- 출근한 동안 Codex 클라우드를 쓸 수 없는 저장소의 Codex 지시서도 클라우드에서 Claude 로 바꿔 시작해요. 할 일이 6개까지면 Sonnet, 7개부터나 위험하거나 어려운 일은 Opus 예요
+- 바꾼 모델과 이유는 `WORK-PLACE` 줄, `orch worker wait-list`, `orch worker cloud-list` 에 보여요. 지시서 파일은 고치지 않아요
+- 지시서에 `merge.verification` 이 있거나 제목과 목표, 할 일에 결제, 로그인, 인증, 권한, 삭제, 데이터 변경, 마이그레이션, 스키마, 저장 형식이 나오면 Opus 로 시작해요
+- Codex 를 지키려면 지시서에 `worker.outside` 나 `cloud: false` 를 적어요. 리뷰 지시서와 Claude 지시서의 모델은 바꾸지 않아요
+- `orch spec review <PR>` 이 클라우드 작업이 만든 PR 의 구현 모델을 클라우드 기록에서 읽어요. 구현한 쪽을 모르면 리뷰를 띄울 때도 `--impl-agent` 를 달라고 해요
+
 ## 0.286.0 (2026-12-28)
 
 - 대시보드의 네 화면을 읽기 쉽게 바꿨어요. 지금 하는 일이 먼저 보이고, 끝난 일은 모델과 제목으로 찾을 수 있어요.
@@ -120,10 +128,3 @@
 - 전에 저장한 기록은 고치지 않고 읽을 때 같은 규칙으로 모델 비교에 넣어요.
 - 새 작업은 이 등급이 있으면 띄울 때 배정 비율 추첨에 들어가요.
 - 추천 화면과 `orch routing recommend` 가 할 일 수로만 크기를 정한 작업 수를 보여 줘요. 다음 하루 재계산부터 보여요.
-
-## 0.267.0 (2026-12-28)
-
-- Codex 주간 사용량이 `limits.codex_weekly` 에 이르면 상주 루프가 일하던 Codex worker 를 다른 제공자로 바꿔요. 커밋 안 된 변경은 그대로 남아요.
-- 상한보다 10%p 아래에 오면 `CODEX-CAP-NEAR`, 이르면 `CODEX-CAP-REACHED` 로 컴퓨터에서 한 번씩 알려요.
-- 상한에 이른 동안 worker 가 셸에서 부르는 `codex exec` 를 막아요. 직접 연 Codex 창은 막지 않아요.
-- 호환성: 상한에 이른 동안 `orch worker send` 와 `resume` 은 Codex worker 를 거절해요. 이어 갈 일은 `orch worker relaunch` 로 넘겨요.

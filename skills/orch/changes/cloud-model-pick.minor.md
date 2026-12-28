@@ -1,5 +1,0 @@
-- 출근한 동안 Codex 클라우드를 쓸 수 없는 저장소의 Codex 지시서도 클라우드에서 Claude 로 바꿔 시작해요. 할 일이 6개까지면 Sonnet, 7개부터나 위험하거나 어려운 일은 Opus 예요
-- 바꾼 모델과 이유는 `WORK-PLACE` 줄, `orch worker wait-list`, `orch worker cloud-list` 에 보여요. 지시서 파일은 고치지 않아요
-- 지시서에 `merge.verification` 이 있거나 제목과 목표, 할 일에 결제, 로그인, 인증, 권한, 삭제, 데이터 변경, 마이그레이션, 스키마, 저장 형식이 나오면 Opus 로 시작해요
-- Codex 를 지키려면 지시서에 `worker.outside` 나 `cloud: false` 를 적어요. 리뷰 지시서와 Claude 지시서의 모델은 바꾸지 않아요
-- `orch spec review <PR>` 이 클라우드 작업이 만든 PR 의 구현 모델을 클라우드 기록에서 읽어요. 구현한 쪽을 모르면 리뷰를 띄울 때도 `--impl-agent` 를 달라고 해요
