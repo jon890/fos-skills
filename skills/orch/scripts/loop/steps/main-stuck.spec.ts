@@ -275,6 +275,24 @@ test("화면을 읽지 못하는 동안, 조용하다는 알림이 가지 않은
   }
 })
 
+test("다른 루프가 확인하지 못했다고 보내는 중인 곳에 조용하다고 또 보내지 않는다", () => {
+  const shared = { record: { stuck: { [MAIN]: { since: T0, told: ["quiet:local"], tried: { "quiet:office": { at: T0 + 30 * MIN, count: 1, unsure: 0 } } } } } as MainStuck }
+  const store = { read: () => structuredClone(shared.record), write: (next: MainStuck) => void (shared.record = structuredClone(next)) }
+  const unread = { error: "화면을 읽지 못했다" }
+  // 이 루프는 기록을 읽고 조용하다는 알림을 골랐다. 잠금을 잡기 전에 다른 루프가 보내기 시작한다
+  const made = scene({
+    ...store,
+    look: () => unread,
+    lastOutputAt: () => {
+      shared.record.stuck[MAIN].tried.office = { at: T0 + 61 * MIN, count: 1, unsure: 0 }
+      return T0
+    },
+  })
+  made.world.now = T0 + 61 * MIN
+  made.tick()
+  assert.deepEqual(made.attempts, [])
+})
+
 test("마지막 출력 시각을 모르면 조용하다고 알리지 않는다", () => {
   const { world, sent, tick } = scene()
   world.look = { choice: false }

@@ -275,12 +275,12 @@ function keyOf(target: Target, notice: Notice): string {
 
 // 이미 멈췄다고 알린 곳에는 조용하다고 또 알리지 않는다.
 // 조용하다고 알린 곳에는 창을 봤을 때만 다시 알린다. 창이 없는 것을 확인한 뒤라, 화면을 한 번 읽지 못했다고 급한 알림을 보내지 않는다.
-// 조용하다는 알림이 가지 않은 곳에는 그 알림의 다시 보내는 간격도 지킨다. 다른 루프가 보내는 중일 수 있다
+// 창을 보지 못한 두 알림(unseen, quiet)은 서로의 다시 보내는 간격도 지킨다. 다른 루프가 다른 쪽을 보내는 중일 수 있다
 function dueTargets(row: StuckNotice | undefined, notice: Notice, targets: Target[], now: number): Target[] {
   if (!row) return targets
   return targets.filter((target) => {
-    const keys = notice === "unseen" ? [target.id, keyOf(target, "quiet")] : [keyOf(target, notice)]
-    return ![target.id, ...keys].some((key) => row.told.includes(key)) && keys.every((key) => !row.tried[key] || now - row.tried[key].at >= retryMs(row.tried[key].count))
+    const keys = notice === "seen" ? [target.id] : [target.id, keyOf(target, "quiet")]
+    return !keys.some((key) => row.told.includes(key)) && keys.every((key) => !row.tried[key] || now - row.tried[key].at >= retryMs(row.tried[key].count))
   })
 }
 
