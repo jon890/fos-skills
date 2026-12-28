@@ -45,7 +45,7 @@ import type { SpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import { parseCloudActive, type CloudActive } from "./cloud-active.schema.ts"
 import { startPhase, unconfirmed } from "./confirm.ts"
 import { memoryNote, recallLimits, rememberLimits } from "./limit-memory.ts"
-import { ACCOUNT_FIX, cloudEnabled, cloudRecords, counted, ENABLE_FIX, unfinished, type CloudRecord } from "./records.ts"
+import { ACCOUNT_FIX, cloudEnabled, cloudFile, cloudRecords, counted, ENABLE_FIX, unfinished, type CloudRecord } from "./records.ts"
 import { keyPath, livePath } from "../folder-paths.ts"
 import { folderDoubt, withHeldFolder, visitOther } from "../folder-place.ts"
 
@@ -329,10 +329,10 @@ function recordsAt(root: string): CloudRecord[] {
   const main = dirname(root)
   const name = existsSync(join(main, NEW_FOLDER, FOLDER_MARK)) ? NEW_FOLDER : (basename(root) as WorkFolderName)
   const folder = join(main, name)
-  // 자리가 폴더가 아니면 기록이 다른 폴더에 있을 수 있다. 읽는 사이 이름이 바뀌어도 같다. 빈 목록으로 세지 않는다
-  const isFolder = () => statSync(folder, { throwIfNoEntry: false })?.isDirectory() === true
-  const rows = isFolder() ? withHeldFolder(main, name, () => cloudRecords({ root: folder })) : []
-  if (!isFolder()) throw new Error(unsure)
+  // 줄은 기록이 있을 때만 적는다. 그 폴더에 기록 파일이 없으면 다른 폴더에 있는 것이라, 빈 목록으로 세지 않는다. 읽는 사이 이름이 바뀌어도 같다
+  const kept = () => statSync(folder, { throwIfNoEntry: false })?.isDirectory() === true && withHeldFolder(main, name, () => cloudFile({ root: folder }).read(existsSync))
+  const rows = kept() ? withHeldFolder(main, name, () => cloudRecords({ root: folder })) : []
+  if (!kept()) throw new Error(unsure)
   return rows
 }
 

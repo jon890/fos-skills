@@ -309,6 +309,11 @@ test("다른 저장소가 폴더를 정하지 못하면 클라우드 자리의 �
   writeFileSync(join(other, ".orch"), "")
   refused("자리가 파일이다")
   rmSync(join(other, ".orch"))
+  mkdirSync(join(other, ".orch"))
+  writeFileSync(join(other, ".orch/overlay.md"), "글")
+  refused("자리에 추적 파일만 있고 기록은 이동 표시를 잃은 .foreman 에 있다")
+  assert.deepEqual(readdirSync(join(other, ".orch")), ["overlay.md"])
+  rmSync(join(other, ".orch"), { recursive: true })
   // 정리하면 다시 센다
   renameSync(join(other, ".foreman"), join(other, ".orch"))
   assert.deepEqual(count(), { ok: true, count: 1 })
