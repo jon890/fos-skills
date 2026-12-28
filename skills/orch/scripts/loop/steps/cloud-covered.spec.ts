@@ -10,6 +10,7 @@ import { memoryOf, type ListAnswer } from "../../../tests/fixtures/github-spec.t
 import type { MemoryMethod } from "../../../tests/fixtures/github-memory-model.ts"
 import { inProcess } from "../../../tests/helpers/in-process.ts"
 import { test } from "../../../tests/helpers/lock-test.ts"
+import { sshAnswer } from "../../../tests/helpers/ssh-answer.ts"
 import { cloudLoop } from "../../lib/cloud/gate.ts"
 import { cloudMark } from "../../lib/cloud/prompt.ts"
 import { cloudRecords, editCloudRecords, updateCloudRecord, type CloudRecord } from "../../lib/cloud/records.ts"
@@ -743,7 +744,7 @@ test("담당 저장소의 Codex 시작 실패도 묶음 알림을 기다리지 �
 test("출근 모드를 켜기 전에 맥을 기다리던 담당 저장소의 항목도 메인의 루프가 클라우드의 차례로 옮긴다", async () => {
   world.machine({ cloud: { account: CLOUD_ACCOUNT }, work: { hosts: ["git.example.com"] } })
   const answers = world.extra!
-  world.extra = (argv, opts) => (argv.includes("remote") && !argv.includes("get-url") ? answer("origin\n") : answers(argv, opts))
+  world.extra = (argv, opts) => sshAnswer(argv) ?? (argv.includes("remote") && !argv.includes("get-url") ? answer("origin\n") : answers(argv, opts))
   // 다시 시도할 시각을 기다리게 해, 표시한 뒤 실제 띄우기 명령을 부르지 않는다
   const retry = { count: 1, at: Date.now() + 60 * MINUTE, reason: "잠깐의 문제" }
   await editLaunchWaits(world.repo, (all) => void all.push(waitRow("a", world.repo, { spec: cloudSpec(world.repo, "a", { lines: [] }), retry })))

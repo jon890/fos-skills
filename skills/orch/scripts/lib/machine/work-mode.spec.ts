@@ -203,6 +203,68 @@ describe("회사 저장소", () => {
     assert.equal(kind("https://code.example.org/team/app.git"), "personal")
   })
 
+  test("ssh 별칭을 풀 때 주소의 사용자와 포트를 함께 준다. 같은 별칭도 그에 따라 다른 호스트다", () => {
+    const repo = repoAt("app")
+    const asked: string[] = []
+    const kind = (url: string, sshCommand = "") =>
+      withRun(
+        (argv, opts) => {
+          if (argv[0] === "ssh") {
+            asked.push(argv.slice(2).join(" "))
+            const work = argv.join(" ").includes("-l worker") || argv.join(" ").includes("-p 2222")
+            return answer(`hostname ${work ? "git.example.com" : "github.com"}\n`)
+          }
+          if (argv.includes("core.sshCommand")) return sshCommand ? answer(`${sshCommand}\n`) : answer("", 1)
+          if (!argv.includes("remote")) return repoGit(() => answer("", 1))(argv, opts)
+          return answer(argv.includes("get-url") ? `${url}\n` : "origin\n")
+        },
+        () => repoKind(repo, settings),
+      )
+    assert.equal(kind("git@code:team/app.git"), "personal")
+    assert.equal(kind("worker@code:team/app.git"), "work")
+    assert.equal(kind("ssh://git@code:2222/team/app.git"), "work")
+    assert.deepEqual([...new Set(asked)], ["-l git code", "-l worker code", "-p 2222 -l git code"])
+    // ssh 를 다른 설정으로 부르면 답을 믿을 수 없다. 열쇠만 고른 것은 괜찮다
+    assert.equal(kind("git@code:team/app.git", "ssh -F other.conf"), "unknown")
+    assert.equal(kind("git@code:team/app.git", "ssh -i key -o IdentitiesOnly=yes"), "personal")
+  })
+
+  test("이름만으로 개인이라고 할 수 없는 호스트는 모르는 저장소다", () => {
+    const repo = repoAt("app")
+    for (const url of ["https://10.0.0.7/team/app.git", "http://code/team/app.git", "https://me:a@b@github.com/octo/app.git", "ssh://git@[::1]/a.git"])
+      assert.equal(
+        withRemotes({ origin: url }, () => repoKind(repo, settings)),
+        "unknown",
+        url,
+      )
+  })
+
+  test("연결 워크트리에만 있는 회사 원격도 본다. 워크트리에서 부르든 주 checkout 에서 부르든 같다", () => {
+    const repo = repoAt("app")
+    const tree = join(root, "app-tree")
+    const admin = join(repo, ".git/worktrees/app-tree")
+    mkdirSync(tree, { recursive: true })
+    mkdirSync(admin, { recursive: true })
+    writeFileSync(join(admin, "config.worktree"), "")
+    writeFileSync(join(admin, "gitdir"), `${join(tree, ".git")}\n`)
+    const kind = (from: string) =>
+      withRun(
+        (argv, opts) => {
+          const at = argv.includes("-C") ? argv[argv.indexOf("-C") + 1] : opts?.cwd
+          if (argv.includes("--git-common-dir")) return answer(`${join(repo, ".git")}\n`)
+          if (!argv.includes("remote")) return repoGit(() => answer("", 1))(argv, opts)
+          if (!argv.includes("get-url")) return answer(at === tree ? "origin\ncompany\n" : "origin\n")
+          return answer(argv.at(-1) === "company" ? "https://git.example.com/team/app.git\n" : "https://github.com/octo/app.git\n")
+        },
+        () => repoKind(from, settings),
+      )
+    assert.deepEqual([kind(tree), kind(repo)], ["work", "work"])
+    mkdirSync(join(repo, ".git/worktrees/broken"), { recursive: true })
+    writeFileSync(join(repo, ".git/worktrees/broken/config.worktree"), "")
+    writeFileSync(join(admin, "gitdir"), `${join(root, "gone/.git")}\n`)
+    assert.equal(kind(repo), "unknown", "기록이 깨진 워크트리는 원격을 알 수 없다")
+  })
+
   test("폴더는 마디 단위로 견준다", () => {
     const [inside, beside] = [repoAt("work/app"), repoAt("work-notes")]
     const at = { hosts: [], paths: [`${join(root, "work")}/`] }
@@ -230,7 +292,7 @@ describe("회사 저장소", () => {
       withRemotes({ origin: "https://github.com/octo/app.git" }, () => workRepoBlock(repo)),
       null,
     )
-    assert.match(withRemotes(null, () => workRepoBlock(repo))?.reason ?? "", /원격을 읽지 못해/)
+    assert.match(withRemotes(null, () => workRepoBlock(repo))?.reason ?? "", /호스트를 확인하지 못해/)
     machine({ hosts: "git.example.com" })
     assert.match(withRemotes(company, () => workRepoBlock(repo))?.reason ?? "", /work\.hosts/)
   })
