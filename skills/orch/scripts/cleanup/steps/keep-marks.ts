@@ -6,7 +6,7 @@ import { statSync } from "node:fs"
 import { join } from "node:path"
 import { judgeMark, readLock, updateMarks } from "../../lib/cleanup/keep-until.ts"
 import { appendHistory, loadOrphans, saveEntries } from "../../lib/cleanup/orphan-record.ts"
-import type { Entries, Marks } from "../../lib/cleanup/orphans.schema.ts"
+import type { Entries } from "../../lib/cleanup/orphans.schema.ts"
 import { gitPlace } from "../../lib/cleanup/worktree-refs.ts"
 import { oneLine } from "../../lib/output.ts"
 import { lookupOf } from "./prs.ts"
@@ -34,7 +34,7 @@ function prStates(repo: string, locks: ReadonlyMap<string, string>): Map<number,
   return rest.length ? new Map([...known, ...lookupOf(repo).batchStates(rest)]) : known
 }
 
-const orUndefined = (marks: Marks): Marks | undefined => (Object.keys(marks).length ? marks : undefined)
+const orUndefined = <T extends object>(value: T): T | undefined => (Object.keys(value).length ? value : undefined)
 
 // entries 는 이번 판정의 항목이다. 푸는 워크트리의 항목은 표시한 것으로 판정돼 이미 빠졌고, 판정한 뒤에 바뀐 것까지 지워 유예를 처음부터 센다
 export function releaseMarks(repo: string, entries: Entries, apply: boolean, log: Log, now = Date.now()): void {
@@ -42,8 +42,11 @@ export function releaseMarks(repo: string, entries: Entries, apply: boolean, log
   if (!locks) return log("남김 표시 확인 건너뜀: git worktree 목록을 읽지 못했다")
   const states = prStates(repo, locks)
   const found = [...locks].map(([path, lock]) => ({ path, lock, lockedAt: lockedAt(repo, path), state: judgeMark(lock, states, now) }))
-  let marks = updateMarks(loadOrphans(repo).marks ?? {}, found, now)
-  if (apply) saveEntries(repo, entries, { marks: orUndefined(marks) })
+  const saved = loadOrphans(repo)
+  let marks = updateMarks(saved.marks ?? {}, found, now)
+  const branches = new Map(worktrees(repo).map(([path, branch]) => [realPath(path), branch]))
+  let released = Object.fromEntries(Object.entries(saved.released ?? {}).filter(([path]) => branches.has(path) && !locks.has(path)))
+  if (apply) saveEntries(repo, entries, { marks: orUndefined(marks), released: orUndefined(released) })
   for (const { path, lock, state } of found) {
     if (state.kind !== "release") continue
     if (!apply) {
@@ -55,17 +58,19 @@ export function releaseMarks(repo: string, entries: Entries, apply: boolean, log
       log(`남김 표시를 풀지 않는다 ${path}: 확인하는 사이 표시가 바뀌었다`)
       continue
     }
-    const branch = worktrees(repo).find(([at]) => realPath(at) === path)?.[1] ?? ""
+    const branch = branches.get(path) ?? ""
+    const at = new Date(now).toISOString()
     delete entries[path]
     if (branch) delete entries[`branch:${branch}`]
-    saveEntries(repo, entries)
+    // 풀기 앞에 적는다. 풀고 나서 끊기면 유예 없이 지우는 정리가 이 워크트리를 바로 지울 수 있다
+    released = { ...released, [path]: at }
+    saveEntries(repo, entries, { released })
     const done = git(repo, "worktree", "unlock", path)
     if (done.code !== 0) {
       log(`남김 표시 풀기 실패 ${path}: ${oneLine(done.err)}`)
       continue
     }
     log(`남김 표시 풂 ${path}: ${state.why}`)
-    const at = new Date(now).toISOString()
     const { [path]: _, ...rest } = marks
     marks = rest
     saveEntries(repo, entries, { marks: orUndefined(marks), unmarked: [...(loadOrphans(repo).unmarked ?? []), { path, reason: readLock(lock).reason, until: state.why, at }] })

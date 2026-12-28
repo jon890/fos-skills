@@ -7,7 +7,7 @@
 import { appendFileSync, mkdirSync } from "node:fs"
 import { dirname } from "node:path"
 import { acquireLock, releaseLock } from "../coordinator/events.ts"
-import { savedText, saveText } from "../fs.ts"
+import { realPath, savedText, saveText } from "../fs.ts"
 import { stateFile } from "../state-layout.ts"
 import type { OrphanHistory } from "./orphan-history.schema.ts"
 import type { KeptCause, Verdict } from "./orphan-judge.ts"
@@ -138,6 +138,15 @@ export function loadOrphans(repo: string): Orphans {
 
 export function loadEntries(repo: string): Entries {
   return loadOrphans(repo).entries
+}
+
+// 조건이 차서 루프가 표시를 푼 워크트리인지. 그런 워크트리는 유예 없이 지우지 않는다. 기록을 읽지 못하면 그렇다고 본다
+export function releasedByLoop(repo: string, path: string): boolean {
+  try {
+    return loadOrphans(repo).released?.[realPath(path)] !== undefined
+  } catch {
+    return true
+  }
 }
 
 // 항목 옆의 다른 칸(임시 워크트리를 알린 시각)은 patch 로 준 것만 바꾸고 남긴다

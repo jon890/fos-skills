@@ -106,6 +106,8 @@ export type Orphans = {
   marks?: Marks
   // 마지막 TEMP-WORKTREE-KEPT 뒤에 조건이 차서 루프가 푼 표시
   unmarked?: Unmarked[]
+  // 조건이 차서 루프가 표시를 푼 워크트리의 실경로와 그 시각(ISO 8601 UTC). 유예 없이 지우는 길을 막는다. 워크트리가 사라지거나 다시 표시하면 지운다
+  released?: Record<string, string>
 }
 
 // 남김 표시(git worktree lock) 하나. 조건을 읽고 판정하는 곳은 lib/cleanup/keep-until.ts 다

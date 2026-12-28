@@ -2,14 +2,14 @@
 // 실제 Orca, GitHub 와 워크트리는 건드리지 않는다.
 
 import assert from "node:assert/strict"
-import { existsSync, readFileSync, rmSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { beforeEach, describe } from "node:test"
 import { fileURLToPath } from "node:url"
 import { test } from "../../../tests/helpers/repo-path-test.ts"
-import { callIn, exists, fx, gone, has, inWorld, lacks, runSweep, save, sweepCalls, worktree } from "../../../tests/fixtures/cleanup-sweep.ts"
+import { callIn, exists, fx, gone, has, inWorld, lacks, runSweep, save, squashMerge, sweepCalls, worktree } from "../../../tests/fixtures/cleanup-sweep.ts"
 import { orphanGit, type OrphanGit } from "../../../tests/fixtures/orphan-git.ts"
-import { ageOrphans } from "../../../tests/fixtures/temp-worktrees.ts"
+import { ageOrphans, ageTemps, answerNotPushed, orphanConfig, plainTemp, recordTemp } from "../../../tests/fixtures/temp-worktrees.ts"
 import { MARK_NOTICE_MS } from "../../lib/cleanup/keep-until.ts"
 import { sendTempNotice } from "../../lib/cleanup/orphan-notice.ts"
 import { GRACE_MS, loadOrphans, saveEntries } from "../../lib/cleanup/orphan-record.ts"
@@ -90,6 +90,61 @@ describe("조건이 찬 남김 표시", () => {
     gone(path, await judge())
   })
 
+  // 띄우기 기록이 있고 자기 PR 이 머지된 워크트리. 표시가 없으면 유예 없이 지운다
+  async function mergedWorker(name: string): Promise<string> {
+    const path = worktree(name)
+    await keep(path, "--until", "PR #12 머지")
+    squashMerge(name, path)
+    fx.prViews["12"] = { state: "MERGED" }
+    has(await judge(), `남김 표시 풂 ${path}`)
+    return path
+  }
+
+  test("PR 이 머지된 worker 의 워크트리도 표시가 풀리면 바로 지우지 않고 하루를 기다린다", async () => {
+    const path = await mergedWorker("worker")
+    const out = await judge()
+    exists(path, out)
+    has(out, `남김 ${path}: PR MERGED. 남김 표시가 풀린 것이라 바로 지우지 않고`)
+    has(out, "FINISH-MISSING #1 worker")
+    ageOrphans()
+    await judge()
+    gone(path, await judge())
+    await judge()
+    assert.equal(saved().released, undefined, "사라진 워크트리의 기록은 남지 않는다")
+  })
+
+  test("삭제를 끈 저장소에서는 표시가 풀린 머지된 워크트리를 지우지 않는다", async () => {
+    orphanConfig({ delete: false })
+    const path = await mergedWorker("off")
+    ageOrphans()
+    await judge()
+    ageOrphans()
+    await judge()
+    exists(path, await judge())
+  })
+
+  test("끝나는 조건이 이미 찬 임시 워크트리도 표시가 풀리면 하루를 기다린다", async () => {
+    answerNotPushed()
+    const path = recordTemp(plainTemp(join(fx.wts, "temp-a")))
+    fx.prViews["7"] = { state: "MERGED" }
+    world.locks.set(path, "a [orch-until: 2026-01-02 03:04]")
+    has(await judge(), `남김 표시 풂 ${path}`)
+    for (let i = 0; i < 3; i++) await judge()
+    exists(path, "유예 안")
+    assert.equal(saved().entries[path].would_delete_at, undefined)
+    ageTemps()
+    await judge()
+    gone(path, await judge())
+  })
+
+  test("다시 표시하면 푼 기록을 지운다", async () => {
+    const path = await mergedWorker("again")
+    assert.ok(saved().released![path])
+    world.locks.set(path, "이번에는 직접 푼다")
+    await judge()
+    assert.equal(saved().released, undefined)
+  })
+
   test("정한 시각이 지나면 GitHub 를 부르지 않고 푼다", async () => {
     const path = spent("dated")
     world.locks.set(path, "다시 볼 것 [orch-until: 2026-01-02 03:04]")
@@ -129,6 +184,27 @@ describe("조건이 찬 남김 표시", () => {
     }
     has(await judge(), `남김 표시를 풀지 않는다 ${path}: 확인하는 사이 표시가 바뀌었다`)
     assert.equal(world.locks.get(path), "사람이 새로 적은 이유")
+  })
+
+  test("지울 예정인 것을 판정한 뒤 표시했다가 바로 조건이 차도, 앞의 유예로 지우지 않는다", async () => {
+    const path = spent("late")
+    await judge()
+    ageOrphans()
+    await judge()
+    // 판정은 워크트리 목록 다음에 브랜치 목록을 읽는다. 그 뒤의 표시는 판정이 보지 못한다
+    const run = fx.git.run
+    let marked = false
+    fx.git.run = (args, call) => {
+      if (!marked && args.includes("refs/heads") && args.includes("for-each-ref")) {
+        marked = true
+        world.locks.set(path, "a [orch-until: 2026-01-02 03:04]")
+      }
+      return run.call(fx.git, args, call)
+    }
+    const out = await judge()
+    has(out, `남김 표시 풂 ${path}`)
+    exists(path, out)
+    assert.equal(saved().entries[path], undefined)
   })
 
   test("PR 이 닫히기만 했거나 조회에 실패하면 풀지 않는다", async () => {
@@ -197,6 +273,27 @@ describe("오래 남은 남김 표시", () => {
     await judge()
     assert.deepEqual(await notices(Date.now() + 3 * GRACE_MS), [], "알린 표시는 다시 알리지 않는다")
     assert.match(noticeNext("TEMP-WORKTREE-KEPT 0 x") ?? "", /7일 넘은 남김 표시/)
+  })
+
+  // 실제 git 은 등록 자리(.git/worktrees/<이름>)에 표시한 때의 파일을 둔다. 메모리 가짜는 만들지 않는다
+  function lockFile(path: string, name: string, at: number): void {
+    const place = join(fx.repo, ".git", "worktrees", name)
+    mkdirSync(place, { recursive: true })
+    writeFileSync(join(place, "gitdir"), `${join(path, ".git")}\n`)
+    writeFileSync(join(place, "locked"), "a\n")
+    utimesSync(join(place, "locked"), new Date(at), new Date(at))
+  }
+
+  test("이 기능 전에 한 표시도 git 이 적은 때부터 7일을 세고, 같은 이유로 다시 표시하면 새로 센다", async () => {
+    const path = spent("old")
+    world.locks.set(path, "a")
+    lockFile(path, "old", Date.now() - MARK_NOTICE_MS - 60_000)
+    await judge()
+    assert.equal((await notices()).length, 1, "처음 본 차례에 바로 알린다")
+    const again = Date.now() - 60_000
+    lockFile(path, "old", again)
+    await judge()
+    assert.deepEqual(saved().marks![path], { lock: "a", since: new Date(again).toISOString(), stuck: "풀리는 조건이 없다" })
   })
 
   test("보내지 못하면 다음 차례에 다시 알린다", async () => {

@@ -4,7 +4,7 @@
 // --apply 가 없으면 기록을 쓰지 않고 판정만 낸다. 알림은 상주 루프가 기록을 읽어 보낸다(lib/cleanup/orphan-notice.ts).
 // 루프가 꺼진 다른 저장소(--other-repo)에서는 알릴 루프가 없으므로 이 단계가 판정 뒤에 알림까지 보낸다.
 
-import { appendHistory, deletable, loadEntries, saveEntries, updateEntries, withOrphanLock, type Judged } from "../../lib/cleanup/orphan-record.ts"
+import { appendHistory, deletable, loadOrphans, saveEntries, updateEntries, withOrphanLock, type Judged } from "../../lib/cleanup/orphan-record.ts"
 import { busyNow, keptCause, keptWhy } from "../../lib/cleanup/orphan-judge.ts"
 import { sendOtherRepoNotice } from "../../lib/cleanup/orphan-notice.ts"
 import { loopPresent, OTHER_REPO_CYCLE_MS } from "../../lib/cleanup/orphan-repos.ts"
@@ -55,6 +55,11 @@ export function judged(target: Target): Judged {
   }
 }
 
+// 조건이 차서 표시를 푼 임시 워크트리는 생성 기록의 조건이 끝났어도 유예를 거친다
+function freshStart(row: Judged, released: Record<string, string>): Judged {
+  return row.temp && row.path !== null && released[row.path] ? { ...row, temp: { ...row.temp, finished: false } } : row
+}
+
 // 다른 저장소는 30분에 한 번 본다(loop/steps/orphan-repos.ts). 틀린 slow_sec 은 루프처럼 거절해 던진다
 function cycleMs(repo: string, otherRepo: boolean): number {
   if (otherRepo) return OTHER_REPO_CYCLE_MS
@@ -68,15 +73,24 @@ export async function cleanupOrphans(ctx: StepContext, state: StepState): Promis
     // 부른 뒤 잠금을 잡기까지 그 저장소의 루프가 켜졌으면 그 루프가 맡는다
     const present = args.otherRepo ? loopPresent(repo) : null
     if (present) return log(`주인 없음 건너뜀: ${present}`)
+    await judgeAndDelete()
+    // 지우는 일이 먼저다. 다른 저장소에서는 남은 시간에만 본다
     await closeEndedShells(ctx)
+  }
+  const judgeAndDelete = async () => {
     const base = args.otherRepo ? defaultBase(repo) : args.base
     if (base === null) return log("주인 없음 건너뜀: origin/HEAD 를 읽지 못해 기준 브랜치를 모른다")
-    const before = loadEntries(repo)
+    const { entries: before, released = {} } = loadOrphans(repo)
     const collected = await collectOrphans({ repo, base, allWorkers: args.allWorkers, missingAsBranch: args.otherRepo, skipVerify: args.otherRepo, cutBefore: (key) => before[key]?.temp?.cut ?? [] })
     if (!collected.ok) return log(`주인 없음 건너뜀: ${collected.reason}`)
     const targets = collected.targets
     const now = Date.now()
-    const update = updateEntries(before, targets.map(judged), now, cycleMs(repo, args.otherRepo))
+    const update = updateEntries(
+      before,
+      targets.map((target) => freshStart(judged(target), released)),
+      now,
+      cycleMs(repo, args.otherRepo),
+    )
     const count = { delete: 0, notify: 0, keep: 0, owned: 0, marked: 0 }
     let unsure = 0
     for (const { key, verdict } of targets) {
