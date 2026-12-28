@@ -11,7 +11,7 @@ import { registerRun } from "../coordinator/loop.ts"
 import { coveredRepos, findReceivingMain, otherLoopRepo } from "../coordinator/main-coordinator.ts"
 import { otherRepos } from "../cleanup/orphan-repos.ts"
 import { feedbackFolders } from "../records/feedback-loop.ts"
-import { collectStarts } from "../usage/routing-policy.ts"
+import { startsIn } from "../usage/routing-policy.ts"
 import { FOLDER_RECORD } from "../work-folder.ts"
 import { real, saveText } from "../fs.ts"
 import { fixedRecommend, lintSpecs } from "../../spec/spec-lint.ts"
@@ -766,15 +766,7 @@ for (const [label, stick] of STUCK) {
         feedbackFolders(repos).map((folder) => folder.repo.path),
         [hub],
       )
-      const read = (repo: string) =>
-        (cloudFile(repo).read(existsSync), [{ effective: { agent: "claude", model: OPUS, effort: "high" }, account: null }]) as unknown as ReturnType<Parameters<typeof collectStarts>[1]>
-      assert.equal(
-        collectStarts(
-          [bad, hub].map((path) => ({ path, home: false })),
-          read,
-        ).length,
-        1,
-      )
+      assert.deepEqual([startsIn(bad), startsIn(hub)], [[], []], "이력을 읽지 못한 저장소도 오류로 끝내지 않는다")
       const others = otherRepos(world.repo)
       assert.ok(others.ok && others.repos.includes(bad), "정리는 그 저장소를 목록에 두고, 볼 차례에 이유를 남긴다")
       const seen = untrackedClouds(world.repo).places.find((place) => place.repo === bad)

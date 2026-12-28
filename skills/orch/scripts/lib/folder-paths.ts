@@ -57,7 +57,7 @@ export function livePath(path: string, options: { soft?: boolean } = {}): string
 }
 
 // 저장된 기록의 칸을 읽을 때 쓴다. 값이 없으면 그대로 둔다. 다른 저장소의 폴더를 정하지 못하면 기다리지 않고 받은 경로를 그대로 낸다.
-// 던지거나 기다리면 그 줄 하나 때문에 이 저장소의 기록 전체를 읽지 못하거나 줄마다 멈춘다. 그 파일을 열 때는 readLive 가 기다린다
+// 던지거나 기다리면 그 줄 하나 때문에 이 저장소의 기록 전체를 읽지 못하거나 줄마다 멈춘다. 그 파일을 열 때는 readLive 를 쓴다
 export function livePathOr<T extends string | null | undefined>(path: T): T {
   if (typeof path !== "string") return path
   try {
@@ -68,8 +68,36 @@ export function livePathOr<T extends string | null | undefined>(path: T): T {
   }
 }
 
-// 저장된 경로의 파일을 연다. 그 저장소의 폴더를 옮기는 중이면 기다렸다가 지금 자리에서 읽는다
-export const readLive = (path: string): string => readFileSync(livePath(path), "utf8")
+// 경로가 가리키는 저장소의 폴더를 지금 정하지 못하는지
+function unsettled(path: string): boolean {
+  const parts = path.split(sep)
+  return parts.some((segment, i) => {
+    if (i === 0 || !isWorkFolderName(segment)) return false
+    const top = parts.slice(0, i).join(sep) || sep
+    return existsSync(top) && !settled(isWorktree(top) ? mainCheckout(top) : top)
+  })
+}
+
+// 저장된 경로의 파일을 연다. 폴더 이름은 한 번에 바뀌므로, 정하지 못하는 동안에도 그 파일은 적힌 자리나 다른 이름의 자리에 있다.
+// 둘 다 없을 때만 livePath 로 기다리거나 던진다. 멈춘 이동을 파일이 없는 것으로 보고 다르게 처리하지 않게 하려는 것이다
+export function readLive(path: string): string {
+  const places = [livePath(path, { soft: true })]
+  if (unsettled(path))
+    places.push(
+      places[0]
+        .split(sep)
+        .map((segment) => (isWorkFolderName(segment) ? otherFolderName(segment) : segment))
+        .join(sep),
+    )
+  for (const place of places) {
+    try {
+      return readFileSync(place, "utf8")
+    } catch (error) {
+      if (!["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error
+    }
+  }
+  return readFileSync(livePath(path), "utf8")
+}
 
 // 대기 목록의 줄. 기다리는 사이 폴더를 옮겼으면 지시서와 다시 부를 인자의 경로가 옛 이름이다. 클라우드 기록에 든 사본에는 칸이 없을 수 있다
 export function liveWait<T extends { spec?: string | null; args?: string[]; cwd?: string }>(row: T): T {

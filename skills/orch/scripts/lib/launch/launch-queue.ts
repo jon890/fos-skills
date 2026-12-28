@@ -981,7 +981,8 @@ export async function keepOffCloud(repo: string, feature: { ids: string[]; issue
     if (!feature.branch || !row.spec) return false
     try {
       return branchesOf(readLive(row.spec))[0] === feature.branch
-    } catch {
+    } catch (error) {
+      rethrowUnavailable(error)
       return false
     }
   }

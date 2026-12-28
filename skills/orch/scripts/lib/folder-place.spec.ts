@@ -1,7 +1,7 @@
 // lib/folder-place.ts 의 판단 표를 줄마다 본다. 설계: docs/features/orch/foreman-folder/design.md 「폴더 판단」.
 // 옮긴 상태는 여기서 임시 폴더에 직접 만든다. 추적 파일은 메모리 git 의 커밋으로 만든다.
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs"
 import { dirname, isAbsolute, join, relative } from "node:path"
 import { beforeEach, test } from "node:test"
 import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
@@ -197,6 +197,10 @@ test("멈춘 이동은 한 프로세스에서 한 번만 한도까지 기다리�
       assert.equal(workFolder(repo), ".orch")
       put(`.orch/${FOLDER_RECORD}`)
       assert.ok(stuck(() => workFolder(repo, 40)) > 0, "새 이동은 기다린다")
+      // 풀린 것을 보지 못한 사이 다음 이동이 시작됐다
+      const later = new Date(Date.now() + 60_000)
+      utimesSync(record, later, later)
+      assert.ok(stuck(() => workFolder(repo, 40)) > 0, "진행 기록이 다르면 다른 이동이다")
     })
   } finally {
     Atomics.wait = real

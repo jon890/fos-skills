@@ -1,6 +1,6 @@
 // lib/folder-paths.ts 의 경로 바꾸기. 저장된 기록마다의 확인은 stored-paths.spec.ts 가 한다.
 import assert from "node:assert/strict"
-import { mkdirSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import { beforeEach } from "node:test"
@@ -108,7 +108,7 @@ test("다른 저장소의 폴더를 정하지 못하면 livePath 는 던지고, 
   assert.equal(livePathOr(undefined), undefined)
 })
 
-test("다른 저장소의 이동이 멈춰 있어도 저장된 칸은 기다리지 않고 적힌 대로 내고, 파일을 열 때만 기다렸다가 지금 자리에서 읽는다", () => {
+test("다른 저장소의 이동이 멈춰 있어도 저장된 칸은 적힌 대로 내고, 파일은 이름이 바뀌기 전후의 자리에서 읽으며, 어디에도 없을 때만 기다린다", () => {
   const path = old("specs/a.md")
   const real = Atomics.wait
   let waits = 0
@@ -120,14 +120,23 @@ test("다른 저장소의 이동이 멈춰 있어도 저장된 칸은 기다리�
       assert.equal(livePathOr(path), path)
       assert.deepEqual(liveWait({ spec: path, args: ["--spec", path], cwd: top }), { spec: path, args: ["--spec", path], cwd: top })
     }
+    assert.equal(readLive(path), "글", "이름을 바꾸기 전이다")
+    renameSync(join(repo, ".orch"), join(repo, ".foreman"))
+    assert.equal(readLive(path), "글", "이름은 바뀌었고 진행 기록이 남았다")
     assert.equal(waits, 0)
+    rmSync(fresh("specs/a.md"))
     onWait = () => {
-      rmSync(old(FOLDER_RECORD))
-      moveFolder(repo)
+      rmSync(fresh(FOLDER_RECORD))
+      renameSync(join(repo, ".foreman"), join(repo, ".orch"))
+      put(".orch/specs/a.md")
       onWait = () => {}
     }
     assert.equal(readLive(path), "글")
     assert.equal(waits, 1)
+    // 정한 뒤에는 다른 도구의 .foreman 에서 대신 읽지 않는다
+    rmSync(path)
+    put(".foreman/specs/a.md")
+    noneTracked(() => assert.throws(() => readLive(path), { code: "ENOENT" }))
   } finally {
     Atomics.wait = real
   }

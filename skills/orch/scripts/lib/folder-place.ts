@@ -56,16 +56,25 @@ export function waitBriefly(): void {
   Atomics.wait(pauseCell, 0, 0, 20)
 }
 
-// 이 프로세스가 저장소마다 이동을 기다린 시간(ms). 멈춘 이동을 부르는 곳마다 다시 기다리지 않고 앞의 답을 쓴다. 이동이 풀린 것을 보면 지운다
-const waitedMs = new Map<string, number>()
+// 이 프로세스가 저장소마다 이동을 기다린 시간(ms). 멈춘 이동을 부르는 곳마다 다시 기다리지 않고 앞의 답을 쓴다.
+// 이동이 풀린 것을 보면 지운다. 보지 못한 사이 다음 이동이 시작됐으면 진행 기록이 달라 처음부터 기다린다
+const waited = new Map<string, { ms: number; record: string }>()
+
+function recordStamp(main: string): string {
+  const state = folderState(main)
+  const stat = state.kind === "moving" ? statSync(state.record, { throwIfNoEntry: false }) : undefined
+  return stat ? `${stat.ino} ${stat.mtimeMs}` : ""
+}
 
 // 이동을 잠깐 기다린다. 이 프로세스가 이미 한도만큼 기다렸으면 기다리지 않고 false 다
 export function waitForMove(main: string, waitMs: number): boolean {
-  const spent = waitedMs.get(main) ?? 0
+  const record = recordStamp(main)
+  const before = waited.get(main)
+  const spent = before?.record === record ? before.ms : 0
   if (spent >= waitMs) return false
   const started = Date.now()
   waitBriefly()
-  waitedMs.set(main, spent + Math.max(1, Date.now() - started))
+  waited.set(main, { ms: spent + Math.max(1, Date.now() - started), record })
   return true
 }
 
@@ -171,7 +180,7 @@ export function folderNow(main: string): WorkFolderName | null {
   const state = folderState(main)
   if (state.kind === "blocked") throw unavailable(blockedText(state.reason))
   if (state.kind === "moving") return null
-  waitedMs.delete(main)
+  waited.delete(main)
   if (state.name === NEW_FOLDER && !exists(join(main, OLD_FOLDER))) placeMarker(main)
   return state.name
 }

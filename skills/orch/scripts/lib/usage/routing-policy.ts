@@ -367,7 +367,7 @@ type StartLaunch = Pick<ReturnType<typeof launchHistory>[number], "effective" | 
 export function collectStarts(repos: Array<{ path: string; home: boolean }>, read: (repo: string) => StartLaunch[]): StartRow[] {
   const rows: StartRow[] = []
   for (const repo of repos) {
-    for (const launch of withRepoEnv(repo.home, () => visitOther(repo.path, () => read(repo.path))) ?? []) {
+    for (const launch of withRepoEnv(repo.home, () => read(repo.path))) {
       const effective = launch.effective
       const model = effective?.modelId ?? effective?.model
       if (!effective || effective.model_unverified || !model) continue
@@ -378,8 +378,11 @@ export function collectStarts(repos: Array<{ path: string; home: boolean }>, rea
   return rows
 }
 
+// 폴더를 정하지 못한 저장소 하나 때문에 나머지의 이력까지 버리지 않는다
+export const startsIn = (repo: string): StartLaunch[] => visitOther(repo, () => launchHistory(repo)) ?? []
+
 function defaultStarts(): StartRow[] {
-  return collectStarts(listRepos(null), launchHistory)
+  return collectStarts(listRepos(null), startsIn)
 }
 
 function readStarts(input: RefreshInput): StartRow[] | null {
