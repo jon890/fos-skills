@@ -244,6 +244,19 @@ describe("받은 기능과 사람 없는 인스턴스", () => {
     )
   })
 
+  test("넘길 지시서에 공개용 칸이 있으면 새로 만드는 이슈에 그 글을 쓰고, 이슈에 지시서의 본문을 옮기지 않는다", async () => {
+    const w = world()
+    setItems(w.a, [{ id: "feat-a", title: "이슈 없는 일", status: "wait" }])
+    writeFileSync(join(w.a.repo, "w1.md"), specText("loop: {none: 테스트}\npublic: {summary: 저장이 멈추지 않는다., done: [큰 파일도 저장된다]}", "작은 고침 본문이다."))
+    enqueue(w.a, "w1", "feat-a")
+    assert.deepEqual(kinds(await tick(w.a, 10)), ["DISTRIBUTED"])
+    const bodies = Object.values(ghState(w).issues).map(({ body }) => body ?? "")
+    assert.ok(
+      bodies.some((body) => /^저장이 멈추지 않는다\.\n\n끝나는 조건:\n\n- \[ \] 큰 파일도 저장된다\n\n<!-- orch-issue [\w-]+ -->$/.test(body)),
+      JSON.stringify(bodies),
+    )
+  })
+
   test("사람 없는 인스턴스에도 기능 루프 지시서의 스펙 단계를 지시서 본문과 함께 넘긴다", async () => {
     const w = world()
     writeFileSync(w.a.machineConfig, JSON.stringify({ distribute: { instances: [{ id: B.id, unattended: true }] } }))

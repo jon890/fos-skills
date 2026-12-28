@@ -218,10 +218,10 @@ test("본문은 깨끗하고 스펙 제목에만 비공개 낱말이 있어도 �
   assert.equal(boardItems(f)[0].issue, URL1)
 })
 
-test("지시서의 배경 절이 비었으면 다음 절의 글을 이슈 본문으로 쓰지 않는다", async () => {
+test("지시서에서 이슈에 쓸 글로 제목과 공개용 칸만 읽는다", async () => {
   const f = issueFixture()
-  const read = await inIssues(f, () => launchIssueInput(f.repo, "# 새 일\n\n## 배경\n\n## 할 일\n\n공개하지 않을 작업 내용\n"))
-  assert.deepEqual(read.text, { title: "새 일", background: "" })
+  const read = await inIssues(f, () => launchIssueInput(f.repo, "# 새 일\n\n## 배경\n\n공개하지 않을 배경\n\n## 할 일\n\n공개하지 않을 작업 내용\n"))
+  assert.deepEqual([read.text, read.publicText], [{ title: "새 일" }, null])
 })
 
 test("회사 비공개 저장소라 건너뛴 항목은 저장소가 공개로 바뀌어도 자동으로 만들지 않고, 사람이 명령하면 만든다", async () => {
@@ -372,7 +372,7 @@ test("전체 범위에서도 결정 대기나 완료 항목과, 보드 항목이
   for (const status of ["decide", "done"]) {
     const f = issueFixture({ config: ALL, items: [{ id: "bug", title: "오류", status }] })
     writeFileSync(join(f.repo, ".orch", "state", "issues.json"), JSON.stringify({ baseline: { [`all:${realpathSync(f.repo)}`]: [] }, items: {} }))
-    await prepare(f, { item: "bug", folder: null, text: { title: "오류", background: "" } })
+    await prepare(f, { item: "bug", folder: null, text: { title: "오류" } })
     assert.equal(creates(f).length, 0, status)
   }
   const f = issueFixture({ config: ALL, items: [] })

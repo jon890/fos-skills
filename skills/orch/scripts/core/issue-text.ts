@@ -1,8 +1,10 @@
 // 기능 이슈의 글과 판단. 파일과 네트워크를 쓰지 않는다(ADR-028). 설계: docs/features/orch/issue-tracking/design.md.
 // GitHub 호출, 이슈 기록, 비공개 낱말 찾기는 lib/board/issues.ts 가 하고 이 파일의 판단을 부른다.
 //
-// 이슈 글: 제목은 기능 스펙 제목(frontmatter 의 title, 없으면 첫 `# ` 줄), 본문은 `## 목표` 절 첫 문단의 앞 두 문장, 빈 줄,
-//   `스펙: <기본 브랜치의 스펙 주소>`, 빈 줄, 표지 `<!-- orch-issue <토큰> -->` 다. 토큰은 만들기 응답을 놓친 뒤 같은 이슈를 찾는 값이다.
+// 이슈 글: 제목은 기능 스펙 제목(frontmatter 의 title, 없으면 첫 `# ` 줄)이다.
+//   본문은 무엇이 달라지는지, 끝나는 조건의 체크 목록, `스펙: <기본 브랜치의 스펙 주소>`, 표지 `<!-- orch-issue <토큰> -->` 순서다(issueBody).
+//   앞의 둘은 지시서 머리의 공개용 칸에서 온다. 칸이 없으면 기능 스펙의 `## 목표` 절 첫 문단의 앞 두 문장만 쓴다. 지시서의 다른 글은 쓰지 않는다.
+//   토큰은 만들기 응답을 놓친 뒤 같은 이슈를 찾는 값이다.
 // PR 본문: 이슈 주소나 같은 저장소의 `#<번호>` 가 있어야 하고, GitHub 의 닫는 낱말 뒤에 그 이슈가 오면 안 된다.
 
 import { prNumbers } from "./board-details.ts"
@@ -75,14 +77,89 @@ export function specUrl(slug: string, branch: string, folder: string): string {
   return `https://github.com/${slug}/blob/${branch}/${folder.replace(/\/+$/, "")}/spec.md`
 }
 
-const TOKEN_MARK = /<!-- orch-issue ([\w-]+) -->/
+// 이슈에 공개하는 글. summary 는 무엇이 달라지는지, done 은 끝나는 조건이다. 적지 않은 쪽은 빈 값이다
+export type PublicText = { summary: string; done: string[] }
 
-export function issueBody(goal: string, link: string, token: string): string {
-  return [goal, link ? `스펙: ${link}` : "", `<!-- orch-issue ${token} -->`].filter(Boolean).join("\n\n")
+// 지시서 틀의 자리표시를 채우지 않은 값
+const PLACEHOLDER = /^\{\{[^{}]*\}\}$/
+
+// 지시서 머리의 공개용 칸(lib/spec/spec-frontmatter.ts 의 public)을 이슈에 쓸 글로 바꾼다. 채우지 않은 자리표시는 빈 값으로 보고, 쓸 글이 없으면 null 이다.
+// 줄바꿈은 빈칸으로 바꾼다. 여러 줄 글이 양식의 절이나 체크 목록을 끊지 않게 한다
+export function publicText(value: { summary: string; done: string[] } | undefined): PublicText | null {
+  if (!value) return null
+  const [summary, ...done] = [value.summary, ...value.done].map((one) => one.replace(/\s+/g, " ").trim()).map((one) => (PLACEHOLDER.test(one) ? "" : one))
+  const text = { summary, done: done.filter(Boolean) }
+  return text.summary || text.done.length > 0 ? text : null
 }
 
+type Part = keyof PublicText | "spec"
+
+// 저장소의 이슈 양식에서 우리 글을 넣을 절 제목. 빈칸을 뺀 소문자로 제목 전체를 맞춘다. 일부만 맞추면 `재현 방법 설명` 같은 절에 다른 글이 들어간다.
+// 제출 전에 확인할 것을 적는 `체크리스트` 는 끝나는 조건이 아니라서 넣지 않는다
+const SECTION_NAMES: Record<Part, string[]> = {
+  summary: [
+    ...["달라지는 점", "달라지는 것", "무엇이 달라지는지", "무엇이 달라지나요", "바뀌는 점", "변경 사항", "변경 내용", "목표", "목적", "요약", "개요", "설명", "내용", "기능 설명", "이슈 설명"],
+    ...["작업 내용", "기대 동작", "기대하는 동작", "기대 결과", "summary", "overview", "description", "goal", "goals", "what changes", "expected behavior", "expected behaviour"],
+  ],
+  done: ["끝나는 조건", "완료 조건", "완료 기준", "인수 조건", "인수 기준", "수용 조건", "수용 기준", "acceptance criteria", "completion criteria", "definition of done", "done when"],
+  spec: [
+    "스펙",
+    "명세",
+    "참고",
+    "참고 자료",
+    "참고 문서",
+    "참고 링크",
+    "관련 자료",
+    "관련 문서",
+    "관련 링크",
+    "링크",
+    "spec",
+    "specification",
+    "reference",
+    "references",
+    "link",
+    "links",
+    "related links",
+  ],
+}
+
+// 제목 줄에서 `#`, 괄호 안의 글, 이모지와 문장 부호를 떼고 견준다
+const sectionName = (heading: string): string =>
+  heading
+    .replace(/\([^)]*\)/g, "")
+    .replace(/[^\p{L}\p{N}]/gu, "")
+    .toLowerCase()
+
+// Markdown 이슈 양식에서 우리 글이 들어갈 절. 양식의 순서대로이고 글마다 처음 맞는 절 하나다. 머리의 설정, 주석, 코드 블록 안의 제목은 보지 않는다
+function templateSections(template: string): { heading: string; part: Part }[] {
+  const body = frontmatter(template.replace(/^\uFEFF/, "")).body.replace(/<!--[\s\S]*?-->/g, "")
+  const found: { heading: string; part: Part }[] = []
+  for (const line of scan(body, "").lines) {
+    if (!/^ {0,3}#{1,6}\s/.test(line)) continue
+    const name = sectionName(line)
+    const part = (Object.keys(SECTION_NAMES) as Part[]).find((key) => SECTION_NAMES[key].some((one) => sectionName(one) === name))
+    if (part && !found.some((section) => section.part === part)) found.push({ heading: line.trim(), part })
+  }
+  return found
+}
+
+const TOKEN_MARK = /<!-- orch-issue ([\w-]+) -->/g
+
+// 이슈 본문. templates 는 저장소의 Markdown 이슈 양식을 파일 이름순으로 준 것이다.
+//   양식 고르기: 우리 글이 들어갈 절이 가장 많은 양식을 쓰고, 같으면 파일 이름이 앞선 것을 쓴다. 지시서에는 버그인지 기능인지 적는 칸이 없어 양식의 이름으로는 고를 수 없다.
+//   맞는 절이 없는 글은 양식이 없을 때의 모양으로 붙인다. 앞 글은 맨 앞에, 나머지는 절들 뒤에 둔다. 채우지 못한 절은 뺀다
+export function issueBody(text: PublicText, link: string, token: string, templates: string[] = []): string {
+  const parts: Record<Part, string> = { summary: text.summary, done: text.done.map((one) => `- [ ] ${one}`).join("\n"), spec: link ? `스펙: ${link}` : "" }
+  const sections = templates.map((one) => templateSections(one).filter(({ part }) => parts[part])).reduce((best, one) => (one.length > best.length ? one : best), [])
+  const loose = (part: Part, label = ""): string => (parts[part] && !sections.some((section) => section.part === part) ? label + parts[part] : "")
+  return [loose("summary"), ...sections.map(({ heading, part }) => `${heading}\n\n${parts[part]}`), loose("done", "끝나는 조건:\n\n"), loose("spec"), `<!-- orch-issue ${token} -->`]
+    .filter(Boolean)
+    .join("\n\n")
+}
+
+// 만들기 표지는 본문의 맨 끝에 붙인다. 공개용 글이 표지를 예로 들어도 우리 표지를 읽게 마지막 것을 본다
 export function issueToken(body: unknown): string | null {
-  return typeof body === "string" ? (TOKEN_MARK.exec(body)?.[1] ?? null) : null
+  return typeof body === "string" ? ([...body.matchAll(TOKEN_MARK)].at(-1)?.[1] ?? null) : null
 }
 
 // 이슈를 만들 수 있는 저장소인가. 공개면 된다. 비공개는 머신 정책의 owner 와 소유자가 같을 때만이다. 공개 여부를 읽지 못하면 다음에 다시 판단한다

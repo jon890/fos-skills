@@ -30,6 +30,7 @@ import {
   leakText,
   mergedComment,
   mergedPrNumbers,
+  publicText,
   repoAllowed,
   sharedCloseDecision,
   specGoal,
@@ -39,6 +40,7 @@ import {
   specUrl,
   taskIssueRef,
   taskRepoAllowed,
+  type PublicText,
 } from "../../core/issue-text.ts"
 import { emptyIssues, parseIssues, type IssueRecord, type IssuesData, type IssueText, type Reason } from "./issues.schema.ts"
 import { boardPath, writeBoard } from "./board-file.ts"
@@ -53,7 +55,7 @@ import { ghRepoFacts } from "../github/gh.ts"
 import { github } from "../github/port.ts"
 import type { GhFailure } from "../github/port.ts"
 import { outside } from "../github/outside.ts"
-import { mainCheckout } from "../git.ts"
+import { git, mainCheckout } from "../git.ts"
 import { lockFile, readRecords, recordedAtOf, type HandoffRecord } from "../distribution/handoff-records.ts"
 import type { SelfMac } from "../distribution/machine-policy.schema.ts"
 import { loadMachinePolicy, repoIdentity } from "../distribution/multi-mac-policy.ts"
@@ -325,27 +327,52 @@ function directiveIssueText(text: string): IssueText | undefined {
   const spec = readSpecFrontmatter(text)
   if (spec.format === "invalid") return undefined
   const title = spec.format === "frontmatter" ? spec.title : specTitle(text)
-  if (!title) return undefined
-  const body = spec.format === "frontmatter" ? spec.body : text
-  const lines = body.split(/\r?\n/)
-  const start = lines.findIndex((line) => /^##\s+배경(?:\s|$)/.test(line))
-  let background = ""
-  if (start >= 0) {
-    for (const line of lines.slice(start + 1)) {
-      if (/^#{1,6}\s/.test(line)) break
-      background = line.trim().replace(/^(?:[-*]|\d+[.)])\s+/, "")
-      if (background) break
-    }
-  }
-  return { title, background }
+  return title ? { title } : undefined
+}
+
+// 지시서 머리의 공개용 칸. 칸이 없거나 비었거나 줄 형식 지시서면 null 이다
+export function directivePublicText(text: string): PublicText | null {
+  const spec = readSpecFrontmatter(text)
+  return spec.format === "frontmatter" ? publicText(spec.meta.public) : null
+}
+
+const TEMPLATE_DIR = ".github/ISSUE_TEMPLATE"
+
+// 기본 브랜치의 Markdown 이슈 양식을 파일 이름순으로 읽는다. YAML 양식은 읽지 않는다. 받아 둔 origin 이 조금 낡아도 절 제목만 옛것이라 GitHub 를 부르지 않는다.
+// 읽지 못하면 양식이 없는 것으로 본다. 이슈는 기본 모양으로 만든다
+function issueTemplates(repo: string, branch: string): string[] {
+  const ref = `origin/${branch}`
+  const listed = git(repo, ["-c", "core.quotePath=false", "ls-tree", "-r", "--name-only", ref, "--", TEMPLATE_DIR])
+  if (listed.code !== 0) return []
+  return listed.stdout
+    .split("\n")
+    .filter((file) => /^\.github\/ISSUE_TEMPLATE\/[^/]+\.md$/i.test(file))
+    .flatMap((file) => {
+      const shown = git(repo, ["show", `${ref}:${file}`])
+      return shown.code === 0 ? [shown.stdout] : []
+    })
+}
+
+// 만들 이슈의 본문. 지시서의 공개용 칸이 스펙의 목표보다 앞선다. 둘 다 없으면 지시서의 다른 글로 채우지 않고 비운다
+function composeBody(featureRepo: string, branch: string | null, rec: IssueRecord, goal: string | null, link: string, token: string): string {
+  const text: PublicText = { summary: rec.publicText?.summary || goal || "", done: rec.publicText?.done ?? [] }
+  return issueBody(text, link, token, branch && (text.summary || text.done.length > 0) ? issueTemplates(featureRepo, branch) : [])
+}
+
+// 이번에 받은 공개용 글을 기록에 적고 앞 글과 달라졌으면 참이다. null 은 칸이 없는 지시서라 앞 글을 지우고, undefined 는 지시서 없이 부른 틱이나 명령이라 그대로 둔다
+function notePublicText(rec: IssueRecord, given: PublicText | null | undefined): boolean {
+  if (given === undefined || JSON.stringify(given) === JSON.stringify(rec.publicText ?? null)) return false
+  if (given) rec.publicText = given
+  else delete rec.publicText
+  return true
 }
 
 function boardIssueText(item?: Record<string, unknown>): IssueText | undefined {
   const title = typeof item?.title === "string" ? item.title.trim() : ""
-  return title ? { title, background: "" } : undefined
+  return title ? { title } : undefined
 }
 
-export type EnsureInput = { item: string | null; featureRepo: string; folder?: string; force?: boolean; board?: boolean; key?: string; text?: IssueText }
+export type EnsureInput = { item: string | null; featureRepo: string; folder?: string; force?: boolean; board?: boolean; key?: string; text?: IssueText; publicText?: PublicText | null }
 type Ctx = { repo: string; data: IssuesData; key: string; label: string; featureRepo: string; board: boolean; lines: string[]; before?: { rec: IssueRecord; closure?: IssuesData["closures"][string] } }
 
 function skip(ctx: Ctx, rec: IssueRecord, reason: Reason, line: string, force: boolean): Outcome {
@@ -477,6 +504,7 @@ function finish(ctx: Ctx, rec: IssueRecord, m: Extract<Machine, { ok: true }>, c
   }
   rec.state = "linked"
   delete rec.launchText
+  delete rec.publicText
   delete rec.taskRef
   delete rec.detached
   rec.reason = null
@@ -528,7 +556,8 @@ function takeRecord(data: IssuesData, key: string, input: EnsureInput): IssueRec
   if (data.items[key] || !input.item || !input.folder) return data.items[key]
   const from = featureKey(input.featureRepo, input.folder)
   const found = data.items[from]
-  if (!found || !["creating", "prepared"].includes(found.state)) return undefined
+  // 공개용 글이 있으면 건너뛴 기록도 잇는다. 낱말 검사에 걸린 글을 잃으면 다음 틱이 스펙의 목표로 만든다
+  if (!found || (!["creating", "prepared"].includes(found.state) && !found.publicText)) return undefined
   delete data.items[from]
   return { ...found, item: input.item }
 }
@@ -571,6 +600,9 @@ function ensureLocked(repo: string, input: EnsureInput, cfg: IssuesConfig, label
     rec.repo = repoKey(input.featureRepo)
     if (input.text) rec.launchText = input.text
   }
+  const rewritten = notePublicText(rec, input.publicText)
+  // 아래에서 판단하지 않고 끝나도 나중에 옛 글로 만들지 않는다
+  if (rewritten && found) save(repo, data, key, rec)
   if (rec.source === "task" && rec.state === "prepared" && rec.issue) {
     return { ok: false, lines: [], issue: null }
   }
@@ -624,19 +656,21 @@ function ensureLocked(repo: string, input: EnsureInput, cfg: IssuesConfig, label
   if (!facts.defaultBranch) return skip(ctx, rec, { text: "기본 브랜치를 읽지 못했다", reason: "", kind: "temporary" }, skipLine(label, "기본 브랜치를 읽지 못했다"), force)
   const spec = input.folder ? readSpec(input.featureRepo, slug, facts.defaultBranch, input.folder) : { status: "missing" as const }
   if (!text && spec.status === "missing") {
+    // 스펙이 머지된 뒤의 틱이 이 글로 만든다
+    if (rewritten) save(repo, data, key, rec)
     if (force) ctx.lines.push(skipLine(label, `스펙이 기본 브랜치(${facts.defaultBranch})에 없다. 스펙 PR 이 머지된 뒤 만든다`))
     return { ok: false, lines: ctx.lines, issue: null }
   }
   if (spec.status === "error" && !text) return skip(ctx, rec, { text: spec.reason, reason: spec.reason, kind: "temporary" }, skipLine(label, spec.reason), force)
-  if (!text && spec.status === "ok" && permanent && rec.reason?.retry === "spec" && rec.specSha === spec.sha) return { ok: false, lines: ctx.lines, issue: null }
+  if (!text && spec.status === "ok" && permanent && rec.reason?.retry === "spec" && rec.specSha === spec.sha && !rewritten) return { ok: false, lines: ctx.lines, issue: null }
   if (spec.status === "ok") rec.specSha = spec.sha
   const title = text?.title ?? (spec.status === "ok" ? specTitle(spec.text) : null)
-  const goal = text?.background ?? (spec.status === "ok" ? specGoal(spec.text) : null)
-  if (!title || (!text && !goal))
+  const goal = spec.status === "ok" ? specGoal(spec.text) : null
+  if (!title || (!text && !goal && !rec.publicText?.summary))
     return skip(ctx, rec, { text: "스펙에 제목이나 목표 절이 없다", reason: "", kind: "permanent", retry: "spec" }, skipLine(label, "스펙에 제목이나 목표 절이 없다"), force)
   const token = rec.state === "creating" && rec.token ? rec.token : randomUUID().slice(0, 12)
   const link = spec.status === "ok" && input.folder ? specUrl(slug, facts.defaultBranch, input.folder) : ""
-  const body = issueBody(goal ?? "", link, token)
+  const body = composeBody(input.featureRepo, facts.defaultBranch, rec, goal, link, token)
   // 응답을 놓친 재시도에서도 이미 만든 이슈의 스펙 링크를 나중에 확인한다.
   if (text && (!link || rec.token)) rec.pendingSpecLink = true
   const leaks = textFindings(title, words, "제목").length > 0
@@ -690,11 +724,12 @@ function hasWordList(): boolean {
 // ensureIssue 와 다른 점: issues.enabled 와 켜기 전 항목(baseline)을 보지 않고, 제목은 보드 항목 제목이며, 스펙이나 목표 절이 없으면 제목만으로 만든다.
 // 공개 저장소이거나 소유자 저장소인지, 비공개 낱말 검사, 맡음 댓글, 보드 issue 칸, 이슈 기록은 같다. 이미 이슈가 있는 항목은 맡음과 연결만 맞춘다.
 // 건너뜀 이유는 기록에 남기지 않는다. 같은 이유를 다시 알리지 않는 일은 부르는 쪽(lib/distribution/distribute.ts)이 대기 항목의 distributeNote 로 한다
-export async function ensureIssueForDistribution(repo: string, itemId: string): Promise<Outcome> {
-  return withIssueLock(repo, () => distributionLocked(repo, itemId))
+// given 은 함께 넘길 지시서의 공개용 칸이다. 지시서를 읽지 못했으면 주지 않는다
+export async function ensureIssueForDistribution(repo: string, itemId: string, given?: PublicText | null): Promise<Outcome> {
+  return withIssueLock(repo, () => distributionLocked(repo, itemId, given))
 }
 
-function distributionLocked(repo: string, itemId: string): Outcome {
+function distributionLocked(repo: string, itemId: string, given?: PublicText | null): Outcome {
   const fail = (line: string): Outcome => ({ ok: false, lines: [line], issue: null })
   const item = boardItem(repo, itemId)
   if (!item) return fail(skipLine(itemId, "보드에 항목이 없다"))
@@ -730,7 +765,7 @@ function distributionLocked(repo: string, itemId: string): Outcome {
     return finish(ctx, rec, m, cfg, true, true)
   }
   if (cfg.enabled && cfg.scope === "all") {
-    return ensureLocked(repo, { item: itemId, featureRepo, folder: folder || undefined, force: true }, cfg, itemId)
+    return ensureLocked(repo, { item: itemId, featureRepo, folder: folder || undefined, force: true, publicText: given }, cfg, itemId)
   }
   const title = typeof item.title === "string" ? item.title.trim() : ""
   if (!title) return fail(skipLine(itemId, "보드 항목에 제목이 없다"))
@@ -743,15 +778,20 @@ function distributionLocked(repo: string, itemId: string): Outcome {
   if (!hasWordList()) return fail(skipLine(itemId, "비공개 낱말 목록이 없다. ~/.config/orch/private-words.txt 를 채운 뒤 다시 넘긴다"))
   const rec = found ?? freshRecord(itemId, folder ? { repo: repoKey(featureRepo), folder } : null)
   const token = rec.state === "creating" && rec.token ? rec.token : randomUUID().slice(0, 12)
-  // 스펙과 목표 절이 있으면 이슈 추적과 같은 본문, 없으면 제목만이다
-  let body = `<!-- orch-issue ${token} -->`
+  // 공개용 칸이나 스펙의 목표 절이 있으면 이슈 추적과 같은 본문, 없으면 제목만이다
+  notePublicText(rec, given)
+  let goal: string | null = null
+  let link = ""
   if (folder && facts.defaultBranch) {
     const spec = readSpec(featureRepo, slug, facts.defaultBranch, folder)
     if (spec.status === "error") return fail(skipLine(itemId, spec.reason))
-    const goal = spec.status === "ok" ? specGoal(spec.text) : null
-    if (spec.status === "ok") rec.specSha = spec.sha
-    if (goal) body = issueBody(goal, specUrl(slug, facts.defaultBranch, folder), token)
+    if (spec.status === "ok") {
+      rec.specSha = spec.sha
+      goal = specGoal(spec.text)
+      if (goal || rec.publicText) link = specUrl(slug, facts.defaultBranch, folder)
+    }
   }
+  const body = composeBody(featureRepo, facts.defaultBranch, rec, goal, link, token)
   const leaks = textFindings(title, words, "제목").length > 0
   const bodyLines = textFindings(body, words, "본문").map((f) => Number(/(\d+)번째/.exec(f.where)?.[1]))
   if (leaks || bodyLines.length > 0) return fail(`ISSUE-LEAK ${itemId}: ${leakText(leaks, bodyLines)}`)
@@ -923,6 +963,7 @@ export type LaunchInput = {
   taskRef?: string[]
   specFile?: string
   text?: IssueText
+  publicText?: PublicText | null
   noBoard?: boolean
   review?: boolean
 }
@@ -939,9 +980,21 @@ export function launchIssueInput(repo: string, text: string, specFile?: string):
     ...(taskRef.length ? { taskRef } : {}),
     specFile,
     text: directiveIssueText(text),
+    publicText: directivePublicText(text),
     noBoard: !!boardNoneOf(text),
     ...(reviewPrOfSpec(text) !== null ? { review: true } : {}),
   }
+}
+
+// 이 지시서를 띄우면 새 이슈를 만들 수 있는가. `orch spec lint` 가 공개용 칸을 보기 전에 묻는다. 설정과 보드만 읽고 GitHub 를 부르지 않아,
+// 저장소의 공개 여부와 켜기 전 항목(baseline)처럼 만들기 직전에 정해지는 조건은 보지 않는다
+export function launchMayCreateIssue(repo: string, text: string, specFile: string): boolean {
+  const input = launchIssueInput(repo, text, specFile)
+  const item = input.item ? boardItem(repo, input.item) : undefined
+  const cfg = issuesConfig(item ? featureRepoOf(repo, item) : input.featureRepo)
+  if (!cfg.enabled || input.ref || input.review || item?.issue || issueCreationBlockedByStatus(item?.status)) return false
+  if (cfg.linkFromTask && taskIssueRef(item?.task, input.taskRef ?? [], "")) return false
+  return cfg.scope === "all" ? !input.noBoard : input.folder !== null
 }
 
 // 이슈 기록이 있는 항목 id 로 시작할 때 worker 에게 줄 이슈를 정한다. 이슈 잠금 안에서 부른다. null 이면 이 기록과 상관없이 준비를 이어 간다.
@@ -1087,6 +1140,7 @@ export async function prepareIssue(repo: string, input: LaunchInput): Promise<Pr
     board: false,
     key,
     text: all ? input.text : undefined,
+    publicText: input.publicText,
   })
   // 자동 만들기의 실패와 건너뜀은 띄우기를 막지 않는다. 맡음 거절만 막는다
   const refused = done.lines.some((line) => line.startsWith("CLAIM-REFUSED "))

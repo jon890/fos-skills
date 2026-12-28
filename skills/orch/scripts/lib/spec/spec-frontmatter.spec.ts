@@ -78,6 +78,16 @@ describe("명령에서 읽는 값", () => {
     })
   }
 
+  test("공개용 칸은 글과 끝나는 조건을 함께 적은 것만 읽고, 하나가 빠지거나 비면 그 칸에서 거절한다", () => {
+    const read = readSpecFrontmatter(doc([...HEAD, "public:", "  summary: 저장이 멈추지 않는다.", "  done: [큰 파일도 저장된다]"]))
+    assert.deepEqual(read.format === "frontmatter" && read.meta.public, { summary: "저장이 멈추지 않는다.", done: ["큰 파일도 저장된다"] })
+    for (const lines of [["  summary: 글"], ["  done: [조건]"], ['  summary: ""', "  done: [조건]"], ["  summary: 글", "  done: []"], ["  summary: 글", "  done: [조건]", "  note: 메모"]])
+      assert.ok(
+        errorsOf(doc([...HEAD, "public:", ...lines])).some((error) => error.line > HEAD.length && error.message.includes("public")),
+        lines.join(" "),
+      )
+  })
+
   test("옛 변환기가 YAML 본문에 남긴 PR 줄도 계속 읽는다", () => {
     const body = [BODY[0], "PR 줄: 2", ...BODY.slice(1)]
     assert.deepEqual(prRowLine(doc(HEAD, body)), { text: "2", line: HEAD.length + 3 })
