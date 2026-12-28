@@ -19,9 +19,11 @@ function edited(text: string, from: string | RegExp, to: string): string {
   return next
 }
 
-function refused(done: Result, message: RegExp): void {
+// 문자열은 글자 그대로 들어 있는지 본다
+function refused(done: Result, message: RegExp | string): void {
   assert.equal(done.code, 1, done.stdout)
-  assert.match(done.stdout, message)
+  if (typeof message === "string") assert.ok(done.stdout.includes(message), done.stdout)
+  else assert.match(done.stdout, message)
 }
 
 test("바꾸지 않은 예는 통과한다", () => {
@@ -144,10 +146,17 @@ const DECISION = "| DECISION2 | 반복 응답 | 200 | 작성자 | 기존 멱등 
 const LINKED = "| REQ2 | 조건부 상태 갱신을 사용한다 |"
 
 test("스펙과 설계의 필수 절은 하나만 비어도 그 이름을 대고 막는다", () => {
-  const without = (text: string, name: string) => edited(text, new RegExp(`(?<=\n## ${name}\n)[\\s\\S]*?(?=\n## |$)`), "")
-  for (const name of ["목표", "범위", "요구사항과 인수 조건", "결정"]) refused(check(without(VALID_REQ, name)), new RegExp(`스펙의 필수 절이 없거나 비었다: ${name}\n`))
+  // 절의 제목은 남기고 본문만 비운다
+  const without = (text: string, name: string) => {
+    const heading = `\n## ${name}\n`
+    const start = text.indexOf(heading)
+    assert.notEqual(start, -1, name)
+    const end = text.indexOf("\n## ", start + heading.length)
+    return edited(text, text.slice(start, end < 0 ? text.length : end), heading)
+  }
+  for (const name of ["목표", "범위", "요구사항과 인수 조건", "결정"]) refused(check(without(VALID_REQ, name)), `스펙의 필수 절이 없거나 비었다: ${name}\n`)
   for (const name of ["요구사항 연결", "책임과 경계", "인터페이스와 데이터", "실패와 일관성", "검증 전략", "결정"])
-    refused(check(VALID_REQ, without(DESIGN, name)), new RegExp(`기술 설계의 필수 절이 없거나 비었다: ${name}\n`))
+    refused(check(VALID_REQ, without(DESIGN, name)), `기술 설계의 필수 절이 없거나 비었다: ${name}\n`)
 })
 
 test("확인 날짜는 윤년까지 따져 달력에 있을 때만 받는다", () => {
