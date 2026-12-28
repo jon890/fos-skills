@@ -132,6 +132,16 @@ export function dockerResponds(context: string, timeoutSec = 15): boolean {
   return !done.failure && done.code === 0
 }
 
+function runningSocket(sockets: string[]): string | undefined {
+  const env = { ...process.env }
+  delete env.DOCKER_CONTEXT
+  return sockets.find((socket) => {
+    if (!exists(socket)) return false
+    const done = runText(["docker", "--host", `unix://${socket}`, "info"], { env, timeoutSec: 15, closeStdin: true })
+    return !done.failure && done.code === 0
+  })
+}
+
 const appDirs = (environ: Record<string, string | undefined> = process.env): string[] => (environ.MAC_CLEANUP_APP_DIRS ?? "/Applications:~/Applications").split(":").filter(Boolean).map(expanduser)
 
 function installed(def: RuntimeDef): boolean {
@@ -182,8 +192,9 @@ function diskInfo(path: string): [string | null, number | null] {
 type Instance = { def: RuntimeDef; profile: string; id: string; label: string; sockets: string[]; matched: string[] }
 
 // 런타임 목록을 만든다. 종류 순서(Docker Desktop, OrbStack, Colima 프로필 이름순) 뒤에 알 수 없는 런타임, 이 맥 밖의 엔진 순이다
-export function detectRuntimes(): Runtime[] {
-  const contexts = listContexts()
+export function detectRuntimes({ localOnly = false } = {}): Runtime[] {
+  // 자동 회수에서는 현재 context 와 설정에 든 원격 엔진 대신 알려진 로컬 소켓만 조회한다.
+  const contexts = localOnly ? [] : listContexts()
   const instances: Instance[] = []
   for (const def of RUNTIMES) {
     const profiles = def.kind === "colima" ? colimaProfiles(contexts) : ["default"]
@@ -247,16 +258,17 @@ export function detectRuntimes(): Runtime[] {
       }
       context = expected
     }
+    const socket = localOnly ? runningSocket(inst.sockets) : undefined
     out.push({
       id: inst.id,
       kind: def.kind,
       label: inst.label,
       profile: def.kind === "colima" ? profile : null,
-      state: dockerResponds(context) ? "running" : "stopped",
+      state: (localOnly ? socket !== undefined : dockerResponds(context)) ? "running" : "stopped",
       local: true,
       context,
       contexts: inst.matched.length ? [...inst.matched].sort(pyStrCompare) : [context],
-      endpoint: localEndpoint.get(context) ?? `unix://${expanduser(socketsOf(def.kind, profile)[0])}`,
+      endpoint: socket ? `unix://${socket}` : (localEndpoint.get(context) ?? `unix://${expanduser(socketsOf(def.kind, profile)[0])}`),
       disk_path: diskPath,
       disk_bytes: diskBytes,
       start_command: startOf(def.kind, profile),

@@ -11,6 +11,7 @@ import { DECISION_ACK } from "../core/decisions.ts"
 import { runKey } from "../lib/coordinator/loop.ts"
 import { gh as ghCall } from "../lib/github/gh.ts"
 import { guardWrite } from "../lib/coordinator/main-guard.ts"
+import { writeDiskNotice } from "./steps/disk-reclaim.ts"
 import {
   tmp,
   repo,
@@ -62,7 +63,7 @@ test("질문·멈춤·끊김 확인과 정리는 한 틱의 worker 목록을 함
 })
 
 // 도우미의 기본 머신 설정(loop-inproc.ts 의 QUIET_DISK)이 빠지면 여유가 적은 컴퓨터에서만 다른 테스트가 실패한다. 어디서 돌려도 여기서 드러나게 한다
-test("디스크 여유가 1GB 여도 테스트의 틱은 DISK-LOW 를 보내지 않고, 알림 기준을 준 틱만 보낸다", async (t) => {
+test("기준을 끈 틱은 디스크 알림을 건너뛰고, 켠 틱은 가짜 회수 결과를 읽어 DISK-LOW 를 보낸다", async (t) => {
   const real = fs.statfsSync(tmp)
   t.mock.method(fs, "statfsSync", () => ({ ...real, bsize: 4096, bavail: 1024 ** 3 / 4096 }))
   syncBuiltinESMExports()
@@ -75,6 +76,18 @@ test("디스크 여유가 1GB 여도 테스트의 틱은 DISK-LOW 를 보내지 
   assert.equal(diskLow(), 0)
   const machine = join(tmp, "machine-config.json")
   writeFileSync(machine, JSON.stringify({ machine: { disk_free_gb: 50 } }))
+  const now = Date.now()
+  const machineRoot = join(tmp, "machine")
+  mkdirSync(machineRoot, { recursive: true })
+  writeDiskNotice(join(machineRoot, "disk-notice.json"), {
+    reclaim: {
+      id: "fake",
+      pid: 123,
+      started_at: now - 1,
+      before_bytes: 1024 ** 3,
+      finished: { at: now, outcome: "no-runtime", detail: "회수할 런타임이 없다" },
+    },
+  })
   await once({ ORCH_MACHINE_CONFIG: machine })
   assert.equal(diskLow(), 1)
 })
