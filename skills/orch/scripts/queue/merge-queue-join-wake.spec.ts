@@ -1,0 +1,209 @@
+// 차례 PR 의 체크를 기다리며 자는 동안 온 넘김을 큐가 언제 보는지 본다. 실제로 자지 않고 잔 초를 더해 시각으로 쓴다.
+// GitHub 는 메모리 모델, git 은 가짜가 답한다. 프로세스를 띄우지 않는다. 넘김의 머지 조건은 merge-queue-handover.spec.ts 가 본다.
+import assert from "node:assert/strict"
+import { dirname } from "node:path"
+import { describe, test } from "node:test"
+import type { TestContext } from "node:test"
+import { fileURLToPath } from "node:url"
+import { tempDir } from "../../../../modules/testkit/temp.ts"
+import { CI, pr, stepsWorld } from "../../tests/helpers/queue-steps.ts"
+import type { Json } from "../../tests/helpers/queue-steps.ts"
+import { waitChecks } from "./steps/checks.ts"
+import { joinFile, readJoin, writeJoin } from "./steps/join.ts"
+import { StepState } from "./steps/model.ts"
+import type { Pr, StepContext } from "./steps/model.ts"
+import { parseArgs } from "./steps/options.ts"
+import { selectQueue } from "./steps/select.ts"
+import { setup, unlockQueue } from "./steps/setup.ts"
+
+const SCRIPT = fileURLToPath(new URL("./merge_queue.ts", import.meta.url))
+const RUN_ID = "run_t"
+const ARGS = ["--threads-cmd", "echo 0", "--no-sweep", "--keep-branch", "--required", "CI", "--missing-timeout", "0", "--sweep-arg", "--run", "--sweep-arg", RUN_ID]
+const RUNNING = [{ name: "CI", status: "IN_PROGRESS", conclusion: "" }]
+// 남은 체크가 두 개 이하면 REST 로 보느라 잠을 나눈다. 나눠 자는지 볼 때는 세 개를 돌린다
+const THREE_RUNNING = ["CI", "lint", "e2e"].map((name) => ({ ...RUNNING[0], name }))
+
+type World = ReturnType<typeof stepsWorld>
+type Meet = {
+  given: Json
+  args?: string[]
+  // 이 시각(초)이 지나면 넘긴다
+  joins?: { at: number; prs: number[] }
+  // 잘 때마다 부른다. now 는 지금까지 잔 초다
+  onSleep?: (now: number, w: World) => void
+}
+
+// PR 1 을 든 큐를 돌린다. 넘기는 쪽은 상주 루프처럼 reply 없이 넘김 파일을 쓴다
+async function meet(t: TestContext, options: Meet, w = stepsWorld(t)) {
+  const folder = tempDir("queue-join-wake-", t)
+  // 차례 PR 의 대기에서 잔 초. 머지를 요청한 뒤 결과를 확인하는 잠(steps/merge.ts)은 뺀다
+  let now = 0
+  let confirming = false
+  let offeredAt: number | null = null
+  const mergedAt: Record<string, number> = {}
+  // 차례 PR 의 체크를 읽은 조회와 그 시각
+  const queries: string[] = []
+  w.before = (method, args) => {
+    if (method === "pulls.merge") {
+      mergedAt[String(args[0])] = now
+      confirming = true
+    }
+    if ((method === "checks.rollup" && String(args[0]) === "1") || (method === "repos.rest" && String(args[0]).includes("/commits/abc/"))) queries.push(`${now} ${method}`)
+  }
+  const stepContext: StepContext = {
+    script: SCRIPT,
+    here: dirname(SCRIPT),
+    sleepScale: 0,
+    slept: (seconds) => {
+      if (confirming) {
+        confirming = false
+        return
+      }
+      now += seconds
+      const { joins } = options
+      if (joins && offeredAt === null && now >= joins.at) {
+        offeredAt = now
+        for (const n of joins.prs) {
+          const head = String((options.given[n] as Json).headRefOid)
+          writeJoin(joinFile(folder, n), { pr: n, item: String(n), head, run: RUN_ID, last: false, pid: process.pid, at: "2026-01-01T00:00:00Z", status: "pending" })
+        }
+      }
+      options.onSleep?.(now, w)
+    },
+  }
+  const r = await w.within(options.given, async () => {
+    const state = new StepState(parseArgs(["--repo", w.dir, ...ARGS, ...(options.args ?? []), "1"]))
+    state.joinDir = folder
+    const ready = await setup(stepContext, state)
+    assert.equal(ready.kind, "ready")
+    Object.assign(state, ready.changes)
+    try {
+      await selectQueue(stepContext, state)
+    } finally {
+      unlockQueue(state)
+    }
+    return 0
+  })
+  const joined = (n: number) => readJoin(joinFile(folder, n))
+  return { stdout: r.stdout, stderr: r.stderr, merged: w.merged(), mergedAt, offeredAt: offeredAt as number | null, queries, end: now, joined }
+}
+
+const times = (text: string, part: string) => text.split(part).length - 1
+const WOKE = "1 의 체크를 기다리는 동안 넘겨받은 PR 가운데"
+
+test("조회 간격이 네 배로 늘어난 큐가 자는 동안 넘겨진 준비된 PR 이 몇 초 안에 먼저 머지된다", async (t) => {
+  const w = stepsWorld(t)
+  Object.assign(w.env, { ORCH_GH_CACHE: "1", ORCH_DIR: tempDir("join-wake-orch-", t), ORCH_MACHINE_DIR: tempDir("join-wake-machine-", t) })
+  const r = await meet(
+    t,
+    {
+      given: { 1: pr(1, { statusCheckRollup: RUNNING }), 2: pr(2), resources: { graphql: { remaining: 600, limit: 5000, reset: Math.floor(Date.now() / 1000) + 1800 } } },
+      args: ["--poll-min-sec", "300", "--poll-max-sec", "300"],
+      joins: { at: 100, prs: [2] },
+      onSleep: (now, world) => {
+        if (now >= 1200) world.change(1, { statusCheckRollup: CI })
+      },
+    },
+    w,
+  )
+  assert.match(r.stdout, /GH-SLOWDOWN .*조회 간격을 4배로 늘린다/, r.stdout + r.stderr)
+  assert.deepEqual(r.merged, ["2 abc", "1 abc"], r.stdout + r.stderr)
+  assert.ok(r.offeredAt !== null && r.mergedAt["2"] - r.offeredAt <= 5, `넘긴 시각 ${r.offeredAt}, 머지한 시각 ${r.mergedAt["2"]}`)
+  assert.equal(r.joined(2)?.status, "merged")
+})
+
+test("겹치거나 체크가 끝나지 않은 넘김은 머지되지 않고, 큐가 되풀이해 깨지 않는다", async (t) => {
+  const given = {
+    1: pr(1, { statusCheckRollup: RUNNING }),
+    2: pr(2, { headRefOid: "c2", statusCheckRollup: RUNNING }),
+    3: pr(3, { headRefOid: "c3" }),
+    _diff_files: { abc: ["src/a.ts"], c2: ["src/b.ts"], c3: ["src/a.ts"] },
+  }
+  const r = await meet(t, {
+    given,
+    args: ["--require-up-to-date", "--up-to-date-when", "overlap", "--poll-min-sec", "600", "--poll-max-sec", "600"],
+    joins: { at: 30, prs: [2, 3] },
+    onSleep: (now, w) => {
+      if (now >= 600) w.change(1, { statusCheckRollup: CI })
+    },
+  })
+  assert.deepEqual(r.merged, ["1 abc"], r.stdout + r.stderr)
+  assert.equal(times(r.stdout, WOKE), 1, r.stdout)
+  assert.equal(r.joined(2)?.status, "declined")
+  assert.match(r.joined(2)?.reason ?? "", /체크가 끝나지 않았/)
+  assert.equal(r.joined(3)?.status, "declined")
+  assert.match(r.joined(3)?.reason ?? "", /#1 /)
+})
+
+test("넘김이 왔는데 차례 PR 의 바꾼 파일을 읽지 못하면 같은 넘김으로는 다음 조회 전에 다시 읽지 않는다", async (t) => {
+  const w = stepsWorld(t)
+  let down = false
+  let fetched = 0
+  w.git = (args) => {
+    if (!down || !args.includes("fetch")) return undefined
+    fetched += 1
+    return { code: 128, stdout: "", stderr: "fatal: unable to access", timedOut: false }
+  }
+  const r = await meet(
+    t,
+    {
+      given: { 1: pr(1, { statusCheckRollup: THREE_RUNNING }), 2: pr(2) },
+      args: ["--poll-min-sec", "600", "--poll-max-sec", "600"],
+      joins: { at: 30, prs: [2] },
+      onSleep: (now, world) => {
+        down = now >= 30 && now < 600
+        if (now >= 600) world.change(1, { statusCheckRollup: CI })
+      },
+    },
+    w,
+  )
+  assert.equal(fetched, 1, r.stdout + r.stderr)
+  assert.deepEqual(r.merged, ["1 abc"], r.stdout + r.stderr)
+})
+
+describe("일찍 깨어나도 차례 PR 의 체크 조회 수가 늘지 않고 대기 한도가 그대로다", () => {
+  for (const [name, front, args, stop] of [
+    ["도는 체크의 --check-timeout", pr(1, { statusCheckRollup: RUNNING }), ["--check-timeout", "10"], /^STOP 1 체크 대기 10분 초과/m],
+    ["나타나지 않는 필수 체크의 --missing-timeout", pr(1, { statusCheckRollup: [{ ...CI[0], name: "lint" }] }), ["--missing-timeout", "10"], /^STOP 1 .*필수 체크가 10분째 나타나지 않는다/m],
+  ] as [string, Json, string[], RegExp][]) {
+    test(name, async (t) => {
+      const given = { 1: front, 2: pr(2) }
+      const alone = await meet(t, { given, args })
+      const woken = await meet(t, { given, args, joins: { at: 47, prs: [2] } })
+      assert.deepEqual(woken.merged, ["2 abc"], woken.stdout + woken.stderr)
+      assert.match(alone.stdout, stop)
+      assert.match(woken.stdout, stop)
+      assert.deepEqual(woken.queries, alone.queries)
+      assert.equal(woken.end, alone.end)
+    })
+  }
+})
+
+test("before-merge 를 이미 낸 HEAD 와 합치기 요청으로 합친 HEAD 의 대기는 넘김이 있어도 나눠 자지 않는다", async (t) => {
+  for (const issued of [{ beforeHead: "abc" }, { hookMergedHead: "abc" }]) {
+    const w = stepsWorld(t)
+    const slept: number[] = []
+    const stepContext: StepContext = {
+      script: SCRIPT,
+      here: dirname(SCRIPT),
+      sleepScale: 0,
+      slept: (seconds) => {
+        slept.push(seconds)
+        if (slept.length === 2) w.change(1, { statusCheckRollup: CI })
+      },
+    }
+    const folder = tempDir("queue-join-wake-", t)
+    writeJoin(joinFile(folder, 2), { pr: 2, item: "2", head: "abc", run: RUN_ID, last: false, pid: process.pid, at: "2026-01-01T00:00:00Z", status: "pending" })
+    const r = await w.within({ 1: pr(1, { statusCheckRollup: THREE_RUNNING }) }, async () => {
+      const state = new StepState(parseArgs(["--repo", w.dir, ...ARGS, "--poll-min-sec", "300", "--poll-max-sec", "300", "1"]))
+      state.joinDir = folder
+      state.repoDir = w.dir
+      state.requiredChecks = ["CI"]
+      state.restRepo = null
+      state.pr = { n: "1", ph: "abc", base: "main", branch: "feat-1", apiHost: "git.example.com", owner: "owner", repo: "repo", beforeHead: null, hookMergedHead: null, ...issued } as Pr
+      await waitChecks(stepContext, state)
+      return 0
+    })
+    assert.deepEqual(slept, [300, 300, 60], r.stdout + r.stderr)
+  }
+})

@@ -26,7 +26,7 @@ import { run } from "../../lib/proc.ts"
 import type { BlockedUntil, StepContext } from "./model.ts"
 import { CheckPending, CheckStop, Deferred, NotReady, RUNNING_SINCE_JQ, SETTLED_JQ, SETTLED_SEC } from "./model.ts"
 import type { StepState } from "./model.ts"
-import { joinable, pendingJoins } from "./join.ts"
+import { joinable, joinKey, pendingJoins } from "./join.ts"
 import { aheadOf, blockedStill, prFiles } from "./overlap.ts"
 import { checkRollup } from "./pr.ts"
 import { reviewChecks } from "./rest.ts"
@@ -243,15 +243,38 @@ function deferFirstWait(stepContext: StepContext, state: StepState): void {
   if (files !== null) throw new Deferred(p.n, files, "first")
 }
 
-// 차례 PR 의 체크를 기다리는 동안 넘김(steps/join.ts)이 왔으면 대기를 미뤄 넘긴 PR 을 앞지르게 한다(merge_queue.ts 머리 주석의 「넘김」).
-// before-merge 를 이미 낸 HEAD 와 before-merge 의 합치기 요청으로 합친 HEAD 의 대기는 미루지 않는다. 다시 들어올 때 before-merge 가 한 번 더 나기 때문이다.
-// 바꾼 파일을 읽지 못하면 미루지 않는다
-function deferForJoins(stepContext: StepContext, state: StepState): void {
+// 지금 차례의 대기가 넘김(steps/join.ts)에 미뤄지는가.
+// before-merge 를 이미 낸 HEAD 와 before-merge 의 합치기 요청으로 합친 HEAD 의 대기는 미루지 않는다. 다시 들어올 때 before-merge 가 한 번 더 나기 때문이다
+function takesJoins(state: StepState): boolean {
   const p = state.p
-  if (state.mode === "quick" || !joinable(state) || p.beforeHead !== null || p.hookMergedHead === p.ph) return
-  if (pendingJoins(state).length === 0) return
+  return state.mode !== "quick" && joinable(state) && p.beforeHead === null && p.hookMergedHead !== p.ph
+}
+
+// 다음 조회까지의 잠. seconds 가운데 slept 만큼 잤다. settledByRest 는 REST 로 끝난 것을 보고 SETTLED_SEC 를 마저 자는 중이다
+type Sleep = { seconds: number; slept: number; settledByRest: boolean }
+
+// 넘김에 대기를 미룰 때 남기는 값(state.pausedWait). 같은 PR 의 같은 HEAD 로 돌아온 대기는 체크를 읽지 않고 남은 잠부터 이어 한다.
+// sleep 이 null 이면 자기 전에 미룬 것이라 돌아와 간격을 정한다
+export type PausedWait = { n: string; head: string; waited: number; idle: number; attempt: number; notes: number; probing: boolean; checks: NonNullable<Judged>; sleep: Sleep | null }
+
+// 차례 PR 의 체크를 기다리는 동안 넘김이 왔으면 대기를 미뤄 넘긴 PR 을 앞지르게 한다(merge_queue.ts 머리 주석의 「넘김」). 세던 값은 남긴다.
+// 바꾼 파일을 읽지 못하면 미루지 않고 그때 본 넘김을 tried 에 적는다. 자는 동안 같은 넘김으로 되풀이해 깨지 않고 다음 조회 뒤에 다시 본다
+function deferForJoins(stepContext: StepContext, state: StepState, tried: Set<string>, wait: Omit<PausedWait, "n" | "head">): void {
+  if (!takesJoins(state)) return
+  const keys = pendingJoins(state).map(joinKey)
+  if (keys.every((key) => tried.has(key))) return
   const files = prFiles(stepContext, state)
-  if (files !== null) throw new Deferred(p.n, files, "join")
+  if (files !== null) {
+    state.pausedWait = { n: state.p.n, head: state.p.ph, ...wait }
+    throw new Deferred(state.p.n, files, "join")
+  }
+  for (const key of keys) tried.add(key)
+}
+
+function takePausedWait(state: StepState): PausedWait | null {
+  const paused = state.pausedWait
+  state.pausedWait = null
+  return !state.rechecking && paused?.n === state.p.n && paused.head === state.p.ph ? paused : null
 }
 
 // 실패 줄. 문구는 core/checks.ts 의 failedChecksText 가 정한다
@@ -325,6 +348,9 @@ export const WAIT_NOTE_SEC = 60
 // 한도가 낮으면 다른 대기처럼 slowedPoll 의 배수만큼 늘린다
 export const NEAR_DONE_SEC = 20
 export const NEAR_DONE_CHECKS = 2
+
+// 넘김을 받는 대기에서 자는 동안 넘김 파일을 보는 간격(초). 로컬 파일만 읽어 GitHub 한도가 낮아도 늘리지 않는다
+export const JOIN_LOOK_SEC = 5
 
 // 남은 체크(진행 중과 아직 나타나지 않은 필수 체크)가 몇 개뿐인가.
 // 진행 중인 체크가 없으면 나타날 체크를 기다리는 것이라 보통 간격을 쓴다.
@@ -437,95 +463,113 @@ export async function waitChecks(stepContext: StepContext, state: StepState, opt
   const limit = Math.max(0, timeout * 60 - (state.rechecking ? state.recheckWaited : 0))
   const missingLimit = Number(state.o.missingTimeout) * 60
   const checkpoint = state.o.wait ? state.gateWait : undefined
-  let waited = checkpoint?.ci ?? 0
+  // 넘김에 미뤘다가 돌아온 대기다. 세던 값을 이어 받는다
+  let paused = takePausedWait(state)
+  let waited = paused?.waited ?? checkpoint?.ci ?? 0
   // 진행 중인 체크가 없는데 첫 체크나 필수 체크가 나타나기를 기다린 초
-  let idle = checkpoint?.idle ?? 0
-  let attempt = 0
+  let idle = paused?.idle ?? checkpoint?.idle ?? 0
+  let attempt = paused?.attempt ?? 0
   // REST 로 남은 체크가 끝난 것을 보고 SETTLED_SEC 를 기다렸다. 이번 조회가 새 체크가 붙었는지 다시 보는 조회를 겸한다
   let settledByRest = false
   // REST 와 롤업이 한 번 어긋나면 이 대기에서는 REST 로 더 보지 않는다. 롤업 조회가 되풀이되지 않게 한다
-  let probing = true
-  let notes = Math.floor(waited / WAIT_NOTE_SEC)
+  let probing = paused?.probing ?? true
+  let notes = paused?.notes ?? Math.floor(waited / WAIT_NOTE_SEC)
   let last: Judged = null
+
   for (;;) {
-    // 이 바퀴의 판정은 모두 여기서 읽은 체크 하나로 한다
-    let judged = await queueChecks(stepContext, state, settledByRest || stepContext.waitLeft?.() === 0 || waited >= limit || (missingLimit > 0 && idle >= missingLimit))
-    let f = judged?.failed.length
-    if (f !== 0) {
-      judged = await queueChecks(stepContext, state, true)
-      f = judged?.failed.length
-    }
-    if ((f ?? 0) !== 0) {
-      // 단계 없이 취소된 필수 체크를 다시 돌렸으면 실패로 멈추지 않고 아래에서 새 결과를 기다린다
-      if (!rerunCancelled(state, judged)) throw failedStop(state, judged, f ?? 0)
-    }
-    const checks = judged
-    if (checks === null) stop(`${n} 체크 조회 실패`)
-    const pending = checks.pending
-    if (pending === 0 && checks.state === "passed") {
-      if (settledByRest) return checks
-      last = checks
-      break
-    }
-    if (settledByRest) probing = false
-    settledByRest = false
-    if (checkpoint) checkpoint.settle = 0
-    const waitingForFirst = checks.none && checks.missing.length === 0
-    const progress = waitNote(n, waited, pending, checks.missing, waitingForFirst)
-    if (state.o.wait) stepContext.checkProgress = progress
-    if (opts.noChecksStop && attempt === 0 && pending === 0 && waitingForFirst && !state.allowNoChecks) {
-      throw missingCheckStop(state, true, NO_CHECKS, NO_CHECKS_STOP_HINT)
-    }
-    if (pending === 0 && missingLimit > 0 && idle >= missingLimit && waitingForFirst) {
-      throw missingCheckStop(state, true, `진행 중인 체크가 없는데 CI 체크가 ${state.o.missingTimeout}분째 하나도 나타나지 않는다.`, state.allowNoChecks ? carryChecksHint(n) : NO_CHECKS_HINT)
-    }
-    if (waited >= limit) {
-      if (waitingForFirst) throw missingCheckStop(state, true, `체크 대기 ${timeout}분 초과(CI 체크가 하나도 없다)`)
-      throw missingCheckStop(state, checks.none, `체크 대기 ${timeout}분 초과(진행 중 ${pending}, 나타나지 않은 필수 체크 ${checks.missing.join(",")})`)
-    }
-    if (pending !== 0) idle = 0
-    if (missingLimit > 0 && idle >= missingLimit) {
-      const names = checks.missing.join(", ")
-      const seen = JSON.stringify(sortedCheckNames(rowsOf(checks).map(checkName)))
-      throw missingCheckStop(
-        state,
-        checks.none,
-        `진행 중인 체크가 없는데 필수 체크가 ${state.o.missingTimeout}분째 나타나지 않는다(나타나지 않은 필수 체크 ${names}). ` + `PR 에 붙은 체크: ${seen}.`,
-        " 필수 체크 이름이 틀렸을 수 있다(쉼표가 든 이름은 --required-check 로 준다)",
-      )
-    }
-    if (stepContext.waitLeft?.() === 0) throw new CheckPending(progress)
-    if (opts.firstWait) deferFirstWait(stepContext, state)
-    deferForJoins(stepContext, state)
-    if (Math.floor(waited / WAIT_NOTE_SEC) > notes) {
-      notes = Math.floor(waited / WAIT_NOTE_SEC)
-      log(progress)
-    }
-    const expectedLeft = pending !== 0 ? expectedCiLeft(state, checks) : null
-    let seconds = Math.min(
-      slowedPoll(stepContext, state.repoDir, queuePollSeconds(attempt++, Number(state.o.pollMinSec), Number(state.o.pollMaxSec), expectedLeft)),
-      Math.max(0, limit - waited),
-      pending === 0 && missingLimit > 0 ? Math.max(0, missingLimit - idle) : Infinity,
-      stepContext.waitLeft?.() ?? Infinity,
-    )
-    if (probing && nearDone(state, checks)) {
-      const step = NEAR_DONE_SEC * (stepContext.slowdown ?? 1)
-      let slept = 0
-      while (slept < seconds) {
-        const part = Math.min(step, seconds - slept)
-        await nap(stepContext, part)
-        slept += part
-        // 간격을 다 잤으면 롤업을 읽을 차례다. 대기 한도 안에서 다시 보기까지 마칠 수 있을 때만 앞당긴다
-        if (slept >= seconds || waited + slept + SETTLED_SEC > limit || !restDone(state, checks, allowedOf(state, checks))) continue
-        await nap(stepContext, SETTLED_SEC)
-        seconds = slept + SETTLED_SEC
-        settledByRest = true
+    const tried = new Set<string>()
+    const resumed = paused
+    paused = null
+    let checks: NonNullable<Judged>
+    if (resumed) checks = resumed.checks
+    else {
+      // 이 바퀴의 판정은 모두 여기서 읽은 체크 하나로 한다
+      let judged = await queueChecks(stepContext, state, settledByRest || stepContext.waitLeft?.() === 0 || waited >= limit || (missingLimit > 0 && idle >= missingLimit))
+      let f = judged?.failed.length
+      if (f !== 0) {
+        judged = await queueChecks(stepContext, state, true)
+        f = judged?.failed.length
+      }
+      if ((f ?? 0) !== 0) {
+        // 단계 없이 취소된 필수 체크를 다시 돌렸으면 실패로 멈추지 않고 아래에서 새 결과를 기다린다
+        if (!rerunCancelled(state, judged)) throw failedStop(state, judged, f ?? 0)
+      }
+      if (judged === null) stop(`${n} 체크 조회 실패`)
+      checks = judged
+      const pending = checks.pending
+      if (pending === 0 && checks.state === "passed") {
+        if (settledByRest) return checks
+        last = checks
         break
       }
-    } else await nap(stepContext, seconds)
-    if (state.rechecking) state.recheckWaited += seconds
-    waited += seconds
-    if (pending === 0) idle += seconds
+      if (settledByRest) probing = false
+      settledByRest = false
+      if (checkpoint) checkpoint.settle = 0
+      const waitingForFirst = checks.none && checks.missing.length === 0
+      const progress = waitNote(n, waited, pending, checks.missing, waitingForFirst)
+      if (state.o.wait) stepContext.checkProgress = progress
+      if (opts.noChecksStop && attempt === 0 && pending === 0 && waitingForFirst && !state.allowNoChecks) {
+        throw missingCheckStop(state, true, NO_CHECKS, NO_CHECKS_STOP_HINT)
+      }
+      if (pending === 0 && missingLimit > 0 && idle >= missingLimit && waitingForFirst) {
+        throw missingCheckStop(state, true, `진행 중인 체크가 없는데 CI 체크가 ${state.o.missingTimeout}분째 하나도 나타나지 않는다.`, state.allowNoChecks ? carryChecksHint(n) : NO_CHECKS_HINT)
+      }
+      if (waited >= limit) {
+        if (waitingForFirst) throw missingCheckStop(state, true, `체크 대기 ${timeout}분 초과(CI 체크가 하나도 없다)`)
+        throw missingCheckStop(state, checks.none, `체크 대기 ${timeout}분 초과(진행 중 ${pending}, 나타나지 않은 필수 체크 ${checks.missing.join(",")})`)
+      }
+      if (pending !== 0) idle = 0
+      if (missingLimit > 0 && idle >= missingLimit) {
+        const names = checks.missing.join(", ")
+        const seen = JSON.stringify(sortedCheckNames(rowsOf(checks).map(checkName)))
+        throw missingCheckStop(
+          state,
+          checks.none,
+          `진행 중인 체크가 없는데 필수 체크가 ${state.o.missingTimeout}분째 나타나지 않는다(나타나지 않은 필수 체크 ${names}). ` + `PR 에 붙은 체크: ${seen}.`,
+          " 필수 체크 이름이 틀렸을 수 있다(쉼표가 든 이름은 --required-check 로 준다)",
+        )
+      }
+      if (stepContext.waitLeft?.() === 0) throw new CheckPending(progress)
+      if (opts.firstWait) deferFirstWait(stepContext, state)
+      deferForJoins(stepContext, state, tried, { waited, idle, attempt, notes, probing, checks, sleep: null })
+      if (Math.floor(waited / WAIT_NOTE_SEC) > notes) {
+        notes = Math.floor(waited / WAIT_NOTE_SEC)
+        log(progress)
+      }
+    }
+    const pending = checks.pending
+    let sleep = resumed?.sleep
+    if (!sleep) {
+      const expectedLeft = pending !== 0 ? expectedCiLeft(state, checks) : null
+      const seconds = Math.min(
+        slowedPoll(stepContext, state.repoDir, queuePollSeconds(attempt++, Number(state.o.pollMinSec), Number(state.o.pollMaxSec), expectedLeft)),
+        Math.max(0, limit - waited),
+        pending === 0 && missingLimit > 0 ? Math.max(0, missingLimit - idle) : Infinity,
+        stepContext.waitLeft?.() ?? Infinity,
+      )
+      sleep = { seconds, slept: 0, settledByRest: false }
+    }
+    const step = NEAR_DONE_SEC * (stepContext.slowdown ?? 1)
+    // REST 로 다음에 볼 때. 미뤘다가 이어 자도 보던 때를 그대로 지킨다
+    let probeAt = probing && !sleep.settledByRest && nearDone(state, checks) ? (Math.floor(sleep.slept / step) + 1) * step : Infinity
+    // 간격이 0 이어도 한 번은 자서 신호를 받을 틈을 준다
+    do {
+      deferForJoins(stepContext, state, tried, { waited, idle, attempt, notes, probing, checks, sleep })
+      const part = Math.min(sleep.seconds - sleep.slept, probeAt - sleep.slept, takesJoins(state) ? JOIN_LOOK_SEC : Infinity)
+      await nap(stepContext, part)
+      sleep.slept += part
+      if (sleep.slept < probeAt) continue
+      probeAt += step
+      // 간격을 다 잤으면 롤업을 읽을 차례다. 대기 한도 안에서 다시 보기까지 마칠 수 있을 때만 앞당긴다
+      if (sleep.slept >= sleep.seconds || waited + sleep.slept + SETTLED_SEC > limit || !restDone(state, checks, allowedOf(state, checks))) continue
+      sleep.seconds = sleep.slept + SETTLED_SEC
+      sleep.settledByRest = true
+      probeAt = Infinity
+    } while (sleep.slept < sleep.seconds)
+    settledByRest = sleep.settledByRest
+    if (state.rechecking) state.recheckWaited += sleep.seconds
+    waited += sleep.seconds
+    if (pending === 0) idle += sleep.seconds
     else idle = 0
     if (checkpoint) {
       checkpoint.ci = waited
