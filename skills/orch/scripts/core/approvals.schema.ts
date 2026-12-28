@@ -60,6 +60,10 @@ export type Approval = {
   step: number | null
   // 승인 뒤 할 일
   then: string | null
+  // 승인 뒤 실행할 명령의 앞부분(대상까지)을 낱말로 나눈 것. add --then-run 으로 받는다. Bash 훅(hooks/block-unapproved.ts)이 실행하려는 명령과 견준다. 주지 않은 카드에는 없다
+  thenRun?: string[]
+  // 위 명령을 실행하려고 이 승인을 쓴 시각. 훅이 적고, 있으면 다시 쓰지 못한다
+  ranAt?: string | null
   // real 카드만 채운다. 바꿀 대상, 바꿀 것, 되돌리는 방법
   real: { target: string; change: string; rollback: string } | null
   // command 카드만 채운다
@@ -111,6 +115,8 @@ function isApproval(v: unknown): v is Approval {
     date(v.createdAt) &&
     (v.closedAt === null || date(v.closedAt)) &&
     (v.declineHandledAt == null || date(v.declineHandledAt)) &&
+    (v.thenRun === undefined || (Array.isArray(v.thenRun) && v.thenRun.length > 0 && v.thenRun.every((word) => typeof word === "string"))) &&
+    (v.ranAt == null || date(v.ranAt)) &&
     (v.state !== "declined" || (v.kind === "post" && date(v.closedAt) && isObject(v.press) && v.press.action === "decline")) &&
     (v.preview === null ||
       (isObject(v.preview) &&

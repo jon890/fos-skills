@@ -1,0 +1,5 @@
+- 설정 `approval.commands` 에 적은 명령은 사용자 승인 기록이 있어야 한 번 실행돼요. 저장소 설정과 컴퓨터 설정에 둘 수 있고, 비어 있으면 아무것도 막지 않아요.
+- `orch board approval add --then-run "<명령 앞부분>"` 으로 승인 카드와 실행할 명령을 묶어요. 승인은 하루 안에 한 번만 쓸 수 있어요.
+- `--dry-run` 과 `--help` 는 막지 않아요. 더 뺄 옵션은 `approval.skip_options` 에 적어요.
+- 채팅으로 고쳐 달라거나 거절한 답은 `cancel --reason chat` 으로 닫지 않아요. 이 이유는 승인 기록으로 쓰여요.
+- 설정을 켠 곳에서는 승인을 채팅으로만 묻고 끝낸 응답에 `APPROVAL-ASK-NO-CARD` 한 줄이 나와요.

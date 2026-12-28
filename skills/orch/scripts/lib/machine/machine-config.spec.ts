@@ -318,6 +318,16 @@ test("Codex 주간 상한이 0부터 100 사이의 수가 아니면 거절한다
   }
 })
 
+test("머신 설정에서 승인이 있어야 도는 명령을 저장하고, 틀린 꼴과 모르는 키는 거절한다", async () => {
+  const set = await run(["set", "approval.commands", '["chat send","cloud deploy run"]', "--json", "--machine"])
+  assert.equal(set.status, 0, set.stderr)
+  assert.deepEqual(JSON.parse((await run(["show", "approval", "--machine"])).stdout), { commands: ["chat send", "cloud deploy run"] })
+  const bad = await run(["set", "approval.commands", '["chat --room send"]', "--json", "--machine"])
+  assert.equal(bad.status, 1)
+  assert.match(bad.stderr, /approval\.commands\[0\]: 명령과 하위 명령을/)
+  assert.equal(machineProblems({ approval: { command: ["chat send"] } }).length, 1)
+})
+
 test("다른 서비스에 남길 GitHub 몫은 양의 정수만 받고, 100 보다 커도 된다", async () => {
   for (const key of ["github_rest_reserve", "github_graphql_reserve"]) {
     const set = await run(["set", `limits.${key}`, "1000", "--json", "--machine"])

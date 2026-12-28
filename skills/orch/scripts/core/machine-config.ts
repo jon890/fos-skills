@@ -5,10 +5,11 @@
 // machineProblems 는 파일 전체의 문제를 `<경로>: <이유>` 글로 모은다. 던지지 않는다.
 // 읽는 쪽은 절마다 따로 본다(machineSectionProblems). 한 절의 문제가 다른 절을 읽지 못하게 만들지 않는다.
 
+import { APPROVAL } from "./config-keys.ts"
 import { DISTRIBUTE_MACHINE_KEYS, machineDistributeProblems } from "./distribute.ts"
 import { isObject } from "./json.ts"
 
-export const MACHINE_SECTIONS: readonly string[] = ["capacity", "distribute", "machine", "cloud", "limits", "work", "issues"]
+export const MACHINE_SECTIONS: readonly string[] = ["capacity", "distribute", "machine", "cloud", "limits", "work", "issues", "approval"]
 export const CAPACITY_KEYS: readonly string[] = ["slot_max", "worker_max", "open_cpu", "close_cpu", "min_mem", "launch_cpu", "grow_interval_sec"]
 export const DEFAULT_SLOT_MAX = 4
 export const DEFAULT_WORKER_MAX = 10
@@ -45,6 +46,7 @@ const KEYS: Record<string, readonly string[]> = {
   limits: LIMITS_KEYS,
   work: WORK_KEYS,
   issues: ["auto_close"],
+  approval: Object.keys(APPROVAL),
 }
 
 export function machineKnown(names: string[]): boolean {
@@ -87,7 +89,10 @@ export function machineSectionProblems(raw: unknown, section: string): string[] 
     for (const [key, value] of Object.entries(body)) {
       if (!KEYS[section].includes(key)) found.push(`${section}.${key}: 모르는 키다. ${KEYS[section].join(", ")} 중 하나다`)
       else if (section === "capacity" && key === "min_mem") continue
-      else if (section === "machine") {
+      else if (section === "approval") {
+        const read = APPROVAL[key as keyof typeof APPROVAL].form(value)
+        if (!read.ok) found.push(`approval.${key}${read.at ?? ""}: ${read.reason}`)
+      } else if (section === "machine") {
         const problem = machineKeyProblem(key, value)
         if (problem) found.push(problem)
       } else if (section === "work" && key !== "personal_max") {

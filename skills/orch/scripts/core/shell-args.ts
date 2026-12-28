@@ -1,7 +1,6 @@
 // 셸을 부른 인자에서 `-c` 의 글을 찾고, 명령에서 nohup, timeout 같은 실행 도구를 벗긴다.
 // 대기열(slot/heavy-slot.ts)과 Bash 훅(hooks/block-unqueued-heavy.ts)이 같은 글과 같은 안쪽 명령을 보게 한다.
-
-import { basename } from "node:path"
+// 보드 창도 설정 표(core/config-keys.ts)를 거쳐 이 파일을 불러온다. 창은 node: 모듈을 불러오지 못하므로 여기에 넣지 않는다.
 
 const SHELLS = new Set(["sh", "bash", "zsh", "dash"])
 
@@ -39,7 +38,7 @@ export const ASSIGNMENT = /^[A-Za-z_]\w*\+?=/
 const MAX_PATH = 4_096
 
 // 실행 파일의 이름. 경로가 될 수 없는 긴 글은 그대로 둔다
-export const programName = (text: string) => (text.length > MAX_PATH ? text : basename(text))
+export const programName = (text: string) => (text.length > MAX_PATH ? text : (/([^/]+)\/*$/.exec(text)?.[1] ?? ""))
 
 // 실행 도구를 한 겹씩 벗긴 명령마다 첫 낱말의 자리. 첫 칸이 적힌 그대로다. script 는 `sh -c` 의 글이다.
 // 겹마다 낱말 목록을 만들지 않는다. `nohup nohup ...` 에서 메모리와 시간이 제곱으로 는다

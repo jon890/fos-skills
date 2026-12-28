@@ -5,6 +5,7 @@ import {
   applyCancel,
   applyExpire,
   applyPress,
+  applyRan,
   applyUsed,
   checkVerdict,
   COMMAND_STEP_HINT,
@@ -12,9 +13,12 @@ import {
   emptyFile,
   formatLine,
   latest,
+  pickGrants,
   pressExpired,
   prune,
   revertPress,
+  RUN_GRANT_MS,
+  runGrant,
   signalMatches,
   validateAdd,
   waitedText,
@@ -324,4 +328,44 @@ test("같은 id 로 다시 올린 뒤 남은 앞 기록은 기한이 지나도 �
       [2, "cancelled", "expired"],
     ],
   )
+})
+
+const sendCall = (...rest: string[]) => ({ shape: ["chat", "send"], env: [], words: ["chat", "send", ...rest], literal: 2 + rest.length })
+const usedFor = (id: string, version: number, thenRun: string[]): Approval => ({ ...approved(), id, version, state: "used", thenRun })
+
+test("명령 실행에 쓸 수 있는 승인은 check 를 통과했거나 채팅 승인으로 닫은 최신 기록이고, 하루가 지나면 만료된다", () => {
+  const at = (entry: Approval, when = now) => runGrant({ seq: 1, entries: [entry] }, entry, when)
+  const used = usedFor("demo", 1, ["chat", "send", "1"])
+  assert.equal(at(used), "ready")
+  assert.equal(at({ ...used, state: "cancelled", reason: "chat" }), "ready")
+  for (const reason of [null, "expired", "declined"]) assert.equal(at({ ...used, state: "cancelled", reason }), "refused")
+  for (const state of ["revise", "declined", "replaced"] as const) assert.equal(at({ ...used, state }), "refused")
+  assert.equal(at({ ...used, state: "open", closedAt: null }), "waiting")
+  assert.equal(at({ ...used, state: "approved" }), "unchecked")
+  assert.equal(at({ ...used, ranAt: now.toISOString() }), "ran")
+  assert.equal(at(used, new Date(now.getTime() + RUN_GRANT_MS)), "ready")
+  assert.equal(at(used, new Date(now.getTime() + RUN_GRANT_MS + 1)), "expired")
+  assert.equal(runGrant({ seq: 2, entries: [used, { ...used, version: 2, state: "open" }] }, used, now), "refused")
+})
+test("승인 하나는 명령 하나에만 쓰고, 넓은 승인보다 앞부분이 긴 승인을 먼저 쓴다", () => {
+  const wide = usedFor("wide", 1, ["chat", "send", "1"])
+  const narrow = usedFor("narrow", 2, ["chat", "send", "1", "a"])
+  const file = { seq: 2, entries: [wide, narrow] }
+  const all = () => true
+  const both = pickGrants(file, [sendCall("1", "a"), sendCall("1", "b")], now, all)
+  assert.ok("entries" in both)
+  assert.deepEqual(both.entries, [narrow, wide])
+  const missing = pickGrants(file, [sendCall("1", "b"), sendCall("1", "c")], now, all)
+  assert.deepEqual(missing, { missing: sendCall("1", "c") })
+  assert.ok("missing" in pickGrants(file, [sendCall("1", "b")], now, ({ id }) => id !== "wide"))
+  const ran = parseFile(JSON.stringify(applyRan(file, [wide], now)))
+  assert.deepEqual(
+    ran.entries.map((entry) => entry.ranAt),
+    [now.toISOString(), undefined],
+  )
+})
+test("묶은 명령의 꼴이 틀린 승인 파일은 읽지 않는다", () => {
+  const entry = usedFor("demo", 1, ["chat", "send", "1"])
+  for (const patch of [{ thenRun: "chat send" }, { thenRun: [] }, { thenRun: [1] }, { ranAt: "어제" }])
+    assert.throws(() => parseFile(JSON.stringify({ seq: 1, entries: [{ ...entry, ...patch }] })), JSON.stringify(patch))
 })

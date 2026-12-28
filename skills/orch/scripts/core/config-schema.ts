@@ -32,6 +32,7 @@ import { HOOK_EVENT_NAMES, isFeedbackReviewer, REMOVED_CONFIG_KEYS, REMOVED_SECT
 import type { Section } from "./config.ts"
 import {
   ADR,
+  APPROVAL,
   atPath,
   BOARD,
   CLEANUP,
@@ -401,6 +402,7 @@ export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = 
     public_sources: z.array(z.string().trim().min(1)).min(1),
     public_remote: z.string().trim().min(1, "knowledge.public_remote 는 비지 않은 문자열이다"),
   }),
+  approval: fromKeys("approval", APPROVAL, { commands: null, skip_options: null }),
   cloud: fromKeys("cloud", CLOUD, { enabled: null, codex: z.object({ enabled: z.boolean().optional() }).strict() }),
   // host 와 commands 가 함께 있는지는 짝 규칙이 본다
   remote: fromKeys("remote", REMOTE, { host: null, commands: null, when: null, slots: null, node: null, secrets: null, jdk: null, browsers: null, deps: null }),

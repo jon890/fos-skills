@@ -10,9 +10,10 @@
 // nullIsAbsent 가 true 면 null 을 생략과 같게 보고 기본값을 채운다. false 면 null 도 꼴이 판정한다(지금 거절한다).
 // 설명과 기본값 설명은 show --all 출력이라 글자를 바꾸면 출력이 달라진다.
 //
-// core 경계: 아무것도 불러오지 않는 core 모듈(json.ts, regexp.ts, board-pr-stages.ts, step-ready.ts, 형식만 불러오는 model-table.ts)과 regexp.ts 만 부르는 overlap.ts 만 import 한다. config.ts 를 불러오면 순환이라 절 이름을 글자로 쓴다.
+// core 경계: 아무것도 불러오지 않는 core 모듈(json.ts, regexp.ts, board-pr-stages.ts, step-ready.ts, 형식만 불러오는 model-table.ts)과 regexp.ts 만 부르는 overlap.ts, shell-args.ts 만 부르는 approval-command.ts 만 import 한다. config.ts 를 불러오면 순환이라 절 이름을 글자로 쓴다.
 // zod 는 불러오지 않는다. 의존 설치가 실패한 머신에서도 설정을 읽는 명령이 돈다(스펙 REQ3).
 
+import { DEFAULT_SKIP_OPTIONS, isOptionName, shapeWords } from "./approval-command.ts"
 import { DEFAULT_STEP_LINES, parseSteps } from "./board-pr-stages.ts"
 import type { MilestoneStep, StageKind } from "./board-pr-stages.ts"
 import { isObject } from "./json.ts"
@@ -1401,6 +1402,25 @@ export function valueAt(raw: unknown, at: string | undefined): unknown {
   return match[2] !== undefined && isObject(item) && Object.hasOwn(item, match[2]) ? item[match[2]] : item
 }
 
+// 목록의 항목마다 받을 수 있는 값인지 본다. 틀린 항목을 at 으로 알린다
+function listWhere(accept: (item: unknown) => boolean, reason: string): Form<string[]> {
+  return (raw) => {
+    if (!Array.isArray(raw)) return fail("문자열 목록이어야 한다")
+    const bad = raw.findIndex((item) => !accept(item))
+    return bad < 0 ? ok([...raw]) : fail(reason, `[${bad}]`)
+  }
+}
+
+// 읽는 곳: hooks/lib/approval-config.ts(Bash 훅 hooks/block-unapproved.ts). 머신 설정의 approval 절도 같은 키와 꼴을 쓰고, 두 설정의 목록을 합친다
+export const APPROVAL = {
+  commands: valued(
+    listWhere((item) => shapeWords(item) !== null, "명령과 하위 명령을 공백 하나로 이은 글이어야 한다"),
+    [] as string[],
+    "사용자 승인 기록이 있어야 실행할 명령의 꼴 목록. 기록 없이 부르면 Bash 훅이 막는다",
+  ),
+  skip_options: valued(listWhere(isOptionName, "- 로 시작하는 옵션 이름이어야 한다"), [] as string[], `있으면 승인 없이 통과시킬 옵션 목록. ${DEFAULT_SKIP_OPTIONS.join(", ")} 에 더한다`),
+} as const satisfies SectionKeys
+
 // 모든 절의 표다. core/config.ts 의 SECTIONS 와 같은 절을 갖는다(config-zone.spec.ts 가 본다)
 export const CONFIG_KEYS = {
   queue: QUEUE,
@@ -1425,6 +1445,7 @@ export const CONFIG_KEYS = {
   distribute: DISTRIBUTE,
   knowledge: KNOWLEDGE,
   cloud: CLOUD,
+  approval: APPROVAL,
 } as const satisfies Readonly<Record<string, SectionKeys>>
 
 // 키의 설명과 기본값. 검사표의 docOf 와 show --all 이 쓰는 꼴이다

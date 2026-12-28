@@ -81,6 +81,14 @@ export type Distribute = {
   wait_min?: number
 }
 
+// Bash 훅(hooks/block-unapproved.ts)이 저장소 설정의 approval 절과 합쳐 읽는다. 키의 뜻은 저장소 설정과 같다(`orch config show --all approval`)
+export type ApprovalGate = {
+  // 사용자 승인 기록이 있어야 실행할 명령의 꼴. 기본은 빈 목록이고, 비어 있으면 훅은 아무것도 막지 않는다
+  commands?: string[]
+  // 있으면 승인 없이 통과시킬 옵션. `--dry-run` 과 `--help` 에 더한다
+  skip_options?: string[]
+}
+
 // 출근 모드(`orch work on`)와 회사 저장소의 판정이 읽는다(lib/machine/work-mode.ts, lib/machine/work-repo.ts).
 // hosts 와 paths 가 모두 비어 있으면 회사 저장소를 알 수 없어 출근 모드를 켜도 달라지는 것이 없다
 export type Work = {
@@ -96,6 +104,7 @@ export type Work = {
 }
 
 export type MachineConfig = {
+  approval?: ApprovalGate
   capacity?: Capacity
   machine?: Machine
   cloud?: Cloud
