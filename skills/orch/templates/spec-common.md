@@ -21,18 +21,16 @@
   - 원래 저장소의 의존성 폴더를 링크로 걸지 않는다.
 - 기준 브랜치는 충돌이 났거나 코디네이터나 머지 큐가 요청했을 때만 합친다. <!-- orch-rule: no-early-base-merge -->
 - worker 는 진행 보드(`board.json`)를 수정하거나 `orch board step`, `mark`, `set` 을 부르지 않는다. <!-- orch-rule: no-board-edit -->
-- 지시서 범위 밖의 파일은 고치지 않는다. <!-- orch-rule: spec-scope -->
-  - 다른 worker 가 동시에 다른 일을 한다.
-  - 계획을 쓴 worker 는 계획 검사를 통과한 뒤 구현하기 전에 `orch spec lint --plan <계획 폴더> <지시서>` 를 돌린다. `PLAN-PATHS-MISSING` 파일은 한 번에 모아 `ask` 로 묻는다.
+- 작업 범위는 지시서의 목표와 할 일이 정한다. `paths` 밖이어도 작업에 꼭 필요한 파일은 고친 뒤 PR 본문에 파일과 이유를 적는다. <!-- orch-rule: spec-scope -->
+  - 지시서가 고치지 말라고 한 파일은 그대로 둔다. 목표와 관계없는 개선은 마지막 보고에 적는다. 따로 확인받도록 정한 일은 먼저 묻는다.
+  - 계획을 쓴 worker 는 계획 검사 뒤 구현 전에 `orch spec lint --plan <계획 폴더> <지시서>` 를 돌린다. `PLAN-PATHS-MISSING` 은 모아 묻고, `PLAN-PATHS-EXTRA` 는 파일과 이유를 PR 본문에 적는다.
 
 ### 커밋과 문서
 
 - 커밋은 관심사별로 나눈다. <!-- orch-rule: commit-format -->
   - 제목은 {{COMMIT_FORMAT}} 형식으로 쓴다.
   - 코드를 고친 뒤 `{{FORMAT_CMD}}` 를 돌린다.
-- 커밋 메시지 끝에는 세션이 받은 attribution 지침(`Co-Authored-By` 줄)을 그대로 붙인다. <!-- orch-rule: commit-attribution -->
-  - 모델 이름은 이 파일에 적지 않는다.
-  - 지침이 없으면 그 줄을 붙이지 않는다.
+- 커밋 메시지 끝에는 세션이 받은 attribution 지침(`Co-Authored-By` 줄)을 그대로 붙인다. 지침이 없으면 그 줄을 붙이지 않고, 모델 이름은 이 파일에 적지 않는다. <!-- orch-rule: commit-attribution -->
 - 이름 없는 stash 와 강제 push 를 쓰지 않고, 이미 push 한 브랜치를 rebase 하지 않는다. <!-- orch-rule: git-safety -->
   - stash 목록은 모든 워크트리가 함께 쓴다. 꼭 필요하면 `git stash push -m <이름>` 으로 만들고 자기 것만 되돌린다.
   - 기준 브랜치는 merge 로 합친다.
@@ -44,6 +42,7 @@
 ### 검증
 
 - 검증 명령(`{{VERIFY_CMD}}`)을 실제로 실행한다. <!-- orch-rule: verify -->
+- 버그 수정이나 리뷰 반영으로 더한 테스트는 고침을 뺀 코드에서 실패하는지 확인한다. 확인할 수 없으면 이유를 PR 본문에 적는다. <!-- orch-rule: regression-test -->
 - 무거운 검사(빌드, 전체 테스트, 브라우저 검사)는 `orch slot heavy -- <명령>` 으로 감싼다. <!-- orch-rule: heavy-queue -->
   - 무엇을 무겁게 보는지는 `orch config show heavy` 의 분류를 따른다.
   - 스스로 대기열을 거치는 명령은 다시 감싸지 않는다.
@@ -157,12 +156,11 @@
 - 지시서와 스펙이 이미 정한 결정은 다시 묻지 않고 바로 실행한다. <!-- orch-rule: no-reconfirm -->
   - 코드와 어긋나 지킬 수 없으면 `orch worker ask` 로 묻는다.
 - **아래만 ask 로 묻는다.** <!-- orch-rule: ask-only -->
-  - 화면이나 외부 API 계약 변경
+  - 화면이나 외부 API 계약, 공개된 명령의 출력이나 저장 형식 변경
   - 기록된 팀 결정을 뒤집는 것
   - 외부에 보이는 글
   - 공유 서버나 DB 에 쓰기
   - 비용이 드는 작업
-  - 지시서 범위를 넘는 변경
   - 데이터 삭제
 - 코디네이터 판단이 필요하면 `orch worker ask` 로 묻고, 사용자가 정할 결정에는 `--decision` 을 붙인다. <!-- orch-rule: worker-ask -->
   - 기기 코드처럼 사용자가 시간 안에 써야 하는 값은 바로 보내지 않는다. 먼저 「준비되면 답해 달라」 는 준비 신호를 묻고, 답을 받은 뒤 새 값을 내 `--expires-at <만료 시각>` 을 붙여 보낸다. 질문은 코디네이터를 거쳐 늦게 이르러 그 사이에 값이 만료된다.

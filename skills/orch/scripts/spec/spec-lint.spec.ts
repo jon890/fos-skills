@@ -48,6 +48,7 @@ let specs: string
 let fake: MemoryGit
 // 제품 코드가 git 말고 띄우려 한 명령. 테스트마다 비어 있어야 한다
 let spawned: string[][]
+let livePlanSpecs: string[] | null
 
 // 테스트의 git 준비. 메모리 가짜에 부르고 실패하면 멈춘다
 function git(...args: string[]): string {
@@ -66,6 +67,12 @@ function withFake<T>(action: () => T): T {
 
 // 제품 코드의 run 을 대신한다. git 은 메모리 가짜가 답하고, 다른 명령은 거절하고 기록한다
 function runner(argv: string[], opts: RunOptions = {}): RunResult {
+  if (argv[0] === "fake-plan-orca") {
+    if (livePlanSpecs === null) return { code: 1, stdout: "", stderr: "작업 목록을 읽지 못했다", timedOut: false }
+    const scope = { source: "all" }
+    const result = argv.includes("worker-list") ? { scope, workers: [] } : { scope, tasks: livePlanSpecs.map((file, id) => ({ id, status: "running", spec: file })) }
+    return { code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: "", timedOut: false }
+  }
   if (argv[0] === "git") {
     const [, flag, root, command, recurse, names, zero, ref, end, path] = argv
     // 메모리 git 의 NUL 트리 목록을 이용해 지정 폴더 아래 파일 이름만 돌려준다.
@@ -104,6 +111,7 @@ beforeEach(() => {
   for (const [name, body] of Object.entries(files)) write(join(repo, name), body)
   fake = new MemoryGit()
   spawned = []
+  livePlanSpecs = null
   git("init", "-q", repo)
   git("-C", repo, "add", "-A")
   specs = join(tmp, "specs")
@@ -229,7 +237,7 @@ function runInProcess(args: string[], extra?: NodeJS.ProcessEnv, recommend: Reco
 }
 
 function run(args: string[], extra?: NodeJS.ProcessEnv, raw = false): { code: number | null; stdout: string; stderr: string } {
-  const done = runInProcess(args, extra)
+  const done = runInProcess(args, args.includes("--plan") ? { ORCA: "fake-plan-orca", ...extra } : extra)
   return { code: done.code, stdout: raw ? done.stdout : done.stdout.replace(TRANSITION, ""), stderr: done.stderr }
 }
 
@@ -404,21 +412,22 @@ test("계획의 변경 파일 중 담당 범위 밖에 있는 신규 파일만 �
     result.stdout
       .split("\n")
       .filter((line) => line.includes("계획 경로:"))
-      .map((line) => line.split(" 가 담당")[0]),
+      .map((line) => line.split(" 가 예상")[0]),
     [`plan.md:13: 계획 경로: \`${plan}/phase-1.md\` 의 변경 파일 \`dist/inbox.js\``],
   )
 })
 
-describe("계획을 쓴 뒤 담당 경로 대조(--plan)", () => {
+describe("계획을 쓴 뒤 예상 경로 대조(--plan)", () => {
   const plan = (rows: string) => write(join(repo, "tasks/plan1/phase-01.md"), `## 변경 파일\n| 파일 | 변경 |\n| --- | --- |\n${rows}`)
   const check = (body: string) => run(["--repo", repo, "--plan", join(repo, "tasks/plan1"), write(join(specs, "plan-check.md"), body)])
 
-  test("담당 경로 밖의 변경 파일을 한 번에 모아 내고 종료 코드 1 이다", () => {
+  test("도는 작업 목록을 읽지 못하면 예상 경로 밖 파일을 한 번에 모아 내고 종료 코드 1 이다", () => {
     plan("| `src/net/retry.ts` | 수정 |\n| `src/ui/panel.ts` | 수정 |\n| `src/new.ts` | 신규 |\n")
     const r = check("# 일\n담당: `src/net/**`\n")
     assert.equal(r.code, 1, r.stdout)
     assert.match(r.stdout, /PLAN-PATHS-MISSING `src\/ui\/panel\.ts`/)
     assert.match(r.stdout, /PLAN-PATHS-MISSING `src\/new\.ts`/)
+    assert.match(r.stdout, /도는 작업 목록을 읽지 못했다/)
     assert.doesNotMatch(r.stdout, /retry\.ts/)
   })
 
@@ -2595,6 +2604,49 @@ describe("먼저 띄운 worker 가 고친 파일과의 겹침", () => {
     )
     return { file, tree }
   }
+
+  function checkPlan(own = spec("spec-new", "담당: `src/net/**`")) {
+    write(join(repo, "tasks/plan1/phase-01.md"), "## 변경 파일\n| 파일 | 변경 |\n| --- | --- |\n| `src/ui/panel.ts` | 수정 |\n")
+    return run(["--repo", repo, "--plan", join(repo, "tasks/plan1"), own])
+  }
+
+  test("계획의 예상 경로 밖 파일을 도는 worker 도 실제로 고쳤으면 그 파일과 작업을 알리고 막는다", () => {
+    const { file, tree } = launched("담당: `src/net/**`\n")
+    livePlanSpecs = [file]
+    write(join(tree, "src/ui/panel.ts"), "export class Panel {}\n")
+    const r = checkPlan()
+    assert.equal(r.code, 1, r.stdout)
+    assert.match(r.stdout, /PLAN-PATHS-MISSING `src\/ui\/panel\.ts`.*도는 작업과 겹친다\(spec-old\.md\)/)
+  })
+
+  test("도는 worker 가 예상 경로 밖 파일을 맡았어도 실제로 고치지 않았으면 파일을 알리고 통과한다", () => {
+    const { file, tree } = launched("담당: `src/ui/panel.ts`\n")
+    livePlanSpecs = [file]
+    write(join(tree, "src/net/retry.ts"), "export const retry = 2\n")
+    const r = checkPlan()
+    assert.equal(r.code, 0, r.stdout)
+    assert.match(r.stdout, /PLAN-PATHS-EXTRA `src\/ui\/panel\.ts`/)
+    assert.match(r.stdout, /PLAN-PATHS-OK/)
+  })
+
+  test("도는 worker 의 워크트리를 읽지 못하면 예상 경로 밖 파일을 모아 묻게 한다", () => {
+    const { file, tree } = launched("담당: `src/net/**`\n")
+    livePlanSpecs = [file]
+    rmSync(tree, { recursive: true, force: true })
+    const r = checkPlan()
+    assert.equal(r.code, 1, r.stdout)
+    assert.match(r.stdout, /PLAN-PATHS-MISSING `src\/ui\/panel\.ts`.*변경을 읽지 못했다\(spec-old\.md\)/)
+  })
+
+  test("복사한 지시서로 검사해도 자기 워크트리의 변경은 겹침으로 세지 않는다", () => {
+    const { file, tree } = launched("담당: `src/net/**`\n")
+    livePlanSpecs = [file]
+    write(join(tree, "src/ui/panel.ts"), "export class Panel {}\n")
+    const own = write(join(tree, ".orch/worker-specs/staged/spec-old.md"), readFileSync(file, "utf8"))
+    const r = checkPlan(own)
+    assert.equal(r.code, 0, r.stdout)
+    assert.match(r.stdout, /PLAN-PATHS-EXTRA `src\/ui\/panel\.ts`/)
+  })
 
   test("폴더만 겹치면 경고하고 통과한다", () => {
     const { file } = launched("담당: `src/net/**`\n")

@@ -27,6 +27,7 @@ export const CLOUD_RULES: Readonly<Record<string, CloudRule>> = {
   "docs-with-code": "keep",
   migration: { to: "번호가 붙는 마이그레이션이나 ADR 이 필요하면 만들지 않고, 필요한 이유를 PR 본문에 적는다." },
   verify: "keep",
+  "regression-test": "keep",
   "heavy-queue": { to: "`orch slot` 으로 감싸라는 안내는 따르지 않고 검사 명령을 그대로 실행한다." },
   "wait-for-checks": "keep",
   "integration-evidence": {
@@ -62,7 +63,7 @@ export const CLOUD_RULES: Readonly<Record<string, CloudRule>> = {
   "run-to-completion": "drop",
   "technical-decisions": { to: "기술 판단은 묻지 않고 권장안으로 진행한다. 고른 안과 이유를 PR 본문의 결정 절에 적는다." },
   "no-reconfirm": "drop",
-  "ask-only": { to: "화면이나 외부 API 계약 변경, 기록된 결정을 뒤집는 일, 지시서 범위를 넘는 변경, 데이터 삭제가 필요하면 하지 않고 PR 본문에 적는다." },
+  "ask-only": { to: "화면이나 외부 API 계약 변경, 공개된 명령의 출력이나 저장 형식 변경, 기록된 결정을 뒤집는 일, 데이터 삭제가 필요하면 하지 않고 PR 본문에 적는다." },
   "worker-ask": "drop",
   "provider-limit-fallback": "drop",
   "launch-effective-pr-body": "drop",
@@ -117,8 +118,9 @@ export const STAGE_RULES: Readonly<Record<string, CloudRule>> = {
 
 // Codex 에 보낼 때 CLOUD_RULES 위에 덮는 값. Codex 세션은 PR 을 만들지 않아 PR 에 적으라는 말 대신 마지막 답의 칸에 적게 한다
 export const CODEX_RULES: Readonly<Record<string, CloudRule>> = {
+  "regression-test": { to: "버그 수정이나 리뷰 반영으로 더한 테스트는 고침을 뺀 코드에서 실패하는지 확인한다. 확인할 수 없으면 마지막 답의 checks 에 이유를 적는다." },
   "technical-decisions": { to: "기술 판단은 묻지 않고 권장안으로 진행한다. 고른 안과 이유를 마지막 답의 summary 에 적는다." },
-  "ask-only": { to: "화면이나 외부 API 계약 변경, 기록된 결정을 뒤집는 일, 데이터 삭제가 필요하면 하지 않고 `decision` 으로 답한다." },
+  "ask-only": { to: "화면이나 외부 API 계약 변경, 공개된 명령의 출력이나 저장 형식 변경, 기록된 결정을 뒤집는 일, 데이터 삭제가 필요하면 하지 않고 `decision` 으로 답한다." },
   "loop-none": { to: "스펙과 계획 없이 바로 구현한다. 확인한 방법과 결과는 마지막 답의 checks 에 적는다." },
 }
 
@@ -127,7 +129,7 @@ export const CODEX_RULES: Readonly<Record<string, CloudRule>> = {
 export const CODEX_STAGE_RULES: Readonly<Record<string, CloudRule>> = {
   "loop-with-spec": { to: "스펙과 기술 설계는 이미 확인된 것으로 보고 다시 정하지 않는다. 코드와 어긋나 지킬 수 없으면 `decision` 으로 답한다." },
   "feature-evidence": { to: "마지막 답의 summary 에 요구사항마다 구현한 곳을, checks 에 확인한 방법과 결과를 적는다. 확인하지 못한 인수 조건은 이유와 함께 checks 에 적는다." },
-  "ask-only": { to: "스펙과 설계에 없는 화면이나 외부 API 계약 변경, 기록된 결정을 뒤집는 일, 지시서 범위를 넘는 변경, 데이터 삭제가 필요하면 하지 않고 `decision` 으로 답한다." },
+  "ask-only": { to: "스펙과 설계에 없는 화면이나 외부 API 계약 변경, 공개된 명령의 출력이나 저장 형식 변경, 기록된 결정을 뒤집는 일, 데이터 삭제가 필요하면 하지 않고 `decision` 으로 답한다." },
   migration: { to: "번호가 붙는 마이그레이션이나 ADR 이 필요하면 만들지 않고 `stopped` 로 답한다." },
 }
 

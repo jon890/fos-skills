@@ -30,13 +30,13 @@ const LINT: HelpDoc = {
   options: [
     ["--check-overlay", "오버레이와 설정이 가리키는 파일이 기준 브랜치에 있는지도 본다. 지시서 없이도 된다"],
     ["--base", "--check-overlay 와 상대경로 스펙이 볼 브랜치"],
-    ["--plan", "계획의 변경 파일이 paths 안인지만 본다"],
+    ["--plan", "paths 밖 계획 파일을 도는 작업의 실제 변경과 대조한다. 겹치지 않으면 PLAN-PATHS-EXTRA 로 알린다"],
     ["--active", "이미 띄운 지시서. 겹침만 본다. 여러 번 준다"],
     ["--overlay", "오버레이 파일. 저장소가 더 막을 경로와 문구는 그 `## spec-lint` 절에 적는다"],
     REPO,
     ["--json", "발견 목록을 JSON 으로"],
   ],
-  exit: "0 막을 발견 없음, 1 SPEC-ERROR 나 PLAN-PATHS-MISSING, 2 사용법이나 읽기 오류",
+  exit: "0 막을 발견 없음, 1 SPEC-ERROR 또는 PLAN-PATHS-MISSING(겹침이나 변경 조회 실패), 2 사용법이나 읽기 오류",
 }
 
 const REVIEW: HelpDoc = {
@@ -77,7 +77,7 @@ const COMMON_CHECK: HelpDoc = {
     "저장소의 공통 지시서가 띄울 수 있는 상태인지 본다. 값(검증 명령 등)은 설정 worker.common 에, 고유 규칙은 지시서 폴더의 spec-common.md 에 목록 항목으로 적는다. 스킬의 공통 규칙(templates/spec-common.md) 하나를 다르게 하려면 항목 첫 줄 끝에 `<!-- orch-rule: <그 규칙 이름> -->` 을 붙인다. 그 규칙 대신 저장소 문장만 나온다. 규칙을 빼는 방법은 없다. 스킬 문서는 `skills/<스킬>/references/<파일>` 로 적는다. 고친 내용은 새로 띄우는 worker 부터 받는다.",
   args: "[--repo DIR]",
   options: [["--repo", "대상 저장소. 없으면 Orca 에 등록된 저장소를 모두 본다"]],
-  exit: "0 모두 COMMON-OK, 1 아닌 곳이 있다, 2 사용법이나 조회 오류, 볼 저장소가 없음",
+  exit: "0 모두 COMMON-OK, 1 옛 사본이나 범위 문장(COMMON-SCOPE), 빠진 값, 저장소 오류, 2 사용법이나 조회 오류, 볼 저장소가 없음",
 }
 
 const COMMON_MIGRATE: HelpDoc = {

@@ -250,6 +250,7 @@ orch config set worker.common.<이름> false --json
 | `COMMON-OK <저장소>` | 정리했고 빠진 값이 없다 |
 | `COMMON-COPY <저장소> [빠진 값]` | 옛 사본이 남았다 |
 | `COMMON-VALUES <저장소> <빠진 값>` | 값이 빠졌다 |
+| `COMMON-SCOPE <저장소> <경로:줄>` | 지시서 범위를 파일 목록으로 좁히던 문장이 남았다. 저장소에서 바꿔 쓴 규칙은 그대로 우선한다 |
 | `COMMON-FAIL <저장소> <이유>` | 설정이나 파일을 읽지 못했거나 이름이 틀렸다 |
 
 `COMMON-COPY` 와 `COMMON-VALUES` 줄 끝에는 `다음: <고칠 명령>` 이 붙는다.
@@ -261,6 +262,12 @@ orch config set worker.common.<이름> false --json
 - 등록 목록을 읽지 못했다.
 - 등록된 저장소 가운데 orch 설정이나 공통 지시서가 있는 곳이 없다.
 - `--repo` 로 준 폴더가 없다.
+
+### 작업 범위와 계획 검사
+
+지시서의 목표와 할 일이 작업 범위를 정한다. `paths` 는 예상한 파일이다. 목록 밖에서 필요한 파일을 고쳤으면 PR 본문에 파일과 이유를 적는다.
+
+`orch spec lint --plan` 은 예상 경로 밖 파일을 도는 작업의 실제 변경과 대조한다. 겹치거나 대조할 수 없으면 `PLAN-PATHS-MISSING` 을 내므로 코디네이터에게 묻는다. 겹치지 않으면 `PLAN-PATHS-EXTRA` 를 내고 통과한다.
 
 ## 실패와 일관성
 

@@ -79,6 +79,18 @@ test("이름을 적은 공통 규칙은 저장소 문장만 한 번 나오고 �
   assert.equal(count(done.text, "저장소 방식으로 검증한다"), 1)
 })
 
+test("합친 지시서에는 목표에 따른 범위와 회귀 테스트 확인을 한 번씩 적고 저장소의 범위 규칙을 우선한다", () => {
+  const standard = build(null)
+  assert.equal(count(standard.text, "orch-rule: spec-scope "), 1)
+  assert.equal(count(standard.text, "orch-rule: regression-test "), 1)
+  assert.match(standard.text, /작업 범위는 지시서의 목표와 할 일이 정한다/)
+  assert.doesNotMatch(standard.text, /지시서 범위를 넘는 변경|지시서 범위 밖의 파일은 고치지 않는다/)
+  const done = build(`${ownMark()}\n- 이 저장소의 범위 기준을 따른다. <!-- orch-rule: spec-scope -->\n`)
+  assert.equal(count(done.text, "orch-rule: spec-scope "), 1)
+  assert.match(done.text, /이 저장소의 범위 기준을 따른다/)
+  assert.doesNotMatch(done.text, /작업 범위는 지시서의 목표와 할 일이 정한다/)
+})
+
 test("조건에 맞지 않는 규칙은 빼고, 저장소가 바꿔 쓴 규칙은 조건과 관계없이 넣는다", () => {
   const never = (name: string) => name !== "migration"
   assert.ok(!build(null, VALUES, never).text.includes("orch-rule: migration"))
