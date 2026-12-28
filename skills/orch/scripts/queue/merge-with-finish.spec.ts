@@ -11,6 +11,7 @@ import { QUEUE_VALUE_OPTIONS } from "../core/queue-options.ts"
 import { endWith, forwardQueueSignal, main as mergeWithFinish, queueCode, withLaunch } from "./merge-with-finish.ts"
 import { withPidTable } from "../lib/process.ts"
 import { BATCH_FINISH_ENV } from "../lib/queue/batch-entry.ts"
+import { fakeCommand } from "../../tests/helpers/fake-ps.ts"
 import { callIn, queueIn } from "../../tests/helpers/queue-world.ts"
 import type { Done } from "../../tests/helpers/queue-world.ts"
 import { linkedWorktree, repoGit } from "../../tests/helpers/repo-git.ts"
@@ -47,7 +48,7 @@ class FinishProcess extends EventEmitter {
   }
 }
 
-const psLine = (pid: number) => `Mon Dec 14 00:00:00 2026 node test-process-${pid}`
+const psLine = (pid: number) => `Mon Dec 14 00:00:00 2026 ${fakeCommand(pid)}`
 
 function setup(t: TestContext) {
   const tmp = realpathSync(mkdtempSync(join(tmpdir(), "merge-with-finish-")))
