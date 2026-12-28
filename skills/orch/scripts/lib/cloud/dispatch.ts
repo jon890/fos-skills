@@ -29,6 +29,7 @@ import {
   clearCloud,
   dropOnly,
   editLaunchWaits,
+  fitCloud,
   holdStart,
   keepOffCloud,
   launchWaits,
@@ -41,6 +42,7 @@ import {
   type LaunchWait,
   type OpenPrGate,
 } from "../launch/launch-queue.ts"
+import type { ModelSwap } from "../launch/launch-wait-row.ts"
 import { pathOf } from "../paths.ts"
 import { ownsQueueLock } from "../queue/queue-lock.ts"
 import { commonRefOf, readCommonDocument } from "../spec/common-document.ts"
@@ -51,8 +53,8 @@ import { boardItemOf, boardMoved, cloudBoardItem, cloudIssue, linkCloudIssue, ma
 import { cloudSpecProblems, cloudTarget, cloudVerdict, featureDocs, MAC_FIX, noteActive, prBaseOf, roomLeft, withCloudLock, type CloudAccount, type FeatureDocs, type Verdict } from "./gate.ts"
 import { macWork, remoteWork, type MacWork } from "./mac-work.ts"
 import { localPath, localReason, outgoingText } from "./outgoing.ts"
-import { cloudOff, cloudRecords, editCloudRecords, failCloud, freshId, newCloudRecord, runCloud, sessionRefusal, updateCloudRecord, updateStarting, type CloudRecord } from "./records.ts"
-import { macOnly, sendRefusal, workPlace } from "./work-place.ts"
+import { cloudOff, cloudRecords, editCloudRecords, failCloud, freshId, newCloudRecord, retryCloud, runCloud, sessionRefusal, updateCloudRecord, updateStarting, type CloudRecord } from "./records.ts"
+import { macOnly, MODEL_MOVED, NO_CLOUD, sendRefusal, startChoice } from "./work-place.ts"
 import { refreshClone, startCloudSession, type CloudStart, type StartInput } from "./start.ts"
 import { readLive as readLiveFile } from "../folder-paths.ts"
 
@@ -101,7 +103,20 @@ function macAgain(record: CloudRecord): LaunchWait {
   return { ...row, cloudReturned: record.failure ?? "이유를 읽지 못했다" }
 }
 
-// 되돌린 항목은 클라우드 표시를 빼고 등록했던 자리에 넣는다. 항목을 먼저 넣고 표시를 지워, 사이에 끊겨도 항목이 사라지지 않는다
+// 보내기 직전에 띄울 모델이 바뀐 항목이 돌아갈 꼴. 클라우드의 차례를 지켜 다음 틱이 새 모델로 처음부터 준비한다
+function cloudAgain(record: CloudRecord, records: CloudRecord[]): LaunchWait {
+  const row = { ...record.row, id: freshId(records, record.row.id) }
+  keepTurn(row)
+  return row
+}
+
+// 맥에 자리가 있어도 이번 틱의 맥 재시도가 가져가지 않게 클라우드의 차례를 적는다
+function keepTurn(row: LaunchWait): void {
+  row.cloudFirst = true
+  delete row.cloudBlocked
+}
+
+// 되돌린 항목은 클라우드 표시를 빼고 등록했던 자리에 넣는다. 다시 준비할 항목은 표시를 그대로 둔다. 항목을 먼저 넣고 표시를 지워, 사이에 끊겨도 항목이 사라지지 않는다
 async function returnRows(repo: string): Promise<void> {
   const records = cloudRecords(repo)
   const back = records.filter((row) => row.returning)
@@ -109,7 +124,7 @@ async function returnRows(repo: string): Promise<void> {
   await editLaunchWaits(repo, (rows) => {
     for (const record of back) {
       // 그 사이 맥에서만 하는 일로 바꾼 지시서는 cloud: only 였어도 맥에서 기다린다
-      const back = record.row.cloudOnly && !macOnly(record.row.spec) ? onlyAgain(record, records) : macAgain(record)
+      const back = macOnly(record.row.spec) ? macAgain(record) : record.again ? cloudAgain(record, records) : record.row.cloudOnly ? onlyAgain(record, records) : macAgain(record)
       if (rows.some((row) => row.id === back.id)) continue
       const at = rows.findIndex((other) => other.registeredAt > back.registeredAt)
       rows.splice(at < 0 ? rows.length : at, 0, back)
@@ -148,7 +163,9 @@ export async function recoverClouds(repo: string, now: number): Promise<void> {
 type Ready = {
   // 지시서에 표시가 없어 출근 모드가 골랐다
   auto: boolean
+  // 지시서의 값. 출근 모드가 모델을 바꿨으면 worker 는 실제로 띄울 값이고 swap 이 바꾼 이유다
   meta: SpecFrontmatter
+  swap?: ModelSwap
   docs: FeatureDocs | null
   title: string
   body: string
@@ -213,6 +230,19 @@ const macNow = (repo: string, row: LaunchWait, branch: string): MacWork => macWo
 
 const macReason = (work: NonNullable<MacWork>): string => ("found" in work ? work.found : `${work.unknown}. 맥에서 도는 일인지 몰라 시작하지 않는다`)
 
+const providerOf = (row: LaunchWait): string => row.cloud?.provider ?? "claude"
+
+// 기다리는 사이 지시서나 설정을 고쳤으면 대기 항목의 제공자와 대기 목록에 보일 모델도 달라진다.
+// 읽어 둔 row 도 같이 고쳐 이어지는 확인이 새 값을 본다
+async function noteWorker(repo: string, row: LaunchWait, agent: string, swap: ModelSwap | undefined): Promise<void> {
+  if (providerOf(row) === agent && JSON.stringify(row.cloudSwap) === JSON.stringify(swap)) return
+  await editLaunchWaits(repo, (rows) => {
+    const own = rows.find((entry) => entry.id === row.id)
+    if (own?.cloud) fitCloud(own, agent, swap)
+  })
+  fitCloud(row, agent, swap)
+}
+
 // 시작 직전의 확인. 기다리는 동안 지시서, 맡음, 인계, 한도가 바뀔 수 있어 모두 다시 본다. 네트워크를 쓰는 확인은 뒤에 둔다
 async function ready(repo: string, row: LaunchWait, now: number, log: Say, readLive: () => Set<string> | null): Promise<Verdict<Ready>> {
   const no = (reason: string, fix?: string) => ({ ok: false as const, reason, ...(fix ? { fix } : {}) })
@@ -226,10 +256,12 @@ async function ready(repo: string, row: LaunchWait, now: number, log: Say, readL
     return no(`지시서를 읽지 못했다: ${(error as Error).message}`)
   }
   const spec = readSpecFrontmatter(text)
-  const place = spec.format === "frontmatter" && !spec.meta.cloud ? workPlace(repo, row.spec!, spec, now) : null
-  if (place && !place.cloud) return no(place.reason)
-  if (spec.format !== "frontmatter" || !(spec.meta.cloud || place)) return no("지시서에 cloud 표시가 없거나 형식이 틀렸다")
-  const { meta } = spec
+  const choice = startChoice(repo, row.spec!, spec, now)
+  // 출근 모드가 고른 항목(workAt)은 기다리는 사이 지시서에 cloud 를 직접 적었어도 지금 띄울 제공자에 맞춘다. 옛 제공자로 두면 cloud: only 인 항목이 아래의 비교에 걸려 시작 없이 끝난다.
+  // 처음부터 cloud 를 적은 항목의 제공자는 고치지 않는다
+  await noteWorker(repo, row, choice.ok && (choice.auto || row.workAt !== undefined) ? choice.meta.worker.agent : providerOf(row), choice.ok ? choice.swap : undefined)
+  if (spec.format !== "frontmatter" || !choice.ok) return no(choice.ok ? NO_CLOUD : choice.reason)
+  const { meta, swap, auto } = choice
   if (boardMoved(row.waitBoard, meta)) return no("기다리는 사이 지시서의 board 를 고쳤다. 다음 확인에서 보드를 맞춘다")
   const hold = heldBy(repo, row, meta) ?? nameTaken(repo, row, meta)
   // 인계를 시작한 뒤에 등록한 요청은 넘기는 쪽이 표시를 지우지 못했다. 인계가 끝나면 막을 근거가 없어지므로 여기서 지운다
@@ -239,7 +271,7 @@ async function ready(repo: string, row: LaunchWait, now: number, log: Say, readL
   // 같은 틱에서 앞 항목이 같은 브랜치로 시작했을 수 있다. 기록은 재시도 잠금을 쥔 이 단계만 만들어, 여기서 보면 자리를 잡을 때까지 그대로다
   const clouded = sessionRefusal(repo, row.spec!)
   if (clouded) return no(clouded)
-  if ((row.cloud?.provider ?? "claude") !== meta.worker.agent) return no("대기 중 에이전트가 달라졌다", MAC_FIX)
+  if (providerOf(row) !== meta.worker.agent) return no("대기 중 에이전트가 달라졌다", MAC_FIX)
   const verdict = meta.worker.agent === "codex" ? codexVerdict(repo, meta.worker.model, now) : cloudVerdict(repo, meta.worker.model, now)
   if (!verdict.ok) return verdict
   const [problem] = cloudSpecProblems(meta)
@@ -273,8 +305,9 @@ async function ready(repo: string, row: LaunchWait, now: number, log: Say, readL
     if (!atStart.ok) return atStart
     return {
       ok: true,
-      auto: place !== null,
+      auto,
       meta,
+      swap,
       title: spec.title ?? meta.branch!,
       docs: atStart.docs,
       body: spec.body,
@@ -294,9 +327,10 @@ async function ready(repo: string, row: LaunchWait, now: number, log: Say, readL
   if (!fresh.ok) return fresh
   return {
     ok: true,
-    auto: place !== null,
+    auto,
     docs: fresh.docs,
     meta,
+    swap,
     title: spec.title ?? meta.branch!,
     body: spec.body,
     text,
@@ -344,7 +378,9 @@ function takeRoom(repo: string, row: LaunchWait, input: Ready, clock: () => numb
       if (changed) return { ok: false, reason: changed }
       const { meta, title } = input
       const effort = meta.worker.effort ?? null
-      if ((own.cloud.provider ?? "claude") !== exec.provider) return { ok: false, reason: "대기 중 제공자가 바뀌었다" }
+      if (providerOf(own) !== exec.provider) return { ok: false, reason: "대기 중 제공자가 바뀌었다" }
+      // 기록의 사본에 남는 이유가 실제로 띄우는 모델의 것이 되게 한다
+      fitCloud(own, exec.provider, input.swap)
       const work = cloudWork(repo, input.dir, own.spec!, input.text, meta.worker.model, meta.worker.row ?? null)
       const record = newCloudRecord(own, { path: own.spec!, title, branch: meta.branch!, model: meta.worker.model, effort, base: prBaseOf(meta), work }, now)
       if (exec.provider === "codex") {
@@ -400,7 +436,8 @@ async function startOne(repo: string, row: LaunchWait, input: Ready, deps: Requi
   const local = auto ? localPath(prompt, repo) : null
   const changed = local ? localReason(local) : sendRefusal(repo, row.spec!, input, now())
   if (changed) {
-    if (updateStarting(repo, row.id, (record) => failCloud(record, changed, now()))) await returnRows(repo)
+    const again = changed === MODEL_MOVED
+    if (updateStarting(repo, row.id, (record) => (again ? retryCloud : failCloud)(record, changed, now()))) await returnRows(repo)
     return log(`CLOUD-START-SKIP ${row.id} ${changed}`)
   }
   const mine = updateStarting(repo, row.id, (record) => {
@@ -531,6 +568,7 @@ export async function startCloudWaits(repo: string, held: string, given: CloudDe
       const own = all.find((entry) => entry.id === row.id)
       if (!own?.cloud || own.outcome || own.held) return
       if (own.cloudOnly && fix) return giveUp(own, `거부: 클라우드에서만 시작하는 작업인데 ${why}. ${fix}`)
+      if (why === MODEL_MOVED) return keepTurn(own)
       own.cloudBlocked = reason
       delete own.cloudFirst
     })

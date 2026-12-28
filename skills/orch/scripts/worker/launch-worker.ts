@@ -2,7 +2,7 @@
 //
 // 사용법:
 //     launch-worker.ts --spec FILE (--repo DIR --name NAME | --worktree DIR | --repo DIR --task ID)
-//         [--task ID [--retry-of DISPATCH] [--preflight]] [--base BRANCH] [--resume-remote] [--run ID] [--watch SEC] [--lint-ack REASON] [--dirty-ack REASON] [--grade-ack REASON] [--open-pr-ack REASON] -- WORKER_ARGS...
+//         [--task ID [--retry-of DISPATCH] [--preflight]] [--base BRANCH] [--resume-remote] [--run ID] [--watch SEC] [--lint-ack REASON] [--dirty-ack REASON] [--grade-ack REASON] [--impl-agent claude|codex|grok] [--open-pr-ack REASON] -- WORKER_ARGS...
 //
 //     --spec           지시서. spec-line 으로 첫 지시 줄을 만든다. 허락 범위(`permissions`, 기존 줄 형식은 `허락:`)가 없으면 거부한다.
 //                      `worker 선택:` 줄(형식은 lib/spec/spec.ts 의 selectionsOf)이 없거나 빠진 요소가 있거나, 그 줄의 에이전트, 모델, effort 가
@@ -29,6 +29,7 @@
 //     --dirty-ack      커밋 안 된 변경이 이어 할 일의 것이라 그대로 띄우는 이유. 빈 값은 사용법 오류다.
 //                      이유는 `dirty-ack: <이유>` 줄로 출력한다. 끊긴 worker 를 이어 띄울 때 쓴다(순서는 orch worker --help)
 //     --grade-ack      리뷰 모델이 구현 모델보다 낮지만 의도한 것이라 그대로 띄우는 이유. 빈 값은 사용법 오류다. 이유는 `grade-ack: <이유>` 줄로 출력한다(0-0-0)
+//     --impl-agent     리뷰할 PR 을 구현한 제공자. 클라우드 기록과 맥의 이력이 달라 구현한 쪽을 모를 때 준다. 주면 기록보다 먼저 쓴다(0-0-0)
 //     --open-pr-ack    열린 PR 상한(설정 pipeline.max_open_prs)을 이번 한 번만 넘기는 이유. 빈 값은 사용법 오류다. `open-pr-ack: <이유>` 줄로 출력하고
 //                      띄운 기록과 이력의 open_pr_ack, 기다리는 항목의 openPrAck 에 남긴다. 이미 기다리는 같은 지시서에 주면 그 항목이 이유를 받는다.
 //                      --task, --worktree, --resume-remote, --terminal 과 kind 가 work 가 아닌 지시서는 상한을 보지 않아 필요 없다(newWorkOf)
@@ -57,6 +58,7 @@
 //     0-0-0. `리뷰 PR:` 이 있는 지시서는 리뷰 모델이 구현 모델보다 낮은 등급이면 거부한다(사용자 결정 2026-12-18). 구현 모델은 그 PR 브랜치의 띄우기 이력에 남은
 //        실제 실행 설정이고, 등급은 core/model-table.ts 의 MODEL_GRADES 다. 같은 브랜치를 여러 모델이 만들었으면 가장 높은 등급과 대조한다.
 //        추첨과 한도 대체도 낮은 후보를 뺀다. 남는 후보가 없으면 띄우지 않는다. --grade-ack 이 있으면 대조하지 않는다.
+//        클라우드 기록과 맥의 이력에 있는 제공자가 달라 구현한 쪽을 모르면, 그쪽일 수 있는 제공자로는 --impl-agent 를 받기 전에 띄우지 않는다. 지시서를 만든 뒤에 이력이 달라졌을 수 있다. 보안 리뷰는 보지 않는다.
 //        PR 이나 구현 모델의 등급을 알 수 없으면 경고하고 띄운다(직접 연 PR, 이력 도입 전). --terminal 은 모델을 바꾸지 못해 보지 않는다.
 //     0-0. 지시서의 조합 그대로 세대를 정한다(교대 없음, worker-model-choice 스펙 REQ1). 사용 한도가 소진됐으면 한도 표에 적힌 대체 모델로 바꾼다.
 //        옛 저장소 설정 worker.prefer_provider 가 남아 있으면 띄우기를 막지 않고 지우라는 경고 한 줄을 낸다. 제공자는 바꾸지 않는다.
@@ -265,7 +267,8 @@ import { closeTerminal, orca, orcaBin, repoRegistered, repoVisibility, repoVisib
 import { idleShellVerdict, orcaTerminals, type Holder, type ShellTerminal } from "../lib/cleanup/idle-shells.ts"
 import { holdersOf, REAL_HOST } from "../cleanup/steps/processes.ts"
 import { writeReviewLaunch } from "../lib/review/review-launch.ts"
-import { belowReviewFloor, implementerOf, implementersOf, reviewerFor, reviewFloorOf, type ReviewFloor } from "../lib/review/review-spec.ts"
+import { implementationOf } from "../lib/review/implementation-history.ts"
+import { belowReviewFloor, reviewerFor, reviewFloorOf, type ReviewFloor } from "../lib/review/review-spec.ts"
 import { github, jsonResult } from "../lib/github/port.ts"
 import { pathOf, requireMigrated } from "../lib/paths.ts"
 import { pidFileAlive } from "../lib/process.ts"
@@ -315,9 +318,10 @@ import { allocateRouting } from "../lib/usage/routing-allocation.ts"
 import { claimStartRefusal } from "../lib/launch/claim-start.ts"
 import { readLoop } from "../lib/coordinator/loop.ts"
 import { boardMoved, connectWaitItem, type WaitBoard } from "../lib/cloud/board.ts"
-import { workPlace, type WorkPlace } from "../lib/cloud/work-place.ts"
+import { cloudText, placedMeta, workPlace, type WorkPlace } from "../lib/cloud/work-place.ts"
 import { codexEnabled, codexVerdict, cloudEnabled, cloudLoop, cloudTarget, cloudVerdict, MAC_FIX, prBaseOf } from "../lib/cloud/gate.ts"
 import { macWork } from "../lib/cloud/mac-work.ts"
+import type { ModelSwap } from "../lib/launch/launch-wait-row.ts"
 import { cloudRefusal, sessionRefusal } from "../lib/cloud/records.ts"
 import {
   admitLaunch,
@@ -377,7 +381,7 @@ import { rethrowUnavailable } from "../lib/folder-place.ts"
 
 const USAGE = [
   "사용법: launch-worker.ts --spec FILE (--repo DIR --name NAME | --worktree DIR | --repo DIR --task ID)",
-  "            [--task ID [--retry-of DISPATCH] [--preflight]] [--base BRANCH] [--resume-remote] [--run ID] [--watch SEC] [--lint-ack REASON] [--dirty-ack REASON] [--grade-ack REASON] [--open-pr-ack REASON]",
+  "            [--task ID [--retry-of DISPATCH] [--preflight]] [--base BRANCH] [--resume-remote] [--run ID] [--watch SEC] [--lint-ack REASON] [--dirty-ack REASON] [--grade-ack REASON] [--impl-agent claude|codex|grok] [--open-pr-ack REASON]",
   "            [--origin returned|stopped --continued-from DISPATCH | --follows DISPATCH] [--limited-provider claude,codex,grok] -- WORKER_ARGS...",
 ].join("\n")
 // worker-start 는 에이전트가 뜰 때까지, make-worktree 는 fetch 와 worktree add 가 끝날 때까지 기다린다. 기본 60초로는 모자랄 수 있다
@@ -975,18 +979,17 @@ function effectiveOf(output: string): Effective | null {
   }
 }
 
-// 리뷰 PR 의 구현 제공자와 리뷰 모델이 지켜야 할 등급. 모르는 값은 null 이다
-export function reviewTarget(repo: string, pr: number, table: ModelTable = MODEL_TABLE): { agent: string | null; floor: ReviewFloor | null } {
-  const unknown = { agent: null, floor: null }
+// 리뷰 PR 의 구현 제공자와 리뷰 모델이 지켜야 할 등급. 모르는 값은 null 이고, maybe 는 기록이 서로 달라 구현한 쪽을 정하지 못했을 때 그쪽일 수 있는 제공자다
+export function reviewTarget(repo: string, pr: number, table: ModelTable = MODEL_TABLE): { agent: string | null; floor: ReviewFloor | null; maybe: string[] } {
+  const unknown = { agent: null, floor: null, maybe: [] }
   try {
     const view = jsonResult<{ headRefName: string }>(github().pulls.viewJson(pr, "headRefName,url", { cwd: repo, repoFromCwd: true, timeoutMs: 10_000 }))
     if (!view.ok || typeof view.data?.headRefName !== "string") return unknown
-    const history = launchHistory(repo)
-    const floor = reviewFloorOf(implementersOf(history, view.data.headRefName), table)
-    const implementer = implementerOf(history, view.data.headRefName).found
-    const execution = history.find((entry) => entry.dispatch === implementer?.dispatch)?.effective
-    if (!implementer || (execution?.model_unverified && !execution.agent)) return { agent: null, floor }
-    return { agent: implementer.agent, floor }
+    const { found: implementer, all, agents, unsure } = implementationOf(repo, pr, view.data.headRefName)
+    const floor = reviewFloorOf(all, table)
+    const execution = launchHistory(repo).find((entry) => entry.dispatch === implementer?.dispatch)?.effective
+    if (!implementer || (execution?.model_unverified && !execution.agent)) return { agent: null, floor, maybe: unsure ? agents : [] }
+    return { agent: implementer.agent, floor, maybe: [] }
   } catch {
     return unknown
   }
@@ -1005,6 +1008,7 @@ export function decideSettings(
     limitedProviders?: readonly string[]
     run?: string
     belowFloor?: (candidate: Candidate) => string | null
+    ownReview?: (candidate: Candidate, replaced: boolean) => string | null
     // 여러 조합을 한 번에 확인할 때 같은 한도 조회를 함께 쓴다
     usage?: ReturnType<typeof launchLimits>
   },
@@ -1151,7 +1155,16 @@ export function decideSettings(
   }
   let start = initial
   let rest: () => Iterable<Prepared> = function* () {
-    for (const c of alternatives()) if (!opts.belowFloor?.(c) && !hooksPending(c)) yield c
+    for (const c of alternatives()) if (!opts.belowFloor?.(c) && !opts.ownReview?.(c, true) && !hooksPending(c)) yield c
+  }
+  // 한도가 남았는데도 자기 PR 을 리뷰할 수 있어 뺀 조합의 이유
+  const skippedReview = (): string | null => {
+    if (!opts.ownReview) return null
+    for (const c of alternatives()) {
+      const why = opts.ownReview(c, true)
+      if (why && !blockedWindows(evidenceOf(c).windows, now).length) return why
+    }
+    return null
   }
   let hookReason: string | null = null
   // 한도 판정까지 끝나야 실제로 띄울 조합을 알므로 경고는 그 뒤에 낸다
@@ -1163,6 +1176,8 @@ export function decideSettings(
     const home = codexHome("codex")?.home ?? "~/.codex"
     const pendingText = pendingSummary(hookTrust!.pending)
     const advice = `사람이 CODEX_HOME="${home}" codex 를 한 번 열어 「Hooks need review」 에서 hook 을 검토하고 신뢰를 고르면 다시 codex 로 띄운다`
+    const own = others.length === 0 ? (opts.ownReview?.(initial, false) ?? skippedReview()) : null
+    if (own) return reject(own, 1)
     if (others.length === 0) return reject(`Codex 계정 홈의 hook 이 신뢰를 기다려(${pendingText}) codex 가 시작 화면에서 멈춘다. 한도 표의 순서에 대신 띄울 Claude 모델이 없다. ${advice}`, 1)
     ;[start] = others
     rest = () => all.filter((c) => c !== start)
@@ -1170,6 +1185,9 @@ export function decideSettings(
     hookWarning = (result) => `Codex 계정 홈의 hook 이 신뢰를 기다려(${pendingText}) ${result}. ${advice}`
   }
   const choice = chooseWithinLimits(start, rest, evidenceOf, now)
+  // 바꾼 조합은 rest 가 이미 걸렀다. 한도가 풀려도 띄울 수 없는 조합이면 한도가 아니라 이 이유로 거절한다
+  const own = "blocked" in choice || choice.chosen === initial ? opts.ownReview?.(initial, false) : null
+  if (own) return reject(own, 1)
   if ("blocked" in choice) {
     if (hookWarning) warnings.push(hookWarning("codex 로 띄우지 않는다"))
     notices.push(...refusalLines(choice.blocked))
@@ -1178,11 +1196,17 @@ export function decideSettings(
       : initial.agent === "grok" && !choice.blocked.some(({ windows }) => windows.some((w) => w.usageCap !== undefined))
         ? `Grok 과 행 ${selection.row} 의 다른 후보 모두 사용 한도가 남지 않았다`
         : "한도 표의 순서에서 고를 수 있는 모델이 모두 사용 한도에 걸렸다"
+    const skipped = skippedReview()
     // 한 모델은 띄우기를 막는 창이 모두 풀려야 쓸 수 있다
     const retryAt = Math.min(...choice.blocked.map((entry) => Math.max(...entry.windows.map((window) => window.resetsAt ?? Infinity))))
     return {
       ...result,
-      reject: { text: opts.belowFloor ? `${none}. 구현 모델보다 낮은 리뷰 모델로는 바꾸지 않는다` : none, code: 1, limited: true, ...(Number.isFinite(retryAt) ? { retryAt } : {}) },
+      reject: {
+        text: [none, ...(skipped ? [`바꿀 모델은 있지만 ${skipped}`] : []), ...(opts.belowFloor ? ["구현 모델보다 낮은 리뷰 모델로는 바꾸지 않는다"] : [])].join(". "),
+        code: 1,
+        limited: true,
+        ...(Number.isFinite(retryAt) ? { retryAt } : {}),
+      },
     }
   }
   const { chosen, reason } = choice
@@ -1306,6 +1330,7 @@ type Args = {
   lintAck: string | null
   dirtyAck: string | null
   gradeAck: string | null
+  implAgent: string | null
   openPrAck: string | null
   resumeRemote: boolean
   preflight: boolean
@@ -1408,6 +1433,7 @@ function parse(argv: string[]): Args | "help" {
     "lint-ack": { type: "string" },
     "dirty-ack": { type: "string" },
     "grade-ack": { type: "string" },
+    "impl-agent": { type: "string" },
     "open-pr-ack": { type: "string" },
     "resume-remote": { type: "boolean", default: false },
     preflight: { type: "boolean", default: false },
@@ -1433,6 +1459,8 @@ function parse(argv: string[]): Args | "help" {
   if (dirtyAck === "") throw usage("--dirty-ack 에는 그대로 띄우는 이유를 적는다")
   const gradeAck = values["grade-ack"] === undefined ? null : (values["grade-ack"] as string).trim()
   if (gradeAck === "") throw usage("--grade-ack 에는 낮은 리뷰 모델로 띄우는 이유를 적는다")
+  const implAgent = (values["impl-agent"] as string | undefined) ?? null
+  if (implAgent !== null && !["claude", "codex", "grok"].includes(implAgent)) throw usage("--impl-agent 는 claude, codex, grok 가운데 하나다")
   const openPrAck = values["open-pr-ack"] === undefined ? null : (values["open-pr-ack"] as string).trim()
   if (openPrAck === "") throw usage("--open-pr-ack 에는 열린 PR 상한을 넘기는 이유를 적는다")
   const resumeRemote = values["resume-remote"] as boolean
@@ -1463,6 +1491,7 @@ function parse(argv: string[]): Args | "help" {
     lintAck,
     dirtyAck,
     gradeAck,
+    implAgent,
     openPrAck,
     resumeRemote,
     preflight: values.preflight as boolean,
@@ -1722,7 +1751,8 @@ function registerLaunch(a: Args, repo: string, terminal: string | null): Registe
 // `cloud` 를 적은 지시서를 클라우드 세션에서 시작할 수 있는지. 표시가 없거나 저장소가 끄고 있으면 null 이라 지금처럼 맥에만 띄운다.
 // 맥의 워크트리나 다른 시작 브랜치가 있어야 하는 인자가 있으면 그 이유를 돌려준다
 // workAt 은 표시가 없는 지시서를 출근 모드가 클라우드로 보낼 때의 켜진 구간이다(lib/cloud/work-place.ts)
-type CloudWish = ({ ok: true; model: string; codex: boolean } | { ok: false; reason: string }) & { workAt?: number }
+// cloudSwap 은 그때 지시서의 Codex 대신 띄울 Claude 다(lib/cloud/model-pick.ts). model 과 codex 는 실제로 띄울 값이다
+type CloudWish = ({ ok: true; model: string; codex: boolean; cloudSwap?: ModelSwap } | { ok: false; reason: string }) & { workAt?: number }
 
 function cloudWish(a: Args, argv: string[], repo: string, remote: boolean): CloudWish | null {
   const spec = readSpecFrontmatter(readFileSync(a.spec, "utf8"))
@@ -1730,8 +1760,9 @@ function cloudWish(a: Args, argv: string[], repo: string, remote: boolean): Clou
   const place = spec.meta.cloud ? null : workPlace(repo, a.spec, spec)
   if (!spec.meta.cloud && !place?.cloud) return null
   const mode = place?.cloud ? { workAt: place.at } : {}
-  if (agentBlock(repo, spec.meta) !== null) return null
-  const codex = spec.meta.worker.agent === "codex"
+  const { worker } = placedMeta(spec.meta, place)
+  if (agentBlock(repo, worker) !== null) return null
+  const codex = worker.agent === "codex"
   const given = [
     [a.resumeRemote, "--resume-remote"],
     [a.base, "--base"],
@@ -1746,23 +1777,25 @@ function cloudWish(a: Args, argv: string[], repo: string, remote: boolean): Clou
   if (!target.ok) return { ...mode, ok: false, reason: target.reason }
   // 맥에서 이미 도는 일이면 표시하지 않는다. 읽지 못했으면 표시를 두고, 시작 직전에 루프가 다시 본다
   const mac = spec.meta.branch ? macWork(repo, a.spec, spec.meta.branch, () => liveSpecPaths(a.run || null)) : null
-  return mac && "found" in mac ? { ...mode, ok: false, reason: mac.found } : { ...mode, ok: true, model: spec.meta.worker.model, codex }
+  return mac && "found" in mac ? { ...mode, ok: false, reason: mac.found } : { ...mode, ok: true, model: worker.model, codex, ...(place?.cloud && place.swap ? { cloudSwap: place.swap } : {}) }
 }
 
 // 지시서의 에이전트를 클라우드에서 띄우지 않는 이유. 없으면 null 이다
-function agentBlock(repo: string, { worker }: SpecFrontmatter): string | null {
+function agentBlock(repo: string, worker: SpecFrontmatter["worker"]): string | null {
   if (worker.agent === "claude") return null
   if (worker.agent !== "codex") return `${worker.agent} 는 클라우드에서 띄우지 않는다`
   return codexEnabled(repo) ? null : "이 저장소의 cloud.codex.enabled 가 꺼져 있다"
 }
 
-const workAt = (wish: CloudWish | null): Pick<LaunchRequest, "workAt"> => (wish?.workAt === undefined ? {} : { workAt: wish.workAt })
+// 출근 모드가 정한 것을 대기 항목에 옮긴다
+const workAt = (wish: CloudWish | null): Pick<LaunchRequest, "workAt" | "cloudSwap"> =>
+  wish?.workAt === undefined ? {} : { workAt: wish.workAt, ...(wish.ok && wish.cloudSwap ? { cloudSwap: wish.cloudSwap } : {}) }
 
 const CHANGED_AGENT = "맥 한도로 에이전트를 바꿨다"
 
 // 출근 모드가 켜져 있는 동안 어디로 왜 보냈는지 알리는 한 줄. first 는 클라우드에서 먼저 시작하는지, why 는 맡길 수 있는 지시서인데 맥으로 보내는 이유다
 function placeLine(place: WorkPlace, first: boolean, why: string | null): string {
-  if (first) return `WORK-PLACE 클라우드 ${place.reason}`
+  if (first) return `WORK-PLACE 클라우드 ${place.cloud ? cloudText(place) : place.reason}`
   return `WORK-PLACE 맥 ${place.cloud ? (why ?? "이미 맥의 차례를 기다리거나 클라우드에서 되돌아온 요청이다") : place.reason}`
 }
 
@@ -1854,6 +1887,7 @@ function keptOptions(a: Args): string[] {
     ["--lint-ack", a.lintAck],
     ["--dirty-ack", a.dirtyAck],
     ["--grade-ack", a.gradeAck],
+    ["--impl-agent", a.implAgent],
     ["--open-pr-ack", a.openPrAck],
     ["--limited-provider", a.limitedProviders.join(",") || null],
     ["--origin", a.origin],
@@ -2015,7 +2049,8 @@ async function executeMain(given: string[], execute: typeof runAsync, admission:
 
   // 머리 주석의 「0-0-0」
   const guardedPr = reusedTerminal ? null : reviewPrOfSpec(requestText)
-  const review = guardedPr === null ? null : reviewTarget(retryRepo, guardedPr)
+  const target = guardedPr === null ? null : reviewTarget(retryRepo, guardedPr)
+  const review = target && a.implAgent !== null ? { ...target, agent: a.implAgent, maybe: [] } : target
   if (review && !review.floor) err(`경고: 리뷰 PR #${guardedPr} 의 구현 모델 등급을 확인하지 못해 리뷰 모델이 낮은지 대조하지 않는다`)
   const gradeProblem = (candidate: Candidate): string | null => {
     const low = review?.floor ? belowReviewFloor(candidate, review.floor, MODEL_TABLE) : null
@@ -2025,6 +2060,16 @@ async function executeMain(given: string[], execute: typeof runAsync, admission:
   }
   if (a.gradeAck !== null && gradeProblem(requested)) out(`grade-ack: ${a.gradeAck}`)
   const belowFloor = review?.floor && a.gradeAck === null ? gradeProblem : undefined
+  // 자기 PR 을 리뷰하게 되는 조합의 이유. 한도와 배정까지 보고 고른 조합을 decideSettings 가 확인하므로 모든 띄우기 길이 거친다. 보안 리뷰는 구현 제공자와 관계없이 Claude 다.
+  // 한도 때문에 알려 준 제공자로 바뀌는 것(replaced)은 전처럼 두고 리뷰에 표시한다
+  const ownReview = (candidate: Candidate, replaced: boolean): string | null => {
+    if (!review || rowId === "security-review") return null
+    if (review.maybe.includes(candidate.agent!))
+      return `리뷰 PR #${guardedPr} 을 구현한 쪽을 모른다. 클라우드 기록과 맥의 이력에 있는 제공자(${review.maybe.join(", ")})가 달라 ${candidate.agent} 가 자기 PR 을 리뷰할 수 있다. orch worker cloud-list 와 PR 로 확인하고 --impl-agent claude|codex|grok 로 구현한 제공자를 알려 주면 띄운다`
+    if (replaced || a.implAgent === null || candidate.agent !== a.implAgent) return null
+    const other = reviewerFor(a.implAgent, MODEL_TABLE, review.floor)
+    return `리뷰 PR #${guardedPr} 을 구현한 ${a.implAgent} 가 리뷰 worker 와 같은 제공자다. 지시서의 worker 를 ${other ? `${other.agent} ${other.model} effort ${other.effort} 로` : "다른 제공자의 모델로"} 고친다`
+  }
 
   let firstRequested: Candidate | undefined
   // 배정에 함께 저장한 최초 요청이 있으면 그것이 기준이다. 이 칸이 없는 옛 배정만 기본 후보나 첫 실행 기록에서 읽는다.
@@ -2039,7 +2084,7 @@ async function executeMain(given: string[], execute: typeof runAsync, admission:
     // 최초 요청과 지시서(또는 인자)의 조합이 다르면 배정을 쓰지 않는다(머리 주석의 「0-0」). 최초 요청을 알 수 없으면 추첨 결과를 지킨다
     if (differsFromFirst(allocation)) return undefined
     // 앞 배정 뒤 더 높은 모델이 구현을 이어받았으면 그 배정 대신 지시서의 조합을 쓴다
-    if (belowFloor?.(allocation.selected)) return undefined
+    if (belowFloor?.(allocation.selected) || ownReview(allocation.selected, false)) return undefined
     return allocation.selected
   }
   let saved: RoutingAllocation | undefined
@@ -2101,7 +2146,17 @@ async function executeMain(given: string[], execute: typeof runAsync, admission:
   const deferDecision = !a.preflight && (mayDraw || (!!savedSelection && !sameCandidate(savedSelection, requested)))
   const decide = (selected?: Candidate, usage?: ReturnType<typeof launchLimits>) => {
     passthru.splice(0, passthru.length, ...originalArgs)
-    return decideSettings(a.spec, passthru, retryRepo, { retry: !!a.task, continuation, selected, policyRow: policyRow ?? null, limitedProviders: a.limitedProviders, run: a.run, belowFloor, usage })
+    return decideSettings(a.spec, passthru, retryRepo, {
+      retry: !!a.task,
+      continuation,
+      selected,
+      policyRow: policyRow ?? null,
+      limitedProviders: a.limitedProviders,
+      run: a.run,
+      belowFloor,
+      ownReview,
+      usage,
+    })
   }
   const firstDecision = deferDecision ? null : decide(a.preflight ? selectedFor(saved) : undefined)
   let decided = firstDecision
@@ -2234,7 +2289,7 @@ async function executeMain(given: string[], execute: typeof runAsync, admission:
   const placeNow = () => {
     const read = readSpecFrontmatter(readFileSync(a.spec, "utf8"))
     const place = local && !remoteSelector ? workPlace(retryRepo, a.spec, read) : null
-    return { place, agent: place?.cloud && read.format === "frontmatter" ? agentBlock(retryRepo, read.meta) : null }
+    return { place, agent: place?.cloud && read.format === "frontmatter" ? agentBlock(retryRepo, placedMeta(read.meta, place).worker) : null }
   }
   if (gate.deferFinish) {
     const registered = registerLaunch(a, retryRepo, reusedTerminal)
@@ -2715,7 +2770,7 @@ async function executeMain(given: string[], execute: typeof runAsync, admission:
       if (prepareReviewLaunch) {
         if (settings.accountsChanged()) return accountChanged()
         try {
-          writeReviewLaunch(worktree, repo, reviewPr, settings.limitedTo)
+          writeReviewLaunch(worktree, repo, reviewPr, settings.limitedTo, a.implAgent)
         } catch {
           return stop(`리뷰 실행 정보를 저장하지 못했다. 남은 워크트리 ${worktree} 로 다시 띄운다`)
         }

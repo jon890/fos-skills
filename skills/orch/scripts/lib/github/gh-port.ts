@@ -557,13 +557,13 @@ export const ghPort: GitHub = {
       }, head)
       return withCause(pages, failure)
     },
-    async unresolvedThreads(ref, pr, command) {
+    async unresolvedThreads(ref, pr, command, read = {}) {
       // 이 명령은 gh() 를 지나지 않아 여기서 묻는다
       const held = heldQuery(ref.host, "graphql", "review threads", [ref.slug, pr.number])
       if (held) return { ok: false, failure: { kind: "exit", code: held.code, stdout: held.stdout, stderr: held.stderr, command: `bash -c ${command}` } }
       const [owner, repo] = ref.slug.split("/")
       const env = { PR: String(pr.number), BRANCH: pr.branch, OWNER: owner ?? "", REPO: repo ?? "", GH_HOST: ref.host, ORCH_GH_CACHE: "0" }
-      const done = await runAsync(["bash", "-c", command], { env, timeoutMs: NO_LIMIT_MS })
+      const done = await runAsync(["bash", "-c", command], { cwd: read.cwd, env, timeoutMs: read.timeoutMs ?? NO_LIMIT_MS })
       throwOnGhRateLimit(done, ref.host, "graphql")
       // 옛 명령은 스레드 명령의 stderr 를 받지 않고 그대로 흘렸다
       if (done.stderr) process.stderr.write(done.stderr)

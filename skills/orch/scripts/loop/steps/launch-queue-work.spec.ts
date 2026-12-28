@@ -1,19 +1,21 @@
 // 이미 기다리던 항목이 시작할 때의 출근 모드를 따르는지 상주 루프의 대기열 단계로 본다. 세션 시작과 다시 띄우기는 가짜 함수로 답한다.
 import assert from "node:assert/strict"
-import { mkdirSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { afterEach, beforeEach } from "node:test"
 import { accountList, CLOUD_ACCOUNT } from "../../../tests/fixtures/cloud-accounts.ts"
-import { cloudSpec, cloudWorld, waitRow, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
+import { cloudSpec, cloudWorld, openCodex, waitRow, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
 import { test } from "../../../tests/helpers/lock-test.ts"
 import { remoteAnswer, sshAnswer } from "../../../tests/helpers/ssh-answer.ts"
-import { cloudRecords, editCloudRecords } from "../../lib/cloud/records.ts"
+import { cloudLine, cloudRecords, editCloudRecords } from "../../lib/cloud/records.ts"
 import { cloudClone } from "../../lib/cloud/start.ts"
 import { editLaunchWaits, launchWaits, queueCloudFirst, REPLAY_ID, waitsForMac, type LaunchWait } from "../../lib/launch/launch-queue.ts"
 import { changeWorkMode } from "../../lib/machine/work-mode.ts"
 import { withRepoReads } from "../../lib/machine/work-repo.ts"
 import type { RunResult } from "../../lib/proc.ts"
 import { ownMark } from "../../lib/spec/common-document.ts"
+import { cloudDispatch } from "../../lib/usage/routing-cloud.ts"
+import { main as waitCommand } from "../../worker/launch-wait.ts"
 import { retryLaunchWaits } from "./launch-queue.ts"
 
 const HOUR = 3_600_000
@@ -24,6 +26,7 @@ let world: CloudWorld
 let remote: string
 let started: string[]
 let told: string[]
+let texts: string[]
 let replayed: string[]
 
 beforeEach(() => {
@@ -32,6 +35,7 @@ beforeEach(() => {
   remote = "git@github.com:octo/app.git"
   started = []
   told = []
+  texts = []
   replayed = []
   writeFileSync(join(world.repo, "spec-common.md"), `${ownMark()}\n\n# 공통\n\n- 작업 규칙을 지킨다.\n`)
   const clone = cloudClone("octo/app")
@@ -61,7 +65,7 @@ const tick = (cloud: false | object = {}) =>
       now: () => world.now,
       sleep: async () => {},
       coordinator: () => "term",
-      notify: (_run: string, kind: string) => (told.push(kind), { ok: true, id: "sent" }),
+      notify: (_run: string, kind: string, text: string) => (told.push(kind), texts.push(text), { ok: true, id: "sent" }),
       // 띄우기가 이슈와 맡음을 확인한 뒤 클라우드의 차례를 얻는 것을 흉내 낸다
       replay: async (row) => {
         replayed.push(row.id)
@@ -414,4 +418,195 @@ test("한 틱의 구간에서는 저장소의 원격을 처음 한 번과 보내
   )
   await withRepoReads(() => tick())
   assert.deepEqual([started, asked], [["a"], 3])
+})
+
+// Codex 클라우드를 켜지 않은 저장소의 Codex 지시서
+const CODEX = "worker: { agent: codex, model: gpt-6.2-sol, effort: low, row: small-fix, reason: 작은 변경 }"
+const swapped = {
+  from: { agent: "codex", model: "gpt-6.2-sol", effort: "low" },
+  to: { agent: "claude", model: "claude-sonnet-5-6", effort: "high" },
+  reason: "이 저장소의 cloud.codex.enabled 가 꺼져 있다. 할 일이 1개다",
+}
+type Started = { model: string; effort: string | null; prompt: string }
+const seeing = (seen: Started[]) => ({ start: async (input: Started) => (seen.push(input), { kind: "started", url: "https://claude.ai/code/session_fake01" }) })
+
+const waitList = async (t: { mock: { method: typeof import("node:test").mock.method } }) => {
+  const lines: string[] = []
+  const log = t.mock.method(console, "log", (line: string) => void lines.push(line))
+  await world.run(() => waitCommand(["list", "--repo", world.repo]))
+  log.mock.restore()
+  return lines.join("\n")
+}
+
+test("기다리던 Codex 지시서를 Claude 로 바꿔 시작하면, 띄운 모델이 클라우드 기록과 모델별 결과에 그대로 남는다", async () => {
+  await queue(plain("small", {}, [CODEX]), plain("big", {}, [CODEX]))
+  cloudSpec(world.repo, "big", { lines: [CODEX], body: "- 고친다.\n".repeat(6) })
+  turnOn()
+  const seen: Started[] = []
+  await tick(seeing(seen))
+  assert.deepEqual(
+    seen.map(({ model, effort }) => [model, effort]),
+    [
+      ["claude-sonnet-5-6", "high"],
+      ["claude-opus-5-6", "high"],
+    ],
+  )
+  assert.ok(seen.every(({ prompt }) => prompt.includes("사람이 지켜보지 않는 클라우드 세션의 작업이다")))
+  const records = cloudRecords(world.repo)
+  for (const [at, record] of records.entries()) {
+    const dispatch = cloudDispatch(record, {}, true, false)
+    assert.deepEqual([record.provider, record.model, record.effort], [undefined, seen[at].model, seen[at].effort])
+    assert.deepEqual([dispatch.agent, dispatch.model, dispatch.effort, dispatch.row], ["claude", seen[at].model, seen[at].effort, "small-fix"])
+  }
+  assert.deepEqual(records[0].row.cloudSwap, swapped)
+  assert.match(cloudLine(records[0]), / 모델 바꿈 codex gpt-6\.2-sol low 대신 claude claude-sonnet-5-6 high\(이 저장소의 .*할 일이 1개다\) /)
+})
+
+test("Claude 로 바꿔 기다리던 Codex 지시서는 출근 모드가 꺼지면 바꾼 모델을 지우고 맥에서 원래 Codex 로 뜬다", async (t) => {
+  await queue(plain("a", { cloud: issue, cloudFirst: true, workAt: world.now, cloudSwap: swapped }, [CODEX]))
+  assert.match(await waitList(t), /클라우드에서 시작할 모델: codex gpt-6\.2-sol low 대신 claude claude-sonnet-5-6 high/)
+  await tick()
+  const [row] = launchWaits(world.repo)
+  assert.deepEqual([started, row.cloud, row.cloudFirst, row.cloudSwap, waitsForMac(row, world.now)], [[], undefined, undefined, undefined, true])
+  assert.doesNotMatch(await waitList(t), /클라우드에서 시작할 모델/)
+  assert.match(readFileSync(row.spec!, "utf8"), /agent: codex, model: gpt-6\.2-sol, effort: low/)
+})
+
+test("자리를 잡은 뒤 모드가 꺼져 되돌아온 항목에도 바꾼 모델이 남지 않는다", async () => {
+  await queue(plain("a", { cloud: issue, cloudFirst: true, workAt: world.now, cloudSwap: swapped }, [CODEX]))
+  turnOn()
+  during(starting, turnOff)
+  await tick()
+  const [row] = launchWaits(world.repo)
+  assert.deepEqual([started, row.cloudSwap, waitsForMac(row, world.now)], [[], undefined, true])
+})
+
+test("기다리는 사이 할 일이 늘거나 맥에 둘 이유가 생기면 대기 목록의 모델도 지금 지시서를 따른다", async () => {
+  world.accounts = accountList(join(world.root, "account"), { now: world.now, weekly: 95 })
+  await queue(plain("a", { cloud: issue, cloudFirst: true, workAt: world.now, cloudSwap: swapped }, [CODEX]))
+  turnOn()
+  cloudSpec(world.repo, "a", { lines: [CODEX], body: "- 고친다.\n".repeat(6) })
+  await tick()
+  assert.equal(launchWaits(world.repo)[0].cloudSwap?.to.model, "claude-opus-5-6")
+  assert.match(String(flags()[0][4]), /95%/)
+  cloudSpec(world.repo, "a", { lines: [CODEX.replace(" }", ", outside: 사용자가 정했다 }")] })
+  await tick()
+  assert.equal(launchWaits(world.repo)[0].cloudSwap, undefined)
+  assert.match(String(flags()[0][4]), /worker\.outside/)
+})
+
+// Codex 클라우드를 켜고, 원격의 기준 커밋을 답하게 한다
+function turnOnCodex() {
+  openCodex(world)
+  world.machine({
+    cloud: { account: CLOUD_ACCOUNT, codex: { max: 3, repos: { "octo/app": { env: "fixture", account: "system-default" } } } },
+    limits: { codex_weekly: 70 },
+    work: { hosts: ["git.example.com"] },
+  })
+  const base = "a".repeat(40)
+  const extra = world.extra!
+  world.extra = (argv, opts) => {
+    if (argv.includes("fetch")) return answer()
+    if (argv.includes("FETCH_HEAD^{commit}")) return answer(base)
+    if (argv.includes("refs/heads/main")) return answer(`${base}\trefs/heads/main`)
+    return extra(argv, opts)
+  }
+}
+
+// Codex 실행기를 대신해 받은 모델을 모은다. 시작한 Claude 세션은 started 에 남는다
+const codexTick = async () => {
+  const jobs: string[] = []
+  await tick({
+    start: async (input: { id: string }) => (started.push(input.id), { kind: "started", url: "https://claude.ai/code/session_fake01" }),
+    codex: async (job: { model: string }) => (jobs.push(job.model), true),
+  })
+  return jobs
+}
+
+const lastRecord = () => {
+  const record = cloudRecords(world.repo).at(-1)
+  return [record?.provider, record?.model, record?.row.cloudSwap]
+}
+
+test("Claude 로 바꿔 기다리는 사이 Codex 클라우드를 켜면 원래 Codex 로 클라우드에서 시작한다. cloud: only 를 더해도 대기열에서 빠지지 않는다", async () => {
+  for (const lines of [[CODEX], [CODEX, "cloud: only"]]) {
+    await editLaunchWaits(world.repo, (rows) => void rows.splice(0))
+    editCloudRecords(world.repo, (rows) => void rows.splice(0))
+    world.config({ cloud: { enabled: true } })
+    world.accounts = accountList(join(world.root, "account"), { now: world.now, weekly: 95 })
+    await queue(plain("a", {}, [CODEX]))
+    turnOn()
+    await tick()
+    assert.equal(launchWaits(world.repo)[0].cloudSwap?.to.agent, "claude")
+    cloudSpec(world.repo, "a", { lines })
+    turnOnCodex()
+    const label = lines.join(" ")
+    assert.deepEqual([await codexTick(), started], [["gpt-6.2-sol"], []], label)
+    assert.deepEqual([launchWaits(world.repo), ...lastRecord()], [[], "codex", "gpt-6.2-sol", undefined], label)
+  }
+})
+
+test("Codex 클라우드가 꺼진 채로 Claude 로 기다리던 항목에 cloud: only 를 더하면, 처음부터 cloud: only 인 것처럼 Codex 설정을 이유로 알리고 끝낸다", async () => {
+  await queue(plain("a", { cloud: issue, cloudFirst: true, workAt: world.now, cloudSwap: swapped }, [CODEX, "cloud: only"]))
+  turnOn()
+  await tick()
+  assert.deepEqual([started, told], [[], ["LAUNCH-WAIT-FAILED"]])
+  assert.match(texts.join(), /cloud\.codex\.enabled/)
+})
+
+test("준비하는 사이 Codex 클라우드를 켜면 고른 Claude 로 시작하지 않고 클라우드의 차례에 남아, 다음 틱에 Codex 로 시작한다. 맥에 자리가 있어도 같다", async () => {
+  process.env.ORCH_CAPACITY_FORCE = "open"
+  for (const [when, waiting] of [
+    ["fetch", { cloudFirst: true }],
+    ["starting", { cloudFirst: true }],
+    // 앞서 한도로 막혀 맥의 차례도 함께 기다리던 항목
+    ["starting", { cloudBlocked: "한도" }],
+  ] as const) {
+    await editLaunchWaits(world.repo, (rows) => void rows.splice(0))
+    editCloudRecords(world.repo, (rows) => void rows.splice(0))
+    world.config({ cloud: { enabled: true } })
+    world.accounts = accountList(join(world.root, "account"), { now: world.now })
+    await queue(plain("a", { cloud: issue, ...waiting, workAt: world.now, cloudSwap: swapped }, [CODEX]))
+    turnOn()
+    let done = false
+    during(
+      (argv) => !done && (when === "starting" ? starting() : argv.includes("fetch") && argv.some((arg) => arg.includes("octo__app"))),
+      () => ((done = true), turnOnCodex()),
+    )
+    await tick()
+    assert.ok(done, when)
+    assert.deepEqual([started, told, replayed], [[], [], []], when)
+    const [row] = launchWaits(world.repo)
+    assert.deepEqual([launchWaits(world.repo).length, Boolean(row.cloud), row.cloudFirst, row.cloudReturned], [1, true, true, undefined], when)
+    assert.deepEqual(
+      cloudRecords(world.repo).map((record) => record.state),
+      when === "starting" ? ["ended"] : [],
+      when,
+    )
+    assert.deepEqual([await codexTick(), started], [["gpt-6.2-sol"], []], when)
+    assert.deepEqual([launchWaits(world.repo), ...lastRecord()], [[], "codex", "gpt-6.2-sol", undefined], when)
+  }
+})
+
+test("준비하는 사이 routing.pins 로 Codex 를 고정하면 고른 Claude 로 시작하지 않는다", async () => {
+  await queue(plain("a", { cloud: issue, cloudFirst: true, workAt: world.now, cloudSwap: swapped }, [CODEX]))
+  turnOn()
+  let done = false
+  during(
+    (argv) => !done && argv.includes("fetch") && argv.some((arg) => arg.includes("octo__app")),
+    () => ((done = true), world.config({ cloud: { enabled: true }, routing: { pins: { "small-fix": { agent: "codex", model: "gpt-6.2-sol", effort: "low" } } } })),
+  )
+  await tick()
+  assert.ok(done)
+  assert.deepEqual([started, cloudRecords(world.repo)], [[], []])
+  assert.match(String(flags()[0][4]), /routing\.pins/)
+})
+
+test("Codex 로 클라우드의 차례를 기다리는 사이 Codex 클라우드를 끄면 Claude 로 바꿔 시작한다", async () => {
+  await queue(plain("a", { cloud: { ...issue, provider: "codex" }, cloudFirst: true, workAt: world.now }, [CODEX]))
+  turnOn()
+  const seen: Started[] = []
+  await tick(seeing(seen))
+  const [record] = cloudRecords(world.repo)
+  assert.deepEqual([seen.map(({ model }) => model), record?.provider, record?.model, record?.row.cloudSwap], [["claude-sonnet-5-6"], undefined, "claude-sonnet-5-6", swapped])
 })

@@ -220,6 +220,8 @@ export type CloudRecord = {
   // 되돌릴 대기 항목의 사본. returning 이면 아직 대기 목록에 넣지 않았다
   row: LaunchWait
   returning: boolean
+  // 되돌릴 때 클라우드의 차례를 지킨다. 보내기 직전에 띄울 모델이 바뀌어 다시 준비할 항목이다
+  again?: true
   // 시작할 때 지시서에서 읽어 둔 값. PR 이 끝나 처리 기록을 쓸 때 쓴다(lib/usage/routing-cloud.ts). 이 칸이 생기기 전의 기록에는 없다
   work?: CloudWork
   // 지난 PR 을 처리 기록에 채우려고 마지막으로 본 시각(ms). 훑기가 오래 안 본 작업부터 본다
@@ -298,6 +300,7 @@ function valid(row: unknown): row is CloudRecord {
     [row.base, row.prBase].every(optional(text)) &&
     optional((by) => BASES.includes(by))(row.prBy) &&
     optional(time)(row.boardPr) &&
+    optional((again) => again === true)(row.again) &&
     optional((old) => isObject(old) && time(old.number) && text(old.branch))(row.oldPr) &&
     optional((order) => sentOrder(order) && isObject(order) && text(order.kind) && optional((all) => Array.isArray(all) && all.every(time))(order.earlier))(row.order) &&
     each(problem)(row.problems) &&

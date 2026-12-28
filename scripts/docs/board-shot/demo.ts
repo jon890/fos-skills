@@ -1,5 +1,6 @@
 // 보드 사진에 쓰는 예시 저장소와 응답. 가게 주문 서비스를 지어냈고 실제 저장소, 사람, 내부 주소를 넣지 않는다.
-// 장면은 둘이다. overview 는 창 전체(docs/images/board.png), progress 는 진행 중 칸(extensions/work-board/working-indicator.png)이다.
+// overview 는 창 전체(docs/images/board.png), progress 는 진행 중 칸(extensions/work-board/working-indicator.png)이다.
+// full 은 문서에 쓰지 않고 화면을 고치기 전후를 비교할 때 쓴다. 긴 제목, 요청, 함께 기다리는 항목, 클라우드, 실패, 끊긴 worker, 완료를 모두 담는다(demo-full.ts).
 
 import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
@@ -8,8 +9,9 @@ import { newCloudRecord } from "../../../skills/orch/scripts/lib/cloud/records.t
 import { OLD_FOLDER } from "../../../skills/orch/scripts/lib/work-folder.ts"
 import { refreshStore } from "../../../skills/orch/scripts/lib/board/refresh-state.ts"
 import type { Result } from "../../../skills/orch/scripts/lib/board/refresh-state.schema.ts"
+import { fullClouds, fullItems, fullPrs, fullWorkers } from "./demo-full.ts"
 
-export type Scene = "overview" | "progress"
+export type Scene = "overview" | "progress" | "full"
 export type Fixture = {
   run: string
   url: string
@@ -23,15 +25,15 @@ export type Demo = { board: unknown; config: unknown; loopLog: string; queueTurn
 const RUN = "run_demo"
 const REPO_URL = "https://github.com/example-shop/shop-api"
 
-const line = (text: string, done = false) => ({ text, done })
-const merged = (number: number) => [{ repo: "", number, merged: true }]
+export const line = (text: string, done = false) => ({ text, done })
+export const merged = (number: number) => [{ repo: "", number, merged: true }]
 
-const checks = (ok: number, pending = 0) => [
+export const checks = (ok: number, pending = 0) => [
   ...Array.from({ length: ok }, (_, i) => ({ name: `c${i}`, conclusion: "SUCCESS" })),
   ...Array.from({ length: pending }, (_, i) => ({ name: `p${i}`, status: "IN_PROGRESS", conclusion: "" })),
 ]
 
-const pr = (number: number, title: string, headRefName: string, mergeStateStatus: string, statusCheckRollup: unknown[]) => ({
+export const pr = (number: number, title: string, headRefName: string, mergeStateStatus: string, statusCheckRollup: unknown[]) => ({
   number,
   title,
   isDraft: false,
@@ -41,7 +43,7 @@ const pr = (number: number, title: string, headRefName: string, mergeStateStatus
   author: { login: "shop-dev" },
 })
 
-const worker = (id: string, tree: string, activity: string) => ({
+export const worker = (id: string, tree: string, activity: string) => ({
   dispatchId: id,
   dispatchStatus: "dispatched",
   workerState: "ready",
@@ -53,7 +55,7 @@ const worker = (id: string, tree: string, activity: string) => ({
 // PR 나눔 표가 있는 기능 항목. 앞 둘은 머지됐고, 셋째는 PR 이 열렸고, 넷째는 사용자의 결정을, 다섯째는 셋째의 머지를 기다린다
 type Feature = { id: string; title: string; names: string[]; merged: [number, number]; open: number; openStatus: string; trees: [string, string] }
 
-function feature(spec: Feature, ago: (minutes: number) => string) {
+export function feature(spec: Feature, ago: (minutes: number) => string) {
   const [first, second, third, fourth, fifth] = spec.names
   const [screen, asking] = spec.trees
   const row = (number: number, name: string, after: string[], rest: object) => ({ id: `r${number}`, number, name, requirements: [`REQ${number}`], after, ...rest })
@@ -89,61 +91,64 @@ function feature(spec: Feature, ago: (minutes: number) => string) {
 // 장면의 보드 파일, 머지 큐 기록, 승인 대기, gh 와 orca 응답을 만든다. queuePid 는 머지 큐 역할을 하는 프로세스다
 export function demoData(scene: Scene, now: Date, queuePid: number): Demo {
   const ago = (minutes: number) => new Date(now.getTime() - minutes * 60_000).toISOString()
-  const overview = scene === "overview"
-  const items = overview
-    ? [
-        feature(
+  const overview = scene !== "progress"
+  const full = scene === "full"
+  const items = full
+    ? fullItems(ago)
+    : overview
+      ? [
+          feature(
+            {
+              id: "order-partial-cancel",
+              title: "주문 부분 취소",
+              names: ["취소 금액 계산", "취소 API", "취소 화면", "취소 알림", "정산 반영"],
+              merged: [412, 418],
+              open: 423,
+              openStatus: "CI 대기",
+              trees: ["cancel-screen", "cancel-message"],
+            },
+            ago,
+          ),
           {
-            id: "order-partial-cancel",
-            title: "주문 부분 취소",
-            names: ["취소 금액 계산", "취소 API", "취소 화면", "취소 알림", "정산 반영"],
-            merged: [412, 418],
-            open: 423,
-            openStatus: "CI 대기",
-            trees: ["cancel-screen", "cancel-message"],
+            id: "req-shop-api-12",
+            status: "doing",
+            title: "주문 목록에 배송 예정일 추가",
+            "request-from": "shop-web",
+            stepAt: ago(6),
+            pr: 421,
+            stages: "pr=2,merge=3",
+            details: [line("1. 구현", true), line("2. PR", true), line("3. 배송 예정일 표시와 날짜가 없는 주문의 처리 확인 (#421 merge)"), line("4. dev 배포 확인")],
+            workers: [{ role: "impl", worktree: "delivery-date", branch: "delivery-date", dispatch: "d0", status: "done", at: ago(90), pr: 421 }],
           },
-          ago,
-        ),
-        {
-          id: "req-shop-api-12",
-          status: "doing",
-          title: "주문 목록에 배송 예정일 추가",
-          "request-from": "shop-web",
-          stepAt: ago(6),
-          pr: 421,
-          stages: "pr=2,merge=3",
-          details: [line("1. 구현", true), line("2. PR", true), line("3. 배송 예정일 표시와 날짜가 없는 주문의 처리 확인 (#421 merge)"), line("4. dev 배포 확인")],
-          workers: [{ role: "impl", worktree: "delivery-date", branch: "delivery-date", dispatch: "d0", status: "done", at: ago(90), pr: 421 }],
-        },
-      ]
-    : [
-        feature(
+        ]
+      : [
+          feature(
+            {
+              id: "notify-settings",
+              title: "알림 설정",
+              names: ["설정 저장", "설정 API", "설정 화면", "야간 알림 끄기", "메일 알림"],
+              merged: [402, 409],
+              open: 428,
+              openStatus: "리뷰 대기",
+              trees: ["notify-screen", "notify-quiet-hours"],
+            },
+            ago,
+          ),
           {
-            id: "notify-settings",
-            title: "알림 설정",
-            names: ["설정 저장", "설정 API", "설정 화면", "야간 알림 끄기", "메일 알림"],
-            merged: [402, 409],
-            open: 428,
-            openStatus: "리뷰 대기",
-            trees: ["notify-screen", "notify-quiet-hours"],
+            id: "pay-retry",
+            status: "doing",
+            title: "결제 실패 시 한 번 더 시도",
+            stepAt: ago(12),
+            pr: 425,
+            issue: `${REPO_URL}/issues/398`,
+            claim: "맡음: shop-dev / 원격 인스턴스",
+            stages: "pr=2,merge=4",
+            worktree: "pay-retry",
+            branch: "pay-retry",
+            details: [line("1. 구현", true), line("2. PR", true), line("3. 결제 재시도와 중복 결제 방지 확인 (PR #425, #426)"), line("4. 머지")],
+            workers: [{ role: "follow", worktree: "pay-retry", branch: "pay-retry", dispatch: "d3", status: "working", at: ago(90), pr: 425, "todo-steps": "1=3" }],
           },
-          ago,
-        ),
-        {
-          id: "pay-retry",
-          status: "doing",
-          title: "결제 실패 시 한 번 더 시도",
-          stepAt: ago(12),
-          pr: 425,
-          issue: `${REPO_URL}/issues/398`,
-          claim: "맡음: shop-dev / 원격 인스턴스",
-          stages: "pr=2,merge=4",
-          worktree: "pay-retry",
-          branch: "pay-retry",
-          details: [line("1. 구현", true), line("2. PR", true), line("3. 결제 재시도와 중복 결제 방지 확인 (PR #425, #426)"), line("4. 머지")],
-          workers: [{ role: "follow", worktree: "pay-retry", branch: "pay-retry", dispatch: "d3", status: "working", at: ago(90), pr: 425, "todo-steps": "1=3" }],
-        },
-      ]
+        ]
   const approval = {
     id: "cancel-notice",
     version: 1,
@@ -185,18 +190,22 @@ export function demoData(scene: Scene, now: Date, queuePid: number): Demo {
     fixture: {
       run: RUN,
       url: REPO_URL,
-      prs: overview
-        ? [
-            pr(421, "feat(order): 주문 목록에 배송 예정일을 보여 준다", "delivery-date", "CLEAN", checks(6)),
-            pr(423, "feat(order): 주문 부분 취소 화면을 만든다", "cancel-screen", "BLOCKED", checks(5, 1)),
-          ]
-        : [
-            { ...pr(425, "feat(pay): 결제가 실패하면 한 번 더 시도한다", "pay-retry", "BLOCKED", checks(6)), reviewDecision: "REVIEW_REQUIRED" },
-            pr(428, "feat(notify): 알림 설정 화면을 만든다", "notify-screen", "CLEAN", checks(6)),
-          ],
-      workers: overview
-        ? [worker("d1", "cancel-screen", "working"), worker("d2", "cancel-message", "needs-input")]
-        : [worker("d1", "notify-screen", "working"), worker("d2", "notify-quiet-hours", "needs-input"), worker("d3", "pay-retry", "working")],
+      prs: full
+        ? fullPrs()
+        : overview
+          ? [
+              pr(421, "feat(order): 주문 목록에 배송 예정일을 보여 준다", "delivery-date", "CLEAN", checks(6)),
+              pr(423, "feat(order): 주문 부분 취소 화면을 만든다", "cancel-screen", "BLOCKED", checks(5, 1)),
+            ]
+          : [
+              { ...pr(425, "feat(pay): 결제가 실패하면 한 번 더 시도한다", "pay-retry", "BLOCKED", checks(6)), reviewDecision: "REVIEW_REQUIRED" },
+              pr(428, "feat(notify): 알림 설정 화면을 만든다", "notify-screen", "CLEAN", checks(6)),
+            ],
+      workers: full
+        ? fullWorkers()
+        : overview
+          ? [worker("d1", "cancel-screen", "working"), worker("d2", "cancel-message", "needs-input")]
+          : [worker("d1", "notify-screen", "working"), worker("d2", "notify-quiet-hours", "needs-input"), worker("d3", "pay-retry", "working")],
       questions: [question],
       terminals: [
         { handle: "term_d1", ago: 20 },
@@ -227,6 +236,7 @@ export function writeDemo(root: string, scene: Scene, queuePid: number, mainComm
   json(join(state, "queue-turn", `${queuePid}.json`), data.queueTurn)
   writeFileSync(join(state, "loop.log"), data.loopLog)
   if (data.approvals) json(join(state, "approvals.json"), data.approvals)
+  if (scene === "full") json(join(state, "cloud-sessions.json"), fullClouds(paths.repo, now))
   if (scene === "overview") {
     const startedAt = now.getTime() - 4 * 60_000
     const spec = { path: "delivery-date-check.md", title: "배송 예정일 화면 확인", branch: "delivery-date-check", model: "demo", effort: null }

@@ -841,6 +841,21 @@ describe("띄우기 전 확인", () => {
     assert.match(readFileSync(log, "utf8"), /^launcher .*--grade-ack 문구만 바꾼 PR/m)
   })
 
+  test("리뷰할 PR 을 구현한 쪽을 몰라 거절되면 옛 worker 를 두고 그 이유를 거부 줄에 적는다", async () => {
+    writeSpec("codex", "gpt-6.2-sol", "medium")
+    const why = "리뷰 PR #5 을 구현한 쪽을 모른다. --impl-agent claude|codex|grok 로 알려 주면 띄운다"
+    const r = await relaunch([], [], { ...env, LAUNCH_WORKER: join(binDir, "fake-launcher.ts"), FAKE_PREFLIGHT_OUT: `USAGE-LIMIT codex\n거부: ${why}`, FAKE_PREFLIGHT_CODE: "1" })
+    assert.equal(r.code, 3, r.stdout + r.stderr)
+    assert.match(r.stdout, new RegExp(`^RELAUNCH-REFUSED ${why.replaceAll("|", "\\|")}$`, "m"))
+  })
+
+  test("알려 준 구현 제공자도 띄우기에 넘기고 실패하면 NEXT 에 이어 준다", async () => {
+    writeSpec("codex", "gpt-6.2-sol", "medium")
+    const failed = await relaunch(["--impl-agent", "claude"], [], { ...env, LAUNCH_WORKER: join(binDir, "fake-launcher.ts"), FAKE_LAUNCH_OUT: "", FAKE_LAUNCH_CODE: "1" })
+    assert.match(failed.stdout, /^RELAUNCH-FAIL launch .*NEXT .*--impl-agent claude$/m)
+    assert.match(readFileSync(log, "utf8"), /^launcher .*--impl-agent claude/m)
+  })
+
   test("사전 검사 뒤 계정이 바뀌고 대체 후보까지 소진됐으면 새 실행을 멈추고 재시도 경로를 남긴다", async () => {
     exhaustGrok()
     writeSpec("codex", "gpt-6.2-sol", "medium")

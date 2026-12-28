@@ -570,6 +570,21 @@ function codexConfig(repo: string, slug: string): Verdict<{ target: CodexRepo; m
   return target ? { ok: true, target, max: config.max ?? 3 } : codexNo("맥 설정 cloud.codex.repos 에 저장소의 환경과 계정이 없다", CODEX_TARGET_FIX)
 }
 
+// 이 저장소에서 Codex 클라우드를 쓸 수 없는 설정의 이유. 쓸 수 있으면 null 이다. 한도, 자리, 읽기 실패처럼 다음에 풀릴 수 있는 이유는 내지 않는다.
+// 대기 항목마다 부르므로 계정이 Orca 에 있는지는 보지 않는다. Orca 를 부르면 틱이 늦어진다
+export function codexOff(repo: string): string | null {
+  if (!codexEnabled(repo)) return "이 저장소의 cloud.codex.enabled 가 꺼져 있다"
+  const slug = repoIdentity(repo)
+  if (!slug) return null
+  try {
+    const config = codexConfig(repo, slug)
+    return !config.ok && config.fix ? config.reason : null
+  } catch (error) {
+    if (error instanceof ConfigError) return null
+    throw error
+  }
+}
+
 function codexAccount(target: CodexRepo, list: unknown): Verdict<{ home: string; id: string | null; creatorId: string }> {
   const accounts = parseAccountList(list, "codex")
   if (!accounts || !isObject(list)) return codexNo("Codex 계정 목록을 읽지 못했다")
