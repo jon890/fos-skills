@@ -122,6 +122,14 @@ test("편집 기록에서 조건마다 체크가 마지막으로 빠진 때와 �
   assert.equal(checkTimes([]).size, 0)
 })
 
+test("우리가 되살린 개정에서 빠진 체크는 뺀 때로 세지 않고, 그 뒤에 사람이 뺀 체크는 센다", () => {
+  const bodies = ["- [ ] 하나", "- [ ] 하나\n  - 설명", "- [x] 하나", "- [ ] 하나\n  - 설명", "- [x] 하나\n  - 설명", "- [ ] 하나\n  - 설명"]
+  const history = bodies.map((body, i) => ({ id: String(i), at: `t${i}`, body })).reverse()
+  assert.deepEqual(checkTimes(history.slice(2)).get("하나"), { added: "t2", removed: "t3" })
+  assert.deepEqual(checkTimes(history.slice(2), ["3"]).get("하나"), { added: "t2" })
+  assert.deepEqual(checkTimes(history, ["3"]).get("하나"), { added: "t4", removed: "t5" })
+})
+
 test("체크한 채 글만 고친 조건은 체크가 새로 들어간 것으로 보지 않는다", () => {
   const history = ["- [x] 화면이 열린다", "- [x] 화면이 열린디"].map((body, i) => ({ id: String(i), at: `t${1 - i}`, body }))
   assert.deepEqual([...checkTimes(history)], [["화면이 열린디", { removed: "t1" }]])

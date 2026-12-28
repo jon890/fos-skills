@@ -465,7 +465,7 @@ export async function listConditions(repo: string, at: Origin, state: Pick<State
       const writing: Round = { work, data: checks, saved, run: round.run, checked: 0, lines: [], touched: new Set() }
       try {
         await resumeChecks(writing)
-        const found = await readConditions({ repo, slug: at.repo, budget, canWrite, saved, save, answers: data.answers, known: knownChecks(checks) })
+        const found = await readConditions({ repo, slug: at.repo, budget, canWrite, saved, save, answers: data.answers, known: knownChecks(checks), restored: checks.restored })
         delete saved.compareError
         save()
         await applyChecks(writing, found)

@@ -3,8 +3,8 @@ import { isObject } from "../../core/json.ts"
 
 export const STORED = {
   path: "store/board/issue-conditions.json",
-  summary: "이슈의 조건으로 닫기를 시작해도 된다는 사용자의 첫 답과, 이슈 본문의 체크를 넣고 뺀 기록, 고치는 동안 단 짧은 맡음 댓글을 적는다.",
-  cleanup: "바꾼 기록은 되돌리기에 쓰므로 지우지 않는다. 보내지 못한 것으로 확인한 기록과 지운 짧은 맡음은 다음 회차가 뺀다.",
+  summary: "이슈의 조건으로 닫기를 시작해도 된다는 사용자의 첫 답과, 이슈 본문의 체크를 넣고 뺀 기록, 덮은 글을 되살린 개정, 고치는 동안 단 짧은 맡음 댓글을 적는다.",
+  cleanup: "바꾼 기록은 되돌리기에, 되살린 개정은 체크를 뺀 때를 셀 때 쓰므로 지우지 않는다. 보내지 못한 것으로 확인한 기록과 지운 짧은 맡음은 다음 회차가 뺀다.",
 }
 
 // 사용자가 닫을 목록을 보고 답한 때와 그 목록의 번호. except 는 빼 달라고 한 이슈의 열쇠다. 이 칸이 없으면 이슈를 바꾸지 않는다
@@ -49,6 +49,8 @@ export type Checks = {
   claims: Record<string, ShortClaim>
   // 이슈를 맡은 다른 인스턴스에 이미 알린 것. 값은 맡은 쪽과 채울 조건의 해시다
   told: Record<string, string>
+  // 체크를 넣다 덮은 사람의 글을 되살린 개정의 id. 그 개정에서 빠진 체크는 사람이 뺀 것으로 세지 않는다
+  restored: string[]
 }
 
 const text = (value: unknown): value is string => typeof value === "string" && value !== ""
@@ -69,5 +71,7 @@ export function parseChecks(value: unknown): Checks {
     if (busy !== (one.write !== undefined) || (busy && !attempt(one.write))) throw broken()
   }
   if (!Object.values(value.claims).every((one) => isObject(one) && text(one.token) && text(one.url) && text(one.at))) throw broken()
-  return value as Checks
+  if (value.restored !== undefined && !(Array.isArray(value.restored) && value.restored.every(text))) throw broken()
+  const checks = value as Checks
+  return { ...checks, restored: checks.restored ?? [] }
 }

@@ -322,6 +322,8 @@ export type ConditionInput = {
   answers: Compare["answers"]
   // 이 컴퓨터가 이슈마다 넣은 체크
   known?: (key: string) => Known
+  // 이 컴퓨터가 되살린 개정의 id. 체크를 넣는 사이에 늘 수 있다
+  restored?: readonly string[]
   // 이슈와 PR 을 읽고 판정하기 전에 부른다. 자료를 만든 뒤 바뀐 것의 답을 answers 에서 뺄 때 쓴다
   settle?: (changed: (unit: Unit) => string | null) => void
 }
@@ -343,7 +345,7 @@ export type Comparison = {
 }
 
 // 목록을 새로 만들어 saved 에 적는다. 끝까지 읽지 못하면 던지고, 앞 목록과 읽은 PR 은 남긴다
-export async function readConditions({ repo, slug, budget, canWrite, saved, save, answers, settle, known }: ConditionInput): Promise<Comparison> {
+export async function readConditions({ repo, slug, budget, canWrite, saved, save, answers, settle, known, restored }: ConditionInput): Promise<Comparison> {
   const query: Query = (text, shape, connections) => budget.query(text, shape, connections, "conditions")
   const { login, base, issues } = await readOpenIssues(slug, saved.login, query)
   saved.login = login
@@ -431,7 +433,7 @@ export async function readConditions({ repo, slug, budget, canWrite, saved, save
     if (!hopeful.length) break
     await load([...new Set(hopeful.flatMap((one) => one.prs.map((pr) => pr.number)))].filter((n) => !fresh.has(n)))
     const numbers = hopeful.map((one) => one.number)
-    for (const [n, row] of await readComments(slug, numbers, query)) talks.set(n, row)
+    for (const [n, row] of await readComments(slug, numbers, query, restored)) talks.set(n, row)
     if (hopeful.some((one) => talks.get(one.number)!.updatedAt !== one.updatedAt)) throw new Error("읽는 동안 이슈가 바뀌었다")
     await allow(hopeful.flatMap((one) => [...talkers(one), ...marked(one).flatMap((pr) => pr.writers ?? [])]))
     last = await judge(targets)
@@ -477,6 +479,7 @@ export async function readConditions({ repo, slug, budget, canWrite, saved, save
           slug,
           batch.map((one) => one.number),
           query,
+          restored,
         )) {
           talks.set(n, got)
           if (got.updatedAt !== batch.find((one) => one.number === n)!.updatedAt) moved.add(n)
@@ -521,7 +524,7 @@ export async function readConditions({ repo, slug, budget, canWrite, saved, save
   const ready = () => last.flatMap(({ issue, row }) => (marksOf(inputOf(issue), row).length ? [row.key] : []))
 
   const judgeOne = async (key: string): Promise<Fresh> => {
-    const now = await readIssueNow(slug, byKey.get(key)!.number, query)
+    const now = await readIssueNow(slug, byKey.get(key)!.number, query, restored)
     const { issue } = now
     // 연결한 항목도 지금 보드에서 다시 본다
     links.set(key, issueLinks(repo, [key]).get(key)!)
@@ -541,7 +544,7 @@ export async function readConditions({ repo, slug, budget, canWrite, saved, save
     const key = issueKey(issue.url)!
     byKey.set(key, issue)
     checked.set(key, mine)
-    talks.set(issue.number, after ? { ...now.comments, ...editsOf(after) } : now.comments)
+    talks.set(issue.number, after ? { ...now.comments, ...editsOf(after, restored) } : now.comments)
     replace(issue, now.open && now.authored)
   }
 

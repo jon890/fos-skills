@@ -236,9 +236,10 @@ export function wholeHistory(found: History | null, body: string): Revision[] | 
 // 본문과 최근 편집 기록. 기록을 읽지 못했으면 history 가 null 이다
 export type IssueBody = { body: string; history: History | null }
 
-export const editsOf = ({ body, history }: IssueBody): Pick<IssueComments, "times" | "history"> => {
+// restored 는 이 컴퓨터가 되살린 개정의 id 다(checkTimes)
+export const editsOf = ({ body, history }: IssueBody, restored?: readonly string[]): Pick<IssueComments, "times" | "history"> => {
   const known = wholeHistory(history, body)
-  return { times: known && checkTimes(known), history }
+  return { times: known && checkTimes(known, restored), history }
 }
 
 type TalkNode = { databaseId: number; body: string; createdAt: string; lastEditedAt: string | null; author: Actor; editor: Actor }
@@ -256,7 +257,7 @@ function talkOf(c: TalkNode, number: number): IssueComment {
 export type IssueNow = { login: string; base: string; open: boolean; authored: boolean; issue: OpenIssue; comments: IssueComments; history: History | null }
 
 // 이슈 하나의 본문, 편집 기록, 댓글, 연결 기록을 끝까지 새로 읽는다
-export async function readIssueNow(slug: string, number: number, query: Query): Promise<IssueNow> {
+export async function readIssueNow(slug: string, number: number, query: Query, restored?: readonly string[]): Promise<IssueNow> {
   type Node = IssueNode & Edited & { state: string; comments?: Connection<TalkNode>; timelineItems?: Events }
   type Answer = { defaultBranchRef: { name: string } | null; issue: Node | null }
   let first: { login: string; base: string; node: Node } | undefined
@@ -294,7 +295,7 @@ export async function readIssueNow(slug: string, number: number, query: Query): 
     open: node.state === "OPEN",
     authored: node.viewerDidAuthor === true,
     issue: { number, url: node.url, title: node.title, body: node.body, updatedAt: node.updatedAt, ...linksOf(events, slug, base) },
-    comments: { updatedAt: node.updatedAt, comments, ...editsOf({ body: node.body, history: historyOf(node) }) },
+    comments: { updatedAt: node.updatedAt, comments, ...editsOf({ body: node.body, history: historyOf(node) }, restored) },
     history: historyOf(node),
   }
 }
@@ -310,7 +311,7 @@ export async function readIssueBody(slug: string, number: number, query: Query):
 }
 
 // 이슈마다 댓글을 끝까지 읽고, 본문의 편집 기록에서 체크가 바뀐 때를 읽는다
-export async function readComments(slug: string, numbers: number[], query: Query): Promise<Map<number, IssueComments>> {
+export async function readComments(slug: string, numbers: number[], query: Query, restored?: readonly string[]): Promise<Map<number, IssueComments>> {
   type Node = Partial<Edited> & { updatedAt: string; comments: Connection<TalkNode> }
   const found = new Map<number, IssueComments>()
   const cursors = new Map<number, string | null>(numbers.map((n) => [n, null]))
@@ -321,7 +322,7 @@ export async function readComments(slug: string, numbers: number[], query: Query
     for (const [n] of batch) {
       const issue = repository["i" + n]
       if (!issue) throw new Error(`이슈 #${n} 의 댓글을 읽지 못했다`)
-      const row = found.get(n) ?? { updatedAt: issue.updatedAt, comments: [], ...editsOf({ body: issue.body ?? "", history: historyOf(issue as Edited) }) }
+      const row = found.get(n) ?? { updatedAt: issue.updatedAt, comments: [], ...editsOf({ body: issue.body ?? "", history: historyOf(issue as Edited) }, restored) }
       if (row.updatedAt !== issue.updatedAt) throw new Error("읽는 동안 이슈가 바뀌었다")
       row.comments.push(...issue.comments.nodes.map((one) => talkOf(one, n)))
       found.set(n, row)

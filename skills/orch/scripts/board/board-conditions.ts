@@ -82,7 +82,18 @@ async function readNow(repo: string, file: string, saved: Conditions): Promise<C
   try {
     const data = readCompare(repo)
     await withRunDeadline(performance.now() + ROUND_MS, async () => {
-      const found = await readConditions({ repo, slug: at.repo, budget, canWrite: writeAccess(at.repo, budget), saved, save: () => {}, answers: data.answers, known: knownChecks(readChecks(repo)) })
+      const checks = readChecks(repo)
+      const found = await readConditions({
+        repo,
+        slug: at.repo,
+        budget,
+        canWrite: writeAccess(at.repo, budget),
+        saved,
+        save: () => {},
+        answers: data.answers,
+        known: knownChecks(checks),
+        restored: checks.restored,
+      })
       const units = await found.pick([], BATCH, "")
       const letters = [...JSON.stringify(material({ ...data, units }))].length
       console.error(`대조할 이슈와 PR ${found.pairs}쌍. 새로 만들면 첫 자료는 PR ${prCount(units)}개, ${letters}자다`)
@@ -156,7 +167,18 @@ async function answer(repo: string, board: string, path: string): Promise<number
         const round = writing
         await withRunDeadline(performance.now() + ROUND_MS, async () => {
           await resumeChecks(round)
-          const found = await readConditions({ repo, slug: at.repo, budget, canWrite, saved: listed, save: () => store.save(state), answers: data.answers, settle, known: knownChecks(checks) })
+          const found = await readConditions({
+            repo,
+            slug: at.repo,
+            budget,
+            canWrite,
+            saved: listed,
+            save: () => store.save(state),
+            answers: data.answers,
+            settle,
+            known: knownChecks(checks),
+            restored: checks.restored,
+          })
           data.units = found.keep(data.units)
           await applyChecks(round, found)
         })

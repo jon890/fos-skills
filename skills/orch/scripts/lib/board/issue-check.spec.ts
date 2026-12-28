@@ -376,6 +376,50 @@ test("호출 장부의 잠금을 기다리는 사이 설정을 끄거나 첫 답
     }
 })
 
+// ---- 우리가 되살린 개정과 체크를 뺀 때 ----
+
+const DETAIL = BODY.replace("조건 하나", "조건 하나\n  - 더한 설명")
+
+const detailed = () => {
+  const w = live()
+  w.live!.before = nth("PATCH issue", 1, () => edit(w, DETAIL))
+  return w
+}
+
+test("사람이 설명만 더한 글을 체크 없이 되살렸으면 체크를 뺀 것으로 세지 않아 다음 회차가 다시 채운다", async () => {
+  const w = detailed()
+  const f = started(fixture())
+  const first = await rounds(f, w)
+  // 같은 회차의 목록에도 채울 조건으로 보인다
+  assert.deepEqual([w.body, first!.rows[0].fill], [DETAIL, [{ text: "조건 하나", pr: 9 }]])
+  const found = await rounds(f, w, 1, () => {}, false, LATER)
+  assert.deepEqual([w.body, found!.rows[0].close], [DETAIL.replace("[ ]", "[x]"), true], found!.rows[0].reasons.join())
+})
+
+test("되살린 글을 보낸 직후 끊겨도 이어 받은 회차가 체크를 뺀 것으로 세지 않는다", async () => {
+  const at = (await steps(detailed)).lastIndexOf("PATCH issue 뒤")
+  const { w } = await killed(detailed, at)
+  assert.equal(w.body, DETAIL.replace("[ ]", "[x]"))
+})
+
+test("되살린 뒤에 사람이 뺀 체크는 뺀 것으로 세어 다시 넣지 않는다", async () => {
+  const w = live({ body: "- [ ] 하나\n- [ ] 둘", prs: { 9: { body: marked(["하나", "둘"]) } } })
+  w.live!.before = nth("PATCH issue", 1, () => edit(w, "- [ ] 하나\n  - 더한 설명\n- [ ] 둘"))
+  const f = started(fixture())
+  await rounds(f, w)
+  assert.equal(w.body, "- [ ] 하나\n  - 더한 설명\n- [x] 둘")
+  await rounds(f, w, 2, (i) => i === 1 && edit(w, "- [ ] 하나\n  - 더한 설명\n- [ ] 둘"), false, LATER)
+  assert.equal(w.body, "- [x] 하나\n  - 더한 설명\n- [ ] 둘")
+})
+
+test("되살린 기록이 없는 다른 컴퓨터는 사람이 체크를 뺀 것으로 보고 후보로 남긴다", async () => {
+  const w = detailed()
+  await rounds(started(fixture()), w)
+  const found = await rounds(started(fixture()), w, 1, () => {}, false, LATER)
+  assert.deepEqual([w.body, found!.rows[0].close, found!.rows[0].fill], [DETAIL, false, []])
+  assert.match(found!.rows[0].reasons.join(), /체크를 뺀 뒤에 머지된 PR 이 아니다/)
+})
+
 // ---- 덮어쓰기 판정 ----
 
 test("같은 본문의 개정이 둘이고 그 앞에 사람의 글이 있으면 어느 것이 우리 것인지 모른다고 본다", () => {

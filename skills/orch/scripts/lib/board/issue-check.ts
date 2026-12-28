@@ -34,7 +34,7 @@ const sha = (body: string): string => createHash("sha256").update(body).digest("
 
 export function readChecks(repo: string): Checks {
   const text = savedText(file(repo))
-  return text === null ? { records: [], claims: {}, told: {} } : parseChecks(JSON.parse(text))
+  return text === null ? { records: [], claims: {}, told: {}, restored: [] } : parseChecks(JSON.parse(text))
 }
 
 // 첫 답은 여기서 바꾸지 않는다. 회차가 도는 사이 지워진 답을 되살리지 않게 파일의 값을 그대로 둔다
@@ -246,6 +246,7 @@ async function settle(work: Work, data: Checks, record: CheckRecord, hold: () =>
     if (sent.again) {
       const found = trace(now, sent.again)
       const rest = merged(found, sent.again)
+      if (sent.checked && "edit" in found) data.restored.push(found.edit)
       if (found.kind === "ok" || (found.kind === "over" && rest)) return finish(now, found.edit, rest ?? sent.again.texts)
       if (found.kind !== "none") return alert(now, found)
       if ((sent.again.accepted || sent.again.lost) && !old(sent.again.at)) return { end: "later", now }

@@ -545,15 +545,16 @@ export type Revision = { id: string; at: string; body: string }
 // 조건마다 체크가 마지막으로 빠진 때와 들어간 때. added 는 빈 칸에 체크한 때만 적는다. 처음부터 있던 체크나 체크한 채 글만 고친 조건에는 없다
 export type CheckTimes = Map<string, { removed?: string; added?: string }>
 
-// 편집 기록을 처음부터 따라가며 체크가 바뀐 때를 찾는다. revisions 는 최근 것이 앞이다. 체크한 조건의 줄이 없어진 것도 빠진 것으로 본다
-export function checkTimes(revisions: Revision[]): CheckTimes {
+// 편집 기록을 처음부터 따라가며 체크가 바뀐 때를 찾는다. revisions 는 최근 것이 앞이다. 체크한 조건의 줄이 없어진 것도 빠진 것으로 본다.
+// restored 는 우리가 덮은 사람의 글을 되살린 개정의 id 다. 거기서 빠진 체크는 사람이 뺀 것이 아니라 세지 않는다
+export function checkTimes(revisions: Revision[], restored: readonly string[] = []): CheckTimes {
   const times: CheckTimes = new Map()
   let before = new Map<string, boolean>()
   for (const one of [...revisions].reverse()) {
     // 같은 글의 칸이 여럿이면 하나라도 체크했을 때 체크한 것으로 본다. 겹친 줄을 지운 것이 새 체크로 보이지 않는다
     const now = new Map<string, boolean>()
     for (const box of issueConditions(one.body).boxes) now.set(box.text, box.checked || !!now.get(box.text))
-    for (const [text, checked] of before) if (checked && !now.get(text)) times.set(text, { ...times.get(text), removed: one.at })
+    for (const [text, checked] of before) if (checked && !now.get(text) && !restored.includes(one.id)) times.set(text, { ...times.get(text), removed: one.at })
     for (const [text, checked] of now) if (checked && before.get(text) === false) times.set(text, { ...times.get(text), added: one.at })
     before = now
   }
