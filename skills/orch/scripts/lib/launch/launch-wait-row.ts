@@ -26,7 +26,7 @@ export type LaunchRequest = {
   cloudBlocked?: string
   // 출근 모드가 클라우드에서 시작하게 한 요청이면 그때 켜진 구간(work-mode.json 의 at). 모드가 꺼지면 이 값이 있는 항목의 클라우드 표시를 지우고, 켜진 구간마다 한 번만 표시한다(lib/cloud/work-place.ts)
   workAt?: number
-  // orch worker relaunch 가 돌던 worker 를 끄고 이어 띄우는 요청. 출근한 동안의 개인 저장소 상한을 보지 않는다
+  // orch worker relaunch 가 돌던 worker 를 끄고 이어 띄우는 요청. 출근한 동안의 개인 저장소 상한을 보지 않아 그 상한을 잠깐 넘을 수 있다. 넘은 동안 새 개인 작업은 시작하지 않고, 맥 전체 상한은 지킨다
   takesOver?: true
   // 열린 PR 상한(pipeline.max_open_prs)을 보는 새 작업. 옛 항목과, 이어 고치거나 리뷰, 검증하는 띄우기에는 없다
   newWork?: NewWork

@@ -120,6 +120,44 @@ test("돌던 worker 를 끄고 이어 띄우는 요청은 개인 상한을 보�
   assert.deepEqual(asked, [true, true])
 })
 
+test("이어 띄우기로 개인 상한을 넘은 동안 새 개인 작업은 기다리고, 이어 띄우기도 맥 전체 상한은 넘지 않는다", async () => {
+  turnOn()
+  machine({}, 5)
+  // 셋이 돌던 가운데 하나를 끈 자리를 다른 저장소가 썼다
+  const rows = Array.from({ length: 3 }, () => worker(personal))
+  assert.equal(why(await reserve(personal, rows, { takesOver: true })), "띄움")
+  assert.match(why(await reserve(personal, rows)), /개인 저장소 worker 상한 4\/3/)
+  assert.match(why(await reserve(personal, [...rows, worker(company)], { takesOver: true })), /^max 맥 전체 worker 상한 5\/5/)
+})
+
+test("Orca 목록을 읽는 사이 출근 모드가 바뀌면 바뀐 모드로 자리와 차례를 정한다", async () => {
+  const busy = Array.from({ length: 3 }, () => worker(personal))
+  const during = (change: () => void) => ({ workers: async () => (change(), busy) })
+  assert.match(why(await reserve(personal, busy, during(turnOn))), /상한 3\/3/)
+  assert.equal(
+    why(
+      await reserve(
+        personal,
+        busy,
+        during(() => changeWorkMode(() => ({ mode: null, result: null }))),
+      ),
+    ),
+    "띄움",
+  )
+  // 켜지면 기다리던 개인 요청에 양보하지 않는다. 등록은 목록을 읽는 사이에 됐다
+  const waits = () => publishWaiting(personal, { id: "p1", registeredAt: now - 60_000, lastTry: { at: now, reason: "상한", cause: "max" } }, now)
+  assert.equal(
+    why(
+      await reserve(
+        company,
+        busy,
+        during(() => (turnOn(), waits())),
+      ),
+    ),
+    "띄움",
+  )
+})
+
 test("개인 상한에 막혀 기다리는 다른 요청은 돌던 worker 를 이어 띄우는 요청을 막지 않는다", async () => {
   const rows = Array.from({ length: 4 }, () => worker(personal))
   const other = join(root, "other")

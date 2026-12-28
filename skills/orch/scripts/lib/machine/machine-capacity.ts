@@ -336,7 +336,8 @@ export async function reserveWorker(
     now?: () => number
     reuseTerminal?: string
     replaceTerminal?: string
-    // 방금 끈 worker 의 일을 이어받는 띄우기(orch worker relaunch). 출근한 동안의 개인 상한과, 그 상한에 막힌 다른 개인 저장소의 앞선 요청을 보지 않는다
+    // 방금 끈 worker 의 일을 이어받는 띄우기(orch worker relaunch). 하던 일을 끊지 않는 것이 먼저라 개인 상한을 잠깐 넘을 수 있다.
+    // 넘은 동안 새 개인 작업은 시작하지 않고, 맥 전체 상한은 이때도 지킨다. 출근한 동안의 개인 상한과, 그 상한에 막힌 다른 개인 저장소의 앞선 요청을 보지 않는다
     takesOver?: boolean
     turn?: { repo: string; registeredAt: number }
     probe?: boolean
@@ -358,7 +359,7 @@ export async function reserveWorker(
   if (blocked) return { reason: blocked, cause: "closed" }
   // 일반 요청은 양보 여부를 먼저 확인해 다른 저장소의 잠금 경쟁을 줄인다.
   // 교체는 실제로 이어 쓸 자리가 있는지 Orca 목록을 확인한 뒤 차례를 정한다.
-  const share = workShare(deps.turn?.repo, clock())
+  let share = workShare(deps.turn?.repo, clock())
   const passes = (repo: string) => share !== null && (!share.personal || deps.takesOver === true) && share.isPersonal(repo)
   const ahead = !deps.replaceTerminal && !deps.reuseTerminal && deps.turn ? earlierWaiter(deps.turn, clock(), passes) : null
   if (ahead) return { reason: describeWaiter(ahead), cause: "turn" }
@@ -384,7 +385,7 @@ export async function reserveWorker(
     let committed = parseWorkerAllowance(readJson(allowanceFile), now)
     let provisional = committed
     let pending = 0
-    let pendingPersonal = 0
+    const pendingRepos: (string | undefined)[] = []
     let terminalList: ReturnType<typeof terminalFacts> | undefined
     const replacing = new Set<string>()
     for (const name of readdirSync(dir).filter((name) => name.startsWith("start-") && name.endsWith(".json"))) {
@@ -411,7 +412,7 @@ export async function reserveWorker(
         // 옛 에이전트가 살아 있는 동안 같은 자리를 두 번 세지 않는다. 옛 터미널이 닫히면 예약이 자리를 지킨다.
         if (!start.replaces || !terminals.has(start.replaces)) {
           pending++
-          if (share?.isPersonal(start.repo)) pendingPersonal++
+          pendingRepos.push(start.repo)
         }
         if (start.replaces) replacing.add(start.replaces)
       } else {
@@ -424,12 +425,15 @@ export async function reserveWorker(
       }
     }
     const occupied = active.size + pending
+    // 목록을 읽는 사이 출근 모드가 켜지거나 꺼졌을 수 있다. 개인 상한과 차례는 지금의 모드로 정한다
+    share = workShare(deps.turn?.repo, clock())
     const replaces = deps.replaceTerminal
     if (replaces && replacing.has(replaces)) return { reason: "같은 터미널을 다시 띄우는 중이다", cause: "other" }
     const replacement = replaces && terminals.has(replaces) ? replaces : undefined
     if (occupied + (replacement ? 0 : 1) > max) return { reason: `맥 전체 worker 상한 ${occupied}/${max}`, cause: "max" }
     if (share?.personal && !replacement && !deps.takesOver) {
-      const personal = new Set(activeRows.filter((row) => share.isPersonal(workerWorktree(row))).map((row) => row.agentTerminalHandle || row.dispatchId || row)).size + pendingPersonal
+      const { isPersonal } = share
+      const personal = new Set(activeRows.filter((row) => isPersonal(workerWorktree(row))).map((row) => row.agentTerminalHandle || row.dispatchId || row)).size + pendingRepos.filter(isPersonal).length
       if (personal >= share.max) return { reason: `출근한 동안 맥의 개인 저장소 worker 상한 ${personal}/${share.max}. 나머지 자리는 회사 저장소가 쓴다`, cause: "max" }
     }
     const growSec = growIntervalSec()
