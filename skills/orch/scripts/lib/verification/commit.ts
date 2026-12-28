@@ -117,7 +117,7 @@ function sameChange(before: string, after: string): boolean {
 // SKILL.md 앞머리에 있는 version 줄과 그 줄 번호. 맨 위 단계의 키이거나 metadata 바로 아래의 키만 본다. 모르는 꼴이면 null 이고 다시 검증한다.
 // YAML 을 해석하지 않고 아는 꼴만 받는다. 설명 글 안의 `version:` 이나 겹친 키를 실제 버전으로 보면 검증하지 않은 글이 지나간다
 //   version 꼴의 줄이 앞머리에 하나뿐이다
-//   맨 위 단계의 줄과 metadata 아래의 줄이 모두 `키: 값` 이고, 따옴표와 대괄호를 그 줄에서 닫는다. metadata 아래에 더 깊은 줄이 없다
+//   첫 줄이 맨 위 단계의 키다. 맨 위 단계의 줄과 metadata 아래의 줄이 모두 `키: 값` 이고, 따옴표와 대괄호를 그 줄에서 닫는다. metadata 아래에 더 깊은 줄이 없다
 const VERSION = /\d+\.\d+\.\d+/
 const VERSION_LINE = /^( *)version: *(["']?)\d+\.\d+\.\d+\2$/
 const VERSION_LIKE = /\bversion["']?\s*:/i
@@ -130,9 +130,10 @@ function versionLine(text: string): { row: string; number: number } | null {
   const head = rows.slice(1, end)
   const isTop = (row: string): boolean => /^\S/.test(row)
   const at = head.findIndex((row) => VERSION_LINE.test(row))
-  if (at < 0 || head.filter((row) => VERSION_LIKE.test(row)).length !== 1 || head.some((row) => isTop(row) && !KEY_LINE.test(row))) return null
+  if (at < 0 || !isTop(head[0]) || head.filter((row) => VERSION_LIKE.test(row)).length !== 1 || head.some((row) => isTop(row) && !KEY_LINE.test(row))) return null
   const found = { row: head[at], number: at + 2 }
-  if (isTop(head[at])) return found
+  // 다음 줄이 들여 쓴 글이면 값이 거기까지 이어진다
+  if (isTop(head[at])) return at + 1 === head.length || isTop(head[at + 1]) ? found : null
   const parent = head.slice(0, at).findLastIndex(isTop)
   if (head[parent] !== "metadata:" || head.filter((row) => row.startsWith("metadata:")).length !== 1) return null
   const next = head.findIndex((row, i) => i > at && isTop(row))

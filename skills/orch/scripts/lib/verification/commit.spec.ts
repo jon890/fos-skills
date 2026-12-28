@@ -1054,6 +1054,10 @@ describe("버전 번호만 바뀐 겹침", () => {
       'version: VERSION\nmetadata: {"version": 2.0.0}',
       "description: |\n  version: 1.0.0 을 쓴다\nmetadata:\n  version: VERSION",
       "metadata:\n  version: VERSION\nmetadata:\n  author: x",
+      // 앞머리 전체가 따옴표로 묶인 글 하나다
+      "  '\nmetadata:\n  version: VERSION\nmodel: y\n  '",
+      // 값이 다음 줄까지 이어진다
+      "version: VERSION\n  설명\nname: x",
     ]) {
       const make = (version: string, first?: string) => `---\n${head.replace("VERSION", version)}\n---\n\n${guide(first)}`
       const v = versionWorld(t, { start: make("1.0.0"), mine: make("1.0.0", "PR") })
