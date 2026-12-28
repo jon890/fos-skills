@@ -7,7 +7,7 @@ import { AsyncLocalStorage } from "node:async_hooks"
 import { run } from "../proc.ts"
 import type { RunResult } from "../proc.ts"
 import { budgetGh, etagStore, limitText, readTtl, repoUrlOnly } from "./gh-budget.ts"
-import { conditionalPath, conditionalRun, etagKey, splitHeaders } from "./gh-etag.ts"
+import { conditionalList, conditionalListRun, conditionalPath, conditionalRun, etagKey, splitHeaders } from "./gh-etag.ts"
 import { completeOpenPrChecks, openPrSelection, openPrSnapshotArgs, openPrSnapshotUse, selectOpenPrs, validOpenPrSnapshot } from "./gh-open-prs.ts"
 import { ghTickOffline, ghTickStart, ghTransportFailed, recordGhNetworkResult } from "./gh-tick.ts"
 import { apiHostname, remoteHost } from "./gh-host.ts"
@@ -218,8 +218,13 @@ function ghDirect(args: string[], opts: GhOptions): GhResult {
     return result
   }
   // 되풀이해 묻는 REST 조회는 조건부 요청으로 보낸다. 기록은 캐시 폴더에 있어 캐시를 끈 실행에서는 쓰지 않는다
-  const path = limit ? conditionalPath(args) : null
-  const done = budgetGh(args, repo, identity, () => (limit && path ? conditionalRun(args, etagKey(limit.machineAccount, limit.host, path), etagStore(repo), execute) : execute(args)), {
+  const single = limit ? conditionalPath(args) : null
+  const path = single ?? (limit ? conditionalList(args) : null)
+  const ask = () => {
+    if (!limit || !path) return execute(args)
+    return (single ? conditionalRun : conditionalListRun)(args, etagKey(limit.machineAccount, limit.host, path), etagStore(repo), execute)
+  }
+  const done = budgetGh(args, repo, identity, ask, {
     passthrough: opts.cache === false || remotes === null,
     cacheKey: opts.cacheKey,
     ttlSeconds: opts.ttlSeconds,

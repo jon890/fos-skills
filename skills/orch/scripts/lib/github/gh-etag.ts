@@ -23,13 +23,22 @@ export const ETAG_MAX_ENTRIES = 1000
 export const ETAG_KEEP_MS = 24 * 3600_000
 
 const PREFIX = "etag-"
-// PR 하나와 목록, 바뀐 파일, 커밋 목록, 커밋의 체크 실행과 상태, Actions 실행 목록과 실행 하나, 워크플로 하나의 실행 목록
-const REPEATED = /^repos\/[^/]+\/[^/]+\/(?:pulls(?:\/\d+(?:\/(?:files|commits))?)?|commits\/[^/]+\/(?:check-runs|status)|actions\/runs(?:\/\d+)?|actions\/workflows\/[^/?]+\/runs)(?:\?.*)?$/
+// PR 하나와 목록, 바뀐 파일, 커밋 목록, 커밋이 속한 PR, 커밋의 체크 실행과 상태, Actions 실행 목록과 실행 하나, 워크플로 하나의 실행 목록
+const REPEATED = /^repos\/[^/]+\/[^/]+\/(?:pulls(?:\/\d+(?:\/(?:files|commits))?)?|commits\/[^/]+\/(?:check-runs|status|pulls)|actions\/runs(?:\/\d+)?|actions\/workflows\/[^/?]+\/runs)(?:\?.*)?$/
 
 // 조건부로 물을 수 있는 조회의 경로. `gh api [--hostname <호스트>] <경로>` 꼴만 받는다. 이어 읽기, --jq, 쓰기는 null 이다
 export function conditionalPath(args: readonly string[]): string | null {
   const rest = args[1] === "--hostname" ? args.slice(3) : args.slice(1)
   return args[0] === "api" && rest.length === 1 && REPEATED.test(rest[0]) ? rest[0] : null
+}
+
+// 끝까지 이어 읽는 목록(--paginate --slurp) 가운데 거의 늘 한 쪽인 것. 100행을 넘는 PR 의 커밋이나 파일, 커밋 하나가 속한 PR 이 100개를 넘는 일은 드물다
+const ONE_PAGE = /^repos\/[^/]+\/[^/]+\/(?:pulls\/\d+\/(?:files|commits)|commits\/[^/]+\/pulls)\?per_page=100$/
+
+// 첫 쪽을 조건부로 먼저 물을 목록의 경로. `gh api [--hostname <호스트>] <경로> --paginate --slurp` 꼴만 받는다
+export function conditionalList(args: readonly string[]): string | null {
+  const rest = args[1] === "--hostname" ? args.slice(3) : args.slice(1)
+  return args[0] === "api" && rest.length === 3 && rest[1] === "--paginate" && rest[2] === "--slurp" && ONE_PAGE.test(rest[0]) ? rest[0] : null
 }
 
 export const etagKey = (account: string, host: string, path: string): string =>
@@ -94,14 +103,23 @@ export type ConditionalResult = RunResult & { notModified?: true }
 
 // 조건부로 한 번 묻는다. 304 면 기록해 둔 본문을 성공으로 돌려준다. 보낸 기록이 없는데 304 가 오면 조건 없이 한 번 다시 묻는다.
 // 실패한 응답은 머리말을 붙인 채 돌려준다. 한도 초과의 초기화 시각이 거기 있다. 부르는 쪽이 읽은 뒤 splitHeaders 로 뗀다
-export function conditionalRun(args: readonly string[], key: string, store: EtagStore, run: (args: string[]) => RunResult): ConditionalResult {
+// more 를 주면 다음 쪽이 있는 응답을 적지 않고 more 의 결과를 준다
+export function conditionalRun(args: readonly string[], key: string, store: EtagStore, run: (args: string[]) => RunResult, more?: () => RunResult): ConditionalResult {
   const known = store.read(key)
   const first = run([...args, "-i", ...(known ? ["-H", `If-None-Match: ${known.etag}`] : [])])
   if (known && notModified(first)) return { code: 0, stdout: known.body, stderr: "", timedOut: false, notModified: true }
   const result = notModified(first) ? run([...args, "-i"]) : first
   if (result.code !== 0) return result
   const { head, body } = splitHeaders(result.stdout)
+  if (more && (!head || /^link:.*\brel="next"/im.test(head) || !body.trimStart().startsWith("["))) return more()
   const etag = /^etag: *((?:W\/)?"[^"\r\n]*")\s*$/im.exec(head)?.[1]
   if (etag) store.write(key, { etag, body })
   return { ...result, stdout: body }
+}
+
+// 이어 읽는 목록을 첫 쪽만 조건부로 묻고 `--paginate --slurp` 와 같은 꼴(쪽의 배열)로 돌려준다. 다음 쪽이 있거나 목록이 아니면 원래 인자로 다시 읽는다
+export function conditionalListRun(args: readonly string[], key: string, store: EtagStore, run: (args: string[]) => RunResult): ConditionalResult {
+  let whole: RunResult | undefined
+  const done = conditionalRun(args.slice(0, -2), key, store, run, () => (whole = run([...args])))
+  return whole || done.code !== 0 ? done : { ...done, stdout: `[${done.stdout.trim()}]` }
 }
