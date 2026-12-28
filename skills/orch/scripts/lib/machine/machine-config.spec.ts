@@ -327,3 +327,15 @@ test("머신 설정에서 승인이 있어야 도는 명령을 저장하고, 틀
   assert.match(bad.stderr, /approval\.commands\[0\]: 명령과 하위 명령을/)
   assert.equal(machineProblems({ approval: { command: ["chat send"] } }).length, 1)
 })
+
+test("머신 설정에서 이슈 자동 닫기를 켜고 끄며, 틀린 값은 거절하고 다른 절은 그대로 읽는다", async () => {
+  for (const value of ["true", "false"]) {
+    const set = await run(["set", "issues.auto_close", value, "--machine"])
+    assert.equal(set.status, 0, set.stderr)
+    assert.deepEqual(JSON.parse((await run(["show", "issues", "--machine"])).stdout), { auto_close: value === "true" })
+  }
+  const bad = await run(["set", "issues.auto_close", '"yes"', "--json", "--machine"])
+  assert.equal(bad.status, 1)
+  assert.match(bad.stderr, /issues\.auto_close: true 나 false 여야 한다/)
+  assert.deepEqual(machineProblems({ issues: { other: true } }), ["issues.other: 모르는 키다. auto_close 중 하나다"])
+})

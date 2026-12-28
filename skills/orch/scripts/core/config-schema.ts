@@ -383,6 +383,7 @@ export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = 
     enabled: bool,
     scope: z.enum(["feature", "all"]),
     link_from_task: bool,
+    auto_close: bool,
     project: z.string().regex(/^[\w.-]+\/[1-9]\d*$/, "issues.project 는 <owner>/<번호> 꼴이다"),
   }),
   distribute: fromKeys("distribute", DISTRIBUTE, {
