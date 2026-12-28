@@ -64,9 +64,15 @@ function sshHost({ host, user, port }: Address, dir: string, resolved: Map<strin
 function addressKind(url: string, hosts: Set<string>, dir: string, resolved: Map<string, string | null>): RepoKind {
   const address = addressOf(url)
   if (address === "local") return "personal"
-  if (address === null) return "unsure"
+  // 읽지 못하는 꼴은 풀어 보지 않는다. 글에 회사 호스트의 이름이 있으면 회사 저장소다
+  if (address === null || (address.ssh && !askable(address)))
+    return url
+      .toLowerCase()
+      .split(/[^\w.-]+/)
+      .some((word) => hosts.has(word))
+      ? "work"
+      : "unsure"
   if (hosts.has(address.host.toLowerCase())) return "work"
-  if (address.ssh && !askable(address)) return "unsure"
   const name = (address.ssh ? sshHost(address, dir, resolved) : address.host)?.toLowerCase()
   if (name === undefined) return "unknown"
   if (hosts.has(name)) return "work"

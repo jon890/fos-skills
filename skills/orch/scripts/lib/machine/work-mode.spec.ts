@@ -252,6 +252,22 @@ describe("회사 저장소", () => {
       )
   })
 
+  test("읽지 못하는 꼴의 주소도 회사 호스트의 이름이 있으면 회사 저장소다", () => {
+    const repo = repoAt("app")
+    for (const url of [
+      "[git.example.com:2222]:team/app.git",
+      "git@[GIT.example.com]:team/app.git",
+      "[git@git.example.com:2222]:team/app.git",
+      "ssh://a:b@git.example.com/app.git",
+      "ext::ssh git@git.example.com %S app.git",
+    ])
+      assert.equal(
+        withRemotes({ origin: url }, () => repoKind(repo, settings)),
+        "work",
+        url,
+      )
+  })
+
   test("연결 워크트리에만 있는 회사 원격도 본다. 워크트리에서 부르든 주 checkout 에서 부르든 같다", () => {
     const repo = repoAt("app")
     const tree = join(root, "app-tree")
