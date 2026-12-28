@@ -7,7 +7,7 @@ import { TURN_PHASES } from "../../lib/queue/queue-turn.ts"
 import type { StepContext, StepState } from "./model.ts"
 import { Stop } from "./model.ts"
 import { turn } from "./pr.ts"
-import { clock, log, nap, refuseWhenStopping, resumeDelay } from "./runtime.ts"
+import { log, nap, refuseWhenStopping, resumeDelay } from "./runtime.ts"
 
 // 대기 하나의 상한. GitHub 의 기본 한도는 1시간마다 풀린다
 const MAX_WAIT_MS = 60 * 60_000
@@ -19,6 +19,13 @@ const NAP_SEC = 60
 
 // 기다려도 계속 거절돼 포기했다
 export class LimitStop extends Stop {}
+
+const two = (value: number) => String(value).padStart(2, "0")
+
+function clock(ms: number): string {
+  const at = new Date(ms)
+  return `${two(at.getMonth() + 1)}-${two(at.getDate())} ${two(at.getHours())}:${two(at.getMinutes())}`
+}
 
 function resetOf(error: GhRateLimit, cwd: string, now: number): number | undefined {
   try {

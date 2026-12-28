@@ -59,13 +59,6 @@ export function chomp(text: string): string {
   return text.replace(/\n+$/, "")
 }
 
-const two = (value: number) => String(value).padStart(2, "0")
-
-export function clock(ms: number): string {
-  const at = new Date(ms)
-  return `${two(at.getMonth() + 1)}-${two(at.getDate())} ${two(at.getHours())}:${two(at.getMinutes())}`
-}
-
 // 한도가 풀린 뒤 더 기다릴 시간(ms). 사람이 터미널에서 직접 부른 명령은 바로 이어 간다. 가짜 시계로 도는 테스트는 stepContext.resumeSpread 로 준다
 export function resumeDelay(stepContext: StepContext): number {
   if (stepContext.resumeSpread) return stepContext.resumeSpread()
