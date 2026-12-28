@@ -20,6 +20,7 @@ import { lockFile } from "../distribution/handoff-records.ts"
 import { withGhCaller } from "../github/gh-caller.ts"
 import { readIssueProof, type Doc, type IssueProof, type Login } from "../github/issue-proof.ts"
 import { Deferred, lockBefore, Refused, type RefreshBudget } from "../github/refresh-budget.ts"
+import { checkReverts } from "./issue-reverts.ts"
 import { autoClose, closeTarget, readIssues, writeIssues } from "./issues.ts"
 
 const WRITE = ["admin", "maintain", "write"]
@@ -27,7 +28,8 @@ const WRITE = ["admin", "maintain", "write"]
 // 댓글이 달렸는지 모르면 새로 달지 않는다. 사람이 끝낼 방법을 함께 알린다
 const LOST_COMMENT = "앞서 단 완료 댓글을 찾지 못해 새로 달지 않는다. 끝난 이슈면 직접 닫는다. 자동으로 닫으려면 이슈를 닫았다가 다시 열고 완료 근거를 새로 쓴다"
 
-type Evidence = { reason: string; rev: BodyRevision; source: Login }
+// pr 은 근거가 PR 본문일 때의 번호다
+type Evidence = { reason: string; rev: BodyRevision; source: Login; pr?: number }
 // closed 는 코디네이터에게 알릴 줄이다. approval 은 쓰기 권한자가 이슈에 달면 근거가 인정되는 댓글이다
 export type CloseResult = { closed: string } | { hold: string; approval?: string }
 export type CanWrite = (login: string) => Promise<boolean>
@@ -54,7 +56,7 @@ export function evidenceOf(proof: IssueProof, slug: string, key: string): Eviden
     const rev = revision(pr)
     // 머지 뒤에 고친 본문은 머지할 때 확인한 글이 아니다
     if (completesIssue(pr.body, slug) !== key || !later(rev.at) || !later(pr.mergedAt) || Date.parse(rev.at) > Date.parse(pr.mergedAt)) continue
-    found.push({ reason: `머지된 PR #${pr.number} 가 이 이슈를 모두 끝냈다고 적었습니다.`, rev, source: sourceOf(pr, (body, before) => insertedCompletion(body, before, slug)) })
+    found.push({ reason: `머지된 PR #${pr.number} 가 이 이슈를 모두 끝냈다고 적었습니다.`, rev, source: sourceOf(pr, (body, before) => insertedCompletion(body, before, slug)), pr: pr.number })
   }
   return found
 }
@@ -126,8 +128,13 @@ async function close(repo: string, key: string, budget: Pick<RefreshBudget, "que
   const idOf = (one: Evidence) => `${one.rev.id}@${one.rev.at}`
   const found = evidenceOf(proof, issue.repo, key).filter((one) => !used.has(idOf(one)))
   if (!found.length) return { hold: "다시 연 뒤에 쓴 완료 근거가 없다" }
-  const kept = await trusted(proof, found, canWrite)
-  if (!kept.length) return { hold: "쓰기 권한이 있는 사람의 근거인지 확인하지 못했다", approval: approvalText(found[0].rev) }
+  const accepted = await trusted(proof, found, canWrite)
+  if (!accepted.length) return { hold: "쓰기 권한이 있는 사람의 근거인지 확인하지 못했다", approval: approvalText(found[0].rev) }
+  // 되돌린 PR 은 근거에서 뺀다
+  const prs = accepted.flatMap((one) => one.pr ?? [])
+  const stateOf = prs.length ? await checkReverts(target.featureRepo, issue.repo, prs, budget.query) : null
+  const kept = accepted.filter((one) => one.pr === undefined || stateOf?.(one.pr) === "standing")
+  if (!kept.length) return { hold: "완료를 적은 PR 이 되돌려졌거나 되돌려졌는지 확인하지 못했다" }
 
   // 댓글을 달기 전에 표지를 적는다. 응답을 놓치면 다음 회차가 이 표지로 찾는다
   const again = (data.closures[key].again ??= {})
