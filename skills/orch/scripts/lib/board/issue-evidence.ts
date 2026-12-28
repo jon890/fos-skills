@@ -17,6 +17,7 @@ import {
 } from "../../core/issue-text.ts"
 import { claimText, issueClaimLock, judgeClaims, parseMarker, sameSide } from "../distribution/claims.ts"
 import { lockFile } from "../distribution/handoff-records.ts"
+import { withGhCaller } from "../github/gh-caller.ts"
 import { readIssueProof, type Doc, type IssueProof, type Login } from "../github/issue-proof.ts"
 import { Deferred, lockBefore, Refused, type RefreshBudget } from "../github/refresh-budget.ts"
 import { autoClose, closeTarget, readIssues, writeIssues } from "./issues.ts"
@@ -167,8 +168,9 @@ async function close(repo: string, key: string, budget: Pick<RefreshBudget, "que
     if (mine[0].body !== text && (await budget.rest(["-X", "PATCH", `${comments}/${mine[0].id}`, "-f", `body=${text}`])).status !== 200) return { hold: "완료 댓글을 고치지 못했다" }
   }
 
-  // 닫기 직전에 모두 다시 확인한다. 조건을 걸어 닫는 API 가 없어, 이 조회와 닫기 사이에 사람이 고친 것은 막지 못한다
-  const same = await readIssueProof(issue.repo, issue.number, budget.query).then(
+  // 닫기 직전에 모두 다시 확인한다. 조건을 걸어 닫는 API 가 없어, 이 조회와 닫기 사이에 사람이 고친 것은 막지 못한다.
+  // 댓글을 단 뒤라 이미 시작한 일이다. 자동 회차도 다른 서비스의 몫 때문에 쉬지 않는다. 쉬면 바뀌지 않은 이슈에 바뀌었다는 댓글이 남는다
+  const same = await withGhCaller("board close issue", () => readIssueProof(issue.repo, issue.number, budget.query)).then(
     (now) => fingerprint(now, token) === fingerprint(proof, token),
     () => false,
   )

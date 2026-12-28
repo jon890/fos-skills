@@ -10,7 +10,7 @@ import { launchRunner } from "../../tests/fixtures/launch-worker-run.ts"
 import { withLocker } from "../lib/flock.ts"
 import { run, withRun, type AsyncRunner } from "../lib/proc.ts"
 import { retryLaunchWaits } from "../loop/steps/launch-queue.ts"
-import { REPLAY_ID } from "../lib/launch/launch-queue.ts"
+import { REPLAY_ID, TAKES_OVER } from "../lib/launch/launch-queue.ts"
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { delimiter, dirname, join } from "node:path"
@@ -247,6 +247,9 @@ function state(values: Record<string, unknown>): void {
 const result = (code = 0, stdout = "", stderr = "") => ({ code, stdout, stderr, timedOut: false })
 const evaluate = launchRunner(() => result(127))
 
+// 실제 띄우기를 부를 때마다 받은 TAKES_OVER
+let takenOver: (string | null)[] = []
+
 const execute: AsyncRunner = (argv, opts = {}) => {
   if (argv[2] === LAUNCH) return launchInProcess(argv.slice(3), { ...opts, env: { ...process.env, ...opts.env }, asyncRunner: execute })
   if (process.env.LAUNCH_WORKER && argv[2] === process.env.LAUNCH_WORKER) {
@@ -254,6 +257,7 @@ const execute: AsyncRunner = (argv, opts = {}) => {
     const called = ["launcher", ...args].join(" ")
     appendFileSync(log, `${called}\n`)
     if (args.includes("--preflight")) return Promise.resolve(result(Number(process.env.FAKE_PREFLIGHT_CODE ?? "0"), process.env.FAKE_PREFLIGHT_OUT ?? "PREFLIGHT-OK\n"))
+    takenOver.push((opts.env ?? {})[TAKES_OVER] ?? null)
     const output = process.env.FAKE_LAUNCH_OUT
     return Promise.resolve(result(Number(process.env.FAKE_LAUNCH_CODE ?? "0"), output ? `${output}\n` : ""))
   }
@@ -470,6 +474,18 @@ describe("띄우기 전 확인", () => {
     const r = await relaunch(["--working-ack", "사용자가 모델을 바꾸라고 했다"])
     assert.equal(r.code, 0, r.out)
     assert.match(r.stdout, /^working-ack: 사용자가 모델을 바꾸라고 했다$/m)
+  })
+
+  test("돌던 worker 를 끄고 띄우면 자리를 이어받는다고 알리고, 이미 끝난 worker 면 알리지 않는다", async () => {
+    writeSpec("claude", "claude-opus-5-5", "medium")
+    takenOver = []
+    await relaunchFake("거부: 한 번 실패한다", 1)
+    // 이미 끈 뒤라 상태는 abandoned 지만, 다시 부르면 그 자리를 이어받는다
+    await relaunchFake("LAUNCH-QUEUED w1 기다린다", 0)
+    rmSync(holdFile())
+    state({ dispatches: { ctx_old: { runId: "run_1", taskId: "task_1", status: "failed", terminal: "term_old" } }, task: "failed" })
+    await relaunchFake("LAUNCH-QUEUED w2 기다린다", 0)
+    assert.deepEqual(takenOver, ["1", "1", null])
   })
 
   test("codex 에 없는 모델은 abandon 전에 거부한다", async () => {

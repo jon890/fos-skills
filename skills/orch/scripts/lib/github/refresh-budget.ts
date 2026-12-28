@@ -8,10 +8,13 @@ import { locked } from "../flock.ts"
 import { outside } from "./outside.ts"
 import type { RunResult } from "../proc.ts"
 import { splitHeaders } from "./gh-etag.ts"
-import { activeMark, headerResetAt, HEADER_SHARE, leastRemaining, machineAccountKey, machineGhDir, markUntil, rateLimitOutput, readBudget, readMarks } from "./gh-rate-limit.ts"
+import { queryKind, readOnly } from "./gh-budget.ts"
+import { recordResponse, reserveHold } from "./gh-counters.ts"
+import { activeMark, headerResetAt, HEADER_SHARE, leastRemaining, machineAccountKey, machineGhDir, markUntil, rateLimitOutput, readBudget, readMarks, reservedLine } from "./gh-rate-limit.ts"
 
 export const HOUR = 3600000
-const HOST = "github.com"
+// 호출 한도를 끈 GitHub Enterprise 서버에서 자체 상한(1%)을 셈하는 기준이다. github.com 의 기본 GraphQL 한도와 같게 둔다
+const UNLIMITED_BASE = 5000
 
 export type Page = { data?: Record<string, unknown>; errors?: { path?: unknown[]; type?: string; message?: string }[] }
 
@@ -63,13 +66,28 @@ const MANUAL_GONE_MS = 5000
 // 자동 회차는 다음 틱에야 다시 묻는다. 사람이 그 틱까지 기다리면 시한을 넘기므로 먼저 보낸다. 자동 회차의 순서는 그대로 남는다
 const turn = (queue: Waiting[], now: number) => (queue.find((e) => e.manual && now - e.at < MANUAL_GONE_MS) ?? queue.find((e) => !e.manual))?.id
 
+// 몫을 남기려고 쉴 수 있는 조회. asked 는 같은 조회를 알아보는 값이다(gh-counters.ts 의 ReserveQuery)
+type Read = { kind: string; asked: unknown }
+const GRAPHQL_KIND = "api graphql"
+
 export type RestAnswer = { status: number; body: unknown }
 export type RefreshBudget = ReturnType<typeof refreshBudget>
 
-// wait 이 참이면 다른 저장소가 조회하는 동안 시한까지 차례를 기다린다. 사람이 부른 회차만 준다
-export function refreshBudget(repo: string, id: string, deadline: number, begin: () => void, root = machineGhDir(), clock = Date.now, wait = false, pause: (ms: number) => Promise<unknown> = sleep) {
+// wait 이 참이면 다른 저장소가 조회하는 동안 시한까지 차례를 기다린다. 사람이 부른 회차만 준다.
+// 호출 한도는 호스트마다 다르므로 장부도 host 마다 나눈다
+export function refreshBudget(
+  repo: string,
+  id: string,
+  deadline: number,
+  begin: () => void,
+  root = machineGhDir(),
+  clock = Date.now,
+  wait = false,
+  pause: (ms: number) => Promise<unknown> = sleep,
+  host = "github.com",
+) {
   mkdirSync(root, { recursive: true, mode: 0o700 })
-  const file = join(root, "refresh-github.com.json")
+  const file = join(root, "refresh-" + host + ".json")
   const account = machineAccountKey(process.env)
   const stats = { graphql: 0, points: 0, rest: 0 }
   let started = false
@@ -81,11 +99,11 @@ export function refreshBudget(repo: string, id: string, deadline: number, begin:
     return ms
   }
 
-  // 호출 하나를 예약하고 보낸다. send 는 장부 잠금 안에서 요청 하나를 보내고 결과를 해석한다
-  async function reserved<T>(resource: Resource, points: number, shape: string, send: (book: Ledger, entry: Entry, save: () => void) => T): Promise<T> {
+  // 호출 하나를 예약하고 보낸다. send 는 장부 잠금 안에서 요청 하나를 보내고 결과를 해석한다. read 는 다른 서비스의 몫을 남기려고 쉴 수 있는 조회이고 쓰기에는 없다
+  async function reserved<T>(resource: Resource, points: number, shape: string, read: Read | null, send: (book: Ledger, entry: Entry, save: () => void) => T): Promise<T> {
     for (;;) {
       try {
-        return await lockBefore(file + ".lock", deadline, () => attempt(resource, points, shape, send), clock)
+        return await lockBefore(file + ".lock", deadline, () => attempt(resource, points, shape, read, send), clock)
       } catch (error) {
         if (!wait || started || !(error instanceof Busy) || clock() + MANUAL_POLL_MS >= deadline) throw error
         await pause(MANUAL_POLL_MS)
@@ -93,14 +111,14 @@ export function refreshBudget(repo: string, id: string, deadline: number, begin:
     }
   }
 
-  function attempt<T>(resource: Resource, points: number, shape: string, send: (book: Ledger, entry: Entry, save: () => void) => T): T {
+  function attempt<T>(resource: Resource, points: number, shape: string, read: Read | null, send: (book: Ledger, entry: Entry, save: () => void) => T): T {
     const now = clock()
     left()
     const book: Ledger = existsSync(file) ? parseLedger(readFileSync(file, "utf8")) : { entries: [], queue: [], pause: 0, last: 0, blocked: [] }
     const save = () => writeFileAtomic(file, JSON.stringify(book), { mode: 0o600 })
     book.entries = book.entries.filter((e) => now - e.at < HOUR)
     book.queue = book.queue.filter((e) => now - e.at < (e.manual ? MANUAL_GONE_MS : 180000))
-    if (book.pause > now || book.blocked.includes(shape) || ["graphql", "core"].some((r) => activeMark(readMarks(root), account, HOST, r, now))) throw new Deferred("GitHub 조회 중단 표시")
+    if (book.pause > now || book.blocked.includes(shape) || ["graphql", "core"].some((r) => activeMark(readMarks(root), account, host, r, now))) throw new Deferred("GitHub 조회 중단 표시")
     if (!started) {
       const mine = book.queue.find((e) => e.id === id && !!e.manual === wait)
       if (!mine) book.queue.push({ id, at: now, ...(wait ? { manual: true as const } : {}) })
@@ -111,7 +129,14 @@ export function refreshBudget(repo: string, id: string, deadline: number, begin:
       }
       book.queue = book.queue.filter((e) => e.id !== id)
     }
-    const shared = leastRemaining(readBudget(root, account, HOST, now), readBudget(root, account, HOST, now, HEADER_SHARE), now)
+    // 자동 회차의 조회만 쉰다. 사람이 부른 새로 고침과 쓰기는 보낸다
+    const reserve = (sending: boolean) => read && reserveHold(root, { account, host, resource, kind: read.kind, showsHead: true, asked: [repo, read.asked] }, now, sending)
+    const hold = reserve(false)
+    if (hold) {
+      save()
+      throw new Deferred(reservedLine(hold))
+    }
+    const shared = leastRemaining(readBudget(root, account, host, now), readBudget(root, account, host, now, HEADER_SHARE), now)
     const seen = observed[resource]
     if (!seen || seen.reset * 1000 <= now || now - observedAt >= 60000) {
       const known = shared[resource]
@@ -119,7 +144,7 @@ export function refreshBudget(repo: string, id: string, deadline: number, begin:
       else {
         // 한도 확인은 어느 한도도 쓰지 않는다
         stats.rest++
-        observed = answer(book, save, () => outside().refreshPage(null, repo, left())).resources ?? {}
+        observed = answer(book, save, () => outside().refreshPage(null, repo, left(), host)).resources ?? {}
       }
       observedAt = now
     }
@@ -132,9 +157,16 @@ export function refreshBudget(repo: string, id: string, deadline: number, begin:
       save()
       throw new Deferred("시간당 예산 또는 남은 한도 부족")
     }
+    // 알려 준 시각 뒤의 한 번은 시간당 예산까지 통과해 보낼 때만 쓴다
+    reserve(true)
     const entry: Entry = { at: clock(), points, account, limit: budget.limit, ...tag(resource) }
     book.entries.push(entry)
     return send(book, entry, save)
+  }
+
+  const counted = (kind: string, response: RunResult): RunResult => {
+    recordResponse(root, account, host, kind, response.stdout, clock())
+    return response
   }
 
   // 요청을 보내기 직전에 장부를 저장하고, 한도 거절이면 모든 회차를 멈춘다. 응답 본문의 JSON 을 돌려준다
@@ -163,7 +195,7 @@ export function refreshBudget(repo: string, id: string, deadline: number, begin:
   }
 
   function answer(book: Ledger, save: () => void, request: () => RunResult) {
-    const { page, code } = sent(
+    const { page, head, code } = sent(
       book,
       save,
       request,
@@ -173,6 +205,9 @@ export function refreshBudget(repo: string, id: string, deadline: number, begin:
         !!page?.errors?.some((e) => e.type === "RATE_LIMITED" || rateLimitOutput(e.message ?? "")) ||
         (!page?.data && !!rateLimitOutput(body)),
     )
+    if (host !== "github.com" && /^HTTP\/\S+ 404/.test(head) && /rate limiting is not enabled/i.test(String((page as { message?: unknown } | null)?.message))) {
+      return { resources: { graphql: { limit: UNLIMITED_BASE, remaining: UNLIMITED_BASE, reset: (clock() + HOUR) / 1000 } } }
+    }
     const errors: Page["errors"] = page?.errors
     if (!page || (code !== 0 && !page.data)) {
       const scope = errors?.some((e) => e.type === "INSUFFICIENT_SCOPES")
@@ -183,10 +218,18 @@ export function refreshBudget(repo: string, id: string, deadline: number, begin:
 
   const query = (text: string, shape: string, connections: number): Promise<Page> => {
     const points = Math.max(1, Math.ceil(connections / 100)) + 1
-    return reserved("graphql", points, shape, (book, entry, save) => {
+    return reserved("graphql", points, shape, { kind: GRAPHQL_KIND, asked: shape }, (book, entry, save) => {
       stats.graphql++
-      const page = answer(book, save, () => outside().refreshPage(text, repo, left()))
+      const page = answer(book, save, () => counted(GRAPHQL_KIND, outside().refreshPage(text, repo, left(), host)))
       const rate = page.data?.rateLimit
+      // GitHub Enterprise 는 호출 한도를 끌 수 있다. 그때 rate_limit 은 404 이고 본문의 rateLimit 은 null 이라 예약한 값을 그대로 센다.
+      // 헤더에는 한도 값이 남아 다른 조회가 공유하면 rate_limit 을 부르지 않으므로, null 만 보고 받는다
+      if (host !== "github.com" && rate === null) {
+        stats.points += points
+        save()
+        left()
+        return page
+      }
       if (!Number.isSafeInteger(rate?.cost) || rate.cost < 0) throw new Error("GitHub 조회 비용 미확인")
       entry.points = rate.cost
       stats.points += rate.cost
@@ -204,15 +247,17 @@ export function refreshBudget(repo: string, id: string, deadline: number, begin:
   }
 
   // REST 한 번을 예약해 보낸다. 쓰기도 이 함수로 보낸다. 상태 코드가 없는 응답은 결과를 모르므로 던진다
-  const rest = (args: readonly string[]): Promise<RestAnswer> =>
-    reserved("core", 1, "rest", (book, _entry, save) => {
+  const rest = (args: readonly string[]): Promise<RestAnswer> => {
+    const call = ["api", ...args]
+    const kind = queryKind(call)
+    return reserved("core", 1, "rest", readOnly(call) ? { kind, asked: args } : null, (book, _entry, save) => {
       stats.rest++
       const statusOf = (head: string) => Number(/^HTTP\/\S+ (\d{3})/.exec(head)?.[1])
       // 성공한 응답에는 이슈나 댓글의 글이 들어 있어 본문에서 한도 문구를 찾지 않는다. 잠긴 이슈처럼 권한 때문에 받은 403 은 그 호출만 실패다
       const { page, head } = sent(
         book,
         save,
-        () => outside().refreshRest(args, repo, left()),
+        () => counted(kind, outside().refreshRest(args, repo, left())),
         ({ head, body, stderr }) => {
           const status = statusOf(head)
           if (status < 400) return false
@@ -223,5 +268,6 @@ export function refreshBudget(repo: string, id: string, deadline: number, begin:
       if (!status) throw new Error("GitHub 응답을 확인하지 못했다")
       return { status, body: page }
     })
+  }
   return { query, rest, stats }
 }

@@ -4,6 +4,8 @@ import { afterEach, beforeEach } from "node:test"
 import { test } from "../../../tests/helpers/command-test.ts"
 import { fixture, launch, PR } from "../../../tests/fixtures/routing-fakes.ts"
 import { withGitHub } from "../github/port.ts"
+import { setMemoryReserve } from "../../../tests/fixtures/github-memory-model.ts"
+import { withGhCaller } from "../github/gh-caller.ts"
 import { closedPrs } from "./closed-prs.ts"
 import { recordRouting } from "./routing-log.ts"
 
@@ -56,3 +58,12 @@ for (const method of ["repos.info", "pulls.closedByHeads", "pulls.list"] as cons
     assert.equal(got.failed.size, 0)
   })
 }
+
+test("다른 서비스의 몫을 남기려고 쉬는 동안에는 한도처럼 멈추고 브랜치의 실패로 남기지 않는다", (t) => {
+  t.after(() => setMemoryReserve(null))
+  setMemoryReserve({ until: Date.now() + 60_000 })
+  const got = withGhCaller("loop sweepRuns", read)
+  assert.equal(got.limited, true)
+  assert.equal(got.failed.size, 0)
+  assert.equal(got.found.size, 0)
+})

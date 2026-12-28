@@ -22,6 +22,8 @@ import {
   DEFAULT_SESSION_KEEP_DAYS,
   DEFAULT_SLOT_MAX,
   DEFAULT_UNATTENDED_WORKER_MAX,
+  DEFAULT_WORK_OFF_AT,
+  DEFAULT_WORK_PERSONAL_MAX,
   DEFAULT_WORKER_MAX,
   minMemProblem,
   machineSectionProblems,
@@ -75,6 +77,15 @@ export function cloudSettings(): CloudSettings {
     weeklyLimit: values.weekly_limit ?? DEFAULT_CLOUD_WEEKLY_LIMIT,
     deadlineMin: values.deadline_min ?? DEFAULT_CLOUD_DEADLINE_MIN,
   }
+}
+
+// 출근 모드의 시각과 상한, 회사 저장소를 알아보는 목록. split 은 목록이 하나라도 있는지다. 절이 틀리면 ConfigError 를 던진다
+export type WorkSettings = { offAt: string; personalMax: number; hosts: string[]; paths: string[]; split: boolean }
+
+export function workSettings(): WorkSettings {
+  const values = loadMachineSection("work") ?? {}
+  const { hosts = [], paths = [] } = values
+  return { offAt: values.off_at ?? DEFAULT_WORK_OFF_AT, personalMax: values.personal_max ?? DEFAULT_WORK_PERSONAL_MAX, hosts, paths, split: hosts.length + paths.length > 0 }
 }
 
 function capacity(key: keyof Capacity, fallback: number): number {

@@ -9,7 +9,7 @@ import { APPROVAL } from "./config-keys.ts"
 import { DISTRIBUTE_MACHINE_KEYS, machineDistributeProblems } from "./distribute.ts"
 import { isObject } from "./json.ts"
 
-export const MACHINE_SECTIONS: readonly string[] = ["capacity", "distribute", "machine", "cloud", "limits", "issues", "approval"]
+export const MACHINE_SECTIONS: readonly string[] = ["capacity", "distribute", "machine", "cloud", "limits", "work", "issues", "approval"]
 export const CAPACITY_KEYS: readonly string[] = ["slot_max", "worker_max", "open_cpu", "close_cpu", "min_mem", "launch_cpu", "grow_interval_sec"]
 export const DEFAULT_SLOT_MAX = 4
 export const DEFAULT_WORKER_MAX = 10
@@ -17,6 +17,7 @@ export const DEFAULT_WORKER_MAX = 10
 export const DEFAULT_UNATTENDED_WORKER_MAX = 3
 export const MACHINE_KEYS: readonly string[] = ["unattended", "session_keep_days", "disk_free_gb"]
 export const CLOUD_KEYS: readonly string[] = ["account", "max", "waiting_max", "weekly_limit", "deadline_min", "codex"]
+export const LIMITS_KEYS: readonly string[] = ["codex_weekly", "github_rest_reserve", "github_graphql_reserve"]
 export const DEFAULT_CLOUD_MAX = 2
 export const DEFAULT_CLOUD_WAITING_MAX = 12
 export const DEFAULT_CLOUD_WEEKLY_LIMIT = 80
@@ -29,6 +30,11 @@ export const DEFAULT_MIN_MEM = 35
 // 0 으로 두어 메모리 보호가 꺼지는 실수를 막는 최솟값
 export const MIN_MEM_FLOOR = 5
 export const DEFAULT_GROW_INTERVAL_SEC = 120
+export const WORK_KEYS: readonly string[] = ["off_at", "personal_max", "hosts", "paths"]
+export const DEFAULT_WORK_OFF_AT = "19:00"
+export const DEFAULT_WORK_PERSONAL_MAX = 3
+// 하루 안의 시각 HH:MM. `orch work on --until` 도 같은 형식을 받는다
+export const CLOCK = /^(?:[01]\d|2[0-3]):[0-5]\d$/
 // 0~100 의 수를 받는 키. 나머지는 양의 안전한 정수다
 const PERCENT_KEYS: readonly string[] = ["open_cpu", "close_cpu", "launch_cpu"]
 
@@ -37,7 +43,8 @@ const KEYS: Record<string, readonly string[]> = {
   distribute: DISTRIBUTE_MACHINE_KEYS,
   machine: MACHINE_KEYS,
   cloud: CLOUD_KEYS,
-  limits: ["codex_weekly"],
+  limits: LIMITS_KEYS,
+  work: WORK_KEYS,
   issues: ["auto_close"],
   approval: Object.keys(APPROVAL),
 }
@@ -88,6 +95,9 @@ export function machineSectionProblems(raw: unknown, section: string): string[] 
       } else if (section === "machine") {
         const problem = machineKeyProblem(key, value)
         if (problem) found.push(problem)
+      } else if (section === "work" && key !== "personal_max") {
+        const problem = workKeyProblem(key, value)
+        if (problem) found.push(problem)
       } else if (section === "issues") {
         if (typeof value !== "boolean") found.push(`issues.${key}: true 나 false 여야 한다`)
       } else if (section === "cloud" && key === "codex") {
@@ -110,7 +120,7 @@ export function machineSectionProblems(raw: unknown, section: string): string[] 
           found.push("cloud.codex: 양의 정수 max와 repos의 저장소별 env, account를 확인한다")
       } else if (section === "cloud" && key === "account") {
         if (typeof value !== "string" || !/^[\w-]+$/.test(value)) found.push("cloud.account: Orca 의 Claude 계정 id 여야 한다")
-      } else if (section === "limits" || (section === "cloud" && key === "weekly_limit") || (section === "capacity" && PERCENT_KEYS.includes(key))) {
+      } else if ((section === "limits" && key === "codex_weekly") || (section === "cloud" && key === "weekly_limit") || (section === "capacity" && PERCENT_KEYS.includes(key))) {
         if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 100) found.push(`${section}.${key}: 0 이상 100 이하의 수여야 한다`)
       } else if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) found.push(`${section}.${key}: 양의 정수여야 한다`)
     }
@@ -130,6 +140,14 @@ function machineKeyProblem(key: string, value: unknown): string | null {
     return free ? null : "machine.disk_free_gb: 0 이상의 수여야 한다"
   }
   return null
+}
+
+// work 절의 키 하나. 통과면 null. 경로는 켠 폴더에 따라 뜻이 달라지지 않게 절대 경로와 ~/ 만 받는다
+function workKeyProblem(key: string, value: unknown): string | null {
+  if (key === "off_at") return typeof value === "string" && CLOCK.test(value) ? null : "work.off_at: 19:00 처럼 HH:MM 이어야 한다"
+  const entry = key === "hosts" ? /^[a-z\d](?:[a-z\d.-]*[a-z\d])?$/i : /^(?:~\/|\/).*\S$/
+  if (Array.isArray(value) && value.every((one) => typeof one === "string" && entry.test(one))) return null
+  return key === "hosts" ? "work.hosts: git.example.com 같은 호스트 이름의 목록이어야 한다" : "work.paths: / 나 ~/ 로 시작하는 폴더 경로의 목록이어야 한다"
 }
 
 // 메모리 기준의 범위. 없으면 문제가 아니다

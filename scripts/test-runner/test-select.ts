@@ -111,8 +111,11 @@ const STRUCTURAL_CHECKS: StructuralCheck[] = [
   { path: /^skills\/orch\/hooks\/.+\.ts$/, tests: ["github-port-static", "help-limits"].map((name) => `${STRUCTURE_DIR}${name}.spec.ts`) },
   // 스크립트 옆에 둔 검사 가운데 묶음 폴더나 명령 표의 스크립트를 모두 읽는 것.
   { path: /^skills\/orch\/scripts\/.+\.ts$/, tests: ["bundle", "commands", "spec/spec"].map((name) => `skills/orch/scripts/lib/${name}.spec.ts`) },
-  // 같은 폴더를 훑되 테스트는 빼고 읽는 것. 알림 이름, 설정 검사표를 불러오는 곳, 커밋으로 거르는 CI 조회를 찾는다.
-  { path: /^skills\/orch\/scripts\/.+(?<!\.spec)\.ts$/, tests: ["lib/help/notices", "core/config-schema", "queue/merge-queue"].map((name) => `skills/orch/scripts/${name}.spec.ts`) },
+  // 같은 폴더를 훑되 테스트는 빼고 읽는 것. 알림 이름, 설정 검사표를 불러오는 곳, 커밋으로 거르는 CI 조회, 자동인지 정하지 않은 GitHub 조회의 이름을 찾는다.
+  {
+    path: /^skills\/orch\/scripts\/.+(?<!\.spec)\.ts$/,
+    tests: ["lib/help/notices", "lib/github/gh-caller", "core/config-schema", "queue/merge-queue"].map((name) => `skills/orch/scripts/${name}.spec.ts`),
+  },
   // 확장자 없는 실행 파일은 경로 후보로 세지 않는다.
   { path: /^skills\/orch\/scripts\/lib\/guard\/[^/.]+$/, tests: ["skills/orch/scripts/lib/guard/guard.spec.ts"] },
   // 상태 폴더 경로를 직접 만드는 코드를 찾는 검사.

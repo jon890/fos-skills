@@ -7,6 +7,7 @@ import type { Rule } from "../../lib/output.ts"
 import { emit } from "../../lib/output.ts"
 import type { RunResult } from "../../lib/proc.ts"
 import { NO_LIMIT_MS, run, stopping } from "../../lib/proc.ts"
+import { noteGhPoll } from "../../lib/github/gh-caller.ts"
 import { ghBudgetSlowdown } from "../../lib/github/gh.ts"
 import { resumeSpread, slowdownLine } from "../../lib/github/gh-rate-limit.ts"
 import { restReleasing } from "../../lib/state-layout.ts"
@@ -66,6 +67,8 @@ export function resumeDelay(stepContext: StepContext): number {
 }
 
 export async function nap(stepContext: StepContext, seconds: number): Promise<void> {
+  // 쉰 뒤의 확인은 기다리며 되풀이하는 확인이다(steps/update.ts 의 withGhPolling 안에서만 뜻이 있다)
+  noteGhPoll()
   const sleep = Math.min(seconds, stepContext.waitLeft?.() ?? Infinity)
   stepContext.slept?.(sleep)
   const clear = sleep > 0 && stepContext.sleepScale > 0 ? stepContext.recordWait?.() : undefined

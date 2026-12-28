@@ -22,17 +22,26 @@ export type UpdateAnswer = "none" | "wait" | "go"
 
 // 빠른 틱의 결과를 다룬 뒤 할 일. move-state 와 rest 는 이번 틱의 마지막 일이고, 부모는 그 뒤 쉬었다가 다음 틱을 돈다.
 // 쓰지 못한 결과(unsaved)가 있으면 무엇보다 먼저 다시 쓰기를 기다린다. 새 루프도 loop.json 을 읽어 이어받으므로 느린 틱을 기다린 뒤에도 다시 본다.
-// update 는 decide 의 답이고 아직 묻지 않았으면 null 이다
+// update 는 decide 의 답이고 아직 묻지 않았으면 null 이다.
+// 기다리는 사이 끝내는 중이 됐으면(stopping) 넘기지 않는다. 넘기면 사용자가 멈춘 루프가 새 버전으로 다시 뜬다.
+// 기다리는 사이 runsStep 이 끝낼 루프가 됐어도 넘기지 않는다. 이번 틱을 쉰 것으로 마치면 다음 틱 전에 끝난다
 export function afterTickStep(s: {
   once: boolean
+  stopping: boolean
   unsaved: boolean
   slowRunning: boolean
   update: UpdateAnswer | null
-}): "end" | "wait-save" | "judge-update" | "wait-slow" | "hand-over" | "move-state" | "rest" {
+  hadRuns: boolean
+  runs: number
+}): "end" | "stop" | "wait-save" | "judge-update" | "wait-slow" | "hand-over" | "move-state" | "rest" {
   if (s.once) return "end"
+  if (s.stopping) return "stop"
   if (s.unsaved) return "wait-save"
   if (s.update === null) return "judge-update"
-  if (s.update === "go") return s.slowRunning ? "wait-slow" : "hand-over"
+  if (s.update === "go") {
+    if (s.slowRunning) return "wait-slow"
+    return runsStep(s) === "end" ? "rest" : "hand-over"
+  }
   // 상태 옮기기는 도는 틱도, 스스로 다시 뜰 일도 없을 때만 한다
   return s.update === "none" && !s.slowRunning ? "move-state" : "rest"
 }

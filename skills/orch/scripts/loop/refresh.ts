@@ -3,6 +3,7 @@ import { existsSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { boardPath } from "../lib/board/board-file.ts"
 import { due, refreshStore } from "../lib/board/refresh-state.ts"
+import { withGhCaller } from "../lib/github/gh-caller.ts"
 import { BUSY_EXIT } from "../lib/github/refresh-budget.ts"
 import { RunDeadline, runAsync, withRunDeadline } from "../lib/proc.ts"
 
@@ -53,5 +54,5 @@ export function refreshWatcher(repo: string, log: (text: string) => void, check 
 
 if (import.meta.main) {
   const { main } = await import("../board/board-refresh.ts")
-  process.exitCode = await main(process.argv.slice(2), true)
+  process.exitCode = await withGhCaller("board auto-refresh", () => main(process.argv.slice(2), true))
 }
