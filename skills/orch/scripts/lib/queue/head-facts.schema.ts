@@ -15,8 +15,7 @@ export type StoredHeadFacts = Record<string, HeadFacts>
 
 const texts = (value: unknown): value is string[] => Array.isArray(value) && value.every((one) => typeof one === "string")
 
-const isFile = (row: unknown): row is HeadFile =>
-  isObject(row) && typeof row.filename === "string" && typeof row.status === "string" && (row.previous_filename === undefined || typeof row.previous_filename === "string")
+const isFile = (row: unknown): row is HeadFile => isObject(row) && typeof row.filename === "string" && typeof row.status === "string"
 
 const isRun = (run: unknown): run is HeadRunFact => isObject(run) && typeof run.event === "string" && typeof run.workflow === "number"
 

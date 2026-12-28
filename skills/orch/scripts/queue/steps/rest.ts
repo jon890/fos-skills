@@ -386,7 +386,7 @@ export function restReads(state: StepState, wait: (seconds: number) => Promise<v
         const found = current()
         return found && restCommits(state, n, found, count, fresh)
       },
-      files: () => knownFiles(state, restRepo(state), () => fileRows(state, n)),
+      files: () => knownFiles(state, restRepo(state)),
     },
   }
 }
@@ -411,9 +411,8 @@ export function restFiles(state: StepState, n: string): ReturnType<typeof pullRe
 
 // 겹침을 볼 경로. 이름을 바꾼 파일은 옛 경로도 넣는다. 읽지 못한 행이 있으면 null 이다. fresh 면 기억한 목록을 쓰지 않는다
 export function restPaths(state: StepState, n: string, fresh = false): string[] | null {
-  const read = () => fileRows(state, n)
-  const known: HeadFile[] | null = !fresh && state.pr?.n === n ? knownFiles(state, restRepo(state), read) : null
-  const rows = known ?? read()
+  const known: HeadFile[] | null = !fresh && state.pr?.n === n ? knownFiles(state, restRepo(state)) : null
+  const rows = known ?? fileRows(state, n)
   if (!rows?.every((row) => isObject(row) && str(row.filename))) return null
   return (rows as Json[]).flatMap((row) => [str(row.filename), str(row.previous_filename)]).filter(Boolean)
 }

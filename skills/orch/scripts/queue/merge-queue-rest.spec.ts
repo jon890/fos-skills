@@ -12,7 +12,7 @@ import { callIn, shell } from "../../tests/helpers/queue-world.ts"
 import type { MemoryReviews } from "../../tests/fixtures/github-memory-model.ts"
 import type { Done } from "../../tests/helpers/queue-world.ts"
 import { withGitHub } from "../lib/github/port.ts"
-import type { RunResult } from "../lib/proc.ts"
+import type { RunOptions, RunResult } from "../lib/proc.ts"
 import { main as batchCheckMain } from "./batch-check.ts"
 import { main as gateMain } from "./gate.ts"
 import { main as queueMain } from "./merge_queue.ts"
@@ -326,7 +326,7 @@ function setup(t: TestContext, prs: Record<string, Pr>, config: Json = {}, host?
   }
   for (const key of ["ORCH_DIR", "GH", "GH_REPO", "GH_HOST"]) delete env[key]
   const commands: Record<string, () => void> = {}
-  const bins = { git: (argv: string[]) => world.git(argv), bash: shell(commands) }
+  const bins = { git: (argv: string[], _opts?: RunOptions): RunResult => world.git(argv), bash: shell(commands) }
   const call = (main: (argv: string[]) => Promise<number>, args: string[]) => callIn(() => withGitHub(world, () => main(["--repo", dir, ...args])), env, bins)
   return {
     world,
@@ -336,6 +336,7 @@ function setup(t: TestContext, prs: Record<string, Pr>, config: Json = {}, host?
     batchCheck: (...args: string[]): Promise<Done> => call(batchCheckMain, args),
     call,
     env,
+    bins,
     dir,
   }
 }
@@ -1563,39 +1564,40 @@ describe("HEAD 가 정하는 값을 여러 PR 에 한 번에 읽는다", () => {
     assert.deepEqual(reads, { ...NONE, batch: 1 })
   })
 
-  test("이름을 바꾼 파일이 있는 PR 은 옛 경로를 REST 로 한 번 읽어 기억하고, 다른 HEAD 의 목록이면 기억하지 않고 부를 때마다 한 번씩 읽는다", async (t) => {
+  test("이름을 바꾼 파일이 있는 PR 은 판정마다 REST 로 읽어 옛 경로까지 가려내고, 그 목록을 기억하지 않는다", async (t) => {
     const c = batchWorld(t)
-    c.world.fileRows = (row) => (row.n === 3 ? rename(row) : row.files.map((filename) => ({ filename, status: "modified" })))
-    assert.equal((await checked(c, ...names)).files, 1)
-    assert.equal((await checked(c, ...names)).files, 0)
-    const stale = batchWorld(t)
-    stale.world.fileRows = (row) => (row.n === 3 ? rename(row, "0".repeat(40)) : row.files.map((filename) => ({ filename, status: "modified" })))
+    const kept = [{ ...rename(c.world.rows.get("3")!)[0], previous_filename: "docs/a.md" }]
+    const risky = [{ ...kept[0], previous_filename: "src/auth/login.ts" }]
+    // PR 의 기준 브랜치를 잠시 바꿨다 되돌린 것과 같다. HEAD 와 기준 커밋은 앞뒤로 같고 목록만 다르다
+    let third = kept
+    c.world.fileRows = (row) => (row.n === 3 ? third : row.files.map((filename) => ({ filename, status: "modified" })))
+    const before = await checked(c, ...names)
     // 겹침과 판정이 한 번씩 읽는다
-    assert.equal((await checked(stale, ...names)).files, 2)
-    assert.equal((await checked(stale, ...names)).files, 2)
+    assert.equal(before.files, 2)
+    assert.doesNotMatch(before.stdout, /login\.ts/)
+    third = risky
+    const after = await checked(c, ...names)
+    assert.equal(after.files, 2)
+    assert.match(after.stdout, /3 .*src\/auth\/login\.ts/)
   })
 
-  test("파일 목록을 REST 로 읽는 사이 PR 의 기준 브랜치가 바뀌었으면 그 목록을 기억하지 않는다", async (t) => {
+  test("기준 브랜치의 커밋을 묻는 git 이 답하지 않으면 짧게 끊고 REST 로 읽으며, PR 마다 다시 기다리지 않는다", async (t) => {
     const c = batchWorld(t)
-    let reads = 0
-    c.world.fileRows = (row) => (row.n === 3 ? rename(row) : row.files.map((filename) => ({ filename, status: "modified" })))
-    // 목록을 읽자마자 기준 브랜치가 움직인 것과 같다
-    c.world.before = (method, args) => {
-      if (method === "pulls.files" && String(args[1]) === "3" && ++reads === 1) c.world.landed.push(["modules/other/a.ts"])
+    const { stdout, ...normal } = await checked(batchWorld(t), ...names)
+    assert.equal(normal.files, 0)
+    const asked: RunOptions[] = []
+    const git = c.bins.git
+    c.bins.git = (argv, opts) => {
+      if (!argv.includes("ls-remote")) return git(argv, opts)
+      asked.push(opts ?? {})
+      return { code: 1, stdout: "", stderr: "", timedOut: true }
     }
-    await checked(c, ...names)
-    c.world.landed.pop()
-    assert.ok((await checked(c, ...names)).files > 0, "앞 목록을 쓰지 않는다")
-  })
-
-  test("위험 경로에서 밖으로 옮긴 파일은 기억한 목록에서도 옛 경로로 가려낸다", async (t) => {
-    const c = batchWorld(t)
-    c.world.fileRows = (row) => (row.n === 3 ? [{ ...rename(row)[0], previous_filename: "src/auth/login.ts" }] : row.files.map((filename) => ({ filename, status: "modified" })))
-    const first = await checked(c, ...names)
-    const again = await checked(c, ...names)
-    assert.match(first.stdout, /3 .*src\/auth\/login\.ts/)
-    assert.equal(again.stdout, first.stdout)
-    assert.equal(again.files, 0)
+    const got = await checked(c, ...names)
+    assert.equal(got.stdout, stdout)
+    assert.equal(got.files, COUNT * 2)
+    assert.equal(asked.length, 1)
+    assert.ok(asked[0].timeoutMs! <= 10_000)
+    assert.equal(asked[0].env?.GIT_TERMINAL_PROMPT, "0")
   })
 
   test(`마이그레이션 설정이 있는 큐가 PR ${COUNT}개를 머지할 때, 머지 직전에는 기억한 값을 쓰지 않고 PR 과 파일을 새로 읽는다`, async (t) => {

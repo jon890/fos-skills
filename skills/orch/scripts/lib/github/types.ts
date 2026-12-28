@@ -63,7 +63,7 @@ export type PrNode = Record<string, unknown>
 // PR 의 HEAD 가 정하는 값(pr-queries.ts 의 headFactsQuery). 모두 한 응답에서 읽었다.
 // files 는 REST 의 파일 목록과 같은 이름으로 맞춘 것이고, 100개를 넘거나 이름을 바꾼 파일이 있으면 null 이다. GraphQL 에는 옛 경로가 없다.
 // commits 는 PR 의 최근 커밋이고 마지막이 HEAD 다. runs 는 HEAD 의 Actions 실행 번호에서 그 실행의 event 와 워크플로 번호로 간다
-export type HeadFile = { filename: string; status: string; previous_filename?: string }
+export type HeadFile = { filename: string; status: string }
 export type HeadRunFact = { event: string; workflow: number }
 export type HeadFacts = { head: string; base: string; baseSha: string; files: HeadFile[] | null; commits: string[]; runs: Record<string, HeadRunFact> }
 // 대시보드 제목 조회의 열쇠. 숫자는 PR 번호, 글은 열린 PR 의 head 브랜치다
