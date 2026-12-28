@@ -31,6 +31,7 @@ import { main as killByName } from "./block-kill-by-name.ts"
 import { main as reviewCapComment } from "./block-review-cap-comment.ts"
 import { main as sharedPrBody } from "./block-shared-pr-body.ts"
 import { main as toolResults } from "./block-tool-results.ts"
+import { main as unapproved } from "./block-unapproved.ts"
 import { main as unqueuedHeavy } from "./block-unqueued-heavy.ts"
 import { main as workerDone } from "./block-worker-done.ts"
 import { main as workerTerminalSend } from "./block-worker-terminal-send.ts"
@@ -68,6 +69,7 @@ const MAINS: Record<string, (readInput: () => string) => number | Promise<number
   "block-gh-poll.ts": ghPoll,
   "block-codex-exec.ts": codexExec,
   "block-codex-wake.ts": codexWake,
+  "block-unapproved.ts": unapproved,
 }
 
 // 규칙마다 걸리는 명령과, 비슷하지만 걸리지 않는 명령
@@ -181,6 +183,11 @@ const CASES: Record<string, { deny: string[]; pass: string[] }> = {
     deny: [`orca orchestration send --to dispatch:${DISPATCH} --body hi`, "cd /x && $ORCA orchestration reply --id msg_q --body hi"],
     pass: ["orca orchestration send --to run:r --body hi", "orca orchestration reply --id msg_other --body hi", "echo orca orchestration send --to dispatch:x"],
   },
+  // 어떤 명령인지는 아래 before 가 쓰는 설정이 정한다. 이 터미널은 worker 라 승인이 있어도 막힌다
+  "block-unapproved.ts": {
+    deny: ["chat send --room 1 --text hi", "cd /x && chat send --room 1", "A=1 cloud deploy run api", "bash -c 'chat send --room 1'"],
+    pass: ["chat list", "chat send --room 1 --dry-run", "echo 'chat send --room 1'", "cloud deploy status"],
+  },
 }
 
 let fx: Fixture
@@ -192,7 +199,7 @@ before(() => {
   const orch = join(fx.repo, ".orch")
   const spec = join(orch, "spec.md")
   mkdirSync(orch, { recursive: true })
-  writeFileSync(join(orch, "config.json"), JSON.stringify({ heavy: { require_slot: ["^\\./heavy-check(\\s|$)"], light: ["--version$"] } }))
+  writeFileSync(join(orch, "config.json"), JSON.stringify({ heavy: { require_slot: ["^\\./heavy-check(\\s|$)"], light: ["--version$"] }, approval: { commands: ["chat send", "cloud deploy run"] } }))
   writeFileSync(spec, "허락: PR 을 연다.")
   const launches = join(orch, "state", "launched-workers")
   mkdirSync(launches, { recursive: true })
@@ -365,6 +372,7 @@ const LONG: Record<string, Long[]> = {
   "block-codex-exec.ts": [...NESTED, ...of("{ ", "env ")],
   "block-direct-merge.ts": [...of("1", ")", "((", "( ", "cd a;"), { each: (i) => `cd d${i};`, count: 40 }],
   "block-unqueued-heavy.ts": [...NESTED, ...of("{ ", ["${x:-", "}"], "env --watch ")],
+  "block-unapproved.ts": [...NESTED, ...of("{ ", "env ", "cd a;", "function f { ", "chat list;", "chat --a b ", "chat send --room 1;"), { each: () => "bash -c 'chat list';", count: 9_000 }],
   // 백틱이 섞이면 바깥에서 읽은 명령 치환을 `sh -c` 의 글에서 다시 읽는다. 답을 기억하지 않으면 겹마다 두 배가 된다
   "block-kill-by-name.ts": [...NESTED, { unit: ['sh -c "$(echo `ls`; ', ')"'], count: 24 }, ...of("| a", "! ", "env ", "nohup ", "function f { ")],
   "block-tool-results.ts": [...NESTED, ...of("x=$x$x;", "{ "), { unit: ['x="$(sh -c "$(', ')")"'], count: 40 }],
@@ -481,6 +489,40 @@ describe("bash-gate 의 실패 처리", () => {
   })
 })
 
+describe("승인을 쓰는 규칙(last)", () => {
+  const on: BashRule[] = [
+    { file: "last.ts", needs: () => true, last: () => true },
+    { file: "deny.ts", needs: () => true },
+  ]
+  const silent: RuleResult = { code: 0, stdout: "", stderr: "" }
+
+  test("다른 규칙이 거절하면 부르지 않고, 모두 통과시킨 뒤에만 부른다", async () => {
+    const order: string[] = []
+    const run =
+      (other: RuleResult): RunRule =>
+      (file) => {
+        order.push(file)
+        return Promise.resolve(file === "deny.ts" ? other : silent)
+      }
+    const denied = await gate(inputOf("ls"), { rules: on, run: run({ code: 0, stdout: denyText("막는다"), stderr: "" }) })
+    assert.equal(reasonOf(denied.stdout), "막는다")
+    assert.deepEqual(order.splice(0), ["deny.ts"])
+    assert.deepEqual(await gate(inputOf("ls"), { rules: on, run: run(silent) }), silent)
+    assert.deepEqual(order, ["deny.ts", "last.ts"])
+  })
+
+  test("켜진 폴더에서 실패하거나 시간을 넘기면 거절하고, 꺼진 폴더에서는 다른 규칙처럼 막지 않는 오류로 알린다", async () => {
+    const off: BashRule[] = [{ file: "last.ts", needs: () => true, last: () => false }]
+    const failures: RunRule[] = [() => Promise.resolve({ code: 1, stdout: "", stderr: "TypeError: x\n" }), () => new Promise(() => {})]
+    for (const run of failures) {
+      const got = await gate(inputOf("ls"), { rules: on.slice(0, 1), run, limitMs: 20 })
+      assert.equal(got.code, 0)
+      assert.match(reasonOf(got.stdout), /사용자 승인 기록을 확인하는 규칙이 끝나지 않아 막았다/)
+      assert.deepEqual({ ...(await gate(inputOf("ls"), { rules: off, run, limitMs: 20 })), stderr: "" }, { code: 1, stdout: "", stderr: "" })
+    }
+  })
+})
+
 describe("bash-gate 의 등록", () => {
   const HOOKS = import.meta.dirname
 
@@ -497,8 +539,8 @@ describe("bash-gate 의 등록", () => {
     assert.deepEqual(Object.keys(CASES), files)
   })
 
-  test("훅의 제한 시간이 규칙의 제한 시간보다 3초 넘게 길다", () => {
+  test("훅의 제한 시간이 규칙의 제한 시간 둘(먼저 도는 규칙과 last)보다 3초 넘게 길다", () => {
     const { hooks } = JSON.parse(readFileSync(join(HOOKS, "hooks.json"), "utf8"))
-    assert.ok(hooks.PreToolUse[0].hooks[0].timeout * 1000 > RULE_LIMIT_MS + 3_000)
+    assert.ok(hooks.PreToolUse[0].hooks[0].timeout * 1000 >= 2 * RULE_LIMIT_MS + 3_000)
   })
 })

@@ -14,10 +14,14 @@ import { createRequire } from "node:module"
 import { dirname, join, resolve } from "node:path"
 import { workFolderName } from "../../scripts/lib/work-folder.ts"
 import type { shortPolls } from "../block-gh-poll.ts"
+import type { gatedCalls } from "../block-unapproved.ts"
 import type { unqueuedHeavy } from "../block-unqueued-heavy.ts"
+import { approvalSettings, sessionDirs } from "./approval-config.ts"
 
-// text 는 searchText 가 만든 글, command 는 원문, cwd 는 명령이 도는 폴더다
-export type BashRule = { file: string; needs: (text: string, command: string, cwd: string) => boolean }
+// text 는 searchText 가 만든 글, command 는 원문, cwd 는 명령이 도는 폴더다.
+// last 가 있는 규칙은 다른 규칙이 모두 통과시킨 뒤에 돈다. 통과시키면서 기록을 쓰는 규칙이라, 다른 규칙이 막을 명령에 쓰지 않게 한다.
+//     그 규칙이 실패하거나 시간을 넘기면, last 가 참으로 답하는 폴더(규칙이 켜진 곳)에서는 통과 대신 거절한다
+export type BashRule = { file: string; needs: (text: string, command: string, cwd: string) => boolean; last?: (cwd: string) => boolean }
 
 // 이보다 긴 명령은 정규식이 예외로 끝날 수 있어 낱말을 보지 않고 모든 규칙에 넘긴다(예외를 거절로 바꾸는 규칙이 있다)
 const LONG_COMMAND = 200_000
@@ -116,6 +120,23 @@ function needsGhPoll(text: string, command: string, cwd: string): boolean {
   }
 }
 
+// 어떤 명령인지 설정이 정한다. 설정 파일 둘만 읽고 실행 파일 이름이 없으면 끝낸다. cd 는 다른 저장소의 설정을 볼 수 있어 판정을 그대로 부른다
+function needsUnapproved(text: string, command: string, cwd: string): boolean {
+  try {
+    if (!/cd|pushd/.test(command)) {
+      const { shapes, problems } = approvalSettings(sessionDirs(cwd))
+      if (problems.length === 0 && !shapes.some(([program]) => text.includes(program))) return false
+    }
+    const rule = createRequire(import.meta.url)("../block-unapproved.ts") as { gatedCalls: typeof gatedCalls }
+    const { calls, problems } = rule.gatedCalls(command, cwd)
+    return calls.length > 0 || problems.length > 0
+  } catch {
+    return true
+  }
+}
+
+const approvalOn = (cwd: string): boolean => approvalSettings(sessionDirs(cwd)).shapes.length > 0
+
 export const BASH_RULES: readonly BashRule[] = [
   { file: "block-cross-mac.ts", needs: needsCrossMac },
   { file: "block-shared-pr-body.ts", needs: all(/gh/, /pr/, /create|new|edit/, /-[defw]*F|--body-file/) },
@@ -137,6 +158,7 @@ export const BASH_RULES: readonly BashRule[] = [
   { file: "block-gh-poll.ts", needs: needsGhPoll },
   { file: "block-codex-exec.ts", needs: all(/codex/) },
   { file: "block-codex-wake.ts", needs: all(/orchestration/, /send|reply/) },
+  { file: "block-unapproved.ts", needs: needsUnapproved, last: approvalOn },
 ]
 
 // 원문, 따옴표와 역슬래시를 뺀 글 두 벌을 이어 낸다. 줄 잇기는 규칙마다 공백으로 바꾸거나 지우므로 둘 다 둔다
@@ -145,14 +167,24 @@ function searchText(command: string): string {
   return [command, unquoted(command.replaceAll("\\\n", " ")), unquoted(command.replaceAll("\\\n", ""))].join("\n")
 }
 
+// 명령이 도는 폴더. 입력을 읽지 못하면 훅의 작업 폴더다
+export function inputFolder(input: string): string {
+  try {
+    const { cwd } = JSON.parse(input) as { cwd?: unknown }
+    if (typeof cwd === "string") return cwd
+  } catch {
+    // 아래의 폴더로 본다
+  }
+  return process.cwd()
+}
+
 // 훅 입력 글에서 돌려야 할 규칙을 목록 순서대로 고른다. 평소 꼴의 Bash 입력이 아니면 판단을 규칙에 맡겨 모두 돌린다
 export function matchingRules(input: string, rules: readonly BashRule[] = BASH_RULES): readonly BashRule[] {
   let command: unknown
-  let cwd = process.cwd()
+  const cwd = inputFolder(input)
   try {
-    const data = JSON.parse(input) as { cwd?: unknown; tool_name?: unknown; tool_input?: { command?: unknown } }
+    const data = JSON.parse(input) as { tool_name?: unknown; tool_input?: { command?: unknown } }
     if (data.tool_name === "Bash") command = data.tool_input?.command
-    if (typeof data.cwd === "string") cwd = data.cwd
   } catch {
     return rules
   }

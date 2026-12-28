@@ -9,15 +9,16 @@
 // 결과를 모으는 방법(훅을 따로 등록했을 때 Claude Code 가 하는 일과 같다):
 //     거절이 하나면 그 규칙의 출력을 그대로 낸다. 여럿이면 거절 하나에 안내 글을 규칙 순서대로 모두 담는다.
 //     규칙이 RULE_LIMIT_MS 를 넘기면 끄고 그 출력은 버린다. 다른 규칙의 거절은 그대로 낸다.
+//     승인을 쓰는 규칙(last)은 나머지가 모두 통과시킨 뒤에 돈다. 규칙이 켜진 폴더에서 이 규칙이 실패하거나 시간을 넘기면 거절한다.
 //     거절이 없고 실패한 규칙이 있으면 stderr 와 0 이 아닌 종료 코드를 낸다. Claude Code 는 오류를 보이고 명령을 막지 않는다.
-//     hooks.json 의 제한 시간은 RULE_LIMIT_MS 에 기동과 정리 시간을 더한 값보다 길어야 한다(bash-gate.spec.ts 가 본다).
+//     hooks.json 의 제한 시간은 RULE_LIMIT_MS 둘(먼저 도는 규칙과 last)에 기동과 정리 시간을 더한 값보다 길어야 한다(bash-gate.spec.ts 가 본다).
 
 import type { spawn } from "node:child_process"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { isMain } from "../../../modules/kit/is-main.ts"
 import { markClaudeSession } from "../scripts/lib/machine/session-version.ts"
-import { BASH_RULES, matchingRules, type BashRule } from "./lib/bash-rules.ts"
+import { BASH_RULES, inputFolder, matchingRules, type BashRule } from "./lib/bash-rules.ts"
 
 // 규칙 하나의 제한 시간. 훅을 따로 등록했을 때의 timeout 과 같다
 export const RULE_LIMIT_MS = 10_000
@@ -73,10 +74,19 @@ function denialOf(stdout: string): string | null {
   }
 }
 
+const denyJson = (reason: string) => JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } }) + "\n"
+const FAILED = "orch: 사용자 승인 기록을 확인하는 규칙이 끝나지 않아 막았다. 같은 명령을 다시 부른다. "
+
 export type GateOptions = { rules?: readonly BashRule[]; run?: RunRule; limitMs?: number }
 
 export async function gate(input: string, { rules = BASH_RULES, run = spawnRule, limitMs = RULE_LIMIT_MS }: GateOptions = {}): Promise<RuleResult> {
-  const results = await Promise.all(matchingRules(input, rules).map((rule) => runLimited(rule.file, input, run, limitMs)))
+  const picked = matchingRules(input, rules)
+  const results = await Promise.all(picked.filter((rule) => !rule.last).map((rule) => runLimited(rule.file, input, run, limitMs)))
+  for (const { file, last } of picked) {
+    if (!last || results.some(({ stdout }) => denialOf(stdout) !== null)) continue
+    const result = await runLimited(file, input, run, limitMs)
+    results.push(result.code !== 0 && last(inputFolder(input)) ? { code: 0, stdout: denyJson(`${FAILED}${result.stderr.trim().split("\n")[0]}`), stderr: result.stderr } : result)
+  }
   const stderr = results.map((result) => result.stderr).join("")
   const denials = results.flatMap(({ stdout }) => {
     const reason = denialOf(stdout)
@@ -84,8 +94,7 @@ export async function gate(input: string, { rules = BASH_RULES, run = spawnRule,
   })
   if (denials.length === 1) return { code: 0, stdout: denials[0].stdout, stderr }
   if (denials.length > 1) {
-    const decision = { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: denials.map(({ reason }) => reason).join("\n\n") }
-    return { code: 0, stdout: JSON.stringify({ hookSpecificOutput: decision }) + "\n", stderr }
+    return { code: 0, stdout: denyJson(denials.map(({ reason }) => reason).join("\n\n")), stderr }
   }
   return { code: results.find((result) => result.code !== 0)?.code ?? 0, stdout: results.map((result) => result.stdout).join(""), stderr }
 }

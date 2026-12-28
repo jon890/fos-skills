@@ -33,10 +33,8 @@
 // 사전 확인(lib/bash-rules.ts)이 unqueuedHeavy 를 훅 프로세스에서 바로 부른다. 그래서 여기서는 git 을 띄우지 않고 파일만 읽고, 무거운 import 는 main 안에서 한다.
 
 import { existsSync, readFileSync } from "node:fs"
-import { homedir } from "node:os"
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path"
-import { repoIdOf } from "../scripts/lib/multi-mac/session-repo.ts"
-import { workFolderName } from "../scripts/lib/work-folder.ts"
+import { resolve } from "node:path"
+import { configOf, expandHome } from "./lib/repo-config.ts"
 import { ASSIGNMENT, layers, programName } from "../scripts/core/shell-args.ts"
 import { directRun, heredocBody, hookInvocation, MAX_PATH, type Heredoc } from "./shell-text.ts"
 
@@ -522,21 +520,6 @@ function rulesFrom(value: unknown): RegExp[] {
     if (typeof source !== "string") throw new TypeError("문자열이 아니다")
     return new RegExp(source)
   })
-}
-
-const expandHome = (path: string) => (path === "~" || path.startsWith("~/") ? join(homedir(), path.slice(1)) : path)
-
-// dir 가 속한 저장소의 주 checkout 과 설정 파일. 저장소가 아니면 null 이다
-function configOf(dir: string): { root: string; file: string } | null {
-  const common = repoIdOf(dir)
-  if (common === null || basename(common) !== ".git") return null
-  const root = dirname(common)
-  const configured = process.env.ORCH_DIR
-  const orch = configured ? resolve(root, expandHome(configured)) : join(root, workFolderName())
-  const rel = relative(root, orch)
-  // 다른 저장소를 맡은 worker 의 ORCH_DIR 이 이 저장소의 설정을 바꾸지 않게 한다
-  const inside = rel !== ".." && !rel.startsWith("../") && !isAbsolute(rel)
-  return { root, file: join(inside ? orch : join(root, workFolderName()), "config.json") }
 }
 
 function rulesOf(dir: string): Rules | null {
