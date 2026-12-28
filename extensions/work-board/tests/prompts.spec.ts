@@ -64,8 +64,26 @@ test("오늘 시작 요청문은 전날 미룬 결정과 아침 확인 목록을
   assert.match(lines[2], /^2\. .*orch cleanup handoff --apply/)
 })
 
+test("오늘 시작 요청문은 남은 결정을 네 개씩 끝까지 묻고 답마다 바로 비우며, 묻지 않을 것은 결정 필요에서 뺀다", () => {
+  const first = START_PROMPT.split("\n")[1]
+  for (const text of [
+    "이미 정했거나 내가 직접 할 일은 묻지 말고",
+    "orch board mark <항목> <줄>",
+    "orch board set <항목> wait",
+    "같은 주제끼리 묶어 AskUserQuestion 으로 네 개씩, 남은 것이 없을 때까지",
+    '답을 받을 때마다 orch board answer <항목> [<줄>...] --text "<내 답>"',
+    "다음 날로 넘기지 말고 오늘 다시",
+  ]) {
+    assert.ok(first.includes(text), text)
+  }
+})
+
+test("요청문은 보드를 고치려고 플러그인의 board.ts 경로를 찾게 하지 않는다", () => {
+  for (const prompt of [START_PROMPT, DECIDE_PROMPT, NIGHT_PROMPT, WRAPUP_PROMPT, FEEDBACK_PROMPT]) assert.doesNotMatch(prompt, /board\.ts/)
+})
+
 test("정할 것 묻기 요청문은 결정 모으기, 질문, 보드와 worker 반영을 담는다", () => {
-  for (const text of ["결정 필요(decide)", "AskUserQuestion", "(Recommended)", "board.ts mark", "orch worker send"]) {
+  for (const text of ["결정 필요(decide)", "AskUserQuestion", "(Recommended)", "orch board answer <항목>", "orch worker send"]) {
     assert.ok(DECIDE_PROMPT.includes(text), text)
   }
 })
@@ -129,6 +147,12 @@ test("오늘 마무리 요청문은 밤새 이어 가기, 대신 결정과 기�
     lines.slice(1, 9).map((line) => line.slice(0, 3)),
     ["1. ", "2. ", "3. ", "4. ", "5. ", "6. ", "7. ", "8. "],
   )
+})
+
+test("오늘 마무리 요청문은 지금대로 둘 것은 대신 정한 결정으로 적고, 덧붙이는 질문은 있는 항목에 넣게 한다", () => {
+  const third = NIGHT_PROMPT.split("\n")[3]
+  assert.match(third, /^3\. .*권장안이 「지금대로 두기」 인 것은 묻는 목록에 올리지 말고 2번처럼 대신 정한 결정으로/)
+  assert.match(third, /이미 있는 질문에 덧붙이는 것은 새 항목을 만들지 말고 그 항목에/)
 })
 
 test("오늘 마무리 요청문은 정할 것 묻기를 보내지 않은 대화에서도 막힘과 자동 알림 규칙을 그대로 담는다", () => {
