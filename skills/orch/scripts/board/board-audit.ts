@@ -157,7 +157,7 @@ export type AuditReader = Pick<Reader, "refs" | "heads" | "read" | "readHeads"> 
 
 export function audit(repo: string, file: string, reader: AuditReader, now: Date): { report: AuditReport; plans: Plan[] } {
   const items = readBoard(file).filter((item) => item.status !== "done")
-  const activity = activityRepo(repo, items)
+  const activity = activityRepo(repo, items, { board: file })
   const settles = statusItems(repo, file, items)
   const local = new Set(itemsOfRepo(repo, file, items).map((item) => String(item.id)))
   const links = followLinks(repo)
