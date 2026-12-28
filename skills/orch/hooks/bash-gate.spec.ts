@@ -372,7 +372,7 @@ const LONG: Record<string, Long[]> = {
   "block-codex-exec.ts": [...NESTED, ...of("{ ", "env ")],
   "block-direct-merge.ts": [...of("1", ")", "((", "( ", "cd a;"), { each: (i) => `cd d${i};`, count: 40 }],
   "block-unqueued-heavy.ts": [...NESTED, ...of("{ ", ["${x:-", "}"], "env --watch ")],
-  "block-unapproved.ts": [...NESTED, ...of("{ ", "env ", "cd a;", "function f { ", "chat list;", "chat --a b ", "chat send --room 1;"), { each: () => "bash -c 'chat list';", count: 9_000 }],
+  "block-unapproved.ts": [...NESTED, ...of("{ ", "env ", "cd .;", "function f { ", "chat list;", "chat --a b ", "chat send --room 1;"), { each: () => "bash -c 'chat list';", count: 9_000 }],
   // 백틱이 섞이면 바깥에서 읽은 명령 치환을 `sh -c` 의 글에서 다시 읽는다. 답을 기억하지 않으면 겹마다 두 배가 된다
   "block-kill-by-name.ts": [...NESTED, { unit: ['sh -c "$(echo `ls`; ', ')"'], count: 24 }, ...of("| a", "! ", "env ", "nohup ", "function f { ")],
   "block-tool-results.ts": [...NESTED, ...of("x=$x$x;", "{ "), { unit: ['x="$(sh -c "$(', ')")"'], count: 40 }],
@@ -519,6 +519,24 @@ describe("승인을 쓰는 규칙(last)", () => {
       assert.equal(got.code, 0)
       assert.match(reasonOf(got.stdout), /사용자 승인 기록을 확인하는 규칙이 끝나지 않아 막았다/)
       assert.deepEqual({ ...(await gate(inputOf("ls"), { rules: off, run, limitMs: 20 })), stderr: "" }, { code: 1, stdout: "", stderr: "" })
+    }
+  })
+})
+
+describe("옮겨 간 저장소에서 승인 확인의 실패", () => {
+  const rule = BASH_RULES.filter(({ file }) => file === "block-unapproved.ts")
+  const failures: RunRule[] = [() => Promise.resolve({ code: 1, stdout: "", stderr: "TypeError: x\n" }), () => new Promise(() => {})]
+  const at = (command: string, cwd: string) => JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command }, cwd })
+
+  test("옮겨 간 저장소만 켰어도 규칙이 실패하거나 시간을 넘기면 거절하고, 꺼진 저장소로 옮기면 막지 않는다", async () => {
+    const plain = join(fx.root, "plain")
+    mkdirSync(join(plain, ".git"), { recursive: true })
+    for (const run of failures) {
+      const got = await gate(at(`cd ${fx.repo} && chat send --room 1`, plain), { rules: rule, run, limitMs: 20 })
+      assert.equal(got.code, 0)
+      assert.match(reasonOf(got.stdout), /끝나지 않아 막았다/)
+      const off = await gate(at(`cd ${plain} && chat send --room 1`, plain), { rules: rule.map((one) => ({ ...one, needs: () => true })), run, limitMs: 20 })
+      assert.deepEqual({ ...off, stderr: "" }, { code: 1, stdout: "", stderr: "" })
     }
   })
 })

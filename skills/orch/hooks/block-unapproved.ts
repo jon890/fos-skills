@@ -13,7 +13,8 @@
 //     skip_options 의 옵션(`--dry-run`, `--help`)이 있으면 통과한다.
 //     맞는 승인이 있으면 그 승인에 쓴 시각을 적고 통과시킨다. 명령 하나에 승인 하나를 쓴다. 인정하는 승인과 기한은 core/approvals.ts 의 runGrant 다.
 //     명령이 실패해도 승인은 돌아오지 않는다. 실패로 보여도 이미 올라갔을 수 있어, 같은 글이 두 번 올라가는 것보다 다시 묻는 쪽을 고른다(스펙 DECISION28).
-//     반복문이나 함수 안의 명령은 승인이 있어도 거부한다. 승인 하나로 여러 번 돌 수 있다.
+//     반복문, 함수, trap 안의 명령은 승인이 있어도 거부한다. 승인 하나로 여러 번 돌 수 있다.
+//     걸린 명령(MAX_CALLS)이나 cd 로 옮긴 폴더(MAX_FOLDERS)가 상한을 넘으면 다 보지 못하므로 거부하고, 나눠 부르게 한다.
 //     승인 파일을 읽거나 쓰지 못하면 거부한다. 판정 중의 예외와 시간 초과도 거부다(시간 초과는 진입점 bash-gate.ts 가 거부로 바꾼다).
 //
 // worker: worker 터미널은 승인을 쓰지 못한다(스펙 DECISION4, DECISION21). 지시서의 permissions 가 이미 허락한 GitHub 동작만 통과하고, 나머지는 코디네이터에게 묻게 한다.
@@ -46,23 +47,23 @@ const STATE_WAIT_MS = 1_000
 const MAX_FOLDERS = 20
 const MAX_CALLS = 50
 
-// repeated 는 반복문이나 함수 안이라 여러 번 돌 수 있는가다
+// repeated 는 반복문, 함수, trap 안이라 여러 번 돌 수 있는가다
 type Found = GatedCall & { repeated: boolean }
 
-// 앞선 cd 가 글자 그대로 적은 폴더들. 차례로 옮겨 간 것으로 읽는다
-function movedFolders(lexer: Lexer | null, cwd: string): string[] {
-  const folders: string[] = []
+// 앞선 cd 가 글자 그대로 적은 폴더들. 차례로 옮겨 간 것으로 읽는다. cut 은 상한을 넘어 다 보지 못했는가다
+function movedFolders(lexer: Lexer | null, cwd: string): { folders: Set<string>; cut: boolean } {
+  const folders = new Set<string>()
   let now = cwd
   for (const { words } of lexer?.commands ?? []) {
-    if (folders.length >= MAX_FOLDERS) break
     const { at } = commandAt(words)
     if (words[at]?.text !== "cd" && words[at]?.text !== "pushd") continue
     const target = words.slice(at + 1).find(({ text }) => !text.startsWith("-"))
     if (!target || !lexer || (!target.text.startsWith("~") && !literalAt(lexer.src, target.start))) continue
     now = resolve(now, expandHome(target.text))
-    folders.push(now)
+    if (folders.size >= MAX_FOLDERS && !folders.has(now)) return { folders, cut: true }
+    folders.add(now)
   }
-  return folders
+  return { folders, cut: false }
 }
 
 const FUNCTION = /(?<![=$])\([ \t]*\)|(?:^|[\s;&|{(])function[ \t]/
@@ -174,29 +175,37 @@ function scriptOf(words: Word[], at: number, script: Word | null): { text: Word;
   return text && { text, parts }
 }
 
+// scan.cut 은 상한을 넘어 다 보지 못했는가다
+type Scan = { settings: ApprovalSettings; scripts: Scripts; known: Map<Lexer, Found[]>; cut: boolean }
+
 // 글 하나에서 실행되는 명령 가운데 꼴에 맞는 것. 같은 글을 `sh -c` 로 두 번 돌리면 두 번 낸다
-function callsIn(lexer: Lexer | null, settings: ApprovalSettings, scripts: Scripts, known: Map<Lexer, Found[]>): Found[] {
+function callsIn(lexer: Lexer | null, scan: Scan): Found[] {
   if (!lexer) return []
-  const before = known.get(lexer)
+  const { settings } = scan
+  const before = scan.known.get(lexer)
   if (before) return before
   const found: Found[] = []
-  known.set(lexer, found)
+  scan.known.set(lexer, found)
   const { src } = lexer
   const exported: Word[] = []
   let inLoop: ((start: number) => boolean) | null = null
   const repeats = (start: number) => (inLoop ??= loopsOf(lexer))(start)
   for (const { words } of lexer.commands) {
-    if (found.length >= MAX_CALLS) break
+    if (found.length >= MAX_CALLS) {
+      scan.cut = true
+      break
+    }
     const at = programAt(words)
     exported.push(...exportsOf(words, at))
     const { starts, script } = layersOf(words, at)
     const again = scriptOf(words, at, script)
-    const inside = again ? callsIn(scripts.read(again.text), settings, scripts, known) : []
+    const inside = again ? callsIn(scan.scripts.read(again.text), scan) : []
     if (again && inside.length > 0) {
       const outer = assignmentsOf([...exported, ...words.slice(0, words.indexOf(again.parts[0]))], src)
       // 바깥 셸이 글 안의 변수를 먼저 펼치면 안쪽 낱말의 값을 알 수 없다
       const sure = again.parts.every((word) => literalAt(src, word.start))
-      const repeated = repeats(again.text.start)
+      // trap 은 신호가 올 때마다 돈다
+      const repeated = words[at]?.text === "trap" || repeats(again.text.start)
       found.push(...inside.map((call) => ({ ...call, env: mergeEnv(outer, call.env), literal: sure ? call.literal : 0, repeated: call.repeated || repeated })))
     }
     const start = starts.find((from) => settings.shapes.some((shape) => shapeEnd(shape, (i) => words[i]?.text, from) !== null))
@@ -212,12 +221,19 @@ function callsIn(lexer: Lexer | null, settings: ApprovalSettings, scripts: Scrip
   return found
 }
 
-// 승인이 있어야 도는 명령과 설정의 문제
-export function gatedCalls(command: string, cwd: string): { calls: Found[]; problems: string[] } {
-  const folders = /cd|pushd/.test(command) ? movedFolders(Lexer.read(command), cwd) : []
-  const settings = approvalSettings([...sessionDirs(cwd), ...folders])
-  const calls = settings.shapes.length > 0 ? callsIn(Lexer.read(command), settings, new Scripts(), new Map()) : []
-  return { calls, problems: settings.problems }
+// 이 명령에 걸리는 설정. 명령이 도는 폴더, 세션을 띄운 폴더, 명령 안에서 cd 로 옮긴 폴더의 것을 합친다.
+// 규칙이 실패했을 때 막을지 정하는 곳(lib/bash-rules.ts 의 approvalOn)도 이 범위를 쓴다. cut 은 폴더가 상한을 넘었는가다
+export function settingsFor(command: string, cwd: string): { settings: ApprovalSettings; cut: boolean } {
+  const { folders, cut } = /cd|pushd/.test(command) ? movedFolders(Lexer.read(command), cwd) : { folders: [], cut: false }
+  return { settings: approvalSettings([...sessionDirs(cwd), ...folders]), cut }
+}
+
+// 승인이 있어야 도는 명령과 설정의 문제. cut 이면 명령이나 폴더가 상한을 넘어 다 보지 못했다
+export function gatedCalls(command: string, cwd: string): { calls: Found[]; problems: string[]; cut: boolean } {
+  const { settings, cut } = settingsFor(command, cwd)
+  const scan: Scan = { settings, scripts: new Scripts(), known: new Map(), cut }
+  const calls = settings.shapes.length > 0 ? callsIn(Lexer.read(command), scan) : []
+  return { calls, problems: settings.problems, cut: scan.cut }
 }
 
 // ---- worker ----------------------------------------------------------------------------------------------------
@@ -356,6 +372,8 @@ function cardNote(file: ApprovalFile | null, call: GatedCall, grantOf: (entry: A
 
 const HEAD = (call: GatedCall) => `orch: \`${call.shape.join(" ")}\` 명령은 사용자 승인 기록이 있어야 실행한다(설정 approval.commands).`
 
+const TOO_MANY = `orch: 한 호출에서 확인할 수 있는 수(승인이 있어야 도는 명령 ${MAX_CALLS}개, cd 로 옮기는 폴더 ${MAX_FOLDERS}개)를 넘어 승인이 필요한지 다 확인하지 못해 막았다. 명령을 나눠 부른다.`
+
 // ---- 판정 ------------------------------------------------------------------------------------------------------
 
 async function decide(found: Found[], cwd: string): Promise<string | null> {
@@ -387,7 +405,7 @@ async function decide(found: Found[], cwd: string): Promise<string | null> {
   }
 
   const repeated = found.find((call) => call.repeated)
-  if (repeated) return `${HEAD(repeated)} 반복문이나 함수 안에서는 승인 하나로 여러 번 돌 수 있어 승인이 있어도 막는다. 실행할 명령을 하나씩 풀어 바로 부른다.`
+  if (repeated) return `${HEAD(repeated)} 반복문, 함수, trap 안에서는 승인 하나로 여러 번 돌 수 있어 승인이 있어도 막는다. 실행할 명령을 하나씩 풀어 바로 부른다.`
 
   const usable = (entry: ApprovalFile["entries"][number]) => !entry.terminal || !workers.has(entry.terminal)
   for (const { dir, file } of files) {
@@ -429,10 +447,11 @@ const write = (value: unknown) => new Promise<void>((done) => process.stdout.wri
 export async function main(readInput: () => string = () => readFileSync(0, "utf8")): Promise<number> {
   const invocation = hookInvocation(readInput())
   if (!invocation) return 0
-  const { calls, problems } = gatedCalls(invocation.command, invocation.cwd)
+  const { calls, problems, cut } = gatedCalls(invocation.command, invocation.cwd)
   let reason: string | null = null
   try {
-    if (calls.length > 0) reason = await decide(calls, invocation.cwd)
+    if (cut) reason = TOO_MANY
+    else if (calls.length > 0) reason = await decide(calls, invocation.cwd)
   } catch (error) {
     reason = `${HEAD(calls[0])} 승인을 확인하다 오류가 나 막았다: ${error instanceof Error ? error.message : String(error)}`
   }

@@ -15,15 +15,15 @@ import { dirname, join, resolve } from "node:path"
 import { machineConfigPath } from "../../scripts/lib/machine/machine.ts"
 import { WORK_FOLDER_NAMES } from "../../scripts/lib/work-folder.ts"
 import type { shortPolls } from "../block-gh-poll.ts"
-import type { gatedCalls } from "../block-unapproved.ts"
+import type { gatedCalls, settingsFor } from "../block-unapproved.ts"
 import type { unqueuedHeavy } from "../block-unqueued-heavy.ts"
 import type * as ApprovalCommand from "../../scripts/core/approval-command.ts"
 import type * as ApprovalConfig from "./approval-config.ts"
 
 // text 는 searchText 가 만든 글, command 는 원문, cwd 는 명령이 도는 폴더다.
 // last 가 있는 규칙은 다른 규칙이 모두 통과시킨 뒤에 돈다. 통과시키면서 기록을 쓰는 규칙이라, 다른 규칙이 막을 명령에 쓰지 않게 한다.
-//     그 규칙이 실패하거나 시간을 넘기면, last 가 참으로 답하는 폴더(규칙이 켜진 곳)에서는 통과 대신 거절한다
-export type BashRule = { file: string; needs: (text: string, command: string, cwd: string) => boolean; last?: (cwd: string) => boolean }
+//     그 규칙이 실패하거나 시간을 넘기면, last 가 참으로 답하는 명령(규칙이 켜진 폴더에서 돌거나 그리로 옮겨 가는 명령)은 통과 대신 거절한다
+export type BashRule = { file: string; needs: (text: string, command: string, cwd: string) => boolean; last?: (command: string, cwd: string) => boolean }
 
 // 이보다 긴 명령은 정규식이 예외로 끝날 수 있어 낱말을 보지 않고 모든 규칙에 넘긴다(예외를 거절로 바꾸는 규칙이 있다)
 const LONG_COMMAND = 200_000
@@ -163,16 +163,24 @@ function needsUnapproved(text: string, command: string, cwd: string): boolean {
   try {
     if (!/cd|pushd/.test(command) && approvalNames(cwd)?.some((name) => text.includes(name)) === false) return false
     const rule = createRequire(import.meta.url)("../block-unapproved.ts") as { gatedCalls: typeof gatedCalls }
-    const { calls, problems } = rule.gatedCalls(command, cwd)
-    return calls.length > 0 || problems.length > 0
+    const { calls, problems, cut } = rule.gatedCalls(command, cwd)
+    return calls.length > 0 || problems.length > 0 || cut
   } catch {
     return true
   }
 }
 
-function approvalOn(cwd: string): boolean {
-  const { approvalSettings, sessionDirs } = createRequire(import.meta.url)("./approval-config.ts") as typeof ApprovalConfig
-  return approvalSettings(sessionDirs(cwd)).shapes.length > 0
+// 이 명령에 승인 확인이 켜져 있는가. 규칙이 명령을 고를 때 본 것과 같은 폴더를 본다. 다 보지 못했으면 켜진 것으로 본다
+function approvalOn(command: string, cwd: string): boolean {
+  const load = createRequire(import.meta.url)
+  try {
+    const { settings, cut } = (load("../block-unapproved.ts") as { settingsFor: typeof settingsFor }).settingsFor(command, cwd)
+    return cut || settings.shapes.length > 0
+  } catch {
+    // 규칙 파일을 읽지 못하면 명령 안의 cd 는 따라가지 못한다
+    const { approvalSettings, sessionDirs } = load("./approval-config.ts") as typeof ApprovalConfig
+    return approvalSettings(sessionDirs(cwd)).shapes.length > 0
+  }
 }
 
 export const BASH_RULES: readonly BashRule[] = [
@@ -216,18 +224,22 @@ export function inputFolder(input: string): string {
   return process.cwd()
 }
 
-// 훅 입력 글에서 돌려야 할 규칙을 목록 순서대로 고른다. 평소 꼴의 Bash 입력이 아니면 판단을 규칙에 맡겨 모두 돌린다
-export function matchingRules(input: string, rules: readonly BashRule[] = BASH_RULES): readonly BashRule[] {
-  let command: unknown
-  const cwd = inputFolder(input)
+// Bash 명령 글. 평소 꼴의 Bash 입력이 아니면 null 이다
+export function inputCommand(input: string): string | null {
   try {
     const data = JSON.parse(input) as { tool_name?: unknown; tool_input?: { command?: unknown } }
-    if (data.tool_name === "Bash") command = data.tool_input?.command
+    const command = data.tool_name === "Bash" ? data.tool_input?.command : null
+    return typeof command === "string" ? command : null
   } catch {
-    return rules
+    return null
   }
-  if (typeof command !== "string" || command === "" || command.length > LONG_COMMAND) return rules
-  const original = command
-  const text = searchText(original)
-  return rules.filter((rule) => rule.needs(text, original, cwd))
+}
+
+// 훅 입력 글에서 돌려야 할 규칙을 목록 순서대로 고른다. 평소 꼴의 Bash 입력이 아니면 판단을 규칙에 맡겨 모두 돌린다
+export function matchingRules(input: string, rules: readonly BashRule[] = BASH_RULES): readonly BashRule[] {
+  const command = inputCommand(input)
+  if (command === null || command === "" || command.length > LONG_COMMAND) return rules
+  const cwd = inputFolder(input)
+  const text = searchText(command)
+  return rules.filter((rule) => rule.needs(text, command, cwd))
 }

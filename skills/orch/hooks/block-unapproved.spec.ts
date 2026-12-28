@@ -316,6 +316,35 @@ describe("승인이 넓게 쓰이지 않는다", () => {
     await passes(at("staging"))
   })
 
+  test("주소에 든 토큰은 거절 안내와 승인 파일에 남지 않고, 서버가 다르면 막는다", async () => {
+    const forms = [(host: string) => `API_URL='https://${host}/x?token=abcdef' ${SEND}`, (host: string) => `API_URL=https://abcdef@${host}/x ${SEND}`]
+    for (const at of forms) {
+      const denied = await denies(at("staging"))
+      assert.doesNotMatch(denied, /abcdef/)
+      await approveInChat(await follow(denied))
+      assert.doesNotMatch(readFileSync(approvalsFile(), "utf8"), /abcdef/)
+      await denies(at("prod"))
+      await passes(at("staging"))
+    }
+  })
+
+  test("trap 에 넣은 명령은 신호마다 돌 수 있어 승인이 있어도 막는다", async () => {
+    await approved("send", "chat send --room 1234")
+    for (const command of [`trap '${SEND.replaceAll("'", '"')}' USR1; sleep 5`, `trap -- "chat send --room 1234" EXIT`]) assert.match(await denies(command), /여러 번 돌 수 있어/)
+    await passes(`trap 'ls' EXIT; ${SEND}`)
+  })
+
+  test("걸린 명령이나 옮긴 폴더가 상한을 넘으면 다 보지 못했으므로 막고 나눠 부르게 한다", async () => {
+    const calls = (count: number) => Array.from({ length: count }, (_, i) => `chat send --room ${i}`).join("; ")
+    assert.doesNotMatch(await denies(calls(50)), /나눠 부른다/)
+    assert.match(await denies(`${calls(50)}; ls`), /나눠 부른다/)
+    const moves = (count: number) => Array.from({ length: count }, (_, i) => `cd /tmp/d${i}`).join("; ")
+    await passes(`${moves(20)}; ls`)
+    // 같은 폴더를 오가는 것은 한 번으로 센다
+    await passes(`${"cd /tmp/a; cd /tmp/b; ".repeat(30)}ls`)
+    assert.match(await denies(`${moves(21)}; ls`), /나눠 부른다/)
+  })
+
   test("실행 도구로 시작하는 꼴과, 실행 도구를 붙여 적은 카드도 맞춘다", async () => {
     settings({ commands: ["bash scripts/deploy.sh", "sudo systemctl restart", "chat send"] })
     for (const command of ["bash scripts/deploy.sh prod", "sudo systemctl restart web"]) {
@@ -421,6 +450,8 @@ describe("걸리는 명령과 걸리지 않는 명령", () => {
       "chat send --dry-run=$DRY",
       "chat send --dry-run=${DRY:-false}",
       "chat send --dry-run no",
+      "chat send --dry-run --dry-run=false",
+      "chat send --dry-run --text x --dry-run",
     ])
       await denies(command)
   })
