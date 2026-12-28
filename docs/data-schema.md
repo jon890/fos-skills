@@ -214,7 +214,6 @@
 | `~/.cache/orch/cloud/jobs/<작업 id>.json` | 클라우드 세션을 시작하는 스크립트에 넘기는 실행 폴더, 계정 폴더, claude 인자다. | [`cloud-job.schema.ts`](../skills/orch/scripts/lib/cloud/cloud-job.schema.ts) |
 | `~/.cache/orch/cloud/launch.lock` | 이 맥의 모든 저장소가 클라우드 동시 수를 세고 자리를 잡는 일을 한 번에 하나씩 하게 하는 잠금이다. | [`cloud-launch-lock.schema.ts`](../skills/orch/scripts/lib/cloud/cloud-launch-lock.schema.ts) |
 | `~/.cache/orch/cloud/limits.json` | 클라우드용 계정의 사용 한도를 마지막으로 읽은 값이라, Orca 가 그 계정의 값을 잊었을 때 대신 쓴다. | [`cloud-limits.schema.ts`](../skills/orch/scripts/lib/cloud/cloud-limits.schema.ts) |
-| `~/.cache/orch/cloud/repo-facts.json` | 클라우드에서 시작해도 되는지 판단할 때 읽은 저장소의 공개 여부, 소유자, 기본 브랜치를 기억해, GitHub 한도가 바닥난 동안에도 이미 확인한 저장소의 작업을 시작하게 한다. | [`cloud-repo-facts.schema.ts`](../skills/orch/scripts/lib/cloud/cloud-repo-facts.schema.ts) |
 | `~/.cache/orch/cloud/repos/<소유자>__<저장소>/` | 클라우드 세션을 시작하고 도는 세션에 글을 보낼 때 claude 를 부르는 저장소 복사본이다. | [`cloud-repos.schema.ts`](../skills/orch/scripts/lib/cloud/cloud-repos.schema.ts) |
 | `~/.cache/orch/codex-cap.json` | 마지막으로 읽은 Codex 주간 사용량과, 설정 상한(`limits.codex_weekly`)을 두고 보낸 알림을 적어 이 컴퓨터의 루프와 명령이 함께 쓴다. | [`codex-cap.schema.ts`](../skills/orch/scripts/lib/accounts/codex-cap.schema.ts) |
 | `~/.cache/orch/codex-latest.json` | `orch doctor` 가 GitHub 에서 읽은 Codex CLI 최신 버전을 적어 스킬을 열 때마다 네트워크를 부르지 않게 한다. | [`codex-latest.schema.ts`](../skills/orch/scripts/doctor/codex-latest.schema.ts) |

@@ -17,12 +17,12 @@ import { run } from "../proc.ts"
 import { apiHostname, GhRateLimit, remoteHost } from "./gh-call.ts"
 import type { BudgetResources } from "./gh-budget.schema.ts"
 import type { Slowdown } from "./gh-rate-limit.ts"
-import { BUDGET_RESOURCES, HEADER_SHARE, leastRemaining, machineAccountKey, machineGhDir, rateLimited, readBudget, recordBudget, resourcesSlowdown } from "./gh-rate-limit.ts"
+import { BUDGET_RESOURCES, HEADER_SHARE, leastRemaining, machineAccountKey, machineGhDir, readBudget, recordBudget, resourcesSlowdown } from "./gh-rate-limit.ts"
 import { failureText, github } from "./port.ts"
 import type { GhFailure } from "./port.ts"
 import type { HeadRun } from "../../core/checks.ts"
 import { parseHeadRuns } from "../../core/checks.ts"
-import type { Visibility, VisibilityAnswer } from "../private-words.ts"
+import type { Visibility } from "../private-words.ts"
 import { parseVisibility } from "../private-words.ts"
 
 // gh() 한 벌의 몸통은 lib/github/gh-call.ts 에 있다. 호출부는 지금처럼 이 파일에서 import 한다
@@ -122,25 +122,20 @@ export function ghBudgetSlowdown(cwd: string, now = Date.now()): Slowdown {
   }
 }
 
-// 저장소의 공개 여부(lib/private-words.ts 의 VisibilityAnswer). 읽지 못하면 unknown, GitHub 한도 때문이면 limited 다. repo view 라 공유 캐시를 쓴다
-export function ghRepoVisibility(cwd: string): VisibilityAnswer {
+// 저장소의 공개 여부(lib/private-words.ts 의 Visibility). 읽지 못하면 unknown 이다. repo view 라 공유 캐시를 쓴다
+export function ghRepoVisibility(cwd: string): Visibility {
   const got = github().repos.info(null, "visibility", { cwd })
-  if (!got.ok) return rateLimited(failureText(got.failure)) ? "limited" : "unknown"
-  return parseVisibility((got.value as { visibility?: unknown } | null)?.visibility)
+  return got.ok ? parseVisibility((got.value as { visibility?: unknown } | null)?.visibility) : "unknown"
 }
 
-// 저장소의 공개 여부, 소유자, 기본 브랜치를 `gh api repos/<slug>` 한 번으로 읽는다. 공유 캐시를 쓴다. 읽지 못하면 visibility 가 unknown 이고, 호출이 실패했으면 failure 에 실패 종류가 있다. limited 는 GitHub 한도 때문에 읽지 못한 것이고, denied 는 저장소가 없거나 볼 권한이 없다는 답이다.
+// 저장소의 공개 여부, 소유자, 기본 브랜치를 `gh api repos/<slug>` 한 번으로 읽는다. 공유 캐시를 쓴다. 읽지 못하면 visibility 가 unknown 이고, 호출이 실패했으면 failure 에 실패 종류가 있다.
 // 기능 이슈를 만들 수 있는 저장소인지 정할 때 쓴다(lib/board/issues.ts)
-export type RepoFacts = { visibility: Visibility; owner: string | null; ownerType: string | null; defaultBranch: string | null; failure?: GhFailure["kind"]; limited?: true; denied?: true }
+export type RepoFacts = { visibility: Visibility; owner: string | null; ownerType: string | null; defaultBranch: string | null; failure?: GhFailure["kind"] }
 
 export function ghRepoFacts(cwd: string, slug: string): RepoFacts {
   const got = github().repos.info({ host: "", slug }, "api", { cwd })
   const unknown: RepoFacts = { visibility: "unknown", owner: null, ownerType: null, defaultBranch: null }
-  if (!got.ok) {
-    const text = failureText(got.failure)
-    const why = rateLimited(text) ? { limited: true as const } : /\bHTTP (?:401|403|404|451)\b/.test(text) ? { denied: true as const } : {}
-    return { ...unknown, failure: got.failure.kind, ...why }
-  }
+  if (!got.ok) return { ...unknown, failure: got.failure.kind }
   if (!got.value || typeof got.value !== "object") return unknown
   const data = got.value as { visibility?: unknown; private?: unknown; owner?: { login?: unknown; type?: unknown }; default_branch?: unknown }
   const word = typeof data.visibility === "string" ? data.visibility.toUpperCase() : null

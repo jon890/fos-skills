@@ -365,7 +365,7 @@ import { codexOutdatedLines } from "./codex-version.ts"
 import { codexArgsLines } from "./codex-orca-args.ts"
 import { checkOrcaFlags } from "./orca-flags.ts"
 import { hookTrustLines } from "./trust-hooks.ts"
-import type { VisibilityAnswer } from "../lib/private-words.ts"
+import type { Visibility } from "../lib/private-words.ts"
 import { privateWordsPath, readListedWords, repoVisibility } from "../lib/private-words.ts"
 import { ghRepoVisibility } from "../lib/github/gh.ts"
 import { github, jsonResult } from "../lib/github/port.ts"
@@ -1036,7 +1036,7 @@ export function peerDeviceLines(repo: string, runId: string | null): string[] {
 }
 
 // 머리 주석의 「비공개 낱말 목록 판정」. lookup 은 테스트가 공개 여부를 바꾸는 자리다
-export function privateWordsLines(repo: string, lookup: (cwd: string) => VisibilityAnswer = ghRepoVisibility): string[] {
+export function privateWordsLines(repo: string, lookup: (cwd: string) => Visibility = ghRepoVisibility): string[] {
   if (readListedWords().length > 0) return []
   if (repoVisibility(repo, lookup) !== "public") return []
   return [
