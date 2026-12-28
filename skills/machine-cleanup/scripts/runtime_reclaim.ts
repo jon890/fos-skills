@@ -17,7 +17,7 @@
 
 import { join } from "node:path"
 import { readArgs, type Entry } from "./cli.ts"
-import { readRuntimesFile } from "./container_runtimes.ts"
+import { readRuntimesFile, type Runtime } from "./container_runtimes.ts"
 import { isMain, runText, write } from "./io.ts"
 import { osErrorMessage, pyFixed } from "./pylike.ts"
 import { duKb } from "./survey_system.ts"
@@ -81,15 +81,19 @@ export function main(argv: string[]): number {
     write(2, `입력 오류: 런타임 ${id} 가 조사 파일에 없다\n`)
     return 2
   }
+  const passed = PASS.flatMap((name) => (args.options[name] === undefined ? [] : [`--${name}`, String(args.options[name])]))
+  return reclaimRuntime(rt, passed)
+}
+
+export function reclaimRuntime(rt: Runtime, options: string[] = []): number {
   if (!rt.local) {
     write(2, `입력 오류: ${rt.label}(${rt.id}) 는 이 맥 밖의 엔진이라 회수 대상이 아니다\n`)
     return 2
   }
 
   if (rt.reclaim === "fstrim") {
-    const passed = PASS.flatMap((name) => (args.options[name] === undefined ? [] : [`--${name}`, String(args.options[name])]))
     write(1, `${rt.label}(${rt.id}): fstrim 으로 회수한다\n`)
-    const done = runText([process.execPath, join(import.meta.dirname, "colima_trim.ts"), "--profile", rt.profile ?? "default", ...passed], { closeStdin: true })
+    const done = runText([process.execPath, join(import.meta.dirname, "colima_trim.ts"), "--profile", rt.profile ?? "default", ...options], { closeStdin: true })
     if (done.failure) {
       write(2, `colima_trim.ts 를 실행하지 못했다: ${done.message}\n`)
       return 1

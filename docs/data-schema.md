@@ -218,7 +218,7 @@
 | `~/.cache/orch/cloud/repos/<소유자>__<저장소>/` | 클라우드 세션을 시작하고 도는 세션에 글을 보낼 때 claude 를 부르는 저장소 복사본이다. | [`cloud-repos.schema.ts`](../skills/orch/scripts/lib/cloud/cloud-repos.schema.ts) |
 | `~/.cache/orch/codex-cap.json` | 마지막으로 읽은 Codex 주간 사용량과, 설정 상한(`limits.codex_weekly`)을 두고 보낸 알림을 적어 이 컴퓨터의 루프와 명령이 함께 쓴다. | [`codex-cap.schema.ts`](../skills/orch/scripts/lib/accounts/codex-cap.schema.ts) |
 | `~/.cache/orch/codex-latest.json` | `orch doctor` 가 GitHub 에서 읽은 Codex CLI 최신 버전을 적어 스킬을 열 때마다 네트워크를 부르지 않게 한다. | [`codex-latest.schema.ts`](../skills/orch/scripts/doctor/codex-latest.schema.ts) |
-| `~/.cache/orch/disk-notice.json` | 디스크 여유가 기준 아래라고 마지막으로 알린 시각을 적어 24시간 안에 다시 알리지 않게 한다. | [`disk-notice.schema.ts`](../skills/orch/scripts/loop/steps/disk-notice.schema.ts) |
+| `~/.cache/orch/disk-notice.json` | 디스크 알림을 보낸 시각과 컨테이너 디스크 회수 상태를 머신 공용으로 기록한다. | [`disk-notice.schema.ts`](../skills/orch/scripts/loop/steps/disk-notice.schema.ts) |
 | `~/.cache/orch/distribute/ledger.json` | 이 맥이 다른 인스턴스로 넘겨 두고 끝나지 않은 기능을 적어 인스턴스마다의 상한을 모든 저장소가 함께 센다. | [`handoff-ledger.schema.ts`](../skills/orch/scripts/lib/distribution/handoff-ledger.schema.ts) |
 | `~/.cache/orch/distribute/lock` | 넘김 장부를 한 번에 한 프로세스만 고치게 하는 잠금이다. | [`handoff-ledger-lock.schema.ts`](../skills/orch/scripts/lib/distribution/handoff-ledger-lock.schema.ts) |
 | `~/.cache/orch/github/budget-headers.json` | 실제 조회의 응답 헤더로 읽은 남은 GitHub 한도를 이 머신의 orch 프로세스가 5분 동안 나눠 쓰게 한다. | [`gh-budget-headers.schema.ts`](../skills/orch/scripts/lib/github/gh-budget-headers.schema.ts) |

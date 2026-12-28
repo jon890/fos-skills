@@ -6,7 +6,7 @@
 // 모아 보내는 kind(DIGEST_KINDS): WATCH-ERROR, LEGACY-NOTICE, STAGE-STALLED, LOOP-RESTARTED, TEST-TIMES-WEEKLY. 안내이거나 다음 틱에 풀리는 일이다.
 //   LOOP-UPDATED, BOARD-AUTO, LAUNCH-WAIT-STARTED, LAUNCH-WAIT-LONG, LIMIT-CHECK, NETWORK-DOWN, NETWORK-UP 도 모은다. 코디네이터가 받은 알림의 약 40% 가
 //   이 종류였고 깨워도 할 일이 없었다(사용자 결정 2026-12-12). LOOP-UPDATED 가 들었으면 DIGEST 본문 맨 위 줄에 유휴 시간에 알아서 업데이트된다는 설명을 둔다.
-//   APPROVAL-EXPIRED(누른 뒤 기한이 지나 정리가 닫은 승인 카드)도 모은다. 카드는 이미 닫혔고 필요하면 다시 올리면 된다.
+//   APPROVAL-EXPIRED(누른 뒤 기한이 지나 정리가 닫은 승인 카드), DISK-RECOVERED(회수 뒤 디스크 여유가 기준을 충족)도 모은다.
 //   CLOUD-STARTED, CLOUD-START-FAILED(클라우드 세션의 시작과 시작 실패)도 모은다. 실패한 작업은 대기 목록으로 돌아가 맥에서 기다린다.
 //   CI-FAILED 가운데 취소만 있는 실패도 CI 감시(loop/steps/ci.ts)가 queueDigest 로 직접 쌓는다. 일부러 취소한 CI 라 바로 할 일이 없다. 그 밖의 CI-FAILED 는 바로 보낸다.
 //   LOOP-UPDATED 만 쌓였으면 주기가 지나도 보내지 않고 들고 있는다. 할 일 없이 코디네이터와 사람을 깨우던 알림이다(사용자 결정 2026-12-14).
@@ -52,6 +52,7 @@ export const DIGEST_KINDS: ReadonlySet<string> = new Set([
   "APPROVAL-EXPIRED",
   "CLOUD-STARTED",
   "CLOUD-START-FAILED",
+  "DISK-RECOVERED",
 ])
 export const RELOAD_HINT = "루프가 새 설치본으로 다시 떴다. 열린 세션은 유휴 시간에 알아서 업데이트된다"
 export const STREAK_LIMIT = 3

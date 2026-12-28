@@ -21,7 +21,7 @@ import { statfsSync } from "node:fs"
 import { readArgs, type Entry } from "./cli.ts"
 import { clock as hostClock, isMain, runText, sleep, write } from "./io.ts"
 import { expanduser, osJoin, parsePyFloat, parsePyInt, pyFixed, pyPath } from "./pylike.ts"
-import { pySplitLines } from "./kit/py.ts"
+import { pySplitLines, shQuote } from "./kit/py.ts"
 import { splitWhitespace } from "./pylike.ts"
 
 const USAGE = `usage: colima_trim.ts [-h] [--profile PROFILE] [--disk DISK]
@@ -135,7 +135,7 @@ function measure(profile: string, disk: string): Measure {
 
 // sync 뒤에 fstrim -v 를 돌려 trim 한 바이트 수를 낸다
 function trim(profile: string): number {
-  const done = run(["colima", "ssh", "-p", profile, "--", "sh", "-c", `sync && sudo fstrim -v ${mountPath(profile)}`])
+  const done = run(["colima", "ssh", "-p", profile, "--", "sh", "-c", `sync && sudo fstrim -v ${shQuote(mountPath(profile))}`])
   if (done.code !== 0) throw new MeasureError(`fstrim 실패: ${done.stderr.trim() || done.stdout.trim()}`)
   return parseTrimBytes(done.stdout + done.stderr)
 }
