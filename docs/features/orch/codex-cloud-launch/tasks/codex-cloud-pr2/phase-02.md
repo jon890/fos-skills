@@ -31,6 +31,9 @@ Claude 경로는 시작용 복사본에서 `featureDocs` 를 다시 부른다. C
 
 `codexPrompt` 에 구현 단계의 고정 문장과 단계용 공통 규칙을 더한다. 작은 고침의 지시는 바꾸지 않는다.
 
+Codex 는 PR 을 만들지 않으므로 단계용 공통 규칙에서 PR 본문과 Draft 를 말하는 문장을 답의 칸으로 바꾼다. 정할 것이 남으면 `done` 이 아니라 `decision` 으로, 번호가 붙는 마이그레이션이나 ADR 이 필요하면 `stopped` 로 답하게 한다.
+`lib/cloud/prompt.spec.ts` 에서 본문에 PR 본문과 Draft 지시가 없는지 확인한다.
+
 ### 3. 설계 문서와 변경 이력 조각
 
 `design.md` 의 시작 안내에 구현 단계와 `cloud: only` 를 켜는 법을 더한다.
