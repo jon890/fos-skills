@@ -20,7 +20,7 @@
 //     worker 가 올린 카드도 승인이 아니다. 띄운 기록(lib/launch/launched.ts)이나 Orca 의 active worker 목록에 있는 터미널을 worker 로 본다. 확인하지 못하면 거부한다.
 //
 // 판정하지 못하는 것: 스크립트 파일이나 다른 프로그램 안의 호출, xargs, find -exec, 변수에 든 명령, 셸에 넘기는 heredoc 본문, 웹 화면, 설정에 적은 이름과 다른 이름의 사본.
-//     `env -S`, 값을 띄어 쓴 sudo 옵션(`-u` 와 `-g` 제외), `sh -c` 안의 cd 로 옮긴 저장소의 설정. 앞서 내보낸 변수에 `export` 없이 다시 넣은 값.
+//     `env -S`, `sudo 이름=값 명령`, `node --옵션 <경로>/orch.ts slot heavy --`, 값을 띄어 쓴 sudo 옵션(`-u` 와 `-g` 제외), `sh -c` 안의 cd 로 옮긴 저장소의 설정. 앞서 내보낸 변수에 `export` 없이 다시 넣은 값.
 //     `--text --help` 처럼 다른 옵션의 값으로 쓴 이름은 skip_options 의 옵션으로 읽는다. 띄어 쓴 `--dry-run "$X"` 의 변수는 값이 아니라 다음 인자로 본다.
 //     앞부분 뒤에 이어지는 인자의 내용(본문 파일 등), 명령이 읽는 설정 파일과 폴더가 정하는 대상.
 // 무심코 부르는 것을 막는 장치이고 보안 경계가 아니다.
@@ -122,31 +122,37 @@ function joined(words: Word[]): Word | null {
   return { start: words[0].start, text, shown: "", spans }
 }
 
-// 원문의 자리가 반복문 안인가. 조건에 든 명령 치환은 lexer.commands 에 while 보다 먼저 나오므로 차례가 아니라 자리로 본다
+// 원문의 자리가 반복문 안인가. 조건에 든 명령 치환은 lexer.commands 에 while 보다 먼저 나오므로 차례가 아니라 자리로 본다.
+// `case` 의 갈래 이름 `done` 은 반복문의 끝과 구별하기 어렵다(`done|failed)`, `"done")`). case 가 있으면 마지막 done 만 끝으로 보고 넓게 막는다
 function loopsOf(lexer: Lexer): (start: number) => boolean {
   const marks: { start: number; opens: boolean }[] = []
-  // 괄호마다 마지막 명령의 자리. `case` 의 `done)` 뒤에는 같은 괄호의 명령(적어도 esac)이 이어지고, `$(... done)` 뒤에는 없다
-  const ends = new Map<number, number>()
-  for (const { words, scope } of lexer.commands) if (words.length > 0) ends.set(scope, Math.max(ends.get(scope) ?? 0, words[0].start))
-  for (const { words, scope } of lexer.commands) {
+  let cases = false
+  for (const { words } of lexer.commands) {
     const at = programAt(words)
     for (const [i, { text, start }] of words.slice(0, at).entries()) {
       if (text !== "while" && text !== "until" && text !== "repeat") continue
       marks.push({ start, opens: true })
       // `repeat 3 명령` 은 done 없이 그 명령에서 끝난다
       const body = text === "repeat" ? words[i + 2]?.text : undefined
-      if (body !== undefined && body !== "do" && body !== "{") marks.push({ start: words[words.length - 1].start, opens: false })
+      const last = words[words.length - 1]
+      if (body !== undefined && body !== "do" && body !== "{") marks.push({ start: last.start + last.text.length, opens: false })
     }
     const first = words[at]
-    if (first?.text === "for" || first?.text === "select") marks.push({ start: first.start, opens: true })
-    else if (first?.text === "done" && !(/^[ \t]*\)/.test(lexer.src.slice(first.start + 4, first.start + 24)) && (ends.get(scope) ?? 0) > first.start)) marks.push({ start: first.start, opens: false })
+    if (first?.text === "case") cases = true
+    else if (first?.text === "for" || first?.text === "select") marks.push({ start: first.start, opens: true })
+    else if (first?.text === "done") marks.push({ start: first.start, opens: false })
   }
+  marks.sort((a, b) => a.start - b.start)
+  const end = cases ? marks.findLastIndex(({ opens }) => !opens) : -1
   const ranges: { from: number; to: number }[] = []
   let depth = 0
-  for (const { start, opens } of marks.sort((a, b) => a.start - b.start)) {
+  for (const [i, { start, opens }] of marks.entries()) {
     if (opens) {
       if (depth++ === 0) ranges.push({ from: start, to: Infinity })
-    } else if (depth > 0 && --depth === 0) ranges[ranges.length - 1].to = start
+    } else if (cases ? i === end && depth > 0 : depth > 0 && --depth === 0) {
+      ranges[ranges.length - 1].to = start
+      depth = 0
+    }
   }
   return (start) => ranges.some(({ from, to }) => from <= start && start <= to)
 }

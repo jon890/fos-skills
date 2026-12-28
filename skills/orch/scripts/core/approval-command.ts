@@ -99,8 +99,10 @@ const SECRET = /TOKEN|SECRET|PASSW|CREDENTIAL|(?:^|_)(?:PASS|PAT|AUTH|KEY|APIKEY
 // 옵션의 `--key` 는 대상의 이름인 도구가 있어, 앞말이 있을 때만 비밀값으로 본다
 const SECRET_OPTION = /TOKEN|SECRET|PASSW|CREDENTIAL|(?:^|_)(?:PASS|PAT|AUTH)(?:_|$)|(?:API|ACCESS|PRIVATE|SIGNING|ENCRYPTION)_?KEY/i
 // 비밀번호가 든 주소(`scheme://user:password@host`)의 비밀번호
-const URL_PASSWORD = /(?<=:\/\/[^/\s@:]*:)[^/\s@]+(?=@)/g
-const HEADER = /\b(?:authorization|cookie|x-api-key)\s*:|\bbearer\s+\S/i
+const URL_PASSWORD = /(?<=:\/\/[^/\s@:]*:)[^/\s]+(?=@)/g
+const HEADER = /\b(?:authorization|cookie)\s*:|^x-[\w-]*(?:token|key|auth)[\w-]*\s*:|\bbearer\s+\S/i
+// 주소의 질의와 JSON 에 든 비밀값(`?token=x`, `{"token":"x"}`)
+const FIELD = /[?&"'][\w-]*(?:token|secret|password|passwd|api_?key)["']?\s*[:=]/i
 
 // 비교하고 적을 환경 변수. 이름이 비밀값이면 null 이고, 주소의 비밀번호는 가린다. 서버가 다르면 다른 값으로 남는다
 export const plainAssignment = (word: string): string | null => (SECRET.test(word.slice(0, word.indexOf("="))) ? null : word.replace(URL_PASSWORD, "***"))
@@ -108,7 +110,7 @@ export const plainAssignment = (word: string): string | null => (SECRET.test(wor
 // 비밀값이 든 인자(`--token` 옵션, `--env API_KEY=x`, 인증 헤더, 비밀번호가 든 주소)인가. 승인 파일과 안내에 남기지 않는다
 export function isSecretArgument(word: string): boolean {
   if (SECRET_OPTION.test((/^--?([A-Za-z][\w-]*)/.exec(word)?.[1] ?? "").replaceAll("-", "_"))) return true
-  if (HEADER.test(word) || word.replace(URL_PASSWORD, "") !== word) return true
+  if (HEADER.test(word) || FIELD.test(word) || word.replace(URL_PASSWORD, "") !== word) return true
   return [...word.matchAll(/(?:^|[=,;\s])([A-Za-z_]\w*)=/g)].some(([, name]) => SECRET.test(name))
 }
 

@@ -67,13 +67,25 @@ test("앞에 붙은 환경 변수도 같아야 하고, 이름이 비밀값인 �
   assert.ok(!covers(bound, call(words)))
   assert.ok(!covers(words, call(words, ["HOST=a"])))
   assert.ok(!covers(words, call(words, null)))
-  assert.deepEqual(splitAssignments(["HOST=a", "API_KEY=x", "DB_URL=pg://u:pw@h/d", "GH_PAT=x", "MONKEY=1", "chat", "B=2"]), {
+  assert.deepEqual(splitAssignments(["HOST=a", "API_KEY=x", "DB_URL=pg://u:p@w@h/d", "GH_PAT=x", "MONKEY=1", "chat", "B=2"]), {
     env: ["HOST=a", "DB_URL=pg://u:***@h/d", "MONKEY=1"],
     words: ["chat", "B=2"],
   })
 })
 
 test("비밀값이 든 인자를 옵션의 이름과 주소의 비밀번호로 가려낸다", () => {
-  for (const word of ["--token", "--api-key=x", "--db-password", "https://me:pw@host/a", "API_KEY=x", "--env=A=1,DB_PASS=x", "Authorization: Basic x"]) assert.ok(isSecretArgument(word), word)
+  for (const word of [
+    "--token",
+    "--api-key=x",
+    "--db-password",
+    "https://me:pw@host/a",
+    "API_KEY=x",
+    "--env=A=1,DB_PASS=x",
+    "Authorization: Basic x",
+    "X-Auth-Token: x",
+    "https://h/a?token=x",
+    '{"token":"x"}',
+  ])
+    assert.ok(isSecretArgument(word), word)
   for (const word of ["--room", "--author", "--key", "--keyword", "--env=A=1", "인증 헤더", "token", "https://host:80/a@b", "-k"]) assert.ok(!isSecretArgument(word), word)
 })

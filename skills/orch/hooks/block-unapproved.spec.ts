@@ -298,8 +298,10 @@ describe("승인이 넓게 쓰이지 않는다", () => {
 
   test("case 의 done 은 반복문의 끝으로 읽지 않고, 끝난 반복문 뒤의 명령은 막지 않는다", async () => {
     await approved("send", "chat send --room 1234")
-    assert.match(await denies(`while :; do case $s in ok) break;; done) break;; esac; ${SEND}; done`), /여러 번 돌 수 있어/)
-    for (const [i, command] of [`x=$(for i in 1 2; do ls; done); ${SEND}`, `repeat 3 ls; ${SEND}`].entries()) {
+    for (const label of ["done", "done|failed", '"done"', "(done", "done | failed", "failed|done"])
+      for (const gap of [" ", "\n  "]) assert.match(await denies(`while :; do s=$(state); case "$s" in${gap}ok) ;;${gap}${label}) break;; esac; ${SEND}; done`), /여러 번 돌 수 있어/, label)
+    assert.match(await denies(`repeat 3 ls "$(${SEND})"`), /여러 번 돌 수 있어/)
+    for (const [i, command] of [`x=$(for i in 1 2; do ls; done); ${SEND}`, `repeat 3 ls;${SEND}`, `while :; do case $s in done) break;; esac; done; ${SEND}`].entries()) {
       if (i > 0) await approved(`send${i}`, "chat send --room 1234")
       await passes(command)
     }
