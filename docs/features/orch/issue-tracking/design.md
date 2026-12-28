@@ -217,7 +217,7 @@ worker 에게 주는 이슈는 이슈 칸에 이미 있거나, 시작한 뒤 연
 
 `issues.link_from_task` 를 켠 저장소에서만 한다. 띄우기는 보드 `task` 칸과 지시서 `업무:` 줄을 함께 읽고, 상주 루프는 보드 `task` 칸과 띄우기가 기록해 둔 지시서 참조를 읽는다. `baseline` 은 보지 않으므로 설정을 켜기 전부터 있던 항목도 연결한다.
 
-보드 칸은 이슈 주소만, 지시서 줄은 주소나 `#42` 꼴을 받는다. 번호는 항목의 저장소 기준이다. 보드와 지시서가 같은 이슈를 가리키면 하나로 본다. 일반 업무 주소와 업무 번호 칸(`task-ref`)은 보지 않는다.
+보드 칸은 이슈 주소만, 지시서 줄은 주소나 `#42` 형식을 받는다. 번호는 항목의 저장소 기준이다. 보드와 지시서가 같은 이슈를 가리키면 하나로 본다. 일반 업무 주소와 업무 번호 칸(`task-ref`)은 보지 않는다.
 
 보드의 `issue` 칸, 이미 연결한 기록, 지시서 `이슈:` 줄과 `--attach` 가 업무 참조보다 우선한다.
 
@@ -332,7 +332,7 @@ worker 는 지시서 줄의 `이슈: <주소>` 를 PR 본문에 그대로 둔다
 | `orch board issue <항목> --attach <번호 또는 주소>` | 이미 있는 이슈를 붙인다 |
 | 상주 루프의 이슈 단계 | 연결과 닫기를 하고, 나온 줄을 코디네이터의 Run 에 알림으로 보낸다 |
 
-주로 나오는 줄은 다음과 같다. 전체 목록과 꼴은 [issues.ts](../../../../skills/orch/scripts/lib/board/issues.ts) 머리 주석이 소유한다.
+주로 나오는 줄은 다음과 같다. 전체 목록과 형식은 [issues.ts](../../../../skills/orch/scripts/lib/board/issues.ts) 머리 주석이 소유한다.
 
 - `ISSUE-CREATED`, `ISSUE-ATTACHED`, `ISSUE-CLOSED`: 만들었다, 붙였다, 닫았다.
 - `ISSUE-LINKED`: 이미 연결돼 있어 할 일이 없다. `orch board issue` 만 내며 [board-issue.ts](../../../../skills/orch/scripts/board/board-issue.ts)가 소유한다.

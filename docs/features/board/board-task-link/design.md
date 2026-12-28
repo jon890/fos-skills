@@ -51,7 +51,7 @@ flowchart TD
 
 ### 보드 항목 칸
 
-업무 주소 `task` 와 업무 번호 `task-ref` 를 둔다. 값의 꼴과 쓰는 때는 [`board.schema.ts`](../../../../modules/work-board/board.schema.ts) 의 `Item` 이 정의한다.
+업무 주소 `task` 와 업무 번호 `task-ref` 를 둔다. 값의 형식과 쓰는 때는 [`board.schema.ts`](../../../../modules/work-board/board.schema.ts) 의 `Item` 이 정의한다.
 
 ### 업무 칸이 비었을 때만 쓰기
 
@@ -81,7 +81,7 @@ orch board set <항목> [<상태>] [--task <주소>] [--task-ref <번호>]
 - 상태나 고칠 칸 가운데 하나는 있어야 한다. 옵션은 빈 값도 준 것으로 센다. 없으면 사용법 오류(2)다.
 - 업무 칸만 줄 때 없는 항목이면 만들지 않고 거절(1)한다.
 - 번호는 저장하기 전에 어댑터로 맞춘다. 빈 값은 그대로 넘겨 칸을 지운다.
-- 설정을 읽지 못하면 비지 않은 `--task-ref` 를 준 호출만 설정 오류(2)로 끝난다. 번호를 어떤 꼴로 저장할지 정할 수 없기 때문이다.
+- 설정을 읽지 못하면 비지 않은 `--task-ref` 를 준 호출만 설정 오류(2)로 끝난다. 번호를 어떤 형식으로 저장할지 정할 수 없기 때문이다.
 - 출력은 `BOARD-SET <항목> <상태>` 한 줄이다. 저장된 번호는 `orch board get <항목> task-ref` 로 본다.
 
 ### 설정 `board.task`
@@ -132,7 +132,7 @@ orch config set board.task.adapter dooray board.task.web_url <주소> board.task
 
 `dooray` 호출은 15초 안에 끝나야 한다. 실패 이유에는 CLI 의 첫 줄 오류만 넣는다. 응답 본문과 토큰은 로그에 남기지 않는다.
 
-새 도구를 붙이려면 설정 키 정의 표에 어댑터의 값 꼴을, lib 어댑터에 주소 만드는 법을 더한다.
+새 도구를 붙이려면 설정 키 정의 표에 어댑터의 값 형식을, lib 어댑터에 주소 만드는 법을 더한다.
 
 ### 띄울 때
 

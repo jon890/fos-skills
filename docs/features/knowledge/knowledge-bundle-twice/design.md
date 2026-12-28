@@ -38,7 +38,7 @@
 
 묶음 키에서 카드 이름, 미리보기 경로, 전송 ID 를 만든다.
 
-- 카드 이름은 `knowledge-<키>` 다. 여러 저장소가 보드 하나를 함께 쓰도록 설정했으면(`finish.board`) 이름이 겹치지 않게 저장소를 구분하는 값을 더한다. 꼴은 [knowledge-card.ts](../../../../skills/orch/scripts/lib/records/knowledge-card.ts)가 갖는다.
+- 카드 이름은 `knowledge-<키>` 다. 여러 저장소가 보드 하나를 함께 쓰도록 설정했으면(`finish.board`) 이름이 겹치지 않게 저장소를 구분하는 값을 더한다. 형식은 [knowledge-card.ts](../../../../skills/orch/scripts/lib/records/knowledge-card.ts)가 갖는다.
 - 전송 ID 는 묶음 키와 승인 버전으로 만든다. 일반 전송과 공개 전송이 같은 규칙을 쓴다.
 - 공개 전송은 요청에도 같은 키를 넣는다. 받는 쪽은 이 키로 보낸 쪽의 승인 기록과, 그 요청으로 만든 공개 문서의 초안을 찾는다.
 
