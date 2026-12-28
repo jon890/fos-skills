@@ -844,6 +844,7 @@ describe("GitHub 가 체크 롤업에서 빼는 체크", () => {
     assert.deepEqual(c.world.merged(), ["1"])
     // 말없이 오래 기다리지 않고 까닭과 풀리는 시각을 알린다
     assert.match(r.stdout, /^\d\d:\d\d CHECK-WAIT 1 GitHub API 한도\(graphql\)로 체크 롤업을 읽지 못했다\. \d\d-\d\d \d\d:\d\d 까지 /m)
+    assert.equal(r.stdout.match(/체크 롤업을 읽지 못했다/g)?.length, 1)
   })
 
   for (const [name, listed] of [

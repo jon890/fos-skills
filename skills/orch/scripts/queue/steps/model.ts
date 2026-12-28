@@ -152,9 +152,9 @@ export type Options = {
   batchResume?: string
 }
 
-// HEAD 의 체크 가운데 롤업에 있는 것(counted)과 롤업에 없던 것(extra). retryAt(ms) 전에는 폴링에서 롤업을 다시 읽지 않는다.
+// HEAD 의 체크 가운데 롤업에 있는 것(counted)과 롤업에 없던 것(extra). retryAt(ms) 전에는 폴링에서 롤업을 다시 읽지 않는다. 한도로 읽지 못한 것을 알렸으면 toldUntil(ms) 까지 다시 알리지 않는다.
 // 막는 쪽으로만 쓴다. 이 값으로 체크를 빼고 통과시키지 않는다
-export type RestProof = { head: string; counted: Set<string>; extra: Set<string>; retryAt: number }
+export type RestProof = { head: string; counted: Set<string>; extra: Set<string>; retryAt: number; toldUntil?: number }
 
 // 앞지르기에 걸린 까닭. update 는 base 최신화, docs 는 문서 PR 의 갱신, clash 는 앞 PR 과의 겹침이다
 type BlockedBy = "update" | "docs" | "clash"

@@ -192,10 +192,12 @@ function confirmed(state: StepState, n: string, snapshot: CheckSnapshot, fresh: 
   if (!rollup || rollup instanceof GhRateLimit) {
     // 취소는 새 실행에 밀린 것일 수 있어 확실한 실패로 보지 않는다
     if (waiting || blocking.some((row) => failed(row) && real(row) && row.conclusion !== "CANCELLED")) {
-      const told = Date.now() < proof.retryAt
       proof.retryAt = rollup?.resetAt ?? Date.now() + ROLLUP_RETRY_MS
       // 한도를 기다리는 줄(API-WAIT) 없이 체크 대기로 보이므로 까닭과 풀리는 시각을 알린다. 같은 기다림에서는 한 번만 낸다
-      if (rollup && !told) log(`CHECK-WAIT ${n} GitHub API 한도(${rollup.resource})로 체크 롤업을 읽지 못했다. ${clock(proof.retryAt)} 까지 REST 로 읽은 체크만 본다`)
+      if (rollup && Date.now() >= (proof.toldUntil ?? 0)) {
+        proof.toldUntil = proof.retryAt
+        log(`CHECK-WAIT ${n} GitHub API 한도(${rollup.resource})로 체크 롤업을 읽지 못했다. ${clock(proof.retryAt)} 까지 REST 로 읽은 체크만 본다`)
+      }
       return held()
     }
     if (rollup) throw rollup
