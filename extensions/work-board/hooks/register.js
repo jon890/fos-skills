@@ -671,11 +671,12 @@ export function watchedWorkers(items, workers, marks = null, cloudRows = new Map
     let owners = working.filter(({ status }) => status !== "done").map(({ item }) => item)
     if (owners.length === 0 && !ended.some(({ row }) => row.dispatch === worker.id)) {
       const before = ended.filter(({ row, status }) => row.worktree === worker.worktree && ["doing", "wait"].includes(status))
-      // dispatch 가 없는 옛 줄은 같은 worker 인지 바로 알 수 없다. 줄이 끝난 뒤 파일과 커밋이 바뀐 적이 없으면 그 줄의 worker 로 본다
-      const workedAt = marks?.[worker.id]?.workedAt
-      const same = working.length === 0 && typeof workedAt === "number" && before.some(({ row }) => !row.dispatch && workedAt <= Date.parse(row.endedAt || ""))
       const endedAt = ({ row }) => Date.parse(row.endedAt || "") || 0
-      if (!same && before.length > 0) owners = [before.reduce((last, one) => (endedAt(one) > endedAt(last) ? one : last)).item]
+      const last = before.length > 0 ? before.reduce((late, one) => (endedAt(one) > endedAt(late) ? one : late)) : null
+      // dispatch 가 없는 옛 줄은 같은 worker 인지 바로 알 수 없다. 가장 늦게 끝난 줄이 그렇고, 그 뒤 파일과 커밋이 바뀐 적이 없으면 그 줄의 worker 로 본다
+      const workedAt = marks?.[worker.id]?.workedAt
+      const same = last && !last.row.dispatch && working.length === 0 && typeof workedAt === "number" && workedAt <= endedAt(last)
+      if (last && !same) owners = [last.item]
     }
     for (const item of new Set(owners)) found.set(item, [...(found.get(item) ?? []), worker])
   }
