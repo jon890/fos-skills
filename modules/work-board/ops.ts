@@ -46,6 +46,7 @@ import type { AutoRecord, Board, DeclineMarker, Item, Line, Nested, PrRow, StepC
 import { NOTE, absorbedIds, prNumbers, reflectedPrs } from "../../skills/orch/scripts/core/board.ts"
 import { mergedList, prStages } from "../../skills/orch/scripts/core/milestones.ts"
 import { withoutEvidence } from "../../skills/orch/scripts/core/evidence.ts"
+import { onlyBasisChanged } from "../../skills/orch/scripts/core/wait-basis.ts"
 import { boardWorkerRows } from "../../skills/orch/scripts/core/board-workers.ts"
 import { featureStageLineHead, featureStageOfLine, nextStageLine, openFeatureStageLine, sameFeatureStage } from "../../skills/orch/scripts/core/feature-stages.ts"
 import { STEP, parseEventTag, stageTag, withEventTag } from "../../extensions/work-board/hooks/event-tags.js"
@@ -2123,9 +2124,10 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
         throw new Refused(`새 글은 ${number} 번으로 시작해야 한다: ${fresh.text}`)
       }
       if (explicit === undefined) fresh.text = `${number}. ${fresh.text}`
-      refuseLine(explicit === undefined ? fresh.text : a.text)
-      if (event) fresh.text = withEventTag(fresh.text, event[1], event[2])
       const old = lines[index]
+      // 줄 규칙보다 먼저 적힌 긴 줄에도 날짜 대기의 이유는 붙일 수 있어야 한다
+      if (!onlyBasisChanged(old.text, fresh.text)) refuseLine(explicit === undefined ? fresh.text : a.text)
+      if (event) fresh.text = withEventTag(fresh.text, event[1], event[2])
       if ((stageTag(old.text) && !stageTag(fresh.text)) || (parseEventTag(old.text) && !parseEventTag(fresh.text))) {
         throw new Refused(`${number} 번 줄의 사건 꼬리표를 지우는 글이다. 꼬리표를 지우려면 detail-edit 를 쓴다`)
       }

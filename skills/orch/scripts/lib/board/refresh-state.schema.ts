@@ -20,7 +20,8 @@ export type Result = {
   reason?: string
 }
 // keys 는 근거로 쓴 대상, at 은 그 근거로 마지막에 확인한 시각이다. 근거를 다시 읽지 못한 회차에도 후보를 남기는 데 쓴다
-export type Finding = { peer?: string; key: string; reason: string; revision: string; keys?: string[]; at?: number }
+// closable 은 자동 닫기의 대상이다. hold 는 마지막으로 닫지 못한 이유, approval 은 쓰기 권한자가 이슈에 달면 근거가 인정되는 댓글이다
+export type Finding = { peer?: string; key: string; reason: string; revision: string; keys?: string[]; at?: number; closable?: true; hold?: string; approval?: string }
 export type State = {
   auto?: number
   finished?: number
@@ -30,6 +31,8 @@ export type State = {
   tasks: Record<string, Result>
   candidates: Finding[]
   // 수신 Run과 근거별 영수증. 전송을 시작했으면 영수증이 없더라도 다시 보내지 않는다.
+  // 자동 닫기를 켠 저장소에만 있다. armed 는 닫을 목록을 알리고 난 시각이고, 그 뒤 회차부터 닫는다. tried 는 이슈마다 마지막으로 닫으려 한 결과다
+  closing?: { armed?: number; tried: Record<string, { at: number; hold?: string; approval?: string }> }
   delivery: Record<string, { status: "unknown" | "failed" | "sent"; receipt?: string }>
 }
 

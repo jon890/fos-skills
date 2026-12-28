@@ -9,6 +9,8 @@ import type { CiCheck } from "../../core/checks.ts"
 
 export type Outside = {
   refreshPage(query: string | null, cwd: string, timeoutMs: number, host: string): RunResult
+  // 보드 새로 고침이 이슈를 닫을 때 쓰는 REST 호출 하나. args 는 `gh api` 뒤의 인자이고 출력은 응답 머리말과 본문이다
+  refreshRest(args: readonly string[], cwd: string, timeoutMs: number): RunResult
   // 배포 workflow 의 최근 실행(머지 뒤 마무리 queue/finish-pr.ts, 보드 동기화, 후속 일). 출력은 gh 의 JSON 글 그대로다. timeoutMs 는 준 때만 넘긴다
   deployRuns(q: { branch: string; workflow: string }, read: { cwd: string; timeoutMs?: number }): RunResult
   // 상주 루프의 base workflow 실패 조회(체크 알림 loop/steps/ci.ts, 클라우드 PR loop/steps/cloud-notices.ts)
@@ -21,6 +23,8 @@ const real: Outside = {
   // 예약 하나가 실제 요청 하나와 맞도록 자동 페이지 순회와 거절 뒤 확인 호출을 하지 않는다.
   refreshPage: (query, cwd, timeoutMs, host) =>
     run([ghBin(), "api", "--hostname", host, "-i", ...(query === null ? ["rate_limit"] : ["graphql", "-f", "query=" + query])], { cwd, timeoutMs, killSignal: "SIGKILL" }),
+  // 이슈 닫기는 github.com 이슈만 다룬다. 다른 호스트의 저장소는 이슈를 조회하지 않아 부를 일이 없다
+  refreshRest: (args, cwd, timeoutMs) => run([ghBin(), "api", "--hostname", "github.com", "-i", ...args], { cwd, timeoutMs, killSignal: "SIGKILL" }),
   deployRuns: (q, read) =>
     gh(["run", "list", "--branch", q.branch, "--workflow", q.workflow, "--limit", "15", "--json", "headSha,status,conclusion"], {
       cwd: read.cwd,
