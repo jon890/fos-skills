@@ -427,7 +427,7 @@ function registeredBy(repo: string, row: LaunchWait): string | undefined {
 
 // 예전 Run 인자는 제거하고 워커에게 넘기는 -- 뒤의 인자는 그대로 둔다
 function transferRun(row: LaunchWait, run: string): void {
-  const args = []
+  const args: string[] = []
   for (let i = 0; i < row.args.length; i++) {
     const arg = row.args[i]
     if (arg === "--") {
