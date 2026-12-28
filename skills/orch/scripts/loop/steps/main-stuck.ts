@@ -240,6 +240,8 @@ function mainTerminal(deps: MainStuckDeps): string | null {
   return main.kind === "main" ? main.terminal : null
 }
 
+const isQuiet = (output: number | null, now: number) => output !== null && now - output >= QUIET_MS
+
 type Pick = { notice: Notice; targets: Target[] }
 
 // 화면을 읽어 보낼 알림과 받는 곳을 고른다. 보내지 않을 것이면 null 이다
@@ -251,20 +253,19 @@ function pickNotice(deps: MainStuckDeps, terminal: string, wait: Wait, targets: 
   const look = deps.look(terminal)
   if ("error" in look) {
     deps.log(`MAIN-STUCK-UNSEEN ${terminal} ${oneLine(look.error)}`)
-    const unseen = dueTargets(row, "unseen", targets, deps.nowMs())
-    if (unseen.length > 0) return { notice: "unseen", targets: unseen }
-    // 창이 없는 것을 확인하고 보낸 조용하다는 알림이 아직 가지 않은 곳에만 다시 보낸다. 그사이 출력이 나왔으면 보내지 않는다
-    const pending = targets.filter((target) => row?.tried[keyOf(target, "quiet")])
-    if (pending.length === 0) return null
-    const output = deps.lastOutputAt(terminal)
-    return output !== null && deps.nowMs() - output < QUIET_MS ? null : { notice: "quiet", targets: pending }
+    const due = dueTargets(row, "unseen", targets, deps.nowMs())
+    const quieted = due.filter((target) => row?.tried[keyOf(target, "quiet")])
+    if (due.length > quieted.length) return { notice: "unseen", targets: due.filter((target) => !quieted.includes(target)) }
+    if (due.length === 0) return null
+    // 조용하다는 알림이 아직 가지 않은 곳만 남았다. 여전히 조용하면 그것을 다시 보내고, 아니거나 모르면 화면을 확인하지 못했다고 알린다
+    return { notice: isQuiet(deps.lastOutputAt(terminal), deps.nowMs()) ? "quiet" : "unseen", targets: due }
   }
   if (look.choice) return { notice: "seen", targets }
   const output = deps.lastOutputAt(terminal)
   const now = deps.nowMs()
   const after = (at: number | null) => (at === null ? "모름" : `${Math.floor((now - at) / 1000)}초`)
   deps.log(`MAIN-STUCK-SKIP 화면에 고르는 창이 없다: 종류 ${wait.kind}, 시작 뒤 ${after(wait.startedAt)}, observedAt 뒤 ${after(wait.observedAt)}, 마지막 출력 뒤 ${after(output)}`)
-  return output !== null && now - output >= QUIET_MS ? { notice: "quiet", targets } : null
+  return isQuiet(output, now) ? { notice: "quiet", targets } : null
 }
 
 // 기록에 적는 받는 곳의 이름. 조용하다고 알린 뒤에 창이 뜨면 멈췄다고 다시 알리게 따로 적는다
@@ -273,15 +274,13 @@ function keyOf(target: Target, notice: Notice): string {
 }
 
 // 이미 멈췄다고 알린 곳에는 조용하다고 또 알리지 않는다.
-// 조용하다고 알렸거나 보내 본 곳에는 창을 봤을 때만 다시 알린다. 창이 없는 것을 확인한 뒤라, 화면을 한 번 읽지 못했다고 급한 알림을 보내지 않는다
+// 조용하다고 알린 곳에는 창을 봤을 때만 다시 알린다. 창이 없는 것을 확인한 뒤라, 화면을 한 번 읽지 못했다고 급한 알림을 보내지 않는다.
+// 조용하다는 알림이 가지 않은 곳에는 그 알림의 다시 보내는 간격도 지킨다. 다른 루프가 보내는 중일 수 있다
 function dueTargets(row: StuckNotice | undefined, notice: Notice, targets: Target[], now: number): Target[] {
   if (!row) return targets
   return targets.filter((target) => {
-    const key = keyOf(target, notice)
-    const tried = row.tried[key]
-    const quiet = keyOf(target, "quiet")
-    if (notice === "unseen" && (row.told.includes(quiet) || row.tried[quiet])) return false
-    return !row.told.includes(target.id) && !row.told.includes(key) && (!tried || now - tried.at >= retryMs(tried.count))
+    const keys = notice === "unseen" ? [target.id, keyOf(target, "quiet")] : [keyOf(target, notice)]
+    return ![target.id, ...keys].some((key) => row.told.includes(key)) && keys.every((key) => !row.tried[key] || now - row.tried[key].at >= retryMs(row.tried[key].count))
   })
 }
 

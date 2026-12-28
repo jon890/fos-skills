@@ -235,7 +235,7 @@ test("조용하다는 알림을 보내지 못했거나 갔는지 모르면, 화�
   }
 })
 
-test("화면을 읽지 못하는 동안 조용하다는 알림은 전에 보내 본 곳에만, 출력이 계속 없을 때만 다시 보낸다", () => {
+test("화면을 읽지 못하는 동안, 조용하다는 알림이 가지 않은 곳에는 여전히 조용하면 그것을, 아니면 확인하지 못했다고 알린다", () => {
   // local 에는 조용하다고 알렸고, office 에는 확인하지 못했다는 알림이 거절됐다
   const mixed = scene()
   mixed.world.record = { stuck: { [MAIN]: { since: T0, told: ["quiet:local"], tried: { office: { at: T0 + 60 * MIN, count: 1, unsure: 0 } } } } }
@@ -251,18 +251,27 @@ test("화면을 읽지 못하는 동안 조용하다는 알림은 전에 보내 
     [["office", true]],
   )
   // office 에 보낸 조용하다는 알림이 거절됐다
-  for (const [output, count] of [
-    [T0 + 60 * MIN, 0],
-    [T0, 1],
-    [null, 1],
+  for (const [output, text] of [
+    [T0 + 60 * MIN, /화면을 확인하지 못했다/],
+    [T0, /30분 넘게 조용하다/],
+    [null, /화면을 확인하지 못했다/],
   ] as const) {
     const made = scene()
     made.world.record = { stuck: { [MAIN]: { since: T0, told: ["quiet:local"], tried: { "quiet:office": { at: T0 + 30 * MIN, count: 1, unsure: 0 } } } } }
     made.world.look = { error: "화면을 읽지 못했다" }
     made.world.output = output
-    made.world.now = T0 + 61 * MIN
+    made.world.now = T0 + 40 * MIN - 1
     made.tick()
-    assert.equal(made.sent.length, count, `마지막 출력 ${output}`)
+    assert.deepEqual(made.sent, [], "다시 보내는 간격을 지킨다")
+    for (const minute of [61, 62, 200]) {
+      made.world.now = T0 + minute * MIN
+      made.tick()
+    }
+    assert.deepEqual(
+      made.sent.map(({ to }) => to),
+      ["office"],
+    )
+    assert.match(made.sent[0].text, text)
   }
 })
 
