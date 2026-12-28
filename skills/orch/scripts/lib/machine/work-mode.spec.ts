@@ -1,12 +1,12 @@
 // 출근 모드의 상태 파일과 회사 저장소 판정을 임시 머신 폴더와 가짜 git 으로 본다.
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, test } from "node:test"
 import { sshCommandFor } from "../launch/ssh-agent.ts"
 import { linkedWorktree, repoGit } from "../../../tests/helpers/repo-git.ts"
-import { remoteLines } from "../../../tests/helpers/ssh-answer.ts"
+import { remoteAnswer, type Remotes } from "../../../tests/helpers/ssh-answer.ts"
 import { machineKnown, machineProblems } from "../../core/machine-config.ts"
 import { withRun, type RunResult } from "../proc.ts"
 import { workSettings } from "./machine-config.ts"
@@ -44,14 +44,13 @@ function repoAt(name: string): string {
   return dir
 }
 
-// `git remote -v`, `ssh -G`, core.sshCommand 의 답을 준다. remotes 가 null 이면 원격을 읽지 못한다
-const withRemotes = <T>(remotes: Record<string, string> | string | null, action: () => T, ssh: string | ((args: string) => string) = "", sshCommand = "") =>
+// `git remote`, `ssh -G`, core.sshCommand 의 답을 준다. remotes 가 null 이면 원격을 읽지 못한다
+const withRemotes = <T>(remotes: Remotes | null, action: () => T, ssh: string | ((args: string) => string) = "", sshCommand = "") =>
   withRun((argv, opts) => {
     if (argv[0] === "ssh") return answer(typeof ssh === "string" ? ssh : `hostname ${ssh(argv.slice(2).join(" "))}\n`)
     if (argv.includes("core.sshCommand")) return sshCommand ? answer(`${sshCommand}\n`) : answer("", 1)
     if (!argv.includes("remote")) return repoGit(() => answer("", 1))(argv, opts)
-    assert.deepEqual(argv.slice(-2), ["remote", "-v"])
-    return remotes === null ? answer("", 128) : answer(typeof remotes === "string" ? remotes : remoteLines(remotes))
+    return remotes === null ? answer("", 128) : remoteAnswer(argv, remotes)
   }, action)
 
 describe("상태 파일", () => {
@@ -199,7 +198,7 @@ describe("회사 저장소", () => {
     )
   })
 
-  const cloudBlock = (remotes: Record<string, string> | string | null, ssh: string | ((args: string) => string) = "", sshCommand = "") => {
+  const cloudBlock = (remotes: Remotes | null, ssh: string | ((args: string) => string) = "", sshCommand = "") => {
     machine({ hosts: ["git.example.com"] })
     return withRemotes(remotes, () => workRepoBlock(repoAt("app")), ssh, sshCommand)
   }
@@ -232,9 +231,15 @@ describe("회사 저장소", () => {
     assert.deepEqual(settled, [true, true, undefined, undefined])
     assert.match(cloudBlock({})?.reason ?? "", /확인하지 못해/, "원격이 없다")
     assert.match(cloudBlock(null)?.reason ?? "", /확인하지 못해/, "읽지 못했다")
-    // 올리는 주소만 다르거나, 부분 복제의 표시가 붙은 줄
-    assert.ok(cloudBlock(`origin\t${own} (fetch)\norigin\t${own} (push)\norigin\thttps://code.example.org/a.git (push)\n`))
-    assert.equal(cloudBlock(`origin\t${own} (fetch) [blob:none]\norigin\t${own} (push)\n`), null)
+    // 한 이름의 주소를 모두 본다. 받는 주소가 여럿이고 올리는 주소가 따로 있어도 같다
+    const both = (fetch: string[], push: string[]) => cloudBlock({ origin: { fetch, push } })
+    const company = "https://git.example.com/team/app.git"
+    assert.equal(both([own], [own]), null)
+    assert.equal(both([own, company], [own])?.work, true)
+    assert.equal(both([own], [own, company])?.work, true)
+    assert.ok(both([own, "https://code.example.org/a.git"], [own]))
+    assert.equal(both([own], [])?.settled, undefined, "올리는 주소를 읽지 못했다")
+    assert.ok(both([own], []))
   })
 
   test("클라우드의 ssh 주소는 사용자와 포트를 함께 주어 푼 답이 정확히 github.com 이어야 한다", () => {
@@ -267,8 +272,8 @@ describe("회사 저장소", () => {
       withRun((argv, opts) => {
         if (!argv.includes("remote")) return repoGit(() => answer("", 1))(argv, opts)
         const own = { origin: "https://github.com/octo/app.git" }
-        if (argv[argv.indexOf("-C") + 1] !== tree) return answer(remoteLines(own))
-        return there === null ? answer("", 128) : answer(remoteLines({ ...own, other: there }))
+        if (argv[argv.indexOf("-C") + 1] !== tree) return remoteAnswer(argv, own)
+        return there === null ? answer("", 128) : remoteAnswer(argv, { ...own, other: there })
       }, action)
     for (const from of [repo, tree]) {
       const block = (there: string | null) => read(there, () => workRepoBlock(from))
@@ -281,6 +286,13 @@ describe("회사 저장소", () => {
       assert.match(block(null)?.reason ?? "", /확인하지 못해/, "읽지 못한 워크트리가 있다")
       assert.equal(block("https://github.com/octo/fork.git"), null)
     }
+    // 있는지 볼 수 없는 워크트리는 사라진 것이 아니다. 권한 오류 대신 서로 가리키는 링크로 만든다
+    const record = join(repo, ".git/worktrees/app-tree/gitdir")
+    symlinkSync("loop", join(root, "loop"))
+    writeFileSync(record, `${join(root, "loop/app-tree/.git")}\n`)
+    const unseen = read(null, () => workRepoBlock(repo))
+    assert.deepEqual([/확인하지 못해/.test(unseen?.reason ?? ""), unseen?.settled], [true, undefined])
+    writeFileSync(record, `${join(tree, ".git")}\n`)
     rmSync(join(tree, ".git"))
     assert.equal(
       read(null, () => workRepoBlock(repo)),
@@ -305,7 +317,7 @@ describe("회사 저장소", () => {
     writeFileSync(join(repo, ".git"), "gitdir: ../app/.git/modules/sub\n")
     const block = withRun(
       (argv) => {
-        if (argv.includes("remote")) return answer(remoteLines({ origin: "https://github.com/octo/app.git" }))
+        if (argv.includes("remote")) return remoteAnswer(argv, { origin: "https://github.com/octo/app.git" })
         if (argv.includes("--git-common-dir")) return answer(join(root, "app/.git/modules/sub"))
         return argv.includes("--show-toplevel") ? answer(repo) : answer("", 1)
       },

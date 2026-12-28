@@ -35,7 +35,7 @@ export const STEPS: Step[] = [
   g(".", "보내는 맥 저장소를 만든다", "init", "-q", "-b", "main", "a"),
   g("a", "원격을 더한다", "remote", "add", "origin", "<root>/origin.git"),
   g("a", "원격 주소를 읽는다", "remote", "get-url", "origin"),
-  g("a", "받는 주소와 올리는 주소를 모두 읽는다", "remote", "-v"),
+  g("a", "올리는 주소를 모두 읽는다", "remote", "get-url", "--push", "--all", "origin"),
   gErr("a", "없는 원격 주소", "remote", "get-url", "upstream"),
   g("a", "빈 커밋", "commit", "-q", "--allow-empty", "-m", "init"),
   g("a", "main 을 올린다", "push", "-q", "origin", "HEAD:refs/heads/main"),

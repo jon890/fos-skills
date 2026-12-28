@@ -6,7 +6,7 @@ import { basename, join } from "node:path"
 import { afterEach, beforeEach } from "node:test"
 import { test } from "../../../tests/helpers/lock-test.ts"
 import { fakePs } from "../../../tests/helpers/fake-ps.ts"
-import { remoteLines } from "../../../tests/helpers/ssh-answer.ts"
+import { remoteAnswer } from "../../../tests/helpers/ssh-answer.ts"
 import { linkedWorktree, repoGit } from "../../../tests/helpers/repo-git.ts"
 import type { WorkerRow } from "../cleanup/ownership.ts"
 import { admitLaunch, editLaunchWaits, nextLaunchWait, publishLaunchTurn, type LaunchWait } from "../launch/launch-queue.ts"
@@ -62,7 +62,7 @@ const git = <T>(action: () => T): T =>
     fakePs((argv, opts) => {
       if (argv.includes("remote") && argv.includes(join(root, "unread"))) return answer("", 128)
       // 워크트리에서 읽어도 그 저장소의 원격이다
-      if (argv.includes("remote")) return answer(remoteLines({ origin: owner(argv[argv.indexOf("-C") + 1] ?? "") === company ? "https://git.example.com/team/app.git" : personalUrl }))
+      if (argv.includes("remote")) return remoteAnswer(argv, { origin: owner(argv[argv.indexOf("-C") + 1] ?? "") === company ? "https://git.example.com/team/app.git" : personalUrl })
       return repoGit(() => answer("", 1))(argv, opts)
     }),
     action,

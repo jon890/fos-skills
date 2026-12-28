@@ -9,7 +9,7 @@ import { test } from "../../../tests/helpers/lock-test.ts"
 import { main as configCommand } from "../../config/orch-config.ts"
 import { changeWorkMode } from "../machine/work-mode.ts"
 import type { RunResult } from "../proc.ts"
-import { remoteLines, sshAnswer } from "../../../tests/helpers/ssh-answer.ts"
+import { remoteAnswer, sshAnswer } from "../../../tests/helpers/ssh-answer.ts"
 import { ownMark } from "../spec/common-document.ts"
 import { readSpecFrontmatter, specMeta, verificationChoiceNotice } from "../spec/spec-frontmatter.ts"
 import { cloudEnabled, cloudOnlyProblem, cloudRepo, cloudVerdict, codexEnabled, codexVerdict } from "./gate.ts"
@@ -28,8 +28,7 @@ beforeEach(() => {
   world.extra = (argv) => {
     const other = sshAnswer(argv)
     if (other) return other
-    if (argv.includes("get-url")) return answer(`${remotes?.[argv.at(-1)!]}\n`)
-    if (argv.includes("remote")) return remotes === null ? answer("", 128) : answer(remoteLines(remotes))
+    if (argv.includes("remote")) return remotes === null ? answer("", 128) : remoteAnswer(argv, remotes)
     return argv.includes("symbolic-ref") ? answer("origin/main\n") : null
   }
   machine()

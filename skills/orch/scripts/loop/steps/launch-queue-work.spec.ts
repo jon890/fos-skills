@@ -6,7 +6,7 @@ import { afterEach, beforeEach } from "node:test"
 import { accountList, CLOUD_ACCOUNT } from "../../../tests/fixtures/cloud-accounts.ts"
 import { cloudSpec, cloudWorld, waitRow, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
 import { test } from "../../../tests/helpers/lock-test.ts"
-import { remoteLines, sshAnswer } from "../../../tests/helpers/ssh-answer.ts"
+import { remoteAnswer, sshAnswer } from "../../../tests/helpers/ssh-answer.ts"
 import { cloudRecords, editCloudRecords } from "../../lib/cloud/records.ts"
 import { cloudClone } from "../../lib/cloud/start.ts"
 import { editLaunchWaits, launchWaits, queueCloudFirst, REPLAY_ID, waitsForMac, type LaunchWait } from "../../lib/launch/launch-queue.ts"
@@ -22,6 +22,7 @@ const issue = { key: null, issue: null }
 let world: CloudWorld
 let remote: string
 let started: string[]
+let told: string[]
 let replayed: string[]
 
 beforeEach(() => {
@@ -29,6 +30,7 @@ beforeEach(() => {
   process.env.ORCH_CAPACITY_FORCE = "memory"
   remote = "git@github.com:octo/app.git"
   started = []
+  told = []
   replayed = []
   writeFileSync(join(world.repo, "spec-common.md"), `${ownMark()}\n\n# 공통\n\n- 작업 규칙을 지킨다.\n`)
   const clone = cloudClone("octo/app")
@@ -37,7 +39,7 @@ beforeEach(() => {
     const other = sshAnswer(argv)
     if (other) return other
     if (argv.includes("ls-files")) return answer("src/a/x.ts\0")
-    if (argv.includes("remote")) return answer(argv.includes("get-url") ? `${remote}\n` : remoteLines({ origin: remote }))
+    if (argv.includes("remote")) return remoteAnswer(argv, { origin: remote })
     if (argv[0] === "git" && (argv.includes(clone) || opts.cwd === clone)) return answer()
     return null
   }
@@ -58,7 +60,7 @@ const tick = (cloud: false | object = {}) =>
       now: () => world.now,
       sleep: async () => {},
       coordinator: () => "term",
-      notify: () => ({ ok: true, id: "sent" }),
+      notify: (_run: string, kind: string) => (told.push(kind), { ok: true, id: "sent" }),
       // 띄우기가 이슈와 맡음을 확인한 뒤 클라우드의 차례를 얻는 것을 흉내 낸다
       replay: async (row) => {
         replayed.push(row.id)
@@ -250,7 +252,7 @@ test("회사 저장소인지 확인하는 사이 cloud: only 를 맥 전용으�
     let done = false
     if (changed)
       during(
-        (argv) => !done && argv.includes("-v"),
+        (argv) => !done && argv.includes("get-url"),
         () => ((done = true), void cloudSpec(world.repo, "a", { lines: ["cloud: false"] })),
       )
     await tick()
@@ -258,6 +260,34 @@ test("회사 저장소인지 확인하는 사이 cloud: only 를 맥 전용으�
     assert.deepEqual(
       launchWaits(world.repo).map((row) => [row.id, row.cloudOnly, row.outcome]),
       changed ? [["a", undefined, undefined]] : [],
+    )
+  }
+})
+
+test("확인하는 사이 저장하는 중이라 해석할 수 없는 지시서는 끝내지 않는다. 깨진 채로 있으면 한 번 알리고, 다시 읽히면 그 값을 따른다", async () => {
+  for (const [after, waits] of [
+    ["cloud: false", true],
+    ["cloud: only", false],
+  ] as const) {
+    await editLaunchWaits(world.repo, (rows) => void rows.splice(0))
+    world.config({ cloud: { enabled: true } })
+    const row = plain("a", { cloud: issue, cloudFirst: true, cloudOnly: true }, ["cloud: only"])
+    await queue(row)
+    world.config({ cloud: { enabled: false } })
+    let done = false
+    during(
+      (argv) => !done && argv.includes("get-url"),
+      () => ((done = true), writeFileSync(row.spec!, "---\nboard:")),
+    )
+    told = []
+    for (let i = 0; i < 3; i++) await tick()
+    assert.ok(done)
+    assert.deepEqual([launchWaits(world.repo).map((one) => one.id), told], [["a"], ["LAUNCH-WAIT-SPEC"]])
+    cloudSpec(world.repo, "a", { lines: [after] })
+    await tick()
+    assert.deepEqual(
+      launchWaits(world.repo).map((one) => [one.id, one.cloudOnly]),
+      waits ? [["a", undefined]] : [],
     )
   }
 })

@@ -6,7 +6,7 @@
 //
 // 자리(lib/machine/machine-capacity.ts), 대기 목록의 차례(lib/launch/launch-queue.ts), 클라우드의 확인(lib/cloud/records.ts 의 cloudOff, lib/cloud/gate.ts 의 cloudRepo)이 쓴다.
 // 설계: docs/features/orch/machine-load/design.md 의 「출근 모드」.
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
+import { readdirSync, readFileSync, statSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { ConfigError } from "../../core/config.ts"
 import { real } from "../fs.ts"
@@ -50,7 +50,8 @@ function worktreesOf(given: string): Worktrees {
     try {
       // 상대 경로로 적는 git 설정도 있다
       const link = resolve(dir, name, readFileSync(join(dir, name, "gitdir"), "utf8").trim())
-      if (existsSync(link)) places.add(real(dirname(link)))
+      // 없는 것과 권한 등으로 볼 수 없는 것은 다르다. 볼 수 없으면 예외라 lost 다
+      if (statSync(link, { throwIfNoEntry: false })) places.add(real(dirname(link)))
     } catch {
       lost = true
     }
@@ -60,16 +61,20 @@ function worktreesOf(given: string): Worktrees {
 
 type Remotes = Worktrees & { urls: { url: string; dir: string }[]; read: boolean }
 
-// 워크트리마다 git 이 실제로 쓰는 받는 주소와 올리는 주소. `remote -v` 의 값이라 insteadOf, config.worktree, includeIf 가 이미 적용돼 있다
+// 워크트리마다 원격 이름을 읽고, 이름마다 받는 주소와 올리는 주소를 모두 읽는다. insteadOf, config.worktree, includeIf 는 git 이 이미 적용한 값이다.
+// `git remote -v` 는 쓰지 않는다. 받는 주소가 여럿이고 올리는 주소가 따로 있으면 첫 받는 주소만 낸다
 function remotesOf(given: string): Remotes {
   const found: Remotes = { ...worktreesOf(given), urls: [], read: true }
   for (const dir of found.places) {
-    const listed = git(dir, ["remote", "-v"])
+    const listed = git(dir, ["remote"])
     if (listed.code !== 0) found.read = false
-    for (const line of listed.code === 0 ? listed.stdout.split("\n").filter(Boolean) : []) {
-      const url = /^[^\t]+\t(.+) \((?:fetch|push)\)(?: \[[^\]]*\])?$/.exec(line)?.[1]
-      if (url) found.urls.push({ url, dir })
-      else found.read = false
+    for (const name of listed.code === 0 ? listed.stdout.split("\n").filter(Boolean) : []) {
+      for (const push of [[], ["--push"]]) {
+        const all = git(dir, ["remote", "get-url", ...push, "--all", name])
+        const urls = all.code === 0 ? all.stdout.split("\n").filter(Boolean) : []
+        if (urls.length === 0) found.read = false
+        found.urls.push(...urls.map((url) => ({ url, dir })))
+      }
     }
   }
   return found

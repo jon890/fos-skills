@@ -63,12 +63,15 @@
    "cwd": "a",
    "git": [
     "remote",
-    "-v"
+    "get-url",
+    "--push",
+    "--all",
+    "origin"
    ],
-   "note": "받는 주소와 올리는 주소를 모두 읽는다",
+   "note": "올리는 주소를 모두 읽는다",
    "expect": {
     "code": 0,
-    "stdout": "origin\t<root>/origin.git (fetch)\norigin\t<root>/origin.git (push)\n"
+    "stdout": "<root>/origin.git\n"
    }
   },
   {
