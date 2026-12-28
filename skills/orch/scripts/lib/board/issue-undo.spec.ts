@@ -109,6 +109,18 @@ test("다른 인스턴스가 맡은 이슈면 거절하고 GitHub 에 쓰지 않
   assert.match(got.out, /다른 쪽이 맡았/)
 })
 
+test("되돌리려고 맡는 사이 다른 컴퓨터가 먼저 맡았으면 자기 댓글만 지우고 본문을 고치지 않는다", async () => {
+  const { w, undo } = await checked()
+  w.live!.before = (kind) => {
+    if (kind !== "POST comment") return
+    delete w.live!.before
+    w.comments.push({ id: 50, ...claimMarker("jon890", PEER) })
+  }
+  const got = await undo()
+  assert.equal(got.code, 1, got.err)
+  assert.deepEqual([w.live!.calls, w.body, w.comments.map((c) => c.id)], [["POST comment", "DELETE comment"], DONE, [50]])
+})
+
 test("없는 번호는 거절하고 번호를 보는 곳을 알린다", async () => {
   const { f, w } = await checked()
   const got = await command(f, w, conditions, ["undo", "chk-0"])
