@@ -1,6 +1,6 @@
 // 승인 기록이 있어야 도는 명령의 설정(approval 절)을 읽는다. 머신 설정과 저장소 설정의 목록을 합친다.
 //
-// Bash 명령마다 도는 사전 확인(lib/bash-rules.ts)이 부른다. 설정 모듈(lib/config.ts, core/config-keys.ts)은 읽는 데만 수십 ms 가 걸려 불러오지 않고, 이 절만 직접 본다.
+// Bash 훅(block-unapproved.ts)과 진입점의 사전 확인(lib/bash-rules.ts)이 부른다. 설정 모듈(lib/config.ts, core/config-keys.ts)은 읽는 데만 수십 ms 가 걸려 불러오지 않고, 이 절만 직접 본다.
 // 받는 값은 core/config-keys.ts 의 APPROVAL 과 같다(block-unapproved.spec.ts 가 같은 표본으로 대조한다).
 // 파일이 없거나 절이 없으면 꺼진 것이다. 파일을 읽지 못하거나 값이 틀리면 problems 에 이유를 담고, 읽은 값은 그대로 쓴다.
 

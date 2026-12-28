@@ -17,6 +17,7 @@ import { WORK_FOLDER_NAMES } from "../../scripts/lib/work-folder.ts"
 import type { shortPolls } from "../block-gh-poll.ts"
 import type { gatedCalls } from "../block-unapproved.ts"
 import type { unqueuedHeavy } from "../block-unqueued-heavy.ts"
+import type * as ApprovalCommand from "../../scripts/core/approval-command.ts"
 import type * as ApprovalConfig from "./approval-config.ts"
 
 // text 는 searchText 가 만든 글, command 는 원문, cwd 는 명령이 도는 폴더다.
@@ -128,32 +129,39 @@ function needsGhPoll(text: string, command: string, cwd: string): boolean {
   }
 }
 
-const approvalConfig = () => createRequire(import.meta.url)("./approval-config.ts") as typeof ApprovalConfig
-
-// 머신이나 저장소의 설정에 approval 절이 있을 수 있는가. 대부분 없으므로 설정 모듈을 불러오기 전에 파일만 본다. 읽지 못한 파일은 규칙이 이유를 알리게 참으로 둔다
-function mayNeedApproval(cwd: string): boolean {
-  if (process.env.ORCH_DIR) return true
+// 머신과 저장소의 설정이 정한 꼴의 실행 파일 이름. 설정을 정확히 읽는 모듈은 작업 폴더 판단까지 불러와 40ms 넘게 걸리므로 파일만 본다.
+// 읽지 못하거나 틀린 값이 있으면 null 이다. 그때는 규칙이 정확히 읽고 이유를 알린다
+function approvalNames(cwd: string): string[] | null {
+  if (process.env.ORCH_DIR) return null
   const folders = [cwd, process.env.CLAUDE_PROJECT_DIR ?? ""].filter(Boolean)
-  return [machineConfigPath(), ...folders.flatMap((dir) => configFilesOf(realpathSync(dir)))].some((file) => {
+  const names: string[] = []
+  for (const file of [machineConfigPath(), ...folders.flatMap((dir) => configFilesOf(realpathSync(dir)))]) {
+    let approval: unknown
     try {
-      const config = JSON.parse(readFileSync(file, "utf8"))
-      return config?.approval !== undefined
+      approval = JSON.parse(readFileSync(file, "utf8"))?.approval
     } catch (error) {
       const { code } = error as NodeJS.ErrnoException
-      return code !== "ENOENT" && code !== "ENOTDIR"
+      if (code === "ENOENT" || code === "ENOTDIR") continue
+      return null
     }
-  })
+    if (approval === undefined) continue
+    const { isOptionName, shapeWords } = createRequire(import.meta.url)("../../scripts/core/approval-command.ts") as typeof ApprovalCommand
+    if (typeof approval !== "object" || approval === null || Array.isArray(approval)) return null
+    const { commands = [], skip_options: skip = [], ...rest } = approval as Record<string, unknown>
+    if (Object.keys(rest).length > 0 || !Array.isArray(commands) || !Array.isArray(skip) || !skip.every(isOptionName)) return null
+    for (const command of commands) {
+      const program = shapeWords(command)?.[0]
+      if (program === undefined) return null
+      names.push(program.slice(program.lastIndexOf("/") + 1))
+    }
+  }
+  return names
 }
 
 // 어떤 명령인지 설정이 정한다. 설정에 있는 실행 파일의 이름이 명령에 없으면 끝낸다. cd 는 다른 저장소의 설정을 볼 수 있어 판정을 그대로 부른다
 function needsUnapproved(text: string, command: string, cwd: string): boolean {
   try {
-    if (!/cd|pushd/.test(command)) {
-      if (!mayNeedApproval(cwd)) return false
-      const { approvalSettings, sessionDirs } = approvalConfig()
-      const { shapes, problems } = approvalSettings(sessionDirs(cwd))
-      if (problems.length === 0 && !shapes.some(([program]) => text.includes(program.slice(program.lastIndexOf("/") + 1)))) return false
-    }
+    if (!/cd|pushd/.test(command) && approvalNames(cwd)?.some((name) => text.includes(name)) === false) return false
     const rule = createRequire(import.meta.url)("../block-unapproved.ts") as { gatedCalls: typeof gatedCalls }
     const { calls, problems } = rule.gatedCalls(command, cwd)
     return calls.length > 0 || problems.length > 0
@@ -163,7 +171,7 @@ function needsUnapproved(text: string, command: string, cwd: string): boolean {
 }
 
 function approvalOn(cwd: string): boolean {
-  const { approvalSettings, sessionDirs } = approvalConfig()
+  const { approvalSettings, sessionDirs } = createRequire(import.meta.url)("./approval-config.ts") as typeof ApprovalConfig
   return approvalSettings(sessionDirs(cwd)).shapes.length > 0
 }
 
