@@ -189,6 +189,17 @@ test("답한 줄을 clear-done 으로 지운 뒤에도 줄 없이 답하면 남�
   assert.equal(handled().length, 1)
 })
 
+test("답한 줄과 남은 줄의 글이 같아도 줄 없이 답하면 남은 줄을 끝내지 않는다", async () => {
+  save([item({ details: [line("확인"), line("확인")] })])
+  await ok(["answer", "x", "L1", "--text", "파랑"], "BOARD-ANSWER x L1 status=doing left=1")
+  for (const answer of ["빨강", "파랑"]) {
+    const again = await orch(["answer", "x", "--text", answer])
+    assert.equal(again.code, 1, again.out)
+    assert.match(again.out, /고른다: L2 확인\. /)
+  }
+  assert.equal(items()[0].details![1].done, false)
+})
+
 test("하나뿐인 줄에 답하다 보드 저장 앞에서 끊겨도 다시 부르면 이어 간다", async () => {
   save([item({ details: [line("1. 색을 정한다")] }), item({ id: "note", status: "decide", title: "색을 정한다", details: [line("참고: 배경")] })])
   for (const [id, output] of [

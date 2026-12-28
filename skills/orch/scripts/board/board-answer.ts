@@ -123,8 +123,9 @@ function answerItem(context: Context, { id, names }: Target): Outcome {
     // `참고:` 줄은 질문이 아니라 고를 줄에 넣지 않는다. 그 줄만 남았으면 제목이 질문이다
     const lines = picked.filter((row) => !NOTE_LINE.test(flatten(row.text)))
     const asks = lines.filter((row) => parseStepMark(row.text)?.mark === "ask")
-    // 이 줄이 아닌 글에 오늘 답한 적이 있는가. 답한 줄은 clear-done 이 지웠을 수 있어 보드가 아니라 기록으로 본다
-    const answeredOther = recorded.some(({ questions }) => questions !== (lines.length > 0 ? flatten(lines[0].text) : title))
+    // 이 줄이 아닌 줄에 오늘 답한 적이 있는가. 답한 줄은 clear-done 이 지웠을 수 있어 기록의 글로 본다. 글이 같은 줄은 끝난 줄이 보드에 남았는지로 가린다
+    const only = lines.length > 0 ? flatten(lines[0].text) : title
+    const answeredOther = recorded.some(({ questions }) => questions !== only) || rows.some((row) => row.done && answeredSame(flatten(row.text)) !== undefined)
     if (lines.length === 0 && answeredOther) picked = []
     else if (lines.length > 0) picked = asks.length === 1 ? asks : lines
     const choices = picked.map((row) => (row.name.startsWith("L") || rows.some((other) => other !== row && other.name === row.name) ? `L${row.mark} ${row.text}` : row.text)).join(" | ")
