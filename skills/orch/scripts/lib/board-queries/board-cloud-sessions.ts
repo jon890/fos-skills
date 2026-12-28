@@ -2,9 +2,9 @@
 //
 // 출력: {"sessions": [{"id", "item", "title", "state", "startedAt"(ISO), "url", "pr", "problems"?}], "waits": [{"id", "title", "reason"}], "error": null | "<읽지 못한 이유>"}
 //     sessions 는 끝나지 않은 작업만 시작한 순서대로 넣는다. 지금 설정과 상관없이 낸다. 끈 뒤에도 도는 작업은 끝까지 보인다.
-//     lateSince(ISO)는 기한이 지났거나 시작하지 못해 되돌리는 작업에만 있다. 기한이 지난 시각(되돌리는 작업은 끝난 시각)과 그 뒤 세션에 글을 보낸 시각 가운데 늦은 것이다.
+//     lateSince(ISO)는 기한이 지났거나 시작하지 못해 되돌리는 작업에만 있다. 기한이 지난 시각(되돌리는 작업은 끝난 시각)과 그 뒤 세션에 글을 보내거나 브랜치에 새 커밋이 온 시각 가운데 늦은 것이다.
 //     problems 는 상주 루프가 그 세션에 고치라고 보낸 문제다: {"ci"|"conflict"|"review": {"state": "sent"|"stuck", "at"(ISO), "head"}}. 해당하는 것이 없으면 칸을 내지 않는다.
-//     head 는 보낼 때의 커밋이다. 그 뒤 새 커밋이 왔으면 창은 막힌 것으로 보지 않는다.
+//     head 는 보낼 때의 커밋이고, stuck 이면 더 보내지 않기로 한 때의 커밋이다. 그 뒤 새 커밋이 왔으면 창은 막힌 것으로 보지 않는다.
 //     sent 는 보냈고 결과를 기다리는 것, stuck 은 루프가 더 보내지 않기로 했거나 리뷰 지적을 보내지 못해 메인이 볼 것이다.
 //     보내지 못했거나, 갔는지 모르거나, 보낸 뒤 루프가 다음 판단을 할 시간을 넘긴 것은 내지 않는다. 아무도 고치지 않는 실패를 고치는 중으로 보이지 않으려는 것이다.
 //     waits 는 클라우드에서 시작하기를 기다리는 작업을 등록한 순서대로 넣는다. reason 은 기다리는 이유이고, 아직 확인하지 않았으면 null 이다.
@@ -37,7 +37,9 @@ function problemsOf(row: CloudRecord, now: number): BoardProblems | null {
     const stuck = problem.told === true || (kind === "review" && problem.outcome === "failed")
     // passes 는 보낸 뒤에 보내지 않기로 한 판단이다. 그 문제는 세션이 고치고 있지 않다
     const sent = problem.outcome === "sent" && now - problem.at < SENT_MAX_MS && (kind === "review" || !row.passes?.[kind])
-    if (stuck || sent) found[kind] = { state: stuck ? "stuck" : "sent", at: new Date(problem.at).toISOString(), head: problem.head }
+    // 보낸 뒤 새 커밋이 왔는데도 풀리지 않아 막힘으로 정했으면 problem.head 는 앞 커밋이다. 정할 때의 커밋은 passes 에 있다
+    const head = (problem.told && row.passes?.[kind]?.head) || problem.head
+    if (stuck || sent) found[kind] = { state: stuck ? "stuck" : "sent", at: new Date(problem.at).toISOString(), head }
   }
   return Object.keys(found).length ? found : null
 }
@@ -55,7 +57,7 @@ function lateSince(row: CloudRecord): string | null {
       // 설정이 틀려도 작업은 보인다
     }
   }
-  return new Date(Math.max(due, row.nudge?.at ?? 0, row.order?.at ?? 0)).toISOString()
+  return new Date(Math.max(due, row.nudge?.at ?? 0, row.order?.at ?? 0, row.branchHead?.at ?? 0)).toISOString()
 }
 
 function titleOf(row: LaunchWait): string {

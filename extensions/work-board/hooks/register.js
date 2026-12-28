@@ -963,13 +963,14 @@ function cloudStatus(row) {
 
 const PROBLEMS = { ci: "실패", conflict: "충돌", review: "리뷰 지적" }
 
-// 루프가 더 보내지 않기로 한 문제가 지금도 막혀 있는가. 새 커밋이 왔거나, 같은 커밋에서 검사가 다시 돌거나 통과했거나, 충돌이 풀렸으면 바로 막힘이 아니다.
+// 루프가 더 보내지 않기로 한 문제가 지금도 막혀 있는가. 새 커밋이 왔거나, 같은 커밋에서 실패한 검사가 다시 돌거나 통과했거나, 충돌이 풀렸으면 바로 막힘이 아니다.
+// 상관없는 검사만 도는 동안에는 다시 돌지 않는 실패가 pr.failed 에 남아 있다(rerunOf).
 // 검사가 없거나, 취소만 됐거나, 선택 검사가 실패했으면 풀린 것이 아니므로 남긴다. pr 은 열린 PR 목록의 것이고 없으면 기록을 따른다
 function stillStuck(kind, problem, pr) {
   if (problem?.state !== "stuck") return false
   if (!pr) return true
   if (problem.head && pr.head && problem.head !== pr.head) return false
-  if (kind === "ci") return pr.pending === 0 && !ciPassed(pr)
+  if (kind === "ci") return checkResult(pr).failed.length > 0 || (pr.pending === 0 && !ciPassed(pr))
   return kind !== "conflict" || ["DIRTY", "UNKNOWN", ""].includes(pr.merge)
 }
 
@@ -991,8 +992,10 @@ export function prMovedAt(pr, view) {
   return pr.movedAt ? Math.max(pr.movedAt, ...ordersOf((view?.sessions ?? []).filter((row) => row.pr === pr.number))) : null
 }
 
-export function cloudMovedAt(row) {
-  const times = [Date.parse(row.lateSince || ""), ...ordersOf([row])].filter(Number.isFinite)
+// 연 PR 이 움직였으면 그 작업도 움직인 것이다
+export function cloudMovedAt(row, prs) {
+  const pr = row.pr ? (prs ?? []).find((one) => one.number === row.pr) : undefined
+  const times = [Date.parse(row.lateSince || ""), pr?.movedAt || NaN, ...ordersOf([row])].filter(Number.isFinite)
   return times.length ? Math.max(...times) : null
 }
 
@@ -3360,7 +3363,11 @@ export function register(on) {
           failingPrs.map((pr) => prMovedAt(pr, live.clouds)),
           now,
         ),
-        longStuckText("막힌 클라우드 작업", lookClouds.map(cloudMovedAt), now),
+        longStuckText(
+          "막힌 클라우드 작업",
+          lookClouds.map((row) => cloudMovedAt(row, live.prs)),
+          now,
+        ),
       ].flatMap((text, i) => (text ? [Text({ key: ["look-stuck-prs", "look-stuck-clouds"][i], color: "yellow", bold: true, wrap: "wrap", children: ["● " + text] })] : []))
       const parts = [...approvalView(), ...decideView(), ...askView(), ...(rows.length ? [Box({ key: "look-rows", flexDirection: "column", children: rows })] : [])]
       // 읽지 못했거나 아직 읽지 않은 것이 있으면 볼 것이 없다고 하지 않는다. 이유는 그 원천의 상자에 있고, 상자를 그리지 못하는 원천만 여기에 적는다

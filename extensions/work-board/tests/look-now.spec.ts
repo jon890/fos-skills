@@ -114,6 +114,16 @@ test("한 시간 넘게 손대지 못한 실패만 가장 오래된 시간과 �
   assert.ok(elements(look).every((one) => one.props.color !== "red"))
 })
 
+test("리뷰 지적이 막힌 클라우드 작업도 그 PR 이 방금 움직였으면 오래 막힌 것으로 올리지 않는다", async () => {
+  const review = { review: { state: "stuck", at: ago(90), head: HEAD } }
+  const shown = async (minutes: number) => {
+    const tree = await (await board({ prs: [openPr(41, { updatedAt: ago(minutes) })], clouds: [cloud("a", { state: "pr-open", pr: 41, problems: review })] })).render()
+    return said(byKey(tree, "look-stuck-clouds"))
+  }
+  assert.equal(await shown(5), "")
+  assert.equal(await shown(80), "● 막힌 클라우드 작업 1개, 가장 오래된 것 1시간")
+})
+
 // ---- 막힘을 지우는 규칙 ----
 
 const stuckClouds = [cloud("a", { state: "pr-open", pr: 41, problems: { ci: { state: "stuck", at: ago(90), head: OLD } } })]
@@ -132,6 +142,16 @@ test("막힌 PR 의 검사가 같은 커밋에서 다시 돌면 막힘을 바로
   const tree = await pane.render()
   assert.doesNotMatch(said(tree), /막힘/)
   assert.equal(said(byKey(byKey(tree, "pr-41"), "verdict")), "검사 중")
+})
+
+test("막힌 PR 에서 상관없는 검사만 돌면 다시 돌지 않는 실패의 막힘을 지우지 않는다", async () => {
+  const checks = [
+    { ...bad, workflowName: "CI" },
+    { name: "review", workflowName: "Review", status: "IN_PROGRESS" },
+  ]
+  const pane = await board({ prs: [failing(41, { headRefOid: OLD, statusCheckRollup: checks })], clouds: stuckClouds })
+  for (const key of ["fold-live-prs-rest", "fold-live-clouds-rows"]) press(await pane.render(), key)
+  assert.match(said(byKey(byKey(await pane.render(), "pr-41"), "verdict")), /막힘/)
 })
 
 const job = (name: string, run: number, id: number, extra: object) => ({ name, workflowName: "CI", detailsUrl: `https://github.com/o/r/actions/runs/${run}/job/${id}`, ...extra })

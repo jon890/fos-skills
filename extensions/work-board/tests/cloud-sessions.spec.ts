@@ -83,7 +83,21 @@ test("고치라고 보냈는지와 더 보내지 않기로 했는지를 문제�
   })
 })
 
-test("기한이 지난 작업에는 기한이 지난 시각이나 그 뒤 글을 보낸 시각을, 되돌리는 작업에는 끝난 시각을 낸다", async () => {
+test("세션이 새 커밋을 올린 뒤에도 풀리지 않아 막힘으로 정했으면, 지시를 보낸 커밋이 아니라 막힘으로 정한 커밋을 낸다", async () => {
+  const at = Date.now() - 5 * 60_000
+  const told = { head: "sent-at", count: 2, at, outcome: "sent", result: "보냄", told: true }
+  const passes = { ci: { head: "stuck-at", at, mark: "", why: "두 번 보낸 뒤에도 남아 메인에게 알렸다" } }
+  write(
+    JSON.stringify([
+      cloudRow("moved", repo, { state: "pr-open", startedAt: 0, pr: 1, problems: { ci: told } as never, passes }),
+      cloudRow("plain", repo, { state: "pr-open", startedAt: 1, pr: 2, problems: { ci: told } as never }),
+    ]),
+  )
+  const heads = (await view()).sessions.map((row: { problems: { ci: { head: string } } }) => row.problems.ci.head)
+  assert.deepEqual(heads, ["stuck-at", "sent-at"])
+})
+
+test("기한이 지난 작업에는 기한이 지난 시각이나 그 뒤 글을 보내거나 새 커밋이 온 시각을, 되돌리는 작업에는 끝난 시각을 낸다", async () => {
   const minute = 60_000
   const nudge = { at: 900 * minute, result: "보냄" }
   write(
@@ -91,6 +105,7 @@ test("기한이 지난 작업에는 기한이 지난 시각이나 그 뒤 글을
       cloudRow("fine", repo, { state: "running", startedAt: 0, launchedAt: 0 }),
       cloudRow("late", repo, { state: "overdue", startedAt: 0, launchedAt: 10 * minute }),
       cloudRow("nudged", repo, { state: "overdue", startedAt: 1, launchedAt: 10 * minute, nudge }),
+      cloudRow("pushed", repo, { state: "overdue", startedAt: 1, launchedAt: 10 * minute, nudge, branchHead: { sha: "a", at: 950 * minute } }),
       cloudRow("back", repo, { state: "ended", startedAt: 2, endedAt: 30 * minute, returning: true }),
     ]),
   )
@@ -99,6 +114,7 @@ test("기한이 지난 작업에는 기한이 지난 시각이나 그 뒤 글을
   assert.ok(Date.parse(since.late as string) > 10 * minute, "시작한 시각이 아니라 기한이 지난 시각이다")
   assert.ok(Date.parse(since.late as string) < nudge.at)
   assert.equal(since.nudged, new Date(nudge.at).toISOString())
+  assert.equal(since.pushed, new Date(950 * minute).toISOString())
   assert.equal(since.back, new Date(30 * minute).toISOString())
 })
 
