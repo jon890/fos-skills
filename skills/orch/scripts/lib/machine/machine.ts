@@ -13,6 +13,11 @@ export function machineDir(): string {
   return process.env.ORCH_MACHINE_DIR || join(homedir(), ".cache", "orch")
 }
 
+// 사용자가 정한 값을 두는 머신 설정 파일. 읽고 검사하는 곳은 machine-config.ts 다. Bash 훅의 사전 확인도 쓰므로 가벼운 이 파일에 둔다
+export function machineConfigPath(): string {
+  return process.env.ORCH_MACHINE_CONFIG || join(homedir(), ".config", "orch", "config.json")
+}
+
 // 맥 공용 무거운 검사 대기열 폴더. 모든 저장소가 함께 쓴다(slot/heavy-slot.ts, docs/features/orch/machine-load/spec.md REQ1)
 export function machineSlotDir(): string {
   return join(machineDir(), "heavy-slot")

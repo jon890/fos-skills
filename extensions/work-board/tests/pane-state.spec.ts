@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { byKey, elements, liveRun, openItem, paneHarness, textOf, workerRow } from "./pane-harness.ts"
+import { byKey, elements, liveRun, paneHarness, textOf, workerRow } from "./pane-harness.ts"
 
 const BOARD = "/repo/board.json"
 const board = (...items: unknown[]) => JSON.stringify({ items })
@@ -114,7 +114,7 @@ test("다른 저장소의 항목에는 이 저장소의 같은 번호 PR 링크,
     const pane = await paneHarness({ files: { [BOARD]: board(item) }, run })
     await pane.start()
     await pane.tick(LIVE_MS)
-    const tree = byKey(await openItem(pane, "x"), "item-x")
+    const tree = byKey(await pane.render(), "item-x")
     const label = JSON.stringify([item["feature-repo" as never], item["pr-rows" as never]])
     assert.equal(Boolean(byKey(tree, "pr-12")?.props.href), own, label)
     assert.match(textOf(byKey(tree, "pr-12")), /\[PR #12\]/)

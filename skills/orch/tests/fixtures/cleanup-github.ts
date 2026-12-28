@@ -63,7 +63,7 @@ export class CleanupGitHub extends MemoryGitHub {
     const view = this.st.pr_views?.[String(n)] as PrFacts | undefined
     const commits = this.st.pr_commits?.[String(n)] as string[] | undefined
     if (!view && !commits) return undefined
-    return { ...view, ...(commits ? { commits: commits.map((oid) => ({ oid })) } : {}) }
+    return { url: `https://github.example/owner/repo/pull/${n}`, ...view, ...(commits ? { commits: commits.map((oid) => ({ oid })) } : {}) }
   }
 
   // 실제 gh 처럼 물은 칸(fields)만 준다. 부르는 쪽이 읽는 칸을 묻지 않았으면 테스트에서도 없다

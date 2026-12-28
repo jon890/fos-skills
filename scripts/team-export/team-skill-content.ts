@@ -173,11 +173,11 @@ export function readBlobs(repo: string, requested: Iterable<Entry>, cache = new 
   return cache
 }
 
-export function teamReader(repo: string, skills: string[]) {
+export function teamReader(repo: string, skills: string[], plugin: string) {
   const cache = new Map<string, Buffer>()
   const snapshots = new Map<string, TeamSnapshot>()
   const logical = skills.map((name) => `skills/${name}`)
-  const physical = skills.map((name) => `plugins/nhn-dev/skills/${name}`)
+  const physical = skills.map((name) => `plugins/${plugin}/skills/${name}`)
   const read = (ref: string): TeamSnapshot => {
     const cached = snapshots.get(ref)
     if (cached) return cached

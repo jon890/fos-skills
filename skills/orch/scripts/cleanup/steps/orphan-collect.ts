@@ -143,7 +143,7 @@ function listWorktrees(repo: string): Listed[] | null {
 // 읽기를 한 번만 하고, 실패하면 그 이유를 모름으로 돌려 쓴다
 type Once<T> = () => { ok: true; value: T } | { ok: false; reason: string }
 
-function once<T>(what: string, read: () => T | null): Once<T> {
+export function once<T>(what: string, read: () => T | null): Once<T> {
   let box: ReturnType<Once<T>> | null = null
   return () => {
     if (box) return box
@@ -674,7 +674,7 @@ function attemptSync<T>(read: () => T): { ok: true; value: T } | { ok: false; re
   }
 }
 
-function launchWaitCheck(repo: string, path: string | null, branch: string, waits: Once<LaunchWait[]>, now: number): Check {
+export function launchWaitCheck(repo: string, path: string | null, branch: string, waits: Once<LaunchWait[]>, now: number): Check {
   const listed = waits()
   if (!listed.ok) return unknown(listed.reason)
   for (const row of listed.value) {

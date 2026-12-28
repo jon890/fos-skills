@@ -413,7 +413,10 @@ export type BundleDeps = { search?: SearchRun; contextDir?: ContextDir; query?: 
 export type BundleOptions = { mode?: "morning" | "explicit"; now?: Date; rebuild?: boolean; out?: (line: string) => void; warn?: (line: string) => void; deps?: BundleDeps }
 
 // hits 는 검색에 걸린 쪽과 마지막 확인 날짜다. 오래된 쪽 판정(PR 3)이 읽는다
-type Overlap = { text: string; kind: "new" | "hit" | "unknown" | "off"; hits?: SearchHit[] }
+// each 는 찾은 쪽마다 한 항목이다. text 는 그것을 한 줄로 붙인 글이다
+type Overlap = { text: string; kind: "new" | "hit" | "unknown" | "off"; hits?: SearchHit[]; each?: string[] }
+
+const overlapText = (each: string[]) => ({ text: each.join(", "), each })
 
 function searchAll(topics: Array<{ id: string; topic: string }>, settings: Settings, deps: BundleDeps, repo: string): Map<string, Overlap> {
   const out = new Map<string, Overlap>()
@@ -444,9 +447,9 @@ function searchAll(topics: Array<{ id: string; topic: string }>, settings: Setti
     else if (got.code !== 0) out.set(t.id, { text: `겹침 확인 못 함: 종료 코드 ${got.code}`, kind: "unknown" })
     else {
       const hits = parseSearchTsv(got.stdout)
-      if (hits === null) out.set(t.id, { text: "겹침 확인 못 함: 출력 꼴이 다르다", kind: "unknown" })
+      if (hits === null) out.set(t.id, { text: "겹침 확인 못 함: 출력 형식이 다르다", kind: "unknown" })
       else if (hits.length === 0) out.set(t.id, { text: "새 쪽", kind: "new" })
-      else out.set(t.id, { text: hits.map((h) => h.path).join(", "), kind: "hit", hits })
+      else out.set(t.id, { ...overlapText(hits.map((h) => h.path)), kind: "hit", hits })
     }
   }
   fail("검색 시간 한도")
@@ -475,7 +478,10 @@ function renderBundle(input: {
   const block = (c: Candidate) => {
     lines.push(`#### ${c.id} ${c.values["주제"] ?? ""}`, "")
     const kind = kindOf(c)
-    if (kind !== "저장소 문서") lines.push(`- 겹침: ${previousNote(c, input.byId)}${input.overlaps.get(c.id)?.text ?? "확인 안 함"}`)
+    const overlap = input.overlaps.get(c.id)
+    // 찾은 쪽이 여럿이면 한 줄에 붙이지 않는다. 이 글은 승인 카드로 게시되고, 긴 줄은 표기 검사가 경고한다
+    const each = overlap?.each && overlap.each.length > 1 ? overlap.each : []
+    if (kind !== "저장소 문서") lines.push(`- 겹침: ${previousNote(c, input.byId)}${each.length ? `${each.length}곳` : (overlap?.text ?? "확인 안 함")}`, ...each.map((one) => `  - ${one}`))
     if (kind === "저장소 문서") lines.push(`- 원본 문서: ${c.values["원본 문서"] ?? ""}`)
     if (kind === "기존 쪽 고침") lines.push(`- 고칠 쪽: ${c.values["고칠 쪽"] ?? ""}`)
     for (const b of factBlocks(c)) lines.push(...b.lines)
@@ -538,7 +544,7 @@ function publicOverlap(read: PublicRead, topic: string): Overlap {
   const hits = read.files.filter((f) => matchesTopic(f, topic))
   if (!hits.length) return { text: `공개 문서 없음(커밋 ${read.commit.slice(0, 12)})`, kind: "new" }
   return {
-    text: hits.map((h) => `${h.path} 확인 ${h.verified ?? "날짜 모름"}`).join(", "),
+    ...overlapText(hits.map((h) => `${h.path} 확인 ${h.verified ?? "날짜 모름"}`)),
     kind: "hit",
     hits: hits.map((h) => ({ path: h.path, layer: PUBLIC_LAYER, verified: h.verified })),
   }
@@ -773,7 +779,7 @@ export function bundleStep(repo: string, opts: BundleOptions = {}): number {
       `보류 ${all.filter((c) => c.status === "보류").length}`,
       `저장소 문서 ${still.length - pass.length}`,
       `회신 기다림 ${waiting.length}`,
-      `회신 꼴 다름 ${synced.mismatched}`,
+      `회신 형식 다름 ${synced.mismatched}`,
     ].join(" ")
     // 공개 문서의 날짜 모름도 센다. 날짜 모름 문서는 고침 후보로 만들지 않는다
     const publicUnknown = publicRead?.ok ? publicRead.files.filter((f) => f.verified === null).length : 0
@@ -893,7 +899,7 @@ function sendBody(date: string, sections: string[], self = false): string {
   const lines = [`# 지식 묶음 ${date}`, "", "후보마다 절 하나다. 제안 층은 적은 쪽의 제안이고 최종 층은 받는 쪽이 정한다.", "", ...sections]
   if (self) return [...lines, "처리가 끝나면 후보마다 orch knowledge set 으로 결과를 적는다.", ""].join("\n")
   lines.push(
-    "## 회신 꼴",
+    "## 회신 형식",
     "",
     "처리가 끝나면 orch request done <번호> --scope-version <버전> --result-file <JSON> 으로 닫는다.",
     "merged_prs 는 마무리가 기록한 PR 과 같게 두고, summary 에 후보마다 한 줄을 탭으로 나눠 쓴다.",

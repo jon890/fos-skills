@@ -21,6 +21,7 @@ import {
   issueRecords,
   orch,
   patchGh,
+  publicSpec,
   putHandoff,
   SLUG,
   SPEC_TEXT,
@@ -608,7 +609,7 @@ test("스펙 인터뷰는 먼저 이슈를 만들고 스펙 머지 뒤 같은 �
   const f = issueFixture({ config: allIssues, items: [], spec: null })
   const directive = join(f.root, "directive.md")
   const prepared = await inIssues(f, () =>
-    prepareIssue(f.repo, launchIssueInput(f.repo, "# 새 기능을 정한다\n\n## 배경\n첫 화면에서 선택이 어렵다.\n\n## 할 일\n\n루프를 쓴다(스펙: 새로 쓴다)\n", directive)),
+    prepareIssue(f.repo, launchIssueInput(f.repo, publicSpec("새 기능을 정한다", "{new: true}", { summary: "첫 화면에서 선택이 어렵다.", done: ["선택을 돕는 스펙이 있다"] }), directive)),
   )
   assert.equal(prepared.issue, URL1)
   assert.doesNotMatch(issue1(f).body!, /스펙:/)

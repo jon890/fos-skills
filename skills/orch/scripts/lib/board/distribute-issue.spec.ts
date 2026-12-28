@@ -50,6 +50,16 @@ test("기능 폴더가 없는 항목과 목표 절이 없는 스펙도 제목만
   assert.match(ghState(noGoal).issues[`${SLUG}#1`].body ?? "", /^<!-- orch-issue [\w-]+ -->$/)
 })
 
+test("넘길 지시서에 공개용 칸이 있으면 스펙 목표 대신 그 글로 이슈를 만들고 스펙 링크를 단다", async () => {
+  const f = issueFixture({ config: {} })
+  const given = { summary: "저장이 멈추지 않는다.", done: ["큰 파일도 저장된다"] }
+  const done = await inIssues(f, () => ensureIssueForDistribution(f.repo, "feat-a", given))
+  assert.equal(done.ok, true, done.lines.join("\n"))
+  const { body } = ghState(f).issues[`${SLUG}#1`]
+  assert.match(body ?? "", /^저장이 멈추지 않는다\.\n\n끝나는 조건:\n\n- \[ \] 큰 파일도 저장된다\n\n스펙: /)
+  assert.doesNotMatch(body ?? "", /목표 첫 문장/)
+})
+
 test("제목이 비공개 낱말에 걸리면 이슈를 만들지 않고 위치만 알린다", async () => {
   const f = issueFixture({ config: {}, items: [{ id: "feat-a", title: "Secret-Word 연동", status: "wait", feature: FOLDER }] })
   const done = await ensure(f)

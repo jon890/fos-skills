@@ -293,6 +293,7 @@ test("Codex 는 답할 사람이 없어 묻지 않고, 작은 고침의 기술 �
   const stage = codex([`loop: { spec: ${DOCS.spec}, stages: implementation 2/3 }`], DOCS)
   // 승인된 설계에 적힌 API 변경까지 decision 이 되지 않게, 구현 단계는 스펙과 설계에 없는 것만 묻는다
   assert.match(stage, /- 스펙과 설계에 없는 화면이나 외부 API 계약 변경, 기록된 결정을 뒤집는 일, 데이터 삭제나 그 밖의 결정이 필요하면 하지 않고 `decision` 으로 답한다/)
+  for (const text of [small, stage]) assert.doesNotMatch(text, /데이터 삭제이 필요하면|데이터 삭제나 그 밖의 결정가 필요하면/)
   assert.doesNotMatch(stage, /- 화면이나 외부 API 계약 변경/)
   assert.doesNotMatch(stage, /가장 작은 변경을 고르고/)
 })

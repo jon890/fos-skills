@@ -95,7 +95,7 @@ export type Fixture = {
   // 화면 답의 source. 없으면 실제로 그린 화면이다
   screenSources: Record<string, string>
   // 리뷰 흔적 정리가 읽는 `gh pr view <N> --json state,headRefOid`. PR 번호에서 응답으로. 없는 번호는 조회가 실패한다
-  prViews: Record<string, { state: string; headRefOid?: string; headRefName?: string; body?: string; baseRefName?: string; mergeCommit?: { oid: string } }>
+  prViews: Record<string, { state: string; url?: string; headRefOid?: string; headRefName?: string; body?: string; baseRefName?: string; mergeCommit?: { oid: string } }>
 }
 export const fx = {} as Fixture
 // 핸들러 하나. stdin 입력과 환경을 받아 종료 코드와 출력을 낸다

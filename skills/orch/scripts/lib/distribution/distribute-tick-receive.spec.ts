@@ -244,6 +244,47 @@ describe("받은 기능과 사람 없는 인스턴스", () => {
     )
   })
 
+  test("넘길 지시서에 공개용 칸이 있으면 새로 만드는 이슈에 그 글을 쓰고, 이슈에 지시서의 본문을 옮기지 않는다", async () => {
+    const w = world()
+    setItems(w.a, [{ id: "feat-a", title: "이슈 없는 일", status: "wait" }])
+    writeFileSync(join(w.a.repo, "w1.md"), specText("loop: {none: 테스트}\npublic: {summary: 저장이 멈추지 않는다., done: [큰 파일도 저장된다]}", "작은 고침 본문이다."))
+    enqueue(w.a, "w1", "feat-a")
+    assert.deepEqual(kinds(await tick(w.a, 10)), ["DISTRIBUTED"])
+    const bodies = Object.values(ghState(w).issues).map(({ body }) => body ?? "")
+    assert.ok(
+      bodies.some((body) => /^저장이 멈추지 않는다\.\n\n끝나는 조건:\n\n- \[ \] 큰 파일도 저장된다\n\n<!-- orch-issue [\w-]+ -->$/.test(body)),
+      JSON.stringify(bodies),
+    )
+  })
+
+  for (const [name, blank] of [
+    ["틀의 자리표시만 남긴", 'public: {summary: "{{무엇이 달라지는지}}", done: ["{{끝나는 조건}}"]}'],
+    ["형식 검사가 거절하게 비운", 'public: {summary: "", done: []}'],
+  ] as const)
+    test(`이슈를 만들지 못한 뒤 공개용 칸을 ${name} 지시서를 넘기면, 칸이 없는 지시서와 함께여도 앞에 적은 글을 이슈에 쓰지 않는다`, async () => {
+      const w = world()
+      setItems(w.a, [{ id: "feat-a", title: "이슈 없는 일", status: "wait" }])
+      const write = (head: string) => writeFileSync(join(w.a.repo, "w1.md"), specText(`loop: {none: 테스트}\n${head}`, "작은 고침 본문이다."))
+      const fail = (texts: string[]) => patchGh(w, (state) => void Object.assign(state, { fail: texts }))
+      write("public: {summary: 저장이 멈추지 않는다., done: [큰 파일도 저장된다]}")
+      writeFileSync(join(w.a.repo, "w2.md"), specText("loop: {none: 테스트}", "다른 고침 본문이다."))
+      enqueue(w.a, "w1", "feat-a")
+      enqueue(w.a, "w2", "feat-a")
+      fail(["issue create"])
+      await tick(w.a, 10)
+      const saved = readFileSync(join(w.a.repo, ".orch", "state", "issues.json"), "utf8")
+      assert.match(saved, /저장이 멈추지 않는다/)
+      fail([])
+      write(blank)
+      assert.deepEqual(kinds(await tick(w.a, 11)), ["DISTRIBUTED"])
+      const bodies = Object.values(ghState(w).issues).map(({ body }) => body ?? "")
+      assert.ok(
+        bodies.some((body) => /^<!-- orch-issue [\w-]+ -->$/.test(body)),
+        JSON.stringify(bodies),
+      )
+      assert.doesNotMatch(bodies.join("\n"), /저장이 멈추지|큰 파일도/)
+    })
+
   test("사람 없는 인스턴스에도 기능 루프 지시서의 스펙 단계를 지시서 본문과 함께 넘긴다", async () => {
     const w = world()
     writeFileSync(w.a.machineConfig, JSON.stringify({ distribute: { instances: [{ id: B.id, unattended: true }] } }))

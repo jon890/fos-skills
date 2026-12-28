@@ -51,6 +51,37 @@ export function issueFixture(opts: IssueOptions = {}): IssueFixture {
   return { ...f, config, words }
 }
 
+// 공개용 칸이 있는 새 형식 지시서. loop 는 프론트매터의 loop 값이고 shown 이 없으면 공개용 칸도 없다. 본문의 배경과 할 일은 이슈에 나가면 안 되는 글이다
+export function publicSpec(title: string, loop: string, shown?: { summary: string; done: string[] }, id = "bug"): string {
+  const head = [
+    "version: 1",
+    "kind: work",
+    "branch: fix/a",
+    "common: /specs/spec-common.md",
+    "worker: {agent: codex, model: gpt-6.1-sol, effort: medium, row: impl-planned, reason: 테스트}",
+    `board: {id: ${id}}`,
+    `loop: ${loop}`,
+    "permissions: []",
+    ...(shown ? [`public: ${JSON.stringify(shown)}`] : []),
+  ]
+  return `---\n${head.join("\n")}\n---\n# ${title}\n\n## 배경\n\n내부 서버에서 멈췄다.\n\n## 할 일\n\n내부 설정을 고친다.\n`
+}
+
+// 받아 둔 origin 의 기본 브랜치에 이슈 양식을 커밋한다. 열쇠는 파일 이름이다
+export function issueTemplatesOnMain(f: ClaimFixture, templates: Record<string, string>): void {
+  const dir = join(f.repo, ".github", "ISSUE_TEMPLATE")
+  mkdirSync(dir, { recursive: true })
+  for (const [name, text] of Object.entries(templates)) writeFileSync(join(dir, name), text)
+  for (const args of [
+    ["add", ".github"],
+    ["commit", "-q", "-m", "양식"],
+    ["update-ref", "refs/remotes/origin/main", "HEAD"],
+  ]) {
+    const done = f.git.run(args, { cwd: f.repo })
+    if (done.code !== 0) throw new Error(`git ${args.join(" ")}: ${done.stderr}`)
+  }
+}
+
 export function ghState(f: ClaimFixture): {
   calls: string[]
   issues: Record<string, { title: string; body?: string; state?: string; comments: Array<{ id: number; login: string; body: string }>; assignees: string[]; reason?: string }>

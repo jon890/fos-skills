@@ -79,7 +79,7 @@ export function parseHookTrust(line: string): HookTrust {
   return { pending, failure: null }
 }
 
-// 신뢰를 기다리는 hook 을 사람이 읽을 한 줄로 줄인다. 예: `nhn-dev@ai-sdt-skills 2개(modified)`
+// 신뢰를 기다리는 hook 을 사람이 읽을 한 줄로 줄인다. 예: `my-plugin@my-marketplace 2개(modified)`
 export function pendingSummary(pending: PendingHook[]): string {
   const groups = new Map<string, { count: number; statuses: Set<string> }>()
   for (const hook of pending) {

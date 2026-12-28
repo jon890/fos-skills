@@ -64,7 +64,7 @@ import { dropReservation, editLedger, endByHandoff, openCounts, openRow, openRow
 import type { EndReason, Ledger, LedgerRow } from "./handoff-ledger.schema.ts"
 import { activeHandoff, lockFile, noReplyDue, readNoticed, readRecord, readRecords, readSeen, recordedAtOf, SUMMARY_MAX, summaryProblem, writeRecord, type HandoffRecord } from "./handoff-records.ts"
 import { parseDistributeMemo, type DistributeMemo } from "./distribute.schema.ts"
-import { ensureIssueForDistribution, featureRepoOf, repoKey } from "../board/issues.ts"
+import { directivePublicText, ensureIssueForDistribution, featureRepoOf, repoKey } from "../board/issues.ts"
 import { dropLaunchWaitsOfItem, editLaunchWaits, launchWaits } from "../launch/launch-queue.ts"
 import { distributeSettings } from "../machine/machine-config.ts"
 import { agentOf } from "../multi-mac/orca-wrapper.ts"
@@ -610,7 +610,10 @@ async function handOver(env: Env, plan: Extract<Plan, { state: "on" }>, waiting:
   const instance = picked.instance
   let recorded = false
   try {
-    const issue = await ensureIssueForDistribution(repo, id)
+    // 지시서가 여럿이면 칸이 있는 것을 본다. 채운 것이 비운 것보다 앞선다
+    const shown = texts.map(directivePublicText)
+    const written = shown.find(Boolean) ?? shown.find((one) => one === null)
+    const issue = await ensureIssueForDistribution(repo, id, written)
     for (const line of issue.lines) log(line)
     if (!issue.ok || !issue.issue) return held("issue", issue.lines.join(" | ") || "이슈를 만들거나 맡지 못했다")
     editLedger((ledger) => {

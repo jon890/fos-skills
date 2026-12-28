@@ -16,6 +16,9 @@ loop:
   spec: "{{기능 스펙 경로}}"
   stages: "implementation"
 permissions: ["push", "pr-create", "review-comment"]
+public:
+  summary: "{{공개 이슈에 쓸, 무엇이 달라지는지 한두 문장}}"
+  done: ["{{공개 이슈에 쓸, 끝나는 조건}}"]
 ---
 # {{업무 목적 한 문장. 보드 항목의 제목이 된다}}
 
@@ -34,6 +37,7 @@ permissions: ["push", "pr-create", "review-comment"]
   - 계획만 맡기면 templates/spec-plan.md 를 쓴다.
 - permissions: 사용자가 허락한 것만 쓴다. push, pr-create(연 PR 의 본문 수정 포함), review-comment, pr-comment, ci-rerun(실패한 CI 다시 돌리기), pr-ready. PR 을 여는 일은 앞의 셋이 모두 필요하다.
 - PR 없이 보고만 받는 일: permissions 는 [], paths 는 지우고, 완료 기준의 MERGED 줄 대신 worker_done 첫 줄을 `완료:` 로 쓴다고 적는다. 띄울 때 --no-pr 를 준다.
+- public: 이 작업의 GitHub 이슈에 그대로 공개된다. 처음 보는 사람이 무엇을 하는 일인지 알게 쓰고, 비공개 이름과 운영 정보는 적지 않는다. 지시서의 다른 글은 이슈에 옮기지 않는다. 이슈를 만들지 않는 저장소나 이슈가 이미 있는 항목이면 지운다.
 필요할 때만 더하는 칸
 - merge: {draft: <이유>} 는 다른 배포를 기다려야 하는 PR 을 Draft 로 연다. ready_when: <조건> 과 pr-ready 허락을 함께 쓰면 worker 가 조건을 확인해 Ready 로 바꾼다. 사람이 머지하면 merge: {by: human}.
 - merge: {verification: <이유>} 는 구현하지 않은 담당자가 독립 검증을 통과시키기 전까지 이 PR 을 머지하지 않게 한다. 띄울 때 등록되고, 검증은 templates/spec-verify.md 로 따로 맡긴다(orch verification --help). 클라우드에 맡기는 일에도 쓴다. 검증은 맥에서 한다. 출근한 동안 Codex 대신 Claude 로 시작하는 일은 이 칸이 있으면 할 일이 적어도 Opus 로 뜬다.

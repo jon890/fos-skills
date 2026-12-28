@@ -1,9 +1,9 @@
-// lib/cleanup/idle-shells.ts 의 idleShellVerdict 와 loginShell 을 순수 입력으로 본다. Orca, ps 는 부르지 않는다.
+// lib/cleanup/idle-shells.ts 의 판정과 loginShell 을 순수 입력으로 본다. Orca, ps 는 부르지 않는다.
 
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { withRun } from "../proc.ts"
-import { idleShellVerdict, loginShell, orcaTerminals } from "./idle-shells.ts"
+import { endedShellVerdict, idleShellVerdict, loginShell, orcaTerminals } from "./idle-shells.ts"
 import type { Holder, ShellTerminal } from "./idle-shells.ts"
 
 const PATH = "/w/repo/worktrees/feat"
@@ -55,4 +55,43 @@ describe("idleShellVerdict", () => {
     const verdict = idleShellVerdict({ path: PATH, terminals: [shell("t1", { agentIdentity: "codex" })], holders: [zsh("1")], claimed: new Set(["t1"]) })
     assert.deepEqual(verdict, { keep: "에이전트 터미널 t1" })
   })
+})
+
+describe("endedShellVerdict", () => {
+  const row = (over: Record<string, unknown> = {}, resource: Record<string, unknown> = {}) => ({
+    runId: "run_a",
+    dispatchId: "ctx_1",
+    dispatchStatus: "completed",
+    workerState: "succeeded",
+    agentTerminalHandle: "t1",
+    resource: { worktreeId: `r::${PATH}`, terminalHandle: "t1", ownershipState: "owned", ...resource },
+    ...over,
+  })
+  const verdict = (...rows: Record<string, unknown>[]) => endedShellVerdict({ path: PATH, handle: "t1", launched: new Set(["ctx_1"]), rows })
+
+  test("띄운 dispatch 가 모두 끝나고 Orca 가 orch 의 것으로 적은 터미널이면 그 dispatch 를 낸다", () => {
+    assert.deepEqual(verdict(row(), row({ dispatchId: "ctx_2" })), { dispatches: ["ctx_1", "ctx_2"] })
+  })
+
+  const keeps: [string, Record<string, unknown>[], RegExp][] = [
+    [
+      "그 워크트리에 살아 있는 dispatch 가 있다",
+      [row(), row({ dispatchId: "ctx_2", dispatchStatus: "running", workerState: "working", agentTerminalHandle: "t2" }, { terminalHandle: "t2" })],
+      /살아 있는 dispatch \(ctx_2\)/,
+    ],
+    ["다른 폴더로 적혔어도 그 터미널에서 도는 dispatch 가 있다", [row(), row({ dispatchId: "ctx_2", dispatchStatus: "running" }, { worktreeId: "r::/w/elsewhere" })], /살아 있는 dispatch \(ctx_2\)/],
+    ["끊긴 dispatch 를 이어 갈 수 있다", [row({ dispatchStatus: "failed", workerState: "failed", projection: { stage: { detail: "process_exited" } } })], /끊긴 dispatch/],
+    ["띄운 dispatch 가 목록에 없다", [row({ dispatchId: "ctx_other" })], /worker 목록에서 찾지 못했다/],
+    ["끝난 뒤 사람이 입력했다", [row({}, { ownershipState: "user_owned", retainedReason: "user_takeover" })], /user_owned, user_takeover/],
+    ["앞 dispatch 때 사람이 입력했다", [row(), row({ dispatchId: "ctx_0" }, { ownershipState: "user_owned" })], /user_owned/],
+    ["이어 쓴 터미널이라 입력을 알 수 없다", [row({}, { ownershipState: "external", retainedReason: "external_terminal" })], /external/],
+    ["사용자가 남기기로 했다", [row({}, { retainedReason: "user_requested" })], /user_requested/],
+    ["소유 상태가 없다", [row({}, { ownershipState: undefined })], /소유 상태 없음/],
+  ]
+  for (const [name, rows, why] of keeps) {
+    test(`남긴다: ${name}`, () => {
+      const got = verdict(...rows)
+      assert.match("keep" in got ? got.keep : "", why)
+    })
+  }
 })

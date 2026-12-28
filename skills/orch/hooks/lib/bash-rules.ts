@@ -9,15 +9,21 @@
 //     따옴표나 역슬래시로 쪼갠 낱말(`g"h"`, `me\rge`)도 셸과 규칙은 한 낱말로 읽는다. 그래서 정규식은 searchText 가 만든 글에 댄다.
 //     따옴표 안, 주석, heredoc 본문을 빼는 일은 규칙이 한다. 여기서는 빼지 않는다.
 
-import { existsSync, readFileSync, statSync } from "node:fs"
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs"
 import { createRequire } from "node:module"
 import { dirname, join, resolve } from "node:path"
+import { machineConfigPath } from "../../scripts/lib/machine/machine.ts"
 import { WORK_FOLDER_NAMES } from "../../scripts/lib/work-folder.ts"
 import type { shortPolls } from "../block-gh-poll.ts"
+import type { gatedCalls, settingsFor } from "../block-unapproved.ts"
 import type { unqueuedHeavy } from "../block-unqueued-heavy.ts"
+import type * as ApprovalCommand from "../../scripts/core/approval-command.ts"
+import type * as ApprovalConfig from "./approval-config.ts"
 
-// text 는 searchText 가 만든 글, command 는 원문, cwd 는 명령이 도는 폴더다
-export type BashRule = { file: string; needs: (text: string, command: string, cwd: string) => boolean }
+// text 는 searchText 가 만든 글, command 는 원문, cwd 는 명령이 도는 폴더다.
+// last 가 있는 규칙은 다른 규칙이 모두 통과시킨 뒤에 돈다. 통과시키면서 기록을 쓰는 규칙이라, 다른 규칙이 막을 명령에 쓰지 않게 한다.
+//     그 규칙이 실패하거나 시간을 넘기면, last 가 참으로 답하는 명령(규칙이 켜진 폴더에서 돌거나 그리로 옮겨 가는 명령)은 통과 대신 거절한다
+export type BashRule = { file: string; needs: (text: string, command: string, cwd: string) => boolean; last?: (command: string, cwd: string) => boolean }
 
 // 이보다 긴 명령은 정규식이 예외로 끝날 수 있어 낱말을 보지 않고 모든 규칙에 넘긴다(예외를 거절로 바꾸는 규칙이 있다)
 const LONG_COMMAND = 200_000
@@ -47,30 +53,34 @@ function needsCrossMac(text: string, command: string): boolean {
   return opened >= 6 || (opened > 0 && CUT_WORD.test(text))
 }
 
-// 이 폴더의 저장소가 정한 감쌀 명령(heavy.require_slot). 없거나 읽지 못하면 빈 목록이다.
-// 모든 명령이 거치므로 모듈을 더 읽지 않고 `.git` 과 설정 파일만 본다. 정확한 판정은 규칙이 한다
+// 이 폴더가 속한 저장소의 설정 파일이 있을 수 있는 자리(작업 폴더의 두 이름). 저장소가 아니면 비어 있다.
+// 모든 명령이 거치므로 모듈을 더 읽지 않고 `.git` 만 본다. 폴더 판단과 정확한 판정은 규칙이 한다
+function configFilesOf(cwd: string): string[] {
+  for (let dir = resolve(cwd); ; dir = dirname(dir)) {
+    const mark = join(dir, ".git")
+    const stat = statSync(mark, { throwIfNoEntry: false })
+    if (stat) {
+      const common = stat.isDirectory()
+        ? mark
+        : resolve(
+            dir,
+            readFileSync(mark, "utf8")
+              .replace(/^gitdir: /, "")
+              .trim(),
+          ).replace(/\/worktrees\/[^/]+$/, "")
+      return WORK_FOLDER_NAMES.map((name) => join(dirname(common), name, "config.json"))
+    }
+    if (dir === dirname(dir)) return []
+  }
+}
+
+// 이 폴더의 저장소가 정한 감쌀 명령(heavy.require_slot). 없거나 읽지 못하면 빈 목록이다
 function requiredHere(cwd: string): RegExp[] {
   try {
-    for (let dir = resolve(cwd); ; dir = dirname(dir)) {
-      const mark = join(dir, ".git")
-      const stat = statSync(mark, { throwIfNoEntry: false })
-      if (stat) {
-        const common = stat.isDirectory()
-          ? mark
-          : resolve(
-              dir,
-              readFileSync(mark, "utf8")
-                .replace(/^gitdir: /, "")
-                .trim(),
-            ).replace(/\/worktrees\/[^/]+$/, "")
-        // 두 이름 가운데 설정이 있는 쪽을 읽는다. 폴더 판단은 규칙이 한다
-        const file = WORK_FOLDER_NAMES.map((name) => join(dirname(common), name, "config.json")).find((path) => existsSync(path))
-        if (file === undefined) return []
-        const { heavy } = JSON.parse(readFileSync(file, "utf8"))
-        return heavy.require_slot.map((source: string) => new RegExp(source))
-      }
-      if (dir === dirname(dir)) return []
-    }
+    const file = configFilesOf(cwd).find((path) => existsSync(path))
+    if (file === undefined) return []
+    const { heavy } = JSON.parse(readFileSync(file, "utf8"))
+    return heavy.require_slot.map((source: string) => new RegExp(source))
   } catch {
     return []
   }
@@ -119,6 +129,60 @@ function needsGhPoll(text: string, command: string, cwd: string): boolean {
   }
 }
 
+// 머신과 저장소의 설정이 정한 꼴의 실행 파일 이름. 설정을 정확히 읽는 모듈은 작업 폴더 판단까지 불러와 40ms 넘게 걸리므로 파일만 본다.
+// 읽지 못하거나 틀린 값이 있으면 null 이다. 그때는 규칙이 정확히 읽고 이유를 알린다
+function approvalNames(cwd: string): string[] | null {
+  if (process.env.ORCH_DIR) return null
+  const folders = [cwd, process.env.CLAUDE_PROJECT_DIR ?? ""].filter(Boolean)
+  const names: string[] = []
+  for (const file of [machineConfigPath(), ...folders.flatMap((dir) => configFilesOf(realpathSync(dir)))]) {
+    let approval: unknown
+    try {
+      approval = JSON.parse(readFileSync(file, "utf8"))?.approval
+    } catch (error) {
+      const { code } = error as NodeJS.ErrnoException
+      if (code === "ENOENT" || code === "ENOTDIR") continue
+      return null
+    }
+    if (approval === undefined) continue
+    const { isOptionName, shapeWords } = createRequire(import.meta.url)("../../scripts/core/approval-command.ts") as typeof ApprovalCommand
+    if (typeof approval !== "object" || approval === null || Array.isArray(approval)) return null
+    const { commands = [], skip_options: skip = [], ...rest } = approval as Record<string, unknown>
+    if (Object.keys(rest).length > 0 || !Array.isArray(commands) || !Array.isArray(skip) || !skip.every(isOptionName)) return null
+    for (const command of commands) {
+      const program = shapeWords(command)?.[0]
+      if (program === undefined) return null
+      names.push(program.slice(program.lastIndexOf("/") + 1))
+    }
+  }
+  return names
+}
+
+// 어떤 명령인지 설정이 정한다. 설정에 있는 실행 파일의 이름이 명령에 없으면 끝낸다. cd 는 다른 저장소의 설정을 볼 수 있어 판정을 그대로 부른다
+function needsUnapproved(text: string, command: string, cwd: string): boolean {
+  try {
+    if (!/cd|pushd/.test(command) && approvalNames(cwd)?.some((name) => text.includes(name)) === false) return false
+    const rule = createRequire(import.meta.url)("../block-unapproved.ts") as { gatedCalls: typeof gatedCalls }
+    const { calls, problems, cut } = rule.gatedCalls(command, cwd)
+    return calls.length > 0 || problems.length > 0 || cut
+  } catch {
+    return true
+  }
+}
+
+// 이 명령에 승인 확인이 켜져 있는가. 규칙이 명령을 고를 때 본 것과 같은 폴더를 본다. 다 보지 못했으면 켜진 것으로 본다
+function approvalOn(command: string, cwd: string): boolean {
+  const load = createRequire(import.meta.url)
+  try {
+    const { settings, cut } = (load("../block-unapproved.ts") as { settingsFor: typeof settingsFor }).settingsFor(command, cwd)
+    return cut || settings.shapes.length > 0
+  } catch {
+    // 규칙 파일을 읽지 못하면 명령 안의 cd 는 따라가지 못한다
+    const { approvalSettings, sessionDirs } = load("./approval-config.ts") as typeof ApprovalConfig
+    return approvalSettings(sessionDirs(cwd)).shapes.length > 0
+  }
+}
+
 export const BASH_RULES: readonly BashRule[] = [
   { file: "block-cross-mac.ts", needs: needsCrossMac },
   { file: "block-shared-pr-body.ts", needs: all(/gh/, /pr/, /create|new|edit/, /-[defw]*F|--body-file/) },
@@ -140,6 +204,7 @@ export const BASH_RULES: readonly BashRule[] = [
   { file: "block-gh-poll.ts", needs: needsGhPoll },
   { file: "block-codex-exec.ts", needs: all(/codex/) },
   { file: "block-codex-wake.ts", needs: all(/orchestration/, /send|reply/) },
+  { file: "block-unapproved.ts", needs: needsUnapproved, last: approvalOn },
 ]
 
 // 원문, 따옴표와 역슬래시를 뺀 글 두 벌을 이어 낸다. 줄 잇기는 규칙마다 공백으로 바꾸거나 지우므로 둘 다 둔다
@@ -148,19 +213,33 @@ function searchText(command: string): string {
   return [command, unquoted(command.replaceAll("\\\n", " ")), unquoted(command.replaceAll("\\\n", ""))].join("\n")
 }
 
+// 명령이 도는 폴더. 입력을 읽지 못하면 훅의 작업 폴더다
+export function inputFolder(input: string): string {
+  try {
+    const { cwd } = JSON.parse(input) as { cwd?: unknown }
+    if (typeof cwd === "string") return cwd
+  } catch {
+    // 아래의 폴더로 본다
+  }
+  return process.cwd()
+}
+
+// Bash 명령 글. 평소 꼴의 Bash 입력이 아니면 null 이다
+export function inputCommand(input: string): string | null {
+  try {
+    const data = JSON.parse(input) as { tool_name?: unknown; tool_input?: { command?: unknown } }
+    const command = data.tool_name === "Bash" ? data.tool_input?.command : null
+    return typeof command === "string" ? command : null
+  } catch {
+    return null
+  }
+}
+
 // 훅 입력 글에서 돌려야 할 규칙을 목록 순서대로 고른다. 평소 꼴의 Bash 입력이 아니면 판단을 규칙에 맡겨 모두 돌린다
 export function matchingRules(input: string, rules: readonly BashRule[] = BASH_RULES): readonly BashRule[] {
-  let command: unknown
-  let cwd = process.cwd()
-  try {
-    const data = JSON.parse(input) as { cwd?: unknown; tool_name?: unknown; tool_input?: { command?: unknown } }
-    if (data.tool_name === "Bash") command = data.tool_input?.command
-    if (typeof data.cwd === "string") cwd = data.cwd
-  } catch {
-    return rules
-  }
-  if (typeof command !== "string" || command === "" || command.length > LONG_COMMAND) return rules
-  const original = command
-  const text = searchText(original)
-  return rules.filter((rule) => rule.needs(text, original, cwd))
+  const command = inputCommand(input)
+  if (command === null || command === "" || command.length > LONG_COMMAND) return rules
+  const cwd = inputFolder(input)
+  const text = searchText(command)
+  return rules.filter((rule) => rule.needs(text, command, cwd))
 }

@@ -2,6 +2,7 @@
 // 보내기에 성공했을 때만 알린 시각을 적어, 실패하면 다음 틱이 다시 보낸다. Run 이 없으면 보내지도 적지도 않는다.
 // 루프가 꺼진 다른 저장소의 것은 대상마다 받을 Run 을 골라 Run 마다 하나로 모은다(sendOtherRepoNotice).
 // 임시 워크트리는 TEMP-WORKTREE-KEPT 로 따로 알린다. 남긴 것 모두를 저장소마다 하루 한 번 Run 하나에 보내고, 지우거나 치울 때까지 날마다 되풀이한다.
+// 저절로 풀리지 않는 남김 표시(조건이 없거나 조건의 PR 이 머지하지 않고 닫힌 것)는 표시한 지 7일이 지나면 같은 알림에 한 묶음으로 한 번만 넣는다. 조건이 차서 푼 표시도 같은 알림에 넣는다.
 // 하루에 한 번, 스스로 지운 수와 남긴 수를 까닭마다 센 한 줄(하루 셈)을 같은 알림에 넣는다. 남긴 임시 워크트리가 없으면 지운 것이 있거나 남긴 것이 늘었을 때만 보낸다.
 
 import { existsSync } from "node:fs"
@@ -12,9 +13,11 @@ import { sendNotice } from "../coordinator/run-notice.ts"
 import { realPath } from "../fs.ts"
 import { allLaunches } from "../launch/launched.ts"
 import type { Launch } from "../launch/launched-workers.schema.ts"
+import { oneLine } from "../output.ts"
 import { shQuote } from "../py.ts"
 import { stateFile } from "../state-layout.ts"
 import { brokenOwnerRecords } from "./owner-records.ts"
+import { markDue } from "./keep-until.ts"
 import type { KeptCause, KeptWhy } from "./orphan-judge.ts"
 import { GRACE_MS, loadOrphans, saveEntries, withOrphanLock } from "./orphan-record.ts"
 import { aliveRuns, memo, ReceiverUnknown, recordedMain, registeredMain, sendRemovedNotice } from "./orphan-removed.ts"
@@ -112,16 +115,40 @@ function tempItem(repo: string, path: string, entry: Entry, unread: boolean): st
   ].join("\n")
 }
 
-// 보낼 글과 대상 수. 보낼 것이 없거나 하루가 지나지 않았으면 null 이다
-function tempNotice(repo: string, { entries, temp_notified_at }: Orphans, now: number): { text: string; count: number } | null {
+type Part = { text: string; count: number }
+
+// 남긴 임시 워크트리의 글과 수. 없으면 null 이다
+function tempNotice(repo: string, { entries }: Orphans, now: number): Part | null {
   const kept = Object.entries(entries).filter(([, entry]) => tempKept(entry, now))
-  if (!kept.length || !daysPast(temp_notified_at, now, TEMP_NOTICE_MS)) return null
+  if (!kept.length) return null
   const unread = brokenOwnerRecords(repo).length > 0
   const groups = (Object.keys(WHY_TITLE) as (keyof typeof WHY_TITLE)[]).flatMap((why) => {
     const items = kept.filter(([, entry]) => (entry.temp!.why ?? "blocked") === why)
     return items.length ? [`[${WHY_TITLE[why]}]`, ...items.map(([key, entry]) => tempItem(repo, entry.path ?? key, entry, unread))] : []
   })
   return { text: [`임시 워크트리 ${kept.length}개를 하루 넘게 지우지 못하고 남겼다.`, ...groups].join("\n"), count: kept.length }
+}
+
+// 조건이 차서 푼 표시와, 저절로 풀리지 않는 채 7일이 지난 표시의 글과 수. 없으면 null 이다
+function marksNotice(repo: string, { marks = {}, unmarked = [] }: Orphans, now: number): Part | null {
+  const due = Object.entries(marks).filter(([, mark]) => markDue(mark, now))
+  const lines = [
+    ...(unmarked.length ? [`조건이 차서 남김 표시 ${unmarked.length}개를 풀었다. 그 워크트리는 푼 때부터 하루가 지나면 자동 삭제 규칙을 따른다. 더 남기려면 다시 표시한다.`] : []),
+    ...unmarked.map(({ path, reason, until }) => `- ${path}: ${until} (표시한 이유: ${oneLine(reason)})`),
+    ...(due.length ? [`저절로 풀리지 않는 남김 표시 ${due.length}개가 7일 넘게 남아 있다. 이 표시들은 다시 알리지 않는다.`] : []),
+    ...due.flatMap(([path, mark]) => [
+      `- ${path}: ${oneLine(mark.lock) || "(이유 없음)"}`,
+      `  까닭: ${mark.stuck}. 표시한 때 ${mark.since}`,
+      `  풀기: ${orchWord()} cleanup keep --release ${shQuote(path)} --repo ${shQuote(repo)}`,
+    ]),
+  ]
+  return lines.length ? { text: lines.join("\n"), count: due.length + unmarked.length } : null
+}
+
+// 알린 뒤의 marks 와 unmarked 칸
+function marksSent({ marks = {} }: Orphans, now: number): Pick<Orphans, "marks" | "unmarked"> {
+  const at = new Date(now).toISOString()
+  return { marks: Object.fromEntries(Object.entries(marks).map(([path, mark]) => [path, markDue(mark, now) ? { ...mark, notified_at: at } : mark])), unmarked: undefined }
 }
 
 const KEPT_TITLE: Record<KeptCause | "blocked", string> = {
@@ -177,24 +204,27 @@ function dayOf(repo: string, { entries, daily, removed }: Orphans, now: number):
 type DailyNotice = { notice: { text: string; count: number } | null; patch: Omit<Orphans, "entries"> | null }
 
 function dailyNotice(repo: string, saved: Orphans, now: number): DailyNotice {
+  const marks = marksNotice(repo, saved, now)
   // 셀 것이 생긴 적 없는 저장소에는 기록을 만들지 않는다
-  if (!saved.daily && !saved.removed && !Object.keys(saved.entries).length) return { notice: null, patch: null }
+  if (!saved.daily && !saved.removed && !marks && !Object.keys(saved.entries).length) return { notice: null, patch: null }
   const at = new Date(now).toISOString()
-  const temps = tempNotice(repo, saved, now)
+  const waiting = [tempNotice(repo, saved, now), marks].filter((part) => part !== null)
+  const allowed = daysPast(saved.temp_notified_at, now, TEMP_NOTICE_MS)
   const day = dayOf(repo, saved, now)
   const due = saved.daily !== undefined && daysPast(saved.daily.at, now, TEMP_NOTICE_MS)
   const start = { daily: { at, kept: day.kept } }
   // 하루를 센 것이 아니면 지운 수를 이어 센다
   const counted = due ? { ...start, removed: undefined } : saved.daily ? {} : start
-  if (temps || (due && day.worth && daysPast(saved.temp_notified_at, now, TEMP_NOTICE_MS))) {
-    return { notice: { text: [...(due ? day.lines : []), ...(temps ? [temps.text] : [])].join("\n"), count: temps?.count ?? 1 }, patch: { temp_notified_at: at, ...counted } }
+  if (allowed && (waiting.length || (due && day.worth))) {
+    const text = [...(due ? day.lines : []), ...waiting.map((part) => part.text)].join("\n")
+    const count = waiting.reduce((sum, part) => sum + part.count, 0) || 1
+    return { notice: { text, count }, patch: { temp_notified_at: at, ...counted, ...(marks && marksSent(saved, now)) } }
   }
-  // 알릴 임시 워크트리가 하루 제한만 기다리면 셈도 그 알림까지 미룬다. 여기서 새로 시작하면 두 시각이 어긋난 채 날마다 빠진다
-  const waiting = Object.values(saved.entries).some((entry) => tempKept(entry, now))
-  return { notice: null, patch: !saved.daily || (due && !day.worth && !waiting) ? counted : null }
+  // 알릴 것이 하루 제한만 기다리면 셈도 그 알림까지 미룬다. 여기서 새로 시작하면 두 시각이 어긋난 채 날마다 빠진다
+  return { notice: null, patch: !saved.daily || (due && !day.worth && !waiting.length) ? counted : null }
 }
 
-// 남긴 임시 워크트리를 저장소의 주 Run 에 알리고 그 수를 돌려준다. 보내지 못하면 던지고 시각을 적지 않는다
+// 남긴 임시 워크트리와 남김 표시를 저장소의 주 Run 에 알리고 그 수를 돌려준다. 보내지 못하면 던지고 시각을 적지 않는다
 export async function sendTempNotice(repo: string, run: string | null, now = Date.now(), send: typeof sendNotice = sendNotice): Promise<number> {
   if (!run) return 0
   const done = await withOrphanLock(repo, async () => {
