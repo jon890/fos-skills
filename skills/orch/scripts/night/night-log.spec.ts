@@ -25,6 +25,7 @@ import type { Runner } from "../lib/proc.ts"
 import { addCandidate } from "../lib/records/knowledge.ts"
 import { registerRun } from "../lib/coordinator/loop.ts"
 import { stateFile } from "../lib/state-layout.ts"
+import { mergePrSteps } from "../lib/board/board-ops.ts"
 
 let sandbox: string
 let repo: string
@@ -866,7 +867,10 @@ describe("질문 적기: --item, --recommend, --keep", () => {
   test("--keep 인 질문은 적지 않고 같은 글을 decided 로 적는 명령을 낸다", async () => {
     const r = await ask("--text", "로그 형식은 '지금' 대로 둘까", "--recommend", "지금대로", "--keep")
     assert.equal(r.code, 1, r.stderr)
-    assert.equal(r.stdout, `NIGHT-REFUSED 권장안이 지금대로 두기인 것은 묻지 않는다. 다음: orch night add --section decided --text '로그 형식은 '\\''지금'\\'' 대로 둘까' --repo '${repo}'\n`)
+    assert.equal(
+      r.stdout,
+      `NIGHT-REFUSED 권장안이 지금대로 두기인 것은 묻지 않는다. 다음: orch night add --section decided --text '로그 형식은 '\\''지금'\\'' 대로 둘까 (지금대로 둔다: 지금대로)' --repo '${repo}'\n`,
+    )
     assert.equal(existsSync(join(repo, ".orch", "night-log")), false)
   })
 
@@ -930,6 +934,25 @@ describe("질문 적기: --item, --recommend, --keep", () => {
     assert.deepEqual(todayAsks(), ["배포를 내일 할까 [권장: 내일] [항목: release]"])
   })
 
+  test("대괄호가 겹치거나 짝이 안 맞는 권장안도 되읽어, 다시 적어도 줄이 늘지 않는다", async () => {
+    for (const recommend of ["rows[idx[0]] 를 쓴다", "a] 를 [b 로 둔다"]) {
+      const r = await ask("--text", recommend, "--recommend", recommend)
+      assert.equal(r.code, 0, r.stderr)
+      assert.doesNotMatch(r.stdout, /--recommend/)
+      await ask("--text", recommend, "--recommend", recommend)
+    }
+    assert.deepEqual(todayAsks(), ["rows[idx[0]] 를 쓴다 [권장: rows[idx[0]] 를 쓴다]", "a] 를 [b 로 둔다 [권장: a] 를 [b 로 둔다]"])
+  })
+
+  test("기록 줄에서 되읽지 못하는 권장안과 항목은 2 로 거절한다", async () => {
+    for (const extra of [
+      ["--recommend", "앞 [권장: 뒤"],
+      ["--item", "a[1]"],
+    ])
+      assert.equal((await ask("--text", "글", ...extra)).code, 2, extra.join(" "))
+    assert.equal(existsSync(join(repo, ".orch", "night-log")), false)
+  })
+
   test("글이 같아도 다른 항목에 적은 질문은 옮기지 않는다", async () => {
     writeBoardItems([decideItem("a"), decideItem("b")])
     await ask("--text", "머지해도 될까", "--item", "a")
@@ -986,21 +1009,22 @@ describe("아침 처리: --item 질문", () => {
     assert.equal(linesOf(itemById("login"))[1].text, `2. [ask] ${question}`)
   })
 
-  test("질문의 #N 은 PR N 으로 적어 그 PR 머지가 묻기 전에 줄을 끝내지 않게 한다", () => {
+  test("질문의 #N 은 전각 ＃N 으로 적어 PR 머지가 묻기 전에 줄을 끝내지 않고 뜻도 바꾸지 않는다", () => {
     writeBoardItems([workItem("login", { pr: "12" })])
     writeRecord("2026-12-10", { ask: ["02:00 PR #12 머지 뒤 플래그를 켤까 [항목: login]"] })
     writeRecord("2026-12-11", { ask: ["02:00 PR #12 머지 뒤 플래그를 켤까 [항목: login]"] })
     const lines = runMorning(MORNING)
     assert.deepEqual(askLines(lines), [added("login", "PR #12 머지 뒤 플래그를 켤까", 2), "NIGHT-ASKED login"])
-    assert.equal(linesOf(itemById("login"))[1].text, "2. [ask] PR 12 머지 뒤 플래그를 켤까")
+    assert.equal(linesOf(itemById("login"))[1].text, "2. [ask] PR ＃12 머지 뒤 플래그를 켤까")
+    assert.deepEqual(mergePrSteps([{ number: 2, done: false, text: linesOf(itemById("login"))[1].text }], "12"), [])
   })
 
-  test("줄을 넣은 직후 끊겨 다시 돌아도 같은 줄을 두 번 넣지 않는다", () => {
+  test("작업 항목에 줄을 넣은 직후 끊겨 다시 돌면 줄은 두 번 넣지 않고 그 질문을 다시 올린다", () => {
     writeBoardItems([workItem("login")])
     writeRecord("2026-12-11", { ask: ["02:00 [auto] 로 둘까 [항목: login]", "03:00 세션을 며칠 둘까 [항목: login]"] })
     assert.throws(() => runMorning(MORNING, cut("decision")), /끊김/)
     const lines = runMorning(MORNING)
-    assert.deepEqual(askLines(lines), ["NIGHT-ASKED login", added("login", "세션을 며칠 둘까", 3)])
+    assert.deepEqual(askLines(lines), [added("login", "[auto] 로 둘까", 2), added("login", "세션을 며칠 둘까", 3)])
     assert.deepEqual(
       linesOf(itemById("login")).map(({ text }) => text),
       ["1. 구현", "2. [ask] [auto] 로 둘까", "3. [ask] 세션을 며칠 둘까"],
@@ -1061,6 +1085,29 @@ describe("아침 처리: --item 질문", () => {
     const [item] = boardItems()
     assert.deepEqual(askLines(lines), [`NIGHT-ASK ${item.id} ${question}`])
     assert.equal(linesOf(item)[0].text, `1. ${question}`)
+  })
+
+  for (const [name, details] of [
+    ["줄이 없는", []],
+    ["참고 줄만 있는", [{ text: "참고: 어제 실패했다", done: false }]],
+  ] as const)
+    test(`${name} 결정 항목은 제목의 질문을 먼저 줄로 넣고 새 질문을 더한다`, () => {
+      writeBoardItems([workItem("flag", { status: "decide", title: "플래그를 켤까", details: [...details] })])
+      writeRecord("2026-12-11", { ask: ["02:00 언제 켤까 [항목: flag]"] })
+      assert.deepEqual(askLines(runMorning(MORNING)), [added("flag", "언제 켤까", 2)])
+      assert.equal(itemById("flag").status, "decide")
+      assert.deepEqual(
+        decisionEntries([], [itemById("flag")], []).map((entry) => entry.item?.text),
+        ["1. [ask] 플래그를 켤까", "2. [ask] 언제 켤까"],
+      )
+    })
+
+  test("제목으로 묻던 결정 항목에 제목과 같은 질문을 적으면 줄을 넣지 않는다", () => {
+    const item = workItem("flag", { status: "decide", title: "플래그를 켤까", details: [] })
+    writeBoardItems([item])
+    writeRecord("2026-12-11", { ask: ["02:00 플래그를 켤까 [항목: flag]"] })
+    assert.deepEqual(askLines(runMorning(MORNING)), ["NIGHT-ASKED flag"])
+    assert.deepEqual(boardItems(), [item])
   })
 
   test("권장안만 다른 같은 질문은 둘째 날 새 항목을 만들지 않는다", () => {

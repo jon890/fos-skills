@@ -244,9 +244,11 @@ export const nightAskNext = (line: string, id: string, step: number) => withNext
 // 안내한 명령을 그대로 붙여 넣을 수 있게 작은따옴표로 감싼다
 const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`
 
-// `orch night add --section ask --keep` 의 거절
-export const nightKeepRefused = (text: string, repo: string | undefined) =>
-  withNext("NIGHT-REFUSED 권장안이 지금대로 두기인 것은 묻지 않는다", `orch night add --section decided --text ${quote(text)}${repo === undefined ? "" : ` --repo ${quote(repo)}`}`)
+// `orch night add --section ask --keep` 의 거절. 질문만 옮기면 기록에서 무엇을 정했는지 알 수 없어 지금대로 둔다는 말과 권장안을 붙인다
+export const nightKeepRefused = (question: string, recommend: string | null, repo: string | undefined) => {
+  const decided = `${question} (지금대로 둔다${recommend ? `: ${recommend}` : ""})`
+  return withNext("NIGHT-REFUSED 권장안이 지금대로 두기인 것은 묻지 않는다", `orch night add --section decided --text ${quote(decided)}${repo === undefined ? "" : ` --repo ${quote(repo)}`}`)
+}
 
 // `orch night add --item` 의 거절
 export const nightItemRefused = (reason: string) => withNext(`NIGHT-REFUSED ${reason}`, "orch board list 로 항목 id 를 확인해 다시 부른다. 새 질문이면 --item 을 빼고 적는다")

@@ -25,8 +25,8 @@ export type Item = {
 export type AskParts = { question: string; recommend: string | null; item: string | null }
 
 const ITEM_TAG = /^(.*\S)\s+\[항목: ([^[\]]+)\]$/
-// 권장안 안의 대괄호는 한 겹까지 받는다
-const RECOMMEND_TAG = /^(.*\S)\s+\[권장: ((?:[^[\]]|\[[^[\]]*\])+)\]$/
+// 권장안에는 대괄호를 그대로 쓸 수 있다. 마지막 `[권장: ` 부터 줄 끝의 `]` 까지다
+const RECOMMEND_TAG = /^(.*\S)\s+\[권장: (.*\S)\]$/
 
 export function parseAsk(text: string): AskParts {
   const tagged = ITEM_TAG.exec(text)
