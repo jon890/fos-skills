@@ -237,8 +237,8 @@ node scripts/repo-checks/runtime-policy.ts --pending
 - `browser-driver` 의 소유자는 `browser` 스킬이에요. 팀 저장소에는 `skills/browser` 아래에 스킬과 함께 들어가요.
 - 스킬은 이 도구를 저장소 안에서 찾고, 없으면 개인이 걸어 둔 것으로 내려가요.
 - 이 플러그인의 루트 `bin/` 에는 orch 실행기 `orch` 하나만 있어요. `browser-driver` 는 PATH 명령으로 넣지 않아요.
-  - Claude Code 는 켜진 플러그인마다 루트 `bin/` 을 PATH 에 넣어요. PATH 의 `browser-driver` 는 팀 플러그인 `nhn-dev` 가 가져요. 여기에도 두면 어느 쪽이 실행될지 PATH 순서가 정하고, 두 사본의 버전도 달라요.
-  - 명령을 이 플러그인으로 옮기지도 않아요. `nhn-dev` 만 설치한 팀원이 그 명령을 잃어요.
+  - Claude Code 는 켜진 플러그인마다 루트 `bin/` 을 PATH 에 넣어요. PATH 의 `browser-driver` 는 팀 플러그인이 가져요. 여기에도 두면 어느 쪽이 실행될지 PATH 순서가 정하고, 두 사본의 버전도 달라요.
+  - 명령을 이 플러그인으로 옮기지도 않아요. 팀 플러그인만 설치한 팀원이 그 명령을 잃어요.
   - `orch` 하나를 허용한 것은 사용자 결정(2026-11-04)이에요. 이 플러그인만 쓰는 이름이라 겹치지 않아요. 근거는 [orch-cli 스펙](features/orch/orch-cli/spec.md)의 DECISION4 에 있어요.
 
 `extensions/work-board/` 는 작업 현황 창 `/board` 를 그리는 mod 예요.
@@ -271,7 +271,16 @@ foreman 이 보드를 고치는 `extensions/work-board/bin/board.ts` 도 여기 
 
 ## 공용 스킬 내보내기
 
-`TEAM_SKILLS_DIR` 에 팀 워크트리의 루트를 지정해요. 기본 경로는 `~/projects/AiSdtSkill` 이에요.
+팀 저장소의 위치와 플러그인 이름은 공개하지 않으려고 이 저장소에 적지 않아요. 클론마다 한 번 아래처럼 정해요. 값은 그 클론의 `.git/config` 에만 남아요.
+
+```bash
+git config team-export.dir "$TEAM_WORKTREE"
+git config team-export.plugin "$TEAM_PLUGIN"
+```
+
+`team-export.dir` 은 팀 워크트리의 루트이고, `team-export.plugin` 은 팀의 `skills/<이름>` 이 상대 링크일 때 본체가 있는 `plugins/<플러그인>` 의 이름이에요.
+한 번만 다른 워크트리를 쓰려면 `TEAM_SKILLS_DIR` 과 `TEAM_PLUGIN` 환경 변수를 줘요. 환경 변수가 설정보다 앞서요.
+
 원본 저장소에서 `git fetch origin` 으로 원본 main을 가져온 뒤 매주 아래 명령으로 미반영 팀 변경을 확인해요. 명령이 팀 main을 새로 받아 커밋, 파일, 연결된 PR을 보여 줘요. PR을 찾지 못한 변경도 목록에 남아요.
 
 ```bash

@@ -68,7 +68,7 @@ node scripts/run-tests.ts scripts/release scripts/repo-checks .claude/skills/doc
 ## 5. 문서 PR
 
 `docs/` 로 시작하는 브랜치에서 문서 변경만 커밋하고 main 대상 PR 을 연다. 스크립트 규칙을 고쳤으면 그 커밋은 따로 나눈다.
-본문 양식은 `ai-sdt:create-pr` 를 따르고, 아래를 넣는다.
+본문 양식은 팀 플러그인의 `create-pr` 스킬을 따르고, 아래를 넣는다.
 
 - 1단계 출력 전체와, 줄마다 고친 방법
 - 2단계 발견. 발견마다 문서 `파일:줄`, 원본, 고친 내용
