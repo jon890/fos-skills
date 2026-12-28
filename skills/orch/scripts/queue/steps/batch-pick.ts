@@ -24,6 +24,7 @@ import { Stop, type Pr, type StepContext, type StepState } from "./model.ts"
 import { docsOnly, fetchPrRefs, overlapFiles, prFiles } from "./overlap.ts"
 import { gatePr, type GatePr } from "./pr.ts"
 import { restPaths, restRepo } from "./rest.ts"
+import { riskyReason } from "./update.ts"
 
 // 묶음 하나를 고르고 다시 보는 동안 바뀌지 않는 저장소 규칙
 export type BatchRules = { ref: RepoRef; policy: BatchPolicy; overlap: JudgeOptions }
@@ -89,7 +90,7 @@ function readFixes(repo: string): FixDrafts {
 }
 
 // 지금 머지 큐에 걸면 기준 브랜치를 먼저 합칠 PR 인가. 큐의 규칙(steps/update.ts 의 bringUpToDate)과 같다. 판정하지 못하면 큐처럼 합쳐야 하는 것으로 본다
-function needsBase(stepContext: StepContext, state: StepState): boolean {
+async function needsBase(stepContext: StepContext, state: StepState): Promise<boolean> {
   const { o, p } = state
   if (!fetchPrRefs(stepContext, state)) return true
   if (o.updateDocs) {
@@ -99,6 +100,7 @@ function needsBase(stepContext: StepContext, state: StepState): boolean {
   if (!o.upToDate) return false
   const behind = github().repos.behindBy({ host: p.apiHost, slug: `${p.owner}/${p.repo}` }, p.base, p.ph)
   if (behind.ok && behind.value.trim() === "0") return false
+  if (o.upToDateWhen === "risky") return (await riskyReason(stepContext, state)) !== null
   if (o.upToDateWhen !== "overlap") return true
   const done = overlapVerdict({
     base: `origin/${p.base}`,
@@ -184,7 +186,7 @@ export async function judgeMember(stepContext: StepContext, state: StepState, n:
     }
     const blocks = memberBlocks(facts, policy)
     if (blocks.length > 0 || ask.again) return { ...view, blocks }
-    const settled = ciPassed(readiness.snapshot, readinessPolicy(state.repoDir, readOptions(stepContext, state))) && !needsBase(stepContext, state)
+    const settled = ciPassed(readiness.snapshot, readinessPolicy(state.repoDir, readOptions(stepContext, state))) && !(await needsBase(stepContext, state))
     return { ...view, blocks: memberBlocks({ ...facts, settled }, policy) }
   } catch (error) {
     if (!(error instanceof Stop)) throw error

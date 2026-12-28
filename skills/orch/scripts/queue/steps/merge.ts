@@ -44,7 +44,7 @@ import { restBasedOn } from "./rest.ts"
 import type { Seen } from "./rest.ts"
 import { DEFAULT_MAX_WAIT, waitReview } from "./review.ts"
 import { chomp, failed, git, log, nap, out, refuseWhenStopping, stop } from "./runtime.ts"
-import { bringUpToDate, mergeForHook, remoteBase } from "./update.ts"
+import { bringUpToDate, mergeForHook, remoteBase, riskyReason } from "./update.ts"
 import { verifyMerged } from "./verify.ts"
 
 export async function processPr(stepContext: StepContext, state: StepState, item: string): Promise<void> {
@@ -741,6 +741,13 @@ async function readyOnce(stepContext: StepContext, state: StepState, prCommand: 
     }
     const declined = latest.notes.filter((note) => note.startsWith("BOT-FINDING-DECLINED "))
     if (!p.judgedBase) return declined
+    // 리뷰와 머지 전 명령을 기다리는 사이 위험한 라벨이 붙었을 수 있다
+    if (p.riskSkipped && (await riskyReason(stepContext, state)) !== null) {
+      moved += 1
+      if (moved > REJUDGE_LIMIT) stop(`${n} 다시 판정을 ${REJUDGE_LIMIT}번 했는데도 최신화가 필요한지 정하지 못했다`)
+      log(`${n} 판정한 뒤 최신화가 필요한 PR 이 되었다. 다시 판정한다`)
+      continue
+    }
     let unread: unknown = null
     try {
       if (remoteBase(stepContext, state) === p.judgedBase) return declined

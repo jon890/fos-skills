@@ -124,7 +124,8 @@ export function localWorkText(work: LocalWork): string {
 
 // 기준 브랜치가 PR 과 같은 파일(files)을 바꿨지만 PR 의 변경이 검증한 때와 같아 이어 쓰는 통과.
 // needsBase 면 겹친 변경이 아직 HEAD 에 없다. withoutBase 가 있으면 그 기준 커밋을 대상으로 PR HEAD 의 CI 로 이어 쓸 수 있다
-export type CarriedCommit = { base: string; files: string[]; needsBase: boolean; withoutBase?: string }
+// botOnly 면 겹친 파일을 기준 브랜치에서 바꾼 것이 정한 봇뿐이라 다시 검증할 라벨이 있어도 이어 쓴다. botRefused 는 그 예외에 맞지 않는 이유다
+export type CarriedCommit = { base: string; files: string[]; needsBase: boolean; withoutBase?: string; botOnly?: true; botRefused?: string }
 export type FactName = keyof Facts
 export type FactValues = { [K in FactName]?: Fact<Facts[K]> }
 export type ReadinessPr = { number: number; head: string; base: string; branch: string; draft: boolean; repository?: string }
@@ -440,7 +441,7 @@ export const MERGE_BASE_FIRST = "같은 커밋을 다시 검증해도 풀리지 
 
 function carriedText(commit: CarriedCommit): string {
   const files = `${commit.files.slice(0, 3).join(", ")}${commit.files.length > 3 ? ` 외 ${commit.files.length - 3}개` : ""}`
-  return `기준 브랜치 ${commit.base} 가 PR 이 고친 파일을 바꿨지만 PR 이 더하고 뺀 줄은 검증한 때와 같다(${files})`
+  return `기준 브랜치 ${commit.base} 가 PR 이 고친 파일을 바꿨지만 PR 이 더하고 뺀 줄은 검증한 때와 같다(${files})${commit.botOnly ? ". 겹친 파일은 기준 브랜치에서 정한 봇만 바꿨다" : ""}`
 }
 
 // 판정에 읽은 값에서 이어 쓰는 통과. 이어 쓰지 않으면 null 이다
@@ -584,7 +585,10 @@ export const CONDITIONS: readonly Condition[] = [
       const { checks, labels } = ctx.facts
       if (labels && !labels.ok) return hold("verification-lookup", `독립 검증을 이어 쓸지 정할 라벨을 읽지 못했다: ${labels.error}`)
       const marked = (value(ctx, "labels") ?? []).filter((label) => ctx.policy.carryOver?.labels.includes(label.toLowerCase()))
-      if (marked.length > 0) return again(`${why}. 다시 검증하도록 정한 라벨이 있어 앞 통과를 이어 쓰지 못한다: ${marked.join(", ")}${first}`)
+      if (marked.length > 0 && !commit.value.botOnly) {
+        const refused = commit.value.botRefused ? `봇만 바꾼 겹침이 아니고(${commit.value.botRefused}) ` : ""
+        return again(`${why}. ${refused}다시 검증하도록 정한 라벨이 있어 앞 통과를 이어 쓰지 못한다: ${marked.join(", ")}${first}`)
+      }
       if (!checks?.ok) return hold("verification-lookup", `독립 검증을 이어 쓸지 정할 체크를 읽지 못했다: ${checks?.error ?? "값이 없다"}`)
       const ciState = carriedCiState(ctx, checks.value)
       const ci = ciState === "passed" ? carriedCiProblem(ctx, checks.value) : null

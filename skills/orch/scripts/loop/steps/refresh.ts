@@ -56,6 +56,7 @@ import { batchHold } from "../../lib/queue/batch-guard.ts"
 import { readHookUpdateLimits, updateLimited } from "../../lib/queue/hook-update-limit.ts"
 import { aheadInQueue, forkFiles, inFlight, readRefresh, refreshFile, verdict as refreshVerdict, writeRefresh } from "../../lib/queue/refresh.ts"
 import type { ForkFiles } from "../../lib/queue/refresh.ts"
+import { riskyUpdate } from "../../lib/queue/risky-update.ts"
 import { LIVE_DISPATCH, worktreePaths } from "../../lib/worker/workers.ts"
 import type { Context, StepContext, StepResult, StepState } from "./context.ts"
 import { reporter } from "./errors.ts"
@@ -161,6 +162,12 @@ async function refreshBehind(ctx: Context, mine: OwnPr[], ci: Record<string, CiE
     if (reviewing !== null) {
       wait(pr, `${reviewing}(${judged.reason})`)
       continue
+    }
+    // queue.up_to_date_when 이 risky 면 위험한 PR 만 최신화한다. 머지 큐와 같은 판정이다
+    if (settings.when === "risky") {
+      const risk = await riskyUpdate({ repo: ctx.repo, ...pr, cross: false }, found.baseSha, { allowNoChecks: ctx.allowNoChecks })
+      if (risk === null) continue
+      judged.reason = risk
     }
     const ahead = aheadInQueue(pr.number, files, queue, filesOf, settings)
     if (ahead !== null) {

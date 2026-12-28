@@ -8,7 +8,7 @@ export const CONFIG_GUIDE = `저장소마다 다른 것을 두는 자리(폴더�
   worker 가 지킬 고유 규칙: specs/spec-common.md. \`orch spec common-check --help\`
 자주 바꾸는 값
   검증 명령: worker.common.verify_command. 기준 브랜치: finish.base_branch. 바꾸면 \`git remote set-head origin <브랜치>\` 도 부른다
-  머지 전 최신 base 합치기: queue.require_up_to_date. 겹칠 때만이면 queue.up_to_date_when 을 overlap
+  머지 전 최신 base 합치기: queue.require_up_to_date. 겹칠 때만이면 queue.up_to_date_when 을 overlap, 위험한 PR 만이면 risky
   배포 완료 기다리기: finish.deploy_workflow 와 finish.deploy_branch
   루프의 자동 머지: queue.auto_merge 와 queue.auto_review
   CI 가 없는 저장소: queue.allow_no_checks

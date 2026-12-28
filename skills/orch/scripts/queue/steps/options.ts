@@ -173,7 +173,8 @@ export function validate(o: Options): Options {
   }
   if (Number(o.pollMinSec) > Number(o.pollMaxSec)) throw new Usage("--poll-min-sec 는 --poll-max-sec 보다 클 수 없다")
   if (!["overlap", "code", "always"].includes(o.verifyWhen)) throw new Usage("--verify-merged-when 은 overlap, code, always 중 하나다")
-  if (!["always", "overlap"].includes(o.upToDateWhen)) throw new Usage("--up-to-date-when 은 always, overlap 중 하나다")
+  if (!["always", "overlap", "risky"].includes(o.upToDateWhen)) throw new Usage("--up-to-date-when 은 always, overlap, risky 중 하나다")
+  if (o.upToDateWhen === "risky" && !o.upToDate) throw new Usage("--up-to-date-when risky 는 --require-up-to-date 와 함께 쓴다")
   if (o.upToDateWhen === "overlap") {
     if (!o.upToDate) throw new Usage("--up-to-date-when overlap 은 --require-up-to-date 와 함께 쓴다")
   } else if (o.sharedPaths || o.sharedGroups.length > 0 || o.unitGroups.length > 0) {

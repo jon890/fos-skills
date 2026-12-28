@@ -1,5 +1,5 @@
 // 통과한 검증이 지금 HEAD 와 기준 브랜치에서도 유효한지 로컬 git 으로 판정한다(설계 docs/features/merge/verify-before-merge/design.md 의 "커밋과 기준 브랜치 판정").
-// GitHub API 를 부르지 않는다. 부르는 쪽이 origin/<base> 와 PR HEAD 를 받아 둔다.
+// GitHub API 를 직접 부르지 않는다. 부르는 쪽이 origin/<base> 와 PR HEAD 를 받아 두고, 봇만 바꾼 겹침을 볼 때 쓸 조회(landed)를 넘긴다.
 //
 // V 는 검증한 커밋, H 는 지금 HEAD, B 는 origin/<base> 다. 하나라도 걸리면 다시 검증해야 한다.
 //   1. V 가 H 의 조상이다
@@ -15,7 +15,7 @@
 //
 // 저장소가 queue.verification_carry_over 를 켰으면(carry) 4번이나 5번의 파일 비교에 걸린 PR 을 한 번 더 본다(설계의 "앞 통과를 이어 쓰는 판정").
 // 막던 파일은 4번과 5번에 걸린 파일을 합친 것이다. 아래를 모두 만족하면 이어 쓴다. CI 와 라벨은 core/merge-readiness.ts 의 verification 조건이 본다.
-//   PR 이 고친 파일이 다시 검증할 경로에 없다
+//   PR 이 고친 파일이 다시 검증할 경로에 없다. bot_overlap 을 적었고 겹친 파일을 기준 브랜치에서 바꾼 것이 정한 봇뿐이면 있어도 된다(botOverlapProblem)
 //   M..V 와 B..R(머지될 결과)이 바꾼 경로가 같고, 막던 파일마다 더하고 뺀 줄이 같다
 //   막던 파일의 내용이 H 와 R 에서 같다. 다르면 기준 브랜치를 먼저 합친다. without_base_merge 를 켜면 현재 HEAD 의 CI 를 본다
 
@@ -28,11 +28,17 @@ import { loadConfig } from "../config.ts"
 import { baseMergesOnly, planIndexFolder } from "../pr/feature-evidence.ts"
 import { git } from "../git.ts"
 import { oneLine } from "../output.ts"
+import { notByBot } from "./landed.ts"
+import type { LandedCommit } from "./landed-commits.schema.ts"
 
 // carry 는 이어 쓰는 설정이다. 없거나 null 이면 겹친 파일이 있을 때 늘 다시 검증한다
-export type CommitTarget = { repo: string; head: string; base: string; verified: string; carry?: VerificationCarryOver | null }
+// landed 는 기준 브랜치의 커밋을 넣은 PR 을 GitHub 에서 읽는다. 없으면 봇만 바꾼 겹침을 확인하지 못한 것으로 본다
+export type CommitTarget = { repo: string; head: string; base: string; verified: string; carry?: VerificationCarryOver | null; landed?: (sha: string) => Fact<LandedCommit> }
 
 const DOCUMENT = /(?:^|\/)docs\/.+\.(?:md|mdx|txt|png|jpg|jpeg|gif|svg|webp|pdf)$/
+// docs/ 밖에서는 queue.docs_glob 에 맞는 Markdown 만 문서로 본다. 숨은 폴더와 에이전트가 지침으로 읽는 폴더, 파일은 뺀다
+const OUTSIDE_DOCUMENT = /\.md$/
+const OUTSIDE_INSTRUCTIONS = /(?:^|\/)(?:\.[^/]+\/|(?:agents|commands|rules|prompts|instructions)\/|[^/]*instructions\.md$)/i
 const INSTRUCTIONS = /(?:^|\/)(?:(?:skills|\.claude|\.agents|\.codex)\/|(?:agents(?:\.override)?|claude|gemini|skill|[^/]+\.local)\.md$)/i
 
 class GitFailed extends Error {}
@@ -67,7 +73,8 @@ function documentCheck(repo: string, refs: readonly string[]): (file: string, me
     return found
   }
   return (file, mergedPaths) => {
-    if (!DOCUMENT.test(file) || INSTRUCTIONS.test(file)) return false
+    if (INSTRUCTIONS.test(file)) return false
+    if (!DOCUMENT.test(file) && (!OUTSIDE_DOCUMENT.test(file) || OUTSIDE_INSTRUCTIONS.test(file))) return false
     if (!file.startsWith("docs/") && !isDoc(file, docsGlobs)) return false
     const parts = file.split("/").slice(0, -1)
     const ancestors = ["", ...parts.map((_, i) => parts.slice(0, i + 1).join("/"))]
@@ -107,6 +114,44 @@ function sameChange(before: string, after: string): boolean {
 
 const listed = (files: string[]): string => `${files.slice(0, 3).join(", ")}${files.length > 3 ? ` 외 ${files.length - 3}개` : ""}`
 
+// 겹친 파일(files)을 공통 조상부터 기준 커밋까지 바꾼 것이 정한 봇의 PR 뿐이면 null, 아니면 이유다.
+// 기준 브랜치의 첫 부모 이력에서 그 파일을 바꾼 커밋마다, GitHub 가 알려 준 PR 과 계정을 보고 들어온 내용이 봇의 커밋과 같은지 비교한다.
+// 내용까지 보는 까닭은 봇의 PR 을 합치는 커밋을 사람이 손으로 만들어 push 해도 GitHub 가 그 PR 의 머지 커밋으로 적기 때문이다
+function botOverlapProblem({ repo, carry, landed }: CommitTarget, from: string, to: string, files: string[], fetchCommit: (sha: string) => void): string | null {
+  const rule = carry?.botOverlap
+  if (!rule || !landed) return "봇의 변경을 확인할 수 없다"
+  const outside = files.filter((file) => !rule.paths.some((path) => path.test(file)))
+  if (outside.length > 0) return `봇이 바꿔도 되는 경로가 아니다: ${listed(outside)}`
+  // 경로를 주는 git 명령은 부른 폴더를 기준으로 읽는다
+  const top = read(repo, "rev-parse", "--show-toplevel").trim()
+  const history = (format: string, ...paths: string[]): string[] =>
+    lines(read(top, "--literal-pathspecs", "-c", "log.showSignature=false", "log", "--first-parent", `--format=${format}`, `${from}..${to}`, ...paths))
+  const chain = history("%H %P").map((row) => row.split(" "))
+  if (chain.at(-1)?.[1] !== from) return "공통 조상이 기준 브랜치의 첫 부모 이력에 없다"
+  const parents = new Map(chain.map(([sha, parent]) => [sha, parent]))
+  const left = new Set(files)
+  for (const sha of history("%H", "--", ...files)) {
+    const name = sha.slice(0, 8)
+    const parent = parents.get(sha)
+    if (parent === undefined) return `기준 커밋 ${name} 의 부모를 찾지 못했다`
+    const got = landed(sha)
+    if (!got.ok) return `기준 커밋 ${name} 를 넣은 PR 을 확인하지 못했다: ${got.error}`
+    const problem = notByBot(got.value, rule.bots)
+    if (problem) return `기준 커밋 ${name}: ${problem}`
+    const { head } = got.value
+    const known = () => git(repo, ["cat-file", "-e", `${head}^{commit}`]).code === 0
+    if (!known()) fetchCommit(head)
+    if (!known()) return `PR #${got.value.pr} 의 커밋을 받지 못했다`
+    const [, before, ...others] = read(repo, "rev-list", "--parents", "-n", "1", head).trim().split(" ")
+    if (before === undefined || others.length > 0) return `PR #${got.value.pr} 의 커밋이 부모 하나짜리가 아니다`
+    for (const file of changed(repo, parent, sha).filter((one) => files.includes(one))) {
+      if (!sameChange(patchOf(top, before, head, file), patchOf(top, parent, sha, file))) return `기준 커밋 ${name} 에 든 변경이 PR #${got.value.pr} 의 커밋과 다르다: ${file}`
+      left.delete(file)
+    }
+  }
+  return left.size > 0 ? `기준 브랜치에서 바꾼 커밋을 찾지 못했다: ${listed([...left])}` : null
+}
+
 function judge(target: CommitTarget, fetchCommit: (sha: string) => void): string | CarriedCommit | null {
   const { repo, head, base, verified, carry } = target
   const baseRef = `refs/remotes/origin/${base}`
@@ -118,8 +163,8 @@ function judge(target: CommitTarget, fetchCommit: (sha: string) => void): string
   if (ancestor.code === 1) return lost
   if (ancestor.code !== 0) throw new GitFailed(`git merge-base 실패: ${oneLine(ancestor.stderr) || `종료 코드 ${ancestor.code}`}`)
 
-  // 기준 브랜치를 합치지 않을 때는 비교에 쓴 커밋을 고정하고, 큐가 머지 직전에 지금 기준 브랜치와 대조한다.
-  const ref = carry?.withoutBaseMerge ? read(repo, "rev-parse", "--verify", `${baseRef}^{commit}`).trim() : baseRef
+  // 봇의 커밋을 확인하거나 기준 브랜치를 합치지 않을 때는 비교에 쓴 커밋을 고정하고, 큐가 머지 직전에 지금 기준 브랜치와 대조한다.
+  const ref = carry?.withoutBaseMerge || carry?.botOverlap ? read(repo, "rev-parse", "--verify", `${baseRef}^{commit}`).trim() : baseRef
   const bases = lines(read(repo, "merge-base", "--all", verified, ref))
   if (bases.length !== 1) throw new GitFailed(`검증한 커밋과 ${base} 의 공통 조상이 ${bases.length}개다`)
   const document = documentCheck(repo, [...new Set([bases[0], verified, head, ref])])
@@ -160,15 +205,25 @@ function judge(target: CommitTarget, fetchCommit: (sha: string) => void): string
   // 기준 브랜치를 합치지 않을 때는 병합이 옮긴 경로도 확인한다.
   const pathsToGuard = carry.withoutBaseMerge ? new Set([...mine, ...mergedChanges]) : mine
   const guarded = [...pathsToGuard].filter((file) => carry.paths.some((path) => path.test(file)))
-  if (guarded.length > 0) return refuse("다시 검증하도록 정한 경로를 고쳤다", guarded)
+  // 봇 예외는 PR 이 고친 파일에만 쓴다. 병합이 다시 검증할 경로로 옮긴 파일은 늘 막는다
+  const movedIn = guarded.filter((file) => !mine.has(file))
+  const refused = carry.botOverlap ? movedIn : guarded
+  if (refused.length > 0) return refuse("다시 검증하도록 정한 경로를 고쳤다", refused)
   const blocked = [...new Set([...overlap, ...mixed])]
   const moved = [...own].filter((file) => !landed.has(file)).concat([...landed].filter((file) => !own.has(file)))
   if (moved.length > 0) return refuse("합친 결과에서 PR 이 바꾸는 파일이 검증한 때와 다르다", moved)
   const differs = blocked.filter((file) => own.has(file) && !sameChange(patchOf(repo, bases[0], verified, file), patchOf(repo, ref, tree, file)))
   if (differs.length > 0) return refuse("PR 이 더하고 뺀 줄이 검증한 때와 다르거나 글로 비교할 수 없다", differs)
+  // 위의 조건을 모두 지난 PR 에서만 GitHub 에 묻는다. 예외가 필요한지는 라벨을 읽기 전이라 라벨 설정이 있으면 함께 본다
+  let bot: { botOnly: true } | { botRefused: string } | null = null
+  if (carry.botOverlap && (guarded.length > 0 || carry.labels.length > 0)) {
+    const problem = botOverlapProblem(target, bases[0], ref, [...new Set([...shared, ...blocked])], fetchCommit)
+    if (problem !== null && guarded.length > 0) return refuse(`봇만 바꾼 겹침이 아니고(${problem}) 다시 검증하도록 정한 경로를 고쳤다`, guarded)
+    bot = problem === null ? { botOnly: true } : { botRefused: problem }
+  }
   const unmerged = new Set(changed(repo, head, tree))
   const needsBase = blocked.some((file) => unmerged.has(file))
-  return { base, files: blocked, needsBase, ...(needsBase && carry.withoutBaseMerge ? { withoutBase: ref } : {}) }
+  return { base, files: blocked, needsBase, ...(needsBase && carry.withoutBaseMerge ? { withoutBase: ref } : {}), ...bot }
 }
 
 // 값이 null 이면 통과가 유효하고, 글이면 다시 검증해야 하는 이유, 객체면 설정에 따라 이어 쓰는 통과다. git 이 실패하면 ok: false 다

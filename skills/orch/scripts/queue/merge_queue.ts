@@ -21,7 +21,7 @@
 //      체크가 끝나면 새 체크가 붙는지 60초 뒤 다시 본다. 차례가 왔을 때 이미 모두 끝나 있었고 마지막 체크가 끝난 지
 //      60초가 지났으면 그 대기를 건너뛴다(`<PR> 체크가 60초 넘게 전에 끝나 있어 다시 보는 대기를 건너뛴다`)
 //      --require-up-to-date 이면 PR 이 base 최신을 품는지 보고, 아니면 base 를 merge 한 뒤 2 를 다시 한다
-//      (--up-to-date-when overlap 이면 base 최신을 품지 않아도 단위가 겹치지 않으면 merge 없이 3 으로 간다)
+//      (--up-to-date-when overlap 이면 base 최신을 품지 않아도 단위가 겹치지 않으면 merge 없이 3 으로 간다. risky 면 위험하지 않은 PR 이 그렇다)
 //   3. 체크 대기 뒤에 실패, 진행 중, 미등장 체크를 다시 본다. 미해결 리뷰 스레드, 설정한 리뷰 판정, 통합 테스트 기록(설정했을 때) 누락이 있으면 멈춘다.
 //      진행 중이거나 현재 HEAD 에 요청한 봇 리뷰만 남았으면 gate --wait 와 같은 한도까지 기다린 뒤 다시 판정한다.
 //      봇이 연 PR 에 현재 HEAD 의 요청도 영수증도 없으면 멈추기 전에 request_comment 댓글을 한 번 달고 같은 한도까지 기다린다.
@@ -132,7 +132,7 @@
 //   돌아온 차례 PR 은 다시 최신화하지 않는다. 겹치는 PR 을 앞질러 머지하면 차례 PR 이 다시 뒤처져 방금 돌린 CI 가 쓸모없어진다
 //
 // 넘김: merge-with-finish.ts 가 띄운 큐는 ORCH_QUEUE_JOIN_DIR 의 넘김(steps/join.ts)을 본다. 상주 루프가 큐를 건 뒤 준비된 PR 을
-//   `merge-with-finish.ts --join <pid>` 로 넘겼거나, 직접 건 큐가 아래 「큐 시작」 의 잠금을 기다리며 제 PR 을 넘긴 것이다. 큐가 --stop-on-hold 가 아니고 --up-to-date-when always 로 최신화하지 않을 때만 받는다.
+//   `merge-with-finish.ts --join <pid>` 로 넘겼거나, 직접 건 큐가 아래 「큐 시작」 의 잠금을 기다리며 제 PR 을 넘긴 것이다. 큐가 --stop-on-hold 가 아니고 --up-to-date-when always 나 risky 로 최신화하지 않을 때만 받는다.
 //   차례 PR 의 체크를 기다리는 동안(update-branch 뒤 포함) 기다리는 넘김이 있으면 대기를 미루고 넘긴 PR 을 위 「앞지르기」 와 같은 조건으로 본다.
 //   before-merge 를 이미 낸 HEAD 와 before-merge 의 합치기 요청으로 합친 HEAD 의 대기는 미루지 않는다.
 //   더해 넘긴 PR 의 지금 HEAD 가 넘길 때 판정한 HEAD 와 같고, 넘긴 Run 이 큐의 --run(정리 인자)과 같고, 큐에 이미 든 PR 이 아니고,
@@ -221,7 +221,8 @@
 //   --allow-fail-check NAME  --allow-fail 의 이름 하나를 쉼표로 나누지 않고 받는다. 여러 번 줄 수 있다
 //   --require-up-to-date  머지 전에 PR 이 base 최신을 품지 않으면 update-branch 로 base 를 merge 하고
 //                         필수 체크를 다시 기다린 뒤 머지한다. 확인한 base 커밋을 머지 직전에 대조해, 그 사이 base 가 움직였으면 다시 판정한다. 기본은 끔. 필수 체크 목록이 있어야 켤 수 있다
-//   --up-to-date-when W   --require-up-to-date 가 base 를 merge 하는 때. always(기본, 뒤처졌으면 늘) 또는 overlap.
+//   --up-to-date-when W   --require-up-to-date 가 base 를 merge 하는 때. always(기본, 뒤처졌으면 늘), overlap, risky.
+//                         risky 는 queue.verification_carry_over 의 reverify_paths 나 reverify_labels 에 맞는 PR 만 최신화한다(lib/queue/risky-update.ts)
 //                         overlap 은 PR 이 바꾼 단위와 PR 이 갈라진 뒤 base 에 들어온 변경의 단위가 겹치지 않으면
 //                         최신화와 CI 재대기 없이 머지한다. 판정은 PR 차례마다 하고 `<PR> 판정: 바로 머지` 나
 //                         `<PR> 판정: 갱신 필요(이유)` 한 줄을 찍는다. 판정은 overlap_units.ts 가 소유한다.

@@ -80,6 +80,7 @@
 | `store/merge/gate-activity/<pid>.json` | 머지 전 검사(`orch queue gate --wait`)가 지금 CI 나 리뷰를 기다리는 터미널을 적어 보드가 그 worker 를 작업 중이 아니라 대기로 보이게 한다. | [`gate-activity.schema.ts`](../skills/orch/scripts/lib/queue/gate-activity.schema.ts) |
 | `store/merge/gate-waits/<키>.json` | 머지 전 검사(`orch queue gate --wait`)가 한 번의 대기 한도에서 멈췄을 때 그때까지 기다린 시간을 적어, 다시 부른 검사가 같은 HEAD 의 대기를 이어 가게 한다. | [`gate-waits.schema.ts`](../skills/orch/scripts/queue/steps/gate-waits.schema.ts) |
 | `store/merge/hook-update-limit.json` | before-merge 핸들러의 base 합치기 요청이 한도를 넘어 머지 큐가 보류한 PR 을 적어, 상주 루프가 같은 HEAD 를 다시 걸거나 최신화하지 않게 한다. | [`hook-update-limit.schema.ts`](../skills/orch/scripts/lib/queue/hook-update-limit.schema.ts) |
+| `store/merge/landed-commits.json` | 기준 브랜치의 커밋을 넣은 PR 과 그 PR 의 커밋을 만든 GitHub 계정을 적어, 같은 커밋을 GitHub 에 다시 묻지 않게 한다. | [`landed-commits.schema.ts`](../skills/orch/scripts/lib/verification/landed-commits.schema.ts) |
 | `store/merge/merged-at/<PR>` | 머지 뒤 마무리가 그 PR 의 머지를 처음 확인한 시각이다. | [`merged-at.schema.ts`](../skills/orch/scripts/lib/queue/merged-at.schema.ts) |
 | `store/merge/merged-prs.json` | 로컬 브랜치마다 머지가 확인된 PR 을 적어 끝 커밋이 그대로인 브랜치를 GitHub 에 다시 조회하지 않게 한다. | [`merged-prs.schema.ts`](../skills/orch/scripts/lib/pr/merged-prs.schema.ts) |
 | `store/merge/migration-reservations.json` | 브랜치마다 예약한 마이그레이션 번호를 적어 두 worker 가 같은 번호로 파일을 만들지 않게 한다. | [`migration-reservations.schema.ts`](../skills/orch/scripts/lib/pr/migration-reservations.schema.ts) |
