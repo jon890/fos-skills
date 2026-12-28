@@ -241,7 +241,7 @@ function lint(files: string[], over?: string, extra?: NodeJS.ProcessEnv): { code
 describe("작업 틀", () => {
   const template = readFileSync(new URL("../../templates/spec-work.md", import.meta.url), "utf8")
   // 작은 고침으로 채운다. 안내 주석은 그대로다
-  function filled(): string {
+  function filled(fillGoal = true): string {
     write(join(specs, "spec-common.md"), readFileSync(TEMPLATE, "utf8"))
     const values: Record<string, string> = {
       브랜치: "retry",
@@ -251,15 +251,18 @@ describe("작업 틀", () => {
       모델: "gpt-6.2-sol",
       effort: "low",
       "선택 표의 행": "small-fix",
-      "지금 값과 맞출 값": "재시도 테스트 실패 1건에서 0건",
-      "재는 명령": "`node --test src/net/retry.spec.ts`",
-      "그대로 있어야 하는 동작이나 조건": "재시도 횟수",
-      "멈출 때의 시간 한도나 시도 횟수": "30분 또는 시도 3회",
+      "채울 것: 지금 값과 맞출 값": "재시도 테스트 실패 1건에서 0건",
+      "채울 것: 재는 명령": "`node --test src/net/retry.spec.ts`",
+      "채울 것: 그대로 있어야 하는 동작이나 조건": "재시도 횟수",
+      "채울 것: 멈출 때의 시간 한도나 시도 횟수": "30분 또는 시도 3회",
     }
     return template
       .replace(/loop:\n {2}spec: .*\n {2}stages: .*\n/, "loop: {none: 작은 고침이다}\n")
       .replace(/board:\n {2}id: .*\n/, "board: {none: 별도 항목 없이 한다}\n")
-      .replace(/\{\{(?!채울 것)([^}]+)\}\}/g, (_, name: string) => values[name] ?? "재시도 안내를 고친다")
+      .replace(/\{\{([^}]+)\}\}/g, (placeholder, name: string) => {
+        if (name.startsWith("채울 것") && (!fillGoal || !Object.hasOwn(values, name))) return placeholder
+        return values[name] ?? "재시도 안내를 고친다"
+      })
   }
 
   test("목표와 채점 절을 채우거나 지운 작업 틀은 spec-lint 를 통과한다", () => {
@@ -278,6 +281,15 @@ describe("작업 틀", () => {
     const result = lint([write(join(specs, "spec-retry-message.md"), filled())])
     assert.equal(result.code, 0, result.stdout)
     assert.match(result.stdout, /spec-retry-message\.md:\d+: 채움: /)
+  })
+
+  test("안내 주석을 지워도 비어 있는 목표와 채점 칸은 채움 경고가 나온다", () => {
+    const text = filled(false).replace(/<!--[\s\S]*?-->\n/, "")
+    const line = text.split("\n").findIndex((row) => row.includes("{{채울 것: 지금 값과 맞출 값}}")) + 1
+    assert.ok(line > 0, "목표 값 자리표시자가 남아 있어야 한다")
+    const result = lint([write(join(specs, "spec-retry-message.md"), text)])
+    assert.equal(result.code, 0, result.stdout)
+    assert.ok(result.stdout.includes(`spec-retry-message.md:${line}: 채움: `), result.stdout)
   })
 })
 
