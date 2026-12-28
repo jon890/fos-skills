@@ -11,6 +11,7 @@ import { basename, join } from "node:path"
 import { peekFollowups } from "../../lib/advance/followups.ts"
 import { classifyIgnored, ignoresFolder, inScratch, REBUILDABLE_DIRS, REBUILDABLE_FILE } from "../../lib/cleanup/disposable.ts"
 import { defaultRunner, finishedReclaims, orphanContainers, reclaimCandidates, sharedProjects } from "../../lib/cleanup/docker.ts"
+import { lateReason } from "../../lib/cleanup/late-records.ts"
 import { brokenOwnerRecords } from "../../lib/cleanup/owner-records.ts"
 import { nestedReposCheck } from "../../lib/cleanup/nested-repos.ts"
 import { bundlesLocal, keptRef, type Save } from "../../lib/cleanup/orphan-bundle.ts"
@@ -399,7 +400,9 @@ export async function collectOrphans({
 
     // 한 대상을 읽다 난 오류가 다른 대상의 판정을 막지 않는다. 그 대상은 모름이다
     try {
-      checks.mark = candidate.locked === null ? PASS : block(candidate.locked ? `남김 표시 (${candidate.locked})` : "남김 표시")
+      const late = skipUnseen ? null : lateReason(repo, { path, branch })
+      if (candidate.locked !== null) checks.mark = block(candidate.locked ? `남김 표시 (${candidate.locked})` : "남김 표시")
+      else checks.mark = late === null ? PASS : block(late)
 
       const here: Terminal[] = !path || !terminals.ok ? [] : terminals.value.filter((t) => typeof t.worktreePath === "string" && inside(realPath(t.worktreePath), path))
       const records = launches()

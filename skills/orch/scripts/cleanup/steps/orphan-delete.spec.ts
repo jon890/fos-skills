@@ -3,12 +3,13 @@
 // 루프가 꺼진 저장소의 삭제는 cleanup-sweep-other-repo.spec.ts 가 본다. 실제 Orca, gh, lsof, Docker 와 워크트리는 건드리지 않는다.
 
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from "node:fs"
-import { dirname, join } from "node:path"
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
 import { beforeEach, describe } from "node:test"
 import { test } from "../../../tests/helpers/repo-path-test.ts"
 import { branches, calls, exists, fx, git, gone, has, hook, idleShell, inWorld, lacks, remoteBranches, runSweep, squashMerge, worktree, type Row } from "../../../tests/fixtures/cleanup-sweep.ts"
 import { orphanGit, type OrphanGit } from "../../../tests/fixtures/orphan-git.ts"
+import { startFolderMove } from "../../../tests/helpers/moved-folder.ts"
 import {
   afterLastConfirm,
   ageOrphans,
@@ -389,10 +390,7 @@ describe("직전 확인 사이에 생긴 변화", () => {
     const record = join(fx.repo, ".orch/store-gate/folder-move.json")
     limitStateWait(50)
     try {
-      beforeConfirm(1, () => {
-        mkdirSync(dirname(record), { recursive: true })
-        writeFileSync(record, "{}")
-      })
+      beforeConfirm(1, () => void startFolderMove(fx.repo))
       exists(path, await runSweep(["--orphans", "--apply"], { code: 1 }))
       assert.ok(branches().has("moving"))
       assert.equal(existsSync(record), true)
@@ -400,6 +398,26 @@ describe("직전 확인 사이에 생긴 변화", () => {
     } finally {
       limitStateWait(30_000)
     }
+  })
+
+  test("작업 폴더를 옮기는 사이 옛 버전이 띄운 기록에 적힌 워크트리와 브랜치는 하루가 지나도 남기고, 기록을 치우면 지운다", async () => {
+    const [path, other] = [merged("late"), merged("late-other")]
+    await planned(path)
+    const late = join(fx.repo, ".orch/store-gate/late-1766900000000")
+    mkdirSync(join(late, "state/launched-workers"), { recursive: true })
+    writeFileSync(join(late, "state/launched-workers/ctx_late.json"), JSON.stringify({ dispatch: "ctx_late", worktree: path, branch: "late" }))
+    exists(path, await sweep())
+    assert.ok(branches().has("late"))
+    assert.equal(existsSync(other), false, "기록에 없는 워크트리는 그대로 지운다")
+    git("-C", fx.repo, "worktree", "remove", "--force", path)
+    for (let n = 0; n < 3; n++) {
+      await sweep()
+      ageOrphans()
+    }
+    assert.ok(branches().has("late"), "워크트리가 없어도 브랜치를 남긴다")
+    rmSync(late, { recursive: true })
+    await sweep()
+    assert.ok(!branches().has("late"), "머지된 PR 의 브랜치라 바로 지운다")
   })
 
   test("판정 뒤에 새로 끊긴 dispatch 가 있는 임시 워크트리는 하루를 다시 세게 남긴다", async () => {

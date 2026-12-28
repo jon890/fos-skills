@@ -75,6 +75,7 @@ import { orchWord } from "../lib/commands.ts"
 import { fire } from "../lib/coordinator/events.ts"
 import { deleteBranch } from "../lib/cleanup/delete-branch.ts"
 import { keptIgnored, lookAt } from "../lib/cleanup/last-look.ts"
+import { lateReason } from "../lib/cleanup/late-records.ts"
 import { brokenOwnerReason } from "../lib/cleanup/owner-records.ts"
 import { dockerCleanup, dockerShortLine, finishedReclaims, reclaimCandidates, sharedProjects } from "../lib/cleanup/docker.ts"
 import { nestedReposCheck } from "../lib/cleanup/nested-repos.ts"
@@ -671,7 +672,7 @@ function originKept(repo: string, origin: string, mergedHead: string, verifySpec
 
 // 판정한 쪽의 마지막 확인 뒤에 사라질 것이 생겼는지(머리 주석의 --look). 없으면 null 이다. git 이 막지 않는 것을 가장 늦게 읽는다
 function changedSince(repo: string, target: string, look: string, keepIgnored: boolean): string | null {
-  const unread = brokenOwnerReason(repo)
+  const unread = brokenOwnerReason(repo, { path: target })
   if (unread) return unread
   const lost = unsaved(target, repo) ?? (keepIgnored ? keptIgnored(repo, target, repo) : null)
   if (lost) return `지우기 바로 앞에서 다시 보니 ${lost}`
@@ -748,7 +749,7 @@ async function executeMain(argv: string[]): Promise<number> {
   }
   const repo = dirname(common.stdout.trim())
   // 폴더 이름을 바꾸는 중이거나 어느 폴더인지 모르면 띄운 기록을 믿을 수 없다. 살아 있는 worker 의 워크트리일 수 있어 남긴다
-  const unsure = folderDoubt(repo)
+  const unsure = folderDoubt(repo) ?? lateReason(repo, { path: target })
   if (unsure) {
     out(`남김: ${unsure} (${target})`)
     return 1
@@ -783,7 +784,7 @@ async function executeMain(argv: string[]): Promise<number> {
   // 뒤의 확인은 그 뒤의 대기(최대 ORCH_HOOK_WAIT 초)와 git 확인 사이에 사용자가 터미널을 넘겨받은 경우를 잡는다.
   // 앞의 확인만 있으면 그사이 넘겨받은 터미널의 워크트리를 지운다.
   const owned = async (): Promise<boolean> => {
-    const reason = (await blocker(target)) || folderDoubt(repo)
+    const reason = (await blocker(target)) || folderDoubt(repo) || lateReason(repo, { path: target, branch })
     if (reason) out(`남김: ${reason} (${target})`)
     return !reason
   }

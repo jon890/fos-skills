@@ -103,7 +103,7 @@ async function sweepReviews(repo: string, args: Args, checkedOut: Set<string>, s
     for (const branch of branches) {
       // 아래 확인보다 먼저 읽는다. 확인하는 사이에 생긴 커밋이 있으면 deleteBranch 가 브랜치를 남긴다
       const tip = branchTip(repo, branch)
-      const kept = reviewBranchGuard(repo, branch, args.base) ?? reviewBranchKept(repo, tip, args.base, n, pr.head) ?? brokenOwnerReason(repo)
+      const kept = reviewBranchGuard(repo, branch, args.base) ?? reviewBranchKept(repo, tip, args.base, n, pr.head) ?? brokenOwnerReason(repo, { branch })
       if (kept) {
         log(`리뷰 브랜치 남김 ${branch}: ${kept}`)
       } else if (!args.apply) {

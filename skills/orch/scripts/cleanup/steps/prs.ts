@@ -383,7 +383,7 @@ export function remotePlan(repo: string, branch: string, pr: Pr | null): RemoteP
 export function deleteRemote(repo: string, plan: RemotePlan, heads: ReadonlySet<string> | null, base: string, apply: boolean, log: Log): void {
   for (const name of plan.names) {
     const protectedBy = protectedReason(repo, name, base)
-    const unread = protectedBy ? null : brokenOwnerReason(repo)
+    const unread = protectedBy ? null : brokenOwnerReason(repo, { branch: name })
     const reason = protectedBy ?? openHeadReason(heads, [name]) ?? unread
     if (reason) {
       // 로컬 브랜치는 이미 지웠을 수 있어 그냥 다시 돌리면 이 원격 브랜치를 찾지 못한다

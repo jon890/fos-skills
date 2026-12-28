@@ -204,7 +204,7 @@ function sweepRemoteBranches(repo: string, base: string, apply: boolean, owners:
       log(`원격 브랜치 남김 ${name}: ${verdict.keep}`)
       continue
     }
-    const unread = brokenOwnerReason(repo)
+    const unread = brokenOwnerReason(repo, { branch: name })
     if (unread) {
       log(`원격 브랜치 남김 ${name}: ${unread}`)
       continue

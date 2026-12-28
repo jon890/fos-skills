@@ -76,7 +76,7 @@ async function keepReason({ repo, args }: StepContext, shell: Shell, waits: Retu
   if (again.dispatches.some((dispatch) => !first.dispatches.includes(dispatch))) return "확인하는 사이 그 터미널에 새 dispatch 가 생겼다"
   const waiting = launchWaitCheck(repo, path, branch, waits, now)
   if (waiting.state !== "pass") return waiting.reason
-  const broken = brokenOwnerReason(repo)
+  const broken = brokenOwnerReason(repo, { path, branch })
   if (broken) return broken
   const held = heldReason(repo, path)
   if (held) return held
