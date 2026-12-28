@@ -8,7 +8,25 @@ import { join } from "node:path"
 import { beforeEach, describe } from "node:test"
 import { fileURLToPath } from "node:url"
 import { test } from "../../../tests/helpers/repo-path-test.ts"
-import { callIn, deadTab, exists, finishedVerify, fx, git, gone, has, inWorld, lacks, runSweep, save, squashMerge, sweepCalls, worktree } from "../../../tests/fixtures/cleanup-sweep.ts"
+import {
+  atTerminalList,
+  callIn,
+  deadTab,
+  exists,
+  finishedVerify,
+  fx,
+  git,
+  gone,
+  has,
+  hook,
+  inWorld,
+  lacks,
+  runSweep,
+  save,
+  squashMerge,
+  sweepCalls,
+  worktree,
+} from "../../../tests/fixtures/cleanup-sweep.ts"
 import { orphanGit, type OrphanGit } from "../../../tests/fixtures/orphan-git.ts"
 import { ageOrphans, ageTemps, answerNotPushed, commitIn, plainTemp, recordTemp } from "../../../tests/fixtures/temp-worktrees.ts"
 import { KEEP_FILE, recordKeep } from "../../lib/cleanup/keep-records.ts"
@@ -212,6 +230,32 @@ describe("조건이 찬 남김 표시", () => {
     fx.terminals = [deadTab(path, "term_reopened")]
     exists(path, await judge())
     assert.equal(saved().entries[path].would_delete_at, undefined)
+  })
+
+  test("유예를 건너뛴 삭제의 마지막 확인에 새 터미널이 나타나면 닫지 않고 워크트리를 남긴다", async () => {
+    const path = spent("late-terminal")
+    keepPast(path)
+    await judge()
+    await judge()
+    assert.ok(saved().entries[path].would_delete_at)
+    hook("before-cleanup", 0)
+    const file = [...fx.hooks.keys()].at(-1)!
+    let afterHook = false
+    fx.hooks.set(file, () => {
+      afterHook = true
+      return { code: 0 }
+    })
+    let reads = 0
+    atTerminalList(
+      () => afterHook && ++reads === 2,
+      (state) => {
+        state.terminals.push(deadTab(path, "term_late"))
+      },
+    )
+    const out = await judge()
+    exists(path, out)
+    has(out, "남김 표시가 풀린 지 하루가 지나지 않았다")
+    assert.deepEqual(sweepCalls("terminal close"), [])
   })
 
   test("다시 표시하면 푼 기록을 지운다", async () => {

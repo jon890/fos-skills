@@ -144,11 +144,12 @@ export function loadEntries(repo: string): Entries {
 // 아래 releasedByLoop 이 참일 때 남기는 이유
 export const RELEASED = "남김 표시가 풀린 지 하루가 지나지 않았다"
 
-// 조건이 차서 루프가 표시를 푼 지 하루가 지나지 않은 워크트리인지. 그동안에는 유예 없이 지우지 않는다. 기록이나 시각을 읽지 못하면 그렇다고 본다
+// 빈 셸을 닫는 쪽은 풀린 지 하루를 기다린다. 기록이나 시각을 읽지 못한 경우에도 기다린다.
 export function releasedByLoop(repo: string, path: string): boolean {
   return releaseGraceAt(repo, path) !== "none"
 }
 
+// 삭제 쪽은 최근에 푼 기록과 파일, 커밋, 사용 여부를 확인해야 유예를 건너뛸 수 있다.
 export function releaseGraceAt(repo: string, path: string): "none" | "recent" | "unknown" {
   try {
     const at = loadOrphans(repo).released?.[realPath(path)]

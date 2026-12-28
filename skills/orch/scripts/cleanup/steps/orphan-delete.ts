@@ -319,7 +319,8 @@ async function deleteOne(job: Job, target: Target): Promise<void> {
   await confirm(job, target)
   // 보관하지 못하면 셸도 닫지 않는다. 이 뒤에 생긴 커밋은 아래의 확인이 끝 커밋과 지문으로 알아본다
   const kept = archive(job, target)
-  if (path && !missing) await closeShells(path, log)
+  // 유예를 건너뛴 작업의 터미널이 새로 보이면 직전 확인에서 멈춘다.
+  if (path && !missing && target.releaseGrace !== "skip") await closeShells(path, log)
   // 확인이 보지 못한 뒤의 변화는 지우는 쪽이 이 값으로 알아본다. 그래서 확인보다 먼저 읽는다
   const look = path ? lookNow(repo, path, missing) : ""
   const main = await confirm(job, target)
