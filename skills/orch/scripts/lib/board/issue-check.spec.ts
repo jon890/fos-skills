@@ -346,6 +346,23 @@ test("덮은 글을 되살리기 전에 확인할 시간이 모자라면 보내�
   assert.deepEqual([patches(w), w.body], [2, human.replace("[ ]", "[x]")])
 })
 
+test("보내기 직전에 6초 남짓 남았고 호출마다 1.4초가 걸려도 덮은 글을 되살린다", async () => {
+  const w = live()
+  const human = BODY + "\n사람 글"
+  let once = false
+  w.onAnswer = (_, q) => {
+    if (once || !w.live!.calls.includes("POST comment") || !/p9:pullRequest/.test(q)) return
+    once = true
+    // 회차가 GitHub 를 부를 수 있는 시간은 25초다
+    mock.timers.tick(18_900)
+  }
+  w.live!.before = nth("PATCH issue", 1, () => edit(w, human))
+  w.live!.after = (name) => ["PATCH issue", "read body"].includes(name) && mock.timers.tick(1_400)
+  await rounds(started(fixture()), w)
+  assert.ok(once)
+  assert.deepEqual([patches(w), w.body], [2, human.replace("[ ]", "[x]")])
+})
+
 test("호출 장부의 잠금을 기다리는 사이 설정을 끄거나 첫 답을 지우면 시작한 쓰기도 보내지 않는다", async () => {
   const stops: [string, (f: ClaimFixture) => void][] = [
     ["설정 끔", (f) => writeFileSync(join(f.repo, ".orch", "config.json"), "{}")],

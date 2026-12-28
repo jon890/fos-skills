@@ -26,7 +26,7 @@ const CHECK_MAX = 3
 const START_MS = 10_000
 // 답을 받지 못했거나 편집 기록에 보이지 않는 쓰기를 다시 판단하기까지 기다리는 시간
 const SETTLE_MS = 60_000
-// 본문을 보낸 뒤 이어서 할 호출 하나에 남겨 두는 시간
+// 본문을 보내고 확인하는 호출 하나에 잡는 시간
 const CALL_MS = 1_500
 
 const file = (repo: string) => stateFile(repo, "issue-conditions.json")
@@ -108,7 +108,8 @@ const query =
   (text, shape, connections) =>
     work.budget.query(text, shape, connections, "conditions", sure)
 
-// 본문을 보내기 전에 남아 있어야 하는 시간과 몫. 처음 보낼 때는 확인, 되살리기, 그 확인까지 남기고, 되살릴 때는 그 확인만 남긴다
+// 본문을 보내기 전에 남아 있어야 하는 시간과 몫. 시간은 보내는 호출까지 센다.
+// 처음 보낼 때는 보내기, 확인, 되살리기, 그 확인의 네 번이고, 되살릴 때는 되살리기와 그 확인의 두 번이다
 const CHECK_POINTS = pointsOf(BODY_READ.connections)
 const FIRST: Gate["after"] = { ms: 4 * CALL_MS, shape: BODY_READ.shape, points: 2 * CHECK_POINTS, rest: 1, share: "conditions" }
 const AGAIN: Gate["after"] = { ms: 2 * CALL_MS, shape: BODY_READ.shape, points: CHECK_POINTS, rest: 0 }
@@ -175,8 +176,8 @@ function leftOf({ marks, edit }: CheckRecord, { body, history }: IssueBody, chan
     })
 }
 
-// 보낸 뒤의 확인. 끊긴 기록도 여기서 이어 간다. hold 는 사람의 글을 되살려 보내기 전에 이 이슈를 맡는다
-async function settle(work: Work, data: Checks, record: CheckRecord, hold: () => Promise<boolean>): Promise<Settled> {
+// 보낸 뒤의 확인. 끊긴 기록도 여기서 이어 간다. hold 는 끊긴 쓰기를 이어 받아 사람의 글을 되살리기 전에 이 이슈를 맡는다. 이미 맡고 있으면 주지 않는다
+async function settle(work: Work, data: Checks, record: CheckRecord, hold?: () => Promise<boolean>): Promise<Settled> {
   const save = () => saveChecks(work.repo, data)
   const drop = () => {
     // 되돌리던 것이면 체크를 넣은 기록은 남는다
@@ -238,7 +239,6 @@ async function settle(work: Work, data: Checks, record: CheckRecord, hold: () =>
     const next = redo(found.human, attempt)
     return sha(next.body) === attempt.sent ? next.changed : null
   }
-  let held = false
   for (;;) {
     // 이미 시작한 쓰기의 확인이다. 자동 회차도 다른 서비스의 몫 때문에 쉬지 않는다
     const now = await withGhCaller("board close issue", () => readIssueBody(work.slug, numberOf(record.url), query(work, true)))
@@ -266,9 +266,10 @@ async function settle(work: Work, data: Checks, record: CheckRecord, hold: () =>
     const rest = merged(found, sent)
     if (found.kind === "over" && rest) return finish(now, found.edit, rest)
     if (found.kind === "unsure" || !found.last) return alert(now, found)
-    if (!held) {
+    if (hold) {
       if (!(await hold())) return alert(now, found)
-      held = true
+      // 맡는 사이 바뀌었을 수 있어 다시 읽는다
+      hold = undefined
       continue
     }
     // 덮은 글에 체크만 다시 넣는다. 그 글에서 조건이 없어졌거나 바뀌었으면 사람의 글을 그대로 되살린다
@@ -419,7 +420,7 @@ async function checkIssue(work: Work, data: Checks, key: string, judge: (key: st
         data.records.splice(data.records.indexOf(record), 1)
         save()
       })
-      const { end, now } = await settle(work, data, record, async () => true)
+      const { end, now } = await settle(work, data, record)
       return end === "done" ? { record, fresh, after: now } : { fresh, after: now, hold: end === "held" ? record.alert!.text : "보낸 체크를 편집 기록에서 아직 확인하지 못했다" }
     } finally {
       await release(work, data, key)
@@ -612,7 +613,7 @@ async function undoRecord(work: Work, data: Checks, id: string): Promise<{ ok: b
         delete record.write
         save()
       })
-      const done = await settle(work, data, record, async () => true)
+      const done = await settle(work, data, record)
       if (done.end === "done") return undone(record, done.texts)
       return { ok: false, lines: [done.end === "held" ? "확인한 뒤 다시 부른다" : "보낸 글을 편집 기록에서 아직 확인하지 못했다. 1분 뒤에 다시 부른다", ...left] }
     } finally {
