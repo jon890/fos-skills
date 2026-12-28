@@ -30,7 +30,7 @@ import { prRowsOf, rowMerged, rowReady } from "../../../../../modules/work-board
 import { boardWorkerRows } from "../../core/board-workers.ts"
 import { followStageLine } from "../../core/feature-stages.ts"
 import { parseEvidence } from "../../core/evidence.ts"
-import { keyPath, livePath, unsettled } from "../folder-paths.ts"
+import { existsMoved, keyPath, unsettled } from "../folder-paths.ts"
 
 export type LiveSteps = { paths: Set<string>; dispatches: Set<string> }
 export type OpenStepPrs = Array<{ number: string; branch: string }>
@@ -220,7 +220,7 @@ export function boardKey(board: string): string {
 // 보드 잠금 안에서도 부르므로 이동이 끝나기를 기다리지 않는다
 export function boardKept(key: string): boolean {
   try {
-    return unsettled(key) || existsSync(livePath(key))
+    return unsettled(key) || existsMoved(key)
   } catch {
     return true
   }

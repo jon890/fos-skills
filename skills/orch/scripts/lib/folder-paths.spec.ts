@@ -8,7 +8,7 @@ import { tempDir } from "../../../../modules/testkit/temp.ts"
 import { moveFolder, moveFolderBack } from "../../tests/helpers/moved-folder.ts"
 import { linkedWorktree } from "../../tests/helpers/repo-git.ts"
 import { test } from "../../tests/helpers/repo-path-test.ts"
-import { fileKey, keyPath, liveArgs, livePath, livePathOr, liveSetting, liveWait, readLive } from "./folder-paths.ts"
+import { existsMoved, fileKey, keyPath, liveArgs, livePath, livePathOr, liveSetting, liveWait, readLive, readMoved } from "./folder-paths.ts"
 import { currentRunner, withRun } from "./proc.ts"
 import { FOLDER_RECORD } from "./work-folder.ts"
 
@@ -53,6 +53,30 @@ test("저장소가 옮겨졌으면 옛 경로를, 되돌려졌으면 새 경로�
   assert.equal(livePath(old("queue/new.out")), fresh("queue/new.out"))
   moveFolderBack(repo)
   for (const path of [old("specs/a.md"), fresh("specs/a.md")]) assert.equal(livePath(path), old("specs/a.md"))
+})
+
+test("방금 구한 경로의 파일이 옮겨졌으면 지금 자리에서 찾고, 어디에도 없으면 없다고 한다", () => {
+  const seen = (rel: string) => [old(rel), fresh(rel)].map((path) => existsMoved(path))
+  moveFolder(repo)
+  assert.equal(readMoved(old("specs/a.md")), "글")
+  assert.deepEqual(
+    [seen("specs/a.md"), seen("없는.md")],
+    [
+      [true, true],
+      [false, false],
+    ],
+  )
+  assert.throws(() => readMoved(old("없는.md")), { code: "ENOENT" })
+  moveFolderBack(repo)
+  assert.equal(readMoved(fresh("specs/a.md")), "글")
+  assert.deepEqual(
+    [seen("specs/a.md"), seen("없는.md")],
+    [
+      [true, true],
+      [false, false],
+    ],
+  )
+  assert.throws(() => readMoved(old("없는.md")), { code: "ENOENT" })
 })
 
 test("경로마다 그 저장소를 따로 판단해, 옮긴 저장소와 옮기지 않은 저장소가 섞여도 된다", () => {

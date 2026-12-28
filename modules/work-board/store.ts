@@ -34,6 +34,7 @@ import { refuseRealHomeInTest } from "../kit/real-home-guard.ts"
 import { LockTimeout, withFileLock, type Lock } from "../file-lock.ts"
 import { parseBoard } from "./board.schema.ts"
 import { applyOp, autoRefusal, backsUp, find, localIso, recordAuto, snapshot, stepKey, type Board, type BoardOp, type OpValue, type Refusal, type Warning } from "./ops.ts"
+import { existsMoved, readMoved } from "../../skills/orch/scripts/lib/folder-paths.ts"
 import { makeFolder } from "../../skills/orch/scripts/lib/folder-place.ts"
 import { withFolderFile } from "../../skills/orch/scripts/lib/usage-mark.ts"
 
@@ -52,14 +53,14 @@ export type TxResult = { ok: true; saved: boolean; outcomes: OpOutcome[]; warnin
 // 다시 하기 한도. 처음 시도 뒤 두 번까지 다시 한다
 const RETRIES = 2
 
-// 잠그지 않는다. 파일이 없으면 예외다
+// 잠그지 않는다. 파일이 없으면 예외다. 경로를 구한 뒤 보드가 있는 저장소의 작업 폴더를 옮겼으면 지금 자리에서 읽는다
 export function readBoard(file: string): Board {
-  return parseBoard(readFileSync(file, "utf8"), file)
+  return parseBoard(readMoved(file), file)
 }
 
 // 파일이 없으면 빈 보드다. CLI 의 읽기 명령이 쓴다
 export function readBoardOrEmpty(file: string): Board {
-  return existsSync(file) ? readBoard(file) : { items: [] }
+  return existsMoved(file) ? readBoard(file) : { items: [] }
 }
 
 function bytesOf(file: string): Buffer | null {

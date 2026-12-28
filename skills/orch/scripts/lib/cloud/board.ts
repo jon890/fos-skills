@@ -10,7 +10,6 @@
 //
 // 구현 단계  머지 반영은 worker 줄이 맡은 기능 단계(feature-steps)나 PR 줄(pr-row)로 끝낼 것을 찾는다. 그래서 시작할 때 그 배정만 담은 worker 줄을 하나 남기고(startStage), PR 을 찾으면 그 줄에 건다.
 //   단계와 PR 줄은 보드 명령 worker-add 가 맥의 띄우기와 같은 규칙으로 고른다. 줄은 바로 끝난 것으로 적는다. 이 컴퓨터에 워크트리와 dispatch 가 없어 작업 중으로 두면 보드 동기화가 끊긴 worker 로 본다.
-import { existsSync } from "node:fs"
 import { find, sameItem, type BoardOp, type Item } from "../../../../../modules/work-board/ops.ts"
 import { hasPrRows, prRowsOf, rowsOfPr } from "../../../../../modules/work-board/pr-rows.ts"
 import type { PurePlan } from "../../../../../modules/work-board/store.ts"
@@ -30,7 +29,7 @@ import { readSpecFrontmatter, type SpecFrontmatter } from "../spec/spec-frontmat
 import { cloudStage, writtenPart } from "./gate.ts"
 import { cloudRecords, latestJob, surePr, updateCloudRecord, type CloudRecord } from "./records.ts"
 import type { SavedIssue, StageStart, WaitBoard } from "./wait-board.schema.ts"
-import { readLive } from "../folder-paths.ts"
+import { existsMoved, readLive } from "../folder-paths.ts"
 
 export { validWaitBoard, type WaitBoard } from "./wait-board.schema.ts"
 
@@ -48,7 +47,7 @@ function write(repo: string, op: Parameters<typeof writeBoard>[1]): string {
 }
 
 export function boardItemOf(repo: string, id: string | null): Record<string, unknown> | undefined {
-  if (id === null || !existsSync(boardPath(repo))) return undefined
+  if (id === null || !existsMoved(boardPath(repo))) return undefined
   return itemById(readBoard(boardPath(repo)), id) as Record<string, unknown> | undefined
 }
 
@@ -63,7 +62,7 @@ export function madeItem(items: BoardItem[], waited: WaitBoard | null | undefine
 // 지시서와 브랜치가 같거나, 같은 브랜치의 지시서로 클라우드에서 돌았던 항목이면 같은 일이다. 뒤의 항목은 PR 을 찾으면서 브랜치가 실제 이름으로 바뀌었을 수 있다.
 // 지금 시작하는 작업의 기록은 아직 터미널을 열지 않아(launchedAt 이 null) 근거로 쓰지 않는다
 export function takenItem(repo: string, meta: SpecFrontmatter, name: string): string | null {
-  if (!meta.board.new || !existsSync(boardPath(repo))) return null
+  if (!meta.board.new || !existsMoved(boardPath(repo))) return null
   const id = newBoardItemId(repo, name, name)
   const item = readBoard(boardPath(repo)).find((row) => row.id === id)
   if (!item || item.branch === meta.branch || cloudRecords(repo).some((row) => row.launchedAt !== null && row.item === id && row.specBranch === meta.branch)) return null
@@ -207,7 +206,7 @@ function restStage(repo: string, waited: WaitBoard, { row, from, to, had }: Stag
 // note 는 기다리던 항목을 바꾸기 직전에 부른다. 받은 값을 기록에 남겨야 세션 없이 끝났을 때 이번에 바꾼 것만 되돌린다
 export function cloudBoardItem(repo: string, input: Target & { waited?: WaitBoard | null }, log: (line: string) => void, note: (waited: WaitBoard) => void = () => {}): string | null {
   const { meta, text, branch, name, waited } = input
-  if (meta.board.none || !existsSync(boardPath(repo))) return null
+  if (meta.board.none || !existsMoved(boardPath(repo))) return null
   // 시작 전 확인 뒤에 같은 이름의 다른 항목이 생겼을 수 있다
   const items = readBoard(boardPath(repo))
   const kept = madeItem(items, waited)
@@ -262,7 +261,7 @@ export function cloudBoardItem(repo: string, input: Target & { waited?: WaitBoar
   return id
 }
 
-export const raisable = (repo: string, { meta, name }: Pick<Target, "meta" | "name">): boolean => !meta.board.none && existsSync(boardPath(repo)) && !takenItem(repo, meta, name)
+export const raisable = (repo: string, { meta, name }: Pick<Target, "meta" | "name">): boolean => !meta.board.none && existsMoved(boardPath(repo)) && !takenItem(repo, meta, name)
 
 // 대기 목록에 들어간 작업의 항목을 찾거나 만든다. 만들 것이 없거나 이름이 다른 일과 겹치면 null 이다. 겹친 이유는 시작 확인이 대기 항목에 적는다.
 // lib/launch/launch-queue.ts 의 raiseCloudWaits 가 대기 목록 잠금을 잡기 전에도 raisable 로 같은 것을 본다.
@@ -293,7 +292,7 @@ function untouched(now: Item, copy: Item, issue: string | null): boolean {
 // 시작하지 않고 대기 목록에서 빠진 작업의 보드를 되돌린다. 이슈 잠금 안에서 부른다.
 // 연결한 이슈를 먼저 띄우기가 준비한 상태로 돌리고 항목을 지운다. 연결된 채로 지우면 이슈 동기화가 항목이 없어졌다고 보고 이슈를 닫는다
 export function dropWaitItem(repo: string, waited: WaitBoard): void {
-  if (!existsSync(boardPath(repo))) return
+  if (!existsMoved(boardPath(repo))) return
   const { item: id, copy, branch } = waited
   const mine = (now: Item): boolean =>
     copy ? untouched(now, copy, waited.saved?.issue ?? null) : branch !== undefined && now.branch === branch && !now.pr && boardWorkerRows(now).length === 0 && now.status === waited.status
@@ -324,7 +323,7 @@ function releaseIssue(repo: string, { item, saved }: WaitBoard): void {
 
 // 클라우드에서 세션 없이 끝나 다시 기다리는 작업의 항목을 wait 로 돌린다. 이번 시작이 바꾼 것(begun)만 되돌린다
 export function restWaitItem(repo: string, waited: WaitBoard): void {
-  if (!waited.begun || !existsSync(boardPath(repo))) return
+  if (!waited.begun || !existsMoved(boardPath(repo))) return
   if (waited.begun.stage) return restStage(repo, waited, waited.begun.stage)
   const items = readBoard(boardPath(repo))
   const now = waited.copy ? madeItem(items, waited) : itemById(items, waited.item)
@@ -337,7 +336,7 @@ export function restWaitItem(repo: string, waited: WaitBoard): void {
 // 맥에서 대신 뜬 worker 를 기다리는 동안 만든 항목에 잇는다. 그 뒤의 보드 등록(registerBoard)이 같은 워크트리의 이 항목을 찾는다.
 // 기능 단계 지시서는 보드 등록이 단계를 넣으므로 여기서 넣지 않는다
 export function connectWaitItem(repo: string, waited: WaitBoard, worker: { text: string; worktree: string; branch: string; dispatch: string }): void {
-  const item = existsSync(boardPath(repo)) ? madeItem(readBoard(boardPath(repo)), waited) : undefined
+  const item = existsMoved(boardPath(repo)) ? madeItem(readBoard(boardPath(repo)), waited) : undefined
   if (!item || item.status === "done") return
   const id = String(item.id)
   const { text, worktree, dispatch } = worker
