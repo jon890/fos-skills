@@ -56,8 +56,6 @@ export function refreshBudget(repo: string, id: string, deadline: number, begin:
   const account = machineAccountKey(process.env)
   const stats = { graphql: 0, points: 0, rest: 0 }
   let started = false
-  // GitHub Enterprise 는 호출 한도를 끌 수 있다. 그때 rate_limit 은 404 이고 GraphQL 의 rateLimit 은 null 이다
-  let unlimited = false
   let observed: Observation | undefined
   let observedAt = 0
   const left = () => {
@@ -114,7 +112,6 @@ export function refreshBudget(repo: string, id: string, deadline: number, begin:
             throw new Refused("GitHub가 조회를 거절해 이번 회차를 중단했다")
           }
           if (q === null && host !== "github.com" && /^HTTP\/\S+ 404/.test(head) && /rate limiting is not enabled/i.test(String(page?.message))) {
-            unlimited = true
             return { resources: { graphql: { limit: UNLIMITED_BASE, remaining: UNLIMITED_BASE, reset: (clock() + HOUR) / 1000 } } }
           }
           if (!page || (response.code !== 0 && !page.data)) {
@@ -140,8 +137,9 @@ export function refreshBudget(repo: string, id: string, deadline: number, begin:
         book.entries.push(entry)
         const page = call(text)
         const rate = page.data?.rateLimit
-        // 한도가 없는 서버는 비용을 알려주지 않는다. 예약한 값을 그대로 센다
-        if (unlimited && rate === null) {
+        // GitHub Enterprise 는 호출 한도를 끌 수 있다. 그때 rate_limit 은 404 이고 본문의 rateLimit 은 null 이라 예약한 값을 그대로 센다.
+        // 헤더에는 한도 값이 남아 다른 조회가 공유하면 rate_limit 을 부르지 않으므로, null 만 보고 받는다
+        if (host !== "github.com" && rate === null) {
           stats.points += points
           save()
           left()
