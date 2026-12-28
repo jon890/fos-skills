@@ -29,6 +29,7 @@ import {
   clearCloud,
   dropOnly,
   editLaunchWaits,
+  fitCloud,
   holdStart,
   keepOffCloud,
   launchWaits,
@@ -38,7 +39,6 @@ import {
   releaseCloudFirst,
   settleWaitBoards,
   waitBoardsPending,
-  setSwap,
   type LaunchWait,
   type OpenPrGate,
 } from "../launch/launch-queue.ts"
@@ -217,13 +217,17 @@ const macNow = (repo: string, row: LaunchWait, branch: string): MacWork => macWo
 
 const macReason = (work: NonNullable<MacWork>): string => ("found" in work ? work.found : `${work.unknown}. 맥에서 도는 일인지 몰라 시작하지 않는다`)
 
-// 기다리는 사이 지시서나 설정을 고쳤으면 대기 목록에 보일 모델도 달라진다
-async function noteSwap(repo: string, row: LaunchWait, swap: ModelSwap | undefined): Promise<void> {
-  if (JSON.stringify(row.cloudSwap) === JSON.stringify(swap)) return
+const providerOf = (row: LaunchWait): string => row.cloud?.provider ?? "claude"
+
+// 기다리는 사이 지시서나 설정을 고쳤으면 대기 항목의 제공자와 대기 목록에 보일 모델도 달라진다.
+// 읽어 둔 row 도 같이 고쳐 이어지는 확인이 새 값을 본다
+async function noteWorker(repo: string, row: LaunchWait, agent: string, swap: ModelSwap | undefined): Promise<void> {
+  if (providerOf(row) === agent && JSON.stringify(row.cloudSwap) === JSON.stringify(swap)) return
   await editLaunchWaits(repo, (rows) => {
     const own = rows.find((entry) => entry.id === row.id)
-    if (own?.cloud) setSwap(own, swap)
+    if (own?.cloud) fitCloud(own, agent, swap)
   })
+  fitCloud(row, agent, swap)
 }
 
 // 시작 직전의 확인. 기다리는 동안 지시서, 맡음, 인계, 한도가 바뀔 수 있어 모두 다시 본다. 네트워크를 쓰는 확인은 뒤에 둔다
@@ -241,7 +245,8 @@ async function ready(repo: string, row: LaunchWait, now: number, log: Say, readL
   const spec = readSpecFrontmatter(text)
   const place = spec.format === "frontmatter" && !spec.meta.cloud ? workPlace(repo, row.spec!, spec, now) : null
   const swap = place?.cloud ? place.swap : undefined
-  await noteSwap(repo, row, swap)
+  // 지시서에 cloud 를 직접 적은 항목의 제공자는 고치지 않는다. 아래의 비교가 막는다
+  await noteWorker(repo, row, place?.cloud && spec.format === "frontmatter" ? placedMeta(spec.meta, place).worker.agent : providerOf(row), swap)
   if (place && !place.cloud) return no(place.reason)
   if (spec.format !== "frontmatter" || !(spec.meta.cloud || place)) return no("지시서에 cloud 표시가 없거나 형식이 틀렸다")
   const meta = placedMeta(spec.meta, place)
@@ -254,7 +259,7 @@ async function ready(repo: string, row: LaunchWait, now: number, log: Say, readL
   // 같은 틱에서 앞 항목이 같은 브랜치로 시작했을 수 있다. 기록은 재시도 잠금을 쥔 이 단계만 만들어, 여기서 보면 자리를 잡을 때까지 그대로다
   const clouded = sessionRefusal(repo, row.spec!)
   if (clouded) return no(clouded)
-  if ((row.cloud?.provider ?? "claude") !== meta.worker.agent) return no("대기 중 에이전트가 달라졌다", MAC_FIX)
+  if (providerOf(row) !== meta.worker.agent) return no("대기 중 에이전트가 달라졌다", MAC_FIX)
   const verdict = meta.worker.agent === "codex" ? codexVerdict(repo, meta.worker.model, now) : cloudVerdict(repo, meta.worker.model, now)
   if (!verdict.ok) return verdict
   const [problem] = cloudSpecProblems(meta)
@@ -361,9 +366,9 @@ function takeRoom(repo: string, row: LaunchWait, input: Ready, clock: () => numb
       if (changed) return { ok: false, reason: changed }
       const { meta, title } = input
       const effort = meta.worker.effort ?? null
-      if ((own.cloud.provider ?? "claude") !== exec.provider) return { ok: false, reason: "대기 중 제공자가 바뀌었다" }
+      if (providerOf(own) !== exec.provider) return { ok: false, reason: "대기 중 제공자가 바뀌었다" }
       // 기록의 사본에 남는 이유가 실제로 띄우는 모델의 것이 되게 한다
-      setSwap(own, input.swap)
+      fitCloud(own, exec.provider, input.swap)
       const work = cloudWork(repo, input.dir, own.spec!, input.text, meta.worker.model, meta.worker.row ?? null)
       const record = newCloudRecord(own, { path: own.spec!, title, branch: meta.branch!, model: meta.worker.model, effort, base: prBaseOf(meta), work }, now)
       if (exec.provider === "codex") {

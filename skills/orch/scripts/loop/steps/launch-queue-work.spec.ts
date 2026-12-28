@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { afterEach, beforeEach } from "node:test"
 import { accountList, CLOUD_ACCOUNT } from "../../../tests/fixtures/cloud-accounts.ts"
-import { cloudSpec, cloudWorld, waitRow, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
+import { cloudSpec, cloudWorld, openCodex, waitRow, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
 import { test } from "../../../tests/helpers/lock-test.ts"
 import { remoteAnswer, sshAnswer } from "../../../tests/helpers/ssh-answer.ts"
 import { cloudLine, cloudRecords, editCloudRecords } from "../../lib/cloud/records.ts"
@@ -454,4 +454,35 @@ test("기다리는 사이 할 일이 늘거나 맥에 둘 이유가 생기면 �
   await tick()
   assert.equal(launchWaits(world.repo)[0].cloudSwap, undefined)
   assert.match(String(flags()[0][4]), /worker\.outside/)
+})
+
+test("Claude 로 바꿔 기다리는 사이 Codex 클라우드를 켜면 원래 Codex 로 클라우드에서 시작한다", async () => {
+  world.accounts = accountList(join(world.root, "account"), { now: world.now, weekly: 95 })
+  await queue(plain("a", {}, [CODEX]))
+  turnOn()
+  await tick()
+  assert.equal(launchWaits(world.repo)[0].cloudSwap?.to.agent, "claude")
+  openCodex(world)
+  world.machine({ cloud: { codex: { max: 3, repos: { "octo/app": { env: "fixture", account: "system-default" } } } }, limits: { codex_weekly: 70 }, work: { hosts: ["git.example.com"] } })
+  const base = "a".repeat(40)
+  const extra = world.extra!
+  world.extra = (argv, opts) => {
+    if (argv.includes("fetch")) return answer()
+    if (argv.includes("FETCH_HEAD^{commit}")) return answer(base)
+    if (argv.includes("refs/heads/main")) return answer(`${base}\trefs/heads/main`)
+    return extra(argv, opts)
+  }
+  const jobs: { model: string }[] = []
+  await tick({ codex: async (job: { model: string }) => (jobs.push(job), true) })
+  const [record] = cloudRecords(world.repo)
+  assert.deepEqual([started, jobs.map(({ model }) => model), record?.provider, record?.model, record?.row.cloudSwap], [[], ["gpt-6.2-sol"], "codex", "gpt-6.2-sol", undefined])
+})
+
+test("Codex 로 클라우드의 차례를 기다리는 사이 Codex 클라우드를 끄면 Claude 로 바꿔 시작한다", async () => {
+  await queue(plain("a", { cloud: { ...issue, provider: "codex" }, cloudFirst: true, workAt: world.now }, [CODEX]))
+  turnOn()
+  const seen: Started[] = []
+  await tick(seeing(seen))
+  const [record] = cloudRecords(world.repo)
+  assert.deepEqual([seen.map(({ model }) => model), record?.provider, record?.model, record?.row.cloudSwap], [["claude-sonnet-5-6"], undefined, "claude-sonnet-5-6", swapped])
 })

@@ -586,6 +586,15 @@ export function setSwap(row: LaunchWait, swap: ModelSwap | undefined): void {
   else delete row.cloudSwap
 }
 
+// 출근 모드가 고른 항목을 지금 띄울 모델에 맞춘다. 기다리는 사이 Codex 클라우드를 켜거나 끄면 띄울 제공자도 바뀐다.
+// 제공자를 옛값으로 두면 시작 직전 확인이 "에이전트가 달라졌다" 로 틱마다 막아 맥에 자리가 날 때까지 묶인다
+export function fitCloud(row: LaunchWait, agent: string, swap: ModelSwap | undefined): void {
+  setSwap(row, swap)
+  if (!row.cloud) return
+  if (agent === "codex") row.cloud.provider = "codex"
+  else delete row.cloud.provider
+}
+
 // 지시서가 더는 `cloud: only` 가 아닌 항목에서 그 표시와, 그 표시 때문에 적은 이유와 횟수를 지운다
 export function dropOnly(row: LaunchWait): void {
   if (!row.cloudOnly) return

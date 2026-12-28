@@ -122,7 +122,10 @@ export function main(argv: string[]): number {
   const launches = launchHistory(repo)
   const history = implementerOf(launches, pr.headRefName)
   const agent = values["impl-agent"] ?? history.found?.agent
-  if (!agent) return fail(`구현 worker 를 이력에서 찾지 못했다(브랜치 ${pr.headRefName}). --impl-agent claude|codex|grok 로 구현한 제공자를 알려 준다`)
+  if (!agent)
+    return fail(
+      `구현 worker 를 이력에서 찾지 못했다(브랜치 ${pr.headRefName}). --impl-agent claude|codex|grok 로 구현한 제공자를 알려 준다. 클라우드에서 시작한 작업은 지시서와 다른 모델일 수 있으니 orch worker cloud-list 의 모델을 본다`,
+    )
   const floor = reviewFloorOf(implementersOf(launches, pr.headRefName), MODEL_TABLE)
   const reviewer = reviewerFor(agent, MODEL_TABLE, floor)
   if (!reviewer)

@@ -6,7 +6,7 @@
 import { handlerFile } from "../coordinator/events.ts"
 import { readLive } from "../folder-paths.ts"
 import { defaultBase } from "../git.ts"
-import { clearCloud, editLaunchWaits, launchWaits, setSwap, type LaunchWait } from "../launch/launch-queue.ts"
+import { clearCloud, editLaunchWaits, fitCloud, launchWaits, type LaunchWait } from "../launch/launch-queue.ts"
 import type { ModelSwap } from "../launch/launch-wait-row.ts"
 import { clockText, workSplit } from "../machine/work-mode.ts"
 import { readSpecFrontmatter, type FrontmatterRead, type SpecFrontmatter } from "../spec/spec-frontmatter.ts"
@@ -115,15 +115,15 @@ function specOf(file: string): FrontmatterRead | null {
 export async function syncWorkPlaces(repo: string, log: (line: string) => void, { now = Date.now(), mark = true }: { now?: number; mark?: boolean } = {}): Promise<void> {
   const at = workSplit(now)?.mode.at
   const open = (row: LaunchWait) => row.command === "launch" && row.spec !== null && !row.outcome && !row.held && !row.cloudOnly && row.claimedAt === undefined && row.workAt !== at
-  const change = (row: LaunchWait): { place: "맥" | "클라우드"; reason: string; swap?: ModelSwap } | null => {
+  const change = (row: LaunchWait): { place: "맥"; reason: string } | { place: "클라우드"; reason: string; agent: string; swap?: ModelSwap } | null => {
     if (!open(row)) return null
     const spec = specOf(row.spec!)
     const auto = row.workAt !== undefined && Boolean(row.cloud || row.cloudPending) && !(spec?.format === "frontmatter" && spec.meta.cloud)
     if (at === undefined) return auto ? { place: "맥", reason: "출근 모드가 꺼져 맥의 차례를 기다린다" } : null
     // 앞 구간에서 적은 표시는 띄우기를 다시 거치지 않고 이어 쓴다. 되돌아온 항목과 만들어 둔 워크트리를 쓰는 항목은 맥에 둔다
-    if (!mark || !spec || row.cloudReturned !== undefined || row.worktree !== undefined || (!auto && (row.cloud || row.cloudPending))) return null
+    if (!mark || spec?.format !== "frontmatter" || row.cloudReturned !== undefined || row.worktree !== undefined || (!auto && (row.cloud || row.cloudPending))) return null
     const place = workPlace(repo, row.spec!, spec, now)
-    return place?.cloud && place.auto ? { place: "클라우드", reason: cloudText(place), swap: place.swap } : null
+    return place?.cloud && place.auto ? { place: "클라우드", reason: cloudText(place), agent: placedMeta(spec.meta, place).worker.agent, swap: place.swap } : null
   }
   if (!launchWaits(repo).some(change)) return
   await editLaunchWaits(repo, (rows) => {
@@ -135,7 +135,7 @@ export async function syncWorkPlaces(repo: string, log: (line: string) => void, 
         delete row.workAt
       } else {
         row.workAt = at
-        setSwap(row, to.swap)
+        fitCloud(row, to.agent, to.swap)
         if (!row.cloud) row.cloudPending = true
       }
       log(`WORK-PLACE ${row.id} ${to.place} ${to.reason}`)
