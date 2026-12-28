@@ -15,6 +15,7 @@ import { matchRule } from "../../../../modules/testkit/fake-bin.ts"
 import type { FakeRule } from "../../../../modules/testkit/fake-bin.ts"
 import { main as entry } from "../../bin/orch.ts"
 import { freshReference, startScript } from "../../tests/helpers/entry-start.ts"
+import { fakeWaits } from "../../tests/helpers/fake-waits.ts"
 import { inProcess } from "../../tests/helpers/in-process.ts"
 import { repoGit } from "../../tests/helpers/repo-git.ts"
 import { applyAdd, applyPress } from "../core/approvals.ts"
@@ -1054,15 +1055,19 @@ test("깨진 파일은 add 만 옮겨 보존하고 쓰기 때 끝난 지 7일 �
     f.clean()
   }
 })
-test("잠금 기다림을 넘기면 1이고 30초 넘은 잠금은 넘겨받는다", async () => {
+test("잠금 기다림을 넘기면 1이고 30초 넘은 잠금은 넘겨받는다", async (t) => {
   const f = fixture()
   try {
     await f.add()
     const lock = f.file + ".lock"
     writeFileSync(lock, "other")
+    const waits = fakeWaits(t)
     const result = await f.add("locked")
     assert.equal(result.code, 1)
     assert.match(result.err, /잠금을/)
+    // 기한 5초를 50ms 씩 쉬며 채운 뒤 포기한다
+    assert.deepEqual(waits, Array(100).fill(50))
+    t.mock.restoreAll()
     const old = new Date(Date.now() - 31000)
     utimesSync(lock, old, old)
     assert.equal((await f.add("stale")).code, 0)

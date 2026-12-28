@@ -25,6 +25,7 @@ import { initialState } from "./context.ts"
 import type { StepContext, StepState } from "./context.ts"
 import { setLogFile } from "./shared.ts"
 import type { OwnPr } from "./shared.ts"
+import { fakeWaits } from "../../../tests/helpers/fake-waits.ts"
 
 const fail = (stderr: string): RunResult => ({ code: 1, stdout: "", stderr, timedOut: false })
 
@@ -69,13 +70,16 @@ test("이름이 같은 태그를 받지 않게 브랜치 ref 를 적어 받는�
 })
 
 test("fetch 가 ref 잠금 충돌로 실패하면 다시 받고, 다른 실패는 바로 이유를 낸다", (t) => {
+  const waits = fakeWaits(t)
   let left = 1
   const lost = fail(`error: cannot lock ref 'refs/remotes/origin/main': is at ${"1".repeat(40)} but expected ${"2".repeat(40)}\n`)
   const again = baseRead(t, "db/api/V7__a.sql", (argv) => (argv.includes("fetch") && left-- > 0 ? lost : undefined))
   assert.deepEqual([again.got.ok, again.fetches.length], [true, 2])
+  assert.deepEqual(waits.splice(0), [100])
   const denied = baseRead(t, "db/api/V7__a.sql", (argv) => (argv.includes("fetch") ? fail("Permission denied (publickey).\n") : undefined))
   assert.match(denied.got.ok ? "" : denied.got.error, /origin main 를 받지 못했다.*Permission denied/)
   assert.equal(denied.fetches.length, 1)
+  assert.deepEqual(waits, [])
 })
 
 test("기준 브랜치의 목록을 읽지 못하면 번호가 없다고 보지 않는다", (t) => {

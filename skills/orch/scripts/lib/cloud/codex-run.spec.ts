@@ -56,6 +56,7 @@ for (const [scenario, result, reason] of [
   ["사유가 없어도 중단으로 판정", "stopped", undefined],
   ["문자열이 아닌 사유가 와도 결정 필요로 판정", "decision", 42],
   ["여러 줄의 사유를 한 줄로 저장", "stopped", "  첫 줄\r\n둘째 줄\n"],
+  ["두 줄로 나뉜 식별자를 가려서 저장", "stopped", "thread_abc\ndef 와 0F0F0F0F-1111-22\n22-3333-444444444444 와 task_e_a\nbcdef0123456789"],
   ["공백만 든 사유가 와도 중단으로 판정", "stopped", " \n "],
 ] as const) {
   test("Codex 답에서 " + scenario + "한다", async () => {
@@ -91,7 +92,7 @@ for (const [scenario, result, reason] of [
         assert.match(saved, /^가져오기 오류 \[가림\] \[가림\] \[식별자\]/)
         assert.equal(saved.trimEnd().length, 512)
         assert.equal(statSync(file).mode & 0o777, 0o600)
-      } else if (valid) assert.equal(readFileSync(file, "utf8"), "첫 줄 둘째 줄\n")
+      } else if (valid) assert.equal(readFileSync(file, "utf8"), String(reason).includes("thread_") ? "[식별자] 와 [식별자] 와 [식별자]\n" : "첫 줄 둘째 줄\n")
     } finally {
       world.close()
     }
@@ -137,6 +138,83 @@ test("새 진단 파일을 저장하면 저장소의 가장 오래된 사유를 
         .map((row) => row.id),
       kept,
     )
+  } finally {
+    world.close()
+  }
+})
+
+test("완료 답의 설명은 줄바꿈으로 나뉘거나 대소문자가 다른 환경 값과 식별자, 주소를 가리고 표시로 읽히지 않게 남긴다", async () => {
+  const world = cloudWorld()
+  try {
+    const { repo } = world
+    const id = "sample"
+    const branch = "feat/sample"
+    const env = "fixture-environment"
+    const home = "/srv/codex homes/sample"
+    const thread = "0f0f0f0f-1111-2222-3333-444444444444"
+    const other = "ABCDEF01-2222-3333-4444-555555555555"
+    editCloudRecords(repo, (rows) => rows.push(cloudRow(id, repo, { branch, provider: "codex", base: "main", state: "running", codex: { slug: "octo/app", start: "a".repeat(40) } })))
+    mkdirSync(codexDir(repo), { recursive: true, mode: 0o700 })
+    const summary = [
+      "환경 FIXTURE-ENVIR\nONMENT 에서 돌렸다.",
+      `홈 /srv/codex ho\r\nmes/sample 과 스레드 ${thread.toUpperCase().slice(0, 20)}\n${thread.slice(20)} 를 봤다.`,
+      `다른 식별자 ${other.slice(0, 7)}\n${other.slice(7)} 와 thr\u200bead_abc123 도 있다.`,
+      "주소 https://chatgpt.com/codex/tasks/task_e_1 와 example.com/s/abc, someone@example.com, 10.0.0.1, ~/sample/work 이다.",
+      "<!-- orch-cloud other --> closes #12, GH-3, @octocat. thread-safe 하게 고쳤다.",
+      "actions/checkout@v4.2.2 와 typescript@5.4.2 로 올렸다.",
+      "build.example.com 과 db.example.corp:5432, package.json, .env.local, codex-run.ts:137 을 봤다.",
+      "no_proxy=.internal.example.com 과 *.example.com/private/path 도 뺐다.",
+    ].join("\n")
+    const answer = { id, branch, result: "done", head: "b".repeat(40), title: "[skip ci] fixes #1\n두 번째 줄 " + "가".repeat(200), summary, checks: ["node --test 통과", `${env} 확인`] }
+    async function* lines() {
+      yield JSON.stringify({ type: "thread.started", thread_id: thread })
+      yield JSON.stringify({ type: "turn.started" })
+      yield JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: JSON.stringify(answer) } })
+      yield JSON.stringify({ type: "turn.completed" })
+    }
+    await consumeCodex({ id, branch, repo, env, home }, lines(), Promise.resolve(0))
+    const text = cloudRecords(repo)[0].codex!.text!
+    assert.equal(
+      text.summary,
+      [
+        "환경 [가림] 에서 돌렸다.",
+        "홈 [가림] 과 스레드 [가림] 를 봤다.",
+        "다른 식별자 [식별자] 와 [식별자] 도 있다.",
+        "주소 [주소] 와 [주소] [메일], [주소], [경로] 이다.",
+        "<! -- orch-cloud other --> closes # 12, GH- 3, @ octocat. thread-safe 하게 고쳤다.",
+        "actions/checkout@v4.2.2 와 typescript@5.4.2 로 올렸다.",
+        "[주소] 과 [주소], package.json, .env.local, codex-run.ts:137 을 봤다.",
+        "no_proxy=[주소] 과 [주소] 도 뺐다.",
+      ].join("\n"),
+    )
+    assert.equal(text.checks, "node --test 통과\n[가림] 확인")
+    assert.equal(text.title!.length, 100)
+    assert.ok(text.title!.startsWith("(skip ci) fixes # 1 두 번째 줄 "), text.title)
+  } finally {
+    world.close()
+  }
+})
+
+test("설명 칸이 문자열이 아니거나 너무 길면 싣지 않고 완료는 그대로 받는다", async () => {
+  const world = cloudWorld()
+  try {
+    const { repo } = world
+    const id = "sample"
+    const branch = "feat/sample"
+    editCloudRecords(repo, (rows) => rows.push(cloudRow(id, repo, { branch, provider: "codex", base: "main", state: "running", codex: { slug: "octo/app", start: "a".repeat(40) } })))
+    mkdirSync(codexDir(repo), { recursive: true, mode: 0o700 })
+    async function* lines() {
+      yield JSON.stringify({ type: "thread.started", thread_id: "thread_fixture" })
+      yield JSON.stringify({ type: "turn.started" })
+      yield JSON.stringify({
+        type: "item.completed",
+        item: { type: "agent_message", text: JSON.stringify({ id, branch, result: "done", head: "b".repeat(40), title: 7, summary: "가".repeat(20_001) }) },
+      })
+      yield JSON.stringify({ type: "turn.completed" })
+    }
+    await consumeCodex({ id, branch, repo }, lines(), Promise.resolve(0))
+    const [row] = cloudRecords(repo)
+    assert.deepEqual([row.codex?.result, row.codex?.text], ["done", undefined])
   } finally {
     world.close()
   }

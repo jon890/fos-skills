@@ -20,6 +20,7 @@ import { stopChildren } from "../../lib/proc.ts"
 import type { RunResult } from "../../lib/proc.ts"
 import { deleteBranch } from "./merge.ts"
 import type { StepContext, StepState } from "./model.ts"
+import { fakeWaits } from "../../../tests/helpers/fake-waits.ts"
 
 const HEAD = "a".repeat(40)
 const LOCK_LOST = `error: cannot lock ref 'refs/remotes/origin/feat': is at ${"1".repeat(40)} but expected ${"2".repeat(40)}`
@@ -77,10 +78,12 @@ test("PR 브랜치와 이름이 같은 태그가 있어도 머지 직전에 브�
 })
 
 test("머지 직전의 PR 브랜치 fetch 가 ref 잠금 충돌로 실패하면 다시 받아 머지한다", async (t) => {
+  const waits = fakeWaits(t)
   const r = await merge(t, 2, LOCK_LOST)
   assert.equal(r.code, 0, r.stdout + r.stderr)
   assert.match(r.stdout, /^QUEUE-DONE$/m)
   assert.equal(r.fetches, 3)
+  assert.deepEqual(waits, [100, 200])
 })
 
 test("머지 직전의 PR 브랜치 fetch 가 다른 이유로 실패하면 되풀이하지 않고 멈춘다", async (t) => {

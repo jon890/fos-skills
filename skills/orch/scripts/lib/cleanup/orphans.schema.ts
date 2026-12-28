@@ -1,6 +1,6 @@
 // store/notices/orphans.json 의 형식. 읽고 쓰는 곳은 lib/cleanup/orphan-record.ts 다.
 import { isObject } from "../../core/json.ts"
-import type { KeptWhy, Verdict } from "./orphan-judge.ts"
+import type { KeptCause, KeptWhy, Verdict } from "./orphan-judge.ts"
 
 export const STORED = {
   path: "store/notices/orphans.json",
@@ -64,6 +64,8 @@ export type Entry = Partial<OrphanInfo> & {
   temp?: TempInfo & TempTimes
   // 기다려도 풀리지 않는 모름의 이유. 깨진 기록 파일의 경로가 든다. 없으면 없다
   stuck?: string[]
+  // 남긴 까닭의 갈래. 하루 셈을 이것으로 묶는다. 지울 대상이면 없다
+  cause?: KeptCause
   // 처음 주인이 없어진 시각(ISO 8601 UTC, 아래 시각도 같다). 지문이 바뀌면 새로 잡는다. 유예를 여기서부터 센다
   first_seen?: string
   // 모름이 아닌 마지막 확인 시각
@@ -79,6 +81,8 @@ export type Entry = Partial<OrphanInfo> & {
   // 스스로 지우는 버전이 모름이 아닌 판정으로 처음 본 시각. 유예는 이때보다 일찍 시작하지 않는다.
   // 지우지 않던 버전은 이 칸을 모르고 항목을 새로 써서 떨어뜨린다. 그러면 유예를 다시 센다
   auto_since?: string
+  // 기준에 없는 커밋을 보관하고 지울 대상으로 처음 본 시각. 유예는 이때보다 일찍 시작하지 않는다. 남은 작업이 되면 지우고, 사용 중인 동안에는 둔다
+  save_since?: string
   // 마지막으로 지우려 한 시각. 오래 막힌 것이 다른 것의 차례를 막지 않게 순서를 정할 때 쓴다
   tried_at?: string
   // 지우려다 막힌 이유(저장소 핸들러의 거부, 삭제 실패). 다음 시도가 막히지 않으면 이 칸을 지운다
@@ -94,7 +98,16 @@ export type Orphans = {
   temp_notified_at?: string
   // 읽지 못한 주인 기록(owner-records.ts) 때문에 지우지 않는다고 마지막으로 알린 시각(ISO 8601 UTC). 하루에 한 번만 보낸다
   records_notified_at?: string
+  // 하루 셈을 마지막으로 낸 시각(ISO 8601 UTC)과 그때 남아 있던 수. 낼 것이 없던 날에도 새로 적어 다음 날과 견준다
+  daily?: { at: string; kept: number }
+  // 마지막 하루 셈 뒤에 스스로 지운 것
+  removed?: RemovedCount
 }
+
+// 스스로 지운 수를 까닭마다 센 것과, 보관한 커밋을 되살리는 명령.
+// base 는 커밋이 기준 브랜치에 있던 것, remote 는 원격에 있던 것, local 은 이 컴퓨터에만 있어 보관한 것이다
+export type RemovedCause = "base" | "remote" | "local"
+export type RemovedCount = Record<RemovedCause, number> & { restore: string[] }
 
 // 형식이 다르면 던진다. 빈 기록으로 보고 덮으면 이미 알린 것을 다시 알린다
 export function parseOrphans(value: unknown): Orphans {

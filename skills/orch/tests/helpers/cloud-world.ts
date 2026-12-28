@@ -125,3 +125,21 @@ export function cloudSpec(repo: string, name: string, { lines = ["cloud: true"],
   writeFileSync(file, `---\n${[...kept, ...lines].join("\n")}\n---\n# ${name} 작업\n\n## 할 일\n\n- 한 줄을 고친다.\n${body}`)
   return file
 }
+
+// Codex 클라우드를 켠 저장소와 실행 계정. 주간 사용량은 used, 맥의 Codex 상한은 cap 이다. 계정 홈은 임시 폴더라 시험한 뒤 world.close 가 환경 변수를 되돌린다
+export function openCodex(
+  world: CloudWorld,
+  { used = 1, cap = 70, max = 3, account = "system-default", repos }: { used?: number; cap?: number; max?: number; account?: string; repos?: unknown } = {},
+) {
+  world.config({ cloud: { enabled: true, codex: { enabled: true } } })
+  world.machine({ cloud: { codex: { max, repos: repos ?? { "octo/app": { env: "fixture", account } } } }, limits: { codex_weekly: cap } })
+  process.env.ORCH_SYSTEM_CODEX_HOME = world.root
+  const weekly = { windowMinutes: 10080, usedPercent: used, resetsAt: world.now + 60_000 }
+  world.accounts = {
+    codex: { activeAccountId: null, systemDefault: { providerAccountId: "sample" } },
+    rateLimits: { codex: { status: "ok", updatedAt: world.now, usageMetadata: { readingAccount: { runtime: "host", accountId: null } }, weekly } },
+  }
+  return weekly
+}
+
+export const CODEX_WORKER = "worker: { agent: codex, model: gpt-5.6, effort: medium, row: small-fix, reason: 작은 변경, outside: 테스트용 모델 }"

@@ -16,6 +16,7 @@
 //   --tsc-only 는 반대로 tsc 만 돌고 테스트는 돌지 않는다. 타입만 확인할 때 쓴다. tsc 줄과 종료 코드는 전체 실행의 tsc 단계와 같다.
 //   --shard I/N 은 node 파일을 파일별 시간 합이 고르게 N 개로 나눠 I 번째(1부터)만 돈다. tsc 는 돌지 않는다(CI 는 --tsc-only 를 따로 돈다).
 //   시간은 test-runner/shard-times.json 에서 읽고, 나누는 규칙과 기록 없는 파일의 처리는 test-runner/shard-times.ts 가 소유한다.
+//   인자 없는 실행, --shard, --changed(--list 제외)는 표에 없는 테스트가 많으면 표를 다시 쓰는 명령을 한 줄로 알린다. 종료 코드는 그대로다.
 //   이름순으로 번갈아 나누던 때는 2개 갈래의 파일 시간 합이 282초 벌어졌다(2026-12-14 CI 기록).
 //   --changed 는 기준(--base, 기본 origin/main)과 갈라진 곳부터 바뀐 파일이 영향을 주는 테스트만 고른다. 고르는 규칙은 test-select.ts 가 소유한다.
 //   많이 골랐거나 부하가 높으면 직접 관련 테스트와 타입 검사부터 돈다. --changed-all 은 고른 검사를 모두 돈다.
@@ -116,7 +117,7 @@ import { fileURLToPath } from "node:url"
 import { isMain } from "../modules/kit/is-main.ts"
 import { spawnSync } from "./lib/spawn.ts"
 import { ciFailureLog, logArtifact } from "./test-runner/ci-failure-log.ts"
-import { loadShardTimes, splitByTime, type Times } from "./test-runner/shard-times.ts"
+import { loadShardTimes, splitByTime, staleNotice, type Times } from "./test-runner/shard-times.ts"
 import { headline, needsHeavy, selectInRepo, TEST_FILE, type Selection } from "./test-runner/test-select.ts"
 import { boardPathIn } from "../modules/work-board/path.ts"
 
@@ -602,6 +603,12 @@ async function pluginPhase(r: Runner) {
   r.record(ok, "plugin test", seconds(started), reason, log)
 }
 
+// 머리 주석의 --shard 절. 알리기만 하고 결과에 더하지 않는다
+function printStaleNotice(cwd: string, files: string[]) {
+  const notice = staleNotice(cwd, files)
+  if (notice) console.log(notice)
+}
+
 async function run(opts: Options, cwd: string, launch: typeof spawn, preset?: Targets): Promise<number> {
   const started = Date.now()
   let targets: Targets
@@ -622,6 +629,7 @@ async function run(opts: Options, cwd: string, launch: typeof spawn, preset?: Ta
       return 2
     }
     targets = found
+    printStaleNotice(cwd, found.node)
   }
   targets = pickShard(targets, opts.shard, opts.shard ? loadShardTimes(cwd) : {})
   if (!targets.node.length && !targets.tsc && !targets.plugin) {
@@ -983,6 +991,8 @@ async function runChanged(argv: string[], opts: Options, cwd: string, launch: ty
   const action = changedAction(selection, opts, process.env, loadavg()[0] / availableParallelism())
   for (const line of action.lines) console.log(line)
   if (action.kind === "list") return 0
+  // 대기열로 다시 띄운 실행은 파일 인자를 받아 알리지 않는다. 여기서 한 번만 낸다
+  printStaleNotice(cwd, all.node)
   if (action.kind === "none") {
     // --background 로 띄웠으면 --wait 가 기다리는 끝 줄을 남긴다. 없으면 「끝 줄 없이 멈췄다」 로 2 가 된다.
     if (opts.out) writeNothingRun(opts.out, action.lines[0])
