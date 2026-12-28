@@ -226,9 +226,11 @@ test("확인하는 사이 cloud: only 를 맥 전용으로 바꾸면, 설정을 
     await queue(plain("a", { cloud: issue, cloudFirst: true, cloudOnly: true }, ["cloud: only"]))
     world.machine({ work: { hosts: ["git.example.com"] } })
     let done = false
+    // 지시서를 읽고 저장소를 확인한 뒤에 바꾼다
+    let checking = false
     if (changed)
       during(
-        (argv) => !done && argv.includes("get-url"),
+        (argv) => ((checking ||= argv.includes("--is-inside-work-tree")), !done && checking && argv.includes("get-url")),
         () => ((done = true), void cloudSpec(world.repo, "a", { lines: ["cloud: false"] })),
       )
     await tick()
