@@ -8,7 +8,7 @@ import { readLive } from "../folder-paths.ts"
 import { defaultBase } from "../git.ts"
 import { clearCloud, editLaunchWaits, launchWaits, type LaunchWait } from "../launch/launch-queue.ts"
 import { clockText, workSplit } from "../machine/work-mode.ts"
-import { forgetRepoReads } from "../machine/work-repo.ts"
+import { withDirectReads } from "../machine/work-repo.ts"
 import { readSpecFrontmatter, type FrontmatterRead } from "../spec/spec-frontmatter.ts"
 import { commonRefOf, readCommonDocument } from "../spec/common-document.ts"
 import { cloudOrderNotices, cloudSpecProblems, cloudStage, codexEnabled, prBaseOf } from "./gate.ts"
@@ -71,9 +71,8 @@ export function sendRefusal(repo: string, file: string, { text, auto }: { text: 
   if (macOnly(file)) return "지시서에 cloud: false 가 있다"
   if (current !== text) return "준비하는 사이 지시서가 바뀌었다"
   if (auto && !workSplit(now)) return "시작하기 전에 출근 모드가 꺼졌다"
-  // 보내면 되돌릴 수 없어 이 틱이 앞서 읽은 원격을 쓰지 않는다
-  forgetRepoReads()
-  return cloudOff(repo)?.reason ?? null
+  // 보내면 되돌릴 수 없어 이 틱이 앞서 읽은 원격도, 설정이 같은 다른 워크트리의 답도 쓰지 않는다
+  return withDirectReads(() => cloudOff(repo))?.reason ?? null
 }
 
 // 지금 지시서가 맥에서만 하는 일이라고 적었는지

@@ -34,21 +34,24 @@ const inside = (path: string, folder: string): boolean => {
 type Read = { urls: string[]; read: boolean; sshCommand?: string | null }
 
 // 다 읽은 답만 넣는다. dirs 는 워크트리마다, configs 는 git 설정 전체가 같은 워크트리끼리(readShared), hosts 는 ssh 별칭마다의 답이다.
-// 워크트리의 목록은 판정할 때마다 새로 본다. 그 사이 만든 워크트리도 빠지지 않는다
-type Memory = { dirs: Map<string, Read>; configs: Map<string, Read>; hosts: Map<string, string> }
+// 워크트리의 목록은 판정할 때마다 새로 본다. 그 사이 만든 워크트리도 빠지지 않는다.
+// direct 면 보내기 직전의 확인이다. 다른 워크트리의 답을 쓰지 않고 워크트리마다 읽으며, 읽는 사이 설정이 바뀌었는지도 모두 본다
+type Memory = { dirs: Map<string, Read>; configs: Map<string, Read>; hosts: Map<string, string>; direct: boolean }
 
 const memories = new AsyncLocalStorage<Memory>()
-const emptyMemory = (): Memory => ({ dirs: new Map(), configs: new Map(), hosts: new Map() })
+const emptyMemory = (): Memory => ({ dirs: new Map(), configs: new Map(), hosts: new Map(), direct: false })
 // 구간 밖에서는 판정 하나가 끝나면 버린다. 상주 루프의 부모처럼 오래 도는 프로세스에 옛 답이 남지 않는다
 const memoryNow = (): Memory => memories.getStore() ?? emptyMemory()
 
 // action 과 거기서 이어진 비동기 흐름이 읽은 답을 함께 쓴다. 안에서 다시 열면 새로 읽는다
 export const withRepoReads = <T>(action: () => T): T => memories.run(emptyMemory(), action)
 
-// 이 구간이 읽은 것을 버린다. 클라우드로 보내기 직전의 확인(lib/cloud/work-place.ts 의 sendRefusal)이 부른다
-export function forgetRepoReads(): void {
-  const memory = memories.getStore()
-  for (const answers of memory ? [memory.dirs, memory.configs, memory.hosts] : []) answers.clear()
+// 이 구간이 읽은 것을 버리고, action 안에서는 워크트리마다 직접 읽는다. 클라우드로 보내기 직전의 확인(lib/cloud/work-place.ts 의 sendRefusal)이 쓴다.
+// 새로 읽은 답은 구간에 남아 뒤의 판정이 쓴다
+export function withDirectReads<T>(action: () => T): T {
+  const memory = memoryNow()
+  for (const answers of [memory.dirs, memory.configs, memory.hosts]) answers.clear()
+  return memories.run({ ...memory, direct: true }, action)
 }
 
 // ---- 원격 -------------------------------------------------------------------------------------------------------
@@ -103,31 +106,39 @@ function readRemotes(dir: string): Read {
   return found
 }
 
-// 이 연결 워크트리에서 git 이 쓰는 설정 전체. 같은 저장소의 두 워크트리에서 이 글이 같으면 원격 주소와 core.sshCommand 의 답도 같다.
-// git 이 그 워크트리에서 찾고 적용한 값이라 config.worktree 와 includeIf 의 차이가 여기에 드러난다. 옛 방식의 원격 파일(.git/remotes)은 공용 폴더에 있다.
-// null 이면 비교하지 않고 따로 읽는다. `git config` 는 저장소를 찾지 못해도 성공하므로, 저장소의 첫 설정 파일이 주 checkout 의 것이 아닌 출력(깨진 워크트리, 다른 저장소로 바뀐 폴더)이 그렇다.
-// 있는지만 보면 주 checkout 의 설정을 include 한 다른 저장소를 놓친다. git 은 include 한 파일을 부른 파일보다 뒤에 낸다.
-// UTF-8 이 아닌 바이트는 읽으면서 모두 같은 글자가 되어 다른 설정이 같아 보인다. 그 글자가 있어도 null 이다.
-// config.worktree 의 자리는 워크트리마다 달라 빼고 내용만 비교한다. 비밀값이 들 수 있어 어디에도 내지 않는다
-function configOf(dir: string, main: string): string | null {
+// 이 워크트리에서 git 이 쓰는 설정 전체. git 이 그 워크트리에서 찾고 적용한 값이라 config.worktree 와 includeIf 의 차이가 여기에 드러난다.
+// 읽지 못하면 null 이다. 비밀값이 들 수 있어 어디에도 내지 않는다
+function configOf(dir: string): string | null {
   const all = git(dir, ["config", "--list", "--show-scope", "--show-origin", "-z"])
-  const [, own] = /(?:^|\0)local\0file:([^\0]*)\0/.exec(all.stdout) ?? []
-  if (all.code !== 0 || own !== join(main, ".git", "config") || all.stdout.includes("\uFFFD")) return null
-  return `${main}\0${all.stdout.replace(/(^|\0)worktree\0file:[^\0]*\0/g, "$1worktree\0\0")}`
+  return all.code === 0 ? all.stdout : null
 }
 
-// 설정이 같은 다른 워크트리의 답을 쓰거나, 읽어서 그 답으로 남긴다.
-// 읽는 사이 이 워크트리의 브랜치나 설정이 바뀌면 답이 앞서 읽은 설정의 것이 아니다. 읽은 뒤에도 설정이 같을 때만 다른 워크트리에 쓴다
-function readShared(dir: string, main: string, memory: Memory): Read {
-  const config = configOf(dir, main)
-  const known = config === null ? undefined : memory.configs.get(config)
+// 같은 저장소의 두 연결 워크트리에서 이 글이 같으면 원격 주소와 core.sshCommand 의 답도 같다. 옛 방식의 원격 파일(.git/remotes)은 공용 폴더에 있다.
+// null 이면 다른 워크트리와 답을 나누지 않는다. `git config` 는 저장소를 찾지 못해도 성공하므로, 저장소의 첫 설정 파일이 주 checkout 의 것이 아닌 출력(깨진 워크트리, 다른 저장소로 바뀐 폴더)이 그렇다.
+// 있는지만 보면 주 checkout 의 설정을 include 한 다른 저장소를 놓친다. git 은 include 한 파일을 부른 파일보다 뒤에 낸다.
+// UTF-8 이 아닌 바이트는 읽으면서 모두 같은 글자가 되어 다른 설정이 같아 보인다. 그 글자가 있어도 null 이다.
+// config.worktree 의 자리는 워크트리마다 달라 빼고 내용만 비교한다
+function shareKey(config: string, main: string): string | null {
+  const [, own] = /(?:^|\0)local\0file:([^\0]*)\0/.exec(config) ?? []
+  if (own !== join(main, ".git", "config") || config.includes("\uFFFD")) return null
+  return `${main}\0${config.replace(/(^|\0)worktree\0file:[^\0]*\0/g, "$1worktree\0\0")}`
+}
+
+// 설정이 같은 다른 워크트리의 답을 쓰거나, 읽어서 그 답으로 남긴다. direct 면 나누지 않고 읽기만 한다.
+// 읽는 사이 브랜치나 설정이 바뀌면 읽은 주소가 지금의 것이 아닐 수 있다. 앞뒤의 설정이 다르거나 뒤의 것을 읽지 못하면 원격을 읽지 못한 것으로 답하고, 다음 판정이 다시 읽는다.
+// 주 checkout 의 설정 파일은 상대 경로로 나와 나눌 수는 없지만, 같은 폴더의 앞뒤는 비교할 수 있다
+function readChecked(dir: string, main: string, memory: Memory): Read {
+  const config = configOf(dir)
+  const key = config === null || memory.direct ? null : shareKey(config, main)
+  const known = key === null ? undefined : memory.configs.get(key)
   if (known) return known
   const from = readRemotes(dir)
-  if (config === null || !from.read || configOf(dir, main) !== config) return from
+  if (config === null) return from
+  if (configOf(dir) !== config) return { ...from, read: false }
   // 같은 키가 여럿이면 마지막 값이 `git config --get` 의 답이다. 값 없이 키만 적은 것은 빈 값이다
   const command = [...config.matchAll(/\0core\.sshcommand(?:\n([^\0]*))?(?=\0)/g)].at(-1)
   from.sshCommand = command ? (command[1] ?? "").trim() : null
-  memory.configs.set(config, from)
+  if (key !== null && from.read) memory.configs.set(key, from)
   return from
 }
 
@@ -138,8 +149,8 @@ function remotesOf(given: string, memory: Memory): Remotes {
     const key = gitMemoKey(dir)
     let from = memory.dirs.get(key)
     if (!from) {
-      // 비교할 연결 워크트리가 둘은 있어야 줄어든다. 주 checkout 은 설정 파일의 자리가 상대 경로로 나와 늘 따로 읽는다
-      from = dir !== main && found.places.size > 2 ? readShared(dir, main, memory) : readRemotes(dir)
+      // 답을 나눌 연결 워크트리가 둘은 있어야 줄어든다. 보내기 직전에는 주 checkout 까지 모두 앞뒤를 비교한다
+      from = memory.direct || (dir !== main && found.places.size > 2) ? readChecked(dir, main, memory) : readRemotes(dir)
       if (from.read) memory.dirs.set(key, from)
     }
     found.read &&= from.read

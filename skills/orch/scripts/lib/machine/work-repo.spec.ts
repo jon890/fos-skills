@@ -7,7 +7,7 @@ import { afterEach, beforeEach, test } from "node:test"
 import { linkedWorktree, repoGit } from "../../../tests/helpers/repo-git.ts"
 import { remoteAnswer } from "../../../tests/helpers/ssh-answer.ts"
 import { withRun, type RunResult } from "../proc.ts"
-import { forgetRepoReads, repoKind, withRepoReads, workRepoBlock } from "./work-repo.ts"
+import { repoKind, withDirectReads, withRepoReads, workRepoBlock } from "./work-repo.ts"
 
 const OWN = "https://github.com/octo/app.git"
 const COMPANY = "https://git.example.com/team/app.git"
@@ -146,14 +146,13 @@ test("풀지 못한 ssh 별칭은 한 판정 안에서만 다시 쓰고, 다음 
   )
 })
 
-test("읽은 것을 버리면 같은 구간에서도 바뀐 원격을 보고, 그 뒤의 판정도 새 답을 쓴다", () => {
+test("보내기 직전의 확인은 같은 구간에서도 바뀐 원격을 보고, 그 뒤의 판정도 새 답을 쓴다", () => {
   run(() =>
     withRepoReads(() => {
       assert.equal(workRepoBlock(repo), null)
       urls[repo] = COMPANY
       assert.equal(workRepoBlock(repo), null, "버리기 전에는 읽은 답이다")
-      forgetRepoReads()
-      assert.deepEqual([workRepoBlock(repo)?.work, kind()], [true, "work"])
+      assert.deepEqual([withDirectReads(() => workRepoBlock(repo))?.work, kind()], [true, "work"])
     }),
   )
 })
@@ -211,17 +210,66 @@ test("git 설정 전체가 같은 연결 워크트리는 하나만 읽고, 설�
   assert.deepEqual(reads().sort(), [...alone, "remote w2"])
 })
 
-test("원격을 읽는 사이 설정이 바뀐 워크트리의 답은 다른 워크트리에 쓰지 않는다", () => {
+test("보내기 직전의 확인은 설정이 같은 워크트리도 하나씩 읽는다. 나누어 읽은 답은 그 뒤에도 쓰지 않는다", () => {
   const [w1, w2] = ["w1", "w2"].map(tree)
-  // w1 은 설정을 읽은 뒤 includeIf 로 원격이 바뀌는 브랜치로 옮겼다
-  configs = { [w1]: [common(), common() + entry("local", "/etc/own.inc", `remote.origin.url\n${OWN}`)], [w2]: common() }
-  urls = { [w1]: OWN, [w2]: COMPANY }
-  assert.equal(
-    run(() => kind()),
-    "work",
+  configs = { [repo]: entry("local", ".git/config", `remote.origin.url\n${OWN}`), [w1]: common(), [w2]: common() }
+  run(() =>
+    withRepoReads(() => {
+      assert.equal(kind(), "personal")
+      assert.deepEqual(reads(), ["remote app", "remote w1"])
+      // 설정의 글은 그대로인데 이 워크트리의 답만 다르다
+      urls[w2] = COMPANY
+      assert.equal(workRepoBlock(repo), null)
+      assert.equal(withDirectReads(() => workRepoBlock(repo))?.work, true)
+      assert.deepEqual(reads(), ["remote app", "remote w1", "remote w2"])
+      assert.equal(kind(), "work")
+      assert.deepEqual(reads(), [])
+    }),
   )
-  assert.deepEqual(reads().sort(), ["remote app", "remote w1", "remote w2"])
 })
+
+// 읽는 사이 w2 가 includeIf 로 회사 원격이 생기는 브랜치로 옮겼다. 원격은 옮기기 전에 읽어 개인 주소다
+for (const [name, after] of [
+  ["연결 워크트리의 설정이 회사 원격으로 바뀌면", () => common() + entry("local", "/etc/work.inc", `remote.origin.url\n${COMPANY}`)],
+  ["뒤의 설정을 읽지 못하면", () => undefined],
+] as const)
+  test(`원격을 읽는 사이 ${name} 읽지 못한 것으로 보고 보내지 않는다. 다음 판정은 새로 읽는다`, () => {
+    const [w1, w2] = ["w1", "w2"].map(tree)
+    const own = entry("local", ".git/config", `remote.origin.url\n${OWN}`)
+    const changed = [repo, w1, w2]
+    for (const dir of changed) {
+      const before = dir === repo ? own : common()
+      const later = after()
+      const moved = () => {
+        configs = { [repo]: own, [w1]: common(), [w2]: common(), [dir]: later === undefined ? [before] : [before, later] }
+      }
+      run(() => {
+        moved()
+        assert.deepEqual(
+          withDirectReads(() => workRepoBlock(repo)),
+          { reason: "개인 저장소라고 확인하지 못해 클라우드로 보내지 않는다(워크트리마다 git 원격이 모두 github.com 여야 한다)" },
+          `보내기 직전 ${dir}`,
+        )
+        // 틱 안의 판정. w2 는 w1 의 답을 쓰고, 주 checkout 은 비교하지 않는다
+        if (dir !== w1) return
+        moved()
+        withRepoReads(() => {
+          reads()
+          assert.equal(kind(), "unknown")
+          assert.deepEqual(reads(), ["remote app", "remote w1", "remote w2"], "바뀐 답을 다른 워크트리에 쓰지 않는다")
+          configs[w1] = common()
+          assert.equal(kind(), "personal")
+          assert.deepEqual(reads(), [], "설정이 다시 같아져 w2 의 답을 쓴다")
+        })
+      })
+    }
+    configs = { [repo]: own, [w1]: common(), [w2]: common() }
+    assert.equal(
+      run(() => withDirectReads(() => workRepoBlock(repo))),
+      null,
+      "설정이 그대로면 보낸다",
+    )
+  })
 
 test("설정에 UTF-8 이 아닌 바이트가 있으면 서로 다른 설정이 같아 보이므로 워크트리마다 읽는다", () => {
   const [w1, w2] = ["w1", "w2"].map(tree)
