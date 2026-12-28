@@ -266,8 +266,10 @@ describe("회사 저장소", () => {
       )
     assert.deepEqual([kind(tree), kind(repo)], ["work", "work"])
     mkdirSync(join(repo, ".git/worktrees/broken"), { recursive: true })
-    writeFileSync(join(repo, ".git/worktrees/broken/config.worktree"), "")
+    assert.equal(kind(repo), "work")
     writeFileSync(join(admin, "gitdir"), `${join(root, "gone/.git")}\n`)
+    assert.equal(kind(repo), "personal", "위치를 적은 기록이 없는 워크트리는 개인 상한을 풀지 않는다")
+    writeFileSync(join(repo, ".git/worktrees/broken/config.worktree"), "")
     assert.equal(kind(repo), "unknown", "기록이 깨진 워크트리는 원격을 알 수 없다")
   })
 

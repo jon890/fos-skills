@@ -70,7 +70,8 @@ function isWork(url: string, hosts: Set<string>, dir: string, resolved: Map<stri
 
 // 저장소의 폴더. 부른 워크트리, 주 checkout, 연결 워크트리다. 대기열은 주 checkout 으로 부르므로, 모두 보아야 띄울 때와 시작할 때의 판정이 같다.
 // remotes 는 그 가운데 원격을 읽을 곳이다. 자기 git 설정(config.worktree)이 없는 연결 워크트리는 주 checkout 과 원격이 같다.
-// `.git` 파일이 없는 워크트리는 치우다 남은 폴더라 건너뛴다. 기록을 읽지 못한 워크트리가 있으면 broken 이다
+// `.git` 파일이 없는 워크트리는 치우다 남은 폴더라 건너뛴다. 위치를 적은 기록이 없는 것도 git 이 치울 것으로 보는 워크트리라 건너뛰지만,
+// 자기 git 설정이 있으면 원격을 확인할 수 없어 broken 이다
 function placesOf(given: string): { places: Set<string>; remotes: Set<string>; broken: boolean } {
   const main = mainCheckout(given)
   const places = new Set([real(given), main])
@@ -78,15 +79,16 @@ function placesOf(given: string): { places: Set<string>; remotes: Set<string>; b
   let broken = false
   const dir = join(main, ".git", "worktrees")
   for (const name of existsSync(dir) ? readdirSync(dir) : []) {
+    const own = existsSync(join(dir, name, "config.worktree"))
     try {
       // 상대 경로로 적는 git 설정도 있다
       const link = resolve(dir, name, readFileSync(join(dir, name, "gitdir"), "utf8").trim())
       if (!existsSync(link)) continue
       const place = real(dirname(link))
       places.add(place)
-      if (existsSync(join(dir, name, "config.worktree"))) remotes.add(place)
+      if (own) remotes.add(place)
     } catch {
-      broken = true
+      broken ||= own
     }
   }
   return { places, remotes, broken }
