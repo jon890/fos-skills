@@ -64,10 +64,10 @@ export function cellWidth(text: string): number {
 
 // 보드 창에서 자를 자리. overview 는 지금 볼 것 상자부터 맨 아래 단축키 줄까지, progress 는 진행 중 상자의 위 테두리부터 아래 테두리까지다.
 // 대화와 창을 나누는 첫 세로줄 다음 칸이 왼쪽 끝이다. 창이나 상자를 찾지 못하면 오류를 낸다
-// full 은 고치기 전 화면에도 쓰므로 상자 이름을 보지 않고 창에서 글자가 있는 줄을 모두 담는다
+// full 과 look-* 은 고치기 전 화면에도 쓰므로 상자 이름을 보지 않고 창에서 글자가 있는 줄을 모두 담는다
 export function cropOf(lines: string[], scene: Scene): Crop {
   const pane = lines.map((text) => (text.includes("│") ? text.slice(text.indexOf("│") + 1) : ""))
-  if (scene === "full") {
+  if (scene === "full" || scene.startsWith("look-")) {
     if (!pane.some((text) => text.includes("작업 중"))) throw new Error("보드가 worker 조회를 마치기 전에 찍혔다. 다시 돌린다")
     const written = (text: string) => text.trim() !== ""
     const top = pane.findIndex(written)
