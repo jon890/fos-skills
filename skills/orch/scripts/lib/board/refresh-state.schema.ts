@@ -19,7 +19,8 @@ export type Result = {
   status: "ok" | "failed" | "deferred" | "unsupported"
   reason?: string
 }
-export type Finding = { peer?: string; key: string; reason: string; revision: string }
+// keys 는 근거로 쓴 대상, at 은 그 근거로 마지막에 확인한 시각이다. 근거를 다시 읽지 못한 회차에도 후보를 남기는 데 쓴다
+export type Finding = { peer?: string; key: string; reason: string; revision: string; keys?: string[]; at?: number }
 export type State = {
   auto?: number
   finished?: number

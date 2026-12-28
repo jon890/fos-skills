@@ -48,7 +48,8 @@ export function taskTargets(repo: string, local: Record<string, unknown>[], boar
   return { targets, error }
 }
 
-export async function readTasks(prior: Record<string, Result>, { targets, error }: TaskTargets, deadline: number) {
+// maxAge 안에 읽은 업무는 다시 읽지 않고 그 결과를 fresh 로 친다
+export async function readTasks(prior: Record<string, Result>, { targets, error }: TaskTargets, deadline: number, maxAge = 0) {
   const results: Record<string, Result> = {}
   const fresh = new Set<string>()
   const supported: string[] = []
@@ -56,7 +57,10 @@ export async function readTasks(prior: Record<string, Result>, { targets, error 
     const revision = hash([key, [...target.items].sort()])
     if (error) results[key] = { ...prior[key], revision, status: "deferred", reason: error }
     else if (target.id === null) results[key] = { revision, status: "unsupported", reason: "조회 미지원" }
-    else {
+    else if (prior[key]?.status === "ok" && prior[key].revision === revision && Date.now() - (prior[key].at ?? 0) < maxAge) {
+      results[key] = prior[key]
+      fresh.add(key)
+    } else {
       results[key] = { ...(prior[key] ?? { status: "deferred", reason: "회차 상한" }), revision }
       supported.push(key)
     }
@@ -91,6 +95,6 @@ export function taskFindings({ targets }: TaskTargets, results: Record<string, R
     const closed = result.last.state === "closed"
     if (closed === !open.length) return []
     const reason = closed ? `업무는 끝났는데 보드 항목이 열려 있다: ${open.join(" ")}` : "보드는 끝났지만 업무가 열려 있다"
-    return [{ key, reason: reason + ", " + link, revision: hash([closed, open]) }]
+    return [{ key, keys: [key], at: result.at, reason: reason + ", " + link, revision: hash([closed, open]) }]
   })
 }

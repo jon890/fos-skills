@@ -987,12 +987,11 @@ export function checkable(item) {
   return Boolean(item) && (item.status === "doing" || item.status === "wait")
 }
 
-// 항목 상태 확인 요청문의 지시 부분. checkPrompt 가 항목 정보 뒤에 붙인다
+// 항목 상태 확인 요청문의 지시 부분. checkPrompt 가 항목 정보 뒤에 붙인다. 방법은 `orch board routine check` 가 갖는다
 export const CHECK_PROMPT = [
-  "1. PR·CI·배포·worker 보고·업무 상태와 대조해 지금 상태를 확인하고, 멈춰 있으면 다음 단계를 진행하거나 내가 정할 것을 물어 줘.",
-  "2. 확인하지 못한 상태는 추측하지 말고 남겨 줘. 확인한 근거로 orch board set/step/add-step 명령으로 이 항목의 상태와 단계를 고쳐 줘.",
-  "3. 확인한 상태, 진행한 것, 내가 정할 것만 짧게 보고해 줘.",
-].join("\n")
+  "PR·CI·배포·worker 보고·업무 상태와 대조해 지금 상태를 확인하고, 멈춰 있으면 다음 단계를 진행하거나 내가 정할 것을 물어 줘.",
+  "확인하지 못한 상태는 추측하지 말고 남겨 줘. 절차는 `orch board routine check` 를 불러 따라 줘.",
+].join(" ")
 
 // 요청문의 worker 줄. known 이 false 면 worker 목록을 읽지 못한 것이라 없다고 적지 않는다
 function promptWorker(item, worker, prs, known, cloudWork) {
@@ -1027,18 +1026,14 @@ export function checkPrompt(item, worker, prs, known = true, clouds) {
     "- worker: " + who,
     "- PR: " + promptPrs(item, prs, clouds),
     CHECK_PROMPT,
-    ...(prRows.length ? ["PR 줄의 진행과 기다림은 단계 줄을 더하지 말고 orch board pr-row " + item.id + ' <번호> --progress "<문구>" --wait "<문구>" 로 적어 줘.'] : []),
   ].join("\n")
 }
 
-// 대기 항목 재개 요청문의 지시 부분. resumePrompt 가 항목 정보 뒤에 붙인다
+// 대기 항목 재개 요청문의 지시 부분. resumePrompt 가 항목 정보 뒤에 붙인다. 방법은 `orch board routine resume` 이 갖는다
 export const RESUME_PROMPT = [
-  "1. 기다리던 것(답, 결정, 배포, 외부 회신)이 왔는지 업무 댓글, 메신저, PR, 배포 상태로 확인해 줘.",
-  "2. 왔으면 그 내용으로 다음 단계를 진행하고 이 항목을 진행 중(doing)으로 올려 줘.",
-  "3. 아직 오지 않았으면 무엇을 누구에게 기다리는지 적고, 재촉하거나 우회할 방법을 제안해 줘.",
-  "4. 확인하지 못한 것은 추측하지 말고 남겨 줘. 확인한 근거로 orch board set/step/add-step 명령으로 이 항목의 상태와 단계를 고쳐 줘.",
-  "5. 확인한 것, 진행한 것, 내가 정할 것만 짧게 보고해 줘.",
-].join("\n")
+  "기다리던 것이 왔으면 다음 단계를 진행하고, 아직이면 누구에게 무엇을 기다리는지와 재촉하거나 우회할 방법을 알려 줘.",
+  "확인하지 못한 것은 추측하지 말고 남겨 줘. 절차는 `orch board routine resume` 을 불러 따라 줘.",
+].join(" ")
 
 // 대기 항목 하나의 재개 요청문. 대기 사유를 다시 확인하고 조사를 이어 가게 한다
 export function resumePrompt(item, worker, prs, known = true, clouds) {
@@ -2048,76 +2043,46 @@ async function approveApproval($, entry, event) {
 // ---- 훅 ----
 
 // 「오늘 시작」, 「정할 것 묻기」, 「오늘 마무리」, 「세션 끝내기」 버튼이 입력란에 채우는 요청문. 사용자가 Enter 를 눌러 보낸다.
-// 훅이 직접 보내는 prompt.submit 은 모델에 닿지 않아 쓰지 않는다
-const WORKER_REPLY_PROMPT =
-  "질문과 막힘에 답할 때는 orch worker send --dispatch <id> --reply-to <질문 id> 로 원래 질문의 스레드에 답해 줘. 보드가 스레드에 보낸 답만 「답함」 으로 세기 때문이야. --reply-to 없는 send 는 질문이 없는 새 지시에만 써 줘. 답과 무관한 새 지시는 --no-reply 로 보내 줘. 사용자가 정할 질문은 대신 답하지 말고 나에게 물어 줘. 나머지 옵션은 orch worker send --help 로 확인해 줘."
+// 훅이 직접 보내는 prompt.submit 은 모델에 닿지 않아 쓰지 않는다.
+// 요청문에는 목표와 결과 모양만 두고 다섯 줄 안팎으로 쓴다. 방법과 규칙은 `orch board routine <이름>` 이 갖는다(skills/orch/scripts/lib/help/routines.ts)
 export const START_PROMPT = [
   "오늘 작업을 시작하자.",
-  '1. 먼저 어제 미룬 결정과 아침에 확인하기로 한 목록을 모아 줘. 보드의 결정 필요(decide) 항목과 끝나지 않은 확인 단계, 어제 대화에서 미룬 결정, 답하지 않은 worker 질문을 찾아 맨 앞에 짧게 보여 줘. 이미 정했거나 내가 직접 할 일은 묻지 말고 결정 필요에서 빼 줘. 이미 정한 줄은 orch board mark <항목> <줄> 로 끝내고, 내가 직접 할 일은 orch board set <항목> wait 로 옮기면 돼. 나머지는 같은 주제끼리 묶어 AskUserQuestion 으로 네 개씩, 남은 것이 없을 때까지 이어서 물어봐 줘. 답을 받을 때마다 orch board answer <항목> [<줄>...] --text "<내 답>" 으로 바로 비워 줘. 여러 항목의 답이 같으면 항목을 이어 적으면 돼. 다 묻지 못했으면 다음 날로 넘기지 말고 오늘 다시 물어봐 줘.',
-  "2. orch cleanup handoff --apply 로 끝난 지시서를 정리해 줘. 그다음 orch board audit --apply 로 보드 상태를 실제 PR, 이슈와 맞추고, 후보로만 낸 것은 실제 상태와 대조해 orch board 명령으로 고쳐 줘. done 항목은 orch board del --done 으로 비워 줘. 비운 다음 orch board tidy 를 돌리고 정리 전후의 항목 수와 바뀐 항목을 짧게 알려 줘. 묶을 후보가 나오면 비슷한 작업만 orch board tidy propose 로 묶어 나에게 한 번에 묻고, 내가 고른 것만 pick 으로 합쳐 줘. board.json 은 직접 고치지 마.",
-  "3. 남은 워크트리, 세션, 머지된 브랜치 정리는 상주 루프의 cleanup-sweep 이 맡는다. 루프가 정리하지 못하고 남긴 것만 알려 줘.",
-  "4. orch loop status 로 상주 루프가 도는지 확인하고 꺼져 있으면 orch loop start 로 다시 띄워 줘. 쌓인 worker 보고도 처리해 줘.",
-  "5. 열린 PR 의 CI 와 리뷰, 막힌 것, 내가 정할 것을 짧게 보고하고 정할 것은 바로 물어봐 줘.",
-  "6. 보드의 끝나지 않은 단계 가운데 확인 단계(배포 뒤 확인, 회차·지표 확인, 원격 검증)를 모아 줘. 지금 확인할 수 있는 것은 PR, 배포, 운영 상태와 대조해 확인하고 그 근거로 단계를 끝내거나 고쳐 줘. 확인하지 못한 것과 사람이 할 확인만 5번 보고와 함께 짧게 알려 줘.",
-  WORKER_REPLY_PROMPT,
+  "미뤄 둔 결정과 아침 확인 목록부터 보여 줘. 이미 정했거나 내가 직접 할 것은 빼고, 같은 주제끼리 네 개씩 끝까지 물어보고 답은 받는 대로 보드에서 비워 줘.",
+  "그다음 끝난 것을 정리해 보드를 실제 상태에 맞추고, 상주 루프와 열린 PR, 확인 단계를 점검해 줘.",
+  "결과는 정리 전후의 항목 수와 바뀐 항목, 남은 것, 막힌 것, 내가 정할 것만 짧게 알려 줘.",
+  "절차는 `orch board routine start` 를 불러 그대로 따라 줘.",
 ].join("\n")
-
-// worker 막힘과 Orca 자동 알림을 다루는 규칙. 「정할 것 묻기」 와 「오늘 마무리」 가 같은 문장을 쓴다.
-// 「오늘 마무리」 만 보낸 대화에도 규칙이 빠지지 않도록 번호로 가리키지 않고 문장을 그대로 넣는다
-// askHuman 은 사람이 정할 막힘을 어떻게 다룰지, replyRule 은 답장 규칙이 있는 자리다
-function blockerRules(first, { askHuman, replyRule }) {
-  return [
-    "worker 가 직접 올린 막힘은 먼저 확인해서 네가 처리할 수 있으면 처리하고, " + askHuman,
-    "Orca 자동 알림(「Worker stopped without reporting」 같은 멈춤, 「Agent hit an error」 같은 오류)은 나에게 묻지 말고 처리한 결과만 한 줄로 알려 줘.",
-    "자동 알림 가운데 계정 한도에 걸렸거나 터미널이 종료된 worker 는 묻지 말고 같은 워크트리에서 다시 띄우고, 멈춘 worker 는 상태를 확인해 필요하면 깨워 줘.",
-    "처리한 막힘은 이어갈 일이 있는 worker 면 " +
-      replyRule +
-      " 원래 질문의 스레드에 답해 깨우고, 일이 끝난 worker 는 답장 대신 orca orchestration worker-release 해제로 닫아 줘. 답장은 끝난 worker 를 다시 깨운다.",
-  ].map((rule, i) => first + i + ". " + rule)
-}
 
 export const DECIDE_PROMPT = [
   "보드에서 막힌 것을 조사해 정리하고, 내가 정할 것만 물어봐 줘.",
-  "1. orch board audit --apply 를 돌려 줘. 보드 전체를 실제 PR, 이슈와 대조해 확실한 것은 고치고 나머지는 후보로 낸다. 항목마다 gh 를 따로 부르지 마.",
-  "2. 명령이 후보로만 낸 것은 실제 상태와 대조해 orch board 명령으로 고쳐 줘. 글에 나온 번호가 끝났다는 이유만으로 단계를 끝내지 말고, 읽지 못한 것은 고치지 말고 읽지 못했다고 적어 줘.",
-  "3. 사용자가 할 것, 막고 있는 것, 진행 중, 이번에 정리한 것의 네 묶음을 표 하나로 짧게 보고해 줘. 막고 있는 것에는 원인마다 기다리는 항목을 적어 줘.",
-  "4. 남은 것 가운데 내가 정할 것만 모아 줘. 보드의 결정 필요(decide) 항목과 그 줄, 답하지 않은 worker 질문, 이번 대화에서 미룬 결정을 보고, 이미 정했거나 외부 답을 기다리는 것은 빼고 뺀 이유를 한 줄씩 적어 줘.",
-  "5. 항목마다 배경, 선택지, 권장안과 이유를 먼저 보여 준 뒤 AskUserQuestion 으로 4개씩 물어봐 줘. 권장안은 첫 선택지에 (Recommended) 를 붙여 줘.",
-  '6. 답을 받을 때마다 orch board answer <항목> [<줄>...] --text "<내 답>" 으로 보드에서 바로 비우고, 답을 기다리는 worker 에게 전해 줘. ' + WORKER_REPLY_PROMPT,
-  ...blockerRules(7, { askHuman: "사람이 정할 것만 결정으로 물어봐 줘.", replyRule: "6번 규칙대로" }),
+  "결과가 없거나 오래됐거나 읽지 못했던 대상만 다시 읽고, 이번에도 못 읽으면 이유와 마지막 상태를 보여 주고 질문에서 빼 줘.",
+  "묻기 전에 사용자가 할 것, 막고 있는 것, 진행 중, 이번에 정리한 것을 표 하나로 보여 줘.",
+  "같은 주제끼리 네 개씩 남은 것이 없을 때까지 묻고, 답은 받는 대로 보드에서 비워 줘.",
+  "절차는 `orch board routine decide` 를 불러 그대로 따라 줘.",
 ].join("\n")
 
-// 「오늘 마무리」 는 「오늘 시작」 의 짝이다. 밤에 미룬 결정을 아침의 START_PROMPT 1번이 모은다
+// 「오늘 마무리」 는 「오늘 시작」 의 짝이다. 밤에 미룬 결정을 아침의 오늘 시작이 모은다
 export const NIGHT_PROMPT = [
-  "나는 이제 자러 갈게. 아침까지 작업을 계속 이어 가 줘.",
-  "1. 보드의 진행 중, 대기 중인 일과 열린 PR 을 모으고, 서로 막지 않는 일은 병렬로 계속 진행해 줘.",
-  "2. 오늘 내가 정한 원칙과 결정을 따라 나 대신 결정해 줘. 대신 정한 결정은 근거와 함께 기록해서 아침에 보여 줘.",
-  "3. 사람만 정할 수 있는 결정(되돌리기 어렵거나 돈, 권한, 공개 범위, 제품 방향을 바꾸는 것)은 진행을 막지 않는 선에서 미뤄 줘. 미룬 결정은 보드의 결정 필요(decide) 항목에 배경, 선택지, 권장안과 함께 모아서 아침의 오늘 시작이 바로 물을 수 있게 해 줘. 권장안이 「지금대로 두기」 인 것은 묻는 목록에 올리지 말고 2번처럼 대신 정한 결정으로 적어 줘. 이미 있는 질문에 덧붙이는 것은 새 항목을 만들지 말고 그 항목에 넣어 줘.",
-  "4. 머지, 정리, 다음 PR 띄우기는 평소대로 해 줘. 운영 쓰기와 외부 게시처럼 사람 승인이 필요한 일은 하지 말고 아침 목록에 올려 줘.",
-  ...blockerRules(5, { askHuman: "사람이 정할 것은 묻지 말고 3번처럼 아침 목록에 모아 줘.", replyRule: "아래 답장 규칙대로" }),
-  WORKER_REPLY_PROMPT,
+  "나는 이제 자러 갈게. 아침까지 작업을 계속 이어 가 줘. 머지, 정리, 다음 PR 띄우기는 평소대로 해 줘.",
+  "되돌리기 어렵거나 돈, 권한, 공개 범위, 제품 방향을 바꾸는 결정과 운영 쓰기, 외부 게시는 하지 말고 아침 목록에 모아 줘.",
+  "나머지는 오늘 내가 정한 원칙대로 대신 정하고, 정한 것과 근거를 아침에 보여 줘. 권장안이 「지금대로 두기」 인 것도 묻지 말고 여기에 적어 줘.",
+  "절차는 `orch board routine night` 를 불러 그대로 따라 줘.",
 ].join("\n")
 
 // 「세션 끝내기」 는 「오늘 마무리」 와 달리 일을 이어 가지 않고 이 세션의 루프를 끈다.
 // 출력 형식과 종료 코드는 skills/orch/scripts/session/session-wrapup.ts 의 머리 주석이 정한다. 강제 종료는 사용자가 고른 뒤에만 한다
 export const WRAPUP_PROMPT = [
-  "이 세션을 끝내자.",
-  "1. 보드를 연 이 저장소에서 orch session wrapup 을 불러 줘. 처음에는 --force 를 붙이지 마.",
-  "2. 보고 전에 이 대화에서 적지 않은 지식이 있는지 점검해 orch knowledge add --criteria-checked 로 적거나, 적을 것이 없다고 보고에 적어 줘.",
-  "3. 바로 orch knowledge bundle 을 불러 줘. KNOWLEDGE-BUNDLE 줄이 있을 때만 그 줄의 `다음:` 에 따라 HTML 미리보기를 만들고 승인 카드를 올리거나 갱신해 줘. 사용자가 승인한 뒤에만 보내 줘.",
-  "4. 묶을 후보가 없거나 보류만 있거나 내용이 같으면 카드 안내 없이 넘어가 줘. 준비나 등록이 실패하면 이유를 따로 보고하고, 마무리 명령의 루프 상태와 종료 코드는 그대로 써 줘.",
-  "5. 출력에 나온 묶음을 빠짐없이, 나온 차례대로 대화에 짧게 한 번만 보고해 줘. 없음인 묶음은 한 줄로 모아 줘.",
-  "6. 루프 상태가 BUSY 면 남은 일이 끝나길 기다렸다 다시 부를지, --force 로 루프를 강제로 끌지 나에게 물어봐 줘. --force 는 내가 강제로 끄기를 고른 뒤에만 붙여 줘.",
-  "7. 루프 상태가 UNBOUND 나 FAILED 면 출력에 나온 이유를 알리고, 다시 부르기 전에 어떻게 할지 물어봐 줘.",
+  "이 세션을 끝내자. 보드를 연 이 저장소에서 `orch session wrapup` 으로 남은 것을 보고하고 루프를 꺼 줘.",
+  "보고 전에 이 대화에서 적지 않은 지식은 `orch knowledge add` 로 적거나 없다고 밝히고, `orch knowledge bundle` 을 불러 줘.",
+  "루프를 강제로 끄는 것은 내가 고른 뒤에만 해 줘.",
+  "절차는 `orch board routine wrapup` 을 불러 그대로 따라 줘.",
 ].join("\n")
 
 export const FEEDBACK_PROMPT = [
   "스킬 개선 피드백을 반영하자.",
-  "1. orch feedback collect 로 후보와 지금 보낼 수 있는 알림을 모아 보여 줘.",
-  "2. 판정할 후보는 orch feedback --help 의 순서에 따라 core 에 필요한지부터 판정하고, 후보나 기각으로 정해 줘. 보류로 두지 마.",
-  "3. 도구의 결함은 묻지 말고 고친 뒤 결과만 알려 줘. 일하는 방식, 비용, 나에게 보이는 절차가 달라지는 것만 근거와 권장안을 붙여 물어봐 줘.",
-  "4. 고칠 후보는 지시서로 써서 worker 에게 맡기고, PR 머지와 플러그인 버전 올림을 확인해 줘.",
-  "5. orch feedback notify 로 반영 또는 기각 결과를 원래 저장소에 알려 줘.",
+  "후보를 판정하고 고칠 것은 worker 에게 맡겨 머지까지 확인한 뒤, 반영이나 기각 결과를 원래 저장소에 알려 줘.",
+  "일하는 방식, 비용, 나에게 보이는 절차가 달라지는 것만 근거와 권장안을 붙여 물어봐 줘.",
+  "절차는 `orch board routine feedback` 을 불러 그대로 따라 줘.",
 ].join("\n")
 
 function fillPrompt($, text) {
