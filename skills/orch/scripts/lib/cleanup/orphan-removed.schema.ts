@@ -20,6 +20,8 @@ export type RemovedItem = {
   reason: string
   // 워크트리만 지우고 브랜치는 남았으면 true
   branch_left?: true
+  // 되살리는 셸 명령. 되살릴 것이 없거나 옛 버전이 적었으면 없다
+  restore?: string
 }
 
 export type OrphanRemoved = { items: RemovedItem[] }

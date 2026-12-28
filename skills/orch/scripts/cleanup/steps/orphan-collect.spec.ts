@@ -669,7 +669,7 @@ describe("주인 없는 대상의 수집", () => {
   ] as const) {
     test(`${what} 읽지 못하면 남은 것이 없다고 보지 않고 모름으로 남긴다`, async () => {
       // 기준에 없는 커밋은 머지된 PR 이 없을 때만 센다
-      if (check === "commits") worktree("unreadable")
+      if (check === "commits") worktree("unreadable", { push: false })
       else merged("unreadable")
       gitAnswers([...words], answer(128, "", "fatal: 읽을 수 없다\n"))
       const target = await of("unreadable")
@@ -707,7 +707,7 @@ describe("주인 없는 대상의 수집", () => {
   })
 
   test("머지 없이 닫은 PR 의 커밋은 기준에 들어간 것으로 보지 않는다", async () => {
-    const path = worktree("closed-work")
+    const path = worktree("closed-work", { push: false })
     fx.prs["closed-work"] = ["CLOSED", git("-C", path, "rev-parse", "HEAD")]
     assert.equal(await kind("closed-work"), "notify", await reasons("closed-work"))
     assert.match(await reasons("closed-work"), /base 에 없는 커밋이 있다/)

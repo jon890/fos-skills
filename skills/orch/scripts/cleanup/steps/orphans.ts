@@ -4,7 +4,7 @@
 // 루프가 꺼진 다른 저장소(--other-repo)에서는 알릴 루프가 없으므로 이 단계가 판정 뒤에 알림까지 보낸다.
 
 import { appendHistory, deletable, loadEntries, saveEntries, updateEntries, withOrphanLock, type Judged } from "../../lib/cleanup/orphan-record.ts"
-import { busyNow, keptWhy } from "../../lib/cleanup/orphan-judge.ts"
+import { busyNow, keptCause, keptWhy } from "../../lib/cleanup/orphan-judge.ts"
 import { sendOtherRepoNotice } from "../../lib/cleanup/orphan-notice.ts"
 import { loopPresent, OTHER_REPO_CYCLE_MS } from "../../lib/cleanup/orphan-repos.ts"
 import { readKeys } from "../../core/config-zone.ts"
@@ -17,9 +17,24 @@ import { deleteOrphans, deletionOff } from "./orphan-delete.ts"
 const LABEL = { delete: "지울 대상", notify: "알림 대상", keep: "남김" } as const
 
 export function judged(target: Target): Judged {
-  const { key, verdict, fingerprint, path, branch, tip, ahead, dirtyCount, lastCommitAt, keptIgnored, lost, temp, stuck, checks } = target
+  const { key, verdict, fingerprint, path, branch, tip, ahead, dirtyCount, lastCommitAt, keptIgnored, lost, temp, stuck, checks, saves, pushed } = target
   const made = temp?.record
-  const facts = { key, verdict, fingerprint, path, branch, tip, ahead, dirty: dirtyCount, lastCommitAt, kept: keptIgnored, lost, stuck }
+  const facts = {
+    key,
+    verdict,
+    fingerprint,
+    path,
+    branch,
+    tip,
+    ahead,
+    dirty: dirtyCount,
+    lastCommitAt,
+    kept: keptIgnored,
+    lost,
+    stuck,
+    cause: keptCause(checks, verdict, pushed),
+    saves: saves.length > 0,
+  }
   return {
     ...facts,
     ...(temp && {

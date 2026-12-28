@@ -9,6 +9,7 @@ import type { Pr, StepContext } from "./model.ts"
 import { NotReady, StepState } from "./model.ts"
 import { parseArgs } from "./options.ts"
 import { aheadOf, blockedStill, blockUntilMoved, docsOnly, fetchPrRefs, needsUpdate, overlapFiles, overlapsDeferred, prFiles } from "./overlap.ts"
+import { fakeWaits } from "../../../tests/helpers/fake-waits.ts"
 
 const HEAD = "a".repeat(40)
 const answer = (code = 0, stderr = ""): RunResult => ({ code, stdout: "", stderr, timedOut: false })
@@ -39,9 +40,11 @@ test("PR 브랜치와 이름이 같은 태그가 있어도 브랜치를 받아 P
   assert.deepEqual(await refs(BRANCH, 0, answer()), { ok: true, fetches: 1 })
 })
 
-test("base 와 PR 브랜치의 fetch 가 ref 잠금 충돌로 실패하면 다시 받는다", async () => {
+test("base 와 PR 브랜치의 fetch 가 ref 잠금 충돌로 실패하면 다시 받는다", async (t) => {
+  const waits = fakeWaits(t)
   assert.deepEqual(await refs(BASE, 2, lost("refs/remotes/origin/main")), { ok: true, fetches: 3 })
   assert.deepEqual(await refs(BRANCH, 2, lost("refs/remotes/origin/feat")), { ok: true, fetches: 3 })
+  assert.deepEqual(waits, [100, 200, 100, 200])
 })
 
 test("충돌이 아닌 fetch 실패는 되풀이하지 않고 판정하지 못한 것으로 둔다", async () => {
