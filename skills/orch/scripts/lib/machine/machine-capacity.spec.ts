@@ -1,12 +1,14 @@
 // 맥 상태 판단(lib/machine/machine-capacity.ts)을 주입한 표본으로 확인한다. 실제 맥 상태와 ~/.cache/orch 를 건드리지 않는다.
 import assert from "node:assert/strict"
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, test } from "node:test"
 import { memoryLock } from "../../../tests/helpers/heavy-slot-world.ts"
+import { test as lockTest } from "../../../tests/helpers/lock-test.ts"
+import type { terminalFacts } from "../coordinator/main-coordinator.ts"
 import { withLocker } from "../flock.ts"
-import { cpuIdlePct, decide, describe as describeState, launchBlock, observe } from "./machine-capacity.ts"
+import { cpuIdlePct, decide, describe as describeState, launchBlock, observe, reserveWorker } from "./machine-capacity.ts"
 import type { State } from "./capacity-state.schema.ts"
 
 const T0 = 1_800_000_000_000
@@ -240,5 +242,108 @@ describe("observe", () => {
     const { memLimitBytes: _, ...old } = got
     writeFileSync(join(dir, "last.json"), JSON.stringify({ at: clock, observed: old }))
     assert.match(describeState(await run(clock + 1000, limited)), /메모리 free 16%$/)
+  })
+})
+
+describe("터미널이 없는 옛 worker 기록", () => {
+  let root: string
+  let old: NodeJS.ProcessEnv
+  beforeEach(() => {
+    old = { ...process.env }
+    root = mkdtempSync(join(tmpdir(), "stale-worker-"))
+    process.env.ORCH_MACHINE_DIR = root
+    process.env.ORCH_MACHINE_CONFIG = join(root, "machine.json")
+    process.env.ORCH_CAPACITY_FORCE = "open"
+  })
+  afterEach(() => {
+    for (const key of Object.keys(process.env)) if (!(key in old)) delete process.env[key]
+    Object.assign(process.env, old)
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  const projection = {
+    host: { kind: "local", id: "local" },
+    stage: { worker: "unsupervised", dispatch: "dispatched" },
+    outcome: "in_progress",
+    liveness: { verdict: "unverifiable", reason: "missing_status" },
+    evidence: { durable: true, liveStatus: "unavailable", lastObservedAt: null },
+    resource: { state: "absent", reason: "unsupervised" },
+  }
+  const record = {
+    dispatchId: "ctx_1",
+    taskId: "task_1",
+    runId: "run_1",
+    workerState: "unsupervised",
+    dispatchStatus: "dispatched",
+    agentTerminalHandle: "term_1",
+    terminalState: "retained",
+    resource: null,
+    projection,
+  }
+  const live = (id: string) => ({ dispatchId: id, workerState: "ready", dispatchStatus: "dispatched", agentTerminalHandle: `term_${id}` })
+  const listed =
+    (...handles: string[]): typeof terminalFacts =>
+    () =>
+      new Map(handles.map((handle) => [handle, { handle, agent: false, connected: false }]))
+  // 상한을 1 로 두고 자리를 물어, 막혔으면 이유를 낸다
+  const ask = async (rows: Record<string, unknown>[], terminals: typeof terminalFacts, max = 1) => {
+    writeFileSync(process.env.ORCH_MACHINE_CONFIG!, JSON.stringify({ capacity: { worker_max: max } }))
+    const got = await reserveWorker({ workers: async () => rows, terminals, probe: true })
+    return "reason" in got ? got.reason : null
+  }
+
+  lockTest("터미널이 목록에 없는 옛 기록은 자리에 세지 않는다", async () => {
+    assert.equal(await ask([record], listed()), null)
+  })
+
+  lockTest("터미널이 목록에 남아 있으면 연결이 끊겼어도 센다", async () => {
+    assert.match((await ask([record], listed("term_1"))) ?? "", /상한 1\/1/)
+    const withResource = { ...record, resource: { terminalHandle: "term_resource" } }
+    assert.match((await ask([withResource], listed("term_resource"))) ?? "", /상한 1\/1/, "자원 쪽 handle 만 남아 있어도 센다")
+  })
+
+  lockTest("터미널 목록을 읽지 못하면 센다", async () => {
+    assert.match((await ask([record], () => "터미널 조회 실패")) ?? "", /상한 1\/1/)
+  })
+
+  lockTest("관측한 적이 있으면 터미널이 없어도 센다", async () => {
+    const observed = { ...record, projection: { ...projection, evidence: { ...projection.evidence, lastObservedAt: "2026-12-28T00:00:00Z" } } }
+    assert.match((await ask([observed], listed())) ?? "", /상한 1\/1/)
+  })
+
+  lockTest("조건이 하나라도 다르면 터미널이 없어도 센다", async () => {
+    const others = {
+      "workerState 가 다르다": { ...record, workerState: "ready" },
+      "stage 가 다르다": { ...record, projection: { ...projection, stage: { worker: "working" } } },
+      "살아 있는지의 답이 다르다": { ...record, projection: { ...projection, liveness: { verdict: "live" } } },
+      "관측 칸이 없다": { ...record, projection: { ...projection, evidence: {} } },
+      "자원이 있다": { ...record, projection: { ...projection, resource: { state: "present" } } },
+      "터미널 handle 이 없다": { ...record, agentTerminalHandle: null },
+    }
+    for (const [name, row] of Object.entries(others)) assert.match((await ask([row], listed())) ?? "", /상한 1\/1/, name)
+  })
+
+  lockTest("옛 기록이 섞여 있어도 살아 있는 worker 의 수는 전과 같다", async () => {
+    const rows = [record, live("a"), live("b")]
+    assert.match((await ask(rows, listed(), 2)) ?? "", /상한 2\/2/)
+    assert.equal(await ask(rows, listed(), 3), null)
+  })
+
+  lockTest("옛 기록 모양의 행이 없으면 터미널 목록을 읽지 않는다", async () => {
+    let reads = 0
+    const terminals = () => (reads++, new Map())
+    await ask([live("a")], terminals)
+    assert.equal(reads, 0)
+  })
+
+  lockTest("옛 기록과 시작 예약을 함께 확인해도 터미널 목록은 한 번만 읽는다", async () => {
+    const dir = join(root, "worker-launch")
+    mkdirSync(dir)
+    const at = Date.now() - 600_000
+    writeFileSync(join(dir, "start-closed.json"), JSON.stringify({ pid: 0, identity: "끝난 실행", at, growth: false, startedAt: at, dispatch: null, terminal: "term_closed" }))
+    let reads = 0
+    const terminals = () => (reads++, new Map())
+    assert.equal(await ask([record, { ...record, dispatchId: "ctx_2", agentTerminalHandle: "term_2" }], terminals), null)
+    assert.equal(reads, 1)
   })
 })
