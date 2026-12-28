@@ -48,32 +48,49 @@ test("삭제처럼 독립 검증이 필요하다고 적은 일은 할 일이 하
   assert.match(String(why), /merge\.verification/)
 })
 
-test("독립 검증 칸이 없는 옛 지시서도 제목이나 본문에 위험한 일의 낱말이 있으면 Opus 이고, 이유에 그 낱말을 적는다", () => {
+test("독립 검증 칸이 없는 옛 지시서도 제목이나 목표, 할 일에 위험한 일의 낱말이 있으면 Opus 이고, 이유에 그 낱말을 적는다", () => {
   for (const [body, word] of [
     ["계정 삭제 API 가 사용자 데이터를 영구 삭제하게 구현한다.", "삭제"],
-    ["회원 정보를 제거한다.", "제거"],
-    ["오래된 기록을 지웠다.", "지웠"],
     ["결제 금액을 다시 계산한다.", "결제"],
     ["로그인 화면을 고친다.", "로그인"],
-    ["log in 화면을 고친다.", "log in"],
     ["인증을 고친다.", "인증"],
     ["unauthorized 응답을 고친다.", "auth"],
     ["관리자 권한을 본다.", "권한"],
     ["`userPermissions` 를 고친다.", "Permission"],
-    ["사용자 데이터를 바꾼다.", "데이터를 바꾼"],
-    ["데이터 구조 변경", "데이터 구조 변경"],
-    ["change user data", "change user data"],
+    ["`loginForm` 을 고친다.", "login"],
+    ["사용자 데이터를 수정한다.", "데이터를 수정"],
+    ["데이터 변경", "데이터 변경"],
+    ["DB 스키마를 바꾼다.", "스키마"],
+    ["기록의 저장 형식을 바꾼다.", "저장 형식"],
+    ["payments 를 고친다.", "payment"],
     ["마이그레이션을 더한다.", "마이그레이션"],
     ["`dbMigration` 을 고친다.", "Migration"],
     ["`isDeleted` 를 고친다.", "Delete"],
     ["낡은 문서를 삭제한다.", "삭제"],
   ])
-    assert.deepEqual(pickedFor([CODEX], `\n${body}\n`), [OPUS, `제목이나 본문에 위험한 일의 낱말(${word})이 있다`], body)
+    assert.deepEqual(pickedFor([CODEX], `\n${body}\n`), [OPUS, `제목이나 목표, 할 일에 위험한 일의 낱말(${word})이 있다`], body)
   const { meta, body } = read([CODEX])
   const titled = swapCodex(world.repo, { meta, title: "회원 삭제", body })
   assert.deepEqual("swap" in titled && titled.swap.to, OPUS, "제목")
-  for (const other of ["author 이름을 고친다.", "signing 과 design in 을 고친다.", "데이터를 읽는다. 버튼 색을 바꾼다."])
+  for (const other of ["author 이름을 고친다.", "안 쓰는 줄을 제거하고 주석을 지운다.", "데이터 구조의 설명을 변경한다."])
     assert.deepEqual(pickedFor([CODEX], `\n${other}\n`), [SONNET, "할 일이 1개다"], other)
+})
+
+test("위험한 일의 낱말은 제목과 목표, 할 일에서만 찾고, 두 절이 없으면 본문 전체를 본다", () => {
+  const { meta } = read([CODEX])
+  const picked = (body: string) => {
+    const found = swapCodex(world.repo, { meta, title: "글 고침", body })
+    return "swap" in found && found.swap.to
+  }
+  const work = "## 할 일\n\n- 글을 고친다.\n"
+  assert.deepEqual(picked("## 할 일\n\n- 계정 삭제 API 가 사용자 데이터를 영구 삭제한다.\n"), OPUS)
+  for (const name of ["지킬 것", "완료 기준", "배경", "확인한 사실"]) assert.deepEqual(picked(`# 글 고침\n\n${work}\n## ${name}\n\n- 테스트를 삭제하지 않는다.\n`), SONNET, name)
+  assert.deepEqual(picked(`# 글 고침\n\n회원 삭제를 고친다.\n\n${work}`), OPUS, "첫 절 앞")
+  assert.deepEqual(picked(`## 이 PR 의 목표\n\n- 결제를 고친다.\n\n${work}`), OPUS, "목표")
+  assert.deepEqual(picked(`${work}\n### 나머지\n\n- 권한을 고친다.\n`), OPUS, "할 일의 아래 절")
+  assert.deepEqual(picked(`## 배경\n\n- 결제를 본다.\n\n${work}\n\`\`\`md\n## 배경\n\`\`\`\n\n- 로그인을 고친다.\n`), OPUS, "코드 블록 안의 제목은 절이 아니다")
+  const why = swapCodex(world.repo, { meta, title: "글 고침", body: "## 해야 하는 것\n\n- 결제를 고친다.\n" })
+  assert.match("swap" in why ? why.swap.reason : "", /낱말\(결제\)/)
 })
 
 test("위험한 일의 낱말이 없어도 다른 기준으로 정한 Opus 를 Sonnet 으로 내리지 않는다", () => {

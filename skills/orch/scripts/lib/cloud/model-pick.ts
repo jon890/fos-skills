@@ -1,7 +1,7 @@
 // 클라우드에서 시작하는 일을 맡길 Claude 모델을 일의 종류와 크기로 정한다. 모델과 어려운 행은 core/model-table.ts 의 CLOUD_CLAUDE 에 있다.
 // 설계: docs/features/orch/cloud-session-launch/design.md 의 「맡길 모델」.
 //
-//   위험한 일  지시서의 merge.verification 으로 안다. 이 칸이 없으면 제목과 본문에서 위험한 일의 낱말(RISK)을 찾는다.
+//   위험한 일  지시서의 merge.verification 으로 안다. 이 칸이 없으면 제목과 목표, 할 일에서 위험한 일의 낱말(RISK)을 찾는다.
 //              낱말은 Opus 로 올리는 데만 쓴다. 낱말이 없다고 Sonnet 으로 내리지 않는다. 문서 삭제처럼 위험하지 않은 일이 Opus 로 가는 것은 받아들인다
 //   크기       할 일 수로 정한 등급(core/routing-candidates.ts 의 sizedByTodos)이다. 담당 파일 수는 보지 않는다
 //   모르는 일  모델 표에 없는 행이거나 할 일을 세지 못했으면 위험한 일과 같이 다룬다
@@ -11,6 +11,7 @@ import { sizedByTodos } from "../../core/routing-candidates.ts"
 import type { ModelSwap } from "../launch/launch-wait-row.ts"
 import { measureInput } from "../launch/work-assignment.ts"
 import type { InputSize } from "../launch/work-assignments.schema.ts"
+import { outsideFences } from "../spec/common-rules.ts"
 import { modelRowIds, routingPin } from "../spec/selection.ts"
 import type { FrontmatterRead, SpecFrontmatter } from "../spec/spec-frontmatter.ts"
 
@@ -18,25 +19,25 @@ type Spec = Pick<Extract<FrontmatterRead, { format: "frontmatter" }>, "meta" | "
 export type ModelPick = { worker: RowWorker; why: string }
 export type Work = { row: string; risk: string | null; size: Pick<InputSize, "todo_count" | "reason"> | null }
 
-// 결제, 로그인, 인증, 권한, 삭제, 데이터 변경, 마이그레이션을 다루는 낱말. 올리는 데만 쓰므로 넓게 잡는다.
-// 한국어는 조사나 합성어가 붙어도 찾고, 데이터는 같은 문장에서 바꾸거나 고친다는 말이 뒤따를 때 찾는다.
-// 영어는 이름 가운데(isDeleted, userPermissions)에 든 것도 찾고, author, signing, plug in 처럼 다른 낱말은 뺀다
-const RISK = new RegExp(
-  [
-    "결제|로그인|인증|권한|마이그레이션",
-    "삭제|제거|지[우운울움워웠]",
-    "데이터[^.\\n]{0,30}?(?:바꾸|바꾼|바꿔|바꿨|바뀌|고치|고친|고쳐|고쳤|갱신|변경|수정|이전|옮기|옮긴)",
-    "payment|login|signin(?!g)|(?<![a-z])(?:log|sign)[ -]in(?:to)?(?![a-z])|auth(?!or(?!i))|permission",
-    "delet(?:e|ing|ion)|migrat(?:e|ing|ion)",
-    "(?:change|update|modify|alter)\\w*\\s+(?:\\w+\\s+){0,3}data",
-  ].join("|"),
-  "i",
-)
+// 위험한 일의 낱말. 한국어는 조사나 합성어가 붙어도 찾는다. 영어는 변화형과 이름 가운데(isDeleted)에 든 것도 찾고 author 는 뺀다.
+// "제거", "지우다" 와 떨어져 있는 "데이터 … 변경" 은 위험하지 않은 일에도 흔해 넣지 않는다
+const RISK = /결제|로그인|인증|권한|삭제|마이그레이션|스키마|저장\s*형식|데이터(?:를|의)?\s*(?:변경|수정|이전)|payment|login|auth(?!or(?!i))|permission|delet(?:e|ing|ion)|migrat(?:e|ing|ion)/i
+
+// 할 일이 적힌 글. 첫 `## ` 절 앞과, 이름에 목표나 할 일이 든 절이다. "테스트를 삭제하지 않는다" 같은 주의가 든 지킬 것, 완료 기준, 배경은 보지 않는다.
+// 두 절이 모두 없으면 어디에 일이 적혔는지 몰라 본문 전체다
+function workText(body: string): string {
+  const lines = body.split(/\r?\n/)
+  const heading = outsideFences(lines).map((line) => /^##\s+(.*)/.exec(line)?.[1])
+  const names = (name: string) => /목표|할 일/.test(name)
+  if (!heading.some((name) => name !== undefined && names(name))) return body
+  let seen = true
+  return lines.filter((_, at) => (seen = heading[at] === undefined ? seen : names(heading[at]))).join("\n")
+}
 
 function riskOf({ meta, title, body }: Spec): string | null {
   if (meta.merge?.verification !== undefined) return "독립 검증이 필요한 일(merge.verification)이다"
-  const word = RISK.exec(`${title ?? ""}\n${body}`)?.[0]
-  return word ? `제목이나 본문에 위험한 일의 낱말(${word})이 있다` : null
+  const word = RISK.exec(`${title ?? ""}\n${workText(body)}`)?.[0]
+  return word ? `제목이나 목표, 할 일에 위험한 일의 낱말(${word})이 있다` : null
 }
 
 export function pickClaude({ row, risk, size }: Work): ModelPick {
