@@ -13,7 +13,7 @@ import { ownMark } from "../spec/common-document.ts"
 import { readSpecFrontmatter, specMeta, verificationChoiceNotice } from "../spec/spec-frontmatter.ts"
 import { cloudEnabled, cloudOnlyProblem, cloudRepo, cloudVerdict, codexEnabled, codexVerdict } from "./gate.ts"
 import { cloudOff, cloudRefusal } from "./records.ts"
-import { workPlace } from "./work-place.ts"
+import { placeChanged, workPlace } from "./work-place.ts"
 
 const HOUR = 3_600_000
 const answer = (stdout = "", code = 0): RunResult => ({ code, stdout, stderr: "", timedOut: false })
@@ -66,6 +66,7 @@ test("맥에서만 되는 일과, 맡길 수 없는 지시서는 막지 않고 �
   assert.match(reasonOf(place(["reserve: { requests: [ { kind: adr, module: docs, name: new-rule } ] }"])), /번호 예약/)
   assert.match(reasonOf(place([], "- `~/.config/app.json` 을 읽어 비교한다.\n")), /보낼 글에 이 컴퓨터의 경로 ~\/\.config\/app\.json 가 있다/)
   assert.match(reasonOf(place([], "- `.orch/notes.md` 를 읽어 비교한다.\n")), /본문의 \.orch\/notes\.md 는 클라우드 세션에 없는 경로다/)
+  assert.match(reasonOf(place([], `- 참고:${world.repo}/.orch/data/x.json\n`)), /본문의 \.orch\/data\/x\.json/)
   assert.match(reasonOf(place([], "- PR 을 둘로 나눈다.\n")), /PR 여럿/)
   assert.equal(place([], "- 브라우저에서 보이는 글을 고친다. 로컬 DB 이름을 문서에 적는다.\n")?.cloud, true, "낱말로 짐작하지 않는다")
   const explicit = place(["cloud: true"])
@@ -104,6 +105,23 @@ test("보낼 글에 홈 폴더의 경로가 남으면 지시서의 어느 칸이
   common([])
   assert.match(reasonOf(place(["merge: { draft: /Users/me/plan.md 를 먼저 본다 }"])), /\/Users\/me\/plan\.md/)
   assert.match(reasonOf(place(["common: spec-other.md"])), /공통 지시서: .*spec-other\.md/)
+})
+
+test("고르는 데와 시작 직전의 확인은 원격을 읽지 않는다. 자리를 잡는 잠금 안과 틱마다 부른다", () => {
+  turnOn()
+  const file = cloudSpec(world.repo, "p", { lines: ["pr_base: release"] })
+  const asked: string[] = []
+  const answers = world.extra!
+  world.extra = (argv, opts) => (asked.push(argv.join(" ")), answers(argv, opts))
+  assert.equal(world.run(() => workPlace(world.repo, file, readSpecFrontmatter(readFileSync(file, "utf8")), world.now))?.cloud, true)
+  assert.equal(
+    world.run(() => placeChanged(world.repo, file, world.now)),
+    null,
+  )
+  assert.deepEqual(
+    asked.filter((line) => /ls-remote|fetch/.test(line)),
+    [],
+  )
 })
 
 test("클라우드를 켜지 않은 저장소, Codex 클라우드를 켜지 않은 저장소의 Codex 지시서는 맥이다", () => {

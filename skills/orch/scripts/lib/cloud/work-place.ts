@@ -2,17 +2,17 @@
 // 설계: docs/features/orch/cloud-session-launch/design.md 의 「출근한 동안의 기본값」.
 //
 // `cloud` 칸이 없는 지시서를 `cloud: true` 처럼 다룬다. 맡길 수 없는 지시서를 막는 확인(cloudSpecProblems, cloudOrderNotices)을 그대로 거치고, 걸리면 막지 않고 맥으로 보낸다.
-// 경로는 실제로 보낼 완성된 글(outgoing.ts)에서 홈 폴더의 것을, 지시서 본문에서 작업 폴더의 것(spec-lint.ts 의 CLOUD_LOCAL)도 본다. `브라우저` 같은 낱말로 짐작하지 않는다. 맥에서만 되는 일은 지시서에 `cloud: false` 를 적는다.
+// 경로는 실제로 보낼 완성된 글(outgoing.ts)에서 홈 폴더의 것을, 지시서 본문에서 작업 폴더의 것도 본다. `브라우저` 같은 낱말로 짐작하지 않는다. 맥에서만 되는 일은 지시서에 `cloud: false` 를 적는다.
 import { readFileSync } from "node:fs"
-import { CLOUD_LOCAL } from "../../spec/spec-lint.ts"
+import { workFolderNamePattern } from "../work-folder.ts"
 import { handlerFile } from "../coordinator/events.ts"
 import { defaultBase } from "../git.ts"
 import { clearCloud, editLaunchWaits, launchWaits, type LaunchWait } from "../launch/launch-queue.ts"
 import { clockText, workSplit } from "../machine/work-mode.ts"
 import { readSpecFrontmatter, type FrontmatterRead } from "../spec/spec-frontmatter.ts"
 import { commonRefOf, readCommonDocument } from "../spec/common-document.ts"
-import { cloudOrderNotices, cloudSpecProblems, codexEnabled, featureDocs, prBaseOf } from "./gate.ts"
-import { homePath, homeReason, outgoingText, repoRelative } from "./outgoing.ts"
+import { cloudOrderNotices, cloudSpecProblems, cloudStage, codexEnabled, prBaseOf } from "./gate.ts"
+import { homePath, homeReason, outgoingText, repoRelative, workFolderPath } from "./outgoing.ts"
 import { cloudOff } from "./records.ts"
 
 // at 은 켜진 구간이다. auto 면 지시서에 표시가 없어 출근 모드가 골랐다
@@ -39,13 +39,13 @@ export function workPlace(repo: string, file: string, spec: FrontmatterRead, now
   if (problem) return mac(problem.text)
   const common = readCommonDocument(repo, { file: commonRefOf(file, repo) })
   if (common.errors.length > 0) return mac(`공통 지시서: ${common.errors[0]}`)
-  const docs = featureDocs(repo, main, meta)
   const base = prBaseOf(meta) ?? main
   const text = outgoingText(repo, {
     auto: true,
     id: "",
     meta,
-    docs: docs.ok ? docs.docs : null,
+    // 문서가 기준 브랜치에 있는지는 시작 직전에 본다. 여기서 원격을 읽으면 기다리는 항목마다 틱을 늦춘다
+    docs: cloudStage(meta) ? { spec: meta.loop.spec!, design: meta.loop.spec! } : null,
     title: spec.title ?? meta.branch ?? "",
     body: spec.body,
     common: common.text,
@@ -56,23 +56,21 @@ export function workPlace(repo: string, file: string, spec: FrontmatterRead, now
   })
   const home = homePath(text)
   if (home) return mac(homeReason(home))
-  const local = repoRelative(spec.body, repo)
-    .split("\n")
-    .map((line) => CLOUD_LOCAL.exec(line)?.[1])
-    .find((path) => path !== undefined)
+  const local = workFolderPath(repoRelative(spec.body, repo), workFolderNamePattern())
   if (local) return mac(`본문의 ${local} 는 클라우드 세션에 없는 경로다`)
   return { cloud: true, at, auto: true, reason: `출근 모드(${clockText(until)} 까지)라 cloud 칸이 없는 지시서를 클라우드에서 먼저 시작한다` }
 }
 
 // 출근 모드가 고른 작업을 이제 클라우드로 보내지 않을 이유. 고른 뒤 모드가 끝났거나 지시서가 바뀌었을 수 있어 자리를 잡기 직전과 보내기 직전에 본다.
+// 머신 공용 잠금 안에서도 부르므로 원격을 읽지 않는다. 보낼 글의 경로는 보내기 직전에 그 글에서 따로 본다.
 // 그 사이 지시서에 cloud 를 직접 적었으면 모드와 상관없이 보낸다
 export function placeChanged(repo: string, file: string, now: number): string | null {
   const spec = specOf(file)
   if (spec?.format !== "frontmatter") return "지시서를 읽지 못했다"
   if (spec.meta.cloud) return null
-  const place = workPlace(repo, file, spec, now)
-  if (place === null) return "시작하기 전에 출근 모드가 꺼졌다"
-  return place.cloud ? null : place.reason
+  if (spec.meta.cloud === false) return "지시서에 cloud: false 가 있다"
+  if (!workSplit(now)) return "시작하기 전에 출근 모드가 꺼졌다"
+  return cloudOff(repo)?.reason ?? null
 }
 
 function specOf(file: string): FrontmatterRead | null {
