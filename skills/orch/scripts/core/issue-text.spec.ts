@@ -5,6 +5,12 @@ import {
   completedChecklist,
   completesIssue,
   closeDecision,
+  conditionBlock,
+  conditionMark,
+  issueConditions,
+  needsResult,
+  revertedCommits,
+  revertedNumbers,
   issueBody,
   issueLine,
   issueRef,
@@ -40,6 +46,86 @@ test("최상위 완료 목록이 모두 체크됐을 때만 후보로 본다", (
   assert.ok(completedChecklist(list + "\n\n```md\n- [ ] 예시\n```"))
   assert.equal(completedChecklist("- [ ] 실제 할 일\n\n" + list), false)
   for (const other of ["", list + "\n- [ ] 남음", list + "\n\n" + list, "> " + list, "~~~\n" + list + "\n~~~", list + "\n- 일반"]) assert.equal(completedChecklist(other), false)
+})
+
+const boxes = (body: string) => issueConditions(body).boxes.map((one) => (one.checked ? "x " : "- ") + one.text)
+
+test("체크 칸은 어느 목록에 있든 조건으로 읽고 코드, 인용, 여러 줄 주석 안의 것은 읽지 않는다", () => {
+  assert.deepEqual(boxes("- [ ] 하나\n* [x] 둘\n1. [X] 셋\n   - [ ]  넷  다섯\n- - [ ] 여섯"), ["- 하나", "x 둘", "x 셋", "- 넷 다섯", "- 여섯"])
+  assert.deepEqual(boxes("```\n- [x] 예시\n```\n> - [x] 인용\n\n    - [x] 코드\n\n<!--\n- [x] 양식 설명\n```\n-->\n- [ ] 진짜"), ["- 진짜"])
+  assert.deepEqual(boxes("- []\n- [ ]\n[x] 목록이 아님"), [])
+})
+
+test("여러 줄로 쓴 조건은 뒷줄만 바뀌어도 다른 조건이고, 아래에 단 설명 목록은 조건 글이 아니다", () => {
+  assert.deepEqual(boxes("- [ ] 앞줄\n  뒷줄\n\n  다음 문단\n- [ ] 다른 것\n  - 설명\n    이어진 설명\n\n문단"), ["- 앞줄 뒷줄 다음 문단", "- 다른 것"])
+})
+
+test("같은 글의 조건이 두 번 있으면 공백만 달라도 알아낸다", () => {
+  assert.deepEqual(issueConditions("- [ ] 같은  글\n- [x] 같은 글\n- [ ] 다른 글").repeated, ["같은 글"])
+})
+
+test("체크 칸 없이 목록이나 조건 제목으로 적은 이슈는 글로 적은 조건이 있다고 본다", () => {
+  for (const body of ["- 하나\n- 둘", "## 끝나는 조건\n모두 된다", "완료 조건:\n\n모두 된다", "### Acceptance Criteria\n글"]) assert.equal(issueConditions(body).written, true, body)
+  assert.equal(issueConditions("문장만 쓴 이슈다.\n\n둘째 문단").written, false)
+})
+
+test("체크 칸이 있어도 조건 제목 아래에 일반 목록이 있으면 대조 대상이고, 다른 제목의 목록은 아니다", () => {
+  assert.equal(issueConditions("## 완료 조건\n- [x] 하나\n- 둘").written, true)
+  assert.equal(issueConditions("끝나는 조건:\n\n- 둘\n\n## 할 일\n- [x] 하나").written, true)
+  assert.equal(issueConditions("## 완료 조건\n- [x] 하나\n  - 설명\n\n## 참고\n- 링크").written, false)
+  assert.equal(issueConditions("끝나는 조건:\n\n- [ ] 하나\n\n참고 링크:\n- 링크").written, false)
+})
+
+const MARK = "<!-- orch-completes-conditions -->"
+const claim = `${MARK}\n- https://github.com/jon890/fos-skills/issues/12\n  - 조건 하나\n  - 운영에서 확인한다\n    - 확인: 200 을 받았다`
+
+test("PR 의 조건 표식은 이슈마다 조건과 확인 결과를 읽는다", () => {
+  assert.deepEqual(conditionMark("앞 글\n\n" + claim + "\n\n## 다음 절\n- 목록", "jon890/fos-skills"), {
+    claims: [
+      {
+        issue: "jon890/fos-skills#12",
+        conditions: [
+          { text: "조건 하나", result: null },
+          { text: "운영에서 확인한다", result: "200 을 받았다" },
+        ],
+      },
+    ],
+  })
+  assert.deepEqual(conditionMark("표식이 없는 글", "jon890/fos-skills"), { claims: [] })
+  assert.deepEqual(conditionMark("```\n" + claim + "\n```", "jon890/fos-skills"), { claims: [] }, "예시로 적은 표식")
+})
+
+test("조건 표식이 두 번 있거나 형식이 틀리면 한 줄도 쓰지 않고 이유를 낸다", () => {
+  const bad: Record<string, string> = {
+    "표식이 두 번": claim + "\n\n" + claim,
+    "다른 저장소의 이슈": claim.replace("jon890/fos-skills", "other/repo"),
+    "조건 없이 이슈만": claim.split("\n").slice(0, 2).join("\n"),
+    "표식과 목록 사이의 빈 줄": claim.replace(MARK + "\n", MARK + "\n\n"),
+    "조건 사이의 빈 줄": claim.replace("\n  - 운영", "\n\n  - 운영"),
+    "약속하지 않은 줄": claim.replace("  - 조건 하나", "  - 조건 하나\n    - 메모"),
+    "같은 조건 두 번": claim.replace("  - 조건 하나", "  - 조건 하나\n  - 조건  하나"),
+  }
+  for (const [name, body] of Object.entries(bad)) {
+    const found = conditionMark(body, "jon890/fos-skills")
+    assert.deepEqual(found.claims, [], name)
+    assert.ok(found.problem, name)
+  }
+})
+
+test("붙일 글은 그대로 읽히고, 비워 둔 확인 줄은 결과가 없는 것으로 읽는다", () => {
+  const found = conditionMark(conditionBlock("https://github.com/jon890/fos-skills/issues/12", ["코드를 고친다", "운영에 배포한다"]), "jon890/fos-skills")
+  assert.deepEqual(found.claims[0].conditions, [
+    { text: "코드를 고친다", result: null },
+    { text: "운영에 배포한다", result: null },
+  ])
+  for (const text of ["운영에서 본다", "실제 모델로 답을 받는다", "Deploy to production"]) assert.equal(needsResult(text), true, text)
+  assert.equal(needsResult("테스트를 더한다"), false)
+})
+
+test("되돌리는 PR 과 커밋의 글에서 되돌린 번호와 해시를 읽고, 예시와 다른 저장소는 읽지 않는다", () => {
+  assert.deepEqual(revertedNumbers("Reverts jon890/fos-skills#12\n\nReverts #13", "jon890/fos-skills"), [12, 13])
+  assert.deepEqual(revertedNumbers("Reverts other/repo#12\n\n> Reverts #14\n\n이 PR 은 Reverts #15 를 설명한다", "jon890/fos-skills"), [])
+  assert.deepEqual(revertedCommits("Revert x\n\nThis reverts commit ABCDEF1234, reversing\nchanges made to 9999999."), ["abcdef1234"])
 })
 
 test("PR의 전체 완료 표지는 같은 저장소 주소 한 줄만 받는다", () => {
@@ -214,6 +300,8 @@ test("지시서 머리의 이슈 줄은 번호나 주소로 읽고 본문의 같
   assert.equal(issueRef("#7", "jon890/fos-skills")?.url, ISSUE)
   assert.equal(issueRef(ISSUE, "other/repo")?.repo, "jon890/fos-skills")
   assert.equal(issueRef("abc", "jon890/fos-skills"), null)
+  assert.match(issueLine(ISSUE, true), /--pr-block https:\/\/github\.com\/jon890\/fos-skills\/issues\/7/)
+  assert.ok(issueLine(ISSUE, true).startsWith(issueLine(ISSUE) + ". "))
   assert.match(issueLine(ISSUE), /^이슈: https:\/\/github\.com\/jon890\/fos-skills\/issues\/7\. .*닫는 낱말을 쓰지 않는다$/)
 })
 
