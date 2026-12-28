@@ -6,6 +6,10 @@ import type { HelpDoc } from "./format.ts"
 export const ROUTING_GUIDE = `모델 고르기
   새 일을 맡기기 전에 orch routing models 로 행을 고른다. 고르는 규칙은 orch routing models --help 에 있다.
   Codex 에서 고를 수 있는 모델과 effort 는 codex debug models 로 본다. ~/.codex/models_cache.json 에는 새 모델이 빠진다.
+출근한 동안(orch work on) 클라우드에서 시작할 때
+  Codex 클라우드를 쓸 수 없는 저장소의 Codex 지시서는 Claude 로 바꿔 시작한다. 할 일이 6개까지면 Sonnet high, 7개부터나 어려운 행, 알 수 없는 일은 Opus high 다.
+  결제, 로그인, 권한, 삭제, 데이터 변경을 다루면 merge.verification 을 적는다. 그래야 Opus 로 시작한다.
+  outside 나 routing.pins 로 정한 조합과 리뷰는 바꾸지 않는다. 맥에서 Codex 로 하려면 cloud: false 를 적는다.
 모델 표 고치기(행, 등급, 한도 대체, 단가)
   표는 scripts/core/model-table.ts 에 있고 머리 주석이 고치는 법을 갖는다. PR 로만 고친다. 단가는 공식 가격 문서를 확인하고 고친다.
   같은 계열의 새 세대: 비교하지 않는다. MODEL-TABLE-STALE 알림이 오면 작은 worker 로 고친다. 그 전에도 띄우기가 새 세대로 띄운다.

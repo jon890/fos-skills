@@ -6,16 +6,28 @@
 import { handlerFile } from "../coordinator/events.ts"
 import { readLive } from "../folder-paths.ts"
 import { defaultBase } from "../git.ts"
-import { clearCloud, editLaunchWaits, launchWaits, type LaunchWait } from "../launch/launch-queue.ts"
+import { clearCloud, editLaunchWaits, launchWaits, setSwap, type LaunchWait } from "../launch/launch-queue.ts"
+import type { ModelSwap } from "../launch/launch-wait-row.ts"
 import { clockText, workSplit } from "../machine/work-mode.ts"
-import { readSpecFrontmatter, type FrontmatterRead } from "../spec/spec-frontmatter.ts"
+import { readSpecFrontmatter, type FrontmatterRead, type SpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import { commonRefOf, readCommonDocument } from "../spec/common-document.ts"
-import { cloudOrderNotices, cloudSpecProblems, cloudStage, codexEnabled, prBaseOf } from "./gate.ts"
+import { cloudOrderNotices, cloudSpecProblems, cloudStage, codexOff, prBaseOf } from "./gate.ts"
+import { claudeAdvice, swapCodex } from "./model-pick.ts"
 import { localPath, localReason, outgoingText } from "./outgoing.ts"
-import { cloudOff } from "./records.ts"
+import { cloudOff, swapText } from "./records.ts"
 
-// at 은 켜진 구간이다. auto 면 지시서에 표시가 없어 출근 모드가 골랐다
-export type WorkPlace = { cloud: true; at: number; auto: boolean; reason: string } | { cloud: false; reason: string }
+// at 은 켜진 구간이다. auto 면 지시서에 표시가 없어 출근 모드가 골랐다.
+// swap 은 Codex 클라우드를 쓸 수 없는 저장소의 Codex 지시서를 대신 맡을 Claude 이고, advice 는 Claude 지시서에 권할 다른 모델이다
+export type WorkPlace = { cloud: true; at: number; auto: boolean; reason: string; swap?: ModelSwap; advice?: string } | { cloud: false; reason: string }
+
+const withSwap = (meta: SpecFrontmatter, swap: ModelSwap | undefined): SpecFrontmatter => (swap ? { ...meta, worker: { ...meta.worker, ...swap.to } } : meta)
+
+// 이 자리에서 시작할 때의 지시서 값. 모델을 바꿔 시작하면 worker 가 바뀐 값이다. 파일에서 읽은 값을 그대로 쓰면 띄운 모델과 기록이 어긋난다
+export const placedMeta = (meta: SpecFrontmatter, place: WorkPlace | null): SpecFrontmatter => withSwap(meta, place?.cloud ? place.swap : undefined)
+
+// 클라우드에서 먼저 시작한다고 알리는 글
+export const cloudText = ({ reason, swap, advice }: Extract<WorkPlace, { cloud: true }>): string =>
+  [reason, ...(swap ? [`모델을 바꾼다: ${swapText(swap)}`] : []), ...(advice ? [advice] : [])].join(". ")
 
 // 출근 모드가 꺼져 있거나 회사 저장소를 알 수 없으면(목록이 비었거나 설정이 틀렸다) null 이다. 그때는 지금처럼 지시서의 표시만 본다
 // file 은 spec 을 읽은 지시서다. 공통 지시서를 찾는 데 쓴다
@@ -26,12 +38,20 @@ export function workPlace(repo: string, file: string, spec: FrontmatterRead, now
   const off = cloudOff(repo)
   if (off) return mac(off.reason)
   if (spec.format !== "frontmatter") return mac("프론트매터가 없거나 형식이 틀린 지시서다")
-  const { meta } = spec
   const { at, until } = split.mode
-  if (meta.cloud) return { cloud: true, at, auto: false, reason: `지시서에 cloud: ${meta.cloud} 가 있다` }
-  if (meta.cloud === false) return mac("지시서에 cloud: false 가 있다")
+  const advised = () => {
+    const advice = claudeAdvice(repo, spec)
+    return advice ? { advice } : {}
+  }
+  if (spec.meta.cloud) return { cloud: true, at, auto: false, reason: `지시서에 cloud: ${spec.meta.cloud} 가 있다`, ...advised() }
+  if (spec.meta.cloud === false) return mac("지시서에 cloud: false 가 있다")
   if (handlerFile("before-launch", repo)) return mac("before-launch 핸들러가 있는 저장소는 맥에서만 띄운다")
-  if (meta.worker.agent === "codex" && !codexEnabled(repo)) return mac("이 저장소의 cloud.codex.enabled 가 꺼져 있다")
+  const closed = spec.meta.worker.agent === "codex" ? codexOff(repo) : null
+  const swapped = closed === null ? null : swapCodex(repo, spec)
+  if (swapped && "kept" in swapped) return mac(`${closed}. ${swapped.kept}`)
+  const swap = swapped ? { ...swapped.swap, reason: `${closed}. ${swapped.swap.reason}` } : undefined
+  // 맡길 수 있는지와 보낼 글은 실제로 띄울 에이전트로 본다
+  const meta = withSwap(spec.meta, swap)
   const lines = spec.body.split("\n")
   const main = defaultBase(repo) ?? "main"
   const [problem] = [...cloudSpecProblems(meta), ...cloudOrderNotices({ ...meta, cloud: true }, lines, main)]
@@ -55,7 +75,8 @@ export function workPlace(repo: string, file: string, spec: FrontmatterRead, now
   })
   const local = localPath(text, repo)
   if (local) return mac(localReason(local))
-  return { cloud: true, at, auto: true, reason: `출근 모드(${clockText(until)} 까지)라 cloud 칸이 없는 지시서를 클라우드에서 먼저 시작한다` }
+  const reason = `출근 모드(${clockText(until)} 까지)라 cloud 칸이 없는 지시서를 클라우드에서 먼저 시작한다`
+  return { cloud: true, at, auto: true, reason, ...(swap ? { swap } : advised()) }
 }
 
 // 준비해 둔 글을 이제 클라우드로 보내지 않을 이유. 준비하는 사이 지시서나 모드가 바뀌었을 수 있어 자리를 잡기 직전과 보내기 직전에 본다. 지시서에 cloud 를 직접 적은 작업도 같다.
@@ -94,7 +115,7 @@ function specOf(file: string): FrontmatterRead | null {
 export async function syncWorkPlaces(repo: string, log: (line: string) => void, { now = Date.now(), mark = true }: { now?: number; mark?: boolean } = {}): Promise<void> {
   const at = workSplit(now)?.mode.at
   const open = (row: LaunchWait) => row.command === "launch" && row.spec !== null && !row.outcome && !row.held && !row.cloudOnly && row.claimedAt === undefined && row.workAt !== at
-  const change = (row: LaunchWait): { place: "맥" | "클라우드"; reason: string } | null => {
+  const change = (row: LaunchWait): { place: "맥" | "클라우드"; reason: string; swap?: ModelSwap } | null => {
     if (!open(row)) return null
     const spec = specOf(row.spec!)
     const auto = row.workAt !== undefined && Boolean(row.cloud || row.cloudPending) && !(spec?.format === "frontmatter" && spec.meta.cloud)
@@ -102,7 +123,7 @@ export async function syncWorkPlaces(repo: string, log: (line: string) => void, 
     // 앞 구간에서 적은 표시는 띄우기를 다시 거치지 않고 이어 쓴다. 되돌아온 항목과 만들어 둔 워크트리를 쓰는 항목은 맥에 둔다
     if (!mark || !spec || row.cloudReturned !== undefined || row.worktree !== undefined || (!auto && (row.cloud || row.cloudPending))) return null
     const place = workPlace(repo, row.spec!, spec, now)
-    return place?.cloud && place.auto ? { place: "클라우드", reason: place.reason } : null
+    return place?.cloud && place.auto ? { place: "클라우드", reason: cloudText(place), swap: place.swap } : null
   }
   if (!launchWaits(repo).some(change)) return
   await editLaunchWaits(repo, (rows) => {
@@ -114,6 +135,7 @@ export async function syncWorkPlaces(repo: string, log: (line: string) => void, 
         delete row.workAt
       } else {
         row.workAt = at
+        setSwap(row, to.swap)
         if (!row.cloud) row.cloudPending = true
       }
       log(`WORK-PLACE ${row.id} ${to.place} ${to.reason}`)

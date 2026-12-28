@@ -315,9 +315,10 @@ import { allocateRouting } from "../lib/usage/routing-allocation.ts"
 import { claimStartRefusal } from "../lib/launch/claim-start.ts"
 import { readLoop } from "../lib/coordinator/loop.ts"
 import { boardMoved, connectWaitItem, type WaitBoard } from "../lib/cloud/board.ts"
-import { workPlace, type WorkPlace } from "../lib/cloud/work-place.ts"
+import { cloudText, placedMeta, workPlace, type WorkPlace } from "../lib/cloud/work-place.ts"
 import { codexEnabled, codexVerdict, cloudEnabled, cloudLoop, cloudTarget, cloudVerdict, MAC_FIX, prBaseOf } from "../lib/cloud/gate.ts"
 import { macWork } from "../lib/cloud/mac-work.ts"
+import type { ModelSwap } from "../lib/launch/launch-wait-row.ts"
 import { cloudRefusal, sessionRefusal } from "../lib/cloud/records.ts"
 import {
   admitLaunch,
@@ -1720,7 +1721,8 @@ function registerLaunch(a: Args, repo: string, terminal: string | null): Registe
 // `cloud` 를 적은 지시서를 클라우드 세션에서 시작할 수 있는지. 표시가 없거나 저장소가 끄고 있으면 null 이라 지금처럼 맥에만 띄운다.
 // 맥의 워크트리나 다른 시작 브랜치가 있어야 하는 인자가 있으면 그 이유를 돌려준다
 // workAt 은 표시가 없는 지시서를 출근 모드가 클라우드로 보낼 때의 켜진 구간이다(lib/cloud/work-place.ts)
-type CloudWish = ({ ok: true; model: string; codex: boolean } | { ok: false; reason: string }) & { workAt?: number }
+// cloudSwap 은 그때 지시서의 Codex 대신 띄울 Claude 다(lib/cloud/model-pick.ts). model 과 codex 는 실제로 띄울 값이다
+type CloudWish = ({ ok: true; model: string; codex: boolean; cloudSwap?: ModelSwap } | { ok: false; reason: string }) & { workAt?: number }
 
 function cloudWish(a: Args, argv: string[], repo: string, remote: boolean): CloudWish | null {
   const spec = readSpecFrontmatter(readFileSync(a.spec, "utf8"))
@@ -1728,8 +1730,9 @@ function cloudWish(a: Args, argv: string[], repo: string, remote: boolean): Clou
   const place = spec.meta.cloud ? null : workPlace(repo, a.spec, spec)
   if (!spec.meta.cloud && !place?.cloud) return null
   const mode = place?.cloud ? { workAt: place.at } : {}
-  if (agentBlock(repo, spec.meta) !== null) return null
-  const codex = spec.meta.worker.agent === "codex"
+  const { worker } = placedMeta(spec.meta, place)
+  if (agentBlock(repo, worker) !== null) return null
+  const codex = worker.agent === "codex"
   const given = [
     [a.resumeRemote, "--resume-remote"],
     [a.base, "--base"],
@@ -1744,23 +1747,25 @@ function cloudWish(a: Args, argv: string[], repo: string, remote: boolean): Clou
   if (!target.ok) return { ...mode, ok: false, reason: target.reason }
   // 맥에서 이미 도는 일이면 표시하지 않는다. 읽지 못했으면 표시를 두고, 시작 직전에 루프가 다시 본다
   const mac = spec.meta.branch ? macWork(repo, a.spec, spec.meta.branch, () => liveSpecPaths(a.run || null)) : null
-  return mac && "found" in mac ? { ...mode, ok: false, reason: mac.found } : { ...mode, ok: true, model: spec.meta.worker.model, codex }
+  return mac && "found" in mac ? { ...mode, ok: false, reason: mac.found } : { ...mode, ok: true, model: worker.model, codex, ...(place?.cloud && place.swap ? { cloudSwap: place.swap } : {}) }
 }
 
 // 지시서의 에이전트를 클라우드에서 띄우지 않는 이유. 없으면 null 이다
-function agentBlock(repo: string, { worker }: SpecFrontmatter): string | null {
+function agentBlock(repo: string, worker: SpecFrontmatter["worker"]): string | null {
   if (worker.agent === "claude") return null
   if (worker.agent !== "codex") return `${worker.agent} 는 클라우드에서 띄우지 않는다`
   return codexEnabled(repo) ? null : "이 저장소의 cloud.codex.enabled 가 꺼져 있다"
 }
 
-const workAt = (wish: CloudWish | null): Pick<LaunchRequest, "workAt"> => (wish?.workAt === undefined ? {} : { workAt: wish.workAt })
+// 출근 모드가 정한 것을 대기 항목에 옮긴다
+const workAt = (wish: CloudWish | null): Pick<LaunchRequest, "workAt" | "cloudSwap"> =>
+  wish?.workAt === undefined ? {} : { workAt: wish.workAt, ...(wish.ok && wish.cloudSwap ? { cloudSwap: wish.cloudSwap } : {}) }
 
 const CHANGED_AGENT = "맥 한도로 에이전트를 바꿨다"
 
 // 출근 모드가 켜져 있는 동안 어디로 왜 보냈는지 알리는 한 줄. first 는 클라우드에서 먼저 시작하는지, why 는 맡길 수 있는 지시서인데 맥으로 보내는 이유다
 function placeLine(place: WorkPlace, first: boolean, why: string | null): string {
-  if (first) return `WORK-PLACE 클라우드 ${place.reason}`
+  if (first) return `WORK-PLACE 클라우드 ${place.cloud ? cloudText(place) : place.reason}`
   return `WORK-PLACE 맥 ${place.cloud ? (why ?? "이미 맥의 차례를 기다리거나 클라우드에서 되돌아온 요청이다") : place.reason}`
 }
 
@@ -2232,7 +2237,7 @@ async function executeMain(given: string[], execute: typeof runAsync, admission:
   const placeNow = () => {
     const read = readSpecFrontmatter(readFileSync(a.spec, "utf8"))
     const place = local && !remoteSelector ? workPlace(retryRepo, a.spec, read) : null
-    return { place, agent: place?.cloud && read.format === "frontmatter" ? agentBlock(retryRepo, read.meta) : null }
+    return { place, agent: place?.cloud && read.format === "frontmatter" ? agentBlock(retryRepo, placedMeta(read.meta, place).worker) : null }
   }
   if (gate.deferFinish) {
     const registered = registerLaunch(a, retryRepo, reusedTerminal)

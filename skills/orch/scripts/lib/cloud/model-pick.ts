@@ -1,0 +1,64 @@
+// 클라우드에서 시작하는 일을 맡길 Claude 모델을 일의 종류와 크기로 정한다. 모델과 어려운 행은 core/model-table.ts 의 CLOUD_CLAUDE 에 있다.
+// 설계: docs/features/orch/cloud-session-launch/design.md 의 「맡길 모델」.
+//
+//   위험한 일  지시서의 merge.verification 으로 안다. 본문의 낱말로 짐작하지 않는다
+//   크기       할 일 수로 정한 등급(core/routing-candidates.ts 의 sizedByTodos)이다. 담당 파일 수는 보지 않는다
+//   모르는 일  모델 표에 없는 행이거나 할 일을 세지 못했으면 위험한 일과 같이 다룬다
+import { sameWorker } from "../../core/model-names.ts"
+import { CLOUD_CLAUDE, MODEL_TABLE, type RowWorker } from "../../core/model-table.ts"
+import { sizedByTodos } from "../../core/routing-candidates.ts"
+import type { ModelSwap } from "../launch/launch-wait-row.ts"
+import { measureInput } from "../launch/work-assignment.ts"
+import type { InputSize } from "../launch/work-assignments.schema.ts"
+import { modelRowIds, routingPin } from "../spec/selection.ts"
+import type { FrontmatterRead, SpecFrontmatter } from "../spec/spec-frontmatter.ts"
+
+type Spec = Pick<Extract<FrontmatterRead, { format: "frontmatter" }>, "meta" | "body">
+export type ModelPick = { worker: RowWorker; why: string }
+export type Work = { row: string; risky: boolean; size: Pick<InputSize, "todo_count" | "reason"> | null }
+
+export function pickClaude({ row, risky, size }: Work): ModelPick {
+  const hard = (why: string): ModelPick => ({ worker: CLOUD_CLAUDE.hard, why })
+  if (risky) return hard("독립 검증이 필요한 일(merge.verification)이다")
+  if (CLOUD_CLAUDE.hardRows.includes(row)) return hard(`어려운 일의 행(${row})이다`)
+  if (!modelRowIds(MODEL_TABLE).includes(row)) return hard(`행 ${row} 이 모델 표에 없어 어려운지 알 수 없다`)
+  // 파일 수까지 센 등급은 빼고 할 일 수로만 정한다
+  const bucket = size && sizedByTodos({ todo_count: size.todo_count, reason: size.reason, bucket: null as string | null }).bucket
+  if (!bucket) return hard("할 일 수로 크기를 정하지 못했다")
+  const why = `할 일이 ${size.todo_count}개다`
+  return bucket === "large" ? hard(why) : { worker: CLOUD_CLAUDE.easy, why }
+}
+
+// 리뷰와 검증은 구현한 쪽과 다른 제공자가 봐야 해서 기준을 적용하지 않는다. 읽기만 하는 리뷰는 kind 가 work 이고 행으로만 안다
+const reviews = ({ kind, worker }: SpecFrontmatter): boolean => kind === "review" || kind === "verify" || worker.row === "review" || worker.row === "security-review"
+
+function pickFor(repo: string, { meta, body }: Spec): ModelPick {
+  let size: InputSize | null
+  try {
+    // 할 일은 본문에만 있다. 등급에 쓰지 않는 담당 파일 수는 재지 않는다
+    size = measureInput(repo, "", body)
+  } catch {
+    size = null
+  }
+  return pickClaude({ row: meta.worker.row, risky: meta.merge?.verification !== undefined, size })
+}
+
+// Codex 지시서를 클라우드에서 대신 맡을 Claude. 바꾸지 않는 지시서면 kept 가 그 이유다. 지시서 파일은 고치지 않는다.
+// 사용자가 에이전트를 정한 지시서는 worker.outside 와 저장소 설정 routing.pins 로 안다. 띄우기가 사람이 고른 모델을 지킬 때 보는 칸과 같다
+export function swapCodex(repo: string, spec: Spec): { swap: ModelSwap } | { kept: string } {
+  const { agent, model, effort, row, outside } = spec.meta.worker
+  if (reviews(spec.meta)) return { kept: "리뷰와 검증은 구현한 쪽과 다른 제공자가 봐야 해서 Claude 로 바꾸지 않는다" }
+  if (outside !== undefined) return { kept: "지시서가 worker.outside 로 정한 에이전트라 Claude 로 바꾸지 않는다" }
+  const pin = routingPin(repo, row)
+  if (pin && sameWorker(spec.meta.worker, pin)) return { kept: "저장소 설정 routing.pins 로 정한 에이전트라 Claude 로 바꾸지 않는다" }
+  const { worker, why } = pickFor(repo, spec)
+  return { swap: { from: { agent, model, effort }, to: worker, reason: why } }
+}
+
+// Claude 지시서의 모델이 기준과 다를 때 시작 줄에 붙일 권장. 모델은 바꾸지 않는다. 같으면 null 이다
+export function claudeAdvice(repo: string, spec: Spec): string | null {
+  const own = spec.meta.worker
+  if (own.agent !== "claude" || reviews(spec.meta)) return null
+  const { worker, why } = pickFor(repo, spec)
+  return sameWorker(own, worker) ? null : `지시서의 ${own.model} ${own.effort} 로 시작한다. 권장 모델은 ${worker.model} ${worker.effort} 다(${why})`
+}

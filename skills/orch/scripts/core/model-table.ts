@@ -3,7 +3,7 @@
 // 고치는 법
 //     표는 PR 로만 고친다. 루프와 띄우기는 이 값을 읽기만 한다.
 //     Codex 의 새 세대: MODEL_ROWS, MODEL_GRADES, MODEL_LIMITS 에서 옛 세대를 바꾸고 MODEL_PRICES 에 새 줄을 더한다.
-//     Claude 의 새 세대: 위와 같고 model-names.ts 의 CURRENT_FAMILY_IDS 도 함께 바꾼다.
+//     Claude 의 새 세대: 위와 같고 model-names.ts 의 CURRENT_FAMILY_IDS 와 아래 CLOUD_CLAUDE 도 함께 바꾼다.
 //     새 계열: 비교와 사용자 승인을 거친 뒤 넣는다(templates/model-compare-record.md). MODEL_GRADES 에도 넣는다. 빠지면 model-grade.spec.ts 가 실패한다.
 //     basis 에는 근거(실측 값이나 사용자 결정과 날짜)를 적는다. 실측은 측정일과 표본 수를 docs/features/routing/model-measurement/evidence.md 에 남긴다.
 // 상주 루프는 origin 기본 브랜치의 이 파일을 글로 받아 MODEL_ROWS 를 읽는다(loop/model-watch.ts 의 rowsFromSource).
@@ -91,6 +91,15 @@ export const MODEL_ROWS: readonly ModelRow[] = [
     basis: "Claude 만 고르고, 구현 모델보다 낮으면 등급 표의 Claude 로 올린다",
   },
 ]
+
+// ---- 클라우드에서 맡길 Claude -------------------------------------------------------------------------------------
+// 출근한 동안 클라우드에서 시작하는 일의 기준이다(사용자 결정 2026-12-27). 고르는 순서는 lib/cloud/model-pick.ts 가 갖는다.
+// hard 는 할 일 수로 정한 크기가 large 이거나(7개 이상, core/routing-candidates.ts 의 sizedByTodos), 위험하거나, hardRows 의 행이거나, 알 수 없는 일이다. easy 는 나머지다
+export const CLOUD_CLAUDE: { easy: RowWorker; hard: RowWorker; hardRows: readonly string[] } = {
+  easy: claude("claude-sonnet-5-6", "high"),
+  hard: claude("claude-opus-5-6", "high"),
+  hardRows: ["hard-design", "impl-hard"],
+}
 
 // ---- 등급 -------------------------------------------------------------------------------------------------------
 // 리뷰 모델은 구현 모델과 같은 등급 이상이다(사용자 결정 2026-12-18). 숫자가 클수록 높다.

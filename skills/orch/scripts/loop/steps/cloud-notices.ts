@@ -63,7 +63,7 @@ import {
 } from "../../lib/cloud/confirm.ts"
 import { syncActive } from "../../lib/cloud/gate.ts"
 import { mergedSince, prFate, pushedBranches, type History } from "../../lib/cloud/merged.ts"
-import { cloudRecords, CODEX_DIAGNOSTIC_NOTE, endCloud, foundPr, movedHead, PR_GONE, seePrs, unfinished, updateCloudRecord, type CloudCi, type CloudRecord } from "../../lib/cloud/records.ts"
+import { cloudRecords, CODEX_DIAGNOSTIC_NOTE, endCloud, foundPr, movedHead, PR_GONE, seePrs, swapText, unfinished, updateCloudRecord, type CloudCi, type CloudRecord } from "../../lib/cloud/records.ts"
 import { INTERRUPTED, nudge, resend, sendOrder } from "../../lib/cloud/resend.ts"
 import { ConfigError } from "../../lib/config.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
@@ -608,7 +608,13 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
         }
         continue
       }
-      if (!row.notified.start) send(row, "start", "CLOUD-STARTED", `${modelText(row.model, row.effort)} 로 시작했다. ${row.url ? `세션: ${row.url}` : `세션 주소 모름(${row.note ?? "이유 모름"})`}`)
+      if (!row.notified.start)
+        send(
+          row,
+          "start",
+          "CLOUD-STARTED",
+          `${modelText(row.model, row.effort)} 로 시작했다. ${row.row.cloudSwap ? `모델을 바꿨다: ${swapText(row.row.cloudSwap)}. ` : ""}${row.url ? `세션: ${row.url}` : `세션 주소 모름(${row.note ?? "이유 모름"})`}`,
+        )
       if (row.state === "pr-open") tracked(row)
       else if (!state.prs.ok) continue
       else if ((late(row) || candidates.has(row.id)) && fromClosed(row)) continue

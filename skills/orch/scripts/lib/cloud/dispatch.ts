@@ -38,9 +38,11 @@ import {
   releaseCloudFirst,
   settleWaitBoards,
   waitBoardsPending,
+  setSwap,
   type LaunchWait,
   type OpenPrGate,
 } from "../launch/launch-queue.ts"
+import type { ModelSwap } from "../launch/launch-wait-row.ts"
 import { pathOf } from "../paths.ts"
 import { ownsQueueLock } from "../queue/queue-lock.ts"
 import { commonRefOf, readCommonDocument } from "../spec/common-document.ts"
@@ -52,7 +54,7 @@ import { cloudSpecProblems, cloudTarget, cloudVerdict, featureDocs, MAC_FIX, not
 import { macWork, remoteWork, type MacWork } from "./mac-work.ts"
 import { localPath, localReason, outgoingText } from "./outgoing.ts"
 import { cloudOff, cloudRecords, editCloudRecords, failCloud, freshId, newCloudRecord, runCloud, sessionRefusal, updateCloudRecord, updateStarting, type CloudRecord } from "./records.ts"
-import { macOnly, sendRefusal, workPlace } from "./work-place.ts"
+import { macOnly, placedMeta, sendRefusal, workPlace } from "./work-place.ts"
 import { refreshClone, startCloudSession, type CloudStart, type StartInput } from "./start.ts"
 import { readLive as readLiveFile } from "../folder-paths.ts"
 
@@ -148,7 +150,9 @@ export async function recoverClouds(repo: string, now: number): Promise<void> {
 type Ready = {
   // 지시서에 표시가 없어 출근 모드가 골랐다
   auto: boolean
+  // 지시서의 값. 출근 모드가 모델을 바꿨으면 worker 는 실제로 띄울 값이고 swap 이 바꾼 이유다
   meta: SpecFrontmatter
+  swap?: ModelSwap
   docs: FeatureDocs | null
   title: string
   body: string
@@ -213,6 +217,15 @@ const macNow = (repo: string, row: LaunchWait, branch: string): MacWork => macWo
 
 const macReason = (work: NonNullable<MacWork>): string => ("found" in work ? work.found : `${work.unknown}. 맥에서 도는 일인지 몰라 시작하지 않는다`)
 
+// 기다리는 사이 지시서나 설정을 고쳤으면 대기 목록에 보일 모델도 달라진다
+async function noteSwap(repo: string, row: LaunchWait, swap: ModelSwap | undefined): Promise<void> {
+  if (JSON.stringify(row.cloudSwap) === JSON.stringify(swap)) return
+  await editLaunchWaits(repo, (rows) => {
+    const own = rows.find((entry) => entry.id === row.id)
+    if (own?.cloud) setSwap(own, swap)
+  })
+}
+
 // 시작 직전의 확인. 기다리는 동안 지시서, 맡음, 인계, 한도가 바뀔 수 있어 모두 다시 본다. 네트워크를 쓰는 확인은 뒤에 둔다
 async function ready(repo: string, row: LaunchWait, now: number, log: Say, readLive: () => Set<string> | null): Promise<Verdict<Ready>> {
   const no = (reason: string, fix?: string) => ({ ok: false as const, reason, ...(fix ? { fix } : {}) })
@@ -227,9 +240,11 @@ async function ready(repo: string, row: LaunchWait, now: number, log: Say, readL
   }
   const spec = readSpecFrontmatter(text)
   const place = spec.format === "frontmatter" && !spec.meta.cloud ? workPlace(repo, row.spec!, spec, now) : null
+  const swap = place?.cloud ? place.swap : undefined
+  await noteSwap(repo, row, swap)
   if (place && !place.cloud) return no(place.reason)
   if (spec.format !== "frontmatter" || !(spec.meta.cloud || place)) return no("지시서에 cloud 표시가 없거나 형식이 틀렸다")
-  const { meta } = spec
+  const meta = placedMeta(spec.meta, place)
   if (boardMoved(row.waitBoard, meta)) return no("기다리는 사이 지시서의 board 를 고쳤다. 다음 확인에서 보드를 맞춘다")
   const hold = heldBy(repo, row, meta) ?? nameTaken(repo, row, meta)
   // 인계를 시작한 뒤에 등록한 요청은 넘기는 쪽이 표시를 지우지 못했다. 인계가 끝나면 막을 근거가 없어지므로 여기서 지운다
@@ -275,6 +290,7 @@ async function ready(repo: string, row: LaunchWait, now: number, log: Say, readL
       ok: true,
       auto: place !== null,
       meta,
+      swap,
       title: spec.title ?? meta.branch!,
       docs: atStart.docs,
       body: spec.body,
@@ -297,6 +313,7 @@ async function ready(repo: string, row: LaunchWait, now: number, log: Say, readL
     auto: place !== null,
     docs: fresh.docs,
     meta,
+    swap,
     title: spec.title ?? meta.branch!,
     body: spec.body,
     text,
@@ -345,6 +362,8 @@ function takeRoom(repo: string, row: LaunchWait, input: Ready, clock: () => numb
       const { meta, title } = input
       const effort = meta.worker.effort ?? null
       if ((own.cloud.provider ?? "claude") !== exec.provider) return { ok: false, reason: "대기 중 제공자가 바뀌었다" }
+      // 기록의 사본에 남는 이유가 실제로 띄우는 모델의 것이 되게 한다
+      setSwap(own, input.swap)
       const work = cloudWork(repo, input.dir, own.spec!, input.text, meta.worker.model, meta.worker.row ?? null)
       const record = newCloudRecord(own, { path: own.spec!, title, branch: meta.branch!, model: meta.worker.model, effort, base: prBaseOf(meta), work }, now)
       if (exec.provider === "codex") {

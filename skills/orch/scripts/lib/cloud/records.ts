@@ -13,7 +13,7 @@ import { readKeys } from "../../core/config-zone.ts"
 import { issueKey } from "../../core/issue-text.ts"
 import { ConfigError, loadConfig } from "../config.ts"
 import { savedText, saveText, real } from "../fs.ts"
-import type { LaunchWait } from "../launch/launch-wait-row.ts"
+import type { LaunchWait, ModelSwap } from "../launch/launch-wait-row.ts"
 import { cloudSettings, loadMachineSection } from "../machine/machine-config.ts"
 import { workRepoBlock } from "../machine/work-repo.ts"
 import { withOwnerLock } from "../owner-lock.ts"
@@ -113,6 +113,11 @@ export function ofFeature(row: CloudRecord, feature: { ids: unknown[]; issue: un
 
 export const CODEX_DIAGNOSTIC_NOTE = "맥에 진단 파일 있음"
 
+// 지시서와 다른 모델로 시작할 때의 글. 시작 줄, 대기 목록, 클라우드 작업 목록, 시작 알림이 함께 쓴다
+const named = ({ agent, model, effort }: ModelSwap["from"]): string => `${agent} ${model} ${effort}`
+
+export const swapText = ({ from, to, reason }: ModelSwap): string => `${named(from)} 대신 ${named(to)}(${reason})`
+
 // 상태 명령과 목록 명령이 함께 쓰는 한 줄. 읽는 쪽이 칸을 나눌 수 있게 빈 칸은 `-` 로 둔다
 export function cloudLine(row: CloudRecord, now = Date.now()): string {
   if (row.codex)
@@ -134,6 +139,7 @@ export function cloudLine(row: CloudRecord, now = Date.now()): string {
     `시작 ${new Date(row.startedAt).toISOString()}`,
     `주소 ${row.url ?? "모름"}`,
     `PR ${row.pr === null ? "-" : `#${row.pr}`}`,
+    ...(row.row.cloudSwap ? [`모델 바꿈 ${swapText(row.row.cloudSwap)}`] : []),
     `실제 모델 ${actual}`,
     ...(row.order ? [orderText(row.order)] : []),
   ]

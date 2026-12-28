@@ -2795,6 +2795,14 @@ test("시작과 시작 실패는 묶음 알림에 한 번씩만 쌓고, 아직 �
   assert.deepEqual([rowOf("c").state, rowOf("c").notified], ["starting", {}])
 })
 
+test("Codex 대신 Claude 로 시작한 작업의 시작 알림에는 띄운 모델과 바꾼 이유가 있다", async () => {
+  const cloudSwap = { from: { agent: "codex", model: "gpt-6.2-sol", effort: "low" }, to: { agent: "claude", model: "claude-sonnet-5-6", effort: "high" }, reason: "할 일이 1개다" }
+  seed({ notified: {}, model: "claude-sonnet-5-6", effort: "high", row: { ...cloudRow("a", world.repo).row, cloudSwap } })
+  await run()
+  const digest = jsonOf(world.run(() => stateFile(world.repo, "notice-digest", `${runKey("run_a")}.json`))) as { items: { text: string }[] }
+  assert.match(digest.items[0].text, /claude-sonnet-5-6.*로 시작했다\. 모델을 바꿨다: codex gpt-6\.2-sol low 대신 claude claude-sonnet-5-6 high\(할 일이 1개다\)/)
+})
+
 test("열린 PR 목록을 읽지 못한 틱에는 닫힌 목록에 PR 이 없어도 기한이 지났다고 알리지 않는다", async () => {
   seed({ launchedAt: Date.now() - 61 * MINUTE })
   onList = (count) => void (count === 1 && world.github.failNext("pulls.list", { kind: "exit", code: 1, stderr: "HTTP 502" }))
