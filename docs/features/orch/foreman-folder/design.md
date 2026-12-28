@@ -97,7 +97,7 @@
 | Orca 의 작업 글 | "원본 지시서 경로(정리용)" | 예 | 아니오 | `workerSpecLine` | `specPaths` |
 | `approvals.schema.ts` | `Preview.path` | 예 | 아니오 | `keepPreview`, `htmlPreview`, `saveCardPreview` | `cardRoot` |
 | `approvals.schema.ts` | `source.path` | 예 | 아니오 | `htmlPreview` | `intactSha` |
-| `step-ready.schema.ts`, `step-ready.ts` | `boards`. `boardKey` 는 파일이 있으면 `realpathSync`, 없으면 `resolve` | 예 | 예 | `withBoardNotices` | `withBoardNotices` |
+| `step-ready.schema.ts`, `step-ready.ts` | `boards`, `released`. `boardKey` 는 파일이 있으면 `realpathSync`, 없으면 `resolve` | 예 | 예 | `withBoardNotices`, `recordReleased`, `pruneReleased` | `withBoardNotices`, `readReleased` |
 | `worker-spec-copy.ts` | `copyWorkerSpec` | 예 | 아니오 | `copyWorkerSpec` | `copyWorkerSpec` |
 | `launched-workers.schema.ts` | `spec` | 예 | 아니오 | `recordLaunch` | `readLaunch` |
 | `launched-workers.schema.ts` | `undelivered.spec` | 예 | 아니오 | `saveUndelivered` | `readLaunch` |

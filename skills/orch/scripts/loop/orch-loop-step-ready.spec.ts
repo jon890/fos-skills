@@ -285,7 +285,7 @@ test("실패 전송을 기록하지 않아 다음 틱에 재시도하고 목록 
   assert.equal(c.sent().length, 2) // 실패 요청과 성공 요청
 })
 
-test("지난 시각 wait 는 같은 틱에 끝나고 다음 auto 를 알리며 열린 auto 가 있으면 doing 이 된다", async (t) => {
+test("지난 시각 wait 는 끝내지 않고 표시만 떼어 그 단계를 plain 으로 알리고 항목이 doing 이 된다", async (t) => {
   const c = setup(t)
   c.put([
     c.item(undefined, {
@@ -298,18 +298,20 @@ test("지난 시각 wait 는 같은 틱에 끝나고 다음 auto 를 알리며 �
   ])
   await c.tick()
   const item = JSON.parse(readFileSync(join(c.repo, ".orch/board.json"), "utf8")).items[0]
-  assert.equal(item.details[0].done, true)
+  assert.deepEqual([item.details[0].done, item.details[0].text], [false, "1. 시간"])
   assert.equal(item.status, "doing")
   assert.equal(c.sent().length, 1)
+  assert.match(c.sent()[0].join(" "), /STEP-READY a plain/)
 })
 
-test("false 면 알림을 끄고 시각 wait 는 끝낸다. 잘못된 설정은 시작을 거절한다", async (t) => {
+test("false 면 알림을 끄고 시각 wait 는 표시만 뗀다. 잘못된 설정은 시작을 거절한다", async (t) => {
   const c = setup(t)
   c.config({ board: { auto_advance: false } })
   c.put([c.item(undefined, { status: "wait", details: ["1. [wait: 2020-01-01 00:00] 시간", "2. [auto] 다음"] })])
   await c.tick()
   assert.equal(c.sent().length, 0)
-  assert.equal(JSON.parse(readFileSync(join(c.repo, ".orch/board.json"), "utf8")).items[0].details[0].done, true)
+  const [first] = JSON.parse(readFileSync(join(c.repo, ".orch/board.json"), "utf8")).items[0].details
+  assert.equal(typeof first === "string" ? first : `${first.done ? "✓ " : ""}${first.text}`, "1. 시간")
   c.config({ board: { auto_advance: "no" } })
   assert.match((await c.tick(NOW, 2)).stderr, /board.auto_advance/)
 })

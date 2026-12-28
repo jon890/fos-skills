@@ -69,7 +69,7 @@ export function livePathOr<T extends string | null | undefined>(path: T): T {
 }
 
 // 경로가 가리키는 저장소의 폴더를 지금 정하지 못하는지
-function unsettled(path: string): boolean {
+export function unsettled(path: string): boolean {
   const parts = path.split(sep)
   return parts.some((segment, i) => {
     if (i === 0 || !isWorkFolderName(segment)) return false

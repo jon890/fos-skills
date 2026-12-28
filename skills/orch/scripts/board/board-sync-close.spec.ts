@@ -67,7 +67,7 @@ const BRANCHES: Branch[] = [
     rows: [
       { left: "", closes: true },
       { left: "이미 끝난 wait 단계", closes: true, more: [step("2. [wait: 사용자 확인] 답", true)] },
-      { left: "이번 틱에 끝나는 시각 wait 단계", closes: false, more: [step(`2. ${DUE_WAIT}`, false)] },
+      { left: "이번 틱에 표시를 떼는 시각 wait 단계", closes: false, more: [step(`2. ${DUE_WAIT}`, false)] },
       { left: "남은 일 줄", closes: true, more: [NOTE] },
       { left: "작업 중 리뷰 worker", closes: true, item: { workers: [worker("review", "r", "d1")] } },
       { left: "번호 없는 다음 할 일", closes: true, item: { next: [step("비용 확인", false)] } },
@@ -82,7 +82,7 @@ const BRANCHES: Branch[] = [
     rows: [
       { left: "", closes: true },
       { left: "일반 단계", closes: false, more: [step("3. 확인", false)] },
-      { left: "이번 틱에 끝나는 시각 wait 단계", closes: false, more: [step(`3. ${DUE_WAIT}`, false)] },
+      { left: "이번 틱에 표시를 떼는 시각 wait 단계", closes: false, more: [step(`3. ${DUE_WAIT}`, false)] },
       { left: "남은 일 줄", closes: true, more: [NOTE] },
       { left: "열린 PR", closes: true, ...openPr },
       request,
@@ -96,7 +96,7 @@ const BRANCHES: Branch[] = [
     rows: [
       { left: "", closes: true },
       { left: "일반 단계", closes: false, more: [step("2. 확인", false)] },
-      { left: "이번 틱에 끝나는 시각 wait 단계", closes: true, more: [step(`2. ${DUE_WAIT}`, false)] },
+      { left: "이번 틱에 표시를 떼는 시각 wait 단계", closes: false, more: [step(`2. ${DUE_WAIT}`, false)] },
       { left: "남은 일 줄", closes: true, more: [NOTE] },
       { left: "열린 PR", closes: true, ...openPr },
       { left: "PR 이 있는 일의 머지", closes: false, args: ["--worker-steps", '{"d1":{"steps":[1],"noPr":false}}'] },
@@ -233,7 +233,7 @@ const BRANCHES: Branch[] = [
     rows: [
       { left: "", closes: true },
       { left: "일반 단계", closes: false, more: [step("2. 확인", false)] },
-      { left: "이번 틱에 끝나는 시각 wait 단계", closes: false, more: [step(`2. ${DUE_WAIT}`, false)] },
+      { left: "이번 틱에 표시를 떼는 시각 wait 단계", closes: false, more: [step(`2. ${DUE_WAIT}`, false)] },
       { left: "남은 일 줄", closes: true, more: [NOTE] },
       { left: "작업 중 worker", closes: true, item: alive },
       { left: "같은 업무의 다른 PR", closes: false, states: { open: [{ number: 9, title: "[P-1] 뒤 PR" }] } },

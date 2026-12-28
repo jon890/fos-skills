@@ -12,6 +12,8 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# 결과를 모으는 job 을 따로 두지 않는다. 4초짜리 job 이 앞 job 이 모두 끝난 뒤 runner 를 다시 기다려 가운데값 149초, 길면 437초를 더 썼다(2026-12-28 실행 14건).
+# 머지 게이트의 필수 검사(orch 설정 queue.required)는 shard 와 Checks 의 이름을 모두 적는다. job 이름이나 shard 수를 바꾸면 그 설정도 함께 바꾼다
 jobs:
   shard:
     # 테스트는 CPU 를 다 쓰는 일이라(동시 실행 수를 4에서 8로 늘려도 빨라지지 않았다, 2026-11-20 측정) job 을 나눠 runner 를 늘린다.
@@ -113,12 +115,3 @@ jobs:
           path: ${{ runner.temp }}/run-tests/tsc.log
           if-no-files-found: warn
           retention-days: 7
-  tests:
-    # 모든 shard 와 checks 가 통과해야 통과다. 머지 게이트의 필수 검사(queue.required)가 보는 이름 Tests 는 이 job 이 갖는다
-    name: Tests
-    needs: [shard, checks]
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check all shards and checks passed
-        run: test "${{ needs.shard.result }}" = success && test "${{ needs.checks.result }}" = success
