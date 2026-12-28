@@ -43,7 +43,6 @@ let clock: number
 let diffGit: Runner | undefined
 let queues: QueueCall[]
 let orcaCalls: string[][]
-let threadCalls: string[]
 
 beforeEach(() => {
   tmp = realpathSync(mkdtempSync(join(tmpdir(), "orch-loop-auto-merge-")))
@@ -69,7 +68,6 @@ beforeEach(() => {
   diffGit = undefined
   queues = []
   orcaCalls = []
-  threadCalls = []
   github([])
   memoryLoopRepo(git, repo, { "db/api/V2__a.sql": "select 1;\n" })
   config()
@@ -141,13 +139,14 @@ function restFiles(count: number, hidden: string): string {
 
 // 이번 실행의 GitHub 메모리 모델 명세. views 는 PR 마다의 pr view 사실, open 은 마이그레이션을 보는 pr list 의 답, rules 는 main 의 필수 체크나 규칙 조회 실패다.
 // failView 는 pr view 가 실패하는 PR 이다. botReview 는 봇 리뷰 GraphQL 의 pullRequest 노드, state 는 더할 메모리 상태(저장소 주소, 파일 목록)다.
-// 명세는 루프를 부를 때 쓴다. 스레드 수는 그때의 threads-<PR> 파일(없으면 0)이다
+// 명세는 루프를 부를 때 쓴다. 스레드 수는 그때의 threads-<PR> 파일(없으면 0)이고, threadsFailure 는 첫 스레드 조회의 실패다
 type GithubOpts = {
   views?: Record<number, Json>
   open?: Json[]
   rules?: string[] | MemoryFailure
   botReview?: Json
   failView?: number
+  threadsFailure?: MemoryFailure
   // 독립 검증을 고르지 않은 채 둘 PR 번호
   unchosen?: number[]
   state?: Partial<MemoryState>
@@ -206,6 +205,7 @@ function writeGithub(): void {
     },
     failures: {
       ...(failed ? { "repos.requiredChecks": [opts.rules as MemoryFailure] } : {}),
+      ...(opts.threadsFailure ? { "pulls.unresolvedThreads": [opts.threadsFailure] } : {}),
       ...(opts.failView ? { "pulls.view": [{ kind: "exit", code: 1, stderr: "HTTP 502\n" }], "pulls.viewJson": [{ kind: "exit", code: 1, stderr: "HTTP 502\n" }] } : {}),
     },
     lists: [
@@ -225,8 +225,6 @@ type TickSetup = {
   env?: NodeJS.ProcessEnv
   queueRunning?: boolean
   queueOutput?: string
-  threadsOffline?: boolean
-  threadsFail?: string
 }
 
 async function loop(extra: TickSetup = {}, targetRepo = repo): Promise<{ status: number; output: string }> {
@@ -266,15 +264,6 @@ async function loop(extra: TickSetup = {}, targetRepo = repo): Promise<{ status:
             if (action === "send" && existsSync(join(tmp, "send-fail"))) return result(1, "", "offline\n")
             const response = action === "send" ? { message: { id: "notice" } } : action === "worker-list" ? { workers: [], page: {} } : ["check", "inbox"].includes(action) ? { messages: [] } : {}
             return result(0, `${JSON.stringify({ ok: true, result: response })}\n`)
-          },
-          extra: (argv, opts) => {
-            if (argv[0] !== "bash" || argv[1] !== "-c" || argv[2] !== THREADS) return undefined
-            const pr = String(opts.env?.PR)
-            threadCalls.push(pr)
-            if (extra.threadsOffline) return result(1, "", "Post https://api.github.com/graphql: dial tcp: connect: network is unreachable\n")
-            if (extra.threadsFail === pr) return result(3, "", "boom\n")
-            const file = join(tmp, `threads-${pr}`)
-            return result(0, existsSync(file) ? readFileSync(file, "utf8") : "0\n")
           },
         }),
       ),
@@ -450,20 +439,21 @@ describe("대상 고르기", () => {
         .filter((row) => String(row.text).startsWith("auto-merge: "))
         .map((row) => String(row.text))
     spec("specs", "spec-a.md", ["feat-1", "feat-2"])
-    writeFileSync(join(tmp, "threads-1"), "abc\n")
-    github([pr(1), pr(2)])
-    await once({ threadsFail: "2" })
-    assert.deepEqual(autoErrors(), ["auto-merge: #1 의 미해결 스레드를 읽지 못했다(종료 코드 0): abc; #2 의 미해결 스레드를 읽지 못했다(종료 코드 3): boom"])
+    writeFileSync(join(tmp, "threads-2"), "abc\n")
+    github([pr(1), pr(2)], { threadsFailure: { kind: "exit", code: 3, stderr: "boom\n" } })
+    await once()
+    assert.deepEqual(autoErrors(), ["auto-merge: #1 의 미해결 스레드를 읽지 못했다(종료 코드 3): boom; #2 의 미해결 스레드를 읽지 못했다(종료 코드 0): abc"])
     assert.deepEqual(queues, [])
   })
 
   test("스레드 조회에서 연결이 끊기면 뒤 PR 의 스레드와 리뷰를 조회하지 않는다", async () => {
     spec("specs", "spec-a.md", ["feat-1", "feat-2"])
-    github([pr(1), pr(2)])
-    const output = await once({
-      threadsOffline: true,
-    })
-    assert.deepEqual(threadCalls, ["1"])
+    github([pr(1), pr(2)], { threadsFailure: { kind: "exit", stderr: "Post https://api.github.com/graphql: dial tcp: connect: network is unreachable\n" } })
+    const output = await once()
+    assert.deepEqual(
+      portCalls("pulls.unresolvedThreads").map((call) => (call.args[1] as { number: number }).number),
+      [1],
+    )
     assert.match(output, /^LOOP-GH-OFFLINE all \d+$/m)
     assert.equal(portCalls("pulls.view").length + portCalls("pulls.viewJson").length, 0)
     assert.deepEqual(queues, [])
@@ -1408,14 +1398,13 @@ describe("독립 검증", () => {
     // 단계를 빼고 돌린 틱에서 잰 호출이다
     assert.deepEqual(
       memoryCalls(env.GITHUB_MEMORY_CALLS!).map((call) => call.method),
-      ["pulls.list", "repos.currentUser", "repos.requiredChecks", "pulls.viewJson", "pulls.list"],
+      ["pulls.list", "repos.currentUser", "repos.requiredChecks", "pulls.unresolvedThreads", "pulls.viewJson", "pulls.list"],
     )
     assert.deepEqual(
       // 터미널 목록은 앞서 돈 테스트에 따라 부르지 않기도 해서 뺀다
       orcaCalls.map((args) => args.slice(0, 2).join(" ")).filter((name) => name !== "terminal list"),
       ["orchestration run-current", "orchestration worker-list", ...Array(3).fill("orchestration check"), "worktree ps", "repo list", "orchestration send"],
     )
-    assert.equal(threadCalls.length, 1)
   })
 
   test("독립 검증을 고르지 않은 worker 의 PR 은 다른 조건이 모두 맞아도 걸지 않고, 고르면 그 뒤에 커밋이 붙어도 건다", async () => {
