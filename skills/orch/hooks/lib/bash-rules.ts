@@ -133,7 +133,7 @@ const approvalConfig = () => createRequire(import.meta.url)("./approval-config.t
 // 머신이나 저장소의 설정에 approval 절이 있을 수 있는가. 대부분 없으므로 설정 모듈을 불러오기 전에 파일만 본다. 읽지 못한 파일은 규칙이 이유를 알리게 참으로 둔다
 function mayNeedApproval(cwd: string): boolean {
   if (process.env.ORCH_DIR) return true
-  const folders = [cwd, process.env.CLAUDE_PROJECT_DIR].filter((dir) => dir !== undefined && dir !== "")
+  const folders = [cwd, process.env.CLAUDE_PROJECT_DIR ?? ""].filter(Boolean)
   return [machineConfigPath(), ...folders.map((dir) => configFileOf(realpathSync(dir)))].some((file) => {
     if (file === null) return false
     try {
