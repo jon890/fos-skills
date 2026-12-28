@@ -2,6 +2,7 @@
 // 답에서 값이 줄바꿈으로 나뉘거나 대소문자가 바뀌어 올 수 있어 글자 사이의 줄바꿈을 건너뛰고 대소문자를 구분하지 않고 찾는다
 
 import { isObject } from "../../core/json.ts"
+import { SECRET_PATTERNS } from "../../core/knowledge-secrets.ts"
 
 const escape = (char: string) => char.replace(/[\\^$.*+?()[\]{}|/]/, "\\$&")
 
@@ -39,6 +40,31 @@ export function redactIdentifiers(text: string, digits = false): string {
   return text.replace(ASSIGNED, "$1[식별자]").replace(NAMED, (found) => (digits && !/\d/.test(found) ? found : "[식별자]"))
 }
 
+// 토큰, 비밀번호, 인증 헤더의 꼴. 값만 가리면 남는 조각이 생길 수 있어 칸을 통째로 버린다. 메일은 redactAddresses 가 가린다.
+// 지식 후보 검사의 동작을 바꾸지 않도록 그 목록에 없는 꼴은 여기에만 둔다
+const SECRETS = [
+  ...SECRET_PATTERNS.filter(({ name }) => name !== "email").map(({ pattern }) => pattern),
+  /\bbearer\s+[\w.~+/=-]{8,}/i,
+  /authorization\\?["']?\s*[:=]\s*\S/i,
+  /(?:api|access|private)[_-]?key\\?["']?\s*[:=]\s*\S/i,
+]
+// 줄바꿈을 없앤 글에서는 토큰이 앞뒤 낱말과 붙으므로 낱말 경계 없이 찾는다
+const SPLIT_SECRETS = [/(?:gh[oprsu]_|github_pat_)\w{16}/, /AKIA[A-Z0-9]{16}/, /xox[abpr]-[\w-]{8}/, /eyJ[\w-]+\.[\w-]+\.[\w-]+/]
+
+function hasSecret(text: string): boolean {
+  const joined = text.replace(/[ \t]*\n\s*/g, "")
+  return SECRETS.some((pattern) => pattern.test(text) || pattern.test(joined)) || SPLIT_SECRETS.some((pattern) => pattern.test(joined))
+}
+
+// 경로와 주소 안에서 식별자를 먼저 가린 자리는 그 주소의 일부로 읽는다
+const PART = "(?:\\[식별자\\]|[^\\s\"'`)\\]])"
+
+const DOMAIN = new RegExp(
+  String.raw`(?:(?<![\w.-])|\*\.|(?<![\w-])\.(?!env\.))(?:www\.\S+|(?:[\w-]{1,63}\.){1,8}(?:com|net|org|io|ai|dev|app|kr|co|corp|internal|local|lan|intra)(?![\w-]|\.[a-z])(?::\d+)?(?:\/${PART}*)?)`,
+  "gi",
+)
+const LOCAL_PATH = new RegExp(String.raw`(?<![\w.])(?:~|\/(?:Users|home|root|private|var\/folders|Volumes|workspace))\/${PART}*`, "g")
+
 function redactAddresses(text: string): string {
   return (
     text
@@ -46,12 +72,9 @@ function redactAddresses(text: string): string {
       // 끝이 글자인 도메인만 메일이다. typescript@5.4.2 같은 버전 표기는 남긴다
       .replace(/[\w.+-]{1,64}@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}/gi, "[메일]")
       // `*.` 와 `.` 로 시작하는 도메인도 가린다. `.env.local` 같은 파일 이름은 남긴다
-      .replace(
-        /(?:(?<![\w.-])|\*\.|(?<![\w-])\.(?!env\.))(?:www\.\S+|(?:[\w-]{1,63}\.){1,8}(?:com|net|org|io|ai|dev|app|kr|co|corp|internal|local|lan|intra)(?![\w-]|\.[a-z])(?::\d+)?(?:\/[^\s)\]"'`]*)?)/gi,
-        "[주소]",
-      )
+      .replace(DOMAIN, "[주소]")
       .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, "[주소]")
-      .replace(/(?<![\w.])(?:~|\/(?:Users|home))\/[^\s"'`)\]]*/g, "[경로]")
+      .replace(LOCAL_PATH, "[경로]")
   )
 }
 
@@ -70,8 +93,10 @@ function publicText(value: unknown, privateValues: (string | undefined)[], limit
   const raw = Array.isArray(value) && value.every((item) => typeof item === "string") ? value.join("\n") : value
   if (typeof raw !== "string" || raw.length > INPUT_LIMIT) return undefined
   // 보이지 않는 글자를 먼저 빼야 그 글자로 끊은 값이 남지 않는다
-  const plain = raw.replace(/\r\n?|[\u2028\u2029]/g, "\n").replace(/(?![\n\t])[\p{Cc}\p{Cf}]/gu, "")
-  const hidden = redactIdentifiers(redactAddresses(redactValues(plain, privateValues)), true)
+  const plain = raw.replace(/\r\n?|[\u2028\u2029]/g, "\n").replace(/(?![\n\t])[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, "")
+  if (hasSecret(plain)) return undefined
+  // 주소를 먼저 가리면 줄바꿈으로 나뉜 세션 주소의 뒤 조각이 남는다
+  const hidden = redactAddresses(redactIdentifiers(redactValues(plain, privateValues), true))
   const text = inert(hidden).trim()
   return text ? Array.from(text).slice(0, limit).join("").trimEnd() : undefined
 }

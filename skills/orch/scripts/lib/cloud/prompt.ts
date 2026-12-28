@@ -267,7 +267,7 @@ export function codexPrompt(input: Pick<PromptInput, "id" | "title" | "meta" | "
     "기존 의존성을 설치할 때 쓴 lockfile과 시작 커밋의 lockfile이 다르거나 일치하는지 확인할 수 없으면 저장소의 설치 명령으로 다시 설치한다. 설치 실패로 검사를 돌릴 수 없으면 중단한다.",
     `다음 경로 안에서만 고친다. ${JSON.stringify(meta.paths)}`,
     "검사를 통과하면 커밋하고 지정한 브랜치만 강제 옵션 없이 push한다. PR과 댓글은 만들지 않는다. 결정을 대신 내리지 않는다.",
-    `마지막 답은 JSON 하나다. 완료는 ${JSON.stringify({ id, branch: meta.branch, result: "done", head: "push한 전체 커밋 해시", title: "PR 제목", summary: "무엇을 왜 바꿨는지", checks: "확인한 방법과 결과" })}, 결정 필요는 result를 decision, 중단은 stopped로 바꾸고 head, title, summary, checks를 뺀다. decision과 stopped에는 환경 값, 계정, 스레드 식별자를 빼고 한 문장으로 이유를 reason에 적는다. title, summary, checks는 PR에 그대로 공개되므로 한국어로 쓰고 환경 값, 계정, 스레드 식별자, 주소, 컴퓨터의 경로를 적지 않는다.`,
+    `마지막 답은 JSON 하나다. 완료는 ${JSON.stringify({ id, branch: meta.branch, result: "done", head: "push한 전체 커밋 해시", title: "PR 제목", summary: "무엇을 왜 바꿨는지", checks: "확인한 방법과 결과" })}, 결정 필요는 result를 decision, 중단은 stopped로 바꾸고 head, title, summary, checks를 뺀다. decision과 stopped에는 환경 값, 계정, 스레드 식별자를 빼고 한 문장으로 이유를 reason에 적는다. title, summary, checks는 PR에 그대로 공개되므로 한국어로 쓰고 환경 값, 계정, 스레드 식별자, 주소, 컴퓨터의 경로, 토큰, 비밀번호, 인증 헤더를 적지 않는다.`,
     ...(stage && docs ? [codexStageLines(meta, docs)] : []),
     cloudRules(common, stage !== null, true),
     title,

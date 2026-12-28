@@ -932,6 +932,7 @@ function fakeCodex(code: number, stderr: string) {
 
 for (const [name, code, stderr, attempts] of [
   ["CLI 가 모르는 인자라고 거절하면 세션이 없어 다시 시작하고", 2, "error: unexpected argument '--effort' found\n\nUsage: codex exec\n", 3],
+  ["같은 글이어도 종료 코드가 1 이면 요청 전 거절로 보지 않아 다시 시작하지 않고", 1, "error: unexpected argument '--effort' found\n", 1],
   ["서버가 요청을 받았는지 모르면 다시 시작하지 않고", 1, "Error: thread/start failed: gRPC failed; request outcome may be unknown: fixture\n", 1],
 ] as const)
   test(`Codex 전용 작업에서 ${name} 자리를 두 번 잡지 않는다`, async () => {

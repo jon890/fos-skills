@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
-import { mkdirSync } from "node:fs"
+import { mkdirSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
 import { afterEach, beforeEach } from "node:test"
 import { test } from "../../../tests/helpers/lock-test.ts"
 import { cloudRow, cloudWorld, cloudSpec, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
@@ -254,6 +255,28 @@ test("시작한 뒤 지시서에 Draft 로 남길 이유가 적히면 Ready PR �
   cloudSpec(world.repo, "a", { lines: ["cloud: true", "merge: { draft: 배포 뒤에 연다 }"] })
   await tick()
   assert.deepEqual([requests, row().codex?.handoff], [0, "PR 생성 허락 또는 지시서 확인 실패"])
+})
+
+test("사용자의 비공개 낱말이 든 제목과 설명은 PR 에 싣지 않고 낱말도 남기지 않는다", async () => {
+  const words = join(world.root, "private-words.txt")
+  writeFileSync(words, "secretproject\n")
+  const before = process.env.ORCH_PRIVATE_WORDS
+  process.env.ORCH_PRIVATE_WORDS = words
+  try {
+    updateCloudRecord(world.repo, "a", (r) => void (r.codex!.text = { title: "SecretProject 를 고친다", summary: "secret\nproject 에 맞췄다", checks: "테스트 통과" }))
+    let made: { title: string; body: string } | undefined
+    world.github.pulls.create = (_ref, input) => {
+      made = input as { title: string; body: string }
+      return { ok: false }
+    }
+    await tick()
+    assert.equal(made?.title, "a 작업")
+    assert.match(made!.body, /클라우드의 답에 변경 설명이 없습니다\.[\s\S]*> 테스트 통과/)
+    assert.doesNotMatch(made!.title + made!.body, /secret\s*project/i)
+  } finally {
+    if (before === undefined) delete process.env.ORCH_PRIVATE_WORDS
+    else process.env.ORCH_PRIVATE_WORDS = before
+  }
 })
 
 test("보드에 이슈가 연결된 작업의 PR 본문에는 머지 검사가 보는 이슈 줄이 들어간다", async () => {

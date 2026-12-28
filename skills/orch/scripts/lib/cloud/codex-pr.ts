@@ -2,6 +2,7 @@
 import { isObject } from "../../core/json.ts"
 import { repoIdentity } from "../distribution/multi-mac-policy.ts"
 import { git } from "../git.ts"
+import { matchedEntry, readPrivateWords } from "../private-words.ts"
 import { ghRepoFacts } from "../github/gh.ts"
 import { github } from "../github/port.ts"
 import { withOwnerLock } from "../owner-lock.ts"
@@ -73,15 +74,25 @@ function issueLine(repo: string, row: CloudRecord): string[] {
   }
 }
 
+// 사용자의 비공개 낱말이 든 칸은 넣지 않는다. 줄바꿈으로 나뉜 낱말도 본다. 낱말은 어디에도 출력하지 않는다
+function withoutPrivate() {
+  const words = readPrivateWords()
+  return (text: string | undefined) => (text !== undefined && [text, text.replace(/\s*\n\s*/g, "")].every((one) => matchedEntry(one, words) === null) ? text : undefined)
+}
+
 function create(repo: string, row: CloudRecord) {
   const c = row.codex!
-  const { title, summary, checks } = c.text ?? {}
+  const shared = withoutPrivate()
+  const summary = shared(c.text?.summary)
+  const checks = shared(c.text?.checks)
+  const specTitle = shared(row.title)
+  const title = shared(c.text?.title) ?? specTitle ?? "Codex 클라우드 작업"
   const body = [
     cloudMark(row.id),
     "",
     "## 배경",
-    row.title,
-    ...issueLine(repo, row),
+    specTitle ?? "지시서 제목은 넣지 않았습니다.",
+    ...issueLine(repo, row).filter((line) => shared(line) !== undefined),
     "",
     "## 변경",
     `Codex 클라우드에서 작업한 \`${row.branch}\` 브랜치를 \`${row.base}\`에 반영합니다.`,
@@ -93,7 +104,7 @@ function create(repo: string, row: CloudRecord) {
     "",
     `맥에서 시작 커밋 ${c.start}과 원격 작업 커밋 ${c.head}의 관계와 변경을 확인했습니다.`,
   ].join("\n")
-  github().pulls.create({ host: "github.com", slug: c.slug }, { head: row.branch, base: row.base!, title: title ?? row.title, body }, { cwd: repo })
+  github().pulls.create({ host: "github.com", slug: c.slug }, { head: row.branch, base: row.base!, title, body }, { cwd: repo })
 }
 
 const io = { remoteHead, changed, find, permitted, create }
