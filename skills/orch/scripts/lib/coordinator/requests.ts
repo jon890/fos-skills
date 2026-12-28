@@ -50,7 +50,16 @@ export type { PrEvidence, RequestRecord, RequestResult } from "./request.schema.
 export type KnowledgeInput = { mode: "person"; ids: string[]; none: string | null } | { mode: "auto" }
 // knowledge 는 모든 동작에서 필수 칸이다. 받음, 보류, 거절은 읽지 않지만 부르는 쪽이 닫기에서 빠뜨리지 않게 기본값을 두지 않는다
 // direct 는 PR 마무리(finish-pr)를 거치지 않은 PR 의 머지 근거다. 완료할 때만 기록하고, 거절되면 남기지 않는다
-type Completion = { scopeVersion?: number; result?: RequestResult; deploymentRequired?: boolean; direct?: PrEvidence[]; knowledge: KnowledgeInput }
+// redeployed 는 뒤에 성공한 배포 실행으로 확인해 success 로 바꿀 근거, deployNotes 는 바꾸지 못한 까닭이다(request/orch-request.ts)
+type Completion = {
+  scopeVersion?: number
+  result?: RequestResult
+  deploymentRequired?: boolean
+  direct?: PrEvidence[]
+  redeployed?: PrEvidence[]
+  deployNotes?: string[]
+  knowledge: KnowledgeInput
+}
 
 export const SOURCE = "orch-request"
 
@@ -645,7 +654,13 @@ function answerLocked(repo: string, number: number, action: RequestAction, reaso
   // 조회하는 사이 마무리가 기록한 근거가 있으면 그것을 쓴다
   const known = stored.pr_evidence ?? []
   const direct = (given.direct ?? []).filter((pr) => !known.some((row) => row.url === pr.url))
-  const record = direct.length ? { ...stored, pr_evidence: [...known, ...direct] } : stored
+  // 같은 머지 커밋의 근거만 바꾼다. 조회하는 사이 마무리가 success 를 기록했으면 그것을 둔다
+  const later = new Map((given.redeployed ?? []).map((pr) => [pr.url, pr]))
+  const rows = [...known, ...direct].map((pr) => {
+    const verified = later.get(pr.url)
+    return verified && verified.merge_commit === pr.merge_commit && pr.deployment !== "success" ? verified : pr
+  })
+  const record = rows.length ? { ...stored, pr_evidence: rows } : stored
   const completion = { ...given, result: countedResult(record, given.result) }
   const next = nextRequestState(record.state, action)
   if (next === null) return { ok: false, code: 3, line: isClosed(record.state) ? `REQUEST-CLOSED ${record.id} ${record.state}` : `REQUEST-REFUSED ${record.id} ${record.state} ${action}` }
@@ -1049,10 +1064,12 @@ function completionProblem(record: RequestRecord, action: RequestAction, complet
   const scopeIssue = scopeCompletionProblem(record, scopeVersion, action === "done")
   if (scopeIssue) return scopeIssue
   const problem = (code: string) => completionRefusal(record, code)
-  const evidence = resultFromEvidence(completionEvidence(record, scope))
+  const counted = completionEvidence(record, scope)
+  const evidence = resultFromEvidence(counted)
+  const unconfirmed = (given: RequestResult) => unconfirmedRefusal(record, action, given, counted, deploymentRequired, completion.deployNotes ?? [])
   if (action === "fail")
     return result && (result.merged_prs.some((url) => !evidence.merged_prs.includes(url)) || (result.deployment !== "unknown" && result.deployment !== evidence.deployment))
-      ? problem("REQUEST-RESULT-UNCONFIRMED")
+      ? unconfirmed(result)
       : null
   if (record.pr_evidence?.length && !evidence.merged_prs.length) return allIgnoredRefusal(record)
   if (!result || (!result.merged_prs.length && !result.summary)) return problem("REQUEST-RESULT-REQUIRED")
@@ -1063,9 +1080,51 @@ function completionProblem(record: RequestRecord, action: RequestAction, complet
     result.deployment !== evidence.deployment ||
     (deploymentRequired && result.merged_prs.length > 0 && result.deployment !== "success")
   ) {
-    return problem("REQUEST-RESULT-UNCONFIRMED")
+    return unconfirmed(result)
   }
   return null
+}
+
+// 결과가 기록한 근거와 다르다. 어긋난 칸과 다음에 할 일을 한 줄에 담는다. required 를 모르는 마무리 경로는 배포가 필요한지를 적지 않는다
+function unconfirmedRefusal(
+  record: RequestRecord,
+  action: "done" | "fail",
+  result: RequestResult,
+  rows: PrEvidence[],
+  required: boolean | undefined,
+  notes: string[],
+): Extract<AnswerResult, { ok: false }> {
+  const recorded = resultFromEvidence(rows)
+  // 마무리 경로의 결과는 기록에서 만든 것이라 `받은 값` 을 적지 않는다. fail 은 배포 설정을 읽지 않는다
+  const answered = required !== undefined
+  // fail 은 기록한 PR 을 다 적지 않아도 된다
+  const missing = action === "done" ? recorded.merged_prs.filter((url) => !result.merged_prs.includes(url)) : []
+  const extra = result.merged_prs.filter((url) => !recorded.merged_prs.includes(url))
+  const repeated = action === "done" && !missing.length && !extra.length && result.merged_prs.length !== recorded.merged_prs.length
+  const deploy =
+    action === "fail"
+      ? result.deployment !== "unknown" && result.deployment !== recorded.deployment
+      : result.deployment === "unknown" || result.deployment !== recorded.deployment || (required === true && result.merged_prs.length > 0 && result.deployment !== "success")
+  const pending = rows.filter((pr) => pr.deployment !== "success").map((pr) => `${pr.url} ${pr.deploy_verdict ?? pr.deployment}`)
+  const cells = [
+    missing.length ? `빠진 PR ${missing.join(", ")}` : "",
+    extra.length ? `남는 PR ${extra.join(", ")}` : "",
+    repeated ? "merged_prs 에 같은 PR 이 겹친다" : "",
+    deploy ? `배포 기록 ${recorded.deployment}${pending.length ? `(${pending.join(", ")})` : ""}${answered ? `, 받은 값 ${result.deployment}` : ""}` : "",
+    deploy && answered && action === "done" ? (required ? "배포가 필요한 저장소다" : "배포가 필요 없는 저장소다") : "",
+    ...(deploy ? notes : []),
+  ].filter(Boolean)
+  const steps: string[] = []
+  if (missing.length || extra.length || repeated) steps.push("merged_prs 에는 머지를 확인한 이 저장소의 PR 을 한 번씩 모두 적고, 다른 저장소의 PR 은 summary 에 적는다")
+  if (deploy && (rows.length || !extra.length)) {
+    const fail = `\`${orchWord()} request fail ${record.id} --repo ${shQuote(record.repo)}\``
+    if (action === "fail") steps.push(`fail 의 deployment 에는 unknown 이나 기록한 값 ${recorded.deployment} 을 적는다`)
+    else if (recorded.deployment === "success") steps.push("deployment 를 success 로 적는다")
+    else if (recorded.deployment === "not_required" && !required) steps.push("deployment 를 not_required 로 적는다")
+    else steps.push(`머지 커밋이 든 성공한 배포 실행의 주소를 summary 에 적고 deployment 를 success 로 다시 부른다. 배포를 확인하지 못했으면 ${fail} 로 남긴다`)
+  }
+  const line = `REQUEST-RESULT-UNCONFIRMED ${record.id} ${cells.join(" · ")}`
+  return { ok: false, code: 3, line: withNext(line, steps.join(". ") || null) }
 }
 
 const NO_EVIDENCE = "연결된 PR의 머지 근거가 없다"
