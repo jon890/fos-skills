@@ -41,6 +41,7 @@
 | [codex-cap.ts](../../../../skills/orch/scripts/lib/accounts/codex-cap.ts) | 컴퓨터에서 함께 쓰는 Codex 주간 사용량을 읽어 두고, 지금 Codex 를 써도 되는지 답한다. 비교는 model-limits.ts 에 맡긴다 |
 | [루프의 codex-cap.ts](../../../../skills/orch/scripts/loop/steps/codex-cap.ts) | 상한을 알리고, 도는 worker 를 다른 제공자로 바꾼다. 할 일을 보내다 거절된 worker 는 [codex-cap-refused.ts](../../../../skills/orch/scripts/loop/steps/codex-cap-refused.ts) 가 같은 방법으로 바꾼다 |
 | [block-codex-exec.ts](../../../../skills/orch/hooks/block-codex-exec.ts) | worker 셸의 `codex` 호출을 막는다 |
+| [block-codex-wake.ts](../../../../skills/orch/hooks/block-codex-wake.ts) | Orca 로 직접 Codex worker 에게 보내는 글을 막는다 |
 | [stalls.ts](../../../../skills/orch/scripts/loop/steps/stalls.ts), [worker-limited.ts](../../../../skills/orch/scripts/lib/worker/worker-limited.ts) | 실행 중 한도를 감지하고 확인 알림의 시각을 둔다 |
 | [relaunch-worker.ts](../../../../skills/orch/scripts/worker/relaunch-worker.ts) | 다른 조합으로 같은 Task 를 다시 띄운다 |
 | [resume-worker.ts](../../../../skills/orch/scripts/worker/resume-worker.ts) | 앞 대화를 이어 띄우는 코디네이터 쪽 명령이다 |
@@ -79,7 +80,10 @@ relaunch 로 뜬 새 worker 는 앞 대화를 모른다. 어디부터 이어 할
 - 루프는 9분, 명령과 훅은 30분 안의 값이면 다시 읽지 않는다. 여러 루프가 돌아도 시각을 먼저 적은 하나만 읽는다.
 - 세션 기록과 Orca 조회 가운데 같은 주기의 더 큰 주간 사용량을 쓴다. 세션 기록은 첫 턴만 읽어 도는 worker 가 쓴 양을 놓치기 때문이다.
 - 띄우기도 이 값을 함께 본다. 루프가 멈춘 worker 를 띄우기가 다시 Codex 로 띄우지 않게 하려는 것이다.
-- 이번에 읽지 못해 앞 값을 쓰는 틱에는 도는 worker 를 바꾸지 않는다. 메시지 거절에는 30분 안의 앞 값을 쓴다.
+- 같은 계정의 같은 주기에서는 앞 값과 새 값 가운데 큰 값을 남긴다. 새로 읽은 값이 낮아도 상한이 풀리지 않는다.
+- Orca 의 값 없이 세션 기록만 읽었으면 읽지 못한 것으로 둔다. 세션 기록이 상한에 이르렀으면 그 값은 쓴다.
+- 한 번 상한에 이르렀으면 그 뒤 읽지 못해도 초기화 시각까지 막고, 도는 worker 도 바꾼다. 설정 파일을 읽지 못하면 마지막으로 확인한 상한을 쓴다.
+- 상한 아래였다가 읽지 못하면 30분 안의 앞 값을 쓰고, 그 뒤에는 모르는 것으로 보아 막지 않는다.
 
 **Grok.** `grok usage --json` 을 먼저, 안 되면 결제 API 를 읽는다. 형식은 [저장 모델](../../../data-schema.md#grok-요금제-한도)이 원본이다. 로그인 갱신은 Grok CLI 가 맡는다.
 
@@ -185,8 +189,8 @@ Claude 와 Codex 가 같은 코드를 쓴다. 환경을 읽는 `ps -E` 는 macOS
 
 상한에 이른 worker 바꾸기:
 
-- relaunch 가 띄우기 전 검사에서 거절하면 옛 worker 가 그대로 남아 Codex 를 계속 쓴다. 그래서 루프가 `worker-stop` 으로 멈춘다. 정리가 워크트리를 가져가지 않게 보존 표시를 먼저 쓴다.
-- 옛 worker 를 정리한 뒤 실패하거나 멈추지 못하면 `CODEX-CAP-FAIL` 을 dispatch 마다 한 번 보내고 다음 틱에 다시 한다. 옛 dispatch 가 이미 끝났어도 보존 표시가 있는 동안 같은 relaunch 를 다시 부른다. 그 일에는 worker 가 없으므로 사용량이 상한 아래로 내려왔거나 설정을 지웠어도 부른다.
+- 바꿀 제공자가 없어 relaunch 가 거절하면 옛 worker 가 그대로 남아 Codex 를 계속 쓴다. 그래서 루프가 `worker-stop` 으로 멈춘다. Orca 조회 실패처럼 잠깐일 수 있는 거절은 다음 틱에 다시 하고, 세 번 이어지면 멈춘다. 정리가 워크트리를 가져가지 않게 보존 표시를 먼저 쓴다.
+- 옛 worker 를 정리한 뒤 실패하거나 멈추지 못하면 `CODEX-CAP-FAIL` 을 dispatch 마다 한 번 보내고 다음 틱에 다시 한다. 열두 번 실패하면 `CODEX-CAP-STOPPED` 로 알리고 그만둔다. 옛 dispatch 가 이미 끝났어도 보존 표시가 있는 동안 같은 relaunch 를 다시 부른다. 그 일에는 worker 가 없으므로 사용량이 상한 아래로 내려왔거나 설정을 지웠어도 부른다.
 - 루프가 보내지 못한 CI 실패와 충돌 알림은 각 단계가 다음 틱에 새 worker 에게 보낸다.
 
 이어 띄우기:
