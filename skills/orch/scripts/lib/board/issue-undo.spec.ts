@@ -263,6 +263,114 @@ test("보낸 글이 편집 기록에 끝내 보이지 않아 알림으로 끝났
   assert.deepEqual([got.code, w.body], [0, BODY], got.err)
 })
 
+// ---- 사람에게 낸 적이 없는 알림은 지우지도, 알렸다고 적지도 않는다 ----
+
+const HIDDEN = /지금 본문에 없을 수 있다/
+
+const twice = (w: World) => {
+  once(w, "before", "PATCH issue", () => edit(w, w.body + "\n덮인 글"))
+  once(w, "after", "PATCH issue", () => edit(w, w.body + "\n나중 글"))
+}
+
+// name 의 앞에서 프로세스가 죽는다. 그때의 기록 파일로 되돌려 놓는다
+async function dying(f: ClaimFixture, w: World, name: string, act: () => Promise<unknown>) {
+  let file = ""
+  let inner = w.live!.before
+  const stop = (got: string) => {
+    if (got === name && !file) {
+      file = readFileSync(CHECKS(f), "utf8")
+      w.dead = true
+      throw new Error("프로세스가 끊겼다")
+    }
+    inner?.(got)
+    // inner 가 한 번 하고 스스로를 지웠으면 다시 부르지 않는다
+    if (w.live!.before !== stop) [inner, w.live!.before] = [undefined, stop]
+  }
+  w.live!.before = stop
+  await act()
+  assert.ok(file)
+  writeFileSync(CHECKS(f), file)
+  w.dead = false
+  delete w.live!.before
+}
+
+// 메인 Run 이 없는 회차가 체크를 넣다 알림으로 끝난 기록. 본 사람이 없다
+async function alerted(extra: Partial<World> = {}) {
+  const f = started(fixture())
+  const w: World = { ...world(extra), live: { calls: [] } }
+  once(w, "before", "PATCH issue", () => edit(w, BODY + "\n덮인 글"))
+  once(w, "after", "PATCH issue", () => edit(w, DONE + "\n나중 글"))
+  await rounds(f, w)
+  const [record] = stored(f).records
+  assert.ok(record.alert && !record.alert.told)
+  w.live!.calls = []
+  return { f, w, undo: () => command(f, w, promptly, ["undo", record.id]) }
+}
+
+test("되돌리기가 알림을 적은 뒤 화면에 내기 전에 끊기면 다시 부를 때 그 알림을 내고, 그다음에야 지운다", async () => {
+  const { f, w, undo } = await checked()
+  twice(w)
+  await dying(f, w, "GET comment", undo)
+  assert.ok(stored(f).records[0].alert && !stored(f).records[0].alert!.told)
+  const got = await undo()
+  assert.match(got.out, HIDDEN)
+  assert.deepEqual([got.code, stored(f).records[0].state, stored(f).records[0].alert?.told], [0, "undone", true])
+  const last = await undo()
+  assert.doesNotMatch(last.out, HIDDEN)
+  assert.equal(stored(f).records[0].alert, undefined)
+})
+
+test("끊긴 되돌리기를 메인 Run 없는 회차가 이어 받아 알림을 남겨도 다시 부를 때 그 알림을 낸다", async () => {
+  const { f, w, undo } = await checked()
+  once(w, "before", "PATCH issue", () => edit(w, DONE + "\n덮인 글"))
+  await dying(f, w, "read body", undo)
+  edit(w, w.body + "\n나중 글")
+  await later(f, w)
+  assert.ok(stored(f).records[0].alert && !stored(f).records[0].alert!.told)
+  assert.match((await undo()).out, HIDDEN)
+})
+
+test("넣기가 남긴 알림을 본 사람이 없으면 되돌리기가 체크를 빼면서 그 알림도 낸다", async () => {
+  const { f, w, undo } = await alerted()
+  const got = await undo()
+  assert.deepEqual([got.code, w.body], [0, BODY + "\n나중 글"], got.err)
+  assert.match(got.out, /조건 1개의 체크를 뺐다/)
+  assert.match(got.out, HIDDEN)
+  assert.equal(stored(f).records[0].alert?.told, true)
+})
+
+test("되돌리기가 자기 알림을 남겨도 아무도 보지 못한 앞의 알림이 함께 나온다", async () => {
+  const { f, undo, w } = await alerted()
+  const first = stored(f).records[0].alert!.text
+  twice(w)
+  const got = await undo()
+  assert.equal(got.code, 1)
+  assert.ok(got.out.includes(first), got.out)
+  assert.equal(got.out.split("지금 본문에 없을 수 있다").length - 1, 2, got.out)
+})
+
+test("다른 쪽이 맡아 거절하거나 GitHub 를 읽지 못해도 본 적 없는 알림을 잃지 않는다", async () => {
+  const { f, w, undo } = await alerted()
+  w.dead = true
+  const failed = await undo().catch((e: Error) => ({ code: 1, out: "", err: e.message }))
+  assert.notEqual(failed.code, 0)
+  assert.equal(stored(f).records[0].alert?.told, undefined)
+  w.dead = false
+  w.comments.push({ id: 50, ...claimMarker("jon890", PEER) })
+  const got = await undo()
+  assert.deepEqual([got.code, w.live!.calls], [1, []])
+  assert.match(got.out, /되돌리지 않았다/)
+  assert.match(got.out, HIDDEN)
+  assert.equal(stored(f).records[0].alert?.told, true)
+})
+
+test("메인에 보냈지만 도착을 모르는 알림은 다시 보내지 않고, 되돌리기가 화면에 낸다", async () => {
+  const { f, w, undo } = await alerted({ run: "run_main", noticeFails: "unknown" })
+  await later(f, w)
+  assert.equal(w.notices.filter((one) => HIDDEN.test(one)).length, 1)
+  assert.match((await undo()).out, HIDDEN)
+})
+
 test("되돌리는 사이 사람이 조건의 글이나 설명을 고치면 실제로 뺀 수와 남은 조건을 알리고, 다시 불러도 알린다", async () => {
   const body = "- [ ] 하나\n- [ ] 둘"
   const all = body.replaceAll("[ ]", "[x]")

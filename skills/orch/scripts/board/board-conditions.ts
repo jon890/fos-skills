@@ -189,14 +189,15 @@ async function undo(repo: string, board: string, id: string): Promise<number> {
   const store = refreshStore(board, repo)
   store.init()
   const deadline = Date.now() + UNDO_MS
-  const { ok, lines } = await withRunDeadline(performance.now() + UNDO_MS, () =>
+  const ok = await withRunDeadline(performance.now() + UNDO_MS, () =>
     lockBefore(store.lock, deadline, async () => {
       const budget = refreshBudget(repo, store.dir, deadline, () => {}, undefined, undefined, true, undefined, undefined, true)
-      return await undoCheck({ repo, slug: at.repo, budget, canWrite: writeAccess(at.repo, budget), deadline, allowed: () => true }, readChecks(repo), id)
+      return await undoCheck({ repo, slug: at.repo, budget, canWrite: writeAccess(at.repo, budget), deadline, allowed: () => true }, readChecks(repo), id, (lines) => {
+        console.log(`BOARD-CONDITIONS-UNDO ${id}`)
+        for (const line of lines) console.log(line)
+      })
     }),
   )
-  console.log(`BOARD-CONDITIONS-UNDO ${id}`)
-  for (const line of lines) console.log(line)
   return ok ? 0 : 1
 }
 

@@ -137,6 +137,17 @@ async function sendBody(work: Work, record: CheckRecord, body: string, attempt: 
   save()
 }
 
+// 알림은 사람에게 낸 뒤에만 지운다. 지우는 자리는 모두 dropSeen 을, 새로 적는 자리는 addAlert 를 거친다. told 는 실제로 낸 자리(tellAlerts, undoCheck)만 적는다
+const unseen = ({ alert }: CheckRecord): boolean => !!alert && !alert.told
+
+const dropSeen = (record: CheckRecord): void => {
+  if (!unseen(record)) delete record.alert
+}
+
+const addAlert = (record: CheckRecord, text: string): void => {
+  record.alert = { text: unseen(record) ? `${record.alert!.text}. ${text}` : text }
+}
+
 // done 은 고쳤다, dropped 는 보내지 못했다, held 는 확실하지 않아 알릴 것을 남겼다, later 는 다음 회차에 다시 본다. texts 는 확인을 마친 뒤 실제로 바꾼 조건이다
 type Settled = { end: "done"; now: IssueBody; texts: string[] } | { end: "dropped" | "held" | "later"; now: IssueBody }
 
@@ -166,7 +177,7 @@ async function settle(work: Work, data: Checks, record: CheckRecord, hold: () =>
   const alert = (now: IssueBody, found?: Trace): Settled => {
     const human = found && "human" in found ? found.human : undefined
     const where = human ? `이슈의 편집 기록에서 ${kst(human.at)} 개정을` : "이슈의 최근 편집 기록을"
-    record.alert = { text: `이슈 본문을 고치는 사이 사람이 저장한 글이 지금 본문에 없을 수 있다. ${where} 확인한다` }
+    addAlert(record, `이슈 본문을 고치는 사이 사람이 저장한 글이 지금 본문에 없을 수 있다. ${where} 확인한다`)
     record.state = "done"
     // 사람이 바꾼 조건은 우리 기록에서 뺀다. 남겨 두면 다음 되돌리기가 사람의 체크까지 뺀다
     const { again, checked, texts } = record.write!
@@ -505,37 +516,43 @@ function tellHolders({ work: { repo, slug, allowed }, data, saved }: Round): voi
 
 // 사람의 글이 가려졌을 수 있는 기록을 메인 세션에 한 번 알린다. GitHub 를 부르지 않는다
 export function tellAlerts({ work: { repo }, data, run }: Pick<Round, "work" | "data" | "run">): void {
-  const waiting = data.records.filter((one) => one.alert && !one.alert.told)
+  const waiting = data.records.filter((one) => unseen(one) && !one.alert!.sent)
   if (!run || !waiting.length) return
   const sent = deliverNotice(run, "BOARD-REFRESH", waiting.map((one) => `${one.url} ${one.alert!.text}`).join("\n"))
   if (!sent.ok && !sent.unconfirmed) return
-  for (const one of waiting) one.alert!.told = true
+  for (const one of waiting) one.alert![sent.ok ? "told" : "sent"] = true
   saveChecks(repo, data)
 }
 
 // ---- 되돌리기 ----
 
-// 이 기록이 넣은 체크만 뺀다. 돌려주는 줄은 사용자에게 보일 결과다. 중간에 끊기면 같은 명령이 남은 것만 한다
-export async function undoCheck(work: Work, data: Checks, id: string): Promise<{ ok: boolean; lines: string[] }> {
+// 이 기록이 넣은 체크만 뺀다. say 는 사용자에게 보일 결과를 화면에 낸다. 중간에 끊기면 같은 명령이 남은 것만 한다
+export async function undoCheck(work: Work, data: Checks, id: string, say: (lines: string[]) => void): Promise<boolean> {
   const key = data.records.find((one) => one.id === id)?.issue
-  const done = await undoRecord(work, data, id)
+  const { ok, lines } = await undoRecord(work, data, id)
+  const record = data.records.find((one) => one.id === id)
+  if (record && unseen(record)) {
+    say([`${record.url} ${record.alert!.text}`, ...lines])
+    // 부른 사람이 화면에서 보았으므로 메인 세션에 또 알리지 않는다. 내기 전에 끊기면 적지 않아 다음에 다시 낸다
+    record.alert!.told = true
+    saveChecks(work.repo, data)
+  } else say(lines)
   // 앞서 끝내기 직전에 끊겨 남은 맡음 댓글을 지운다
   if (key && data.claims[key]) await inLocks(work, key, () => release(work, data, key))
-  // 부른 사람이 화면에서 보았으므로 메인 세션에 또 알리지 않는다
-  const record = data.records.find((one) => one.id === id)
-  if (record?.alert && !record.alert.told) {
-    record.alert.told = true
-    saveChecks(work.repo, data)
-  }
-  return done
+  return ok
 }
 
 const undone = ({ url, left = [] }: CheckRecord, texts: string[]) => ({ ok: true, lines: [texts.length ? `${url} 조건 ${texts.length}개의 체크를 뺐다` : `${url} 뺄 체크가 없다`, ...left] })
 
+// 알림의 글은 내지 않는다. undoCheck 가 낸다
 async function undoRecord(work: Work, data: Checks, id: string): Promise<{ ok: boolean; lines: string[] }> {
   const record = data.records.find((one) => one.id === id)
   if (!record) return { ok: false, lines: [`이 컴퓨터에 기록 ${id} 가 없다. 그 기록을 남긴 컴퓨터에서 부른다. 번호는 orch board refresh --show 에 있다`] }
-  if (record.state === "undone") return { ok: true, lines: [`${id} 는 이미 되돌렸다`, ...(record.left ?? [])] }
+  if (record.state === "undone") {
+    dropSeen(record)
+    saveChecks(work.repo, data)
+    return { ok: true, lines: [`${id} 는 이미 되돌렸다`, ...(record.left ?? [])] }
+  }
   if (record.write) {
     const undoing = record.state === "undoing"
     const { texts } = record.write
@@ -543,7 +560,7 @@ async function undoRecord(work: Work, data: Checks, id: string): Promise<{ ok: b
     const done = await resumeRecord(work, data, record)
     const { end } = done
     if (end === "later") return { ok: false, lines: ["앞서 보낸 글을 편집 기록에서 아직 확인하지 못했다. 1분 뒤에 다시 부른다"] }
-    if (end === "held") return { ok: false, lines: [`${record.url} ${record.alert!.text}. 확인한 뒤 다시 부른다`, ...left] }
+    if (end === "held") return { ok: false, lines: ["확인한 뒤 다시 부른다", ...left] }
     if (end === "dropped" && !undoing) return { ok: true, lines: [`${id} 는 이슈에 넣지 못한 체크라 되돌릴 것이 없다`] }
     if (done.end === "done" && undoing) return undone(record, done.texts)
   }
@@ -561,8 +578,7 @@ async function undoRecord(work: Work, data: Checks, id: string): Promise<{ ok: b
       record.state = "undone"
       record.undoneAt = new Date().toISOString()
       record.left = left
-      // 되돌리기를 다시 부른 사람은 앞의 알림을 보고 확인했다
-      delete record.alert
+      dropSeen(record)
       saveChecks(work.repo, data)
       return undone(record, [])
     }
@@ -574,7 +590,7 @@ async function undoRecord(work: Work, data: Checks, id: string): Promise<{ ok: b
       if (!next.changed.length) return close(left)
       if (!now.history || (now.history.total > 0 && now.history.edits[0]?.body !== now.issue.body)) return { ok: false, lines: [`${url} 편집 기록을 읽지 못해 되돌리지 않았다`] }
       record.state = "undoing"
-      delete record.alert
+      dropSeen(record)
       record.write = { ...attemptOf(now, next), checked: false }
       const save = () => saveChecks(work.repo, data)
       save()
@@ -585,7 +601,7 @@ async function undoRecord(work: Work, data: Checks, id: string): Promise<{ ok: b
       })
       const done = await settle(work, data, record, async () => true)
       if (done.end === "done") return undone(record, done.texts)
-      return { ok: false, lines: [done.end === "held" ? `${url} ${record.alert!.text}. 확인한 뒤 다시 부른다` : "보낸 글을 편집 기록에서 아직 확인하지 못했다. 1분 뒤에 다시 부른다", ...left] }
+      return { ok: false, lines: [done.end === "held" ? "확인한 뒤 다시 부른다" : "보낸 글을 편집 기록에서 아직 확인하지 못했다. 1분 뒤에 다시 부른다", ...left] }
     } finally {
       await release(work, data, key)
     }

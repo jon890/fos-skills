@@ -31,8 +31,9 @@ export type CheckRecord = {
   // 체크를 넣은 우리 개정의 id. 확인하지 못했으면 없다. 이 뒤에 빠졌다가 다시 들어간 체크는 사람의 것으로 본다
   edit?: string
   write?: Write
-  // 사람의 글이 가려졌을 수 있다는 알림. told 면 메인 세션에 알렸다
-  alert?: { text: string; told?: true }
+  // 사람의 글이 가려졌을 수 있다는 알림. told 면 메인 세션이 받았거나 되돌리기가 화면에 냈다. told 가 없으면 지우지 않는다.
+  // sent 는 메인 세션에 보냈지만 도착을 모르는 것이다. 다시 보내지 않고, 되돌리기를 부르면 화면에 낸다
+  alert?: { text: string; told?: true; sent?: true }
   undoneAt?: string
   // 되돌릴 때 빼지 않은 조건과 그 이유. 화면에 낼 줄 그대로다
   left?: string[]
