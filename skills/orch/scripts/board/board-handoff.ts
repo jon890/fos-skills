@@ -96,7 +96,21 @@ import { prNumbers, readBoard, seedDefaultSteps } from "../lib/board/board.ts"
 import { ignoredRecords, receiveIgnored } from "../lib/board/board-follow-state.ts"
 import { clearUnmatched } from "../lib/board/board-unmatched.ts"
 import type { BoardOp, Fields, RefusalKind } from "../../../../modules/work-board/ops.ts"
-import { assignee, claimContext, claimIssue, claimText, ClaimError, handOverIssue, issueTitle, parseIssueUrl, readClaims, sameSide, selfMac, type ClaimContext } from "../lib/distribution/claims.ts"
+import {
+  assignee,
+  claimContext,
+  claimIssue,
+  claimText,
+  ClaimError,
+  handOverIssue,
+  issueTitle,
+  parseIssueUrl,
+  readClaims,
+  sameSide,
+  selfMac,
+  withClaimLock,
+  type ClaimContext,
+} from "../lib/distribution/claims.ts"
 import { senderOf } from "../core/message-fields.ts"
 import { featureStageOfLine, featureStageText, parseFeatureStages } from "../core/feature-stages.ts"
 import { prRowsOf, rowsOfPr } from "../../../../modules/work-board/pr-rows.ts"
@@ -1503,7 +1517,7 @@ export async function runRelayFollowups(env: Env, runId: string, opts: { relayOn
           return false
         }
       })
-    const done = await locked(lockFile(env.repo), () => handingOver(env, record.item, back, (done) => done.value))
+    const done = await locked(lockFile(env.repo), () => withClaimLock(record.issue, () => handingOver(env, record.item, back, (done) => done.value)))
     for (const line of done.lines) out(line)
   }
 }
@@ -1585,7 +1599,9 @@ export async function main(argv: string[]): Promise<number> {
       }
       return sending ? sendHandoff(env, positionals[0], values.on!, values.summary).code : syncHandoffs(env, values.run!, { relayOnly })
     }
-    const code = await locked(lockFile(repo), () => (positionals.length === 1 ? handingOver(env, positionals[0], act, (code) => (sending || returning) && code === 0) : act()))
+    const code = await locked(lockFile(repo), () =>
+      positionals.length === 1 ? withClaimLock(findItem(env, positionals[0])?.issue, () => handingOver(env, positionals[0], act, (code) => (sending || returning) && code === 0)) : act(),
+    )
     if (syncing) await runRelayFollowups(env, values.run!, { relayOnly })
     return code
   } catch (e) {

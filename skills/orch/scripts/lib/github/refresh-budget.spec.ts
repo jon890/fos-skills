@@ -74,3 +74,103 @@ for (const scenario of [...Object.keys(refusals), "응답 유실", "비용 초�
     )
   })
 }
+
+// 회차마다 장부를 나눠 쓰는 가짜 GitHub 와 시계. 기다리면 시계만 옮긴다
+async function shared(
+  t: { after: (fn: () => void) => void },
+  scenario: (round: (id: string, wait?: boolean, deadline?: number) => ReturnType<typeof refreshBudget>, clock: { now: number; waited: number; onWait?: () => Promise<unknown> }) => Promise<void>,
+  limit = 5000,
+) {
+  const root = mkdtempSync(join(tmpdir(), "refresh-"))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const clock: { now: number; waited: number; onWait?: () => Promise<unknown> } = { now: 10000, waited: 0 }
+  const answer = (status: number, data: unknown) => ({ code: 0, stdout: `HTTP/2.0 ${status} x\r\n\r\n${JSON.stringify(data)}`, stderr: "", timedOut: false })
+  const bucket = { limit, remaining: limit - 1, reset: 1000 }
+  const pause = async (ms: number) => {
+    clock.now += ms
+    clock.waited++
+    await clock.onWait?.()
+  }
+  await withLocker(
+    async (_, fn) => fn(),
+    () =>
+      withOutside(
+        {
+          refreshPage: (q) => answer(200, q ? { data: { rateLimit: { cost: 1 } } } : { resources: { graphql: bucket, core: bucket } }),
+          refreshRest: ([path]) => {
+            if (path === "글") return answer(200, { body: "API rate limit exceeded 를 고친다" })
+            if (path === "잠김") return answer(403, { message: "locked" })
+            if (path === "한도") return answer(403, { message: "You have exceeded a secondary rate limit" })
+            return answer(path === "없음" ? 404 : 201, { id: 1 })
+          },
+        },
+        () =>
+          scenario(
+            (id, wait = false, deadline = 60000) =>
+              refreshBudget(
+                ".",
+                id,
+                deadline,
+                () => {},
+                root,
+                () => clock.now,
+                wait,
+                pause,
+              ),
+            clock,
+          ),
+      ),
+  )
+}
+
+test("사람이 부른 회차는 다른 저장소의 조회가 끝나길 기다렸다가 자동 회차보다 먼저 읽고, 자동 회차는 바로 끝낸다", async (t) => {
+  await shared(t, async (round, clock) => {
+    await round("a").query("q", "batch", 1)
+    await assert.rejects(round("b").query("q", "batch", 1), /차례/)
+    assert.equal(clock.waited, 0)
+    await round("me", true).query("q", "batch", 1)
+    assert.equal(clock.waited, 2)
+    clock.now += 1500
+    await round("b").query("q", "batch", 1)
+  })
+})
+
+test("사람이 부른 회차도 시한 안에 차례가 오지 않으면 끝난다", async (t) => {
+  await shared(t, async (round, clock) => {
+    const busy = round("a")
+    await busy.query("q", "batch", 1)
+    // 다른 저장소가 쉬지 않고 읽는다
+    clock.onWait = () => busy.rest(["repos/x"]).catch(() => {})
+    await assert.rejects(round("me", true, 13000).query("q", "batch", 1), /차례|시한/)
+    assert.ok(clock.now <= 13000)
+  })
+})
+
+test("REST 쓰기는 조회와 다른 한도로 한 번씩 예약하고 예산을 넘으면 보내지 않는다", async (t) => {
+  await shared(
+    t,
+    async (round) => {
+      const budget = round("a")
+      await budget.query("q", "batch", 1)
+      assert.deepEqual(await budget.rest(["없음"]), { status: 404, body: { id: 1 } })
+      await budget.rest(["repos/x"])
+      await budget.rest(["repos/x"])
+      // 한도 300 의 1% 는 3 이다
+      await assert.rejects(budget.rest(["repos/x"]), /예산/)
+      // 조회 한도는 따로 센다
+      await budget.query("q", "batch", 1)
+    },
+    300,
+  )
+})
+
+test("REST 응답 본문의 글이나 권한 거절로는 멈추지 않고 한도 거절일 때만 모든 회차를 멈춘다", async (t) => {
+  await shared(t, async (round, clock) => {
+    const budget = round("a")
+    assert.equal((await budget.rest(["글"])).status, 200)
+    assert.equal((await budget.rest(["잠김"])).status, 403)
+    await assert.rejects(budget.rest(["한도"]), /거절해/)
+    clock.now += 1500
+    await assert.rejects(round("b").query("q", "batch", 1), /중단 표시/)
+  })
+})

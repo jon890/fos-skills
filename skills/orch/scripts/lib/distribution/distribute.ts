@@ -54,7 +54,7 @@ import { specGoal } from "../../core/issue-text.ts"
 import { notifyAddress } from "./address-notice.ts"
 import { boardPath } from "../board/board-file.ts"
 import { readBoard } from "../board/board.ts"
-import { claimContext, ClaimError, parseIssueUrl, readClaims, sameSide } from "./claims.ts"
+import { claimContext, ClaimError, parseIssueUrl, readClaims, sameSide, withClaimLock } from "./claims.ts"
 import { readConfigFile } from "../config.ts"
 import { locked } from "../flock.ts"
 import { ghRepoVisibility } from "../github/gh.ts"
@@ -411,7 +411,7 @@ async function retrySends(env: Env, now: number, notices: Notice[], log: (line: 
       record.retriedAt = stamp
       writeRecord(env.repo, record)
       try {
-        const sent = await handingOver(env, record.item, () => captured(() => sendHandoff(env, record.item, record.peer.id, undefined, { auto: true })))
+        const sent = await withClaimLock(record.issue, () => handingOver(env, record.item, () => captured(() => sendHandoff(env, record.item, record.peer.id, undefined, { auto: true }))))
         for (const line of sent.lines) log(line)
         const failed = sent.lines.find((line) => line.startsWith("HANDOFF-REFUSED "))
         notices.push({
@@ -621,7 +621,7 @@ async function handOver(env: Env, plan: Extract<Plan, { state: "on" }>, waiting:
     const full = summaryText(head, spec ? specGoal(spec) : null, SUMMARY_MAX)
     const summary = summaryProblem(full) ? head : full
     const sent = await locked(lockFile(repo), () =>
-      handingOver(env, id, () => captured(() => sendHandoff(env, id, instance.id, summary, { auto: true, ...(texts.length > 0 ? { specs: texts } : {}) }))),
+      withClaimLock(issue.issue, () => handingOver(env, id, () => captured(() => sendHandoff(env, id, instance.id, summary, { auto: true, ...(texts.length > 0 ? { specs: texts } : {}) })))),
     )
     for (const line of sent.lines) log(line)
     recorded = sent.value.id !== null
