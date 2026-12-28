@@ -305,19 +305,37 @@ describe("작업 틀", () => {
   }
 
   test("제목이나 할 일에서 속도·용량·비용·정확도를 개선하는 작업은 목표 절을 안내하고 통과한다", () => {
-    for (const title of ["빌드 속도를 더 높인다", "처리속도를 개선한다", "응답시간을 단축한다", "저장 용량을 늘린다", "실행 비용을 30% 줄인다"]) {
-      const body = measuredTask().replace(/^# .*/m, `# ${title}`).replace("- 정확도를 높인다.", "- 코드를 고친다.")
-      const { code, goals } = goalResult(body)
-      assert.equal(code, 0)
-      assert.equal(goals.length, 1, title)
-      assert.equal(goals[0].line, body.split("\n").findIndex((line) => line === `# ${title}`) + 1)
-      assert.equal(goals[0].blocking, false)
+    const tasks = [
+      "테스트 속도를 높인다",
+      "응답 시간을 단축한다",
+      "디스크 용량을 줄인다",
+      "검색 정확도를 올린다",
+      "전체 테스트가 도는 시간을 줄인다",
+      "CI 시간을 5분에서 3분으로 줄인다",
+      "느린 테스트 파일을 빠르게 한다",
+      "오래 걸리는 정리 명령을 1분 안에 끝나게 한다",
+      "메인 세션의 토큰 사용량을 줄인다",
+      "이미지 크기를 줄인다",
+      "상주 루프의 CPU 사용을 낮춘다",
+      "GitHub 조회 횟수를 줄인다",
+      "처리속도를 개선한다",
+      "응답시간을 단축한다",
+      "실행 비용을 30% 줄인다",
+    ]
+    for (const task of tasks) {
+      const title = `# ${task}`
+      const item = `- ${task}.`
+      for (const [body, line] of [
+        [measuredTask().replace(/^# .*/m, title).replace("- 정확도를 높인다.", "- 코드를 고친다."), title],
+        [measuredTask().replace("- 정확도를 높인다.", item), item],
+      ]) {
+        const { code, goals } = goalResult(body)
+        assert.equal(code, 0, line)
+        assert.equal(goals.length, 1, line)
+        assert.equal(goals[0].line, body.split("\n").indexOf(line) + 1, line)
+        assert.equal(goals[0].blocking, false, line)
+      }
     }
-    const body = measuredTask()
-    const { code, goals } = goalResult(body)
-    assert.equal(code, 0)
-    assert.equal(goals.length, 1)
-    assert.equal(goals[0].line, body.split("\n").findIndex((line) => line.includes("- 정확도를 높인다.")) + 1)
   })
 
   test("빈 항목과 남겨 둔 자리표시의 이름을 한 줄에 알려 주고 검사는 통과한다", () => {
@@ -335,6 +353,8 @@ describe("작업 틀", () => {
     assert.deepEqual(goalResult(measuredTask(complete)).goals, [])
     const example = measuredTask().replace(/- 정확도를 높인다\./, "<!-- 정확도를 높인다. -->\n\n~~~\n## 목표와 채점\n정확도를 높인다.\n~~~\n\n- 비용을 표시한다.")
     assert.deepEqual(goalResult(example.replace("## 배경", "## 배경\n\n- 실행 비용을 줄인다.").replace("- 비용을 표시한다.", "- 가속도를 높인다.")).goals, [])
+    assert.deepEqual(goalResult(example.replace("- 비용을 표시한다.", "- 비용을 표시한다. 중복 문구를 줄인다.")).goals, [])
+    assert.deepEqual(goalResult(example.replace("- 비용을 표시한다.", "- 사용량을 줄인 것이 없어도 다음 느린 틱에서 상태를 읽는다.")).goals, [])
     assert.equal(goalResult(example.replace("- 비용을 표시한다.", "- 비용을 줄인다.")).goals.length, 1)
   })
 

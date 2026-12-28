@@ -1169,8 +1169,20 @@ function dispatchDocumentWarnings(spec: Spec, repo: Repo, source: LoopSource): D
 
 const GOAL_FIELDS = ["지금 값과 맞출 값", "재는 명령", "그대로 있어야 하는 동작이나 조건", "멈출 때의 시간 한도나 시도 횟수"]
 const GOAL_HEADING = /^##\s+목표와 채점\s*$/
-const MEASURABLE_IMPROVEMENT =
-  /(?<![\p{L}])(?:(?:(?:실행|응답|처리|빌드|검색)\s*)?속도|(?:실행|응답|지연|처리|빌드)\s*시간|처리량|용량|메모리\s*사용량|비용|정확도|정확률|오류율)(?:을|를|이|가)?\s*(?:(?:더|\d+(?:\.\d+)?\s*(?:%p?|배|ms|초|분|GB|MB)(?:로|으로)?)\s*)?(?:개선|최적화|향상|높[이인]|올[리린]|줄[이인]|낮[추춘]|단축|절감|감축|늘[리린]|빠르게)|\b(?:improve|reduce|increase|decrease|lower|optimi[sz]e)\s+(?:(?:the|p\d+)\s+)*(?:latency|runtime|throughput|capacity|costs?|accuracy)\b/iu
+const MEASURABLE_QUANTITY =
+  /(?<!\p{L})(?:(?:(?:실행|응답|지연|처리|빌드|검색)\s*)?(?:속도|시간)|처리량|용량|크기|횟수|사용량|CPU\s*사용(?:량|률)?|비용|비율|정확도|정확률|오류율)(?=(?:을|를|이|가|은|는|의|에|도)?(?:[^\p{L}]|$))|\b(?:latency|runtime|throughput|capacity|costs?|accuracy)\b/iu
+const IMPROVEMENT =
+  /(?:개선|최적화|향상|높(?:인다|이도록)|올(?:린다|리도록)|줄(?:인다|이도록)|낮(?:춘다|추도록)|단축|절감|감축|늘(?:린다|리도록)|빠르게)|\b(?:improve|reduce|increase|decrease|lower|optimi[sz]e)\b/iu
+const DURATION_IMPROVEMENT = /(?:느린|오래\s*걸리는).*(?:빠르게|\d+(?:\.\d+)?\s*(?:ms|초|분|시간)\s*(?:이내|안)에\s*(?:끝|마치|완료))/iu
+
+function describesMeasurableImprovement(line: string): boolean {
+  // 같은 문장에 지표와 개선 동작이 모두 있어야 한다. 숫자에 붙은 소수점은 문장을 가르지 않는다.
+  return line
+    .replaceAll("**", "")
+    .replace(/`[^`]*`/g, "")
+    .split(/[.!?。！？](?=\s|$)/)
+    .some((sentence) => (MEASURABLE_QUANTITY.test(sentence) && IMPROVEMENT.test(sentence)) || DURATION_IMPROVEMENT.test(sentence))
+}
 
 function measurableGoalWarning(spec: Spec): Draft[] {
   const { document } = spec
@@ -1188,9 +1200,8 @@ function measurableGoalWarning(spec: Spec): Draft[] {
     const taskAt = lines.findIndex((line) => /^##\s+할 일(?:\s.*)?$/.test(line))
     const taskEnd = lines.findIndex((line, index) => index > taskAt && [1, 2].includes(headingDepth(line)))
     const taskLines = taskAt < 0 ? [] : lines.slice(taskAt + 1, taskEnd < 0 ? undefined : taskEnd)
-    const improves = (line: string) => MEASURABLE_IMPROVEMENT.test(line.replaceAll("**", "").replace(/`[^`]*`/g, ""))
-    const taskMatch = taskLines.findIndex(improves)
-    const at = titleAt >= 0 && improves(lines[titleAt]) ? titleAt : taskMatch >= 0 ? taskAt + 1 + taskMatch : -1
+    const taskMatch = taskLines.findIndex(describesMeasurableImprovement)
+    const at = titleAt >= 0 && describesMeasurableImprovement(lines[titleAt]) ? titleAt : taskMatch >= 0 ? taskAt + 1 + taskMatch : -1
     if (at < 0) return []
     return [draft(spec.name, lineNo(at), "목표와 채점", "측정할 개선 목표가 보인다. `## 목표와 채점` 절에 지금 값과 목표, 재는 명령, 유지할 조건, 멈출 기준을 적는다")]
   }
