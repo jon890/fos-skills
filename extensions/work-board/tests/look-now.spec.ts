@@ -5,7 +5,7 @@
 
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { mergeVerdict, parsePullRequests, watchedWorkers } from "../hooks/register.js"
+import { mergeVerdict, parsePullRequests, stuckProblems, watchedWorkers } from "../hooks/register.js"
 import { byKey, elements, liveRun, openItem, paneHarness, textOf, verificationsFor, workerRow } from "./pane-harness.ts"
 
 const NOW = Date.parse("2026-11-20T01:00:00Z")
@@ -152,6 +152,13 @@ test("막힌 PR 에서 상관없는 검사만 돌면 다시 돌지 않는 실패
   const pane = await board({ prs: [failing(41, { headRefOid: OLD, statusCheckRollup: checks })], clouds: stuckClouds })
   for (const key of ["fold-live-prs-rest", "fold-live-clouds-rows"]) press(await pane.render(), key)
   assert.match(said(byKey(byKey(await pane.render(), "pr-41"), "verdict")), /막힘/)
+  // 선택 검사의 실패로 막혔어도 같다
+  const optional = [
+    { ...bad, name: "claude-review", workflowName: "Review" },
+    { name: "quality", workflowName: "CI", status: "IN_PROGRESS" },
+  ]
+  const [pr] = parsePullRequests(JSON.stringify([failing(41, { headRefOid: OLD, statusCheckRollup: optional })]))
+  assert.deepEqual(stuckProblems(stuckClouds[0], [pr]), ["ci"])
 })
 
 const job = (name: string, run: number, id: number, extra: object) => ({ name, workflowName: "CI", detailsUrl: `https://github.com/o/r/actions/runs/${run}/job/${id}`, ...extra })

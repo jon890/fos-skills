@@ -89,12 +89,14 @@ test("세션이 새 커밋을 올린 뒤에도 풀리지 않아 막힘으로 정
   const passes = { ci: { head: "stuck-at", at, mark: "", why: "두 번 보낸 뒤에도 남아 메인에게 알렸다" } }
   write(
     JSON.stringify([
-      cloudRow("moved", repo, { state: "pr-open", startedAt: 0, pr: 1, problems: { ci: told } as never, passes }),
+      cloudRow("moved", repo, { state: "pr-open", startedAt: 0, pr: 1, problems: { ci: { ...told, toldHead: "stuck-at" } } as never, passes: { ci: { ...passes.ci, head: "later" } } }),
+      // toldHead 를 적기 전의 기록
+      cloudRow("old", repo, { state: "pr-open", startedAt: 0, pr: 3, problems: { ci: told } as never, passes }),
       cloudRow("plain", repo, { state: "pr-open", startedAt: 1, pr: 2, problems: { ci: told } as never }),
     ]),
   )
   const heads = (await view()).sessions.map((row: { problems: { ci: { head: string } } }) => row.problems.ci.head)
-  assert.deepEqual(heads, ["stuck-at", "sent-at"])
+  assert.deepEqual(heads, ["stuck-at", "stuck-at", "sent-at"])
 })
 
 test("기한이 지난 작업에는 기한이 지난 시각이나 그 뒤 글을 보내거나 새 커밋이 온 시각을, 되돌리는 작업에는 끝난 시각을 낸다", async () => {

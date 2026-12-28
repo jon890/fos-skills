@@ -37,8 +37,8 @@ function problemsOf(row: CloudRecord, now: number): BoardProblems | null {
     const stuck = problem.told === true || (kind === "review" && problem.outcome === "failed")
     // passes 는 보낸 뒤에 보내지 않기로 한 판단이다. 그 문제는 세션이 고치고 있지 않다
     const sent = problem.outcome === "sent" && now - problem.at < SENT_MAX_MS && (kind === "review" || !row.passes?.[kind])
-    // 보낸 뒤 새 커밋이 왔는데도 풀리지 않아 막힘으로 정했으면 problem.head 는 앞 커밋이다. 정할 때의 커밋은 passes 에 있다
-    const head = (problem.told && row.passes?.[kind]?.head) || problem.head
+    // 보낸 뒤 새 커밋이 왔는데도 풀리지 않아 막힘으로 정했으면 problem.head 는 앞 커밋이다. toldHead 가 없는 옛 기록은 마지막으로 판단한 커밋을 쓴다
+    const head = (problem.told && (problem.toldHead ?? row.passes?.[kind]?.head)) || problem.head
     if (stuck || sent) found[kind] = { state: stuck ? "stuck" : "sent", at: new Date(problem.at).toISOString(), head }
   }
   return Object.keys(found).length ? found : null

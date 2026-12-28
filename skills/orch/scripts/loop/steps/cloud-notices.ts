@@ -761,7 +761,7 @@ function relay(place: CloudPlace, given: CloudRecord, pr: OwnPr, problem: Proble
   const report = (sent: CloudProblem): void => {
     // 두 번째도 보내지 못했으면 이 알림이 마지막이다. 권한을 읽지 못해 남겨 둔 스레드가 있으면 그것까지 본 뒤에 그만둔다
     if (notify?.(NOTICES[kind], pr, row, `${name}: ${NOT_SENT}(${sent.result})`))
-      setProblem(repo, row, kind, { reported: true, ...(sent.count >= MAX_ORDERS && !sent.unread?.length ? { told: true } : {}) })
+      setProblem(repo, row, kind, { reported: true, ...(sent.count >= MAX_ORDERS && !sent.unread?.length ? { told: true, toldHead: pr.head } : {}) })
   }
   if (seen?.outcome === "failed" && !seen.reported && notify) {
     report(seen)
@@ -855,7 +855,7 @@ function relay(place: CloudPlace, given: CloudRecord, pr: OwnPr, problem: Proble
   if (step === "tell" && seen && ("text" in fix || unsure.length)) {
     const text = [`${name}: 세션에 ${MAX_ORDERS}번 보냈는데 풀리지 않아 더 보내지 않는다. 마지막 지시: ${new Date(seen.at).toISOString()} ${seen.result}`, ...unsentText].join("\n")
     if (notify?.("CLOUD-FIX-STUCK", pr, row, text)) {
-      setProblem(repo, row, kind, { told: true, noted: unsent })
+      setProblem(repo, row, kind, { told: true, toldHead: pr.head, noted: unsent })
       skip("두 번 보낸 뒤에도 남아 메인에게 알렸다")
     }
     return wait()

@@ -970,7 +970,7 @@ function stillStuck(kind, problem, pr) {
   if (problem?.state !== "stuck") return false
   if (!pr) return true
   if (problem.head && pr.head && problem.head !== pr.head) return false
-  if (kind === "ci") return checkResult(pr).failed.length > 0 || (pr.pending === 0 && !ciPassed(pr))
+  if (kind === "ci") return pr.failed.length > 0 || (pr.pending === 0 && !ciPassed(pr))
   return kind !== "conflict" || ["DIRTY", "UNKNOWN", ""].includes(pr.merge)
 }
 

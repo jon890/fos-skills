@@ -1625,6 +1625,26 @@ test("스레드가 두 번 보낸 뒤에도 남으면 메인에게 한 번 알�
   assert.deepEqual([resent.length, record().problems?.review?.count], [4, 1])
 })
 
+test("더 보내지 않기로 한 때의 커밋을 적고, 그 뒤 새 커밋에서 스레드를 다시 읽어도 바꾸지 않는다", async () => {
+  opened()
+  prs = [pr(3, { headRefOid: HEADS[0] })]
+  reviews(thread("one", OWNER))
+  await relayRun()
+  pass(61)
+  await relayRun()
+  // 두 번째 지시 뒤에 올라온 커밋에서도 스레드가 남아 그만 보낸다
+  prs = [pr(3, { headRefOid: HEADS[1] })]
+  reviews(thread("one", OWNER))
+  await relayRun()
+  pass(11)
+  await relayRun()
+  assert.deepEqual([kinds(), record().problems?.review?.head, record().problems?.review?.toldHead], [["CLOUD-FIX-STUCK"], HEADS[0], HEADS[1]])
+  prs = [pr(3, { headRefOid: HEADS[2] })]
+  reviews(thread("one", OWNER))
+  await relayRun()
+  assert.deepEqual([record().passes?.review?.head, record().problems?.review?.toldHead], [HEADS[2], HEADS[1]])
+})
+
 // ---- 브랜치에 새 커밋이 없는 작업 ----
 
 const sleeping = (edit: Partial<CloudRecord> = {}) =>
