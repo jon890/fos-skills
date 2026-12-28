@@ -163,7 +163,7 @@ beforeEach(() => {
     "orca",
     `if (st.orcaFail) process.exit(1)
 if (argv.includes('terminal') && argv.includes('list')) {
-  console.log(JSON.stringify({ result: { terminals: st.terminals || [] } }))
+  console.log(JSON.stringify({ result: { terminals: (st.terminals || []).map((t) => ({ ptyId: t.handle, ...t })) } }))
   st.lists = (st.lists || 0) + 1
   // 두 번째 목록(유휴 셸 판정) 뒤에 사용자가 넘겨받는다. 닫기 바로 앞의 소유 확인(세 번째 목록)이 잡아야 한다
   if (st.takeoverOnList && st.lists === 2) for (const w of st.workers || []) w.resource.ownershipState = 'user_owned'
@@ -176,6 +176,10 @@ else if (argv.includes('terminal') && argv.includes('close')) {
   for (const t of st.terminals || []) if (t.handle === st.reviveOnClose) Object.assign(t, { connected: true, verdict: null })
   fs.writeFileSync(file, JSON.stringify(st))
   console.log(JSON.stringify({ ok: true, result: {} }))
+}
+else if (argv.includes('diagnostics') && argv.includes('memory')) {
+  const sessions = (st.procs || []).filter((p) => p.terminal).map((p) => ({ sessionId: p.terminal, pid: p.pid }))
+  console.log(JSON.stringify({ result: { worktrees: [{ sessions }] } }))
 }
 else if (argv.includes('worker-list')) console.log(JSON.stringify({ result: { scope: { source: 'all' }, workers: st.workers || [], page: {} } }))
 else if (argv.includes('task-list')) {
@@ -432,6 +436,14 @@ describe("Orca 기본 셸", () => {
     assert.equal(r.code, 1, r.out)
     has(r.out, "유휴 셸 터미널을 닫지 않는다: 자식이 있는 셸 42")
     assert.deepEqual(r.closed, [])
+    assert.equal(existsSync(wt), true)
+  })
+
+  test("워크트리의 빈 셸이 다른 터미널의 것이면, 다른 폴더에서 명령을 실행 중인 탭을 닫지 않는다", async () => {
+    const procs = [proc(42, "-zsh", { terminal: "term_other" }), proc(52, "-zsh", { terminal: "term_1", cwd: tmp }), { pid: 53, cwd: tmp, command: "vim", ppid: 52 }]
+    const r = await removeWorktree({ procs, terminals: [{ ...shell(), ptyId: "term_1" }], workers: done() })
+    assert.deepEqual(r.closed, [], r.out)
+    assert.equal(r.code, 1, r.out)
     assert.equal(existsSync(wt), true)
   })
 

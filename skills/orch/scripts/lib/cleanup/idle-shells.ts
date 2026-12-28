@@ -35,7 +35,7 @@ import { orcaJson } from "../orca.ts"
 import { run } from "../proc.ts"
 import { heldDispatches, isFinished, isLive } from "../worker/worker-state.ts"
 import { rowHandles, workerWorktree, type WorkerRow } from "./ownership.ts"
-import { objectOr } from "../../core/json.ts"
+import { isObject, objectOr } from "../../core/json.ts"
 
 export type ShellTerminal = Record<string, unknown>
 // 그 경로를 작업 디렉터리로 쓰는 프로세스. command 는 `ps -o command=` 의 값이다.
@@ -169,6 +169,36 @@ export function orcaTerminals(): ShellTerminal[] | null {
   const done = orcaJson<{ terminals?: unknown; truncated?: unknown }>(["terminal", "list", "--limit", "10000"])
   if (!done.ok || typeof done.data !== "object" || done.data === null || !Array.isArray(done.data.terminals) || done.data.truncated === true) return null
   return done.data.terminals.filter((t): t is ShellTerminal => typeof t === "object" && t !== null && !Array.isArray(t))
+}
+
+// 진단의 sessionId 는 터미널 목록의 ptyId 와 같다. 진단이 주는 PID 를 실제 점유 PID 와 대조한다.
+export function orcaPtyProcesses(): Map<string, string | null> | null {
+  const got = orcaJson<{ worktrees?: unknown }>(["diagnostics", "memory"])
+  if (!got.ok || !Array.isArray(got.data?.worktrees)) return null
+  const pids = new Map<string, string | null>()
+  for (const row of got.data.worktrees) {
+    if (!isObject(row) || !Array.isArray(row.sessions)) return null
+    for (const session of row.sessions) {
+      if (!isObject(session) || typeof session.sessionId !== "string") continue
+      const { sessionId, pid } = session
+      pids.set(sessionId, !pids.has(sessionId) && typeof pid === "number" && Number.isSafeInteger(pid) && pid > 0 ? String(pid) : null)
+    }
+  }
+  return pids
+}
+
+export function ptyKeepReason(terminals: readonly ShellTerminal[], holders: readonly Holder[], pids: ReadonlyMap<string, string | null> | null): string | null {
+  const seen = new Set<string>()
+  for (const terminal of terminals) {
+    if (terminalExited(terminal)) continue
+    const pid = typeof terminal.ptyId === "string" ? pids?.get(terminal.ptyId) : null
+    const holder = pid ? holders.find((one) => one.pid === pid) : undefined
+    if (!pid || !holder || seen.has(pid) || holder.unread || !loginShell(holder.command) || holder.hasChildren) {
+      return `터미널 ${String(terminal.handle)} 의 빈 로그인 셸이 이 워크트리를 쓰는지 확인하지 못했다`
+    }
+    seen.add(pid)
+  }
+  return null
 }
 
 export { closeTerminal } from "../orca.ts"
