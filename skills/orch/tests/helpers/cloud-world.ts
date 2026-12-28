@@ -27,10 +27,6 @@ export function cloudWorld() {
     repo,
     now: 1_800_000_000_000,
     remote: "git@github.com:octo/app.git" as string | null,
-    // 로컬의 origin/HEAD 가 가리키는 브랜치. null 이면 없다
-    originHead: null as string | null,
-    // 원격의 지금 기본 브랜치. null 이면 원격을 읽지 못한다
-    remoteHead: null as string | null,
     // repos.info 의 답. null 이면 GitHub 가 답하지 않는다
     facts: PUBLIC_REPO as Record<string, unknown> | null,
     accounts: null as unknown,
@@ -75,8 +71,6 @@ export function cloudWorld() {
       const runner = fakePs((argv, opts = {}) => {
         const own = world.extra?.(argv, opts)
         if (own) return own
-        if (argv.includes("--symref")) return world.remoteHead === null ? answer("", 128) : answer(`ref: refs/heads/${world.remoteHead}\tHEAD\n0\tHEAD\n`)
-        if (argv.at(-1) === "refs/remotes/origin/HEAD") return world.originHead === null ? answer("", 128) : answer(`origin/${world.originHead}\n`)
         if (basename(argv[0]) === "orca" && argv[1] === "account") return answer(JSON.stringify({ ok: true, result: world.accounts }))
         return macWork(argv) ?? repoGit(refuse)(argv, opts)
       })

@@ -117,21 +117,13 @@ export function gitBin(): string {
 // 원격 확인에 쓰는 시간. ssh 나 인증이 물으면 멈추지 않고 확인하지 못한 것으로 본다
 const REMOTE_CHECK_MS = 20_000
 
-const remoteRead = () => ({
-  env: { GIT_TERMINAL_PROMPT: "0", GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND || "ssh -o BatchMode=yes" },
-  input: "",
-  timeoutMs: REMOTE_CHECK_MS,
-})
-
-// 원격의 지금 기본 브랜치. 로컬의 origin/HEAD(defaultBase)는 기본 브랜치를 바꿔도 옛 이름으로 남을 수 있다. 원격을 읽지 못하면 null 이다. GitHub API 한도를 쓰지 않는다
-export function remoteDefault(repo: string): string | null {
-  const listed = git(repo, ["ls-remote", "--symref", "origin", "HEAD"], remoteRead())
-  return (listed.code === 0 && /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(listed.stdout)?.[1]) || null
-}
-
 // origin 에 브랜치가 있는지 묻는다. 원격을 읽지 못하면 null 이다. 띄우기와 클라우드 시작이 함께 쓴다
 export function remoteBranch(repo: string, branch: string): boolean | null {
-  const listed = git(repo, ["ls-remote", "--exit-code", "--heads", "origin", `refs/heads/${branch}`], remoteRead())
+  const listed = git(repo, ["ls-remote", "--exit-code", "--heads", "origin", `refs/heads/${branch}`], {
+    env: { GIT_TERMINAL_PROMPT: "0", GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND || "ssh -o BatchMode=yes" },
+    input: "",
+    timeoutMs: REMOTE_CHECK_MS,
+  })
   // --exit-code 는 찾은 ref 가 없으면 2 다. 그 밖의 실패는 원격을 읽지 못한 것이다
   return listed.code === 0 ? true : listed.code === 2 ? false : null
 }

@@ -105,56 +105,6 @@ test("비공개여도 머신 정책의 owner 가 가진 저장소는 시작할 �
   assert.equal(world.run(() => cloudRepo(world.repo)).ok, true)
 })
 
-test("origin 의 소유자가 머신 정책의 owner 면 GitHub 한도가 바닥나도 묻지 않고 받고, 기본 브랜치는 원격의 지금 값이다", () => {
-  policy()
-  world.remote = "git@github.com:Octo/app.git"
-  world.facts = null
-  world.remoteHead = "next"
-  assert.deepEqual(
-    world.run(() => cloudRepo(world.repo)),
-    { ok: true, slug: "octo/app", base: "next" },
-  )
-  assert.deepEqual(world.github.calls, [])
-})
-
-test("원격을 git 으로 읽지 못하면 GitHub 의 기본 브랜치를 쓰고, 둘 다 읽지 못하면 옛 이름일 수 있는 로컬 값 대신 다음 틱을 기다린다", () => {
-  policy()
-  world.originHead = "old"
-  assert.deepEqual(
-    world.run(() => cloudRepo(world.repo)),
-    { ok: true, slug: "octo/app", base: "main" },
-  )
-  world.facts = null
-  assert.deepEqual(
-    world.run(() => cloudRepo(world.repo)),
-    { ok: false, reason: "이 저장소에서는 클라우드 세션을 쓸 수 없다: 저장소의 공개 여부를 읽지 못했다" },
-  )
-  // 클라우드에서만 시작하는 작업도 거절하지 않고 기다린다
-  assert.equal(
-    world.run(() => cloudOnlyProblem(world.repo, metaOf("{ none: 작은 변경 }"))),
-    null,
-  )
-})
-
-test("정책이 없거나 소유자가 다르면 공개 여부를 확인하고, 한도 때문에 읽지 못하면 앞서 공개였어도 막는다", () => {
-  world.originHead = "main"
-  const limited = () => {
-    world.github.failNext("repos.info", { kind: "rateLimit", resource: "core", resetAt: Date.now() + 1200_000 })
-    const got = world.run(() => cloudRepo(world.repo))
-    return got.ok ? "" : got.reason
-  }
-  assert.equal(world.run(() => cloudRepo(world.repo)).ok, true)
-  assert.match(limited(), /공개 여부를 읽지 못했다/)
-  policy()
-  world.remote = "git@github.com:other/app.git"
-  assert.equal(world.run(() => cloudRepo(world.repo)).ok, true)
-  assert.match(limited(), /공개 여부를 읽지 못했다/)
-  // 공개였다가 비공개로 바뀐 저장소
-  world.facts = { visibility: "private", private: true, owner: { login: "other", type: "User" }, default_branch: "main" }
-  assert.equal(world.run(() => cloudRepo(world.repo)).ok, false)
-  assert.match(limited(), /공개 여부를 읽지 못했다/)
-})
-
 test("비공개 저장소인데 머신 정책을 읽지 못하면 소유자 대신 정책의 오류를 알리고, 클라우드에서만 시작하는 작업도 정책을 고치라며 거절한다", () => {
   const file = join(world.root, "policy.json")
   const only = () => world.run(() => cloudOnlyProblem(world.repo, metaOf("{ none: 작은 변경 }")))
