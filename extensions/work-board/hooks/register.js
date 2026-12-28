@@ -51,6 +51,7 @@ export { openPrRowTexts, parseStep, stepBody, stepProgress, stepRows, waitReason
 //   3. 두레이 업무 알림은 읽지 않는다. 팀 비서가 맡는다(docs/features/board/layer-split/design.md 의 REQ1).
 //   3-1. 머지 줄: 같은 플러그인의 bin/merge-queue.ts 출력. orch 설정, 상태 파일과 루프 로그에서 PR 마다 머지 가능 여부와 대기 이유를 읽고
 //        gh 는 부르지 않는다. 열린 PR 상자의 PR 아래 한 줄로 붙인다. 큐를 쓰지 않는 저장소에서는 붙이지 않는다.
+//        같은 출력의 verifications 는 독립 검증 판정이다. 큐를 쓰지 않는 저장소에서도 읽어, 검증을 기다리는 PR 을 「머지 가능」 으로 보이지 않는다(verificationOf).
 //   3-1-1. 클라우드 작업: 같은 플러그인의 bin/cloud-sessions.ts 출력. orch 의 기록 파일과 대기 목록만 읽는다. 도는 작업도 기다리는 작업도 없으면 상자도 없다.
 //          항목 아래 줄과 상자는 접혀 있다. 기한이 지난 작업, 시작하지 못해 되돌리는 작업, 루프가 더 보내지 않기로 한 작업은 「지금 볼 것」 에 보인다(cloudNeedsLook).
 //          루프가 그 세션에 고치라고 보낸 기록(problems)으로 실패한 PR 이 고치는 중인지 막혔는지를 가린다(fixState).
@@ -886,7 +887,21 @@ export function parseQueueView(stdout) {
     throw new Error("머지 큐 출력 형식이 달라요")
   }
   const activePrs = value.running && Array.isArray(value.activePrs) ? value.activePrs.filter((n) => Number.isSafeInteger(n) && n > 0) : []
-  return { enabled: value.enabled, running: value.running, prs: value.prs, error: value.error || null, activePrs }
+  const verifications = value.verifications && typeof value.verifications === "object" ? { verifications: value.verifications } : {}
+  return { enabled: value.enabled, running: value.running, prs: value.prs, error: value.error || null, activePrs, ...verifications }
+}
+
+// bin/merge-queue.ts 를 부르는 명령. prs 는 이미 읽은 열린 PR 이고 독립 검증 판정에 쓴다
+export function queueArgv(script, repo, prs) {
+  const pulls = (prs || []).map((pr) => ({ number: pr.number, branch: pr.branch, head: pr.head || "" }))
+  return ["node", "--disable-warning=ExperimentalWarning", script, "--repo", repo, "--prs", JSON.stringify(pulls)]
+}
+
+// 이 PR 의 독립 검증. wait 는 지금 커밋으로 통과하기를 기다리는 것이고, 기록을 읽지 못했거나 다른 커밋의 판정이면 unknown 이다. 막지 않으면 빈 글이다
+export function verificationOf(pr, queue) {
+  const found = queue?.verifications?.[String(pr.number)]
+  if (!found || found.head !== (pr.head || "")) return "unknown"
+  return found.state === "clear" ? "" : found.state === "wait" ? "wait" : "unknown"
 }
 
 // ---- 클라우드 작업 ----
@@ -1046,12 +1061,14 @@ export function mergeLine(view, number) {
   return null
 }
 
-// 열린 PR 아래의 머지 줄. 실패했거나 멈춘 PR 에는 「머지 가능」 을 붙이지 않는다(큐 기록이 앞선 검사 결과일 수 있다).
+// 열린 PR 아래의 머지 줄. 실패했거나 멈췄거나 독립 검증을 기다리는 PR 에는 「머지 가능」 을 붙이지 않는다(큐 기록이 앞선 검사 결과일 수 있다).
 // 멈춘 PR 에는 「대기: 체크 실패」 도 붙이지 않는다. 큐는 취소도 실패로 센다
 function boxMergeLine(queue, number, verdict) {
   const line = mergeLine(queue, number)
-  if (!line || (verdict.failed.length === 0 && !verdict.stopped)) return line
+  if (!line) return line
   const row = queue.prs[String(number)]
+  if (row.place === "ready" && verdict.held) return null
+  if (verdict.failed.length === 0 && !verdict.stopped) return line
   if (row.place === "ready") return null
   return verdict.stopped && row.place === "out" && waitText(row.reason) === "체크 실패" ? null : line
 }
@@ -1059,6 +1076,7 @@ function boxMergeLine(queue, number, verdict) {
 // 열린 PR 상자와 단계가 함께 쓰는 짧은 상태. 큐가 제시한 상세 이유는 열린 PR 상자의 머지 줄에 남긴다.
 // 초안이어도 실패와 충돌, 멈춤은 가리지 않고, 앞에 lead 「초안」 을 따로 붙여 다른 자리와 같은 말을 보인다
 // 고치는 기록(fixState)이 있으면 실패 대신 「고치는 중」 이나 「막힘」 으로 보인다
+// 독립 검증이 남았으면(held) GitHub 이 머지할 수 있다고 해도 「검증 대기」 다. 기록을 읽지 못했으면 머지할 수 있다고 하지 않는다
 function openPrStatus(pr, queue, clouds) {
   const found = mergeVerdict(pr)
   const fix = fixState(pr, clouds)
@@ -1067,8 +1085,11 @@ function openPrStatus(pr, queue, clouds) {
   if (verdict.rank === 2 || pr.pending > 0 || pr.merge === "BEHIND") return verdict
   const row = queue?.enabled && queue.prs[String(pr.number)]
   const line = mergeLine(queue, pr.number)
+  if (line && (row.place === "turn" || row.place === "queued")) return { ...verdict, label: line.text, color: line.color }
+  const held = verificationOf(pr, queue)
+  if (held === "wait") return { ...verdict, label: "검증 대기", color: "yellow", rank: 1, held }
+  if (held === "unknown" && verdict.rank === 0) return { ...verdict, label: "검증 확인 안 됨", color: "yellow", rank: 1, held }
   if (!line || row.place === "ready") return verdict
-  if (row.place === "turn" || row.place === "queued") return { ...verdict, label: line.text, color: line.color }
   const reason = waitText(row.reason)
   const label = /검증/.test(reason) ? "검증 대기" : /리뷰|대화/.test(reason) ? "리뷰 대기" : verdict.rank === 0 ? "머지 대기" : verdict.label
   return { ...verdict, label, color: line.color, rank: 1 }
@@ -1795,15 +1816,8 @@ async function loadLive($) {
       next.errors.marks = String(failure.message || failure)
     }
     // 열린 PR 마다의 머지 줄. orch 의 읽기 전용 큐 조회를 쓴다
-    try {
-      const root = await boardRoot($)
-      if (root) {
-        next.queue = parseQueueView(await run($, ["node", "--disable-warning=ExperimentalWarning", $.plugin.root + "/extensions/work-board/bin/merge-queue.ts", "--repo", root]))
-        if (next.queue.error) next.errors.queue = next.queue.error
-      }
-    } catch (failure) {
-      next.errors.queue = String(failure.message || failure)
-    }
+    const asked = live.prs
+    const read = await readQueue($, asked)
     // 클라우드에서 도는 작업. orch 의 기록 파일만 읽는다
     try {
       const root = await boardRoot($)
@@ -1823,6 +1837,10 @@ async function loadLive($) {
     // 로컬 상태를 읽는 사이에 끝난 PR 조회의 결과와 오류를 덮지 않는다.
     next.prs = live.prs
     if (live.errors.prs) next.errors.prs = live.errors.prs
+    // 그 사이 새 PR 목록이 왔으면 loadGithub 이 새 목록으로 읽은 것을 쓴다
+    const { queue, error } = live.prs === asked ? read : { queue: live.queue, error: live.errors.queue }
+    next.queue = queue
+    if (error) next.errors.queue = error
     live = next
     liveRead = true
   } finally {
@@ -1831,13 +1849,30 @@ async function loadLive($) {
   refreshStatus($)
 }
 
+// 머지 큐와 열린 PR 의 독립 검증. orch 의 파일만 읽는다. 읽지 못하면 queue 는 null 이고 error 에 이유가 있다
+async function readQueue($, prs) {
+  try {
+    const root = await boardRoot($)
+    if (!root) return { queue: null, error: "" }
+    const queue = parseQueueView(await run($, queueArgv($.plugin.root + "/extensions/work-board/bin/merge-queue.ts", root, prs)))
+    return { queue, error: queue.error || "" }
+  } catch (failure) {
+    return { queue: null, error: String(failure.message || failure) }
+  }
+}
+
 async function loadGithub($) {
   loadRepoUrl($)
   let succeeded = false
   try {
     // live 는 기다리는 사이 loadLive 가 새 객체로 바꿀 수 있다. 결과를 받은 뒤의 live 에 넣는다
     const prs = parsePullRequests(await github($, "prs"))
+    // 새 커밋이나 새 PR 의 검증 판정을 다음 주기까지 모른 채 두지 않게, 목록과 함께 다시 읽어 한 번에 바꾼다
+    const { queue, error } = await readQueue($, prs)
     live.prs = prs
+    live.queue = queue
+    if (error) live.errors.queue = error
+    else delete live.errors.queue
     delete live.errors.prs
     succeeded = true
   } catch (failure) {
@@ -3226,6 +3261,7 @@ export function register(on) {
       return [
         // 큐를 쓰는 저장소에서 루프 로그를 읽지 못했을 때만 한 번 알린다. PR 줄마다 「모름」 을 쓰지 않는다
         ...(live.queue && live.queue.enabled && live.errors.queue ? [dim("qe", "머지 대기 이유를 읽지 못했어요: " + live.errors.queue)] : []),
+        ...(!live.queue && live.errors.queue ? [dim("qe", "머지 대기 이유와 독립 검증 기록을 읽지 못했어요: " + live.errors.queue)] : []),
         ...(folded.has("live-prs:rest") ? sortedPrs.map(prFull) : lines.map((pr) => prShort(pr, "pr-" + pr.number))),
         foldButton({ id: "live-prs" }, "rest", rest.length > 0 ? "나머지 PR " + rest.length + "개" + (counts.length ? " (" + counts.join(" · ") + ")" : "") : "자세히"),
       ]
