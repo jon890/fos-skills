@@ -237,7 +237,14 @@ describe("회사 저장소", () => {
 
   test("이름만으로 개인이라고 할 수 없는 호스트는 확신할 수 없는 저장소다. 클라우드로 보내지 않는다", () => {
     const repo = repoAt("app")
-    for (const url of ["https://10.0.0.7/team/app.git", "http://code/team/app.git", "https://me:a@b@github.com/octo/app.git", "ssh://git@[::1]/a.git"])
+    for (const url of [
+      "https://10.0.0.7/team/app.git",
+      "http://code/team/app.git",
+      "https://me:a@b@github.com/octo/app.git",
+      "ssh://git@[::1]/a.git",
+      "[me@192.168.0.10:2222]:git/app.git",
+      "me@[192.168.0.10]:git/a.git",
+    ])
       assert.equal(
         withRemotes({ origin: url }, () => repoKind(repo, settings)),
         "unsure",

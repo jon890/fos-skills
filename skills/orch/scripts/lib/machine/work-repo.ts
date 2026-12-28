@@ -43,10 +43,12 @@ function plainSsh(dir: string): boolean {
   return set.code === 1 || (set.code === 0 && PLAIN_SSH.test(set.stdout.trim()))
 }
 
+// `ssh -G` 에 그대로 넘겨도 되는 글자만 든 주소인지
+const askable = ({ host, user }: Address): boolean => /^[a-z\d][\w.-]*$/i.test(host) && (user === undefined || /^[a-z\d_][\w.-]*$/i.test(user))
+
 // ssh 설정의 별칭을 실제 호스트로 푼다. `Match` 는 사용자와 포트에 따라 다른 호스트를 고를 수 있어 함께 준다. 풀지 못하면 null 이다.
 // 상주 루프는 오래 돌아 그 사이 ssh 설정이 바뀔 수 있다. 답은 한 번의 판정 안에서만 다시 쓴다
 function sshHost({ host, user, port }: Address, dir: string, resolved: Map<string, string | null>): string | null {
-  if (!/^[a-z\d][\w.-]*$/i.test(host) || (user !== undefined && !/^[a-z\d_][\w.-]*$/i.test(user))) return null
   const argv = ["ssh", "-G", ...(port ? ["-p", port] : []), ...(user ? ["-l", user] : []), host]
   const key = [dir, ...argv].join(" ")
   let name = resolved.get(key)
@@ -64,6 +66,7 @@ function addressKind(url: string, hosts: Set<string>, dir: string, resolved: Map
   if (address === "local") return "personal"
   if (address === null) return "unsure"
   if (hosts.has(address.host.toLowerCase())) return "work"
+  if (address.ssh && !askable(address)) return "unsure"
   const name = (address.ssh ? sshHost(address, dir, resolved) : address.host)?.toLowerCase()
   if (name === undefined) return "unknown"
   if (hosts.has(name)) return "work"
