@@ -264,7 +264,7 @@ import { recordDispatchLink } from "../lib/board/dispatch-links.ts"
 import type { CandidateOverride, Effective } from "../lib/launch/launched-workers.schema.ts"
 import type { RoutingAllocation } from "../lib/launch/work-assignments.schema.ts"
 import { closeTerminal, orca, orcaBin, repoRegistered, repoVisibility, repoVisibilityActions, withFull } from "../lib/orca.ts"
-import { idleShellVerdict, orcaTerminals, type Holder, type ShellTerminal } from "../lib/cleanup/idle-shells.ts"
+import { closeRechecked, idleShellVerdict, orcaTerminals, type Holder, type ShellTerminal } from "../lib/cleanup/idle-shells.ts"
 import { holdersOf, REAL_HOST } from "../cleanup/steps/processes.ts"
 import { writeReviewLaunch } from "../lib/review/review-launch.ts"
 import { implementationOf } from "../lib/review/implementation-history.ts"
@@ -670,7 +670,7 @@ const IDLE_SHELL_IO: IdleShellIo = {
 }
 
 // 머리 주석 --worktree 의 빈 셸 닫기. reuse 는 이어 쓸 터미널이라 판정에서 뺀다. 닫은 handle 을 돌려준다.
-// 목록을 읽지 못하거나 판정이 남기라고 하면 아무것도 닫지 않는다. 뒤의 남은 터미널 검사가 지금처럼 거부한다
+// 목록을 읽지 못하거나, 판정이 남기라고 하거나, 닫기 바로 앞에서 끝난 탭의 셸이 다시 열려 있으면 거기서 멈춘다. 뒤의 남은 터미널 검사가 지금처럼 거부한다
 export function closeIdleShells(worktree: string, reuse = "", io: IdleShellIo = IDLE_SHELL_IO): string[] {
   const listed = io.terminals()
   if (listed === null) return []
@@ -679,8 +679,13 @@ export function closeIdleShells(worktree: string, reuse = "", io: IdleShellIo = 
   if (!terminals.some((t) => t.worktreePath === worktree)) return []
   const verdict = idleShellVerdict({ path: worktree, terminals, holders: io.holders(worktree) })
   if ("keep" in verdict) return []
-  const closed = verdict.close.filter((handle) => io.close(handle))
-  for (const handle of closed) out(`LAUNCH-SHELL ${handle} 에이전트 없는 빈 셸을 닫았다`)
+  const closed: string[] = []
+  const close = (handle: string) => {
+    if (!io.close(handle)) return
+    closed.push(handle)
+    out(`LAUNCH-SHELL ${handle} 에이전트 없는 빈 셸을 닫았다`)
+  }
+  closeRechecked(verdict, close, io.terminals)
   return closed
 }
 

@@ -5,7 +5,7 @@
 //   설정 cleanup.orphan.delete 가 거짓이면 닫지 않는다
 
 import { existsSync } from "node:fs"
-import { endedShellVerdict } from "../../lib/cleanup/idle-shells.ts"
+import { endedShellVerdict, terminalExited } from "../../lib/cleanup/idle-shells.ts"
 import { GRACE_MS, RELEASED, releasedByLoop } from "../../lib/cleanup/orphan-record.ts"
 import { brokenOwnerReason } from "../../lib/cleanup/owner-records.ts"
 import { rowHandles } from "../../lib/cleanup/ownership.ts"
@@ -19,7 +19,7 @@ import type { StepContext } from "./context.ts"
 import { launchWaitCheck, once } from "./orphan-collect.ts"
 import { deletionOff } from "./orphan-delete.ts"
 import { keepMarkReason, lockedWorktrees, RUN_TIMEOUT_SEC, truthy, worktrees, type Terminal } from "./shared.ts"
-import { closeTerminals, liveTerminals, terminalExited, terminalPath } from "./terminals.ts"
+import { closeTerminals, liveTerminals, terminalPath } from "./terminals.ts"
 import { verifyShells } from "./worktrees.ts"
 
 // 한 차례에 이 시간까지만 본다. 터미널마다 Orca 와 프로세스를 새로 읽어, 많이 쌓인 저장소에서 정리의 제한 시간을 다 쓸 수 있다

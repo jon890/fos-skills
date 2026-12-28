@@ -7,7 +7,25 @@ import { existsSync, mkdirSync, readFileSync, symlinkSync, utimesSync, writeFile
 import { dirname, join } from "node:path"
 import { beforeEach, describe } from "node:test"
 import { test } from "../../../tests/helpers/repo-path-test.ts"
-import { branches, calls, exists, fx, git, gone, has, hook, idleShell, inWorld, lacks, remoteBranches, runSweep, squashMerge, worktree, type Row } from "../../../tests/fixtures/cleanup-sweep.ts"
+import {
+  branches,
+  calls,
+  deadTab,
+  exists,
+  fx,
+  git,
+  gone,
+  has,
+  hook,
+  idleShell,
+  inWorld,
+  lacks,
+  remoteBranches,
+  runSweep,
+  squashMerge,
+  worktree,
+  type Row,
+} from "../../../tests/fixtures/cleanup-sweep.ts"
 import { orphanGit, type OrphanGit } from "../../../tests/fixtures/orphan-git.ts"
 import {
   afterLastConfirm,
@@ -191,6 +209,27 @@ describe("지울 예정인 것을 지운다", () => {
     gone(path, out)
   })
 
+  test("재부팅한 뒤 셸이 끝난 탭만 남은 워크트리는 그 탭을 닫고 지운다", async () => {
+    const path = merged("dead-tab")
+    fx.terminals = [deadTab(path)]
+    await planned(path)
+    lacks(calls(), "terminal close")
+    const out = await sweep()
+    has(out, "주인 없음 빈 셸 터미널 닫음 term_dead")
+    gone(path, out)
+  })
+
+  test("끝난 탭과 빈 셸이 섞여 있으면 셸만 프로세스와 견주고 함께 닫는다", async () => {
+    const path = merged("mixed")
+    const shell = idleShell(path)
+    fx.terminals = [{ handle: shell.handle, worktreePath: path, lastOutputAt: Date.now() - 2 * 60 * 60 * 1000 }, deadTab(path)]
+    fx.processes = shell.processes
+    await planned(path)
+    const out = await sweep()
+    gone(path, out)
+    for (const handle of [shell.handle, "term_dead"]) has(calls(), `terminal close --terminal ${handle}`)
+  })
+
   test("끊긴 것을 확인한 worker 의 깨끗한 워크트리는 지우고 dispatch 를 반납한다", async () => {
     const path = merged("lost")
     fx.allWorkers = [row(path, "ctx_lost")]
@@ -205,6 +244,14 @@ describe("지울 예정인 것을 지운다", () => {
     fx.allWorkers = [row(path, "ctx_lost")]
     exists(path, await sweep())
     gone(path, await runSweep(["--orphans", "--remove-kept", path, "--apply"]))
+  })
+
+  test("--remove-kept 로 지목한 끊긴 worker 의 워크트리에 셸이 끝난 탭만 있으면 그 탭을 닫고 지운다", async () => {
+    const path = merged("lost-tab")
+    fx.allWorkers = [row(path, "ctx_lost")]
+    fx.terminals = [deadTab(path)]
+    gone(path, await runSweep(["--orphans", "--remove-kept", path, "--apply"]))
+    has(calls(), "terminal close --terminal term_dead")
   })
 })
 
@@ -618,6 +665,26 @@ describe("지우지 않는 것", () => {
     exists(more, out)
     for (const name of ["more", "stashed", "other-base"]) assert.ok(branches().has(name), `${name}\n${out}`)
     for (const key of [more, "branch:stashed", "branch:other-base"]) assert.equal(entries()[key].verdict, "notify", key)
+  })
+
+  test("연결만 끊긴 터미널, 에이전트 터미널, 살아 있는 worker 의 터미널은 하루가 지나도 남기고 막은 터미널을 적는다", async () => {
+    const path = merged("held")
+    await planned(path)
+    const cases: [string, Row, Row[], string[]][] = [
+      ["연결만 끊긴 터미널", { handle: "term_x", worktreePath: path, connected: false, lastOutputAt: null }, [], ["연결만 끊겼거나", "(터미널 term_x)", "orca terminal close --terminal term_x"]],
+      ["셸이 끝난 에이전트 터미널", deadTab(path, "term_x", { agentIdentity: "claude" }), [], []],
+      ["살아 있는 worker 의 터미널", deadTab(path, "term_x"), [row(path, "ctx_live", { ...working, agentTerminalHandle: "term_x" })], []],
+    ]
+    for (const [name, terminal, workers, parts] of cases) {
+      fx.terminals = [terminal]
+      fx.allWorkers = workers
+      exists(path, `${name}\n${await sweep()}`)
+      // 에이전트나 살아 있는 worker 가 있으면 주인이 있어 적지 않는다
+      const entry = entries()[path]
+      for (const part of parts) has(entry.reasons.join("\n"), part)
+      assert.equal(entry?.would_delete_at, undefined, name)
+    }
+    lacks(calls(), "terminal close")
   })
 
   test("쓰는 중인 터미널, 작업 폴더를 옮긴 터미널, Orca 밖의 셸이 있으면 닫지 않고 남긴다", async () => {
