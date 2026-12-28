@@ -52,6 +52,8 @@ function taken(path: string): boolean {
 // 삭제가 뒤에서 막히면 다음 차례가 같은 커밋을 또 보관하려 하므로, 같은 것이 담긴 같은 날의 파일은 다시 쓴다
 export function bundle(repo: string, trash: string, name: string, saves: readonly Save[], without: string): { file: string } | { why: string } {
   const made: string[] = []
+  // 얕은 클론은 이력이 끊긴 자리를 저장소에만 적어 둔다. git gc 가 그 기록을 비우면 bundle verify 를 통과한 파일로도 되살리지 못한다
+  if (run(repo, "rev-parse", "--is-shallow-repository").stdout.trim() !== "false") return { why: "얕은 클론이라 되살릴 수 있게 보관하지 못한다. 다음: `git fetch --unshallow` 로 이력을 받는다" }
   try {
     const dir = join(resolve(trash), "orphan-bundles", basename(repo))
     mkdirSync(dir, { recursive: true })

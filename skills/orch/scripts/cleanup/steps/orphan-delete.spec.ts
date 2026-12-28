@@ -662,6 +662,8 @@ describe("워크트리와 함께 사라지는 다른 저장소와 전용 ref", (
     assert.deepEqual([entries()[path].verdict, entries()[path].reasons], ["notify", [`브랜치 밖에서 만든 커밋이 원격에 없다: ${sha.slice(0, 12)}`]])
     git("-C", path, "push", "-q", "origin", `${sha}:refs/heads/saved`)
     exists(path, await sweep())
+    ageOrphans()
+    exists(path, await sweep())
     assert.ok(entries()[path].would_delete_at)
     gone(path, await sweep())
   })

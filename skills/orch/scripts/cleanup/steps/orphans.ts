@@ -17,9 +17,9 @@ import { deleteOrphans, deletionOff } from "./orphan-delete.ts"
 const LABEL = { delete: "지울 대상", notify: "알림 대상", keep: "남김" } as const
 
 export function judged(target: Target): Judged {
-  const { key, verdict, fingerprint, path, branch, tip, ahead, dirtyCount, lastCommitAt, keptIgnored, lost, temp, stuck, checks } = target
+  const { key, verdict, fingerprint, path, branch, tip, ahead, dirtyCount, lastCommitAt, keptIgnored, lost, temp, stuck, checks, saves } = target
   const made = temp?.record
-  const facts = { key, verdict, fingerprint, path, branch, tip, ahead, dirty: dirtyCount, lastCommitAt, kept: keptIgnored, lost, stuck, cause: keptCause(checks, verdict) }
+  const facts = { key, verdict, fingerprint, path, branch, tip, ahead, dirty: dirtyCount, lastCommitAt, kept: keptIgnored, lost, stuck, cause: keptCause(checks, verdict), saves: saves.length > 0 }
   return {
     ...facts,
     ...(temp && {

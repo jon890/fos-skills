@@ -10,7 +10,7 @@ import { branches, exists, fx, git, gone, has, inWorld, runSweep, squashMerge, w
 import { orphanGit, type OrphanGit } from "../../../tests/fixtures/orphan-git.ts"
 import { ageOrphans, answerNotPushed, beforeConfirm, commitIn, orphanConfig } from "../../../tests/fixtures/temp-worktrees.ts"
 import type { OrphanHistory } from "../../lib/cleanup/orphan-history.schema.ts"
-import { loadEntries, loadOrphans } from "../../lib/cleanup/orphan-record.ts"
+import { loadEntries, loadOrphans, saveEntries } from "../../lib/cleanup/orphan-record.ts"
 import { dedicatedFolder } from "../../lib/cleanup/orphan-repos.ts"
 import { savedText } from "../../lib/fs.ts"
 import { stateFile } from "../../lib/state-layout.ts"
@@ -227,6 +227,49 @@ describe("커밋이 모두 원격의 브랜치에 있는 것", () => {
     assert.equal(tipOf("extra"), row.tip)
   })
 
+  test("같은 변경이 기준에 들어간 브랜치에 브랜치 밖의 커밋이 있으면 끝 커밋도 함께 보관한다", async () => {
+    const path = worktree("squashed")
+    squashMerge("squashed", path, false)
+    git("-C", path, "checkout", "-q", "--detach")
+    const aside = commitIn(path)
+    git("-C", path, "push", "-q", "origin", `${aside}:refs/heads/saved`)
+    git("-C", path, "checkout", "-q", "squashed")
+    const tip = tipOf("squashed")
+    await planned(path)
+    gone(path, await sweep())
+    const row = last()
+    assert.equal(row.reason, "주인이 없고 커밋이 모두 기준 브랜치에 있다")
+    assert.ok(!row.restore!.includes(" branch "), "git 이 정리한 뒤에는 해시만으로 되살릴 수 없다")
+    restore(row.restore!)
+    assert.deepEqual([tipOf("squashed"), git("-C", fx.repo, "rev-parse", `refs/orch/kept/${aside}`)], [tip, aside])
+  })
+
+  test("남은 작업으로 알린 브랜치를 푸시하면 그때부터 하루를 다시 센다. 막히면 다시 알릴 수 있게 앞의 알림을 지운다", async () => {
+    const path = worktree("resumed", { push: false })
+    await stays(path, "resumed")
+    inWorld(() => {
+      const all = loadEntries(fx.repo)
+      all[path].notified_at = new Date().toISOString()
+      saveEntries(fx.repo, all)
+    })
+    git("-C", path, "push", "-q", "origin", "resumed")
+    for (let i = 0; i < 3; i++) exists(path, await sweep())
+    assert.deepEqual([entries()[path].verdict, entries()[path].would_delete_at, entries()[path].notified_at], ["delete", undefined, undefined])
+    ageOrphans()
+    exists(path, await sweep())
+    gone(path, await sweep())
+  })
+
+  test("얕은 클론에서는 되살릴 수 있는지 알 수 없어 남기고 까닭을 적는다", async () => {
+    const path = worktree("shallow")
+    await planned(path)
+    const run = fx.git.run
+    fx.git.run = (args, call) => (args.includes("--is-shallow-repository") ? { code: 0, stdout: "true\n", stderr: "", timedOut: false } : run.call(fx.git, args, call))
+    exists(path, await sweep())
+    assert.match(entries()[path].blocked!, /얕은 클론/)
+    assert.deepEqual(bundles(), [])
+  })
+
   test("같은 변경이 기준에 들어간 브랜치는 전처럼 보관하지 않고 지운다", async () => {
     const path = worktree("done")
     squashMerge("done", path, false)
@@ -264,6 +307,16 @@ describe("설정 cleanup.orphan.bundle_local", () => {
     assert.deepEqual([removed.base, removed.remote, removed.local], [0, 0, 2])
     for (const command of removed.restore) restore(command)
     assert.deepEqual([tipOf("mine"), tipOf("plain")], tips)
+  })
+
+  test("하루 넘게 남아 있던 것도 켠 때부터 하루를 센다", async () => {
+    const path = worktree("mine", { push: false })
+    await stays(path, "mine")
+    orphanConfig({ bundle_local: true })
+    for (let i = 0; i < 3; i++) exists(path, await sweep())
+    ageOrphans()
+    await sweep()
+    gone(path, await sweep())
   })
 
   test("켜도 고친 파일이 있으면 남긴다", async () => {

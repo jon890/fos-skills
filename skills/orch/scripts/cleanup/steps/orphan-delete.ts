@@ -9,7 +9,7 @@ import { readKeys } from "../../core/config-zone.ts"
 import { deleteBranch } from "../../lib/cleanup/delete-branch.ts"
 import { closeTerminal, holderRows, idleShellVerdict, orcaTerminals } from "../../lib/cleanup/idle-shells.ts"
 import { lookAt } from "../../lib/cleanup/last-look.ts"
-import { bundle, bundlesLocal, restoreCommand, type Save } from "../../lib/cleanup/orphan-bundle.ts"
+import { bundle, bundlesLocal, restoreCommand } from "../../lib/cleanup/orphan-bundle.ts"
 import { appendHistory, loadOrphans, saveEntries } from "../../lib/cleanup/orphan-record.ts"
 import { liveRepoMain, noteRemoved, pendingRemoved } from "../../lib/cleanup/orphan-removed.ts"
 import { loopPresent } from "../../lib/cleanup/orphan-repos.ts"
@@ -137,7 +137,7 @@ function mainOf(repo: string): string | null {
   }
 }
 
-type Archive = { file: string; saves: Save[] }
+type Archive = { file: string; refs: string[]; cause: RemovedCause }
 
 // 기준에 없는 커밋을 보관하고 그 파일을 돌려준다. 보관할 것이 없으면 null 이다. 보관하지 못하면 던진다.
 // 판정 때 원격에 있던 커밋은 원격을 새로 받아 아직 있는지 다시 본다. 근거가 된 원격 브랜치가 그사이 지워졌을 수 있다
@@ -156,21 +156,19 @@ function archive({ ctx, base }: Job, { branch, tip, saves }: Target): Archive | 
     if (seen.on === null) throw new Kept(seen.why)
     if (!seen.on) throw new Kept(`판정한 뒤 원격에서 커밋 ${sha.slice(0, 12)} 이 사라졌다`)
   }
-  const done = bundle(repo, args.trash, `${tip.slice(0, 12)}-${branch}`, left, fresh)
+  // 끝 커밋이 squash 머지로 들어간 브랜치면 그 커밋은 기준에 없다. 되살리는 명령이 git 의 정리 뒤에도 돌게 함께 담는다
+  const own = left.some((save) => save.ref === `refs/heads/${branch}`)
+  const all = own || isAncestor(repo, tip, fresh) === true ? left : [{ sha: tip, ref: `refs/heads/${branch}`, local: false }, ...left]
+  const done = bundle(repo, args.trash, `${tip.slice(0, 12)}-${branch}`, all, fresh)
   // 휴지통에 쓸 수 없는 것처럼 저절로 풀리지 않는 까닭일 수 있어 막힌 것으로 적는다
   if ("why" in done) throw new Kept(`지우기 전에 커밋을 보관하지 못했다: ${done.why}`, true)
-  return { file: done.file, saves: left }
+  return { file: done.file, refs: all.map((save) => save.ref), cause: left.some((save) => save.local) ? "local" : own ? "remote" : "base" }
 }
 
 const WHY: Record<RemovedCause, string> = {
   base: "주인이 없고 커밋이 모두 기준 브랜치에 있다",
   remote: "주인이 없고 커밋이 모두 원격에 있다",
   local: "주인이 없고 이 컴퓨터에만 있는 커밋을 보관했다",
-}
-
-function causeOf({ temp }: Target, kept: Archive | null): RemovedCause {
-  if (kept?.saves.some((save) => save.local)) return "local"
-  return temp || kept?.saves.some((save) => save.ref.startsWith("refs/heads/")) ? "remote" : "base"
 }
 
 function cwdUsers(path: string): string[] {
@@ -254,13 +252,13 @@ async function dropWorktree({ ctx }: Job, { path, tip, branch }: Target, missing
 async function settle({ ctx, state, entries }: Job, target: Target, missing: boolean, left: string | null, main: string | null, kept: Archive | null): Promise<void> {
   const { repo, log } = ctx
   const { key, path, branch, tip, temp } = target
-  const cause = causeOf(target, kept)
+  const cause = kept?.cause ?? (temp ? "remote" : "base")
   const reason = left ? `${WHY[cause]}, 브랜치 남김: ${left}` : WHY[cause]
   // 남은 브랜치는 되살릴 것이 없다
-  const refs = (kept?.saves ?? []).map((save) => save.ref).filter((ref) => !left || ref !== `refs/heads/${branch}`)
+  const refs = (kept?.refs ?? []).filter((ref) => !left || ref !== `refs/heads/${branch}`)
   const restore = [
-    ...(branch && !left && !refs.includes(`refs/heads/${branch}`) ? [`git -C ${shQuote(repo)} branch ${shQuote(branch)} ${tip}`] : []),
     ...(kept && refs.length ? [restoreCommand(repo, kept.file, refs)] : []),
+    ...(branch && !left && !refs.includes(`refs/heads/${branch}`) ? [`git -C ${shQuote(repo)} branch ${shQuote(branch)} ${tip}`] : []),
   ].join(" && ")
   const attempt = (what: string, act: () => void) => {
     try {
