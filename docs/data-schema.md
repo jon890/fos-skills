@@ -178,7 +178,7 @@
 | `store/records/remote-runs.jsonl` | 무거운 검사를 원격 호스트로 보낸 시도를 한 줄씩 덧붙인다. | [`remote-runs.schema.ts`](../skills/orch/scripts/slot/remote-runs.schema.ts) |
 | `store/records/routing-closed.json` | 처리 기록 훑기가 실행과 브랜치마다 읽은 닫힌 PR 목록을 기억한다. | [`routing-closed.schema.ts`](../skills/orch/scripts/lib/usage/routing-closed.schema.ts) |
 | `store/records/routing-corrections.json` | 한 번 읽은 후속 PR 의 수정이나 되돌림 커밋 글을 PR 번호마다 적어 다시 읽지 않게 한다. | [`routing-corrections.schema.ts`](../skills/orch/scripts/lib/usage/routing-corrections.schema.ts) |
-| `store/records/routing-log.jsonl` | worker 가 만든 PR 이 머지되거나 닫힐 때 실행, 리뷰, 토큰, 대기 시간의 실측을 한 줄씩 적는다. | [`routing-log.schema.ts`](../skills/orch/scripts/lib/usage/routing-log.schema.ts) |
+| `store/records/routing-log.jsonl` | worker 와 클라우드 세션이 만든 PR 이 머지되거나 닫힐 때 실행, 리뷰, 토큰, 대기 시간의 실측을 한 줄씩 적는다. | [`routing-log.schema.ts`](../skills/orch/scripts/lib/usage/routing-log.schema.ts) |
 | `store/records/step-launches.jsonl` | 자동 진행(`[auto]`) 단계로 띄운 worker 를 한 줄씩 덧붙여 같은 단계를 한 번만 띄우게 한다. | [`step-launches.schema.ts`](../skills/orch/scripts/lib/advance/step-launches.schema.ts) |
 | `store/records/test-times-skipped.json` | 끊긴 실행이라 테스트 시간을 기록하지 않고 건너뛴 CI 실행을 적어 다시 내려받지 않게 한다. | [`test-times-skipped.schema.ts`](../skills/orch/scripts/lib/records/test-times-skipped.schema.ts) |
 | `store/records/test-times.jsonl` | CI 와 로컬의 전체 테스트 실행 한 번에 걸린 시간을 한 줄씩 적는다. | [`test-times.schema.ts`](../skills/orch/scripts/core/test-times.schema.ts) |
