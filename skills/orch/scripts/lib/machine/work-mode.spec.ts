@@ -288,15 +288,30 @@ describe("회사 저장소", () => {
       "치우다 남은 폴더는 활성 워크트리가 아니다",
     )
     rmSync(join(repo, ".git/worktrees/app-tree/gitdir"))
-    assert.ok(
-      read(null, () => workRepoBlock(repo)),
-      "어디인지 읽지 못한 워크트리가 있다",
-    )
+    const lost = read(null, () => workRepoBlock(repo))
+    assert.match(lost?.reason ?? "", /확인하지 못해/, "어디인지 읽지 못한 워크트리가 있다")
+    assert.equal(lost?.settled, undefined, "git 이 만들거나 지우는 순간일 수 있어 기다린다")
     assert.equal(
       read(null, () => repoKind(repo, settings)),
       "personal",
       "맥의 개인 상한은 풀지 않는다",
     )
+  })
+
+  test("서브모듈처럼 연결 워크트리를 찾을 수 없는 저장소는 기다려도 클라우드로 가지 않는다", () => {
+    machine({ hosts: ["git.example.com"] })
+    const repo = join(root, "sub")
+    mkdirSync(repo)
+    writeFileSync(join(repo, ".git"), "gitdir: ../app/.git/modules/sub\n")
+    const block = withRun(
+      (argv) => {
+        if (argv.includes("remote")) return answer(remoteLines({ origin: "https://github.com/octo/app.git" }))
+        if (argv.includes("--git-common-dir")) return answer(join(root, "app/.git/modules/sub"))
+        return argv.includes("--show-toplevel") ? answer(repo) : answer("", 1)
+      },
+      () => workRepoBlock(repo),
+    )
+    assert.equal(block?.settled, true)
   })
 
   test("클라우드에 보내지 않는 확인은 출근 모드가 꺼져 있어도 하고, 확인하지 못하면 막는다", () => {

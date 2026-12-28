@@ -29,32 +29,41 @@ const inside = (path: string, folder: string): boolean => {
 // ---- 원격 -------------------------------------------------------------------------------------------------------
 
 // 저장소의 활성 워크트리(부른 곳과 주 checkout 포함). 대기열은 주 checkout 으로 부르므로, 모두 보아야 띄울 때와 시작할 때의 판정이 같다.
-// `.git` 이 없는 것은 치우다 남은 폴더라 뺀다. 목록을 다 읽었다고 할 수 없으면 whole 이 false 다
-function worktreesOf(given: string): { places: Set<string>; whole: boolean } {
+// `.git` 이 없는 것은 치우다 남은 폴더라 뺀다.
+// lost 는 어디인지 읽지 못한 워크트리가 있는 것이다. git 이 만들거나 지우는 순간에도 그렇다. hidden 은 `.git` 이 폴더가 아니라(서브모듈 등) 연결 워크트리를 찾을 수 없는 것이다
+type Worktrees = { places: Set<string>; lost: boolean; hidden: boolean }
+
+function worktreesOf(given: string): Worktrees {
   const main = mainCheckout(given)
   const places = new Set([main, real(given)])
-  // 서브모듈처럼 `.git` 이 폴더가 아니면 연결 워크트리를 여기서 찾을 수 없다
-  let whole = statSync(join(main, ".git"), { throwIfNoEntry: false })?.isDirectory() === true
+  const hidden = statSync(join(main, ".git"), { throwIfNoEntry: false })?.isDirectory() !== true
   const dir = join(main, ".git", "worktrees")
-  for (const name of existsSync(dir) ? readdirSync(dir) : []) {
+  let lost = false
+  let names: string[] = []
+  try {
+    names = readdirSync(dir)
+  } catch (error) {
+    // 연결 워크트리가 없으면 폴더도 없다
+    lost = !["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")
+  }
+  for (const name of names) {
     try {
       // 상대 경로로 적는 git 설정도 있다
       const link = resolve(dir, name, readFileSync(join(dir, name, "gitdir"), "utf8").trim())
       if (existsSync(link)) places.add(real(dirname(link)))
     } catch {
-      whole = false
+      lost = true
     }
   }
-  return { places, whole }
+  return { places, lost, hidden }
 }
 
-type Remotes = { places: Set<string>; urls: { url: string; dir: string }[]; read: boolean; whole: boolean }
+type Remotes = Worktrees & { urls: { url: string; dir: string }[]; read: boolean }
 
 // 워크트리마다 git 이 실제로 쓰는 받는 주소와 올리는 주소. `remote -v` 의 값이라 insteadOf, config.worktree, includeIf 가 이미 적용돼 있다
 function remotesOf(given: string): Remotes {
-  const { places, whole } = worktreesOf(given)
-  const found: Remotes = { places, urls: [], read: true, whole }
-  for (const dir of places) {
+  const found: Remotes = { ...worktreesOf(given), urls: [], read: true }
+  for (const dir of found.places) {
     const listed = git(dir, ["remote", "-v"])
     if (listed.code !== 0) found.read = false
     for (const line of listed.code === 0 ? listed.stdout.split("\n").filter(Boolean) : []) {
@@ -136,15 +145,15 @@ function plainSsh(dir: string): boolean {
 }
 
 // 원격이 모두 정확히 github.com 이면 null 이다. settled 는 원격을 다 읽고 정한 답이라 기다려도 풀리지 않는 것이다
-function notGithub({ urls, read, whole }: Remotes, hostOf: Resolve): { settled: boolean } | null {
+function notGithub({ urls, read, lost, hidden }: Remotes, hostOf: Resolve): { settled: boolean } | null {
   const hosts = urls.map(({ url, dir }) => {
     const address = addressOf(url)
     if (!address?.ssh) return address?.port === undefined ? (address?.host ?? "") : ""
     const host = hostOf(address)
     return host === null || plainSsh(dir) ? host : ""
   })
-  if (read && whole && hosts.length > 0 && hosts.every((host) => host === CLOUD_HOST)) return null
-  return { settled: read && !hosts.includes(null) }
+  if (read && !lost && !hidden && hosts.length > 0 && hosts.every((host) => host === CLOUD_HOST)) return null
+  return { settled: read && !lost && !hosts.includes(null) }
 }
 
 const CONFIG_FIX = "머신 설정의 work 절을 고친다(`orch config show work --machine`)"
