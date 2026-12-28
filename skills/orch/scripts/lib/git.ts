@@ -123,7 +123,7 @@ const remoteRead = () => ({
   timeoutMs: REMOTE_CHECK_MS,
 })
 
-// 원격의 지금 기본 브랜치. 기본 브랜치를 바꿔도 로컬의 origin/HEAD(defaultBase)는 옛 이름으로 남을 수 있다. 원격을 읽지 못하면 null 이다. GitHub API 한도를 쓰지 않는다
+// 원격의 지금 기본 브랜치. 로컬의 origin/HEAD(defaultBase)는 기본 브랜치를 바꿔도 옛 이름으로 남을 수 있다. 원격을 읽지 못하면 null 이다. GitHub API 한도를 쓰지 않는다
 export function remoteDefault(repo: string): string | null {
   const listed = git(repo, ["ls-remote", "--symref", "origin", "HEAD"], remoteRead())
   return (listed.code === 0 && /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(listed.stdout)?.[1]) || null

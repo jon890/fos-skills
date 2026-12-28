@@ -105,23 +105,11 @@ test("비공개여도 머신 정책의 owner 가 가진 저장소는 시작할 �
   assert.equal(world.run(() => cloudRepo(world.repo)).ok, true)
 })
 
-test("origin 의 소유자가 머신 정책의 owner 면 GitHub 한도가 바닥나도 묻지 않고 받고, 기본 브랜치는 원격의 지금 값, GitHub API 의 값, 로컬의 origin/HEAD 차례로 정한다", () => {
+test("origin 의 소유자가 머신 정책의 owner 면 GitHub 한도가 바닥나도 묻지 않고 받고, 기본 브랜치는 원격의 지금 값이다", () => {
   policy()
-  world.originHead = "develop"
   world.remote = "git@github.com:Octo/app.git"
-  // 원격을 git 으로 읽지 못해도 API 가 답하면 옛 이름일 수 있는 로컬 값을 쓰지 않는다
-  assert.deepEqual(
-    world.run(() => cloudRepo(world.repo)),
-    { ok: true, slug: "octo/app", base: "main" },
-  )
   world.facts = null
-  assert.deepEqual(
-    world.run(() => cloudRepo(world.repo)),
-    { ok: true, slug: "octo/app", base: "develop" },
-  )
-  // 기본 브랜치를 바꾼 뒤 로컬에는 옛 이름이 남았다
   world.remoteHead = "next"
-  world.github.calls.length = 0
   assert.deepEqual(
     world.run(() => cloudRepo(world.repo)),
     { ok: true, slug: "octo/app", base: "next" },
@@ -129,14 +117,23 @@ test("origin 의 소유자가 머신 정책의 owner 면 GitHub 한도가 바닥
   assert.deepEqual(world.github.calls, [])
 })
 
-test("원격도 origin/HEAD 도 읽지 못하면 기본 브랜치를 GitHub 에서 읽고, 그것도 읽지 못하면 막는다", () => {
+test("원격을 git 으로 읽지 못하면 GitHub 의 기본 브랜치를 쓰고, 둘 다 읽지 못하면 옛 이름일 수 있는 로컬 값 대신 다음 틱을 기다린다", () => {
   policy()
+  world.originHead = "old"
   assert.deepEqual(
     world.run(() => cloudRepo(world.repo)),
     { ok: true, slug: "octo/app", base: "main" },
   )
   world.facts = null
-  assert.equal(world.run(() => cloudRepo(world.repo)).ok, false)
+  assert.deepEqual(
+    world.run(() => cloudRepo(world.repo)),
+    { ok: false, reason: "이 저장소에서는 클라우드 세션을 쓸 수 없다: 저장소의 공개 여부를 읽지 못했다" },
+  )
+  // 클라우드에서만 시작하는 작업도 거절하지 않고 기다린다
+  assert.equal(
+    world.run(() => cloudOnlyProblem(world.repo, metaOf("{ none: 작은 변경 }"))),
+    null,
+  )
 })
 
 test("정책이 없거나 소유자가 다르면 공개 여부를 확인하고, 한도 때문에 읽지 못하면 앞서 공개였어도 막는다", () => {
