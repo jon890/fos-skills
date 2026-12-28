@@ -159,6 +159,9 @@ describe("회사 저장소", () => {
     assert.equal(kind([own, alias], [own]), "work")
     assert.equal(kind([own, own], [own]), "personal")
     assert.equal(kind([own], null), "unknown")
+    for (const url of ["git@git.example.com:/team/app.git", "git+ssh://git@git.example.com/team/app.git", "https://user@GIT.example.com/team/app.git"]) assert.equal(kind([own], [url]), "work", url)
+    assert.equal(kind([own], ["/srv/mirror.git"]), "personal", "이 컴퓨터의 폴더다")
+    assert.equal(kind([own], ["ext::proxy %S"]), "unknown", "어느 호스트인지 모르는 꼴이다")
     assert.equal(kind(null, [company]), "work", "다른 주소가 회사 호스트면 회사 저장소다")
   })
 
@@ -167,6 +170,14 @@ describe("회사 저장소", () => {
     assert.equal(
       withRemotes({ origin: "git@company:team/app.git" }, () => repoKind(repo, settings), "hostname git.example.com\n"),
       "work",
+    )
+  })
+
+  test("ssh 설정을 읽지 못한 별칭은 모르는 저장소다", () => {
+    const repo = repoAt("app")
+    assert.equal(
+      withRemotes({ origin: "git@unread-alias:team/app.git" }, () => repoKind(repo, settings)),
+      "unknown",
     )
   })
 

@@ -4,7 +4,7 @@
 import { ConfigError } from "../../core/config.ts"
 import { real } from "../fs.ts"
 import { git, mainCheckout } from "../git.ts"
-import { remoteHost, sshHostname } from "../github/gh-host.ts"
+import { resolvedHost } from "../github/gh-host.ts"
 import { expandUser } from "../paths.ts"
 import { workSettings, type WorkSettings } from "./machine-config.ts"
 
@@ -16,6 +16,15 @@ const inside = (path: string, folder: string): boolean => {
   return path === root || path.startsWith(`${root}/`)
 }
 
+// 원격 주소의 호스트. gh 를 부를 주소를 읽는 remoteHost 와 달리 git 이 받는 꼴을 모두 읽고, 모르는 꼴은 null 이다. ssh 는 ssh 설정의 별칭일 수 있는 주소다
+function hostOf(url: string): { name: string; ssh: boolean } | "local" | null {
+  if (/^file:/i.test(url) || /^[./~]/.test(url) || !url.includes(":")) return "local"
+  const [, scheme, named] = /^([a-z][a-z\d+.-]*):\/\/(?:[^@/]*@)?(\[[^\]]+\]|[^/:]+)/i.exec(url) ?? []
+  if (scheme) return { name: named.toLowerCase(), ssh: /ssh/i.test(scheme) }
+  const scp = /^(?:[^@/:]+@)?([^/:]+):(?!:)/.exec(url)
+  return scp ? { name: scp[1].toLowerCase(), ssh: true } : null
+}
+
 // 원격이 여럿이면 하나라도 회사 호스트일 때 회사 저장소다. 개인 복사본의 upstream 이 회사 저장소여도 코드는 회사의 것이다.
 // ssh 설정의 별칭은 실제 호스트로 풀어 본다
 export function repoKind(given: string, settings: Pick<WorkSettings, "hosts" | "paths">): RepoKind {
@@ -25,9 +34,15 @@ export function repoKind(given: string, settings: Pick<WorkSettings, "hosts" | "
   const listed = git(repo, ["remote"])
   if (listed.code !== 0) return "unknown"
   const hosts = new Set(settings.hosts.map((host) => host.toLowerCase()))
-  const isWork = (url: string): boolean => {
-    const host = remoteHost(url)
-    return host !== undefined && (hosts.has(host.toLowerCase()) || (!/^https?:/i.test(url) && hosts.has(sshHostname(host, repo).toLowerCase())))
+  // null 은 어느 호스트인지 모르는 것이다
+  const isWork = (url: string): boolean | null => {
+    const found = hostOf(url)
+    if (found === "local") return false
+    if (found === null) return null
+    if (hosts.has(found.name)) return true
+    if (!found.ssh || found.name === "github.com") return false
+    const name = resolvedHost(found.name, repo)
+    return name === null ? null : hosts.has(name.toLowerCase())
   }
   let unread = false
   for (const name of listed.stdout.split("\n").filter(Boolean)) {
@@ -35,8 +50,9 @@ export function repoKind(given: string, settings: Pick<WorkSettings, "hosts" | "
     for (const push of [[], ["--push"]]) {
       const listed = git(repo, ["remote", "get-url", ...push, "--all", name])
       const urls = listed.code === 0 ? listed.stdout.split("\n").filter(Boolean) : []
-      if (urls.length === 0) unread = true
-      if (urls.some(isWork)) return "work"
+      const found = urls.map(isWork)
+      if (found.includes(true)) return "work"
+      if (found.length === 0 || found.includes(null)) unread = true
     }
   }
   if (unread) return "unknown"
