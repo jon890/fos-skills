@@ -1470,7 +1470,7 @@ function tempLines(repo: string, path: string, entry: Entry, unread: boolean): s
   return [
     `ORPHAN-KEPT ${path} ${entry.temp!.unowned_since}`,
     ...(unread ? [] : [`  고칠 명령: ${orchWord()} cleanup discard ${shQuote(path)} --repo ${shQuote(repo)}`]),
-    `  안내: ${made}. ${state}. ${unread ? UNREAD_OWNER : "위 명령은 사라질 것만 보인다"}. 남기려면 ${orchWord()} cleanup keep ${shQuote(path)} --reason <이유>${repoOption(repo)}`,
+    `  안내: ${made}. ${state}. ${unread ? UNREAD_OWNER : "위 명령은 사라질 것만 보인다"}. 남기려면 ${orchWord()} cleanup keep ${shQuote(path)} --reason <이유> --until <조건>${repoOption(repo)}`,
   ]
 }
 
@@ -1511,7 +1511,7 @@ function orphanLines(repo: string, now: number, skip: (path: string) => boolean)
     lines.push(
       `ORPHAN-KEPT ${path ?? key} ${entry.first_seen ?? "처음 본 때 모름"}`,
       ...(broken.length ? [] : [`  고칠 명령: ${unregister}${orchWord()} cleanup discard ${shQuote(name)} --repo ${shQuote(repo)}`]),
-      `  안내: ${plannedOr(entry)}. ${broken.length ? UNREAD_OWNER : `위 명령은 사라질 것만 보인다${moved}`}${path ? `. 남기려면 ${orchWord()} cleanup keep ${shQuote(path)} --reason <이유>${repoOption(repo)}` : ""}`,
+      `  안내: ${plannedOr(entry)}. ${broken.length ? UNREAD_OWNER : `위 명령은 사라질 것만 보인다${moved}`}${path ? `. 남기려면 ${orchWord()} cleanup keep ${shQuote(path)} --reason <이유> --until <조건>${repoOption(repo)}` : ""}`,
     )
   }
   return lines

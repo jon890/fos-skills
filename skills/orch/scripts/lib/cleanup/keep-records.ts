@@ -1,8 +1,9 @@
 // 남김 표시의 조건을 적은 관리 기록과 git 의 잠금 파일을 읽고 쓴다. 형식은 keep-records.schema.ts 가 정의한다.
 // 이유 글은 누구나 적을 수 있어, 조건은 이 기록에서만 읽는다. 기록이 지금 잠금 파일의 것이 아니면 조건 없는 표시로 다룬다.
+// 이미 건 표시의 이유와 조건은 잠금 파일을 새 파일로 한 번에 바꿔치기한다(replaceKeep). git 으로 풀고 다시 걸면 그 사이에 표시가 없고, 다시 걸지 못하면 풀린 채로 남는다.
 // 자리: 워크트리의 등록 자리(<공용 git 폴더>/worktrees/<이름>). git 이 표시할 때 만드는 locked 파일의 옆이다.
 
-import { closeSync, fstatSync, openSync, readFileSync } from "node:fs"
+import { closeSync, fstatSync, openSync, readFileSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { parseKeepRecord, type KeepRecord, type KeepUntil } from "./keep-records.schema.ts"
@@ -11,11 +12,15 @@ import { gitPlace } from "./worktree-refs.ts"
 
 export const KEEP_FILE = "orch-keep-until.json"
 
+const CHANGED = "그 사이 표시가 바뀌었거나 풀렸다"
+
+const lockedFile = (place: string): string => join(place, "locked")
+
 type LockFile = { ino: string; mtime_ns: string; text: string }
 
 // 글과 알아볼 값은 연 파일 하나에서 읽는다. 사이에 다시 걸어도 두 잠금의 값이 섞이지 않는다
-function readLockFile(place: string): LockFile {
-  const fd = openSync(join(place, "locked"), "r")
+function readLockFile(file: string): LockFile {
+  const fd = openSync(file, "r")
   try {
     const { ino, mtimeNs } = fstatSync(fd, { bigint: true })
     return { ino: String(ino), mtime_ns: String(mtimeNs), text: readFileSync(fd, "utf8").trimEnd() }
@@ -36,10 +41,56 @@ const matches = (lock: LockFile, path: string, record: KeepRecord): boolean =>
 // 방금 건 표시의 기록을 적는다. 쓰지 못하거나 잠금이 그 표시의 것이 아니면 던진다
 export function recordKeep(repo: string, path: string, reason: string, until: KeepUntil): void {
   const place = placeOf(repo, path)
-  const lock = readLockFile(place)
-  const record: KeepRecord = { path, reason, until, ino: lock.ino, mtime_ns: lock.mtime_ns }
-  if (!matches(lock, path, record)) throw new Error("그 사이 표시가 바뀌었다")
+  writeRecord(place, readLockFile(lockedFile(place)), { path, reason, until })
+}
+
+function writeRecord(place: string, lock: LockFile, kept: Pick<KeepRecord, "path" | "reason" | "until">): void {
+  const record: KeepRecord = { ...kept, ino: lock.ino, mtime_ns: lock.mtime_ns }
+  if (!matches(lock, kept.path, record)) throw new Error(CHANGED)
   writeFileAtomic(join(place, KEEP_FILE), `${JSON.stringify(record)}\n`)
+}
+
+// 지금 있는 표시의 이유와 조건을 한 번에 바꾼다. mine 은 orch 가 건 것으로 확인한 기록이고, null 이면 누가 건 것이든 바꾼다.
+// 새 잠금 파일을 옆에 다 쓰고, 그 파일의 기록을 적은 뒤, 이름을 바꿔 덮는다. 어느 단계가 실패해도 표시는 풀리지 않는다. 실패하면 앞의 기록을 되돌리고 던진다
+export function replaceKeep(repo: string, path: string, mine: KeepRecord | null, reason: string, until: KeepUntil): void {
+  const place = placeOf(repo, path)
+  const file = lockedFile(place)
+  const seen = currentLock(file)
+  if (mine && !matches(seen, path, mine)) throw new Error(CHANGED)
+  const before = recordText(place)
+  let recorded = false
+  try {
+    writeFileAtomic(file, `${lockText(reason, until)}\n`, {
+      beforeRename: (temporary) => {
+        recorded = true
+        // 이름을 바꿔도 inode 와 바뀐 시각은 그대로다
+        writeRecord(place, readLockFile(temporary), { path, reason, until })
+        const now = currentLock(file)
+        if (now.ino !== seen.ino || now.mtime_ns !== seen.mtime_ns || now.text !== seen.text) throw new Error(CHANGED)
+      },
+    })
+  } catch (e) {
+    if (recorded) restoreRecord(place, before)
+    throw e
+  }
+}
+
+function currentLock(file: string): LockFile {
+  try {
+    return readLockFile(file)
+  } catch (e) {
+    throw (e as NodeJS.ErrnoException).code === "ENOENT" ? new Error(CHANGED) : e
+  }
+}
+
+// 되돌리지 못하면 앞의 표시가 조건 없는 표시로 남는다. 알리는 것은 부르는 쪽이 기록을 다시 읽어 한다
+function restoreRecord(place: string, before: string | null): void {
+  try {
+    if (before === null) rmSync(join(place, KEEP_FILE), { force: true })
+    else writeFileAtomic(join(place, KEEP_FILE), before)
+  } catch {
+    // 바꾸지 못한 까닭을 알리는 것이 먼저다
+  }
 }
 
 // 기록 파일의 글. 파일이 없으면 null 이고, 다른 까닭으로 읽지 못하면 던진다
@@ -66,7 +117,7 @@ export function readKeep(repo: string, path: string): { lockedAt: number | null;
   let lockedAt: number | null = null
   try {
     const place = placeOf(repo, path)
-    const lock = readLockFile(place)
+    const lock = readLockFile(lockedFile(place))
     lockedAt = Number(BigInt(lock.mtime_ns) / 1_000_000n)
     const record = parsed(recordText(place))
     return { lockedAt, record: record && matches(lock, path, record) ? record : null, unread: false }
@@ -78,7 +129,7 @@ export function readKeep(repo: string, path: string): { lockedAt: number | null;
 // 지금 잠금이 앞서 판정한 기록의 것인지. 풀기 바로 앞에서 본다. 읽지 못하면 아니라고 본다
 export function sameKeep(repo: string, record: KeepRecord): boolean {
   try {
-    return matches(readLockFile(placeOf(repo, record.path)), record.path, record)
+    return matches(readLockFile(lockedFile(placeOf(repo, record.path))), record.path, record)
   } catch {
     return false
   }

@@ -3,12 +3,16 @@
 // 다른 도구가 건 lock 도 표시로 본다. 표시한 워크트리는 루프 정리, cleanup worktree, cleanup discard 가 모두 남긴다.
 //
 // 사용법:
-//     keep-worktree.ts <경로> --reason <이유> [--until <조건>]   표시한다
-//     keep-worktree.ts --release <경로>                          표시를 푼다
-//     keep-worktree.ts                                           표시 목록
+//     keep-worktree.ts <경로> --reason <이유> (--until <조건> | --forever)             표시한다. 이미 orch 가 건 표시가 있으면 이유와 조건을 바꾼다
+//     keep-worktree.ts --release <경로> --reason <이유> (--until <조건> | --forever)   누가 건 표시든 풀고 새로 표시한 것으로 바꾼다
+//     keep-worktree.ts --release <경로>                                                표시를 푼다
+//     keep-worktree.ts                                                                 표시 목록
 //
+// --until 도 --forever 도 없으면 표시하지 않는다. 조건 없는 표시가 까닭이 사라진 뒤에도 남아 워크트리가 쌓였다(2026-12-28).
+// orch 가 건 표시인지는 관리 기록으로만 안다. 조건 없이 하던 때의 표시와 다른 도구의 lock 은 구분되지 않아 둘 다 바꾸지 않고 거절하고, --release 를 함께 준 명령을 알린다.
+// 바꾸기는 잠금 파일을 한 번에 바꿔치기해, 실패해도 표시가 풀린 채로 남지 않는다(lib/cleanup/keep-records.ts 의 replaceKeep).
 // --until 을 주면 그 조건이 찼을 때 상주 루프의 정리가 표시를 푼다(steps/keep-marks.ts). 조건의 형식은 lib/cleanup/keep-until.ts 가 갖는다.
-// 조건은 표시한 뒤 관리 기록(lib/cleanup/keep-records.ts)에 적는다. 적지 못하면 표시는 남기고, 조건으로는 풀리지 않는다고 알리고 1 로 끝난다.
+// 조건과 --forever 는 표시한 뒤 관리 기록(lib/cleanup/keep-records.ts)에 적는다. 적지 못하면 표시는 남기고, 조건으로는 풀리지 않는다고 알리고 1 로 끝난다.
 // 표시할 때 이미 찼거나 찰 수 없는 조건은 거절한다. 틀린 PR 번호는 읽지 못한 것과 구분되지 않아 뒤에는 알릴 수 없다.
 //
 // 종료 코드: 0 했다, 1 못 했거나 NOT-MAIN 거절, 2 사용법 오류
@@ -19,7 +23,7 @@ import { parseArgs } from "node:util"
 import { waitTimeMs } from "../core/step-ready.ts"
 import { expandArgs } from "../lib/args.ts"
 import type { KeepUntil } from "../lib/cleanup/keep-records.schema.ts"
-import { readKeep, recordKeep } from "../lib/cleanup/keep-records.ts"
+import { readKeep, recordKeep, replaceKeep } from "../lib/cleanup/keep-records.ts"
 import { hasTag, lockText, parseUntil, untilText, type Until } from "../lib/cleanup/keep-until.ts"
 import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
 import { realPath } from "../lib/fs.ts"
@@ -29,6 +33,8 @@ import { github, jsonResult } from "../lib/github/port.ts"
 import { KEEP } from "../lib/help/cleanup.ts"
 import { renderHelp, usageError } from "../lib/help/format.ts"
 import { oneLine } from "../lib/output.ts"
+import { orchWord } from "../lib/commands.ts"
+import { shQuote } from "../lib/py.ts"
 import { keepMarkReason, lockedWorktrees, worktrees } from "./steps/shared.ts"
 
 const OPTIONS = {
@@ -36,6 +42,7 @@ const OPTIONS = {
   repo: { type: "string" },
   reason: { type: "string" },
   until: { type: "string" },
+  forever: { type: "boolean" },
   release: { type: "string" },
   help: { type: "boolean", short: "h" },
 } as const
@@ -51,14 +58,22 @@ function markText(reason: string, until: Until): string {
 // 기록에 적을 조건. PR 이면 상태를 답한 저장소를 함께 적는다. 이 조건으로 표시하면 안 되면 그 이유를 글로 낸다
 function checkedUntil(repo: string, until: Until): KeepUntil | string {
   if ("at" in until) return waitTimeMs(until.at)! <= Date.now() ? `이미 지난 시각이다: ${until.at}` : until
+  if ("forever" in until) return until
   const { pr } = until
   const view = jsonResult<{ state?: unknown; url?: unknown }>(github().pulls.viewJson(String(pr), "state,url", { cwd: repo, refresh: true, lookup: "number-one" }))
   const { state, url } = view.ok && view.data ? view.data : {}
   if (state === "MERGED" || state === "CLOSED") return `PR #${pr} 은 이미 ${state === "MERGED" ? "머지됐다" : "머지하지 않고 닫혔다"}`
   const ref = typeof url === "string" ? apiTarget(url) : null
-  if (state !== "OPEN" || !ref) return `PR #${pr} 의 상태를 읽지 못했다. 번호가 맞는지 보고 다시 하거나, --until 없이 표시한다`
+  if (state !== "OPEN" || !ref) return `PR #${pr} 의 상태를 읽지 못했다. 번호가 맞는지 보고 다시 하거나, --until 에 날짜를 준다`
   return { pr, ...ref }
 }
+
+// 조건 없이 표시하려 할 때 보이는 예
+const NEEDS_END = [
+  "keep-worktree: 언제까지 남길지 --until 이나 --forever 가운데 하나를 준다",
+  '  끝이 있으면: orch cleanup keep <워크트리> --reason "머지 뒤 측정을 다시 본다" --until "PR #12 머지"  (날짜는 --until "2027-01-31 18:00")',
+  '  끝이 없으면: orch cleanup keep <워크트리> --reason "날마다 도는 확인 폴더" --forever',
+].join("\n")
 
 export function main(argv: string[]): number {
   let parsed
@@ -76,15 +91,23 @@ export function main(argv: string[]): number {
   const release = values.release !== undefined
   const given = release ? values.release! : positionals[0]
   const reason = values.reason?.trim()
-  const until = values.until === undefined ? null : parseUntil(values.until.trim())
+  const until: Until | null = values.forever ? { forever: true } : values.until === undefined ? null : parseUntil(values.until.trim())
   const misused =
-    positionals.length > 1 || (release && (positionals.length > 0 || reason !== undefined)) || (!release && given === undefined && reason !== undefined) || (!release && given !== undefined && !reason)
+    positionals.length > 1 || (release && (positionals.length > 0 || reason === "")) || (!release && given === undefined && reason !== undefined) || (!release && given !== undefined && !reason)
   if (misused) {
     err(usageError(KEEP, "keep-worktree: 표시는 경로와 --reason, 풀기는 --release <경로> 다"))
     return 2
   }
-  if (values.until !== undefined && (release || !reason || !until)) {
-    err(usageError(KEEP, "keep-worktree: --until 은 표시할 때만 주고, 값은 `PR #N 머지` 나 `YYYY-MM-DD HH:MM`(이 컴퓨터 시각)이다"))
+  if (values.until !== undefined && values.forever) {
+    err(usageError(KEEP, "keep-worktree: --until 과 --forever 는 함께 주지 않는다"))
+    return 2
+  }
+  if ((values.until !== undefined || values.forever) && (!reason || !until)) {
+    err(usageError(KEEP, "keep-worktree: --until 과 --forever 는 --reason 과 함께 표시할 때만 준다. --until 의 값은 `PR #N 머지` 나 `YYYY-MM-DD HH:MM`(이 컴퓨터 시각)이다"))
+    return 2
+  }
+  if (reason && !until) {
+    err(usageError(KEEP, NEEDS_END))
     return 2
   }
   if (reason && hasTag(reason)) {
@@ -119,17 +142,35 @@ export function main(argv: string[]): number {
     err(`keep-worktree: 남김 표시가 없다: ${target}`)
     return 1
   }
-  if (!release && marked !== undefined) {
-    err(`keep-worktree: 이미 ${keepMarkReason(marked)} 이다. 이유를 바꾸려면 --release 뒤 다시 표시한다: ${target}`)
+  // 누가 건 표시든 바꾸는 명령
+  const again = `${orchWord()} cleanup keep --release ${shQuote(target)} --repo ${shQuote(repo)} --reason <이유> --until <조건>`
+  const now = marked === undefined ? null : readKeep(repo, target)
+  if (reason && !release && now && !now.record) {
+    const why = now.unread ? "관리 기록을 읽지 못해" : "조건 없이 하던 때의 표시거나 다른 도구의 lock 이라, orch 가 건 것인지 확인할 수 없어"
+    err(
+      `keep-worktree: 이미 ${keepMarkReason(marked!)} 이다. ${why} 바꾸지 않았다: ${target}\n다음: ${now.unread ? "다시 실행한다" : `바꿔도 되는 표시면 ${again} (끝이 없으면 --until 대신 --forever)`}`,
+    )
     return 1
   }
   const checked = until && checkedUntil(repo, until)
   if (typeof checked === "string") {
-    err(`keep-worktree: 표시하지 않았다. ${checked}`)
+    err(`keep-worktree: ${now ? "표시를 바꾸지 않았다. 앞의 표시는 그대로다" : "표시하지 않았다"}. ${checked}`)
     return 1
   }
-  const lock = release ? "" : lockText(reason!, checked)
-  const done = git(repo, release ? ["worktree", "unlock", target] : ["worktree", "lock", "--reason", lock, target])
+  if (checked && now) {
+    try {
+      replaceKeep(repo, target, release ? null : now.record, reason!, checked)
+    } catch (e) {
+      const lost = now.record && !readKeep(repo, target).record
+      err(
+        `keep-worktree: 표시를 바꾸지 못했다(${oneLine((e as Error).message)}). ${lost ? "앞의 조건이 차도 저절로 풀리지 않는다. 표시 목록을 보고 다시 실행한다" : "앞의 표시는 건드리지 않았다"}: ${target}`,
+      )
+      return 1
+    }
+    out(`남김 표시를 바꿨다 ${target}: ${markText(reason!, checked)}. 앞의 표시: ${now.record ? markText(now.record.reason, now.record.until) : marked || "(이유 없음)"}`)
+    return 0
+  }
+  const done = git(repo, checked ? ["worktree", "lock", "--reason", lockText(reason!, checked), target] : ["worktree", "unlock", target])
   if (done.code !== 0) {
     err(`keep-worktree: ${done.stderr.trim()}`)
     return 1
@@ -139,11 +180,11 @@ export function main(argv: string[]): number {
       recordKeep(repo, target, reason!, checked)
     } catch (e) {
       out(`남김 표시했다 ${target}: ${reason}`)
-      err(`keep-worktree: 풀리는 조건을 기록하지 못했다(${oneLine((e as Error).message)}). 표시는 남았고 조건이 차도 저절로 풀리지 않는다. 조건을 걸려면 --release 뒤 다시 표시한다: ${target}`)
+      err(`keep-worktree: 풀리는 조건을 기록하지 못했다(${oneLine((e as Error).message)}). 표시는 남았고 조건이 차도 저절로 풀리지 않는다. 다음: ${again}`)
       return 1
     }
   }
-  out(release ? `남김 표시를 풀었다 ${target}` : `남김 표시했다 ${target}: ${checked ? markText(reason!, checked) : reason}`)
+  out(checked ? `남김 표시했다 ${target}: ${markText(reason!, checked)}` : `남김 표시를 풀었다 ${target}`)
   return 0
 }
 

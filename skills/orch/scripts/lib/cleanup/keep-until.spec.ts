@@ -3,7 +3,7 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { parseKeepRecord, type KeepUntil } from "./keep-records.schema.ts"
-import { hasTag, judgeMark, lockText, markDue, MARK_NOTICE_MS, parseUntil, updateMarks } from "./keep-until.ts"
+import { hasTag, judgeMark, lockText, markDue, MARK_NOTICE_MS, parseUntil, prsIn, reasonOf, untilText, updateMarks } from "./keep-until.ts"
 
 const NOW = new Date(2026, 11, 20, 12, 0).getTime()
 const ago = (ms: number) => new Date(NOW - ms).toISOString()
@@ -18,9 +18,31 @@ describe("조건 읽기", () => {
   test("lock 의 이유 글 끝에 조건을 붙여 git 목록에서도 보이게 한다", () => {
     assert.equal(lockText("다시 볼 것", { pr: 12 }), "다시 볼 것 [orch-until: PR #12 머지]")
     assert.equal(lockText("다시 볼 것", null), "다시 볼 것")
+    assert.equal(lockText("날마다 도는 폴더", { forever: true }), "날마다 도는 폴더")
+    assert.equal(untilText({ forever: true }), "없음(--forever)")
     assert.ok(hasTag("a [orch-until: PR #1 머지]"))
     assert.ok(!hasTag("orch 가 볼 것"))
+    for (const reason of ["다시 볼 것", "다시 볼 것 [orch-until: PR #12 머지]"]) assert.equal(reasonOf(reason), "다시 볼 것")
   })
+})
+
+describe("이유 글에 적힌 PR 번호", () => {
+  const origins = ["https://github.example/Owner/repo.git", "git@github.example:Owner/repo.git", "ssh://git@github.example/Owner/repo"]
+  const cases: [string, number[]][] = [
+    ["PR #12 와 #13 의 측정", [12, 13]],
+    ["PR#12, (#12) 다시", [12]],
+    ["owner/repo#7 을 본다", [7]],
+    ["https://github.example/owner/repo/pull/8 뒤", [8]],
+    ["other/repo#7 과 my-owner/repo#9", []],
+    ["https://github.example/other/repo/pull/8", []],
+    ["https://elsewhere.example/owner/repo/pull/8", []],
+    ["#0, #12a, 이슈 12, &#39;", []],
+    ["", []],
+  ]
+  for (const [reason, want] of cases)
+    test(`${reason || "(빈 이유)"} 에서 이 저장소의 번호는 ${want.length ? want.map((n) => `#${n}`).join(", ") : "없다"}`, () => {
+      for (const origin of origins) assert.deepEqual(prsIn(reason, origin), want, origin)
+    })
 })
 
 describe("관리 기록 읽기", () => {
@@ -29,7 +51,17 @@ describe("관리 기록 읽기", () => {
   test("칸이 빠졌거나 꼴이 다르면 기록이 없는 것으로 본다", () => {
     assert.deepEqual(parseKeepRecord(record), record)
     assert.deepEqual(parseKeepRecord({ ...record, until: { at: "2026-12-31 09:00" } })?.until, { at: "2026-12-31 09:00" })
-    for (const until of [{ pr: 12 }, { pr: 0, host: "h", slug: "o/r" }, { pr: 12, host: "h", slug: "" }, { at: "언젠가" }, { ...record.until, at: "2026-12-31 09:00" }, null])
+    assert.deepEqual(parseKeepRecord({ ...record, until: { forever: true } })?.until, { forever: true })
+    for (const until of [
+      { pr: 12 },
+      { pr: 0, host: "h", slug: "o/r" },
+      { pr: 12, host: "h", slug: "" },
+      { at: "언젠가" },
+      { ...record.until, at: "2026-12-31 09:00" },
+      { ...record.until, forever: true },
+      { forever: false },
+      null,
+    ])
       assert.equal(parseKeepRecord({ ...record, until }), null, JSON.stringify(until))
     for (const key of ["path", "reason", "ino", "mtime_ns"]) assert.equal(parseKeepRecord({ ...record, [key]: undefined }), null, key)
   })
@@ -44,6 +76,7 @@ describe("표시 판정", () => {
     ["머지하지 않고 닫힌 PR 이면 풀지 않고 까닭을 남긴다", pr, "CLOSED", "stuck", "PR #12 이 머지하지 않고 닫혔다"],
     ["정한 시각이 되면 푼다", { at: "2026-12-20 12:00" }, undefined, "release", "2026-12-20 12:00"],
     ["정한 시각 전이면 기다린다", { at: "2026-12-20 12:01" }, undefined, "wait"],
+    ["끝이 없다고 한 표시는 풀지도 알리지도 않는다", { forever: true }, undefined, "wait"],
     ["기록이 없으면 까닭을 남긴다", null, undefined, "stuck", "풀리는 조건이 없다", "PR #12 머지"],
     ["이유 글에 꼬리표만 있으면 기록이 없다고 남긴다", null, undefined, "stuck", "이유에 적힌 조건의 관리 기록이 없거나 지금 표시의 것이 아니다", "a [orch-until: 2026-01-02 03:04]"],
   ]
@@ -79,5 +112,20 @@ describe("표시의 기록", () => {
     assert.ok(!markDue({ ...mark, since: ago(MARK_NOTICE_MS - 1000) }, NOW))
     assert.ok(!markDue(old["/w"], NOW))
     assert.ok(!markDue({ lock: "a", since: mark.since }, NOW), "조건을 기다리는 표시")
+  })
+
+  test("이유의 PR 이 끝났으면 7일을 기다리지 않고 한 번 알린다. 7일이 지나 알린 표시도 한 번 더 알린다", () => {
+    const ended = { ...old["/w"], ended: "PR #12 머지", since: ago(0) }
+    const { notified_at: _, ...fresh } = ended
+    assert.ok(markDue(fresh, NOW))
+    assert.ok(markDue(ended, NOW))
+    assert.ok(!markDue({ ...ended, ended_notified_at: ago(1000) }, NOW))
+    assert.ok(!markDue({ lock: "a", since: ago(0), ended: ended.ended }, NOW), "조건을 기다리는 표시")
+  })
+
+  test("이유의 PR 이 끝난 것과 알린 시각은 같은 표시일 때만 잇는다", () => {
+    const ended = { "/w": { ...old["/w"], ended: "PR #12 머지", ended_notified_at: ago(1000) } }
+    assert.deepEqual(updateMarks(ended, [seen()], NOW), ended)
+    assert.deepEqual(updateMarks(ended, [seen({ lock: "b" })], NOW)["/w"], { lock: "b", since: ago(0), stuck: stuck.why })
   })
 })

@@ -123,6 +123,12 @@ export function orphanGit(fake: MemoryGit): OrphanGit {
     }
     if (command === "worktree" && verb === "list" && rest.includes("--porcelain")) {
       const done = passed()
+      // 실제 git 은 부를 때마다 locked 파일을 읽는다. orch 가 그 파일을 바꿨으면 바뀐 이유가 보인다
+      for (const path of state.locks.keys()) {
+        const link = existsSync(join(path, ".git")) ? readFileSync(join(path, ".git"), "utf8").trim().replace("gitdir: ", "") : ""
+        const file = join(link, "locked")
+        if (link && existsSync(file)) state.locks.set(path, readFileSync(file, "utf8").trimEnd())
+      }
       const blocks = done.stdout.split("\n\n").map((block) => {
         const path = /^worktree (.*)$/m.exec(block)?.[1]
         const reason = path === undefined ? undefined : state.locks.get(real(path))

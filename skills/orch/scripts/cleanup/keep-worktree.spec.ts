@@ -1,13 +1,13 @@
 // 남김 표시(orch cleanup keep)가 정리의 삭제보다 앞서는지 본다. 실제 Orca 와 워크트리는 건드리지 않는다.
 
 import assert from "node:assert/strict"
-import { mkdirSync, readFileSync, realpathSync, statSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { beforeEach, describe } from "node:test"
 import { fileURLToPath } from "node:url"
 import { test } from "../../tests/helpers/repo-path-test.ts"
-import { branches, callIn, calls, exists, fx, gone, has, lacks, REMOVE, runSweep, save, squashMerge, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
-import { KEEP_FILE } from "../lib/cleanup/keep-records.ts"
+import { branches, callIn, calls, exists, fx, gone, has, inWorld, lacks, REMOVE, runSweep, save, squashMerge, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
+import { KEEP_FILE, readKeep, replaceKeep } from "../lib/cleanup/keep-records.ts"
 import { orphanGit, type OrphanGit } from "../../tests/fixtures/orphan-git.ts"
 
 const KEEP = fileURLToPath(new URL("./keep-worktree.ts", import.meta.url))
@@ -18,6 +18,9 @@ beforeEach(() => {
 })
 
 const keep = (...args: string[]) => callIn(KEEP, ["--repo", fx.repo, ...args])
+
+// 먼 날의 조건
+const LATER = ["--until", "2999-01-02 03:04"]
 
 const recordFile = (path: string) => join(readFileSync(join(path, ".git"), "utf8").trim().replace("gitdir: ", ""), KEEP_FILE)
 
@@ -30,9 +33,9 @@ function merged(name: string): string {
 describe("남김 표시", () => {
   test("표시하면 목록에 이유가 보이고 풀면 사라진다", async () => {
     const path = worktree("held")
-    const marked = await keep(path, "--reason", "측정 결과가 들어 있다")
+    const marked = await keep(path, "--reason", "측정 결과가 들어 있다", ...LATER)
     assert.equal(marked.status, 0, marked.stderr)
-    has((await keep()).stdout, `${realpathSync(path)}  측정 결과가 들어 있다`)
+    has((await keep()).stdout, `${realpathSync(path)}  측정 결과가 들어 있다 (풀리는 조건: 2999-01-02 03:04)`)
     assert.equal((await keep("--release", path)).status, 0)
     has((await keep()).stdout, "남김 표시한 워크트리가 없다")
   })
@@ -101,24 +104,23 @@ describe("남김 표시", () => {
     has((await keep()).stdout, `${realpathSync(path)}  (이유 없음)`)
   })
 
-  test("이유 없는 표시, 이미 한 표시, 없는 표시 풀기, 주 checkout 은 거절한다", async () => {
+  test("이유 없는 표시, 없는 표시 풀기, 주 checkout 은 거절한다", async () => {
     const path = worktree("twice")
     assert.equal((await keep(path)).status, 2)
-    assert.equal((await keep(path, "--reason", "a")).status, 0)
-    assert.equal((await keep(path, "--reason", "b")).status, 1)
-    assert.equal((await keep(fx.repo, "--reason", "a")).status, 1)
-    assert.equal((await keep("--release", path)).status, 0)
+    assert.equal((await keep(fx.repo, "--reason", "a", ...LATER)).status, 1)
     assert.equal((await keep("--release", path)).status, 1)
+    assert.equal((await keep("--release", path, "--reason", "a", ...LATER)).status, 1)
+    assert.equal(world.locks.size, 0)
   })
 
   test("git 이 표시하지 못했거나 막는 명령을 이유 없이 넘으려 하면 표시했다고 알리지 않는다", async () => {
     const path = worktree("unlockable")
-    const guarded = await keep(path, "--reason", "a", "--not-main", " ")
+    const guarded = await keep(path, "--reason", "a", ...LATER, "--not-main", " ")
     assert.equal(guarded.status, 2, guarded.stderr)
     assert.equal(world.locks.size, 0)
     const run = fx.git.run.bind(fx.git)
     fx.git.run = (args, call) => (args.includes("lock") ? { code: 128, stdout: "", stderr: "fatal: 표시할 수 없다\n", timedOut: false } : run(args, call))
-    const failed = await keep(path, "--reason", "a")
+    const failed = await keep(path, "--reason", "a", ...LATER)
     assert.equal(failed.status, 1, failed.stdout)
     has(failed.stderr, "fatal: 표시할 수 없다")
     assert.equal(failed.stdout, "")
@@ -126,7 +128,7 @@ describe("남김 표시", () => {
 
   test("머지된 워크트리도 표시하면 정리가 남기고 브랜치를 지우지 않는다", async () => {
     const path = merged("kept")
-    await keep(path, "--reason", "다시 볼 것")
+    assert.equal((await keep(path, "--reason", "다시 볼 것", "--forever")).status, 0)
     fx.terminals = [{ handle: "term_kept", worktreePath: path }]
     const out = await runSweep(["--apply"])
     has(out, "남김 표시 (다시 볼 것)")
@@ -135,9 +137,33 @@ describe("남김 표시", () => {
     lacks(calls(), "terminal close")
   })
 
+  test("조건 없이 표시하려 하면 거절하고 두 예를 보인다", async () => {
+    const path = worktree("open-ended")
+    for (const args of [
+      [path, "--reason", "다시 볼 것"],
+      ["--release", path, "--reason", "다시 볼 것"],
+    ]) {
+      const done = await keep(...args)
+      assert.equal(done.status, 2, done.stdout)
+      for (const part of ["--until 이나 --forever 가운데 하나", '--until "PR #12 머지"', "--forever\n"]) has(done.stderr, part)
+    }
+    assert.equal((await keep(path, "--reason", "a", "--forever", ...LATER)).status, 2, "둘 다 준 것")
+    assert.equal((await keep(path, "--forever")).status, 2, "이유 없는 --forever")
+    assert.equal(world.locks.size, 0)
+  })
+
+  test("--forever 로 표시하면 끝이 없다고 적고 목록에 보인다", async () => {
+    const path = worktree("daily")
+    const done = await keep(path, "--reason", "날마다 도는 확인 폴더", "--forever")
+    assert.equal(done.status, 0, done.stderr)
+    assert.equal(world.locks.get(realpathSync(path)), "날마다 도는 확인 폴더")
+    assert.deepEqual(JSON.parse(readFileSync(recordFile(path), "utf8")).until, { forever: true })
+    has((await keep()).stdout, `${realpathSync(path)}  날마다 도는 확인 폴더 (풀리는 조건: 없음(--forever))`)
+  })
+
   test("--remove-kept 는 남김 표시를 넘지 않는다", async () => {
     const path = merged("kept-removed")
-    await keep(path, "--reason", "다시 볼 것")
+    assert.equal((await keep(path, "--reason", "다시 볼 것", "--forever")).status, 0)
     const out = await runSweep(["--apply", "--remove-kept", path])
     has(out, "남김 표시 (다시 볼 것)")
     exists(path, out)
@@ -145,7 +171,7 @@ describe("남김 표시", () => {
 
   test("cleanup worktree 는 표시한 워크트리를 거부하고 풀면 지운다", async () => {
     const path = worktree("manual", { push: true })
-    await keep(path, "--reason", "손으로 지우지 말 것")
+    assert.equal((await keep(path, "--reason", "손으로 지우지 말 것", "--forever")).status, 0)
     save()
     const refused = await callIn(REMOVE, [path])
     assert.equal(refused.status, 1)
@@ -155,5 +181,88 @@ describe("남김 표시", () => {
     const removed = await callIn(REMOVE, [path])
     assert.equal(removed.status, 0, removed.stdout + removed.stderr)
     gone(path, removed.stdout)
+  })
+})
+
+describe("이미 한 표시를 다시 표시하기", () => {
+  const record = (path: string) => inWorld(() => readKeep(fx.repo, realpathSync(path)).record)
+  const lockFile = (path: string) => join(dirname(recordFile(path)), "locked")
+  // 등록 자리에 쓰다 만 파일이 없는지 본다
+  const leftovers = (path: string) => readdirSync(dirname(recordFile(path))).filter((name) => name.endsWith(".tmp"))
+
+  test("orch 가 건 표시면 이유와 조건을 한 번에 바꾼다. 그사이 git 으로 풀지 않는다", async () => {
+    const path = worktree("again")
+    fx.prViews["12"] = { state: "OPEN" }
+    save()
+    assert.equal((await keep(path, "--reason", "처음", ...LATER)).status, 0)
+    const run = fx.git.run.bind(fx.git)
+    fx.git.run = (args, call) => (args.includes("unlock") || args.includes("lock") ? assert.fail(`표시를 풀었다: ${args.join(" ")}`) : run(args, call))
+    const done = await keep(path, "--reason", "나중", "--until", "PR #12 머지")
+    assert.equal(done.status, 0, done.stderr)
+    has(done.stdout, "남김 표시를 바꿨다")
+    has(done.stdout, "앞의 표시: 처음")
+    assert.equal(readFileSync(lockFile(path), "utf8"), "나중 [orch-until: PR #12 머지]\n")
+    assert.deepEqual([record(path)?.reason, record(path)?.until], ["나중", { pr: 12, host: "github.example", slug: "owner/repo" }])
+    assert.equal((await keep(path, "--reason", "늘 도는 것", "--forever")).status, 0)
+    assert.deepEqual(record(path)?.until, { forever: true })
+    assert.deepEqual(leftovers(path), [])
+  })
+
+  test("바꾸려는 조건이 이미 찼거나 읽을 수 없으면 앞의 표시와 조건이 그대로다", async () => {
+    const path = worktree("still")
+    fx.prViews["1"] = { state: "MERGED" }
+    save()
+    assert.equal((await keep(path, "--reason", "처음", ...LATER)).status, 0)
+    const before = readFileSync(recordFile(path), "utf8")
+    for (const until of ["PR #1 머지", "PR #3 머지", "2026-01-02 03:04"]) {
+      const done = await keep(path, "--reason", "나중", "--until", until)
+      assert.equal(done.status, 1, until)
+      has(done.stderr, "앞의 표시는 그대로다")
+    }
+    assert.equal((await keep(path, "--reason", "나중")).status, 2)
+    assert.equal(readFileSync(recordFile(path), "utf8"), before)
+    assert.ok(record(path))
+  })
+
+  test("조건을 기록하지 못하면 바꾸지 않고, 표시와 앞의 조건을 남긴다", async () => {
+    const path = worktree("record-fails")
+    assert.equal((await keep(path, "--reason", "처음", ...LATER)).status, 0)
+    const text = readFileSync(recordFile(path), "utf8")
+    // 기록의 임시 파일 자리에 폴더가 있어 쓰기가 실패한다
+    mkdirSync(join(`${recordFile(path)}.${process.pid}.tmp`, "x"), { recursive: true })
+    const done = await keep(path, "--reason", "나중", "--forever")
+    assert.equal(done.status, 1, done.stdout)
+    has(done.stderr, "앞의 표시는 건드리지 않았다")
+    has(readFileSync(lockFile(path), "utf8"), "처음")
+    assert.equal(readFileSync(recordFile(path), "utf8"), text)
+    assert.equal(record(path)?.reason, "처음")
+  })
+
+  test("바꾸는 사이 다른 쪽이 다시 표시했으면 그 표시를 덮지 않고, 새 조건의 기록을 남기지 않는다", async () => {
+    const path = realpathSync(worktree("raced"))
+    assert.equal((await keep(path, "--reason", "처음", ...LATER)).status, 0)
+    const mine = record(path)!
+    fx.git.run(["-C", fx.repo, "worktree", "unlock", path])
+    fx.git.run(["-C", fx.repo, "worktree", "lock", "--reason", "다른 도구", path])
+    assert.throws(() => inWorld(() => replaceKeep(fx.repo, path, mine, "나중", { forever: true })), /그 사이 표시가 바뀌었거나 풀렸다/)
+    has(readFileSync(lockFile(path), "utf8"), "다른 도구")
+    assert.equal(record(path), null)
+    fx.git.run(["-C", fx.repo, "worktree", "unlock", path])
+    assert.throws(() => inWorld(() => replaceKeep(fx.repo, path, null, "나중", { forever: true })), /그 사이 표시가 바뀌었거나 풀렸다/)
+    assert.ok(!existsSync(lockFile(path)), "풀린 표시를 다시 만들지 않는다")
+  })
+
+  test("조건 없이 하던 때의 표시와 다른 도구의 lock 은 바꾸지 않고, 바꾸는 명령을 알린다", async () => {
+    const path = realpathSync(worktree("other-tool"))
+    fx.git.run(["-C", fx.repo, "worktree", "lock", "--reason", "다른 도구", path])
+    const done = await keep(path, "--reason", "나중", ...LATER)
+    assert.equal(done.status, 1, done.stdout)
+    has(done.stderr, `cleanup keep --release ${path} --repo ${fx.repo} --reason <이유> --until <조건>`)
+    assert.equal(world.locks.get(path), "다른 도구")
+    assert.ok(!existsSync(recordFile(path)))
+    const changed = await keep("--release", path, "--reason", "나중", ...LATER)
+    assert.equal(changed.status, 0, changed.stderr)
+    has(changed.stdout, "앞의 표시: 다른 도구")
+    assert.equal(record(path)?.reason, "나중")
   })
 })
