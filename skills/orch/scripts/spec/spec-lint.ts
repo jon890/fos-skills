@@ -83,7 +83,8 @@
 //                 설계 문서의 예상 경로를 담당에 옮겨 worker 가 실제 위치를 다시 찾아야 했다(후보 spec-owned-path-missing)
 //     계획 경로   지시서가 가리키는 tasks/<계획>/ 의 phase 문서에서 변경 파일 표를 읽어 paths 나 담당에 없는 경로를 경고한다.
 //                 신규 파일도 경로 글자와 담당 glob 으로 대조한다. 계획 폴더나 index.json 을 가리키면 그 폴더 바로 아래 phase 를 본다.
-//                 --plan <계획 폴더> 지시서 는 이 대조만 한다. 빠진 파일을 `PLAN-PATHS-MISSING` 으로 모두 내고 1, 없으면 `PLAN-PATHS-OK` 와 0,
+//                 --plan <계획 폴더> 지시서 는 예상 경로 밖 파일을 도는 작업의 실제 변경과 대조한다. 겹치거나 대조하지 못하면 `PLAN-PATHS-MISSING` 과 1,
+//                 겹치지 않으면 `PLAN-PATHS-EXTRA` 로 범위 밖 파일을 알리고 `PLAN-PATHS-OK` 와 0 이다.
 //                 변경 파일 표를 읽지 못하거나 경로 하나를 읽지 못한 행(`PLAN-PATHS-UNREAD`)이 있으면 2 다. 담당 경로가 없는 지시서는 대조하지 않고 0 이다. worker 가 계획 검사를 통과한 뒤 부른다
 //     시작 전 실측 설계의 `PR N 시작 전 실측: …` 줄이 이번 PR 에 해당하는데 지시서의 `## 배경` 에 `PR N 시작 전 실측 결과: …` 줄이 없으면 경고한다.
 //                 지시서가 적은 설계와, 그 경로를 생략한 구현 단계의 스펙 옆 design.md 를 본다. PR 번호는 보드 줄, 브랜치, 구현 단계 순으로 고른다.
@@ -222,7 +223,7 @@ import { confirmProblem, splitLines } from "../lib/spec/spec-confirm.ts"
 import { commonRefOf, headingDepth, isOwn, missingText, readCommonDocument } from "../lib/spec/common-document.ts"
 import { nameIssues, outsideFences } from "../lib/spec/common-rules.ts"
 import { featureStageLineHead, featureStageText, ORDER, parseFeatureStages, parseFeatureStagesWithError, prlessStages } from "../core/feature-stages.ts"
-import { featureSpecOf, featureSpecTarget, featureStageLine, prRowLine, prRowOf, taskFirstLine, workerRoleOf } from "../lib/spec/spec.ts"
+import { allLiveSpecPaths, featureSpecOf, featureSpecTarget, featureStageLine, prRowLine, prRowOf, taskFirstLine, workerRoleOf } from "../lib/spec/spec.ts"
 import { legacyMergeHoldLines, readSpecFrontmatter, specDiagnostics, specOutputPaths, verificationChoiceNotice, type FrontmatterRead } from "../lib/spec/spec-frontmatter.ts"
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs"
 import { homedir } from "node:os"
@@ -242,7 +243,7 @@ import { codexEnabled, cloudEnabled, cloudOrderNotices, cloudSpecProblems, featu
 import { repoRelative } from "../lib/cloud/outgoing.ts"
 import { CloudRecordsError, unfinishedClouds } from "../lib/cloud/records.ts"
 import { withRepoReads } from "../lib/machine/work-repo.ts"
-import { defaultBase, git } from "../lib/git.ts"
+import { defaultBase, git, mainCheckout } from "../lib/git.ts"
 import { apiTarget } from "../lib/github/gh.ts"
 import { github } from "../lib/github/port.ts"
 import { GITHUB_PR_FILES_MAX } from "../lib/pr/pr-files.ts"
@@ -1093,12 +1094,41 @@ function readLoopSpec(repoRoot: string, source: LoopSource, target: string): { t
 const PREMEASURE = /^\s*(?:[-*+]\s+)?PR\s+([1-9]\d*)\s+시작 전 실측(?:\s*\(\d{4}-\d{2}-\d{2}\))?\s*:\s*\S/
 const PREMEASURE_RESULT = /^\s*(?:[-*+]\s+)?PR\s+([1-9]\d*)\s+시작 전 실측 결과\s*:[ \t]*[^\s<{]/
 
-// 계획 문서의 변경 파일 가운데 담당 경로 밖의 것. 띄울 때의 「계획 경로」 경고와 --plan 대조가 같이 쓴다
+// 계획 문서의 변경 파일 가운데 예상 경로 밖의 것. 띄울 때의 「계획 경로」 경고와 --plan 대조가 같이 쓴다
 function outsideOwned(doc: string, owned: [string, number][]): string[] {
   return changeFiles(doc).filter((path) => !owned.some(([glob]) => covers(glob, path)))
 }
 
-// --plan. worker 가 계획 검사를 통과한 뒤 구현하기 전에 부른다. 띄울 때는 계획이 없어 빠진 담당 경로를 찾지 못한다
+// 예상 경로 밖 파일은 함께 도는 작업의 실제 변경과 대조한다. 읽지 못한 작업은 빈 변경으로 보지 않는다.
+function planPeers(repo: string, spec: Spec): Map<string, string[] | null> | null {
+  const live = allLiveSpecPaths()
+  if (live === null) return null
+  const launches = allLaunches(repo)
+  const sources = new Set(launches.flatMap((launch) => (launch.spec ? [realPath(launch.spec)] : [])))
+  const ownSources = new Set(launches.flatMap((launch) => (launch.spec && spec.key.startsWith(`${realPath(launch.worktree)}/`) ? [realPath(launch.spec)] : [])))
+  const folders = new Set([dirname(spec.key), realPath(pathOf("specs", repo))])
+  const base = defaultBase(repo) ?? "main"
+  const errors: Draft[] = []
+  const clouds = cloudSpecs(repo, [spec.path, ...ownSources], errors)
+  if (errors.length) return null
+  const changes = new Map<string, string[] | null>()
+  for (const file of live) {
+    if (file === spec.key || ownSources.has(file) || basename(file) === "spec-common.md" || clouds.has(file)) continue
+    if (!sources.has(file) && !folders.has(dirname(file))) continue
+    const other = isFile(file) ? readSpec(repo, file) : null
+    if (other && readsPr(other)) continue
+    const prBase = other?.document.format === "frontmatter" ? other.document.meta.pr_base : undefined
+    changes.set(file, other ? launchedChanges(repo, file, prBase, base) : null)
+  }
+  const headOf = cloudHeads(repo)
+  for (const [file, cloud] of clouds) {
+    const files = cloudChanges(repo, cloud, base, headOf)
+    if (files !== "merged") changes.set(file, files)
+  }
+  return changes
+}
+
+// worker 가 계획 검사를 통과한 뒤 구현하기 전에 부른다
 function checkPlanPaths(repo: string, specPath: string, plan: string): number {
   const spec = readSpec(repo, specPath)
   // 프론트매터가 틀리면 담당 경로를 읽지 못한 것이지 없는 것이 아니다
@@ -1107,7 +1137,7 @@ function checkPlanPaths(repo: string, specPath: string, plan: string): number {
     return 2
   }
   if (spec.owned.length === 0) {
-    process.stdout.write("PLAN-PATHS-OK 지시서에 담당 경로가 없어 대조하지 않았다\n")
+    process.stdout.write("PLAN-PATHS-OK 지시서에 예상 경로가 없어 대조하지 않았다\n")
     return 0
   }
   const source: LoopSource = { root: repo }
@@ -1118,10 +1148,33 @@ function checkPlanPaths(repo: string, specPath: string, plan: string): number {
     process.stderr.write(`spec-lint: ${plan} 의 phase 문서에서 변경 파일 표를 읽지 못해 대조하지 못했다\n`)
     return 2
   }
-  const missing = new Map<string, string>()
-  for (const { phase, doc } of docs) for (const path of outsideOwned(doc, spec.owned)) if (!missing.has(path)) missing.set(path, basename(phase))
-  for (const [path, phase] of missing) process.stdout.write(`PLAN-PATHS-MISSING \`${path}\` (${phase}) 담당 경로 밖이다\n`)
-  if (missing.size > 0) return 1
+  const extra = new Map<string, string>()
+  for (const { phase, doc } of docs) for (const path of outsideOwned(doc, spec.owned)) if (!extra.has(path)) extra.set(path, basename(phase))
+  let blocked = false
+  if (extra.size > 0) {
+    let peers: Map<string, string[] | null> | null = null
+    try {
+      peers = planPeers(mainCheckout(repo), spec)
+    } catch (error) {
+      process.stderr.write(`spec-lint: 도는 작업의 변경을 읽지 못했다: ${(error as Error).message}\n`)
+    }
+    const changes = [...(peers ?? [])]
+    const unknown = changes.flatMap(([file, files]) => (files === null ? [basename(file)] : []))
+    for (const [path, phase] of extra) {
+      const pattern = ownedPath(repo, path)
+      const hits = changes.flatMap(([file, files]) => (files?.some((changed) => covers(pattern, changed)) ? [basename(file)] : []))
+      const mark = `\`${path}\` (${phase})`
+      const why = [
+        hits.length > 0 ? `도는 작업과 겹친다(${hits.join(", ")})` : "",
+        peers === null ? "도는 작업 목록을 읽지 못했다" : unknown.length > 0 ? `도는 작업의 변경을 읽지 못했다(${unknown.join(", ")})` : "",
+      ].filter(Boolean)
+      if (why.length > 0) {
+        blocked = true
+        process.stdout.write(`PLAN-PATHS-MISSING ${mark} ${why.join(". ")}\n`)
+      } else process.stdout.write(`PLAN-PATHS-EXTRA ${mark} 예상 경로 밖이다. 파일과 이유를 PR 본문에 적는다\n`)
+    }
+  }
+  if (blocked) return 1
   if (unread.length > 0) return 2
   process.stdout.write("PLAN-PATHS-OK\n")
   return 0
@@ -1143,7 +1196,7 @@ function dispatchDocumentWarnings(spec: Spec, repo: Repo, source: LoopSource): D
       const doc = readDispatchDocument(repo.root, source, phase)
       if (doc === null) continue
       for (const path of outsideOwned(doc, spec.owned)) {
-        warnings.push(draft(spec.name, line, "계획 경로", `\`${phase}\` 의 변경 파일 \`${path}\` 가 담당 경로 밖에 있다. paths 또는 담당에 넣거나 계획을 고친다`))
+        warnings.push(draft(spec.name, line, "계획 경로", `\`${phase}\` 의 변경 파일 \`${path}\` 가 예상 경로 밖에 있다. 구현 전에 \`orch spec lint --plan\` 으로 겹침을 확인한다`))
       }
     }
   }

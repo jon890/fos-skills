@@ -17,6 +17,15 @@ afterEach(() => {
   for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
 
+test("저장소의 옛 범위 문장을 줄 번호로 알리고 코드 블록의 예시는 건너뛴다", async () => {
+  const w = world()
+  const root = w.add("old-scope", GOOD, `${ownMark()}\n- 지시서 범위를 넘는 변경은 묻는다.\n\n\`\`\`md\n- 지시서 범위 밖의 파일은 고치지 않는다.\n\`\`\`\n`)
+  const r = await w.run(["--repo", root])
+  assert.equal(r.code, 1, r.err)
+  assert.equal(r.rows.length, 1)
+  assert.ok(r.rows[0].startsWith(`COMMON-SCOPE ${root} ${join(root, ".orch/specs/spec-common.md")}:2 다음:`), r.rows[0])
+})
+
 const GOOD = { finish: { base_branch: "main" }, worker: { common: { verify_command: "npm test", format_command: false } } }
 const NO_VALUES = { finish: { base_branch: "main" } }
 
