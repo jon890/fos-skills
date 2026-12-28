@@ -20,6 +20,8 @@ import { reportRows } from "./routing-report.ts"
 
 const STARTED = Date.parse("2026-11-06T01:00:00Z")
 const SWEPT = Date.parse("2026-11-07T00:00:00Z")
+// 다음 차례가 확실히 온 시각. 차례는 훑기 안에서 흐른 시간도 센다
+const NEXT = BACKFILL_GAP_MS + 60_000
 const SMALL = { version: 1, todo_count: 1, owned_file_count: 1, planned_file_count: null, bucket: "small" as const, sources: {} }
 const WORK = { task_row: "small-fix", input_size: SMALL, model: "claude-opus-5-6" }
 
@@ -303,11 +305,11 @@ test("끝난 클라우드 PR 은 한 번에 정한 수만 채우고, 다음 훑�
   const later = Date.parse("2027-01-10T00:00:00Z")
   await sweepRouting(f.dir, later)
   assert.equal(f.rows().length, BACKFILL_LIMIT)
-  await sweepRouting(f.dir, later + BACKFILL_GAP_MS - 1)
+  await sweepRouting(f.dir, later + BACKFILL_GAP_MS - 60_000)
   assert.equal(f.rows().length, BACKFILL_LIMIT, "방금 채웠으면 쉰다")
-  await sweepRouting(f.dir, later + BACKFILL_GAP_MS)
+  await sweepRouting(f.dir, later + NEXT)
   assert.equal(f.rows().length, BACKFILL_LIMIT + 3)
-  await sweepRouting(f.dir, later + 2 * BACKFILL_GAP_MS)
+  await sweepRouting(f.dir, later + 2 * NEXT)
   assert.equal(new Set(routingRecords(f.dir).map((row) => row.pr)).size, f.rows().length)
 })
 
@@ -318,12 +320,12 @@ test("적을 수 없는 작업이 상한만큼 앞에 있어도 다음 훑기가
   const later = Date.parse("2027-01-10T00:00:00Z")
   await sweepRouting(f.dir, later)
   assert.equal(f.rows().length, 0)
-  await sweepRouting(f.dir, later + BACKFILL_GAP_MS)
+  await sweepRouting(f.dir, later + NEXT)
   assert.deepEqual(
     f.rows().map((row) => row.pr),
     [101 + BACKFILL_LIMIT],
   )
-  await sweepRouting(f.dir, later + 2 * BACKFILL_GAP_MS)
+  await sweepRouting(f.dir, later + 2 * NEXT)
   assert.equal(cloudRecords(f.dir).find((row) => row.id === "job101")?.routingTriedAt, later)
 })
 
@@ -332,11 +334,11 @@ test("채우다 조회 한도에 걸리면 거기서 멈추고 다음 훑기가 
   f.github.failNext("pulls.viewJson", { kind: "rateLimit" })
   await sweepRouting(f.dir, SWEPT)
   assert.equal(f.rows().length, 0)
-  await sweepRouting(f.dir, SWEPT + BACKFILL_GAP_MS)
+  await sweepRouting(f.dir, SWEPT + NEXT)
   assert.equal(f.rows().length, 3)
 })
 
-test("한 번 채울 때 PR 하나가 쓰는 REST 조회는 댓글과 리뷰, 파일, 커밋, 실행 목록 하나씩 다섯이다", async () => {
+test("한 번 채울 때 PR 하나가 막히는 카운터를 쓰는 REST 조회는 댓글과 리뷰, 파일, 커밋, 실행 목록 하나씩 다섯이다", async () => {
   finished(1)
   f.github.calls.length = 0
   await sweepRouting(f.dir, SWEPT)

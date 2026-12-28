@@ -919,7 +919,7 @@ export const BACKFILL_LIMIT = 5
 const BACKFILL_RETRY_MS = 86_400_000
 
 // 끝난 클라우드 PR 을 적는다. 오래된 것도 빼지 않는다. 이미 적었는지는 처리 기록으로만 판단해, 중간에 끊겨도 이어 하고 두 번 적지 않는다
-async function sweepClouds(repo: string, now: number, listed: Sweep): Promise<void> {
+async function sweepClouds(repo: string, now: number, listed: Sweep, clock: () => number): Promise<void> {
   const records = routingRecords(repo)
   const done = new Set(records.filter((record) => record.outcome === "merged").flatMap((record) => record.dispatches.map((dispatch) => dispatch.dispatch)))
   const pending = (row: CloudRecord) => !done.has(cloudDispatchId(row.id))
@@ -950,7 +950,7 @@ async function sweepClouds(repo: string, now: number, listed: Sweep): Promise<vo
       if (seen.has(pr.number) || recorded(records, pr) || (pr.state === "MERGED" && finishHolds(repo, pr, now))) continue
       if (seen.size >= BACKFILL_LIMIT) return
       // 차례는 실제로 적을 PR 이 있을 때만 잡는다
-      if (seen.size === 0 && !takeBackfillTurn(repo, now)) return
+      if (seen.size === 0 && !takeBackfillTurn(repo, clock)) return
       seen.add(pr.number)
       const error = await tryRecord(repo, pr.number, pr.state === "MERGED" ? "merged" : "closed", listed)
       if (error && rateLimited(error)) return limitLine("남은 클라우드 작업은 다음 훑기에서 읽는다")
@@ -962,7 +962,7 @@ async function sweepClouds(repo: string, now: number, listed: Sweep): Promise<vo
 
 // run 지정과 무관하다. 기록 뒤의 새 이력이 있으면 재사용한 브랜치도 다시 조회한다.
 // 닫힌 PR 은 lib/usage/closed-prs.ts 가 묶어 읽고 캐시한다. GitHub API 한도에 걸리면 읽던 PR 은 적지 않고 남은 것과 함께 두며 한 줄만 알린다
-async function sweepOne(repo: string, now: number): Promise<void> {
+async function sweepOne(repo: string, now: number, clock: () => number): Promise<void> {
   try {
     const records = routingRecords(repo)
     const corrections = readCorrections(repo)
@@ -976,7 +976,7 @@ async function sweepOne(repo: string, now: number): Promise<void> {
     if (corrections.size > known) attempt(() => writeCorrections(repo, corrections))
     await storeFollowUps(repo, followUps)
     const listed: Sweep = new Map()
-    if (await sweepLaunches(repo, records, now, listed)) await sweepClouds(repo, now, listed)
+    if (await sweepLaunches(repo, records, now, listed)) await sweepClouds(repo, now, listed, clock)
   } catch (e) {
     process.stderr.write(`ROUTING-LOG-FAIL sweep ${oneLine(e)}\n`)
   }
@@ -994,12 +994,15 @@ async function asOtherRepo(work: () => Promise<void>): Promise<void> {
 }
 
 export async function sweepRouting(repo: string, now = Date.now()): Promise<void> {
-  await sweepOne(repo, now)
+  // now 는 훑는 동안 그대로다. 채우는 차례만 지금 시각으로 정한다(backfill-turn.ts)
+  const ahead = now - Date.now()
+  const clock = () => Date.now() + ahead
+  await sweepOne(repo, now, clock)
   for (const other of coveredRepos(repo)) {
     if (real(other) === real(repo)) continue
     await asOtherRepo(async () => {
       try {
-        if (cloudRecords(other).length) await sweepOne(other, now)
+        if (cloudRecords(other).length) await sweepOne(other, now, clock)
       } catch (e) {
         process.stderr.write(`ROUTING-LOG-FAIL sweep ${other} ${oneLine(e)}\n`)
       }

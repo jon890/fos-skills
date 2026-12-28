@@ -12,8 +12,8 @@ import { parseBackfillTurns, type BackfillTurn } from "./backfill-turn.schema.ts
 
 // 남은 한도를 나눠 읽는 시간과 같다. 다음 채우기는 앞의 채우기가 쓴 만큼 줄어든 값을 보고 미룰지 정한다
 export const BACKFILL_GAP_MS = HEADER_SHARE_MS
-// 차례를 얻지 못한 저장소를 이만큼 기다려 준다. 그 안에 다시 오지 않으면 루프가 꺼진 것으로 본다
-const WANTED_MS = 30 * 60_000
+// 차례를 얻지 못한 저장소를 이만큼 기다려 준다. 그 안에 다시 오지 않으면 루프가 꺼진 것으로 본다. 정리를 드물게 도는 저장소도 차례를 얻게 넉넉히 둔다
+export const WANTED_MS = 3 * 3600_000
 const KEEP_MS = 86_400_000
 
 const file = (): string => join(machineDir(), "routing-backfill.json")
@@ -28,12 +28,14 @@ function load(now: number): Record<string, BackfillTurn> {
   }
 }
 
-// repo 가 지금 채워도 되면 차례를 적고 true 다. 아니면 기다린다고 적고 false 다
-export function takeBackfillTurn(repo: string, now: number): boolean {
+// repo 가 지금 채워도 되면 차례를 적고 true 다. 아니면 기다린다고 적고 false 다.
+// 시각은 잠금을 잡은 뒤에 읽는다. 훑기를 시작한 시각을 쓰면 그사이 다른 저장소가 적은 차례가 앞선 시각으로 보여 버려진다
+export function takeBackfillTurn(repo: string, clock: () => number = Date.now): boolean {
   const key = real(repo)
   try {
     mkdirSync(dirname(file()), { recursive: true })
     return withOwnerLock(`${file()}.lock`, () => {
+      const now = clock()
       const turns = load(now)
       const own = turns[key] ?? { filledAt: 0, wantedAt: 0 }
       const others = Object.entries(turns).flatMap(([name, turn]) => (name === key ? [] : [turn]))

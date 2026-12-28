@@ -42,7 +42,8 @@ export function fixture() {
 const state = JSON.parse(fs.readFileSync(process.env.ROUTING_FAKE, 'utf8'));
 fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(args)+'\\n');
 const value = name => args[args.indexOf(name)+1];
-const out = data => { fs.writeSync(1, JSON.stringify(data)); process.exit(0) };
+// -i 는 조건부 조회다. 실제 gh 처럼 머리말을 붙이고, 이어 읽는 목록이면 첫 쪽만 답한다
+const out = data => { fs.writeSync(1, args.includes('-i') ? 'HTTP/2.0 200 OK\\r\\n\\r\\n' + JSON.stringify(Array.isArray(data[0]) ? data[0] : data) : JSON.stringify(data)); process.exit(0) };
 if (state.fail && args.join(' ').includes(state.fail)) process.exit(1);
 if (state.limit && args.join(' ').includes(state.limit)) { fs.writeSync(2, 'GraphQL: API rate limit already exceeded for user ID 1.'); process.exit(1) }
 if (args[0] === 'repo' && args[1] === 'view') out({ url: 'https://github.com/test/repo' });
