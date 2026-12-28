@@ -13,6 +13,7 @@ import { readSpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import { autoStepNumberOf, boardIdOf, prRowOf, selectionsOf } from "../spec/spec.ts"
 import { git } from "../git.ts"
 import { objectOr } from "../../core/json.ts"
+import { sizedByTodos } from "../../core/routing-candidates.ts"
 import { backgroundWork, choicePrompt, readScreen, screenLines, screenRendered } from "../../core/screen.ts"
 import { orcaJson } from "../orca.ts"
 import { shQuote } from "../py.ts"
@@ -75,7 +76,12 @@ function readDocument(root: string, path: string): string {
   return readFileSync(livePath(resolve(root, path.startsWith("~/") ? join(homedir(), path.slice(2)) : path)), "utf8")
 }
 
-export function measureInput(
+// 파일 수를 확인하지 못한 지시서는 할 일 수만으로 등급을 정한다(core/routing-candidates.ts 의 sizedByTodos)
+export function measureInput(...args: Parameters<typeof measureFiles>): InputSize {
+  return sizedByTodos(measureFiles(...args))
+}
+
+function measureFiles(
   root: string,
   spec: string,
   text: string,

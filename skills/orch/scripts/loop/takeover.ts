@@ -57,6 +57,7 @@ import { isObject, objectOr } from "../core/json.ts"
 import { LIVE_DISPATCH } from "../core/workers.ts"
 import { classify, screenLines, screenTail } from "../core/screen.ts"
 import { envMs } from "../lib/env.ts"
+import { codexCapBlock, isCodexRow } from "../lib/accounts/codex-cap.ts"
 import { git } from "../lib/git.ts"
 import { context } from "../core/completion.ts"
 import { senderOf, subjectOf } from "../core/message-fields.ts"
@@ -217,6 +218,12 @@ export function moveWorkers(repo: string, fromRuns: string[], toRun: string): { 
         continue
       }
       const recorded = readLaunch(repo, dispatch)
+      // 이어 붙이면 Orca 가 첫 지시를 넣어 쉬던 Codex 가 다시 일한다
+      const capped = isCodexRow(row, recorded?.agent) ? codexCapBlock() : null
+      if (capped) {
+        notMoved(handle, `${capped}. 할 일이 끝났으면 worker-release, 남았으면 orch worker relaunch`)
+        continue
+      }
       const launch = recorded && realPath(recorded.worktree) === worktree && (!recorded.branch || recorded.branch === branch) ? recorded : null
       let spec = launch?.spec && isFile(launch.spec) ? launch.spec : null
       if (!spec) {

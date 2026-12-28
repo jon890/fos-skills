@@ -1,5 +1,12 @@
 # CHANGELOG: orch
 
+## 0.267.0 (2026-12-28)
+
+- Codex 주간 사용량이 `limits.codex_weekly` 에 이르면 상주 루프가 일하던 Codex worker 를 다른 제공자로 바꿔요. 커밋 안 된 변경은 그대로 남아요.
+- 상한보다 10%p 아래에 오면 `CODEX-CAP-NEAR`, 이르면 `CODEX-CAP-REACHED` 로 컴퓨터에서 한 번씩 알려요.
+- 상한에 이른 동안 worker 가 셸에서 부르는 `codex exec` 를 막아요. 직접 연 Codex 창은 막지 않아요.
+- 호환성: 상한에 이른 동안 `orch worker send` 와 `resume` 은 Codex worker 를 거절해요. 이어 갈 일은 `orch worker relaunch` 로 넘겨요.
+
 ## 0.266.0 (2026-12-28)
 
 - `orch night add --section ask --item <항목>` 으로 적은 질문은 아침에 새 결정 항목 대신 그 항목의 `[ask]` 줄이 돼요.
@@ -101,9 +108,3 @@
 ## 0.248.0 (2026-12-27)
 
 - `orch config set limits.codex_weekly 70 --machine` 으로 Codex 주간 사용량 상한을 정해요. 상한에 이르면 새 작업과 다시 띄우는 작업에 다른 모델을 골라요.
-
-## 0.247.0 (2026-12-27)
-
-- `orch board audit` 가 보드 전체를 PR, 이슈의 실제 상태와 한 번에 대조해 사용자가 할 것, 막고 있는 것, 진행 중, 정리할 것으로 나눠 보여 줘요
-- `orch board audit --apply` 는 항목 상태, 끝난 PR 의 중간 과정 줄, 머지된 PR 을 기다리던 표시만 고쳐요. `orch board undo` 로 되돌려요
-- 보드의 `q`(정할 것 묻기)가 막힌 것을 조사하고 정리한 뒤, 남은 것 가운데 정할 것만 물어봐요

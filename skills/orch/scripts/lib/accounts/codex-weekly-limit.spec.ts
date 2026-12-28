@@ -3,6 +3,7 @@ import { writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
 import { linkBin } from "../../../../../modules/testkit/fake-bin.ts"
+import { codexWeekly } from "../../../tests/fixtures/codex-cap.ts"
 import { claudeProfile, CREATOR, rollout, session, token, turn, window } from "../../../tests/fixtures/usage-limits.ts"
 import { both, command, env, gitRepo, launch, lines, result, shown, spec, state, tmp, useLaunchWorld, worktree } from "../../../tests/helpers/launch-worker-world.ts"
 
@@ -143,4 +144,22 @@ test("다시 띄우기 사전 검사에서 대체 후보가 모두 소진되면 
   assert.equal(r.code, 1, both(r))
   assert.match(r.stdout, /^USAGE-LIMIT 한도: gpt-6\.2-sol 주간 사용량 80% \(설정 상한 70%\), /m, both(r))
   assert.equal(lines("orca orchestration worker-start").length, 1)
+})
+
+test("자체 리뷰를 Codex 로 골라도 주간 상한에 이르면 다른 제공자로 띄운다", async () => {
+  prepare()
+  writeFileSync(spec, CODEX_PICK.replace("impl-explore", "review"))
+  const r = await launch(["--worktree", worktree], false)
+  assert.equal(r.code, 0, both(r))
+  assert.match(started(), /--agent claude /)
+})
+
+test("Codex 세션 기록이 옛 값이어도 루프가 방금 읽은 사용량이 상한에 이르렀으면 Codex 로 띄우지 않는다", async () => {
+  prepare({ weekly: 30 })
+  codexWeekly(env, { used: 88 })
+  writeFileSync(spec, CODEX_PICK)
+  const r = await launch(["--worktree", worktree], false)
+  assert.equal(r.code, 0, both(r))
+  assert.match(started(), /--agent claude /)
+  assert.match(r.stdout, /주간 사용량 88% \(설정 상한 70%\)/)
 })

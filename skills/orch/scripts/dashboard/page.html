@@ -192,7 +192,7 @@ function candidates(c) {
         : `${issue.value}건, 필요 ${issue.required}건`
       return el('div', { class: 'why' }, `${label} ${issue.reason} (${values})`)
     })
-    return el('tr', {}, el('td', {}, name(x)), el('td', {}, label), el('td', {}, cell.prs),
+    return el('tr', {}, el('td', {}, name(x)), el('td', {}, label), el('td', {}, cell.prs, todosOnly(cell)),
       Object.entries(metrics).map(([key, [, format]]) => el('td', { class: 'n' }, measure(cell[key], format))),
       el('td', {}, reasons))
   }))
@@ -205,7 +205,7 @@ function candidates(c) {
     c.excluded_mixed ? el('p', { class: 'why' }, `모델이 섞여 비교에서 뺀 PR ${c.excluded_mixed}건`) : null,
     c.held_reason ? el('p', { class: 'why' }, c.held_reason) : null,
     c.calculated_at == null ? null : el('p', { class: 'note' }, c.note),
-    el('p', { class: c.size_weights ? 'note' : 'why' }, c.size_weights ? `입력 크기 비중 · ${weights.join(' · ')}` : '판단 보류 · 크기 비중 없음'),
+    el('p', { class: c.size_weights ? 'note' : 'why' }, c.size_weights ? `입력 크기 비중 · ${weights.join(' · ')}${c.size_works ? ` · 작업 ${c.size_works.total}건 중 할 일 수로만 정함 ${c.size_works.todos_only}건` : ''}` : '판단 보류 · 크기 비중 없음'),
     c.candidates.length ? summary : null,
     changes,
     body.length ? el('h2', {}, '입력 크기별 실측') : null,
@@ -224,6 +224,7 @@ const WORK_METRICS = {
 }
 const SIZE_LABEL = { small: '작음', medium: '중간', large: '큼' }
 const SIZE_OF = (size) => SIZE_LABEL[size] || '미기록'
+const todosOnly = (cohort) => cohort.todos_only ? ` (할 일 수로만 ${cohort.todos_only}건)` : ''
 const ROW_LABEL = { design: '설계', 'impl-planned': '계획된 구현', 'impl-explore': '탐색 구현' }
 const rowName = (row) => row ? ROW_LABEL[row] ?? row : '작업 종류 미기록'
 const fullWorker = (w) => [w.agent, w.model, w.effort].filter(Boolean).join(' ') || '모델 기록 없음'
@@ -324,7 +325,7 @@ function modelCard(model) {
       el('summary', {}, '입력 크기별 실측'),
       model.cohorts.map(({ row, by_size, insufficient_metrics }) => el('section', {}, el('h3', {}, rowName(row)),
         Object.entries(by_size).map(([size, cohort]) => el('details', { class: 'metric-set' },
-          el('summary', {}, `${SIZE_OF(size)} · 종료 ${cohort.prs}건`), sizeMetrics(cohort, insufficient_metrics[size])))))) : null,
+          el('summary', {}, `${SIZE_OF(size)} · 종료 ${cohort.prs}건${todosOnly(cohort)}`), sizeMetrics(cohort, insufficient_metrics[size])))))) : null,
     model.tasks.length ? el('h3', {}, '최근 종료 작업') : null,
     list, model.tasks.length > 4 ? more : null)
 }

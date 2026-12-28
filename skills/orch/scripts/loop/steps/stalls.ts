@@ -43,6 +43,7 @@ import { orchWord } from "../../lib/commands.ts"
 import { fire } from "../../lib/coordinator/events.ts"
 import { defaultBase } from "../../lib/git.ts"
 import { orcaJson } from "../../lib/orca.ts"
+import { capRefused } from "../../lib/accounts/codex-cap.ts"
 import { stateFile } from "../../lib/state-layout.ts"
 import { lostReason } from "../../lib/pr/conflicts.ts"
 import { run as runCommand } from "../../lib/proc.ts"
@@ -55,6 +56,7 @@ import { backgroundWork, readScreen, screenLines, screenTail, stallHash } from "
 import { isStructured, limitedScreen, structuredScreen } from "../../lib/worker/sessions.ts"
 import { addLimitedDispatch, recordWorkerLimited } from "../../lib/worker/worker-limited.ts"
 import { LIVE_DISPATCH } from "../../lib/worker/workers.ts"
+import { noteCapRefusal } from "../../worker/send-to-worker.ts"
 import type { Context, StepContext, StepResult, StepState } from "./context.ts"
 import { reporter } from "./errors.ts"
 import { stallEntries, type Stall, type StallState } from "../../core/loop.schema.ts"
@@ -219,6 +221,8 @@ function coreRetry(ctx: Context, dispatch: string, entry: Stall, runId: string):
       const done = runCommand([process.execPath, "--disable-warning=ExperimentalWarning", ORCH_BIN, "worker", "send", "--full", "--dispatch", id, "--body", body])
       const lost = lostReason(done)
       if (lost) log(`orch-loop: ${runId} ${id} 에 이어 하라는 말이 갔는지 모른다(${lost}). 화면이 그대로면 다시 시도한다`)
+      // 하던 일이 남은 worker 다. 같은 틱의 steps/codex-cap.ts 가 다른 제공자로 바꾼다
+      else if (capRefused(done)) noteCapRefusal(id)
       else if (done.code !== 0) throw new Error(`worker send 가 ${done.code} 로 끝났다: ${oneLine(`${done.stdout}\n${done.stderr}`.trim())}`)
     })
   } catch (e) {

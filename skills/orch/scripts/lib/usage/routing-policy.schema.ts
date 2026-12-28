@@ -45,6 +45,8 @@ export type StoredRow = {
   held_reason: string | null
   // 순위 입력의 크기 비중
   size_weights: RoutingCohorts["size_weights"] | null
+  // 크기 비중을 정한 작업 수와 그 가운데 할 일 수만으로 등급을 정한 수. 옛 스냅샷에 없다
+  size_works?: RoutingCohorts["size_works"]
   // 순위 입력의 기간
   period: RoutingCohorts["period"] | null
   candidates: StoredCandidate[] | null

@@ -36,6 +36,7 @@ import { parseMergedNotified } from "./merged-notified.schema.ts"
 import { ciEntries, type CiEntry } from "../../core/loop.schema.ts"
 import { iso, log, oneLine, ownerOf, primaryRun, relay } from "./shared.ts"
 import type { Lookup, OwnPr, Prs } from "./shared.ts"
+import { capRefused } from "../../lib/accounts/codex-cap.ts"
 import { sendToWorker } from "../../worker/send-to-worker.ts"
 import { readTold, toldErrors } from "../../lib/worker/told-notices.ts"
 
@@ -147,9 +148,14 @@ async function tellMerged(ctx: Context, mine: OwnPr[], previous: Record<string, 
     const dispatch = String(found.row.dispatchId)
     const commit = isObject(data.mergeCommit) ? String(data.mergeCommit.oid ?? "") : ""
     const body = mergeNotice(n, commit)
-    const sent = await sendToWorker(["--dispatch", dispatch, "--body", body, "--run", found.run, "--no-reply"], { cwd: ctx.repo, timeoutMs: SEND_MS })
+    const sent = await sendToWorker(["--dispatch", dispatch, "--body", body, "--run", found.run, "--no-reply"], { cwd: ctx.repo, timeoutMs: SEND_MS, settled: true })
     relay(sent)
     log(`MERGED-NOTIFY #${n} ${dispatch} 종료 코드 ${sent.code}`)
+    // 상한은 기다려도 풀리지 않고 머지된 worker 는 더 할 일이 없다. 다시 보내지 않는다
+    if (capRefused(sent)) {
+      note(n, `MERGED ${dispatch} Codex 주간 상한이라 알리지 않음`)
+      continue
+    }
     if (sent.code === 6) {
       note(n, `${WAITING} ${dispatch}`)
       continue

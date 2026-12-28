@@ -323,6 +323,7 @@ function finishRow(id: string, now: number, allowed: PolicyCandidate[], cohorts:
     calculated_at: now,
     held_reason: null,
     size_weights: cohorts.size_weights,
+    size_works: cohorts.size_works,
     period: cohorts.period,
     excluded_mixed: cohorts.excluded_mixed,
     candidates,
