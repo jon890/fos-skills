@@ -12,7 +12,7 @@ import { recordLaunch } from "../../lib/launch/launched.ts"
 import { holdRelaunch, relaunchHoldAt } from "../../lib/launch/relaunch-hold.ts"
 import { writePause } from "../../lib/worker/pause.ts"
 import type { RunOptions, RunResult, Runner } from "../../lib/proc.ts"
-import { sendToWorker, takeCapRefusals } from "../../worker/send-to-worker.ts"
+import { noteCapRefusal, sendToWorker, takeCapRefusals } from "../../worker/send-to-worker.ts"
 import { moveRefusedCodex } from "./codex-cap-refused.ts"
 import { enforceCodexCap, runningCommand } from "./codex-cap.ts"
 import { initialState, type StepContext, type StepState } from "./context.ts"
@@ -96,12 +96,13 @@ function world(t: TestContext, cap: Parameters<typeof codexWeekly>[1] = {}) {
       return got!.value
     },
     // 틱 하나. between 은 두 단계 사이에서 루프의 다른 단계가 하는 일이다
-    async tick(between: (state: StepState) => Promise<unknown> | void = () => {}, primary: string | null = "run_a"): Promise<void> {
+    async tick(between: (state: StepState) => Promise<unknown> | void = () => {}, primary: string | null = "run_a", prepare: (state: StepState) => void = () => {}): Promise<void> {
       await w.within(async () => {
         const runs = [{ run: "run_a", specsDir: null }]
         const ctx = { repo, runs, primary, previous: w.previous, lookup: { runs, rows: new Map([["run_a", { ok: true, rows: w.rows }]]) } } as unknown as StepContext
         const state = initialState()
         for (const [dispatch, screen] of Object.entries(w.screens)) state.tails.set(dispatch, screen)
+        prepare(state)
         takeCapRefusals()
         Object.assign(state.errors, (await enforceCodexCap(ctx, state)).errors)
         await between(state)
@@ -211,10 +212,26 @@ test("명령을 실행하는 중이면 그 명령이 끝날 때까지만 기다�
   assert.equal(w.relaunched.length, 1)
 })
 
-test("Codex 화면에서 도는 명령만 읽고, 끝난 명령과 바뀌는 시간 표시는 읽지 않는다", () => {
+test("같은 명령이 10분 넘게 돌면 끝나지 않았어도 바꾼다", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() })
+  const w = world(t)
+  await w.add("ctx_a", running("npm test"))
+  await w.tick()
+  t.mock.timers.tick(9 * 60_000)
+  codexWeekly(w.env)
+  await w.tick()
+  assert.deepEqual(w.relaunched, [])
+  t.mock.timers.tick(60_000)
+  await w.tick()
+  assert.equal(w.relaunched.length, 1)
+})
+
+test("Codex 화면에서 도는 명령만 읽고, 끝난 명령과 백그라운드 대기와 답을 기다리는 orch worker ask 는 기다리지 않는다", () => {
   assert.equal(runningCommand(running("npm test")), "• Running npm test")
   assert.equal(runningCommand(["• Ran npm test", "• Working (3s • esc to interrupt)"]), null)
-  assert.equal(runningCommand(["• Waiting for background terminal (12s • esc to interrupt)"]), runningCommand(["• Waiting for background terminal (48s • esc to interrupt)"]))
+  assert.equal(runningCommand(["• Running npm test", "• Waiting for background terminal (12s • esc to interrupt)"]), null)
+  assert.equal(runningCommand(running("orch worker ask --body '어느 쪽인가'")), null)
+  assert.equal(runningCommand(running("node bin/orch.ts worker ask --body x")), null)
 })
 
 test("대신 띄울 제공자가 없으면 워크트리를 남기고 멈춘 뒤 이유와 다시 띄울 명령을 알린다", async (t) => {
@@ -339,14 +356,75 @@ test("상한보다 10%p 아래에 오면 worker 를 두고 한 번만 알린다"
   assert.deepEqual(w.kinds(), ["CODEX-CAP-NEAR"])
 })
 
-test("이번에 사용량을 읽지 못했으면 앞 값이 상한을 넘었어도 도는 worker 를 멈추지 않고 한 번 알린다", async (t) => {
+test("한 번 상한에 이르렀으면 이번에 사용량을 읽지 못했어도 도는 worker 를 바꾼다", async (t) => {
   const w = world(t, { state: { error: "offline" } })
+  await w.add("ctx_a", WORKING)
+  await w.tick()
+  assert.equal(w.relaunched.length, 1)
+  assert.deepEqual(w.kinds(), ["CODEX-CAP-REACHED", "CODEX-CAP-MOVED"])
+})
+
+test("상한에 이른 적이 없고 사용량을 읽지 못하면 도는 worker 를 멈추지 않고 한 번 알린다", async (t) => {
+  const w = world(t, { state: { error: "offline", reading: null } })
   await w.add("ctx_a", WORKING)
   await w.tick()
   await w.tick()
   assert.deepEqual(w.relaunched, [])
   assert.deepEqual(w.kinds(), ["CODEX-CAP-UNKNOWN"])
 })
+
+for (const [label, answer] of [
+  ["Orca 조회가 실패해 거절되면", result(3, "RELAUNCH-REFUSED orca orchestration worker-show 를 읽지 못했다: offline\n")],
+  ["결과 줄 없이 실패하면", result(1, "NOT-MAIN 이 세션은 메인이 아니다\n")],
+] as const)
+  test(`relaunch 가 ${label} 다음 틱에 다시 하고, 세 틱 이어지면 worker 를 멈추고 알린다`, async (t) => {
+    const w = world(t)
+    await w.add("ctx_a", WORKING)
+    w.relaunches.ctx_a = answer
+    await w.tick()
+    await w.tick()
+    assert.ok(!w.calls.includes("worker-stop ctx_a"))
+    await w.tick()
+    assert.equal(w.relaunched.length, 3)
+    assert.ok(w.calls.includes("worker-stop ctx_a"))
+    assert.deepEqual(w.kinds(), ["CODEX-CAP-REACHED", "CODEX-CAP-FAIL", "CODEX-CAP-STOPPED"])
+  })
+
+test("잠깐 실패한 뒤 바뀌면 worker 를 멈추지 않는다", async (t) => {
+  const w = world(t)
+  await w.add("ctx_a", WORKING)
+  w.relaunches.ctx_a = result(3, "RELAUNCH-REFUSED orca orchestration worker-show 를 읽지 못했다: offline\n")
+  await w.tick()
+  delete w.relaunches.ctx_a
+  await w.tick()
+  assert.ok(!w.calls.includes("worker-stop ctx_a"))
+  assert.equal(w.kinds().at(-1), "CODEX-CAP-MOVED")
+})
+
+test("옛 worker 를 끝낸 뒤의 재시도도 횟수를 다하면 알리고 그만둔다", async (t) => {
+  const w = world(t)
+  await w.add("ctx_a", WORKING)
+  w.relaunches.ctx_a = result(1, "RELAUNCH-FAIL launch 띄우지 못했다 NEXT x\n")
+  await w.tick()
+  w.rows[0].dispatchStatus = "abandoned"
+  await w.within(() => holdRelaunch(w.repo, { dispatch: "ctx_a", worktree: w.worktree("ctx_a"), spec: "/specs/ctx_a.md" }))
+  for (let n = 0; n < 15; n++) await w.tick()
+  assert.equal(w.relaunched.length, 12)
+  assert.ok(!w.calls.includes("worker-stop ctx_a"))
+  assert.deepEqual(w.kinds(), ["CODEX-CAP-REACHED", "CODEX-CAP-FAIL", "CODEX-CAP-STOPPED"])
+})
+
+for (const [label, screen, prepare] of [
+  ["명령이 끝나기를 기다리는", running("npm test"), () => {}],
+  ["한도 화면에 멈춘", IDLE, (state) => state.limited.add("ctx_a")],
+  ["일시 중지한", IDLE, () => writePause({ dispatch: "ctx_a", run: "run_a", repo: "/r", reason: "x", at: new Date().toISOString() })],
+] as [string, string[], (state: StepState) => void][])
+  test(`${label} worker 는 루프가 보낸 일이 거절돼도 바꾸지 않는다`, async (t) => {
+    const w = world(t)
+    await w.add("ctx_a", screen)
+    await w.tick(() => void noteCapRefusal("ctx_a"), "run_a", prepare)
+    assert.deepEqual(w.relaunched, [])
+  })
 
 test("메인 Run 이 없는 루프는 알림을 보낸 것으로 적지 않아 다른 루프가 알린다", async (t) => {
   const w = world(t)
