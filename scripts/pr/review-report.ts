@@ -32,9 +32,9 @@ export type Thread = {
   replies: { author: string; body: string }[]
 }
 // 리뷰 본문 끝에 숨겨 두는 기록. 다음 실행이 어디까지 봤는지 읽는다.
-// reviewed 는 끝까지 본 마지막 커밋이고, 아직 없으면 null 이다. settled 는 확인이 끝난 앞 지적이다.
+// reviewed 는 끝까지 본 마지막 커밋이고, 아직 없으면 null 이다. ancestor 는 그때의 공통 조상이다. settled 는 확인이 끝난 앞 지적이다.
 // key 는 게시한 실행의 번호다. 게시 job 만 다시 돌린 실행이 같은 리뷰를 또 달지 않게 한다
-export type Mark = { reviewed: string | null; key: string; settled: number[] }
+export type Mark = { reviewed: string | null; ancestor: string | null; key: string; settled: number[] }
 
 const COLORS: Record<Severity, string> = { P0: "🔴", P1: "🔴", P2: "🟠", P3: "🟡" }
 const STATUS: Record<PreviousStatus, string> = { fixed: "✅ 반영됨", answered: "💬 답글의 근거를 확인함", open: "⏳ 남아 있음" }
@@ -162,6 +162,7 @@ type Input = {
   last: Mark | null
   files: DiffFile[]
   head: string
+  ancestor: string
   key: string
   /** 지난 리뷰 뒤의 변경만 봤으면 그 범위. 전체를 봤으면 비어 있다 */
   scope: string
@@ -182,6 +183,8 @@ export function buildReview(input: Input): { body: string; comments: ReviewComme
   const severities = [...findings.map(({ severity }) => severity), ...left]
   // 새 댓글로 다시 연 지적은 그 댓글이 이어받는다. 원래 스레드까지 남기면 실행마다 같은 댓글이 늘어난다
   const settled = previous.filter(({ status, thread }) => status !== "open" || thread.resolved).map(({ id }) => id)
+  // 확인이 끝났다고 했다가 다시 남아 있다고 본 열린 지적은 기록에서 뺀다. 남기면 다음 실행이 확인하지 않고 통과시킨다
+  const reverted = new Set(previous.filter(({ status, thread }) => status === "open" && !thread.resolved).map(({ id }) => id))
   const placed = findings.map((finding) => place(finding, input.files))
   const outside = placed.filter((entry) => typeof entry === "string")
   const sections = [
@@ -193,7 +196,12 @@ export function buildReview(input: Input): { body: string; comments: ReviewComme
     ...(outside.length > 0 ? ["### 줄에 달 수 없는 지적", ...outside] : []),
     // 끝까지 못 본 리뷰는 본 커밋을 앞으로 옮기지 않아 다음 실행이 같은 범위를 다시 본다.
     // 확인한 앞 지적은 그대로 남긴다. 버리면 다시 연 지적을 실행마다 또 연다
-    mark({ reviewed: result.complete ? input.head : (last?.reviewed ?? null), key: input.key, settled: [...(last?.settled ?? []), ...settled] }),
+    mark({
+      reviewed: result.complete ? input.head : (last?.reviewed ?? null),
+      ancestor: result.complete ? input.ancestor : (last?.ancestor ?? null),
+      key: input.key,
+      settled: [...new Set([...(last?.settled ?? []), ...settled])].filter((id) => !reverted.has(id)),
+    }),
   ]
   return {
     body: sections.join("\n\n"),
@@ -285,6 +293,6 @@ function mark(value: Mark): string {
 
 /** 본문 맨 끝의 기록만 읽는다. */
 export function readMark(body: string): Mark | null {
-  const match = /<!-- claude-review (\{"reviewed":(?:"[0-9a-f]{40}"|null),"key":"[0-9a-f-]*","settled":\[[\d,]*\]\}) -->\s*$/.exec(body)
+  const match = /<!-- claude-review (\{"reviewed":(?:"[0-9a-f]{40}"|null),"ancestor":(?:"[0-9a-f]{40}"|null),"key":"[0-9a-f-]*","settled":\[[\d,]*\]\}) -->\s*$/.exec(body)
   return match ? (JSON.parse(match[1]) as Mark) : null
 }

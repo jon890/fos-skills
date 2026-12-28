@@ -34,7 +34,7 @@ const node = (id: number, isResolved: boolean, body = "🔴 **P1** 제목", logi
   comments: { nodes: [{ databaseId: id, url: "", body, author: { login, __typename }, authorAssociation: "NONE" }] },
 })
 
-const marked = (reviewed: string, key = "0-0", settled: number[] = []) => `<!-- claude-review ${JSON.stringify({ reviewed, key, settled })} -->`
+const marked = (reviewed: string, key = "0-0", settled: number[] = []) => `<!-- claude-review ${JSON.stringify({ reviewed, ancestor: BASE, key, settled })} -->`
 
 type Scene = { reviews?: string[]; threads?: ReturnType<typeof node>[]; head?: string; fork?: boolean; diff?: string; env?: Record<string, string> }
 
@@ -89,7 +89,7 @@ function stage(t: TestContext) {
       },
     })
   }
-  const publishEnv = { REVIEW_PREPARE: "success", REVIEW_JOB: "success", REVIEW_NEEDED: "true", REVIEW_HEAD: HEAD, REVIEW_KEY: KEY, REVIEW_PARTS: '[{"number":1,"threads":[]}]' }
+  const publishEnv = { REVIEW_PREPARE: "success", REVIEW_JOB: "success", REVIEW_NEEDED: "true", REVIEW_HEAD: HEAD, REVIEW_ANCESTOR: BASE, REVIEW_KEY: KEY, REVIEW_PARTS: '[{"number":1,"threads":[]}]' }
   const post = (scene: Scene = {}) => call("publish", { ...scene, env: { ...publishEnv, ...scene.env } })
   return { call, record, post }
 }
@@ -108,6 +108,7 @@ test("지적이 없는 리뷰를 게시하면 체크가 성공한다", (t) => {
   assert.equal(code, 0)
   assert.equal(posted.length, 1)
   assert.equal(posted[0].event, "COMMENT")
+  assert.deepEqual(lastMark([{ user: { login: "github-actions[bot]" }, body: posted[0].body }]), { reviewed: HEAD, ancestor: BASE, key: KEY, settled: [] }, "다음 실행이 이어받을 기록이 남는다")
 })
 
 test("P0, P1, P2 지적은 게시한 뒤 체크를 실패로 끝내고, P3 만 있으면 성공으로 끝낸다", (t) => {
@@ -291,9 +292,9 @@ test("답하지 못한 이유는 Claude Code 가 쓴 오류의 첫 줄이고, �
 const ALWAYS_READ = { contents: "read", "pull-requests": "read" }
 const stepsOf = (job: Job, uses: string) => job.steps.filter((step) => step.uses?.startsWith(uses))
 
-test("포크의 코드와 비밀값이 만나는 이벤트를 쓰지 않고, Ready 로 바뀔 때 돈다", () => {
+test("포크의 코드와 비밀값이 만나는 이벤트를 쓰지 않고, Ready 로 바뀌거나 base 가 바뀔 때 돈다", () => {
   assert.deepEqual(Object.keys(workflow.on).toSorted(), ["pull_request", "workflow_dispatch"])
-  assert.deepEqual(workflow.on.pull_request.types, ["opened", "reopened", "ready_for_review", "synchronize"])
+  assert.deepEqual(workflow.on.pull_request.types, ["opened", "reopened", "ready_for_review", "synchronize", "edited"])
 })
 
 // 워크플로 표현식 하나를 JavaScript 로 계산한다. 이 파일이 쓰는 연산자는 두 언어에서 뜻이 같다
@@ -324,7 +325,7 @@ test("Draft 실행은 돌던 리뷰와 묶음이 다르고, 새 커밋만 앞 �
   assert.equal(key(pullEvent()), "claude-review-7")
   assert.equal(key(pullEvent({ draft: true })), "claude-review-7-draft")
   assert.equal(evaluate(inner(cancel), pullEvent()), true)
-  assert.equal(evaluate(inner(cancel), pullEvent({ action: "ready_for_review" })), false)
+  for (const action of ["ready_for_review", "edited"]) assert.equal(evaluate(inner(cancel), pullEvent({ action })), false, action)
   assert.equal(evaluate(inner(cancel), { event_name: "workflow_dispatch", event: {} }), true)
 })
 
@@ -413,6 +414,12 @@ test("앞 job 이 실패해도 게시 job 이 돌아 체크를 실패로 남기�
   assert.equal(runs("success", "false"), true)
   assert.equal(runs("skipped", ""), false)
   assert.equal(runs("success", ""), false, "기본 브랜치에 도구가 없으면 성공으로 보이지 않게 건너뛴다")
+})
+
+test("주간 한도가 풀린 뒤에도 실패한 job 만 다시 돌리도록 입력과 결과를 한 주보다 오래 보관한다", () => {
+  const uploads = [prepare, run].flatMap((job) => stepsOf(job, "actions/upload-artifact"))
+  assert.equal(uploads.length, 2)
+  for (const step of uploads) assert.ok(Number(step.with?.["retention-days"]) > 7)
 })
 
 test("모델 단계가 실패해도 이유를 기록하고 넘기며, 한 부분의 실패가 다른 부분을 멈추지 않는다", () => {

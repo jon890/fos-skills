@@ -7,7 +7,9 @@ name: Claude 리뷰
 # 모델을 부르는 job 은 읽기 권한만, 게시하는 job 은 쓰기 권한만 갖고 PR 의 코드를 받지 않는다.
 on:
   pull_request:
-    types: [opened, reopened, ready_for_review, synchronize]
+    # edited 는 PR 의 base 를 바꿨을 때 새로 들어온 변경을 보려는 것이다. 제목이나 본문만 고쳤으면 볼 변경이 없어 모델을 부르지 않고 앞 결과대로 끝난다.
+    # 이때 job 을 건너뛰지 않는다. 건너뛴 체크가 앞의 성공을 가린다.
+    types: [opened, reopened, ready_for_review, synchronize, edited]
   workflow_dispatch:
     inputs:
       pr_number:
@@ -22,7 +24,7 @@ on:
 permissions: {}
 
 # 새 push 와 손으로 부른 실행은 앞 리뷰를 취소한다.
-# Ready 전환은 취소하지 않고 기다린다. 같은 커밋에서 Draft 와 Ready 를 오가면, 앞 리뷰가 끝난 뒤 새로 볼 변경이 없음을 확인하고 모델을 부르지 않는다.
+# Ready 전환과 PR 글 수정은 취소하지 않고 기다린다. 같은 커밋에서 Draft 와 Ready 를 오가면, 앞 리뷰가 끝난 뒤 새로 볼 변경이 없음을 확인하고 모델을 부르지 않는다.
 # Draft 라 건너뛸 실행은 묶음을 따로 둔다. Ready 전환과 push 가 겹치면 옛 Draft 값을 담은 push 이벤트가 뒤에 와서 돌던 리뷰를 취소하고 자기는 건너뛴다.
 concurrency:
   group: claude-review-${{ github.event.pull_request.number || inputs.pr_number }}${{ github.event.pull_request.draft && '-draft' || '' }}
@@ -50,6 +52,7 @@ jobs:
       needed: ${{ steps.prepare.outputs.needed }}
       skipped: ${{ steps.prepare.outputs.skipped }}
       head: ${{ steps.prepare.outputs.head }}
+      ancestor: ${{ steps.prepare.outputs.ancestor }}
       model: ${{ steps.prepare.outputs.model }}
       scope: ${{ steps.prepare.outputs.scope }}
       schema: ${{ steps.prepare.outputs.schema }}
@@ -101,10 +104,11 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
           overwrite: true
-          retention-days: 1
+          retention-days: 14
 
   # 부분마다 하나씩 동시에 돈다. 작은 PR 은 부분이 하나다.
   # 한 부분이 실패해도 나머지는 끝까지 돌려, 실패한 job 만 다시 돌리면 되게 한다.
+  # 주간 한도가 풀린 뒤에도 그렇게 하도록 입력과 결과를 14일 보관한다.
   run:
     # 머지 큐는 <리뷰 체크>-run 이라는 이름의 job 만 리뷰 계정의 사용 한도로 실패했는지 본다(core/merge-readiness.ts 의 reviewCheckName).
     # 이름에 부분 번호를 붙이면 한도로 실패한 부분을 일반 CI 실패로 읽는다. 번호는 단계 이름에 적는다.
@@ -188,7 +192,7 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
           overwrite: true
-          retention-days: 1
+          retention-days: 14
 
   publish:
     # 건너뛴 job 에서도 이름이 그대로 남도록 표현식을 쓰지 않는다.
@@ -231,6 +235,7 @@ jobs:
           REVIEW_NEEDED: ${{ needs.prepare.outputs.needed }}
           REVIEW_SKIPPED: ${{ needs.prepare.outputs.skipped }}
           REVIEW_HEAD: ${{ needs.prepare.outputs.head }}
+          REVIEW_ANCESTOR: ${{ needs.prepare.outputs.ancestor }}
           REVIEW_SCOPE: ${{ needs.prepare.outputs.scope }}
           REVIEW_KEY: ${{ needs.prepare.outputs.key }}
           REVIEW_PARTS: ${{ needs.prepare.outputs.parts }}

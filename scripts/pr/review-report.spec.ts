@@ -7,6 +7,7 @@ import { RESULT_SCHEMA, SEVERITIES, buildReview, gradeOf, mergeResults, needsChe
 
 const HEAD = "a".repeat(40)
 const BEFORE = "c".repeat(40)
+const FORK = "d".repeat(40)
 const KEY = "0-1"
 const files = parseDiff("diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1,2 @@\n 1\n+2\n")
 const finding = (over: Partial<Finding> = {}): Finding => ({ severity: "P1", path: "a.ts", line: 2, title: "빈 값에서 실패", body: "값이 비면 `b.ts:3` 에서 실패한다.", ...over })
@@ -26,9 +27,10 @@ const review = (result: Partial<Result>, threads: Thread[] = [], over: Partial<P
   buildReview({
     result: { complete: true, summary: "리뷰 지침 확인\n\n검사가 촘촘하다.", findings: [], previous: [], unfinished: [], late: 0, ...result },
     threads,
-    last: { reviewed: BEFORE, key: "0-0", settled: [3] },
+    last: { reviewed: BEFORE, ancestor: BEFORE, key: "0-0", settled: [3] },
     files,
     head: HEAD,
+    ancestor: FORK,
     key: KEY,
     scope: "",
     model: "모델",
@@ -42,7 +44,7 @@ const output = (over: object = {}, paths = ["a.ts"]) => ({
 })
 
 const part = (number: number, threads: number[] = []) => ({ number, threads })
-const mark = (reviewed: string, settled: number[]) => `<!-- claude-review ${JSON.stringify({ reviewed, key: KEY, settled })} -->`
+const mark = (reviewed: string, settled: number[]) => `<!-- claude-review ${JSON.stringify({ reviewed, ancestor: FORK, key: KEY, settled })} -->`
 
 test("리뷰 본문은 지침이 정한 첫 줄로 시작하고, 지적은 지침이 정한 등급 표시로 시작하는 줄 댓글로 단다", () => {
   const { body, comments, blocking } = review({
@@ -96,6 +98,7 @@ test("끝까지 못 본 리뷰는 판단을 미루고 못 본 부분의 파일�
   assert.match(body, /\*\*판단을 미룬다\*\*/)
   assert.match(body, /파일 2개<\/summary>\n\n- <code>b\.ts<\/code>\n- <code>c\.ts<\/code>/)
   assert.equal(readMark(body)?.reviewed, BEFORE)
+  assert.equal(readMark(body)?.ancestor, BEFORE)
 })
 
 test("지난 리뷰 뒤의 변경만 봤으면 그 범위를 적는다", () => {
@@ -124,6 +127,15 @@ test("남은 앞 지적은 막는 지적으로 세고, 열린 스레드에는 �
   assert.match(body, /- ✅ 반영됨: \[앞 제목\]\(https:\/\/example\.com\/7\) 고쳤다\n- ⏳ 남아 있음: \[앞 제목\]/)
   assert.equal(comments.length, 0)
   assert.deepEqual(readMark(body)?.settled, [3, 7])
+})
+
+test("고쳐졌다고 확인했다가 다시 남아 있다고 본 지적은 확인이 끝난 기록에서 빼, 다시 돌려도 통과하지 않는다", () => {
+  const last = { reviewed: BEFORE, ancestor: FORK, key: "0-0", settled: [3, 7] }
+  const { body, blocking } = review({ previous: [{ id: 7, status: "open", note: "되살아났다" }] }, [thread()], { last })
+  const settled = readMark(body)?.settled ?? []
+  assert.equal(blocking, 1)
+  assert.deepEqual(settled, [3])
+  assert.equal(stillBlocking([thread()], settled).length, 1)
 })
 
 test("해결로 닫혔지만 코드에 남은 막는 지적은 등급과 제목을 이어 새 댓글로 다시 연다", () => {

@@ -4,12 +4,14 @@ import { test } from "node:test"
 import { nearestSpot, parseDiff, renderDiff, reviewRange, splitFiles, type Git } from "./review-range.ts"
 
 const TREE = "e".repeat(40)
+const LAST = { reviewed: "last", ancestor: "before" }
 
 // merge-base 는 ancestor, merge-tree 는 TREE 를 내는 git. 없는 커밋을 물으면 실패한다
-function fakeGit(known: string[], merged = `${TREE}\n`) {
+function fakeGit(known: string[], merged = `${TREE}\n`, moved = false) {
   const calls: { args: string[]; allowed: number[] | undefined }[] = []
   const run: Git = (_cwd, args, allowed) => {
     calls.push({ args, allowed })
+    if (args[1] === "--is-ancestor" && moved) throw new Error("들어 있지 않다")
     if (args[0] === "merge-base") return "ancestor\n"
     if (args[0] === "merge-tree") return merged
     if (args[0] === "cat-file" && known.includes(args[2])) return ""
@@ -19,22 +21,26 @@ function fakeGit(known: string[], merged = `${TREE}\n`) {
 }
 
 test("첫 리뷰는 기준 브랜치에서 갈라진 뒤의 PR 변경 전체를 본다", () => {
-  assert.deepEqual(reviewRange(".", "base", "head", null, fakeGit([]).run), { from: "ancestor", mode: "full" })
+  assert.deepEqual(reviewRange(".", "base", "head", null, fakeGit([]).run), { from: "ancestor", ancestor: "ancestor", mode: "full" })
 })
 
 test("다시 리뷰할 때는 지난 리뷰에 기준 브랜치를 합친 tree 와 비교해 합쳐 들어온 변경을 뺀다", () => {
   const { run, calls } = fakeGit(["last^{commit}"])
-  assert.deepEqual(reviewRange(".", "base", "head", "last", run), { from: TREE, mode: "incremental" })
+  assert.deepEqual(reviewRange(".", "base", "head", LAST, run), { from: TREE, ancestor: "ancestor", mode: "incremental" })
   // 충돌이 나면 1 로 끝나도 tree 를 읽는다
   assert.deepEqual(calls.at(-1), { args: ["merge-tree", "--write-tree", "--no-messages", "last", "ancestor"], allowed: [0, 1] })
 })
 
 test("지난 리뷰 커밋이 사라졌으면 전체를 다시 본다", () => {
-  assert.equal(reviewRange(".", "base", "head", "gone", fakeGit([]).run).mode, "full")
+  assert.equal(reviewRange(".", "base", "head", { ...LAST, reviewed: "gone" }, fakeGit([]).run).mode, "full")
+})
+
+test("PR 의 base 를 바꿔 지난 리뷰의 공통 조상이 빠졌으면, 새로 들어온 변경을 보도록 전체를 다시 본다", () => {
+  assert.equal(reviewRange(".", "base", "head", LAST, fakeGit(["last^{commit}"], undefined, true).run).mode, "full")
 })
 
 test("합친 tree 를 읽지 못하면 엉뚱한 범위를 리뷰하지 않고 실패한다", () => {
-  assert.throws(() => reviewRange(".", "base", "head", "last", fakeGit(["last^{commit}"], "").run), /tree 를 만들지 못했다/)
+  assert.throws(() => reviewRange(".", "base", "head", LAST, fakeGit(["last^{commit}"], "").run), /tree 를 만들지 못했다/)
 })
 
 test("diff 의 줄마다 새 파일의 줄 번호를 붙이고 생성 파일은 이름만 알린다", () => {

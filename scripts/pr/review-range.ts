@@ -18,8 +18,12 @@ export type DiffFile = { path: string; hunks: DiffLine[][] }
 export type Range = {
   // 비교의 왼쪽. 처음이면 공통 조상 커밋, 다시 리뷰하면 지난 리뷰에 기준 브랜치를 합친 tree 다.
   from: string
+  // 지금 head 와 기준 브랜치의 공통 조상 커밋
+  ancestor: string
   mode: "full" | "incremental"
 }
+/** 지난 리뷰가 끝까지 본 커밋과 그때의 공통 조상 */
+export type Reviewed = { reviewed: string; ancestor: string }
 
 /** git 을 부르는 함수. 테스트는 프로세스를 띄우지 않으려고 가짜를 넘긴다. allowed 는 실패로 보지 않는 종료 코드다. */
 export type Git = (cwd: string, args: string[], allowed?: number[]) => string
@@ -39,20 +43,31 @@ export function git(cwd: string, args: string[], allowed = [0]): string {
  * 비교의 왼쪽을 정한다. 다시 리뷰할 때는 지난 리뷰 커밋에 지금 head 가 품은 기준 브랜치를 합친 tree 와 비교한다.
  * main 을 합쳐 들어온 변경은 양쪽에 똑같이 있어 diff 에서 빠지고, 작성자의 변경과 충돌을 푼 줄만 남는다.
  * 지난 커밋을 찾지 못하면(강제 push 뒤 지워진 커밋) 전체를 다시 본다.
+ * 지난 리뷰의 공통 조상이 지금 공통 조상에 들어 있지 않아도 전체를 본다. PR 의 base 를 바꿔, 리뷰하지 않은 앞 커밋이 PR 에 새로 들어온 경우다.
  */
-export function reviewRange(cwd: string, base: string, head: string, last: string | null, run: Git = git): Range {
+export function reviewRange(cwd: string, base: string, head: string, last: Reviewed | null, run: Git = git): Range {
   const ancestor = run(cwd, ["merge-base", base, head]).trim()
-  if (!last || !hasCommit(cwd, last, run)) return { from: ancestor, mode: "full" }
+  if (!last || !hasCommit(cwd, last.reviewed, run) || !contains(cwd, last.ancestor, ancestor, run)) return { from: ancestor, ancestor, mode: "full" }
   // 충돌이 나면 1 로 끝나지만 충돌 표시가 든 tree 를 그대로 낸다.
-  const merged = run(cwd, ["merge-tree", "--write-tree", "--no-messages", last, ancestor], [0, 1])
+  const merged = run(cwd, ["merge-tree", "--write-tree", "--no-messages", last.reviewed, ancestor], [0, 1])
   const tree = merged.split("\n")[0].trim()
   if (!/^[0-9a-f]{40,64}$/.test(tree)) throw new Error("지난 리뷰와 기준 브랜치를 합친 tree 를 만들지 못했다")
-  return { from: tree, mode: "incremental" }
+  return { from: tree, ancestor, mode: "incremental" }
 }
 
 function hasCommit(cwd: string, sha: string, run: Git): boolean {
   try {
     run(cwd, ["cat-file", "-e", `${sha}^{commit}`])
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** ancestor 커밋이 descendant 의 이력에 들어 있는가. 커밋이 없거나 비교하지 못하면 아닌 것으로 본다. */
+function contains(cwd: string, ancestor: string, descendant: string, run: Git): boolean {
+  try {
+    run(cwd, ["merge-base", "--is-ancestor", ancestor, descendant])
     return true
   } catch {
     return false

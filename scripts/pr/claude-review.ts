@@ -220,14 +220,14 @@ function prepare(directory: string, outside: Outside): void {
   if (pull.head.repo?.full_name !== repo) throw new Error("포크 PR 은 리뷰하지 않는다")
   const head = git(".", ["rev-parse", "HEAD"]).trim()
   const last = loadLastMark(outside, repo, number)
-  const again = env.REVIEW_FULL === "true" ? null : (last?.reviewed ?? null)
+  const again = env.REVIEW_FULL !== "true" && last?.reviewed && last.ancestor ? { reviewed: last.reviewed, ancestor: last.ancestor } : null
   // 강제 push 로 브랜치에서 빠진 커밋도 GitHub 가 갖고 있으면 받는다. 없으면 reviewRange 가 전체를 고른다
-  if (again) git(".", ["fetch", "--quiet", "--no-tags", "origin", again], [0, 1, 128])
+  if (again) git(".", ["fetch", "--quiet", "--no-tags", "origin", again.reviewed], [0, 1, 128])
   const range = reviewRange(".", pull.base.sha, head, again, git)
   const changes = readDiff(".", range.from, head, git)
   const { count } = renderDiff(changes)
   const threads = loadThreads(outside, repo, number, last?.settled ?? [])
-  const scope = range.mode === "full" ? "PR 전체" : `${again!.slice(0, 7)} 뒤의 변경`
+  const scope = range.mode === "full" ? "PR 전체" : `${again!.reviewed.slice(0, 7)} 뒤의 변경`
 
   const inputs = partInputs(changes, threads)
   for (const part of inputs) {
@@ -250,6 +250,7 @@ function prepare(directory: string, outside: Outside): void {
     needed: String(needed),
     skipped,
     head,
+    ancestor: range.ancestor,
     model: REVIEW_MODEL,
     scope: range.mode === "full" ? "" : scope,
     schema: JSON.stringify(RESULT_SCHEMA),
@@ -332,7 +333,17 @@ function publish(directory: string, outside: Outside): void {
   if (env.REVIEW_JOB !== "success") throw new Error(`모델 job 이 성공하지 못했다(${env.REVIEW_JOB}). 같은 실행의 claude-review-run 로그를 본다`)
   git(".", ["fetch", "--quiet", "--no-tags", "origin", head])
   const ancestor = git(".", ["merge-base", pull.base.sha, head]).trim()
-  const { blocking, ...review } = buildReview({ result, threads, last, files: readDiff(".", ancestor, head, git), head, key, scope: env.REVIEW_SCOPE ?? "", model: used })
+  const { blocking, ...review } = buildReview({
+    result,
+    threads,
+    last,
+    files: readDiff(".", ancestor, head, git),
+    head,
+    ancestor: env.REVIEW_ANCESTOR ?? "",
+    key,
+    scope: env.REVIEW_SCOPE ?? "",
+    model: used,
+  })
   const request = JSON.stringify({ commit_id: head, event: "COMMENT", ...review })
   const posted = JSON.parse(gh(["api", `repos/${repo}/pulls/${number}/reviews`, "--method", "POST", "--input", "-"], request)) as { html_url: string }
   summary(env, `리뷰를 게시했다: ${posted.html_url}`)
