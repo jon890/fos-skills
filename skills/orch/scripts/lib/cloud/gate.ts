@@ -74,16 +74,18 @@ export function cloudTarget(queueRepo: string, request: { args: string[]; cwd: s
 }
 
 // 회사 저장소를 보내지 않으려고 github.com 의 공개 저장소이거나 머신 정책의 owner 가 가진 저장소만 받는다. 확인하지 못하면 거절한다.
-// origin 의 소유자가 정책의 owner 면 공개 여부가 답을 바꾸지 않으므로 묻지 않는다. 그래서 GitHub 한도가 바닥난 동안에도 시작한다. 기본 브랜치도 git 으로 원격에 묻고, 읽지 못하면 로컬의 origin/HEAD, 그것도 없으면 GitHub API 로 읽는다.
+// origin 의 소유자가 정책의 owner 면 공개 여부가 답을 바꾸지 않으므로 묻지 않는다. 그래서 GitHub 한도가 바닥난 동안에도 시작한다. 기본 브랜치도 git 으로 원격에 묻고, 읽지 못하면 GitHub API, 그것도 읽지 못하면 로컬의 origin/HEAD 로 읽는다. 로컬 값은 옛 이름일 수 있어 마지막이다.
 // 정책은 비공개 저장소일 때만 필요하다. 읽지 못했으면 소유자를 견줄 수 없어 정책의 오류를 이유로 낸다. 머신 설정 오류처럼 기다려도 풀리지 않는 이유다
 export function cloudRepo(repo: string): Verdict<{ slug: string; base: string }> {
   const slug = repoIdentity(repo)
   if (!slug) return { ok: false, reason: "origin 이 github.com 저장소인지 확인하지 못했다", fix: MAC_FIX }
   const policy = loadMachinePolicy()
   const own = policy.ok && !!policy.value.owner && slug.split("/")[0].toLowerCase() === policy.value.owner.toLowerCase()
-  const byGit = own ? (remoteDefault(repo) ?? defaultBase(repo)) : null
-  if (byGit) return { ok: true, slug, base: byGit }
+  const current = own ? remoteDefault(repo) : null
+  if (current) return { ok: true, slug, base: current }
   const facts = ghRepoFacts(repo, slug)
+  const local = own && facts.visibility === "unknown" ? defaultBase(repo) : null
+  if (local) return { ok: true, slug, base: local }
   const allowed = repoAllowed(facts, policy.ok ? policy.value.owner : "")
   const no = (reason: string, fix?: string) => ({ ok: false as const, reason: `이 저장소에서는 클라우드 세션을 쓸 수 없다: ${reason}`, ...(fix ? { fix } : {}) })
   if (!allowed.ok && allowed.kind === "permanent") return policy.ok ? no(allowed.reason, MAC_FIX) : no(`비공개 저장소인데 ${policy.error}`, policy.missing ? MAC_FIX : POLICY_FIX)
