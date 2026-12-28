@@ -43,7 +43,7 @@
 //
 // 바로 지우는 것 (스펙 docs/features/orch/orphan-cleanup/spec.md):
 //     아래 「정리 대상」 가운데 유예 없이 지우는 것은 PR 이 MERGED 이고 worker 행이나 띄우기 기록이 있는 워크트리와 --remove-kept 로 지목한 것뿐이다.
-//     조건이 차서 남김 표시를 푼 워크트리(keep-marks.ts)는 PR 이 MERGED 여도 나머지처럼 유예를 거친다.
+//     조건이 차서 남김 표시를 푼 워크트리(keep-marks.ts)는 풀고 하루가 지나기 전에는 --remove-kept 로 지목한 것만 지운다. 리뷰와 검증 워크트리도 같다.
 //     나머지는 끝난 worker 의 터미널을 닫고 dispatch 를 반납한 뒤 남기고, 주인 없는 것의 판정(orphans.ts)이 유예 뒤 지운다.
 //     지시서도 그대로 두어 `cleanup.specs_days` 의 기한을 따른다
 //     읽지 못한 띄우기 기록이 하나라도 있으면(lib/cleanup/owner-records.ts) 살아 있는 worker 가 있는지 몰라 지우지 않는다. --remove-kept 로 지목한 것, 리뷰와 검증 워크트리, 남은 폴더도 같다.
@@ -550,6 +550,8 @@ function verifyUnfinished(repo: string, sha: string, since: number, shared: bool
   return reported.some(({ events }) => verifyingNow(events)) ? `${waiting}. 그 브랜치에 끝나지 않은 검증이 있다` : null
 }
 
+const RELEASED = "남김 표시가 풀린 지 하루가 지나지 않았다"
+
 // 워크트리에 열린 터미널과 프로세스를 새로 읽어 닫을 빈 셸 터미널이나 남길 이유를 낸다. 조건은 머리 주석의 「기록한 검증 워크트리」 가 정한다.
 // 끝난 worker 의 빈 터미널 닫기(ended-shells.ts)도 부른다.
 // 터미널의 소유는 verifyShellOwner 가 따로 본다
@@ -919,6 +921,8 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
   if (s.marks === null) return keep("남김 표시 확인 실패", `남김 ${path}: 남김 표시 확인 실패`)
   const mark = s.marks.get(realPath(path))
   if (mark !== undefined) return keep(keepMarkReason(mark), `남김 ${path}: ${keepMarkReason(mark)}`)
+  // 조건이 차서 푼 표시도 하루 동안은 같게 본다. 리뷰와 검증 워크트리를 포함해 유예 없이 지우는 길을 모두 막고, 쓰고 있을 터미널도 닫지 않는다
+  if (!args.removeKept.has(realPath(path)) && releasedByLoop(repo, path)) return keep(RELEASED, `남김 ${path}: ${RELEASED}`)
   const mine = workersAt(workers, path, terminals)
   // 경로가 worker 행에 없고 띄우기 기록에만 있는 dispatch 의 행도 이 경로의 것이다
   const launchedHere = new Set(launchesAt(repo, path).map((launch) => launch.dispatch))
@@ -1191,18 +1195,11 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
     const reason = `살아 있는 터미널이 있다. 워크트리와 다른 표기의 경로로 열렸고 worker 의 것인지 확인하지 못했다 (${unproven.join(", ")})`
     return keep(reason, withNext(`건너뜀 ${path}: ${reason}`, aliasNext(terminals, path, unproven)))
   }
-  // 머리 주석의 「마무리 빠짐」
-  const reportFinishMissing = () => {
-    if (byPr && m.pr && !finishStarted(repo, String(m.pr.number)))
-      log(`FINISH-MISSING #${m.pr.number} ${branch}: 머지 뒤 마무리(finish-pr)가 돈 적이 없다. 배포 확인, 업무 완료, 보드 done 이 빠졌을 수 있다`)
-  }
   // 유예 없이 지우는 것은 PR 이 MERGED 인 worker 워크트리와 --remove-kept 로 지목한 것뿐이다. 나머지는 주인 없는 것의 판정(orphans.ts)이 하루를 기다렸다 지운다.
   // 끝난 worker 의 터미널을 두면 그 판정이 주인이 있다고 보므로 여기서 닫는다. 사용자가 연 셸은 worker 행이 가리키지 않아 닫지 않는다
-  // 조건이 차서 남김 표시를 푼 워크트리도 그 판정에 맡긴다. 표시하던 것을 유예 없이 지우지 않는다
-  const released = !forced && releasedByLoop(repo, path)
-  if (released || (!forced && !(byPr && (known.length || launchedHere.size)))) {
+  if (!forced && !(byPr && (known.length || launchedHere.size))) {
     const own = new Set<unknown>(known.flatMap((row) => [...rowHandles(row)]))
-    if (byDone)
+    if (byNoPr)
       closeTerminals(
         terminalsAt(terminals, path).filter((handle) => own.has(handle)),
         args.apply,
@@ -1210,14 +1207,16 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
       )
     else if (closing && m.pr) closeForClosedPr(closing, m.pr, args.apply, log, "  ")
     releaseDispatches(mine, args.apply, log, "  ")
-    if (released) reportFinishMissing()
-    const reason = `${m.why}. ${released ? "남김 표시가 풀린 것이라 " : ""}바로 지우지 않고 주인 없는 것의 판정(--orphans)에 맡긴다`
+    const reason = `${m.why}. 바로 지우지 않고 주인 없는 것의 판정(--orphans)에 맡긴다`
     return keep(reason, `남김 ${path}: ${reason}`)
   }
 
   if (keepUnreadOwner()) return
   log(`정리 ${path} (${branch}, ${m.why})`)
-  reportFinishMissing()
+  // 머리 주석의 「마무리 빠짐」
+  if (byPr && m.pr && !finishStarted(repo, String(m.pr.number))) {
+    log(`FINISH-MISSING #${m.pr.number} ${branch}: 머지 뒤 마무리(finish-pr)가 돈 적이 없다. 배포 확인, 업무 완료, 보드 done 이 빠졌을 수 있다`)
+  }
   let look = ""
   if (args.apply) {
     // 터미널을 닫고 dispatch 를 반납한 뒤에 거부되면 터미널 없는 워크트리가 남으므로 그 앞에서 묻는다

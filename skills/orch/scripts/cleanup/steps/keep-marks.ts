@@ -5,7 +5,7 @@
 import { statSync } from "node:fs"
 import { join } from "node:path"
 import { judgeMark, readLock, updateMarks } from "../../lib/cleanup/keep-until.ts"
-import { appendHistory, loadOrphans, saveEntries } from "../../lib/cleanup/orphan-record.ts"
+import { appendHistory, GRACE_MS, loadOrphans, saveEntries } from "../../lib/cleanup/orphan-record.ts"
 import type { Entries } from "../../lib/cleanup/orphans.schema.ts"
 import { gitPlace } from "../../lib/cleanup/worktree-refs.ts"
 import { oneLine } from "../../lib/output.ts"
@@ -45,7 +45,7 @@ export function releaseMarks(repo: string, entries: Entries, apply: boolean, log
   const saved = loadOrphans(repo)
   let marks = updateMarks(saved.marks ?? {}, found, now)
   const branches = new Map(worktrees(repo).map(([path, branch]) => [realPath(path), branch]))
-  let released = Object.fromEntries(Object.entries(saved.released ?? {}).filter(([path]) => branches.has(path) && !locks.has(path)))
+  let released = Object.fromEntries(Object.entries(saved.released ?? {}).filter(([path, at]) => branches.has(path) && !locks.has(path) && now - Date.parse(at) < GRACE_MS))
   if (apply) saveEntries(repo, entries, { marks: orUndefined(marks), released: orUndefined(released) })
   for (const { path, lock, state } of found) {
     if (state.kind !== "release") continue

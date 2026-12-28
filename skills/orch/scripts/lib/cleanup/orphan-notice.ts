@@ -133,7 +133,7 @@ function tempNotice(repo: string, { entries }: Orphans, now: number): Part | nul
 function marksNotice(repo: string, { marks = {}, unmarked = [] }: Orphans, now: number): Part | null {
   const due = Object.entries(marks).filter(([, mark]) => markDue(mark, now))
   const lines = [
-    ...(unmarked.length ? [`조건이 차서 남김 표시 ${unmarked.length}개를 풀었다. 그 워크트리는 자동 삭제 규칙을 처음부터 다시 거친다.`] : []),
+    ...(unmarked.length ? [`조건이 차서 남김 표시 ${unmarked.length}개를 풀었다. 그 워크트리는 푼 때부터 하루가 지나면 자동 삭제 규칙을 따른다. 더 남기려면 다시 표시한다.`] : []),
     ...unmarked.map(({ path, reason, until }) => `- ${path}: ${until} (표시한 이유: ${oneLine(reason)})`),
     ...(due.length ? [`저절로 풀리지 않는 남김 표시 ${due.length}개가 7일 넘게 남아 있다. 이 표시들은 다시 알리지 않는다.`] : []),
     ...due.flatMap(([path, mark]) => [

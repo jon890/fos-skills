@@ -7,9 +7,9 @@ import { join } from "node:path"
 import { beforeEach, describe } from "node:test"
 import { fileURLToPath } from "node:url"
 import { test } from "../../../tests/helpers/repo-path-test.ts"
-import { callIn, exists, fx, gone, has, inWorld, lacks, runSweep, save, squashMerge, sweepCalls, worktree } from "../../../tests/fixtures/cleanup-sweep.ts"
+import { callIn, exists, finishedVerify, fx, gone, has, inWorld, lacks, runSweep, save, squashMerge, sweepCalls, worktree } from "../../../tests/fixtures/cleanup-sweep.ts"
 import { orphanGit, type OrphanGit } from "../../../tests/fixtures/orphan-git.ts"
-import { ageOrphans, ageTemps, answerNotPushed, orphanConfig, plainTemp, recordTemp } from "../../../tests/fixtures/temp-worktrees.ts"
+import { ageOrphans, ageTemps, answerNotPushed, plainTemp, recordTemp } from "../../../tests/fixtures/temp-worktrees.ts"
 import { MARK_NOTICE_MS } from "../../lib/cleanup/keep-until.ts"
 import { sendTempNotice } from "../../lib/cleanup/orphan-notice.ts"
 import { GRACE_MS, loadOrphans, saveEntries } from "../../lib/cleanup/orphan-record.ts"
@@ -90,6 +90,15 @@ describe("조건이 찬 남김 표시", () => {
     gone(path, await judge())
   })
 
+  // 표시를 푼 때를 하루 앞으로 당긴다
+  function ageReleased(): void {
+    inWorld(() => {
+      const { entries, released } = loadOrphans(fx.repo)
+      const past = new Date(Date.now() - GRACE_MS - 1000).toISOString()
+      saveEntries(fx.repo, entries, { released: Object.fromEntries(Object.keys(released!).map((path) => [path, past])) })
+    })
+  }
+
   // 띄우기 기록이 있고 자기 PR 이 머지된 워크트리. 표시가 없으면 유예 없이 지운다
   async function mergedWorker(name: string): Promise<string> {
     const path = worktree(name)
@@ -102,25 +111,40 @@ describe("조건이 찬 남김 표시", () => {
 
   test("PR 이 머지된 worker 의 워크트리도 표시가 풀리면 바로 지우지 않고 하루를 기다린다", async () => {
     const path = await mergedWorker("worker")
-    const out = await judge()
+    // 사용자가 그 worker 의 터미널을 쓰고 있다
+    fx.workers = [
+      {
+        dispatchId: "ctx_s",
+        dispatchStatus: "completed",
+        workerState: "succeeded",
+        agentTerminalHandle: "term_s",
+        resource: { worktreeId: `x::${path}`, terminalHandle: "term_s", ownershipState: "owned" },
+      },
+    ]
+    fx.terminals = [{ handle: "term_s", worktreePath: path, lastOutputAt: Date.now() }]
+    const out = await judge("--run", "run_x")
     exists(path, out)
-    has(out, `남김 ${path}: PR MERGED. 남김 표시가 풀린 것이라 바로 지우지 않고`)
-    has(out, "FINISH-MISSING #1 worker")
-    ageOrphans()
+    has(out, `남김 ${path}: 남김 표시가 풀린 지 하루가 지나지 않았다`)
+    assert.deepEqual([...sweepCalls("terminal close"), ...sweepCalls("worker-release")], [], "하루 동안 터미널도 dispatch 도 그대로 둔다")
+    ageReleased()
+    fx.terminals = []
+    gone(path, await judge("--run", "run_x"))
     await judge()
-    gone(path, await judge())
-    await judge()
-    assert.equal(saved().released, undefined, "사라진 워크트리의 기록은 남지 않는다")
+    assert.equal(saved().released, undefined)
   })
 
-  test("삭제를 끈 저장소에서는 표시가 풀린 머지된 워크트리를 지우지 않는다", async () => {
-    orphanConfig({ delete: false })
-    const path = await mergedWorker("off")
-    ageOrphans()
-    await judge()
-    ageOrphans()
-    await judge()
+  test("끝난 검증 워크트리도 표시가 풀리면 하루를 기다린다", async () => {
+    const path = finishedVerify(join(fx.wts, "check"))
+    world.locks.set(path, "a [orch-until: 2026-01-02 03:04]")
+    has(await judge(), `남김 표시 풂 ${path}`)
     exists(path, await judge())
+    ageReleased()
+    gone(path, await judge())
+  })
+
+  test("사람이 지목하면 하루가 지나기 전에도 지운다", async () => {
+    const path = await mergedWorker("picked")
+    gone(path, await judge("--remove-kept", path))
   })
 
   test("끝나는 조건이 이미 찬 임시 워크트리도 표시가 풀리면 하루를 기다린다", async () => {

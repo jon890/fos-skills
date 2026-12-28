@@ -140,10 +140,11 @@ export function loadEntries(repo: string): Entries {
   return loadOrphans(repo).entries
 }
 
-// 조건이 차서 루프가 표시를 푼 워크트리인지. 그런 워크트리는 유예 없이 지우지 않는다. 기록을 읽지 못하면 그렇다고 본다
+// 조건이 차서 루프가 표시를 푼 지 하루가 지나지 않은 워크트리인지. 그동안에는 유예 없이 지우지 않는다. 기록이나 시각을 읽지 못하면 그렇다고 본다
 export function releasedByLoop(repo: string, path: string): boolean {
   try {
-    return loadOrphans(repo).released?.[realPath(path)] !== undefined
+    const at = loadOrphans(repo).released?.[realPath(path)]
+    return at !== undefined && !(Date.now() - Date.parse(at) >= GRACE_MS)
   } catch {
     return true
   }

@@ -106,7 +106,7 @@ export type Orphans = {
   marks?: Marks
   // 마지막 TEMP-WORKTREE-KEPT 뒤에 조건이 차서 루프가 푼 표시
   unmarked?: Unmarked[]
-  // 조건이 차서 루프가 표시를 푼 워크트리의 실경로와 그 시각(ISO 8601 UTC). 유예 없이 지우는 길을 막는다. 워크트리가 사라지거나 다시 표시하면 지운다
+  // 조건이 차서 루프가 표시를 푼 워크트리의 실경로와 그 시각(ISO 8601 UTC). 하루 동안 유예 없이 지우는 길을 막는다. 하루가 지나거나, 워크트리가 사라지거나, 다시 표시하면 지운다
   released?: Record<string, string>
 }
 
