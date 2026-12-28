@@ -6,7 +6,7 @@ import { tempDir } from "../../../modules/testkit/temp.ts"
 import { refreshStore } from "../../../skills/orch/scripts/lib/board/refresh-state.ts"
 import type { PrRefresh } from "../../../modules/work-board/pr-status.ts"
 import { readPrRefresh } from "../bin/pr-refresh.ts"
-import { byKey, liveRun, openItem, paneHarness, textOf } from "./pane-harness.ts"
+import { byKey, liveRun, paneHarness, textOf } from "./pane-harness.ts"
 
 const NOW = Date.parse("2026-11-20T01:00:00Z")
 const step = (text: string, done = false) => ({ text, done })
@@ -34,7 +34,7 @@ test("사람이 쓴 단계 글 아래에 여러 PR의 상태를 보이고 열린
     [openPr(41, { mergeStateStatus: "BLOCKED", reviewDecision: "REVIEW_REQUIRED" })],
     { "/repo": { results: { 42: { state: "MERGED", status: "ok", at: NOW - 60 * 60 * 1000 }, 43: { state: "CLOSED", status: "failed", at: NOW - 60 * 60 * 1000 } } } },
   )
-  const tree = await openItem(board, "order")
+  const tree = await board.render()
   const view = byKey(tree, "steps-with-prs")!
   assert.equal(view.props.flexDirection, "column")
   const [body, statuses] = view.props.children
@@ -42,9 +42,10 @@ test("사람이 쓴 단계 글 아래에 여러 PR의 상태를 보이고 열린
   assert.equal(statuses.props.flexDirection, "column")
   assert.deepEqual(statuses.props.children.map(textOf), ["PR #41 리뷰 대기", "PR #42 머지됨 · 오래됨", "PR #43 닫힘 · 조회 실패 · 오래됨"])
   assert.ok(statuses.props.children.every((child: { props: { wrap: string } }) => child.props.wrap === "wrap"))
-  byKey(tree, "fold-live-prs-rest")!.props.onPress()
-  const opened = byKey(byKey(await board.render(), "live-prs"), "pr-41")
-  assert.equal(textOf(byKey(opened, "verdict")), textOf(byKey(statuses, "/repo#41")!.props.children[2]))
+  const opened = byKey(byKey(tree, "live-prs"), "pr-41")
+  const status = byKey(statuses, "/repo#41")!.props.children[2]
+  assert.equal(textOf(byKey(opened, "verdict")), textOf(status))
+  assert.equal(byKey(opened, "verdict")!.props.color, status.props.color)
   assert.equal(board.state.calls.filter((argv) => argv.at(-1) === "prs").length, 1)
   assert.equal(board.state.calls.filter((argv) => argv.at(-1) === "url").length, 1)
   byKey(tree, "fold-order-done")!.props.onPress()
@@ -83,7 +84,7 @@ test("저장소가 다른 같은 번호를 구분하고 PR 줄의 수동 문구�
     [openPr(51, { statusCheckRollup: [{ name: "tests", status: "IN_PROGRESS" }] }), openPr(52, { statusCheckRollup: [{ name: "tests", conclusion: "FAILURE" }] })],
     { "/other/parcel": { results: { 51: { state: "OPEN", draft: true, status: "ok", at: NOW } } } },
   )
-  const tree = await openItem(board, "parcel")
+  const tree = await board.render()
   const view = byKey(tree, "pr-row-r1-with-prs")!
   const heading = textOf(byKey(view, "pr-row-r1"))
   assert.match(heading, /사람이 쓴 확인 메모.*사람이 적은 기다림/)
@@ -100,14 +101,14 @@ test("살아 있는 목록을 읽지 못하면 마지막 상태를 보이고 최
   board.state.run = (argv) => (argv.at(-1) === "prs" ? { exitCode: 1, stderr: "조회 실패" } : baseRun?.(argv))
   board.state.at += 5 * 60 * 1000
   await board.tick(5000)
-  const tree = await openItem(board, "order")
+  const tree = await board.render()
   assert.equal(textOf(byKey(byKey(tree, "steps-with-prs"), "/repo#44")), "PR #44 머지됨")
   assert.equal(textOf(byKey(byKey(tree, "steps-with-prs"), "/repo#45")), "PR #45 머지 가능 · 조회 실패")
 })
 
 test("이슈 번호와 저장소가 붙은 다른 PR 참조를 현재 저장소의 PR로 표시하지 않는다", async () => {
   const board = await pane([{ id: "order", status: "doing", pr: 41, details: [step("1. 이슈 #12에 답하고 example/parcel#41도 확인")] }], [openPr(41)], {})
-  const tree = await openItem(board, "order")
+  const tree = await board.render()
   assert.match(textOf(byKey(tree, "steps")), /이슈 #12에 답하고 example\/parcel#41도 확인/)
   assert.equal(byKey(tree, "steps-with-prs"), undefined)
 })
@@ -127,7 +128,7 @@ test("후속 작업의 PR은 항목의 앞선 머지 단계에 섞이지 않고 
     [openPr(41), openPr(42)],
     {},
   )
-  const tree = await openItem(board, "order")
+  const tree = await board.render()
   const current = byKey(tree, "steps-with-prs")
   assert.equal(textOf(byKey(current, "/repo#41")), "PR #41 머지 가능")
   assert.equal(byKey(current, "/repo#42"), undefined)

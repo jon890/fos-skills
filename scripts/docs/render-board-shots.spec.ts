@@ -85,30 +85,17 @@ for (const [name, first, message] of [
 }
 
 // 왼쪽 네 칸은 대화이고 첫 세로줄 뒤가 보드 창이다
-const SCREEN = [
-  "대화│╭──────────────╮",
-  "    ││ 지금 볼 것   │",
-  "    │╰──────────────╯",
-  "    │진행 중 2 · 열린 PR 2 · 클라우드 0",
-  "    │ 전체 진행률 6/11",
-  "    │╭──────────────╮",
-  "    ││ 진행 중  2   │",
-  "    ││ ▶ 주문 작업 중 터미널 이동│",
-  "    │╰──────────────╯",
-  "    │s: 오늘 시작 a: 작성자: 전체",
-  "    │",
-]
+const SCREEN = ["대화│ 전체 진행률 6/11", "    │╭──────────────╮", "    ││ 진행 중  2   │", "    ││ ▶ 주문 작업 중 터미널 이동│", "    │╰──────────────╯", "    │"]
 
-test("창 전체 사진은 지금 볼 것 상자부터 단축키 줄까지, 진행 중 사진은 그 상자의 위 테두리부터 아래 테두리까지 자른다", () => {
+test("창 전체 사진은 전체 진행률 줄부터, 진행 중 사진은 그 상자의 위 테두리부터 아래 테두리까지 자른다", () => {
   assert.equal(cellWidth("대화 ab"), 7)
-  assert.deepEqual(cropOf(SCREEN, "overview"), { top: 0, end: 9, left: 5, right: 21 })
-  assert.deepEqual(cropOf(SCREEN, "progress"), { top: 5, end: 8, left: 5, right: 21 })
+  assert.deepEqual(cropOf(SCREEN, "overview"), { top: 0, end: 4, left: 5, right: 21 })
+  assert.deepEqual(cropOf(SCREEN, "progress"), { top: 1, end: 4, left: 5, right: 21 })
 })
 
 test("보드가 뜨지 않았거나 상자가 화면 밖으로 잘렸으면 사진을 쓰지 않고 이유를 낸다", () => {
   assert.throws(() => cropOf(["대화만 있다"], "overview"), /진행 중 칸이 없다/)
-  assert.throws(() => cropOf(SCREEN.slice(0, 8), "overview"), /잘렸다/)
-  assert.throws(() => cropOf(SCREEN.slice(0, 9), "overview"), /단축키 줄이 화면 밖으로 잘렸다/)
+  assert.throws(() => cropOf(SCREEN.slice(0, 4), "overview"), /잘렸다/)
   assert.throws(
     () =>
       cropOf(
