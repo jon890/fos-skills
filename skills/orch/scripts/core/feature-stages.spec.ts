@@ -3,6 +3,7 @@ import { test } from "node:test"
 import {
   featureMergePlan,
   featurePlanProblem,
+  nextPendingStep,
   openFeatureStageLine,
   featureStageLineHead,
   featureStageOfLine,
@@ -163,4 +164,17 @@ test("앞 사건만 근거인 [auto] 기능 단계 줄과 [ask] 줄만 worker �
   ])
     assert.equal(followStageLine(line), false, line)
   assert.equal(nextStageLine("2. [ask] 기능 verify"), true)
+})
+
+const pending = (...texts: string[]) => nextPendingStep(texts.map((text, i) => ({ text: `${i + 1}. ${text}`, done: false })))?.text
+
+test("열린 verify, docs-consolidate 줄 뒤에 구현 줄이 있으면 그 구현 줄이 다음이다", () => {
+  assert.equal(pending("기능 verify", "[auto] 기능 implementation 2/2"), "2. [auto] 기능 implementation 2/2")
+  assert.equal(pending("기능 docs-consolidate", "수동 확인", "기능 implementation 2/2"), "3. 기능 implementation 2/2")
+})
+
+test("첫 미완료 줄이 [ask], [wait], 기능 단계가 아닌 줄, 앞 단계면 뒤에 구현 줄이 있어도 그 줄에서 멈춘다", () => {
+  for (const first of ["[ask] 기능 verify", "[wait: 사용자] 기능 verify", "사용자가 확인", "[wait] 배포 확인", "기능 technical-design"])
+    assert.equal(pending(first, "[auto] 기능 implementation 2/2"), `1. ${first}`, first)
+  assert.equal(pending("기능 verify", "사용자가 확인"), "1. 기능 verify", "구현 줄이 없으면 첫 줄이다")
 })
