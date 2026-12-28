@@ -176,7 +176,7 @@ test("show 와 --full 은 진행률과 단계·참고 줄을 내고 보드를 �
   save([item(), item({ id: "empty", status: "wait", details: [] }), item({ id: "progress", progress: "7/8" })])
   const before = readFileSync(file, "utf8")
   await ok(["show", "x"], "BOARD x doing 1/2\n9) 리뷰")
-  await ok(["show", "x", "--full"], "BOARD x doing 1/2\n✓ 1. 구현\n9) 리뷰\n참고")
+  await ok(["show", "x", "--full"], "BOARD x doing 1/2\n✓ 1. 구현\n9) 리뷰\nL3 참고")
   await ok(["show", "empty"], "BOARD empty wait 진행률 없음")
   await ok(["show", "progress"], "BOARD progress doing 7/8\n9) 리뷰")
   await refused(["show", "missing"], /항목이 없다/)

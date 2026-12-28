@@ -495,3 +495,82 @@ test("넘겨받은 PR 에 읽지 않은 커밋이 올라와 받지 않으면, �
   const hold = readUnreadHolds(w.repo)["1"]
   assert.deepEqual([hold?.checked, hold?.head], [w.names.verified, head], both(r))
 })
+
+describe("위험한 PR 에만 최신화를 요구하는 큐(--up-to-date-when risky)", () => {
+  const RISKY = ["--required", "backend", "--require-up-to-date", "--up-to-date-when", "risky"]
+  const SECURITY = [{ name: "Security" }]
+  const withBot = { verification_carry_over: { ...WITHOUT_BASE.verification_carry_over, bot_overlap: { paths: ["a.ts"], bots: ["release-bot"] } } }
+
+  // PR 1 은 독립 검증을 요청하지 않았다
+  function unverified(t: TestContext, queue: Json = WITHOUT_BASE) {
+    const w = world(t, queue)
+    putRecord(join(w.repo, ".orch"), "feat", [])
+    w.behindAfterUpdate = 0
+    return w
+  }
+
+  // 기준 브랜치의 겹친 커밋(first)을 넣은 PR 을 이미 확인해 적어 두었다
+  function landed(w: ReturnType<typeof world>, opener: string): void {
+    const sha = w.names.first
+    mkdirSync(join(w.repo, ".orch", "state"), { recursive: true })
+    const entry = { pr: 9, head: sha, opener, commits: [{ sha, author: opener, committer: opener }] }
+    writeFileSync(join(w.repo, ".orch", "state", "landed-commits.json"), JSON.stringify({ [`git.example.com/owner/repo main ${sha}`]: entry }))
+  }
+
+  test("위험하지 않은 PR 은 뒤처졌어도 기준 브랜치를 합치지 않고 머지한다. 같은 PR 도 always 면 합친다", async (t) => {
+    const w = unverified(t)
+    const r = await w.run({}, ...RISKY, "1")
+    assert.deepEqual([r.code, w.merged(), w.head()], [0, true, w.names.verified], both(r))
+    const always = unverified(t)
+    const a = await always.run({}, ...RISKY.slice(0, -1), "always", "1")
+    assert.deepEqual([a.code, always.merged(), always.head()], [0, true, always.names.merged], both(a))
+  })
+
+  test("문서 glob 을 함께 써도 핸들러나 문서 갱신 설정 없이 돈다. always 는 전처럼 옵션 오류로 거절한다", async (t) => {
+    const w = unverified(t)
+    const r = await w.run({}, ...RISKY, "--docs-glob", "docs/**", "1")
+    assert.deepEqual([r.code, w.merged()], [0, true], both(r))
+    const always = unverified(t)
+    const a = await always.run({}, ...RISKY.slice(0, -1), "always", "--docs-glob", "docs/**", "1")
+    assert.deepEqual([a.code, always.merged()], [2, false], both(a))
+  })
+
+  test("독립 검증을 요청하지 않은 위험한 PR 은 봇만 바꾼 겹침이어도 기준 브랜치를 합친 뒤 머지한다. 라벨을 읽지 못한 PR 도 같다", async (t) => {
+    const byPath = { verification_carry_over: { ...withBot.verification_carry_over, reverify_paths: ["a.ts"] } }
+    for (const [queue, labels, why] of [
+      [withBot, SECURITY, /위험한 라벨이 있다: Security/],
+      [withBot, null, /PR 라벨을 읽지 못했다/],
+      [byPath, [], /위험한 경로를 바꿨다: a\.ts/],
+    ] as const) {
+      const w = unverified(t, queue)
+      landed(w, "app/release-bot")
+      const r = await w.run({ labels }, ...RISKY, "1")
+      assert.match(r.stdout, why, both(r))
+      assert.deepEqual([r.code, w.merged(), w.head()], [0, true, w.names.merged], both(r))
+    }
+  })
+
+  test("검증을 통과한 위험한 PR 은 봇만 바꾼 겹침이면 합치지 않고 앞 통과를 이어 써 머지한다", async (t) => {
+    const w = world(t, withBot)
+    landed(w, "app/release-bot")
+    const r = await w.run({ labels: SECURITY }, ...RISKY, "1")
+    assert.deepEqual([r.code, w.merged(), w.head()], [0, true, w.names.verified], both(r))
+    assert.match(r.stdout, /VERIFICATION-CARRIED 1 .*정한 봇만 바꿨다/)
+  })
+
+  test("검증을 통과했어도 사람이 바꾼 겹침이면 위험한 PR 을 머지하지 않는다", async (t) => {
+    const w = world(t, withBot)
+    landed(w, "worker")
+    const r = await w.run({ labels: SECURITY }, ...RISKY, "1")
+    assert.match(r.stdout, /다시 독립 검증해야 한다/, both(r))
+    assert.equal(w.merged(), false)
+  })
+
+  test("최신화하지 않아도 된다고 정한 뒤 위험한 라벨이 붙으면, 머지 직전에 알아채고 기준 브랜치를 합친다", async (t) => {
+    const w = unverified(t)
+    w.commands.라벨 = () => w.change({ labels: SECURITY })
+    const r = await w.run({}, ...RISKY, "1:라벨")
+    assert.match(r.stdout, /판정한 뒤 최신화가 필요한 PR 이 되었다/, both(r))
+    assert.deepEqual([r.code, w.merged(), w.head()], [0, true, w.names.merged], both(r))
+  })
+})

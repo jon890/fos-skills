@@ -95,6 +95,16 @@ for (const [name, code, stdout] of [
     assert.deepEqual(idle, ["d1 idle N분 wt-a tA"])
   })
 
+test("재촉이 Codex 주간 상한으로 거절되면 오류로 되풀이하지 않고, 그대로 멈춰 있으면 WORKER-IDLE 을 알린다", async (t) => {
+  const { tick, nudges, idle, record } = setup(t, 6, "FAIL d1 는 Codex worker 이고 Codex 주간 사용량 88% 가 설정 상한 70% 에 이르렀다\n")
+  assert.match(await tick(), /WORKER-NUDGE-SKIP d1/)
+  assert.equal(record().nudged, true)
+  await tick()
+  await tick()
+  assert.deepEqual(nudges, ["d1"])
+  assert.deepEqual(idle, ["d1 idle N분 wt-a tA"])
+})
+
 test("재촉을 보내지 못하면(거절된 5) 기록을 되돌려 다음 틱에 다시 재촉한다", async (t) => {
   const { tick, nudges, idle } = setup(t, 5, "FAIL orca orchestration send 실패: runtime_unavailable: offline\n")
   await tick()

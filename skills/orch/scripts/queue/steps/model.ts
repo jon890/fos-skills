@@ -10,7 +10,7 @@ import type { ConfigError } from "../../lib/config.ts"
 export const REJUDGE_LIMIT = 5
 // before-merge 의 base 합치기 요청(종료 코드 11)을 큐 실행 하나에서 PR 마다 따르는 횟수. 넘는 요청이면 보류한다
 export const HOOK_UPDATE_LIMIT = 3
-export const DOCS_ONLY_NOTE = "--docs-glob 은 hooks/after-queue.ts 나 hooks/verify-merged.ts 와 함께 쓴다(--up-to-date-when overlap 과도 쓴다)"
+export const DOCS_ONLY_NOTE = "--docs-glob 은 hooks/after-queue.ts 나 hooks/verify-merged.ts 와 함께 쓴다(--up-to-date-when overlap, risky 와도 쓴다)"
 // 사본 이름(merge-queue-pr<PR>-<pid>)을 찾는 glob `merge-queue-pr[0-9]*-[0-9]*` 와 같다
 export const COPY_NAME = /^merge-queue-pr[0-9].*-[0-9].*$/s
 // 머지 큐가 내는 이벤트다.
@@ -175,6 +175,8 @@ export type Pr = {
   commandHead: string | null
   judgments: number
   judgedBase: string | null
+  // --up-to-date-when risky 가 최신화하지 않아도 된다고 정했다. 머지 직전에 라벨과 파일을 다시 본다
+  riskSkipped: boolean
   // before-merge 의 합치기 요청으로 큐가 합친 HEAD. 이 HEAD 의 체크 대기는 체크가 없어도 멈추지 않고 붙기를 기다린다
   hookMergedHead: string | null
   // 차례의 최신화나 검사 중 GitHub 의 기준 브랜치 합치기로 바뀐 HEAD(steps/update.ts, steps/merge.ts 의 followBaseMerge). 이 HEAD 의 체크 대기도 체크가 붙기를 기다린다

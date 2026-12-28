@@ -1,8 +1,8 @@
 import { isObject, jsonEqual } from "../../core/json.ts"
 import type { LimitEvidence } from "../../core/model-limits.ts"
 import { readClaudeLimits } from "./claude-limits.ts"
-import { readCodexLimits, type CodexLimitEvidence } from "./codex-limits.ts"
-import { readCodexOrcaLimits } from "./codex-orca-limits.ts"
+import { commonModel, readCodexLimits, type CodexLimitEvidence } from "./codex-limits.ts"
+import { orcaWeekly, readCodexOrcaLimits } from "./codex-orca-limits.ts"
 import { readGrokLimits } from "./grok-limits.ts"
 import { limitClearedAt } from "../worker/limit-cleared.ts"
 import { readAccountList, selectedClaudeAccount, selectedCodexAccount, type ClaudeAccount, type CodexAccount, type Provider } from "./worker-account.ts"
@@ -52,11 +52,16 @@ export function launchLimits(remote: boolean, now: number) {
       return account ? readClaudeLimits(account, isObject(data) ? data.rateLimits : null, now) : unknown("Orca 의 선택 프로필을 확인하지 못했다")
     }
     const { home, creatorId, id } = codexAccount()
-    if (!home || !creatorId) return unknown("Orca 의 선택 계정과 기록의 귀속을 확인하지 못했다")
     const data = accountList()
+    const rateLimits = isObject(data) ? data.rateLimits : null
     // 계정 목록을 받는 사이 Orca 가 한도를 갱신할 수 있다.
-    const orca = readCodexOrcaLimits(isObject(data) ? data.rateLimits : null, id, Date.now())
-    return readCodexLimits(home, creatorId, now, undefined, limitClearedAt("codex"), orca)
+    const read =
+      home && creatorId
+        ? readCodexLimits(home, creatorId, now, undefined, limitClearedAt("codex"), readCodexOrcaLimits(rateLimits, id, Date.now()))
+        : unknown("Orca 의 선택 계정과 기록의 귀속을 확인하지 못했다")
+    // 세션 기록은 첫 턴만 읽어 오래 도는 worker 가 쓴 양이 늦게 보인다. 설정 상한은 Orca 가 조회한 주간 사용량도 함께 본다
+    const weekly = home ? orcaWeekly(rateLimits, id, Date.now()) : null
+    return weekly ? (model) => (commonModel(model) ? { ...read(model), weekly } : read(model)) : read
   }
 
   const readings: LimitReading[] = []

@@ -102,8 +102,9 @@ export type MachineConfig = {
   distribute?: Distribute
   work?: Work
   limits?: {
-    // 새로 띄우거나 다시 띄울 때 Codex 주간 사용량(%)이 이 값 이상이면 다른 모델을 고른다.
-    // 0 이상 100 이하의 수. 없으면 제공자의 소진만 판단한다.
+    // Codex 주간 사용량(%)이 이 값 이상이면 이 컴퓨터의 orch 가 Codex 를 쓰지 않는다. 띄우기와 다시 띄우기는 다른 모델을 고르고,
+    // 도는 Codex worker 는 상주 루프가 다른 제공자로 바꾸고, 쉬는 Codex worker 에게는 메시지를 보내지 않고, worker 의 `codex exec` 는 훅이 막는다.
+    // 사용자가 직접 연 Codex 창은 막지 않는다. 0 이상 100 이하의 수. 없으면 제공자의 소진만 판단한다.
     codex_weekly?: number
   }
 }

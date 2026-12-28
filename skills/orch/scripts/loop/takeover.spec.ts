@@ -7,6 +7,7 @@ import { join } from "node:path"
 import { afterEach, beforeEach, test } from "node:test"
 import { withGitTop } from "../../../../modules/work-board/path.ts"
 import { assign, pass, putRecord, recordEvents, request, stopped } from "../../tests/fixtures/verification-events.ts"
+import { codexWeekly } from "../../tests/fixtures/codex-cap.ts"
 import { verifySpec } from "../../tests/fixtures/verification-specs.ts"
 import { verificationState } from "../core/verification.ts"
 import { readLaunch, recordLaunch } from "../lib/launch/launched.ts"
@@ -198,6 +199,28 @@ test(
       const { status, round, assignee } = verificationState(recordEvents(orch, "feat/x"), 1)
       assert.deepEqual([status, round !== "r1", assignee?.kind === "worker" && assignee.dispatch], expected)
       assert.equal(readLaunch(repo, "new_h1")?.verification, "d1")
+    }
+  }),
+)
+
+test(
+  "Codex 주간 상한에 이르렀으면 쉬는 Codex worker 를 새 Run 에 이어 붙이지 않는다",
+  world(() => {
+    scene()
+    editOrca((state) => (state.workers.r_old = [{ ...row("d1", join(repo, "worktrees", "a"), "h1"), projection: { provider: { id: "codex" } } }]))
+    const before = { ORCH_MACHINE_DIR: process.env.ORCH_MACHINE_DIR, ORCH_MACHINE_CONFIG: process.env.ORCH_MACHINE_CONFIG }
+    const machine = { ORCH_MACHINE_DIR: join(tmp, "machine"), ORCH_MACHINE_CONFIG: join(tmp, "machine.json") }
+    Object.assign(process.env, machine)
+    try {
+      codexWeekly(machine)
+      assert.match(moveWorkers(repo, ["r_old"], "r_new").lines[0], /^WORKER-NOT-MOVED h1 d1 Codex 주간 사용량 88%.*orch worker relaunch/)
+      assert.deepEqual(called("worker-abandon"), [])
+      assert.deepEqual(called("worker-start"), [])
+    } finally {
+      for (const [key, value] of Object.entries(before)) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
     }
   }),
 )

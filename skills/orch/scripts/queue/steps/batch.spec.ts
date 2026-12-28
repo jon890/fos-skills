@@ -857,6 +857,28 @@ test("최신화를 켠 저장소에서 큐가 기준 브랜치를 합친 묶음 
   assert.deepEqual(states(w, 1, 2), ["MERGED", "MERGED"], r.text)
 })
 
+test("라벨로만 위험한 PR 이 든 묶음은 위험한 PR 만 최신화하는 저장소에서도, 묶은 뒤 기준 브랜치가 움직이면 합친 뒤 머지한다", async (t) => {
+  const carry = { enabled: true, reverify_paths: ["src/auth/**"], reverify_labels: ["security"] }
+  const queue = { batch: { enabled: true, risky_paths: ["src/auth/**"] }, required: ["Tests"], verification_carry_over: carry }
+  const w = batchWorld(t, { prs: [1, 2], config: { queue }, facts: { 1: { labels: [{ name: "security" }] } } })
+  const repos = w.github.repos
+  const behindBy = repos.behindBy.bind(repos)
+  repos.behindBy = (ref, base, head) => {
+    w.git("fetch", "-q", "origin", base)
+    w.github.state.behind[`${base}...${head}`] = w.git("rev-list", "--count", `${head}..origin/${base}`)
+    return behindBy(ref, base, head)
+  }
+  w.checks = (_pr, index) => {
+    if (index === 0) w.pushMain({ "src/later.ts": "나중\n" })
+    return PASSED
+  }
+  const r = await w.run("--batch", "--require-up-to-date", "--up-to-date-when", "risky", "1", "2")
+  assert.equal(r.code, 0, r.text)
+  assert.equal(w.calls("pulls.updateBranch").length, 1, r.text)
+  assert.match(r.stdout, /갱신 필요\(묶음 PR 이다\)/)
+  assert.deepEqual(states(w, 1, 2), ["MERGED", "MERGED"], r.text)
+})
+
 test("문서만 바꾼 구성 PR 은 after-queue 의 코드 PR 목록에 넣지 않는다", async (t) => {
   const w = batchWorld(t, { prs: [1, 2], files: { 2: { "docs/a.md": "2\n" } } })
   const queue: { merged_prs: number[]; code_prs: number[] }[] = []

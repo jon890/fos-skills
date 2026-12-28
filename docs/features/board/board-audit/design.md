@@ -11,7 +11,7 @@
 | [`board/board-links.ts`](../../../../skills/orch/scripts/board/board-links.ts) | 어느 브랜치에서 PR 을 찾아 어느 자리에 잇는지, 어느 PR 의 머지를 반영하는지, 꼬리표의 사건이 일어났는지. 보드 동기화의 규칙을 옮긴 것이고 두 명령이 함께 부른다 |
 | [`wait-reasons.js`](../../../../extensions/work-board/hooks/wait-reasons.js) | 기다림의 원인 읽기(`waitCauses`)와 묶기(`groupCauses`) |
 | [`lib/pr/pr-lookup.ts`](../../../../skills/orch/scripts/lib/pr/pr-lookup.ts) | 묶음 조회. 번호마다 PR 인지 이슈인지와 상태를 주고(`refs`), 브랜치마다 그 브랜치의 PR 을 준다(`prefetch`, `all`) |
-| [`register.js`](../../../../extensions/work-board/hooks/register.js) | `q`, `s` 의 요청문 |
+| [`register.js`](../../../../extensions/work-board/hooks/register.js) | `q`, `s` 의 요청문. 순서와 규칙은 [`routines.ts`](../../../../skills/orch/scripts/lib/help/routines.ts) 가 갖는다 |
 
 - **조사는 동기화를 부르지 않는다.** 읽기만 하는 실행이 보드를 바꾸면 안 된다. 대신 같은 판정 함수에 같은 인자를 준다.
 - **아침 정리는 고치지 않았다.** 아침 정리는 보드 동기화를 먼저 부르므로 이미 같은 판정이다.

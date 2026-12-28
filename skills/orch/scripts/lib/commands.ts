@@ -337,6 +337,7 @@ const ROWS: Row[] = [
     ["del", "<항목> [--force] | --done"],
     ["clear-done", "<항목> | --all"],
     ["undo", "<항목>"],
+    ["mark", "<항목> <줄> [--undo]"],
     ["worker-dismiss", "<항목> <워크트리 또는 dispatch>"],
     ["pr-row", "<항목> <번호>|--row-id <줄 id> [--progress <문구>] [--wait <문구>] [--assign <워크트리>] | --detach <PR> | --move <PR> [--merged]"],
     ["ignore", "<항목> <PR>"],
@@ -351,6 +352,7 @@ const ROWS: Row[] = [
     context: ["repo"],
     usage: `orch board ${verb} ${args}`,
   })),
+  { group: "board", verb: "answer", script: "board/board-answer.ts", context: ["repo"], usage: 'orch board answer <항목> [<줄>...] [<항목> [<줄>...]]... --text "<사용자의 답>"' },
   {
     group: "board",
     verb: "approval add",
@@ -388,8 +390,9 @@ const ROWS: Row[] = [
     script: "board/board-refresh.ts",
     context: ["repo"],
     readOnly: (args) => hasFlag(args, "show") || hasFlag(args, "dry-run"),
-    usage: "orch board refresh [--dry-run | --show] [--json]",
+    usage: "orch board refresh [--dry-run | --show] [--ask] [--json]",
   },
+  { group: "board", verb: "routine", script: "board/board-routine.ts", context: [], readOnly: () => true, usage: "orch board routine <start|decide|night|wrapup|feedback|check|resume|worker>" },
   { group: "board", verb: "sync", script: "board/board-sync.ts", context: ["repo"], legacy: { name: "board-sync", flags: [] }, usage: "orch board sync" },
   {
     group: "board",
@@ -548,6 +551,7 @@ const ROWS: Row[] = [
   { group: "night", verb: "add", script: "night/night-log.ts", prepend: ["add"], context: ["repo"], legacy: null, usage: "orch night add --section decided|handled|ask --text <한 줄>" },
   { group: "night", verb: "check", script: "night/night-log.ts", prepend: ["check"], context: ["repo"], legacy: null, usage: "orch night check" },
   { group: "night", verb: "morning", script: "night/night-log.ts", prepend: ["morning"], context: ["repo", "run"], runFrom: "run-current", legacy: null, usage: "orch night morning" },
+  { group: "night", verb: "brief", script: "night/night-log.ts", prepend: ["brief"], context: ["repo"], legacy: null, usage: "orch night brief --file <JSON>" },
   // knowledge. 맥락 문서 저장소로 넘길 지식 후보(lib/records/knowledge.ts). 옛 이름이 없는 새 명령이다
   {
     group: "knowledge",

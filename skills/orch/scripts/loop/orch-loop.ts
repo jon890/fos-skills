@@ -114,6 +114,7 @@
 //     5-3. 믿는 봇의 리뷰 요청. steps/review-request.ts
 //     5-4. 이어 띄운 worker 의 같은 세션 확인. steps/resume-twins.ts. 닫은 worker 를 멈춤으로 알리지 않게 멈춤 확인 앞에 둔다
 //     6. 멈춤 확인. steps/stalls.ts
+//     6-0. Codex 주간 상한. steps/codex-cap.ts. 상한에 이르면 일하는 Codex worker 를 다른 제공자로 바꾼다. 멈춤 확인이 읽은 화면을 쓴다
 //     6-1. 움직임 확인. steps/movement.ts
 //     6-2a. 배포 뒤 확인. steps/step-checks.ts. 통과로 끝난 단계의 다음 단계 알림이 같은 틱에 나가게 다음 단계 알림 바로 앞에 둔다
 //     6-2b. PR 줄의 자동 상태. steps/pr-rows.ts. 보드 PR 줄에 걸린 열린 PR 의 CI, 리뷰 판정과 결정 대기를 줄에 적는다. 차례 알림이 그 결과를 보게 바로 앞에 둔다
@@ -128,6 +129,7 @@
 //     9. 충돌 처리. steps/conflicts.ts. 끝난 dispatch 에 이어 쓰면 65분까지 걸려 마지막에 둔다. 밀리는 것은 다음 틱뿐이다
 //     9-1. 최신화. steps/refresh.ts. 충돌 처리가 받은 base 와 PR HEAD 를 쓰므로 그 뒤에 둔다
 //     9-1a. 공통 지침 조각의 갱신 PR. steps/fragment-pr.ts. pipeline.fragment_prs 가 true 일 때만 낡은 사본을 맞추는 PR 을 열거나 갱신한다. push 와 PR 쓰기가 앞 단계를 늦추지 않게 PR 단계 뒤에 둔다
+//     9-1b. 상한 때문에 할 일을 받지 못한 Codex worker 바꾸기. steps/codex-cap-refused.ts. 앞 단계들이 보내다 거절된 worker 를 모아 보므로 그 뒤에 둔다
 //     9-2. 멈춘 PR 알림. steps/stuck-prs.ts. 앞 단계들이 읽은 CI, 스레드, 검증, 큐와 충돌을 모아 보므로 그 뒤에 둔다
 //     10. 자리 보유와 메모리 대기 확인. steps/heavy-slot.ts
 //     10-1. 디스크 알림. steps/disk-notice.ts
@@ -245,6 +247,8 @@ import { notifyFollowups } from "./steps/followups.ts"
 import { notifyNightLog } from "./steps/night-log.ts"
 import { recordTestTimes } from "./steps/test-times.ts"
 import { recordCycles } from "./steps/limit-cycles.ts"
+import { moveRefusedCodex } from "./steps/codex-cap-refused.ts"
+import { enforceCodexCap } from "./steps/codex-cap.ts"
 import { renderHelp, usageError } from "../lib/help/format.ts"
 import type { HelpDoc } from "../lib/help/format.ts"
 import { LOOP_HELP } from "../lib/help/loop.ts"
@@ -342,6 +346,7 @@ async function tick(config: Context, n: number, kind: TickKind, parent: ParentGu
         if (!ghTickOffline()) collect(state, await step("requestMissingBotReviews", () => requestMissingBotReviews(ctx, state)))
         collect(state, await step("settleResumeTwins", () => settleResumeTwins(ctx, state)))
         collect(state, await step("checkStalls", () => checkStalls(ctx, state)))
+        collect(state, await step("enforceCodexCap", () => enforceCodexCap(ctx, state)))
         collect(state, await step("checkMovement", () => checkMovement(ctx, state)))
         collect(state, await step("runStepChecks", () => runStepChecks(ctx, state)))
         // PR 줄의 자동 상태는 CI 감시가 읽은 필수 체크 이름을 쓰고, 차례 알림이 그 결과를 본다
@@ -357,6 +362,7 @@ async function tick(config: Context, n: number, kind: TickKind, parent: ParentGu
         if (!ghTickOffline()) collect(state, await step("settleConflicts", () => settleConflicts(ctx, state)))
         if (!ghTickOffline()) collect(state, await step("refreshPrs", () => refreshPrs(ctx, state)))
         if (!ghTickOffline()) collect(state, await step("syncFragmentPrs", () => syncFragmentPrs(ctx, state)))
+        collect(state, await step("moveRefusedCodex", () => moveRefusedCodex(ctx, state)))
         collect(state, await step("notifyStuckPrs", () => notifyStuckPrs(ctx, state)))
         collect(state, await step("checkHeavySlot", () => checkHeavySlot(ctx, state)))
         collect(state, await step("notifyDiskLowStep", () => notifyDiskLowStep(ctx, state)))

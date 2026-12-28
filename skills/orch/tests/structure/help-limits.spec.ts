@@ -79,6 +79,7 @@ const BOARD_EDIT: Record<string, string[]> = {
   del: ["force", "done", ...EDIT],
   "clear-done": ["all", ...EDIT],
   undo: EDIT,
+  mark: ["undo", ...EDIT],
   "worker-dismiss": EDIT,
   "pr-row": ["row-id", "progress", "wait", "assign", "detach", "move", "merged", "drop", ...EDIT],
   ignore: EDIT,
@@ -119,6 +120,7 @@ const SYNC_INTERNAL = ["worker-ends", "worker-revivals", "worker-steps", "open-p
 const BOARD_OPTIONS: Record<string, object> = {
   ...Object.fromEntries(Object.entries(BOARD_EDIT).map(([verb, names]) => [`board ${verb}`, flags(names)])),
   ...Object.fromEntries(Object.entries(APPROVAL).map(([verb, names]) => [`board approval ${verb}`, flags(names)])),
+  "board answer": flags(parsed("board/board-answer.ts")),
   "board claim": flags(parsed("board/board-claim.ts")),
   "board unclaim": flags(parsed("board/board-claim.ts").filter((name) => name !== "check")),
   "board issue": flags(parsed("board/board-issue.ts")),
@@ -126,6 +128,7 @@ const BOARD_OPTIONS: Record<string, object> = {
   "board sync": flags(parsed("board/board-sync.ts").filter((name) => !SYNC_INTERNAL.includes(name))),
   "board refresh": flags(parsed("board/board-refresh.ts")),
   "board audit": flags(parsed("board/board-audit.ts")),
+  "board routine": {},
   "board tidy": flags(parsed("board/board-tidy.ts")),
   "board release": flags(parsed("board/board-release.ts")),
   "board follow": flags(parsed("board/board-follow.ts")),
@@ -215,9 +218,10 @@ const FEEDBACK: Record<string, string[]> = {
   notify: ["trash"],
 }
 const NIGHT: Record<string, string[]> = {
-  add: ["section", "text", "repo", "run"],
+  add: ["section", "text", "item", "recommend", "keep", "repo", "run"],
   check: ["repo", "run"],
   morning: ["repo", "run", "not-main"],
+  brief: ["file", "report", "repo", "run"],
 }
 const FOLLOWUP: Record<string, string[]> = {
   list: ["all", "repo"],

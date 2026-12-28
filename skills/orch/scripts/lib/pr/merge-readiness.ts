@@ -51,6 +51,7 @@ import { completePullFiles, GITHUB_PR_FILES_MAX, readDiffNameStatus, retryRefLoc
 import { addedPaths, pullRequestFiles } from "./reservations.ts"
 import { declinedFindingIds, judgeTrustedBotReviews, loadBotReviewSnapshot, repoWriter, reviewCapAckLine, reviewCapConfirmMarker, reviewCapExceededLine, reviewRounds } from "../review/review-bot.ts"
 import { judgeVerifiedCommit } from "../verification/commit.ts"
+import { landedCommit } from "../verification/landed.ts"
 import { linkVerification } from "../verification/store.ts"
 import { APPROVAL_STATES, lookupWorkerTerminals } from "../worker/worker-terminal.ts"
 
@@ -851,8 +852,9 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
     if (verified === null) return fail("통과한 독립 검증이 없는데 커밋 판정을 물었다")
     const problem = fetchPrRefs(c)
     if (problem) return fail(`독립 검증 확인에 필요한 base 나 HEAD 를 받지 못했다: ${problem}`)
-    const { repo, head, base } = c.target
-    return judgeVerifiedCommit({ repo, head, base, verified, carry: c.policy.carryOver }, (sha) => void git(c, "fetch", "-q", "origin", sha))
+    const { repo, head, base, host, slug } = c.target
+    const landed = (sha: string) => landedCommit({ repo, host, slug, base }, sha)
+    return judgeVerifiedCommit({ repo, head, base, verified, carry: c.policy.carryOver, landed }, (sha) => void git(c, "fetch", "-q", "origin", sha))
   },
   // 다른 저장소에서 온 PR 의 브랜치 이름은 이 저장소의 워크트리와 우연히 같을 수 있어 보지 않는다
   localWork(c) {
@@ -905,6 +907,13 @@ export async function ruleRequiredChecks(target: PrTarget, rules: readonly Requi
   const files = needFiles ? ((await readFact("integrationFiles", c)) as Fact<Facts["integrationFiles"]>) : null
   if (files && !files.ok) return files
   return { ok: true, value: rulesRequire(rules, labels?.ok ? labels.value : null, files?.ok ? files.value : null), ...(labels?.ok && labels.head ? { head: labels.head } : {}) }
+}
+
+// PR 의 라벨 이름. 머지 전 조건 표와 같은 방법으로 읽는다. 읽은 때의 HEAD 가 판정할 HEAD 와 다르면 읽지 못한 것으로 본다
+export async function readLabels(target: PrTarget, read: ReadOptions = {}): Promise<Fact<string[]>> {
+  const c: ReadContext = { target, ask: { scope: "full" }, read, policy: readinessPolicy(target.repo, read), snapshot: { pr: { ...target }, facts: {} } }
+  const labels = (await readFact("labels", c)) as Fact<string[]>
+  return labels.ok && labels.head && labels.head !== target.head ? fail("PR HEAD 가 바뀌었다") : labels
 }
 
 async function readFact(name: FactName, c: ReadContext): Promise<Fact<unknown>> {
