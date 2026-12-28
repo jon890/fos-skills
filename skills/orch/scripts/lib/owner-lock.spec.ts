@@ -160,26 +160,33 @@ test("쥔 프로세스가 죽어도 함께 적은 자식이 살아 있으면 회
     live.delete(CHILD)
     assert.equal(take(), "ran")
   })
-  // 거두지 않은 좀비는 신호 0 에 답해도 끝난 것이다
+  // 거두지 않은 좀비는 신호 0 에 답해도 끝난 것이다. 주인도 자식도 같게 본다
   const root = dir(t)
-  const stat = join(root, "proc", String(CHILD))
-  mkdirSync(stat, { recursive: true })
-  live.add(CHILD)
+  const state = (pid: number, letter: string) => {
+    mkdirSync(join(root, "proc", String(pid)), { recursive: true })
+    writeFileSync(join(root, "proc", String(pid), "stat"), `${pid} (docker) ${letter} 1 2 3`)
+  }
   const saved = process.env.ORCH_MEMORY_ROOT
   process.env.ORCH_MEMORY_ROOT = root
   t.after(() => {
     if (saved === undefined) delete process.env.ORCH_MEMORY_ROOT
     else process.env.ORCH_MEMORY_ROOT = saved
   })
+  live.add(CHILD).add(DEAD)
   withPidTable({ signal }, () => {
     plant(lock, `${DEAD} ${Date.now()}-token`)
     writeFileSync(join(lock, "child"), child)
-    writeFileSync(join(stat, "stat"), `${CHILD} (docker) S 1 2 3`)
-    assert.throws(take, OwnerLockBusy)
-    writeFileSync(join(stat, "stat"), `${CHILD} (docker) Z 1 2 3`)
+    for (const [owner, command] of ["SS", "SZ", "ZS"]) {
+      state(DEAD, owner)
+      state(CHILD, command)
+      assert.throws(take, OwnerLockBusy, `${owner}${command}`)
+    }
+    state(DEAD, "Z")
+    state(CHILD, "Z")
     assert.equal(take(), "ran")
   })
-  writeFileSync(join(stat, "stat"), `${CHILD} (docker) S 1 2 3`)
+  live.delete(DEAD)
+  state(CHILD, "S")
   // 자식을 적은 지 한 시간 뒤에 시작한 프로세스는 pid 를 물려받은 것이다. 시작 시각을 읽지 못하면 같은 프로세스로 본다
   live.add(CHILD)
   const wrote = Date.now() - 3 * HOUR

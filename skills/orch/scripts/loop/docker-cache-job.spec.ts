@@ -597,11 +597,20 @@ describe("이미지 빌드", () => {
     }
     // 시작 시각이 등록보다 늦게 나와도(시계가 앞으로 맞춰진 Linux) 명령줄이 이 작업의 것이면 물려받은 pid 가 아니다
     const later = new Date(Date.now() + DAY).toString().replace(/^(\w+ \w+) 0?(\d+) (\d{4}) ([\d:]+).*$/, "$1 $2 $4 $3")
-    const ps = () => ({ code: 0, stdout: `${COMMAND_PID} ${later} docker builder prune -f --max-used-space 20000000000\n`, stderr: "", timedOut: false })
+    const ps = () => ({
+      code: 0,
+      stdout: `${COMMAND_PID} ${later} docker builder prune -f --max-used-space 20000000000\n${DEAD_PID} ${later} node /x/loop/docker-cache-job.ts --repo /r\n`,
+      stderr: "",
+      timedOut: false,
+    })
     const free = <T>(action: () => Promise<T>) => withRun(ps, () => withLocker(async (_file, fn) => fn(), action))
     await withPidTable({ signal }, async () => {
       const build = new Queue(slotDir, 1, { pid: process.ppid, command: "docker build ." })
+      live.add(DEAD_PID)
       await free(() => build.register(true))
+      assert.equal(await free(() => build.claim()), false)
+      assert.ok(existsSync(join(slotDir, `${DEAD_PID}.json`)), "산 작업의 등록을 회수했다")
+      live.delete(DEAD_PID)
       assert.equal(await free(() => build.claim()), false, "명령이 남았는데 빌드가 시작했다")
       assert.deepEqual(readdirSync(slotDir).sort(), [`${process.ppid}.json`, `${COMMAND_PID}.json`].sort(), "죽은 작업의 등록만 회수한다")
       const during = await m.go({ now: NOW + 2 * DAY })

@@ -93,7 +93,12 @@ export function modifiedAt(path: string): number {
 function held(lock: string, seen: Seen): boolean {
   const found = /^(\d+) (?:(\d{13})-)?\S+$/.exec(seen.owner.trim())
   if (found === null) return false
-  return holderAlive(Number(found[1]), modifiedAt(lock), found[2] === undefined ? undefined : Number(found[2])) || childAlive(lock)
+  return running(Number(found[1]), modifiedAt(lock), found[2] === undefined ? undefined : Number(found[2])) || childAlive(lock)
+}
+
+// 부모가 먼저 끝난 프로세스는 거둘 쪽이 없으면 좀비로 남는다. 좀비는 끝난 것이다. 주인과 함께 적은 자식을 같은 기준으로 본다
+function running(pid: number, lockedAt: number, origin?: number): boolean {
+  return holderAlive(pid, lockedAt, origin) && !zombie(pid, join(process.env.ORCH_MEMORY_ROOT || "/", "proc"))
 }
 
 // 머리 주석의 「함께 쥐기」. owner 가 죽은 뒤에 부르므로 child 는 더 바뀌지 않는다. 파일이 있는데 읽지 못하면 살아 있다고 본다
@@ -105,8 +110,7 @@ function childAlive(lock: string): boolean {
     return (e as NodeJS.ErrnoException).code !== "ENOENT"
   }
   const found = /^(\d+) (\d{13})$/.exec(text)
-  // 부모가 먼저 죽은 자식은 거둘 쪽이 없으면 좀비로 남는다. 좀비는 끝난 것이다
-  return found !== null && holderAlive(Number(found[1]), Number(found[2])) && !zombie(Number(found[1]), join(process.env.ORCH_MEMORY_ROOT || "/", "proc"))
+  return found !== null && running(Number(found[1]), Number(found[2]))
 }
 
 // 머리 주석의 「회수」. 본 죽은 잠금을 내가 옮겼으면 true
