@@ -243,7 +243,7 @@
 판정은 한 구간 안에서 읽은 원격을 다시 쓴다(`withRepoReads`). 구간은 루프의 틱 하나나 명령 하나다. 워크트리가 30개면 판정 한 번에 git 이 150번까지 뜨고, 틱 한 번이 같은 저장소를 9번 판정하기 때문이다.
 
 - 기억은 그 구간의 프로세스 안에만 있고 파일에 쓰지 않는다. 구간 밖에서는 부를 때마다 새로 읽으므로, 오래 도는 루프의 부모에 옛 답이 남지 않는다.
-- 구간은 틱(`orch-loop.ts` 의 `--tick`), `orch worker launch`, `orch worker resume`, `orch work`, `orch spec lint` 가 연다.
+- 구간은 틱(`orch-loop.ts` 의 `--tick`), `orch worker launch`, `orch worker resume`, `orch worker send`, `orch worker wait-list`, `orch worker wait-drop`, `orch work`, `orch spec lint`, 보드를 넘기는 `board-handoff.ts` 가 연다.
 - 워크트리마다의 원격 주소, `core.sshCommand`, 푼 ssh 별칭을 기억한다. 하나라도 읽지 못한 워크트리와 풀지 못한 별칭은 기억하지 않는다. 워크트리의 목록과 머신 설정은 판정마다 새로 읽는다.
 - 클라우드로 보내기 직전의 확인은 기억을 버리고 새로 읽는다(`forgetRepoReads`). 자리를 잡기 직전과 세션을 시작하기 직전이고, 둘 다 `lib/cloud/work-place.ts` 의 `sendRefusal` 이다.
 
@@ -252,6 +252,8 @@ git 설정 전체가 같은 연결 워크트리는 하나만 원격을 읽는다
 - 이 출력은 git 이 그 워크트리에서 저장소를 찾아 적용한 값이다. `config.worktree` 나 `includeIf` 로 달라진 워크트리는 출력이 달라 따로 읽는다.
 - `git remote` 와 `get-url` 의 답은 이 설정과 공용 폴더의 옛 원격 파일로만 정해진다. 그래서 출력이 같으면 답도 같다.
 - `git config` 는 저장소를 찾지 못해도 전역 설정만 내고 성공한다. 주 checkout 의 설정 파일이 출력에 없으면 같다고 보지 않고 따로 읽는다. 깨진 워크트리와 다른 저장소로 바뀐 폴더가 그렇다.
+- 원격을 읽은 뒤 설정을 다시 읽어 처음과 같을 때만 그 답을 다른 워크트리에 쓴다. 읽는 사이 브랜치가 바뀌면 `includeIf` 로 원격도 바뀔 수 있다. `core.sshCommand` 는 비교한 출력에서 바로 읽는다.
+- UTF-8 이 아닌 바이트는 읽으면서 모두 같은 글자가 된다. 그 글자가 출력에 있으면 서로 다른 설정이 같아 보이므로 따로 읽는다.
 - 파일이 있는지만 보고 건너뛰지 않는다. 소유자나 `HEAD` 가 틀린 워크트리는 git 이 읽지 못하는데, 그것을 놓치면 "알 수 없다" 는 답이 "개인" 으로 바뀐다.
 
 두 목록이 비면 회사 저장소를 알 수 없어 켜도 자리와 클라우드의 순서가 그대로이고, 명령이 그 사실과 적는 법을 알린다.

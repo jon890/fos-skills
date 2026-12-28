@@ -5,6 +5,7 @@ import { dropLaunchWait, heldText, launchWaits } from "../lib/launch/launch-queu
 import { renderHelp, usageLine } from "../lib/help/format.ts"
 import { WAIT_DROP, WAIT_LIST } from "../lib/help/worker.ts"
 import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
+import { withRepoReads } from "../lib/machine/work-repo.ts"
 
 export async function main([command, ...args]: string[]): Promise<number> {
   const { values } = parseArgs({
@@ -49,7 +50,7 @@ export async function main([command, ...args]: string[]): Promise<number> {
 
 // 테스트는 main 을 같은 프로세스에서 부른다. 불러오기만 해서는 돌지 않는다
 if (import.meta.main)
-  main(process.argv.slice(2)).then(
+  withRepoReads(() => main(process.argv.slice(2))).then(
     (code) => {
       process.exitCode = code
     },
