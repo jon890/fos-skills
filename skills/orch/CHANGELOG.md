@@ -1,5 +1,19 @@
 # CHANGELOG: orch
 
+## 0.282.0 (2026-12-28)
+
+- `queue.verification_carry_over` 를 켠 저장소에서는 기준 브랜치가 `SKILL.md` 앞머리의 버전 번호만 바꾼 겹침 때문에 독립 검증을 다시 하지 않아요.
+- 다시 검증할 경로나 라벨의 PR 도 같아요. 합친 결과의 CI 는 지금처럼 통과해야 해요.
+- 버전 말고 다른 변경도 겹치면 기존 규칙으로 판정해요. 버전 줄을 확실히 알 수 없는 앞머리도 같아요.
+
+## 0.281.0 (2026-12-28)
+
+- `limits.github_rest_reserve` 와 `limits.github_graphql_reserve` 를 정하면 자동 조회가 그만큼의 GitHub 한도를 다른 서비스에 남겨요.
+- 남은 수가 몫보다 적으면 상주 루프, 머지 큐의 CI 대기, 보드의 자동 새로 고침만 초기화 시각까지 쉬어요. 사람이 부른 명령과 머지는 나가요.
+- REST 한도의 두 카운터를 응답 헤더로 구분해, 한쪽만 몫보다 적으면 다른 쪽 조회는 계속해요.
+- `orch doctor gh-usage` 가 카운터마다 남은 한도, 초기화 시각, 막힘과 orch 밖에서 쓴 수를 보여요.
+- `orch doctor gh-usage` 에 이 컴퓨터의 최근 한 시간 호출을 저장소와 명령마다 나눈 표가 나와요.
+
 ## 0.280.0 (2026-12-28)
 
 - `orch board refresh` 가 GitHub Enterprise 저장소에서도 origin 의 호스트로 조회해요. 이름을 읽지 못하면 `--show` 도 이유를 내요.
@@ -113,14 +127,3 @@
 
 - 클라우드에서 만든 PR 도 머지되거나 닫히면 모델별 결과 기록에 한 줄씩 남아요. 토큰은 읽을 수 없어 비용 비교에는 넣지 않아요.
 - 이미 끝난 클라우드 PR 은 정리가 저장소마다 한 번에 20개까지 채워요. 옛 작업은 종류와 크기를 몰라 종류별 순위에는 들지 않아요.
-
-## 0.262.0 (2026-12-28)
-
-- 결정 필요 항목에 답을 받으면 `orch board answer <항목> --text "<답>"` 하나로 답을 기록하고 보드에서 비워요. 같은 답이면 항목을 여럿 적을 수 있어요.
-- 번호 없는 줄은 `orch board show --full` 에 `L3` 처럼 번호가 붙어요. `orch board mark <항목> L3` 으로 끝내고 `--undo` 로 되돌려요.
-
-## 0.261.0 (2026-12-28)
-
-- `queue.verification_carry_over.bot_overlap`에 파일과 봇을 적으면, 그 봇만 바꾼 겹침에서는 위험한 PR도 앞 독립 검증을 이어 써요. 봇은 GitHub 계정으로 확인해요.
-- `queue.up_to_date_when`에 `risky`를 적으면 위험한 경로나 라벨의 PR에만 기준 브랜치 최신화를 요구해요. 예시는 `orch config show --all queue.verification_carry_over`에 있어요.
-- `queue.docs_glob`에 맞는 `docs/` 밖의 README와 Markdown도 문서로 봐서, 이 파일만 바뀌면 독립 검증을 다시 요구하지 않아요. 지침과 스킬 폴더는 빼요.

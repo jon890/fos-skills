@@ -15,6 +15,7 @@
 import { isObject } from "../../core/json.ts"
 import { apiTarget, GhRateLimit } from "../github/gh.ts"
 import { limitText } from "../github/gh-budget.ts"
+import { rateLimitedAt } from "../github/gh-rate-limit.ts"
 import { failureText, github } from "../github/port.ts"
 import type { GhFailure } from "../github/types.ts"
 import { CLOSED_FIELDS, CLOSED_PAGE, closedQuery } from "../github/pr-queries.ts"
@@ -42,7 +43,7 @@ const ms = (value: unknown): number => (typeof value === "string" ? Date.parse(v
 // 던진 오류는 형식으로만 본다. 오류 글에는 명령줄이 들어 있어 `fix/rate_limited` 같은 브랜치 이름이 한도로 읽힌다.
 // 문자열은 routing-follow-up.ts 가 넘기는 실패 글이다. 그 명령줄에는 브랜치 이름이 없다
 export function rateLimited(error: unknown): boolean {
-  return error instanceof GhRateLimit || (typeof error === "string" && LIMIT_TEXT.test(error))
+  return error instanceof GhRateLimit || (typeof error === "string" && (LIMIT_TEXT.test(error) || rateLimitedAt(error) !== undefined))
 }
 
 // gh 실패를 던질 오류로 바꾼다. 한도인지는 stderr 와 GitHub 의 오류 응답만 보고 정한다(limitText)

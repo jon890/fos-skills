@@ -58,7 +58,7 @@ fosbot 은 화면에 필요한 요약을 파일 하나로 내보낸다. Orca 패
 | `inProgress` | 진행 중인 일의 배열 |
 | `repositories` | `{ id, name, studyCount, feedbackCount }` 배열. 저장소별 열린 후보 수다. 최신 원본 상태로 갱신한다 |
 
-배열의 자세한 꼴은 이렇다.
+배열의 자세한 형식은 이렇다.
 
 - **`study` 카드**: 공통 필드에 `question`(핵심 질문), `outline`(개요 줄 배열), `sources`(`label` 과 선택 `url`), `repoIds`(원본이 있는 저장소)를 더한다.
 - **`feedback` 묶음**: 공통 필드에 `number`(화면에 보이는 양의 정수), `skill`(스킬 이름), `candidates`(각각 `id`, `title`, `repoId`)를 더한다.

@@ -16,6 +16,7 @@ export const DEFAULT_WORKER_MAX = 10
 export const DEFAULT_UNATTENDED_WORKER_MAX = 3
 export const MACHINE_KEYS: readonly string[] = ["unattended", "session_keep_days", "disk_free_gb"]
 export const CLOUD_KEYS: readonly string[] = ["account", "max", "waiting_max", "weekly_limit", "deadline_min", "codex"]
+export const LIMITS_KEYS: readonly string[] = ["codex_weekly", "github_rest_reserve", "github_graphql_reserve"]
 export const DEFAULT_CLOUD_MAX = 2
 export const DEFAULT_CLOUD_WAITING_MAX = 12
 export const DEFAULT_CLOUD_WEEKLY_LIMIT = 80
@@ -41,7 +42,7 @@ const KEYS: Record<string, readonly string[]> = {
   distribute: DISTRIBUTE_MACHINE_KEYS,
   machine: MACHINE_KEYS,
   cloud: CLOUD_KEYS,
-  limits: ["codex_weekly"],
+  limits: LIMITS_KEYS,
   work: WORK_KEYS,
   issues: ["auto_close"],
 }
@@ -114,7 +115,7 @@ export function machineSectionProblems(raw: unknown, section: string): string[] 
           found.push("cloud.codex: 양의 정수 max와 repos의 저장소별 env, account를 확인한다")
       } else if (section === "cloud" && key === "account") {
         if (typeof value !== "string" || !/^[\w-]+$/.test(value)) found.push("cloud.account: Orca 의 Claude 계정 id 여야 한다")
-      } else if (section === "limits" || (section === "cloud" && key === "weekly_limit") || (section === "capacity" && PERCENT_KEYS.includes(key))) {
+      } else if ((section === "limits" && key === "codex_weekly") || (section === "cloud" && key === "weekly_limit") || (section === "capacity" && PERCENT_KEYS.includes(key))) {
         if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 100) found.push(`${section}.${key}: 0 이상 100 이하의 수여야 한다`)
       } else if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) found.push(`${section}.${key}: 양의 정수여야 한다`)
     }

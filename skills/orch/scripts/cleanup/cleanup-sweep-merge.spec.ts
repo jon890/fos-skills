@@ -41,6 +41,8 @@ import {
   worktree,
   type Row,
 } from "../../tests/fixtures/cleanup-sweep.ts"
+import { setMemoryReserve } from "../../tests/fixtures/github-memory-model.ts"
+import { GH_CALLER_ENV } from "../lib/github/gh-caller.ts"
 import { orphanGit } from "../../tests/fixtures/orphan-git.ts"
 import { breakTempRecord, recordTemp } from "../../tests/fixtures/temp-worktrees.ts"
 
@@ -725,6 +727,36 @@ describe("PR 커밋 목록으로 브랜치 인정", () => {
     finished(path)
     const out = await runSweep(["--run", "run_x", "--apply"])
     exists(path, out)
+    lacks(calls(), "terminal close")
+  })
+
+  test("다른 서비스의 몫 때문에 커밋 목록 조회를 쉬면 머지된 브랜치도 지우거나 터미널을 닫지 않고, 풀린 뒤에 정리한다", async (t) => {
+    t.after(() => setMemoryReserve(null))
+    const path = worktree("feat-held")
+    updateBranchThenMergeCommit("feat-held", path)
+    finished(path)
+    fx.env[GH_CALLER_ENV] = "loop sweepRuns"
+    setMemoryReserve({ until: Date.now() + 40 * 60_000, only: (_method, command) => command.includes("--json commits") })
+    const out = await runSweep(["--run", "run_x", "--apply"])
+    exists(path, out)
+    assert.ok(branches().has("feat-held"), out)
+    lacks(calls(), "terminal close")
+    has(out, "건너뜀")
+    setMemoryReserve(null)
+    gone(path, await runSweep(["--run", "run_x", "--apply"]))
+  })
+
+  test("다른 서비스의 몫 때문에 조회를 모두 쉬면 워크트리, 로컬과 원격 브랜치를 하나도 지우지 않는다", async (t) => {
+    t.after(() => setMemoryReserve(null))
+    const path = worktree("feat-all-held")
+    squashMerge("feat-all-held", path)
+    fx.env[GH_CALLER_ENV] = "loop sweepRuns"
+    const [local, remote] = [[...branches()], [...remoteBranches()]]
+    setMemoryReserve({ until: Date.now() + 40 * 60_000 })
+    await callIn(SCRIPT, ["--repo", fx.repo, "--trash", join(fx.tmp, "trash"), "--wait", "0.01", "--poll-interval", "0.01", "--apply"])
+    exists(path, "")
+    assert.deepEqual([...branches()], local)
+    assert.deepEqual([...remoteBranches()], remote)
     lacks(calls(), "terminal close")
   })
 

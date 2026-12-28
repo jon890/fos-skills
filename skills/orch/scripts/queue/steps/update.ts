@@ -13,6 +13,7 @@ import { verificationCarryOverOf } from "../../core/queue-settings.ts"
 import { loadConfig } from "../../lib/config.ts"
 import { requestBaseMerge } from "../../lib/records/knowledge-public-store.ts"
 import { contractSettings, mergeContracts, onlyContracts } from "../../lib/pr/contract-merge.ts"
+import { withGhPolling } from "../../lib/github/gh-caller.ts"
 import { updateBranch } from "../../lib/github/gh.ts"
 import { github } from "../../lib/github/port.ts"
 import { recordHookUpdateLimit } from "../../lib/queue/hook-update-limit.ts"
@@ -108,10 +109,9 @@ export async function bringUpToDate(stepContext: StepContext, state: StepState):
     turn(stepContext, state, rounds > 0 ? TURN_PHASES.updated : TURN_PHASES.checks)
     // 차례를 처음 볼 때 체크가 하나도 없으면 기다리지 않고 멈춘다. 마지막 재판정은 HEAD 가 바뀐 PR 도 다시 보므로 새 CI 가 붙기를 기다린다.
     // before-merge 의 요청으로 방금 합친 HEAD 도 새 CI 가 아직 붙지 않았을 수 있어 기다린다
-    const checks = await waitChecks(stepContext, state, {
-      noChecksStop: rounds === 0 && !state.rechecking && p.hookMergedHead !== p.ph && p.followedHead !== p.ph && !state.carryHeads.has(p.ph),
-      firstWait: rounds === 0,
-    })
+    // 차례가 온 PR 의 첫 확인은 큐의 조회고, 쉬었다 다시 보는 확인은 자동 조회다. 자동 조회가 다른 서비스의 몫을 남기려고 쉬면 한도 대기(limit.ts)로 초기화 시각까지 기다린다
+    const noChecksStop = rounds === 0 && !state.rechecking && p.hookMergedHead !== p.ph && p.followedHead !== p.ph && !state.carryHeads.has(p.ph)
+    const checks = await withGhPolling("queue wait", () => waitChecks(stepContext, state, { noChecksStop, firstWait: rounds === 0 }))
     let updateDocs = false
     if (o.updateDocs) {
       const ov = overlapFiles(stepContext, state)

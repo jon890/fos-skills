@@ -31,8 +31,14 @@ export type GhCall = {
   notModified?: true
   // 부른 단계(`loop readOpenPrs`, `queue merge`, `queue reserve`, `queue gate` 등). 이름 규칙은 lib/github/gh-caller.ts 가 정한다
   caller: string
+  // API 호스트 이름. 회사용 GitHub 서버의 한도는 github.com 과 따로라 나눠 센다. 캐시를 끈 호출과 이 칸이 생기기 전의 줄에는 없다
+  host?: string
+  // GitHub 가 한도 초과로 거절한 호출에만 true 다. 거절된 호출도 GitHub 에 갔다
+  refused?: true
   // 한도 초과 공유 표시(gh-rate-limit.schema.ts) 때문에 실행하지 않은 호출에만 true 다
   rateLimited?: true
+  // 다른 서비스의 몫을 남기려고 실행하지 않은 자동 조회에만 true 다(gh-counters.ts 의 reserveHold)
+  reserved?: true
 }
 
 // 시각을 읽지 못하거나 캐시 적중 여부가 없는 줄은 null 이다. 나머지 칸은 검사하지 않는다

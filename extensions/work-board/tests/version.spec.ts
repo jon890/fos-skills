@@ -196,10 +196,10 @@ test("다시 읽기 명령이 없거나 실행이 실패하면 p 로 수동 갱�
   assert.equal(updateButtonVisible(install, undefined, "1.13.0", ""), false)
 })
 
-test("머리 줄 버전 글: 최신은 흐리게, 뒤처지면 노란색과 「p 로 갱신」, 확인하지 못하면 흐린 「최신 확인 불가」 (R2)", () => {
+test("머리 줄 버전 글: 최신은 흐리게, 뒤처지면 「p 로 갱신」, 확인하지 못하면 흐린 「최신 확인 불가」 (R2)", () => {
   const install = { kind: "cache", version: "1.4.0", commit: OLD, scope: "user", projectPath: "", key: "fos-skills@fos-skills" }
   assert.deepEqual(versionLabel("fos-skills", install, { commit: OLD, version: "1.4.0" }), { text: "fos-skills 1.4.0 (de0cb6d) 최신", color: undefined, dim: true })
-  assert.deepEqual(versionLabel("fos-skills", install, { commit: NEW, version: "1.5.0" }), { text: "fos-skills 1.4.0 (de0cb6d) → 최신 1.5.0 (b1e2c09) · p 로 갱신", color: "yellow", dim: false })
+  assert.deepEqual(versionLabel("fos-skills", install, { commit: NEW, version: "1.5.0" }), { text: "fos-skills 1.4.0 (de0cb6d) → 최신 1.5.0 (b1e2c09) · p 로 갱신", color: undefined, dim: false })
   assert.deepEqual(versionLabel("fos-skills", install, { error: "시간 초과" }), { text: "fos-skills 1.4.0 (de0cb6d) · 최신 확인 불가", color: undefined, dim: true })
   assert.equal(versionLabel("fos-skills", install, undefined).text, "fos-skills 1.4.0 (de0cb6d) · 최신 확인 중")
   assert.equal(versionLabel("fos-skills", { kind: "tree", version: "1.4.0", commit: OLD }, { commit: NEW, version: "1.5.0" }).text, "fos-skills 작업 트리 1.4.0 (de0cb6d) → 최신 1.5.0 (b1e2c09)")
@@ -248,7 +248,7 @@ test("directory 소스 마켓플레이스의 폴더를 읽은 설치본은 tree 
 test("directory 설치본이 뒤처지면 머리 줄에 「p 로 갱신」 을 보이고, 작업 트리는 보이지 않는다 (R2)", () => {
   const label = versionLabel("fos-skills", DIRECTORY, { commit: NEW, version: "1.5.0" })
   assert.equal(label.text, "fos-skills 1.4.0 (de0cb6d) → 최신 1.5.0 (b1e2c09) · p 로 갱신")
-  assert.equal(label.color, "yellow")
+  assert.equal(label.color, undefined)
   assert.ok(updateVisible(DIRECTORY, { commit: NEW, version: "1.5.0" }))
   assert.ok(!updateVisible(DIRECTORY, { commit: NEW, version: "1.4.0" }))
   assert.ok(!versionLabel("fos-skills", { ...DIRECTORY, kind: "tree" }, { commit: NEW, version: "1.5.0" }).text.includes("p 로"))

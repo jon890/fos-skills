@@ -1,6 +1,7 @@
 // 큐 실행 상태와 제어 오류. 단계 사이에서 같은 정의를 쓴다.
 
 import type { StateFile } from "../../lib/fs.ts"
+import type { GhRateLimit } from "../../lib/github/gh.ts"
 import type { RequiredRule } from "../../core/config-keys.ts"
 import type { GateWait } from "./gate-waits.schema.ts"
 import type { DeclinedBotDecision, LocalAllowance, Reason } from "../../core/merge-readiness.ts"
@@ -281,6 +282,8 @@ export class StepState {
   limitLook = false
   // 이 큐가 REST 로 읽을 저장소(steps/rest.ts). 정하지 못하면 null 이고 GraphQL 로 읽는다
   restRepo: { host: string; slug: string } | null | undefined = undefined
+  // 이 큐의 REST 조회가 다른 서비스의 몫을 남기려고 쉰 까닭(steps/rest.ts). 대신 부른 GraphQL 도 답을 주지 못하면 pr.ts 의 field 와 checkRollup 이 던진다
+  restHeld: GhRateLimit | undefined = undefined
   // PR 번호에서 REST 의 체크를 체크 롤업(GraphQL)과 맞춰 본 결과(steps/rest.ts 의 confirmed)
   restProof = new Map<string, RestProof>()
   // 첫 체크 대기에서 앞지를 PR 이 있는지 이미 본 차례 PR. 한 번만 본다(steps/checks.ts 의 deferFirstWait)

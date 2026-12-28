@@ -125,7 +125,9 @@ export function localWorkText(work: LocalWork): string {
 // 기준 브랜치가 PR 과 같은 파일(files)을 바꿨지만 PR 의 변경이 검증한 때와 같아 이어 쓰는 통과.
 // needsBase 면 겹친 변경이 아직 HEAD 에 없다. withoutBase 가 있으면 그 기준 커밋을 대상으로 PR HEAD 의 CI 로 이어 쓸 수 있다
 // botOnly 면 겹친 파일을 기준 브랜치에서 바꾼 것이 정한 봇뿐이라 다시 검증할 라벨이 있어도 이어 쓴다. botRefused 는 그 예외에 맞지 않는 이유다
-export type CarriedCommit = { base: string; files: string[]; needsBase: boolean; withoutBase?: string; botOnly?: true; botRefused?: string }
+// versions 는 files 가운데 기준 브랜치에서 SKILL.md 앞머리의 version 값만 바뀐 파일이다. botOnly 는 이 파일을 뺀 나머지를 말한다.
+// 겹친 것으로 세지 않아, files 가 모두 여기에 들면 다시 검증할 라벨이 있어도 이어 쓴다
+export type CarriedCommit = { base: string; files: string[]; needsBase: boolean; withoutBase?: string; botOnly?: true; botRefused?: string; versions?: string[] }
 export type FactName = keyof Facts
 export type FactValues = { [K in FactName]?: Fact<Facts[K]> }
 export type ReadinessPr = { number: number; head: string; base: string; branch: string; draft: boolean; repository?: string }
@@ -440,9 +442,15 @@ const CARRIED = "독립 검증 이어 씀"
 export const MERGE_BASE_FIRST = "같은 커밋을 다시 검증해도 풀리지 않는다. 기준 브랜치를 합친 커밋으로 검증해야 풀리므로, 최신 기준 브랜치를 합친다"
 
 function carriedText(commit: CarriedCommit): string {
-  const files = `${commit.files.slice(0, 3).join(", ")}${commit.files.length > 3 ? ` 외 ${commit.files.length - 3}개` : ""}`
-  return `기준 브랜치 ${commit.base} 가 PR 이 고친 파일을 바꿨지만 PR 이 더하고 뺀 줄은 검증한 때와 같다(${files})${commit.botOnly ? ". 겹친 파일은 기준 브랜치에서 정한 봇만 바꿨다" : ""}`
+  const listed = (names: string[]): string => `${names.slice(0, 3).join(", ")}${names.length > 3 ? ` 외 ${names.length - 3}개` : ""}`
+  const { versions = [] } = commit
+  const files = listed(commit.files.filter((file) => !versions.includes(file)))
+  if (files === "") return `기준 브랜치 ${commit.base} 가 PR 이 고친 스킬 지침에서 버전 번호만 바꿨다(${listed(versions)})`
+  const version = versions.length > 0 ? `. 버전 번호만 바뀐 파일은 겹친 것으로 세지 않았다(${listed(versions)})` : ""
+  return `기준 브랜치 ${commit.base} 가 PR 이 고친 파일을 바꿨지만 PR 이 더하고 뺀 줄은 검증한 때와 같다(${files})${commit.botOnly ? ". 겹친 파일은 기준 브랜치에서 정한 봇만 바꿨다" : ""}${version}`
 }
+
+const onlyVersions = (commit: CarriedCommit): boolean => commit.files.every((file) => commit.versions?.includes(file))
 
 // 판정에 읽은 값에서 이어 쓰는 통과. 이어 쓰지 않으면 null 이다
 export function carriedCommit(facts: FactValues): CarriedCommit | null {
@@ -585,7 +593,7 @@ export const CONDITIONS: readonly Condition[] = [
       const { checks, labels } = ctx.facts
       if (labels && !labels.ok) return hold("verification-lookup", `독립 검증을 이어 쓸지 정할 라벨을 읽지 못했다: ${labels.error}`)
       const marked = (value(ctx, "labels") ?? []).filter((label) => ctx.policy.carryOver?.labels.includes(label.toLowerCase()))
-      if (marked.length > 0 && !commit.value.botOnly) {
+      if (marked.length > 0 && !commit.value.botOnly && !onlyVersions(commit.value)) {
         const refused = commit.value.botRefused ? `봇만 바꾼 겹침이 아니고(${commit.value.botRefused}) ` : ""
         return again(`${why}. ${refused}다시 검증하도록 정한 라벨이 있어 앞 통과를 이어 쓰지 못한다: ${marked.join(", ")}${first}`)
       }
