@@ -236,6 +236,7 @@ import { besideWarnings } from "../lib/launch/worker-spec-copy.ts"
 import { launchedChanges } from "../lib/launch/worker-changes.ts"
 import { launchHistory } from "../lib/launch/launch-history.ts"
 import { codexEnabled, cloudEnabled, cloudOrderNotices, cloudSpecProblems, featureDocs } from "../lib/cloud/gate.ts"
+import { repoRelative } from "../lib/cloud/outgoing.ts"
 import { CloudRecordsError, unfinishedClouds } from "../lib/cloud/records.ts"
 import { defaultBase, git } from "../lib/git.ts"
 import { apiTarget } from "../lib/github/gh.ts"
@@ -1538,7 +1539,8 @@ function lint(
         const docs = featureDocs(repo.root, defaultBranch, document.meta)
         if (!docs.ok) errors.push(draft(spec.name, document.line(["loop", "spec"]), "클라우드", [docs.reason, docs.fix].filter(Boolean).join(". ")))
         spec.lines.forEach((line, index) => {
-          const local = CLOUD_LOCAL.exec(line)
+          // 저장소 안의 절대 경로는 보낼 때 상대 경로로 바뀐다
+          const local = CLOUD_LOCAL.exec(repoRelative(line, repo.root))
           if (local) warnings.push(draft(spec.name, index + 1, "클라우드", `\`${local[1]}\` 는 클라우드 세션에 없는 경로다. 필요한 내용을 지시서에 옮긴다`))
         })
       }

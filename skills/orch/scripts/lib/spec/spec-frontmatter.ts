@@ -103,7 +103,9 @@ function buildSchema(z: typeof Z) {
     // 클라우드 세션에서 시작하는 작업(lib/cloud/gate.ts).
     //   true  먼저 시작해 보고, 시작할 수 없으면 맥에서 띄운다. 저장소의 cloud.enabled 가 꺼져 있으면 무시한다
     //   only  맥에서는 띄우지 않는다. 기다려도 시작할 수 없으면 띄우기를 거절한다
-    cloud: z.literal([true, "only"]).optional(),
+    //   false 맥에서만 되는 일이다. 출근 모드(lib/cloud/work-place.ts)에서도 클라우드로 보내지 않는다
+    // 적지 않으면 맥에서 띄우고, 출근 모드가 켜져 있는 동안에는 클라우드에서 먼저 시작한다
+    cloud: z.literal([true, false, "only"]).optional(),
     merge: z
       .strictObject({
         by: z.enum(["coordinator", "human"]).optional(),
@@ -515,7 +517,7 @@ export function cloudOnlySpec(file: string | null): SpecFrontmatter | null {
 
 // 독립 검증이 필요한지 적지 않은 클라우드 지시서에 알릴 글. 알릴 것이 없으면 null 이다. 막을 이유가 아니라 `orch spec lint` 의 경고로 쓴다
 export function verificationChoiceNotice({ cloud, merge }: Pick<SpecFrontmatter, "cloud" | "merge">): string | null {
-  if (cloud === undefined || merge?.verification !== undefined || merge?.no_verification !== undefined) return null
+  if (!cloud || merge?.verification !== undefined || merge?.no_verification !== undefined) return null
   const only = cloud === "only"
   return [
     "독립 검증이 필요한지 적지 않았다",

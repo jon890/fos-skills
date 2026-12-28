@@ -115,6 +115,33 @@ export function slotValues(repo: string, config: Config, common: CommonValues = 
   }
 }
 
+// 틀이 만든 「먼저 읽을 문서」 줄에서 저장소 설정(worker.common.read_first)이 넣은 홈 폴더의 `.md` 항목만 뺀다. 홈 폴더를 볼 수 없는 클라우드 세션에 보낼 때 쓴다(lib/cloud/outgoing.ts).
+// 지금의 틀과 설정으로 만든 줄과 글자 그대로 같은 줄만 바꾼다. 사람이 적은 규칙과, 쉼표로 나눈 항목이 아닌 꼴은 고치지 않는다
+export function withoutHomeReadFirst(text: string, repo: string): string {
+  const slot = COMMON_VALUES.read_first
+  let given: SlotValues
+  try {
+    given = slotValues(repo, loadConfig(repo))
+  } catch (error) {
+    if (error instanceof ConfigError) return text
+    throw error
+  }
+  const value = given[slot]
+  if (typeof value !== "string") return text
+  const kept = value.split(", ").filter((item) => !/^`~\/[^`\s]+\.md`$/.test(item))
+  if (kept.length === 0) kept.push(valueDefaults(trackedFiles(mainCheckout(repo))).read_first as string)
+  const shared = { ...given, [slot]: kept.join(", ") }
+  const usable = (line: string) => line.includes(`{{${slot}}}`) && [...line.matchAll(SLOT)].every(([, name]) => typeof given[name] === "string")
+  const swap = new Map(
+    splitRuleLines(commonTemplate())
+      .filter(usable)
+      .map((line) => [fillLine(line, given), fillLine(line, shared)]),
+  )
+  return splitRuleLines(text)
+    .map((line) => swap.get(line) ?? line)
+    .join("\n")
+}
+
 // ---- 합치기 -----------------------------------------------------------------------------------------------------
 
 export type Composed = { text: string; missing: MissingValue[]; warnings: string[]; errors: string[] }

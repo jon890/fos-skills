@@ -7,6 +7,7 @@
 //       아래 항목은 차례를 막지 않는다.
 //         맥 상태가 아닌 이유(cause other)로 뜨지 못한 요청. 차례가 와도 뜨지 못하므로 다음 요청에 넘긴다
 //         맥 공용 잠금을 TURN_BUSY_MS 동안 계속 얻지 못한 요청. 이후에도 다시 시도하지만 다른 저장소도 시도할 수 있다
+//         출근한 동안 회사 저장소의 요청(turn.work) 앞에 있는 개인 저장소의 요청. 개인 자리가 차서 기다리는 일이 회사 일을 막지 않는다
 //         등록하거나 마지막으로 시도한 뒤 TURN_IDLE_MS 가 지나도록 다시 시도하지 않은 요청. 루프가 살아 있어도 그 요청을 시도하지 못하는 경우다
 // 잃어도 되는 값이다. 지워지면 다음 틱이 다시 적는다.
 
@@ -23,7 +24,8 @@ export const TURN_IDLE_MS = 10 * 60_000
 export const TURN_BUSY_MS = 2 * 60_000
 
 export type LastTry = { at: number; reason: string; cause: WaitCause; retryAt?: number; busySince?: number }
-export type WaitingHead = { id: string; registeredAt: number; lastTry?: LastTry }
+// target 은 요청의 실제 저장소가 목록을 가진 저장소와 다를 때만 준다
+export type WaitingHead = { id: string; registeredAt: number; target?: string; lastTry?: LastTry }
 
 function waitingDir(): string {
   return join(machineDir(), "worker-launch", "waiting")
@@ -38,6 +40,7 @@ function fileOf(repo: string): string {
 export function publishWaiting(given: string, head: WaitingHead | null, now = Date.now()): void {
   const repo = mainCheckout(given)
   const file = fileOf(repo)
+  const target = head?.target && mainCheckout(head.target)
   if (head === null) {
     rmSync(file, { force: true })
     return
@@ -45,6 +48,7 @@ export function publishWaiting(given: string, head: WaitingHead | null, now = Da
   mkdirSync(waitingDir(), { recursive: true })
   const entry: Waiting = {
     repo,
+    ...(target && target !== repo ? { target } : {}),
     registeredAt: head.registeredAt,
     seenAt: now,
     id: head.id,
@@ -70,8 +74,8 @@ function blocks(entry: Waiting, now: number): boolean {
   return Math.abs(now - tried) <= TURN_IDLE_MS
 }
 
-// turn 보다 먼저 등록한 다른 저장소의 요청. 없으면 null 이다
-export function earlierWaiter(turn: { repo: string; registeredAt: number }, now: number): Waiting | null {
+// turn 보다 먼저 등록한 다른 저장소의 요청. 없으면 null 이다. skip 은 차례를 막지 않는 저장소를 가린다
+export function earlierWaiter(turn: { repo: string; registeredAt: number }, now: number, skip: (repo: string) => boolean = () => false): Waiting | null {
   let names: string[]
   try {
     names = readdirSync(waitingDir()).filter((name) => name.endsWith(".json"))
@@ -88,9 +92,9 @@ export function earlierWaiter(turn: { repo: string; registeredAt: number }, now:
       continue
     }
     if (entry === null) continue
-    if (entry.repo === repo || !blocks(entry, now)) continue
+    if (entry.repo === repo || entry.target === repo || !blocks(entry, now)) continue
     const earlier = entry.registeredAt < turn.registeredAt || (entry.registeredAt === turn.registeredAt && entry.repo < repo)
-    if (earlier && (best === null || entry.registeredAt < best.registeredAt)) best = entry
+    if (earlier && (best === null || entry.registeredAt < best.registeredAt) && !skip(entry.target ?? entry.repo)) best = entry
   }
   return best
 }
@@ -99,5 +103,5 @@ export function earlierWaiter(turn: { repo: string; registeredAt: number }, now:
 export function describeWaiter(entry: Waiting): string {
   const id = entry.id ? ` ${entry.id}` : ""
   const why = entry.reason ? `. 그 요청의 마지막 이유: ${entry.reason}` : ". 그 요청은 아직 시도하지 않았다"
-  return `다른 저장소(${entry.repo})에서 먼저 등록한 띄우기 요청${id}(${new Date(entry.registeredAt).toISOString()})이 차례를 기다린다${why}`
+  return `다른 저장소(${entry.target ?? entry.repo})에서 먼저 등록한 띄우기 요청${id}(${new Date(entry.registeredAt).toISOString()})이 차례를 기다린다${why}`
 }

@@ -577,6 +577,7 @@ test("클라우드를 끈 저장소에서는 아직 준비 중인 클라우드 �
   await queueAlso("a", only)
   await queueAlso("b", { ...only, held: { at: 1, reason: "모른다" } })
   await queueAlso("c", { ...only, outcome })
+  for (const id of ["a", "b", "c"]) cloudSpec(world.repo, id, { lines: ["cloud: only"] })
   world.config({})
   await dispatchOnce(start)
   const [a, b, c] = launchWaits(world.repo)
