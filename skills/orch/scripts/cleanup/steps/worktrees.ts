@@ -1303,9 +1303,13 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
       told = true
       closeTerminals([handle], true, log, "유휴 셸 터미널")
     }
-    const kept = "keep" in verdict ? verdict.keep : closeRechecked(verdict, close)
-    if (kept) log(`  유휴 셸 터미널을 닫지 않는다: ${kept}`)
-    else pids = await waitFree(path, args.wait, args.pollInterval)
+    if ("keep" in verdict) log(`  유휴 셸 터미널을 닫지 않는다: ${verdict.keep}`)
+    else {
+      // 닫다가 멈췄으면 남은 프로세스를 끄지도 지우지도 않는다. 다시 열린 셸은 다른 폴더에 있을 수 있어 프로세스로는 보이지 않는다
+      const kept = closeRechecked(verdict, close)
+      if (kept) return keep(kept, `남김 ${path}: ${kept}`)
+      pids = await waitFree(path, args.wait, args.pollInterval)
+    }
   }
   if (pids.length && args.killHolders && !orphan) {
     const blocker = killBlocker(finished, path)

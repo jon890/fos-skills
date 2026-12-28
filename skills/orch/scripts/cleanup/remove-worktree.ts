@@ -591,7 +591,7 @@ function settledRefusal(target: string, main: string, mergedHead: string, proof:
   }
 }
 
-// 머리 주석의 「유휴 셸」. 닫았으면 true 다. 소유 상태를 다시 읽다 남길 이유가 생기면 그 이유를 낸다
+// 머리 주석의 「유휴 셸」. 닫았으면 true 다. 소유 상태나 끝난 탭을 다시 확인하다 남길 이유가 생기면 그 이유를 내고, 부르는 쪽은 지우지 않고 끝낸다
 async function closeIdleShells(target: string, main: string, pids: string[], mergedHead: string, proof: RemoteProof): Promise<boolean | { kept: string } | { refused: string }> {
   const listed = orcaTerminals()
   if (listed === null) {
@@ -633,8 +633,7 @@ async function closeIdleShells(target: string, main: string, pids: string[], mer
   const reason = await blocker(target)
   if (reason) return { kept: reason }
   const kept = closeRechecked(verdict, (handle) => out(closeTerminal(handle) ? `유휴 셸 터미널 닫음 ${handle}` : `유휴 셸 터미널 닫기 실패 ${handle}`))
-  if (kept) out(`유휴 셸 터미널을 닫지 않는다: ${kept}`)
-  return !kept
+  return kept ? { kept } : true
 }
 
 // 삭제 직전에 열린 PR 을 새로 조회한다. 조회에 실패하면 브랜치를 남긴다.
