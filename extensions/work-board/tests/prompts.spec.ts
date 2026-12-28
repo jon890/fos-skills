@@ -103,7 +103,9 @@ test("요청문과 절차는 없어진 대기 명령을 시키지 않는다", ()
 test("오늘 시작 절차는 전날 미룬 결정과 아침 확인 목록을 맨 앞 단계로 둔다", () => {
   const lines = START.split("\n")
   assert.match(lines[1], /^1\. .*미룬 결정.*아침에 확인/)
-  assert.match(lines[2], /^2\. orch cleanup handoff --apply/)
+  // 결정 묻기가 정리보다 앞이다
+  const cleanup = lines.findIndex((line) => line.includes("orch cleanup handoff --apply"))
+  assert.ok(cleanup > lines.findIndex((line) => line.includes("orch board answer")), START)
 })
 
 test("오늘 시작은 새로 고침 후보를 묻지 않고 정할 것 묻기에서만 묻는다", () => {
@@ -112,8 +114,34 @@ test("오늘 시작은 새로 고침 후보를 묻지 않고 정할 것 묻기�
   has(DECIDE, ["orch board refresh --ask", "`후보` 줄 가운데 사용자가 정할 것", "`새로 고침:` 으로 시작하는 줄로 남긴다"])
 })
 
+test("오늘 시작은 남은 결정을 네 개씩 끝까지 묻고 답마다 바로 비우며, 묻지 않을 것은 결정 필요에서 뺀다", () => {
+  has(START_PROMPT, ["직접 할 것은 빼고", "같은 주제끼리 네 개씩 끝까지", "받는 대로 보드에서 비워"])
+  has(START, [
+    "이미 정했거나 사용자가 직접 할 일은 묻지 않고",
+    "orch board mark <항목> <줄>",
+    "orch board set <항목> wait",
+    "같은 주제끼리 묶어 AskUserQuestion 으로 네 개씩, 남은 것이 없을 때까지",
+    '답을 받을 때마다 orch board answer <항목> [<줄>...] --text "<사용자의 답>"',
+    "다음 날로 넘기지 말고 오늘 다시",
+  ])
+})
+
+test("정할 것 묻기도 같은 주제끼리 네 개씩 끝까지 묻고 답마다 바로 비운다", () => {
+  has(DECIDE_PROMPT, ["같은 주제끼리 네 개씩 남은 것이 없을 때까지", "받는 대로 보드에서 비워"])
+  has(DECIDE, ["남은 것이 없을 때까지", "orch board answer <항목>"])
+})
+
+test("오늘 마무리는 지금대로 둘 것은 대신 정한 결정으로 적고, 덧붙이는 질문은 있는 항목에 넣게 한다", () => {
+  has(NIGHT_PROMPT, ["권장안이 「지금대로 두기」 인 것도 묻지 말고"])
+  has(NIGHT, ["권장안이 「지금대로 두기」 인 것은 묻는 목록에 올리지 말고", "새 항목을 만들지 말고 그 항목에 넣는다"])
+})
+
+test("요청문과 절차는 보드를 고치려고 플러그인의 board.ts 경로를 찾게 하지 않는다", () => {
+  for (const text of [...prompts, ...ROUTINE_NAMES.map((name) => routineText(name)!)]) assert.doesNotMatch(text, /board\.ts/)
+})
+
 test("정할 것 묻기 절차는 결정 모으기, 질문, 보드와 worker 반영을 담는다", () => {
-  has(DECIDE, ["결정 필요(decide)", "AskUserQuestion", "board.ts mark", "orch worker send", "orch question --help"])
+  has(DECIDE, ["결정 필요(decide)", "AskUserQuestion", "orch board answer <항목>", "orch worker send", "orch question --help"])
   has(QUESTION_GUIDE, ["배경, 선택지, 권장안과 이유를 먼저", "4개씩", "(Recommended)"])
 })
 

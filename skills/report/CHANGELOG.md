@@ -3,6 +3,10 @@
 스킬 버전은 `SKILL.md` frontmatter 의 `metadata.version` 이다. 고침은 여기에 적지 않아 그 patch 가 첫 절보다 높을 수 있다.
 올리는 기준과 쓰는 형식은 fos-skills 저장소 `docs/contributing.md` 의 "버전과 변경 이력" 을 따른다.
 
+## 0.7.0 (2026-12-28)
+
+- 보고서 틀에 숫자 카드, 막대, 전과 후 컴포넌트가 생겼어요. 쓰는 법은 `references/layouts.md` 에 있어요.
+
 ## 0.6.0 (2026-12-18)
 
 - 코디네이터의 상태 보고, 머지 결과, 아침 요약, 결정 배경도 HTML 보고서로 만들어요.

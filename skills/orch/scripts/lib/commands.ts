@@ -337,6 +337,7 @@ const ROWS: Row[] = [
     ["del", "<항목> [--force] | --done"],
     ["clear-done", "<항목> | --all"],
     ["undo", "<항목>"],
+    ["mark", "<항목> <줄> [--undo]"],
     ["worker-dismiss", "<항목> <워크트리 또는 dispatch>"],
     ["pr-row", "<항목> <번호>|--row-id <줄 id> [--progress <문구>] [--wait <문구>] [--assign <워크트리>] | --detach <PR> | --move <PR> [--merged]"],
     ["ignore", "<항목> <PR>"],
@@ -351,6 +352,7 @@ const ROWS: Row[] = [
     context: ["repo"],
     usage: `orch board ${verb} ${args}`,
   })),
+  { group: "board", verb: "answer", script: "board/board-answer.ts", context: ["repo"], usage: 'orch board answer <항목> [<줄>...] [<항목> [<줄>...]]... --text "<사용자의 답>"' },
   {
     group: "board",
     verb: "approval add",
