@@ -22,6 +22,8 @@
 // 한계: 이 프로세스가 처리기 없는 신호나 KILL 로 죽거나 execve 로 바뀌면 남은 그룹에 KILL 을 보내지 못한다.
 // runAsync 에 signal(AbortSignal)을 주면 abort 될 때 시간 초과와 같게 TERM 뒤 KILL 을 보낸다. 결과는 시그널 종료 코드(TERM 이면 143)이고
 // timedOut 은 false 다. 끊은 자식의 파이프는 시간 초과처럼 바로 닫는다. 부르는 쪽이 다른 근거로 기다림을 그만둘 때 쓴다(예: 다른 경로로 답을 먼저 받은 경우).
+// runAsync 에 onStart 를 주면 띄운 직후 자식의 pid 로 부르고, 그 일이 끝난 뒤에 stdin 으로 input 을 보낸다. stdin 을 기다리는 자식이 일을 시작하기 전에
+// pid 를 적어 두려는 것이다(예: loop/docker-cache-job.ts). onStart 가 던지면 input 을 보내지 않고 stdin 을 닫으며, 이유를 stderr 끝에 붙인다.
 // runAsync 는 자식이 끝난 뒤 2초 안에 출력 파이프가 닫히지 않으면(백그라운드 손자가 쥐고 있다) 파이프를 닫고 자식의 종료 코드를 낸다.
 // 손자가 그 뒤에 쓴 출력은 버린다. 끝난 자식에는 시간 제한을 적용하지 않으므로 이때 124 가 아니다.
 //
@@ -88,6 +90,8 @@ export type RunOptions = {
   group?: boolean
   // runAsync 만 읽는다. abort 되면 자식을 끝낸다(머리 주석)
   signal?: AbortSignal
+  // runAsync 만 읽는다. 띄운 직후 자식의 pid 로 부르고, 끝난 뒤에 input 을 보낸다(머리 주석)
+  onStart?: (pid: number) => void | Promise<void>
 }
 
 const DEFAULT_TIMEOUT_MS = 60_000
@@ -547,7 +551,17 @@ export function runAsyncWith(start: Start, argv: string[], opts: RunOptions, sto
     child.stderr!.on("data", collect(err, "err"))
     // 자식이 stdin 을 읽기 전에 끝나면 EPIPE 가 난다. 결과는 종료 코드로 판정하므로 무시한다.
     child.stdin!.on("error", () => {})
-    child.stdin!.end(opts.input ?? "")
+    const { onStart } = opts
+    const pid = child.pid
+    if (onStart) {
+      new Promise<void>((ready) => ready(onStart(pid))).then(
+        () => child.stdin!.end(opts.input ?? ""),
+        (e: unknown) => {
+          err.push(Buffer.from(`${(e as Error)?.message ?? String(e)}\n`))
+          child.stdin!.end()
+        },
+      )
+    } else child.stdin!.end(opts.input ?? "")
 
     // 자식이 끝났는데 손자가 출력 파이프를 쥐고 있으면 close 가 오지 않는다. 시간 초과나 한도 초과로 끝낸 경우에는 바로,
     // 스스로 끝난 경우에는 PIPE_GRACE_MS 뒤에 파이프를 닫아 close 를 부른다. 바로 닫지 않는 것은 파이프에 남은 출력을 받기 위해서다.

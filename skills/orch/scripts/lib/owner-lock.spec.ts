@@ -139,6 +139,44 @@ test("일이 Promise 면 끝날 때까지 쥐고, 실패해도 놓는다", async
   assert.equal(existsSync(lock), false)
 })
 
+test("쥔 프로세스가 죽어도 함께 적은 자식이 살아 있으면 회수하지 않고, 자식이 끝나거나 pid 가 다시 쓰였으면 회수한다", (t) => {
+  const lock = join(dir(t), "a.lock")
+  const [DEAD, CHILD] = [900424305, 900424306]
+  const child = withOwnerLock(lock, (shareWith) => {
+    shareWith(CHILD)
+    return readFileSync(join(lock, "child"), "utf8")
+  })
+  assert.match(child, new RegExp(`^${CHILD} \\d{13}$`))
+  assert.equal(existsSync(lock), false)
+  const live = new Set([process.pid, CHILD])
+  const signal = (pid: number) => {
+    if (!live.has(pid)) throw Object.assign(new Error("ESRCH"), { code: "ESRCH" })
+  }
+  const take = () => withOwnerLock(lock, () => "ran", { waitMs: 0 })
+  withPidTable({ signal }, () => {
+    plant(lock, `${DEAD} ${Date.now()}-token`)
+    writeFileSync(join(lock, "child"), child)
+    assert.throws(take, OwnerLockBusy)
+    live.delete(CHILD)
+    assert.equal(take(), "ran")
+  })
+  // 자식을 적은 지 한 시간 뒤에 시작한 프로세스는 pid 를 물려받은 것이다. 시작 시각을 읽지 못하면 같은 프로세스로 본다
+  live.add(CHILD)
+  const wrote = Date.now() - 3 * HOUR
+  const lstart = (at: number) => new Date(at).toString().replace(/^(\w+ \w+) 0?(\d+) (\d{4}) ([\d:]+).*$/, "$1 $2 $4 $3")
+  for (const [started, result] of [
+    [lstart(wrote + HOUR), "ran"],
+    [lstart(wrote), null],
+    ["", null],
+  ] as const) {
+    plant(lock, `${DEAD} ${wrote}-token`)
+    writeFileSync(join(lock, "child"), `${CHILD} ${wrote}`)
+    const ps = () => ({ code: started ? 0 : 1, stdout: started, stderr: "", timedOut: false })
+    withPidTable({ signal }, () => withRun(ps, () => (result === null ? assert.throws(take, OwnerLockBusy) : assert.equal(take(), result))))
+    rmSync(lock, { recursive: true, force: true })
+  }
+})
+
 test("일하는 동안 남이 바꾼 잠금은 놓을 때 지우지 않는다", (t) => {
   const lock = join(dir(t), "a.lock")
   withOwnerLock(lock, () => writeFileSync(join(lock, "owner"), `${process.pid} other-token`))

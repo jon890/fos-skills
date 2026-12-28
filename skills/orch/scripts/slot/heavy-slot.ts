@@ -533,6 +533,18 @@ export class Queue {
     })
   }
 
+  // 자리를 쥔 채 띄운 자식도 주인으로 적는다. 같은 자리를 자식의 pid 로 한 번 더 등록해, 이 프로세스만 죽고 자식이 일을 계속하는 동안 자리를 넘기지 않는다.
+  // 자식의 등록은 다른 등록처럼 그 pid 가 끝나면 회수된다. 자식이 일을 시작하기 전에 부른다
+  private shared = false
+  shareWith(pid: number): Promise<void> {
+    return this.lock(() => {
+      const own = JSON.parse(readFileSync(this.entry, "utf8")) as SlotEntry
+      if (!own.held) throw new Error(`queue entry does not hold a slot: ${this.entry}`)
+      this.shared = true
+      writeFileAtomic(join(this.root, `${pid}.json`), JSON.stringify({ ...own, pid }))
+    })
+  }
+
   private retryFile(): string {
     return join(this.root, "retry.state")
   }
@@ -766,6 +778,8 @@ export class Queue {
       await this.lock(() => {
         const mine = this.readOwnWeight()
         rmSync(this.entry, { force: true })
+        // 끝난 자식의 등록을 회수한다. 살아 있으면 남긴다
+        if (this.shared) this.rows()
         if (this.mode !== "machine") return
         const rows = this.rows()
         if (mine === null) return this.lowerAllowance(rows)

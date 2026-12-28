@@ -358,6 +358,32 @@ describe("runAsync 로 끊은 그룹에 남은 손자", () => {
     return { ...w, run, result: () => result }
   }
 
+  test("onStart 를 주면 pid 로 부르고, 그 일이 끝난 뒤에 input 을 보낸다. 던지면 보내지 않고 stdin 을 닫으며 이유를 stderr 에 남긴다", async (t) => {
+    for (const fails of [false, true]) {
+      const w = world(t, await freshProc(), "none", { pipesFree: true })
+      const sent: string[] = []
+      w.child.stdin.end = ((input?: string) => void sent.push(input ?? "닫음")) as () => void
+      let pid = 0
+      let ready = () => {}
+      const onStart = async (started: number) => {
+        pid = started
+        await new Promise<void>((resolve) => (ready = resolve))
+        if (fails) throw new Error("빌드가 돈다")
+      }
+      w.run({ group: true, input: "go\n", onStart })
+      await w.settle()
+      assert.deepEqual([pid, sent], [PID, []], "끝나기 전에 보냈다")
+      ready()
+      await w.settle()
+      assert.deepEqual(sent, [fails ? "닫음" : "go\n"])
+      w.end(fails ? 125 : 0, null)
+      assert.deepEqual(w.groups.size, 0)
+      await w.settle()
+      assert.deepEqual(w.result(), { code: fails ? 125 : 0, stdout: "", stderr: fails ? "빌드가 돈다\n" : "", timedOut: false })
+      t.mock.reset()
+    }
+  })
+
   const TERM: Sent = [-PID, "SIGTERM"]
   const KILL: Sent = [-PID, "SIGKILL"]
 

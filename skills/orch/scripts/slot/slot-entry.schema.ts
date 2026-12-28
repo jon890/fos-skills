@@ -13,7 +13,7 @@ export const STORED = {
 export type Lane = "short" | "long"
 
 export type SlotEntry = {
-  // 검사를 감싼 heavy-slot 프로세스. 파일 이름과 같다
+  // 검사를 감싼 heavy-slot 프로세스. 파일 이름과 같다. 자리를 쥔 쪽이 띄운 자식을 함께 주인으로 적은 등록(Queue.shareWith)이면 그 자식이다
   pid: number
   // 대기열 순서. 검사를 처음 부른 시각(ns)이고 작을수록 먼저다. 원격에서 돌아와 다시 등록해도 처음 값을 쓴다. 문서만 바꾼 검사는 30분을 뺀 값이다. 같으면 pid 가 작은 쪽이 먼저다
   ticket: number
