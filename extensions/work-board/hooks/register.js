@@ -61,8 +61,8 @@ export { openPrRowTexts, parseStep, stepBody, stepProgress, stepRows, waitReason
 //          루프가 그 세션에 고치라고 보낸 기록(problems)으로 실패한 PR 이 고치는 중인지 막혔는지를 가린다(fixState).
 //   3-2. 승인 대기: 훅의 파일 API 로 읽고 orch 가 해석한 열린 대기. 「승인 대기」 상자와 상태 줄의 「승인 n」 을 그리고,
 //        사람이 「승인」, 「고쳐 달라」 를 누르면 bin/approvals.ts press 를 불러 orch 에 기록과 신호를 맡긴다.
-//   3-3. 상태 맞춤: orch 의 새로 고침 회차가 남긴 요약 파일(store/board/refresh-summary.json). 단축키 줄 위의 결과 줄이 이것만 읽어 한 시간 회차의 결과도 보인다.
-//        「끝난 업무 맞추기」(u)는 bin/refresh.ts 로 회차를 바로 돌린다. 글은 refresh-line.js 가 갖는다.
+//   3-3. 상태 동기화: orch 의 새로 고침 회차가 남긴 요약 파일(store/board/refresh-summary.json). 단축키 줄 위의 결과 줄이 이것만 읽어 한 시간 회차의 결과도 보인다.
+//        「업무 상태 동기화」(u)는 bin/refresh.ts 로 회차를 바로 돌린다. 글은 refresh-line.js 가 갖는다.
 //   4. 플러그인 버전: 이 mod 가 실린 설치본($.plugin.root)과 원격 main 의 커밋, plugin.json version 을 비교한다.
 // 색은 상자마다 하나다. 진행 중 노랑, 대기 하늘색, 완료 초록, 클라우드 자주색이고 진행 막대는 그 상자의 색이다. 링크는 하늘색, PR 꼬리표는 자주색이다.
 // 상태의 빨강은 아무도 고치지 않는 실패와 충돌, 막힘, 끊기거나 멈춘 worker 에만 쓴다. 고치는 중은 노랑이고 멈춘 클라우드 작업의 검사는 흐리다.
@@ -2323,7 +2323,7 @@ async function runRefresh($) {
   return answer
 }
 
-// 「끝난 업무 맞추기」. 입력란과 모델을 거치지 않는다. 도는 동안 다시 누르면 무시한다
+// 「업무 상태 동기화」. 입력란과 모델을 거치지 않는다. 도는 동안 다시 누르면 무시한다
 async function refreshNow($) {
   if (refreshing) return
   refreshing = true
@@ -3724,7 +3724,7 @@ export function register(on) {
             }),
             Button({
               key: "refresh-now",
-              label: refreshing ? "맞추는 중" : "끝난 업무 맞추기",
+              label: refreshing ? "동기화 중" : "업무 상태 동기화",
               hotkey: "u",
               plain: true,
               onPress: () => {

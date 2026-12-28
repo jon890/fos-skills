@@ -1,4 +1,4 @@
-// 보드 창의 「끝난 업무 맞추기」(u)를 누른 뒤의 단추, 결과 줄, 알림을 본다. 회차를 돌리는 bin/refresh.ts 의 답은 가짜다.
+// 보드 창의 「업무 상태 동기화」(u)를 누른 뒤의 단추, 결과 줄, 알림을 본다. 회차를 돌리는 bin/refresh.ts 의 답은 가짜다.
 // 스펙: docs/features/board/board-refresh/spec.md REQ10
 //
 // 실행: node --test extensions/work-board/tests/refresh-pane.spec.ts
@@ -56,10 +56,10 @@ test("누르지 않아도 한 시간 회차의 결과가 단축키 줄 바로 �
   const keys = tree.props.children.map((one: { props?: { key?: string } }) => one?.props?.key)
   assert.deepEqual(keys.slice(-2), ["refresh-line", "shortcut-row"])
   assert.equal(byKey(tree, "refresh-line")!.props.dimColor, true)
-  assert.equal(await b.line(), `상태 맞춤 ${clock(ago(60))} · 이슈 3개 닫음 · 확인할 것 2개`)
+  assert.equal(await b.line(), `상태 동기화 ${clock(ago(60))} · 이슈 3개 닫음 · 확인할 것 2개`)
   b.save(summary({ round: "next", at: ago(1) }))
   await b.tick()
-  assert.equal(await b.line(), `상태 맞춤 ${clock(ago(1))} · 맞출 것이 없어요`)
+  assert.equal(await b.line(), `상태 동기화 ${clock(ago(1))} · 바꿀 것이 없어요`)
   assert.deepEqual(b.toasts, [])
 })
 
@@ -74,24 +74,24 @@ test("u 를 누르면 입력란에 글을 채우지 않고 90초 제한으로 �
   assert.equal(byKey(await b.pane.render(), "refresh-now")!.props.hotkey, "u")
   await b.press()
   assert.deepEqual(b.toasts, ["이슈 3개를 닫았어요 · 확인할 것 2개"])
-  assert.equal(await b.line(), `상태 맞춤 ${clock(ago(0))} · 이슈 3개 닫음 · 확인할 것 2개`)
-  assert.equal(await b.label(), "끝난 업무 맞추기")
+  assert.equal(await b.line(), `상태 동기화 ${clock(ago(0))} · 이슈 3개 닫음 · 확인할 것 2개`)
+  assert.equal(await b.label(), "업무 상태 동기화")
   assert.deepEqual(b.pane.state.filled, [])
   const [{ argv, init }] = b.calls()
   assert.deepEqual(argv.slice(-2), ["--repo", "/repo"])
   assert.equal(init?.timeoutMs, 90_000)
 })
 
-test("도는 동안 단추는 맞추는 중이고, 두 번 눌러도 회차는 한 번만 돈다. 끝나면 다시 누를 수 있다", async () => {
+test("도는 동안 단추는 동기화 중이고, 두 번 눌러도 회차는 한 번만 돈다. 끝나면 다시 누를 수 있다", async () => {
   let finish: (reply: Reply) => void = () => {}
   const b = await board({ reply: () => new Promise<Reply>((done) => (finish = done)) })
   await b.press()
-  assert.equal(await b.label(), "맞추는 중")
+  assert.equal(await b.label(), "동기화 중")
   await b.press()
   assert.equal(b.calls().length, 1)
   finish(answer(true, summary({ round: "mine" })))
   await b.pane.flush()
-  assert.equal(await b.label(), "끝난 업무 맞추기")
+  assert.equal(await b.label(), "업무 상태 동기화")
   await b.press()
   assert.equal(b.calls().length, 2)
 })
@@ -106,7 +106,7 @@ test("한 시간 회차나 다른 창과 겹치면 앞 회차의 결과를 보�
   })
   await b.press()
   assert.deepEqual(b.toasts, ["PR 2개를 대조하는 중이에요 · 확인할 것 1개"])
-  assert.equal(await b.line(), `상태 맞춤 ${clock(ago(0))} · PR 2개 대조 중 · 확인할 것 1개`)
+  assert.equal(await b.line(), `상태 동기화 ${clock(ago(0))} · PR 2개 대조 중 · 확인할 것 1개`)
   b.save(summary({ round: "answer", at: ago(0), answers: ["hourly"], closed: 2 }))
   await b.tick()
   assert.equal(b.toasts.length, 1)
@@ -146,7 +146,7 @@ test("두 번 돌린 뒤 앞 회차의 대조가 끝나도 알린다", async () 
   await b.press()
   b.save(summary({ round: "a1", at: ago(0), answers: ["mine1"] }))
   await b.tick()
-  assert.deepEqual(b.toasts.slice(2), ["맞출 것이 없어요"])
+  assert.deepEqual(b.toasts.slice(2), ["바꿀 것이 없어요"])
 })
 
 test("돌다가 실패한 회차는 이유를 알림과 줄에 보이고, 줄에 마지막 성공을 남긴다", async () => {
@@ -158,24 +158,24 @@ test("돌다가 실패한 회차는 이유를 알림과 줄에 보이고, 줄에
     },
   })
   await b.press()
-  assert.deepEqual(b.toasts, ["맞추지 못함: GitHub 조회 한도가 모자람"])
-  assert.equal(await b.line(), `맞추지 못함: GitHub 조회 한도가 모자람 · 마지막 성공 ${clock(ago(60))}`)
+  assert.deepEqual(b.toasts, ["동기화하지 못함: GitHub 조회 한도가 모자람"])
+  assert.equal(await b.line(), `동기화하지 못함: GitHub 조회 한도가 모자람 · 마지막 성공 ${clock(ago(60))}`)
 })
 
-test("worker 의 창에서 누르거나 메인을 확인하지 못하면 맞추지 못한 이유를 보이고, 다음 회차가 끝나면 그 결과로 바뀐다", async () => {
+test("worker 의 창에서 누르거나 메인을 확인하지 못하면 동기화하지 못한 이유를 보이고, 다음 회차가 끝나면 그 결과로 바뀐다", async () => {
   for (const [worker, reason] of [
     [true, "worker 는 새로 고침을 부르지 않는다"],
     [false, "메인 세션인지 확인하지 못했다: 목록을 읽지 못했다"],
   ] as const) {
     const b = await board({ worker, reply: () => answer(false, null, reason) })
     await b.press()
-    assert.deepEqual(b.toasts, ["맞추지 못함: " + reason])
-    assert.equal(await b.line(), `맞추지 못함: ${reason} · 마지막 성공 ${clock(ago(60))}`)
-    assert.equal(await b.label(), "끝난 업무 맞추기")
+    assert.deepEqual(b.toasts, ["동기화하지 못함: " + reason])
+    assert.equal(await b.line(), `동기화하지 못함: ${reason} · 마지막 성공 ${clock(ago(60))}`)
+    assert.equal(await b.label(), "업무 상태 동기화")
     if (worker) continue
     b.save(summary({ round: "next", at: new Date(NOW + 60_000).toISOString() }))
     await b.tick()
-    assert.match(await b.line(), /^상태 맞춤 .* · 맞출 것이 없어요$/)
+    assert.match(await b.line(), /^상태 동기화 .* · 바꿀 것이 없어요$/)
   }
 })
 
@@ -189,9 +189,9 @@ test("90초를 넘기거나, 명령이 실패하거나, 답을 읽을 수 없으
   ] as [Reply, string][]) {
     const b = await board({ reply: () => reply })
     await b.press()
-    assert.deepEqual(b.toasts, ["맞추지 못함: " + reason])
-    assert.equal(await b.line(), `맞추지 못함: ${reason} · 마지막 성공 ${clock(ago(60))}`)
-    assert.equal(await b.label(), "끝난 업무 맞추기")
+    assert.deepEqual(b.toasts, ["동기화하지 못함: " + reason])
+    assert.equal(await b.line(), `동기화하지 못함: ${reason} · 마지막 성공 ${clock(ago(60))}`)
+    assert.equal(await b.label(), "업무 상태 동기화")
   }
 })
 
@@ -204,13 +204,13 @@ test("회차는 끝났지만 보드 항목을 고치지 못했으면 실패로 �
     },
   })
   await b.press()
-  assert.deepEqual(b.toasts, ["맞추지 못함: 보드 항목 1개를 고치지 못했다 · 이슈 1개를 닫았어요"])
-  assert.equal(await b.line(), `맞추지 못함: 보드 항목 1개를 고치지 못했다 · 이슈 1개 닫음 · 마지막 성공 ${clock(ago(60))}`)
+  assert.deepEqual(b.toasts, ["동기화하지 못함: 보드 항목 1개를 고치지 못했다 · 이슈 1개를 닫았어요"])
+  assert.equal(await b.line(), `동기화하지 못함: 보드 항목 1개를 고치지 못했다 · 이슈 1개 닫음 · 마지막 성공 ${clock(ago(60))}`)
 })
 
 test("요약 파일이 없거나 깨졌거나 형식이 틀리면 성공이나 0개로 보이지 않고 그렇다고 보인다", async () => {
-  assert.equal(await (await board({ stored: null })).line(), "상태 맞춤 기록이 아직 없어요")
+  assert.equal(await (await board({ stored: null })).line(), "상태 동기화 기록이 아직 없어요")
   for (const stored of ["{깨짐", "", summary({ closed: "3" }), summary({ at: "어제" })]) {
-    assert.equal(await (await board({ stored })).line(), "상태 맞춤 기록을 읽지 못했어요: 요약의 형식이 틀렸어요")
+    assert.equal(await (await board({ stored })).line(), "상태 동기화 기록을 읽지 못했어요: 요약의 형식이 틀렸어요")
   }
 })

@@ -1,4 +1,4 @@
-// 「끝난 업무 맞추기」(u)의 결과 줄과 알림의 글. 문구는 docs/features/board/board-refresh/spec.md 의 REQ10 표가 정한다.
+// 「업무 상태 동기화」(u)의 결과 줄과 알림의 글. 문구는 docs/features/board/board-refresh/spec.md 의 REQ10 표가 정한다.
 // 요약의 형식은 skills/orch/scripts/lib/board/refresh-summary.schema.ts 다. 요약에 없는 실패는 창이 failure 로 준다:
 //   { reason, at(ms), changed(그 회차가 바꾼 것이 든 요약이나 null), success(그 앞의 마지막 성공. ISO) }
 
@@ -28,7 +28,7 @@ function timeText(iso, now) {
 const changedText = ({ closed, checked }) => (closed > 0 ? ["이슈 " + closed + "개 닫음"] : checked > 0 ? ["조건 " + checked + "개 체크"] : [])
 
 const failedLine = (reason, changed, success, now) =>
-  ["맞추지 못함: " + short(reason), ...(changed ? changedText(changed) : []), ...(success ? ["마지막 성공 " + timeText(success, now)] : [])].join(" · ")
+  ["동기화하지 못함: " + short(reason), ...(changed ? changedText(changed) : []), ...(success ? ["마지막 성공 " + timeText(success, now)] : [])].join(" · ")
 
 // 단축키 줄 위의 한 줄. view 는 boardSummaryReader 의 답이고, 아직 읽지 않았으면 null 이다. 그릴 것이 없으면 빈 글이다.
 // failure 뒤에 끝난 회차가 있으면 그 결과를 보인다
@@ -36,16 +36,16 @@ export function refreshLine(view, failure, now) {
   const summary = view?.summary
   if (failure && !(summary && Date.parse(summary.at) > failure.at)) return failedLine(failure.reason, failure.changed, failure.success ?? summary?.success, now)
   if (!view) return ""
-  if (view.missing) return "상태 맞춤 기록이 아직 없어요"
-  if (!summary) return "상태 맞춤 기록을 읽지 못했어요: " + short(view.error)
+  if (view.missing) return "상태 동기화 기록이 아직 없어요"
+  if (!summary) return "상태 동기화 기록을 읽지 못했어요: " + short(view.error)
   if (summary.error) return failedLine(summary.error, summary, summary.success, now)
   const found = [...changedText(summary), ...(summary.comparing > 0 ? ["PR " + summary.comparing + "개 대조 중"] : []), ...(summary.confirm > 0 ? ["확인할 것 " + summary.confirm + "개"] : [])]
-  return ["상태 맞춤 " + timeText(summary.at, now), ...(found.length ? found : ["맞출 것이 없어요"])].join(" · ")
+  return ["상태 동기화 " + timeText(summary.at, now), ...(found.length ? found : ["바꿀 것이 없어요"])].join(" · ")
 }
 
 const changedToast = ({ closed, checked }) => (closed > 0 ? ["이슈 " + closed + "개를 닫았어요"] : checked > 0 ? ["조건 " + checked + "개에 체크했어요"] : [])
 
-export const failedToast = (reason, changed) => ["맞추지 못함: " + oneLine(reason), ...(changed ? changedToast(changed) : [])].join(" · ")
+export const failedToast = (reason, changed) => ["동기화하지 못함: " + oneLine(reason), ...(changed ? changedToast(changed) : [])].join(" · ")
 
 // 회차나 대조가 끝났을 때의 알림
 export function refreshToast(summary) {
@@ -55,7 +55,7 @@ export function refreshToast(summary) {
     ...(summary.comparing > 0 ? ["PR " + summary.comparing + "개를 대조하는 중이에요"] : []),
     ...(summary.confirm > 0 ? ["확인할 것 " + summary.confirm + "개"] : []),
   ]
-  return found.length ? found.join(" · ") : "맞출 것이 없어요"
+  return found.length ? found.join(" · ") : "바꿀 것이 없어요"
 }
 
 // 요약이 이 창에서 누른 회차(rounds)의 대조가 끝난 것인가. 메인이 일부만 답해 바꾼 것 없이 대조가 남았으면 아직이다
