@@ -291,6 +291,86 @@ describe("작업 틀", () => {
     assert.equal(result.code, 0, result.stdout)
     assert.ok(result.stdout.includes(`spec-retry-message.md:${line}: 채움: `), result.stdout)
   })
+
+  function goalResult(body: string, extra: string[] = []) {
+    const file = write(join(specs, "spec-measurable-goal.md"), body)
+    const result = run(["--repo", repo, "--json", ...extra.map((part) => (part === "FILE" ? file : part)), file])
+    return { code: result.code, goals: (JSON.parse(result.stdout).findings as ReturnType<typeof lintSpecs>).filter(({ kind }) => kind === "목표와 채점") }
+  }
+
+  function measuredTask(section = ""): string {
+    return filled()
+      .replace(/^## 목표와 채점\n[\s\S]*?(?=^## 할 일\n)/m, section)
+      .replace(/(## 할 일\n\n- ).*/, "$1정확도를 높인다.")
+  }
+
+  test("제목이나 할 일에서 속도·용량·비용·정확도를 개선하는 작업은 목표 절을 안내하고 통과한다", () => {
+    const tasks = [
+      "테스트 속도를 높인다",
+      "응답 시간을 단축한다",
+      "디스크 용량을 줄인다",
+      "검색 정확도를 올린다",
+      "전체 테스트가 도는 시간을 줄인다",
+      "CI 시간을 5분에서 3분으로 줄인다",
+      "느린 테스트 파일을 빠르게 한다",
+      "오래 걸리는 정리 명령을 1분 안에 끝나게 한다",
+      "메인 세션의 토큰 사용량을 줄인다",
+      "이미지 크기를 줄인다",
+      "상주 루프의 CPU 사용을 낮춘다",
+      "GitHub 조회 횟수를 줄인다",
+      "처리속도를 개선한다",
+      "응답시간을 단축한다",
+      "실행 비용을 30% 줄인다",
+    ]
+    for (const task of tasks) {
+      const title = `# ${task}`
+      const item = `- ${task}.`
+      for (const [body, line] of [
+        [measuredTask().replace(/^# .*/m, title).replace("- 정확도를 높인다.", "- 코드를 고친다."), title],
+        [measuredTask().replace("- 정확도를 높인다.", item), item],
+      ]) {
+        const { code, goals } = goalResult(body)
+        assert.equal(code, 0, line)
+        assert.equal(goals.length, 1, line)
+        assert.equal(goals[0].line, body.split("\n").indexOf(line) + 1, line)
+        assert.equal(goals[0].blocking, false, line)
+      }
+    }
+  })
+
+  test("빈 항목과 남겨 둔 자리표시의 이름을 한 줄에 알려 주고 검사는 통과한다", () => {
+    const body = measuredTask("## 목표와 채점\n\n- 100ms에서 50ms\n- 재는 명령:\n- 기존 응답 형식 유지\n- {{채울 것: 멈출 때의 시간 한도나 시도 횟수}}\n\n")
+    const { code, goals } = goalResult(body)
+    assert.equal(code, 0)
+    assert.equal(goals.length, 1)
+    const [goal] = goals
+    assert.equal(goal.line, body.split("\n").indexOf("## 목표와 채점") + 1)
+    assert.match(renderFinding(goal), /재는 명령, 멈출 때의 시간 한도나 시도 횟수$/)
+  })
+
+  test("완성된 목표 절을 읽고 배경이나 주석과 코드 예시의 개선 문장은 건너뛴다", () => {
+    const complete = "## 목표와 채점\n\n- 100ms에서 50ms\n- `npm run bench`\n- 기존 응답 유지\n- 30분\n\n"
+    assert.deepEqual(goalResult(measuredTask(complete)).goals, [])
+    const example = measuredTask().replace(/- 정확도를 높인다\./, "<!-- 정확도를 높인다. -->\n\n~~~\n## 목표와 채점\n정확도를 높인다.\n~~~\n\n- 비용을 표시한다.")
+    assert.deepEqual(goalResult(example.replace("## 배경", "## 배경\n\n- 실행 비용을 줄인다.").replace("- 비용을 표시한다.", "- 가속도를 높인다.")).goals, [])
+    assert.deepEqual(goalResult(example.replace("- 비용을 표시한다.", "- 비용을 표시한다. 중복 문구를 줄인다.")).goals, [])
+    assert.deepEqual(goalResult(example.replace("- 비용을 표시한다.", "- 사용량을 줄인 것이 없어도 다음 느린 틱에서 상태를 읽는다.")).goals, [])
+    assert.equal(goalResult(example.replace("- 비용을 표시한다.", "- 비용을 줄인다.")).goals.length, 1)
+  })
+
+  test("리뷰·검증·PR 마무리·활성 작업·옛 줄 형식에는 목표 절 경고를 내지 않는다", () => {
+    const body = measuredTask()
+    for (const kind of ["review", "verify", "pr"]) {
+      const other = body.replace("kind: work", `kind: ${kind}\npr: 123`)
+      assert.equal(readSpecFrontmatter(other).format, "frontmatter")
+      assert.deepEqual(goalResult(other).goals, [], kind)
+    }
+    const blindReview = body.replace(/row: .*/, "row: review")
+    assert.equal(readSpecFrontmatter(blindReview).format, "frontmatter")
+    assert.deepEqual(goalResult(blindReview).goals, [])
+    assert.deepEqual(goalResult(body, ["--active", "FILE"]).goals, [])
+    assert.deepEqual(goalResult(body.replace(/^---\n[\s\S]+?\n---\n/, "- 브랜치: `feat/retry`\n")).goals, [])
+  })
 })
 
 test("계획의 변경 파일 중 담당 범위 밖에 있는 신규 파일만 경고한다", () => {

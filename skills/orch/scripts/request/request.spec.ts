@@ -2408,7 +2408,8 @@ test("PR 이 있고 배포나 릴리스 단계가 열려 있으면 같은 요청
 
 for (const [name, line, reason, pr] of [
   ["열린 PR 이 둘이면", "PR #12 반영 뒤 문서 고치기", /합치지 않았다: 끝나지 않은 PR 이 둘 이상이다/, "12, 13"],
-  ["다른 할 일에도 PR 번호가 적혀 있으면", "PR #12 반영 뒤 문서 고치기", /합치지 않았다: PR #12 머지로 함께 끝나는 단계가 있다: 3\. PR #12 반영/],
+  ["다른 단계도 같은 PR 머지로 끝나면", "PR #12 머지", /합치지 않았다: PR #12 머지로 함께 끝나는 단계가 있다: 3\. PR #12 머지/],
+  ["다른 할 일이 PR 번호만 언급하면", "PR #12 반영 뒤 문서 고치기", null],
   ["다른 할 일이 PR 과 상관없으면", "문서 고치기", null],
 ] as [string, string, RegExp | null, string?][]) {
   test(`같은 요청을 기다리는 항목의 ${name} 아침 정리가 ${reason ? "합치지 않고 이유를 알린다" : "합친다"}`, async () => {
@@ -2418,6 +2419,11 @@ for (const [name, line, reason, pr] of [
     const text = await tidySender(new MemoryGitHub({ prs: { "12": facts, "13": facts } } as never))
     if (reason) assert.match(text, reason)
     assert.equal(board(sender).length, reason ? 2 : 1, text)
+    if (!reason)
+      assert.ok(
+        board(sender)[0].details.some((step: Json) => String(step.text).includes(line) && !step.done),
+        text,
+      )
   })
 }
 
@@ -2481,7 +2487,8 @@ const proposePair = async (items: string[], gh?: MemoryGitHub) => {
 }
 
 for (const [name, last, code] of [
-  ["머지할 때 다른 할 일까지 끝나게 되면 제안하지 않고 이유를 알린다", "PR #5 반영 뒤 문서 고치기", 1],
+  ["머지할 때 다른 단계까지 함께 끝나면 제안하지 않고 이유를 알린다", "PR #5 머지", 1],
+  ["후속 작업이 언급만 하면 합치기를 제안한다", "PR #5 반영 뒤 문서 고치기", 0],
   ["머지 단계에만 PR 이 적혀 있으면 제안한다", "문서 고치기", 0],
 ] as [string, string, number][]) {
   test(`답을 기다리는 항목의 PR 을 ${name}`, async () => {
@@ -2492,7 +2499,8 @@ for (const [name, last, code] of [
     await tidySender(gh)
     const done = await proposePair(["work", "req-receiver-1"], gh)
     assert.equal(done.code, code, done.stdout + done.stderr)
-    if (code) assert.match(done.stdout, /PR #5 머지로 함께 끝나는 단계가 있다: 3\. PR #5 반영 뒤 문서 고치기/)
+    if (code) assert.match(done.stdout, /PR #5 머지로 함께 끝나는 단계가 있다: 3\. PR #5 머지/)
+    else assert.match(done.stdout, /BOARD-TIDY-PROPOSE 1/)
   })
 }
 

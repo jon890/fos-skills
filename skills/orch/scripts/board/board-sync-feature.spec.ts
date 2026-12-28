@@ -198,7 +198,7 @@ test("기능 단계를 확인하지 못한 항목만 건너뛰고 경고를 낸 
   assert.deepEqual(got.board.b, broken)
 })
 
-test("중간 구현 PR 은 검증까지 끝내고 다음 구현 차수를 준비한다", async () => {
+test("중간 구현 PR 은 자기 차수만 끝내고 verify 를 남긴 채 다음 구현 차수를 준비한다", async () => {
   states["77"] = "MERGED"
   const wait = step("1. [wait: 보류] 수동 확인", false)
   const manual = step("2. 사용자가 확인", false)
@@ -214,7 +214,7 @@ test("중간 구현 PR 은 검증까지 끝내고 다음 구현 차수를 준비
   ])
   assert.equal(got.code, 0, got.result.stderr)
   assert.equal(got.board.a.status, "doing")
-  assert.deepEqual(got.board.a.details, [wait, manual, step("3. 기능 implementation 1/2", true), step("4. 기능 verify", true), step("5. [auto] 기능 implementation 2/2 (앞 사건: #77 merge)", false)])
+  assert.deepEqual(got.board.a.details, [wait, manual, step("3. 기능 implementation 1/2", true), step("4. 기능 verify", false), step("5. [auto] 기능 implementation 2/2 (앞 사건: #77 merge)", false)])
 })
 
 test("기능의 마지막 PR 머지만 항목을 완료한다", async () => {

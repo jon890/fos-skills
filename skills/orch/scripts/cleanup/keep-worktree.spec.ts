@@ -12,6 +12,10 @@ import { KEEP_FILE, lockNow, readKeep, recordKeep, replaceKeep } from "../lib/cl
 import { lockText } from "../lib/cleanup/keep-until.ts"
 import { tryTake } from "../lib/owner-lock.ts"
 import { orphanGit, type OrphanGit } from "../../tests/fixtures/orphan-git.ts"
+import { MemoryGitHub } from "../../tests/fixtures/github-memory-model.ts"
+import { callMain } from "../../tests/fixtures/in-process.ts"
+import { withGitHub } from "../lib/github/port.ts"
+import { readRemoteKeep } from "../lib/cleanup/remote-keep.ts"
 
 const KEEP = fileURLToPath(new URL("./keep-worktree.ts", import.meta.url))
 let world: OrphanGit
@@ -24,6 +28,58 @@ const keep = (...args: string[]) => callIn(KEEP, ["--repo", fx.repo, ...args])
 
 // 먼 날의 조건
 const LATER = ["--until", "2999-01-02 03:04"]
+
+describe("닫힌 PR 의 원격 브랜치 남김 표시 명령", () => {
+  function githubPr(body: string): MemoryGitHub {
+    const closed = { state: "CLOSED", title: "원래 제목", body, headRefName: "feat-kept", headRefOid: "a".repeat(40), isCrossRepository: false, url: "https://github.example/o/r/pull/7" }
+    return new MemoryGitHub({ prs: { "7": closed, "11": { state: "OPEN" }, "12": { state: "MERGED" } } })
+  }
+
+  function runKeep(port: MemoryGitHub, ...args: string[]) {
+    return inWorld(() => withGitHub(port, () => callMain(KEEP, ["--repo", fx.repo, ...args], { env: fx.env, cwd: fx.repo })))
+  }
+
+  function bodyOf(port: MemoryGitHub): string {
+    const result = port.pulls.viewJson(7, "body")
+    assert.ok(result.ok)
+    return String(result.value.body)
+  }
+
+  test("여러 PR 이 머지될 때까지 표시하고, 표시만 풀어 원래 본문과 제목을 되돌린다", async () => {
+    const original = "원래 본문\n\n"
+    const port = githubPr(original)
+    const marked = await runKeep(port, "--pr", "7", "--reason", "후속 작업 --> 확인", "--until", "PR #11 머지, #12 merge")
+    assert.equal(marked.status, 0, marked.stderr)
+    const body = bodyOf(port)
+    assert.ok(body.startsWith(original))
+    assert.equal(body.match(/orch-keep-branch/g)?.length, 1)
+    assert.deepEqual(readRemoteKeep(body)?.mark, { reason: "후속 작업 --> 확인", until: { prs: [11, 12] } })
+    const edit = port.calls.find((call) => call.method === "pulls.edit")
+    assert.ok(edit)
+    assert.deepEqual(edit.args[2], { body })
+    assert.equal((await runKeep(port, "--pr", "7", "--reason", "직접 확인", "--forever")).status, 0)
+    assert.deepEqual(readRemoteKeep(bodyOf(port))?.mark, { reason: "직접 확인", until: { forever: true } })
+    assert.equal((await runKeep(port, "--release-pr", "7")).status, 0)
+    assert.equal(bodyOf(port), original)
+    const after = port.pulls.viewJson(7, "title")
+    assert.equal(after.ok && after.value.title, "원래 제목")
+  })
+
+  test("확인 사이 다른 곳에서 PR 본문을 수정했으면 그 본문을 덮지 않는다", async (t) => {
+    const port = githubPr("처음 본 본문")
+    const read = port.pulls.viewJson.bind(port.pulls)
+    let seen = 0
+    t.mock.method(port.pulls, "viewJson", (...args: Parameters<typeof read>) => {
+      const got = read(...args)
+      if (got.ok && args[0] === 7 && ++seen === 2) return { ...got, value: { ...got.value, body: "다른 곳에서 덧붙인 본문" } }
+      return got
+    })
+    const marked = await runKeep(port, "--pr", "7", "--reason", "다시 볼 것", "--forever")
+    assert.equal(marked.status, 1, marked.stderr)
+    has(marked.stderr, "확인하는 사이 PR 이 바뀌었다")
+    assert.ok(!port.calls.some((call) => call.method === "pulls.edit"))
+  })
+})
 
 const recordFile = (path: string) => join(readFileSync(join(path, ".git"), "utf8").trim().replace("gitdir: ", ""), KEEP_FILE)
 

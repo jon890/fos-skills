@@ -118,6 +118,7 @@
 | `store/notices/questions-seen.json` | worker 의 질문을 코디네이터에게 마지막으로 알린 시각을 적어, 답이 없을 때만 정한 간격으로 다시 알리게 한다. | [`questions-seen.schema.ts`](../skills/orch/scripts/lib/coordinator/questions-seen.schema.ts) |
 | `store/notices/queue-dropped.json` | 머지 큐가 뺀 PR 가운데 루프 로그에 옮기고 `QUEUE-DROPPED` 로 알린 것을 적어 같은 이유를 두 번 알리지 않게 한다. | [`queue-dropped.schema.ts`](../skills/orch/scripts/loop/steps/queue-dropped.schema.ts) |
 | `store/notices/queue-stuck.json` | 상주 루프가 `QUEUE-STUCK` 으로 이미 알린 멈춘 머지 큐를 적어 같은 멈춤을 두 번 알리지 않게 한다. | [`queue-stuck.schema.ts`](../skills/orch/scripts/loop/steps/queue-stuck.schema.ts) |
+| `store/notices/remote-branches-notified.json` | 오래 남은 원격 브랜치에서 마지막으로 알린 끝 커밋을 이름별로 적는다. | [`remote-branches-notified.schema.ts`](../skills/orch/scripts/lib/cleanup/remote-branches-notified.schema.ts) |
 | `store/notices/stuck-prs.json` | 상주 루프가 `STUCK-PRS` 로 이미 알린 멈춘 PR 을 적어 루프가 다시 떠도 같은 PR 을 같은 이유로 다시 알리지 않게 한다. | [`stuck-prs.schema.ts`](../skills/orch/scripts/core/stuck-prs.schema.ts) |
 | `store/notices/takeover-notice.json` | 메인을 넘겨받은 뒤 옛 Run 에 남은 worker 를 `OLD-RUN-WORKER` 로 마지막으로 알린 내용의 지문을 적어 같은 목록을 두 번 알리지 않게 한다. | [`takeover-notice.schema.ts`](../skills/orch/scripts/loop/takeover-notice.schema.ts) |
 | `store/notices/test-times-notified.json` | 테스트 시간 기록이 CI 를 마지막으로 조회한 시각과 알림을 보낸 시각, 아직 보내지 못한 알림을 적는다. | [`test-times-notified.schema.ts`](../skills/orch/scripts/lib/records/test-times-notified.schema.ts) |
@@ -179,6 +180,7 @@
 | `store/records/limit-stops.jsonl` | 상주 루프가 사용 한도 알림(`WORKER-LIMITED`)을 낸 dispatch 를 한 줄씩 덧붙인다. | [`limit-stops.schema.ts`](../skills/orch/scripts/loop/steps/limit-stops.schema.ts) |
 | `store/records/local-checks.jsonl` | 무거운 검사 대기열(`orch slot heavy`)이 이 머신에서 돌린 실행을 한 줄씩 덧붙인다. | [`local-checks.schema.ts`](../skills/orch/scripts/slot/local-checks.schema.ts) |
 | `store/records/orphan-history.jsonl` | 주인 없는 워크트리와 브랜치 가운데 지운 것과, 지울 예정이었다가 주인이 생기거나 내용이 바뀐 것, 조건이 차서 남김 표시를 푼 것을 한 줄씩 덧붙인다. | [`orphan-history.schema.ts`](../skills/orch/scripts/lib/cleanup/orphan-history.schema.ts) |
+| `store/records/remote-branches-history.jsonl` | 삭제한 원격 브랜치의 이름과 끝 커밋, 복원 명령을 한 줄씩 덧붙인다. | [`remote-branches-history.schema.ts`](../skills/orch/scripts/lib/cleanup/remote-branches-history.schema.ts) |
 | `store/records/remote-runs.jsonl` | 무거운 검사를 원격 호스트로 보낸 시도를 한 줄씩 덧붙인다. | [`remote-runs.schema.ts`](../skills/orch/scripts/slot/remote-runs.schema.ts) |
 | `store/records/routing-closed.json` | 처리 기록 훑기가 실행과 브랜치마다 읽은 닫힌 PR 목록을 기억한다. | [`routing-closed.schema.ts`](../skills/orch/scripts/lib/usage/routing-closed.schema.ts) |
 | `store/records/routing-corrections.json` | 한 번 읽은 후속 PR 의 수정이나 되돌림 커밋 글을 PR 번호마다 적어 다시 읽지 않게 한다. | [`routing-corrections.schema.ts`](../skills/orch/scripts/lib/usage/routing-corrections.schema.ts) |
@@ -219,7 +221,7 @@
 | `~/.cache/orch/cloud/repos/<소유자>__<저장소>/` | 클라우드 세션을 시작하고 도는 세션에 글을 보낼 때 claude 를 부르는 저장소 복사본이다. | [`cloud-repos.schema.ts`](../skills/orch/scripts/lib/cloud/cloud-repos.schema.ts) |
 | `~/.cache/orch/codex-cap.json` | 마지막으로 읽은 Codex 주간 사용량과, 설정 상한(`limits.codex_weekly`)을 두고 보낸 알림을 적어 이 컴퓨터의 루프와 명령이 함께 쓴다. | [`codex-cap.schema.ts`](../skills/orch/scripts/lib/accounts/codex-cap.schema.ts) |
 | `~/.cache/orch/codex-latest.json` | `orch doctor` 가 GitHub 에서 읽은 Codex CLI 최신 버전을 적어 스킬을 열 때마다 네트워크를 부르지 않게 한다. | [`codex-latest.schema.ts`](../skills/orch/scripts/doctor/codex-latest.schema.ts) |
-| `~/.cache/orch/disk-notice.json` | 디스크 여유가 기준 아래라고 마지막으로 알린 시각을 적어 24시간 안에 다시 알리지 않게 한다. | [`disk-notice.schema.ts`](../skills/orch/scripts/loop/steps/disk-notice.schema.ts) |
+| `~/.cache/orch/disk-notice.json` | 디스크 알림을 보낸 시각과 컨테이너 디스크 회수 상태를 머신 공용으로 기록한다. | [`disk-notice.schema.ts`](../skills/orch/scripts/loop/steps/disk-notice.schema.ts) |
 | `~/.cache/orch/distribute/ledger.json` | 이 맥이 다른 인스턴스로 넘겨 두고 끝나지 않은 기능을 적어 인스턴스마다의 상한을 모든 저장소가 함께 센다. | [`handoff-ledger.schema.ts`](../skills/orch/scripts/lib/distribution/handoff-ledger.schema.ts) |
 | `~/.cache/orch/distribute/lock` | 넘김 장부를 한 번에 한 프로세스만 고치게 하는 잠금이다. | [`handoff-ledger-lock.schema.ts`](../skills/orch/scripts/lib/distribution/handoff-ledger-lock.schema.ts) |
 | `~/.cache/orch/github/budget-headers.json` | 실제 조회의 응답 헤더로 읽은 남은 GitHub 한도를 이 머신의 orch 프로세스가 5분 동안 나눠 쓰게 한다. | [`gh-budget-headers.schema.ts`](../skills/orch/scripts/lib/github/gh-budget-headers.schema.ts) |
@@ -255,7 +257,7 @@
 | `~/.cache/orch/worker-launch/allowance.json` | 이 맥이 worker 수를 마지막으로 늘린 시각과 그때의 수다. | [`worker-launch-allowance.schema.ts`](../skills/orch/scripts/lib/machine/worker-launch-allowance.schema.ts) |
 | `~/.cache/orch/worker-launch/launch.lock` | 모든 저장소가 worker 를 띄울 자리를 한 번에 하나씩 확인하게 하는 잠금이다. | [`worker-launch-lock.schema.ts`](../skills/orch/scripts/lib/machine/worker-launch-lock.schema.ts) |
 | `~/.cache/orch/worker-launch/start-<uuid>.json` | 띄우는 중이라 Orca 목록에 아직 없는 worker 의 자리 예약이다. | [`worker-launch-start.schema.ts`](../skills/orch/scripts/lib/machine/worker-launch-start.schema.ts) |
-| `~/.cache/orch/worker-launch/waiting/<저장소 해시>.json` | 이 저장소에서 worker 띄우기 차례를 아직 못 받은 가장 이른 요청이다. | [`launch-turn.schema.ts`](../skills/orch/scripts/lib/machine/launch-turn.schema.ts) |
+| `~/.cache/orch/worker-launch/waiting/<저장소 해시>.json` | worker 띄우기 차례를 아직 못 받은 가장 이른 요청 또는 대기 저장소를 찾는 기록이다. | [`launch-turn.schema.ts`](../skills/orch/scripts/lib/machine/launch-turn.schema.ts) |
 | `~/.cache/orch/worker-limited.json` | worker 의 사용 한도를 마지막으로 기록한 시각과 Run, 제공자마다의 한도 확인 기록이다. | [`worker-limited.schema.ts`](../skills/orch/scripts/lib/worker/worker-limited.schema.ts) |
 | `~/.cache/orch/worker-lists/<해시>.json` | Run 하나의 worker 목록을 끝까지 읽은 기억이라, 상주 루프의 틱과 살아 있는 worker 만 보는 명령이 끝난 기록을 다시 읽지 않게 한다. | [`worker-lists.schema.ts`](../skills/orch/scripts/lib/worker/worker-lists.schema.ts) |
 | `~/.cache/orch/worker-pauses/<해시>.json` | `orch worker pause` 로 멈춘 worker 의 표시라, 있는 동안 루프가 그 worker 를 다시 움직이지 않는다. | [`pause.schema.ts`](../skills/orch/scripts/lib/worker/pause.schema.ts) |

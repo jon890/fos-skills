@@ -62,7 +62,7 @@ describe("before-launch 와 worker-launched", () => {
       )
   }
 
-  test("핸들러가 없으면 호출 순서가 그대로이고 0 이다", async () => {
+  test("핸들러가 없으면 현재 Run 을 확인한 뒤 정상 순서로 띄우고 0 으로 끝난다", async () => {
     state({ next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
     const r = await launchNew()
     assert.equal(r.code, 0, both(r))
@@ -73,6 +73,7 @@ describe("before-launch 와 worker-launched", () => {
       "orca account list",
       // 워크트리를 만들기 전에 저장소가 Orca 에 등록됐는지 본다
       "orca repo show",
+      "orca orchestration run-current",
       "orca orchestration run-list",
       "orca terminal list",
       "make --repo",

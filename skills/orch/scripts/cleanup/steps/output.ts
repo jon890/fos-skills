@@ -63,6 +63,7 @@ const SWEEP_RULES: [RegExp, (m: RegExpExecArray, ctx: SweepContext) => string | 
   [/^(?:removed|리뷰 워크트리 삭제|검증 워크트리 삭제) (\/.+?|\S+)(?: \((?:#\d+|기록 [^)]*|[^/]*\.md)\))?$/, (m) => `REMOVED ${m[1]}`],
   [/^(?:deleted branch|브랜치 삭제|리뷰 브랜치 삭제|검증 브랜치 삭제) (\S+)/, (m) => `REMOVED branch:${m[1]}`],
   [/^검증 워크트리 기록 정리 (\S+): /, (m) => `REMOVED verify-record:${m[1]}`],
+  [/^원격 브랜치 삭제 (\S+) \([^)]+\) (\S+)\. 복원 명령 (.*)/, (m) => `REMOVED remote:${m[1]} ${m[2]}. 복원 명령 ${m[3]}`],
   [/^원격 브랜치 삭제 (\S+)/, (m) => `REMOVED remote:${m[1]}`],
   [/(?:^|\s)닫음 (\S+)/, (m) => `REMOVED terminal:${m[1]}`],
   [/^dispatch release (\S+)/, (m) => `REMOVED dispatch:${m[1]}`],

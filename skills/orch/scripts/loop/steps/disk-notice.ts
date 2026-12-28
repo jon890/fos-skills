@@ -1,22 +1,17 @@
-// 빠른 틱의 디스크 알림. 홈 폴더 여유(statfs 의 bavail * bsize)가 machine.disk_free_gb 아래이고
-// 마지막 전송 후 24시간이 지났으면 주 Run 에 DISK-LOW 를 바로 보낸다. DIGEST 로 모으지 않는다.
-// 기준 0 이면 알림이 나가지 않는다. 전송에 성공한 뒤에만 disk-notice.json(형식은 disk-notice.schema.ts)의 sent_at 을 쓴다.
-// 주 Run 이 없거나, 디스크를 못 읽거나, 잠금을 못 잡거나, 전송이 실패하면 시각을 바꾸지 않는다.
-// 잠금이나 시각 파일의 입출력 실패는 로그만 남기고 그 틱의 다음 단계는 계속한다.
-// 알림을 보낸 뒤 시각을 쓰지 못하면 다음 틱이 다시 보낸다.
-// 기준 위로 올라도 시각은 지우지 않는다. macOS 가 나중에 비울 수 있다고 표시하는 공간은 더하지 않는다.
+// 홈 폴더 여유가 기준 아래면 먼저 회수를 시작하고, 뒤의 틱에서 다시 재서 알린다.
+// DISK-RECOVERED 는 모아 보내고 DISK-LOW 는 바로 보낸다. 두 알림은 머신 공용 24시간 간격을 쓴다.
 
-import { readFileSync, statfsSync } from "node:fs"
+import { statfsSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
-import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { ConfigError } from "../../core/config.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
 import { machineDir } from "../../lib/machine/machine.ts"
 import { diskFreeGb } from "../../lib/machine/machine-config.ts"
 import { LockTimeout, withFileLock } from "../../../../../modules/file-lock.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
-import { parseDiskNotice, type DiskNotice } from "./disk-notice.schema.ts"
+import type { DiskNotice } from "./disk-notice.schema.ts"
+import { advanceDiskReclaim, readDiskNotice, reclaimUnreported, writeDiskNotice, type ReclaimStatus } from "../disk-reclaim.ts"
 import { log, oneLine } from "./shared.ts"
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -34,36 +29,18 @@ export type DiskNoticeDeps = {
   thresholdGb: number
   nowMs: number
   readNotice: () => DiskNotice | null
-  writeNotice: (sentAt: number) => void
+  writeNotice: (notice: DiskNotice) => void
+  reclaim: (notice: DiskNotice, freeBytes: number, now: number) => ReclaimStatus
   primary: string | null
   repo: string
   sendNotice: (kind: string, pr: null, text: string, run: string, repo: string) => void
   log: (line: string) => void
 }
 
-export type DiskNoticeIo = {
+export type DiskNoticeIo = Omit<DiskNoticeDeps, "thresholdGb" | "nowMs"> & {
   thresholdGb: () => number
   lock: <T>(work: () => T) => T
-  freeBytes: () => number
   nowMs: () => number
-  readNotice: () => DiskNotice | null
-  writeNotice: (sentAt: number) => void
-  primary: string | null
-  repo: string
-  sendNotice: (kind: string, pr: null, text: string, run: string, repo: string) => void
-  log: (line: string) => void
-}
-
-export function readDiskNotice(file: string): DiskNotice | null {
-  try {
-    return parseDiskNotice(JSON.parse(readFileSync(file, "utf8")))
-  } catch {
-    return null
-  }
-}
-
-function writeDiskNotice(file: string, sentAt: number): void {
-  writeFileAtomic(file, JSON.stringify({ sent_at: sentAt } satisfies DiskNotice))
 }
 
 export function notifyDiskLow(deps: DiskNoticeDeps): { sent: boolean } {
@@ -71,6 +48,15 @@ export function notifyDiskLow(deps: DiskNoticeDeps): { sent: boolean } {
     deps.log("DISK-NOTICE-SKIP config")
     return { sent: false }
   }
+  if (deps.thresholdGb === 0) return { sent: false }
+  let notice: DiskNotice
+  try {
+    notice = deps.readNotice() ?? {}
+  } catch {
+    notice = {}
+  }
+  const sentAt = notice.sent_at
+  if (typeof sentAt === "number" && deps.nowMs - sentAt < DAY_MS) return { sent: false }
   let freeBytes: number
   try {
     freeBytes = deps.freeBytes()
@@ -78,29 +64,32 @@ export function notifyDiskLow(deps: DiskNoticeDeps): { sent: boolean } {
     deps.log(`DISK-NOTICE-SKIP statfs ${oneLine(error)}`)
     return { sent: false }
   }
-  if (freeBytes >= deps.thresholdGb * GIB) return { sent: false }
-  let notice: DiskNotice | null = null
-  try {
-    notice = deps.readNotice()
-  } catch {
-    notice = null
-  }
-  const sentAt = notice?.sent_at
-  if (typeof sentAt === "number" && deps.nowMs - sentAt < DAY_MS) return { sent: false }
+  const low = freeBytes < deps.thresholdGb * GIB
+  if (!low && !reclaimUnreported(notice)) return { sent: false }
   if (!deps.primary) {
     deps.log("DISK-NOTICE-SKIP no-run")
     return { sent: false }
   }
-  const gb = Math.floor(freeBytes / GIB)
-  const text = `홈 폴더 디스크 여유가 ${gb}GB로 기준 ${deps.thresholdGb}GB 아래다. machine-cleanup 을 돌린다.`
+  let status: ReclaimStatus
   try {
-    deps.sendNotice("DISK-LOW", null, text, deps.primary, deps.repo)
+    status = deps.reclaim(notice, freeBytes, deps.nowMs)
+  } catch (error) {
+    deps.log(`DISK-NOTICE-FAIL reclaim ${oneLine(error)}`)
+    status = { kind: "result", beforeBytes: freeBytes, result: { outcome: "failed", detail: "회수를 시작하거나 결과를 기록하지 못했다" } }
+  }
+  if (status.kind === "pending") return { sent: false }
+  const gb = (bytes: number) => Math.floor(bytes / GIB)
+  const recovered = !low && status.result.outcome === "done"
+  const change = `홈 폴더 디스크 여유 ${gb(status.beforeBytes)}GB → ${gb(freeBytes)}GB`
+  const text = recovered ? `${change}. 기준 ${deps.thresholdGb}GB를 충족했다.` : `${change} (기준 ${deps.thresholdGb}GB). ${status.result.detail}. ${low ? "machine-cleanup 을 돌린다." : ""}`.trimEnd()
+  try {
+    deps.sendNotice(recovered ? "DISK-RECOVERED" : "DISK-LOW", null, text, deps.primary, deps.repo)
   } catch (error) {
     deps.log(`DISK-NOTICE-FAIL ${oneLine(error)}`)
     return { sent: false }
   }
   try {
-    deps.writeNotice(deps.nowMs)
+    deps.writeNotice({ ...notice, sent_at: deps.nowMs })
   } catch (error) {
     // 알림은 이미 갔다. 시각이 없으면 다음 틱이 다시 보내고, 이 틱의 다음 단계는 계속한다.
     deps.log(`DISK-NOTICE-FAIL write ${oneLine(error)}`)
@@ -121,19 +110,8 @@ export function runDiskNotice(io: DiskNoticeIo): StepResult {
     throw error
   }
   try {
-    io.lock(() => {
-      notifyDiskLow({
-        freeBytes: io.freeBytes,
-        thresholdGb,
-        nowMs: io.nowMs(),
-        readNotice: io.readNotice,
-        writeNotice: io.writeNotice,
-        primary: io.primary,
-        repo: io.repo,
-        sendNotice: io.sendNotice,
-        log: io.log,
-      })
-    })
+    if (thresholdGb === 0) return {}
+    io.lock(() => notifyDiskLow({ ...io, thresholdGb, nowMs: io.nowMs() }))
   } catch (error) {
     // 잠금을 못 잡거나 잠금 파일 입출력이 실패하면 알림만 건너뛴다. 그 틱의 다른 단계는 계속한다.
     if (error instanceof LockTimeout || isDiskIoError(error)) {
@@ -156,7 +134,8 @@ export function notifyDiskLowStep(ctx: StepContext, _state: StepState): StepResu
     },
     nowMs: () => Date.now(),
     readNotice: () => readDiskNotice(file),
-    writeNotice: (sentAt) => writeDiskNotice(file, sentAt),
+    writeNotice: (notice) => writeDiskNotice(file, notice),
+    reclaim: (notice, freeBytes, now) => advanceDiskReclaim(file, notice, freeBytes, now),
     primary: ctx.primary,
     repo: ctx.repo,
     sendNotice,

@@ -35,7 +35,7 @@ import { orcaJson } from "../orca.ts"
 import { run } from "../proc.ts"
 import { heldDispatches, isFinished, isLive } from "../worker/worker-state.ts"
 import { rowHandles, workerWorktree, type WorkerRow } from "./ownership.ts"
-import { objectOr } from "../../core/json.ts"
+import { isObject, objectOr } from "../../core/json.ts"
 
 export type ShellTerminal = Record<string, unknown>
 // 그 경로를 작업 디렉터리로 쓰는 프로세스. command 는 `ps -o command=` 의 값이다.
@@ -74,14 +74,19 @@ export function closeHint(handles: readonly unknown[]): string {
   return `다 쓴 터미널이면 \`orca terminal close --terminal ${handles.length === 1 ? String(handles[0]) : "<터미널>"}\` 로 닫는다`
 }
 
+export function protectedShellReason(terminals: readonly ShellTerminal[], claimed?: ReadonlySet<unknown>): string | null {
+  const agent = terminals.find((t) => given(t.agentIdentity))
+  if (agent) return `에이전트 터미널 ${String(agent.handle)}. ${closeHint([agent.handle])}`
+  const worker = terminals.find((t) => claimed?.has(t.handle))
+  return worker ? `worker 터미널 ${String(worker.handle)}. 그 worker 가 끝나면 닫을 수 있다` : null
+}
+
 // 머리 주석의 판정. claimed 는 닫으면 안 되는 터미널 handle(살아 있는 worker, 다른 Run 의 worker)이다
 export function idleShellVerdict(input: { path: string; terminals: readonly ShellTerminal[]; holders: readonly Holder[]; claimed?: ReadonlySet<unknown> }): IdleShellVerdict {
   const here = input.terminals.filter((t) => t.worktreePath === input.path && typeof t.handle === "string" && t.handle)
   if (here.length === 0) return { keep: "그 경로에 Orca 터미널이 없다" }
-  const agent = here.find((t) => given(t.agentIdentity))
-  if (agent) return { keep: `에이전트 터미널 ${String(agent.handle)}. ${closeHint([agent.handle])}` }
-  const claimed = here.find((t) => input.claimed?.has(t.handle))
-  if (claimed) return { keep: `worker 터미널 ${String(claimed.handle)}. 그 worker 가 끝나면 닫을 수 있다` }
+  const protectedReason = protectedShellReason(here, input.claimed)
+  if (protectedReason) return { keep: protectedReason }
   if (input.holders.some((h) => h.unread)) return { keep: "그 경로를 쓰는 프로세스를 읽지 못했다" }
   const all = here.map((t) => String(t.handle))
   const exited = here.filter(terminalExited).map((t) => String(t.handle))
@@ -164,6 +169,36 @@ export function orcaTerminals(): ShellTerminal[] | null {
   const done = orcaJson<{ terminals?: unknown; truncated?: unknown }>(["terminal", "list", "--limit", "10000"])
   if (!done.ok || typeof done.data !== "object" || done.data === null || !Array.isArray(done.data.terminals) || done.data.truncated === true) return null
   return done.data.terminals.filter((t): t is ShellTerminal => typeof t === "object" && t !== null && !Array.isArray(t))
+}
+
+// 진단의 sessionId 는 터미널 목록의 ptyId 와 같다. 진단이 주는 PID 를 실제 점유 PID 와 대조한다.
+export function orcaPtyProcesses(): Map<string, string | null> | null {
+  const got = orcaJson<{ worktrees?: unknown }>(["diagnostics", "memory"])
+  if (!got.ok || !Array.isArray(got.data?.worktrees)) return null
+  const pids = new Map<string, string | null>()
+  for (const row of got.data.worktrees) {
+    if (!isObject(row) || !Array.isArray(row.sessions)) return null
+    for (const session of row.sessions) {
+      if (!isObject(session) || typeof session.sessionId !== "string") continue
+      const { sessionId, pid } = session
+      pids.set(sessionId, !pids.has(sessionId) && typeof pid === "number" && Number.isSafeInteger(pid) && pid > 0 ? String(pid) : null)
+    }
+  }
+  return pids
+}
+
+export function ptyKeepReason(terminals: readonly ShellTerminal[], holders: readonly Holder[], pids: ReadonlyMap<string, string | null> | null): string | null {
+  const seen = new Set<string>()
+  for (const terminal of terminals) {
+    if (terminalExited(terminal)) continue
+    const pid = typeof terminal.ptyId === "string" ? pids?.get(terminal.ptyId) : null
+    const holder = pid ? holders.find((one) => one.pid === pid) : undefined
+    if (!pid || !holder || seen.has(pid) || holder.unread || !loginShell(holder.command) || holder.hasChildren) {
+      return `터미널 ${String(terminal.handle)} 의 빈 로그인 셸이 이 워크트리를 쓰는지 확인하지 못했다`
+    }
+    seen.add(pid)
+  }
+  return null
 }
 
 export { closeTerminal } from "../orca.ts"

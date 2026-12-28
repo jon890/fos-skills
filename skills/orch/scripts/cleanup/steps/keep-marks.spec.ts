@@ -8,9 +8,28 @@ import { join } from "node:path"
 import { beforeEach, describe } from "node:test"
 import { fileURLToPath } from "node:url"
 import { test } from "../../../tests/helpers/repo-path-test.ts"
-import { callIn, exists, finishedVerify, fx, gone, has, inWorld, lacks, runSweep, save, squashMerge, sweepCalls, worktree } from "../../../tests/fixtures/cleanup-sweep.ts"
+import {
+  atTerminalList,
+  callIn,
+  deadTab,
+  exists,
+  finishedVerify,
+  fx,
+  git,
+  gone,
+  has,
+  hook,
+  idleShell,
+  inWorld,
+  lacks,
+  runSweep,
+  save,
+  squashMerge,
+  sweepCalls,
+  worktree,
+} from "../../../tests/fixtures/cleanup-sweep.ts"
 import { orphanGit, type OrphanGit } from "../../../tests/fixtures/orphan-git.ts"
-import { ageOrphans, ageTemps, answerNotPushed, plainTemp, recordTemp } from "../../../tests/fixtures/temp-worktrees.ts"
+import { ageOrphans, ageTemps, answerNotPushed, commitIn, onRemover, plainTemp, recordTemp } from "../../../tests/fixtures/temp-worktrees.ts"
 import { KEEP_FILE, recordKeep } from "../../lib/cleanup/keep-records.ts"
 import { lockText, MARK_NOTICE_MS } from "../../lib/cleanup/keep-until.ts"
 import { sendTempNotice } from "../../lib/cleanup/orphan-notice.ts"
@@ -84,7 +103,7 @@ function ageMarks(): void {
 }
 
 describe("조건이 찬 남김 표시", () => {
-  test("PR 이 머지되면 표시가 풀리고, 유예를 처음부터 센 뒤에야 지운다", async () => {
+  test("PR 이 머지되어 표시가 풀린 작업에 남은 것이 없으면 곧바로 지울 예정으로 적고 다음 차례에 지운다", async () => {
     const path = spent("held")
     await judge()
     ageOrphans()
@@ -106,10 +125,8 @@ describe("조건이 찬 남김 표시", () => {
     await judge()
     exists(path, "푼 다음 차례")
     const entry = saved().entries[path]
-    assert.equal(entry.would_delete_at, undefined)
+    assert.ok(entry.would_delete_at)
     assert.ok(Date.now() - Date.parse(entry.first_seen!) < GRACE_MS)
-    ageOrphans()
-    await judge()
     gone(path, await judge())
   })
 
@@ -156,12 +173,10 @@ describe("조건이 찬 남김 표시", () => {
     assert.equal(saved().released, undefined)
   })
 
-  test("끝난 검증 워크트리도 표시가 풀리면 하루를 기다린다", async () => {
+  test("기준 브랜치에 있고 남은 작업과 사용자가 없는 검증 워크트리는 표시가 풀리면 하루를 기다리지 않는다", async () => {
     const path = finishedVerify(join(fx.wts, "check"))
     keepPast(path)
     has(await judge(), `남김 표시 풂 ${path}`)
-    exists(path, await judge())
-    ageReleased()
     gone(path, await judge())
   })
 
@@ -170,9 +185,12 @@ describe("조건이 찬 남김 표시", () => {
     gone(path, await judge("--remove-kept", path))
   })
 
-  test("끝나는 조건이 이미 찬 임시 워크트리도 표시가 풀리면 하루를 기다린다", async () => {
+  test("끝나는 조건이 찬 임시 워크트리라도 기준 브랜치 밖에 있으면 표시가 풀린 뒤 하루를 기다린다", async () => {
     answerNotPushed()
-    const path = recordTemp(plainTemp(join(fx.wts, "temp-a")))
+    const path = plainTemp(join(fx.wts, "temp-a"))
+    const sha = commitIn(path)
+    git("-C", fx.repo, "push", "origin", `${sha}:refs/heads/backup`)
+    recordTemp(path)
     fx.prViews["7"] = { state: "MERGED" }
     keepPast(path)
     has(await judge(), `남김 표시 풂 ${path}`)
@@ -183,6 +201,181 @@ describe("조건이 찬 남김 표시", () => {
     await judge()
     gone(path, await judge())
   })
+
+  for (const [reason, change] of [
+    ["추적 파일에 커밋하지 않은 변경이 있으면", (path: string) => writeFileSync(join(path, "tracked.txt"), "고친 내용")],
+    ["추적하지 않는 파일이 있으면", (path: string) => writeFileSync(join(path, "draft.txt"), "남길 초안")],
+    ["기준 어디에도 없는 커밋이 있으면", (path: string) => commitIn(path)],
+    ["셸이 끝났어도 터미널이 남아 있으면", (path: string) => (fx.terminals = [deadTab(path, "term_released")])],
+    ["경로를 쓰는 프로세스가 있으면", (path: string) => (fx.processes = [{ pid: 972, cwd: path, command: "node server.js" }])],
+  ] as const) {
+    test(`${reason} 표시가 풀려도 유예 전에 지울 예정으로 적지 않는다`, async () => {
+      commitIn(fx.repo, "tracked.txt")
+      git("-C", fx.repo, "push", "origin", "main")
+      const path = spent("release-check")
+      keepPast(path)
+      has(await judge(), `남김 표시 풂 ${path}`)
+      change(path)
+      exists(path, await judge())
+      exists(path, await judge())
+      assert.equal(saved().entries[path].would_delete_at, undefined)
+    })
+  }
+
+  test("유예 없이 지울 예정으로 적은 뒤 터미널이 다시 생기면 예정 표시를 거둔다", async () => {
+    const path = spent("new-terminal")
+    keepPast(path)
+    await judge()
+    await judge()
+    assert.ok(saved().entries[path].would_delete_at)
+    fx.terminals = [deadTab(path, "term_reopened")]
+    exists(path, await judge())
+    assert.equal(saved().entries[path].would_delete_at, undefined)
+  })
+
+  test("유예를 건너뛴 삭제의 마지막 확인에 새 터미널이 나타나면 닫지 않고 워크트리를 남긴다", async () => {
+    const path = spent("late-terminal")
+    keepPast(path)
+    await judge()
+    await judge()
+    assert.ok(saved().entries[path].would_delete_at)
+    hook("before-cleanup", 0)
+    const file = [...fx.hooks.keys()].at(-1)!
+    let afterHook = false
+    fx.hooks.set(file, () => {
+      afterHook = true
+      return { code: 0 }
+    })
+    let reads = 0
+    atTerminalList(
+      () => afterHook && ++reads === 2,
+      (state) => {
+        state.terminals.push(deadTab(path, "term_late"))
+      },
+    )
+    const out = await judge()
+    exists(path, out)
+    has(out, "남김 표시가 풀린 지 하루가 지나지 않았다")
+    assert.deepEqual(sweepCalls("terminal close"), [])
+  })
+
+  for (const scenario of ["반납 뒤 열린 빈 터미널", "반납 뒤 생긴 프로세스", "삭제 명령이 시작된 뒤 열린 터미널"] as const) {
+    test(`머지된 작업의 유예를 건너뛴 뒤 사용 중이면 워크트리를 남긴다 (${scenario})`, async () => {
+      const path = spent("released-worker")
+      squashMerge("released-worker", path)
+      inWorld(() => saveEntries(fx.repo, {}, { released: { [path]: new Date().toISOString() } }))
+      fx.workers = [{ dispatchId: "ctx_released", workerState: "succeeded", dispatchStatus: "completed", resource: { worktreeId: `x::${path}`, releaseState: "retained" } }]
+      fx.runs = { run_x: fx.workers }
+      const shell = idleShell(path, "term_released")
+      if (scenario === "반납 뒤 열린 빈 터미널") {
+        fx.spawnOnRelease = shell
+      } else if (scenario === "반납 뒤 생긴 프로세스") {
+        fx.answers.set(join(fx.bin, "orca"), (args) => {
+          if (args[1] === "worker-release") {
+            const file = join(fx.tmp, "state.json")
+            const state = JSON.parse(readFileSync(file, "utf8"))
+            state.processes.push({ pid: 502, cwd: path, command: "node server.js" })
+            writeFileSync(file, JSON.stringify(state))
+          }
+          return null
+        })
+      } else {
+        onRemover(path, () => {
+          fx.terminals = [{ handle: shell.handle, worktreePath: path }]
+          fx.processes = shell.processes
+        })
+      }
+      const out = await judge("--run", "run_x", "--kill-holders")
+      exists(path, out)
+      assert.deepEqual(sweepCalls("terminal close"), [])
+      assert.deepEqual(sweepCalls("kill"), [])
+    })
+  }
+
+  for (const [kind, worker] of [
+    ["compose 컨테이너", true],
+    ["마운트만 한 컨테이너", true],
+    ["무시 파일", true],
+    ["compose 컨테이너", false],
+    ["마운트만 한 컨테이너", false],
+  ] as const) {
+    test(`유예를 건너뛴 ${worker ? "머지된" : "주인 없는"} 워크트리의 삭제 명령이 시작된 뒤 생긴 ${kind} 때문에 남긴다`, async () => {
+      const path = spent("late-use")
+      if (worker) {
+        squashMerge("late-use", path)
+        fx.workers = [{ dispatchId: "ctx_released", workerState: "succeeded", dispatchStatus: "completed", resource: { worktreeId: `x::${path}` } }]
+        fx.runs = { run_x: fx.workers }
+      }
+      inWorld(() => saveEntries(fx.repo, {}, { released: { [path]: new Date().toISOString() } }))
+      const args = worker ? ["--run", "run_x"] : []
+      if (!worker) {
+        exists(path, await judge(...args))
+        assert.ok(saved().entries[path].would_delete_at)
+      }
+
+      if (kind === "무시 파일") writeFileSync(join(fx.repo, ".git", "info", "exclude"), "data/\n")
+      let active = false
+      const dockerCalls: string[][] = []
+      fx.answers.set(join(fx.bin, "docker"), (argv) => {
+        dockerCalls.push(argv)
+        const labels = kind === "compose 컨테이너" ? { "com.docker.compose.project.working_dir": path } : {}
+        const mounts = kind === "마운트만 한 컨테이너" ? [{ Type: "bind", Source: path }] : []
+        const row = { Id: "new", Name: "/new", State: { Running: true }, Config: { Labels: labels }, Mounts: mounts }
+        const stdout = active && argv[0] === "ps" ? "new\n" : argv[1] === "inspect" ? JSON.stringify([row]) : ""
+        return { code: 0, stdout, stderr: "", timedOut: false }
+      })
+      const opened = onRemover(path, () => {
+        if (kind === "무시 파일") {
+          mkdirSync(join(path, "data"))
+          writeFileSync(join(path, "data", "result.csv"), "남길 결과\n")
+        } else active = true
+      })
+      const out = await judge(...args)
+      assert.ok(opened(), out)
+      exists(path, out)
+      has(out, kind === "무시 파일" ? "남길 무시 파일이 있다" : "Docker 컨테이너 new 가 경로를 쓴다")
+      assert.ok(dockerCalls.every((argv) => argv[0] !== "rm"))
+    })
+  }
+
+  for (const worker of [true, false]) {
+    test(`유예를 건너뛴 ${worker ? "머지된" : "주인 없는"} 워크트리의 마지막 확인 뒤 시작한 컨테이너와 볼륨을 남긴다`, async () => {
+      const path = spent("late-container")
+      if (worker) {
+        squashMerge("late-container", path)
+        fx.workers = [{ dispatchId: "ctx_released", workerState: "succeeded", dispatchStatus: "completed", resource: { worktreeId: `x::${path}` } }]
+        fx.runs = { run_x: fx.workers }
+      }
+      inWorld(() => saveEntries(fx.repo, {}, { released: { [path]: new Date().toISOString() } }))
+      const args = worker ? ["--run", "run_x"] : []
+      if (!worker) {
+        await judge(...args)
+        assert.ok(saved().entries[path].would_delete_at)
+      }
+      let active = false
+      const gitRun = fx.git.run.bind(fx.git)
+      fx.git.run = (argv, call) => {
+        const done = gitRun(argv, call)
+        if (argv.includes("worktree") && argv.includes("remove") && argv.includes(path) && done.code === 0) active = true
+        return done
+      }
+      const dockerCalls: string[][] = []
+      fx.answers.set(join(fx.bin, "docker"), (argv) => {
+        dockerCalls.push(argv)
+        const row = { Id: "new", Name: "/new", State: { Running: true }, Config: { Labels: { "com.docker.compose.project.working_dir": path } } }
+        const stdout = active && argv[0] === "ps" ? "new\n" : argv[1] === "inspect" ? JSON.stringify([row]) : ""
+        return { code: 0, stdout, stderr: "", timedOut: false }
+      })
+      const out = await judge(...args)
+      gone(path, out)
+      assert.ok(active)
+      assert.ok(
+        dockerCalls.every((argv) => argv[0] !== "rm"),
+        dockerCalls.map((argv) => argv.join(" ")).join("\n"),
+      )
+      has(out, "Docker 컨테이너 new 가 경로를 쓴다")
+    })
+  }
 
   test("다시 표시하면 푼 기록을 지운다", async () => {
     const path = await mergedWorker("again")

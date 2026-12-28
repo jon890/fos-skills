@@ -31,7 +31,7 @@ export const SWEEP: HelpDoc = {
     ["--kill-holders", "남은 프로세스를 끈다"],
     ["--close-own-taken-over", "--run 필요. 넘겨받은 내 worker 터미널을 모두 닫는다. 먼저 확인받는다"],
     ["--remove-kept", "다시 안 띄울 끊긴 worker 의 워크트리"],
-    ["--remote-branches", "로컬 브랜치 없는 내 PR 의 원격도 지운다"],
+    ["--remote-branches", "끝난 PR 과 오래된 내 원격 브랜치를 정리한다"],
     ["--orphans", "주인 없는 것을 유예 뒤 지운다"],
     ["--agent-glob", "효과 없음. 옛 명령을 위해 받기만 한다"],
     ["--trash", "휴지통(기본 ~/.Trash/orch-cleanup-<날짜>)"],
@@ -61,13 +61,15 @@ export const WORKTREE: HelpDoc = {
 export const KEEP: HelpDoc = {
   command: "orch cleanup keep",
   purpose:
-    "정리에서 남길 워크트리를 이유와 함께 표시한다(git worktree lock). --until 이나 --forever 가 꼭 필요하다. 다시 부르면 이유와 조건을 바꾸고, 실패해도 앞의 표시는 남는다. 경로 없이 부르면 표시 목록을 낸다.",
-  args: "[<워크트리> | --release 워크트리] [--reason 이유 (--until 조건 | --forever)] [--repo DIR] [--not-main 이유]",
+    "정리에서 남길 워크트리나 닫힌 PR 의 원격 브랜치를 이유와 함께 표시한다. --until 이나 --forever 가 꼭 필요하다. 다시 부르면 이유와 조건을 바꾼다. 대상 없이 부르면 워크트리의 표시 목록을 낸다.",
+  args: "[<워크트리> | --release 워크트리 | --pr 번호 | --release-pr 번호] [--reason 이유 (--until 조건 | --forever)] [--repo DIR] [--not-main 이유]",
   options: [
     ["--reason", "남기는 이유. 표시할 때 필요하다"],
     ["--until", "이 조건이 차면 상주 루프가 표시를 푼다. `PR #N 머지` 나 `YYYY-MM-DD HH:MM`(이 컴퓨터 시각). git 으로 풀고 다시 걸면 조건이 사라진다"],
     ["--forever", "직접 풀 때까지 남기고 알리지 않는다. 날마다 도는 확인 폴더처럼 끝이 없는 자리에만 쓴다"],
     ["--release", "그 워크트리의 표시를 푼다. --reason 과 조건을 함께 주면 푸는 대신 바꾼다. 조건 없는 옛 표시와 다른 도구의 lock 은 이렇게만 바꾼다"],
+    ["--pr", "닫힌 PR 의 본문에 원격 브랜치를 남길 이유와 기간을 적는다. 여러 PR 의 머지를 기다리려면 --until `PR #12 머지, PR #34 머지` 처럼 쉼표로 잇는다"],
+    ["--release-pr", "닫힌 PR 본문의 원격 브랜치 남김 표시를 푼다"],
     ["--repo", "주 checkout(기본 작업 폴더). 목록을 볼 때 쓴다"],
     NOT_MAIN,
   ],

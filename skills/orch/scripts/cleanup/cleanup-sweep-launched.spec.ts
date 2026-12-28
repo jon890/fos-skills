@@ -15,6 +15,7 @@ import { recordLaunch } from "../lib/launch/launched.ts"
 import { queuedSpecPaths } from "./steps/specs.ts"
 import { ownMark } from "../lib/spec/common-document.ts"
 import {
+  DEFAULT_DOCKER_CONTEXT,
   branches,
   callIn,
   calls,
@@ -615,6 +616,7 @@ describe("끝난 Run 이 띄운 워크트리", () => {
       const labels = { "orch.dispatch": "ctx_old", "orch.created": "ctx_old", "com.docker.compose.project": "shared-db" }
       const inspect = [{ Id: "db", Name: "/shared-db", State: { Running: true }, Config: { Labels: labels }, Mounts: [{ Type: "bind", Source: path }] }]
       const docker = fakeBin(fx.tmp, "shared-docker", [
+        { args: ["context", "ls"], stdout: DEFAULT_DOCKER_CONTEXT },
         { args: ["ps"], stdout: "db\n" },
         { args: ["container", "inspect", "db"], stdout: JSON.stringify(inspect) },
       ])
@@ -623,7 +625,7 @@ describe("끝난 Run 이 띄운 워크트리", () => {
       const out = await runSweep(["--run", "current", "--apply"], { code })
       exists(path, out)
       has(out, `남김 ${path}: Docker 컨테이너 shared-db 가 경로를 쓴다`)
-      assert.ok(!docker.calls().some((call) => call.argv[0] === "rm"))
+      assert.ok(!docker.calls().some((call) => call.argv.includes("rm")))
     })
   }
 

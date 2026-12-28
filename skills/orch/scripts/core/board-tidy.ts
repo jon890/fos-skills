@@ -17,7 +17,7 @@ export type TidyFacts = {
   end: { pr: string; merge: number; prStep?: number } | null
   // 끝나지 않은 PR 이 하나일 때 그 PR 과 열린 머지 단계. 머지 단계가 없으면 merge 가 비고, 하나로 정하지 못하면 "unclear" 다
   link: { pr: string; merge?: number; prStep?: number } | "unclear" | null
-  // link 의 단계 말고도 그 PR 의 머지로 끝나는 열린 단계의 글. 합친 항목의 머지는 번호가 적힌 단계를 모두 끝낸다
+  // link 의 단계 말고도 그 PR 의 머지로 끝나는 열린 단계의 글. PR 번호만 언급한 단계는 여기에 들지 않는다
   shared: string | null
   // 열린 [wait] 단계와 그 조건에 적힌 낱말. first 는 첫 열린 단계인지다
   waits: { first: boolean; words: string[] }[]

@@ -104,7 +104,7 @@ describe("손으로 쓴 사건 단계", () => {
 })
 
 // 사용자 결정 2026-11-24: PR 본문의 완료 근거 블록은 보드 완료를 막지 않는다. 머지 사건은 PR MERGED 로 끝난다
-test("머지된 기능 PR 은 본문의 후속 검증이 대기거나 본문 조회가 실패해도 done 으로 바꾼다", async () => {
+test("할 일이 머지뿐이면 PR 본문의 후속 검증이 대기거나 본문 조회가 실패해도 끝낸다", async () => {
   states["7"] = "MERGED"
   const head = "a".repeat(40)
   states["evidence:7"] = {
@@ -115,12 +115,12 @@ test("머지된 기능 PR 은 본문의 후속 검증이 대기거나 본문 조
 후속 검증: 대기 | 배포 후 smoke
 <!-- /fos-feature-evidence -->`,
   }
-  const items = [{ id: "a", status: "doing", pr: "#7", branch: "feat/domain", details: ["1. PR #7 머지와 검증"] }]
+  const items = [{ id: "a", status: "doing", pr: "#7", branch: "feat/domain", details: ["1. PR #7 머지"] }]
   const waiting = await sync(items)
   assert.equal(waiting.code, 0, waiting.result.stderr)
   assert.equal(waiting.board.a.status, "done")
   states.evidenceFails = true
-  const failed = await sync([{ id: "b", status: "doing", pr: "#7", details: ["1. PR #7 머지와 검증"] }])
+  const failed = await sync([{ id: "b", status: "doing", pr: "#7", details: ["1. PR #7 머지"] }])
   assert.equal(failed.code, 0, failed.result.stderr)
   assert.equal(failed.board.b.status, "done")
   assert.doesNotMatch(failed.result.stdout, /근거/)
@@ -169,7 +169,7 @@ test("보드에 PR 번호가 없어도 맡은 브랜치에서 후속 머지를 �
 
 test("앞 사건 근거의 PR 이 머지되어도 다음 자동 단계는 남긴다", async () => {
   states["665"] = "MERGED"
-  const r = await sync([{ id: "a", status: "doing", pr: "665", details: ["1. PR #665 구현", "2. [auto] PR4 (앞 사건: #665 merge)"] }])
+  const r = await sync([{ id: "a", status: "doing", pr: "665", details: ["1. PR #665 머지", "2. [auto] PR4 (앞 사건: #665 merge)"] }])
   assert.equal(r.code, 0, r.result.stderr)
   assert.equal(r.board.a.status, "doing")
   assert.equal(r.board.a.details[0].done, true)
@@ -220,7 +220,7 @@ describe("갱신 필요 알림", () => {
       { id: "open", status: "doing", details: ["1. 릴리스 #481 반영"] },
       { id: "tag", status: "doing", details: ["1. 릴리스 #8 반영 (#8 release)"] },
       { id: "auto", status: "doing", details: ["1. [auto] 릴리스 #8 반영"] },
-      { id: "legacy", status: "doing", pr: "7", details: ["1. 구현 #7", "2. 남은 일"] },
+      { id: "legacy", status: "doing", pr: "7", details: ["1. PR #7 머지", "2. 남은 일"] },
       { id: "closed", status: "done", details: ["1. 릴리스 #8 반영"] },
       { id: "evidence", status: "doing", details: ["1. 다음 (앞 사건: #8 merge)"] },
     ])

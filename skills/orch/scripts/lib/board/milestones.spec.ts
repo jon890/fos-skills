@@ -297,17 +297,20 @@ describe("사건마다 끝낼 단계", () => {
     assert.equal(got.done, true)
   })
 
-  test("조건 전체가 이번 PR 머지인 wait 는 머지 반영이 함께 끝낸다", () => {
+  test("마일스톤 앞에서 이번 PR 을 기다리던 일은 표시만 떼고 머지 단계만 끝낸다", () => {
     const rows = [
       { number: 1, done: true, text: "1. 단계" },
-      { number: 2, done: false, text: "2. [wait: PR #7 머지] 머지 대기" },
+      { number: 2, done: false, text: "2. [wait: PR #7 머지] 설치 확인" },
       { number: 3, done: false, text: "3. 단계" },
     ]
     const item = { id: "a", details: rows.map((row) => ({ text: row.text, done: row.done })) }
     const got = mergedCommands(item, rows, { pr: 1, merge: 3 }, "7", "merge", { last: true, doneAfter: null, note: null })
-    assert.equal(got.done, true)
-    assert.ok(got.cmds.some((cmd) => cmd[0] === "step" && cmd[2] === "2"))
-    assert.ok(got.cmds.some((cmd) => cmd[0] === "set" && cmd.includes("done")))
+    assert.equal(got.done, false)
+    assert.deepEqual(got.cmds, [
+      ["step-mark", "a", "2", "plain"],
+      ["step", "a", "3"],
+      ["set", "a", "--merged-pr", "7"],
+    ])
   })
 
   test("조건이 이번 PR 머지가 아닌 wait 는 머지 반영이 끝내지 않는다", () => {

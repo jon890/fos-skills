@@ -19,7 +19,7 @@ export const GRACE_MS = 24 * 60 * 60 * 1000
 export const STALL_MS = 60 * 60 * 1000
 
 // 판정할 대상 하나. cleanup/steps/orphan-collect.ts 의 Target 에서 뽑는다. saves 는 지우기 전에 보관할 커밋이 있는지다
-export type Judged = OrphanInfo & { key: string; verdict: Verdict; fingerprint: string; stuck?: string[]; cause?: KeptCause | null; saves?: boolean; temp?: JudgedTemp }
+export type Judged = OrphanInfo & { key: string; verdict: Verdict; fingerprint: string; stuck?: string[]; cause?: KeptCause | null; saves?: boolean; temp?: JudgedTemp; releaseGrace?: "wait" | "skip" }
 
 // 임시 워크트리의 판정. finished 는 생성 기록의 조건이 끝나 유예가 없다는 것이고, busy 는 사용 중인 것을 확인했다는 것이다.
 // cut 은 그 워크트리에서 끊기거나 실패한 dispatch 다(TempTimes 의 cut). 읽지 못했으면 null
@@ -46,7 +46,7 @@ export function updateEntries(before: Entries, targets: readonly Judged[], now: 
         ...(record.temp ? { temp: { ...record.temp, used_at: at } } : { first_seen: at }),
       }
     }
-    const { key, verdict, fingerprint, stuck, cause, saves, temp: judgedTemp, ...info } = target
+    const { key, verdict, fingerprint, stuck, cause, saves, temp: judgedTemp, releaseGrace, ...info } = target
     const { finished = false, busy = false, cut: seenCut = null, ...facts } = judgedTemp ?? {}
     const temp = judgedTemp && { ...(facts as TempInfo), unowned_since: old?.temp?.unowned_since ?? at }
     const usedAt = temp ? old?.temp?.used_at : old?.first_seen
@@ -108,8 +108,9 @@ export function updateEntries(before: Entries, targets: readonly Judged[], now: 
     const autoSince = old?.auto_since ?? at
     next.auto_since = autoSince
     const waited = now - Math.max(Date.parse(since), Date.parse(autoSince), saveSince ? Date.parse(saveSince) : 0) >= GRACE_MS
-    const due = verdict.kind === "delete" && ((finished && !cut.length) || waited) && (!next.resumed_at || now - Date.parse(next.resumed_at) >= STALL_MS)
-    const planned = old?.auto_since && (!saveSince || old.save_since) ? old.would_delete_at : undefined
+    const early = releaseGrace !== "wait" && !cut.length && (finished || releaseGrace === "skip")
+    const due = verdict.kind === "delete" && (early || waited) && (!next.resumed_at || now - Date.parse(next.resumed_at) >= STALL_MS)
+    const planned = old?.auto_since && (!saveSince || old.save_since) && (releaseGrace !== "wait" || waited) ? old.would_delete_at : undefined
     if (verdict.kind === "delete" && !changed && planned) next.would_delete_at = planned
     else if (due) next.would_delete_at = at
     if (verdict.kind === "delete" && !changed) {
@@ -143,13 +144,20 @@ export function loadEntries(repo: string): Entries {
 // 아래 releasedByLoop 이 참일 때 남기는 이유
 export const RELEASED = "남김 표시가 풀린 지 하루가 지나지 않았다"
 
-// 조건이 차서 루프가 표시를 푼 지 하루가 지나지 않은 워크트리인지. 그동안에는 유예 없이 지우지 않는다. 기록이나 시각을 읽지 못하면 그렇다고 본다
+// 빈 셸을 닫는 쪽은 풀린 지 하루를 기다린다. 기록이나 시각을 읽지 못한 경우에도 기다린다.
 export function releasedByLoop(repo: string, path: string): boolean {
+  return releaseGraceAt(repo, path) !== "none"
+}
+
+// 삭제 쪽은 최근에 푼 기록과 파일, 커밋, 사용 여부를 확인해야 유예를 건너뛸 수 있다.
+export function releaseGraceAt(repo: string, path: string): "none" | "recent" | "unknown" {
   try {
     const at = loadOrphans(repo).released?.[realPath(path)]
-    return at !== undefined && !(Date.now() - Date.parse(at) >= GRACE_MS)
+    if (at === undefined) return "none"
+    const elapsed = Date.now() - Date.parse(at)
+    return !Number.isFinite(elapsed) || elapsed < 0 ? "unknown" : elapsed < GRACE_MS ? "recent" : "none"
   } catch {
-    return true
+    return "unknown"
   }
 }
 
