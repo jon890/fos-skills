@@ -5,6 +5,7 @@
 // 칸을 더해도 옛 기록을 그대로 읽게 선택 칸(`?`)으로 둔다. 읽을 때 모르는 칸은 보지 않고, 고쳐 쓴 뒤에도 그대로 남는다.
 import { isObject } from "../../core/json.ts"
 import type { LaunchWait } from "../launch/launch-wait-row.ts"
+import type { InputSize } from "../launch/work-assignments.schema.ts"
 
 export const STORED = {
   path: "store/workers/cloud-sessions.json",
@@ -214,7 +215,14 @@ export type CloudRecord = {
   // 되돌릴 대기 항목의 사본. returning 이면 아직 대기 목록에 넣지 않았다
   row: LaunchWait
   returning: boolean
+  // 시작할 때 지시서에서 읽어 둔 값. PR 이 끝나 처리 기록을 쓸 때 쓴다(lib/usage/routing-cloud.ts). 이 칸이 생기기 전의 기록에는 없다
+  work?: CloudWork
+  // 지난 PR 을 처리 기록에 채우려고 마지막으로 본 시각(ms). 훑기가 오래 안 본 작업부터 본다
+  routingTriedAt?: number
 }
+
+// task_row 는 모델 선택 표의 행 id, input_size 는 맡기기 전 크기, model 은 계열 이름을 시작한 때의 세대로 푼 요청 모델이다
+export type CloudWork = { task_row: string | null; input_size: InputSize; model: string }
 
 const text = (value: unknown): value is string => typeof value === "string"
 const maybe = (check: (value: unknown) => boolean) => (value: unknown) => value === null || check(value)
@@ -289,6 +297,8 @@ function valid(row: unknown): row is CloudRecord {
     each(pass)(row.passes) &&
     texts(row.answered) &&
     optional(time)(row.openCheckedAt) &&
+    optional((work) => isObject(work) && maybe(text)(work.task_row) && isObject(work.input_size) && text(work.model))(row.work) &&
+    optional(time)(row.routingTriedAt) &&
     isObject(row.row) &&
     row.row.id === row.id &&
     typeof row.returning === "boolean" &&

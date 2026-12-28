@@ -54,7 +54,7 @@ export const RUN: HelpDoc = {
     ["--required, --required-check", "필수 체크. 뒤의 것은 쉼표가 든 이름 하나. 기본은 저장소 규칙"],
     ["--allow-fail, --allow-fail-check", "실패를 허용할 비필수 체크. 코드와 무관한 실패이고 그 체크가 하던 일을 다른 방법으로 끝냈을 때만. 실패한 이유와 대신한 검증을 사용자에게 먼저 알린다"],
     ["--require-up-to-date", "base 를 합치고 CI 를 다시 기다린 뒤 머지"],
-    ["--up-to-date-when", "always(기본), overlap(단위가 겹칠 때만)"],
+    ["--up-to-date-when", "always(기본), overlap, risky(위험 PR)"],
     ["--shared-paths, --shared-group, --unit-prefix, --unit-group", "overlap 의 겹침 규칙. `orch queue overlap --help`"],
     ["--chain", "101,102. 앞 PR 이 머지돼야 뒤 PR 을 머지"],
     ["--batch, --batch-resume", "묶어 머지, 꺼진 묶음 이어 가기"],

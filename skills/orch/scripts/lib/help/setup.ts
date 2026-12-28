@@ -8,7 +8,7 @@ export const CONFIG_GUIDE = `저장소마다 다른 것을 두는 자리(폴더�
   worker 가 지킬 고유 규칙: specs/spec-common.md. \`orch spec common-check --help\`
 자주 바꾸는 값
   검증 명령: worker.common.verify_command. 기준 브랜치: finish.base_branch. 바꾸면 \`git remote set-head origin <브랜치>\` 도 부른다
-  머지 전 최신 base 합치기: queue.require_up_to_date. 겹칠 때만이면 queue.up_to_date_when 을 overlap
+  머지 전 최신 base 합치기: queue.require_up_to_date. 겹칠 때만이면 queue.up_to_date_when 을 overlap, 위험한 PR 만이면 risky
   배포 완료 기다리기: finish.deploy_workflow 와 finish.deploy_branch
   루프의 자동 머지: queue.auto_merge 와 queue.auto_review
   이 컴퓨터의 Codex 주간 사용량 상한(%): \`orch config set limits.codex_weekly 70 --machine\`. 이르면 새 일과 도는 Codex worker 를 다른 제공자로 바꾸고, 쉬는 Codex worker 와 worker 의 \`codex exec\` 는 막는다. 직접 연 창은 막지 않는다. 10%p 전에 알린다
