@@ -305,7 +305,7 @@ describe("작업 틀", () => {
   }
 
   test("제목이나 할 일에서 속도·용량·비용·정확도를 개선하는 작업은 목표 절을 안내하고 통과한다", () => {
-    for (const title of ["빌드 속도를 더 높인다", "저장 용량을 늘린다", "실행 비용을 30% 줄인다"]) {
+    for (const title of ["빌드 속도를 더 높인다", "처리속도를 개선한다", "응답시간을 단축한다", "저장 용량을 늘린다", "실행 비용을 30% 줄인다"]) {
       const body = measuredTask().replace(/^# .*/m, `# ${title}`).replace("- 정확도를 높인다.", "- 코드를 고친다.")
       const { code, goals } = goalResult(body)
       assert.equal(code, 0)
@@ -334,7 +334,7 @@ describe("작업 틀", () => {
     const complete = "## 목표와 채점\n\n- 100ms에서 50ms\n- `npm run bench`\n- 기존 응답 유지\n- 30분\n\n"
     assert.deepEqual(goalResult(measuredTask(complete)).goals, [])
     const example = measuredTask().replace(/- 정확도를 높인다\./, "<!-- 정확도를 높인다. -->\n\n~~~\n## 목표와 채점\n정확도를 높인다.\n~~~\n\n- 비용을 표시한다.")
-    assert.deepEqual(goalResult(example.replace("## 배경", "## 배경\n\n- 실행 비용을 줄인다.")).goals, [])
+    assert.deepEqual(goalResult(example.replace("## 배경", "## 배경\n\n- 실행 비용을 줄인다.").replace("- 비용을 표시한다.", "- 가속도를 높인다.")).goals, [])
     assert.equal(goalResult(example.replace("- 비용을 표시한다.", "- 비용을 줄인다.")).goals.length, 1)
   })
 

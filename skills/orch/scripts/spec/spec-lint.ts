@@ -1170,7 +1170,7 @@ function dispatchDocumentWarnings(spec: Spec, repo: Repo, source: LoopSource): D
 const GOAL_FIELDS = ["지금 값과 맞출 값", "재는 명령", "그대로 있어야 하는 동작이나 조건", "멈출 때의 시간 한도나 시도 횟수"]
 const GOAL_HEADING = /^##\s+목표와 채점\s*$/
 const MEASURABLE_IMPROVEMENT =
-  /(?<![\p{L}])(?:속도|실행 시간|응답 시간|지연 시간|처리량|용량|메모리 사용량|비용|정확도|정확률|오류율)(?:을|를|이|가)?\s*(?:(?:더|\d+(?:\.\d+)?\s*(?:%p?|배|ms|초|분|GB|MB)(?:로|으로)?)\s*)?(?:개선|최적화|향상|높[이인]|올[리린]|줄[이인]|낮[추춘]|단축|절감|감축|늘[리린]|빠르게)|\b(?:improve|reduce|increase|decrease|lower|optimi[sz]e)\s+(?:(?:the|p\d+)\s+)*(?:latency|runtime|throughput|capacity|costs?|accuracy)\b/iu
+  /(?<![\p{L}])(?:(?:(?:실행|응답|처리|빌드|검색)\s*)?속도|(?:실행|응답|지연|처리|빌드)\s*시간|처리량|용량|메모리\s*사용량|비용|정확도|정확률|오류율)(?:을|를|이|가)?\s*(?:(?:더|\d+(?:\.\d+)?\s*(?:%p?|배|ms|초|분|GB|MB)(?:로|으로)?)\s*)?(?:개선|최적화|향상|높[이인]|올[리린]|줄[이인]|낮[추춘]|단축|절감|감축|늘[리린]|빠르게)|\b(?:improve|reduce|increase|decrease|lower|optimi[sz]e)\s+(?:(?:the|p\d+)\s+)*(?:latency|runtime|throughput|capacity|costs?|accuracy)\b/iu
 
 function measurableGoalWarning(spec: Spec): Draft[] {
   const { document } = spec
