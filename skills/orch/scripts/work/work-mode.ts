@@ -20,7 +20,7 @@ import { renderHelp, usageLine } from "../lib/help/format.ts"
 import { WORK_MODE_OFF, WORK_MODE_ON, WORK_MODE_STATUS } from "../lib/help/work.ts"
 import { workSettings, type WorkSettings } from "../lib/machine/machine-config.ts"
 import { changeWorkMode, clockText, clockToday, savedWorkMode, workMode, type WorkMode } from "../lib/machine/work-mode.ts"
-import { repoKind } from "../lib/machine/work-repo.ts"
+import { repoKind, withRepoReads } from "../lib/machine/work-repo.ts"
 
 export type WorkDeps = {
   now?: () => number
@@ -35,7 +35,9 @@ const DOCS = { on: WORK_MODE_ON, off: WORK_MODE_OFF, status: WORK_MODE_STATUS } 
 const UNSPLIT = "회사 저장소의 목록(머신 설정 work.hosts, work.paths)이 비어 있어 켜도 달라지는 것이 없다"
 const SPLIT_FIX = `다음: orch config set work.hosts '["git.example.com"]' --json --machine 으로 적은 뒤 orch work off 와 orch work on 을 차례로 부른다`
 
-export function main([command, ...args]: string[], deps: WorkDeps = {}): number {
+export const main = (argv: string[], deps: WorkDeps = {}): number => withRepoReads(() => runWork(argv, deps))
+
+function runWork([command, ...args]: string[], deps: WorkDeps): number {
   const { now = Date.now, out = console.log, err = console.error } = deps
   if (command !== "on" && command !== "off" && command !== "status") {
     err("동작은 on, off, status 가운데 하나다")
