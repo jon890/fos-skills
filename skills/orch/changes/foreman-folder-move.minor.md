@@ -1,5 +1,0 @@
-- `orch paths folder` 로 작업 폴더의 지금 이름과, 아직 옮기지 못하는 이유를 볼 수 있어요.
-- `orch paths folder try` 를 부르면 그 저장소의 작업 폴더를 `.orch` 에서 `.foreman` 으로 옮겨요. 부르지 않은 저장소는 그대로예요.
-- `orch paths folder revert` 로 되돌려요. 옮긴 뒤에 쓴 기록도 함께 돌아오고, `enable` 을 부를 때까지 그 저장소를 보류해요.
-- 상주 루프가 돌면 루프가 틱 사이에 옮기고 결과를 알려요. 쓰지 않는 옛 세션은 `orch paths folder ignore-session <pid>` 로 확인에서 빼요.
-- 옮기는 사이 옛 버전이 만든 기록은 지우지 않고 따로 둬요. 거기 적힌 워크트리와 브랜치는 자동으로 지우지 않아요.
