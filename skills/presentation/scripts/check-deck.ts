@@ -116,6 +116,9 @@ const OPAQUE = "script|style|title|textarea|xmp|iframe|noembed|noframes"
 // <title/> 같은 자체 닫힘은 태그로 남기고 unpaired 가 SVG 안인지 보고 판정한다
 const TAGS = new RegExp(`<!--(?:-?>|[\\s\\S]*?--!?>)|<!\\[CDATA\\[[\\s\\S]*?\\]\\]>|<(${OPAQUE})(?=[\\s/>])${ATTRS}(?<!/>)[\\s\\S]*?</\\1(?=[\\s/>])[^>]*>|<(/?)([a-z][^\\s/>]*)${ATTRS}`, "gi")
 
+// 다음 태그가 끝 태그면 그 이름을 읽는다
+const NEXT_END_TAG = /^[^<]*<\/([^\s/>]*)[\s/>]/
+
 // 짝이 맞지 않는 section 과 template 을 찾는다. 둘 중 하나가 닫히지 않으면 브라우저가 뒤의 장을 그 안에 넣어 화면에서 사라진다
 function unpaired(src: string): string[] {
   const found: string[] = []
@@ -128,7 +131,7 @@ function unpaired(src: string): string[] {
     const selfClosing = m[0].endsWith("/>")
     if ((tag === "svg" || tag === "math") && !selfClosing) foreign = Math.max(0, foreign + (m[2] ? -1 : 1))
     // 안쪽을 글로 읽는 요소의 자체 닫힘은 SVG 와 MathML 안에서만 닫힌다. HTML 에서는 끝 태그까지 뒤 내용을 삼킨다. 바로 뒤에서 닫으면 삼키는 것이 없다
-    const swallows = tag && !m[2] && selfClosing && !foreign && OPAQUE.split("|").includes(tag) && !new RegExp(`^[^<]*</${tag}[\\s/>]`, "i").test(src.slice(m.index + m[0].length))
+    const swallows = tag && !m[2] && selfClosing && !foreign && OPAQUE.split("|").includes(tag) && NEXT_END_TAG.exec(src.slice(m.index + m[0].length))?.[1].toLowerCase() !== tag
     if (tag !== "section" && tag !== "template" && !swallows) continue
     for (; counted < m.index; counted++) if (src[counted] === "\n") line++
     if (swallows) {
