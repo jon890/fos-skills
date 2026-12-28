@@ -247,6 +247,7 @@ function closedPr(name: string, oid: string, state: "MERGED" | "CLOSED", opts: {
     headRefName: name,
     headRefOid: oid,
     baseRefName: "main",
+    body: "",
     isCrossRepository: opts.cross ?? false,
     mergedAt: state === "MERGED" ? "2026-10-01T00:00:00Z" : null,
     author: opts.author ?? "me",
@@ -283,11 +284,11 @@ describe("원격 브랜치 정리 (--remote-branches)", () => {
     assert.ok(!remoteBranches().has("feat-folded"), out)
   })
 
-  test("CLOSED 이고 head 커밋이 base 에 없으면 남긴다", async () => {
+  test("CLOSED 이고 head 커밋이 기준에 없어도 PR 에 같은 끝 커밋이 남아 있으면 지운다", async () => {
     closedPr("feat-dropped", remoteOnly("feat-dropped"), "CLOSED")
     const out = await runSweep(["--remote-branches", "--apply"])
-    has(out, "원격 브랜치 남김 feat-dropped: CLOSED 이고 head 가 base 에 없다")
-    assert.ok(remoteBranches().has("feat-dropped"), out)
+    has(out, "원격 브랜치 삭제 feat-dropped (#1 CLOSED)")
+    assert.ok(!remoteBranches().has("feat-dropped"), out)
   })
 
   // 다른 체크아웃에서 브랜치를 만들어 main 에 합치고 push 한다. fx.repo 에는 그 커밋이 없고, 정리의 첫 전체 fetch 는 실패한다.
@@ -305,16 +306,17 @@ describe("원격 브랜치 정리 (--remote-branches)", () => {
     return { dev, oid: git("-C", dev, "rev-parse", "HEAD") }
   }
 
-  test("첫 fetch 가 실패했고 PR 브랜치와 이름이 같은 태그가 있어도 브랜치의 head 와 지금 base 를 받아 판정한다", async (t) => {
+  test("첫 fetch 가 실패했고 이름이 같은 태그가 있어도 닫힌 PR 의 브랜치만 지운다", async (t) => {
     const { oid } = foldedElsewhere("feat-tagged")
     tagFirst(t, fx.git, "feat-tagged")
     closedPr("feat-tagged", oid, "CLOSED", { number: 4 })
     const out = await runSweep(["--remote-branches", "--apply"])
     has(out, "원격 브랜치 삭제 feat-tagged (#4 CLOSED)")
-    assert.equal(git("-C", fx.repo, "rev-parse", "refs/remotes/origin/main"), oid)
+    assert.ok(remoteBranches().has("main"))
+    assert.equal(git("-C", fx.repo, "ls-remote", "origin", "refs/tags/feat-tagged").split(/\s+/).at(1), "refs/tags/feat-tagged")
   })
 
-  test("base 를 받지 못했으면 다시 쓰기 전의 옛 base 로 지워도 된다고 판정하지 않는다", async () => {
+  test("다시 쓴 기준을 받지 못해도 끝 커밋이 같은 닫힌 PR 을 근거로 지운다", async () => {
     const { dev, oid } = foldedElsewhere("feat-stale", "+refs/heads/main:refs/remotes/origin/main")
     // 이 저장소의 origin/main 에는 head 가 들어 있지만, 원격의 main 은 그 커밋을 뺀 채 다시 쓰였다
     const run = fx.git.run
@@ -323,8 +325,8 @@ describe("원격 브랜치 정리 (--remote-branches)", () => {
     fx.git.run = run
     closedPr("feat-stale", oid, "CLOSED", { number: 6 })
     const out = await runSweep(["--remote-branches", "--apply"])
-    has(out, "원격 브랜치 남김 feat-stale: base 를 받지 못했다")
-    assert.ok(remoteBranches().has("feat-stale"), out)
+    has(out, "원격 브랜치 삭제 feat-stale (#6 CLOSED)")
+    assert.ok(!remoteBranches().has("feat-stale"), out)
   })
 
   test("다른 작성자의 PR 브랜치는 남기고 그 작성자의 목록을 부르지 않는다", async () => {

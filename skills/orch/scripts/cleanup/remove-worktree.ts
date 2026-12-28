@@ -542,6 +542,40 @@ export function rewrittenInto(target: string, commit: string, tips: string[]): b
   return commits.code === 0 && commits.stdout.split("\n").every((sha) => !sha || onRemoteByChange(target, sha, tips))
 }
 
+function treeEntries(repo: string, commit: string): Map<string, string> | null {
+  const tree = git(repo, ["ls-tree", "-r", "-z", commit])
+  if (tree.code !== 0 || tree.stdout.includes("\uFFFD")) return null
+  const entries = new Map<string, string>()
+  for (const row of tree.stdout.split("\0").filter(Boolean)) {
+    const tab = row.indexOf("\t")
+    if (tab < 0 || entries.has(row.slice(tab + 1))) return null
+    entries.set(row.slice(tab + 1), row.slice(0, tab))
+  }
+  return entries
+}
+
+// 제목이 달라지는 squash 는 갈라진 뒤의 전체 변경을 기준의 한 커밋과 비교한다.
+// 바뀐 경로에서 앞뒤 모드와 객체 ID 가 모두 같아야 한다. 공백·바이너리 변경이나 한쪽을 버리는 merge driver 에 기대지 않는다.
+export function squashedInto(repo: string, tip: string, base: string): boolean {
+  const split = git(repo, ["merge-base", "--all", tip, base])
+  const parent = split.stdout.trim()
+  if (split.code !== 0 || !parent || /\s/.test(parent)) return false
+  const changed = git(repo, ["diff", "--name-only", "--no-renames", "-z", parent, tip])
+  if (changed.code !== 0 || !changed.stdout || changed.stdout.includes("\uFFFD")) return false
+  const paths = changed.stdout.split("\0").filter(Boolean)
+  const before = treeEntries(repo, parent)
+  const after = treeEntries(repo, tip)
+  if (!before || !after) return false
+  const candidates = listCommits(repo, ["--first-parent", "-n", String(MAX_CANDIDATES), base, "--not", parent]) ?? []
+  return candidates.some((candidate) => {
+    if (candidate.parents.length !== 1 || candidate.files.split("\n").length !== paths.length) return false
+    const oldTree = treeEntries(repo, candidate.parents[0])
+    const newTree = treeEntries(repo, candidate.sha)
+    if (!oldTree || !newTree) return false
+    return paths.every((path) => before.get(path) !== after.get(path) && oldTree.get(path) === before.get(path) && newTree.get(path) === after.get(path))
+  })
+}
+
 // 원격에 없는 커밋이 있거나 있는지 모르는 이유. 없으면 null 이다. count 는 그 ref 들에 없는 커밋 수이고, 세지 못하면 -1 이다
 function unpushedReason(proof: RemoteProof, count: (refs: string[]) => number): string | null {
   const lost = proof.lost((refs) => count(refs) || null)

@@ -5,9 +5,14 @@
 import assert from "node:assert/strict"
 import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { beforeEach, describe, test } from "node:test"
-import { calls, exists, fx, git, has, lacks, remoteBranches, renamedWorktree, runSweep, worktree } from "../../../tests/fixtures/cleanup-sweep.ts"
+import { beforeEach, describe, test, type TestContext } from "node:test"
+import { calls, exists, fx, git, has, inWorld, lacks, remoteBranches, renamedWorktree, runSweep, worktree } from "../../../tests/fixtures/cleanup-sweep.ts"
 import { breakLaunch } from "../../../tests/fixtures/temp-worktrees.ts"
+import { savedText } from "../../lib/fs.ts"
+import { stateFile } from "../../lib/state-layout.ts"
+import { editRemoteKeep } from "../../lib/cleanup/remote-keep.ts"
+import { editCloudRecords, newCloudRecord } from "../../lib/cloud/records.ts"
+import { pathOf } from "../../lib/paths.ts"
 
 const APPLY = ["--remote-branches", "--apply"]
 
@@ -19,11 +24,11 @@ function remoteOnly(name: string, parent = "origin/main"): string {
   return oid
 }
 
-type Closed = { number: number; state?: "MERGED" | "CLOSED"; author?: string; isCrossRepository?: boolean | null }
+type Closed = { number: number; state?: "MERGED" | "CLOSED"; author?: string; body?: string; isCrossRepository?: boolean | null }
 
 // 닫힌 PR 하나. isCrossRepository 가 null 이면 응답에 그 칸이 없다
-function closedPr(name: string, oid: string, { number, state = "MERGED", author = "me", isCrossRepository = false }: Closed): void {
-  fx.closedPrs.push({ number, state, headRefName: name, headRefOid: oid, baseRefName: "main", author, ...(isCrossRepository === null ? {} : { isCrossRepository }) })
+function closedPr(name: string, oid: string, { number, state = "MERGED", author = "me", body = "", isCrossRepository = false }: Closed): void {
+  fx.closedPrs.push({ number, state, headRefName: name, headRefOid: oid, baseRefName: "main", author, body, ...(isCrossRepository === null ? {} : { isCrossRepository }) })
 }
 
 const kept = (name: string, out: string): void => assert.ok(remoteBranches().has(name), `원격 브랜치 ${name} 이 남아 있어야 한다:\n${out}`)
@@ -190,4 +195,224 @@ test("전체 fetch 가 실패했어도 origin/main 이 원격과 같으면 다�
   const out = await runSweep(APPLY)
   has(out, "원격 브랜치 삭제 feat-folded (#1 CLOSED)")
   deleted("feat-folded", out)
+})
+
+describe("닫힌 PR 의 원격 브랜치 남김 표시", () => {
+  function marked(until: Parameters<typeof editRemoteKeep>[2]): void {
+    closedPr("feat-kept", remoteOnly("feat-kept"), { number: 7, state: "CLOSED", body: editRemoteKeep("본문", null, until) })
+  }
+
+  test("직접 풀 때까지 남김 표시가 있으면 닫힌 PR 의 끝점이 같아도 남긴다", async () => {
+    marked({ reason: "측정에 쓴다", until: { forever: true } })
+    const out = await runSweep(APPLY)
+    kept("feat-kept", out)
+    has(out, "PR 에 남김 표시가 있다 (측정에 쓴다, 직접 풀 때까지)")
+  })
+
+  test("기다리는 PR 을 모두 머지했을 때만 브랜치를 지운다", async () => {
+    marked({ reason: "연결한 작업을 기다린다", until: { prs: [11, 12] } })
+    fx.prViews["11"] = { state: "OPEN" }
+    fx.prViews["12"] = { state: "MERGED" }
+    let out = await runSweep(APPLY)
+    kept("feat-kept", out)
+    has(out, "PR #11 머지까지")
+    assert.equal(
+      calls()
+        .split("\n")
+        .filter((line) => line.startsWith("pulls.viewJson 11 state ")).length,
+      1,
+    )
+    fx.prViews["11"] = { state: "MERGED" }
+    out = await runSweep(APPLY)
+    deleted("feat-kept", out)
+  })
+
+  test("표시 형식이 깨졌거나 기다리는 PR 을 읽을 수 없으면 이유를 내고 남긴다", async () => {
+    closedPr("feat-malformed", remoteOnly("feat-malformed"), { number: 8, state: "CLOSED", body: "본문\n<!-- orch-keep-branch { -->" })
+    marked({ reason: "후속 작업", until: { prs: [44] } })
+    const out = await runSweep(APPLY)
+    kept("feat-malformed", out)
+    kept("feat-kept", out)
+    has(out, "브랜치 남김 표시 형식을 읽지 못했다")
+    has(out, "기다리는 PR #44 상태를 읽지 못했다")
+  })
+
+  test("날짜 표시가 아직 지나지 않았으면 남기고, 지난 브랜치는 지운다", async () => {
+    marked({ reason: "내일 다시 본다", until: { at: "2999-01-01T00:00:00.000Z" } })
+    closedPr("feat-retired", remoteOnly("feat-retired"), {
+      number: 9,
+      state: "CLOSED",
+      body: editRemoteKeep("", null, { reason: "당시 보관", until: { at: "2000-01-01T00:00:00.000Z" } }),
+    })
+    const out = await runSweep(APPLY)
+    kept("feat-kept", out)
+    deleted("feat-retired", out)
+  })
+
+  test("작성자로 읽은 목록 밖의 예전 닫힌 PR 에 남김 표시가 있으면 브랜치별로 찾아 남긴다", async () => {
+    const tip = remoteOnly("feat-old-mark")
+    closedPr("feat-old-mark", tip, { number: 101 })
+    for (let n = 2; n <= 100; n++) closedPr(`gone-${n}`, tip, { number: 102 - n })
+    closedPr("feat-old-mark", tip, { number: 1, state: "CLOSED", body: editRemoteKeep("", null, { reason: "이전 PR 에서 보관", until: { forever: true } }) })
+    const out = await runSweep(APPLY)
+    kept("feat-old-mark", out)
+    has(out, "이전 PR 에서 보관")
+  })
+})
+
+describe("PR 이력이 없는 원격 브랜치", () => {
+  const format = "--format=%at%x00%ct%x00%ae"
+  const old = Math.floor(Date.now() / 1000) - 8 * 86400
+  const noreply = (login: string): string => [login, "users.noreply.github.com"].join("@")
+
+  function identities(t: TestContext, byTip: Record<string, { email: string; time: number }> = {}): void {
+    const real = fx.git.run.bind(fx.git)
+    t.mock.method(fx.git, "run", (args: string[], call?: Parameters<typeof real>[1]) => {
+      const at = args.indexOf(format)
+      if (at < 0) return real(args, call)
+      const result = real(
+        args.map((arg) => (arg === format ? "--format=%H" : arg)),
+        call,
+      )
+      const rows = result.stdout
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .map((sha) => {
+          const row = byTip[sha] ?? { time: old, email: noreply("123+me") }
+          return `${row.time}\0${row.time}\0${row.email}\n`
+        })
+      return { ...result, stdout: rows.join("") }
+    })
+  }
+
+  function folded(name: string): string {
+    const tip = remoteOnly(name)
+    git("-C", fx.repo, "push", "-q", "origin", `${tip}:refs/heads/main`)
+    git("-C", fx.repo, "fetch", "-q", "origin")
+    return tip
+  }
+
+  test("내 오래된 브랜치의 끝점이 기준에 있으면 지우고 원본으로 되살릴 명령을 기록한다", async (t) => {
+    const tip = folded("feat-done")
+    identities(t)
+    const preview = await runSweep(["--remote-branches"])
+    has(preview, "원격 브랜치를 지울 것 feat-done (PR 없음)")
+    kept("feat-done", preview)
+    const out = await runSweep(APPLY)
+    deleted("feat-done", out)
+    const recorded = JSON.parse(inWorld(() => savedText(stateFile(fx.repo, "remote-branches-history.jsonl"))!))
+    assert.deepEqual({ name: recorded.name, tip: recorded.tip }, { name: "feat-done", tip })
+    assert.equal(git("-C", fx.repo, "rev-parse", `refs/orch/remote-cleanup/${tip}`), tip)
+    has(recorded.restore, `refs/orch/remote-cleanup/${tip}:refs/heads/feat-done`)
+  })
+
+  test("같은 변경을 여러 커밋에서 squash 해 기준에 넣었으면 원래 끝 커밋을 보관하고 지운다", async (t) => {
+    const topic = worktree("feat-squashed", { commits: 2 })
+    const tip = git("-C", topic, "rev-parse", "HEAD")
+    const tree = git("-C", topic, "rev-parse", "HEAD^{tree}")
+    const squash = git("-C", fx.repo, "commit-tree", tree, "-p", "origin/main", "-m", "기준에 넣은 작업")
+    git("-C", fx.repo, "push", "-q", "origin", `${squash}:refs/heads/main`)
+    git("-C", fx.repo, "worktree", "remove", topic)
+    git("-C", fx.repo, "branch", "-D", "feat-squashed")
+    identities(t)
+    const out = await runSweep(APPLY)
+    deleted("feat-squashed", out)
+    assert.equal(git("-C", fx.repo, "rev-parse", `refs/orch/remote-cleanup/${tip}`), tip)
+  })
+
+  test("남의 끝 커밋, 남이 열었던 PR 의 브랜치, 7일이 안 된 내 브랜치는 모두 남긴다", async (t) => {
+    const other = folded("feat-other")
+    const young = folded("feat-young")
+    const hasPr = folded("feat-theirs")
+    closedPr("feat-theirs", hasPr, { number: 33, author: "other", state: "CLOSED" })
+    identities(t, { [other]: { email: "other@example.org", time: old }, [young]: { email: noreply("me"), time: old + 2 * 86400 } })
+    const out = await runSweep(APPLY)
+    for (const name of ["feat-other", "feat-young", "feat-theirs"]) kept(name, out)
+    has(calls(), '"head":"feat-theirs"')
+  })
+
+  test("기준에 없는 오래된 내 브랜치를 지우지 않고 끝점마다 목록에 한 번만 낸다", async (t) => {
+    const tip = remoteOnly("feat-not-in-base")
+    identities(t)
+    const first = await runSweep(APPLY)
+    kept("feat-not-in-base", first)
+    has(first, "PR 없이 오래 남았다")
+    const second = await runSweep(APPLY)
+    kept("feat-not-in-base", second)
+    lacks(second, "PR 없이 오래 남았다")
+    remoteOnly("feat-not-in-base", tip)
+    has(await runSweep(APPLY), "PR 없이 오래 남았다")
+  })
+
+  test("이름별 PR 조회에 실패하면 PR 이 있는지 모르는 브랜치를 지우지 않는다", async (t) => {
+    folded("feat-pr-unknown")
+    identities(t)
+    fx.ghFailOn = ["--state all --head feat-pr-unknown"]
+    const out = await runSweep(APPLY, { code: 2 })
+    kept("feat-pr-unknown", out)
+    has(out, "원격 브랜치 정리 건너뜀")
+  })
+
+  test("같은 브랜치의 진행 중인 지시서가 있으면 기준에 들어간 브랜치와 닫힌 PR 의 브랜치를 남긴다", async (t) => {
+    folded("feat-active")
+    closedPr("feat-active-pr", remoteOnly("feat-active-pr"), { number: 7, state: "CLOSED" })
+    const path = join(fx.tmp, "spec.md")
+    writeFileSync(path, "브랜치: `feat-active`\n브랜치: `feat-active-pr`\n")
+    fx.tasks = [{ id: "task_running", status: "running", spec: path }]
+    identities(t)
+    const out = await runSweep(APPLY)
+    kept("feat-active", out)
+    kept("feat-active-pr", out)
+    has(out, "진행 중인 작업이 쓴다")
+  })
+
+  test("진행 중인 작업의 지시서나 그 목록을 읽지 못하면 저장소의 삭제를 멈춘다", async (t) => {
+    folded("feat-unknown-work")
+    identities(t)
+    fx.tasks = [{ id: "task_running", status: "running", spec: join(fx.tmp, "missing.md") }]
+    let out = await runSweep(APPLY, { code: 2 })
+    kept("feat-unknown-work", out)
+    has(out, "지시서에서 브랜치를 읽지 못했다")
+    fx.tasksFail = true
+    out = await runSweep(APPLY, { code: 2 })
+    kept("feat-unknown-work", out)
+    has(out, "지시서 목록을 읽지 못했다")
+  })
+
+  test("대기열과 클라우드에 걸린 지시서의 브랜치는 워크트리가 없어도 남긴다", async (t) => {
+    folded("feat-queued")
+    folded("feat-cloud")
+    identities(t)
+    const queued = join(fx.tmp, "queued.md")
+    const cloud = join(fx.tmp, "cloud.md")
+    writeFileSync(queued, "브랜치: `feat-queued`\n")
+    writeFileSync(cloud, "브랜치: `feat-cloud`\n")
+    const row = { id: "launch-queued", command: "launch" as const, cwd: fx.repo, args: [], spec: queued, registeredAt: 1 }
+    inWorld(() => {
+      const dir = pathOf("queue", fx.repo)
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, "launch-wait.json"), JSON.stringify([row]))
+      editCloudRecords(fx.repo, (rows) => rows.push(newCloudRecord({ ...row, id: "launch-cloud", spec: cloud }, { path: cloud, title: "측정", branch: "feat-cloud", model: "agent", effort: null }, 1)))
+    })
+    const out = await runSweep(APPLY)
+    kept("feat-queued", out)
+    kept("feat-cloud", out)
+  })
+
+  test("클라우드 작업 기록이나 대기 목록이 깨져 있으면 닫힌 PR 의 브랜치도 남긴다", async () => {
+    closedPr("feat-pr", remoteOnly("feat-pr"), { number: 7, state: "CLOSED" })
+    inWorld(() => stateFile(fx.repo, "cloud-sessions.json").write((file) => writeFileSync(file, "{")))
+    let out = await runSweep(APPLY, { code: 2 })
+    kept("feat-pr", out)
+    has(out, "지시서 목록을 읽지 못했다")
+    inWorld(() => {
+      stateFile(fx.repo, "cloud-sessions.json").write((file) => writeFileSync(file, "[]"))
+      const dir = pathOf("queue", fx.repo)
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, "launch-wait.json"), "{")
+    })
+    out = await runSweep(APPLY, { code: 2 })
+    kept("feat-pr", out)
+  })
 })

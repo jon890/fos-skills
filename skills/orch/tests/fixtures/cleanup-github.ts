@@ -82,11 +82,18 @@ export class CleanupGitHub extends MemoryGitHub {
         return [{ number: 2, state: 'OPEN', headRefName: head, headRefOid: this.st.prs?.[head]?.[1] ?? '1'.repeat(40), isCrossRepository: false }]
       }
       if (head in (this.st.gh_raw ?? {})) return JSON.parse(this.st.gh_raw[head]) as PrFacts[]
+      if (query.state === 'all' && query.limit === 1 && query.fields === 'number') {
+        const known = (this.st.closed_prs ?? []).find((p: Json) => p.headRefName === head)
+        if (known) return [known]
+      }
+      if (query.state === 'closed' && query.fields.endsWith(',body')) {
+        return (this.st.closed_prs ?? []).filter((p: Json) => p.headRefName === head).slice(0, query.limit)
+      }
       return this.headRows(head).map(({ author, ...row }) => (author ? { ...row, author } : row))
     }
     if (query.base !== undefined) return (this.st.open_bases ?? []).includes(query.base) ? 1 : 0
     if (query.author !== undefined) {
-      return (this.st.closed_prs ?? []).filter((p: Json) => p.author === query.author).map(({ author: _author, ...rest }: Json) => rest)
+      return (this.st.closed_prs ?? []).filter((p: Json) => p.author === query.author).slice(0, query.limit).map(({ author: _author, ...rest }: Json) => rest)
     }
     if (query.state === 'open') {
       return [
