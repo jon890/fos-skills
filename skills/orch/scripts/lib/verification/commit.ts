@@ -18,6 +18,8 @@
 //   PR 이 고친 파일이 다시 검증할 경로에 없다. bot_overlap 을 적었고 겹친 파일을 기준 브랜치에서 바꾼 것이 정한 봇뿐이면 있어도 된다(botOverlapProblem)
 //   M..V 와 B..R(머지될 결과)이 바꾼 경로가 같고, 막던 파일마다 더하고 뺀 줄이 같다
 //   막던 파일의 내용이 H 와 R 에서 같다. 다르면 기준 브랜치를 먼저 합친다. without_base_merge 를 켜면 현재 HEAD 의 CI 를 본다
+// 기준 브랜치가 SKILL.md 앞머리의 version 값만 바꾼 파일은 막던 파일에서 뺀다(설계의 "버전 번호만 바뀐 겹침"). 막던 파일이 그것뿐이면 경로와 라벨을 보지 않고
+// 이어 쓴다. 누가 바꿨는지는 보지 않는다. 커밋의 이름과 메일은 누구나 적을 수 있어 M, B, V, R 의 내용만 비교한다
 
 import type { VerificationCarryOver } from "../../core/config-keys.ts"
 import { readKeys } from "../../core/config-zone.ts"
@@ -112,6 +114,46 @@ function sameChange(before: string, after: string): boolean {
   return change !== null && change === changeOf(after)
 }
 
+// SKILL.md 앞머리에 있는 version 줄과 그 줄 번호. 맨 위 단계의 키이거나 metadata 바로 아래의 키만 본다.
+// 본문이나 여러 줄 설명 안의 `version:` 은 에이전트가 읽는 글이라 세지 않는다. 없으면 null 이다
+const VERSION = /\d+\.\d+\.\d+/
+const VERSION_LINE = /^( *)version: *(["']?)\d+\.\d+\.\d+\2$/
+
+function versionLine(text: string): { row: string; number: number } | null {
+  const rows = text.split("\n")
+  const end = rows.indexOf("---", 1)
+  if (rows[0] !== "---" || end < 0) return null
+  const indentOf = (row: string): number => row.length - row.trimStart().length
+  const at = rows.slice(0, end).findIndex((row, i) => {
+    const indent = VERSION_LINE.exec(row)?.[1].length
+    if (indent === undefined) return false
+    return indent === 0 || rows.slice(1, i).findLast((above) => above.trim() !== "" && indentOf(above) < indent) === "metadata:"
+  })
+  return at < 0 ? null : { row: rows[at], number: at + 1 }
+}
+
+// 두 커밋(to 는 트리도 된다) 사이에 앞머리의 version 값만 바뀌었으면 옛 줄과 새 줄, 아니면 null 이다
+function versionMove(top: string, from: string, to: string, file: string): string | null {
+  const shown = git(top, ["show", `${from}:${file}`])
+  const before = shown.code === 0 ? versionLine(shown.stdout) : null
+  if (before === null) return null
+  const patch = patchOf(top, from, to, file)
+  // 권한이 바뀌었거나 덩어리가 여럿이면 이 꼴이 아니다. 줄 번호를 보는 것은 본문에 같은 글이 있을 수 있어서다
+  const [, removed, added] = /^@@\n-(.*)\n\+(.*)\n$/.exec(changeOf(patch) ?? "") ?? []
+  if (removed !== before.row || !new RegExp(`^@@ -${before.number} \\+${before.number} @@`, "m").test(patch)) return null
+  return VERSION_LINE.test(added) && added.replace(VERSION, "") === removed.replace(VERSION, "") ? `${removed}\n${added}` : null
+}
+
+// 기준 브랜치가 이 파일에서 바꾼 것이 앞머리의 version 값뿐이고, 머지될 결과(tree)도 검증한 내용에서 그 값만 다른가.
+// 결과까지 보므로 여기서 참인 파일은 합친 결과에 검증하지 않은 내용이 없다. PR 도 version 을 바꿨으면 두 옛 줄이 달라 거짓이다
+function onlyVersionMoved(repo: string, { from, base, verified, tree }: Record<"from" | "base" | "verified" | "tree", string>, file: string): boolean {
+  if (!/(?:^|\/)SKILL\.md$/.test(file)) return false
+  // 경로를 주는 git 명령은 부른 폴더를 기준으로 읽는다
+  const top = read(repo, "rev-parse", "--show-toplevel").trim()
+  const move = versionMove(top, from, base, file)
+  return move !== null && move === versionMove(top, verified, tree, file)
+}
+
 const listed = (files: string[]): string => `${files.slice(0, 3).join(", ")}${files.length > 3 ? ` 외 ${files.length - 3}개` : ""}`
 
 // 겹친 파일(files)을 공통 조상부터 기준 커밋까지 바꾼 것이 정한 봇의 PR 뿐이면 null, 아니면 이유다.
@@ -191,10 +233,18 @@ function judge(target: CommitTarget, fetchCommit: (sha: string) => void): string
   const own = new Set(code(changed(repo, bases[0], verified)))
   const mergedChanges = changed(repo, ref, tree)
   const landed = new Set(code(mergedChanges))
-  const mixed = [...landed].filter((file) => unverified.has(file))
+  // 버전 번호만 바뀐 파일은 겹친 것으로도, 검증하지 않은 내용으로도 세지 않는다. 한쪽에서만 빼면 다른 쪽이 같은 파일로 막는다
+  const versions = carry ? shared.filter((file) => onlyVersionMoved(repo, { from: bases[0], base: ref, verified, tree }, file)) : []
+  overlap = overlap.filter((file) => !versions.includes(file))
+  const mixed = [...landed].filter((file) => unverified.has(file) && !versions.includes(file))
   // 결과가 B 와 같고 V 와 다른 PR 파일. base 에 먼저 들어온 변경을 합친 뒤 base 가 되돌리면 4번에도 mixed 에도 나오지 않는다
   const vanished = [...own].filter((file) => unverified.has(file) && !landed.has(file))
-  if (overlap.length === 0 && mixed.length === 0 && vanished.length === 0) return null
+  const carried = (files: string[]): CarriedCommit => {
+    const unmerged = new Set(changed(repo, head, tree))
+    const needsBase = files.some((file) => unmerged.has(file))
+    return { base, files, needsBase, ...(needsBase && carry?.withoutBaseMerge ? { withoutBase: ref } : {}) }
+  }
+  if (overlap.length === 0 && mixed.length === 0 && vanished.length === 0) return versions.length > 0 ? { ...carried(versions), versionOnly: true } : null
   const again = (refused = ""): string => {
     if (overlap.length > 0) return stale("가 PR 이 고친 파일을 바꿨다", overlap, refused)
     return mixed.length > 0 ? stale("와 합치면 검증하지 않은 내용이 되는 파일이 있다", mixed, refused) : stale("와 합치면 PR 의 변경이 사라지는 파일이 있다", vanished, refused)
@@ -217,13 +267,12 @@ function judge(target: CommitTarget, fetchCommit: (sha: string) => void): string
   // 위의 조건을 모두 지난 PR 에서만 GitHub 에 묻는다. 예외가 필요한지는 라벨을 읽기 전이라 라벨 설정이 있으면 함께 본다
   let bot: { botOnly: true } | { botRefused: string } | null = null
   if (carry.botOverlap && (guarded.length > 0 || carry.labels.length > 0)) {
-    const problem = botOverlapProblem(target, bases[0], ref, [...new Set([...shared, ...blocked])], fetchCommit)
+    const asked = [...new Set([...shared, ...blocked])].filter((file) => !versions.includes(file))
+    const problem = botOverlapProblem(target, bases[0], ref, asked, fetchCommit)
     if (problem !== null && guarded.length > 0) return refuse(`봇만 바꾼 겹침이 아니고(${problem}) 다시 검증하도록 정한 경로를 고쳤다`, guarded)
     bot = problem === null ? { botOnly: true } : { botRefused: problem }
   }
-  const unmerged = new Set(changed(repo, head, tree))
-  const needsBase = blocked.some((file) => unmerged.has(file))
-  return { base, files: blocked, needsBase, ...(needsBase && carry.withoutBaseMerge ? { withoutBase: ref } : {}), ...bot }
+  return { ...carried([...blocked, ...versions]), ...bot }
 }
 
 // 값이 null 이면 통과가 유효하고, 글이면 다시 검증해야 하는 이유, 객체면 설정에 따라 이어 쓰는 통과다. git 이 실패하면 ok: false 다

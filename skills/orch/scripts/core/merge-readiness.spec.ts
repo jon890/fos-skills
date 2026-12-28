@@ -755,6 +755,16 @@ test("다시 검증할 라벨이 있어도 정한 봇만 바꾼 겹침이면 이
   assert.deepEqual(codes(carriedWith({ ...commit({ botOnly: true }), checks: { ok: true, value: [], head: HEAD } }), full, { ...CARRY, allowNoChecks: true }), ["verification-stale"])
 })
 
+test("버전 번호만 바뀐 겹침은 다시 검증할 라벨이 있어도 이어 쓰고 이유를 알리지만, 합친 결과의 CI 는 지금처럼 요구한다", () => {
+  const labels: FactValues["labels"] = { ok: true, value: ["Security"], head: HEAD }
+  const commit = (needsBase: boolean): FactValues => ({ labels, verificationCommit: { ok: true, value: { base: "main", files: ["skills/x/SKILL.md"], needsBase, versionOnly: true } } })
+  const why = "기준 브랜치 main 가 PR 이 고친 스킬 지침에서 버전 번호만 바꿨다(skills/x/SKILL.md)"
+  const passed = judgeReadiness(carriedWith(commit(false)), CARRY, full)
+  assert.deepEqual([passed.reasons, passed.notes], [[], [`독립 검증 이어 씀: ${why}`]])
+  assert.deepEqual(codes(carriedWith(commit(true))), ["verification-update"])
+  assert.deepEqual(codes(carriedWith({ ...commit(false), checks: { ok: true, value: [], head: HEAD } }), full, { ...CARRY, allowNoChecks: true }), ["verification-stale"])
+})
+
 test("기준 브랜치만 합치면 풀리는 PR 은 걸린 이유가 그것뿐일 때다. 이유가 없거나 다른 이유가 섞이면 아니다", () => {
   const reasons = (over: FactValues) => judgeReadiness(carriedWith(over, true), CARRY, full).reasons
   assert.equal(onlyNeedsBase(reasons({})), true)

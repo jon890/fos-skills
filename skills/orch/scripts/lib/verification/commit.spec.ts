@@ -880,6 +880,209 @@ describe("앞 통과를 이어 쓰는 설정", () => {
   })
 })
 
+// 기준 브랜치의 자동 작업이 SKILL.md 앞머리의 version 만 올린 겹침(설계의 "버전 번호만 바뀐 겹침", DECISION29)
+describe("버전 번호만 바뀐 겹침", () => {
+  const FILE = "skills/x/SKILL.md"
+  // SKILL.md 를 다시 검증할 경로로 두어, 겹친 것으로 세면 늘 막히게 한다
+  const GUARD = { paths: [/^skills\//], labels: [] }
+  const REVERIFY = /앞 통과를 이어 쓰지 못한다\. 다시 검증하도록 정한 경로를 고쳤다: skills\/x\/SKILL\.md/
+
+  // version 은 앞머리의 값, last 는 본문의 끝 줄이다
+  const skill = (version = "0.1.0", first = "줄 1", last = "줄 12", head = 'metadata:\n  version: "VERSION"'): string =>
+    `---\nname: x\ndescription: |\n  설명\n${head.replace("VERSION", version)}\n---\n\n${guide(first, last)}`
+
+  // PR 은 본문의 첫 줄을 고쳐 검증을 통과했다
+  function versionWorld(t: TestContext, { start = skill(), mine = skill("0.1.0", "PR"), file = FILE } = {}) {
+    const w = world(t)
+    w.base({ [file]: start, "src/other.ts": guide() })
+    w.merge()
+    const verified = w.commit({ [file]: mine, "src/other.ts": guide("PR") })
+    const judge = (carry: CommitTarget["carry"] = GUARD) => w.judge(verified, "main", "", carry)
+    return {
+      w,
+      verified,
+      judge,
+      passes(needsBase: boolean, carry?: CommitTarget["carry"], over: object = {}): void {
+        const got = judge(carry)
+        assert.deepEqual(got.ok && got.value, { base: "main", files: [file], needsBase, versionOnly: true, ...over }, JSON.stringify(got))
+      },
+      refuses(expected: RegExp): void {
+        const got = judge()
+        assert.ok(got.ok && typeof got.value === "string" && expected.test(got.value), JSON.stringify(got))
+      },
+    }
+  }
+
+  test("버전 번호만 바뀌면 다시 검증할 경로를 고친 PR 도 이어 쓰고, 합치기 전에는 기준 브랜치를 먼저 합치라고 한다", (t) => {
+    const v = versionWorld(t)
+    v.w.base({ [FILE]: skill("0.2.0") })
+    v.passes(true)
+    v.passes(true, { ...GUARD, withoutBaseMerge: true }, { withoutBase: v.w.git("rev-parse", "main") })
+    v.w.mergeBoth()
+    v.passes(false)
+    // 합친 뒤 버전이 또 올라도 같다
+    v.w.base({ [FILE]: skill("0.3.0") })
+    v.passes(true)
+    v.w.mergeBoth()
+    v.passes(false)
+  })
+
+  test("설정이 꺼져 있으면 버전 번호만 바뀌어도 지금처럼 다시 검증한다", (t) => {
+    const v = versionWorld(t)
+    v.w.base({ [FILE]: skill("0.2.0") })
+    v.w.stale(v.verified, OVERLAP)
+    v.w.mergeBoth()
+    v.w.stale(v.verified, OVERLAP)
+  })
+
+  test("앞머리의 맨 위 단계에 적은 version 도 같게 본다", (t) => {
+    const top = (version: string, first?: string) => skill(version, first, undefined, "version: VERSION")
+    const v = versionWorld(t, { start: top("1.0.0"), mine: top("1.0.0", "PR") })
+    v.w.base({ [FILE]: top("1.0.1") })
+    v.passes(true)
+  })
+
+  test("버전과 다른 줄이 함께 바뀌거나 줄이 더해지고 빠지면 다시 검증한다", (t) => {
+    const bumped = skill("0.2.0")
+    for (const text of [
+      skill("0.2.0", "줄 1", "기준 끝 줄"),
+      bumped.replace("  설명\n", "  다른 설명\n"),
+      `${bumped}더한 줄\n`,
+      bumped.replace("줄 12\n", ""),
+      bumped.replace("name: x\n", "name: x\nmodel: y\n"),
+    ]) {
+      const v = versionWorld(t)
+      v.w.base({ [FILE]: text })
+      v.refuses(REVERIFY)
+    }
+  })
+
+  test("버전 커밋과 사람의 커밋이 섞이면 순서와 관계없이 다시 검증하고, 사람의 커밋을 되돌려 버전만 남으면 이어 쓴다", (t) => {
+    const human = (version: string) => skill(version, "줄 1", "사람")
+    for (const steps of [
+      [skill("0.2.0"), human("0.2.0")],
+      [human("0.1.0"), human("0.2.0")],
+    ]) {
+      const v = versionWorld(t)
+      for (const text of steps) v.w.base({ [FILE]: text })
+      v.refuses(REVERIFY)
+      v.w.base({ [FILE]: skill("0.2.0") })
+      v.passes(true)
+    }
+  })
+
+  test("다시 검증할 경로를 고친 PR 에 다른 파일의 겹침이 하나라도 있으면 다시 검증하고 이유에는 그 파일만 적는다", (t) => {
+    const v = versionWorld(t)
+    v.w.base({ [FILE]: skill("0.2.0"), "src/other.ts": guide("줄 1", "사람") })
+    v.refuses(/바꿨다: src\/other\.ts\. 앞 통과를 이어 쓰지 못한다\. 다시 검증하도록 정한 경로를 고쳤다: skills\/x\/SKILL\.md\. /)
+    // 다시 검증할 경로가 아니면 지금처럼 두 파일을 함께 이어 쓴다
+    const got = v.judge(CARRY)
+    assert.deepEqual(got.ok && got.value, { base: "main", files: ["src/other.ts", FILE], needsBase: true }, JSON.stringify(got))
+  })
+
+  test("기준 브랜치에 들어왔다 되돌려진 변경이 PR 의 줄을 없앴으면 버전 번호만 바뀌었어도 다시 검증한다", (t) => {
+    // 일부만 사라진 경우와 통째로 사라진 경우
+    for (const last of ["PR 끝 줄", "줄 12"]) {
+      const v = versionWorld(t, { mine: skill("0.1.0", "PR", last) })
+      v.w.base({ [FILE]: skill("0.1.0", "PR") })
+      v.w.mergeBoth()
+      v.w.base({ [FILE]: skill("0.2.0") })
+      assert.equal(v.w.git("show", `main:${FILE}`), skill("0.2.0").trim())
+      v.refuses(REVERIFY)
+      v.w.mergeBoth()
+      v.refuses(REVERIFY)
+      const open = v.judge(CARRY)
+      assert.ok(open.ok && typeof open.value === "string" && /앞 통과를 이어 쓰지 못한다/.test(open.value), JSON.stringify(open))
+    }
+  })
+
+  test("PR 이 version 도 바꿨으면 같은 번호든 다른 번호든 다시 검증한다", (t) => {
+    const same = versionWorld(t, { mine: skill("0.2.0", "PR") })
+    same.w.base({ [FILE]: skill("0.2.0") })
+    same.refuses(REVERIFY)
+    const other = versionWorld(t, { mine: skill("0.3.0", "PR") })
+    other.w.base({ [FILE]: skill("0.2.0") })
+    other.refuses(/충돌하는 파일이 있다/)
+  })
+
+  test("본문이나 여러 줄 설명, 다른 키 아래의 version, 번호 꼴이 아닌 값은 버전으로 보지 않는다", (t) => {
+    const at = (head: string) => (version: string, first?: string) => skill(version, first, undefined, head)
+    for (const make of [
+      (version: string, first?: string) => `${skill("0.1.0", first)}  version: "${version}"\n`,
+      (version: string, first?: string) => `${skill("0.1.0", first)}\n---\nversion: ${version}\n---\n`,
+      (version: string, first?: string) => `글\n${skill(version, first)}`,
+      at("when: |\n  version: VERSION"),
+      at("metadata:\n  note: |\n    version: VERSION"),
+      at("engine:\n  version: VERSION"),
+      at("metadata:\n  api_version: VERSION"),
+      at("metadata:\n  version: vVERSION"),
+      at("metadata:\n  version: VERSION # 메모"),
+    ]) {
+      const v = versionWorld(t, { start: make("0.1.0"), mine: make("0.1.0", "PR") })
+      v.w.base({ [FILE]: make("0.2.0") })
+      v.refuses(REVERIFY)
+    }
+    // 값의 따옴표까지 바뀌면 번호만 바뀐 것이 아니다
+    const quoted = versionWorld(t)
+    quoted.w.base({ [FILE]: skill("0.2.0").replaceAll('"', "") })
+    quoted.refuses(REVERIFY)
+  })
+
+  test("SKILL.md 가 아닌 파일은 앞머리의 version 만 바뀌어도 다시 검증한다", (t) => {
+    for (const file of ["skills/x/skill.md", "skills/x/MY-SKILL.md", "skills/x/guide.md"]) {
+      const v = versionWorld(t, { file })
+      v.w.base({ [file]: skill("0.2.0") })
+      v.refuses(/다시 검증하도록 정한 경로를 고쳤다/)
+    }
+  })
+
+  test("버전과 함께 실행 권한이 바뀌면 다시 검증한다", (t) => {
+    const v = versionWorld(t)
+    v.w.git("checkout", "-q", "main")
+    chmodSync(join(v.w.dir, FILE), 0o755)
+    v.w.base({ [FILE]: skill("0.2.0") })
+    v.refuses(REVERIFY)
+  })
+
+  test("PR 이나 기준 브랜치가 SKILL.md 를 새로 만들거나 지웠으면 이어 쓰지 않는다", (t) => {
+    const made = world(t)
+    const verified = made.commit({ [FILE]: skill() })
+    made.base({ [FILE]: skill("0.2.0") })
+    const both = made.judge(verified, "main", "", GUARD)
+    assert.ok(both.ok && typeof both.value === "string", JSON.stringify(both))
+    const removed = world(t)
+    removed.base({ [FILE]: skill() })
+    removed.merge()
+    const gone = removed.commit({ [FILE]: null })
+    removed.base({ [FILE]: skill("0.2.0") })
+    const got = removed.judge(gone, "main", "", GUARD)
+    assert.ok(got.ok && typeof got.value === "string", JSON.stringify(got))
+  })
+
+  test("저장소 하위 폴더에서 물어도 답이 같다", (t) => {
+    const v = versionWorld(t)
+    v.w.base({ [FILE]: skill("0.2.0") })
+    v.w.invocationDir = join(v.w.dir, "src")
+    v.passes(true)
+  })
+
+  test("봇만 바꾼 겹침과 함께 있으면 버전 파일은 봇이 바꿨는지 묻지 않는다", (t) => {
+    const v = versionWorld(t)
+    const carry = { ...GUARD, botOverlap: { paths: [/^src\/other\.ts$/], bots: ["app/release-bot"] } }
+    v.w.base({ [FILE]: skill("0.2.0") })
+    v.passes(true, carry)
+    assert.deepEqual(v.w.asked, [])
+    v.w.git("checkout", "-q", "main")
+    const sha = v.w.commit({ "src/other.ts": guide("줄 1", "봇") })
+    v.w.git("update-ref", "refs/remotes/origin/main", sha)
+    v.w.git("checkout", "-q", "feat")
+    v.w.landed.set(sha, { pr: 11, head: sha, opener: "app/release-bot", commits: [{ sha, author: "app/release-bot", committer: "app/release-bot" }] })
+    const got = v.judge(carry)
+    assert.deepEqual(got.ok && got.value, { base: "main", files: ["src/other.ts", FILE], needsBase: true, botOnly: true }, JSON.stringify(got))
+    assert.deepEqual(v.w.asked, [sha])
+  })
+})
+
 describe("봇만 바꾼 겹침", () => {
   const BOT = "app/release-bot"
   const FILE = "api/contract.json"
