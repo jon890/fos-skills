@@ -5,7 +5,9 @@ import { test } from "../../tests/helpers/repo-path-test.ts"
 import { fakeBin } from "../../../../modules/testkit/fake-bin.ts"
 import { moveFolder } from "../../tests/helpers/moved-folder.ts"
 import { recordLaunch } from "../lib/launch/launched.ts"
-import { calls, exists, fx, git, gone, handedOver, has, lacks, runSweep, runSweepFull, squashMerge, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
+import { cleanupBranches } from "./steps/branches.ts"
+import type { StepContext, StepState } from "./steps/context.ts"
+import { branches, calls, exists, fx, git, gone, handedOver, has, inWorld, lacks, runSweep, runSweepFull, squashMerge, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
 
 function launch(name: string, directory: string): void {
   recordLaunch(fx.repo, { dispatch: `dispatch-${name}`, branch: name, worktree: directory, run: "old", terminal: null })
@@ -34,11 +36,26 @@ test("작업 폴더의 이름을 바꾸는 중이면 끝난 Run 의 머지 워�
   const record = join(fx.repo, ".orch/store-gate/folder-move.json")
   mkdirSync(dirname(record), { recursive: true })
   writeFileSync(record, "{}")
-  has((await runSweepFull(apply, { code: 1 })).stderr, "작업 폴더의 이름을 바꾸는 중이다")
+  const { stderr } = await runSweepFull(apply, { code: 1 })
+  has(stderr, "작업 폴더의 이름을 바꾸는 중이다")
+  has(stderr, "아무것도 지우지 않았다")
   exists(directory, "이름을 바꾸는 동안에는 남긴다")
   rmSync(record)
   moveFolder(fx.repo)
   gone(directory, await runSweep(apply))
+})
+
+test("정리가 도는 사이 작업 폴더의 이름을 바꾸기 시작하면 브랜치 단계는 띄운 기록을 읽지 않고 건너뛴다", async () => {
+  const directory = orphan("late")
+  git("-C", fx.repo, "worktree", "remove", "--force", directory)
+  mkdirSync(join(fx.repo, ".orch/store-gate"), { recursive: true })
+  writeFileSync(join(fx.repo, ".orch/store-gate/folder-move.json"), "{}")
+  const lines: string[] = []
+  const ctx = { repo: fx.repo, args: { apply: true, base: "origin/main" }, workers: [], terminals: [], log: (line: string) => lines.push(line) }
+  await inWorld(() => cleanupBranches(ctx as unknown as StepContext, { remaining: new Set(), workerBranches: new Set() } as unknown as StepState))
+  assert.equal(lines.length, 1, lines.join("\n"))
+  has(lines[0], "브랜치 정리 건너뜀: 작업 폴더의 이름을 바꾸는 중이다")
+  assert.ok(branches().has("late"))
 })
 
 test("PR 이 없어도 기록한 브랜치가 기준 브랜치에 들어갔으면 바로 지우지 않고 유예에 맡긴다", async () => {

@@ -317,6 +317,23 @@ describe("작업 폴더의 이름을 바꾸는 저장소", () => {
     assert.equal(existsSync(wt), true)
   })
 
+  test("확인하는 사이 이름을 바꾸기 시작하면 삭제 직전의 확인이 워크트리를 남긴다", async (t) => {
+    const real = memoryGit.run.bind(memoryGit)
+    let started = false
+    t.mock.method(memoryGit, "run", (args: string[], call?: { cwd?: string }) => {
+      if (!started && args.includes("status")) {
+        started = true
+        put(".orch/store-gate/folder-move.json")
+      }
+      return real(args, call)
+    })
+    const kept = await removeWorktree({})
+    assert.equal(started, true)
+    assert.equal(kept.code, 1, kept.out)
+    has(kept.out, "남김: 작업 폴더의 이름을 바꾸는 중이다")
+    assert.equal(existsSync(wt), true)
+  })
+
   test("폴더를 옮긴 저장소의 워크트리는 어느 이름으로 남은 지시서 사본이든 설정 파일로 보지 않고 지운다", async () => {
     moveFolder(repo)
     writeFileSync(join(repo, ".git/info/exclude"), "/.orch\n/.foreman/\n", { flag: "a" })
