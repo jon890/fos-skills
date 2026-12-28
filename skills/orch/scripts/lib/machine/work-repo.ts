@@ -14,7 +14,7 @@ import { ConfigError } from "../../core/config.ts"
 import { real } from "../fs.ts"
 import { git, gitMemoKey, mainCheckout } from "../git.ts"
 import { expandUser } from "../paths.ts"
-import { run, type RunResult } from "../proc.ts"
+import { run } from "../proc.ts"
 import { workSettings, type WorkSettings } from "./machine-config.ts"
 
 // unknown 은 원격이나 ssh 별칭을 읽지 못한 것이다
@@ -30,10 +30,10 @@ const inside = (path: string, folder: string): boolean => {
 
 // ---- 읽은 것의 기억 ---------------------------------------------------------------------------------------------
 
-// 워크트리 하나에서 읽은 원격 주소. read 가 false 면 읽지 못한 것이 있다. sshCommand 는 읽은 core.sshCommand 의 답이다
-type Read = { urls: string[]; read: boolean; sshCommand?: RunResult }
+// 워크트리 하나에서 읽은 원격 주소. read 가 false 면 읽지 못한 것이 있다. sshCommand 는 core.sshCommand 의 값이고, null 은 정하지 않은 것, 없으면 아직 읽지 않은 것이다
+type Read = { urls: string[]; read: boolean; sshCommand?: string | null }
 
-// 다 읽은 답만 넣는다. dirs 는 워크트리마다, configs 는 git 설정 전체가 같은 워크트리끼리(sameConfig), hosts 는 ssh 별칭마다의 답이다.
+// 다 읽은 답만 넣는다. dirs 는 워크트리마다, configs 는 git 설정 전체가 같은 워크트리끼리(readShared), hosts 는 ssh 별칭마다의 답이다.
 // 워크트리의 목록은 판정할 때마다 새로 본다. 그 사이 만든 워크트리도 빠지지 않는다
 type Memory = { dirs: Map<string, Read>; configs: Map<string, Read>; hosts: Map<string, string> }
 
@@ -105,12 +105,28 @@ function readRemotes(dir: string): Read {
 
 // 이 연결 워크트리에서 git 이 쓰는 설정 전체. 같은 저장소의 두 워크트리에서 이 글이 같으면 원격 주소와 core.sshCommand 의 답도 같다.
 // git 이 그 워크트리에서 찾고 적용한 값이라 config.worktree 와 includeIf 의 차이가 여기에 드러난다. 옛 방식의 원격 파일(.git/remotes)은 공용 폴더에 있다.
-// `git config` 는 저장소를 찾지 못해도 성공하므로 주 checkout 의 설정 파일을 읽었을 때만 쓴다. 다른 저장소로 바뀐 폴더와 깨진 워크트리는 null 이라 따로 읽는다.
-// config.worktree 의 자리는 워크트리마다 달라 빼고 내용만 견준다. 비밀값이 들 수 있어 견주는 데만 쓴다
-function sameConfig(dir: string, main: string): string | null {
+// null 이면 비교하지 않고 따로 읽는다. `git config` 는 저장소를 찾지 못해도 성공하므로, 주 checkout 의 설정 파일이 없는 출력(깨진 워크트리, 다른 저장소로 바뀐 폴더)이 그렇다.
+// UTF-8 이 아닌 바이트는 읽으면서 모두 같은 글자가 되어 다른 설정이 같아 보인다. 그 글자가 있어도 null 이다.
+// config.worktree 의 자리는 워크트리마다 달라 빼고 내용만 비교한다. 비밀값이 들 수 있어 어디에도 내지 않는다
+function configOf(dir: string, main: string): string | null {
   const all = git(dir, ["config", "--list", "--show-scope", "--show-origin", "-z"])
-  if (all.code !== 0 || !all.stdout.includes(`local\0file:${join(main, ".git", "config")}\0`)) return null
+  if (all.code !== 0 || !all.stdout.includes(`local\0file:${join(main, ".git", "config")}\0`) || all.stdout.includes("\uFFFD")) return null
   return `${main}\0${all.stdout.replace(/(^|\0)worktree\0file:[^\0]*\0/g, "$1worktree\0\0")}`
+}
+
+// 설정이 같은 다른 워크트리의 답을 쓰거나, 읽어서 그 답으로 남긴다.
+// 읽는 사이 이 워크트리의 브랜치나 설정이 바뀌면 답이 앞서 읽은 설정의 것이 아니다. 읽은 뒤에도 설정이 같을 때만 다른 워크트리에 쓴다
+function readShared(dir: string, main: string, memory: Memory): Read {
+  const config = configOf(dir, main)
+  const known = config === null ? undefined : memory.configs.get(config)
+  if (known) return known
+  const from = readRemotes(dir)
+  if (config === null || !from.read || configOf(dir, main) !== config) return from
+  // 같은 키가 여럿이면 마지막 값이 `git config --get` 의 답이다. 값 없이 키만 적은 것은 빈 값이다
+  const command = [...config.matchAll(/\0core\.sshcommand(?:\n([^\0]*))?(?=\0)/g)].at(-1)
+  from.sshCommand = command ? (command[1] ?? "").trim() : null
+  memory.configs.set(config, from)
+  return from
 }
 
 function remotesOf(given: string, memory: Memory): Remotes {
@@ -120,13 +136,9 @@ function remotesOf(given: string, memory: Memory): Remotes {
     const key = gitMemoKey(dir)
     let from = memory.dirs.get(key)
     if (!from) {
-      // 견줄 연결 워크트리가 둘은 있어야 줄어든다. 주 checkout 은 설정 파일의 자리가 상대 경로로 나와 늘 따로 읽는다
-      const config = dir !== main && found.places.size > 2 ? sameConfig(dir, main) : null
-      from = (config === null ? undefined : memory.configs.get(config)) ?? readRemotes(dir)
-      if (from.read) {
-        memory.dirs.set(key, from)
-        if (config !== null) memory.configs.set(config, from)
-      }
+      // 비교할 연결 워크트리가 둘은 있어야 줄어든다. 주 checkout 은 설정 파일의 자리가 상대 경로로 나와 늘 따로 읽는다
+      from = dir !== main && found.places.size > 2 ? readShared(dir, main, memory) : readRemotes(dir)
+      if (from.read) memory.dirs.set(key, from)
     }
     found.read &&= from.read
     for (const url of from.urls) found.urls.push({ url, dir, from })
@@ -202,10 +214,13 @@ const PLAIN_SSH = new RegExp(`^(?:[^\\s'"$]*/)?ssh(?:\\s+(?:-i\\s*${WORD}|-o\\s*
 function plainSsh(dir: string, from: Read): boolean {
   if (process.env.GIT_SSH_COMMAND === undefined && process.env.GIT_SSH !== undefined) return PLAIN_SSH.test(process.env.GIT_SSH)
   if (process.env.GIT_SSH_COMMAND !== undefined) return PLAIN_SSH.test(process.env.GIT_SSH_COMMAND.trim())
-  const set = from.sshCommand ?? git(dir, ["config", "--get", "core.sshCommand"])
-  // 1 은 값이 없다는 답이다. 다른 코드는 읽지 못한 것이다
-  if (set.code === 0 || set.code === 1) from.sshCommand = set
-  return set.code === 1 || (set.code === 0 && PLAIN_SSH.test(set.stdout.trim()))
+  if (from.sshCommand === undefined) {
+    const set = git(dir, ["config", "--get", "core.sshCommand"])
+    // 1 은 값이 없다는 답이다. 다른 코드는 읽지 못한 것이라 기억하지 않는다
+    if (set.code !== 0 && set.code !== 1) return false
+    from.sshCommand = set.code === 0 ? set.stdout.trim() : null
+  }
+  return from.sshCommand === null || PLAIN_SSH.test(from.sshCommand)
 }
 
 // 원격이 모두 정확히 github.com 이면 null 이다. settled 는 원격을 다 읽고 정한 답이라 기다려도 풀리지 않는 것이다

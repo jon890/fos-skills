@@ -19,8 +19,8 @@ let saved: NodeJS.ProcessEnv
 let repo: string
 // 워크트리마다의 origin. null 이면 읽지 못한다. 적지 않은 워크트리는 OWN 이다
 let urls: Record<string, string | null>
-// 워크트리마다의 git 설정 전체. 적지 않으면 `git config --list` 가 실패한다
-let configs: Record<string, string>
+// 워크트리마다의 git 설정 전체. 적지 않으면 `git config --list` 가 실패한다. 배열이면 부를 때마다 앞에서 하나씩 낸다
+let configs: Record<string, string | string[]>
 // `ssh -G` 의 답. null 이면 풀지 못한다
 let sshHost: string | null
 let asked: string[]
@@ -62,7 +62,11 @@ const run = <T>(action: () => T): T =>
       return url === null ? answer("", 128) : remoteAnswer(argv, { origin: url })
     }
     if (argv.includes("core.sshCommand")) return (asked.push("sshCommand"), answer("", 1))
-    if (argv.includes("--list")) return dir in configs ? answer(configs[dir]) : answer("", 128)
+    if (argv.includes("--list")) {
+      const config = configs[dir]
+      const text = typeof config === "string" ? config : config?.shift()
+      return text === undefined ? answer("", 128) : answer(text)
+    }
     return repoGit(() => answer("", 1))(argv, opts)
   }, action)
 
@@ -154,10 +158,11 @@ test("읽은 것을 버리면 같은 구간에서도 바뀐 원격을 보고, �
   )
 })
 
+const entry = (scope: string, file: string, text: string) => `${scope}\0file:${file}\0${text}\0`
+const common = (at = repo) => entry("global", "/etc/gitconfig", "user.name\nme") + entry("local", join(at, ".git/config"), `remote.origin.url\n${OWN}`)
+
 test("git 설정 전체가 같은 연결 워크트리는 하나만 읽고, 설정이 다르거나 저장소를 찾지 못한 워크트리는 따로 읽는다", () => {
   const [w1, w2, codex1, codex2, branch, blank, broken, other] = ["w1", "w2", "codex1", "codex2", "branch", "blank", "broken", "other"].map(tree)
-  const entry = (scope: string, file: string, text: string) => `${scope}\0file:${file}\0${text}\0`
-  const common = (at = repo) => entry("global", "/etc/gitconfig", "user.name\nme") + entry("local", join(at, ".git/config"), `remote.origin.url\n${OWN}`)
   const own = (dir: string) => common() + entry("worktree", join(repo, ".git/worktrees", dir, "config.worktree"), "core.sshcommand\nssh -i key")
   configs = {
     [w1]: common(),
@@ -201,4 +206,50 @@ test("git 설정 전체가 같은 연결 워크트리는 하나만 읽고, 설�
     "unknown",
   )
   assert.deepEqual(reads().sort(), [...alone, "remote w2"])
+})
+
+test("원격을 읽는 사이 설정이 바뀐 워크트리의 답은 다른 워크트리에 쓰지 않는다", () => {
+  const [w1, w2] = ["w1", "w2"].map(tree)
+  // w1 은 설정을 읽은 뒤 includeIf 로 원격이 바뀌는 브랜치로 옮겼다
+  configs = { [w1]: [common(), common() + entry("local", "/etc/own.inc", `remote.origin.url\n${OWN}`)], [w2]: common() }
+  urls = { [w1]: OWN, [w2]: COMPANY }
+  assert.equal(
+    run(() => kind()),
+    "work",
+  )
+  assert.deepEqual(reads().sort(), ["remote app", "remote w1", "remote w2"])
+})
+
+test("설정에 UTF-8 이 아닌 바이트가 있으면 서로 다른 설정이 같아 보이므로 워크트리마다 읽는다", () => {
+  const [w1, w2] = ["w1", "w2"].map(tree)
+  const text = common() + entry("local", "/etc/a.inc", "url.https://git.example.com/.insteadof\n\uFFFD")
+  configs = { [w1]: text, [w2]: text }
+  urls = { [w2]: COMPANY }
+  assert.equal(
+    run(() => kind()),
+    "work",
+  )
+  assert.deepEqual(reads().sort(), ["remote app", "remote w1", "remote w2"])
+})
+
+test("함께 쓰는 답의 core.sshCommand 는 비교한 설정의 마지막 값이고, 호스트를 바꿀 수 있는 명령이면 보내지 않는다", () => {
+  const trees = ["w1", "w2"].map(tree)
+  urls = Object.fromEntries([repo, ...trees].map((dir) => [dir, "git@github.com:octo/app.git"]))
+  const own = (dir: string, commands: string[]) => common() + commands.map((text) => entry("worktree", join(dir, "config.worktree"), `core.sshcommand${text}`)).join("")
+  const blocked = (...commands: string[]) => {
+    configs = Object.fromEntries(trees.map((dir) => [dir, own(dir, commands)]))
+    const block = run(() => workRepoBlock(repo))
+    // 주 checkout 만 따로 묻는다. 연결 워크트리의 값은 이미 읽은 글에 있다
+    assert.deepEqual(
+      reads().filter((one) => one === "sshCommand"),
+      ["sshCommand"],
+    )
+    return block !== null
+  }
+  assert.equal(blocked(), false)
+  assert.equal(blocked("\nssh -i key"), false)
+  assert.equal(blocked("\nssh -F other"), true)
+  assert.equal(blocked("\nssh -F other", "\nssh -i key"), false)
+  assert.equal(blocked("\nssh -i key", "\nssh -F other"), true)
+  assert.equal(blocked("\nssh -i key", ""), true, "값 없이 키만 적으면 빈 명령이다")
 })
