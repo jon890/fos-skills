@@ -29,6 +29,9 @@
 //             시간 초과나 영수증 id 가 없으면 기록을 delivery_state pending 으로 남기고 REQUEST-SEND-UNCONFIRMED 와 1. 받는 저장소 루프가 다시 확인한다.
 //             성공하면 양쪽 보드 항목을 쓰고 REQUEST-SENT <번호> repo=<받는 저장소> main=<메인 Run> [via=<저장소>] <요청 이름> 과 0.
 //             <요청 이름> 은 사람이 읽는 「REQ<n> 「<제목>」」 이다(lib/coordinator/requests.ts 의 requestName). 답과 list 줄도 끝에 같은 이름을 붙인다.
+//     send 의 확인 생략 문장
+//             제목이나 본문이 사용자 확인을 생략하라고 하는데(core/request-consent.ts) 본문에 `> ` 로 시작하는 인용 줄이 없으면
+//             아무것도 보내거나 기록하지 않고 REQUEST-CONSENT-UNQUOTED 와 3. --notice 와 연동 전송(--json)도 같다.
 //     send --notice
 //             답을 기다리지 않는 알림이다. 받는 메인을 찾는 단계와 그 실패 줄은 send 와 같다. 번호, 기록, 보드 항목을 만들지 않고
 //             메인 Run 에 REQUEST-NOTICE 메시지만 보낸다(lib/coordinator/requests.ts 의 sendNotice). 기록이 없어 답 없음 알림과 재전송도 없다.
@@ -64,7 +67,8 @@
 
 import { isKnowledgeDelivery, KNOWLEDGE_CRITERIA } from "../core/knowledge-harvest.ts"
 import { nextAction, withNext } from "../lib/help/next.ts"
-import { REQUEST_NEXT, requestHelp, requestUsage } from "../lib/help/request.ts"
+import { CONSENT_FIX, REQUEST_NEXT, requestHelp, requestUsage } from "../lib/help/request.ts"
+import { unquotedSkips } from "../core/request-consent.ts"
 import { callerIsMain, callerRun, guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
 import { existsSync, readFileSync, realpathSync } from "node:fs"
 import { basename, join, resolve } from "node:path"
@@ -121,6 +125,7 @@ class Usage extends Error {}
 
 // 연동 JSON 의 실패. 표준 출력에 `{ "code": "...", "reason": "..." }` 한 줄을 쓰고 0 이 아닌 종료 코드로 끝난다. 해당 요청이 이미 있으면 id 를 더한다.
 //     REQUEST-USAGE                    인자나 결과 파일의 칸이 틀렸다. reason 에 틀린 칸과 허용 값이 있다
+//     REQUEST-CONSENT-UNQUOTED         제목이나 본문의 확인 생략 문장에 사용자의 말 인용이 없다. reason 에 걸린 문장과 고치는 방법이 있다
 //     REQUEST-UNKNOWN                  없는 번호이거나 최초로 보낸 저장소, Run 과 다르다
 //     REQUEST-VERSION-MISMATCH         --after-version 이 현재 버전보다 높다
 //     REQUEST-NO-MAIN                  받을 메인이 없다
@@ -334,6 +339,15 @@ function scope(verb: string, values: Values): number {
   return json(requestResponse(result.record))
 }
 
+// 사용자 확인을 생략하라는 문장은 사용자의 말을 인용한 줄이 있을 때만 보낸다(core/request-consent.ts).
+// 기록하거나 메인 세션을 열기 전에 부른다. JSON 응답에는 `다음:` 이 붙지 않아 고치는 방법을 reason 에 담는다
+function checkConsent(title: string, body: string, machine: boolean): void {
+  const found = unquotedSkips(title, body)
+  if (!found.length) return
+  const reason = `사용자 확인을 생략하라는 문장이 있는데 본문에 사용자의 말 인용이 없다: ${found.map((sentence) => `「${oneLine(sentence).slice(0, 120)}」`).join(" ")}`
+  throw new RequestFailure(3, "REQUEST-CONSENT-UNQUOTED", machine ? `${reason}. ${CONSENT_FIX}` : reason)
+}
+
 function sendDelivery(values: Values): number {
   checkOptions(values, ["to", "repo", "run", "title", "body", "body-file", "delivery-id", "json"])
   const deliveryId = required(values["delivery-id"], "delivery-id")
@@ -342,6 +356,7 @@ function sendDelivery(values: Values): number {
   const from = required(values.repo, "repo")
   const to = required(values.to, "to")
   const body = bodyOf(values).replace(/\r\n?/g, "\n").trim()
+  checkConsent(title, body, true)
   const fromRepo = checkout(from, "repo")
   const repo = checkout(receiverRepo(to, fromRepo), "to")
   const saved = registerDelivery({ repo, title, body, deliveryId, from: { repo: fromRepo, run, terminal: process.env.ORCA_TERMINAL_HANDLE || null } }, () => {
@@ -451,6 +466,7 @@ function send(values: Values, timing?: OpenMainClock): number {
   const fromRun = (values.run as string | undefined) || null
   if (!to || !title || !oneLine(title)) throw new Usage("send 는 --to 와 --title 을 준다")
   const body = bodyOf(values)
+  checkConsent(oneLine(title), body, false)
   const fromPath = resolve((values.repo as string | undefined) ?? process.cwd())
   // 없는 경로를 보낸 저장소로 적으면 보낸 Run 이 끝난 뒤 답을 받을 메인을 찾지 못한다. 홈 폴더처럼 git 밖에서 보내는 것은 막지 않는다
   if (!existsSync(fromPath)) throw new RequestFailure(1, "REQUEST-REPO-FAIL", `--repo 경로가 없다: ${fromPath}`)
