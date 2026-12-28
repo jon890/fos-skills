@@ -66,7 +66,7 @@ import { closeTerminal, orcaJson } from "../lib/orca.ts"
 import { shortEnv } from "../lib/output.ts"
 import { runAsync, scriptCommand } from "../lib/proc.ts"
 import { shQuote } from "../lib/py.ts"
-import { holdRelaunch, lockRelaunch, releaseRelaunch, releaseRelaunchesAt, unlockRelaunch } from "../lib/launch/relaunch-hold.ts"
+import { holdRelaunch, lockRelaunch, relaunchHoldAt, releaseRelaunch, releaseRelaunchesAt, unlockRelaunch } from "../lib/launch/relaunch-hold.ts"
 import { terminalRows } from "../lib/worker/sessions.ts"
 import { limitedScreen, structuredScreen, isStructured } from "../lib/worker/sessions.ts"
 import { screenLines } from "../core/screen.ts"
@@ -524,8 +524,10 @@ async function relaunch(given: Args, t: Target, execute: typeof runAsync): Promi
 
   const next = again(a)
   recordLimit(a, t)
+  // 끈 뒤 실패해 다시 부른 실행이면 상태가 이미 abandoned 다. 앞 실행이 남긴 표시로 돌던 worker 를 껐는지 안다
+  const stopped = LIVE_DISPATCH.has(t.status) || relaunchHoldAt(t.repo, t.worktree)?.stopped === true
   try {
-    holdRelaunch(t.repo, { dispatch: t.dispatch, worktree: t.worktree, spec: t.spec })
+    holdRelaunch(t.repo, { dispatch: t.dispatch, worktree: t.worktree, spec: t.spec, ...(stopped ? { stopped: true as const } : {}) })
   } catch (e) {
     out(`RELAUNCH-FAIL hold 보존 표시를 쓰지 못했다: ${(e as Error).message} NEXT ${next}`)
     return 1
@@ -581,7 +583,7 @@ async function relaunch(given: Args, t: Target, execute: typeof runAsync): Promi
   const launched = await execute(scriptCommand(launcher, [...args, "--", ...a.passthru]), {
     timeoutMs: Number(a.watch ?? 90) * 1000 + LAUNCH_MS,
     // 끈 worker 의 자리를 이어받는다. 출근한 동안의 개인 저장소 상한 때문에 돌던 일이 멈추지 않게 한다
-    env: LIVE_DISPATCH.has(t.status) ? { ...env, [TAKES_OVER]: "1" } : env,
+    env: stopped ? { ...env, [TAKES_OVER]: "1" } : env,
   })
   relay(launched)
   if (launched.code === 0 && /^LAUNCH-QUEUED \S+/m.test(launched.stdout)) return 0

@@ -194,13 +194,14 @@ function targetRepo({ worktree, args, cwd }: Pick<LaunchRequest, "worktree" | "a
   return resolve(cwd, worktree ?? optionValue(args, "--repo") ?? "")
 }
 
-// ORCH_DIR 로 여러 저장소가 한 목록을 쓰면, 출근한 동안에는 회사 저장소의 요청을 앞에 둔다. 앞에서 기다리는 개인 작업이 뒤의 회사 작업을 막지 않게 한다.
-// 보통은 저장소마다 목록이 따로라 그대로 돌려준다. 저장소 사이의 차례는 lib/machine/launch-turn.ts 가 본다
-function workFirst<T extends Pick<LaunchRequest, "worktree" | "args" | "cwd">>(rows: T[], now: number): T[] {
-  const split = process.env.ORCH_DIR ? workSplit(now) : null
+// 출근한 동안 개인 자리의 상한에 막힌 요청이 그 상한을 보지 않는 요청을 막지 않게 앞뒤를 바꾼다. 꺼져 있으면 그대로 돌려준다.
+// 회사 저장소의 요청(ORCH_DIR 로 여러 저장소가 한 목록을 쓸 때만 섞인다), 돌던 worker 를 끄고 이어 띄우는 요청, 나머지 순이다.
+// 저장소 사이의 차례는 lib/machine/launch-turn.ts 가 본다
+function workFirst<T extends Pick<LaunchRequest, "worktree" | "args" | "cwd" | "takesOver">>(rows: T[], now: number): T[] {
+  const split = workSplit(now)
   if (!split) return rows
-  const work = new Set(rows.filter((row) => repoKind(targetRepo(row), split.settings) === "work"))
-  return [...rows.filter((row) => work.has(row)), ...rows.filter((row) => !work.has(row))]
+  const rank = new Map(rows.map((row) => [row, process.env.ORCH_DIR && repoKind(targetRepo(row), split.settings) === "work" ? 0 : row.takesOver ? 1 : 2]))
+  return [...rows].sort((a, b) => rank.get(a)! - rank.get(b)!)
 }
 
 // 자리와 차례를 볼 때 쓰는 저장소. 출근한 동안 여러 저장소가 한 목록을 쓰면 목록을 가진 저장소가 아니라 요청의 실제 저장소로 회사인지 판정한다

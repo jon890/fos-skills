@@ -68,15 +68,16 @@ export const onlyLeft = (found: Listeners, repos: string[] | undefined): Listene
     ? found
     : { listeners: found.listeners.filter(({ places }) => places.some(({ repo }) => repos.includes(repo))), failures: found.failures.filter(({ repo }) => repos.includes(repo)) }
 
-// 메인마다 한 번 보낸다. except 는 알리지 않을 Run(명령을 부른 세션)이다. 보내지 못한 것과 확인하지 못한 저장소의 줄을 돌려주고, left 에 그 저장소를 적는다
+// 메인마다 한 번 보낸다. except 는 알리지 않을 Run(명령을 부른 세션)이다. 보내지 못한 것과 확인하지 못한 저장소의 줄을 돌려주고, left 에 그 저장소를, unsure 에 전달됐을 수도 있는 저장소를 적는다
 export function tellListeners(
   { listeners, failures }: Listeners,
   kind: typeof WORK_ON | typeof WORK_OFF,
   text: (listener: Listener) => string,
   { except = null, send = notifyRun }: { except?: string | null; send?: (run: string, kind: string, text: string) => NoticeResult } = {},
-): { told: string[]; failed: string[]; left: string[] } {
+): { told: string[]; failed: string[]; left: string[]; unsure: string[] } {
   const told: string[] = []
   const left = failures.map(({ repo }) => repo)
+  const unsure: string[] = []
   const failed = failures.map(({ repo, error }) => `${basename(repo)} 의 메인 세션을 확인하지 못했다: ${error}`)
   for (const listener of listeners.filter(({ run }) => run !== except)) {
     const names = listener.places.map(({ repo }) => basename(repo)).join(", ")
@@ -84,8 +85,8 @@ export function tellListeners(
     if (sent.ok) told.push(names)
     else {
       failed.push(`${names} 의 메인 세션(${listener.run})에 보내지 못했다: ${sent.error}`)
-      left.push(...listener.places.map(({ repo }) => repo))
+      ;(sent.unconfirmed ? unsure : left).push(...listener.places.map(({ repo }) => repo))
     }
   }
-  return { told, failed, left }
+  return { told, failed, left, unsure }
 }

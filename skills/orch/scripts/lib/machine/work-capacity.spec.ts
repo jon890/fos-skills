@@ -120,6 +120,43 @@ test("돌던 worker 를 끄고 이어 띄우는 요청은 개인 상한을 보�
   assert.deepEqual(asked, [true, true])
 })
 
+test("개인 상한에 막혀 기다리는 다른 요청은 돌던 worker 를 이어 띄우는 요청을 막지 않는다", async () => {
+  const rows = Array.from({ length: 4 }, () => worker(personal))
+  const other = join(root, "other")
+  mkdirSync(join(other, ".git"), { recursive: true })
+  const row = (id: string, extra: Partial<LaunchWait> = {}) =>
+    ({
+      id,
+      registeredAt: now - 1000,
+      notifiedAt: null,
+      command: "launch",
+      spec: join(personal, `${id}.md`),
+      args: [],
+      cwd: personal,
+      lastTry: { at: now, reason: "상한 4/3", cause: "max" },
+      ...extra,
+    }) as LaunchWait
+  git(() => publishLaunchTurn(other, [row("o1")], now))
+  await git(() => editLaunchWaits(personal, (all) => void all.push(row("p1"))))
+  const request = { command: "launch" as const, spec: join(personal, "a.md"), args: ["--task", "t1"], cwd: personal, takesOver: true as const }
+  const admit = () => git(() => admitLaunch(personal, request, (deps) => reserveWorker({ ...deps, now: () => (now += 2000), workers: async () => rows })))
+  const ids = [row("p1"), row("a", { registeredAt: now, takesOver: true })]
+  assert.equal(git(() => nextLaunchWait(ids, now))?.id, "p1", "켜기 전에는 등록 순서다")
+  turnOn()
+  assert.equal(git(() => nextLaunchWait(ids, now))?.id, "a")
+  assert.ok(!("id" in (await admit())))
+})
+
+test("켜지 않았으면 등록부에 요청의 실제 저장소를 따로 적지 않는다", () => {
+  const worktree = join(root, "linked")
+  linkedWorktree(personal, worktree)
+  const row = { id: "p1", registeredAt: now, notifiedAt: null, command: "launch", spec: join(personal, "p1.md"), args: [], cwd: personal } as unknown as LaunchWait
+  git(() => publishLaunchTurn(worktree, [row], now))
+  const dir = join(root, "machine", "worker-launch", "waiting")
+  const [name] = readdirSync(dir)
+  assert.deepEqual(Object.keys(JSON.parse(readFileSync(join(dir, name), "utf8"))), ["repo", "registeredAt", "seenAt", "id"])
+})
+
 test("아직 Orca 목록에 없는 시작 예약도 저장소대로 센다", async () => {
   turnOn()
   machine({ personal_max: 1 })

@@ -336,7 +336,7 @@ export async function reserveWorker(
     now?: () => number
     reuseTerminal?: string
     replaceTerminal?: string
-    // 방금 끈 worker 의 일을 이어받는 띄우기(orch worker relaunch). 출근한 동안의 개인 상한만 보지 않는다
+    // 방금 끈 worker 의 일을 이어받는 띄우기(orch worker relaunch). 출근한 동안의 개인 상한과, 그 상한에 막힌 다른 개인 저장소의 앞선 요청을 보지 않는다
     takesOver?: boolean
     turn?: { repo: string; registeredAt: number }
     probe?: boolean
@@ -359,7 +359,7 @@ export async function reserveWorker(
   // 일반 요청은 양보 여부를 먼저 확인해 다른 저장소의 잠금 경쟁을 줄인다.
   // 교체는 실제로 이어 쓸 자리가 있는지 Orca 목록을 확인한 뒤 차례를 정한다.
   const share = workShare(deps.turn?.repo, clock())
-  const passes = (repo: string) => share !== null && !share.personal && share.isPersonal(repo)
+  const passes = (repo: string) => share !== null && (!share.personal || deps.takesOver === true) && share.isPersonal(repo)
   const ahead = !deps.replaceTerminal && !deps.reuseTerminal && deps.turn ? earlierWaiter(deps.turn, clock(), passes) : null
   if (ahead) return { reason: describeWaiter(ahead), cause: "turn" }
   const dir = join(machineDir(), "worker-launch")

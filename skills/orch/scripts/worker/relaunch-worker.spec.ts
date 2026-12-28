@@ -479,10 +479,13 @@ describe("띄우기 전 확인", () => {
   test("돌던 worker 를 끄고 띄우면 자리를 이어받는다고 알리고, 이미 끝난 worker 면 알리지 않는다", async () => {
     writeSpec("claude", "claude-opus-5-5", "medium")
     takenOver = []
+    await relaunchFake("거부: 한 번 실패한다", 1)
+    // 이미 끈 뒤라 상태는 abandoned 지만, 다시 부르면 그 자리를 이어받는다
     await relaunchFake("LAUNCH-QUEUED w1 기다린다", 0)
+    rmSync(holdFile())
     state({ dispatches: { ctx_old: { runId: "run_1", taskId: "task_1", status: "failed", terminal: "term_old" } }, task: "failed" })
     await relaunchFake("LAUNCH-QUEUED w2 기다린다", 0)
-    assert.deepEqual(takenOver, ["1", null])
+    assert.deepEqual(takenOver, ["1", "1", null])
   })
 
   test("codex 에 없는 모델은 abandon 전에 거부한다", async () => {

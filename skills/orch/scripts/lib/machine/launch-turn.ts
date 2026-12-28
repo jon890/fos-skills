@@ -40,6 +40,7 @@ function fileOf(repo: string): string {
 export function publishWaiting(given: string, head: WaitingHead | null, now = Date.now()): void {
   const repo = mainCheckout(given)
   const file = fileOf(repo)
+  const target = head?.target && mainCheckout(head.target)
   if (head === null) {
     rmSync(file, { force: true })
     return
@@ -47,7 +48,7 @@ export function publishWaiting(given: string, head: WaitingHead | null, now = Da
   mkdirSync(waitingDir(), { recursive: true })
   const entry: Waiting = {
     repo,
-    ...(head.target && head.target !== repo ? { target: head.target } : {}),
+    ...(target && target !== repo ? { target } : {}),
     registeredAt: head.registeredAt,
     seenAt: now,
     id: head.id,

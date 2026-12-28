@@ -241,6 +241,15 @@ test("저절로 꺼진 것을 일부에 알리지 못하면 다음 틱에 그 �
   assert.equal(savedWorkMode().kind, "none")
 })
 
+test("시간을 넘겨 이미 갔을 수 있는 알림은 한 번만 더 보낸다", () => {
+  work("on")
+  now = new Date(2026, 11, 28, 19, 0).getTime()
+  let tries = 0
+  const lost: NonNullable<WorkDeps["send"]> = () => (tries++, { ok: false, error: "시간 초과", unconfirmed: true })
+  for (let i = 0; i < 4; i++) step({ send: lost })
+  assert.deepEqual([tries, savedWorkMode().kind], [6, "none"], "메인 세 곳에 두 번씩이다")
+})
+
 test("켜져 있을 때 지난 시각을 주면 바꾸지 않고 언제까지 켜져 있는지 말한다", () => {
   work("on")
   now += HOUR
