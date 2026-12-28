@@ -105,12 +105,14 @@ function readRemotes(dir: string): Read {
 
 // 이 연결 워크트리에서 git 이 쓰는 설정 전체. 같은 저장소의 두 워크트리에서 이 글이 같으면 원격 주소와 core.sshCommand 의 답도 같다.
 // git 이 그 워크트리에서 찾고 적용한 값이라 config.worktree 와 includeIf 의 차이가 여기에 드러난다. 옛 방식의 원격 파일(.git/remotes)은 공용 폴더에 있다.
-// null 이면 비교하지 않고 따로 읽는다. `git config` 는 저장소를 찾지 못해도 성공하므로, 주 checkout 의 설정 파일이 없는 출력(깨진 워크트리, 다른 저장소로 바뀐 폴더)이 그렇다.
+// null 이면 비교하지 않고 따로 읽는다. `git config` 는 저장소를 찾지 못해도 성공하므로, 저장소의 첫 설정 파일이 주 checkout 의 것이 아닌 출력(깨진 워크트리, 다른 저장소로 바뀐 폴더)이 그렇다.
+// 있는지만 보면 주 checkout 의 설정을 include 한 다른 저장소를 놓친다. git 은 include 한 파일을 부른 파일보다 뒤에 낸다.
 // UTF-8 이 아닌 바이트는 읽으면서 모두 같은 글자가 되어 다른 설정이 같아 보인다. 그 글자가 있어도 null 이다.
 // config.worktree 의 자리는 워크트리마다 달라 빼고 내용만 비교한다. 비밀값이 들 수 있어 어디에도 내지 않는다
 function configOf(dir: string, main: string): string | null {
   const all = git(dir, ["config", "--list", "--show-scope", "--show-origin", "-z"])
-  if (all.code !== 0 || !all.stdout.includes(`local\0file:${join(main, ".git", "config")}\0`) || all.stdout.includes("\uFFFD")) return null
+  const [, own] = /(?:^|\0)local\0file:([^\0]*)\0/.exec(all.stdout) ?? []
+  if (all.code !== 0 || own !== join(main, ".git", "config") || all.stdout.includes("\uFFFD")) return null
   return `${main}\0${all.stdout.replace(/(^|\0)worktree\0file:[^\0]*\0/g, "$1worktree\0\0")}`
 }
 

@@ -162,7 +162,7 @@ const entry = (scope: string, file: string, text: string) => `${scope}\0file:${f
 const common = (at = repo) => entry("global", "/etc/gitconfig", "user.name\nme") + entry("local", join(at, ".git/config"), `remote.origin.url\n${OWN}`)
 
 test("git 설정 전체가 같은 연결 워크트리는 하나만 읽고, 설정이 다르거나 저장소를 찾지 못한 워크트리는 따로 읽는다", () => {
-  const [w1, w2, codex1, codex2, branch, blank, broken, other] = ["w1", "w2", "codex1", "codex2", "branch", "blank", "broken", "other"].map(tree)
+  const [w1, w2, codex1, codex2, branch, blank, broken, other, including, including2] = ["w1", "w2", "codex1", "codex2", "branch", "blank", "broken", "other", "including", "including2"].map(tree)
   const own = (dir: string) => common() + entry("worktree", join(repo, ".git/worktrees", dir, "config.worktree"), "core.sshcommand\nssh -i key")
   configs = {
     [w1]: common(),
@@ -177,14 +177,17 @@ test("git 설정 전체가 같은 연결 워크트리는 하나만 읽고, 설�
     [broken]: entry("global", "/etc/gitconfig", "user.name\nme"),
     // 워크트리가 있던 자리에 다른 저장소를 받았다
     [other]: common(join(root, "elsewhere")),
+    // 그 저장소가 주 checkout 의 설정을 include 한다. 자기 설정 파일은 상대 경로로 나온다
+    [including]: entry("local", ".git/config", "include.path\n../app/.git/config") + common(),
+    [including2]: entry("local", ".git/config", "include.path\n../app/.git/config") + common(),
   }
   assert.equal(
     run(() => kind()),
     "personal",
   )
-  const alone = ["remote app", "remote blank", "remote branch", "remote broken", "remote codex1", "remote other", "remote w1"]
+  const alone = ["remote app", "remote blank", "remote branch", "remote broken", "remote codex1", "remote including", "remote including2", "remote other", "remote w1"]
   assert.deepEqual(reads().sort(), alone)
-  for (const dir of [branch, broken, other]) {
+  for (const dir of [branch, broken, other, including2]) {
     urls = { [dir]: COMPANY }
     assert.equal(
       run(() => kind()),
