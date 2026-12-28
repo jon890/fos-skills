@@ -17,7 +17,7 @@ import { randomUUID } from "node:crypto"
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { isMain } from "../../modules/kit/is-main.ts"
-import { git, readDiff, renderDiff, reviewRange, splitFiles, type DiffFile, type Git, type Range } from "./review-range.ts"
+import { contains, git, readDiff, renderDiff, reviewRange, splitFiles, type DiffFile, type Git, type Range } from "./review-range.ts"
 import { RESULT_SCHEMA, buildReview, mergeResults, needsCheck, readMark, stillBlocking, type Mark, type Output, type Part, type Thread } from "./review-report.ts"
 
 export const REVIEW_MODEL = "claude-opus-5-6"
@@ -317,6 +317,11 @@ function publish(directory: string, outside: Outside): void {
   const pull = loadPull(outside, repo, number)
   const head = env.REVIEW_HEAD ?? ""
   if (pull.head.sha !== head) throw new Error("리뷰하는 동안 PR 에 새 커밋이 올라왔다")
+  git(".", ["fetch", "--quiet", "--no-tags", "origin", head])
+  const ancestor = git(".", ["merge-base", pull.base.sha, head]).trim()
+  // base 를 바꾸기 전에 준비한 실행을 나중에 다시 돌려도, 새로 들어온 변경을 보지 않은 결과로 성공하지 않게 한다
+  const reviewedFrom = env.REVIEW_ANCESTOR ?? ""
+  if (!contains(".", reviewedFrom, ancestor, git)) throw new Error("준비한 뒤 PR 의 base 가 바뀌어 새로 들어온 변경을 보지 않았다. 실행 전체를 다시 돌린다")
   const last = loadLastMark(outside, repo, number)
   const threads = loadThreads(outside, repo, number, last?.settled ?? [])
   if (env.REVIEW_NEEDED === "false") {
@@ -331,15 +336,13 @@ function publish(directory: string, outside: Outside): void {
   const { results, used } = outputsOf(readRecords(directory), key)
   const result = mergeResults(JSON.parse(env.REVIEW_PARTS || "[]") as Part[], results, threads)
   if (env.REVIEW_JOB !== "success") throw new Error(`모델 job 이 성공하지 못했다(${env.REVIEW_JOB}). 같은 실행의 claude-review-run 로그를 본다`)
-  git(".", ["fetch", "--quiet", "--no-tags", "origin", head])
-  const ancestor = git(".", ["merge-base", pull.base.sha, head]).trim()
   const { blocking, ...review } = buildReview({
     result,
     threads,
     last,
     files: readDiff(".", ancestor, head, git),
     head,
-    ancestor: env.REVIEW_ANCESTOR ?? "",
+    ancestor: reviewedFrom,
     key,
     scope: env.REVIEW_SCOPE ?? "",
     model: used,

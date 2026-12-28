@@ -36,7 +36,7 @@ const node = (id: number, isResolved: boolean, body = "🔴 **P1** 제목", logi
 
 const marked = (reviewed: string, key = "0-0", settled: number[] = []) => `<!-- claude-review ${JSON.stringify({ reviewed, ancestor: BASE, key, settled })} -->`
 
-type Scene = { reviews?: string[]; threads?: ReturnType<typeof node>[]; head?: string; fork?: boolean; diff?: string; env?: Record<string, string> }
+type Scene = { reviews?: string[]; threads?: ReturnType<typeof node>[]; head?: string; fork?: boolean; moved?: boolean; diff?: string; env?: Record<string, string> }
 
 // 하위 명령 하나를 가짜 GitHub 와 git 으로 돈다. posted 는 게시한 리뷰, outputs 는 GITHUB_OUTPUT 의 값이다
 function stage(t: TestContext) {
@@ -66,6 +66,7 @@ function stage(t: TestContext) {
       },
       git(_cwd, args) {
         if (args[0] === "rev-parse") return `${HEAD}\n`
+        if (args[1] === "--is-ancestor" && scene.moved) throw new Error("들어 있지 않다")
         if (args[0] === "merge-base") return `${BASE}\n`
         if (args[0] === "merge-tree") return `${"e".repeat(40)}\n`
         return args[0] === "diff" ? (scene.diff ?? DIFF) : ""
@@ -160,6 +161,16 @@ test("Claude 를 시작하지 못했거나 결과를 받지 못했거나 준비�
   record({ result: answer() })
   assert.match(post({ env: { REVIEW_JOB: "failure" } }).outputs.reason, /성공하지 못했다/)
   assert.match(post({ head: BASE }).outputs.reason, /새 커밋이 올라왔다/)
+})
+
+test("base 를 바꾸기 전에 준비한 실행을 다시 돌리면, 새로 들어온 변경을 보지 않았으므로 게시하지 않고 실패한다", (t) => {
+  const { record, post } = stage(t)
+  record({ result: answer() })
+  for (const needed of ["true", "false"]) {
+    const { code, posted, outputs } = post({ moved: true, env: { REVIEW_NEEDED: needed } })
+    assert.deepEqual([code, posted.length], [1, 0])
+    assert.match(outputs.reason, /base 가 바뀌어.*실행 전체를 다시 돌린다/)
+  }
 })
 
 test("끝까지 보지 못한 리뷰는 게시해도 체크가 실패한다", (t) => {
@@ -303,16 +314,20 @@ function evaluate(expression: string, github: object, inputs: object = {}): unkn
   return new Function("github", "inputs", `return (${expression.replace(/\s+/g, " ")})`)(github, inputs)
 }
 
-const pullEvent = (over: { draft?: boolean; repo?: string; type?: string; action?: string } = {}) => ({
+const pullEvent = (over: { draft?: boolean; state?: string; repo?: string; type?: string; action?: string } = {}) => ({
   event_name: "pull_request",
   repository: "o/r",
-  event: { action: over.action ?? "synchronize", pull_request: { number: 7, draft: over.draft ?? false, head: { repo: { full_name: over.repo ?? "o/r" } }, user: { type: over.type ?? "User" } } },
+  event: {
+    action: over.action ?? "synchronize",
+    pull_request: { number: 7, state: over.state ?? "open", draft: over.draft ?? false, head: { repo: { full_name: over.repo ?? "o/r" } }, user: { type: over.type ?? "User" } },
+  },
 })
 
-test("Draft, 포크, 봇의 PR 은 준비 단계부터 건너뛰고 손으로 부른 실행은 돈다", () => {
+test("Draft, 닫힌 PR, 포크, 봇의 PR 은 준비 단계부터 건너뛰고 손으로 부른 실행은 돈다", () => {
   const runs = (github: object) => evaluate(prepare.if!, github)
   assert.equal(runs(pullEvent()), true)
   assert.equal(runs(pullEvent({ draft: true })), false)
+  assert.equal(runs(pullEvent({ state: "closed", action: "edited" })), false)
   assert.equal(runs(pullEvent({ repo: "fork/r" })), false)
   assert.equal(runs(pullEvent({ type: "Bot" })), false)
   assert.equal(runs({ event_name: "workflow_dispatch", event: {} }), true)

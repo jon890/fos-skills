@@ -173,9 +173,9 @@ CI 는 PR 과 main push 에서 돌아요. 각 shard 가 `node scripts/run-tests.
 
 ### Claude 리뷰
 
-`.github/workflows/claude-review.yml` 이 PR 을 [코드 리뷰 지침](code-review.md)으로 리뷰하고 줄 댓글을 달아요. PR 을 열거나, Ready 로 바꾸거나, 새 커밋을 올리면 돌아요. Draft, 포크, 봇의 PR 에서는 돌지 않아요.
+`.github/workflows/claude-review.yml` 이 PR 을 [코드 리뷰 지침](code-review.md)으로 리뷰하고 줄 댓글을 달아요. PR 을 열거나, Ready 로 바꾸거나, 새 커밋을 올리거나, base 나 글을 고치면 돌아요. Draft, 포크, 봇의 PR 에서는 돌지 않아요.
 
-두 번째부터는 지난 리뷰 뒤의 변경과 앞 지적만 봐요. PR 의 base 를 바꾸면 전체를 다시 봐요. 같은 커밋에서 Draft 와 Ready 를 오가면 모델을 다시 부르지 않아요.
+두 번째부터는 지난 리뷰 뒤의 변경과 앞 지적만 봐요. base 를 바꿔 리뷰하지 않은 변경이 들어오면 전체를 다시 봐요. 글만 고치거나 같은 커밋에서 Draft 와 Ready 를 오가면 모델을 다시 부르지 않아요.
 
 `claude-review` 체크는 지금 HEAD 를 끝까지 봤고 P0, P1, P2 지적이 남지 않았을 때만 성공해요. 실패한 이유는 그 job 의 로그 끝에 있어요.
 

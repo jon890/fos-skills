@@ -37,10 +37,12 @@ jobs:
   # 볼 범위를 정하고, diff 가 크면 파일 단위로 나눈다. 모델을 부르지 않고 비밀값도 받지 않는다.
   prepare:
     name: claude-review-prepare
+    # 닫힌 PR 의 글을 고쳐도 edited 가 오므로 열린 PR 만 본다.
     # action 은 봇이 부른 실행을 거절하므로 봇의 PR 은 뺀다. 손으로 부른 실행의 포크 확인은 prepare 단계가 한다.
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (!github.event.pull_request.draft &&
+      (github.event.pull_request.state == 'open' &&
+       !github.event.pull_request.draft &&
        github.event.pull_request.head.repo.full_name == github.repository &&
        github.event.pull_request.user.type != 'Bot')
     runs-on: ubuntu-latest
