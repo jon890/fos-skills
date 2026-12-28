@@ -32,7 +32,7 @@ export type CandidateRecord = {
   tokens_source?: string | null
   tokens_reader?: number | null
   size?: { bucket?: string | null } | null
-  input_size?: { bucket?: string | null } | null
+  input_size?: StoredSize | null
   redispatched?: boolean | null
   human_questions?: number | null
   follow_up?: { state: "observing" | "complete" | "unavailable"; prs: number[] } | null
@@ -85,13 +85,27 @@ export function severeOf(counts: Record<string, number> | null | undefined): num
 
 type Opts = { now: number; prices: Prices; factor: number | null }
 
+// 맡기기 전 크기(lib/launch/work-assignments.schema.ts 의 InputSize)에서 등급을 정할 때 보는 칸
+type StoredSize = { bucket?: string | null; bucket_basis?: "todos"; todo_count?: number | null; reason?: string }
+// 할 일 수를 읽었어도 등급을 주지 않는 까닭. 처음 맡긴 지시서인지 모르거나 어느 계획의 작업인지 모른다
+const UNSIZED_REASONS = ["first_dispatch_unverified", "plan_ambiguous"]
+
+// 파일 수를 확인하지 못해 등급이 없으면 할 일 수만으로 정한다. 띄울 때와 저장한 기록을 읽을 때 모두 이 함수를 쓰고, 저장한 값은 고치지 않는다
+export function sizedByTodos<T extends StoredSize | null | undefined>(input: T): T {
+  const todos = input?.todo_count
+  if (!input || input.bucket || typeof todos !== "number" || UNSIZED_REASONS.includes(input.reason ?? "")) return input
+  return { ...input, bucket: todos <= 4 ? "small" : todos <= 6 ? "medium" : "large", bucket_basis: "todos" }
+}
+
 export const SIZE_BUCKETS = ["small", "medium", "large"] as const
 export type SizeBucket = (typeof SIZE_BUCKETS)[number]
 type BySize<T> = Record<SizeBucket, T>
-export type Assignment = { work_id: string; first_started_at?: string; task_row: string | null; input_size?: { bucket?: string | null } | null }
+export type Assignment = { work_id: string; first_started_at?: string; task_row: string | null; input_size?: StoredSize | null }
 export type Metric = { value: number | null; observed: number; missing: number; reasons: Record<string, number> }
 export type Cohort = {
   prs: number
+  // prs 가운데 할 일 수만으로 크기 등급을 정한 수. 옛 스냅샷에는 없다
+  todos_only?: number
   merged: number
   cost_merged: number
   cost_per_pr: Metric
@@ -114,6 +128,8 @@ export type RoutingCohorts = {
   row: string
   period: { from: number; until: number }
   size_weights: BySize<number> | null
+  // 크기 비중을 정한 작업 수와 그 가운데 할 일 수만으로 등급을 정한 수
+  size_works?: { total: number; todos_only: number }
   candidates: CohortCandidate[]
   // 모델이 섞여 비교에서 뺀 PR 수
   excluded_mixed: number
@@ -156,6 +172,7 @@ function cohort(observations: Observation[]): Cohort {
   }
   return {
     prs: opened.length,
+    todos_only: opened.filter((r) => sizedByTodos(r.input_size)?.bucket_basis === "todos").length,
     merged: merged.length,
     cost_merged: costMerged,
     cost_per_pr: measure(
@@ -253,11 +270,14 @@ export function collectRoutingCohorts(
   const within = (at: number) => at > period.from && at <= period.until
   const works = new Set<string>()
   const sizes = bySize(() => 0)
+  let todosOnly = 0
   for (const assignment of assignments) {
-    const bucket = assignment.input_size?.bucket
+    const size = sizedByTodos(assignment.input_size)
+    const bucket = size?.bucket
     if (assignment.task_row !== row || !isBucket(bucket) || !within(ms(assignment.first_started_at)) || works.has(assignment.work_id)) continue
     works.add(assignment.work_id)
     sizes[bucket]++
+    if (size?.bucket_basis === "todos") todosOnly++
   }
 
   const inRow = (pr: CandidateRecord) => pr.task_row === row && within(endOf(pr))
@@ -265,6 +285,7 @@ export function collectRoutingCohorts(
     row,
     period,
     size_weights: works.size ? bySize((bucket) => sizes[bucket] / works.size) : null,
+    size_works: { total: works.size, todos_only: todosOnly },
     candidates: collectCandidateObservations(records, eligible, opts, inRow, bind),
     excluded_mixed: new Set(records.filter((pr) => inRow(pr) && mixedRecord(pr)).map((pr) => JSON.stringify([pr.repo, pr.pr]))).size,
   }
@@ -317,7 +338,7 @@ export function collectCandidateObservations(
       ...worker,
       eligible,
       ...cohort(observations),
-      by_size: bySize((bucket) => cohort(observations.filter(({ pr }) => pr.input_size?.bucket === bucket))),
+      by_size: bySize((bucket) => cohort(observations.filter(({ pr }) => sizedByTodos(pr.input_size)?.bucket === bucket))),
       by_repo: group((r) => r.repo),
       by_result_size: group((r) => r.size?.bucket),
     }

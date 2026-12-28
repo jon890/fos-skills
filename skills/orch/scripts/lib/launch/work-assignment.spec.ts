@@ -83,7 +83,34 @@ test("중복과 하위 참고를 빼고 인계 계획의 모든 단계에서 서
   assert.equal(measureInput(root, "spec.md", sample([], 0, "계획 `tasks/a/`와 `tasks/b/`")).reason, "plan_ambiguous")
 })
 
-test("계획이나 담당 파일을 끝까지 확인하지 못하면 작게 잡지 않고 크기를 비워 둔다", () => {
+test("폴더를 담당으로 적은 지시서는 할 일 4개까지 작음, 6개까지 중간, 7개부터 큼이고 근거를 남긴다", () => {
+  const measure = (todos: number) => measureInput("/tmp/work-assignment-size", "spec.md", sample(["src/group/"], todos), undefined, () => "directory")
+  assert.deepEqual(
+    [4, 5, 6, 7].map((todos) => measure(todos).bucket),
+    ["small", "medium", "medium", "large"],
+  )
+  const size = measure(6)
+  assert.deepEqual([size.bucket_basis, size.reason, size.todo_count, size.owned_file_count], ["todos", "scope_unverified", 6, null])
+})
+
+test("파일 수를 아는 지시서의 등급은 그대로이고 할 일 수로 정했다는 근거가 없다", () => {
+  const size = measureInput("/tmp/work-assignment-size", "spec.md", sample(["src/a.ts"], 6), undefined, () => "file")
+  assert.deepEqual([size.owned_file_count, size.bucket, size.bucket_basis, size.reason], [1, "large", undefined, undefined])
+})
+
+test("할 일 수를 모르거나 계획이 둘 이상인 지시서는 등급이 없다", () => {
+  const measure = (text: string) => measureInput("/tmp/work-assignment-size", "spec.md", text, undefined, () => "directory")
+  const plans = sample(["src/group/"], 2, "계획 `tasks/a/`와 `tasks/b/`")
+  for (const [text, reason] of [
+    [sample(["src/group/"]).replace("## 할 일", "참고"), "scope_unverified"],
+    [plans, "plan_ambiguous"],
+  ]) {
+    const size = measure(text)
+    assert.deepEqual([size.reason, size.bucket, size.bucket_basis], [reason, null, undefined], reason)
+  }
+})
+
+test("계획이나 담당 파일을 끝까지 확인하지 못하면 파일 수를 비우고 할 일 수만으로 등급을 정한다", () => {
   const dir = "/tmp/orch/data/sample/plan/pr-1"
   const changes = (file: string) => `## 변경 파일\n| 파일 | 변경 |\n| --- | --- |\n| \`${file}\` | 신규 |`
   const measure = (text: string, plan: { total?: number; phases?: string[]; second?: string } = {}) => {
@@ -112,19 +139,21 @@ test("계획이나 담당 파일을 끝까지 확인하지 못하면 작게 잡�
     ["변경 파일이 저장소 밖이다", { second: changes("../b.ts") }],
   ] as const) {
     const size = measure(linked("src/a.ts"), plan)
-    assert.deepEqual([size.reason, size.bucket], ["plan_unverified", null], name)
+    assert.deepEqual([size.reason, size.bucket, size.bucket_basis], ["plan_unverified", "small", "todos"], name)
   }
   // 이름만 비슷한 폴더의 변경 파일을 담당으로 세지 않는다
   for (const file of ["src/gro/", "src/folder", "src/*.ts", "../a.ts"]) {
     const size = measure(linked(file))
-    assert.deepEqual([size.reason, size.bucket], ["scope_unverified", null], file)
+    assert.deepEqual([size.reason, size.owned_file_count, size.bucket, size.bucket_basis], ["scope_unverified", null, "small", "todos"], file)
   }
   // push 하지 않는 지시서는 머리에 paths 를 적지 않아도 된다. 형식이 틀린 머리는 담당을 믿지 않는다
   for (const text of [workSpec("feat/a", null), "---\nboard: 틀림\n---\n## 할 일\n1. 작업"]) {
     const headed = measure(text)
-    assert.deepEqual([headed.owned_file_count, headed.bucket], [null, null], text)
+    assert.deepEqual([headed.owned_file_count, headed.bucket_basis], [null, "todos"], text)
   }
-  for (const missing of ["담당:", "## 할 일"]) assert.equal(measure(sample(["src/a.ts"]).replace(missing, "참고")).bucket, null, missing)
+  const unowned = measure(sample(["src/a.ts"]).replace("담당:", "참고"))
+  assert.deepEqual([unowned.reason, unowned.bucket_basis], ["spec_unmeasurable", "todos"])
+  assert.equal(measure(sample(["src/a.ts"]).replace("## 할 일", "참고")).bucket, null)
 })
 
 test("동시 요청은 한 번만 시작하고 실패와 복구, 재시도에도 처음의 입력을 유지한다", async (t) => {
@@ -329,7 +358,7 @@ test("처음 시작을 확인하지 못한 작업도 실패하지 않은 실행�
     await settleAssignment(repo, await claimed(repo, request), { task: "task_1", dispatch: "ctx_1", startedAt: null })
     await settleAssignment(repo, await claimed(repo, request), { task: "task_1", dispatch: "ctx_2", startedAt: START })
     const [row] = workAssignments(repo)
-    assert.deepEqual([row.input_size.reason, row.first_started_at], ["first_dispatch_unverified", undefined])
+    assert.deepEqual([row.input_size.reason, row.input_size.bucket, row.first_started_at], ["first_dispatch_unverified", null, undefined])
     assert.equal(await claimAssignment(repo, request), "pending")
   })
 })
