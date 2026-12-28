@@ -61,11 +61,14 @@ node browser_driver.ts install
 
 2번의 판정은 `driver/config.ts` 의 실체 경로가 `<루트>/plugins/cache/<마켓플레이스>/<플러그인>/<버전>/skills/browser/browser-driver/driver/config.ts` 형식인지 본다.
 맞으면 데이터 폴더는 `<루트>/plugins/data/<플러그인>-<마켓플레이스>/` 다. 이 이름 규칙은 Claude Code 2.1.286 에서 실측했다.
+
 Codex 설치본(`<CODEX_HOME>/plugins/cache/…`)은 `<CODEX_HOME>/config.toml` 이 파일로 있고 데이터 폴더가 없다.
 이때는 Claude Code 와 같은 설정을 쓰도록 `<Claude 설정 폴더>/plugins/data/<플러그인>-<마켓플레이스>/` 를 본다.
 Claude 설정 폴더는 `CLAUDE_CONFIG_DIR` 가 비어 있지 않으면 그 값이고, 아니면 `~/.claude` 다 (Codex 0.159.3 에서 실측).
+
 저장소 체크아웃을 직접 부르거나 그 체크아웃에 연결된 `~/.claude/scripts/` 링크로 부르면 3번에서 찾는다.
 후보가 없거나 둘 이상이면 어느 것도 고르지 않는다. 둘 이상일 때는 후보 목록과 `BROWSER_CONFIG` 지정 안내를 stderr 에 경고로 낸다.
+
 예전 버전이 읽던 `~/.claude/browser.config.json` 은 읽지 않는다. 고른 파일이 없는데 이 파일이 있으면 옮기는 명령을 stderr 에 경고로 낸다.
 캐시 안에서 실행할 때는 해당 플러그인의 데이터 파일이 없어도 다른 플러그인의 설정을 찾지 않는다.
 읽기만 하고 폴더를 만들거나 파일을 옮기지 않는다. 데이터 폴더는 설치만으로는 생기지 않으므로 `install` 이 `mkdir -p` 를 먼저 안내한다.
