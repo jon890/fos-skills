@@ -6,6 +6,7 @@ import { tempDir } from "../../../../../modules/testkit/temp.ts"
 import { applyOp, stepsOf } from "../../../../../modules/work-board/ops.ts"
 import { setRecord, updateFollowState } from "./board-follow-state.ts"
 import { featureAdvance } from "./feature-advance.ts"
+import { advanceLines } from "../../core/feature-stages.ts"
 
 type Row = { role: string; worktree: string; branch: string; pr?: number; status: string; "feature-steps": string; at: string }
 
@@ -182,4 +183,20 @@ test("구현 단계 줄이 미리 있어도 스펙 PR 머지는 설계 단계 �
   item.details.splice(0, 3, { text: "1. 기능 spec", done: false }, { text: "3. 기능 implementation", done: false })
   const { lines } = merge(repo, item, "1201", false)
   assert.equal(lines.at(-1), "  4. [auto] 기능 technical-design (앞 사건: #1201 merge)", "설계 단계 줄을 빠뜨렸다")
+})
+
+test("verify 만 맡은 PR 이 머지돼도 띄우지 않은 구현 차수가 있으면 verify 를 남긴다", (t) => {
+  const repo = tempDir("feature-split-", t)
+  const item = splitItem([1, 5], [2], [1, 5])
+  item.workers[0]["feature-steps"] = "8"
+  const { lines } = merge(repo, item, "1202", false)
+  assert.equal(lineOf(lines, 8), "  8. 기능 verify", "2/5~4/5 가 남았는데 verify 를 닫았다")
+})
+
+test("5/5 가 끝난 뒤 4/5 에 연결한 다른 세션 PR 은 끝난 5/5 줄을 다시 더하지 않는다", () => {
+  const item = splitItem([1, 2, 3, 5], [4])
+  const steps = stepsOf(item as never).steps
+  const four = steps.find((step) => step.number === 6)!
+  const plan = advanceLines(steps, [four], [{ name: "implementation", part: 4, total: 5 }], { pr: "99", auto: true })
+  assert.equal(plan.add, null)
 })

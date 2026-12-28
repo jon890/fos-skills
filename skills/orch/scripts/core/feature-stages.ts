@@ -192,7 +192,7 @@ function finishedParts(steps: BoardStep[], covered: BoardStep[]): Set<number> {
   )
 }
 
-// covered 다음의 단계. 뒤 차수가 먼저 끝났으면(5/5 가 4/5 보다 먼저 머지) 그 차수는 건너뛴다
+// covered 다음의 단계. 뒤 차수가 먼저 끝났으면(5/5 가 4/5 보다 먼저 머지) 그 차수는 건너뛴다. 앞 차수 줄은 새로 만들지 않는다
 function nextAfterCovered(steps: BoardStep[], covered: BoardStep[], stages: FeatureStage[]): FeatureStage | null {
   const finished = finishedParts(steps, covered)
   return nextFeatureStage(
@@ -206,10 +206,11 @@ function nextAfterCovered(steps: BoardStep[], covered: BoardStep[], stages: Feat
 }
 
 // covered 를 끝내도 끝나지 않는 구현 차수가 있는가. 열린 구현 단계 줄이 있거나, 1부터 전체 수까지 가운데 끝나지 않은 차수가 있다.
-// 아직 띄우지 않은 차수는 단계 줄이 없어 줄만 보면 놓친다
+// 아직 띄우지 않은 차수는 단계 줄이 없어 줄만 보면 놓친다. 전체 수는 covered 의 구현 단계에서 읽고, 없으면(verify 만 맡은 worker) 단계 줄에서 읽는다
 function implementationRemains(steps: BoardStep[], covered: BoardStep[], stages: FeatureStage[]): boolean {
   const finished = finishedParts(steps, covered)
-  const total = stages.find((stage) => stage.name === "implementation")?.total ?? 0
+  const own = stages.find((stage) => stage.name === "implementation")?.total
+  const total = own ?? Math.max(0, ...steps.map((step) => featureStageOfLine(step.text)?.total ?? 0))
   return (
     Array.from({ length: total }, (_, index) => index + 1).some((part) => !finished.has(part)) ||
     steps.some((step) => {
@@ -219,29 +220,28 @@ function implementationRemains(steps: BoardStep[], covered: BoardStep[], stages:
   )
 }
 
-const afterImplementation = (step: BoardStep): boolean => ORDER.indexOf(featureStageOfLine(step.text)?.name ?? "spec") > ORDER.indexOf("implementation")
+const beyondImplementation = (stage: FeatureStage | null | undefined): boolean => Boolean(stage) && ORDER.indexOf(stage!.name) > ORDER.indexOf("implementation")
 
 type AdvanceLines = { done: number[]; status: "doing" | "done"; lastStage: boolean; add: string | null }
 
-// 남은 구현이 있으면 구현 뒤 단계(verify, docs-consolidate)를 닫지도 더하지도 않는다. 맡은 구현 단계와 다음 차수 줄은 그대로다.
+// 남은 구현이 있으면 구현 뒤 단계(verify, docs-consolidate)를 닫지 않는다. 맡은 구현 단계와 다음 줄은 그대로다.
 // PR 줄이 있는 항목은 줄이 끝을 정하므로 그대로 둔다
 function holdAfterImplementation(item: BoardItem, steps: BoardStep[], covered: BoardStep[], stages: FeatureStage[], plan: AdvanceLines): AdvanceLines {
   // core 는 modules/work-board 를 읽지 않아 PR 줄 칸(`pr-rows`)이 비었는지만 본다
   const rows = item["pr-rows"]
   if ((Array.isArray(rows) && rows.length > 0) || !implementationRemains(steps, covered, stages)) return plan
-  const held = new Set(covered.filter(afterImplementation).map((step) => step.number))
-  const next = nextAfterCovered(steps, covered, stages)
-  const add = next && ORDER.indexOf(next.name) > ORDER.indexOf("implementation") ? null : plan.add
-  if (held.size === 0 && add === plan.add) return plan
-  return { done: plan.done.filter((number) => !held.has(number)), status: "doing", lastStage: false, add }
+  const held = new Set(covered.filter((step) => beyondImplementation(featureStageOfLine(step.text))).map((step) => step.number))
+  if (held.size === 0) return plan
+  return { ...plan, done: plan.done.filter((number) => !held.has(number)), status: "doing", lastStage: false }
 }
 
 // 기능 단계 줄(covered, 그 단계 stages)을 끝낼 때의 계획. 끝낼 줄 번호, 더할 다음 단계 줄, 상태다.
 // 다음 단계는 다시 묻지 않고 띄우므로 `[auto] 기능 <다음 단계> (앞 사건: #N merge)` 로 더한다. 자동 진행을 끈 저장소만 `[ask]` 로 더한다
 // 같은 줄이 이미 있거나 다음 단계를 맡은 열린 줄(openFeatureStageLine)이 있으면 더할 줄은 null 이고 그 줄이 다음 단계다.
 // worker PR 머지 반영(featureMergePlan)과 다른 세션 PR 연결(core/feature-link.ts)이 함께 쓴다
-export function advanceLines(steps: BoardStep[], covered: BoardStep[], stages: FeatureStage[], from: FollowFrom, next = nextFeatureStage(stages)) {
+export function advanceLines(steps: BoardStep[], covered: BoardStep[], stages: FeatureStage[], from: FollowFrom) {
   const owned = new Set(covered.map((step) => step.number))
+  const next = nextAfterCovered(steps, covered, stages)
   const line = next ? `기능 ${featureStageText(next)}` : null
   const add = line && (from.auto ? `[auto] ${line} (앞 사건: ${from.pr ? `#${from.pr} merge` : "보고"})` : `[ask] ${line}`)
   const status: "doing" | "done" = next || steps.some((step) => !step.done && !owned.has(step.number)) ? "doing" : "done"
@@ -249,8 +249,10 @@ export function advanceLines(steps: BoardStep[], covered: BoardStep[], stages: F
     done: covered.filter((step) => !step.done).map((step) => step.number),
     status,
     lastStage: !next,
+    // 구현이 남아 있으면 구현 뒤 단계 줄은 더하지 않는다
     add:
       add &&
+      !(beyondImplementation(next) && implementationRemains(steps, covered, stages)) &&
       !steps.some((step) => step.text.replace(/^\s*\d+[.)]?\s+/, "") === add) &&
       !openFeatureStageLine(
         steps.filter((step) => !owned.has(step.number)),
@@ -307,7 +309,7 @@ export function featureMergePlan(item: BoardItem, steps: BoardStep[], source: st
   const discover = typeof source === "string" && !item.feature && stages.some((stage) => stage.name === "spec")
   const specs = [...new Set(files.filter((file) => /^docs\/features\/.+\/spec\.md$/.test(file)))]
   return {
-    ...holdAfterImplementation(item, steps, covered, stages, advanceLines(steps, covered, stages, { pr: typeof source === "string" ? source : null, auto }, nextAfterCovered(steps, covered, stages))),
+    ...holdAfterImplementation(item, steps, covered, stages, advanceLines(steps, covered, stages, { pr: typeof source === "string" ? source : null, auto })),
     // 설계 단계를 끝내는 머지인가. PR 나눔 표를 읽을지 정한다(lib/board/feature-advance.ts)
     design: stages.some((stage) => stage.name === "technical-design"),
     feature: discover && specs.length === 1 ? specs[0].slice(0, -"/spec.md".length) : null,
