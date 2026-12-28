@@ -291,3 +291,69 @@ test("보드 저장소로 바로 쓰는 고침은 board.ts 가 거절하던 잘�
   ]
   for (const args of bad) await refused(args, /사용법|check 에는|--detach, --move|--drop 은/, 2)
 })
+
+const stepTexts = () => (JSON.parse(readFileSync(file, "utf8")).items[0].details as { text: string }[]).map((line) => line.text)
+
+test("이유 없는 날짜 대기는 step wait, step text, add-step 모두 거절하고 두 기준과 대신 할 일을 알리며 보드는 그대로다", async () => {
+  save([item({ details: ["1. Docker 를 다시 띄운다", "2. [wait: 2099-01-01 09:00] 옛 확인"] })])
+  const told = /날짜를 기다리는 단계에는 이유가 필요해[\s\S]*--only-then "<이유>"[\s\S]*--no-alert "<이유>"[\s\S]*지금 확인하고 끝내거나 확인 없이 끝낸다[\s\S]*설정이나 지침/
+  for (const args of [
+    ["step", "x", "1", "wait", "2099-01-02 09:00"],
+    ["step", "x", "1", "wait", "2099-01-02"],
+    ["step", "x", "1", "text", "1. [wait: 2099-01-02 09:00] Docker 를 다시 띄운다"],
+    ["step", "x", "2", "text", "2. [wait: 2099-01-01 09:00] 고친 글"],
+    ["add-step", "x", "[wait: 2099-01-02 09:00] 며칠 뒤 확인"],
+    ["add-step", "x", "3. [wait: 운영 2099-01-02] 며칠 뒤 확인"],
+  ])
+    await refused(args, told)
+})
+
+test("날짜 대기에 이유를 주면 줄에 적히고 show 가 보이며, 다시 주면 새 이유로 바꾼다", async () => {
+  save([item({ details: ["1. Docker 를 다시 띄운다"] })])
+  await ok(["step", "x", "1", "wait", "2099-01-01 19:00", "--only-then", "퇴근 뒤에만 끌 수 있다"], "BOARD-STEP x 1 wait status=wait")
+  await ok(["show", "x"], "BOARD x wait 0/1\n1. [wait: 2099-01-01 19:00] Docker 를 다시 띄운다 (그때만: 퇴근 뒤에만 끌 수 있다)")
+  await ok(["step", "x", "1", "wait", "2099-01-02 19:00", "--no-alert", "지난 자료가 지워진다"], "BOARD-STEP x 1 wait")
+  assert.deepEqual(stepTexts(), ["1. [wait: 2099-01-02 19:00] Docker 를 다시 띄운다 (알림 없음: 지난 자료가 지워진다)"])
+  await ok(["add-step", "x", "[wait: 2099-01-03 09:00] 결제가 나갔는지 본다", "--no-alert", "결제", "--on", "12 merge"], "BOARD-STEP-ADD x 2")
+  assert.equal(stepTexts()[1], "2. [wait: 2099-01-03 09:00] 결제가 나갔는지 본다 (알림 없음: 결제) (#12 merge)")
+  await ok(["step", "x", "2", "text", "2. [wait: 2099-01-04 09:00] 결제를 본다 (#12 merge)", "--only-then", "청구일"], "BOARD-STEP x 2 text")
+  assert.equal(stepTexts()[1], "2. [wait: 2099-01-04 09:00] 결제를 본다 (그때만: 청구일) (#12 merge)")
+  // 글에 이유를 이미 적었으면 옵션이 없어도 받는다
+  await ok(["add-step", "x", "[wait: 2099-01-05 09:00] 담당자에게 묻는다 (그때만: 휴가에서 돌아온다)"], "BOARD-STEP-ADD x 3")
+  // 이유 괄호는 본문 80자에서 뺀다
+  const long = "가".repeat(80)
+  await ok(["add-step", "x", `4. [wait: 2099-01-06 09:00] ${long}`, "--only-then", "회차"], "BOARD-STEP-ADD x 4")
+})
+
+test("이유는 하나만, 40자 안으로, 날짜 대기에만 준다", async () => {
+  save([item({ details: ["1. 확인"] })])
+  const date = ["step", "x", "1", "wait", "2099-01-01 09:00"]
+  await refused([...date, "--only-then", "가", "--no-alert", "나"], /하나만 준다/, 2)
+  await refused([...date, "--only-then", " "], /비어 있다/, 2)
+  await refused([...date, "--only-then", "가".repeat(41)], /40자 안/, 2)
+  await refused([...date, "--only-then", "#12 배포 뒤"], /PR 번호/, 2)
+  await refused([...date, "--only-then", "회차(19시)"], /괄호/, 2)
+  await refused(["add-step", "x", `[wait: 2099-01-01 09:00] 확인 (그때만: ${"가".repeat(41)})`], /40자 안/)
+  for (const args of [
+    ["step", "x", "1", "wait", "PR #12 머지", "--only-then", "회차"],
+    ["step", "x", "1", "wait", "--only-then", "회차"],
+    ["step", "x", "1", "done", "--only-then", "회차"],
+    ["step", "x", "1", "text", "1. 글", "--no-alert", "결제"],
+    ["add-step", "x", "글", "--no-alert", "결제"],
+    ["set", "x", "wait", "--only-then", "회차"],
+    ["show", "x", "--only-then", "회차"],
+  ])
+    await refused(args, /사용법/, 2)
+})
+
+test("PR 머지, 사건, 사람을 기다리는 단계에는 이유를 묻지 않는다", async () => {
+  save([item({ details: ["1. 확인"] })])
+  for (const condition of ["PR #12 머지", "사건 release-done", "운영 팀 회신", "사용자 확인"]) {
+    const result = await orch(["step", "x", "1", "wait", condition])
+    assert.equal(result.code, 0, condition + result.err)
+    assert.equal(stepTexts()[0], `1. [wait: ${condition}] 확인`)
+  }
+  await ok(["step", "x", "1", "text", "1. [wait] 고친 글"], "BOARD-STEP x 1 text")
+  const added = await orch(["add-step", "x", "[wait: PR #13 머지] 정리한다"])
+  assert.equal(added.code, 0, added.err)
+})

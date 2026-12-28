@@ -11,6 +11,8 @@ const FULL: [string, string] = ["--full", "모든 줄과 세부 줄도 낸다"]
 const NOT_MAIN: [string, string] = ["--not-main", "이유. 메인이 아닌 Run 에서 우회해 바꾼다"]
 const COMMON: [string, string][] = [REPO, BOARD, FULL, NOT_MAIN]
 const EXIT = "0 성공, 1 거절, 2 사용법이나 설정 오류"
+const BASIS: [string, string] = ["--only-then, --no-alert", "날짜 대기의 이유(40자)"]
+const BASIS_ARGS = '[--only-then|--no-alert "<이유>"]'
 
 // `orch board --help` 의 동작 목록 뒤에 붙는 글. 누가 무엇을 고치는지와 단계에 적는 것이다
 export const BOARD_GUIDE = `누가 고치나(보드가 없는 저장소는 건너뛴다. board.json 은 직접 고치지 않는다)
@@ -48,12 +50,12 @@ export const SET: HelpDoc = {
 export const STEP: HelpDoc = {
   command: "orch board step",
   purpose: `단계를 고친다. auto, ask, wait, plain 은 표시만 바꾼다. 글은 처음 봐도 알게 적는다("로컬 확인용 자리" 대신 "확인용 서버로 다시 확인한다").
-  [auto] 이미 허락돼 묻지 않고 띄운다. 기능 루프의 다음 단계, 배포, 리뷰 반영, 머지, 회차 뒤 정리에 붙이고, 근거로 (스펙: <경로>), (계획: <경로>), (앞 사건: #N merge), PR 없는 보고 뒤면 (앞 사건: 보고) 중 하나를 적는다. 앞 사건만 근거인 기능 단계 줄은 auto-check 없이 STEP-READY 의 다음: 대로 띄운다. board.auto_advance 가 false 면 다음 단계 줄은 [ask] 다.
-  [ask] 사용자에게 묻는다. 새 결정, 지시서의 허락 밖인 real 쓰기와 배포.
+  [auto] 허락돼 묻지 않고 띄운다. 기능 루프의 다음 단계, 배포, 리뷰 반영, 머지, 회차 뒤 정리에 붙이고 (스펙: <경로>), (계획: <경로>), (앞 사건: #N merge), 보고 뒤면 (앞 사건: 보고) 중 하나를 적는다. 앞 사건만 근거인 기능 단계는 auto-check 없이 띄운다. board.auto_advance 가 false 면 다음 단계는 [ask] 다.
+  [ask] 사용자에게 묻는다. 새 결정, 허락 밖의 real 쓰기와 배포.
   [wait] 기다린다. \`YYYY-MM-DD HH:MM\`(이 컴퓨터 시각), \`PR #N 머지\`, \`사건 <이름>\`(board.wait_events)은 저절로 풀린다. 시각은 표시만 뗀다. \`PR #N 머지\` 는 연결된 PR 이면 단계가 끝나고, 다른 항목의 PR 이면 할 일로 바뀐다. 그 밖은 \`누구/무엇\` 40자 안, 풀리면 done.
-사건 단계([pr], [merge], [deploy], [release], 줄 끝 \`(#N merge)\`)는 그 사건이 끝내므로 표시하지 않는다.`,
-  args: '<항목> <번호> done|undo | text "<글>" [--on "<PR> <사건>"] | auto|ask|plain | wait ["<조건>"]',
-  options: [["--on", "text 와만. 줄 끝에 (#PR 사건)을 단다. 사건은 pr, merge, deploy, release"], ...COMMON],
+사건 단계([pr] [merge] [deploy] [release], 줄 끝 \`(#N merge)\`)는 표시하지 않는다.`,
+  args: `<항목> <번호> done|undo | text "<글>" [--on "<PR> <사건>"] | auto|ask|plain | wait ["<조건>"] ${BASIS_ARGS}`,
+  options: [["--on", "text 와만. 줄 끝에 (#PR 사건)을 단다"], BASIS, ...COMMON],
   exit: EXIT,
 }
 
@@ -61,8 +63,8 @@ export const ADD_STEP: HelpDoc = {
   command: "orch board add-step",
   purpose:
     '단계를 더한다. 사용자 마일스톤만 80자 안으로, 처음 보는 사람도 알게 적는다("로컬 확인용 자리" 대신 "확인용 서버로 다시 확인한다"). 앞에 [auto], [ask], [wait: 누구/무엇] 표시를 붙일 수 있다(고르는 법은 step --help). [wait: PR #N 머지] 는 연결된 PR 이면 단계가 끝나고, 다른 항목의 PR 이면 할 일로 바뀐다. 표시 없는 줄은 코디네이터가 끝낸다. --on 을 붙인 줄은 그 사건이 끝낸다. 하나라도 붙이면 나머지 줄과 항목 상태는 코디네이터가 고치므로, PR 이 끝낼 줄마다 붙인다. 띄우기가 단계를 만든 항목(stages 칸이 있다)에는 붙이지 않는다. stages 칸도 --on 줄도 없는 항목은 글에 적은 #N PR 이 머지되면 끝나므로, 머지 뒤에 할 일이면 `(앞 사건: #N merge)` 로 적는다.',
-  args: '<항목> "<글>" [--on "<PR> <사건>"]',
-  options: [["--on", "줄 끝에 (#PR 사건)을 단다. 사건은 pr, merge, deploy, release"], ...COMMON],
+  args: `<항목> "<글>" [--on "<PR> <사건>"] ${BASIS_ARGS}`,
+  options: [["--on", "줄 끝에 (#PR 사건)을 단다. 사건은 pr, merge, deploy, release"], BASIS, ...COMMON],
   exit: EXIT,
 }
 
