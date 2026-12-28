@@ -242,13 +242,15 @@ function mainTerminal(deps: MainStuckDeps): string | null {
 
 // 화면을 읽어 보낼 알림을 고른다. 보내지 않을 것이면 null 이다
 function pickNotice(deps: MainStuckDeps, terminal: string, wait: Wait, targets: Target[]): Notice | null {
-  const row = deps.read().stuck[terminal]
+  const stored = deps.read().stuck[terminal]
+  const row = stored?.since === wait.since ? stored : undefined
   // 모두 알렸거나 다시 보낼 때가 아니면 화면을 읽지 않는다
-  if (dueTargets(row?.since === wait.since ? row : undefined, "seen", targets, deps.nowMs()).length === 0) return null
+  if (dueTargets(row, "seen", targets, deps.nowMs()).length === 0) return null
   const look = deps.look(terminal)
   if ("error" in look) {
     deps.log(`MAIN-STUCK-UNSEEN ${terminal} ${oneLine(look.error)}`)
-    return "unseen"
+    // 창이 없는 것을 확인하고 보낸 조용하다는 알림이 아직 가지 않았으면 그것을 다시 보낸다
+    return dueTargets(row, "unseen", targets, deps.nowMs()).length > 0 ? "unseen" : "quiet"
   }
   if (look.choice) return "seen"
   const output = deps.lastOutputAt(terminal)

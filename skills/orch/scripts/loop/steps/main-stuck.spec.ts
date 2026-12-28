@@ -203,7 +203,7 @@ test("조용하다고 알린 뒤에는 화면을 읽지 못해도 급한 알림�
   assert.match(sent[2].text, /멈춰 있다/)
 })
 
-test("조용하다는 알림을 보내지 못했거나 갔는지 몰라도, 화면을 읽지 못했다고 급한 알림을 보내지 않는다", () => {
+test("조용하다는 알림을 보내지 못했거나 갔는지 모르면, 화면을 읽지 못하는 동안에도 급한 알림 대신 그것을 다시 보낸다", () => {
   for (const unsure of [false, true]) {
     const { world, sent, attempts, tick } = scene()
     world.down.set("office", unsure)
@@ -213,19 +213,25 @@ test("조용하다는 알림을 보내지 못했거나 갔는지 몰라도, 화�
     tick()
     world.down.clear()
     world.look = { error: "화면을 읽지 못했다" }
-    world.now += 60 * MIN
+    world.now += 9 * MIN
     tick()
-    assert.deepEqual(attempts, ["local", "office"])
+    assert.deepEqual(attempts, ["local", "office"], "다시 보내는 간격을 지킨다")
+    for (const minute of [1, 60]) {
+      world.now += minute * MIN
+      tick()
+    }
     world.look = { choice: true }
     tick()
     assert.deepEqual(
       sent.map(({ to, text }) => [to, /멈춰 있다/.test(text)]),
       [
         ["local", false],
+        ["office", false],
         ["local", true],
         ["office", true],
       ],
     )
+    assert.match(sent[1].text, /조용하다/)
   }
 })
 
