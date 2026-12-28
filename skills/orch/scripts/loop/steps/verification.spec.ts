@@ -8,6 +8,7 @@ import type { TestContext } from "node:test"
 import { assign, cancel, choice, fail, merge, pass, putRecord, recordEvents, recordFile, request, stopped } from "../../../tests/fixtures/verification-events.ts"
 import { verifySpec, workSpec } from "../../../tests/fixtures/verification-specs.ts"
 import { cloudRow } from "../../../tests/helpers/cloud-world.ts"
+import { fakeWaits } from "../../../tests/helpers/fake-waits.ts"
 import { overlapGit } from "../../../tests/fixtures/verification-overlap.ts"
 import { BRANCH, COMMIT, verificationWorld } from "../../../tests/helpers/verification-world.ts"
 import { judgeReadiness } from "../../core/merge-readiness.ts"
@@ -909,8 +910,11 @@ describe("클라우드 지시서에 미리 적은 독립 검증 선택", () => {
   test("이 PR 의 머지를 시도한 기록은 필요 없음을 막지 않는다", async (t) => {
     const w = cloud(t, only)
     w.put(merge(1, "attempt"), merge(1, "failed"))
+    const waits = fakeWaits(t)
     await w.tick()
     assert.deepEqual(w.gate(), [true, null])
+    // 등록 전에 PR 이 열려 있는지 세 번 확인하고 사이마다 5초씩 쉰다
+    assert.deepEqual(waits, [5000, 5000])
   })
 
   test("같은 브랜치의 것일 수 있는 지시서를 읽어 내지 못하면 기록하지 않고 알리며, 고치면 다음 틱에 기록한다", async (t) => {

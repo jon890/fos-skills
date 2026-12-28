@@ -10,6 +10,7 @@ import { readRecords } from "../lib/distribution/handoff-records.ts"
 import * as rowsWorld from "../../tests/helpers/distribute-tick-world.ts"
 import { B, byEnvironment, handoff, inWorld, items, ok, script, SUMMARY, syncA, syncB, world } from "../../tests/helpers/handoff-world.ts"
 import { relayWorld, subjects } from "../../tests/helpers/relay-world.ts"
+import { fakeWaits } from "../../tests/helpers/fake-waits.ts"
 
 const FAILED = "[orch 되돌림 실패] "
 
@@ -153,7 +154,9 @@ test("develop 받기가 연결 오류로 한 번 실패하면 main 이 아니라
 
 test("develop 의 ref 잠금 파일이 남아 있으면 받아 둔 develop 의 설계 표를 읽는다", async (t) => {
   const lock = "error: cannot lock ref 'refs/remotes/origin/develop': Unable to create '/repo/.git/refs/remotes/origin/develop.lock': File exists.\n"
+  const waits = fakeWaits(t)
   assert.deepEqual(await receivedWhenFetchFails(t, lock, Infinity), { rows: [1, 2], asked: 1 })
+  assert.deepEqual(waits, [100, 200, 300])
 })
 
 test("네트워크가 완전히 끊겨 원격에 브랜치가 있는지 모르면 받아 둔 develop 의 설계 표를 읽는다", async (t) => {
