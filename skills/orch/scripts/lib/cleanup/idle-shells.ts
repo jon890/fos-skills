@@ -7,15 +7,23 @@
 // 사용처: cleanup-sweep.ts(끝난 워크트리의 남은 셸), remove-worktree.ts(점유 프로세스 대기 전),
 //         launch-worker.ts(--worktree 로 띄우기 전 남은 터미널 검사 앞).
 //
-// 판정(idleShellVerdict, 위에서부터 처음 걸린 것이 남길 이유다):
+// 셸이 끝난 탭: 컴퓨터를 재부팅하면 Orca 는 프로그램 없는 탭을 목록에 남긴다(2026-12-28 에 터미널 41개 가운데 17개). 셸이 없으므로 쥔 프로세스와 비교하지 않고 닫는다.
+// 끝났는지는 terminalExited 하나로 정한다. 연결만 끊긴 셸은 살아 있을 수 있어 끝난 탭이 아니다.
+//
+// 판정(idleShellVerdict, 위에서부터 처음 걸린 것이 남길 이유다. 4 부터는 끝난 탭을 뺀 터미널을 센다):
 //     1  그 경로의 Orca 터미널이 없다                                   남긴다. 닫을 터미널이 없다
 //     2  그 경로의 터미널 가운데 agentIdentity 가 있는 것이 있다          남긴다. 에이전트 터미널이다
 //     3  그 경로의 터미널 가운데 claimed 에 든 것이 있다                  남긴다. 살아 있는 worker 나 다른 Run 의 터미널이다
-//     4  그 경로를 작업 디렉터리로 쓰는 프로세스가 없다                    남긴다. 셸이 워크트리를 쥐고 있지 않다
-//     5  그 프로세스 가운데 로그인 셸(argv[0] 이 `-zsh`, `-/bin/zsh` 꼴)이 아니거나 자식이 있는 것이 있다
+//     4  그 경로를 작업 디렉터리로 쓰는 프로세스를 읽지 못했다             남긴다
+//     5  끝난 탭뿐이고 그 경로를 쓰는 프로세스가 없다                      탭을 닫는다
+//     6  끝난 탭뿐인데 그 경로를 쓰는 프로세스가 있다                      남긴다. Orca 밖의 것이다
+//     7  그 경로를 작업 디렉터리로 쓰는 프로세스가 없다                    남긴다. 연결만 끊겼거나 작업 폴더를 옮긴 셸이다
+//     8  그 프로세스 가운데 로그인 셸(argv[0] 이 `-zsh`, `-/bin/zsh` 꼴)이 아니거나 자식이 있는 것이 있다
 //                                                                      남긴다. 무언가 돌고 있다
-//     6  셸 수가 터미널 수보다 적다                                     남긴다. 작업 폴더를 옮긴 터미널이 있다
-//     그 밖                                                            그 경로의 터미널을 모두 닫는다
+//     9  셸 수가 터미널 수보다 적다                                     남긴다. 작업 폴더를 옮긴 터미널이 있다
+//     그 밖                                                            그 경로의 터미널을 끝난 탭까지 모두 닫는다
+//     남길 이유에는 막은 터미널의 handle 과 할 일을 적는다.
+//     끝난 탭을 닫는 쪽은 닫기 바로 앞에서 recheckExited 로 목록을 다시 읽는다.
 //     경로는 터미널의 worktreePath 와 글자 그대로 비교한다. `orca terminal list` 가 워크트리 경로를 그대로 준다.
 //
 // 끝난 worker 의 터미널은 endedShellVerdict 가 worker 행으로 먼저 고르고, 위의 판정은 닫기 직전에 한다(cleanup/steps/ended-shells.ts).
@@ -30,9 +38,12 @@ import { rowHandles, workerWorktree, type WorkerRow } from "./ownership.ts"
 import { objectOr } from "../../core/json.ts"
 
 export type ShellTerminal = Record<string, unknown>
-// 그 경로를 작업 디렉터리로 쓰는 프로세스. command 는 `ps -o command=` 의 값이다
-export type Holder = { pid: string; command: string; hasChildren: boolean }
-export type IdleShellVerdict = { close: string[] } | { keep: string }
+// 그 경로를 작업 디렉터리로 쓰는 프로세스. command 는 `ps -o command=` 의 값이다.
+// unread 는 프로세스를 읽지 못했다는 표시다. 빈 목록으로 주면 쓰는 프로세스가 없는 것과 구분되지 않는다
+export type Holder = { pid: string; command: string; hasChildren: boolean; unread?: true }
+// exited 는 close 가운데 셸이 끝난 탭이다
+export type Closing = { close: string[]; exited: string[] }
+export type IdleShellVerdict = Closing | { keep: string }
 
 export const SHELLS: ReadonlySet<string> = new Set(["sh", "bash", "zsh", "fish", "dash", "ksh"])
 
@@ -46,22 +57,60 @@ export function loginShell(command: string): boolean {
   return argv0.startsWith("-") && SHELLS.has(basename(argv0.slice(1)))
 }
 
+// 셸이 끝난 것이 확인된 터미널. Orca 는 셸이 끝난 터미널도 목록에 낸다.
+// 연결만 끊긴 것(connected 가 false)은 셸이 살아 있을 수 있어 끝난 것으로 보지 않는다. 다른 곳의 판정(sessions.ts 의 openTerminals)은 둘을 함께 닫힌 것으로 본다
+export function terminalExited(terminal: ShellTerminal): boolean {
+  if (terminal.connected === true) return false
+  return [terminal.status, terminal.verdict, objectOr(terminal.liveness).verdict].includes("exited")
+}
+
+// 닫아도 되는 끝난 탭. 에이전트 터미널은 셸이 끝났어도 남긴다
+export function exitedTab(terminal: ShellTerminal): boolean {
+  return terminalExited(terminal) && !given(terminal.agentIdentity)
+}
+
+// 터미널이 막았을 때 적는 할 일
+export function closeHint(handles: readonly unknown[]): string {
+  return `다 쓴 터미널이면 \`orca terminal close --terminal ${handles.length === 1 ? String(handles[0]) : "<터미널>"}\` 로 닫는다`
+}
+
 // 머리 주석의 판정. claimed 는 닫으면 안 되는 터미널 handle(살아 있는 worker, 다른 Run 의 worker)이다
 export function idleShellVerdict(input: { path: string; terminals: readonly ShellTerminal[]; holders: readonly Holder[]; claimed?: ReadonlySet<unknown> }): IdleShellVerdict {
   const here = input.terminals.filter((t) => t.worktreePath === input.path && typeof t.handle === "string" && t.handle)
   if (here.length === 0) return { keep: "그 경로에 Orca 터미널이 없다" }
   const agent = here.find((t) => given(t.agentIdentity))
-  if (agent) return { keep: `에이전트 터미널 ${String(agent.handle)}` }
+  if (agent) return { keep: `에이전트 터미널 ${String(agent.handle)}. ${closeHint([agent.handle])}` }
   const claimed = here.find((t) => input.claimed?.has(t.handle))
-  if (claimed) return { keep: `worker 터미널 ${String(claimed.handle)}` }
-  if (input.holders.length === 0) return { keep: "그 경로를 쓰는 프로세스가 없다" }
+  if (claimed) return { keep: `worker 터미널 ${String(claimed.handle)}. 그 worker 가 끝나면 닫을 수 있다` }
+  if (input.holders.some((h) => h.unread)) return { keep: "그 경로를 쓰는 프로세스를 읽지 못했다" }
+  const all = here.map((t) => String(t.handle))
+  const exited = here.filter(terminalExited).map((t) => String(t.handle))
+  const open = all.filter((handle) => !exited.includes(handle))
+  if (open.length === 0) {
+    if (input.holders.length === 0) return { close: all, exited }
+    return { keep: `Orca 터미널 ${all.join(", ")} 은 셸이 끝난 탭인데 다른 프로세스가 그 경로를 쓴다(pid ${input.holders.map((h) => h.pid).join(", ")}). 그 프로세스를 끝낸다` }
+  }
+  const blocked = `(터미널 ${open.join(", ")}). ${closeHint(open)}`
+  if (input.holders.length === 0) return { keep: `터미널의 셸이 그 경로에서 보이지 않는다. 연결만 끊겼거나 작업 폴더를 옮긴 셸일 수 있다${blocked}` }
   const busy = input.holders.find((h) => !loginShell(h.command) || h.hasChildren)
   if (busy) {
     const name = basename((busy.command.trim().split(/\s+/)[0] ?? "").replace(/^-+/, ""))
-    return { keep: busy.hasChildren && loginShell(busy.command) ? `자식이 있는 셸 ${busy.pid}` : `셸이 아닌 프로세스 ${busy.pid} ${name}` }
+    return { keep: `${busy.hasChildren && loginShell(busy.command) ? `자식이 있는 셸 ${busy.pid}` : `셸이 아닌 프로세스 ${busy.pid} ${name}`}${blocked}` }
   }
-  if (input.holders.length < here.length) return { keep: "셸 수가 터미널 수보다 적다(작업 폴더를 옮긴 터미널이 있다)" }
-  return { close: here.map((t) => String(t.handle)) }
+  if (input.holders.length < open.length) return { keep: `셸 수가 터미널 수보다 적다. 작업 폴더를 옮긴 터미널이 있다${blocked}` }
+  return { close: all, exited }
+}
+
+// 닫기 바로 앞에서 터미널 목록을 다시 읽어, 끝난 탭으로 본 것이 여전히 끝난 탭인지 본다. 그사이 사라진 터미널은 닫을 것에서 뺀다.
+// 끝난 탭이 없으면 다시 읽지 않는다
+export function recheckExited(verdict: Closing, read: () => ShellTerminal[] | null = orcaTerminals): { close: string[] } | { keep: string } {
+  if (verdict.exited.length === 0) return verdict
+  const listed = read()
+  if (listed === null) return { keep: "터미널 목록 조회 실패" }
+  const now = new Map(listed.map((t) => [t.handle, t] as const))
+  const revived = verdict.exited.filter((handle) => now.has(handle) && !exitedTab(now.get(handle)!))
+  if (revived.length) return { keep: `확인하는 사이 끝난 탭에서 셸이 다시 열렸다(터미널 ${revived.join(", ")}). ${closeHint(revived)}` }
+  return { close: verdict.close.filter((handle) => now.has(handle)) }
 }
 
 // orch 가 띄운 worker 의 터미널을 닫아도 되는지 worker 행으로 본다. launched 는 그 터미널로 띄운 기록이 있는 dispatch 다.

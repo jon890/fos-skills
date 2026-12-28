@@ -2,11 +2,31 @@
 
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
-import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { beforeEach, describe } from "node:test"
 import { test } from "../../tests/helpers/repo-path-test.ts"
-import { branches, callIn, exists, calls, fx, git, gone, has, hook, idleShell, inWorld, lacks, runSweep, save, squashMerge, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
+import {
+  branches,
+  callIn,
+  deadTab,
+  exists,
+  calls,
+  fx,
+  git,
+  gone,
+  has,
+  hook,
+  idleShell,
+  inWorld,
+  lacks,
+  reviveAtList,
+  runSweep,
+  save,
+  squashMerge,
+  worktree,
+  type Row,
+} from "../../tests/fixtures/cleanup-sweep.ts"
 import { orphanGit } from "../../tests/fixtures/orphan-git.ts"
 import { answerNotPushed, plainTemp } from "../../tests/fixtures/temp-worktrees.ts"
 import { COMPARE_MAX_FILES } from "../lib/cleanup/disposable.ts"
@@ -630,12 +650,74 @@ describe("orch cleanup discard", () => {
     gone(path, done.out)
   })
 
+  test("재부팅한 뒤 셸이 끝난 탭만 남은 워크트리는 그 탭을 닫고 지운다", async () => {
+    const path = leftover("dead-tab")
+    fx.terminals = [deadTab(path), deadTab(path, "term_dead2")]
+    const { out } = await discard(path)
+    lacks(calls(), "terminal close")
+    const done = await discard(path, "--confirm", fingerprint(out))
+    assert.equal(done.code, 0, done.out)
+    for (const handle of ["term_dead", "term_dead2"]) has(calls(), `terminal close --terminal ${handle}`)
+    gone(path, done.out)
+  })
+
+  test("끝난 탭과 빈 셸이 섞여 있으면 셸에는 지금 규칙을 쓰고 함께 닫는다", async () => {
+    const path = leftover("mixed")
+    shellAt(path, Date.now())
+    fx.terminals.push(deadTab(path))
+    const busy = await discard(path)
+    assert.equal(busy.code, 1, busy.out)
+    has(busy.out, "최근 1시간 안에 출력이 있는 터미널이 있다(term_shell)")
+    fx.terminals[0].lastOutputAt = Date.now() - 2 * 60 * 60 * 1000
+    const { out } = await discard(path)
+    gone(path, (await discard(path, "--confirm", fingerprint(out))).out)
+  })
+
+  test("연결만 끊긴 터미널, 에이전트 터미널, 살아 있는 worker 의 터미널이 있으면 남기고 막은 터미널을 알린다", async () => {
+    const path = leftover("blocked")
+    const cases: [string, Row, Row[], string[]][] = [
+      ["연결만 끊긴 터미널", { handle: "term_x", worktreePath: path, connected: false }, [], ["연결만 끊겼거나", "term_x", "orca terminal close --terminal term_x"]],
+      ["셸이 끝난 에이전트 터미널", deadTab(path, "term_x", { agentIdentity: "claude" }), [], ["에이전트 터미널", "term_x", "orca terminal close --terminal term_x"]],
+      ["살아 있는 worker 의 터미널", deadTab(path, "term_x"), [{ runId: "run_other", dispatchId: "ctx_live", dispatchStatus: "running", agentTerminalHandle: "term_x" }], ["ctx_live"]],
+    ]
+    for (const [name, terminal, workers, parts] of cases) {
+      fx.terminals = [terminal]
+      fx.allWorkers = workers
+      const { code, out } = await discard(path)
+      assert.equal(code, 1, `${name}\n${out}`)
+      for (const part of parts) has(out, part)
+      exists(path, name)
+    }
+    lacks(calls(), "terminal close")
+  })
+
+  test("닫기 전 어느 조회에서든 끝난 탭에 셸이 다시 열려 있으면 닫지 않고 남긴다", async () => {
+    const path = leftover("revived")
+    fx.terminals = [deadTab(path)]
+    const confirm = fingerprint((await discard(path)).out)
+    let kept = 0
+    for (;;) {
+      const listed = reviveAtList(kept + 1)
+      const done = await discard(path, "--confirm", confirm)
+      if (listed() <= kept) {
+        gone(path, done.out)
+        break
+      }
+      if (!existsSync(path)) break
+      assert.equal(done.code, 1, done.out)
+      lacks(calls(), "terminal close")
+      kept++
+    }
+    assert.ok(kept >= 2, `판정한 뒤에도 목록을 다시 읽는다. 남긴 횟수 ${kept}`)
+  })
+
   test("마지막 출력 시각을 알 수 없는 터미널이 있으면 거부하고 닫지 않는다", async () => {
     const path = leftover("unknown-output")
     shellAt(path, null)
     const { code, out } = await discard(path)
     assert.equal(code, 1, out)
-    has(out, "마지막 출력 시각을 알 수 없다")
+    has(out, "마지막 출력 시각을 알 수 없다(term_shell)")
+    has(out, "orca terminal close --terminal term_shell")
     lacks(calls(), "terminal close")
     exists(path, out)
   })

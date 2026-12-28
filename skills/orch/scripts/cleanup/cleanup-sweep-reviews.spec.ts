@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe } from "node:test"
 import { test } from "../../tests/helpers/repo-path-test.ts"
-import { branches, fx, git, has, lacks, runSweep } from "../../tests/fixtures/cleanup-sweep.ts"
+import { branches, calls, deadTab, fx, git, has, lacks, runSweep } from "../../tests/fixtures/cleanup-sweep.ts"
 import { breakLaunch } from "../../tests/fixtures/temp-worktrees.ts"
 import { recordLaunch } from "../lib/launch/launched.ts"
 
@@ -275,7 +275,7 @@ describe("리뷰 흔적", () => {
     assert.ok(branches().has("review/pr-73") && branches().has("review/pr-74"))
   })
 
-  test("리뷰와 검증 워크트리를 프로세스나 Orca 터미널이 쓰고 있으면 남긴다", async () => {
+  test("리뷰와 검증 워크트리를 프로세스나 Orca 터미널이 쓰고 있으면 남기고, 셸이 끝난 탭만 남았으면 닫고 지운다", async () => {
     fx.prViews["81"] = { state: "MERGED", headRefOid: prHead(81) }
     const review = reviewWorktree(81)
     const verify = verifyWorktree("vd", join(specsDir(), "spec-verify-d.md"))
@@ -289,6 +289,11 @@ describe("리뷰 흔적", () => {
     fx.held = []
     fx.terminals = [review, verify].map((path, i) => ({ handle: `term_${i}`, worktreePath: path }))
     kept(await runSweep(["--apply"]), "Orca 터미널이 있다")
+    lacks(calls(), "terminal close")
+    fx.terminals = [review, verify].map((path, i) => deadTab(path, `term_${i}`))
+    const out = await runSweep(["--apply"])
+    assert.ok(!existsSync(review) && !existsSync(verify), out)
+    for (const handle of ["term_0", "term_1"]) has(calls(), `terminal close --terminal ${handle}`)
   })
 
   test("띄우기 기록의 지시서가 리뷰나 검증 지시서가 아니면 저장소 안의 detached 워크트리를 남긴다", async () => {

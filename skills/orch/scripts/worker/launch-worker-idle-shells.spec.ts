@@ -77,6 +77,17 @@ test("에이전트 터미널이나 일하는 프로세스가 있으면 아무것
   }
 })
 
+test("셸이 끝난 탭만 남은 워크트리도 띄우기 전에 그 탭을 닫고, 연결만 끊긴 터미널은 남긴다", () => {
+  const wt = realpathSync(tempDir())
+  const lost = { handle: "t1", worktreePath: wt, connected: false }
+  const exited = world([{ ...lost, verdict: "exited" }], [])
+  assert.deepEqual(captured(() => closeIdleShells(wt, "", exited.io)).result, ["t1"])
+  assert.deepEqual(exited.closed, ["t1"])
+  const cut = world([lost], [])
+  assert.deepEqual(closeIdleShells(wt, "", cut.io), [])
+  assert.deepEqual(cut.closed, [])
+})
+
 test("--terminal 로 이어 쓸 터미널은 판정에서 빼고 닫지 않는다", () => {
   const wt = realpathSync(tempDir())
   const { io, closed } = world(

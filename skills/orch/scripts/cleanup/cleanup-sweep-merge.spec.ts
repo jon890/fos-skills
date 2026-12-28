@@ -18,6 +18,7 @@ import {
   branches,
   callIn,
   calls,
+  deadTab,
   exists,
   finishedVerify,
   freshGoneBranch,
@@ -658,6 +659,37 @@ describe("머지 판정과 기본 정리", () => {
     lacks(calls(), "terminal close")
   })
 
+  test("살아 있는 worker 의 터미널은 셸이 끝난 탭이어도 닫지 않고 워크트리를 남긴다", async () => {
+    const path = worktree("live-tab")
+    squashMerge("live-tab", path)
+    fx.allWorkers = [{ runId: "run_other", dispatchId: "ctx_busy", dispatchStatus: "running", agentTerminalHandle: "term_dead" }]
+    fx.terminals = [deadTab(path)]
+    const out = await runSweep(["--apply"])
+    exists(path, out)
+    has(out, "ctx_busy")
+    lacks(calls(), "terminal close")
+  })
+
+  test("cherry 로 판정한 워크트리에 셸이 끝난 탭만 있으면 터미널로 막지 않고 주인 없는 것의 판정에 맡긴다", async () => {
+    const path = freshGoneBranch("fresh-tab")
+    fx.terminals = [deadTab(path)]
+    const out = await runSweep(["--apply"])
+    lacks(out, "살아 있는 터미널")
+    has(out, "주인 없는 것의 판정(--orphans)에 맡긴다")
+    lacks(calls(), "terminal close")
+  })
+
+  test("cherry 로 판정한 워크트리에 연결만 끊긴 터미널이나 셸이 끝난 에이전트 터미널이 있으면 남긴다", async () => {
+    const path = freshGoneBranch("fresh-cut")
+    for (const terminal of [{ handle: "term_cut", worktreePath: path, connected: false }, deadTab(path, "term_cut", { agentIdentity: "claude" }), deadTab(path, "term_cut", { connected: true })]) {
+      fx.terminals = [terminal]
+      const out = await runSweep(["--apply"])
+      exists(path, out)
+      has(out, "살아 있는 터미널이 있다")
+    }
+    lacks(calls(), "terminal close")
+  })
+
   test("cherry 로 판정한 브랜치는 completed dispatch 의 터미널이 있으면 남긴다", async () => {
     const path = freshGoneBranch("fresh-done")
     fx.workers = [{ dispatchId: "ctx_s", workerState: "succeeded", dispatchStatus: "completed", agentTerminalHandle: "term_s", resource: { worktreeId: `x::${path}` } }]
@@ -894,6 +926,23 @@ describe("다른 Run 의 터미널", () => {
     exists(path, out)
     has(out, `건너뜀 ${path}: 살아 있는 터미널이 있다`)
     lacks(calls(), "terminal close")
+  })
+
+  test("머지 없이 닫힌 내 PR 의 워크트리에 worker 터미널과 셸이 끝난 탭만 있으면 worker 터미널을 닫고 주인 없는 것의 판정에 맡긴다", async () => {
+    const path = worktree("closed-tab")
+    const head = git("-C", path, "rev-parse", "HEAD")
+    git("-C", fx.repo, "push", "-q", "origin", `${head}:refs/heads/main`)
+    git("-C", fx.repo, "push", "-q", "origin", "--delete", "closed-tab")
+    fx.prs["closed-tab"] = ["CLOSED", head]
+    fx.prAuthors["closed-tab"] = "me"
+    fx.ghUser = "me"
+    fx.workers = [{ dispatchId: "ctx_c", workerState: "succeeded", dispatchStatus: "completed", agentTerminalHandle: "term_c", resource: { worktreeId: `x::${path}` } }]
+    fx.terminals = [{ handle: "term_c", worktreePath: path }, deadTab(path)]
+    const out = await runSweep(["--run", "run_x", "--apply"])
+    lacks(out, "살아 있는 터미널")
+    has(out, "주인 없는 것의 판정(--orphans)에 맡긴다")
+    has(calls(), "terminal close --terminal term_c")
+    lacks(calls(), "terminal close --terminal term_dead")
   })
 
   test("PR 이 MERGED 가 아니면 터미널을 닫지 않는다", async () => {

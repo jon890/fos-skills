@@ -3,11 +3,16 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { withRun } from "../proc.ts"
-import { endedShellVerdict, idleShellVerdict, loginShell, orcaTerminals } from "./idle-shells.ts"
+import { closeHint, endedShellVerdict, idleShellVerdict, loginShell, orcaTerminals, recheckExited } from "./idle-shells.ts"
 import type { Holder, ShellTerminal } from "./idle-shells.ts"
 
 const PATH = "/w/repo/worktrees/feat"
 const shell = (handle: string, extra: ShellTerminal = {}): ShellTerminal => ({ handle, worktreePath: PATH, title: "Terminal 1", ...extra })
+
+// 재부팅한 뒤 Orca 목록에 남은, 셸이 끝난 탭
+const tab = (handle: string, extra: ShellTerminal = {}): ShellTerminal =>
+  shell(handle, { ptyId: null, incarnationId: null, connected: false, writable: false, lastOutputAt: null, preview: "", verdict: "exited", ...extra })
+
 const zsh = (pid: string, hasChildren = false): Holder => ({ pid, command: "-zsh", hasChildren })
 
 describe("loginShell", () => {
@@ -32,18 +37,51 @@ describe("orcaTerminals", () => {
 describe("idleShellVerdict", () => {
   test("자식 없는 로그인 셸만 쥐었으면 그 경로의 터미널을 모두 닫는다", () => {
     const terminals = [shell("t1"), shell("t2"), { handle: "other", worktreePath: "/w/elsewhere" }]
-    assert.deepEqual(idleShellVerdict({ path: PATH, terminals, holders: [zsh("1"), zsh("2")] }), { close: ["t1", "t2"] })
+    assert.deepEqual(idleShellVerdict({ path: PATH, terminals, holders: [zsh("1"), zsh("2")] }), { close: ["t1", "t2"], exited: [] })
   })
+
+  test("셸이 끝난 탭만 남았고 쓰는 프로세스가 없으면 그 탭을 닫는다", () => {
+    assert.deepEqual(idleShellVerdict({ path: PATH, terminals: [tab("t1"), tab("t2")], holders: [] }), { close: ["t1", "t2"], exited: ["t1", "t2"] })
+  })
+
+  test("빈 셸과 끝난 탭이 섞였으면 셸만 프로세스와 견주고 함께 닫는다", () => {
+    assert.deepEqual(idleShellVerdict({ path: PATH, terminals: [shell("t1"), tab("t2")], holders: [zsh("1")] }), { close: ["t1", "t2"], exited: ["t2"] })
+  })
+
+  const UNSEEN = "터미널의 셸이 그 경로에서 보이지 않는다. 연결만 끊겼거나 작업 폴더를 옮긴 셸일 수 있다"
 
   // 머리 주석의 판정 순서대로 남길 이유를 낸다
   const keeps: { name: string; terminals: ShellTerminal[]; holders: Holder[]; claimed?: Set<unknown>; want: string }[] = [
     { name: "그 경로의 터미널이 없다", terminals: [{ handle: "x", worktreePath: "/w/elsewhere" }], holders: [zsh("1")], want: "그 경로에 Orca 터미널이 없다" },
-    { name: "에이전트 터미널이 있다", terminals: [shell("t1", { agentIdentity: { agent: "claude" } })], holders: [zsh("1")], want: "에이전트 터미널 t1" },
-    { name: "살아 있는 worker 터미널이다", terminals: [shell("t1")], holders: [zsh("1")], claimed: new Set(["t1"]), want: "worker 터미널 t1" },
-    { name: "쥔 프로세스가 없다", terminals: [shell("t1")], holders: [], want: "그 경로를 쓰는 프로세스가 없다" },
-    { name: "자식이 있는 셸", terminals: [shell("t1")], holders: [zsh("1", true)], want: "자식이 있는 셸 1" },
-    { name: "셸이 아닌 프로세스", terminals: [shell("t1")], holders: [{ pid: "9", command: "/usr/bin/node server.js", hasChildren: false }], want: "셸이 아닌 프로세스 9 node" },
-    { name: "셸 수가 터미널 수보다 적다", terminals: [shell("t1"), shell("t2")], holders: [zsh("1")], want: "셸 수가 터미널 수보다 적다(작업 폴더를 옮긴 터미널이 있다)" },
+    { name: "에이전트 터미널이 있다", terminals: [shell("t1", { agentIdentity: { agent: "claude" } })], holders: [zsh("1")], want: `에이전트 터미널 t1. ${closeHint(["t1"])}` },
+    { name: "살아 있는 worker 터미널이다", terminals: [shell("t1")], holders: [zsh("1")], claimed: new Set(["t1"]), want: "worker 터미널 t1. 그 worker 가 끝나면 닫을 수 있다" },
+    { name: "쥔 프로세스가 없다", terminals: [shell("t1")], holders: [], want: `${UNSEEN}(터미널 t1). ${closeHint(["t1"])}` },
+    { name: "자식이 있는 셸", terminals: [shell("t1")], holders: [zsh("1", true)], want: `자식이 있는 셸 1(터미널 t1). ${closeHint(["t1"])}` },
+    {
+      name: "셸이 아닌 프로세스",
+      terminals: [shell("t1")],
+      holders: [{ pid: "9", command: "/usr/bin/node server.js", hasChildren: false }],
+      want: `셸이 아닌 프로세스 9 node(터미널 t1). ${closeHint(["t1"])}`,
+    },
+    {
+      name: "셸 수가 터미널 수보다 적다",
+      terminals: [shell("t1"), shell("t2")],
+      holders: [zsh("1")],
+      want: `셸 수가 터미널 수보다 적다. 작업 폴더를 옮긴 터미널이 있다(터미널 t1, t2). ${closeHint(["t1", "t2"])}`,
+    },
+    { name: "연결만 끊긴 터미널", terminals: [shell("t1", { connected: false })], holders: [], want: `${UNSEEN}(터미널 t1). ${closeHint(["t1"])}` },
+    { name: "연결만 끊긴 터미널과 끝난 탭", terminals: [shell("t1", { connected: false }), tab("t2")], holders: [], want: `${UNSEEN}(터미널 t1). ${closeHint(["t1"])}` },
+    { name: "연결된 터미널에 끝났다는 값이 있다", terminals: [tab("t1", { connected: true })], holders: [], want: `${UNSEEN}(터미널 t1). ${closeHint(["t1"])}` },
+    { name: "끝난 탭과 일하는 셸", terminals: [tab("t1"), shell("t2")], holders: [zsh("1", true)], want: `자식이 있는 셸 1(터미널 t2). ${closeHint(["t2"])}` },
+    { name: "셸이 끝난 에이전트 터미널", terminals: [tab("t1", { agentIdentity: "claude" })], holders: [], want: `에이전트 터미널 t1. ${closeHint(["t1"])}` },
+    { name: "셸이 끝난 살아 있는 worker 의 터미널", terminals: [tab("t1")], holders: [], claimed: new Set(["t1"]), want: "worker 터미널 t1. 그 worker 가 끝나면 닫을 수 있다" },
+    {
+      name: "끝난 탭뿐인데 다른 프로세스가 경로를 쓴다",
+      terminals: [tab("t1")],
+      holders: [zsh("1")],
+      want: "Orca 터미널 t1 은 셸이 끝난 탭인데 다른 프로세스가 그 경로를 쓴다(pid 1). 그 프로세스를 끝낸다",
+    },
+    { name: "프로세스를 읽지 못했다", terminals: [tab("t1")], holders: [{ pid: "?", command: "", hasChildren: false, unread: true }], want: "그 경로를 쓰는 프로세스를 읽지 못했다" },
   ]
   for (const item of keeps) {
     test(`남긴다: ${item.name}`, () => {
@@ -53,7 +91,49 @@ describe("idleShellVerdict", () => {
 
   test("에이전트 판정이 worker 판정보다 먼저다", () => {
     const verdict = idleShellVerdict({ path: PATH, terminals: [shell("t1", { agentIdentity: "codex" })], holders: [zsh("1")], claimed: new Set(["t1"]) })
-    assert.deepEqual(verdict, { keep: "에이전트 터미널 t1" })
+    assert.deepEqual(verdict, { keep: `에이전트 터미널 t1. ${closeHint(["t1"])}` })
+  })
+})
+
+describe("recheckExited", () => {
+  const verdict = { close: ["t1", "t2"], exited: ["t2"] }
+
+  test("여전히 끝난 탭이면 닫고, 그사이 사라진 터미널은 뺀다", () => {
+    assert.deepEqual(
+      recheckExited(verdict, () => [shell("t1"), tab("t2")]),
+      { close: ["t1", "t2"] },
+    )
+    assert.deepEqual(
+      recheckExited(verdict, () => [shell("t1")]),
+      { close: ["t1"] },
+    )
+  })
+
+  test("그사이 셸이나 에이전트가 다시 열렸거나 목록을 읽지 못하면 아무것도 닫지 않는다", () => {
+    const why = (read: () => ShellTerminal[] | null) => {
+      const got = recheckExited(verdict, read)
+      return "keep" in got ? got.keep : ""
+    }
+    assert.match(
+      why(() => [shell("t1"), shell("t2", { connected: true })]),
+      /셸이 다시 열렸다\(터미널 t2\)/,
+    )
+    assert.match(
+      why(() => [shell("t1"), tab("t2", { agentIdentity: "claude" })]),
+      /터미널 t2/,
+    )
+    assert.equal(
+      why(() => null),
+      "터미널 목록 조회 실패",
+    )
+  })
+
+  test("끝난 탭이 없으면 목록을 다시 읽지 않는다", () => {
+    const shells = { close: ["t1"], exited: [] }
+    assert.deepEqual(
+      recheckExited(shells, () => assert.fail("다시 읽었다")),
+      shells,
+    )
   })
 })
 

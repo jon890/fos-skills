@@ -158,7 +158,7 @@
 //       - 그 경로나 하위 폴더를 작업 디렉터리로 쓰는 프로세스가 없고, 지우기 직전에 읽은 목록에 그 경로의 Orca 터미널이 없다.
 //         터미널이 모두 닫아도 되는 빈 셸이면 나머지 조건을 다 본 뒤 닫고 처음부터 다시 본다. Orca 가 다시 연 셸 때문에 계속 쌓이지 않게 하려는 것이다.
 //         닫기 직전에 터미널과 프로세스를 다시 읽는다. 다른 것을 조회하는 사이 그 셸에서 명령을 시작했거나 터미널이 더 열렸으면 남긴다.
-//         끝난 것이 확인된 터미널은 열린 것으로 세지 않는다(terminals.ts 의 terminalExited).
+//         끝난 것이 확인된 터미널은 열린 것으로 세지 않는다(lib/cleanup/idle-shells.ts 의 terminalExited).
 //         닫아도 되는지는 주인 없는 워크트리의 정리(orphan-collect.ts 의 terminalCheck)와 같게 본다: idleShellVerdict 를 통과하고, Orca 가 띄운 셸이고,
 //         마지막 출력이 1시간보다 오래됐고, 살아 있는 dispatch 나 사용자가 가진 터미널이 아니다. 다른 표기의 경로로 열린 터미널은 닫지 않는다
 //       - HEAD 가 기록한 커밋 그대로이거나, 옮겨졌어도 원격 추적 브랜치에 있다. 원격에 없으면 그 커밋을 잃을 수 있어
@@ -293,6 +293,7 @@ import { allLiveSpecPaths, moveToTrash } from "../../lib/spec/spec.ts"
 import { basename, join } from "node:path"
 import {
   aliasNext,
+  closeExitedTabs,
   closeForClosedPr,
   closeTerminals,
   externalLaunched,
@@ -300,9 +301,9 @@ import {
   foreignHandles,
   launchedOwn,
   liveTerminals,
+  openAt,
   releaseDispatches,
   takenOverOwn,
-  terminalExited,
   terminalPath,
   terminalsAt,
   unprovenAt,
@@ -316,7 +317,7 @@ import { deleteBranch } from "../../lib/cleanup/delete-branch.ts"
 import { finishStarted } from "../../lib/queue/finish-marks.ts"
 import { fire } from "../../lib/coordinator/events.ts"
 import { launchesAt } from "../../lib/launch/launched.ts"
-import { idleShellVerdict } from "../../lib/cleanup/idle-shells.ts"
+import { exitedTab, idleShellVerdict, recheckExited, terminalExited } from "../../lib/cleanup/idle-shells.ts"
 import { heldDispatch, isFinished, isLive, judge, readScreens, screenHandles } from "../../lib/worker/worker-state.ts"
 import type { Held } from "../../lib/worker/worker-state.ts"
 import { isObject } from "../../core/json.ts"
@@ -468,7 +469,8 @@ async function sweepThrowaway(repo: string, path: string, kind: Throwaway, args:
   if (nestedWorktrees(repo, path).length) return skip("안에 다른 워크트리가 있다")
   const pids = holderPids(path, REAL_HOST)
   if (pids.length) return skip(`그 경로를 쓰는 프로세스 ${pids.length} 개(${describe(pids, REAL_HOST)})`)
-  if (terminalsAt(terminals, path).length) return skip("Orca 터미널이 있다", aliasNext(terminals, path))
+  const open = openAt(terminals, path)
+  if (open.length) return skip(`Orca 터미널이 있다(${open.join(", ")})`, aliasNext(terminals, path, open))
   const head = git(path, "rev-parse", "HEAD")
   if (head.code !== 0) return skip("HEAD 를 읽지 못했다")
   if (!onRemote(repo, args.base, head.out)) {
@@ -491,6 +493,7 @@ async function sweepThrowaway(repo: string, path: string, kind: Throwaway, args:
   const unread = brokenOwnerReason(repo)
   if (unread) return skip(unread)
   const origin = kind.kind === "verify" ? originBranch(path) : null
+  closeExitedTabs(terminals, path, true, log)
   const done = git(repo, "worktree", "remove", path)
   if (done.code === 0) {
     log(`${noun} 삭제 ${path} (${tag})`)
@@ -1055,7 +1058,7 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
       keep("터미널 목록 조회 실패", `남김 ${path}: 터미널 목록 조회 실패`)
       return false
     }
-    const open = current.filter((terminal) => under(terminalPath(terminal) ?? "", target)).map((terminal) => String(terminal.handle))
+    const open = current.filter((terminal) => !exitedTab(terminal) && under(terminalPath(terminal) ?? "", target)).map((terminal) => String(terminal.handle))
     if (open.length) {
       keep("살아 있는 터미널이 있다", withNext(`건너뜀 ${path}: 살아 있는 터미널이 있다`, aliasNext(current, path, open)))
       return false
@@ -1164,7 +1167,7 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
     if (reason) return keep(reason, `남김 ${path}: ${reason}`)
     for (const line of unread) log(line)
   }
-  const alive = new Set(terminals.map((t) => t.handle ?? null))
+  const alive = new Set(terminals.filter((t) => !exitedTab(t)).map((t) => t.handle ?? null))
   // PR 이 MERGED 면 끝난 worker 의 세션 터미널이 남아 있어도 살아 있다고 보지 않는다. 아래에서 그 터미널을 닫는다.
   // 머지 없이 CLOSED 가 된 내 PR(closing)도 그 dispatch 의 터미널을 아래에서 닫으므로 같게 다룬다.
   // PR 없이 끝난 워크트리는 lib/worker/worker-state.ts 의 판정이 그 터미널 화면까지 보고 done 으로 정했다
@@ -1183,12 +1186,18 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
     return keep(reason, `건너뜀 ${path}: ${reason}. 그 Run 의 코디네이터가 정리한다`)
   }
   const closable = closing ?? []
-  const blocking = byDone ? [] : terminalsAt(terminals, path).filter((h) => !closable.includes(h))
+  const blocking = byDone ? [] : openAt(terminals, path).filter((h) => !closable.includes(h))
   if (blocking.length) {
     const reason = "살아 있는 터미널이 있다. 끝난 워크트리(PR MERGED, PR 없이 끝남)가 아니면 터미널을 닫지 않는다"
     return keep(reason, withNext(`건너뜀 ${path}: ${reason}`, aliasNext(terminals, path, blocking)))
   }
-  const unproven = byDone ? unprovenAt(terminals, path, known) : []
+  const unproven = byDone
+    ? unprovenAt(
+        terminals.filter((t) => !exitedTab(t)),
+        path,
+        known,
+      )
+    : []
   if (unproven.length) {
     const reason = `살아 있는 터미널이 있다. 워크트리와 다른 표기의 경로로 열렸고 worker 의 것인지 확인하지 못했다 (${unproven.join(", ")})`
     return keep(reason, withNext(`건너뜀 ${path}: ${reason}`, aliasNext(terminals, path, unproven)))
@@ -1236,7 +1245,10 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
   // 경로의 터미널은 끝난 워크트리(PR MERGED, PR 없이 끝남)일 때만 모두 닫는다. cherry 로만 판정한 브랜치는 막 만든 브랜치일 수 있다.
   // 머지 없이 CLOSED 가 된 내 PR 이면 그 dispatch 가 쓴 터미널만 닫는다
   if (byDone) closeTerminals(terminalsAt(terminals, path), args.apply, log)
-  else if (closing && m.pr) closeForClosedPr(closing, m.pr, args.apply, log, "  ")
+  else {
+    if (closing && m.pr) closeForClosedPr(closing, m.pr, args.apply, log, "  ")
+    closeExitedTabs(terminals, path, args.apply, log)
+  }
   releaseDispatches(mine, args.apply, log, "  ")
   // 남은 프로세스를 끌지 정하는 판정. 터미널은 위에서 닫으므로 화면은 보지 않는다. PR 없이 끝난 워크트리는 화면까지 보고 이미 done 이다
   const finished = byDone ? judge({ rows: mine, pr: byPr ? (m.pr ?? { state: "MERGED" }) : "none", ahead: 0 }) : null
@@ -1276,12 +1288,13 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
     const verdict = unproven.length
       ? { keep: `다른 표기의 경로로 열려 worker 의 것인지 확인하지 못한 터미널 ${unproven.join(", ")}` }
       : idleShellVerdict({ path: target, terminals: shells, holders: holdersOf(path, REAL_HOST), claimed: args.foreign ?? new Set() })
-    if ("close" in verdict) {
+    const closable = "close" in verdict ? recheckExited(verdict) : verdict
+    if ("close" in closable) {
       log(`  남은 프로세스 ${pids.length} 개가 유휴 셸뿐이다. Orca 터미널을 닫고 다시 시도한다`)
-      closeTerminals(verdict.close, true, log, "유휴 셸 터미널")
+      closeTerminals(closable.close, true, log, "유휴 셸 터미널")
       pids = await waitFree(path, args.wait, args.pollInterval)
     } else {
-      log(`  유휴 셸 터미널을 닫지 않는다: ${verdict.keep}`)
+      log(`  유휴 셸 터미널을 닫지 않는다: ${closable.keep}`)
     }
   }
   if (pids.length && args.killHolders && !orphan) {

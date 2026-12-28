@@ -576,6 +576,26 @@ export function idleShell(path: string, handle = 'term_shell', child = false): S
   return { handle, path, processes: rows }
 }
 
+// 컴퓨터를 재부팅한 뒤 Orca 목록에 남은, 셸이 끝난 탭
+export function deadTab(path: string, handle = 'term_dead', over: Row = {}): Row {
+  return { handle, worktreePath: path, ptyId: null, incarnationId: null, connected: false, writable: false, lastOutputAt: null, preview: '', verdict: 'exited', ...over }
+}
+
+// 정리가 nth 번째로 터미널 목록을 읽기 바로 앞에, 그 목록의 끝난 탭에서 셸이 다시 열린다. 읽은 횟수를 돌려주는 함수를 낸다
+export function reviveAtList(nth: number): () => number {
+  const file = join(fx.tmp, 'state.json')
+  let listed = 0
+  fx.answers.set(join(fx.bin, 'orca'), (args) => {
+    if (args[0] === 'terminal' && args[1] === 'list' && ++listed === nth) {
+      const state = JSON.parse(readFileSync(file, 'utf8'))
+      state.terminals = state.terminals.map((t: Row) => (t.verdict === 'exited' ? { handle: t.handle, worktreePath: t.worktreePath, connected: true, lastOutputAt: null } : t))
+      writeFileSync(file, JSON.stringify(state))
+    }
+    return null
+  })
+  return () => listed
+}
+
 // 로컬 브랜치 이름과 원격 브랜치 이름이 다른 worktree. 원격 브랜치는 그대로 둔다.
 export function renamedWorktree(local: string, remote: string, track = true, target = fx.repo): string {
   const path = worktree(local, { push: false, repo: target })

@@ -197,8 +197,10 @@ export async function stopHolders(path: string, nested: string[], seconds: numbe
   return holderPids(path, host)
 }
 
+const UNREAD: Holder[] = [{ pid: "?", command: "", hasChildren: false, unread: true }]
+
 // 그 경로를 작업 디렉터리로 쓰는 프로세스의 명령과 자식 유무(lib/cleanup/idle-shells.ts 의 Holder).
-// 터미널을 닫을지 정하는 idleShellVerdict 에만 넘긴다. 그 판정은 프로세스가 없으면 닫지 않으므로 조회에 실패하면 빈 목록을 낸다.
+// 터미널을 닫을지 정하는 idleShellVerdict 에만 넘긴다. 끝난 탭은 프로세스가 없을 때 닫으므로, 조회에 실패하면 읽지 못했다는 표시(unread)를 낸다.
 // launch-worker.ts 도 부른다. 던지면 빈 셸을 확인하지 못했다는 이유로 띄우기가 오류로 끝난다
 export function holdersOf(path: string, host: Host): Holder[] {
   let pids: string[]
@@ -206,9 +208,10 @@ export function holdersOf(path: string, host: Host): Holder[] {
     pids = holderPids(path, host)
   } catch (e) {
     if (!(e instanceof HolderLookupError)) throw e
-    return []
+    return UNREAD
   }
   const rows = host.psRows()
+  if (pids.length && !rows.size) return UNREAD
   const parents = new Set([...rows.values()].map(([ppid]) => ppid))
   return pids.filter((pid) => rows.has(pid)).map((pid) => ({ pid, command: (rows.get(pid) as [string, string])[1], hasChildren: parents.has(pid) }))
 }
