@@ -22,7 +22,7 @@ const KEYS = ["\x1b[B", "\r", "/board", "\r"]
 // progress 장면은 두 항목을 펼쳐 찍는다. 창으로 포커스를 옮겨(ctrl+x, tab) 둘째 항목의 「자세히」, 첫 항목의 「자세히」 를 누르고 입력란으로 돌아온다
 // 펼치면 그 아래에 단추가 늘어서 아래 항목부터 누른다. 앞의 단추는 「나머지 PR」 과 항목 제목이다
 const FOLD_KEY_MS = 700
-const FOLD_KEYS: Record<Scene, string[]> = { overview: [], progress: ["\x18", "\t", "\t", "\t", "\t", "\t", "\t", "\r", "\x1b[Z", "\x1b[Z", "\r", "\x18", "\t"] }
+const FOLD_KEYS: Record<Scene, string[]> = { overview: [], full: [], progress: ["\x18", "\t", "\t", "\t", "\t", "\t", "\t", "\r", "\x1b[Z", "\x1b[Z", "\r", "\x18", "\t"] }
 
 export function demoEnv(home: string, demo: DemoPaths): NodeJS.ProcessEnv {
   return {

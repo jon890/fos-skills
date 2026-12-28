@@ -14,7 +14,7 @@ import { prNumbers as prNumberTexts } from "../../../skills/orch/scripts/core/bo
 import { itemById } from "../../../skills/orch/scripts/core/board-details.ts"
 import { actionsIds, currentChecks, FAILED_CONCLUSIONS, FAILED_STATES } from "../../../skills/orch/scripts/core/checks.ts"
 import { normalizeLines, openPrRowTexts, parseStep, stepBody, stepPrNumbers, stepProgress, stepRows, stepRowsWithRaw, waitCauseGroups, waitCauses, waitReasons } from "./wait-reasons.js"
-import { requestDisplayName, requestView } from "./request-tag.js"
+import { requestView } from "./request-tag.js"
 import { PR_MS, createNetworkPoll } from "./network-poll.js"
 import { updateSchedules, visibleSchedules, sortSchedules, scheduleLine, scheduleDetail, scheduleSoon } from "./schedules.js"
 // 단계 줄과 대기 사유는 wait-reasons.js 가 갖는다. 이 창의 이름으로 불러 쓰던 곳(테스트, orch 훅)을 위해 다시 내보낸다
@@ -33,7 +33,7 @@ export { openPrRowTexts, parseStep, stepBody, stepProgress, stepRows, waitReason
 //      worktree 는 그 항목을 맡은 worker 의 워크트리 이름이다. 창이 그 worker 상태를 항목 아래에 붙인다.
 //      workers 는 항목 아래 worker 줄 목록이다(modules/work-board/board.schema.ts 의 Worker). 창은 저장된 status 를 읽기만 하고 판정하지 않는다.
 //        작업 중(working) 줄은 한 줄씩 「⚙ 역할 워크트리  PR #N CI …  Orca 상태」 로 그린다(리뷰·검증 줄의 PR 은 줄의 pr, 곧 대상 PR).
-//        끊김(lost) 줄은 「⚠ 끊김 역할 워크트리」 로, 끝남(done) 줄은 「✓ 끝난 worker N」 한 줄로 묶는다. 접힌 항목은 끊기거나 멈춘 worker 의 수만 「자세히」 옆에 적는다. 그 줄은 단추라 누르면 끝남 줄만 그 아래에 펼친다.
+//        끊김(lost) 줄은 「⚠ 끊김 역할 워크트리」 로, 끝남(done) 줄은 「✓ 끝난 worker N」 한 줄로 묶는다. 접힌 항목은 끊기거나 멈춘 worker 의 수만 막대 줄에 적는다. 그 줄은 단추라 누르면 끝남 줄만 그 아래에 펼친다.
 //        완료 항목은 작업 중 줄만 그린다. 작업 중 줄이 있으면 「worker 없음」 을 그리지 않는다.
 //        workers 칸이 없는 옛 항목은 worktree 칸의 worker 하나를 붙인다(workerRowsFor).
 //      status: decide(결정 필요), doing(진행 중), wait(대기), done(완료)
@@ -41,7 +41,7 @@ export { openPrRowTexts, parseStep, stepBody, stepProgress, stepRows, waitReason
 //      details 에 단계 줄이 있으면 그것을, 없으면 next 의 줄을 센다. 참고 줄은 세지 않는다.
 //      progress(「끝낸 단계/전체 단계」, 예: 7/10)가 있으면 그 값을 우선한다.
 //      진행 중(doing) 항목들의 끝낸 단계 합 / 전체 단계 합을 전체 진행률로 그린다.
-//      진행 중과 대기 항목은 접혀 두 줄(「표시 제목 막대」, 「▶ 지금 단계 자세히」)만 보인다. 「자세히」 를 누르면 담당, PR, 단계, worker, 클라우드를 펼치고,
+//      진행 중과 대기 항목은 접혀 제목, 막대 줄(대기 이유나 작업 중, 「자세히」), 「▶ 지금 단계」 만 보인다. 「자세히」 를 누르면 담당, PR, 단계, worker, 클라우드를 펼치고,
 //      그 안의 요약 줄(「끝낸 단계 n개」, 「남은 단계 n개」, 「✓ 끝난 worker N」, 「☁ 클라우드 N개」)을 누르면 그 목록만 펼친다.
 //      완료 칸은 기본으로 접혀 있고 눌러서 펼치고 접는다. 펼친 줄의 끝낸 줄은 취소선으로 보인다.
 //   2. 실제 상태: orca orchestration(이 세션이 묶인 run 의 worker 와 답을 기다리는 질문)과 gh(열린 PR, CI).
@@ -56,8 +56,9 @@ export { openPrRowTexts, parseStep, stepBody, stepProgress, stepRows, waitReason
 //   3-2. 승인 대기: 훅의 파일 API 로 읽고 orch 가 해석한 열린 대기. 「승인 대기」 상자와 상태 줄의 「승인 n」 을 그리고,
 //        사람이 「승인」, 「고쳐 달라」 를 누르면 bin/approvals.ts press 를 불러 orch 에 기록과 신호를 맡긴다.
 //   4. 플러그인 버전: 이 mod 가 실린 설치본($.plugin.root)과 원격 main 의 커밋, plugin.json version 을 비교한다.
-// 색은 뜻이 하나씩이다. 빨강은 아무도 고치지 않는 실패와 충돌, 막힌 클라우드 작업, 결정 필요다. 노랑은 승인 대기와 고치는 중, 초록은 머지 가능과 머지 중이다.
-// 나머지는 보통 색이나 흐린 색이다. 색이 있는 줄에는 글자나 표시를 함께 둔다. 같은 PR 의 색은 한 그림에 한 번만 쓰고, 맨 위의 「지금 볼 것」 이 먼저다.
+// 색은 상자마다 하나다. 진행 중 노랑, 대기 하늘색, 완료 초록, 클라우드 자주색이고 진행 막대는 그 상자의 색이다. 링크는 하늘색, PR 꼬리표는 자주색이다.
+// 상태의 빨강은 아무도 고치지 않는 실패와 충돌, 막힘, 끊기거나 멈춘 worker 에만 쓴다. 고치는 중은 노랑이고 멈춘 클라우드 작업의 검사는 흐리다.
+// 결정 필요와 real 쓰기 승인도 빨강이다. 먼저 볼 것은 색이 아니라 맨 위 상자와 굵은 글로 알린다.
 // 파일과 로컬 명령은 계속 읽는다. 네트워크 조회는 network-poll.js 가 창 표시와 최근 입력, 조회별 주기로 제한한다.
 
 const PANE = "work-board"
@@ -225,9 +226,9 @@ const APPROVAL_OLD_MS = 24 * 60 * 60 * 1000
 const APPROVAL_KINDS = { post: "글 등록", spec: "스펙 확인", step: "단계 진행 허락", real: "real 쓰기", command: "직접 실행" }
 const SECTIONS = [
   { status: "decide", label: "결정 필요", color: "red", mark: "◆" },
-  { status: "doing", label: "진행 중", mark: "▶" },
-  { status: "wait", label: "대기", mark: "◇" },
-  { status: "done", label: "완료", mark: "✓" },
+  { status: "doing", label: "진행 중", color: "yellow", mark: "▶" },
+  { status: "wait", label: "대기", color: "cyan", mark: "◇" },
+  { status: "done", label: "완료", color: "green", mark: "✓" },
 ]
 
 let board = null
@@ -681,6 +682,8 @@ export function foldLists(rows) {
 
 // 단계 줄의 표시 칸 폭과 그 칸에 그릴 표시. 본문의 앞 표시(✓ [x] [ ] ▶ ◇)는 이 칸으로 옮긴다
 export const STEP_MARK_WIDTH = 2
+// 접힌 항목의 막대 칸 폭. 「██████████ 12/14 (86%)」 가 들어간다
+const BAR_CELL = 23
 
 export function stepMark(row) {
   return row.state === "done" ? "✓" : row.state === "now" ? "▶" : " "
@@ -781,20 +784,20 @@ export function failText(names) {
 // 창의 실패 표시와 실패 수는 모두 여기의 failed 를 쓴다. stopped 는 판정이 「검사 멈춤」 일 때만 참이다
 export function mergeVerdict(pr) {
   const { failed, stopped } = checkResult(pr)
-  const say = (label, color, rank) => ({ label, color, rank, failed, stopped: false, ...(color ? {} : { dim: true }) })
+  const say = (label, color, rank) => ({ label, color, rank, failed, stopped: false })
   const blocked = pr.draft ? 4 : 2
   const waiting = pr.draft ? 4 : 1
   if (pr.merge === "DIRTY") return say(failed.length > 0 ? "충돌 · " + failText(failed) : "충돌", "red", blocked)
   if (failed.length > 0) return say(failText(failed), "red", blocked)
-  if (pr.pending > 0) return say("검사 중", undefined, waiting)
-  if (stopped) return { ...say("검사 멈춤", undefined, blocked), stopped: true }
-  if (pr.merge === "BEHIND") return say("main 뒤처짐", undefined, waiting)
+  if (pr.pending > 0) return say("검사 중", "yellow", waiting)
+  if (stopped) return { ...say("검사 멈춤", undefined, blocked), stopped: true, dim: true }
+  if (pr.merge === "BEHIND") return say("main 뒤처짐", "yellow", waiting)
   const clean = pr.merge === "CLEAN" || pr.merge === "UNSTABLE" || pr.merge === "HAS_HOOKS"
   if (pr.draft) return say(clean ? "CI 통과, Ready 전" : pr.merge || "상태 모름", undefined, 3)
-  if (pr.review === "REVIEW_REQUIRED") return say("리뷰 대기", undefined, 1)
-  if (pr.review === "CHANGES_REQUESTED") return say("리뷰 수정 대기", undefined, 1)
-  if (pr.merge === "BLOCKED") return say("머지 대기", undefined, 1)
-  return clean ? say("머지 가능", "green", 0) : say(pr.merge || "상태 모름", undefined, 1)
+  if (pr.review === "REVIEW_REQUIRED") return say("리뷰 대기", "yellow", 1)
+  if (pr.review === "CHANGES_REQUESTED") return say("리뷰 수정 대기", "yellow", 1)
+  if (pr.merge === "BLOCKED") return say("머지 대기", "yellow", 1)
+  return clean ? say("머지 가능", "green", 0) : say(pr.merge || "상태 모름", "yellow", 1)
 }
 
 // CI 를 통과했는가. orch 루프의 ciState(skills/orch/scripts/lib/github/gh.ts)처럼 선택 검사를 포함해 실패가 하나라도 있으면 통과가 아니다
@@ -998,9 +1001,9 @@ export function mergeLine(view, number) {
     const phase = row.reason && row.reason !== "머지" ? row.reason : ""
     return { text: "머지 중" + (phase ? " · " + phase : ""), color: "green", since }
   }
-  if (row.place === "queued" && Number.isInteger(row.rank)) return { text: "머지 큐 " + row.rank + " 번째", color: undefined, since }
+  if (row.place === "queued" && Number.isInteger(row.rank)) return { text: "머지 큐 " + row.rank + " 번째", color: "cyan", since }
   if (row.place === "ready") return { text: "머지 가능", color: "green", since }
-  if (row.place === "out" && row.reason) return { text: "대기: " + waitText(row.reason), color: undefined, since }
+  if (row.place === "out" && row.reason) return { text: "대기: " + waitText(row.reason), color: "yellow", since }
   return null
 }
 
@@ -1020,16 +1023,16 @@ function boxMergeLine(queue, number, verdict) {
 function openPrStatus(pr, queue, clouds) {
   const found = mergeVerdict(pr)
   const fix = fixState(pr, clouds)
-  const verdict = fix === "fixing" ? { ...found, label: "고치는 중", color: "warning", fix, problem: found.label } : fix === "stuck" ? { ...found, label: "막힘 · " + found.label, fix } : found
-  if (pr.draft) return verdict.color || verdict.stopped ? { ...verdict, lead: "초안" } : { ...verdict, label: "초안" }
+  const verdict = fix === "fixing" ? { ...found, label: "고치는 중", color: "yellow", fix, problem: found.label } : fix === "stuck" ? { ...found, label: "막힘 · " + found.label, fix } : found
+  if (pr.draft) return verdict.color === "red" || verdict.fix || verdict.stopped ? { ...verdict, lead: "초안" } : { ...verdict, label: "초안" }
   if (verdict.rank === 2 || pr.pending > 0 || pr.merge === "BEHIND") return verdict
   const row = queue?.enabled && queue.prs[String(pr.number)]
   const line = mergeLine(queue, pr.number)
   if (!line || row.place === "ready") return verdict
-  if (row.place === "turn" || row.place === "queued") return { ...verdict, label: line.text, color: line.color, dim: !line.color }
+  if (row.place === "turn" || row.place === "queued") return { ...verdict, label: line.text, color: line.color }
   const reason = waitText(row.reason)
   const label = /검증/.test(reason) ? "검증 대기" : /리뷰|대화/.test(reason) ? "리뷰 대기" : verdict.rank === 0 ? "머지 대기" : verdict.label
-  return { ...verdict, label, color: undefined, dim: true, rank: 1 }
+  return { ...verdict, label, color: line.color, rank: 1 }
 }
 
 // 열린 PR 을 세는 묶음. 접힌 화면에 줄로 보이는 것은 fail 과 merge 다
@@ -1211,10 +1214,15 @@ function withObject(text) {
   return text + (/[2459]/.test(last) ? " 를" : " 을")
 }
 
-// 묶은 줄의 글. 항목 수에는 진행 중 항목도 들어 있어 그 수를 괄호로 적는다. 단계 수는 항목 수보다 많을 때만 적어 좁은 창에서 이름 자리를 남긴다
-export function causeGroupText({ cause, items, doing, steps }, root) {
+// 대기 항목 한 줄에 보일 글. 「PR #12 머지를 기다림」
+export function causeWaitText(cause, root) {
+  return withObject(causeText(cause, root)) + " 기다림"
+}
+
+// 묶은 줄의 글. 무엇을 기다리는지와 기다리는 항목 수만 적는다
+export function causeGroupText({ cause, items }, root) {
   const target = cause.kind === "pr" ? causeText({ ...cause, text: "PR #" + cause.pr }, root) : cause.text
-  return withObject(target) + " 기다림 · 항목 " + items + "개" + (doing ? "(진행 중 " + doing + ")" : "") + (steps > items ? " · 단계 " + steps + "개" : "")
+  return withObject(target) + " 기다리는 항목 " + items + "개"
 }
 
 // 제목 줄 클릭이 채우는 요청문. 대기 항목은 재개 요청문, 진행 중 항목은 상태 확인 요청문이다
@@ -1317,12 +1325,12 @@ export function versionLabel(name, install, latest, error = "", installedNewer =
   if (!install) return { text: name + " 설치본 확인 불가" + (error ? ": " + error : ""), color: undefined, dim: true }
   const own = install.kind === "tree" ? name + " 작업 트리 " + versionText(install.version, install.commit) : name + " " + versionText(install.version, install.commit)
   if (installedNewer)
-    return { text: own.trim() + " → " + installedNewer + (reloadFailed ? " 새 버전 설치됨 · 자동 다시 읽기 실패 · p 로 갱신" : " 새 버전 설치됨 · 쉴 때 다시 읽음"), color: undefined, dim: false }
+    return { text: own.trim() + " → " + installedNewer + (reloadFailed ? " 새 버전 설치됨 · 자동 다시 읽기 실패 · p 로 갱신" : " 새 버전 설치됨 · 쉴 때 다시 읽음"), color: "cyan", dim: false }
   if (latest === undefined) return { text: own.trim() + " · 최신 확인 중", color: undefined, dim: true }
   const state = versionState(install, latest)
   if (state === "latest") return { text: own.trim() + " 최신", color: undefined, dim: true }
   if (state === "behind") {
-    return { text: own.trim() + " → 최신 " + versionText(latest.version, latest.commit) + (install.kind === "tree" ? "" : " · p 로 갱신"), color: undefined, dim: false }
+    return { text: own.trim() + " → 최신 " + versionText(latest.version, latest.commit) + (install.kind === "tree" ? "" : " · p 로 갱신"), color: "yellow", dim: false }
   }
   return { text: own.trim() + " · 최신 확인 불가", color: undefined, dim: true }
 }
@@ -2370,7 +2378,7 @@ export function register(on) {
           $.ui.invalidate("ui.render")
         })
       }
-      return Text({ key: "working", children: [(animate ? WORKING_FRAMES[motionFrame] : "●") + " 작업 중"] })
+      return Text({ key: "working", color: "cyan", children: [(animate ? WORKING_FRAMES[motionFrame] : "●") + " 작업 중"] })
     }
     const terminalButton = (key, terminal) =>
       Button({
@@ -2388,23 +2396,15 @@ export function register(on) {
             ...(activity.relativeTime ? [Text({ key: "last-output", dimColor: true, children: [activity.relativeTime] })] : []),
           ]
         : []
-    // 이번 그림에서 PR 의 색을 이미 쓴 번호와, 「지금 볼 것」 에 적은 번호(이 저장소의 것만). 같은 PR 은 처음 한 곳에서만 색을 준다
-    const accented = new Set()
-    const mentioned = new Set()
-    const accent = (number, color) => {
-      if (!color || accented.has(number)) return undefined
-      accented.add(number)
-      return color
-    }
-    // 머리말(「두레이」나 「업무」, 「PR」)과 번호를 대괄호로 감싸 제목과 구분하고, 링크는 밑줄로도 가린다. 주소가 없으면 글자만 그린다
+    // 머리말(「두레이」나 「업무」, 「PR」)과 번호를 대괄호로 감싸 제목과 구분하고, 밑줄 친 링크와 색으로도 가린다. 주소가 없으면 글자만 그린다
+    const TAG_COLORS = { PR: "magenta" }
     const tagged = (key, tag, href, label, done = false) => {
-      const look = { underline: Boolean(href), dimColor: done || (key === "task" && !href) }
+      const look = { underline: Boolean(href), color: TAG_COLORS[tag] || "cyan", dimColor: done || (key === "task" && !href) }
       const text = "[" + tag + (label ? " " + label : "") + "]"
       return href ? Link({ key, href, children: [Text({ ...look, children: [text] })] }) : Text({ key, ...look, children: [text] })
     }
     const prLink = (n, item = null, key = "pr-" + n) => {
       const local = !(item && foreignPr(item, n, rootDir))
-      if (local) mentioned.add(n)
       return tagged(key, "PR", repoUrl && local ? repoUrl + "/pull/" + n : "", "#" + n)
     }
     const chipOf = (item, done) => {
@@ -2417,21 +2417,23 @@ export function register(on) {
     const cloudRows = cloudsByItem(items, live.clouds)
     const rank = (item) => (isBoardPriority(item.priority) ? item.priority : Number.MAX_SAFE_INTEGER + 1)
     const sectionItems = (status) => items.filter((item) => boardItemStatus(item, cloudRows) === status).sort((a, b) => rank(a) - rank(b))
-    // 맡은 worker 가 없는 줄. 단계가 idle_min 넘게 worker 없이 남았으면 경과 시간을 붙이고 흐리지 않게 그린다
+    // 맡은 worker 가 없는 줄. 단계가 idle_min 넘게 worker 없이 남았으면 경과 시간을 붙이고 노란색으로 그린다
     // 판정 명령을 읽지 못했으면 orch 기본값(30분)으로 잰다
     // worker 목록을 읽지 못했으면 정말 worker 가 없는지 몰라 경과 시간을 붙이지 않는다
     const idleMin = live.workers === null ? 0 : live.movement ? live.movement.idleMin : 30
-    const idleView = (item, rows) => Text({ dimColor: idleStepMinutes(item, rows, now, idleMin) === null, wrap: "wrap", children: [workerNoneText(item, rows, now, idleMin)] })
-    // worker 줄 끝의 멈춤·오류 글
-    const noteTexts = (worker) => workerNotes(worker, live.marks, live.alertNotes).map((note, i) => Text({ key: "note-" + i, bold: true, children: ["  " + note] }))
+    const idleView = (item, rows) =>
+      Text({ ...(idleStepMinutes(item, rows, now, idleMin) === null ? { dimColor: true } : { color: "yellow" }), wrap: "wrap", children: [workerNoneText(item, rows, now, idleMin)] })
+    // worker 줄 끝의 멈춤·오류 글. 빨간색으로 붙인다
+    const noteTexts = (worker) => workerNotes(worker, live.marks, live.alertNotes).map((note, i) => Text({ key: "note-" + i, color: "red", children: ["  " + note] }))
 
-    const box = (key, label, children) =>
+    const box = (key, color, label, children, gap = 0) =>
       Box({
         key,
         flexDirection: "column",
         borderStyle: "round",
         paddingX: 1,
-        children: [typeof label === "string" ? Text({ bold: true, children: [label] }) : label, ...children],
+        gap,
+        children: [typeof label === "string" ? Text({ bold: true, color, children: [label] }) : label, ...children],
       })
     // 「지금 볼 것」 안의 묶음. 테두리는 바깥 상자만 그린다. 할 일이 있을 때만 제목에 색을 준다
     const part = (key, color, label, children) => Box({ key, flexDirection: "column", gap: 1, children: [Text({ bold: true, color, children: [label] }), ...children] })
@@ -2448,18 +2450,16 @@ export function register(on) {
         const status = linkedPrStatus(ref, done, now, saved, local ? openPrs.get(ref.number) : undefined, local && Boolean(live.errors.prs))
         if (!status) return []
         known ||= status.known
-        if (local) mentioned.add(ref.number)
-        const color = local ? accent(ref.number, status.color) : undefined
         const name = (local ? "" : ref.repo.split("/").filter(Boolean).at(-1) + " ") + "PR #" + ref.number
         return [
           Text({
             key: ref.repo + "#" + ref.number,
             wrap: "wrap",
             children: [
-              name,
+              Text({ color: "magenta", children: [name] }),
               " ",
               ...(status.lead ? [status.lead + " · "] : []),
-              Text({ color, dimColor: status.dim, children: [status.label] }),
+              Text({ color: status.color, dimColor: status.dim, children: [status.label] }),
               ...(status.note ? [Text({ dimColor: true, children: [" · " + status.note] })] : []),
             ],
           }),
@@ -2526,20 +2526,21 @@ export function register(on) {
     // 클라우드 작업 한 줄. 제목에 세션 주소를 건다. 링크를 못 그리는 터미널은 Link 가 주소를 글자로 붙인다
     const cloudTitle = (row) => {
       const title = row.title || row.id
-      return row.url ? Link({ key: "link", href: row.url, children: [Text({ underline: true, children: [title] })] }) : title
+      return row.url ? Link({ key: "link", href: row.url, children: [Text({ color: "cyan", underline: true, children: [title] })] }) : title
     }
     const cloudRow = (row, inItem = false) => {
       const status = row.pr ? openPrs.get(row.pr) : undefined
       const shown = status && (status.failed.length > 0 || status.stopped || status.fix || status.color === "red")
       const line = Text({
         key: "line",
+        color: row.state === "overdue" ? "yellow" : undefined,
         wrap: "wrap",
         children: [
           "☁ ",
           cloudTitle(row),
           "  ·  " + cloudStatus(row).join("  ·  "),
           ...(row.pr ? ["  ·  ", prLink(row.pr, null, "cloud-row-pr")] : []),
-          ...(shown ? ["  ·  ", Text({ color: accent(row.pr, status.color), dimColor: status.dim, children: [status.label] })] : []),
+          ...(shown ? ["  ·  ", Text({ color: status.color, dimColor: status.dim, children: [status.label] })] : []),
         ],
       })
       const lost = !row.url && !inItem
@@ -2638,18 +2639,15 @@ export function register(on) {
     // 머리 줄. 칩이 없으면 「표시 제목」 가로 한 줄이다.
     // 칩이 있으면 첫 줄에 표시와 칩, 다음 줄에 들여 쓴 제목을 둔다. 좁은 창에서 제목이 폭을 다 차지해 칩이 한 글자 폭으로 눌리지 않게 한다.
     // 제목만 버튼으로 그려 상태 확인 요청문을 채운다.
-    // compact 는 접힌 항목의 한 줄이다. 칩을 빼고 제목을 잘라 뒤에 막대(bar)를 붙인다
-    const itemHead = (item, section, done, worker, active, compact = null) => {
+    // compact 는 접힌 항목이다. 칩과 작업 중 표시를 뺀다. 작업 중은 막대 줄에 있다
+    const itemHead = (item, section, done, worker, active, compact = false) => {
       const chip = compact ? null : chipOf(item, done)
-      // 요청 항목은 「[보낸 저장소 요청] REQ46 「제목」」 이다(hooks/request-tag.js 의 requestDisplayName)
+      // 요청 항목은 하는 일부터 보이고, 보낸 저장소와 번호는 뒤에 흐리게 둔다
       const request = requestView(item)
-      const title = request
-        ? [
-            ...(request.tag ? [Text({ key: "request-tag", bold: false, children: [request.tag] }), " "] : []),
-            request.number !== null ? requestDisplayName(request.number, request.title) : request.title,
-          ]
-        : [item.title || item.id]
-      const mark = Text({ key: "mark", color: section.color, children: [section.mark] })
+      const from = request ? [request.tag, request.number !== null ? "REQ" + request.number : null].filter(Boolean).join(" ") : ""
+      const title = request ? [request.title, ...(from ? ["  ", Text({ key: "request-tag", bold: false, dimColor: true, children: [nbsp(from)] })] : [])] : [item.title || item.id]
+      // 제목이 길어도 표시와 한 칸 간격이 눌리지 않는다
+      const mark = Box({ key: "mark", flexShrink: 0, children: [Text({ color: section.color, children: [section.mark] })] })
       const titleView =
         done || (!checkable(item) && !cloudRows.has(item))
           ? Text({ key: "title", dimColor: done, strikethrough: done, bold: !done, wrap: "wrap", children: title })
@@ -2663,21 +2661,11 @@ export function register(on) {
                 fillPrompt($, itemPrompt(item, worker, ownPrs(item, live.prs, rootDir), live.workers !== null, { sessions, known, root: rootDir }))
                 $.ui.invalidate("ui.render")
               },
-              children: [Text({ key: "title", bold: true, wrap: compact ? "truncate" : "wrap", children: title })],
+              children: [Text({ key: "title", bold: true, wrap: "wrap", children: title })],
             })
-      if (compact)
-        return Box({
-          key: "head",
-          flexDirection: "row",
-          columnGap: 1,
-          children: [
-            mark,
-            Box({ key: "title-box", flexShrink: 1, height: 1, overflow: "hidden", children: [titleView] }),
-            ...[...(active ? [workingBadge()] : []), compact.bar].map((node, i) => Box({ key: "side-" + i, flexShrink: 0, children: [node] })),
-          ],
-        })
-      const titleLine = active ? Box({ key: "active-title", flexDirection: "row", flexWrap: "wrap", columnGap: 1, children: [titleView, workingBadge()] }) : titleView
-      if (!chip) return Box({ key: "head", flexDirection: "row", columnGap: 1, children: [mark, titleLine] })
+      const titleLine = active && !compact ? Box({ key: "active-title", flexDirection: "row", flexWrap: "wrap", columnGap: 1, children: [titleView, workingBadge()] }) : titleView
+      // 제목이 표시 폭만큼 줄어든 칸에서 줄바꿈하게 한다. 이 상자가 없으면 줄 끝의 글자가 잘린다
+      if (!chip) return Box({ key: "head", flexDirection: "row", columnGap: 1, children: [mark, Box({ key: "title-box", flexShrink: 1, children: [titleLine] })] })
       return Box({
         key: "head",
         flexDirection: "column",
@@ -2687,21 +2675,20 @@ export function register(on) {
         ],
       })
     }
-    // 기다림의 원인 한 줄. 좁은 창에서도 한 줄이게 줄바꿈하지 않고 자른다. 번호와 수가 남도록 이름부터 줄인다
-    const causeLine = (key, lead, name, text, look) =>
-      Box({
-        key,
-        flexDirection: "row",
-        columnGap: name ? 1 : 0,
-        children: [
-          ...(name ? [Box({ key: "name", flexShrink: 1000, children: [Text({ ...look, wrap: "truncate", children: [lead + name] })] })] : []),
-          Box({ key: "text", flexShrink: 1, children: [Text({ ...look, wrap: "truncate", children: [(name ? "" : lead) + text] })] }),
-        ],
-      })
-    // 대기 항목의 첫 원인. 접힌 보기에서도 제목 바로 아래에 그린다
-    const firstCause = (item) => {
-      const cause = item.status === "wait" ? waitCauses([item])[0] : undefined
-      return cause ? [indent("cause", 2, causeLine("cause-line", "기다림: ", causeName(cause, items, live.prs, rootDir), causeText(cause, rootDir), {}))] : []
+    // 대기 항목의 첫 원인. 펼친 항목은 제목 아래에 그리고 PR 제목까지 보인다. 접힌 항목은 무엇을 기다리는지만 보인다
+    const causeOf = (item) => (item.status === "wait" ? waitCauses([item])[0] : undefined)
+    const firstCause = (item, section) => {
+      const cause = causeOf(item)
+      const name = cause ? causeName(cause, items, live.prs, rootDir) : ""
+      return cause
+        ? [
+            indent(
+              "cause",
+              2,
+              Text({ key: "cause-line", color: section.color, wrap: "wrap", children: [causeWaitText(cause, rootDir), ...(name ? [Text({ dimColor: true, children: ["  ·  " + name] })] : [])] }),
+            ),
+          ]
+        : []
     }
     // 진행 중과 대기 항목 둘 이상이 함께 기다리는 원인. 대기 묶음 맨 위에 많이 막는 순서로 보인다
     const sharedCauses = () => {
@@ -2715,14 +2702,14 @@ export function register(on) {
               key: "wait-causes",
               flexDirection: "column",
               children: [
-                ...groups.slice(0, CAUSES_SHOWN).map((group, i) => causeLine("wait-cause-" + i, "", causeName(group.cause, items, live.prs, rootDir), causeGroupText(group, rootDir), { bold: true })),
+                ...groups.slice(0, CAUSES_SHOWN).map((group, i) => Text({ key: "wait-cause-" + i, bold: true, wrap: "wrap", children: [causeGroupText(group, rootDir)] })),
                 ...(rest > 0 ? [Text({ key: "wait-cause-rest", dimColor: true, wrap: "truncate", children: ["함께 기다리는 원인 " + rest + "개 더 있음"] })] : []),
               ],
             }),
           ]
     }
 
-    // 진행 중과 대기 항목은 접혀 두 줄이다: 「표시 제목 막대」 와 「▶ 지금 단계(대기 항목은 첫 원인) 자세히」.
+    // 진행 중과 대기 항목은 접혀 제목, 막대 줄, 「▶ 지금 단계」 다. 대기 항목은 지금 단계 대신 막대 줄에 첫 원인을 적는다.
     // 「자세히」 로 펼친 항목과 결정 필요 항목은 「표시 제목」, 대기 항목의 첫 원인, 막대, 담당·PR 줄(있을 때), 「▶ 지금 단계」, worker 줄을 그린다. 끝낸 단계와 남은 단계는 수 단추로 접는다
     // 완료 항목은 막대 줄이 없다
     const itemView = (item, section) => {
@@ -2762,40 +2749,36 @@ export function register(on) {
       const lead = working.find((row) => (row.role === "impl" || row.role === "follow") && row.worktree === item.worktree)
       // 그 worker 가 없으면 일하고 있는 다른 줄(리뷰, 검증)의 worker 를 넘긴다
       const worker = (lead && lead.live) || workerFor(item, live.workers) || working.find((row) => row.live)?.live || null
-      const barView = bar ? Text({ dimColor: true, wrap: "truncate", children: [bar] }) : Text({ dimColor: true, children: ["진행률 없음"] })
+      const barView = bar ? Text({ color: section.color, wrap: "truncate", children: [bar] }) : Text({ dimColor: true, children: ["진행률 없음"] })
       // 펼칠 것이 없는 항목에는 단추를 두지 않는다
       const more = foldable && (meta.length || rows.length || lines.length || allRows.length || clouds.length || item.worktree || chipOf(item, false))
       if (more) shownFolds.add(item.id + ":detail")
-      const noted = allRows.filter((row) => row.status === "lost" || (row.live && workerNotes(row.live, live.marks, live.alertNotes).length > 0)).length
-      const stalled = working.length === 0 && clouds.length === 0 && item.worktree ? idleStepMinutes(item, rows, now, idleMin) : null
-      const hints = [...(noted ? ["확인할 worker " + noted] : []), ...(stalled !== null ? ["worker 없음 " + spanText(stalled)] : [])]
-      const detail = more ? foldButton(item, "detail", ["자세히", ...hints].join(" · ")) : null
+      const detail = more ? foldButton(item, "detail", "자세히") : null
       if (foldable && !folded.has(item.id + ":detail")) {
-        const cause = item.status === "wait" ? waitCauses([item])[0] : undefined
+        const cause = causeOf(item)
         const step = rows.find((row) => row.state === "now")
         const line = lines.find((line) => line.state === "now") || lines.find((line) => line.state === "todo")
-        // 원인 줄은 이름부터 줄인다. 좁은 창에서도 번호가 남는다
-        const waits = cause ? causeLine("cause-line", "기다림: ", causeName(cause, items, live.prs, rootDir), causeText(cause, rootDir), {}) : null
         const said = step ? "▶ " + stepBody(step.text) + (step.check ? "  확인 대기" : "") : line ? "▶ " + line.text : clouds.length ? "☁ 클라우드 " + clouds.length + "개" : ""
+        const lost = allRows.filter((row) => row.status === "lost").length
+        const noted = allRows.filter((row) => row.status !== "lost" && row.live && workerNotes(row.live, live.marks, live.alertNotes).length > 0).length
+        const stalled = working.length === 0 && clouds.length === 0 && item.worktree ? idleStepMinutes(item, rows, now, idleMin) : null
+        // 막대 칸의 폭이 같아 항목마다 막대도, 뒤의 글도 같은 열에서 시작한다. 뒤의 글이 길면 다음 줄로 넘어간다
+        const sides = [
+          Box({ key: "bar", width: BAR_CELL, flexShrink: 0, children: [barView] }),
+          ...(detail ? [detail] : []),
+          ...(cause ? [Text({ key: "cause-line", color: section.color, wrap: "wrap", children: [causeWaitText(cause, rootDir)] })] : []),
+          ...(activity.active ? [workingBadge()] : []),
+          ...(lost ? [Text({ key: "lost", color: "red", bold: true, children: ["⚠ 끊긴 worker " + lost] })] : []),
+          ...(noted ? [Text({ key: "noted", color: "red", bold: true, children: ["확인할 worker " + noted] })] : []),
+          ...(stalled !== null ? [Text({ key: "stalled", color: "yellow", children: ["worker 없음 " + spanText(stalled)] })] : []),
+        ]
         return Box({
           key: "item-" + item.id,
           flexDirection: "column",
           children: [
-            itemHead(item, section, done, worker, activity.active, { bar: barView }),
-            ...(waits || said || detail
-              ? [
-                  Box({
-                    key: "now",
-                    flexDirection: "row",
-                    columnGap: 2,
-                    paddingLeft: 2,
-                    children: [
-                      ...(waits || said ? [Box({ key: "now-text", flexShrink: 1, children: [waits || Text({ wrap: "truncate", children: [said] })] })] : []),
-                      ...(detail ? [Box({ key: "now-detail", flexShrink: 0, children: [detail] })] : []),
-                    ],
-                  }),
-                ]
-              : []),
+            itemHead(item, section, done, worker, activity.active, true),
+            Box({ key: "now", flexDirection: "row", flexWrap: "wrap", columnGap: 2, paddingLeft: 2, children: sides }),
+            ...(said && !cause ? [indent("now-text", 2, Text({ wrap: "wrap", children: [said] }))] : []),
           ],
         })
       }
@@ -2803,10 +2786,10 @@ export function register(on) {
         // 옛 항목의 줄 하나는 지금처럼 키 w 로 그린다
         const key = row.legacy ? "w" : name
         if (row.status === "working") {
-          const label = Text({ key, wrap: "wrap", children: [(row.legacy ? "⚙ worker " : "⚙ ") + workerRowLine(row, itemPrs), ...(row.live ? noteTexts(row.live) : [])] })
+          const label = Text({ key, color: "yellow", wrap: "wrap", children: [(row.legacy ? "⚙ worker " : "⚙ ") + workerRowLine(row, itemPrs), ...(row.live ? noteTexts(row.live) : [])] })
           return indent(key, 2, workerActivityLine(item.id + "-" + key, label, activity.workers.get(row)))
         }
-        if (row.status === "lost") return indent(key, 2, Text({ key, bold: true, wrap: "wrap", children: ["⚠ 끊김 " + (ROLE_LABELS[row.role] || row.role) + " " + row.worktree] }))
+        if (row.status === "lost") return indent(key, 2, Text({ key, color: "red", bold: true, wrap: "wrap", children: ["⚠ 끊김 " + (ROLE_LABELS[row.role] || row.role) + " " + row.worktree] }))
         return indent(key, 2, Text({ key, dimColor: true, wrap: "wrap", children: ["✓ " + workerRowLine({ ...row, live: null }, itemPrs)] }))
       }
       // 끝난 worker 는 요약 한 줄이고 단추다. 펼치면 그 줄 아래에 끝난 줄만 그린다(작업 중과 끊김 줄은 그대로다)
@@ -2830,7 +2813,7 @@ export function register(on) {
         flexDirection: "column",
         children: [
           itemHead(item, section, done, worker, activity.active),
-          ...firstCause(item),
+          ...firstCause(item, section),
           ...(done ? [] : [indent("bar", 2, barView)]),
           ...(detail ? [indent("detail", 2, detail)] : []),
           ...(meta.length
@@ -2928,9 +2911,9 @@ export function register(on) {
             flexWrap: "wrap",
             columnGap: 1,
             children: [
-              Text({ key: "mark", color: "warning", children: ["●"] }),
+              Text({ key: "mark", color: real ? "red" : "yellow", children: ["●"] }),
               Text({ key: "title", bold: true, wrap: "wrap", children: [entry.title] }),
-              Text({ key: "kind", color: real ? "warning" : undefined, dimColor: !real, children: ["[" + (APPROVAL_KINDS[entry.kind] || entry.kind) + "]"] }),
+              Text({ key: "kind", color: real ? "red" : undefined, dimColor: !real, children: ["[" + (APPROVAL_KINDS[entry.kind] || entry.kind) + "]"] }),
             ],
           }),
           indent(
@@ -2941,7 +2924,7 @@ export function register(on) {
               flexWrap: "wrap",
               children: [
                 Text({ key: "at", dimColor: true, children: [(stamp ? stamp + " 올림  ·  " : "") + "기다린 "] }),
-                Text({ key: "wait", color: wait.old ? "warning" : undefined, dimColor: !wait.old, children: [wait.text] }),
+                Text({ key: "wait", color: wait.old ? "yellow" : undefined, dimColor: !wait.old, children: [wait.text] }),
                 ...(entry.item ? [Text({ key: "item", dimColor: true, children: ["  ·  " + entry.item + (entry.step ? " " + entry.step + "단계" : "")] })] : []),
               ],
             }),
@@ -2949,14 +2932,16 @@ export function register(on) {
           ...(entry.then ? [indent("then", 2, dim("then", "승인하면: " + entry.then))] : []),
           ...(real
             ? [
-                indent("real-target", 2, Text({ key: "real-target", color: "warning", wrap: "wrap", children: ["대상 환경: " + real.target] })),
-                indent("real-change", 2, Text({ key: "real-change", color: "warning", wrap: "wrap", children: ["바꿀 것: " + real.change] })),
-                indent("real-rollback", 2, Text({ key: "real-rollback", color: "warning", wrap: "wrap", children: ["되돌리는 법: " + real.rollback] })),
+                indent("real-target", 2, Text({ key: "real-target", color: "red", wrap: "wrap", children: ["대상 환경: " + real.target] })),
+                indent("real-change", 2, Text({ key: "real-change", color: "red", wrap: "wrap", children: ["바꿀 것: " + real.change] })),
+                indent("real-rollback", 2, Text({ key: "real-rollback", color: "red", wrap: "wrap", children: ["되돌리는 법: " + real.rollback] })),
               ]
             : []),
           ...(entry.command ? [indent("command", 2, Text({ key: "command", wrap: "wrap", children: ["! " + entry.command] }))] : []),
           // 게시 대상(PR, 업무 같은 https 주소)은 누르면 열리는 링크로 그린다. 주소 검사는 조회 모듈이 이미 했다
-          ...(entry.links || []).map((href, i) => indent("link-" + i, 2, Link({ key: "link-" + i, href, children: [Text({ underline: true, wrap: "wrap", children: ["↗ " + href] })] }))),
+          ...(entry.links || []).map((href, i) =>
+            indent("link-" + i, 2, Link({ key: "link-" + i, href, children: [Text({ color: "cyan", underline: true, wrap: "wrap", children: ["↗ " + href] })] })),
+          ),
           ...(entry.preview
             ? [
                 indent(
@@ -2985,7 +2970,7 @@ export function register(on) {
             "controls",
             2,
             controls === "press" && sending
-              ? Text({ key: "sending", color: "warning", bold: true, wrap: "wrap", children: [pressLabel[sending] + " 보내는 중이에요…"] })
+              ? Text({ key: "sending", color: "yellow", bold: true, wrap: "wrap", children: [pressLabel[sending] + " 보내는 중이에요…"] })
               : controls === "press"
                 ? Box({
                     flexDirection: "row",
@@ -3006,7 +2991,7 @@ export function register(on) {
                         onPress: () => toggleForm("revise"),
                       }),
                       ...(entry.kind === "post" ? [Button({ key: declineKey, label: "보내지 않음", onPress: () => toggleForm("decline") })] : []),
-                      ...(armedNow ? [Text({ key: "armed", color: "warning", bold: true, wrap: "wrap", children: ["⚠ real 에 씁니다. 10초 안에 「승인」 을 한 번 더 누르세요"] })] : []),
+                      ...(armedNow ? [Text({ key: "armed", color: "red", bold: true, wrap: "wrap", children: ["⚠ real 에 씁니다. 10초 안에 「승인」 을 한 번 더 누르세요"] })] : []),
                     ],
                   })
                 : controls === "fill"
@@ -3073,7 +3058,7 @@ export function register(on) {
       approvals.open.length === 0 && !approvals.error
         ? []
         : [
-            part("approvals", approvals.open.length ? "warning" : undefined, "승인 대기  " + approvals.open.length, [
+            part("approvals", approvals.open.length ? "yellow" : undefined, "승인 대기  " + approvals.open.length, [
               ...(approvals.error ? [dim("ae", "승인 대기를 읽지 못했어요: " + approvals.error)] : []),
               ...approvals.open.map(approvalRow),
             ]),
@@ -3087,7 +3072,7 @@ export function register(on) {
     const looseActivity = boardActivity(looseRows, [], activityInput).workers
     // 상자는 접혀 있고 제목 줄이 단추다. 멈췄거나 오류를 낸 worker 의 수는 접힌 제목에도 적는다
     const workerBox = () => {
-      if (live.errors.workers) return box("live-workers", "worker  -", [dim("we", "읽지 못했어요: " + live.errors.workers)])
+      if (live.errors.workers) return box("live-workers", "yellow", "worker  -", [dim("we", "읽지 못했어요: " + live.errors.workers)])
       shownFolds.add("live-workers:rows")
       const noted = looseList.filter((worker) => workerNotes(worker, live.marks, live.alertNotes).length > 0).length
       const title = "항목에 안 붙은 worker  " + looseList.length + (noted ? "  ·  확인할 worker " + noted : "")
@@ -3099,7 +3084,7 @@ export function register(on) {
             looseActivity.get(looseRows[index]),
           ),
         )
-      return box("live-workers", foldButton({ id: "live-workers" }, "rows", title, "  ", { bold: true }), folded.has("live-workers:rows") ? rows() : [])
+      return box("live-workers", "yellow", foldButton({ id: "live-workers" }, "rows", title, "  ", { bold: true, color: "yellow" }), folded.has("live-workers:rows") ? rows() : [])
     }
     const workerView = !live.errors.workers && looseList.length === 0 ? [] : [workerBox()]
 
@@ -3115,7 +3100,7 @@ export function register(on) {
         ["기한 지남", clouds.sessions.filter((row) => row.state === "overdue").length],
       ].flatMap(([label, count]) => (count > 0 ? [label + " " + count] : []))
       const title = "클라우드 작업" + (clouds.error ? "  -" : counts.length ? "  " + counts.join("  ·  ") : "")
-      return box("live-clouds", foldable ? foldButton({ id: "live-clouds" }, "rows", title, "  ", { bold: true }) : title, [
+      return box("live-clouds", "magenta", foldable ? foldButton({ id: "live-clouds" }, "rows", title, "  ", { bold: true, color: "magenta" }) : title, [
         ...(clouds.error ? [dim("ce", "읽지 못했어요: " + clouds.error)] : []),
         ...(open ? clouds.sessions.map((row) => cloudRow(row)) : []),
         ...(open ? clouds.waits.map((row) => Text({ key: "cloud-wait-" + row.id, dimColor: true, wrap: "wrap", children: ["☁ " + cloudWaitText(row)] })) : []),
@@ -3131,22 +3116,20 @@ export function register(on) {
     const groupOf = (pr) => prGroup(pr, openPrs.get(pr.number))
     const groupTexts = (list, groups) => Object.entries(groups).flatMap(([group, label]) => ((count) => (count > 0 ? [label + " " + count] : []))(list.filter((pr) => groupOf(pr) === group).length))
     const prAuthor = (pr) => (pr.author ? [Text({ dimColor: true, children: ["  @" + pr.author] })] : [])
-    // 접힌 상자와 「지금 볼 것」 의 PR 한 줄: 표시, 번호와 제목, 판정. 이미 색을 쓴 PR 은 흐리게 그린다
+    // 접힌 상자와 「지금 볼 것」 의 PR 한 줄: 표시, 번호와 제목, 판정. 제목은 자르지 않고 다음 줄로 넘긴다
     const prShort = (pr, key) => {
       const status = openPrs.get(pr.number)
-      const color = accent(pr.number, status.color)
-      const mark = status.color === "red" ? "✗" : "●"
+      const said = (status.lead ? status.lead + " · " : "") + status.label.replace("✗ ", "")
       return Box({
         key,
         flexDirection: "row",
         columnGap: 1,
         children: [
-          Text({ key: "mark", color, dimColor: !color, children: [mark] }),
-          Box({ key: "title", flexShrink: 1, children: [Text({ dimColor: !color, wrap: "truncate", children: [prLink(pr.number), " " + pr.title, ...prAuthor(pr)] })] }),
-          Box({
-            key: "verdict",
-            flexShrink: 0,
-            children: [Text({ color, dimColor: !color, bold: Boolean(color), children: [(status.lead ? status.lead + " · " : "") + status.label.replace("✗ ", "")] })],
+          Box({ key: "mark", flexShrink: 0, children: [Text({ color: status.color, bold: true, children: [status.color === "red" ? "✗" : "●"] })] }),
+          Text({
+            key: "line",
+            wrap: "wrap",
+            children: [prLink(pr.number), " ", Text({ bold: true, children: [pr.title] }), ...prAuthor(pr), "  ", Text({ color: status.color, bold: true, children: [nbsp(said)] })],
           }),
         ],
       })
@@ -3154,7 +3137,6 @@ export function register(on) {
     // 펼친 PR 하나: Draft/Ready, CI 요약, 머지 상태
     const prFull = (pr) => {
       const verdict = openPrs.get(pr.number)
-      const color = accent(pr.number, verdict.color)
       const line = boxMergeLine(live.queue, pr.number, verdict)
       return Box({
         key: "pr-" + pr.number,
@@ -3164,7 +3146,7 @@ export function register(on) {
             flexDirection: "row",
             columnGap: 1,
             children: [
-              Text({ color, dimColor: verdict.dim, bold: verdict.rank === 0, children: [verdict.rank === 0 ? "●" : pr.draft ? "○" : "◐"] }),
+              Text({ color: verdict.color, dimColor: verdict.dim, bold: verdict.rank === 0, children: [verdict.rank === 0 ? "●" : pr.draft ? "○" : "◐"] }),
               Text({ bold: true, dimColor: pr.draft, wrap: "wrap", children: [prLink(pr.number), " " + pr.title, ...prAuthor(pr)] }),
             ],
           }),
@@ -3172,9 +3154,9 @@ export function register(on) {
             flexDirection: "row",
             flexWrap: "wrap",
             children: [
-              ...(!pr.draft ? [Text({ key: "stage", children: ["  Ready"] }), Text({ key: "sep1", dimColor: true, children: ["  ·  "] })] : []),
+              ...(!pr.draft ? [Text({ key: "stage", color: "cyan", children: ["  Ready"] }), Text({ key: "sep1", dimColor: true, children: ["  ·  "] })] : []),
               ...(verdict.lead ? [Text({ key: "lead", children: ["  " + verdict.lead + "  ·  "] })] : []),
-              Text({ key: "verdict", color, dimColor: verdict.dim, bold: verdict.rank === 0, children: [(pr.draft && !verdict.lead ? "  " : "") + verdict.label] }),
+              Text({ key: "verdict", color: verdict.color, dimColor: verdict.dim, bold: verdict.rank === 0, children: [(pr.draft && !verdict.lead ? "  " : "") + verdict.label] }),
               ...(verdict.problem ? [Text({ key: "problem", dimColor: true, children: ["  ·  " + verdict.problem] })] : []),
               Text({ key: "ci", dimColor: true, children: ["  ·  " + checkSummary(pr)] }),
             ],
@@ -3186,7 +3168,7 @@ export function register(on) {
                   flexDirection: "row",
                   flexWrap: "wrap",
                   children: [
-                    Text({ key: "state", dimColor: true, wrap: "wrap", children: ["  " + line.text] }),
+                    Text({ key: "state", color: line.color, wrap: "wrap", children: ["  " + line.text] }),
                     ...(line.since ? [Text({ key: "since", dimColor: true, children: ["  ·  " + line.since] })] : []),
                   ],
                 }),
@@ -3214,6 +3196,7 @@ export function register(on) {
         : [
             box(
               "live-prs",
+              "cyan",
               "열린 PR  " +
                 (live.prs
                   ? prCount(sortedPrs.length, live.prs) +
@@ -3225,11 +3208,10 @@ export function register(on) {
             ),
           ]
 
-    // 막혔거나 기한이 지났거나 시작하지 못한 클라우드 작업 한 줄. 막힌 것만 빨갛다
+    // 막혔거나 기한이 지났거나 시작하지 못한 클라우드 작업 한 줄. 막힌 것은 빨강, 기한이 지난 것은 노랑이다
     const lookCloud = (row) => {
       const stuck = stuckProblems(row, live.prs)
-      const color = stuck.length > 0 ? "red" : undefined
-      if (row.pr) accented.add(row.pr)
+      const color = stuck.length > 0 ? "red" : row.state === "overdue" ? "yellow" : undefined
       const status = row.pr ? openPrs.get(row.pr) : undefined
       const problems = stuck.map((kind) => (kind === "ci" && status?.failed.length ? failText(status.failed).replace("✗ ", "") : PROBLEMS[kind]))
       const reason = problems.length > 0 ? "막힘 · " + problems.join(", ") + " · 자동으로 더 고치지 않아요" : cloudState(row)
@@ -3248,7 +3230,6 @@ export function register(on) {
     }
 
     // 지금 볼 것: 결정 필요, 승인 대기, 아무도 고치지 않는 실패와 충돌, 막혔거나 기한이 지난 클라우드 작업.
-    // 여기 적은 PR 은 아래에서 색을 주지 않는다. 그래서 아래 상자들보다 먼저 만든다
     const lookView = () => {
       const failing = allPrs.filter((pr) => groupOf(pr) === "fail" && openPrs.get(pr.number).fix !== "stuck")
       const clouded = (live.clouds?.sessions ?? []).filter((row) => cloudNeedsLook(row, live.prs))
@@ -3260,9 +3241,6 @@ export function register(on) {
       const hidden = failing.filter((pr) => !sortedPrs.includes(pr)).length
       if (hidden > 0) rows.push(dim("look-hidden", "다른 작성자의 고칠 PR " + hidden + "개는 아래 a 로 작성자를 바꾸면 보여요"))
       const parts = [...approvalView(), ...decideView(), ...(rows.length ? [Box({ key: "look-rows", flexDirection: "column", children: rows })] : [])]
-      for (const number of mentioned) accented.add(number)
-      // 승인 대기의 게시 대상인 PR 도 여기 나온 것이다
-      for (const href of approvals.open.flatMap((entry) => entry.links || [])) if (repoUrl && href.startsWith(repoUrl + "/pull/")) accented.add(parseInt(href.slice(repoUrl.length + 6), 10))
       // 읽지 못했거나 아직 읽지 않은 것이 있으면 볼 것이 없다고 하지 않는다. 이유는 그 원천의 상자에 있고, 상자를 그리지 못하는 원천만 여기에 적는다
       const unread = [
         ...(board && board.error ? ["보드"] : []),
@@ -3274,7 +3252,7 @@ export function register(on) {
       ]
       const later = [...(liveRead ? [] : ["실제 상태"]), ...(live.prs === null && !live.errors.prs ? ["열린 PR"] : [])]
       const notes = [
-        ...(board && board.error ? [Text({ key: "board-error", wrap: "wrap", children: ["board.json 을 읽지 못했어요: " + board.error] })] : []),
+        ...(board && board.error ? [Text({ key: "board-error", color: "red", wrap: "wrap", children: ["board.json 을 읽지 못했어요: " + board.error] })] : []),
         ...(unread.length ? [Text({ key: "look-unread", wrap: "wrap", children: ["읽지 못한 것: " + unread.join(", ")] })] : []),
         ...(later.length ? [dim("look-later", "아직 읽지 않은 것: " + later.join(", "))] : []),
       ]
@@ -3321,18 +3299,17 @@ export function register(on) {
           : doneOpen
             ? [doneToggle("done-close", "눌러서 접기"), ...rows.map((item) => itemView(item, section))]
             : [doneToggle("done-open", "눌러서 펼치기")]
-      return [box("section-" + section.status, section.label + "  " + rows.length, [...causes, ...views])]
+      return [box("section-" + section.status, section.color, section.label + "  " + rows.length, [...causes, ...views], section.status === "done" ? 0 : 1)]
     }
 
     // 접힌 보기에서 단추가 사라진 목록(줄이 비었거나 항목이 사라짐)은 펼침 상태를 버린다. 다시 생기면 접힌 채 나온다
     // 보드를 읽지 못한 동안에는 지우지 않는다
-    // 위에서부터 만든다. 같은 PR 의 색은 먼저 만든 자리에만 있다
     const lookNow = lookView()
     const counts = countsView()
     const cloudViews = cloudView()
     const prViews = prView()
     const sectionViews = SECTIONS.slice(1).flatMap(manualView)
-    // 예약은 다음 실행 순서다. 한 시간 안에 도는 줄은 굵게 그린다. 줄을 누르면 원래 식, 만료, 프롬프트 전문을 펼친다
+    // 예약은 다음 실행 순서다. 한 시간 안에 도는 줄은 노란색이다. 줄을 누르면 원래 식, 만료, 프롬프트 전문을 펼친다
     // 펼침 상태는 단계 요약 줄과 같은 folded 에 「schedule:<예약 id>:detail」 로 둔다
     const scheduleNow = await $.clock.now()
     const activeSchedules = sortSchedules(visibleSchedules(schedules, scheduleNow))
@@ -3351,13 +3328,13 @@ export function register(on) {
               if (!folded.delete(id)) folded.add(id)
               $.ui.invalidate("ui.render")
             },
-            children: [Text({ wrap: "wrap", ...(scheduleSoon(row, scheduleNow) ? { bold: true } : {}), children: [scheduleLine(row, scheduleNow) + (open ? "  접기" : "")] })],
+            children: [Text({ wrap: "wrap", ...(scheduleSoon(row, scheduleNow) ? { color: "yellow", bold: true } : {}), children: [scheduleLine(row, scheduleNow) + (open ? "  접기" : "")] })],
           }),
           ...(open ? scheduleDetail(row).map((line, i) => Box({ key: "schedule-" + row.id + "-" + i, paddingLeft: 2, children: [Text({ dimColor: true, wrap: "wrap", children: [line] })] })) : []),
         ],
       })
     }
-    const scheduleView = activeSchedules.length ? [box("schedules", "예약  " + activeSchedules.length + "  · 이 세션 한정", activeSchedules.map(scheduleRow))] : []
+    const scheduleView = activeSchedules.length ? [box("schedules", "blue", "예약  " + activeSchedules.length + "  · 이 세션 한정", activeSchedules.map(scheduleRow))] : []
     // 이번 조회만 실패한 상자는 단추가 없어도 펼친 상태를 남긴다. 다음 조회가 성공하면 그대로 이어진다
     if (live.errors.prs) shownFolds.add("live-prs:rest")
     if (live.errors.clouds) {
@@ -3376,8 +3353,8 @@ export function register(on) {
       flexDirection: "row",
       columnGap: 1,
       children: [
-        Text({ dimColor: true, children: ["전체 진행률"] }),
-        overall.total > 0 ? Text({ dimColor: true, children: [progressBar(overall.done + "/" + overall.total, 30)] }) : Text({ dimColor: true, children: ["진행률 없음"] }),
+        Text({ bold: true, children: ["전체 진행률"] }),
+        overall.total > 0 ? Text({ color: "yellow", children: [progressBar(overall.done + "/" + overall.total, 30)] }) : Text({ dimColor: true, children: ["진행률 없음"] }),
         ...(overall.missing > 0 ? [Text({ dimColor: true, children: ["· 진행률 없는 항목 " + overall.missing] })] : []),
       ],
     })
@@ -3412,6 +3389,7 @@ export function register(on) {
           ? [
               Text({
                 key: "legacy-board",
+                color: "yellow",
                 wrap: "wrap",
                 children: ["옛 위치의 보드(" + legacyBoard.old + ")는 읽지 않아요. 보드를 쓰는 세션을 멈춘 뒤 " + legacyBoard.fresh + " 로 옮겨 주세요."],
               }),
