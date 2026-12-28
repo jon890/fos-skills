@@ -50,7 +50,7 @@ import { stateFile, type StateFile } from "../state-layout.ts"
 import { launchDetached, scriptCommand } from "../proc.ts"
 import { scriptPath } from "../commands.ts"
 import { askRerun, finishRunning } from "../queue/finish-claim.ts"
-import { liveArgs, livePathOr } from "../folder-paths.ts"
+import { existsMoved, liveArgs, livePathOr } from "../folder-paths.ts"
 
 export type { Followup } from "../../core/followups.schema.ts"
 
@@ -141,7 +141,7 @@ function mirrorBoard(repo: string, item: Followup, options: BoardOptions): strin
   } catch (e) {
     return `실패: 보드 경로를 정하지 못했다: ${(e as Error).message}`
   }
-  if (!existsSync(file)) return "보드 없음"
+  if (!existsMoved(file)) return "보드 없음"
   if (item.board_item) return mirrorStep(file, item, item.board_item)
 
   const id = boardItemId(item.pr)

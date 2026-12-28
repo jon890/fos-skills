@@ -67,7 +67,7 @@ import {
   newWorkOfSpec,
   nextLaunchWait,
   openPrGate,
-  publishLaunchTurn,
+  refreshLaunchTurn,
   turnRepo,
   releaseCloudFirst,
   REPLAY_FROM,
@@ -92,7 +92,7 @@ import { launchBlock, observe, reserveWorker } from "../../lib/machine/machine-c
 import { growIntervalSec } from "../../lib/machine/machine-config.ts"
 import { workSplit } from "../../lib/machine/work-mode.ts"
 import { runAsync, scriptCommand, type RunResult } from "../../lib/proc.ts"
-import { acquireQueueLock, releaseQueueLock } from "../../lib/queue/queue-lock.ts"
+import { acquireQueueLock, releaseLeftLocks, releaseQueueLock } from "../../lib/queue/queue-lock.ts"
 import { LIVE_WORKER } from "../../lib/worker/worker-state.ts"
 import { LIVE_DISPATCH, workerFor, workerRows } from "../../lib/worker/workers.ts"
 import { DIGEST_KINDS } from "../../lib/coordinator/notice-digest.ts"
@@ -105,7 +105,7 @@ import { stateFile } from "../../lib/state-layout.ts"
 import { replacementHandle, senderRejectedText } from "../../lib/terminal-rebind.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import { log, oneLine } from "./shared.ts"
-import { folderDoubt, visitOther } from "../../lib/folder-place.ts"
+import { folderDoubt, followsMove, visitOther } from "../../lib/folder-place.ts"
 
 const workerScripts = {
   launch: fileURLToPath(new URL("../../worker/launch-worker.ts", import.meta.url)),
@@ -541,9 +541,8 @@ export async function retryLaunchWaits(
   const accepts = deps.accepts ?? (() => true)
   const skip = new Set(deps.skip)
   const unownedNotice = new Map(deps.unownedNotice)
-  const waits = launchWaits(repo)
   // 틱마다 등록부의 시각을 갱신해 이 루프가 살아 있음을 알린다. 비었으면 지운다
-  publishLaunchTurn(repo, waits, clock())
+  const waits = refreshLaunchTurn(repo, clock())
   if (waits.length === 0 && !needsRecovery(repo)) return
   const lock = replayLock(repo)
   const held = acquireQueueLock(lock)
@@ -961,8 +960,9 @@ const cloudWait = (row: LaunchWait) => Boolean(row.cloud || row.cloudPending || 
 type WaitLocation = { repo: string; root?: string }
 
 async function retryOtherLaunchWaits({ repo, root }: WaitLocation, run: string, ctx: StepContext, cloud: CloudDeps, lookups: LookupRound, covered: boolean, origin: WaitLocation): Promise<void> {
-  // 기다리지 않는다. 담당 저장소 하나가 멈춰 있으면 루프 전체가 늦어진다
-  const doubt = root === undefined ? folderDoubt(repo) : null
+  // 기다리지 않는다. 담당 저장소 하나가 멈춰 있으면 루프 전체가 늦어진다. root 가 다른 저장소의 작업 폴더면 그 저장소를 본다
+  const place = root === undefined ? repo : followsMove(root) ? dirname(root) : null
+  const doubt = place === null ? null : folderDoubt(place)
   if (doubt !== null) throw new Error(`${repoName(repo)}: ${doubt}`)
   await inCoveredRepo(async (home) => {
     if (launchLoopRuns(repo).length > 0) return
@@ -1034,6 +1034,9 @@ async function retryOtherLaunchWaits({ repo, root }: WaitLocation, run: string, 
 
 // cloud 는 테스트가 세션 시작을 바꿔 끼울 때만 준다
 export async function checkLaunchQueue(ctx: StepContext, state: StepState, cloud: CloudDeps = {}): Promise<StepResult> {
+  // 이 프로세스가 앞서 놓지 못한 재시도 잠금부터 놓는다. ORCH_DIR 이 옮기기 전 경로면 아래에서 오류로 끝나 놓을 기회가 없다.
+  // 상주 루프는 틱마다 프로세스가 새로 떠서, 거기서 남은 잠금은 프로세스가 끝난 뒤 다음 틱이나 다른 루프가 회수한다
+  for (const left of releaseLeftLocks()) log(`LAUNCH-WAIT-ERROR 재시도 잠금을 놓지 못했다: ${left}`)
   if (!ctx.primary) return {}
   let error: string | null = null
   const postponed: NonNullable<LookupRound["postponed"]> = []

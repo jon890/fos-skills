@@ -11,12 +11,13 @@ import { readRecords, recordedAtOf, type Peer } from "../distribution/handoff-re
 import { deliverNotice } from "../coordinator/run-notice.ts"
 import { parseState, type State, type Finding } from "./refresh-state.schema.ts"
 import { HOUR } from "../github/refresh-budget.ts"
-import { keyPath } from "../folder-paths.ts"
+import { keyPath, livePath } from "../folder-paths.ts"
 
 export const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex")
 
+// board 를 구한 뒤 보드가 있는 저장소의 작업 폴더를 옮겼을 수 있어 지금 이름으로 바꿔 연다
 export function refreshStore(board: string, repo: string, base = machineDir()) {
-  const shared = join(base, "board-refresh", hash(keyPath(realpathSync(board))))
+  const shared = join(base, "board-refresh", hash(keyPath(realpathSync(livePath(board)))))
   const dir = join(shared, hash(realpathSync(repo)))
   const lock = join(shared, "round.lock")
   const file = join(dir, "state.json")

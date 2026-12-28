@@ -441,7 +441,11 @@ function nestedWorktrees(repo: string, path: string): string[] {
 function sweepVerifyOrigin(repo: string, origin: string, args: Args, log: Log): void {
   // 아래 확인보다 먼저 읽는다. 확인하는 사이에 생긴 커밋이 있으면 deleteBranch 가 브랜치를 남긴다
   const tip = branchTip(repo, origin)
-  const kept = protectedReason(repo, origin, args.base) ?? verifyOriginKept(repo, origin) ?? (onRemote(repo, args.base, tip) ? null : notReceived(repo, args.base, "커밋이")) ?? brokenOwnerReason(repo)
+  const kept =
+    protectedReason(repo, origin, args.base) ??
+    verifyOriginKept(repo, origin) ??
+    (onRemote(repo, args.base, tip) ? null : notReceived(repo, args.base, "커밋이")) ??
+    brokenOwnerReason(repo, { branch: origin })
   if (kept) {
     log(`검증 브랜치 남김 ${origin}: ${kept}`)
     return
@@ -495,7 +499,7 @@ async function sweepThrowaway(repo: string, path: string, kind: Throwaway, args:
   }
   // PR 을 읽고 받는 사이에 생긴 커밋은 워크트리와 함께 사라진다
   if (git(path, "rev-parse", "HEAD").out !== head.out) return skip("HEAD 가 확인한 뒤 바뀌었다")
-  const unread = brokenOwnerReason(repo)
+  const unread = brokenOwnerReason(repo, { path })
   if (unread) return skip(unread)
   const origin = kind.kind === "verify" ? originBranch(path) : null
   if (!(await releaseStillAllowsCleanup(repo, path, args, skipReleaseGrace))) return skip(RELEASED)
@@ -670,7 +674,7 @@ async function sweepRecordedVerify(s: Sweep, path: string, record: VerifyRecord,
     planRemoval(report, path)
     return
   }
-  const unread = brokenOwnerReason(repo)
+  const unread = brokenOwnerReason(repo, { path })
   if (unread) return keep(unread)
   if (!(await releaseStillAllowsCleanup(repo, path, args, skipReleaseGrace))) return keep(RELEASED)
   const done = git(repo, "worktree", "remove", "--force", path)
@@ -802,7 +806,7 @@ async function sweepResidue(s: Sweep, terminals: Terminal[]): Promise<void> {
     const real = realPath(path)
     if (recorded.has(real) || live.some((wt) => under(wt, real))) continue
     if (existsSync(join(path, ".git"))) continue
-    const kept = (await residueKept(s, path, terminals)) ?? brokenOwnerReason(repo)
+    const kept = (await residueKept(s, path, terminals)) ?? brokenOwnerReason(repo, { path })
     if (kept) {
       log(`남김 ${path}: 워크트리 자리에 남은 폴더다. ${kept}`)
       continue
@@ -990,7 +994,7 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
   const byLaunch = (row: WorkerRow) => launchedHere.has(String(row.dispatchId))
   // 읽지 못한 띄우기 기록이 이 경로를 쓰는 worker 의 것일 수 있다
   const keepUnreadOwner = (): boolean => {
-    const unread = brokenOwnerReason(repo)
+    const unread = brokenOwnerReason(repo, { path, branch })
     if (unread) keep(unread, `남김 ${path}: ${unread}`)
     return unread !== null
   }

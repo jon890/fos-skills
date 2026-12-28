@@ -33,7 +33,7 @@
 //   그 PR 을 항목에 직접 거는 명령(pr-row 의 --move 와 --assign, step text 와 add-step 의 --on, check 의 --pr)이 성공하면 제외가 풀리고, 결과 줄 끝에 알린다. 거절된 명령은 풀지 않는다.
 //   이미 그 줄에 걸린 PR 을 다시 --move 하면 보드는 거절하지만 제외를 풀고 성공으로 끝낸다
 // 진입점의 --full 은 모든 줄도 낸다. 종료 코드: 0 성공, 1 거절, 2 사용법·설정 오류.
-import { existsSync, realpathSync, statSync } from "node:fs"
+import { realpathSync, statSync } from "node:fs"
 import { isAbsolute, relative, resolve, sep } from "node:path"
 import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
 import { clearUnmatched, releaseIgnored, unmatchedRecords, unmatchedLine, unmatchedResolved } from "../lib/board/board-unmatched.ts"
@@ -72,6 +72,7 @@ import { withNext } from "../lib/help/next.ts"
 import { commandStatus } from "./board-activity.ts"
 import { isDateCondition, waitBases, waitBasisProblem, withWaitBasis, WAIT_BASIS_KINDS, type WaitBasisKind } from "../core/wait-basis.ts"
 import { LEAD_MARK } from "../../../../modules/work-board/item.ts"
+import { existsMoved } from "../lib/folder-paths.ts"
 
 // 날짜 대기를 거절할 때 두 기준과 대신 할 일을 한 번에 알린다
 const DATE_WAIT_REFUSED = `날짜를 기다리는 단계에는 이유가 필요해 보드를 바꾸지 않았다. 둘 가운데 맞는 것을 고른다.
@@ -575,7 +576,7 @@ export async function main(argv: string[]): Promise<number> {
   if (verb === "del" && values.done && "op" in call && call.op.kind === "del-done") {
     try {
       const closed = new Set(closedToday(boardRepo(repo, file), new Date()))
-      kept = existsSync(file)
+      kept = existsMoved(file)
         ? readBoard(file)
             .filter((row) => row.status === "done" && closed.has(String(row.id)))
             .map((row) => String(row.id))

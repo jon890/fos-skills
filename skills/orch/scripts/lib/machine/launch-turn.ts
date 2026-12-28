@@ -16,6 +16,7 @@ import { createHash } from "node:crypto"
 import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
+import { keyPath, livePathOr } from "../folder-paths.ts"
 import { mainCheckout } from "../git.ts"
 import { machineDir } from "./machine.ts"
 import { parseWaiting, type WaitCause, type Waiting } from "./launch-turn.schema.ts"
@@ -32,8 +33,9 @@ function waitingDir(): string {
   return join(machineDir(), "worker-launch", "waiting")
 }
 
+// root 가 다른 저장소의 작업 폴더면 그 폴더를 옮기거나 되돌린 뒤에도 같은 파일이다
 function fileOf(repo: string, root?: string): string {
-  const key = root === undefined ? repo : JSON.stringify([repo, root])
+  const key = root === undefined ? repo : JSON.stringify([repo, keyPath(root)])
   return join(waitingDir(), `${createHash("sha1").update(key).digest("hex").slice(0, 16)}.json`)
 }
 
@@ -77,7 +79,7 @@ function blocks(entry: Waiting, now: number): boolean {
   return Math.abs(now - tried) <= TURN_IDLE_MS
 }
 
-// 차례를 막는지와 별개로 등록된 저장소를 찾을 때도 쓴다
+// 차례를 막는지와 별개로 등록된 저장소를 찾을 때도 쓴다. root 는 적은 뒤에 옮긴 폴더를 따라간다
 export function waitingRepositories(): Waiting[] {
   let names: string[]
   try {
@@ -89,7 +91,7 @@ export function waitingRepositories(): Waiting[] {
   for (const name of names) {
     try {
       const entry = parseWaiting(JSON.parse(readFileSync(join(waitingDir(), name), "utf8")))
-      if (entry !== null) rows.push(entry)
+      if (entry !== null) rows.push(entry.root === undefined ? entry : { ...entry, root: livePathOr(entry.root) })
     } catch {
       continue
     }

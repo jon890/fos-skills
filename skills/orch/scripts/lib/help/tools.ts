@@ -208,10 +208,10 @@ export const FRAGMENTS_SYNC: HelpDoc = {
 
 export const PATHS: HelpDoc = {
   command: "orch paths",
-  purpose: `orch 작업 폴더의 절대경로 한 줄을 낸다. 이름: root, board, tmp, ${Object.keys(NAMES).join(", ")}, state/<상태 파일>. tmp 는 터미널마다 같은 임시 폴더다. check 는 옛 구조가 남았는지 본다. layout 은 상태 파일이 옛 위치(state/)와 용도별 폴더(store/) 가운데 어디 있는지 보고, layout revert 는 옛 위치로 되돌리고 자동 옮기기를 끄며, layout enable 은 다시 켠다. 옮기는 일은 상주 루프가 스스로 한다. 되돌리려면 상주 루프와 머지 큐를 먼저 멈춘다.`,
-  args: "<이름> [--repo DIR] [--ensure] | layout [revert|enable] [--repo DIR]",
+  purpose: `orch 작업 폴더의 절대경로 한 줄을 낸다. 이름: root, board, tmp, ${Object.keys(NAMES).join(", ")}, state/<상태 파일>. tmp 는 터미널마다 같은 임시 폴더다. check 는 옛 구조가 남았는지 본다. layout 은 상태 파일이 옛 위치(state/)와 용도별 폴더(store/) 가운데 어디 있는지 보고, layout revert 는 옛 위치로 되돌리고 자동 옮기기를 끄며, layout enable 은 다시 켠다. 옮기는 일은 상주 루프가 스스로 한다. 되돌리려면 상주 루프와 머지 큐를 먼저 멈춘다. folder 는 작업 폴더의 이름이 .orch 와 .foreman 가운데 무엇인지와 옮기지 못하는 이유를 낸다. folder try 는 이 저장소의 작업 폴더를 .foreman 으로 옮기고, folder revert 는 되돌린 뒤 스스로 옮기지 않게 보류하며, folder enable 은 보류만 푼다. 상주 루프가 돌면 루프에 맡긴다. folder scan <폴더> 는 Orca 에 없는 저장소를 이동 대상에 더하고, folder ignore-session <pid> 는 쓰지 않는 옛 버전 세션을 확인에서 뺀다.`,
+  args: "<이름> [--repo DIR] [--ensure] | layout [revert|enable] [--repo DIR] | folder [try|revert|enable|scan <폴더>|ignore-session <pid>] [--repo DIR]",
   options: [REPO, ["--ensure", "폴더를 만들고 git 이 루트를 무시하게 한다"]],
-  exit: "0 냈다, 2 사용법 오류이거나 옛 구조가 남았다, 3 도는 일이 있어 되돌리지 않았다",
+  exit: "0 냈다, 2 사용법 오류이거나 옛 구조가 남았다, 3 도는 일 때문에 되돌리지 않았거나(layout revert) 옮기거나 되돌리지 않았다(folder)",
 }
 
 export const STATUS: HelpDoc = {

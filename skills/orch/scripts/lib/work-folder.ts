@@ -37,3 +37,6 @@ export function workFolderKey(pathValue: string): string {
   const first = slash === -1 ? pathValue : pathValue.slice(0, slash)
   return first === NEW_FOLDER ? OLD_FOLDER + (slash === -1 ? "" : pathValue.slice(slash)) : pathValue
 }
+
+// 이동과 되돌리기의 마지막 결과(lib/layout/folder-last.schema.ts)
+export const FOLDER_LAST = "store-gate/folder-last.json"

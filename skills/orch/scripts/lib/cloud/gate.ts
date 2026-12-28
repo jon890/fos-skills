@@ -44,7 +44,7 @@ import { parseCloudActive, type CloudActive } from "./cloud-active.schema.ts"
 import { startPhase, unconfirmed } from "./confirm.ts"
 import { memoryNote, recallLimits, rememberLimits } from "./limit-memory.ts"
 import { ACCOUNT_FIX, cloudFile, cloudOff, cloudRecords, CODEX_ENABLE_FIX, codexEnabled, counted, MAC_FIX, unfinished, workBarred, type CloudRecord } from "./records.ts"
-import { keyPath, livePath } from "../folder-paths.ts"
+import { existsMoved, keyPath, livePath } from "../folder-paths.ts"
 import { folderDoubt, withHeldFolder, visitOther } from "../folder-place.ts"
 
 export { cloudEnabled, codexEnabled, MAC_FIX } from "./records.ts"
@@ -348,10 +348,14 @@ function activeRecords(): Verdict<{ rows: CloudRecord[] }> {
     const file = join(activeDir(), name)
     const active = readActive(file)
     if (!active) return { ok: false, reason: `다른 저장소의 클라우드 작업 자리를 읽지 못했다: ${file}` }
-    const { root } = active
+    let { root } = active
     if (!existsSync(root) && folderUnsure(root) === null) {
-      rmSync(file, { force: true })
-      continue
+      // 줄을 읽은 뒤 폴더를 되돌렸으면 저장소가 사라진 것이 아니다
+      if (!existsMoved(root)) {
+        rmSync(file, { force: true })
+        continue
+      }
+      root = livePath(root, { soft: true })
     }
     if (seen.has(real(root))) continue
     seen.add(real(root))

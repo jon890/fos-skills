@@ -1,13 +1,16 @@
 // 회차가 끝날 때 남기는 요약과, 사람이 부른 회차의 확인과 시한을 본다. 스펙: docs/features/board/board-refresh/spec.md REQ3, REQ10
 import assert from "node:assert/strict"
-import { writeFileSync } from "node:fs"
+import { statSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
 import { mock, test } from "node:test"
 import type { ClaimFixture } from "../../../tests/helpers/claims-fixture.ts"
 import { command, fixture, NOW, readOnly, within, world, type World } from "../../../tests/helpers/conditions-world.ts"
+import { moveFolder, startFolderMove } from "../../../tests/helpers/moved-folder.ts"
 import { main, refresh } from "../../board/board-refresh.ts"
 import { HOUR } from "../github/refresh-budget.ts"
 import { RunDeadline } from "../proc.ts"
-import { readSummary } from "./refresh-summary.ts"
+import { limitStateWait, StateUnavailable } from "../state-layout.ts"
+import { readSummary, sentUnits } from "./refresh-summary.ts"
 import { parseSummary } from "./refresh-summary.schema.ts"
 
 const iso = (at: number) => new Date(at).toISOString()
@@ -128,6 +131,19 @@ test("깨진 요약은 없는 것으로 읽는다", () => {
   assert.equal(parseSummary({ round: "a", at: "b", closed: 0, checked: 0, comparing: 0, confirm: "2" }), null)
 })
 
+test("작업 폴더를 옮기는 중이면 메인에 보낸 자료를 없다고 읽지 않고 오류로 알린다", async () => {
+  const f = fixture()
+  await within(f, world(), async () => {
+    startFolderMove(f.repo)
+    limitStateWait(50)
+    try {
+      assert.throws(() => sentUnits(f.repo), StateUnavailable)
+    } finally {
+      limitStateWait(30_000)
+    }
+  })
+})
+
 // ---- 사람이 부른 orch board refresh ----
 
 const manual = (f: ClaimFixture, w: World, terminal: string | null, args: string[] = []) => {
@@ -143,6 +159,21 @@ test("메인 세션과 터미널 핸들이 없는 셸은 회차를 부를 수 �
     assert.equal(got.code, 0, got.err)
     assert.ok(await summary(f, w))
   }
+})
+
+test("보드가 있는 저장소의 폴더가 메인 세션인지 확인하는 사이에 옮겨져도 회차를 끝내고 요약을 옮긴 폴더에 남긴다", async () => {
+  const f = fixture()
+  const w = world({ run: "run_main" })
+  let moved = false
+  w.onOrca = () => {
+    if (!moved) moveFolder(f.repo)
+    moved = true
+  }
+  const got = await manual(f, w, "term_main")
+  assert.equal(got.code, 0, got.out + got.err)
+  assert.equal(moved, true)
+  assert.ok(statSync(join(f.repo, ".foreman", "state", "refresh-summary.json")).isFile())
+  assert.ok(statSync(join(f.repo, ".orch")).isFile())
 })
 
 test("worker 이거나 worker 인지 확인하지 못한 터미널은 --not-main 을 줘도 회차를 시작하지 않는다", async () => {

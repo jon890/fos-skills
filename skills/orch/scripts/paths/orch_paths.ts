@@ -4,6 +4,7 @@
 //     orch_paths.ts [--repo DIR] [--ensure] NAME
 //     orch_paths.ts [--repo DIR] check
 //     orch_paths.ts [--repo DIR] layout [revert|enable]
+//     orch_paths.ts [--repo DIR] folder [try|revert|enable|scan <폴더>|ignore-session <pid>]
 //     NAME 은 lib/paths.ts 의 NAMES(overlay, config, specs, queue, hooks, bin 등)나 root, board, tmp 다. 절대경로 한 줄을 낸다. --repo 의 기본은 현재 디렉터리다.
 //     tmp 는 터미널마다 임시 폴더 하나를 낸다. ORCA_TERMINAL_HANDLE 이 있으면 같은 터미널의 호출은 늘 같은 폴더를 받고,
 //     없으면 호출할 때마다 새 폴더를 만든다. 폴더는 만든 사용자만 쓴다(0700). 같은 이름을 다른 사용자가 먼저 만들었거나
@@ -16,9 +17,10 @@
 //               옛 구조가 남아 있으면 만들지 않고 종료 코드 2 다. 빈 새 폴더에서 조용히 시작하지 않게 한다
 //     check     옛 구조가 남아 있으면 옮기는 명령을 알리고 종료 코드 2 다. 셸 스크립트가 시작할 때 부른다
 //     layout    상태 파일의 배치를 보고, 되돌리고, 자동 옮기기를 다시 켠다(state-layout-command.ts)
+//     folder    작업 폴더의 이름(.orch, .foreman)을 보고, 옮기고, 되돌린다(folder-command.ts). 답이 Promise 다
 //     옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts).
 //
-// 종료 코드: 0 냈다, 2 사용법 오류이거나 옛 구조가 남아 있다(check, --ensure), 3 도는 일이 있어 되돌리지 않았다(layout revert)
+// 종료 코드: 0 냈다, 2 사용법 오류이거나 옛 구조가 남아 있다(check, --ensure), 3 옮기거나 되돌리지 않았다(layout revert, folder)
 
 import { createHash } from "node:crypto"
 import { lstatSync, mkdirSync, mkdtempSync, statSync } from "node:fs"
@@ -36,7 +38,7 @@ import { LAYOUT_ACTIONS, stateLayout, type LayoutAction } from "./state-layout-c
 import { makeFolder } from "../lib/folder-place.ts"
 
 const CHOICES = ["root", "board", "check", "tmp", ...Object.keys(NAMES)]
-const USAGE = `사용법: orch_paths.ts [--repo DIR] [--ensure] {${CHOICES.join(",")},state/<이름>} | layout [${LAYOUT_ACTIONS.join("|")}]`
+const USAGE = `사용법: orch_paths.ts [--repo DIR] [--ensure] {${CHOICES.join(",")},state/<이름>} | layout [${LAYOUT_ACTIONS.join("|")}] | folder [try|revert|enable|scan <폴더>|ignore-session <pid>]`
 const STATE = /^state\/(?=.)/
 // 상태 폴더를 통째로 가리키던 옛 이름
 const OLD_STATE = new Set(["state", "state/", "heavy-slot", "hooks-state"])
@@ -73,7 +75,21 @@ function statePath(repo: string, name: string, make: boolean): string | null {
   })[0]
 }
 
-export function main(argv: string[]): number {
+// 이동 모듈은 이 말을 받았을 때만 읽는다. 셸이 자주 부르는 경로 조회를 늦추지 않으려는 것이다
+async function folder(repo: string, words: string[]): Promise<number> {
+  const { folderCommand } = await import("./folder-command.ts")
+  try {
+    const code = await folderCommand(repo, words, (line) => process.stdout.write(`${line}\n`))
+    if (code !== null) return code
+    process.stderr.write(`${USAGE}\north_paths: error: folder 뒤의 말이 틀렸다: ${words.join(" ")}\n다음: orch paths --help 로 옵션을 확인한다\n`)
+  } catch (e) {
+    if (!(e instanceof ConfigError)) throw e
+    process.stderr.write(`orch_paths: ${e.message.replace(/\s+/g, " ")}\n`)
+  }
+  return 2
+}
+
+export function main(argv: string[]): number | Promise<number> {
   let values: { repo?: string; ensure?: boolean; help?: boolean }
   let positionals: string[]
   try {
@@ -95,6 +111,7 @@ export function main(argv: string[]): number {
       return 2
     }
   }
+  if (positionals[0] === "folder" && !values.ensure) return folder(resolve(values.repo ?? "."), positionals.slice(1))
   if (positionals.length !== 1 || !(CHOICES.includes(positionals[0]) || STATE.test(positionals[0]))) {
     const given =
       positionals.length === 0
@@ -154,4 +171,4 @@ export function main(argv: string[]): number {
 }
 
 // 직접 실행할 때만 돈다. 테스트는 main 을 import 해 부른다
-if (import.meta.main) process.exitCode = main(process.argv.slice(2))
+if (import.meta.main) process.exitCode = await main(process.argv.slice(2))

@@ -93,15 +93,48 @@ export function readLive(path: string): string {
     try {
       return readFileSync(place, "utf8")
     } catch (error) {
-      if (!["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error
+      if (!gone(error)) throw error
     }
   }
-  return readFileSync(livePath(path), "utf8")
+  return readMoved(livePath(path))
 }
 
-// 대기 목록의 줄. 기다리는 사이 폴더를 옮겼으면 지시서와 다시 부를 인자의 경로가 옛 이름이다. 클라우드 기록에 든 사본에는 칸이 없을 수 있다
-export function liveWait<T extends { spec?: string | null; args?: string[]; cwd?: string }>(row: T): T {
-  return { ...row, ...(row.spec ? { spec: livePathOr(row.spec) } : {}), ...(row.args && row.cwd ? { args: liveArgs(row.args, row.cwd) } : {}) }
+// 폴더를 옮기면 옛 자리는 표지 파일이라 ENOTDIR, 되돌리면 새 자리가 없어 ENOENT 다
+const gone = (error: unknown): boolean => ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")
+
+// 방금 구한 경로의 파일을 읽는다. 다른 저장소가 그사이 폴더를 옮기면 있는 파일도 없다고 나오므로, 없으면 지금 자리를 다시 구해 달라졌을 때 다시 읽는다.
+// 지금 자리에도 없을 때만 그 오류를 던진다. 읽은 결과로 다른 기록을 지우거나 고치면 이 함수 대신 withFolderFile(lib/usage-mark.ts) 안에서 읽는다
+export function readMoved(path: string): string {
+  for (let at = path; ;) {
+    try {
+      return readFileSync(at, "utf8")
+    } catch (error) {
+      if (!gone(error)) throw error
+      const live = livePath(path)
+      if (live === at) throw error
+      at = live
+    }
+  }
+}
+
+// 방금 구한 경로에 파일이 있는지. readMoved 처럼 옮긴 자리까지 본다
+export function existsMoved(path: string): boolean {
+  for (let at = path; !existsSync(at);) {
+    const live = livePath(path)
+    if (live === at) return false
+    at = live
+  }
+  return true
+}
+
+// 대기 목록의 줄. 기다리는 사이 폴더를 옮겼으면 지시서, 다시 부를 인자, 등록한 루프의 작업 폴더가 옛 이름이다. 클라우드 기록에 든 사본에는 칸이 없을 수 있다
+export function liveWait<T extends { spec?: string | null; args?: string[]; cwd?: string; originRoot?: string }>(row: T): T {
+  return {
+    ...row,
+    ...(row.spec ? { spec: livePathOr(row.spec) } : {}),
+    ...(row.args && row.cwd ? { args: liveArgs(row.args, row.cwd) } : {}),
+    ...(row.originRoot ? { originRoot: livePathOr(row.originRoot) } : {}),
+  }
 }
 
 // 주 checkout 기준 상대 경로나 절대 경로로 적은 설정 값. 적은 꼴을 지킨다

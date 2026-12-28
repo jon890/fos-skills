@@ -3,9 +3,8 @@
 
 import { homedir } from "node:os"
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path"
-import { trackedPath, workFolder } from "../../scripts/lib/folder-place.ts"
+import { followsMove, trackedPath, workFolder } from "../../scripts/lib/folder-place.ts"
 import { repoIdOf } from "../../scripts/lib/multi-mac/session-repo.ts"
-import { OLD_FOLDER } from "../../scripts/lib/work-folder.ts"
 
 // 훅의 제한 시간 안에 끝나게, 작업 폴더를 옮기는 중이면 이만큼만 기다린다
 const FOLDER_WAIT_MS = 2_000
@@ -20,7 +19,8 @@ export function configOf(dir: string): { root: string; file: string } | null {
   const configured = process.env.ORCH_DIR
   const orch = configured ? resolve(root, expandHome(configured)) : null
   const rel = orch && relative(root, orch)
+  // 작업 폴더를 적은 값은 이동과 되돌리기를 따라간다.
   // 다른 저장소를 맡은 worker 의 ORCH_DIR 이 이 저장소의 설정을 바꾸지 않게 한다
-  const inside = rel !== null && rel !== OLD_FOLDER && rel !== ".." && !rel.startsWith("../") && !isAbsolute(rel)
+  const inside = rel !== null && !(orch !== null && dirname(orch) === root && followsMove(orch)) && rel !== ".." && !rel.startsWith("../") && !isAbsolute(rel)
   return { root, file: orch && inside ? join(orch, "config.json") : trackedPath(root, "config.json", workFolder(root, FOLDER_WAIT_MS)) }
 }

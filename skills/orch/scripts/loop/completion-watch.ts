@@ -58,7 +58,7 @@ import { handoffHold } from "../lib/distribution/handoff-hold.ts"
 import { dispatchRepo } from "../lib/coordinator/main-guard.ts"
 import { assignsMergeToHuman, branchesOf } from "../lib/spec/spec.ts"
 import { parseDoneSeen, type DoneSeen } from "./done-seen.schema.ts"
-import { readLive } from "../lib/folder-paths.ts"
+import { existsMoved, readLive } from "../lib/folder-paths.ts"
 import { StateUnavailable } from "../lib/folder-place.ts"
 
 type Json = Record<string, any>
@@ -299,7 +299,7 @@ export async function watchCompletions(repo: string, run: string, base: string, 
       if (v) {
         pr = { number: v.number, title: v.title, branch: v.headRefName, head: v.headRefOid, author: v.author?.login ?? null, draft: v.isDraft, url: v.url }
         prState = typeof v.state === "string" ? v.state : null
-        if (existsSync(boardPath(repo)) && typeof pr.branch === "string") linkBoardPr(repo, boardPath(repo), String(pr.number), pr.branch, prTaskRef(repo, String(pr.title ?? "")))
+        if (existsMoved(boardPath(repo)) && typeof pr.branch === "string") linkBoardPr(repo, boardPath(repo), String(pr.number), pr.branch, prTaskRef(repo, String(pr.title ?? "")))
       }
       if (!seen.events.includes(id)) {
         await fire(

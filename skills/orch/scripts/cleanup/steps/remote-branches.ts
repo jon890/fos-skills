@@ -421,7 +421,7 @@ async function sweepRemoteBranches(ctx: StepContext, state: StepState): Promise<
   const openBeforeDelete = apply && deletions.length ? openRefs(repo, true) : open
   if (typeof openBeforeDelete === "string") return skipped(openBeforeDelete)
   for (const entry of deletions) {
-    const unread = brokenOwnerReason(repo)
+    const unread = brokenOwnerReason(repo, { branch: entry.name })
     if (unread) log(`원격 브랜치 남김 ${entry.name}: ${unread}`)
     else if (openBeforeDelete.bases.has(entry.name) || openBeforeDelete.heads.has(entry.name)) log(`원격 브랜치 남김 ${entry.name}: 열린 PR 이 쓴다`)
     else removeRemote(repo, entry, apply, log)

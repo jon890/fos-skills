@@ -6,14 +6,19 @@ import { dirname, isAbsolute, join, relative } from "node:path"
 import { beforeEach, test } from "node:test"
 import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
 import { tempDir } from "../../../../modules/testkit/temp.ts"
+import { configOf } from "../../hooks/lib/repo-config.ts"
 import { boardPathIn } from "../../../../modules/work-board/path.ts"
-import { loadConfig, updateConfig, type Config } from "./config.ts"
+import { fakePs } from "../../tests/helpers/fake-ps.ts"
+import { relinkBoard } from "./board/board-relink.ts"
+import { handlerFile } from "./coordinator/events.ts"
+import { ConfigError, loadConfig, updateConfig, type Config } from "./config.ts"
+import { moveFolder } from "./layout/folder-move.ts"
 import { FOLDER_MARKER_TEXT, folderDoubt, folderState, makeFolder, visitOther, StateUnavailable, startFolder, trackedPath, usesWorkFolder, workFolder, worktreeFolder } from "./folder-place.ts"
 import { ensure, orchDir, pathOf, trackedFile } from "./paths.ts"
 import { withRun } from "./proc.ts"
 import { commonFile } from "./spec/common-document.ts"
 import { readState, writeState } from "./state-layout.ts"
-import { FOLDER_MARK, FOLDER_RECORD } from "./work-folder.ts"
+import { FOLDER_LAST, FOLDER_MARK, FOLDER_RECORD } from "./work-folder.ts"
 
 let git: MemoryGit
 let repo = ""
@@ -41,6 +46,13 @@ function track(...files: string[]): void {
 }
 
 const moved = () => put(`.foreman/${FOLDER_MARK}`)
+
+// 살아 있는 프로세스가 옮기는 중인 폴더. 쥔 프로세스가 죽었으면 다음 명령이 이어서 끝내므로(lib/layout/folder-move.spec.ts) 이 프로세스가 쥔 것으로 둔다
+function moving(side = ".orch"): void {
+  put(`${side}/${FOLDER_RECORD}`)
+  put(`${side}/store-gate/mover.lock/owner`, `${process.pid} ${Math.round(performance.timeOrigin)}-test`)
+}
+
 const marker = () => writeFileSync(join(repo, ".orch"), FOLDER_MARKER_TEXT)
 
 // 저장소의 파일과 내용. 메모리 git 이 만드는 .git 과 사용 표시를 두는 빈 폴더는 뺀다
@@ -133,7 +145,7 @@ test("빈 폴더와 .DS_Store 만으로는 막지 않는다", () => {
 
 for (const side of [".orch", ".foreman"]) {
   test(`${side} 에 이동 진행 기록이 있으면 한도까지 기다린 뒤 STATE-MOVING 으로 끝나고, 자동 삭제가 지우지 않을 이유를 낸다`, () => {
-    put(`${side}/${FOLDER_RECORD}`)
+    moving(side)
     inGit(() => {
       const before = files()
       assert.throws(() => workFolder(repo, 40), /^Error: STATE-MOVING .*folder-move\.json/)
@@ -145,7 +157,7 @@ for (const side of [".orch", ".foreman"]) {
 }
 
 test("기다리는 사이 이동이 끝나면 새 이름을 낸다", () => {
-  put(`.orch/${FOLDER_RECORD}`)
+  moving()
   const record = join(repo, ".orch", FOLDER_RECORD)
   const real = Atomics.wait
   let waits = 0
@@ -180,7 +192,7 @@ test("멈춘 이동은 한 프로세스에서 한 번만 한도까지 기다리�
   }
   try {
     inGit(() => {
-      put(`.orch/${FOLDER_RECORD}`)
+      moving()
       assert.ok(stuck(() => workFolder(repo, 40)) > 0)
       assert.equal(
         stuck(() => workFolder(repo, 40)),
@@ -195,7 +207,7 @@ test("멈춘 이동은 한 프로세스에서 한 번만 한도까지 기다리�
         )
       rmSync(record)
       assert.equal(workFolder(repo), ".orch")
-      put(`.orch/${FOLDER_RECORD}`)
+      moving()
       assert.ok(stuck(() => workFolder(repo, 40)) > 0, "새 이동은 기다린다")
       // 풀린 것을 보지 못한 사이 다음 이동이 시작됐다
       const later = new Date(Date.now() + 60_000)
@@ -214,7 +226,7 @@ test("다른 저장소를 훑을 때 폴더를 정하지 못한 곳은 기다리
       visitOther(repo, () => "봤다"),
       "봤다",
     )
-    put(`.orch/${FOLDER_RECORD}`)
+    moving()
     const started = Date.now()
     const { result, text } = captureStderr(() => [visitOther(repo, () => "봤다"), visitOther(repo, () => "봤다")])
     assert.deepEqual(result, [undefined, undefined])
@@ -311,6 +323,29 @@ test("ORCH_DIR 이 옮겨진 다른 저장소의 옛 폴더를 가리키면 빈 
   delete process.env.ORCH_DIR
 })
 
+test("되돌린 저장소의 .foreman 을 가리키던 ORCH_DIR 은 새 폴더를 만들지 않는다. 다른 저장소면 멈추고, 자기 저장소면 옛 위치를 따른다", () => {
+  const other = join(dirname(repo), "other")
+  mkdirSync(join(other, ".orch/store-gate"), { recursive: true })
+  mkdirSync(join(repo, ".orch/store-gate"), { recursive: true })
+  const fresh = join(other, ".foreman")
+  inGit(() => {
+    assert.equal(orchDir(repo, fresh), fresh, "되돌린 적이 없으면 적힌 대로 쓴다")
+    for (const at of [other, repo]) writeFileSync(join(at, ".orch", FOLDER_LAST), JSON.stringify({ at: "x", outcome: "reverted" }))
+    process.env.ORCH_DIR = fresh
+    for (const read of [() => orchDir(repo), () => readState(repo, () => {}), () => writeState(repo, () => {})])
+      assert.throws(read, /STATE-FOLDER ORCH_DIR 이 가리키는 .*\.foreman 는 .*\.orch 로 되돌려졌다/)
+    for (const dir of [".foreman", join(repo, ".foreman")]) {
+      process.env.ORCH_DIR = dir
+      assert.equal(orchDir(repo), join(repo, ".orch"))
+      assert.equal(configOf(repo)?.file, pathOf("config", repo), "훅도 명령과 같은 설정 파일을 읽는다")
+      writeState(repo, (state) => writeFileSync(state.at("loop.log"), "줄\n"))
+      assert.throws(() => makeFolder(join(repo, ".foreman/queue")), { code: "ENOENT" })
+    }
+  })
+  delete process.env.ORCH_DIR
+  assert.deepEqual([existsSync(fresh), existsSync(join(repo, ".foreman"))], [false, false])
+})
+
 test("기본 위치를 ORCH_DIR 로 적은 저장소도 폴더를 옮기면 함께 움직인다. 끝의 / 와 링크를 거친 경로도 같고, 다른 위치는 그대로다", () => {
   const link = join(dirname(repo), "link")
   symlinkSync(repo, link)
@@ -375,6 +410,94 @@ test("같은 추적 파일이 양쪽에 있으면 막고, 추적하지 않는 �
       (error: Error) => error.message.includes(join(repo, ".orch/overlay.md")) && error.message.includes(join(repo, ".foreman/overlay.md")),
     ),
   )
+})
+
+// 없는 파일을 가리키는 링크
+function dangling(rel: string): void {
+  mkdirSync(dirname(join(repo, rel)), { recursive: true })
+  symlinkSync("absent.json", join(repo, rel))
+}
+
+test("추적하는 .foreman 의 설정이 끊긴 링크면 옮기기 전, 옮긴 뒤, 되돌린 뒤 모두 설정 오류를 내고 기본 보드의 worker 줄을 바꾸지 않는다", () => {
+  const board = '{"items":[{"id":"a","title":"글","status":"doing","workers":[{"role":"impl","worktree":"wt","dispatch":"ctx_a","branch":"feat/a","pr":null,"status":"doing"}]}]}'
+  put(".orch/board.json", board)
+  dangling(".foreman/config.json")
+  put("a.txt", "코드")
+  track(".foreman/config.json", "a.txt")
+  put(".git/info/exclude", "/.orch/\n")
+  const refuse = () => ({ code: 1, stdout: "", stderr: "", timedOut: false as const })
+  const run = <T>(body: () => T): T => withRun((argv, opts) => (argv[0] === "git" ? git.run(argv.slice(1), opts) : fakePs(refuse)(argv, opts)), body)
+  const kept = (name: string, when: string) => {
+    run(() => {
+      assert.equal(pathOf("config", repo), join(repo, ".foreman/config.json"), when)
+      assert.throws(() => loadConfig(repo), ConfigError, when)
+      assert.throws(() => relinkBoard(repo, join(repo, "wt"), null, "ctx_a", "ctx_b"), ConfigError, when)
+    })
+    assert.equal(readFileSync(join(repo, name, "board.json"), "utf8"), board, when)
+  }
+  kept(".orch", "옮기기 전")
+  assert.equal(run(() => moveFolder(repo, { to: "new", waitMs: 50 })).kind, "done")
+  kept(".foreman", "옮긴 뒤")
+  assert.equal(run(() => moveFolder(repo, { to: "old", waitMs: 50 })).kind, "done")
+  kept(".orch", "되돌린 뒤")
+})
+
+for (const [name, here, there] of [
+  ["양쪽이 모두 끊긴 링크면", dangling, dangling],
+  ["지금 폴더에는 파일이, 다른 폴더에는 추적하는 끊긴 링크가 있으면", put, dangling],
+  ["지금 폴더에는 끊긴 링크가, 다른 폴더에는 추적하는 파일이 있으면", dangling, put],
+] as const)
+  test(`${name} 설정이 양쪽에 있는 것으로 보고 막는다`, () => {
+    put(".orch/board.json")
+    here(".orch/config.json")
+    there(".foreman/config.json")
+    inGit(() => assert.equal(trackedPath(repo, "config.json"), join(repo, ".orch/config.json"), "다른 폴더의 것을 추적하지 않으면 지금 폴더를 쓴다"))
+    track(".foreman/config.json")
+    inGit(() =>
+      assert.throws(
+        () => trackedPath(repo, "config.json"),
+        (error) => error instanceof StateUnavailable && /함께 있다/.test(error.message),
+      ),
+    )
+  })
+
+test("추적하는 hooks 가 폴더를 가리키는 링크면 거기서 찾고, 지금 폴더에도 hooks 가 있으면 지금 폴더를 쓴다", () => {
+  put(".orch/board.json")
+  put("shared/hooks/worker-start.ts", "")
+  mkdirSync(join(repo, ".foreman"))
+  symlinkSync("../shared/hooks", join(repo, ".foreman/hooks"))
+  track(".foreman/hooks")
+  inGit(() => assert.equal(pathOf("hooks", repo), join(repo, ".foreman/hooks")))
+  mkdirSync(join(repo, ".orch/hooks"))
+  inGit(() => assert.equal(pathOf("hooks", repo), join(repo, ".orch/hooks")))
+})
+
+test("추적하는 hooks 가 폴더를 가리키는 링크여도 거절 핸들러를 찾고, 같은 핸들러가 지금 폴더에도 있으면 막는다", () => {
+  put(".orch/board.json")
+  put("shared/hooks/before-launch.ts", "")
+  put("shared/hooks/sub/a.ts", "")
+  mkdirSync(join(repo, ".foreman"))
+  symlinkSync("../shared/hooks", join(repo, ".foreman/hooks"))
+  inGit(() => assert.equal(handlerFile("before-launch", repo), null, "추적하지 않는 링크는 다른 도구의 것이다"))
+  track(".foreman/hooks")
+  inGit(() => {
+    assert.equal(handlerFile("before-launch", repo), join(repo, ".foreman/hooks/before-launch.ts"))
+    assert.equal(trackedPath(repo, "hooks/sub"), join(repo, ".foreman/hooks/sub"))
+    assert.equal(handlerFile("worker-start", repo), null, "링크 안에도 없는 핸들러는 없다")
+  })
+  put(".orch/hooks/before-launch.ts", "")
+  inGit(() => assert.throws(() => handlerFile("before-launch", repo), StateUnavailable))
+})
+
+test("보통 폴더인 hooks 에서는 추적하는 핸들러만 다른 폴더에서 찾고, 추적하지 않는 파일은 지금 폴더의 것으로 본다", () => {
+  put(".orch/board.json")
+  put(".foreman/hooks/before-launch.ts", "")
+  track(".foreman/hooks/before-launch.ts")
+  put(".foreman/hooks/worker-start.ts", "")
+  inGit(() => {
+    assert.equal(handlerFile("before-launch", repo), join(repo, ".foreman/hooks/before-launch.ts"))
+    assert.equal(handlerFile("worker-start", repo), null)
+  })
 })
 
 // ---- 워크트리 ----

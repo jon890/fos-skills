@@ -30,20 +30,39 @@ import type { Config } from "../core/config.ts"
 import { chmodSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs"
 import { dirname, resolve } from "node:path"
 import { orchWord } from "./commands.ts"
-import { liveSetting } from "./folder-paths.ts"
+import { livePath, liveSetting } from "./folder-paths.ts"
 import { mainCheckout } from "./git.ts"
 import { ensure, pathOf } from "./paths.ts"
 import { shQuote } from "./py.ts"
 import { withFileLock, type LockOptions } from "../../../../modules/file-lock.ts"
-import { makeFolder } from "./folder-place.ts"
+import { makeFolder, rethrowUnavailable } from "./folder-place.ts"
 
-// 파일이나 링크가 있는지. 확인하지 못하면 있다고 보고, 까닭은 이어지는 읽기가 알린다
-function present(file: string): boolean {
+const missing = (error: unknown): boolean => ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")
+
+// 설정 파일의 글. 파일도 링크도 없으면 null 이다. 가리키는 파일이 없는 링크와 다른 읽기 실패는 던진다.
+// 없는 것으로 보면 기본값으로 바뀌어 클라우드가 꺼지거나 다른 보드를 쓴다.
+// 읽기와 링크 확인은 같은 자리에서 한다. 없으면 지금 자리를 다시 정하고, 자리가 달라졌거나 그사이 파일이 생겼으면 둘 다 다시 한다
+function configText(file: string): string | null {
+  for (let at = file; ;) {
+    try {
+      return readFileSync(at, "utf8")
+    } catch (error) {
+      if (!missing(error)) throw error
+      if (linked(at)) throw error
+      const live = livePath(file)
+      // 추적하는 설정은 옮기는 동안 없어졌다가 같은 자리로 돌아온다. livePath 가 이동을 기다렸을 수 있어 자리가 같아도 다시 본다
+      if (live === at && !linked(at)) return null
+      at = live
+    }
+  }
+}
+
+function linked(path: string): boolean {
   try {
-    lstatSync(file)
+    lstatSync(path)
     return true
-  } catch (e) {
-    return !["ENOENT", "ENOTDIR"].includes((e as NodeJS.ErrnoException).code ?? "")
+  } catch (error) {
+    return !missing(error)
   }
 }
 
@@ -51,11 +70,13 @@ function present(file: string): boolean {
 
 export function loadConfig(repo: string, opts: { file?: string } = {}): Config {
   const file = opts.file ? resolve(opts.file) : pathOf("config", repo)
-  if (!present(file)) return {}
   let parsed: unknown
   try {
-    parsed = JSON.parse(readFileSync(file, "utf8"))
+    const text = configText(file)
+    if (text === null) return {}
+    parsed = JSON.parse(text)
   } catch (e) {
+    rethrowUnavailable(e)
     throw new ConfigError(`설정 파일을 읽지 못했다: ${file}: ${(e as Error).message}`)
   }
   if (!isObject(parsed)) throw new ConfigError(`${file} 의 최상위는 객체여야 한다`)
@@ -102,10 +123,11 @@ function withLivePaths(repo: string, config: Record<string, unknown>): Record<st
 // 검사 없이 읽는다. 파일도 링크도 없으면 exists false, JSON 이 깨졌거나 읽지 못했으면 error 에 이유, 아니면 value 다.
 // loadConfig 는 검사하며 읽어 던지지만, 설정 문제를 모두 알리는 곳(orch doctor)은 검사표(core/config-schema.ts)로 따로 본다.
 export function readConfigFile(repo: string, file = pathOf("config", repo)): { file: string; exists: boolean; value?: unknown; error?: string } {
-  if (!present(file)) return { file, exists: false }
   try {
-    return { file, exists: true, value: JSON.parse(readFileSync(file, "utf8")) }
+    const text = configText(file)
+    return text === null ? { file, exists: false } : { file, exists: true, value: JSON.parse(text) }
   } catch (e) {
+    rethrowUnavailable(e)
     return { file, exists: true, error: (e as Error).message }
   }
 }

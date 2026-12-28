@@ -37,7 +37,7 @@ function sweepBranches(repo: string, args: Args, checkedOut: Set<string>, worker
           log(`건너뜀 브랜치 ${branch}: ${why}`)
           continue
         }
-        const unread = brokenOwnerReason(repo)
+        const unread = brokenOwnerReason(repo, { branch })
         if (unread) {
           log(`건너뜀 브랜치 ${branch}: ${unread}`)
           continue
@@ -72,7 +72,7 @@ function sweepBranches(repo: string, args: Args, checkedOut: Set<string>, worker
       plan.names.filter((name) => !longLivedReason(repo, name, args.base)),
     )
     // 그 브랜치를 쓸 worker 가 있는지 모르면 로컬과 원격을 모두 남긴다
-    const kept = open ?? brokenOwnerReason(repo)
+    const kept = open ?? brokenOwnerReason(repo, { branch })
     if (kept) {
       log(`건너뜀 브랜치 ${branch}: ${kept}`)
       continue

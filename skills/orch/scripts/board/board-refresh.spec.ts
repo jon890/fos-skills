@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { mock, test } from "node:test"
 import { gitRepo, run, tmp } from "../../tests/helpers/board-sync-world.ts"
+import { beforeRead, moveFolder, moveFolderBack } from "../../tests/helpers/moved-folder.ts"
 import { withProbe } from "../lib/distribution/multi-mac-policy.ts"
 import { withOutside } from "../lib/github/outside.ts"
 import { withRunAsync } from "../lib/proc.ts"
@@ -1130,6 +1131,31 @@ test("GitHub Enterprise 저장소의 새로 고침은 그 호스트로 조회하
   })
   assert.equal(done.code, 0, done.stderr)
   assert.ok(existsSync(join(tmp, "github", "refresh-" + GHE + ".json")), "호출 예약은 그 호스트의 장부에 적는다")
+})
+
+test("다른 저장소에 둔 보드를 읽기 직전에 그 저장소의 폴더를 옮기거나 되돌려도 회차를 마치고 보드를 그대로 둔다", async () => {
+  const text = readFileSync(withPr(), "utf8")
+  const shared = join(tmp, "shared")
+  mkdirSync(join(shared, ".git"), { recursive: true })
+  mkdirSync(join(shared, ".orch"))
+  writeFileSync(join(shared, ".orch/board.json"), text)
+  for (const [from, to, move] of [
+    [".orch", ".foreman", moveFolder],
+    [".foreman", ".orch", moveFolderBack],
+  ] as const) {
+    const file = join(shared, from, "board.json")
+    const done = await onOrigin("https://" + GHE + "/example/app.git", async () => {
+      const result = await beforeRead(
+        file,
+        () => move(shared),
+        () => refresh(tmp, file, false, true, Date.now() + 30000),
+      )
+      assert.equal(result.error, undefined)
+      assert.deepEqual(Object.keys(result.state!.results), [gheRepo + "#1"])
+    })
+    assert.equal(done.code, 0, done.stderr)
+    assert.equal(readFileSync(join(shared, to, "board.json"), "utf8"), text)
+  }
 })
 
 test("호출 한도를 끈 GitHub Enterprise 서버도 조회하고, github.com 의 같은 응답은 실패다", async () => {

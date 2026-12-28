@@ -1,6 +1,5 @@
 // 자동 실행과 수동 실행은 같은 저장 보드의 회차를 공유한다. 원격 쓰기는 둘이다. 설정 issues.auto_close 를 켠 저장소의 이슈 닫기(lib/board/issue-evidence.ts)와, 설정 issues.close_by_conditions 를 켜고 첫 답을 받은 저장소의 체크 넣기(lib/board/issue-check.ts)다.
 import { randomUUID } from "node:crypto"
-import { existsSync } from "node:fs"
 import { resolve } from "node:path"
 import { parseArgs } from "node:util"
 import { localIso } from "../../../../modules/work-board/ops.ts"
@@ -31,6 +30,7 @@ import { boardHelp } from "../lib/help/board.ts"
 import { RunDeadline, withRunDeadline } from "../lib/proc.ts"
 import { ownPrs } from "./board-activity.ts"
 import { audit, applyPlans, auditText, type AuditReader, type AuditReport } from "./board-audit.ts"
+import { existsMoved } from "../lib/folder-paths.ts"
 
 // 판정과 저장에 남겨 둘 시간과, GitHub 조회 뒤 외부 업무를 읽을 시간
 const JUDGE_MS = 5000
@@ -763,8 +763,8 @@ export async function main(argv: string[], auto = false): Promise<number> {
   }
   try {
     const cwd = resolve(values.repo ?? ".")
-    const file = boardPath(cwd)
-    if (!existsSync(file)) {
+    let file = boardPath(cwd)
+    if (!existsMoved(file)) {
       console.log("보드가 없어 건너뛴다")
       return 0
     }
@@ -772,6 +772,8 @@ export async function main(argv: string[], auto = false): Promise<number> {
     if (!auto && !values.show && !values["dry-run"]) {
       const code = await guardRound(boardRepo(cwd, file), values["not-main"])
       if (code) return code
+      // 확인하는 사이 보드가 있는 저장소의 작업 폴더를 옮겼을 수 있다
+      file = boardPath(cwd)
       // 확인이 느려도 회차는 30초를 온전히 쓴다
       start = Date.now()
     }

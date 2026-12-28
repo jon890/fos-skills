@@ -65,7 +65,7 @@ import { linkRequestIssue, requestOfItem } from "../coordinator/requests.ts"
 import { boardNoneOf, featureFolderOf } from "../spec/spec.ts"
 import { readSpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import { stateFile, type StateFile } from "../state-layout.ts"
-import { fileKey } from "../folder-paths.ts"
+import { existsMoved, fileKey } from "../folder-paths.ts"
 
 // failure 는 이슈 붙이기와 맡음이 GitHub 호출의 실패로 멈췄을 때의 실패 종류다. 띄우기가 다시 시도할지 정할 때 쓴다(lib/launch/launch-retry.ts)
 // refused 는 다른 쪽이 맡아 거절된 것이고, stopped 는 맡기 전에 끝나 기록을 바꾸지 않은 것이다
@@ -180,7 +180,7 @@ type BoardRead = { ok: true; items: Record<string, unknown>[] } | { ok: false; e
 // missingOk 가 거짓이면 보드 파일이 없는 것도 읽기 실패로 본다. 닫기는 파일이 사라진 보드를 빈 보드로 읽지 않는다
 function readBoardItems(repo: string, missingOk = true): BoardRead {
   const file = boardPath(repo)
-  if (!existsSync(file)) return missingOk ? { ok: true, items: [] } : { ok: false, error: `보드 파일이 없다: ${file}` }
+  if (!existsMoved(file)) return missingOk ? { ok: true, items: [] } : { ok: false, error: `보드 파일이 없다: ${file}` }
   try {
     return { ok: true, items: readBoard(file) }
   } catch (e) {
@@ -1104,7 +1104,7 @@ export async function prepareIssue(repo: string, input: LaunchInput): Promise<Pr
   if (typeof item?.id === "string") input = { ...input, item: item.id }
   if (item) input = { ...input, featureRepo: featureRepoOf(repo, item) }
   const cfg = issuesConfig(input.featureRepo)
-  const all = cfg.enabled && cfg.scope === "all" && !input.noBoard && existsSync(boardPath(repo))
+  const all = cfg.enabled && cfg.scope === "all" && !input.noBoard && existsMoved(boardPath(repo))
   const key =
     input.item ??
     ((input.taskRef?.length || (all && !input.ref)) && input.specFile

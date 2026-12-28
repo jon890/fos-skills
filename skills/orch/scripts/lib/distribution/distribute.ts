@@ -64,6 +64,7 @@ import { dropReservation, editLedger, endByHandoff, openCounts, openRow, openRow
 import type { EndReason, Ledger, LedgerRow } from "./handoff-ledger.schema.ts"
 import { activeHandoff, lockFile, noReplyDue, readNoticed, readRecord, readRecords, readSeen, recordedAtOf, SUMMARY_MAX, summaryProblem, writeRecord, type HandoffRecord } from "./handoff-records.ts"
 import { parseDistributeMemo, type DistributeMemo } from "./distribute.schema.ts"
+import { replayLock } from "../cloud/dispatch.ts"
 import { directivePublicText, ensureIssueForDistribution, featureRepoOf, repoKey } from "../board/issues.ts"
 import { dropLaunchWaitsOfItem, editLaunchWaits, launchWaits } from "../launch/launch-queue.ts"
 import { distributeSettings } from "../machine/machine-config.ts"
@@ -72,7 +73,7 @@ import { allowedPeers, judgeOrca, loadMachinePolicy, loadRepoConfig, orcaCall, r
 import type { RepoPeer } from "./repo-peers.schema.ts"
 import { jsonOf, saveText } from "../fs.ts"
 import { readSpecFrontmatter } from "../spec/spec-frontmatter.ts"
-import { ensure, orchDir } from "../paths.ts"
+import { orchDir } from "../paths.ts"
 import { stateFile } from "../state-layout.ts"
 import { matchedEntry, readPrivateWords, repoVisibility } from "../private-words.ts"
 import { acquireQueueLock, releaseQueueLock } from "../queue/queue-lock.ts"
@@ -650,7 +651,7 @@ async function distributeWaiting(env: Env, plan: Extract<Plan, { state: "on" }>,
   const repo = env.repo
   if (launchWaits(repo).length === 0) return
   // 대기 목록 재시도와 같은 잠금이다. 판단부터 대기 항목 삭제까지 쥐어, launch-queue 단계가 같은 항목을 동시에 띄우지 않는다
-  const lock = join(ensure("queue", repo), "launch-wait-replay.lock")
+  const lock = replayLock(repo)
   const token = acquireQueueLock(lock)
   if (!token) return
   try {

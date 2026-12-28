@@ -1,5 +1,5 @@
 // 보드와 근거, worker·PR 을 읽어 자동 진행 여부를 확인한다. 확인만으로 상태를 쓰지 않는다.
-import { existsSync, readFileSync, statSync } from "node:fs"
+import { readFileSync, statSync } from "node:fs"
 import { homedir } from "node:os"
 import { isAbsolute, join } from "node:path"
 import { hideEventTag, parseEventTag, stageTag } from "../../../../../extensions/work-board/hooks/event-tags.js"
@@ -21,6 +21,7 @@ import { openRows, worktreeOf } from "../../core/movement.ts"
 import { confirmProblem } from "../spec/spec-confirm.ts"
 import { appendStepLaunch, stepLaunches } from "./step-launches.ts"
 import { workerRows, worktreePaths } from "../worker/workers.ts"
+import { existsMoved } from "../folder-paths.ts"
 
 export type PendingStep = { number: number; mark: "auto" | "ask" | "wait" | null; condition: string | null; text: string; key: string; body: string }
 
@@ -123,7 +124,7 @@ export function checkAdvance(
   const autoAdvance = autoAdvanceOf(loadConfig(repo))
   const file = boardPath(repo, opts.board)
   let items: Record<string, unknown>[] = []
-  if (existsSync(file)) {
+  if (existsMoved(file)) {
     try {
       items = readBoard(file)
     } catch (e) {
@@ -172,7 +173,7 @@ export function checkAdvance(
 export function recordStepLaunch(repo: string, item: string, dispatch: string, branch: string | null, number: number | null): boolean {
   if (number === null) return false
   const file = boardPath(repo)
-  if (!existsSync(file)) return false
+  if (!existsMoved(file)) return false
   const found = readBoard(file).find((row) => row.id === item)
   const step = found ? firstPendingStep(file, found) : null
   if (step?.mark !== "auto" || step.number !== number) return false

@@ -8,6 +8,7 @@ import { boardWorkerRows } from "../../core/board-workers.ts"
 import { boardPath } from "../board/board-file.ts"
 import { readBoard } from "../board/board.ts"
 import { finished, handoffDir, readRecords } from "./handoff-records.ts"
+import { existsMoved } from "../folder-paths.ts"
 import { rethrowUnavailable } from "../folder-place.ts"
 
 export type Hold = { item: string; handoff: string }
@@ -18,7 +19,7 @@ export function handoffHold(repo: string, where: { item?: string | null; worktre
   if (!handoffDir(repo).read(existsSync)) return null
   try {
     const active = readRecords(repo).filter((record) => !finished(record))
-    if (active.length === 0 || !existsSync(boardPath(repo))) return null
+    if (active.length === 0 || !existsMoved(boardPath(repo))) return null
     const items = readBoard(boardPath(repo)) as Array<Record<string, unknown>>
     const item =
       itemById(items, where.item) ??

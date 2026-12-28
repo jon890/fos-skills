@@ -22,6 +22,7 @@ import { loadConfig } from "../config.ts"
 import { reclaim } from "../coordinator/events.ts"
 import { isLoopProcess } from "../coordinator/loop.ts"
 import { mainCheckout } from "../git.ts"
+import type { SessionMark } from "../machine/session-version.schema.ts"
 import { readSessionMark } from "../machine/session-version.ts"
 import { holderAlive, LEFTOVER, modifiedAt } from "../owner-lock.ts"
 import { orchDir } from "../paths.ts"
@@ -95,8 +96,17 @@ function sessionKind(command: string): "agent" | "wrapper" | null {
   return script !== undefined && (AGENT.test(basename(script)) || /@(?:anthropic-ai\/claude-code|openai\/codex)\//.test(script)) ? "wrapper" : null
 }
 
-// 두 배치를 모르는 버전을 쓰거나 버전을 확인하지 못한 세션
-export function oldSessions(table: Process[]): Session[] {
+const oldLayout = (mark: SessionMark): string | null =>
+  olderThan(mark.hook, AWARE_VERSION) ? `훅이 ${mark.hook} 이다` : olderThan(mark.orch, AWARE_VERSION) ? `orch 가 ${mark.orch ?? "알 수 없는 버전"} 이다` : null
+
+// 표시가 이 프로세스의 것이 아니거나 없는 까닭. pid 를 물려받은 다른 프로세스의 표시일 수 있다
+export function markProblem(one: Process, mark: SessionMark | null): string | null {
+  if (mark === null) return "버전 표시가 없다"
+  return one.started === null || one.started > Date.parse(mark.marked_at) ? "버전 표시가 이 프로세스의 것이 아니다" : null
+}
+
+// 두 배치를 모르는 버전을 쓰거나 버전을 확인하지 못한 세션. 작업 폴더의 이동(lib/layout/folder-check.ts)은 oldness 를 바꿔 준다
+export function oldSessions(table: Process[], oldness: (mark: SessionMark) => string | null = oldLayout): Session[] {
   const byPid = new Map(table.map((one) => [one.pid, one]))
   const kinds = new Map(table.map((one) => [one.pid, sessionKind(one.command)]))
   const wrapped = new Set(table.filter((one) => kinds.get(one.pid)).map((one) => one.ppid))
@@ -104,16 +114,7 @@ export function oldSessions(table: Process[]): Session[] {
     const kind = kinds.get(one.pid)
     if (!kind || (kind === "wrapper" && wrapped.has(one.pid)) || asksHookTrust(one, byPid)) return []
     const mark = readSessionMark(one.pid)
-    const why =
-      mark === null
-        ? "버전 표시가 없다"
-        : one.started === null || one.started > Date.parse(mark.marked_at)
-          ? "버전 표시가 이 프로세스의 것이 아니다"
-          : olderThan(mark.hook, AWARE_VERSION)
-            ? `훅이 ${mark.hook} 이다`
-            : olderThan(mark.orch, AWARE_VERSION)
-              ? `orch 가 ${mark.orch ?? "알 수 없는 버전"} 이다`
-              : null
+    const why = markProblem(one, mark) ?? oldness(mark!)
     return why === null ? [] : [{ pid: one.pid, command: one.command, why }]
   })
 }
@@ -180,8 +181,8 @@ function heldLock(state: StateSection): string | null {
   return null
 }
 
-// 이 저장소의 머지 큐, 마무리와 오래 쥐는 잠금. 옮기기와 되돌리기가 함께 본다
-function busy(place: Place, table: Process[]): string | null {
+// 이 저장소의 머지 큐, 마무리와 오래 쥐는 잠금. 옮기기와 되돌리기, 작업 폴더의 이동이 함께 본다
+export function busy(place: Place, table: Process[]): string | null {
   const main = mainCheckout(place.repo)
   const queue = table.find((one) => {
     if (!isQueueCommand(one.command)) return false
@@ -283,6 +284,16 @@ export function moveWhenIdle(place: Place, options: RunMove, look: () => Process
   }
   const early = why()
   if (early !== null) return { kind: "deferred", reason: early }
+  return withIdleLocks(place, (lost) =>
+    moveState(rootOf(place), {
+      ...options,
+      recheck: () => inMoverSection(rootOf(place), options.to === "new" ? "old" : "new", () => lost() ?? why()),
+    }),
+  )
+}
+
+// 네 잠금을 차례로 한 번씩 잡고 work 를 한다. 하나라도 못 잡으면 잡은 것을 놓고 이유를 낸다. lost 는 잡은 잠금을 잃었는지 다시 본다
+export function withIdleLocks<T>(place: Place, work: (lost: () => string | null) => T): T | { kind: "deferred"; reason: string } {
   const locks: Lock[] = []
   const takes: [string, () => Lock | null][] = [
     ["다른 세션이 상주 루프를 넘겨받는 중이다", () => takePidLock(place, "takeover.lock", holderAlive)],
@@ -296,13 +307,9 @@ export function moveWhenIdle(place: Place, options: RunMove, look: () => Process
       if (lock === null) return { kind: "deferred", reason }
       locks.push(lock)
     }
-    return moveState(rootOf(place), {
-      ...options,
-      recheck: () =>
-        inMoverSection(rootOf(place), options.to === "new" ? "old" : "new", () => {
-          const lost = locks.find((lock) => !lock.owned())
-          return lost ? `${lost.name} 을 다른 프로세스가 가져갔다` : why()
-        }),
+    return work(() => {
+      const lost = locks.find((lock) => !lock.owned())
+      return lost ? `${lost.name} 을 다른 프로세스가 가져갔다` : null
     })
   } finally {
     for (const lock of locks.toReversed()) lock.release()

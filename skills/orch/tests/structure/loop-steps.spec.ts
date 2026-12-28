@@ -55,6 +55,7 @@ test("lifecycle 은 공통 파일만, 단계 파일은 lifecycle 을 import 하�
       .sort(),
     [
       ...COMMON.map((name) => `./steps/${name}`),
+      "./folder-move-tick.ts",
       "./model-watch.ts",
       "./plugin-auto-update.ts",
       "./plugin-hook-trust.ts",

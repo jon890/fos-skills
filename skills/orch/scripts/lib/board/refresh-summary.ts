@@ -1,4 +1,5 @@
 // 회차와 대조 답이 끝날 때 결과를 요약 파일에 쓴다(docs/features/board/board-refresh/design.md 의 「단축키」).
+import { rethrowUnavailable } from "../folder-place.ts"
 import { jsonOf, saveText } from "../fs.ts"
 import { stateFile } from "../state-layout.ts"
 import { isStuck, prCount, readCompare, waiting } from "./issue-compare.ts"
@@ -10,11 +11,12 @@ import { parseSummary, type RefreshSummary } from "./refresh-summary.schema.ts"
 const file = (repo: string) => stateFile(repo, "refresh-summary.json")
 export const readSummary = (repo: string): RefreshSummary | null => parseSummary(jsonOf(file(repo)))
 
-// 메인 세션에 보낸 자료. 기록이 깨졌으면 빈 목록이고, 그 이유는 회차가 목록의 오류로 남긴다
+// 메인 세션에 보낸 자료. 기록이 깨졌으면 빈 목록이고, 그 이유는 회차가 목록의 오류로 남긴다. 작업 폴더를 정하지 못했으면 던진다
 export function sentUnits(repo: string): Unit[] {
   try {
     return readCompare(repo).units
-  } catch {
+  } catch (error) {
+    rethrowUnavailable(error)
     return []
   }
 }

@@ -26,8 +26,10 @@ import {
 import { reserveWorker } from "../../lib/machine/machine-capacity.ts"
 import { withRun, withRunAsync, type RunOptions, type RunResult, type Runner } from "../../lib/proc.ts"
 import { acquireQueueLock, releaseQueueLock } from "../../lib/queue/queue-lock.ts"
+import { limitStateWait, StateUnavailable, stateWaitMs } from "../../lib/folder-place.ts"
+import { FOLDER_LAST } from "../../lib/work-folder.ts"
 import { LIMIT_RECHECK_MS, RETRY_DELAYS_MS, retryLine, type LaunchRetry } from "../../lib/launch/launch-retry.ts"
-import { earlierWaiter, publishWaiting, TURN_BUSY_MS, TURN_IDLE_MS } from "../../lib/machine/launch-turn.ts"
+import { earlierWaiter, publishWaiting, TURN_BUSY_MS, TURN_IDLE_MS, waitingRepositories } from "../../lib/machine/launch-turn.ts"
 import { identity } from "../../lib/process.ts"
 import { replayLock } from "../../lib/cloud/dispatch.ts"
 import { baseArg, checkLaunchQueue, coordinatorFor, exitText, failureText, noPrArg, retryLaunchWaits, startCallWorktree } from "./launch-queue.ts"
@@ -40,6 +42,7 @@ import { readLaunch, recordLaunch } from "../../lib/launch/launched.ts"
 import { launchInProcess } from "../../../tests/helpers/launch-worker-inproc.ts"
 import { inProcess } from "../../../tests/helpers/in-process.ts"
 import { loopCall, QUIET_DISK } from "../../../tests/helpers/loop-inproc.ts"
+import { beforeRead, moveFolder, moveFolderBack, moveWhenIdle, startFolderMove } from "../../../tests/helpers/moved-folder.ts"
 import { unknownFlag } from "../../../tests/helpers/orca-flags.ts"
 import { inprocAsyncRunner } from "../../../tests/fixtures/orch-script-inproc.ts"
 import { main as orch } from "../../../bin/orch.ts"
@@ -2692,6 +2695,110 @@ test("다른 저장소의 루프가 사용자 지정 작업 폴더의 대기를 
   process.env.ORCH_DIR = custom
   assert.deepEqual(launchWaits(other), [])
 })
+
+test("대기를 둔 다른 저장소의 작업 폴더를 옮겨도 루프가 옮긴 폴더에서 찾아 띄우고, 옮기는 중이면 기다리지 않고 다음 틱에 본다", async () => {
+  const shared = join(dirname(other), "shared")
+  mkdirSync(join(shared, ".git"), { recursive: true })
+  mkdirSync(join(shared, ".orch"))
+  process.env.ORCH_DIR = join(shared, ".orch")
+  await registerUncovered(other, "shared")
+  delete process.env.ORCH_DIR
+  process.env.ORCH_CAPACITY_FORCE = "open"
+  const record = startFolderMove(shared)
+  const before = performance.now()
+  assert.deepEqual((await coveredTick()).launches, [])
+  assert.ok(performance.now() - before < 10_000, "이동이 끝나기를 기다리지 않는다")
+  rmSync(dirname(record), { recursive: true })
+  moveFolder(shared)
+  const { launches } = await coveredTick({
+    launch: async (name) => {
+      assert.equal(process.env.ORCH_DIR, join(shared, ".foreman"))
+      return started(name)
+    },
+  })
+  assert.deepEqual(launches, ["shared"])
+  assert.ok(statSync(join(shared, ".orch")).isFile())
+})
+
+// 다른 저장소의 폴더를 ORCH_DIR 로 함께 쓰는 루프가 재시도 잠금을 쥔 사이 그 폴더의 되돌리기가 멈춘 상황이다. 되돌린 뒤 이 루프는 옛 경로를 가리켜 대기 처리를 시작하지 못한다
+test("되돌리기가 멈춰 재시도 잠금을 풀지 못한 루프는 다음 회차에 지금 폴더에서 그 잠금을 풀고, 쥐고 있는 잠금은 두 번째 루프에 넘기지 않는다", async () => {
+  const shared = join(dirname(other), "shared")
+  mkdirSync(join(shared, ".git"), { recursive: true })
+  mkdirSync(join(shared, ".orch"))
+  moveFolder(shared)
+  process.env.ORCH_DIR = join(shared, ".foreman")
+  await registerUncovered(other, "shared")
+  const lock = replayLock(repo)
+  const token = acquireQueueLock(lock)
+  assert.ok(token)
+
+  const record = startFolderMove(shared, ".foreman")
+  const wait = stateWaitMs()
+  limitStateWait(40)
+  try {
+    assert.throws(() => releaseQueueLock(lock, token), StateUnavailable)
+  } finally {
+    limitStateWait(wait)
+  }
+  // 아직 옮기는 중인 회차는 30초를 다시 기다리지 않고 잠금을 남겨 둔다
+  delete process.env.ORCH_DIR
+  const before = performance.now()
+  assert.deepEqual((await coveredTick()).launches, [])
+  process.env.ORCH_DIR = join(shared, ".foreman")
+  assert.ok(performance.now() - before < 10_000, "이동이 끝나기를 기다리지 않는다")
+  assert.equal(readFileSync(join(shared, ".foreman/queue/launch-wait-replay.lock"), "utf8"), token)
+
+  rmSync(record)
+  rmSync(join(dirname(record), "mover.lock"), { recursive: true })
+  moveFolderBack(shared)
+  writeFileSync(join(shared, ".orch", FOLDER_LAST), JSON.stringify({ at: "x", outcome: "reverted" }))
+  const left = join(shared, ".orch/queue/launch-wait-replay.lock")
+  assert.equal(readFileSync(left, "utf8"), token, "되돌린 폴더에 잠금이 남았다")
+  await assert.rejects(coveredTick(), /STATE-FOLDER ORCH_DIR/)
+  assert.equal(existsSync(left), false, "다음 회차가 지금 폴더에서 잠금을 푼다")
+
+  // 푼 뒤 다른 루프가 쥔 잠금은 다음 회차도 지우지 않는다. 쥐고 있는 동안 두 번째 루프는 시작하지 않는다
+  process.env.ORCH_DIR = join(shared, ".orch")
+  const held = acquireQueueLock(replayLock(repo))
+  assert.ok(held)
+  process.env.ORCH_DIR = join(shared, ".foreman")
+  await assert.rejects(coveredTick(), /STATE-FOLDER ORCH_DIR/)
+  assert.equal(readFileSync(left, "utf8"), held)
+  delete process.env.ORCH_DIR
+  process.env.ORCH_CAPACITY_FORCE = "open"
+  const launch = async (name: string) => started(name)
+  assert.deepEqual((await coveredTick({ launch })).launches, [])
+  process.env.ORCH_DIR = join(shared, ".orch")
+  releaseQueueLock(replayLock(repo), held)
+  delete process.env.ORCH_DIR
+  assert.deepEqual((await coveredTick({ launch })).launches, ["shared"])
+})
+
+for (const [name, from, to, move, back] of [
+  ["옮겨져도", ".orch", ".foreman", moveFolder, moveFolderBack],
+  ["되돌려져도", ".foreman", ".orch", moveFolderBack, moveFolder],
+] as const) {
+  test(`다른 저장소의 대기 목록을 읽기 직전에 그 폴더가 ${name} 등록부의 발견 기록을 지우지 않고 다음 틱에 한 번 띄운다`, async () => {
+    await registerUncovered(other, "away")
+    if (from === ".foreman") moveFolder(other)
+    const file = join(other, from, "queue/launch-wait.json")
+    // 한 틱이 목록을 여러 번 읽고 그중 하나의 결과로 등록부를 고친다. 어느 읽기와 겹쳐도 같아야 한다
+    for (const nth of [1, 2, 3, 4]) {
+      let moved = false
+      const act = () => void (moved = moveWhenIdle(other, move))
+      await beforeRead(file, act, () => coveredTick(), nth)
+      assert.equal(waitingRepositories().length, 1, `${nth}번째 읽기`)
+      if (moved) back(other)
+    }
+    move(other)
+    assert.equal(JSON.parse(readFileSync(join(other, to, "queue/launch-wait.json"), "utf8")).length, 1)
+    process.env.ORCH_CAPACITY_FORCE = "open"
+    const launch = async (one: string) => started(one)
+    assert.deepEqual((await coveredTick({ launch })).launches, ["away"])
+    assert.deepEqual((await coveredTick({ launch })).launches, [])
+    assert.deepEqual(waitingRepositories(), [])
+  })
+}
 
 test("등록한 Run 의 루프와 새 담당 루프가 같은 대기를 보아도 한 번만 띄운다", async () => {
   await registerUncovered(other, "away")

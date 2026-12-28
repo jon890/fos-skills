@@ -224,6 +224,8 @@
 | `~/.cache/orch/disk-notice.json` | 디스크 알림을 보낸 시각과 컨테이너 디스크 회수 상태를 머신 공용으로 기록한다. | [`disk-notice.schema.ts`](../skills/orch/scripts/loop/steps/disk-notice.schema.ts) |
 | `~/.cache/orch/distribute/ledger.json` | 이 맥이 다른 인스턴스로 넘겨 두고 끝나지 않은 기능을 적어 인스턴스마다의 상한을 모든 저장소가 함께 센다. | [`handoff-ledger.schema.ts`](../skills/orch/scripts/lib/distribution/handoff-ledger.schema.ts) |
 | `~/.cache/orch/distribute/lock` | 넘김 장부를 한 번에 한 프로세스만 고치게 하는 잠금이다. | [`handoff-ledger-lock.schema.ts`](../skills/orch/scripts/lib/distribution/handoff-ledger-lock.schema.ts) |
+| `~/.cache/orch/folder-ignored-sessions.json` | 작업 폴더를 옮길 때 옛 버전으로 세지 않기로 한 세션의 pid 와 시작 시각을 적는다. | [`folder-ignored.schema.ts`](../skills/orch/scripts/lib/layout/folder-ignored.schema.ts) |
+| `~/.cache/orch/folder-repos.json` | Orca 에 등록하지 않았어도 작업 폴더를 옮길 저장소의 주 checkout 경로를 적는다. | [`folder-repos.schema.ts`](../skills/orch/scripts/lib/layout/folder-repos.schema.ts) |
 | `~/.cache/orch/github/budget-headers.json` | 실제 조회의 응답 헤더로 읽은 남은 GitHub 한도를 이 머신의 orch 프로세스가 5분 동안 나눠 쓰게 한다. | [`gh-budget-headers.schema.ts`](../skills/orch/scripts/lib/github/gh-budget-headers.schema.ts) |
 | `~/.cache/orch/github/budget.json` | `gh api rate_limit` 로 읽은 남은 GitHub 한도를 이 머신의 orch 프로세스가 1분 동안 나눠 쓰게 한다. | [`gh-budget.schema.ts`](../skills/orch/scripts/lib/github/gh-budget.schema.ts) |
 | `~/.cache/orch/github/counters.json` | GitHub 응답 헤더로 배운 한도 카운터마다의 사용 수와, 어느 조회가 어느 카운터에 드는지와, 몫을 남기려고 쉬게 한 조회에 알려 준 시각을 적어 이 머신의 orch 프로세스가 함께 쓴다. | [`gh-counters.schema.ts`](../skills/orch/scripts/lib/github/gh-counters.schema.ts) |
@@ -249,7 +251,7 @@
 | `~/.cache/orch/send-hook-cache.json` | worker 터미널 send 훅이 worker 가 아니라고 정한 에이전트 터미널과 그 시각이다. | [`send-hook-cache.schema.ts`](../skills/orch/scripts/lib/worker/send-hook-cache.schema.ts) |
 | `~/.cache/orch/session-reclaim.json` | 사라진 orch 워크트리의 대화 기록 회수를 마지막으로 끝낸 시각을 기록 폴더와 `ORCH_DIR` 마다 적어, 조건이 같은 루프끼리 하루 한 번만 훑게 한다. | [`session-reclaim.schema.ts`](../skills/orch/scripts/loop/steps/session-reclaim.schema.ts) |
 | `~/.cache/orch/session-reclaim.lock` | 사라진 orch 워크트리의 대화 기록을 지우는 루프를 머신에 하나로 두는 잠금이다. | [`session-reclaim-lock.schema.ts`](../skills/orch/scripts/loop/steps/session-reclaim-lock.schema.ts) |
-| `~/.cache/orch/session-versions/<pid>.json` | 도는 세션이 쓰는 플러그인 버전이다. | [`session-version.schema.ts`](../skills/orch/scripts/lib/machine/session-version.schema.ts) |
+| `~/.cache/orch/session-versions/<pid>.json` | 도는 세션과 상주 루프가 쓰는 플러그인 버전과, 작업 폴더의 이동을 아는지다. | [`session-version.schema.ts`](../skills/orch/scripts/lib/machine/session-version.schema.ts) |
 | `~/.cache/orch/step-ready.json` | 다음 단계라고 이미 알린 보드 단계를 보드마다 적어 같은 단계를 한 번만 알리게 한다. | [`step-ready.schema.ts`](../skills/orch/scripts/lib/advance/step-ready.schema.ts) |
 | `~/.cache/orch/wait-events.json` | 사건 대기 줄의 확인이 실패했다고 이미 알린 것을 보드마다 적어 같은 줄의 같은 실패를 한 번만 알리게 한다. | [`wait-events.schema.ts`](../skills/orch/scripts/lib/advance/wait-events.schema.ts) |
 | `~/.cache/orch/work-mode.json` | 출근 모드를 켠 시각, 꺼질 시각, 켠 저장소를 적고 모든 저장소의 루프와 띄우기가 읽는다. | [`work-mode.schema.ts`](../skills/orch/scripts/lib/machine/work-mode.schema.ts) |
@@ -280,11 +282,16 @@
 | `queue/launch-wait.json#waitBoard` | 대기 목록의 항목이 보드에 올린 작업과 바꾼 칸을 적어, 시작하지 않고 끝나면 그 일만 되돌리게 한다. | [`wait-board.schema.ts`](../skills/orch/scripts/lib/cloud/wait-board.schema.ts) |
 | `queue/open-pr-starts.json` | 열린 PR 상한에서 자리를 받았지만 아직 띄운 기록을 남기지 않은 새 작업을 적는다. | [`open-pr-starts.schema.ts`](../skills/orch/scripts/lib/launch/open-pr-starts.schema.ts) |
 | `state` | 상태 파일을 옮긴 저장소의 표지로, 옛 버전이 같은 자리에 폴더를 다시 만들지 못하게 막는다. | [`state-marker.schema.ts`](../skills/orch/scripts/lib/state-marker.schema.ts) |
-| `store-gate/<pid>-<시작 시각>-<무작위>` | 상태를 쓰거나 읽는 명령이 도는 동안 상태를 옮기지 못하게 하는 사용 표시다. | [`state-section-mark.schema.ts`](../skills/orch/scripts/lib/state-section-mark.schema.ts) |
+| `store-gate/<pid>-<시작 시각>-<무작위>` | 상태, 보드, 대기 목록을 쓰는 명령이 도는 동안 상태나 작업 폴더를 옮기지 못하게 하는 사용 표시다. | [`state-section-mark.schema.ts`](../skills/orch/scripts/lib/state-section-mark.schema.ts) |
+| `store-gate/folder-ask.json` | 작업 폴더를 옮기거나 되돌려 달라고 상주 루프에 맡긴 일과, 아직 하지 못한 이유를 적는다. | [`folder-ask.schema.ts`](../skills/orch/scripts/lib/layout/folder-ask.schema.ts) |
+| `store-gate/folder-hold.json` | 작업 폴더를 되돌린 뒤 이 저장소를 스스로 옮기지 않게 보류한 시각을 적는다. | [`folder-hold.schema.ts`](../skills/orch/scripts/lib/layout/folder-hold.schema.ts) |
+| `store-gate/folder-last.json` | 작업 폴더의 이름을 바꾸거나 되돌린 마지막 결과를 적고, 상주 루프가 알렸는지 표시한다. | [`folder-last.schema.ts`](../skills/orch/scripts/lib/layout/folder-last.schema.ts) |
+| `store-gate/folder-move.json` | 작업 폴더의 이름을 바꾸거나 되돌리는 일의 진행을 적어, 도중에 죽어도 다음 명령이 이어서 끝내거나 물러나게 한다. | [`folder-move.schema.ts`](../skills/orch/scripts/lib/layout/folder-move.schema.ts) |
 | `store-gate/hold.json` | 상태를 되돌린 뒤 자동 옮기기를 끈 시각과 이유를 적는다. | [`state-move-hold.schema.ts`](../skills/orch/scripts/lib/state-move-hold.schema.ts) |
 | `store-gate/last.json` | 상태를 옮기거나 되돌린 마지막 결과와, 옮기지 못하고 있는 이유를 적는다. | [`state-move-last.schema.ts`](../skills/orch/scripts/lib/state-move-last.schema.ts) |
 | `store-gate/move.json` | 상태를 옮기거나 되돌리는 일의 진행을 적어, 도중에 죽어도 다음 프로세스가 이어서 끝내게 한다. | [`state-move.schema.ts`](../skills/orch/scripts/lib/state-move.schema.ts) |
-| `store-gate/mover.lock` | 상태를 옮기는 프로세스가 하나만 돌게 하는 잠금이다. | [`state-mover-lock.schema.ts`](../skills/orch/scripts/lib/state-mover-lock.schema.ts) |
+| `store-gate/mover.lock` | 상태나 작업 폴더를 옮기는 프로세스가 하나만 돌게 하는 잠금이다. | [`state-mover-lock.schema.ts`](../skills/orch/scripts/lib/state-mover-lock.schema.ts) |
+| `store-gate/root.json` | 작업 폴더를 `.foreman` 으로 옮긴 저장소라는 이동 표시이고, 없으면 `.foreman` 을 다른 도구의 폴더로 본다. | [`folder-mark.schema.ts`](../skills/orch/scripts/lib/layout/folder-mark.schema.ts) |
 | `store/unknown/` | 상태를 옮길 때 orch 가 모르던 이름, 받을 Run 을 모르는 옛 알림, 그사이 옛 버전이 다시 만든 파일을 그대로 둔다. | [`state-unknown.schema.ts`](../skills/orch/scripts/lib/state-unknown.schema.ts) |
 | `study/<slug>.md` | 사용자가 나중에 공부하거나 글로 쓸 후보 하나를 상태와 함께 적는다. | [`study.schema.ts`](../skills/orch/scripts/lib/records/study.schema.ts) |
 | `~/.config/orch/config.json` | 이 맥 하나의 검사와 worker 상한, 사람 없는 인스턴스 여부, 클라우드 세션, 기능 분배, 출근 모드를 정하는 머신 설정이다. | [`machine-config.schema.ts`](../skills/orch/scripts/lib/machine/machine-config.schema.ts) |

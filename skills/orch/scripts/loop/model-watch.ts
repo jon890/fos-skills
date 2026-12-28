@@ -51,6 +51,7 @@ import { MODEL_ROWS, type Agent } from "../core/model-table.ts"
 import { allLaunches } from "../lib/launch/launched.ts"
 import { launchHistory } from "../lib/launch/launch-history.ts"
 import { parseWatch, type RepoWatch, type WatchState } from "./model-watch.schema.ts"
+import { existsMoved } from "../lib/folder-paths.ts"
 
 export const WATCH_MS = 24 * 60 * 60 * 1000
 export const FIRST_COMPARE: readonly string[] = ["gpt-6.2-astra"]
@@ -133,7 +134,7 @@ export function boardWriter(repo: string): (id: string, title: string) => BoardR
     } catch (e) {
       return (e as Error).message
     }
-    if (!existsSync(file)) return BOARD_SKIPPED
+    if (!existsMoved(file)) return BOARD_SKIPPED
     try {
       if (readBoard(file).some((item) => item?.id === id)) return null
     } catch {

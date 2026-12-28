@@ -68,7 +68,8 @@ export function withMoveProbe<T>(work: (step: string) => void, action: () => T):
   }
 }
 
-function step<T>(name: string, work: () => T): T {
+// 작업 폴더의 이름을 바꾸는 lib/layout/folder-move.ts 도 쓴다
+export function step<T>(name: string, work: () => T): T {
   const result = work()
   probe?.(name)
   return result
@@ -117,6 +118,12 @@ function readJson(file: string): unknown {
   }
 }
 
+// 상태를 옮기거나 되돌리는 일이 끝나지 않았는지
+export function moveUnfinished(root: string): boolean {
+  const at = placesOf(root)
+  return [at.move, at.stateMoving, at.storeMoving].some((path) => existsSync(path))
+}
+
 export const readLast = (root: string): LastFile => parseLast(readJson(placesOf(root).last))
 
 export const readHold = (root: string): Hold | null => {
@@ -131,23 +138,30 @@ export function moverAlive(owner: string): boolean {
   return origin === undefined ? alive(Number(pid)) : sameProcess(Number(pid), Number(origin))
 }
 
-// mover.lock 을 잡고 돌린다. 다른 프로세스가 쥐었으면 null 을 낸다. 쥔 프로세스가 죽었으면 회수한다
-function withMover<T>(at: Places, work: () => T): { value: T } | null {
-  mkdirSync(at.gate, { recursive: true })
+// mover.lock 을 잡고 돌린다. 다른 프로세스가 쥐었으면 null 을 낸다. 쥔 프로세스가 죽었으면 회수한다.
+// 작업 폴더의 이름을 바꾸는 일(lib/layout/folder-move.ts)도 이 잠금을 쥐어 상태 옮기기와 함께 돌지 않는다. 그때는 잠금도 함께 움직여, 놓을 자리(places)를 모두 본다
+export function holdMover<T>(lock: string, work: () => T, places: readonly string[] = [lock]): { value: T } | null {
+  try {
+    mkdirSync(dirname(lock))
+  } catch (error) {
+    if (codeOf(error) !== "EEXIST") throw error
+  }
   const token = `${process.pid} ${Math.round(performance.timeOrigin)}-${randomUUID()}`
-  let taken = tryTake(at.lock, token)
+  let taken = tryTake(lock, token)
   if (!taken) {
-    const seen = peek(at.lock)
-    if (seen !== null && (moverAlive(seen.owner) || !reclaimDead(at.lock, seen))) return null
-    taken = tryTake(at.lock, token)
+    const seen = peek(lock)
+    if (seen !== null && (moverAlive(seen.owner) || !reclaimDead(lock, seen))) return null
+    taken = tryTake(lock, token)
   }
   if (!taken) return null
   try {
     return { value: work() }
   } finally {
-    release(at.lock, token, token.split(" ")[1])
+    for (const place of places) release(place, token, token.split(" ")[1])
   }
 }
+
+const withMover = <T>(at: Places, work: () => T): { value: T } | null => holdMover(at.lock, work)
 
 // 못 옮기고 있는 이유나 알림 표시를 고친다. 다른 프로세스가 옮기는 중이면 고치지 않고 false 다
 export function updateLast(root: string, change: (last: LastFile) => LastFile): boolean {
@@ -498,15 +512,15 @@ const pause = new Int32Array(new SharedArrayBuffer(4))
 const POLL_MS = 10
 
 // 지금 열린 구간이 모두 끝나기를 기다린다. 죽은 프로세스의 표시는 지운다. 진행 기록을 쓴 뒤 생긴 표시는 스스로 물러나므로 보지 않는다
-function waitForSections(at: Places, waitMs: number): string | null {
-  let open = readdirSync(at.gate).filter((name) => /^\d+-\d+-/.test(name))
+export function waitForSections(gate: string, waitMs: number): string | null {
+  let open = readdirSync(gate).filter((name) => /^\d+-\d+-/.test(name))
   const started = Date.now()
   for (;;) {
     open = open.filter((name) => {
       const [pid, origin] = name.split("-").map(Number)
-      if (!existsSync(join(at.gate, name))) return false
+      if (!existsSync(join(gate, name))) return false
       if (sameProcess(pid, origin)) return true
-      rmSync(join(at.gate, name), { force: true })
+      rmSync(join(gate, name), { force: true })
       return false
     })
     if (open.length === 0) return null
@@ -552,7 +566,7 @@ export function moveState(root: string, options: MoveOptions): MoveAnswer {
     }
     try {
       writeRecord(at, record)
-      const reason = waitForSections(at, options.waitMs ?? 5_000) ?? options.recheck?.() ?? null
+      const reason = waitForSections(at.gate, options.waitMs ?? 5_000) ?? options.recheck?.() ?? null
       if (reason !== null) return withdraw(reason)
       if (options.to === "new") addKeepLines(at)
       record.entries = options.to === "new" ? listOld(at, options.handedOver ?? []) : listNew(at)

@@ -1,5 +1,6 @@
-// 도는 세션이 쓰는 플러그인 버전의 표시. 상태 파일을 새 자리로 옮겨도 되는지(두 배치를 모르는 옛 버전의 세션이 남았는지) 볼 때 읽는다.
-// 설계: docs/features/orch/state-layout/design.md 「옮길 조건」
+// 도는 세션이 쓰는 플러그인 버전의 표시. 상태 파일을 새 자리로 옮겨도 되는지(두 배치를 모르는 옛 버전의 세션이 남았는지)와
+// 작업 폴더의 이름을 바꿔도 되는지 볼 때 읽는다. 상주 루프도 자기 pid 로 쓴다(loop/lifecycle.ts).
+// 설계: docs/features/orch/state-layout/design.md 「옮길 조건」, docs/features/orch/foreman-folder/design.md 「이동 조건」
 //
 //   <머신 폴더>/session-versions/<세션 pid>.json   형식은 session-version.schema.ts 가 정의한다
 //
@@ -10,7 +11,7 @@
 // 끝난 프로세스의 표시는 다음에 쓸 때 지운다. 쓰지 못해도 훅의 일을 막지 않는다. 표시가 없으면 옛 버전으로 볼 뿐이다.
 // lib/bundle.ts 와 lib/process.ts 는 읽는 순간 번들을 판정해 경고를 내므로 여기서 import 하지 않는다.
 
-import { mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs"
 import { homedir } from "node:os"
 import { join, resolve } from "node:path"
 import { machineDir } from "./machine.ts"
@@ -32,12 +33,15 @@ function versionOf(bundle: string): string | null {
   }
 }
 
-// bin/orch.ts 가 번들을 고르는 차례와 같다
-async function orchVersion(own: string, env: NodeJS.ProcessEnv): Promise<string | null> {
-  if (env.ORCH_SCRIPTS_DIR) return versionOf(resolve(env.ORCH_SCRIPTS_DIR, "../../.."))
+// 그 번들이 작업 폴더의 이동을 아는지. 그 번들로 도는 프로세스는 보드를 고칠 때 사용 표시를 남기고 이동을 기다린다
+export const knowsFolderMove = (bundle: string): boolean => existsSync(join(bundle, "skills", "orch", "scripts", "lib", "layout", "folder-move.ts"))
+
+// bin/orch.ts 가 번들을 고르는 차례와 같다. 고르지 못하면 null
+async function orchBundle(own: string, env: NodeJS.ProcessEnv): Promise<string | null> {
+  if (env.ORCH_SCRIPTS_DIR) return resolve(env.ORCH_SCRIPTS_DIR, "../../..")
   const { selectBundle } = await import("../install-record.ts")
   const chosen = selectBundle(env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), own)
-  return "error" in chosen ? null : versionOf(chosen.bundle)
+  return "error" in chosen ? null : chosen.bundle
 }
 
 export function readSessionMark(pid: number, dir = sessionVersionsDir()): SessionMark | null {
@@ -75,7 +79,8 @@ export async function markSession(pid: number, { fresh = false, now = new Date()
     if (written && Math.abs(now.getTime() - written.mtimeMs) < REFRESH_MS) return false
     const hook = versionOf(own)
     if (hook === null) return false
-    const mark: SessionMark = { marked_at: now.toISOString(), hook, orch: await orchVersion(own, env) }
+    const bundle = await orchBundle(own, env)
+    const mark: SessionMark = { marked_at: now.toISOString(), hook, orch: bundle && versionOf(bundle), folder: bundle && knowsFolderMove(bundle) ? "all" : "self" }
     const { writeFileAtomic } = await import("../../../../../modules/kit/atomic-write.ts")
     mkdirSync(dir, { recursive: true })
     writeFileAtomic(file, JSON.stringify(mark) + "\n")

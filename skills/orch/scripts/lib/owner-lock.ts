@@ -37,7 +37,8 @@ export function peek(lock: string, afterStat?: () => void): Seen | null {
     try {
       return statSync(lock).ino
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === "ENOENT") return null
+      // 작업 폴더의 이름이 바뀌면 옛 자리는 표지 파일이라 ENOTDIR 이다
+      if (["ENOENT", "ENOTDIR"].includes((e as NodeJS.ErrnoException).code ?? "")) return null
       throw e
     }
   }
@@ -112,10 +113,11 @@ export function reclaimDead(lock: string, seen: Seen): boolean {
   return true
 }
 
-// 머리 주석의 「잡기」. token 은 owner 파일에 쓸 내용, id 는 임시 디렉터리 이름에 붙일 나만의 값이다
+// 머리 주석의 「잡기」. token 은 owner 파일에 쓸 내용, id 는 임시 디렉터리 이름에 붙일 나만의 값이다.
+// 잠금이 든 폴더는 부르는 쪽이 만든다. 여기서 만들면 작업 폴더의 이름이 바뀐 직후 옛 자리에 폴더가 다시 생긴다
 export function tryTake(lock: string, token: string, id: string = randomUUID()): boolean {
   const fresh = `${lock}.new-${id}`
-  mkdirSync(fresh, { recursive: true })
+  mkdirSync(fresh)
   writeFileSync(join(fresh, "owner"), token)
   try {
     renameSync(fresh, lock)

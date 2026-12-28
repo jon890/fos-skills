@@ -81,6 +81,18 @@ describe("목록을 하나라도 읽지 못한 원격 브랜치 정리", () => {
     has(out, `원격 브랜치 남김 feat-mine: 살아 있는 worker 가 있는지 모른다. 읽지 못한 기록이 있다: ${file}`)
   })
 
+  test("작업 폴더를 옮기는 사이 옛 버전이 띄운 worker 의 브랜치는 남기고 다른 브랜치만 지운다", async () => {
+    closedPr("feat-late", remoteOnly("feat-late"), { number: 1 })
+    closedPr("feat-mine", remoteOnly("feat-mine"), { number: 2 })
+    const late = join(fx.repo, ".orch/store-gate/late-1766900000000/state/launched-workers")
+    mkdirSync(late, { recursive: true })
+    writeFileSync(join(late, "ctx_late.json"), JSON.stringify({ dispatch: "ctx_late", branch: "feat-late" }))
+    const out = await runSweep(APPLY)
+    kept("feat-late", out)
+    has(out, "원격 브랜치 남김 feat-late: 작업 폴더를 옮기는 사이 옛 버전이 띄운 worker 의 것일 수 있다")
+    deleted("feat-mine", out)
+  })
+
   test("원격의 브랜치 목록을 읽지 못하면 지울 것이 없다고 끝내지 않고 이유와 함께 2 로 끝난다", async () => {
     closedPr("feat-unlisted", remoteOnly("feat-unlisted"), { number: 1 })
     const run = fx.git.run.bind(fx.git)

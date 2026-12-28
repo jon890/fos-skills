@@ -2,13 +2,13 @@
 // 줄이 옛 dispatch 를 가리키면 옛 것이 failed 로 닫힐 때 새 dispatch 가 성공해도 끊김으로 남는다(2026-12-05 fos-assistant 의 끊김 15줄).
 // 바꾼 dispatch 는 보드가 없거나 옛 dispatch 의 줄이 없어도 dispatch-links.ts 에 남긴다. 그때 보드는 고치지 않는다. 바꾸거나 남기지 못하면 이유 한 줄을 돌려주고, 그 밖에는 null 이다.
 
-import { existsSync } from "node:fs"
 import { basename } from "node:path"
 import { boardWorkerRows } from "../../core/board-workers.ts"
 import { readBoard } from "./board.ts"
 import { recordDispatchLink } from "./dispatch-links.ts"
 import { boardPath, writeBoard } from "./board-file.ts"
 import { oneLine } from "../output.ts"
+import { existsMoved } from "../folder-paths.ts"
 
 export function relinkBoard(repo: string, worktree: string, branch: string | null, before: string, after: string): string | null {
   let unrecorded: string | null = null
@@ -18,7 +18,7 @@ export function relinkBoard(repo: string, worktree: string, branch: string | nul
     unrecorded = `새 dispatch ${after} 의 연결 기록을 남기지 못했다: ${oneLine(String(e))}`
   }
   const file = boardPath(repo)
-  if (!existsSync(file)) return unrecorded
+  if (!existsMoved(file)) return unrecorded
   let items
   try {
     items = readBoard(file)
