@@ -41,6 +41,13 @@ function track(...files: string[]): void {
 }
 
 const moved = () => put(`.foreman/${FOLDER_MARK}`)
+
+// 살아 있는 프로세스가 옮기는 중인 폴더. 쥔 프로세스가 죽었으면 다음 명령이 이어서 끝내므로(lib/layout/folder-move.spec.ts) 이 프로세스가 쥔 것으로 둔다
+function moving(side = ".orch"): void {
+  put(`${side}/${FOLDER_RECORD}`)
+  put(`${side}/store-gate/mover.lock/owner`, `${process.pid} ${Math.round(performance.timeOrigin)}-test`)
+}
+
 const marker = () => writeFileSync(join(repo, ".orch"), FOLDER_MARKER_TEXT)
 
 // 저장소의 파일과 내용. 메모리 git 이 만드는 .git 과 사용 표시를 두는 빈 폴더는 뺀다
@@ -133,7 +140,7 @@ test("빈 폴더와 .DS_Store 만으로는 막지 않는다", () => {
 
 for (const side of [".orch", ".foreman"]) {
   test(`${side} 에 이동 진행 기록이 있으면 한도까지 기다린 뒤 STATE-MOVING 으로 끝나고, 자동 삭제가 지우지 않을 이유를 낸다`, () => {
-    put(`${side}/${FOLDER_RECORD}`)
+    moving(side)
     inGit(() => {
       const before = files()
       assert.throws(() => workFolder(repo, 40), /^Error: STATE-MOVING .*folder-move\.json/)
@@ -145,7 +152,7 @@ for (const side of [".orch", ".foreman"]) {
 }
 
 test("기다리는 사이 이동이 끝나면 새 이름을 낸다", () => {
-  put(`.orch/${FOLDER_RECORD}`)
+  moving()
   const record = join(repo, ".orch", FOLDER_RECORD)
   const real = Atomics.wait
   let waits = 0
@@ -180,7 +187,7 @@ test("멈춘 이동은 한 프로세스에서 한 번만 한도까지 기다리�
   }
   try {
     inGit(() => {
-      put(`.orch/${FOLDER_RECORD}`)
+      moving()
       assert.ok(stuck(() => workFolder(repo, 40)) > 0)
       assert.equal(
         stuck(() => workFolder(repo, 40)),
@@ -195,7 +202,7 @@ test("멈춘 이동은 한 프로세스에서 한 번만 한도까지 기다리�
         )
       rmSync(record)
       assert.equal(workFolder(repo), ".orch")
-      put(`.orch/${FOLDER_RECORD}`)
+      moving()
       assert.ok(stuck(() => workFolder(repo, 40)) > 0, "새 이동은 기다린다")
       // 풀린 것을 보지 못한 사이 다음 이동이 시작됐다
       const later = new Date(Date.now() + 60_000)
@@ -214,7 +221,7 @@ test("다른 저장소를 훑을 때 폴더를 정하지 못한 곳은 기다리
       visitOther(repo, () => "봤다"),
       "봤다",
     )
-    put(`.orch/${FOLDER_RECORD}`)
+    moving()
     const started = Date.now()
     const { result, text } = captureStderr(() => [visitOther(repo, () => "봤다"), visitOther(repo, () => "봤다")])
     assert.deepEqual(result, [undefined, undefined])

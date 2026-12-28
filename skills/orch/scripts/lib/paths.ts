@@ -102,7 +102,7 @@ export function givenRoot(main: string, env: string | undefined): { root: string
 }
 
 // 다른 저장소의 옛 폴더를 가리킨 ORCH_DIR. 그 저장소가 옮겨졌으면 거기에는 표지 파일만 있다. 빈 기록으로 읽지 않게 멈춘다
-function refuseMovedRoot(root: string): void {
+export function refuseMovedRoot(root: string): void {
   if (basename(root) !== OLD_FOLDER || statSync(root, { throwIfNoEntry: false })?.isDirectory()) return
   const fresh = join(dirname(root), NEW_FOLDER)
   if (existsSync(join(fresh, FOLDER_MARK))) throw unavailable(`STATE-FOLDER ORCH_DIR 이 가리키는 ${root} 는 ${fresh} 로 옮겨졌다. 읽거나 쓰지 않았다. ORCH_DIR 을 ${fresh} 로 바꿔 다시 부른다`)
@@ -132,6 +132,28 @@ export function trackedFile(repo: string, rel: string, override = process.env.OR
   if (given && !given.moves) return join(given.root, rel)
   const path = trackedPath(main, rel)
   return given && path === join(main, basename(given.root), rel) ? join(given.root, rel) : path
+}
+
+// 이름을 바꾸기 전에 두 폴더를 git 이 무시하게 한다. 무시하지 못하면 그 이유다.
+// `/.orch/` 는 폴더에만 맞아, 옛 자리에 두는 표지 파일을 위한 `/.orch` 줄이 따로 필요하다. 저장소의 .gitignore 가 다시 살리는 이름이면 더해도 듣지 않는다
+export function ignoreFolders(main: string): string | null {
+  if (git(main, ["rev-parse", "--git-dir"]).code !== 0) return gitMayFind(main) ? "git 저장소를 읽지 못했다" : null
+  const found = git(main, ["rev-parse", "--path-format=absolute", "--git-path", "info/exclude"])
+  const exclude = found.stdout.trim()
+  if (found.code !== 0 || !exclude) return "git 의 info/exclude 자리를 읽지 못했다"
+  addIgnoreLines(exclude, [`/${OLD_FOLDER}`, `/${NEW_FOLDER}/`])
+  for (const path of [OLD_FOLDER, `${NEW_FOLDER}/`]) {
+    if (git(main, ["check-ignore", "-q", "--no-index", path]).code !== 0) return `git 이 ${path} 를 무시하지 않는다. .gitignore 에 ${path} 를 다시 넣는 줄이 있는지 본다`
+  }
+  return null
+}
+
+function addIgnoreLines(exclude: string, lines: string[]): void {
+  mkdirSync(dirname(exclude), { recursive: true })
+  const text = existsSync(exclude) && statSync(exclude).isFile() ? readFileSync(exclude, "utf8") : ""
+  const known = new Set(text.split(/\r\n|\r|\n/))
+  const missing = lines.filter((line) => !known.has(line))
+  if (missing.length > 0) appendFileSync(exclude, `${!text || text.endsWith("\n") ? "" : "\n"}${missing.join("\n")}\n`, "utf8")
 }
 
 const ignoredMemo = new Map<string, "ignored" | "no-git">()

@@ -6,7 +6,7 @@
 // main 은 주 checkout 이나 홈이다. 워크트리는 worktreeFolder 를 쓴다. 부를 때마다 다시 정하므로 결과를 변수나 모듈에 기억하지 않는다.
 //
 // 비용: 새 폴더가 없는 저장소는 파일 확인 세 번이고 git 을 띄우지 않는다. git 은 두 폴더가 함께 있을 때 추적 파일을 가리려고만 부른다.
-// 옮기기와 되돌리기는 여기서 하지 않는다. 이동 표시와 진행 기록은 읽기만 한다.
+// 옮기기와 되돌리기는 lib/layout/folder-move.ts 가 한다. 여기서는 옮기던 프로세스가 죽은 이동을 만났을 때 이어서 끝내기만 부른다.
 
 import { lstatSync, mkdirSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
@@ -66,8 +66,17 @@ function recordStamp(main: string): string {
   return stat ? `${stat.ino} ${stat.mtimeMs}` : ""
 }
 
+// 옮기던 프로세스가 죽었으면 이어서 끝내거나 물러나게 하고 true 다(lib/layout/folder-move.ts 의 finishDead).
+// 그 모듈은 멈춘 이동을 만났을 때만 읽는다. 이 파일은 Bash 훅마다 읽혀, 위에서 import 하면 모든 명령의 시작이 느려진다
+function finishDead(main: string): boolean {
+  const { createRequire } = process.getBuiltinModule("node:module")
+  const move = createRequire(import.meta.url)("./layout/folder-move.ts") as typeof import("./layout/folder-move.ts")
+  return move.finishDead(main)
+}
+
 // 이동을 잠깐 기다린다. 이 프로세스가 이미 한도만큼 기다렸으면 기다리지 않고 false 다
 export function waitForMove(main: string, waitMs: number): boolean {
+  if (finishDead(main)) return true
   const record = recordStamp(main)
   const before = waited.get(main)
   const spent = before?.record === record ? before.ms : 0
@@ -119,7 +128,15 @@ function hasUntracked(main: string, target: string, tracked: () => ReadonlySet<s
   return !tracked().has(relative(main, target).split(sep).join("/"))
 }
 
-const untrackedIn = (main: string, name: WorkFolderName, rel = ""): boolean => hasUntracked(main, join(main, name, rel), () => trackedFiles(main))
+export const untrackedIn = (main: string, name: WorkFolderName, rel = ""): boolean => hasUntracked(main, join(main, name, rel), () => trackedFiles(main))
+
+// 그 폴더에서 git 이 추적하는 파일의 폴더 기준 경로. 작업 트리에 없는 것도 든다
+export function trackedIn(main: string, name: WorkFolderName): string[] {
+  return [...trackedFiles(main)].filter((file) => file.startsWith(`${name}/`)).map((file) => file.slice(name.length + 1))
+}
+
+// 도구의 자료(보드, 상태, 대기 목록)가 있는지. 추적 파일만 있는 폴더와 구분한다
+export const hasToolData = (main: string, name: WorkFolderName): boolean => TOOL_DATA.some((rel) => untrackedIn(main, name, rel))
 
 // ---- 판단 ----
 
@@ -139,7 +156,7 @@ export function folderState(main: string): FolderState {
       if (oldKind === "dir" && untrackedIn(main, OLD_FOLDER)) return blocked(`${NEW_FOLDER} 으로 옮긴 뒤 ${OLD_FOLDER} 폴더에 추적하지 않는 파일이 생겼다`)
       return { kind: "use", name: NEW_FOLDER }
     }
-    if (freshKind === "dir" && TOOL_DATA.some((rel) => untrackedIn(main, NEW_FOLDER, rel))) return blocked(`${NEW_FOLDER} 에 도구의 자료가 있는데 이동 표시(${FOLDER_MARK})가 없다`)
+    if (freshKind === "dir" && hasToolData(main, NEW_FOLDER)) return blocked(`${NEW_FOLDER} 에 도구의 자료가 있는데 이동 표시(${FOLDER_MARK})가 없다`)
     if (oldKind === "file") return blocked(`${OLD_FOLDER} 가 폴더가 아니고 ${NEW_FOLDER} 에 이동 표시(${FOLDER_MARK})가 없다`)
     return { kind: "use", name: OLD_FOLDER }
   }
@@ -172,6 +189,9 @@ export const movingText = (record: string, waitMs: number): string =>
   `STATE-MOVING 작업 폴더의 이름을 바꾸는 중이다(${record}). ${waitMs / 1000}초를 기다리고 그만뒀다. 잠시 뒤 다시 부른다. 계속 나오면 옮기던 프로세스가 죽은 것이다. 옮기던 버전의 orch 로 다시 부르면 이어서 끝낸다`
 
 export const blockedText = (reason: string): string => `STATE-FOLDER ${reason}. 읽거나 쓰지 않았고 두 자리를 그대로 뒀다. 어느 쪽이 맞는지 확인해 정리한 뒤 다시 부른다`
+
+// 이 프로세스가 사용 표시를 둔 저장소인지
+export const holdsFolder = (main: string): boolean => held.has(main)
 
 // 지금 쓸 이름. 옮기는 중이면 null 이고, 정할 수 없으면 던진다
 export function folderNow(main: string): WorkFolderName | null {

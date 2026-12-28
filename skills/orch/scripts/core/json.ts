@@ -17,3 +17,6 @@ export function jsonEqual(a: unknown, b: unknown): boolean {
   const keys = Object.keys(a)
   return keys.length === Object.keys(b).length && keys.every((key) => Object.hasOwn(b, key) && jsonEqual(a[key], b[key]))
 }
+
+// 배열에 든 문자열만 낸다. 배열이 아니면 비었다
+export const stringsIn = (value: unknown): string[] => (Array.isArray(value) ? value.filter((one): one is string => typeof one === "string") : [])

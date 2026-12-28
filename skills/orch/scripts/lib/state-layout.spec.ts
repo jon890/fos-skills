@@ -42,6 +42,13 @@ function moving(owner: string | null): void {
   writeFileSync(join(root, "store-gate", "mover.lock", "owner"), owner)
 }
 
+// 이 프로세스가 작업 폴더의 이름을 바꾸는 중이다
+function renaming(): void {
+  mkdirSync(join(root, "store-gate", "mover.lock"), { recursive: true })
+  writeFileSync(join(root, "store-gate", "mover.lock", "owner"), `${process.pid} ${Math.round(performance.timeOrigin)}-test`)
+  writeFileSync(join(root, "store-gate", "folder-move.json"), "{}")
+}
+
 const alivePids = (...pids: number[]) => ({
   signal(pid: number) {
     if (!pids.includes(pid)) throw Object.assign(new Error("없는 pid"), { code: "ESRCH" })
@@ -547,8 +554,7 @@ function atFirstMark(when: "before" | "after", act: () => void, action: () => vo
 test("이름을 바꾸는 중이면 기다렸다가, 바뀐 뒤 새 폴더에 한 번만 쓴다", () => {
   oldLayout()
   writeFileSync(join(root, "state", "loop.log"), "앞\n")
-  mkdirSync(join(root, "store-gate"))
-  writeFileSync(join(root, "store-gate", "folder-move.json"), "{}")
+  renaming()
   const real = Atomics.wait
   let waits = 0
   Atomics.wait = (() => {
@@ -589,9 +595,8 @@ for (const when of ["before", "after"] as const) {
 test("표시를 만든 직후 진행 기록이 생기면 표시를 지우고 기다린다", () => {
   oldLayout()
   mkdirSync(join(root, "store-gate"))
-  const start = () => writeFileSync(join(root, "store-gate", "folder-move.json"), "{}")
   let called = false
-  atFirstMark("after", start, () => assert.throws(() => writeState({ root }, () => void (called = true), { waitMs: 40 }), /STATE-MOVING/))
+  atFirstMark("after", renaming, () => assert.throws(() => writeState({ root }, () => void (called = true), { waitMs: 40 }), /STATE-MOVING/))
   assert.equal(called, false)
   assert.deepEqual(marks(), [])
 })
@@ -632,7 +637,7 @@ test("오래 쥔 상태 파일 손잡이는 폴더를 옮기거나 되돌린 뒤
 test("구간이 열린 동안 그 저장소의 이동이 시작돼도, 안에서 경로를 다시 구하는 코드가 기다리지 않는다", () => {
   oldLayout()
   writeState({ root }, () => {
-    writeFileSync(join(root, "store-gate", "folder-move.json"), "{}")
+    renaming()
     assert.equal(workFolder(tmp, 0), ".orch")
     readState({ root }, () => {}, { waitMs: 0 })
   })

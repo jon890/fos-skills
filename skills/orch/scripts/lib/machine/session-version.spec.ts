@@ -38,7 +38,19 @@ const mark = (options: Parameters<typeof markSession>[1] = {}) => markSession(pr
 test("훅의 버전과 orch 가 고르는 설치본의 버전을 따로 적어, 훅만 새 버전인 세션을 알 수 있다", async () => {
   install(bundle("1.0.0"))
   assert.equal(await mark({ own: bundle("2.0.0") }), true)
-  assert.deepEqual(readSessionMark(process.pid, dir), { marked_at: NOW.toISOString(), hook: "2.0.0", orch: "1.0.0" })
+  assert.deepEqual(readSessionMark(process.pid, dir), { marked_at: NOW.toISOString(), hook: "2.0.0", orch: "1.0.0", folder: "self" })
+})
+
+test("orch 가 고르는 번들도 작업 폴더의 이동을 알면 all, 훅만 알면 self 로 적는다", async () => {
+  const aware = bundle("4.0.0")
+  mkdirSync(join(aware, "skills/orch/scripts/lib/layout"), { recursive: true })
+  writeFileSync(join(aware, "skills/orch/scripts/lib/layout/folder-move.ts"), "")
+  install(aware)
+  await mark({ own: aware })
+  assert.equal(readSessionMark(process.pid, dir)?.folder, "all")
+  install(bundle("1.0.0"))
+  await mark({ own: aware, fresh: true })
+  assert.equal(readSessionMark(process.pid, dir)?.folder, "self")
 })
 
 test("ORCH_SCRIPTS_DIR 를 준 세션은 그 체크아웃의 버전을 orch 버전으로 적는다", async () => {
