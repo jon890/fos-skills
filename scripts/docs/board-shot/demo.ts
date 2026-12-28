@@ -1,6 +1,7 @@
 // 보드 사진에 쓰는 예시 저장소와 응답. 가게 주문 서비스를 지어냈고 실제 저장소, 사람, 내부 주소를 넣지 않는다.
 // overview 는 창 전체(docs/images/board.png), progress 는 진행 중 칸(extensions/work-board/working-indicator.png)이다.
 // full 은 문서에 쓰지 않고 화면을 고치기 전후를 비교할 때 쓴다. 긴 제목, 요청, 함께 기다리는 항목, 클라우드, 실패, 끊긴 worker, 완료를 모두 담는다(demo-full.ts).
+// look-ask, look-none, look-stuck 은 「지금 볼 것」 의 세 경우를 전후로 비교할 때 쓴다(demo-look.ts).
 
 import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
@@ -9,9 +10,14 @@ import { newCloudRecord } from "../../../skills/orch/scripts/lib/cloud/records.t
 import { OLD_FOLDER } from "../../../skills/orch/scripts/lib/work-folder.ts"
 import { refreshStore } from "../../../skills/orch/scripts/lib/board/refresh-state.ts"
 import type { Result } from "../../../skills/orch/scripts/lib/board/refresh-state.schema.ts"
+import { renderVerification } from "../../../skills/orch/scripts/core/verifications.schema.ts"
+import { saveText } from "../../../skills/orch/scripts/lib/fs.ts"
+import { verificationFile } from "../../../skills/orch/scripts/lib/verification/store.ts"
 import { fullClouds, fullItems, fullPrs, fullWorkers } from "./demo-full.ts"
+import { LOOK_SCENES, lookClouds, lookItems, lookPrs, lookVerifications, lookWorkers, type LookScene } from "./demo-look.ts"
 
-export type Scene = "overview" | "progress" | "full"
+export type Scene = "overview" | "progress" | "full" | LookScene
+export const isLook = (scene: Scene): scene is LookScene => (LOOK_SCENES as readonly Scene[]).includes(scene)
 export type Fixture = {
   run: string
   url: string
@@ -93,6 +99,7 @@ export function demoData(scene: Scene, now: Date, queuePid: number): Demo {
   const ago = (minutes: number) => new Date(now.getTime() - minutes * 60_000).toISOString()
   const overview = scene !== "progress"
   const full = scene === "full"
+  if (isLook(scene)) return lookData(scene, now, demoData("full", now, queuePid))
   const items = full
     ? fullItems(ago)
     : overview
@@ -216,6 +223,26 @@ export function demoData(scene: Scene, now: Date, queuePid: number): Demo {
   }
 }
 
+// 자동 머지를 켜지 않은 저장소라 설정과 큐 기록이 비어 있다. 승인 대기와 질문은 look-ask 에만 있다
+function lookData(scene: LookScene, now: Date, base: Demo): Demo {
+  const ago = (minutes: number) => new Date(now.getTime() - minutes * 60_000).toISOString()
+  const asks = scene === "look-ask"
+  return {
+    ...base,
+    board: { updatedAt: ago(0), items: lookItems(scene, ago) },
+    config: {},
+    loopLog: "",
+    queueTurn: null,
+    approvals: asks ? base.approvals : null,
+    fixture: {
+      ...base.fixture,
+      prs: lookPrs(scene, ago),
+      workers: lookWorkers(scene),
+      questions: asks ? base.fixture.questions : [],
+    },
+  }
+}
+
 export type DemoPaths = { repo: string; bin: string; fixture: string }
 
 // 예시 저장소와 가짜 명령을 root 아래에 쓴다. 이미 있으면 새로 만든다. mainCommit 은 보드가 묻는 플러그인 main 의 커밋이다
@@ -233,10 +260,11 @@ export function writeDemo(root: string, scene: Scene, queuePid: number, mainComm
   refresh.init()
   refresh.save({ ...refresh.read(), results: data.refresh })
   json(join(paths.repo, OLD_FOLDER, "config.json"), data.config)
-  json(join(state, "queue-turn", `${queuePid}.json`), data.queueTurn)
+  if (data.queueTurn) json(join(state, "queue-turn", `${queuePid}.json`), data.queueTurn)
   writeFileSync(join(state, "loop.log"), data.loopLog)
   if (data.approvals) json(join(state, "approvals.json"), data.approvals)
   if (scene === "full") json(join(state, "cloud-sessions.json"), fullClouds(paths.repo, now))
+  if (isLook(scene)) json(join(state, "cloud-sessions.json"), lookClouds(scene, paths.repo, now))
   if (scene === "overview") {
     const startedAt = now.getTime() - 4 * 60_000
     const spec = { path: "delivery-date-check.md", title: "배송 예정일 화면 확인", branch: "delivery-date-check", model: "demo", effort: null }
@@ -263,6 +291,10 @@ export function writeDemo(root: string, scene: Scene, queuePid: number, mainComm
   ]) {
     const done = spawnSync("git", ["-C", paths.repo, "-c", "user.name=demo", "-c", "user.email=demo@example.com", ...args], { env, encoding: "utf8" })
     if (done.status !== 0) throw new Error(`예시 저장소를 만들지 못했다: git ${args[0]}: ${done.error?.message ?? done.stderr}`)
+  }
+  if (isLook(scene)) {
+    const ago = (minutes: number) => new Date(now.getTime() - minutes * 60_000).toISOString()
+    for (const [branch, events] of Object.entries(lookVerifications(ago))) saveText(verificationFile(paths.repo, branch), renderVerification(branch, events))
   }
   return paths
 }
