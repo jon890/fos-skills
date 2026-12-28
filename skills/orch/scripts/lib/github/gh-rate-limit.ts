@@ -8,6 +8,7 @@
 // 한 계정의 응답이 초기화 시각이 다른 두 구간에서 올 때가 있다(2026-12-24 실측: 같은 때 여섯 번 물어 다섯 번은 5,002 사용, 한 번은 343 사용).
 // 그래서 남은 한도가 많다는 응답으로 이미 적은 표시를 지우거나 앞당기지 않는다(mergeMarks).
 // 모두 없으면 UNKNOWN_RESET_MS 뒤로 적는다. 어느 경우든 MAX_MARK_MS 를 넘겨 적지 않는다. GraphQL 과 REST 한도는 한 시간 단위다.
+// 자동 조회가 다른 서비스의 몫을 남기고 쉬는 것(`GH-RESERVED`, gh-counters.ts)은 한도 초과가 아니라 이 표시를 적지 않는다.
 // `ORCH_GH_CACHE=0` 이면 캐시와 함께 이 표시도 쓰지 않는다. 테스트가 가짜 한도 오류로 실제 저장소에 표시를 남기지 않게 하려는 것이다.
 // 판정은 순수 함수이고 파일 읽기와 쓰기만 readMarks, recordMark 가 한다. 쓰는 곳은 lib/github/gh-budget.ts 의 budgetGh 다.
 //
@@ -33,6 +34,7 @@ import { parseMarks, type RateLimitMark } from "./gh-rate-limit.schema.ts"
 export const UNKNOWN_RESET_MS = 60_000
 export const MAX_MARK_MS = 3_600_000
 export const RATE_LIMITED = "RATE-LIMITED"
+export const GH_RESERVED = "GH-RESERVED"
 
 // 한도 기록을 두는 머신 폴더. 루트는 lib/machine/machine.ts 의 machineDir 과 같다. github 폴더는 다른 lib 폴더를 import 하지 않아 여기서 만든다
 export function machineGhDir(): string {
@@ -63,7 +65,10 @@ export function machineAccountKey(env: NodeJS.ProcessEnv): string {
     .slice(0, 16)
 }
 
-export type RateLimitedResult = RunResult & { rateLimitedUntil?: number }
+// 자동 조회가 남길 몫을 지키려고 쉬는 까닭(gh-counters.ts 의 reserveHold). reset 은 카운터의 초기화 시각(epoch 초), until 은 쉬는 시각(ms)이다
+export type ReserveHold = { resource: string; remaining: number; limit: number; reset: number; until: number; reserve: number }
+// rateLimitedUntil 은 이 시각까지 다시 물어도 읽지 못한다는 뜻이다. 한도 초과가 아니라 몫을 남기려고 쉬는 것이면 reserved 도 있다
+export type RateLimitedResult = RunResult & { rateLimitedUntil?: number; reserved?: ReserveHold }
 
 // 한도 초과 응답인지. 아니면 null 이다
 export function rateLimitOutput(text: string): { secondary: boolean } | null {
@@ -153,14 +158,47 @@ export function rateLimitedLine(until: number): string {
   return `${RATE_LIMITED} ${new Date(until).toISOString()}`
 }
 
-// 글에 든 `RATE-LIMITED <ISO 시각>` 의 시각(ms). 없으면 undefined 다
+const two = (value: number) => String(value).padStart(2, "0")
+
+// 이 컴퓨터 시각의 시와 분
+export function clockOf(ms: number): string {
+  const at = new Date(ms)
+  return `${two(at.getHours())}:${two(at.getMinutes())}`
+}
+
+// 쉬는 까닭. 남은 수는 넣지 않는다. 다른 서비스가 쓸 때마다 글이 바뀌어 같은 까닭을 되풀이해 알리게 된다
+export function reservedWhy(hold: ReserveHold): string {
+  return `다른 서비스 몫(${hold.reserve})을 남기려고 ${clockOf(hold.until)} 까지 쉰다`
+}
+
+export function reservedLine(hold: ReserveHold): string {
+  return `${GH_RESERVED} ${new Date(hold.until).toISOString()} ${hold.resource}: ${reservedWhy(hold)}. 한도 초과가 아니다. 이 조회의 결과는 없는 것이 아니라 읽지 않은 것이다`
+}
+
+// 쉬게 한 카운터의 남은 한도. 대기 간격을 정하는 쪽(ghBudgetSlowdown)이 남은 것이 없는 것으로 읽지 않게 한다
+export function reservedBudget({ remaining, limit, reset }: ReserveHold): { remaining: number; limit: number; reset: number } {
+  return { remaining, limit, reset }
+}
+
+// 몫을 남기려고 쉰 것뿐인 실패 글인가. 실제 한도 초과가 함께 있으면 거짓이다
+export function reservedOnly(text: string): boolean {
+  return new RegExp(`\\b${GH_RESERVED} `).test(text) && !new RegExp(`\\b${RATE_LIMITED} `).test(text) && rateLimitOutput(text) === null
+}
+
+// 글에 든 `RATE-LIMITED <ISO 시각>` 이나 `GH-RESERVED <ISO 시각>` 의 시각(ms). 없으면 undefined 다
 export function rateLimitedAt(text: string): number | undefined {
-  const found = text.match(/\bRATE-LIMITED (\d{4}-\d\d-\d\dT[\d:.]+Z)/)?.[1]
+  const found = text.match(/\b(?:RATE-LIMITED|GH-RESERVED) (\d{4}-\d\d-\d\dT[\d:.]+Z)/)?.[1]
   const time = found ? Date.parse(found) : NaN
   return Number.isFinite(time) ? time : undefined
 }
 
-// 조회 한도로 거절된 실패 글인지. 실제 거절과 표시 때문에 실행하지 않은 호출을 모두 가린다
+// 실제 한도가 풀리는 시각(ms). 함께 적힌 몫 쉼의 시각은 보지 않는다
+export function limitResetAt(text: string): number | undefined {
+  const found = text.match(new RegExp(`\\b${RATE_LIMITED} \\d{4}-\\S+`))?.[0]
+  return found === undefined ? undefined : rateLimitedAt(found)
+}
+
+// 조회 한도 때문에 읽지 못한 실패 글인지. 실제 거절, 표시 때문에 실행하지 않은 호출, 몫을 남기려고 쉰 호출을 모두 가린다
 export function rateLimited(text: string): boolean {
   return rateLimitOutput(text) !== null || rateLimitedAt(text) !== undefined
 }

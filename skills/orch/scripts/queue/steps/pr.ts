@@ -1,9 +1,11 @@
 // PR 조회, 이벤트 입력과 큐 차례 기록.
 
+import { currentChecks, judgeChecks } from "../../core/checks.ts"
 import type { FireContext } from "../../lib/coordinator/events.ts"
 import { baseHead, fetchPrHead } from "../../lib/pr/conflicts.ts"
 import { baseMergesOnly } from "../../lib/pr/feature-evidence.ts"
-import { checkSnapshot } from "../../lib/github/gh.ts"
+import { checkSnapshot, earlierReset, GhRateLimit } from "../../lib/github/gh.ts"
+import { noteGhRead } from "../../lib/github/gh-caller.ts"
 import type { CheckSnapshot } from "../../lib/github/gh.ts"
 import { github, renderShape } from "../../lib/github/port.ts"
 import type { RestPr } from "../../lib/github/rest-pr.ts"
@@ -19,13 +21,14 @@ import { chomp, nap, stop } from "./runtime.ts"
 // PR 하나의 필드. REST 로 먼저 읽고(steps/rest.ts), 읽지 못하면 gh pr view 로 읽는다. 둘 다 실패하면 ghRetries 번까지 다시 부르고, 그래도 실패하면 빈 문자열이다
 export async function field(stepContext: StepContext, state: StepState, n: string, jsonField: string, jq: string): Promise<string> {
   for (let attempt = 1; ; attempt++) {
+    state.restHeld = undefined
     const byRest = restFields(state, n, jsonField)
     if (byRest) return chomp(renderShape(jq, byRest))
     const got = github().pulls.view(n, jsonField, { shape: jq })
     if (got.ok) return chomp(renderShape(jq, got.value))
     // 종료 코드 0 인데 꼴을 읽지 못한 출력은 옛 명령처럼 그대로 돌려준다
     if (got.failure.kind === "parse") return chomp(got.failure.stdout)
-    if (attempt >= state.ghRetries) return ""
+    if (attempt >= state.ghRetries) return unread(state) ?? ""
     await nap(stepContext, state.ghRetrySeconds)
   }
 }
@@ -82,16 +85,37 @@ export function followedBaseMerge(state: StepState, pr: GatePr): boolean {
 export async function checkRollup(stepContext: StepContext, state: StepState, fresh = false): Promise<CheckSnapshot | null> {
   const { n, ph } = state.p
   for (let attempt = 1; ; attempt++) {
-    const byRest = restRollup(state, n, ph, fresh, state.requiredChecks)
-    const got = byRest ? { ok: true as const, data: byRest } : checkSnapshot(state.o.repo, n, ph, fresh, state.requiredChecks)
+    state.restHeld = undefined
+    const got = readSnapshot(state, fresh)
     if (got.ok) {
       const pr = got.data
-      if (pr === null) return null
+      if (pr === null) return unread(state)
       if (!pr.headRefOid || pr.headRefOid !== ph) throw new HeadChanged(`${n} 검사 중 HEAD 가 바뀌었다 checked=${ph.slice(0, 8)} now=${pr.headRefOid?.slice(0, 8) || "?"}`)
+      const { pending, missing, none } = judgeChecks(currentChecks(pr.statusCheckRollup, ph), { required: state.requiredChecks, allowNoChecks: state.allowNoChecks })
+      noteGhRead(pending === 0 && missing.length === 0 && (!none || state.allowNoChecks))
       return pr
     }
-    if (attempt >= state.ghRetries) return null
+    if (attempt >= state.ghRetries) return unread(state)
     await nap(stepContext, state.ghRetrySeconds)
+  }
+}
+
+// REST 를 다른 서비스의 몫 때문에 쉬었고 GraphQL 도 답을 주지 못했으면 쉰 까닭과 시각을 던진다. 큐가 PR 을 빼지 않고 그 시각 뒤에 다시 판정한다(limit.ts)
+function unread(state: StepState): null {
+  if (state.restHeld) throw state.restHeld
+  return null
+}
+
+// REST 로 먼저 읽고, 읽지 못하면 GraphQL 로 읽는다. 어느 쪽에서든 GraphQL 이 한도에 걸리면 REST 를 쉰 시각과 견줘 먼저 풀리는 쪽까지 기다리게 한다
+function readSnapshot(state: StepState, fresh: boolean): ReturnType<typeof checkSnapshot> {
+  const { n, ph } = state.p
+  try {
+    const byRest = restRollup(state, n, ph, fresh, state.requiredChecks)
+    return byRest ? { ok: true, data: byRest } : checkSnapshot(state.o.repo, n, ph, fresh, state.requiredChecks)
+  } catch (error) {
+    const { reserved, resource, resetAt } = state.restHeld ?? {}
+    if (!(error instanceof GhRateLimit) || !reserved || !resource || resetAt === undefined) throw error
+    throw earlierReset(error, { until: resetAt, resource, reserved })
   }
 }
 

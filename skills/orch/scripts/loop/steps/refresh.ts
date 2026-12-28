@@ -51,7 +51,7 @@ import { lostReason, SEND_MS } from "../../lib/pr/conflicts.ts"
 import type { Found } from "../../lib/pr/conflicts.ts"
 import { localWorkHold } from "../../lib/pr/local-work.ts"
 import { reviewRunning } from "../../core/review-checks.ts"
-import { updateBranch } from "../../lib/github/gh.ts"
+import { reservedError, updateBranch, withGhReserveErrors } from "../../lib/github/gh.ts"
 import { batchHold } from "../../lib/queue/batch-guard.ts"
 import { readHookUpdateLimits, updateLimited } from "../../lib/queue/hook-update-limit.ts"
 import { aheadInQueue, forkFiles, inFlight, readRefresh, refreshFile, verdict as refreshVerdict, writeRefresh } from "../../lib/queue/refresh.ts"
@@ -165,7 +165,15 @@ async function refreshBehind(ctx: Context, mine: OwnPr[], ci: Record<string, CiE
     }
     // queue.up_to_date_when 이 risky 면 위험한 PR 만 최신화한다. 머지 큐와 같은 판정이다
     if (settings.when === "risky") {
-      const risk = await riskyUpdate({ repo: ctx.repo, ...pr, cross: false }, found.baseSha, { allowNoChecks: ctx.allowNoChecks })
+      let risk: string | null
+      try {
+        risk = await withGhReserveErrors(() => riskyUpdate({ repo: ctx.repo, ...pr, cross: false }, found.baseSha, { allowNoChecks: ctx.allowNoChecks }))
+      } catch (error) {
+        // 라벨을 읽지 못하면 위험한 것으로 보고 최신화한다. 다른 서비스의 몫을 남기려고 쉰 것이면 읽지 않은 것이라 다음 틱에 다시 본다
+        if (!reservedError(error)) throw error
+        wait(pr, `${error.message}(${judged.reason})`)
+        continue
+      }
       if (risk === null) continue
       judged.reason = risk
     }

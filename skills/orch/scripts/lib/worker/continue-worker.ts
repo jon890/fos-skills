@@ -46,6 +46,7 @@ import { textOf } from "../fs.ts"
 import { isObject } from "../../core/json.ts"
 import { readyCommand } from "../../core/verification.ts"
 import { stateFile, type StateFile } from "../state-layout.ts"
+import { withGhReserveErrors } from "../github/gh.ts"
 import { failureText, github } from "../github/port.ts"
 import { previousDispatch } from "../board/dispatch-links.ts"
 import { launchedAt, launchHistory } from "../launch/launch-history.ts"
@@ -250,7 +251,8 @@ export async function continueWorker(
 ): Promise<Continued> {
   const stopped = options.stopped === true
   const early = options.early === true && !stopped
-  const found = continueTarget(repo, dispatch, options.knownPr ?? null, options.exclude ?? [], stopped || early, options.excludeBranches ?? [])
+  // 상주 루프가 다른 서비스의 GitHub 몫을 남기려고 조회를 쉬면 던진다. 이어 맡기지 못한 것으로 알리지 않고 다음 틱에 다시 본다. 아직 아무것도 보내지 않았다
+  const found = withGhReserveErrors(() => continueTarget(repo, dispatch, options.knownPr ?? null, options.exclude ?? [], stopped || early, options.excludeBranches ?? []))
   if ("skip" in found) return { kind: "skip", reason: found.skip, why: found.why, branch: found.branch }
   if ("error" in found) return { kind: "fail", reason: `PR 상태를 읽지 못했다: ${found.error}` }
   const target = found.target

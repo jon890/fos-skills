@@ -20,7 +20,11 @@ import { machineDir } from "../../lib/machine/machine.ts"
 import { cloudMark } from "../../lib/cloud/prompt.ts"
 import { cloudClone } from "../../lib/cloud/start.ts"
 import { writeRecord } from "../../lib/distribution/handoff-records.ts"
+import { setMemoryReserve } from "../../../tests/fixtures/github-memory-model.ts"
+import { throwOnGhReserve } from "../../lib/github/gh-call.ts"
+import { withGhCaller } from "../../lib/github/gh-caller.ts"
 import { withOutside } from "../../lib/github/outside.ts"
+import { forgetRunMemo } from "../../lib/pr/merge-readiness.ts"
 import { markMergedAt } from "../../lib/queue/finish-marks.ts"
 import { registerRun, runKey } from "../../lib/coordinator/loop.ts"
 import { jsonOf, saveText } from "../../lib/fs.ts"
@@ -1468,6 +1472,45 @@ test("기준 브랜치에서도 같은 워크플로가 실패하면 세션에 �
   await withOutside({ baseWorkflowFailed: () => true }, () => run())
   assert.equal(resent.length, 0)
   assert.match(sent[0].body, /클라우드 세션에 보내지 않았다: main 에서도 같은 워크플로가 실패한다/)
+})
+
+for (const codex of [false, true])
+  test(`다른 서비스의 몫 때문에 ${codex ? "Codex 작업의 리뷰 한도를" : "세션에 보낼 실패인지"} 읽지 못하면 보내지도 알리지도 않고, 다시 읽은 틱에 한도로 알린다`, async (t) => {
+    t.after(() => setMemoryReserve(null))
+    opened({
+      notified: { start: true },
+      ...(codex ? { provider: "codex" as const, base: "main", url: null, codex: { slug: "octo/app", start: HEADS[1], turnAt: 1, finishedAt: 2, result: "done" as const, head: HEADS[0] } } : {}),
+    })
+    const review = { ...check("FAILURE", "claude-review"), detailsUrl: `https://github.com/octo/app/actions/runs/9/job/${codex ? 7101 : 7102}` }
+    github = { requiredChecks: { main: ["test", "claude-review"] }, checkRuns: { [codex ? 7101 : 7102]: { output: { title: "Review", summary: "You've hit your weekly limit · resets 6am" } } } }
+    prs = [pr(3, { statusCheckRollup: [check("SUCCESS"), review] })]
+    const until = Date.now() + 40 * 60_000
+    setMemoryReserve({ until, only: (method) => method === "checks.checkRun" || method === "checks.jobLog" })
+    // CI 판정이 읽은 한도는 한 실행에서 기억한다. 알림 단계가 새로 읽게 비운다
+    const notifyHeld: typeof notifyClouds = (ctx, state) => {
+      forgetRunMemo()
+      return withGhCaller("loop notifyClouds", () => notifyClouds(ctx, state))
+    }
+    const held = () => run("all", [], [readOpenPrs, findCloudPrs, checkCi, notifyHeld])
+    const errors = (await held()).errors
+    assert.match(String(Object.entries(errors).find(([key]) => key.startsWith("cloud-notices-reserved"))?.[1]), /^\d{4}-/)
+    await held()
+    assert.deepEqual([resent.length, kinds()], [0, []])
+    setMemoryReserve(null)
+    await held()
+    assert.deepEqual([resent.length, kinds()], [0, ["CLOUD-PR-CI"]])
+    assert.match(sent[0].body, /리뷰 계정의 사용 한도로만 실패했다/)
+  })
+
+test("다른 서비스의 몫 때문에 기준 브랜치의 실행을 읽지 못하면 세션에 보내지 않고, 다시 읽은 틱에 보낸다", async () => {
+  opened({ notified: { start: true } })
+  prs = failing(HEADS[0])
+  const until = Date.now() + 40 * 60_000
+  const baseWorkflowFailed = () => (throwOnGhReserve({ resource: "core", remaining: 900, limit: 5000, reserve: 1000, reset: until / 1000, until }, "github.com"), false)
+  await withOutside({ baseWorkflowFailed }, () => run())
+  assert.deepEqual([resent.length, kinds()], [0, []])
+  await withOutside({ baseWorkflowFailed: () => false }, () => run())
+  assert.equal(resent.length, 1)
 })
 
 test("한 틱에 한 세션에만 보내고, 밀린 작업의 첫 결과는 보낸 다음 틱에 알린다", async () => {

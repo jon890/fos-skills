@@ -41,7 +41,7 @@
 //     담당 저장소의 작업은 cloud-covered.ts 가 sendCloudNotices 에 그 저장소의 PR 과 CI 판정, 보내는 방법을 주어 돈다.
 import { limitText } from "../../lib/github/gh-budget.ts"
 import { rateLimited, rateLimitedAt } from "../../lib/github/gh-rate-limit.ts"
-import { apiTarget, cancelledOnly, ciState, failedCheck, requiredNames } from "../../lib/github/gh.ts"
+import { apiTarget, cancelledOnly, ciState, failedCheck, requiredNames, reservedError, withGhReserveErrors } from "../../lib/github/gh.ts"
 import { allOwnPrs, cloudPrOf, hideSession, prBasis, type AnyPr } from "../../lib/cloud/track.ts"
 import { actualOf } from "../../lib/cloud/prompt.ts"
 import {
@@ -146,6 +146,7 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
     return true
   }
   const notify = notifier(ctx, deliver, failures)
+  const unread: Unread = (why) => void failures.push(why)
   const ciNotice = (row: CloudRecord, number: number, url: string, ci: CloudCi | null, pr: "open" | "draft" | "closed" | "unknown", order = "") => {
     const actual = row.actual ? modelText(row.actual.model, row.actual.effort) : "모름"
     const text = (what: string) => `PR #${number} ${ciText(ci)}${what}\n${url}\n요청한 모델: ${modelText(row.model, row.effort)}, 실제 모델: ${actual}${order && `\n${order}`}`
@@ -221,7 +222,9 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
     let checks = entry.state === "failed" && !stale ? ciState(pr.rollup, state.ciNames?.get(pr.number) ?? [], pr.head, ctx.allowNoChecks).checks.filter(failedCheck) : []
     if (row.codex && entry.state === "failed") {
       if (stale || row.codex.ciHead === pr.head) return
-      const { failed, fixable } = fixableChecks(ctx, pr, checks)
+      const read = unlessReserved(() => fixableChecks(ctx, pr, checks), unread)
+      if (read === null) return
+      const { failed, fixable } = read
       if (!fixable.length) {
         if (!row.notified.ci) {
           const reason = failed.length ? "리뷰 계정의 사용 한도로만 실패했다" : "취소된 체크만 있다"
@@ -278,7 +281,7 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
           })`,
           settleMs: 0,
           mark: checks.map((check) => `${check.name} ${check.conclusion}`).join(","),
-          read: () => ciFix(ctx, pr, checks),
+          read: () => unlessReserved(() => ciFix(ctx, pr, checks), unread),
         },
         row.notified.ci ? notify : null,
       )
@@ -843,6 +846,17 @@ function firstText(relayed: Relayed): string {
 
 const HOW_TO_FIX = "고친 뒤 검사를 돌리고 같은 브랜치에 push 한다. 이미 push 한 커밋은 rebase 하거나 강제로 push 하지 않는다. 이미 고쳤으면 다시 하지 않는다."
 
+// 다른 서비스의 몫을 남기려고 조회를 쉬었으면 고칠 실패인지 아직 모른다. 이유를 남기고 null 을 낸다. 다음 틱에 다시 본다
+function unlessReserved<T>(read: () => T, unread: Unread): T | null {
+  try {
+    return read()
+  } catch (error) {
+    if (!reservedError(error)) throw error
+    unread(error.message)
+    return null
+  }
+}
+
 function fixableChecks(place: CloudPlace, pr: OwnPr, checks: CiCheck[]) {
   // 밀린 취소도 여기 들 수 있어 취소는 고칠 실패로 보내지 않는다
   const failed = checks.filter((check) => !cancelledOnly([check]))
@@ -855,8 +869,9 @@ function ciFix(place: CloudPlace, pr: OwnPr, checks: CiCheck[]): Fix {
   if (failed.length === 0) return { why: "취소된 체크만 있다" }
   if (fixable.length === 0) return { why: "리뷰 계정의 사용 한도로만 실패했다" }
   try {
-    if (outside().baseWorkflowFailed(place.repo, pr.host, pr.slug, pr.base, fixable)) return { why: `${pr.base} 에서도 같은 워크플로가 실패한다` }
+    if (withGhReserveErrors(() => outside().baseWorkflowFailed(place.repo, pr.host, pr.slug, pr.base, fixable))) return { why: `${pr.base} 에서도 같은 워크플로가 실패한다` }
   } catch (error) {
+    if (reservedError(error)) throw error
     log(`orch-loop: base CI 를 확인하지 못했다: ${oneLine(error)}`)
   }
   return {
