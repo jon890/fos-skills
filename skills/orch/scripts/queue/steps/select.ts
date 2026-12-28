@@ -182,7 +182,8 @@ async function overtakeJoins(stepContext: StepContext, state: StepState, i: numb
     state.joinReturns = entry.reply !== undefined
     // 앞 PR 의 머지 전 명령 기록을 이 PR 의 것으로 읽지 않게 한다
     state.pr = null
-    if (entry.ran) state.commandsDone.set(m, entry.ran)
+    // 다시 보는 넘김에 든 기록은 넘길 때의 것이다. 이 큐가 같은 HEAD 에서 마친 기록이 있으면 그것이 더 새 것이라 덮지 않는다
+    if (entry.ran && state.commandsDone.get(m)?.head !== entry.head) state.commandsDone.set(m, entry.ran)
     // 이 PR 의 after-merge 가 실패했는지만 넘긴 쪽에 알린다. 이 큐의 종료 코드에는 지금처럼 모두 든다
     const failedBefore = state.notifyFailed
     state.notifyFailed = false

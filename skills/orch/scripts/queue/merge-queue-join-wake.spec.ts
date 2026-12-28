@@ -28,7 +28,7 @@ type Meet = {
   given: Json
   args?: string[]
   // 이 시각(초)이 지나면 넘긴다
-  joins?: { at: number; prs: number[] }
+  joins?: { at: number; prs: number[]; ran?: { head: string; base: string } }
   // 잘 때마다 부른다. now 는 지금까지 잔 초다
   onSleep?: (now: number, w: World) => void
   // GitHub 를 부를 때마다 부른다
@@ -64,7 +64,7 @@ async function meet(t: TestContext, options: Meet, w = stepsWorld(t)) {
   }
   const offer = (n: number) => {
     const head = String((options.given[n] as Json).headRefOid)
-    writeJoin(joinFile(folder, n), { pr: n, item: String(n), head, run: RUN_ID, last: false, pid: process.pid, at: "2026-01-01T00:00:00Z", status: "pending" })
+    writeJoin(joinFile(folder, n), { pr: n, item: String(n), head, run: RUN_ID, last: false, pid: process.pid, at: "2026-01-01T00:00:00Z", status: "pending", ran: options.joins?.ran })
   }
   const stepContext: StepContext = {
     script: SCRIPT,
@@ -171,6 +171,41 @@ test("다시 볼 때 더 늦게 끝난 체크가 있으면 그 시각으로 다�
   })
   assert.deepEqual(r.merged, ["2 abc", "1 abc"], r.stdout + r.stderr)
   assert.ok(r.mergedAt["2"] >= 110 && r.mergedAt["2"] <= 115, `머지한 시각 ${r.mergedAt["2"]}`)
+})
+
+test("넘긴 쪽의 옛 기록이 있어도 이 큐가 마친 머지 전 명령은 다시 볼 때 또 내지 않는다", async (t) => {
+  const w = stepsWorld(t)
+  const calls: number[] = []
+  const later = new Date(Date.now() + 30_000).toISOString()
+  // PR 2 의 첫 머지 전 명령이 도는 동안 base 가 움직이고 체크가 다시 끝난다. 다시 판정하다 안정화 대기로 넘김이 미뤄진다
+  w.hook("before-merge", (input) => {
+    const n = Number(JSON.parse(input).pr.number)
+    calls.push(n)
+    if (n === 2 && calls.filter((one) => one === 2).length === 1) {
+      w.set({ _base_head: "moved" })
+      w.change(2, { statusCheckRollup: [{ ...CI[0], completedAt: later }] })
+    }
+    return { code: 0 }
+  })
+  const options = justSettled()
+  const r = await meet(
+    t,
+    {
+      ...options,
+      given: { ...options.given, 2: pr(2) },
+      args: [...(options.args ?? []), "--stop-on-overlap"],
+      // 넘긴 쪽은 다른 base 에서 명령을 마친 기록을 함께 준다
+      joins: { at: 30, prs: [2], ran: { head: "abc", base: "release" } },
+    },
+    w,
+  )
+  assert.deepEqual(r.merged, ["2 abc", "1 abc"], r.stdout + r.stderr)
+  assert.match(r.stdout, /2 아직 앞지르지 않는다/)
+  assert.deepEqual(
+    calls.filter((n) => n === 2),
+    [2],
+    r.stdout,
+  )
 })
 
 test("첫 조회가 도는 중인 옛 값을 내도 넘김은 새로 읽어 머지한다", async (t) => {
