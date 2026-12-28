@@ -5,7 +5,7 @@ import { github } from "../github/port.ts"
 import { git } from "../git.ts"
 import { implementationOf } from "./implementation-history.ts"
 
-export function writeReviewLaunch(worktree: string, repo: string, pr: number, replacementAgent: string | null): void {
+export function writeReviewLaunch(worktree: string, repo: string, pr: number, replacementAgent: string | null, implAgent: string | null = null): void {
   const ref = git(worktree, ["rev-parse", "--git-path", "review-launch.json"])
   if (ref.code !== 0 || !ref.stdout.trim()) throw new Error("리뷰 워크트리의 Git 경로를 읽지 못했다")
   const file = resolve(worktree, ref.stdout.trim())
@@ -20,7 +20,7 @@ export function writeReviewLaunch(worktree: string, repo: string, pr: number, re
     if (target) slug = target.slug
     const { found, agents, unsure } = implementationOf(repo, pr, prInfo.data.headRefName)
     // 구현한 쪽을 모르면 후보 가운데 하나라도 같을 때 같은 제공자일 수 있다고 본다
-    sameProviderDueToLimit = unsure ? agents.includes(replacementAgent) : found?.agent === replacementAgent
+    sameProviderDueToLimit = implAgent ? implAgent === replacementAgent : unsure ? agents.includes(replacementAgent) : found?.agent === replacementAgent
   }
   writeFileAtomic(file, JSON.stringify({ repo: slug, pr, sameProviderDueToLimit }) + "\n")
 }

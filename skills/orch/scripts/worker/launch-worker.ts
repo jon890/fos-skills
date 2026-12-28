@@ -58,7 +58,7 @@
 //     0-0-0. `리뷰 PR:` 이 있는 지시서는 리뷰 모델이 구현 모델보다 낮은 등급이면 거부한다(사용자 결정 2026-12-18). 구현 모델은 그 PR 브랜치의 띄우기 이력에 남은
 //        실제 실행 설정이고, 등급은 core/model-table.ts 의 MODEL_GRADES 다. 같은 브랜치를 여러 모델이 만들었으면 가장 높은 등급과 대조한다.
 //        추첨과 한도 대체도 낮은 후보를 뺀다. 남는 후보가 없으면 띄우지 않는다. --grade-ack 이 있으면 대조하지 않는다.
-//        클라우드 기록과 맥의 이력에 있는 제공자가 달라 구현한 쪽을 모르면 --impl-agent 를 받기 전에는 띄우지 않는다. 지시서를 만든 뒤에 이력이 달라졌을 수 있다. 보안 리뷰와 이어 띄우기는 보지 않는다.
+//        클라우드 기록과 맥의 이력에 있는 제공자가 달라 구현한 쪽을 모르면, 그쪽일 수 있는 제공자로는 --impl-agent 를 받기 전에 띄우지 않는다. 지시서를 만든 뒤에 이력이 달라졌을 수 있다. 보안 리뷰는 보지 않는다.
 //        PR 이나 구현 모델의 등급을 알 수 없으면 경고하고 띄운다(직접 연 PR, 이력 도입 전). --terminal 은 모델을 바꾸지 못해 보지 않는다.
 //     0-0. 지시서의 조합 그대로 세대를 정한다(교대 없음, worker-model-choice 스펙 REQ1). 사용 한도가 소진됐으면 한도 표에 적힌 대체 모델로 바꾼다.
 //        옛 저장소 설정 worker.prefer_provider 가 남아 있으면 띄우기를 막지 않고 지우라는 경고 한 줄을 낸다. 제공자는 바꾸지 않는다.
@@ -978,17 +978,17 @@ function effectiveOf(output: string): Effective | null {
   }
 }
 
-// 리뷰 PR 의 구현 제공자와 리뷰 모델이 지켜야 할 등급. 모르는 값은 null 이고, unsure 는 기록이 서로 달라 구현한 쪽을 정하지 못한 것이다
-export function reviewTarget(repo: string, pr: number, table: ModelTable = MODEL_TABLE): { agent: string | null; floor: ReviewFloor | null; unsure: boolean } {
-  const unknown = { agent: null, floor: null, unsure: false }
+// 리뷰 PR 의 구현 제공자와 리뷰 모델이 지켜야 할 등급. 모르는 값은 null 이고, maybe 는 기록이 서로 달라 구현한 쪽을 정하지 못했을 때 그쪽일 수 있는 제공자다
+export function reviewTarget(repo: string, pr: number, table: ModelTable = MODEL_TABLE): { agent: string | null; floor: ReviewFloor | null; maybe: string[] } {
+  const unknown = { agent: null, floor: null, maybe: [] }
   try {
     const view = jsonResult<{ headRefName: string }>(github().pulls.viewJson(pr, "headRefName,url", { cwd: repo, repoFromCwd: true, timeoutMs: 10_000 }))
     if (!view.ok || typeof view.data?.headRefName !== "string") return unknown
-    const { found: implementer, all, unsure } = implementationOf(repo, pr, view.data.headRefName)
+    const { found: implementer, all, agents, unsure } = implementationOf(repo, pr, view.data.headRefName)
     const floor = reviewFloorOf(all, table)
     const execution = launchHistory(repo).find((entry) => entry.dispatch === implementer?.dispatch)?.effective
-    if (!implementer || (execution?.model_unverified && !execution.agent)) return { agent: null, floor, unsure }
-    return { agent: implementer.agent, floor, unsure }
+    if (!implementer || (execution?.model_unverified && !execution.agent)) return { agent: null, floor, maybe: unsure ? agents : [] }
+    return { agent: implementer.agent, floor, maybe: [] }
   } catch {
     return unknown
   }
@@ -2027,13 +2027,7 @@ async function executeMain(given: string[], execute: typeof runAsync, admission:
   // 머리 주석의 「0-0-0」
   const guardedPr = reusedTerminal ? null : reviewPrOfSpec(requestText)
   const target = guardedPr === null ? null : reviewTarget(retryRepo, guardedPr)
-  if (target?.unsure && a.implAgent === null && !continuing && rowId !== "security-review") {
-    err(
-      `거부: 클라우드 기록과 맥의 이력에 있는 제공자가 달라 리뷰 PR #${guardedPr} 을 구현한 쪽을 모른다. orch worker cloud-list 와 PR 로 확인하고 --impl-agent claude|codex|grok 를 준다. 지시서의 리뷰 모델이 구현한 쪽과 같은 제공자면 지시서를 고친다`,
-    )
-    return 1
-  }
-  const review = target && a.implAgent !== null ? { ...target, agent: a.implAgent } : target
+  const review = target && a.implAgent !== null ? { ...target, agent: a.implAgent, maybe: [] } : target
   if (review && !review.floor) err(`경고: 리뷰 PR #${guardedPr} 의 구현 모델 등급을 확인하지 못해 리뷰 모델이 낮은지 대조하지 않는다`)
   const gradeProblem = (candidate: Candidate): string | null => {
     const low = review?.floor ? belowReviewFloor(candidate, review.floor, MODEL_TABLE) : null
@@ -2042,7 +2036,21 @@ async function executeMain(given: string[], execute: typeof runAsync, admission:
     return `${low}.${better ? ` 지시서의 worker 를 ${better.agent} ${better.model} effort ${better.effort} 로 고친다.` : ""} 일부러 낮추는 것이면 --grade-ack "<이유>" 를 준다`
   }
   if (a.gradeAck !== null && gradeProblem(requested)) out(`grade-ack: ${a.gradeAck}`)
-  const belowFloor = review?.floor && a.gradeAck === null ? gradeProblem : undefined
+  // 알려 준 제공자가 지시서의 worker 와 같으면 자기 PR 을 리뷰한다. 한도 때문에 같은 제공자로 바뀌는 것은 전처럼 두고 리뷰에 표시한다
+  if (review && a.implAgent !== null && requested.agent === a.implAgent && rowId !== "security-review") {
+    const other = reviewerFor(a.implAgent, MODEL_TABLE, review.floor)
+    err(
+      `거부: 리뷰 PR #${guardedPr} 을 구현한 ${a.implAgent} 가 지시서의 리뷰 worker 와 같은 제공자다.${other ? ` 지시서의 worker 를 ${other.agent} ${other.model} effort ${other.effort} 로 고친다` : " 다른 제공자의 모델로 고친다"}`,
+    )
+    return 1
+  }
+  // 구현한 쪽을 모를 때 그쪽일 수 있는 제공자로는 띄우지 않는다. 지시서의 조합, 배정, 한도 대체, 다시 띄우기가 모두 belowFloor 를 거친다. 보안 리뷰는 구현 제공자와 관계없이 Claude 다
+  const implementerProblem = (candidate: Candidate): string | null =>
+    rowId !== "security-review" && review?.maybe.includes(candidate.agent!)
+      ? `리뷰 PR #${guardedPr} 을 구현한 쪽을 모른다. 클라우드 기록과 맥의 이력에 있는 제공자(${review.maybe.join(", ")})가 달라 ${candidate.agent} 가 자기 PR 을 리뷰할 수 있다. orch worker cloud-list 와 PR 로 확인하고 --impl-agent claude|codex|grok 로 구현한 제공자를 알려 주면 띄운다. 그 제공자가 지시서의 worker 와 같으면 지시서를 고친다`
+      : null
+  const belowFloor =
+    review?.maybe.length || (review?.floor && a.gradeAck === null) ? (candidate: Candidate) => implementerProblem(candidate) ?? (a.gradeAck === null ? gradeProblem(candidate) : null) : undefined
 
   let firstRequested: Candidate | undefined
   // 배정에 함께 저장한 최초 요청이 있으면 그것이 기준이다. 이 칸이 없는 옛 배정만 기본 후보나 첫 실행 기록에서 읽는다.
@@ -2733,7 +2741,7 @@ async function executeMain(given: string[], execute: typeof runAsync, admission:
       if (prepareReviewLaunch) {
         if (settings.accountsChanged()) return accountChanged()
         try {
-          writeReviewLaunch(worktree, repo, reviewPr, settings.limitedTo)
+          writeReviewLaunch(worktree, repo, reviewPr, settings.limitedTo, a.implAgent)
         } catch {
           return stop(`리뷰 실행 정보를 저장하지 못했다. 남은 워크트리 ${worktree} 로 다시 띄운다`)
         }

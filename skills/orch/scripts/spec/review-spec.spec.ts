@@ -315,7 +315,9 @@ test("클라우드 기록과 맥의 이력이 다르고 어느 쪽이 PR 을 만
   assert.equal(unsure.code, 1)
   assert.match(unsure.stdout, /^REVIEW-SPEC-FAIL 클라우드 기록과 맥의 이력에 있는 제공자가 달라.*--impl-agent/)
   assert.equal(existsSync(file()), false)
-  assert.match((await make("262", "--impl-agent", "claude")).stdout, /impl=claude review=codex\//)
+  const given = await make("262", "--impl-agent", "claude")
+  assert.match(given.stdout, /impl=claude review=codex\//)
+  assert.match(given.stdout, /^REVIEW-SPEC-FILL .*orch worker launch --spec \S+ --name review-pr-262 --impl-agent claude$/m, "띄울 때 다시 묻지 않게 알린다")
 })
 test("세션이 생기지 않았거나 다른 PR 을 만든 클라우드 작업은 구현한 쪽으로 보지 않는다", async () => {
   recordHistory(repo, row("d1", "fix/precommit", "codex", "2026-11-10T00:00:00Z"))

@@ -1,5 +1,5 @@
 // 사용 한도에 걸린 worker 를 같은 워크트리와 지시서로 다른 에이전트나 모델로 다시 띄운다.
-// 사용법: relaunch-worker.ts --dispatch ID --run ID [--repo DIR] [--limited] [--dirty-ack REASON] [--working-ack REASON] [--lint-ack REASON] [--grade-ack REASON] [--watch SEC] [--not-main REASON] [-- WORKER_ARGS...]
+// 사용법: relaunch-worker.ts --dispatch ID --run ID [--repo DIR] [--limited] [--dirty-ack REASON] [--working-ack REASON] [--lint-ack REASON] [--grade-ack REASON] [--impl-agent claude|codex|grok] [--watch SEC] [--not-main REASON] [-- WORKER_ARGS...]
 //         (진입점: orch worker relaunch --dispatch <id> [-- <worker 인자>])
 //
 // 한도에 걸리면 사용자에게 묻지 않고 이 명령을 먼저 쓴다(사용자 결정 2026-12-18).
@@ -299,6 +299,7 @@ type Args = {
   workingAck: string | null
   lintAck: string | null
   gradeAck: string | null
+  implAgent: string | null
   watch: string | null
   notMain?: string
   passthru: string[]
@@ -318,6 +319,7 @@ function parse(given: string[]): Args | "help" | string {
     "working-ack": { type: "string" },
     "lint-ack": { type: "string" },
     "grade-ack": { type: "string" },
+    "impl-agent": { type: "string" },
     watch: { type: "string" },
     help: { type: "boolean", short: "h" },
   } as const
@@ -350,6 +352,7 @@ function parse(given: string[]): Args | "help" | string {
     workingAck: ack("working-ack"),
     lintAck: ack("lint-ack"),
     gradeAck: ack("grade-ack"),
+    implAgent: values["impl-agent"] ?? null,
     watch: values.watch ?? null,
     notMain: values["not-main"],
     passthru,
@@ -365,6 +368,7 @@ function again(a: Args): string {
   if (a.workingAck) parts.push("--working-ack", a.workingAck)
   if (a.lintAck) parts.push("--lint-ack", a.lintAck)
   if (a.gradeAck) parts.push("--grade-ack", a.gradeAck)
+  if (a.implAgent) parts.push("--impl-agent", a.implAgent)
   if (a.watch !== null) parts.push("--watch", a.watch)
   if (a.notMain !== undefined) parts.push("--not-main", a.notMain)
   return [...parts.map((p, i) => (i === 0 ? p : shQuote(p))), ...(a.passthru.length ? ["--", ...a.passthru.map(shQuote)] : [])].join(" ")
@@ -462,6 +466,7 @@ function childArgs(a: Args, t: Target, retry: boolean, skipped: string[]): strin
   const args = ["--spec", t.spec, "--repo", t.repo, "--task", t.task, ...(retry ? ["--retry-of", t.dispatch] : []), "--run", t.run]
   if (a.lintAck) args.push("--lint-ack", a.lintAck)
   if (a.gradeAck) args.push("--grade-ack", a.gradeAck)
+  if (a.implAgent) args.push("--impl-agent", a.implAgent)
   if (skipped.length) args.push("--limited-provider", skipped.join(","))
   if (a.notMain !== undefined) args.push("--not-main", a.notMain)
   return args

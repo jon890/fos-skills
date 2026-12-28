@@ -226,6 +226,7 @@ export const RELAUNCH: HelpDoc = {
     ["--limited", "화면으로 알 수 없어도 한도에 걸린 것으로 본다"],
     ["--working-ack", "이유. 작업 중으로 보이는 worker 를 닫고 띄운다"],
     ...ACKS,
+    IMPL,
     WATCH,
     RUN,
     REPO,

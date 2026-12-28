@@ -5,7 +5,7 @@
 //     --specs-dir    지시서 폴더. 주지 않으면 진입점이 설정(finish.specs_dir)이나 기본 폴더로 채운다
 //     --out          만들 파일. 기본은 <지시서 폴더>/spec-review-pr-<N>.md. 같은 PR 을 다시 리뷰하면 `-<꼬리>` 를 붙인다(lib/review/review.ts 의 이름 규칙).
 //                    파일 이름이 spec-review-pr-<N>-<꼬리>.md 꼴이면 branch 값이 review/pr-<N>-<꼬리> 가 된다. 아니면 review/pr-<N> 이다
-//     --impl-agent   구현 worker 의 제공자. 영구 이력에서 구현 worker 를 못 찾을 때(직접 띄운 PR, 이력 도입 전)만 준다
+//     --impl-agent   구현 worker 의 제공자. 영구 이력에서 구현 worker 를 못 찾을 때(직접 띄운 PR, 이력 도입 전)나 클라우드 기록과 맥의 이력이 다를 때만 준다
 //     --review-worker 믿는 봇이나 리뷰 CI(review_checks)가 있어도 리뷰 worker 지시서를 만든다
 //     --force        있는 파일을 덮어쓴다. 코디네이터가 채운 「배경」 을 잃으므로 기본은 거부한다. 같은 리뷰 브랜치를 다시 쓰는 용도라 브랜치 중복도 보지 않는다
 //
@@ -160,7 +160,9 @@ export function main(argv: string[]): number {
   writeFileSync(file, text, "utf8")
   process.stdout.write(`REVIEW-SPEC ${file}\n`)
   process.stdout.write(`REVIEW-SPEC-WORKER impl=${implementer.agent}${implementer.model ? `/${implementer.model}` : ""} review=${reviewer.agent}/${reviewer.model}/${reviewer.effort}\n`)
-  process.stdout.write(`${specNext(`REVIEW-SPEC-FILL ${unfilled(text).join("; ")}`)}\n`)
+  // 띄우기도 같은 기록을 보므로 알려 준 값을 다시 준다
+  const launch = history.unsure ? `. 띄울 때는 --impl-agent 를 다시 준다: orch worker launch --spec ${file} --name ${branch.replaceAll("/", "-")} --impl-agent ${implementer.agent}` : ""
+  process.stdout.write(`${specNext(`REVIEW-SPEC-FILL ${unfilled(text).join("; ")}`)}${launch}\n`)
   if (!floor) process.stdout.write(`REVIEW-SPEC-WARN 구현 모델의 등급을 몰라 리뷰 모델을 맞추지 못했다. 구현 모델보다 낮지 않은지 확인한다\n`)
   else if (floor.worker.model !== implementer.model) process.stdout.write(`REVIEW-SPEC-WARN 같은 브랜치를 만든 가장 높은 모델 ${floor.worker.model} 의 등급에 맞춰 골랐다\n`)
   if (pr.state !== "OPEN") process.stdout.write(`REVIEW-SPEC-WARN PR #${pr.number} 의 상태가 ${pr.state} 다\n`)

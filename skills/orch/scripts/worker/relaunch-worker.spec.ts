@@ -841,6 +841,13 @@ describe("띄우기 전 확인", () => {
     assert.match(readFileSync(log, "utf8"), /^launcher .*--grade-ack 문구만 바꾼 PR/m)
   })
 
+  test("알려 준 구현 제공자도 띄우기에 넘기고 실패하면 NEXT 에 이어 준다", async () => {
+    writeSpec("codex", "gpt-6.2-sol", "medium")
+    const failed = await relaunch(["--impl-agent", "claude"], [], { ...env, LAUNCH_WORKER: join(binDir, "fake-launcher.ts"), FAKE_LAUNCH_OUT: "", FAKE_LAUNCH_CODE: "1" })
+    assert.match(failed.stdout, /^RELAUNCH-FAIL launch .*NEXT .*--impl-agent claude$/m)
+    assert.match(readFileSync(log, "utf8"), /^launcher .*--impl-agent claude/m)
+  })
+
   test("사전 검사 뒤 계정이 바뀌고 대체 후보까지 소진됐으면 새 실행을 멈추고 재시도 경로를 남긴다", async () => {
     exhaustGrok()
     writeSpec("codex", "gpt-6.2-sol", "medium")
