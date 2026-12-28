@@ -321,6 +321,7 @@ const TRUST =
 const REJOIN = "그 뒤 `orca terminal wait --for tui-idle` 로 입력 대기를 확인하고, 같은 --task 에 `-- --terminal <터미널>` 로 붙인다(Task 가 failed, blocked 면 --retry-of 도 준다)"
 
 const LAUNCH_RULES: NextRule[] = [
+  [/^LAUNCH-QUEUED (\S+).*맡을 상주 루프(?:가 없어|를 확인하지 못했다)/, (m) => `앞의 안내에 따라 상주 루프를 확인하거나 켠다. 빼려면 \`orch worker wait-drop ${m[1]}\``],
   [
     /^LAUNCH-QUEUED (\S+) 클라우드에서 먼저/,
     (m) => `다시 부르지 않고 상주 루프의 알림을 기다린다. \`orch loop status\` 에서 루프가 멈췄으면 다시 시작하거나, 같은 명령을 한 번 더 불러 맥에서 띄운다. 빼려면 \`orch worker wait-drop ${m[1]}\``,
