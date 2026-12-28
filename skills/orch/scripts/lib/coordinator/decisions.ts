@@ -7,7 +7,6 @@
 //     코디네이터가 바뀌면 기다리지 않는다. 틱마다 다시 내던 때는 미룬 결정으로 「정할 것 묻기」 가 몇 분마다 왔다(2026-11-04).
 
 import { DECISION_ACK, DECISION_HOLD, isUserDecision, decisionEntries, sameKeys } from "../../core/decisions.ts"
-import { existsSync } from "node:fs"
 import { readBoard } from "../board/board.ts"
 import { fire } from "./events.ts"
 import { registeredRuns, runKey } from "./loop.ts"
@@ -18,6 +17,7 @@ import { parseDecisionPending, type DecisionPending } from "./decision-pending.s
 import type { Message } from "./questions.ts"
 import { LIVE_DISPATCH, workerRows } from "../worker/workers.ts"
 import { sendToWorker } from "../../worker/send-to-worker.ts"
+import { existsMoved } from "../folder-paths.ts"
 
 const RETRY_MAX_SEC = 3600
 
@@ -40,7 +40,7 @@ export async function notifyDecisions(
   const questions = pending.filter(isUserDecision)
   const workers = questions.length ? (knownWorkers ?? workerRows(run)) : { ok: true as const, rows: [] }
   if (!workers.ok) throw new Error(workers.error)
-  const items = includeBoard && existsSync(boardPath(repo)) ? readBoard(boardPath(repo)) : []
+  const items = includeBoard && existsMoved(boardPath(repo)) ? readBoard(boardPath(repo)) : []
   const entries = decisionEntries(
     pending,
     items,

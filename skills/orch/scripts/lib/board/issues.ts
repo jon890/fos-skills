@@ -1104,7 +1104,7 @@ export async function prepareIssue(repo: string, input: LaunchInput): Promise<Pr
   if (typeof item?.id === "string") input = { ...input, item: item.id }
   if (item) input = { ...input, featureRepo: featureRepoOf(repo, item) }
   const cfg = issuesConfig(input.featureRepo)
-  const all = cfg.enabled && cfg.scope === "all" && !input.noBoard && existsSync(boardPath(repo))
+  const all = cfg.enabled && cfg.scope === "all" && !input.noBoard && existsMoved(boardPath(repo))
   const key =
     input.item ??
     ((input.taskRef?.length || (all && !input.ref)) && input.specFile

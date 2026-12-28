@@ -98,6 +98,7 @@ import { LIVE_DISPATCH, worktreePaths } from "../lib/worker/workers.ts"
 import { renderHelp, usageError } from "../lib/help/format.ts"
 import { launchNext, RESUME } from "../lib/help/worker.ts"
 import { rethrowUnavailable } from "../lib/folder-place.ts"
+import { existsMoved } from "../lib/folder-paths.ts"
 
 type Json = Record<string, unknown>
 type Kind = "limited" | "restart" | "settled"
@@ -323,7 +324,7 @@ function runningTwin(target: Target, session: string, fresh: string, again: stri
 function waitItem(repo: string, dispatchId: string, spec: string | null): { item?: string } {
   try {
     const board = boardPath(repo)
-    const rows = existsSync(board) ? readBoard(board).filter((item) => boardWorkerRows(item).some((row) => row.dispatch === dispatchId)) : []
+    const rows = existsMoved(board) ? readBoard(board).filter((item) => boardWorkerRows(item).some((row) => row.dispatch === dispatchId)) : []
     if (rows.length > 1) return {}
     const item = rows[0]?.id ?? (spec && existsSync(spec) ? specItemId(repo, readFileSync(spec, "utf8")) : null)
     return item ? { item: String(item) } : {}

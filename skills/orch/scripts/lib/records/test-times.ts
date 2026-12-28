@@ -25,7 +25,7 @@
 // 틱(testTimesTick): 설정에 test_times.workflow 가 없으면 아무것도 하지 않는다. 30분에 한 번만 CI 를 조회하고 판단한다.
 //   주간 알림은 마지막으로 보낸 지 7일이 지났고 CI 기록이 있으면 상위 10개와 마지막 로컬 전체 실행 한 줄을 TEST-TIMES-WEEKLY 로 보낸다
 
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs"
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
@@ -58,6 +58,7 @@ import { jsonOf, textOf, withStateLock } from "../fs.ts"
 import { stateFile } from "../state-layout.ts"
 import { parseTestTimesNotified, type TestTimesNotified } from "./test-times-notified.schema.ts"
 import { parseSkippedRuns, type SkippedRun, type SkippedRuns } from "./test-times-skipped.schema.ts"
+import { existsMoved } from "../folder-paths.ts"
 
 export const POLL_MS = 30 * 60 * 1000
 export const WEEK_MS = 7 * DAY_MS
@@ -258,7 +259,7 @@ export function applyBoard(repo: string, j: Judgement, records: TimesRecord[], s
   } catch (e) {
     return { action: "none", count: 0, error: `보드 경로를 정하지 못했다: ${(e as Error).message}` }
   }
-  if (!existsSync(file)) return { action: "no-board", count: 0, error: null }
+  if (!existsMoved(file)) return { action: "no-board", count: 0, error: null }
   const set = (lines: string[], extra: { status?: string; title?: string } = {}): BoardOp => ({
     kind: "set",
     id: BOARD_ITEM_ID,

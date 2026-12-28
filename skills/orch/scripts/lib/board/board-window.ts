@@ -12,6 +12,7 @@ import { mainCheckout } from "../git.ts"
 import { shQuote } from "../py.ts"
 import { boardIdOf, boardNoneOf } from "../spec/spec.ts"
 import { boardPath } from "./board-file.ts"
+import { existsMoved } from "../folder-paths.ts"
 
 // 창이 보는 보드 파일. 띄운 폴더를 모르거나 그 폴더의 설정이 깨져 고를 수 없으면 null 이다
 export function windowBoard(env: NodeJS.ProcessEnv = process.env): string | null {
@@ -48,7 +49,7 @@ export function launchBoardNotice(repo: string, text: string): string | null {
   if (boardNoneOf(text)) return null
   const file = boardPath(repo)
   const shown = otherWindow(file)
-  if (existsSync(file)) return shown ? otherLine(repo, file, shown) : null
+  if (existsMoved(file)) return shown ? otherLine(repo, file, shown) : null
   const id = boardIdOf(text)?.id
   if (!id && !(shown && existsSync(shown))) return null
   return `BOARD-MISS ${id ?? "-"} ${file}: 대상 저장소에 보드 파일이 없어 worker 를 보드 항목에 붙이지 못했다. 코디네이터가 \`${shareBoard(repo, shown ?? "<코디네이터 보드 파일>")}\` 로 같은 보드를 쓰게 하면 다음 띄우기부터 붙는다`

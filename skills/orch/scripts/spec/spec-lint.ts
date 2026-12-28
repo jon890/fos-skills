@@ -288,6 +288,7 @@ import { COMMANDS, GROUPS } from "../lib/commands.ts"
 import { renderHelp, usageLine } from "../lib/help/format.ts"
 import { SPEC_HELP, lintLine } from "../lib/help/spec.ts"
 import { rethrowUnavailable } from "../lib/folder-place.ts"
+import { existsMoved } from "../lib/folder-paths.ts"
 
 const HELP = SPEC_HELP["spec lint"]
 const USAGE = usageLine(HELP)
@@ -1310,7 +1311,7 @@ function boardErrors(spec: Spec, repoRoot: string, source: LoopSource, worktree:
   let items: ReturnType<typeof readBoard>
   try {
     file = boardPath(repoRoot)
-    if (!existsSync(file)) return []
+    if (!existsMoved(file)) return []
     items = readBoard(file)
   } catch (error) {
     rethrowUnavailable(error)

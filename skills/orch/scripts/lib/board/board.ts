@@ -46,6 +46,7 @@ import { workerEnds } from "../../core/board-workers.ts"
 import { matchBoardItems } from "../../core/merge-readiness.ts"
 import type { BoardMatch } from "../../core/merge-readiness.ts"
 import { rethrowUnavailable } from "../folder-place.ts"
+import { existsMoved } from "../folder-paths.ts"
 
 // 보드 저장소의 읽기와 같은 정규화다(줄을 {text, done} 으로, 옛 형식은 안내와 함께 예외). 읽기 모델을 하나로 둔다(스펙 DECISION7)
 export function readBoard(file: string): BoardItem[] {
@@ -67,7 +68,7 @@ export function specItemId(repo: string, text: string): string | null {
   if (!id) return null
   try {
     const file = boardPath(repo)
-    return existsSync(file) ? String(itemById(readBoard(file), id)?.id ?? id) : id
+    return existsMoved(file) ? String(itemById(readBoard(file), id)?.id ?? id) : id
   } catch (error) {
     rethrowUnavailable(error)
     return id
@@ -265,7 +266,7 @@ function targetItem(
 
 function registerBoardOnce(repo: string, spec: string, worktree: string, name: string, branch: string, dispatch: string, remembered: { value?: BoardAttach }): BoardAttach | null {
   const file = boardPath(repo)
-  if (!existsSync(file)) {
+  if (!existsMoved(file)) {
     const config = loadConfig(repo)
     const named = [config.finish?.board && "finish.board", config.cleanup?.board && "cleanup.board", config.board && "board 절"].filter(Boolean)
     if (named.length > 0) throw new Error(`설정 파일에 ${named.join(", ")} 이 있지만 보드 파일이 없다: ${file}. {"items":[]} 로 만들면 다음부터 항목을 만든다`)

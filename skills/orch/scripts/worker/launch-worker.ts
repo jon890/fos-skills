@@ -382,6 +382,7 @@ import { cloudOnlySpec, readSpecFrontmatter, specDiagnostics, specOutputPaths, t
 import { prRowsOf } from "../../../../modules/work-board/pr-rows.ts"
 import { rethrowUnavailable } from "../lib/folder-place.ts"
 import { movePartsBeforeLaunch } from "../lib/layout/folder-move.ts"
+import { existsMoved } from "../lib/folder-paths.ts"
 
 const USAGE = [
   "사용법: launch-worker.ts --spec FILE (--repo DIR --name NAME | --worktree DIR | --repo DIR --task ID)",
@@ -823,7 +824,7 @@ export function itemFinishRunning(repo: string, specPath: string, worktree: stri
   try {
     const text = readFileSync(specPath, "utf8")
     const board = boardPath(repo)
-    if (!existsSync(board)) return false
+    if (!existsMoved(board)) return false
     const place = worktree.replace(/^path:/, "")
     const found = findBoardItem(readBoard(board), { ...boardQuery(repo, text, place ? basename(place) : ""), explicit: boardIdOf(text)?.id })
     if (!("item" in found)) return false
@@ -1719,7 +1720,7 @@ function waitFields(repo: string, specPath: string, worktree: string): { item?: 
     (() => {
       try {
         const board = boardPath(repo)
-        if (!existsSync(board)) return undefined
+        if (!existsMoved(board)) return undefined
         const place = worktree.replace(/^path:/, "")
         const found = findBoardItem(readBoard(board), boardQuery(repo, text, place ? basename(place) : ""))
         return "item" in found && typeof found.item.id === "string" ? found.item.id : undefined
