@@ -1575,6 +1575,19 @@ describe("HEAD 가 정하는 값을 여러 PR 에 한 번에 읽는다", () => {
     assert.equal((await checked(stale, ...names)).files, 2)
   })
 
+  test("파일 목록을 REST 로 읽는 사이 PR 의 기준 브랜치가 바뀌었으면 그 목록을 기억하지 않는다", async (t) => {
+    const c = batchWorld(t)
+    let reads = 0
+    c.world.fileRows = (row) => (row.n === 3 ? rename(row) : row.files.map((filename) => ({ filename, status: "modified" })))
+    // 목록을 읽자마자 기준 브랜치가 움직인 것과 같다
+    c.world.before = (method, args) => {
+      if (method === "pulls.files" && String(args[1]) === "3" && ++reads === 1) c.world.landed.push(["modules/other/a.ts"])
+    }
+    await checked(c, ...names)
+    c.world.landed.pop()
+    assert.ok((await checked(c, ...names)).files > 0, "앞 목록을 쓰지 않는다")
+  })
+
   test("위험 경로에서 밖으로 옮긴 파일은 기억한 목록에서도 옛 경로로 가려낸다", async (t) => {
     const c = batchWorld(t)
     c.world.fileRows = (row) => (row.n === 3 ? [{ ...rename(row)[0], previous_filename: "src/auth/login.ts" }] : row.files.map((filename) => ({ filename, status: "modified" })))

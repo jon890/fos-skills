@@ -112,14 +112,21 @@ export function rememberRuns(state: StepState, ref: RepoRef | null, head: string
   if (facts?.head === head && Object.keys(runs).some((id) => !facts.runs[id])) remember(state, ref, [[state.p.n, { ...facts, runs: { ...facts.runs, ...runs } }]])
 }
 
-// 지금 PR 이 바꾼 파일. 이름을 바꾼 파일이 있거나 100개를 넘으면 readAll 이 REST 로 읽은 전체 목록을 쓰고, 그것이 같은 HEAD 의 것이면 함께 기억한다. 아니면 방금 읽은 목록으로 돌려주기만 한다
+// 지금 PR 이 바꾼 파일. 이름을 바꾼 파일이 있거나 100개를 넘으면 readAll 이 REST 로 읽은 전체 목록을 쓰고, 그것이 같은 HEAD 와 기준 커밋의 것이면 함께 기억한다. 아니면 방금 읽은 목록으로 돌려주기만 한다
 export function knownFiles(state: StepState, ref: RepoRef | null, readAll: () => unknown[] | null): HeadFile[] | null {
   const facts = atTip(state, ref)
   if (!batchesFacts(ref) || !facts) return null
   if (facts.files) return facts.files
   const all = restFilesAt(readAll(), facts.head)
-  if (all?.sameHead) remember(state, ref, [[state.p.n, { ...facts, files: all.files }]])
+  if (all?.sameHead && unmoved(state, ref, facts)) remember(state, ref, [[state.p.n, { ...facts, files: all.files }]])
   return all?.files ?? null
+}
+
+// REST 로 읽은 뒤에도 HEAD 와 기준 브랜치, 그 커밋이 그대로인지. 읽는 사이 PR 의 기준 브랜치를 바꿔도 파일 주소의 HEAD 는 같아 목록만으로는 모른다
+function unmoved(state: StepState, ref: RepoRef, before: HeadFacts): boolean {
+  const { n } = state.p
+  const after = fetchFacts(state, ref, [Number(n)])?.get(Number(n))?.facts
+  return after?.head === before.head && after.base === before.base && after.baseSha === before.baseSha
 }
 
 // REST 의 파일 목록에는 HEAD 가 따로 없고 파일 주소의 ref 에만 있다. 지운 파일의 주소는 HEAD 를 가리키지 않아, 지운 파일뿐이면 어느 HEAD 의 것인지 모른다
