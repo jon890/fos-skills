@@ -1,0 +1,20 @@
+{
+  "name": "board-sync-shortcut",
+  "description": "보드 창의 u 단축키로 새로 고침 회차를 돌리고 결과를 한 줄로 보인다",
+  "pr_scope": "보드 창에서 새로 고침 회차를 바로 돌리고 결과 줄과 알림을 보인다. 앞 PR 의 worker 세기 지적 하나를 함께 고친다.",
+  "deferred": [],
+  "status": "pending",
+  "created_at": "2026-12-28",
+  "spec": "docs/features/board/board-refresh/spec.md",
+  "design": "docs/features/board/board-refresh/design.md",
+  "verification_plan": "verification-plan.md",
+  "requirements": ["REQ10"],
+  "total_phases": 4,
+  "current_phase": 1,
+  "phases": [
+    { "number": 1, "file": "phase-01.md", "execution_profile": "standard", "requirements": ["REQ10"] },
+    { "number": 2, "file": "phase-02.md", "execution_profile": "standard", "requirements": ["REQ10"] },
+    { "number": 3, "file": "phase-03.md", "execution_profile": "standard", "requirements": ["REQ10"] },
+    { "number": 4, "file": "phase-04.md", "execution_profile": "standard", "requirements": ["REQ10"] }
+  ]
+}
