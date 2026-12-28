@@ -196,7 +196,7 @@ type World = { items: Item[]; facts: TidyFacts[]; unread: string[]; status: (ite
 // 보드를 한 번 읽고 판정에 쓸 사실을 모은다. 외부 조회는 PR 상태뿐이고 같은 실행에서 한 번만 한다
 function lookAt(repo: string, file: string, snapshots: Map<string, PrSnapshot>): World {
   const { items } = readBoard(file)
-  const activity = activityRepo(repo, items)
+  const activity = activityRepo(repo, items, { board: file })
   const snapshot = (pr: string) => {
     if (!snapshots.has(pr)) snapshots.set(pr, prSnapshot(pr, repo))
     return snapshots.get(pr)!
