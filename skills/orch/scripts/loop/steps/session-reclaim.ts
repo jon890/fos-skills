@@ -25,7 +25,8 @@ import { claudeProjectsDir, findOrphanSessions, type Orphan } from "../../../../
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import { parseSessionReclaim, type ReclaimRun, type ReclaimRuns, type SessionReclaim } from "./session-reclaim.schema.ts"
 import { log, oneLine } from "./shared.ts"
-import { workFolderName } from "../../lib/work-folder.ts"
+import { folderState, usesWorkFolder } from "../../lib/folder-place.ts"
+import { NEW_FOLDER, OLD_FOLDER } from "../../lib/work-folder.ts"
 
 const DAY_SEC = 86_400
 
@@ -79,9 +80,13 @@ function existingAncestor(start: string, existsDir: (path: string) => boolean): 
   return dir
 }
 
-// .orch 디렉터리가 있거나 ORCH_DIR 이 주 checkout 안(자기 자신은 아님)이면 orch 저장소다
+// 작업 폴더가 있거나 ORCH_DIR 이 주 checkout 안(자기 자신은 아님)이면 orch 저장소다
 function usesOrch(root: string, env: NodeJS.ProcessEnv, existsDir: (path: string) => boolean): boolean {
-  if (existsDir(join(root, workFolderName()))) return true
+  const [old, fresh] = [existsDir(join(root, OLD_FOLDER)), existsDir(join(root, NEW_FOLDER))]
+  // 폴더를 정하지 못하면 지우지 않는다
+  if ((old || fresh) && folderState(root).kind !== "use") return false
+  // 새 이름은 다른 도구의 폴더일 수 있다
+  if (old || (fresh && usesWorkFolder(root))) return true
   const configured = env.ORCH_DIR
   if (!configured) return false
   const expanded = expandUser(configured)

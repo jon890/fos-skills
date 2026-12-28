@@ -18,6 +18,7 @@
 import { createHash, randomUUID } from "node:crypto"
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
 import { basename, dirname, join } from "node:path"
+import { makeFolder } from "./folder-place.ts"
 import { asStateFile, type StateFile } from "./fs.ts"
 import { alive, sameProcess } from "./process.ts"
 
@@ -172,7 +173,7 @@ export function withOwnerLock<T>(lock: string | StateFile, work: () => T, opts: 
   const pause = new Int32Array(new SharedArrayBuffer(4))
   // 잡았으면 null, 다시 해 볼 만하면 "retry", 다른 쪽이 쥐었으면 그 잠금이다
   const attempt = (path: string): Seen | "retry" | null => {
-    mkdirSync(dirname(path), { recursive: true })
+    makeFolder(dirname(path))
     if (tryTake(path, token)) {
       sweepLeftovers(path)
       return null

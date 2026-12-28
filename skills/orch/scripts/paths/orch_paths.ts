@@ -33,6 +33,7 @@ import { resolveOldName, writeState } from "../lib/state-layout.ts"
 import { renderHelp } from "../lib/help/format.ts"
 import { PATHS } from "../lib/help/tools.ts"
 import { LAYOUT_ACTIONS, stateLayout, type LayoutAction } from "./state-layout-command.ts"
+import { makeFolder } from "../lib/folder-place.ts"
 
 const CHOICES = ["root", "board", "check", "tmp", ...Object.keys(NAMES)]
 const USAGE = `사용법: orch_paths.ts [--repo DIR] [--ensure] {${CHOICES.join(",")},state/<이름>} | layout [${LAYOUT_ACTIONS.join("|")}]`
@@ -62,11 +63,14 @@ function terminalTmp(base: string, handle: string): string | null {
 
 // 상태 파일의 지금 경로. 표에 없는 이름이면 null, 상태를 읽지 못하면 StateUnavailable 을 던진다
 function statePath(repo: string, name: string, make: boolean): string | null {
-  const path = resolveOldName(repo, name)
-  if (path === null || !make) return path
-  // 이름이 파일인지 폴더인지는 확장자로 본다. 번호가 붙은 로그(loop.log.1)도 파일이다. 파일이면 그 부모 폴더를 만든다
-  writeState(repo, () => mkdirSync(/\.[a-z]+(\.\d+)?$/.test(path) ? dirname(path) : path, { recursive: true }) !== undefined)
-  return path
+  if (!make || resolveOldName(repo, name) === null) return resolveOldName(repo, name)
+  // 이름이 파일인지 폴더인지는 확장자로 본다. 번호가 붙은 로그(loop.log.1)도 파일이다. 파일이면 그 부모 폴더를 만든다.
+  // 경로는 구간 안에서 구한다. 밖에서 구하면 그 사이 옮겨진 옛 자리에 폴더를 다시 만들 수 있다
+  return writeState(repo, () => {
+    const path = resolveOldName(repo, name)!
+    mkdirSync(/\.[a-z]+(\.\d+)?$/.test(path) ? dirname(path) : path, { recursive: true })
+    return [path]
+  })[0]
 }
 
 export function main(argv: string[]): number {
@@ -132,7 +136,7 @@ export function main(argv: string[]): number {
   } else if (name === "root") {
     const root = orchDir(repo)
     if (values.ensure) {
-      mkdirSync(root, { recursive: true })
+      makeFolder(root)
       ensureIgnored(repo)
     }
     process.stdout.write(`${root}\n`)

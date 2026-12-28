@@ -714,6 +714,37 @@ test("대표 파일이나 그 폴더를 읽지 못하면 대표가 없다고 기
   assert.equal(statusOf(duplicate), "기각(중복: representative)")
 })
 
+test("대표가 있는 저장소의 작업 폴더를 정하지 못하면 대표가 없다고 기각하지 않고, 읽지 못한 저장소를 이유와 함께 알린다", () => {
+  const blocked = join(root, "blocked")
+  mkdirSync(join(blocked, ".orch"), { recursive: true })
+  git(blocked, "init", "-q", "-b", "main")
+  candidate(blocked, "representative", "채택 #2", "core 스킬")
+  // 두 폴더에 모두 보드가 있어 어느 쪽이 맞는지 정할 수 없다
+  for (const name of [".orch", ".foreman"]) {
+    mkdirSync(join(blocked, name), { recursive: true })
+    writeFileSync(join(blocked, name, "board.json"), "{}")
+  }
+  const duplicate = candidate(local, "duplicate", "기각(중복: blocked/representative)", "core 스킬")
+  const repos = [...reposOf(), { name: "blocked", path: blocked }]
+  const trash = join(root, "trash")
+  const collected = collectFeedback(repos, trash)
+  assert.deepEqual(
+    collected.rows.map((row) => [row.candidate.slug, row.group]),
+    [["duplicate", "조회 실패"]],
+  )
+  assert.equal(collected.errors.length, 1)
+  assert.match(collected.errors[0], /^blocked\t.*어느 폴더를 쓸지 정할 수 없다/)
+  const { sent, deps } = sender()
+  notifyFeedback(collected, trash, deps)
+  assert.deepEqual(sent, [])
+  assert.equal(statusOf(duplicate), "기각(중복: blocked/representative)")
+  const pending = pendingFeedback(core, repos)
+  assert.deepEqual(
+    pending.errors.map((row) => [row.repo.name, row.here, row.reason.includes("정할 수 없다")]),
+    [["blocked", false, true]],
+  )
+})
+
 test("기각 이유의 $ 표현을 바꾸지 않고 상태에 적는다", () => {
   const reason = "기각(대표 rep: 기각($$ 와 $& 와 $' 를 쓴다))"
   const file = candidate(local, "duplicate", "기각(중복: rep)", "core 스킬")

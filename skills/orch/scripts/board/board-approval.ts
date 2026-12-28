@@ -24,7 +24,7 @@ import { callCapturedAsync } from "../lib/coordinator/captured-call.ts"
 import type { RunResult } from "../lib/proc.ts"
 import { createHash } from "node:crypto"
 import { basename, dirname, join, resolve, sep } from "node:path"
-import { workFolderName } from "../lib/work-folder.ts"
+import { WORK_FOLDER_NAMES } from "../lib/work-folder.ts"
 import { writeFileAtomic } from "../../../../modules/kit/atomic-write.ts"
 import { BODY_SKIPPED, isMarkdown, PREVIEW_RAW, renderApprovalPreview } from "../lib/board/approval-preview.ts"
 import { legacyHandoffRefusal } from "../lib/cleanup/legacy-handoff.ts"
@@ -153,10 +153,10 @@ const reject = (id: string, reason: CheckReason, detail?: string) => {
   return 1
 }
 
-// 카드를 올린 저장소의 폴더. 미리보기는 올린 저장소의 .orch 아래에 있다. 그 아래가 아니면 빈 문자열이다
+// 카드를 올린 저장소의 폴더. 미리보기는 올린 저장소의 작업 폴더 아래에 있다. 그 아래가 아니면 빈 문자열이다
 function cardRoot(entry: Approval): string {
   const path = entry.preview?.path ?? ""
-  return path.slice(0, Math.max(0, path.lastIndexOf(`${sep}${workFolderName()}${sep}`)))
+  return path.slice(0, Math.max(0, ...WORK_FOLDER_NAMES.map((name) => path.lastIndexOf(`${sep}${name}${sep}`))))
 }
 
 // 다른 저장소의 지식 카드를 올린 곳. 그 폴더가 이 id 를 자기 카드로 볼 때만 경로를 알리고, 아니면 카드를 올린 Run 을 알린다

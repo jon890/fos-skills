@@ -48,7 +48,7 @@
 // `--task=값` 처럼 등호로 붙인 꼴도 띄어 적은 것과 같다(launch-worker 의 splitWorkerArgs).
 
 import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
-import { existsSync, readFileSync, realpathSync } from "node:fs"
+import { existsSync, realpathSync } from "node:fs"
 import { resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
@@ -75,6 +75,7 @@ import { fillSelectionDefaults, leftTerminals, readUncommitted, selectionReject,
 import { limitCheckFor, limitedDispatches, limitedProviders, limitResetPassed, recordWorkerLimited } from "../lib/worker/worker-limited.ts"
 import { renderHelp, usageError } from "../lib/help/format.ts"
 import { launchNext, RELAUNCH } from "../lib/help/worker.ts"
+import { readLive } from "../lib/folder-paths.ts"
 
 type Json = Record<string, unknown>
 
@@ -201,7 +202,7 @@ function selectionCheck(t: Target, given: string[]): string[] {
   const continuation = sameSpec && t.previous.agent === agent && t.previous.model === model && (t.previous.effort ?? null) === effort
   const rejected = selectionReject(t.spec, passthru, t.repo, true, continuation)
   if (!rejected) return []
-  const textOf = readFileSync(t.spec, "utf8")
+  const textOf = readLive(t.spec)
   const document = readSpecFrontmatter(textOf)
   if (document.format === "invalid") throw new Refused(specDiagnostics(document, t.spec).join("\n"))
   const [selection] = selectionsOf(textOf)

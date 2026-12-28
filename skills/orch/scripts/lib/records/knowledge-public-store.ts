@@ -4,7 +4,7 @@
 // 파일의 형식은 knowledge-public-store.schema.ts 가 정의한다.
 // 쓰기는 같은 폴더의 store.json.lock 잠금 안에서 임시 파일 뒤 rename 이다. 원격 호출은 잠금 밖에서 하고 결과를 쓸 때 rev 를 다시 대조한다.
 
-import { mkdirSync, readFileSync } from "node:fs"
+import { readFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { withFileLock } from "../../../../../modules/file-lock.ts"
@@ -24,6 +24,7 @@ export {
   type StoredRequest,
   type TopicPlan,
 } from "./knowledge-public-store.schema.ts"
+import { makeFolder } from "../folder-place.ts"
 
 export function storeFile(repo: string): string {
   return join(publicDataDir(repo), "store.json")
@@ -49,14 +50,14 @@ export function readStore(repo: string): PublicStore {
 
 function writeStore(repo: string, store: PublicStore): void {
   const file = storeFile(repo)
-  mkdirSync(resolve(file, ".."), { recursive: true })
+  makeFolder(resolve(file, ".."))
   writeFileAtomic(file, `${JSON.stringify(store, null, 2)}\n`)
 }
 
 // 잠금 안에서 읽고 고친다. work 가 돌려준 값을 낸다. 기록이 바뀌었을 때만 쓴다
 export function updateStore<T>(repo: string, work: (store: PublicStore) => T): T {
   const file = storeFile(repo)
-  mkdirSync(resolve(file, ".."), { recursive: true })
+  makeFolder(resolve(file, ".."))
   return withFileLock(file, () => {
     const store = readStore(repo)
     const before = JSON.stringify(store)

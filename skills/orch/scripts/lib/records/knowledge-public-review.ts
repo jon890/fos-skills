@@ -12,7 +12,7 @@
 // 원격 호출(git, GitHub, 카드)은 잠금 밖에서 하고, 결과는 처리 기록 잠금 안에서 rev 를 대조해 쓴다.
 
 import { splitNext, withNext } from "../help/next.ts"
-import { mkdirSync, writeFileSync } from "node:fs"
+import { writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { latest, stateReason } from "../../core/approvals.ts"
 import type { Approval } from "../../core/approvals.ts"
@@ -70,6 +70,7 @@ import {
   type TopicPlan,
   updateStore,
 } from "./knowledge-public-store.ts"
+import { makeFolder } from "../folder-place.ts"
 
 // 외부와 닿는 곳. 테스트는 가짜를 넣는다. git 과 GitHub 은 lib/proc.ts 의 withRun 과 lib/github/port.ts 의 withGitHub 로 바꾼다
 export type ReviewPorts = {
@@ -289,7 +290,7 @@ function tellWaits(ctx: TickContext, key: string, lines: string[], flush: () => 
 // 원고에서 뺀 고친 본문을 파일로 쓰고 알린다. 알린 것만 기록에서 지운다. 이름에 내용의 해시를 넣어 앞서 남긴 본문을 덮지 않는다
 function tellLost(ctx: TickContext, key: string, edit: DraftFile, lines: string[], flush: () => void): void {
   const file = join(publicDataDir(ctx.repo), "edits", `${shortId(key)}-${sha256(edit.path + "\0" + edit.text).slice(0, 12)}.md`)
-  mkdirSync(dirname(file), { recursive: true })
+  makeFolder(dirname(file))
   writeFileSync(file, edit.text)
   const what = `문서의 이름이 바뀌어 ${edit.path} 의 고친 본문을 새 원고에 쓰지 않았다. 그 본문은 ${file} 에 있다`
   lines.push(withNext(`KNOWLEDGE-PUBLIC-WAIT ${shortId(key)} ${what}`, "새 원고를 읽고, 남길 글을 orch knowledge public 의 --edit 로 다시 넣는다"))
@@ -673,7 +674,7 @@ async function cardOne(ctx: TickContext, ports: ReviewPorts, bundle: StoredBundl
   }
   if (verdicts.some((v) => v.verdict === "unknown")) return
   const dir = join(pathOf("previews", ctx.repo), cardId(bundle.key))
-  mkdirSync(dir, { recursive: true })
+  makeFolder(dir)
   const md = join(dir, `draft-v${draft.version}.md`)
   const html = join(dir, `draft-v${draft.version}.html`)
   writeFileSync(md, previewMarkdown(draft))

@@ -11,11 +11,12 @@ import { readRecords, recordedAtOf, type Peer } from "../distribution/handoff-re
 import { deliverNotice } from "../coordinator/run-notice.ts"
 import { parseState, type State, type Finding } from "./refresh-state.schema.ts"
 import { HOUR } from "../github/refresh-budget.ts"
+import { keyPath } from "../folder-paths.ts"
 
 export const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex")
 
 export function refreshStore(board: string, repo: string, base = machineDir()) {
-  const shared = join(base, "board-refresh", hash(realpathSync(board)))
+  const shared = join(base, "board-refresh", hash(keyPath(realpathSync(board))))
   const dir = join(shared, hash(realpathSync(repo)))
   const lock = join(shared, "round.lock")
   const file = join(dir, "state.json")

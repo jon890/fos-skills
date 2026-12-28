@@ -1,5 +1,5 @@
 import { spawnSync } from "../lib/spawn.ts"
-import { workFolderName } from "../../skills/orch/scripts/lib/work-folder.ts"
+import { WORK_FOLDER_NAMES } from "../../skills/orch/scripts/lib/work-folder.ts"
 import { createHash } from "node:crypto"
 import { posix } from "node:path"
 
@@ -54,7 +54,7 @@ export function excluded(rel: string, side: "source" | "team" = "source"): boole
     rel === "references/work-writing-persona.md" ||
     rel === "CHANGELOG.md" ||
     parts[0] === "changes" ||
-    parts.some((part) => ["__pycache__", ".git", ".omc", workFolderName(), ".DS_Store"].includes(part)) ||
+    parts.some((part) => ["__pycache__", ".git", ".omc", ...WORK_FOLDER_NAMES, ".DS_Store"].includes(part)) ||
     /\.py[co]$/.test(rel)
   )
 }

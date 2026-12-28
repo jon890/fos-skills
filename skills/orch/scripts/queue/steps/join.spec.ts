@@ -1,7 +1,9 @@
 import assert from "node:assert/strict"
-import { writeFileSync } from "node:fs"
+import { mkdirSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
 import { test } from "node:test"
 import { tempDir } from "../../../../../modules/testkit/temp.ts"
+import { moveFolder } from "../../../tests/helpers/moved-folder.ts"
 import { judgedAgain } from "./gate.ts"
 import { closeJoins, joinFile, pendingJoins, readJoin, settleJoin, writeJoin } from "./join.ts"
 import type { JoinEntry, JoinStatus } from "./queue-join.schema.ts"
@@ -43,6 +45,19 @@ test("머지 큐가 끝나면 아직 대기 중인 요청에만 거절 이유를
   assert.equal(declined.reason, "큐가 끝났다")
   assert.ok(merged)
   assert.deepEqual(readJoin(joinFile(state.joinDir, 3)), merged)
+})
+
+test("PR 을 넘긴 뒤 작업 폴더를 옮겨도 넘긴 쪽이 기다리는 자리에 결과를 쓴다", (t) => {
+  const repo = tempDir("queue-join-", t)
+  const wait = join(repo, ".orch/state/queue-join/a")
+  mkdirSync(wait, { recursive: true })
+  mkdirSync(join(repo, ".git"))
+  const state = new StepState(parseArgs(["1"]))
+  state.joinDir = tempDir("queue-join-", t)
+  offer(state.joinDir, 2, "pending", { reply: join(wait, "reply.json") })
+  moveFolder(repo)
+  settleJoin(state, pendingJoins(state)[0], "merged")
+  assert.equal(readJoin(join(repo, ".foreman/state/queue-join/a/reply.json"))?.status, "merged")
 })
 
 test("머지 큐가 끝날 때까지 남은 넘김에 이 큐가 낸 머지 전 명령이 있으면 거절과 함께 알린다", (t) => {

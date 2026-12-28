@@ -157,6 +157,7 @@ import { processes, queueTurns } from "./queue-turns.ts"
 import type { Proc } from "./queue-turns.ts"
 import { iso, lines, log, oneLine } from "./shared.ts"
 import type { OwnPr, TickRun } from "./shared.ts"
+import { livePathOr } from "../../lib/folder-paths.ts"
 
 // 진입 파일(orch-loop.ts)이 있는 loop 폴더. 기본 스레드 명령(lib/pr/merge-readiness.ts 의 defaultThreadsCmd)의 경로를 잇는 데 쓴다
 const LOOP_DIR = dirname(dirname(fileURLToPath(import.meta.url)))
@@ -187,7 +188,10 @@ function openQueueLog(repo: string, suffix = ""): { log: string; fd: number } {
 
 // 파일이 없거나 깨졌으면 빈 기록이다
 function readAutoMerge(file: StateFile): AutoMergeState {
-  return parseAutoMerge(jsonOf(file))
+  const state = parseAutoMerge(jsonOf(file))
+  if (state.queue) state.queue.log = livePathOr(state.queue.log)
+  for (const record of state.joins) record.log = livePathOr(record.log)
+  return state
 }
 
 // 이번 틱의 내 열린 PR 이 아닌 PR 의 항목을 지운다(머리 주석의 「자동 머지」 1)

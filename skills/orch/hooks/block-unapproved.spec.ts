@@ -2,7 +2,7 @@
 // 저장소는 임시 폴더에 `.git` 과 설정 파일만 만들어 흉내 내고, Orca 는 worker 목록만 답하는 메모리 가짜다. 승인 카드는 board-approval.ts 의 main 으로 실제로 올리고 닫는다.
 
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { after, beforeEach, describe, test } from "node:test"
@@ -51,6 +51,8 @@ beforeEach(() => {
 const envelope = (result: unknown) => JSON.stringify({ ok: true, result })
 
 const runner = (argv: string[], opts: RunOptions, refuse: Runner): RunResult => {
+  // 두 작업 폴더의 추적 파일을 묻는 조회. 추적하는 파일이 없다
+  if (argv.includes("ls-files")) return { code: 0, stdout: "", stderr: "", timedOut: false }
   if (argv[0] !== ORCA) return repoGit(refuse)(argv, opts)
   if (orcaDown) return { code: 1, stdout: "", stderr: "orca 가 꺼졌다", timedOut: false }
   const listed = { workers: workers.map((agentTerminalHandle) => ({ agentTerminalHandle, dispatchId: "ctx_w" })), scope: { source: "all" }, page: {} }
@@ -351,6 +353,17 @@ describe("설정", () => {
     assert.match(notice ?? "", /config\.json/)
     writeFileSync(machine, JSON.stringify({ approval: { commands: ["chat send"] } }))
     await denies(SEND)
+  })
+
+  test("이름을 옮긴 작업 폴더의 설정도 읽고, 어느 폴더인지 정하지 못하면 이유를 알린다", async () => {
+    const moved = join(repo, ".foreman")
+    mkdirSync(join(moved, "store-gate"), { recursive: true })
+    writeFileSync(join(moved, "config.json"), JSON.stringify({ approval: { commands: ["chat send"] } }))
+    writeFileSync(join(moved, "store-gate", "root.json"), "{}")
+    // 옮긴 뒤 옛 폴더에 추적하지 않는 파일이 남아 있어 정할 수 없다
+    assert.match((await verdict(SEND)).notice ?? "", /STATE-FOLDER/)
+    renameSync(join(repo, ".orch"), join(root, `old-${count}`))
+    assert.match(await denies(SEND), /승인 기록이 있어야/)
   })
 
   test("훅이 받는 값과 이유를 내는 값이 설정 검사와 같다", async () => {

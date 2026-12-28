@@ -9,11 +9,11 @@
 //     따옴표나 역슬래시로 쪼갠 낱말(`g"h"`, `me\rge`)도 셸과 규칙은 한 낱말로 읽는다. 그래서 정규식은 searchText 가 만든 글에 댄다.
 //     따옴표 안, 주석, heredoc 본문을 빼는 일은 규칙이 한다. 여기서는 빼지 않는다.
 
-import { readFileSync, realpathSync, statSync } from "node:fs"
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs"
 import { createRequire } from "node:module"
 import { dirname, join, resolve } from "node:path"
 import { machineConfigPath } from "../../scripts/lib/machine/machine.ts"
-import { workFolderName } from "../../scripts/lib/work-folder.ts"
+import { WORK_FOLDER_NAMES } from "../../scripts/lib/work-folder.ts"
 import type { shortPolls } from "../block-gh-poll.ts"
 import type { gatedCalls } from "../block-unapproved.ts"
 import type { unqueuedHeavy } from "../block-unqueued-heavy.ts"
@@ -52,9 +52,9 @@ function needsCrossMac(text: string, command: string): boolean {
   return opened >= 6 || (opened > 0 && CUT_WORD.test(text))
 }
 
-// 이 폴더가 속한 저장소의 설정 파일. 저장소가 아니면 null 이다.
-// 모든 명령이 거치므로 모듈을 더 읽지 않고 `.git` 만 본다. 정확한 판정은 규칙이 한다
-function configFileOf(cwd: string): string | null {
+// 이 폴더가 속한 저장소의 설정 파일이 있을 수 있는 자리(작업 폴더의 두 이름). 저장소가 아니면 비어 있다.
+// 모든 명령이 거치므로 모듈을 더 읽지 않고 `.git` 만 본다. 폴더 판단과 정확한 판정은 규칙이 한다
+function configFilesOf(cwd: string): string[] {
   for (let dir = resolve(cwd); ; dir = dirname(dir)) {
     const mark = join(dir, ".git")
     const stat = statSync(mark, { throwIfNoEntry: false })
@@ -67,17 +67,17 @@ function configFileOf(cwd: string): string | null {
               .replace(/^gitdir: /, "")
               .trim(),
           ).replace(/\/worktrees\/[^/]+$/, "")
-      return join(dirname(common), workFolderName(), "config.json")
+      return WORK_FOLDER_NAMES.map((name) => join(dirname(common), name, "config.json"))
     }
-    if (dir === dirname(dir)) return null
+    if (dir === dirname(dir)) return []
   }
 }
 
 // 이 폴더의 저장소가 정한 감쌀 명령(heavy.require_slot). 없거나 읽지 못하면 빈 목록이다
 function requiredHere(cwd: string): RegExp[] {
   try {
-    const file = configFileOf(cwd)
-    if (file === null) return []
+    const file = configFilesOf(cwd).find((path) => existsSync(path))
+    if (file === undefined) return []
     const { heavy } = JSON.parse(readFileSync(file, "utf8"))
     return heavy.require_slot.map((source: string) => new RegExp(source))
   } catch {
@@ -134,8 +134,7 @@ const approvalConfig = () => createRequire(import.meta.url)("./approval-config.t
 function mayNeedApproval(cwd: string): boolean {
   if (process.env.ORCH_DIR) return true
   const folders = [cwd, process.env.CLAUDE_PROJECT_DIR ?? ""].filter(Boolean)
-  return [machineConfigPath(), ...folders.map((dir) => configFileOf(realpathSync(dir)))].some((file) => {
-    if (file === null) return false
+  return [machineConfigPath(), ...folders.flatMap((dir) => configFilesOf(realpathSync(dir)))].some((file) => {
     try {
       const config = JSON.parse(readFileSync(file, "utf8"))
       return config?.approval !== undefined

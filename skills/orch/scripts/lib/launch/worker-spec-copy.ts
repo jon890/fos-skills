@@ -10,8 +10,10 @@ import { createHash } from "node:crypto"
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs"
 import { basename, dirname, extname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
+import { makeFolder, worktreeFolder } from "../folder-place.ts"
+import { keyPath, livePath } from "../folder-paths.ts"
 import { ensure, ensureIgnored, orchDir } from "../paths.ts"
-import { workFolderName, workFolderNamePattern } from "../work-folder.ts"
+import { workFolderNamePattern } from "../work-folder.ts"
 import { COMMON_FILE, commonFile, commonRefOf, isOwn, keptOriginal, ownMark } from "../spec/common-document.ts"
 import { readSpecFrontmatter, updateSpecFrontmatter } from "../spec/spec-frontmatter.ts"
 
@@ -39,7 +41,7 @@ function fileAt(file: string): boolean {
 // 처음 쓰는 저장소의 파일을 정리 표시만 넣어 만든다. 뒤에 스킬이 새 값을 추가해도 정리한 저장소로 보여 막히지 않는다. 이미 있으면 그대로 둔다
 export function writeOwnFile(repo: string, file: string): boolean {
   ensure("specs", repo)
-  mkdirSync(dirname(file), { recursive: true })
+  makeFolder(dirname(file))
   try {
     writeFileSync(file, `${ownMark()}\n`, { flag: "wx" })
     return true
@@ -49,13 +51,16 @@ export function writeOwnFile(repo: string, file: string): boolean {
   }
 }
 
-export const workerCommonPath = (worktree: string): string => join(worktree, workFolderName(), "worker-specs", COMMON_FILE)
+// 워크트리의 지시서 폴더. 폴더를 옮기기 전에 띄운 워크트리에는 옛 이름으로 남아 있어 있는 쪽을 쓴다
+const workerSpecs = (worktree: string): string => join(worktree, worktreeFolder(worktree, "worker-specs"), "worker-specs")
+
+export const workerCommonPath = (worktree: string): string => join(workerSpecs(worktree), COMMON_FILE)
 
 // 합친 문서를 워크트리에 쓴다. 쓰다 만 파일을 worker 가 읽지 않게 임시 파일에서 옮긴다
 export function writeWorkerCommon(worktree: string, text: string): string {
   const file = workerCommonPath(worktree)
   // orch 루트를 다른 폴더로 옮긴 저장소에서도 worker 가 이 폴더를 커밋하지 않게 한다
-  ensureIgnored(worktree, workFolderName())
+  ensureIgnored(worktree, worktreeFolder(worktree, "worker-specs"))
   mkdirSync(dirname(file), { recursive: true })
   writeFileAtomic(file, text)
   return file
@@ -107,7 +112,7 @@ function pathIn(token: string, exists: (path: string) => boolean): string {
 // 복사할 수 있는 자리. 저장소와 지시서 폴더 안이고 worker 반환 자리(from-workers)가 아니다.
 // ORCH_DIR 로 옮긴 orch 폴더의 반환 파일도 worker 가 주 checkout 의 원본을 고치게 복사하지 않는다
 function copyable(root: string, sourceDir: string): (resolved: string) => boolean {
-  const handoffDirs = [join(root, workFolderName(), "from-workers"), join(orchDir(root), "from-workers")]
+  const handoffDirs = [join(orchDir(root, ""), "from-workers"), join(orchDir(root), "from-workers")]
   return (resolved) => (inside(resolved, root) || inside(resolved, sourceDir)) && !handoffDirs.some((dir) => inside(resolved, dir))
 }
 
@@ -140,7 +145,7 @@ export function besideWarnings(spec: string, repo: string, inWorktree: (rel: str
     const lines = readFileSync(file, "utf8").split("\n")
     for (const [index, raw] of lines.entries()) {
       const line = from || index + 1
-      const text = raw.replace(ORCH_RELATIVE, (_token: string, lead: string) => `${lead}${orchDir(root)}/`)
+      const text = raw.replace(ORCH_RELATIVE, (_token: string, lead: string) => `${lead}${orchDir(root)}/`).replace(absolute, (token) => livePath(token, { soft: true }))
       const paths = new Map<string, string>()
       for (const word of text.split(/[\s`'"<>()[\]|,]+/)) {
         const beside = besideOf(word, dir)
@@ -184,11 +189,12 @@ export function copyWorkerSpec(spec: string, repo: string, worktree: string, com
   const source = realpathSync(spec)
   const sourceDir = dirname(source)
   const root = realpathSync(repo)
-  const targetDir = join(worktree, workFolderName(), "worker-specs", createHash("sha256").update(source).digest("hex").slice(0, 12))
+  // 폴더 이름이 바뀐 뒤 같은 지시서를 다시 보내도 같은 자리에 쓴다
+  const targetDir = join(workerSpecs(worktree), createHash("sha256").update(keyPath(source)).digest("hex").slice(0, 12))
   mkdirSync(targetDir, { recursive: true })
   const copied = new Map<string, string>()
   // 공통 지시서의 자리. 아직 없는 저장소 파일을 가리켜도 합친 문서로 본다
-  const places = [commonRefOf(spec, repo), commonFile(repo), join(sourceDir, COMMON_FILE), join(orchDir(root), "specs", COMMON_FILE), join(root, workFolderName(), "specs", COMMON_FILE)]
+  const places = [commonRefOf(spec, repo), commonFile(repo), join(sourceDir, COMMON_FILE), join(orchDir(root), "specs", COMMON_FILE), join(orchDir(root, ""), "specs", COMMON_FILE)]
   const commons = new Set(places.flatMap((file) => (fileAt(file) ? [file, realpathSync(file)] : [file])))
   // 그 파일이 워크트리에서 놓이는 자리. 워크트리 안의 파일은 그대로고, 저장소의 파일은 같은 상대 경로다. 둘 다 아니면 없다
   const realWorktree = realpathSync(worktree)
@@ -203,7 +209,7 @@ export function copyWorkerSpec(spec: string, repo: string, worktree: string, com
     if (real !== source && commons.has(real)) return common
     const existing = copied.get(real)
     if (existing) return existing
-    const destination = join(targetDir, createHash("sha256").update(real).digest("hex").slice(0, 12) + "-" + basename(real))
+    const destination = join(targetDir, createHash("sha256").update(keyPath(real)).digest("hex").slice(0, 12) + "-" + basename(real))
     copied.set(real, destination)
     if (!TEXT_EXTENSIONS.has(extname(real).toLowerCase())) {
       copyFileSync(real, destination)
@@ -214,6 +220,8 @@ export function copyWorkerSpec(spec: string, repo: string, worktree: string, com
     // `.orch/` 는 git 이 무시해 워크트리에 없다. 주 checkout 의 절대 경로로 바꾸면 아래 절대 경로 처리가
     // 있는 파일은 복사하고, 인계 출력 경로와 폴더는 주 checkout 을 가리킨 채로 둔다
     contents = contents.replace(ORCH_RELATIVE, (_token: string, lead: string) => `${lead}${orchDir(root)}/`)
+    // 폴더를 옮기기 전에 쓴 지시서의 절대 경로는 옛 이름이다. worker 는 직접 여는 경로를 고치지 못하므로 사본에서 바꾼다
+    contents = contents.replace(absolute, (token) => livePath(token, { soft: true }))
     // from-workers 출력 경로는 그대로 둔다. 각 경로 낱말을 한 번씩 바꿔 접두사가 같은 경로를 건드리지 않는다.
     contents = contents.replace(absolute, (token) => {
       const candidate = pathIn(token, (path) => commons.has(path) || fileAt(path))

@@ -2,7 +2,7 @@
 export type PrRef = { repo: string; number: number; merged?: boolean }
 export type PrSnapshot = { at?: number; state?: "OPEN" | "MERGED" | "CLOSED"; draft?: boolean; status: "ok" | "failed" | "deferred" }
 export type PrRefresh = { results: Record<number, PrSnapshot>; failed?: boolean }
-type Label = { label: string; color?: string }
+type Label = { label: string; color?: string; dim?: boolean; lead?: string }
 
 export function uniquePrRefs(refs: PrRef[]): PrRef[] {
   const unique = new Map<string, PrRef>()
@@ -19,7 +19,7 @@ export function linkedPrStatus(ref: PrRef, done: boolean, now: number, saved: Pr
   const liveIsNewer = open && open.at >= (last?.at ?? 0)
   const merged = ref.merged || last?.state === "MERGED"
   const useLive = !merged && open && (liveIsNewer || (last?.state === "OPEN" && last.draft === open.draft))
-  const state = merged
+  const state: Label | undefined = merged
     ? { label: "머지됨", color: "green" }
     : useLive
       ? open
@@ -37,6 +37,8 @@ export function linkedPrStatus(ref: PrRef, done: boolean, now: number, saved: Pr
     known: Boolean(state),
     label: state?.label ?? (notice || "확인 전"),
     color: state?.color ?? (notice ? "yellow" : undefined),
+    dim: state?.dim,
+    lead: state?.lead,
     note: [state && notice, stale && "오래됨"].filter(Boolean).join(" · "),
   }
 }

@@ -13,7 +13,7 @@ import { git } from "../git.ts"
 import { launchCodex, type CodexJob } from "./codex-run.ts"
 import { codexDir, codexRoom, codexVerdict, type CodexTarget } from "./gate.ts"
 import { codexPrompt } from "./prompt.ts"
-import { existsSync, mkdirSync, readFileSync } from "node:fs"
+import { existsSync, mkdirSync } from "node:fs"
 import { join } from "node:path"
 import { issueKey } from "../../core/issue-text.ts"
 import { lintSpecs, renderFinding, fixedRecommend } from "../../spec/spec-lint.ts"
@@ -66,6 +66,7 @@ import { macWork, remoteWork, type MacWork } from "./mac-work.ts"
 import { cloudPrompt } from "./prompt.ts"
 import { cloudRecords, editCloudRecords, ENABLE_FIX, failCloud, freshId, newCloudRecord, runCloud, sessionRefusal, updateCloudRecord, updateStarting, type CloudRecord } from "./records.ts"
 import { refreshClone, startCloudSession, type CloudStart, type StartInput } from "./start.ts"
+import { readLive as readLiveFile } from "../folder-paths.ts"
 
 type Say = (line: string) => void
 
@@ -213,7 +214,7 @@ async function ready(repo: string, row: LaunchWait, now: number, log: Say, readL
   if (handlerFile("before-launch", repo)) return no("before-launch 핸들러가 있는 저장소는 맥에서만 띄운다. 핸들러가 볼 워크트리가 없다", MAC_FIX)
   let text: string
   try {
-    text = readFileSync(row.spec!, "utf8")
+    text = readLiveFile(row.spec!)
   } catch (error) {
     return no(`지시서를 읽지 못했다: ${(error as Error).message}`)
   }
@@ -316,7 +317,7 @@ function takeRoom(repo: string, row: LaunchWait, input: Ready, now: number, gate
       const room = codexRoom(repo, exec.target.slug, input.meta.worker.model, now)
       if (!room.ok) return room
       exec.target = room.target
-      if (readFileSync(row.spec!, "utf8") !== input.text) return { ok: false as const, reason: "대기 중 지시서가 바뀌었다" }
+      if (readLiveFile(row.spec!) !== input.text) return { ok: false as const, reason: "대기 중 지시서가 바뀌었다" }
     } else {
       const room = roomLeft(exec.settings, now)
       if (!room.ok) return room

@@ -50,12 +50,17 @@ function readInto(file: string, found: ApprovalSettings): void {
 }
 
 export function approvalSettings(dirs: Iterable<string>): ApprovalSettings {
-  const files = new Set([machineConfigPath()])
-  for (const dir of dirs) {
-    const found = configOf(dir)
-    if (found) files.add(found.file)
-  }
   const settings: ApprovalSettings = { shapes: [], skip: [...DEFAULT_SKIP_OPTIONS], problems: [] }
+  const files = new Set([machineConfigPath()])
+  for (const dir of new Set(dirs)) {
+    try {
+      const found = configOf(dir)
+      if (found) files.add(found.file)
+    } catch (error) {
+      // 작업 폴더를 옮기는 중이거나 어느 폴더인지 정하지 못했다
+      settings.problems.push(error instanceof Error ? error.message : String(error))
+    }
+  }
   for (const file of files) readInto(file, settings)
   return settings
 }

@@ -30,7 +30,7 @@
 //
 // 명령을 읽는 부분(Lexer, executed)은 다른 훅도 쓴다. 실행 도구를 벗기는 규칙(layers)은 대기열과 함께 쓰려고 core/shell-args.ts 에 있다.
 //
-// 사전 확인(lib/bash-rules.ts)이 unqueuedHeavy 를 훅 프로세스에서 바로 부른다. 그래서 여기서는 git 을 띄우지 않고 파일만 읽고, 무거운 import 는 main 안에서 한다.
+// 사전 확인(lib/bash-rules.ts)이 unqueuedHeavy 를 훅 프로세스에서 바로 부른다. 그래서 여기서는 파일만 읽고(git 은 두 작업 폴더에 설정이 함께 있을 때만 띄운다), 무거운 import 는 main 안에서 한다.
 
 import { existsSync, readFileSync } from "node:fs"
 import { resolve } from "node:path"
