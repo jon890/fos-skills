@@ -88,7 +88,8 @@ export function withFolderFile<T>(given: string, work: (file: string) => T): T {
   }
 }
 
-// 작업 폴더 안의 파일을 상태 파일의 손잡이처럼 다룬다. 쥔 채로 오래 일하는 잠금이 쓴다. 그사이 폴더를 옮겨도 놓을 때 지금 자리의 잠금을 푼다
+// 작업 폴더 안의 파일을 상태 파일의 손잡이처럼 다룬다. 쥔 채로 오래 일하는 잠금이 쓴다. 그사이 폴더를 옮겨도 놓을 때 지금 자리의 잠금을 푼다.
+// 상태 파일의 손잡이와 달리 release 도 한도까지 기다린 뒤 던진다. 놓지 못한 잠금은 부르는 쪽이 다시 놓는다(lib/queue/queue-lock.ts 의 unreleased)
 export function folderFile(path: string): StateFile {
   const live = <T>(work: (file: string) => T): T => withFolderFile(path, work)
   return { read: live, write: live, release: live, beside: (suffix) => folderFile(path + suffix), toString: () => livePathOr(path) }

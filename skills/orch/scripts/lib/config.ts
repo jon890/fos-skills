@@ -37,13 +37,21 @@ import { shQuote } from "./py.ts"
 import { withFileLock, type LockOptions } from "../../../../modules/file-lock.ts"
 import { makeFolder, rethrowUnavailable } from "./folder-place.ts"
 
-// 파일이나 링크가 있는지. 확인하지 못하면 있다고 보고, 까닭은 이어지는 읽기가 알린다
-function present(file: string): boolean {
+const missing = (error: unknown): boolean => ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")
+
+// 설정 파일의 글. 파일도 링크도 없으면 null 이다. 가리키는 파일이 없는 링크와 다른 읽기 실패는 던진다.
+// 없는 것으로 보면 기본값으로 바뀌어 클라우드가 꺼지거나 다른 보드를 쓴다. 폴더를 옮기는 사이면 지금 자리에서 읽는다
+function configText(file: string): string | null {
   try {
-    lstatSync(file)
-    return true
-  } catch (e) {
-    return !["ENOENT", "ENOTDIR"].includes((e as NodeJS.ErrnoException).code ?? "")
+    return readMoved(file)
+  } catch (error) {
+    if (!missing(error)) throw error
+    try {
+      lstatSync(file)
+    } catch (e) {
+      if (missing(e)) return null
+    }
+    throw error
   }
 }
 
@@ -53,11 +61,11 @@ export function loadConfig(repo: string, opts: { file?: string } = {}): Config {
   const file = opts.file ? resolve(opts.file) : pathOf("config", repo)
   let parsed: unknown
   try {
-    // 설정이 없는 것으로 보면 기본값으로 바뀌어 클라우드가 꺼지거나 다른 보드를 쓴다. 폴더를 옮기는 사이면 지금 자리에서 읽는다
-    parsed = JSON.parse(readMoved(file))
+    const text = configText(file)
+    if (text === null) return {}
+    parsed = JSON.parse(text)
   } catch (e) {
     rethrowUnavailable(e)
-    if (!present(file)) return {}
     throw new ConfigError(`설정 파일을 읽지 못했다: ${file}: ${(e as Error).message}`)
   }
   if (!isObject(parsed)) throw new ConfigError(`${file} 의 최상위는 객체여야 한다`)
@@ -105,10 +113,10 @@ function withLivePaths(repo: string, config: Record<string, unknown>): Record<st
 // loadConfig 는 검사하며 읽어 던지지만, 설정 문제를 모두 알리는 곳(orch doctor)은 검사표(core/config-schema.ts)로 따로 본다.
 export function readConfigFile(repo: string, file = pathOf("config", repo)): { file: string; exists: boolean; value?: unknown; error?: string } {
   try {
-    return { file, exists: true, value: JSON.parse(readMoved(file)) }
+    const text = configText(file)
+    return text === null ? { file, exists: false } : { file, exists: true, value: JSON.parse(text) }
   } catch (e) {
     rethrowUnavailable(e)
-    if (!present(file)) return { file, exists: false }
     return { file, exists: true, error: (e as Error).message }
   }
 }
