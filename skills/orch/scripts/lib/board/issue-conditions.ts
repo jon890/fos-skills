@@ -1,6 +1,6 @@
 // 이슈의 끝나는 조건과 머지된 PR 을 읽어 닫을 목록과 닫지 못하는 이유를 만든다(docs/features/board/board-refresh/design.md 의 「조건으로 닫기」).
 // 읽기만 한다. 체크, 댓글, 닫기, 다시 열기를 하지 않는다. 확인하지 못한 것이 하나라도 있으면 닫을 이슈로 세지 않는다.
-import { closeToken, hasOpenTask, issueConditions, issueKey, needsResult } from "../../core/issue-text.ts"
+import { closeToken, hasOpenTask, issueConditions, issueKey, needsResult, type Condition } from "../../core/issue-text.ts"
 import { claimText, formalClaims, judgeClaims, parseMarker, sameSide } from "../distribution/claims.ts"
 import { loadMachinePolicy } from "../distribution/multi-mac-policy.ts"
 import { readComments, readOpenIssues, readPrFacts, readPrTexts, revOf, type IssueComment, type IssueComments, type OpenIssue, type PrFact, type Query } from "../github/condition-query.ts"
@@ -58,6 +58,23 @@ function unusable(pr: PrFact, { stateOf, writers, issue }: Judged): string | nul
   return null
 }
 
+// 이 조건을 이 PR 로 채울 수 없는 이유. 체크를 뺀 때보다 뒤에 머지된 PR 만 다시 채운다. 편집 기록을 아직 읽지 않았으면 묻지 않는다
+function staleFor(pr: PrFact, { comments }: Judged, text: string): string | null {
+  if (!comments || text === WRITTEN) return null
+  if (!comments.times) return "체크를 뺀 때를 알 수 없다"
+  const removed = comments.times.get(text)?.removed
+  return removed && Date.parse(pr.mergedAt) <= Date.parse(removed) ? "체크를 뺀 뒤에 머지된 PR 이 아니다" : null
+}
+
+// 근거가 있어야 채운 것으로 보는 체크 칸. 다시 열린 이슈는 남아 있는 체크도 본다. 다시 연 뒤에 뺐다가 넣은 체크는 채운 것이다
+function openBoxes({ issue, comments }: Judged, boxes: Condition[]): Condition[] {
+  const again = (text: string) => {
+    const added = comments?.times?.get(text)?.added
+    return !!added && Date.parse(added) > Date.parse(issue.reopened!)
+  }
+  return boxes.filter((one) => !one.checked || (issue.reopened && !again(one.text)))
+}
+
 function linkReasons(link: IssueLink, boxes: number, prs: number): string[] {
   if (link.kind === "linked") return link.hold ? [link.hold] : []
   if (link.kind === "preparing") return ["이슈를 보드 항목에 붙이는 중이거나 업무 칸과 인계 기록에만 있다"]
@@ -98,10 +115,11 @@ function talkReasons({ link, comments, writers, self, answers }: Judged): { reas
 const issueRev = (body: string) => revOf(body.replaceAll("\r\n", "\n").replace(/\[[xX]\]/g, "[ ]"))
 
 // 대조해서 채울 수 있는 조건. 체크 칸마다 하나이고, 글로 적은 조건은 하나로 묶는다. 같은 글이 두 번 있으면 묻지 않는다
-function askable({ issue, link }: Judged): Asked[] {
+function askable(input: Judged): Asked[] {
+  const { issue, link } = input
   const { boxes, repeated, written } = issueConditions(issue.body)
-  const asked: Asked[] = boxes
-    .filter((one) => (!one.checked || issue.reopened) && !repeated.includes(one.text))
+  const asked: Asked[] = openBoxes(input, boxes)
+    .filter((one) => !repeated.includes(one.text))
     .map(({ text, detail }) => ({ text, key: detail ? `${text}\n${revOf(detail)}` : text, needsResult: needsResult(`${text}\n${detail ?? ""}`) }))
   // 체크 칸도 연결 항목도 없는 이슈는 채워도 닫지 않으므로 묻지 않는다
   const whole = written || (!!issue.reopened && !boxes.length)
@@ -110,12 +128,12 @@ function askable({ issue, link }: Judged): Asked[] {
 }
 
 // 대조의 답으로 이 조건을 채운 PR. 답한 뒤 PR 이 바뀌었거나 근거로 쓸 수 없게 됐으면 답을 버린다
-function answeredBy(input: Judged, key: string): { pr: number; with?: number[] } | null {
+function answeredBy(input: Judged, { key, text }: Asked): { pr: number; with?: number[] } | null {
   const { answers, prs } = input
   if (!answers) return null
   const live = (n: number, rev: string) => {
     const pr = prs.find((one) => one.number === n)
-    return !!pr && pr.rev === rev && !unusable(pr, input)
+    return !!pr && pr.rev === rev && !unusable(pr, input) && !staleFor(pr, input, text)
   }
   for (const pr of prs) {
     const saved = answers.prs[pr.number]
@@ -141,13 +159,13 @@ function needsOf(input: Judged, denied: ReadonlySet<string>): Need[] {
   const usable = prs.filter((pr) => !unusable(pr, { ...input, writers: maybe })).sort((a, b) => Date.parse(b.mergedAt) - Date.parse(a.mergedAt))
   const answer = (pr: PrFact, key: string) => (answers?.prs[pr.number]?.rev === pr.rev ? answers.prs[pr.number].conditions[key] : undefined)
   const pairs = usable.flatMap((pr): Need[] => {
-    const conditions = left.filter((one) => !answer(pr, one.key))
+    const conditions = left.filter((one) => !answer(pr, one.key) && !staleFor(pr, input, one.text))
     return conditions.length ? [{ id: `${issue.number}-${pr.number}`, whole: false, conditions, prs: [pr] }] : []
   })
   if (pairs.length || link.kind !== "linked" || link.hold !== null) return pairs
   // 보드 작업이 모두 끝났는데 조건이 남았다. 일부나 모름으로 답한 PR 을 모아 한 번만 더 묻는다
   const again = left.flatMap((asked) => {
-    const some = usable.filter((pr) => ["일부", "모름"].includes(answer(pr, asked.key)?.verdict ?? "")).slice(0, BATCH)
+    const some = usable.filter((pr) => ["일부", "모름"].includes(answer(pr, asked.key)?.verdict ?? "") && !staleFor(pr, input, asked.text)).slice(0, BATCH)
     const before = answers?.whole[asked.key]?.prs ?? {}
     return some.some((pr) => before[pr.number] !== pr.rev) ? [{ asked, some }] : []
   })
@@ -174,7 +192,7 @@ function judgeIssue(input: Judged): { row: ConditionRow; onlyTalk: boolean } {
   const fill: ConditionRow["fill"] = []
   const texts = new Set(boxes.map((one) => one.text))
   // 다시 열린 이슈의 체크는 다시 연 뒤에 나온 근거가 있어야 채운 것으로 본다
-  const open = boxes.filter((one) => !one.checked || issue.reopened)
+  const open = openBoxes(input, boxes)
   for (const pr of prs) {
     if (pr.mark.problem) notes.push(`PR #${pr.number} ${pr.mark.problem}`)
     const claimed = pr.mark.claims.find((one) => one.issue === key)?.conditions ?? []
@@ -187,13 +205,17 @@ function judgeIssue(input: Judged): { row: ConditionRow; onlyTalk: boolean } {
     for (const { text, result } of claimed) {
       if (!texts.has(text)) notes.push(`PR #${pr.number} 가 적은 조건이 지금 이슈에 없다: ${text}`)
       else if (needsResult(text) && !result) notes.push(`PR #${pr.number} 에 확인한 결과가 없다: ${text}`)
-      else if (!repeated.includes(text) && open.some((one) => one.text === text) && !fill.some((one) => one.text === text)) fill.push({ text, pr: pr.number })
+      else if (!repeated.includes(text) && open.some((one) => one.text === text) && !fill.some((one) => one.text === text)) {
+        const stale = staleFor(pr, input, text)
+        if (stale) notes.push(`PR #${pr.number} 의 표식을 쓰지 않는다. ${stale}: ${text}`)
+        else fill.push({ text, pr: pr.number })
+      }
     }
   }
   const asked = askable(input)
   const compared = (text: string) => {
     const one = asked.find((row) => row.text === text)
-    return one ? answeredBy(input, one.key) : null
+    return one ? answeredBy(input, one) : null
   }
   for (const { text } of asked) {
     const by = text === WRITTEN || fill.some((one) => one.text === text) ? null : compared(text)
@@ -204,6 +226,7 @@ function judgeIssue(input: Judged): { row: ConditionRow; onlyTalk: boolean } {
   if (repeated.length) reasons.push(`같은 글의 조건이 두 번 있다: ${repeated.join(", ")}`)
   const left = open.filter((one) => !fill.some((done) => done.text === one.text))
   const stale = left.filter((one) => one.checked).length
+  if (open.length && input.comments && !input.comments.times) reasons.push("이슈의 편집 기록이 20건을 넘거나 지워져, 체크를 뺀 때를 모르는 조건을 저절로 채우지 않는다")
   if (left.length > stale) reasons.push(`채우지 못한 조건 ${left.length - stale}개가 있다`)
   if (stale) reasons.push(`다시 연 뒤에 나온 근거가 없는 조건 ${stale}개가 있다`)
   if (issue.reopened && !boxes.length && !prose) reasons.push("다시 열린 이슈다. 그 뒤에 머지된 PR 과 대조해야 한다")
@@ -321,7 +344,7 @@ export async function readConditions({ repo, slug, budget, canWrite, saved, save
   // 닫거나 채울 것이 있는 이슈만 댓글을 읽는다. 그 PR 은 새로 읽는다. PR 의 고친 시각은 다른 PR 이 되돌려도 바뀌지 않을 수 있다.
   // 새로 읽은 PR 이 다른 이슈의 판정을 바꿀 수 있어, 댓글을 읽지 않은 이슈가 남지 않을 때까지 되풀이한다
   for (;;) {
-    const hopeful = last.filter(({ row, issue }) => (!row.reasons.length || row.fill.length || row.written) && !talks.has(issue.number)).map(({ issue }) => issue)
+    const hopeful = last.filter(({ row, issue }) => (!row.reasons.length || row.fill.length || row.written || issue.reopened) && !talks.has(issue.number)).map(({ issue }) => issue)
     if (!hopeful.length) break
     await load([...new Set(hopeful.flatMap((one) => one.prs.map((pr) => pr.number)))].filter((n) => !fresh.has(n)))
     const numbers = hopeful.map((one) => one.number)

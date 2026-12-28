@@ -387,3 +387,59 @@ test("--pr-block 은 남은 조건만 붙일 글로 내고, 체크한 조건과 
   const none = await command(f, world(), ["--pr-block", "7"])
   assert.deepEqual([none.code, none.out], [1, ""])
 })
+
+// 체크를 뺀 때와 PR 9 의 머지(12월 20일)를 견준다. 편집 기록은 최근 것이 앞이다
+const unchecked = (at: string): Partial<World> => ({
+  edits: [
+    { at, body: BODY },
+    { at: "2026-12-02T00:00:00Z", body: BODY.replace("[ ]", "[x]") },
+    { at: "2026-12-01T00:00:00Z", body: BODY },
+  ],
+})
+
+test("사람이 뺀 체크는 그 전에 머지된 PR 의 표식으로 다시 채우지 않고, 뒤에 머지된 PR 이면 채운다", async () => {
+  const before = await row(world(unchecked("2026-12-21T00:00:00Z")))
+  assert.deepEqual([before.close, before.fill], [false, []])
+  assert.match(before.reasons.join("\n"), /체크를 뺀 뒤에 머지된 PR 이 아니다: 조건 하나/)
+  assert.equal((await row(world(unchecked("2026-12-19T00:00:00Z")))).fill.length, 1)
+})
+
+test("머지와 같은 초에 뺀 체크도 그 PR 로 다시 채우지 않는다", async () => {
+  assert.deepEqual((await row(world(unchecked("2026-12-20T00:00:00Z")))).fill, [])
+})
+
+test("편집 기록이 20건을 넘거나, 지워졌거나, 지금 본문과 다르면 채우지 않고 이유를 남긴다", async () => {
+  const at = "2026-12-01T00:00:00Z"
+  const cases: Partial<World>[] = [
+    { edits: Array.from({ length: 21 }, () => ({ at, body: BODY })) },
+    { edits: [{ at, body: BODY }], total: 2 },
+    {
+      edits: [
+        { at, body: BODY },
+        { at, body: BODY, deleted: true },
+      ],
+    },
+    { edits: [{ at, body: "다른 글" }] },
+  ]
+  for (const extra of cases) {
+    const found = await row(world(extra))
+    assert.deepEqual([found.close, found.fill], [false, []])
+    assert.match(found.reasons.join("\n"), /편집 기록이 20건을 넘거나 지워져/)
+  }
+})
+
+test("다시 열린 이슈의 체크를 사람이 뺐다가 다시 넣었으면 그 조건은 채운 것으로 본다", async () => {
+  const body = "- [x] 하나"
+  const again = (at: string): Partial<World> => ({
+    body,
+    reopened: "2026-12-10T00:00:00Z",
+    prs: { 9: {} },
+    edits: [
+      { at, body },
+      { at: "2026-12-05T00:00:00Z", body: "- [ ] 하나" },
+      { at: "2026-12-01T00:00:00Z", body },
+    ],
+  })
+  assert.equal((await row(world(again("2026-12-11T00:00:00Z")))).close, true)
+  assert.match((await row(world(again("2026-12-09T00:00:00Z")))).reasons.join(), /다시 연 뒤에 나온 근거가 없는 조건 1개/)
+})

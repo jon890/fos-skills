@@ -40,6 +40,9 @@ export type World = {
   body: string
   prs: Record<number, Pr>
   reopened?: string
+  // 이슈 본문의 편집 기록. 최근 것이 앞이고 맨 앞은 지금 본문이어야 한다. total 은 실제로 고친 횟수다
+  edits?: { id?: string; at: string; body: string; deleted?: boolean }[]
+  total?: number
   comments: { id: number; login: string; body: string; bot?: boolean; editor?: string; editedAt?: string }[]
   // 등록한 메인 Run. 있어야 알린다. notices 는 그 Run 에 보낸 알림의 글이다
   run?: string
@@ -75,6 +78,15 @@ export const world = (extra: Partial<World> = {}): World => ({
   others: [],
   notices: [],
   ...extra,
+})
+
+const edited = ({ body, edits = [], total = edits.length }: World) => ({
+  body,
+  lastEditedAt: edits[0]?.at ?? null,
+  userContentEdits: {
+    totalCount: total,
+    nodes: edits.slice(0, 20).map((one, i) => ({ id: one.id ?? `edit${edits.length - i}`, editedAt: one.at, deletedAt: one.deleted ? one.at : null, diff: one.deleted ? null : one.body })),
+  },
 })
 
 function github(w: World) {
@@ -143,7 +155,7 @@ function github(w: World) {
           author: user(c.login, c.bot),
           editor: c.editor ? user(c.editor) : c.editedAt ? user(c.login) : null,
         }))
-        return answer(q, { rateLimit, repository: { i7: { updatedAt: "1", comments: whole(comments) } } })
+        return answer(q, { rateLimit, repository: { i7: { updatedAt: "1", ...edited(w), comments: whole(comments) } } })
       }
       // 보드에 연결한 이슈를 읽는 지금까지의 새로 고침 질의
       const page = { ...whole([]), totalCount: 0 }

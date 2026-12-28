@@ -8,6 +8,8 @@ import {
   conditionBlock,
   conditionMark,
   issueConditions,
+  markConditions,
+  checkTimes,
   needsResult,
   revertedCommits,
   revertedNumbers,
@@ -74,6 +76,50 @@ test("체크 칸이 있어도 조건 제목 아래에 일반 목록이 있으면
   assert.equal(issueConditions("끝나는 조건:\n\n- 둘\n\n## 할 일\n- [x] 하나").written, true)
   assert.equal(issueConditions("## 완료 조건\n- [x] 하나\n  - 설명\n\n## 참고\n- 링크").written, false)
   assert.equal(issueConditions("끝나는 조건:\n\n- [ ] 하나\n\n참고 링크:\n- 링크").written, false)
+})
+
+test("조건 하나에 체크하면 본문에서 그 글자 하나만 바뀐다", () => {
+  const bodies = [
+    "- [ ] 하나\r\n- [ ] 둘\r\n\r\n",
+    "앞 글\n\n```\n- [ ] 하나\n```\n\n1. [ ] 하나\n- [ ] 둘\n\n\n",
+    "> - [ ] 하나\n\n<!--\n- [ ] 하나\n-->\n* [ ]  하나\n\t- 설명 [ ] 표시\n- [x] 셋  \n",
+    "- - [ ] 하나\n    이어진 줄은 다르다\n- [ ] 둘 [ ] 셋",
+  ]
+  for (const body of bodies) {
+    const target = issueConditions(body).boxes[0]
+    const done = markConditions(body, [target], true)
+    assert.deepEqual(done.changed, [target.text])
+    const changed = [...body].flatMap((ch, i) => (ch === done.body[i] ? [] : [i]))
+    assert.deepEqual([done.body.length, changed.length, done.body[changed[0]]], [body.length, 1, "x"], JSON.stringify(body))
+    assert.equal(markConditions(done.body, [target], false).body, body)
+  }
+})
+
+test("여러 줄로 쓴 조건은 첫 줄의 체크만 바뀐다", () => {
+  const body = "- [ ] 앞줄\r\n  뒷줄 [ ] 표시\r\n- [ ] 다른 것\r\n"
+  assert.equal(markConditions(body, [{ text: "앞줄 뒷줄 [ ] 표시" }], true).body, "- [x] 앞줄\r\n  뒷줄 [ ] 표시\r\n- [ ] 다른 것\r\n")
+})
+
+test("같은 글이 두 번 있거나, 글이나 아래 설명이 바뀌었거나, 이미 체크한 조건은 바꾸지 않는다", () => {
+  const cases: [string, { text: string; detail?: string }][] = [
+    ["- [ ] 하나\n- [ ] 하나", { text: "하나" }],
+    ["- [ ] 바뀐 글", { text: "하나" }],
+    ["- [ ] 하나\n  - 더한 설명", { text: "하나" }],
+    ["- [x] 하나", { text: "하나" }],
+  ]
+  for (const [body, one] of cases) assert.deepEqual(markConditions(body, [one], true), { body, changed: [] })
+})
+
+test("편집 기록에서 조건마다 체크가 마지막으로 빠진 때와 들어간 때를 읽는다", () => {
+  const history = ["- [x] 하나\n- [ ] 둘", "- [ ] 하나\n- [x] 둘", "- [x] 둘", "- [ ] 하나\n- [x] 둘"].map((body, i) => ({ id: String(i), at: `t${i}`, body })).reverse()
+  assert.deepEqual(
+    [...checkTimes(history)],
+    [
+      ["하나", { removed: "t1" }],
+      ["둘", { added: "t1" }],
+    ],
+  )
+  assert.equal(checkTimes([]).size, 0)
 })
 
 const MARK = "<!-- orch-completes-conditions -->"
