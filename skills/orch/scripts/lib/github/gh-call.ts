@@ -8,7 +8,7 @@ import { run } from "../proc.ts"
 import type { RunResult } from "../proc.ts"
 import { budgetGh, etagStore, limitText, queryKind, readTtl, repoUrlOnly, showsHead } from "./gh-budget.ts"
 import { recordResponse, reservedResult, reserveFor, reserveHold } from "./gh-counters.ts"
-import { conditionalPath, conditionalRun, etagKey, splitHeaders } from "./gh-etag.ts"
+import { conditionalList, conditionalListRun, conditionalPath, conditionalRun, etagKey, splitHeaders } from "./gh-etag.ts"
 import { completeOpenPrChecks, openPrSelection, openPrSnapshotArgs, openPrSnapshotUse, selectOpenPrs, validOpenPrSnapshot } from "./gh-open-prs.ts"
 import { ghTickOffline, ghTickStart, ghTransportFailed, recordGhNetworkResult } from "./gh-tick.ts"
 import { apiHostname, remoteHost } from "./gh-host.ts"
@@ -237,7 +237,8 @@ function ghDirect(args: string[], opts: GhOptions): GhResult {
   const host = networkHost(args, opts, context.origin)
   const resource = ghResource(args)
   // 되풀이해 묻는 REST 조회는 조건부 요청으로 보낸다. 기록은 캐시 폴더에 있어 캐시를 끈 실행에서는 쓰지 않는다
-  const path = process.env.ORCH_GH_CACHE === "0" ? null : conditionalPath(args)
+  const single = process.env.ORCH_GH_CACHE === "0" ? null : conditionalPath(args)
+  let path = single
   // 한도 초과 공유 표시(lib/github/gh-rate-limit.ts). 캐시를 끈 실행(테스트 포함)에서는 쓰지 않아 별칭 해석과 한도 조회도 하지 않는다
   const limit =
     process.env.ORCH_GH_CACHE === "0"
@@ -247,6 +248,8 @@ function ghDirect(args: string[], opts: GhOptions): GhResult {
           const probe = (...rest: string[]) => run([ghBin(), "api", "--hostname", api, ...rest], { cwd: opts.cwd, env, timeoutMs: 15_000 }).stdout
           // 두 번째 한도는 남은 수와 상관없이 걸리고 헤더에 풀리는 시각이 없다. 막힌 동안 더 부르지 않는다
           const resetLookup = (name: string, secondary: boolean) => rateLimitApiReset(probe("rate_limit"), name, Date.now()) ?? (secondary ? undefined : probedReset(name, probe))
+          // 이어 읽기를 첫 쪽부터 묻는 것은 github.com 에서만 한다. 회사용 서버의 조회는 바꾸지 않는다
+          path ??= api === "github.com" ? conditionalList(args) : null
           // 조건부 요청은 늘 머리말을 받는다. 나머지는 남길 몫을 정한 컴퓨터의 자동 조회만 머리말을 함께 받는다. 몫을 지키려면 카운터를 알아야 한다
           const headed = !path && !args.includes("-i") && showsHead(args) && automaticCaller(ghCaller()) && reserveFor(api, resource) !== undefined
           const kind = queryKind(args)
@@ -269,11 +272,12 @@ function ghDirect(args: string[], opts: GhOptions): GhResult {
   }
   // 성공한 조회의 머리말은 바로 떼어 캐시에는 본문만 둔다
   const headed = limit?.headed === true
-  const withHead = (): RunResult => {
+  const ask = (): RunResult => {
+    if (limit && path) return (single ? conditionalRun : conditionalListRun)(args, etagKey(limit.machineAccount, limit.host, path), etagStore(repo), execute)
+    if (!headed) return execute(args)
     const result = execute([...args, "-i"])
     return result.code === 0 ? { ...result, stdout: splitHeaders(result.stdout).body } : result
   }
-  const ask = () => (limit && path ? conditionalRun(args, etagKey(limit.machineAccount, limit.host, path), etagStore(repo), execute) : headed ? withHead() : execute(args))
   const done = budgetGh(args, repo, identity, ask, {
     passthrough: opts.cache === false || remotes === null,
     cacheKey: opts.cacheKey,

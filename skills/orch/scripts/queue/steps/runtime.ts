@@ -9,7 +9,7 @@ import type { RunResult } from "../../lib/proc.ts"
 import { NO_LIMIT_MS, run, stopping } from "../../lib/proc.ts"
 import { noteGhPoll } from "../../lib/github/gh-caller.ts"
 import { ghBudgetSlowdown } from "../../lib/github/gh.ts"
-import { slowdownLine } from "../../lib/github/gh-rate-limit.ts"
+import { resumeSpread, slowdownLine } from "../../lib/github/gh-rate-limit.ts"
 import { restReleasing } from "../../lib/state-layout.ts"
 import type { StepContext } from "./model.ts"
 import { Stop } from "./model.ts"
@@ -58,6 +58,12 @@ export function log(message: string): void {
 // Python 의 rstrip("\n") 과 같다. 끝의 줄바꿈만 지운다
 export function chomp(text: string): string {
   return text.replace(/\n+$/, "")
+}
+
+// 한도가 풀린 뒤 더 기다릴 시간(ms). 사람이 터미널에서 직접 부른 명령은 바로 이어 간다. 가짜 시계로 도는 테스트는 stepContext.resumeSpread 로 준다
+export function resumeDelay(stepContext: StepContext): number {
+  if (stepContext.resumeSpread) return stepContext.resumeSpread()
+  return stepContext.sleepScale === 1 && !process.stdout.isTTY && !process.stderr.isTTY ? resumeSpread() : 0
 }
 
 export async function nap(stepContext: StepContext, seconds: number): Promise<void> {

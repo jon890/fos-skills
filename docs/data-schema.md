@@ -239,6 +239,7 @@
 | `~/.cache/orch/remote-slot/<호스트>/queue.lock` | 원격 호스트 하나의 대기열 등록, 자리 잡기, 반납과 재시도 시각을 한 번에 하나씩 고치게 하는 잠금이다. | [`remote-slot-lock.schema.ts`](../skills/orch/scripts/slot/remote-slot-lock.schema.ts) |
 | `~/.cache/orch/remote-slot/<호스트>/retry.state` | 메모리 부족으로 거절된 검사를 그 원격 호스트에 다시 보낼 수 있는 시각이다. | [`remote-slot-retry.schema.ts`](../skills/orch/scripts/slot/remote-slot-retry.schema.ts) |
 | `~/.cache/orch/repo-visibility.json` | 저장소마다 GitHub 공개 여부를 기억해 비공개 낱말 검사가 커밋마다 다시 묻지 않게 한다. | [`repo-visibility.schema.ts`](../skills/orch/scripts/lib/repo-visibility.schema.ts) |
+| `~/.cache/orch/routing-backfill.json` | 지난 클라우드 PR 의 처리 기록을 채운 저장소와 시각을 적어, 이 컴퓨터의 여러 저장소가 같은 때 채우지 않고 차례로 채우게 한다. | [`backfill-turn.schema.ts`](../skills/orch/scripts/lib/usage/backfill-turn.schema.ts) |
 | `~/.cache/orch/routing-policy.json` | 모델 표의 행마다 하루 한 번 다시 계산한 후보 순위, 배정 비율, 기본 후보와 그 변경 이력을 적는다. | [`routing-policy.schema.ts`](../skills/orch/scripts/lib/usage/routing-policy.schema.ts) |
 | `~/.cache/orch/send-hook-cache.json` | worker 터미널 send 훅이 worker 가 아니라고 정한 에이전트 터미널과 그 시각이다. | [`send-hook-cache.schema.ts`](../skills/orch/scripts/lib/worker/send-hook-cache.schema.ts) |
 | `~/.cache/orch/session-reclaim.json` | 사라진 orch 워크트리의 대화 기록 회수를 마지막으로 끝낸 시각을 기록 폴더와 `ORCH_DIR` 마다 적어, 조건이 같은 루프끼리 하루 한 번만 훑게 한다. | [`session-reclaim.schema.ts`](../skills/orch/scripts/loop/steps/session-reclaim.schema.ts) |

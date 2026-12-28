@@ -7,6 +7,8 @@ import type { TestContext } from "node:test"
 import { MemoryGit } from "../../../../../modules/testkit/git-memory.ts"
 import { tempDir } from "../../../../../modules/testkit/temp.ts"
 import { MemoryGitHub } from "../../../tests/fixtures/github-memory-model.ts"
+import { ghRestWorld } from "../../../tests/helpers/gh-rest-world.ts"
+import { gh } from "../github/gh.ts"
 import { withGitHub } from "../github/port.ts"
 import { withRun } from "../proc.ts"
 import type { Runner } from "../proc.ts"
@@ -137,4 +139,59 @@ test("한 번 읽은 커밋은 GitHub 에 다시 묻지 않고, 봇 목록이 �
   assert.equal(w.calls(), calls)
   assert.ok(first.ok)
   assert.match(notByBot(first.value, ["app/other"]) ?? "", /정한 봇이 아니다/)
+})
+
+// 아래는 실제 gh() 의 응답 캐시까지 지난다
+function cached(t: TestContext, host = "github.com") {
+  const world = ghRestWorld(t)
+  const pulls = `repos/o/r/commits/${SHA}/pulls?per_page=100`
+  world.rest.set(pulls, [])
+  world.rest.set(COMMITS, [row()])
+  world.graphql = () => ({ code: 0, stdout: "", stderr: "", timedOut: false })
+  const read = (fresh = false) => world.run(() => landedCommit({ repo: world.repo, host, slug: "o/r", base: "main" }, SHA, fresh))
+  const asked = () => world.calls.length
+  return { world, read, asked, land: () => void world.rest.set(pulls, [pull()]) }
+}
+
+test("머지된 PR 이 없다는 답은 기억해 다시 묻지 않고, 이 컴퓨터가 PR 을 머지하면 바로 풀린다", (t) => {
+  const c = cached(t)
+  for (let i = 0; i < 3; i++) assert.deepEqual(c.read(), { ok: false, error: "머지된 PR 이 없다" })
+  assert.equal(c.asked(), 1)
+  c.land()
+  assert.equal(c.read().ok, false, "머지하기 전에는 기억한 답을 쓴다")
+  c.world.run(() => gh(["pr", "merge", "9", "--merge"], { cwd: c.world.repo }))
+  assert.equal(c.read().ok, true)
+})
+
+test("다른 컴퓨터가 머지한 PR 은 10분 뒤에 안다", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-28T00:00:00Z") })
+  const c = cached(t)
+  assert.equal(c.read().ok, false)
+  c.land()
+  t.mock.timers.tick(10 * 60_000 - 1)
+  assert.equal(c.read().ok, false)
+  t.mock.timers.tick(2)
+  assert.equal(c.read().ok, true)
+})
+
+test("새로 읽으라고 하면 기억한 답을 쓰지 않는다", (t) => {
+  const c = cached(t)
+  assert.equal(c.read().ok, false)
+  c.land()
+  assert.equal(c.read(true).ok, true)
+})
+
+test("조회가 실패한 답은 기억하지 않는다", (t) => {
+  const c = cached(t)
+  c.world.restFailure = { code: 1, stdout: "", stderr: "gh: HTTP 502\n", timedOut: false }
+  assert.equal(c.read().ok, false)
+  c.world.restFailure = null
+  c.land()
+  assert.equal(c.read().ok, true)
+})
+
+test("회사용 서버에서는 머지된 PR 이 없다는 답을 기억하지 않고 매번 묻는다", (t) => {
+  const c = cached(t, "git.example.com")
+  for (let i = 0; i < 3; i++) assert.equal(c.read().ok, false)
+  assert.equal(c.asked(), 3)
 })
