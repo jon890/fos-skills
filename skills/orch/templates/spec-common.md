@@ -103,7 +103,7 @@
 
 - PR 생성이나 push 같은 중간 진행은 `orca orchestration task-update --note` 로 기록한다. <!-- orch-rule: status-only -->
   - 코디네이터가 검토나 게시를 이어서 해야 하면 `orch worker report --body` 로 요청을 보낸다.
-  - 판단이 필요한 질문은 `orch worker ask` 로 보낸다.
+  - 판단이 필요한 질문은 `orch worker ask` 로 보낸다. 답이 필요 없는 결과 보고는 `orch worker report --body "<본문>"` 로 보낸다.
 - escalation 은 코디네이터가 해결해야 진행할 수 있을 때만 보내고, 머지 준비는 `orch worker report --ready <PR 번호> --verification <needed 또는 not-needed>` 로 알린다. <!-- orch-rule: status-not-escalation -->
 
 ### 안전과 권한

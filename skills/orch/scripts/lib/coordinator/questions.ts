@@ -24,7 +24,7 @@
 // 질문을 ack 했는지는 보지 않는다. worker 의 후속 메시지는 Run 으로 가서 답이 아니다.
 // 답은 질문을 보낸 쪽과 그 질문의 dispatch(`dispatch:<id>`)의 inbox 에서 각각 200건까지 읽는다.
 // 코디네이터 터미널의 답은 `dispatch:<id>` 로 가서 보낸 터미널의 inbox 에 나오지 않는다.
-// 한도에 닿으면 가장 오래된 메시지가 질문보다 이른지 본다. 그래도 답을 확인할 수 없을 때만 해당 메일함을 한 번 더 읽는다.
+// 한도에 닿으면 가장 오래된 메시지가 질문보다 이른지 본다. 그래도 답을 확인할 수 없을 때만 해당 메일함을 500건, 필요하면 1000건까지 다시 읽는다.
 // 끝까지 모르는 질문은 unverified 에 남겨 한 번 알린다. 답을 기다리는 worker 로 보호하지만 미답변 재알림은 보내지 않는다.
 //
 // 알린 기록(poll 의 state, 보통 <orch 작업 폴더>/state/questions-seen.json)의 형식은 questions-seen.schema.ts 가 정한다.
@@ -77,10 +77,10 @@ import { pyJson, pyStr as text, shQuote } from "../py.ts"
 import { workerRows, worktreePaths } from "../worker/workers.ts"
 import { recipientOf, senderOf, threadOf } from "../../core/message-fields.ts"
 
+import { REPLY_LIMIT, replyCoverage } from "../../core/question-reply-coverage.ts"
+
+export { REPLY_LIMIT }
 export const HISTORY_LIMIT = 100
-export const REPLY_LIMIT = 200
-// Orca 1.4.323 에서 최신순으로 반환한다. 같은 메일함에서 500건 요청은 286건을 45~59ms 에 읽어 재조회 상한으로 잡았다.
-const EXTENDED_REPLY_LIMIT = 500
 
 function orca(args: string[]): Record<string, unknown> {
   const got = orcaJson<unknown>(["orchestration", ...args], { timeoutMs: envMs("ORCH_QUESTIONS_TIMEOUT_SEC", 30) })
@@ -254,11 +254,11 @@ export function snapshot(run?: string | null, lookup: QuestionLookup = {}): { ru
   // 아래 「닫은 질문」 은 답할 수 없거나 이미 답이 있어 미답변으로 세지 않는다
   const acknowledged = new Set<string>()
   const answers = new Map<unknown, Message>()
-  const oldestAtLimit = new Map<string, number>()
+  const unresolved = () => withoutDismissed(unanswered([...candidates.values(), ...answers.values()], run), dismissed).filter((m) => !sharedClosedReason(run, String(m.id), refreshClosed))
+  const coverage = replyCoverage(replyHandles, unresolved)
   const readReplies = (handle: string, limit: number) => {
     const rows = messages(orca(["inbox", "--terminal", handle, "--limit", String(limit)]))
-    if (rows.length >= limit) oldestAtLimit.set(handle, Date.parse(String(rows.at(-1)?.created_at ?? "")))
-    else oldestAtLimit.delete(handle)
+    coverage.record(handle, limit, rows)
     for (const m of rows) {
       const thread = threadOf(m)
       const question = candidates.get(thread)
@@ -270,30 +270,20 @@ export function snapshot(run?: string | null, lookup: QuestionLookup = {}): { ru
       }
     }
   }
-  const unresolved = () => withoutDismissed(unanswered([...candidates.values(), ...answers.values()], run), dismissed).filter((m) => !sharedClosedReason(run, String(m.id), refreshClosed))
-  const incompleteHandles = (m: Message) => {
-    const askedAt = Date.parse(String(m.created_at ?? ""))
-    return replyHandles(m).filter((handle) => {
-      const oldest = oldestAtLimit.get(handle)
-      return oldest !== undefined && !(oldest < askedAt)
-    })
-  }
-
-  for (const handle of new Set([...candidates.values()].flatMap(replyHandles))) readReplies(handle, REPLY_LIMIT)
-  let remaining = unresolved()
-  const retry = new Set(remaining.flatMap(incompleteHandles))
-  for (const handle of retry) {
-    try {
-      readReplies(handle, EXTENDED_REPLY_LIMIT)
-    } catch {
-      // 재조회가 실패하면 첫 조회의 답과 범위를 그대로 쓴다
+  for (const { handles, limit } of coverage.batches([...candidates.values()])) {
+    for (const handle of handles) {
+      try {
+        readReplies(handle, limit)
+      } catch (error) {
+        if (limit === REPLY_LIMIT) throw error
+        // 재조회가 실패해도 앞서 확인한 답과 범위는 남긴다
+      }
     }
   }
-  if (retry.size > 0) remaining = unresolved()
   const pending: Message[] = []
   const unverified: Message[] = []
-  for (const m of remaining) {
-    if (incompleteHandles(m).length > 0) unverified.push(m)
+  for (const m of unresolved()) {
+    if (coverage.incomplete(m)) unverified.push(m)
     else pending.push(m)
   }
   return { run, pending, unverified, acknowledged, limited: [...limited.values()] }
