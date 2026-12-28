@@ -15,7 +15,7 @@ import { editCloudRecords } from "../cloud/records.ts"
 import { removeRecord, writeRecord } from "../distribution/handoff-records.ts"
 import type { reserveWorker } from "../machine/machine-capacity.ts"
 import { earlierWaiter } from "../machine/launch-turn.ts"
-import { withRunAsync } from "../proc.ts"
+import { withRun, withRunAsync } from "../proc.ts"
 import { identity } from "../process.ts"
 import { recordLaunch } from "./launched.ts"
 import {
@@ -29,6 +29,7 @@ import {
   heldText,
   keepOffCloud,
   launchClaimActive,
+  launchWaitLoopWarning,
   launchWaits,
   lowerWaitItem,
   newWorkOfSpec,
@@ -73,6 +74,31 @@ const writeWaits = (text: string) => {
 
 const waits = () => launchWaits(world.repo)
 const ids = () => waits().map((one) => one.id)
+
+test("대기를 맡을 루프가 없으면 등록 결과에 자동 재시도 중단과 해결 방법을 알린다", async () => {
+  process.env.ORCA = "orca"
+  const queued = await admitLaunch(world.repo, { ...request("uncovered"), run: "run_no_loop" }, async () => ({ cause: "closed", reason: "메모리가 모자라다" }))
+  assert.ok("id" in queued)
+  const warning = withRun(
+    (argv) =>
+      argv[0] === "orca" && argv[1] === "repo"
+        ? { code: 0, stdout: JSON.stringify({ ok: true, result: { repos: [] } }), stderr: "", timedOut: false }
+        : { code: 1, stdout: "", stderr: "", timedOut: false },
+    () => launchWaitLoopWarning(world.repo, queued.id),
+  )
+  assert.match(warning, /맡을 상주 루프가 없어 자동으로 다시 시도하지 않는다/)
+  assert.match(warning, /루프를 켜거나.*pipeline\.main_repos/)
+  assert.deepEqual(ids(), [queued.id])
+})
+
+test("Run 을 남기지 않은 옛 요청을 같은 명령으로 다시 등록하면 기존 항목에 지금 Run 을 기록한다", async () => {
+  const entry = request("old")
+  const before = await admitLaunch(world.repo, entry)
+  const after = await admitLaunch(world.repo, { ...entry, run: "run_current" })
+  assert.ok("id" in before && "id" in after)
+  assert.equal(after.id, before.id)
+  assert.equal(waits()[0].run, "run_current")
+})
 
 // 지시서를 쓰고 그 지시서의 띄우기 요청을 낸다
 const request = (name: string, extra: Partial<LaunchRequest> = {}, lines: string[] = []): LaunchRequest => ({
