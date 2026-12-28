@@ -157,6 +157,8 @@ function stop(target: Target): string | null {
   const worktree = worktreeOf(target.row)
   const repo = mainCheckout(worktree)
   const spec = readLaunch(repo, target.dispatch)?.spec ?? ""
+  // 앞서 실패한 relaunch 가 남긴 표시는 멈추지 못해도 지우지 않는다. 이미 끝난 worker 일 수 있다
+  const held = relaunchHoldAt(repo, worktree) !== null
   try {
     holdRelaunch(repo, { dispatch: target.dispatch, worktree, spec })
   } catch (e) {
@@ -164,7 +166,7 @@ function stop(target: Target): string | null {
   }
   const stopped = orcaJson<Row>(["orchestration", "worker-stop", "--dispatch", target.dispatch])
   if (stopped.ok) return null
-  releaseRelaunch(repo, target.dispatch)
+  if (!held) releaseRelaunch(repo, target.dispatch)
   return `worker-stop 이 실패했다: ${oneLine(stopped.error)}`
 }
 
@@ -200,8 +202,8 @@ async function move(ctx: StepContext, target: Target, cause: string): Promise<Fa
   if (newer && newer !== dispatch) return move(ctx, { ...target, dispatch: newer }, cause)
   // 다른 실행이 이 worker 를 다시 띄우는 중이거나 이미 새 worker 가 떴다
   if (refused && /다른 실행\(pid|새 worker 가 이미 떠 있다|더 새 dispatch/.test(refused)) return null
-  // close, task, launch 단계는 옛 dispatch 를 끝낸 뒤다. abandon 은 옛 worker 가 그대로인지 출력이 알린다
-  if (failed) return { why: failed, ended: !/^RELAUNCH-FAIL hold |옛 worker 는 그대로다/.test(failed) }
+  // close, task, launch 단계는 옛 dispatch 를 끝낸 뒤다. abandon 은 옛 worker 가 그대로인지 출력이 알린다. 확인하지 못했으면 살아 있는 것으로 본다
+  if (failed) return { why: failed, ended: !/^RELAUNCH-FAIL hold |옛 worker 는 그대로다|dispatch 상태 확인 못 함/.test(failed) }
   const why = pick(done.stdout, /^(?:RELAUNCH-REFUSED|RELAUNCH-FIX|USAGE-LIMIT|USAGE-RESET) /).join(" / ")
   if (!why) return { why: `relaunch 가 종료 코드 ${done.code} 로 끝났다: ${pick(text, /\S/).at(-1) ?? "출력 없음"}` }
   return { why, final: /^RELAUNCH-FIX |지금 띄울 수 있는 제공자가 없다|^RELAUNCH-REFUSED (?:MODEL|EFFORT)-/m.test(done.stdout) }

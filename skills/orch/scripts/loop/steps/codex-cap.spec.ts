@@ -375,6 +375,7 @@ test("상한에 이른 적이 없고 사용량을 읽지 못하면 도는 worker
 
 for (const [label, answer] of [
   ["Orca 조회가 실패해 거절되면", result(3, "RELAUNCH-REFUSED orca orchestration worker-show 를 읽지 못했다: offline\n")],
+  ["옛 worker 가 끝났는지 확인하지 못하고 실패하면", result(1, "RELAUNCH-FAIL abandon 옛 dispatch 를 abandon 하지 못했다: offline. dispatch 상태 확인 못 함. 워크트리 보존 표시는 남겼다 NEXT x\n")],
   ["결과 줄 없이 실패하면", result(1, "NOT-MAIN 이 세션은 메인이 아니다\n")],
 ] as const)
   test(`relaunch 가 ${label} 다음 틱에 다시 하고, 세 틱 이어지면 worker 를 멈추고 알린다`, async (t) => {
