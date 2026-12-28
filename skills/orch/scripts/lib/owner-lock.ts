@@ -187,9 +187,9 @@ function sweepLeftovers(lock: string): void {
 
 // lock 이 상태 파일의 손잡이면 시도할 때와 놓을 때마다 경로를 다시 구한다. work 는 그 사이에 돈다.
 // work 가 Promise 를 돌려주면 끝날 때까지 잠금을 쥔다(lib/flock.ts 의 locked 와 같다).
-// work 는 띄운 명령의 그룹 번호를 주인으로 함께 적는 함수를 받는다(머리 주석의 「주인을 자세히 적기」). 다시 부르면 앞의 명령을 대신한다. 명령이 일을 시작하기 전에 부른다.
+// work 는 띄운 명령의 그룹 번호와 명령줄의 글을 주인으로 함께 적는 함수를 받는다(머리 주석의 「주인을 자세히 적기」). 다시 부르면 앞의 명령을 대신한다. 명령이 일을 시작하기 전에 부른다.
 // 끝났을 때 그 그룹이 남아 있으면 잠금을 놓지 않는다. 그룹이 끝난 뒤 다음 쪽이 회수한다
-export function withOwnerLock<T>(lock: string | StateFile, work: (shareWith: (pid: number) => void) => T, opts: { waitMs?: number; pollMs?: number; exact?: boolean } = {}): T {
+export function withOwnerLock<T>(lock: string | StateFile, work: (shareWith: (pid: number, command: string) => void) => T, opts: { waitMs?: number; pollMs?: number; exact?: boolean } = {}): T {
   const file = asStateFile(lock)
   const { waitMs = 5000, pollMs = 50 } = opts
   const token = `${process.pid} ${Math.round(performance.timeOrigin)}-${randomUUID()}`
@@ -220,8 +220,8 @@ export function withOwnerLock<T>(lock: string | StateFile, work: (shareWith: (pi
     file.release((path) => release(path, token, token.split(" ")[1]))
   }
   const writeHolders = () => file.write((path) => writeFileAtomic(join(path, "holders"), JSON.stringify([holderOf(process.pid), ...(shared ? [shared] : [])])))
-  const shareWith = (pid: number) => {
-    shared = holderOf(pid, true)
+  const shareWith = (pid: number, command: string) => {
+    shared = holderOf(pid, command)
     writeHolders()
   }
   let result: T

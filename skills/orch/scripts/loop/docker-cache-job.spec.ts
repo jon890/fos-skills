@@ -474,6 +474,19 @@ describe("대상", () => {
     })
   }
 
+  test("빌드 때문에 미룬 틱에는 전달용 소켓의 로그를 남기지 않고, 그날을 끝낼 때 한 번 남긴다", async () => {
+    const m = machine()
+    const tunnel = join(m.root, "tunnel.sock")
+    writeFileSync(tunnel, "")
+    m.engines.tunnel = { endpoint: `unix://${tunnel}`, cache: 90 * GB }
+    const skips = (lines: string[]) => lines.filter((line) => line.includes("확인하지 못한 소켓")).length
+    let looked = 0
+    m.setup.ps = (argv) => (argv.includes("pid=,command=") && ++looked % 2 === 0 ? "  900 docker build .\n" : "")
+    for (const minute of [0, 1]) assert.equal(skips((await m.go({ now: NOW + minute * 60_000 })).lines), 0)
+    m.setup.ps = () => ""
+    assert.equal(skips((await m.go({ now: NOW + 120_000 })).lines), 1)
+  })
+
   test("전달용 소켓이 있어도 확인한 런타임은 줄인다. /var/run 처럼 그 소켓을 가리키는 링크로 와도 같다", async () => {
     const m = machine((home) => ({ engines: { "desktop-linux": { endpoint: `unix://${home}/.docker/run/docker.sock`, cache: 30 * GB } } }))
     const real = join(m.home, ".docker/run/docker.sock")
@@ -621,10 +634,10 @@ describe("이미지 빌드", () => {
             held = [process.pid, COMMAND_PID].map((pid) => JSON.parse(readFileSync(join(m.machineDir, "docker-build-slot", `${pid}.json`), "utf8")).held)
             const holders = JSON.parse(readFileSync(join(m.machineDir, "docker-cache.lock", "holders"), "utf8"))
             assert.deepEqual(
-              holders.map((row: { pid: number; group?: true }) => [row.pid, row.group]),
+              holders.map((row: { pid: number; group?: string }) => [row.pid, row.group]),
               [
                 [process.pid, undefined],
-                [COMMAND_PID, true],
+                [COMMAND_PID, "prune -f --max-used-space 20000000000"],
               ],
             )
             return null
@@ -654,7 +667,7 @@ describe("이미지 빌드", () => {
         if (!table.live.has(pid)) throw Object.assign(new Error("ESRCH"), { code: "ESRCH" })
       },
       ps(argv: string[]): string {
-        if (argv.includes("pgid=,stat=")) return `${COMMAND_PID} ${table.state}\n`
+        if (argv.includes("pgid=,stat=,command=")) return `${COMMAND_PID} ${table.state} /x/docker builder prune -f --max-used-space 20000000000\n`
         if (argv.includes("lstart=")) return table.later
         return argv.some((arg) => arg.includes("lstart=")) ? [DEAD_PID, COMMAND_PID].map((pid) => `${pid} ${table.later} node x\n`).join("") : ""
       },
@@ -730,7 +743,7 @@ describe("이미지 빌드", () => {
     let asked = 0
     m.setup.running = async () => void table.live.add(-COMMAND_PID)
     m.setup.ps = (argv) => {
-      if (argv.includes("pgid=,stat=")) {
+      if (argv.includes("pgid=,stat=,command=")) {
         asked += 1
         assert.ok(existsSync(join(m.machineDir, "docker-cache.lock", "holders")))
         assert.ok(existsSync(join(m.machineDir, "docker-build-slot", `${COMMAND_PID}.json`)))
@@ -746,8 +759,29 @@ describe("이미지 빌드", () => {
     assert.deepEqual(readdirSync(join(m.machineDir, "docker-build-slot")), [])
   })
 
-  test("지킴이는 시각을 보지 않는다", () => {
-    assert.equal(/\b(?:local|gm)?time\b/.test(WAITER), false)
+  // 테스트가 프로세스를 띄우지 않아(test-speed DECISION20) 지킴이의 동작은 글로만 고정한다. 바꿀 때는 래퍼를 먼저 죽이고 진짜 명령이 끝나는지 직접 돌려 본다
+  test("지킴이는 다른 그룹에서 명령의 그룹이 빌 때까지 쉰 시간으로 제한을 재고, 넘으면 그룹 전체를 끝낸다", () => {
+    const guard = /if \(\$guard == 0\) \{(.*?exit 0;) \}/.exec(WAITER)?.[1] ?? ""
+    const steps = ["setpgrp(0, 0)", "while (kill(0, -$main))", "$limit <= 0", 'kill("KILL", -$main)', "select(undef, undef, undef, 0.5); $limit -= 0.5"]
+    const at = steps.map((step) => WAITER.indexOf(step))
+    assert.ok(guard !== "" && at[0] > WAITER.indexOf("$guard == 0"), WAITER)
+    assert.deepEqual(
+      at,
+      at.filter((index) => index >= 0).sort((a, b) => a - b),
+      steps.join(" / "),
+    )
+    assert.equal(/\b(?:local|gm)?time\b|getppid/.test(WAITER), false)
+  })
+
+  test("크기를 재기 전부터 작업의 시작 값을 잠금에 적어 둔다", async () => {
+    const m = machine()
+    const seen: unknown[] = []
+    m.setup.ps = (argv) => {
+      if (argv.includes("pid=,command=")) seen.push(JSON.parse(readFileSync(join(m.machineDir, "docker-cache.lock", "holders"), "utf8"))[0].pid)
+      return ""
+    }
+    await m.go()
+    assert.deepEqual(seen, [process.pid, process.pid])
   })
 
   test("마지막으로 볼 때 옛 빌더의 다른 이름(image build, builder build)이 돌고 있어도 미룬다", async () => {

@@ -161,19 +161,19 @@ test("exact 면 쥔 프로세스와 띄운 명령의 그룹을 holders 에 적�
   }
   // 시계를 하루 앞으로 맞춘 Linux 다. ps 의 시작 시각이 적은 때보다 늦다
   const later = new Date(Date.now() + 24 * HOUR).toString().replace(/^(\w+ \w+) 0?(\d+) (\d{4}) ([\d:]+).*$/, "$1 $2 $4 $3")
-  const ps = (argv: string[]) => ({ code: 0, stdout: argv.includes("lstart=") ? later : `${COMMAND} S\n`, stderr: "", timedOut: false })
+  const ps = (argv: string[]) => ({ code: 0, stdout: argv.includes("lstart=") ? later : `${COMMAND} S docker builder prune -f\n`, stderr: "", timedOut: false })
   const take = () => withOwnerLock(lock, () => "ran", { waitMs: 0 })
   withPidTable({ signal }, () =>
     withRun(ps, () => {
       withOwnerLock(
         lock,
         (shareWith) => {
-          const pids = () => JSON.parse(readFileSync(join(lock, "holders"), "utf8")).map((row: { pid: number; group?: true }) => [row.pid, row.group])
+          const pids = () => JSON.parse(readFileSync(join(lock, "holders"), "utf8")).map((row: { pid: number; group?: string }) => [row.pid, row.group])
           assert.deepEqual(pids(), [[process.pid, undefined]])
-          shareWith(COMMAND)
+          shareWith(COMMAND, "builder prune")
           assert.deepEqual(pids(), [
             [process.pid, undefined],
-            [COMMAND, true],
+            [COMMAND, "builder prune"],
           ])
         },
         { exact: true },
@@ -188,7 +188,7 @@ test("exact 면 쥔 프로세스와 띄운 명령의 그룹을 holders 에 적�
           join(lock, "holders"),
           JSON.stringify([
             { pid: JOB, start: key(JOB) },
-            { pid: COMMAND, start: key(COMMAND), group: true },
+            { pid: COMMAND, start: key(COMMAND), group: "builder prune" },
           ]),
         )
         const old = new Date(Date.now() - 3 * HOUR)

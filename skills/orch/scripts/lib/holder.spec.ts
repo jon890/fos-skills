@@ -5,11 +5,12 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test, type TestContext } from "node:test"
-import { holderOf, holderRunning, parseHolder, startKey } from "./holder.ts"
+import { groupGone, holderOf, holderRunning, parseHolder, startKey } from "./holder.ts"
 import { withRun } from "./proc.ts"
 import { withPidTable } from "./process.ts"
 
 const PID = 900_424_401
+const MARK = "prune -f --max-used-space 20000000000"
 const HOUR = 60 * 60_000
 const T0 = Date.UTC(2026, 11, 28, 1, 0, 0)
 
@@ -72,10 +73,10 @@ test("Linux 에서는 시계를 앞뒤로 맞춰 ps 의 시작 시각이 움직�
 test("시작 값이나 부팅이 다르면 pid 를 물려받은 다른 프로세스다", (t) => {
   const m = machine(t)
   m.linux(4242)
-  const holder = m.on(() => holderOf(PID, true))
+  const holder = m.on(() => holderOf(PID, MARK))
   // 물려받은 프로세스가 같은 번호의 그룹을 이끌어도 그 명령은 아니다
   m.live.add(-PID)
-  m.group = `${PID} S\n`
+  m.group = `${PID} S docker builder ${MARK}\n`
   m.linux(4243)
   assert.equal(
     m.on(() => holderRunning(holder)),
@@ -121,16 +122,16 @@ test("/proc 이 없으면 ps 의 시작 시각이 같은지 보고, 읽지 못�
 test("그룹이면 띄운 명령이 먼저 끝나도 자식이 도는 동안 산 것이고, 좀비만 남으면 끝난 것이다", (t) => {
   const m = machine(t)
   m.linux(4242)
-  const [group, single] = m.on(() => [holderOf(PID, true), holderOf(PID)])
+  const [group, single] = m.on(() => [holderOf(PID, MARK), holderOf(PID)])
   const running = () => m.on(() => [holderRunning(group), holderRunning(single)])
   m.live = new Set([-PID])
-  m.group = `1 S\n${PID} S\n`
+  m.group = `1 S init\n${PID} S /x/docker-buildx buildx ${MARK}\n`
   assert.deepEqual(running(), [true, false])
   // 명령이 좀비로 남은 경우도 같다
   m.live = new Set([PID, -PID])
   m.linux(4242, { state: "Z" })
   assert.deepEqual(running(), [true, false])
-  m.group = `1 S\n${PID} Z\n`
+  m.group = `1 S docker builder ${MARK}\n${PID} Z docker builder ${MARK}\n`
   assert.deepEqual(running(), [false, false])
   m.group = null
   assert.deepEqual(running(), [true, false], "ps 를 읽지 못하면 남았다고 본다")
@@ -141,10 +142,56 @@ test("그룹이면 띄운 명령이 먼저 끝나도 자식이 도는 동안 산
 test("적어 둔 값의 형식을 확인한다", (t) => {
   const m = machine(t)
   m.linux(1)
-  assert.deepEqual(parseHolder(JSON.parse(JSON.stringify(m.on(() => holderOf(PID, true))))), { pid: PID, start: "ticks boot-1 1", group: true })
+  assert.deepEqual(parseHolder(JSON.parse(JSON.stringify(m.on(() => holderOf(PID, MARK))))), { pid: PID, start: "ticks boot-1 1", group: MARK })
   assert.equal(
     m.on(() => startKey(PID)),
     "ticks boot-1 1",
   )
-  for (const bad of [null, 3, {}, { pid: 0, start: null }, { pid: 1.5, start: null }, { pid: 3 }, { pid: 3, start: 4 }]) assert.equal(parseHolder(bad), null, JSON.stringify(bad))
+  for (const bad of [null, 3, {}, { pid: 0, start: null }, { pid: 1.5, start: null }, { pid: 3 }, { pid: 3, start: 4 }, { pid: 3, start: null, group: true }, { pid: 3, start: null, group: "" }])
+    assert.equal(parseHolder(bad), null, JSON.stringify(bad))
+})
+
+test("이끄는 프로세스가 끝난 그룹에 다른 명령만 있으면 번호를 다시 쓴 남의 그룹이다", (t) => {
+  const m = machine(t)
+  m.linux(4242)
+  const holder = m.on(() => holderOf(PID, MARK))
+  m.live = new Set([-PID])
+  m.group = `${PID} S sleep 1000\n${PID} S docker build .\n`
+  assert.equal(
+    m.on(() => holderRunning(holder)),
+    false,
+  )
+})
+
+test("그룹을 기다리다 제한을 넘기면 한 번 KILL 을 보내고, 그래도 남으면 정한 시간 뒤 그만둔다", async (t) => {
+  const m = machine(t)
+  m.linux(4242)
+  const holder = m.on(() => holderOf(PID, MARK))
+  // dies 는 KILL 을 받으면 끝나는지, endsAt 은 스스로 끝나는 때다
+  const wait = async (limitMs: number, { dies = true, endsAt = Number.POSITIVE_INFINITY } = {}) => {
+    m.live = new Set([PID, -PID])
+    let now = 0
+    const kills: number[] = []
+    const gone = await m.on(() =>
+      groupGone(holder, {
+        limitMs,
+        graceMs: 100,
+        pollMs: 10,
+        elapsed: () => now,
+        sleep: async (ms) => {
+          now += ms
+          if (now >= endsAt) m.live.clear()
+        },
+        kill: (pid) => {
+          kills.push(pid, now)
+          if (dies) m.live.clear()
+        },
+      }),
+    )
+    return { gone, kills, now }
+  }
+  assert.deepEqual(await wait(1000, { endsAt: 30 }), { gone: true, kills: [], now: 30 })
+  assert.deepEqual(await wait(1000), { gone: true, kills: [PID, 1000], now: 1010 })
+  assert.deepEqual(await wait(0), { gone: true, kills: [PID, 0], now: 10 })
+  assert.deepEqual(await wait(1000, { dies: false }), { gone: false, kills: [PID, 1000], now: 1100 })
 })

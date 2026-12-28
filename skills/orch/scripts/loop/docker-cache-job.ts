@@ -10,8 +10,9 @@
 //        잡은 뒤 상한과 끝낸 시각을 다시 본다
 //     2. 이미지 빌드가 돌면(lib/machine/docker-build.ts) DOCKER-CACHE-SKIP 을 남기고 끝낸 시각을 적지 않는다. 다음 느린 틱이 다시 본다
 //     3. 이 컴퓨터에 설치된 것으로 확인한 런타임 가운데 이미 켜진 것만 고른다(targets, container_runtimes.ts 의 ownSocket). 런타임을 켜거나 context 를 바꾸지 않고, 이 맥 밖의 엔진에는 연결하지 않는다.
-//        누구의 것인지 모르는 unix 소켓은 뒤에 원격 엔진이 있을 수 있어 묻지도 지우지도 않고 DOCKER-CACHE-SKIP 만 남긴다. 이때는 끝낸 시각을 적어 하루 한 번만 남긴다
-//        모두 꺼져 있으면 로그도 시각도 남기지 않는다. 나중에 켜면 그날 본다. docker 를 부르지 못했거나 응답이 없어 꺼졌는지 모르는 것은 실패로 센다(recheck)
+//        누구의 것인지 모르는 unix 소켓은 뒤에 원격 엔진이 있을 수 있어 묻지도 지우지도 않고 DOCKER-CACHE-SKIP 만 남긴다. 이 줄은 끝낸 시각을 적을 때만 남겨 하루 한 번이다.
+//        이런 소켓만 있고 확인한 런타임이 모두 꺼진 날도 끝낸 것으로 적는다. 그날 나중에 켠 런타임은 다음 날 본다
+//        그런 소켓 없이 모두 꺼져 있으면 로그도 시각도 남기지 않는다. 나중에 켜면 그날 본다. docker 를 부르지 못했거나 응답이 없어 꺼졌는지 모르는 것은 실패로 센다(recheck)
 //     4. 런타임마다 크기를 보고 상한을 넘으면 줄인다(cutCache). 그 뒤 빈 공간을 돌려준다(returnSpace). 하나가 실패해도 다음 런타임을 이어서 한다
 //     5. 끝낸 시각을 적는다. 실패가 있으면 빌드 때문에 미룬 런타임이 있어도 적어 다음 날 다시 한다. 틱마다 다시 하면 몇십 분짜리 실패가 하루 종일 이어진다
 //
@@ -56,7 +57,7 @@ import { otherBuild } from "../lib/machine/docker-build.ts"
 import { dockerCacheGb } from "../lib/machine/machine-config.ts"
 import { machineDir } from "../lib/machine/machine.ts"
 import { OwnerLockBusy, withOwnerLock } from "../lib/owner-lock.ts"
-import { holderRunning } from "../lib/holder.ts"
+import { groupGone, holderOf, type Holder } from "../lib/holder.ts"
 import { killGroup, run, runAsync, type RunOptions, type RunResult } from "../lib/proc.ts"
 import { Queue } from "../slot/heavy-slot.ts"
 import { dockerCacheFile, doneToday, readDockerCache, withinDay } from "./steps/docker-cache.ts"
@@ -123,8 +124,8 @@ export function engineEnv(socket: string, buildxDir: string): NonNullable<RunOpt
 export type JobIo = {
   limitGb: () => number | false
   // 기다리지 않는 잠금. 다른 작업이 쥐었으면 OwnerLockBusy 를 던진다
-  // shareWith 는 띄운 명령의 pid 를 이 잠금의 주인으로 함께 적는다
-  lock: (work: (shareWith: (pid: number) => void) => Promise<void>) => Promise<void>
+  // shareWith 는 띄운 명령의 그룹을 이 잠금의 주인으로 함께 적는다
+  lock: (work: (shareWith: ShareWith) => Promise<void>) => Promise<void>
   readRun: () => DockerCacheRun | null
   writeRun: (run: DockerCacheRun) => void
   nowMs: () => number
@@ -137,7 +138,7 @@ export type JobIo = {
   // 지우는 명령을 세워 두고 pid 로 ready 를 부른 뒤 시작한다. ready 가 던지면 시작하지 않는다
   prune: (socket: string, args: string[], ready: (pid: number) => Promise<void>) => Promise<RunResult>
   // orch 의 Docker 빌드 자리를 쥐고 부른다. 자리가 없으면 부르지 않고 null 이다. shareWith 는 lock 의 것과 같다
-  withBuildSlot: <T>(work: (shareWith: (pid: number) => Promise<void>) => Promise<T>) => Promise<T | null>
+  withBuildSlot: <T>(work: (shareWith: ShareWith) => Promise<T>) => Promise<T | null>
   measure: (profile: string, disk: string) => Measure
   trim: (profile: string) => number
   sleep?: (seconds: number) => void
@@ -210,16 +211,18 @@ function cacheSize(socket: string, io: JobIo): number | null {
   return done.code === 0 ? reclaimableBytes(done.stdout) : null
 }
 
-type ShareWith = (pid: number) => void | Promise<void>
+// 띄운 명령의 그룹 번호와, 그 명령줄에 있는 글
+type ShareWith = (pid: number, command: string) => void | Promise<void>
 
 // 상한을 넘지 않게 줄이는 명령을 보낸다. 빌드가 돌면 Busy, 지우지 못했으면 이유를 던진다
 async function prune(socket: string, limitBytes: number, options: LimitOption[], lock: ShareWith, slot: ShareWith, io: JobIo): Promise<void> {
   for (const [at, option] of options.entries()) {
     let stopped: unknown
-    const done = await io.prune(socket, pruneArgs(option, limitBytes), async (pid) => {
+    const args = pruneArgs(option, limitBytes)
+    const done = await io.prune(socket, args, async (pid) => {
       try {
-        await lock(pid)
-        await slot(pid)
+        await lock(pid, groupMark(args))
+        await slot(pid, groupMark(args))
         // 여기서 돌아가면 바로 명령이 시작한다. 이 확인 뒤에 다른 조회를 두지 않는다
         if (io.building()) throw new Busy("이미지 빌드가 돌고 있다")
       } catch (error) {
@@ -341,14 +344,14 @@ async function work(lock: ShareWith, io: JobIo): Promise<void> {
   const limitBytes = Math.floor(limitGb * GB)
   const texts: string[] = []
   const failures: string[] = []
+  let skipped: Runtime[] = []
   let busy = false
   try {
     busy = io.building()
     const runtimes = busy ? [] : findRuntimes(io).map((rt) => recheck(rt, failures, io))
     const found = targets(runtimes)
-    const skipped = unowned(runtimes)
+    skipped = unowned(runtimes)
     if (!busy && found.length === 0 && failures.length === 0 && skipped.length === 0) return
-    for (const rt of skipped) io.log(`DOCKER-CACHE-SKIP ${rt.label}(context ${rt.context ?? "없음"}): 이 컴퓨터의 런타임인지 확인하지 못한 소켓이라 줄이지 않는다`)
     for (const rt of found) {
       const out = await shrinkRuntime(rt, limitBytes, lock, io)
       busy ||= out.busy
@@ -367,7 +370,9 @@ async function work(lock: ShareWith, io: JobIo): Promise<void> {
   // 실패가 있으면 미룬 런타임이 있어도 그날은 끝낸다. 적지 않으면 몇십 분짜리 실패를 틱마다 되풀이한다
   const again = busy && failures.length === 0
   if (busy) io.log(`DOCKER-CACHE-SKIP 이미지 빌드가 돌고 있다. ${again ? "다음 느린 틱이" : "다른 실패가 있어 다음 날"} 다시 본다`)
-  if (!again) finish(limitGb, failures, io)
+  if (again) return
+  for (const rt of skipped) io.log(`DOCKER-CACHE-SKIP ${rt.label}(context ${rt.context ?? "없음"}): 이 컴퓨터의 런타임인지 확인하지 못한 소켓이라 줄이지 않는다`)
+  finish(limitGb, failures, io)
 }
 
 export async function runDockerCacheJob(io: JobIo): Promise<void> {
@@ -379,33 +384,34 @@ export async function runDockerCacheJob(io: JobIo): Promise<void> {
   }
 }
 
-// 띄운 명령의 그룹이 모두 끝난 뒤에 돌아온다. 래퍼가 먼저 죽으면 runAsync 는 진짜 docker 가 남아 있어도 끝난다. 줄이기의 시간 제한까지 기다리고, 넘기면 그룹에 KILL 을 보낸다.
+// 그룹에 남은 프로세스가 이 명령인지 가릴 글. docker 가 buildx 플러그인을 띄우면 앞의 이름은 바뀌고 prune 부터는 그대로다
+const groupMark = (args: string[]): string => args.slice(1).join(" ")
+
+// 지우는 명령을 띄우고 그룹이 모두 끝난 뒤에 돌아온다. 래퍼가 먼저 죽으면 runAsync 는 진짜 docker 가 남아 있어도 끝난다. 줄이기의 시간 제한까지 기다리고, 넘기면 그룹에 KILL 을 보낸다.
 // 그래도 남으면 잠금과 빌드 자리는 그 그룹이 끝날 때까지 놓이지 않는다
-async function wholeGroup(start: (onStart: (pid: number) => void) => Promise<RunResult>): Promise<RunResult> {
+async function runPrune(env: NonNullable<RunOptions["env"]>, args: string[], ready: (pid: number) => Promise<void>): Promise<RunResult> {
   const began = performance.now()
-  let pid: number | undefined
-  const done = await start((started) => (pid = started))
-  if (pid === undefined) return done
-  const holder = { pid, start: null, group: true as const }
-  let killed = false
-  while (holderRunning(holder)) {
-    const elapsed = performance.now() - began
-    if (killed && elapsed >= PRUNE_MS + GROUP_KILL_MS) break
-    if (!killed && (done.timedOut || elapsed >= PRUNE_MS)) {
-      killGroup(pid, "SIGKILL")
-      killed = true
-    }
-    await new Promise((resolve) => setTimeout(resolve, GROUP_POLL_MS))
-  }
+  let holder: Holder | undefined
+  const done = await runAsync(["perl", "-e", WAITER, String(PRUNE_MS / 1000 + ORPHAN_SLACK_SEC), "docker", ...args], {
+    env,
+    timeoutMs: PRUNE_MS,
+    group: true,
+    input: "go\n",
+    onStart: async (pid) => {
+      holder = holderOf(pid, groupMark(args))
+      await ready(pid)
+    },
+  })
+  if (holder) await groupGone(holder, { limitMs: done.timedOut ? 0 : PRUNE_MS - (performance.now() - began), graceMs: GROUP_KILL_MS, pollMs: GROUP_POLL_MS, kill: (pid) => killGroup(pid, "SIGKILL") })
   return done
 }
 
 // 큰 이미지 빌드(slot/docker-slot.ts)와 같은 자리를 기다리지 않고 잡는다. 이 프로세스와 함께 적은 명령이 모두 죽으면 등록은 다음 빌드가 지운다
-async function withBuildSlot<T>(action: (shareWith: (pid: number) => Promise<void>) => Promise<T>): Promise<T | null> {
+async function withBuildSlot<T>(action: (shareWith: ShareWith) => Promise<T>): Promise<T | null> {
   const queue = new Queue(join(machineDir(), "docker-build-slot"), 1, { command: "docker builder prune (docker-cache-job)", exact: true })
   try {
     await queue.register(true)
-    return (await queue.claim()) ? await action((pid) => queue.shareWith(pid)) : null
+    return (await queue.claim()) ? await action((pid, command) => queue.shareWith(pid, command)) : null
   } finally {
     await queue.cleanup()
   }
@@ -436,19 +442,7 @@ export async function main(argv: string[]): Promise<number> {
     runtimes: () => detectRuntimes({ localOnly: true }),
     contexts: () => run(["docker", "context", "ls", "--format", "{{json .}}"], { timeoutMs: HELP_MS, killSignal: "SIGKILL" }),
     docker: (socket, args, timeoutMs) => run(["docker", ...args], { env: engineEnv(socket, buildxDir()), timeoutMs, killSignal: "SIGKILL" }),
-    prune: (socket, args, ready) =>
-      wholeGroup((onStart) =>
-        runAsync(["perl", "-e", WAITER, String(PRUNE_MS / 1000 + ORPHAN_SLACK_SEC), "docker", ...args], {
-          env: engineEnv(socket, buildxDir()),
-          timeoutMs: PRUNE_MS,
-          group: true,
-          input: "go\n",
-          onStart: async (pid) => {
-            onStart(pid)
-            await ready(pid)
-          },
-        }),
-      ),
+    prune: (socket, args, ready) => runPrune(engineEnv(socket, buildxDir()), args, ready),
     withBuildSlot,
     measure: (profile, disk) => measure(profile, disk, MEASURE_SEC),
     trim: (profile) => trim(profile, TRIM_SEC),

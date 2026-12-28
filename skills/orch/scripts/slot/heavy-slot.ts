@@ -543,12 +543,12 @@ export class Queue {
   // 자리를 쥔 채 띄운 명령의 그룹도 주인으로 적는다. 같은 자리를 그 그룹 번호로 한 번 더 등록해, 이 프로세스만 죽고 명령이 일을 계속하는 동안 자리를 넘기지 않는다.
   // 그 등록은 그룹이 모두 끝나면 회수된다. 명령이 일을 시작하기 전에 부른다
   private shared = false
-  shareWith(pid: number): Promise<void> {
+  shareWith(pid: number, command: string): Promise<void> {
     return this.lock(() => {
       const own = JSON.parse(readFileSync(this.entry, "utf8")) as SlotEntry
       if (!own.held) throw new Error(`queue entry does not hold a slot: ${this.entry}`)
       this.shared = true
-      writeFileAtomic(join(this.root, `${pid}.json`), JSON.stringify({ ...own, ...holderOf(pid, true) }))
+      writeFileAtomic(join(this.root, `${pid}.json`), JSON.stringify({ ...own, ...holderOf(pid, command) }))
     })
   }
 

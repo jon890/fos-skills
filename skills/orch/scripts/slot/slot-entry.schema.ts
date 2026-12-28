@@ -44,8 +44,8 @@ export type SlotEntry = {
   // 등록한 프로세스의 시계와 관계없는 시작 값(lib/holder.ts 의 startKey). 읽지 못했으면 null 이다. 이 칸이 있는 등록은 등록 시각 대신 이 값으로 pid 가 다시 쓰였는지 가린다.
   // 빌드 캐시를 줄이는 작업(loop/docker-cache-job.ts)의 등록에만 있다
   start?: string | null
-  // pid 가 그룹 번호라는 표시. 그룹에 프로세스가 하나라도 돌면 산 등록이다
-  group?: true
+  // 있으면 pid 가 그룹 번호다. 그룹에 이 글이 명령줄에 든 프로세스가 하나라도 돌면 산 등록이다
+  group?: string
 }
 
 // command 는 명령줄, need 와 left 는 필요한 양과 그때 남은 양을 사람이 읽는 글로 적은 것이다
