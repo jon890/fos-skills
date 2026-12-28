@@ -52,7 +52,7 @@ const CLOSED_PR_LIMIT = 100
 
 const OPEN_PR_LIMIT = 1000
 const MIN_AGE_SECONDS = 7 * 24 * 60 * 60
-const TASK_BRANCH = /^(?:feat|feature|fix|bugfix|docs|refactor|test|chore|perf|build|ci|style)[/-].+/
+const TASK_BRANCH = /^(?:feat|feature|fix|bugfix|refactor|perf)\/.+/
 
 type Deletion = { name: string; tip: string; pr?: ClosedPr }
 type Unmerged = { name: string; tip: string; why: string }
@@ -190,30 +190,43 @@ async function activeBranches(ctx: StepContext, specsDir: string | null): Promis
     const launches = new Map(allLaunches(repo).map((launch) => [launch.dispatch, launch]))
     const terminalPaths = new Map(terminals.flatMap((row) => (typeof row.worktreePath === "string" ? [[row.handle, realPath(row.worktreePath)] as const] : [])))
     const detachedHeads = new Set<string>()
+    const workerPaths = new Set<string>()
     let unattributed = 0
     for (const worker of workers) {
       const launch = typeof worker.dispatchId === "string" ? launches.get(worker.dispatchId) : undefined
-      const knownPaths = [workerWorktree(worker), ...[...rowHandles(worker)].map((handle) => terminalPaths.get(handle))]
-      const own = [...trees.keys()].filter((tree) => knownPaths.some((path) => path && inside(path, tree)))
+      const knownPaths = [workerWorktree(worker), ...[...rowHandles(worker)].map((handle) => terminalPaths.get(handle))].filter((path): path is string => !!path)
+      for (const path of knownPaths) workerPaths.add(path)
       if (launch?.branch) branches.add(launch.branch)
-      if (launch?.spec && !launch.branch && !own.length) {
+      if (launch?.spec && !launch.branch && !knownPaths.length) {
         const spec = realPath(launch.spec)
         required.add(spec)
         paths.add(spec)
       }
-      if (launch && !launch.branch && !launch.spec && !own.length) return "이 저장소에서 도는 worker 의 워크트리나 브랜치를 읽지 못했다"
-      for (const tree of own) {
-        const name = trees.get(tree)
-        if (name) branches.add(name)
-        else {
-          const head = git(tree, "rev-parse", "--verify", "HEAD")
-          if (head.code !== 0 || !head.out) return `진행 중인 worker 의 끝 커밋을 읽지 못했다: ${tree}`
-          detachedHeads.add(head.out)
-        }
-      }
+      if (launch && !launch.branch && !launch.spec && !knownPaths.length) return "이 저장소에서 도는 worker 의 워크트리나 브랜치를 읽지 못했다"
       // Run 하나가 여러 저장소를 맡을 수 있다. 워크트리나 띄우기 기록으로 연결되지 않은 worker 가 있으면
       // PR 으로 끝 커밋을 되찾을 수 있는 가지까지만 정리한다.
-      if (!launch && !knownPaths.some(Boolean)) unattributed++
+      if (!launch && !knownPaths.length) unattributed++
+    }
+    for (const path of workerPaths) {
+      const registered = trees.get(path)
+      const seen = registered === undefined ? git(path, "branch", "--show-current") : { code: 0, out: registered }
+      if (seen.code !== 0) return `진행 중인 worker 의 브랜치를 읽지 못했다: ${path}`
+      if (!seen.out) {
+        const head = git(path, "rev-parse", "--verify", "HEAD")
+        if (head.code !== 0 || !head.out) return `진행 중인 worker 의 끝 커밋을 읽지 못했다: ${path}`
+        detachedHeads.add(head.out)
+        continue
+      }
+      branches.add(seen.out)
+      if (registered !== undefined) continue
+      // 다른 clone 에서는 로컬 이름과 원격 upstream 이름이 다를 수 있다. 원격 별칭과 무관한 원래 ref 를 쓴다.
+      const upstream = git(path, "config", "--get-all", `branch.${seen.out}.merge`)
+      if (upstream.code === 1 && upstream.err === "") continue
+      const refs = lines(upstream.out)
+      if (upstream.code !== 0 || !refs.length || refs.some((ref) => !ref.startsWith("refs/heads/") || ref === "refs/heads/")) {
+        return `진행 중인 worker 의 upstream 을 읽지 못했다: ${path}`
+      }
+      for (const ref of refs) branches.add(ref.slice("refs/heads/".length))
     }
     for (const path of paths) {
       const text = readText(path)
