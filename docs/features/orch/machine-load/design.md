@@ -203,6 +203,8 @@
 
 전체 Run 의 worker 수에서 끝난 일의 옛 기록은 뺀다. 한 번도 관측되지 않았고 자원이 없는 `unsupervised` 행의 터미널이 터미널 목록에 없을 때다. 목록을 읽지 못하면 센다. 적게 세면 상한보다 많이 뜨기 때문이다.
 
+남는 틈이 하나 있다. 그런 행의 worker 가 아직 도는데 Orca 가 터미널 handle 을 새로 발급하고 행에 옛 handle 이 남으면 수에서 빠진다. 재시작 뒤 행의 handle 이 따라 바뀌는지는 실제 Orca 로 확인하지 않았다.
+
 머신 폴더의 `worker-launch/` 아래 잠금에서 전체 Run 의 worker 수에 미반영 시작 기록을 더한다. 증원 예약(`start-*.json`, [형식](../../../../skills/orch/scripts/lib/machine/worker-launch-start.schema.ts))의 시각을 간격에 반영하되, Orca 가 시작 전에 확실히 거절하면 예약과 함께 그 시각을 버린다. 시작 기록을 정리할 때 가장 최근에 늘린 수와 시각을 `allowance.json`([형식](../../../../skills/orch/scripts/lib/machine/worker-launch-allowance.schema.ts))에 옮긴다. 시작 결과가 불명확하면 잠시 자리를 남겨 같은 자리를 두 번 주는 일을 막는다.
 일반 띄우기는 잠금 전에 등록 순서를 확인해 다른 저장소에 양보한다. Orca 목록을 읽는 동안 등록 순서가 바뀔 수 있어 자리를 예약하기 전에 다시 확인한다. 같은 앞 요청이 맥 공용 잠금을 `TURN_BUSY_MS` 동안 계속 얻지 못하면 뒤 요청도 시도할 수 있다. 메모리가 모자라 대기 중인 요청에는 기존 순서를 적용한다.
 `--terminal` 대상이 살아 있는 로컬 worker 목록에 있으면 이미 센 자리를 이어 쓴다. 새 자리를 잡지 않으므로 맥 전체 띄우기 잠금을 기다리지 않는다.
