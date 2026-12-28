@@ -54,11 +54,12 @@ describe("기다리기만 하는 항목", () => {
     assert.deepEqual(texts(got.board.a), ["✓ 1. 앞 작업 머지 (#9 merge)", "2. 구현"])
   })
 
-  test("시각만 기다리던 항목은 wait 로 내렸다가 시각이 되면 예전처럼 done 까지 간다", async () => {
+  test("시각만 기다리던 항목은 wait 로 내렸다가 시각이 되면 doing 으로 올리고 done 으로 바꾸지 않는다", async () => {
     const waiting = await ticks([{ id: "a", status: "doing", details: open("1. [wait: 2099-01-01 00:00] 확인") }], 2)
     assert.deepEqual(waiting.seen, [["wait"], ["wait"]])
     const due = await ticks([{ ...waiting.got.board.a, details: open("1. [wait: 2020-01-01 00:00] 확인") }], 3)
-    assert.deepEqual(due.seen, [["doing"], ["done"], ["done"]])
+    assert.deepEqual(due.seen, [["doing"], ["doing"], ["doing"]])
+    assert.deepEqual(texts(due.got.board.a), ["1. 확인"])
   })
 
   test("클라우드 작업이 도는 항목은 wait 로 내리지 않고, 끝나면 내리며, 기록을 읽지 못하면 그대로 두고 알린다", async () => {

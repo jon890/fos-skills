@@ -52,16 +52,23 @@ function prList(row: PrRow): string {
   return row.prs.map((pr) => `#${pr.number}`).join(", ")
 }
 
+function rowHeading(row: PrRow): string {
+  return [rowLabel(row), row.name, prList(row)].filter(Boolean).join(" ")
+}
+
 // REQ3 의 한 줄 글. 진행 문구가 있으면 그 문구를, 없으면 자동 상태를 보이고 문구를 적은 뒤 상태가 바뀌면 괄호로 붙인다
 export function rowText(row: PrRow): string {
-  const head = [rowLabel(row), row.name, prList(row)].filter(Boolean).join(" ")
   const progress = row.progress ? row.progress.text + (row.progress.status !== row.status ? ` (${row.status})` : "") : row.status
   const wait = row["wait-note"] ?? row.wait
-  return [head, progress, ...(wait ? [`기다림: ${wait}`] : [])].join(" · ")
+  return [rowHeading(row), progress, ...(wait ? [`기다림: ${wait}`] : [])].join(" · ")
 }
 
 // 보드 창에 그릴 글. 상태로 「사용자 결정 대기」 가 보이는데 기다림도 「사용자 결정」 이면 기다림을 뺀다. 저장한 값과 rowText(보드 명령, 상태 확인 요청문)는 그대로다
-export function rowPaneText(row: PrRow): string {
+export function rowPaneText(row: PrRow, showsPrStatus = false): string {
+  if (showsPrStatus && row.open?.status === row.status) {
+    const note = row["wait-note"]
+    return [rowHeading(row), row.progress?.text, ...(note ? [`기다림: ${note}`] : [])].filter(Boolean).join(" · ")
+  }
   const statusShown = !row.progress || row.progress.status !== row.status
   const repeated = statusShown && row.status === ROW_STATUS.decision && (row["wait-note"] ?? row.wait) === DECISION_WAIT
   return rowText(repeated ? { ...row, wait: undefined, "wait-note": undefined } : row)

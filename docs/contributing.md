@@ -163,14 +163,14 @@ node skills/orch/tests/fixtures/loop-order-run.ts
 
 CI 는 PR 과 main push 에서 돌아요. 각 shard 가 `node scripts/run-tests.ts --shard` 로 맡은 테스트를 돌려요. shard 는 `scripts/test-runner/shard-times.json` 의 파일별 시간으로 고르게 나눠요. 테스트를 옮겨 시간이 크게 바뀌면 `node scripts/test-runner/shard-times.ts` 로 이 파일을 다시 써요.
 
-플러그인 테스트, 타입 검사, Oxlint, Oxfmt, 빈 줄 검사는 `Checks` job 이 shard 와 나란히 돌려요. `Tests` job 은 모든 shard 와 `Checks` 의 결과를 모아요.
+플러그인 테스트, 타입 검사, Oxlint, Oxfmt, 빈 줄 검사는 `Checks` job 이 shard 와 나란히 돌려요. 결과를 모으는 job 은 없어요. runner 를 한 번 더 기다리지 않게 하려는 것이에요.
 
 각 shard 는 파일별 시간이 든 `summary.txt` 를 `test-times-<shard>` artifact 로 14일 동안 올려요. orch 상주 루프가 설정 `test_times.workflow` 를 가진 저장소에서 이 기록을 모아 느린 테스트를 보드에 올려요. 느린 테스트를 줄일 때는 `orch test-times bench` 로 전후 시간을 재고, 빼거나 줄인 확인을 PR 본문에 적어요.
 
 ## PR
 
 - PR 은 draft 없이 main 으로 열어요.
-- CI 의 `Tests` job 이 통과해야 머지해요.
+- CI 의 모든 `Tests shard` 와 `Checks` job 이 통과해야 머지해요. job 이름이나 shard 수를 바꾸면 orch 설정 `queue.required` 도 함께 바꿔요.
 - CI 는 PR 이 더한 커밋의 메일도 검사해요. 올리기 전에 `node scripts/repo-checks/author-mail.ts origin/main HEAD` 로 확인할 수 있어요.
 - foreman 을 쓰면 이 저장소의 고유 규칙은 각자의 `.orch/overlay.md` 에 둬요. git 이 추적하지 않고, 적는 법은 [오버레이 양식](../skills/orch/templates/overlay.md)에 있어요.
 - 루트 README, `docs/`, 스킬 README 가 지금 동작과 어긋났으면 저장소 스킬 [`docs-refresh`](../.claude/skills/docs-refresh/SKILL.md) 로 고쳐 문서 PR 을 올려요. 플러그인에 넣지 않고 이 저장소에서만 떠요.

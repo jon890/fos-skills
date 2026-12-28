@@ -816,7 +816,7 @@ test("다시 연 리뷰 항목은 지난 끝남과 지난 완료 보고로 닫�
   assert.equal((r.board["review-pr-7"].details as any[])[0].done, false)
 })
 
-test("시각 wait 는 첫 단계가 아니어도 지난 줄만 끝내고, 표시 없는 단계가 열린 wait 항목만 doing 으로 되돌린다", async () => {
+test("시각 wait 는 첫 단계가 아니어도 지난 줄의 표시만 떼고, 표시 없는 단계가 열린 wait 항목만 doing 으로 되돌린다", async () => {
   const details = [
     "참고: 설명",
     "1. 아직 앞 단계",
@@ -833,8 +833,10 @@ test("시각 wait 는 첫 단계가 아니어도 지난 줄만 끝내고, 표시
     // 표시 없는 앞 단계가 열려 있으면 wait 만 doing 이 된다. doing 은 그대로다
     assert.equal(item.status, status === "wait" ? "doing" : status)
     const rows = item.details as Array<Json | string>
-    const marked = rows.filter((row) => typeof row === "object" && row.done === true).map((row) => (row as Json).text)
-    assert.deepEqual(marked, status === "done" ? [] : [details[2]])
+    const marked = rows.filter((row) => typeof row === "object" && row.done === true)
+    assert.deepEqual(marked, [])
+    const texts = rows.map((row) => (typeof row === "string" ? row : String((row as Json).text)))
+    assert.deepEqual(texts, status === "done" ? details : details.map((line) => line.replace("[wait: 2020-01-01 00:00] ", "")))
   }
 })
 
