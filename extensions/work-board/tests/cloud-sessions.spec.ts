@@ -73,14 +73,51 @@ test("고치라고 보냈는지와 더 보내지 않기로 했는지를 문제�
   )
   const iso = new Date(at).toISOString()
   assert.deepEqual(Object.fromEntries((await view()).sessions.map((row: { id: string; problems?: object }) => [row.id, row.problems])), {
-    sent: { ci: { state: "sent", at: iso }, conflict: { state: "sent", at: iso } },
-    stuck: { ci: { state: "stuck", at: iso } },
+    sent: { ci: { state: "sent", at: iso, head: "a" }, conflict: { state: "sent", at: iso, head: "a" } },
+    stuck: { ci: { state: "stuck", at: iso, head: "a" } },
     failed: undefined,
     stale: undefined,
     passed: undefined,
-    review: { review: { state: "stuck", at: iso } },
+    review: { review: { state: "stuck", at: iso, head: "a" } },
     none: undefined,
   })
+})
+
+test("세션이 새 커밋을 올린 뒤에도 풀리지 않아 막힘으로 정했으면, 지시를 보낸 커밋이 아니라 막힘으로 정한 커밋을 낸다", async () => {
+  const at = Date.now() - 5 * 60_000
+  const told = { head: "sent-at", count: 2, at, outcome: "sent", result: "보냄", told: true }
+  const passes = { ci: { head: "stuck-at", at, mark: "", why: "두 번 보낸 뒤에도 남아 메인에게 알렸다" } }
+  write(
+    JSON.stringify([
+      cloudRow("moved", repo, { state: "pr-open", startedAt: 0, pr: 1, problems: { ci: { ...told, toldHead: "stuck-at" } } as never, passes: { ci: { ...passes.ci, head: "later" } } }),
+      // toldHead 를 적기 전의 기록
+      cloudRow("old", repo, { state: "pr-open", startedAt: 0, pr: 3, problems: { ci: told } as never, passes }),
+      cloudRow("plain", repo, { state: "pr-open", startedAt: 1, pr: 2, problems: { ci: told } as never }),
+    ]),
+  )
+  const heads = (await view()).sessions.map((row: { problems: { ci: { head: string } } }) => row.problems.ci.head)
+  assert.deepEqual(heads, ["stuck-at", "stuck-at", "sent-at"])
+})
+
+test("기한이 지난 작업에는 기한이 지난 시각이나 그 뒤 글을 보내거나 새 커밋이 온 시각을, 되돌리는 작업에는 끝난 시각을 낸다", async () => {
+  const minute = 60_000
+  const nudge = { at: 900 * minute, result: "보냄" }
+  write(
+    JSON.stringify([
+      cloudRow("fine", repo, { state: "running", startedAt: 0, launchedAt: 0 }),
+      cloudRow("late", repo, { state: "overdue", startedAt: 0, launchedAt: 10 * minute }),
+      cloudRow("nudged", repo, { state: "overdue", startedAt: 1, launchedAt: 10 * minute, nudge }),
+      cloudRow("pushed", repo, { state: "overdue", startedAt: 1, launchedAt: 10 * minute, nudge, branchHead: { sha: "a", at: 950 * minute } }),
+      cloudRow("back", repo, { state: "ended", startedAt: 2, endedAt: 30 * minute, returning: true }),
+    ]),
+  )
+  const since = Object.fromEntries((await view()).sessions.map((row: { id: string; lateSince?: string }) => [row.id, row.lateSince]))
+  assert.equal(since.fine, undefined)
+  assert.ok(Date.parse(since.late as string) > 10 * minute, "시작한 시각이 아니라 기한이 지난 시각이다")
+  assert.ok(Date.parse(since.late as string) < nudge.at)
+  assert.equal(since.nudged, new Date(nudge.at).toISOString())
+  assert.equal(since.pushed, new Date(950 * minute).toISOString())
+  assert.equal(since.back, new Date(30 * minute).toISOString())
 })
 
 test("기록이 깨졌으면 빈 목록과 구별되게 이유를 낸다", async () => {

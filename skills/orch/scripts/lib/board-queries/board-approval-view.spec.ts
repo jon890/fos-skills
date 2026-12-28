@@ -58,6 +58,24 @@ test("보드 창이 기억한 승인 파일이 새 자리로 옮겨지면 경로
   assert.equal(lookups, 2)
 })
 
+test("보던 승인 파일이 없어졌는데 경로를 다시 묻지 못하면 승인이 없다고 하지 않고 이유를 내며, 다시 답하면 지운다", async () => {
+  let exists = true
+  let failed = false
+  const ask = async () => {
+    if (failed) throw new Error("상태 폴더를 읽지 못했다")
+    return "/repo/.orch/state/approvals.json"
+  }
+  const read = await boardApprovalReader("/repo", "/plugin", ask, { exists: async () => exists, read: async () => '{"entries":[]}' })
+  assert.deepEqual(await read(), { open: [] })
+  exists = false
+  failed = true
+  for (let i = 0; i < 3; i++) assert.deepEqual(await read(), { error: "상태 폴더를 읽지 못했다" })
+  failed = false
+  let last
+  for (let i = 0; i < 12; i++) last = await read()
+  assert.deepEqual(last, { open: [] })
+})
+
 test("승인 파일이 처음부터 없는 저장소에서는 읽을 때마다 경로를 묻지 않고 가끔만 다시 묻는다", async () => {
   let lookups = 0
   const read = await boardApprovalReader("/repo", "/plugin", async () => (lookups++, "/repo/.orch/state/approvals.json"), { exists: async () => false, read: async () => "" })

@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { nextCron, updateSchedules, visibleSchedules, scheduleLine, scheduleDetail, scheduleSoon, sortSchedules, cronText, promptTitle, whenText } from "../hooks/schedules.js"
+import { nextCron, updateSchedules, visibleSchedules, scheduleDays, scheduleParts, scheduleDetail, scheduleSoon, sortSchedules, cronText, leftText, promptParts, whenText } from "../hooks/schedules.js"
 
 let moduleIndex = 0
 
@@ -21,7 +21,7 @@ test("성공한 만들기와 지우기 결과만 예약 목록에 반영한다",
   const rows = updateSchedules([], create, answer, at)
   assert.equal(rows.length, 1)
   assert.equal(rows[0].next, at + 300000)
-  assert.equal(scheduleLine(rows[0], at), "오늘 10:05  ↻ CI 결과를 확인한다 · 5분마다")
+  assert.deepEqual(scheduleParts(rows[0], at), { time: "10:05", title: "CI 결과를 확인한다", detail: "", left: "5분 뒤", repeat: "5분마다" })
   assert.deepEqual(updateSchedules(rows, remove, { result: { id: "job-1" } }, at), [])
   assert.equal(updateSchedules(rows, remove, { isError: true, result: { id: "job-1" } }, at), rows)
 })
@@ -145,13 +145,99 @@ const row = (over = {}) => ({
   ...over,
 })
 
-test("줄은 다음 실행, 반복 표시, [...] 제목, 읽는 주기 순이고 본문 앞부분은 빠진다", () => {
-  assert.equal(scheduleLine(row(), at), "오늘 11:00  ↻ 회차 뒤 점검, 한국어로만 보고 · 매일 07:47, 19:47")
-  const once = row({ cron: "4 19 27 11 *", recurring: false, expires: null, next: new Date(2026, 10, 21, 19, 4).getTime(), prompt: "긴 첫 줄".repeat(20) })
-  assert.equal(scheduleLine(once, at), "내일 19:04  1회 " + promptTitle(once.prompt) + " · 한 번, 11/21 19:04")
-  assert.equal(promptTitle(once.prompt).length, 40)
-  assert.ok(promptTitle(once.prompt).endsWith("…"))
-  assert.equal(promptTitle("첫 줄\n[둘째 줄 제목]"), "첫 줄")
+test("예약 줄은 시각, 무슨 일인지 알리는 제목, 남은 시간, 주기, 덧붙인 한 문장을 낸다", () => {
+  assert.deepEqual(scheduleParts(row(), at), { time: "11:00", title: "회차 뒤 점검, 한국어로만 보고", detail: "방금 끝난 회차를 본다", left: "1시간 뒤", repeat: "매일 07:47, 19:47" })
+  // 하루 한 번이면 시각이 앞에 있어 매일만 쓰고, 한 번만 돌면 주기가 없다. 읽는 말이 없는 식은 그대로 보이지 않는다
+  assert.equal(scheduleParts(row({ cron: "3 9 * * *" }), at).repeat, "매일")
+  assert.equal(scheduleParts(row({ recurring: false }), at).repeat, "")
+  assert.equal(scheduleParts(row({ cron: "0 9 * * 1", schedule: "0 9 * * 1" }), at).repeat, "반복")
+})
+
+test("시각뿐인 머리말은 제목으로 쓰지 않고 그 뒤에서 일의 이름을 찾는다", () => {
+  const titles = {
+    "[알람 28일 19:04] 사용량 비교: 네 계정의 사용량을 본다. 빠르면 알린다.": ["사용량 비교", "네 계정의 사용량을 본다"],
+    "[예약 12/28 09:00] 배포 확인": ["배포 확인", ""],
+    "[내일 오전 9시] 배포 확인": ["배포 확인", ""],
+    "[알람 28일 19:04]\n배포 확인: 화면을 본다": ["배포 확인", "화면을 본다"],
+    "(예약) PR #12(폴더 이동)의 검증을 맡긴다. 먼저 새 커밋을 본다.": ["PR #12(폴더 이동)의 검증을 맡긴다", "먼저 새 커밋을 본다"],
+    "[아침 정리] 밤사이 머지된 PR 을 알린다.": ["아침 정리", "밤사이 머지된 PR 을 알린다"],
+    "첫 줄\n[둘째 줄 제목]": ["첫 줄", ""],
+    "[알람 12/28(월) 19:04] 사용량 비교: 값": ["사용량 비교", "값"],
+    "[매일 07:47, 19:47] 사용량 비교: 값": ["사용량 비교", "값"],
+    "[30분마다] PR 확인: 값": ["PR 확인", "값"],
+    "[2시간 뒤] PR 확인": ["PR 확인", ""],
+    "[2026. 12. 28. 오후 7시] PR 확인": ["PR 확인", ""],
+    "[매주 월, 수 09:00] PR 확인": ["PR 확인", ""],
+    "[오후 3시에] PR 확인": ["PR 확인", ""],
+    "[1시간 간격] PR 확인": ["PR 확인", ""],
+    "[12/28 19:04 1회] 확인": ["확인", ""],
+    "[월수금 9시부터 18시까지] PR 확인": ["PR 확인", ""],
+    "[매주 월요일과 수요일 9시] PR 확인": ["PR 확인", ""],
+    "[9시와 18시] PR 확인": ["PR 확인", ""],
+    "[9, 18시] PR 확인": ["PR 확인", ""],
+    "[09:00 1회만] PR 확인": ["PR 확인", ""],
+    "[30분에 한번] PR 확인": ["PR 확인", ""],
+    "[격주 월요일] PR 확인": ["PR 확인", ""],
+    "[매일 2번씩] PR 확인": ["PR 확인", ""],
+    "[예약 12/28(월)] PR 확인": ["PR 확인", ""],
+    // 요일 글자나 숫자로만 된 이름은 시각이 함께 있을 때만 시각으로 본다
+    "[수금 알림] PR 확인": ["수금 알림", "PR 확인"],
+    "[매월 수금] PR 확인": ["매월 수금", "PR 확인"],
+    "[1시간 뒤 수금] PR 확인": ["1시간 뒤 수금", "PR 확인"],
+    "[점심 예약] 식당을 잡는다": ["점심 예약", "식당을 잡는다"],
+    "[PR 12, 15일까지] 확인": ["PR 12, 15일까지", "확인"],
+    "[예약 714] PR 확인": ["예약 714", "PR 확인"],
+    "[에러 09:00] PR 확인": ["에러 09:00", "PR 확인"],
+    "[배포 뒤] PR 확인": ["배포 뒤", "PR 확인"],
+    "1. 사용량을 비교한다. 2. 보고한다": ["사용량을 비교한다", "보고한다"],
+    // 시각 말고 적은 것이 없으면 그 시각이라도 보인다
+    "[알람 28일 19:04]": ["알람 28일 19:04", ""],
+  }
+  for (const head of [
+    "매월 1, 15일",
+    "12월 28, 29일",
+    "매시간 15, 45분",
+    "15, 45분마다",
+    "1~5일",
+    "주 1회",
+    "월 1회",
+    "격일 9시",
+    "매년 1월 1일",
+    "다음 주 월요일",
+    "한 시간 뒤",
+    "두 시간마다",
+    "30초마다",
+    "9시에서 18시",
+    "매일 09:00/18:00",
+    "매주 월수금에",
+    "오늘 점심 12시",
+  ])
+    assert.equal(promptParts("[" + head + "] PR 확인").title, "PR 확인", head)
+  for (const [prompt, [title, detail]] of Object.entries(titles)) assert.deepEqual(promptParts(prompt), { title, detail }, prompt)
+  const long = promptParts("긴 첫 줄".repeat(40)).title
+  assert.equal(long.length, 80)
+  assert.ok(long.endsWith("…"))
+})
+
+test("남은 시간은 열 시간 안이면 분까지, 하루를 넘으면 날로 쓴다", () => {
+  const minute = 60_000
+  assert.deepEqual(
+    [0, 59, 60, 130, 10 * 60 + 5, 47 * 60].map((m) => leftText(m * minute)),
+    ["1분 뒤", "59분 뒤", "1시간 뒤", "2시간 10분 뒤", "10시간 뒤", "1일 뒤"],
+  )
+})
+
+test("예약은 다음 실행 날짜마다 묶고, 오늘과 내일은 날짜 앞에 말로 적는다", () => {
+  const on = (id: string, date: number, hour: number) => row({ id, next: new Date(2026, 10, date, hour, 0).getTime() })
+  const days = scheduleDays([on("a", 20, 11), on("b", 20, 19), on("c", 21, 9), on("d", 23, 9)], at)
+  assert.deepEqual(
+    days.map((day: { name: string; rows: { id: string }[] }) => [day.name, day.rows.map(({ id }) => id).join()]),
+    [
+      ["오늘 11/20 (금)", "a,b"],
+      ["내일 11/21 (토)", "c"],
+      ["11/23 (월)", "d"],
+    ],
+  )
 })
 
 test("다음 실행은 오늘, 내일, 그 뒤는 날짜로 쓴다", () => {
@@ -201,8 +287,8 @@ test("반복 예약의 만료는 도구가 준 수명을 따르고, 0 이면 만
 })
 
 test("프롬프트가 빈 대괄호로 시작하면 첫 줄을 제목으로 쓴다", () => {
-  assert.equal(promptTitle("[ ] 배포 확인"), "[ ] 배포 확인")
-  assert.equal(promptTitle("[야간 점검] 본문"), "야간 점검")
+  assert.equal(promptParts("[ ] 배포 확인").title, "[ ] 배포 확인")
+  assert.equal(promptParts("[야간 점검] 본문").title, "야간 점검")
 })
 
 test("반복 예약은 수명이 지난 뒤 마지막으로 한 번 돌 때까지 보이고, 그 실행이 지나면 사라진다", () => {
