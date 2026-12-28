@@ -643,6 +643,20 @@ test("맥의 Codex 한도로 실행 담당을 바꾼 지시서는 Codex 클라�
   )
 })
 
+test("맥의 Codex 한도가 소진돼도 Codex 전용 지시서는 담당을 바꾸지 않고 Codex 클라우드를 기다린다", async () => {
+  codexCloudOpen(100)
+  mark("cloud: only", "worker: { agent: codex, model: gpt-6.2-sol, effort: low, row: small-fix, reason: 작은 변경, outside: 테스트용 모델 }")
+  env.ORCH_CAPACITY_FORCE = "memory"
+  const done = await start()
+  assert.equal(done.code, 0, both(done))
+  assert.deepEqual(
+    waits().map((row) => [row.cloudOnly, row.cloud?.provider, row.cloudReturned]),
+    [[true, "codex", undefined]],
+    both(done),
+  )
+  assert.equal(macStarts(), 0)
+})
+
 test("맥에 여유가 있어도 Codex 설정을 켠 작은 고침은 원래 제공자와 함께 클라우드 대기열에 들어간다", async () => {
   codexCloudOpen(10)
   const done = await start()
