@@ -127,9 +127,16 @@ export function whenText(at, now) {
   return (days === 0 ? "오늘 " : days === 1 ? "내일 " : pad(date.getMonth() + 1) + "/" + pad(date.getDate()) + " ") + clock(date)
 }
 
-// 시각과 날짜만 적은 머리말인가. 「알람 28일 19:04」, 「예약 12/28 09:00」, 「내일 오전 9시」 는 무슨 일인지 말하지 않아 제목으로 쓰지 않는다
-const TIME_WORDS = /예약|알람|알림|오늘|내일|모레|매일|매주|평일|오전|오후|[월화수목금토일]요일|\d+(?:년|월|일|시간?|분)|\d{4}-\d\d-\d\d|\d{1,2}\/\d{1,2}|\d{1,2}:\d\d|KST/g
-const timeOnly = (text) => text.replace(TIME_WORDS, "").trim() === ""
+// 시각과 날짜만 적은 머리말인가. 「알람 12/28(월) 19:04」, 「매일 07:47, 19:47」, 「30분마다」 는 무슨 일인지 말하지 않아 제목으로 쓰지 않는다
+const TIME_WORDS =
+  /예약|알람|알림|오늘|내일|모레|매일|매주|매월|매시간|매시|평일|주말|오전|오후|새벽|아침|점심|저녁|밤|정오|자정|정각|마다|뒤|후|[월화수목금토일]요일|\([월화수목금토일]\)|\d+(?:년|월|일|시간?|분|주)|\d{4}[-.] ?\d{1,2}[-.] ?\d{1,2}|\d{1,2}(?:\/|\. ?)\d{1,2}|\d{1,2}:\d\d|KST/g
+
+const timeOnly = (text) => {
+  const rest = text.replace(TIME_WORDS, "")
+  return rest !== text && /^[\s,.·~-]*$/.test(rest)
+}
+
+const unnumbered = (text) => text.replace(/^(?:\d+[.)]\s+)+/, "") // 「1. 비교한다」 의 번호는 일의 이름이 아니다
 const TITLE_MAX = 80 // 문장 하나가 길어도 줄이 창을 차지하지 않게 한다. 전문은 펼친 자리에 있다
 const COLON_MAX = 30 // 「사용량 비교: …」 처럼 앞의 짧은 이름만 제목으로 본다
 
@@ -142,7 +149,7 @@ export function promptParts(prompt) {
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter(Boolean)
-  let text = lines[0] || ""
+  let text = unnumbered(lines[0] || "")
   const head = /^\[([^\]]*[^\]\s][^\]]*)\]\s*/.exec(text) || /^\(([^)]*[^)\s][^)]*)\)\s*/.exec(text)
   const name = head ? head[1].trim() : ""
   let title = ""
@@ -152,12 +159,14 @@ export function promptParts(prompt) {
     text = text.slice(head[0].length)
   }
   if (!title) {
+    text = unnumbered(text)
     const colon = text.slice(0, COLON_MAX).indexOf(": ")
     const stop = text.indexOf(". ")
     const end = colon > 0 ? colon : stop > 0 ? stop : text.length
     title = text.slice(0, end).replace(/\.$/, "")
     text = text.slice(end + 2)
   }
+  text = unnumbered(text)
   const stop = text.indexOf(". ")
   return { title: cut(title, TITLE_MAX), detail: (stop > 0 ? text.slice(0, stop) : text).replace(/\.$/, "").trim() }
 }
