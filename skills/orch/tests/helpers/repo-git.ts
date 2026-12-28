@@ -55,6 +55,7 @@ export function linkedWorktree(main: string, dir: string): void {
   mkdirSync(gitDir, { recursive: true })
   mkdirSync(dir, { recursive: true })
   writeFileSync(join(dir, ".git"), `gitdir: ${gitDir}\n`)
+  writeFileSync(join(gitDir, "gitdir"), `${join(dir, ".git")}\n`)
 }
 
 export function repoGit(refuse: Runner) {

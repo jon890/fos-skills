@@ -1,6 +1,7 @@
 // 큐 실행 상태와 제어 오류. 단계 사이에서 같은 정의를 쓴다.
 
 import type { StateFile } from "../../lib/fs.ts"
+import type { GhRateLimit } from "../../lib/github/gh.ts"
 import type { RequiredRule } from "../../core/config-keys.ts"
 import type { GateWait } from "./gate-waits.schema.ts"
 import type { DeclinedBotDecision, LocalAllowance, Reason } from "../../core/merge-readiness.ts"
@@ -95,13 +96,22 @@ export class Deferred extends Error {
 // 앞지르기 시도에서 PR 이 아직 준비되지 않았다(체크가 돌거나 최신화가 필요하거나 미룬 PR 과 겹친다). 그 PR 은 제 차례에 다시 본다
 export class NotReady extends Error {}
 
+// 체크는 통과했고 seconds 초가 지나야 풀린다. 넘겨받은 PR 은 결과를 적지 않고 그때 다시 본다(select.ts 의 overtakeJoins)
+export class NotSettled extends NotReady {
+  seconds: number
+  constructor(message: string, seconds: number) {
+    super(message)
+    this.seconds = seconds
+  }
+}
+
 export type Mode = "normal" | "defer" | "quick"
 export type Attempt =
   | { kind: "merged" }
   | { kind: "held"; reason: string; retryable?: boolean }
   | { kind: "config"; error: ConfigError }
   | { kind: "deferred"; deferred: Deferred }
-  | { kind: "not-ready"; reason: string }
+  | { kind: "not-ready"; reason: string; retryIn?: number }
 
 export type Options = {
   declinedBot: (DeclinedBotDecision & { pr: string })[]
@@ -272,6 +282,8 @@ export class StepState {
   limitLook = false
   // 이 큐가 REST 로 읽을 저장소(steps/rest.ts). 정하지 못하면 null 이고 GraphQL 로 읽는다
   restRepo: { host: string; slug: string } | null | undefined = undefined
+  // 이 큐의 REST 조회가 다른 서비스의 몫을 남기려고 쉰 까닭(steps/rest.ts). 대신 부른 GraphQL 도 답을 주지 못하면 pr.ts 의 field 와 checkRollup 이 던진다
+  restHeld: GhRateLimit | undefined = undefined
   // PR 번호에서 REST 의 체크를 체크 롤업(GraphQL)과 맞춰 본 결과(steps/rest.ts 의 confirmed)
   restProof = new Map<string, RestProof>()
   // 첫 체크 대기에서 앞지를 PR 이 있는지 이미 본 차례 PR. 한 번만 본다(steps/checks.ts 의 deferFirstWait)
@@ -295,6 +307,11 @@ export class StepState {
   joinDir = ""
   // 이번 실행에서 결과를 적은 넘김(steps/join.ts 의 seenKey). 같은 넘김을 두 번 보지 않는다
   joinSeen = new Set<string>()
+  // 시간이 지나야 풀리는 넘김을 다시 볼 단조 시각(performance.now 의 ms). 열쇠는 joinSeen 과 같다
+  joinLater = new Map<string, number>()
+  // 앞지르기에서 체크가 끝난 뒤 SETTLED_SEC 를 채우기를 본 PR. 열쇠는 PR 번호와 HEAD 다.
+  // latest 는 마지막 체크가 끝난 시각(GitHub 가 적은 ms), until 은 다 채우는 단조 시각(performance.now 의 ms)이다
+  settleWait = new Map<string, { latest: number; until: number }>()
   // 넘긴 PR 을 앞지르는 동안 상주 루프가 판정한 HEAD. 지금 HEAD 가 다르면 머지하지 않는다
   expectHead: string | null = null
   // 앞지르는 넘긴 PR 이 직접 건 큐의 것이다. 여기서 머지하지 못해도 그 큐가 제 차례에 다시 판정한다(steps/gate.ts 의 judgedAgain)
@@ -335,6 +352,8 @@ export type StepContext = {
   slept?: (seconds: number) => void
   // API 한도를 기다린 뒤에 부른다(steps/limit.ts). 길게는 한 시간이라 그 전에 읽은 값은 낡았을 수 있다
   limited?: () => void
+  // 한도가 풀린 뒤 더 기다릴 시간(ms). 테스트가 준다. 없으면 steps/runtime.ts 의 resumeDelay 가 정한다
+  resumeSpread?: () => number
   recordWait?: () => (() => void) | undefined
   checkProgress?: string
   // 마지막으로 알린 한도 늦추기 배수(steps/runtime.ts 의 slowedPoll). 바뀔 때만 GH-SLOWDOWN 줄을 낸다

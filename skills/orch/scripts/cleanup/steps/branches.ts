@@ -6,6 +6,7 @@ import { branchTip, deleteRemote, longLivedReason, merged, openHeadReason, openH
 import type { RemotePlan } from "./prs.ts"
 import { BY_PR, git, lines } from "./shared.ts"
 import { allLaunches } from "../../lib/launch/launched.ts"
+import { folderDoubt } from "../../lib/folder-place.ts"
 
 // 브랜치를 지우고 결과를 낸다. 남겼으면 false 다. git 이 거절한 것은 `git branch -D` 를 쓸 때처럼 실패 줄로 낸다
 function dropBranch(repo: string, branch: string, checked: string, why: string, log: Log): boolean {
@@ -85,6 +86,11 @@ function sweepBranches(repo: string, args: Args, checkedOut: Set<string>, worker
 }
 
 export async function cleanupBranches(ctx: StepContext, state: StepState): Promise<StepResult> {
+  const unsure = folderDoubt(ctx.repo)
+  if (unsure) {
+    ctx.log(`브랜치 정리 건너뜀: ${unsure}`)
+    return {}
+  }
   const workerBranches = new Set([...state.workerBranches, ...allLaunches(ctx.repo).flatMap((launch) => (launch.branch ? [launch.branch] : []))])
   sweepBranches(ctx.repo, ctx.args, state.remaining, workerBranches, ctx.log)
   return {}

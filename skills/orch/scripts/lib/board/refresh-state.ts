@@ -11,11 +11,12 @@ import { readRecords, recordedAtOf, type Peer } from "../distribution/handoff-re
 import { deliverNotice } from "../coordinator/run-notice.ts"
 import { parseState, type State, type Finding } from "./refresh-state.schema.ts"
 import { HOUR } from "../github/refresh-budget.ts"
+import { keyPath } from "../folder-paths.ts"
 
 export const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex")
 
 export function refreshStore(board: string, repo: string, base = machineDir()) {
-  const shared = join(base, "board-refresh", hash(realpathSync(board)))
+  const shared = join(base, "board-refresh", hash(keyPath(realpathSync(board))))
   const dir = join(shared, hash(realpathSync(repo)))
   const lock = join(shared, "round.lock")
   const file = join(dir, "state.json")
@@ -92,23 +93,28 @@ export function unread(old: Finding[], next: Finding[], linked: (key: string) =>
   })
 }
 
+// 이 후보의 알림이 받을 쪽에 도착했는가. 받을 쪽이 없거나 도착을 모르면 거짓이다
+export function announced(state: State, c: Finding, run: string | null): boolean {
+  const to = receiver(c, run)
+  return !!to && state.delivery[deliveryKey(to, c)]?.status === "sent"
+}
+
+// again 을 주면 도착을 모르는 닫기 대상의 알림을 다시 보낸다. 닫기는 되돌리기 전까지 일이 사라지므로 중복 알림보다 빠진 알림을 막는다.
 // kept 는 근거를 다시 읽지 못해 남긴 후보다. 목록에만 두고 새로 알리지 않는다
-export function publish(state: State, candidates: Finding[], run: string | null, save: () => void, send = deliverNotice, peers = new Map<string, Peer>(), kept: Finding[] = []) {
+export function publish(state: State, candidates: Finding[], run: string | null, save: () => void, send = deliverNotice, peers = new Map<string, Peer>(), kept: Finding[] = [], again = false) {
   state.candidates = [...candidates, ...kept]
   const groups = new Map<string, Finding[]>()
   for (const c of candidates) {
     const to = receiver(c, run)
     if (to) groups.set(to, [...(groups.get(to) ?? []), c])
   }
-  if (!groups.size) {
-    save()
-    return
-  }
+  if (!groups.size) save()
   for (const [to, rows] of groups) {
     const fresh = new Map(rows.map((c) => [deliveryKey(to, c), c]))
-    for (const key of fresh.keys()) {
+    for (const [key, c] of fresh) {
       const old = state.delivery[key]
-      if (old && old.status !== "failed") fresh.delete(key)
+      const resend = old?.status === "failed" || (again && c.closable && old?.status === "unknown")
+      if (old && !resend) fresh.delete(key)
       else state.delivery[key] = { status: "unknown" }
     }
     save()
@@ -129,7 +135,7 @@ export function publish(state: State, candidates: Finding[], run: string | null,
             [...fresh.values()].map((c) => c.key + " 완료 근거를 다음 보드 새로 고침에서 확인한다.").join("\n"),
           ]),
         )
-      : send("BOARD-REFRESH", to, "새 보드 후보 " + fresh.size + "건. orch board refresh --show 로 근거를 확인한다. 사용자에게 바로 묻지 않는다.")
+      : send(to, "BOARD-REFRESH", "새 보드 후보 " + fresh.size + "건. orch board refresh --show 로 근거를 확인한다. 사용자에게 바로 묻지 않는다.")
     for (const key of fresh.keys()) state.delivery[key] = sent.ok ? { status: "sent", receipt: sent.id } : { status: sent.unconfirmed ? "unknown" : "failed" }
     save()
   }

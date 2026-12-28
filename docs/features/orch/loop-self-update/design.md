@@ -33,6 +33,7 @@
 | --- | --- |
 | [lib/bundle.ts](../../../../skills/orch/scripts/lib/bundle.ts) | 지금 설치본이 자기 번들과 다른지, 번들의 버전이 무엇인지. 루프가 같은 판정을 따로 만들지 않는다(스펙 DECISION6) |
 | [loop/self-update.ts](../../../../skills/orch/scripts/loop/self-update.ts) | 옛 루프 쪽의 일. 다시 뜰지 정하고, 넘기고, 알린다 |
+| [core/loop-next-step.ts](../../../../skills/orch/scripts/core/loop-next-step.ts) | 정한 답을 언제 실행할지. 틱 결과를 저장하고 느린 틱이 끝난 뒤에 넘긴다 |
 | [loop/lifecycle.ts](../../../../skills/orch/scripts/loop/lifecycle.ts) | 틱 사이에 위 모듈을 부르는 것, 새 루프 쪽의 넘겨받기, 틱 실패의 원인 줄 |
 | [notice-digest.ts](../../../../skills/orch/scripts/lib/coordinator/notice-digest.ts) | 바로 보낼 알림과 모아 보낼 알림, 연속 실패의 횟수 |
 
@@ -99,6 +100,8 @@ sequenceDiagram
 ```
 
 **옛 루프**는 도는 틱이 없을 때 시작한다. 느린 틱이 돌고 있으면 끝나기를 기다린다.
+
+기다리는 사이 종료 신호를 받았으면 넘기지 않고 그 신호의 종료 코드로 끝난다. 마지막 Run 이 빠졌어도 넘기지 않고, 다음 틱 전에 평소처럼 `LOOP-EMPTY` 로 끝난다.
 
 1. 생존 타이머를 멈추고 `alive_at` 을 한 번 쓴다. 타이머가 남으면 새 루프가 쓴 `loop.json` 을 옛 pid 로 덮는다.
 2. 새 설치본의 진입점을 옛 루프와 같은 인자로 띄운다. 명의와 옛 pid 는 환경 값으로 넘긴다. 새 루프가 명의를 다시 조회하지 않아 시작이 늦어지지 않는다. 새 루프의 오류 출력은 `handover.err` 파일로 받는다.

@@ -68,6 +68,7 @@
 //
 // 옵션
 //   --concurrency N   node --test 의 동시 파일 수 (기본 CPU 수, 최대 8)
+//                     CI 밖에서 CPU 하나당 1분 평균 부하가 1 이상이면 기본 동시 수를 최대 2로 낮춘다
 //   --timeout SEC     node 테스트 하나의 제한(--test-timeout), node 단계의 무진행 감시, tsc 의 제한 (기본 600). 넘으면 그 프로세스 그룹을 통째로 끝내고 실패로 센다.
 //                     node 단계는 파일 완료 보고가 SEC 초 동안 없을 때 끊고, 보고가 없는 파일을 모두 시간 초과로 센다
 //   --tsc-only        tsc 만 돈다. 파일 인자와 함께 줄 수 없다(2)
@@ -119,7 +120,7 @@ import { spawnSync } from "./lib/spawn.ts"
 import { ciFailureLog, logArtifact } from "./test-runner/ci-failure-log.ts"
 import { loadShardTimes, splitByTime, staleNotice, type Times } from "./test-runner/shard-times.ts"
 import { headline, needsHeavy, selectInRepo, TEST_FILE, type Selection } from "./test-runner/test-select.ts"
-import { workFolderName } from "../skills/orch/scripts/lib/work-folder.ts"
+import { boardPathIn } from "../modules/work-board/path.ts"
 
 // tsc 단계의 버전. 범위(@24)로 두면 로컬 캐시와 CI 가 어긋난다. 올릴 때는 이 두 값만 고친다.
 export const TYPESCRIPT = "typescript@5.9.3"
@@ -141,6 +142,7 @@ const running = new Set<ChildProcess>()
 export type Shard = { index: number; count: number }
 type Options = {
   concurrency: number
+  concurrencyGiven?: boolean
   timeout: number
   out?: string
   maxWait: number
@@ -192,8 +194,10 @@ export function parseArgs(argv: string[], parallelism = availableParallelism()):
   }
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
-    if (arg === "--concurrency") opts.concurrency = positive(value(++i, arg), arg)
-    else if (arg === "--timeout") opts.timeout = positive(value(++i, arg), arg)
+    if (arg === "--concurrency") {
+      opts.concurrency = positive(value(++i, arg), arg)
+      opts.concurrencyGiven = true
+    } else if (arg === "--timeout") opts.timeout = positive(value(++i, arg), arg)
     else if (arg === "--max-wait") opts.maxWait = positive(value(++i, arg), arg)
     else if (arg === "--out") opts.out = value(++i, arg)
     else if (arg === "--wait") opts.wait = value(++i, arg)
@@ -609,7 +613,7 @@ function printStaleNotice(cwd: string, files: string[]) {
   if (notice) console.log(notice)
 }
 
-async function run(opts: Options, cwd: string, launch: typeof spawn, preset?: Targets): Promise<number> {
+async function run(opts: Options, cwd: string, launch: typeof spawn, loadPerCpu: number, preset?: Targets): Promise<number> {
   const started = Date.now()
   let targets: Targets
   if (preset) targets = preset
@@ -636,13 +640,18 @@ async function run(opts: Options, cwd: string, launch: typeof spawn, preset?: Ta
     console.error(`돌릴 테스트 파일이 없다: ${opts.patterns.length ? opts.patterns.join(" ") : "*.spec.ts"}`)
     return 2
   }
+  let concurrency = opts.concurrency
+  if (targets.node.length && !opts.concurrencyGiven && !process.env.CI && loadPerCpu >= CHANGED_LOAD_PER_CPU && concurrency > 2) {
+    concurrency = 2
+    console.log("맥 부하가 높아 동시 2개로 돈다. 바꾸려면 --concurrency 를 준다")
+  }
   const out = opts.out ? resolve(opts.out) : mkdtempSync(join(tmpdir(), "run-tests-"))
   mkdirSync(out, { recursive: true })
   const summary = join(out, SUMMARY)
   writeFileSync(summary, "")
   writeFileSync(join(out, PID_FILE), String(process.pid))
   console.log(
-    `결과 폴더: ${out} (node 파일 ${targets.node.length}개${targets.tsc ? ", tsc" : ""}${targets.plugin ? ", plugin test" : ""}, 동시 ${opts.concurrency}개${opts.shard ? `, shard ${opts.shard.index}/${opts.shard.count}` : ""})`,
+    `결과 폴더: ${out} (node 파일 ${targets.node.length}개${targets.tsc ? ", tsc" : ""}${targets.plugin ? ", plugin test" : ""}, 동시 ${concurrency}개${opts.shard ? `, shard ${opts.shard.index}/${opts.shard.count}` : ""})`,
   )
 
   const stop = () => {
@@ -665,13 +674,13 @@ async function run(opts: Options, cwd: string, launch: typeof spawn, preset?: Ta
   }
   const machine = opts.record ? probeMachine(cwd) : null
   const r: Runner = { launch, cwd, out, timeout: opts.timeout, running, record }
-  const homeBoard = join(homedir(), workFolderName(), "board.json")
+  const homeBoard = boardPathIn(homedir())
   const before = boardSnapshot(homeBoard)
   // 테스트의 자식 프로세스도 같은 임시 홈을 상속한다.
   const testHome = targets.node.length ? mkdtempSync(join(tmpdir(), "run-tests-home-")) : undefined
   try {
     const [processNote] = await Promise.all([
-      testHome ? nodePhase(r, targets.node, opts.concurrency, testHome, opts.failOnProcess) : undefined,
+      testHome ? nodePhase(r, targets.node, concurrency, testHome, opts.failOnProcess) : undefined,
       targets.tsc ? tscPhase(r) : undefined,
       targets.plugin ? pluginPhase(r) : undefined,
     ])
@@ -975,7 +984,7 @@ function wrapHeavy(argv: string[], targets: Targets, local: boolean, launch: typ
   })
 }
 
-async function runChanged(argv: string[], opts: Options, cwd: string, launch: typeof spawn): Promise<number> {
+async function runChanged(argv: string[], opts: Options, cwd: string, launch: typeof spawn, loadPerCpu: number): Promise<number> {
   const all = discover(cwd)
   if (!all) {
     console.error(`git 저장소가 아니다: ${cwd}. --changed 는 git 으로 바뀐 파일을 찾는다`)
@@ -988,7 +997,7 @@ async function runChanged(argv: string[], opts: Options, cwd: string, launch: ty
     console.error(`골라 돌리기: 바뀐 파일을 구하지 못했다(${(error as Error).message}). git fetch origin 으로 기준을 받거나 --base 로 기준을 준다`)
     return 2
   }
-  const action = changedAction(selection, opts, process.env, loadavg()[0] / availableParallelism())
+  const action = changedAction(selection, opts, process.env, loadPerCpu)
   for (const line of action.lines) console.log(line)
   if (action.kind === "list") return 0
   // 대기열로 다시 띄운 실행은 파일 인자를 받아 알리지 않는다. 여기서 한 번만 낸다
@@ -999,13 +1008,16 @@ async function runChanged(argv: string[], opts: Options, cwd: string, launch: ty
     return 0
   }
   if (action.kind === "wrap") return wrapHeavy(argv, action.targets, Boolean(action.local), launch)
-  return run(action.kind === "staged" ? { ...opts, concurrency: 1 } : opts, cwd, launch, action.targets)
+  return run(action.kind === "staged" && !opts.concurrencyGiven ? { ...opts, concurrency: 1 } : opts, cwd, launch, loadPerCpu, action.targets)
 }
 
-export async function main(argv: string[], { cwd = process.cwd(), launch = spawn, isAlive = alive } = {}): Promise<number> {
+export async function main(
+  argv: string[],
+  { cwd = process.cwd(), launch = spawn, isAlive = alive, parallelism = availableParallelism(), loadPerCpu = loadavg()[0] / parallelism } = {},
+): Promise<number> {
   let opts: Options
   try {
-    opts = parseArgs(argv)
+    opts = parseArgs(argv, parallelism)
   } catch (error) {
     console.error((error as Error).message)
     return 2
@@ -1024,9 +1036,9 @@ export async function main(argv: string[], { cwd = process.cwd(), launch = spawn
     return 1
   }
   if (opts.background) return background(argv, opts, cwd, launch)
-  if (opts.changed) return runChanged(argv, opts, cwd, launch)
+  if (opts.changed) return runChanged(argv, opts, cwd, launch, loadPerCpu)
   opts.record = shouldRecord(opts, cwd, process.env)
-  return run(opts, cwd, launch)
+  return run(opts, cwd, launch, loadPerCpu)
 }
 
 if (isMain(import.meta.url, import.meta.main)) {

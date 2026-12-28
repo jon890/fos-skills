@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, test } from "node:test"
 import { withGitTop } from "../../../../modules/work-board/path.ts"
 import { check as checkReport } from "../../../report/scripts/check-report.ts"
 import { inProcess } from "../../tests/helpers/in-process.ts"
+import { moveFolder, moveFolderBack } from "../../tests/helpers/moved-folder.ts"
 import { repoGit, repoTop } from "../../tests/helpers/repo-git.ts"
 import { withRun, type Runner } from "../lib/proc.ts"
 import { parseBrief } from "../lib/records/night-brief.schema.ts"
@@ -458,6 +459,22 @@ describe("핵심을 넣어 다시 그리기", () => {
     await brief({ lead: "앞 결론이다." }, ["--report", first])
     assert.ok(read(first).includes("앞 결론이다.") && read(first).includes("앞 결정"))
     assert.ok(read(second).includes("뒤 결론이다.") && !read(second).includes("앞 결론이다."))
+  })
+
+  test("보고한 뒤 작업 폴더를 옮기거나 되돌려도 --report 없이 그 보고서를 다시 그린다", async () => {
+    writeRecord("2026-12-11", { decided: ["22:00 결정"] })
+    const [report] = reportsOf(runMorning([]))
+    for (const [move, name, lead] of [
+      [moveFolder, ".foreman", "옮긴 뒤 결론이다."],
+      [moveFolderBack, ".orch", "되돌린 뒤 결론이다."],
+    ] as const) {
+      move(repo)
+      const r = await brief({ lead })
+      assert.equal(r.code, 0, r.stdout)
+      const now = report.replace("/.orch/", `/${name}/`)
+      assert.match(r.stdout, new RegExp(`^NIGHT-BRIEF .*/\\${name}/`, "m"))
+      assert.ok(read(now).includes(lead))
+    }
   })
 
   test("HTML 을 만들지 못해 마크다운으로 보고한 뒤에도 핵심을 넣어 HTML 을 만든다", async () => {

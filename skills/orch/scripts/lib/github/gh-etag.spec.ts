@@ -5,7 +5,8 @@ import { basename, join } from "node:path"
 import { test } from "node:test"
 import { tempDir } from "../../../../../modules/testkit/temp.ts"
 import { ghRestWorld, restPull } from "../../../tests/helpers/gh-rest-world.ts"
-import { conditionalPath, ETAG_KEEP_MS, ETAG_MAX_BYTES, ETAG_MAX_ENTRIES, ETAG_MAX_TOTAL_BYTES, etagKey, readEtag, splitHeaders, writeEtag } from "./gh-etag.ts"
+import { conditionalList, conditionalPath, ETAG_KEEP_MS, ETAG_MAX_BYTES, ETAG_MAX_ENTRIES, ETAG_MAX_TOTAL_BYTES, etagKey, readEtag, splitHeaders, writeEtag } from "./gh-etag.ts"
+import { withRun } from "../proc.ts"
 import { gh } from "./gh.ts"
 import { github } from "./port.ts"
 
@@ -251,4 +252,79 @@ test("큰 기록이 쌓이면 모두 더한 크기의 상한까지만 남기고 
 test("머리말을 뗀 본문은 빈 줄이 든 글도 그대로다", () => {
   assert.deepEqual(splitHeaders('HTTP/2.0 200 OK\nEtag: "x"\r\n\r\n{"body":1}\n\n끝'), { head: 'HTTP/2.0 200 OK\nEtag: "x"', body: '{"body":1}\n\n끝' })
   assert.deepEqual(splitHeaders("{}\n\n"), { head: "", body: "{}\n\n" })
+})
+
+const COMMIT_PULLS = "repos/o/r/commits/abc/pulls?per_page=100"
+const listCall = ["api", "--hostname", "github.com", COMMIT_PULLS, "--paginate", "--slurp"]
+
+test("한 쪽에 다 드는 이어 읽기는 첫 쪽만 조건부로 묻고, 바뀌지 않았으면 REST 한도를 쓰지 않는다", (t) => {
+  const world = ghRestWorld(t)
+  const read = () => world.run(() => github().repos.rest("github.com", COMMIT_PULLS, { cwd: world.repo, cache: false }, true))
+  world.rest.set(COMMIT_PULLS, [{ number: 1 }])
+  assert.deepEqual([read(), read()], Array(2).fill({ ok: true, value: [[{ number: 1 }]] }), "쪽마다 읽은 배열이라는 꼴은 그대로다")
+  assert.deepEqual([world.count("rest"), world.count("notModified")], [1, 1])
+  world.rest.set(COMMIT_PULLS, [{ number: 1 }, { number: 2 }])
+  assert.deepEqual(read(), { ok: true, value: [[{ number: 1 }, { number: 2 }]] })
+})
+
+test("다음 쪽이 있는 목록은 적지 않고 끝까지 이어 읽는다", (t) => {
+  const world = ghRestWorld(t)
+  const whole = JSON.stringify([[{ number: 1 }], [{ number: 2 }]])
+  const asked: string[][] = []
+  const seen = withRun(
+    (argv) => {
+      if (argv[0] !== "gh") return { code: 128, stdout: "", stderr: "", timedOut: false }
+      asked.push(argv.slice(1))
+      const first = argv.includes("-i")
+      return { code: 0, stdout: first ? `HTTP/2.0 200 OK\r\nEtag: "x"\r\nLink: <https://api.github.com/x?page=2>; rel="next"\r\n\r\n[{"number":1}]` : whole, stderr: "", timedOut: false }
+    },
+    () => gh(listCall, { cwd: world.repo, cache: false }),
+  )
+  assert.equal(seen.stdout, whole)
+  assert.deepEqual(asked, [["api", "--hostname", "github.com", COMMIT_PULLS, "-i"], listCall])
+  assert.deepEqual(files(world), [])
+})
+
+test("조건부로 물은 목록이 실패하면 머리말 없이 원래 실패를 준다", (t) => {
+  const world = ghRestWorld(t)
+  world.restFailure = { code: 1, stdout: 'HTTP/2.0 422 Unprocessable Entity\r\n\r\n{"message":"No commit found"}', stderr: "gh: No commit found (HTTP 422)\n", timedOut: false }
+  const done = fresh(world, listCall)
+  assert.deepEqual([done.code, done.stdout, done.stderr], [1, '{"message":"No commit found"}', "gh: No commit found (HTTP 422)\n"])
+  assert.equal(world.calls.length, 1)
+})
+
+test("이어 읽기 가운데 커밋이 속한 PR 만 첫 쪽을 조건부로 묻고, PR 의 커밋과 파일은 전처럼 읽는다", () => {
+  const list = (path: string, ...rest: string[]) => conditionalList(["api", "--hostname", "h", path, ...rest])
+  assert.equal(list(COMMIT_PULLS, "--paginate", "--slurp"), COMMIT_PULLS)
+  for (const one of ["pulls/7/commits", "pulls/7/files"]) assert.equal(list(`repos/o/r/${one}?per_page=100`, "--paginate", "--slurp"), null)
+  assert.equal(list("repos/o/r/commits/abc/check-runs?per_page=100", "--paginate", "--slurp"), null, "배열이 아니다")
+  assert.equal(list(COMMIT_PULLS, "--paginate", "--jq", ".[]"), null)
+  assert.equal(list("repos/o/r/commits/abc/pulls", "--paginate", "--slurp"), null)
+})
+
+test("첫 쪽이 100개로 가득 찬 목록은 적지 않아, 다음 쪽이 생긴 것을 놓치지 않는다", (t) => {
+  const world = ghRestWorld(t)
+  const rows = (n: number) => Array.from({ length: n }, (_, i) => ({ number: i }))
+  for (const [n, kept] of [
+    [100, 0],
+    [99, 1],
+  ]) {
+    world.rest.set(COMMIT_PULLS, rows(n))
+    assert.deepEqual(JSON.parse(fresh(world, listCall).stdout), [rows(n)])
+    assert.equal(files(world).length, kept, `${n}개`)
+  }
+})
+
+test("회사용 서버의 이어 읽기는 첫 쪽을 따로 묻지 않고 원래 인자 그대로 부른다", (t) => {
+  const world = ghRestWorld(t)
+  const asked: string[][] = []
+  const call = ["api", "--hostname", "git.example.com", COMMIT_PULLS, "--paginate", "--slurp"]
+  withRun(
+    (argv) => {
+      if (argv[0] === "gh") asked.push(argv.slice(1))
+      return { code: 0, stdout: "[[]]", stderr: "", timedOut: false }
+    },
+    () => gh(call, { cwd: world.repo, cache: false }),
+  )
+  assert.deepEqual(asked, [call])
 })

@@ -30,6 +30,7 @@ import { prRowsOf, rowMerged, rowReady } from "../../../../../modules/work-board
 import { boardWorkerRows } from "../../core/board-workers.ts"
 import { followStageLine } from "../../core/feature-stages.ts"
 import { parseEvidence } from "../../core/evidence.ts"
+import { keyPath, livePath, unsettled } from "../folder-paths.ts"
 
 export type LiveSteps = { paths: Set<string>; dispatches: Set<string> }
 export type OpenStepPrs = Array<{ number: string; branch: string }>
@@ -206,11 +207,22 @@ function rowNotices(item: BoardItem): ReadyStep[] {
 const legacyFile = (repo: string) => stateFile(repo, "step-ready.json")
 export const readyFile = (): string => join(machineDir(), "step-ready.json")
 
+// 보드 하나의 기록을 찾는 키. 폴더 이름이 바뀌어도 같은 보드면 같다
 export function boardKey(board: string): string {
   try {
-    return realpathSync(board)
+    return keyPath(realpathSync(board))
   } catch {
-    return resolve(board)
+    return keyPath(resolve(board))
+  }
+}
+
+// 키가 가리키는 보드가 아직 있는지. 그 저장소의 폴더를 정하지 못하면 있는 것으로 보아 기록을 지우지 않는다.
+// 보드 잠금 안에서도 부르므로 이동이 끝나기를 기다리지 않는다
+export function boardKept(key: string): boolean {
+  try {
+    return unsettled(key) || existsSync(livePath(key))
+  } catch {
+    return true
   }
 }
 
@@ -232,7 +244,7 @@ function readStored(file: string): unknown {
 
 // 보드 파일이 없어진 기록은 쓰지 않는다. key 는 지금 쓰는 보드라 남긴다
 function writeStored(file: string, boards: Record<string, Notices>, released: Record<string, ReleasedStep[]>, key?: string): void {
-  const kept = <T>(all: Record<string, T>) => Object.entries(all).filter(([one]) => one === key || existsSync(one))
+  const kept = <T>(all: Record<string, T>) => Object.entries(all).filter(([one]) => one === key || boardKept(one))
   const records: StepReadyRecords = {
     boards: Object.fromEntries(kept(boards).map(([one, notices]) => [one, { notices }])),
     released: Object.fromEntries(kept(released).filter(([, rows]) => rows.length > 0)),

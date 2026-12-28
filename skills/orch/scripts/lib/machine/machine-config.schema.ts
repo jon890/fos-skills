@@ -6,7 +6,7 @@
 
 export const STORED = {
   path: "~/.config/orch/config.json",
-  summary: "이 맥 하나의 검사와 worker 상한, 사람 없는 인스턴스 여부, 클라우드 세션, 기능 분배를 정하는 머신 설정이다.",
+  summary: "이 맥 하나의 검사와 worker 상한, 사람 없는 인스턴스 여부, 클라우드 세션, 기능 분배, 출근 모드를 정하는 머신 설정이다.",
   cleanup: "사용자가 관리한다. `orch config unset --machine` 으로 키를 지운다.",
 }
 
@@ -81,15 +81,42 @@ export type Distribute = {
   wait_min?: number
 }
 
+// 출근 모드(`orch work on`)와 회사 저장소의 판정이 읽는다(lib/machine/work-mode.ts, lib/machine/work-repo.ts).
+// hosts 와 paths 가 모두 비어 있으면 회사 저장소를 알 수 없어 출근 모드를 켜도 달라지는 것이 없다
+export type Work = {
+  // 출근 모드가 저절로 꺼지는 시각. 이 컴퓨터의 시간대로 읽는 HH:MM, 기본 19:00
+  off_at?: string
+  // 출근한 동안 이 맥에서 새로 띄울 수 있는 개인 저장소 worker 의 수. 양의 안전한 정수, 기본 3. 회사 저장소는 capacity.worker_max 만 본다
+  personal_max?: number
+  // 회사 저장소의 git 원격 호스트. 원격 가운데 하나라도 이 호스트면 회사 저장소다. 대소문자를 가리지 않고 이름 전체를 견준다. 기본 없음.
+  // `orch config set work.hosts '["git.example.com"]' --json --machine` 으로 적는다
+  hosts?: string[]
+  // 회사 저장소를 두는 폴더. 주 checkout 이 이 폴더이거나 그 아래면 회사 저장소다. / 나 ~/ 로 시작한다. 기본 없음
+  paths?: string[]
+}
+
 export type MachineConfig = {
   capacity?: Capacity
   machine?: Machine
   cloud?: Cloud
   distribute?: Distribute
+  work?: Work
   limits?: {
     // Codex 주간 사용량(%)이 이 값 이상이면 이 컴퓨터의 orch 가 Codex 를 쓰지 않는다. 띄우기와 다시 띄우기는 다른 모델을 고르고,
     // 도는 Codex worker 는 상주 루프가 다른 제공자로 바꾸고, 쉬는 Codex worker 에게는 메시지를 보내지 않고, worker 의 `codex exec` 는 훅이 막는다.
     // 사용자가 직접 연 Codex 창은 막지 않는다. 0 이상 100 이하의 수. 없으면 제공자의 소진만 판단한다.
     codex_weekly?: number
+    // 이 컴퓨터의 자동 조회(상주 루프, 머지 큐가 기다리며 되풀이하는 확인, 보드의 자동 새로 고침)가 남겨 둘 github.com 의 REST 요청 수.
+    // 응답 헤더의 남은 수가 이보다 적은 한도 카운터로는 초기화 시각까지 자동 조회를 보내지 않는다. 사람이 부른 명령, 이미 시작한 머지와 쓰기는 보낸다.
+    // 양의 안전한 정수, 기본 없음. 없으면 남기지 않는다. GitHub 의 한도(개인 계정은 시간당 5,000)보다 작게 적는다. 읽는 곳은 lib/github/gh-counters.ts 다
+    github_rest_reserve?: number
+    // 위와 같고 GraphQL 의 점수다
+    github_graphql_reserve?: number
+  }
+  // 보드 새로 고침의 이슈 닫기(lib/board/issues.ts 의 autoClose)가 읽는다. 옛 버전은 이 절을 모르는 절로 거절할 수 있어, 이 컴퓨터의 모든 루프가 새 버전인 뒤에 적는다
+  issues?: {
+    // 저장소 설정에 issues.auto_close 가 없는 모든 저장소에서 쓰는 값. 기본 false.
+    // `orch config set issues.auto_close true --machine` 으로 적는다. 이 절이 틀리면 꺼진 것으로 본다
+    auto_close?: boolean
   }
 }

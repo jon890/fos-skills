@@ -15,6 +15,7 @@
 // 동기화가 먼저 할 것이 있는 항목(브랜치의 PR 잇기, 연결된 PR 의 머지, 일어난 사건, 지난 시각)은 대기 표시와 상태를 고치지 않고 후보로 낸다.
 // 그 일은 되돌리기 기록과 알림이 따로 있는 동기화의 것이고, 그 전의 상태는 곧 바뀐다. 무엇이 남았는지는 동기화와 같은 규칙(board-links.ts)으로 본다.
 // 동기화가 반영하지 않을 머지는 푸는 명령과 함께 따로 낸다. 반영할지를 제목이나 파일을 읽어야 알면 더 조회하지 않고, 동기화한 뒤에도 남을 때의 명령을 함께 낸다.
+// 이유를 적지 않은 날짜 대기(core/wait-basis.ts)는 다른 판정과 관계없이 후보로 내고 끝내지 않는다. 후보 목록의 끝에 모아 한 묶음으로 보인다.
 // 동기화가 상태를 정하지 않는 항목(반영이 끝난 기능 PR 이 pr 칸에 남은 항목 따위)은 조사도 정하지 않는다.
 // 번호의 상태나 설정을 읽지 못하면 그것이 필요한 판정을 하지 않고 읽지 못했다고 낸다.
 //
@@ -37,6 +38,7 @@ import { withoutEvidence } from "../core/evidence.ts"
 import { isFeatureItem } from "../core/feature-stages.ts"
 import { isObject } from "../core/json.ts"
 import { waitEventOf, waitTimeMs } from "../core/step-ready.ts"
+import { isDateCondition, waitBases } from "../core/wait-basis.ts"
 import { waitEventsOf } from "../core/wait-events.ts"
 import { expandArgs } from "../lib/args.ts"
 import { itemsOfRepo, itemSteps, prNumbers, readBoard, taggedItemSteps } from "../lib/board/board.ts"
@@ -75,8 +77,8 @@ const err = (line: string) => process.stderr.write(`${line}\n`)
 // step 은 단계 번호, line 은 줄 번호다. orch board mark 에는 `L<line>` 으로 준다. 맨 번호는 단계 번호로 읽는다. 둘 다 없으면 항목 전체의 것이다
 type Row = { id: string; title: string; step: number | null; line: number | null; text: string }
 export type FixKind = "interim" | "wait" | "status"
-// sync 동기화가 먼저 할 것이 남았다, stuck 동기화가 반영하지 않는 머지다, ended 끝난 PR 이나 이슈를 가리키는 줄이 열려 있다, wait 저절로 풀리지 않는 대기, old 오래 바뀌지 않은 항목
-export type CandidateKind = "sync" | "stuck" | "ended" | "wait" | "old"
+// sync 동기화가 먼저 할 것이 남았다, stuck 동기화가 반영하지 않는 머지다, ended 끝난 PR 이나 이슈를 가리키는 줄이 열려 있다, wait 저절로 풀리지 않는 대기, old 오래 바뀌지 않은 항목, late 이유를 적지 않은 날짜 대기
+export type CandidateKind = "sync" | "stuck" | "ended" | "wait" | "old" | "late"
 export type Fix = Omit<Row, "title"> & { kind: FixKind }
 // next 는 그 후보에만 맞는 다음 명령이다. 종류마다 같은 안내는 CANDIDATE_NEXT 가 갖는다
 export type Candidate = Omit<Row, "title"> & { kind: CandidateKind; reason: string; next: string | null }
@@ -157,7 +159,7 @@ export type AuditReader = Pick<Reader, "refs" | "heads" | "read" | "readHeads"> 
 
 export function audit(repo: string, file: string, reader: AuditReader, now: Date): { report: AuditReport; plans: Plan[] } {
   const items = readBoard(file).filter((item) => item.status !== "done")
-  const activity = activityRepo(repo, items)
+  const activity = activityRepo(repo, items, { board: file })
   const settles = statusItems(repo, file, items)
   const local = new Set(itemsOfRepo(repo, file, items).map((item) => String(item.id)))
   const links = followLinks(repo)
@@ -443,6 +445,16 @@ export function audit(repo: string, file: string, reader: AuditReader, now: Date
     }
   }
 
+  // 한 묶음으로 보이게 다른 후보 뒤에 모아 넣는다. 글만 보므로 다른 저장소의 작업이 있는 항목도 본다
+  for (const { item, plain } of looks) {
+    for (const step of plain) {
+      const mark = parseStepMark(step.text)
+      if (mark?.mark !== "wait" || !isDateCondition(mark.condition) || waitBases(step.text).length > 0) continue
+      const line = allLines(item as Item).findIndex((one) => one.text === step.text) + 1 || null
+      report.candidates.push({ id: String(item.id), kind: "late", reason: "이유 없이 날짜를 기다린다", step: step.number, line, text: step.text, next: null })
+    }
+  }
+
   for (const { cause, waits } of groupCauses(waitCauses(items), repo)) {
     const pr = cause.kind === "pr" ? cause.pr : null
     const here = pr !== null && !cause.repo
@@ -540,6 +552,10 @@ const CANDIDATE_NEXT: Record<CandidateKind, [name: string, next: string | null]>
   ended: ["끝난 번호", "일이 끝났으면 orch board step <항목> <번호> done, 할 일이 남았으면 text 로 글을 고친다. L3 처럼 적힌 줄은 orch board mark <항목> L3 으로 끝낸다"],
   wait: ["풀리지 않는 대기", '풀렸으면 orch board step <항목> <번호> done, 아니면 wait "<조건>" 으로 PR 머지, 시각, 사건을 적는다'],
   old: ["오래된 항목", "실제로 하고 있는지 확인해 상태와 단계를 고친다"],
+  late: [
+    "이유 없는 날짜 대기",
+    '날짜 대기는 그때만 할 수 있거나 아무도 알려 주지 않는 일에만 둔다. 둘 다 아니면 지금 확인하거나 확인 없이 orch board step <항목> <번호> done 으로 끝내고, 규칙이면 설정이나 지침에 옮긴다. 지금 할 일이 남았으면 plain 으로 표시를 뗀다. 기준에 맞으면 orch board step <항목> <번호> wait "<날짜>" 에 --only-then 이나 --no-alert "<이유>" 를 붙인다',
+  ],
 }
 
 function groupWaits(waits: Blocking["waits"]): string {

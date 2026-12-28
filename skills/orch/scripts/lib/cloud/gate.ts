@@ -12,7 +12,7 @@ import { parseAccountList, selectedCodexAccount } from "../accounts/worker-accou
 import { readCodexLimits } from "../accounts/codex-limits.ts"
 import { limitClearedAt } from "../worker/limit-cleared.ts"
 import { createHash } from "node:crypto"
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs"
 import { basename, dirname, join, posix, resolve } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { sections } from "../../../../../modules/kit/markdown-tables.ts"
@@ -27,7 +27,7 @@ import { expandArgs, optionValue } from "../args.ts"
 import { ConfigError } from "../config.ts"
 import { handlerFile } from "../coordinator/events.ts"
 import { loopStatus, registeredRuns } from "../coordinator/loop.ts"
-import { coveredRepos, findMain, registeredCheckouts, resolveRepoArg } from "../coordinator/main-coordinator.ts"
+import { coveredRepos, findMain, registeredCheckouts, resolveRepoArg, unseenMain } from "../coordinator/main-coordinator.ts"
 import { loadMachinePolicy, repoIdentity } from "../distribution/multi-mac-policy.ts"
 import { locked } from "../flock.ts"
 import { real } from "../fs.ts"
@@ -36,21 +36,22 @@ import { ghRepoFacts } from "../github/gh.ts"
 import { machineDir } from "../machine/machine.ts"
 import { cloudSettings, type CloudSettings } from "../machine/machine-config.ts"
 import { orchDir } from "../paths.ts"
-import { isWorkFolderName } from "../work-folder.ts"
+import { FOLDER_MARK, isWorkFolderName, NEW_FOLDER, type WorkFolderName } from "../work-folder.ts"
 import { outsideFences } from "../spec/common-rules.ts"
 import { confirmProblem } from "../spec/spec-confirm.ts"
 import type { SpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import { parseCloudActive, type CloudActive } from "./cloud-active.schema.ts"
 import { startPhase, unconfirmed } from "./confirm.ts"
 import { memoryNote, recallLimits, rememberLimits } from "./limit-memory.ts"
-import { ACCOUNT_FIX, cloudEnabled, cloudRecords, CODEX_ENABLE_FIX, codexEnabled, counted, ENABLE_FIX, unfinished, type CloudRecord } from "./records.ts"
+import { ACCOUNT_FIX, cloudFile, cloudOff, cloudRecords, CODEX_ENABLE_FIX, codexEnabled, counted, MAC_FIX, unfinished, workBarred, type CloudRecord } from "./records.ts"
+import { keyPath, livePath } from "../folder-paths.ts"
+import { folderDoubt, withHeldFolder, visitOther } from "../folder-place.ts"
 
-export { cloudEnabled, codexEnabled } from "./records.ts"
+export { cloudEnabled, codexEnabled, MAC_FIX } from "./records.ts"
 
 // fix 는 기다려도 풀리지 않는 이유를 고칠 방법이다. 없으면 자리나 한도처럼 기다리면 풀릴 수 있다. 클라우드에서만 시작하는 작업(cloud: only)이 기다릴지 정할 때만 쓴다
 export type Verdict<T = unknown> = ({ ok: true } & T) | { ok: false; reason: string; fix?: string }
 
-export const MAC_FIX = "맥에서 띄우려면 지시서의 `cloud` 줄을 지운다"
 const POLICY_FIX = "머신 정책을 고친다"
 
 // --repo 를 고유 접두로 줄여 쓴 인자도 읽는다. launch-worker 의 옵션 가운데 --re 로 시작하는 것을 모두 둔다
@@ -71,9 +72,11 @@ export function cloudTarget(queueRepo: string, request: { args: string[]; cwd: s
   return own === other ? { ok: true } : { ok: false, reason: `작업의 대상 저장소(${other})가 대기 목록을 가진 저장소(${own})와 달라 맥에서만 띄운다`, fix: MAC_FIX }
 }
 
-// 회사 저장소를 보내지 않으려고 github.com 의 공개 저장소이거나 머신 정책의 owner 가 가진 저장소만 받는다. 확인하지 못하면 거절한다.
+// 회사 저장소를 보내지 않으려고 머신 설정 work 의 회사 저장소를 먼저 막고, github.com 의 공개 저장소이거나 머신 정책의 owner 가 가진 저장소만 받는다. 확인하지 못하면 거절한다.
 // 정책은 비공개 저장소일 때만 필요하다. 읽지 못했으면 소유자를 견줄 수 없어 정책의 오류를 이유로 낸다. 머신 설정 오류처럼 기다려도 풀리지 않는 이유다
 export function cloudRepo(repo: string): Verdict<{ slug: string; base: string }> {
+  const barred = workBarred(repo)
+  if (barred) return { ok: false, ...barred }
   const slug = repoIdentity(repo)
   if (!slug) return { ok: false, reason: "origin 이 github.com 저장소인지 확인하지 못했다", fix: MAC_FIX }
   const facts = ghRepoFacts(repo, slug)
@@ -294,7 +297,8 @@ export const mayHaveCodexJobs = (repo: string) => existsSync(codexDir(repo))
 const activeDir = () => join(cloudDir(), "active")
 // 이 저장소의 기록 폴더. 실제 경로를 읽지 못하면 적힌 경로다
 const activeRoot = (repo: string) => real(orchDir(repo))
-const lineOf = (root: string) => join(activeDir(), `${createHash("sha1").update(root).digest("hex").slice(0, 16)}.json`)
+// 파일 이름은 폴더를 옮겨도 같은 저장소면 같다
+const lineOf = (root: string) => join(activeDir(), `${createHash("sha1").update(keyPath(root)).digest("hex").slice(0, 16)}.json`)
 
 export function withCloudLock<T>(work: () => T): Promise<Awaited<T>> {
   mkdirSync(activeDir(), { recursive: true })
@@ -307,13 +311,32 @@ export function noteActive(repo: string): void {
   writeFileAtomic(lineOf(root), JSON.stringify({ root } satisfies CloudActive), { mode: 0o600 })
 }
 
-// 읽지 못했거나 형식이 다르면 null 이다
+// 읽지 못했거나 형식이 다르면 null 이다. 루트는 지금 자리로 바꿔 낸다. 그 저장소의 폴더를 정하지 못하면 적힌 대로 내고, 기다리지 않는다
 function readActive(file: string): CloudActive | null {
   try {
-    return parseCloudActive(JSON.parse(readFileSync(file, "utf8")))
+    const active = parseCloudActive(JSON.parse(readFileSync(file, "utf8")))
+    return active && { root: livePath(active.root, { soft: true }) }
   } catch {
     return null
   }
+}
+
+// 그 저장소가 폴더 이름을 바꾸는 중이거나 어느 폴더인지 정할 수 없는 이유. 그때는 적힌 자리가 비었어도 줄을 지우지 않는다
+const folderUnsure = (root: string): string | null => (isWorkFolderName(basename(root)) && existsSync(dirname(root)) ? folderDoubt(dirname(root)) : null)
+
+// 한 루트의 기록. 그 저장소의 폴더를 정하지 못하면 다시 판단하거나 기다리지 않고, 줄에 적힌 폴더(옮긴 표시가 있으면 새 폴더)의 기록을 읽는다.
+// 그런 저장소는 새 작업을 시작하지 못해 기록이 그 폴더에 그대로 있다. 한 저장소 때문에 다른 저장소의 시작까지 막지 않게 하려는 것이다
+function recordsAt(root: string): CloudRecord[] {
+  const unsure = folderUnsure(root)
+  if (unsure === null) return cloudRecords({ root })
+  const main = dirname(root)
+  const name = existsSync(join(main, NEW_FOLDER, FOLDER_MARK)) ? NEW_FOLDER : (basename(root) as WorkFolderName)
+  const folder = join(main, name)
+  // 줄은 기록이 있을 때만 적는다. 그 폴더에 기록 파일이 없으면 다른 폴더에 있는 것이라, 빈 목록으로 세지 않는다. 읽는 사이 이름이 바뀌어도 같다
+  const kept = () => statSync(folder, { throwIfNoEntry: false })?.isDirectory() === true && withHeldFolder(main, name, () => cloudFile({ root: folder }).read(existsSync))
+  const rows = kept() ? withHeldFolder(main, name, () => cloudRecords({ root: folder })) : []
+  if (!kept()) throw new Error(unsure)
+  return rows
 }
 
 // 맥 전체에서 동시 수에 세는 기록. 시작할 때는 withCloudLock 안에서 읽는다. 미리 보는 판단은 잠그지 않고 읽는다
@@ -326,14 +349,14 @@ function activeRecords(): Verdict<{ rows: CloudRecord[] }> {
     const active = readActive(file)
     if (!active) return { ok: false, reason: `다른 저장소의 클라우드 작업 자리를 읽지 못했다: ${file}` }
     const { root } = active
-    if (!existsSync(root)) {
+    if (!existsSync(root) && folderUnsure(root) === null) {
       rmSync(file, { force: true })
       continue
     }
     if (seen.has(real(root))) continue
     seen.add(real(root))
     try {
-      rows.push(...cloudRecords({ root }).filter(counted))
+      rows.push(...recordsAt(root).filter(counted))
     } catch (error) {
       return { ok: false, reason: `다른 저장소의 클라우드 작업을 셀 수 없다(${root}): ${(error as Error).message}` }
     }
@@ -436,12 +459,20 @@ export function cloudKeeper(repo: string, now = Date.now()): CloudKeeper {
   if (!listed.ok) return unknown(listed.error)
   const target = real(repo)
   const idle: string[] = []
+  let skipped: string | null = null
   for (const via of listed.repos) {
-    if (via === target || !coveredRepos(via).includes(target)) continue
-    const loop = servingLoop(via, now)
+    if (via === target) continue
+    // 폴더를 정하지 못한 저장소는 건너뛰고 다른 메인을 찾는다. 찾지 못하면 그 저장소의 루프가 맡았을 수 있어 없다고 하지 않는다
+    const loop = visitOther(
+      via,
+      () => (coveredRepos(via).includes(target) ? servingLoop(via, now) : null),
+      (why) => void (skipped ??= unseenMain(via, why)),
+    )
+    if (!loop) continue
     if (loop.ok) return { kind: "main", repo: via }
     idle.push(loop.dead === null ? `${basename(via)}: Run 없음` : `${basename(via)}: ${loop.dead}`)
   }
+  if (skipped !== null) return unknown(skipped)
   return { kind: "none", reason: idle.length ? `${reason}. 이 저장소를 맡은 메인의 상주 루프도 돌지 않는다(${idle.join(", ")})` : reason }
 }
 
@@ -459,7 +490,7 @@ export function cloudLoop(repo: string, now = Date.now()): Verdict {
 export type CloudsOf = { repo: string; tag: (row: CloudRecord) => string; rows: CloudRecord[]; error: string | null }
 
 // 이 셸의 ORCH_DIR 은 부른 저장소의 것이다. 다른 저장소의 기록과 루프는 기본 자리에서 읽는다
-function atDefaultRoot<T>(action: () => T): T {
+export function atDefaultRoot<T>(action: () => T): T {
   const saved = process.env.ORCH_DIR
   delete process.env.ORCH_DIR
   try {
@@ -472,6 +503,9 @@ function atDefaultRoot<T>(action: () => T): T {
 function cloudsOf(repo: string): CloudsOf {
   const place = { repo, tag: (_row: CloudRecord) => ` [저장소 ${basename(repo)}]` }
   try {
+    // 기다리지 않는다. 다른 저장소 하나 때문에 목록 전체가 늦어진다
+    const doubt = folderDoubt(repo)
+    if (doubt !== null) throw new Error(doubt)
     const rows = cloudRecords(repo)
     const keeper = rows.some(unfinished) ? cloudKeeper(repo) : null
     const lost = keeper?.kind === "unknown" ? ", 맡은 상주 루프를 확인하지 못함" : keeper?.kind === "none" || (keeper?.kind === "own" && keeper.idle) ? ", 맡은 상주 루프 없음" : ""
@@ -591,6 +625,8 @@ export function codexRoom(repo: string, slug: string, model: string, now: number
 }
 
 export function codexVerdict(repo: string, model: string, now = Date.now()) {
+  const barred = workBarred(repo)
+  if (barred) return { ok: false as const, ...barred }
   if (!codexEnabled(repo)) return { ok: false as const, reason: "cloud.codex.enabled 가 꺼져 있다", fix: CODEX_ENABLE_FIX }
   const allowed = cloudRepo(repo)
   if (!allowed.ok) return allowed
@@ -602,7 +638,8 @@ export function codexVerdict(repo: string, model: string, now = Date.now()) {
 
 // 지금 시작할 수 있는지. 띄우기 출력과 시작 직전 확인이 함께 쓴다. 동시 수는 시작할 때 잠금 안에서 다시 센다
 export function cloudVerdict(repo: string, model: string, now = Date.now()): Verdict<{ slug: string; base: string; account: CloudAccount; settings: CloudSettings; limitsNote: string | null }> {
-  if (!cloudEnabled(repo)) return { ok: false, reason: "이 저장소의 cloud.enabled 가 꺼져 있다", fix: ENABLE_FIX }
+  const off = cloudOff(repo)
+  if (off) return { ok: false, ...off }
   let settings: CloudSettings
   try {
     settings = cloudSettings()

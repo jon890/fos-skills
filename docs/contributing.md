@@ -87,7 +87,7 @@ node scripts/run-tests.ts --changed --changed-all  # 고른 검사를 모두 돌
   - 실행 설정의 목록은 `scripts/test-runner/test-select.ts` 의 `RUNTIME_FILES` 가 가져요.
 - `.claude-plugin/` 아래나 `SKILL.md`, `*.test.ts`, hooks 모듈(`hooks.json` 의 `modules`)이 거슬러 불러오는 파일을 바꿨으면 `claude plugin test .` 도 같은 결과 폴더에서 돌아요. hooks 모듈에서 못 읽는 `node:` 모듈을 불러오면 플러그인 테스트에서만 드러나요.
   - 실행 설정을 함께 바꿨으면 플러그인 테스트도 로컬에서 돌지 않고 CI 에 맡겨요. 로컬에서 돌리려면 `--changed-all` 을 줘요.
-- 고른 테스트가 60개를 넘거나 1분 평균 부하가 사용 가능한 CPU 수 이상이면 대기열을 건너뛰고 직접 관련 테스트를 한 파일씩 돌리면서 타입 검사도 해요. 나머지 검사는 CI 에 맡겨요.
+- 고른 테스트가 60개를 넘거나 1분 평균 부하가 사용 가능한 CPU 수 이상이면 대기열을 건너뛰고 직접 관련 테스트를 기본 한 파일씩 돌리면서 타입 검사도 해요. 나머지 검사는 CI 에 맡겨요.
 - 전체를 돌거나, 플러그인 테스트를 돌거나, 구조 검사(`skills/orch/tests/structure/`)를 뺀 실행 파일이 20개 이상이면 스스로 `orch slot heavy` 대기열을 거쳐요. 밖에서 감싸지 않아도 돼요.
 - 플러그인 테스트가 들었거나 `--local` 을 주면 대기열이 원격 인스턴스로 보내지 않고 이 맥에서 돌아요. 원격에는 `claude` 가 없을 수 있고, 시간이나 캐시를 재는 검증은 이 맥에서 해야 하기 때문이에요.
 - 고른 테스트가 0개면 `CI 에 맡긴다` 를 쓰고 종료 코드 0 으로 끝나요. 테스트가 통과했다는 뜻이 아니라 돌린 테스트가 없다는 뜻이에요.
@@ -101,7 +101,7 @@ node scripts/run-tests.ts --changed --changed-all  # 고른 검사를 모두 돌
 | 한 파일이나 폴더만 | `node scripts/run-tests.ts skills/machine-cleanup/tests` | tsc 는 돌지 않아요 |
 | 타입만 | `node scripts/run-tests.ts --tsc-only` | 테스트는 돌지 않고, 파일 인자와 함께 줄 수 없어요 |
 | 이 맥에서만 | `node scripts/run-tests.ts --changed --local` | 대기열을 거쳐도 원격 인스턴스로 보내지 않아요. 시간이나 캐시를 잴 때 써요 |
-| 동시 수 낮추기 | `node scripts/run-tests.ts --concurrency 4` | 기본은 CPU 수 이하, 최대 8이에요. worker 여럿이 함께 검증할 때 낮춰요 |
+| 동시 수 낮추기 | `node scripts/run-tests.ts --concurrency 4` | 기본은 CPU 수 이하, 최대 8이에요. CI 밖에서 CPU 하나당 1분 평균 부하가 1 이상이면 기본 동시 수를 최대 2로 낮춰요. 값을 주면 그대로 써요 |
 | 오래 걸릴 때 | `--background` 로 띄우고 `--wait` 로 기다리기 | 한 번의 `--wait` 는 Bash 도구의 600초 안에 끝나요 |
 
 테스트는 실행별 임시 홈에서 돌고, 실행한 세션의 `ORCA`, `ORCA_*`, `ORCH_*` 변수를 받지 않아요. Orca 터미널에서 돌려도 CI 와 같은 환경이 되게 하려는 거예요. 이 값이 필요한 테스트는 스스로 넣어요.
@@ -217,7 +217,7 @@ ORCH_SCRIPTS_DIR="$(git rev-parse --show-toplevel)/skills/orch/scripts" orch loo
 - **의존**: 새 npm 의존은 루트 `package.json` 에 정확한 버전으로 적고 `package-lock.json` 을 함께 커밋해요. `node_modules` 는 커밋하지 않아요. 의존을 쓰는 파일은 `scripts/repo-checks/runtime-policy.json` 의 `bare_imports` 에 더해요.
 - **Node 버전**: 최소 버전의 원본은 같은 파일의 `min_node` 예요. 진입 파일이 줄 머리에 적은 `const MIN_NODE = [a, b]` 를 저장소 검사가 이 값과 대조해요.
 - **주석**: 한국어로 쓰고, 함정에는 이유를 적어요. 사용법, 옵션, 종료 코드는 머리 주석이 갖고 문서에는 옮겨 적지 않아요. orch 명령은 `--help` 가 가져요.
-- **부르는 꼴**: 스킬 문서에서는 `node "$SKILL_DIR/scripts/<이름>.ts"` 로 불러요. orch 는 `orch <묶음> <동작>` 으로 부르고, orch 스크립트끼리는 진입점을 거치지 않고 파일 경로로 불러요.
+- **부르는 방식**: 스킬 문서에서는 `node "$SKILL_DIR/scripts/<이름>.ts"` 로 불러요. orch 는 `orch <묶음> <동작>` 으로 부르고, orch 스크립트끼리는 진입점을 거치지 않고 파일 경로로 불러요.
 - **orch 의 오류 출력**: 조회 실패처럼 코디네이터가 알아야 하는 것은 표준 출력에 대문자로 시작하는 줄(`WATCH-ERROR`, `HOOK-FAIL`)로 내요. 하네스는 표준 오류를 알림으로 보내지 않아요.
 
 파일을 새로 만들거나 옮겼으면 아래 검사를 돌려요. 허용하지 않은 Python, 셸 파일과 JS 진입, 패키지 import 를 파일 이름과 함께 내요.

@@ -84,6 +84,8 @@ export function ghRestWorld(t: { after(fn: () => void): void }, env: Record<stri
     // `gh api rate_limit` 과, 실제 조회의 헤더가 답하는 값
     rateLimit: (): Json => ({ resources: {} }),
     probe: (_resource: string): RunResult => ok("HTTP/2.0 200 OK\r\nX-Ratelimit-Remaining: 4000\r\nX-Ratelimit-Limit: 5000\r\nX-Ratelimit-Reset: 1\r\n\r\n{}"),
+    // REST 경로마다 응답의 한도 헤더. 없으면 남은 수만 있는 머리말이다
+    limitHead: null as ((path: string) => string) | null,
     // 참이면 If-None-Match 가 없어도 304 를 답한다
     alwaysNotModified: false,
     count(kind: Kind): number {
@@ -96,6 +98,7 @@ export function ghRestWorld(t: { after(fn: () => void): void }, env: Record<stri
   const etagOf = (body: string) => `W/"${createHash("sha256").update(body).digest("hex")}"`
   const respond = (path: string, args: string[]): RunResult => {
     if (world.restFailure) return world.restFailure
+    const limits = world.limitHead?.(path) ?? "X-Ratelimit-Remaining: 9\r\n"
     const given = world.rest.get(path)
     if (given === undefined) return fail("gh: Not Found (HTTP 404)\n", '{"message":"Not Found"}')
     const body = JSON.stringify(typeof given === "function" ? given() : given)
@@ -103,8 +106,8 @@ export function ghRestWorld(t: { after(fn: () => void): void }, env: Record<stri
     const same = world.alwaysNotModified || args.includes(`If-None-Match: ${etag}`)
     if (same) world.calls.at(-1)![0] = "notModified"
     if (!args.includes("-i")) return same ? fail("gh: HTTP 304\n") : ok(body)
-    if (same) return fail("gh: HTTP 304\n", `HTTP/2.0 304 Not Modified\r\nEtag: ${etag}\r\n\r\n`)
-    return ok(`HTTP/2.0 200 OK\r\nEtag: ${etag}\r\nSet-Cookie: secret=1\r\nX-Ratelimit-Remaining: 9\r\n\r\n${body}`)
+    if (same) return fail("gh: HTTP 304\n", `HTTP/2.0 304 Not Modified\r\nEtag: ${etag}\r\n${world.limitHead ? limits : ""}\r\n`)
+    return ok(`HTTP/2.0 200 OK\r\nEtag: ${etag}\r\nSet-Cookie: secret=1\r\n${limits}\r\n${body}`)
   }
   const answer = (argv: string[], _opts?: RunOptions): RunResult => {
     const args = argv.slice(1)

@@ -1,13 +1,14 @@
 // lib/state-layout.ts 의 이름 표, 배치 판단, 상태 구간과 경로 사용처 검사를 본다. 프로세스를 띄우지 않는다.
 // 구간은 orch 루트를 바로 받는 꼴({ root })로 부른다. 저장소로 부르는 길은 두 배치 비교 테스트(tests/cli/state-layouts.spec.ts)가 본다.
 import assert from "node:assert/strict"
-import fs, { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
+import fs, { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { syncBuiltinESMExports } from "node:module"
 import { tmpdir } from "node:os"
 import { dirname, join, relative, resolve } from "node:path"
 import { afterEach, beforeEach, test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { linkedWorktree, repoGit } from "../../tests/helpers/repo-git.ts"
+import { workFolder } from "./folder-place.ts"
 import { saveText } from "./fs.ts"
 import { withRun } from "./proc.ts"
 import { withPidTable } from "./process.ts"
@@ -329,13 +330,20 @@ test("표지 파일을 다시 쓸 권한이 없거나 다른 명령이 먼저 �
   }
 })
 
-test("orch 루트 자리가 파일이면 읽기는 상태가 없다고 보고, 쓰기는 오류를 낸다", () => {
+test("작업 폴더 자리가 파일이고 옮긴 폴더가 없으면, 상태가 없다고 보지 않고 읽기와 쓰기를 모두 막는다", () => {
   writeFileSync(root, "폴더가 아니다")
+  for (const run of [() => readState({ root }, (state) => state.exists), () => writeState({ root }, () => {})]) assert.throws(run, /^Error: STATE-FOLDER .*\.orch 와 .*\.foreman /)
+  assert.equal(readFileSync(root, "utf8"), "폴더가 아니다")
+})
+
+test("ORCH_DIR 로 정한 루트 자리가 파일이면 읽기는 상태가 없다고 보고, 쓰기는 오류를 낸다", () => {
+  const given = join(dirname(root), "given")
+  writeFileSync(given, "폴더가 아니다")
   assert.equal(
-    readState({ root }, (state) => state.exists),
+    readState({ root: given }, (state) => state.exists),
     false,
   )
-  assert.throws(() => writeState({ root }, () => {}), { code: "ENOTDIR" })
+  assert.throws(() => writeState({ root: given }, () => {}), { code: "ENOTDIR" })
 })
 
 test("상태 폴더만 있고 store-gate 가 없는 저장소는 읽을 때도 사용 표시를 만들어 옮기는 쪽이 기다리게 한다", () => {
@@ -490,6 +498,145 @@ test("저장소 이름만 받아 상태를 처음 쓸 때도 git 이 상태 폴�
   } finally {
     if (saved !== undefined) process.env.ORCH_DIR = saved
   }
+})
+
+// ---- 폴더 이름이 바뀌는 사이(foreman-folder 설계 「이동과 겹친 읽기와 쓰기」) ----
+
+const fresh = () => join(tmp, ".foreman")
+
+// 옮기는 쪽이 하는 일. 폴더째 이름을 바꾸고 이동 표시와 표지 파일을 둔다
+function rename(): void {
+  mkdirSync(join(root, "store-gate"), { recursive: true })
+  writeFileSync(join(root, "store-gate", "root.json"), "{}")
+  renameSync(root, fresh())
+  writeFileSync(root, "옮겼다\n")
+  rmSync(join(fresh(), "store-gate", "folder-move.json"), { force: true })
+}
+
+function renameBack(): void {
+  rmSync(root)
+  rmSync(join(fresh(), "store-gate", "root.json"))
+  renameSync(fresh(), root)
+}
+
+const freshMarks = () => readdirSync(join(fresh(), "store-gate")).filter((name) => /^\d+-/.test(name))
+const append = (line: string) => writeState({ root }, (state) => writeFileSync(state.at("loop.log"), line, { flag: "a" }))
+
+// openSync 가 사용 표시를 처음 만들 때 한 번 끼어든다. before 는 만들기 전, after 는 만든 직후다
+function atFirstMark(when: "before" | "after", act: () => void, action: () => void): void {
+  const real = fs.openSync
+  let done = false
+  fs.openSync = ((...args: Parameters<typeof real>) => {
+    const mine = !done && String(args[0]).startsWith(join(root, "store-gate"))
+    if (mine) done = true
+    if (mine && when === "before") act()
+    const fd = real(...args)
+    if (mine && when === "after") act()
+    return fd
+  }) as typeof real
+  syncBuiltinESMExports()
+  try {
+    action()
+  } finally {
+    fs.openSync = real
+    syncBuiltinESMExports()
+  }
+  assert.ok(done, "사용 표시를 만들지 않았다")
+}
+
+test("이름을 바꾸는 중이면 기다렸다가, 바뀐 뒤 새 폴더에 한 번만 쓴다", () => {
+  oldLayout()
+  writeFileSync(join(root, "state", "loop.log"), "앞\n")
+  mkdirSync(join(root, "store-gate"))
+  writeFileSync(join(root, "store-gate", "folder-move.json"), "{}")
+  const real = Atomics.wait
+  let waits = 0
+  Atomics.wait = (() => {
+    if (++waits === 2) rename()
+    return "timed-out"
+  }) as typeof Atomics.wait
+  try {
+    append("뒤\n")
+  } finally {
+    Atomics.wait = real
+  }
+  assert.equal(waits, 2)
+  assert.equal(readFileSync(join(fresh(), "state", "loop.log"), "utf8"), "앞\n뒤\n")
+  assert.equal(readFileSync(root, "utf8"), "옮겼다\n")
+  assert.deepEqual(freshMarks(), [])
+})
+
+for (const when of ["before", "after"] as const) {
+  test(`사용 표시를 만들기 ${when === "before" ? "직전" : "직후"} 이름이 바뀌면 새 폴더에서 처음부터 하고, 새 폴더에 표시를 남기지 않는다`, () => {
+    oldLayout()
+    writeFileSync(join(root, "state", "loop.log"), "앞\n")
+    mkdirSync(join(root, "store-gate"))
+    let calls = 0
+    atFirstMark(when, rename, () =>
+      writeState({ root }, (state) => {
+        calls++
+        assert.equal(freshMarks().length, 1)
+        writeFileSync(state.at("loop.log"), "뒤\n", { flag: "a" })
+      }),
+    )
+    assert.equal(calls, 1)
+    assert.equal(readFileSync(join(fresh(), "state", "loop.log"), "utf8"), "앞\n뒤\n")
+    assert.deepEqual(freshMarks(), [])
+    assert.equal(statSync(root).isFile(), true)
+  })
+}
+
+test("표시를 만든 직후 진행 기록이 생기면 표시를 지우고 기다린다", () => {
+  oldLayout()
+  mkdirSync(join(root, "store-gate"))
+  const start = () => writeFileSync(join(root, "store-gate", "folder-move.json"), "{}")
+  let called = false
+  atFirstMark("after", start, () => assert.throws(() => writeState({ root }, () => void (called = true), { waitMs: 40 }), /STATE-MOVING/))
+  assert.equal(called, false)
+  assert.deepEqual(marks(), [])
+})
+
+test("쓸 권한이 없어 표시 없이 읽는 사이 이름이 바뀌면 새 폴더에서 다시 읽는다", () => {
+  oldLayout()
+  writeFileSync(join(root, "state", "loop.json"), "기록")
+  mkdirSync(join(root, "store-gate"))
+  const seen: string[] = []
+  failing("openSync", join(tmp, "."), "EROFS", () =>
+    readState({ root }, (state) => {
+      if (seen.length === 0) rename()
+      seen.push(existsSync(state.at("loop.json")) ? "있음" : "없음")
+    }),
+  )
+  assert.deepEqual(seen, ["없음", "있음"])
+})
+
+test("오래 쥔 상태 파일 손잡이는 폴더를 옮기거나 되돌린 뒤에도 지금 자리에서 읽고 쓰고 놓는다", () => {
+  const file = stateFile({ root }, "loop.json")
+  const beside = file.beside(".lock")
+  const text = (path: string) => readFileSync(join(path, "state", "loop.json"), "utf8")
+  saveText(file, "하나")
+  rename()
+  saveText(file, "둘")
+  assert.equal(text(fresh()), "둘")
+  assert.equal(String(file), join(fresh(), "state", "loop.json"))
+  beside.write((path) => writeFileSync(path, ""))
+  renameBack()
+  assert.equal(text(root), "둘")
+  beside.release((path) => rmSync(path))
+  assert.equal(existsSync(join(root, "state", "loop.json.lock")), false)
+  saveText(file, "셋")
+  assert.equal(text(root), "셋")
+  assert.equal(existsSync(fresh()), false)
+})
+
+test("구간이 열린 동안 그 저장소의 이동이 시작돼도, 안에서 경로를 다시 구하는 코드가 기다리지 않는다", () => {
+  oldLayout()
+  writeState({ root }, () => {
+    writeFileSync(join(root, "store-gate", "folder-move.json"), "{}")
+    assert.equal(workFolder(tmp, 0), ".orch")
+    readState({ root }, () => {}, { waitMs: 0 })
+  })
+  assert.throws(() => workFolder(tmp, 0), /STATE-MOVING/)
 })
 
 // 아래는 제품 코드의 글을 훑는 검사다.

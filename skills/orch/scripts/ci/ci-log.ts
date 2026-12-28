@@ -39,7 +39,7 @@
 //
 // 환경 변수: GH(gh 실행 파일), ORCH_CI_LOG_POLL_MS(--rerun 의 조회 간격, 기본 15000. 테스트가 줄인다)
 
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
+import { existsSync, realpathSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -48,7 +48,7 @@ import { readJobLog } from "../lib/github/action-job-log.ts"
 import { expandArgs } from "../lib/args.ts"
 import { apiTarget, gh, ghJson, readHeadRuns, requiredNames } from "../lib/github/gh.ts"
 import { git, mainCheckout } from "../lib/git.ts"
-import { workFolderName } from "../lib/work-folder.ts"
+import { makeFolder, isWorktree, workFolder, worktreeFolder } from "../lib/folder-place.ts"
 import { NO_LIMIT_MS } from "../lib/proc.ts"
 import { shQuote } from "../lib/py.ts"
 import { readLaunch } from "../lib/launch/launched.ts"
@@ -60,6 +60,7 @@ import { currentChecks, FAILED_CONCLUSIONS, hasCancelled } from "../core/checks.
 import { findSecret } from "../core/knowledge-secrets.ts"
 import { renderHelp } from "../lib/help/format.ts"
 import { CI_LOG, CI_NEXT, next } from "../lib/help/tools.ts"
+import { readLive } from "../lib/folder-paths.ts"
 
 const OPTIONS = {
   job: { type: "string" },
@@ -155,7 +156,7 @@ function workerRerunScope(repo: string, worktree: string): RerunScope | null {
     if (!active.ok || typeof active.data?.dispatchId !== "string") return null
     const launch = readLaunch(repo, active.data.dispatchId)
     if (!launch?.spec || launch.worktree !== worktree || launch.terminal !== terminal) return null
-    const spec = readSpecFrontmatter(readFileSync(launch.spec, "utf8"))
+    const spec = readSpecFrontmatter(readLive(launch.spec))
     if (spec.format === "invalid") {
       for (const diagnostic of specDiagnostics(spec, launch.spec)) err(diagnostic)
       return null
@@ -173,9 +174,10 @@ function workerRerunScope(repo: string, worktree: string): RerunScope | null {
   }
 }
 
-// 전체 로그 자리. 작업 폴더의 .orch/scratch/ci-log 가 Git 이 무시하는 곳이면 거기, 아니면 시스템 임시 폴더다(설계 DECISION4)
+// 전체 로그 자리. 작업 트리의 <작업 폴더>/scratch/ci-log 가 Git 이 무시하는 곳이면 거기, 아니면 시스템 임시 폴더다(설계 DECISION4)
 function logDir(top: string): string {
-  const local = join(top, workFolderName(), "scratch", "ci-log")
+  // 워크트리에 옛 이름의 scratch 만 남아 있으면 그쪽에 이어 쓴다
+  const local = join(top, isWorktree(top) ? worktreeFolder(top, "scratch") : workFolder(mainCheckout(top)), "scratch", "ci-log")
   return git(top, ["check-ignore", "-q", join(local, "x.log")]).code === 0 ? local : join(tmpdir(), "orch-ci-log")
 }
 
@@ -309,7 +311,7 @@ export function main(argv: string[]): number {
     for (const line of picked.lines) out(`  ${line}`)
     const file = join(dir, `${job.job}.log`)
     try {
-      mkdirSync(dir, { recursive: true })
+      makeFolder(dir)
       writeFileSync(file, clean)
       out(`LOG ${file}`)
     } catch (e) {

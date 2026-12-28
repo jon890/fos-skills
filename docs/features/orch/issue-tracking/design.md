@@ -65,6 +65,7 @@
 | `issues.enabled` | false | 이 저장소의 새 항목에 이슈를 만든다 |
 | `issues.scope` | `feature` | 만드는 범위. `feature` 는 기능 항목만, `all` 은 버그 수정을 포함한 모든 새 작업 항목이다 |
 | `issues.link_from_task` | false | 업무 참조로 이슈를 연결하고, 그 연결에 따른 닫기를 허용한다. `issues.enabled` 와 별도로 읽는다 |
+| `issues.auto_close` | 머신 설정, 없으면 false | 다시 열린 이슈를 [새 완료 근거로 닫는다](../../board/board-refresh/design.md#새-근거로-닫기) |
 | `issues.project` | 없음 | 새 이슈를 넣을 GitHub Project. `<owner>/<번호>` 로 적는다 |
 
 설정은 기능 폴더가 있는 저장소(`feature-repo` 칸, 없으면 보드의 저장소)에서 읽는다. 여러 저장소가 보드 하나를 함께 써도 저장소마다 따로 켠다.
@@ -216,7 +217,7 @@ worker 에게 주는 이슈는 이슈 칸에 이미 있거나, 시작한 뒤 연
 
 `issues.link_from_task` 를 켠 저장소에서만 한다. 띄우기는 보드 `task` 칸과 지시서 `업무:` 줄을 함께 읽고, 상주 루프는 보드 `task` 칸과 띄우기가 기록해 둔 지시서 참조를 읽는다. `baseline` 은 보지 않으므로 설정을 켜기 전부터 있던 항목도 연결한다.
 
-보드 칸은 이슈 주소만, 지시서 줄은 주소나 `#42` 꼴을 받는다. 번호는 항목의 저장소 기준이다. 보드와 지시서가 같은 이슈를 가리키면 하나로 본다. 일반 업무 주소와 업무 번호 칸(`task-ref`)은 보지 않는다.
+보드 칸은 이슈 주소만, 지시서 줄은 주소나 `#42` 형식을 받는다. 번호는 항목의 저장소 기준이다. 보드와 지시서가 같은 이슈를 가리키면 하나로 본다. 일반 업무 주소와 업무 번호 칸(`task-ref`)은 보지 않는다.
 
 보드의 `issue` 칸, 이미 연결한 기록, 지시서 `이슈:` 줄과 `--attach` 가 업무 참조보다 우선한다.
 
@@ -296,6 +297,8 @@ worker 에게 주는 이슈는 이슈 칸에 이미 있거나, 시작한 뒤 연
 
 만들거나 직접 붙인 이슈는 `issues.enabled` 를 끈 뒤에도 닫는다.
 
+닫은 이슈를 사람이 다시 열면 상주 루프는 다시 닫지 않는다. 다시 연 뒤의 새 근거로 닫는 일은 [보드 새로 고침](../../board/board-refresh/design.md#새-근거로-닫기)이 맡는다.
+
 업무 참조로 연결했다는 출처는 인계할 때 받는 맥에도 전달한다. 그래서 설정을 끈 받는 맥도 그런 이슈를 자동으로 닫지 않는다.
 
 `orch board del`, 인계의 원본 정리, `orch board tidy pick` 은 항목을 내리기 전에 마지막 상태와 PR, 이슈 칸이 바뀌었는지를 기록한다. `orch board tidy` 는 시작할 때 이슈 칸이 바뀐 항목을 기록한다. 보드 창에서 틱 사이에 완료하고 바로 지우면 앞 틱이 남긴 기록으로 판단한다. 연결이 한 번도 기록되지 않은 채 지워진 항목은 복원할 근거가 없다.
@@ -329,7 +332,7 @@ worker 는 지시서 줄의 `이슈: <주소>` 를 PR 본문에 그대로 둔다
 | `orch board issue <항목> --attach <번호 또는 주소>` | 이미 있는 이슈를 붙인다 |
 | 상주 루프의 이슈 단계 | 연결과 닫기를 하고, 나온 줄을 코디네이터의 Run 에 알림으로 보낸다 |
 
-주로 나오는 줄은 다음과 같다. 전체 목록과 꼴은 [issues.ts](../../../../skills/orch/scripts/lib/board/issues.ts) 머리 주석이 소유한다.
+주로 나오는 줄은 다음과 같다. 전체 목록과 형식은 [issues.ts](../../../../skills/orch/scripts/lib/board/issues.ts) 머리 주석이 소유한다.
 
 - `ISSUE-CREATED`, `ISSUE-ATTACHED`, `ISSUE-CLOSED`: 만들었다, 붙였다, 닫았다.
 - `ISSUE-LINKED`: 이미 연결돼 있어 할 일이 없다. `orch board issue` 만 내며 [board-issue.ts](../../../../skills/orch/scripts/board/board-issue.ts)가 소유한다.

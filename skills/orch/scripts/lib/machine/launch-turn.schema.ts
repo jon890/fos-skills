@@ -15,6 +15,8 @@ export type WaitCause = "closed" | "max" | "cooling" | "busy" | "turn" | "other"
 export type Waiting = {
   // 저장소 경로. 등록 시각이 같으면 이 글이 작은 쪽이 먼저다
   repo: string
+  // 출근한 동안 ORCH_DIR 로 여러 저장소가 한 목록을 쓸 때 그 요청의 실제 저장소. repo 와 같으면 적지 않는다
+  target?: string
   // 그 저장소에서 결과도 선점도 없는 대기 요청 가운데 가장 이른 등록 시각(ms)
   registeredAt: number
   // 마지막으로 적은 시각(ms). TURN_STALE_MS 가 지나면 그 저장소의 루프가 죽은 것으로 보고 무시한다
@@ -29,8 +31,10 @@ export type Waiting = {
   busySince?: number
 }
 
-// repo, registeredAt, seenAt 의 형식이 다르면 null 이다. 나머지 칸은 확인하지 않는다
+// repo, registeredAt, seenAt 의 형식이 다르면 null 이다. target 은 문자열이 아니면 버리고 나머지 칸은 확인하지 않는다
 export function parseWaiting(value: unknown): Waiting | null {
   const entry = objectOr(value)
-  return typeof entry.repo === "string" && Number.isFinite(entry.registeredAt) && Number.isFinite(entry.seenAt) ? (entry as Waiting) : null
+  if (typeof entry.repo !== "string" || !Number.isFinite(entry.registeredAt) || !Number.isFinite(entry.seenAt)) return null
+  const { target, ...rest } = entry
+  return { ...rest, ...(typeof target === "string" ? { target } : {}) } as Waiting
 }

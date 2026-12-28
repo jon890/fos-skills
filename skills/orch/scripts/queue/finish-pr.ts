@@ -208,7 +208,9 @@ import { addNext, FINISH, FINISH_NEXT, FINISH_RETRY } from "../lib/help/queue.ts
 import { FINISH_OPTIONS } from "../core/finish-options.ts"
 import { readKeys } from "../core/config-zone.ts"
 import type { Config } from "../core/config.ts"
+import { rethrowUnavailable } from "../lib/folder-place.ts"
 import { real, realPath } from "../lib/fs.ts"
+import { leaveAutomatic } from "../lib/github/gh-caller.ts"
 import { github } from "../lib/github/port.ts"
 import { outside } from "../lib/github/outside.ts"
 import { mainCheckout, repoArgProblem } from "../lib/git.ts"
@@ -985,6 +987,7 @@ function releasedRows(args: Args, repo: string): ReturnType<typeof readReleased>
   try {
     return readReleased(boardPath(repo, args.board))
   } catch (error) {
+    rethrowUnavailable(error)
     log(`시각 대기를 푼 단계의 기록을 읽지 못했다: ${(error as Error).message}`)
     return []
   }
@@ -1651,6 +1654,8 @@ export function reportError(e: unknown): void {
 }
 
 if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
+  // 상주 루프가 띄웠어도 이미 시작한 머지다. 자동 조회로 쉬지 않게 한다(lib/github/gh-caller.ts)
+  leaveAutomatic("queue finish")
   main(process.argv.slice(2)).then((code) => {
     process.exitCode = code
   }, reportError)

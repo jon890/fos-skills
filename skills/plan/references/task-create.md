@@ -11,7 +11,7 @@
 
 ## 다른 저장소의 스펙
 
-스펙이 다른 저장소에 있으면 `spec` 칸과 `check_feature.ts` 의 스펙 인자에 `<저장소 이름>:<경로>@<커밋 SHA>` 를 적는다. `design` 칸도 같은 꼴을 받는다.
+스펙이 다른 저장소에 있으면 `spec` 칸과 `check_feature.ts` 의 스펙 인자에 `<저장소 이름>:<경로>@<커밋 SHA>` 를 적는다. `design` 칸도 같은 형식을 받는다.
 예: `"spec": "fos-assistant:docs/features/budget-sync/spec.md@3f2a9c1"`. 저장소는 주 checkout 과 같은 폴더에 있는 그 이름의 폴더다.
 
 스펙을 gitignore 폴더로 복사해 그 경로를 적지 않는다. 커밋되지 않은 경로라 다른 worker 가 재현하지 못한다.

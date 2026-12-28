@@ -33,6 +33,7 @@ import { real } from "../fs.ts"
 import { readState, type StatePlace } from "../state-layout.ts"
 import { parseTurn, TURN_PHASES } from "../queue/queue-turn.ts"
 import type { QueueTurn } from "../queue/queue-turn.schema.ts"
+import { livePath } from "../folder-paths.ts"
 
 export type QueueRow = { place: "turn" | "queued" | "ready" | "out"; rank: number | null; reason: string | null; at: string | null }
 export type QueueView = { enabled: boolean; running: boolean; prs: Record<string, QueueRow>; error: string | null; activePrs?: number[] }
@@ -204,7 +205,7 @@ export function readView(place: StatePlace, isQueue: (pid: number, marker: strin
         running = true
         let logText = ""
         try {
-          logText = readFileSync(queue.log, "utf8")
+          logText = readFileSync(livePath(queue.log), "utf8")
         } catch {
           // 로그가 없으면 첫 PR 을 차례로 본다
         }

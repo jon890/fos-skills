@@ -25,6 +25,7 @@ import { machineDir } from "../machine/machine.ts"
 import { boardRepo } from "../coordinator/main-guard.ts"
 import { sendNotice } from "../coordinator/run-notice.ts"
 import { parseAutoNotified, type AutoNotified } from "./board-auto-notified.schema.ts"
+import { keyPath } from "../folder-paths.ts"
 
 type Line = { text: string; done: boolean }
 type Side = { lines?: Record<string, unknown>; fields?: Record<string, unknown> }
@@ -75,7 +76,7 @@ export function notifyAuto(repo: string, board: string, run: string | null, send
   if (!run || !existsSync(board)) return []
   const items = readBoard(board) as Record<string, unknown>[]
   const recorded = items.filter((item) => isObject(item["auto-undo"]) && typeof (item["auto-undo"] as AutoRecord).at === "string" && (item["auto-undo"] as AutoRecord).kind !== "audit")
-  const real = realpathSync(board)
+  const real = keyPath(realpathSync(board))
   const file = autoNoticeFile()
   if (!recorded.length && !existsSync(file)) return []
   const { ownItems } = boardOwnership(repo, items)

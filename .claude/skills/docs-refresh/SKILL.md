@@ -77,7 +77,7 @@ node scripts/run-tests.ts scripts/release scripts/repo-checks .claude/skills/doc
 
 ## doctor 알림 설치
 
-`orch doctor --run` 이 부르는 `session-resume` 핸들러로 어긋남을 한 줄로 알린다. 출력은 `[hook session-resume] DOCS-DRIFT <N>건. …` 꼴이다.
+`orch doctor --run` 이 부르는 `session-resume` 핸들러로 어긋남을 한 줄로 알린다. 출력은 `[hook session-resume] DOCS-DRIFT <N>건. …` 형식이다.
 orch 루트(`.orch/`)는 git 이 무시해 핸들러를 커밋할 수 없다. PC 마다 주 checkout 에서 한 번 설치한다.
 
 ```bash

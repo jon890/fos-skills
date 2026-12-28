@@ -16,3 +16,7 @@ test("절차 명령은 이름마다 그 절차를 내고 모르는 이름이나 
     assert.match(result.stderr, /orch board routine/)
   }
 })
+
+test("모든 루틴 안내에 며칠 뒤 확인 단계를 만들지 않는 규칙이 한 번 있다", () => {
+  for (const name of ROUTINE_NAMES) assert.equal(routineText(name).split("「며칠 뒤 확인」 단계를 새로 만들지 않는다").length, 2, name)
+})

@@ -110,6 +110,7 @@ export async function cleanupOrphans(ctx: StepContext, state: StepState): Promis
     if (!args.apply) return
     const ready = targets.filter(({ key }) => deletable(before[key], update.entries[key], now))
     if (!ready.length) return
+    // 설정으로 껐거나, 판정하는 사이 폴더 이름을 바꾸기 시작했으면 지우지 않는다
     const off = deletionOff(repo)
     if (off) return log(`주인 없음 지우지 않고 기록만 한다: ${off}`)
     await deleteOrphans(ctx, state, base, ready, update.entries)

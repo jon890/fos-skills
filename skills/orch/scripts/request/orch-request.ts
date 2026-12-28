@@ -52,6 +52,10 @@
 //             --result-file 의 merged_prs 가운데 PR 마무리가 기록하지 않은 PR 은 GitHub 에서 머지 여부를 조회해, 닫을 때 근거로 함께 남긴다.
 //             받는 저장소의 PR 이 아니면 stderr 에 REQUEST-PR-OTHER-REPO 를, 머지되지 않았으면 REQUEST-PR-NOT-MERGED 를 내고 REQUEST-RESULT-UNCONFIRMED 와 3. 조회하지 못하면 REQUEST-PR-LOOKUP-FAIL 과 1.
 //             그 PR 의 deployment 가 success 인데 summary 가 비면 2.
+//     done 의 뒤에 성공한 배포
+//             마무리가 배포를 success 로 남기지 못한 PR 을 결과가 success 라고 하면 summary 의 https://<호스트>/<owner>/<저장소>/actions/runs/<번호> 를 GitHub 에서 확인한다.
+//             finish.deploy_workflow 가 deploy_branch 에서 성공한 실행이고 실행한 커밋이 머지 커밋을 품으면 근거를 success 로 바꾼다. 그 설정이 없으면 바꾸지 않는다.
+//             실행을 읽지 못하면 REQUEST-PR-LOOKUP-FAIL 과 1. 조건이 다르면 REQUEST-RESULT-UNCONFIRMED 줄에 어긋난 칸과 다음에 할 일을 적고 3.
 //     list    REQUEST <번호> <상태> from=<보낸 저장소 이름> <요청 이름> 줄을 번호 순으로 낸다. --open 은 끝나지 않은 것만이다. 0.
 //     보드를 쓰지 못하면 BOARD-SKIP <저장소> <항목>(보드 파일 없음)이나 BOARD-FAIL <저장소> <항목> <이유> 를 더 낸다. 종료 코드는 바꾸지 않는다.
 //
@@ -96,6 +100,7 @@ import {
   readRequest,
   readRequestStrict,
   changeRequestScope,
+  completionEvidence,
   type KnowledgeInput,
   type PrEvidence,
   type RequestResult,
@@ -130,8 +135,8 @@ class Usage extends Error {}
 //     REQUEST-SCOPE-UNKNOWN            없는 제안이다
 //     REQUEST-WORK-REMAINING           연결된 PR, worker, 단계, 후속 작업이 남았거나 보드나 배포 뒤 할 일 기록을 읽지 못했다
 //     REQUEST-RESULT-REQUIRED          done 에 결과가 없거나, 결과에 머지된 PR 도 요약도 없다
-//     REQUEST-RESULT-UNCONFIRMED       결과의 PR 이나 배포가 기록한 근거와 다르다. done 에서 배포가 unknown 이거나, 배포가 필요한 저장소의 PR 인데 success 가 아니어도 이 코드다
-//     REQUEST-PR-LOOKUP-FAIL           PR 의 머지 여부를 조회하지 못했다. 요청은 그대로다
+//     REQUEST-RESULT-UNCONFIRMED       결과의 PR 이나 배포가 기록한 근거와 다르다. done 에서 배포가 unknown 이거나, 배포가 필요한 저장소의 PR 인데 success 가 아니어도 이 코드다. reason 에 어긋난 칸과 다음에 할 일이 있다
+//     REQUEST-PR-LOOKUP-FAIL           PR 의 머지 여부나 summary 의 배포 실행을 조회하지 못했다. 요청은 그대로다
 //     REQUEST-FINISHING                머지 뒤 마무리가 요청을 닫는 중이다
 //     REQUEST-CLOSED                   이미 끝난 요청이다
 //     REQUEST-REFUSED                  지금 상태가 받지 않는 답이다
@@ -559,11 +564,14 @@ function answer(action: RequestAction, values: Values, machine: boolean): number
   const knowledge = knowledgeInput(values)
   const direct = resultFile && (action === "done" || action === "fail") ? directEvidence(repo, number, resultFile) : []
   const config = action === "done" && resultFile ? rawSection(loadConfig(repo), "finish") : {}
+  const later = action === "done" && resultFile ? redeployed(repo, number, resultFile, direct, config) : { evidence: [], notes: [] }
   const result = answerRequest(repo, number, action, reason, values.run ?? null, new Date().toISOString(), {
     scopeVersion: version,
     result: resultFile,
     deploymentRequired: Boolean(config.deploy_workflow || config.deploy_branch),
     direct,
+    redeployed: later.evidence,
+    deployNotes: later.notes,
     knowledge,
   })
   if (!result.ok) {
@@ -610,6 +618,20 @@ function answer(action: RequestAction, values: Values, machine: boolean): number
   return 0
 }
 
+// 받는 저장소의 GitHub 호스트와 이름이다. PR 과 배포 실행이 이 저장소의 것인지 견준다
+function receiving(repo: string, number: number): { host: string; slug: string } {
+  const slug = parseRemote(git(repo, ["remote", "get-url", "origin"]).stdout)?.repo
+  const host = originHost(repo)
+  if (!slug || !host)
+    throw new RequestFailure(
+      1,
+      "REQUEST-PR-LOOKUP-FAIL",
+      "받는 저장소의 origin 주소를 읽지 못해 PR 이 이 저장소의 것인지 확인하지 못했다. git remote get-url origin 의 주소를 고친 뒤 다시 부른다",
+      requestId(number),
+    )
+  return { host, slug }
+}
+
 // 결과에 적은 PR 가운데 PR 마무리가 기록하지 않은 것을 GitHub 에서 조회해 머지 근거를 만든다. worker 없이 직접 머지한 PR 은 마무리를 거치지 않는다.
 // 배포 결과는 부른 쪽이 확인한 값이라 성공이면 요약에 근거를 요구한다. 머지되지 않은 PR 은 근거를 만들지 않아 완료가 거절된다
 function directEvidence(repo: string, number: number, result: RequestResult): PrEvidence[] {
@@ -622,15 +644,7 @@ function directEvidence(repo: string, number: number, result: RequestResult): Pr
   }
   if (!missing.length) return []
   // 남은 일 검사(directWorkProblem)는 번호만 본다. 다른 저장소의 같은 번호 PR 이 이 저장소 PR 의 근거가 되지 않게 한다.
-  const own = parseRemote(git(repo, ["remote", "get-url", "origin"]).stdout)?.repo
-  const host = originHost(repo)
-  if (!own || !host)
-    throw new RequestFailure(
-      1,
-      "REQUEST-PR-LOOKUP-FAIL",
-      "받는 저장소의 origin 주소를 읽지 못해 PR 이 이 저장소의 것인지 확인하지 못했다. git remote get-url origin 의 주소를 고친 뒤 다시 부른다",
-      requestId(number),
-    )
+  const { host, slug: own } = receiving(repo, number)
   const found: PrEvidence[] = []
   for (const url of missing) {
     const target = apiTarget(url)
@@ -650,6 +664,73 @@ function directEvidence(repo: string, number: number, result: RequestResult): Pr
     found.push({ url, merge_commit: merge as string, deployment: result.deployment, deploy_commit: result.deployment === "success" ? (merge as string) : null })
   }
   return found
+}
+
+const RUN_URL = /https:\/\/([\w.-]+)\/([\w.-]+\/[\w.-]+)\/actions\/runs\/(\d+)/g
+
+type DeployRun = { status?: string; conclusion?: string; head_sha?: string; head_branch?: string; path?: string; name?: string; workflow_id?: number }
+
+// gh run list --workflow 처럼 workflow 이름, 파일 이름, 경로, 번호를 모두 받는다
+function isWorkflow(run: DeployRun, wanted: string): boolean {
+  const path = String(run.path ?? "").split("@")[0]
+  return [run.name, path, basename(path), run.workflow_id].some((value) => String(value).toLowerCase() === wanted.toLowerCase())
+}
+
+// PR 마무리가 배포를 success 로 기록하지 못한 PR 을, 부른 쪽이 success 라고 하면 summary 에 적은 배포 실행으로 확인해 success 근거로 바꾼다.
+// 받는 저장소의 실행이고, 성공했고, 실행한 커밋이 그 PR 의 머지 커밋을 품어야 한다. finish.deploy_workflow 가 deploy_branch 에서 돈 것만 센다.
+// 그 설정이 없으면 어느 실행이 배포인지 알 수 없어 바꾸지 않는다. CI 실행을 배포 성공으로 남기지 않는다.
+// notes 는 바꾸지 못한 까닭이다. 거절 줄에 붙인다
+function redeployed(repo: string, number: number, result: RequestResult, direct: PrEvidence[], config: Record<string, unknown>): { evidence: PrEvidence[]; notes: string[] } {
+  const none = { evidence: [], notes: [] }
+  const workflow = String(config.deploy_workflow ?? "")
+  if (result.deployment !== "success" || !workflow) return none
+  const record = readRequestStrict(repo, number)
+  if (!record || isClosed(record.state)) return none
+  const branch = String(config.deploy_branch ?? "")
+  const rows = [...completionEvidence(record), ...direct].filter((pr) => result.merged_prs.includes(pr.url))
+  const unknown = rows.filter((pr) => pr.deployment === "unknown")
+  const targets = unknown.length ? unknown : rows.every((pr) => pr.deployment === "not_required") ? rows : []
+  if (!targets.length) return none
+  const { host, slug } = receiving(repo, number)
+  const runs = new Map([...(result.summary ?? "").matchAll(RUN_URL)].map((m) => [m[0], { host: m[1].toLowerCase(), slug: m[2].toLowerCase(), id: m[3] }]))
+  if (!runs.size) return { evidence: [], notes: [`summary 에 배포 실행 주소(https://${host}/${slug}/actions/runs/<번호>)가 없다`] }
+  const ref = { host, slug }
+  const found = new Map<string, PrEvidence>()
+  const notes: string[] = []
+  let unread = ""
+  for (const [url, at] of runs) {
+    if (at.host !== host.toLowerCase() || at.slug !== slug) {
+      notes.push(`${url} 은 받는 저장소(${host}/${slug})의 실행이 아니다`)
+      continue
+    }
+    const got = jsonResult<DeployRun>(github().checks.run(ref, at.id, { cwd: repo, cache: false }))
+    if (!got.ok) {
+      unread = url
+      continue
+    }
+    const run = got.data
+    const head = run.head_sha ?? ""
+    if (run.status !== "completed" || run.conclusion !== "success" || !head) {
+      notes.push(`${url} 은 성공한 실행이 아니다(${run.conclusion || run.status || "상태 없음"})`)
+      continue
+    }
+    if (!isWorkflow(run, workflow) || run.head_branch !== branch) {
+      notes.push(`${url} 은 배포 workflow ${workflow} 의 ${branch} 실행이 아니다(${run.name ?? "이름 없음"}, ${run.head_branch ?? "브랜치 없음"})`)
+      continue
+    }
+    for (const pr of targets) {
+      if (found.has(pr.url)) continue
+      // behind 0 은 머지 커밋의 커밋이 모두 실행한 커밋에 들어 있다는 뜻이다
+      const behind = head === pr.merge_commit ? { ok: true as const, value: "0" } : github().repos.behindBy(ref, pr.merge_commit, head)
+      if (!behind.ok) unread = url
+      else if (behind.value.trim() === "0") found.set(pr.url, { url: pr.url, merge_commit: pr.merge_commit, deployment: "success", deploy_commit: head })
+      else notes.push(`${url} 의 커밋 ${head.slice(0, 7)} 에 ${pr.url} 의 머지 커밋 ${pr.merge_commit.slice(0, 7)} 이 없다`)
+    }
+  }
+  if (unread && found.size < targets.length) {
+    throw new RequestFailure(1, "REQUEST-PR-LOOKUP-FAIL", `배포 실행을 읽지 못했다: ${unread}. 주소를 확인하고 잠시 뒤 같은 명령을 다시 부른다`, requestId(number))
+  }
+  return { evidence: [...found.values()], notes }
 }
 
 // done, fail 의 지식 점검 옵션. 받음, 보류, 거절은 이 값을 읽지 않는다(lib/coordinator/requests.ts 의 closingKnowledge)

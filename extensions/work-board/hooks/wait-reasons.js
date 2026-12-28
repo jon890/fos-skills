@@ -5,6 +5,7 @@ import { STEP, hideEventTag, parseEventTag, stageTag } from "./event-tags.js"
 import { parseStepMark } from "./step-marks.js"
 import { hiddenStageLine, prRowsOf, rowMerged, rowText } from "../../../modules/work-board/pr-rows.ts"
 import { withoutEvidence } from "../../../skills/orch/scripts/core/evidence.ts"
+import { withoutWaitBasis } from "../../../skills/orch/scripts/core/wait-basis.ts"
 import { prNumbers, stagesOf } from "../../../skills/orch/scripts/core/board-pr-stages.ts"
 
 const DONE_MARKS = ["✓", "[x]", "[X]"]
@@ -110,7 +111,8 @@ function externalStep(row) {
   if ((event && DEPLOY_EVENTS.includes(event.event)) || DEPLOY_EVENTS.includes(stageTag(row.raw))) return true
   const mark = parseStepMark(row.raw)
   if (mark && mark.mark === "wait") return external(mark.condition ?? mark.body)
-  return WAIT_WORDS.test(row.text) && external(row.text)
+  const text = withoutWaitBasis(row.text)
+  return WAIT_WORDS.test(text) && external(text)
 }
 
 export function externalWaitReasons(item) {
@@ -156,8 +158,9 @@ function rowCause(item, row) {
   if (mark?.condition) return textCause(item, mark.condition)
   const tag = parseEventTag(row.raw)
   if (tag) return prCause(item, Number(tag.pr), tag.event)
-  if (mark?.mark !== "wait" && !WAIT_WORDS.test(row.text)) return null
-  return textCause(item, mark ? mark.body : stepBody(row.text))
+  // 날짜 대기의 이유는 남은 기다림이 아니다. 시각이 지나 표시를 뗀 줄에 남아 있어도 원인으로 읽지 않는다
+  if (mark?.mark !== "wait" && !WAIT_WORDS.test(withoutWaitBasis(row.text))) return null
+  return textCause(item, withoutWaitBasis(mark ? mark.body : stepBody(row.text)))
 }
 
 // 단계 번호가 같은 참고 쪽 줄에는 저장된 사건·확인을 붙이지 않는다. 줄이 직접 가리키는 PR은 어느 쪽이든 보인다.

@@ -373,7 +373,7 @@ test("이미 끝난 요청이면 근거나 범위가 맞지 않아도 마무리�
       writeRequest({ ...record, state })
       assert.equal(startRequestFinish(record, true).line, "REQUEST-RESULT-REQUIRED R1", state)
       writeRequest({ ...record, state, pr_evidence: mismatched.pr_evidence })
-      assert.equal(startRequestFinish(record, true).line, "REQUEST-RESULT-UNCONFIRMED R1", state)
+      assert.match(startRequestFinish(record, true).line!, /^REQUEST-RESULT-UNCONFIRMED R1 배포 기록 unknown\(\S+\/pull\/1 unknown\)\. 다음: /, state)
       writeRequest({ ...record, state, ...mismatched })
       for (const final of [true, false]) assert.equal(startRequestFinish(record, final).line, "REQUEST-SCOPE-VERSION-MISMATCH R1", `${state}, 마지막 PR ${final}`)
     }

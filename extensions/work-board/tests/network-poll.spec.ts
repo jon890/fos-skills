@@ -136,7 +136,7 @@ test("실패해도 자동 재시도는 주기를 지키고, 다른 종류의 조
 
 test("조회가 멈춘 상태 줄은 PR·CI 의 확인 시각을 보이고 활성 상태에서는 숨긴다", () => {
   const prsAt = "2026-11-05T04:05:00.000Z"
-  const state = { prs: [{ fail: 1 }], at: Date.parse("2026-11-05T05:00:00.000Z") }
+  const state = { prs: [{ fail: 1, failed: ["test"] }], at: Date.parse("2026-11-05T05:00:00.000Z") }
   const line = statusLine([], state, { paused: true, prsAt })
   assert.ok(line.includes("PR 1(CI 실패 1) (" + clockOf(prsAt) + " 기준 · 조회 쉼)"))
   assert.ok(!line.includes(clockOf("2026-11-05T05:00:00.000Z")), "로컬 상태를 읽은 시각과 구분한다")

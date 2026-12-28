@@ -20,7 +20,11 @@ import { machineDir } from "../../lib/machine/machine.ts"
 import { cloudMark } from "../../lib/cloud/prompt.ts"
 import { cloudClone } from "../../lib/cloud/start.ts"
 import { writeRecord } from "../../lib/distribution/handoff-records.ts"
+import { setMemoryReserve } from "../../../tests/fixtures/github-memory-model.ts"
+import { throwOnGhReserve } from "../../lib/github/gh-call.ts"
+import { withGhCaller } from "../../lib/github/gh-caller.ts"
 import { withOutside } from "../../lib/github/outside.ts"
+import { forgetRunMemo } from "../../lib/pr/merge-readiness.ts"
 import { markMergedAt } from "../../lib/queue/finish-marks.ts"
 import { registerRun, runKey } from "../../lib/coordinator/loop.ts"
 import { jsonOf, saveText } from "../../lib/fs.ts"
@@ -1468,6 +1472,45 @@ test("기준 브랜치에서도 같은 워크플로가 실패하면 세션에 �
   await withOutside({ baseWorkflowFailed: () => true }, () => run())
   assert.equal(resent.length, 0)
   assert.match(sent[0].body, /클라우드 세션에 보내지 않았다: main 에서도 같은 워크플로가 실패한다/)
+})
+
+for (const codex of [false, true])
+  test(`다른 서비스의 몫 때문에 ${codex ? "Codex 작업의 리뷰 한도를" : "세션에 보낼 실패인지"} 읽지 못하면 보내지도 알리지도 않고, 다시 읽은 틱에 한도로 알린다`, async (t) => {
+    t.after(() => setMemoryReserve(null))
+    opened({
+      notified: { start: true },
+      ...(codex ? { provider: "codex" as const, base: "main", url: null, codex: { slug: "octo/app", start: HEADS[1], turnAt: 1, finishedAt: 2, result: "done" as const, head: HEADS[0] } } : {}),
+    })
+    const review = { ...check("FAILURE", "claude-review"), detailsUrl: `https://github.com/octo/app/actions/runs/9/job/${codex ? 7101 : 7102}` }
+    github = { requiredChecks: { main: ["test", "claude-review"] }, checkRuns: { [codex ? 7101 : 7102]: { output: { title: "Review", summary: "You've hit your weekly limit · resets 6am" } } } }
+    prs = [pr(3, { statusCheckRollup: [check("SUCCESS"), review] })]
+    const until = Date.now() + 40 * 60_000
+    setMemoryReserve({ until, only: (method) => method === "checks.checkRun" || method === "checks.jobLog" })
+    // CI 판정이 읽은 한도는 한 실행에서 기억한다. 알림 단계가 새로 읽게 비운다
+    const notifyHeld: typeof notifyClouds = (ctx, state) => {
+      forgetRunMemo()
+      return withGhCaller("loop notifyClouds", () => notifyClouds(ctx, state))
+    }
+    const held = () => run("all", [], [readOpenPrs, findCloudPrs, checkCi, notifyHeld])
+    const errors = (await held()).errors
+    assert.match(String(Object.entries(errors).find(([key]) => key.startsWith("cloud-notices-reserved"))?.[1]), /^\d{4}-/)
+    await held()
+    assert.deepEqual([resent.length, kinds()], [0, []])
+    setMemoryReserve(null)
+    await held()
+    assert.deepEqual([resent.length, kinds()], [0, ["CLOUD-PR-CI"]])
+    assert.match(sent[0].body, /리뷰 계정의 사용 한도로만 실패했다/)
+  })
+
+test("다른 서비스의 몫 때문에 기준 브랜치의 실행을 읽지 못하면 세션에 보내지 않고, 다시 읽은 틱에 보낸다", async () => {
+  opened({ notified: { start: true } })
+  prs = failing(HEADS[0])
+  const until = Date.now() + 40 * 60_000
+  const baseWorkflowFailed = () => (throwOnGhReserve({ resource: "core", remaining: 900, limit: 5000, reserve: 1000, reset: until / 1000, until }, "github.com"), false)
+  await withOutside({ baseWorkflowFailed }, () => run())
+  assert.deepEqual([resent.length, kinds()], [0, []])
+  await withOutside({ baseWorkflowFailed: () => false }, () => run())
+  assert.equal(resent.length, 1)
 })
 
 test("한 틱에 한 세션에만 보내고, 밀린 작업의 첫 결과는 보낸 다음 틱에 알린다", async () => {
@@ -3856,11 +3899,67 @@ test("Codex 인계와 늦은 결과는 한 번씩만 알리고 같은 브랜치�
   assert.equal(resent.length, 0)
 })
 
-test("Codex 중단 알림은 사유 파일이 있다는 표시만 보낸다", async () => {
+test("Codex 중단 알림은 사유 파일이 지워졌으면 파일이 있었다는 표시만 보낸다", async () => {
   seed({ provider: "codex", base: "main", url: null, codex: { slug: "octo/app", start: HEADS[0], result: "stopped", finishedAt: 2, handoff: "작업 중단", remote: "없음", hasDiagnostic: true } })
   await run()
   assert.deepEqual(kinds(), ["CLOUD-HANDOFF"])
   assert.match(sent[0].body, /맥에 진단 파일 있음/)
+  assert.doesNotMatch(sent[0].body, /이유:|이어받을|--resume-remote/)
+})
+
+test("Codex 결정 필요 알림은 이유 한 줄, 브랜치 이름, 답의 커밋과 맥에서 이어받는 방법을 보인다", async () => {
+  const { repo } = world
+  seed({
+    provider: "codex",
+    base: "main",
+    url: null,
+    codex: { slug: "octo/app", start: HEADS[0], result: "decision", head: HEADS[1], headRemote: "일치", finishedAt: 2, handoff: "결정 필요", remote: "있음", hasDiagnostic: true },
+  })
+  const file = join(machineDir(), "cloud", "codex-result-reasons", basename(codexDir(repo)), "a.log")
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
+  writeFileSync(file, "응답 형식을 바꿔야 한다\n", { mode: 0o600 })
+  await run()
+  const { body } = sent[0]
+  assert.ok(body.includes(`원격 브랜치 있음(feat/a). 원격 브랜치의 마지막 커밋이 답의 커밋 ${HEADS[1].slice(0, 8)} 이다.`), body)
+  assert.ok(body.includes("\n이유: 응답 형식을 바꿔야 한다\n"), body)
+  assert.doesNotMatch(body, /맥에 진단 파일 있음/)
+  const next = body.split("\n").filter((line) => line.startsWith("다음: "))
+  assert.equal(next.length, 1, body)
+  assert.match(next[0], /cloud-done --id a --repo .*orch worker launch --spec .*a\.md.* --repo .* --name <워크트리 이름> --resume-remote/)
+  assert.match(next[0], /`cloud: only` 가 있으면 그 줄을 먼저 지운다/)
+})
+
+test("Codex 인계 뒤 온 결과의 커밋이 원격 브랜치와 다르면 늦은 결과 알림에 다르다고 적는다", async () => {
+  const fallback = world.extra!
+  world.extra = (argv, opts) =>
+    argv.includes("ls-remote") && argv.includes("--exit-code") ? { code: 0, stdout: `${HEADS[0]}\trefs/heads/feat/a\n`, stderr: "", timedOut: false } : fallback(argv, opts)
+  seed({
+    provider: "codex",
+    base: "main",
+    url: null,
+    notified: { start: true, handoff: true },
+    codex: { slug: "octo/app", start: HEADS[0], result: "stopped", head: HEADS[1], finishedAt: 2, handoff: "기한 초과", remote: "없음", late: true },
+  })
+  await run()
+  assert.deepEqual(kinds(), ["CLOUD-LATE"])
+  assert.ok(sent[0].body.includes(`원격 브랜치 있음(feat/a). 원격 브랜치의 커밋이 답의 커밋 ${HEADS[1].slice(0, 8)} 과 다르다.`), sent[0].body)
+  assert.match(sent[0].body, /--resume-remote/)
+  assert.deepEqual([record().codex!.remote, record().codex!.headRemote], ["있음", "불일치"])
+})
+
+test("Codex 늦은 결과에서 원격을 읽지 못하면 앞서 본 브랜치가 있다고 하지 않고 미확인으로 적는다", async () => {
+  const fallback = world.extra!
+  world.extra = (argv, opts) => (argv.includes("ls-remote") && argv.includes("--exit-code") ? { code: 128, stdout: "", stderr: "fatal", timedOut: false } : fallback(argv, opts))
+  seed({
+    provider: "codex",
+    base: "main",
+    url: null,
+    notified: { start: true, handoff: true },
+    codex: { slug: "octo/app", start: HEADS[0], result: "stopped", finishedAt: 2, handoff: "기한 초과", remote: "있음", late: true },
+  })
+  await run()
+  assert.ok(sent[0].body.includes("원격 브랜치 미확인(feat/a)."), sent[0].body)
+  assert.doesNotMatch(sent[0].body, /--resume-remote/)
 })
 
 for (const [scenario, stderr, expected, pushedBranch] of [

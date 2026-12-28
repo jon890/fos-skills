@@ -1,4 +1,4 @@
-// 자동 실행과 수동 실행은 같은 저장 보드의 회차를 공유한다. 원격 쓰기는 하지 않는다.
+// 자동 실행과 수동 실행은 같은 저장 보드의 회차를 공유한다. 원격 쓰기는 설정 issues.auto_close 를 켠 저장소의 이슈 닫기뿐이다(lib/board/issue-evidence.ts).
 import { existsSync } from "node:fs"
 import { resolve } from "node:path"
 import { parseArgs } from "node:util"
@@ -8,14 +8,16 @@ import { expandArgs } from "../lib/args.ts"
 import { mainCheckout } from "../lib/git.ts"
 import { readBoard, itemsOfRepo, boardOwnership, foreignPrs } from "../lib/board/board.ts"
 import { boardPath } from "../lib/board/board-file.ts"
-import { issueAssessment, readIssues } from "../lib/board/issues.ts"
-import { consumeRequests, due, hash, publish, questions, refreshStore, recipient, settled, unread } from "../lib/board/refresh-state.ts"
+import { closeByEvidence, writeAccess, type CanWrite } from "../lib/board/issue-evidence.ts"
+import { autoClose, closeTarget, issueAssessment, readIssues, repoKey } from "../lib/board/issues.ts"
+import { announced, consumeRequests, due, hash, publish, questions, refreshStore, recipient, settled, unread } from "../lib/board/refresh-state.ts"
 import { type Finding, type State } from "../lib/board/refresh-state.schema.ts"
 import { readRecently, readTasks, taskFindings, taskTargets } from "../lib/board/task-refresh.ts"
 import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
 import { registeredRuns } from "../lib/coordinator/loop.ts"
+import { deliverNotice } from "../lib/coordinator/run-notice.ts"
 import type { Peer } from "../lib/distribution/handoff-records.ts"
-import { repoIdentity } from "../lib/distribution/multi-mac-policy.ts"
+import { originRepository } from "../lib/distribution/multi-mac-policy.ts"
 import { refreshBudget, Busy, BUSY_EXIT, Deferred, HOUR, Refused, lockBefore } from "../lib/github/refresh-budget.ts"
 import { isDetail, readBatch, type Read, type Snapshot, type Target } from "../lib/github/refresh-query.ts"
 import { boardHelp } from "../lib/help/board.ts"
@@ -26,6 +28,8 @@ import { audit, applyPlans, auditText, type AuditReader, type AuditReport } from
 // 판정과 저장에 남겨 둘 시간과, GitHub 조회 뒤 외부 업무를 읽을 시간
 const JUDGE_MS = 5000
 const TASK_RESERVE_MS = 6000
+// 한 회차에 닫으려고 확인하는 이슈 수. 이슈마다 조회와 쓰기가 여러 번이라 시한과 시간당 예산 안에 든다
+const CLOSE_MAX = 3
 
 function reader(): AuditReader {
   return {
@@ -38,7 +42,17 @@ function reader(): AuditReader {
   }
 }
 
-function collect(repo: string, file: string, slug: string, now: Date) {
+// 조회할 호스트와 저장소다. scope 는 조회 대상 키의 앞부분이고, github.com 이 아니면 호스트를 붙인다.
+// 그래야 호스트가 다른 같은 이름의 저장소가 저장한 조회 결과를 나눠 쓰지 않는다. github.com 의 키는 그대로라 앞서 저장한 기록을 읽는다
+function origin(repo: string) {
+  const found = originRepository(repo)
+  if (!found) throw new Error("GitHub 저장소를 확인할 수 없다. origin 이 없거나 <호스트>/<owner>/<저장소> 꼴이 아니다. git remote get-url origin 을 확인한다")
+  return { ...found, scope: found.host === "github.com" ? found.repo : found.host + "/" + found.repo }
+}
+
+type Origin = ReturnType<typeof origin>
+
+function collect(repo: string, file: string, at: Origin, now: Date) {
   const targets = new Map<string, Target>()
   const links = new Map<string, Set<string>>()
   const items = readBoard(file)
@@ -48,9 +62,11 @@ function collect(repo: string, file: string, slug: string, now: Date) {
     if (!links.has(id)) links.set(id, new Set())
     links.get(id)!.add(target.key)
   }
-  const number = (id: string, n: number) => add(id, { key: slug + "#" + n, repo: slug, number: n })
+  const number = (id: string, n: number) => add(id, { key: at.scope + "#" + n, repo: at.repo, number: n })
+  // 이슈 주소는 github.com 것만 읽는다. 다른 호스트의 저장소에서 조회하면 그 호스트의 같은 이름 저장소를 읽으므로 뺀다
+  const address = (url: unknown) => (at.host === "github.com" ? parseIssueAddress(url) : null)
   const issue = (id: string, url: unknown) => {
-    const parsed = parseIssueAddress(url)
+    const parsed = address(url)
     if (parsed) add(id, { key: issueKey(url)!, repo: parsed.repo.toLowerCase(), number: parsed.number })
   }
   const local = itemsOfRepo(repo, file, items, { byRows: true })
@@ -61,7 +77,7 @@ function collect(repo: string, file: string, slug: string, now: Date) {
     const foreign = ignored.get(item.id)
     if (!foreign) return
     for (const n of numbers) if (!foreign.has(String(n))) number(item.id, n)
-    for (const branch of branches) add(item.id, { key: slug + ":" + branch, repo: slug, branch })
+    for (const branch of branches) add(item.id, { key: at.scope + ":" + branch, repo: at.repo, branch })
   }
   audit(repo, file, input, now)
   for (const item of local) {
@@ -72,7 +88,7 @@ function collect(repo: string, file: string, slug: string, now: Date) {
   // Project 칸은 끝난 항목의 이슈까지 본다. 이 대상은 PR 과 이슈 판정을 막지 않게 links 에 넣지 않는다
   const cards = new Map<string, string[]>()
   for (const item of local) {
-    const parsed = parseIssueAddress(item.issue)
+    const parsed = address(item.issue)
     if (!parsed) continue
     const key = issueKey(item.issue)! + "/project"
     targets.set(key, { key, repo: parsed.repo.toLowerCase(), number: parsed.number, project: true })
@@ -249,7 +265,16 @@ function cardFindings(key: string, ids: string[], items: Map<unknown, Record<str
   })
 }
 
-function judge(repo: string, file: string, slug: string, now: Date, data: ReturnType<typeof collect>, state: State) {
+// 새 근거로 닫을 수 있는 이슈인가. 권한과 맡음, 근거를 쓴 시각은 닫기 직전에 새로 읽어 확인한다.
+// 처음 닫는 이슈는 연결 항목이 끝나면 상주 루프가 닫으므로, 닫힌 뒤 사람이 다시 연 이슈만 본다
+function closable(repo: string, key: string, snapshot: Snapshot, data: ReturnType<typeof collect>): boolean {
+  if (!snapshot.reopened) return false
+  const target = closeTarget(repo, key, data.records, true)
+  return !!target && !target.problem && repoKey(target.featureRepo) === repoKey(repo)
+}
+
+function judge(repo: string, file: string, at: Origin, now: Date, data: ReturnType<typeof collect>, state: State) {
+  const enabled = autoClose(repo)
   const input = reader()
   const candidates: Based<Finding>[] = []
   const linksOf = (id: string) => [...(data.links.get(id) ?? [])]
@@ -259,7 +284,7 @@ function judge(repo: string, file: string, slug: string, now: Date, data: Return
     const result = state.results[key]
     if (target.project || result.status !== "ok" || !result.last) continue
     const snapshot = result.last
-    if (target.repo === slug) {
+    if (target.repo === at.repo) {
       if (snapshot.kind === "branch") input.heads.set(target.branch!, snapshot.prs ?? null)
       else if (snapshot.kind === "pr" || snapshot.kind === "issue") input.refs.set(target.number!, { kind: snapshot.kind, state: snapshot.state, draft: !!snapshot.draft, head: snapshot.head ?? "" })
     }
@@ -278,12 +303,17 @@ function judge(repo: string, file: string, slug: string, now: Date, data: Return
       .filter(Boolean)
       .join(", ")
     const reason = decision?.reason === "not planned" ? "기존 판정은 계획 안 함" : decision ? "기존 판정은 완료" : "완료 근거 확인 필요"
+    const close = enabled && evidence.length > 0 && closable(repo, key, snapshot, data)
+    const tried = close ? state.closing?.tried[key] : undefined
     candidates.push({
       keys: [key, ...connected.flatMap((i) => linksOf(i.id)), ...sources.map(([k]) => k)],
       value: {
         key,
-        reason: [reason, ...evidence, held, snapshot.reopened ? "다시 열린 이슈" : ""].filter(Boolean).join(", "),
-        revision: hash([reason, snapshot.edited, snapshot.reopened, evidence.sort(), held]),
+        reason: [reason, ...evidence, held, snapshot.reopened ? "다시 열린 이슈" : "", close ? "자동 닫기 대상" : ""].filter(Boolean).join(", "),
+        revision: hash([reason, snapshot.edited, snapshot.reopened, evidence.sort(), held, ...(close ? ["자동 닫기"] : [])]),
+        ...(close ? { closable: true as const } : {}),
+        ...(tried?.hold ? { hold: tried.hold } : {}),
+        ...(tried?.approval ? { approval: tried.approval } : {}),
       },
     })
   }
@@ -304,10 +334,59 @@ function judge(repo: string, file: string, slug: string, now: Date, data: Return
 
 // `q` 가 보고하는 네 묶음이다. 원격을 다시 부르지 않고 지금 보드와 저장한 조회 결과로 만든다. 고친 것은 이 회차에 쓴 것만 적는다
 function overview(repo: string, file: string, state: State, applied: Partial<Pick<AuditReport, "fixes" | "failed" | "overwrites">> | undefined, preview: boolean): AuditReport {
-  const slug = repoIdentity(repo)?.toLowerCase() ?? ""
+  const at = origin(repo)
   const now = new Date()
-  const { report } = judge(repo, file, slug, now, collect(repo, file, slug, now), state)
+  const { report } = judge(repo, file, at, now, collect(repo, file, at, now), state)
   return { ...report, fixes: [], failed: [], overwrites: [], ...applied, applied: !preview }
+}
+
+// 닫기를 시작하지 못하는 이유. 비었으면 이번 회차가 닫을 목록을 빠짐없이 알린 것이다. 읽지 못한 이슈나 PR 이 있으면 목록에 빠진 이슈가 있을 수 있다.
+// Project 칸은 닫기에 쓰지 않고 권한이 없는 저장소에서는 늘 실패하므로 보지 않는다
+export function startBlocks(state: State, run: string | null, error?: string): string[] {
+  const unread = Object.entries(state.results).flatMap(([key, r]) => (!key.endsWith("/project") && (r.status === "failed" || r.status === "deferred") ? [key] : []))
+  const missed = [...new Set([...state.pending, ...unread])]
+  const unsent = state.candidates.filter((c) => c.closable && !announced(state, c, run)).map((c) => c.key)
+  return [
+    ...(error ? [error] : []),
+    ...(missed.length ? ["읽지 못한 대상 " + missed.join(" ")] : []),
+    ...(unsent.length ? [(run ? "목록 알림의 도착을 확인하지 못한 이슈 " : "목록 알림을 받을 Run 이 없는 이슈 ") + unsent.join(" ")] : []),
+  ]
+}
+
+// 닫을 목록을 알린 다음 회차부터 오래전에 시도한 이슈부터 닫는다. 닫지 못한 이유는 후보에 붙인다. 닫은 이슈의 알림 줄을 돌려준다
+async function closeListed(repo: string, state: State, listed: Finding[], budget: ReturnType<typeof refreshBudget>, deadline: number, save: () => void): Promise<string[]> {
+  const { tried } = state.closing!
+  const known = new Map<string, CanWrite>()
+  const access = (slug: string) => {
+    if (!known.has(slug)) known.set(slug, writeAccess(slug, budget))
+    return known.get(slug)!
+  }
+  const closed: string[] = []
+  const queue = [...listed].sort((a, b) => (tried[a.key]?.at ?? 0) - (tried[b.key]?.at ?? 0)).slice(0, CLOSE_MAX)
+  for (const c of queue) {
+    let stop = false
+    let result: Awaited<ReturnType<typeof closeByEvidence>>
+    try {
+      result = await closeByEvidence(repo, c.key, budget, access, deadline)
+    } catch (e) {
+      stop = e instanceof Deferred || e instanceof Refused
+      result = { hold: (e as Error).message }
+    }
+    if ("closed" in result) {
+      closed.push(result.closed)
+      delete tried[c.key]
+      const last = state.results[c.key]?.last
+      if (last) state.results[c.key].last = { ...last, state: "CLOSED" }
+      state.candidates = state.candidates.filter((old) => old.key !== c.key)
+    } else {
+      tried[c.key] = { at: Date.now(), ...result }
+      delete c.approval
+      Object.assign(c, result)
+    }
+    save()
+    if (stop) break
+  }
+  return closed
 }
 
 // ask 는 `q` 가 부르는 회차다. 한 시간 안에 읽은 대상은 다시 읽지 않고 그 결과로 후보를 낸다. 보드는 이번에 읽은 근거로만 고친다
@@ -320,11 +399,10 @@ export async function refresh(repo: string, file: string, auto: boolean, preview
     if (auto && !due(state, Date.now())) return { skipped: "한 시간 이내" }
     if (!preview && (state.finished ?? 0) >= requested) return { skipped: "겹친 회차", state }
     if (Date.now() >= deadline) return { skipped: "실행 시한" }
-    const slug = repoIdentity(repo)?.toLowerCase()
-    if (!slug) throw new Error("GitHub 저장소를 확인할 수 없다")
+    const at = origin(repo)
     const now = new Date()
     const requests = store.requests()
-    const data = collect(repo, file, slug, now)
+    const data = collect(repo, file, at, now)
     const revision = hash([data.items, data.records.items, data.records.closures])
     const save = () => {
       if (!preview) store.save(state)
@@ -332,10 +410,13 @@ export async function refresh(repo: string, file: string, auto: boolean, preview
     const tasks = taskTargets(repo, data.local, data.items)
     const external = [...tasks.targets.values()].some((t) => t.id)
     // 판정할 시간과 외부 업무를 읽을 시간을 남긴다. 조회가 끝까지 시한을 쓰면 고치기 전에 부모가 중단한다
-    const budget = refreshBudget(repo, store.dir, deadline - JUDGE_MS - (external ? TASK_RESERVE_MS : 0), () => {
+    const readUntil = deadline - JUDGE_MS - (external ? TASK_RESERVE_MS : 0)
+    const begin = () => {
       if (auto) state.auto = Date.now()
       save()
-    })
+    }
+    // 사람이 부른 회차는 다른 저장소가 조회하는 동안 차례를 기다린다. 자동 회차는 바로 끝내고 가까운 틱에서 다시 시도한다
+    const budget = refreshBudget(repo, store.dir, readUntil, begin, undefined, undefined, !auto, undefined, at.host)
     const fresh = new Set<string>()
     const recent = new Set<string>()
     const readTaskKeys = new Set<string>()
@@ -391,7 +472,7 @@ export async function refresh(repo: string, file: string, auto: boolean, preview
     }
     const peers = new Map<string, Peer>()
     const assess = () => {
-      const found = judge(repo, file, slug, now, data, state)
+      const found = judge(repo, file, at, now, data, state)
       for (const { value: c } of found.candidates) {
         if (!Object.values(data.records.items).some((r) => r.state === "handed-off" && issueKey(r.issue) === c.key)) continue
         const peer = recipient(repo, c.key)
@@ -442,12 +523,22 @@ export async function refresh(repo: string, file: string, auto: boolean, preview
       return { state, stats: budget.stats, applied: { fixes: plans.flatMap((p) => p.fixes), failed: [] }, error }
     }
     const applied = applyPlans(file, plans, localIso(now), deadline)
+    if (!autoClose(repo)) delete state.closing
+    else state.closing ??= { tried: {} }
+    // `q` 는 질문을 기다리는 사람이 있어 닫지 않는다. 끊긴 회차도 닫지 않는다
+    const listed = candidates.filter((c) => c.closable && (c.keys ?? []).every((k) => fresh.has(k)))
+    const closed = state.closing?.armed && !ask && !error ? await closeListed(repo, state, listed, budget, readUntil, save) : []
+    const remaining = candidates.filter((c) => state.results[c.key]?.last?.state !== "CLOSED" || !c.closable)
     state.finished = Date.now()
-    publish(state, candidates, run, save, undefined, peers, kept)
+    publish(state, remaining, run, save, undefined, peers, kept, !!state.closing && !state.closing.armed)
+    // 대상을 모두 읽고 닫을 목록을 알린 뒤에야 닫기를 시작한다. 처음 켠 저장소의 옛 이슈를 알리지 않고 닫지 않게 한다
+    if (state.closing && !startBlocks(state, run, error).length) state.closing.armed ??= Date.now()
+    if (state.closing) for (const key of Object.keys(state.closing.tried)) if (!data.targets.has(key)) delete state.closing.tried[key]
     consumeRequests(requests, state)
     state.finished = Date.now()
     save()
-    return { state, stats: budget.stats, applied, error }
+    if (run) for (const line of closed) deliverNotice(run, "ISSUE-CLOSED", line)
+    return { state, stats: budget.stats, applied, error, closed }
   })
 }
 
@@ -461,6 +552,16 @@ const OPTIONS = {
   help: { type: "boolean", short: "h" },
 } as const
 
+// 자동으로 닫지 못한 이유와, 근거를 인정하려면 쓰기 권한자가 이슈에 달 댓글
+const holdLines = (c: Finding): string[] => [...(c.hold ? [`닫지 않음 ${c.key} ${c.hold}`] : []), ...(c.approval ? [`승인 댓글 ${c.key}`, c.approval] : [])]
+
+// 설정을 켰는데 아직 닫기를 시작하지 못한 저장소에 그 이유를 한 줄로 낸다
+export function waitLines(repo: string, state: State): string[] {
+  if (!autoClose(repo) || state.closing?.armed) return []
+  const blocks = startBlocks(state, registeredRuns(repo)[0]?.run ?? null)
+  return ["자동 닫기 시작 전: " + (blocks.join(", ") || "켠 뒤 끝까지 읽은 회차가 아직 없다")]
+}
+
 const seen = (at?: number) => (at ? new Date(at).toLocaleString("ko-KR", { timeZone: "Asia/Seoul" }) : "")
 
 // `--ask` 의 출력. `후보` 만 묻고, `뺌` 과 `미확인` 은 이유와 마지막 상태를 보이기만 한다
@@ -468,7 +569,7 @@ export function askLines(state: State, now: number): string[] {
   const { ask, held, missed } = questions(state, now)
   return [
     `BOARD-ASK 물을 후보 ${ask.length}, 뺀 후보 ${held.length}, 읽지 못한 대상 ${missed.length}`,
-    ...ask.map((c) => `후보 ${c.key} ${c.reason}`),
+    ...ask.flatMap((c) => [`후보 ${c.key} ${c.reason}`, ...holdLines(c)]),
     ...held.map((c) => `뺌 ${c.key} ${c.reason} · 마지막 확인 ${seen(c.at) || "없음"}`),
     ...missed.map(([key, r]) => `미확인 ${key} ${r.reason} · 마지막 상태 ${r.last?.state ?? "확인 전"} ${seen(r.at)}`.trimEnd()),
   ]
@@ -499,8 +600,10 @@ export async function main(argv: string[], auto = false): Promise<number> {
       const guard = guardWrite(boardRepo(cwd, file), "board refresh", values["not-main"])
       if (guard.code) return guard.code
     }
+    // 저장소 이름을 못 읽으면 저장한 결과를 `후보 0` 으로 내지 않고 이유를 낸다
+    if (values.show) origin(repo)
     const result = values.show
-      ? { state: refreshStore(file, repo).read(), error: undefined, applied: undefined, skipped: undefined, busy: undefined }
+      ? { state: refreshStore(file, repo).read(), error: undefined, applied: undefined, skipped: undefined, busy: undefined, closed: undefined }
       : await withRunDeadline(performance.now() + 30000, () => refresh(repo, file, auto, !!values["dry-run"], start + 30000, !!values.ask))
     if (auto && result.busy) return BUSY_EXIT
     if (auto && result.error) console.error(result.error)
@@ -512,7 +615,12 @@ export async function main(argv: string[], auto = false): Promise<number> {
     } else if (!auto) {
       console.log("BOARD-REFRESH", result.skipped ?? result.error ?? "후보 " + result.state?.candidates.length)
       const held = new Set(result.state ? questions(result.state, Date.now()).held : [])
-      for (const c of result.state?.candidates ?? []) console.log(c.key, c.reason + (held.has(c) && c.at ? " · 마지막 확인 " + seen(c.at) : ""))
+      for (const line of result.closed ?? []) console.log("ISSUE-CLOSED", line)
+      if (result.state) for (const line of waitLines(repo, result.state)) console.log(line)
+      for (const c of result.state?.candidates ?? []) {
+        console.log(c.key, c.reason + (held.has(c) && c.at ? " · 마지막 확인 " + seen(c.at) : ""))
+        for (const line of holdLines(c)) console.log(line)
+      }
       for (const [key, r] of Object.entries({ ...result.state?.results, ...result.state?.tasks })) if (r.status !== "ok") console.log(key, r.reason, r.last?.state ?? "확인 전", seen(r.at))
     }
     return result.error || result.applied?.failed.length ? 1 : 0

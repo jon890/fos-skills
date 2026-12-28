@@ -39,7 +39,7 @@ import { mainCheckout } from "../git.ts"
 import { machineDir } from "../machine/machine.ts"
 import { boardRepo } from "../coordinator/main-guard.ts"
 import { run, runGroup } from "../proc.ts"
-import { boardKey } from "./step-ready.ts"
+import { boardKept, boardKey } from "./step-ready.ts"
 import { parseWaitEventRecords, type WaitEventRecords } from "./wait-events.schema.ts"
 
 export type WaitLine = { id: string; number: number; text: string; name: string; owner: ItemOwner }
@@ -235,7 +235,7 @@ export async function checkWaitEvents(repo: string, opts: WaitEventsOptions): Pr
           result.failed.push(`WAIT-EVENT ${label} 알림을 보내지 못했다: ${oneLine(e)}`)
         }
       }
-      const kept = Object.fromEntries(Object.entries(boards).filter(([one]) => one !== key && existsSync(one)))
+      const kept = Object.fromEntries(Object.entries(boards).filter(([one]) => one !== key && boardKept(one)))
       const next = Object.keys(records).length ? { ...kept, [key]: records } : kept
       writeFileAtomic(file, JSON.stringify({ boards: next } satisfies WaitEventRecords) + "\n")
     },

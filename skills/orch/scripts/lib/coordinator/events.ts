@@ -129,7 +129,7 @@ import { inside, isFile, real } from "../fs.ts"
 import { mainCheckout } from "../git.ts"
 import { ghBin } from "../github/gh.ts"
 import { orcaBin } from "../orca.ts"
-import { ensureIgnored, NAMES, orchDir, pathOf } from "../paths.ts"
+import { trackedFile, ensureIgnored, NAMES, orchDir, pathOf } from "../paths.ts"
 import { asStateFile, stateFile, type StateFile } from "../state-layout.ts"
 import { killGraceMs } from "../env.ts"
 import { cutter, signalCode, stoppedReason, stopping } from "../proc.ts"
@@ -247,9 +247,9 @@ function handlerEnv(event: string, repo: string, root: string, checkout: string)
   return env
 }
 
-function timeoutSec(event: string, repo: string, root: string): number {
+function timeoutSec(event: string, repo: string): number {
   // 표(core/config-keys.ts 의 HOOKS)는 객체인지만 본다. 모르는 이벤트와 이 이벤트의 값은 여기서 판정한다(표 밖 판정)
-  const { timeouts } = readKeys(loadConfig(repo, { file: join(root, NAMES.config) }), "hooks", ["timeouts"])
+  const { timeouts } = readKeys(loadConfig(repo), "hooks", ["timeouts"])
   if (timeouts === undefined) return EVENTS[event].timeoutSec
   const unknown = Object.keys(timeouts)
     .filter((key) => !Object.hasOwn(EVENTS, key) && !RETIRED_DRAFT_CI_EVENTS.includes(key))
@@ -266,7 +266,7 @@ function timeoutSec(event: string, repo: string, root: string): number {
 export function eventTimeoutSec(event: string, repo: string): number {
   if (!Object.hasOwn(EVENTS, event)) throw new Error(`모르는 이벤트: ${event}. ${Object.keys(EVENTS).join(", ")} 중 하나다`)
   const main = mainCheckout(repo)
-  return timeoutSec(event, main, orchDir(main))
+  return timeoutSec(event, main)
 }
 
 // 잠금 ------------------------------------------------------------------
@@ -576,13 +576,13 @@ export function executeWith(start: Start, argv: string[], opts: ExecuteOptions):
 // 이벤트의 핸들러 파일 <orch 루트>/hooks/<이벤트>.ts. 없으면 null 이다. fire 가 부르는 파일과 같다.
 // 핸들러가 없으면 입력을 만들 필요가 없어, 입력에 비싼 조회가 드는 쪽(wait-important 의 gh)이 먼저 본다.
 export function handlerFile(event: string, repo: string): string | null {
-  const file = handlerPath(event, orchDir(repo))
+  const file = handlerPath(event, repo)
   if (isFile(file)) return file
   return event === "decision-pending" ? fileURLToPath(new URL("../../handlers/decision-pending.ts", import.meta.url)) : null
 }
 
-function handlerPath(event: string, root: string): string {
-  return join(root, NAMES.hooks, `${event}.ts`)
+function handlerPath(event: string, repo: string): string {
+  return trackedFile(repo, join(NAMES.hooks, `${event}.ts`))
 }
 
 function emptyResult(): FireResult {
@@ -594,12 +594,12 @@ export async function fire(event: string, input: Record<string, unknown>, ctx: F
   // 주 checkout 과 orch 루트를 한 번만 구해 아래에 넘긴다. pathOf, ensure, loadConfig 가 저마다 구하면 git 을 여러 번 부른다.
   const repo = mainCheckout(ctx.repo)
   const root = orchDir(repo)
-  const file = handlerFile(event, repo) ?? handlerPath(event, root)
+  const file = handlerFile(event, repo) ?? handlerPath(event, repo)
   const hasHandler = isFile(file)
   if (!hasHandler) return emptyResult()
 
   const spec = EVENTS[event]
-  const seconds = timeoutSec(event, repo, root)
+  const seconds = timeoutSec(event, repo)
   const out = ctx.out ?? ((line: string) => void process.stdout.write(`${line}\n`))
   const handler = file
   const argv = [process.execPath, "--disable-warning=ExperimentalWarning", file]

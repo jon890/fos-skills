@@ -13,11 +13,13 @@
 //
 // 로그: 모든 줄을 state/loop.log 에 붙이고 stdout 에도 쓴다. 붙이기 전에 1MB 를 넘으면 loop.log.1 로 돌린다.
 //     --start 의 자식은 stdio 를 버린다. 파일 서술자를 자식에 넘기지 않는 것은 돌린 뒤에도 자식이 loop.log.1 에 쓰게 되기 때문이다.
+//     자동 조회가 다른 서비스의 GitHub 몫을 남기려고 쉰다는 줄(GH-RESERVED)은 글이 같으면 한 번만 남긴다.
 //     틱 자식은 stdout 에만 쓴다. 부모가 그 줄을 loop.log 로 옮기므로 두 번 쓰이지 않는다.
 //     잡지 않은 예외와 거부된 promise 는 스택을 로그에 남기고 1 로 끝난다.
 
 import { appendFileSync, renameSync, statSync } from "node:fs"
 import { asStateFile, type StateFile } from "../../lib/fs.ts"
+import { GH_RESERVED } from "../../lib/github/gh-rate-limit.ts"
 import { emit } from "../../lib/output.ts"
 import type { RunResult } from "../../lib/proc.ts"
 import { LIVE_DISPATCH, workerFor, workerRows } from "../../lib/worker/workers.ts"
@@ -30,7 +32,16 @@ export const SWEEP_TIMEOUT_MS = 600_000
 // 틱 자식은 stdout 에만 쓴다(머리 주석의 「로그」)
 let logFile: StateFile | null = null
 
+// 로그를 쓰는 부모가 이미 남긴 GH-RESERVED 줄. 쉬는 동안 틱마다 같은 줄이 오므로 한 번만 남긴다. 쉬는 시각이 바뀌면 줄도 달라져 다시 남긴다
+const reservedTold = new Set<string>()
+const RESERVED_TOLD_MAX = 500
+
 export function log(line: string): void {
+  if (logFile && line.includes(`${GH_RESERVED} `)) {
+    if (reservedTold.has(line)) return
+    if (reservedTold.size >= RESERVED_TOLD_MAX) reservedTold.clear()
+    reservedTold.add(line)
+  }
   if (logFile) {
     try {
       logFile.write((path) => {

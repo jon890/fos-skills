@@ -28,11 +28,14 @@ import { SECTIONS } from "../core/config.ts"
 import { ConfigError, RemovedConfigError, REMOVED_CONFIG_KEYS, REMOVED_SECTIONS } from "../core/config.ts"
 import type { Config } from "../core/config.ts"
 import { chmodSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs"
-import { resolve } from "node:path"
+import { dirname, resolve } from "node:path"
 import { orchWord } from "./commands.ts"
+import { liveSetting } from "./folder-paths.ts"
+import { mainCheckout } from "./git.ts"
 import { ensure, pathOf } from "./paths.ts"
 import { shQuote } from "./py.ts"
 import { withFileLock, type LockOptions } from "../../../../modules/file-lock.ts"
+import { makeFolder } from "./folder-place.ts"
 
 // 파일이나 링크가 있는지. 확인하지 못하면 있다고 보고, 까닭은 이어지는 읽기가 알린다
 function present(file: string): boolean {
@@ -73,7 +76,27 @@ export function loadConfig(repo: string, opts: { file?: string } = {}): Config {
     const names = removed.map(({ section, key }) => `${section}.${key}`).join(", ")
     throw new RemovedConfigError(`orch 5.2.0 에서 삭제한 설정: ${names}. ${orchWord()} doctor migrate-hooks --repo ${shQuote(repo)} --apply 로 핸들러에 옮긴다`)
   }
-  return parsed as Config
+  return withLivePaths(repo, parsed) as Config
+}
+
+// 작업 폴더를 가리킬 수 있는 키. 폴더를 옮긴 뒤에도 설정의 글자는 옛 이름일 수 있어 읽을 때 지금 자리로 바꾼다
+const FOLDER_KEYS = [
+  ["finish", "board"],
+  ["finish", "specs_dir"],
+  ["cleanup", "board"],
+  ["cleanup", "orch_dir"],
+  ["cleanup", "previews"],
+] as const
+
+function withLivePaths(repo: string, config: Record<string, unknown>): Record<string, unknown> {
+  for (const [section, key] of FOLDER_KEYS) {
+    const values = config[section] as Record<string, unknown> | undefined
+    const value = values?.[key]
+    if (typeof value !== "string" || !value) continue
+    // 다른 저장소의 폴더를 정하지 못해도 이 저장소의 설정은 읽는다. 그 경로를 여는 쪽이 멈춘다
+    values![key] = liveSetting(mainCheckout(repo), value)
+  }
+  return config
 }
 
 // 검사 없이 읽는다. 파일도 링크도 없으면 exists false, JSON 이 깨졌거나 읽지 못했으면 error 에 이유, 아니면 value 다.
@@ -91,6 +114,7 @@ export function readConfigFile(repo: string, file = pathOf("config", repo)): { f
 // 검사표를 import 하지 않아 기존 설정 읽기는 npm 의존 없이 계속 돈다.
 export function updateConfig(repo: string, change: (value: unknown, exists: boolean) => unknown, opts: LockOptions & { file?: string } = {}): void {
   const file = opts.file ?? pathOf("config", repo)
+  makeFolder(dirname(file))
   withFileLock(
     file,
     (lock) => {

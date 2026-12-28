@@ -15,6 +15,7 @@ import * as routing from "./routing.ts"
 import { SPEC_GUIDE, SPEC_HELP } from "./spec.ts"
 import * as tools from "./tools.ts"
 import { VERIFICATION_GUIDE, VERIFICATION_HELP } from "./verification.ts"
+import { WORK_GUIDE, WORK_HELP } from "./work.ts"
 import { WORKER_GUIDE, WORKER_HELP } from "./worker.ts"
 
 export { renderHelp } from "./format.ts"
@@ -30,6 +31,7 @@ export const HELP: Record<string, HelpDoc> = {
   ...SPEC_HELP,
   ...STUDY_HELP,
   ...VERIFICATION_HELP,
+  ...WORK_HELP,
   ...WORKER_HELP,
   "cleanup sweep": SWEEP,
   "cleanup worktree": WORKTREE,
@@ -114,6 +116,7 @@ export const GROUP_GUIDE: Record<string, string> = {
   spec: SPEC_GUIDE,
   study: STUDY_GUIDE,
   verification: VERIFICATION_GUIDE,
+  work: WORK_GUIDE,
   worker: WORKER_GUIDE,
   worktree: tools.WORKTREE_GUIDE,
 }

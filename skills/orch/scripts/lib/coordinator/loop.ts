@@ -53,6 +53,7 @@ import { mainCheckout } from "../git.ts"
 import { START_SLACK_MS } from "../owner-lock.ts"
 import { repoArgOf } from "../queue/queue-process.ts"
 import { judgeLoop } from "../../core/loop.ts"
+import { liveSetting } from "../folder-paths.ts"
 
 export const DEFAULT_ALIVE_SEC = 30
 
@@ -117,6 +118,7 @@ export function registeredRuns(repo: string): RunEntry[] {
       .filter((name) => name.endsWith(".json"))
       .map((name) => readRunFile(join(dir, name)))
       .filter((e): e is RunEntry => e !== null)
+      .map((e) => ({ ...e, specs_dir: e.specs_dir && liveSetting(mainCheckout(repo), e.specs_dir) }))
   })
   return entries.sort((a, b) => (a.registered_at < b.registered_at ? -1 : a.registered_at > b.registered_at ? 1 : a.run < b.run ? -1 : a.run > b.run ? 1 : 0))
 }

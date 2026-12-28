@@ -45,6 +45,7 @@ import { isLive } from "../worker/worker-state.ts"
 import { workerEnds } from "../../core/board-workers.ts"
 import { matchBoardItems } from "../../core/merge-readiness.ts"
 import type { BoardMatch } from "../../core/merge-readiness.ts"
+import { rethrowUnavailable } from "../folder-place.ts"
 
 // 보드 저장소의 읽기와 같은 정규화다(줄을 {text, done} 으로, 옛 형식은 안내와 함께 예외). 읽기 모델을 하나로 둔다(스펙 DECISION7)
 export function readBoard(file: string): BoardItem[] {
@@ -67,7 +68,8 @@ export function specItemId(repo: string, text: string): string | null {
   try {
     const file = boardPath(repo)
     return existsSync(file) ? String(itemById(readBoard(file), id)?.id ?? id) : id
-  } catch {
+  } catch (error) {
+    rethrowUnavailable(error)
     return id
   }
 }
@@ -78,7 +80,8 @@ export function newBoardItemId(repo: string, worktree: string, name = "", review
   try {
     const items = readBoard(boardPath(repo))
     return newestWorktreeItem(items, basename(worktree))?.id ?? (review && fallback ? freeItemId(items, fallback) : fallback)
-  } catch {
+  } catch (error) {
+    rethrowUnavailable(error)
     return fallback
   }
 }
@@ -103,38 +106,55 @@ export function artifactBoardId(repo: string, text: string, worktree: string, na
     if (document.meta.pr === undefined) return null
     const pr = String(document.meta.pr)
     return latest(itemsWithPr(repo, file, items, pr))?.id ?? latest(itemsWithPr(repo, file, items, pr, "merged-pr"))?.id ?? null
-  } catch {
+  } catch (error) {
+    rethrowUnavailable(error)
     return null
   }
 }
 
 // 띄우기 이력으로 공유 보드의 항목 주인을 찾는다. worker 를 이어 띄우거나 다른 Run 으로 옮기면 새 dispatch 는 이력에 없어 바뀐 기록(dispatch-links.ts)과 띄우기 기록(launched-workers)을 함께 본다.
-// 바뀐 기록을 남기기 전의 줄도 있으므로, 이력에 있는 워크트리 이름의 줄은 dispatch 를 몰라도 남의 것으로 단정하지 않는다. 워크트리 이름이 겹치거나 이력을 읽지 못하면 끊김 판정에서 남의 워크트리라고 단정하지 않는다.
+// 바뀐 기록을 남기기 전의 줄도 있으므로, 이력에 있는 워크트리 이름의 줄은 dispatch 를 몰라도 남의 것으로 단정하지 않는다. 워크트리 이름이 겹치면 남의 워크트리라고 단정하지 않는다.
 // dispatches 는 이 저장소가 띄운 것으로 아는 dispatch 다. 이력을 읽지 못했으면 비어 있다
-export function boardOwnership(repo: string, items: Record<string, unknown>[]): { ownItems: Set<string>; foreignWorktrees: Set<string>; dispatches: ReadonlySet<string> } {
+//
+// unlaunched 는 이 저장소가 띄우지 않은 줄만 있는 워크트리다. 폴더가 없다는 이유로 줄을 끝내는 판정(board/board-activity.ts 의 gone)이 쓴다.
+// foreignWorktrees 는 PR 번호와 항목을 가르는 데 쓰며, 이 저장소가 띄운 것이 하나도 없으면 비어 있다. unlaunched 는 그때도 채운다.
+// 다만 그때는 끝남이 아닌 줄이 있는 워크트리만 담는다. 줄이 모두 끝났으면 지킬 줄이 없고, 대표 칸을 비우지 않으면 끝난 항목이 닫히지 않는다.
+// 보드만 있고 worker 를 다른 저장소에 띄우면 이 저장소의 이력은 늘 비어 있어, 살아 있는 다른 저장소의 worker 를 끊김으로 적었다(2026-12-28).
+// 이력이 빈 것과 읽지 못한 것은 다르다. 읽지 못하면 unread 에 이유를 담고 unlaunched 도 비운다. 그때 gone 은 아무 워크트리도 없어졌다고 하지 않는다
+export function boardOwnership(
+  repo: string,
+  items: Record<string, unknown>[],
+): { ownItems: Set<string>; foreignWorktrees: Set<string>; unlaunched: Set<string>; dispatches: ReadonlySet<string>; unread: string | null } {
   const ownItems = new Set<string>()
-  const foreignWorktrees = new Set<string>()
+  const unlaunched = new Set<string>()
+  const unended = new Set<string>()
   let dispatches: Set<string>
   const localWorktrees = new Set<string>()
   try {
     const history = launchHistory(repo)
     dispatches = new Set(history.map((row) => row.dispatch))
-    if (history.length > 0) for (const launch of allLaunches(repo)) dispatches.add(launch.dispatch)
+    for (const launch of allLaunches(repo)) dispatches.add(launch.dispatch)
     addLinkedDispatches(repo, dispatches)
     for (const row of history) localWorktrees.add(basename(row.worktree))
-  } catch {
-    return { ownItems, foreignWorktrees, dispatches: new Set() }
+  } catch (e) {
+    return { ownItems, foreignWorktrees: new Set(), unlaunched, dispatches: new Set(), unread: (e as Error).message }
   }
-  if (dispatches.size === 0) return { ownItems, foreignWorktrees, dispatches }
   for (const item of items) {
     for (const row of boardWorkerRows(item)) {
       if (row.dispatch && dispatches.has(row.dispatch)) ownItems.add(String(item.id))
       if (!row.dispatch || dispatches.has(row.dispatch)) localWorktrees.add(row.worktree)
-      else foreignWorktrees.add(row.worktree)
+      else {
+        unlaunched.add(row.worktree)
+        if (row.status !== "done") unended.add(row.worktree)
+      }
     }
   }
-  for (const worktree of localWorktrees) foreignWorktrees.delete(worktree)
-  return { ownItems, foreignWorktrees, dispatches }
+  for (const worktree of localWorktrees) {
+    unlaunched.delete(worktree)
+    unended.delete(worktree)
+  }
+  if (dispatches.size === 0) return { ownItems, foreignWorktrees: new Set(), unlaunched: unended, dispatches, unread: null }
+  return { ownItems, foreignWorktrees: unlaunched, unlaunched, dispatches, unread: null }
 }
 
 // 보드를 함께 쓰는 저장소 가운데 이 저장소의 항목만 남긴다. PR 번호는 저장소마다 따로 매겨져, 번호로 항목을 찾는 곳은 먼저 이 함수로 좁힌다.

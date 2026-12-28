@@ -3,11 +3,11 @@ name: foreman
 description: |
   foreman(작업반장)은 Orca worker 에게 일을 나눠 맡기고 PR 머지와 정리까지 챙긴다.
   "/foreman", "/orch", "worker 띄워", "worker 로 맡겨", "병렬로 맡겨", "코디네이터", "머지 큐",
-  "worker_done 확인", "PR 머지하고 정리" 같은 요청이면 이 스킬을 쓴다.
+  "worker_done 확인", "PR 머지하고 정리", "출근했다", "퇴근한다" 같은 요청이면 이 스킬을 쓴다.
   다른 저장소의 일은 `orch request send` 로 그 저장소 메인 세션에 맡긴다.
   Orca 명령과 worker 생명 주기는 `orchestration` 스킬이 맡는다.
 metadata:
-  version: "0.273.0"
+  version: "0.282.0"
 ---
 
 # foreman
@@ -52,11 +52,12 @@ command -v orch >/dev/null || orch() { node "$SKILL_DIR/../../bin/orch" "$@"; }
 
 최소 수정 범위, 이미 내린 결정의 적용, 규칙 안의 검증 방법, 한도에 걸린 모델 교체는 묻지 않고 정한다. 검사를 약하게 만드는 안은 받지 않는다.
 사용자 대신 정했거나 묻기를 미뤘으면 바로 `orch night add` 로 적는다.
+출근했다고 하면 `orch work on`, 퇴근한다고 하면 `orch work off` 다.
 
 ## 하지 않는 것
 
 - `worker-start` 로 띄우거나 worker 터미널에 직접 쓰지 않는다.
-- 머지를 worker 에게 맡기지 않는다. auto mode 가 머지나 배포를 막으면 우회하지 않고, 명령을 보여 사용자가 실행하게 한다.
-- 워크트리를 git 으로 직접 지우지 않고 `orch cleanup worktree` 를 쓴다. 다른 세션이 띄운 것은 건드리지 않는다.
-- 나중에 맡기겠다고 한 일을 말로만 두지 않는다. 바로 맡기거나 보드에 남긴다(`orch board --help`).
-- 개선, 공부, 지식 후보를 대화에만 두지 않는다. `orch knowledge --help` 에서 어디에 적을지 골라 바로 적는다.
+- 머지를 worker 에게 맡기지 않는다. auto mode 가 머지나 배포를 막으면 우회하지 않고 사용자가 실행할 명령을 보인다.
+- 워크트리는 `orch cleanup worktree` 로만 지운다. 다른 세션이 띄운 것은 건드리지 않는다.
+- 나중에 맡길 일을 말로만 두지 않고 바로 맡기거나 보드에 남긴다(`orch board --help`).
+- 개선, 공부, 지식 후보는 대화에만 두지 않고 `orch knowledge --help` 에서 자리를 골라 적는다.

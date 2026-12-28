@@ -236,13 +236,14 @@ import { besideWarnings } from "../lib/launch/worker-spec-copy.ts"
 import { launchedChanges } from "../lib/launch/worker-changes.ts"
 import { launchHistory } from "../lib/launch/launch-history.ts"
 import { codexEnabled, cloudEnabled, cloudOrderNotices, cloudSpecProblems, featureDocs } from "../lib/cloud/gate.ts"
+import { repoRelative } from "../lib/cloud/outgoing.ts"
 import { CloudRecordsError, unfinishedClouds } from "../lib/cloud/records.ts"
 import { defaultBase, git } from "../lib/git.ts"
 import { apiTarget } from "../lib/github/gh.ts"
 import { github } from "../lib/github/port.ts"
 import { GITHUB_PR_FILES_MAX } from "../lib/pr/pr-files.ts"
 import { orchDir, pathOf, requireMigrated } from "../lib/paths.ts"
-import { workFolderName, workFolderNamePattern } from "../lib/work-folder.ts"
+import { WORK_FOLDER_NAMES, workFolderNamePattern } from "../lib/work-folder.ts"
 import { readMoves } from "../lib/cleanup/legacy-handoff.ts"
 import { reviewPrOf, reviewPrOfSpec, verifySpecOf } from "../lib/review/review.ts"
 import { prDecisionOf } from "../lib/spec/completion.ts"
@@ -280,6 +281,7 @@ import { TEMP_PATH } from "../lib/spec/temp-path.ts"
 import { COMMANDS, GROUPS } from "../lib/commands.ts"
 import { renderHelp, usageLine } from "../lib/help/format.ts"
 import { SPEC_HELP, lintLine } from "../lib/help/spec.ts"
+import { rethrowUnavailable } from "../lib/folder-place.ts"
 
 const HELP = SPEC_HELP["spec lint"]
 const USAGE = usageLine(HELP)
@@ -409,8 +411,8 @@ function orchRootPrefix(repoRoot: string): string {
 }
 
 function orchHandoffPrefix(prefix: string, repoRoot: string): boolean {
-  const slash = `${workFolderName()}/`
-  if (prefix === "" || prefix === slash || prefix.endsWith(`/${slash}`) || ORCH_HANDOFF_PREFIX.test(prefix)) return true
+  const slashes = WORK_FOLDER_NAMES.map((name) => `${name}/`)
+  if (prefix === "" || slashes.some((slash) => prefix === slash || prefix.endsWith(`/${slash}`)) || ORCH_HANDOFF_PREFIX.test(prefix)) return true
   const root = orchRootPrefix(repoRoot)
   return prefix === root || prefix.endsWith(root)
 }
@@ -1241,7 +1243,8 @@ function boardErrors(spec: Spec, repoRoot: string, source: LoopSource, worktree:
     file = boardPath(repoRoot)
     if (!existsSync(file)) return []
     items = readBoard(file)
-  } catch {
+  } catch (error) {
+    rethrowUnavailable(error)
     return []
   }
   if (none) {
@@ -1536,7 +1539,8 @@ function lint(
         const docs = featureDocs(repo.root, defaultBranch, document.meta)
         if (!docs.ok) errors.push(draft(spec.name, document.line(["loop", "spec"]), "클라우드", [docs.reason, docs.fix].filter(Boolean).join(". ")))
         spec.lines.forEach((line, index) => {
-          const local = CLOUD_LOCAL.exec(line)
+          // 저장소 안의 절대 경로는 보낼 때 상대 경로로 바뀐다
+          const local = CLOUD_LOCAL.exec(repoRelative(line, repo.root))
           if (local) warnings.push(draft(spec.name, index + 1, "클라우드", `\`${local[1]}\` 는 클라우드 세션에 없는 경로다. 필요한 내용을 지시서에 옮긴다`))
         })
       }

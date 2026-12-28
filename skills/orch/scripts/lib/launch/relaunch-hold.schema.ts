@@ -16,6 +16,8 @@ export type RelaunchHold = {
   spec: string | null
   // 표시를 적은 시각(ISO 8601 UTC). 여기서부터 HOLD_MS(24시간) 동안만 지킨다
   at: string
+  // 돌던 worker 를 끄고 적은 표시다. 다시 부른 relaunch 가 그 자리를 이어받는다. 옛 표시에는 없다
+  stopped?: true
 }
 
 // dispatch, worktree, at 가운데 하나라도 문자열이 아니면 null 이고, 읽는 쪽은 그 표시를 건너뛴다. 문자열이 아닌 spec 은 null 이다.
@@ -24,5 +26,5 @@ export function parseRelaunchHold(value: unknown): RelaunchHold | null {
   if (typeof value !== "object" || value === null) return null
   const v = value as Record<string, unknown>
   if (typeof v.dispatch !== "string" || typeof v.worktree !== "string" || typeof v.at !== "string") return null
-  return { dispatch: v.dispatch, worktree: v.worktree, spec: typeof v.spec === "string" ? v.spec : null, at: v.at }
+  return { dispatch: v.dispatch, worktree: v.worktree, spec: typeof v.spec === "string" ? v.spec : null, at: v.at, ...(v.stopped === true ? { stopped: true as const } : {}) }
 }

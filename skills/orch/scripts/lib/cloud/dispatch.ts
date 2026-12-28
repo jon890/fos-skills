@@ -12,8 +12,7 @@
 import { git } from "../git.ts"
 import { launchCodex, type CodexJob } from "./codex-run.ts"
 import { codexDir, codexRoom, codexVerdict, type CodexTarget } from "./gate.ts"
-import { codexPrompt } from "./prompt.ts"
-import { existsSync, mkdirSync, readFileSync } from "node:fs"
+import { existsSync, mkdirSync } from "node:fs"
 import { join } from "node:path"
 import { issueKey } from "../../core/issue-text.ts"
 import { lintSpecs, renderFinding, fixedRecommend } from "../../spec/spec-lint.ts"
@@ -27,6 +26,8 @@ import { lockFile, readRecords } from "../distribution/handoff-records.ts"
 import { locked } from "../flock.ts"
 import { claimStartRefusal, issueStartRefusal } from "../launch/claim-start.ts"
 import {
+  clearCloud,
+  dropOnly,
   editLaunchWaits,
   holdStart,
   keepOffCloud,
@@ -47,32 +48,34 @@ import { cloudWork } from "../usage/routing-cloud.ts"
 import { allLiveSpecPaths, liveSpecPaths, siblingSpecs } from "../spec/spec.ts"
 import { readSpecFrontmatter, type SpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import { boardItemOf, boardMoved, cloudBoardItem, cloudIssue, linkCloudIssue, madeItem, noteWaitBoard, takenItem } from "./board.ts"
-import {
-  cloudEnabled,
-  cloudSpecProblems,
-  cloudTarget,
-  cloudVerdict,
-  featureDocs,
-  MAC_FIX,
-  noteActive,
-  prBaseOf,
-  roomLeft,
-  withCloudLock,
-  type CloudAccount,
-  type FeatureDocs,
-  type Verdict,
-} from "./gate.ts"
+import { cloudSpecProblems, cloudTarget, cloudVerdict, featureDocs, MAC_FIX, noteActive, prBaseOf, roomLeft, withCloudLock, type CloudAccount, type FeatureDocs, type Verdict } from "./gate.ts"
 import { macWork, remoteWork, type MacWork } from "./mac-work.ts"
-import { cloudPrompt } from "./prompt.ts"
-import { cloudRecords, editCloudRecords, ENABLE_FIX, failCloud, freshId, newCloudRecord, runCloud, sessionRefusal, updateCloudRecord, updateStarting, type CloudRecord } from "./records.ts"
+import { localPath, localReason, outgoingText } from "./outgoing.ts"
+import { cloudOff, cloudRecords, editCloudRecords, failCloud, freshId, newCloudRecord, runCloud, sessionRefusal, updateCloudRecord, updateStarting, type CloudRecord } from "./records.ts"
+import { macOnly, sendRefusal, workPlace } from "./work-place.ts"
 import { refreshClone, startCloudSession, type CloudStart, type StartInput } from "./start.ts"
+import { readLive as readLiveFile } from "../folder-paths.ts"
 
 type Say = (line: string) => void
 
 // 클라우드에서만 시작하는 항목이 세션 없이 끝나도 되는 횟수. 루프가 이어진 오류를 알리는 횟수와 같다
 export const START_FAILURES = STREAK_LIMIT
 
-const giveUp = (row: LaunchWait, text: string): void => void (row.outcome = { kind: "LAUNCH-WAIT-FAILED", text })
+// 지금 지시서가 아직 cloud: only 인지. 저장하는 중이라 읽거나 해석하지 못하면 아니라고 본다. 파일이 없어진 것은 바꾸는 중으로 보지 않는다
+function stillOnly(file: string): boolean {
+  try {
+    const spec = readSpecFrontmatter(readLiveFile(file))
+    return spec.format === "frontmatter" && spec.meta.cloud === "only"
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT"
+  }
+}
+
+// 항목의 실패를 확정하는 한 곳. 지금 지시서를 읽어 아직 cloud: only 일 때만 끝낸다. 확인하는 사이 고쳤으면 syncCloudOnly 가 표시를 맞춘다.
+// 읽지 못한 항목은 남아 다음 틱에 다시 본다. 깨진 채로 있으면 상주 루프가 LAUNCH-WAIT-SPEC 으로 알린다
+function giveUp(row: LaunchWait, text: string): void {
+  if (stillOnly(row.spec!)) row.outcome = { kind: "LAUNCH-WAIT-FAILED", text }
+}
 
 // ---- 복구 ----
 
@@ -92,7 +95,9 @@ function onlyAgain(record: CloudRecord, records: CloudRecord[]): LaunchWait {
 }
 
 function macAgain(record: CloudRecord): LaunchWait {
-  const { cloud: _cloud, cloudPending: _pending, cloudFirst: _first, cloudBlocked: _blocked, ...row } = record.row
+  const row = { ...record.row }
+  dropOnly(row)
+  clearCloud(row)
   return { ...row, cloudReturned: record.failure ?? "이유를 읽지 못했다" }
 }
 
@@ -103,7 +108,8 @@ async function returnRows(repo: string): Promise<void> {
   if (back.length === 0) return
   await editLaunchWaits(repo, (rows) => {
     for (const record of back) {
-      const back = record.row.cloudOnly ? onlyAgain(record, records) : macAgain(record)
+      // 그 사이 맥에서만 하는 일로 바꾼 지시서는 cloud: only 였어도 맥에서 기다린다
+      const back = record.row.cloudOnly && !macOnly(record.row.spec) ? onlyAgain(record, records) : macAgain(record)
       if (rows.some((row) => row.id === back.id)) continue
       const at = rows.findIndex((other) => other.registeredAt > back.registeredAt)
       rows.splice(at < 0 ? rows.length : at, 0, back)
@@ -140,6 +146,8 @@ export async function recoverClouds(repo: string, now: number): Promise<void> {
 // ---- 시작 ----
 
 type Ready = {
+  // 지시서에 표시가 없어 출근 모드가 골랐다
+  auto: boolean
   meta: SpecFrontmatter
   docs: FeatureDocs | null
   title: string
@@ -213,12 +221,14 @@ async function ready(repo: string, row: LaunchWait, now: number, log: Say, readL
   if (handlerFile("before-launch", repo)) return no("before-launch 핸들러가 있는 저장소는 맥에서만 띄운다. 핸들러가 볼 워크트리가 없다", MAC_FIX)
   let text: string
   try {
-    text = readFileSync(row.spec!, "utf8")
+    text = readLiveFile(row.spec!)
   } catch (error) {
     return no(`지시서를 읽지 못했다: ${(error as Error).message}`)
   }
   const spec = readSpecFrontmatter(text)
-  if (spec.format !== "frontmatter" || !spec.meta.cloud) return no("지시서에 cloud 표시가 없거나 형식이 틀렸다")
+  const place = spec.format === "frontmatter" && !spec.meta.cloud ? workPlace(repo, row.spec!, spec, now) : null
+  if (place && !place.cloud) return no(place.reason)
+  if (spec.format !== "frontmatter" || !(spec.meta.cloud || place)) return no("지시서에 cloud 표시가 없거나 형식이 틀렸다")
   const { meta } = spec
   if (boardMoved(row.waitBoard, meta)) return no("기다리는 사이 지시서의 board 를 고쳤다. 다음 확인에서 보드를 맞춘다")
   const hold = heldBy(repo, row, meta) ?? nameTaken(repo, row, meta)
@@ -263,6 +273,7 @@ async function ready(repo: string, row: LaunchWait, now: number, log: Say, readL
     if (!atStart.ok) return atStart
     return {
       ok: true,
+      auto: place !== null,
       meta,
       title: spec.title ?? meta.branch!,
       docs: atStart.docs,
@@ -283,6 +294,7 @@ async function ready(repo: string, row: LaunchWait, now: number, log: Say, readL
   if (!fresh.ok) return fresh
   return {
     ok: true,
+    auto: place !== null,
     docs: fresh.docs,
     meta,
     title: spec.title ?? meta.branch!,
@@ -299,24 +311,24 @@ async function ready(repo: string, row: LaunchWait, now: number, log: Say, readL
 
 // 자리를 잡는다. 머신 잠금 안에서 수를 세고, 대기 항목이 그대로일 때만 기록을 쓴 다음 항목을 뺀다.
 // 인계 송신과 같은 잠금 안에서 인계를 다시 본다. 복사본을 받는 사이 들어온 인계를 놓치지 않고, 기록을 쓴 뒤의 인계는 board-handoff 가 거절한다
-async function reserve(repo: string, row: LaunchWait, input: Ready, now: number, gate: OpenPrGate | null): Promise<Verdict> {
+async function reserve(repo: string, row: LaunchWait, input: Ready, clock: () => number, gate: OpenPrGate | null): Promise<Verdict> {
   return await locked(lockFile(repo), () => {
     const hold = heldBy(repo, row, input.meta) ?? nameTaken(repo, row, input.meta)
     if (hold) return { ok: false as const, reason: hold }
     // 복사본을 받는 사이 맥에서 먼저 떴을 수 있다. 잠금을 오래 쥐지 않게 원격은 다시 묻지 않는다
     const mac = macNow(repo, row, input.meta.branch!)
-    return mac ? { ok: false as const, reason: macReason(mac) } : takeRoom(repo, row, input, now, gate)
+    return mac ? { ok: false as const, reason: macReason(mac) } : takeRoom(repo, row, input, clock, gate)
   })
 }
 
-function takeRoom(repo: string, row: LaunchWait, input: Ready, now: number, gate: OpenPrGate | null): Promise<Verdict> {
+function takeRoom(repo: string, row: LaunchWait, input: Ready, clock: () => number, gate: OpenPrGate | null): Promise<Verdict> {
   return withCloudLock(async () => {
+    const now = clock()
     const exec = input.execution
     if (exec.provider === "codex") {
       const room = codexRoom(repo, exec.target.slug, input.meta.worker.model, now)
       if (!room.ok) return room
       exec.target = room.target
-      if (readFileSync(row.spec!, "utf8") !== input.text) return { ok: false as const, reason: "대기 중 지시서가 바뀌었다" }
     } else {
       const room = roomLeft(exec.settings, now)
       if (!room.ok) return room
@@ -328,6 +340,8 @@ function takeRoom(repo: string, row: LaunchWait, input: Ready, now: number, gate
       if (!own?.cloud || own.outcome || own.held || own.claimedAt !== undefined) return { ok: false, reason: "그 사이 대기 항목이 바뀌었다" }
       const hold = holdStart(repo, gate, rows, own)
       if (hold) return { ok: false, reason: hold }
+      const changed = sendRefusal(repo, own.spec!, input, clock())
+      if (changed) return { ok: false, reason: changed }
       const { meta, title } = input
       const effort = meta.worker.effort ?? null
       if ((own.cloud.provider ?? "claude") !== exec.provider) return { ok: false, reason: "대기 중 제공자가 바뀌었다" }
@@ -368,20 +382,27 @@ async function startOne(repo: string, row: LaunchWait, input: Ready, deps: Requi
   }
   const issue = cloudIssue(repo, item, row.cloud!)
   const exec = input.execution
-  const prompt =
-    exec.provider === "codex"
-      ? codexPrompt({ ...input, id: row.id }, exec.target.slug, exec.start)
-      : cloudPrompt({
-          id: row.id,
-          meta: input.meta,
-          docs: input.docs,
-          title: input.title,
-          body: input.body,
-          common: input.common,
-          base: input.base,
-          defaultBranch: input.defaultBranch,
-          issue,
-        })
+  const { auto, meta, docs, title, body, common, base, defaultBranch } = input
+  const prompt = outgoingText(repo, {
+    auto,
+    id: row.id,
+    meta,
+    docs,
+    title,
+    body,
+    common,
+    base,
+    defaultBranch,
+    issue,
+    ...(exec.provider === "codex" ? { codex: { slug: exec.target.slug, start: exec.start } } : {}),
+  })
+  // 보드와 이슈를 맞추는 사이 지시서나 모드가 바뀌었을 수 있고, 공통 지시서는 고른 뒤에 바뀌었을 수 있다. 시작 기록을 끝내고 되돌린다
+  const local = auto ? localPath(prompt, repo) : null
+  const changed = local ? localReason(local) : sendRefusal(repo, row.spec!, input, now())
+  if (changed) {
+    if (updateStarting(repo, row.id, (record) => failCloud(record, changed, now()))) await returnRows(repo)
+    return log(`CLOUD-START-SKIP ${row.id} ${changed}`)
+  }
   const mine = updateStarting(repo, row.id, (record) => {
     record.item = item
     record.itemPending = itemPending
@@ -463,11 +484,13 @@ export async function startCloudWaits(repo: string, held: string, given: CloudDe
   const waits = launchWaits(repo)
   let rows = waits.filter(marked)
   if (rows.length === 0 && !waits.some((row) => row.cloudOnly)) return
-  if (!cloudEnabled(repo)) {
-    const reason = "이 저장소의 cloud.enabled 가 꺼져 있다"
-    await editLaunchWaits(repo, (all) => {
-      for (const row of all) if (row.cloudOnly && !row.outcome && !row.held) giveUp(row, `거부: 클라우드에서만 시작하는 작업인데 ${reason}. ${ENABLE_FIX}`)
-    })
+  const off = cloudOff(repo)
+  if (off) {
+    const { reason, fix } = off
+    if (fix)
+      await editLaunchWaits(repo, (all) => {
+        for (const row of all) if (row.cloudOnly && !row.outcome && !row.held) giveUp(row, `거부: 클라우드에서만 시작하는 작업인데 ${reason}. ${fix}`)
+      })
     return releaseCloudFirst(repo, reason)
   }
   // 등록할 때 보드에 쓰지 못했거나 이 기능이 생기기 전부터 기다리던 항목이다
@@ -489,7 +512,7 @@ export async function startCloudWaits(repo: string, held: string, given: CloudDe
     // 한 항목의 확인이 예외로 끝나도 뒤의 항목은 본다. 이유는 그 항목에 남긴다
     const input = await ready(repo, row, deps.now(), deps.log, readLive).catch((error: Error): Verdict<Ready> => ({ ok: false, reason: `확인하다 오류가 났다: ${error.message.split("\n")[0]}` }))
     const taken = input.ok
-      ? await reserve(repo, row, input, deps.now(), gate).catch((error: Error): Verdict => {
+      ? await reserve(repo, row, input, deps.now, gate).catch((error: Error): Verdict => {
           // 기록을 이미 썼으면 맥으로 넘기지 않는다. 다음 틱의 복구가 정한다
           if (cloudRecords(repo).some((record) => record.id === row.id && record.state === "starting")) throw error
           return { ok: false, reason: `자리를 잡다 오류가 났다: ${error.message.split("\n")[0]}` }

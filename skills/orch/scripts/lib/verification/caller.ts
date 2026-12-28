@@ -7,7 +7,7 @@
 //   메인 터미널이 끊긴 저장소에서는 메인이 없을 때 대상 브랜치의 worker 를 혼자 띄운 Run 만 받는다. 메인이 없던 저장소에 띄운 worker 는 띄운 쪽이 끝까지 맡는다(orch-main-coordinator 스펙의 REQ13, DECISION25).
 // 구현에 쓰였는가(implementer): 그 터미널이나 워크트리의 띄우기 기록 가운데 하나가 대상 브랜치이거나, 그 워크트리나 작업 폴더가 지금 그 브랜치를 열고 있다.
 
-import { readdirSync, readFileSync } from "node:fs"
+import { readdirSync } from "node:fs"
 import { isObject } from "../../core/json.ts"
 import type { VerificationCaller } from "../../core/verification.ts"
 import type { Assignee } from "../../core/verifications.schema.ts"
@@ -27,6 +27,7 @@ import { readState, stateFile } from "../state-layout.ts"
 import { branchesOf } from "../spec/spec.ts"
 import { APPROVAL_STATES, lookupWorkerTerminals } from "../worker/worker-terminal.ts"
 import { branchWorktree } from "../worker/workers.ts"
+import { readLive } from "../folder-paths.ts"
 
 // rebind 는 메인 터미널이 끊긴 저장소에서 거절했을 때 Run 을 다시 묶는 명령이다
 export type CallerRead = { ok: true; caller: VerificationCaller } | { ok: false; error: string; rebind?: string }
@@ -41,7 +42,7 @@ function branchOf(launch: Launch): string | null {
   if (launch.branch) return launch.branch
   if (!launch.spec) return null
   try {
-    return branchesOf(readFileSync(launch.spec, "utf8"))[0] ?? null
+    return branchesOf(readLive(launch.spec))[0] ?? null
   } catch {
     return null
   }

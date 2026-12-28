@@ -755,6 +755,25 @@ test("다시 검증할 라벨이 있어도 정한 봇만 바꾼 겹침이면 이
   assert.deepEqual(codes(carriedWith({ ...commit({ botOnly: true }), checks: { ok: true, value: [], head: HEAD } }), full, { ...CARRY, allowNoChecks: true }), ["verification-stale"])
 })
 
+test("버전 번호만 바뀐 겹침은 다시 검증할 라벨이 있어도 이어 쓰고 이유를 알리지만, 합친 결과의 CI 는 지금처럼 요구한다", () => {
+  const labels: FactValues["labels"] = { ok: true, value: ["Security"], head: HEAD }
+  const commit = (needsBase: boolean): FactValues => ({ labels, verificationCommit: { ok: true, value: { base: "main", files: ["skills/x/SKILL.md"], needsBase, versions: ["skills/x/SKILL.md"] } } })
+  const why = "기준 브랜치 main 가 PR 이 고친 스킬 지침에서 버전 번호만 바꿨다(skills/x/SKILL.md)"
+  const passed = judgeReadiness(carriedWith(commit(false)), CARRY, full)
+  assert.deepEqual([passed.reasons, passed.notes], [[], [`독립 검증 이어 씀: ${why}`]])
+  assert.deepEqual(codes(carriedWith(commit(true))), ["verification-update"])
+  // 다른 파일도 겹쳤으면 이유에서 나눠 적고, 라벨은 지금처럼 본다
+  const mixed = (over: object): FactValues => ({
+    labels,
+    verificationCommit: { ok: true, value: { base: "main", files: ["src/a.ts", "skills/x/SKILL.md"], needsBase: false, versions: ["skills/x/SKILL.md"], ...over } },
+  })
+  assert.deepEqual(codes(carriedWith(mixed({}))), ["verification-stale"])
+  assert.deepEqual(judgeReadiness(carriedWith(mixed({ botOnly: true })), CARRY, full).notes, [
+    `독립 검증 이어 씀: ${WHY}. 겹친 파일은 기준 브랜치에서 정한 봇만 바꿨다. 버전 번호만 바뀐 파일은 겹친 것으로 세지 않았다(skills/x/SKILL.md)`,
+  ])
+  assert.deepEqual(codes(carriedWith({ ...commit(false), checks: { ok: true, value: [], head: HEAD } }), full, { ...CARRY, allowNoChecks: true }), ["verification-stale"])
+})
+
 test("기준 브랜치만 합치면 풀리는 PR 은 걸린 이유가 그것뿐일 때다. 이유가 없거나 다른 이유가 섞이면 아니다", () => {
   const reasons = (over: FactValues) => judgeReadiness(carriedWith(over, true), CARRY, full).reasons
   assert.equal(onlyNeedsBase(reasons({})), true)

@@ -12,6 +12,7 @@ import { assign, choice, pass, putRecord, request } from "../../../tests/fixture
 import { overlapGit } from "../../../tests/fixtures/verification-overlap.ts"
 import { cloudRow } from "../../../tests/helpers/cloud-world.ts"
 import { editCloudRecords } from "../../lib/cloud/records.ts"
+import { moveFolder } from "../../../tests/helpers/moved-folder.ts"
 import { noticeHead } from "../../../tests/helpers/notice-head.ts"
 import { verificationWorld } from "../../../tests/helpers/verification-world.ts"
 import { autoMergeConfig } from "../../core/auto-merge.ts"
@@ -435,6 +436,21 @@ describe("앞서 띄운 큐", () => {
     const { error } = await w.tick()
     assert.deepEqual([error, w.notices, w.queued()], ["프로세스 목록을 읽지 못했다", [], []])
     assert.deepEqual([w.state().queue?.pid, w.state().joins], [7, [join]])
+  })
+
+  test("큐와 넘김을 띄운 뒤 작업 폴더를 옮겨도 그 로그를 읽어 끝난 결과를 알린다", async (t) => {
+    const w = step(t, [own(1), own(2)])
+    const join2 = { pid: 20, log: w.log("j", "JOIN-MERGED #2\nMERGED 2\n"), run: "run_main", pr: 2, head: HEAD, at: AT }
+    w.record({ queue: record(w.log("q", "STOP 1 실패한 체크\nQUEUE-HELD 1\n"), { prs: [1] }), joins: [join2], tried: { [`1@${HEAD}`]: AT, [`2@${HEAD}`]: AT } })
+    const plain = step(t, [own(1), own(2)])
+    const joinPlain = { ...join2, log: plain.log("j", "JOIN-MERGED #2\nMERGED 2\n") }
+    plain.record({ queue: record(plain.log("q", "STOP 1 실패한 체크\nQUEUE-HELD 1\n"), { prs: [1] }), joins: [joinPlain], tried: { [`1@${HEAD}`]: AT, [`2@${HEAD}`]: AT } })
+    moveFolder(w.repo)
+    await w.tick()
+    await plain.tick()
+    const told = (one: typeof w, name: string) => one.notices.map(({ kind, pr, text }) => [kind, pr, text.replaceAll(join(one.repo, name), "<폴더>")])
+    assert.ok(told(w, ".foreman").length > 0)
+    assert.deepEqual(told(w, ".foreman"), told(plain, ".orch"))
   })
 
   test("알리지 못한 큐 시작은 다음 틱에 한 번 다시 알리고, 그때까지 큐가 끝나도 끝을 먼저 알리지 않는다", async (t) => {

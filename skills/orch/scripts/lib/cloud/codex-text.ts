@@ -51,7 +51,7 @@ const SECRETS = [
 // 줄바꿈을 없앤 글에서는 토큰이 앞뒤 낱말과 붙으므로 낱말 경계 없이 찾는다
 const SPLIT_SECRETS = [/(?:gh[oprsu]_|github_pat_)\w{16}/, /AKIA[A-Z0-9]{16}/, /xox[abpr]-[\w-]{8}/, /eyJ[\w-]+\.[\w-]+\.[\w-]+/]
 
-function hasSecret(text: string): boolean {
+export function hasSecret(text: string): boolean {
   const joined = text.replace(/[ \t]*\n\s*/g, "")
   return SECRETS.some((pattern) => pattern.test(text) || pattern.test(joined)) || SPLIT_SECRETS.some((pattern) => pattern.test(joined))
 }

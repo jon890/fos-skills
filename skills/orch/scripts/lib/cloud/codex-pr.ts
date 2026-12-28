@@ -3,7 +3,7 @@ import { isObject } from "../../core/json.ts"
 import { repoIdentity } from "../distribution/multi-mac-policy.ts"
 import { git } from "../git.ts"
 import { matchedEntry, readPrivateWords } from "../private-words.ts"
-import { ghRepoFacts } from "../github/gh.ts"
+import { ghRepoFacts, reservedError, withGhReserveErrors } from "../github/gh.ts"
 import { github } from "../github/port.ts"
 import { withOwnerLock } from "../owner-lock.ts"
 import { specMeta } from "../spec/spec-frontmatter.ts"
@@ -17,7 +17,7 @@ import { cloudFile, cloudRecords, foundPr, endCloud, movedHead, PR_GONE, updateC
 
 type Remote = string | null | undefined
 
-function remoteHead(repo: string, row: CloudRecord): Remote {
+export function remoteHead(repo: string, row: CloudRecord): Remote {
   if (repoIdentity(repo) !== row.codex?.slug) return undefined
   const ref = "refs/heads/" + row.branch
   const result = git(repo, ["ls-remote", "--exit-code", "--heads", "origin", ref])
@@ -25,6 +25,9 @@ function remoteHead(repo: string, row: CloudRecord): Remote {
   const [head, name] = result.stdout.trim().split("\t")
   return result.code === 0 && name === ref && /^[a-f0-9]{40}$/.test(head) ? head : undefined
 }
+
+// 답의 커밋이 원격 작업 브랜치의 마지막 커밋인지. 브랜치가 없으면 불일치다
+export const headRemoteOf = (head: string, remote: Remote) => (remote === undefined ? "미확인" : remote === head ? "일치" : "불일치")
 
 function changed(repo: string, row: CloudRecord, head: string) {
   const start = row.codex!.start
@@ -110,6 +113,15 @@ function create(repo: string, row: CloudRecord) {
 const io = { remoteHead, changed, find, permitted, create }
 
 export function reconcileCodex(repo: string, id: string, now = Date.now(), deps = io) {
+  try {
+    withGhReserveErrors(() => reconcile(repo, id, now, deps))
+  } catch (error) {
+    // 다른 서비스의 몫을 남기려고 조회를 쉬었다. PR 이나 허락이 없는 것이 아니므로 사람에게 넘기지 않고 다음 틱에 다시 본다
+    if (!reservedError(error)) throw error
+  }
+}
+
+function reconcile(repo: string, id: string, now: number, deps: typeof io) {
   const lock = cloudFile(repo).beside(".codex-" + encodeURIComponent(id) + ".lock")
   return withOwnerLock(lock, () => {
     const row = cloudRecords(repo).find((r) => r.id === id)
@@ -125,6 +137,7 @@ export function reconcileCodex(repo: string, id: string, now = Date.now(), deps 
         if (r.codex!.finishedAt !== c.finishedAt) return
         r.codex!.handoff = reason
         r.codex!.remote = remote === undefined ? "미확인" : remote === null ? "없음" : "있음"
+        if (r.codex!.head && r.codex!.result !== "done") r.codex!.headRemote = headRemoteOf(r.codex!.head, remote)
       })
     if (c.result !== "done") {
       const remote = deps.remoteHead(repo, row)
@@ -138,7 +151,8 @@ export function reconcileCodex(repo: string, id: string, now = Date.now(), deps 
       let pr: ReturnType<typeof find>
       try {
         pr = deps.find(repo, row)
-      } catch {
+      } catch (error) {
+        if (reservedError(error)) throw error
         pr = null
       }
       if (pr === "absent") return false
@@ -173,7 +187,18 @@ export function reconcileCodex(repo: string, id: string, now = Date.now(), deps 
       }
     })
     if (!claimed) return
-    if (deps.remoteHead(repo, row) !== head || !deps.permitted(repo, row)) return pass("PR 생성 직전 브랜치 또는 허락 변경")
+    let still: boolean
+    try {
+      still = deps.remoteHead(repo, row) === head && deps.permitted(repo, row)
+    } catch (error) {
+      // 아직 PR 을 만들지 않았다. 의도를 남기면 다음 틱이 만들지 않고 조회만 한다
+      if (reservedError(error))
+        save((r) => {
+          if (r.codex!.intentAt === now) delete r.codex!.intentAt
+        })
+      throw error
+    }
+    if (!still) return pass("PR 생성 직전 브랜치 또는 허락 변경")
     const current = cloudRecords(repo).find((r) => r.id === id)
     if (current?.state !== "running" || current.codex?.handoff) return
     try {

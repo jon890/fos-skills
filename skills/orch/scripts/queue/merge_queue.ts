@@ -98,9 +98,10 @@
 //   보내기가 시간을 넘기면 갔을 수도 있어 `<dispatch> 에 갔는지 모른다(시간 초과). worker 화면을 확인한 뒤 필요할 때만 전한다` 를 붙인다
 //
 // 한도 대기: GitHub API 한도로 조회나 머지 요청이 거절되면 PR 을 빼지 않고 기다린다(steps/limit.ts). 한도가 아닌 조회 실패는 위 「보류」 그대로다.
-//   `API-WAIT <PR> GitHub API 한도(<자원>)로 <무엇>하지 못했다. <월-일 시:분> 까지 기다린다(<횟수>/3)` 를 내고 풀리는 시각까지 잔다.
+//   `API-WAIT <PR> GitHub API 한도(<자원>)로 <무엇>하지 못했다. <월-일 시:분> 까지 기다린다(<횟수>/3)` 를 내고 풀리는 시각까지 잔다. 여러 큐가 한꺼번에 다시 시작하지 않게 풀린 뒤 45초 안에서 흩는다.
 //   시각을 모르거나 풀린 뒤에도 거절되면 60초, 120초, 240초로 늘린다. 한 번은 1시간을 넘지 않는다. 다 기다리면 `API-RESUME <PR> ...` 를 낸다.
 //   REST 와 GraphQL 이 모두 막혔으면 먼저 풀리는 쪽까지 기다린다. 늦은 쪽이 풀리기 전에 다시 거절된 것은 횟수로 세지 않는다. 처음 기다린 때부터 1시간까지만 그렇게 한다.
+//   CI 를 기다리며 되풀이하는 확인은 자동 조회라 다른 서비스의 GitHub 몫을 남기려고 쉴 수 있다(lib/github/gh-counters.ts). GitHub 이 거절한 것이 아니므로 쉬는 시각까지 기다리고 횟수로 세지 않는다.
 //   그 뒤 PR 을 다시 읽어 1 부터 판정한다. 기다리기 전의 판정은 쓰지 않는다. 다만 before-merge 와 `PR:명령` 을 이미 마쳤으면
 //   HEAD 와 base 이름이 같은 동안 다시 내지 않는다(steps/model.ts 의 commandsDone). 앞지르기에서 제 차례로 돌아온 PR 과 정리 전 재판정도 같다.
 //   그 사이 HEAD 가 바뀌었으면 base 만 합친 것일 때만 이어 가고, 새 커밋이 섞였으면 STOP 으로 뺀다. 이 보류는 정리 전에 다시 판정하지 않는다.
@@ -135,8 +136,14 @@
 //   `merge-with-finish.ts --join <pid>` 로 넘겼거나, 직접 건 큐가 아래 「큐 시작」 의 잠금을 기다리며 제 PR 을 넘긴 것이다. 큐가 --stop-on-hold 가 아니고 --up-to-date-when always 나 risky 로 최신화하지 않을 때만 받는다.
 //   차례 PR 의 체크를 기다리는 동안(update-branch 뒤 포함) 기다리는 넘김이 있으면 대기를 미루고 넘긴 PR 을 위 「앞지르기」 와 같은 조건으로 본다.
 //   before-merge 를 이미 낸 HEAD 와 before-merge 의 합치기 요청으로 합친 HEAD 의 대기는 미루지 않는다.
+//   체크를 다시 보기까지 자는 동안에도 5초마다 넘김 파일만 보고(GitHub 를 조회하지 않는다), 새 넘김이 있으면 바로 깨어난다(steps/checks.ts 의 JOIN_LOOK_SEC).
+//   돌아온 차례 PR 은 체크를 바로 다시 읽지 않고, 남은 간격에서 앞지르기에 쓴 시간을 뺀 만큼 잔다. 남은 간격이 없으면 새 넘김이 있어도 체크부터 읽는다.
+//   한꺼번에 온 넘김은 하나를 처리할 때마다 조회 시각을 보고, 지났으면 남은 것을 대기로 두고 돌아온다(steps/checks.ts 의 pausedWaitDue).
+//   대기 한도와 필수 체크가 나타나지 않은 시간은 그 대기에서 실제로 잔 초로 센다.
+//   모두 통과를 읽은 뒤 새 체크를 기다리는 60초와 봇 리뷰 대기에는 넘김을 보지 않는다.
 //   더해 넘긴 PR 의 지금 HEAD 가 넘길 때 판정한 HEAD 와 같고, 넘긴 Run 이 큐의 --run(정리 인자)과 같고, 큐에 이미 든 PR 이 아니고,
 //   넘긴 프로세스(그 PR 의 실행권을 쥔다)가 살아 있어야 한다. 머지 직전 확인(위 5, 6)은 보통 차례와 같다.
+//   필수 체크가 모두 통과했지만 끝난 지 60초가 지나지 않은 넘김은 결과를 적지 않고, 60초가 지난 뒤의 체크 대기에서 다시 본다.
 //   결과는 넘김에 적고(merged, declined, held) `<PR> 넘겨받은 PR 을 차례 PR <번호> 보다 먼저 머지했다` 나 `<PR> 앞지르지 않는다: <이유>` 를 찍는다.
 //   머지한 넘긴 PR 은 after-queue 와 정리에 든다. 머지하지 못한 넘긴 PR 은 큐의 보류 목록과 종료 코드에 들지 않는다.
 //   큐가 끝날 때 아직 기다리는 넘김은 `큐가 끝났다` 로 받지 않은 것으로 적는다. 체크를 기다리지 않는 큐에 PR 을 덧붙이지 않는 이유는 docs/features/merge/merge-readiness/flow.md 의 「도는 큐에 PR 을 넘기는 이유」 에 있다
@@ -337,6 +344,7 @@ import { closeSync, existsSync, fstatSync, openSync, realpathSync, writeFileSync
 import { dirname } from "node:path"
 import { fileURLToPath } from "node:url"
 import { ConfigError, loadConfig } from "../lib/config.ts"
+import { leaveAutomatic } from "../lib/github/gh-caller.ts"
 import { renderHelp } from "../lib/help/format.ts"
 import { MERGE_NEXT, RUN } from "../lib/help/queue.ts"
 import { nextAction, withNext } from "../lib/help/next.ts"
@@ -700,6 +708,8 @@ if (directRun(process.argv[1], import.meta.main)) {
   outliveReaders()
   process.on("SIGTERM", onSignal)
   process.on("SIGINT", onSignal)
+  // 상주 루프가 띄웠어도 이미 시작한 머지다. 자동 조회로 쉬지 않게 한다(lib/github/gh-caller.ts)
+  leaveAutomatic("queue run")
   withRunInherit(relayChild, () => main(process.argv.slice(2))).then(
     (code) => {
       process.exitCode = code

@@ -37,6 +37,7 @@ import { cardToRaise, isConfirmed, isSpecPath, readDraftSpec, reviewSkippable, s
 import type { Spec } from "./spec-card.ts"
 import { parseSpecCards, type CardRecord } from "./spec-cards.schema.ts"
 import { specActivity, specMentions, transcriptLines } from "./spec-transcript.ts"
+import { rethrowUnavailable } from "../folder-place.ts"
 
 const ORCA_TIMEOUT_MS = 10_000
 const ADD_TIMEOUT_MS = 60_000
@@ -48,7 +49,8 @@ type Item = { spec: Spec; then: string }
 function hasBoard(repo: string): boolean {
   try {
     return existsSync(boardPath(repo))
-  } catch {
+  } catch (error) {
+    rethrowUnavailable(error)
     return false
   }
 }

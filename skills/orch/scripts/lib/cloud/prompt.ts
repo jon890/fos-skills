@@ -115,10 +115,16 @@ export const STAGE_RULES: Readonly<Record<string, CloudRule>> = {
   },
 }
 
-// Codex 의 구현 단계에 보낼 때 STAGE_RULES 위에 덮는 값. Codex 세션은 PR 을 만들지 않아 PR 에 적으라는 말 대신 마지막 답의 칸에 적게 한다.
+// Codex 에 보낼 때 CLOUD_RULES 위에 덮는 값. Codex 세션은 PR 을 만들지 않아 PR 에 적으라는 말 대신 마지막 답의 칸에 적게 한다
+export const CODEX_RULES: Readonly<Record<string, CloudRule>> = {
+  "technical-decisions": { to: "기술 판단은 묻지 않고 권장안으로 진행한다. 고른 안과 이유를 마지막 답의 summary 에 적는다." },
+  "ask-only": { to: "화면이나 외부 API 계약 변경, 기록된 결정을 뒤집는 일, 데이터 삭제가 필요하면 하지 않고 `decision` 으로 답한다." },
+  "loop-none": { to: "스펙과 계획 없이 바로 구현한다. 확인한 방법과 결과는 마지막 답의 checks 에 적는다." },
+}
+
+// Codex 의 구현 단계에 보낼 때 STAGE_RULES 위에 덮는 값.
 // 정할 것이 남은 채 done 으로 답하면 덜 끝낸 구현의 PR 이 열리므로 decision 이나 stopped 로 답하게 한다
 export const CODEX_STAGE_RULES: Readonly<Record<string, CloudRule>> = {
-  "technical-decisions": { to: "기술 판단은 묻지 않고 권장안으로 진행한다. 고른 안과 이유를 마지막 답의 summary 에 적는다." },
   "loop-with-spec": { to: "스펙과 기술 설계는 이미 확인된 것으로 보고 다시 정하지 않는다. 코드와 어긋나 지킬 수 없으면 `decision` 으로 답한다." },
   "feature-evidence": { to: "마지막 답의 summary 에 요구사항마다 구현한 곳을, checks 에 확인한 방법과 결과를 적는다. 확인하지 못한 인수 조건은 이유와 함께 checks 에 적는다." },
   "ask-only": { to: "스펙과 설계에 없는 화면이나 외부 API 계약 변경, 기록된 결정을 뒤집는 일, 지시서 범위를 넘는 변경, 데이터 삭제가 필요하면 하지 않고 `decision` 으로 답한다." },
@@ -129,7 +135,7 @@ const MARK = /\s*<!--\s*orch-rule:[^>]*-->/g
 const LOCAL = /\b(?:orch|orca)\b|`gh pr|코디네이터|허락|워크트리/
 
 export function cloudRules(common: string, stage = false, codex = false): string {
-  const table = stage ? { ...CLOUD_RULES, ...STAGE_RULES, ...(codex ? CODEX_STAGE_RULES : {}) } : CLOUD_RULES
+  const table = { ...CLOUD_RULES, ...(codex ? CODEX_RULES : {}), ...(stage ? { ...STAGE_RULES, ...(codex ? CODEX_STAGE_RULES : {}) } : {}) }
   // Codex 에 보내지 않는 이름. 구현 단계는 번호 파일 규칙을 바꾼 문장으로 보낸다
   const skipped = ["pr-permission", "pr-attribution", "integration-evidence", "permission-denied", ...(stage ? [] : ["migration"])]
   const lines = splitRuleLines(common)
@@ -194,11 +200,21 @@ const codexStageLines = (meta: SpecFrontmatter, docs: FeatureDocs): string =>
     docs.design === docs.spec
       ? `구현하기 전에 스펙 \`${docs.spec}\` 을 끝까지 읽는다. 기술 설계는 그 안의 \`## 기술 설계\` 절이다.`
       : `구현하기 전에 스펙 \`${docs.spec}\` 과 기술 설계 \`${docs.design}\` 를 끝까지 읽는다.`,
-    "스펙과 설계에 없는 결정이 필요하면 고르지 않는다. 그 결정 없이 할 수 있는 데까지 구현해 push 한 뒤 `decision` 으로 답하고 reason 에 정할 내용을 적는다. 결정이 남았는데 `done` 으로 답하지 않는다.",
+    "스펙과 설계에 없는 결정이 필요하면 고르지 않는다. 그 결정 없이 할 수 있는 데까지 구현해 검사를 통과한 커밋을 push 한 뒤 `decision` 으로 답하고 reason 에 정할 내용을 적는다. 결정이 남았는데 `done` 으로 답하지 않는다.",
   ].join("\n")
 
 // 플러그인이 없는 세션이 스킬 파일을 받을 공개 저장소. .claude-plugin/plugin.json 의 repository 와 같은지 테스트가 확인한다
 export const PLUGIN_REPOSITORY = "https://github.com/jon890/fos-skills"
+
+// 두 제공자에 같은 뜻으로 보내는 문장. 고른 이유를 적는 자리와 막혔을 때 할 일만 다르다
+const aloneLine = (stage: boolean, judgement: string, where: string): string =>
+  `끝까지 혼자 진행한다. 이 세션에는 답할 사람이 없다. 질문하고 멈추지 않는다.${stage ? "" : ` ${judgement}이 필요하면 지시를 만족하는 가장 작은 변경을 고르고 이유를 ${where} 적는다.`}`
+
+// paths 는 함께 도는 작업과 겹치지 않는지 보는 예상 범위다. 금지 목록으로 보내면 파일 하나가 빠졌을 때 세션이 일을 남긴다(2026-12-25)
+const scopeLines = (meta: SpecFrontmatter, need: string, where: string, blocked: string): string[] => [
+  `고칠 것으로 예상한 파일: ${(meta.paths ?? []).map((path) => `\`${path}\``).join(", ")}. ${need} 파일이면 이 목록 밖이어도 고치고, 그 파일과 이유를 ${where} 적는다. 그렇게 고친 파일은 지시서 범위 안으로 본다. 꼭 필요하지 않은 정리나 개선은 목록 밖에서 하지 않는다.`,
+  `작업 지시가 고치지 말라고 적은 파일(함께 도는 다른 작업의 파일 등)은 꼭 필요해도 고치지 않는다. 그 파일을 고쳐야 끝나는 일이면 할 수 있는 데까지 ${blocked}`,
+]
 
 // base 는 시작 브랜치이자 PR 의 base 다. defaultBranch 와 다르면 저장소 규칙이 말하는 기본 브랜치보다 앞선다고 적는다.
 // docs 는 gate.ts 의 featureDocs 가 확인한 문서다. 작은 작업이면 null 이다
@@ -216,11 +232,9 @@ export function cloudPrompt({ id, meta, docs, title, body, common, base, default
           `이 작업의 시작 브랜치와 PR base 는 \`${base}\` 다. 저장소 문서나 뒤의 규칙에 base 가 \`${defaultBranch}\` 라거나 \`origin/${defaultBranch}\` 를 쓰라는 문장이 있어도 \`${base}\` 와 \`origin/${base}\` 로 바꿔 읽는다. 기준 브랜치를 합칠 때도 같다.`,
         ]
       : []),
-    `끝까지 혼자 진행한다. 이 세션에는 답할 사람이 없다. 질문하고 멈추지 않는다.${stage ? "" : " 판단이 필요하면 지시를 만족하는 가장 작은 변경을 고르고 이유를 PR 본문에 적는다."}`,
+    aloneLine(stage !== null, "판단", "PR 본문에"),
     ...(stage && docs ? stageLines(meta, docs) : []),
-    // paths 는 함께 도는 작업과 겹치지 않는지 보는 예상 범위다. 금지 목록으로 보내면 파일 하나가 빠졌을 때 세션이 일을 남긴다(2026-12-25)
-    `고칠 것으로 예상한 파일: ${(meta.paths ?? []).map((path) => `\`${path}\``).join(", ")}. 작업 지시를 끝내는 데 꼭 필요한 파일이면 이 목록 밖이어도 고치고, 그 파일과 이유를 PR 본문에 적는다. 그렇게 고친 파일은 지시서 범위 안으로 본다. 꼭 필요하지 않은 정리나 개선은 목록 밖에서 하지 않는다.`,
-    "작업 지시가 고치지 말라고 적은 파일(함께 도는 다른 작업의 파일 등)은 꼭 필요해도 고치지 않는다. 그 파일을 고쳐야 끝나는 일이면 할 수 있는 데까지 하고 PR 을 연다. 남은 일과 필요한 파일을 PR 본문에 적는다.",
+    ...scopeLines(meta, "작업 지시를 끝내는 데 꼭 필요한", "PR 본문에", "하고 PR 을 연다. 남은 일과 필요한 파일을 PR 본문에 적는다."),
     "도구 출력 파일은 `sed`, `cat` 같은 셸 명령 대신 Read 도구로 읽는다. 확인 창이 뜨는 명령은 되풀이하지 않고 다른 방법을 쓴다.",
     `PR 하나를 \`${base}\` 를 base 로 연다. \`gh pr\` 명령은 막혀 있으므로 내장 GitHub 도구나 \`gh api\` 를 쓴다.`,
     ...(draft ? [`PR 은 Draft 로 연다. 이유: ${draft}`] : []),
@@ -265,9 +279,15 @@ export function codexPrompt(input: Pick<PromptInput, "id" | "title" | "meta" | "
       "```",
     ].join("\n"),
     "기존 의존성을 설치할 때 쓴 lockfile과 시작 커밋의 lockfile이 다르거나 일치하는지 확인할 수 없으면 저장소의 설치 명령으로 다시 설치한다. 설치 실패로 검사를 돌릴 수 없으면 중단한다.",
-    `다음 경로 안에서만 고친다. ${JSON.stringify(meta.paths)}`,
-    "검사를 통과하면 커밋하고 지정한 브랜치만 강제 옵션 없이 push한다. PR과 댓글은 만들지 않는다. 결정을 대신 내리지 않는다.",
-    `마지막 답은 JSON 하나다. 완료는 ${JSON.stringify({ id, branch: meta.branch, result: "done", head: "push한 전체 커밋 해시", title: "PR 제목", summary: "무엇을 왜 바꿨는지", checks: "확인한 방법과 결과" })}, 결정 필요는 result를 decision, 중단은 stopped로 바꾸고 head, title, summary, checks를 뺀다. decision과 stopped에는 환경 값, 계정, 스레드 식별자를 빼고 한 문장으로 이유를 reason에 적는다. title, summary, checks는 PR에 그대로 공개되므로 한국어로 쓰고 환경 값, 계정, 스레드 식별자, 주소, 컴퓨터의 경로, 토큰, 비밀번호, 인증 헤더를 적지 않는다.`,
+    [
+      aloneLine(stage !== null, "기술 판단", "summary 에"),
+      `${stage ? "스펙과 설계에 없는 " : ""}화면이나 외부 API 계약 변경, 기록된 결정을 뒤집는 일, 데이터 삭제${stage ? "나 그 밖의 결정" : ""}이 필요하면 하지 않고 \`decision\` 으로 답한다.`,
+      ...scopeLines(meta, "작업 지시를 끝내는 데 꼭 필요하거나 저장소 검사가 요구하는", "summary 에", "하고 검사를 통과한 커밋을 push 한 뒤 `stopped` 로 답하고 reason 에 필요한 파일을 적는다."),
+    ]
+      .map((line) => `- ${line}`)
+      .join("\n"),
+    "검사를 통과하면 커밋하고 지정한 브랜치만 강제 옵션 없이 push한다. `decision` 이나 `stopped` 로 끝낼 때도 검사를 통과한 커밋이 있으면 답하기 전에 지정한 브랜치를 먼저 push한다. 검사를 통과하지 못한 변경은 push하지 않는다. `decision` 과 `stopped` 답에는 summary 가 없으므로, 예상 목록 밖의 파일을 고쳤으면 그 파일과 이유를 커밋 메시지에도 적는다. PR과 댓글은 만들지 않는다.",
+    `마지막 답은 JSON 하나다. 완료는 ${JSON.stringify({ id, branch: meta.branch, result: "done", head: "push한 전체 커밋 해시", title: "PR 제목", summary: "무엇을 왜 바꿨는지", checks: "확인한 방법과 결과" })}, 결정 필요는 result를 decision, 중단은 stopped로 바꾸고 title, summary, checks를 뺀다. 검사를 통과한 커밋을 push했으면 head에 그 전체 커밋 해시를 적고, 없으면 head를 뺀다. decision과 stopped에는 환경 값, 계정, 스레드 식별자를 빼고 한 문장으로 이유를 reason에 적는다. title, summary, checks는 PR에 그대로 공개되므로 한국어로 쓰고 환경 값, 계정, 스레드 식별자, 주소, 컴퓨터의 경로, 토큰, 비밀번호, 인증 헤더를 적지 않는다.`,
     ...(stage && docs ? [codexStageLines(meta, docs)] : []),
     cloudRules(common, stage !== null, true),
     title,
