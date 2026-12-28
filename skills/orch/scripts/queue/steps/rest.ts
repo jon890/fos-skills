@@ -42,6 +42,12 @@ export function restRepo(state: StepState): { host: string; slug: string } | nul
   return state.restRepo
 }
 
+// 한도로 읽지 못한 REST 조회는 null 로 돌려주고 GraphQL 로 읽게 한다. 몫을 남기려고 쉰 것이면 까닭을 남겨, GraphQL 도 답을 주지 못했을 때 조회 실패로 끝나지 않게 한다
+function noteLimit(state: StepState, error: unknown): void {
+  if (!(error instanceof GhRateLimit)) throw error
+  if (error.reserved) state.restHeld = error
+}
+
 function get(state: StepState, path: string, read: CallRead): unknown {
   const repo = restRepo(state)
   if (!repo) return null
@@ -50,8 +56,8 @@ function get(state: StepState, path: string, read: CallRead): unknown {
     return got.ok ? got.value : null
   } catch (error) {
     // REST 한도면 GraphQL 로 읽는다. 둘 다 걸리면 먼저 풀리는 쪽의 시각까지 기다린다(lib/github/gh-call.ts 의 withEarlierReset, limit.ts)
-    if (error instanceof GhRateLimit) return null
-    throw error
+    noteLimit(state, error)
+    return null
   }
 }
 
@@ -129,8 +135,8 @@ function headRuns(state: StepState, repo: { host: string; slug: string }, head: 
   try {
     return readHeadRuns(state.o.repo, repo.host, repo.slug, head, fresh)
   } catch (error) {
-    if (error instanceof GhRateLimit) return null
-    throw error
+    noteLimit(state, error)
+    return null
   }
 }
 
@@ -249,8 +255,8 @@ function eventRuns(state: StepState, head: string): Json[] {
     const body = got.ok ? got.value : null
     return isObject(body) && Array.isArray(body.workflow_runs) ? body.workflow_runs.filter(isObject) : []
   } catch (error) {
-    if (error instanceof GhRateLimit) return []
-    throw error
+    noteLimit(state, error)
+    return []
   }
 }
 
@@ -379,8 +385,8 @@ function fileRows(state: StepState, n: string): unknown[] | null {
     const got = github().pulls.files(repo, Number(n), "all", { cwd: state.o.repo })
     return got.ok && Array.isArray(got.value) && got.value.length > 0 && got.value.length < GITHUB_PR_FILES_MAX ? got.value : null
   } catch (error) {
-    if (error instanceof GhRateLimit) return null
-    throw error
+    noteLimit(state, error)
+    return null
   }
 }
 

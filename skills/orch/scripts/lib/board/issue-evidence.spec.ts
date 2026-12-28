@@ -11,6 +11,7 @@ import { issueClaimLock } from "../distribution/claims.ts"
 import { locked } from "../flock.ts"
 import { withRun, type RunResult } from "../proc.ts"
 import { HOUR } from "../github/refresh-budget.ts"
+import { withGhCaller } from "../github/gh-caller.ts"
 import { withOutside } from "../github/outside.ts"
 import { insertedChecklist } from "../../core/issue-text.ts"
 import { parseState } from "./refresh-state.schema.ts"
@@ -43,6 +44,8 @@ type World = {
   pageSize?: number
   // 응답을 보내기 직전에 고친다. proof 는 닫기 직전의 근거 조회인지다
   onAnswer?: (page: any, q: string, proof: boolean) => void
+  // 주면 GraphQL 응답의 머리말에 남은 한도를 적는다
+  left?: (proof: boolean) => number
   // Orca 가 알림마다 돌려줄 결과. 없으면 모두 도착한다
   onSend?: (n: number) => "sent" | "refused" | "timeout"
   sends: string[]
@@ -113,7 +116,12 @@ function github(w: World) {
   const answer = (q: string, data: unknown, proof = false) => {
     const body = { data }
     w.onAnswer?.(body, q, proof)
-    return http(200, body)
+    const done = http(200, body)
+    if (!w.left) return done
+    const left = w.left(proof)
+    const limits = { resource: "graphql", limit: 5000, used: 5000 - left, remaining: left, reset: Math.floor(Date.now() / 1000) + 1800 }
+    const lines = Object.entries(limits).map(([name, value]) => `x-ratelimit-${name}: ${value}`)
+    return { ...done, stdout: done.stdout.replace("\r\n\r\n", `\r\n${lines.join("\r\n")}\r\n\r\n`) }
   }
   const events = () => ({
     totalCount: w.reopened.length + w.prs.length,
@@ -439,6 +447,16 @@ test("댓글을 단 뒤 닫기 직전에 이슈가 바뀌면 닫지 않고 댓�
     assert.match(candidate(second)!.hold!, /닫기 직전에/)
     assert.match(w.comments.find((c) => c.body.includes("orch-issue-close"))!.body, /닫지 않았습니다/)
   }
+})
+
+test("닫는 도중 남은 한도가 다른 서비스의 몫보다 적어져도 시작한 닫기는 끝내고, 바뀌었다는 댓글을 남기지 않는다", async () => {
+  const f = fixture({ machine: JSON.stringify({ limits: { github_graphql_reserve: 1500 } }) })
+  const w = world()
+  w.left = (proof) => (proof ? 1499 : 1501)
+  await withGhCaller("board auto-refresh", () => rounds(f, w, 2))
+  assert.equal(w.issue.state, "CLOSED")
+  assert.equal(w.writes.length, 2, JSON.stringify(w.writes))
+  assert.doesNotMatch(w.comments.at(-1)!.body, /닫지 않았/)
 })
 
 test("닫기 직전에 보드 항목이 다시 진행 중이 되거나 설정을 끄면 닫지 않는다", async () => {

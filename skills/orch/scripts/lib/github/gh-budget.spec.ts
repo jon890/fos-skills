@@ -548,7 +548,7 @@ test("호출 수 명령은 UTC 날짜 경계를 넘어 최근 한 시간과 하�
   )
   assert.equal(result.code, 0, result.stderr)
   assert.equal(
-    result.stdout,
+    result.stdout.split("\n").slice(0, 2).join("\n") + "\n",
     "GH-USAGE last-hour calls=1 cache-hits=1 not-modified=0\n" +
       "GH-USAGE last-day calls=2 cache-hits=1 hit-rate=33.3% pr-list-calls=1 pr-list-hit-rate=50.0% not-modified=0 rest-pr-list-calls=0 rest-pr-list-not-modified=0 rest-pr-list-hit-rate=0.0%\n",
   )

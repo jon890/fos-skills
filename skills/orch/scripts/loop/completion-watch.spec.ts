@@ -22,7 +22,8 @@ import { prReadyCases } from "../../tests/fixtures/pr-ready-cases.ts"
 import { loopFile, registerRun } from "../lib/coordinator/loop.ts"
 import { launchedAt, launchHistory } from "../lib/launch/launch-history.ts"
 import { sendOrcaRun, type SendOrcaRun } from "../../tests/helpers/send-orca-fake.ts"
-import { MemoryGitHub } from "../../tests/fixtures/github-memory-model.ts"
+import { MemoryGitHub, setMemoryReserve } from "../../tests/fixtures/github-memory-model.ts"
+import { withGhCaller } from "../lib/github/gh-caller.ts"
 import type { MemoryFailure } from "../../tests/fixtures/github-memory-model.ts"
 import { withGitHub } from "../lib/github/port.ts"
 import type { PrFacts } from "../lib/github/types.ts"
@@ -248,6 +249,7 @@ test("status 100행 뒤의 준비 상태는 inbox 에서 읽어 ready 이벤트�
 
 for (const sample of [
   { name: "이전 작업에서 준비한 PR의 머지 알림", accepted: true },
+  { name: "다른 서비스의 몫 때문에 한 번 쉬고 다시 읽은 머지 알림", held: true, accepted: true },
   { name: "열린 PR", state: "OPEN" },
   { name: "다른 머지 커밋", commit: "c".repeat(40) },
   { name: "다른 HEAD의 준비 보고", readyHead: "b".repeat(40) },
@@ -264,6 +266,7 @@ for (const sample of [
 ] as {
   name: string
   accepted?: boolean
+  held?: boolean
   state?: string
   commit?: string
   readyHead?: string
@@ -275,7 +278,8 @@ for (const sample of [
   show?: object
   run?: string
 }[])
-  test(`${sample.name} 뒤 완료 보고의 근거를 확인한다`, async () => {
+  test(`${sample.name} 뒤 완료 보고의 근거를 확인한다`, async (t) => {
+    t.after(() => setMemoryReserve(null))
     const head = "a".repeat(40)
     const merge = "d".repeat(40)
     recordHistory(repo, { dispatch: "original", task: "original-task", run: sample.run ?? "R", branch: "feat/x", worktree: repo, at: "2026-11-10T00:00:10Z", title: null, row: null, retry_of: null })
@@ -303,6 +307,15 @@ for (const sample of [
     ])
     githubHas({ 7: { headRefName: sample.branch ?? "feat/x", headRefOid: head, state: sample.state ?? "MERGED", mergeCommit: { oid: sample.commit ?? merge } } })
     if (sample.offline) gh = new OfflineGitHub()
+    if (sample.held) {
+      setMemoryReserve({ until: Date.now() + 40 * 60_000 })
+      await assert.rejects(
+        withGhCaller("loop checkReports", () => watch()),
+        /GH-RESERVED /,
+      )
+      assert.equal(notices().length, 0)
+      setMemoryReserve(null)
+    }
     await watch()
     assert.deepEqual(state().suspects, sample.accepted ? [] : ["followup"])
     assert.equal(notices().length, sample.accepted ? 0 : 1)
@@ -595,6 +608,40 @@ test("PR 이 열린 채 온 근거 없는 완료는 worker 에게 되돌리고 D
   assert.deepEqual(state().returned, ["d1", "pr:7"])
   assert.deepEqual(state().suspects, [])
   assert.match(notices()[0].argv.join(" "), /새 dispatch d2/)
+})
+test("다른 서비스의 몫 때문에 PR 조회를 쉬면, 띄운 기록이 없는 완료 보고도 처리한 것으로 적지 않고 다음 틱에 다시 본다", async (t) => {
+  t.after(() => setMemoryReserve(null))
+  const sent = bounceSetup()
+  forgetLaunch(repo, "d1")
+  const sha = "c".repeat(40)
+  const ready = { id: "r1", type: "status", run_id: "R", task_id: "task", dispatch_id: "d1", from_handle: "worker", body: `준비됨 #7, head ${sha}`, created_at: "2026-11-10T00:00:30Z" }
+  githubHas({ 7: { headRefName: "feat/x", headRefOid: sha, title: "제목", url: "u", state: "MERGED" } })
+  bounceRules([done("d1")], [ready])
+  setMemoryReserve({ until: Date.now() + 40 * 60_000 })
+  await assert.rejects(
+    withGhCaller("loop checkReports", () => watch()),
+    /GH-RESERVED /,
+  )
+  assert.ok(!(existsSync(join(repo, ".orch", "state", "done-seen.json")) && state().ids.includes("d1")))
+  assert.deepEqual(sent(), [])
+  setMemoryReserve(null)
+  await withGhCaller("loop checkReports", () => watch())
+  assert.ok(state().ids.includes("d1"))
+})
+test("다른 서비스의 몫 때문에 열린 PR 조회를 쉬면 근거 없는 완료를 되돌리지도 알리지도 않고, 다시 읽은 틱에 되돌린다", async (t) => {
+  t.after(() => setMemoryReserve(null))
+  const sent = bounceSetup({ open: false })
+  bounceRules([done("d1")])
+  setMemoryReserve({ until: Date.now() + 40 * 60_000 })
+  await assert.rejects(
+    withGhCaller("loop checkReports", () => watch()),
+    /GH-RESERVED /,
+  )
+  assert.deepEqual([kinds(), sent()], [[], []])
+  setMemoryReserve(null)
+  await withGhCaller("loop checkReports", () => watch())
+  assert.deepEqual(kinds(), ["DONE-RETURNED"])
+  assert.equal(sent().length, 1)
 })
 test("같은 PR 은 한 번만 되돌리고 이어 맡은 worker 가 또 일찍 끝내면 DONE-SUSPECT 로 알린다", async () => {
   const sent = bounceSetup()

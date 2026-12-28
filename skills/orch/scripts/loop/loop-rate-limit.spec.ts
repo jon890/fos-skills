@@ -5,9 +5,29 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
 import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
+import { setMemoryReserve } from "../../tests/fixtures/github-memory-model.ts"
 import type { MemoryFailure, MemoryMethod } from "../../tests/fixtures/github-memory-model.ts"
 import { cloudRow } from "../../tests/helpers/cloud-world.ts"
-import { MINE, config, events, github, loopState, logText, once, orchFile, portCalls, queuedEvents, repo, script, sentEvents, useGit, useLoopHarness, write } from "../../tests/helpers/loop-harness.ts"
+import {
+  MINE,
+  config,
+  events,
+  github,
+  hook,
+  loopState,
+  logText,
+  once,
+  orchFile,
+  portCalls,
+  queuedEvents,
+  received,
+  repo,
+  script,
+  sentEvents,
+  useGit,
+  useLoopHarness,
+  write,
+} from "../../tests/helpers/loop-harness.ts"
 import type { Json } from "../../tests/helpers/loop-harness.ts"
 import { memoryLoopRepo, must } from "../../tests/helpers/loop-tick.ts"
 
@@ -160,6 +180,35 @@ test("열린 PR 조회도 한도 때문에만 실패하면 알리지 않고, 재
   expire("prs-limited@r")
   await once()
   assert.match(texts(events()).find((text) => text.startsWith("prs:")) ?? "", /^prs: GitHub 조회 한도가 재설정 시각을 넘겨서도 풀리지 않는다/)
+})
+
+test("다른 서비스의 몫을 남기려고 쉬는 동안 열린 PR 이 없다고 읽지 않고, 알리지 않으며, 로그에는 쉬는 시각마다 한 번만 남긴다", async (t) => {
+  t.after(() => setMemoryReserve(null))
+  github({ state: { user: "me" }, lists: [{ query: {}, rows: [MINE] }] })
+  hook("tick")
+  const seen = () => received("tick").at(-1)?.open_prs
+  await once()
+  assert.deepEqual(seen(), [MINE.number])
+  const before = events().length
+  setMemoryReserve({ until: Date.now() + 40 * MIN })
+  for (let i = 0; i < 4; i++) await once()
+  // 빈 목록이 아니라 읽지 못한 것이다
+  assert.equal(seen(), null)
+  assert.equal(events().length, before)
+  const reserved = () =>
+    logText()
+      .split("\n")
+      .filter((line) => line.startsWith("WATCH-RESERVED prs: "))
+  assert.equal(reserved().length, 1, logText())
+  assert.match(reserved()[0], /GH-RESERVED /)
+  assert.doesNotMatch(logText(), /WATCH-(?:ERROR|LIMITED) prs/)
+  // 다음 창에서 또 모자라면 새 시각으로 다시 남긴다
+  setMemoryReserve({ until: Date.now() + 80 * MIN })
+  await once()
+  assert.equal(reserved().length, 2)
+  setMemoryReserve(null)
+  await once()
+  assert.deepEqual(seen(), [MINE.number])
 })
 
 test("내 PR 의 작성자 조회가 한도에 걸린 것도 알리지 않는다", async () => {

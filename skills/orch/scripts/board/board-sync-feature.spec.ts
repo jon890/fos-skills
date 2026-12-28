@@ -8,6 +8,8 @@ import { statusLine } from "../../../../extensions/work-board/hooks/register.js"
 import { run as editBoard } from "../../../../extensions/work-board/tests/board-run.ts"
 import { tmp, board, states, run, mergeCommit, sync, load, step, worker, gitRepo } from "../../tests/helpers/board-sync-world.ts"
 import type { Json } from "../../tests/helpers/board-sync-world.ts"
+import { setMemoryReserve } from "../../tests/fixtures/github-memory-model.ts"
+import { GH_CALLER_ENV } from "../lib/github/gh-caller.ts"
 
 test("설계 PR 머지를 반영하고 같은 틱을 다시 돌려도 다음 단계는 하나다", async () => {
   states["77"] = "MERGED"
@@ -363,6 +365,50 @@ test("스펙을 새로 만든 PR 의 머지는 worker 줄이 다음 설계 단�
   assert.equal(got.board.a["merged-pr"], 77)
   assert.match(got.result.stdout, /^BOARD-SYNC-SKIP a stage-mismatch: PR #77 /m)
 })
+
+test("바뀐 파일 조회를 다른 서비스의 몫 때문에 쉬면 막을 것이 없다고 보지 않고 단계를 그대로 두며, 풀린 뒤에 판정한다", async (t) => {
+  t.after(() => setMemoryReserve(null))
+  states["77"] = "MERGED"
+  states["files:77"] = { files: [{ path: "docs/features/browser/x/spec.md", changeType: "ADDED", additions: 50 }] }
+  const item = {
+    id: "a",
+    status: "wait",
+    pr: 77,
+    workers: [{ worktree: "old", role: "follow", pr: 77, "feature-steps": "2", status: "done" }],
+    details: [step("1. 기능 spec: 스펙", true), step("2. [wait: 선행 머지] 기능 technical-design: 설계", false)],
+  }
+  const env = { [GH_CALLER_ENV]: "loop syncBoard" }
+  setMemoryReserve({ until: Date.now() + 40 * 60_000, only: (_method, command) => command.includes("--json files") })
+  const held = await sync([item], [], { env })
+  assert.equal(held.code, 0, held.result.stderr)
+  assert.deepEqual(held.board.a.details, item.details)
+  assert.equal(held.board.a["merged-pr"], undefined)
+  assert.match(held.result.stderr, /^board-sync: GitHub 조회를 쉬어, 그 조회가 필요한 항목은 그대로 두고 다음 틱에 다시 본다: GH-RESERVED /m)
+  setMemoryReserve(null)
+  const got = await sync([item], [], { env })
+  assert.equal(got.board.a["merged-pr"], 77)
+  assert.match(got.result.stdout, /^BOARD-SYNC-SKIP a stage-mismatch: PR #77 /m)
+})
+
+for (const [what, only] of [
+  ["열린 PR 목록 조회를", (_method: string, command: string) => command.startsWith("pr list")],
+  ["모든 조회를", () => true],
+] as const)
+  test(`${what} 다른 서비스의 몫 때문에 쉬면 뒤 PR 이 없다고 보지 않고 마지막 단계와 항목을 끝내지 않는다`, async (t) => {
+    t.after(() => setMemoryReserve(null))
+    mkdirSync(join(tmp, ".orch"), { recursive: true })
+    writeFileSync(join(tmp, ".orch/config.json"), JSON.stringify({ finish: { task_pattern: "^\\[(P-[0-9]+)\\]" } }))
+    states["77"] = "MERGED"
+    states["info:77"] = { title: "[P-1] 앞 PR", headRefName: "feat/a" }
+    states.open = [{ number: 78, title: "[P-1] 뒤 PR", headRefName: "feat/b" }]
+    const details = [step("1. 기능 implementation 1/1", false)]
+    const item = { id: "a", status: "doing", feature: "docs/features/a", pr: 77, workers: [worker("impl", "old", "d1", { pr: 77, "feature-steps": "1", status: "done" })], details }
+    setMemoryReserve({ until: Date.now() + 40 * 60_000, only })
+    const got = await sync([item], [], { env: { [GH_CALLER_ENV]: "loop syncBoard" } })
+    assert.equal(got.code, 0, got.result.stderr)
+    assert.equal(got.board.a.status, "doing")
+    assert.deepEqual(got.board.a.details, details)
+  })
 
 test("같은 업무의 뒤 PR 이 열려 있으면 마지막 구현 단계를 끝내지 않고 머지만 기록한다", async () => {
   mkdirSync(join(tmp, ".orch"), { recursive: true })

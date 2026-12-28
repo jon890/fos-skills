@@ -6,7 +6,10 @@
 // 응답 캐시는 흉내 내지 않는다. 실패 값의 command 는 gh 구현이 부를 명령줄(ghArgv)이다.
 // 테스트만 이 파일을 import 한다(tests/structure/github-port-static.spec.ts 가 본다).
 
-import { GH_TICK_SKIPPED, ghRateLimitOnly, ghResource, ghRetryable, GhOffline, throwOnGhRateLimit } from '../../scripts/lib/github/gh-call.ts'
+import { GH_TICK_SKIPPED, ghRateLimitOnly, ghResource, ghRetryable, GhOffline, throwOnGhRateLimit, throwOnGhReserve } from '../../scripts/lib/github/gh-call.ts'
+import { automaticCaller, ghCaller } from '../../scripts/lib/github/gh-caller.ts'
+import { reservedResult } from '../../scripts/lib/github/gh-counters.ts'
+import type { ReserveHold } from '../../scripts/lib/github/gh-rate-limit.ts'
 import { ghTickOffline, ghTransportFailed, recordGhNetworkResult } from '../../scripts/lib/github/gh-tick.ts'
 import type { RunResult } from '../../scripts/lib/proc.ts'
 import { ghArgv } from '../../scripts/lib/github/gh-port.ts'
@@ -120,6 +123,24 @@ export function emptyMemoryState(): MemoryState {
 // 메모리에 없는 사실을 물으면 gh 가 404 로 끝난 것처럼 답한다
 const NOT_FOUND: MemoryFailure = { kind: 'exit', code: 1, stderr: 'HTTP 404: Not Found' }
 
+// 한도 카운터의 남은 수가 다른 서비스의 몫보다 적은 때를 꾸민다. gh() 처럼 자동 조회의 읽기만 쉬고, 쓰기와 그 밖의 조회는 그대로 답한다. null 이면 푼다.
+// only 를 주면 그것이 참인 읽기만 쉰다(카운터 하나만 모자란 때)
+type MemoryReserve = { until: number; only?: (method: MemoryMethod, command: string) => boolean }
+let memoryReserve: MemoryReserve | null = null
+export function setMemoryReserve(reserve: MemoryReserve | null): void {
+  memoryReserve = reserve
+}
+const WRITES = new Set<MemoryMethod>([
+  'repos.createBranch', 'repos.deleteBatchBranch', 'pulls.updateBranch', 'pulls.merge', 'pulls.editBase', 'pulls.setDraft', 'pulls.comment', 'pulls.create', 'pulls.edit', 'pulls.close',
+  'checks.rerunFailed', 'checks.cancelRun', 'issues.create', 'issues.editBody', 'issues.comment', 'issues.editComment', 'issues.assign', 'issues.close', 'issues.file',
+])
+function memoryHold(method: MemoryMethod, args: readonly string[]): ReserveHold | null {
+  if (!memoryReserve || memoryReserve.until <= Date.now() || WRITES.has(method) || !automaticCaller(ghCaller())) return null
+  if (memoryReserve.only && !memoryReserve.only(method, args.join(' '))) return null
+  const { until } = memoryReserve
+  return { resource: ghResource(args), remaining: 900, limit: 5000, reserve: 1000, reset: Math.floor(until / 1000), until }
+}
+
 export class MemoryGitHub implements GitHub {
   state: MemoryState
   readonly calls: { method: MemoryMethod; args: unknown[] }[] = []
@@ -175,6 +196,12 @@ export class MemoryGitHub implements GitHub {
       if (!failure) return null
       const { code, stdout, stderr, timedOut } = failedResult(failure)
       return { kind: timedOut ? 'timeout' : 'exit', code, stdout, stderr, command }
+    }
+    const hold = memoryHold(method, call.args)
+    if (hold) {
+      throwOnGhReserve(hold, host)
+      const { code, stdout, stderr } = reservedResult(hold)
+      return { kind: 'exit', code, stdout, stderr, command }
     }
     if (ghTickOffline()) return { kind: 'skipped', code: 1, stdout: '', stderr: GH_TICK_SKIPPED, command }
     const failure = this.failures.get(method)?.shift() ?? this.failureOf(method, call)

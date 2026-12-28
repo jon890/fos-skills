@@ -207,7 +207,7 @@
 | `~/.cache/orch/capacity/samples.json` | 맥 상태를 판단할 때 CPU 여유를 세는 최근 3분의 CPU 누적 시간 표본이다. | [`capacity-samples.schema.ts`](../skills/orch/scripts/lib/machine/capacity-samples.schema.ts) |
 | `~/.cache/orch/capacity/state.json` | 이 맥이 새 검사를 받을 수 있는지(열림과 닫힘) 마지막으로 판단한 상태다. | [`capacity-state.schema.ts`](../skills/orch/scripts/lib/machine/capacity-state.schema.ts) |
 | `~/.cache/orch/cloud/active/<해시>.json` | 동시 수에 셀 클라우드 작업이 있는 orch 루트 하나를 적어, 이 맥의 모든 저장소가 그 수를 함께 센다. | [`cloud-active.schema.ts`](../skills/orch/scripts/lib/cloud/cloud-active.schema.ts) |
-| `~/.cache/orch/cloud/codex-result-reasons/<저장소 해시>/<작업 번호>.log` | Codex 중단과 결정 요청의 사유에서 환경 값과 식별자를 가린 뒤 최대 512자로 줄여 맥에만 남긴다. | [`codex-result-reason.schema.ts`](../skills/orch/scripts/lib/cloud/codex-result-reason.schema.ts) |
+| `~/.cache/orch/cloud/codex-result-reasons/<저장소 해시>/<작업 번호>.log` | Codex 중단과 결정 요청의 사유에서 환경 값과 식별자를 가린 뒤 최대 512자로 줄여 맥에만 남기고 알림과 cloud-list 는 120자까지 보인다. | [`codex-result-reason.schema.ts`](../skills/orch/scripts/lib/cloud/codex-result-reason.schema.ts) |
 | `~/.cache/orch/cloud/codex-start-errors/<저장소 해시>.log` | Codex가 스레드 생성 신호 없이 끝났을 때의 짧은 stderr를 맥에만 보관한다. | [`codex-start-error.schema.ts`](../skills/orch/scripts/lib/cloud/codex-start-error.schema.ts) |
 | `~/.cache/orch/cloud/codex/<저장소 해시>/<작업 번호>.json` | 맥에만 Codex 스레드 식별자를 두고 저장소의 Codex 작업이 모두 끝나면 다음 동기화에서 폴더째 지운다. | [`codex-thread.schema.ts`](../skills/orch/scripts/lib/cloud/codex-thread.schema.ts) |
 | `~/.cache/orch/cloud/jobs/<작업 id>.json` | 클라우드 세션을 시작하는 스크립트에 넘기는 실행 폴더, 계정 폴더, claude 인자다. | [`cloud-job.schema.ts`](../skills/orch/scripts/lib/cloud/cloud-job.schema.ts) |
@@ -221,6 +221,7 @@
 | `~/.cache/orch/distribute/lock` | 넘김 장부를 한 번에 한 프로세스만 고치게 하는 잠금이다. | [`handoff-ledger-lock.schema.ts`](../skills/orch/scripts/lib/distribution/handoff-ledger-lock.schema.ts) |
 | `~/.cache/orch/github/budget-headers.json` | 실제 조회의 응답 헤더로 읽은 남은 GitHub 한도를 이 머신의 orch 프로세스가 5분 동안 나눠 쓰게 한다. | [`gh-budget-headers.schema.ts`](../skills/orch/scripts/lib/github/gh-budget-headers.schema.ts) |
 | `~/.cache/orch/github/budget.json` | `gh api rate_limit` 로 읽은 남은 GitHub 한도를 이 머신의 orch 프로세스가 1분 동안 나눠 쓰게 한다. | [`gh-budget.schema.ts`](../skills/orch/scripts/lib/github/gh-budget.schema.ts) |
+| `~/.cache/orch/github/counters.json` | GitHub 응답 헤더로 배운 한도 카운터마다의 사용 수와, 어느 조회가 어느 카운터에 드는지와, 몫을 남기려고 쉬게 한 조회에 알려 준 시각을 적어 이 머신의 orch 프로세스가 함께 쓴다. | [`gh-counters.schema.ts`](../skills/orch/scripts/lib/github/gh-counters.schema.ts) |
 | `~/.cache/orch/github/rate-limit.json` | GitHub API 한도 초과를 적어, 풀릴 때까지 이 머신의 모든 저장소에서 같은 인증 주체, 호스트, 자원의 gh 호출을 건너뛰게 한다. | [`gh-rate-limit-machine.schema.ts`](../skills/orch/scripts/lib/github/gh-rate-limit-machine.schema.ts) |
 | `~/.cache/orch/github/refresh-<호스트>.json` | 같은 호스트를 쓰는 저장소의 보드 새로 고침이 공유하는 호출 예약과 대기 순서를 기록한다. | [`refresh-budget.schema.ts`](../skills/orch/scripts/lib/github/refresh-budget.schema.ts) |
 | `~/.cache/orch/heavy-slot/<pid>.json` | 모든 저장소가 함께 쓰는 맥 공용 무거운 검사 대기열에 선 검사 하나의 등록이다. | [`slot-entry.schema.ts`](../skills/orch/scripts/slot/slot-entry.schema.ts) |

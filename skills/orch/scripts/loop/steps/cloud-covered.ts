@@ -13,7 +13,7 @@
 //     충돌과 리뷰   같은 PR 의 충돌과 미해결 리뷰 스레드도 세션에 보낸다. 다른 단계가 읽어 둔 값이 없어 작업마다 OPEN_CHECK_MS 간격으로만 본다. 충돌은 git 으로만 보고, 리뷰 스레드만 GitHub 에서 읽는다.
 //     오류          저장소마다 다른 출처(cloud:<이름>)로 적는다. 한 저장소의 실패가 다른 저장소를 막지 않는다. 조회 한도는 따로 나눈다(errors.ts 머리 주석의 「조회 한도」).
 //     연결 실패     그 호스트에만 표시한다(launch-queue.ts 의 withRepoGithub). 메인 저장소의 남은 단계는 그대로 돌고, 실패는 loop.log 와 NETWORK-DOWN 으로 남는다.
-import { currentChecks, hasCancelled } from "../../core/checks.ts"
+import { currentChecks, hasCancelled, type HeadRun } from "../../core/checks.ts"
 import { allowNoChecksOf } from "../../core/queue-settings.ts"
 import { autoMergeConfig } from "../../core/auto-merge.ts"
 import { boardItemOf } from "../../lib/cloud/board.ts"
@@ -24,7 +24,7 @@ import { repoName } from "../../lib/coordinator/requests.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
 import { conflicts } from "../../lib/git.ts"
 import { baseHead, fetchPrHead } from "../../lib/pr/conflicts.ts"
-import { ciState, readHeadRuns, requiredNames, type Names } from "../../lib/github/gh.ts"
+import { ciState, readHeadRuns, requiredNames, reservedError, type Names, withGhReserveErrors } from "../../lib/github/gh.ts"
 import { shQuote } from "../../lib/py.ts"
 import { relayOpenProblems, sendCloudNotices, sentThisTick, type CloudPlace, type CloudPrs, type SendCloud } from "./cloud-notices.ts"
 import { linkable, linkCloudPrs, settleBodies } from "./cloud-prs.ts"
@@ -82,7 +82,16 @@ function judge(repo: string, prs: Prs, allowNoChecks: boolean, failures: string[
       failures.push(`${pr.base} 의 필수 체크 규칙을 읽지 못했다: ${oneLine(names.error)}`)
       continue
     }
-    const runs = hasCancelled(currentChecks(pr.rollup, pr.head)) ? (readHeadRuns(repo, pr.host, pr.slug, pr.head) ?? []) : []
+    let runs: HeadRun[] = []
+    try {
+      if (hasCancelled(currentChecks(pr.rollup, pr.head))) runs = withGhReserveErrors(() => readHeadRuns(repo, pr.host, pr.slug, pr.head)) ?? []
+    } catch (error) {
+      // ci.ts 와 같다. 쉰 조회 때문에 취소를 실패로 읽지 않는다
+      if (!reservedError(error)) throw error
+      ciStale.add(pr.number)
+      failures.push(error.message)
+      continue
+    }
     ci[String(pr.number)] = { head: pr.head, state: ciState(pr.rollup, names.names, pr.head, allowNoChecks, runs).state }
     ciNames.set(pr.number, names.names)
   }
