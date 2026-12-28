@@ -35,9 +35,12 @@ test("남은 한도는 slow_sec 이 지난 뒤에만 읽고, 배수만큼 지나
   assert.equal(slowTickStep({ ...at, elapsedMs: 4000, factor: 4 }), "start")
 })
 
+// 등록된 Run 이 있고 끝내는 중이 아닌, 아직 다시 뜰지 묻지 않은 루프
+const running = { once: false, stopping: false, unsaved: false, slowRunning: false, update: null as UpdateAnswer | null, hadRuns: true, runs: 1 }
+
 // 부모가 하는 것처럼 답대로 상태를 바꾸며 틱 하나가 끝날 때까지 되묻고, 답을 차례대로 낸다. slowUnsaved 면 끝난 느린 틱의 결과를 쓰지 못한다
 function steps(s: { unsaved?: boolean; slowRunning?: boolean; slowUnsaved?: boolean; update: UpdateAnswer }): string[] {
-  const state = { once: false, unsaved: s.unsaved ?? false, slowRunning: s.slowRunning ?? false, update: null as UpdateAnswer | null }
+  const state = { ...running, unsaved: s.unsaved ?? false, slowRunning: s.slowRunning ?? false }
   const seen: string[] = []
   while (seen.length < 10) {
     const step = afterTickStep(state)
@@ -70,7 +73,21 @@ test("상태는 도는 느린 틱도 다시 뜰 일도 없을 때만 옮긴다",
 })
 
 test("한 틱만 도는 루프는 다시 뜰지 묻거나 상태를 옮기지 않고 끝난다", () => {
-  for (const slowRunning of [true, false]) assert.equal(afterTickStep({ once: true, unsaved: false, slowRunning, update: null }), "end")
+  for (const slowRunning of [true, false]) assert.equal(afterTickStep({ ...running, once: true, slowRunning }), "end")
+})
+
+test("끝내는 중이면 저장이나 느린 틱을 기다리지도, 넘기거나 상태를 옮기지도 않는다", () => {
+  for (const unsaved of [true, false])
+    for (const slowRunning of [true, false])
+      for (const update of [null, "none", "wait", "go"] as const) assert.equal(afterTickStep({ ...running, stopping: true, unsaved, slowRunning, update }), "stop")
+})
+
+test("넘기기를 기다리는 사이 마지막 Run 이 빠지면 넘기지 않고, 처음부터 Run 이 없던 루프는 넘긴다", () => {
+  const go = { ...running, update: "go" as const, runs: 0 }
+  // 느린 틱을 기다리는 사이 새로 등록될 수 있어 먼저 기다린다
+  assert.equal(afterTickStep({ ...go, slowRunning: true }), "wait-slow")
+  assert.equal(afterTickStep(go), "rest")
+  assert.equal(afterTickStep({ ...go, hadRuns: false }), "hand-over")
 })
 
 test("같은 원인의 실패는 한 번만 알리고, 원인이 바뀌거나 성공한 뒤의 실패는 다시 알린다", () => {
