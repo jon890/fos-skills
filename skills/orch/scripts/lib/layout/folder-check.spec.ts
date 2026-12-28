@@ -253,7 +253,7 @@ test("작업 폴더를 읽지 못한 프로세스가 skills/orch 안에서 띄�
     at.state.table = [proc(105, `node ${script} --repo ${repo}`)]
     await kept(/pid 105/)
   }
-  at.state.table = ["scripts/build-site.ts", "index.ts", "worker.ts", "config.ts"].map((file, n) => proc(105 + n, `node ${file}`))
+  at.state.table = ["scripts/build-site.ts", "index.ts", "worker.ts", "config.ts", "cli.ts", "setup.ts", "shared.ts"].map((file, n) => proc(105 + n, `node ${file}`))
   await moved()
 })
 
