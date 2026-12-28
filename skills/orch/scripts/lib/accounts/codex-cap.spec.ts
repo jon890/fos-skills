@@ -4,40 +4,70 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test, type TestContext } from "node:test"
+import { CREATOR, rollout, session as session_, token, turn, window } from "../../../tests/fixtures/usage-limits.ts"
 import { inProcess } from "../../../tests/helpers/in-process.ts"
 import { blockedWindows, withUsageCap, type LimitEvidence } from "../../core/model-limits.ts"
-import type { RunResult } from "../proc.ts"
+import { RunDeadline, type RunResult } from "../proc.ts"
 import { codexCap, codexCapBlock, KEEP_MS, noticeCap, READ_MS, recentCodexWeekly, type CodexCap } from "./codex-cap.ts"
 
 const NOW = Date.parse("2026-12-28T00:00:00Z")
 const HOUR = 3600_000
 const RESET = NOW + 48 * HOUR
 
-function world(t: TestContext, { cap = 70, used = 50 as number | null, resetsAt = RESET }: { cap?: number | null; used?: number | null; resetsAt?: number } = {}) {
+function world(
+  t: TestContext,
+  {
+    cap = 70,
+    used = 50 as number | null,
+    resetsAt = RESET,
+    status = "ok",
+    session = null as number | null,
+  }: { cap?: number | null; used?: number | null; resetsAt?: number; status?: string; session?: number | null } = {},
+) {
   const root = mkdtempSync(join(tmpdir(), "codex-cap-"))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   mkdirSync(join(root, "codex-home"))
+  mkdirSync(join(root, "accounts", "other", "home"), { recursive: true })
   const config = join(root, "config.json")
   const w = {
     used,
     resetsAt,
+    status,
+    // Orca 의 값이 몇 ms 전 것인지
+    age: 0,
+    // 세션 기록에 남은 주간 사용량
+    session,
+    account: null as string | null,
+    // 켜면 계정 조회에서 부른 쪽의 시한이 끝난다
+    deadline: false,
     reads: 0,
     file: join(root, "machine", "codex-cap.json"),
     setCap: (value: number | null) => writeFileSync(config, JSON.stringify(value === null ? {} : { limits: { codex_weekly: value } })),
+    breakConfig: () => writeFileSync(config, "{"),
     async call<T>(now: number, action: () => T): Promise<T> {
       let value: { got: T } | undefined
       const orca = (): RunResult => {
         w.reads++
+        if (w.deadline) throw new RunDeadline()
         if (w.used === null) return { code: 1, stdout: "", stderr: "offline", timedOut: false }
         const codex = {
-          status: "ok",
-          updatedAt: now,
+          status: w.status,
+          updatedAt: now - w.age,
           weekly: { usedPercent: w.used, resetsAt: w.resetsAt, windowMinutes: 10080 },
-          usageMetadata: { readingAccount: { runtime: "host", accountId: null } },
+          usageMetadata: { readingAccount: { runtime: "host", accountId: w.account } },
         }
-        const result = { codex: { activeAccountId: null, accounts: [], systemDefault: {} }, rateLimits: { codex } }
+        const result = {
+          codex: { activeAccountId: w.account, accounts: w.account ? [{ id: w.account, providerAccountId: "other" }] : [], systemDefault: { providerAccountId: CREATOR } },
+          rateLimits: { codex },
+        }
         return { code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: "", timedOut: false }
       }
+      if (w.session !== null)
+        rollout(join(root, "codex-home"), "current", [
+          session_(),
+          turn("task_started"),
+          token(new Date(now).toISOString(), { primary: null, secondary: window(w.session, Math.floor(w.resetsAt / 1000)) }),
+        ])
       const done = await inProcess(
         () => {
           value = { got: action() }
@@ -45,7 +75,14 @@ function world(t: TestContext, { cap = 70, used = 50 as number | null, resetsAt 
         },
         {
           now,
-          env: { ORCA: "orca", ORCH_MACHINE_DIR: join(root, "machine"), ORCH_MACHINE_CONFIG: config, ORCH_SYSTEM_CODEX_HOME: join(root, "codex-home"), HOME: root },
+          env: {
+            ORCA: "orca",
+            ORCH_MACHINE_DIR: join(root, "machine"),
+            ORCH_MACHINE_CONFIG: config,
+            ORCH_SYSTEM_CODEX_HOME: join(root, "codex-home"),
+            ORCA_CODEX_ACCOUNTS: join(root, "accounts"),
+            HOME: root,
+          },
           runner: (argv, opts, refuse) => (argv[0] === "orca" && argv[1] === "account" ? orca() : refuse(argv, opts)),
         },
       )
@@ -56,6 +93,8 @@ function world(t: TestContext, { cap = 70, used = 50 as number | null, resetsAt 
   w.setCap(cap)
   return w
 }
+
+type World = ReturnType<typeof world>
 
 const weekly = (used: number, resetsAt: number, limit = "codex") => ({ label: "주간", used, resetsAt, limit })
 const capped = (evidence: LimitEvidence, cap: number | null = 70) => blockedWindows(withUsageCap(evidence, cap).windows, NOW)
@@ -120,16 +159,68 @@ test("초기화 시각이 지난 옛 사용량으로 막지 않는다", async (t
   assert.equal(await w.call(NOW + 60_000, codexCapBlock), null)
 })
 
-test("사용량을 읽지 못하면 앞 값을 30분만 쓰고 그 뒤에는 모르는 것으로 본다", async (t) => {
-  const w = world(t, { used: 90 })
+test("상한 아래였다가 사용량을 읽지 못하면 앞 값을 30분만 쓰고 그 뒤에는 모르는 것으로 보아 막지 않는다", async (t) => {
+  const w = world(t, { used: 50 })
   await w.call(NOW, () => codexCap(READ_MS))
   w.used = null
   const soon = await w.call(NOW + READ_MS, () => codexCap(READ_MS))
   assert.equal(soon.kind, "known")
   assert.notEqual(soon.kind === "known" && soon.error, null)
-  assert.notEqual(await w.call(NOW + READ_MS, codexCapBlock), null)
   assert.equal((await w.call(NOW + KEEP_MS, () => codexCap(READ_MS))).kind, "unknown")
   assert.equal(await w.call(NOW + KEEP_MS, codexCapBlock), null)
+})
+
+for (const [label, broken] of [
+  ["Orca 가 오류로 답하고 세션 기록이 낮은 값이면", { status: "error", session: 40 }],
+  ["Orca 의 값이 31분 전 것이고 세션 기록이 낮은 값이면", { age: 31 * 60_000, session: 40 }],
+  ["Orca 가 같은 주기의 더 낮은 값을 답하면", { used: 40 }],
+  ["계정 목록을 읽지 못하면", { used: null }],
+] as [string, Partial<World>][])
+  test(`한 번 상한에 이른 뒤 ${label} 초기화 시각까지 계속 막고, 지나면 푼다`, async (t) => {
+    const w = world(t, { used: 88 })
+    await w.call(NOW, () => codexCap(READ_MS))
+    Object.assign(w, broken)
+    for (const later of [READ_MS, KEEP_MS, 40 * HOUR]) {
+      const cap = await w.call(NOW + later, () => codexCap(READ_MS))
+      assert.deepEqual(cap.kind === "known" && [cap.used, cap.level], [88, "over"], `${later / 60_000}분 뒤`)
+      assert.match((await w.call(NOW + later, codexCapBlock)) ?? "", /88%/)
+      assert.equal((await w.call(NOW + later, () => recentCodexWeekly(null, NOW + later)))?.used, 88)
+    }
+    assert.equal(await w.call(RESET, codexCapBlock), null)
+    assert.equal(await w.call(RESET, () => recentCodexWeekly(null, RESET)), null)
+  })
+
+test("새 주기, 더 높은 상한, 바뀐 계정을 확인하면 막던 것을 푼다", async (t) => {
+  for (const change of [
+    (w: World) => Object.assign(w, { used: 3, resetsAt: RESET + 7 * 24 * HOUR }),
+    (w: World) => w.setCap(95),
+    (w: World) => w.setCap(null),
+    (w: World) => Object.assign(w, { account: "other", used: 5 }),
+    (w: World) => Object.assign(w, { account: "other", status: "error" }),
+  ]) {
+    const w = world(t, { used: 88 })
+    await w.call(NOW, () => codexCap(READ_MS))
+    change(w)
+    await w.call(NOW + READ_MS, () => codexCap(READ_MS))
+    assert.equal(await w.call(NOW + READ_MS, codexCapBlock), null, String(change))
+  }
+})
+
+test("Orca 의 값 없이 세션 기록만 읽었으면 읽지 못한 것으로 알리되, 그 값이 상한에 이르렀으면 막는다", async (t) => {
+  const low = await world(t, { status: "error", session: 40 }).call(NOW, () => codexCap(READ_MS))
+  assert.match((low.kind === "known" && low.error) || "", /세션 기록만/)
+  const high = await world(t, { status: "error", session: 80 }).call(NOW, () => codexCap(READ_MS))
+  assert.equal(high.kind === "known" && high.level, "over")
+})
+
+test("상한에 이른 뒤 설정 파일이 깨지거나 시간 안에 읽지 못해도 계속 막는다", async (t) => {
+  const w = world(t, { used: 88 })
+  await w.call(NOW, () => codexCap(READ_MS))
+  w.deadline = true
+  assert.notEqual(await w.call(NOW + KEEP_MS, codexCapBlock), null)
+  w.deadline = false
+  w.breakConfig()
+  assert.notEqual(await w.call(NOW + 2 * KEEP_MS, codexCapBlock), null)
 })
 
 test("띄우기가 함께 보는 최근 사용량은 같은 계정의 것만 쓴다", async (t) => {
