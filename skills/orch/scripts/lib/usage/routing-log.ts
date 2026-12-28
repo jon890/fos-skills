@@ -915,14 +915,17 @@ const BACKFILL_RETRY_MS = 86_400_000
 async function sweepClouds(repo: string, now: number, listed: Sweep): Promise<void> {
   const records = routingRecords(repo)
   const done = new Set(records.filter((record) => record.outcome === "merged").flatMap((record) => record.dispatches.map((dispatch) => dispatch.dispatch)))
+  const pending = (row: CloudRecord) => !done.has(cloudDispatchId(row.id))
+  // 적은 작업도 띄운 지 30일 안이면 계속 본다. 세션이 같은 작업 표시로 PR 을 다시 만들 수 있다
   const waiting = cloudRecords(repo)
     .filter((row) => row.launchedAt !== null && row.failure === null && (row.pr !== null || row.state === "ended"))
-    .filter((row) => !done.has(cloudDispatchId(row.id)) && !((row.routingTriedAt ?? 0) > now - BACKFILL_RETRY_MS))
+    .filter((row) => (pending(row) || row.launchedAt! >= now - RECENT_MS) && !((row.routingTriedAt ?? 0) > now - BACKFILL_RETRY_MS))
     // 안 본 지 오래된 작업이 먼저고, 그 안에서는 새 작업이 먼저다
     .sort((a, b) => (a.routingTriedAt ?? 0) - (b.routingTriedAt ?? 0) || b.launchedAt! - a.launchedAt!)
   if (!waiting.length) return
   if (ghBudgetSlowdown(repo, now).factor > 1) {
-    process.stderr.write(`routing: GitHub 조회 한도가 적게 남아 클라우드 작업 ${waiting.length}개의 처리 기록을 미룬다\n`)
+    const left = waiting.filter(pending).length
+    if (left) process.stderr.write(`routing: GitHub 조회 한도가 적게 남아 클라우드 작업 ${left}개의 처리 기록을 미룬다\n`)
     return
   }
   const branches = new Map<string, { dispatch: string; at: string }>()
@@ -933,7 +936,9 @@ async function sweepClouds(repo: string, now: number, listed: Sweep): Promise<vo
   const seen = new Set<number>()
   for (const row of waiting) {
     const since = Math.floor(row.launchedAt! / 1000) * 1000
-    const prs = (closed.found.get(row.branch) ?? []).filter((pr) => (pr.state === "CLOSED" || pr.state === "MERGED") && (row.pr === null ? ms(pr.createdAt) >= since : pr.number === row.pr))
+    // 작업 표시를 적는 세션은 기록의 번호 말고 그 뒤에 만든 PR 도 본다. 어느 작업의 PR 인지는 collect 가 본문의 표시로 가린다
+    const later = (pr: Json) => (row.pr === null || row.prBy === "mark") && ms(pr.createdAt) >= since
+    const prs = (closed.found.get(row.branch) ?? []).filter((pr) => (pr.state === "CLOSED" || pr.state === "MERGED") && (pr.number === row.pr || later(pr)))
     for (const pr of prs) {
       if (seen.has(pr.number) || recorded(records, pr) || (pr.state === "MERGED" && finishHolds(repo, pr, now))) continue
       if (seen.size >= BACKFILL_LIMIT) return

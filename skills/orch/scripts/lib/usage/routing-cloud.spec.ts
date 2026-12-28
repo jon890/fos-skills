@@ -11,7 +11,7 @@ import { recordCost, type Prices } from "../../core/task-cost.ts"
 import { cloudRecords, editCloudRecords, type CloudRecord } from "../cloud/records.ts"
 import { withGitHub } from "../github/port.ts"
 import { currentRunner, withRun } from "../proc.ts"
-import { cloudWork } from "./routing-cloud.ts"
+import { cloudDispatch, cloudWork } from "./routing-cloud.ts"
 import type { RoutingRecord } from "./routing-log.schema.ts"
 import { BACKFILL_LIMIT, recordRouting, routingRecords, sweepRouting } from "./routing-log.ts"
 import { reportRows } from "./routing-report.ts"
@@ -122,6 +122,7 @@ test("맥이 이어받아 끝낸 PR 은 두 실행을 한 줄에 두고 일부�
     ],
   )
   assert.equal(row.task_row, "small-fix")
+  assert.deepEqual(row.input_size, SMALL)
   assert.equal(row.tokens, null)
   assert.equal(row.redispatched, true)
   assert.equal(row.ci_failures, 1)
@@ -134,6 +135,46 @@ test("push 를 본 적 없는 클라우드 작업은 맥이 띄워 만든 PR 에
   assert.deepEqual(
     f.rows()[0].dispatches.map((d) => d.dispatch),
     ["ctx_a"],
+  )
+})
+
+for (const [name, codex] of [
+  ["원격 브랜치 확인", { remote: "있음" }],
+  ["결과에 적은 커밋", { result: "done", head: "b".repeat(40), turnAt: STARTED, finishedAt: STARTED }],
+] as const) {
+  test(`push 근거가 ${name}뿐인 Codex 작업도 맥이 이어받아 연 PR 의 앞선 시도로 남긴다`, async () => {
+    save(cloud("job1", { provider: "codex", pr: null, prBy: undefined, model: "gpt-6.2-sol", base: "main", codex: { slug: "test/repo", start: "a".repeat(40), ...codex } }))
+    macLaunch("2026-11-06T01:05:00Z")
+    await recordRouting(f.dir, 7, "merged")
+    const row = f.rows()[0]
+    assert.deepEqual(
+      row.dispatches.map((d) => [d.dispatch, d.opened_pr]),
+      [
+        ["cloud:job1", false],
+        ["ctx_a", true],
+      ],
+    )
+    assert.deepEqual([row.redispatched, row.input_size], [true, SMALL])
+  })
+}
+
+test("세션이 PR 을 닫고 같은 작업 표시로 다시 만들면 새 PR 도 적는다", async () => {
+  save(cloud("job1", { pr: 5 }))
+  body("<!-- orch-cloud job1 -->")
+  await sweepRouting(f.dir, SWEPT)
+  assert.deepEqual(
+    f.rows().map((row) => [row.pr, row.dispatches[0].dispatch, row.dispatches[0].opened_pr]),
+    [[7, "cloud:job1", true]],
+  )
+})
+
+test("PR 번호를 아직 모르는 작업은 본문의 작업 표시로 연결한다", async () => {
+  save(cloud("job1", { pr: null, prBy: undefined }))
+  body("<!-- orch-cloud job1 -->")
+  await recordRouting(f.dir, 7, "merged")
+  assert.deepEqual(
+    f.rows()[0].dispatches.map((d) => [d.dispatch, d.opened_pr]),
+    [["cloud:job1", true]],
   )
 })
 
@@ -155,6 +196,11 @@ test("시작할 때 읽은 종류와 크기는 지시서를 지워도 남고, �
   assert.equal(stored.work?.task_row, "small-fix")
   assert.equal(stored.work?.input_size.bucket, "small")
   assert.equal(stored.work?.model, "claude-opus-5-6")
+})
+
+test("계열 이름만 남은 옛 작업은 시작한 때의 세대로 센다", () => {
+  const model = (at: string) => cloudDispatch(cloud("job1", { work: undefined, model: "opus", launchedAt: Date.parse(at) }), PR, true, true).model
+  assert.deepEqual([model("2026-12-21T00:00:00Z"), model("2026-12-23T00:00:00Z")], ["opus", "claude-opus-5-6"])
 })
 
 test("이 칸이 생기기 전의 기록은 지시서를 다시 읽지 않고 종류와 크기를 모름으로 둔다", async () => {
@@ -206,6 +252,31 @@ test("끝난 클라우드 PR 은 한 번에 정한 수만 채우고, 다음 훑�
   assert.equal(f.rows().length, BACKFILL_LIMIT + 3)
   await sweepRouting(f.dir, later)
   assert.equal(new Set(routingRecords(f.dir).map((row) => row.pr)).size, f.rows().length)
+})
+
+test("적을 수 없는 작업이 상한만큼 앞에 있어도 다음 훑기가 뒤의 작업을 적고, 본 작업은 하루 동안 다시 보지 않는다", async () => {
+  finished(BACKFILL_LIMIT + 1)
+  for (const pr of f.state.siblings.slice(0, BACKFILL_LIMIT)) pr.body = "<!-- orch-cloud other -->"
+  f.save()
+  const later = Date.parse("2027-01-10T00:00:00Z")
+  await sweepRouting(f.dir, later)
+  assert.equal(f.rows().length, 0)
+  await sweepRouting(f.dir, later + 60_000)
+  assert.deepEqual(
+    f.rows().map((row) => row.pr),
+    [101 + BACKFILL_LIMIT],
+  )
+  await sweepRouting(f.dir, later + 120_000)
+  assert.equal(cloudRecords(f.dir).find((row) => row.id === "job101")?.routingTriedAt, later)
+})
+
+test("채우다 조회 한도에 걸리면 거기서 멈추고 다음 훑기가 남은 것을 모두 적는다", async () => {
+  finished(3)
+  f.github.failNext("pulls.viewJson", { kind: "rateLimit" })
+  await sweepRouting(f.dir, SWEPT)
+  assert.equal(f.rows().length, 0)
+  await sweepRouting(f.dir, SWEPT + 60_000)
+  assert.equal(f.rows().length, 3)
 })
 
 test("GitHub 조회 한도가 적게 남았으면 채우기를 미룬다", async (t) => {
