@@ -1432,7 +1432,8 @@ describe("merge_queue --up-to-date-when overlap", () => {
     const c = setup(t)
     const cases: [string[], string][] = [
       [["--up-to-date-when", "overlap"], "--require-up-to-date 와 함께"],
-      [["--require-up-to-date", "--up-to-date-when", "never"], "always, overlap 중 하나"],
+      [["--require-up-to-date", "--up-to-date-when", "never"], "always, overlap, risky 중 하나"],
+      [["--up-to-date-when", "risky"], "--up-to-date-when risky 는 --require-up-to-date 와"],
       [["--shared-paths", "^x/"], "--up-to-date-when overlap 과 함께"],
       [["--unit-group", "a,b"], "--up-to-date-when overlap 과 함께"],
     ]

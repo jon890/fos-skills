@@ -12,7 +12,7 @@ export const STORED = {
 export type RecordProgress = {
   // 이 기록을 담아 보고한 요약의 id(`summary-<해시 12자>`). 아직 보고하지 않았으면 null. 옛 파일의 옛 카드 id(`night-summary-<해시 12자>`)는 그대로 읽는다
   summary: string | null
-  // 열쇠는 물을 항목의 해시 12자, 값은 보드에 올린 결정 필요 항목의 id 나 옛 질문 카드의 id 다
+  // 열쇠는 물을 항목의 해시 12자, 값은 보드에 올린 결정 필요 항목의 id, --item 의 질문 줄을 넣은 항목의 id, 옛 질문 카드의 id 가운데 하나다
   asks: Record<string, string>
 }
 
@@ -24,6 +24,8 @@ export type Progress = {
   // 보고를 시작한 요약 묶음의 기록 날짜들과 요약 id. 보고서 파일을 만들기 전에 적고, 기록마다 요약 id 를 적은 뒤 지운다.
   // 옛 파일은 id 대신 card 칸에 `night-` 를 앞에 붙인 옛 카드 id 를 적었다. 읽을 때 그 앞말을 떼어 id 로 쓴다
   pendingSummary: { dates: string[]; id: string } | null
+  // 마지막으로 보고한 보고서의 절대경로(`.html`, HTML 을 만들지 못했으면 `.md`). `orch night brief` 가 --report 없이 불렸을 때 다시 그린다. 보고한 적이 없으면 null
+  lastReport: string | null
   // 열쇠는 기록 날짜다
   records: Record<string, RecordProgress>
 }
@@ -31,7 +33,7 @@ export type Progress = {
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 
 export function emptyProgress(): Progress {
-  return { notifiedOn: null, loopNotifiedOn: null, pendingSummary: null, records: {} }
+  return { notifiedOn: null, loopNotifiedOn: null, pendingSummary: null, lastReport: null, records: {} }
 }
 
 function text(value: unknown): string | null {
@@ -44,6 +46,7 @@ export function parseProgress(value: unknown): Progress | null {
   const progress = emptyProgress()
   progress.notifiedOn = text(value.notifiedOn)
   progress.loopNotifiedOn = text(value.loopNotifiedOn)
+  progress.lastReport = text(value.lastReport)
   const pending = value.pendingSummary
   if (isObject(pending) && Array.isArray(pending.dates)) {
     // 옛 카드 id 에서 같은 보고서 이름을 복원한다.

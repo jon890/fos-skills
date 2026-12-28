@@ -989,7 +989,7 @@ export const DEFAULT_GATE_REVIEW_REQUEST_AFTER_SEC = 360
 export const DEFAULT_REVIEW_MAX_ROUNDS = 5
 
 // 머지 큐 옵션 --up-to-date-when 과 최신화 판정의 값
-export type UpToDateWhen = "always" | "overlap"
+export type UpToDateWhen = "always" | "overlap" | "risky"
 
 // 명령별 꼴에서 null 을 생략으로 본다. 공통 꼴은 null 을 거절해 검사표도 지금처럼 거절한다
 function nullAsAbsent<T>(form: Form<T>): Form<T> {
@@ -1224,11 +1224,29 @@ const guardPath = (glob: string): RegExp => new RegExp(`^${globPart(glob.replace
 
 // queue.verification_carry_over 의 값. 기준 브랜치가 PR 과 같은 파일을 바꿨을 때 앞 독립 검증의 통과를 이어 쓰는 조건이다(독립 검증 스펙 DECISION23).
 // 끄거나 없으면 null 이다. 라벨은 소문자로 바꿔 둔다. GitHub 의 라벨 이름은 대소문자를 구분하지 않는다
-export type VerificationCarryOver = { paths: RegExp[]; labels: string[]; withoutBaseMerge?: true }
-const CARRY_OVER_KEYS = ["enabled", "reverify_paths", "reverify_labels", "without_base_merge"]
+// botOverlap 은 다시 검증할 경로와 라벨의 예외다(DECISION26). bots 는 봇 계정을 `app/<이름>` 꼴로 바꿔 둔 것이다
+export type BotOverlap = { paths: RegExp[]; bots: string[] }
+export type VerificationCarryOver = { paths: RegExp[]; labels: string[]; withoutBaseMerge?: true; botOverlap?: BotOverlap }
+const CARRY_OVER_KEYS = ["enabled", "reverify_paths", "reverify_labels", "without_base_merge", "bot_overlap"]
+const BOT_OVERLAP_KEYS = ["paths", "bots"]
+
+const botOverlap: Form<BotOverlap> = (raw) => {
+  if (!isObject(raw)) return fail("{ paths, bots } 객체여야 한다", "bot_overlap")
+  const extra = Object.keys(raw)
+    .filter((name) => !BOT_OVERLAP_KEYS.includes(name))
+    .sort()
+  if (extra.length > 0) return fail("모르는 키다", `bot_overlap.${extra[0]}`)
+  const paths = globsOf(raw.paths)
+  if (paths === null) return fail("비지 않은 glob 문자열이나 그 목록이어야 한다", "bot_overlap.paths")
+  const problem = guardGlobProblem(paths)
+  if (problem) return fail(problem, "bot_overlap.paths")
+  const names = globsOf(raw.bots)?.map((name) => name.replace(/^app\//, "").replace(/\[bot\]$/, ""))
+  if (!names || names.some((name) => !/^[A-Za-z0-9_-]+$/.test(name))) return fail("봇 계정 이름(app/이름, 이름[bot], 이름)이나 그 목록이어야 한다", "bot_overlap.bots")
+  return ok({ paths: paths.map(guardPath), bots: names.map((name) => `app/${name.toLowerCase()}`) })
+}
 
 const verificationCarryOver: Form<VerificationCarryOver | null> = (raw) => {
-  if (!isObject(raw)) return fail("{ enabled, reverify_paths, reverify_labels?, without_base_merge? } 객체여야 한다")
+  if (!isObject(raw)) return fail("{ enabled, reverify_paths, reverify_labels?, without_base_merge?, bot_overlap? } 객체여야 한다")
   const extra = Object.keys(raw)
     .filter((name) => !CARRY_OVER_KEYS.includes(name))
     .sort()
@@ -1241,9 +1259,16 @@ const verificationCarryOver: Form<VerificationCarryOver | null> = (raw) => {
   if (problem) return fail(problem, "reverify_paths")
   const labels = raw.reverify_labels === undefined ? [] : globsOf(raw.reverify_labels)
   if (labels === null) return fail("비지 않은 라벨 이름이나 그 목록이어야 한다", "reverify_labels")
+  const bots = raw.bot_overlap === undefined ? null : botOverlap(raw.bot_overlap)
+  if (bots && !bots.ok) return bots
   if (!raw.enabled) return ok(null)
   if (paths.length === 0) return fail("켤 때는 다시 검증할 로그인, 결제, 권한 경로를 적어야 한다", "reverify_paths")
-  return ok({ paths: paths.map(guardPath), labels: labels.map((label) => label.toLowerCase()), ...(raw.without_base_merge === true ? { withoutBaseMerge: true } : {}) })
+  return ok({
+    paths: paths.map(guardPath),
+    labels: labels.map((label) => label.toLowerCase()),
+    ...(raw.without_base_merge === true ? { withoutBaseMerge: true } : {}),
+    ...(bots ? { botOverlap: bots.value } : {}),
+  })
 }
 
 // queue.batch 의 값. 여러 PR 을 한 번의 CI 로 머지하는 묶기의 설정이다(묶음 머지 스펙 REQ3, REQ8). 끄거나 없으면 null 이다.
@@ -1275,8 +1300,8 @@ export const QUEUE = {
   docs_glob: { ...optional(joinedText(","), "문서 PR 도 다른 PR 과 같게 검사한다", "검사 없이 머지할 문서 파일 glob"), readers: { [REFRESH]: strictJoined(",", false) } },
   method: valued(nonEmptyQueueText, "merge", "머지 방식. merge, squash, rebase"),
   up_to_date_when: {
-    ...valued<string>(nonEmptyQueueText, "always", "base 최신화를 요구할 때. always 나 overlap(require_up_to_date 가 true 일 때)"),
-    readers: { [REFRESH]: nullAsAbsent(oneOf<UpToDateWhen>(["always", "overlap"], "always, overlap 중 하나여야 한다")) },
+    ...valued<string>(nonEmptyQueueText, "always", "base 최신화를 요구할 때. always, overlap, risky(require_up_to_date 가 true 일 때)"),
+    readers: { [REFRESH]: nullAsAbsent(oneOf<UpToDateWhen>(["always", "overlap", "risky"], "always, overlap, risky 중 하나여야 한다")) },
   },
   shared_paths: { ...optional(joinedText("|"), "공용 파일이 없다", "overlap 판정에서 모든 단위가 함께 쓰는 파일의 Python 정규식"), readers: { [REFRESH]: strictJoined("|", true) } },
   shared_groups: optional(sharedGroups, "묶음이 없다", "이름에서 정규식으로 가는 객체. PR 과 base 가 같은 묶음을 바꿨을 때만 겹침이다"),
@@ -1308,6 +1333,10 @@ export const QUEUE = {
         without_base_merge: {
           text: "true 면 다른 조건을 모두 만족할 때 PR HEAD 의 CI 로 이어 쓴다. queue.require_up_to_date 와 queue.up_to_date_when 이 요구하는 최신화를 먼저 따른다",
           default: { kind: "value", value: false },
+        },
+        bot_overlap: {
+          text: "{paths, bots}. 기준 브랜치에서 겹친 파일이 모두 paths 에 맞고 bots 의 봇이 연 PR 로만 바뀌었으면, reverify_paths 와 reverify_labels 에 맞는 PR 도 이어 쓴다",
+          default: { kind: "none", note: "예외를 두지 않는다" },
         },
       },
     },

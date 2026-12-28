@@ -18,9 +18,10 @@ import { github } from "../../lib/github/port.ts"
 import { recordHookUpdateLimit } from "../../lib/queue/hook-update-limit.ts"
 import { conflicts, git as gitIn } from "../../lib/git.ts"
 import { TURN_PHASES } from "../../lib/queue/queue-turn.ts"
+import { riskyUpdate } from "../../lib/queue/risky-update.ts"
 import { waitChecks } from "./checks.ts"
 import type { Judged } from "./checks.ts"
-import { askReadiness, refuseLocalWork } from "./gate.ts"
+import { askReadiness, readinessTarget, readOptions, refuseLocalWork } from "./gate.ts"
 import type { StepContext } from "./model.ts"
 import { Conflict, Deferred, HOOK_UPDATE_LIMIT, NotReady, REJUDGE_LIMIT } from "./model.ts"
 import type { StepState } from "./model.ts"
@@ -88,6 +89,12 @@ async function carriedPass(stepContext: StepContext, state: StepState, checks: J
   return readiness.reasons.length > 0 ? null : carried
 }
 
+// --up-to-date-when risky: 뒤처진 PR 을 최신화해야 하는 이유. 위험한 PR 이 아니거나 봇만 바꾼 겹침으로 앞 검증을 이어 쓰면 null 이다
+export async function riskyReason(stepContext: StepContext, state: StepState, seen?: Parameters<typeof readOptions>[2]): Promise<string | null> {
+  if (!fetchPrRefs(stepContext, state)) return "PR HEAD 나 base 를 받지 못했다"
+  return riskyUpdate(readinessTarget(state), `refs/remotes/origin/${state.p.base}`, readOptions(stepContext, state, seen))
+}
+
 // 필수 체크를 기다리고, 켜져 있으면 base 최신화와 문서 PR 갱신을 한다. 마지막에 읽은 체크를 돌려준다
 export async function bringUpToDate(stepContext: StepContext, state: StepState): Promise<Judged> {
   const o = state.o
@@ -97,6 +104,7 @@ export async function bringUpToDate(stepContext: StepContext, state: StepState):
   p.judgedBase = null
   for (;;) {
     p.judgedBase = null
+    p.riskSkipped = false
     turn(stepContext, state, rounds > 0 ? TURN_PHASES.updated : TURN_PHASES.checks)
     // 차례를 처음 볼 때 체크가 하나도 없으면 기다리지 않고 멈춘다. 마지막 재판정은 HEAD 가 바뀐 PR 도 다시 보므로 새 CI 가 붙기를 기다린다.
     // before-merge 의 요청으로 방금 합친 HEAD 도 새 CI 가 아직 붙지 않았을 수 있어 기다린다
@@ -134,15 +142,25 @@ export async function bringUpToDate(stepContext: StepContext, state: StepState):
       return checks
     }
     // 문서 PR 갱신(updateDocs)과 이어 쓰는 검증의 합치기(needsBase)는 겹침을 이미 확인한 뒤의 결정이라 판정을 거치지 않는다
-    if (o.upToDateWhen === "overlap" && !updateDocs && !needsBase) {
+    if (o.upToDateWhen !== "always" && !updateDocs && !needsBase) {
       // 갱신하고 CI 를 기다리는 사이 base 가 또 움직였을 수 있어, 이 자리에 올 때마다 새로 판정한다
       p.judgments += 1
       if (p.judgments > REJUDGE_LIMIT + 1) stop(`${n} 다시 판정을 ${REJUDGE_LIMIT}번 했는데도 base(${p.base}) 가 계속 움직인다`)
-      if (!needsUpdate(stepContext, state)) return checks
+      if (o.upToDateWhen === "risky") {
+        // 묶음 PR 에는 구성 PR 의 라벨이 없어 위험한지 가려내지 못한다
+        const risk = o.batch ? "묶음 PR 이다" : await riskyReason(stepContext, state, checks ? { rollup: checks.rollup } : undefined)
+        log(`${n} 판정: ${risk === null ? "바로 머지" : `갱신 필요(${risk})`}`)
+        if (risk === null) {
+          // 비교하기 전에 읽은 base 다. 그 뒤 움직였으면 머지 직전에 다시 판정한다
+          p.judgedBase = baseAtCompare
+          p.riskSkipped = true
+          return checks
+        }
+      } else if (!needsUpdate(stepContext, state)) return checks
     }
     if (state.mode === "quick") blockUntilMoved(state, "update", needsBase ? "앞 독립 검증을 이어 쓰려면 base 최신화가 필요하다" : "base 최신화가 필요하다")
     rounds += 1
-    if (rounds > (o.upToDateWhen === "overlap" ? REJUDGE_LIMIT + 1 : 3)) {
+    if (rounds > (o.upToDateWhen === "always" ? 3 : REJUDGE_LIMIT + 1)) {
       stop(`${n} base 를 ${rounds - 1}번 merge 해도 최신이 아니다. base 가 계속 움직인다`)
     }
     log(`${n} base(${p.base}) 보다 ${behind} 커밋 뒤처졌다. update-branch 후 체크를 다시 기다린다${needsBase ? ". 합친 커밋의 CI 가 통과하면 앞 독립 검증을 이어 쓴다" : ""}`)

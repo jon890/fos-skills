@@ -75,7 +75,7 @@ export function surePrOf<T extends Pr>(row: CloudRecord, prs: T[]): { pr: T; by:
 }
 
 // 코드 블록과 인용문을 뺀 줄. 닫지 않은 코드 블록은 끝까지 코드다
-function writtenLines(body: string): string[] {
+export function writtenLines(body: string): string[] {
   let fence: string | null = null
   return body.split(/\r?\n/).filter((line) => {
     const [, mark, rest] = /^\s*(`{3,}|~{3,})(.*)$/.exec(line) ?? []

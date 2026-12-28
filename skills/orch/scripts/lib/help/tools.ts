@@ -30,6 +30,7 @@ export const QUESTION_GUIDE = `사용자에게 묻기
      - 이름: 고르면 무엇이 달라지는지(둘 이상)
      권장: 이름. 이유
   4. worker 의 질문이면 고른 답을 orch worker send --reply-to 로 보낸다.
+  5. AskUserQuestion 으로 물을 때는 항목마다 배경, 선택지, 권장안과 이유를 먼저 보인 뒤 4개씩 묻고, 권장안은 첫 선택지에 (Recommended) 를 붙인다.
 승인만 받을 일(외부 게시, 스펙 확인, real 쓰기)은 orch board approval --help, 답을 받을 수 없으면 orch night add --section ask.
 `
 
@@ -40,7 +41,7 @@ export const SESSION_GUIDE = `사용자에게 보고하기
     status: 진행, 대기, 막힘. wrapup 의 [오늘 끝낸 일], 이유와 질문이 있는 알림도 여기 담는다
     merge-<PR 번호나 항목 id>: 머지 결과와 남은 일. FINISH-FAIL 의 이유, 실패한 체크를 넘긴 이유와 대신 한 검증
     spec-<보드 항목 id>: 확인받을 스펙. 목표, 범위 밖, 요구사항 표, 결정 표, 설계로 넘길 것. 작성자(위임) 행과 대신 정한 결정(plan 스킬의 check_feature.ts --list-proxy-decisions)은 따로 짚는다
-  아침 요약은 orch night morning 이 만든 파일을 연다.
+  아침 요약은 orch night morning 이 만든 파일에 orch night brief 로 핵심을 넣어 연다.
   채팅 한 줄로 끝내는 것: 할 일이 없는 확인, 루프 없이 띄운 이유, 지식 묶음의 개수.
   묻는 법은 orch question --help.
 `

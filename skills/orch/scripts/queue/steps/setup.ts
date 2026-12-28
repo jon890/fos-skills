@@ -146,7 +146,8 @@ export function preflight(stepContext: StepContext, state: StepState): void {
   const afterQueue = state.hooks.has("after-queue")
   if (!state.verify) {
     if (o.verifyWhen !== "overlap") throw new Usage(`--verify-merged-when ${o.verifyWhen} 은 hooks/verify-merged.ts 와 함께 쓴다`)
-    if (o.docsGlob && !(afterQueue || o.updateDocs || o.upToDateWhen === "overlap")) throw new Usage(DOCS_ONLY_NOTE)
+    // risky 를 켠 저장소는 앞 독립 검증을 이어 쓸 때 queue.docs_glob 을 읽는다. 설정에서 온 값이라 거절하면 큐가 돌지 못한다
+    if (o.docsGlob && !(afterQueue || o.updateDocs || o.upToDateWhen !== "always")) throw new Usage(DOCS_ONLY_NOTE)
   }
   // 큐가 낼 이벤트의 시간 제한 값을 본다. after-merge 와 after-queue 는 머지 뒤에 나므로 fire 에만 맡기면 머지한 뒤에야 멈춘다
   const firing: [QueueEvent, boolean][] = [

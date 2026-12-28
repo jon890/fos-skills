@@ -43,6 +43,7 @@ import {
 import { pathOf } from "../paths.ts"
 import { ownsQueueLock } from "../queue/queue-lock.ts"
 import { commonRefOf, readCommonDocument } from "../spec/common-document.ts"
+import { cloudWork } from "../usage/routing-cloud.ts"
 import { allLiveSpecPaths, liveSpecPaths, siblingSpecs } from "../spec/spec.ts"
 import { readSpecFrontmatter, type SpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import { boardItemOf, boardMoved, cloudBoardItem, cloudIssue, linkCloudIssue, madeItem, noteWaitBoard, takenItem } from "./board.ts"
@@ -327,7 +328,8 @@ function takeRoom(repo: string, row: LaunchWait, input: Ready, now: number, gate
       const { meta, title } = input
       const effort = meta.worker.effort ?? null
       if ((own.cloud.provider ?? "claude") !== exec.provider) return { ok: false, reason: "대기 중 제공자가 바뀌었다" }
-      const record = newCloudRecord(own, { path: own.spec!, title, branch: meta.branch!, model: meta.worker.model, effort, base: prBaseOf(meta) }, now)
+      const work = cloudWork(repo, input.dir, own.spec!, input.text, meta.worker.model, meta.worker.row ?? null)
+      const record = newCloudRecord(own, { path: own.spec!, title, branch: meta.branch!, model: meta.worker.model, effort, base: prBaseOf(meta), work }, now)
       if (exec.provider === "codex") {
         mkdirSync(codexDir(repo), { recursive: true, mode: 0o700 })
         Object.assign(record, { provider: "codex", base: input.base, codex: { slug: exec.target.slug, start: exec.start } })
