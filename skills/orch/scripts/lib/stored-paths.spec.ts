@@ -192,6 +192,20 @@ for (const [name, from, move] of [
   })
 }
 
+// 추적하는 설정만 먼저 .foreman 에 있는 저장소다. 옮기는 동안 그 파일을 .orch 로 모았다가 폴더 이름과 함께 .foreman 으로 돌려놓아, 읽는 쪽에는 같은 자리에서 없어졌다가 돌아온다
+test("추적하는 설정이 옮기는 동안 없어졌다가 같은 자리로 돌아와도 설정이 없는 것으로 보지 않는다", async () => {
+  const file = at(".foreman", "config.json")
+  const text = '{"cloud":{"enabled":true}}'
+  rmSync(at(".orch", "config.json"), { force: true })
+  mkdirSync(dirname(file), { recursive: true })
+  for (const read of [() => loadConfig(repo, { file }), () => readConfigFile(repo, file).value]) {
+    writeFileSync(file, text)
+    // 읽기 직전에 없어지고, 지금 자리를 다시 정하는 사이에 돌아온다
+    const during = () => beforeRead(repo, () => writeFileSync(file, text), read, 1, "existsSync")
+    assert.deepEqual(await beforeRead(file, () => rmSync(file), during), { cloud: { enabled: true } })
+  }
+})
+
 test("다른 저장소의 보드가 옮겨지는 순간에도 이어 띄운 worker 의 줄을 고치고 자동 단계를 띄운 기록을 남긴다", async () => {
   const other = world.addRepo("other")
   world.config({ finish: { board: join(other, ".orch/board.json") } })

@@ -41,7 +41,7 @@ const missing = (error: unknown): boolean => ["ENOENT", "ENOTDIR"].includes((err
 
 // 설정 파일의 글. 파일도 링크도 없으면 null 이다. 가리키는 파일이 없는 링크와 다른 읽기 실패는 던진다.
 // 없는 것으로 보면 기본값으로 바뀌어 클라우드가 꺼지거나 다른 보드를 쓴다.
-// 읽기와 링크 확인은 같은 자리에서 한다. 그사이 폴더가 옮겨져 자리가 달라졌으면 지금 자리에서 둘 다 다시 한다
+// 읽기와 링크 확인은 같은 자리에서 한다. 없으면 지금 자리를 다시 정하고, 자리가 달라졌거나 그사이 파일이 생겼으면 둘 다 다시 한다
 function configText(file: string): string | null {
   for (let at = file; ;) {
     try {
@@ -50,7 +50,8 @@ function configText(file: string): string | null {
       if (!missing(error)) throw error
       if (linked(at)) throw error
       const live = livePath(file)
-      if (live === at) return null
+      // 추적하는 설정은 옮기는 동안 없어졌다가 같은 자리로 돌아온다. livePath 가 이동을 기다렸을 수 있어 자리가 같아도 다시 본다
+      if (live === at && !linked(at)) return null
       at = live
     }
   }
