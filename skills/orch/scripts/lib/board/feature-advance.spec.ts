@@ -174,7 +174,15 @@ test("2/5, 3/5, 4/5 의 단계 줄이 아직 없어도 먼저 머지된 5/5 는 
   const { plan, lines } = merge(repo, splitItem([1], [5], [1, 5]), "1205", false)
   assert.equal(lineOf(lines, 7), "✓ 7. 기능 implementation 5/5")
   assert.equal(lineOf(lines, 8), "  8. 기능 verify", "띄우지 않은 차수가 남았는데 verify 를 닫았다")
-  assert.equal(plan.add, null)
+  assert.equal(plan.add, "[auto] 기능 implementation 2/5 (앞 사건: #1205 merge)", "빈 차수 줄이 없으면 항목이 멈춘다")
+})
+
+test("차수를 3 에서 2 로 다시 나눈 기능은 verify 만 맡은 PR 이 머지되면 verify 를 닫는다", (t) => {
+  const repo = tempDir("feature-split-", t)
+  const item = featureItem([{ ...row(1, 1201), "feature-steps": "5" }])
+  item.details.splice(2, 1, { text: "3. 기능 implementation 1/3", done: true }, { text: "4. 기능 implementation 2/2", done: true }, { text: "5. 기능 verify", done: false })
+  const { lines } = merge(repo, item, "1201", false)
+  assert.equal(lineOf(lines, 5), "✓ 5. 기능 verify")
 })
 
 test("구현 단계 줄이 미리 있어도 스펙 PR 머지는 설계 단계 줄을 더한다", (t) => {
