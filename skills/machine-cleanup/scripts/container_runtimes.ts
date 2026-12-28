@@ -133,8 +133,7 @@ export function dockerResponds(context: string, timeoutSec = 15): boolean {
 }
 
 function runningSocket(sockets: string[]): string | undefined {
-  const env = { ...process.env }
-  delete env.DOCKER_CONTEXT
+  const env = { ...process.env, DOCKER_CONTEXT: "" }
   return sockets.find((socket) => {
     if (!exists(socket)) return false
     const done = runText(["docker", "--host", `unix://${socket}`, "info"], { env, timeoutSec: 15, closeStdin: true })
