@@ -288,6 +288,7 @@ test("이력에 구현 worker 가 없으면 만들지 않고 --impl-agent 로 �
   assert.match(given.stdout, /impl=claude review=codex\//)
   assert.match(readFileSync(file(), "utf8"), /구현한 쪽: claude\./)
 })
+
 const cloudWork = (id: string, edit: Partial<CloudRecord>) =>
   withRun(gitOnly, () =>
     editCloudRecords(
@@ -298,6 +299,7 @@ const cloudWork = (id: string, edit: Partial<CloudRecord>) =>
         ),
     ),
   )
+
 test("클라우드 작업이 만든 PR 이면 맥의 옛 이력이 아니라 그 작업의 실제 모델을 구현한 쪽으로 본다", async () => {
   recordHistory(repo, row("d1", "fix/precommit", "codex", "2026-11-10T00:00:00Z"))
   cloudWork("c1", { pr: 262, prBy: "mark" })
