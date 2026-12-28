@@ -556,24 +556,30 @@ function treeEntries(repo: string, commit: string): Map<string, string> | null {
 
 // 제목이 달라지는 squash 는 갈라진 뒤의 전체 변경을 기준의 한 커밋과 비교한다.
 // 바뀐 경로에서 앞뒤 모드와 객체 ID 가 모두 같아야 한다. 공백·바이너리 변경이나 한쪽을 버리는 merge driver 에 기대지 않는다.
-export function squashedInto(repo: string, tip: string, base: string): boolean {
+export function branchChangesRemain(repo: string, tip: string, base: string): boolean {
   const split = git(repo, ["merge-base", "--all", tip, base])
   const parent = split.stdout.trim()
   if (split.code !== 0 || !parent || /\s/.test(parent)) return false
-  const changed = git(repo, ["diff", "--name-only", "--no-renames", "-z", parent, tip])
-  if (changed.code !== 0 || !changed.stdout || changed.stdout.includes("\uFFFD")) return false
-  const paths = changed.stdout.split("\0").filter(Boolean)
   const before = treeEntries(repo, parent)
   const after = treeEntries(repo, tip)
-  if (!before || !after) return false
+  const current = treeEntries(repo, base)
+  if (!before || !after || !current) return false
+  const paths = changedPaths(before, after)
+  // 기준에 한 번 들어간 뒤 되돌린 변경은 남긴다. 다른 변경이 섞인 파일은 내용 전체가 있는지 증명하지 못하므로 보수적으로 남긴다.
+  if (!paths.length || !paths.every((path) => current.get(path) === after.get(path))) return false
+  if (rewrittenInto(repo, tip, [base])) return true
   const candidates = listCommits(repo, ["--first-parent", "-n", String(MAX_CANDIDATES), base, "--not", parent]) ?? []
   return candidates.some((candidate) => {
-    if (candidate.parents.length !== 1 || candidate.files.split("\n").length !== paths.length) return false
+    if (candidate.parents.length !== 1) return false
     const oldTree = treeEntries(repo, candidate.parents[0])
     const newTree = treeEntries(repo, candidate.sha)
     if (!oldTree || !newTree) return false
-    return paths.every((path) => before.get(path) !== after.get(path) && oldTree.get(path) === before.get(path) && newTree.get(path) === after.get(path))
+    return changedPaths(oldTree, newTree).length === paths.length && paths.every((path) => oldTree.get(path) === before.get(path) && newTree.get(path) === after.get(path))
   })
+}
+
+function changedPaths(before: ReadonlyMap<string, string>, after: ReadonlyMap<string, string>): string[] {
+  return [...new Set([...before.keys(), ...after.keys()])].filter((path) => before.get(path) !== after.get(path))
 }
 
 // 원격에 없는 커밋이 있거나 있는지 모르는 이유. 없으면 null 이다. count 는 그 ref 들에 없는 커밋 수이고, 세지 못하면 -1 이다

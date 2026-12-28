@@ -305,8 +305,67 @@ describe("PR 이력이 없는 원격 브랜치", () => {
     return tip
   }
 
-  test("내 오래된 브랜치의 끝점이 기준에 있으면 지우고 원본으로 되살릴 명령을 기록한다", async (t) => {
-    const tip = folded("feat-done")
+  function squashRemote(name: string, extraFile = false): { tip: string; squash: string; base: string } {
+    const base = git("-C", fx.repo, "rev-parse", "origin/main")
+    const topic = worktree(name, { commits: 0 })
+    writeFileSync(join(topic, "guide.md"), `작업에서 고친 글 ${name}\n`)
+    git("-C", topic, "add", "guide.md")
+    git("-C", topic, "commit", "-qm", "guide 변경")
+    const shared = git("-C", topic, "rev-parse", "HEAD^{tree}")
+    if (extraFile) {
+      writeFileSync(join(topic, "module"), "서브모듈 자리\n")
+      git("-C", topic, "add", "module")
+      git("-C", topic, "commit", "-qm", "module 추가")
+    }
+    const tip = git("-C", topic, "rev-parse", "HEAD")
+    const squash = git("-C", fx.repo, "commit-tree", shared, "-p", base, "-m", "기준에 넣은 작업")
+    git("-C", topic, "push", "-q", "origin", name)
+    git("-C", fx.repo, "push", "-q", "origin", `${squash}:refs/heads/main`)
+    git("-C", fx.repo, "worktree", "remove", topic)
+    git("-C", fx.repo, "branch", "-D", name)
+    return { tip, squash, base }
+  }
+
+  test("다른 사람이 기준의 내 커밋에 붙인 빈 브랜치는 만든 사람을 알 수 없어서 남긴다", async (t) => {
+    folded("feat-borrowed-tip")
+    identities(t)
+    const out = await runSweep(APPLY)
+    kept("feat-borrowed-tip", out)
+  })
+
+  test("오래 쓰는 배포 브랜치 stg 는 내 커밋이 기준에 들어 있어도 남긴다", async (t) => {
+    squashRemote("stg")
+    identities(t)
+    const out = await runSweep(APPLY)
+    kept("stg", out)
+  })
+
+  test("기준에서 squash 변경을 다시 되돌렸으면 이전 커밋에 변경이 남아도 브랜치를 지우지 않는다", async (t) => {
+    const { squash, base } = squashRemote("feat-reverted")
+    const tree = git("-C", fx.repo, "rev-parse", `${base}^{tree}`)
+    const reverted = git("-C", fx.repo, "commit-tree", tree, "-p", squash, "-m", "변경 되돌림")
+    git("-C", fx.repo, "push", "-q", "origin", `${reverted}:refs/heads/main`)
+    identities(t)
+    const out = await runSweep(APPLY)
+    kept("feat-reverted", out)
+  })
+
+  test("변경 목록에서 무시한 서브모듈의 끝 커밋이 기준에 없으면 원격 브랜치를 남긴다", async (t) => {
+    const { tip, base } = squashRemote("feat-hidden-gitlink", true)
+    const run = fx.git.run.bind(fx.git)
+    fx.git.run = (args, call) => {
+      const done = run(args, call)
+      if (args.includes("diff") && args.includes("--name-only") && args.includes(base) && args.includes(tip)) return { ...done, stdout: done.stdout.replace("module\0", "") }
+      if (args.includes("ls-tree") && args.includes(tip)) return { ...done, stdout: done.stdout.replace(/100644 blob ([0-9a-f]+)\tmodule\0/, "160000 commit $1\tmodule\0") }
+      return done
+    }
+    identities(t)
+    const out = await runSweep(APPLY)
+    kept("feat-hidden-gitlink", out)
+  })
+
+  test("내 오래된 브랜치의 변경이 기준에 들어 있으면 지우고 원본으로 되살릴 명령을 기록한다", async (t) => {
+    const { tip } = squashRemote("feat-done")
     identities(t)
     const preview = await runSweep(["--remote-branches"])
     has(preview, "원격 브랜치를 지울 것 feat-done (PR 없음)")
@@ -334,9 +393,9 @@ describe("PR 이력이 없는 원격 브랜치", () => {
   })
 
   test("남의 끝 커밋, 남이 열었던 PR 의 브랜치, 7일이 안 된 내 브랜치는 모두 남긴다", async (t) => {
-    const other = folded("feat-other")
-    const young = folded("feat-young")
-    const hasPr = folded("feat-theirs")
+    const { tip: other } = squashRemote("feat-other")
+    const { tip: young } = squashRemote("feat-young")
+    const { tip: hasPr } = squashRemote("feat-theirs")
     closedPr("feat-theirs", hasPr, { number: 33, author: "other", state: "CLOSED" })
     identities(t, { [other]: { email: "other@example.org", time: old }, [young]: { email: noreply("me"), time: old + 2 * 86400 } })
     const out = await runSweep(APPLY)
@@ -358,7 +417,7 @@ describe("PR 이력이 없는 원격 브랜치", () => {
   })
 
   test("이름별 PR 조회에 실패하면 PR 이 있는지 모르는 브랜치를 지우지 않는다", async (t) => {
-    folded("feat-pr-unknown")
+    squashRemote("feat-pr-unknown")
     identities(t)
     fx.ghFailOn = ["--state all --head feat-pr-unknown"]
     const out = await runSweep(APPLY, { code: 2 })
@@ -367,7 +426,7 @@ describe("PR 이력이 없는 원격 브랜치", () => {
   })
 
   test("같은 브랜치의 진행 중인 지시서가 있으면 기준에 들어간 브랜치와 닫힌 PR 의 브랜치를 남긴다", async (t) => {
-    folded("feat-active")
+    squashRemote("feat-active")
     closedPr("feat-active-pr", remoteOnly("feat-active-pr"), { number: 7, state: "CLOSED" })
     const path = inWorld(() => join(pathOf("specs", fx.repo), "active.md"))
     mkdirSync(dirname(path), { recursive: true })
@@ -381,7 +440,7 @@ describe("PR 이력이 없는 원격 브랜치", () => {
   })
 
   test("진행 중인 작업의 지시서나 그 목록을 읽지 못하면 저장소의 삭제를 멈춘다", async (t) => {
-    folded("feat-unknown-work")
+    squashRemote("feat-unknown-work")
     identities(t)
     const missing = inWorld(() => join(pathOf("specs", fx.repo), "missing.md"))
     fx.tasks = [{ id: "task_running", status: "running", spec: missing }]
@@ -399,12 +458,26 @@ describe("PR 이력이 없는 원격 브랜치", () => {
     fx.tasks = [{ id: "task_foreign", status: "running", spec: "확인 자료 /some-other-plan/phase-05.md /some-other-plan/phase-06.md" }]
     const out = await runSweep(APPLY)
     deleted("feat-closed", out)
-    assert.equal(out.split("\n").filter((line) => line.includes("이 저장소의 지시서가 아닌 경로")).length, 1, out)
+    assert.equal(out.split("\n").filter((line) => line.includes("이 저장소 밖에서 읽지 못한 지시서 경로")).length, 1, out)
     has(out, "/some-other-plan/phase-05.md")
   })
 
+  test("같은 원격을 받은 다른 체크아웃의 지시서가 쓰는 브랜치도 남긴다", async () => {
+    closedPr("feat-other-clone", remoteOnly("feat-other-clone"), { number: 7, state: "CLOSED" })
+    const clone = join(fx.tmp, "other-clone")
+    git("clone", "-q", git("-C", fx.repo, "remote", "get-url", "origin"), clone)
+    const spec = join(clone, ".orch", "specs", "held.md")
+    mkdirSync(dirname(spec), { recursive: true })
+    writeFileSync(spec, "브랜치: `feat-other-clone`\n")
+    fx.tasks = [{ id: "task_other_clone", status: "running", spec }]
+    fx.allWorkers = [{ taskId: "task_other_clone", dispatchId: "ctx_other_clone", dispatchStatus: "running", resource: { worktreeId: `repo-id::${clone}` } }]
+    const out = await runSweep(APPLY)
+    kept("feat-other-clone", out)
+    has(out, "진행 중인 작업이 쓴다")
+  })
+
   test("저장소를 모르는 worker 가 있으면 PR 없는 브랜치를 남기고 끝 커밋이 같은 닫힌 PR 의 브랜치는 정리한다", async (t) => {
-    folded("feat-ambiguous")
+    squashRemote("feat-ambiguous")
     closedPr("feat-from-pr", remoteOnly("feat-from-pr"), { number: 7, state: "CLOSED" })
     fx.tasks = [{ id: "task_worker", status: "running", spec: "" }]
     fx.allWorkers = [{ taskId: "task_worker", dispatchId: "ctx_unknown", dispatchStatus: "running", runId: "run_unknown" }]
@@ -427,8 +500,8 @@ describe("PR 이력이 없는 원격 브랜치", () => {
   })
 
   test("대기열과 클라우드에 걸린 지시서의 브랜치는 워크트리가 없어도 남긴다", async (t) => {
-    folded("feat-queued")
-    folded("feat-cloud")
+    squashRemote("feat-queued")
+    squashRemote("feat-cloud")
     identities(t)
     const queued = join(fx.tmp, "queued.md")
     const cloud = join(fx.tmp, "cloud.md")

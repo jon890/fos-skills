@@ -13,7 +13,7 @@
 //       4     내 PR 의 원격 끝점이 모든 PR head 와 다르다                   남긴다
 //       5     닫힌 내 PR 의 남김 표시가 유효하거나 읽지 못했다              남긴다
 //       6     원격 끝점과 같은 MERGED 또는 CLOSED PR 이 있다                지운다
-//       7     해당 이름의 PR 이력이 없고, 내 7일 지난 브랜치다              기준에 내용이 모두 있으면 지운다. 없으면 한 번 모아 알린다
+//       7     PR 이력 없이 내 커밋으로만 작업한 7일 지난 브랜치다           지금 기준 트리에 그 변경이 모두 있으면 지운다. 없으면 한 번 모아 알린다
 //       8     나머지                                                      남긴다
 //
 //     내가 만든 닫힌 PR 은 작성자로 읽고, PR 이력이 없는지는 후보마다 작성자 제한 없이 모든 상태에서 그 이름을 조회한다.
@@ -36,7 +36,7 @@ import { remoteKeepReason, remotePrState } from "../../lib/cleanup/remote-keep.t
 import type { RemoteBranchDeletion } from "../../lib/cleanup/remote-branches-history.schema.ts"
 import { parseRemoteBranchNotices } from "../../lib/cleanup/remote-branches-notified.schema.ts"
 import { shQuote } from "../../lib/py.ts"
-import { rewrittenInto, squashedInto } from "../remove-worktree.ts"
+import { branchChangesRemain } from "../remove-worktree.ts"
 import { queuedSpecPaths } from "./specs.ts"
 import { brokenOwnerReason } from "../../lib/cleanup/owner-records.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
@@ -52,6 +52,7 @@ const CLOSED_PR_LIMIT = 100
 
 const OPEN_PR_LIMIT = 1000
 const MIN_AGE_SECONDS = 7 * 24 * 60 * 60
+const TASK_BRANCH = /^(?:feat|feature|fix|bugfix|docs|refactor|test|chore|perf|build|ci|style)[/-].+/
 
 type Deletion = { name: string; tip: string; pr?: ClosedPr }
 type Unmerged = { name: string; tip: string; why: string }
@@ -175,8 +176,15 @@ async function activeBranches(ctx: StepContext, specsDir: string | null): Promis
     const branches = new Set(cloud.flatMap((row) => [row.branch, row.specBranch].filter(Boolean)))
     const required = new Set(queuedSpecPaths(repo))
     const paths = new Set([...required, ...[...live].filter(localSpec)])
-    const ignored = [...live].filter((path) => !paths.has(path) && !isFile(path))
-    if (ignored.length) log(`이 저장소의 지시서가 아닌 경로 ${ignored.length}개 건너뜀 (${ignored.slice(0, 5).join(", ")})`)
+    const ignored: string[] = []
+    for (const path of live) {
+      if (paths.has(path)) continue
+      // 다른 clone 에서 도는 worker 의 지시서일 수 있다. 읽을 수 있는 지시서가 쓰는 이름은 함께 남긴다.
+      const text = isFile(path) ? readText(path) : null
+      if (text === null || branchUnreadable(text)) ignored.push(path)
+      else for (const name of branchesOf(text)) branches.add(name)
+    }
+    if (ignored.length) log(`이 저장소 밖에서 읽지 못한 지시서 경로 ${ignored.length}개 건너뜀 (${ignored.slice(0, 5).join(", ")})`)
 
     const workers = (await args.allWorkers()).filter(isLive)
     const launches = new Map(allLaunches(repo).map((launch) => [launch.dispatch, launch]))
@@ -230,12 +238,11 @@ function readBase(repo: string, base: string, tip: string | undefined): string |
 
 function commitKeepReason(repo: string, tip: string, base: string, emails: ReadonlySet<string>, now: number): string | null {
   const format = "--format=%at%x00%ct%x00%ae"
-  let got = git(repo, "log", format, tip, "--not", base)
+  const got = git(repo, "log", format, tip, "--not", base)
   const missing = "끝 커밋의 작성자나 시각을 읽지 못했다"
   if (got.code !== 0) return missing
-  // 기준에 커밋이 이미 모두 있으면 끝 커밋을 본다. 나머지는 브랜치에만 있는 커밋을 모두 확인한다.
-  if (!got.out) got = git(repo, "log", format, "-1", tip)
-  if (got.code !== 0 || !got.out) return missing
+  // 기준의 커밋은 누가 브랜치를 만들었는지 알려주지 않는다.
+  if (!got.out) return "이 브랜치만의 커밋이 없어 만든 사람을 확인하지 못했다"
   for (const line of lines(got.out)) {
     const [authored, committed, email, extra] = line.split("\0")
     if (!authored || !committed || !email || extra !== undefined) return missing
@@ -383,6 +390,10 @@ async function sweepRemoteBranches(ctx: StepContext, state: StepState): Promise<
       else deletions.push({ name, tip, pr })
       continue
     }
+    if (!TASK_BRANCH.test(name)) {
+      if (!apply) log(`원격 브랜치 남김 ${name}: 작업 브랜치 이름을 확인하지 못했다`)
+      continue
+    }
     if (baseTip === undefined) baseTip = readBase(repo, base, heads.get(base))
     const keep = !baseTip ? "원격 기준 브랜치를 받지 못했다" : !hasCommit(repo, tip) ? "원격 끝 커밋을 받지 못했다" : commitKeepReason(repo, tip, baseTip, emails, now)
     if (keep || !baseTip) {
@@ -397,7 +408,7 @@ async function sweepRemoteBranches(ctx: StepContext, state: StepState): Promise<
       continue
     }
     const ancestor = isAncestor(repo, tip, baseTip)
-    if (ancestor === true || (ancestor === false && (rewrittenInto(repo, tip, [baseTip]) || squashedInto(repo, tip, baseTip)))) {
+    if (ancestor === false && branchChangesRemain(repo, tip, baseTip)) {
       deletions.push({ name, tip })
     } else if (ancestor === false) unmerged.push({ name, tip, why: "기준에 모든 변경이 들어갔는지 확인하지 못했다" })
     else if (!apply) log(`원격 브랜치 남김 ${name}: 기준과의 커밋 관계를 읽지 못했다`)
