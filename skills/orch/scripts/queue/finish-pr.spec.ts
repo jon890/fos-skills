@@ -3381,6 +3381,20 @@ describe("finish-pr 보드 항목 찾기", { concurrency: 4 }, () => {
     }
   })
 
+  test("시각 대기를 풀어 둔 단계는 남은 단계가 그것 하나여도, --board-id 로 마무리해도 끝내지 않고 항목을 done 으로 바꾸지 않는다", async (t) => {
+    for (const args of [[], ["--board-id", "a"]]) {
+      const c = setup(t)
+      const file = join(c.repo, ".orch", "board.json")
+      board(c, [{ id: "a", status: "doing", pr: 77, details: [{ text: "1. 결과 확인", done: false }] }])
+      mkdirSync(c.env.ORCH_MACHINE_DIR!, { recursive: true })
+      writeFileSync(join(c.env.ORCH_MACHINE_DIR!, "step-ready.json"), JSON.stringify({ released: { [realpathSync(file)]: [{ item: "a", step: "결과 확인", at: 1, told: true }] } }))
+      const r = await c.finish(args)
+      assert.equal(r.code, 0, both(r))
+      const [item] = JSON.parse(readFileSync(file, "utf8")).items
+      assert.deepEqual([item.status, item.details[0].done], ["doing", false], `${args.join(" ")}: ${both(r)}`)
+    }
+  })
+
   test("판정하지 못한 PR 의 항목은 앞 단계가 이미 끝났고 이 PR 의 단계만 남았으면 닫는다", async (t) => {
     for (const item of [
       {

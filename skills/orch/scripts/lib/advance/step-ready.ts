@@ -125,7 +125,8 @@ export function recordReleased(board: string, added: Omit<ReleasedStep, "at">[],
       released[key] = [...(released[key] ?? []).filter((row) => open.get(row.item)?.has(row.step) && !added.some((one) => same(one, row))), ...added.map((one) => ({ ...one, at: now }))]
       writeStored(file, boards, released)
     },
-    { waitMs: 15_000, staleMs: 10 * 60_000 },
+    // 보드 잠금 안에서 부른다. 알림을 보내는 다른 루프를 오래 기다리면 보드를 쓰는 다른 명령이 밀린다
+    { waitMs: 5_000, staleMs: 10 * 60_000 },
   )
 }
 

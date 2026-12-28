@@ -216,6 +216,7 @@ import { featureBranch } from "../lib/pr/feature-evidence.ts"
 import { pathOf, requireMigrated } from "../lib/paths.ts"
 import { restReleasing } from "../lib/state-layout.ts"
 import { peekFollowups } from "../lib/advance/followups.ts"
+import { readReleased, releasedBody } from "../lib/advance/step-ready.ts"
 import { baseRefspec, retryRefLock } from "../lib/pr/merge-readiness.ts"
 import { cleanupPrHandoff } from "../lib/pr/pr-handoff.ts"
 import { run, runAsync, scriptCommand, withRun } from "../lib/proc.ts"
@@ -879,9 +880,11 @@ function linkRowPr(args: Args, repo: string, item: string, worktree: string): bo
 
 function setBoardDone(args: Args, repo: string, item: string): boolean | "held" {
   const got = boardRow(args, repo, item)
-  const waits = got?.steps.filter((step) => !step.done && parseStepMark(step.text)?.mark === "wait") ?? []
+  // 시각 대기를 푼 단계는 표시가 없어도 아직 할 일이다
+  const released = releasedSteps(args, repo, item)
+  const waits = got?.steps.filter((step) => !step.done && (parseStepMark(step.text)?.mark === "wait" || released.has(releasedBody(step.text)))) ?? []
   if (waits.length > 0) {
-    log(`보드 ${item} 는 끝나지 않은 wait 단계가 남아 done 으로 바꾸지 않는다: ${waits.map((step) => step.text).join(", ")}`)
+    log(`보드 ${item} 는 끝나지 않은 wait 단계나 시각 대기를 푼 단계가 남아 done 으로 바꾸지 않는다: ${waits.map((step) => step.text).join(", ")}`)
     return "held"
   }
   return board(args, repo, [{ kind: "set", id: item, status: "done", fields: { worktree: "", pr: "" }, next: [""] }], true) === true
@@ -963,11 +966,25 @@ const WRITE_BOARD: BoardFinish = { preview: false, allowClose: true }
 // 판정하지 못한 PR 의 옛 단계 항목에서 글에 PR 번호가 없는 이 PR 의 단계. 끝난 단계까지 어느 단계도 PR 번호를 적지 않았고,
 // 남은 단계가 하나뿐일 때만 그 단계다. 끝난 단계에 PR 번호가 있으면 그 항목은 PR 단계를 번호로 적으므로 남은 번호 없는 단계는 수동 단계다. 업무 번호 규칙이 없는 저장소의 PR 하나짜리 항목은 단계 글에 PR 번호를 적지 않아
 // 머지 뒤에도 단계가 남고 항목이 doing 으로 남았다(PR #1094). 남은 단계가 둘 이상이면 추정하지 않는다.
-// [auto], [ask], [wait] 표시가 있는 단계는 다음에 할 일이나 승인, 기다림이라 이 PR 이 끝낸 일로 보지 않는다
-function soleOpenStep(steps: BoardStep[]): number | null {
+// [auto], [ask], [wait] 표시가 있는 단계는 다음에 할 일이나 승인, 기다림이라 이 PR 이 끝낸 일로 보지 않는다. 시각 대기를 푼 단계(released)도 같다
+function soleOpenStep(steps: BoardStep[], released: ReadonlySet<string>): number | null {
   if (steps.some((step) => /#\d/.test(withoutEvidence(step.text)))) return null
   const open = steps.filter((step) => !step.done)
-  return open.length === 1 && !parseStepMark(open[0].text)?.mark ? open[0].number : null
+  return open.length === 1 && !parseStepMark(open[0].text)?.mark && !released.has(releasedBody(open[0].text)) ? open[0].number : null
+}
+
+// 보드 동기화가 시각 대기를 풀어 둔 이 항목의 단계 글. 읽지 못하면 알리고 없는 것으로 본다
+function releasedSteps(args: Args, repo: string, item: string): Set<string> {
+  try {
+    return new Set(
+      readReleased(boardPath(repo, args.board))
+        .filter((row) => row.item === item)
+        .map((row) => row.step),
+    )
+  } catch (error) {
+    log(`시각 대기를 푼 단계의 기록을 읽지 못했다: ${(error as Error).message}`)
+    return new Set()
+  }
 }
 
 function setBoardLegacy(args: Args, repo: string, item: string, verdict: Verdict, own: Own, managed: boolean, mode: BoardFinish, links: FollowLinks): "done" | "doing" | false {
@@ -979,7 +996,7 @@ function setBoardLegacy(args: Args, repo: string, item: string, verdict: Verdict
       const unjudged = !verdict.known && !verdict.retry
       const numbered = mergePrSteps(steps, args.pr)
       const absorbed = absorbedIds(row).length > 0
-      const sole = unjudged && !absorbed ? soleOpenStep(steps) : null
+      const sole = unjudged && !absorbed ? soleOpenStep(steps, releasedSteps(args, repo, item)) : null
       const matched = sole === null ? numbered : [sole]
       const stepsDone = steps.every((step) => step.done || matched.includes(step.number))
       // 단계가 없는 항목은 끝났다는 근거가 없다. board-sync 의 미판정 경로처럼 단계가 하나 이상일 때만 닫는다

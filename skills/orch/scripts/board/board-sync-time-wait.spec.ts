@@ -2,7 +2,7 @@
 // 알림은 루프(loop/steps/step-ready.ts)가 부르는 함수를 같은 차례로 부른다. 준비 도구는 board-sync-world.ts 에 있다.
 
 import assert from "node:assert/strict"
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, test } from "node:test"
 import { run, states, step, tmp, worker, type Json } from "../../tests/helpers/board-sync-world.ts"
@@ -179,5 +179,34 @@ describe("시각이 풀린 단계와 옛 완료 보고", () => {
     for (let n = 0; n < 3; n++) await tick()
     assert.deepEqual(texts("review-pr-5"), ["✓ 1. 리뷰", "2. 다시 확인한다"])
     assert.notEqual(read()["review-pr-5"].status, "done")
+  })
+
+  test("리뷰 항목은 풀린 뒤 띄운 리뷰 worker 가 있거나 단계에 사건 꼬리표가 있어도 리뷰 완료로 풀린 단계를 끝내지 않는다", async () => {
+    states["5"] = "MERGED"
+    states["9"] = "MERGED"
+    const reviewer = worker("review", "r1", "r1", { status: "done", at: "2099-01-01T00:00:00Z" })
+    save([item("review-pr-5", "doing", ["1. 리뷰", `2. ${PAST} 다시 확인한다 (#9 merge)`, `3. ${PAST} 결과를 본다`], { workers: [reviewer] })])
+    for (let n = 0; n < 2; n++) await tick()
+    assert.deepEqual(texts("review-pr-5"), ["✓ 1. 리뷰", "2. 다시 확인한다 (#9 merge)", "3. 결과를 본다"])
+    assert.notEqual(read()["review-pr-5"].status, "done")
+  })
+
+  test("풀기 전에 끝난 worker 의 보고는 풀린 보고 받기 단계를 끝내지 않는다", async () => {
+    save([item("a", "doing", [`1. ${PAST} 보고 받기(worker_done)`], { workers: [row("d1", "2026-01-01T00:00:00Z")] })])
+    for (let n = 0; n < 3; n++) await tick()
+    assert.deepEqual(texts("a"), ["1. 보고 받기(worker_done)"])
+    assert.notEqual(read().a.status, "done")
+  })
+
+  test("푼 단계를 적지 못하면 표시를 떼지 않고 다음 틱에 다시 푼다", async () => {
+    const records = join(tmp, "machine/step-ready.json")
+    mkdirSync(join(tmp, "machine"), { recursive: true })
+    writeFileSync(records, "{깨진 기록")
+    save([item("a", "doing", [`1. ${PAST} 확인`])])
+    await tick()
+    assert.deepEqual(texts("a"), [`1. ${PAST} 확인`])
+    rmSync(records)
+    await tick()
+    assert.deepEqual(texts("a"), ["1. 확인"])
   })
 })
