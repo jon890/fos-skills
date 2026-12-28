@@ -66,6 +66,7 @@ import type { DockerIndex } from "./docker-index.schema.ts"
 import { allLaunches } from "../launch/launched.ts"
 import { isLive } from "../worker/worker-state.ts"
 import { cleanupDockerRunner, daemonStopped, dockerBin, firstLine, noDocker, type Runner } from "./docker-endpoint.ts"
+import { REQUIRE_UNUSED_WORKTREE } from "./ownership.ts"
 
 const WORKING_DIR = "com.docker.compose.project.working_dir"
 const PROJECT = "com.docker.compose.project"
@@ -276,7 +277,10 @@ function call(runner: Runner, args: string[]): RunResult {
   return result
 }
 
-function readContainers(runner: Runner, log: Log): (Container & { mounts: string[]; volumes: string[] })[] | null {
+type InspectedContainer = Container & { mounts: string[]; volumes: string[] }
+type HolderOptions = { sharedProjects?: string[]; gone?: (path: string) => boolean }
+
+function readContainers(runner: Runner, log: Log): InspectedContainer[] | null {
   const ids = runner(["ps", "-aq", "--no-trunc"])
   if (ids.unavailable) {
     if (!ids.unavailable.stopped) throw new DockerUnavailable(ids.unavailable.reason)
@@ -326,30 +330,37 @@ function readContainers(runner: Runner, log: Log): (Container & { mounts: string
 // own 은 이 워크트리를 지운 뒤 라벨 회수가 맡을 dispatch 다. 회수가 `docker rm -f` 로 지울 컨테이너(labeledContainers)는 막는 이유에서 뺀다.
 // 라벨이 없거나 이미지에서 복사된 orch.dispatch 만 있는 컨테이너는 지우지 않으므로 지금처럼 막는다.
 // 돌려 써서 남길 라벨 컨테이너(keptContainers)는 워크트리 파일을 마운트할 때만 막는다. 표식만으로는 막지 않는다
-export function dockerWorktreeBlocker(
-  worktree: string,
-  log: Log,
-  own: Reclaim[] = [],
-  runner: Runner = cleanupDockerRunner(),
-  opts: { sharedProjects?: string[]; gone?: (path: string) => boolean } = {},
-): string | null {
-  try {
-    const containers = readContainers(runner, log) ?? []
-    const labeled = labeledContainers(containers, own).map((v) => v.container)
-    const reclaimed = new Set(labeled.map((c) => c.id))
-    const owned = [...labeled, ...worktreeContainers(containers, [worktree]).map((v) => v.container)]
-    const kept = keptContainers(containers, owned, [worktree], opts.sharedProjects ?? [], opts.gone ?? ((path) => !existsSync(path)))
-    const holder = containers.find((container) => {
-      if (!container.running) return false
-      const mounted = container.mounts.some((source) => {
-        const mount = realPath(source)
-        return under(mount, worktree) || under(worktree, mount)
-      })
-      if (reclaimed.has(container.id)) return kept.has(container.id) && mounted
-      const composeDir = container.labels[WORKING_DIR]
-      return (composeDir && under(realPath(composeDir), worktree)) || mounted
+function runningHolderReason(worktree: string, containers: InspectedContainer[], own: Reclaim[] = [], opts: HolderOptions = {}): string | null {
+  const labeled = labeledContainers(containers, own).map((v) => v.container)
+  const reclaimed = new Set(labeled.map((c) => c.id))
+  const owned = [...labeled, ...worktreeContainers(containers, [worktree]).map((v) => v.container)]
+  const kept = keptContainers(containers, owned, [worktree], opts.sharedProjects ?? [], opts.gone ?? ((path) => !existsSync(path)))
+  const holder = containers.find((container) => {
+    if (!container.running) return false
+    const mounted = container.mounts.some((source) => {
+      const mount = realPath(source)
+      return under(mount, worktree) || under(worktree, mount)
     })
-    return holder ? `Docker 컨테이너 ${holder.name} 가 경로를 쓴다` : null
+    if (reclaimed.has(container.id)) return kept.has(container.id) && mounted
+    const composeDir = container.labels[WORKING_DIR]
+    return (composeDir && under(realPath(composeDir), worktree)) || mounted
+  })
+  return holder ? `Docker 컨테이너 ${holder.name} 가 경로를 쓴다` : null
+}
+
+function stoppedVolumeReason(worktree: string, containers: InspectedContainer[], own: Reclaim[] = []): string | null {
+  const reclaimed = new Set(labeledContainers(containers, own).map((v) => v.container.id))
+  const stopped = containers.find((container) => {
+    if (container.running || !container.volumes.length || reclaimed.has(container.id)) return false
+    const composeDir = container.labels[WORKING_DIR]
+    return (composeDir && under(realPath(composeDir), worktree)) || container.mounts.some((source) => under(realPath(source), worktree))
+  })
+  return stopped ? `멈춘 Docker 컨테이너 ${stopped.name} 에 볼륨이 붙어 있다` : null
+}
+
+export function dockerWorktreeBlocker(worktree: string, log: Log, own: Reclaim[] = [], runner: Runner = cleanupDockerRunner(), opts: HolderOptions = {}): string | null {
+  try {
+    return runningHolderReason(worktree, readContainers(runner, log) ?? [], own, opts)
   } catch (e) {
     if (!(e instanceof DockerUnavailable)) throw e
     return `Docker ${e.message}`
@@ -374,14 +385,8 @@ export function orphanContainers(
   const held = dockerWorktreeBlocker(worktree, missed, own, runner, opts)
   if (held) return { state: held.endsWith(" 가 경로를 쓴다") ? "block" : "unknown", reason: held }
   try {
-    const containers = readContainers(runner, missed) ?? []
-    const reclaimed = new Set(labeledContainers(containers, own).map((v) => v.container.id))
-    const stopped = containers.find((container) => {
-      if (container.running || !container.volumes.length || reclaimed.has(container.id)) return false
-      const composeDir = container.labels[WORKING_DIR]
-      return (composeDir && under(realPath(composeDir), worktree)) || container.mounts.some((source) => under(realPath(source), worktree))
-    })
-    if (stopped) return { state: "block", reason: `멈춘 Docker 컨테이너 ${stopped.name} 에 볼륨이 붙어 있다` }
+    const stopped = stoppedVolumeReason(worktree, readContainers(runner, missed) ?? [], own)
+    if (stopped) return { state: "block", reason: stopped }
     return unread && (compose || opts.requireReadable) ? { state: "unknown", reason: `${compose ? "compose 파일이 있는데 " : ""}Docker ${unread}` } : { state: "pass" }
   } catch (e) {
     if (!(e instanceof DockerUnavailable)) throw e
@@ -601,6 +606,15 @@ export function dockerCleanup(opts: CleanupOptions): void {
   try {
     const containers = readContainers(runner, opts.log)
     if (containers === null) return
+    // 폴더를 지우는 사이 새로 시작한 컨테이너가 있으면 회수에 쓸 목록에서 확인하고 멈춘다.
+    const requireUnused = process.env[REQUIRE_UNUSED_WORKTREE]
+    if (requireUnused && worktrees.some((tree) => realPath(tree) === requireUnused)) {
+      const held = runningHolderReason(requireUnused, containers) ?? stoppedVolumeReason(requireUnused, containers)
+      if (held) {
+        opts.log(`Docker 정리 건너뜀: ${held}`)
+        return
+      }
+    }
     const daemon = reclaim.length ? daemonId(runner) : null
     reclaim = reclaim.filter((r) => {
       if (!r.index || r.index.daemon === daemon) return true

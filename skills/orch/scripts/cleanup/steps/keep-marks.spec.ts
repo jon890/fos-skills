@@ -338,6 +338,45 @@ describe("조건이 찬 남김 표시", () => {
     })
   }
 
+  for (const worker of [true, false]) {
+    test(`유예를 건너뛴 ${worker ? "머지된" : "주인 없는"} 워크트리의 마지막 확인 뒤 시작한 컨테이너와 볼륨을 남긴다`, async () => {
+      const path = spent("late-container")
+      if (worker) {
+        squashMerge("late-container", path)
+        fx.workers = [{ dispatchId: "ctx_released", workerState: "succeeded", dispatchStatus: "completed", resource: { worktreeId: `x::${path}` } }]
+        fx.runs = { run_x: fx.workers }
+      }
+      inWorld(() => saveEntries(fx.repo, {}, { released: { [path]: new Date().toISOString() } }))
+      const args = worker ? ["--run", "run_x"] : []
+      if (!worker) {
+        await judge(...args)
+        assert.ok(saved().entries[path].would_delete_at)
+      }
+      let active = false
+      const gitRun = fx.git.run.bind(fx.git)
+      fx.git.run = (argv, call) => {
+        const done = gitRun(argv, call)
+        if (argv.includes("worktree") && argv.includes("remove") && argv.includes(path) && done.code === 0) active = true
+        return done
+      }
+      const dockerCalls: string[][] = []
+      fx.answers.set(join(fx.bin, "docker"), (argv) => {
+        dockerCalls.push(argv)
+        const row = { Id: "new", Name: "/new", State: { Running: true }, Config: { Labels: { "com.docker.compose.project.working_dir": path } } }
+        const stdout = active && argv[0] === "ps" ? "new\n" : argv[1] === "inspect" ? JSON.stringify([row]) : ""
+        return { code: 0, stdout, stderr: "", timedOut: false }
+      })
+      const out = await judge(...args)
+      gone(path, out)
+      assert.ok(active)
+      assert.ok(
+        dockerCalls.every((argv) => argv[0] !== "rm"),
+        dockerCalls.map((argv) => argv.join(" ")).join("\n"),
+      )
+      has(out, "Docker 컨테이너 new 가 경로를 쓴다")
+    })
+  }
+
   test("다시 표시하면 푼 기록을 지운다", async () => {
     const path = await mergedWorker("again")
     assert.ok(saved().released![path])
