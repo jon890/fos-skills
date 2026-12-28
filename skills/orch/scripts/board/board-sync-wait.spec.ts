@@ -106,17 +106,18 @@ describe("[wait: PR #N 머지]", () => {
     assert.deepEqual(all(after.got.board).map(texts), [["1. 이어서 배포한다"], ["1. [ask] 확인", "2. 이어서 배포한다"], ["1. 이어서 배포한다"], ["1. 배포 확인 (#9 deploy)"], ["1. 이어서 배포한다"]])
   })
 
-  test("연결된 PR 이면 예전처럼 머지 때 단계를 끝낸다", async () => {
+  test("연결된 PR 이 머지돼도 뒤에 할 일과 다음 확인을 모두 남긴다", async () => {
     states["9"] = "MERGED"
     const got = await sync([{ id: "a", status: "doing", pr: 9, details: open(waits, "2. [ask] 확인") }])
-    assert.deepEqual(texts(got.board.a), [`✓ ${waits}`, "2. [ask] 확인"])
+    assert.deepEqual(texts(got.board.a), ["1. 이어서 배포한다", "2. [ask] 확인"])
+    assert.equal(got.board.a.status, "doing")
   })
 
-  test("표시 뒤에 글이 없던 단계는 할 일 글을 채워 남긴다", async () => {
+  test("다른 항목의 PR 이라도 머지 조건만 있는 단계는 끝낸다", async () => {
     states["9"] = "MERGED"
     const got = await sync([{ id: "a", status: "wait", details: open("1. [wait: PR #9 머지]") }])
     assert.equal(got.code, 0, got.result.stderr)
-    assert.deepEqual([texts(got.board.a), got.board.a.status], [["1. 기다리던 PR 이 머지된 뒤 할 일"], "doing"])
+    assert.deepEqual([texts(got.board.a), got.board.a.status], [["✓ 1. [wait: PR #9 머지]"], "doing"])
     assert.doesNotMatch((await sync(all(got.board))).result.stdout, /갱신 필요/)
   })
 

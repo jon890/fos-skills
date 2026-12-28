@@ -77,8 +77,7 @@
 //     단 보드 항목은 판정하지 못했어도(gh 조회 실패는 제외) lib/pr/last-pr.ts 의 closeUnjudged 조건을 모두 만족하면 마지막 PR 로 닫는다.
 //     board-sync.ts 와 같은 조건이다. 업무 번호 규칙이 없는 저장소의 PR 하나짜리 일이 머지 뒤에도 doing 으로 남지 않게 한다.
 //     작업 중인 구현·후속 worker 만 센다. 그 가운데 tellMerged 가 종료를 확인한 dispatch 의 줄은 뺀다(그 줄의 pr 이 비었거나 이 PR 이다).
-//     옛 단계 항목의 어느 단계도(끝난 단계 포함) PR 번호를 적지 않았고 표시([auto], [ask], [wait]) 없는 단계 하나만 남았으면 그 단계를 이 PR 의 단계로 본다.
-//     항목을 닫을 때만 그 단계를 끝낸다. 남은 단계가 둘 이상이면 고르지 않고 지금처럼 둔다
+//     옛 단계 항목에 한 단계만 남았어도 머지가 그 단계의 일인지 알 수 없으면 남긴다.
 //     연동 요청의 항목은 last_of_task 와 지시서 정리를 항목을 닫을 수 있는지로 정하되, 마지막 PR 이 아니라고 판정했으면 거짓이다.
 //     --intermediate 만 예외로, 이번에 반영해 항목을 닫거나 이미 닫은 항목을 다시 마무리하면 참이다(열어 둔 항목을 다시 실행해 닫으면 거짓).
 //     근거 줄의 예: `마지막 PR 판정: 중간(업무 PROJ-12, 남은 PR #31 #33, 남은 지시서 spec-b.md)`
@@ -88,7 +87,8 @@
 //     없으면 보드 파일(lib/board/board.ts 의 findBoardItems)에서 pr 칸에 이 PR 이 든 항목을 찾고, 없으면 pr 칸이 빈 항목 가운데
 //     branch 가 PR 브랜치이거나 worktree 가 그 브랜치의 워크트리 이름(정리 전에 읽는다)인 항목을 찾는다.
 //     브랜치로 찾을 때 done 항목과 merged-pr 에 이미 이 PR 이 든 항목은 뺀다.
-//     마지막 PR 이어도 그 PR 번호의 단계만 끝내고 남은 단계가 없을 때 done 으로 바꾼다. 중간 PR 이면 lib/board/board-ops.ts 의 intermediateOps 로 그 PR 번호의 단계를 끝내고,
+//     마지막 PR 이어도 머지 자체가 할 일이거나 머지 조건뿐인 줄만 끝낸다. 할 일이 남은 대기는 표시만 떼고 번호만 언급한 줄도 남긴다.
+//     남은 단계가 없을 때만 done 으로 바꾼다. 중간 PR 이면 lib/board/board-ops.ts 의 intermediateOps 로 머지 단계를 끝내고,
 //     하위 항목에 `남은 일: PR #31, 지시서 spec-b.md` 한 줄을 두고, pr 칸을 비우고 merged-pr 에 적는다.
 //     merged-pr 에 적은 PR 은 board-sync.ts 가 다시 판정하지 않으므로 --intermediate 가 덮이지 않는다.
 //     찾은 항목이 둘 이상이면 어느 것인지 알 수 없어 건너뛴다
@@ -183,7 +183,6 @@ import { mergeStageHold } from "../core/merge-stage.ts"
 import { featureMergePlan, finalFeatureStageFinished, isFeatureItem } from "../core/feature-stages.ts"
 import { advanceProblem, changedFiles, featureAdvance, hasFeaturePr, mergedOnlyOp, rowChangeLines, settledOp, stageHoldLine, type FeatureAdvance } from "../lib/board/feature-advance.ts"
 import { absorbedIds, itemById, prNumbers, NOTE, detailText, reflectedPrs } from "../core/board.ts"
-import { withoutEvidence } from "../core/evidence.ts"
 import { parseStepMark } from "../../../../extensions/work-board/hooks/step-marks.js"
 import { boardWorkerRows } from "../core/board-workers.ts"
 import { hasPrRows, rowsItemDone } from "../../../../modules/work-board/pr-rows.ts"
@@ -191,7 +190,7 @@ import { matchBoardItems } from "../core/merge-readiness.ts"
 import { hasEventTags, findBoardItems, itemsOfRepo, noteLine, readBoard, boardSteps } from "../lib/board/board.ts"
 import { linesRev, prRowsRev } from "../../../../modules/work-board/item.ts"
 import type { BoardOp } from "../../../../modules/work-board/ops.ts"
-import { absorbedMergeOps, intermediateOps, leftWork, mergePrSteps, mergedOps, rewriteFirst, sameLinesPlan, withAutoOps } from "../lib/board/board-ops.ts"
+import { absorbedMergeOps, intermediateOps, leftWork, mergePrSteps, mergedOps, releasedMergeWaits, rewriteFirst, sameLinesPlan, withAutoOps } from "../lib/board/board-ops.ts"
 import { requestIssueCheck } from "../lib/board/refresh-state.ts"
 import { writeBoard, boardPath } from "../lib/board/board-file.ts"
 import type { BoardDetail, BoardStep } from "../lib/board/board.ts"
@@ -219,7 +218,7 @@ import { featureBranch } from "../lib/pr/feature-evidence.ts"
 import { pathOf, requireMigrated } from "../lib/paths.ts"
 import { restReleasing } from "../lib/state-layout.ts"
 import { peekFollowups } from "../lib/advance/followups.ts"
-import { readReleased, releasedBody, releasedHeld } from "../lib/advance/step-ready.ts"
+import { readReleased, recordReleased, releasedBody, releasedHeld } from "../lib/advance/step-ready.ts"
 import { baseRefspec, retryRefLock } from "../lib/pr/merge-readiness.ts"
 import { cleanupPrHandoff } from "../lib/pr/pr-handoff.ts"
 import { run, runAsync, scriptCommand, withRun } from "../lib/proc.ts"
@@ -850,9 +849,9 @@ function excludedItems(args: Args, repo: string, ids: string[]): string[] {
 
 // 동작 묶음을 보드 저장소에 한 번에 쓴다. auto 면 머지 반영으로 기록한다(되돌리기 표시 merge:<PR>).
 // PR 잇기(worker-link)처럼 반영 전의 준비 쓰기는 기록하지 않는다. plan 을 주면 그 계획 함수로 잠금 안의 보드를 확인한다
-function board(args: Args, repo: string, ops: BoardOp[], auto = false, plan?: (ops: BoardOp[]) => Parameters<typeof writeBoard>[1]): boolean | "stale" {
+function board(args: Args, repo: string, ops: BoardOp[], auto = false, plan?: (ops: BoardOp[]) => Parameters<typeof writeBoard>[1], beforeSave?: () => void): boolean | "stale" {
   const marked = auto ? withAutoOps(ops, `merge:${args.pr}`) : ops
-  const done = writeBoard(boardPath(repo, args.board), plan ? plan(marked) : marked)
+  const done = writeBoard(boardPath(repo, args.board), plan ? plan(marked) : marked, { beforeSave })
   if (!done.result.ok) {
     log(`보드 명령이 실패했다: ${done.stderr.trim()}`)
     return done.result.refusal.kind === "retry-later" ? "stale" : false
@@ -870,7 +869,10 @@ function updateBoardRows<T>(args: Args, repo: string, item: string, make: (row: 
     if (!got) return false
     const made = make(got.row, got.steps)
     if (preview) return made.value
-    const done = board(args, repo, rewriteFirst(made.cmds), true, (ops) => sameLinesPlan(item, linesRev(got.row), ops))
+    // 보드 잠금 안에서 표시를 떼기 직전에 기록한다. 배포나 릴리스가 이 단계를 다시 끝내지 않게 한다.
+    const released = releasedMergeWaits(got.steps, made.cmds).map(({ text }) => ({ item, step: releasedBody(text), told: true }))
+    const beforeSave = () => recordReleased(boardPath(repo, args.board), released, Date.now())
+    const done = board(args, repo, rewriteFirst(made.cmds), true, (ops) => sameLinesPlan(item, linesRev(got.row), ops), beforeSave)
     if (done === false) return false
     if (done === true) {
       const line = recordUnmatched(repo, { ...got.row, ...(made.value === "done" ? { status: "done" } : {}) }, got.steps, args.pr)
@@ -889,11 +891,11 @@ function linkRowPr(args: Args, repo: string, item: string, worktree: string): bo
 
 function setBoardDone(args: Args, repo: string, item: string): boolean | "held" {
   const got = boardRow(args, repo, item)
-  // 시각 대기를 푼 단계는 표시가 없어도 아직 할 일이다
+  // 대기를 푼 단계는 표시가 없어도 아직 할 일이다
   const released = releasedSteps(args, repo, item)
   const waits = got?.steps.filter((step) => !step.done && (parseStepMark(step.text)?.mark === "wait" || released.has(releasedBody(step.text)))) ?? []
   if (waits.length > 0) {
-    log(`보드 ${item} 는 끝나지 않은 wait 단계나 시각 대기를 푼 단계가 남아 done 으로 바꾸지 않는다: ${waits.map((step) => step.text).join(", ")}`)
+    log(`보드 ${item} 는 끝나지 않은 wait 단계나 대기를 푼 단계가 남아 done 으로 바꾸지 않는다: ${waits.map((step) => step.text).join(", ")}`)
     return "held"
   }
   return board(args, repo, [{ kind: "set", id: item, status: "done", fields: { worktree: "", pr: "" }, next: [""] }], true) === true
@@ -970,25 +972,13 @@ type BoardFinish = { preview: boolean; allowClose: boolean }
 
 const WRITE_BOARD: BoardFinish = { preview: false, allowClose: true }
 
-// 마지막 PR 이어도 그 PR 줄만 끝내고, 남은 수동 단계는 보존한다.
-// 판정하지 못했어도 closeUnjudgedItem 이 닫아도 된다고 하면 마지막 PR 로 본다
-// 판정하지 못한 PR 의 옛 단계 항목에서 글에 PR 번호가 없는 이 PR 의 단계. 끝난 단계까지 어느 단계도 PR 번호를 적지 않았고,
-// 남은 단계가 하나뿐일 때만 그 단계다. 끝난 단계에 PR 번호가 있으면 그 항목은 PR 단계를 번호로 적으므로 남은 번호 없는 단계는 수동 단계다. 업무 번호 규칙이 없는 저장소의 PR 하나짜리 항목은 단계 글에 PR 번호를 적지 않아
-// 머지 뒤에도 단계가 남고 항목이 doing 으로 남았다(PR #1094). 남은 단계가 둘 이상이면 추정하지 않는다.
-// [auto], [ask], [wait] 표시가 있는 단계는 다음에 할 일이나 승인, 기다림이라 이 PR 이 끝낸 일로 보지 않는다. 시각 대기를 푼 단계(released)도 같다
-function soleOpenStep(steps: BoardStep[], released: ReadonlySet<string>): number | null {
-  if (steps.some((step) => /#\d/.test(withoutEvidence(step.text)))) return null
-  const open = steps.filter((step) => !step.done)
-  return open.length === 1 && !parseStepMark(open[0].text)?.mark && !released.has(releasedBody(open[0].text)) ? open[0].number : null
-}
-
-// 보드 동기화가 시각 대기를 푼 단계의 기록. 읽지 못하면 알리고 없는 것으로 본다
+// 시각이나 PR 머지를 기다리다가 대기를 푼 단계의 기록. 읽지 못하면 알리고 없는 것으로 본다
 function releasedRows(args: Args, repo: string): ReturnType<typeof readReleased> {
   try {
     return readReleased(boardPath(repo, args.board))
   } catch (error) {
     rethrowUnavailable(error)
-    log(`시각 대기를 푼 단계의 기록을 읽지 못했다: ${(error as Error).message}`)
+    log(`대기를 푼 단계의 기록을 읽지 못했다: ${(error as Error).message}`)
     return []
   }
 }
@@ -1004,7 +994,7 @@ function releasedSteps(args: Args, repo: string, item: string): Set<string> {
 // 이 PR 머지가 끝내지 않는 푼 단계(releasedHeld). 반영을 미리 볼 때는 알리지 않는다
 function mergeHeld(args: Args, repo: string, row: Record<string, unknown>, item: string, steps: BoardStep[], tell: boolean): Set<number> {
   const held = releasedHeld(releasedRows(args, repo), { ...row, id: item }, steps, args.pr)
-  if (tell && held.size > 0) log(`보드 ${item} 의 ${[...held].join(",")} 번 단계는 시각 대기를 푼 단계라 PR 머지로 끝내지 않는다. 일이 끝났으면 orch board step ${item} <번호> done`)
+  if (tell && held.size > 0) log(`보드 ${item} 의 ${[...held].join(",")} 번 단계는 대기를 푼 단계라 PR 머지로 끝내지 않는다. 일이 끝났으면 orch board step ${item} <번호> done`)
   return held
 }
 
@@ -1016,10 +1006,8 @@ function setBoardLegacy(args: Args, repo: string, item: string, verdict: Verdict
     (row, steps) => {
       const unjudged = !verdict.known && !verdict.retry
       const held = mergeHeld(args, repo, row, item, steps, !mode.preview)
-      const numbered = mergePrSteps(steps, args.pr).filter((number) => !held.has(number))
       const absorbed = absorbedIds(row).length > 0
-      const sole = unjudged && !absorbed ? soleOpenStep(steps, releasedSteps(args, repo, item)) : null
-      const matched = sole === null ? numbered : [sole]
+      const matched = mergePrSteps(steps, args.pr).filter((number) => !held.has(number))
       const stepsDone = steps.every((step) => step.done || matched.includes(step.number))
       // 단계가 없는 항목은 끝났다는 근거가 없다. board-sync 의 미판정 경로처럼 단계가 하나 이상일 때만 닫는다
       const remaining = managed || unjudged || absorbed ? otherPrs(repo, row, args.pr, links) : []
@@ -1034,10 +1022,8 @@ function setBoardLegacy(args: Args, repo: string, item: string, verdict: Verdict
         args.pr,
         absorbed ? undefined : last ? null : noteLine(verdict.prs, verdict.specs),
         row["merged-pr"],
-        held,
+        matched,
       )
-      // 번호 없는 단계는 항목을 닫을 때만 끝낸다. 닫지 않으면 지금처럼 둔다
-      if (sole !== null && done) cmds.splice(cmds.length - 1, 0, { kind: "step", id: item, number: String(sole) })
       // 마지막 동작이 pr 칸을 비우는 set 이다. 다른 PR 이 남았으면 그 PR 들을 둔다
       const keep = cmds.at(-1)!
       if ((managed || absorbed) && remaining.length > 0 && keep.kind === "set") cmds[cmds.length - 1] = { ...keep, fields: { ...keep.fields, pr: remaining.join(", ") } }
