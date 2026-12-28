@@ -542,12 +542,15 @@ export function parsePullRequests(stdout) {
     let fail = 0
     let pending = 0
     const failed = []
+    const cancelled = []
     for (const check of checks) {
       const result = String(check.conclusion || check.state || "").toUpperCase()
       if (result === "SUCCESS" || result === "SKIPPED" || result === "NEUTRAL") pass += 1
       else if (FAILED_CONCLUSIONS.includes(result) || FAILED_STATES.includes(result)) {
+        // fail 은 통과하지 못한 채 끝난 수라 취소도 센다(ciPassed). 이름은 실패와 취소를 나눈다
         fail += 1
-        failed.push(String(check.name || check.context || ""))
+        const names = result === "CANCELLED" ? cancelled : failed
+        names.push(String(check.name || check.context || ""))
       } else pending += 1
     }
     return {
@@ -562,6 +565,7 @@ export function parsePullRequests(stdout) {
       fail,
       pending,
       failed,
+      cancelled,
     }
   })
 }
@@ -741,22 +745,45 @@ export function progressBar(progress, width = 20) {
 // PR 한 줄의 CI 요약.
 // 머지에 필요 없는 검사. 이것만 실패한 UNSTABLE 은 머지 가능으로 본다(pr-merge 스킬의 규칙)
 const OPTIONAL_CHECKS = ["claude-review"]
+// 다른 검사의 결과를 모으기만 하는 검사. 이름으로만 알아본다. 검사 하나가 정말 실패해도 나머지가 취소될 수 있어, 실패와 취소의 수로 추측하지 않는다
+const AGGREGATE_CHECKS = ["required"]
 
-const blockingChecks = (pr) => (pr.failed || []).filter((name) => !OPTIONAL_CHECKS.includes(name))
+const neededChecks = (names) => (names || []).filter((name) => !OPTIONAL_CHECKS.includes(name))
+
+// 머지에 필요한 검사의 결과. failed 는 실패로 보일 검사 이름이고, stopped 는 실패 없이 취소되어 다시 돌려야 하는지다.
+// 모으는 검사만 실패했고 취소가 있으면 멈춤이다. 취소가 없으면 이유를 모르므로 실패다
+function checkResult(pr) {
+  const failed = neededChecks(pr.failed)
+  const own = failed.filter((name) => !AGGREGATE_CHECKS.includes(name))
+  if (own.length > 0) return { failed: own, stopped: false }
+  return neededChecks(pr.cancelled).length > 0 ? { failed: [], stopped: true } : { failed, stopped: false }
+}
+
+// 「✗ 실패 quality, lint 외 3」. 이름은 둘까지 적는다
+export function failText(names) {
+  const unique = [...new Set(names)]
+  const shown = unique.slice(0, 2).filter(Boolean).join(", ")
+  return ["✗ 실패", shown, unique.length > 2 ? "외 " + (unique.length - 2) : ""].filter(Boolean).join(" ")
+}
 
 // PR 하나의 머지 판정. rank 는 정렬 순서다(작을수록 위)
+// 창의 실패 표시와 실패 수는 모두 여기의 failed 를 쓴다. stopped 는 판정이 「검사 멈춤」 일 때만 참이다
 export function mergeVerdict(pr) {
-  const blocking = blockingChecks(pr)
-  if (pr.merge === "DIRTY") return { label: "충돌", color: "red", rank: pr.draft ? 4 : 2 }
-  if (blocking.length > 0) return { label: "CI 실패", color: "red", rank: pr.draft ? 4 : 2 }
-  if (pr.pending > 0) return { label: "검사 중", color: "yellow", rank: pr.draft ? 4 : 1 }
-  if (pr.merge === "BEHIND") return { label: "main 뒤처짐", color: "yellow", rank: pr.draft ? 4 : 1 }
+  const { failed, stopped } = checkResult(pr)
+  const say = (label, color, rank) => ({ label, color, rank, failed, stopped: false })
+  const blocked = pr.draft ? 4 : 2
+  const waiting = pr.draft ? 4 : 1
+  if (pr.merge === "DIRTY") return say(failed.length > 0 ? "충돌 · " + failText(failed) : "충돌", "red", blocked)
+  if (failed.length > 0) return say(failText(failed), "red", blocked)
+  if (pr.pending > 0) return say("검사 중", "yellow", waiting)
+  if (stopped) return { ...say("검사 멈춤", undefined, blocked), stopped: true, dim: true }
+  if (pr.merge === "BEHIND") return say("main 뒤처짐", "yellow", waiting)
   const clean = pr.merge === "CLEAN" || pr.merge === "UNSTABLE" || pr.merge === "HAS_HOOKS"
-  if (pr.draft) return { label: clean ? "CI 통과, Ready 전" : pr.merge || "상태 모름", color: undefined, rank: 3 }
-  if (pr.review === "REVIEW_REQUIRED") return { label: "리뷰 대기", color: "yellow", rank: 1 }
-  if (pr.review === "CHANGES_REQUESTED") return { label: "리뷰 수정 대기", color: "yellow", rank: 1 }
-  if (pr.merge === "BLOCKED") return { label: "머지 대기", color: "yellow", rank: 1 }
-  return clean ? { label: "머지 가능", color: "green", rank: 0 } : { label: pr.merge || "상태 모름", color: "yellow", rank: 1 }
+  if (pr.draft) return say(clean ? "CI 통과, Ready 전" : pr.merge || "상태 모름", undefined, 3)
+  if (pr.review === "REVIEW_REQUIRED") return say("리뷰 대기", "yellow", 1)
+  if (pr.review === "CHANGES_REQUESTED") return say("리뷰 수정 대기", "yellow", 1)
+  if (pr.merge === "BLOCKED") return say("머지 대기", "yellow", 1)
+  return clean ? say("머지 가능", "green", 0) : say(pr.merge || "상태 모름", "yellow", 1)
 }
 
 // CI 를 통과했는가. orch 루프의 ciState(skills/orch/scripts/lib/github/gh.ts)처럼 선택 검사를 포함해 실패가 하나라도 있으면 통과가 아니다
@@ -867,15 +894,15 @@ function cloudStatus(row) {
   return [CLOUD_STATES[row.state] || "시작하지 못해 되돌리는 중", ...(at ? [at + " 시작"] : [])]
 }
 
-// 연 PR 의 검사가 실패했는가. 창이 이미 읽은 열린 PR 목록(prs)만 본다
-function cloudCiFailed(row, prs) {
+// 연 PR 의 머지 판정. 창이 이미 읽은 열린 PR 목록(prs)만 본다. 목록에 없으면 null 이다
+function cloudVerdict(row, prs) {
   const pr = row.pr && (prs ?? []).find((one) => one.number === row.pr)
-  return Boolean(pr) && blockingChecks(pr).length > 0
+  return pr ? mergeVerdict(pr) : null
 }
 
-// 접혀 있어도 한 줄로 보일 작업: 기한이 지났거나, 시작하지 못해 되돌리는 중이거나, 연 PR 의 검사가 실패했다
+// 접혀 있어도 한 줄로 보일 작업: 기한이 지났거나, 시작하지 못해 되돌리는 중이거나, 연 PR 의 검사가 실패했다. 멈춘 검사는 실패가 아니다
 export function cloudNeedsLook(row, prs) {
-  return row.state === "overdue" || !CLOUD_STATES[row.state] || cloudCiFailed(row, prs)
+  return row.state === "overdue" || !CLOUD_STATES[row.state] || Boolean(cloudVerdict(row, prs)?.failed.length)
 }
 
 // 클라우드 작업 한 줄의 글. 요청문에 쓴다
@@ -941,10 +968,21 @@ export function mergeLine(view, number) {
   return null
 }
 
+// 열린 PR 아래의 머지 줄. 실패했거나 멈춘 PR 에는 「머지 가능」 을 붙이지 않는다(큐 기록이 앞선 검사 결과일 수 있다).
+// 멈춘 PR 에는 「대기: 체크 실패」 도 붙이지 않는다. 큐는 취소도 실패로 센다
+function boxMergeLine(queue, number, verdict) {
+  const line = mergeLine(queue, number)
+  if (!line || (verdict.failed.length === 0 && !verdict.stopped)) return line
+  const row = queue.prs[String(number)]
+  if (row.place === "ready") return null
+  return verdict.stopped && row.place === "out" && waitText(row.reason) === "체크 실패" ? null : line
+}
+
 // 열린 PR 상자와 단계가 함께 쓰는 짧은 상태. 큐가 제시한 상세 이유는 열린 PR 상자의 머지 줄에 남긴다.
+// 초안이어도 실패와 멈춤은 가리지 않고, 앞에 lead 「초안」 을 따로 붙여 다른 자리와 같은 말을 보인다
 function openPrStatus(pr, queue) {
   const verdict = mergeVerdict(pr)
-  if (pr.draft) return { ...verdict, label: "초안" }
+  if (pr.draft) return verdict.failed.length > 0 || verdict.stopped ? { ...verdict, lead: "초안" } : { ...verdict, label: "초안" }
   if (verdict.rank === 2 || pr.pending > 0 || pr.merge === "BEHIND") return verdict
   const row = queue?.enabled && queue.prs[String(pr.number)]
   const line = mergeLine(queue, pr.number)
@@ -952,7 +990,7 @@ function openPrStatus(pr, queue) {
   if (row.place === "turn" || row.place === "queued") return { ...verdict, label: line.text, color: line.color }
   const reason = waitText(row.reason)
   const label = /검증/.test(reason) ? "검증 대기" : /리뷰|대화/.test(reason) ? "리뷰 대기" : verdict.rank === 0 ? "머지 대기" : verdict.label
-  return { label, color: line.color, rank: 1 }
+  return { ...verdict, label, color: line.color, rank: 1 }
 }
 
 // 경과 분을 「N분」, 「N시간」, 「N일」 로
@@ -1004,7 +1042,10 @@ export function checkSummary(pr) {
   const total = pr.pass + pr.fail + pr.pending
   if (total === 0) return "CI 없음"
   const parts = ["CI " + pr.pass + "/" + total]
-  if (pr.fail > 0) parts.push("실패 " + pr.fail)
+  const failed = mergeVerdict(pr).failed.length
+  const cancelled = neededChecks(pr.cancelled).length
+  if (failed > 0) parts.push("실패 " + failed)
+  if (cancelled > 0) parts.push("취소 " + cancelled)
   if (pr.pending > 0) parts.push("진행 " + pr.pending)
   return parts.join(" · ")
 }
@@ -1283,7 +1324,7 @@ export function statusLine(items, state, freshness = null, approvalCount = 0) {
   else if (decide > 0 || state.questionsLimited) parts.push("결정 필요 " + decide + (state.questionsLimited ? "(최근 질문 기준)" : ""))
   if (Array.isArray(state.workers)) parts.push("worker " + state.workers.length)
   if (Array.isArray(state.prs)) {
-    const failing = state.prs.filter((pr) => pr.fail > 0).length
+    const failing = state.prs.filter((pr) => mergeVerdict(pr).failed.length > 0).length
     parts.push("PR " + prCount(state.prs.length, state.prs) + (failing > 0 ? "(CI 실패 " + prCount(failing, state.prs) + ")" : "") + pausedLabel(freshness?.prsAt))
   }
   if (count("doing") > 0) parts.push("진행 " + count("doing"))
@@ -2356,7 +2397,8 @@ export function register(on) {
             children: [
               Text({ color: "magenta", children: [name] }),
               " ",
-              Text({ color: status.color, children: [status.label] }),
+              ...(status.lead ? [status.lead + " · "] : []),
+              Text({ color: status.color, dimColor: status.dim, children: [status.label] }),
               ...(status.note ? [Text({ dimColor: true, children: [" · " + status.note] })] : []),
             ],
           }),
@@ -2421,19 +2463,21 @@ export function register(on) {
     }
 
     // 클라우드 작업 한 줄. 펼친 줄(open)만 제목에 세션 주소를 건다. 링크를 못 그리는 터미널은 Link 가 주소를 글자로 붙인다
+    // 실패한 검사 이름만 빨갛게 쓴다. 줄 전체의 색은 기한이 지났는지로만 정한다
     const cloudRow = (row, open, inItem = false) => {
-      const failed = cloudCiFailed(row, live.prs)
+      const verdict = cloudVerdict(row, live.prs)
+      const checks = verdict?.failed.length ? [Text({ color: "red", children: [failText(verdict.failed)] })] : verdict?.stopped ? [Text({ dimColor: true, children: [verdict.label] })] : []
       const title = row.title || row.id
       const line = Text({
         key: "line",
-        color: failed ? "red" : row.state === "overdue" ? "yellow" : undefined,
+        color: row.state === "overdue" ? "yellow" : undefined,
         wrap: "wrap",
         children: [
           "☁ ",
           open && row.url ? Link({ key: "link", href: row.url, children: [Text({ color: "cyan", underline: true, children: [title] })] }) : title,
           "  ·  " + cloudStatus(row).join("  ·  "),
           ...(row.pr ? ["  ·  ", prLink(row.pr, null, "cloud-row-pr")] : []),
-          ...(failed ? ["  ·  CI 실패"] : []),
+          ...checks.flatMap((part) => ["  ·  ", part]),
         ],
       })
       const lost = open && !row.url && !inItem
@@ -3003,7 +3047,7 @@ export function register(on) {
                       ...(live.queue && live.queue.enabled && live.errors.queue ? [dim("qe", "머지 대기 이유를 읽지 못했어요: " + live.errors.queue)] : []),
                       ...(folded.has("live-prs:rest") ? sortedPrs : sortedPrs.slice(0, PRS_SHOWN)).map((pr) => {
                         const verdict = openPrs.get(pr.number)
-                        const line = mergeLine(live.queue, pr.number)
+                        const line = boxMergeLine(live.queue, pr.number, verdict)
                         return Box({
                           key: "pr-" + pr.number,
                           flexDirection: "column",
@@ -3012,7 +3056,12 @@ export function register(on) {
                               flexDirection: "row",
                               columnGap: 1,
                               children: [
-                                Text({ color: verdict.color, bold: verdict.rank === 0, children: [verdict.rank === 0 ? "●" : pr.draft ? "○" : "◐"] }),
+                                Text({
+                                  color: verdict.failed.length > 0 && pr.merge !== "DIRTY" ? undefined : verdict.color,
+                                  dimColor: verdict.dim,
+                                  bold: verdict.rank === 0,
+                                  children: [verdict.rank === 0 ? "●" : pr.draft ? "○" : "◐"],
+                                }),
                                 Text({
                                   bold: true,
                                   dimColor: pr.draft,
@@ -3026,7 +3075,8 @@ export function register(on) {
                               flexWrap: "wrap",
                               children: [
                                 ...(!pr.draft ? [Text({ key: "stage", color: "cyan", children: ["  Ready"] }), Text({ key: "sep1", dimColor: true, children: ["  ·  "] })] : []),
-                                Text({ key: "verdict", color: verdict.color, bold: verdict.rank === 0, children: [(pr.draft ? "  " : "") + verdict.label] }),
+                                ...(verdict.lead ? [Text({ key: "lead", children: ["  " + verdict.lead + "  ·  "] })] : []),
+                                Text({ key: "verdict", color: verdict.color, dimColor: verdict.dim, bold: verdict.rank === 0, children: [(pr.draft && !verdict.lead ? "  " : "") + verdict.label] }),
                                 Text({ key: "ci", dimColor: true, children: ["  ·  " + checkSummary(pr)] }),
                               ],
                             }),
