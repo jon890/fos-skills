@@ -51,22 +51,29 @@ test("삭제처럼 독립 검증이 필요하다고 적은 일은 할 일이 하
 test("독립 검증 칸이 없는 옛 지시서도 제목이나 본문에 위험한 일의 낱말이 있으면 Opus 이고, 이유에 그 낱말을 적는다", () => {
   for (const [body, word] of [
     ["계정 삭제 API 가 사용자 데이터를 영구 삭제하게 구현한다.", "삭제"],
+    ["회원 정보를 제거한다.", "제거"],
+    ["오래된 기록을 지웠다.", "지웠"],
     ["결제 금액을 다시 계산한다.", "결제"],
     ["로그인 화면을 고친다.", "로그인"],
+    ["log in 화면을 고친다.", "log in"],
     ["인증을 고친다.", "인증"],
+    ["unauthorized 응답을 고친다.", "auth"],
     ["관리자 권한을 본다.", "권한"],
-    ["오래된 기록을 지운다.", "지운"],
-    ["사용자 데이터를 변경한다.", "데이터를 변경"],
+    ["`userPermissions` 를 고친다.", "Permission"],
+    ["사용자 데이터를 바꾼다.", "데이터를 바꾼"],
+    ["데이터 구조 변경", "데이터 구조 변경"],
+    ["change user data", "change user data"],
     ["마이그레이션을 더한다.", "마이그레이션"],
-    ["`deleteUser` 를 고친다.", "delete"],
-    ["authentication 을 고친다.", "auth"],
+    ["`dbMigration` 을 고친다.", "Migration"],
+    ["`isDeleted` 를 고친다.", "Delete"],
     ["낡은 문서를 삭제한다.", "삭제"],
   ])
     assert.deepEqual(pickedFor([CODEX], `\n${body}\n`), [OPUS, `제목이나 본문에 위험한 일의 낱말(${word})이 있다`], body)
   const { meta, body } = read([CODEX])
   const titled = swapCodex(world.repo, { meta, title: "회원 삭제", body })
   assert.deepEqual("swap" in titled && titled.swap.to, OPUS, "제목")
-  assert.deepEqual(pickedFor([CODEX], "\nauthor 이름을 고친다.\n"), [SONNET, "할 일이 1개다"])
+  for (const other of ["author 이름을 고친다.", "signing 과 design in 을 고친다.", "데이터를 읽는다. 버튼 색을 바꾼다."])
+    assert.deepEqual(pickedFor([CODEX], `\n${other}\n`), [SONNET, "할 일이 1개다"], other)
 })
 
 test("위험한 일의 낱말이 없어도 다른 기준으로 정한 Opus 를 Sonnet 으로 내리지 않는다", () => {

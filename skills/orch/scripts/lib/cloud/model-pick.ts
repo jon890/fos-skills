@@ -18,9 +18,20 @@ type Spec = Pick<Extract<FrontmatterRead, { format: "frontmatter" }>, "meta" | "
 export type ModelPick = { worker: RowWorker; why: string }
 export type Work = { row: string; risk: string | null; size: Pick<InputSize, "todo_count" | "reason"> | null }
 
-// 결제, 로그인, 인증, 권한, 삭제, 데이터 변경, 마이그레이션을 다루는 낱말. 한국어는 조사나 합성어가 붙어도 찾는다. 영어는 author 같은 다른 낱말을 빼고 deleteUser 처럼 뒤에 붙은 것은 찾는다
-const RISK =
-  /결제|로그인|인증|권한|삭제|지우|지운|지워|지울|데이터(?:를|의)?\s*(?:변경|수정|이전)|마이그레이션|(?<![A-Za-z])(?:payments?|log-?in|sign-?in|o?auth(?!or(?!i))|permissions?|delet(?:e|ing|ion)|migrat(?:e|ing|ion))/i
+// 결제, 로그인, 인증, 권한, 삭제, 데이터 변경, 마이그레이션을 다루는 낱말. 올리는 데만 쓰므로 넓게 잡는다.
+// 한국어는 조사나 합성어가 붙어도 찾고, 데이터는 같은 문장에서 바꾸거나 고친다는 말이 뒤따를 때 찾는다.
+// 영어는 이름 가운데(isDeleted, userPermissions)에 든 것도 찾고, author, signing, plug in 처럼 다른 낱말은 뺀다
+const RISK = new RegExp(
+  [
+    "결제|로그인|인증|권한|마이그레이션",
+    "삭제|제거|지[우운울움워웠]",
+    "데이터[^.\\n]{0,30}?(?:바꾸|바꾼|바꿔|바꿨|바뀌|고치|고친|고쳐|고쳤|갱신|변경|수정|이전|옮기|옮긴)",
+    "payment|login|signin(?!g)|(?<![a-z])(?:log|sign)[ -]in(?:to)?(?![a-z])|auth(?!or(?!i))|permission",
+    "delet(?:e|ing|ion)|migrat(?:e|ing|ion)",
+    "(?:change|update|modify|alter)\\w*\\s+(?:\\w+\\s+){0,3}data",
+  ].join("|"),
+  "i",
+)
 
 function riskOf({ meta, title, body }: Spec): string | null {
   if (meta.merge?.verification !== undefined) return "독립 검증이 필요한 일(merge.verification)이다"

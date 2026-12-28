@@ -18,8 +18,9 @@ export function writeReviewLaunch(worktree: string, repo: string, pr: number, re
     if (!prInfo.ok || typeof prInfo.data?.headRefName !== "string") throw new Error("리뷰 PR 의 구현 브랜치를 읽지 못했다")
     const target = apiTarget(prInfo.data.url)
     if (target) slug = target.slug
-    const { found } = implementationOf(repo, pr, prInfo.data.headRefName)
-    sameProviderDueToLimit = found?.agent === replacementAgent
+    const { found, agents, unsure } = implementationOf(repo, pr, prInfo.data.headRefName)
+    // 구현한 쪽을 모르면 후보 가운데 하나라도 같을 때 같은 제공자일 수 있다고 본다
+    sameProviderDueToLimit = unsure ? agents.includes(replacementAgent) : found?.agent === replacementAgent
   }
   writeFileAtomic(file, JSON.stringify({ repo: slug, pr, sameProviderDueToLimit }) + "\n")
 }

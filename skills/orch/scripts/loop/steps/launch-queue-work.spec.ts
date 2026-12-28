@@ -517,13 +517,19 @@ test("Codex 클라우드가 꺼진 채로 Claude 로 기다리던 항목에 clou
   assert.match(texts.join(), /cloud\.codex\.enabled/)
 })
 
-test("준비하는 사이 Codex 클라우드를 켜면 고른 Claude 로 시작하지 않고 클라우드의 차례에 남아, 다음 틱에 Codex 로 시작한다", async () => {
-  for (const when of ["fetch", "starting"]) {
+test("준비하는 사이 Codex 클라우드를 켜면 고른 Claude 로 시작하지 않고 클라우드의 차례에 남아, 다음 틱에 Codex 로 시작한다. 맥에 자리가 있어도 같다", async () => {
+  process.env.ORCH_CAPACITY_FORCE = "open"
+  for (const [when, waiting] of [
+    ["fetch", { cloudFirst: true }],
+    ["starting", { cloudFirst: true }],
+    // 앞서 한도로 막혀 맥의 차례도 함께 기다리던 항목
+    ["starting", { cloudBlocked: "한도" }],
+  ] as const) {
     await editLaunchWaits(world.repo, (rows) => void rows.splice(0))
     editCloudRecords(world.repo, (rows) => void rows.splice(0))
     world.config({ cloud: { enabled: true } })
     world.accounts = accountList(join(world.root, "account"), { now: world.now })
-    await queue(plain("a", { cloud: issue, cloudFirst: true, workAt: world.now, cloudSwap: swapped }, [CODEX]))
+    await queue(plain("a", { cloud: issue, ...waiting, workAt: world.now, cloudSwap: swapped }, [CODEX]))
     turnOn()
     let done = false
     during(
@@ -534,7 +540,7 @@ test("준비하는 사이 Codex 클라우드를 켜면 고른 Claude 로 시작�
     assert.ok(done, when)
     assert.deepEqual([started, told, replayed], [[], [], []], when)
     const [row] = launchWaits(world.repo)
-    assert.deepEqual([launchWaits(world.repo).length, Boolean(row.cloud), row.cloudReturned], [1, true, undefined], when)
+    assert.deepEqual([launchWaits(world.repo).length, Boolean(row.cloud), row.cloudFirst, row.cloudReturned], [1, true, true, undefined], when)
     assert.deepEqual(
       cloudRecords(world.repo).map((record) => record.state),
       when === "starting" ? ["ended"] : [],

@@ -104,7 +104,17 @@ function macAgain(record: CloudRecord): LaunchWait {
 }
 
 // 보내기 직전에 띄울 모델이 바뀐 항목이 돌아갈 꼴. 클라우드의 차례를 지켜 다음 틱이 새 모델로 처음부터 준비한다
-const cloudAgain = (record: CloudRecord, records: CloudRecord[]): LaunchWait => ({ ...record.row, id: freshId(records, record.row.id) })
+function cloudAgain(record: CloudRecord, records: CloudRecord[]): LaunchWait {
+  const row = { ...record.row, id: freshId(records, record.row.id) }
+  keepTurn(row)
+  return row
+}
+
+// 맥에 자리가 있어도 이번 틱의 맥 재시도가 가져가지 않게 클라우드의 차례를 적는다
+function keepTurn(row: LaunchWait): void {
+  row.cloudFirst = true
+  delete row.cloudBlocked
+}
 
 // 되돌린 항목은 클라우드 표시를 빼고 등록했던 자리에 넣는다. 다시 준비할 항목은 표시를 그대로 둔다. 항목을 먼저 넣고 표시를 지워, 사이에 끊겨도 항목이 사라지지 않는다
 async function returnRows(repo: string): Promise<void> {
@@ -558,6 +568,7 @@ export async function startCloudWaits(repo: string, held: string, given: CloudDe
       const own = all.find((entry) => entry.id === row.id)
       if (!own?.cloud || own.outcome || own.held) return
       if (own.cloudOnly && fix) return giveUp(own, `거부: 클라우드에서만 시작하는 작업인데 ${why}. ${fix}`)
+      if (why === MODEL_MOVED) return keepTurn(own)
       own.cloudBlocked = reason
       delete own.cloudFirst
     })
