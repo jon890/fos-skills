@@ -31,9 +31,9 @@ test("큐를 쓰는 저장소에서 기록이 있으면 상태와 그 상태가 
     },
   }
   assert.deepEqual(mergeLine(view, 1), { text: "머지 중 · update-branch 뒤 체크 대기", color: "green", since: SINCE })
-  assert.deepEqual(mergeLine(view, 2), { text: "머지 큐 2 번째", color: "cyan", since: SINCE })
+  assert.deepEqual(mergeLine(view, 2), { text: "머지 큐 2 번째", color: undefined, since: SINCE })
   assert.deepEqual(mergeLine(view, 3), { text: "머지 가능", color: "green", since: SINCE })
-  assert.deepEqual(mergeLine(view, 4), { text: "대기: 미해결 대화 1", color: "yellow", since: SINCE })
+  assert.deepEqual(mergeLine(view, 4), { text: "대기: 미해결 대화 1", color: undefined, since: SINCE })
   // 시각을 읽지 못하면 「부터」 를 붙이지 않는다
   assert.deepEqual(mergeLine(view, 5), { text: "머지 중", color: "green", since: "" })
 })
