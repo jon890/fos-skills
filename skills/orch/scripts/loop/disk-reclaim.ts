@@ -3,10 +3,10 @@
 import { spawn } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { readFileSync } from "node:fs"
-import { withFileLock } from "../../../../../modules/file-lock.ts"
-import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
-import { groupAlive, killGroup } from "../../lib/proc.ts"
-import { parseDiskNotice, type DiskNotice, type ReclaimJob, type ReclaimResult } from "./disk-notice.schema.ts"
+import { withFileLock } from "../../../../modules/file-lock.ts"
+import { writeFileAtomic } from "../../../../modules/kit/atomic-write.ts"
+import { groupAlive, killGroup } from "../lib/proc.ts"
+import { parseDiskNotice, type DiskNotice, type ReclaimJob, type ReclaimResult } from "./steps/disk-notice.schema.ts"
 
 export const RECLAIM_COOLDOWN_MS = 6 * 60 * 60 * 1000
 export const RECLAIM_TIMEOUT_MS = 120_000
@@ -124,8 +124,8 @@ if (import.meta.main) {
   const [mode, file, id] = process.argv.slice(2)
   if (mode === "--supervise") await supervise(file, id)
   if (mode === "--reclaim") {
-    const { detectRuntimes } = await import("../../../../machine-cleanup/scripts/container_runtimes.ts")
-    const { reclaimRuntime } = await import("../../../../machine-cleanup/scripts/runtime_reclaim.ts")
+    const { detectRuntimes } = await import("../../../machine-cleanup/scripts/container_runtimes.ts")
+    const { reclaimRuntime } = await import("../../../machine-cleanup/scripts/runtime_reclaim.ts")
     publish(file, id, reclaimRunning(detectRuntimes({ localOnly: true }), reclaimRuntime))
   }
 }

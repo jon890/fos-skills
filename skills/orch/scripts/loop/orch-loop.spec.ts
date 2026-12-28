@@ -11,7 +11,7 @@ import { DECISION_ACK } from "../core/decisions.ts"
 import { runKey } from "../lib/coordinator/loop.ts"
 import { gh as ghCall } from "../lib/github/gh.ts"
 import { guardWrite } from "../lib/coordinator/main-guard.ts"
-import { writeDiskNotice } from "./steps/disk-reclaim.ts"
+import { writeDiskNotice } from "./disk-reclaim.ts"
 import {
   tmp,
   repo,

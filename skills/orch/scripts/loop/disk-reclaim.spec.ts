@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test, type TestContext } from "node:test"
-import { LockTimeout, withFileLock } from "../../../../../modules/file-lock.ts"
+import { LockTimeout, withFileLock } from "../../../../modules/file-lock.ts"
 import { advanceDiskReclaim, readDiskNotice, reclaimRunning, RECLAIM_COOLDOWN_MS, RECLAIM_TIMEOUT_MS, writeDiskNotice } from "./disk-reclaim.ts"
 
 const NOW = 1_800_000_000_000

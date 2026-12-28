@@ -11,7 +11,7 @@ import { diskFreeGb } from "../../lib/machine/machine-config.ts"
 import { LockTimeout, withFileLock } from "../../../../../modules/file-lock.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import type { DiskNotice } from "./disk-notice.schema.ts"
-import { advanceDiskReclaim, readDiskNotice, reclaimUnreported, writeDiskNotice, type ReclaimStatus } from "./disk-reclaim.ts"
+import { advanceDiskReclaim, readDiskNotice, reclaimUnreported, writeDiskNotice, type ReclaimStatus } from "../disk-reclaim.ts"
 import { log, oneLine } from "./shared.ts"
 
 const DAY_MS = 24 * 60 * 60 * 1000

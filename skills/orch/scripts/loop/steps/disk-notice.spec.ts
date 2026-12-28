@@ -9,7 +9,7 @@ import { DIGEST_KINDS } from "../../lib/coordinator/notice-digest.ts"
 import { LockTimeout } from "../../../../../modules/file-lock.ts"
 import { notifyDiskLow, runDiskNotice, type DiskNoticeDeps, type DiskNoticeIo } from "./disk-notice.ts"
 
-import { readDiskNotice } from "./disk-reclaim.ts"
+import { readDiskNotice } from "../disk-reclaim.ts"
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const GIB = 1024 ** 3
