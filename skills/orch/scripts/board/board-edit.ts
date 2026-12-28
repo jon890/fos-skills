@@ -811,7 +811,7 @@ function settledPlan(repo: string, file: string, id: string, op: BoardOp, plan: 
   }
 }
 
-// 사건 꼬리표도 stages 도 없는 항목은 글에 적은 #N 의 PR 이 머지되면 그 단계가 저절로 끝난다(board-sync.ts). 적은 사람이 모르고 지나가지 않게 그 자리에서 알린다.
+// 사건 꼬리표도 stages 도 없는 항목에서 할 일 자체가 PR 머지인 단계는 그 머지로 끝난다고 알린다.
 // 판정은 mergePrSteps 그대로이고 여기서는 알리기만 한다. 이미 머지된 PR 은 저절로 끝나지 않으므로 뺀다
 function noteAutoEnd(file: string, id: string, number: number): void {
   let item: Record<string, unknown> | undefined
@@ -827,12 +827,9 @@ function noteAutoEnd(file: string, id: string, number: number): void {
   const merged = prNumbers(item["merged-pr"])
   // wait 단계는 조건 전체가 그 PR 머지라고 적은 것이 뜻한 것이라 알리지 않는다
   if (parseStepMark(step.text)?.mark === "wait") return
-  const ending = stepPrs(step).filter((pr) => !merged.has(pr) && mergePrSteps([step], pr).length > 0)
-  if (ending.length === 0) return
-  const prs = ending.map((pr) => `#${pr}`).join(", ")
-  process.stderr.write(
-    `${withNext(`${id} 의 ${number} 번 단계는 이 항목의 PR 이 ${prs} 이면 그 머지로 저절로 끝난다`, `머지 뒤에도 할 일이 남으면 번호를 "${ending.map((pr) => `(앞 사건: #${pr} merge)`).join(" ")}" 로 옮겨 적는다`)}\n`,
-  )
+  const pr = stepPrs(step).find((pr) => !merged.has(pr) && mergePrSteps([step], pr).length > 0)
+  if (!pr) return
+  process.stderr.write(`${withNext(`${id} 의 ${number} 번 단계는 이 항목의 PR 이 #${pr} 이면 그 머지로 저절로 끝난다`, `머지 뒤에 할 일이면 "[wait: PR #${pr} 머지] 확인" 처럼 적는다`)}\n`)
 }
 
 // board.ts 의 doing 거절은 board.ts 를 직접 부를 때 쓰는 --next, --progress 를 권한다. orch board set 은 두 인자를 받지 않으므로

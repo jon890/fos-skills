@@ -241,27 +241,135 @@ function lint(files: string[], over?: string, extra?: NodeJS.ProcessEnv): { code
 describe("작업 틀", () => {
   const template = readFileSync(new URL("../../templates/spec-work.md", import.meta.url), "utf8")
   // 작은 고침으로 채운다. 안내 주석은 그대로다
-  function filled(): string {
+  function filled(fillGoal = true): string {
     write(join(specs, "spec-common.md"), readFileSync(TEMPLATE, "utf8"))
-    const values: Record<string, string> = { 브랜치: "retry", SPECS_DIR: specs, "담당 경로": "src/net/retry.ts", 에이전트: "codex", 모델: "gpt-6.2-sol", effort: "low", "선택 표의 행": "small-fix" }
+    const values: Record<string, string> = {
+      브랜치: "retry",
+      SPECS_DIR: specs,
+      "담당 경로": "src/net/retry.ts",
+      에이전트: "codex",
+      모델: "gpt-6.2-sol",
+      effort: "low",
+      "선택 표의 행": "small-fix",
+      "채울 것: 지금 값과 맞출 값": "재시도 테스트 실패 1건에서 0건",
+      "채울 것: 재는 명령": "`node --test src/net/retry.spec.ts`",
+      "채울 것: 그대로 있어야 하는 동작이나 조건": "재시도 횟수",
+      "채울 것: 멈출 때의 시간 한도나 시도 횟수": "30분 또는 시도 3회",
+    }
     return template
       .replace(/loop:\n {2}spec: .*\n {2}stages: .*\n/, "loop: {none: 작은 고침이다}\n")
       .replace(/board:\n {2}id: .*\n/, "board: {none: 별도 항목 없이 한다}\n")
-      .replace(/\{\{(?!채울 것)([^}]+)\}\}/g, (_, name: string) => values[name] ?? "재시도 안내를 고친다")
+      .replace(/\{\{([^}]+)\}\}/g, (placeholder, name: string) => {
+        if (name.startsWith("채울 것") && (!fillGoal || !Object.hasOwn(values, name))) return placeholder
+        return values[name] ?? "재시도 안내를 고친다"
+      })
   }
 
-  test("칸을 채우고 안내 주석을 지운 작업 틀은 spec-lint 를 통과한다", () => {
+  test("목표와 채점 절을 채우거나 지운 작업 틀은 spec-lint 를 통과한다", () => {
     const text = filled().replace(/<!--[\s\S]*?-->\n/, "")
     assert.ok(!text.includes("<!--"), "안내 주석은 한 덩어리여야 한 번에 지운다")
-    const result = lint([write(join(specs, "spec-retry-message.md"), text)])
-    assert.equal(result.code, 0, result.stdout)
-    assert.doesNotMatch(result.stdout, /채움/)
+    const withoutGoal = text.replace(/^## 목표와 채점\n[\s\S]*?(?=^## 할 일\n)/m, "")
+    assert.notEqual(withoutGoal, text, "작업 틀에 목표와 채점 절이 있어야 한다")
+    for (const body of [text, withoutGoal]) {
+      const result = lint([write(join(specs, "spec-retry-message.md"), body)])
+      assert.equal(result.code, 0, result.stdout)
+      assert.doesNotMatch(result.stdout, /채움/)
+    }
   })
 
   test("안내 주석이 남으면 채움 경고가 나와 worker 에게 넘어가기 전에 알 수 있다", () => {
     const result = lint([write(join(specs, "spec-retry-message.md"), filled())])
     assert.equal(result.code, 0, result.stdout)
     assert.match(result.stdout, /spec-retry-message\.md:\d+: 채움: /)
+  })
+
+  test("안내 주석을 지워도 비어 있는 목표와 채점 칸은 채움 경고가 나온다", () => {
+    const text = filled(false).replace(/<!--[\s\S]*?-->\n/, "")
+    const line = text.split("\n").findIndex((row) => row.includes("{{채울 것: 지금 값과 맞출 값}}")) + 1
+    assert.ok(line > 0, "목표 값 자리표시자가 남아 있어야 한다")
+    const result = lint([write(join(specs, "spec-retry-message.md"), text)])
+    assert.equal(result.code, 0, result.stdout)
+    assert.ok(result.stdout.includes(`spec-retry-message.md:${line}: 채움: `), result.stdout)
+  })
+
+  function goalResult(body: string, extra: string[] = []) {
+    const file = write(join(specs, "spec-measurable-goal.md"), body)
+    const result = run(["--repo", repo, "--json", ...extra.map((part) => (part === "FILE" ? file : part)), file])
+    return { code: result.code, goals: (JSON.parse(result.stdout).findings as ReturnType<typeof lintSpecs>).filter(({ kind }) => kind === "목표와 채점") }
+  }
+
+  function measuredTask(section = ""): string {
+    return filled()
+      .replace(/^## 목표와 채점\n[\s\S]*?(?=^## 할 일\n)/m, section)
+      .replace(/(## 할 일\n\n- ).*/, "$1정확도를 높인다.")
+  }
+
+  test("제목이나 할 일에서 속도·용량·비용·정확도를 개선하는 작업은 목표 절을 안내하고 통과한다", () => {
+    const tasks = [
+      "테스트 속도를 높인다",
+      "응답 시간을 단축한다",
+      "디스크 용량을 줄인다",
+      "검색 정확도를 올린다",
+      "전체 테스트가 도는 시간을 줄인다",
+      "CI 시간을 5분에서 3분으로 줄인다",
+      "느린 테스트 파일을 빠르게 한다",
+      "오래 걸리는 정리 명령을 1분 안에 끝나게 한다",
+      "메인 세션의 토큰 사용량을 줄인다",
+      "이미지 크기를 줄인다",
+      "상주 루프의 CPU 사용을 낮춘다",
+      "GitHub 조회 횟수를 줄인다",
+      "처리속도를 개선한다",
+      "응답시간을 단축한다",
+      "실행 비용을 30% 줄인다",
+    ]
+    for (const task of tasks) {
+      const title = `# ${task}`
+      const item = `- ${task}.`
+      for (const [body, line] of [
+        [measuredTask().replace(/^# .*/m, title).replace("- 정확도를 높인다.", "- 코드를 고친다."), title],
+        [measuredTask().replace("- 정확도를 높인다.", item), item],
+      ]) {
+        const { code, goals } = goalResult(body)
+        assert.equal(code, 0, line)
+        assert.equal(goals.length, 1, line)
+        assert.equal(goals[0].line, body.split("\n").indexOf(line) + 1, line)
+        assert.equal(goals[0].blocking, false, line)
+      }
+    }
+  })
+
+  test("빈 항목과 남겨 둔 자리표시의 이름을 한 줄에 알려 주고 검사는 통과한다", () => {
+    const body = measuredTask("## 목표와 채점\n\n- 100ms에서 50ms\n- 재는 명령:\n- 기존 응답 형식 유지\n- {{채울 것: 멈출 때의 시간 한도나 시도 횟수}}\n\n")
+    const { code, goals } = goalResult(body)
+    assert.equal(code, 0)
+    assert.equal(goals.length, 1)
+    const [goal] = goals
+    assert.equal(goal.line, body.split("\n").indexOf("## 목표와 채점") + 1)
+    assert.match(renderFinding(goal), /재는 명령, 멈출 때의 시간 한도나 시도 횟수$/)
+  })
+
+  test("완성된 목표 절을 읽고 배경이나 주석과 코드 예시의 개선 문장은 건너뛴다", () => {
+    const complete = "## 목표와 채점\n\n- 100ms에서 50ms\n- `npm run bench`\n- 기존 응답 유지\n- 30분\n\n"
+    assert.deepEqual(goalResult(measuredTask(complete)).goals, [])
+    const example = measuredTask().replace(/- 정확도를 높인다\./, "<!-- 정확도를 높인다. -->\n\n~~~\n## 목표와 채점\n정확도를 높인다.\n~~~\n\n- 비용을 표시한다.")
+    assert.deepEqual(goalResult(example.replace("## 배경", "## 배경\n\n- 실행 비용을 줄인다.").replace("- 비용을 표시한다.", "- 가속도를 높인다.")).goals, [])
+    assert.deepEqual(goalResult(example.replace("- 비용을 표시한다.", "- 비용을 표시한다. 중복 문구를 줄인다.")).goals, [])
+    assert.deepEqual(goalResult(example.replace("- 비용을 표시한다.", "- 사용량을 줄인 것이 없어도 다음 느린 틱에서 상태를 읽는다.")).goals, [])
+    assert.equal(goalResult(example.replace("- 비용을 표시한다.", "- 비용을 줄인다.")).goals.length, 1)
+  })
+
+  test("리뷰·검증·PR 마무리·활성 작업·옛 줄 형식에는 목표 절 경고를 내지 않는다", () => {
+    const body = measuredTask()
+    for (const kind of ["review", "verify", "pr"]) {
+      const other = body.replace("kind: work", `kind: ${kind}\npr: 123`)
+      assert.equal(readSpecFrontmatter(other).format, "frontmatter")
+      assert.deepEqual(goalResult(other).goals, [], kind)
+    }
+    const blindReview = body.replace(/row: .*/, "row: review")
+    assert.equal(readSpecFrontmatter(blindReview).format, "frontmatter")
+    assert.deepEqual(goalResult(blindReview).goals, [])
+    assert.deepEqual(goalResult(body, ["--active", "FILE"]).goals, [])
+    assert.deepEqual(goalResult(body.replace(/^---\n[\s\S]+?\n---\n/, "- 브랜치: `feat/retry`\n")).goals, [])
   })
 })
 

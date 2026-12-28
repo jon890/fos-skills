@@ -7,7 +7,7 @@ description: |
   worker PR 의 머지 뒤 워크트리, 브랜치 정리는 foreman 이 맡는다. 이 스킬은 foreman 이 띄운 워크트리를 지우지 않는다.
   하네스 지침(CLAUDE.md, 스킬 문서) 정리는 `harness-cleanup` 이 맡는다.
 metadata:
-  version: "0.14.0"
+  version: "0.15.0"
 ---
 
 # machine-cleanup

@@ -9,7 +9,8 @@ export const STORED = {
 }
 
 // 열쇠는 `<보드 실경로>#<항목 id>`, 값은 항목의 `auto-undo` 에서 만든 `<종류>:<PR>@<at>` 이다. 적은 값과 다르면 새 반영이다.
-// at 은 초 단위라 같은 초에 다른 PR 의 반영이 와도 종류와 PR 로 가린다
+// at 은 초 단위라 같은 초에 다른 PR 의 반영이 와도 종류와 PR 로 가린다.
+// 자동으로 모든 단계가 끝났고 항목은 아직 열려 있으면 뒤에 :steps-done 을 붙인다. 항목이 닫히면 완료를 한 번 더 알린다.
 export type AutoNotified = Record<string, string>
 
 // 객체가 아니면 던지고, 문자열이 아닌 값은 뺀다

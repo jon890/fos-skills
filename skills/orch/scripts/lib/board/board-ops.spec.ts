@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { linesRev, prRowsRev } from "../../../../../modules/work-board/item.ts"
 import type { Board } from "../../../../../modules/work-board/store.ts"
-import { autoExtendable, mergePrSteps, opArgs, rewriteFirst, sameLinesPlan, withAutoOps } from "./board-ops.ts"
+import { autoExtendable, mergePrSteps, opArgs, rewriteFirst, sameLinesPlan, stepPrs, withAutoOps } from "./board-ops.ts"
 
 const board = (items: Record<string, unknown>[]): Board => ({ items }) as unknown as Board
 
@@ -80,7 +80,8 @@ test("명령 꼴은 글이 아닌 값을 JSON 으로 보이고 지문(guard)은 
   assert.deepEqual(opArgs({ kind: "set", id: "a", fields: { "task-ref": "PROJ-1" }, fill: true }), ["set", "a", "--task-ref", "PROJ-1", "--fill"])
 })
 
-test("번호 뒤에 영문자나 숫자가 이어지는 id 는 PR 번호로 보지 않는다", () => {
+test("PR 참조는 영문자가 붙은 값과 근거를 빼고 읽되, 번호가 같아도 머지 자체인 일만 끝낸다", () => {
   const steps = ["1. 인계 #49dfc2f9 확인", "2. #490 정리", "3. #49를 머지", "4. PR #49, 배포", "5. (앞 사건: #49 merge) 다음"].map((text, i) => ({ number: i + 1, done: false, text }))
-  assert.deepEqual(mergePrSteps(steps, "49"), [3, 4])
+  assert.deepEqual(steps.map(stepPrs), [[], ["490"], ["49"], ["49"], []])
+  assert.deepEqual(mergePrSteps(steps, "49"), [3])
 })

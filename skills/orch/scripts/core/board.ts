@@ -16,10 +16,14 @@ export function reflectedPrs(item: Record<string, unknown>): Set<string> {
   return new Set([...prNumbers(item["merged-pr"]), ...prNumbers(item["auto-undone"])])
 }
 
-// 근거 괄호 밖에 그 PR 번호(#N)가 적힌 단계. 뒤에 영문자가 이어지면 16진 id 나 색 값(#49dfc2)이라 번호로 보지 않는다. includeDone 은 참조 판정에서도 같은 규칙을 쓰게 한다.
+// 근거 괄호 밖에서 참조한 PR 번호다. #49를 처럼 한글이 붙어도 읽되 #49dfc2 같은 색 값은 뺀다.
+// 못 맞춘 머지와 갱신 필요 알림에 쓴다. 이 번호만으로는 단계를 끝내지 않는다.
+export function stepPrs(step: BoardStep): string[] {
+  return [...new Set([...withoutEvidence(step.text).matchAll(/#([1-9]\d*)(?![A-Za-z0-9])/g)].map((found) => found[1]))]
+}
+
 export function prSteps(steps: BoardStep[], pr: string, includeDone = false): number[] {
-  const pattern = new RegExp(`#${pr}(?![0-9A-Za-z])`)
-  return steps.filter((step) => (includeDone || !step.done) && pattern.test(withoutEvidence(step.text))).map((step) => step.number)
+  return steps.filter((step) => (includeDone || !step.done) && stepPrs(step).includes(pr)).map((step) => step.number)
 }
 
 // 이미 끝난 줄도 참조로 센다. 꼬리표가 있으면 글의 번호보다 꼬리표 사건을 우선한다.
