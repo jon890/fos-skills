@@ -15,6 +15,7 @@ export function runKey(run: string): string {
   return run.replace(/[^A-Za-z0-9_.-]/g, "_")
 }
 
+// loopProcess 는 pid 가 이 저장소의 루프인지다. 판정하지 못했거나(null) 보지 않았으면 루프로 본다
 export function judgeLoop(state: LoopState | null, now: number, pidAlive: boolean, loopProcess: boolean | null = null): LoopStatus {
   if (!state) return { alive: false, reason: "없음" }
   if (!pidAlive) return { alive: false, reason: `pid ${String(state.pid)} 종료` }
@@ -24,6 +25,7 @@ export function judgeLoop(state: LoopState | null, now: number, pidAlive: boolea
     const reason = `alive_at ${String(state.alive_at ?? "-")} 이후 응답 없음`
     return loopProcess !== false ? { alive: false, reason, recheck: true } : { alive: false, reason }
   }
+  if (loopProcess === false) return { alive: false, reason: `pid ${String(state.pid)} 를 다른 프로그램이 쓴다` }
   return { alive: true, state }
 }
 

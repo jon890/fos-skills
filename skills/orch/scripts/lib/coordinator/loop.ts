@@ -15,10 +15,16 @@
 //   (loop/lifecycle.ts 머리 주석의 「Run」).
 //   registeredRuns 는 registered_at 이 이른 순(같으면 Run id 순)이다. 앞이 주 Run 이다. 읽지 못한 파일은 건너뛴다.
 //
-// 생존(loopStatus): loop.json 이 있고, pid 가 살아 있고(lib/process.ts 의 alive), alive_at 이 now 에서 max(3 × tick_sec, 120) 초 안이면
-//   살아 있다. tick_sec 은 loop.json 에 루프가 적은 값이다. last_tick 은 상태 보고용이고 판정에 쓰지 않는다.
+// 생존(loopStatus): loop.json 이 있고, pid 가 살아 있고(lib/process.ts 의 alive), alive_at 이 now 에서 max(3 × tick_sec, 120) 초 안이고,
+//   그 pid 가 다른 프로그램의 것으로 확인되지 않으면(isStateLoop 이 false 가 아니면) 살아 있다. 죽은 루프의 pid 를 다른 프로세스가 곧바로
+//   다시 받으면 alive_at 이 아직 새것이다. ps 로 판정하지 못하면(null) 살아 있다고 본다. 꺼졌다고 잘못 보면 루프가 둘이 될 수 있다.
+//   tick_sec 은 loop.json 에 루프가 적은 값이다. last_tick 은 상태 보고용이고 판정에 쓰지 않는다.
 //   틱 하나가 길어도(정리의 --wait, 끝난 dispatch 이어 쓰기) 부모가 틱과 따로 alive_at 을 쓰므로 죽은 것으로 보지 않는다.
-//   죽은 이유는 `없음`(파일이 없거나 깨졌다), `pid <n> 종료`, `alive_at <시각> 이후 응답 없음` 가운데 하나다.
+//   죽은 이유는 `없음`(파일이 없거나 깨졌다), `pid <n> 종료`, `alive_at <시각> 이후 응답 없음`, `pid <n> 를 다른 프로그램이 쓴다`
+//   가운데 하나다. 마지막 것은 alive_at 이 새것일 때만 낸다.
+//   alive_at 이 새것일 때의 ps 답은 저장소, pid, started_at, alive_at 이 같으면 다시 쓴다. 한 명령이나 한 틱이 loopStatus 를 여러 번 불러도
+//   ps 는 한 번이고, 오래 도는 프로세스는 루프가 alive_at 을 새로 쓰면 다시 묻는다. 판정하지 못한 것은 기억하지 않는다.
+//   alive_at 이 오래됐을 때와 isStateLoop 을 직접 부르는 곳(종료 신호를 보내는 쪽)은 늘 새로 묻는다. 그사이 루프가 끝났을 수 있다.
 //   alive_at 만 오래됐고 pid 가 살아 있는 루프 프로세스(isLoopProcess 가 true 나 null)면 recheck: true 를 붙인다. 잠들었다 깬 macOS 에서는
 //   루프의 생존 타이머가 아직 alive_at 을 쓰지 못했을 수 있다. 판정은 동기라 기다리지 않는다. 부르는 쪽(wait-important, doctor)이
 //   recheckMs() 를 기다린 뒤 한 번 더 부르고, 그때도 죽었으면 죽음으로 낸다.
@@ -26,6 +32,7 @@
 //   간격은 부르는 쪽의 환경 변수로 읽는다. 루프는 그 값을 loop.json 에 적지 않는다.
 //
 // 루프 프로세스(isLoopProcess): pid 가 살아 있고 `ps -o command=` 의 명령줄에 orch-loop 가 들어 있으면 true 다.
+//   COLUMNS 를 내보낸 셸에서는 ps 가 그 너비로 명령줄을 잘라 살아 있는 루프를 다른 프로그램으로 보므로 지우고 부른다.
 //   죽은 루프의 pid 를 다른 프로세스가 다시 받았으면 그 프로세스를 루프로 보지 않는다(false).
 //   pid 가 살아 있는데 ps 가 0 이 아닌 코드로 끝나거나 실행되지 않으면 판정할 수 없어 null 이다. 부르는 쪽은 null 을 루프 프로세스로
 //   다룬다(잠금을 회수하지 않고, recheck 를 붙인다). 루프가 아니라고 잘못 보면 살아 있는 루프의 잠금을 빼앗아 루프가 둘이 된다.
@@ -168,7 +175,7 @@ export function writeLoop(repo: string, state: LoopState): void {
 export function isLoopProcess(pid: number, of?: LoopOwner): boolean | null {
   if (!alive(pid)) return false
   const timed = of !== undefined && Number.isFinite(of.since)
-  const done = run(["ps", ...(timed ? ["-o", "lstart="] : []), "-o", "command=", "-p", String(pid)], { env: PS_ENV })
+  const done = run(["ps", ...(timed ? ["-o", "lstart="] : []), "-o", "command=", "-p", String(pid)], { env: { ...PS_ENV, COLUMNS: undefined } })
   if (done.code !== 0) return alive(pid) ? null : false
   const row = timed ? /^\s*(\S+\s+\S+\s+\d+\s+[\d:]+\s+\d{4})\s+(.*)/.exec(done.stdout) : null
   const command = row?.[2] ?? done.stdout.trim()
@@ -204,9 +211,21 @@ export function tickPids(list: { pid: number; command: string }[], repo: string)
     .map(({ pid }) => pid)
 }
 
-// loop.json 에 적힌 루프가 이 저장소의 살아 있는 루프인지
-export function isStateLoop(repo: string, state: LoopState | null): boolean | null {
-  return isLoopProcess(Number(state?.pid), { repo, since: Date.parse(state?.started_at ?? "") })
+// loop.json 에 적힌 루프가 이 저장소의 살아 있는 루프인지. dir 은 state 를 읽은 rootOverride 다
+export function isStateLoop(repo: string, state: LoopState | null, dir?: string): boolean | null {
+  return isLoopProcess(Number(state?.pid), { repo, since: Date.parse(state?.started_at ?? ""), dir })
+}
+
+// 머리 주석의 「생존」 에서 다시 쓰는 ps 답
+const freshVerdicts = new Map<string, boolean>()
+
+function freshStateLoop(repo: string, state: LoopState, dir?: string): boolean | null {
+  const key = JSON.stringify([repo, state.pid, state.started_at, state.alive_at])
+  const known = freshVerdicts.get(key)
+  if (known !== undefined) return known
+  const verdict = isStateLoop(repo, state, dir)
+  if (verdict !== null) freshVerdicts.set(key, verdict)
+  return verdict
 }
 
 // 머리 주석의 「생존」. 다시 판정하기 전에 기다릴 ms
@@ -217,10 +236,11 @@ export function recheckMs(): number {
 // 외부 상태는 여기서 읽고, 결과는 값만으로 정한다.
 export function loopStatus(repo: string, now: number, rootOverride?: string): LoopStatus {
   const state = readLoop(repo, rootOverride)
-  const pid = Number(state?.pid)
-  const live = state !== null && alive(pid)
-  const result = judgeLoop(state, now, live)
-  return !result.alive && result.recheck ? judgeLoop(state, now, live, isStateLoop(state?.repo || repo, state)) : result
+  if (state === null || !alive(Number(state.pid))) return judgeLoop(state, now, false)
+  const unchecked = judgeLoop(state, now, true)
+  if (!unchecked.alive && !unchecked.recheck) return unchecked
+  const ask = unchecked.alive ? freshStateLoop : isStateLoop
+  return judgeLoop(state, now, true, ask(state.repo || repo, state, rootOverride))
 }
 
 export { DEFAULT_TICK_SEC, MIN_DEAD_SEC, runKey } from "../../core/loop.ts"

@@ -20,7 +20,9 @@ const saved = {
   ORCH_LOOP_ALIVE_SEC: process.env.ORCH_LOOP_ALIVE_SEC,
 }
 
-// 가짜 프로세스 표. pid 마다 ps -o command= 가 낼 명령줄이다. 표에 있는 pid 만 살아 있다
+// 가짜 프로세스 표. pid 마다 ps -o command= 가 낼 명령줄이다. 표에 있는 pid 만 살아 있다.
+// 이 프로세스는 loop.json 의 기본 pid 라 루프의 명령줄로 답한다
+const OWN_LOOP = `${process.execPath} orch-loop.ts --foreground`
 let commands: Map<number, string>
 // ps 가 실패하게 한다
 let psFails = false
@@ -43,7 +45,7 @@ const runner: Runner = (argv: string[], opts: RunOptions = {}): RunResult => {
 // 표에 있는 pid 와 이 프로세스만 살아 있게 process.kill(pid, 0) 을 바꾼다. 그 밖의 pid 는 ESRCH 다
 function fakeProcesses(t: TestContext, table: Record<number, string>): void {
   commands = new Map(Object.entries(table).map(([pid, line]) => [Number(pid), line]))
-  if (!commands.has(process.pid)) commands.set(process.pid, `${process.execPath} --test loop.spec.ts`)
+  if (!commands.has(process.pid)) commands.set(process.pid, OWN_LOOP)
   t.mock.method(process, "kill", (pid: number) => {
     if (commands.has(pid)) return true
     throw Object.assign(new Error("ESRCH"), { code: "ESRCH" })
@@ -53,7 +55,7 @@ function fakeProcesses(t: TestContext, table: Record<number, string>): void {
 const faked = <T>(action: () => T): T => withRun(runner, action)
 
 beforeEach(() => {
-  commands = new Map([[process.pid, `${process.execPath} --test loop.spec.ts`]])
+  commands = new Map([[process.pid, OWN_LOOP]])
   psFails = false
   refused.length = 0
   tmp = realpathSync(mkdtempSync(join(tmpdir(), "lib-loop-")))
@@ -128,11 +130,12 @@ describe("loopStatus", () => {
     faked(() => {
       // 명령줄에 orch-loop 가 든 살아 있는 프로세스다
       const loopPid = 900_424_243
-      fakeProcesses(t, { [loopPid]: `${process.execPath} -e setInterval(() => {}, 1000) orch-loop` })
+      const other = 900_424_246
+      fakeProcesses(t, { [loopPid]: `${process.execPath} -e setInterval(() => {}, 1000) orch-loop`, [other]: "sleep 60" })
       writeState({ pid: loopPid, tick_sec: 10, alive_at: ago(121) })
       assert.deepEqual(loopStatus(repo, NOW), { alive: false, reason: `alive_at ${ago(121)} 이후 응답 없음`, recheck: true })
-      // 이 테스트 프로세스의 명령줄(loop.spec.ts)에는 orch-loop 가 없다
-      writeState({ tick_sec: 10, alive_at: ago(121) })
+      // 명령줄에 orch-loop 가 없는 살아 있는 프로세스다
+      writeState({ pid: other, tick_sec: 10, alive_at: ago(121) })
       assert.deepEqual(loopStatus(repo, NOW), { alive: false, reason: `alive_at ${ago(121)} 이후 응답 없음` })
     }))
 

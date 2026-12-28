@@ -36,7 +36,7 @@ beforeEach(() => {
   repo = join(dir, "repo")
   mkdirSync(repo)
   file = join(repo, ".orch/config.json")
-  psCommand = "node --test orch-config.spec.ts"
+  psCommand = "node orch-loop.ts"
   env = {
     ORCH_SCRIPTS_DIR: SCRIPTS,
     CLAUDE_CONFIG_DIR: join(dir, "claude"),

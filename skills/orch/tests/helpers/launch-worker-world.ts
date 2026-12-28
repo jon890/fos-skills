@@ -67,7 +67,8 @@ export function withWorldGit<T>(action: () => T): T {
   return withRun(
     (argv, opts) => {
       if (argv[0] === "git") return gitCommand(argv.slice(1), opts)
-      if (argv[0] === "ps" && argv.includes("-p")) return Number(argv[argv.indexOf("-p") + 1]) === process.pid ? result(0, "node\n") : result(1)
+      // loop.json 의 pid 를 이 테스트 프로세스로 두어 살아 있는 루프를 나타내므로 루프의 명령줄로 답한다
+      if (argv[0] === "ps" && argv.includes("-p")) return Number(argv[argv.indexOf("-p") + 1]) === process.pid ? result(0, "node orch-loop.ts --foreground\n") : result(1)
       throw new Error(`가짜가 없는 명령: ${argv.join(" ")}`)
     },
     () => withGitExec(gitCommand, action),
@@ -356,7 +357,8 @@ export function useLaunchWorld(): void {
         const state = JSON.parse(readFileSync(env.GITHUB_ISSUES_STATE!, "utf8"))
         return result(0, `${env.GITHUB_ISSUES_LOGIN ?? state.login}\n`)
       },
-      ps: (argv) => (argv.includes("-a") || !argv.includes("-p") ? result() : Number(argv[argv.indexOf("-p") + 1]) === process.pid ? result(0, "node\n") : result(1)),
+      // process.pid 는 loop.json 에 적는 살아 있는 루프라 루프의 명령줄로 답한다(withWorldGit 과 같다)
+      ps: (argv) => (argv.includes("-a") || !argv.includes("-p") ? result() : Number(argv[argv.indexOf("-p") + 1]) === process.pid ? result(0, "node orch-loop.ts --foreground\n") : result(1)),
       node: (argv, opts) => {
         if (argv[2]?.endsWith("/codex-hook-trust.ts") && argv[3] === "--list") {
           return evaluate([env.CODEX_BIN!, "hooks-list"], opts)
