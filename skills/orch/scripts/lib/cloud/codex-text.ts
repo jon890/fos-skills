@@ -39,12 +39,15 @@ export function redactIdentifiers(text: string, digits = false): string {
 }
 
 function redactAddresses(text: string): string {
-  return text
-    .replace(/\b[a-z][\w+.-]{0,30}:\/\/\S+/gi, "[주소]")
-    .replace(/[\w.+-]{1,64}@[\w-]+(?:\.[\w-]+)+/g, "[메일]")
-    .replace(/\b(?:www\.\S+|(?:[\w-]{1,63}\.){1,8}(?:com|net|org|io|ai|dev|app|kr)\b(?::\d+)?\/[^\s)\]"'`]*)/gi, "[주소]")
-    .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, "[주소]")
-    .replace(/(?<![\w.])(?:~|\/(?:Users|home))\/[^\s"'`)\]]*/g, "[경로]")
+  return (
+    text
+      .replace(/\b[a-z][\w+.-]{0,30}:\/\/\S+/gi, "[주소]")
+      // 끝이 글자인 도메인만 메일이다. typescript@5.4.2 같은 버전 표기는 남긴다
+      .replace(/[\w.+-]{1,64}@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}/gi, "[메일]")
+      .replace(/\b(?:www\.\S+|(?:[\w-]{1,63}\.){1,8}(?:com|net|org|io|ai|dev|app|kr)\b(?::\d+)?\/[^\s)\]"'`]*)/gi, "[주소]")
+      .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, "[주소]")
+      .replace(/(?<![\w.])(?:~|\/(?:Users|home))\/[^\s"'`)\]]*/g, "[경로]")
+  )
 }
 
 // 주석 표시는 작업 표시로, # 번호는 이슈 연결로, @ 는 사람을 부르는 것으로 읽힌다
@@ -53,7 +56,7 @@ const inert = (text: string) =>
     .replace(/<!--/g, "<! --")
     .replace(/#(?=\d)/g, "# ")
     .replace(/\bGH-(?=\d)/gi, "GH- ")
-    .replace(/@(?=[\w-])/g, "@ ")
+    .replace(/(?<![\w.])@(?=[\w-])/g, "@ ")
 
 // 이보다 긴 칸은 싣지 않는다. 잘라서 가리면 경계에 걸린 값의 일부가 남는다
 const INPUT_LIMIT = 20_000

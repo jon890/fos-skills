@@ -170,15 +170,15 @@ function pruneResultReasons(repo: string, current: string, rows: CloudRecord[]):
 
 function saveResultReason(repo: string, id: string, reason: unknown, privateValues: (string | undefined)[]): boolean {
   if (typeof reason !== "string") return false
-  const line = redactValues(reason, privateValues)
+  // 줄바꿈을 공백으로 바꾸기 전에 가린다. 바꾼 뒤에는 나뉜 식별자를 찾지 못한다
+  const line = redactIdentifiers(redactValues(reason, privateValues))
     .trim()
     .replace(/[\r\n\u2028\u2029]+/g, " ")
   if (!line || /[\p{Cc}\p{Cf}]/u.test(line)) return false
-  const text = redactIdentifiers(line)
   const dir = resultReasonDir(repo)
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 })
-    writeFileAtomic(resultReasonFile(dir, id), text.slice(0, RESULT_REASON_LIMIT) + "\n", { mode: 0o600 })
+    writeFileAtomic(resultReasonFile(dir, id), line.slice(0, RESULT_REASON_LIMIT) + "\n", { mode: 0o600 })
     return true
   } catch {
     return false

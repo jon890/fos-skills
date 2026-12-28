@@ -1,9 +1,12 @@
 import assert from "node:assert/strict"
+import { mkdirSync } from "node:fs"
 import { afterEach, beforeEach } from "node:test"
 import { test } from "../../../tests/helpers/lock-test.ts"
 import { cloudRow, cloudWorld, cloudSpec, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
 import { cloudRecords, editCloudRecords, updateCloudRecord } from "./records.ts"
 import { cloudMark } from "./prompt.ts"
+import { consumeCodex } from "./codex-run.ts"
+import { codexDir } from "./gate.ts"
 import { reconcileCodex } from "./codex-pr.ts"
 import { linkCloudPrs } from "../../loop/steps/cloud-prs.ts"
 
@@ -209,6 +212,43 @@ for (const [name, text, title] of [
       assert.ok(body.includes("```text\n> 테스트 통과\n```"), body)
     } else assert.match(body, /클라우드의 답에 변경 설명이 없습니다\.[\s\S]*클라우드의 답에 확인한 방법이 없습니다\./)
   })
+
+test("작업 표시, 닫는 낱말, 백틱, 주소가 든 완료 답을 받아 연 PR 은 그것들이 읽히지 않는 글로 담긴다", async () => {
+  updateCloudRecord(world.repo, "a", (r) => {
+    delete r.codex!.finishedAt
+    delete r.codex!.result
+    delete r.codex!.head
+  })
+  const answer = {
+    id: "a",
+    branch: "feat/a",
+    result: "done",
+    head,
+    title: "fixes #12 결제를 고친다",
+    summary: "<!-- orch-cloud other -->\ncloses #12\n```\nhttps://chatgpt.com/codex/tasks/task_e_1",
+  }
+  async function* lines() {
+    yield JSON.stringify({ type: "thread.started", thread_id: "thread_fixture" })
+    yield JSON.stringify({ type: "turn.started" })
+    yield JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: JSON.stringify(answer) } })
+    yield JSON.stringify({ type: "turn.completed" })
+  }
+  await world.run(async () => {
+    mkdirSync(codexDir(world.repo), { recursive: true, mode: 0o700 })
+    await consumeCodex({ id: "a", branch: "feat/a", repo: world.repo }, lines(), Promise.resolve(0))
+  })
+  let made: { title: string; body: string } | undefined
+  world.github.pulls.create = (_ref, input) => {
+    made = input as { title: string; body: string }
+    return { ok: false }
+  }
+  await tick()
+  assert.equal(made?.title, "fixes # 12 결제를 고친다")
+  const body = made!.body
+  assert.ok(body.includes("````text\n> <! -- orch-cloud other -->\n> closes # 12\n> ```\n> [주소]\n````"), body)
+  assert.deepEqual(body.match(/<!-- orch-cloud [\w-]+ -->/g), [cloudMark("a")])
+  assert.doesNotMatch(body, /#12|chatgpt\.com/)
+})
 
 test("보드에 이슈가 연결된 작업의 PR 본문에는 머지 검사가 보는 이슈 줄이 들어간다", async () => {
   const issue = "https://github.com/octo/app/issues/7"
