@@ -1,7 +1,7 @@
 // 클라우드 작업의 목록, 끝내기, 준비 명령을 가짜 환경에서 본다. claude 와 실제 git, orca 를 부르지 않는다.
 import assert from "node:assert/strict"
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
-import { basename, join } from "node:path"
+import { basename, dirname, join } from "node:path"
 import { afterEach, beforeEach, describe, test } from "node:test"
 import { main as orch } from "../../bin/orch.ts"
 import { accountList, CLOUD_ACCOUNT } from "../../tests/fixtures/cloud-accounts.ts"
@@ -10,9 +10,11 @@ import { freshReference, throughEntry } from "../../tests/helpers/entry-start.ts
 import { inProcess } from "../../tests/helpers/in-process.ts"
 import { both, env, gitCommand, gitRepo, launch, lines, spec, state, tmp, useLaunchWorld, withWorldGit } from "../../tests/helpers/launch-worker-world.ts"
 import { test as lockTest } from "../../tests/helpers/lock-test.ts"
+import { codexDir } from "../lib/cloud/gate.ts"
 import { cloudRefusal, cloudRecords, editCloudRecords, type CloudRecord } from "../lib/cloud/records.ts"
 import { cloudClone } from "../lib/cloud/start.ts"
 import { launchWaits } from "../lib/launch/launch-queue.ts"
+import { machineDir } from "../lib/machine/machine.ts"
 import { main } from "./cloud.ts"
 
 const URL = "https://claude.ai/code/session_TEST"
@@ -192,4 +194,14 @@ describe("ORCH_DIR 로 코디네이터 저장소(tmp)의 대기 목록을 쓰는
     assert.match(done.stderr, /거부: 클라우드에서만 시작하는 지시서\(cloud: only\)인데 작업의 대상 저장소.*`cloud` 줄을 지운다/)
     assert.deepEqual([macStarts(), lines("make "), waits()], [0, [], []])
   })
+})
+
+test("목록은 Codex 작업의 중단 이유를 한 줄로 보인다", async () => {
+  const { repo } = world
+  put(cloudRow("c", repo, { provider: "codex", base: "main", state: "running", codex: { slug: "octo/app", start: "a".repeat(40), result: "stopped", finishedAt: 2, hasDiagnostic: true } }))
+  const file = world.run(() => join(machineDir(), "cloud", "codex-result-reasons", basename(codexDir(repo)), "c.log"))
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
+  writeFileSync(file, "의존성을 설치하지 못했다\n", { mode: 0o600 })
+  const done = await call("list")
+  assert.match(done.stdout, /CLOUD c Codex running .* 이유: 의존성을 설치하지 못했다/)
 })

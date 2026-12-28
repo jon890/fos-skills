@@ -17,7 +17,7 @@ import { cloudFile, cloudRecords, foundPr, endCloud, movedHead, PR_GONE, updateC
 
 type Remote = string | null | undefined
 
-function remoteHead(repo: string, row: CloudRecord): Remote {
+export function remoteHead(repo: string, row: CloudRecord): Remote {
   if (repoIdentity(repo) !== row.codex?.slug) return undefined
   const ref = "refs/heads/" + row.branch
   const result = git(repo, ["ls-remote", "--exit-code", "--heads", "origin", ref])
@@ -25,6 +25,9 @@ function remoteHead(repo: string, row: CloudRecord): Remote {
   const [head, name] = result.stdout.trim().split("\t")
   return result.code === 0 && name === ref && /^[a-f0-9]{40}$/.test(head) ? head : undefined
 }
+
+// 답의 커밋이 원격 작업 브랜치의 마지막 커밋인지. 브랜치가 없으면 불일치다
+export const headRemoteOf = (head: string, remote: Remote) => (remote === undefined ? "미확인" : remote === head ? "일치" : "불일치")
 
 function changed(repo: string, row: CloudRecord, head: string) {
   const start = row.codex!.start
@@ -125,6 +128,7 @@ export function reconcileCodex(repo: string, id: string, now = Date.now(), deps 
         if (r.codex!.finishedAt !== c.finishedAt) return
         r.codex!.handoff = reason
         r.codex!.remote = remote === undefined ? "미확인" : remote === null ? "없음" : "있음"
+        if (r.codex!.head && r.codex!.result !== "done") r.codex!.headRemote = headRemoteOf(r.codex!.head, remote)
       })
     if (c.result !== "done") {
       const remote = deps.remoteHead(repo, row)

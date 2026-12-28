@@ -1,11 +1,11 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, utimesSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
 import { basename, join } from "node:path"
 import { codexDir, syncActive, mayHaveCodexJobs } from "./gate.ts"
 import assert from "node:assert/strict"
 import { test } from "../../../tests/helpers/lock-test.ts"
 import { cloudRow, cloudWorld } from "../../../tests/helpers/cloud-world.ts"
 import { machineDir } from "../machine/machine.ts"
-import { consumeCodex } from "./codex-run.ts"
+import { codexReason, consumeCodex } from "./codex-run.ts"
 import { cloudLine, cloudRecords, editCloudRecords, counted } from "./records.ts"
 
 for (const mode of ["완료", "연결 단절", "다른 작업", "두 턴", "답 누락", "결정", "중단", "비정상 종료", "늦은 완료"]) {
@@ -215,6 +215,54 @@ test("설명 칸이 문자열이 아니거나 너무 길면 싣지 않고 완료
     await consumeCodex({ id, branch, repo }, lines(), Promise.resolve(0))
     const [row] = cloudRecords(repo)
     assert.deepEqual([row.codex?.result, row.codex?.text], ["done", undefined])
+  } finally {
+    world.close()
+  }
+})
+
+for (const [scenario, result, given, kept] of [
+  ["결정 필요 답에 push 한 커밋이 있으면 남긴다", "decision", "b".repeat(40), "b".repeat(40)],
+  ["중단 답에 push 한 커밋이 있으면 남긴다", "stopped", "b".repeat(40), "b".repeat(40)],
+  ["head 가 없는 옛 꼴의 결정 필요 답도 읽는다", "decision", undefined, undefined],
+  ["커밋 해시가 아닌 head 는 버리고 중단 결과는 받는다", "stopped", "main", undefined],
+] as const) {
+  test("Codex의 " + scenario, async () => {
+    const world = cloudWorld()
+    try {
+      const { repo } = world
+      const id = "sample"
+      const branch = "feat/sample"
+      editCloudRecords(repo, (rows) => rows.push(cloudRow(id, repo, { branch, provider: "codex", base: "main", state: "running", codex: { slug: "octo/app", start: "a".repeat(40) } })))
+      mkdirSync(codexDir(repo), { recursive: true, mode: 0o700 })
+      async function* lines() {
+        yield JSON.stringify({ type: "thread.started", thread_id: "thread_fixture" })
+        yield JSON.stringify({ type: "turn.started" })
+        yield JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: JSON.stringify({ id, branch, result, head: given }) } })
+        yield JSON.stringify({ type: "turn.completed" })
+      }
+      await consumeCodex({ id, branch, repo }, lines(), Promise.resolve(0))
+      const [row] = cloudRecords(repo)
+      assert.deepEqual([row.codex?.result, row.codex?.head], [result, kept])
+    } finally {
+      world.close()
+    }
+  })
+}
+
+test("진단 파일의 이유는 한 줄 120자까지만 보이고, 파일이 지워졌으면 파일이 있었다는 표시만 보인다", () => {
+  const world = cloudWorld()
+  try {
+    const { repo } = world
+    const row = cloudRow("sample", repo, { provider: "codex", base: "main", codex: { slug: "octo/app", start: "a".repeat(40), result: "stopped", hasDiagnostic: true } })
+    const file = join(machineDir(), "cloud", "codex-result-reasons", basename(codexDir(repo)), "sample.log")
+    mkdirSync(join(file, ".."), { recursive: true, mode: 0o700 })
+    writeFileSync(file, "다음: " + "가".repeat(200) + "\n", { mode: 0o600 })
+    const reason = codexReason(repo, row)!
+    assert.equal(reason, "다음 - " + "가".repeat(115))
+    assert.ok(cloudLine(row, 0, reason).endsWith(` 이유: ${reason}`))
+    rmSync(file)
+    assert.equal(codexReason(repo, row), null)
+    assert.ok(cloudLine(row, 0, null).endsWith(" 맥에 진단 파일 있음"))
   } finally {
     world.close()
   }
