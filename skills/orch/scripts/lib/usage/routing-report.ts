@@ -7,7 +7,7 @@
 // 일의 크기 구간(size)은 수집이 정한다(lib/usage/routing-log.ts 머리 주석의 「일의 크기」). 옛 기록은 null 이다.
 // 첫 리뷰는 출처(first_review_source)마다 따로 센다. 척도가 달라 한 칸에 섞지 않는다. 출처가 없는 옛 기록은 UNKNOWN_SOURCE 다.
 import { canonicalModel, usedModel } from "../../core/model-names.ts"
-import { mixedRecord } from "../../core/routing-candidates.ts"
+import { mixedRecord, workerOf } from "../../core/routing-candidates.ts"
 import { NO_PRICE, NO_TOKENS, recordCost, recordTokens, type Missing, type Prices } from "../../core/task-cost.ts"
 import type { RoutingRecord, SizeBucket } from "./routing-log.schema.ts"
 
@@ -57,6 +57,8 @@ function mean(items: Array<number | null | undefined>): number | null {
 }
 
 function identity(dispatch: RoutingRecord["dispatches"][number], task_row: string | null, size: SizeBucket | null) {
+  // 클라우드 실행은 실제 모델을 못 확인하면 시작할 때 정한 조합으로 묶는다(순위의 workerOf 와 같다). 맥 실행은 확인한 조합만 쓴다
+  if (dispatch.place === "cloud") return { ...workerOf(dispatch), task_row, size }
   return {
     agent: dispatch.effective?.agent ?? null,
     model: canonicalModel(usedModel({ models: dispatch.models, effective: dispatch.effective })),

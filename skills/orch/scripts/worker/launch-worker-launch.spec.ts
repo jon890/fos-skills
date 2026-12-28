@@ -5,6 +5,7 @@ import assert from "node:assert/strict"
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { describe, test } from "node:test"
+import { codexWeekly } from "../../tests/fixtures/codex-cap.ts"
 import { fileURLToPath } from "node:url"
 import { linkBin } from "../../../../modules/testkit/fake-bin.ts"
 import { launchHistory as launchHistoryImpl, recordHistory as recordHistoryImpl } from "../lib/launch/launch-history.ts"
@@ -594,6 +595,17 @@ describe("선택 정책과 영구 이력", () => {
     assert.equal(r.code, 0, both(r))
     assert.equal(history()[1].retry_of, "ctx_old")
     assert.equal(history()[1].experiment, "continue-trial")
+  })
+
+  test("Codex 주간 상한에 이르렀으면 열린 Codex 터미널에 새 일을 잇지 않는다", async () => {
+    select()
+    recordHistory(worktree, prior())
+    codexWeekly(env)
+    state({ next_ids: ["ctx_1"], terminals: [{ handle: "term_old", worktreePath: worktree, agentIdentity: "codex" }], dispatches: { ctx_1: shown("input_accepted") } })
+    const r = await launch(["--worktree", worktree, "--", "--terminal", "term_old"], false)
+    assert.equal(r.code, 1, both(r))
+    assert.match(both(r), /설정 상한 70% 에 이르렀다.*term_old 에 일을 잇지 않는다/)
+    assert.deepEqual(lines("orca orchestration worker-start"), [])
   })
 
   test("terminal 이어 쓰기는 마지막 이력의 요청값을 물려받는다", async () => {

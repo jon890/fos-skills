@@ -156,7 +156,7 @@ describe("명령별 꼴을 둔 키의 오류는 한 줄이다", () => {
   }
 
   test("명령별 꼴만 거절하는 값은 그 꼴의 이유가 그대로 나온다", () => {
-    assert.deepEqual(problems({ queue: { up_to_date_when: "x" } }), [{ path: "queue.up_to_date_when", reason: "always, overlap 중 하나여야 한다", kind: "value" }])
+    assert.deepEqual(problems({ queue: { up_to_date_when: "x" } }), [{ path: "queue.up_to_date_when", reason: "always, overlap, risky 중 하나여야 한다", kind: "value" }])
   })
 })
 
@@ -170,6 +170,13 @@ describe("짝 규칙", () => {
       section: "queue",
       bad: { up_to_date_when: "overlap" },
       good: { up_to_date_when: "overlap", require_up_to_date: true },
+      path: "queue.up_to_date_when",
+    },
+    {
+      name: "queue risky 와 verification_carry_over",
+      section: "queue",
+      bad: { up_to_date_when: "risky", require_up_to_date: true, verification_carry_over: { enabled: false } },
+      good: { up_to_date_when: "risky", require_up_to_date: true, verification_carry_over: { enabled: true, reverify_paths: "src/auth" } },
       path: "queue.up_to_date_when",
     },
     {

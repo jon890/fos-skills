@@ -60,6 +60,8 @@ function fakeGit(world: World) {
     if (args.join(" ") === "remote") return result("origin\n")
     if (args[0] === "config") return result("", 1)
     if (args[0] === "merge-base") return result("mb\n")
+    // 충돌 없이 합쳐진 트리
+    if (args[0] === "merge-tree") return result(`${"e".repeat(40)}\n`)
     if (args[0] === "diff" && args.at(-1) === "origin/main") return result((world.baseFiles ?? []).map((file) => `${file}\n`).join(""))
     if (args[0] === "diff") {
       const n = Object.keys(world.prs).find((one) => head(Number(one)) === args.at(-1))
@@ -224,6 +226,10 @@ test("CI 를 통과했어도 기준 브랜치를 합쳐야 하는 PR 은 묶을 
   const behind = { behind: { [`main...${head(1)}`]: "3", [`main...${head(2)}`]: "3" } }
   const touched = await run(t, { prs, state: behind, queue: overlap, baseFiles: ["modules/m1/b.ts"] })
   assert.match(touched.stdout, /^BATCH-ALONE 1 .*\nBATCH-REJECT 2 CI 를 이미 통과했고/, touched.stderr)
+  // 위험한 PR 에만 최신화를 요구하는 저장소
+  const risky = { require_up_to_date: true, up_to_date_when: "risky", verification_carry_over: { enabled: true, reverify_paths: ["modules/m1/**"] } }
+  const guarded = await run(t, { prs, state: behind, queue: risky, baseFiles: ["modules/other/b.ts"] })
+  assert.match(guarded.stdout, /^BATCH-ALONE 1 .*\nBATCH-REJECT 2 CI 를 이미 통과했고/, guarded.stderr)
 })
 
 test("Draft 에서 건너뛴 체크는 CI 통과로 세지 않아 묶을 수 있다", async (t) => {

@@ -30,6 +30,7 @@
 //        갔는지 모르면(lib/pr/conflicts.ts 의 lostReason) `머지 알림이 갔는지 모른다(<까닭>)` 를 남기고 알린 worker 처럼 기다린다. 시간 초과, 4, Orca 가 받았지만 메시지 id 나 응답을 읽지 못한 5 다.
 //        글을 넣기 전에 시한이 끝난 124 는 보내지 못한 것이다. 한도 화면이나 선택 창이라 보내지 않은 6 은 예외로, 같은 --worker-done-timeout 안에서
 //        보낼 수 있을 때까지 다시 보낸다. 시간이 지나도 6 이면 `머지를 알리지 못했다` 를 남기고, 알린 worker 와 같은 기준으로 멈추되 `worker 멈춤` 줄에 알리지 못했다고 적는다. worker 목록을 읽지 못하면 알리지 않고 그 사실을 남긴다.
+//        Codex 주간 상한이라 거절한 6 은 다시 보내지도 기다리지도 않는다. 입력을 기다리는 worker 면 바로 멈춘다.
 //        출력 줄은 `notify: ` 로 시작한다
 //     3. worker 종료 대기 뒤 lib/usage/routing-log.ts로 PR 관측값을 기록한다. 기록 실패는 정리를 막지 않는다.
 //        GitHub 조회 한도에 걸리면 줄을 쓰지 않는다. 마무리가 끝난 뒤의 정리(같은 파일의 sweepRouting)가 적는다.
@@ -246,6 +247,7 @@ import { objectOr } from "../core/json.ts"
 import { emit, oneLine, short } from "../lib/output.ts"
 import type { Rule } from "../lib/output.ts"
 import { orchWord, scriptPath } from "../lib/commands.ts"
+import { capRefused } from "../lib/accounts/codex-cap.ts"
 import { sendToWorker } from "../worker/send-to-worker.ts"
 import { liveOrQueuedSpecs } from "../cleanup/steps/specs.ts"
 
@@ -667,10 +669,11 @@ async function tellMerged(args: Args, worktree: string, merge: string): Promise<
   const beforeNotice = await waitForExit(Date.now() + grace)
   if (beforeNotice !== null) return exited(beforeNotice)
   const body = mergeNotice(args.pr, merge)
-  const tell = () => sendToWorker(["--dispatch", dispatch, "--body", body, "--run", runId, "--no-reply"], { cwd: worktree, timeoutMs: SEND_TIMEOUT_MS })
+  const tell = () => sendToWorker(["--dispatch", dispatch, "--body", body, "--run", runId, "--no-reply"], { cwd: worktree, timeoutMs: SEND_TIMEOUT_MS, settled: true })
   let done = await tell()
   // 6 은 한도 화면이나 선택 창이라 보내지 않은 것이다. 상주 루프는 마무리가 돈 PR 을 보지 않으므로 여기서 시간 안에 다시 보낸다
-  while (done.code === 6 && Date.now() < deadline) {
+  // Codex 주간 상한은 기다려도 풀리지 않아 다시 보내지 않는다
+  while (done.code === 6 && !capRefused(done) && Date.now() < deadline) {
     const ended = await waitForExit(Math.min(deadline, Date.now() + grace))
     if (ended !== null) return exited(ended)
     done = await tell()
@@ -678,6 +681,7 @@ async function tellMerged(args: Args, worktree: string, merge: string): Promise<
   for (const line of (done.stdout + done.stderr).split("\n")) {
     if (line) log(`notify: ${line.replace(/\r$/, "")}`)
   }
+  const capped = capRefused(done)
   // 갔는지 모르면 갔을 수 있어 기다린다. 1 과 글을 넣기 전에 끝난 시한은 보내지 못한 것이다
   const lost = lostReason(done)
   if (lost === null && done.code !== 0 && done.code !== 6) {
@@ -685,20 +689,23 @@ async function tellMerged(args: Args, worktree: string, merge: string): Promise<
     return null
   }
   // 끝까지 보내지 못한 worker 도 아래에서 한 번 더 보고, 입력을 기다리면 멈춘다. 알린 worker 가 시간 안에 끝나지 않은 때와 같다
-  if (done.code === 6) log(`notify: ${dispatch} 가 한도 화면이나 선택 창에 있어 ${args.workerDoneTimeout}분 동안 머지를 알리지 못했다`)
+  if (capped) log(`notify: ${dispatch} 는 Codex 주간 상한이라 깨우지 않는다. 머지를 알리지 않고 정리한다`)
+  else if (done.code === 6) log(`notify: ${dispatch} 가 한도 화면이나 선택 창에 있어 ${args.workerDoneTimeout}분 동안 머지를 알리지 못했다`)
   else if (lost !== null) log(`notify: ${dispatch} 에 PR #${args.pr} 머지 알림이 갔는지 모른다(${lost}). ${args.workerDoneTimeout}분까지 끝나기를 기다린다`)
   else log(`notify: ${dispatch} 에 PR #${args.pr} 머지를 알렸다. ${args.workerDoneTimeout}분까지 끝나기를 기다린다`)
   // 시한 무렵에 창이 닫혀 이제야 전달됐으면 worker 가 읽고 끝낼 시간을 준다
-  const afterNotice = await waitForExit(done.code === 6 ? deadline : Math.max(deadline, Date.now() + grace))
+  const afterNotice = await waitForExit(capped ? Date.now() : done.code === 6 ? deadline : Math.max(deadline, Date.now() + grace))
   if (afterNotice !== null) return exited(afterNotice)
   // 머지된 PR 의 worker 가 알림 뒤에도 worker_done 없이 입력을 기다린다. 완료 보고가 코디네이터에 닿지 않은 것이라(PR #1094) 멈춰야 정리가 워크트리를 지운다
   if (args.workerDoneTimeout > 0 && stopIdle(dispatch)) {
     log(
-      done.code === 6
-        ? `notify: worker 멈춤: ${dispatch} 에 머지를 알리지 못한 채 ${args.workerDoneTimeout}분이 지났고, 입력을 기다리고 있어 멈췄다`
-        : lost !== null
-          ? `notify: worker 멈춤: ${dispatch} 에 머지 알림이 갔는지 모른 채 ${args.workerDoneTimeout}분이 지났고, 입력을 기다리고 있어 멈췄다`
-          : `notify: worker 멈춤: ${dispatch} 가 머지 알림 뒤 ${args.workerDoneTimeout}분 동안 worker_done 없이 입력을 기다려 멈췄다`,
+      capped
+        ? `notify: worker 멈춤: ${dispatch} 는 Codex 주간 상한이라 머지를 알리지 않았고, 입력을 기다리고 있어 멈췄다`
+        : done.code === 6
+          ? `notify: worker 멈춤: ${dispatch} 에 머지를 알리지 못한 채 ${args.workerDoneTimeout}분이 지났고, 입력을 기다리고 있어 멈췄다`
+          : lost !== null
+            ? `notify: worker 멈춤: ${dispatch} 에 머지 알림이 갔는지 모른 채 ${args.workerDoneTimeout}분이 지났고, 입력을 기다리고 있어 멈췄다`
+            : `notify: worker 멈춤: ${dispatch} 가 머지 알림 뒤 ${args.workerDoneTimeout}분 동안 worker_done 없이 입력을 기다려 멈췄다`,
     )
     const rows = workerRows(runId)
     const status = rows.ok ? String(rows.rows.find((r) => r.dispatchId === dispatch)?.dispatchStatus ?? "") : ""

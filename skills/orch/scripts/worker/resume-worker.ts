@@ -73,6 +73,7 @@ import { cancelTask, chooseCommands, findTwins, forwardSpec, revivedBy } from ".
 import type { NotForwarded } from "../lib/launch/session-twins.ts"
 import type { Twin } from "../lib/launch/session-twins.ts"
 import { carriedNumber, moveAssignee } from "../lib/verification/register.ts"
+import { codexCapBlock } from "../lib/accounts/codex-cap.ts"
 import { launchLimits } from "../lib/accounts/launch-limits.ts"
 import { recordAccountSwitch } from "../lib/usage/account-switches.ts"
 import { admitLaunch, REPLAY_FROM, REPLAY_ID, replayHandedOver, resumeRefusal, START_FENCED } from "../lib/launch/launch-queue.ts"
@@ -200,6 +201,12 @@ function judge(dispatchId: string, runFlag: string | undefined, repo: string): T
   const effort = (recorded?.agent ? recorded.effort : null) || text(effective.effort) || text(requested.effort) || null
   if (agent !== "claude" && agent !== "codex") throw targetFail(`에이전트 ${agent || "-"} 는 resume 대상이 아니다(claude, codex 만)`, RESTART_GUIDE)
   if (!model) throw targetFail("dispatch 의 launch 기록에 모델이 없다", RESTART_GUIDE)
+  const capped = agent === "codex" ? codexCapBlock() : null
+  if (capped)
+    throw targetFail(
+      `${capped}. Codex 세션을 이어 띄우지 않는다`,
+      `${orchWord()} worker relaunch --dispatch ${shQuote(dispatchId)} 로 다른 제공자에서 이어 간다. 상한이 풀린 뒤에는 같은 명령을 다시 부른다`,
+    )
   const worktreeId = text(worker.worktreeId) || text(options.resolvedWorktreeId)
   const raw = worktreeId.includes("::") ? worktreeId.slice(worktreeId.indexOf("::") + 2) : text(options.worktree).replace(/^path:/, "")
   if (!raw || !existsSync(raw)) throw targetFail(`dispatch 의 워크트리 ${raw || "-"} 가 없다`, adopt)

@@ -303,6 +303,8 @@ test("구현 단계 지시서는 문서가 그대로면 두 문서의 경로와 
   })
   assert.deepEqual([started, record()?.state, waiting()], [1, "running", []], launchWaits(world.repo)[0]?.cloudBlocked)
   for (const part of ["`docs/features/pay/spec.md`", "`docs/features/pay/design.md`", "`implementation 2/3`"]) assert.ok(prompt.includes(part), part)
+  // PR 이 끝날 때까지 지시서가 바뀔 수 있어 처리 기록에 쓸 값은 시작할 때 남긴다
+  assert.deepEqual([record().work?.task_row, record().work?.model, record().work?.input_size.todo_count !== null], ["small-fix", "claude-opus-5-6", true])
 })
 
 for (const [name, known, fresh] of [

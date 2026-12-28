@@ -22,8 +22,13 @@ export function readCodexOrcaLimits(rateLimits: unknown, id: string | null, now:
   return readWindows(rateLimits, id, now)
 }
 
+// 100% 까지 읽는 주간 창
+export function orcaWeekly(rateLimits: unknown, id: string | null, now: number): Window | null {
+  return readWindows(rateLimits, id, now, "weekly")?.windows.get(10080) ?? null
+}
+
 export function cloudWeekly(rateLimits: unknown, id: string | null, now: number): number | null {
-  return readWindows(rateLimits, id, now, "weekly")?.windows.get(10080)?.used ?? null
+  return orcaWeekly(rateLimits, id, now)?.used ?? null
 }
 
 export function cloudSessionExhausted(rateLimits: unknown, id: string | null, now: number): boolean {

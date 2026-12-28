@@ -150,7 +150,7 @@ function pending(): Json[] {
   return [{ __typename: "CheckRun", name: "test", status: "IN_PROGRESS", conclusion: null }]
 }
 
-function prs(...rows: { number: number; name: string; head: string; rollup?: Json[]; draft?: boolean; body?: string }[]): void {
+function prs(...rows: { number: number; name: string; head: string; rollup?: Json[]; draft?: boolean; body?: string; labels?: Json[] }[]): void {
   const list = rows.map((row) => ({
     number: row.number,
     title: `PR ${row.number}`,
@@ -163,6 +163,7 @@ function prs(...rows: { number: number; name: string; head: string; rollup?: Jso
     url: `https://github.com/o/r/pull/${row.number}`,
     baseRefName: "main",
     statusCheckRollup: row.rollup ?? passed(),
+    ...(row.labels ? { labels: row.labels } : {}),
   }))
   // 브랜치 갱신은 PR 사실의 HEAD 를 expected_head_sha 와 대조한다
   writeMemorySpec(env.GITHUB_MEMORY!, { state: { user: "me", prs: prsState(list) }, lists: [{ query: {}, rows: list }] })
@@ -276,6 +277,30 @@ describe("update-branch", () => {
     config({}, { up_to_date_when: "always" })
     await once()
     assert.deepEqual(updates(), [[7, web.head]])
+  })
+
+  test("up_to_date_when risky 에서는 위험한 경로나 라벨의 PR 과 라벨을 읽지 못한 PR 만 최신화한다", async () => {
+    const carry = { enabled: true, reverify_paths: ["modules/api/**"], reverify_labels: ["security"] }
+    config({ refresh_slots: 5 }, { up_to_date_when: "risky", shared_paths: undefined, verification_carry_over: carry })
+    const api = branch("feat-7", { "modules/api/A.java": "api\n" })
+    const web = branch("feat-8", { "modules/web/W.java": "web8\n" })
+    const marked = branch("feat-9", { "modules/web/W.java": "web9\n" })
+    const unread = branch("feat-10", { "modules/web/W.java": "web10\n" })
+    advanceMain({ "contracts/a.yaml": "b\n" })
+    prs(
+      { number: 7, name: "feat-7", head: api.head, labels: [] },
+      { number: 8, name: "feat-8", head: web.head, labels: [] },
+      { number: 9, name: "feat-9", head: marked.head, labels: [{ name: "Security" }] },
+      { number: 10, name: "feat-10", head: unread.head },
+    )
+    const output = await once()
+    assert.deepEqual(
+      updates().map(([number]) => number),
+      [7, 9, 10],
+      output,
+    )
+    assert.match(output, /^REFRESH #7 .*위험한 경로를 바꿨다: modules\/api\/A\.java$/m)
+    assert.doesNotMatch(output, /REFRESH(-WAIT)? #8/)
   })
 
   test("Ready PR 은 본문에 옛 머지 보류 줄이 있어도 최신화한다", async () => {

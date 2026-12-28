@@ -40,10 +40,11 @@ import { verifySpec, workSpec } from "../../tests/fixtures/verification-specs.ts
 import { verificationState } from "../core/verification.ts"
 import type { VerificationEvent } from "../core/verifications.schema.ts"
 import { lostReason } from "../lib/pr/conflicts.ts"
-import { cliMain, sendToWorker, withInherit } from "./send-to-worker.ts"
+import { cliMain, sendToWorker, takeCapRefusals, withInherit } from "./send-to-worker.ts"
 import type { SentResult } from "./send-to-worker.ts"
 import { splitNext } from "../lib/help/next.ts"
 import { readOrcaArgs } from "../../tests/fixtures/orca-args.ts"
+import { codexWeekly } from "../../tests/fixtures/codex-cap.ts"
 // 다시 띄우라는 안내 줄이 가리키는 명령. 실행 규칙의 꼴이다
 const LAUNCH_HINT = `node --disable-warning=ExperimentalWarning ${fileURLToPath(new URL("./launch-worker.ts", import.meta.url))}`
 
@@ -3864,5 +3865,82 @@ describe("진입점", () => {
       ["worker/launch-worker.ts"],
     )
     assert.deepEqual(r.started[0].args, ["--spec", join(tmp, "next.md"), "--repo", tmp, "--run", "run_x"])
+  })
+})
+
+describe("Codex 주간 상한에 이른 컴퓨터의 Codex worker", () => {
+  const delivered = () => received.filter((args) => args[0] === "orchestration" && ["send", "reply"].includes(args[1]))
+
+  // 상한은 이 컴퓨터에서 도는 worker 만 본다. 그래서 워크트리를 실제 폴더로 둔다
+  function capped(status: string, agent = "codex", weekly: Parameters<typeof codexWeekly>[1] = {}): void {
+    env.ORCH_MACHINE_CONFIG = join(tmp, "machine.json")
+    codexWeekly(env, weekly)
+    const wt = join(tmp, "wt")
+    mkdirSync(wt, { recursive: true })
+    const dispatches = worker(status)
+    dispatches.ctx_1.worker.worktreeId = `repo::${wt}`
+    dispatches.ctx_1.worker.startOptions = { launch: { effective: { agent, model: "m", effort: "medium" } } }
+    state({ dispatches, terminals: [], inbox: [message("m_q", "dispatch:ctx_1", "question", 5)], receipt: { message: { id: "msg_sent" } } })
+  }
+
+  for (const [label, args] of [
+    ["새 지시", ["--body", "고쳐 줘", "--no-reply"]],
+    ["질문의 답", ["--body", "그렇게 한다", "--reply-to", "m_q"]],
+    ["결정 수락 답", ["--body", DECISION_ACK, "--reply-to", "m_q"]],
+  ] as [string, string[]][])
+    test(`도는 worker 에게 ${label}을 보내지 않고 닫기와 relaunch 를 안내한다`, async () => {
+      capped("running")
+      const r = await send(...args)
+      assert.equal(r.code, 6, both(r))
+      assert.match(r.stdout, /Codex 주간 사용량 88% 가 설정 상한 70% 에 이르렀다/)
+      assert.match(r.stdout, /worker-release --dispatch ctx_1/)
+      assert.match(r.stdout, /orch worker relaunch --dispatch ctx_1 --working-ack/)
+      assert.deepEqual(delivered(), [])
+    })
+
+  test("일을 끝내고 기다리는 worker 에게 답장을 보내지 않고 다른 제공자로 이어 가는 명령을 안내한다", async () => {
+    capped("completed")
+    const r = await send("--body", "고쳐 줘", "--reply-to", "m_q")
+    assert.equal(r.code, 3, both(r))
+    assert.match(r.stdout, /worker-release --dispatch ctx_1.*orch worker send --dispatch ctx_1 --spec/)
+    assert.deepEqual(delivered(), [])
+  })
+
+  for (const open of [true, false])
+    test(`끝난 worker 에 후속 지시서를 보내면 그 세션을 깨우지 않고 새로 띄운다(터미널 ${open ? "열림" : "닫힘"})`, async () => {
+      capped("completed")
+      if (open) state({ ...readState(), terminals: [{ handle: "term_w" }] })
+      const r = await send("--spec", join(tmp, "next.md"), "--body", "고쳐 줘", "--reply-to", "m_q")
+      assert.equal(r.code, 0, both(r))
+      assert.deepEqual(delivered(), [])
+      assert.equal(lines("orca terminal close").length, open ? 1 : 0, "남은 터미널이 새 띄우기를 막지 않게 닫는다")
+      const launched = lines("launch ")
+      assert.equal(launched.length, 1)
+      assert.doesNotMatch(launched[0], /--terminal/)
+    })
+
+  for (const [label, agent, weekly] of [
+    ["Claude worker 에게는", "claude", {}],
+    ["상한을 정하지 않은 컴퓨터에서는", "codex", { cap: null }],
+    ["사용량이 상한보다 낮으면", "codex", { used: 69 }],
+    ["초기화 시각이 지난 값이면", "codex", { now: Date.now(), state: { reading: { account: "system-default", used: 95, resets_at: Date.now() - 1000, at: Date.now() } } }],
+    ["사용량을 읽지 못했으면", "codex", { state: { reading: null, error: "읽지 못했다" } }],
+  ] as [string, string, Parameters<typeof codexWeekly>[1]][])
+    test(`${label} 그대로 보낸다`, async () => {
+      capped("running", agent, weekly)
+      const r = await send("--body", "고쳐 줘", "--no-reply")
+      assert.equal(r.code, 0, both(r))
+      assert.equal(delivered().length, 1)
+    })
+
+  test("루프가 보내다 거절된 것은 다른 제공자로 바꿀 목록에 남고, 머지됨 같은 알림은 남지 않는다", async () => {
+    capped("running")
+    takeCapRefusals()
+    const call = (settled: boolean) =>
+      inProcess(() => faked(async () => (await sendToWorker(["--dispatch", "ctx_1", "--body", "고쳐 줘", "--no-reply"], { timeoutMs: 60_000, settled })).code), { env, runner, cwd: tmp })
+    assert.equal((await call(true)).code, 6)
+    assert.deepEqual(takeCapRefusals(), [])
+    assert.equal((await call(false)).code, 6)
+    assert.deepEqual(takeCapRefusals(), ["ctx_1"])
   })
 })

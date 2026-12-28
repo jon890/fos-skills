@@ -80,6 +80,7 @@
 | `store/merge/gate-activity/<pid>.json` | 머지 전 검사(`orch queue gate --wait`)가 지금 CI 나 리뷰를 기다리는 터미널을 적어 보드가 그 worker 를 작업 중이 아니라 대기로 보이게 한다. | [`gate-activity.schema.ts`](../skills/orch/scripts/lib/queue/gate-activity.schema.ts) |
 | `store/merge/gate-waits/<키>.json` | 머지 전 검사(`orch queue gate --wait`)가 한 번의 대기 한도에서 멈췄을 때 그때까지 기다린 시간을 적어, 다시 부른 검사가 같은 HEAD 의 대기를 이어 가게 한다. | [`gate-waits.schema.ts`](../skills/orch/scripts/queue/steps/gate-waits.schema.ts) |
 | `store/merge/hook-update-limit.json` | before-merge 핸들러의 base 합치기 요청이 한도를 넘어 머지 큐가 보류한 PR 을 적어, 상주 루프가 같은 HEAD 를 다시 걸거나 최신화하지 않게 한다. | [`hook-update-limit.schema.ts`](../skills/orch/scripts/lib/queue/hook-update-limit.schema.ts) |
+| `store/merge/landed-commits.json` | 기준 브랜치의 커밋을 넣은 PR 과 그 PR 의 커밋을 만든 GitHub 계정을 적어, 같은 커밋을 GitHub 에 다시 묻지 않게 한다. | [`landed-commits.schema.ts`](../skills/orch/scripts/lib/verification/landed-commits.schema.ts) |
 | `store/merge/merged-at/<PR>` | 머지 뒤 마무리가 그 PR 의 머지를 처음 확인한 시각이다. | [`merged-at.schema.ts`](../skills/orch/scripts/lib/queue/merged-at.schema.ts) |
 | `store/merge/merged-prs.json` | 로컬 브랜치마다 머지가 확인된 PR 을 적어 끝 커밋이 그대로인 브랜치를 GitHub 에 다시 조회하지 않게 한다. | [`merged-prs.schema.ts`](../skills/orch/scripts/lib/pr/merged-prs.schema.ts) |
 | `store/merge/migration-reservations.json` | 브랜치마다 예약한 마이그레이션 번호를 적어 두 worker 가 같은 번호로 파일을 만들지 않게 한다. | [`migration-reservations.schema.ts`](../skills/orch/scripts/lib/pr/migration-reservations.schema.ts) |
@@ -178,7 +179,7 @@
 | `store/records/remote-runs.jsonl` | 무거운 검사를 원격 호스트로 보낸 시도를 한 줄씩 덧붙인다. | [`remote-runs.schema.ts`](../skills/orch/scripts/slot/remote-runs.schema.ts) |
 | `store/records/routing-closed.json` | 처리 기록 훑기가 실행과 브랜치마다 읽은 닫힌 PR 목록을 기억한다. | [`routing-closed.schema.ts`](../skills/orch/scripts/lib/usage/routing-closed.schema.ts) |
 | `store/records/routing-corrections.json` | 한 번 읽은 후속 PR 의 수정이나 되돌림 커밋 글을 PR 번호마다 적어 다시 읽지 않게 한다. | [`routing-corrections.schema.ts`](../skills/orch/scripts/lib/usage/routing-corrections.schema.ts) |
-| `store/records/routing-log.jsonl` | worker 가 만든 PR 이 머지되거나 닫힐 때 실행, 리뷰, 토큰, 대기 시간의 실측을 한 줄씩 적는다. | [`routing-log.schema.ts`](../skills/orch/scripts/lib/usage/routing-log.schema.ts) |
+| `store/records/routing-log.jsonl` | worker 와 클라우드 세션이 만든 PR 이 머지되거나 닫힐 때 실행, 리뷰, 토큰, 대기 시간의 실측을 한 줄씩 적는다. | [`routing-log.schema.ts`](../skills/orch/scripts/lib/usage/routing-log.schema.ts) |
 | `store/records/step-launches.jsonl` | 자동 진행(`[auto]`) 단계로 띄운 worker 를 한 줄씩 덧붙여 같은 단계를 한 번만 띄우게 한다. | [`step-launches.schema.ts`](../skills/orch/scripts/lib/advance/step-launches.schema.ts) |
 | `store/records/test-times-skipped.json` | 끊긴 실행이라 테스트 시간을 기록하지 않고 건너뛴 CI 실행을 적어 다시 내려받지 않게 한다. | [`test-times-skipped.schema.ts`](../skills/orch/scripts/lib/records/test-times-skipped.schema.ts) |
 | `store/records/test-times.jsonl` | CI 와 로컬의 전체 테스트 실행 한 번에 걸린 시간을 한 줄씩 적는다. | [`test-times.schema.ts`](../skills/orch/scripts/core/test-times.schema.ts) |
@@ -198,7 +199,7 @@
 | 경로 | 담는 것 | 형식 |
 | --- | --- | --- |
 | `~/.cache/orch/board-auto-notified.json` | 보드 항목에 자동으로 반영한 일을 알린 기록을 적어 같은 반영을 한 번만 알리게 한다. | [`board-auto-notified.schema.ts`](../skills/orch/scripts/lib/board/board-auto-notified.schema.ts) |
-| `~/.cache/orch/board-refresh/<보드 해시>/<저장소 해시>/state.json` | 저장 보드별 마지막 조회와 남은 페이지, 후보별 전달 결과를 기록한다. | [`refresh-state.schema.ts`](../skills/orch/scripts/lib/board/refresh-state.schema.ts) |
+| `~/.cache/orch/board-refresh/<보드 해시>/<저장소 해시>/state.json` | 저장 보드별 마지막 조회와 남은 페이지, 외부 업무 상태, 후보별 전달 결과를 기록한다. | [`refresh-state.schema.ts`](../skills/orch/scripts/lib/board/refresh-state.schema.ts) |
 | `~/.cache/orch/capacity/last.json` | 3초 안에 다시 부른 쪽이 재지 않고 쓰는 직전 맥 상태 판단이다. | [`capacity-last.schema.ts`](../skills/orch/scripts/lib/machine/capacity-last.schema.ts) |
 | `~/.cache/orch/capacity/lock` | 맥 상태 판단의 파일을 한 프로세스만 고치게 하는 잠금이다. | [`capacity-lock.schema.ts`](../skills/orch/scripts/lib/machine/capacity-lock.schema.ts) |
 | `~/.cache/orch/capacity/log-pruned` | 맥 상태 판단 기록 `log.jsonl` 을 마지막으로 정리한 시각이다. | [`capacity-log-pruned.schema.ts`](../skills/orch/scripts/lib/machine/capacity-log-pruned.schema.ts) |
@@ -213,6 +214,7 @@
 | `~/.cache/orch/cloud/launch.lock` | 이 맥의 모든 저장소가 클라우드 동시 수를 세고 자리를 잡는 일을 한 번에 하나씩 하게 하는 잠금이다. | [`cloud-launch-lock.schema.ts`](../skills/orch/scripts/lib/cloud/cloud-launch-lock.schema.ts) |
 | `~/.cache/orch/cloud/limits.json` | 클라우드용 계정의 사용 한도를 마지막으로 읽은 값이라, Orca 가 그 계정의 값을 잊었을 때 대신 쓴다. | [`cloud-limits.schema.ts`](../skills/orch/scripts/lib/cloud/cloud-limits.schema.ts) |
 | `~/.cache/orch/cloud/repos/<소유자>__<저장소>/` | 클라우드 세션을 시작하고 도는 세션에 글을 보낼 때 claude 를 부르는 저장소 복사본이다. | [`cloud-repos.schema.ts`](../skills/orch/scripts/lib/cloud/cloud-repos.schema.ts) |
+| `~/.cache/orch/codex-cap.json` | 마지막으로 읽은 Codex 주간 사용량과, 설정 상한(`limits.codex_weekly`)을 두고 보낸 알림을 적어 이 컴퓨터의 루프와 명령이 함께 쓴다. | [`codex-cap.schema.ts`](../skills/orch/scripts/lib/accounts/codex-cap.schema.ts) |
 | `~/.cache/orch/codex-latest.json` | `orch doctor` 가 GitHub 에서 읽은 Codex CLI 최신 버전을 적어 스킬을 열 때마다 네트워크를 부르지 않게 한다. | [`codex-latest.schema.ts`](../skills/orch/scripts/doctor/codex-latest.schema.ts) |
 | `~/.cache/orch/disk-notice.json` | 디스크 여유가 기준 아래라고 마지막으로 알린 시각을 적어 24시간 안에 다시 알리지 않게 한다. | [`disk-notice.schema.ts`](../skills/orch/scripts/loop/steps/disk-notice.schema.ts) |
 | `~/.cache/orch/distribute/ledger.json` | 이 맥이 다른 인스턴스로 넘겨 두고 끝나지 않은 기능을 적어 인스턴스마다의 상한을 모든 저장소가 함께 센다. | [`handoff-ledger.schema.ts`](../skills/orch/scripts/lib/distribution/handoff-ledger.schema.ts) |
@@ -225,7 +227,7 @@
 | `~/.cache/orch/heavy-slot/allowance.state` | 맥 공용 무거운 검사 대기열이 지금 동시에 돌려도 된다고 보는 무게 합과 마지막으로 늘린 시각이다. | [`slot-allowance.schema.ts`](../skills/orch/scripts/slot/slot-allowance.schema.ts) |
 | `~/.cache/orch/heavy-slot/queue.lock` | 맥 공용 무거운 검사 대기열의 등록, 자리 잡기, 반납을 한 번에 하나씩 하게 하는 잠금이다. | [`slot-lock.schema.ts`](../skills/orch/scripts/slot/slot-lock.schema.ts) |
 | `~/.cache/orch/limit-cleared.json` | `orch worker limit-clear <제공자>` 를 부른 마지막 시각이라, 풀리는 시각을 모르는 Codex 크레딧 소진 가운데 이 시각까지의 기록을 새 띄우기가 풀린 것으로 본다. | [`limit-cleared.schema.ts`](../skills/orch/scripts/lib/worker/limit-cleared.schema.ts) |
-| `~/.cache/orch/main-stuck.json` | 메인 세션이 허락 화면이나 질문 화면에서 멈췄다고 알린 곳을 적어 같은 멈춤을 다시 알리지 않게 한다. | [`main-stuck.schema.ts`](../skills/orch/scripts/loop/steps/main-stuck.schema.ts) |
+| `~/.cache/orch/main-window.json` | 메인 세션이 허락 화면이나 질문 화면에서 멈췄다고 알린 곳을 적어 같은 멈춤을 다시 알리지 않게 한다. | [`main-stuck.schema.ts`](../skills/orch/scripts/loop/steps/main-stuck.schema.ts) |
 | `~/.cache/orch/model-watch.json` | 루프가 하루 한 번 읽은 Codex 모델 목록과 새 모델, 모델 표의 낡은 행을 저장소마다 어디까지 알렸는지 적는다. | [`model-watch.schema.ts`](../skills/orch/scripts/loop/model-watch.schema.ts) |
 | `~/.cache/orch/orca-rejected-flags.json` | Orca 가 모른다고 거절한 orch 의 호출을 명령과 옵션마다 한 줄씩 적어 `orch doctor` 가 알리게 한다. | [`orca-rejected-flags.schema.ts`](../skills/orch/scripts/lib/orca-rejected-flags.schema.ts) |
 | `~/.cache/orch/orphan-repos.json` | 루프가 꺼진 다른 저장소의 주인 없는 것을 대신 볼 때 저장소마다 마지막으로 본 시각을 적어 오래 못 본 순서로 보게 한다. | [`orphan-repos.schema.ts`](../skills/orch/scripts/lib/cleanup/orphan-repos.schema.ts) |
@@ -265,6 +267,7 @@
 | `knowledge/<적은 날>-<해시>.md` | 맥락 문서에 넣을 지식 후보 하나를 주제, 상태, 출처가 붙은 사실과 함께 적는다. | [`knowledge.schema.ts`](../skills/orch/scripts/core/knowledge.schema.ts) |
 | `night-log/<YYYY-MM-DD>.md` | 사용자가 없는 밤에 대신 정한 결정, 처리한 알림과 막힘, 아침에 물을 것을 날짜마다 적는다. | [`night-record.schema.ts`](../skills/orch/scripts/lib/records/night-record.schema.ts) |
 | `peer-boundary.json` | orch 루트에 두는, 두 맥 협업과 분배에서 이 저장소가 등록한 상대 목록이다. | [`repo-peers.schema.ts`](../skills/orch/scripts/lib/distribution/repo-peers.schema.ts) |
+| `previews/night-log-<YYYY-MM-DD>/summary-<해시 12자>.json` | 밤사이 보고서에 담은 기록과 그 시간에 머지한 PR 번호를 적어, 기록을 옮긴 뒤에도 보고서를 다시 그린다. | [`night-brief.schema.ts`](../skills/orch/scripts/lib/records/night-brief.schema.ts) |
 | `queue/launch-wait.json#waitBoard` | 대기 목록의 항목이 보드에 올린 작업과 바꾼 칸을 적어, 시작하지 않고 끝나면 그 일만 되돌리게 한다. | [`wait-board.schema.ts`](../skills/orch/scripts/lib/cloud/wait-board.schema.ts) |
 | `queue/open-pr-starts.json` | 열린 PR 상한에서 자리를 받았지만 아직 띄운 기록을 남기지 않은 새 작업을 적는다. | [`open-pr-starts.schema.ts`](../skills/orch/scripts/lib/launch/open-pr-starts.schema.ts) |
 | `state` | 상태 파일을 옮긴 저장소의 표지로, 옛 버전이 같은 자리에 폴더를 다시 만들지 못하게 막는다. | [`state-marker.schema.ts`](../skills/orch/scripts/lib/state-marker.schema.ts) |

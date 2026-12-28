@@ -48,6 +48,19 @@ export function due(state: State, now: number) {
   return state.auto === undefined || now - state.auto >= HOUR
 }
 
+// 사용자에게 물을 수 있는 후보와 뺄 후보를 나눈다. 근거를 모두 한 시간 안에 확인한 후보만 묻는다
+export function questions(state: State, now: number) {
+  const results = { ...state.results, ...state.tasks }
+  const current = (at?: number) => now - (at ?? 0) < HOUR
+  const known = (key: string) => ["ok", "unsupported"].includes(results[key]?.status) && current(results[key].at)
+  const askable = (c: Finding) => current(c.at) && (c.keys ?? [c.key]).every(known)
+  return {
+    ask: state.candidates.filter(askable),
+    held: state.candidates.filter((c) => !askable(c)),
+    missed: Object.entries(results).filter(([, r]) => r.status === "failed" || r.status === "deferred"),
+  }
+}
+
 // 보드의 표시 글이나 원격 본문에서 수신 주소를 가져오지 않는다. 마지막 인계와 현재 등록이 모두 맞아야 한다.
 export function recipient(repo: string, key: string): Peer | undefined {
   const latest = readRecords(repo)
@@ -71,8 +84,17 @@ export function settled(state: State, c: Finding, run: string | null) {
   return !!sent && sent.status !== "failed"
 }
 
-export function publish(state: State, candidates: Finding[], run: string | null, save: () => void, send = deliverNotice, peers = new Map<string, Peer>()) {
-  state.candidates = candidates
+// 이번에 다 읽지 못한 대상에 근거를 둔 이전 후보다. 연결이 남아 있는데 판정을 다시 하지 못했으므로 지우지 않는다
+export function unread(old: Finding[], next: Finding[], linked: (key: string) => boolean, trusted: (key: string) => boolean) {
+  return old.filter((c) => {
+    const keys = c.keys ?? [c.key]
+    return !next.some((n) => n.key === c.key && n.revision === c.revision) && keys.every(linked) && !keys.every(trusted)
+  })
+}
+
+// kept 는 근거를 다시 읽지 못해 남긴 후보다. 목록에만 두고 새로 알리지 않는다
+export function publish(state: State, candidates: Finding[], run: string | null, save: () => void, send = deliverNotice, peers = new Map<string, Peer>(), kept: Finding[] = []) {
+  state.candidates = [...candidates, ...kept]
   const groups = new Map<string, Finding[]>()
   for (const c of candidates) {
     const to = receiver(c, run)

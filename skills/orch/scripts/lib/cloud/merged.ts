@@ -14,8 +14,8 @@ import { join } from "node:path"
 import { defaultBase, git } from "../git.ts"
 import { stateFile } from "../state-layout.ts"
 
-// at 은 머지한 시각(ms, 초 단위)이다
-export type Merged = { number: number; at: number }
+// at 은 머지한 시각(ms, 초 단위)이다. marked 는 마무리가 남긴 표시에서 읽은 것이고, 이때 at 은 머지를 확인한 시각이라 머지보다 며칠 늦을 수 있다
+export type Merged = { number: number; at: number; marked?: true }
 // unnumbered 는 기준 브랜치의 커밋 가운데 제목에 PR 번호가 없는 것의 시각이다. 기준 브랜치를 읽지 못했으면 null 이다.
 // fetched 가 false 면 청한 fetch 가 실패해 받아 둔 ref 가 옛것일 수 있다. fresh 는 이번에 청한 fetch 가 성공했다는 뜻이다
 // unnumberedOn 은 기준 브랜치마다의 unnumbered 다. 기본 브랜치도 든다
@@ -55,7 +55,7 @@ function fromFinish(repo: string): Merged[] {
     if (!existsSync(dir)) return []
     return readdirSync(dir)
       .filter((name) => /^[1-9]\d*$/.test(name))
-      .map((name) => ({ number: Number(name), at: seconds(Date.parse(readFileSync(join(dir, name), "utf8").trim())) }))
+      .map((name) => ({ number: Number(name), at: seconds(Date.parse(readFileSync(join(dir, name), "utf8").trim())), marked: true }))
   })
 }
 

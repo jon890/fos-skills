@@ -19,12 +19,14 @@ export const BOARD_GUIDE = `누가 고치나(보드가 없는 저장소는 건�
   저장소의 릴리스 절차: release. worker 는 보드를 고치지 않는다.
 새 일
   바로 맡기면 띄우기가 지시서의 board 칸대로 항목을 만들거나 붙인다. 나중에 할 일만 set --title 로 만들고 add-step 으로 단계를 적어 wait 로 둔다. worker 를 띄우면 doing 이 된다.
+결정 필요
+  답을 받을 때마다 바로 answer 로 비운다.
 단계에 적는 것
   사용자가 볼 마일스톤만 적는다. 구현 세부, PR 과 CI 상태, 확인 기록은 적지 않는다. 표시를 고르는 법은 step --help.
 기능 루프 항목
   기능 하나의 진행을 담는다. 단계는 \`N. 기능 <단계>\` 이고 뒤에는 \`: 설명\` 이나 \`(설명)\` 만 붙인다. 머지되면 루프가 그 줄을 끝내고 다음 단계를 [auto] 로 더한다. 설계에 "PR 나눔" 표가 있으면 구현부터는 pr-row 로 고친다.
 이 명령에 없는 칸
-  \`node <플러그인 폴더>/extensions/work-board/bin/board.ts\` 의 set, 번호 없는 줄은 mark(완료)와 detail-edit(글). finish.board 로 옮긴 보드면 --file 을 준다. 검사하지 않는 set 의 --detail 과 --next 로 줄 규칙을 피하지 않는다.
+  \`node <플러그인 폴더>/extensions/work-board/bin/board.ts\` 의 set 과 detail-edit(번호 없는 줄의 글). 그 줄은 mark 로 끝낸다. finish.board 로 옮긴 보드면 --file 을 준다. 검사하지 않는 set 의 --detail 과 --next 로 줄 규칙을 피하지 않는다.
 `
 
 export const SET: HelpDoc = {
@@ -66,7 +68,8 @@ export const ADD_STEP: HelpDoc = {
 
 export const SHOW: HelpDoc = {
   command: "orch board show",
-  purpose: "항목의 상태, 진행률, 미완료 단계, 풀리지 않은 머지 기록을 낸다. --full 은 끝난 단계(✓)와 참고 줄도 낸다.",
+  purpose:
+    "항목의 상태, 진행률, 미완료 단계, 풀리지 않은 머지 기록을 낸다. --full 은 끝난 단계(✓)와 참고 줄도 낸다. 단계 번호가 없는 줄은 앞에 L3 처럼 줄 번호를 붙이고, answer 와 mark 가 그 번호를 받는다. decide 항목은 --full 없이도 번호 없는 미완료 줄을 낸다.",
   args: "<항목> [--json] [옵션]",
   options: [["--json", "저장된 칸과 계산된 progress, lines, unmatched 를 JSON 으로"], REPO, BOARD, FULL, NOT_MAIN],
   exit: EXIT,
@@ -104,6 +107,24 @@ export const WORKER_DISMISS: HelpDoc = {
   args: "<항목> <워크트리 또는 dispatch> [옵션]",
   options: COMMON,
   exit: EXIT,
+}
+
+export const MARK: HelpDoc = {
+  command: "orch board mark",
+  purpose:
+    "답을 받지 않고 줄을 끝낸다. 주로 번호 없는 줄에 쓴다. 줄은 answer 와 같이 `orch board show <항목> --full` 에 보이는 번호다. 단계는 2, 번호 없는 줄은 L3 이다. 사용자의 답을 받은 줄은 answer 로 끝낸다. decide 항목의 줄이 모두 끝나면 done 이 된다.",
+  args: "<항목> <줄> [--undo] [옵션]",
+  options: [["--undo", "끝낸 줄을 되돌린다. 항목 상태는 그대로다"], ...COMMON],
+  exit: EXIT,
+}
+
+export const ANSWER: HelpDoc = {
+  command: "orch board answer",
+  purpose:
+    "결정 필요 항목에 받은 사용자의 답을 오늘의 밤사이 기록에 남기고 그 줄을 끝낸다. 아침에 물을 것(night-decide-)의 줄이 모두 끝나면 항목을 지운다. 다른 항목은 줄만 끝내고 남긴다. 줄은 `orch board show` 에 보이는 번호다. 단계는 2, 번호 없는 줄은 L3 이다. 줄을 주지 않으면 아침에 물을 것은 끝나지 않은 줄 모두에 답한다. 다른 항목은 끝나지 않은 줄이나 [ask] 줄이 하나뿐일 때만 그 줄에 답하고, 아니면 고를 줄을 내며 거절한다. 같은 답이면 항목을 여럿 적는다. 기록하지 못하면 보드를 바꾸지 않는다. 끊겼으면 같은 명령을 다시 부른다. worker 질문의 답은 orch worker send 로 보낸다.",
+  args: '<항목> [<줄>...] [<항목> [<줄>...]]... --text "<사용자의 답>" [옵션]',
+  options: [["--text", "사용자의 답. 줄바꿈은 한 칸으로 바꾼다"], ["--repo", "대상 저장소"], BOARD, NOT_MAIN],
+  exit: "0 모두 반영했거나 이미 같은 답을 반영했다, 1 거절이나 저장 실패(남은 항목은 BOARD-ANSWER-LEFT), 2 사용법이나 설정 오류",
 }
 
 export const PR_ROW: HelpDoc = {
@@ -361,6 +382,8 @@ export const BOARD_HELP: Record<string, HelpDoc> = {
   "board del": DEL,
   "board clear-done": CLEAR_DONE,
   "board undo": UNDO,
+  "board mark": MARK,
+  "board answer": ANSWER,
   "board worker-dismiss": WORKER_DISMISS,
   "board pr-row": PR_ROW,
   "board ignore": IGNORE,
@@ -381,16 +404,28 @@ export const BOARD_HELP: Record<string, HelpDoc> = {
   "board refresh": {
     command: "orch board refresh",
     purpose:
-      "한 시간마다 루프가 하는 보드 조사를 지금 실행한다. 확실한 고침은 audit --apply 와 같다. 이슈는 닫지 않고 완료 근거를 후보로 남긴다. 실패하거나 미룬 대상은 마지막 성공과 이유를 보인다. 새 후보가 있을 때만 주 Run 에 알리고 사용자에게 바로 묻지 않는다.",
-    args: "[--dry-run | --show] [--json] [옵션]",
+      "한 시간마다 루프가 하는 보드 조사를 지금 실행한다. 확실한 고침은 audit --apply 와 같다. 이슈는 닫지 않고 완료 근거를 후보로 남긴다. 이슈가 놓인 Project 의 Status 칸(Done, 완료)과 dooray 업무의 상태가 보드와 다르면 후보로 남기고, 칸과 업무는 바꾸지 않는다. 비교할 수 없는 연결은 조회 미지원으로 보이고, 업무는 회차마다 10건까지 읽는다. 실패하거나 미룬 대상은 마지막 성공과 이유를 보인다. 새 후보가 있을 때만 주 Run 에 알리고 사용자에게 바로 묻지 않는다.",
+    args: "[--dry-run | --show] [--ask] [--json] [옵션]",
     options: [
       REPO,
       NOT_MAIN,
+      [
+        "--ask",
+        "q 가 부른다. 네 묶음 보고도 낸다. 결과가 없거나 한 시간이 지났거나 실패, 미룬 대상만 다시 읽는다. `후보` 줄만 사용자에게 묻고, `뺌` 과 `미확인` 줄은 이유와 마지막 상태를 보이고 질문에서 뺀다",
+      ],
       ["--dry-run", "보드에 적용하거나 알리지 않고 조회한다. 공용 호출 예산은 차감한다"],
       ["--show", "조회 없이 저장한 결과를 본다"],
       ["--json", "조회 기록과 전달 결과를 JSON으로 낸다"],
     ],
     exit: EXIT,
+  },
+  "board routine": {
+    command: "orch board routine",
+    purpose:
+      "보드 창의 요청문이 가리키는 절차를 낸다. 글만 내고 아무것도 바꾸지 않는다. start 오늘 시작, decide 정할 것 묻기, night 오늘 마무리, wrapup 세션 끝내기, feedback 피드백 반영, check 진행 중 항목의 상태 확인, resume 대기 항목의 재개, worker 는 worker 의 질문과 막힘과 자동 알림 규칙이다. start, decide, night 뒤에는 worker 규칙이 붙는다.",
+    args: "<start|decide|night|wrapup|feedback|check|resume|worker>",
+    options: [],
+    exit: "0 절차를 냈다, 2 사용법 오류",
   },
   "board tidy": TIDY,
   "board release": RELEASE,
@@ -400,7 +435,7 @@ export const BOARD_HELP: Record<string, HelpDoc> = {
 }
 
 // board-edit.ts 가 받는 동작
-export const EDIT_VERBS = ["set", "step", "add-step", "show", "get", "list", "del", "clear-done", "undo", "worker-dismiss", "pr-row", "ignore", "check"]
+export const EDIT_VERBS = ["set", "step", "add-step", "show", "get", "list", "del", "clear-done", "undo", "mark", "worker-dismiss", "pr-row", "ignore", "check"]
 
 // 동작을 고르면 그 도움말, 아니면 그 동작들의 사용법 줄 목록
 export function boardHelp(verb: string | undefined, verbs: string[]): string {
@@ -443,6 +478,8 @@ export const idleNext = (id: string, step: string): string => {
   return `worker 를 띄운다. 이미 PR 이 있으면 상태를 본다. 사건 단계가 아니고 사람 몫이면 orch board step ${id} ${number} ask 나 wait "<조건>"`
 }
 
+export const answerLeftNext = (id: string): string => `남은 줄이 질문이면 이어서 묻고, 할 일만 남았으면 orch board set ${id} doing 으로 바꾼다`
+export const ANSWER_LEFT_NEXT = "이유를 고친 뒤 같은 명령을 다시 부른다. 이미 반영한 항목은 건너뛴다"
 export const DISMISS_NEXT = "orch board show <항목> --json 으로 줄과 단계를 보고, 끝낼 일이면 단계나 항목을 먼저 고친다"
 export const UNDO_NEXT = "orch board show <항목> 로 지금 줄을 확인하고 orch board step, set 으로 직접 고친다"
 export const CLAIM_NEXT = "다른 쪽이 맡았으면 그쪽이 놓을 때까지 손대지 않는다. 조회 실패면 orch board claim <항목> --check 로 다시 본다"

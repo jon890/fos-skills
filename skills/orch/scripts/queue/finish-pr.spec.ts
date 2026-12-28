@@ -11,6 +11,7 @@ import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import { describe, test } from "node:test"
 import type { TestContext } from "node:test"
+import { codexWeekly } from "../../tests/fixtures/codex-cap.ts"
 import { main as orch } from "../../bin/orch.ts"
 import { main, reportError } from "./finish-pr.ts"
 import { refreshStore } from "../lib/board/refresh-state.ts"
@@ -3743,6 +3744,25 @@ describe("finish-pr 머지 알림", { concurrency: 4 }, () => {
     assert.deepEqual(starting(c.calls(), SEND), [])
     has(r.stdout, "notify: worker 멈춤: ctx_w 에 머지를 알리지 못한 채")
     lacks(r.stdout, "머지 알림 뒤")
+  })
+
+  test("Codex 주간 상한에 이르렀으면 머지 알림을 되풀이하거나 기다리지 않고, 쉬는 Codex worker 를 멈춘 뒤 정리한다", async (t) => {
+    const c = setup(t)
+    prompted(c, ["› Ask Codex to do anything"])
+    Object.assign(c.state.orca as Json, { projections: { ctx_w: { stage: { activity: "done" } } } })
+    const launches = join(c.repo, ".orch/state/launched-workers")
+    mkdirSync(launches, { recursive: true })
+    const launch = { dispatch: "ctx_w", task: "t", terminal: "term_w", worktree: c.wt, branch: "feat/x", run: "run_1", spec: join(c.specs, "spec-x.md"), agent: "codex" }
+    writeFileSync(join(launches, "ctx_w.json"), JSON.stringify(launch))
+    const machine = { ORCH_MACHINE_DIR: c.env.ORCH_MACHINE_DIR!, ORCH_MACHINE_CONFIG: join(c.tmp, "machine.json") }
+    codexWeekly(machine)
+    const started = Date.now()
+    const r = await c.finish(["--run", "run_1", "--complete", "--worker-done-timeout", "1"], machine)
+    assert.equal(r.code, 0, both(r))
+    assert.ok(Date.now() - started < 30_000, "시한까지 기다리지 않는다")
+    assert.deepEqual(starting(c.calls(), SEND), [])
+    has(r.stdout, "notify: worker 멈춤: ctx_w 는 Codex 주간 상한이라")
+    assert.ok(starting(c.calls(), "sweep ").length > 0, c.calls().join("\n"))
   })
 
   test("살아 있는 worker 가 없으면 알리지 않는다", async (t) => {

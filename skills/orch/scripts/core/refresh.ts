@@ -9,7 +9,7 @@ export type RefreshSettings = {
   slots: number
   workerPaths: RegExp | null
   upToDate: boolean
-  when: "always" | "overlap"
+  when: UpToDateWhen
   judge: JudgeOptions & { sharedPaths: string; sharedGroups: SharedGroup[]; unitPrefix: string; docsGlobs: string[]; groups: string[][] }
 }
 
@@ -46,6 +46,7 @@ export function refreshSettings(config: Config): RefreshSettings {
 }
 
 // PR 이 갈라진 뒤 양쪽에서 바뀐 파일. 이름 바꾸기는 옛 경로와 새 경로를 따로 센다(overlap_units.ts 와 같다).
+// up_to_date_when 이 risky 면 여기서는 always 처럼 정하고, 위험한 PR 인지는 부르는 쪽이 lib/queue/risky-update.ts 로 본다.
 // behind 는 head 가 base 를 품지 않는다는 뜻이다. 두 커밋은 로컬에 있어야 한다
 export type ForkFiles = { behind: boolean; pr: string[]; base: string[] }
 
@@ -73,7 +74,7 @@ export function aheadInQueue(number: number, files: ForkFiles, queue: readonly n
   const at = queue.indexOf(number)
   const ahead = at >= 0 ? queue.slice(0, at) : queue
   for (const other of ahead) {
-    if (settings.when === "always") return other
+    if (settings.when !== "overlap") return other
     const theirs = changed(other)
     // 읽지 못한 PR 은 겹친 것으로 본다. 미루는 쪽이 잃는 것은 한 틱이지만, 거는 쪽은 runner 를 쓴다
     if (theirs === null || judge(files.pr, theirs, settings.judge).update) return other

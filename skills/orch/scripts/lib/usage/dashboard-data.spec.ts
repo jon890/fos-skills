@@ -1,6 +1,6 @@
 // 로컬 대시보드 탭 JSON(model-measurement 스펙 REQ8, REQ9). 가짜 기록을 넣은 임시 저장소 둘과 기록 없는 저장소 하나로 본다.
 import assert from "node:assert/strict"
-import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs"
+import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach } from "node:test"
@@ -572,6 +572,47 @@ test("옛 Codex 기록의 보정은 tasks 나 report 를 부르기 전과 뒤에
   mkdirSync(join(dir, "codex-accounts", "a4", "home"), { recursive: true })
   symlinkSync(sessions, join(dir, "codex-accounts", "a4", "home", "sessions"))
   assert.deepEqual(read(), expected)
+})
+
+test("저장된 옛 기록은 읽을 때 할 일 수로 등급을 얻고, 할 일 수가 없거나 시작을 확인하지 못한 기록은 등급이 없으며 파일은 바뀌지 않는다", () => {
+  process.env.ORCH_DASHBOARD_REPOS = a
+  const started = new Date(NOW - 1000).toISOString()
+  const unsized = (todo_count: number | null, reason: string) => ({ todo_count, owned_file_count: null, bucket: null, reason })
+  const sizes = [unsized(7, "scope_unverified"), unsized(null, "spec_unmeasurable"), unsized(3, "first_dispatch_unverified"), unsized(3, "plan_ambiguous"), { todo_count: 1, bucket: "small" }]
+  write(
+    a,
+    "routing-log.jsonl",
+    sizes.map((input_size, i) => record("test/alpha", i + 1, started, { input_size })),
+  )
+  writeFileSync(
+    join(state(a), "work-assignments.json"),
+    JSON.stringify(sizes.map((input_size, i) => ({ work_id: `w${i}`, task_row: "impl-planned", first_started_at: started, input_size, tasks: [], dispatches: [] }))),
+  )
+  const stored = () => ["routing-log.jsonl", "work-assignments.json"].map((name) => readFileSync(join(state(a), name), "utf8"))
+  const before = stored()
+
+  const c = candidatesJson(recommendationSnapshot(ctx()), ctx(), "impl-planned")
+  assert.deepEqual(c.size_weights, { small: 0.5, medium: 0, large: 0.5 })
+  assert.deepEqual(c.size_works, { total: 2, todos_only: 1 })
+  const { by_size } = c.candidates.find((x) => x.model === opus.model)!
+  assert.deepEqual(
+    [by_size.small, by_size.medium, by_size.large].map((cell) => [cell.prs, cell.todos_only]),
+    [
+      [1, 0],
+      [0, 0],
+      [1, 1],
+    ],
+  )
+
+  const s = snapshot(ctx())
+  const [card] = taskCardsJson(s, ctx(), a, "this-week", null).cards
+  assert.deepEqual(Object.fromEntries(card.tasks.map((t) => [t.key, t.input_size])), { 1: "large", 2: null, 3: null, 4: null, 5: "small" })
+  assert.equal(card.cohorts[0].by_size.large.todos_only, 1)
+  const log = taskLogJson(s, a, "1", ctx())!
+  assert.deepEqual([log.input_size?.bucket, log.input_size?.bucket_basis], ["large", "todos"])
+  assert.equal(log.exclusions?.includes("입력 크기 미기록"), false)
+  for (const key of ["2", "3", "4"]) assert.ok(taskLogJson(s, a, key, ctx())!.exclusions?.includes("입력 크기 미기록"), key)
+  assert.deepEqual(stored(), before)
 })
 
 test("추천은 존재하는 등록 저장소의 최초 배정과 PR을 합치고 표본이 부족해도 관측값을 보인다", () => {

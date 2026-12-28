@@ -8,7 +8,7 @@ import type { ModelTokens } from "./session-tokens.ts"
 
 export const STORED = {
   path: "store/records/routing-log.jsonl",
-  summary: "worker 가 만든 PR 이 머지되거나 닫힐 때 실행, 리뷰, 토큰, 대기 시간의 실측을 한 줄씩 적는다.",
+  summary: "worker 와 클라우드 세션이 만든 PR 이 머지되거나 닫힐 때 실행, 리뷰, 토큰, 대기 시간의 실측을 한 줄씩 적는다.",
   cleanup: "지우지 않는다(model-measurement 스펙 DECISION7). 닫힌 PR 이 다시 열려 머지되면 그 줄을 바꾼다.",
 }
 
@@ -67,12 +67,14 @@ export type RoutingRecord = {
   dispatches: Array<{
     dispatch: string
     at: string
-    // 요청한 조합. 실제 모델을 확인하지 못한 실행의 model 은 null 이다
+    // 클라우드에서 시작한 실행에만 있다. dispatch 는 `cloud:<작업 id>`, at 은 세션을 연 시각이고 tokens 는 늘 null 이다(lib/usage/routing-cloud.ts)
+    place?: "cloud"
+    // 요청한 조합. 맥 실행은 실제 모델을 확인하지 못하면 model 이 null 이고, 클라우드 실행은 시작할 때 정한 모델이다
     agent: string | null
     model: string | null
     effort: string | null
-    // 실제로 실행한 조합
-    effective: { agent: string | null; model: string | null; effort: string | null } | null
+    // 실제로 실행한 조합. 클라우드 실행은 세션이 PR 본문에 적었을 때만 있고, effort 를 적지 않았으면 그 칸이 없다
+    effective: { agent: string | null; model: string | null; effort?: string | null } | null
     // 실행 조합이 바뀐 이유. 바뀌지 않았으면 없다
     selection_changes?: string[]
     experiment: string | null

@@ -3,7 +3,7 @@
 // 설계: docs/features/board/board-store/design.md 「orch 호출부가 바뀌는 꼴」.
 import { linesRev, prRowsRev } from "../../../../../modules/work-board/item.ts"
 import { find, type AutoFlag, type BoardOp } from "../../../../../modules/work-board/ops.ts"
-import type { PurePlan } from "../../../../../modules/work-board/store.ts"
+import { itemView, type Item, type PurePlan } from "../../../../../modules/work-board/store.ts"
 import { detailLines, detailText, prNumbers, withNote, type BoardDetail, type BoardItem, type BoardStep } from "../../core/board.ts"
 import type { WorkerRow } from "../../core/board-workers.ts"
 import { withoutEvidence } from "../../core/evidence.ts"
@@ -42,6 +42,31 @@ export function mergeWaitStep(step: BoardStep, pr: string): boolean {
 export function waitsForItem(text: string, id: string): boolean {
   const mark = parseStepMark(text)
   return mark?.mark === "wait" && (mark.condition ?? "").split(/[^\w.-]+/).includes(id)
+}
+
+// `orch board show` 가 보이고 answer 와 mark 가 받는 줄 이름. 단계는 그 번호, 단계 번호가 없는 줄은 `L<줄 번호>` 다.
+// index 는 itemView 의 lines 안 자리(0부터)이고 줄 번호는 mark 의 번호와 같다
+export function lineLabel(line: { number: number | null }, index: number): string {
+  return line.number === null ? `L${index + 1}` : String(line.number)
+}
+
+export const LINE_NAME = /^L?[1-9]\d*$/i
+
+// mark 는 줄 번호(1부터), name 은 줄 이름이다
+export type NamedLine = { mark: number; name: string; text: string; done: boolean }
+
+export const namedLines = (item: Item): NamedLine[] => itemView(item, item.status).lines.map((line, index) => ({ mark: index + 1, name: lineLabel(line, index), text: line.text, done: line.done }))
+
+// 줄 이름으로 줄을 고른다. 번호가 있는 줄도 L 번호로 고를 수 있어 번호가 겹친 줄을 가린다. 하나로 정해지지 않으면 던진다
+export function pickLines(rows: NamedLine[], names: string[]): NamedLine[] {
+  const picked = names.map((asked) => {
+    const name = asked.toUpperCase()
+    const found = rows.filter((row) => row.name === name || `L${row.mark}` === name)
+    if (found.length === 1) return found[0]
+    if (found.length === 0) throw new Error(`${name} 줄이 없다. 있는 줄: ${rows.map((row) => row.name).join(" ") || "없음"}`)
+    throw new Error(`${name} 번 단계 줄이 둘 이상이다. L 번호로 고른다: ${found.map((row) => `L${row.mark} ${row.text}`).join(" | ")}`)
+  })
+  return [...new Set(picked)]
 }
 
 // 단계 글이 가리키는 PR 번호(#N). 근거 괄호 안의 번호는 뺀다.

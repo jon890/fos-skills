@@ -72,7 +72,7 @@ const TEXT_WIDTH = 100
 const out = (line: string) => process.stdout.write(`${line}\n`)
 const err = (line: string) => process.stderr.write(`${line}\n`)
 
-// step 은 단계 번호, line 은 board.ts mark 가 받는 줄 번호다. 둘 다 없으면 항목 전체의 것이다
+// step 은 단계 번호, line 은 줄 번호다. orch board mark 에는 `L<line>` 으로 준다. 맨 번호는 단계 번호로 읽는다. 둘 다 없으면 항목 전체의 것이다
 type Row = { id: string; title: string; step: number | null; line: number | null; text: string }
 export type FixKind = "interim" | "wait" | "status"
 // sync 동기화가 먼저 할 것이 남았다, stuck 동기화가 반영하지 않는 머지다, ended 끝난 PR 이나 이슈를 가리키는 줄이 열려 있다, wait 저절로 풀리지 않는 대기, old 오래 바뀌지 않은 항목
@@ -528,8 +528,8 @@ export function applyPlans(file: string, plans: Plan[], stamp: string, deadline?
 }
 
 const short = (text: string): string => (text.length > TEXT_WIDTH ? `${text.slice(0, TEXT_WIDTH - 1)}…` : text)
-// 단계 글은 번호로 시작하므로 따로 적지 않는다. 번호 없는 줄은 board.ts mark 가 받는 줄 번호를 적는다
-const placed = ({ line, step, text }: Pick<Row, "line" | "step" | "text">): string => (step === null && line !== null ? `(줄 ${line}) ${short(text)}` : short(text))
+// 단계 글은 번호로 시작하므로 따로 적지 않는다. 번호 없는 줄은 orch board mark 에 그대로 넣을 이름(L3)을 적는다
+const placed = ({ line, step, text }: Pick<Row, "line" | "step" | "text">): string => (step === null && line !== null ? `L${line} ${short(text)}` : short(text))
 const STATE_TEXT: Record<string, string> = { OPEN: "열림", MERGED: "머지됨", CLOSED: "닫힘" }
 const FIX_TEXT: Record<FixKind, string> = { interim: "중간 과정 끝냄", wait: "대기 풀림", status: "상태" }
 const AUTO_TEXT: Record<string, string> = { merge: "머지 반영", link: "PR 연결", check: "확인 통과" }
@@ -537,7 +537,7 @@ const CANDIDATE_NEXT: Record<CandidateKind, [name: string, next: string | null]>
   // 푸는 명령은 후보마다 다르다(stuckMerges). 지금의 칸 값으로 만든 명령이라 동기화보다 먼저 안내한다. 동기화가 먼저 칸을 바꾸면 그 값을 되돌린다
   stuck: ["반영되지 않는 머지", null],
   sync: ["동기화 전", "orch board sync 로 반영한 뒤 orch board audit 를 다시 부른다"],
-  ended: ["끝난 번호", "일이 끝났으면 orch board step <항목> <번호> done, 할 일이 남았으면 text 로 글을 고친다. 번호 없는 줄은 board.ts mark <항목> <줄>"],
+  ended: ["끝난 번호", "일이 끝났으면 orch board step <항목> <번호> done, 할 일이 남았으면 text 로 글을 고친다. L3 처럼 적힌 줄은 orch board mark <항목> L3 으로 끝낸다"],
   wait: ["풀리지 않는 대기", '풀렸으면 orch board step <항목> <번호> done, 아니면 wait "<조건>" 으로 PR 머지, 시각, 사건을 적는다'],
   old: ["오래된 항목", "실제로 하고 있는지 확인해 상태와 단계를 고친다"],
 }

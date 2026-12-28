@@ -348,7 +348,7 @@ export function unconfirmedChanges(path: string, text: string, base: string | un
 }
 
 // 줄이 이 결정 번호를 적었는가. DECISION1 은 DECISION12 와 다르다
-const mentions = (line: string, id: string) => new RegExp(`(?<![0-9A-Za-z_])${id}(?![0-9A-Za-z_])`).test(line)
+const mentions = (line: string, id: string) => line.match(/[0-9A-Za-z_]+/g)?.includes(id) ?? false
 
 // `스펙 DECISION5·DECISION8` 처럼 어느 문서의 번호인지 밝힌 묶음. 결정 번호는 문서마다 따로 센다
 const OWNED = /(스펙|설계)(?:의)?\s*(?:REQ|R|DECISION|D)[0-9]+(?:\s*(?:[·,]|과|와|및)\s*(?:REQ|R|DECISION|D)[0-9]+)*/g
