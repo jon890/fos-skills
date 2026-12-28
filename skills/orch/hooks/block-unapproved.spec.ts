@@ -238,7 +238,7 @@ describe("승인 기록이 없는 명령", () => {
   })
 
   test("값을 붙여 쓴 옵션과 음수도 대상으로 본다", async () => {
-    for (const target of ["--room=1234", "--room -100123"]) {
+    for (const target of ["--room=1234", "--room -100123", "-r1234", "--key ABC-12"]) {
       const command = `chat send ${target} --text "$(cat body.md)"`
       await approveInChat(await follow(await denies(command)))
       await passes(command)
@@ -296,6 +296,36 @@ describe("승인이 넓게 쓰이지 않는다", () => {
     await passes(`while [ -f x ]; do ls; done; x=$(${SEND})`)
   })
 
+  test("case 의 done 은 반복문의 끝으로 읽지 않고, 끝난 반복문 뒤의 명령은 막지 않는다", async () => {
+    await approved("send", "chat send --room 1234")
+    assert.match(await denies(`while :; do case $s in ok) break;; done) break;; esac; ${SEND}; done`), /여러 번 돌 수 있어/)
+    for (const [i, command] of [`x=$(for i in 1 2; do ls; done); ${SEND}`, `repeat 3 ls; ${SEND}`].entries()) {
+      if (i > 0) await approved(`send${i}`, "chat send --room 1234")
+      await passes(command)
+    }
+  })
+
+  test("주소의 비밀번호는 가리고 서버가 다르면 막는다", async () => {
+    const at = (host: string) => `DB_URL=pg://u:abcdef@${host}/x ${SEND}`
+    const denied = await denies(at("staging"))
+    assert.doesNotMatch(denied, /abcdef/)
+    await approveInChat(await follow(denied))
+    await denies(at("prod"))
+    await passes(at("staging"))
+  })
+
+  test("실행 도구로 시작하는 꼴과, 실행 도구를 붙여 적은 카드도 맞춘다", async () => {
+    settings({ commands: ["bash scripts/deploy.sh", "sudo systemctl restart", "chat send"] })
+    for (const command of ["bash scripts/deploy.sh prod", "sudo systemctl restart web"]) {
+      await approveInChat(await follow(await denies(command)))
+      await passes(command)
+    }
+    for (const [i, prefix] of ["timeout 60", "orch slot heavy --"].entries()) {
+      await approved(`card${i}`, `${prefix} chat send --room 1234`)
+      await passes(`${prefix} ${SEND}`)
+    }
+  })
+
   test("sh -c 와 eval 의 바깥에서 붙인 환경 변수도 비교한다", async () => {
     await approved("send", "chat send --room 1234")
     const inner = "'chat send --room 1234'"
@@ -321,11 +351,18 @@ describe("승인이 넓게 쓰이지 않는다", () => {
     assert.match(hidden, /묶이지 않은 뒤의 인자: --room \$ROOM --text x/)
     const long = await denies(`chat send 5 --text '${"가".repeat(1600)}' --host other`)
     assert.match(long, /…\(1600자\) --host other/)
+    assert.match(await denies("chat send 5 --password-stdin --host other"), /--password-stdin\(비밀값\) --host other/)
     assert.doesNotMatch(await denies(SEND), /묶이지 않은/)
   })
 
   test("비밀값이 든 인자는 안내에 남기지 않고 그 앞까지만 묶는다", async () => {
-    for (const command of ["chat send --room 1234 --token abcdef --text x", "chat send --room 1234 --api-key=abcdef", "chat send --room 1234 https://me:abcdef@host/x"]) {
+    for (const command of [
+      "chat send --room 1234 --token abcdef --text x",
+      "chat send --room 1234 --api-key=abcdef",
+      "chat send --room 1234 https://me:abcdef@host/x",
+      "chat send --room 1234 --set-env API_KEY=abcdef",
+      "chat send --room 1234 --header 'Authorization: Bearer abcdef'",
+    ]) {
       const denied = await denies(command)
       assert.doesNotMatch(denied, /abcdef/, command)
       assert.match(denied, /--then-run 'chat send --room 1234'/, command)
@@ -366,6 +403,7 @@ describe("걸리는 명령과 걸리지 않는 명령", () => {
       "cat > a.md <<'EOF'\nchat send --room 1\nEOF",
       "# chat send --room 1\nls",
       "chatty send --room 1",
+      "echo orch slot heavy -- chat send --room 1",
       "chat list; echo send",
     ])
       await passes(command)

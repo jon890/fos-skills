@@ -180,9 +180,7 @@ function thenRunOf(value: string | undefined, kind: string | undefined): string[
   const { env, words } = splitAssignments(literalWords(value) ?? [])
   if (words.length === 0) return "--then-run 에는 실행할 명령 하나를 변수, 명령 치환, 연산자 없이 대상까지 적는다"
   if (words.some(isSecretArgument)) return "--then-run 에는 비밀값이 든 인자 앞까지만 적는다. 승인 파일에 남는다"
-  // 훅은 실행 도구를 벗긴 명령부터 견준다
-  const { starts, script } = layers(words.map((text) => ({ text })))
-  if (starts.length > 1 || script) return "--then-run 에는 timeout, sudo, sh -c 같은 실행 도구를 빼고 실제로 실행할 명령부터 적는다"
+  if (layers(words.map((text) => ({ text }))).script) return "--then-run 에는 sh -c 의 글이 아니라 실제로 실행할 명령을 적는다"
   return [...env, ...words]
 }
 

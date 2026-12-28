@@ -21,7 +21,7 @@
 //
 // 판정하지 못하는 것: 스크립트 파일이나 다른 프로그램 안의 호출, xargs, find -exec, 변수에 든 명령, 셸에 넘기는 heredoc 본문, 웹 화면, 설정에 적은 이름과 다른 이름의 사본.
 //     `env -S`, 값을 띄어 쓴 sudo 옵션(`-u` 와 `-g` 제외), `sh -c` 안의 cd 로 옮긴 저장소의 설정. 앞서 내보낸 변수에 `export` 없이 다시 넣은 값.
-//     `--text --help` 처럼 다른 옵션의 값으로 쓴 이름은 skip_options 의 옵션으로 읽는다.
+//     `--text --help` 처럼 다른 옵션의 값으로 쓴 이름은 skip_options 의 옵션으로 읽는다. 띄어 쓴 `--dry-run "$X"` 의 변수는 값이 아니라 다음 인자로 본다.
 //     앞부분 뒤에 이어지는 인자의 내용(본문 파일 등), 명령이 읽는 설정 파일과 폴더가 정하는 대상.
 // 무심코 부르는 것을 막는 장치이고 보안 경계가 아니다.
 //
@@ -30,9 +30,9 @@
 import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
-import { covers, isBareOption, isSecretArgument, isSecretAssignment, literalAt, shapeEnd, skipsRun, type GatedCall } from "../scripts/core/approval-command.ts"
+import { covers, isBareOption, isSecretArgument, literalAt, plainAssignment, shapeEnd, skipsRun, type GatedCall } from "../scripts/core/approval-command.ts"
 import type { ApprovalFile } from "../scripts/core/approvals.ts"
-import { ASSIGNMENT } from "../scripts/core/shell-args.ts"
+import { ASSIGNMENT, programName } from "../scripts/core/shell-args.ts"
 import type { Permission } from "../scripts/lib/spec/spec-frontmatter.ts"
 import { commandAt, inSlot, layers, Lexer, Scripts, type Word } from "./block-unqueued-heavy.ts"
 import { approvalSettings, sessionDirs, type ApprovalSettings } from "./lib/approval-config.ts"
@@ -71,9 +71,10 @@ const FUNCTION = /(?<![=$])\([ \t]*\)|(?:^|[\s;&|{(])function[ \t]/
 function assignmentsOf(words: Word[], src: string): string[] | null {
   const found = new Map<string, string>()
   for (const { text, start } of words) {
-    if (!ASSIGNMENT.test(text) || isSecretAssignment(text)) continue
+    const plain = ASSIGNMENT.test(text) ? plainAssignment(text) : null
+    if (plain === null) continue
     if (!literalAt(src, start)) return null
-    found.set(text.slice(0, text.indexOf("=")), text)
+    found.set(text.slice(0, text.indexOf("=")), plain)
   }
   return [...found.values()]
 }
@@ -100,7 +101,8 @@ function programAt(words: Word[]): number {
 // 실행 도구를 벗긴 자리들. 대기열로 감싼 `orch slot heavy -- 명령` 의 안쪽도 본다
 function layersOf(words: Word[], at: number): { starts: number[]; script: Word | null } {
   const outer = layers(words, at)
-  const slot = outer.starts.find((from) => inSlot(words, from))
+  // inSlot 은 `node <경로>/orch.ts slot heavy` 도 받으려고 앞 낱말 하나를 넘긴다. 그 낱말이 실행기일 때만 대기열이다
+  const slot = outer.starts.find((from) => inSlot(words, from) && (words[from + 1].text === "slot" || /^(?:node|bun|tsx|deno)$/.test(programName(words[from].text))))
   const dash = slot === undefined ? -1 : words.findIndex((word, i) => i > slot && word.text === "--")
   if (dash < 0) return outer
   const inner = layers(words, dash + 1)
@@ -123,12 +125,21 @@ function joined(words: Word[]): Word | null {
 // 원문의 자리가 반복문 안인가. 조건에 든 명령 치환은 lexer.commands 에 while 보다 먼저 나오므로 차례가 아니라 자리로 본다
 function loopsOf(lexer: Lexer): (start: number) => boolean {
   const marks: { start: number; opens: boolean }[] = []
-  for (const { words } of lexer.commands) {
+  // 괄호마다 마지막 명령의 자리. `case` 의 `done)` 뒤에는 같은 괄호의 명령(적어도 esac)이 이어지고, `$(... done)` 뒤에는 없다
+  const ends = new Map<number, number>()
+  for (const { words, scope } of lexer.commands) if (words.length > 0) ends.set(scope, Math.max(ends.get(scope) ?? 0, words[0].start))
+  for (const { words, scope } of lexer.commands) {
     const at = programAt(words)
-    for (const { text, start } of words.slice(0, at)) if (text === "while" || text === "until" || text === "repeat") marks.push({ start, opens: true })
+    for (const [i, { text, start }] of words.slice(0, at).entries()) {
+      if (text !== "while" && text !== "until" && text !== "repeat") continue
+      marks.push({ start, opens: true })
+      // `repeat 3 명령` 은 done 없이 그 명령에서 끝난다
+      const body = text === "repeat" ? words[i + 2]?.text : undefined
+      if (body !== undefined && body !== "do" && body !== "{") marks.push({ start: words[words.length - 1].start, opens: false })
+    }
     const first = words[at]
     if (first?.text === "for" || first?.text === "select") marks.push({ start: first.start, opens: true })
-    else if (first?.text === "done") marks.push({ start: first.start, opens: false })
+    else if (first?.text === "done" && !(/^[ \t]*\)/.test(lexer.src.slice(first.start + 4, first.start + 24)) && (ends.get(scope) ?? 0) > first.start)) marks.push({ start: first.start, opens: false })
   }
   const ranges: { from: number; to: number }[] = []
   let depth = 0
@@ -222,7 +233,7 @@ export async function workersAmong(handles: string[], dirs: string[]): Promise<M
   return found
 }
 
-// 지시서의 permissions 가 허락하는 명령. 뜻은 lib/spec/spec.ts 의 permissionsOf 문구와 같다
+// 지시서의 permissions 가 허락하는 명령. 동작은 lib/spec/spec.ts 의 permissionsOf 문구와 같고, 이 작업의 브랜치나 PR 인지는 보지 않는다
 const PERMITTED: Record<Permission, string[]> = {
   push: ["git push"],
   "pr-create": ["gh pr create", "gh pr new", "gh pr edit"],
@@ -281,7 +292,8 @@ function leftOver(words: readonly string[]): string {
     const word = words[i].replace(/\s+/g, " ")
     if (isSecretArgument(word)) {
       shown.push(`${/^--?[\w-]+/.exec(word)?.[0] ?? ""}(비밀값)`)
-      if (isBareOption(word)) i++
+      // 띄어 쓴 값도 숨긴다. 다음 낱말이 옵션이면 값이 없는 옵션이다
+      if (isBareOption(word) && !words[i + 1]?.startsWith("-")) i++
     } else shown.push(word.length > SHOWN_LENGTH ? `${word.slice(0, SHOWN_LENGTH / 2)}…(${words[i].length}자)` : word)
   }
   return shown.join(" ") + (words.length > SHOWN_WORDS ? " …" : "")
@@ -303,8 +315,10 @@ function addCommand(call: GatedCall, words: string[], nth: number, commandText: 
   const preview = ["# 실행할 명령", "", "~~~~text", text, "~~~~", ...(rest ? ["", "승인에 묶지 않고 뒤에 이어지는 인자:", "", "~~~~text", rest, "~~~~"] : [])].map(quote).join(" ")
   return [
     `p="$(mktemp -d)/run.md" && printf '%s\\n' ${preview} > "$p" && orch board approval add ${id} --kind real --preview "$p"`,
-    `--title ${quote(`${shape} 실행`)} --target=${quote(target)} --change ${quote(`${shape} 를 한 번 실행한다${rest ? `. 묶이지 않은 뒤의 인자: ${rest}` : ""}`)}`,
+    `--title ${quote(`${shape} 실행`)} --target=${quote(target)} --change ${quote(`${shape} 를 한 번 실행한다`)}`,
     `--rollback ${quote("되돌리는 법을 적지 않았다. 필요하면 고쳐 달라고 답한다")} --then-run ${quote(text)}`,
+    // 종류를 바꿔 --change 를 빼도 남게 승인 뒤 할 일에 적는다
+    ...(rest ? [`--then ${quote(`묶이지 않은 뒤의 인자: ${rest}`)}`] : []),
   ].join(" ")
 }
 
@@ -394,7 +408,7 @@ async function decide(found: Found[], cwd: string): Promise<string | null> {
   const same = JSON.stringify([call.env, call.words])
   const nth = found.slice(0, found.indexOf(call as Found)).filter((one) => JSON.stringify([one.env, one.words]) === same).length
   if (!words)
-    return `${HEAD(call)}${several} ${note.text} 대상이 변수나 명령 치환이거나 비밀값 뒤에 있어 승인과 묶을 수 없다. 환경 변수와 대상을 글자 그대로 앞에 적고, 비밀값과 본문 같은 긴 글은 그 뒤에 두어 다시 부르면 올릴 카드 명령을 안내한다.`
+    return `${HEAD(call)}${several} ${note.text} 대상이 변수나 명령 치환이거나, 비밀값 뒤에 있거나, 앞에 적은 옵션이 뒤에 또 있어 승인과 묶을 수 없다. 환경 변수와 대상을 글자 그대로 앞에 적고, 비밀값과 본문 같은 긴 글은 그 뒤에 두어 다시 부르면 올릴 카드 명령을 안내한다.`
   return (
     `${HEAD(call)}${several} ${note.text} 아래 명령으로 카드를 올리고 채팅에도 한 줄 알린 뒤 답을 기다린다. ` +
     "외부에 보이는 글이면 content-preview 로 만든 HTML 을 --preview 로 주고 --kind post 로 바꾼다(--target, --change, --rollback 은 뺀다). " +

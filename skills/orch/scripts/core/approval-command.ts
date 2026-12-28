@@ -9,7 +9,7 @@
 //     앞부분에 있는 옵션이 뒤에 다시 나오면 맞지 않는다. 뒤의 값이 대상을 바꿀 수 있다. 짧은 옵션은 값을 붙여 쓸 수 있어(`-Ro/b`) 앞 두 글자로 견준다.
 //     명령 앞의 환경 변수도 같아야 한다. 이름이 비밀값인 변수는 견주지 않고 어디에도 적지 않는다.
 
-import { ASSIGNMENT, programName } from "./shell-args.ts"
+import { ASSIGNMENT, layers, programName } from "./shell-args.ts"
 
 const SHAPE = /^(?!-)[\w./@:+-]+(?: (?!-)[\w./@:+-]+)*$/
 const OPTION = /^--?[A-Za-z0-9][\w-]*$/
@@ -95,20 +95,28 @@ export function skipsRun(words: readonly string[], options: readonly string[], l
   })
 }
 
-const SECRET = /TOKEN|SECRET|PASSW|CREDENTIAL|(?:^|_)(?:PASS|PAT|AUTH|(?:API)?KEY)(?:_|$)/i
-// 비밀번호가 든 주소(`scheme://user:password@host`)
-const SECRET_URL = /:\/\/[^/\s@:]*:[^/\s@]+@/
+const SECRET = /TOKEN|SECRET|PASSW|CREDENTIAL|(?:^|_)(?:PASS|PAT|AUTH|KEY|APIKEY)(?:_|$)/i
+// 옵션의 `--key` 는 대상의 이름인 도구가 있어, 앞말이 있을 때만 비밀값으로 본다
+const SECRET_OPTION = /TOKEN|SECRET|PASSW|CREDENTIAL|(?:^|_)(?:PASS|PAT|AUTH)(?:_|$)|(?:API|ACCESS|PRIVATE|SIGNING|ENCRYPTION)_?KEY/i
+// 비밀번호가 든 주소(`scheme://user:password@host`)의 비밀번호
+const URL_PASSWORD = /(?<=:\/\/[^/\s@:]*:)[^/\s@]+(?=@)/g
+const HEADER = /\b(?:authorization|cookie|x-api-key)\s*:|\bbearer\s+\S/i
 
-export const isSecretAssignment = (word: string): boolean => SECRET.test(word.slice(0, word.indexOf("="))) || SECRET_URL.test(word)
+// 비교하고 적을 환경 변수. 이름이 비밀값이면 null 이고, 주소의 비밀번호는 가린다. 서버가 다르면 다른 값으로 남는다
+export const plainAssignment = (word: string): string | null => (SECRET.test(word.slice(0, word.indexOf("="))) ? null : word.replace(URL_PASSWORD, "***"))
 
-// 비밀값이 든 인자(`--token abc` 의 옵션, 비밀번호가 든 주소)인가. 승인 파일과 안내에 남기지 않는다
-export const isSecretArgument = (word: string): boolean => SECRET.test((/^--?([A-Za-z][\w-]*)/.exec(word)?.[1] ?? "").replaceAll("-", "_")) || SECRET_URL.test(word)
+// 비밀값이 든 인자(`--token` 옵션, `--env API_KEY=x`, 인증 헤더, 비밀번호가 든 주소)인가. 승인 파일과 안내에 남기지 않는다
+export function isSecretArgument(word: string): boolean {
+  if (SECRET_OPTION.test((/^--?([A-Za-z][\w-]*)/.exec(word)?.[1] ?? "").replaceAll("-", "_"))) return true
+  if (HEADER.test(word) || word.replace(URL_PASSWORD, "") !== word) return true
+  return [...word.matchAll(/(?:^|[=,;\s])([A-Za-z_]\w*)=/g)].some(([, name]) => SECRET.test(name))
+}
 
 // 앞에 붙은 환경 변수와 명령을 나눈다. 비밀값인 변수는 뺀다
 export function splitAssignments(words: readonly string[]): { env: string[]; words: string[] } {
   const found = words.findIndex((word) => !ASSIGNMENT.test(word))
   const at = found < 0 ? words.length : found
-  return { env: words.slice(0, at).filter((word) => !isSecretAssignment(word)), words: words.slice(at) }
+  return { env: words.slice(0, at).flatMap((word) => plainAssignment(word) ?? []), words: words.slice(at) }
 }
 
 // 승인이 있어야 도는 명령 하나. words 는 실행 파일부터의 낱말이고, literal 은 그 가운데 앞에서부터 글자 그대로 넘어가는 낱말의 수다.
@@ -117,13 +125,26 @@ export type GatedCall = { shape: readonly string[]; env: readonly string[] | nul
 
 const optionName = (word: string) => /^(?:--[A-Za-z0-9][\w-]*|-[A-Za-z])/.exec(word)?.[0] ?? null
 
-// 값 없이 이름만 있는 옵션. 대상일 수 없다
-export const isBareOption = (word: string) => word.startsWith("-") && !word.includes("=") && !/^-\d/.test(word)
+// 값 없이 이름만 있는 옵션. 대상일 수 없다. 음수와 `-r1234` 는 값이다
+export const isBareOption = (word: string) => word.startsWith("-") && !word.includes("=") && !/^-[A-Za-z]?\d/.test(word)
+
+// 앞부분에서 꼴에 맞는 명령이 시작하는 자리. `timeout 60 chat send 1` 이나 `orch slot heavy -- chat send 1` 로 적은 카드도 안쪽 명령으로 견준다
+function shapeAt(words: readonly string[], shape: readonly string[]): number {
+  const items = words.map((text) => ({ text }))
+  const dash = programName(words[0]) === "orch" && words[1] === "slot" ? words.indexOf("--") : -1
+  const starts = dash < 0 ? layers(items).starts : layers(items, dash + 1).starts
+  return starts.find((from) => shapeEnd(shape, (i) => words[i], from) !== null) ?? 0
+}
 
 export function covers(thenRun: readonly string[], call: GatedCall): boolean {
-  const { env, words } = splitAssignments(thenRun)
+  const given = splitAssignments(thenRun)
+  if (given.words.length === 0) return false
+  const at = shapeAt(given.words, call.shape)
+  const words = given.words.slice(at)
+  // `env HOST=a chat send` 의 대입
+  const env = [...given.env, ...given.words.slice(0, at).flatMap((word) => (ASSIGNMENT.test(word) ? (plainAssignment(word) ?? []) : []))]
   if (call.env === null || env.length !== call.env.length || !env.every((one) => call.env?.includes(one))) return false
-  if (words.length === 0 || words.length > call.literal) return false
+  if (words.length > call.literal) return false
   if (programName(words[0]) !== programName(call.words[0]) || words.some((word, i) => i > 0 && word !== call.words[i])) return false
   if (words.length === call.words.length) return true
   const end = shapeEnd(call.shape, (i) => words[i])
