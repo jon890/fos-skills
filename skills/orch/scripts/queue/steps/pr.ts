@@ -86,8 +86,7 @@ export async function checkRollup(stepContext: StepContext, state: StepState, fr
   const { n, ph } = state.p
   for (let attempt = 1; ; attempt++) {
     state.restHeld = undefined
-    const byRest = restRollup(state, n, ph, fresh, state.requiredChecks)
-    const got = byRest ? { ok: true as const, data: byRest } : snapshotInstead(state, fresh)
+    const got = readSnapshot(state, fresh)
     if (got.ok) {
       const pr = got.data
       if (pr === null) return unread(state)
@@ -107,9 +106,12 @@ function unread(state: StepState): null {
   return null
 }
 
-function snapshotInstead(state: StepState, fresh: boolean): ReturnType<typeof checkSnapshot> {
+// REST 로 먼저 읽고, 읽지 못하면 GraphQL 로 읽는다. 어느 쪽에서든 GraphQL 이 한도에 걸리면 REST 를 쉰 시각과 견줘 먼저 풀리는 쪽까지 기다리게 한다
+function readSnapshot(state: StepState, fresh: boolean): ReturnType<typeof checkSnapshot> {
+  const { n, ph } = state.p
   try {
-    return checkSnapshot(state.o.repo, state.p.n, state.p.ph, fresh, state.requiredChecks)
+    const byRest = restRollup(state, n, ph, fresh, state.requiredChecks)
+    return byRest ? { ok: true, data: byRest } : checkSnapshot(state.o.repo, n, ph, fresh, state.requiredChecks)
   } catch (error) {
     const { reserved, resource, resetAt } = state.restHeld ?? {}
     if (!(error instanceof GhRateLimit) || !reserved || !resource || resetAt === undefined) throw error

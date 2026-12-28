@@ -367,15 +367,17 @@ const has = (text: string, part: string) => assert.ok(text.includes(part), `없�
 const lacks = (text: string, part: string) => assert.ok(!text.includes(part), `있다: ${part}\n${text}`)
 
 describe("CI 를 기다리다 REST 조회를 다른 서비스의 몫 때문에 쉬는 동안", () => {
-  for (const [what, failure] of [
-    ["연결에 실패하면", { kind: "offline" }],
-    ["한도로 거절되면", { kind: "rateLimit", resource: "graphql" }],
+  const LIMITED = { kind: "rateLimit", resource: "graphql" } as const
+  for (const [what, held, failure] of [
+    ["REST 를 모두 쉬고 GraphQL 이 연결에 실패하면", "repos.rest", { kind: "offline" }],
+    ["REST 를 모두 쉬고 GraphQL 이 한도로 거절되면", "repos.rest", LIMITED],
+    ["실행 목록만 쉬고 GraphQL 이 한도로 거절되면", "checks.headRuns", LIMITED],
   ] as const) {
-    test(`대신 부른 GraphQL 도 ${what} PR 을 빼지 않고, 쉬는 시각 뒤에 다시 판정해 머지한다`, async (t) => {
+    test(`${what} PR 을 빼지 않고, 쉬는 시각 뒤에 다시 판정해 머지한다`, async (t) => {
       t.after(() => setMemoryReserve(null))
-      const c = setup(t, { 1: pr("1", { checks: [{ name: "CI", doneAt: 600 }] }) })
+      const c = setup(t, { 1: pr("1", { checks: [{ name: "CI", doneAt: 600, run: 1 }] }) })
       const until = Date.now() + 20 * 60_000
-      setMemoryReserve({ until, only: (method) => method === "repos.rest" })
+      setMemoryReserve({ until, only: (method) => method === held })
       let failed = 0
       c.world.before = (method) => {
         // 첫 확인은 답을 받는다. 되풀이하는 확인부터 GraphQL 이 답을 주지 못한다
