@@ -2,7 +2,6 @@
 
 import type { StateFile } from "../../lib/fs.ts"
 import type { RequiredRule } from "../../core/config-keys.ts"
-import type { PausedWait } from "./checks.ts"
 import type { GateWait } from "./gate-waits.schema.ts"
 import type { DeclinedBotDecision, LocalAllowance, Reason } from "../../core/merge-readiness.ts"
 import type { ConfigError } from "../../lib/config.ts"
@@ -96,13 +95,22 @@ export class Deferred extends Error {
 // 앞지르기 시도에서 PR 이 아직 준비되지 않았다(체크가 돌거나 최신화가 필요하거나 미룬 PR 과 겹친다). 그 PR 은 제 차례에 다시 본다
 export class NotReady extends Error {}
 
+// 체크는 통과했고 seconds 초가 지나야 풀린다. 넘겨받은 PR 은 결과를 적지 않고 그때 다시 본다(select.ts 의 overtakeJoins)
+export class NotSettled extends NotReady {
+  seconds: number
+  constructor(message: string, seconds: number) {
+    super(message)
+    this.seconds = seconds
+  }
+}
+
 export type Mode = "normal" | "defer" | "quick"
 export type Attempt =
   | { kind: "merged" }
   | { kind: "held"; reason: string; retryable?: boolean }
   | { kind: "config"; error: ConfigError }
   | { kind: "deferred"; deferred: Deferred }
-  | { kind: "not-ready"; reason: string }
+  | { kind: "not-ready"; reason: string; retryIn?: number }
 
 export type Options = {
   declinedBot: (DeclinedBotDecision & { pr: string })[]
@@ -292,12 +300,12 @@ export class StepState {
   // PR 번호에서 머지 전 명령(before-merge 핸들러와 `PR:명령`)을 끝까지 마친 HEAD 와 그때의 base. 한도 대기, 앞지르기, 재판정으로 Pr 을 새로 만들어도 같은 HEAD 에 다시 내지 않는다
   commandsDone = new Map<string, { head: string; base: string }>()
   gateWait: GateWait = { ci: 0, idle: 0, settle: 0, review: 0 }
-  // 넘김에 미룬 차례 PR 의 체크 대기. 돌아온 대기가 이어 센다(steps/checks.ts 의 waitChecks)
-  pausedWait: PausedWait | null = null
   // 넘김 폴더(steps/join.ts). merge-with-finish 가 ORCH_QUEUE_JOIN_DIR 로 준다. 비면 넘김을 보지 않는다
   joinDir = ""
-  // 이번 실행에서 결과를 적은 넘김(steps/join.ts 의 joinKey). 같은 넘김을 두 번 보지 않는다
+  // 이번 실행에서 결과를 적은 넘김(steps/join.ts 의 seenKey). 같은 넘김을 두 번 보지 않는다
   joinSeen = new Set<string>()
+  // 시간이 지나야 풀리는 넘김을 다시 볼 시각(ms). 열쇠는 joinSeen 과 같다
+  joinLater = new Map<string, number>()
   // 넘긴 PR 을 앞지르는 동안 상주 루프가 판정한 HEAD. 지금 HEAD 가 다르면 머지하지 않는다
   expectHead: string | null = null
   // 앞지르는 넘긴 PR 이 직접 건 큐의 것이다. 여기서 머지하지 못해도 그 큐가 제 차례에 다시 판정한다(steps/gate.ts 의 judgedAgain)

@@ -57,11 +57,11 @@ export function queueRun(state: StepState): string {
 }
 
 // 상주 루프의 넘김은 PR 마다 한 번만 본다. 직접 건 큐의 넘김은 사람이 고친 뒤 다시 걸 수 있어 호출마다 한 번 본다
-export function joinKey(entry: JoinEntry): string {
+export function seenKey(entry: JoinEntry): string {
   return entry.reply === undefined ? String(entry.pr) : `${entry.pr} ${entry.pid} ${entry.at}`
 }
 
-// 아직 보지 않은 기다리는 넘김. 번호 순서다
+// 지금 볼 기다리는 넘김. 번호 순서다
 export function pendingJoins(state: StepState): JoinEntry[] {
   if (!state.joinDir || !existsSync(state.joinDir)) return []
   let names: string[]
@@ -74,7 +74,9 @@ export function pendingJoins(state: StepState): JoinEntry[] {
   for (const name of names) {
     if (!/^\d+\.json$/.test(name)) continue
     const entry = readJoin(join(state.joinDir, name))
-    if (entry && entry.status === "pending" && !state.joinSeen.has(joinKey(entry))) found.push(entry)
+    if (!entry || entry.status !== "pending") continue
+    const key = seenKey(entry)
+    if (!state.joinSeen.has(key) && (state.joinLater.get(key) ?? 0) <= Date.now()) found.push(entry)
   }
   return found.sort((a, b) => a.pr - b.pr)
 }
@@ -90,7 +92,7 @@ export function refuseJoin(state: StepState, entry: JoinEntry): string | null {
 
 // 결과를 적는다. 쓰지 못하면 경고를 내고 넘긴 쪽은 큐가 끝날 때 끝난다
 export function settleJoin(state: StepState, entry: JoinEntry, status: Exclude<JoinStatus, "pending">, reason?: string, outcome: JoinOutcome = {}): void {
-  state.joinSeen.add(joinKey(entry))
+  state.joinSeen.add(seenKey(entry))
   const settled: JoinEntry = { ...entry, status, ...(reason ? { reason } : {}), ...outcome }
   try {
     // 넘긴 쪽이 기다리는 자리를 먼저 쓴다. 넘긴 쪽이 끝나 폴더가 없으면 만들지 않는다
@@ -105,5 +107,6 @@ export function settleJoin(state: StepState, entry: JoinEntry, status: Exclude<J
 export function closeJoins(state: StepState, reason: string): void {
   if (!state.joinDir) return
   state.joinSeen.clear()
+  state.joinLater.clear()
   for (const entry of pendingJoins(state)) settleJoin(state, entry, "declined", reason)
 }

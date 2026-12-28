@@ -5,11 +5,11 @@ import { ConfigError } from "../../lib/config.ts"
 import { TURN_PHASES } from "../../lib/queue/queue-turn.ts"
 import { notifyConflict, tellHeld } from "./finish.ts"
 import { notWorthTrying } from "./checks.ts"
-import { joinable, pendingJoins, refuseJoin, settleJoin } from "./join.ts"
+import { joinable, pendingJoins, refuseJoin, seenKey, settleJoin } from "./join.ts"
 import { processPr } from "./merge.ts"
 import { restPaths } from "./rest.ts"
 import type { Attempt, DeferWhy, Mode, SelectionResult, StepContext, StepResult } from "./model.ts"
-import { Conflict, Deferred, HeadChanged, NotReady, Stop, UnreadCommits, WorkerFix } from "./model.ts"
+import { Conflict, Deferred, HeadChanged, NotReady, NotSettled, Stop, UnreadCommits, WorkerFix } from "./model.ts"
 import { recordUnread } from "./read-head.ts"
 import type { StepState } from "./model.ts"
 import { judgedAgain, noteRetryHold } from "./gate.ts"
@@ -51,7 +51,7 @@ export async function attempt(stepContext: StepContext, state: StepState, item: 
     // 설정 오류는 그 PR 의 보류가 아니라 사용법 오류다. 보류를 이어 가는 기본에서도 큐를 멈춘다
     if (e instanceof ConfigError) return { kind: "config", error: e, changes: {} }
     if (e instanceof Deferred) return { kind: "deferred", deferred: e, changes: {} }
-    if (e instanceof NotReady) return { kind: "not-ready", reason: e.message, changes: {} }
+    if (e instanceof NotReady) return { kind: "not-ready", reason: e.message, ...(e instanceof NotSettled ? { retryIn: e.seconds } : {}), changes: {} }
     // 넘긴 쪽이 제 차례에 다시 판정한다. 여기서 STOP 을 내거나 worker 에게 알리지 않는다
     if (judgedAgain(state)) {
       if (!(e instanceof Conflict || e instanceof Stop)) process.stderr.write(`${(e as Error)?.stack ?? String(e)}\n`)
@@ -208,6 +208,10 @@ async function overtakeJoins(stepContext: StepContext, state: StepState, i: numb
     } else if (result.kind === "held") {
       log(`${m} 넘겨받은 PR 을 머지하지 않는다: ${result.reason}`)
       settleJoin(state, entry, "held", result.reason, { ...outcome, ...(result.retryable ? { retry: true } : {}), ...(result.changes.conflicted ? { conflict: true } : {}) })
+    } else if (result.kind === "not-ready" && result.retryIn !== undefined) {
+      // 시간이 지나면 풀리는 이유라 결과를 적지 않고 그때 다시 본다
+      log(`${m} 아직 앞지르지 않는다: ${result.reason}. ${result.retryIn}초 뒤 다시 본다`)
+      state.joinLater.set(seenKey(entry), Date.now() + result.retryIn * 1000)
     } else {
       const reason = result.kind === "not-ready" ? result.reason : "앞지르기 중에 다시 미뤘다"
       log(`${m} 앞지르지 않는다: ${reason}`)

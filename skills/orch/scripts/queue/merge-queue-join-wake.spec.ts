@@ -112,6 +112,27 @@ test("조회 간격이 네 배로 늘어난 큐가 자는 동안 넘겨진 준�
   assert.equal(r.joined(2)?.status, "merged")
 })
 
+test("체크가 끝난 지 60초가 안 된 넘김은 거절하지 않고, 60초가 지나면 차례 PR 보다 먼저 머지한다", async (t) => {
+  // 큐가 보는 시계를 잔 초에 맞춘다. PR 2 의 체크는 넘기기 5초 전에 끝났다
+  const base = Date.now()
+  let clock = 0
+  t.mock.method(Date, "now", () => base + clock * 1000)
+  const finished = new Date(base + 25_000).toISOString()
+  const r = await meet(t, {
+    given: { 1: pr(1, { statusCheckRollup: THREE_RUNNING }), 2: pr(2, { statusCheckRollup: [{ ...CI[0], completedAt: finished }] }) },
+    args: ["--poll-min-sec", "600", "--poll-max-sec", "600"],
+    joins: { at: 30, prs: [2] },
+    onSleep: (now, w) => {
+      clock = now
+      if (now >= 600) w.change(1, { statusCheckRollup: CI })
+    },
+  })
+  assert.deepEqual(r.merged, ["2 abc", "1 abc"], r.stdout + r.stderr)
+  assert.ok(r.mergedAt["2"] >= 85 && r.mergedAt["2"] <= 90, `머지한 시각 ${r.mergedAt["2"]}`)
+  assert.equal(times(r.stdout, WOKE), 2, r.stdout)
+  assert.equal(r.joined(2)?.status, "merged")
+})
+
 test("겹치거나 체크가 끝나지 않은 넘김은 머지되지 않고, 큐가 되풀이해 깨지 않는다", async (t) => {
   const given = {
     1: pr(1, { statusCheckRollup: RUNNING }),

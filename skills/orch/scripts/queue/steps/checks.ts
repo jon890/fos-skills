@@ -24,9 +24,9 @@ import { readReviewQuota, ruleRequiredChecks } from "../../lib/pr/merge-readines
 import { blockSkippedRequiredOf, requiredRulesOf } from "../../core/queue-settings.ts"
 import { run } from "../../lib/proc.ts"
 import type { BlockedUntil, StepContext } from "./model.ts"
-import { CheckPending, CheckStop, Deferred, NotReady, RUNNING_SINCE_JQ, SETTLED_JQ, SETTLED_SEC } from "./model.ts"
+import { CheckPending, CheckStop, Deferred, NotReady, NotSettled, RUNNING_SINCE_JQ, SETTLED_JQ, SETTLED_SEC } from "./model.ts"
 import type { StepState } from "./model.ts"
-import { joinable, joinKey, pendingJoins } from "./join.ts"
+import { joinable, pendingJoins, seenKey } from "./join.ts"
 import { aheadOf, blockedStill, prFiles } from "./overlap.ts"
 import { checkRollup } from "./pr.ts"
 import { reviewChecks } from "./rest.ts"
@@ -253,27 +253,30 @@ function takesJoins(state: StepState): boolean {
 // 다음 조회까지의 잠. seconds 가운데 slept 만큼 잤다. settledByRest 는 REST 로 끝난 것을 보고 SETTLED_SEC 를 마저 자는 중이다
 type Sleep = { seconds: number; slept: number; settledByRest: boolean }
 
-// 넘김에 대기를 미룰 때 남기는 값(state.pausedWait). 같은 PR 의 같은 HEAD 로 돌아온 대기는 체크를 읽지 않고 남은 잠부터 이어 한다.
+// 넘김에 대기를 미룰 때 남기는 값. 같은 PR 의 같은 HEAD 로 돌아온 대기는 체크를 읽지 않고 남은 잠부터 이어 한다.
 // sleep 이 null 이면 자기 전에 미룬 것이라 돌아와 간격을 정한다
-export type PausedWait = { n: string; head: string; waited: number; idle: number; attempt: number; notes: number; probing: boolean; checks: NonNullable<Judged>; sleep: Sleep | null }
+type PausedWait = { n: string; head: string; waited: number; idle: number; attempt: number; notes: number; probing: boolean; checks: NonNullable<Judged>; sleep: Sleep | null }
+
+// 큐 하나에 미룬 대기는 많아야 하나다
+const pausedWaits = new WeakMap<StepState, PausedWait>()
 
 // 차례 PR 의 체크를 기다리는 동안 넘김이 왔으면 대기를 미뤄 넘긴 PR 을 앞지르게 한다(merge_queue.ts 머리 주석의 「넘김」). 세던 값은 남긴다.
 // 바꾼 파일을 읽지 못하면 미루지 않고 그때 본 넘김을 tried 에 적는다. 자는 동안 같은 넘김으로 되풀이해 깨지 않고 다음 조회 뒤에 다시 본다
 function deferForJoins(stepContext: StepContext, state: StepState, tried: Set<string>, wait: Omit<PausedWait, "n" | "head">): void {
   if (!takesJoins(state)) return
-  const keys = pendingJoins(state).map(joinKey)
+  const keys = pendingJoins(state).map(seenKey)
   if (keys.every((key) => tried.has(key))) return
   const files = prFiles(stepContext, state)
   if (files !== null) {
-    state.pausedWait = { n: state.p.n, head: state.p.ph, ...wait }
+    pausedWaits.set(state, { n: state.p.n, head: state.p.ph, ...wait })
     throw new Deferred(state.p.n, files, "join")
   }
   for (const key of keys) tried.add(key)
 }
 
 function takePausedWait(state: StepState): PausedWait | null {
-  const paused = state.pausedWait
-  state.pausedWait = null
+  const paused = pausedWaits.get(state)
+  pausedWaits.delete(state)
   return !state.rechecking && paused?.n === state.p.n && paused.head === state.p.ph ? paused : null
 }
 
@@ -456,7 +459,12 @@ export async function waitChecks(stepContext: StepContext, state: StepState, opt
       if (f) state.blocked.set(n, { head: state.p.ph, why, checks: true })
       throw new NotReady(why)
     }
-    if (settledSec(checks) < SETTLED_SEC) throw new NotReady(`체크가 끝난 지 ${SETTLED_SEC}초가 지나지 않았다`)
+    const settled = settledSec(checks)
+    if (settled < SETTLED_SEC) {
+      const why = `체크가 끝난 지 ${SETTLED_SEC}초가 지나지 않았다`
+      // 끝난 시각이 없으면 언제 풀릴지 모른다. 로컬 시계가 늦어 음수면 SETTLED_SEC 만 기다린다
+      throw checkTime(checks, SETTLED_JQ) ? new NotSettled(why, Math.min(SETTLED_SEC, Math.ceil(SETTLED_SEC - settled))) : new NotReady(why)
+    }
     return checks
   }
   const timeout = state.rechecking ? Math.min(5, Number(state.o.checkTimeout)) : Number(state.o.checkTimeout)
