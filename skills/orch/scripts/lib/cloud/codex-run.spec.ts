@@ -249,7 +249,7 @@ for (const [scenario, result, given, kept] of [
   })
 }
 
-test("진단 파일의 이유는 한 줄 120자까지만 보이고, 파일이 지워졌으면 파일이 있었다는 표시만 보인다", () => {
+test("진단 파일의 이유는 한 줄 120자까지만 보이고, 비밀값 꼴이 있거나 파일이 지워졌으면 파일이 있었다는 표시만 보인다", () => {
   const world = cloudWorld()
   try {
     const { repo } = world
@@ -260,6 +260,8 @@ test("진단 파일의 이유는 한 줄 120자까지만 보이고, 파일이 �
     const reason = codexReason(repo, row)!
     assert.equal(reason, "다음 - " + "가".repeat(115))
     assert.ok(cloudLine(row, 0, reason).endsWith(` 이유: ${reason}`))
+    writeFileSync(file, `Authorization: Bearer ${"x".repeat(24)} 로 거절됐다\n`)
+    assert.equal(codexReason(repo, row), null)
     rmSync(file)
     assert.equal(codexReason(repo, row), null)
     assert.ok(cloudLine(row, 0, null).endsWith(" 맥에 진단 파일 있음"))

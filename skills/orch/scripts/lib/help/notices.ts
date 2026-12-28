@@ -194,9 +194,9 @@ export const NOTICE_NEXT: NextRule[] = [
   [/^BOARD-UNMATCHED /, "`orch board show <항목>` 으로 이 머지가 끝낸 단계를 찾아 맞춘다. 이 알림에서 항목이나 PR 번호를 읽지 못해 관계없는 PR 을 빼는 명령은 내지 못했다"],
   // 클라우드 작업
   [
-    /^CLOUD-(?:HANDOFF|LATE) (\S+) [\s\S]*\n이어받기 인자: (--spec [^\n]+ (--repo [^\n]+))/,
+    /^CLOUD-(?:HANDOFF|LATE) (\S+) [\s\S]*\n이어받을 지시서: ([^\n]+)\n이어받을 저장소: ([^\n]+)/,
     (m) =>
-      `Codex 대화에서 종료와 결과를 확인한다. 끝난 뒤에만 \`orch worker cloud-done --id ${m[1]} ${m[3]}\` 로 추적을 끝내고, 원격 브랜치의 작업은 \`orch worker launch ${m[2]} --name <워크트리 이름> --resume-remote\` 로 맥에서 이어받는다. 지시서에 \`cloud: only\` 가 있으면 그 줄을 먼저 지운다`,
+      `Codex 대화에서 종료와 결과를 확인한다. 끝난 뒤에만 \`orch worker cloud-done --id ${m[1]} --repo ${m[3]}\` 로 추적을 끝내고, 원격 브랜치의 작업은 \`orch worker launch --spec ${m[2]} --repo ${m[3]} --name <워크트리 이름> --resume-remote\` 로 맥에서 이어받는다. 지시서에 \`cloud: only\` 가 있으면 그 줄을 먼저 지운다`,
   ],
   [/^CLOUD-(?:HANDOFF|LATE) (\S+)/, (m) => `Codex 대화에서 종료와 결과를 확인한다. 끝난 뒤에만 \`orch worker cloud-done --id ${m[1]}\` 로 추적을 끝낸다`],
   [/^CLOUD-(?:CONFLICT|REVIEW) /, "PR의 충돌이나 리뷰를 확인하고 맥에서 이어받는다"],

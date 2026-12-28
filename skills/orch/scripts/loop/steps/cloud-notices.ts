@@ -588,7 +588,7 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
     const c = row.codex!
     const remote = remoteHead(repo, row)
     const found = {
-      remote: remote === undefined ? (c.remote ?? ("미확인" as const)) : remote === null ? ("없음" as const) : ("있음" as const),
+      remote: remote === undefined ? ("미확인" as const) : remote === null ? ("없음" as const) : ("있음" as const),
       ...(c.head && c.result !== "done" ? { headRemote: headRemoteOf(c.head, remote) } : {}),
     }
     Object.assign(c, found)
@@ -609,7 +609,7 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
     const why = reason ? `\n이유: ${reason}` : ""
     const note = c.hasDiagnostic && !reason ? ` (${CODEX_DIAGNOSTIC_NOTE})` : ""
     // 원격에 브랜치가 있으면 클라우드에서 다시 시작할 수 없어 맥에서 이어받는다. 이 줄로 `다음:` 을 만든다(lib/help/notices.ts). PR 이 있으면 이어받을 일이 아니다
-    const resume = c.remote === "있음" && row.pr === null ? `\n이어받기 인자: --spec ${shQuote(row.spec)} --repo ${shQuote(repo)}` : ""
+    const resume = c.remote === "있음" && row.pr === null ? `\n이어받을 지시서: ${shQuote(row.spec)}\n이어받을 저장소: ${shQuote(repo)}` : ""
     return `${what}. 원격 브랜치 ${c.remote}(${row.branch}).${head} ${end}${note}${why}${resume}`
   }
 

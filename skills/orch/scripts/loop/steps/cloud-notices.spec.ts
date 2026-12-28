@@ -3861,7 +3861,7 @@ test("Codex 중단 알림은 사유 파일이 지워졌으면 파일이 있었�
   await run()
   assert.deepEqual(kinds(), ["CLOUD-HANDOFF"])
   assert.match(sent[0].body, /맥에 진단 파일 있음/)
-  assert.doesNotMatch(sent[0].body, /이유:|이어받기 인자|--resume-remote/)
+  assert.doesNotMatch(sent[0].body, /이유:|이어받을|--resume-remote/)
 })
 
 test("Codex 결정 필요 알림은 이유 한 줄, 브랜치 이름, 답의 커밋과 맥에서 이어받는 방법을 보인다", async () => {
@@ -3902,6 +3902,21 @@ test("Codex 인계 뒤 온 결과의 커밋이 원격 브랜치와 다르면 늦
   assert.ok(sent[0].body.includes(`원격 브랜치 있음(feat/a). 원격 브랜치의 커밋이 답의 커밋 ${HEADS[1].slice(0, 8)} 과 다르다.`), sent[0].body)
   assert.match(sent[0].body, /--resume-remote/)
   assert.deepEqual([record().codex!.remote, record().codex!.headRemote], ["있음", "불일치"])
+})
+
+test("Codex 늦은 결과에서 원격을 읽지 못하면 앞서 본 브랜치가 있다고 하지 않고 미확인으로 적는다", async () => {
+  const fallback = world.extra!
+  world.extra = (argv, opts) => (argv.includes("ls-remote") && argv.includes("--exit-code") ? { code: 128, stdout: "", stderr: "fatal", timedOut: false } : fallback(argv, opts))
+  seed({
+    provider: "codex",
+    base: "main",
+    url: null,
+    notified: { start: true, handoff: true },
+    codex: { slug: "octo/app", start: HEADS[0], result: "stopped", finishedAt: 2, handoff: "기한 초과", remote: "있음", late: true },
+  })
+  await run()
+  assert.ok(sent[0].body.includes("원격 브랜치 미확인(feat/a)."), sent[0].body)
+  assert.doesNotMatch(sent[0].body, /--resume-remote/)
 })
 
 for (const [scenario, stderr, expected, pushedBranch] of [

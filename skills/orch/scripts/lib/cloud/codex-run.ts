@@ -8,7 +8,7 @@ import { createInterface } from "node:readline"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { isObject } from "../../core/json.ts"
 import { machineDir } from "../machine/machine.ts"
-import { answerText, redactIdentifiers, redactValues } from "./codex-text.ts"
+import { answerText, hasSecret, redactIdentifiers, redactValues } from "./codex-text.ts"
 import type { CodexThread } from "./codex-thread.schema.ts"
 import { editCloudRecords, failCloud, updateCloudRecord, type CloudRecord } from "./records.ts"
 import { codexDir, type CodexTarget } from "./gate.ts"
@@ -152,7 +152,7 @@ const resultReasonFile = (dir: string, id: string) => join(dir, encodeURICompone
 
 const REASON_LINE_LIMIT = 120
 
-// 알림과 목록에 보일 이유 한 줄. 이미 가려 저장한 글을 자르기만 한다. 사유가 없거나 파일이 지워졌으면 null 이다.
+// 알림과 목록에 보일 이유 한 줄. 이미 가려 저장한 글을 자른다. 사유가 없거나 파일이 지워졌거나 토큰, 비밀번호, 인증 헤더의 꼴이 있으면 null 이다.
 // 맥에서만 보이는 글에 쓴다. GitHub 에 쓰는 글에는 넣지 않는다
 export function codexReason(repo: string, row: CloudRecord): string | null {
   if (!row.codex?.hasDiagnostic) return null
@@ -161,7 +161,7 @@ export function codexReason(repo: string, row: CloudRecord): string | null {
     const line = readFileSync(resultReasonFile(resultReasonDir(repo), row.id), "utf8")
       .trim()
       .replaceAll("다음:", "다음 -")
-    return line ? Array.from(line).slice(0, REASON_LINE_LIMIT).join("") : null
+    return line && !hasSecret(line) ? Array.from(line).slice(0, REASON_LINE_LIMIT).join("") : null
   } catch {
     return null
   }

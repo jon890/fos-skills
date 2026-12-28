@@ -291,7 +291,9 @@ test("Codex 는 답할 사람이 없어 묻지 않고, 작은 고침의 기술 �
   assert.match(small, /화면이나 외부 API 계약 변경, 기록된 결정을 뒤집는 일, 데이터 삭제가 필요하면 하지 않고 `decision` 으로 답한다/)
   assert.match(small, /확인한 방법과 결과는 마지막 답의 checks 에 적는다/)
   const stage = codex([`loop: { spec: ${DOCS.spec}, stages: implementation 2/3 }`], DOCS)
-  assert.match(stage, /데이터 삭제, 스펙과 설계에 없는 결정이 필요하면 하지 않고 `decision` 으로 답한다/)
+  // 승인된 설계에 적힌 API 변경까지 decision 이 되지 않게, 구현 단계는 스펙과 설계에 없는 것만 묻는다
+  assert.match(stage, /- 스펙과 설계에 없는 화면이나 외부 API 계약 변경, 기록된 결정을 뒤집는 일, 데이터 삭제나 그 밖의 결정이 필요하면 하지 않고 `decision` 으로 답한다/)
+  assert.doesNotMatch(stage, /- 화면이나 외부 API 계약 변경/)
   assert.doesNotMatch(stage, /가장 작은 변경을 고르고/)
 })
 
@@ -299,9 +301,13 @@ test("Codex 는 decision 이나 stopped 로 끝낼 때도 검사를 통과한 �
   const text = codex()
   assert.match(
     text,
-    /`decision` 이나 `stopped` 로 끝낼 때도 검사를 통과한 커밋이 있으면 답하기 전에 지정한 브랜치를 먼저 push한다\. 검사를 통과하지 못한 변경은 push하지 않는다\. PR과 댓글은 만들지 않는다/,
+    /`decision` 이나 `stopped` 로 끝낼 때도 검사를 통과한 커밋이 있으면 답하기 전에 지정한 브랜치를 먼저 push한다\. 검사를 통과하지 못한 변경은 push하지 않는다\..*PR과 댓글은 만들지 않는다/,
   )
   assert.match(text, /중단은 stopped로 바꾸고 title, summary, checks를 뺀다\. 검사를 통과한 커밋을 push했으면 head에 그 전체 커밋 해시를 적고, 없으면 head를 뺀다/)
+})
+
+test("Codex 는 끝내지 못할 때 목록 밖에서 고친 파일과 이유를 커밋 메시지에 남기게 한다", () => {
+  assert.match(codex(), /`decision` 과 `stopped` 답에는 summary 가 없으므로, 예상 목록 밖의 파일을 고쳤으면 그 파일과 이유를 커밋 메시지에도 적는다/)
 })
 
 test("Codex 에서 바꾸는 규칙은 모두 있는 이름이고 orch 명령과 코디네이터, PR 본문을 시키지 않는다", () => {
