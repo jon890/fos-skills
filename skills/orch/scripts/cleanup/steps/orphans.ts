@@ -4,7 +4,7 @@
 // --apply 가 없으면 기록을 쓰지 않고 판정만 낸다. 알림은 상주 루프가 기록을 읽어 보낸다(lib/cleanup/orphan-notice.ts).
 // 루프가 꺼진 다른 저장소(--other-repo)에서는 알릴 루프가 없으므로 이 단계가 판정 뒤에 알림까지 보낸다.
 
-import { appendHistory, deletable, loadEntries, releasedByLoop, saveEntries, updateEntries, withOrphanLock, type Judged } from "../../lib/cleanup/orphan-record.ts"
+import { appendHistory, deletable, loadEntries, saveEntries, updateEntries, withOrphanLock, type Judged } from "../../lib/cleanup/orphan-record.ts"
 import { busyNow, keptCause, keptWhy } from "../../lib/cleanup/orphan-judge.ts"
 import { sendOtherRepoNotice } from "../../lib/cleanup/orphan-notice.ts"
 import { loopPresent, OTHER_REPO_CYCLE_MS } from "../../lib/cleanup/orphan-repos.ts"
@@ -20,7 +20,7 @@ import { deleteOrphans, deletionOff } from "./orphan-delete.ts"
 const LABEL = { delete: "지울 대상", notify: "알림 대상", keep: "남김" } as const
 
 export function judged(target: Target): Judged {
-  const { key, verdict, fingerprint, path, branch, tip, ahead, dirtyCount, lastCommitAt, keptIgnored, lost, temp, stuck, checks, saves, pushed } = target
+  const { key, verdict, fingerprint, path, branch, tip, ahead, dirtyCount, lastCommitAt, keptIgnored, lost, temp, stuck, checks, saves, pushed, releaseGrace } = target
   const made = temp?.record
   const facts = {
     key,
@@ -37,6 +37,7 @@ export function judged(target: Target): Judged {
     stuck,
     cause: keptCause(checks, verdict, pushed),
     saves: saves.length > 0,
+    releaseGrace,
   }
   return {
     ...facts,
@@ -47,17 +48,12 @@ export function judged(target: Target): Judged {
         left: temp.left,
         rest: temp.rest.length,
         why: keptWhy(checks, verdict),
-        finished: temp.finished,
+        finished: temp.finished && releaseGrace !== "wait",
         busy: busyNow(checks),
         cut: temp.cut,
       },
     }),
   }
-}
-
-// 조건이 차서 표시를 푼 임시 워크트리는 생성 기록의 조건이 끝났어도 유예를 거친다
-function freshStart(repo: string, row: Judged): Judged {
-  return row.temp?.finished && row.path !== null && releasedByLoop(repo, row.path) ? { ...row, temp: { ...row.temp, finished: false } } : row
 }
 
 // 다른 저장소는 30분에 한 번 본다(loop/steps/orphan-repos.ts). 틀린 slow_sec 은 루프처럼 거절해 던진다
@@ -85,12 +81,7 @@ export async function cleanupOrphans(ctx: StepContext, state: StepState): Promis
     if (!collected.ok) return log(`주인 없음 건너뜀: ${collected.reason}`)
     const targets = collected.targets
     const now = Date.now()
-    const update = updateEntries(
-      before,
-      targets.map((target) => freshStart(repo, judged(target))),
-      now,
-      cycleMs(repo, args.otherRepo),
-    )
+    const update = updateEntries(before, targets.map(judged), now, cycleMs(repo, args.otherRepo))
     const count = { delete: 0, notify: 0, keep: 0, owned: 0, marked: 0 }
     let unsure = 0
     for (const { key, verdict } of targets) {
