@@ -3,11 +3,12 @@ import assert from "node:assert/strict"
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { test, type TestContext } from "node:test"
+import { tempDir } from "../../../../../modules/testkit/temp.ts"
 import { fail, ghRestWorld, LIMITED } from "../../../tests/helpers/gh-rest-world.ts"
 import { gh, GhRateLimit, reservedError, withGhRateLimitErrors, withGhReserveErrors } from "./gh.ts"
 import { withGhCaller } from "./gh-caller.ts"
 import type { GhCounterShare } from "./gh-counters.schema.ts"
-import { apart, counterOf, noteResponse } from "./gh-counters.ts"
+import { apart, counterOf, noteResponse, recordResponse, reserveHold } from "./gh-counters.ts"
 
 const NOW = Date.parse("2026-12-28T02:00:00Z")
 const MIN = 60_000
@@ -21,7 +22,7 @@ test("초기화 시각이 다른 응답은 다른 카운터고, 1초 다른 것�
   share = noteResponse(share, "pull", seen(3060, SEC + 1201), NOW + 2000)
   assert.equal(share.counters.length, 2)
   assert.ok(apart(share, "pulls", "files"))
-  assert.equal(share.kinds.pull, share.kinds.pulls)
+  assert.equal(share.kinds.pull.id, share.kinds.pulls.id)
   assert.equal(counterOf(share, "pulls")?.used, 3060)
 })
 
@@ -61,16 +62,36 @@ test("같은 조회의 사용 수가 얼마나 빨리 늘었든 같은 카운터
   )
 })
 
-test("하나로 묶인 두 카운터 가운데 한쪽이 갑자기 늘면 다른 쪽은 다시 물어 갈라진다", () => {
-  let share = noteResponse(empty, "pulls", seen(1, SEC + 3600), NOW)
-  share = noteResponse(share, "files", seen(1, SEC + 3600), NOW)
-  share = noteResponse(share, "pulls", seen(4100, SEC + 3600), NOW + MIN)
-  assert.equal(counterOf(share, "pulls")?.used, 4100)
-  assert.equal(counterOf(share, "files"), undefined)
-  share = noteResponse(share, "files", seen(20, SEC + 3600), NOW + MIN)
-  share = noteResponse(share, "pulls", seen(4101, SEC + 3600), NOW + MIN)
-  assert.ok(apart(share, "pulls", "files"))
-  assert.equal(counterOf(share, "files")?.remaining, 4980)
+// 조회 종류마다 사용 수를 차례로 받은 뒤, 그 종류의 자동 조회가 쉬는지
+function holdAfter(t: TestContext, steps: readonly (readonly [kind: string, sec: number, used: number])[], kind: string, showsHead: boolean): boolean {
+  const root = tempDir("gh-counters-", t)
+  const before = process.env.ORCH_MACHINE_CONFIG
+  t.after(() => void (before === undefined ? delete process.env.ORCH_MACHINE_CONFIG : (process.env.ORCH_MACHINE_CONFIG = before)))
+  process.env.ORCH_MACHINE_CONFIG = join(root, "machine.json")
+  writeFileSync(process.env.ORCH_MACHINE_CONFIG, JSON.stringify({ limits: { github_rest_reserve: 1000 } }))
+  const head = (used: number) =>
+    `HTTP/2.0 200 OK\r\nX-Ratelimit-Limit: 5000\r\nX-Ratelimit-Used: ${used}\r\nX-Ratelimit-Remaining: ${5000 - used}\r\nX-Ratelimit-Reset: ${SEC + 3600}\r\nX-Ratelimit-Resource: core\r\n\r\n[]`
+  for (const [name, sec, used] of steps) recordResponse(root, "a", "github.com", name, head(used), NOW + sec * 1000)
+  const now = NOW + (steps.at(-1)![1] + 1) * 1000
+  return withGhCaller("loop checkCi", () => reserveHold(root, { account: "a", host: "github.com", resource: "core", kind, showsHead }, now)) !== null
+}
+
+test("하나로 묶인 두 카운터 가운데 한쪽이 모자라도, 다른 쪽 조회는 제 응답으로 모자란 것을 볼 때까지 나간다", (t) => {
+  const grown = Array.from({ length: 25 }, (_, i) => ["pulls", (i + 1) * 60, 1 + (i + 1) * 170] as const)
+  for (const later of [[["pulls", 1500, 4500]], [["pulls", 60, 4500]], grown] as const) {
+    const steps = [["pulls", 0, 1], ["files", 0, 1], ...later] as const
+    assert.equal(holdAfter(t, steps, "pulls", true), true)
+    assert.equal(holdAfter(t, steps, "files", true), false)
+    // 넉넉하다는 답을 받으면 갈라지고, 모자란다는 답을 받으면 쉰다
+    const at = steps.at(-1)![1]
+    assert.equal(holdAfter(t, [...steps, ["files", at, 20]], "files", true), false)
+    assert.equal(holdAfter(t, [...steps, ["files", at, 4501]], "files", true), true)
+  }
+})
+
+test("두 조회가 번갈아 물으며 사용 수가 빠르게 늘어도, 헤더를 볼 수 없는 조회도 쉰다", (t) => {
+  const steps = Array.from({ length: 11 }, (_, i) => [i % 2 ? "files" : "pulls", i * 30, 1 + i * 450] as const)
+  assert.equal(holdAfter(t, steps, "issues comments", false), true)
 })
 
 test("초기화 시각이 지난 카운터는 버리고 새 응답으로 다시 안다", () => {

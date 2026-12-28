@@ -105,7 +105,7 @@ function probe(repo: string, slug: string | null, share: GhCounterShare, now: nu
 // 카운터의 지금 상태. 자동 조회만 쉬는 것과 모두 막힌 것을 가린다
 function blockedBy(counter: GhCounter, share: GhCounterShare, now: number): "rate-limit" | "reserve" | "no" {
   // 거절된 조회가 다른 카운터의 것이면 이 카운터를 막지 않는다
-  const passes = (refused: string) => share.kinds[refused] !== undefined && share.kinds[refused] !== counter.id
+  const passes = (refused: string) => share.kinds[refused] !== undefined && share.kinds[refused].id !== counter.id
   if (counter.remaining === 0 || activeMark(readMarks(machineGhDir()), share.account, share.host, counter.resource, now, passes)) return "rate-limit"
   const reserve = reserveFor(share.host, counter.resource)
   return reserve !== undefined && counter.remaining < reserve ? "reserve" : "no"
@@ -128,7 +128,7 @@ export function counterLines(repo: string, slug: string | null, calls: RepoCall[
       else if (!own) unknown++
     }
     unplaced.set(counter.resource, Math.max(unplaced.get(counter.resource) ?? 0, unknown))
-    const kinds = Object.keys(share.kinds).filter((kind) => share.kinds[kind] === counter.id)
+    const kinds = Object.keys(share.kinds).filter((kind) => share.kinds[kind].id === counter.id)
     const more = kinds.length > KINDS ? `,외 ${kinds.length - KINDS}` : ""
     return (
       `GH-COUNTER ${share.host} ${counter.resource} used=${counter.used} remaining=${counter.remaining} limit=${counter.limit} reset=${clockOf(counter.reset * 1000)}` +

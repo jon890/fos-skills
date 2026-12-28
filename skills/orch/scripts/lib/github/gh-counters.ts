@@ -11,7 +11,7 @@
 //
 // 남길 몫(reserveHold): 머신 설정 limits.github_rest_reserve, limits.github_graphql_reserve 가 있으면, 카운터의 남은 수가 그보다 적은 동안 자동 조회를
 // 초기화 시각까지 보내지 않는다. 자동 조회인지는 부른 곳의 이름으로 정한다(gh-caller.ts 의 automaticCaller). 쓰기와 사람이 부른 명령은 멈추지 않는다.
-//   카운터를 모르면 멈추지 않는다. 헤더를 볼 수 없는 조회(gh pr list 등)는 그 자원에서 아는 카운터가 모두 모자랄 때만 멈춘다.
+//   카운터를 모르면 멈추지 않는다. 헤더를 볼 수 있는 조회는 같은 종류의 응답에서 모자란 것을 본 뒤에 멈춘다. 헤더를 볼 수 없는 조회(gh pr list 등)는 그 자원에서 아는 카운터가 모두 모자랄 때만 멈춘다.
 //   github.com 만 본다. 회사용 서버의 한도는 다른 서비스와 나눠 쓰는 것이 아니다.
 // 남은 수는 한 창에서 줄기만 하므로 오래전에 받은 값이라도 몫보다 적었으면 지금도 적다. 그래서 받은 지 얼마나 됐는지는 보지 않는다.
 //
@@ -60,21 +60,20 @@ function sameCounter(counter: GhCounter, own: boolean, seen: CounterHeaders, now
 // 응답 하나를 더한 기록. 맞는 카운터가 여럿이면 사용 수가 가까운 쪽이다
 export function noteResponse(share: GhCounterShare, kind: string, seen: CounterHeaders, now: number): GhCounterShare {
   const counters = share.counters.filter((counter) => live(counter, now))
-  const kinds = Object.fromEntries(Object.entries(share.kinds).filter(([, id]) => counters.some((counter) => counter.id === id)))
+  const kinds = Object.fromEntries(Object.entries(share.kinds).filter(([, last]) => counters.some((counter) => counter.id === last.id)))
   if (seen.reset * 1000 <= now) return { ...share, counters, kinds }
-  const [match] = counters.filter((counter) => sameCounter(counter, counter.id === kinds[kind], seen, now)).toSorted((a, b) => Math.abs(a.used - seen.used) - Math.abs(b.used - seen.used))
+  const [match] = counters.filter((counter) => sameCounter(counter, counter.id === kinds[kind]?.id, seen, now)).toSorted((a, b) => Math.abs(a.used - seen.used) - Math.abs(b.used - seen.used))
   if (match) {
     const next = { ...match, limit: seen.limit, used: Math.max(match.used, seen.used), remaining: Math.min(match.remaining, seen.remaining), at: now }
-    // 갑자기 늘었으면, 창이 같은 때 시작한 다른 카운터를 하나로 보던 것일 수 있다. 함께 묶인 다른 조회 종류는 잊어 한 번 보내 다시 배우게 한다.
-    // 그대로 두면 넉넉한 쪽도 쉬느라 응답을 받지 못해 초기화 시각까지 갈라지지 않는다
-    const others = sameCounter(match, false, seen, now) ? kinds : Object.fromEntries(Object.entries(kinds).filter(([, id]) => id !== match.id))
-    return { ...share, counters: counters.map((counter) => (counter === match ? next : counter)), kinds: { ...others, [kind]: match.id } }
+    const before = kinds[kind]?.id === match.id ? kinds[kind].remaining : seen.remaining
+    return { ...share, counters: counters.map((counter) => (counter === match ? next : counter)), kinds: { ...kinds, [kind]: { id: match.id, remaining: Math.min(before, seen.remaining) } } }
   }
-  // 초기화 시각이 같은 카운터가 이제야 둘로 갈렸으면, 하나로 보던 동안 적은 조회 종류는 어느 쪽인지 모른다. 잊고 다음 응답에서 다시 배운다
-  const twins = counters.filter((counter) => counter.resource === seen.resource && Math.abs(counter.reset - seen.reset) <= RESET_JITTER_SEC).map((counter) => counter.id)
-  const kept = Object.fromEntries(Object.entries(kinds).filter(([, id]) => !twins.includes(id)))
+  // 사용 수가 훨씬 적은 응답이 와 초기화 시각이 같은 카운터가 이제야 둘로 갈렸으면, 하나로 보던 동안 적은 조회 종류는 어느 쪽인지 모른다. 잊고 다음 응답에서 다시 배운다
+  // 훨씬 많은 응답이면 갈린 것이 아니라 그사이 빨리 는 것일 수 있다. 그때 잊으면 서로 앞 카운터를 잃어 카운터가 계속 늘어난다
+  const twins = counters.filter((counter) => counter.resource === seen.resource && counter.used > seen.used && Math.abs(counter.reset - seen.reset) <= RESET_JITTER_SEC).map((counter) => counter.id)
+  const kept = Object.fromEntries(Object.entries(kinds).filter(([, last]) => !twins.includes(last.id)))
   const id = `${seen.resource}-${seen.reset}-${now}`
-  return { ...share, counters: [...counters, { id, ...seen, at: now }], kinds: { ...kept, [kind]: id } }
+  return { ...share, counters: [...counters, { id, ...seen, at: now }], kinds: { ...kept, [kind]: { id, remaining: seen.remaining } } }
 }
 
 function readShares(root: string): GhCounterShare[] {
@@ -108,7 +107,7 @@ export function recordResponse(root: string, account: string, host: string, kind
 
 // 이 조회 종류가 마지막으로 든 카운터. 모르거나 창이 지났으면 undefined 다
 export function counterOf(share: GhCounterShare, kind: string): GhCounter | undefined {
-  return share.counters.find((counter) => counter.id === share.kinds[kind])
+  return share.counters.find((counter) => counter.id === share.kinds[kind]?.id)
 }
 
 // 두 조회 종류가 다른 카운터인 것이 확실한가. 하나라도 모르면 거짓이다
@@ -145,7 +144,10 @@ export function reserveHold(root: string, query: ReserveQuery, now = Date.now())
   if (reserve === undefined) return null
   const share = readCounters(root, query.account, query.host, now)
   const own = counterOf(share, query.kind)
-  // 헤더를 볼 수 있는 조회는 한 번 보내면 제 카운터를 안다. 볼 수 없는 조회는 끝내 모르므로 그 자원의 카운터를 모두 본다
+  // 헤더를 볼 수 있는 조회는 제 응답으로 모자란 것을 본 뒤에 쉰다. 창이 같은 때 시작한 카운터 둘은 하나로 묶여 있을 수 있어, 다른 종류의 응답만 보고 쉬면
+  // 넉넉한 쪽도 응답을 받지 못해 초기화 시각까지 갈라지지 않는다. 대신 종류마다 한 번은 더 나간다
+  if (own && query.showsHead && share.kinds[query.kind].remaining >= reserve) return null
+  // 볼 수 없는 조회는 끝내 모르므로 그 자원의 카운터를 모두 본다
   const counters = own ? [own] : query.showsHead ? [] : share.counters.filter((counter) => counter.resource === query.resource)
   if (counters.length === 0 || counters.some((counter) => counter.remaining >= reserve)) return null
   const first = counters.toSorted((a, b) => a.reset - b.reset)[0]

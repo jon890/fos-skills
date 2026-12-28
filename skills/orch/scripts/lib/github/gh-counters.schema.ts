@@ -25,14 +25,17 @@ export type GhCounter = {
   at: number
 }
 
+// id 는 응답이 든 카운터, remaining 은 이 종류가 그 카운터에서 직접 받은 가장 적은 남은 수
+export type KindSeen = { id: string; remaining: number }
+
 export type GhCounterShare = {
   // 인증 주체. 머신 폴더의 github/rate-limit.json 과 같은 해시(machineAccountKey)다
   account: string
   // API 호스트 이름. 소문자다
   host: string
   counters: GhCounter[]
-  // 조회 종류(gh-counters.ts 의 queryKind)에서 마지막 응답이 든 카운터의 id 로. 저장소 이름, 번호, SHA 는 `*` 로 가려 있다
-  kinds: Record<string, string>
+  // 조회 종류(gh-counters.ts 의 queryKind)마다 마지막 응답. 저장소 이름, 번호, SHA 는 `*` 로 가려 있다
+  kinds: Record<string, KindSeen>
 }
 
 const isCounter = (value: unknown): value is GhCounter =>
@@ -46,7 +49,9 @@ export function parseCounterShares(value: unknown): GhCounterShare[] {
   if (!Array.isArray(value)) return []
   return value.flatMap((share) => {
     if (!isObject(share) || typeof share.account !== "string" || typeof share.host !== "string" || !Array.isArray(share.counters) || !isObject(share.kinds)) return []
-    const kinds = Object.fromEntries(Object.entries(share.kinds).filter((entry): entry is [string, string] => typeof entry[1] === "string"))
+    const kinds = Object.fromEntries(
+      Object.entries(share.kinds).filter((entry): entry is [string, KindSeen] => isObject(entry[1]) && typeof entry[1].id === "string" && typeof entry[1].remaining === "number"),
+    )
     return [{ account: share.account, host: share.host, counters: share.counters.filter(isCounter), kinds }]
   })
 }
