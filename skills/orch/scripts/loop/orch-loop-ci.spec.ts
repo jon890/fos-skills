@@ -18,6 +18,8 @@ import { withoutFollowUpTurn } from "../core/follow-up-turn.ts"
 import { withLocker } from "../lib/flock.ts"
 import { RunDeadline } from "../lib/proc.ts"
 import { github as githubPort } from "../lib/github/port.ts"
+import { throwOnGhReserve } from "../lib/github/gh-call.ts"
+import { withOutside } from "../lib/github/outside.ts"
 import { writeRecord } from "../lib/distribution/handoff-records.ts"
 import { withGitExec } from "../../../../modules/kit/git-exec.ts"
 
@@ -791,6 +793,19 @@ describe("리뷰 계정 한도", () => {
     assert.equal(received("ci-failed").length, 1)
   })
 
+  test("다른 서비스의 몫 때문에 한도 판정의 조회를 쉬면 worker 에게 고치라고 보내지 않고, 다시 읽은 틱에 한도로 알린다", async (t) => {
+    t.after(() => setMemoryReserve(null))
+    worker(1, "running")
+    github([pr(1, [check("test", "SUCCESS"), reviewCheck(191)])], undefined, 0, runs(summary(191, QUOTA)))
+    setMemoryReserve({ until: Date.now() + 40 * 60_000, only: (method) => method === "checks.checkRun" || method === "checks.jobLog" })
+    await once()
+    assert.deepEqual([sends(), events(), received("ci-failed")], [[], [], []])
+    setMemoryReserve(null)
+    await once()
+    assert.deepEqual(sends(), [])
+    assert.match(String(events()[0].text), /^claude-review: 리뷰 계정 한도로 실패했다/)
+  })
+
   test("알려진 리뷰 장애로 다른 PR 과 새 HEAD 가 또 한도로 실패하면 다시 알리지 않는다", async () => {
     github([pr(1, [reviewCheck(111)])], undefined, 0, runs(summary(111, QUOTA)))
     await once()
@@ -1315,6 +1330,16 @@ test("base 의 같은 workflow 도 실패하면 worker 에게 보내지 않고 �
   await once()
   assert.deepEqual(sends(), [])
   assert.ok(events().some((e) => e.kind === "CI-FAILED" && e.text === "ci: main 도 실패"))
+})
+
+test("다른 서비스의 몫 때문에 base 의 실행을 읽지 못하면 worker 에게 보내지 않고, 다시 읽은 틱에 보낸다", async () => {
+  worker(1, "running")
+  github([pr(1, [check("ci", "FAILURE")])])
+  const until = Date.now() + 40 * 60_000
+  await withOutside({ baseWorkflowFailed: () => (throwOnGhReserve({ resource: "core", remaining: 900, limit: 5000, reserve: 1000, reset: until / 1000, until }, "github.com"), false) }, () => once())
+  assert.deepEqual([sends(), events(), received("ci-failed")], [[], [], []])
+  await withOutside({ baseWorkflowFailed: () => false }, () => once())
+  assert.equal(sends().length, 1)
 })
 
 test("base CI 판정이 예외로 끝나도 기존 worker 전달을 계속한다", async () => {

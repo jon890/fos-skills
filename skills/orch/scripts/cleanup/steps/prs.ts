@@ -40,9 +40,8 @@ import { BY_PR, baseIsStale, git, lines, revArgs, run, trustedRefs, truthy } fro
 import { ConfigError } from "../../lib/config.ts"
 import type { Log, Owners, Pr } from "./shared.ts"
 import { PrLookup, cachedMerged, rememberMerged } from "../../lib/pr/pr-lookup.ts"
-import { apiTarget, isOwnPr, readOwnAuthors } from "../../lib/github/gh.ts"
-import { reservedOnly } from "../../lib/github/gh-rate-limit.ts"
-import { failureText, github, jsonResult } from "../../lib/github/port.ts"
+import { apiTarget, isOwnPr, readOwnAuthors, reservedError, withGhReserveErrors } from "../../lib/github/gh.ts"
+import { github, jsonResult } from "../../lib/github/port.ts"
 import { isObject } from "../../core/json.ts"
 import { defaultBase } from "../../lib/git.ts"
 import { withNext } from "../../lib/help/next.ts"
@@ -149,8 +148,14 @@ export function isAncestor(repo: string, a: string, b: string): boolean | null {
 // update-branch 로 합친 머지 커밋도 목록에 든다. gh 는 커밋을 앞쪽 100 개까지만 준다.
 // 다른 서비스의 몫을 남기려고 자동 정리가 조회를 쉬었으면 "reserved" 다
 function prCommitOids(repo: string, pr: Pr): Set<string> | "reserved" | null {
-  const done = github().pulls.viewJson(String(pr.number), "commits", { cwd: repo })
-  if (!done.ok) return reservedOnly(failureText(done.failure)) ? "reserved" : null
+  let done
+  try {
+    done = withGhReserveErrors(() => github().pulls.viewJson(String(pr.number), "commits", { cwd: repo }))
+  } catch (error) {
+    if (reservedError(error)) return "reserved"
+    throw error
+  }
+  if (!done.ok) return null
   const data: unknown = done.value
   if (!isObject(data) || !Array.isArray(data.commits)) return null
   const oids = new Set<string>()

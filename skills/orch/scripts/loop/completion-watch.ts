@@ -37,7 +37,7 @@ import { classify, context, isReport, noPrInstruction, payload, priorReadyOf, RE
 import { senderOf } from "../core/message-fields.ts"
 import { mergeNotice } from "../core/merge-notice.ts"
 import { orcaJson } from "../lib/orca.ts"
-import { reservedOnly } from "../lib/github/gh-rate-limit.ts"
+import { withGhReserveErrors } from "../lib/github/gh.ts"
 import { github, jsonResult } from "../lib/github/port.ts"
 import { linkBoardPr, prTaskRef } from "../lib/board/board.ts"
 import { boardPath } from "../lib/board/board-file.ts"
@@ -262,6 +262,8 @@ export async function watchCompletions(repo: string, run: string, base: string, 
     if (!failures.length && time(message) > seen.last) seen.last = time(message)
     save()
   }
+  const mergedSince = (dispatch: string, launch: ReturnType<typeof launchOf>) =>
+    withGhReserveErrors(() => branchMerged(repo, launch, launchedAt(historyByDispatch, dispatch) ?? launchRecordedAt(repo, dispatch)))
   const watchOne = async (message: Json) => {
     const [task, dispatchValue] = context(message)
     const dispatch = String(dispatchValue ?? "")
@@ -276,15 +278,16 @@ export async function watchCompletions(repo: string, run: string, base: string, 
     if (launch?.completion !== "none" && (verified?.status === "ready" || verified?.status === "suspicious")) {
       let pr: Json | null = null
       let prState: string | null = null
-      const followUp = shown?.ok ? mergedFollowUp(message, dispatch, task, shown.data.dispatch ?? null) : null
+      // 아래의 PR 조회는 다른 서비스의 몫을 남기려고 쉬면 던진다. PR 이 없거나 머지되지 않은 것으로 읽지 않고 다음 틱에 다시 본다
+      const followUp = shown?.ok ? withGhReserveErrors(() => mergedFollowUp(message, dispatch, task, shown.data.dispatch ?? null)) : null
       let v = followUp?.data
       if (followUp) verified = followUp.verified
       if (!v && verified.status === "ready" && typeof verified.pr === "number") {
-        const got = jsonResult<Json>(github().pulls.viewJson(String(verified.pr), PR_FIELDS, { cwd: repo }))
+        const number = String(verified.pr)
+        const got = withGhReserveErrors(() => jsonResult<Json>(github().pulls.viewJson(number, PR_FIELDS, { cwd: repo })))
         // 이 저장소가 띄우지 않은 dispatch(기록 없음)의 PR 번호는 다른 저장소의 것일 수 있다. 여러 저장소의 루프가 한 Run 에 있으면
         // 남의 PR 번호로 조회가 실패하므로, 그 dispatch 는 건너뛰고 띄운 저장소의 루프가 맡는다
-        // 다른 서비스의 몫을 남기려고 조회를 쉰 것이면 어느 저장소의 PR 인지 아직 모른다. 아래에서 던져 다음 틱에 다시 본다
-        if (!got.ok && !launch && !reservedOnly(got.error)) {
+        if (!got.ok && !launch) {
           passed(message)
           return
         }
@@ -333,7 +336,7 @@ export async function watchCompletions(repo: string, run: string, base: string, 
         seen.suspects.push(dispatch)
         notice = ""
       } else if (paused) {
-        const merged = verified.status === "suspicious" && branchMerged(repo, launch, launchedAt(historyByDispatch, dispatch) ?? launchRecordedAt(repo, dispatch))
+        const merged = verified.status === "suspicious" && mergedSince(dispatch, launch)
         notice = merged ? "" : `${notice || "PR 이 열린 채 완료 보고가 왔다"} (${paused}. 되돌리지 않았다. 이어 하려면 orch worker continue --dispatch ${dispatch})`
       } else if (shouldReturn && !seen.suspects.includes(dispatch) && !seen.returned?.includes(dispatch)) {
         const exclude = (seen.returned ?? []).flatMap((key) => /^pr:(\d+)$/.exec(key)?.[1] ?? []).map(Number)
@@ -359,7 +362,7 @@ export async function watchCompletions(repo: string, run: string, base: string, 
           notice = ""
         } else if (back.kind === "fail") {
           notice = `${notice || "PR 이 열린 채 완료 보고가 왔다"} (이어 맡기지 못했다: ${back.reason}. 고친 뒤 orch worker continue --dispatch ${dispatch})`
-        } else if (verified.status === "suspicious" && branchMerged(repo, launch, launchedAt(historyByDispatch, dispatch) ?? launchRecordedAt(repo, dispatch))) {
+        } else if (verified.status === "suspicious" && mergedSince(dispatch, launch)) {
           notice = ""
         } else if (back.why === "returned") {
           // 준비됨 뒤의 두 번째 조기 완료도 알린다. 근거 없는 보고의 이유가 없으면 PR 이 열려 있다는 사실이 이유다
