@@ -2,7 +2,9 @@
 //
 // 출력: {"sessions": [{"id", "item", "title", "state", "startedAt"(ISO), "url", "pr", "problems"?}], "waits": [{"id", "title", "reason"}], "error": null | "<읽지 못한 이유>"}
 //     sessions 는 끝나지 않은 작업만 시작한 순서대로 넣는다. 지금 설정과 상관없이 낸다. 끈 뒤에도 도는 작업은 끝까지 보인다.
-//     problems 는 상주 루프가 그 세션에 고치라고 보낸 문제다: {"ci"|"conflict"|"review": {"state": "sent"|"stuck", "at"(ISO)}}. 해당하는 것이 없으면 칸을 내지 않는다.
+//     lateSince(ISO)는 기한이 지났거나 시작하지 못해 되돌리는 작업에만 있다. 기한이 지난 시각(되돌리는 작업은 끝난 시각)과 그 뒤 세션에 글을 보낸 시각 가운데 늦은 것이다.
+//     problems 는 상주 루프가 그 세션에 고치라고 보낸 문제다: {"ci"|"conflict"|"review": {"state": "sent"|"stuck", "at"(ISO), "head"}}. 해당하는 것이 없으면 칸을 내지 않는다.
+//     head 는 보낼 때의 커밋이다. 그 뒤 새 커밋이 왔으면 창은 막힌 것으로 보지 않는다.
 //     sent 는 보냈고 결과를 기다리는 것, stuck 은 루프가 더 보내지 않기로 했거나 리뷰 지적을 보내지 못해 메인이 볼 것이다.
 //     보내지 못했거나, 갔는지 모르거나, 보낸 뒤 루프가 다음 판단을 할 시간을 넘긴 것은 내지 않는다. 아무도 고치지 않는 실패를 고치는 중으로 보이지 않으려는 것이다.
 //     waits 는 클라우드에서 시작하기를 기다리는 작업을 등록한 순서대로 넣는다. reason 은 기다리는 이유이고, 아직 확인하지 않았으면 null 이다.
@@ -13,10 +15,11 @@ import { ORDER_GAP_MS, type ProblemKind } from "../cloud/confirm.ts"
 import { cloudRecords, unfinished, type CloudRecord, type CloudState } from "../cloud/records.ts"
 import { mainCheckout } from "../git.ts"
 import { launchWaits, type LaunchWait } from "../launch/launch-queue.ts"
+import { cloudSettings } from "../machine/machine-config.ts"
 import { readSpecFrontmatter } from "../spec/spec-frontmatter.ts"
 
-export type BoardProblems = Partial<Record<ProblemKind, { state: "sent" | "stuck"; at: string }>>
-export type BoardCloud = { id: string; item: string | null; title: string; state: CloudState; startedAt: string; url: string | null; pr: number | null; problems?: BoardProblems }
+export type BoardProblems = Partial<Record<ProblemKind, { state: "sent" | "stuck"; at: string; head: string }>>
+export type BoardCloud = { id: string; item: string | null; title: string; state: CloudState; startedAt: string; url: string | null; pr: number | null; lateSince?: string; problems?: BoardProblems }
 export type BoardCloudWait = { id: string; title: string; reason: string | null }
 export type CloudView = { sessions: BoardCloud[]; waits: BoardCloudWait[]; error: string | null }
 
@@ -34,9 +37,25 @@ function problemsOf(row: CloudRecord, now: number): BoardProblems | null {
     const stuck = problem.told === true || (kind === "review" && problem.outcome === "failed")
     // passes 는 보낸 뒤에 보내지 않기로 한 판단이다. 그 문제는 세션이 고치고 있지 않다
     const sent = problem.outcome === "sent" && now - problem.at < SENT_MAX_MS && (kind === "review" || !row.passes?.[kind])
-    if (stuck || sent) found[kind] = { state: stuck ? "stuck" : "sent", at: new Date(problem.at).toISOString() }
+    if (stuck || sent) found[kind] = { state: stuck ? "stuck" : "sent", at: new Date(problem.at).toISOString(), head: problem.head }
   }
   return Object.keys(found).length ? found : null
+}
+
+// 기한이 지났거나 시작하지 못한 작업을 마지막으로 손댄 시각. 기한 설정을 읽지 못하면 시작한 시각부터 센다
+function lateSince(row: CloudRecord): string | null {
+  if (row.state !== "overdue" && row.state !== "ended") return null
+  const launched = row.launchedAt ?? row.startedAt
+  let due = launched
+  if (row.state === "ended") due = row.endedAt ?? launched
+  else {
+    try {
+      due = launched + cloudSettings().deadlineMin * 60_000
+    } catch {
+      // 설정이 틀려도 작업은 보인다
+    }
+  }
+  return new Date(Math.max(due, row.nudge?.at ?? 0, row.order?.at ?? 0)).toISOString()
 }
 
 function titleOf(row: LaunchWait): string {
@@ -73,7 +92,8 @@ export function readBoardClouds(repo: string): CloudView {
     sessions: records.map((row) => {
       const { id, item, title, state, startedAt, url, pr } = row
       const problems = problemsOf(row, now)
-      return { id, item, title, state, startedAt: new Date(startedAt).toISOString(), url, pr, ...(problems ? { problems } : {}) }
+      const late = lateSince(row)
+      return { id, item, title, state, startedAt: new Date(startedAt).toISOString(), url, pr, ...(late ? { lateSince: late } : {}), ...(problems ? { problems } : {}) }
     }),
     waits: waits.map((row) => ({ id: row.id, title: titleOf(row), reason: row.prHold ?? row.cloudBlocked ?? null })),
     error: errors.length ? errors.join(" / ") : null,

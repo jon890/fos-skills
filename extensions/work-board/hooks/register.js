@@ -13,6 +13,7 @@ import { boardFormatProblem } from "../../../modules/work-board/format.ts"
 import { prNumbers as prNumberTexts } from "../../../skills/orch/scripts/core/board-pr-stages.ts"
 import { itemById } from "../../../skills/orch/scripts/core/board-details.ts"
 import { actionsIds, currentChecks, FAILED_CONCLUSIONS, FAILED_STATES } from "../../../skills/orch/scripts/core/checks.ts"
+import { lastMove, STUCK_MS } from "../../../skills/orch/scripts/core/stuck-prs.ts"
 import { normalizeLines, openPrRowTexts, parseStep, stepBody, stepPrNumbers, stepProgress, stepRows, stepRowsWithRaw, waitCauseGroups, waitCauses, waitReasons } from "./wait-reasons.js"
 import { requestView } from "./request-tag.js"
 import { PR_MS, createNetworkPoll } from "./network-poll.js"
@@ -536,7 +537,24 @@ function latestChecks(rollup) {
   const kept = currentChecks(rollup)
   const runId = (row) => actionsIds(row.detailsUrl)?.run
   const older = (a, b) => runId(a) < runId(b)
-  return Array.isArray(rollup) ? rollup.filter((row) => kept.includes(row) || (row && kept.some((one) => older(one, row) && !currentChecks([row, one]).includes(row)))) : kept
+  const rows = Array.isArray(rollup) ? rollup.filter((row) => kept.includes(row) || (row && kept.some((one) => older(one, row) && !currentChecks([row, one]).includes(row)))) : kept
+  return rows.filter((row) => !checkFailed(row) || !rows.some((other) => rerunOf(row, other)))
+}
+
+const checkResultOf = (check) => String(check.conclusion || check.state || "").toUpperCase()
+const checkFailed = (check) => FAILED_CONCLUSIONS.includes(checkResultOf(check)) || FAILED_STATES.includes(checkResultOf(check))
+const checkPassed = (check) => ["SUCCESS", "SKIPPED", "NEUTRAL"].includes(checkResultOf(check))
+
+// next 가 실패한 failed 를 같은 커밋에서 다시 돌리는 중인 검사인가. 그러면 앞 실패는 지난 결과라 세지 않는다.
+// 같은 워크플로의 새 실행이거나, 같은 실행 안에서 다시 띄운 같은 이름의 job 이다. 모으는 검사는 다른 job 이 끝나야 다시 생겨 이름을 보지 않는다.
+// 새 실행이 끝났으면 이름이 같은 결과만 앞 결과를 대신한다(currentChecks). 새 실행에 없는 검사의 실패를 숨기지 않으려는 것이다
+function rerunOf(failed, next) {
+  if (checkFailed(next) || checkPassed(next) || !failed.workflowName || next.workflowName !== failed.workflowName) return false
+  const before = actionsIds(failed.detailsUrl)
+  const after = actionsIds(next.detailsUrl)
+  if (!before || !after) return false
+  if (after.run !== before.run) return after.run > before.run
+  return after.job > before.job && (next.name === failed.name || AGGREGATE_CHECKS.includes(failed.name))
 }
 
 // gh pr list --json 의 결과를 PR 한 줄씩으로 바꾼다.
@@ -551,18 +569,18 @@ export function parsePullRequests(stdout) {
     const cancelled = []
     let failedAt = 0
     for (const check of checks) {
-      const result = String(check.conclusion || check.state || "").toUpperCase()
-      if (result === "SUCCESS" || result === "SKIPPED" || result === "NEUTRAL") pass += 1
-      else if (FAILED_CONCLUSIONS.includes(result) || FAILED_STATES.includes(result)) {
+      if (checkPassed(check)) pass += 1
+      else if (checkFailed(check)) {
         // fail 은 통과하지 못한 채 끝난 수라 취소도 센다(ciPassed). 이름은 실패와 취소를 나눈다
         fail += 1
-        const names = result === "CANCELLED" ? cancelled : failed
+        const names = checkResultOf(check) === "CANCELLED" ? cancelled : failed
         const name = String(check.name || check.context || "")
         names.push(name)
         const at = Date.parse(check.completedAt || check.startedAt || "")
         if (names === failed && at > 0 && neededChecks([name]).length > 0 && (!failedAt || at < failedAt)) failedAt = at
       } else pending += 1
     }
+    const movedAt = lastMove(pr.updatedAt, checks, "")
     return {
       number: pr.number,
       author: (pr.author && pr.author.login) || "",
@@ -578,6 +596,10 @@ export function parsePullRequests(stdout) {
       cancelled,
       // 필요한 검사가 처음 실패한 시각(ms). 고치라고 보낸 기록이 이 실패의 것인지 가린다(fixState)
       ...(failedAt ? { failedAt } : {}),
+      // 지금 커밋
+      ...(pr.headRefOid ? { head: pr.headRefOid } : {}),
+      // 누군가 마지막으로 손댄 시각(ms). PR 이 바뀌었거나 검사가 시작하거나 끝난 때다. orch 의 멈춘 PR 알림(core/stuck-prs.ts)과 같은 기준이다
+      ...(movedAt === null ? {} : { movedAt }),
     }
   })
 }
@@ -924,16 +946,20 @@ function cloudStatus(row) {
 
 const PROBLEMS = { ci: "실패", conflict: "충돌", review: "리뷰 지적" }
 
-// 루프가 더 보내지 않기로 한 문제의 종류. 열린 PR 목록에서 통과나 충돌이 풀린 것을 확인했으면 뺀다.
-// 루프는 검사가 통과해야 기록을 지운다. 검사가 돌거나, 없거나, 취소만 됐거나, 선택 검사가 실패했으면 풀린 것이 아니므로 남긴다
+// 루프가 더 보내지 않기로 한 문제가 지금도 막혀 있는가. 새 커밋이 왔거나, 같은 커밋에서 검사가 다시 돌거나 통과했거나, 충돌이 풀렸으면 바로 막힘이 아니다.
+// 검사가 없거나, 취소만 됐거나, 선택 검사가 실패했으면 풀린 것이 아니므로 남긴다. pr 은 열린 PR 목록의 것이고 없으면 기록을 따른다
+function stillStuck(kind, problem, pr) {
+  if (problem?.state !== "stuck") return false
+  if (!pr) return true
+  if (problem.head && pr.head && problem.head !== pr.head) return false
+  if (kind === "ci") return pr.pending === 0 && !ciPassed(pr)
+  return kind !== "conflict" || ["DIRTY", "UNKNOWN", ""].includes(pr.merge)
+}
+
+// 그 클라우드 작업에 남은, 루프가 더 보내지 않기로 한 문제의 종류
 export function stuckProblems(row, prs) {
-  const pr = row.pr && (prs ?? []).find((one) => one.number === row.pr)
-  const solved = {
-    ci: () => ciPassed(pr),
-    conflict: () => !["DIRTY", "UNKNOWN", ""].includes(pr.merge),
-    review: () => false,
-  }
-  return Object.keys(PROBLEMS).filter((kind) => row.problems?.[kind]?.state === "stuck" && !(pr && solved[kind]()))
+  const pr = row.pr ? (prs ?? []).find((one) => one.number === row.pr) : undefined
+  return Object.keys(PROBLEMS).filter((kind) => stillStuck(kind, row.problems?.[kind], pr))
 }
 
 // 「지금 볼 것」 에 보일 작업: 기한이 지났거나, 시작하지 못해 되돌리는 중이거나, 막혔다. 아무도 고치지 않는 실패는 PR 줄로 보인다
@@ -950,6 +976,7 @@ export function fixState(pr, view) {
   if (kinds.length === 0 || own.length === 0) return ""
   const states = kinds.map((kind) => {
     const problem = own.map((row) => row.problems[kind]).find(Boolean)
+    if (problem?.state === "stuck") return stillStuck(kind, problem, pr) ? "stuck" : undefined
     if (problem?.state !== "sent" || kind !== "ci" || !pr.failedAt || pr.failedAt <= Date.parse(problem.at) || pr.pending > 0) return problem?.state
     return undefined
   })
