@@ -38,7 +38,7 @@ export type Rejected = { label: string; why: string }
 
 const text = (value: unknown): string => (typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "")
 
-// 두 글이 겹치지 않는 자리에 따로 있는가. 한 문장을 겹치게 잘라 근거와 결과로 나눠 적은 답을 가려낸다.
+// 두 글이 겹치지 않는 자리에 따로 있는가. 한 문장을 겹치게 잘라 근거와 결과로 나눠 적은 답을 가려낸다. 겹치지 않게 둘로 나눈 답은 막지 못한다.
 // 같은 글이 여러 번 나오면 겹치지 않는 자리가 하나라도 있으면 된다. 한쪽의 첫 자리와 다른 쪽의 마지막 자리만 견주면 안다
 function apart(unit: Unit, a: string, b: string): boolean {
   const parts = unit.prs.flatMap((pr) => [text(pr.title), text(pr.body)])
@@ -61,7 +61,8 @@ function checkCondition(unit: Unit, asked: Asked, row: Record<string, unknown>, 
   if ((verdict === "채움" || verdict === "일부") && !quote) return { why: "quote 에 PR 에서 옮긴 근거 문장이 없다" }
   if (verdict === "채움" && (asked.needsResult || row.outside === true)) {
     if (!result) return { why: "운영이나 실제 환경에서 확인할 조건이라 result 에 확인한 결과를 적은 문장이 필요하다" }
-    if (result === quote || !apart(unit, quote, result)) return { why: "result 는 quote 와 겹치지 않는 다른 문장이어야 한다" }
+    // 한쪽이 다른 쪽에 들어 있으면 다른 자리에 또 있어도 새로 알려 주는 것이 없다
+    if (quote.includes(result) || result.includes(quote) || !apart(unit, quote, result)) return { why: "result 는 quote 와 겹치지 않는 다른 문장이어야 한다" }
   }
   return { answer: { verdict, ...(quote ? { quote, pr: source(quote)!.number } : {}), ...(result ? { result } : {}), at } }
 }

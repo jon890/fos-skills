@@ -157,7 +157,9 @@ const overlaps: Record<string, { pr: Pr; quote: string; result: string; ok: bool
   "제목에서 겹치게 잘라도 거절한다": { pr: { title: STEP, body: "" }, quote: STEP, result: "운영에서 확인하는 절차", ok: false },
   "본문의 다른 자리에서 옮긴 결과면 받는다": { pr: { body: `${STEP}\n${SEEN}` }, quote: STEP, result: SEEN, ok: true },
   "근거는 제목에, 결과는 본문에 있으면 받는다": { pr: { title: STEP, body: SEEN }, quote: STEP, result: SEEN, ok: true },
-  "결과가 근거 안에도 있지만 겹치지 않는 자리에 또 있으면 받는다": { pr: { body: `${STEP} 그리고 ${SEEN}\n\n확인: ${SEEN}` }, quote: `${STEP} 그리고 ${SEEN}`, result: SEEN, ok: true },
+  "제목과 본문에 같은 문장이 있어도 결과가 그 앞부분이면 거절한다": { pr: { title: STEP, body: STEP }, quote: STEP, result: "운영에서 확인하는 절차", ok: false },
+  "본문에 같은 문장이 두 번 있어도 결과가 그 앞부분이면 거절한다": { pr: { body: `${STEP}\n\n${STEP}` }, quote: STEP, result: "운영에서 확인하는 절차", ok: false },
+  "결과가 근거 안에 들어 있으면 다른 자리에 또 있어도 거절한다": { pr: { body: `${STEP} 그리고 ${SEEN}\n\n확인: ${SEEN}` }, quote: `${STEP} 그리고 ${SEEN}`, result: SEEN, ok: false },
   "근거와 결과가 여러 번 나와도 모든 자리가 겹치면 거절한다": {
     pr: { body: "하나둘셋넷다섯 하나둘셋넷다섯 하나둘셋넷다섯" },
     quote: "하나둘셋넷다섯 하나둘셋넷다섯",
