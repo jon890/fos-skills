@@ -48,6 +48,41 @@ test("끝나지 않은 클라우드 작업만 보드 항목과 함께 시작한 
   assert.equal(got.sessions[1].item, null)
 })
 
+test("고치라고 보냈는지와 더 보내지 않기로 했는지를 문제마다 내고, 보내지 못했거나 오래된 기록은 고치는 중이라고 하지 않는다", async () => {
+  const minute = 60_000
+  const at = Date.now() - 5 * minute
+  const sent = { head: "a", count: 1, at, outcome: "sent", result: "보냄" }
+  const problems = {
+    sent: { ci: sent, conflict: sent },
+    stuck: { ci: { ...sent, count: 2, told: true } },
+    failed: { ci: { ...sent, outcome: "failed" }, conflict: { ...sent, outcome: "unknown" } },
+    // 루프가 멈춘 저장소의 기록은 갱신되지 않는다
+    stale: { ci: { ...sent, at: Date.now() - 121 * minute } },
+    // 보낸 뒤에 세션이 고칠 것이 아니라고 판단했다
+    passed: { ci: sent },
+    review: { review: { ...sent, outcome: "failed", reported: true } },
+    none: undefined,
+  }
+  const pass = { ci: { head: "a", at, mark: "", why: "main 에서도 같은 워크플로가 실패한다" } }
+  write(
+    JSON.stringify(
+      Object.entries(problems).map(([id, held], i) =>
+        cloudRow(id, repo, { state: "pr-open", startedAt: i, pr: i + 1, ...(held ? { problems: held as never } : {}), ...(id === "passed" ? { passes: pass } : {}) }),
+      ),
+    ),
+  )
+  const iso = new Date(at).toISOString()
+  assert.deepEqual(Object.fromEntries((await view()).sessions.map((row: { id: string; problems?: object }) => [row.id, row.problems])), {
+    sent: { ci: { state: "sent", at: iso }, conflict: { state: "sent", at: iso } },
+    stuck: { ci: { state: "stuck", at: iso } },
+    failed: undefined,
+    stale: undefined,
+    passed: undefined,
+    review: { review: { state: "stuck", at: iso } },
+    none: undefined,
+  })
+})
+
 test("기록이 깨졌으면 빈 목록과 구별되게 이유를 낸다", async () => {
   write("[{")
   assert.match((await view()).error, /읽지 못했다/)

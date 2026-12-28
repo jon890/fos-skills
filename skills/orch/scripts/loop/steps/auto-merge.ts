@@ -48,7 +48,9 @@
 //        - 체크: 이번 틱의 롤업(OwnPr.rollup)을 CI 감시가 읽은 필수 체크 이름(ciNames)으로 판단한다(core/checks.ts 의 currentChecks).
 //          CI 감시의 기록(ci)은 보지 않는다. 그 PR 의 base 규칙을 읽지 못했으면 `CI 규칙을 읽지 못했다`, 이번 틱에 이름이 없으면 `CI 없음` 이다.
 //        - 보드 항목: 위에서 한 번 읽은 목록.
-//        - 미해결 스레드: THREADS_CMD(없으면 defaultThreadsCmd)를 저장소 폴더에서 OWNER, REPO, PR, GH_HOST 와 ORCH_GH_CACHE=0(gh 캐시를 쓰지 않는다)으로 돌린다. 숫자가 아니면 조회 실패다.
+//        - 미해결 스레드: THREADS_CMD(없으면 defaultThreadsCmd)를 GitHub 포트의 unresolvedThreads 로 저장소 폴더에서 THREADS_TIMEOUT_MS 안에 돌린다.
+//          캐시를 끄는 환경 변수와 남길 몫(GH-RESERVED)은 포트가 맡는다. 숫자가 아니거나 0 이 아니게 끝나면 조회 실패다.
+//          몫 때문에 쉰 것은 errors.ts 가 알리지 않고, 다른 실패와 함께면 그 알림에 넣지 않고 로그에만 AUTO-MERGE-WAIT 로 쓴다.
 //        - 리뷰 체크와 마이그레이션 파일: gh pr view --json statusCheckRollup,files,headRefOid 한 번(캐시 없음)을 나눠 쓴다.
 //          읽은 headRefOid 를 두 값에 붙여, 틱이 읽은 HEAD 와 다르면 `HEAD 가 바뀌었다` 로 기다린다.
 //          그 조회의 files 는 4 의 마이그레이션 판정에 쓴다. files 가 100개 이상이면 lib/pr/pr-files.ts 가 REST 로 다시 읽는다.
@@ -126,7 +128,10 @@ import { beforeCommand, judgeMigrations, migrationOf, migrationsOf, needsVacated
 import type { Migration, MigrationJudgement, OpenMigrations, ReservedMigrations } from "../../lib/pr/auto-merge.ts"
 import type { BoardItem } from "../../lib/board/board.ts"
 import { orchWord, scriptPath } from "../../lib/commands.ts"
+import { GhRateLimit } from "../../lib/github/gh.ts"
+import { reservedOnly } from "../../lib/github/gh-rate-limit.ts"
 import { github, jsonResult } from "../../lib/github/port.ts"
+import type { Got } from "../../lib/github/port.ts"
 import { ghTickOffline, recordGhNetworkResult } from "../../lib/github/gh-tick.ts"
 import { batchHold } from "../../lib/queue/batch-guard.ts"
 import { readHookUpdateLimits, updateLimited } from "../../lib/queue/hook-update-limit.ts"
@@ -143,7 +148,7 @@ import { specTargets } from "../../lib/pr/spec-targets.ts"
 import { makeParent } from "../../lib/paths.ts"
 import { jsonOf, saveText } from "../../lib/fs.ts"
 import { stateFile, type StateFile } from "../../lib/state-layout.ts"
-import { launchDetached, run as runSync, scriptCommand } from "../../lib/proc.ts"
+import { launchDetached, scriptCommand } from "../../lib/proc.ts"
 import { endedInLimitWait } from "../../lib/queue/limit-wait.ts"
 import { turnLine } from "../../lib/queue/queue-turn.ts"
 import { repoQueues } from "../../lib/queue/queue-process.ts"
@@ -164,6 +169,9 @@ const LOOP_DIR = dirname(dirname(fileURLToPath(import.meta.url)))
 
 // AUTO-MERGE-HELD 줄에 옮기는 명령줄의 앞 글자 수
 const HELD_COMMAND_CHARS = 160
+
+// 스레드 명령의 시간 제한. 멈춘 명령이 틱을 붙잡지 않게 한다
+const THREADS_TIMEOUT_MS = 60_000
 
 // 마이그레이션을 보는 열린 PR 조회의 최대 줄 수. 이만큼 오면 잘렸을 수 있다(머리 주석의 「자동 머지」 4)
 const MIGRATION_PR_LIMIT = 200
@@ -332,16 +340,20 @@ async function judgeTarget(
     : names === undefined
       ? { ok: false, error: "CI 없음", wait: "CI 없음" }
       : { ok: true, value: currentChecks(pr.rollup, pr.head) }
-  const threads = (): Fact<string> => {
-    const [owner, name] = pr.slug.split("/")
+  const threads = async (): Promise<Fact<string>> => {
+    const unread = `#${pr.number} 의 미해결 스레드를 읽지 못했다`
     const command = process.env.THREADS_CMD || defaultThreadsCmd(LOOP_DIR)
-    // 방금 푼 스레드를 캐시의 옛 수로 읽지 않는다
-    const got = runSync(["bash", "-c", command], { cwd: ctx.repo, env: { OWNER: owner, REPO: name, PR: String(pr.number), GH_HOST: pr.host, ORCH_GH_CACHE: "0" } })
-    recordGhNetworkResult(got, pr.host)
-    const count = got.stdout.trim()
-    if (got.code !== 0 || !/^\d+$/.test(count)) {
-      return failed(`#${pr.number} 의 미해결 스레드를 읽지 못했다(종료 코드 ${got.code}): ${oneLine((got.stderr || got.stdout).trim())}`)
+    let got: Got<string>
+    try {
+      got = await github().pulls.unresolvedThreads({ host: pr.host, slug: pr.slug }, { number: pr.number, branch: pr.branch }, command, { cwd: ctx.repo, timeoutMs: THREADS_TIMEOUT_MS })
+    } catch (e) {
+      if (!(e instanceof GhRateLimit)) throw e
+      return failed(`${unread}: ${oneLine(e)}`)
     }
+    const done = got.ok ? { code: 0, stdout: got.value, stderr: "", timedOut: false } : { ...got.failure, timedOut: got.failure.kind === "timeout" }
+    recordGhNetworkResult(done, pr.host)
+    const count = done.stdout.trim()
+    if (done.code !== 0 || !/^\d+$/.test(count)) return failed(`${unread}(종료 코드 ${done.code}): ${oneLine((done.stderr || done.stdout).trim())}`)
     seen.set(pr.number, Number(count))
     return { ok: true, value: String(Number(count)) }
   }
@@ -500,7 +512,11 @@ async function autoMerge(
       if (!failed) errors.add(`auto-merge.json 을 쓰지 못했다: ${oneLine(e)}`)
     }
   }
-  return errors.size > 0 ? [...errors].join("; ") : null
+  // 몫을 남기려고 쉰 것은 고장이 아니다. 다른 실패와 함께 알리면 쉬는 시각이 바뀔 때마다 같은 실패를 다시 알린다
+  const broken = [...errors].filter((why) => !reservedOnly(why))
+  if (broken.length === 0) return errors.size > 0 ? [...errors].join("; ") : null
+  for (const why of errors) if (reservedOnly(why)) log(`AUTO-MERGE-WAIT ${why}`)
+  return broken.join("; ")
 }
 
 // Run 에 Orca 메시지로 쓰고 같은 줄을 로그에 쓴다. 쓰지 못하면 false 다. 기록을 남기지 않아 다음 틱이 다시 쓴다

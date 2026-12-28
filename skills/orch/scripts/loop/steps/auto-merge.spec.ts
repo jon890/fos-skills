@@ -16,9 +16,15 @@ import { moveFolder } from "../../../tests/helpers/moved-folder.ts"
 import { noticeHead } from "../../../tests/helpers/notice-head.ts"
 import { verificationWorld } from "../../../tests/helpers/verification-world.ts"
 import { autoMergeConfig } from "../../core/auto-merge.ts"
+import { withGhRateLimitErrors } from "../../lib/github/gh.ts"
+import { withGhCaller } from "../../lib/github/gh-caller.ts"
+import { recordResponse } from "../../lib/github/gh-counters.ts"
+import { ghPort } from "../../lib/github/gh-port.ts"
+import { machineAccountKey, machineGhDir } from "../../lib/github/gh-rate-limit.ts"
+import { withGhTick } from "../../lib/github/gh-tick.ts"
 import { withGitHub } from "../../lib/github/port.ts"
-import { currentRunner, withDetached, withRun } from "../../lib/proc.ts"
-import type { Detached, Runner, RunResult } from "../../lib/proc.ts"
+import { currentRunner, withDetached, withRun, withRunAsync } from "../../lib/proc.ts"
+import type { Detached, RunOptions, Runner, RunResult } from "../../lib/proc.ts"
 import type { AutoMergeState } from "./auto-merge.schema.ts"
 import { migrationContext, queueEndLine, runAutoMerge } from "./auto-merge.ts"
 import { initialState } from "./context.ts"
@@ -134,15 +140,19 @@ function step(t: TestContext, open: OwnPr[], extra: Record<string, unknown> = {}
   const notices: Notice[] = []
   const queues: { pid: number; args: string[] }[] = []
   const threadEnvs: (NodeJS.ProcessEnv | undefined)[] = []
+  const threadCalls: { command: string; opts: RunOptions | undefined }[] = []
+  // 리뷰 댓글 조회는 gh 구현을 그대로 태운다. 남길 몫의 판정과 명령에 넘기는 값을 함께 본다
+  w.github.pulls.unresolvedThreads = ghPort.pulls.unresolvedThreads
   const world = {
     ...w,
     open,
     write,
     spec,
     runs: [{ run: "run_main", specsDir: "specs" }] as StepContext["runs"],
-    threads: ok("0\n"),
-    // 스레드 명령을 부를 때마다 넘긴 환경 변수
+    threads: ok("0\n") as RunResult | ((pr: number) => RunResult),
+    // 스레드 명령을 부를 때마다 넘긴 환경 변수와, 명령 글과 실행 옵션
     threadEnvs,
+    threadCalls,
     // 단계가 읽을 때마다의 ps 줄. 마지막 것은 되풀이한다. null 이면 목록을 읽지 못한다
     ps: [""] as (string | null)[],
     // 큐를 띄우지 못하게 한다
@@ -179,11 +189,14 @@ function step(t: TestContext, open: OwnPr[], extra: Record<string, unknown> = {}
       const state: StepState = { ...initialState(), prs: { ok: true, mine: world.open }, ciNames: new Map(world.open.map((pr) => [pr.number, ["test"]])), verificationGaps: new Map(), ...over }
       const { errors = {}, threads } = await w.as(null, () => {
         const outer = currentRunner()
+        // 스레드 명령은 어느 실행 함수로 보내든 여기서 잡는다
+        const answerThreads = (argv: string[], opts: RunOptions | undefined): RunResult => {
+          threadEnvs.push(opts?.env)
+          threadCalls.push({ command: argv[2], opts })
+          return typeof world.threads === "function" ? world.threads(Number(opts?.env?.PR)) : world.threads
+        }
         const runner: Runner = (argv, opts) => {
-          if (argv[0] === "bash" && String(argv[2]).includes("review_threads.ts")) {
-            threadEnvs.push(opts?.env)
-            return world.threads
-          }
+          if (argv[0] === "bash") return answerThreads(argv, opts)
           if (argv.includes("-Ao")) {
             const listed = world.ps.length > 1 ? world.ps.shift() : world.ps[0]
             return typeof listed === "string" ? ok(listed) : fail("ps 실패")
@@ -207,9 +220,16 @@ function step(t: TestContext, open: OwnPr[], extra: Record<string, unknown> = {}
           queues.push({ pid, args: argv.slice(argv.indexOf("--repo") + 2) })
           return { ok: true, pid }
         }
-        return withDetached(launch, () => withRun(runner, () => runAutoMerge(ctx, state)))
+        return withDetached(launch, () =>
+          withRun(runner, () =>
+            withRunAsync(
+              async (argv, opts) => answerThreads(argv, opts),
+              () => withGhCaller("loop runAutoMerge", () => runAutoMerge(ctx, state)),
+            ),
+          ),
+        )
       })
-      return { error: errors["auto-merge@run_main"], threads }
+      return { error: errors["auto-merge@run_main"], errors, threads }
     },
   }
   return world
@@ -294,6 +314,28 @@ describe("걸 PR 고르기", () => {
     )
   })
 
+  test("THREADS_CMD 로 바꾼 명령을 저장소 폴더에서 60초 제한으로 돌린다", async (t) => {
+    const before = process.env.THREADS_CMD
+    t.after(() => void (before === undefined ? delete process.env.THREADS_CMD : (process.env.THREADS_CMD = before)))
+    process.env.THREADS_CMD = "count-threads"
+    const w = step(t, [own(1)])
+    await w.tick()
+    assert.deepEqual(
+      w.threadCalls.map(({ command, opts }) => [command, opts?.cwd, opts?.timeoutMs, opts?.env?.OWNER, opts?.env?.REPO, opts?.env?.GH_HOST]),
+      [["count-threads", w.repo, 60_000, "o", "r", "github.com"]],
+    )
+  })
+
+  test("스레드 명령이 숫자가 아닌 것을 내면 0개로 읽지 않고 걸지 않는다", async (t) => {
+    for (const stdout of ["", "없음\n", "-1\n"]) {
+      const w = step(t, [own(1)])
+      w.threads = ok(stdout)
+      const { error, threads } = await w.tick()
+      assert.deepEqual([w.queued(), threads?.has(1)], [[], false], JSON.stringify(stdout))
+      assert.match(String(error), /#1 의 미해결 스레드를 읽지 못했다\(종료 코드 0\)/)
+    }
+  })
+
   test("앞 조건에서 멈춰 로컬을 보지 않은 틱이 끼어도 같은 로컬 변경을 두 번 알리지 않는다", async (t) => {
     const w = step(t, [own(1)])
     w.worktree("impl", "feat-1")
@@ -331,6 +373,84 @@ describe("걸 PR 고르기", () => {
     const w = step(t, [own(1)])
     const { error } = await w.tick({ prs: { ok: false, error: "offline" } })
     assert.deepEqual([error, w.queued(), w.state()], [undefined, [], null])
+  })
+})
+
+describe("GitHub 한도", () => {
+  // 남은 수 100 인 GraphQL 카운터를 읽은 컴퓨터. reserve 가 없으면 남길 몫을 켜지 않은 것이다. 초기화 시각(ms)을 돌려준다
+  async function counted(w: ReturnType<typeof step>, reserve?: number): Promise<number> {
+    const config = join(w.root, "home", ".config", "orch")
+    mkdirSync(config, { recursive: true })
+    writeFileSync(join(config, "config.json"), JSON.stringify(reserve === undefined ? {} : { limits: { github_graphql_reserve: reserve } }))
+    const reset = Math.floor(Date.now() / 1000) + 40 * 60
+    const head = `HTTP/2.0 200 OK\r\nX-Ratelimit-Limit: 5000\r\nX-Ratelimit-Used: 4900\r\nX-Ratelimit-Remaining: 100\r\nX-Ratelimit-Reset: ${reset}\r\nX-Ratelimit-Resource: graphql\r\n\r\n{}`
+    await w.as(null, () => recordResponse(machineGhDir(), machineAccountKey(process.env), "github.com", "api graphql", head, Date.now()))
+    return reset * 1000
+  }
+
+  test("남은 한도가 몫보다 적으면 스레드 명령을 보내지 않고 걸지 않으며, 오류로 알리지 않는다", async (t) => {
+    const w = step(t, [own(1), own(2)])
+    const reset = await counted(w, 1000)
+    const first = await w.tick()
+    assert.deepEqual([w.threadCalls, w.queued(), w.notices, first.error], [[], [], [], undefined])
+    assert.equal(first.errors["auto-merge-reserved@run_main"], new Date(reset).toISOString())
+    const again = await w.tick({}, { previous: first.errors })
+    assert.deepEqual([w.threadCalls, w.queued(), w.notices, again.error], [[], [], [], undefined])
+  })
+
+  test("쉬던 조회는 초기화 시각이 지난 틱에 다시 읽고 건다", async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: Date.now() })
+    const w = step(t, [own(1)])
+    const reset = await counted(w, 1000)
+    await w.tick()
+    assert.deepEqual([w.threadCalls.length, w.queued()], [0, []])
+    t.mock.timers.tick(reset - Date.now() + 1000)
+    await w.tick()
+    assert.deepEqual([w.threadCalls.length, w.queued()], [1, [["1"]]])
+  })
+
+  test("몫을 켜지 않으면 남은 수가 적어도 읽고 건다", async (t) => {
+    const w = step(t, [own(1)])
+    await counted(w)
+    const { error } = await w.tick()
+    assert.deepEqual([error, w.threadCalls.length, w.queued()], [null, 1, [["1"]]])
+  })
+
+  test("쉰 PR 과 함께 난 다른 실패는 알리고, 쉰다는 글은 그 알림에 넣지 않는다", async (t) => {
+    const w = step(t, [own(1), own(2)])
+    await counted(w, 1000)
+    // 1 은 몫 때문에 쉬고, 2 는 다른 까닭으로 실패한다. 2 의 명령만 보낸 것처럼 답하게 포트를 바꾼다
+    w.github.pulls.unresolvedThreads = async (ref, pr, command, read) =>
+      pr.number === 1 ? ghPort.pulls.unresolvedThreads(ref, pr, command, read) : { ok: false, failure: { kind: "exit", code: 1, stdout: "", stderr: "HTTP 502", command } }
+    const { error } = await w.tick()
+    assert.deepEqual([w.threadCalls, w.queued()], [[], []])
+    assert.match(String(error), /#2 의 미해결 스레드를 읽지 못했다\(종료 코드 1\): HTTP 502/)
+    assert.doesNotMatch(String(error), /GH-RESERVED|#1 /)
+  })
+
+  const limited: RunResult = fail("gh: API rate limit exceeded for user ID 1. (HTTP 403)\n")
+
+  test("스레드 명령이 한도 초과로 실패하면 그 PR 은 걸지 않고 이유를 남기며 다음 PR 을 본다", async (t) => {
+    const w = step(t, [own(1), own(2)])
+    w.threads = (pr) => (pr === 1 ? limited : ok("0\n"))
+    const { error } = await w.tick()
+    assert.deepEqual(w.queued(), [["2"]])
+    assert.match(String(error), /#1 의 미해결 스레드를 읽지 못했다\(종료 코드 1\): gh: API rate limit exceeded/)
+  })
+
+  test("포트가 한도 초과를 예외로 던져도 틱을 끝내지 않고 그 PR 의 이유로 남긴다", async (t) => {
+    const w = step(t, [own(1), own(2)])
+    w.threads = (pr) => (pr === 1 ? limited : ok("0\n"))
+    const { error } = await withGhRateLimitErrors(() => w.tick())
+    assert.deepEqual(w.queued(), [["2"]])
+    assert.match(String(error), /#1 의 미해결 스레드를 읽지 못했다: GitHub API 한도 초과/)
+  })
+
+  test("스레드 명령이 GitHub 에 연결하지 못하면 이번 틱의 판정을 멈춘다", async (t) => {
+    const w = step(t, [own(1), own(2)])
+    w.threads = fail("error connecting to api.github.com\n")
+    await withGhTick(() => w.tick())
+    assert.deepEqual([w.threadCalls.length, w.queued()], [1, []])
   })
 })
 

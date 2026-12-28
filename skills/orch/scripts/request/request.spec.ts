@@ -22,6 +22,7 @@ import { main as orch } from "../../bin/orch.ts"
 import { freshReference, startScript, throughEntry } from "../../tests/helpers/entry-start.ts"
 import { memoryLock } from "../../tests/helpers/heavy-slot-world.ts"
 import { inProcess } from "../../tests/helpers/in-process.ts"
+import { fakePs } from "../../tests/helpers/fake-ps.ts"
 import { withInprocReference } from "../../tests/helpers/reference-inproc.ts"
 import { noticeHead } from "../../tests/helpers/notice-head.ts"
 import { repoGit } from "../../tests/helpers/repo-git.ts"
@@ -173,7 +174,8 @@ function runner(argv: string[], opts: RunOptions, refuse: Runner): RunResult {
   // 아침 정리가 부르는 보드 맞추기의 조회다. 워크트리는 주 checkout 하나이고 원격은 없다
   if (argv[0] === "git" && argv.includes("worktree") && argv.includes("list")) return { code: 0, stdout: `worktree ${opts.cwd ?? argv[2]}\nbranch refs/heads/main\n\n`, stderr: "", timedOut: false }
   if (argv[0] === "git" && (argv.includes("symbolic-ref") || argv.includes("fetch"))) return { code: 1, stdout: "", stderr: "", timedOut: false }
-  return repoGit(refuse)(argv, opts)
+  // loop.json 의 pid 는 이 테스트 프로세스다. 생존 판정의 ps 에는 fakePs 가 루프로 답한다
+  return repoGit(fakePs(refuse))(argv, opts)
 }
 
 // 제품 코드의 run 을 거치지 않는 보드 위치 git(modules/kit/git-exec.ts)과 진입점의 참고 파일 생성기도 이 프로세스의 실행기로 보낸다

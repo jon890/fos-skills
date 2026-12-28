@@ -48,7 +48,7 @@ const REVIEW: HelpDoc = {
   args: "<PR> [옵션]",
   options: [
     ["--review-worker", "봇이나 리뷰 CI 가 있어도 만든다"],
-    ["--impl-agent", "claude, codex, grok. 이력에 구현한 worker 가 없을 때만 준다"],
+    ["--impl-agent", "claude, codex, grok. 이력에 구현한 worker 가 없거나 기록이 서로 다를 때만 준다"],
     ["--out", "만들 파일. 같은 PR 을 다시 리뷰하면 spec-review-pr-<N>-<꼬리>.md 로 준다. 브랜치도 그 꼬리를 쓴다"],
     ["--force", "있는 파일을 덮는다. 채운 배경이 사라진다"],
     ["--specs-dir", "지시서 폴더(기본 orch paths specs)"],

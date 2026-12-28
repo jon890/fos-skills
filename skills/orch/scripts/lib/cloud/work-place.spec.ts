@@ -112,6 +112,12 @@ test("보낼 글에 홈 폴더의 경로가 남으면 지시서의 어느 칸이
   assert.match(reasonOf(place(["common: spec-other.md"])), /공통 지시서: .*spec-other\.md/)
 })
 
+const metaOf = (file: string) => {
+  const spec = readSpecFrontmatter(readFileSync(file, "utf8"))
+  assert.ok(spec.format === "frontmatter")
+  return spec.meta
+}
+
 test("고르는 데와 시작 직전의 확인은 원격을 읽지 않는다. 자리를 잡는 잠금 안과 틱마다 부른다", () => {
   turnOn()
   const file = cloudSpec(world.repo, "p", { lines: ["pr_base: release"] })
@@ -120,7 +126,7 @@ test("고르는 데와 시작 직전의 확인은 원격을 읽지 않는다. �
   world.extra = (argv, opts) => (asked.push(argv.join(" ")), answers(argv, opts))
   assert.equal(world.run(() => workPlace(world.repo, file, readSpecFrontmatter(readFileSync(file, "utf8")), world.now))?.cloud, true)
   assert.equal(
-    world.run(() => sendRefusal(world.repo, file, { text: readFileSync(file, "utf8"), auto: true }, world.now)),
+    world.run(() => sendRefusal(world.repo, file, { text: readFileSync(file, "utf8"), auto: true, meta: metaOf(file) }, world.now)),
     null,
   )
   assert.deepEqual(
@@ -132,7 +138,11 @@ test("고르는 데와 시작 직전의 확인은 원격을 읽지 않는다. �
 test("기다리는 사이 작업 폴더의 이름을 바꿨어도 옛 경로로 적힌 지시서를 읽는다", () => {
   mkdirSync(join(world.repo, ".orch/specs"), { recursive: true })
   const file = join(world.repo, ".orch/specs/a.md")
-  const check = (text: string) => world.run(() => [sendRefusal(world.repo, file, { text, auto: false }, world.now), macOnly(file)])
+  const check = (text: string) =>
+    world.run(() => [
+      sendRefusal(world.repo, file, { text, auto: false, meta: { worker: { agent: "claude", model: "claude-opus-5-6", effort: "medium", row: "small-fix", reason: "작은 변경" } } }, world.now),
+      macOnly(file),
+    ])
   for (const [line, refusal, mac] of [
     ["cloud: only", null, false],
     ["cloud: false", "지시서에 cloud: false 가 있다", true],
@@ -145,16 +155,55 @@ test("기다리는 사이 작업 폴더의 이름을 바꿨어도 옛 경로로 
   }
 })
 
-test("클라우드를 켜지 않은 저장소, Codex 클라우드를 켜지 않은 저장소의 Codex 지시서는 맥이다", () => {
+test("클라우드를 켜지 않은 저장소는 맥이고, Codex 클라우드를 켠 저장소의 Codex 지시서는 Codex 로 클라우드에서 시작한다", () => {
   turnOn()
   const codex = "worker: { agent: codex, model: gpt-5.5, effort: medium, row: small-fix, reason: 작은 변경 }"
-  assert.match(reasonOf(place([codex])), /cloud\.codex\.enabled/)
   world.config({ cloud: { enabled: true, codex: { enabled: true } } })
-  assert.equal(place([codex])?.cloud, true)
+  const own = place([codex])
+  assert.deepEqual(own?.cloud && [own.auto, own.swap, own.advice], [true, undefined, undefined])
   const stage = ["loop: { spec: docs/features/pay/spec.md, stages: implementation 2/3 }", "permissions: [ push, pr-create, review-comment ]"]
   assert.equal(place([codex, ...stage])?.cloud, true, "구현 단계도 맡긴다")
   world.config({})
   assert.match(reasonOf(place()), /cloud\.enabled 가 꺼져/)
+})
+
+test("Codex 클라우드를 쓸 수 없는 저장소의 Codex 지시서는 일의 크기에 맞는 Claude 로 바꿔 클라우드에서 시작한다. 지시서 파일은 그대로다", () => {
+  turnOn()
+  const swapOf = (lines: string[], body = "") => {
+    const found = place(lines, body)
+    return found?.cloud ? found.swap && [found.swap.from.model, found.swap.to.model, found.swap.to.effort, found.swap.reason] : reasonOf(found)
+  }
+  const off = "이 저장소의 cloud.codex.enabled 가 꺼져 있다"
+  assert.deepEqual(swapOf([CODEX]), ["gpt-5.5", "claude-sonnet-5-6", "high", `${off}. 할 일이 1개다`])
+  assert.deepEqual(swapOf([CODEX], "- 고친다.\n".repeat(6)), ["gpt-5.5", "claude-opus-5-6", "high", `${off}. 할 일이 7개다`])
+  assert.match(readFileSync(join(world.repo, "a.md"), "utf8"), /agent: codex, model: gpt-5\.5/)
+  // Codex 에만 있는 제한은 바꿔 띄우는 Claude 에 적용하지 않는다
+  assert.equal(place([CODEX, "merge: { draft: 다른 배포를 기다린다 }"])?.cloud, true)
+  enableCodex()
+  machine()
+  assert.equal(swapOf([CODEX]), undefined, "Codex 클라우드를 쓸 수 있으면 바꾸지 않는다")
+  world.machine({ cloud: { account: CLOUD_ACCOUNT }, work: { hosts: ["git.example.com"] } })
+  assert.match(String(swapOf([CODEX])), /claude-sonnet-5-6,high,맥 설정 cloud\.codex\.repos 에/)
+})
+
+test("리뷰 지시서, 사용자가 에이전트를 정한 지시서, cloud: false 는 Claude 로 바꾸지 않고 맥에 둔다", () => {
+  turnOn()
+  assert.match(reasonOf(place([CODEX.replace("small-fix", "review")])), /cloud\.codex\.enabled 가 꺼져 있다\. 리뷰와 검증은/)
+  assert.match(reasonOf(place([CODEX.replace(" }", ", outside: 사용자가 정했다 }")])), /worker\.outside/)
+  assert.equal(reasonOf(place([CODEX, "cloud: false"])), "지시서에 cloud: false 가 있다")
+})
+
+test("Claude 지시서의 모델은 바꾸지 않고 기준과 다를 때만 권장 모델을 붙인다. 모드가 꺼져 있으면 붙이지 않는다", () => {
+  const worker = (model: string) => `worker: { agent: claude, model: ${model}, effort: high, row: small-fix, reason: 작은 변경, outside: 클라우드 }`
+  assert.equal(place([worker("claude-opus-5-6")]), null)
+  turnOn()
+  for (const mark of [[], ["cloud: true"]]) {
+    const other = place([worker("claude-opus-5-6"), ...mark])
+    assert.match((other?.cloud && other.advice) || "", /권장 모델은 claude-sonnet-5-6 high/)
+    assert.equal(other?.cloud && other.swap, undefined)
+    const same = place([worker("claude-sonnet-5-6"), ...mark])
+    assert.equal(same?.cloud && same.advice, undefined)
+  }
 })
 
 test("회사 저장소는 클라우드 설정이 켜져 있고 지시서에 어떤 표시가 있어도 클라우드로 가지 않는다", async () => {

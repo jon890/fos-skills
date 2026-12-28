@@ -120,3 +120,34 @@ test("Codex 클라우드를 켜지 않은 저장소의 Codex 지시서는 그 �
   const done = await start()
   assert.deepEqual(placeOf(done.stdout), ["WORK-PLACE 맥 이 저장소의 cloud.codex.enabled 가 꺼져 있다"], both(done))
 })
+
+const TABLE_CODEX = "worker: { agent: codex, model: gpt-6.2-sol, effort: low, row: small-fix, reason: 작은 변경 }"
+
+test("cloud 칸이 없는 Codex 지시서는 Claude 로 바꿔 클라우드에서 먼저 시작하고, 바꾼 모델과 이유를 시작 줄과 대기 항목에 남긴다", async () => {
+  turnOn()
+  mark([TABLE_CODEX])
+  const done = await start()
+  assert.equal(done.code, 0, both(done))
+  assert.match(
+    placeOf(done.stdout).join("\n"),
+    /^WORK-PLACE 클라우드 .*모델을 바꾼다: codex gpt-6\.2-sol low 대신 claude claude-sonnet-5-6 high\(이 저장소의 cloud\.codex\.enabled 가 꺼져 있다\. 할 일이 1개다\)$/,
+  )
+  const [row] = waits()
+  assert.deepEqual([macStarts(), row.cloudFirst, row.cloud?.provider, row.cloudSwap?.to.model], [0, true, undefined, "claude-sonnet-5-6"])
+})
+
+test("후보 밖 이유로 정한 Codex 지시서는 바꾸지 않고 맥에 보낸다", async () => {
+  turnOn()
+  mark([TABLE_CODEX.replace(" }", ", outside: 사용자가 정했다 }")])
+  const done = await start()
+  assert.match(placeOf(done.stdout).join("\n"), /^WORK-PLACE 맥 이 저장소의 cloud\.codex\.enabled 가 꺼져 있다\. 지시서가 worker\.outside 로 정한/, both(done))
+  assert.deepEqual(waits(), [])
+})
+
+test("Claude 지시서는 적은 모델로 시작하고, 기준과 다르면 권장 모델을 시작 줄에 한 번 적는다", async () => {
+  turnOn()
+  mark()
+  const done = await start()
+  assert.equal(done.stdout.match(/권장 모델은 claude-sonnet-5-6 high/g)?.length, 1, both(done))
+  assert.equal(waits()[0].cloudSwap, undefined)
+})

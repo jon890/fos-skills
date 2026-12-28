@@ -44,7 +44,7 @@ import { mainCheckout } from "../git.ts"
 import { publishWaiting, type LastTry } from "../machine/launch-turn.ts"
 import { finished, readRecords, recordedAtOf } from "../distribution/handoff-records.ts"
 import { limitWaiting, retryWaiting } from "./launch-retry.ts"
-import type { LaunchRequest, LaunchWait as WaitRow } from "./launch-wait-row.ts"
+import type { LaunchRequest, LaunchWait as WaitRow, ModelSwap } from "./launch-wait-row.ts"
 import { allLaunches } from "./launched.ts"
 import type { Launch } from "./launched-workers.schema.ts"
 import { parseStarts, type Start } from "./open-pr-starts.schema.ts"
@@ -80,6 +80,12 @@ export type LaunchWait = WaitRow & { waitBoard?: WaitBoard }
 
 const textOrNone = (value: unknown) => value === undefined || typeof value === "string"
 
+const validSwap = (swap: unknown): boolean =>
+  swap === undefined ||
+  (isObject(swap) &&
+    typeof swap.reason === "string" &&
+    [swap.from, swap.to].every((worker) => isObject(worker) && [worker.agent, worker.model, worker.effort].every((value) => typeof value === "string")))
+
 const cloudFields = (row: Record<string, unknown>) =>
   (row.cloud === undefined || (isObject(row.cloud) && [row.cloud.key, row.cloud.issue].every((value) => value === null || typeof value === "string"))) &&
   (row.cloudPending === undefined || row.cloudPending === true) &&
@@ -88,6 +94,7 @@ const cloudFields = (row: Record<string, unknown>) =>
   (row.cloudSpecLost === undefined || row.cloudSpecLost === true) &&
   (row.cloudFailures === undefined || Number.isInteger(row.cloudFailures)) &&
   (row.workAt === undefined || Number.isFinite(row.workAt)) &&
+  validSwap(row.cloudSwap) &&
   validWaitBoard(row.waitBoard) &&
   textOrNone(row.cloudBlocked) &&
   textOrNone(row.cloudReturned)
@@ -574,6 +581,21 @@ export function clearCloud(row: LaunchWait): void {
   delete row.cloudFirst
   delete row.cloudBlocked
   delete row.cloudOnly
+  delete row.cloudSwap
+}
+
+export function setSwap(row: LaunchWait, swap: ModelSwap | undefined): void {
+  if (swap) row.cloudSwap = swap
+  else delete row.cloudSwap
+}
+
+// 출근 모드가 고른 항목을 지금 띄울 모델에 맞춘다. 기다리는 사이 Codex 클라우드를 켜거나 끄면 띄울 제공자도 바뀐다.
+// 제공자를 옛값으로 두면 시작 직전 확인이 "에이전트가 달라졌다" 로 틱마다 막아 맥에 자리가 날 때까지 묶인다
+export function fitCloud(row: LaunchWait, agent: string, swap: ModelSwap | undefined): void {
+  setSwap(row, swap)
+  if (!row.cloud) return
+  if (agent === "codex") row.cloud.provider = "codex"
+  else delete row.cloud.provider
 }
 
 // 지시서가 더는 `cloud: only` 가 아닌 항목에서 그 표시와, 그 표시 때문에 적은 이유와 횟수를 지운다
@@ -594,6 +616,7 @@ function markCloud(row: LaunchWait, request: LaunchRequest): void {
   if (request.workAt !== undefined) row.workAt = request.workAt
   if (request.cloudReturned) row.cloudReturned = request.cloudReturned
   if (row.cloudReturned !== undefined) return
+  setSwap(row, request.cloudSwap)
   if (request.cloud) {
     row.cloud = request.cloud
     if (blocked) row.cloudBlocked = blocked
