@@ -8,7 +8,10 @@ import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
 import { tempDir } from "../../../../modules/testkit/temp.ts"
 import { configOf } from "../../hooks/lib/repo-config.ts"
 import { boardPathIn } from "../../../../modules/work-board/path.ts"
-import { loadConfig, updateConfig, type Config } from "./config.ts"
+import { fakePs } from "../../tests/helpers/fake-ps.ts"
+import { relinkBoard } from "./board/board-relink.ts"
+import { ConfigError, loadConfig, updateConfig, type Config } from "./config.ts"
+import { moveFolder } from "./layout/folder-move.ts"
 import { FOLDER_MARKER_TEXT, folderDoubt, folderState, makeFolder, visitOther, StateUnavailable, startFolder, trackedPath, usesWorkFolder, workFolder, worktreeFolder } from "./folder-place.ts"
 import { ensure, orchDir, pathOf, trackedFile } from "./paths.ts"
 import { withRun } from "./proc.ts"
@@ -406,6 +409,66 @@ test("같은 추적 파일이 양쪽에 있으면 막고, 추적하지 않는 �
       (error: Error) => error.message.includes(join(repo, ".orch/overlay.md")) && error.message.includes(join(repo, ".foreman/overlay.md")),
     ),
   )
+})
+
+// 없는 파일을 가리키는 링크
+function dangling(rel: string): void {
+  mkdirSync(dirname(join(repo, rel)), { recursive: true })
+  symlinkSync("absent.json", join(repo, rel))
+}
+
+test("추적하는 .foreman 의 설정이 끊긴 링크면 옮기기 전, 옮긴 뒤, 되돌린 뒤 모두 설정 오류를 내고 기본 보드의 worker 줄을 바꾸지 않는다", () => {
+  const board = '{"items":[{"id":"a","title":"글","status":"doing","workers":[{"role":"impl","worktree":"wt","dispatch":"ctx_a","branch":"feat/a","pr":null,"status":"doing"}]}]}'
+  put(".orch/board.json", board)
+  dangling(".foreman/config.json")
+  put("a.txt", "코드")
+  track(".foreman/config.json", "a.txt")
+  put(".git/info/exclude", "/.orch/\n")
+  const refuse = () => ({ code: 1, stdout: "", stderr: "", timedOut: false as const })
+  const run = <T>(body: () => T): T => withRun((argv, opts) => (argv[0] === "git" ? git.run(argv.slice(1), opts) : fakePs(refuse)(argv, opts)), body)
+  const kept = (name: string, when: string) => {
+    run(() => {
+      assert.equal(pathOf("config", repo), join(repo, ".foreman/config.json"), when)
+      assert.throws(() => loadConfig(repo), ConfigError, when)
+      assert.throws(() => relinkBoard(repo, join(repo, "wt"), null, "ctx_a", "ctx_b"), ConfigError, when)
+    })
+    assert.equal(readFileSync(join(repo, name, "board.json"), "utf8"), board, when)
+  }
+  kept(".orch", "옮기기 전")
+  assert.equal(run(() => moveFolder(repo, { to: "new", waitMs: 50 })).kind, "done")
+  kept(".foreman", "옮긴 뒤")
+  assert.equal(run(() => moveFolder(repo, { to: "old", waitMs: 50 })).kind, "done")
+  kept(".orch", "되돌린 뒤")
+})
+
+for (const [name, here, there] of [
+  ["양쪽이 모두 끊긴 링크면", dangling, dangling],
+  ["지금 폴더에는 파일이, 다른 폴더에는 추적하는 끊긴 링크가 있으면", put, dangling],
+  ["지금 폴더에는 끊긴 링크가, 다른 폴더에는 추적하는 파일이 있으면", dangling, put],
+] as const)
+  test(`${name} 설정이 양쪽에 있는 것으로 보고 막는다`, () => {
+    put(".orch/board.json")
+    here(".orch/config.json")
+    there(".foreman/config.json")
+    inGit(() => assert.equal(trackedPath(repo, "config.json"), join(repo, ".orch/config.json"), "다른 폴더의 것을 추적하지 않으면 지금 폴더를 쓴다"))
+    track(".foreman/config.json")
+    inGit(() =>
+      assert.throws(
+        () => trackedPath(repo, "config.json"),
+        (error) => error instanceof StateUnavailable && /함께 있다/.test(error.message),
+      ),
+    )
+  })
+
+test("추적하는 hooks 가 폴더를 가리키는 링크면 거기서 찾고, 지금 폴더에도 hooks 가 있으면 지금 폴더를 쓴다", () => {
+  put(".orch/board.json")
+  put("shared/hooks/worker-start.ts", "")
+  mkdirSync(join(repo, ".foreman"))
+  symlinkSync("../shared/hooks", join(repo, ".foreman/hooks"))
+  track(".foreman/hooks")
+  inGit(() => assert.equal(pathOf("hooks", repo), join(repo, ".foreman/hooks")))
+  mkdirSync(join(repo, ".orch/hooks"))
+  inGit(() => assert.equal(pathOf("hooks", repo), join(repo, ".orch/hooks")))
 })
 
 // ---- 워크트리 ----

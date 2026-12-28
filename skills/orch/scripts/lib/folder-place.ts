@@ -342,19 +342,32 @@ export function makeFolder(dir: string): string | undefined {
 
 // ---- 추적 파일과 워크트리의 자리 ----
 
+// kindOf 와 같지만 링크를 따라가지 않는다. 링크는 file 이다
+function linkKind(path: string): "dir" | "file" | null {
+  let stat
+  try {
+    stat = lstatSync(path, { throwIfNoEntry: false })
+  } catch (error) {
+    if (codeOf(error) === "ENOTDIR") return null
+    throw error
+  }
+  return stat ? (stat.isDirectory() ? "dir" : "file") : null
+}
+
 // 추적할 수 있는 파일(overlay.md, config.json, specs/spec-common.md, hooks/, bin/)의 지금 자리. 이름을 옮기는 PR 을 받은 때와 폴더를 옮긴 때가 달라
 // 추적 파일만 다른 이름의 폴더에 있을 수 있다. 있는 쪽을 내고, 양쪽에 있으면 던진다. 폴더(hooks, bin)는 한쪽에만 있을 때만 그쪽이다.
 // 추적하지 않는 파일도 드는 specs 는 폴더로 묻지 않고 spec-common.md 만 묻는다
 export function trackedPath(main: string, rel: string, name: WorkFolderName = workFolder(main)): string {
   const here = join(main, name, rel)
   const there = join(main, otherFolderName(name), rel)
-  const thereKind = kindOf(there)
+  // 링크는 가리키는 곳이 아니라 링크 자체로 본다. 끊긴 링크를 없는 것으로 보면 설정이 없다고 읽고 기본 보드에 쓴다. git 도 링크를 파일 하나로 추적한다
+  const thereKind = linkKind(there)
   if (thereKind === null) return here
   const under = relative(main, there).split(sep).join("/")
   const tracked = trackedFiles(main)
   if (thereKind === "file" ? !tracked.has(under) : ![...tracked].some((file) => file.startsWith(`${under}/`))) return here
-  if (!exists(here)) return there
-  if (thereKind === "dir") return here
+  if (linkKind(here) === null) return there
+  if (kindOf(there) === "dir") return here
   throw unavailable(blockedText(`같은 파일이 ${here} 와 ${there} 에 함께 있다`))
 }
 
