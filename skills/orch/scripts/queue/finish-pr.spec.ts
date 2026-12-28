@@ -34,6 +34,7 @@ import type { Done, HookFake } from "../../tests/helpers/queue-world.ts"
 import { runBody } from "../../tests/fixtures/node-body.ts"
 import { finishWorld } from "../../tests/fixtures/finish-pr-run.ts"
 import { CODEX_LIMIT_REQUEST } from "../../tests/fixtures/worker-screens.ts"
+import { fakeWaits } from "../../tests/helpers/fake-waits.ts"
 
 // 정리 스크립트를 다시 부르는 횟수. finish-pr.ts 의 동작 규칙 값이다
 const CLEANUP_TRIES = 5
@@ -132,6 +133,8 @@ type Ctx = {
   env: NodeJS.ProcessEnv
   finish: (args: string[], env?: Record<string, string>, pr?: string, entry?: (args: string[]) => Promise<number>) => Promise<Done>
   calls: () => string[]
+  // 마무리가 쉬겠다고 한 간격(ms). 실제로는 쉬지 않는다
+  slept: number[]
   branchExists: () => boolean
 }
 
@@ -199,6 +202,7 @@ function setup(t: TestContext): Ctx {
     git,
     tidyBoard: (file) => world.tidyBoard(["--board", file, "--repo", repo], env),
     syncBoard: (file) => world.syncBoard(["--board", file, "--repo", repo], env),
+    slept: world.slept,
     state: {
       pr: { state: "MERGED", merge, branch, title: "[PROJ-123] 로그인 고침", head: "f".repeat(40) },
       runs: runs([later, "completed", "success"], [merge, "completed", "skipped"]),
@@ -1547,10 +1551,12 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
   test("머지를 기다리는 중에 다시 걸리면 그때부터 기한을 다시 재고, 머지 뒤에는 한 번만 돈다", async (t) => {
     const c = setup(t)
     const pidFile = join(c.tmp, "queue", "finish-77.pid")
-    const from = Date.now()
+    // 시계는 마무리 호출 안에서만 앞당겨지므로 첫 조회에서 잰다
+    let from: number | undefined
     let asked = false
     // 처음 기한은 900ms 다. 300ms 에 다시 걸고, 처음 기한을 넘긴 1초에 머지한다
     const entry = withPrFacts(() => {
+      from ??= Date.now()
       const spent = Date.now() - from
       if (spent >= 300 && !asked) {
         asked = true
@@ -2408,6 +2414,8 @@ describe("finish-pr after-deploy", { concurrency: 4 }, () => {
     assert.equal(lastLine(r), "FINISH-FAIL", both(r))
     assert.equal(inputs(file)[0]?.deploy, "timeout")
     assert.deepEqual(starting(c.calls(), "board"), [])
+    // --poll-interval 0.01초마다 쉬며 배포 기한을 채운다
+    assert.ok(c.slept.length > 1 && c.slept.every((ms) => ms === 10), String(c.slept))
   })
 
   test("배포가 실패하면 업무 완료 명령을 돌리지 않는다", async (t) => {
@@ -3717,10 +3725,10 @@ describe("finish-pr 머지 알림", { concurrency: 4 }, () => {
     writeFileSync(join(launches, "ctx_w.json"), JSON.stringify(launch))
     const machine = { ORCH_MACHINE_DIR: c.env.ORCH_MACHINE_DIR!, ORCH_MACHINE_CONFIG: join(c.tmp, "machine.json") }
     codexWeekly(machine)
-    const started = Date.now()
     const r = await c.finish(["--run", "run_1", "--complete", "--worker-done-timeout", "1"], machine)
     assert.equal(r.code, 0, both(r))
-    assert.ok(Date.now() - started < 30_000, "시한까지 기다리지 않는다")
+    const waited = c.slept.reduce((sum, ms) => sum + ms, 0)
+    assert.ok(waited < 30_000, `시한까지 기다리지 않는다: ${waited}ms`)
     assert.deepEqual(starting(c.calls(), SEND), [])
     has(r.stdout, "notify: worker 멈춤: ctx_w 는 Codex 주간 상한이라")
     assert.ok(starting(c.calls(), "sweep ").length > 0, c.calls().join("\n"))
@@ -4688,6 +4696,7 @@ test("정리와 배포 확인의 fetch 가 ref 잠금 충돌이면 다시 받은
     const c = setup(t)
     const real = c.memory.run.bind(c.memory)
     const fetches: Record<string, number> = { cleanup: 0, deploy: 0 }
+    const waits = fakeWaits(t)
     c.memory.run = (args, call) => {
       const kind = !args.includes("fetch") ? null : args.includes("--prune") ? "cleanup" : args.at(-1) === baseRefspec("main") ? "deploy" : null
       // 앞의 두 번만 실패한다
@@ -4697,6 +4706,9 @@ test("정리와 배포 확인의 fetch 가 ref 잠금 충돌이면 다시 받은
     assert.equal(r.code, 0, both(r))
     assert.equal(starting(c.calls(), "sweep ").length, 1)
     assert.deepEqual(fetches, { cleanup: tries, deploy: tries }, both(r))
+    // 정리와 배포 확인이 각자 다시 받기 전에 쉰다
+    assert.deepEqual(waits, tries === 3 ? [100, 200, 100, 200] : [], both(r))
+    t.mock.restoreAll()
   }
 })
 

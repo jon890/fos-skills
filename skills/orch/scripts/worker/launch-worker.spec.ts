@@ -40,6 +40,7 @@ import { callIn } from "../../tests/helpers/queue-world.ts"
 import { main as limitClear } from "./limit-clear.ts"
 import type { launchLimits } from "../lib/accounts/launch-limits.ts"
 import { decideSettings } from "./launch-worker.ts"
+import { fakeSleeps } from "../../tests/helpers/fake-waits.ts"
 
 useLaunchWorld()
 
@@ -1434,7 +1435,8 @@ describe("모델 세대", () => {
     assert.equal(history().effective.modelId, "claude-sonnet-5-7")
   })
 
-  test("Claude 세션 기록을 읽지 못하면 modelId 는 null 이고 기록의 model 은 표의 모델 ID 다", async () => {
+  test("Claude 세션 기록을 읽지 못하면 modelId 는 null 이고 기록의 model 은 표의 모델 ID 다", async (t) => {
+    const waits = fakeSleeps(t)
     writeFileSync(spec, SONNET)
     env.CLAUDE_CONFIG_DIR = join(tmp, "empty-home")
     env.LAUNCH_MODEL_WAIT = "0.5"
@@ -1443,6 +1445,8 @@ describe("모델 세대", () => {
     assert.equal(r.code, 0, both(r))
     assert.equal(history().model, "claude-sonnet-5-6")
     assert.equal(history().effective.modelId, null)
+    // LAUNCH_MODEL_WAIT 0.5초를 한 번 쉬며 채운 뒤 그만둔다
+    assert.deepEqual(waits, [500])
   })
 
   test("지시서가 처음부터 계열 이름이어도 실제 모델 ID 와 지시서의 할 일·파일 수를 이력에 남긴다", async () => {
