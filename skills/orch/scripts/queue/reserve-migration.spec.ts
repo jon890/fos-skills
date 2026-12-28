@@ -18,6 +18,7 @@ import { withGitHub } from "../lib/github/port.ts"
 import type { RunResult } from "../lib/proc.ts"
 import { localDateDigits } from "../lib/pr/reservations.ts"
 import { GITHUB_PR_FILES_MAX } from "../lib/pr/pr-files.ts"
+import { fakeWaits } from "../../tests/helpers/fake-waits.ts"
 
 const OLD = "2020-01-01T00:00:00Z"
 const LATER = "2099-01-01T00:00:00Z"
@@ -224,7 +225,8 @@ test("번호 예약의 fetch와 ls-remote는 호출한 워크트리의 SSH 명�
   await observe(undefined, undefined, repo)
 })
 
-test("번호 예약의 fetch 가 ref 잠금 충돌이면 다시 받고, 끝까지 풀리지 않으면 조회 실패로 알린다", async () => {
+test("번호 예약의 fetch 가 ref 잠금 충돌이면 다시 받고, 끝까지 풀리지 않으면 조회 실패로 알린다", async (t) => {
+  const waits = fakeWaits(t)
   const stderr = `error: cannot lock ref 'refs/remotes/origin/main': is at ${"1".repeat(40)} but expected ${"2".repeat(40)}`
   const reserveAfter = async (failures: number) => {
     let fetches = 0
@@ -236,9 +238,11 @@ test("번호 예약의 fetch 가 ref 잠금 충돌이면 다시 받고, 끝까�
   assert.notEqual(stuck.status, 0)
   assert.equal(stuck.fetches, 4)
   assert.match(stuck.stdout, /^LOOKUP-FAIL origin main 를 받지 못했다.*cannot lock ref/)
+  assert.deepEqual(waits.splice(0), [100, 200, 300])
   const again = await reserveAfter(2)
   assert.equal(again.status, 0, again.stdout + again.stderr)
   assert.equal(again.fetches, 3)
+  assert.deepEqual(waits, [100, 200])
 })
 
 function ok(done: Result): string {

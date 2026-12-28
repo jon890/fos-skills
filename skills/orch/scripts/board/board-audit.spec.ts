@@ -824,3 +824,46 @@ test("보드가 없으면 건너뛰고, 모르는 옵션은 사용법 오류다"
   assert.equal((await call(["extra"])).code, 2)
   assert.match((await call(["--help"])).stdout, /orch board audit/)
 })
+
+describe("이유 없는 날짜 대기", () => {
+  test("옛 단계를 끝에 한 묶음으로 보이고 끝내지 않으며, 이유를 적은 단계와 다른 대기는 넣지 않는다", async () => {
+    save(
+      item("old", "wait", ["1. [wait: 2099-01-05 09:00] 알림이 왔는지 본다"]),
+      item("why", "wait", ["1. [wait: 2099-01-05 09:00] 재시작한다 (그때만: 퇴근 뒤)", "2. [wait: 2099-01-06 09:00] 청구를 본다 (알림 없음: 결제)"]),
+      item("other", "wait", ["1. [wait: 운영 팀 회신]", "2. [wait: PR #7 머지]"]),
+      item("later", "doing", ["1. 만든다", "2. [wait: 2099-02-01] 빈도를 다시 본다"]),
+    )
+    states[7] = "OPEN"
+    const before = readFileSync(file, "utf8")
+    const report = await audit()
+    assert.deepEqual(candidates(report, "late"), [
+      ["old", 1, "이유 없이 날짜를 기다린다"],
+      ["later", 2, "이유 없이 날짜를 기다린다"],
+    ])
+    assert.deepEqual(
+      report.candidates.slice(-2).map((one) => one.kind),
+      ["late", "late"],
+    )
+    const shown = await text()
+    assert.match(shown, /후보 old 이유 없는 날짜 대기: 이유 없이 날짜를 기다린다: 1\. \[wait: 2099-01-05 09:00\] 알림이 왔는지 본다\n {2}후보 later 이유 없는 날짜 대기: /)
+    assert.match(shown, /후보\(이유 없는 날짜 대기\)\. 다음: .*둘 다 아니면 .*orch board step <항목> <번호> done/)
+    await text("--apply")
+    assert.ok(linesOf("old")[0].startsWith("1. [wait: 2099-01-05 09:00]"), "저절로 끝내거나 표시를 떼지 않는다")
+    assert.equal(JSON.parse(before).items[0].details[0].done, byId("old").details[0].done)
+  })
+
+  test("이유 없이 적힌 옛 단계는 시각이 지나면 지금처럼 표시를 떼고 단계를 남긴다", async () => {
+    save(item("old", "wait", ["1. [wait: 2026-01-01 09:00] 알림이 왔는지 본다"]))
+    const synced = await call(where(), syncMain)
+    assert.equal(synced.code, 0, synced.stdout + synced.stderr)
+    assert.deepEqual(linesOf("old"), ["1. 알림이 왔는지 본다"])
+    assert.equal(byId("old").status, "doing")
+  })
+
+  test("표시와 이유만 있던 줄은 시각이 지나면 할 일 글을 채우고 이유를 뒤에 남긴다", async () => {
+    save(item("old", "wait", ["1. [wait: 2026-01-01 09:00] (그때만: 19시 회차)"]))
+    const synced = await call(where(), syncMain)
+    assert.equal(synced.code, 0, synced.stdout + synced.stderr)
+    assert.deepEqual(linesOf("old"), ["1. 기다리던 시각이 지난 뒤 할 일 (그때만: 19시 회차)"])
+  })
+})

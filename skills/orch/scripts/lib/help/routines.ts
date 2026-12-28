@@ -1,6 +1,6 @@
 // 보드 창의 요청문이 가리키는 절차의 원본이다. `orch board routine <이름>` 이 낸다.
 // 요청문(extensions/work-board/hooks/register.js)에는 목표와 결과 모양만 두고, 방법은 여기 한 벌만 둔다.
-// 여러 절차가 함께 쓰는 worker 규칙은 WORKER 에 한 번 적고 routineText 가 뒤에 붙인다. 질문의 형식은 `orch question --help` 가 갖는다.
+// 여러 절차가 함께 쓰는 worker 규칙은 WORKER 에 한 번 적고 routineText 가 뒤에 붙인다. 날짜 대기의 규칙 한 줄(DATE_WAIT)은 모든 절차 끝에 붙인다. 질문의 형식은 `orch question --help` 가 갖는다.
 
 const WORKER = [
   "worker 의 질문, 막힘, 자동 알림",
@@ -15,6 +15,9 @@ const WORKER = [
 // 결정을 묻는 절차가 함께 쓰는 문장이다
 const ASK = "같은 주제끼리 묶어 AskUserQuestion 으로 네 개씩, 남은 것이 없을 때까지 이어서 묻는다."
 const ANSWER = '답을 받을 때마다 orch board answer <항목> [<줄>...] --text "<사용자의 답>" 으로 바로 비운다. 여러 항목의 답이 같으면 항목을 이어 적는다.'
+
+// 일을 끝낼 때 확인 단계를 미루지 않는다(board-auto-advance 스펙 DECISION30)
+const DATE_WAIT = "날짜 대기: 끝낼 때 「며칠 뒤 확인」 단계를 새로 만들지 않는다. 그때만 할 수 있거나 아무도 알려 주지 않는 일만 적고, 나머지는 지금 확인하거나 확인 없이 끝낸다."
 
 type Routine = { title: string; steps: string[]; worker?: true }
 
@@ -40,7 +43,7 @@ const ROUTINES: Record<string, Routine> = {
       "orch board refresh --ask 를 부른다. 결과가 없거나 한 시간이 지났거나 실패했거나 미룬 대상만 다시 읽고, 이번에 읽은 근거로 확실한 것은 보드를 고친다. 항목마다 gh 를 따로 부르지 않는다.",
       "`뺌` 과 `미확인` 줄은 이유와 마지막 상태를 보여 주고 질문에서 뺀다.",
       "명령이 고치지 않고 후보로만 낸 것은 실제 상태와 대조해 orch board 명령으로 고친다. 글에 나온 번호가 끝났다는 이유만으로 단계를 끝내지 않고, 읽지 못한 것은 고치지 않고 읽지 못했다고 적는다.",
-      "명령이 낸 사용자가 할 것, 막고 있는 것, 진행 중, 이번에 정리한 것의 네 묶음을 표 하나로 짧게 보고한다. 막고 있는 것에는 원인마다 기다리는 항목을 적는다.",
+      "명령이 낸 사용자가 할 것, 막고 있는 것, 진행 중, 이번에 정리한 것의 네 묶음을 표 하나로 짧게 보고한다. 막고 있는 것에는 원인마다 기다리는 항목을 적는다. 날짜를 기다리는 것은 모두 합쳐 한 줄로 줄이고, 사용자가 답할 것이 있는 것만 따로 적는다.",
       "남은 것 가운데 사용자가 정할 것만 모은다. 보드의 결정 필요(decide) 항목과 그 줄, 답하지 않은 worker 질문, `후보` 줄 가운데 사용자가 정할 것, 이번 대화에서 미룬 결정을 본다. 이미 정했거나 외부 답을 기다리는 것은 빼고 뺀 이유를 한 줄씩 적는다.",
       `orch question --help 의 형식으로 ${ASK} ${ANSWER}`,
       "답을 기다리는 worker 에게 답을 전한다. 지금 답을 받지 못한 새로 고침 후보는 결정 필요(decide) 항목에 `새로 고침:` 으로 시작하는 줄로 남긴다.",
@@ -103,9 +106,9 @@ export const ROUTINE_NAMES = [...Object.keys(ROUTINES), "worker"]
 
 // 모르는 이름이면 undefined 다
 export function routineText(name: string): string | undefined {
-  if (name === "worker") return WORKER
+  if (name === "worker") return `${WORKER}\n\n${DATE_WAIT}`
   if (!Object.hasOwn(ROUTINES, name)) return undefined
   const { title, steps, worker } = ROUTINES[name]
   const body = [title, ...steps.map((step, i) => `${i + 1}. ${step}`)].join("\n")
-  return worker ? body + "\n\n" + WORKER : body
+  return [body, ...(worker ? [WORKER] : []), DATE_WAIT].join("\n\n")
 }

@@ -177,7 +177,15 @@ function runnerChild(calls: LaunchCall[], onStall?: () => void) {
   }) as NonNullable<Parameters<typeof main>[1]>["launch"]
 }
 
-async function runner(cwd: string, args: string[], env: Record<string, string | undefined> = {}, isAlive?: (pid: number) => boolean, onStall?: () => void, launch?: typeof spawn) {
+async function runner(
+  cwd: string,
+  args: string[],
+  env: Record<string, string | undefined> = {},
+  isAlive?: (pid: number) => boolean,
+  onStall?: () => void,
+  launch?: typeof spawn,
+  machine: Pick<NonNullable<Parameters<typeof main>[1]>, "parallelism" | "loadPerCpu"> = {},
+) {
   const savedEnv = process.env
   const orch: string[][] = []
   const calls: LaunchCall[] = []
@@ -197,7 +205,7 @@ async function runner(cwd: string, args: string[], env: Record<string, string | 
   console.log = (line: string) => out.push(line)
   console.error = (line: string) => err.push(line)
   try {
-    const code = await main(opts, { cwd, launch: launch ?? runnerChild(calls, onStall), isAlive })
+    const code = await main(opts, { cwd, launch: launch ?? runnerChild(calls, onStall), isAlive, ...machine })
     return { code, out: out.join("\n"), err: err.join("\n"), calls, orch }
   } finally {
     useSpawn(original)
@@ -228,6 +236,22 @@ describe("run-tests", () => {
     assert.equal(parseArgs(["--concurrency", "12"], 2).concurrency, 12)
     assert.equal(parseArgs(["--concurrency", "2"], 12).concurrency, 2)
   })
+
+  for (const { name, loadPerCpu, args, ci, expected } of [
+    { name: "부하가 높으면 기본 동시 수를 2로 낮추고 이유를 알린다", loadPerCpu: CHANGED_LOAD_PER_CPU, args: [], ci: "", expected: 2 },
+    { name: "부하가 낮으면 기본 동시 수를 유지한다", loadPerCpu: CHANGED_LOAD_PER_CPU / 2, args: [], ci: "", expected: 8 },
+    { name: "부하가 높아도 명시한 동시 수를 쓴다", loadPerCpu: CHANGED_LOAD_PER_CPU, args: ["--concurrency", "4"], ci: "", expected: 4 },
+    { name: "CI 에서는 부하가 높아도 기본 동시 수를 유지한다", loadPerCpu: CHANGED_LOAD_PER_CPU, args: [], ci: "true", expected: 8 },
+  ]) {
+    test(name, async () => {
+      const root = tempDir()
+      write(root, "t/a.spec.mjs", PASS)
+      const done = await runner(root, [...args, "t/a.spec.mjs"], { CI: ci }, undefined, undefined, undefined, { parallelism: 8, loadPerCpu })
+      assert.equal(done.code, 0, done.out + done.err)
+      assert.ok(done.calls[0].args.includes(`--test-concurrency=${expected}`))
+      assert.equal(done.out.includes("맥 부하가 높아 동시 2개로 돈다. 바꾸려면 --concurrency 를 준다"), expected === 2)
+    })
+  }
 
   test("인자 없이 git 이 추적하거나 무시하지 않는 묶음과 tsc 를 함께 돌고 test_*.py 는 찾지 않는다", async () => {
     const root = gitRepo({
@@ -508,7 +532,7 @@ describe("run-tests", () => {
     )
   })
 
-  test("--background 는 결과 폴더와 분리 실행 인자를 넘기고 --wait 는 끝 줄을 읽는다", async () => {
+  test("--background 는 결과 폴더와 분리 실행 인자를 넘기고 --wait 는 끝 줄을 읽는다", async (t) => {
     const root = tempDir()
     const out = join(root, "out")
     write(root, "t/a.spec.mjs", PASS)
@@ -525,9 +549,21 @@ describe("run-tests", () => {
     assert.deepEqual(child.args.slice(1), [files, "--out", out])
     assert.equal(child.options.detached, true)
     assert.equal(child.unref, true)
+    // 끝 줄이 없는 동안의 기다림은 실제로 쉬지 않고 시계만 옮긴다
+    let now = Date.now()
+    const waits: number[] = []
+    t.mock.method(Date, "now", () => now)
+    t.mock.method(globalThis, "setTimeout", ((resume: () => void, ms: number) => {
+      waits.push(ms)
+      now += ms
+      setImmediate(resume)
+    }) as never)
     const early = await runner(root, ["--wait", out, "--max-wait", "1"], {}, () => true)
+    t.mock.restoreAll()
     assert.equal(early.code, 3, early.out + early.err)
     assert.match(early.out, /같은 명령으로 다시 기다린다/)
+    // 조회 간격 2초를 한 번 쉰 뒤 기한이 지난 것을 본다
+    assert.deepEqual(waits, [2000])
     const finished = await runner(root, ["--out", out, files])
     const done = await runner(root, ["--wait", out, "--max-wait", "60"])
     assert.equal(done.code, 0, done.out + done.err)

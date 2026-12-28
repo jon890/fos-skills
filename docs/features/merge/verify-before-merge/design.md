@@ -321,7 +321,7 @@ orch worker report --ready <PR> --verification <needed 또는 not-needed>
 
 계정은 GitHub 가 연결한 값이고 커밋에 적힌 git 이름은 읽지 않는다. GitHub 는 커밋의 메일로 계정을 연결하므로, 쓰기 권한이 있는 사람이 봇의 메일로 만든 커밋을 봇의 PR 브랜치에 강제 push 하면 가려내지 못한다. 건너뛴 리뷰를 인정하는 기존 판정(`lib/queue/bot-commits.ts`)과 같은 한계다.
 
-GitHub 호출은 겹친 파일이 있고 나머지 조건을 모두 지난 PR 에서만 한다. 커밋을 넣은 PR 과 계정은 `store/merge/landed-commits.json` 에 적어 다시 묻지 않는다. 읽지 못한 답과 PR 이 없다는 답은 적지 않는다.
+GitHub 호출은 겹친 파일이 있고 나머지 조건을 모두 지난 PR 에서만 한다. 커밋을 넣은 PR 과 계정은 `store/merge/landed-commits.json` 에 적어 다시 묻지 않는다. 읽지 못한 답과 PR 이 없다는 답은 적지 않는다. PR 이 없다는 답은 응답 캐시에만 10분 둔다([근거](../../orch/github-port/design.md#rest-한도-아끼기)).
 
 기본 브랜치가 아닌 기준 브랜치에서는 GitHub 가 머지된 PR 을 알려 주지 않을 수 있다. 그때는 확인하지 못한 것이라 다시 검증한다.
 

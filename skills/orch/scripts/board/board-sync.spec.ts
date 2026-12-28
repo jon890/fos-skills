@@ -3,15 +3,17 @@
 // 기능 단계는 board-sync-feature.spec.ts, 사람 차례와 PR 줄은 board-sync-rows.spec.ts 가 본다.
 
 import assert from "node:assert/strict"
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { basename, join } from "node:path"
 import { test } from "node:test"
-import { tmp, board, states, setStates, run, sync, load, step, worker, git, gitRepo } from "../../tests/helpers/board-sync-world.ts"
+import { tmp, board, states, setStates, run, sync, load, step, worker, git, gitRepo, launched } from "../../tests/helpers/board-sync-world.ts"
 import type { Json } from "../../tests/helpers/board-sync-world.ts"
+import { commandStatus, liveDispatches } from "./board-activity.ts"
 import { keptForeignPrs } from "./board-sync.ts"
 import { setRecord, updateFollowState } from "../lib/board/board-follow-state.ts"
 import { recordUnmatched, unmatchedRecords } from "../lib/board/board-unmatched.ts"
 import { boardPath } from "../lib/board/board-file.ts"
+import { registerRun } from "../lib/coordinator/loop.ts"
 import { withRun } from "../lib/proc.ts"
 import { repoRunner } from "../../tests/helpers/repo-git.ts"
 
@@ -226,7 +228,8 @@ test("「PR 머지」 한 줄 항목은 열린 PR 의 번호를 줄에 적고 �
 })
 
 test("워크트리 칸이 비워진 뒤에도 담당 worker 의 완료가 보고 단계를 끝낸다", async () => {
-  repoWith(tmp, [])
+  gitRepo()
+  launched("d0", "d1")
   const report = {
     id: "measure",
     status: "doing",
@@ -378,7 +381,7 @@ test("끊김 줄을 되살린 리뷰 항목은 이번 틱에 닫지 않는다", 
   assert.equal((r.board["review-pr-7-a"].workers as Json[])[0].status, "working")
 })
 
-test("워크트리가 없어진 끊김 줄은 working 으로 되살리지 않고 done 으로만 고친다", async () => {
+test("워크트리가 안 보여도 살아 있다고 받은 끊김 줄은 working 으로 되살리고, 성공으로 끝난 줄은 done 으로 고친다", async () => {
   gitRepo()
   const r = await sync(
     [
@@ -398,12 +401,13 @@ test("워크트리가 없어진 끊김 줄은 working 으로 되살리지 않고
   assert.equal(r.code, 0, r.result.stderr)
   assert.deepEqual(
     (r.board.a.workers as Json[]).map((row) => row.status),
-    ["lost", "working", "done"],
+    ["working", "working", "done"],
   )
 })
 
 test("되살림이 없는 끊김 줄은 워크트리가 없어졌고 열린 PR 이 없을 때만 done 으로 접는다", async () => {
   gitRepo()
+  launched("d1", "d2", "d3", "d4")
   const lost = (worktree: string, dispatch: string, extra = {}) => worker("impl", worktree, dispatch, { status: "lost", endedAt: "2026-01-01T00:10:00+09:00", ...extra })
   const items = [
     {
@@ -515,6 +519,7 @@ test("같은 Task 가 다른 워크트리로 넘어가 대체된 끊김 줄은 d
 
 test("기능 단계 보고를 기다리는 줄과 dispatch 없는 끊김 줄은 워크트리가 없어지고 열린 PR 이 없어도 접지 않고, 접은 줄은 배정 시각을 지킨다", async () => {
   gitRepo()
+  launched("d1", "d2")
   const r = await sync(
     [
       {
@@ -556,6 +561,165 @@ function repoWith(dir: string, own: string[], worktrees: string[] = []): { repo:
   )
   return { repo: dir, env: { ORCH_DIR: orch } }
 }
+
+// 한 메인이 여러 저장소의 일을 보드 하나로 맡으면 보드가 있는 저장소에는 띄우기 이력이 없고, worker 의 워크트리는 그 저장소의 git 목록에 없다
+const ENDED_AT = "2026-01-01T00:10:00+09:00"
+const liveWorker = (dispatch: string) => ({ dispatchId: dispatch, dispatchStatus: "dispatched", taskId: `task-${dispatch}` })
+const statuses = (item: Json) => (item.workers as Json[]).map((row) => [row.dispatch, row.status])
+
+// 저장소 who 를 기준으로 보드를 맞춘다
+async function syncFrom(who: { repo: string; env: Record<string, string> }, items: Json[], extra: string[] = [], env: Record<string, string> = {}) {
+  writeFileSync(join(tmp, "state.json"), JSON.stringify(states))
+  writeFileSync(board, JSON.stringify({ items }))
+  const result = await run(["--board", board, "--repo", who.repo, ...extra], { env: { ...who.env, ...env } })
+  assert.equal(result.code, 0, result.stdout + result.stderr)
+  return { result, board: load() }
+}
+
+const otherRepoItem = () => ({
+  id: "a",
+  status: "doing",
+  worktree: "theirs",
+  details: [step("1. 구현", false)],
+  workers: [worker("impl", "theirs", "d-theirs"), worker("follow", "theirs-lost", "d-lost", { status: "lost", endedAt: ENDED_AT })],
+})
+
+test("보드만 있는 저장소에서 맞춰도 다른 저장소의 살아 있는 worker 줄이 그대로다", async () => {
+  const boardOnly = repoWith(join(tmp, "mine"), [])
+  const item = otherRepoItem()
+  const got = await syncFrom(boardOnly, [item])
+  assert.deepEqual(got.board.a.workers, item.workers)
+  assert.deepEqual([got.board.a.worktree, got.board.a.status], ["theirs", "doing"])
+})
+
+test("보드만 있는 저장소에서 맞춰도 정말 끝난 worker 의 줄은 끝난다", async () => {
+  const boardOnly = repoWith(join(tmp, "mine"), [])
+  const got = await syncFrom(boardOnly, [otherRepoItem()], ["--worker-ends", '{"d-theirs":"done"}', "--worker-revivals", '{"d-lost":"done"}'])
+  assert.deepEqual(statuses(got.board.a), [
+    ["d-theirs", "done"],
+    ["d-lost", "done"],
+  ])
+})
+
+test("보드만 있는 저장소에서 줄이 모두 끝난 다른 저장소의 워크트리 칸은 비워, 단계를 끝낸 항목이 닫힌다", async () => {
+  const boardOnly = repoWith(join(tmp, "mine"), [])
+  const item = { id: "a", status: "doing", worktree: "theirs", details: [step("1. 구현", true)], workers: [worker("impl", "theirs", "d-theirs", { status: "done", endedAt: ENDED_AT })] }
+  const got = await syncFrom(boardOnly, [item])
+  assert.deepEqual([got.board.a.worktree, got.board.a.status], [undefined, "done"])
+})
+
+test("자기 저장소의 사라진 워크트리는 끊김이 되고, 함께 있는 다른 저장소의 줄은 그대로다", async () => {
+  const mine = repoWith(join(tmp, "mine"), ["d-mine"])
+  const item = { id: "a", status: "doing", details: [step("1. 구현", false)], workers: [worker("impl", "removed", "d-mine"), worker("follow", "theirs", "d-theirs")] }
+  const got = await syncFrom(mine, [item])
+  assert.deepEqual(statuses(got.board.a), [
+    ["d-mine", "lost"],
+    ["d-theirs", "working"],
+  ])
+})
+
+for (const [name, broken, code] of [
+  ["띄우기 기록 폴더", "launched-workers", 0],
+  ["띄우기 이력", "launch-history.jsonl", 1],
+] as const) {
+  test(`${name}를 읽지 못하면 아무 worker 줄도 끝내지 않는다`, async () => {
+    const mine = repoWith(join(tmp, "mine"), ["d-mine"])
+    const path = join(mine.env.ORCH_DIR, "state", broken)
+    // 폴더 자리에 파일을, 파일 자리에 폴더를 두어 읽기를 실패시킨다
+    rmSync(path, { force: true })
+    if (broken.endsWith(".jsonl")) mkdirSync(path)
+    else writeFileSync(path, "")
+    const items = [{ id: "a", status: "doing", worktree: "removed", details: [step("1. 구현", false)], workers: [worker("impl", "removed", "d-mine"), worker("follow", "theirs", "d-theirs")] }]
+    writeFileSync(join(tmp, "state.json"), JSON.stringify(states))
+    writeFileSync(board, JSON.stringify({ items }))
+    const result = await run(["--board", board, "--repo", mine.repo], { env: mine.env })
+    assert.equal(result.code, code, result.stdout + result.stderr)
+    assert.match(result.stderr, /띄우기 이력을 읽지 못해/)
+    assert.deepEqual(load().a, items[0])
+  })
+}
+
+test("done 항목의 작업 중 줄도 dispatch 가 살아 있으면 워크트리 폴더가 안 보여도 끊김으로 적지 않는다", async () => {
+  const mine = repoWith(join(tmp, "mine"), ["d-mine"])
+  setStates({ workers: [liveWorker("d-mine")] })
+  const item = { id: "a", status: "done", worktree: "removed", workers: [worker("verify", "removed", "d-mine")] }
+  const got = await syncFrom(mine, [item], [], { ORCA_TERMINAL_HANDLE: "term-main" })
+  assert.deepEqual(statuses(got.board.a), [["d-mine", "working"]])
+  assert.equal(got.board.a.worktree, "removed")
+})
+
+test("폴더가 안 보이는 살아 있는 worker 가 있으면 단계 명령이 그 항목을 wait 로 내리지 않는다", async () => {
+  const mine = repoWith(join(tmp, "mine"), ["d-mine"])
+  const item = { id: "a", status: "doing", details: [step("1. [wait: 사용자] 답", false)], workers: [worker("impl", "removed", "d-mine")] }
+  writeFileSync(board, JSON.stringify({ items: [item] }))
+  const settle = async (dispatchStatus: string) => {
+    writeFileSync(join(tmp, "state.json"), JSON.stringify({ workers: [{ ...liveWorker("d-mine"), dispatchStatus }] }))
+    let status: string | null = null
+    await run([], {
+      env: { ...mine.env, ORCA_TERMINAL_HANDLE: "term-main" },
+      command: () => {
+        status = commandStatus(mine.repo, board, [item])(item, false)
+        return 0
+      },
+    })
+    return status
+  }
+  // null 은 상태를 그대로 둔다는 뜻이다
+  assert.deepEqual([await settle("dispatched"), await settle("failed")], [null, "wait"])
+})
+
+test("살아 있는 dispatch 의 작업 중 줄은 워크트리 폴더가 안 보여도 끊김으로 적지 않는다", async () => {
+  const mine = repoWith(join(tmp, "mine"), ["d-mine", "d-gone"])
+  setStates({ workers: [liveWorker("d-mine"), { dispatchId: "d-gone", dispatchStatus: "failed", taskId: "task-gone" }] })
+  const item = { id: "a", status: "doing", worktree: "removed", details: [step("1. 구현", false)], workers: [worker("impl", "removed", "d-mine"), worker("follow", "removed-too", "d-gone")] }
+  const got = await syncFrom(mine, [item], [], { ORCA_TERMINAL_HANDLE: "term-main" })
+  assert.deepEqual(statuses(got.board.a), [
+    ["d-mine", "working"],
+    ["d-gone", "lost"],
+  ])
+  assert.equal(got.board.a.worktree, "removed")
+})
+
+test("Orca 목록을 읽지 못하면 이 저장소가 띄운 줄은 폴더로 판단하고 이유를 알린다", async () => {
+  const mine = repoWith(join(tmp, "mine"), ["d-mine"])
+  setStates({ workers: "Orca 에 연결하지 못했다" })
+  const item = { id: "a", status: "doing", details: [step("1. 구현", false)], workers: [worker("impl", "removed", "d-mine")] }
+  const got = await syncFrom(mine, [item], [], { ORCA_TERMINAL_HANDLE: "term-main" })
+  assert.deepEqual(statuses(got.board.a), [["d-mine", "lost"]])
+  assert.match(got.result.stderr, /Orca worker 목록을 읽지 못해 폴더로 판단한다/)
+})
+
+test("잘못 끝난 끊김 줄은 dispatch 가 살아 있으면 되살리고, 끝남 줄은 사람이 끝낸 줄과 구분할 수 없어 되돌리지 않는다", async () => {
+  const boardOnly = repoWith(join(tmp, "mine"), [])
+  setStates({ workers: [liveWorker("d-lost"), liveWorker("d-done")] })
+  const item = {
+    id: "a",
+    status: "doing",
+    details: [step("1. 구현", false)],
+    workers: [worker("impl", "theirs", "d-lost", { status: "lost", endedAt: ENDED_AT }), worker("follow", "theirs-done", "d-done", { status: "done", endedAt: ENDED_AT })],
+  }
+  const got = await syncFrom(boardOnly, [item], [], { ORCA_TERMINAL_HANDLE: "term-main" })
+  assert.deepEqual(statuses(got.board.a), [
+    ["d-lost", "working"],
+    ["d-done", "done"],
+  ])
+})
+
+test("상주 루프의 Run 이 등록돼 있으면 Orca 터미널 밖에서도 그 Run 의 살아 있는 dispatch 를 읽는다", async () => {
+  const boardOnly = repoWith(join(tmp, "mine"), [])
+  setStates({ workers: [liveWorker("d-live"), { dispatchId: "d-end", dispatchStatus: "completed", taskId: "task-end" }] })
+  writeFileSync(join(tmp, "state.json"), JSON.stringify(states))
+  let got: { dispatches: string[]; errors: string[] } | undefined
+  await run([], {
+    env: boardOnly.env,
+    command: () => {
+      registerRun(boardOnly.repo, "run-main", null)
+      got = liveDispatches([boardOnly.repo], new Set(["d-live", "d-end", "d-unknown"]))
+      return 0
+    },
+  })
+  assert.deepEqual(got, { dispatches: ["d-live"], errors: [] })
+})
 
 test("다른 저장소가 띄운 살아 있는 worker 의 줄은 이 저장소의 루프가 끊김으로 쓰지 않아 되살린 줄이 다음 틱에도 working 이다", async () => {
   const owner = repoWith(join(tmp, "owner"), ["d-theirs"], ["theirs"])
@@ -745,6 +909,7 @@ test("--worker-revivals 는 dispatch 와 working|done|superseded 객체만 받�
 test("사라진 대표 줄을 끝낸 뒤 남은 후속 줄로 대표를 바꾼다", async () => {
   // 대표 줄의 워크트리를 git 목록에서 찾을 수 없는 상태로 준비한다.
   gitRepo()
+  launched("d1", "d2")
   const name = basename(tmp)
   for (const follow of [true, false]) {
     const r = await sync([
@@ -998,6 +1163,7 @@ test("--completed-items 는 worker 줄이 없는 일반 항목을 닫지 않는�
 
 test("다시 연 리뷰 항목은 없어진 워크트리 칸을 비우는 틱에도 지난 끝남으로 닫지 않는다", async () => {
   gitRepo()
+  launched("d1")
   states["7"] = "OPEN"
   const got = await sync([
     {
@@ -1014,7 +1180,7 @@ test("다시 연 리뷰 항목은 없어진 워크트리 칸을 비우는 틱에
   assert.equal(got.board["review-pr-7"].status, "doing")
 })
 
-test("되살림 결과는 끊김으로 적힌 줄에만 쓰고, 워크트리가 없어진 끊김 줄의 끝난 시각은 바꾸지 않는다", async () => {
+test("되살림 결과는 끊김으로 적힌 줄에만 쓰고, 워크트리가 안 보이는 끊김 줄도 살아 있으면 끝난 시각을 지우고 되살린다", async () => {
   gitRepo()
   const at = "2026-01-01T01:00:00Z"
   const items = [
@@ -1025,17 +1191,18 @@ test("되살림 결과는 끊김으로 적힌 줄에만 쓰고, 워크트리가 
   states["9"] = "OPEN"
   const got = await sync(items, ["--open-prs", "[]", "--worker-revivals", '{"d1":"working","d2":"working"}'])
   assert.equal(got.code, 0, got.result.stderr)
-  for (const [id, status] of [
-    ["ended", "done"],
-    ["gone", "lost"],
+  for (const [id, status, endedAt] of [
+    ["ended", "done", at],
+    ["gone", "working", null],
   ]) {
-    const [row] = got.board[id].workers as Json[]
-    assert.deepEqual([row.status, row.endedAt], [status, at], id)
+    const [row] = got.board[String(id)].workers as Json[]
+    assert.deepEqual([row.status, row.endedAt], [status, endedAt], String(id))
   }
 })
 
 test("없어진 대표 워크트리 칸은 끝난 줄이나 다른 워크트리의 작업 중 줄이 있어도 비운다", async () => {
   gitRepo()
+  launched("d3", "d4", "d5")
   const ended = { status: "done", endedAt: "2026-01-01T01:00:00Z" }
   const got = await sync([
     { id: "ended", status: "done", worktree: "removed", workers: [worker("impl", "removed", "d3", ended)] },

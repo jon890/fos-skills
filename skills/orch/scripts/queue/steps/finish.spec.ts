@@ -14,6 +14,7 @@ import { callIn } from "../../../tests/helpers/queue-world.ts"
 import { sendOrca } from "../../../tests/helpers/send-orca-fake.ts"
 import { notifyConflict, sweep, syncBaseForHook, tellHeld } from "./finish.ts"
 import type { StepContext, StepState } from "./model.ts"
+import { fakeWaits } from "../../../tests/helpers/fake-waits.ts"
 
 const OLD = "1".repeat(40)
 const MERGED = "2".repeat(40)
@@ -81,7 +82,8 @@ test("origin 을 받아 오지 못하면 머지한 커밋인지 확인할 수 �
   assert.match(got.line ?? "", /받아 오지 못했다\(fatal: unable to access\)/)
 })
 
-test("origin 을 받다가 ref 잠금이 부딪히면 다시 받고, 끝까지 풀리지 않으면 after-queue 를 부르지 않는다", () => {
+test("origin 을 받다가 ref 잠금이 부딪히면 다시 받고, 끝까지 풀리지 않으면 after-queue 를 부르지 않는다", (t) => {
+  const waits = fakeWaits(t)
   const lost = `error: cannot lock ref 'refs/remotes/origin/main': is at ${MERGED} but expected ${OLD}`
   const sync = (failures: number) => {
     const c = checkout()
@@ -91,9 +93,11 @@ test("origin 을 받다가 ref 잠금이 부딪히면 다시 받고, 끝까지 �
   }
   const again = sync(2)
   assert.deepEqual([again.run, again.fetches, again.head], [true, 3, MERGED])
+  assert.deepEqual(waits.splice(0), [100, 200])
   const stuck = sync(Infinity)
   assert.equal(stuck.run, false)
   assert.equal(stuck.fetches, 4)
+  assert.deepEqual(waits, [100, 200, 300])
   assert.match(stuck.line ?? "", /받아 오지 못했다\(error: cannot lock ref/)
 })
 

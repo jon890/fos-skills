@@ -14,7 +14,7 @@ import { issueKey } from "../../core/issue-text.ts"
 import { ConfigError, loadConfig } from "../config.ts"
 import { savedText, saveText, real } from "../fs.ts"
 import type { LaunchWait } from "../launch/launch-wait-row.ts"
-import { cloudSettings } from "../machine/machine-config.ts"
+import { cloudSettings, loadMachineSection } from "../machine/machine-config.ts"
 import { withOwnerLock } from "../owner-lock.ts"
 import { launchBranch } from "../spec/spec.ts"
 import { cloudOnlySpec } from "../spec/spec-frontmatter.ts"
@@ -312,11 +312,21 @@ export function freshId(records: CloudRecord[], id: string): string {
 
 export const ENABLE_FIX = "`orch config set cloud.enabled true` 로 켠다"
 export const ACCOUNT_FIX = "`orch config set cloud.account <Orca 의 Claude 계정 id> --machine` 으로 정한다"
+export const CODEX_ENABLE_FIX = "`orch config set cloud.codex.enabled true` 로 켠다"
 
 // 저장소가 클라우드 시작을 켰는지. 설정이 틀렸으면 꺼진 것으로 본다
 export function cloudEnabled(repo: string): boolean {
   try {
     return readKeys(loadConfig(repo), "cloud", ["enabled"]).enabled === true
+  } catch (error) {
+    if (error instanceof ConfigError) return false
+    throw error
+  }
+}
+
+export function codexEnabled(repo: string): boolean {
+  try {
+    return cloudEnabled(repo) && readKeys(loadConfig(repo), "cloud", ["codex"]).codex?.enabled === true
   } catch (error) {
     if (error instanceof ConfigError) return false
     throw error
@@ -333,10 +343,12 @@ function onlyRefusal(repo: string, spec: string | null): string | null {
   const meta = cloudOnlySpec(spec)
   if (!meta) return null
   const no = (reason: string, fix: string) => `클라우드에서만 시작하는 지시서(cloud: only)인데 ${reason}. ${fix}`
-  if (meta.worker.agent === "codex") return no("Codex 전용 대기는 지원하지 않는다", meta.loop.none === undefined ? "구현 단계는 cloud 표시를 지우고 맥에서 시작한다" : "cloud: true 로 바꾼다")
   if (!cloudEnabled(repo)) return no("이 저장소의 cloud.enabled 가 꺼져 있다", ENABLE_FIX)
+  const codex = meta.worker.agent === "codex"
+  if (codex && !codexEnabled(repo)) return no("이 저장소의 cloud.codex.enabled 가 꺼져 있다", CODEX_ENABLE_FIX)
   try {
-    if (!cloudSettings().account) return no("머신 설정 cloud.account 가 없다", ACCOUNT_FIX)
+    if (!codex && !cloudSettings().account) return no("머신 설정 cloud.account 가 없다", ACCOUNT_FIX)
+    if (codex) loadMachineSection("cloud")
   } catch (error) {
     if (!(error instanceof ConfigError)) throw error
     return no("머신 설정을 읽지 못했다", error.message)

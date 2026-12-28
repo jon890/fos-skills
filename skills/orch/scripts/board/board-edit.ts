@@ -3,6 +3,9 @@
 //         orch board add-step <항목> "<글>" | show <항목>
 //         orch board clear-done <항목> | clear-done --all (끝난 단계를 지우고 남은 단계를 1번부터 다시 매긴다. 번호를 쓰는 기록은 아래 clearDone 이 맞춘다)
 // 공통: --repo DIR, --board FILE. text/add-step: --on "<PR> <사건>".
+// 날짜를 기다리는 단계(조건에 YYYY-MM-DD 가 든 [wait])를 만들거나 바꾸는 step wait, step text, add-step 은 이유를 받는다(board-auto-advance 스펙 DECISION30).
+//   --only-then "<이유>" 나 --no-alert "<이유>" 가운데 하나다. 줄 끝에 괄호로 남긴다(core/wait-basis.ts). text 와 add-step 은 글에 그 괄호를 이미 적었으면 옵션이 없어도 받는다.
+//   둘 다 없으면 DATE-WAIT-REFUSED 글을 stderr 에 내고 종료 코드 1 로 보드를 두며, 날짜 대기가 아닌데 옵션을 주면 사용법 오류다. 이미 적힌 옛 단계는 이 검사와 관계없이 동작한다.
 // set 에 --title 을 주면 없는 항목을 그 상태로 만든다. 단계가 없는 새 항목은 doing 이 될 수 없어(진행률이 없다) wait 로 만들고 add-step 뒤 doing 으로 바꾼다.
 // 없는 항목에 add-step 하면 거절 이유 뒤에 항목을 만드는 명령을 알린다.
 // 경고(stderr)는 board.ts 가 낸다: 단계 줄이 progress 의 전체 값을 넘으면 progress 를 지우고, 글에 #번호 와 머지 낱말이 있는데 --on 이 없으면 알린다.
@@ -58,7 +61,7 @@ import { copyStepLaunches } from "../lib/advance/step-launches.ts"
 import { boardKey, remapReadyNotices } from "../lib/advance/step-ready.ts"
 import { remapWaitEventNotices } from "../lib/advance/wait-events.ts"
 import { withWorkAssignments } from "../lib/launch/work-assignment.ts"
-import { hideEventTag, parseEventTag } from "../../../../extensions/work-board/hooks/event-tags.js"
+import { hideEventTag, parseEventTag, STEP } from "../../../../extensions/work-board/hooks/event-tags.js"
 import { parseStepMark } from "../../../../extensions/work-board/hooks/step-marks.js"
 import { checkCommand } from "../core/step-check.ts"
 import { endCountsAsReport, boardWorkerRows } from "../core/board-workers.ts"
@@ -67,6 +70,14 @@ import { readonlyTools } from "../lib/advance/step-checks.ts"
 import { boardHelp, boardUsage, DISMISS_NEXT, EDIT_VERBS, UNDO_NEXT } from "../lib/help/board.ts"
 import { withNext } from "../lib/help/next.ts"
 import { commandStatus } from "./board-activity.ts"
+import { isDateCondition, waitBases, waitBasisProblem, withWaitBasis, WAIT_BASIS_KINDS, type WaitBasisKind } from "../core/wait-basis.ts"
+import { LEAD_MARK } from "../../../../modules/work-board/item.ts"
+
+// 날짜 대기를 거절할 때 두 기준과 대신 할 일을 한 번에 알린다
+const DATE_WAIT_REFUSED = `날짜를 기다리는 단계에는 이유가 필요해 보드를 바꾸지 않았다. 둘 가운데 맞는 것을 고른다.
+  --only-then "<이유>"  그때만 할 수 있다. 지금은 할 수 없고 그 시각에 할 동작이 있다
+  --no-alert "<이유>"   아무도 알려 주지 않는다. 문제가 나도 알림이나 실패로 드러나지 않고 늦게 알면 되돌리기 어렵다(데이터 삭제, 결제, 운영 배포)
+둘 다 아니면 단계를 만들지 않는다. 지금 확인하고 끝내거나 확인 없이 끝낸다. 규칙을 적으려던 것이면 설정이나 지침에 둔다. 사람이나 사건을 기다리는 것이면 조건에 날짜를 적지 않는다. 끝난 뒤 문제가 나면 새 항목을 만든다.`
 
 const DASH_FIX = '- 로 시작하는 글은 그대로 받지 않는다. "10. - 하위 항목"처럼 단계 번호를 앞에 붙인다.'
 
@@ -104,6 +115,8 @@ const OPTIONS = {
   force: { type: "boolean" },
   all: { type: "boolean" },
   reason: { type: "string" },
+  "only-then": { type: "string" },
+  "no-alert": { type: "string" },
   undo: { type: "boolean" },
   help: { type: "boolean", short: "h" },
 } as const
@@ -306,6 +319,43 @@ function markLine(file: string, id: string, name: string, undo: boolean): number
   return written.code
 }
 
+// 쓰려는 줄이 날짜를 기다리는 [wait] 줄인가. 번호를 적지 않은 add-step 의 글은 저장할 때 번호가 붙으므로 붙인 것으로 읽는다
+function dateWaitLine(line: string): boolean {
+  const body = line.replace(LEAD_MARK, "").trim()
+  const mark = parseStepMark(STEP.test(body) ? body : `1. ${body}`)
+  return mark?.mark === "wait" && isDateCondition(mark.condition)
+}
+
+type Basis = { kind: WaitBasisKind; reason: string }
+
+// step text 와 add-step 의 글에 이유를 붙이거나 확인한다. 거절이면 종료 코드를, 아니면 저장할 글을 낸다
+function basedLine(line: string, basis: Basis | null, usage: (fix: string) => number): number | string {
+  if (!dateWaitLine(line)) return basis ? usage(`--${basis.kind} 은 날짜를 기다리는 [wait] 단계에만 준다`) : line
+  if (basis) return withWaitBasis(line, basis.kind, basis.reason)
+  const written = waitBases(line)
+  const problem = written.map(waitBasisProblem).find((found) => found !== null)
+  if (problem) {
+    process.stderr.write(`${problem}\n`)
+    return 1
+  }
+  if (written.length) return line
+  process.stderr.write(`${DATE_WAIT_REFUSED}\n`)
+  return 1
+}
+
+// 날짜 대기를 붙이는 step wait. 표시를 붙인 뒤 같은 트랜잭션에서 줄 끝에 이유를 적는다.
+// 표시를 먼저 붙여 사건 단계 거절 같은 board 의 검사를 그대로 받는다
+function basedWaitPlan(op: Extract<BoardOp, { kind: "step-mark" }>, basis: Basis): PurePlan {
+  return (board) => {
+    // 받은 보드는 사본이라 먼저 적용해 고친 줄을 읽는다. 거절될 동작은 저장소가 같은 이유로 거절한다
+    const trial = structuredClone(board)
+    if (!applyOp(op, trial).ok) return [op]
+    const item = findItem(trial, op.id)
+    const line = item && uniqueStep(item, Number(op.number))
+    return line ? [op, { kind: "step-edit", id: op.id, number: op.number, text: withWaitBasis(line.text, basis.kind, basis.reason) }] : [op]
+  }
+}
+
 // 테스트는 main 을 함수로 부른다. 직접 실행할 때만 스스로 부른다.
 // 실행 파일 경로(process.argv[1])로는 고르지 않는다. 테스트 실행기(github-memory-main.ts)가 argv[1] 을 이 파일로 바꾼 뒤 main 을 따로 불러 두 번 돈다
 export async function main(argv: string[]): Promise<number> {
@@ -328,6 +378,14 @@ export async function main(argv: string[]): Promise<number> {
   const hasFieldEdit = [values.task, values["task-ref"], values.priority, values.title, values.feature].some((value) => value !== undefined)
   if (hasFieldEdit && verb !== "set") return usage()
   if (values.reason !== undefined && verb !== "set") return usage()
+  const given = WAIT_BASIS_KINDS.filter((kind) => values[kind] !== undefined)
+  if (given.length > 1) return usage("--only-then 과 --no-alert 는 하나만 준다")
+  const basis: Basis | null = given.length ? { kind: given[0], reason: values[given[0]]! } : null
+  if (basis && verb !== "step" && verb !== "add-step") return usage()
+  if (basis) {
+    const problem = waitBasisProblem(basis.reason)
+    if (problem) return usage(problem)
+  }
   if ([values.command, values.expect, values.pr, values.clear].some((value) => value !== undefined) && verb !== "check") return usage()
   if ((values.done || values.force) && verb !== "del") return usage()
   const rowEdit = [values.progress, values.wait, values.assign, values.drop, values.detach, values.move]
@@ -414,8 +472,11 @@ export async function main(argv: string[]): Promise<number> {
     }
     call = { op: { kind: "set", id, ...(third === undefined ? {} : { status: third }), exact: true, fields, ...(values.priority !== undefined ? { priority: values.priority } : {}) } }
   } else if (verb === "show" && args.length === 2 && values.on === undefined) call = { read: values.json ? "item" : "view", id }
-  else if (verb === "add-step" && args.length === 3) call = { op: { kind: "step-add", id, text: third } }
-  else if (verb === "clear-done" && args.length === 2 && !values.all) call = { op: { kind: "clear-done", id } }
+  else if (verb === "add-step" && args.length === 3) {
+    const line = basedLine(third, basis, usage)
+    if (typeof line === "number") return line
+    call = { op: { kind: "step-add", id, text: line } }
+  } else if (verb === "clear-done" && args.length === 2 && !values.all) call = { op: { kind: "clear-done", id } }
   else if (verb === "clear-done" && args.length === 1 && values.all) call = { op: { kind: "clear-done", all: true } }
   else if (verb === "check" && args.length === 3 && /^\d+$/.test(third) && !values.json && values.status === undefined && values.on === undefined) {
     // 보드 동작이 받는 꼴(단계 번호 1 이상, 비지 않은 명령과 기대 출력, PR 번호 하나)을 여기서 본다. board.ts 의 인자 검사와 같은 조건이다
@@ -470,14 +531,22 @@ export async function main(argv: string[]): Promise<number> {
     }
   } else if (verb === "undo" && args.length === 2 && !values.json && values.status === undefined && values.on === undefined) call = { op: { kind: "undo", id } }
   else if (verb === "step" && /^\d+$/.test(third ?? "")) {
-    if (action === "text" && args.length === 5) call = { op: { kind: "step-edit", id, number: third, text } }
+    if (action === "text" && args.length === 5) {
+      const line = basedLine(text, basis, usage)
+      if (typeof line === "number") return line
+      call = { op: { kind: "step-edit", id, number: third, text: line } }
+    } else if (basis && (action !== "wait" || !isDateCondition(text ?? null))) return usage(`--${basis.kind} 은 날짜를 기다리는 [wait] 단계에만 준다`)
     else if (["done", "undo"].includes(action) && args.length === 4 && values.on === undefined) {
       call = { op: { kind: "step", id, number: third, exact: true, ...(action === "undo" ? { undo: true } : {}) } }
     } else if (["auto", "ask", "plain"].includes(action) && args.length === 4 && values.on === undefined)
       call = { op: { kind: "step-mark", id, number: third, mark: action as "auto" | "ask" | "plain" } }
-    else if (action === "wait" && (args.length === 4 || args.length === 5) && values.on === undefined)
+    else if (action === "wait" && (args.length === 4 || args.length === 5) && values.on === undefined) {
+      if (isDateCondition(text ?? null) && !basis) {
+        process.stderr.write(`${DATE_WAIT_REFUSED}\n`)
+        return 1
+      }
       call = { op: { kind: "step-mark", id, number: third, mark: "wait", ...(text === undefined ? {} : { condition: text }) } }
-    else return usage()
+    } else return usage()
   } else return usage()
   if (values.on !== undefined && "op" in call && (call.op.kind === "step-edit" || call.op.kind === "step-add")) call.op.event = values.on
   const repo = values.repo ?? process.cwd()
@@ -555,8 +624,12 @@ export async function main(argv: string[]): Promise<number> {
   let result: { code: number; stdout: string; stderr: string }
   if ("op" in call) {
     const settles = verb === "step" || verb === "add-step"
-    const written = writeBoard(file, settles ? settledPlan(repo, file, id, call.op) : [call.op])
+    const op = call.op
+    const plan: PurePlan = basis && op.kind === "step-mark" ? basedWaitPlan(op, basis) : () => [op]
+    const written = writeBoard(file, settles ? settledPlan(repo, file, id, op, plan) : [op])
     result = written
+    // 이유를 함께 적는 step wait 는 동작이 둘이라 결과 줄이 둘이다. 마지막 것이 다 고친 단계다
+    if (basis && written.code === 0) result = { ...written, stdout: written.stdout.trim().split("\n").at(-1)! }
     if (settles && written.result.ok) for (const { op } of written.result.outcomes) if (op.kind === "set" && op.status !== undefined) settled = op.status
   } else result = readCall(file, call)
   if ("op" in call && result.code === 0) noteOtherBoard(repo, file, values.board)
@@ -721,19 +794,20 @@ const settledStatus = (view: View): string => (view.was !== view.status ? ` stat
 
 // 단계 동작 하나와, 그 결과로 바뀌는 항목 상태를 한 번에 쓰는 계획. 판정은 동기화와 같다(board-activity.ts 의 commandStatus).
 // 상태를 정할 사실을 읽지 못해도 단계는 쓴다. 상태는 다음 동기화가 맞춘다
-function settledPlan(repo: string, file: string, id: string, op: BoardOp): PurePlan {
+function settledPlan(repo: string, file: string, id: string, op: BoardOp, plan: PurePlan): PurePlan {
   let statusOf: ReturnType<typeof commandStatus>
   try {
     statusOf = commandStatus(repo, file, readBoard(file))
   } catch {
-    return () => [op]
+    return plan
   }
   return (board) => {
+    const ops = plan(board)
     // 받은 보드는 사본이라 여기서 먼저 적용해 본다. 거절될 동작은 저장소가 같은 이유로 거절한다
-    if (!applyOp(op, board).ok) return [op]
+    if (!Array.isArray(ops) || !ops.every((one) => applyOp(one, board).ok)) return ops
     const item = findItem(board, id)
     const status = item ? statusOf(item, op.kind === "step" && !op.undo) : null
-    return status && !(op.kind === "step-add" && status === "wait") ? [op, { kind: "set", id, status }] : [op]
+    return status && !(op.kind === "step-add" && status === "wait") ? [...ops, { kind: "set", id, status }] : ops
   }
 }
 

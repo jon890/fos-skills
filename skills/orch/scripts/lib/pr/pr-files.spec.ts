@@ -3,6 +3,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { withRun, type RunResult } from "../proc.ts"
+import { fakeWaits } from "../../../tests/helpers/fake-waits.ts"
 import { retryRefLock as readinessRetry } from "./merge-readiness.ts"
 import { GITHUB_PR_FILES_MAX, readDiffNameStatus, retryRefLock, type DiffRef } from "./pr-files.ts"
 
@@ -37,9 +38,11 @@ test("PR 브랜치와 이름이 같은 태그가 있어도 브랜치를 받아 �
   for (const cross of [false, undefined]) assert.deepEqual(read(cross), { count: GITHUB_PR_FILES_MAX, fetched: [BASE, "refs/heads/feat"] }, `cross ${cross}`)
 })
 
-test("fetch 가 ref 잠금 충돌로 실패하면 다시 받아 읽는다", () => {
+test("fetch 가 ref 잠금 충돌로 실패하면 다시 받아 읽는다", (t) => {
+  const waits = fakeWaits(t)
   const twice = (_ref: string, nth: number) => (nth <= 2 ? answer(1, "", LOCK_LOST) : null)
   assert.deepEqual(read(false, twice), { count: GITHUB_PR_FILES_MAX, fetched: [BASE, BASE, BASE, "refs/heads/feat", "refs/heads/feat", "refs/heads/feat"] })
+  assert.deepEqual(waits, [100, 200, 100, 200])
 })
 
 test("잠금 충돌이 아닌 실패는 다시 받지 않고, cross 를 모르면 pull ref 를 받는다", () => {
@@ -48,8 +51,9 @@ test("잠금 충돌이 아닌 실패는 다시 받지 않고, cross 를 모르�
   assert.deepEqual(read(undefined, gone), { count: GITHUB_PR_FILES_MAX, fetched: [BASE, "refs/heads/feat", "refs/pull/7/head"] })
 })
 
-test("merge-readiness 는 같은 재시도 함수를 내보내고, 잠금 충돌만 세 번까지 다시 받는다", () => {
+test("merge-readiness 는 같은 재시도 함수를 내보내고, 잠금 충돌만 세 번까지 다시 받는다", (t) => {
   assert.equal(readinessRetry, retryRefLock)
+  const waits = fakeWaits(t)
   const calls = (stderr: string): number => {
     let count = 0
     retryRefLock(() => (count++, answer(1, "", stderr)))
@@ -63,5 +67,7 @@ test("merge-readiness 는 같은 재시도 함수를 내보내고, 잠금 충돌
     ["git@github.com: Permission denied (publickey).\n", 1],
   ] as const) {
     assert.equal(calls(stderr), times, stderr)
+    // 다시 받는 사이마다 정한 간격만큼 쉰다
+    assert.deepEqual(waits.splice(0), [100, 200, 300].slice(0, times - 1), stderr)
   }
 })

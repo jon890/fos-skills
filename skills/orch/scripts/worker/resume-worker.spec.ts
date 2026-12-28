@@ -897,12 +897,24 @@ test("새 터미널을 열지 못하면 find 실패로 옛 dispatch 를 건드�
   assert.equal(calls("terminal", "close").length, 0)
 })
 
-test("start-agent: 화면이 계속 working 이면 닫고 3, error 화면은 통과한다", async () => {
+test("start-agent: 화면이 계속 working 이면 닫고 3, error 화면은 통과한다", async (t) => {
+  // 화면을 다시 보기까지의 대기를 실제로 기다리지 않는다. 시계는 멈추고 쉬겠다고 한 만큼만 앞으로 간다
+  const waits: number[] = []
+  let now = Date.now()
+  t.mock.method(Date, "now", () => now)
+  t.mock.method(globalThis, "setTimeout", (resume: () => void, ms: number) => {
+    waits.push(ms)
+    now += ms
+    return setImmediate(resume)
+  })
   setState((s) => {
     s.newScreen = ["✳ Thinking… (4s · esc to interrupt)"]
   })
   const r = await run(["--dispatch", "ctx_old", "--timeout-ms", "600"])
   assert.equal(r.status, 3, r.stdout + r.stderr)
+  // 600ms 기한 안에 화면을 한 번 보고, 1초 쉰 뒤 한 번 더 보고 그만둔다
+  assert.deepEqual(waits, [1000])
+  t.mock.restoreAll()
   assert.match(r.stdout, /^RESUME-FAIL start-agent .*마지막 상태 working/m)
   assert.match(r.stdout, /^ {2}✳ Thinking/m)
   assert.ok(calls("terminal", "close").some((e) => e.args.includes("term_new")))
