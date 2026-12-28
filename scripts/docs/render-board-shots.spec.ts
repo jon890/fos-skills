@@ -58,14 +58,15 @@ test("비교 장면의 저장소는 자동 머지를 켜지 않았고, 검증을
 test("상태 맞춤의 네 장면은 창이 읽는 요약을 남기고, 찍는 때와 상관없이 승인받은 사진과 같은 글을 보인다", (t) => {
   const before = useSpawn((() => ({ status: 0, stdout: "", stderr: "" })) as never)
   t.after(() => useSpawn(before))
-  // 한국 시간으로 날짜가 바뀐 직후다
+  // 한국 시간으로 날짜가 바뀐 직후다. 줄의 시각은 돌리는 컴퓨터의 시간대로 나오므로 글만 비교한다
   const now = new Date("2026-12-27T15:10:00Z")
   const lines = Object.fromEntries(
     SYNC_SCENES.map((scene) => {
       const demo = writeDemo(join(tempDir("board-shot-", t), scene), scene, 7, "abc1234", now)
       const summary = summaryOf(JSON.parse(readFileSync(join(demo.repo, ".orch", "state", "refresh-summary.json"), "utf8")))
       assert.ok(summary, scene)
-      return [scene, refreshLine({ summary }, null, now.getTime()).replace(/\d\d:\d\d/, "")]
+      assert.equal(summary.success?.slice(0, 10), "2026-12-28", scene)
+      return [scene, refreshLine({ summary }, null, Date.parse(summary.at)).replace(/\d\d:\d\d/, "")]
     }),
   )
   assert.deepEqual(lines, {
