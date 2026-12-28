@@ -14,6 +14,7 @@ import { cloudEnabled } from "../lib/cloud/records.ts"
 import { callerRun } from "../lib/coordinator/main-guard.ts"
 import { notifyRun } from "../lib/coordinator/notice-transport.ts"
 import { offText, onText, onlyLeft, settingsForOff, tellListeners, WORK_OFF, WORK_ON, workListeners, type Listener } from "../lib/coordinator/work-notice.ts"
+import { visitOther } from "../lib/folder-place.ts"
 import { mainCheckout } from "../lib/git.ts"
 import { renderHelp, usageLine } from "../lib/help/format.ts"
 import { WORK_MODE_OFF, WORK_MODE_ON, WORK_MODE_STATUS } from "../lib/help/work.ts"
@@ -127,7 +128,9 @@ export function main([command, ...args]: string[], deps: WorkDeps = {}): number 
     out(SPLIT_FIX)
     return 0
   }
-  out(`WORK-MODE on ${onText(mode, settings, [{ kind: repoKind(repo, settings), cloud: cloudEnabled(repo) }])}`)
+  // 모드는 이미 켜졌다. 부른 저장소의 작업 폴더를 정하지 못해도 다른 메인에는 알린다
+  const cloud = visitOther(repo, () => cloudEnabled(repo)) ?? false
+  out(`WORK-MODE on ${onText(mode, settings, [{ kind: repoKind(repo, settings), cloud }])}`)
   tell(WORK_ON, (listener) => onText(mode, settings, listener.places))
   return 0
 }

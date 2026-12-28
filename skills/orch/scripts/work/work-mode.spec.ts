@@ -90,6 +90,17 @@ test("켜면 머신 설정의 시각까지 켜지고, 부른 세션을 뺀 메�
   }
 })
 
+test("부른 저장소의 작업 폴더를 정하지 못해도 켜고 메인마다 알린다", () => {
+  mkdirSync(join(repo, ".orch/store-gate"), { recursive: true })
+  writeFileSync(join(repo, ".orch", FOLDER_RECORD), "{}")
+  assert.equal(work("on"), 0)
+  assert.ok(workMode(now))
+  assert.deepEqual(
+    sent.map(([run]) => run),
+    ["run_blog", "run_company"],
+  )
+})
+
 test("클라우드를 켠 개인 저장소의 메인에는 cloud 칸이 없는 지시서의 기본값과 cloud: false 를 알린다", () => {
   found = { listeners: [{ run: "run_a", places: [{ repo, kind: "personal", cloud: true }] }], failures: [] }
   work("on")
