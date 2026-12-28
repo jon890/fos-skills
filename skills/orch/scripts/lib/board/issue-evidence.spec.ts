@@ -5,16 +5,17 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { mock, test } from "node:test"
 import { claimFixture, claimMarker, inClaim, ISSUE, KEY, ME, PEER, type ClaimFixture } from "../../../tests/helpers/claims-fixture.ts"
-import { listComplete, refresh } from "../../board/board-refresh.ts"
+import { main as refreshMain, refresh, startBlocks } from "../../board/board-refresh.ts"
 import { main as claimMain } from "../../board/board-claim.ts"
 import { issueClaimLock } from "../distribution/claims.ts"
 import { locked } from "../flock.ts"
+import { withRun, type RunResult } from "../proc.ts"
 import { HOUR } from "../github/refresh-budget.ts"
 import { withOutside } from "../github/outside.ts"
 import { insertedChecklist } from "../../core/issue-text.ts"
 import { parseState } from "./refresh-state.schema.ts"
 import { autoClose, syncIssues } from "./issues.ts"
-import { publish, refreshStore } from "./refresh-state.ts"
+import { refreshStore } from "./refresh-state.ts"
 
 const SLUG = "jon890/fos-skills"
 const NOW = Date.parse("2026-12-28T00:00:00Z")
@@ -42,6 +43,9 @@ type World = {
   pageSize?: number
   // 응답을 보내기 직전에 고친다. proof 는 닫기 직전의 근거 조회인지다
   onAnswer?: (page: any, q: string, proof: boolean) => void
+  // Orca 가 알림마다 돌려줄 결과. 없으면 모두 도착한다
+  onSend?: (n: number) => "sent" | "refused" | "timeout"
+  sends: string[]
   onWrite?: (args: string[], world: World) => { status: number; stdout?: string } | undefined
 }
 
@@ -69,6 +73,7 @@ function world(): World {
     bots: [],
     viewer: "jon890",
     writes: [],
+    sends: [],
     reads: 0,
   }
 }
@@ -167,9 +172,9 @@ function github(w: World) {
   }
 }
 
-type Options = { config?: Record<string, unknown>; machine?: string; item?: Record<string, unknown>; record?: Record<string, unknown>; closure?: Record<string, unknown> }
+type Options = { config?: Record<string, unknown>; machine?: string; item?: Record<string, unknown>; record?: Record<string, unknown>; closure?: Record<string, unknown>; run?: boolean }
 
-function fixture({ config = { issues: { auto_close: true } }, machine, item, record, closure = { closed: true } }: Options = {}): ClaimFixture {
+function fixture({ config = { issues: { auto_close: true } }, machine, item, record, closure = { closed: true }, run = true }: Options = {}): ClaimFixture {
   const f = claimFixture([], {}, { status: "done", ...item })
   writeFileSync(join(f.repo, ".orch", "config.json"), JSON.stringify(config))
   f.env.ORCH_MACHINE_DIR = join(f.root, "machine")
@@ -193,7 +198,26 @@ function fixture({ config = { issues: { auto_close: true } }, machine, item, rec
     ...record,
   }
   writeFileSync(file, JSON.stringify({ baseline: {}, items: { "feat-a": linked }, closures: { [KEY]: closure } }))
+  if (run) {
+    const runs = join(f.repo, ".orch", "state", "loop-runs")
+    mkdirSync(runs, { recursive: true })
+    writeFileSync(join(runs, "run_1.json"), JSON.stringify({ run: "run_1", registered_at: "2026-12-01T00:00:00Z" }))
+  }
   return f
+}
+
+// 회차가 보내는 Orca 알림에 답한다. git 은 fixture 의 메모리 저장소가 답한다
+function withOrca<T>(f: ClaimFixture, w: World, action: () => T): T {
+  const reply = (code: number, body: unknown, timedOut = false): RunResult => ({ code, stdout: body ? JSON.stringify(body) : "", stderr: "", timedOut })
+  return withRun(([exe, ...args], opts = {}) => {
+    if (exe === "git") return f.git.run(args, { cwd: opts.cwd ?? f.repo, input: opts.input })
+    assert.ok(args.includes("send"), [exe, ...args].join(" "))
+    w.sends.push(args[args.indexOf("--subject") + 1])
+    const result = w.onSend?.(w.sends.length) ?? "sent"
+    if (result === "timeout") return reply(1, null, true)
+    if (result === "refused") return reply(1, { ok: false, error: { code: "terminal_not_found", message: "없다" } })
+    return reply(0, { ok: true, result: { message: { id: "msg_" + w.sends.length } } })
+  }, action)
 }
 
 type Round = Awaited<ReturnType<typeof refresh>>
@@ -203,15 +227,17 @@ async function rounds(f: ClaimFixture, w: World, count: number, before: (round: 
   mock.timers.enable({ apis: ["Date"], now: NOW })
   try {
     return await inClaim(f, () =>
-      withOutside(github(w), async () => {
-        const results: Round[] = []
-        for (let i = 1; i <= count; i++) {
-          before(i)
-          results.push(await refresh(f.repo, f.board, !mode.ask, !!mode.preview, Date.now() + 30000, !!mode.ask))
-          mock.timers.tick(HOUR)
-        }
-        return results
-      }),
+      withOrca(f, w, () =>
+        withOutside(github(w), async () => {
+          const results: Round[] = []
+          for (let i = 1; i <= count; i++) {
+            before(i)
+            results.push(await refresh(f.repo, f.board, !mode.ask, !!mode.preview, Date.now() + 30000, !!mode.ask))
+            mock.timers.tick(HOUR)
+          }
+          return results
+        }),
+      ),
     )
   } finally {
     mock.timers.reset()
@@ -528,7 +554,7 @@ test("다시 연 이슈를 상주 루프의 틱은 예전 완료 판정으로 �
 })
 
 test("이슈를 닫는 동안에는 맡음을 놓지 못하고 기다린다", async () => {
-  const f = fixture()
+  const f = fixture({ run: false })
   const gh = () => JSON.parse(readFileSync(f.state, "utf8")).issues[KEY].comments
   const state = JSON.parse(readFileSync(f.state, "utf8"))
   state.issues[KEY].comments = [{ id: 1, ...claimMarker("jon890", ME) }]
@@ -569,29 +595,31 @@ test("한 회차에 정한 수까지만 닫고 나머지는 다음 회차에 닫
   mock.timers.enable({ apis: ["Date"], now: NOW })
   try {
     await inClaim(f, () =>
-      withOutside(
-        {
-          refreshPage(q) {
-            if (q?.includes("viewer{login}")) return github(pick(q)).refreshPage(q)
-            if (!q || q.includes("projectItems")) return base.refreshPage(q)
-            const answer = base.refreshPage(q)
-            const [head, body] = answer.stdout.split("\r\n\r\n")
-            const page = JSON.parse(body)
-            for (const [, row, n] of q.matchAll(/(r\d+):repository[^}]*?number:(\d+)\)/g)) Object.assign(page.data[row].value, { number: Number(n), state: each.get(Number(n))!.issue.state })
-            return { ...answer, stdout: `${head}\r\n\r\n${JSON.stringify(page)}` }
+      withOrca(f, w, () =>
+        withOutside(
+          {
+            refreshPage(q) {
+              if (q?.includes("viewer{login}")) return github(pick(q)).refreshPage(q)
+              if (!q || q.includes("projectItems")) return base.refreshPage(q)
+              const answer = base.refreshPage(q)
+              const [head, body] = answer.stdout.split("\r\n\r\n")
+              const page = JSON.parse(body)
+              for (const [, row, n] of q.matchAll(/(r\d+):repository[^}]*?number:(\d+)\)/g)) Object.assign(page.data[row].value, { number: Number(n), state: each.get(Number(n))!.issue.state })
+              return { ...answer, stdout: `${head}\r\n\r\n${JSON.stringify(page)}` }
+            },
+            refreshRest(args) {
+              const path = args.find((a) => a.startsWith("repos/"))!
+              return path.includes("collaborators") ? base.refreshRest(args) : github(pick(path)).refreshRest(args)
+            },
           },
-          refreshRest(args) {
-            const path = args.find((a) => a.startsWith("repos/"))!
-            return path.includes("collaborators") ? base.refreshRest(args) : github(pick(path)).refreshRest(args)
+          async () => {
+            for (let i = 0; i < 3; i++) {
+              const r = await refresh(f.repo, f.board, true, false, Date.now() + 30000)
+              closed.push(r.closed?.length ?? -1)
+              mock.timers.tick(HOUR)
+            }
           },
-        },
-        async () => {
-          for (let i = 0; i < 3; i++) {
-            const r = await refresh(f.repo, f.board, true, false, Date.now() + 30000)
-            closed.push(r.closed?.length ?? -1)
-            mock.timers.tick(HOUR)
-          }
-        },
+        ),
       ),
     )
   } finally {
@@ -637,31 +665,65 @@ test("Project 를 읽을 권한이 없는 저장소에서도 첫 회차 다음�
   assert.equal(closes(w), 1)
 })
 
-test("목록을 다 읽고 알림까지 보낸 회차만 첫 회차로 친다", () => {
-  const state = (extra: object) => ({ ...parseState(), ...extra })
+test("이슈와 PR 을 모두 읽은 회차만 첫 회차로 친다", () => {
+  const blocks = (extra: object, error?: string) => startBlocks({ ...parseState(), ...extra } as never, "run", error)
   const read = (status: string, key = KEY) => ({ results: { [key]: { revision: "r", status } } })
-  assert.equal(listComplete(state(read("ok")) as never, true), true)
-  assert.equal(listComplete(state(read("ok")) as never, false), false)
-  assert.equal(listComplete(state(read("ok")) as never, true, "실행 시한"), false)
-  assert.equal(listComplete(state({ ...read("ok"), pending: [KEY] }) as never, true), false)
-  assert.equal(listComplete(state(read("failed")) as never, true), false)
-  assert.equal(listComplete(state(read("deferred")) as never, true), false)
-  assert.equal(listComplete(state(read("failed", KEY + "/project")) as never, true), true)
+  assert.deepEqual(blocks(read("ok")), [])
+  assert.deepEqual(blocks(read("failed", KEY + "/project")), [])
+  assert.deepEqual(blocks(read("ok"), "실행 시한"), ["실행 시한"])
+  for (const state of [{ ...read("ok"), pending: [KEY] }, read("failed"), read("deferred")]) assert.deepEqual(blocks(state), ["읽지 못한 대상 " + KEY])
 })
 
-test("목록 알림을 보내지 못했거나 도착했는지 모르면 알린 것으로 치지 않는다", () => {
-  const rows = [{ key: KEY, reason: "근거", revision: "1" }]
-  const send = (result: object) =>
-    publish(
-      parseState(),
-      rows,
-      "run",
-      () => {},
-      () => result as never,
+for (const result of ["refused", "timeout"] as const) {
+  const name = result === "refused" ? "전송이 거절되면" : "도착을 확인하지 못하면"
+  test(`목록 알림의 ${name} 다시 보내고, 도착을 확인한 다음 회차에야 닫는다`, async () => {
+    const w = world()
+    w.onSend = (n) => (n <= 2 ? result : "sent")
+    const f = fixture()
+    const results = await rounds(f, w, 4, (i) => {
+      assert.equal(closes(w), 0)
+      assert.equal(w.sends.filter((s) => s.startsWith("BOARD-REFRESH")).length, i - 1)
+    })
+    assert.deepEqual(
+      results.map((r) => !!r.state!.closing!.armed),
+      [false, false, true, true],
     )
-  assert.equal(send({ ok: true, id: "1" }), true)
-  assert.equal(send({ ok: false, error: "거절" }), false)
-  assert.equal(send({ ok: false, error: "시간 초과", unconfirmed: true }), false)
+    assert.equal(closes(w), 1)
+    // 시작한 뒤에는 닫은 알림만 더 간다
+    assert.deepEqual(
+      w.sends.map((s) => s.split(" ")[0]),
+      ["BOARD-REFRESH", "BOARD-REFRESH", "BOARD-REFRESH", "ISSUE-CLOSED"],
+    )
+  })
+}
+
+test("목록 알림을 받을 Run 이 없으면 닫기를 시작하지 않는다", async () => {
+  const w = world()
+  const f = fixture({ run: false })
+  const results = await rounds(f, w, 3)
+  assert.deepEqual(w.writes, [])
+  assert.deepEqual(startBlocks(results[2].state!, null), ["목록 알림을 받을 Run 이 없는 이슈 " + KEY])
+})
+
+test("늘 읽지 못하는 PR 때문에 닫기를 시작하지 못하면 --show 가 그 번호를 한 줄로 보인다", async () => {
+  const w = world()
+  const f = fixture({ item: { pr: 9 } })
+  w.onAnswer = (page, q) => {
+    for (const [, row, n] of q.matchAll(/(r\d+):repository[^}]*?number:(\d+)\)/g)) if (n === "9") page.errors = [{ path: [row], message: "없다" }]
+  }
+  await rounds(f, w, 3)
+  assert.deepEqual(w.writes, [])
+  const lines: string[] = []
+  const log = mock.method(console, "log", (...args: unknown[]) => lines.push(args.join(" ")))
+  try {
+    assert.equal(await inClaim(f, () => withOrca(f, w, () => refreshMain(["--show", "--repo", f.repo]))), 0)
+  } finally {
+    log.mock.restore()
+  }
+  assert.deepEqual(
+    lines.filter((line) => line.startsWith("자동 닫기 시작 전")),
+    [`자동 닫기 시작 전: 읽지 못한 대상 ${SLUG}#9`],
+  )
 })
 
 test("조회가 끊긴 회차에는 읽은 이슈도 닫으려 하지 않는다", async () => {

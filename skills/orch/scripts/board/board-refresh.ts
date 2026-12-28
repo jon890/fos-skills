@@ -10,7 +10,7 @@ import { readBoard, itemsOfRepo, boardOwnership, foreignPrs } from "../lib/board
 import { boardPath } from "../lib/board/board-file.ts"
 import { closeByEvidence, writeAccess, type CanWrite } from "../lib/board/issue-evidence.ts"
 import { autoClose, closeTarget, issueAssessment, readIssues, repoKey } from "../lib/board/issues.ts"
-import { consumeRequests, due, hash, publish, questions, refreshStore, recipient, settled, unread } from "../lib/board/refresh-state.ts"
+import { announced, consumeRequests, due, hash, publish, questions, refreshStore, recipient, settled, unread } from "../lib/board/refresh-state.ts"
 import { type Finding, type State } from "../lib/board/refresh-state.schema.ts"
 import { readRecently, readTasks, taskFindings, taskTargets } from "../lib/board/task-refresh.ts"
 import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
@@ -328,11 +328,17 @@ function overview(repo: string, file: string, state: State, applied: Partial<Pic
   return { ...report, fixes: [], failed: [], overwrites: [], ...applied, applied: !preview }
 }
 
-// 이번 회차가 닫을 목록을 빠짐없이 알렸는가. 읽지 못한 이슈나 PR 이 있으면 목록에 빠진 이슈가 있을 수 있다.
+// 닫기를 시작하지 못하는 이유. 비었으면 이번 회차가 닫을 목록을 빠짐없이 알린 것이다. 읽지 못한 이슈나 PR 이 있으면 목록에 빠진 이슈가 있을 수 있다.
 // Project 칸은 닫기에 쓰지 않고 권한이 없는 저장소에서는 늘 실패하므로 보지 않는다
-export function listComplete(state: State, delivered: boolean, error?: string): boolean {
-  const unread = Object.entries(state.results).some(([key, r]) => !key.endsWith("/project") && (r.status === "failed" || r.status === "deferred"))
-  return delivered && !error && !state.pending.length && !unread
+export function startBlocks(state: State, run: string | null, error?: string): string[] {
+  const unread = Object.entries(state.results).flatMap(([key, r]) => (!key.endsWith("/project") && (r.status === "failed" || r.status === "deferred") ? [key] : []))
+  const missed = [...new Set([...state.pending, ...unread])]
+  const unsent = state.candidates.filter((c) => c.closable && !announced(state, c, run)).map((c) => c.key)
+  return [
+    ...(error ? [error] : []),
+    ...(missed.length ? ["읽지 못한 대상 " + missed.join(" ")] : []),
+    ...(unsent.length ? [(run ? "목록 알림의 도착을 확인하지 못한 이슈 " : "목록 알림을 받을 Run 이 없는 이슈 ") + unsent.join(" ")] : []),
+  ]
 }
 
 // 닫을 목록을 알린 다음 회차부터 오래전에 시도한 이슈부터 닫는다. 닫지 못한 이유는 후보에 붙인다. 닫은 이슈의 알림 줄을 돌려준다
@@ -513,9 +519,9 @@ export async function refresh(repo: string, file: string, auto: boolean, preview
     const closed = state.closing?.armed && !ask && !error ? await closeListed(repo, state, listed, budget, readUntil, save) : []
     const remaining = candidates.filter((c) => state.results[c.key]?.last?.state !== "CLOSED" || !c.closable)
     state.finished = Date.now()
-    const delivered = publish(state, remaining, run, save, undefined, peers, kept)
+    publish(state, remaining, run, save, undefined, peers, kept, !!state.closing && !state.closing.armed)
     // 대상을 모두 읽고 닫을 목록을 알린 뒤에야 닫기를 시작한다. 처음 켠 저장소의 옛 이슈를 알리지 않고 닫지 않게 한다
-    if (state.closing && listComplete(state, delivered, error)) state.closing.armed ??= Date.now()
+    if (state.closing && !startBlocks(state, run, error).length) state.closing.armed ??= Date.now()
     if (state.closing) for (const key of Object.keys(state.closing.tried)) if (!data.targets.has(key)) delete state.closing.tried[key]
     consumeRequests(requests, state)
     state.finished = Date.now()
@@ -537,6 +543,13 @@ const OPTIONS = {
 
 // 자동으로 닫지 못한 이유와, 근거를 인정하려면 쓰기 권한자가 이슈에 달 댓글
 const holdLines = (c: Finding): string[] => [...(c.hold ? [`닫지 않음 ${c.key} ${c.hold}`] : []), ...(c.approval ? [`승인 댓글 ${c.key}`, c.approval] : [])]
+
+// 설정을 켰는데 아직 닫기를 시작하지 못한 저장소에 그 이유를 한 줄로 낸다
+export function waitLines(repo: string, state: State): string[] {
+  if (!autoClose(repo) || state.closing?.armed) return []
+  const blocks = startBlocks(state, registeredRuns(repo)[0]?.run ?? null)
+  return ["자동 닫기 시작 전: " + (blocks.join(", ") || "켠 뒤 끝까지 읽은 회차가 아직 없다")]
+}
 
 const seen = (at?: number) => (at ? new Date(at).toLocaleString("ko-KR", { timeZone: "Asia/Seoul" }) : "")
 
@@ -590,6 +603,7 @@ export async function main(argv: string[], auto = false): Promise<number> {
       console.log("BOARD-REFRESH", result.skipped ?? result.error ?? "후보 " + result.state?.candidates.length)
       const held = new Set(result.state ? questions(result.state, Date.now()).held : [])
       for (const line of result.closed ?? []) console.log("ISSUE-CLOSED", line)
+      if (result.state) for (const line of waitLines(repo, result.state)) console.log(line)
       for (const c of result.state?.candidates ?? []) {
         console.log(c.key, c.reason + (held.has(c) && c.at ? " · 마지막 확인 " + seen(c.at) : ""))
         for (const line of holdLines(c)) console.log(line)
