@@ -278,7 +278,7 @@ machine-cleanup 이 찾은 "작업 폴더가 사라진 기록" 가운데 아래�
 | 환경 변수 | 값 | 이유 |
 | --- | --- | --- |
 | `DOCKER_HOST` | 확인한 소켓 | 그 뒤 context 가 바뀌어도 대상이 바뀌지 않는다 |
-| `DOCKER_CONTEXT` | 지운다 | `DOCKER_HOST` 보다 앞선다 |
+| `DOCKER_CONTEXT` | 지운다 | `DOCKER_HOST` 가 있으면 쓰이지 않지만, 버전에 기대지 않고 대상을 하나로 둔다 |
 | `BUILDX_BUILDER` | 지운다 | 다른 빌더를 고른다 |
 | `BUILDX_CONFIG` | 빈 임시 폴더 | buildx 는 자기 저장소의 빌더를 먼저 찾는다. 이름이 같은 원격 빌더가 있으면 그쪽으로 간다(buildx 0.39.1 실측) |
 

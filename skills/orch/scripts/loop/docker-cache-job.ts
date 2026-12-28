@@ -107,7 +107,8 @@ export const WAITER = [
 // 켜진 로컬 런타임. socket 은 이 컴퓨터의 unix 소켓인지 확인한 주소다. 뒤의 명령은 모두 이 주소로 간다
 export type Target = Runtime & { socket: string }
 
-// docker 가 socket 의 엔진만 보게 하는 환경. DOCKER_CONTEXT 는 DOCKER_HOST 보다 앞서고, BUILDX_BUILDER 와 buildx 저장소에서 고른 빌더는 둘보다 앞선다.
+// docker 가 socket 의 엔진만 보게 하는 환경. BUILDX_BUILDER 와 buildx 저장소에서 고른 빌더는 DOCKER_HOST 보다 앞선다.
+// DOCKER_CONTEXT 는 DOCKER_HOST 가 있으면 쓰이지 않지만(Docker 29.10 의 resolveContextName), 대상을 하나로 두려고 함께 지운다.
 // 저장소를 빈 폴더(buildxDir)로 두면 buildx 가 DOCKER_HOST 의 엔진에 든 빌더만 쓴다. TLS 변수는 원격 엔진용이라 unix 소켓에서는 뺀다
 export function engineEnv(socket: string, buildxDir: string): NonNullable<RunOptions["env"]> {
   if (!isLocalEndpoint(socket)) throw new Error(`이 컴퓨터의 소켓이 아니어서 명령을 보내지 않는다: ${socket}`)

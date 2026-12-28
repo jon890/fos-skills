@@ -22,7 +22,7 @@ import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, uti
 import { basename, dirname, join } from "node:path"
 import { writeFileAtomic } from "../../../../modules/kit/atomic-write.ts"
 import { asStateFile, type StateFile } from "./fs.ts"
-import { alive, sameProcess } from "./process.ts"
+import { alive, sameProcess, zombie } from "./process.ts"
 
 export class OwnerLockBusy extends Error {}
 
@@ -105,7 +105,8 @@ function childAlive(lock: string): boolean {
     return (e as NodeJS.ErrnoException).code !== "ENOENT"
   }
   const found = /^(\d+) (\d{13})$/.exec(text)
-  return found !== null && holderAlive(Number(found[1]), Number(found[2]))
+  // 부모가 먼저 죽은 자식은 거둘 쪽이 없으면 좀비로 남는다. 좀비는 끝난 것이다
+  return found !== null && holderAlive(Number(found[1]), Number(found[2])) && !zombie(Number(found[1]), join(process.env.ORCH_MEMORY_ROOT || "/", "proc"))
 }
 
 // 머리 주석의 「회수」. 본 죽은 잠금을 내가 옮겼으면 true

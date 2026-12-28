@@ -12,7 +12,7 @@ import { inProcess } from "../../tests/helpers/in-process.ts"
 import { repoGit } from "../../tests/helpers/repo-git.ts"
 import { queuedNotices } from "../../tests/fixtures/queued-notices.ts"
 import { withLocker } from "../lib/flock.ts"
-import type { RunOptions, RunResult } from "../lib/proc.ts"
+import { withRun, type RunOptions, type RunResult } from "../lib/proc.ts"
 import { withPidTable } from "../lib/process.ts"
 import { Queue } from "../slot/heavy-slot.ts"
 import { engineEnv, LIMIT_OPTIONS, main, nextRun, pruneArgs, pruneOptions, reclaimableBytes, WAITER } from "./docker-cache-job.ts"
@@ -95,7 +95,7 @@ function machine(given: Setup | ((home: string) => Setup) = {}) {
     engine.cache = total()
   }
 
-  // 진짜 docker 처럼 환경 변수로 대상을 고른다. DOCKER_CONTEXT 가 DOCKER_HOST 보다 앞서고, builder 명령은 BUILDX_BUILDER 나 buildx 저장소에 등록된 빌더가 둘보다 앞선다
+  // 진짜 docker 처럼 환경 변수로 대상을 고른다. DOCKER_HOST 가 DOCKER_CONTEXT 보다 앞서고, builder 명령은 BUILDX_BUILDER 나 buildx 저장소에 등록된 빌더가 둘보다 앞선다
   function docker(args: string[], env: Record<string, string | undefined>): Partial<RunResult> {
     if (setup.docker) return setup.docker
     if (args[0] === "context") {
@@ -106,7 +106,7 @@ function machine(given: Setup | ((home: string) => Setup) = {}) {
           .join("\n"),
       )
     }
-    const named = args[0] === "--context" ? args[1] : env.DOCKER_CONTEXT
+    const named = args[0] === "--context" ? args[1] : env.DOCKER_HOST ? undefined : env.DOCKER_CONTEXT
     const rest = args[0] === "--context" ? args.slice(2) : args
     if (named === undefined) assert.ok(env.DOCKER_HOST, `대상을 지정하지 않은 명령: ${args.join(" ")}`)
     const engine = named === undefined ? Object.values(engines).find(({ endpoint }) => endpoint === env.DOCKER_HOST) : (engines[named] as Engine | undefined)
@@ -595,7 +595,10 @@ describe("이미지 빌드", () => {
     const signal = (pid: number) => {
       if (!live.has(pid)) throw Object.assign(new Error("ESRCH"), { code: "ESRCH" })
     }
-    const free = <T>(action: () => Promise<T>) => withLocker(async (_file, fn) => fn(), action)
+    // 시작 시각이 등록보다 늦게 나와도(시계가 앞으로 맞춰진 Linux) 명령줄이 이 작업의 것이면 물려받은 pid 가 아니다
+    const later = new Date(Date.now() + DAY).toString().replace(/^(\w+ \w+) 0?(\d+) (\d{4}) ([\d:]+).*$/, "$1 $2 $4 $3")
+    const ps = () => ({ code: 0, stdout: `${COMMAND_PID} ${later} docker builder prune -f --max-used-space 20000000000\n`, stderr: "", timedOut: false })
+    const free = <T>(action: () => Promise<T>) => withRun(ps, () => withLocker(async (_file, fn) => fn(), action))
     await withPidTable({ signal }, async () => {
       const build = new Queue(slotDir, 1, { pid: process.ppid, command: "docker build ." })
       await free(() => build.register(true))

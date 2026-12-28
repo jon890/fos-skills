@@ -3,6 +3,7 @@
 
 import { AsyncLocalStorage } from "node:async_hooks"
 import { readFileSync } from "node:fs"
+import { join } from "node:path"
 import { inside, real } from "./fs.ts"
 import { run } from "./proc.ts"
 
@@ -20,6 +21,17 @@ export function alive(pid: number, options: { keepOnUnknownError?: boolean } = {
   } catch (e) {
     const code = (e as NodeJS.ErrnoException).code
     return code === "EPERM" || (options.keepOnUnknownError === true && code !== "ESRCH")
+  }
+}
+
+// 끝났지만 부모가 거두지 않은 좀비인지. 신호 0 에는 살아 있다고 답한다. pid 1 이 자식을 거두지 않는 컨테이너에서는 계속 남는다.
+// proc 의 상태로 가리고, 읽지 못하거나 /proc 이 없으면(macOS) 아니라고 본다
+export function zombie(pid: number, proc = "/proc"): boolean {
+  try {
+    // 둘째 칸(명령 이름)에는 괄호와 공백이 들 수 있어 마지막 괄호 뒤의 상태를 읽는다
+    return /\) Z [^)]*$/.test(readFileSync(join(proc, String(pid), "stat"), "utf8"))
+  } catch {
+    return false
   }
 }
 
