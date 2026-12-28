@@ -1039,6 +1039,37 @@ describe("버전 번호만 바뀐 겹침", () => {
     quoted.refuses(REVERIFY)
   })
 
+  test("설명 글 안의 version 줄, 겹친 키, 보통의 여러 줄 꼴이 아닌 앞머리는 버전이라고 확신하지 못해 다시 검증한다", (t) => {
+    for (const head of [
+      // 리뷰의 재현. 실제 metadata.version 은 2.0.0 이고 바뀐 것은 설명 글이다
+      '{\nname: example,\ndescription: "규칙 예시\nversion: VERSION\n설명 끝",\nmetadata: {version: 2.0.0}\n}',
+      "metadata:\n  version: VERSION\n  version: 2.0.0",
+      // version 꼴의 줄이 하나뿐이어도 중괄호나 닫지 않은 따옴표, 대괄호 안이다
+      '{\nname: example,\ndescription: "규칙 예시\nversion: VERSION\n설명 끝"\n}',
+      'name: x\ndescription: "규칙 예시\nversion: VERSION\nmodel: y"',
+      'metadata:\n  note: "규칙 예시\n  version: VERSION\n  설명 끝"',
+      "metadata:\n  tags: [a,\n  version: VERSION,\n  b]",
+      'metadata:\n  tags:\n    - "규칙 예시\n  version: VERSION\n    설명 끝"',
+      // 다른 자리에 version 이 더 있거나 metadata 가 겹친다
+      'version: VERSION\nmetadata: {"version": 2.0.0}',
+      "description: |\n  version: 1.0.0 을 쓴다\nmetadata:\n  version: VERSION",
+      "metadata:\n  version: VERSION\nmetadata:\n  author: x",
+    ]) {
+      const make = (version: string, first?: string) => `---\n${head.replace("VERSION", version)}\n---\n\n${guide(first)}`
+      const v = versionWorld(t, { start: make("1.0.0"), mine: make("1.0.0", "PR") })
+      v.w.base({ [FILE]: make("1.0.1") })
+      v.refuses(REVERIFY)
+    }
+  })
+
+  test("이 저장소의 스킬처럼 여러 줄 설명과 한 줄 값만 있는 앞머리는 버전만 바뀌면 이어 쓴다", (t) => {
+    const head = 'name: x\ndescription: |\n  "/x", "x 해 줘" 같은 요청이면 쓴다.\nallowed-tools: [Read, Bash]\nhint: "[PR]"\nmetadata:\n  author: y\n  version: "VERSION"'
+    const make = (version: string, first?: string) => `---\n${head.replace("VERSION", version)}\n---\n\n${guide(first)}`
+    const v = versionWorld(t, { start: make("1.0.0"), mine: make("1.0.0", "PR") })
+    v.w.base({ [FILE]: make("1.0.1") })
+    v.passes(true)
+  })
+
   test("SKILL.md 가 아닌 파일은 앞머리의 version 만 바뀌어도 다시 검증한다", (t) => {
     for (const file of ["skills/x/skill.md", "skills/x/MY-SKILL.md", "skills/x/guide.md"]) {
       const v = versionWorld(t, { file })

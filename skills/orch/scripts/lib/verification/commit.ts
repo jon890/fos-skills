@@ -114,22 +114,31 @@ function sameChange(before: string, after: string): boolean {
   return change !== null && change === changeOf(after)
 }
 
-// SKILL.md 앞머리에 있는 version 줄과 그 줄 번호. 맨 위 단계의 키이거나 metadata 바로 아래의 키만 본다.
-// 본문이나 여러 줄 설명 안의 `version:` 은 에이전트가 읽는 글이라 세지 않는다. 없으면 null 이다
+// SKILL.md 앞머리에 있는 version 줄과 그 줄 번호. 맨 위 단계의 키이거나 metadata 바로 아래의 키만 본다. 모르는 꼴이면 null 이고 다시 검증한다.
+// YAML 을 해석하지 않고 아는 꼴만 받는다. 설명 글 안의 `version:` 이나 겹친 키를 실제 버전으로 보면 검증하지 않은 글이 지나간다
+//   version 꼴의 줄이 앞머리에 하나뿐이다
+//   맨 위 단계의 줄과 metadata 아래의 줄이 모두 `키: 값` 이고, 따옴표와 대괄호를 그 줄에서 닫는다. metadata 아래에 더 깊은 줄이 없다
 const VERSION = /\d+\.\d+\.\d+/
 const VERSION_LINE = /^( *)version: *(["']?)\d+\.\d+\.\d+\2$/
+const VERSION_LIKE = /\bversion["']?\s*:/i
+const KEY_LINE = /^ *[\w-]+:(?: +(?:[^\s"'[\]{}&*!?|>%@`#].*|"[^"\\]*"|'[^']*'|\[[^[\]{}"']*\]|[|>][+-]?))?$/
 
 function versionLine(text: string): { row: string; number: number } | null {
   const rows = text.split("\n")
   const end = rows.indexOf("---", 1)
   if (rows[0] !== "---" || end < 0) return null
+  const head = rows.slice(1, end)
+  const isTop = (row: string): boolean => /^\S/.test(row)
+  const at = head.findIndex((row) => VERSION_LINE.test(row))
+  if (at < 0 || head.filter((row) => VERSION_LIKE.test(row)).length !== 1 || head.some((row) => isTop(row) && !KEY_LINE.test(row))) return null
+  const found = { row: head[at], number: at + 2 }
+  if (isTop(head[at])) return found
+  const parent = head.slice(0, at).findLastIndex(isTop)
+  if (head[parent] !== "metadata:" || head.filter((row) => row.startsWith("metadata:")).length !== 1) return null
+  const next = head.findIndex((row, i) => i > at && isTop(row))
   const indentOf = (row: string): number => row.length - row.trimStart().length
-  const at = rows.slice(0, end).findIndex((row, i) => {
-    const indent = VERSION_LINE.exec(row)?.[1].length
-    if (indent === undefined) return false
-    return indent === 0 || rows.slice(1, i).findLast((above) => above.trim() !== "" && indentOf(above) < indent) === "metadata:"
-  })
-  return at < 0 ? null : { row: rows[at], number: at + 1 }
+  const siblings = head.slice(parent + 1, next < 0 ? head.length : next)
+  return siblings.every((row) => KEY_LINE.test(row) && indentOf(row) === indentOf(head[at])) ? found : null
 }
 
 // 두 커밋(to 는 트리도 된다) 사이에 앞머리의 version 값만 바뀌었으면 옛 줄과 새 줄, 아니면 null 이다
