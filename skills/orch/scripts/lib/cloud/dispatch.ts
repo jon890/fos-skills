@@ -258,11 +258,14 @@ async function ready(repo: string, row: LaunchWait, now: number, log: Say, readL
     const start = git(repo, ["rev-parse", "--verify", "FETCH_HEAD^{commit}"]).stdout.trim()
     const remoteBase = git(repo, ["ls-remote", "--heads", "origin", ref])
     if (fetch.code !== 0 || !/^[a-f0-9]{40}$/.test(start) || remoteBase.code !== 0 || remoteBase.stdout.trim() !== start + "\t" + ref) return no("원격 기준 커밋을 확인하지 못했다")
+    // 주 checkout 의 origin/<base> 는 오래됐을 수 있다. 세션이 시작할 커밋에서 문서를 다시 본다
+    const atStart = featureDocs(repo, verdict.base, meta, start)
+    if (!atStart.ok) return atStart
     return {
       ok: true,
       meta,
       title: spec.title ?? meta.branch!,
-      docs: null,
+      docs: atStart.docs,
       body: spec.body,
       text,
       common: common.text,

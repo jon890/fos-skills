@@ -67,7 +67,12 @@ test("이미 읽은 PR 제목, 없으면 그 PR 을 가진 항목의 제목을 �
   assert.deepEqual(groupTexts(tree), ["결제 정리 PR #12 를 기다림 · 항목 2개", "주문 조회 PR #13 을 기다림 · 항목 2개"])
   assert.equal(causeOf(tree, "a"), "기다림: 결제 정리 PR #12 머지")
   const plain = await drawn([owner], [openPr(12, "결제 정리")])
-  assert.deepEqual(calls, plain.calls)
+  const readsSavedPrs = (argv: string[]) => argv.some((arg) => arg.endsWith("/pr-refresh.ts"))
+  assert.equal(calls.filter(readsSavedPrs).length, 1)
+  assert.deepEqual(
+    calls.filter((argv) => !readsSavedPrs(argv)),
+    plain.calls,
+  )
 })
 
 test("다른 저장소의 같은 번호 PR 은 따로 묶고, 저장소 이름을 붙이며, 이 저장소의 PR 제목을 쓰지 않는다", async () => {

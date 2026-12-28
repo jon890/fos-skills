@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { beforeEach, describe, test } from "node:test"
 import type { MemoryGitHub } from "../../tests/fixtures/github-memory-model.ts"
-import { git, gitRepo, run, states, step, tmp, worker, type Json } from "../../tests/helpers/board-sync-world.ts"
+import { git, gitRepo, launched, run, states, step, tmp, worker, type Json } from "../../tests/helpers/board-sync-world.ts"
 import { github } from "../lib/github/port.ts"
 import { currentBranch, itemActivity, type ActivityInput, type PrSnapshot } from "./board-activity.ts"
 import { main as syncMain } from "./board-sync.ts"
@@ -153,6 +153,7 @@ describe("동기화와 아침 정리가 다르게 정하는 자리", () => {
   })
 
   test("작업 중으로 적힌 줄의 워크트리가 없으면 동기화는 끊긴 worker 로, 정리는 작업 중인 worker 로 본다", async () => {
+    launched("d1")
     save(ask("a"), ask("b"))
     const lost = { workers: [worker("impl", "없는-워크트리", "d1", { branch: null })] }
     const result = await pick(() => change("b", lost), 1)

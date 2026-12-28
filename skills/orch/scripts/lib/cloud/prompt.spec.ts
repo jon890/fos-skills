@@ -254,3 +254,18 @@ test("Codex는 기준 브랜치를 받은 뒤 시작 커밋이 그 이력에 있
   assert.match(text, /lockfile.*다시 설치/)
   assert.match(text, /decision과 stopped.*reason/)
 })
+
+test("Codex 구현 단계의 본문은 맡은 단계와 두 문서를 담고, 만들지 않을 PR 대신 마지막 답에 남기게 한다", () => {
+  const document = readSpecFrontmatter(readFileSync(cloudSpec(world.repo, "a", { lines: ["cloud: true", `loop: { spec: ${DOCS.spec}, stages: implementation 2/3 }`], body: "" }), "utf8"))
+  assert.ok(document.format === "frontmatter")
+  const input = { id: "id-1", meta: document.meta, docs: DOCS, title: "", body: "", common: commonTemplate(), base: "main" }
+  const text = codexPrompt(input, "octo/app", "a".repeat(40))
+  assert.match(text, /기능 구현 PR 3개 가운데 2번째다\. 맡은 단계는 `implementation 2\/3` 하나다/)
+  assert.match(text, /기술 설계 `docs\/features\/pay\/design\.md` 를 끝까지 읽는다/)
+  assert.match(text, /결정이 남았는데 `done` 으로 답하지 않는다/)
+  assert.match(text, /마이그레이션이나 ADR 이 필요하면 만들지 않고 `stopped`/)
+  // Codex 세션은 PR 을 만들지 않으므로 PR 에 적거나 Draft 로 두라는 말이 없어야 한다
+  assert.doesNotMatch(text, /PR 본문|Draft|gh pr create/)
+  const small = codexPrompt({ ...input, docs: null }, "octo/app", "a".repeat(40))
+  assert.doesNotMatch(small, /맡은 단계는|기술 설계/)
+})

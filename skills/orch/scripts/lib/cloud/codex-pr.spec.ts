@@ -1,9 +1,13 @@
 import assert from "node:assert/strict"
+import { mkdirSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
 import { afterEach, beforeEach } from "node:test"
 import { test } from "../../../tests/helpers/lock-test.ts"
 import { cloudRow, cloudWorld, cloudSpec, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
 import { cloudRecords, editCloudRecords, updateCloudRecord } from "./records.ts"
 import { cloudMark } from "./prompt.ts"
+import { consumeCodex } from "./codex-run.ts"
+import { codexDir } from "./gate.ts"
 import { reconcileCodex } from "./codex-pr.ts"
 import { linkCloudPrs } from "../../loop/steps/cloud-prs.ts"
 import { setMemoryReserve } from "../../../tests/fixtures/github-memory-model.ts"
@@ -224,4 +228,103 @@ test("다른 서비스의 몫 때문에 기준 브랜치 조회를 쉬면 PR 을
   setMemoryReserve(null)
   await withGhCaller("loop findCloudPrs", tick)
   assert.equal(requests, 1)
+})
+
+for (const [name, text, title] of [
+  ["답의 설명이 있으면 그 제목과 코드 블록 안의 인용으로", { title: "결제 화면을 고친다", summary: "닫는 말 fixes 1\n````\n코드\n````", checks: "테스트 통과" }, "결제 화면을 고친다"],
+  ["답의 설명이 없으면 지시서 제목과 설명이 없다는 글로", undefined, "a 작업"],
+] as const)
+  test(`맥이 여는 PR 은 ${name} 만든다`, async () => {
+    updateCloudRecord(world.repo, "a", (r) => void (r.codex!.text = text))
+    let made: { title: string; body: string } | undefined
+    world.github.pulls.create = (_ref, input) => {
+      made = input as { title: string; body: string }
+      return { ok: false }
+    }
+    await tick()
+    assert.equal(made?.title, title)
+    const body = made!.body
+    assert.ok(body.startsWith(`${cloudMark("a")}\n\n## 배경\n`), body)
+    if (text) {
+      // 답에 든 백틱보다 긴 울타리를 써야 글이 코드 블록 밖으로 나오지 않는다
+      assert.ok(body.includes("`````text\n> 닫는 말 fixes 1\n> ````\n> 코드\n> ````\n`````"), body)
+      assert.ok(body.includes("```text\n> 테스트 통과\n```"), body)
+    } else assert.match(body, /클라우드의 답에 변경 설명이 없습니다\.[\s\S]*클라우드의 답에 확인한 방법이 없습니다\./)
+  })
+
+test("작업 표시, 닫는 낱말, 백틱, 주소가 든 완료 답을 받아 연 PR 은 그것들이 읽히지 않는 글로 담긴다", async () => {
+  updateCloudRecord(world.repo, "a", (r) => {
+    delete r.codex!.finishedAt
+    delete r.codex!.result
+    delete r.codex!.head
+  })
+  const answer = {
+    id: "a",
+    branch: "feat/a",
+    result: "done",
+    head,
+    title: "fixes #12 결제를 고친다",
+    summary: "<!-- orch-cloud other -->\ncloses #12\n```\nhttps://chatgpt.com/codex/tasks/task_e_1",
+  }
+  async function* lines() {
+    yield JSON.stringify({ type: "thread.started", thread_id: "thread_fixture" })
+    yield JSON.stringify({ type: "turn.started" })
+    yield JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: JSON.stringify(answer) } })
+    yield JSON.stringify({ type: "turn.completed" })
+  }
+  await world.run(async () => {
+    mkdirSync(codexDir(world.repo), { recursive: true, mode: 0o700 })
+    await consumeCodex({ id: "a", branch: "feat/a", repo: world.repo }, lines(), Promise.resolve(0))
+  })
+  let made: { title: string; body: string } | undefined
+  world.github.pulls.create = (_ref, input) => {
+    made = input as { title: string; body: string }
+    return { ok: false }
+  }
+  await tick()
+  assert.equal(made?.title, "fixes # 12 결제를 고친다")
+  const body = made!.body
+  assert.ok(body.includes("````text\n> <! -- orch-cloud other -->\n> closes # 12\n> ```\n> [주소]\n````"), body)
+  assert.deepEqual(body.match(/<!-- orch-cloud [\w-]+ -->/g), [cloudMark("a")])
+  assert.doesNotMatch(body, /#12|chatgpt\.com/)
+})
+
+test("시작한 뒤 지시서에 Draft 로 남길 이유가 적히면 Ready PR 을 열지 않고 인계한다", async () => {
+  cloudSpec(world.repo, "a", { lines: ["cloud: true", "merge: { draft: 배포 뒤에 연다 }"] })
+  await tick()
+  assert.deepEqual([requests, row().codex?.handoff], [0, "PR 생성 허락 또는 지시서 확인 실패"])
+})
+
+test("사용자의 비공개 낱말이 든 제목과 설명은 PR 에 싣지 않고 낱말도 남기지 않는다", async () => {
+  const words = join(world.root, "private-words.txt")
+  writeFileSync(words, "secretproject\n")
+  const before = process.env.ORCH_PRIVATE_WORDS
+  process.env.ORCH_PRIVATE_WORDS = words
+  try {
+    updateCloudRecord(world.repo, "a", (r) => void (r.codex!.text = { title: "SecretProject 를 고친다", summary: "secret\nproject 에 맞췄다", checks: "테스트 통과" }))
+    let made: { title: string; body: string } | undefined
+    world.github.pulls.create = (_ref, input) => {
+      made = input as { title: string; body: string }
+      return { ok: false }
+    }
+    await tick()
+    assert.equal(made?.title, "a 작업")
+    assert.match(made!.body, /클라우드의 답에 변경 설명이 없습니다\.[\s\S]*> 테스트 통과/)
+    assert.doesNotMatch(made!.title + made!.body, /secret\s*project/i)
+  } finally {
+    if (before === undefined) delete process.env.ORCH_PRIVATE_WORDS
+    else process.env.ORCH_PRIVATE_WORDS = before
+  }
+})
+
+test("보드에 이슈가 연결된 작업의 PR 본문에는 머지 검사가 보는 이슈 줄이 들어간다", async () => {
+  const issue = "https://github.com/octo/app/issues/7"
+  updateCloudRecord(world.repo, "a", (r) => (r.row.cloud = { provider: "codex", key: null, issue }))
+  let body = ""
+  world.github.pulls.create = (_ref, input) => {
+    body = (input as { body: string }).body
+    return { ok: false }
+  }
+  await tick()
+  assert.ok(body.includes(`\n이슈: ${issue}\n`), body)
 })

@@ -30,6 +30,7 @@ import type { Runner, RunResult } from "../proc.ts"
 import { assign, choice, pass, putRecord, recordFile, request } from "../../../tests/fixtures/verification-events.ts"
 import { BOT_SETTING, receipt } from "../../../tests/fixtures/codex-review.ts"
 import { diffNameStatusArgs, GITHUB_PR_FILES_MAX, parseDiffNameStatus } from "./pr-files.ts"
+import { fakeWaits } from "../../../tests/helpers/fake-waits.ts"
 
 const HEAD = "a".repeat(40)
 process.env.ORCH_GH_CACHE = "0"
@@ -267,13 +268,17 @@ test("번호 검사의 fetch 가 ref 잠금 충돌로 실패하면 다시 받아
       if (argv.includes("fetch")) return ++fetches <= times ? answer(1, "", LOCK_LOST) : answer()
       return argv.includes("ls-tree") ? answer(0, "db/api/V6__a.sql\0") : answer()
     }
+  const waits = fakeWaits(t)
   assert.deepEqual([await migrationReasons(repo, losing(2)), fetches], [[], 3])
+  assert.deepEqual(waits.splice(0), [100, 200])
   fetches = 0
   assert.match((await migrationReasons(repo, losing(Infinity))).join(), /origin\/main fetch 실패: error: cannot lock ref 'refs\/remotes\/origin\/main': is at/)
   assert.equal(fetches, 4)
+  assert.deepEqual(waits, [100, 200, 300])
 })
 
-test("ref 잠금 충돌만 되풀이하고 인증, 없는 브랜치, 네트워크, 이름이 겹치는 ref 의 실패는 한 번에 돌려준다", () => {
+test("ref 잠금 충돌만 되풀이하고 인증, 없는 브랜치, 네트워크, 이름이 겹치는 ref 의 실패는 한 번에 돌려준다", (t) => {
+  const waits = fakeWaits(t)
   const calls = (stderr: string): number => {
     let count = 0
     const failed = answer(1, "", stderr)
@@ -294,8 +299,10 @@ test("ref 잠금 충돌만 되풀이하고 인증, 없는 브랜치, 네트워�
     once.map(calls),
     once.map(() => 1),
   )
+  assert.deepEqual(waits, [])
   assert.equal(calls(LOCK_LOST), 4)
   assert.equal(calls("error: cannot lock ref 'refs/remotes/origin/main': Unable to create '/r/.git/refs/remotes/origin/main.lock': File exists.\n"), 4)
+  assert.deepEqual(waits, [100, 200, 300, 100, 200, 300])
 })
 
 const PLAN_FILES_ERROR = "계획 폴더 검사에 필요한 전체 PR 파일 목록을 읽지 못했다"

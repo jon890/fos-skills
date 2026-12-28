@@ -75,7 +75,7 @@ export const CONFIG_DETAILS: Readonly<Record<string, string>> = {
   "cleanup.folder_days": DAYS,
   "cleanup.apply": BOOL,
   "cleanup.orphan":
-    '객체. 예: {"rebuildable": [".turbo"], "delete": false}. rebuildable 의 폴더는 무시 규칙이 그 폴더를 직접 가리킬 때만 버린다. delete 는 기본이 true 다. 끄면 주인 없이 남은 것을 지우지 않고 기록하고 알리기만 한다',
+    '객체. 예: {"rebuildable": [".turbo"], "delete": false}. rebuildable 의 폴더는 무시 규칙이 그 폴더를 직접 가리킬 때만 버린다. delete 는 기본이 true 다. 끄면 주인 없이 남은 것을 지우지 않고 기록하고 알리기만 한다. bundle_local 은 기본이 false 다. 켜면 고친 파일 없이 이 컴퓨터에만 있는 커밋이 남은 것도 휴지통의 orphan-bundles/ 에 git bundle 로 보관하고 지운다. 원격에 없는 커밋이라 휴지통을 비우면 되살릴 수 없다',
 
   "heavy.exclusive": `${REGEXP_LIST}. exclusive, normal, light 차례로 맞춰 본다. 예: ["local-ci", "playwright"]`,
   "heavy.normal": REGEXP_LIST,
