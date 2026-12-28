@@ -14,16 +14,18 @@ const SAME_CYCLE_MS = 60 * 60 * 1000
 
 export const sameCycle = (a: number, b: number): boolean => Math.abs(a - b) <= SAME_CYCLE_MS
 
-// Codex 공통 주간 사용량. 세션 기록의 창, Orca 의 조회, recent 가운데 가장 늦은 주기의 가장 큰 값이다. 한 주기 안에서 사용량은 늘기만 한다.
-// 초기화 시각이 지난 값도 그대로 낸다. 지났는지는 blockedWindows 가 본다. 아는 값이 없으면 null 이다
-export function weeklyUsage(evidence: LimitEvidence, recent: WeeklyUsage | null = null): WeeklyUsage | null {
+// Codex 공통 주간 사용량. 아는 값이 없으면 null 이다. 초기화 시각이 지났는지는 blockedWindows 가 본다.
+// 한 주기 안에서 사용량은 늘기만 하므로 가장 큰 값을 쓴다. 지금 주기는 Orca 의 조회와 recent(앞서 읽은 값) 가운데 늦은 것이 정한다.
+// 세션 기록은 창의 시각이 어긋날 수 있어, 더 늦은 주기의 낮은 값이 보여도 새 주기로 보지 않는다. 그렇게 보면 이미 이른 상한이 풀린다. 더 높은 값이면 쓴다.
+// Orca 의 조회와 recent 가 없거나 초기화 시각이 지났으면 세션 기록의 가장 늦은 주기를 쓴다
+export function weeklyUsage(evidence: LimitEvidence, now: number, recent: WeeklyUsage | null = null): WeeklyUsage | null {
   const recorded = evidence.windows.flatMap(({ label, limit, used, resetsAt }) => (label === WEEKLY_LABEL && limit === CODEX_LIMIT && used !== null && resetsAt !== null ? [{ used, resetsAt }] : []))
-  const all = [...recorded, ...(evidence.weekly ? [evidence.weekly] : []), ...(recent ? [recent] : [])]
-  return all.reduce<WeeklyUsage | null>((best, one) => {
-    if (!best) return one
-    if (!sameCycle(best.resetsAt, one.resetsAt)) return one.resetsAt > best.resetsAt ? one : best
-    return one.used > best.used ? one : best
-  }, null)
+  const trusted = [evidence.weekly, recent].filter((one): one is WeeklyUsage => !!one)
+  const latest = (list: WeeklyUsage[]) => list.reduce<WeeklyUsage | null>((best, one) => (best && best.resetsAt >= one.resetsAt ? best : one), null)
+  const all = [...recorded, ...trusted]
+  const cycle = latest(trusted.filter(({ resetsAt }) => resetsAt > now)) ?? latest(all)
+  if (!cycle) return null
+  return all.filter(({ resetsAt }) => sameCycle(resetsAt, cycle.resetsAt) || resetsAt > cycle.resetsAt).reduce((best, one) => (one.used > best.used ? one : best), cycle)
 }
 
 // 설정 상한을 붙인 Codex 주간 창
@@ -31,9 +33,9 @@ export const cappedWeekly = ({ used, resetsAt }: WeeklyUsage, usageCap: number):
 
 // Codex 의 한도에 설정 상한(limits.codex_weekly)을 붙인다. 공통 주간 창에는 weeklyUsage 가 고른 값 하나에만 붙인다. 옛 주기의 창이 새 주기를 막지 않게 한다.
 // 상한이 없으면 그대로 돌려준다
-export function withUsageCap(evidence: LimitEvidence, usageCap: number | null, recent: WeeklyUsage | null = null): LimitEvidence {
+export function withUsageCap(evidence: LimitEvidence, usageCap: number | null, now: number, recent: WeeklyUsage | null = null): LimitEvidence {
   if (usageCap === null) return evidence
-  const weekly = weeklyUsage(evidence, recent)
+  const weekly = weeklyUsage(evidence, now, recent)
   let shown = false
   const windows = evidence.windows.map((window) => {
     if (window.label !== WEEKLY_LABEL || window.resetsAt === null) return window

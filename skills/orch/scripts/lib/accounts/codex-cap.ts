@@ -16,7 +16,7 @@ import { LockTimeout, withFileLock } from "../../../../../modules/file-lock.ts"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { ConfigError } from "../../core/config.ts"
 import { objectOr } from "../../core/json.ts"
-import { blockedWindows, cappedWeekly, sameCycle, weeklyUsage, type WeeklyUsage } from "../../core/model-limits.ts"
+import { blockedWindows, cappedWeekly, sameCycle, weeklyUsage, type LimitEvidence, type WeeklyUsage } from "../../core/model-limits.ts"
 import { machineDir } from "../machine/machine.ts"
 import { loadMachineSection } from "../machine/machine-config.ts"
 import { RunDeadline } from "../proc.ts"
@@ -53,32 +53,26 @@ function readState(): CodexCapState | null {
 const saveState = (state: CodexCapState): void => void writeFileAtomic(fileOf(), `${JSON.stringify(state)}\n`)
 
 type Reading = NonNullable<CodexCapState["reading"]>
-// reading 은 읽은 값, error 는 Orca 의 값을 읽지 못한 이유다. account 는 확인한 계정이고 모르면 null 이다
-type Usage = { account: string | null; reading: Reading | null; error: string | null }
+// account 는 확인한 계정이고 모르면 null 이다. error 는 Orca 의 값을 읽지 못한 이유다
+type Usage = { account: string | null; evidence: LimitEvidence; error: string | null }
 
 function readUsage(now: number): Usage {
   try {
     const usage = launchLimits(false, now)
     const evidence = usage.read("codex", PROBE)
-    const account = usage.account("codex")
-    const weekly = weeklyUsage(evidence)
-    if (!account || !weekly) return { account, reading: null, error: evidence.unknown ?? "주간 사용량이 기록에 없다" }
-    const error = evidence.weekly ? null : "Orca 의 주간 사용량을 읽지 못해 세션 기록만 보았다"
-    return { account, reading: { account, used: weekly.used, resets_at: weekly.resetsAt, at: now }, error }
+    return { account: usage.account("codex"), evidence, error: evidence.weekly ? null : `Orca 의 주간 사용량을 읽지 못해 세션 기록만 보았다${evidence.unknown ? `: ${evidence.unknown}` : ""}` }
   } catch (error) {
     if (error instanceof RunDeadline) throw error
-    return { account: null, reading: null, error: (error as Error).message.replace(/\s+/g, " ") }
+    return { account: null, evidence: { windows: [] }, error: (error as Error).message.replace(/\s+/g, " ") }
   }
 }
 
 // 앞 값에 새로 읽은 것을 합친다. 계정이 바뀐 것을 확인했으면 앞 값을 버린다
-function merged(before: Reading | null, read: Usage): Reading | null {
-  const { account, reading } = read
-  if (!before || (account !== null && account !== before.account)) return reading
-  if (!reading) return before
-  if (!sameCycle(before.resets_at, reading.resets_at)) return reading.resets_at > before.resets_at ? reading : before
-  if (read.error !== null) return { ...before, used: Math.max(before.used, reading.used) }
-  return { ...reading, used: Math.max(before.used, reading.used) }
+function merged(before: Reading | null, { account, evidence }: Usage, now: number): Reading | null {
+  if (account === null) return before
+  const same = before?.account === account ? before : null
+  const weekly = weeklyUsage(evidence, now, same && { used: same.used, resetsAt: same.resets_at })
+  return weekly && { account, used: weekly.used, resets_at: weekly.resetsAt, at: evidence.weekly || !same ? now : same.at }
 }
 
 const fresh = (state: CodexCapState | null, now: number, maxAgeMs: number): boolean => state !== null && state.tried_at <= now && now - state.tried_at < maxAgeMs
@@ -96,7 +90,7 @@ function refresh(cap: number, now: number, maxAgeMs: number): CodexCapState | nu
     const read = readUsage(now)
     return withFileLock(fileOf(), () => {
       const before = readState()
-      const state: CodexCapState = { ...before, cap, tried_at: now, error: read.error, reading: merged(before?.reading ?? null, read) }
+      const state: CodexCapState = { ...before, cap, tried_at: now, error: read.error, reading: merged(before?.reading ?? null, read, now) }
       saveState(state)
       return state
     })

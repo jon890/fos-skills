@@ -1070,7 +1070,7 @@ export function decideSettings(
     // 한도 주기 기록에 넘기는 조회값은 그대로 두고 띄우기 판정에만 설정 상한을 붙인다.
     // 루프가 상한에 이른 것으로 본 사용량을 띄우기가 놓치면 멈춘 worker 를 다시 Codex 로 띄운다. 그래서 같은 관측을 함께 본다.
     const usageCap = (agent === "codex" ? codexWeeklyCap : null) ?? null
-    const capped = withUsageCap(found, usageCap, usageCap !== null && commonModel(model) ? recentCodexWeekly(usage.account("codex"), now) : null)
+    const capped = withUsageCap(found, usageCap, now, usageCap !== null && commonModel(model) ? recentCodexWeekly(usage.account("codex"), now) : null)
     const evidence = { ...capped, windows: capped.windows.map((window) => (window.resetsAt === null && alertedAt ? { ...window, alertedAt } : window)) }
     const when = alertedAt ? `Orca 경보의 초기화 시각은 ${new Date(alertedAt).toISOString()} 다.` : "풀리는 시각을 모른다."
     if (!depleted.has(agent) && evidence.windows.some((window) => window.resetsAt === null)) {

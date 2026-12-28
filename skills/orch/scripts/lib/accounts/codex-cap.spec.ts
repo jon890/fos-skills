@@ -37,6 +37,7 @@ function world(
     age: 0,
     // 세션 기록에 남은 주간 사용량
     session,
+    sessionResetsAt: resetsAt,
     account: null as string | null,
     // 켜면 계정 조회에서 부른 쪽의 시한이 끝난다
     deadline: false,
@@ -66,7 +67,7 @@ function world(
         rollout(join(root, "codex-home"), "current", [
           session_(),
           turn("task_started"),
-          token(new Date(now).toISOString(), { primary: null, secondary: window(w.session, Math.floor(w.resetsAt / 1000)) }),
+          token(new Date(now).toISOString(), { primary: null, secondary: window(w.session, Math.floor(w.sessionResetsAt / 1000)) }),
         ])
       const done = await inProcess(
         () => {
@@ -97,11 +98,11 @@ function world(
 type World = ReturnType<typeof world>
 
 const weekly = (used: number, resetsAt: number, limit = "codex") => ({ label: "주간", used, resetsAt, limit })
-const capped = (evidence: LimitEvidence, cap: number | null = 70) => blockedWindows(withUsageCap(evidence, cap).windows, NOW)
+const capped = (evidence: LimitEvidence, cap: number | null = 70) => blockedWindows(withUsageCap(evidence, cap, NOW).windows, NOW)
 
 test("상한이 없으면 한도 값을 바꾸지 않는다", () => {
   const evidence = { windows: [weekly(90, RESET)], weekly: { used: 95, resetsAt: RESET } }
-  assert.equal(withUsageCap(evidence, null), evidence)
+  assert.equal(withUsageCap(evidence, null, NOW), evidence)
 })
 
 test("세션 기록이 낮아도 Orca 가 조회한 주간 사용량이 상한에 이르렀으면 막는다", () => {
@@ -114,6 +115,18 @@ test("세션 기록이 낮아도 Orca 가 조회한 주간 사용량이 상한�
 
 test("옛 주기의 높은 사용량은 새 주기의 낮은 사용량을 막지 않는다", () => {
   assert.deepEqual(capped({ windows: [weekly(90, NOW + HOUR)], weekly: { used: 3, resetsAt: RESET } }), [])
+})
+
+test("세션 기록이 더 늦은 주기의 낮은 값을 보여도 Orca 나 앞서 읽은 높은 값을 버리지 않는다", () => {
+  const later = { windows: [weekly(3, RESET + 5 * HOUR)] }
+  const used = (evidence: LimitEvidence, recent: { used: number; resetsAt: number } | null) => blockedWindows(withUsageCap(evidence, 70, NOW, recent).windows, NOW).map((one) => one.used)
+  assert.deepEqual(used({ ...later, weekly: { used: 88, resetsAt: RESET } }, null), [88])
+  assert.deepEqual(used(later, { used: 88, resetsAt: RESET }), [88])
+  // 새 주기는 Orca 가 확인한다. 세션 기록이라도 더 높으면 막는다
+  assert.deepEqual(used({ ...later, weekly: { used: 4, resetsAt: RESET + 5 * HOUR } }, { used: 88, resetsAt: RESET }), [])
+  assert.deepEqual(used({ windows: [weekly(90, RESET + 5 * HOUR)] }, { used: 40, resetsAt: RESET }), [90])
+  // 앞 값의 초기화 시각이 지났으면 세션 기록을 쓴다
+  assert.deepEqual(used({ windows: [weekly(75, RESET)] }, { used: 95, resetsAt: NOW - 1 }), [75])
 })
 
 test("세션 기록과 Orca 의 값이 모두 상한을 넘으면 큰 값 하나만 이유로 남긴다", () => {
@@ -174,6 +187,8 @@ for (const [label, broken] of [
   ["Orca 가 오류로 답하고 세션 기록이 낮은 값이면", { status: "error", session: 40 }],
   ["Orca 의 값이 31분 전 것이고 세션 기록이 낮은 값이면", { age: 31 * 60_000, session: 40 }],
   ["Orca 가 같은 주기의 더 낮은 값을 답하면", { used: 40 }],
+  ["Orca 가 오류로 답하고 세션 기록이 더 늦은 주기의 낮은 값이면", { status: "error", session: 3, sessionResetsAt: RESET + 5 * HOUR }],
+  ["Orca 의 값은 그대로인데 세션 기록이 더 늦은 주기의 낮은 값이면", { session: 3, sessionResetsAt: RESET + 5 * HOUR }],
   ["계정 목록을 읽지 못하면", { used: null }],
 ] as [string, Partial<World>][])
   test(`한 번 상한에 이른 뒤 ${label} 초기화 시각까지 계속 막고, 지나면 푼다`, async (t) => {
@@ -187,7 +202,7 @@ for (const [label, broken] of [
       assert.equal((await w.call(NOW + later, () => recentCodexWeekly(null, NOW + later)))?.used, 88)
     }
     assert.equal(await w.call(RESET, codexCapBlock), null)
-    assert.equal(await w.call(RESET, () => recentCodexWeekly(null, RESET)), null)
+    assert.notEqual((await w.call(RESET, () => recentCodexWeekly(null, RESET)))?.used, 88)
   })
 
 test("새 주기, 더 높은 상한, 바뀐 계정을 확인하면 막던 것을 푼다", async (t) => {
