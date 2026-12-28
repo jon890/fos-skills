@@ -192,6 +192,7 @@ import { withLoopCaller } from "../lib/coordinator/main-guard-context.ts"
 import { withGhCaller } from "../lib/github/gh-caller.ts"
 import { mainCheckout } from "../lib/git.ts"
 import { DEFAULT_ALIVE_SEC } from "../lib/coordinator/loop.ts"
+import { withRepoReads } from "../lib/machine/work-repo.ts"
 import { signalCode, stopping, withRun } from "../lib/proc.ts"
 import type { RunOptions, RunResult } from "../lib/proc.ts"
 import { setNoticeOwner } from "../lib/coordinator/run-notice.ts"
@@ -491,7 +492,8 @@ async function executeMain(argv: string[], entrypoint: string, tickRunner?: Tick
   if (mode === "start") return start(ctx, entrypoint, { takeOver: values["take-over"] as boolean, confirmed: (values.confirmed as string | undefined)?.trim() ?? null })
   handleSignals()
   if (mode === "tick") {
-    return tick(ctx, tickNumber, values.slow ? "slow" : values.fast ? "fast" : "all", watchParent(undefined, givenParent() ?? undefined))
+    // 회사 저장소의 판정이 읽은 원격은 이 틱 안에서만 다시 쓴다
+    return withRepoReads(() => tick(ctx, tickNumber, values.slow ? "slow" : values.fast ? "fast" : "all", watchParent(undefined, givenParent() ?? undefined)))
   }
   return foreground(ctx, values.once as boolean, interval, entrypoint, tickRunner)
 }

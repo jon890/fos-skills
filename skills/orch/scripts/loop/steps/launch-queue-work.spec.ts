@@ -11,6 +11,7 @@ import { cloudRecords, editCloudRecords } from "../../lib/cloud/records.ts"
 import { cloudClone } from "../../lib/cloud/start.ts"
 import { editLaunchWaits, launchWaits, queueCloudFirst, REPLAY_ID, waitsForMac, type LaunchWait } from "../../lib/launch/launch-queue.ts"
 import { changeWorkMode } from "../../lib/machine/work-mode.ts"
+import { withRepoReads } from "../../lib/machine/work-repo.ts"
 import type { RunResult } from "../../lib/proc.ts"
 import { ownMark } from "../../lib/spec/common-document.ts"
 import { retryLaunchWaits } from "./launch-queue.ts"
@@ -377,4 +378,40 @@ test("클라우드에서 시작할 루프가 없는 저장소의 항목에는 �
   turnOn()
   await tick(false)
   assert.deepEqual([started, replayed, flags()], [[], [], [["a", false, false, false, null]]])
+})
+
+test("한 틱에서 앞서 개인 저장소로 읽었어도, 자리를 잡거나 보내기 직전에 원격이 회사로 바뀌었으면 보내지 않는다", async () => {
+  for (const when of ["fetch", "starting"]) {
+    for (const lines of [[], ["cloud: true"]]) {
+      await editLaunchWaits(world.repo, (rows) => void rows.splice(0))
+      editCloudRecords(world.repo, (rows) => void rows.splice(0))
+      remote = "git@github.com:octo/app.git"
+      started = []
+      turnOn()
+      await queue(plain("a", { cloud: issue, cloudFirst: true, ...(lines.length ? {} : { workAt: world.now }) }, lines))
+      let done = false
+      during(
+        (argv) => !done && (when === "starting" ? starting() : argv.includes("fetch") && argv.some((arg) => arg.includes("octo__app"))),
+        () => ((done = true), (remote = "https://git.example.com/team/app.git")),
+      )
+      await withRepoReads(() => tick())
+      const label = `${when} ${lines}`
+      assert.ok(done, label)
+      assert.deepEqual(started, [], label)
+      const [row] = launchWaits(world.repo)
+      assert.match(String(row.cloudReturned ?? row.cloudBlocked), /회사 저장소라 클라우드로 보내지 않는다/, label)
+    }
+  }
+})
+
+test("한 틱의 구간에서는 저장소의 원격을 처음 한 번과 보내기 직전의 확인 두 번만 읽는다", async () => {
+  await queue(plain("a"))
+  turnOn()
+  let asked = 0
+  during(
+    (argv) => argv.at(-1) === "remote",
+    () => void asked++,
+  )
+  await withRepoReads(() => tick())
+  assert.deepEqual([started, asked], [["a"], 3])
 })

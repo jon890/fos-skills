@@ -78,6 +78,7 @@ import { launchLimits } from "../lib/accounts/launch-limits.ts"
 import { recordAccountSwitch } from "../lib/usage/account-switches.ts"
 import { admitLaunch, REPLAY_FROM, REPLAY_ID, replayHandedOver, resumeRefusal, START_FENCED } from "../lib/launch/launch-queue.ts"
 import type { WorkerLease } from "../lib/machine/machine-capacity.ts"
+import { withRepoReads } from "../lib/machine/work-repo.ts"
 import { boardWorkerRows } from "../core/board-workers.ts"
 import { boardPath } from "../lib/board/board-file.ts"
 import { readBoard, specItemId } from "../lib/board/board.ts"
@@ -643,7 +644,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
   try {
     const holder = lockRelaunch(repo, dispatch)
     if (holder !== null) throw targetFail(`다른 실행(pid ${holder})이 ${dispatch} 를 다시 띄우고 있다`, "그 실행이 끝난 뒤 같은 명령")
-    return await resume(dispatch, values.run, repo, timeoutMs, admission, argv)
+    return await withRepoReads(() => resume(dispatch, values.run, repo, timeoutMs, admission, argv))
   } catch (error) {
     if (!(error instanceof Fail)) {
       emit(`RESUME-FAIL target ${(error as Error).message}`)

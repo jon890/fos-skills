@@ -238,6 +238,7 @@ import { launchHistory } from "../lib/launch/launch-history.ts"
 import { codexEnabled, cloudEnabled, cloudOrderNotices, cloudSpecProblems, featureDocs } from "../lib/cloud/gate.ts"
 import { repoRelative } from "../lib/cloud/outgoing.ts"
 import { CloudRecordsError, unfinishedClouds } from "../lib/cloud/records.ts"
+import { withRepoReads } from "../lib/machine/work-repo.ts"
 import { defaultBase, git } from "../lib/git.ts"
 import { apiTarget } from "../lib/github/gh.ts"
 import { github } from "../lib/github/port.ts"
@@ -1846,18 +1847,20 @@ export function main(argv: string[], recommend?: Recommend): number {
     if (!values.overlay && !requireMigrated(values.repo, "spec-lint", "오버레이를 --overlay 로 직접 준다")) return 2
     // --recommended 가 있으면 그 값을 쓰고, 없으면 부르는 쪽이 준 조회기(테스트), 그것도 없으면 실제 조회기다
     const given = recommendedArg(values.recommended)
-    const findings = lintSpecs({
-      repo: values.repo,
-      specs,
-      active,
-      overlay: values.overlay,
-      base: values.base,
-      specRoot: values["spec-root"],
-      specRef: values["spec-ref"],
-      worktree: values.worktree,
-      checkOverlay: values["check-overlay"],
-      recommend: given !== undefined ? fixedRecommend(given) : recommend,
-    })
+    const findings = withRepoReads(() =>
+      lintSpecs({
+        repo: values.repo,
+        specs,
+        active,
+        overlay: values.overlay,
+        base: values.base,
+        specRoot: values["spec-root"],
+        specRef: values["spec-ref"],
+        worktree: values.worktree,
+        checkOverlay: values["check-overlay"],
+        recommend: given !== undefined ? fixedRecommend(given) : recommend,
+      }),
+    )
     // 짧은 출력(진입점의 orch spec lint)은 발견마다 판정 낱말을 붙인다
     const brief = short()
     if (values.json) process.stdout.write(`${JSON.stringify({ findings })}\n`)

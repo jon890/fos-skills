@@ -6,7 +6,7 @@ import { afterEach, beforeEach } from "node:test"
 import { accountList, CLOUD_ACCOUNT } from "../../tests/fixtures/cloud-accounts.ts"
 import { cloudSpec, PUBLIC_REPO } from "../../tests/helpers/cloud-world.ts"
 import { test } from "../../tests/helpers/lock-test.ts"
-import { both, env, gitCommand, launch, lines, shown, state, tmp, useLaunchWorld, withWorldGit } from "../../tests/helpers/launch-worker-world.ts"
+import { both, command, env, gitCommand, launch, lines, shown, state, tmp, useLaunchWorld, withWorldGit } from "../../tests/helpers/launch-worker-world.ts"
 import { launchWaits } from "../lib/launch/launch-queue.ts"
 
 useLaunchWorld()
@@ -119,4 +119,19 @@ test("Codex 클라우드를 켜지 않은 저장소의 Codex 지시서는 그 �
   mark(["cloud: true", "worker: { agent: codex, model: gpt-6.1-sol, effort: medium, row: small-fix, reason: 작은 변경, outside: 시험 }"])
   const done = await start()
   assert.deepEqual(placeOf(done.stdout), ["WORK-PLACE 맥 이 저장소의 cloud.codex.enabled 가 꺼져 있다"], both(done))
+})
+
+test("띄우기 한 번은 저장소의 원격을 한 번만 읽고, 다음 띄우기는 바뀐 원격을 본다", async () => {
+  turnOn()
+  let reads = 0
+  command("git", (argv, opts) => {
+    if (argv.at(-1) === "remote") reads++
+    return gitCommand(argv.slice(1), opts)
+  })
+  const first = await start()
+  assert.deepEqual([reads, waits().length], [1, 1], both(first))
+  remote("https://git.example.com/team/app.git")
+  const second = await start()
+  assert.equal(reads, 2, both(second))
+  assert.match(placeOf(second.stdout).join("\n"), /^WORK-PLACE 맥 회사 저장소라 클라우드로 보내지 않는다/, both(second))
 })
