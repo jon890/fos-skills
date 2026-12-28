@@ -6,12 +6,13 @@ import { BOARD_FILE, LEGACY_BOARD_FILES } from "../../../modules/work-board/loca
 import { isBoardPriority } from "../../../modules/work-board/priority.ts"
 import { answeringDispatches, boardActivity } from "../../../modules/work-board/activity.ts"
 import { hasPrRows, prRowsOf, rowMerged, rowPaneText, rowViews, rowsProgress } from "../../../modules/work-board/pr-rows.ts"
+import { linkedPrStatus, uniquePrRefs } from "../../../modules/work-board/pr-status.ts"
 import { compareFosPluginVersions } from "../../../modules/kit/fos-plugin-version.ts"
 import { boardFormatProblem } from "../../../modules/work-board/format.ts"
 import { prNumbers as prNumberTexts } from "../../../skills/orch/scripts/core/board-pr-stages.ts"
 import { itemById } from "../../../skills/orch/scripts/core/board-details.ts"
 import { actionsIds, currentChecks, FAILED_CONCLUSIONS, FAILED_STATES } from "../../../skills/orch/scripts/core/checks.ts"
-import { normalizeLines, openPrRowTexts, parseStep, stepBody, stepProgress, stepRows, waitCauseGroups, waitCauses, waitReasons } from "./wait-reasons.js"
+import { normalizeLines, openPrRowTexts, parseStep, stepBody, stepPrNumbers, stepProgress, stepRows, stepRowsWithRaw, waitCauseGroups, waitCauses, waitReasons } from "./wait-reasons.js"
 import { requestDisplayName, requestView } from "./request-tag.js"
 import { PR_MS, createNetworkPoll } from "./network-poll.js"
 import { updateSchedules, visibleSchedules, sortSchedules, scheduleLine, scheduleDetail, scheduleSoon } from "./schedules.js"
@@ -554,6 +555,7 @@ export function parsePullRequests(stdout) {
       branch: pr.headRefName || "",
       draft: Boolean(pr.isDraft),
       merge: pr.mergeStateStatus || "",
+      ...(pr.reviewDecision ? { review: pr.reviewDecision } : {}),
       pass,
       fail,
       pending,
@@ -747,6 +749,9 @@ export function mergeVerdict(pr) {
   if (pr.merge === "BEHIND") return { label: "main 뒤처짐", color: "yellow", rank: pr.draft ? 4 : 1 }
   const clean = pr.merge === "CLEAN" || pr.merge === "UNSTABLE" || pr.merge === "HAS_HOOKS"
   if (pr.draft) return { label: clean ? "CI 통과, Ready 전" : pr.merge || "상태 모름", color: undefined, rank: 3 }
+  if (pr.review === "REVIEW_REQUIRED") return { label: "리뷰 대기", color: "yellow", rank: 1 }
+  if (pr.review === "CHANGES_REQUESTED") return { label: "리뷰 수정 대기", color: "yellow", rank: 1 }
+  if (pr.merge === "BLOCKED") return { label: "머지 대기", color: "yellow", rank: 1 }
   return clean ? { label: "머지 가능", color: "green", rank: 0 } : { label: pr.merge || "상태 모름", color: "yellow", rank: 1 }
 }
 
@@ -916,6 +921,20 @@ export function mergeLine(view, number) {
   return null
 }
 
+// 열린 PR 상자와 단계가 함께 쓰는 짧은 상태. 큐가 제시한 상세 이유는 열린 PR 상자의 머지 줄에 남긴다.
+function openPrStatus(pr, queue) {
+  const verdict = mergeVerdict(pr)
+  if (pr.draft) return { ...verdict, label: "초안" }
+  if (verdict.rank === 2 || pr.pending > 0 || pr.merge === "BEHIND") return verdict
+  const row = queue?.enabled && queue.prs[String(pr.number)]
+  const line = mergeLine(queue, pr.number)
+  if (!line || row.place === "ready") return verdict
+  if (row.place === "turn" || row.place === "queued") return { ...verdict, label: line.text, color: line.color }
+  const reason = waitText(row.reason)
+  const label = /검증/.test(reason) ? "검증 대기" : /리뷰|대화/.test(reason) ? "리뷰 대기" : verdict.rank === 0 ? "머지 대기" : verdict.label
+  return { label, color: line.color, rank: 1 }
+}
+
 // 경과 분을 「N분」, 「N시간」, 「N일」 로
 export function spanText(minutes) {
   const m = Math.max(0, Math.floor(Number(minutes) || 0))
@@ -957,8 +976,8 @@ export function workerNoneText(item, rows, at, idleMin) {
   return "⚙ worker 없음" + (minutes === null ? "" : " · " + spanText(minutes)) + " (" + item.worktree + ")"
 }
 
-export function sortPullRequests(prs) {
-  return [...prs].sort((a, b) => mergeVerdict(a).rank - mergeVerdict(b).rank || a.number - b.number)
+export function sortPullRequests(prs, verdictOf = mergeVerdict) {
+  return [...prs].sort((a, b) => verdictOf(a).rank - verdictOf(b).rank || a.number - b.number)
 }
 
 export function checkSummary(pr) {
@@ -1416,6 +1435,7 @@ async function boardRoot($) {
 // orch 가 쓰는 보드 파일을 읽도록 경로를 bin/board-file.ts 에서 받는다. 설정이 바뀔 수 있어 LIVE_MS 마다 다시 받는다.
 // path 가 null 이면 명령이 실패해 기본 경로 목록에서 찾는다. error 는 finish.board 설정 오류다.
 let boardFile = { root: null, at: 0, path: null, error: "" }
+let prRefresh = { board: "", repos: {} }
 
 async function resolveBoardFile($, root) {
   if (boardFile.root === root && now - boardFile.at < LIVE_MS) return boardFile
@@ -1495,6 +1515,31 @@ async function loadFile($) {
   refreshStatus($)
 }
 
+async function loadPrRefresh($) {
+  const file = boardPath
+  const root = rootDir
+  if (!file || !root) return
+  const items = (board?.items || []).filter((item) => item.status !== "done")
+  const repos = new Set()
+  for (const item of items) {
+    const home = item["feature-repo"] || root
+    for (const row of stepRowsWithRaw(item)) {
+      for (const n of stepPrNumbers(item, row)) for (const repo of itemPrRepos(item, n, root)) repos.add(repo)
+    }
+    for (const row of prRowsOf(item)) for (const pr of row.prs) repos.add(pr.repo || home)
+  }
+  if (!repos.size) return
+  const previous = prRefresh.board === file ? prRefresh.repos : {}
+  const failed = (repo) => ({ results: previous[repo]?.results || {}, failed: true })
+  let read = {}
+  try {
+    read = JSON.parse(await run($, ["node", "--disable-warning=ExperimentalWarning", $.plugin.root + "/extensions/work-board/bin/pr-refresh.ts", file, ...repos]))
+  } catch {}
+  if (file === boardPath) {
+    prRefresh = { board: file, repos: Object.fromEntries([...repos].map((repo) => [repo, read?.[repo]?.results && !read[repo].failed ? read[repo] : failed(repo)])) }
+  }
+}
+
 async function loadLive($) {
   if (approvalSelf.worker === true || liveBusy) return
   liveBusy = true
@@ -1548,6 +1593,7 @@ async function loadLive($) {
       }
     }
     await Promise.all([
+      loadPrRefresh($),
       readBoardTerminals(next.workers || [], (argv) => run($, argv)).then((terminals) => {
         next.terminals = terminals
       }),
@@ -2266,6 +2312,32 @@ export function register(on) {
 
     // 들여 쓴 한 줄. 공백 대신 Box 의 왼쪽 여백으로 들여 써서 줄바꿈된 뒷줄도 같은 자리에서 시작한다
     const indent = (key, left, child) => Box({ key, paddingLeft: left, children: [child] })
+    const openPrs = new Map((live.prs || []).map((pr) => [pr.number, { ...openPrStatus(pr, live.queue), at: Date.parse(prsReadAt), draft: pr.draft }]))
+    const withPrStatuses = (draw, key, refs, done) => {
+      let known = false
+      const statuses = uniquePrRefs(refs).flatMap((ref) => {
+        const local = ref.repo === rootDir
+        const saved = prRefresh.board === boardPath && Object.hasOwn(prRefresh.repos, ref.repo) ? prRefresh.repos[ref.repo] : undefined
+        const status = linkedPrStatus(ref, done, now, saved, local ? openPrs.get(ref.number) : undefined, local && Boolean(live.errors.prs))
+        if (!status) return []
+        known ||= status.known
+        const name = (local ? "" : ref.repo.split("/").filter(Boolean).at(-1) + " ") + "PR #" + ref.number
+        return [
+          Text({
+            key: ref.repo + "#" + ref.number,
+            wrap: "wrap",
+            children: [
+              Text({ color: "magenta", children: [name] }),
+              " ",
+              Text({ color: status.color, children: [status.label] }),
+              ...(status.note ? [Text({ dimColor: true, children: [" · " + status.note] })] : []),
+            ],
+          }),
+        ]
+      })
+      const line = draw(known)
+      return statuses.length ? Box({ key: key + "-with-prs", flexDirection: "column", children: [line, Box({ flexDirection: "column", paddingLeft: 2 + STEP_MARK_WIDTH, children: statuses })] }) : line
+    }
     const cloudRow = (row, inItem = false) =>
       Box({
         key: "cloud-" + row.id,
@@ -2342,6 +2414,18 @@ export function register(on) {
     // 지금 단계가 없으면 수가 줄 맨 앞에 온다. 그때는 끝낸 단계 앞에 ✓ 를 붙여 표시 칸에서 시작하고, 끝낸 단계가 없으면 본문 열에서 시작한다
     // prLines 는 PR 줄이다. 접힌 보기에서도 모두 그리고, 순서가 prAfter 인 단계 줄(설계 단계) 바로 뒤에 끼운다
     const foldedSteps = (item, rows, activity, prLines = [], prAfter = -1) => {
+      const reflected = new Set(prNumbers(item["merged-pr"]))
+      const mergedInRows = prRowsOf(item).flatMap((row) => row.prs.filter((pr) => pr.merged))
+      const drawStep = (key, row, extra, work, activityKey) => {
+        const refs = stepPrNumbers(item, row).flatMap((number) =>
+          itemPrRepos(item, number, rootDir).map((repo) => ({
+            repo,
+            number,
+            merged: (repo === (item["feature-repo"] || rootDir) && reflected.has(number)) || mergedInRows.some((pr) => pr.number === number && (pr.repo || item["feature-repo"] || rootDir) === repo),
+          })),
+        )
+        return withPrStatuses(() => stepLine(key, row, extra, work, activityKey), key, refs, row.state === "done")
+      }
       const summary = stepSummary(rows, item.progress)
       const lists = foldLists(rows)
       const always = new Set([...activity.keys()].map((index) => rows[index]))
@@ -2362,10 +2446,10 @@ export function register(on) {
       // 참고 줄(번호 없는 줄)은 항목의 끝낸 단계나 남은 단계 목록을 하나라도 펼치면 함께 보인다. 접힌 보기에서는 그리지 않는다
       const anyOpen = pressable && (folded.has(item.id + ":done") || folded.has(item.id + ":todo"))
       const opened = rows.flatMap((row, at) => {
-        if (at !== nowAt && activity.has(at)) return [{ at, line: stepLine(item.id + "-activity-" + at, row, undefined, activity.get(at)) }]
-        if (!row.step && row.state === "note") return anyOpen ? [{ at, line: stepLine("fn-" + rows.indexOf(row), row) }] : []
+        if (at !== nowAt && activity.has(at)) return [{ at, line: drawStep(item.id + "-activity-" + at, row, undefined, activity.get(at)) }]
+        if (!row.step && row.state === "note") return anyOpen ? [{ at, line: drawStep("fn-" + rows.indexOf(row), row) }] : []
         const kind = row.step && row.state === "done" ? "done" : row.step && row.state === "todo" ? "todo" : null
-        return kind && pressable && folded.has(item.id + ":" + kind) ? [{ at, line: stepLine("f" + kind[0] + "-" + lists[kind].indexOf(row), row) }] : []
+        return kind && pressable && folded.has(item.id + ":" + kind) ? [{ at, line: drawStep("f" + kind[0] + "-" + lists[kind].indexOf(row), row) }] : []
       })
       const nodes = parts.flatMap((part, i) => [...(i > 0 ? [Text({ dimColor: true, children: ["  ·  "] })] : []), part])
       const extra = nodes.length ? [Text({ children: ["  "] }), ...nodes] : []
@@ -2373,7 +2457,7 @@ export function register(on) {
       const ordered = [
         ...opened.filter(({ at }) => nowAt < 0 || at < nowAt),
         ...(summary.now
-          ? [{ at: nowAt, line: stepLine("steps", summary.now, extra, activity.get(nowAt), item.id + "-steps") }]
+          ? [{ at: nowAt, line: drawStep("steps", summary.now, extra, activity.get(nowAt), item.id + "-steps") }]
           : nodes.length
             ? [{ at: -1, line: indent("steps", summary.done ? 2 : 2 + STEP_MARK_WIDTH, Box({ key: "counts", flexDirection: "row", flexWrap: "wrap", children: nodes })) }]
             : []),
@@ -2479,7 +2563,7 @@ export function register(on) {
     const itemView = (item, section) => {
       const done = section.status === "done"
       const bar = progressBar(itemProgress(item), 10)
-      const rows = done ? [] : stepRows(item)
+      const rows = done ? [] : stepRowsWithRaw(item)
       // worker 줄. 머리 주석의 workers 설명이 규칙이다. 완료 항목은 작업 중 줄만 그린다(옛 항목의 줄 하나는 그리지 않는다)
       const allRows = workerRowsFor(item, live.workers)
       const working = allRows.filter((row) => row.status === "working" && !(done && row.legacy))
@@ -2500,7 +2584,14 @@ export function register(on) {
         done ? undefined : { item, activePrs: (live.queue?.activePrs || []).filter((n) => !foreignPr(item, n, rootDir)) },
         done ? [] : activityPrRows(item, rootDir),
       )
-      const prLines = done ? [] : prRowLines(item).map((line) => prRowLine(item, line, line.id ? activity.rows.get(line.id) : undefined))
+      const prLines = done
+        ? []
+        : prRowLines(item).map((line) => {
+            const row = prRowsOf(item).find((row) => row.id === line.id)
+            const refs = (row?.prs || []).map((pr) => ({ ...pr, repo: pr.repo || item["feature-repo"] || rootDir }))
+            const draw = (known) => prRowLine(item, known && row ? { ...line, text: rowPaneText(row, true) } : line, line.id ? activity.rows.get(line.id) : undefined)
+            return withPrStatuses(draw, "pr-row-" + line.key, refs, line.state === "done")
+          })
       // 제목 버튼의 요청문에는 대표 줄(작업 중 구현·후속 줄 가운데 worktree 칸과 같은 것)의 worker 하나를 넘긴다
       const lead = working.find((row) => (row.role === "impl" || row.role === "follow") && row.worktree === item.worktree)
       // 그 worker 가 없으면 일하고 있는 다른 줄(리뷰, 검증)의 worker 를 넘긴다
@@ -2829,7 +2920,7 @@ export function register(on) {
     // 작성자 거르기: 지금 열린 PR 에 없는 작성자로 걸러 있으면 전체로 본다
     if (authorFilter && !prAuthors(live.prs).includes(authorFilter)) authorFilter = ""
     const shownPrs = live.prs ? live.prs.filter((pr) => !authorFilter || pr.author === authorFilter) : null
-    const sortedPrs = shownPrs ? sortPullRequests(shownPrs) : []
+    const sortedPrs = shownPrs ? sortPullRequests(shownPrs, (pr) => openPrs.get(pr.number)) : []
     // 많은 PR 이 아래 칸을 밀어내지 않게 PRS_SHOWN 개까지만 그리고, 나머지는 항목의 요약 줄과 같은 단추로 접는다
     const restPrs = Math.max(0, sortedPrs.length - PRS_SHOWN)
     if (restPrs > 0) shownFolds.add("live-prs:rest")
@@ -2844,7 +2935,7 @@ export function register(on) {
                 (shownPrs
                   ? prCount(shownPrs.length, live.prs) +
                     "  ·  머지 가능 " +
-                    prCount(shownPrs.filter((pr) => mergeVerdict(pr).rank === 0).length, live.prs) +
+                    prCount(shownPrs.filter((pr) => openPrs.get(pr.number).label === "머지 가능").length, live.prs) +
                     (authorFilter ? "  ·  작성자 @" + authorFilter : "")
                   : "-"),
               live.errors.prs
@@ -2855,7 +2946,7 @@ export function register(on) {
                       // 큐를 쓰는 저장소에서 루프 로그를 읽지 못했을 때만 한 번 알린다. PR 줄마다 「모름」 을 쓰지 않는다
                       ...(live.queue && live.queue.enabled && live.errors.queue ? [dim("qe", "머지 대기 이유를 읽지 못했어요: " + live.errors.queue)] : []),
                       ...(folded.has("live-prs:rest") ? sortedPrs : sortedPrs.slice(0, PRS_SHOWN)).map((pr) => {
-                        const verdict = mergeVerdict(pr)
+                        const verdict = openPrs.get(pr.number)
                         const line = mergeLine(live.queue, pr.number)
                         return Box({
                           key: "pr-" + pr.number,
@@ -2878,9 +2969,8 @@ export function register(on) {
                               flexDirection: "row",
                               flexWrap: "wrap",
                               children: [
-                                Text({ key: "stage", color: pr.draft ? undefined : "cyan", dimColor: pr.draft, children: ["  " + (pr.draft ? "Draft" : "Ready")] }),
-                                Text({ key: "sep1", dimColor: true, children: ["  ·  "] }),
-                                Text({ key: "verdict", color: verdict.color, bold: verdict.rank === 0, children: [verdict.label] }),
+                                ...(!pr.draft ? [Text({ key: "stage", color: "cyan", children: ["  Ready"] }), Text({ key: "sep1", dimColor: true, children: ["  ·  "] })] : []),
+                                Text({ key: "verdict", color: verdict.color, bold: verdict.rank === 0, children: [(pr.draft ? "  " : "") + verdict.label] }),
                                 Text({ key: "ci", dimColor: true, children: ["  ·  " + checkSummary(pr)] }),
                               ],
                             }),
