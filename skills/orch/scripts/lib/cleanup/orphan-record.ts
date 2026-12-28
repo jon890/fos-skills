@@ -99,8 +99,9 @@ export function updateEntries(before: Entries, targets: readonly Judged[], now: 
     if (checked) next.checked_at = checked
     const resumed = stalled ? at : fresh ? undefined : old?.resumed_at
     if (resumed) next.resumed_at = resumed
-    // 남은 작업으로 알린 것도 push 하거나 설정을 켜면 바로 지울 대상이 된다. 그때부터 하루를 다시 세어, PR 을 열기 전에 지우지 않는다
-    const saveSince = verdict.kind === "delete" && saves ? (old?.save_since ?? at) : undefined
+    // 남은 작업으로 알린 것도 push 하거나 설정을 켜면 바로 지울 대상이 된다. 그때부터 하루를 다시 세어, PR 을 열기 전에 지우지 않는다.
+    // 잠깐 사용 중인 것은 남은 작업이 아니라 세던 시각을 이어 둔다
+    const saveSince = verdict.kind === "delete" && saves ? (old?.save_since ?? at) : verdict.kind === "keep" ? old?.save_since : undefined
     if (saveSince) next.save_since = saveSince
     // 지울 대상이 됐으면 앞의 알림은 옛것이다. 지우려다 막히면 다시 알린다
     if (old?.notified_at && (!saveSince || old.save_since)) next.notified_at = old.notified_at

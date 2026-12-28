@@ -96,6 +96,8 @@ export type Target = {
   // 기준 브랜치에 없어 지우기 전에 보관할 커밋(lib/cleanup/orphan-bundle.ts). 브랜치의 끝과, 워크트리와 함께 사라지는 전용 ref 와 브랜치 밖의 커밋이다.
   // squash 머지처럼 같은 변경이 기준에 있는 끝 커밋과 임시 워크트리의 커밋은 넣지 않는다. 직전 확인(recheck)에서는 비어 있다
   saves: Save[]
+  // 폴더가 사라진 워크트리의 커밋이 이 컴퓨터에만 있다고 확인되지 않았는지. 지우는 근거로는 쓰지 않고 하루 셈의 까닭을 가르는 데만 쓴다
+  pushed: boolean
   fingerprint: string
 }
 
@@ -386,6 +388,7 @@ export async function collectOrphans({
       lost: [],
       refs: "",
       saves: [],
+      pushed: false,
       fingerprint: "",
     }
     targets.push(target)
@@ -488,11 +491,12 @@ export async function collectOrphans({
         checks.stash = stashCheck(stashes, branch)
         checks.commits = recheck ? tipCheck(tip, recheck.tip) : commitsCheck(repo, base, branch, tip, prs, fetched)
         // 기준에 없는 커밋도 지금 원격의 브랜치에 있으면 잃지 않는다. 기준을 받지 못했으면 원격도 확인할 수 없다.
-        // 폴더가 사라진 워크트리는 고친 파일이 없는지 알 수 없고, 옮긴 것이면 등록을 지웠을 때 git worktree repair 로 살릴 수 없어 넣지 않는다
-        if (!recheck && !skipUnseen && !missing && checks.commits.state !== "pass" && tip && fetched().ok) {
+        // 폴더가 사라진 워크트리는 고친 파일이 없는지 알 수 없고, 옮긴 것이면 등록을 지웠을 때 git worktree repair 로 살릴 수 없어 지우지 않는다
+        if (!recheck && !skipUnseen && checks.commits.state !== "pass" && tip && fetched().ok) {
           const got = heads()
           const seen: RemoteCheck = got.ok ? onRemoteBranch(repo, tip) : { on: null, why: got.reason }
-          if (seen.on === null) checks.commits = unknown(seen.why)
+          if (missing) target.pushed = seen.on !== false
+          else if (seen.on === null) checks.commits = unknown(seen.why)
           else if (seen.on || (checks.commits.state === "block" && bundlesLocal(repo))) {
             target.saves.push({ sha: tip, ref: `refs/heads/${branch}`, local: !seen.on })
             checks.commits = PASS
@@ -513,16 +517,18 @@ export async function collectOrphans({
           return { on: true }
         }
         const same = recheck && (target.refs === recheck.refs ? PASS : unknown("판정한 뒤 이 워크트리에만 있는 ref 가 바뀌었다"))
-        checks.commits = worst(checks.commits!, !own.ok ? unknown(own.reason) : (same ?? ownRefsCheck(own.refs, kept)))
+        const ownCheck = !own.ok ? unknown(own.reason) : (same ?? ownRefsCheck(own.refs, kept))
+        checks.commits = worst(checks.commits!, ownCheck)
+        if (ownCheck.state === "block") target.pushed = false
         if (!temp) {
           place = gitPlace(repo, path, missing)
           seenMove = place ? lastMove(place) : ""
           // 직전 확인은 원격에 다시 묻지 않는다. 그 사이 HEAD 가 움직였으면 지문이 다르다
-          if (place && !recheck)
-            checks.commits = worst(
-              checks.commits,
-              sideCheck(repo, place, kept, (sha, tips) => rewrittenInto(repo, sha, tips)),
-            )
+          if (place && !recheck) {
+            const side = sideCheck(repo, place, kept, (sha, tips) => rewrittenInto(repo, sha, tips))
+            checks.commits = worst(checks.commits, side)
+            if (side.state === "block") target.pushed = false
+          }
         }
       }
       const at = git(repo, "log", "-1", "--format=%ct", tip)

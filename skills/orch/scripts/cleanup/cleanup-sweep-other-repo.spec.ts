@@ -214,6 +214,19 @@ describe("폴더가 사라진 워크트리 등록", () => {
     lacks(orca.sent[0].body, "prune")
   })
 
+  test("커밋이 원격에 있으면 하루 셈에서 이 컴퓨터에만 있는 커밋으로 세지 않는다", async () => {
+    for (const path of [worktree("pushed"), worktree("mine", { push: false })]) rmSync(path, { recursive: true, force: true })
+    await sweep()
+    const seen = ["pushed", "mine"].map((name) => entries()[`branch:${name}`])
+    assert.deepEqual(
+      seen.map((entry) => [entry.verdict, entry.cause]),
+      [
+        ["notify", "work"],
+        ["notify", "commits"],
+      ],
+    )
+  })
+
   test("전용 폴더 밖이면 커밋이 모두 들어갔어도 알림 대상이다", async () => {
     fx.wts = join(fx.tmp, "old-place")
     const path = merged("moved")
