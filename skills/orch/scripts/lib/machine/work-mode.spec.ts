@@ -162,7 +162,7 @@ describe("회사 저장소", () => {
     assert.equal(kind([own], null), "unknown")
     for (const url of ["git@git.example.com:/team/app.git", "git+ssh://git@git.example.com/team/app.git", "https://user@GIT.example.com/team/app.git"]) assert.equal(kind([own], [url]), "work", url)
     assert.equal(kind([own], ["/srv/mirror.git"]), "personal", "이 컴퓨터의 폴더다")
-    assert.equal(kind([own], ["ext::proxy %S"]), "unknown", "어느 호스트인지 모르는 꼴이다")
+    assert.equal(kind([own], ["ext::proxy %S"]), "unsure", "어느 호스트인지 모르는 꼴이다")
     assert.equal(kind(null, [company]), "work", "다른 주소가 회사 호스트면 회사 저장소다")
   })
 
@@ -226,20 +226,21 @@ describe("회사 저장소", () => {
     assert.equal(kind("ssh://git@code:2222/team/app.git"), "work")
     assert.deepEqual([...new Set(asked)], ["-l git code", "-l worker code", "-p 2222 -l git code"])
     // ssh 를 다른 설정으로 부르면 답을 믿을 수 없다. 열쇠만 고른 것은 괜찮다
-    assert.equal(kind("git@code:team/app.git", "ssh -F other.conf"), "unknown")
+    assert.equal(kind("git@code:team/app.git", "ssh -F other.conf"), "unsure")
+    assert.equal(kind("worker@code:team/app.git", "ssh -F other.conf"), "work", "풀어서 회사 호스트면 회사 저장소다")
     for (const other of ["ssh -o HostName=git.example.com", "ssh -o 'ProxyCommand=x' -i key", "ssh -i key; other", "ssh -i $(other)", "/opt/wrap"])
-      assert.equal(kind("git@code:team/app.git", other), "unknown", other)
+      assert.equal(kind("git@code:team/app.git", other), "unsure", other)
     // 뒤의 셋은 Codex worker 의 워크트리에 orch 가 적는 값이다
     for (const own of ["ssh -i key -o IdentitiesOnly=yes", ...["/tmp/agent.sock", "/tmp/a b/agent.sock", "/tmp/it's/s"].map((sock) => sshCommandFor(sock)!)])
       assert.equal(kind("git@code:team/app.git", own), "personal", own)
   })
 
-  test("이름만으로 개인이라고 할 수 없는 호스트는 모르는 저장소다", () => {
+  test("이름만으로 개인이라고 할 수 없는 호스트는 확신할 수 없는 저장소다. 클라우드로 보내지 않는다", () => {
     const repo = repoAt("app")
     for (const url of ["https://10.0.0.7/team/app.git", "http://code/team/app.git", "https://me:a@b@github.com/octo/app.git", "ssh://git@[::1]/a.git"])
       assert.equal(
         withRemotes({ origin: url }, () => repoKind(repo, settings)),
-        "unknown",
+        "unsure",
         url,
       )
   })
@@ -309,6 +310,7 @@ describe("회사 저장소", () => {
     )
     machine({ hosts: ["git.example.com"] })
     assert.equal(withRemotes(company, () => workRepoBlock(repo))?.work, true)
+    assert.match(withRemotes({ origin: "https://10.0.0.7/a.git" }, () => workRepoBlock(repo))?.reason ?? "", /호스트를 확인하지 못해/)
     assert.equal(
       withRemotes({ origin: "https://github.com/octo/app.git" }, () => workRepoBlock(repo)),
       null,

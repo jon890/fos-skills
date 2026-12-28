@@ -56,7 +56,7 @@ const turnOn = () => changeWorkMode(() => ({ mode: { at: now, until: now + HOUR,
 const git = <T>(action: () => T): T =>
   withRun(
     fakePs((argv, opts) => {
-      if (argv.includes("get-url")) return answer(`${argv.includes(company) ? "https://git.example.com/team/app.git" : "https://github.com/octo/app.git"}\n`)
+      if (argv.includes("get-url")) return answer(`${argv.includes(company) ? "https://git.example.com/team/app.git" : personalUrl}\n`)
       if (argv.includes("remote")) return answer("origin\n")
       return repoGit(() => answer("", 1))(argv, opts)
     }),
@@ -64,6 +64,8 @@ const git = <T>(action: () => T): T =>
   )
 
 let made = 0
+let personalUrl = ""
+beforeEach(() => void (personalUrl = "https://github.com/octo/app.git"))
 
 // 그 저장소의 워크트리에서 도는 worker
 function worker(repo: string): WorkerRow {
@@ -86,6 +88,12 @@ test("개인 저장소 worker 가 3개면 개인 요청은 기다리고, 회사 
   // 앞의 띄움이 잡은 예약까지 더하면 10개다
   const others = Array.from({ length: 6 }, () => worker(company))
   assert.match(why(await reserve(company, [...busy, ...others])), /^max 맥 전체 worker 상한 10\/10/)
+})
+
+test("호스트를 확신할 수 없는 원격이 있는 개인 저장소도 개인 상한을 지킨다", async () => {
+  turnOn()
+  personalUrl = "https://192.168.0.10/git/app.git"
+  assert.match(why(await reserve(personal, [worker(personal), worker(personal), worker(personal)])), /상한 3\/3/)
 })
 
 test("회사 worker 는 개인 자리에 세지 않고, 상한은 설정으로 바꾼다", async () => {
