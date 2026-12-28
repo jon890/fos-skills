@@ -4,6 +4,7 @@
 // 이번 정리가 같은 저장소에서 이미 읽은 PR 을 먼저 쓰고, 나머지만 저장소마다 묶어 한 번 묻는다. 읽지 못한 번호는 다음 차례가 다시 묻는다.
 
 import { existsSync } from "node:fs"
+import { join } from "node:path"
 import type { KeepRecord } from "../../lib/cleanup/keep-records.schema.ts"
 import { readKeep, sameKeep } from "../../lib/cleanup/keep-records.ts"
 import { judgeMark, updateMarks, type MarkState } from "../../lib/cleanup/keep-until.ts"
@@ -50,8 +51,10 @@ export function releaseMarks(repo: string, entries: Entries, apply: boolean, log
     if (unread) return { kind: "wait" }
     const until = record?.until ?? null
     const state = judgeMark(lock, until, until && "pr" in until ? states.get(prKey(until)) : undefined, now)
-    // 떼어 둔 디스크처럼 폴더가 보이지 않는 워크트리는 표시가 없으면 git worktree prune 이 등록과 HEAD 를 바로 지운다
-    return state.kind === "release" && !existsSync(path) ? { kind: "stuck", why: `조건은 찼지만(${state.why}) 폴더가 없어 풀지 않았다. 풀면 git 이 등록을 지운다` } : state
+    // 떼어 둔 디스크처럼 `.git` 이 보이지 않는 워크트리는 표시가 없으면 git worktree prune 이 등록과 HEAD 를 바로 지운다. git 은 폴더가 아니라 `.git` 을 본다
+    return state.kind === "release" && !existsSync(join(path, ".git"))
+      ? { kind: "stuck", why: `조건은 찼지만(${state.why}) 폴더나 그 안의 .git 이 없어 풀지 않았다. 풀면 git 이 등록을 지운다` }
+      : state
   }
   const found = read.map((mark) => ({ ...mark, state: judge(mark) }))
   const saved = loadOrphans(repo)

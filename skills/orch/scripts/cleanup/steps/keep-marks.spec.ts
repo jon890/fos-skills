@@ -3,7 +3,7 @@
 // 실제 Orca, GitHub 와 워크트리는 건드리지 않는다.
 
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { beforeEach, describe } from "node:test"
 import { fileURLToPath } from "node:url"
@@ -344,17 +344,23 @@ describe("조건이 찬 남김 표시", () => {
       assert.deepEqual(await notices(), [])
     })
 
-  test("폴더가 보이지 않는 워크트리는 조건이 차도 풀지 않고 오래되면 알린다. 돌아오면 푼다", async () => {
-    const path = spent("unplugged")
-    keepPast(path)
-    renameSync(path, `${path}-away`)
-    lacks(await judge(), "남김 표시 풂")
-    assert.ok(world.locks.has(path))
-    ageMarks()
-    has((await notices())[0], "조건은 찼지만(2026-01-02 03:04) 폴더가 없어 풀지 않았다")
-    renameSync(`${path}-away`, path)
-    has(await judge(), `남김 표시 풂 ${path}`)
-  })
+  for (const [name, emptied] of [
+    ["폴더가", false],
+    ["빈 폴더만 남고 .git 이", true],
+  ] as const)
+    test(`${name} 보이지 않는 워크트리는 조건이 차도 풀지 않고 오래되면 알린다. 돌아오면 푼다`, async () => {
+      const path = spent("unplugged")
+      keepPast(path)
+      renameSync(path, `${path}-away`)
+      if (emptied) mkdirSync(path)
+      lacks(await judge(), "남김 표시 풂")
+      assert.ok(world.locks.has(path))
+      ageMarks()
+      has((await notices())[0], "조건은 찼지만(2026-01-02 03:04) 폴더나 그 안의 .git 이 없어 풀지 않았다")
+      if (emptied) rmdirSync(path)
+      renameSync(`${path}-away`, path)
+      has(await judge(), `남김 표시 풂 ${path}`)
+    })
 
   test("PR 의 상태는 표시할 때 확인한 저장소에서만 읽는다", async () => {
     const path = spent("elsewhere")
