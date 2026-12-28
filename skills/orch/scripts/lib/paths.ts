@@ -49,7 +49,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { orchWord } from "./commands.ts"
 import { inside, real } from "./fs.ts"
 import { git, gitMemoKey, gitMayFind, mainCheckout } from "./git.ts"
-import { folderReverted, makeFolder, trackedPath, workFolder, unavailable } from "./folder-place.ts"
+import { folderReverted, followsMove, makeFolder, trackedPath, workFolder, unavailable } from "./folder-place.ts"
 import { FOLDER_MARK, NEW_FOLDER, OLD_FOLDER } from "./work-folder.ts"
 
 export const NAMES: Readonly<Record<string, string>> = Object.freeze({
@@ -95,8 +95,7 @@ export function givenRoot(main: string, env: string | undefined): { root: string
   const root = isAbsolute(dir) ? dir : join(main, dir)
   if (root === join(main, OLD_FOLDER)) return null
   const own = resolve(root)
-  const named = basename(own) === OLD_FOLDER || (basename(own) === NEW_FOLDER && (existsSync(join(own, FOLDER_MARK)) || folderReverted(dirname(own))))
-  const moves = named && (dirname(own) === main || real(dirname(own)) === real(main))
+  const moves = followsMove(own) && (dirname(own) === main || real(dirname(own)) === real(main))
   if (!moves) refuseMovedRoot(own)
   return { root, moves }
 }

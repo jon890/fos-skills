@@ -260,6 +260,13 @@ export function folderReverted(main: string): boolean {
   }
 }
 
+// 저장소의 작업 폴더를 적은 ORCH_DIR 이 이동과 되돌리기를 따라 움직이는 자리인지. 옮긴 적 없는 저장소의 .foreman 은 사용자가 정한 다른 위치다.
+// orch 명령(lib/paths.ts 의 givenRoot)과 훅(hooks/lib/repo-config.ts)이 같은 설정을 읽게 함께 쓴다
+export function followsMove(root: string): boolean {
+  if (basename(root) === OLD_FOLDER) return true
+  return basename(root) === NEW_FOLDER && (exists(join(root, FOLDER_MARK)) || folderReverted(dirname(root)))
+}
+
 // ---- 폴더 만들기 ----
 
 // 새 저장소를 시작한다. 주 checkout 바로 아래의 작업 폴더는 이 함수만 만든다. 다른 곳이 만들면 옮기는 사이 옛 자리에 폴더가 다시 생긴다.

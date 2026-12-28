@@ -6,6 +6,7 @@ import { dirname, isAbsolute, join, relative } from "node:path"
 import { beforeEach, test } from "node:test"
 import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
 import { tempDir } from "../../../../modules/testkit/temp.ts"
+import { configOf } from "../../hooks/lib/repo-config.ts"
 import { boardPathIn } from "../../../../modules/work-board/path.ts"
 import { loadConfig, updateConfig, type Config } from "./config.ts"
 import { FOLDER_MARKER_TEXT, folderDoubt, folderState, makeFolder, visitOther, StateUnavailable, startFolder, trackedPath, usesWorkFolder, workFolder, worktreeFolder } from "./folder-place.ts"
@@ -332,6 +333,7 @@ test("되돌린 저장소의 .foreman 을 가리키던 ORCH_DIR 은 새 폴더�
     for (const dir of [".foreman", join(repo, ".foreman")]) {
       process.env.ORCH_DIR = dir
       assert.equal(orchDir(repo), join(repo, ".orch"))
+      assert.equal(configOf(repo)?.file, pathOf("config", repo), "훅도 명령과 같은 설정 파일을 읽는다")
       writeState(repo, (state) => writeFileSync(state.at("loop.log"), "줄\n"))
       assert.throws(() => makeFolder(join(repo, ".foreman/queue")), { code: "ENOENT" })
     }
