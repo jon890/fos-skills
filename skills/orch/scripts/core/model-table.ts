@@ -94,7 +94,7 @@ export const MODEL_ROWS: readonly ModelRow[] = [
 
 // ---- 클라우드에서 맡길 Claude -------------------------------------------------------------------------------------
 // 출근한 동안 클라우드에서 시작하는 일의 기준이다(사용자 결정 2026-12-27). 고르는 순서는 lib/cloud/model-pick.ts 가 갖는다.
-// hard 는 할 일 수로 정한 크기가 large 이거나(7개 이상, core/routing-candidates.ts 의 sizedByTodos), 위험하거나, hardRows 의 행이거나, 알 수 없는 일이다. easy 는 나머지다
+// hard 는 할 일 수로 정한 크기가 large 이거나(7개 이상, core/routing-candidates.ts 의 sizedByTodos), 위험하거나(lib/cloud/model-pick.ts 의 riskOf), hardRows 의 행이거나, 알 수 없는 일이다. easy 는 나머지다
 export const CLOUD_CLAUDE: { easy: RowWorker; hard: RowWorker; hardRows: readonly string[] } = {
   easy: claude("claude-sonnet-5-6", "high"),
   hard: claude("claude-opus-5-6", "high"),

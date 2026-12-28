@@ -3,6 +3,7 @@
 //
 // `cloud` 칸이 없는 지시서를 `cloud: true` 처럼 다룬다. 맡길 수 없는 지시서를 막는 확인(cloudSpecProblems, cloudOrderNotices)을 그대로 거치고, 걸리면 막지 않고 맥으로 보낸다.
 // 경로는 실제로 보낼 완성된 글(outgoing.ts)에서 본다. `브라우저` 같은 낱말로 짐작하지 않는다. 맥에서만 되는 일은 지시서에 `cloud: false` 를 적는다.
+import { sameWorker } from "../../core/model-names.ts"
 import { handlerFile } from "../coordinator/events.ts"
 import { readLive } from "../folder-paths.ts"
 import { defaultBase } from "../git.ts"
@@ -79,9 +80,25 @@ export function workPlace(repo: string, file: string, spec: FrontmatterRead, now
   return { cloud: true, at, auto: true, reason, ...(swap ? { swap } : advised()) }
 }
 
+export const NO_CLOUD = "지시서에 cloud 표시가 없거나 형식이 틀렸다"
+export const MODEL_MOVED = "준비하는 사이 띄울 모델이 바뀌었다. 새 모델로 다시 준비한다"
+
+// 시작 직전의 판정 하나. 지금 지시서와 설정으로 클라우드에서 시작할지와 띄울 모델을 정한다. 고를 때(dispatch.ts 의 ready)와 자리를 잡을 때, 보내기 직전(sendRefusal)이 함께 쓴다.
+// auto 면 지시서에 표시가 없어 출근 모드가 골랐고, meta 의 worker 는 실제로 띄울 값이다
+export type StartChoice = { ok: true; auto: boolean; meta: SpecFrontmatter; swap?: ModelSwap } | { ok: false; reason: string }
+
+export function startChoice(repo: string, file: string, spec: FrontmatterRead, now: number): StartChoice {
+  if (spec.format !== "frontmatter") return { ok: false, reason: NO_CLOUD }
+  if (spec.meta.cloud) return { ok: true, auto: false, meta: spec.meta }
+  const place = workPlace(repo, file, spec, now)
+  if (!place?.cloud) return { ok: false, reason: place?.reason ?? NO_CLOUD }
+  return { ok: true, auto: true, meta: placedMeta(spec.meta, place), swap: place.swap }
+}
+
 // 준비해 둔 글을 이제 클라우드로 보내지 않을 이유. 준비하는 사이 지시서나 모드가 바뀌었을 수 있어 자리를 잡기 직전과 보내기 직전에 본다. 지시서에 cloud 를 직접 적은 작업도 같다.
-// text 는 준비할 때 읽은 지시서다. 한 글자라도 바뀌었으면 옛 본문을 보내지 않는다. 머신 공용 잠금 안에서도 부르므로 원격을 읽지 않는다
-export function sendRefusal(repo: string, file: string, { text, auto }: { text: string; auto: boolean }, now: number): string | null {
+// 출근 모드가 고른 작업은 시작할 곳과 모델을 다시 정한다. 그 사이 Codex 클라우드나 routing.pins 를 고쳐 모델이 달라졌으면 MODEL_MOVED 이고, 부른 쪽이 항목을 남겨 다음 틱에 새로 준비한다.
+// text 는 준비할 때 읽은 지시서이고 meta 의 worker 는 그때 정한 모델이다. 한 글자라도 바뀌었으면 옛 본문을 보내지 않는다. 머신 공용 잠금 안에서도 부르므로 원격을 읽지 않는다
+export function sendRefusal(repo: string, file: string, { text, auto, meta }: { text: string; auto: boolean; meta: Pick<SpecFrontmatter, "worker"> }, now: number): string | null {
   let current: string
   try {
     current = readLive(file)
@@ -91,6 +108,11 @@ export function sendRefusal(repo: string, file: string, { text, auto }: { text: 
   if (macOnly(file)) return "지시서에 cloud: false 가 있다"
   if (current !== text) return "준비하는 사이 지시서가 바뀌었다"
   if (auto && !workSplit(now)) return "시작하기 전에 출근 모드가 꺼졌다"
+  if (auto) {
+    const choice = startChoice(repo, file, readSpecFrontmatter(text), now)
+    if (!choice.ok) return choice.reason
+    if (!sameWorker(choice.meta.worker, meta.worker)) return MODEL_MOVED
+  }
   return cloudOff(repo)?.reason ?? null
 }
 

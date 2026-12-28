@@ -112,6 +112,12 @@ test("보낼 글에 홈 폴더의 경로가 남으면 지시서의 어느 칸이
   assert.match(reasonOf(place(["common: spec-other.md"])), /공통 지시서: .*spec-other\.md/)
 })
 
+const metaOf = (file: string) => {
+  const spec = readSpecFrontmatter(readFileSync(file, "utf8"))
+  assert.ok(spec.format === "frontmatter")
+  return spec.meta
+}
+
 test("고르는 데와 시작 직전의 확인은 원격을 읽지 않는다. 자리를 잡는 잠금 안과 틱마다 부른다", () => {
   turnOn()
   const file = cloudSpec(world.repo, "p", { lines: ["pr_base: release"] })
@@ -120,7 +126,7 @@ test("고르는 데와 시작 직전의 확인은 원격을 읽지 않는다. �
   world.extra = (argv, opts) => (asked.push(argv.join(" ")), answers(argv, opts))
   assert.equal(world.run(() => workPlace(world.repo, file, readSpecFrontmatter(readFileSync(file, "utf8")), world.now))?.cloud, true)
   assert.equal(
-    world.run(() => sendRefusal(world.repo, file, { text: readFileSync(file, "utf8"), auto: true }, world.now)),
+    world.run(() => sendRefusal(world.repo, file, { text: readFileSync(file, "utf8"), auto: true, meta: metaOf(file) }, world.now)),
     null,
   )
   assert.deepEqual(
@@ -132,7 +138,11 @@ test("고르는 데와 시작 직전의 확인은 원격을 읽지 않는다. �
 test("기다리는 사이 작업 폴더의 이름을 바꿨어도 옛 경로로 적힌 지시서를 읽는다", () => {
   mkdirSync(join(world.repo, ".orch/specs"), { recursive: true })
   const file = join(world.repo, ".orch/specs/a.md")
-  const check = (text: string) => world.run(() => [sendRefusal(world.repo, file, { text, auto: false }, world.now), macOnly(file)])
+  const check = (text: string) =>
+    world.run(() => [
+      sendRefusal(world.repo, file, { text, auto: false, meta: { worker: { agent: "claude", model: "claude-opus-5-6", effort: "medium", row: "small-fix", reason: "작은 변경" } } }, world.now),
+      macOnly(file),
+    ])
   for (const [line, refusal, mac] of [
     ["cloud: only", null, false],
     ["cloud: false", "지시서에 cloud: false 가 있다", true],

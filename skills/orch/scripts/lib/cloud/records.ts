@@ -308,6 +308,13 @@ export function failCloud(row: CloudRecord, reason: string, now: number): void {
   if (row.row.cloudOnly) row.notified.failed = true
 }
 
+// 세션을 만들지 않고 끝낸 뒤 클라우드의 차례로 되돌린다. 맥으로 되돌렸다는 시작 실패 알림은 보내지 않는다
+export function retryCloud(row: CloudRecord, reason: string, now: number): void {
+  failCloud(row, reason, now)
+  row.again = true
+  row.notified.failed = true
+}
+
 // 끝난 기록이 id 를 쓰고 있으면 다시 시작할 때 쓸 새 id, 아니면 그대로다. 기록은 id 로 찾으므로 한 id 의 기록은 하나여야 한다.
 // 같은 기록 목록에서는 늘 같은 id 가 나와, 대기 항목을 넣다가 끊겨도 두 번 들어가지 않는다
 export function freshId(records: CloudRecord[], id: string): string {

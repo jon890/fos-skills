@@ -8,7 +8,7 @@ export const ROUTING_GUIDE = `모델 고르기
   Codex 에서 고를 수 있는 모델과 effort 는 codex debug models 로 본다. ~/.codex/models_cache.json 에는 새 모델이 빠진다.
 출근한 동안(orch work on) 클라우드에서 시작할 때
   Codex 클라우드를 쓸 수 없는 저장소의 Codex 지시서는 Claude 로 바꿔 시작한다. 할 일이 6개까지면 Sonnet high, 7개부터나 어려운 행, 알 수 없는 일은 Opus high 다.
-  결제, 로그인, 권한, 삭제, 데이터 변경을 다루면 merge.verification 을 적는다. 그래야 Opus 로 시작한다.
+  merge.verification 이 있거나 제목과 본문에 결제, 로그인, 인증, 권한, 삭제, 데이터 변경, 마이그레이션이 나오면 Opus 다.
   outside 나 routing.pins 로 정한 조합과 리뷰는 바꾸지 않는다. 맥에서 Codex 로 하려면 cloud: false 를 적는다.
 모델 표 고치기(행, 등급, 한도 대체, 단가)
   표는 scripts/core/model-table.ts 에 있고 머리 주석이 고치는 법을 갖는다. PR 로만 고친다. 단가는 공식 가격 문서를 확인하고 고친다.

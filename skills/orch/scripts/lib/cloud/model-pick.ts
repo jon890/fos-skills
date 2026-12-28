@@ -1,7 +1,8 @@
 // 클라우드에서 시작하는 일을 맡길 Claude 모델을 일의 종류와 크기로 정한다. 모델과 어려운 행은 core/model-table.ts 의 CLOUD_CLAUDE 에 있다.
 // 설계: docs/features/orch/cloud-session-launch/design.md 의 「맡길 모델」.
 //
-//   위험한 일  지시서의 merge.verification 으로 안다. 본문의 낱말로 짐작하지 않는다
+//   위험한 일  지시서의 merge.verification 으로 안다. 이 칸이 없으면 제목과 본문에서 위험한 일의 낱말(RISK)을 찾는다.
+//              낱말은 Opus 로 올리는 데만 쓴다. 낱말이 없다고 Sonnet 으로 내리지 않는다. 문서 삭제처럼 위험하지 않은 일이 Opus 로 가는 것은 받아들인다
 //   크기       할 일 수로 정한 등급(core/routing-candidates.ts 의 sizedByTodos)이다. 담당 파일 수는 보지 않는다
 //   모르는 일  모델 표에 없는 행이거나 할 일을 세지 못했으면 위험한 일과 같이 다룬다
 import { sameWorker } from "../../core/model-names.ts"
@@ -13,13 +14,23 @@ import type { InputSize } from "../launch/work-assignments.schema.ts"
 import { modelRowIds, routingPin } from "../spec/selection.ts"
 import type { FrontmatterRead, SpecFrontmatter } from "../spec/spec-frontmatter.ts"
 
-type Spec = Pick<Extract<FrontmatterRead, { format: "frontmatter" }>, "meta" | "body">
+type Spec = Pick<Extract<FrontmatterRead, { format: "frontmatter" }>, "meta" | "title" | "body">
 export type ModelPick = { worker: RowWorker; why: string }
-export type Work = { row: string; risky: boolean; size: Pick<InputSize, "todo_count" | "reason"> | null }
+export type Work = { row: string; risk: string | null; size: Pick<InputSize, "todo_count" | "reason"> | null }
 
-export function pickClaude({ row, risky, size }: Work): ModelPick {
+// 결제, 로그인, 인증, 권한, 삭제, 데이터 변경, 마이그레이션을 다루는 낱말. 한국어는 조사나 합성어가 붙어도 찾는다. 영어는 author 같은 다른 낱말을 빼고 deleteUser 처럼 뒤에 붙은 것은 찾는다
+const RISK =
+  /결제|로그인|인증|권한|삭제|지우|지운|지워|지울|데이터(?:를|의)?\s*(?:변경|수정|이전)|마이그레이션|(?<![A-Za-z])(?:payments?|log-?in|sign-?in|o?auth(?!or(?!i))|permissions?|delet(?:e|ing|ion)|migrat(?:e|ing|ion))/i
+
+function riskOf({ meta, title, body }: Spec): string | null {
+  if (meta.merge?.verification !== undefined) return "독립 검증이 필요한 일(merge.verification)이다"
+  const word = RISK.exec(`${title ?? ""}\n${body}`)?.[0]
+  return word ? `제목이나 본문에 위험한 일의 낱말(${word})이 있다` : null
+}
+
+export function pickClaude({ row, risk, size }: Work): ModelPick {
   const hard = (why: string): ModelPick => ({ worker: CLOUD_CLAUDE.hard, why })
-  if (risky) return hard("독립 검증이 필요한 일(merge.verification)이다")
+  if (risk) return hard(risk)
   if (CLOUD_CLAUDE.hardRows.includes(row)) return hard(`어려운 일의 행(${row})이다`)
   if (!modelRowIds(MODEL_TABLE).includes(row)) return hard(`행 ${row} 이 모델 표에 없어 어려운지 알 수 없다`)
   // 파일 수까지 센 등급은 빼고 할 일 수로만 정한다
@@ -32,15 +43,15 @@ export function pickClaude({ row, risky, size }: Work): ModelPick {
 // 리뷰와 검증은 구현한 쪽과 다른 제공자가 봐야 해서 기준을 적용하지 않는다. 읽기만 하는 리뷰는 kind 가 work 이고 행으로만 안다
 const reviews = ({ kind, worker }: SpecFrontmatter): boolean => kind === "review" || kind === "verify" || worker.row === "review" || worker.row === "security-review"
 
-function pickFor(repo: string, { meta, body }: Spec): ModelPick {
+function pickFor(repo: string, spec: Spec): ModelPick {
   let size: InputSize | null
   try {
     // 할 일은 본문에만 있다. 등급에 쓰지 않는 담당 파일 수는 재지 않는다
-    size = measureInput(repo, "", body)
+    size = measureInput(repo, "", spec.body)
   } catch {
     size = null
   }
-  return pickClaude({ row: meta.worker.row, risky: meta.merge?.verification !== undefined, size })
+  return pickClaude({ row: spec.meta.worker.row, risk: riskOf(spec), size })
 }
 
 // Codex 지시서를 클라우드에서 대신 맡을 Claude. 바꾸지 않는 지시서면 kept 가 그 이유다. 지시서 파일은 고치지 않는다.

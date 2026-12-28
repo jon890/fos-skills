@@ -18,6 +18,8 @@ import { portCallLine } from "../../tests/fixtures/github-memory.ts"
 import { memoryOf, type MemorySpec } from "../../tests/fixtures/github-spec.ts"
 import { BOT_SETTING } from "../../tests/fixtures/codex-review.ts"
 import { withGitHub } from "../lib/github/port.ts"
+import { cloudRow } from "../../tests/helpers/cloud-world.ts"
+import { editCloudRecords, type CloudRecord } from "../lib/cloud/records.ts"
 import { recordHistory as record } from "../lib/launch/launch-history.ts"
 import type { LaunchHistory } from "../lib/launch/launch-history.schema.ts"
 import { withRun, type RunOptions, type RunResult } from "../lib/proc.ts"
@@ -285,6 +287,39 @@ test("이력에 구현 worker 가 없으면 만들지 않고 --impl-agent 로 �
   assert.equal(given.code, 0, given.stdout + given.stderr)
   assert.match(given.stdout, /impl=claude review=codex\//)
   assert.match(readFileSync(file(), "utf8"), /구현한 쪽: claude\./)
+})
+const cloudWork = (id: string, edit: Partial<CloudRecord>) =>
+  withRun(gitOnly, () =>
+    editCloudRecords(
+      repo,
+      (rows) =>
+        void rows.push(
+          cloudRow(id, repo, { branch: "fix/precommit", specBranch: "fix/precommit", model: "claude-sonnet-5-6", effort: "high", launchedAt: 1_800_000_000_000, state: "pr-open", ...edit }),
+        ),
+    ),
+  )
+test("클라우드 작업이 만든 PR 이면 맥의 옛 이력이 아니라 그 작업의 실제 모델을 구현한 쪽으로 본다", async () => {
+  recordHistory(repo, row("d1", "fix/precommit", "codex", "2026-11-10T00:00:00Z"))
+  cloudWork("c1", { pr: 262, prBy: "mark" })
+  const sonnet = await make("262")
+  assert.match(sonnet.stdout, /impl=claude\/claude-sonnet-5-6 review=codex\//)
+  withRun(gitOnly, () => editCloudRecords(repo, (rows) => void (rows[0].actual = { model: "claude-opus-5-6", effort: "high" })))
+  assert.match((await make("262", "--force")).stdout, /impl=claude\/claude-opus-5-6 review=codex\//)
+})
+test("클라우드 기록과 맥의 이력이 다르고 어느 쪽이 PR 을 만들었는지 모르면 정하지 않고 --impl-agent 를 달라고 한다", async () => {
+  recordHistory(repo, row("d1", "fix/precommit", "codex", "2026-11-10T00:00:00Z"))
+  cloudWork("c1", { pr: 262, prBy: "branch" })
+  const unsure = await make("262")
+  assert.equal(unsure.code, 1)
+  assert.match(unsure.stdout, /^REVIEW-SPEC-FAIL 클라우드 기록과 맥의 이력에 있는 제공자가 달라.*--impl-agent/)
+  assert.equal(existsSync(file()), false)
+  assert.match((await make("262", "--impl-agent", "claude")).stdout, /impl=claude review=codex\//)
+})
+test("세션이 생기지 않았거나 다른 PR 을 만든 클라우드 작업은 구현한 쪽으로 보지 않는다", async () => {
+  recordHistory(repo, row("d1", "fix/precommit", "codex", "2026-11-10T00:00:00Z"))
+  cloudWork("c1", { launchedAt: null, state: "ended", failure: "실패" })
+  cloudWork("c2", { pr: 100, prBy: "mark", state: "ended" })
+  assert.match((await make("262")).stdout, /impl=codex\/gpt-6\.1-sol review=claude\//)
 })
 test("있는 파일은 --force 없이 덮지 않는다", async () => {
   recordHistory(repo, row("d1", "fix/precommit", "claude", "2026-11-10T00:00:00Z"))

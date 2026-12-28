@@ -265,7 +265,8 @@ import { closeTerminal, orca, orcaBin, repoRegistered, repoVisibility, repoVisib
 import { idleShellVerdict, orcaTerminals, type Holder, type ShellTerminal } from "../lib/cleanup/idle-shells.ts"
 import { holdersOf, REAL_HOST } from "../cleanup/steps/processes.ts"
 import { writeReviewLaunch } from "../lib/review/review-launch.ts"
-import { belowReviewFloor, implementerOf, implementersOf, reviewerFor, reviewFloorOf, type ReviewFloor } from "../lib/review/review-spec.ts"
+import { implementationOf } from "../lib/review/implementation-history.ts"
+import { belowReviewFloor, reviewerFor, reviewFloorOf, type ReviewFloor } from "../lib/review/review-spec.ts"
 import { github, jsonResult } from "../lib/github/port.ts"
 import { pathOf, requireMigrated } from "../lib/paths.ts"
 import { pidFileAlive } from "../lib/process.ts"
@@ -981,10 +982,9 @@ export function reviewTarget(repo: string, pr: number, table: ModelTable = MODEL
   try {
     const view = jsonResult<{ headRefName: string }>(github().pulls.viewJson(pr, "headRefName,url", { cwd: repo, repoFromCwd: true, timeoutMs: 10_000 }))
     if (!view.ok || typeof view.data?.headRefName !== "string") return unknown
-    const history = launchHistory(repo)
-    const floor = reviewFloorOf(implementersOf(history, view.data.headRefName), table)
-    const implementer = implementerOf(history, view.data.headRefName).found
-    const execution = history.find((entry) => entry.dispatch === implementer?.dispatch)?.effective
+    const { found: implementer, all } = implementationOf(repo, pr, view.data.headRefName)
+    const floor = reviewFloorOf(all, table)
+    const execution = launchHistory(repo).find((entry) => entry.dispatch === implementer?.dispatch)?.effective
     if (!implementer || (execution?.model_unverified && !execution.agent)) return { agent: null, floor }
     return { agent: implementer.agent, floor }
   } catch {

@@ -3,8 +3,7 @@ import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { apiTarget } from "../github/gh.ts"
 import { github } from "../github/port.ts"
 import { git } from "../git.ts"
-import { launchHistory } from "../launch/launch-history.ts"
-import { implementerOf } from "./review-spec.ts"
+import { implementationOf } from "./implementation-history.ts"
 
 export function writeReviewLaunch(worktree: string, repo: string, pr: number, replacementAgent: string | null): void {
   const ref = git(worktree, ["rev-parse", "--git-path", "review-launch.json"])
@@ -19,7 +18,7 @@ export function writeReviewLaunch(worktree: string, repo: string, pr: number, re
     if (!prInfo.ok || typeof prInfo.data?.headRefName !== "string") throw new Error("리뷰 PR 의 구현 브랜치를 읽지 못했다")
     const target = apiTarget(prInfo.data.url)
     if (target) slug = target.slug
-    const { found } = implementerOf(launchHistory(repo), prInfo.data.headRefName)
+    const { found } = implementationOf(repo, pr, prInfo.data.headRefName)
     sameProviderDueToLimit = found?.agent === replacementAgent
   }
   writeFileAtomic(file, JSON.stringify({ repo: slug, pr, sameProviderDueToLimit }) + "\n")

@@ -53,8 +53,8 @@ import { boardItemOf, boardMoved, cloudBoardItem, cloudIssue, linkCloudIssue, ma
 import { cloudSpecProblems, cloudTarget, cloudVerdict, featureDocs, MAC_FIX, noteActive, prBaseOf, roomLeft, withCloudLock, type CloudAccount, type FeatureDocs, type Verdict } from "./gate.ts"
 import { macWork, remoteWork, type MacWork } from "./mac-work.ts"
 import { localPath, localReason, outgoingText } from "./outgoing.ts"
-import { cloudOff, cloudRecords, editCloudRecords, failCloud, freshId, newCloudRecord, runCloud, sessionRefusal, updateCloudRecord, updateStarting, type CloudRecord } from "./records.ts"
-import { macOnly, placedMeta, sendRefusal, workPlace } from "./work-place.ts"
+import { cloudOff, cloudRecords, editCloudRecords, failCloud, freshId, newCloudRecord, retryCloud, runCloud, sessionRefusal, updateCloudRecord, updateStarting, type CloudRecord } from "./records.ts"
+import { macOnly, MODEL_MOVED, NO_CLOUD, sendRefusal, startChoice } from "./work-place.ts"
 import { refreshClone, startCloudSession, type CloudStart, type StartInput } from "./start.ts"
 import { readLive as readLiveFile } from "../folder-paths.ts"
 
@@ -103,7 +103,10 @@ function macAgain(record: CloudRecord): LaunchWait {
   return { ...row, cloudReturned: record.failure ?? "이유를 읽지 못했다" }
 }
 
-// 되돌린 항목은 클라우드 표시를 빼고 등록했던 자리에 넣는다. 항목을 먼저 넣고 표시를 지워, 사이에 끊겨도 항목이 사라지지 않는다
+// 보내기 직전에 띄울 모델이 바뀐 항목이 돌아갈 꼴. 클라우드의 차례를 지켜 다음 틱이 새 모델로 처음부터 준비한다
+const cloudAgain = (record: CloudRecord, records: CloudRecord[]): LaunchWait => ({ ...record.row, id: freshId(records, record.row.id) })
+
+// 되돌린 항목은 클라우드 표시를 빼고 등록했던 자리에 넣는다. 다시 준비할 항목은 표시를 그대로 둔다. 항목을 먼저 넣고 표시를 지워, 사이에 끊겨도 항목이 사라지지 않는다
 async function returnRows(repo: string): Promise<void> {
   const records = cloudRecords(repo)
   const back = records.filter((row) => row.returning)
@@ -111,7 +114,7 @@ async function returnRows(repo: string): Promise<void> {
   await editLaunchWaits(repo, (rows) => {
     for (const record of back) {
       // 그 사이 맥에서만 하는 일로 바꾼 지시서는 cloud: only 였어도 맥에서 기다린다
-      const back = record.row.cloudOnly && !macOnly(record.row.spec) ? onlyAgain(record, records) : macAgain(record)
+      const back = macOnly(record.row.spec) ? macAgain(record) : record.again ? cloudAgain(record, records) : record.row.cloudOnly ? onlyAgain(record, records) : macAgain(record)
       if (rows.some((row) => row.id === back.id)) continue
       const at = rows.findIndex((other) => other.registeredAt > back.registeredAt)
       rows.splice(at < 0 ? rows.length : at, 0, back)
@@ -243,13 +246,12 @@ async function ready(repo: string, row: LaunchWait, now: number, log: Say, readL
     return no(`지시서를 읽지 못했다: ${(error as Error).message}`)
   }
   const spec = readSpecFrontmatter(text)
-  const place = spec.format === "frontmatter" && !spec.meta.cloud ? workPlace(repo, row.spec!, spec, now) : null
-  const swap = place?.cloud ? place.swap : undefined
-  // 지시서에 cloud 를 직접 적은 항목의 제공자는 고치지 않는다. 아래의 비교가 막는다
-  await noteWorker(repo, row, place?.cloud && spec.format === "frontmatter" ? placedMeta(spec.meta, place).worker.agent : providerOf(row), swap)
-  if (place && !place.cloud) return no(place.reason)
-  if (spec.format !== "frontmatter" || !(spec.meta.cloud || place)) return no("지시서에 cloud 표시가 없거나 형식이 틀렸다")
-  const meta = placedMeta(spec.meta, place)
+  const choice = startChoice(repo, row.spec!, spec, now)
+  // 출근 모드가 고른 항목(workAt)은 기다리는 사이 지시서에 cloud 를 직접 적었어도 지금 띄울 제공자에 맞춘다. 옛 제공자로 두면 cloud: only 인 항목이 아래의 비교에 걸려 시작 없이 끝난다.
+  // 처음부터 cloud 를 적은 항목의 제공자는 고치지 않는다
+  await noteWorker(repo, row, choice.ok && (choice.auto || row.workAt !== undefined) ? choice.meta.worker.agent : providerOf(row), choice.ok ? choice.swap : undefined)
+  if (spec.format !== "frontmatter" || !choice.ok) return no(choice.ok ? NO_CLOUD : choice.reason)
+  const { meta, swap, auto } = choice
   if (boardMoved(row.waitBoard, meta)) return no("기다리는 사이 지시서의 board 를 고쳤다. 다음 확인에서 보드를 맞춘다")
   const hold = heldBy(repo, row, meta) ?? nameTaken(repo, row, meta)
   // 인계를 시작한 뒤에 등록한 요청은 넘기는 쪽이 표시를 지우지 못했다. 인계가 끝나면 막을 근거가 없어지므로 여기서 지운다
@@ -293,7 +295,7 @@ async function ready(repo: string, row: LaunchWait, now: number, log: Say, readL
     if (!atStart.ok) return atStart
     return {
       ok: true,
-      auto: place !== null,
+      auto,
       meta,
       swap,
       title: spec.title ?? meta.branch!,
@@ -315,7 +317,7 @@ async function ready(repo: string, row: LaunchWait, now: number, log: Say, readL
   if (!fresh.ok) return fresh
   return {
     ok: true,
-    auto: place !== null,
+    auto,
     docs: fresh.docs,
     meta,
     swap,
@@ -424,7 +426,8 @@ async function startOne(repo: string, row: LaunchWait, input: Ready, deps: Requi
   const local = auto ? localPath(prompt, repo) : null
   const changed = local ? localReason(local) : sendRefusal(repo, row.spec!, input, now())
   if (changed) {
-    if (updateStarting(repo, row.id, (record) => failCloud(record, changed, now()))) await returnRows(repo)
+    const again = changed === MODEL_MOVED
+    if (updateStarting(repo, row.id, (record) => (again ? retryCloud : failCloud)(record, changed, now()))) await returnRows(repo)
     return log(`CLOUD-START-SKIP ${row.id} ${changed}`)
   }
   const mine = updateStarting(repo, row.id, (record) => {

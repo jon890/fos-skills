@@ -42,20 +42,45 @@ test("담당 파일이 많아도 할 일이 적으면 Sonnet 이다", () => {
   assert.deepEqual(pickedFor([CODEX, paths]), [SONNET, "할 일이 1개다"])
 })
 
-test("삭제처럼 독립 검증이 필요하다고 적은 일은 할 일이 하나여도 Opus 다. 본문의 낱말로는 짐작하지 않는다", () => {
+test("삭제처럼 독립 검증이 필요하다고 적은 일은 할 일이 하나여도 Opus 다", () => {
   const [worker, why] = pickedFor([CODEX, "merge: { verification: 사용자 데이터를 지운다 }"])
   assert.deepEqual(worker, OPUS)
   assert.match(String(why), /merge\.verification/)
-  assert.deepEqual(pickedFor([CODEX], "\n결제와 삭제 화면의 글이다.\n"), [SONNET, "할 일이 1개다"])
+})
+
+test("독립 검증 칸이 없는 옛 지시서도 제목이나 본문에 위험한 일의 낱말이 있으면 Opus 이고, 이유에 그 낱말을 적는다", () => {
+  for (const [body, word] of [
+    ["계정 삭제 API 가 사용자 데이터를 영구 삭제하게 구현한다.", "삭제"],
+    ["결제 금액을 다시 계산한다.", "결제"],
+    ["로그인 화면을 고친다.", "로그인"],
+    ["인증을 고친다.", "인증"],
+    ["관리자 권한을 본다.", "권한"],
+    ["오래된 기록을 지운다.", "지운"],
+    ["사용자 데이터를 변경한다.", "데이터를 변경"],
+    ["마이그레이션을 더한다.", "마이그레이션"],
+    ["`deleteUser` 를 고친다.", "delete"],
+    ["authentication 을 고친다.", "auth"],
+    ["낡은 문서를 삭제한다.", "삭제"],
+  ])
+    assert.deepEqual(pickedFor([CODEX], `\n${body}\n`), [OPUS, `제목이나 본문에 위험한 일의 낱말(${word})이 있다`], body)
+  const { meta, body } = read([CODEX])
+  const titled = swapCodex(world.repo, { meta, title: "회원 삭제", body })
+  assert.deepEqual("swap" in titled && titled.swap.to, OPUS, "제목")
+  assert.deepEqual(pickedFor([CODEX], "\nauthor 이름을 고친다.\n"), [SONNET, "할 일이 1개다"])
+})
+
+test("위험한 일의 낱말이 없어도 다른 기준으로 정한 Opus 를 Sonnet 으로 내리지 않는다", () => {
+  assert.deepEqual(pickedFor([CODEX], todos(7))[0], OPUS)
+  assert.deepEqual(pickedFor([CODEX.replace("small-fix", "impl-hard")])[0], OPUS)
 })
 
 test("어려운 행이거나, 행이나 할 일 수를 알 수 없으면 Opus 다", () => {
-  const known = { risky: false, size: { todo_count: 1 } }
+  const known = { risk: null, size: { todo_count: 1 } }
   for (const row of ["hard-design", "impl-hard", "brand-new-row"]) assert.deepEqual(pickClaude({ ...known, row }).worker, OPUS, row)
   for (const size of [null, { todo_count: null }, { todo_count: 0 }, { todo_count: 1, reason: "plan_ambiguous" }])
-    assert.deepEqual(pickClaude({ row: "small-fix", risky: false, size }).worker, OPUS, JSON.stringify(size))
+    assert.deepEqual(pickClaude({ row: "small-fix", risk: null, size }).worker, OPUS, JSON.stringify(size))
   const heading = read([CODEX])
-  const found = swapCodex(world.repo, { meta: heading.meta, body: "# 일\n\n## 해야 하는 일\n\n- 고친다.\n" })
+  const found = swapCodex(world.repo, { meta: heading.meta, title: null, body: "# 일\n\n## 해야 하는 일\n\n- 고친다.\n" })
   assert.deepEqual("swap" in found && found.swap.to, OPUS, "할 일 절이 없다")
 })
 

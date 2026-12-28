@@ -10,7 +10,7 @@
 //     --force        있는 파일을 덮어쓴다. 코디네이터가 채운 「배경」 을 잃으므로 기본은 거부한다. 같은 리뷰 브랜치를 다시 쓰는 용도라 브랜치 중복도 보지 않는다
 //
 // 채우는 것(lib/review/review-spec.ts 가 소유): PR 번호, 제목, `리뷰 PR:`·`브랜치: review/pr-<N>[-<꼬리>]` 줄, 공통 지시서 경로,
-//     구현 worker 의 제공자와 다른 제공자이고 구현 모델과 같은 등급 이상인 `worker 선택:` 줄. 구현 worker 는 영구 이력에서 브랜치가 PR head 인 가장 늦은 행이다.
+//     구현 worker 의 제공자와 다른 제공자이고 구현 모델과 같은 등급 이상인 `worker 선택:` 줄. 구현 worker 는 PR 에 연결된 클라우드 작업이고, 없으면 영구 이력에서 브랜치가 PR head 인 가장 늦은 행이다(lib/review/implementation-history.ts).
 //     「범위」 절은 첫 리뷰면 PR 전체 diff, 파일 이름에 꼬리가 있는 재리뷰면 앞 지적의 반영 여부와 그 뒤 바뀐 줄이다. 전체 재리뷰는 코디네이터가 그 절을 고쳐 고른다.
 // 남기는 것: 「배경」 의 첫 줄과 「특히 볼 것」 절의 `{{채울 것: …}}` 자리표시 둘. 코디네이터가 채운다. 남아 있으면 spec-lint 가 `채움` 경고를 낸다.
 // 만든 지시서는 `orch spec lint` 가 막지 않는다(리뷰 지시서라 루프 검사를 하지 않고, review 행의 정해진 worker 를 쓴다).
@@ -37,11 +37,11 @@ import { loadConfig } from "../lib/config.ts"
 import { failureText, github } from "../lib/github/port.ts"
 import { makeFolder } from "../lib/folder-place.ts"
 import { git, mainCheckout } from "../lib/git.ts"
-import { launchHistory } from "../lib/launch/launch-history.ts"
 import { oneLine } from "../lib/output.ts"
 import { pathOf } from "../lib/paths.ts"
 import { MODEL_TABLE } from "../core/model-table.ts"
-import { fillReviewSpec, implementerOf, implementersOf, isRereviewFile, reviewBranchFor, reviewerFor, reviewFloorOf, unfilled } from "../lib/review/review-spec.ts"
+import { implementationOf, type Implementation } from "../lib/review/implementation-history.ts"
+import { fillReviewSpec, isRereviewFile, reviewBranchFor, reviewerFor, reviewFloorOf, unfilled } from "../lib/review/review-spec.ts"
 import { renderHelp, usageLine } from "../lib/help/format.ts"
 import { SPEC_HELP, specNext } from "../lib/help/spec.ts"
 
@@ -119,14 +119,18 @@ export function main(argv: string[]): number {
   const pr = viewed.value as View
   if (typeof pr?.number !== "number" || !pr.headRefName) return fail(`PR #${number} 의 응답에 번호나 브랜치가 없다`)
 
-  const launches = launchHistory(repo)
-  const history = implementerOf(launches, pr.headRefName)
+  let history: Implementation
+  try {
+    history = implementationOf(repo, pr.number, pr.headRefName)
+  } catch (e) {
+    return fail((e as Error).message)
+  }
   const agent = values["impl-agent"] ?? history.found?.agent
   if (!agent)
     return fail(
-      `구현 worker 를 이력에서 찾지 못했다(브랜치 ${pr.headRefName}). --impl-agent claude|codex|grok 로 구현한 제공자를 알려 준다. 클라우드에서 시작한 작업은 지시서와 다른 모델일 수 있으니 orch worker cloud-list 의 모델을 본다`,
+      `${history.unsure ? "클라우드 기록과 맥의 이력에 있는 제공자가 달라 구현 worker 를 정하지 못했다" : "구현 worker 를 이력에서 찾지 못했다"}(브랜치 ${pr.headRefName}). --impl-agent claude|codex|grok 로 구현한 제공자를 알려 준다. 클라우드에서 시작한 작업은 지시서와 다른 모델일 수 있으니 orch worker cloud-list 의 모델을 본다`,
     )
-  const floor = reviewFloorOf(implementersOf(launches, pr.headRefName), MODEL_TABLE)
+  const floor = reviewFloorOf(history.all, MODEL_TABLE)
   const reviewer = reviewerFor(agent, MODEL_TABLE, floor)
   if (!reviewer)
     return fail(
@@ -160,8 +164,7 @@ export function main(argv: string[]): number {
   if (!floor) process.stdout.write(`REVIEW-SPEC-WARN 구현 모델의 등급을 몰라 리뷰 모델을 맞추지 못했다. 구현 모델보다 낮지 않은지 확인한다\n`)
   else if (floor.worker.model !== implementer.model) process.stdout.write(`REVIEW-SPEC-WARN 같은 브랜치를 만든 가장 높은 모델 ${floor.worker.model} 의 등급에 맞춰 골랐다\n`)
   if (pr.state !== "OPEN") process.stdout.write(`REVIEW-SPEC-WARN PR #${pr.number} 의 상태가 ${pr.state} 다\n`)
-  if (!values["impl-agent"] && history.agents.length > 1)
-    process.stdout.write(`REVIEW-SPEC-WARN 구현 이력의 제공자가 둘 이상이다(${history.agents.join(", ")}). 가장 늦은 ${agent} 를 기준으로 골랐다\n`)
+  if (!values["impl-agent"] && history.agents.length > 1) process.stdout.write(`REVIEW-SPEC-WARN 구현 이력의 제공자가 둘 이상이다(${history.agents.join(", ")}). ${agent} 를 기준으로 골랐다\n`)
   return 0
 }
 
