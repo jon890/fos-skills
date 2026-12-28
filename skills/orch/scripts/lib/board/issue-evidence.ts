@@ -15,7 +15,7 @@ import {
   withheldComment,
   type BodyRevision,
 } from "../../core/issue-text.ts"
-import { claimText, issueClaimLock, judgeClaims, parseMarker, sameSide } from "../distribution/claims.ts"
+import { claimText, formalClaims, issueClaimLock, judgeClaims, parseMarker, sameSide } from "../distribution/claims.ts"
 import { lockFile } from "../distribution/handoff-records.ts"
 import { withGhCaller } from "../github/gh-caller.ts"
 import { readIssueProof, type Doc, type IssueProof, type Login } from "../github/issue-proof.ts"
@@ -118,9 +118,12 @@ async function close(repo: string, key: string, budget: Pick<RefreshBudget, "que
 
   const writers = new Set<string>()
   for (const login of new Set(proof.comments.filter((c) => parseMarker(c.body)).map((c) => c.author))) if (login && (await canWrite(login))) writers.add(login)
-  const claims = judgeClaims(
-    proof.comments.map((c) => ({ id: c.id, login: c.author, body: c.body })),
-    (login) => writers.has(login),
+  const claims = formalClaims(
+    judgeClaims(
+      proof.comments.map((c) => ({ id: c.id, login: c.author, body: c.body })),
+      (login) => writers.has(login),
+    ),
+    { login: viewer, mac: machine.self.id },
   )
   if (claims.pending || !sameSide(claims.holder, { login: viewer, mac: machine.self.id })) return { hold: claimText(claims) }
 

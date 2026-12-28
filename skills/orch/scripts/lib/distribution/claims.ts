@@ -4,6 +4,8 @@
 // 댓글 꼴: 첫 줄 `<!-- orch-claim v1 {"kind":"claim","mac":"<맥 id>","name":"<맥 이름>"} -->` 와 사람이 읽는 한 줄.
 //   kind 는 claim(맡음), release(놓음), handoff(넘김)다. 넘김은 to(받는 맥 id), toName, handoff(인계 번호)를 더한다.
 //   맡음은 넘김을 받을 때 handoff(인계 번호)를 더한다. 진 맡음은 yield: true 를 더해 판정에서 빠진다.
+//   short 는 보드 새로 고침이 이슈를 고치는 동안만 맡는 짧은 맡음이고 값은 그 기록의 표지다(lib/board/issue-check.ts). 이 칸을 모르는 옛 버전은 보통 맡음으로 읽고 양보한다.
+//   이 컴퓨터의 짧은 맡음은 맡음으로 세지 않는다(formalClaims). 죽은 회차가 남긴 댓글을 믿고 일을 시작하지 않게 한다. 다른 컴퓨터의 짧은 맡음은 맡음으로 센다.
 // 맡는 쪽: 댓글 작성자의 GitHub 계정과 표시의 mac 의 짝. 이 맥의 값은 머신 정책의 self 다(lib/distribution/multi-mac-policy.ts).
 // 판정: 쓰기 권한(admin, maintain, write)이 있는 작성자의 꼴이 맞는 댓글만 댓글 id 순서로 읽는다.
 //   맡은 쪽이 없을 때 처음 맡음이 맡은 쪽이 된다. 맡은 쪽의 놓음은 맡은 쪽을 비우고, 맡은 쪽의 넘김은 넘기는 중을 만든다.
@@ -24,11 +26,12 @@ import type { SelfMac } from "./machine-policy.schema.ts"
 import { loadMachinePolicy } from "./multi-mac-policy.ts"
 
 export type ClaimKind = "claim" | "release" | "handoff"
-export type Marker = { kind: ClaimKind; mac: string; name?: string; to?: string; toName?: string; handoff?: string; yield?: boolean }
+export type Marker = { kind: ClaimKind; mac: string; name?: string; to?: string; toName?: string; handoff?: string; yield?: boolean; short?: string }
 export type Side = { login: string; mac: string; name: string }
 export type IssueComment = { id: number; login: string; body: string }
 export type Pending = { from: Side; to: string; toName: string; handoff: string; comment: number }
-export type ClaimState = { holder: Side | null; holderComment: number | null; pending: Pending | null; lost: Array<{ comment: number; side: Side }> }
+// short 는 지금 맡은 쪽의 맡음이 짧은 맡음일 때의 표지다
+export type ClaimState = { holder: Side | null; holderComment: number | null; pending: Pending | null; lost: Array<{ comment: number; side: Side }>; short?: string }
 export type IssueRef = { repo: string; number: number; url: string }
 
 const MARK = /^<!-- orch-claim v1 (\{.*?\}) -->/
@@ -55,6 +58,7 @@ export function parseMarker(body: string): Marker | null {
   const text = (x: unknown) => typeof x === "string" && x.trim() !== ""
   if (!KINDS.includes(v.kind as string) || !text(v.mac)) return null
   if (v.kind === "handoff" && (!text(v.to) || !text(v.handoff))) return null
+  if (v.short !== undefined && (v.kind !== "claim" || !text(v.short))) return null
   return v as Marker
 }
 
@@ -68,8 +72,9 @@ export function claimBody(marker: Marker, login: string): string {
       : marker.kind === "release"
         ? `**놓음** ${sideText({ login, name })}`
         : `**넘김** ${sideText({ login, name })} → ${marker.toName ?? marker.to} (인계 ${marker.handoff})`
+  const brief = marker.short ? "\n\n끝난 조건에 체크를 넣거나 빼는 동안만 맡는다. 마치면 이 댓글을 지운다." : ""
   const tail = marker.yield ? "\n\n먼저 맡은 쪽이 있어 양보한다. 이 댓글은 맡음으로 세지 않는다." : ""
-  return `<!-- orch-claim v1 ${JSON.stringify(marker)} -->\n${line}${tail}`
+  return `<!-- orch-claim v1 ${JSON.stringify(marker)} -->\n${line}${brief}${tail}`
 }
 
 export const sameSide = (a: Pick<Side, "login" | "mac"> | null, b: Pick<Side, "login" | "mac"> | null): boolean => Boolean(a && b && a.login.toLowerCase() === b.login.toLowerCase() && a.mac === b.mac)
@@ -82,25 +87,44 @@ export function judgeClaims(comments: IssueComment[], canWrite: (login: string) 
     const side: Side = { login: c.login, mac: marker.mac, name: marker.name ?? marker.mac }
     if (marker.kind === "claim") {
       if (state.pending) {
-        if (marker.mac === state.pending.to && (!marker.handoff || marker.handoff === state.pending.handoff)) {
+        // 넘기는 중인 이슈를 짧은 맡음이 받지 않는다
+        if (!marker.short && marker.mac === state.pending.to && (!marker.handoff || marker.handoff === state.pending.handoff)) {
           state.holder = side
           state.holderComment = c.id
           state.pending = null
+          delete state.short
         } else state.lost.push({ comment: c.id, side })
       } else if (!state.holder) {
         state.holder = side
         state.holderComment = c.id
+        if (marker.short) state.short = marker.short
       } else if (!sameSide(state.holder, side)) state.lost.push({ comment: c.id, side })
+      else if (state.short && !marker.short) {
+        // 짧은 맡음 뒤에 같은 쪽이 정식으로 맡았다. 짧은 맡음을 지워도 남는 댓글을 맡음으로 본다
+        state.holderComment = c.id
+        delete state.short
+      }
     } else if (marker.kind === "release") {
       if (sameSide(state.holder, side) && !state.pending) {
         state.holder = null
         state.holderComment = null
+        delete state.short
       }
     } else if (sameSide(state.holder, side) && !state.pending) {
       state.pending = { from: side, to: marker.to!, toName: marker.toName ?? marker.to!, handoff: marker.handoff!, comment: c.id }
     }
   }
   return state
+}
+
+// 이 컴퓨터의 짧은 맡음을 맡은 쪽 없음으로 바꾼 판정. 짧은 맡음인지는 여기서만 가린다.
+// 일을 시작하거나, 놓거나, 넘기거나, 이 컴퓨터가 맡았는지 볼 때 이 판정을 쓴다. login 을 모르면 mac 만 견준다
+export function formalClaims(state: ClaimState, self: { login?: string; mac: string }): ClaimState {
+  const { holder } = state
+  const mine = holder?.mac === self.mac && (self.login === undefined || sameSide(holder, { login: self.login, mac: self.mac }))
+  if (!state.short || !mine) return state
+  const { short: _, ...rest } = state
+  return { ...rest, holder: null, holderComment: null }
 }
 
 // 보드 claim 칸과 명령 출력에 쓰는 표시 글
@@ -112,7 +136,8 @@ export function claimText(state: Pick<ClaimState, "holder" | "pending">): string
 
 // ---- 맡음 잠금 ----
 
-// 이슈 하나의 닫기, 놓음, 넘김을 이 컴퓨터에서 차례로 하는 잠금. 저장소의 인계 잠금(lockFile)을 함께 잡으면 그 안에서 잡는다. key 는 issueKey 다
+// 이슈 하나의 맡음, 체크, 닫기, 놓음, 넘김을 이 컴퓨터에서 차례로 하는 잠금. 저장소의 인계 잠금(lockFile)을 함께 잡으면 그 안에서 잡는다. key 는 issueKey 다.
+// 다시 들어갈 수 없는 잠금이다. 쥔 채로 claimIssue 를 부르면 스스로를 기다린다
 export function issueClaimLock(key: string): string {
   const dir = join(machineDir(), "issue-claims")
   mkdirSync(dir, { recursive: true, mode: 0o700 })
@@ -233,10 +258,27 @@ function reclaimSends(ctx: ClaimContext, which: (record: HandoffRecord) => boole
 }
 
 // 맡음. handoff 는 넘김을 받을 때의 인계 번호다. 이미 맡았으면 댓글 없이 성공한다.
-// 단 뒤 다시 읽어 이기지 못했으면 자기 댓글에 양보를 적고 실패한다
-export function claimIssue(ctx: ClaimContext, handoff?: string): ClaimResult {
+// 단 뒤 다시 읽어 이기지 못했으면 자기 댓글에 양보를 적고 실패한다.
+// 이슈의 맡음 잠금을 스스로 잡는다. 새로 고침이 짧은 맡음을 지우는 사이에 정식 맡음으로 바꾸지 않게 한다
+export async function claimIssue(ctx: ClaimContext, handoff?: string): Promise<ClaimResult> {
+  return await withClaimLock(ctx.issue.url, () => claimLocked(ctx, handoff))
+}
+
+// 새로 고침이 남긴 이 컴퓨터의 짧은 맡음을 정식 맡음으로 바꾼다. 새로 고침은 짧은 맡음 표시가 없는 댓글을 지우지 않는다
+function takeShort(ctx: ClaimContext, comment: number, handoff?: string): ClaimResult {
+  const marker: Marker = { kind: "claim", mac: ctx.self.id, name: ctx.self.name, ...(handoff ? { handoff } : {}) }
+  need(github().issues.editComment(ctx.issue.repo, comment, claimBody(marker, ctx.login), read(ctx.cwd), true))
+  const { state } = readClaims(ctx)
+  if (!sameSide(state.holder, me(ctx)) || state.pending || state.short) return { ok: false, state, reason: `짧은 맡음을 정식 맡음으로 바꾸지 못했다(${claimText(state)})` }
+  assignee(ctx, true)
+  reclaimSends(ctx, () => true)
+  return { ok: true, state, posted: true }
+}
+
+function claimLocked(ctx: ClaimContext, handoff?: string): ClaimResult {
   const self = me(ctx)
   const before = readClaims(ctx).state
+  if (before.short && sameSide(before.holder, self) && !before.pending) return takeShort(ctx, before.holderComment!, handoff)
   if (sameSide(before.holder, self) && !before.pending) {
     // 앞 호출이 맡음 댓글을 단 뒤 실패했을 수 있다. 회신까지 끝난 인계만 푼다. 그 전의 인계는 넘김 댓글을 달기 전일 수 있다
     reclaimSends(ctx, (record) => record.state === "done")
@@ -261,7 +303,7 @@ export function claimIssue(ctx: ClaimContext, handoff?: string): ClaimResult {
 }
 
 export function releaseIssue(ctx: ClaimContext): ClaimResult {
-  const state = readClaims(ctx).state
+  const state = formalClaims(readClaims(ctx).state, me(ctx))
   if (state.pending) return { ok: false, state, reason: `${claimText(state)}. 넘기는 중에는 놓지 않는다` }
   if (!sameSide(state.holder, me(ctx))) return { ok: false, state, reason: `이 맥이 맡은 이슈가 아니다(${claimText(state)})` }
   // 담당자를 먼저 뺀다. 놓음 댓글을 먼저 달면 담당자를 빼다 실패한 뒤 다시 불러도 맡은 쪽이 아니라서 거절한다
@@ -272,7 +314,7 @@ export function releaseIssue(ctx: ClaimContext): ClaimResult {
 
 // 넘김. 같은 인계 번호의 넘김이 이미 있으면 다시 달지 않는다
 export function handOverIssue(ctx: ClaimContext, to: { id: string; name: string }, handoff: string): ClaimResult {
-  const state = readClaims(ctx).state
+  const state = formalClaims(readClaims(ctx).state, me(ctx))
   if (state.pending) {
     if (sameSide(state.pending.from, me(ctx)) && state.pending.handoff === handoff && state.pending.to === to.id) return { ok: true, state, posted: false, note: "같은 인계의 넘김 댓글이 이미 있다" }
     return { ok: false, state, reason: claimText(state) }
@@ -298,7 +340,7 @@ export function startCheck(cwd: string, item: Record<string, unknown> | undefine
   if (activeHandoff) return { ok: false, reason: `${id} 는 맥 사이 인계(${activeHandoff})가 끝나지 않아 새 작업을 보류한다. orch board handoff --sync 로 이어 간다` }
   try {
     const ctx = claimContext(cwd, item.issue)
-    const { state } = readClaims(ctx)
+    const state = formalClaims(readClaims(ctx).state, me(ctx))
     if (sameSide(state.holder, me(ctx)) && !state.pending) return { ok: true, state }
     const next = state.pending || state.holder ? "맡은 쪽과 정한 뒤 다시 띄운다" : `orch board claim ${id} 로 맡겠다고 알린 뒤 다시 띄운다`
     return { ok: false, state, reason: `${id} 의 이슈 ${ctx.issue.url} 를 이 맥(${ctx.self.name})이 맡지 않았다(${claimText(state)}). ${next}` }

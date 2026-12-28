@@ -102,6 +102,7 @@ import {
   claimIssue,
   claimText,
   ClaimError,
+  formalClaims,
   handOverIssue,
   issueTitle,
   parseIssueUrl,
@@ -495,15 +496,29 @@ function saveVerifications(env: Env, m: HandoffMessage, messageId: string): bool
 
 export type SendResult = { code: 0 | 1; id: string | null }
 
+// captured 와 같고, 잠금을 기다리는 일이 든 함수를 받는다. 끝날 때까지 say 를 바꿔 두므로 저장소의 인계 잠금 안에서 하나씩만 부른다
+export async function capturedAsync<T>(fn: () => Promise<T>): Promise<{ value: T; lines: string[] }> {
+  const lines: string[] = []
+  const before = say
+  say = (line) => {
+    lines.push(line)
+  }
+  try {
+    return { value: await fn(), lines }
+  } finally {
+    say = before
+  }
+}
+
 // 넘기거나 준비하는 일을 부르고, 그 기능의 대기 항목을 클라우드에서 시작하지 않게 한다. 인계 잠금 안에서 부르며, 인계를 보내는 자리는 모두 이것을 거친다.
 // 항목은 먼저 읽는다. 보내다 실패해도 기록이 남았으면 다시 보내므로 넘긴 것으로 본다.
 // sent 가 참인 결과면 그 기능의 대기 항목을 지운다. 남기면 자리가 났을 때 보낸 맥에서도 시작한다.
 // 준비만 했거나 보내지 못했으면 취소할 수 있어 남긴다. 자동 분배는 다시 보내기까지 스스로 하므로 sent 를 주지 않고 따로 지운다
-export async function handingOver<T>(env: Env, itemId: string, act: () => T, sent: (value: T) => boolean = () => false): Promise<T> {
+export async function handingOver<T>(env: Env, itemId: string, act: () => T | Promise<T>, sent: (value: T) => boolean = () => false): Promise<T> {
   const given = findItem(env, itemId)
   let handed = false
   try {
-    const value = act()
+    const value = await act()
     handed = sent(value)
     return value
   } finally {
@@ -573,7 +588,7 @@ export function sendHandoff(env: Env, itemId: string, on: string, summary: strin
     const working = rows.filter((row) => row.status === "working").map((row) => row.worktree)
     if (working.length > 0) throw new Refused(`${itemId} 에 일하는 worker(${working.join(", ")})가 있다. 작업을 정리한 뒤 넘긴다`)
     const target = handoffCommit(env.repo, typeof item.branch === "string" ? item.branch : "")
-    const { state } = readClaims(ctx)
+    const state = formalClaims(readClaims(ctx).state, { login: ctx.login, mac: ctx.self.id })
     if (state.pending || !sameSide(state.holder, { login: ctx.login, mac: ctx.self.id })) throw new Refused(`이 맥이 맡은 이슈가 아니다(${claimText(state)})`)
     // 준비 표시(preparing)가 있으면 그 번호를 이어 쓴다. 다시 보내기의 30분은 송신을 시작한 지금부터 센다
     const link = readIssues(env.repo).items[itemId]
@@ -637,7 +652,7 @@ function deliver(env: Env, record: HandoffRecord, itemId: string, ctx: ClaimCont
   const ignored = ignoredToSend(env, itemId)
   // 재시도에서 받는 맥이 이미 맡았으면 넘김 댓글 없이 요청만 다시 보낸다
   const now = readClaims(ctx).state
-  const taken = !now.pending && now.holder?.mac === env.peer.id
+  const taken = !now.pending && !now.short && now.holder?.mac === env.peer.id
   const over = taken ? { ok: true as const, state: now } : handOverIssue(ctx, { id: env.peer.id, name: env.peer.environment }, record.id)
   if (!over.ok) throw new Refused(`넘김 댓글을 달지 못했다: ${over.reason}. 인계 기록 ${record.id} 는 남았다`)
   boardSet(env, itemId, { handoff: record.id, claim: claimText(over.state) })
@@ -1083,7 +1098,7 @@ function restoreReceivedPrRows(env: Env, record: HandoffRecord, files: string[],
   if (unplaced.size > 0) say(`HANDOFF-PR-ROWS ${record.item} 재설계로 줄이 바뀌어 PR ${[...unplaced].map((pr) => `#${pr}`).join(", ")} 을 적지 않았다. 맞는 줄에 직접 적는다`)
 }
 
-function receiveRequest(env: Env, m: ReceivedHandoff, messageId: string): Outcome {
+async function receiveRequest(env: Env, m: ReceivedHandoff, messageId: string): Promise<Outcome> {
   let record = readRecord(env.repo, m.id)
   if (record && record.role !== "receive") return skip(messageId, `인계 ${m.id} 는 이 맥이 보낸 인계다`, "done")
   if (m.to !== env.selfId) return skip(messageId, `받는 맥(${m.to})이 이 맥(${env.selfId})이 아니다`, "held")
@@ -1216,15 +1231,15 @@ function ensureItem(env: Env, record: HandoffRecord): void {
   boardSet(env, record.item, { title, issue: record.issue, ...branchFields, handoff: record.id }, { status: "wait", detail: [`인계 받음(${record.peer.environment}): ${record.summary}`] })
 }
 
-function continueReceive(env: Env, record: HandoffRecord): Outcome {
+async function continueReceive(env: Env, record: HandoffRecord): Promise<Outcome> {
   if (!findItem(env, record.item)) {
     ensureItem(env, record)
     seedDefaultSteps(env.repo, env.board, record.item)
   }
   if (record.state === "registered") {
-    let claimed: ReturnType<typeof claimIssue>
+    let claimed: Awaited<ReturnType<typeof claimIssue>>
     try {
-      claimed = claimIssue(claimContext(env.repo, record.issue), record.id)
+      claimed = await claimIssue(claimContext(env.repo, record.issue), record.id)
     } catch (e) {
       say(`HANDOFF-WAIT ${record.item} 맡음을 확인하지 못해 작업 대기로 둔다: ${(e as Error).message}`)
       return "retry"
@@ -1276,7 +1291,7 @@ function finishSend(env: Env, m: HandoffMessage, messageId: string): Outcome {
   if (m.issue !== record.issue || m.from !== record.peer.id) return skip(messageId, "회신의 이슈나 보낸 맥이 인계 기록과 다르다", "done")
   const ctx: ClaimContext = claimContext(env.repo, record.issue)
   const { state } = readClaims(ctx)
-  if (state.pending || state.holder?.mac !== record.peer.id) {
+  if (state.pending || state.short || state.holder?.mac !== record.peer.id) {
     say(`HANDOFF-WAIT ${record.item} 회신은 왔지만 이슈의 맡은 쪽이 아직 받는 맥이 아니다(${claimText(state)})`)
     return "retry"
   }
@@ -1343,7 +1358,7 @@ const RETURN_FAILED: InboundKind<ReturnFailedMessage> = { parse: parseReturnFail
 const RELAY: InboundKind<RelayMessage> = { parse: parseRelay, malformed: "질문 전달 메시지의 꼴이 틀렸다", byDevice: false, stranger: unregistered }
 
 // 받은 메시지를 확인하고, 통과한 것만 handle 에 넘긴다. 꼴과 로컬 메시지는 다시 봐도 같아 끝내고, 모르는 상대는 등록을 고치면 받을 수 있어 보류한다
-function receive<M>(env: Env, row: InboxMessage, kind: InboundKind<M>, handle: (got: Inbound<M>) => Outcome): Outcome {
+function receive<M>(env: Env, row: InboxMessage, kind: InboundKind<M>, handle: (got: Inbound<M>) => Outcome | Promise<Outcome>): Outcome | Promise<Outcome> {
   const message = kind.parse(row.subject ?? "", row.body ?? "")
   if (!message) return skip(row.id, kind.malformed, "done")
   const from = senderOf(row)
@@ -1355,9 +1370,9 @@ function receive<M>(env: Env, row: InboxMessage, kind: InboundKind<M>, handle: (
 }
 
 // 처리하다 난 오류는 알리고 다음 --sync 에서 다시 본다
-function waitOnError(label: string, run: () => Outcome): Outcome {
+async function waitOnError(label: string, run: () => Outcome | Promise<Outcome>): Promise<Outcome> {
   try {
-    return run()
+    return await run()
   } catch (e) {
     say(`HANDOFF-WAIT ${label} ${(e as Error).message}`)
     return "retry"
@@ -1413,7 +1428,7 @@ function returnFailed(env: Env, { message: m, peer, messageId }: Inbound<ReturnF
 }
 
 // 인계 요청과 회신
-function receiveHandoff(env: Env, { message: m, peer, messageId, sequence, terminal }: Inbound<ReceivedHandoff>, newest: Latest): Outcome {
+function receiveHandoff(env: Env, { message: m, peer, messageId, sequence, terminal }: Inbound<ReceivedHandoff>, newest: Latest): Outcome | Promise<Outcome> {
   // 환경으로 알아보는 상대가 새 터미널에서 보냈으면 그 주소로 맞춘다. 걸린 기능 없이 다시 뜬 상대는 주소 변경을 보내지 않으므로 여기서 따라간다. 그 상대가 보낸 가장 나중 메시지일 때만 맞춘다
   if (env.devices.has(peer.id) && sequence >= (newest.get(peer.id)?.sequence ?? 0) && /^term_[\w-]+$/.test(terminal) && m.from === peer.id && m.to === env.selfId && !adoptAddress(env, peer, terminal))
     throw new Error(`저장소 경계 설정의 ${peer.id} 주소를 바꾸지 못했다. 다음 --sync 에서 다시 본다`)
@@ -1421,7 +1436,7 @@ function receiveHandoff(env: Env, { message: m, peer, messageId, sequence, termi
 }
 
 // 받은편지함의 인계 요청과 회신을 처리한다. 부르는 쪽은 저장소 인계 잠금(lockFile) 안에서 부른다
-export function syncHandoffs(env: Env, runId: string, opts: { relayOnly?: boolean } = {}): number {
+export async function syncHandoffs(env: Env, runId: string, opts: { relayOnly?: boolean } = {}): Promise<number> {
   const inbox = orcaJson<{ messages?: InboxMessage[] }>(["orchestration", "inbox", "--terminal", `run:${runId}`, "--limit", "500"])
   if (!inbox.ok) throw new ClaimError(`받은편지함을 읽지 못했다: ${inbox.error}`)
   const listed = inbox.data?.messages
@@ -1442,12 +1457,12 @@ export function syncHandoffs(env: Env, runId: string, opts: { relayOnly?: boolea
     const subject = row.subject ?? ""
     if (seen.has(row.id)) continue
     let outcome: Outcome
-    if (isRelaySubject(subject)) outcome = receive(env, row, RELAY, (got) => relayMessage(env, got, runId, Boolean(opts.relayOnly)))
+    if (isRelaySubject(subject)) outcome = await receive(env, row, RELAY, (got) => relayMessage(env, got, runId, Boolean(opts.relayOnly)))
     else if (opts.relayOnly) continue
-    else if (subject.startsWith(ADDRESS_SUBJECT)) outcome = waitOnError(row.id, () => receive(env, row, ADDRESS, (got) => applyAddress(env, got, newest)))
-    else if (subject.startsWith(RETURN_FAILED_SUBJECT)) outcome = waitOnError(row.id, () => receive(env, row, RETURN_FAILED, (got) => returnFailed(env, got)))
+    else if (subject.startsWith(ADDRESS_SUBJECT)) outcome = await waitOnError(row.id, () => receive(env, row, ADDRESS, (got) => applyAddress(env, got, newest)))
+    else if (subject.startsWith(RETURN_FAILED_SUBJECT)) outcome = await waitOnError(row.id, () => receive(env, row, RETURN_FAILED, (got) => returnFailed(env, got)))
     else if (subject.startsWith("[orch 인계"))
-      outcome = receive(env, row, HANDOFF, (got) => {
+      outcome = await receive(env, row, HANDOFF, (got) => {
         touched.add(got.message.id)
         return waitOnError(got.message.id, () => receiveHandoff(env, got, newest))
       })
@@ -1468,7 +1483,7 @@ export function syncHandoffs(env: Env, runId: string, opts: { relayOnly?: boolea
     if (record.role !== "receive" || finished(record) || touched.has(record.id)) continue
     try {
       // 회신은 지금 등록한 그 상대의 주소로 보낸다. 등록에서 빠진 상대면 기록의 주소를 쓴다
-      continueReceive({ ...env, peer: env.peers.find((p) => p.id === record.peer.id) ?? record.peer }, record)
+      await continueReceive({ ...env, peer: env.peers.find((p) => p.id === record.peer.id) ?? record.peer }, record)
     } catch (e) {
       say(`HANDOFF-WAIT ${record.item} ${(e as Error).message}`)
     }
