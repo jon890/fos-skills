@@ -12,7 +12,6 @@ import { basename, dirname, join } from "node:path"
 import { describe, test } from "node:test"
 import type { TestContext } from "node:test"
 import { codexWeekly } from "../../tests/fixtures/codex-cap.ts"
-import { recordLaunch } from "../lib/launch/launched.ts"
 import { main as orch } from "../../bin/orch.ts"
 import { main, reportError } from "./finish-pr.ts"
 import { refreshStore } from "../lib/board/refresh-state.ts"
@@ -3712,7 +3711,10 @@ describe("finish-pr 머지 알림", { concurrency: 4 }, () => {
     const c = setup(t)
     prompted(c, ["› Ask Codex to do anything"])
     Object.assign(c.state.orca as Json, { projections: { ctx_w: { stage: { activity: "done" } } } })
-    recordLaunch(c.repo, { dispatch: "ctx_w", task: "t", terminal: "term_w", worktree: c.wt, branch: "feat/x", run: "run_1", spec: join(c.specs, "spec-x.md"), agent: "codex" })
+    const launches = join(c.repo, ".orch/state/launched-workers")
+    mkdirSync(launches, { recursive: true })
+    const launch = { dispatch: "ctx_w", task: "t", terminal: "term_w", worktree: c.wt, branch: "feat/x", run: "run_1", spec: join(c.specs, "spec-x.md"), agent: "codex" }
+    writeFileSync(join(launches, "ctx_w.json"), JSON.stringify(launch))
     const machine = { ORCH_MACHINE_DIR: c.env.ORCH_MACHINE_DIR!, ORCH_MACHINE_CONFIG: join(c.tmp, "machine.json") }
     codexWeekly(machine)
     const started = Date.now()
