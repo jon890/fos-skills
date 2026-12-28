@@ -1,11 +1,11 @@
-// CI 갈래를 파일별 시간으로 나누는 규칙(shard-times.ts)과 요약에서 표의 시간을 고르는 일을 본다. gh 를 부르는 갱신 경로는 보지 않는다.
+// CI 갈래를 파일별 시간으로 나누는 규칙(shard-times.ts)과 요약에서 표의 시간을 고르는 일, 낡은 표의 알림을 본다. gh 를 부르는 갱신 경로는 보지 않는다.
 
 import assert from "node:assert/strict"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
-import { formatShardTimes, loadShardTimes, medianTimes, runTimes, SHARD_TIMES, splitByTime } from "./shard-times.ts"
+import { formatShardTimes, loadShardTimes, medianTimes, runTimes, SHARD_TIMES, splitByTime, staleNotice, STALE_PERCENT } from "./shard-times.ts"
 
 const end = (part: string) => `결과: 통과 1, 실패 0, 전체 1, 걸린 시간 30.0s, shard ${part}`
 
@@ -25,6 +25,24 @@ test("끊긴 실행은 온전한 기록으로 치지 않는다. 끝 줄이 없�
   assert.equal(runTimes([first, "통과 b.spec.ts 1.0s"]), null)
   assert.equal(runTimes([first]), null)
   assert.equal(runTimes([]), null)
+})
+
+test("표에 없는 테스트가 정한 비율을 넘으면 다시 쓰는 명령을 한 줄로 알리고, 갓 쓴 표와 표가 없는 저장소에는 알리지 않는다", () => {
+  const root = mkdtempSync(join(tmpdir(), "shard-times-"))
+  try {
+    const files = Array.from({ length: 100 }, (_, i) => `t/${i}.spec.ts`)
+    const write = (count: number) => writeFileSync(join(root, SHARD_TIMES), formatShardTimes(["1"], Object.fromEntries(files.slice(0, count).map((file) => [file, 1]))))
+    assert.equal(staleNotice(root, files), null)
+    mkdirSync(join(root, "scripts/test-runner"), { recursive: true })
+    write(files.length)
+    assert.equal(staleNotice(root, files), null)
+    write(files.length - STALE_PERCENT)
+    assert.equal(staleNotice(root, files), null)
+    write(files.length - STALE_PERCENT - 1)
+    assert.equal(staleNotice(root, files), "테스트 시간 표가 낡았다: 테스트 파일 100개 가운데 11개가 표에 없다. 다시 쓰기: node scripts/test-runner/shard-times.ts")
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })
 
 test("실행마다의 시간에서 파일별 중앙값을 내고, 한 번만 나온 파일은 그 값을 쓴다", () => {

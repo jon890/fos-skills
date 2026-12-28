@@ -7,11 +7,12 @@
 //   main 에서 성공한 최근 N 회(기본 3) CI 실행의 test-times-* artifact(summary.txt)를 gh 로 받아 파일마다 중앙값을 쓴다.
 //   summary.txt 의 해석과 끝까지 돈 실행인지의 판단은 상주 루프와 같은 modules/test-summary.ts 를 쓴다. 끊긴 실행은 건너뛴다.
 //   테스트를 옮겨 파일 시간이 크게 바뀌면 같은 PR 이나 뒤 PR 에서 돌려 커밋한다. 낡아도 몫이 덜 고르게 될 뿐 빠지는 파일은 없다.
+//   표에 없는 테스트 파일이 STALE_PERCENT 를 넘으면 run-tests.ts 가 이 명령을 한 줄로 알린다(staleNotice). 실패로 치지 않는다.
 //
 // 종료 코드: 0 썼다, 1 gh 조회나 다운로드가 실패했거나 기록을 하나도 읽지 못했다, 2 사용법 오류
 
 import { spawnSync } from "node:child_process"
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { isMain } from "../../modules/kit/is-main.ts"
@@ -22,6 +23,9 @@ export const SHARD_TIMES = "scripts/test-runner/shard-times.json"
 // 테스트를 옮기면 그 파일 시간이 한 번에 크게 준다. 5회 중앙값은 옮긴 뒤 3회가 쌓일 때까지 옛 값을 내 갈래 파일 시간 합이 928초와 1368초로 벌어졌다(#1175 첫 CI).
 // 3회면 실행 한 번이 튀어도 버티면서 옮긴 뒤 2회면 새 값을 낸다
 const DEFAULT_RUNS = 3
+// 표에 없는 테스트 파일의 비율(%)이 이 값을 넘으면 낡은 표다. 2026-12-14 에 다시 쓴 직후는 562개 가운데 1개(0.2%)였고,
+// 8일 뒤 11.1%, 2026-12-28 에는 962개 가운데 410개(42.6%)였다. 다시 쓴 직후와 며칠 동안 더한 테스트에는 알리지 않는 값이다
+export const STALE_PERCENT = 10
 
 export type Times = Record<string, number>
 
@@ -62,6 +66,16 @@ export function splitByTime(files: string[], times: Times, count: number): strin
     loads[at] += weight(file)
   }
   return parts
+}
+
+// 표가 낡았으면 알릴 한 줄, 아니면 null 이다. files 는 지금 저장소의 테스트 파일 전체다.
+// 표 파일이 없는 저장소(실행기만 복사한 임시 저장소)에는 알리지 않는다
+export function staleNotice(cwd: string, files: string[]): string | null {
+  if (!files.length || !existsSync(join(cwd, SHARD_TIMES))) return null
+  const times = loadShardTimes(cwd)
+  const missing = files.filter((file) => times[file] === undefined).length
+  if (missing * 100 <= files.length * STALE_PERCENT) return null
+  return `테스트 시간 표가 낡았다: 테스트 파일 ${files.length}개 가운데 ${missing}개가 표에 없다. 다시 쓰기: node scripts/test-runner/shard-times.ts`
 }
 
 // 시간 파일을 읽는다. 없거나 꼴이 틀리면 빈 기록이다(개수로 나눈다)
