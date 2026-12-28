@@ -12,6 +12,8 @@ import { registerRun } from "./loop.ts"
 import { withRun } from "../proc.ts"
 import type { RunOptions, RunResult, Runner } from "../proc.ts"
 import { linkedWorktree, repoGit } from "../../../tests/helpers/repo-git.ts"
+import { startFolderMove } from "../../../tests/helpers/moved-folder.ts"
+import { limitStateWait, stateWaitMs, StateUnavailable } from "../folder-place.ts"
 
 let tmp: string
 let main: string
@@ -146,6 +148,21 @@ describe("채우기", () => {
     const r = filled(["loop", "start"], worktree)
     assert.deepEqual(r.args, ["--start", "--repo", main, "--run", "run_conf", "--specs-dir", join(main, "docs", "specs")])
     assert.match(r.note!, /run=run_conf\(설정\) specs-dir=.*\(설정\)/)
+  })
+
+  test("폴더를 옮기는 중에도 orch paths folder 는 설정을 기다리지 않고 저장소만 채우고, 다른 명령은 지금처럼 기다린다", () => {
+    config(main, {})
+    startFolderMove(main)
+    const before = stateWaitMs()
+    limitStateWait(40)
+    try {
+      assert.deepEqual(filled(["paths", "folder"], worktree).args, ["--repo", main, "folder"])
+      assert.deepEqual(filled(["paths", "--repo", worktree, "folder"], outside).args, ["--repo", worktree, "folder"])
+      assert.throws(() => fill(["paths", "specs"], worktree), StateUnavailable)
+      assert.throws(() => fill(["loop", "status"], worktree), StateUnavailable)
+    } finally {
+      limitStateWait(before)
+    }
   })
 
   test("둘 다 없으면 run 을 채우지 않는다", () => {

@@ -53,6 +53,9 @@ function finishOf(repo: string): { run?: unknown; specs_dir?: unknown } {
   }
 }
 
+// `orch paths folder` 는 폴더를 옮기는 중인지 답한다. 채울 값도 저장소뿐이라 설정을 읽지 않는다. 읽으면 옮기는 동안 기다리다 답하지 못하고 끝난다
+const asksFolder = (command: Command, args: string[]): boolean => command.group === "paths" && beforeDashes(args).includes("folder")
+
 function valuesOf(args: string[], name: string): string[] {
   const head = beforeDashes(args)
   const out: string[] = []
@@ -95,7 +98,7 @@ export function fillContext(command: Command, given: string[], cwd: string, opts
     source.repo = "cwd"
   }
   if (repo === null && repos.length === 0 && cwdInGit()) repo = mainCheckout(cwd)
-  const finish = repo ? finishOf(repo) : {}
+  const finish = repo && !asksFolder(command, args) ? finishOf(repo) : {}
 
   let runId: string | null = valuesOf(args, "run")[0] ?? null
   const needRun = (wanted.includes("run") && !explicit(command, args, "run")) || (wanted.includes("loop-repo") && runId === null)
