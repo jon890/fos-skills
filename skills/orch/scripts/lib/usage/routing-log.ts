@@ -5,7 +5,7 @@
 //
 // 클라우드 작업(cloud-sessions.json)이 연 PR 도 같은 줄을 남긴다. 실행을 고르는 규칙과 dispatch 의 꼴은 routing-cloud.ts 에 있다.
 // 맥이 이어받은 PR 은 클라우드와 맥의 실행이 한 줄에 함께 든다. 세션 토큰을 읽을 수 없는 실행이 섞인 PR 은 합을 내지 않는다(일부만 더한 값을 적지 않는다).
-// 훑기는 끝난 지 오래된 클라우드 작업도 저장소마다 한 번에 BACKFILL_LIMIT 개씩 채우고, GitHub 조회 한도가 적게 남으면 미룬다.
+// 훑기는 끝난 지 오래된 클라우드 작업도 저장소마다 한 번에 BACKFILL_LIMIT 개씩 채우고, GitHub 조회 한도가 적게 남으면 미룬다. 이 컴퓨터의 여러 저장소는 차례로 채운다(backfill-turn.ts).
 // 메인이 함께 맡은 저장소(pipeline.main_repos)는 자기 정리가 돌지 않으므로, 클라우드 작업이 있으면 이 저장소의 훑기가 함께 훑는다.
 //
 // 첫 리뷰: routing.review_sources 의 출처마다 그 계정의 첫 리뷰를 읽는다. 옛 키(review_author, review_pattern, size_pattern)는 표 출처 하나다.
@@ -69,6 +69,7 @@ import { recipientOf, senderOf, threadOf } from "../../core/message-fields.ts"
 import { coveredRepos } from "../coordinator/main-coordinator.ts"
 import type { CloudRecord } from "../cloud/cloud-sessions.schema.ts"
 import { cloudRecords, updateCloudRecord } from "../cloud/records.ts"
+import { takeBackfillTurn } from "./backfill-turn.ts"
 import { cloudDispatch, cloudDispatchId, cloudInputSize, cloudRunsOf } from "./routing-cloud.ts"
 
 type Json = Record<string, any>
@@ -912,8 +913,8 @@ async function sweepLaunches(repo: string, records: RoutingRecord[], now: number
   return true
 }
 
-// 훑기 한 번이 저장소마다 적어 보는 클라우드 PR 수
-export const BACKFILL_LIMIT = 20
+// 훑기 한 번이 저장소마다 적어 보는 클라우드 PR 수. PR 하나가 REST 를 5~6번 부른다. 근거는 docs/features/routing/model-measurement/design.md 의 「지난 PR 채우기」에 있다
+export const BACKFILL_LIMIT = 5
 // 적어 봤지만 줄이 남지 않은 작업(남의 PR, 수집 실패)을 다시 보는 간격
 const BACKFILL_RETRY_MS = 86_400_000
 
@@ -948,6 +949,8 @@ async function sweepClouds(repo: string, now: number, listed: Sweep): Promise<vo
     for (const pr of prs) {
       if (seen.has(pr.number) || recorded(records, pr) || (pr.state === "MERGED" && finishHolds(repo, pr, now))) continue
       if (seen.size >= BACKFILL_LIMIT) return
+      // 차례는 실제로 적을 PR 이 있을 때만 잡는다
+      if (seen.size === 0 && !takeBackfillTurn(repo, now)) return
       seen.add(pr.number)
       const error = await tryRecord(repo, pr.number, pr.state === "MERGED" ? "merged" : "closed", listed)
       if (error && rateLimited(error)) return limitLine("남은 클라우드 작업은 다음 훑기에서 읽는다")

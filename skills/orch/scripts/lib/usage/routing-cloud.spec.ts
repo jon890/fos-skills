@@ -9,8 +9,10 @@ import { fixture, launch, PR } from "../../../tests/fixtures/routing-fakes.ts"
 import { collectCandidateObservations, mergeMinutes } from "../../core/routing-candidates.ts"
 import { recordCost, type Prices } from "../../core/task-cost.ts"
 import { cloudRecords, editCloudRecords, type CloudRecord } from "../cloud/records.ts"
+import { HEADER_PROBES } from "../github/gh-rate-limit.ts"
 import { withGitHub } from "../github/port.ts"
 import { currentRunner, withRun } from "../proc.ts"
+import { BACKFILL_GAP_MS } from "./backfill-turn.ts"
 import { cloudDispatch, cloudWork } from "./routing-cloud.ts"
 import type { RoutingRecord } from "./routing-log.schema.ts"
 import { BACKFILL_LIMIT, recordRouting, routingRecords, sweepRouting } from "./routing-log.ts"
@@ -24,14 +26,19 @@ const WORK = { task_row: "small-fix", input_size: SMALL, model: "claude-opus-5-6
 let f: ReturnType<typeof fixture>
 // 조회 한도 확인은 원격 주소를 git 에 묻는다. 그 확인을 보는 테스트만 켠다
 let ghCache: string | undefined
+let machine: string | undefined
 beforeEach(() => {
+  machine = process.env.ORCH_MACHINE_DIR
   ghCache = process.env.ORCH_GH_CACHE
   process.env.ORCH_GH_CACHE = "0"
   f = fixture()
   f.config()
+  process.env.ORCH_MACHINE_DIR = join(f.dir, "machine")
 })
 afterEach(() => {
   f.close()
+  if (machine === undefined) delete process.env.ORCH_MACHINE_DIR
+  else process.env.ORCH_MACHINE_DIR = machine
   if (ghCache === undefined) delete process.env.ORCH_GH_CACHE
   else process.env.ORCH_GH_CACHE = ghCache
 })
@@ -296,9 +303,11 @@ test("끝난 클라우드 PR 은 한 번에 정한 수만 채우고, 다음 훑�
   const later = Date.parse("2027-01-10T00:00:00Z")
   await sweepRouting(f.dir, later)
   assert.equal(f.rows().length, BACKFILL_LIMIT)
-  await sweepRouting(f.dir, later)
+  await sweepRouting(f.dir, later + BACKFILL_GAP_MS - 1)
+  assert.equal(f.rows().length, BACKFILL_LIMIT, "방금 채웠으면 쉰다")
+  await sweepRouting(f.dir, later + BACKFILL_GAP_MS)
   assert.equal(f.rows().length, BACKFILL_LIMIT + 3)
-  await sweepRouting(f.dir, later)
+  await sweepRouting(f.dir, later + 2 * BACKFILL_GAP_MS)
   assert.equal(new Set(routingRecords(f.dir).map((row) => row.pr)).size, f.rows().length)
 })
 
@@ -309,12 +318,12 @@ test("적을 수 없는 작업이 상한만큼 앞에 있어도 다음 훑기가
   const later = Date.parse("2027-01-10T00:00:00Z")
   await sweepRouting(f.dir, later)
   assert.equal(f.rows().length, 0)
-  await sweepRouting(f.dir, later + 60_000)
+  await sweepRouting(f.dir, later + BACKFILL_GAP_MS)
   assert.deepEqual(
     f.rows().map((row) => row.pr),
     [101 + BACKFILL_LIMIT],
   )
-  await sweepRouting(f.dir, later + 120_000)
+  await sweepRouting(f.dir, later + 2 * BACKFILL_GAP_MS)
   assert.equal(cloudRecords(f.dir).find((row) => row.id === "job101")?.routingTriedAt, later)
 })
 
@@ -323,15 +332,52 @@ test("채우다 조회 한도에 걸리면 거기서 멈추고 다음 훑기가 
   f.github.failNext("pulls.viewJson", { kind: "rateLimit" })
   await sweepRouting(f.dir, SWEPT)
   assert.equal(f.rows().length, 0)
-  await sweepRouting(f.dir, SWEPT + 60_000)
+  await sweepRouting(f.dir, SWEPT + BACKFILL_GAP_MS)
   assert.equal(f.rows().length, 3)
 })
 
-test("GitHub 조회 한도가 적게 남았으면 채우기를 미룬다", async (t) => {
-  const machine = process.env.ORCH_MACHINE_DIR
-  t.after(() => (machine === undefined ? delete process.env.ORCH_MACHINE_DIR : (process.env.ORCH_MACHINE_DIR = machine)))
+test("한 번 채울 때 PR 하나가 쓰는 REST 조회는 댓글과 리뷰, 파일, 커밋, 실행 목록 하나씩 다섯이다", async () => {
+  finished(1)
+  f.github.calls.length = 0
+  await sweepRouting(f.dir, SWEPT)
+  const paths = f.github.calls
+    .filter(({ method }) => method === "repos.rest")
+    .map(({ args }) =>
+      String(args[1])
+        .replace(/^repos\/[^/]+\/[^/]+\//, "")
+        .replace(/\?.*$/, ""),
+    )
+  assert.deepEqual(paths.toSorted(), ["actions/runs", "issues/101/comments", "pulls/101/commits", "pulls/101/files", "pulls/101/reviews"])
+})
+
+test("막히는 REST 카운터(user 조회의 머리말)만 적게 남고 rate_limit 은 넉넉하다고 답해도 채우기를 미룬다", async () => {
   process.env.ORCH_GH_CACHE = "1"
-  process.env.ORCH_MACHINE_DIR = join(f.dir, "machine")
+  finished(1)
+  const reset = SWEPT / 1000 + 3600
+  const plenty = { remaining: 4900, limit: 5000, reset }
+  f.github.state.rateLimits = { graphql: plenty, core: plenty }
+  const headers = f.github.checks.rateLimitHeaders
+  const asked: string[] = []
+  f.github.checks = {
+    ...f.github.checks,
+    rateLimitHeaders: (host, name, read) => {
+      asked.push(name)
+      return name === "core" ? { ok: true, value: { remaining: 2400, limit: 5000, reset } } : headers(host, name, read)
+    },
+  }
+  const fallback = currentRunner()
+  const origin = { code: 0, stdout: "https://github.com/test/repo.git\n", stderr: "", timedOut: false }
+  await withRun(
+    (argv, opts) => (argv.join(" ") === "git remote get-url origin" ? origin : fallback(argv, opts)),
+    () => sweepRouting(f.dir, SWEPT),
+  )
+  assert.ok(asked.includes("core"))
+  assert.deepEqual(HEADER_PROBES.core, ["-i", "user"])
+  assert.deepEqual(f.rows(), [])
+})
+
+test("GitHub 조회 한도가 적게 남았으면 채우기를 미룬다", async () => {
+  process.env.ORCH_GH_CACHE = "1"
   finished(1)
   const reset = SWEPT / 1000 + 3600
   const low = { remaining: 10, limit: 5000, reset }
