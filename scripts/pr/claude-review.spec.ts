@@ -200,6 +200,16 @@ test("이미 리뷰한 커밋에서 Draft 와 Ready 를 오가면 모델을 다�
   assert.equal(post({ reviews: [marked(HEAD, "0-0", [9])], threads: [node(9, false)], env }).code, 0, "고쳐졌다고 확인한 지적은 스레드가 열려 있어도 막지 않는다")
 })
 
+test("모델을 부르지 않은 실행을 게시할 때 확인하지 않은 닫힌 막는 지적이 있으면, 성공으로 바꾸지 않고 실행 전체를 다시 돌리라고 알린다", (t) => {
+  const { post } = stage(t)
+  const env = { REVIEW_NEEDED: "false", REVIEW_SKIPPED: "새로 볼 변경이 없다" }
+  const { code, outputs } = post({ reviews: [marked(HEAD)], threads: [node(9, true)], env })
+  assert.equal(code, 1)
+  assert.match(outputs.reason, /닫혔지만 확인하지 않은 지적이 1건.*실행 전체를 다시 돌린다/)
+  assert.equal(post({ reviews: [marked(HEAD, "0-0", [9])], threads: [node(9, true)], env }).code, 0, "확인이 끝난 지적은 막지 않는다")
+  assert.equal(post({ reviews: [marked(HEAD)], threads: [node(9, true, "🟡 **P3** 제목")], env }).code, 0, "닫힌 P3 은 막지 않는다")
+})
+
 test("같은 커밋이라도 해결로 닫은 막는 지적은 근거가 맞는지 한 번 확인한다", (t) => {
   const { call } = stage(t)
   const scene = { reviews: [marked(HEAD)], diff: "", threads: [node(9, true)] }
@@ -435,6 +445,15 @@ test("주간 한도가 풀린 뒤에도 실패한 job 만 다시 돌리도록 �
   const uploads = [prepare, run].flatMap((job) => stepsOf(job, "actions/upload-artifact"))
   assert.equal(uploads.length, 2)
   for (const step of uploads) assert.ok(Number(step.with?.["retention-days"]) > 7)
+})
+
+test("수동으로 부른 실행은 머지 큐가 보는 앞 실행의 실패를 대신하도록, 모델 job 과 게시 job 의 체크를 PR HEAD 에 같은 결과로 남긴다", () => {
+  const step = publish.steps.at(-1)!
+  assert.match(step.if ?? "", /always\(\) && github\.event_name == 'workflow_dispatch'/)
+  const names = /for name in ([\w -]+);/.exec(step.run ?? "")?.[1].split(" ")
+  assert.deepEqual(names, [run.name, publish.name])
+  assert.match(step.run ?? "", /-f name="\$name" -f head_sha="\$HEAD"/)
+  assert.match(step.run ?? "", /-f conclusion="\$CONCLUSION"/)
 })
 
 test("모델 단계가 실패해도 이유를 기록하고 넘기며, 한 부분의 실패가 다른 부분을 멈추지 않는다", () => {

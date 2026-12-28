@@ -327,6 +327,9 @@ function publish(directory: string, outside: Outside): void {
   if (env.REVIEW_NEEDED === "false") {
     const left = stillBlocking(threads, last?.settled ?? [])
     if (left.length > 0) throw new Error(blockedText(left.length))
+    // 준비한 뒤에 닫힌 지적이다. openThreads 가 확인이 끝난 것과 닫힌 P3 을 이미 뺐다
+    const unchecked = threads.filter(({ resolved }) => resolved).length
+    if (unchecked > 0) throw new Error(`닫혔지만 확인하지 않은 지적이 ${unchecked}건 있다. 실패한 job 만 다시 돌리지 말고 실행 전체를 다시 돌린다`)
     summary(env, `${env.REVIEW_SKIPPED}. 머지를 막는 앞 지적도 없다.`)
     return
   }

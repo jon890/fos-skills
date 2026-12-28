@@ -28,8 +28,12 @@ export type Reviewed = { reviewed: string; ancestor: string }
 /** git 을 부르는 함수. 테스트는 프로세스를 띄우지 않으려고 가짜를 넘긴다. allowed 는 실패로 보지 않는 종료 코드다. */
 export type Git = (cwd: string, args: string[], allowed?: number[]) => string
 
+// 모든 git 명령에 붙이는 옵션. 속성을 빈 tree 에서 읽어 PR 의 .gitattributes 를 쓰지 않는다.
+// PR 이 -diff, binary, diff=<드라이버> 를 적어 바뀐 내용을 리뷰에서 빼지 못하게 한다. 진짜 이진 파일은 git 이 내용으로 알아본다.
+export const GIT_OPTIONS = ["-c", "core.quotePath=false", "--attr-source=4b825dc642cb6eb9a060e54bf8d69288fbee4904"]
+
 export function git(cwd: string, args: string[], allowed = [0]): string {
-  const run = spawnSync("git", ["-c", "core.quotePath=false", ...args], {
+  const run = spawnSync("git", [...GIT_OPTIONS, ...args], {
     cwd,
     encoding: "utf8",
     maxBuffer: 512 * 1024 * 1024,

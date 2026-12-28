@@ -1,7 +1,7 @@
 // 리뷰할 범위를 고르는 규칙과 diff 를 읽는 규칙을 본다. git 은 부르지 않고 인자와 출력을 가짜로 준다.
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { nearestSpot, parseDiff, renderDiff, reviewRange, splitFiles, type Git } from "./review-range.ts"
+import { GIT_OPTIONS, nearestSpot, parseDiff, renderDiff, reviewRange, splitFiles, type Git } from "./review-range.ts"
 
 const TREE = "e".repeat(40)
 const LAST = { reviewed: "last", ancestor: "before" }
@@ -41,6 +41,11 @@ test("PR 의 base 를 바꿔 지난 리뷰의 공통 조상이 빠졌으면, 새
 
 test("합친 tree 를 읽지 못하면 엉뚱한 범위를 리뷰하지 않고 실패한다", () => {
   assert.throws(() => reviewRange(".", "base", "head", LAST, fakeGit(["last^{commit}"], "").run), /tree 를 만들지 못했다/)
+})
+
+test("git 은 PR 의 .gitattributes 대신 빈 tree 의 속성을 읽어, PR 이 바뀐 내용을 이진 파일로 감추지 못한다", () => {
+  // 빈 tree 의 SHA 는 git 이 정한 값이다
+  assert.ok(GIT_OPTIONS.includes("--attr-source=4b825dc642cb6eb9a060e54bf8d69288fbee4904"))
 })
 
 test("diff 의 줄마다 새 파일의 줄 번호를 붙이고 생성 파일은 이름만 알린다", () => {

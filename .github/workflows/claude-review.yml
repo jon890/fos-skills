@@ -242,6 +242,7 @@ jobs:
           REVIEW_KEY: ${{ needs.prepare.outputs.key }}
           REVIEW_PARTS: ${{ needs.prepare.outputs.parts }}
         run: node scripts/pr/claude-review.ts publish .claude-review/result
+      # 앞 실행의 claude-review-run 이 실패나 취소로 남아 머지를 막지 않게 그 이름의 체크도 같은 결과로 남긴다.
       # 시작 시각을 적어야 머지 큐가 앞 실행보다 나중 것으로 고른다. 링크는 이 job 의 로그라 한도로 실패했는지도 읽을 수 있다.
       - name: 손으로 부른 결과를 PR HEAD 의 체크로 남기기
         if: always() && github.event_name == 'workflow_dispatch' && needs.prepare.outputs.head != ''
@@ -251,9 +252,12 @@ jobs:
           CONCLUSION: ${{ job.status }}
           REASON: ${{ steps.publish.outputs.reason || '실행 로그를 본다' }}
           JOB_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/job/${{ job.check_run_id }}
-        run: >-
-          gh api "repos/$GITHUB_REPOSITORY/check-runs" --method POST --silent
-          -f name=claude-review -f head_sha="$HEAD" -f status=completed
-          -f started_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          -f conclusion="$CONCLUSION" -f details_url="$JOB_URL"
-          -f "output[title]=Claude 리뷰" -f "output[summary]=$REASON"
+        run: |
+          started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          for name in claude-review-run claude-review; do
+            gh api "repos/$GITHUB_REPOSITORY/check-runs" --method POST --silent \
+              -f name="$name" -f head_sha="$HEAD" -f status=completed \
+              -f started_at="$started" \
+              -f conclusion="$CONCLUSION" -f details_url="$JOB_URL" \
+              -f "output[title]=Claude 리뷰" -f "output[summary]=$REASON"
+          done
