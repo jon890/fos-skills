@@ -117,8 +117,9 @@ export function refreshBudget(repo: string, id: string, deadline: number, begin:
       }
       book.queue = book.queue.filter((e) => e.id !== id)
     }
-    // 자동 회차의 조회만 쉰다. 사람이 부른 새로 고침과 쓰기는 보낸다. 알려 준 시각 뒤의 한 번을 쓰므로 보낼 차례가 온 뒤에 본다
-    const hold = read && reserveHold(root, { account, host: HOST, resource, kind: read.kind, showsHead: true, asked: [repo, read.asked] }, now)
+    // 자동 회차의 조회만 쉰다. 사람이 부른 새로 고침과 쓰기는 보낸다
+    const reserve = (sending: boolean) => read && reserveHold(root, { account, host: HOST, resource, kind: read.kind, showsHead: true, asked: [repo, read.asked] }, now, sending)
+    const hold = reserve(false)
     if (hold) {
       save()
       throw new Deferred(reservedLine(hold))
@@ -144,6 +145,8 @@ export function refreshBudget(repo: string, id: string, deadline: number, begin:
       save()
       throw new Deferred("시간당 예산 또는 남은 한도 부족")
     }
+    // 알려 준 시각 뒤의 한 번은 시간당 예산까지 통과해 보낼 때만 쓴다
+    reserve(true)
     const entry: Entry = { at: clock(), points, account, limit: budget.limit, ...tag(resource) }
     book.entries.push(entry)
     return send(book, entry, save)

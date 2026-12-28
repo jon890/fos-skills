@@ -144,6 +144,69 @@ test("보드의 자동 새로 고침은 다른 서비스의 몫보다 적게 남
   )
 })
 
+test("알려 준 시각이 지난 자동 회차를 시간당 예산이 막으면, 예산이 돌아온 뒤에 한 번 읽는다", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "refresh-"))
+  const saved = process.env.ORCH_MACHINE_CONFIG
+  t.after(() => {
+    if (saved === undefined) delete process.env.ORCH_MACHINE_CONFIG
+    else process.env.ORCH_MACHINE_CONFIG = saved
+    rmSync(root, { recursive: true, force: true })
+  })
+  process.env.ORCH_MACHINE_CONFIG = join(root, "config.json")
+  writeFileSync(process.env.ORCH_MACHINE_CONFIG, JSON.stringify({ limits: { github_graphql_reserve: 2000 } }))
+  const account = machineAccountKey(process.env)
+  let now = Date.now()
+  let reset = Math.floor(now / 1000) + 600
+  const short = () => {
+    const head = `HTTP/2.0 200 OK\r\nX-Ratelimit-Limit: 5000\r\nX-Ratelimit-Used: 3500\r\nX-Ratelimit-Remaining: 1500\r\nX-Ratelimit-Reset: ${reset}\r\nX-Ratelimit-Resource: graphql\r\n\r\n`
+    recordResponse(root, account, "github.com", "api graphql", head, now)
+  }
+  let calls = 0
+  const ok = (data: unknown) => ({ code: 0, stdout: JSON.stringify(data), stderr: "", timedOut: false })
+  const round = () => {
+    now += 1500
+    const budget = refreshBudget(
+      ".",
+      "a",
+      now + 50_000,
+      () => {},
+      root,
+      () => now,
+    )
+    return withGhCaller("board auto-refresh", () => budget.query("query", "batch", 1))
+  }
+  short()
+  await withLocker(
+    async (_, fn) => fn(),
+    () =>
+      withOutside(
+        {
+          refreshPage(q) {
+            if (!q) return ok({ resources: { graphql: { limit: 5000, remaining: 1500, reset } } })
+            calls++
+            return ok({ data: { rateLimit: { cost: 1 } } })
+          },
+        },
+        async () => {
+          await assert.rejects(round(), /GH-RESERVED/)
+          // 다른 회차가 새 창의 모자란 값을 받았고, 한 시간 예산도 이미 다 썼다
+          now += 11 * 60_000
+          reset += 3600
+          short()
+          const spent = { at: now - HOUR + 25_000, points: 50, account, limit: 5000 }
+          writeFileSync(join(root, "refresh-github.com.json"), JSON.stringify({ entries: [spent], queue: [], pause: 0, last: 0, blocked: [] }))
+          await assert.rejects(round(), /예산/)
+          assert.equal(calls, 0)
+          now += 30_000
+          await round()
+          assert.equal(calls, 1)
+          await assert.rejects(round(), /GH-RESERVED/)
+          assert.equal(calls, 1)
+        },
+      ),
+  )
+})
+
 // 회차마다 장부를 나눠 쓰는 가짜 GitHub 와 시계. 기다리면 시계만 옮긴다
 async function shared(
   t: { after: (fn: () => void) => void },

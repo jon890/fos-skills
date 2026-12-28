@@ -166,8 +166,9 @@ export function reserveFor(host: string, resource: string): number | undefined {
 }
 
 // 자동 조회를 쉬어야 하면 그 까닭. 보내도 되면 null 이다. 쉬라고 알린 조회는 알려 준 시각이 지나면 카운터를 어떻게 알든 한 번 보낸다.
-// 먼저 풀린 카운터의 새 값을 모르면 남은 카운터만 보고 다시 쉬게 되고, 헤더를 볼 수 없는 조회는 그 값을 스스로 알 길이 없다
-export function reserveHold(root: string, query: ReserveQuery, now = Date.now()): ReserveHold | null {
+// 먼저 풀린 카운터의 새 값을 모르면 남은 카운터만 보고 다시 쉬게 되고, 헤더를 볼 수 없는 조회는 그 값을 스스로 알 길이 없다.
+// sending 이 거짓이면 그 한 번을 쓴 것으로 적지 않는다. 뒤의 다른 검사가 막을 수 있는 곳이 먼저 묻고, 보내기 직전에 다시 부른다
+export function reserveHold(root: string, query: ReserveQuery, now = Date.now(), sending = true): ReserveHold | null {
   if (!automaticCaller(ghCaller())) return null
   const reserve = reserveFor(query.host, query.resource)
   if (reserve === undefined) return null
@@ -183,7 +184,7 @@ export function reserveHold(root: string, query: ReserveQuery, now = Date.now())
   const due = told === undefined ? unread : told <= now
   // 이미 알린 조회에는 더 이른 시각을 알릴 때만 고쳐 적는다. 뒤로 미루면 끝없이 밀릴 수 있다
   const next = !hold ? (due ? undefined : told) : due || told === undefined ? hold.until : Math.min(told, hold.until)
-  if (next !== told) {
+  if (next !== told && (sending || !due)) {
     const kept = Object.fromEntries(Object.entries(share.told).filter(([one, until]) => one !== id && until > now - TOLD_MS))
     try {
       writeShare(root, { ...share, told: next === undefined ? kept : { ...kept, [id]: next } }, now)
