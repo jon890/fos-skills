@@ -340,6 +340,19 @@ test("끝난 줄에 dispatch 가 없어도 이어 맡은 worker 가 멈추면 �
   assert.equal(await noted({ items, workers, marks: [at(510)] }), "")
 })
 
+test("더 일찍 끝난 줄에 dispatch 가 없어도, 가장 늦게 끝난 줄에 dispatch 가 있으면 이어 맡아 멈춘 worker 를 센다", async () => {
+  const old = row({ dispatch: null, endedAt: ago(400) })
+  const last = row({ dispatch: "d0", at: ago(300), endedAt: ago(100) })
+  const setup = { workers: [workerRow("d2", "review-tree")], marks: [{ ...exited("d2"), workedAt: Date.parse(ago(500)) }] }
+  for (const rows of [
+    [old, last],
+    [last, old],
+  ])
+    assert.equal(await noted({ items: [reviewed(...rows)], ...setup }), "확인할 worker 1")
+  // 가장 늦게 끝난 줄에 dispatch 가 없을 때만 끝난 worker 로 본다
+  assert.equal(await noted({ items: [reviewed({ ...old, endedAt: ago(50) }, last)], ...setup }), "")
+})
+
 test("같은 워크트리의 앞뒤 worker 가 모두 끝났으면 뒤 worker 의 dispatch 가 열려 있어도 앞 줄에 세지 않는다", async () => {
   const items = [reviewed(row(), row({ dispatch: "d2", at: ago(400), endedAt: ago(300) }))]
   assert.equal(await noted({ items, workers: [workerRow("d2", "review-tree")], marks: [exited("d2")] }), "")

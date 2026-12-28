@@ -404,7 +404,7 @@ test("루프 설정이 없는 저장소의 창에도 세션 끝내기 버튼이 
   await start($, on)
   const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
   const buttons = (await ui.find({ type: "Box", key: "shortcut-row" })).children as Drawn[]
-  expect(buttons.map((button) => button.props.label).slice(0, 4)).toEqual(["오늘 시작", "정할 것 묻기", "오늘 마무리", "세션 끝내기"])
+  expect(buttons.map((button) => button.props.label).slice(0, 5)).toEqual(["오늘 시작", "정할 것 묻기", "끝난 업무 맞추기", "오늘 마무리", "세션 끝내기"])
   await ui.unmount()
 })
 
@@ -636,7 +636,7 @@ for (const [name, boardAt, liveAt] of [
     const shortcuts = await ui.find({ type: "Box", key: "shortcut-row" })
     expect(shortcuts.props.borderStyle).toBeUndefined()
     const buttons = shortcuts.children as Drawn[]
-    expect(buttons.map((button) => button.props.hotkey)).toEqual(["s", "q", "n", "e", "a"])
+    expect(buttons.map((button) => button.props.hotkey)).toEqual(["s", "q", "u", "n", "e", "a"])
     await ui.unmount()
   })
 }

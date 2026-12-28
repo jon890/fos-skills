@@ -186,6 +186,24 @@ node "$SKILL_DIR/scripts/docker_cleanup.ts" --runtime "$RUNTIME" --apply "$RUNTI
 
 `builder-prune` 은 빌드 캐시가 크면 5분을 넘기므로 백그라운드로 돌린다.
 
+#### 빌드 캐시 상한 설정
+
+Docker 의 기본 빌더(`docker` 드라이버)는 주기적으로 빌드 캐시를 정리한다. 상한은 이 정리 작업의 기준이며 빌드 중에는 넘을 수 있다. 이미지, 볼륨, 컨테이너는 그대로 남긴다. 별도 빌더를 쓰면 해당 빌더의 `buildkitd.toml` 에서 설정한다. [Docker 빌드 캐시 정리 문서](https://docs.docker.com/build/cache/garbage-collection/)
+
+1. [런타임 표](runtimes.md#직접-지원하는-런타임)에서 이 맥의 대상 context 를 찾아 `$DOCKER_CONTEXT_NAME` 에 넣는다. `docker --context "$DOCKER_CONTEXT_NAME" ps` 로 실행 중인 컨테이너를 확인한다. 각 컨테이너의 ID 를 `$CONTAINER_ID` 에 넣고 아래 명령으로 재시작 정책을 본다. 자동으로 돌아오지 않는 컨테이너의 시작 방법을 확인하고, 이 런타임을 쓰는 테스트와 빌드가 끝날 때까지 기다린다. [Docker 재시작 정책](https://docs.docker.com/engine/containers/start-containers-automatically/)
+
+   ```bash
+   docker --context "$DOCKER_CONTEXT_NAME" inspect --type container --format '{{.Name}} {{.HostConfig.RestartPolicy.Name}}' "$CONTAINER_ID"
+   ```
+
+2. 설정 변경과 재시작은 사용자 승인 뒤에만 한다. `20GB` 는 예시다. 이미지와 볼륨에 필요한 디스크 여유를 먼저 남기고, 자주 돌리는 빌드의 캐시를 얼마나 유지할지 보고 상한을 고른다. [런타임별 설정](runtimes.md#빌드-캐시-상한-설정) 예시를 기존 설정에 합친다.
+3. [런타임별 재시작 방법](runtimes.md#빌드-캐시-상한-설정)을 따른다. 재시작 동안 실행 중인 컨테이너가 중단된다. 엔진이 돌아오면 `docker --context "$DOCKER_CONTEXT_NAME" ps` 로 필요한 컨테이너가 돌아왔는지 확인한다.
+4. `docker --context "$DOCKER_CONTEXT_NAME" buildx inspect "$DOCKER_CONTEXT_NAME"` 로 context 에 연결된 기본 빌더를 확인한다. `Driver: docker` 와 마지막 전체 캐시 규칙(`All: true`, 필터 없음)의 `Max Used Space` 를 본다. [기본 빌더와 context](https://docs.docker.com/build/builders/#default-builder), [Buildx 출력 형식](https://github.com/docker/buildx/blob/master/commands/inspect.go)
+
+   Docker 는 이 설정의 `GB` 를 `GiB` 로 읽으므로 숫자를 그대로 비교한다. 예를 들어 `20GB` 를 설정하면 `20GiB` 로 표시된다. [Docker Engine 단위 처리](https://github.com/moby/moby/blob/master/daemon/internal/builder-next/controller.go)
+
+캐시가 줄면 먼저 VM 안에 여유 공간이 생긴다. 맥에서 공간을 돌려받고 확보량을 확인하려면 [5단계](../SKILL.md#5-재측정과-보고)의 `runtime_reclaim.ts` 를 쓴다. 런타임에 따라 스크립트가 VM 디스크를 회수하거나 런타임이 돌려준 공간을 잰다.
+
 ## Gradle
 
 `survey_gradle.ts` 가 "삭제 후보" 로 낸 버전만 `~/.gradle/wrapper/dists`, `~/.gradle/caches`, `~/.gradle/daemon` 에서 지운다. 안전 등급이다.
