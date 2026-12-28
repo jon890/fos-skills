@@ -44,7 +44,10 @@ test("사람이 쓴 단계 글 아래에 여러 PR의 상태를 보이고 열린
   assert.ok(statuses.props.children.every((child: { props: { wrap: string } }) => child.props.wrap === "wrap"))
   byKey(tree, "fold-live-prs-rest")!.props.onPress()
   const opened = byKey(byKey(await board.render(), "live-prs"), "pr-41")
-  assert.equal(textOf(byKey(opened, "verdict")), textOf(byKey(statuses, "/repo#41")!.props.children[2]))
+  const status = byKey(statuses, "/repo#41")!.props.children[2]
+  assert.equal(textOf(byKey(opened, "verdict")), textOf(status))
+  assert.equal(byKey(opened, "verdict")!.props.color, "yellow")
+  assert.equal(status.props.color, "yellow")
   assert.equal(board.state.calls.filter((argv) => argv.at(-1) === "prs").length, 1)
   assert.equal(board.state.calls.filter((argv) => argv.at(-1) === "url").length, 1)
   byKey(tree, "fold-order-done")!.props.onPress()

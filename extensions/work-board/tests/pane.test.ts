@@ -223,8 +223,8 @@ test("펼친 항목은 제목 줄, 담당·PR 줄, 지금 단계 줄, worker 줄
   expect(await ui.find({ type: "Text", text: /구현/ })).toBeUndefined()
   expect(await ui.find({ type: "Text", text: /참고: 머지 뒤 갱신/ })).toBeUndefined()
   expect(await ui.find({ type: "Text", text: /worker 없음 \(wt-a\)/ })).toBeTruthy()
-  // 펼칠 것이 없는 옛 항목은 제목과 「진행률 없음」 한 줄이다
-  expect(await lines(ui, "b")).toBe(1)
+  // 펼칠 것이 없는 옛 항목은 제목 줄과 「진행률 없음」 줄이다
+  expect(await lines(ui, "b")).toBe(2)
   await ui.unmount()
 })
 
@@ -365,8 +365,8 @@ test("업무 주소가 있으면 제목의 업무 번호에, 저장소 주소를
   expect(prLink?.props.href).toBe("https://github.com/o/r/pull/877")
   const taskLink = await ui.find({ type: "Link", text: "[두레이 P/342]" })
   expect(taskLink?.props.href).toBe(task)
-  expect(((taskLink as Drawn).children[0] as Drawn).props).toMatchObject({ underline: true })
-  expect(((prLink as Drawn).children[0] as Drawn).props).toMatchObject({ underline: true })
+  expect(((taskLink as Drawn).children[0] as Drawn).props).toMatchObject({ underline: true, color: "cyan" })
+  expect(((prLink as Drawn).children[0] as Drawn).props).toMatchObject({ underline: true, color: "magenta" })
   expect(await ui.find({ type: "Link", text: /#343/ })).toBeFalsy()
   // 업무와 PR 을 머리말로 가린다
   const title = textOf((await ui.find({ type: "Box", key: "item-t" })) as Drawn)
@@ -764,8 +764,8 @@ test("칩이 있으면 첫 줄에 표시와 칩, 다음 줄에 들여 쓴 제목
   const [chipLine, titleLine] = withChip.children as Drawn[]
   expect(withChip.props.flexDirection).toBe("column")
   const [mark, chipBox] = chipLine.children as Drawn[]
-  expect(mark.type).toBe("Text")
   expect(textOf(mark)).toBe("▶")
+  expect(mark.props.flexShrink).toBe(0)
   const link = (chipBox.children as Drawn[])[0]
   expect(link.type).toBe("Link")
   expect(textOf(link)).toBe("[두레이 P/342]")
@@ -774,13 +774,13 @@ test("칩이 있으면 첫 줄에 표시와 칩, 다음 줄에 들여 쓴 제목
   const button = (titleLine.children as Drawn[])[0]
   expect(button.type).toBe("Button")
   expect(textOf(button)).toBe("배포 #342 정리")
-  // 접힌 항목은 표시, 제목, 막대가 가로 한 줄이다
+  // 칩이 없는 항목은 표시와 제목이 가로 한 줄이다
   expect(noChip.props.flexDirection).toBe("row")
-  expect((noChip.children as Drawn[]).map((c) => c.type)).toEqual(["Text", "Box", "Box"])
+  expect((noChip.children as Drawn[]).map((c) => c.props.key)).toEqual(["mark", "title-box"])
   await ui.unmount()
 })
 
-test("요청 항목은 제목 앞에 보낸 저장소를 그리고 이름은 REQ 번호와 제목이다", async ($, on) => {
+test("요청 항목은 하는 일부터 보이고, 보낸 저장소와 요청 번호는 뒤에 흐리게 둔다", async ($, on) => {
   await start(
     $,
     on,
@@ -797,20 +797,20 @@ test("요청 항목은 제목 앞에 보낸 저장소를 그리고 이름은 REQ
   )
   const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
   const titles = await Promise.all(
-    ["req-fos-skills-46", "req-fos-skills-43", "plain", "req-other-7", "req-fos-skills-8"].map(async (id) => textOf((await ui.find({ type: "Button", key: "check-" + id })) as Drawn)),
+    ["req-fos-skills-46", "req-fos-skills-43", "plain", "req-other-7", "req-fos-skills-8"].map(async (id) => spaced(textOf((await ui.find({ type: "Button", key: "check-" + id })) as Drawn))),
   )
   expect(titles).toEqual([
-    "[private-repo 요청] REQ46 「보드 단계 정리」",
-    "[PrivateSkill 요청] REQ43 「등록 승인 방식 정정」",
+    "보드 단계 정리  [private-repo 요청] REQ46",
+    "등록 승인 방식 정정  [PrivateSkill 요청] REQ43",
     "기능 단위 보드 항목",
-    "[other 에 보낸 요청] REQ7 「보낸 일」",
-    "REQ8 「같은 저장소 일」",
+    "보낸 일  [other 에 보낸 요청] REQ7",
+    "같은 저장소 일  REQ8",
   ])
-  // 제목 버튼 안 Text 의 첫 조각이 저장소 표시, 끝 조각이 요청 이름이다
   const parts = (((await ui.find({ type: "Button", key: "check-req-fos-skills-46" })) as Drawn).children[0] as Drawn).children as Drawn[]
-  const [tag, name] = [parts[0], parts.at(-1)!]
-  expect(textOf(tag)).toBe("[private-repo 요청]")
-  expect(textOf(name)).toBe("REQ46 「보드 단계 정리」")
+  const tag = parts.at(-1)!
+  expect(textOf(parts[0])).toBe("보드 단계 정리")
+  expect(spaced(textOf(tag))).toBe("[private-repo 요청] REQ46")
+  expect(tag.props).toMatchObject({ dimColor: true, bold: false })
   await ui.unmount()
 })
 
@@ -972,7 +972,7 @@ for (const [phase, state, pr] of [
     const shown = textOf(item)
     expect(shown).not.toContain("연결 정보 없는 작업")
     expect(await ui.find({ type: "Text", text: state ? "진행 중  2" : "진행 중  1" })).toBeTruthy()
-    expect(await ui.find({ type: "Text", text: state ? /검수 회신.*항목 2개\(진행 중 1\)/ : /검수 회신.*항목 2개$/ })).toBeTruthy()
+    expect(await ui.find({ type: "Text", text: /^검수 회신을 기다리는 항목 2개$/ })).toBeTruthy()
     expect(textOf((await ui.find({ type: "Box", key: "item-wait" })) as Drawn)).toContain("문구 확인")
     await ui.press({ key: "check-doing" })
     await ui.press({ key: "check-wait" })
@@ -1150,14 +1150,14 @@ const liveWorkers = (argv) => ({
 
 const texts = async (ui, id) => ((await ui.find({ type: "Box", key: "item-" + id })).children as Drawn[]).map((child) => child.props.key + ":" + textOf(child))
 
-test("펼친 항목은 작업 중 worker 를 한 줄씩, 끊김을 ⚠ 줄로, 끝난 worker 를 개수 한 줄로 그린다", async ($, on) => {
+test("펼친 항목은 작업 중 worker 를 한 줄씩, 끊김을 빨간 ⚠ 줄로, 끝난 worker 를 개수 한 줄로 그린다", async ($, on) => {
   await start($, on, liveWorkers, WORKER_BOARD([{ id: "a", title: "w", status: "doing", worktree: "wa", details: [{ text: "1. 구현", done: false }], workers: ROWS }]))
   const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
   await openItems(ui, "a")
   const got = (await texts(ui, "a")).filter((line) => line.startsWith("w"))
   expect(got).toEqual(["w-0:⚙ 구현 wa", "w-1:⚙ 리뷰 wr  PR #7  busy", "wl-0:⚠ 끊김 검증 wl", "wd:✓ 끝난 worker 2"])
   const lost = (await ui.find({ type: "Box", key: "item-a" })).children.find((child) => child.props.key === "wl-0") as Drawn
-  expect((lost.children[0] as Drawn).props.color).toBeUndefined()
+  expect((lost.children[0] as Drawn).props.color).toBe("red")
   expect(await ui.find({ type: "Text", text: /worker 없음/ })).toBeUndefined()
   await ui.unmount()
 })
@@ -1794,7 +1794,7 @@ test("창은 orch 가 정한 공유 보드 파일을 읽는다", async ($, on) =
   await ui.unmount()
 })
 
-// 검사 결과: 취소만 있으면 멈춤이고, 진짜 실패만 검사 이름을 적는다. 모든 자리가 같은 판정을 쓰고, 빨간색은 지금 볼 것에 한 번만 있다
+// 검사 결과: 취소만 있으면 멈춤이고, 진짜 실패만 검사 이름을 적는다. 모든 자리가 같은 판정과 색을 쓴다
 const check = (name: string, conclusion = "SUCCESS") => ({ name, conclusion })
 
 const checkedPr = (number: number, checks: object[], extra: object = {}) => ({
@@ -1823,6 +1823,9 @@ const checkBoard = (numbers: number[]) =>
       },
     ],
   })
+
+// 줄바꿈하지 않는 공백(U+00A0)을 보통 공백으로 바꾼 글
+const spaced = (text: string) => text.replace(/\u00a0/g, " ")
 
 // 빨간 글의 목록. 빨간 Text 안은 더 내려가지 않는다
 const redTexts = (node: Drawn | string): string[] => (typeof node === "string" ? [] : node.props?.color === "red" ? [textOf(node)] : node.children.flatMap(redTexts))
@@ -1864,14 +1867,15 @@ test("취소 여럿과 required 실패만 있으면 모든 자리가 검사 멈�
   await ui.unmount()
 })
 
-test("아무도 고치지 않는 실패는 모든 자리가 같은 검사 이름을 적고 빨간색은 지금 볼 것에만 있다", async ($, on) => {
+test("아무도 고치지 않는 실패는 모든 자리가 같은 검사 이름을 빨갛게 적고, 멈춘 검사는 빨갛게 쓰지 않는다", async ($, on) => {
   const prs = [STOPPED_PR, BROKEN_PR, UNKNOWN_PR]
   const ui = await startChecks($, on, prs)
   const said = ["검사 멈춤", "✗ 실패 quality", "✗ 실패 required"]
+  const marks = [[], ["◐"], []] // 열린 PR 상자는 줄 앞의 표시도 판정의 색이다
   for (const [i, pr] of prs.entries()) {
-    for (const place of await places(ui, pr.number, i)) {
+    for (const [at, place] of (await places(ui, pr.number, i)).entries()) {
       expect(textOf(place)).toContain(said[i])
-      expect(redTexts(place)).toEqual([])
+      expect(redTexts(place)).toEqual(i === 0 ? [] : [...marks[at], said[i]])
     }
   }
   for (const [number, name] of [
@@ -1879,7 +1883,7 @@ test("아무도 고치지 않는 실패는 모든 자리가 같은 검사 이름
     [63, "required"],
   ] as const) {
     const look = (await ui.find({ type: "Box", key: "look-pr-" + number })) as Drawn
-    expect(redTexts(look)).toEqual(["✗", "실패 " + name])
+    expect(redTexts(look).map(spaced)).toEqual(["✗", "실패 " + name])
     expect(textOf(look)).toContain("[PR #" + number + "] 작업 " + number)
     expect(textOf(look)).not.toContain("Checks")
   }
@@ -1895,7 +1899,7 @@ test("초안이어도 멈춤과 실패를 가리지 않는다", async ($, on) =>
   const ui = await startChecks($, on, prs)
   for (const place of (await places(ui, 61, 0)).slice(0, 2)) expect(textOf(place)).toMatch(/초안\s+·\s+검사 멈춤/)
   for (const place of (await places(ui, 62, 1)).slice(0, 2)) expect(textOf(place)).toMatch(/초안\s+·\s+✗ 실패 quality/)
-  expect(await shownText(ui, "look-pr-62")).toContain("초안 · 실패 quality")
+  expect(spaced(await shownText(ui, "look-pr-62"))).toContain("초안 · 실패 quality")
   await ui.unmount()
 })
 
