@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { chmodSync, readFileSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
 import { fakeBin, linkBin } from "../../../../modules/testkit/fake-bin.ts"
@@ -108,6 +108,18 @@ test("console의 동기 출력은 stdout과 stderr에 모인다", (t) => {
   const dir = tempDir("loop-run-console-", t)
   const gh = linkBin(dir, "gh", "console.log('value %d', 3); console.info({ ok: true }); console.warn('warn'); console.error('error')")
   assert.deepEqual(statefulRun([gh], { env: { GH: gh } }), result(0, "value 3\n{ ok: true }\n", "warn\nerror\n"))
+})
+
+test("작업 폴더를 정하지 못한 저장소에서는 짧은 출력이어도 이유를 stderr 에 내고 1로 끝낸다", async (t) => {
+  const dir = tempDir("loop-folder-", t)
+  mkdirSync(join(dir, ".git"))
+  for (const name of [".orch", ".foreman"]) {
+    mkdirSync(join(dir, name))
+    writeFileSync(join(dir, name, "board.json"), "{}")
+  }
+  const done = await loopCall(async () => (await main(["--status", "--repo", dir]).catch(reportError)) ?? Number(process.exitCode), { env: { ORCH_OUTPUT: "short", ORCH_DIR: undefined } })
+  assert.equal(done.code, 1)
+  assert.match(done.stderr, /^orch-loop: STATE-FOLDER .*정할 수 없다/)
 })
 
 test("루프 진입점은 main의 예외를 stdout에 남기고 1로 끝낸다", async (t) => {

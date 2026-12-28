@@ -26,7 +26,7 @@
 //     REVIEW-SPEC-FAIL <이유>                         PR 을 읽지 못했거나 구현 worker 를 모르거나 구현 모델 이상인 리뷰 후보가 없거나 틀이 맞지 않거나 같은 이름의 리뷰 브랜치가 이미 있다. 종료 코드 1
 // 사용법 오류는 2 다.
 
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
+import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
@@ -35,6 +35,7 @@ import { bundleRoot } from "../lib/bundle.ts"
 import { autoMergeConfig } from "../lib/pr/auto-merge.ts"
 import { loadConfig } from "../lib/config.ts"
 import { failureText, github } from "../lib/github/port.ts"
+import { makeFolder } from "../lib/folder-place.ts"
 import { git, mainCheckout } from "../lib/git.ts"
 import { launchHistory } from "../lib/launch/launch-history.ts"
 import { oneLine } from "../lib/output.ts"
@@ -148,7 +149,7 @@ export function main(argv: string[]): number {
   } catch (e) {
     return fail((e as Error).message)
   }
-  mkdirSync(dirname(file), { recursive: true })
+  makeFolder(dirname(file))
   writeFileSync(file, text, "utf8")
   process.stdout.write(`REVIEW-SPEC ${file}\n`)
   process.stdout.write(`REVIEW-SPEC-WORKER impl=${implementer.agent}${implementer.model ? `/${implementer.model}` : ""} review=${reviewer.agent}/${reviewer.model}/${reviewer.effort}\n`)

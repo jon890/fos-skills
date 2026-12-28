@@ -19,6 +19,7 @@ import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, r
 import { join, resolve } from "node:path"
 import { parseMark, REFERENCE_MARK } from "./config-reference-file.schema.ts"
 import { parseHeld, type Held } from "./config-reference.schema.ts"
+import { folderDoubt } from "./folder-place.ts"
 import { mainCheckout } from "./git.ts"
 import { NAMES, orchDir } from "./paths.ts"
 import { stateFile } from "./state-layout.ts"
@@ -122,6 +123,8 @@ export function refreshInChild(
 ): "no-root" | "current" | "foreign" | "held" | "spawned" | "failed" {
   try {
     if (!existsSync(join(mainCheckout(repo), ".git"))) return "no-root"
+    // 폴더를 정하지 못하면 기다리지 않는다. 이유는 이어서 도는 명령이 알린다
+    if (folderDoubt(repo) !== null) return "no-root"
     const root = orchDir(repo)
     if (!statSync(root, { throwIfNoEntry: false })?.isDirectory()) return "no-root"
     const found = readStamp(join(root, NAMES.reference))

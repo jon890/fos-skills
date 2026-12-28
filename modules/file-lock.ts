@@ -5,8 +5,9 @@
 // 남은 권리 파일은 저절로 풀지 않는다. 놓을 때 자기 표지가 남아 있을 때만 권리 파일, 잠금 순으로 지운다.
 // 잠금이 필요한 이유와 감당하는 한계: docs/adr/029-board-write-lock.md.
 import { createHash, randomBytes } from "node:crypto"
-import { closeSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs"
-import { dirname } from "node:path"
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs"
+import { dirname, sep } from "node:path"
+import { isWorkFolderName } from "../skills/orch/scripts/lib/work-folder.ts"
 
 export class LockTimeout extends Error {}
 
@@ -15,6 +16,13 @@ export type LockOptions = { waitMs?: number; staleMs?: number; pollMs?: number; 
 export type Lock = { file: string; held(): boolean }
 export type Seen = { key: string; stale: boolean; text: string; mtimeMs: number }
 const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT"
+
+// 작업 폴더 안의 파일은 부르는 쪽이 폴더를 만든 뒤에 잠근다. 그 폴더가 없으면 이름이 바뀌는 중이라, 만들면 옛 자리에 폴더가 다시 생긴다
+function workFolderGone(file: string): boolean {
+  const parts = file.split(sep)
+  const at = parts.findIndex(isWorkFolderName)
+  return at > 0 && !existsSync(parts.slice(0, at + 1).join(sep))
+}
 
 export function peekLock(lock: string, staleMs: number): Seen | null {
   try {
@@ -87,6 +95,7 @@ export function withFileLock<T>(target: string, work: (lock: Lock) => T, opts: L
       break
     } catch (error) {
       if (missing(error)) {
+        if (workFolderGone(file)) throw error
         mkdirSync(dirname(file), { recursive: true })
         continue
       }

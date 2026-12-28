@@ -141,21 +141,17 @@ function literalBodies(source: string): Piece[] {
   return out
 }
 
-// `.orch` 이고, 앞이 글자·숫자·`_`·`.` 이면 빠진다. `\n` 처럼 이스케이프 뒤는 잡는다. 뒤가 글자·숫자·`_`·`-` 이면 빠진다.
+// `.orch` 와 `.foreman` 이고, 앞이 글자·숫자·`_`·`.` 이면 빠진다. `\n` 처럼 이스케이프 뒤는 잡는다. 뒤가 글자·숫자·`_`·`-` 이면 빠진다.
 function folderHits(source: string): number[] {
   const found: number[] = []
   for (const { body, at } of literalBodies(source)) {
-    let from = 0
-    while (from <= body.length - 5) {
-      const index = body.indexOf(".orch", from)
-      if (index < 0) break
-      const next = body[index + 5] ?? ""
+    for (const { 0: name, index } of body.matchAll(/\.(?:orch|foreman)/g)) {
+      const next = body[index + name.length] ?? ""
       const prev = index > 0 ? body[index - 1] : ""
       const escaped = index >= 2 && body[index - 2] === "\\" && (prev === "n" || prev === "r" || prev === "t")
       const prevSkip = /[A-Za-z0-9_.]/.test(prev)
       const nextSkip = /[A-Za-z0-9_-]/.test(next)
       if (!nextSkip && (escaped || !prevSkip)) found.push(at + index)
-      from = index + 1
     }
   }
   return found
@@ -184,6 +180,8 @@ function posix(path: string): string {
 
 test("폴더 글자를 문자열과 정규식에서 가린다", () => {
   assert.deepEqual(hitLines(`const x = join(root, ".orch")`), [1])
+  assert.deepEqual(hitLines(`const x = join(root, ".foreman/board.json")`), [1])
+  assert.deepEqual(hitLines("const f = `.foreman-last-used`"), [])
   assert.deepEqual(hitLines(`const msg = "보드는 .orch 아래에 있다"`), [])
   assert.deepEqual(hitLines(`const name = deps.orchDir`), [])
   assert.deepEqual(hitLines(`const quoted = "deps.orchDir"`), [])
@@ -203,6 +201,25 @@ test("생산 코드의 폴더 글자는 모듈과 예외 셋에만 있다", () =
     const source = readFileSync(path, "utf8")
     return folderHits(source).map((index) => `${rel}:${source.slice(0, index).split("\n").length}`)
   })
+  assert.deepEqual(found, [])
+})
+
+// 작업 폴더 안의 폴더를 mkdir -p 로 만들면, 이름이 바뀌는 사이에 옛 자리의 최상위 폴더가 다시 생긴다. makeFolder 와 상태 구간만 만든다
+const FOLDER_PATH = /\b(?:orchDir|pathOf|trackedFile|trackedPath|boardPath|boardPathIn|defaultBoardPath)\(/
+
+const folderMakers = (source: string): number[] =>
+  source.split("\n").flatMap((line, index, lines) => {
+    if (!/\bmkdirSync\(.*recursive: true/.test(line)) return []
+    const name = /\bmkdirSync\((?:dirname\()?(\w+)/.exec(line)?.[1]
+    const made = name && lines.slice(0, index).findLast((one) => new RegExp(`\\b(?:const|let) ${name}\\b.*=`).test(one))
+    return FOLDER_PATH.test(line) || (made && FOLDER_PATH.test(made)) ? [index + 1] : []
+  })
+
+test("작업 폴더 안의 폴더를 mkdir -p 로 직접 만드는 코드가 없다", () => {
+  assert.deepEqual(folderMakers('mkdirSync(join(orchDir(repo), "a"), { recursive: true })'), [1])
+  assert.deepEqual(folderMakers('const file = pathOf("config", repo)\nmkdirSync(dirname(file), { recursive: true })'), [2])
+  assert.deepEqual(folderMakers('const file = join(tmpdir(), "a")\nmkdirSync(dirname(file), { recursive: true })'), [])
+  const found = ROOTS.flatMap((name) => filesUnder(join(repo, name))).flatMap((path) => folderMakers(readFileSync(path, "utf8")).map((line) => `${posix(path)}:${line}`))
   assert.deepEqual(found, [])
 })
 

@@ -27,13 +27,14 @@
 // 파일의 형식과 읽기 정규화는 board.schema.ts 가 정한다. 옛 형식(items 객체, status 'goal')은 읽지 않고 format.ts 의 안내로 예외를 던진다.
 
 import { createHash } from "node:crypto"
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, unlinkSync } from "node:fs"
+import { copyFileSync, existsSync, readFileSync, renameSync, rmdirSync, unlinkSync } from "node:fs"
 import { dirname } from "node:path"
 import { writeFileAtomic } from "../kit/atomic-write.ts"
 import { refuseRealHomeInTest } from "../kit/real-home-guard.ts"
 import { LockTimeout, withFileLock, type Lock } from "../file-lock.ts"
 import { parseBoard } from "./board.schema.ts"
 import { applyOp, autoRefusal, backsUp, find, localIso, recordAuto, snapshot, stepKey, type Board, type BoardOp, type OpValue, type Refusal, type Warning } from "./ops.ts"
+import { makeFolder } from "../../skills/orch/scripts/lib/folder-place.ts"
 
 export { fieldOf, itemObject, itemView, stepsOf } from "./ops.ts"
 export type { Board, BoardOp, Item, OpValue, Refusal, RefusalKind, Warning, WarningKind } from "./ops.ts"
@@ -79,7 +80,7 @@ export function transact(file: string, plan: PurePlan, opts: TxOptions = {}): Tx
   const recompute = opts.recompute ?? true
   const now = opts.now ?? (() => new Date())
   const dir = dirname(file)
-  const made = mkdirSync(dir, { recursive: true })
+  const made = makeFolder(dir)
   let saved = false
   try {
     for (let attempt = 0; ; attempt++) {

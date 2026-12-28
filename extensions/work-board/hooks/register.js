@@ -2,7 +2,8 @@ import { boardApprovalReader } from "../../../skills/orch/scripts/lib/board-quer
 import { readBoardWorkerList, readBoardWorkers } from "../../../skills/orch/scripts/lib/board-queries/board-worker-list.ts"
 import { readBoardTerminals } from "../../../skills/orch/scripts/lib/board-queries/board-terminal-list.ts"
 import { autoAlertKind, isQuestionCandidate, STOP_NOTES, stopReason as stopReasonOf } from "../../../skills/orch/scripts/lib/board-queries/board-question-alerts.ts"
-import { BOARD_FILE, LEGACY_BOARD_FILES } from "../../../modules/work-board/locations.ts"
+import { BOARD_NAME, LEGACY_BOARD_FILES } from "../../../modules/work-board/locations.ts"
+import { FOLDER_MARK, isWorkFolderName, NEW_FOLDER, OLD_FOLDER } from "../../../skills/orch/scripts/lib/work-folder.ts"
 import { isBoardPriority } from "../../../modules/work-board/priority.ts"
 import { answeringDispatches, boardActivity } from "../../../modules/work-board/activity.ts"
 import { hasPrRows, prRowsOf, rowMerged, rowPaneText, rowViews, rowsProgress } from "../../../modules/work-board/pr-rows.ts"
@@ -24,7 +25,7 @@ export { openPrRowTexts, parseStep, stepBody, stepProgress, stepRows, waitReason
 // 기준 저장소는 Claude 를 띄운 폴더(시작 폴더, startFolder)의 저장소다. 세션이 다른 저장소로 cd 해도 바뀌지 않는다.
 // 두 곳에서 읽는다.
 //   1. 수동 항목: 저장소의 board.json. 경로는 orch 와 같은 규칙(bin/board-file.ts, 명시 값 없이 finish.board 다음 기본 위치)으로 정한다.
-//      그 명령이 실패하면 주 checkout 의 BOARD_FILE 을 읽는다. 옛 위치(LEGACY_BOARD_FILES)는 읽지 않고, 그 파일만 남았으면 옮길 자리를 알린다.
+//      그 명령이 실패하면 주 checkout 의 작업 폴더에서 읽는다(fallbackBoard). 옛 위치(LEGACY_BOARD_FILES)는 읽지 않고, 그 파일만 남았으면 옮길 자리를 알린다.
 //      갱신은 플러그인의 bin/board.ts 가 한다.
 //      형식은 modules/work-board/board.schema.ts 가 정한다. worker 없이 남은 단계의 경과 시간은 stepAt 으로 잰다.
 //      issue 칸이 있으면 업무 칩 뒤에 「[이슈 #N 맡은 쪽]」 칩을 그린다(claimChip). claim, handoff 칸은 orch board claim, handoff 가 쓴다.
@@ -1470,6 +1471,12 @@ async function resolveBoardFile($, root) {
   return next
 }
 
+// 명령이 실패했을 때 읽을 보드. 옮긴 저장소는 이동 표시로 알아본다. 두 폴더 가운데 정하지 못하는 때는 명령이 error 로 알린다
+async function fallbackBoard($, base) {
+  const moved = await $.fs.exists(base + "/" + NEW_FOLDER + "/" + FOLDER_MARK)
+  return base + "/" + (moved ? NEW_FOLDER : OLD_FOLDER) + "/" + BOARD_NAME
+}
+
 async function loadFile($) {
   now = await $.clock.now()
   let found = ""
@@ -1484,7 +1491,7 @@ async function loadFile($) {
         base = (await run($, ["node", "-p", 'require("node:os").homedir()'])).trim()
       } catch {}
     }
-    if (base) candidates = [base + "/" + BOARD_FILE]
+    if (base) candidates = [await fallbackBoard($, base)]
   }
   let unreadable = ""
   for (const candidate of candidates) {
@@ -1500,9 +1507,10 @@ async function loadFile($) {
   }
   // 옛 위치(.omc)의 보드는 읽지 않는다. 기본 위치에 새 보드가 없고 같은 루트에 옛 파일만 남았으면 옮길 자리를 알린다
   legacyBoard = null
-  const fresh = resolved.path || (base ? base + "/" + BOARD_FILE : "")
-  if (!found && !resolved.error && fresh.endsWith("/" + BOARD_FILE)) {
-    const legacyRoot = fresh.slice(0, -BOARD_FILE.length - 1)
+  const fresh = candidates[0] || ""
+  const [name, folder, ...above] = fresh.split("/").reverse()
+  if (!found && !resolved.error && name === BOARD_NAME && isWorkFolderName(folder)) {
+    const legacyRoot = above.reverse().join("/")
     for (const relative of LEGACY_BOARD_FILES) {
       if (await $.fs.exists(legacyRoot + "/" + relative)) {
         legacyBoard = { old: legacyRoot + "/" + relative, fresh }
@@ -3239,7 +3247,7 @@ export function register(on) {
               }),
             ]
           : []),
-        ...(nothing ? [dim("none", "보여 줄 작업이 없어요. orca run 이나 열린 PR, " + (boardFile.path || BOARD_FILE) + " 중 하나가 있어야 해요.")] : []),
+        ...(nothing ? [dim("none", "보여 줄 작업이 없어요. orca run 이나 열린 PR, " + (boardFile.path || OLD_FOLDER + "/" + BOARD_NAME) + " 중 하나가 있어야 해요.")] : []),
         ...approvalView,
         ...decideView,
         ...workerView,

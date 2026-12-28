@@ -57,6 +57,8 @@ import { handoffHold } from "../lib/distribution/handoff-hold.ts"
 import { dispatchRepo } from "../lib/coordinator/main-guard.ts"
 import { assignsMergeToHuman, branchesOf } from "../lib/spec/spec.ts"
 import { parseDoneSeen, type DoneSeen } from "./done-seen.schema.ts"
+import { readLive } from "../lib/folder-paths.ts"
+import { StateUnavailable } from "../lib/folder-place.ts"
 
 type Json = Record<string, any>
 const PR_FIELDS = "number,title,headRefName,headRefOid,author,isDraft,url,state"
@@ -137,7 +139,7 @@ function branchMerged(repo: string, launch: { branch?: string | null; spec?: str
   let branch = launch?.branch ?? null
   if (!branch && launch?.spec) {
     try {
-      branch = branchesOf(readFileSync(launch.spec, "utf8"))[0] ?? null
+      branch = branchesOf(readLive(launch.spec))[0] ?? null
     } catch {
       branch = null
     }
@@ -310,9 +312,10 @@ export async function watchCompletions(repo: string, run: string, base: string, 
       let shouldReturn = verified.status === "suspicious" || prState === "OPEN"
       if (shouldReturn && launch?.spec) {
         try {
-          shouldReturn = !assignsMergeToHuman(readFileSync(launch.spec, "utf8"))
-        } catch {
-          // 지시서를 확인하지 못하면 기존 절차를 따른다.
+          shouldReturn = !assignsMergeToHuman(readLive(launch.spec))
+        } catch (error) {
+          // 지시서를 확인하지 못하면 기존 절차를 따른다. 폴더를 정하지 못한 동안에는 사람이 머지할 PR 일 수 있어 알림만 보낸다
+          if (error instanceof StateUnavailable) shouldReturn = false
         }
       }
       // 인계하려고 표시했거나 넘기는 중인 기능의 worker 는 되돌리지 않는다(lib/distribution/handoff-hold.ts). 알림은 한 번만 보낸다

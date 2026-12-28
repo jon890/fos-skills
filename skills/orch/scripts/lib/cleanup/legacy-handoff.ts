@@ -19,13 +19,15 @@
 //     pruneMoves 가 to 가 없어진 항목을 지우고, moves 가 비면 파일을 지운다. 두 정리가 --apply 일 때 끝에 부른다.
 // 거절(legacyHandoffRefusal): 받은 경로가 옛 폴더 안이면 대응을 찾아 새 경로를 알리는 문구를 돌려준다. 부르는 명령이 stderr 에 내고 2 로 끝난다.
 
-import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs"
+import { cpSync, existsSync, lstatSync, readdirSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs"
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import type { RetentionCandidate } from "./folder-retention.ts"
 import { type Move, type Moves, parseMoves } from "./from-workers-moves.schema.ts"
 import { jsonOf, saveText, withStateLock } from "../fs.ts"
 import { NAMES, orchDir, pathOf } from "../paths.ts"
 import { stateFile, type StateFile } from "../state-layout.ts"
+import { livePath, livePathOr } from "../folder-paths.ts"
+import { makeFolder } from "../folder-place.ts"
 
 export const LEGACY_DIR = "handoff"
 export const REAPPEARED = "경고: 옛 handoff/ 가 다시 생겼다. 옮긴다"
@@ -52,7 +54,8 @@ function within(path: string, dir: string): boolean {
 }
 
 export function readMoves(repo: string): Moves | null {
-  return parseMoves(jsonOf(movesFile(repo)))
+  const data = parseMoves(jsonOf(movesFile(repo)))
+  return data && { ...data, moves: data.moves.map((move) => ({ ...move, from: livePathOr(move.from), to: livePathOr(move.to) })) }
 }
 
 function writeMoves(repo: string, data: Moves): void {
@@ -80,7 +83,7 @@ function freeTarget(target: string): string {
 }
 
 function moveOne(source: string, target: string): void {
-  mkdirSync(dirname(target), { recursive: true })
+  makeFolder(dirname(target))
   try {
     renameSync(source, target)
   } catch (e) {
@@ -206,7 +209,7 @@ export function legacyHandoffRefusal(path: string, repo: string): string | null 
   // 폴더 이름이 없으면 git 을 부르지 않는다
   if (!path.includes(LEGACY_DIR)) return null
   const legacy = legacyDir(repo)
-  const full = resolve(path)
+  const full = livePath(resolve(path))
   if (!within(full, legacy) && full !== legacy) return null
   // 같은 옛 경로가 다시 생겨 두 번 옮겨졌으면 가장 최근 대응을 안내한다
   const move = readMoves(repo)?.moves.findLast((m) => m.from === full)
@@ -221,7 +224,7 @@ export function legacyHandoffRefusals(text: string, repo: string): string[] {
   const found = new Set<string>()
   for (const m of text.matchAll(/\/[^\s`'"<>()[\]]+/g)) {
     const token = m[0].replace(/[.,;:]+$/, "")
-    if (token.includes(`/${basename(legacy)}/`) && within(resolve(token), legacy)) found.add(token)
+    if (token.includes(`/${basename(legacy)}/`) && within(livePath(resolve(token), { soft: true }), legacy)) found.add(token)
   }
   return [...found].map((token) => legacyHandoffRefusal(token, repo)!)
 }

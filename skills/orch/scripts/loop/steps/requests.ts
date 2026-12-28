@@ -32,6 +32,7 @@ import { coveredRepos, findMain, findReceivingMain, runAlive } from "../../lib/c
 import { knowledgeNext } from "../../lib/help/knowledge.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import { log, oneLine } from "./shared.ts"
+import { folderDoubt } from "../../lib/folder-place.ts"
 
 // 한 저장소의 요청 기록을 돈다. 맡은 저장소(설정 pipeline.main_repos)의 기록도 같은 길로 돈다
 // mine 이 있으면 그 판정이 참인 기록만 돈다(맡은 저장소에서 다른 메인에게 간 요청을 건드리지 않는다)
@@ -113,6 +114,8 @@ export async function notifyUnacked(ctx: StepContext, _state: StepState): Promis
   // 같은 저장소를 여러 메인이 맡으면 요청을 받은 메인(to_run)만 돈다. 받은 메인이 끝났으면 저장소 자신에서 찾은 첫 메인(findReceivingMain)이 이어 맡는다
   for (const repo of coveredRepos(ctx.repo)) {
     try {
+      const doubt = folderDoubt(repo)
+      if (doubt !== null) throw new Error(doubt)
       if (findMain(repo).kind !== "none") continue
       let heir: boolean | null = null
       const isHeir = () =>

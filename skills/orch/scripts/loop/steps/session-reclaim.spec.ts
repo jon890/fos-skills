@@ -10,6 +10,7 @@ import { ConfigError } from "../../core/config.ts"
 import { LockTimeout } from "../../../../../modules/file-lock.ts"
 import { processItem } from "../../../../machine-cleanup/scripts/delete_sessions.ts"
 import { findOrphanSessions, folderStats, type Orphan } from "../../../../machine-cleanup/scripts/lib/session_survey.ts"
+import { withRun } from "../../lib/proc.ts"
 import type { StepContext, StepState } from "./context.ts"
 import { classifyOrchWorktree, reclaimOrchSessions, reclaimScope, reclaimSessions, runSessionReclaim, type SessionReclaimIo, type WorktreeProbe } from "./session-reclaim.ts"
 import { parseSessionReclaim, type ReclaimRuns } from "./session-reclaim.schema.ts"
@@ -242,6 +243,27 @@ test("orch 가 만든 워크트리 자리의 사라진 폴더만 지우고, 워�
     assert.equal(classifyOrchWorktree(kept, {}, found(main)), "skip", kept)
   }
   assert.equal(classifyOrchWorktree(cwd, {}, found(main, { gitCommon: () => join(main, "repo.git") })), "skip", "주 checkout 의 .git 폴더가 아니다")
+})
+
+test("작업 폴더를 정하지 못한 저장소의 대화 기록은 지우지 않고, 정한 뒤에 지운다", () => {
+  const { main, cwd } = layout(tempRoot())
+  const put = (rel: string) => {
+    mkdirSync(join(main, rel, ".."), { recursive: true })
+    writeFileSync(join(main, rel), "{}")
+  }
+  put(".orch/store-gate/folder-move.json")
+  assert.equal(classifyOrchWorktree(cwd, {}, found(main)), "skip", "이름을 바꾸는 중이다")
+  assert.equal(classifyOrchWorktree(cwd, { ORCH_DIR: ".orch" }, found(main)), "skip", "ORCH_DIR 로 적어도 같다")
+  rmSync(join(main, ".orch/store-gate"), { recursive: true })
+  assert.equal(classifyOrchWorktree(cwd, {}, found(main)), "delete")
+  put(".foreman/store-gate/root.json")
+  put(".orch/state/loop.json")
+  withRun(
+    () => ({ code: 0, stdout: "", stderr: "", timedOut: false }),
+    () => assert.equal(classifyOrchWorktree(cwd, {}, found(main)), "skip", "옮긴 뒤 .orch 에 상태가 다시 생겼다"),
+  )
+  rmSync(join(main, ".orch"), { recursive: true })
+  assert.equal(classifyOrchWorktree(cwd, {}, found(main)), "delete", "옮긴 저장소다")
 })
 
 test("남은 상위 폴더가 하나도 없으면 지우지 않는다", () => {

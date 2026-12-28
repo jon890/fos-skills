@@ -111,7 +111,8 @@ describe("합친 공통 지시서", () => {
   })
 
   test("합친 문서를 워크트리에 쓰지 못하면 원본으로 돌리지 않고 멈춘다", async () => {
-    writeFileSync(join(worktree, ".orch"), "폴더가 아니라 파일이다")
+    mkdirSync(join(worktree, ".orch"), { recursive: true })
+    writeFileSync(join(worktree, ".orch", "worker-specs"), "폴더가 아니라 파일이다")
     ready("ctx_1")
     const r = await launch(["--worktree", worktree, "--", ...CLAUDE])
     assert.equal(r.code, 1, both(r))

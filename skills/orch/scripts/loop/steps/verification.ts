@@ -75,6 +75,7 @@ import { reporter } from "./errors.ts"
 import { iso, log, oneLine, ownerOf, rowsOf } from "./shared.ts"
 import type { OwnPr } from "./shared.ts"
 import { parseVerificationNotices, type VerificationNotices } from "./verification-notices.schema.ts"
+import { keyPath } from "../../lib/folder-paths.ts"
 
 type Row = Record<string, unknown>
 type Events = readonly VerificationEvent[]
@@ -214,7 +215,7 @@ function cloudNeeds(
     if (quoted(work) && others()) return []
     const path = realPath(work.spec)
     const events = eventsOf(work.specBranch)
-    const asked = requestsOf(events, "spec", path).at(-1)
+    const asked = requestsOf(events, "spec", keyPath(path)).at(-1)
     if (asked) {
       const cancelled = verificationState(events, asked.pr).status === "cancelled"
       const done = asked.pr !== null && asked.pr !== pr.number && (cancelled ? lastMerge(events, asked.pr)?.step === "done" : !claims(work, pr) && merged(events, asked.pr))
@@ -277,7 +278,7 @@ function supplement(
   for (const pr of mine) {
     const found: { path: string; reason: string }[] = specs.filter((one) => one.branch === pr.branch && (one.pr ?? pr.number) === pr.number)
     const known = records.find(({ branch }) => branch === pr.branch)
-    const asked = (path: string) => known !== undefined && requestsOf(known.events, "spec", path).some((event) => event.pr === pr.number)
+    const asked = (path: string) => known !== undefined && requestsOf(known.events, "spec", keyPath(path)).some((event) => event.pr === pr.number)
     // 이미 옮긴 작업은 다시 보지 않는다. 닫힌 앞 PR 의 상태를 틱마다 묻지 않는다
     const works = clouds.filter((row) => (row.pr === pr.number ? row.specBranch !== pr.branch : claims(row, pr)) && !asked(realPath(row.spec)))
     if (works.length > 0) guard(pr.branch, () => void found.push(...cloudNeeds(ctx, works, clouds, pr, eventsOf, merged)))
@@ -288,7 +289,7 @@ function supplement(
         const linked = linkVerification(repo, pr.branch)
         if (!linked.ok) throw new Error(linked.error)
         const events = linked.events ?? []
-        const before = requestsOf(events, "spec", spec.path).at(-1)?.pr
+        const before = requestsOf(events, "spec", keyPath(spec.path)).at(-1)?.pr
         if (before === null || before === pr.number) return
         // 이 작업의 표시가 있는 PR 은 앞 PR 이 머지됐어도 같은 지시서의 일이다
         const same = clouds.some((row) => realPath(row.spec) === spec.path && claims(row, pr))

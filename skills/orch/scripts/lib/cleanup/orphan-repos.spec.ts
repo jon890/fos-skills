@@ -121,6 +121,16 @@ describe("볼 수 없는 저장소", () => {
     assert.match(ask(() => skipReason(fx.repo)) ?? "", /설정을 읽지 못했다/)
   })
 
+  test("작업 폴더의 이름을 바꾸는 중이거나 어느 폴더인지 정할 수 없으면 건너뛴다", () => {
+    mkdirSync(join(fx.repo, ".orch", "store-gate"), { recursive: true })
+    writeFileSync(join(fx.repo, ".orch", "store-gate", "folder-move.json"), "{}")
+    assert.match(ask(() => skipReason(fx.repo)) ?? "", /이름을 바꾸는 중/)
+    rmSync(join(fx.repo, ".orch", "store-gate"), { recursive: true })
+    mkdirSync(join(fx.repo, ".foreman"), { recursive: true })
+    for (const name of [".orch", ".foreman"]) writeFileSync(join(fx.repo, name, "board.json"), "{}")
+    assert.match(ask(() => skipReason(fx.repo)) ?? "", /정할 수 없다/)
+  })
+
   test("orch 폴더를 옮기기 전이면 건너뛴다", () => {
     mkdirSync(join(fx.repo, ".omc", "orch"), { recursive: true })
     writeFileSync(join(fx.repo, ".omc", "orch", "config.json"), "{}")

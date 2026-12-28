@@ -8,6 +8,13 @@ import { cloudRow, cloudSpec, cloudWorld, openCodex, type CloudWorld } from "../
 import { test } from "../../../tests/helpers/lock-test.ts"
 import { linkedWorktree } from "../../../tests/helpers/repo-git.ts"
 import { registerRun } from "../coordinator/loop.ts"
+import { coveredRepos, findReceivingMain, otherLoopRepo } from "../coordinator/main-coordinator.ts"
+import { ensureMain } from "../coordinator/open-main.ts"
+import { coveredBy } from "../../loop/steps/launch-queue.ts"
+import { otherRepos } from "../cleanup/orphan-repos.ts"
+import { feedbackFolders } from "../records/feedback-loop.ts"
+import { startsIn } from "../usage/routing-policy.ts"
+import { FOLDER_RECORD } from "../work-folder.ts"
 import { real, saveText } from "../fs.ts"
 import { fixedRecommend, lintSpecs } from "../../spec/spec-lint.ts"
 import { readSpecFrontmatter } from "../spec/spec-frontmatter.ts"
@@ -731,6 +738,97 @@ test("자기 메인이나 저장소 목록을 Orca 에서 읽지 못하면 맡�
   Object.assign(orca, { repos: [hub, world.repo], runs: null })
   world.run(() => registerRun(world.repo, "run_own", null))
   assert.equal(kind(), "unknown", "자기 메인이 있는지 읽지 못했다")
+})
+
+// 저장소 하나가 막혔거나 이동이 멈춘 두 상태
+const STUCK: [string, (repo: string) => void][] = [
+  ["막혔다", (repo) => (mkdirSync(join(repo, ".foreman")), writeFileSync(join(repo, ".foreman/board.json"), "{}"))],
+  ["이동이 멈췄다", (repo) => (mkdirSync(join(repo, ".orch/store-gate"), { recursive: true }), writeFileSync(join(repo, ".orch", FOLDER_RECORD), "{}"))],
+]
+
+for (const [label, stick] of STUCK) {
+  test(`등록된 다른 저장소 하나가 ${label}고 해도 루프 찾기, 요청 받을 메인 찾기, 저장소 목록은 기다리지 않고 나머지 저장소로 답한다`, () => {
+    const bad = world.addRepo("bad")
+    world.config({ pipeline: { main_repos: [world.repo] } }, bad)
+    loopOf(bad, true)
+    stick(bad)
+    const hub = addHub()
+    answerOrca({ repos: [bad, hub, world.repo], runs: ["run"] })
+    const orca = world.extra!
+    world.extra = (argv, opts) => (argv.includes("ls-files") ? { code: 0, stdout: "", stderr: "", timedOut: false } : orca(argv, opts))
+    const started = Date.now()
+    world.run(() => {
+      registerRun(hub, "run", null)
+      assert.equal(otherLoopRepo(world.repo, "run"), hub)
+      assert.equal(otherLoopRepo(world.repo, "run_none"), null)
+      assert.deepEqual(cloudKeeper(world.repo), { kind: "main", repo: hub })
+      assert.deepEqual([findReceivingMain(world.repo, world.repo).via, findReceivingMain(world.repo, world.repo).main.kind], [hub, "main"])
+      const repos = [bad, hub].map((path) => ({ name: basename(path), path }))
+      assert.deepEqual(
+        feedbackFolders(repos).map((folder) => [folder.repo.path, folder.unread !== undefined]),
+        [
+          [bad, true],
+          [hub, false],
+        ],
+      )
+      assert.deepEqual([startsIn(bad), startsIn(hub)], [[], []], "이력을 읽지 못한 저장소도 오류로 끝내지 않는다")
+      const others = otherRepos(world.repo)
+      assert.ok(others.ok && others.repos.includes(bad), "정리는 그 저장소를 목록에 두고, 볼 차례에 이유를 남긴다")
+      const seen = untrackedClouds(world.repo).places.find((place) => place.repo === bad)
+      assert.match(seen?.error ?? "", /정할 수 없다|이름을 바꾸는 중/)
+    })
+    assert.ok(Date.now() - started < 10_000, "멈춘 이동을 30초씩 기다리지 않는다")
+  })
+}
+
+for (const [label, stick] of STUCK) {
+  test(`이 저장소를 맡은 메인의 저장소가 ${label}고 해도 메인이나 루프가 없다고 하지 않고, 승인을 받았어도 메인 세션을 하나 더 띄우지 않는다`, () => {
+    const hub = addHub()
+    const from = world.addRepo("from")
+    answerOrca({ repos: [hub, world.repo, from], runs: ["run"] })
+    const orca = world.extra!
+    const launched: string[] = []
+    const reply = (result: unknown) => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: "", timedOut: false })
+    world.extra = (argv, opts) => {
+      if (argv.includes("ls-files")) return { code: 0, stdout: "", stderr: "", timedOut: false }
+      if (argv[1] === "repo" && argv[2] === "show") return reply({})
+      if (argv[1] === "agent" && argv[2] === "launch") {
+        launched.push(argv.join(" "))
+        return reply({ outcome: { kind: "terminal", handle: "term_new" } })
+      }
+      return orca(argv, opts)
+    }
+    world.run(() => registerRun(hub, "run", null))
+    let clock = Date.now()
+    const timing = { now: () => clock, sleep: (ms: number) => void (clock += ms) }
+    const open = (options: Record<string, string>) =>
+      world.run(() => ensureMain({ repo: world.repo, fromRepo: from, title: "일", kind: "요청", args: ["request", "send"], options, out: () => {} }, timing))
+    const approved = { "open-main": "네", agent: "claude" }
+    assert.ok("main" in open(approved), "막히지 않았으면 맡은 메인을 찾는다")
+    stick(hub)
+    world.run(() => {
+      const { main, via } = findReceivingMain(world.repo, from)
+      assert.ok(main.kind === "unknown" && via === null, JSON.stringify(main))
+      assert.match(main.error, /hub 의 메인이 맡았는지 읽지 못했다\. .*(정할 수 없다|이름을 바꾸는 중)/)
+      const keeper = cloudKeeper(world.repo)
+      assert.ok(keeper.kind === "unknown", JSON.stringify(keeper))
+      assert.match(keeper.reason, /hub 의 메인이 맡았는지 읽지 못했다/)
+      // 클라우드 표시를 지우는 none 이 아니라, 이번 틱을 넘기는 other 다
+      assert.equal(coveredBy(from, world.repo), "other")
+    })
+    for (const options of [{}, approved]) {
+      const got = open(options)
+      assert.ok(!("main" in got) && !got.noMain && /^MAIN-OPEN-FAIL .*hub 의 메인이 맡았는지/.test(got.lines[0]), JSON.stringify(got))
+    }
+    assert.deepEqual(launched, [])
+  })
+}
+
+test("이 저장소의 설정을 막힌 폴더 때문에 읽지 못하면 맡은 저장소가 없다고 하지 않는다", () => {
+  world.config({ pipeline: { main_repos: [world.repo] } })
+  STUCK[0][1](world.repo)
+  world.extra = (argv) => (argv.includes("ls-files") ? { code: 0, stdout: "", stderr: "", timedOut: false } : null)
+  assert.throws(() => world.run(() => coveredRepos(world.repo)), /STATE-FOLDER/)
 })
 
 test("메인이 ORCH_DIR 을 써도 담당 저장소의 기록은 그 저장소에서 읽고, 읽은 뒤 ORCH_DIR 을 되돌린다", () => {

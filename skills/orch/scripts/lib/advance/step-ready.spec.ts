@@ -1,11 +1,11 @@
 // 보드 프로세스 호출 경계와 표시 후보의 사전 검사를 함께 확인한다.
 import assert from "node:assert/strict"
-import { mkdirSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "../../../tests/helpers/repo-path-test.ts"
 import type { TestContext } from "node:test"
 import { tempDir } from "../../../../../modules/testkit/temp.ts"
-import { boardReadySteps } from "./step-ready.ts"
+import { boardKey, boardReadySteps, readyFile, recordReleased, withBoardNotices } from "./step-ready.ts"
 import { collectStages } from "./movement.ts"
 import { featureMergePlan } from "../../core/feature-stages.ts"
 import { readyNotices } from "../../core/step-ready.ts"
@@ -174,4 +174,39 @@ test("띄운 단계의 멈춤 확인은 항목에서 제외한 PR 이 열려 있
   assert.deepEqual(stalled(), [])
   updateFollowState(c.repo, (state) => setRecord(state, "a", "12", { state: "ignored", mergedAt: "", stages: [], notified: null }))
   assert.deepEqual(stalled(), ["a"])
+})
+
+test("다른 저장소의 폴더 이동이 멈춰 있어도 기다리지 않고 그 보드의 알림과 푼 단계의 기록을 남기며, 사라진 보드의 기록만 지운다", (t) => {
+  const c = setup(t)
+  c.put([{ id: "a", status: "doing", details: [{ text: "1. 결과 확인", done: false }] }])
+  const board = join(c.repo, ".orch/board.json")
+  const other = tempDir("lib-step-ready-other-", t)
+  // 이름은 이미 바뀌었고 진행 기록이 남은 채 멈춘 이동. 기록의 키는 옛 이름이다
+  mkdirSync(join(other, ".foreman/store-gate"), { recursive: true })
+  writeFileSync(join(other, ".foreman/store-gate/folder-move.json"), "{}")
+  writeFileSync(join(other, ".foreman/board.json"), JSON.stringify({ items: [] }))
+  const moving = join(other, ".orch/board.json")
+  const gone = join(c.repo, "gone/.orch/board.json")
+  process.env.ORCH_MACHINE_DIR = join(c.repo, "machine")
+  mkdirSync(process.env.ORCH_MACHINE_DIR)
+  const notices = { b: { step: "1. 다음", mark: "ask", at: 1, again: null } }
+  const rows = [{ item: "b", step: "다음", at: 1, told: true }]
+  const put = () => writeFileSync(readyFile(), JSON.stringify({ boards: { [moving]: { notices }, [gone]: { notices } }, released: { [moving]: rows, [gone]: rows } }))
+  const writes: [string, () => void][] = [
+    ["푼 단계를 적을 때", () => recordReleased(board, [{ item: "a", step: "결과 확인", told: false }], 2)],
+    ["알림을 적을 때", () => withBoardNotices(c.repo, board, () => ({}))],
+  ]
+  for (const [label, write] of writes) {
+    put()
+    const started = Date.now()
+    write()
+    // 기다리면 이동을 기다리는 한도인 30초가 걸린다
+    assert.ok(Date.now() - started < 10_000, label)
+    const stored = JSON.parse(readFileSync(readyFile(), "utf8"))
+    assert.deepEqual([stored.boards[moving], stored.released[moving]], [{ notices }, rows], label)
+    assert.deepEqual([stored.boards[gone], stored.released[gone]], [undefined, undefined], label)
+  }
+  put()
+  writes[0][1]()
+  assert.deepEqual(JSON.parse(readFileSync(readyFile(), "utf8")).released[boardKey(board)], [{ item: "a", step: "결과 확인", told: false, at: 2 }])
 })

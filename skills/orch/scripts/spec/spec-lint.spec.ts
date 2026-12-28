@@ -27,10 +27,10 @@ import { FINISH_STAGE_HINT } from "../core/board-find.ts"
 import { GROUPS } from "../lib/commands.ts"
 import { CLOUD_LOCAL, DATA_PATH, fixedRecommend, INPUT_FOLDER, lintSpecs, main, liveRecommend, renderFinding, SCRIPT_BASE_DIRS, scriptFolderOutsideRule, type Recommend } from "./spec-lint.ts"
 
-test("작업 폴더 정규식 소스는 지금 식과 같다", () => {
-  const input = /^(?:\.\/)?\.orch\/(?:data|specs)\//
-  const data = /(?:\.orch|paths root\s*\)["']?)\/data\/((?:<[^>\n]*>|[^\s`'"()/<])+)/g
-  const cloud = /(?:^|[\s`'"(])((?:~\/|\/Users\/|\.orch\/)[^\s`'")]*)/
+test("지시서의 작업 폴더 경로를 찾는 식은 두 폴더 이름을 맞춘다", () => {
+  const input = /^(?:\.\/)?\.(?:orch|foreman)\/(?:data|specs)\//
+  const data = /(?:\.(?:orch|foreman)|paths root\s*\)["']?)\/data\/((?:<[^>\n]*>|[^\s`'"()/<])+)/g
+  const cloud = /(?:^|[\s`'"(])((?:~\/|\/Users\/|\.(?:orch|foreman)\/)[^\s`'")]*)/
   assert.equal(INPUT_FOLDER.source, input.source)
   assert.equal(INPUT_FOLDER.flags, input.flags)
   assert.equal(DATA_PATH.source, data.source)

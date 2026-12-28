@@ -1,16 +1,18 @@
 // orch 가 쓰는 보드 경로: 명시 값, finish.board, work-board 기본 위치 순서다.
-// finish.board 가 옛 위치(.omc/...)를 가리키는데 그 파일이 없고 같은 루트의 .orch/board.json 이 있으면 새 파일을 쓴다.
+// finish.board 가 옛 위치(.omc/...)를 가리키는데 그 파일이 없고 같은 루트의 작업 폴더에 board.json 이 있으면 새 파일을 쓴다.
 // 옛 설정을 그대로 둔 저장소를 다른 저장소에서 띄울 때 보드를 못 읽던 일을 막는다. staleBoardSetting 이 고칠 설정을 알린다.
 // config 가 paths 를 읽으므로 설정을 읽는 경로 함수는 이 모듈에 둔다.
 import { existsSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, isAbsolute, join, resolve, sep } from "node:path"
-import { BOARD_FILE, LEGACY_BOARD_FILES, defaultBoardPath } from "../../../../../modules/work-board/path.ts"
+import { boardPathIn, boardRootOf, LEGACY_BOARD_FILES, defaultBoardPath } from "../../../../../modules/work-board/path.ts"
 import type { BoardOp } from "../../../../../modules/work-board/ops.ts"
 import { transact, type PurePlan, type TxOptions, type TxResult } from "../../../../../modules/work-board/store.ts"
 import { ConfigError, loadConfig } from "../config.ts"
+import { livePath } from "../folder-paths.ts"
 import { real } from "../fs.ts"
 import { mainCheckout } from "../git.ts"
+import { rethrowUnavailable } from "../folder-place.ts"
 
 // orch 가 보드를 쓰는 입구. 보드 저장소의 transact 를 부르고, board.ts CLI 가 내던 글(stdout 의 결과 JSON 한 줄,
 // stderr 의 경고와 거절 글, 종료 코드 0/1)을 함께 돌려준다. 호출부가 사람에게 보이던 글과 종료 코드를 그대로 낼 수 있게 하려는 것이다.
@@ -63,14 +65,15 @@ export function boardPath(repo: string, explicit?: string | null): string {
 
 // finish.board 를 설정한 저장소의 승인 카드가 쓰는 루트. 보드창은 보드가 있는 루트의 store/board/approvals.json
 // (옛 배치면 state/approvals.json)을 읽으므로, 카드도 그 루트에 저장해야 창에 보인다. 설정이 없거나 깨졌거나 보드 위치가 `<루트>/.orch/board.json` 꼴이 아니면 repo 를 그대로 쓴다.
+// 보드가 있는 저장소의 폴더를 정하지 못하면 던진다. repo 로 바꾸면 카드가 없는 것으로 보고 새 승인 파일을 만든다
 export function approvalRoot(repo: string): string {
   try {
     const configured = loadConfig(repo).finish?.board
     if (typeof configured !== "string" || !configured) return repo
     const file = boardPath(repo)
-    if (file.endsWith(sep + BOARD_FILE)) return resolve(file.slice(0, -BOARD_FILE.length))
-    return legacyBoardRoot(file) ?? repo
-  } catch {
+    return boardRootOf(file) ?? legacyBoardRoot(file) ?? repo
+  } catch (error) {
+    rethrowUnavailable(error)
     return repo
   }
 }
@@ -78,18 +81,18 @@ export function approvalRoot(repo: string): string {
 // 보드 파일이 있는 저장소의 주 checkout. 보드가 git 저장소 밖에 있으면 주인 저장소를 정할 수 없어 null 이다.
 export function boardOwner(file: string): string | null {
   const absolute = resolve(file)
-  const root = absolute.endsWith(sep + BOARD_FILE) ? resolve(absolute.slice(0, -BOARD_FILE.length)) : (legacyBoardRoot(absolute) ?? dirname(absolute))
+  const root = boardRootOf(absolute) ?? legacyBoardRoot(absolute) ?? dirname(absolute)
   if (!existsSync(root)) return null
   const main = mainCheckout(root)
   return existsSync(join(main, ".git")) ? main : null
 }
 
-// 옛 위치의 보드 파일이 없고 같은 루트에 새 위치(BOARD_FILE) 파일이 있으면 그 경로, 아니면 null
+// 옛 위치의 보드 파일이 없고 같은 루트의 작업 폴더에 보드가 있으면 그 경로, 아니면 null
 function movedBoard(path: string): string | null {
   if (existsSync(path)) return null
   const root = legacyBoardRoot(path)
   if (!root) return null
-  const fresh = join(root, BOARD_FILE)
+  const fresh = boardPathIn(root)
   return existsSync(fresh) ? fresh : null
 }
 
@@ -108,7 +111,8 @@ export function staleBoardSetting(repo: string): [string, string] | null {
 
 export function resolveBoardSetting(repo: string, value: string): string {
   const expanded = value === "~" ? homedir() : value.startsWith("~/") ? join(homedir(), value.slice(2)) : value
-  return isAbsolute(expanded) ? expanded : join(mainCheckout(repo), expanded)
+  // 보드가 있는 저장소의 폴더를 옮겼으면 설정이나 인자의 경로는 옛 이름일 수 있다
+  return livePath(isAbsolute(expanded) ? expanded : join(mainCheckout(repo), expanded))
 }
 
 // 절대경로 끝에 옛 위치가 있으면 보드를 담는 루트를 돌려준다.

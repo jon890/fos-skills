@@ -14,11 +14,12 @@
 
 import { AsyncLocalStorage } from "node:async_hooks"
 import { spawnSync } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { basename, dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { writeFileAtomic } from "../../../../modules/kit/atomic-write.ts"
 import { mergedSince, type History } from "../lib/cloud/merged.ts"
+import { makeFolder } from "../lib/folder-place.ts"
 import { parseReportData, type MergedPrs, type NightBrief, type ReportData } from "../lib/records/night-brief.schema.ts"
 import { itemLine, recordRange, SECTION_ORDER, SECTIONS, type NightRecord } from "../lib/records/night-log.ts"
 
@@ -31,7 +32,7 @@ const MERGED_TITLE = "머지한 PR"
 const DECIDED_TITLE = "대신 정한 것"
 
 export function writeAtomic(file: string, body: string): void {
-  mkdirSync(dirname(file), { recursive: true })
+  makeFolder(dirname(file))
   writeFileAtomic(file, body)
 }
 
@@ -290,7 +291,7 @@ const spawnReportCheck: ReportCheck = (checker, draft) =>
 // 옆의 임시 폴더에 쓰고 검사를 통과한 것만 옮긴다. 던지면 있던 보고서는 그대로다
 export function writeReport(file: string, data: ReportData, brief?: NightBrief): void {
   const body = renderReport(data, brief)
-  mkdirSync(dirname(file), { recursive: true })
+  makeFolder(dirname(file))
   const temp = mkdtempSync(join(dirname(file), ".report-"))
   try {
     const draft = join(temp, basename(file))

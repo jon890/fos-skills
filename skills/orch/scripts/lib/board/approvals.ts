@@ -16,6 +16,7 @@ import { stateFile, type StateFile } from "../state-layout.ts"
 import { approvalRoot } from "./board-file.ts"
 import { bodyRelation } from "./preview-bodies.ts"
 import { APPROVAL_STATES, lookupWorkerTerminals } from "../worker/worker-terminal.ts"
+import { livePath } from "../folder-paths.ts"
 
 // 2026-11-10 실제 bound Run: 11089, 10019, 9270ms. 최댓값의 3배와 30초 중 큰 값.
 export const WORKER_LOOKUP_MS = 33_267
@@ -30,11 +31,22 @@ export function approvalsShared(repo: string): boolean {
 // 테스트가 실제 홈의 승인 파일을 바꾸려 하면 폴더와 잠금을 만들기 전에 던진다
 const refuseRealHome = (repo: string): void => refuseRealHomeInTest(join(orchDir(approvalRoot(repo)), "approvals.json"))
 
+// 카드를 올린 뒤 폴더를 옮겼으면 미리보기의 경로가 옛 이름이다. 같은 보드를 쓰는 다른 저장소의 카드도 들어 있어, 정하지 못한 저장소의 경로는 그대로 둔다
+function withLivePreviews(file: ApprovalFile): ApprovalFile {
+  const live = (path: string): string => livePath(path, { soft: true })
+  const entries = file.entries.map((entry) => {
+    const { preview } = entry
+    if (!preview) return entry
+    return { ...entry, preview: { ...preview, path: live(preview.path), ...(preview.source ? { source: { ...preview.source, path: live(preview.source.path) } } : {}) } }
+  })
+  return { ...file, entries }
+}
+
 function readAt(file: StateFile): ApprovalFile {
   const source = savedText(file)
   if (source === null) return emptyFile()
   try {
-    return parseFile(source)
+    return withLivePreviews(parseFile(source))
   } catch (error) {
     throw new Error(`${file}: ${(error as Error).message}`)
   }

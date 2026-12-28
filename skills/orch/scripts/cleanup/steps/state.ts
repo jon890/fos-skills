@@ -51,6 +51,7 @@ import { sweepFinishedState, trashFolder } from "./finished-state.ts"
 import { livePrHold, livePrs } from "./live-prs.ts"
 import { lookupOf, prCandidates } from "./prs.ts"
 import { git, lines, rebasingBranch } from "./shared.ts"
+import { livePath } from "../../lib/folder-paths.ts"
 
 // 현재 큐의 종료 알림이 아직 로그를 읽을 수 있다. 기록을 읽지 못한 경우에는 로그 폴더 전체를 남긴다.
 function activeAutoLog(repo: string): string | null | undefined {
@@ -60,7 +61,7 @@ function activeAutoLog(repo: string): string | null | undefined {
     const state: unknown = JSON.parse(text)
     if (!isObject(state)) return undefined
     if (state.queue === null || state.queue === undefined) return null
-    return isObject(state.queue) && typeof state.queue.log === "string" && state.queue.log ? resolve(state.queue.log) : undefined
+    return isObject(state.queue) && typeof state.queue.log === "string" && state.queue.log ? livePath(resolve(state.queue.log)) : undefined
   } catch {
     return undefined
   }

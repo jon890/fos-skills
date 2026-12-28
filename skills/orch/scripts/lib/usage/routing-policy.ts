@@ -28,6 +28,7 @@ import { listRepos, recommendationSnapshot, withRepoEnv } from "./dashboard-data
 import { modelPrices } from "./model-prices.ts"
 import { WATCH_MS } from "../../loop/model-watch.ts"
 import { log, oneLine } from "../../loop/steps/shared.ts"
+import { visitOther } from "../folder-place.ts"
 
 export { readRoutingSnapshot as readRoutingPolicy } from "./routing-snapshot.ts"
 export { assignRatios, type RankedShare, type RatioRow } from "./routing-allocation.ts"
@@ -377,8 +378,11 @@ export function collectStarts(repos: Array<{ path: string; home: boolean }>, rea
   return rows
 }
 
+// 폴더를 정하지 못한 저장소 하나 때문에 나머지의 이력까지 버리지 않는다
+export const startsIn = (repo: string): StartLaunch[] => visitOther(repo, () => launchHistory(repo)) ?? []
+
 function defaultStarts(): StartRow[] {
-  return collectStarts(listRepos(null), launchHistory)
+  return collectStarts(listRepos(null), startsIn)
 }
 
 function readStarts(input: RefreshInput): StartRow[] | null {

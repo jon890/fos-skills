@@ -47,6 +47,7 @@ import { sweepArgs } from "../../lib/pr/auto-merge.ts"
 import { scriptPath } from "../../lib/commands.ts"
 import { makeParent } from "../../lib/paths.ts"
 import { mask, readPrivateWords } from "../../lib/private-words.ts"
+import { livePathOr } from "../../lib/folder-paths.ts"
 import { jsonOf, saveText } from "../../lib/fs.ts"
 import { stateFile } from "../../lib/state-layout.ts"
 import { launchDetached, scriptCommand } from "../../lib/proc.ts"
@@ -277,6 +278,7 @@ export async function runBotPrs(ctx: StepContext, state: StepState): Promise<Ste
   if (!prs.ok || ctx.botPrs.length === 0) return { errors }
   const file = stateFile(ctx.repo, "bot-prs.json")
   const record = parseBotPrs(jsonOf(file))
+  for (const entry of Object.values(record.entries)) entry.log = livePathOr(entry.log)
   const found = new Set<string>()
   try {
     await botPrStep(ctx, prs.others ?? [], record, found)
