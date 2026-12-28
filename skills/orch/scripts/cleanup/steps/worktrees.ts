@@ -14,7 +14,7 @@
 //       - cherry 판정은 통과했는데 커밋 안 된 변경이나 원격에 없는 커밋으로 `건너뜀` 이 되면 터미널을 닫지 않고 dispatch 도 반납하지 않는다.
 //         그 변경과 커밋은 그 터미널의 worker 가 만든 것일 수 있어, 워크트리와 함께 남겨 다음 실행이 다시 판정한다
 //     --kill-holders 와 --merged-head 는 MERGED 일 때만이다. CLOSED PR 의 head 는 머지된 커밋이 아니다.
-//     열린 PR 의 끝난 dispatch 터미널은 그대로 남긴다.
+//     열린 PR 의 끝난 dispatch 터미널은 이 단계가 그대로 남긴다. 에이전트까지 끝난 빈 셸은 끝난 지 하루 뒤 ended-shells.ts 가 닫는다.
 //
 // 머지가 끝난 worktree 와 로컬 브랜치, 그 worker 터미널과 지시서를 찾아 정리한다.
 //
@@ -548,9 +548,10 @@ function verifyUnfinished(repo: string, sha: string, since: number, shared: bool
   return reported.some(({ events }) => verifyingNow(events)) ? `${waiting}. 그 브랜치에 끝나지 않은 검증이 있다` : null
 }
 
-// 기록한 검증 워크트리에 열린 터미널과 프로세스를 새로 읽어 닫을 빈 셸 터미널이나 남길 이유를 낸다. 조건은 머리 주석의 「기록한 검증 워크트리」 가 정한다.
+// 워크트리에 열린 터미널과 프로세스를 새로 읽어 닫을 빈 셸 터미널이나 남길 이유를 낸다. 조건은 머리 주석의 「기록한 검증 워크트리」 가 정한다.
+// 끝난 worker 의 빈 터미널 닫기(ended-shells.ts)도 부른다.
 // 터미널의 소유는 verifyShellOwner 가 따로 본다
-function verifyShells(path: string): { close: string[] } | { keep: string; next: string | null } {
+export function verifyShells(path: string): { close: string[] } | { keep: string; next: string | null } {
   const kept = (reason: string, next: string | null = null) => ({ keep: reason, next })
   const terminals = liveTerminals()?.filter((terminal) => !terminalExited(terminal)) ?? null
   if (terminals === null) return kept("터미널 목록 조회 실패")

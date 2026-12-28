@@ -18,11 +18,16 @@
 //     그 밖                                                            그 경로의 터미널을 모두 닫는다
 //     경로는 터미널의 worktreePath 와 글자 그대로 비교한다. `orca terminal list` 가 워크트리 경로를 그대로 준다.
 //
+// 끝난 worker 의 터미널은 endedShellVerdict 가 worker 행으로 먼저 고르고, 위의 판정은 닫기 직전에 한다(cleanup/steps/ended-shells.ts).
+//
 // idleShellVerdict 는 조회하지 않는다. 터미널은 orcaTerminals, 프로세스는 holderRows 로 읽어 넘긴다.
 
 import { basename } from "node:path"
 import { orcaJson } from "../orca.ts"
 import { run } from "../proc.ts"
+import { heldDispatches, isFinished, isLive } from "../worker/worker-state.ts"
+import { rowHandles, workerWorktree, type WorkerRow } from "./ownership.ts"
+import { objectOr } from "../../core/json.ts"
 
 export type ShellTerminal = Record<string, unknown>
 // 그 경로를 작업 디렉터리로 쓰는 프로세스. command 는 `ps -o command=` 의 값이다
@@ -57,6 +62,29 @@ export function idleShellVerdict(input: { path: string; terminals: readonly Shel
   }
   if (input.holders.length < here.length) return { keep: "셸 수가 터미널 수보다 적다(작업 폴더를 옮긴 터미널이 있다)" }
   return { close: here.map((t) => String(t.handle)) }
+}
+
+// orch 가 띄운 worker 의 터미널을 닫아도 되는지 worker 행으로 본다. launched 는 그 터미널로 띄운 기록이 있는 dispatch 다.
+// 닫아도 되면 그 터미널을 쓴 dispatch 를 돌려준다. 부르는 쪽이 그 dispatch 들이 끝난 시각을 마저 본다.
+// 끝난 터미널에 사람이 입력하면 Orca 가 소유를 user_owned 로 바꾼다. owned 이고 남긴 이유가 없는 것만 입력이 없었다고 본다.
+// external, released 와 값이 없는 것은 입력을 알 수 없어 남긴다
+export function endedShellVerdict(input: { path: string; handle: string; launched: ReadonlySet<string>; rows: readonly WorkerRow[] }): { dispatches: string[] } | { keep: string } {
+  const { path, handle, launched } = input
+  const rows = input.rows.filter((row) => rowHandles(row).has(handle) || workerWorktree(row) === path)
+  const ids = (some: readonly WorkerRow[]) => some.map((row) => String(row.dispatchId ?? "?"))
+  const live = rows.filter(isLive)
+  if (live.length) return { keep: `살아 있는 dispatch (${ids(live).join(", ")})` }
+  const held = heldDispatches([...rows])
+  if (held.length) return { keep: `끊긴 dispatch 를 이어 갈 수 있다 (${held.map((one) => one.dispatch).join(", ")})` }
+  const used = rows.filter((row) => rowHandles(row).has(handle))
+  if (!ids(used).some((id) => launched.has(id))) return { keep: "이 터미널로 띄운 dispatch 를 worker 목록에서 찾지 못했다" }
+  const open = used.filter((row) => !isFinished(row))
+  if (open.length) return { keep: `끝났는지 모르는 dispatch (${ids(open).join(", ")})` }
+  for (const row of used) {
+    const { ownershipState, retainedReason } = objectOr(row.resource)
+    if (ownershipState !== "owned" || given(retainedReason)) return { keep: `사람이 입력하지 않았는지 알 수 없다 (${[ownershipState, retainedReason].filter(given).join(", ") || "소유 상태 없음"})` }
+  }
+  return { dispatches: ids(used) }
 }
 
 // pid 마다 명령과 자식 유무. ps 를 읽지 못하면 null 이다. 목록에 없는 pid(그사이 끝났다)는 뺀다

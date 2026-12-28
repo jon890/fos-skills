@@ -1,6 +1,6 @@
 // 주인 없이 남은 워크트리와 브랜치를 판정해 기록하고(--orphans), 앞 차례에 지울 예정으로 적은 것을 지운다(orphan-delete.ts).
 // 임시 워크트리(브랜치 없는 워크트리)도 여기서 판정한다. 설정 cleanup.orphan.delete 가 거짓이면 기록만 한다.
-// 조건이 찬 남김 표시를 푸는 것(keep-marks.ts)도 여기서 부른다.
+// 조건이 찬 남김 표시를 푸는 것(keep-marks.ts)과 끝난 worker 의 빈 터미널을 닫는 것(ended-shells.ts)도 여기서 부른다.
 // --apply 가 없으면 기록을 쓰지 않고 판정만 낸다. 알림은 상주 루프가 기록을 읽어 보낸다(lib/cleanup/orphan-notice.ts).
 // 루프가 꺼진 다른 저장소(--other-repo)에서는 알릴 루프가 없으므로 이 단계가 판정 뒤에 알림까지 보낸다.
 
@@ -13,6 +13,7 @@ import { loadConfig } from "../../lib/config.ts"
 import { defaultBase } from "../../lib/git.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import { collectOrphans, type Target } from "./orphan-collect.ts"
+import { closeEndedShells } from "./ended-shells.ts"
 import { releaseMarks } from "./keep-marks.ts"
 import { deleteOrphans, deletionOff } from "./orphan-delete.ts"
 
@@ -67,6 +68,7 @@ export async function cleanupOrphans(ctx: StepContext, state: StepState): Promis
     // 부른 뒤 잠금을 잡기까지 그 저장소의 루프가 켜졌으면 그 루프가 맡는다
     const present = args.otherRepo ? loopPresent(repo) : null
     if (present) return log(`주인 없음 건너뜀: ${present}`)
+    await closeEndedShells(ctx)
     const base = args.otherRepo ? defaultBase(repo) : args.base
     if (base === null) return log("주인 없음 건너뜀: origin/HEAD 를 읽지 못해 기준 브랜치를 모른다")
     const before = loadEntries(repo)
