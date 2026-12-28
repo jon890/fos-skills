@@ -1,11 +1,12 @@
 import type { Args, Log, Pr, Terminal } from "./shared.ts"
 import { LookupError, rowHandles, workerWorktree } from "../../lib/cleanup/ownership.ts"
-import { REAL_HOST, holderPids, onlyIdleShells } from "./processes.ts"
+import { REAL_HOST, describe, holderPids, onlyIdleShells } from "./processes.ts"
 import { RUN_TIMEOUT_SEC, resourceOf, run, truthy } from "./shared.ts"
 import type { WorkerRow } from "../../lib/cleanup/ownership.ts"
 import { closeTerminal as closeOrcaTerminal, orcaBin, withFull } from "../../lib/orca.ts"
 import { isFinished, isLive } from "../../lib/worker/worker-state.ts"
-import { isObject, objectOr } from "../../core/json.ts"
+import { closeRechecked, exitedTab } from "../../lib/cleanup/idle-shells.ts"
+import { isObject } from "../../core/json.ts"
 import { readLaunch } from "../../lib/launch/launched.ts"
 import { realPath } from "../../lib/fs.ts"
 
@@ -60,13 +61,6 @@ export function liveTerminals(): Terminal[] | null {
   return result.terminals.filter(isObject)
 }
 
-// 셸이 끝난 것이 확인된 터미널. Orca 는 셸이 끝난 터미널도 목록에 낸다.
-// 연결만 끊긴 것(connected 가 false)은 셸이 살아 있을 수 있어 끝난 것으로 보지 않는다. 다른 곳의 판정(sessions.ts 의 openTerminals)은 둘을 함께 닫힌 것으로 본다
-export function terminalExited(terminal: Terminal): boolean {
-  if (terminal.connected === true) return false
-  return [terminal.status, terminal.verdict, objectOr(terminal.liveness).verdict].includes("exited")
-}
-
 // 터미널이 열린 워크트리의 실제 경로. 모르면 null 이다.
 // Orca 는 워크트리를 찾지 못한 터미널에 빈 문자열을 답한다. realPath 는 그것을 지금 폴더로 바꾸므로 먼저 거른다
 export function terminalPath(terminal: Terminal): string | null {
@@ -81,6 +75,14 @@ export function terminalsAt(terminals: Terminal[] | null, path: string): string[
     if (typeof t.handle === "string" && t.handle && terminalPath(t) === target) handles.push(t.handle)
   }
   return handles
+}
+
+// terminalsAt 에서 셸이 끝난 탭을 뺀 것. 워크트리를 남길지는 이것으로 본다
+export function openAt(terminals: Terminal[], path: string): string[] {
+  return terminalsAt(
+    terminals.filter((t) => !exitedTab(t)),
+    path,
+  )
 }
 
 // 워크트리와 다른 표기의 경로로 열렸고 worker 행이 가리키지 않는 터미널. 사용자가 연 것일 수 있어 닫지 않는다
@@ -101,6 +103,29 @@ export function closeTerminals(handles: string[], apply: boolean, log: Log, what
     if (apply) log(closeOrcaTerminal(handle, { checkResponse: false, timeoutMs: RUN_TIMEOUT_SEC * 1000 }) ? `  ${what} 닫음 ${handle}` : `  ${what} 닫기 실패 ${handle}`)
     else log(`  ${what}을 닫을 것 ${handle}`)
   }
+}
+
+// 그 워크트리에 남은 끝난 탭
+export const exitedAt = (terminals: Terminal[], path: string): string[] => terminalsAt(terminals.filter(exitedTab), path)
+
+// 그 워크트리에 남은 끝난 탭을 닫는다. 그사이 셸이 다시 열렸거나 목록을 읽지 못했으면 거기서 멈추고, 워크트리를 남길 이유를 낸다
+export function closeExitedTabs(listed: Terminal[], path: string, apply: boolean, log: Log): string | null {
+  const exited = exitedAt(listed, path)
+  if (!exited.length) return null
+  if (apply) return closeRechecked({ close: exited, exited }, (handle) => closeTerminals([handle], true, log, "끝난 탭"), liveTerminals)
+  closeTerminals(exited, false, log, "끝난 탭")
+  return null
+}
+
+// 끝난 탭을 닫은 워크트리에 지우기 바로 앞에서 터미널이나 쓰는 프로세스가 남았으면 그 이유. listed 에 끝난 탭이 없었으면 다시 보지 않는다
+export function usedAfterTabs(listed: Terminal[], path: string): string | null {
+  if (!exitedAt(listed, path).length) return null
+  const now = liveTerminals()
+  if (now === null) return "터미널 목록 조회 실패"
+  const left = terminalsAt(now, path)
+  if (left.length) return `끝난 탭을 닫은 뒤에도 Orca 터미널이 있다(${left.join(", ")})`
+  const pids = holderPids(path, REAL_HOST)
+  return pids.length ? `끝난 탭을 닫은 뒤 그 경로를 쓰는 프로세스 ${pids.length} 개(${describe(pids, REAL_HOST)})` : null
 }
 
 // --close-own-taken-over 로 소유 확인에서 뺄 터미널 handle 집합. 조건 하나라도 어긋나면 빈 집합이다.

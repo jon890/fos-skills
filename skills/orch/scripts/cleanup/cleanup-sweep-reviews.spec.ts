@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe } from "node:test"
 import { test } from "../../tests/helpers/repo-path-test.ts"
-import { branches, fx, git, has, lacks, runSweep } from "../../tests/fixtures/cleanup-sweep.ts"
+import { atTerminalList, branches, calls, deadTab, fx, git, has, lacks, revive, runSweep, sweepCalls, sweepEachList, type ListChange } from "../../tests/fixtures/cleanup-sweep.ts"
 import { breakLaunch } from "../../tests/fixtures/temp-worktrees.ts"
 import { recordLaunch } from "../lib/launch/launched.ts"
 
@@ -233,6 +233,58 @@ describe("리뷰 흔적", () => {
     return path
   }
 
+  test("리뷰 워크트리는 닫기 전 어느 조회에서든 끝난 탭의 셸이 다시 열려 있으면 닫지도 지우지도 않고 이유를 적는다", async () => {
+    fx.prViews["82"] = { state: "MERGED", headRefOid: prHead(82) }
+    const path = reviewWorktree(82)
+    fx.terminals = [deadTab(path, "term_0")]
+    const kept = await sweepEachList(path, revive)
+    has(kept.at(-1)!, `건너뜀 리뷰 워크트리 ${path} (#82): 확인하는 사이 끝난 탭에서 셸이 다시 열렸다(터미널 term_0)`)
+    assert.equal(sweepCalls("terminal close").length, 1, "지운 차례에만 닫는다")
+  })
+
+  test("리뷰 워크트리는 닫기 앞이나 닫은 뒤에 터미널 목록을 읽지 못하면 지우지 않고 이유를 적는다", async () => {
+    fx.prViews["83"] = { state: "MERGED", headRefOid: prHead(83) }
+    const path = reviewWorktree(83)
+    fx.terminals = [deadTab(path, "term_0")]
+    const kept = await sweepEachList(path, () => "fail")
+    const unread = kept.filter((out) => out.includes(`건너뜀 리뷰 워크트리 ${path} (#83): 터미널 목록 조회 실패`))
+    assert.deepEqual(
+      unread.map((out) => out.includes("끝난 탭 닫음 term_0")),
+      [false, true],
+    )
+  })
+
+  test("리뷰 워크트리의 첫 끝난 탭을 닫는 동안 둘째 탭의 셸이 다시 열리면 둘째 탭은 닫지 않고 워크트리를 남긴다", async () => {
+    fx.prViews["85"] = { state: "MERGED", headRefOid: prHead(85) }
+    const path = reviewWorktree(85)
+    fx.terminals = [deadTab(path, "term_0"), deadTab(path, "term_1")]
+    atTerminalList(() => calls().includes("terminal close"), revive)
+    const out = await runSweep(["--apply"])
+    assert.ok(existsSync(path), out)
+    has(out, `건너뜀 리뷰 워크트리 ${path} (#85): 확인하는 사이 끝난 탭에서 셸이 다시 열렸다(터미널 term_1)`)
+    assert.equal(sweepCalls("terminal close").length, 1)
+    lacks(calls(), "terminal close --terminal term_1")
+  })
+
+  const late: [string, (path: string) => ListChange, string][] = [
+    ["다른 터미널이 열려 있으면", (path) => (state) => void state.terminals.push({ handle: "term_new", worktreePath: path }), "끝난 탭을 닫은 뒤에도 Orca 터미널이 있다(term_new)"],
+    [
+      "쓰는 프로세스가 생기면",
+      (path) => (state) => void state.processes.push({ pid: 900_000_731, ppid: 1, cwd: path, command: "node work.js" }),
+      "끝난 탭을 닫은 뒤 그 경로를 쓰는 프로세스 1 개(900000731 node)",
+    ],
+  ]
+  for (const [name, change, reason] of late)
+    test(`리뷰 워크트리의 끝난 탭을 닫은 뒤 ${name} 지우지 않고 이유를 적는다`, async () => {
+      fx.prViews["84"] = { state: "MERGED", headRefOid: prHead(84) }
+      const path = reviewWorktree(84)
+      fx.terminals = [deadTab(path, "term_0")]
+      atTerminalList(() => calls().includes("terminal close"), change(path))
+      const out = await runSweep(["--apply"])
+      assert.ok(existsSync(path), out)
+      has(out, `건너뜀 리뷰 워크트리 ${path} (#84): ${reason}`)
+    })
+
   test("끝난 PR 전 검증의 detached 워크트리를 지우고 그것을 만든 verify 브랜치도 지운다", async () => {
     const spec = join(specsDir(), "spec-verify-a.md")
     const path = verifyWorktree("va", spec)
@@ -275,7 +327,7 @@ describe("리뷰 흔적", () => {
     assert.ok(branches().has("review/pr-73") && branches().has("review/pr-74"))
   })
 
-  test("리뷰와 검증 워크트리를 프로세스나 Orca 터미널이 쓰고 있으면 남긴다", async () => {
+  test("리뷰와 검증 워크트리를 프로세스나 Orca 터미널이 쓰고 있으면 남기고, 셸이 끝난 탭만 남았으면 닫고 지운다", async () => {
     fx.prViews["81"] = { state: "MERGED", headRefOid: prHead(81) }
     const review = reviewWorktree(81)
     const verify = verifyWorktree("vd", join(specsDir(), "spec-verify-d.md"))
@@ -289,6 +341,11 @@ describe("리뷰 흔적", () => {
     fx.held = []
     fx.terminals = [review, verify].map((path, i) => ({ handle: `term_${i}`, worktreePath: path }))
     kept(await runSweep(["--apply"]), "Orca 터미널이 있다")
+    lacks(calls(), "terminal close")
+    fx.terminals = [review, verify].map((path, i) => deadTab(path, `term_${i}`))
+    const out = await runSweep(["--apply"])
+    assert.ok(!existsSync(review) && !existsSync(verify), out)
+    for (const handle of ["term_0", "term_1"]) has(calls(), `terminal close --terminal ${handle}`)
   })
 
   test("띄우기 기록의 지시서가 리뷰나 검증 지시서가 아니면 저장소 안의 detached 워크트리를 남긴다", async () => {

@@ -2,7 +2,7 @@
 // 보내기에 성공했을 때만 알린 시각을 적어, 실패하면 다음 틱이 다시 보낸다. Run 이 없으면 보내지도 적지도 않는다.
 // 루프가 꺼진 다른 저장소의 것은 대상마다 받을 Run 을 골라 Run 마다 하나로 모은다(sendOtherRepoNotice).
 // 임시 워크트리는 TEMP-WORKTREE-KEPT 로 따로 알린다. 남긴 것 모두를 저장소마다 하루 한 번 Run 하나에 보내고, 지우거나 치울 때까지 날마다 되풀이한다.
-// 저절로 풀리지 않는 남김 표시(조건이 없거나 조건의 PR 이 머지하지 않고 닫힌 것)는 표시한 지 7일이 지나면 같은 알림에 한 묶음으로 한 번만 넣는다. 조건이 차서 푼 표시도 같은 알림에 넣는다.
+// 저절로 풀리지 않는 남김 표시(조건이 없거나 조건의 PR 이 머지하지 않고 닫힌 것)는 표시한 지 7일이 지나면 같은 알림에 한 묶음으로 한 번만 넣는다. 조건 없는 표시의 이유에 적힌 이 저장소의 PR 이 모두 끝났으면 7일을 기다리지 않는다. 조건이 차서 푼 표시도 같은 알림에 넣는다.
 // 하루에 한 번, 스스로 지운 수와 남긴 수를 까닭마다 센 한 줄(하루 셈)을 같은 알림에 넣는다. 남긴 임시 워크트리가 없으면 지운 것이 있거나 남긴 것이 늘었을 때만 보낸다.
 
 import { existsSync } from "node:fs"
@@ -17,12 +17,12 @@ import { oneLine } from "../output.ts"
 import { shQuote } from "../py.ts"
 import { stateFile } from "../state-layout.ts"
 import { brokenOwnerRecords } from "./owner-records.ts"
-import { markDue } from "./keep-until.ts"
+import { hasTag, markDue, reasonOf } from "./keep-until.ts"
 import type { KeptCause, KeptWhy } from "./orphan-judge.ts"
 import { GRACE_MS, loadOrphans, saveEntries, withOrphanLock } from "./orphan-record.ts"
 import { aliveRuns, memo, ReceiverUnknown, recordedMain, registeredMain, sendRemovedNotice } from "./orphan-removed.ts"
 import { loopPresent } from "./orphan-repos.ts"
-import type { Entries, Entry, Orphans, RemovedCause } from "./orphans.schema.ts"
+import type { Entries, Entry, KeptMark, Orphans, RemovedCause } from "./orphans.schema.ts"
 
 // 알림 하나에 이름을 적는 무시 파일 수
 const NAMES_SHOWN = 10
@@ -111,7 +111,7 @@ function tempItem(repo: string, path: string, entry: Entry, unread: boolean): st
     `  이유: ${[...entry.reasons, ...(entry.blocked ? [entry.blocked] : [])].join(", ")}`,
     ...(commits.length ? [`  원격에 없는 커밋: ${commits.join(", ")}`] : []),
     ...(unread ? [] : [`  버리기: ${orchWord()} cleanup discard ${target}`]),
-    `  남기기: ${orchWord()} cleanup keep ${target} --reason <이유>`,
+    `  남기기: ${orchWord()} cleanup keep ${target} --reason <이유> --until <조건>`,
   ].join("\n")
 }
 
@@ -129,18 +129,30 @@ function tempNotice(repo: string, { entries }: Orphans, now: number): Part | nul
   return { text: [`임시 워크트리 ${kept.length}개를 하루 넘게 지우지 못하고 남겼다.`, ...groups].join("\n"), count: kept.length }
 }
 
-// 조건이 차서 푼 표시와, 저절로 풀리지 않는 채 7일이 지난 표시의 글과 수. 없으면 null 이다
+// 저절로 풀리지 않는 표시 하나의 글. 표시한 이유는 그대로 다시 쓸 수 있게 명령에 넣는다
+function markItem(repo: string, path: string, mark: KeptMark): string[] {
+  const reason = reasonOf(mark.lock).trim()
+  const place = `--release ${shQuote(path)} --repo ${shQuote(repo)}`
+  return [
+    `- ${path}: ${oneLine(mark.lock) || "(이유 없음)"}`,
+    `  까닭: ${mark.ended ? `이유에 적힌 PR 이 끝났다(${mark.ended}). ` : ""}${mark.stuck}. 표시한 때 ${mark.since}`,
+    `  조건 붙이기: ${orchWord()} cleanup keep ${place} --reason ${reason && !hasTag(reason) ? shQuote(oneLine(reason)) : "<이유>"} --until <조건>`,
+    `  풀기: ${orchWord()} cleanup keep ${place}`,
+  ]
+}
+
+// 조건이 차서 푼 표시와, 이유의 PR 이 끝났거나 저절로 풀리지 않는 채 7일이 지난 표시의 글과 수. 없으면 null 이다
 function marksNotice(repo: string, { marks = {}, unmarked = [] }: Orphans, now: number): Part | null {
   const due = Object.entries(marks).filter(([, mark]) => markDue(mark, now))
+  const ended = due.filter(([, mark]) => mark.ended)
+  const old = due.filter(([, mark]) => !mark.ended)
   const lines = [
     ...(unmarked.length ? [`조건이 차서 남김 표시 ${unmarked.length}개를 풀었다. 그 워크트리는 푼 때부터 하루가 지나면 자동 삭제 규칙을 따른다. 더 남기려면 다시 표시한다.`] : []),
     ...unmarked.map(({ path, reason, until }) => `- ${path}: ${until} (표시한 이유: ${oneLine(reason)})`),
-    ...(due.length ? [`저절로 풀리지 않는 남김 표시 ${due.length}개가 7일 넘게 남아 있다. 이 표시들은 다시 알리지 않는다.`] : []),
-    ...due.flatMap(([path, mark]) => [
-      `- ${path}: ${oneLine(mark.lock) || "(이유 없음)"}`,
-      `  까닭: ${mark.stuck}. 표시한 때 ${mark.since}`,
-      `  풀기: ${orchWord()} cleanup keep --release ${shQuote(path)} --repo ${shQuote(repo)}`,
-    ]),
+    ...(ended.length ? [`이유에 적힌 PR 이 모두 끝난 남김 표시 ${ended.length}개가 남아 있다. 이유만 보고 스스로 풀지 않는다. 이 표시들은 다시 알리지 않는다.`] : []),
+    ...ended.flatMap(([path, mark]) => markItem(repo, path, mark)),
+    ...(old.length ? [`저절로 풀리지 않는 남김 표시 ${old.length}개가 7일 넘게 남아 있다. 이유에 적힌 PR 이 끝날 때 말고는 다시 알리지 않는다.`] : []),
+    ...old.flatMap(([path, mark]) => markItem(repo, path, mark)),
   ]
   return lines.length ? { text: lines.join("\n"), count: due.length + unmarked.length } : null
 }
@@ -148,7 +160,10 @@ function marksNotice(repo: string, { marks = {}, unmarked = [] }: Orphans, now: 
 // 알린 뒤의 marks 와 unmarked 칸
 function marksSent({ marks = {} }: Orphans, now: number): Pick<Orphans, "marks" | "unmarked"> {
   const at = new Date(now).toISOString()
-  return { marks: Object.fromEntries(Object.entries(marks).map(([path, mark]) => [path, markDue(mark, now) ? { ...mark, notified_at: at } : mark])), unmarked: undefined }
+  return {
+    marks: Object.fromEntries(Object.entries(marks).map(([path, mark]) => [path, markDue(mark, now) ? { ...mark, notified_at: at, ...(mark.ended && { ended_notified_at: at }) } : mark])),
+    unmarked: undefined,
+  }
 }
 
 const KEPT_TITLE: Record<KeptCause | "blocked", string> = {

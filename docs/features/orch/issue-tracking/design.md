@@ -67,6 +67,7 @@
 | `issues.scope` | `feature` | 만드는 범위. `feature` 는 기능 항목만, `all` 은 버그 수정을 포함한 모든 새 작업 항목이다 |
 | `issues.link_from_task` | false | 업무 참조로 이슈를 연결하고, 그 연결에 따른 닫기를 허용한다. `issues.enabled` 와 별도로 읽는다 |
 | `issues.auto_close` | 머신 설정, 없으면 false | 다시 열린 이슈를 [새 완료 근거로 닫는다](../../board/board-refresh/design.md#새-근거로-닫기) |
+| `issues.close_by_conditions` | false | 이슈의 끝나는 조건과 머지된 PR 을 읽어 [닫을 목록을 만든다](../../board/board-refresh/design.md#조건으로-닫기). 머신 설정에서는 읽지 않는다 |
 | `issues.project` | 없음 | 새 이슈를 넣을 GitHub Project. `<owner>/<번호>` 로 적는다 |
 
 설정은 기능 폴더가 있는 저장소(`feature-repo` 칸, 없으면 보드의 저장소)에서 읽는다. 여러 저장소가 보드 하나를 함께 써도 저장소마다 따로 켠다.
@@ -350,6 +351,8 @@ worker 에게 주는 이슈는 이슈 칸에 이미 있거나, 시작한 뒤 연
 ### PR 본문의 이슈 참조
 
 worker 는 지시서 줄의 `이슈: <주소>` 를 PR 본문에 그대로 둔다. [implementation 마감](../../../../skills/implementation/references/step-finish.md)도 같은 규칙을 적는다.
+
+`issues.close_by_conditions` 를 켠 저장소의 지시서 줄에는 이 PR 로 끝낸 조건을 [PR 에 적는 방법](../../board/board-refresh/design.md#pr-에-끝난-조건을-적는-형식)이 더 붙는다. 클라우드 세션에는 `orch` 가 없어 이 안내를 넣지 않는다.
 
 머지 조건 `issue-ref` 가 이슈를 연결한 항목의 PR 본문을 본다. 머지 전 검사, 머지 큐, 루프의 자동 머지가 같은 조건 표를 쓴다([이유](../../merge/merge-readiness/technical-design.md#장기-결정)).
 

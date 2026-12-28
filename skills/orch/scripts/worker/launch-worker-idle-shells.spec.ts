@@ -77,6 +77,45 @@ test("에이전트 터미널이나 일하는 프로세스가 있으면 아무것
   }
 })
 
+test("셸이 끝난 탭만 남은 워크트리도 띄우기 전에 그 탭을 닫고, 연결만 끊긴 터미널은 남긴다", () => {
+  const wt = realpathSync(tempDir())
+  const lost = { handle: "t1", worktreePath: wt, connected: false }
+  const exited = world([{ ...lost, verdict: "exited" }], [])
+  assert.deepEqual(captured(() => closeIdleShells(wt, "", exited.io)).result, ["t1"])
+  assert.deepEqual(exited.closed, ["t1"])
+  const cut = world([lost], [])
+  assert.deepEqual(closeIdleShells(wt, "", cut.io), [])
+  assert.deepEqual(cut.closed, [])
+})
+
+test("닫기 바로 앞에서 끝난 탭의 셸이 다시 열려 있거나 목록을 읽지 못하면 아무것도 닫지 않는다", () => {
+  const wt = realpathSync(tempDir())
+  const exited = { handle: "t1", worktreePath: wt, connected: false, verdict: "exited" }
+  // 작업 폴더가 다른 셸이 다시 열려 프로세스 목록에는 보이지 않는다
+  const again: [string, ShellTerminal[] | null][] = [
+    ["셸이 다시 열림", [{ handle: "t1", worktreePath: wt, connected: true }]],
+    ["목록을 읽지 못함", null],
+  ]
+  for (const [name, second] of again) {
+    const { io, closed } = world([exited], [])
+    const lists: (ShellTerminal[] | null)[] = [[exited], second]
+    io.terminals = () => (lists.length ? lists.shift()! : assert.fail("더 읽었다"))
+    assert.deepEqual(closeIdleShells(wt, "", io), [], name)
+    assert.deepEqual(closed, [], name)
+    assert.equal(lists.length, 0, `${name}: 닫기 앞에서 다시 읽는다`)
+  }
+})
+
+test("앞의 끝난 탭을 닫는 동안 뒤 탭의 셸이 다시 열리면 뒤 탭은 닫지 않고, 닫은 것만 알린다", () => {
+  const wt = realpathSync(tempDir())
+  const dead = (handle: string) => ({ handle, worktreePath: wt, connected: false, verdict: "exited" })
+  const { io, closed } = world([], [])
+  io.terminals = () => (closed.length ? [{ handle: "t2", worktreePath: wt, connected: true }] : [dead("t1"), dead("t2")])
+  const { result, stdout } = captured(() => closeIdleShells(wt, "", io))
+  assert.deepEqual([result, closed], [["t1"], ["t1"]])
+  assert.match(stdout, /^LAUNCH-SHELL t1 /m)
+})
+
 test("--terminal 로 이어 쓸 터미널은 판정에서 빼고 닫지 않는다", () => {
   const wt = realpathSync(tempDir())
   const { io, closed } = world(

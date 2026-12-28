@@ -47,6 +47,8 @@ type State = {
   closed?: string[]
   // terminal close 를 받은 뒤 worker 행의 소유 상태를 이 값으로 바꾼다. 닫기 바로 앞의 다시 읽기를 본다
   takeoverOnList?: boolean
+  // 터미널을 하나 닫는 동안 이 끝난 탭에서 셸이 다시 열린다. 그 셸의 작업 폴더는 다른 곳이라 procs 에는 없다
+  reviveOnClose?: string
   // 리뷰 브랜치 판정이 읽는 것. 메모리 모델의 PR 사실(PR 번호에서)과 task-list 의 Task
   prViews?: Record<string, unknown>
   prListFailure?: Parameters<MemoryGitHub["failNext"]>[1]
@@ -171,6 +173,7 @@ else if (argv.includes('terminal') && argv.includes('close')) {
   const handle = argv[argv.indexOf('--terminal') + 1]
   st.closed = [...(st.closed || []), handle]
   st.procs = (st.procs || []).filter((q) => q.terminal !== handle)
+  for (const t of st.terminals || []) if (t.handle === st.reviveOnClose) Object.assign(t, { connected: true, verdict: null })
   fs.writeFileSync(file, JSON.stringify(st))
   console.log(JSON.stringify({ ok: true, result: {} }))
 }
@@ -454,6 +457,21 @@ describe("Orca 기본 셸", () => {
     has(r.out, `남김: 사용자 보유 터미널 (${wt})`)
     assert.deepEqual(r.closed, [])
     assert.equal(existsSync(wt), true)
+  })
+
+  test("첫 셸을 닫아 쓰는 프로세스가 없어져도, 그동안 뒤 탭의 셸이 다시 열렸으면 지우지 않고 이유를 알린다", async () => {
+    const tab = { ...shell("term_2"), connected: false, verdict: "exited" }
+    const state = { procs: [proc(42, "-zsh", { terminal: "term_1" })], terminals: [shell(), tab], workers: done() }
+    const kept = await removeWorktree({ ...state, reviveOnClose: "term_2" })
+    assert.equal(kept.code, 1, kept.out)
+    has(kept.out, "남김: 확인하는 사이 끝난 탭에서 셸이 다시 열렸다(터미널 term_2)")
+    assert.deepEqual(kept.closed, ["term_1"])
+    assert.equal(existsSync(wt), true)
+    // 다시 열리지 않으면 둘 다 닫고 지운다
+    const removed = await removeWorktree(state)
+    assert.equal(removed.code, 0, removed.out)
+    assert.deepEqual(removed.closed, ["term_1", "term_2"])
+    assert.equal(existsSync(wt), false)
   })
 
   // 사람이 연 셸도 자식 없는 로그인 셸이다. worker 기록이 없는 워크트리의 셸은 닫지 않는다(2026-11-04 PR #337 독립 리뷰의 재현)

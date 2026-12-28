@@ -49,6 +49,10 @@ type World = {
   // Orca 가 알림마다 돌려줄 결과. 없으면 모두 도착한다
   onSend?: (n: number) => "sent" | "refused" | "timeout"
   sends: string[]
+  // 기본 브랜치의 되돌림 커밋과, PR 을 되돌린 PR 번호. fetchFails 면 기본 브랜치를 받지 못한다
+  log?: { sha: string; message: string }[]
+  reverters?: Record<number, number[]>
+  fetchFails?: boolean
   onWrite?: (args: string[], world: World) => { status: number; stdout?: string } | undefined
 }
 
@@ -151,6 +155,25 @@ function github(w: World) {
         }
         return answer(q, { rateLimit, viewer: { login: w.viewer }, repository: { visibility: "PUBLIC", owner: { __typename: "User", login: "jon890" }, issue } }, true)
       }
+      const facts = [...q.matchAll(/p(\d+):pullRequest/g)].map(([, n]) => {
+        const nodes = (w.reverters?.[Number(n)] ?? []).map((by) => ({
+          __typename: "CrossReferencedEvent",
+          source: { __typename: "PullRequest", number: by, state: "MERGED", baseRefName: "main", repository: { nameWithOwner: SLUG }, body: `Reverts ${SLUG}#${n}` },
+        }))
+        const pr = {
+          number: Number(n),
+          state: "MERGED",
+          body: "",
+          updatedAt: "1",
+          mergedAt: AFTER,
+          lastEditedAt: null,
+          baseRefName: "main",
+          mergeCommit: { oid: n.padStart(40, "a") },
+          author: actor("helper"),
+        }
+        return ["p" + n, { ...pr, userContentEdits: { totalCount: 0, nodes: [] }, timelineItems: { pageInfo: page, nodes } }]
+      })
+      if (facts.length) return answer(q, { rateLimit, repository: { defaultBranchRef: { name: "main" }, ...Object.fromEntries(facts) } })
       const rows = [...q.matchAll(/(r\d+):repository[^}]*?number:(\d+)\)/g)].map(([, row, n]) => {
         if (q.includes("projectItems")) return [row, { value: { number: Number(n), projectItems: { totalCount: 0, pageInfo: page, nodes: [] } } }]
         return [row, { value: { __typename: "Issue", ...doc(w.issue), state: w.issue.state, updatedAt: String(w.issue.updated), timelineItems: events() } }]
@@ -218,6 +241,9 @@ function fixture({ config = { issues: { auto_close: true } }, machine, item, rec
 function withOrca<T>(f: ClaimFixture, w: World, action: () => T): T {
   const reply = (code: number, body: unknown, timedOut = false): RunResult => ({ code, stdout: body ? JSON.stringify(body) : "", stderr: "", timedOut })
   return withRun(([exe, ...args], opts = {}) => {
+    if (exe === "git" && args.includes("fetch")) return reply(w.fetchFails ? 1 : 0, null)
+    if (exe === "git" && args.includes("rev-list")) return reply(1, null)
+    if (exe === "git" && args.includes("log")) return { ...reply(0, null), stdout: (w.log ?? []).map((c) => `${c.sha}\0${c.message}\x01\n`).join("") }
     if (exe === "git") return f.git.run(args, { cwd: opts.cwd ?? f.repo, input: opts.input })
     assert.ok(args.includes("send"), [exe, ...args].join(" "))
     w.sends.push(args[args.indexOf("--subject") + 1])
@@ -282,6 +308,37 @@ test("머지된 PR 이 이슈 전체 완료를 적었으면 그 PR 번호를 근
   assert.equal(second.closed?.length, 1, candidate(second)?.hold)
   assert.match(w.comments.at(-1)!.body, /PR #9/)
 })
+
+const merge = (n: number) => String(n).padStart(40, "a")
+
+// 이슈 전체를 끝냈다고 적은 PR 하나만 근거인 회차다
+const revertCases: [string, Partial<World>, number][] = [
+  ["되돌림 PR 이 머지됐으면 닫지 않는다", { reverters: { 9: [10] } }, 0],
+  ["되돌림 PR 을 다시 되돌렸으면 닫는다", { reverters: { 9: [10], 10: [11] } }, 1],
+  ["기본 브랜치 커밋이 머지 커밋을 되돌렸으면 닫지 않는다", { log: [{ sha: "b".repeat(40), message: `Revert\n\nThis reverts commit ${merge(9)}.` }] }, 0],
+  [
+    "되돌린 커밋을 다시 되돌렸으면 닫는다",
+    {
+      log: [
+        { sha: "c".repeat(40), message: `Reapply\n\nThis reverts commit ${"b".repeat(40)}.` },
+        { sha: "b".repeat(40), message: `Revert\n\nThis reverts commit ${merge(9)}.` },
+      ],
+    },
+    1,
+  ],
+  ["기본 브랜치를 새로 받지 못했으면 닫기를 미룬다", { fetchFails: true }, 0],
+]
+for (const [name, extra, expected] of revertCases)
+  test("새 근거로 닫을 때 완료를 적은 PR 을 " + name, async () => {
+    const w = Object.assign(world(), { prs: [mergedPr()] }, extra)
+    Object.assign(w.issue, { body: "글", edits: [] })
+    const [, second] = await rounds(fixture(), w, 2)
+    assert.equal(closes(w), expected, candidate(second)?.hold)
+    if (!expected) {
+      assert.deepEqual(w.writes, [])
+      assert.match(candidate(second)!.hold!, /되돌/)
+    }
+  })
 
 test("편집 기록을 읽지 못한 PR 은 근거에서만 빼고, 다른 근거로는 닫는다", async () => {
   const w = world()
@@ -558,6 +615,7 @@ test("저장소 설정이 머신 설정보다 우선하고, 어느 쪽이든 틀
     [{ config: {}, machine: "{" }, false],
     [{ config: {}, machine: JSON.stringify({ capacity: { slot_max: "틀림" }, issues: { auto_close: true } }) }, true],
     [{ config: {} }, false],
+    [{ config: { issues: { close_by_conditions: true } } }, false],
   ]
   for (const [options, expected] of cases) {
     const f = fixture(options)

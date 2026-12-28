@@ -15,9 +15,11 @@ import { VERIFY_MERGED_MS, readVerifyRecord, verifyPath, writeVerifyRecord } fro
 import { withVerificationLock } from "../lib/verification/store.ts"
 import type { SweepContext } from "./cleanup-sweep.ts"
 import {
+  atTerminalList,
   branches,
   callIn,
   calls,
+  deadTab,
   exists,
   finishedVerify,
   freshGoneBranch,
@@ -33,12 +35,15 @@ import {
   mergedWorkerWithTerminal,
   remoteBranches,
   renamedWorktree,
+  revive,
   runSweep,
   save,
   SCRIPT,
   squashMerge,
   sweepCalls,
+  sweepEachList,
   worktree,
+  type ListChange,
   type Row,
 } from "../../tests/fixtures/cleanup-sweep.ts"
 import { setMemoryReserve } from "../../tests/fixtures/github-memory-model.ts"
@@ -658,6 +663,70 @@ describe("머지 판정과 기본 정리", () => {
     lacks(calls(), "terminal close")
   })
 
+  test("살아 있는 worker 의 터미널은 셸이 끝난 탭이어도 닫지 않고 워크트리를 남긴다", async () => {
+    const path = worktree("live-tab")
+    squashMerge("live-tab", path)
+    fx.allWorkers = [{ runId: "run_other", dispatchId: "ctx_busy", dispatchStatus: "running", agentTerminalHandle: "term_dead" }]
+    fx.terminals = [deadTab(path)]
+    const out = await runSweep(["--apply"])
+    exists(path, out)
+    has(out, "ctx_busy")
+    lacks(calls(), "terminal close")
+  })
+
+  for (const [name, change, reason] of [
+    ["셸이 다시 열려 있으면", revive, "확인하는 사이 끝난 탭에서 셸이 다시 열렸다(터미널 term_dead)"],
+    ["목록을 읽지 못하면", () => "fail", "터미널 목록 조회 실패"],
+  ] as [string, ListChange, string][])
+    test(`머지된 워크트리도 끝난 탭을 닫기 앞의 조회에서 ${name} 아무 터미널도 닫지 않고 남긴다`, async () => {
+      const path = worktree("merged-tab")
+      squashMerge("merged-tab", path)
+      fx.workers = [{ dispatchId: "ctx_s", workerState: "succeeded", dispatchStatus: "completed", agentTerminalHandle: "term_s", resource: { worktreeId: `x::${path}` } }]
+      // 다른 표기의 경로로 열린 탭은 살아 있으면 닫지 않는 터미널이다
+      symlinkSync(fx.wts, join(fx.tmp, "tabs"))
+      fx.terminals = [{ handle: "term_s", worktreePath: path }, deadTab(join(fx.tmp, "tabs", "merged-tab"))]
+      const kept = await sweepEachList(path, change, ["--run", "run_x", "--apply"])
+      const stopped = kept.filter((out) => out.includes(`남김 ${path}: ${reason}`))
+      assert.ok(stopped.length, kept.join("\n"))
+      for (const part of ["터미널 닫음 term_s", "dispatch release"]) lacks(stopped[0], part)
+      for (const handle of ["term_s", "term_dead"]) has(calls(), `terminal close --terminal ${handle}`)
+    })
+
+  test("머지된 워크트리의 끝난 탭을 닫은 뒤 새 터미널이 열려 있으면 지우지 않는다", async () => {
+    const path = worktree("late-open")
+    squashMerge("late-open", path)
+    fx.workers = [{ dispatchId: "ctx_s", workerState: "succeeded", dispatchStatus: "completed", agentTerminalHandle: "term_s", resource: { worktreeId: `x::${path}` } }]
+    fx.terminals = [deadTab(path)]
+    atTerminalList(
+      () => calls().includes("terminal close"),
+      (state) => void state.terminals.push({ handle: "term_new", worktreePath: path }),
+    )
+    const out = await runSweep(["--run", "run_x", "--apply"])
+    exists(path, out)
+    has(out, `남김 ${path}: 끝난 탭을 닫은 뒤에도 Orca 터미널이 있다(term_new)`)
+    lacks(calls(), "terminal close --terminal term_new")
+  })
+
+  test("cherry 로 판정한 워크트리에 셸이 끝난 탭만 있으면 터미널로 막지 않고 주인 없는 것의 판정에 맡긴다", async () => {
+    const path = freshGoneBranch("fresh-tab")
+    fx.terminals = [deadTab(path)]
+    const out = await runSweep(["--apply"])
+    lacks(out, "살아 있는 터미널")
+    has(out, "주인 없는 것의 판정(--orphans)에 맡긴다")
+    lacks(calls(), "terminal close")
+  })
+
+  test("cherry 로 판정한 워크트리에 연결만 끊긴 터미널이나 셸이 끝난 에이전트 터미널이 있으면 남긴다", async () => {
+    const path = freshGoneBranch("fresh-cut")
+    for (const terminal of [{ handle: "term_cut", worktreePath: path, connected: false }, deadTab(path, "term_cut", { agentIdentity: "claude" }), deadTab(path, "term_cut", { connected: true })]) {
+      fx.terminals = [terminal]
+      const out = await runSweep(["--apply"])
+      exists(path, out)
+      has(out, "살아 있는 터미널이 있다")
+    }
+    lacks(calls(), "terminal close")
+  })
+
   test("cherry 로 판정한 브랜치는 completed dispatch 의 터미널이 있으면 남긴다", async () => {
     const path = freshGoneBranch("fresh-done")
     fx.workers = [{ dispatchId: "ctx_s", workerState: "succeeded", dispatchStatus: "completed", agentTerminalHandle: "term_s", resource: { worktreeId: `x::${path}` } }]
@@ -894,6 +963,40 @@ describe("다른 Run 의 터미널", () => {
     exists(path, out)
     has(out, `건너뜀 ${path}: 살아 있는 터미널이 있다`)
     lacks(calls(), "terminal close")
+  })
+
+  test("머지 없이 닫힌 내 PR 의 워크트리에 worker 터미널과 셸이 끝난 탭만 있으면 worker 터미널을 닫고 주인 없는 것의 판정에 맡긴다", async () => {
+    const path = worktree("closed-tab")
+    const head = git("-C", path, "rev-parse", "HEAD")
+    git("-C", fx.repo, "push", "-q", "origin", `${head}:refs/heads/main`)
+    git("-C", fx.repo, "push", "-q", "origin", "--delete", "closed-tab")
+    fx.prs["closed-tab"] = ["CLOSED", head]
+    fx.prAuthors["closed-tab"] = "me"
+    fx.ghUser = "me"
+    fx.workers = [{ dispatchId: "ctx_c", workerState: "succeeded", dispatchStatus: "completed", agentTerminalHandle: "term_c", resource: { worktreeId: `x::${path}` } }]
+    fx.terminals = [{ handle: "term_c", worktreePath: path }, deadTab(path)]
+    const out = await runSweep(["--run", "run_x", "--apply"])
+    lacks(out, "살아 있는 터미널")
+    has(out, "주인 없는 것의 판정(--orphans)에 맡긴다")
+    has(calls(), "terminal close --terminal term_c")
+    lacks(calls(), "terminal close --terminal term_dead")
+  })
+
+  test("머지 없이 닫힌 내 PR 의 워크트리를 지울 때 worker 의 터미널이 끝난 탭이면 닫기를 한 번만 요청한다", async () => {
+    const path = worktree("closed-once")
+    const head = git("-C", path, "rev-parse", "HEAD")
+    git("-C", fx.repo, "push", "-q", "origin", `${head}:refs/heads/main`)
+    git("-C", fx.repo, "push", "-q", "origin", "--delete", "closed-once")
+    fx.prs["closed-once"] = ["CLOSED", head]
+    fx.prAuthors["closed-once"] = "me"
+    fx.ghUser = "me"
+    const worker = (id: string) => ({ dispatchId: `ctx_${id}`, workerState: "succeeded", dispatchStatus: "completed", agentTerminalHandle: `term_${id}`, resource: { worktreeId: `x::${path}` } })
+    fx.workers = [worker("dead"), worker("open")]
+    fx.terminals = [deadTab(path), { handle: "term_open", worktreePath: path }]
+    const out = await runSweep(["--run", "run_x", "--remove-kept", path, "--apply"])
+    gone(path, out)
+    const closes = sweepCalls("terminal close").map((call) => /--terminal (\S+)/.exec(call)?.[1])
+    assert.deepEqual(closes, ["term_dead", "term_open"])
   })
 
   test("PR 이 MERGED 가 아니면 터미널을 닫지 않는다", async () => {

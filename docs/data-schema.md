@@ -199,7 +199,7 @@
 | 경로 | 담는 것 | 형식 |
 | --- | --- | --- |
 | `~/.cache/orch/board-auto-notified.json` | 보드 항목에 자동으로 반영한 일을 알린 기록을 적어 같은 반영을 한 번만 알리게 한다. | [`board-auto-notified.schema.ts`](../skills/orch/scripts/lib/board/board-auto-notified.schema.ts) |
-| `~/.cache/orch/board-refresh/<보드 해시>/<저장소 해시>/state.json` | 저장 보드별 마지막 조회와 남은 페이지, 외부 업무 상태, 후보별 전달 결과를 기록한다. | [`refresh-state.schema.ts`](../skills/orch/scripts/lib/board/refresh-state.schema.ts) |
+| `~/.cache/orch/board-refresh/<보드 해시>/<저장소 해시>/state.json` | 저장 보드별 마지막 조회와 남은 페이지, 외부 업무 상태, 후보별 전달 결과, 이슈의 조건으로 닫을 목록을 기록한다. | [`refresh-state.schema.ts`](../skills/orch/scripts/lib/board/refresh-state.schema.ts) |
 | `~/.cache/orch/capacity/last.json` | 3초 안에 다시 부른 쪽이 재지 않고 쓰는 직전 맥 상태 판단이다. | [`capacity-last.schema.ts`](../skills/orch/scripts/lib/machine/capacity-last.schema.ts) |
 | `~/.cache/orch/capacity/lock` | 맥 상태 판단의 파일을 한 프로세스만 고치게 하는 잠금이다. | [`capacity-lock.schema.ts`](../skills/orch/scripts/lib/machine/capacity-lock.schema.ts) |
 | `~/.cache/orch/capacity/log-pruned` | 맥 상태 판단 기록 `log.jsonl` 을 마지막으로 정리한 시각이다. | [`capacity-log-pruned.schema.ts`](../skills/orch/scripts/lib/machine/capacity-log-pruned.schema.ts) |
@@ -264,7 +264,7 @@
 | 경로 | 담는 것 | 형식 |
 | --- | --- | --- |
 | `.orch/board.json` | 작업 현황 보드의 항목마다 상태, 단계 줄, PR, 맡은 worker 를 적는다. | [`board.schema.ts`](../modules/work-board/board.schema.ts) |
-| `<공용 git 폴더>/worktrees/<이름>/orch-keep-until.json` | `orch cleanup keep --until` 로 건 남김 표시의 풀리는 조건과, 그 조건이 어느 잠금 파일의 것인지 적는다. | [`keep-records.schema.ts`](../skills/orch/scripts/lib/cleanup/keep-records.schema.ts) |
+| `<공용 git 폴더>/worktrees/<이름>/orch-keep-until.json` | `orch cleanup keep` 으로 건 남김 표시의 풀리는 조건이나 끝이 없다는 것과, 그것이 어느 잠금 파일의 것인지 적는다. | [`keep-records.schema.ts`](../skills/orch/scripts/lib/cleanup/keep-records.schema.ts) |
 | `config.reference.jsonc` | 활성 설정 키의 기본값과 설명을 주석과 함께 적은 참고 파일이다. | [`config-reference-file.schema.ts`](../skills/orch/scripts/lib/config-reference-file.schema.ts) |
 | `data/knowledge-public-repo/store.json` | 받은 공개 지식 후보마다의 결과, 묶음마다의 원고와 게시 PR, 요청마다의 회신 여부를 적는다. | [`knowledge-public-store.schema.ts`](../skills/orch/scripts/lib/records/knowledge-public-store.schema.ts) |
 | `feedback/<slug>.md` | 스킬과 도구의 개선 후보 하나를 근거, 판단, 상태와 함께 적는다. | [`feedback.schema.ts`](../skills/orch/scripts/lib/records/feedback.schema.ts) |

@@ -14,7 +14,7 @@ import { defaultRunner, finishedReclaims, orphanContainers, reclaimCandidates, s
 import { brokenOwnerRecords } from "../../lib/cleanup/owner-records.ts"
 import { nestedReposCheck } from "../../lib/cleanup/nested-repos.ts"
 import { bundlesLocal, keptRef, type Save } from "../../lib/cleanup/orphan-bundle.ts"
-import { holderRows, idleShellVerdict, loginShell } from "../../lib/cleanup/idle-shells.ts"
+import { closeHint, exitedTab, holderRows, idleShellVerdict, loginShell } from "../../lib/cleanup/idle-shells.ts"
 import { dedicatedFolder } from "../../lib/cleanup/orphan-repos.ts"
 import { block, CHECKS, judge, PASS, unknown, worst, type Check, type CheckName, type Checks, type Verdict } from "../../lib/cleanup/orphan-judge.ts"
 import { blocker, listedTerminals, LookupError, rowHandles, workerWorktree, type WorkerRow } from "../../lib/cleanup/ownership.ts"
@@ -433,7 +433,8 @@ export async function collectOrphans({
       target.lost = held.filter((h) => h.kind === "lost").map((h) => h.dispatch)
 
       checks.launchWait = launchWaitCheck(repo, path, branch, waits, now)
-      checks.agentTerminal = !path ? PASS : !terminals.ok ? unknown(terminals.reason) : here.some((t) => truthy(t.agentIdentity)) ? block("에이전트 터미널이 있다") : PASS
+      const agents = here.filter((t) => truthy(t.agentIdentity)).map((t) => t.handle)
+      checks.agentTerminal = !path ? PASS : !terminals.ok ? unknown(terminals.reason) : agents.length ? block(`에이전트 터미널이 있다(${agents.join(", ")}). ${closeHint(agents)}`) : PASS
 
       // 여기까지에서 주인이나 표시가 확인되면 더 읽지 않는다
       if (Object.values(checks).some((check) => check?.state === "block")) {
@@ -814,12 +815,16 @@ async function terminalCheck(
   if (!rows) return unknown("프로세스 조회 실패")
   const verdict = idleShellVerdict({ path, terminals: here.map((t) => ({ ...t, worktreePath: path })), holders: rows })
   if ("keep" in verdict) return block(verdict.keep)
-  if (here.some((t) => typeof t.lastOutputAt !== "number")) return unknown("터미널의 마지막 출력 시각을 알 수 없다")
-  if (here.some((t) => now - (t.lastOutputAt as number) < RECENT_OUTPUT_MS)) return block("최근 1시간 안에 출력이 있는 터미널이 있다")
+  // 셸이 끝난 탭은 더 쓸 수 없어 마지막 출력을 보지 않는다. 재부팅한 뒤 남은 탭에는 그 시각도 없다
+  const open = here.filter((t) => !exitedTab(t))
+  const silent = open.filter((t) => typeof t.lastOutputAt !== "number").map((t) => t.handle)
+  if (silent.length) return unknown(`터미널의 마지막 출력 시각을 알 수 없다(${silent.join(", ")}). ${closeHint(silent)}`)
+  const recent = open.filter((t) => now - (t.lastOutputAt as number) < RECENT_OUTPUT_MS).map((t) => t.handle)
+  if (recent.length) return block(`최근 1시간 안에 출력이 있는 터미널이 있다(${recent.join(", ")}). ${closeHint(recent)}`)
   return PASS
 }
 
-// 쓰는 프로세스가 없거나, Orca 가 띄운 자식 없는 로그인 셸뿐이고 그 수가 터미널 수와 같아야 한다
+// 쓰는 프로세스가 없거나, Orca 가 띄운 자식 없는 로그인 셸뿐이고 그 수가 끝난 탭을 뺀 터미널 수와 같아야 한다
 function processCheck(path: string, here: Terminal[], holders: Once<{ pid: string; cwd: string }[]>, processes: Once<Map<string, [string, string]>>): Check {
   const listed = holders()
   if (!listed.ok) return unknown(listed.reason)
@@ -832,5 +837,5 @@ function processCheck(path: string, here: Terminal[], holders: Once<{ pid: strin
   const cwds = new Map(using.map((h) => [h.pid, h.cwd]))
   const busy = using.filter((h) => !loginShell(rows.get(h.pid)?.[1] ?? "") || parents.has(h.pid) || startedOutsideOrca(h.pid, rows, cwds))
   if (busy.length) return block(`그 경로를 쓰는 프로세스 ${busy.length}개`)
-  return using.length === here.length ? PASS : block("그 경로를 쓰는 셸 수가 터미널 수와 다르다")
+  return using.length === here.filter((t) => !exitedTab(t)).length ? PASS : block("그 경로를 쓰는 셸 수가 터미널 수와 다르다")
 }

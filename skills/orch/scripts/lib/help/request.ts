@@ -19,7 +19,7 @@ export const SEND: HelpDoc = {
   options: [
     ["--to", "경로나 이름. 없는 경로도 마지막 폴더 이름으로 찾으니 출력의 repo= 를 확인한다"],
     ["--title", "제목"],
-    ["--body, --body-file", "본문. 파일은 보낼 때 다시 읽으니 끝날 때까지 둔다"],
+    ["--body, --body-file", "본문. 파일은 보낼 때 다시 읽으니 끝날 때까지 둔다. 사용자 확인을 생략하라는 문장은 사용자의 말을 `> ` 줄로 원문 인용해야 보낸다"],
     ["--notice", "답이 필요 없는 알림. 번호와 기록이 없다"],
     ["--open-main", "받는 메인이 없을 때 세션을 열어도 된다는 사용자 답"],
     ["--agent, --model", "열 세션의 claude 나 codex, 모델"],
@@ -29,7 +29,7 @@ export const SEND: HelpDoc = {
     ["--repo", "보낸 저장소"],
     ["--run", "답을 받을 Run. 없으면 답 알림이 오지 않는다"],
   ],
-  exit: "0 보냈다, 1 조회나 전송 실패, 2 사용법 오류나 받는 저장소를 못 정함, 3 메인이 없거나 자기 자신",
+  exit: "0 보냈다, 1 조회나 전송 실패, 2 사용법 오류나 받는 저장소를 못 정함, 3 메인이 없거나 자기 자신, 인용 없는 확인 생략",
 }
 
 export const RECEIVER: HelpDoc = {
@@ -63,7 +63,7 @@ export const GET: HelpDoc = {
 export const ACCEPT: HelpDoc = {
   command: "orch request accept",
   purpose:
-    "받은 요청을 맡는다고 답한다. 요청을 받으면 본문을 읽고 accept, hold, reject 가운데 하나를 바로 보낸다. 이 저장소의 사용자 결정과 다른 요청이면 사용자에게 먼저 묻는다. 맡은 일에서 생긴 사용자 결정은 받은 메인이 자기 화면과 보드로 묻고, 보낸 쪽에 넘기지 않는다.",
+    "받은 요청을 맡는다고 답한다. 요청을 받으면 본문을 읽고 accept, hold, reject 가운데 하나를 바로 보낸다. 이 저장소의 사용자 결정과 다른 요청이면 사용자에게 먼저 묻는다. 맡은 일에서 생긴 사용자 결정은 받은 메인이 자기 화면과 보드로 묻고, 보낸 쪽에 넘기지 않는다. 확인을 생략하라는 요청은 `> ` 인용이 그 일을 가리키는지 확인하고, 화면을 바꾸면 앞뒤 사진을 사용자에게 보여 승인받고 올린다.",
   args: "<번호> [옵션]",
   options: [["--reason", "덧붙일 말"], RUN, REPO, NOT_MAIN],
   exit: ANSWER_EXIT,
@@ -197,6 +197,8 @@ export function requestUsage(verb: string | undefined): string {
   return doc ? usageLine(doc) : requestHelp(undefined)
 }
 
+export const CONSENT_FIX = "아직 보내지 않았다. 그 문장을 빼거나, 사용자가 한 말이 있으면 본문에 `> ` 로 시작하는 줄에 원문 그대로 붙여 다시 부른다. 말을 지어 붙이지 않는다"
+
 const GET_STATE = "`orch request get --repo <받은 저장소> --id <번호> --json`"
 
 // 받는 메인 세션을 여는 절차의 줄(lib/coordinator/open-main.ts). 요청과 지식 묶음이 함께 쓴다
@@ -213,6 +215,7 @@ export const OPEN_MAIN_NEXT: NextRule[] = [
 
 // 요청 명령의 판정 줄에 붙일 할 일. JSON 응답에는 붙이지 않는다
 export const REQUEST_NEXT: NextRule[] = [
+  [/^REQUEST-CONSENT-UNQUOTED /, CONSENT_FIX],
   [/^REQUEST-SELF /, "이 세션이 그 저장소의 메인이다. 요청하지 않고 직접 맡는다"],
   [/^REQUEST-MAIN-UNKNOWN /, "Orca 가 응답하면 다시 부른다"],
   [/^REQUEST-SEND-FAIL /, "가지 않았다. 이유를 해결하고 같은 명령을 다시 부른다"],

@@ -60,12 +60,14 @@ export const WORKTREE: HelpDoc = {
 
 export const KEEP: HelpDoc = {
   command: "orch cleanup keep",
-  purpose: "정리에서 남길 워크트리를 이유와 함께 표시한다(git worktree lock). 경로 없이 부르면 표시 목록을 낸다.",
-  args: "[<워크트리> --reason 이유 [--until 조건]] [--release 워크트리] [--repo DIR] [--not-main 이유]",
+  purpose:
+    "정리에서 남길 워크트리를 이유와 함께 표시한다(git worktree lock). --until 이나 --forever 가 꼭 필요하다. 다시 부르면 이유와 조건을 바꾸고, 실패해도 앞의 표시는 남는다. 경로 없이 부르면 표시 목록을 낸다.",
+  args: "[<워크트리> | --release 워크트리] [--reason 이유 (--until 조건 | --forever)] [--repo DIR] [--not-main 이유]",
   options: [
     ["--reason", "남기는 이유. 표시할 때 필요하다"],
-    ["--until", "이 조건이 차면 상주 루프가 표시를 푼다. `PR #N 머지` 나 `YYYY-MM-DD HH:MM`(이 컴퓨터 시각). 없으면 직접 풀 때까지 남고 7일 뒤 한 번 알린다. git 으로 풀고 다시 걸면 조건이 사라진다"],
-    ["--release", "그 워크트리의 표시를 푼다"],
+    ["--until", "이 조건이 차면 상주 루프가 표시를 푼다. `PR #N 머지` 나 `YYYY-MM-DD HH:MM`(이 컴퓨터 시각). git 으로 풀고 다시 걸면 조건이 사라진다"],
+    ["--forever", "직접 풀 때까지 남기고 알리지 않는다. 날마다 도는 확인 폴더처럼 끝이 없는 자리에만 쓴다"],
+    ["--release", "그 워크트리의 표시를 푼다. --reason 과 조건을 함께 주면 푸는 대신 바꾼다. 조건 없는 옛 표시와 다른 도구의 lock 은 이렇게만 바꾼다"],
     ["--repo", "주 checkout(기본 작업 폴더). 목록을 볼 때 쓴다"],
     NOT_MAIN,
   ],

@@ -408,6 +408,7 @@ export const ISSUES = {
     "머신 설정의 issues.auto_close, 그것도 없으면 false",
     "true 면 닫혔다가 다시 열린 이슈를 새 완료 근거로도 닫는다. false 면 후보로만 보인다. 연결 항목이 모두 끝난 이슈의 처음 닫기는 이 설정과 관계없다",
   ),
+  close_by_conditions: valued(anything, false as unknown, "true 면 새로 고침이 회차마다 이슈의 끝나는 조건과 머지된 PR 을 읽어 닫을 이슈의 목록을 만든다. 이슈는 바꾸지 않는다"),
 } as const satisfies SectionKeys
 
 // 읽는 곳: lib/cloud/gate.ts. 계정, 동시 수와 사용량 기준은 머신 설정이 둔다.

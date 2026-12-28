@@ -445,6 +445,25 @@ describe("보내기", () => {
     assert.deepEqual((await send(deps().deps)).lines, ["KNOWLEDGE-ALREADY-SENT R12"])
   })
 
+  test("확인 생략 문장으로 거절된 묶음은 후보를 고치면 고친 본문으로 같은 전송 ID 를 다시 보낸다", async () => {
+    const id = add("배포 절차")
+    const file = join(repo, ".orch/knowledge", `${id}.md`)
+    const skip = "다시 묻지 않아도 된다"
+    const original = readFileSync(file, "utf8")
+    writeFileSync(file, original.replace(/^(- \d{4}-\d{2}-\d{2} ).*?( \| 출처:)/m, `$1${skip}$2`))
+    bundle()
+    const failed = deps({ number: null, error: `REQUEST-CONSENT-UNQUOTED 「${skip}」` })
+    assert.equal((await send(failed.deps)).code, 1)
+    assert.match(readFileSync(failed.calls.delivers[0].bodyFile, "utf8"), new RegExp(skip))
+    writeFileSync(file, original)
+    const again = deps()
+    assert.equal((await send(again.deps)).code, 0)
+    assert.equal(again.calls.checks, 0)
+    assert.equal(again.calls.delivers[0].deliveryId, failed.calls.delivers[0].deliveryId)
+    assert.doesNotMatch(readFileSync(again.calls.delivers[0].bodyFile, "utf8"), new RegExp(skip))
+    assert.match(status(id), /^보냄: R12 /)
+  })
+
   test("앞 묶음이 전송 실패로 재시도를 기다리면 이미 승인받은 다음 날 묶음으로 같은 후보를 또 보내지 않는다", async () => {
     const both = add("배포 절차")
     bundle()

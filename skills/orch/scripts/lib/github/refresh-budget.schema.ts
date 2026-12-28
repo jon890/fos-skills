@@ -4,8 +4,8 @@ export const STORED = {
   cleanup: "호출은 한 시간, 대기 순서는 3분 뒤 지운다.",
 }
 
-// resource 가 없으면 graphql 이다
-export type Entry = { at: number; points: number; limit: number; account: string; resource?: "core" }
+// resource 가 없으면 graphql 이다. share 는 따로 상한을 두는 조회의 이름이다
+export type Entry = { at: number; points: number; limit: number; account: string; resource?: "core"; share?: "conditions" }
 export type Observation = { limit: number; remaining: number; reset: number }
 // manual 은 사람이 부른 회차가 지금 기다린다는 표시다. at 은 마지막으로 차례를 물은 시각이다
 export type Waiting = { id: string; at: number; manual?: true }
