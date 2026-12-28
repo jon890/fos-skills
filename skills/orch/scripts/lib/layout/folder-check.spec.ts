@@ -68,6 +68,15 @@ const SHAPES: [name: string, reason: RegExp, make: () => void][] = [
     },
   ],
   ["git 명령이 돌면", /git 명령이 돈다/, () => at.put(".git/index.lock", "")],
+  [
+    "서브모듈이나 --separate-git-dir 저장소라 주 checkout 의 .git 이 파일이면",
+    /\.git 이 파일이라/,
+    () => {
+      at.put(".gitignore", "/.orch/\n")
+      renameSync(join(repo, ".git"), join(at.top, "real-git"))
+      writeFileSync(join(repo, ".git"), `gitdir: ${join(at.top, "real-git")}\n`)
+    },
+  ],
 ]
 for (const [name, reason, make] of SHAPES)
   test(`${name} 이유를 내고 옮기지 않는다`, async () => {

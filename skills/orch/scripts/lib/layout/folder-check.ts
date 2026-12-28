@@ -2,7 +2,7 @@
 // 설계: docs/features/orch/foreman-folder/design.md 「이동 조건」 「되돌리기」.
 //
 // 옮길 때 보는 것(되돌릴 때는 4 부터 본다):
-//   1. 폴더의 모양(placeProblem): 기본 위치의 실제 폴더이고, 추적 파일 PR 을 받았고, 새 이름을 다른 도구가 쓰지 않는다
+//   1. 폴더의 모양(placeProblem): 기본 위치의 실제 폴더이고, 추적 파일 PR 을 받았고, 새 이름을 다른 도구가 쓰지 않고, 주 checkout 의 .git 이 폴더다
 //   2. 이 컴퓨터의 세션이 모두 이동을 아는 버전이다. 훅이 남긴 표시(lib/machine/session-version.ts)로 보고, 표시가 없으면 옛 버전이다
 //   3. 상주 루프와 도는 orch 명령이 모두 이동을 아는 번들에서 돈다. 다른 저장소의 것도 본다. 모르는 번들은 공유한 보드를 고칠 때 사용 표시를 남기지 않는다
 //   4. 이 저장소의 살아 있는 worker, 머지 큐, 마무리와 오래 쥐는 잠금이 없다. 클라우드 작업은 세지 않는다
@@ -57,6 +57,8 @@ export function placeProblem(main: string, to: "new" | "old"): string | null {
   const stat = lstatSync(old, { throwIfNoEntry: false })
   if (!stat) return "옮길 작업 폴더가 없다"
   if (!stat.isDirectory()) return `${old} 가 링크라 옮기지 않는다`
+  // 저장된 경로를 바꾸는 코드(lib/folder-paths.ts, lib/usage-mark.ts)가 .git 이 파일인 곳을 워크트리로 봐, 옮기면 옛 경로의 지시서와 보드를 찾지 못한다
+  if (isWorktree(main)) return `${join(main, ".git")} 이 파일이라 옮기지 않는다. 서브모듈이나 --separate-git-dir 저장소는 옛 위치를 그대로 쓴다`
   if (moveUnfinished(old)) return "상태 파일을 옮기는 일이 끝나지 않았다"
   const freshStat = lstatSync(fresh, { throwIfNoEntry: false })
   if (freshStat && !freshStat.isDirectory()) return `${fresh} 가 폴더가 아니다. 다른 도구가 쓰는 이름이면 옮기지 못한다`
