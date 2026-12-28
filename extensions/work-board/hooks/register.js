@@ -976,8 +976,8 @@ export function workerNoneText(item, rows, at, idleMin) {
   return "⚙ worker 없음" + (minutes === null ? "" : " · " + spanText(minutes)) + " (" + item.worktree + ")"
 }
 
-export function sortPullRequests(prs) {
-  return [...prs].sort((a, b) => mergeVerdict(a).rank - mergeVerdict(b).rank || a.number - b.number)
+export function sortPullRequests(prs, verdictOf = mergeVerdict) {
+  return [...prs].sort((a, b) => verdictOf(a).rank - verdictOf(b).rank || a.number - b.number)
 }
 
 export function checkSummary(pr) {
@@ -2920,7 +2920,7 @@ export function register(on) {
     // 작성자 거르기: 지금 열린 PR 에 없는 작성자로 걸러 있으면 전체로 본다
     if (authorFilter && !prAuthors(live.prs).includes(authorFilter)) authorFilter = ""
     const shownPrs = live.prs ? live.prs.filter((pr) => !authorFilter || pr.author === authorFilter) : null
-    const sortedPrs = shownPrs ? sortPullRequests(shownPrs) : []
+    const sortedPrs = shownPrs ? sortPullRequests(shownPrs, (pr) => openPrs.get(pr.number)) : []
     // 많은 PR 이 아래 칸을 밀어내지 않게 PRS_SHOWN 개까지만 그리고, 나머지는 항목의 요약 줄과 같은 단추로 접는다
     const restPrs = Math.max(0, sortedPrs.length - PRS_SHOWN)
     if (restPrs > 0) shownFolds.add("live-prs:rest")
@@ -2935,7 +2935,7 @@ export function register(on) {
                 (shownPrs
                   ? prCount(shownPrs.length, live.prs) +
                     "  ·  머지 가능 " +
-                    prCount(shownPrs.filter((pr) => mergeVerdict(pr).rank === 0).length, live.prs) +
+                    prCount(shownPrs.filter((pr) => openPrs.get(pr.number).label === "머지 가능").length, live.prs) +
                     (authorFilter ? "  ·  작성자 @" + authorFilter : "")
                   : "-"),
               live.errors.prs
@@ -2946,7 +2946,7 @@ export function register(on) {
                       // 큐를 쓰는 저장소에서 루프 로그를 읽지 못했을 때만 한 번 알린다. PR 줄마다 「모름」 을 쓰지 않는다
                       ...(live.queue && live.queue.enabled && live.errors.queue ? [dim("qe", "머지 대기 이유를 읽지 못했어요: " + live.errors.queue)] : []),
                       ...(folded.has("live-prs:rest") ? sortedPrs : sortedPrs.slice(0, PRS_SHOWN)).map((pr) => {
-                        const verdict = openPrStatus(pr, live.queue)
+                        const verdict = openPrs.get(pr.number)
                         const line = mergeLine(live.queue, pr.number)
                         return Box({
                           key: "pr-" + pr.number,
