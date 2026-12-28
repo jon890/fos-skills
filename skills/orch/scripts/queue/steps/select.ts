@@ -4,12 +4,12 @@ import { claimFile, releaseByToken } from "../../lib/queue/pr-claim.ts"
 import { ConfigError } from "../../lib/config.ts"
 import { TURN_PHASES } from "../../lib/queue/queue-turn.ts"
 import { notifyConflict, tellHeld } from "./finish.ts"
-import { notWorthTrying } from "./checks.ts"
-import { joinable, pendingJoins, refuseJoin, settleJoin } from "./join.ts"
+import { notWorthTrying, pausedWaitDue } from "./checks.ts"
+import { joinable, pendingJoins, refuseJoin, seenKey, settleJoin } from "./join.ts"
 import { processPr } from "./merge.ts"
 import { restPaths } from "./rest.ts"
 import type { Attempt, DeferWhy, Mode, SelectionResult, StepContext, StepResult } from "./model.ts"
-import { Conflict, Deferred, HeadChanged, NotReady, Stop, UnreadCommits, WorkerFix } from "./model.ts"
+import { Conflict, Deferred, HeadChanged, NotReady, NotSettled, Stop, UnreadCommits, WorkerFix } from "./model.ts"
 import { recordUnread } from "./read-head.ts"
 import type { StepState } from "./model.ts"
 import { judgedAgain, noteRetryHold } from "./gate.ts"
@@ -51,7 +51,7 @@ export async function attempt(stepContext: StepContext, state: StepState, item: 
     // 설정 오류는 그 PR 의 보류가 아니라 사용법 오류다. 보류를 이어 가는 기본에서도 큐를 멈춘다
     if (e instanceof ConfigError) return { kind: "config", error: e, changes: {} }
     if (e instanceof Deferred) return { kind: "deferred", deferred: e, changes: {} }
-    if (e instanceof NotReady) return { kind: "not-ready", reason: e.message, changes: {} }
+    if (e instanceof NotReady) return { kind: "not-ready", reason: e.message, ...(e instanceof NotSettled ? { retryIn: e.seconds } : {}), changes: {} }
     // 넘긴 쪽이 제 차례에 다시 판정한다. 여기서 STOP 을 내거나 worker 에게 알리지 않는다
     if (judgedAgain(state)) {
       if (!(e instanceof Conflict || e instanceof Stop)) process.stderr.write(`${(e as Error)?.stack ?? String(e)}\n`)
@@ -182,7 +182,8 @@ async function overtakeJoins(stepContext: StepContext, state: StepState, i: numb
     state.joinReturns = entry.reply !== undefined
     // 앞 PR 의 머지 전 명령 기록을 이 PR 의 것으로 읽지 않게 한다
     state.pr = null
-    if (entry.ran) state.commandsDone.set(m, entry.ran)
+    // 다시 보는 넘김에 든 기록은 넘길 때의 것이다. 이 큐가 같은 HEAD 에서 마친 기록이 있으면 그것이 더 새 것이라 덮지 않는다
+    if (entry.ran && state.commandsDone.get(m)?.head !== entry.head) state.commandsDone.set(m, entry.ran)
     // 이 PR 의 after-merge 가 실패했는지만 넘긴 쪽에 알린다. 이 큐의 종료 코드에는 지금처럼 모두 든다
     const failedBefore = state.notifyFailed
     state.notifyFailed = false
@@ -208,11 +209,17 @@ async function overtakeJoins(stepContext: StepContext, state: StepState, i: numb
     } else if (result.kind === "held") {
       log(`${m} 넘겨받은 PR 을 머지하지 않는다: ${result.reason}`)
       settleJoin(state, entry, "held", result.reason, { ...outcome, ...(result.retryable ? { retry: true } : {}), ...(result.changes.conflicted ? { conflict: true } : {}) })
+    } else if (result.kind === "not-ready" && result.retryIn !== undefined) {
+      // 시간이 지나면 풀리는 이유라 결과를 적지 않고 그때 다시 본다
+      log(`${m} 아직 앞지르지 않는다: ${result.reason}. ${result.retryIn}초 뒤 다시 본다`)
+      state.joinLater.set(seenKey(entry), performance.now() + result.retryIn * 1000)
     } else {
       const reason = result.kind === "not-ready" ? result.reason : "앞지르기 중에 다시 미뤘다"
       log(`${m} 앞지르지 않는다: ${reason}`)
       settleJoin(state, entry, "declined", reason, outcome)
     }
+    // 차례 PR 의 조회 시각이 지났으면 남은 넘김은 대기로 두고 돌아간다. 한꺼번에 온 넘김이 차례 PR 의 판정을 밀지 않게 한다
+    if (deferred.why === "join" && pausedWaitDue(state)) break
   }
   return null
 }
