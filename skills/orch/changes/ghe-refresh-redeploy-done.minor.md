@@ -1,3 +1,0 @@
-- `orch board refresh` 가 GitHub Enterprise 저장소에서도 origin 의 호스트로 조회해요. 이름을 읽지 못하면 `--show` 도 이유를 내요.
-- 배포를 성공으로 남기지 못한 요청은 `request done` 결과의 summary 에 성공한 배포 실행 주소를 적으면 확인해 닫아요.
-- `request done`, `fail` 이 결과를 거절하면 어긋난 PR 주소와 배포 값, 다음에 할 일을 함께 알려요.
