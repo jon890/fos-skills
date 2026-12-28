@@ -3,7 +3,7 @@
 // finishArgs(lib/queue/finish-launch.spec.ts), JoinEntry.reply(queue/steps/join.spec.ts), copyWorkerSpec(lib/launch/worker-spec-copy.spec.ts)
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { afterEach, beforeEach } from "node:test"
 import { cloudRow, cloudWorld, waitRow, type CloudWorld } from "../../tests/helpers/cloud-world.ts"
@@ -22,6 +22,7 @@ import { countActive, noteActive, untrackedClouds } from "./cloud/gate.ts"
 import { cloudFile, cloudRecords, editCloudRecords } from "./cloud/records.ts"
 import { loadConfig } from "./config.ts"
 import { registeredRuns, registerRun } from "./coordinator/loop.ts"
+import { folderState } from "./folder-place.ts"
 import { savedText, saveText } from "./fs.ts"
 import { launchHistory } from "./launch/launch-history.ts"
 import { launchWaits } from "./launch/launch-queue.ts"
@@ -33,6 +34,7 @@ import { stateFile } from "./state-layout.ts"
 import { runSpecPaths } from "./spec/spec.ts"
 import { registerFrom } from "./verification/register.ts"
 import { readVerification } from "./verification/store.ts"
+import { FOLDER_RECORD } from "./work-folder.ts"
 
 let world: CloudWorld
 let repo = ""
@@ -300,11 +302,40 @@ test("다른 저장소가 폴더를 정하지 못하면 클라우드 자리의 �
   renameSync(join(other, ".orch"), join(other, ".foreman"))
   const blocked = count()
   assert.equal(blocked.ok, false)
-  assert.match(blocked.ok ? "" : blocked.reason, /셀 수 없다\(.*other\/\.orch\): .*STATE-FOLDER/)
+  assert.match(blocked.ok ? "" : blocked.reason, /셀 수 없다\(.*other\/\.orch\): .*정할 수 없다/)
   assert.deepEqual(readdirSync(dir), names)
   // 정리하면 다시 센다
   renameSync(join(other, ".foreman"), join(other, ".orch"))
   assert.deepEqual(count(), { ok: true, count: 1 })
+})
+
+test("다른 저장소가 막혔거나 이름을 바꾸는 중이어도 자리에 적힌 폴더의 클라우드 작업을 기다리지 않고 센다", () => {
+  const other = world.addRepo("other")
+  editCloudRecords(other, (rows) => void rows.push(cloudRow("a", other)))
+  mkdirSync(join(process.env.ORCH_MACHINE_DIR!, "cloud/active"), { recursive: true })
+  noteActive(other)
+  world.extra = (argv) => (argv.includes("ls-files") ? { code: 0, stdout: "", stderr: "", timedOut: false as const } : null)
+  const write = (rel: string) => {
+    mkdirSync(dirname(join(other, rel)), { recursive: true })
+    writeFileSync(join(other, rel), "{}")
+  }
+  const check = (kind: string, label: string) => {
+    assert.equal(folderState(other).kind, kind, label)
+    const started = Date.now()
+    assert.deepEqual(world.run(countActive), { ok: true, count: 1 }, label)
+    assert.ok(Date.now() - started < 10_000, `${label}: 이름 바꾸기를 기다리는 30초를 쓰지 않는다`)
+  }
+  write(".foreman/board.json")
+  check("blocked", ".orch 와 도구의 자료가 든 .foreman 이 함께 있다")
+  assert.deepEqual(readdirSync(join(other, ".foreman")), ["board.json"], "막힌 저장소의 다른 폴더에는 아무것도 만들지 않는다")
+  rmSync(join(other, ".foreman"), { recursive: true })
+  write(`.orch/${FOLDER_RECORD}`)
+  check("moving", "이름을 바꾸는 중이다")
+  rmSync(join(other, ".orch", FOLDER_RECORD))
+  moveFolder(other)
+  rmSync(join(other, ".orch"))
+  write(".orch/board.json")
+  check("blocked", "옮긴 뒤 .orch 가 다시 생겼다")
 })
 
 // ---- 마무리와 옛 폴더 ----

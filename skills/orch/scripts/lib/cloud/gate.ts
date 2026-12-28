@@ -38,7 +38,7 @@ import { ghRepoFacts } from "../github/gh.ts"
 import { machineDir } from "../machine/machine.ts"
 import { cloudSettings, type CloudSettings } from "../machine/machine-config.ts"
 import { orchDir } from "../paths.ts"
-import { isWorkFolderName } from "../work-folder.ts"
+import { FOLDER_MARK, isWorkFolderName, NEW_FOLDER, type WorkFolderName } from "../work-folder.ts"
 import { outsideFences } from "../spec/common-rules.ts"
 import { confirmProblem } from "../spec/spec-confirm.ts"
 import type { SpecFrontmatter } from "../spec/spec-frontmatter.ts"
@@ -47,7 +47,7 @@ import { startPhase, unconfirmed } from "./confirm.ts"
 import { memoryNote, recallLimits, rememberLimits } from "./limit-memory.ts"
 import { ACCOUNT_FIX, cloudEnabled, cloudRecords, counted, ENABLE_FIX, unfinished, type CloudRecord } from "./records.ts"
 import { keyPath, livePath } from "../folder-paths.ts"
-import { folderDoubt } from "../folder-place.ts"
+import { folderDoubt, withHeldFolder } from "../folder-place.ts"
 
 export { cloudEnabled } from "./records.ts"
 
@@ -318,8 +318,22 @@ function readActive(file: string): CloudActive | null {
   }
 }
 
-// 그 저장소가 폴더 이름을 바꾸는 중이거나 어느 폴더인지 정할 수 없는지. 그때는 적힌 자리가 비었어도 줄을 지우지 않고, 기록을 읽는 쪽이 이유를 낸다
-const folderUnsure = (root: string): boolean => isWorkFolderName(basename(root)) && existsSync(dirname(root)) && folderDoubt(dirname(root)) !== null
+// 그 저장소가 폴더 이름을 바꾸는 중이거나 어느 폴더인지 정할 수 없는 이유. 그때는 적힌 자리가 비었어도 줄을 지우지 않는다
+const folderUnsure = (root: string): string | null => (isWorkFolderName(basename(root)) && existsSync(dirname(root)) ? folderDoubt(dirname(root)) : null)
+
+// 한 루트의 기록. 그 저장소의 폴더를 정하지 못하면 다시 판단하거나 기다리지 않고, 줄에 적힌 폴더(옮긴 표시가 있으면 새 폴더)의 기록을 읽는다.
+// 그런 저장소는 새 작업을 시작하지 못해 기록이 그 폴더에 그대로 있다. 한 저장소 때문에 다른 저장소의 시작까지 막지 않게 하려는 것이다
+function recordsAt(root: string): CloudRecord[] {
+  const unsure = folderUnsure(root)
+  if (unsure === null) return cloudRecords({ root })
+  const main = dirname(root)
+  const name = existsSync(join(main, NEW_FOLDER, FOLDER_MARK)) ? NEW_FOLDER : (basename(root) as WorkFolderName)
+  const folder = join(main, name)
+  const rows = existsSync(folder) ? withHeldFolder(main, name, () => cloudRecords({ root: folder })) : []
+  // 읽는 사이 이름이 바뀌었으면 빈 폴더를 읽었을 수 있다
+  if (!existsSync(folder)) throw new Error(unsure)
+  return rows
+}
 
 // 맥 전체에서 동시 수에 세는 기록. 시작할 때는 withCloudLock 안에서 읽는다. 미리 보는 판단은 잠그지 않고 읽는다
 function activeRecords(): Verdict<{ rows: CloudRecord[] }> {
@@ -331,14 +345,14 @@ function activeRecords(): Verdict<{ rows: CloudRecord[] }> {
     const active = readActive(file)
     if (!active) return { ok: false, reason: `다른 저장소의 클라우드 작업 자리를 읽지 못했다: ${file}` }
     const { root } = active
-    if (!existsSync(root) && !folderUnsure(root)) {
+    if (!existsSync(root) && folderUnsure(root) === null) {
       rmSync(file, { force: true })
       continue
     }
     if (seen.has(real(root))) continue
     seen.add(real(root))
     try {
-      rows.push(...cloudRecords({ root }).filter(counted))
+      rows.push(...recordsAt(root).filter(counted))
     } catch (error) {
       return { ok: false, reason: `다른 저장소의 클라우드 작업을 셀 수 없다(${root}): ${(error as Error).message}` }
     }
