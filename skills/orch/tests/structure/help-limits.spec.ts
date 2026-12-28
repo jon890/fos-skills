@@ -96,6 +96,7 @@ const APPROVAL: Record<string, string[]> = {
     "item",
     "step",
     "then",
+    "then-run",
     "link",
     "target",
     "change",

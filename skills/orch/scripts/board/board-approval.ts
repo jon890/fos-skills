@@ -14,6 +14,8 @@
 // 옆의 *.md 가운데 미리보기와 관계를 알 수 없는 것은 복사하지 않고, 개수와 복사시키는 방법(--body)을 stderr 한 줄로 알린다.
 // --body 는 미리보기와 같은 폴더의 .md 를 본문으로 고른다. 1MB 이하의 보통 파일이 아니거나 --preview 가 없으면 2 로 거절한다.
 // 카드는 finish.board 가 가리키는 루트(<루트>/.orch/board.json 꼴)의 store/board/approvals.json(옛 배치면 state/approvals.json)에 저장한다. 보드창이 그 파일을 읽는다(lib/board/board-file.ts 의 approvalRoot).
+// add --then-run "<명령 앞부분>" 은 승인 뒤 실행할 명령을 대상까지 적는다. 글자 그대로 넘어가는 낱말만 받아 나눠 저장하고, 승인 뒤 할 일(then)에도 적어 사용자가 창에서 본다.
+//   설정 approval.commands 에 맞는 명령은 Bash 훅(hooks/block-unapproved.ts)이 이 칸과 맞는 승인이 있을 때만 한 번 실행하게 한다. 사용자가 직접 치는 command 종류에는 주지 않는다.
 // 종료 코드: 0 반영·통과, 1 거절·조회/저장 실패, 2 사용법 오류, 3 add --version 의 조건이 맞지 않아 올리지 않음. 승인·고쳐 달라를 쓰는 명령은 없다.
 import { guardWrite, MAIN_GUARD_OPTIONS, runRecoveryHint } from "../lib/coordinator/main-guard.ts"
 import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs"
@@ -27,6 +29,7 @@ import { writeFileAtomic } from "../../../../modules/kit/atomic-write.ts"
 import { BODY_SKIPPED, isMarkdown, PREVIEW_RAW, renderApprovalPreview } from "../lib/board/approval-preview.ts"
 import { legacyHandoffRefusal } from "../lib/cleanup/legacy-handoff.ts"
 import { parseArgs } from "node:util"
+import { literalWords, splitAssignments } from "../core/approval-command.ts"
 import { applyAdd, applyCancel, applyUsed, checkVerdict, formatLine, latest, stateReason, validateAdd } from "../core/approvals.ts"
 import type { AddInput, AddResult, CheckFacts, CheckReason } from "../core/approvals.ts"
 import type { Approval, ApprovalKind, Preview } from "../core/approvals.schema.ts"
@@ -40,7 +43,19 @@ import { expandArgs } from "../lib/args.ts"
 import { realPath } from "../lib/fs.ts"
 import { mainCheckout } from "../lib/git.ts"
 import { shQuote } from "../lib/py.ts"
-import { BODY_COPY_MAX_BYTES, checkSelfWorkerRetrying, intactSha, keepPreview, latestRefusal, previewSha, readApprovals, readSignal, signalWorkers, updateApprovals } from "../lib/board/approvals.ts"
+import {
+  BODY_COPY_MAX_BYTES,
+  checkSelfWorkerRetrying,
+  commandText,
+  intactSha,
+  keepPreview,
+  latestRefusal,
+  previewSha,
+  readApprovals,
+  readSignal,
+  signalWorkers,
+  updateApprovals,
+} from "../lib/board/approvals.ts"
 import type { KeptPreview } from "../lib/board/approvals.ts"
 import { checkDecline, DeclineUsageError } from "../lib/board/approval-decline.ts"
 import { fullAsked } from "../lib/output.ts"
@@ -59,6 +74,7 @@ const OPTIONS = {
   item: { type: "string" },
   step: { type: "string" },
   then: { type: "string" },
+  "then-run": { type: "string" },
   target: { type: "string" },
   change: { type: "string" },
   rollback: { type: "string" },
@@ -153,6 +169,15 @@ function cardOwner(entry: Approval): string {
 function raiseArgs(repo: string, key: string, entry: Approval, preview: Preview): string {
   const then = entry.then ? ` --then ${shQuote(entry.then)}` : ""
   return `${bundleCardId(repo, key)} --title ${shQuote(entry.title)} --kind ${entry.kind} --preview ${shQuote(preview.path)}${then}`
+}
+
+// --then-run 의 낱말. 받을 수 없으면 이유 글이다
+function thenRunOf(value: string | undefined, kind: string | undefined): string[] | undefined | string {
+  if (value === undefined) return undefined
+  if (kind === "command") return "--then-run 은 command 종류에 주지 않는다. 사용자가 칠 명령은 --command 에 적는다"
+  // 비밀값인 환경 변수는 견주지 않으므로 승인 파일에도 남기지 않는다
+  const { env, words } = splitAssignments(literalWords(value) ?? [])
+  return words.length > 0 ? [...env, ...words] : "--then-run 에는 실행할 명령 하나를 변수, 명령 치환, 연산자 없이 대상까지 적는다"
 }
 
 const kindRefusal = (openKind: string, next: string) => `열린 ${openKind} 대기가 있다. 다른 종류(${next})로 바꾸려면 --replace-kind 를 준다`
@@ -259,6 +284,13 @@ async function run(argv: string[]): Promise<number> {
       err(`--body 는 --preview 와 같은 폴더에 있는 1MB 이하의 .md 파일이다(링크와 폴더 제외): ${stray}`)
       return 2
     }
+    const thenRun = thenRunOf(v["then-run"], v.kind)
+    if (typeof thenRun === "string") {
+      err(thenRun)
+      return 2
+    }
+    // 스펙 확인 카드는 승인 뒤 할 일을 주지 않아도 신호에 다음 할 일이 따라온다
+    const then = v.then ?? (v.kind === "spec" && preview && isSpecPath(preview) ? specThen(preview) : null)
     const input: AddInput = {
       id,
       title: v.title ?? "",
@@ -268,8 +300,9 @@ async function run(argv: string[]): Promise<number> {
       preview: preview ? { path: preview, sha256: "" } : null,
       item: v.item ?? null,
       step: v.step ? Number(v.step) : null,
-      // 스펙 확인 카드는 승인 뒤 할 일을 주지 않아도 신호에 다음 할 일이 따라온다
-      then: v.then ?? (v.kind === "spec" && preview && isSpecPath(preview) ? specThen(preview) : null),
+      // 창과 신호는 then 을 보인다. 승인이 어느 명령에 묶이는지 사용자가 보고 누르게 한다
+      then: thenRun ? [then, `실행할 명령: ${commandText(thenRun)}`].filter(Boolean).join(" / ") : then,
+      ...(thenRun ? { thenRun } : {}),
       real: v.kind === "real" ? { target: v.target ?? "", change: v.change ?? "", rollback: v.rollback ?? "" } : null,
       command: v.command ?? null,
       links: v.link ?? [],
@@ -394,6 +427,8 @@ async function run(argv: string[]): Promise<number> {
       err(added.error === "kind" ? kindRefusal(added.openKind, input.kind) : "제목이나 미리보기 내용이 다른 승인 대기가 열려 있다. 다른 항목에 올리거나 --replace 를 준다")
       return 1
     }
+    if (added.kept && thenRun && JSON.stringify(added.entry.thenRun) !== JSON.stringify(thenRun))
+      err("열린 대기를 그대로 두어 --then-run 의 명령을 묶지 않았다. 묶으려면 --keep-open 대신 --replace 를 준다")
     if (added.kept && input.keepOpen && bodies.length) err("열린 대기를 그대로 두어 --body 의 본문을 복사하지 않았다. 함께 복사하려면 --keep-open 대신 --replace 를 준다")
     out(`APPROVAL-ADD ${id} ${added.entry.kind} ${added.entry.version}${added.kept ? " kept" : added.replaced ? " replaced" : ""}`)
     return 0

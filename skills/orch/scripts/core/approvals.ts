@@ -1,4 +1,5 @@
 // 승인 대기의 상태 규칙. 저장 형식은 core/approvals.schema.ts 가 정의한다. 시각과 외부 조회 결과는 호출자가 넘긴다.
+import { covers, type GatedCall } from "./approval-command.ts"
 import { KINDS, positive, text, type Approval, type ApprovalFile, type ApprovalKind, type Press, type Preview } from "./approvals.schema.ts"
 
 export { emptyFile } from "./approvals.schema.ts"
@@ -6,7 +7,7 @@ export type { Approval, ApprovalFile } from "./approvals.schema.ts"
 
 export const contentSha = (preview: Preview | null | undefined) => preview?.source?.sha256 ?? preview?.sha256
 export type DeclinedApproval = Approval & { closedAt: string; press: NonNullable<Approval["press"]> }
-export type AddInput = Omit<Approval, "version" | "state" | "createdAt" | "closedAt" | "declineHandledAt" | "press" | "note" | "reason" | "links"> & {
+export type AddInput = Omit<Approval, "version" | "state" | "createdAt" | "closedAt" | "declineHandledAt" | "ranAt" | "press" | "note" | "reason" | "links"> & {
   links?: string[]
   keepOpen?: boolean
   replaceKind?: boolean
@@ -191,6 +192,39 @@ export function applyUsed(file: ApprovalFile, id: string, version: number, nonce
   if (!entry || entry.version !== version || reason) return { reason: reason ?? "버전이 다름" }
   if (!entry.press || entry.press.nonce !== nonce) return { reason: "신호를 읽지 못함" }
   return { file: { ...file, entries: file.entries.map((e) => (e === entry ? { ...e, state: "used", closedAt: now.toISOString() } : e)) } }
+}
+
+// 승인을 명령 실행에 쓸 수 있는 시간. check 를 통과했거나 채팅 승인으로 닫은 때부터 센다.
+// 실행 직전에 확인하는 승인이라 보통 몇 분 안에 쓴다. 하루를 넘긴 승인은 그사이 대상의 상태가 달라졌을 수 있어 다시 묻는다
+export const RUN_GRANT_MS = 24 * 3_600_000
+// ready 는 지금 쓸 수 있다. waiting 은 답을 기다리는 중, unchecked 는 눌렀지만 check 전, ran 은 이미 씀, expired 는 기한이 지남이다. refused 는 승인이 아니거나 같은 id 로 다시 올린 앞 기록이다
+export type RunGrant = "ready" | "waiting" | "unchecked" | "ran" | "expired" | "refused"
+
+// 인정하는 승인은 check 를 통과한 카드(used)와, 사용자가 채팅이나 선택 질문에서 승인해 `cancel --reason chat` 으로 닫은 카드다
+export function runGrant(file: ApprovalFile, entry: Approval, now: Date): RunGrant {
+  if (latest(file, entry.id) !== entry) return "refused"
+  if (entry.state === "open") return "waiting"
+  if (entry.state === "approved") return "unchecked"
+  if (entry.state !== "used" && !(entry.state === "cancelled" && entry.reason === "chat")) return "refused"
+  if (entry.ranAt) return "ran"
+  return now.getTime() - Date.parse(entry.closedAt ?? "") <= RUN_GRANT_MS ? "ready" : "expired"
+}
+
+// 명령마다 쓸 승인을 하나씩 고른다. 하나라도 없으면 그 명령을 missing 으로 낸다. 승인 하나는 명령 하나에만 쓴다.
+// 앞부분이 긴 승인을 먼저 쓴다. 넓은 승인을 먼저 쓰면 그 승인만 맞는 다른 명령이 남는다
+export function pickGrants(file: ApprovalFile, calls: readonly GatedCall[], now: Date, usable: (entry: Approval) => boolean): { entries: Approval[] } | { missing: GatedCall } {
+  const ready = file.entries.filter((e) => e.thenRun && runGrant(file, e, now) === "ready" && usable(e)).sort((a, b) => (b.thenRun?.length ?? 0) - (a.thenRun?.length ?? 0) || a.version - b.version)
+  const entries: Approval[] = []
+  for (const call of calls) {
+    const found = ready.find((e) => !entries.includes(e) && covers(e.thenRun ?? [], call))
+    if (!found) return { missing: call }
+    entries.push(found)
+  }
+  return { entries }
+}
+
+export function applyRan(file: ApprovalFile, used: readonly Approval[], now: Date): ApprovalFile {
+  return { ...file, entries: file.entries.map((e) => (used.includes(e) ? { ...e, ranAt: now.toISOString() } : e)) }
 }
 
 export type PressInput = { id: string; version: number; action: Press["action"]; terminal: string | null; origin: string; nonce: string; note: string | null }
