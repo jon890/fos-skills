@@ -113,7 +113,7 @@ loop:
 
 #### 다음 단계 계산
 
-남은 구현 차수가 먼저다. 맡은 단계에 `implementation k/n` 이 있고 `k < n` 이면, `verify` 를 함께 맡았어도 다음은 `implementation k+1/n` 이다. 구현 PR 마다 그 PR 의 검증을 함께 하기 때문이다([지시서 양식](../../../../skills/orch/templates/spec-work.md)의 `loop` 칸 안내).
+남은 구현 차수가 먼저다. 맡은 단계에 `implementation k/n` 이 있고 `k < n` 이면, `verify` 를 함께 맡았어도 다음은 `implementation k+1/n` 이다. 구현 PR 마다 그 PR 의 검증을 함께 하기 때문이다([지시서 양식](../../../../skills/orch/templates/spec-work.md)의 `loop` 칸 안내). 다만 `기능 verify` 단계 줄은 남은 구현 차수가 있으면 열린 채 두고 마지막 차수의 머지에서 끝낸다.
 
 그 밖에는 맡은 마지막 단계의 바로 다음 단계다. 설계 다음은 `plan` 이 아니라 `implementation 1/1` 로 적는다. `docs-consolidate` 를 맡았으면 다음이 없다.
 

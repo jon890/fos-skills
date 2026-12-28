@@ -65,6 +65,8 @@ function setup(t: TestContext) {
     // 다음 단계 알림이 본 바쁨
     busy: (id: string) =>
       inside(() => boardReadySteps(repo, { paths: new Set(), dispatches: new Set() }, new Map(), [{ number: "12", branch: "feat/a" }]).find((row) => row.id === id && row.key === undefined)?.busy),
+    // 다음 단계 알림이 고른 줄
+    ready: (id: string) => inside(() => boardReadySteps(repo, { paths: new Set(), dispatches: new Set() }, new Map(), []).find((row) => row.id === id && row.key === undefined)),
     verdict: (id: string) =>
       inside(() => {
         const { verdict } = checkAdvance(repo, id, { run: "R" })
@@ -115,3 +117,11 @@ for (const [name, command, extra] of [
     assert.equal(await c.busy("a"), true)
   })
 }
+
+test("남은 구현 때문에 열린 verify 줄 뒤의 다음 차수 줄을 자동 진행이 알린다", async (t) => {
+  const c = setup(t)
+  c.put(c.item("a", { details: ["1. 기능 verify", "2. [auto] 기능 implementation 2/2"] }))
+  c.open()
+  const got = await c.ready("a")
+  assert.equal(got?.step, "2. [auto] 기능 implementation 2/2")
+})
