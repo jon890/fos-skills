@@ -62,13 +62,13 @@ describe("끝난 일의 빈 터미널", () => {
   test("orch 가 띄운 worker 가 끝난 지 하루가 지난 빈 셸이면 닫고, 워크트리와 다른 터미널은 둔다", async () => {
     open("term_user", { agentIdentity: null })
     const out = await sweep()
-    has(out, "빈 셸 터미널 닫음 term_1")
+    has(out, `빈 셸 터미널 닫음 term_1 (${path})`)
     assert.deepEqual(closed(), ["term_1"])
     exists(path, out)
   })
 
   test("미리 보기는 닫을 것만 낸다", async () => {
-    has(await runSweep(["--orphans"]), "빈 셸 터미널을 닫을 것 term_1")
+    has(await runSweep(["--orphans"]), `빈 셸 터미널을 닫을 것 term_1 (${path})`)
     assert.deepEqual(closed(), [])
   })
 
@@ -107,6 +107,32 @@ describe("끝난 일의 빈 터미널", () => {
       lacks(out, "빈 터미널 확인 건너뜀")
     })
   }
+
+  test("늘 남는 터미널이 시간을 다 써도 여러 차례에 걸쳐 나머지를 닫는다", async () => {
+    // 프로세스가 돌아 늘 남는 워크트리. 끝난 시각을 물을 때마다 시간이 다 간다
+    const first = row
+    path = worktree("serving")
+    fx.prs.serving = ["OPEN", ""]
+    launch("ctx_2", "term_2")
+    open("term_2", {}, true)
+    fx.runs = { run_x: [first, { ...first, dispatchId: "ctx_2", agentTerminalHandle: "term_2", resource: { ...first.resource, worktreeId: `r::${path}`, terminalHandle: "term_2" } }] }
+    const orca = join(fx.bin, "orca")
+    const answer = fx.answers.get(orca)!
+    const now = Date.now
+    let late = 0
+    fx.answers.set(orca, (args, env) => {
+      if (args[1] === "worker-show") late += 61_000
+      return answer(args, env)
+    })
+    try {
+      Date.now = () => now() + late
+      // 차례마다 하나만 본다. 볼 순서를 섞으므로 서른 차례 안에 닫을 것이 한 번은 앞에 온다(그렇지 않을 확률은 2^-30 이다)
+      for (let i = 0; i < 30 && !closed().length; i++) await sweep()
+    } finally {
+      Date.now = now
+    }
+    assert.deepEqual(closed(), ["term_1"])
+  })
 
   test("확인하는 사이 사람이 입력했거나 명령을 시작했으면 닫지 않는다", async () => {
     const orca = join(fx.bin, "orca")

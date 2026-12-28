@@ -54,7 +54,11 @@ function candidates(repo: string, now: number): Shell[] {
     shell.launched.add(dispatch)
     shells.set(shell.handle, shell)
   }
+  // 늘 남는 터미널이 앞에서 시간을 다 쓰면 뒤의 것은 영영 보지 못한다. 차례마다 섞는다
   return [...shells.values()]
+    .map((shell) => ({ shell, at: Math.random() }))
+    .sort((a, b) => a.at - b.at)
+    .map(({ shell }) => shell)
 }
 
 // 남길 이유. 닫아도 되면 null 이다. 앞의 확인은 시간이 걸리므로 worker 행, 터미널, 프로세스를 마지막에 새로 읽는다
@@ -89,7 +93,7 @@ export async function closeEndedShells(ctx: StepContext, now = Date.now()): Prom
       if (Date.now() >= until) return log("끝난 일의 빈 터미널: 시간이 다 돼 나머지는 다음 차례에 본다")
       const kept = await keepReason(ctx, shell, waits, now)
       if (kept) log(`끝난 일의 터미널을 닫지 않는다 ${shell.handle} (${shell.path}): ${kept}`)
-      else closeTerminals([shell.handle], args.apply, log, "빈 셸 터미널")
+      else closeTerminals([shell.handle], args.apply, (line) => log(`${line.trim()} (${shell.path})`), "빈 셸 터미널")
     }
   } catch (e) {
     // 이 확인의 실패가 뒤의 판정을 막지 않는다
