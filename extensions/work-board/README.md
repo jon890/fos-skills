@@ -29,7 +29,7 @@ Claude Code 안에서 `/board` 를 열면 보드 파일의 항목, 열린 PR, �
 
 ## 사용 예시
 
-**하루를 시작할 때** `s` 를 눌러요. 어제 끝난 항목을 비우고, 감시 루프가 꺼져 있으면 다시 띄우고, 오늘 볼 PR 과 정할 것을 보고받아요.
+**하루를 시작할 때** `s` 를 눌러요. 밤에 미룬 결정을 네 개씩 끝까지 물어보고, 답한 것은 그 자리에서 보드에서 지워요. 어제 끝난 항목을 비우고, 감시 루프가 꺼져 있으면 다시 띄우고, 오늘 볼 PR 도 보고받아요.
 
 **무엇이 막혔는지 모르겠을 때** `q` 를 눌러요. 보드를 실제 PR, 이슈와 대조해 정리하고, 사용자가 할 것, 막고 있는 것, 진행 중, 정리한 것을 표 하나로 보여 준 뒤 정할 것만 물어요.
 
@@ -157,6 +157,8 @@ orch board step order-api 2 wait "PR #912 머지"  # 다른 항목의 PR 을 기
 orch board add-step order-api "배포" --on "877 deploy"
 orch board list                         # 모든 항목과 진행률을 봐요
 orch board get order-api branch         # 값 하나를 꺼내요
+orch board answer order-api 2 --text "파랑"  # 결정 필요에 답해요. 답을 기록하고 2번 줄을 끝내요. 아침 질문 항목이면 지워요
+orch board mark order-api L3            # 번호 없는 줄을 끝내요. L 번호는 show --full 에 보여요
 orch board del --done                   # 끝난 항목을 비워요
 orch board audit                        # 막힌 것과 실제 PR, 이슈와 어긋난 것을 봐요. --apply 를 붙이면 확실한 것만 고쳐요
 orch board tidy                         # 하루에 한 번 끝난 항목을 닫고 중복을 합치고, 묶을 만한 항목을 알려 줘요
