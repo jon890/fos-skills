@@ -258,9 +258,10 @@ function judge(target: CommitTarget, fetchCommit: (sha: string) => void): string
   const guarded = [...pathsToGuard].filter((file) => carry.paths.some((path) => path.test(file)))
   // 봇 예외는 PR 이 고친 파일에만 쓴다. 병합이 다시 검증할 경로로 옮긴 파일은 늘 막는다
   const movedIn = guarded.filter((file) => !mine.has(file))
-  // 버전 파일도 정한 봇이 바꿨으면 봇만 바꾼 겹침으로 답한다. 위험한 PR 의 최신화를 면제하는 것은 봇 예외뿐이라, 번호만 바뀌었다는 답으로 덮지 않는다
+  // 버전 파일도 정한 봇이 바꿨으면 봇만 바꾼 겹침으로 답한다. 위험한 PR 의 최신화를 면제하는 것은 봇 예외뿐이라, 번호만 바뀌었다는 답으로 덮지 않는다.
+  // 봇 예외는 겹친 파일을 문서까지 모두 세므로 버전 파일만 묻지 않는다
   const asksBot = carry.botOverlap !== undefined && (guarded.length > 0 || carry.labels.length > 0)
-  const versionsByBot = (): boolean => asksBot && movedIn.length === 0 && botOverlapProblem(target, bases[0], ref, versions, fetchCommit) === null
+  const versionsByBot = (): boolean => asksBot && movedIn.length === 0 && botOverlapProblem(target, bases[0], ref, shared, fetchCommit) === null
   if (clear) return { ...carried(versions), ...(versionsByBot() ? { botOnly: true } : { versions }) }
   const refused = carry.botOverlap ? movedIn : guarded
   if (refused.length > 0) return refuse("다시 검증하도록 정한 경로를 고쳤다", refused)

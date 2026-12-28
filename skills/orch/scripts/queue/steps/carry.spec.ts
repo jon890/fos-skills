@@ -25,7 +25,7 @@ const plain = (first: string, middle: string, last: string) => [first, "2", "3",
 // PR 1(feat)은 a.ts 의 첫 줄을 고쳤고 그 커밋(verified)이 독립 검증을 통과했다. 그 뒤 기준 브랜치가 a.ts 의 끝 줄을 고쳤다(first).
 // second 는 기준 브랜치가 a.ts 의 가운데 줄을 더 고친 커밋이다. 아직 올라가지 않았고 moveBase 를 부르면 올라간다.
 // merged 와 again 은 GitHub 의 update-branch 가 차례로 만들 HEAD 다
-function world(t: TestContext, queue: Json = ON, file = "a.ts", text = plain) {
+function world(t: TestContext, queue: Json = ON, text = (first: string, middle: string, last: string): Record<string, string> => ({ "a.ts": plain(first, middle, last) })) {
   const tmp = realpathSync(tempDir("queue-carry-", t))
   const [repo, origin] = [join(tmp, "repo"), join(tmp, "origin.git")]
   const memory = new MemoryGit()
@@ -36,10 +36,10 @@ function world(t: TestContext, queue: Json = ON, file = "a.ts", text = plain) {
     return done.stdout.trim()
   }
   const git = (...args: string[]) => at(repo, ...args)
-  const commit = (branch: string, body: string): string => {
+  const commit = (branch: string, files: Record<string, string>): string => {
     if (git("rev-parse", "--abbrev-ref", "HEAD") !== branch) git("checkout", "-q", branch)
-    writeFileSync(join(repo, file), body)
-    git("add", file)
+    for (const [file, body] of Object.entries(files)) writeFileSync(join(repo, file), body)
+    git("add", ...Object.keys(files))
     git("commit", "-q", "-m", "작업")
     return git("rev-parse", "HEAD")
   }
@@ -567,13 +567,22 @@ describe("위험한 PR 에만 최신화를 요구하는 큐(--up-to-date-when ri
       ["app/release-bot", "verified", /VERIFICATION-CARRIED 1 .*정한 봇만 바꿨다/],
       ["worker", "merged", /VERIFICATION-CARRIED 1 .*버전 번호만 바꿨다\(SKILL\.md\)/],
     ] as const) {
-      const w = world(t, queue, "SKILL.md", skill)
+      const w = world(t, queue, (...lines) => ({ "SKILL.md": skill(...lines) }))
       w.behindAfterUpdate = 0
       landed(w, opener)
       const r = await w.run({ labels: SECURITY }, ...RISKY, "1")
       assert.deepEqual([r.code, w.merged(), w.head()], [0, true, w.names[head]], both(r))
       assert.match(r.stdout, why, both(r))
     }
+  })
+
+  test("봇이 바꿨다고 확인한 파일과 확인하지 못한 버전 번호가 함께 겹치면 이어 쓰되 기준 브랜치를 합친 뒤 머지한다", async (t) => {
+    const w = world(t, withBot, (...lines) => ({ "a.ts": plain(...lines), "SKILL.md": skill(...lines) }))
+    w.behindAfterUpdate = 0
+    landed(w, "app/release-bot")
+    const r = await w.run({ labels: SECURITY }, ...RISKY, "1")
+    assert.deepEqual([r.code, w.merged(), w.head()], [0, true, w.names.merged], both(r))
+    assert.match(r.stdout, /VERIFICATION-CARRIED 1 .*정한 봇만 바꿨다\. 버전 번호만 바뀐 파일은 겹친 것으로 세지 않았다\(SKILL\.md\)/)
   })
 
   test("검증을 통과했어도 사람이 바꾼 겹침이면 위험한 PR 을 머지하지 않는다", async (t) => {

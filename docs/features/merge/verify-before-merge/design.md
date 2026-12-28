@@ -327,7 +327,7 @@ orch worker report --ready <PR> --verification <needed 또는 not-needed>
 
 (3)의 CI 조건은 그대로다. 새 번호가 `H` 에 없으면 큐가 기준 브랜치를 합치고 CI 를 기다린다. `without_base_merge` 와 `up_to_date_when` 의 동작도 같다.
 
-`up_to_date_when: risky` 의 최신화 면제는 봇만 바꾼 겹침에만 있다. 그래서 이런 파일도 `bot_overlap.paths` 에 맞으면 봇이 바꿨는지 확인하고, 맞으면 봇만 바꾼 겹침으로 답한다. 아니면 이어 쓰되 최신화는 요구한다.
+`up_to_date_when: risky` 의 최신화 면제는 봇만 바꾼 겹침에만 있다. 그래서 이런 파일도 `bot_overlap.paths` 에 맞으면 봇이 바꿨는지 확인하고, 겹친 파일을 문서까지 모두 봇이 바꿨으면 봇만 바꾼 겹침으로 답한다. 아니면 이어 쓰되 최신화는 요구한다.
 
 ### 봇만 바꾼 겹침
 

@@ -1093,6 +1093,41 @@ describe("버전 번호만 바뀐 겹침", () => {
     assert.deepEqual(v.w.asked, [sha])
   })
 
+  // 기준 브랜치에 정한 봇의 커밋을 올린다
+  function byBot(w: ReturnType<typeof world>, files: Record<string, string | null>): void {
+    w.base(files)
+    const sha = w.git("rev-parse", "main")
+    w.landed.set(sha, { pr: 11, head: sha, opener: "app/release-bot", commits: [{ sha, author: "app/release-bot", committer: "app/release-bot" }] })
+  }
+
+  test("다른 파일과 버전을 모두 봇이 바꿨으면 봇만 바꾼 겹침으로만 답한다", (t) => {
+    const v = versionWorld(t)
+    byBot(v.w, { [FILE]: skill("0.2.0"), "src/other.ts": guide("줄 1", "봇") })
+    const got = v.judge({ ...GUARD, botOverlap: { paths: [/^(?:skills|src)\//], bots: ["app/release-bot"] } })
+    assert.deepEqual(got.ok && got.value, { base: "main", files: ["src/other.ts", FILE], needsBase: true, botOnly: true }, JSON.stringify(got))
+  })
+
+  test("봇이 버전을 올렸어도 사람이 바꾼 문서가 겹쳤거나 병합이 다시 검증할 경로로 파일을 옮기면 봇만 바꾼 겹침으로 답하지 않는다", (t) => {
+    const setup = () => {
+      const w = world(t)
+      w.base({ [FILE]: skill(), "docs/g.md": guide() })
+      w.merge()
+      return { w, verified: w.commit({ [FILE]: skill("0.1.0", "PR"), "docs/g.md": guide("PR") }) }
+    }
+    const human = setup()
+    byBot(human.w, { [FILE]: skill("0.2.0") })
+    human.w.base({ "docs/g.md": guide("줄 1", "사람") })
+    const moved = setup()
+    byBot(moved.w, { [FILE]: skill("0.2.0"), "docs/g.md": null, "docs/auth/g.md": guide() })
+    for (const [{ w, verified }, paths] of [
+      [human, [/^skills\//]],
+      [moved, [/^skills\//, /^docs\/auth\//]],
+    ] as const) {
+      const got = w.judge(verified, "main", "", { paths: [...paths], labels: [], withoutBaseMerge: true, botOverlap: { paths: [/^(?:skills|docs)\//], bots: ["app/release-bot"] } })
+      assert.deepEqual(got.ok && got.value, { base: "main", files: [FILE], needsBase: true, withoutBase: w.git("rev-parse", "main"), versions: [FILE] }, JSON.stringify(got))
+    }
+  })
+
   test("버전만 바꾼 파일도 봇 예외의 경로에 있으면 봇이 바꿨는지 확인하고, 봇이 아니면 버전 번호만 바뀐 겹침으로 이어 쓴다", (t) => {
     const bot = "app/release-bot"
     for (const opener of [bot, "worker"]) {
