@@ -328,6 +328,25 @@ describe("승인이 넓게 쓰이지 않는다", () => {
     }
   })
 
+  test("서버와 토큰이 함께 든 JSON 값은 비밀값만 가려낼 수 없어, 서버가 달라도 같아도 승인과 묶지 않고 막는다", async () => {
+    const config = (host: string) => `CONFIG='{"host":"${host}","token":"abcdef"}'`
+    await approved("send", "chat send --room 1234")
+    await approved("masked", "CONFIG='***' chat send --room 1234")
+    const forms = [(host: string) => `${config(host)} ${SEND}`, (host: string) => `export ${config(host)}; ${SEND}`, (host: string) => `env ${config(host)} ${SEND}`]
+    for (const at of forms)
+      for (const host of ["staging", "prod"]) {
+        const denied = await denies(at(host))
+        assert.match(denied, /승인과 묶을 수 없다/)
+        assert.doesNotMatch(denied, /abcdef/)
+      }
+    assert.doesNotMatch(readFileSync(approvalsFile(), "utf8"), /abcdef/)
+    // 승인은 쓰지 않고 남아 있다
+    await passes(SEND)
+    // 이름이 비밀값인 변수는 견주지 않는다
+    await approved("again", "chat send --room 1234")
+    await passes(`API_TOKEN='{"token":"abcdef"}' ${SEND}`)
+  })
+
   test("trap 에 넣은 명령은 신호마다 돌 수 있어 승인이 있어도 막는다", async () => {
     await approved("send", "chat send --room 1234")
     for (const command of [`trap '${SEND.replaceAll("'", '"')}' USR1; sleep 5`, `trap -- "chat send --room 1234" EXIT`]) assert.match(await denies(command), /여러 번 돌 수 있어/)

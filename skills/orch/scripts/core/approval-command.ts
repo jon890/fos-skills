@@ -169,28 +169,38 @@ const optionIsSecret = (word: string) => SECRET_OPTION.test((/^--?([A-Za-z][\w-]
 // `password: x` 처럼 적은 설정 글. `auth:8080` 의 서버 이름과 구별하려고 공백이나 따옴표가 이어질 때만 본다
 const LABEL = /(?:^|[\s,{"'])([A-Za-z_][\w-]*)["']?:(?=\s+\S|["'])/g
 
-// 비교하고 적을 환경 변수. 이름이 비밀값이면 null 이다. 값에 든 비밀값은 가리고 나머지를 남겨, 서버가 다르면 다른 값으로 남는다.
-// 가릴 곳을 구분할 수 없으면 값 전체를 가린다. 가린 글을 다시 넣어도 같은 글이 나온다(승인 파일의 글도 이 함수를 거친다)
+// 이름이 비밀값인 환경 변수인가. 견주지 않고 적지도 않는다
+export const isSecretAssignment = (word: string): boolean => SECRET.test(word.slice(0, word.indexOf("=")))
+
+// 비교하고 적을 환경 변수. 값에 든 비밀값은 가리고 나머지를 남겨, 서버가 다르면 다른 값으로 남는다.
+// 가릴 곳을 구분할 수 없으면 null 이다. 서버가 달라도 같은 글이 되지 않게, 이런 값이 있는 명령은 승인과 묶지 않는다.
+// 가린 글을 다시 넣어도 같은 글이 나온다(승인 파일의 글도 이 함수를 거친다)
 export function plainAssignment(word: string): string | null {
   const cut = word.indexOf("=") + 1
-  if (SECRET.test(word.slice(0, cut - 1))) return null
   const value = word.slice(cut)
   const unclear = value.split(/\s+/).some((part, i, all) => i + 1 < all.length && optionIsSecret(part)) || [...value.matchAll(LABEL)].some(([, name]) => isSecretName(name))
-  return word.slice(0, cut) + ((unclear ? null : hideSecrets(value)) ?? HIDDEN)
+  const plain = unclear ? null : hideSecrets(value)
+  return plain === null ? null : word.slice(0, cut) + plain
+}
+
+// 낱말 가운데 비교할 환경 변수. 이름이 비밀값인 것은 빼고, 가릴 곳을 구분할 수 없는 것이 하나라도 있으면 null 이다
+function plainEnv(words: readonly string[]): string[] | null {
+  const env = words.filter((word) => ASSIGNMENT.test(word) && !isSecretAssignment(word)).map(plainAssignment)
+  return env.every((word) => word !== null) ? env : null
 }
 
 // 비밀값이 든 인자(`--token` 옵션, `--env API_KEY=x`, 인증 헤더, 비밀번호나 토큰이 든 주소)인가. 승인 파일과 안내에 남기지 않는다
 export const isSecretArgument = (word: string): boolean => optionIsSecret(word) || hideSecrets(word) !== word
 
-// 앞에 붙은 환경 변수와 명령을 나눈다. 비밀값인 변수는 뺀다
-export function splitAssignments(words: readonly string[]): { env: string[]; words: string[] } {
+// 앞에 붙은 환경 변수와 명령을 나눈다. env 는 plainEnv 와 같다
+export function splitAssignments(words: readonly string[]): { env: string[] | null; words: string[] } {
   const found = words.findIndex((word) => !ASSIGNMENT.test(word))
   const at = found < 0 ? words.length : found
-  return { env: words.slice(0, at).flatMap((word) => plainAssignment(word) ?? []), words: words.slice(at) }
+  return { env: plainEnv(words.slice(0, at)), words: words.slice(at) }
 }
 
 // 승인이 있어야 도는 명령 하나. words 는 실행 파일부터의 낱말이고, literal 은 그 가운데 앞에서부터 글자 그대로 넘어가는 낱말의 수다.
-// env 는 명령에 붙은 환경 변수(비밀값 제외)이고, 값을 알 수 없는 것이 있으면 null 이다
+// env 는 명령에 붙은 환경 변수(비밀값 제외)이고, 값을 알 수 없거나 비밀값을 가려낼 수 없는 것이 있으면 null 이다
 export type GatedCall = { shape: readonly string[]; env: readonly string[] | null; words: readonly string[]; literal: number }
 
 const optionName = (word: string) => /^(?:--[A-Za-z0-9][\w-]*|-[A-Za-z])/.exec(word)?.[0] ?? null
@@ -212,8 +222,10 @@ export function covers(thenRun: readonly string[], call: GatedCall): boolean {
   const at = shapeAt(given.words, call.shape)
   const words = given.words.slice(at)
   // `env HOST=a chat send` 의 대입
-  const env = [...given.env, ...given.words.slice(0, at).flatMap((word) => (ASSIGNMENT.test(word) ? (plainAssignment(word) ?? []) : []))]
-  if (call.env === null || env.length !== call.env.length || !env.every((one) => call.env?.includes(one))) return false
+  const inner = plainEnv(given.words.slice(0, at))
+  if (call.env === null || given.env === null || inner === null) return false
+  const env = [...given.env, ...inner]
+  if (env.length !== call.env.length || !env.every((one) => call.env?.includes(one))) return false
   if (words.length > call.literal) return false
   if (programName(words[0]) !== programName(call.words[0]) || words.some((word, i) => i > 0 && word !== call.words[i])) return false
   if (words.length === call.words.length) return true

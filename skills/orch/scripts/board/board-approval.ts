@@ -179,6 +179,7 @@ function thenRunOf(value: string | undefined, kind: string | undefined): string[
   // 비밀값인 환경 변수는 견주지 않으므로 승인 파일에도 남기지 않는다
   const { env, words } = splitAssignments(literalWords(value) ?? [])
   if (words.length === 0) return "--then-run 에는 실행할 명령 하나를 변수, 명령 치환, 연산자 없이 대상까지 적는다"
+  if (env === null) return "--then-run 의 환경 변수에 비밀값만 가려낼 수 없는 값이 있어 명령을 묶지 않는다"
   if (words.some(isSecretArgument)) return "--then-run 에는 비밀값이 든 인자 앞까지만 적는다. 승인 파일에 남는다"
   if (layers(words.map((text) => ({ text }))).script) return "--then-run 에는 sh -c 의 글이 아니라 실제로 실행할 명령을 적는다"
   return [...env, ...words]

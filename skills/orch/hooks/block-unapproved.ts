@@ -31,7 +31,7 @@
 import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
-import { covers, isBareOption, isSecretArgument, literalAt, plainAssignment, shapeEnd, skipsRun, type GatedCall } from "../scripts/core/approval-command.ts"
+import { covers, isBareOption, isSecretArgument, isSecretAssignment, literalAt, plainAssignment, shapeEnd, skipsRun, type GatedCall } from "../scripts/core/approval-command.ts"
 import type { ApprovalFile } from "../scripts/core/approvals.ts"
 import { ASSIGNMENT, programName } from "../scripts/core/shell-args.ts"
 import type { Permission } from "../scripts/lib/spec/spec-frontmatter.ts"
@@ -68,13 +68,13 @@ function movedFolders(lexer: Lexer | null, cwd: string): { folders: Set<string>;
 
 const FUNCTION = /(?<![=$])\([ \t]*\)|(?:^|[\s;&|{(])function[ \t]/
 
-// 명령에 붙은 환경 변수. 이름이 비밀값인 것은 빼고, 값을 알 수 없는 것이 있으면 null 이다
+// 명령에 붙은 환경 변수. 이름이 비밀값인 것은 빼고, 값을 알 수 없거나 비밀값을 가려낼 수 없는 것이 있으면 null 이다
 function assignmentsOf(words: Word[], src: string): string[] | null {
   const found = new Map<string, string>()
   for (const { text, start } of words) {
-    const plain = ASSIGNMENT.test(text) ? plainAssignment(text) : null
-    if (plain === null) continue
-    if (!literalAt(src, start)) return null
+    if (!ASSIGNMENT.test(text) || isSecretAssignment(text)) continue
+    const plain = literalAt(src, start) ? plainAssignment(text) : null
+    if (plain === null) return null
     found.set(text.slice(0, text.indexOf("=")), plain)
   }
   return [...found.values()]

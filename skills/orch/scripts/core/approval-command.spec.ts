@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { covers, isOptionName, isSecretArgument, literalAt, literalWords, plainAssignment, shapeEnd, shapeWords, skipsRun, splitAssignments } from "./approval-command.ts"
+import { covers, isOptionName, isSecretArgument, isSecretAssignment, literalAt, literalWords, plainAssignment, shapeEnd, shapeWords, skipsRun, splitAssignments } from "./approval-command.ts"
 
 const SEND = ["chat", "send"]
 const call = (words: string[], env: string[] | null = [], literal = words.length) => ({ shape: SEND, env, words, literal })
@@ -131,14 +131,6 @@ test("환경 변수의 값에서 인증 정보만 가리고 서버와 경로는 
     ["jdbc:x://host/db;user=app;password=fake,1;ssl=true", "jdbc:x://host/db;user=app;password=***;ssl=true"],
     ["host=a password=fake port=1", "host=a password=*** port=1"],
     ["A=1,DB_PASS=fake,B=2", "A=1,DB_PASS=***,B=2"],
-    // 어디까지가 비밀값인지 알 수 없으면 모두 가린다
-    ["pg://u:fa/ke@host/db", "***"],
-    ["password='fa ke' host=a", "***"],
-    ["A=1,DB_PASS=fa,ke", "***"],
-    ["Authorization: Bearer fake", "***"],
-    ['{"token":"fake","host":"a"}', "***"],
-    ["password: fake", "***"],
-    ["--room 1 --token fake", "***"],
     // 비밀값이 아니면 그대로 둔다
     ["ssh://git@host/a", "ssh://git@host/a"],
     ["ssh://deploy@host/a", "ssh://deploy@host/a"],
@@ -152,7 +144,31 @@ test("환경 변수의 값에서 인증 정보만 가리고 서버와 경로는 
     // 승인 파일에 적은 글을 다시 넣어도 같다
     assert.equal(plainAssignment(`URL=${plain}`), `URL=${plain}`)
   }
-  assert.equal(plainAssignment("API_KEY=fake"), null)
+})
+
+test("어디까지가 비밀값인지 알 수 없는 환경 변수가 있으면 서버가 같아도 달라도 맞지 않는다", () => {
+  const words = ["chat", "send", "1"]
+  for (const value of [
+    "pg://u:fa/ke@host/db",
+    "password='fa ke' host=a",
+    "A=1,DB_PASS=fa,ke",
+    "Authorization: Bearer fake",
+    '{"token":"fake","host":"a"}',
+    "password: fake",
+    "--room 1 --token fake",
+  ]) {
+    const one = `CONFIG=${value}`
+    assert.equal(plainAssignment(one), null, value)
+    assert.equal(splitAssignments(["HOST=a", one, ...words]).env, null)
+    for (const given of [
+      [one, ...words],
+      ["env", one, ...words],
+    ])
+      for (const env of [[], [one], ["CONFIG=***"], null]) assert.ok(!covers(given, call(words, env)), value)
+  }
+  // 이름이 비밀값인 변수는 빼고 견준다
+  assert.ok(isSecretAssignment('API_KEY={"token":"fake"}') && !isSecretAssignment("CONFIG=API_KEY=x"))
+  assert.ok(covers(['API_KEY={"token":"fake"}', ...words], call(words)))
 })
 
 test("아주 긴 값에서도 비밀값을 가리는 시간이 제곱으로 늘지 않는다", () => {
