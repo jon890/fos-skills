@@ -320,7 +320,11 @@ test("다른 저장소가 막혔거나 이름을 바꾸는 중이어도 자리�
     writeFileSync(join(other, rel), "{}")
   }
   const check = (kind: string, label: string) => {
-    assert.equal(folderState(other).kind, kind, label)
+    assert.equal(
+      world.run(() => folderState(other).kind),
+      kind,
+      label,
+    )
     const started = Date.now()
     assert.deepEqual(world.run(countActive), { ok: true, count: 1 }, label)
     assert.ok(Date.now() - started < 10_000, `${label}: 이름 바꾸기를 기다리는 30초를 쓰지 않는다`)
