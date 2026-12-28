@@ -53,8 +53,23 @@ test("같은 메일함에 질문이 여럿이어도 한 번만 더 읽고 200건
   const reply = { id: "answer", run_id: "run", from_handle: "run:run", to_handle: "dispatch:busy", thread_id: "answered", created_at: QUESTION_AT }
   const { calls } = mailbox(asked, { "dispatch:busy": [...mail(REPLY_LIMIT, NEWER), reply] })
   assert.deepEqual(snapshot("run").pending, [asked[1]])
-  assert.equal(calls.length, 2)
-  assert.ok(calls[1][1] > REPLY_LIMIT)
+  assert.deepEqual(calls, [
+    ["dispatch:busy", REPLY_LIMIT],
+    ["dispatch:busy", 500],
+  ])
+})
+
+test("500건 뒤의 답은 1000건까지 읽어 확인하고 다른 worker 는 다시 읽지 않는다", () => {
+  const asked = [question("answered"), question("open", "dispatch:open")]
+  const reply = { id: "answer", run_id: "run", from_handle: "run:run", to_handle: "dispatch:busy", thread_id: "answered", created_at: QUESTION_AT }
+  const { calls } = mailbox(asked, { "dispatch:busy": [...mail(517, NEWER), reply] })
+  assert.deepEqual(snapshot("run").pending, [asked[1]])
+  assert.deepEqual(calls, [
+    ["dispatch:busy", REPLY_LIMIT],
+    ["dispatch:open", REPLY_LIMIT],
+    ["dispatch:busy", 500],
+    ["dispatch:busy", 1000],
+  ])
 })
 
 test("메일함 하나의 답변 여부가 불명확해도 다른 메일함의 질문은 알린다", () => {
