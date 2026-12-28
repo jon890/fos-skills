@@ -1,11 +1,12 @@
 // 출근한 동안 개인 저장소 worker 의 상한과 회사 저장소의 차례를 reserveWorker 로 본다. Orca 목록, git, 시각은 가짜다.
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 import { afterEach, beforeEach } from "node:test"
 import { test } from "../../../tests/helpers/lock-test.ts"
 import { fakePs } from "../../../tests/helpers/fake-ps.ts"
+import { remoteLines } from "../../../tests/helpers/ssh-answer.ts"
 import { linkedWorktree, repoGit } from "../../../tests/helpers/repo-git.ts"
 import type { WorkerRow } from "../cleanup/ownership.ts"
 import { admitLaunch, editLaunchWaits, nextLaunchWait, publishLaunchTurn, type LaunchWait } from "../launch/launch-queue.ts"
@@ -53,11 +54,14 @@ const machine = (work: object = {}, workerMax = 10) =>
 
 const turnOn = () => changeWorkMode(() => ({ mode: { at: now, until: now + HOUR, repo: personal }, result: null }))
 
+// 워크트리의 주 checkout. worker() 가 만든 워크트리는 .git 파일이 저장소를 가리킨다
+const owner = (dir: string): string => [personal, company].find((repo) => dir === repo || existsSync(join(repo, ".git", "worktrees", basename(dir)))) ?? dir
+
 const git = <T>(action: () => T): T =>
   withRun(
     fakePs((argv, opts) => {
-      if (argv.includes("get-url")) return answer(`${argv.includes(company) ? "https://git.example.com/team/app.git" : personalUrl}\n`)
-      if (argv.includes("remote")) return answer("origin\n")
+      // 워크트리에서 읽어도 그 저장소의 원격이다
+      if (argv.includes("remote")) return answer(remoteLines({ origin: owner(argv[argv.indexOf("-C") + 1] ?? "") === company ? "https://git.example.com/team/app.git" : personalUrl }))
       return repoGit(() => answer("", 1))(argv, opts)
     }),
     action,

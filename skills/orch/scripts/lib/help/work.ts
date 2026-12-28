@@ -10,6 +10,7 @@ export const WORK_GUIDE = `사용자가 출근했다고 말하면 orch work on, 
   회사 저장소: 맥 전체 상한만 보고, 앞에서 기다리는 개인 작업에 막히지 않는다.
   이미 도는 worker 는 끊지 않는다. 어디로 왜 보냈는지는 띄우기 출력의 WORK-PLACE 줄에 있다.
 회사 저장소로 볼 곳은 머신 설정 work.hosts(git 원격의 호스트)와 work.paths(폴더)에 적는다. 둘 다 비면 켜도 달라지지 않는다.
+클라우드로는 git 원격이 모두 github.com 인 저장소만 보낸다. 나머지는 맥에서 띄운다.
   적은 저장소는 출근 모드와 상관없이 클라우드로 보내지 않는다.
   orch config set work.hosts '["git.example.com"]' --json --machine
 `

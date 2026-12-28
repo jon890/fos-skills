@@ -315,7 +315,7 @@ function growWait(sec: number): string {
   return sec % 60 === 0 ? `${sec / 60}분을` : `${sec}초를`
 }
 
-// 출근한 동안 이 요청을 개인과 회사 가운데 무엇으로 볼지. 나누지 않으면 null 이다. 원격을 읽지 못한 요청은 막지 않게 회사 쪽으로 보고, 읽었지만 호스트를 확신하지 못한 요청은 개인으로 본다
+// 출근한 동안 이 요청을 개인과 회사 가운데 무엇으로 볼지. 나누지 않으면 null 이다. 원격이나 별칭을 읽지 못한 요청은 막지 않게 회사 쪽으로 본다
 function workShare(repo: string | undefined, now: number): { personal: boolean; max: number; isPersonal: (repo: string | null | undefined) => boolean } | null {
   const split = repo === undefined ? null : workSplit(now)
   if (!split) return null
@@ -327,7 +327,7 @@ function workShare(repo: string | undefined, now: number): { personal: boolean; 
     known.set(main, kind)
     return kind
   }
-  return { personal: ["personal", "unsure"].includes(kindOf(repo!)), max: split.settings.personalMax, isPersonal: (path) => !path || kindOf(path) !== "work" }
+  return { personal: kindOf(repo!) === "personal", max: split.settings.personalMax, isPersonal: (path) => !path || kindOf(path) !== "work" }
 }
 
 export async function reserveWorker(

@@ -9,7 +9,7 @@ import { test } from "../../../tests/helpers/lock-test.ts"
 import { main as configCommand } from "../../config/orch-config.ts"
 import { changeWorkMode } from "../machine/work-mode.ts"
 import type { RunResult } from "../proc.ts"
-import { sshAnswer } from "../../../tests/helpers/ssh-answer.ts"
+import { remoteLines, sshAnswer } from "../../../tests/helpers/ssh-answer.ts"
 import { ownMark } from "../spec/common-document.ts"
 import { readSpecFrontmatter, specMeta, verificationChoiceNotice } from "../spec/spec-frontmatter.ts"
 import { cloudEnabled, cloudOnlyProblem, cloudRepo, cloudVerdict, codexEnabled, codexVerdict } from "./gate.ts"
@@ -29,7 +29,7 @@ beforeEach(() => {
     const other = sshAnswer(argv)
     if (other) return other
     if (argv.includes("get-url")) return answer(`${remotes?.[argv.at(-1)!]}\n`)
-    if (argv.includes("remote")) return remotes === null ? answer("", 128) : answer(Object.keys(remotes).join("\n"))
+    if (argv.includes("remote")) return remotes === null ? answer("", 128) : answer(remoteLines(remotes))
     return argv.includes("symbolic-ref") ? answer("origin/main\n") : null
   }
   machine()
@@ -162,7 +162,7 @@ test("회사 저장소는 클라우드 설정이 켜져 있고 지시서에 어�
 
 test("원격이나 머신 설정을 읽지 못하면 회사 저장소일 수 있어 보내지 않는다. 목록이 비어 있으면 지금과 같다", () => {
   remotes = null
-  assert.match(world.run(() => cloudOff(world.repo))?.reason ?? "", /호스트를 확인하지 못해/)
+  assert.match(world.run(() => cloudOff(world.repo))?.reason ?? "", /개인 저장소라고 확인하지 못해/)
   machine({ hosts: "git.example.com" })
   assert.match(world.run(() => cloudOff(world.repo))?.reason ?? "", /머신 설정/)
   machine({})

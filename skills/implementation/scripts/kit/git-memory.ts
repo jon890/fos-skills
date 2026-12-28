@@ -503,16 +503,22 @@ export class MemoryGit {
           .map((name) => `${name}\n`)
           .join(""),
       )
+    // -v: 원격마다 받는 주소와 올리는 주소
+    if (args[0] === "-v" && args.length === 1)
+      return ok(
+        [...repo.remotes]
+          .sort(([a], [b]) => byteOrder(a, b))
+          .map(([name, url]) => `${name}\t${url} (fetch)\n${name}\t${url} (push)\n`)
+          .join(""),
+      )
     if (args[0] === "add" && args.length === 3) {
       if (repo.remotes.has(args[1])) return fail(3, `error: remote ${args[1]} already exists.\n`)
       repo.remotes.set(args[1], args[2])
       return ok()
     }
-    // 원격마다 주소가 하나라 --all 과 --push 를 주어도 그 주소다
-    const names = args.slice(1).filter((arg) => arg !== "--all" && arg !== "--push")
-    if (args[0] === "get-url" && names.length === 1) {
-      const url = repo.remotes.get(names[0])
-      return url === undefined ? fail(2, `error: No such remote '${names[0]}'\n`) : ok(`${url}\n`)
+    if (args[0] === "get-url" && args.length === 2) {
+      const url = repo.remotes.get(args[1])
+      return url === undefined ? fail(2, `error: No such remote '${args[1]}'\n`) : ok(`${url}\n`)
     }
     // set-head <원격> <브랜치>: refs/remotes/<원격>/HEAD 가 그 원격 추적 브랜치를 가리키게 한다
     if (args[0] === "set-head" && args.length === 3) {

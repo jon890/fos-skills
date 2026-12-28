@@ -60,7 +60,10 @@ type Say = (line: string) => void
 // 클라우드에서만 시작하는 항목이 세션 없이 끝나도 되는 횟수. 루프가 이어진 오류를 알리는 횟수와 같다
 export const START_FAILURES = STREAK_LIMIT
 
-const giveUp = (row: LaunchWait, text: string): void => void (row.outcome = { kind: "LAUNCH-WAIT-FAILED", text })
+// 항목의 실패를 확정하는 한 곳. 확인하는 사이 지시서를 맥 전용으로 바꿨으면 끝내지 않는다. 클라우드 표시는 syncCloudOnly 가 지운다
+function giveUp(row: LaunchWait, text: string): void {
+  if (!macOnly(row.spec)) row.outcome = { kind: "LAUNCH-WAIT-FAILED", text }
+}
 
 // ---- 복구 ----
 
@@ -512,8 +515,7 @@ export async function startCloudWaits(repo: string, held: string, given: CloudDe
     await editLaunchWaits(repo, (all) => {
       const own = all.find((entry) => entry.id === row.id)
       if (!own?.cloud || own.outcome || own.held) return
-      // 확인하는 사이 맥 전용으로 바꾼 항목은 끝내지 않는다. 표시는 syncCloudOnly 가 지운다
-      if (own.cloudOnly && fix && !macOnly(own.spec)) return giveUp(own, `거부: 클라우드에서만 시작하는 작업인데 ${why}. ${fix}`)
+      if (own.cloudOnly && fix) return giveUp(own, `거부: 클라우드에서만 시작하는 작업인데 ${why}. ${fix}`)
       own.cloudBlocked = reason
       delete own.cloudFirst
     })

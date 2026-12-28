@@ -5,7 +5,8 @@ import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, test } from "node:test"
 import { sshCommandFor } from "../launch/ssh-agent.ts"
-import { repoGit } from "../../../tests/helpers/repo-git.ts"
+import { linkedWorktree, repoGit } from "../../../tests/helpers/repo-git.ts"
+import { remoteLines } from "../../../tests/helpers/ssh-answer.ts"
 import { machineKnown, machineProblems } from "../../core/machine-config.ts"
 import { withRun, type RunResult } from "../proc.ts"
 import { workSettings } from "./machine-config.ts"
@@ -43,13 +44,14 @@ function repoAt(name: string): string {
   return dir
 }
 
-// `git remote`, `git remote get-url` 과 `ssh -G` 의 답을 준다. remotes 가 null 이면 원격을 읽지 못한다
-const withRemotes = <T>(remotes: Record<string, string> | null, action: () => T, ssh = "") =>
+// `git remote -v`, `ssh -G`, core.sshCommand 의 답을 준다. remotes 가 null 이면 원격을 읽지 못한다
+const withRemotes = <T>(remotes: Record<string, string> | string | null, action: () => T, ssh: string | ((args: string) => string) = "", sshCommand = "") =>
   withRun((argv, opts) => {
-    if (argv[0] === "ssh") return answer(ssh)
+    if (argv[0] === "ssh") return answer(typeof ssh === "string" ? ssh : `hostname ${ssh(argv.slice(2).join(" "))}\n`)
+    if (argv.includes("core.sshCommand")) return sshCommand ? answer(`${sshCommand}\n`) : answer("", 1)
     if (!argv.includes("remote")) return repoGit(() => answer("", 1))(argv, opts)
-    if (remotes === null) return answer("", 128)
-    return argv.includes("get-url") ? answer(`${remotes[argv.at(-1)!]}\n`) : answer(Object.keys(remotes).join("\n"))
+    assert.deepEqual(argv.slice(-2), ["remote", "-v"])
+    return remotes === null ? answer("", 128) : answer(typeof remotes === "string" ? remotes : remoteLines(remotes))
   }, action)
 
 describe("상태 파일", () => {
@@ -139,162 +141,36 @@ describe("회사 저장소", () => {
     assert.equal(kind({}), "personal", "원격이 없다")
   })
 
-  test("한 이름의 주소를 모두 본다. 올리는 주소만 회사 호스트여도 회사 저장소고, 하나라도 읽지 못하면 모르는 것이다", () => {
+  test("ssh 별칭은 실제 호스트로 풀어 본다. 풀지 못한 별칭과 읽지 못한 원격은 모르는 저장소다", () => {
     const repo = repoAt("app")
-    const [own, company, alias] = ["https://github.com/octo/app.git", "https://git.example.com/team/app.git", "git@company:team/app.git"]
-    // null 은 읽지 못한 주소다
-    const kind = (urls: string[] | null, pushes: string[] | null) =>
-      withRun(
-        (argv, opts) => {
-          if (argv[0] === "ssh") return answer("hostname git.example.com\n")
-          if (!argv.includes("remote")) return repoGit(() => answer("", 1))(argv, opts)
-          if (!argv.includes("get-url")) return answer("origin\n")
-          assert.ok(argv.includes("--all"), argv.join(" "))
-          const found = argv.includes("--push") ? pushes : urls
-          return found ? answer(found.map((url) => `${url}\n`).join("")) : answer("", 2)
-        },
-        () => repoKind(repo, settings),
-      )
-    assert.equal(kind([own, company], [own]), "work")
-    assert.equal(kind([own], [own, company]), "work")
-    assert.equal(kind([own, alias], [own]), "work")
-    assert.equal(kind([own, own], [own]), "personal")
-    assert.equal(kind([own], null), "unknown")
-    for (const url of ["git@git.example.com:/team/app.git", "git+ssh://git@git.example.com/team/app.git", "https://user@GIT.example.com/team/app.git"]) assert.equal(kind([own], [url]), "work", url)
-    assert.equal(kind([own], ["/srv/mirror.git"]), "personal", "이 컴퓨터의 폴더다")
-    assert.equal(kind([own], ["ext::proxy %S"]), "unsure", "어느 호스트인지 모르는 꼴이다")
-    assert.equal(kind(null, [company]), "work", "다른 주소가 회사 호스트면 회사 저장소다")
-  })
-
-  test("ssh 별칭은 실제 호스트로 풀어 본다", () => {
-    const repo = repoAt("app")
+    const kind = (url: string, ssh = "hostname git.example.com\n") => withRemotes({ origin: url }, () => repoKind(repo, settings), ssh)
+    for (const alias of ["company", "work.git", "work_git", "git.example.com-me"]) assert.equal(kind(`git@${alias}:team/app.git`), "work", alias)
+    assert.equal(kind("https://code.example.org/team/app.git"), "personal", "https 주소는 ssh 설정을 보지 않는다")
+    assert.equal(kind("git@unread:team/app.git", ""), "unknown")
     assert.equal(
-      withRemotes({ origin: "git@company:team/app.git" }, () => repoKind(repo, settings), "hostname git.example.com\n"),
-      "work",
-    )
-  })
-
-  test("대문자가 든 ssh 별칭은 받은 글자 그대로 푼다", () => {
-    const repo = repoAt("app")
-    for (const url of ["git@Company:team/app.git", "ssh://git@Company/team/app.git"]) {
-      const kind = withRun(
-        (argv, opts) => {
-          if (argv[0] === "ssh") return answer(`hostname ${argv.at(-1) === "Company" ? "git.example.com" : argv.at(-1)}\n`)
-          if (!argv.includes("remote")) return repoGit(() => answer("", 1))(argv, opts)
-          return answer(argv.includes("get-url") ? `${url}\n` : "origin\n")
-        },
-        () => repoKind(repo, settings),
-      )
-      assert.equal(kind, "work", url)
-    }
-  })
-
-  test("ssh 설정을 읽지 못한 별칭은 모르는 저장소다", () => {
-    const repo = repoAt("app")
-    assert.equal(
-      withRemotes({ origin: "git@unread-alias:team/app.git" }, () => repoKind(repo, settings)),
+      withRemotes(null, () => repoKind(repo, settings)),
       "unknown",
     )
   })
 
-  test("점이나 밑줄이 든 ssh 별칭도 푼다. https 주소는 ssh 설정을 보지 않는다", () => {
+  test("맥의 자리에서는 회사 목록에 있는지만 본다. 드문 꼴도 회사 호스트의 이름이 있으면 회사고, 없으면 개인이라 개인 상한을 지킨다", () => {
     const repo = repoAt("app")
-    const kind = (url: string) => withRemotes({ origin: url }, () => repoKind(repo, settings), "hostname git.example.com\n")
-    for (const alias of ["work.git", "work_git", "git.example.com-me"]) assert.equal(kind(`git@${alias}:team/app.git`), "work", alias)
-    assert.equal(kind("https://code.example.org/team/app.git"), "personal")
-  })
-
-  test("ssh 별칭을 풀 때 주소의 사용자와 포트를 함께 준다. 같은 별칭도 그에 따라 다른 호스트다", () => {
-    const repo = repoAt("app")
-    const asked: string[] = []
-    const kind = (url: string, sshCommand = "") =>
-      withRun(
-        (argv, opts) => {
-          if (argv[0] === "ssh") {
-            asked.push(argv.slice(2).join(" "))
-            const work = argv.join(" ").includes("-l worker") || argv.join(" ").includes("-p 2222")
-            return answer(`hostname ${work ? "git.example.com" : "github.com"}\n`)
-          }
-          if (argv.includes("core.sshCommand")) return sshCommand ? answer(`${sshCommand}\n`) : answer("", 1)
-          if (!argv.includes("remote")) return repoGit(() => answer("", 1))(argv, opts)
-          return answer(argv.includes("get-url") ? `${url}\n` : "origin\n")
-        },
+    const kind = (url: string) =>
+      withRemotes(
+        { origin: url },
         () => repoKind(repo, settings),
+        (args) => args.split(" ").at(-1)!,
       )
-    assert.equal(kind("git@code:team/app.git"), "personal")
-    assert.equal(kind("worker@code:team/app.git"), "work")
-    assert.equal(kind("ssh://git@code:2222/team/app.git"), "work")
-    assert.deepEqual([...new Set(asked)], ["-l git code", "-l worker code", "-p 2222 -l git code"])
-    // ssh 를 다른 설정으로 부르면 답을 믿을 수 없다. 열쇠만 고른 것은 괜찮다
-    assert.equal(kind("git@code:team/app.git", "ssh -F other.conf"), "unsure")
-    assert.equal(kind("worker@code:team/app.git", "ssh -F other.conf"), "work", "풀어서 회사 호스트면 회사 저장소다")
-    for (const other of ["ssh -o HostName=git.example.com", "ssh -o 'ProxyCommand=x' -i key", "ssh -i key; other", "ssh -i $(other)", "/opt/wrap"])
-      assert.equal(kind("git@code:team/app.git", other), "unsure", other)
-    // 뒤의 셋은 Codex worker 의 워크트리에 orch 가 적는 값이다
-    for (const own of ["ssh -i key -o IdentitiesOnly=yes", ...["/tmp/agent.sock", "/tmp/a b/agent.sock", "/tmp/it's/s"].map((sock) => sshCommandFor(sock)!)])
-      assert.equal(kind("git@code:team/app.git", own), "personal", own)
-  })
-
-  test("이름만으로 개인이라고 할 수 없는 호스트는 확신할 수 없는 저장소다. 클라우드로 보내지 않는다", () => {
-    const repo = repoAt("app")
     for (const url of [
-      "https://10.0.0.7/team/app.git",
-      "http://code/team/app.git",
-      "https://me:a@b@github.com/octo/app.git",
-      "ssh://git@[::1]/a.git",
-      "[me@192.168.0.10:2222]:git/app.git",
-      "me@[192.168.0.10]:git/a.git",
+      "https://git.example.com./a.git",
+      "[git@git.example.com:2222]:a.git",
+      "git@[git.example.com]:a.git",
+      "ssh://a:b@git.example.com/a.git",
+      "git://git.example.com/a.git",
+      "ext::ssh git@git.example.com %S a.git",
     ])
-      assert.equal(
-        withRemotes({ origin: url }, () => repoKind(repo, settings)),
-        "unsure",
-        url,
-      )
-  })
-
-  test("읽지 못하는 꼴의 주소도 회사 호스트의 이름이 있으면 회사 저장소다", () => {
-    const repo = repoAt("app")
-    for (const url of [
-      "[git.example.com:2222]:team/app.git",
-      "git@[GIT.example.com]:team/app.git",
-      "[git@git.example.com:2222]:team/app.git",
-      "ssh://a:b@git.example.com/app.git",
-      "ext::ssh git@git.example.com %S app.git",
-    ])
-      assert.equal(
-        withRemotes({ origin: url }, () => repoKind(repo, settings)),
-        "work",
-        url,
-      )
-  })
-
-  test("연결 워크트리에만 있는 회사 원격도 본다. 워크트리에서 부르든 주 checkout 에서 부르든 같다", () => {
-    const repo = repoAt("app")
-    const tree = join(root, "app-tree")
-    const admin = join(repo, ".git/worktrees/app-tree")
-    mkdirSync(tree, { recursive: true })
-    mkdirSync(admin, { recursive: true })
-    writeFileSync(join(admin, "config.worktree"), "")
-    writeFileSync(join(admin, "gitdir"), `${join(tree, ".git")}\n`)
-    writeFileSync(join(tree, ".git"), "")
-    const kind = (from: string) =>
-      withRun(
-        (argv, opts) => {
-          const at = argv.includes("-C") ? argv[argv.indexOf("-C") + 1] : opts?.cwd
-          if (argv.includes("--git-common-dir")) return answer(`${join(repo, ".git")}\n`)
-          if (!argv.includes("remote")) return repoGit(() => answer("", 1))(argv, opts)
-          if (!argv.includes("get-url")) return answer(at === tree ? "origin\ncompany\n" : "origin\n")
-          return answer(argv.at(-1) === "company" ? "https://git.example.com/team/app.git\n" : "https://github.com/octo/app.git\n")
-        },
-        () => repoKind(from, settings),
-      )
-    assert.deepEqual([kind(tree), kind(repo)], ["work", "work"])
-    mkdirSync(join(repo, ".git/worktrees/broken"), { recursive: true })
-    assert.equal(kind(repo), "work")
-    writeFileSync(join(admin, "gitdir"), `${join(root, "gone/.git")}\n`)
-    assert.equal(kind(repo), "personal", "위치를 적은 기록이 없는 워크트리는 개인 상한을 풀지 않는다")
-    writeFileSync(join(repo, ".git/worktrees/broken/config.worktree"), "")
-    assert.equal(kind(repo), "unknown", "기록이 깨진 워크트리는 원격을 알 수 없다")
+      assert.equal(kind(url), "work", url)
+    for (const url of ["https://10.0.0.7/a.git", "me@nas:a.git", "[me@10.0.0.7:2222]:a.git", "/srv/mirror.git"]) assert.equal(kind(url), "personal", url)
   })
 
   test("연결 워크트리 하나만 회사 폴더에 있어도 회사 저장소다. 치우다 남은 폴더는 보지 않는다", () => {
@@ -323,6 +199,102 @@ describe("회사 저장소", () => {
     )
   })
 
+  const cloudBlock = (remotes: Record<string, string> | string | null, ssh: string | ((args: string) => string) = "", sshCommand = "") => {
+    machine({ hosts: ["git.example.com"] })
+    return withRemotes(remotes, () => workRepoBlock(repoAt("app")), ssh, sshCommand)
+  }
+
+  test("클라우드에는 원격이 모두 정확히 github.com 인 저장소만 간다. 회사 목록에 없다는 것은 근거가 아니다", () => {
+    const own = "https://github.com/octo/app.git"
+    const same = (args: string) => args.split(" ").at(-1)!
+    for (const url of [own, "https://me@github.com/octo/app.git", "git@github.com:octo/app.git", "ssh://git@github.com/octo/app.git"]) assert.equal(cloudBlock({ origin: url }, same), null, url)
+    for (const url of [
+      "https://github.com./octo/app.git",
+      "https://GitHub.com/octo/app.git",
+      "https://github.com.evil.test/a.git",
+      "https://evil.test/github.com/a.git",
+      "https://github.com@evil.test/a.git",
+      "https://me:a@b@github.com/a.git",
+      "https://git%2eexample.com/a.git",
+      "http://github.com/a.git",
+      "https://gitlab.com/octo/app.git",
+      "git@github.com.:octo/app.git",
+      "[git@github.com]:a.git",
+      "me@nas:a.git",
+      "/srv/mirror.git",
+      "file:///srv/mirror.git",
+      "ext::ssh github.com %S a.git",
+    ])
+      assert.match(cloudBlock({ origin: own, other: url }, same)?.reason ?? "", /개인 저장소라고 확인하지 못해/, url)
+    assert.match(cloudBlock({})?.reason ?? "", /확인하지 못해/, "원격이 없다")
+    assert.match(cloudBlock(null)?.reason ?? "", /확인하지 못해/, "읽지 못했다")
+    // 올리는 주소만 다르거나, 부분 복제의 표시가 붙은 줄
+    assert.ok(cloudBlock(`origin\t${own} (fetch)\norigin\t${own} (push)\norigin\thttps://code.example.org/a.git (push)\n`))
+    assert.equal(cloudBlock(`origin\t${own} (fetch) [blob:none]\norigin\t${own} (push)\n`), null)
+  })
+
+  test("클라우드의 ssh 주소는 사용자와 포트를 함께 주어 푼 답이 정확히 github.com 이어야 한다", () => {
+    const asked = new Set<string>()
+    const ssh = (args: string) => (asked.add(args), /-l worker|-p 2222/.test(args) ? "git.example.com" : "github.com")
+    assert.equal(cloudBlock({ origin: "git@code:octo/app.git" }, ssh), null)
+    assert.equal(cloudBlock({ origin: "worker@code:octo/app.git" }, ssh)?.work, true)
+    assert.equal(cloudBlock({ origin: "ssh://git@code:2222/octo/app.git" }, ssh)?.work, true)
+    assert.deepEqual([...asked], ["-l git code", "-l worker code", "-p 2222 -l git code"])
+    for (const host of ["github.com.", "ssh.github.com", "10.0.0.7"])
+      assert.ok(
+        cloudBlock({ origin: "git@code:octo/app.git" }, () => host),
+        host,
+      )
+    assert.ok(cloudBlock({ origin: "git@code:octo/app.git" }, ""), "풀지 못했다")
+    // ssh 를 다른 설정으로 부르면 답을 믿을 수 없다. 열쇠만 고른 것은 괜찮다. 뒤의 셋은 Codex worker 의 워크트리에 orch 가 적는 값이다
+    for (const other of ["ssh -F other.conf", "ssh -o HostName=git.example.com", "ssh -i key; other", "ssh -i $(other)", "/opt/wrap"])
+      assert.ok(cloudBlock({ origin: "git@code:octo/app.git" }, ssh, other), other)
+    for (const own of ["ssh -i key -o IdentitiesOnly=yes", ...["/tmp/agent.sock", "/tmp/a b/agent.sock", "/tmp/it's/s"].map((sock) => sshCommandFor(sock)!)])
+      assert.equal(cloudBlock({ origin: "git@code:octo/app.git" }, ssh, own), null, own)
+  })
+
+  test("활성 워크트리마다 git 이 실제로 쓰는 원격을 본다. 워크트리 설정 파일이 없어도 같고, 어디서 부르든 같다", () => {
+    machine({ hosts: ["git.example.com"] })
+    const repo = repoAt("app")
+    const tree = join(root, "app-tree")
+    linkedWorktree(repo, tree)
+    // 브랜치 조건부 설정(includeIf)으로 연결 워크트리에서만 보이는 원격이다
+    const read = <T>(there: string | null, action: () => T) =>
+      withRun((argv, opts) => {
+        if (!argv.includes("remote")) return repoGit(() => answer("", 1))(argv, opts)
+        const own = { origin: "https://github.com/octo/app.git" }
+        if (argv[argv.indexOf("-C") + 1] !== tree) return answer(remoteLines(own))
+        return there === null ? answer("", 128) : answer(remoteLines({ ...own, other: there }))
+      }, action)
+    for (const from of [repo, tree]) {
+      const block = (there: string | null) => read(there, () => workRepoBlock(from))
+      assert.equal(block("https://git.example.com/team/app.git")?.work, true)
+      assert.equal(
+        read("https://git.example.com/team/app.git", () => repoKind(from, settings)),
+        "work",
+      )
+      assert.match(block("https://code.example.org/a.git")?.reason ?? "", /확인하지 못해/)
+      assert.match(block(null)?.reason ?? "", /확인하지 못해/, "읽지 못한 워크트리가 있다")
+      assert.equal(block("https://github.com/octo/fork.git"), null)
+    }
+    rmSync(join(tree, ".git"))
+    assert.equal(
+      read(null, () => workRepoBlock(repo)),
+      null,
+      "치우다 남은 폴더는 활성 워크트리가 아니다",
+    )
+    rmSync(join(repo, ".git/worktrees/app-tree/gitdir"))
+    assert.ok(
+      read(null, () => workRepoBlock(repo)),
+      "어디인지 읽지 못한 워크트리가 있다",
+    )
+    assert.equal(
+      read(null, () => repoKind(repo, settings)),
+      "personal",
+      "맥의 개인 상한은 풀지 않는다",
+    )
+  })
+
   test("클라우드에 보내지 않는 확인은 출근 모드가 꺼져 있어도 하고, 확인하지 못하면 막는다", () => {
     const repo = repoAt("app")
     const company = { origin: "https://git.example.com/team/app.git" }
@@ -333,12 +305,12 @@ describe("회사 저장소", () => {
     )
     machine({ hosts: ["git.example.com"] })
     assert.equal(withRemotes(company, () => workRepoBlock(repo))?.work, true)
-    assert.match(withRemotes({ origin: "https://10.0.0.7/a.git" }, () => workRepoBlock(repo))?.reason ?? "", /호스트를 확인하지 못해/)
+    assert.match(withRemotes({ origin: "https://10.0.0.7/a.git" }, () => workRepoBlock(repo))?.reason ?? "", /개인 저장소라고 확인하지 못해/)
     assert.equal(
       withRemotes({ origin: "https://github.com/octo/app.git" }, () => workRepoBlock(repo)),
       null,
     )
-    assert.match(withRemotes(null, () => workRepoBlock(repo))?.reason ?? "", /호스트를 확인하지 못해/)
+    assert.match(withRemotes(null, () => workRepoBlock(repo))?.reason ?? "", /개인 저장소라고 확인하지 못해/)
     machine({ hosts: "git.example.com" })
     assert.match(withRemotes(company, () => workRepoBlock(repo))?.reason ?? "", /work\.hosts/)
   })
