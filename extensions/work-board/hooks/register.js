@@ -3360,7 +3360,11 @@ export function register(on) {
     const scheduleView = activeSchedules.length ? [box("schedules", "예약  " + activeSchedules.length + "  · 이 세션 한정", activeSchedules.map(scheduleRow))] : []
     // 이번 조회만 실패한 상자는 단추가 없어도 펼친 상태를 남긴다. 다음 조회가 성공하면 그대로 이어진다
     if (live.errors.prs) shownFolds.add("live-prs:rest")
-    if (live.errors.clouds) shownFolds.add("live-clouds:rows")
+    if (live.errors.clouds) {
+      shownFolds.add("live-clouds:rows")
+      // 클라우드 작업 때문에 진행 중으로 보이던 항목은 조회가 실패한 동안 결정이나 대기로 돌아가 「자세히」 도 없어진다
+      for (const item of board?.items ?? []) for (const kind of ["cloud", "detail"]) shownFolds.add(item.id + ":" + kind)
+    }
     if (live.errors.workers) shownFolds.add("live-workers:rows")
     if (board && !board.error) for (const id of folded) if (!shownFolds.has(id)) folded.delete(id)
     for (const id of ["live-clouds:rows", "live-workers:rows"]) if (!shownFolds.has(id)) folded.delete(id)

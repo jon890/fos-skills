@@ -108,8 +108,15 @@ test("막힌 작업은 검사가 취소됐거나 없거나 선택 검사만 실�
 
 test("조회가 한 번 실패해도 펼친 상자는 펼친 채 남는다", async () => {
   const failed = new Set<string>()
-  const pane = await board({ prs: [failing(41), openPr(42, [check("quality", "")])], clouds: [{ id: "a" }], workers: [workerRow("w1", "loose")], failed })
-  const keys = ["fold-live-prs-rest", "fold-live-clouds-rows", "fold-live-workers-rows"]
+  const pane = await board({
+    prs: [failing(41), openPr(42, [check("quality", "")])],
+    clouds: [{ id: "a", item: "d" }],
+    workers: [workerRow("w1", "loose")],
+    failed,
+    items: [{ id: "d", title: "정할 일", status: "decide", details: [{ text: "1. 이름 정하기", done: false }] }],
+  })
+  // 항목 d 는 도는 클라우드 작업이 있어 진행 중으로 보이고, 조회가 실패한 동안에는 결정 필요로 돌아간다
+  const keys = ["fold-live-prs-rest", "fold-live-clouds-rows", "fold-live-workers-rows", "fold-d-detail", "fold-d-cloud"]
   const opened = async () => {
     const tree = await pane.render()
     return keys.map((key) => textOf(byKey(tree, key)).endsWith("접기"))
@@ -120,9 +127,11 @@ test("조회가 한 번 실패해도 펼친 상자는 펼친 채 남는다", asy
     await pane.typed()
     for (const every of [5000, 45_000]) await pane.tick(every)
   }
-  const tree = await pane.render()
-  for (const key of keys) press(tree, key)
-  assert.deepEqual(await opened(), [true, true, true])
+  for (const key of keys) press(await pane.render(), key)
+  assert.deepEqual(
+    await opened(),
+    keys.map(() => true),
+  )
   for (const name of ["prs", "cloud-sessions.ts", "worker-list"]) failed.add(name)
   await later()
   const broken = await pane.render()
@@ -131,7 +140,10 @@ test("조회가 한 번 실패해도 펼친 상자는 펼친 채 남는다", asy
   assert.equal(byKey(broken, "live-clouds"), undefined)
   failed.clear()
   await later()
-  assert.deepEqual(await opened(), [true, true, true])
+  assert.deepEqual(
+    await opened(),
+    keys.map(() => true),
+  )
 })
 
 test("기록이 없거나 읽지 못한 실패와 충돌은 고치는 중이라고 하지 않고 지금 볼 것에 보인다", async () => {
