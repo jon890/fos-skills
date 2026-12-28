@@ -2,6 +2,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { boardActivity } from "../../../modules/work-board/activity.ts"
+import { routineText } from "../../../skills/orch/scripts/lib/help/routines.ts"
 import { activityPrRows, checkPrompt, idleStepMinutes, itemProgress, prRowLines, prRowsAfter, stepRows, waitReasons } from "../hooks/register.js"
 
 const now = Date.parse("2026-12-08T01:30:00Z")
@@ -140,7 +141,7 @@ test("미머지 PR 줄은 끝나지 않은 일로 세어 상태 확인 요청문
   }
   const prompt = checkPrompt(item, null, [])
   assert.match(prompt, /끝나지 않은 PR 줄: PR1 저장 · 계획 전/)
-  assert.match(prompt, /orch board pr-row a <번호>/)
+  assert.match(routineText("check")!, /orch board pr-row <항목> <번호>/)
   assert.doesNotMatch(prompt, /끝나지 않은 단계: 없음\n/)
   assert.deepEqual(waitReasons(item), ["PR1 저장 · 계획 전"])
   assert.equal(idleStepMinutes(item, stepRows(item), now, 30), 90)
