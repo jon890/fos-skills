@@ -5,7 +5,7 @@ import { isObject } from "../../core/json.ts"
 
 export const STORED = {
   path: "~/.cache/orch/docker-cache.json",
-  summary: "Docker 빌드 캐시를 상한까지 줄이는 작업을 마지막으로 끝낸 시각과 이어진 실패 날수를 적어, 여러 저장소의 루프가 하루 한 번만 줄이게 한다.",
+  summary: "Docker 빌드 캐시를 상한을 넘지 않게 줄이는 작업을 마지막으로 끝낸 시각과 이어진 실패 날수를 적어, 여러 저장소의 루프가 하루 한 번만 줄이게 한다.",
   cleanup: "지우지 않는다. 작업을 끝낼 때마다 덮어쓴다. 지워지면 다음 느린 틱이 크기를 한 번 더 본다.",
 }
 

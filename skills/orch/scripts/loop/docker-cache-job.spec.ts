@@ -12,8 +12,10 @@ import { inProcess } from "../../tests/helpers/in-process.ts"
 import { repoGit } from "../../tests/helpers/repo-git.ts"
 import { queuedNotices } from "../../tests/fixtures/queued-notices.ts"
 import { withLocker } from "../lib/flock.ts"
-import type { RunResult } from "../lib/proc.ts"
-import { LIMIT_OPTIONS, main, nextRun, pruneArgs, pruneOptions, reclaimableBytes } from "./docker-cache-job.ts"
+import type { RunOptions, RunResult } from "../lib/proc.ts"
+import { withPidTable } from "../lib/process.ts"
+import { Queue } from "../slot/heavy-slot.ts"
+import { engineEnv, LIMIT_OPTIONS, main, nextRun, pruneArgs, pruneOptions, reclaimableBytes, WAITER } from "./docker-cache-job.ts"
 
 const GB = 1e9
 const GIB = 1024 ** 3
@@ -32,8 +34,20 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
 
-// info 는 켜졌는지 물었을 때의 실패다
-type Engine = { endpoint: string; up?: boolean; info?: () => Partial<RunResult>; cache?: number | "broken"; help?: string; prune?: (args: string[]) => Partial<RunResult> | null; floor?: number }
+// 세워 둔 지우는 명령의 pid. 이 테스트에서는 없는 프로세스다
+const COMMAND_PID = 99999998
+const DEAD_PID = 99999997
+// info 는 켜졌는지 물었을 때의 실패, items 는 캐시 항목의 크기(오래 쓰지 않은 것부터)다. items 가 없으면 cache 를 1GB 항목으로 나눈다
+type Engine = {
+  endpoint: string
+  up?: boolean
+  info?: () => Partial<RunResult>
+  items?: number[]
+  cache?: number | "broken"
+  help?: string
+  prune?: (args: string[]) => Partial<RunResult> | null
+  floor?: number
+}
 type Setup = {
   limit?: unknown
   engines?: Record<string, Engine>
@@ -41,6 +55,10 @@ type Setup = {
   ps?: () => string
   docker?: Partial<RunResult>
   run?: string | null
+  // 사용자의 환경 변수
+  env?: Record<string, string>
+  // 지우는 명령이 끝나기 전에 부른다
+  running?: () => Promise<void>
 }
 
 const sock = (home: string) => `unix://${home}/.colima/default/docker.sock`
@@ -63,23 +81,44 @@ function machine(given: Setup | ((home: string) => Setup) = {}) {
   mkdirSync(dirname(disk), { recursive: true })
   writeFileSync(disk, "")
   const calls: string[][] = []
+  // 사용자의 buildx 저장소나 BUILDX_BUILDER 가 고른 원격 빌더로 간 명령
+  const remoteBuilder: string[][] = []
   const ok = (stdout = ""): Partial<RunResult> => ({ stdout })
   const fail = (stderr: string): Partial<RunResult> => ({ code: 1, stderr })
 
-  function docker(args: string[]): Partial<RunResult> {
+  // 엔진처럼 항목을 하나씩 통째로 지우고, 지우기 전에 남은 크기를 상한과 비교한다(BuildKit cache/manager.go). floor 는 쓰는 중이라 지우지 못하는 양이다
+  function shrink(engine: Engine, limitBytes: number): void {
+    const items = engine.items ?? Array.from({ length: Number(engine.cache) / GB }, () => GB)
+    const total = () => items.reduce((sum, size) => sum + size, 0)
+    while (items.length > 0 && total() >= limitBytes && total() - items[0] >= (engine.floor ?? 0)) items.shift()
+    if (engine.items) engine.items = items
+    engine.cache = total()
+  }
+
+  // 진짜 docker 처럼 환경 변수로 대상을 고른다. DOCKER_CONTEXT 가 DOCKER_HOST 보다 앞서고, builder 명령은 BUILDX_BUILDER 나 buildx 저장소에 등록된 빌더가 둘보다 앞선다
+  function docker(args: string[], env: Record<string, string | undefined>): Partial<RunResult> {
     if (setup.docker) return setup.docker
-    if (args[0] === "context" && args[1] === "ls") {
+    if (args[0] === "context") {
+      assert.equal(args[1], "ls", `context 는 목록만 읽는다: ${args.join(" ")}`)
       return ok(
         Object.entries(engines)
           .map(([Name, { endpoint }]) => JSON.stringify({ Name, DockerEndpoint: endpoint }))
           .join("\n"),
       )
     }
-    if (args[0] === "context" && args[1] === "inspect") return ok(`${engines[args[2]].endpoint}\n`)
-    assert.equal(args[0], "--context", `context 를 지정하지 않은 명령: ${args.join(" ")}`)
-    const engine = engines[args[1]] as Engine | undefined
-    const rest = args.slice(2)
-    if (!engine) return fail(`Failed to initialize: unable to resolve docker endpoint: context "${args[1]}": context not found: open /x/meta.json: no such file or directory`)
+    const named = args[0] === "--context" ? args[1] : env.DOCKER_CONTEXT
+    const rest = args[0] === "--context" ? args.slice(2) : args
+    if (named === undefined) assert.ok(env.DOCKER_HOST, `대상을 지정하지 않은 명령: ${args.join(" ")}`)
+    const engine = named === undefined ? Object.values(engines).find(({ endpoint }) => endpoint === env.DOCKER_HOST) : (engines[named] as Engine | undefined)
+    if (rest[0] === "builder") {
+      const store = join(env.BUILDX_CONFIG ?? join(home, ".docker/buildx"), "instances")
+      if (env.BUILDX_BUILDER || (existsSync(store) && readdirSync(store).length > 0)) {
+        remoteBuilder.push(rest)
+        return ok("Total:\t90GB\n")
+      }
+    }
+    if (!engine && named !== undefined) return fail(`Failed to initialize: unable to resolve docker endpoint: context "${named}": context not found: open /x/meta.json: no such file or directory`)
+    if (!engine) return fail(`failed to connect to the docker API at ${env.DOCKER_HOST}: connect: no such file or directory`)
     if (engine.up === false) return fail(`Cannot connect to the Docker daemon at ${engine.endpoint}. Is the docker daemon running?`)
     if (rest[0] === "info") return engine.info?.() ?? ok()
     if (rest[0] === "system") {
@@ -89,21 +128,21 @@ function machine(given: Setup | ((home: string) => Setup) = {}) {
     }
     if (rest.join(" ") === "builder prune --help") return ok(engine.help ?? NEW_HELP)
     if (rest[0] === "builder" && rest[1] === "prune") {
-      const answer = engine.prune?.(args)
+      const answer = engine.prune?.(rest)
       if (answer) return answer
-      if (typeof engine.cache === "number") engine.cache = Math.min(engine.cache, Math.max(Number(args.at(-1)), engine.floor ?? 0))
+      shrink(engine, Number(rest.at(-1)))
       return ok("Total:\t10GB\n")
     }
     throw new Error(`모르는 docker 명령: ${args.join(" ")}`)
   }
 
-  // timeoutMs 는 그 명령에 준 시간 제한이다
-  function answer(argv: string[], timeoutMs: number | undefined): RunResult {
-    calls.push(argv)
-    assert.ok(timeoutMs && timeoutMs <= 30 * 60_000, `시간 제한이 없는 명령: ${argv.join(" ")}`)
+  // 받은 명령을 남기고 답한다. DOCKER_HOST 로 대상을 준 docker 명령은 `@<주소>` 를 함께 남긴다. timeoutMs 는 그 명령에 준 시간 제한이다
+  function answer(argv: string[], timeoutMs: number | undefined, given: Record<string, string | undefined> = {}): RunResult {
     const [bin, ...args] = argv
+    calls.push(bin === "docker" && given.DOCKER_HOST ? [bin, `@${given.DOCKER_HOST}`, ...args] : argv)
+    assert.ok(timeoutMs && timeoutMs <= 30 * 60_000, `시간 제한이 없는 명령: ${argv.join(" ")}`)
     let done: Partial<RunResult>
-    if (bin === "docker") done = docker(args)
+    if (bin === "docker") done = docker(args, { ...process.env, ...given })
     else if (bin === "ps") done = ok(setup.ps?.() ?? "")
     else if (bin === "du") done = ok(`${vm.disk / 1024}\t${disk}\n`)
     else if (bin === "colima" && args.includes("df")) done = ok(`Used\n${vm.used}\n`)
@@ -116,6 +155,21 @@ function machine(given: Setup | ((home: string) => Setup) = {}) {
       }
     } else throw new Error(`모르는 명령: ${argv.join(" ")}`)
     return { code: 0, stdout: "", stderr: "", timedOut: false, ...done }
+  }
+
+  // 지우는 명령. 세워 둔 채 onStart 를 기다리고, 그 일이 끝나야 docker 를 시작한다
+  async function waiter(argv: string[], opts: RunOptions): Promise<RunResult> {
+    assert.deepEqual(argv.slice(0, 3), ["perl", "-e", WAITER])
+    assert.ok(Number(argv[3]) * 1000 > (opts.timeoutMs ?? 0), "작업이 살아 있는 동안에는 작업의 시간 제한이 먼저다")
+    assert.deepEqual([opts.group, opts.input], [true, "go\n"])
+    try {
+      await opts.onStart?.(COMMAND_PID)
+    } catch {
+      return { code: 125, stdout: "", stderr: "", timedOut: false }
+    }
+    const done = answer(argv.slice(4), opts.timeoutMs, opts.env)
+    await setup.running?.()
+    return done
   }
 
   const run = setup.run === undefined ? "run-1" : setup.run
@@ -139,7 +193,12 @@ function machine(given: Setup | ((home: string) => Setup) = {}) {
               return Math.max(...(await Promise.all(jobs)))
             },
           ),
-        { env: { HOME: home, ORCH_DIR: orch, ORCH_MACHINE_DIR: machineDir, ORCH_MACHINE_CONFIG: config }, now, runner: repoGit((argv, opts) => answer(argv, opts?.timeoutMs ?? RUN_DEFAULT_MS)) },
+        {
+          env: { HOME: home, ORCH_DIR: orch, ORCH_MACHINE_DIR: machineDir, ORCH_MACHINE_CONFIG: config, ...setup.env },
+          now,
+          runner: repoGit((argv, opts) => answer(argv, opts?.timeoutMs ?? RUN_DEFAULT_MS, opts?.env)),
+          asyncRunner: waiter,
+        },
       )
       assert.equal(done.code, 0, done.stderr)
       const made = calls.slice(from)
@@ -153,19 +212,21 @@ function machine(given: Setup | ((home: string) => Setup) = {}) {
     return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : null
   }
   const notices = () => queuedNotices(orch).map((row) => `${row.kind} ${row.text}`)
-  return { root, home, machineDir, engines, vm, calls, go, state, notices, limit, setup }
+  // 그 런타임의 소켓으로 간 지우는 명령
+  const prune = (name: string, option = "--max-used-space", bytes = 20 * GB) => ["docker", `@${engines[name].endpoint}`, "builder", "prune", "-f", option, String(bytes)]
+  return { root, home, machineDir, prune, remoteBuilder, engines, vm, calls, go, state, notices, limit, setup }
 }
 
-const expected = (context: string, option = "--max-used-space", bytes = 20 * GB) => ["docker", "--context", context, "builder", "prune", "-f", "--builder", context, option, String(bytes)]
+const cutText = (cut: string, left: string) => `빌드 캐시 ${cut} 를 지워 ${left} 가 남았다(상한 20.0GB. 항목을 통째로 지워 상한보다 더 줄 수 있다)`
 const isTrim = (argv: string[]) => argv[0] === "colima" && argv.includes("sh")
 
 describe("줄이기", () => {
-  test("상한을 넘으면 그 context 의 캐시를 상한까지만 줄이고 회수한 뒤 양을 한 줄로 알린다", async () => {
+  test("상한을 넘으면 그 런타임의 캐시를 상한을 밑돌 때까지만 줄이고 회수한 뒤 양을 한 줄로 알린다", async () => {
     const m = machine({ colima: { disk: 60 * GIB, used: 29 * GIB } })
     const r = await m.go()
-    assert.deepEqual(r.prunes, [expected("colima")])
-    assert.equal(m.engines.colima.cache, 20 * GB)
-    const text = "DOCKER-CACHE Colima 프로필 default: 빌드 캐시 10.0GB 를 지웠다. VM 디스크 파일을 32.2GB 줄여 맥으로 돌려줬다"
+    assert.deepEqual(r.prunes, [m.prune("colima")])
+    assert.equal(m.engines.colima.cache, 19 * GB)
+    const text = `DOCKER-CACHE Colima 프로필 default: ${cutText("11.0GB", "19.0GB")}. VM 디스크 파일을 32.2GB 줄여 맥으로 돌려줬다`
     assert.deepEqual(r.lines, [text])
     assert.deepEqual(m.notices(), [text])
     assert.deepEqual(m.state(), { finished_at: NOW, limit_gb: 20, failed_days: 0, failure_told: false })
@@ -197,7 +258,7 @@ describe("줄이기", () => {
   test("이미지, 컨테이너, 볼륨을 지우거나 context 를 바꾸거나 런타임을 켜는 명령을 보내지 않는다", async () => {
     const m = machine({ colima: { disk: 60 * GIB, used: 29 * GIB } })
     const r = await m.go()
-    const allowed = /^(?:docker (?:context (?:ls|inspect)|--context \S+ (?:info$|system df|builder prune))|colima ssh |du |ps )/
+    const allowed = /^(?:docker (?:context ls|--context \S+ info$|@unix:\S+ (?:info$|system df|builder prune))|colima ssh |du |ps )/
     assert.deepEqual(
       r.calls.map((argv) => argv.join(" ")).filter((line) => !allowed.test(line)),
       [],
@@ -210,6 +271,18 @@ describe("줄이기", () => {
     assert.match(r.lines.join("\n"), /DOCKER-CACHE-LEFT .*30\.0GB 가 남았다\(상한 20\.0GB\)/)
     assert.deepEqual(m.notices(), [])
     assert.equal(m.state().failed_days, 0)
+  })
+
+  test("상한은 넘지 않게 하는 크기다. 큰 항목 하나뿐이면 통째로 지워지고, 알림이 남은 양과 까닭을 말한다", async () => {
+    const one = machine((home) => ({ engines: { colima: { endpoint: sock(home), items: [21 * GB], cache: 21 * GB } } }))
+    await one.go()
+    assert.equal(one.engines.colima.cache, 0)
+    assert.deepEqual(one.notices(), [`DOCKER-CACHE Colima 프로필 default: ${cutText("21.0GB", "0B")}`])
+    assert.equal(one.state().failed_days, 0)
+    // 마지막에 지운 항목만큼만 더 줄고, 그보다 최근의 항목은 남는다
+    const several = machine((home) => ({ engines: { colima: { endpoint: sock(home), items: [5 * GB, 9 * GB, 8 * GB, 6 * GB], cache: 28 * GB } } }))
+    await several.go()
+    assert.deepEqual(several.engines.colima.items, [8 * GB, 6 * GB])
   })
 
   test("시간을 넘겨 끊겨도 그때까지 줄인 양을 알리고 실패로 센다", async () => {
@@ -227,21 +300,21 @@ describe("줄이기", () => {
     const r = await m.go()
     assert.equal(r.prunes.length, 1)
     assert.match(r.lines.join("\n"), /DOCKER-CACHE-FAIL .*시간 안에 끝나지 않았다/)
-    assert.deepEqual(m.notices(), ["DOCKER-CACHE Colima 프로필 default: 빌드 캐시 4.0GB 를 지웠다"])
+    assert.deepEqual(m.notices(), [`DOCKER-CACHE Colima 프로필 default: ${cutText("4.0GB", "26.0GB")}`])
     assert.equal(m.state().failed_days, 1)
   })
 })
 
 describe("상한 옵션", () => {
-  const cases: [string, string, string[]][] = [
-    ["새 buildx", NEW_HELP, ["--builder", "colima", "--max-used-space"]],
-    ["--max-used-space 가 없는 buildx", MIDDLE_HELP, ["--builder", "colima", "--reserved-space"]],
-    ["buildx 없이 도는 docker", OLD_HELP, ["--keep-storage"]],
+  const cases: [string, string, string][] = [
+    ["새 buildx", NEW_HELP, "--max-used-space"],
+    ["--max-used-space 가 없는 buildx", MIDDLE_HELP, "--reserved-space"],
+    ["buildx 없이 도는 docker", OLD_HELP, "--keep-storage"],
   ]
-  for (const [name, help, tail] of cases) {
+  for (const [name, help, option] of cases) {
     test(`${name} 의 도움말에 있는 상한 옵션을 쓴다`, async () => {
       const m = machine((home) => ({ engines: { colima: { endpoint: sock(home), cache: 30 * GB, help } } }))
-      assert.deepEqual((await m.go()).prunes, [["docker", "--context", "colima", "builder", "prune", "-f", ...tail, String(20 * GB)]])
+      assert.deepEqual((await m.go()).prunes, [m.prune("colima", option)])
     })
   }
 
@@ -259,23 +332,22 @@ describe("상한 옵션", () => {
     const old = machine((home) => ({
       engines: { colima: { endpoint: sock(home), cache: 30 * GB, prune: refuse("ERROR: buildkit v0.17.0+ is required for max-used-space and min-free-space filters\n") } },
     }))
-    assert.deepEqual((await old.go()).prunes, [expected("colima"), expected("colima", "--reserved-space")])
+    assert.deepEqual((await old.go()).prunes, [old.prune("colima"), old.prune("colima", "--reserved-space")])
     assert.equal(old.state().failed_days, 0)
     const broken = machine((home) => ({ engines: { colima: { endpoint: sock(home), cache: 30 * GB, prune: refuse("ERROR: connection reset\n") } } }))
     const r = await broken.go()
-    assert.deepEqual(r.prunes, [expected("colima")])
+    assert.deepEqual(r.prunes, [broken.prune("colima")])
     assert.match(r.lines.join("\n"), /DOCKER-CACHE-FAIL .*ERROR: connection reset/)
   })
 
   test("지우는 명령에는 늘 1GB 이상의 십진 바이트 상한이 있고 -a 가 없다. 그렇지 않은 값이면 만들지 않는다", () => {
-    for (const option of LIMIT_OPTIONS)
-      for (const builder of [true, false]) {
-        const args = pruneArgs("c", option, 1.5 * GB, builder)
-        assert.deepEqual(args.slice(-2), [option, "1500000000"])
-        assert.equal(args.includes("-a") || args.includes("--all"), false)
-      }
+    for (const option of LIMIT_OPTIONS) {
+      const args = pruneArgs(option, 1.5 * GB)
+      assert.deepEqual(args.slice(-2), [option, "1500000000"])
+      assert.equal(args.includes("-a") || args.includes("--all"), false)
+    }
     for (const bytes of [0, -1, 1, GB - 1, Number.NaN, Number.POSITIVE_INFINITY, 1e21, 2 ** 53, GB + 0.5])
-      assert.throws(() => pruneArgs("c", "--keep-storage", bytes, false), /상한이 틀려 지우지 않는다/, String(bytes))
+      assert.throws(() => pruneArgs("--keep-storage", bytes), /상한이 틀려 지우지 않는다/, String(bytes))
   })
 
   test("prune 명령은 pruneArgs 한 곳에서만 만든다", () => {
@@ -289,9 +361,9 @@ describe("상한 옵션", () => {
   })
 
   test("도움말과 크기 줄을 읽는다", () => {
-    assert.deepEqual(pruneOptions(NEW_HELP), { limits: ["--max-used-space", "--reserved-space"], builder: true })
+    assert.deepEqual(pruneOptions(NEW_HELP), ["--max-used-space", "--reserved-space"])
     // 설명 글에 나온 이름은 옵션이 아니다
-    assert.deepEqual(pruneOptions("Flag --keep-storage is gone, use --max-used-space\n"), { limits: [], builder: false })
+    assert.deepEqual(pruneOptions("Flag --keep-storage is gone, use --max-used-space\n"), [])
     assert.equal(reclaimableBytes('{"Type":"Build Cache","Reclaimable":"29.03GB"}'), 29.03 * GB)
     assert.equal(reclaimableBytes('{"Type":"Build Cache","Reclaimable":"1.5GB (50%)"}'), 1.5 * GB)
     assert.equal(reclaimableBytes('{"Type":"Images","Reclaimable":"29GB"}'), null)
@@ -301,7 +373,7 @@ describe("상한 옵션", () => {
 })
 
 describe("대상", () => {
-  test("꺼진 런타임과 이 맥 밖의 엔진은 크기도 보지 않고, 켜진 런타임은 저마다의 context 로 줄인다", async () => {
+  test("꺼진 런타임과 이 맥 밖의 엔진은 크기도 보지 않고, 켜진 런타임은 저마다의 소켓으로 줄인다", async () => {
     const m = machine((home) => ({
       engines: {
         colima: { endpoint: sock(home), up: false, cache: 90 * GB },
@@ -312,33 +384,67 @@ describe("대상", () => {
       },
     }))
     const r = await m.go()
-    assert.deepEqual(r.prunes, [expected("desktop-linux"), expected("rancher")])
+    assert.deepEqual(r.prunes, [m.prune("desktop-linux"), m.prune("rancher")])
     assert.equal(
-      r.calls.some((argv) => argv.includes("prod") || argv.includes("lab")),
+      r.calls.some((argv) => argv.some((arg) => /prod|lab|10\.0\.0\.5/.test(arg))),
       false,
       "이 맥 밖의 엔진에 명령을 보냈다",
     )
     assert.deepEqual(
-      r.calls.filter((argv) => argv.includes("colima")).map((argv) => argv.join(" ")),
-      ["docker --context colima info", "docker --context colima info"],
+      r.calls.filter((argv) => argv[0] === "docker" && argv.some((arg) => arg === "colima" || arg.includes(".colima/"))).map((argv) => argv.join(" ")),
+      ["docker --context colima info", `docker @${sock(m.home)} info`],
     )
     assert.equal(r.calls.some(isTrim), false, "회수 명령이 없는 런타임은 넘어간다")
-    assert.deepEqual(m.notices(), ["DOCKER-CACHE Docker Desktop: 빌드 캐시 30.0GB 를 지웠다, 알 수 없는 런타임: 빌드 캐시 20.0GB 를 지웠다"])
+    assert.deepEqual(m.notices(), [`DOCKER-CACHE Docker Desktop: ${cutText("31.0GB", "19.0GB")}, 알 수 없는 런타임: ${cutText("21.0GB", "19.0GB")}`])
   })
 
-  test("지우기 직전에 context 가 이 컴퓨터의 소켓이 아니면 지우지 않는다", async () => {
-    const m = machine((home) => ({ engines: { colima: { endpoint: sock(home), cache: 30 * GB } } }))
-    // 크기를 본 뒤 빌드를 다시 확인하는 사이에 바뀐다
+  test("context 와 이름이 같은 원격 빌더가 등록돼 있고 환경 변수가 다른 대상을 골라도, 모든 명령이 확인한 소켓으로만 간다", async () => {
+    const m = machine()
+    m.setup.env = { BUILDX_BUILDER: "colima", BUILDX_CONFIG: join(m.home, ".docker/buildx"), DOCKER_CONTEXT: "prod", DOCKER_HOST: "tcp://10.0.0.5:2376", DOCKER_TLS_VERIFY: "1" }
+    m.engines.prod = { endpoint: "ssh://deploy@prod.example.com", cache: 90 * GB }
+    mkdirSync(join(m.home, ".docker/buildx/instances"), { recursive: true })
+    writeFileSync(join(m.home, ".docker/buildx/instances/colima"), '{"Driver":"remote","Nodes":[{"Endpoint":"tcp://10.0.0.5:1234"}]}')
+    const r = await m.go()
+    assert.deepEqual(r.prunes, [m.prune("colima")])
+    assert.deepEqual(m.remoteBuilder, [])
+    assert.equal(m.engines.prod.cache, 90 * GB)
+    assert.deepEqual(
+      r.calls.filter((argv) => argv[0] === "docker" && argv[1] !== "context").map((argv) => argv.slice(1, 3).join(" ")),
+      ["--context colima", ...["system", "builder", "builder", "system"].map((name) => `@${sock(m.home)} ${name}`)],
+      "크기, 도움말, 줄이기, 다시 재기가 같은 소켓으로 간다",
+    )
+  })
+
+  test("확인한 뒤 context 가 원격으로 바뀌어도 확인한 소켓으로만 간다", async () => {
+    const m = machine()
+    const first = m.engines.colima
     let looked = 0
     m.setup.ps = () => {
       looked += 1
-      if (looked === 2) m.engines.colima.endpoint = "ssh://deploy@prod.example.com"
+      if (looked === 2) m.engines.colima = { endpoint: "ssh://deploy@prod.example.com", cache: 90 * GB }
+      m.engines.moved = first
       return ""
     }
     const r = await m.go()
     assert.equal(looked, 2)
-    assert.deepEqual(r.prunes, [])
-    assert.match(r.lines.join("\n"), /이 컴퓨터의 소켓이 아니어서 지우지 않는다/)
+    assert.deepEqual(r.prunes, [m.prune("moved")])
+    assert.equal(m.engines.colima.cache, 90 * GB)
+  })
+
+  test("이 컴퓨터의 소켓이 아니면 명령의 환경을 만들지 않고, 빈 buildx 저장소는 끝나면 지운다", async () => {
+    for (const socket of ["ssh://a@b", "tcp://127.0.0.1:2375", "npipe:////./pipe/docker_engine", ""]) assert.throws(() => engineEnv(socket, "/x"), /이 컴퓨터의 소켓이 아니어서/, socket)
+    const env = engineEnv("unix:///a.sock", "/x")
+    for (const name of ["BUILDX_BUILDER", "DOCKER_CONTEXT"]) assert.ok(name in env && env[name] === undefined, name)
+    const m = machine()
+    const temp = join(m.root, "tmp")
+    mkdirSync(temp)
+    m.setup.env = { TMPDIR: temp }
+    m.engines.colima.prune = () => {
+      assert.equal(readdirSync(temp).length, 1)
+      return null
+    }
+    assert.equal((await m.go()).prunes.length, 1)
+    assert.deepEqual(readdirSync(temp), [])
   })
 
   test("켜진 런타임이 없으면 끝낸 시각을 적지 않아 나중에 켜면 그날 본다", async () => {
@@ -367,7 +473,7 @@ describe("대상", () => {
         engines: { colima: { endpoint: sock(home), info: () => info, cache: 90 * GB }, orbstack: { endpoint: `unix://${home}/.orbstack/run/docker.sock`, cache: 30 * GB } },
       }))
       const r = await m.go()
-      assert.deepEqual(r.prunes, [expected("orbstack")])
+      assert.deepEqual(r.prunes, [m.prune("orbstack")])
       assert.match(r.lines.join("\n"), line)
       assert.equal(m.state().failed_days, 1)
     }
@@ -378,7 +484,7 @@ describe("대상", () => {
     const m = machine((home) => ({ engines: { colima: { endpoint: sock(home), cache: 30 * GB, info: () => (++asked === 1 ? { code: 124, timedOut: true } : {}) } } }))
     const r = await m.go()
     assert.equal(asked, 2)
-    assert.deepEqual(r.prunes, [expected("colima")])
+    assert.deepEqual(r.prunes, [m.prune("colima")])
     assert.equal(m.state().failed_days, 0)
   })
 
@@ -387,7 +493,7 @@ describe("대상", () => {
       engines: { "desktop-linux": { endpoint: `unix://${home}/.docker/run/docker.sock`, cache: "broken" }, orbstack: { endpoint: `unix://${home}/.orbstack/run/docker.sock`, cache: 30 * GB } },
     }))
     const r = await m.go()
-    assert.deepEqual(r.prunes, [expected("orbstack")])
+    assert.deepEqual(r.prunes, [m.prune("orbstack")])
     assert.equal(m.state().failed_days, 1)
   })
 })
@@ -441,7 +547,7 @@ describe("이미지 빌드", () => {
     assert.deepEqual(readdirSync(slot), [`${process.ppid}.json`], "자기 등록을 남겼다")
   })
 
-  test("지우는 동안 빌드 자리를 쥐고 끝나면 놓는다", async () => {
+  test("지우는 동안 작업과 명령이 함께 잠금과 빌드 자리를 쥐고, 끝나면 놓는다", async () => {
     let held: unknown
     const m = machine((home) => ({
       engines: {
@@ -449,15 +555,60 @@ describe("이미지 빌드", () => {
           endpoint: sock(home),
           cache: 30 * GB,
           prune: () => {
-            held = JSON.parse(readFileSync(join(m.machineDir, "docker-build-slot", `${process.pid}.json`), "utf8")).held
+            held = [process.pid, COMMAND_PID].map((pid) => JSON.parse(readFileSync(join(m.machineDir, "docker-build-slot", `${pid}.json`), "utf8")).held)
+            assert.match(readFileSync(join(m.machineDir, "docker-cache.lock", "child"), "utf8"), new RegExp(`^${COMMAND_PID} \\d+$`))
             return null
           },
         },
       },
     }))
     await m.go()
-    assert.equal(held, true)
+    assert.deepEqual(held, [true, true])
     assert.deepEqual(readdirSync(join(m.machineDir, "docker-build-slot")), [])
+  })
+
+  test("빌드인지 마지막으로 본 뒤에는 다른 조회 없이 바로 지운다", async () => {
+    const r = await machine().go()
+    const at = r.calls.findIndex((argv) => argv.includes("prune") && !argv.includes("--help"))
+    assert.deepEqual(r.calls[at - 1], ["ps", "-axo", "pid=,command="])
+  })
+
+  test("작업만 죽고 지우는 명령이 남으면 끝날 때까지 다음 작업도 기다리던 빌드도 시작하지 않고, 끝나면 시작한다", async () => {
+    const m = machine()
+    const slotDir = join(m.machineDir, "docker-build-slot")
+    const lock = join(m.machineDir, "docker-cache.lock")
+    let left: { owner: string; child: string; job: string; command: string } | undefined
+    m.setup.running = async () => {
+      const read = (...path: string[]) => readFileSync(join(...path), "utf8")
+      left ??= { owner: read(lock, "owner"), child: read(lock, "child"), job: read(slotDir, `${process.pid}.json`), command: read(slotDir, `${COMMAND_PID}.json`) }
+    }
+    await m.go()
+    assert.ok(left)
+    // SIGKILL 로 죽은 작업이 남긴 그대로다. 이 테스트의 pid 는 살아 있어 죽은 pid 로 바꿔 적는다
+    mkdirSync(lock)
+    writeFileSync(join(lock, "owner"), left.owner.replace(/^\d+/, String(DEAD_PID)))
+    writeFileSync(join(lock, "child"), left.child)
+    writeFileSync(join(slotDir, `${DEAD_PID}.json`), JSON.stringify({ ...JSON.parse(left.job), pid: DEAD_PID }))
+    writeFileSync(join(slotDir, `${COMMAND_PID}.json`), left.command)
+    m.engines.colima.cache = 50 * GB
+    const live = new Set([process.pid, process.ppid, COMMAND_PID])
+    const signal = (pid: number) => {
+      if (!live.has(pid)) throw Object.assign(new Error("ESRCH"), { code: "ESRCH" })
+    }
+    const free = <T>(action: () => Promise<T>) => withLocker(async (_file, fn) => fn(), action)
+    await withPidTable({ signal }, async () => {
+      const build = new Queue(slotDir, 1, { pid: process.ppid, command: "docker build ." })
+      await free(() => build.register(true))
+      assert.equal(await free(() => build.claim()), false, "명령이 남았는데 빌드가 시작했다")
+      assert.deepEqual(readdirSync(slotDir).sort(), [`${process.ppid}.json`, `${COMMAND_PID}.json`].sort(), "죽은 작업의 등록만 회수한다")
+      const during = await m.go({ now: NOW + 2 * DAY })
+      // 오래된 잠금이라 pid 가 다시 쓰였는지 시작 시각만 묻는다
+      assert.deepEqual([during.calls.filter((argv) => argv[0] !== "ps" || !argv.includes("lstart=")), during.lines], [[], []])
+      live.delete(COMMAND_PID)
+      assert.equal(await free(() => build.claim()), true)
+      await free(() => build.cleanup())
+      assert.equal((await m.go({ now: NOW + 2 * DAY })).prunes.length, 1)
+    })
   })
 
   test("프로세스 목록을 읽지 못하면 지우지 않는다", async () => {
@@ -496,7 +647,7 @@ describe("회수", () => {
   test("회수가 실패해도 줄인 양은 알린다", async () => {
     const m = machine({ colima: { disk: 60 * GIB, used: 29 * GIB, trim: "fail" } })
     const r = await m.go()
-    assert.deepEqual(m.notices(), ["DOCKER-CACHE Colima 프로필 default: 빌드 캐시 10.0GB 를 지웠다"])
+    assert.deepEqual(m.notices(), [`DOCKER-CACHE Colima 프로필 default: ${cutText("11.0GB", "19.0GB")}`])
     assert.match(r.lines.join("\n"), /DOCKER-CACHE-FAIL .*fstrim 실패/)
     assert.equal(m.state().failed_days, 1)
   })
@@ -528,7 +679,7 @@ describe("하루 한 번", () => {
     const m = machine()
     await m.go()
     m.limit(1.5)
-    assert.deepEqual((await m.go({ now: NOW + 1000 })).prunes, [expected("colima", "--max-used-space", 1.5 * GB)])
+    assert.deepEqual((await m.go({ now: NOW + 1000 })).prunes, [m.prune("colima", "--max-used-space", 1.5 * GB)])
   })
 
   test("도중에 죽은 작업의 잠금은 다음 작업을 막지 않고, 산 작업의 잠금은 넘겨받지 않는다", async () => {

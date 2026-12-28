@@ -32,7 +32,7 @@ export const SET: HelpDoc = {
     ["--", "`--` 로 시작하는 값은 뒤에 둔다. --json 은 앞에 둔다"],
     REPO,
     MACHINE,
-    ["machine.docker_cache_gb", "--machine 의 키. 상주 루프가 하루 한 번 Docker 빌드 캐시를 이 상한(GB)까지 줄인다. 기본 꺼짐(false), 권하는 값 20"],
+    ["machine.docker_cache_gb", "--machine 의 키. 상주 루프가 하루 한 번 Docker 빌드 캐시가 이 크기(GB)를 넘지 않게 줄인다. 항목을 통째로 지워 더 줄 수 있다. 기본 꺼짐(false), 권하는 값 20"],
   ],
   exit: EXIT,
 }

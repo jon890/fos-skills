@@ -1,4 +1,4 @@
-// Docker 빌드 캐시를 상한까지 줄이고 VM 디스크의 빈 공간을 맥으로 돌려주는 작업. 느린 틱의 단계(steps/docker-cache.ts)가 틱 밖에 띄운다.
+// Docker 빌드 캐시를 상한을 넘지 않게 줄이고 VM 디스크의 빈 공간을 맥으로 돌려주는 작업. 느린 틱의 단계(steps/docker-cache.ts)가 틱 밖에 띄운다.
 // 설계는 docs/features/orch/resource-reclaim/design.md 의 「빌드 캐시」 다. 이미지, 컨테이너, 볼륨은 지우지 않는다.
 //
 // 사용: docker-cache-job.ts --repo DIR [--run ID]
@@ -6,7 +6,7 @@
 //     --run   알림을 받을 Run. 없으면 로그에만 남긴다
 //
 // 순서:
-//     1. 잠금(~/.cache/orch/docker-cache.lock)을 기다리지 않고 잡는다. 다른 루프의 작업이 쥐었으면 로그 없이 끝난다. 쥔 프로세스가 죽었으면 회수한다(lib/owner-lock.ts).
+//     1. 잠금(~/.cache/orch/docker-cache.lock)을 기다리지 않고 잡는다. 다른 루프의 작업이 쥐었으면 로그 없이 끝난다. 쥔 작업과 그 작업이 띄운 지우는 명령이 모두 죽었으면 회수한다(lib/owner-lock.ts).
 //        잡은 뒤 상한과 끝낸 시각을 다시 본다
 //     2. 이미지 빌드가 돌면(lib/machine/docker-build.ts) DOCKER-CACHE-SKIP 을 남기고 끝낸 시각을 적지 않는다. 다음 느린 틱이 다시 본다
 //     3. 이 컴퓨터 안에서 이미 켜진 런타임만 고른다(targets). 런타임을 켜거나 context 를 바꾸지 않고, 이 맥 밖의 엔진에는 연결하지 않는다.
@@ -16,19 +16,24 @@
 //
 // 줄이기:
 //     크기는 `docker system df` 의 Build Cache 줄 RECLAIMABLE 이다. 이미지와 나눠 쓰는 캐시가 빠져 BuildKit 이 상한과 비교하는 값과 같다. 읽지 못하면 지우지 않는다.
-//     상한 옵션은 그 context 의 `docker builder prune --help` 에 있는 것 가운데 고른다(LIMIT_OPTIONS). 하나도 없으면 지우지 않는다.
+//     대상은 context 나 빌더의 이름으로 고르지 않고, 이 컴퓨터의 unix 소켓인지 확인한 주소로 고정한다(engineEnv). 크기를 재는 명령, 도움말, 지우는 명령, 다시 재는 명령이 모두 같은 환경으로 돈다.
+//     이름으로 고르면 buildx 가 자기 저장소를 먼저 찾아, context 와 이름이 같은 원격 빌더의 캐시를 지운다(buildx 0.39.1 실측).
+//     상한 옵션은 `docker builder prune --help` 에 있는 것 가운데 고른다(LIMIT_OPTIONS). 하나도 없으면 지우지 않는다.
 //     지우는 명령은 pruneArgs 만 만들고 늘 상한을 넣는다. 상한은 바이트의 십진수로 준다. Docker 는 `20GB` 를 20GiB 로 읽고,
 //     `1e21` 처럼 넘치는 값은 상한 없음으로 읽어 모두 지운다(Docker 29.10 실측). 그래서 안전한 정수가 아니면 던진다.
 //     `-a` 는 주지 않는다. 주면 이미지와 나눠 쓰는 캐시까지 지우면서 그 크기를 줄인 것으로 세어, 상한까지 줄기 전에 멈춘다(BuildKit cache/manager.go, 실측).
-//     `--builder <context>` 를 함께 준다. 없으면 BUILDX_BUILDER 나 `docker buildx use` 로 고른 다른 빌더의 캐시를 지울 수 있다.
-//     지우는 동안 orch 의 Docker 빌드 자리(slot/docker-slot.ts)를 쥔다. 기다리지 않고, 못 잡으면 빌드 중으로 본다.
-//     지우기 직전에 빌드가 도는지와 context 의 엔드포인트가 이 컴퓨터의 소켓인지 다시 본다.
+//     상한은 넘지 않게 하는 크기다. 엔진은 항목을 통째로 지우므로 마지막에 지운 항목만큼 상한보다 더 줄 수 있다. 큰 항목 하나만 있으면 0 이 될 수도 있다.
+//
+// 빌드와 겹치지 않기: 지우는 동안 orch 의 Docker 빌드 자리(slot/docker-slot.ts)를 쥔다. 기다리지 않고, 못 잡으면 빌드 중으로 본다.
+//     지우는 명령은 먼저 WAITER 로 띄워 세워 둔다. 그 pid 를 잠금과 빌드 자리에 주인으로 적고, 빌드가 도는지 마지막으로 본 뒤 바로 시작하게 한다. 그 사이에 다른 조회는 없다.
+//     이 작업만 죽고 명령이 남아도 명령이 끝날 때까지 다음 작업과 기다리던 빌드가 시작하지 않는다.
 //
 // 회수: 회수 명령이 있는 런타임(reclaim 이 fstrim 인 Colima)만 한다. 이번에 줄였거나, VM 디스크 파일과 VM 사용량의 차이가 colima_trim.ts 의 기준보다 크면
 //     그 파일의 trimUntilDone 을 부른다. fstrim 은 데이터를 지우지 않는다.
 //
 // 시간 상한: 런타임마다 줄이기 30분(PRUNE_MS), 회수는 5분(TRIM_MAX_SEC) 뒤 새 시도를 하지 않고 fstrim 한 번은 5분까지다. 명령마다 시간 제한이 있어 멈춘 Docker 가 잠금을 계속 쥐게 두지 않는다.
-//     줄이기를 도중에 끊어도 상한 아래로 지우지 않는다. BuildKit 이 레코드를 하나씩 지우며 상한과 비교한다.
+//     이 작업이 먼저 죽으면 WAITER 의 지킴이가 같은 제한에 여유(ORPHAN_SLACK_SEC)를 더한 때에 명령을 끝낸다.
+//     줄이기를 도중에 끊어도 상한을 밑돈 뒤 더 지우지 않는다. BuildKit 이 항목을 하나씩 지우며 그때마다 상한과 비교한다.
 //
 // 출력(띄운 쪽이 loop.log 로 잇는다):
 //     DOCKER-CACHE <한 일>        줄였거나 회수했을 때. 같은 글을 묶음 알림(DIGEST)에 넣는다
@@ -37,10 +42,12 @@
 // 종료 코드: 0. 실패도 로그와 상태로만 남긴다. 2 는 인자 오류다
 
 import { parseArgs } from "node:util"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { writeFileAtomic } from "../../../../modules/kit/atomic-write.ts"
 import { DEFAULTS, gapBytes, measure, trim, trimUntilDone, type Measure } from "../../../machine-cleanup/scripts/colima_trim.ts"
-import { contextEndpoint, detectRuntimes, isLocalEndpoint, type Runtime } from "../../../machine-cleanup/scripts/container_runtimes.ts"
+import { detectRuntimes, isLocalEndpoint, type Runtime } from "../../../machine-cleanup/scripts/container_runtimes.ts"
 import { isObject } from "../core/json.ts"
 import { formatSize, parseSize } from "../lib/cleanup/docker.ts"
 import { sendNotice } from "../lib/coordinator/run-notice.ts"
@@ -48,7 +55,7 @@ import { otherBuild } from "../lib/machine/docker-build.ts"
 import { dockerCacheGb } from "../lib/machine/machine-config.ts"
 import { machineDir } from "../lib/machine/machine.ts"
 import { OwnerLockBusy, withOwnerLock } from "../lib/owner-lock.ts"
-import { run, type RunResult } from "../lib/proc.ts"
+import { run, runAsync, type RunOptions, type RunResult } from "../lib/proc.ts"
 import { Queue } from "../slot/heavy-slot.ts"
 import { dockerCacheFile, doneToday, readDockerCache, withinDay } from "./steps/docker-cache.ts"
 import type { DockerCacheRun } from "./steps/docker-cache.schema.ts"
@@ -57,6 +64,7 @@ import { log, oneLine } from "./steps/shared.ts"
 const GB = 1e9
 // machine-cleanup 의 docker_cleanup.ts 와 같다. 38.7GB 를 지우는 데 5분을 넘긴 실측(2026-11-20)이 있다
 const PRUNE_MS = 30 * 60_000
+const ORPHAN_SLACK_SEC = 60
 // `system df` 는 이미지와 볼륨의 크기도 함께 재서 느릴 수 있다
 const DF_MS = 3 * 60_000
 const HELP_MS = 30_000
@@ -80,19 +88,50 @@ const ENGINE_OFF = /Cannot connect to the Docker daemon|no such file or director
 
 const NEEDS_NEWER = /is required for max-used-space/
 
+// 지우는 명령을 세워 두는 perl. stdin 으로 go 를 받으면 자기 자신을 명령으로 바꾼다(exec). 그래서 미리 적어 둔 pid 가 그대로 명령의 pid 다.
+// go 를 받기 전에 띄운 쪽이 죽으면 stdin 이 닫혀 명령을 시작하지 않고 끝난다. 자식 하나를 지킴이로 남겨, 띄운 쪽이 없어도 시간이 지나면 명령의 그룹에 KILL 을 보낸다.
+// 지킴이는 명령이 끝나면 부모가 바뀐 것을 보고 끝난다. 출력 파이프는 닫아 둬 명령의 끝을 늦추지 않는다
+export const WAITER = [
+  "my $limit = shift @ARGV;",
+  'my $go = <STDIN>; exit 125 unless defined $go && $go eq "go\n";',
+  'open(STDIN, "<", "/dev/null");',
+  'my $main = $$; my $guard = fork(); die "docker-cache: fork: $!\n" unless defined $guard;',
+  "if ($guard == 0) {",
+  "  close(STDOUT); close(STDERR); my $end = time() + $limit;",
+  '  while (getppid() == $main) { if (time() >= $end) { kill("KILL", -$main); exit 0; } select(undef, undef, undef, 0.5); }',
+  "  exit 0;",
+  "}",
+  'exec { $ARGV[0] } @ARGV; print STDERR "$ARGV[0]: $!\n"; exit 127;',
+].join(" ")
+
+// 켜진 로컬 런타임. socket 은 이 컴퓨터의 unix 소켓인지 확인한 주소다. 뒤의 명령은 모두 이 주소로 간다
+export type Target = Runtime & { socket: string }
+
+// docker 가 socket 의 엔진만 보게 하는 환경. DOCKER_CONTEXT 는 DOCKER_HOST 보다 앞서고, BUILDX_BUILDER 와 buildx 저장소에서 고른 빌더는 둘보다 앞선다.
+// 저장소를 빈 폴더(buildxDir)로 두면 buildx 가 DOCKER_HOST 의 엔진에 든 빌더만 쓴다. TLS 변수는 원격 엔진용이라 unix 소켓에서는 뺀다
+export function engineEnv(socket: string, buildxDir: string): NonNullable<RunOptions["env"]> {
+  if (!isLocalEndpoint(socket)) throw new Error(`이 컴퓨터의 소켓이 아니어서 명령을 보내지 않는다: ${socket}`)
+  return { DOCKER_HOST: socket, BUILDX_CONFIG: buildxDir, BUILDX_BUILDER: undefined, DOCKER_CONTEXT: undefined, DOCKER_TLS: undefined, DOCKER_TLS_VERIFY: undefined, DOCKER_CERT_PATH: undefined }
+}
+
 export type JobIo = {
   limitGb: () => number | false
   // 기다리지 않는 잠금. 다른 작업이 쥐었으면 OwnerLockBusy 를 던진다
-  lock: (work: () => Promise<void>) => Promise<void>
+  // shareWith 는 띄운 명령의 pid 를 이 잠금의 주인으로 함께 적는다
+  lock: (work: (shareWith: (pid: number) => void) => Promise<void>) => Promise<void>
   readRun: () => DockerCacheRun | null
   writeRun: (run: DockerCacheRun) => void
   nowMs: () => number
   building: () => boolean
   runtimes: () => Runtime[]
-  endpoint: (context: string) => string
-  docker: (args: string[], timeoutMs: number) => RunResult
-  // orch 의 Docker 빌드 자리를 쥐고 부른다. 자리가 없으면 부르지 않고 null 이다
-  withBuildSlot: <T>(work: () => T) => Promise<T | null>
+  // context 목록. 엔진에는 연결하지 않는다
+  contexts: () => RunResult
+  // socket 의 엔진에 묻는 명령
+  docker: (socket: string, args: string[], timeoutMs: number) => RunResult
+  // 지우는 명령을 세워 두고 pid 로 ready 를 부른 뒤 시작한다. ready 가 던지면 시작하지 않는다
+  prune: (socket: string, args: string[], ready: (pid: number) => Promise<void>) => Promise<RunResult>
+  // orch 의 Docker 빌드 자리를 쥐고 부른다. 자리가 없으면 부르지 않고 null 이다. shareWith 는 lock 의 것과 같다
+  withBuildSlot: <T>(work: (shareWith: (pid: number) => Promise<void>) => Promise<T>) => Promise<T | null>
   measure: (profile: string, disk: string) => Measure
   trim: (profile: string) => number
   sleep?: (seconds: number) => void
@@ -111,15 +150,15 @@ function firstLine(done: RunResult): string {
 }
 
 // 이 컴퓨터 안에서 이미 켜져 있는 런타임
-export function targets(runtimes: Runtime[]): (Runtime & { context: string })[] {
-  return runtimes.filter((rt): rt is Runtime & { context: string } => rt.local && rt.state === "running" && rt.context !== null && isLocalEndpoint(rt.endpoint))
+export function targets(runtimes: Runtime[]): Target[] {
+  return runtimes.flatMap((rt) => (rt.local && rt.state === "running" && rt.endpoint !== null && isLocalEndpoint(rt.endpoint) ? [{ ...rt, socket: rt.endpoint }] : []))
 }
 
 // 켜진 것으로 보이지 않는 로컬 런타임에 다시 묻는다. detectRuntimes 는 시간 초과나 권한 오류도 꺼진 것으로 내는데,
 // 그대로 넘기면 줄이지 못하는 날이 이어져도 아무 기록이 없다. 응답하면 켜진 것으로 고쳐 내고, 꺼졌는지 확인하지 못했으면 이유를 failures 에 넣는다
 function recheck(rt: Runtime, failures: string[], io: JobIo): Runtime {
-  if (!rt.local || rt.state === "running" || rt.context === null) return rt
-  const done = io.docker(["--context", rt.context, "info"], INFO_MS)
+  if (!rt.local || rt.state === "running" || rt.endpoint === null || !isLocalEndpoint(rt.endpoint)) return rt
+  const done = io.docker(rt.endpoint, ["info"], INFO_MS)
   if (done.code === 0 && !done.timedOut) return { ...rt, state: "running" }
   if (done.timedOut || !ENGINE_OFF.test(done.stderr)) failures.push(`${rt.label}: 켜져 있는지 확인하지 못했다: ${firstLine(done)}`)
   return rt
@@ -139,65 +178,80 @@ export function reclaimableBytes(stdout: string): number | null {
   return null
 }
 
-// 이 클라이언트가 받는 상한 옵션과 빌더 옵션. `docker builder prune --help` 의 옵션 줄에서 찾는다
-export function pruneOptions(help: string): { limits: LimitOption[]; builder: boolean } {
+// 이 클라이언트가 받는 상한 옵션. `docker builder prune --help` 의 옵션 줄에서 찾는다
+export function pruneOptions(help: string): LimitOption[] {
   const names = new Set([...help.matchAll(/^\s+(?:-\w, )?(--[\w-]+)/gm)].map((m) => m[1]))
-  return { limits: LIMIT_OPTIONS.filter((name) => names.has(name)), builder: names.has("--builder") }
+  return LIMIT_OPTIONS.filter((name) => names.has(name))
 }
 
 // 지우는 명령. 이 파일에서 prune 을 만드는 자리는 여기뿐이고 상한이 없으면 만들지 않는다(머리 주석의 「줄이기」)
-export function pruneArgs(context: string, option: LimitOption, limitBytes: number, builder: boolean): string[] {
+export function pruneArgs(option: LimitOption, limitBytes: number): string[] {
   if (!Number.isSafeInteger(limitBytes) || limitBytes < GB) throw new Error(`빌드 캐시 상한이 틀려 지우지 않는다: ${limitBytes}`)
-  return ["--context", context, "builder", "prune", "-f", ...(builder ? ["--builder", context] : []), option, String(limitBytes)]
+  return ["builder", "prune", "-f", option, String(limitBytes)]
 }
 
-function cacheSize(context: string, io: JobIo): number | null {
-  const done = io.docker(["--context", context, "system", "df", "--format", "{{json .}}"], DF_MS)
+function cacheSize(socket: string, io: JobIo): number | null {
+  const done = io.docker(socket, ["system", "df", "--format", "{{json .}}"], DF_MS)
   return done.code === 0 ? reclaimableBytes(done.stdout) : null
 }
 
-// 상한까지 줄이는 명령을 보낸다. 빌드가 돌면 Busy, 지우지 못했으면 이유를 던진다
-function prune(context: string, limitBytes: number, options: ReturnType<typeof pruneOptions>, io: JobIo): void {
-  for (const [at, option] of options.limits.entries()) {
-    if (io.building()) throw new Busy()
-    // 크기를 본 뒤 context 가 다른 엔진으로 바뀌었을 수 있다
-    if (!isLocalEndpoint(io.endpoint(context))) throw new Error(`context ${context} 가 이 컴퓨터의 소켓이 아니어서 지우지 않는다`)
-    const done = io.docker(pruneArgs(context, option, limitBytes, options.builder), PRUNE_MS)
+type ShareWith = (pid: number) => void | Promise<void>
+
+// 상한을 넘지 않게 줄이는 명령을 보낸다. 빌드가 돌면 Busy, 지우지 못했으면 이유를 던진다
+async function prune(socket: string, limitBytes: number, options: LimitOption[], lock: ShareWith, slot: ShareWith, io: JobIo): Promise<void> {
+  for (const [at, option] of options.entries()) {
+    let stopped: unknown
+    const done = await io.prune(socket, pruneArgs(option, limitBytes), async (pid) => {
+      try {
+        await lock(pid)
+        await slot(pid)
+        // 여기서 돌아가면 바로 명령이 시작한다. 이 확인 뒤에 다른 조회를 두지 않는다
+        if (io.building()) throw new Busy("이미지 빌드가 돌고 있다")
+      } catch (error) {
+        stopped = error
+        throw error
+      }
+    })
+    if (stopped !== undefined) throw stopped
     if (done.code === 0) return
-    if (at + 1 < options.limits.length && NEEDS_NEWER.test(done.stderr)) continue
+    if (at + 1 < options.length && NEEDS_NEWER.test(done.stderr)) continue
     throw new Error(`builder prune 이 실패했다: ${firstLine(done)}`)
   }
 }
 
 // detectRuntimes 는 context 목록을 읽지 못하면 런타임이 없는 것처럼 낸다. 먼저 읽어 보고 실패면 이유를 던진다
 function findRuntimes(io: JobIo): Runtime[] {
-  const done = io.docker(["context", "ls", "--format", "{{json .}}"], HELP_MS)
+  const done = io.contexts()
   if (done.code !== 0) throw new Error(`docker context 목록을 읽지 못했다: ${firstLine(done)}`)
   return io.runtimes()
 }
 
-type Outcome = { cut: number; returned: number; failures: string[]; busy: boolean }
+// left 는 줄인 뒤 남은 캐시의 크기다. 줄이지 않았으면 0 이다
+type Outcome = { cut: number; left: number; returned: number; failures: string[]; busy: boolean }
 
 // 크기를 보고 상한을 넘으면 줄인다. 줄인 양과 실패를 out 에 적고, 지우는 명령을 보냈으면 true 다
-async function cutCache(rt: Runtime & { context: string }, limitBytes: number, out: Outcome, io: JobIo): Promise<boolean> {
-  const before = cacheSize(rt.context, io)
+async function cutCache(rt: Target, limitBytes: number, out: Outcome, lock: ShareWith, io: JobIo): Promise<boolean> {
+  const before = cacheSize(rt.socket, io)
   if (before === null) throw new Error("빌드 캐시의 크기를 읽지 못해 지우지 않는다")
   if (before <= limitBytes) return false
-  const help = io.docker(["--context", rt.context, "builder", "prune", "--help"], HELP_MS)
+  const help = io.docker(rt.socket, ["builder", "prune", "--help"], HELP_MS)
   const options = pruneOptions(help.code === 0 ? help.stdout : "")
-  if (options.limits.length === 0) throw new Error("이 docker 의 builder prune 에서 상한 옵션을 찾지 못해 지우지 않는다")
+  if (options.length === 0) throw new Error("이 docker 의 builder prune 에서 상한 옵션을 찾지 못해 지우지 않는다")
   // 자리를 쥔 동안의 예외는 값으로 받아 자리를 놓은 뒤 던진다. 시간을 넘겨 끊긴 뒤에도 그때까지 줄인 양을 센다
-  const failure = await io.withBuildSlot(() => {
+  const failure = await io.withBuildSlot(async (slot) => {
     try {
-      prune(rt.context, limitBytes, options, io)
+      await prune(rt.socket, limitBytes, options, lock, slot, io)
       return { error: undefined }
     } catch (error) {
       return { error }
     }
   })
   if (failure === null || failure.error instanceof Busy) throw new Busy()
-  const after = cacheSize(rt.context, io)
-  if (after !== null) out.cut = Math.max(0, before - after)
+  const after = cacheSize(rt.socket, io)
+  if (after !== null) {
+    out.cut = Math.max(0, before - after)
+    out.left = after
+  }
   if (failure.error !== undefined) out.failures.push(oneLine(failure.error))
   else if (after === null) out.failures.push("줄인 뒤 빌드 캐시의 크기를 읽지 못했다")
   else if (after > limitBytes) io.log(`DOCKER-CACHE-LEFT ${rt.label}: 빌드 캐시 ${formatSize(after)} 가 남았다(상한 ${formatSize(limitBytes)}). 쓰는 중이거나 BuildKit 이 남기는 캐시다`)
@@ -223,11 +277,11 @@ function returnSpace(rt: Runtime, pruned: boolean, io: JobIo): number {
   return Math.max(0, before[0] - after[0])
 }
 
-async function shrinkRuntime(rt: Runtime & { context: string }, limitBytes: number, io: JobIo): Promise<Outcome> {
-  const out: Outcome = { cut: 0, returned: 0, failures: [], busy: false }
+async function shrinkRuntime(rt: Target, limitBytes: number, lock: ShareWith, io: JobIo): Promise<Outcome> {
+  const out: Outcome = { cut: 0, left: 0, returned: 0, failures: [], busy: false }
   let pruned = false
   try {
-    pruned = await cutCache(rt, limitBytes, out, io)
+    pruned = await cutCache(rt, limitBytes, out, lock, io)
   } catch (error) {
     if (error instanceof Busy) return { ...out, busy: true }
     out.failures.push(oneLine(error))
@@ -242,8 +296,11 @@ async function shrinkRuntime(rt: Runtime & { context: string }, limitBytes: numb
 }
 
 // 한 일의 글. 한 일이 없으면 null
-export function doneText(label: string, cut: number, returned: number): string | null {
-  const parts = [...(cut > 0 ? [`빌드 캐시 ${formatSize(cut)} 를 지웠다`] : []), ...(returned > 0 ? [`VM 디스크 파일을 ${formatSize(returned)} 줄여 맥으로 돌려줬다`] : [])]
+export function doneText(label: string, { cut, left, returned }: Pick<Outcome, "cut" | "left" | "returned">, limitBytes: number): string | null {
+  const parts = [
+    ...(cut > 0 ? [`빌드 캐시 ${formatSize(cut)} 를 지워 ${formatSize(left)} 가 남았다(상한 ${formatSize(limitBytes)}. 항목을 통째로 지워 상한보다 더 줄 수 있다)`] : []),
+    ...(returned > 0 ? [`VM 디스크 파일을 ${formatSize(returned)} 줄여 맥으로 돌려줬다`] : []),
+  ]
   return parts.length ? `${label}: ${parts.join(". ")}` : null
 }
 
@@ -262,10 +319,11 @@ function finish(limitGb: number, failures: string[], io: JobIo): void {
   if (tell && !io.notify("DOCKER-CACHE-STUCK", `Docker 빌드 캐시 줄이기가 ${next.failed_days}일째 실패한다. ${failures.join("; ")}`)) io.writeRun(next)
 }
 
-async function work(io: JobIo): Promise<void> {
+async function work(lock: ShareWith, io: JobIo): Promise<void> {
   const limitGb = io.limitGb()
   // 다른 루프가 먼저 끝냈거나 그사이 설정을 껐을 수 있다
   if (limitGb === false || doneToday(io.readRun(), limitGb, io.nowMs())) return
+  const limitBytes = Math.floor(limitGb * GB)
   const texts: string[] = []
   const failures: string[] = []
   let busy = false
@@ -274,10 +332,10 @@ async function work(io: JobIo): Promise<void> {
     const found = busy ? [] : targets(findRuntimes(io).map((rt) => recheck(rt, failures, io)))
     if (!busy && found.length === 0 && failures.length === 0) return
     for (const rt of found) {
-      const out = await shrinkRuntime(rt, Math.floor(limitGb * GB), io)
+      const out = await shrinkRuntime(rt, limitBytes, lock, io)
       busy ||= out.busy
       failures.push(...out.failures.map((reason) => `${rt.label}: ${reason}`))
-      const text = doneText(rt.label, out.cut, out.returned)
+      const text = doneText(rt.label, out, limitBytes)
       if (text) texts.push(text)
     }
   } catch (error) {
@@ -296,19 +354,19 @@ async function work(io: JobIo): Promise<void> {
 
 export async function runDockerCacheJob(io: JobIo): Promise<void> {
   try {
-    await io.lock(() => work(io))
+    await io.lock((shareWith) => work(shareWith, io))
   } catch (error) {
     if (error instanceof OwnerLockBusy) return
     io.log(`DOCKER-CACHE-FAIL ${oneLine(error)}`)
   }
 }
 
-// 큰 이미지 빌드(slot/docker-slot.ts)와 같은 자리를 기다리지 않고 잡는다. 이 프로세스가 죽으면 등록은 다음 빌드가 지운다
-async function withBuildSlot<T>(action: () => T): Promise<T | null> {
+// 큰 이미지 빌드(slot/docker-slot.ts)와 같은 자리를 기다리지 않고 잡는다. 이 프로세스와 함께 적은 명령이 모두 죽으면 등록은 다음 빌드가 지운다
+async function withBuildSlot<T>(action: (shareWith: (pid: number) => Promise<void>) => Promise<T>): Promise<T | null> {
   const queue = new Queue(join(machineDir(), "docker-build-slot"), 1, { command: "docker builder prune (docker-cache-job)" })
   try {
     await queue.register(true)
-    return (await queue.claim()) ? action() : null
+    return (await queue.claim()) ? await action((pid) => queue.shareWith(pid)) : null
   } finally {
     await queue.cleanup()
   }
@@ -326,7 +384,10 @@ export async function main(argv: string[]): Promise<number> {
   }
   const target = repo
   const primary = runId ?? null
-  await runDockerCacheJob({
+  // 빈 buildx 저장소(engineEnv). 처음 쓸 때 만들고 끝나면 지운다. 끈 설정에서는 만들지 않는다
+  let made: string | undefined
+  const buildxDir = () => (made ??= mkdtempSync(join(tmpdir(), "orch-docker-cache-")))
+  const io: JobIo = {
     limitGb: dockerCacheGb,
     lock: (action) => withOwnerLock(join(machineDir(), "docker-cache.lock"), action, { waitMs: 0 }),
     readRun: () => readDockerCache(),
@@ -334,8 +395,16 @@ export async function main(argv: string[]): Promise<number> {
     nowMs: () => Date.now(),
     building: () => otherBuild() !== null,
     runtimes: () => detectRuntimes({ localOnly: true }),
-    endpoint: (context) => contextEndpoint(context),
-    docker: (args, timeoutMs) => run(["docker", ...args], { timeoutMs, killSignal: "SIGKILL" }),
+    contexts: () => run(["docker", "context", "ls", "--format", "{{json .}}"], { timeoutMs: HELP_MS, killSignal: "SIGKILL" }),
+    docker: (socket, args, timeoutMs) => run(["docker", ...args], { env: engineEnv(socket, buildxDir()), timeoutMs, killSignal: "SIGKILL" }),
+    prune: (socket, args, ready) =>
+      runAsync(["perl", "-e", WAITER, String(PRUNE_MS / 1000 + ORPHAN_SLACK_SEC), "docker", ...args], {
+        env: engineEnv(socket, buildxDir()),
+        timeoutMs: PRUNE_MS,
+        group: true,
+        input: "go\n",
+        onStart: ready,
+      }),
     withBuildSlot,
     measure: (profile, disk) => measure(profile, disk, MEASURE_SEC),
     trim: (profile) => trim(profile, TRIM_SEC),
@@ -350,7 +419,12 @@ export async function main(argv: string[]): Promise<number> {
       }
     },
     log,
-  })
+  }
+  try {
+    await runDockerCacheJob(io)
+  } finally {
+    if (made !== undefined) rmSync(made, { recursive: true, force: true })
+  }
   return 0
 }
 
