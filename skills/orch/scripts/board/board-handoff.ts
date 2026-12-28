@@ -496,10 +496,6 @@ function saveVerifications(env: Env, m: HandoffMessage, messageId: string): bool
 
 export type SendResult = { code: 0 | 1; id: string | null }
 
-// 넘기거나 준비하는 일을 부르고, 그 기능의 대기 항목을 클라우드에서 시작하지 않게 한다. 인계 잠금 안에서 부르며, 인계를 보내는 자리는 모두 이것을 거친다.
-// 항목은 먼저 읽는다. 보내다 실패해도 기록이 남았으면 다시 보내므로 넘긴 것으로 본다.
-// sent 가 참인 결과면 그 기능의 대기 항목을 지운다. 남기면 자리가 났을 때 보낸 맥에서도 시작한다.
-// 준비만 했거나 보내지 못했으면 취소할 수 있어 남긴다. 자동 분배는 다시 보내기까지 스스로 하므로 sent 를 주지 않고 따로 지운다
 // captured 와 같고, 잠금을 기다리는 일이 든 함수를 받는다. 끝날 때까지 say 를 바꿔 두므로 저장소의 인계 잠금 안에서 하나씩만 부른다
 export async function capturedAsync<T>(fn: () => Promise<T>): Promise<{ value: T; lines: string[] }> {
   const lines: string[] = []
@@ -514,6 +510,10 @@ export async function capturedAsync<T>(fn: () => Promise<T>): Promise<{ value: T
   }
 }
 
+// 넘기거나 준비하는 일을 부르고, 그 기능의 대기 항목을 클라우드에서 시작하지 않게 한다. 인계 잠금 안에서 부르며, 인계를 보내는 자리는 모두 이것을 거친다.
+// 항목은 먼저 읽는다. 보내다 실패해도 기록이 남았으면 다시 보내므로 넘긴 것으로 본다.
+// sent 가 참인 결과면 그 기능의 대기 항목을 지운다. 남기면 자리가 났을 때 보낸 맥에서도 시작한다.
+// 준비만 했거나 보내지 못했으면 취소할 수 있어 남긴다. 자동 분배는 다시 보내기까지 스스로 하므로 sent 를 주지 않고 따로 지운다
 export async function handingOver<T>(env: Env, itemId: string, act: () => T | Promise<T>, sent: (value: T) => boolean = () => false): Promise<T> {
   const given = findItem(env, itemId)
   let handed = false
