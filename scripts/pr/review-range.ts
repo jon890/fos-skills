@@ -65,7 +65,7 @@ function hasCommit(cwd: string, sha: string, run: Git): boolean {
 }
 
 /** ancestor 커밋이 descendant 의 이력에 들어 있는가. 커밋이 없거나 비교하지 못하면 아닌 것으로 본다. */
-function contains(cwd: string, ancestor: string, descendant: string, run: Git): boolean {
+export function contains(cwd: string, ancestor: string, descendant: string, run: Git): boolean {
   try {
     run(cwd, ["merge-base", "--is-ancestor", ancestor, descendant])
     return true
