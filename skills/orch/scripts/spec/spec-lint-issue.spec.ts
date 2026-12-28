@@ -87,6 +87,14 @@ test("기본 범위에서는 이슈가 생기는 기능 스펙 지시서에만 �
   await assertQuiet(spec("loop: { new: true, stages: spec }"))
 })
 
+test("새 항목으로 적은 지시서라도 같은 기능의 항목에 이슈가 있으면 그 이슈를 다시 쓰므로 경고하지 않는다", async () => {
+  const row = { id: "feat-a", title: "기능 A", status: "doing", feature: "docs/features/a" }
+  board(row)
+  assert.equal((await lint(spec(FEATURE))).length, 1)
+  board({ ...row, issue: "https://github.com/jon890/fos-skills/issues/3" })
+  await assertQuiet(spec(FEATURE))
+})
+
 test("새 이슈를 만들지 않는 지시서에는 경고하지 않는다", async () => {
   const url = "https://github.com/jon890/fos-skills/issues/3"
   board(

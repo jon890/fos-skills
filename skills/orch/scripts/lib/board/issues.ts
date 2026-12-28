@@ -359,11 +359,10 @@ function composeBody(featureRepo: string, branch: string | null, rec: IssueRecor
   return issueBody(text, link, token, branch && (text.summary || text.done.length > 0) ? issueTemplates(featureRepo, branch) : [])
 }
 
-// 이번에 받은 공개용 글을 기록에 적고 앞 글과 달라졌으면 참이다. null 은 칸이 없는 지시서라 앞 글을 지우고, undefined 는 지시서 없이 부른 틱이나 명령이라 그대로 둔다
+// 이번에 받은 공개용 글을 기록에 적고 앞 글과 달라졌으면 참이다. 칸이 없는 지시서는 앞 글을 지우지 않는다. 같은 항목의 리뷰나 계획 지시서를 띄웠다고 구현 지시서의 글을 잃으면 스펙의 목표만으로 이슈가 생긴다
 function notePublicText(rec: IssueRecord, given: PublicText | null | undefined): boolean {
-  if (given === undefined || JSON.stringify(given) === JSON.stringify(rec.publicText ?? null)) return false
-  if (given) rec.publicText = given
-  else delete rec.publicText
+  if (!given || JSON.stringify(given) === JSON.stringify(rec.publicText)) return false
+  rec.publicText = given
   return true
 }
 
@@ -661,7 +660,8 @@ function ensureLocked(repo: string, input: EnsureInput, cfg: IssuesConfig, label
     if (force) ctx.lines.push(skipLine(label, `스펙이 기본 브랜치(${facts.defaultBranch})에 없다. 스펙 PR 이 머지된 뒤 만든다`))
     return { ok: false, lines: ctx.lines, issue: null }
   }
-  if (spec.status === "error" && !text) return skip(ctx, rec, { text: spec.reason, reason: spec.reason, kind: "temporary" }, skipLine(label, spec.reason), force)
+  // 제목만 정해졌고 공개용 글이 없으면, 읽지 못한 목표가 빠진 이슈를 만들지 않고 다음 틱에 다시 읽는다
+  if (spec.status === "error" && (!text || !rec.publicText?.summary)) return skip(ctx, rec, { text: spec.reason, reason: spec.reason, kind: "temporary" }, skipLine(label, spec.reason), force)
   if (!text && spec.status === "ok" && permanent && rec.reason?.retry === "spec" && rec.specSha === spec.sha && !rewritten) return { ok: false, lines: ctx.lines, issue: null }
   if (spec.status === "ok") rec.specSha = spec.sha
   const title = text?.title ?? (spec.status === "ok" ? specTitle(spec.text) : null)
@@ -724,7 +724,7 @@ function hasWordList(): boolean {
 // ensureIssue 와 다른 점: issues.enabled 와 켜기 전 항목(baseline)을 보지 않고, 제목은 보드 항목 제목이며, 스펙이나 목표 절이 없으면 제목만으로 만든다.
 // 공개 저장소이거나 소유자 저장소인지, 비공개 낱말 검사, 맡음 댓글, 보드 issue 칸, 이슈 기록은 같다. 이미 이슈가 있는 항목은 맡음과 연결만 맞춘다.
 // 건너뜀 이유는 기록에 남기지 않는다. 같은 이유를 다시 알리지 않는 일은 부르는 쪽(lib/distribution/distribute.ts)이 대기 항목의 distributeNote 로 한다
-// given 은 함께 넘길 지시서의 공개용 칸이다. 지시서를 읽지 못했으면 주지 않는다
+// given 은 함께 넘길 지시서의 공개용 칸이다
 export async function ensureIssueForDistribution(repo: string, itemId: string, given?: PublicText | null): Promise<Outcome> {
   return withIssueLock(repo, () => distributionLocked(repo, itemId, given))
 }
@@ -986,11 +986,21 @@ export function launchIssueInput(repo: string, text: string, specFile?: string):
   }
 }
 
+// 지시서가 항목 id 를 정하지 않았으면 같은 기능 폴더의 열린 항목으로 본다. 설정을 켜기 전부터 있던 항목을 새 항목으로 보지 않게 하고, 이슈가 있으면 그 이슈를 다시 쓴다
+function launchItem(repo: string, input: LaunchInput): Record<string, unknown> | undefined {
+  if (input.item) return boardItem(repo, input.item)
+  if (!input.folder) return undefined
+  const read = readBoardItems(repo)
+  const folder = input.folder.replace(/\/+$/, "")
+  const key = repoKey(input.featureRepo)
+  return read.ok ? read.items.find((row) => typeof row.id === "string" && !issueCreationBlockedByStatus(row.status) && row.feature === folder && repoKey(featureRepoOf(repo, row)) === key) : undefined
+}
+
 // 이 지시서를 띄우면 새 이슈를 만들 수 있는가. `orch spec lint` 가 공개용 칸을 보기 전에 묻는다. 설정과 보드만 읽고 GitHub 를 부르지 않아,
 // 저장소의 공개 여부와 켜기 전 항목(baseline)처럼 만들기 직전에 정해지는 조건은 보지 않는다
 export function launchMayCreateIssue(repo: string, text: string, specFile: string): boolean {
   const input = launchIssueInput(repo, text, specFile)
-  const item = input.item ? boardItem(repo, input.item) : undefined
+  const item = launchItem(repo, input)
   const cfg = issuesConfig(item ? featureRepoOf(repo, item) : input.featureRepo)
   if (!cfg.enabled || input.ref || input.review || item?.issue || issueCreationBlockedByStatus(item?.status)) return false
   if (cfg.linkFromTask && taskIssueRef(item?.task, input.taskRef ?? [], "")) return false
@@ -1068,16 +1078,8 @@ function startRecorded(repo: string, input: LaunchInput, id: string): Prepared |
 
 // worker 시작 전. 지시서 머리의 이슈 줄이 있으면 붙이고, 없으면 만든다. 보드에는 적지 않는다(설계 "띄우기의 순서")
 export async function prepareIssue(repo: string, input: LaunchInput): Promise<Prepared> {
-  // 지시서가 항목 id 를 정하지 않았으면 같은 기능 폴더의 열린 항목을 찾는다. 설정을 켜기 전부터 있던 항목을 새 항목으로 보지 않게 한다
-  if (!input.item && input.folder) {
-    const read = readBoardItems(repo)
-    // 이슈 유무와 관계없이 같은 기능의 항목을 찾는다. 이슈가 있으면 아래에서 그 이슈를 다시 쓴다
-    const folder = input.folder.replace(/\/+$/, "")
-    const key = repoKey(input.featureRepo)
-    const found = read.ok ? read.items.find((row) => !issueCreationBlockedByStatus(row.status) && row.feature === folder && repoKey(featureRepoOf(repo, row)) === key) : undefined
-    if (found && typeof found.id === "string") input = { ...input, item: found.id }
-  }
-  const item = input.item ? boardItem(repo, input.item) : undefined
+  const item = launchItem(repo, input)
+  if (typeof item?.id === "string") input = { ...input, item: item.id }
   if (item) input = { ...input, featureRepo: featureRepoOf(repo, item) }
   const cfg = issuesConfig(input.featureRepo)
   const all = cfg.enabled && cfg.scope === "all" && !input.noBoard && existsSync(boardPath(repo))

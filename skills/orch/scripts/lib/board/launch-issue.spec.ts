@@ -4,6 +4,7 @@ import assert from "node:assert/strict"
 import { writeFileSync } from "node:fs"
 import { test } from "node:test"
 import { launchIssueInput, linkPreparedIssue, prepareIssue, syncIssues, type LaunchInput } from "./issues.ts"
+import { readSpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import { withGitHub } from "../github/port.ts"
 import { FileIssuesGitHub } from "../../../tests/fixtures/issues-github.ts"
 import type { MemoryFailure, MemoryMethod } from "../../../tests/fixtures/github-memory-model.ts"
@@ -327,6 +328,45 @@ test("기능 지시서의 공개용 칸이 비공개 낱말에 걸리면 다음 
   assert.equal(creates(f).length, 0)
   assert.equal((await launch(SHOWN.summary)).issue, URL1)
   assert.match(ghState(f).issues[`${SLUG}#1`].body!, /^저장이 멈추지 않는다\./)
+})
+
+for (const [name, broken, fixed] of [
+  ["비공개 낱말에 걸려", {}, {}],
+  ["만들기가 실패해", { fail: ["issue create"] }, { fail: [] }],
+] as const)
+  test(`${name} 이슈가 없는 항목에 공개용 칸이 없는 지시서를 띄워도 앞 지시서의 글을 잃지 않는다`, async () => {
+    const f = issueFixture()
+    emptyBaseline(f)
+    const leaked = !("fail" in broken)
+    const shown = { ...SHOWN, done: leaked ? ["secret-word 에서도 된다"] : SHOWN.done }
+    const launch = (text: string) => inIssues(f, () => prepareIssue(f.repo, launchIssueInput(f.repo, text)))
+    patchGh(f, broken)
+    await launch(publicSpec("구현한다", FEATURE, shown, "feat-a"))
+    patchGh(f, fixed)
+    const review = publicSpec("리뷰한다", FEATURE, undefined, "feat-a").replace("kind: work", "kind: review\npr: 3")
+    for (const text of [review, publicSpec("계획한다", FEATURE, undefined, "feat-a")]) {
+      assert.notEqual(readSpecFrontmatter(text).format, "invalid")
+      await launch(text)
+    }
+    if (leaked) {
+      assert.equal(creates(f).length, 0)
+      assert.deepEqual(issueRecords(f).items["feat-a"].publicText, shown)
+    } else assert.match(ghState(f).issues[`${SLUG}#1`].body!, /^저장이 멈추지 않는다\.\n\n끝나는 조건:/)
+  })
+
+test("전체 범위에서 스펙을 잠깐 읽지 못하면 빈 이슈를 만들지 않고, 다음 틱이 지시서 제목과 스펙의 목표로 만든다", async () => {
+  const f = issueFixture({ config: ALL, items: [], gh: { fail: ["/contents/"] } })
+  const prepared = await inIssues(f, () => prepareIssue(f.repo, launchIssueInput(f.repo, publicSpec("구현한다", FEATURE, undefined, "feat-a"))))
+  assert.deepEqual([prepared.ok, prepared.issue], [true, null])
+  assert.match(prepared.lines.join("\n"), /ISSUE-SKIP feat-a: 스펙을 읽지 못했다/)
+  assert.equal(creates(f).length, 0)
+  writeFileSync(f.board, JSON.stringify({ items: [{ id: "feat-a", title: "보드 제목", status: "doing", feature: FOLDER, "feature-repo": f.repo }] }))
+  await inIssues(f, () => linkPreparedIssue(f.repo, "feat-a", prepared.key))
+  patchGh(f, { fail: [] })
+  await inIssues(f, () => syncIssues(f.repo))
+  const issue = ghState(f).issues[`${SLUG}#1`]
+  assert.equal(issue.title, "구현한다")
+  assert.match(issue.body!, /^기능 A 의 목표 첫 문장이다\. 둘째 문장이다\.\n\n스펙: /)
 })
 
 test("기본 범위와 명시한 기능 범위는 루프 없는 작업의 이슈를 만들지 않는다", async () => {
