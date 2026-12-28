@@ -1025,6 +1025,7 @@ function cloudWork(a: Args): { repo: string; row: CloudRecord } | null {
     for (const place of coveredClouds(repo)) {
       const row = place.rows.find((one) => one.id === a.dispatch)
       if (row) return { repo: place.repo, row }
+      if (place.error !== null) err(`warning: ${place.repo} 의 클라우드 작업 기록을 읽지 못해 거기서는 ${a.dispatch} 를 찾지 못했다: ${oneLine(place.error)}`)
     }
   } catch (error) {
     err(`warning: 클라우드 작업 기록에서 ${a.dispatch} 를 찾지 못했다: ${oneLine((error as Error).message)}`)

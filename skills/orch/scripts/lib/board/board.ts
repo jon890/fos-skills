@@ -45,6 +45,7 @@ import { isLive } from "../worker/worker-state.ts"
 import { workerEnds } from "../../core/board-workers.ts"
 import { matchBoardItems } from "../../core/merge-readiness.ts"
 import type { BoardMatch } from "../../core/merge-readiness.ts"
+import { rethrowUnavailable } from "../folder-place.ts"
 
 // 보드 저장소의 읽기와 같은 정규화다(줄을 {text, done} 으로, 옛 형식은 안내와 함께 예외). 읽기 모델을 하나로 둔다(스펙 DECISION7)
 export function readBoard(file: string): BoardItem[] {
@@ -67,7 +68,8 @@ export function specItemId(repo: string, text: string): string | null {
   try {
     const file = boardPath(repo)
     return existsSync(file) ? String(itemById(readBoard(file), id)?.id ?? id) : id
-  } catch {
+  } catch (error) {
+    rethrowUnavailable(error)
     return id
   }
 }
@@ -78,7 +80,8 @@ export function newBoardItemId(repo: string, worktree: string, name = "", review
   try {
     const items = readBoard(boardPath(repo))
     return newestWorktreeItem(items, basename(worktree))?.id ?? (review && fallback ? freeItemId(items, fallback) : fallback)
-  } catch {
+  } catch (error) {
+    rethrowUnavailable(error)
     return fallback
   }
 }
@@ -103,7 +106,8 @@ export function artifactBoardId(repo: string, text: string, worktree: string, na
     if (document.meta.pr === undefined) return null
     const pr = String(document.meta.pr)
     return latest(itemsWithPr(repo, file, items, pr))?.id ?? latest(itemsWithPr(repo, file, items, pr, "merged-pr"))?.id ?? null
-  } catch {
+  } catch (error) {
+    rethrowUnavailable(error)
     return null
   }
 }

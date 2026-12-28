@@ -8,8 +8,9 @@
 // 비용: 새 폴더가 없는 저장소는 파일 확인 세 번이고 git 을 띄우지 않는다. git 은 두 폴더가 함께 있을 때 추적 파일을 가리려고만 부른다.
 // 옮기기와 되돌리기는 여기서 하지 않는다. 이동 표시와 진행 기록은 읽기만 한다.
 
-import { lstatSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs"
-import { basename, join, relative, resolve, sep } from "node:path"
+import { lstatSync, mkdirSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs"
+import { homedir } from "node:os"
+import { basename, dirname, join, relative, resolve, sep } from "node:path"
 import { git, mainCheckout } from "./git.ts"
 import { FOLDER_MARK, FOLDER_RECORD, isWorkFolderName, NEW_FOLDER, OLD_FOLDER, otherFolderName, type WorkFolderName } from "./work-folder.ts"
 
@@ -22,6 +23,11 @@ const TOOL_DATA = ["board.json", "state", "store", "state.moving", "store.moving
 export type FolderState = { kind: "use"; name: WorkFolderName } | { kind: "moving"; record: string } | { kind: "blocked"; reason: string }
 
 export class StateUnavailable extends Error {}
+
+// 읽지 못한 것을 「없음」 으로 바꾸는 catch 의 첫 줄에 둔다. 폴더를 정하지 못한 저장소를 비었다고 보고 쓰거나 띄우지 않게 한다
+export function rethrowUnavailable(error: unknown): void {
+  if (error instanceof StateUnavailable) throw error
+}
 
 // 아무도 잡지 않은 StateUnavailable 은 호출 위치 대신 그 글만 낸다. 이미 처리하는 쪽(테스트 실행기)이 있으면 맡긴다
 export function unavailable(message: string): StateUnavailable {
@@ -48,6 +54,19 @@ const pauseCell = new Int32Array(new SharedArrayBuffer(4))
 
 export function waitBriefly(): void {
   Atomics.wait(pauseCell, 0, 0, 20)
+}
+
+// 이 프로세스가 저장소마다 이동을 기다린 시간(ms). 멈춘 이동을 부르는 곳마다 다시 기다리지 않고 앞의 답을 쓴다. 이동이 풀린 것을 보면 지운다
+const waitedMs = new Map<string, number>()
+
+// 이동을 잠깐 기다린다. 이 프로세스가 이미 한도만큼 기다렸으면 기다리지 않고 false 다
+export function waitForMove(main: string, waitMs: number): boolean {
+  const spent = waitedMs.get(main) ?? 0
+  if (spent >= waitMs) return false
+  const started = Date.now()
+  waitBriefly()
+  waitedMs.set(main, spent + Math.max(1, Date.now() - started))
+  return true
 }
 
 const codeOf = (error: unknown): string | undefined => (error as NodeJS.ErrnoException).code
@@ -152,21 +171,18 @@ export function folderNow(main: string): WorkFolderName | null {
   const state = folderState(main)
   if (state.kind === "blocked") throw unavailable(blockedText(state.reason))
   if (state.kind === "moving") return null
+  waitedMs.delete(main)
   if (state.name === NEW_FOLDER && !exists(join(main, OLD_FOLDER))) placeMarker(main)
   return state.name
 }
 
 export function workFolder(main: string, waitMs = defaultWaitMs): WorkFolderName {
-  const started = Date.now()
   for (;;) {
     const name = folderNow(main)
     if (name !== null) return name
-    if (Date.now() - started >= waitMs) {
-      const state = folderState(main)
-      if (state.kind === "moving") throw unavailable(movingText(state.record, waitMs))
-      continue
-    }
-    waitBriefly()
+    if (waitForMove(main, waitMs)) continue
+    const state = folderState(main)
+    if (state.kind === "moving") throw unavailable(movingText(state.record, waitMs))
   }
 }
 
@@ -179,6 +195,27 @@ export function folderDoubt(repo: string): string | null {
   } catch (error) {
     return `작업 폴더를 판단하지 못했다: ${(error as Error).message}`
   }
+}
+
+const skipped = new Map<string, string>()
+
+// 여러 저장소를 훑는 코드가 다른 저장소 하나를 볼 때 쓴다. 그 저장소의 폴더를 정하지 못하면 기다리지 않고 undefined 를 낸다.
+// 한 저장소가 막혔다고 나머지까지 멈추지 않게 하려는 것이다. 건너뛴 저장소와 이유는 한 줄로 알리고, 같은 이유는 한 프로세스에서 한 번만 낸다
+export function visitOther<T>(repo: string, work: () => T): T | undefined {
+  let why = folderDoubt(repo)
+  if (why === null) {
+    try {
+      const result = work()
+      skipped.delete(repo)
+      return result
+    } catch (error) {
+      if (!(error instanceof StateUnavailable)) throw error
+      why = error.message
+    }
+  }
+  if (skipped.get(repo) !== why) process.stderr.write(`REPO-SKIP ${repo} 를 보지 않고 건너뛴다. ${why}\n`)
+  skipped.set(repo, why)
+  return undefined
 }
 
 // ---- 폴더 만들기 ----
@@ -194,6 +231,20 @@ export function startFolder(main: string): string | undefined {
   return mkdirSync(join(main, state.name), { recursive: true })
 }
 
+// ORCH_DIR 이 그 폴더를 직접 가리키는지
+function givenByEnv(folder: string): boolean {
+  const given = process.env.ORCH_DIR
+  if (!given) return false
+  const parent = dirname(folder)
+  const path = resolve(parent, given === "~" || given.startsWith("~/") ? join(homedir(), given.slice(2)) : given)
+  if (path === folder) return true
+  try {
+    return basename(path) === basename(folder) && realpathSync(dirname(path)) === realpathSync(parent)
+  } catch {
+    return false
+  }
+}
+
 // mkdir -p 를 대신한다. 저장소의 작업 폴더 안이면 최상위는 startFolder 로만 만든다. 처음 만든 폴더를 낸다.
 // 이름이 바뀌는 순간에 mkdir -p 로 만들면 옛 자리에 작업 폴더가 다시 생긴다. 그때는 ENOENT 로 끝난다
 export function makeFolder(dir: string): string | undefined {
@@ -206,8 +257,8 @@ export function makeFolder(dir: string): string | undefined {
   let first: string | undefined
   if (!exists(current)) {
     const state = folderState(main)
-    // ORCH_DIR 이 새 이름을 직접 가리킨 저장소다. 옮긴 폴더가 아니다
-    if (state.kind === "use" && state.name === OLD_FOLDER && parts[at] === NEW_FOLDER) return mkdirSync(full, { recursive: true })
+    // ORCH_DIR 이 새 이름을 직접 가리킨 저장소다. 옮긴 폴더가 아니다. ORCH_DIR 없이 온 새 이름은 되돌리기 전에 구한 경로라 만들지 않는다
+    if (state.kind === "use" && state.name === OLD_FOLDER && parts[at] === NEW_FOLDER && givenByEnv(current)) return mkdirSync(full, { recursive: true })
     first = startFolder(main)
   }
   for (const part of parts.slice(at + 1)) {

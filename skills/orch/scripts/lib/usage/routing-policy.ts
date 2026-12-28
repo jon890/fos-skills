@@ -28,6 +28,7 @@ import { listRepos, recommendationSnapshot, withRepoEnv } from "./dashboard-data
 import { modelPrices } from "./model-prices.ts"
 import { WATCH_MS } from "../../loop/model-watch.ts"
 import { log, oneLine } from "../../loop/steps/shared.ts"
+import { visitOther } from "../folder-place.ts"
 
 export { readRoutingSnapshot as readRoutingPolicy } from "./routing-snapshot.ts"
 export { assignRatios, type RankedShare, type RatioRow } from "./routing-allocation.ts"
@@ -365,7 +366,7 @@ type StartLaunch = Pick<ReturnType<typeof launchHistory>[number], "effective" | 
 export function collectStarts(repos: Array<{ path: string; home: boolean }>, read: (repo: string) => StartLaunch[]): StartRow[] {
   const rows: StartRow[] = []
   for (const repo of repos) {
-    for (const launch of withRepoEnv(repo.home, () => read(repo.path))) {
+    for (const launch of withRepoEnv(repo.home, () => visitOther(repo.path, () => read(repo.path))) ?? []) {
       const effective = launch.effective
       const model = effective?.modelId ?? effective?.model
       if (!effective || effective.model_unverified || !model) continue

@@ -39,7 +39,7 @@
 //
 // 환경 변수: GH(gh 실행 파일), ORCH_CI_LOG_POLL_MS(--rerun 의 조회 간격, 기본 15000. 테스트가 줄인다)
 
-import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
+import { existsSync, realpathSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -60,6 +60,7 @@ import { currentChecks, FAILED_CONCLUSIONS, hasCancelled } from "../core/checks.
 import { findSecret } from "../core/knowledge-secrets.ts"
 import { renderHelp } from "../lib/help/format.ts"
 import { CI_LOG, CI_NEXT, next } from "../lib/help/tools.ts"
+import { readLive } from "../lib/folder-paths.ts"
 
 const OPTIONS = {
   job: { type: "string" },
@@ -155,7 +156,7 @@ function workerRerunScope(repo: string, worktree: string): RerunScope | null {
     if (!active.ok || typeof active.data?.dispatchId !== "string") return null
     const launch = readLaunch(repo, active.data.dispatchId)
     if (!launch?.spec || launch.worktree !== worktree || launch.terminal !== terminal) return null
-    const spec = readSpecFrontmatter(readFileSync(launch.spec, "utf8"))
+    const spec = readSpecFrontmatter(readLive(launch.spec))
     if (spec.format === "invalid") {
       for (const diagnostic of specDiagnostics(spec, launch.spec)) err(diagnostic)
       return null

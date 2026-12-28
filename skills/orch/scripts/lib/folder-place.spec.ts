@@ -8,7 +8,7 @@ import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
 import { tempDir } from "../../../../modules/testkit/temp.ts"
 import { boardPathIn } from "../../../../modules/work-board/path.ts"
 import { loadConfig, updateConfig, type Config } from "./config.ts"
-import { FOLDER_MARKER_TEXT, folderDoubt, folderState, makeFolder, StateUnavailable, startFolder, trackedPath, usesWorkFolder, workFolder, worktreeFolder } from "./folder-place.ts"
+import { FOLDER_MARKER_TEXT, folderDoubt, folderState, makeFolder, visitOther, StateUnavailable, startFolder, trackedPath, usesWorkFolder, workFolder, worktreeFolder } from "./folder-place.ts"
 import { ensure, orchDir, pathOf, trackedFile } from "./paths.ts"
 import { withRun } from "./proc.ts"
 import { commonFile } from "./spec/common-document.ts"
@@ -168,6 +168,66 @@ test("기다리는 사이 이동이 끝나면 새 이름을 낸다", () => {
   assert.equal(waits, 3)
 })
 
+test("멈춘 이동은 한 프로세스에서 한 번만 한도까지 기다리고, 풀린 뒤의 새 이동은 다시 기다린다", () => {
+  const record = join(repo, ".orch", FOLDER_RECORD)
+  const real = Atomics.wait
+  let waits = 0
+  Atomics.wait = (() => (waits++, "timed-out")) as typeof Atomics.wait
+  const stuck = (run: () => unknown) => {
+    const before = waits
+    assert.throws(run, /STATE-MOVING/)
+    return waits - before
+  }
+  try {
+    inGit(() => {
+      put(`.orch/${FOLDER_RECORD}`)
+      assert.ok(stuck(() => workFolder(repo, 40)) > 0)
+      assert.equal(
+        stuck(() => workFolder(repo, 40)),
+        0,
+        "같은 이동을 다시 기다리지 않는다",
+      )
+      for (const open of [readState, writeState])
+        assert.equal(
+          stuck(() => open(repo, () => {}, { waitMs: 40 })),
+          0,
+          "상태 구간도 앞의 답을 쓴다",
+        )
+      rmSync(record)
+      assert.equal(workFolder(repo), ".orch")
+      put(`.orch/${FOLDER_RECORD}`)
+      assert.ok(stuck(() => workFolder(repo, 40)) > 0, "새 이동은 기다린다")
+    })
+  } finally {
+    Atomics.wait = real
+  }
+})
+
+test("다른 저장소를 훑을 때 폴더를 정하지 못한 곳은 기다리지 않고 건너뛰며, 어느 저장소이고 왜인지 한 번만 알린다", () => {
+  put(".orch/board.json")
+  inGit(() => {
+    assert.equal(
+      visitOther(repo, () => "봤다"),
+      "봤다",
+    )
+    put(`.orch/${FOLDER_RECORD}`)
+    const started = Date.now()
+    const { result, text } = captureStderr(() => [visitOther(repo, () => "봤다"), visitOther(repo, () => "봤다")])
+    assert.deepEqual(result, [undefined, undefined])
+    assert.ok(Date.now() - started < 10_000, "30초를 기다리지 않는다")
+    assert.equal(text.split("\n").filter((line) => line.startsWith(`REPO-SKIP ${repo} `)).length, 1)
+    assert.match(text, /이름을 바꾸는 중/)
+    assert.throws(
+      () =>
+        visitOther(dirname(repo), () => {
+          throw new Error("다른 오류")
+        }),
+      /다른 오류/,
+      "폴더와 관계없는 오류는 그대로 낸다",
+    )
+  })
+})
+
 test("홈도 git 없이 같은 표를 따른다", () => {
   const home = tempDir("folder-home-")
   inGit(() => {
@@ -203,6 +263,48 @@ test("mkdir -p 를 대신하는 함수는 처음 만든 폴더를 내고, 옮긴
     assert.equal(makeFolder(join(repo, "docs/a")), join(repo, "docs"))
   })
   assert.equal(statSync(join(repo, ".orch")).isFile(), true)
+})
+
+test("ORCH_DIR 이 .foreman 을 직접 가리킨 저장소에서만 이동 표시 없는 .foreman 을 만들고, 되돌린 뒤 옛 경로로 쓰면 만들지 않는다", () => {
+  const fresh = join(repo, ".foreman")
+  inGit(() => {
+    // 옮긴 동안 구한 경로를 되돌린 뒤에 쓴다
+    put(".orch/board.json")
+    makeFolder(fresh)
+    assert.equal(existsSync(fresh), false)
+    for (const inner of ["queue", "store/board"]) assert.throws(() => makeFolder(join(fresh, inner)), { code: "ENOENT" })
+    process.env.ORCH_DIR = join(dirname(repo), "other/.foreman")
+    assert.throws(() => makeFolder(join(fresh, "queue")), { code: "ENOENT" }, "다른 저장소를 가리킨 ORCH_DIR 이다")
+    assert.deepEqual(Object.keys(files()), [".orch/board.json"])
+    const link = join(dirname(repo), "link")
+    symlinkSync(repo, link)
+    for (const dir of [".foreman", fresh, `${fresh}/`, join(link, ".foreman")]) {
+      process.env.ORCH_DIR = dir
+      assert.equal(makeFolder(join(fresh, "queue")), fresh, dir)
+      rmSync(fresh, { recursive: true })
+    }
+  })
+  delete process.env.ORCH_DIR
+})
+
+test("ORCH_DIR 이 옮겨진 다른 저장소의 옛 폴더를 가리키면 빈 기록으로 읽지 않고, 새 자리를 알리며 멈춘다", () => {
+  const other = join(dirname(repo), "other")
+  const old = join(other, ".orch")
+  mkdirSync(old, { recursive: true })
+  inGit(() => {
+    for (const dir of [old, `${old}/`]) assert.equal(orchDir(repo, dir), dir)
+    rmSync(old, { recursive: true })
+    assert.equal(orchDir(repo, old), old, "아직 없는 폴더는 그대로 쓴다")
+    mkdirSync(dirname(join(other, ".foreman", FOLDER_MARK)), { recursive: true })
+    writeFileSync(join(other, ".foreman", FOLDER_MARK), "{}")
+    writeFileSync(old, FOLDER_MARKER_TEXT)
+    process.env.ORCH_DIR = old
+    for (const read of [() => orchDir(repo), () => pathOf("config", repo), () => readState(repo, () => {}), () => writeState(repo, () => {})])
+      assert.throws(read, /STATE-FOLDER ORCH_DIR 이 가리키는 .*\.orch 는 .*\.foreman 로 옮겨졌다/)
+    process.env.ORCH_DIR = join(other, ".foreman")
+    assert.equal(orchDir(repo), join(other, ".foreman"))
+  })
+  delete process.env.ORCH_DIR
 })
 
 test("기본 위치를 ORCH_DIR 로 적은 저장소도 폴더를 옮기면 함께 움직인다. 끝의 / 와 링크를 거친 경로도 같고, 다른 위치는 그대로다", () => {

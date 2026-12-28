@@ -4,7 +4,7 @@
 // 바꾸기는 양쪽으로 한다. 저장소마다 옮기는 순서가 다르고 되돌릴 수도 있어, 경로가 가리키는 저장소를 판단해 그 이름으로 바꾼다.
 // 폴더를 옮기지 않은 저장소의 경로와, 작업 폴더가 아닌 경로는 그대로다.
 
-import { existsSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { isAbsolute, join, relative, resolve, sep } from "node:path"
 import { folderState, isWorktree, StateUnavailable, trackedPath, workFolder, worktreeFolder } from "./folder-place.ts"
 import { realPath } from "./fs.ts"
@@ -56,17 +56,20 @@ export function livePath(path: string, options: { soft?: boolean } = {}): string
   return parts.join(sep)
 }
 
-// 저장된 기록의 칸을 읽을 때 쓴다. 값이 없으면 그대로 둔다. 다른 저장소의 폴더를 정하지 못해도 받은 경로를 그대로 낸다.
-// 던지면 그 줄 하나 때문에 이 저장소의 기록 전체를 읽지 못한다. 이 저장소가 막혔으면 기록 파일을 찾을 때 이미 던졌다
+// 저장된 기록의 칸을 읽을 때 쓴다. 값이 없으면 그대로 둔다. 다른 저장소의 폴더를 정하지 못하면 기다리지 않고 받은 경로를 그대로 낸다.
+// 던지거나 기다리면 그 줄 하나 때문에 이 저장소의 기록 전체를 읽지 못하거나 줄마다 멈춘다. 그 파일을 열 때는 readLive 가 기다린다
 export function livePathOr<T extends string | null | undefined>(path: T): T {
   if (typeof path !== "string") return path
   try {
-    return livePath(path) as T
+    return livePath(path, { soft: true }) as T
   } catch (error) {
     if (error instanceof StateUnavailable) return path
     throw error
   }
 }
+
+// 저장된 경로의 파일을 연다. 그 저장소의 폴더를 옮기는 중이면 기다렸다가 지금 자리에서 읽는다
+export const readLive = (path: string): string => readFileSync(livePath(path), "utf8")
 
 // 대기 목록의 줄. 기다리는 사이 폴더를 옮겼으면 지시서와 다시 부를 인자의 경로가 옛 이름이다. 클라우드 기록에 든 사본에는 칸이 없을 수 있다
 export function liveWait<T extends { spec?: string | null; args?: string[]; cwd?: string }>(row: T): T {

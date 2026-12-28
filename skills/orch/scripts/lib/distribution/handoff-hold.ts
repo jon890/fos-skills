@@ -8,6 +8,7 @@ import { boardWorkerRows } from "../../core/board-workers.ts"
 import { boardPath } from "../board/board-file.ts"
 import { readBoard } from "../board/board.ts"
 import { finished, handoffDir, readRecords } from "./handoff-records.ts"
+import { rethrowUnavailable } from "../folder-place.ts"
 
 export type Hold = { item: string; handoff: string }
 
@@ -27,7 +28,8 @@ export function handoffHold(repo: string, where: { item?: string | null; worktre
     const issue = typeof item.issue === "string" ? item.issue : ""
     const record = active.find((r) => r.item === item.id || (issue !== "" && r.issue === issue))
     return record ? { item: String(item.id), handoff: record.id } : null
-  } catch {
+  } catch (error) {
+    rethrowUnavailable(error)
     return null
   }
 }

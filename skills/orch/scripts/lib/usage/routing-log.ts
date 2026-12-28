@@ -70,6 +70,7 @@ import { coveredRepos } from "../coordinator/main-coordinator.ts"
 import type { CloudRecord } from "../cloud/cloud-sessions.schema.ts"
 import { cloudRecords, updateCloudRecord } from "../cloud/records.ts"
 import { cloudDispatch, cloudDispatchId, cloudInputSize, cloudRunsOf } from "./routing-cloud.ts"
+import { folderDoubt } from "../folder-place.ts"
 
 type Json = Record<string, any>
 
@@ -996,6 +997,8 @@ export async function sweepRouting(repo: string, now = Date.now()): Promise<void
     if (real(other) === real(repo)) continue
     await asOtherRepo(async () => {
       try {
+        const doubt = folderDoubt(other)
+        if (doubt !== null) throw new Error(doubt)
         if (cloudRecords(other).length) await sweepOne(other, now)
       } catch (e) {
         process.stderr.write(`ROUTING-LOG-FAIL sweep ${other} ${oneLine(e)}\n`)

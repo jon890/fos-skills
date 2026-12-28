@@ -95,6 +95,7 @@ import { isStructured, limitedScreen, terminalRows } from "../lib/worker/session
 import { LIVE_DISPATCH, worktreePaths } from "../lib/worker/workers.ts"
 import { renderHelp, usageError } from "../lib/help/format.ts"
 import { launchNext, RESUME } from "../lib/help/worker.ts"
+import { rethrowUnavailable } from "../lib/folder-place.ts"
 
 type Json = Record<string, unknown>
 type Kind = "limited" | "restart" | "settled"
@@ -318,7 +319,8 @@ function waitItem(repo: string, dispatchId: string, spec: string | null): { item
     if (rows.length > 1) return {}
     const item = rows[0]?.id ?? (spec && existsSync(spec) ? specItemId(repo, readFileSync(spec, "utf8")) : null)
     return item ? { item: String(item) } : {}
-  } catch {
+  } catch (error) {
+    rethrowUnavailable(error)
     return {}
   }
 }

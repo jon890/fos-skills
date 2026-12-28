@@ -17,6 +17,7 @@ import { resolve } from "node:path"
 import { beforeDashes, hasFlag, orchWord, type Command, type ContextName } from "../commands.ts"
 import { loadConfig } from "../config.ts"
 import { rawSection } from "../../core/config-zone.ts"
+import { folderState, StateUnavailable } from "../folder-place.ts"
 import { mainCheckout } from "../git.ts"
 import { isRegistered } from "./loop.ts"
 import { orcaJson } from "../orca.ts"
@@ -45,7 +46,9 @@ function runCurrent(timeoutMs: number): string | null {
 function finishOf(repo: string): { run?: unknown; specs_dir?: unknown } {
   try {
     return rawSection(loadConfig(repo), "finish")
-  } catch {
+  } catch (error) {
+    // 한도까지 기다려도 폴더의 이름을 바꾸는 중이면 멈춘다. 기본값으로 채워 띄우면 그 사이 이동이 끝났을 때 틀린 인자로 돌고, 명령이 또 기다린다
+    if (error instanceof StateUnavailable && folderState(mainCheckout(repo)).kind === "moving") throw error
     return {}
   }
 }

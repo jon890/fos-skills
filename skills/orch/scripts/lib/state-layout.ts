@@ -34,7 +34,7 @@
 import { randomUUID } from "node:crypto"
 import { closeSync, existsSync, mkdirSync, openSync, statSync, unlinkSync, writeFileSync } from "node:fs"
 import { basename, dirname, join, resolve, sep } from "node:path"
-import { blockedText, folderNow, folderState, movingText, startFolder, StateUnavailable, stateWaitMs, unavailable, waitBriefly, withHeldFolder } from "./folder-place.ts"
+import { blockedText, folderNow, folderState, movingText, startFolder, StateUnavailable, stateWaitMs, unavailable, waitBriefly, waitForMove, withHeldFolder } from "./folder-place.ts"
 import { asStateFile, plainFile, type StateFile } from "./fs.ts"
 import { mainCheckout } from "./git.ts"
 import { peek } from "./owner-lock.ts"
@@ -176,7 +176,7 @@ function enter(anchor: Anchor, place: StatePlace, write: boolean, waitMs: number
   for (;;) {
     const root = rootNow(anchor)
     if (root === null) {
-      rest(() => folderMoving(anchor, waitMs))
+      if (!waitForMove(anchorKey(anchor), waitMs)) throw unavailable(folderMoving(anchor, waitMs))
       continue
     }
     const gate = join(root, GATE)

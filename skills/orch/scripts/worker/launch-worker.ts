@@ -367,6 +367,7 @@ import { receivedCommon, workerSpecLine as copiedWorkerSpecLine, writeOwnFile, w
 import { commonRefOf, readCommonDocument } from "../lib/spec/common-document.ts"
 import { cloudOnlySpec, readSpecFrontmatter, specDiagnostics, specOutputPaths } from "../lib/spec/spec-frontmatter.ts"
 import { prRowsOf } from "../../../../modules/work-board/pr-rows.ts"
+import { rethrowUnavailable } from "../lib/folder-place.ts"
 
 const USAGE = [
   "사용법: launch-worker.ts --spec FILE (--repo DIR --name NAME | --worktree DIR | --repo DIR --task ID)",
@@ -820,7 +821,8 @@ export function itemFinishRunning(repo: string, specPath: string, worktree: stri
     const queue = pathOf("queue", repo)
     for (const number of numbers) if (pidFileAlive(join(queue, `finish-${number}.pid`))) return true
     return false
-  } catch {
+  } catch (error) {
+    rethrowUnavailable(error)
     return false
   }
 }
@@ -1681,7 +1683,8 @@ function waitFields(repo: string, specPath: string, worktree: string): { item?: 
         const place = worktree.replace(/^path:/, "")
         const found = findBoardItem(readBoard(board), boardQuery(repo, text, place ? basename(place) : ""))
         return "item" in found && typeof found.item.id === "string" ? found.item.id : undefined
-      } catch {
+      } catch (error) {
+        rethrowUnavailable(error)
         return undefined
       }
     })()

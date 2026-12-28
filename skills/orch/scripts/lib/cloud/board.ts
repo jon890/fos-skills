@@ -10,7 +10,7 @@
 //
 // 구현 단계  머지 반영은 worker 줄이 맡은 기능 단계(feature-steps)나 PR 줄(pr-row)로 끝낼 것을 찾는다. 그래서 시작할 때 그 배정만 담은 worker 줄을 하나 남기고(startStage), PR 을 찾으면 그 줄에 건다.
 //   단계와 PR 줄은 보드 명령 worker-add 가 맥의 띄우기와 같은 규칙으로 고른다. 줄은 바로 끝난 것으로 적는다. 이 컴퓨터에 워크트리와 dispatch 가 없어 작업 중으로 두면 보드 동기화가 끊긴 worker 로 본다.
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync } from "node:fs"
 import { find, sameItem, type BoardOp, type Item } from "../../../../../modules/work-board/ops.ts"
 import { hasPrRows, prRowsOf, rowsOfPr } from "../../../../../modules/work-board/pr-rows.ts"
 import type { PurePlan } from "../../../../../modules/work-board/store.ts"
@@ -30,6 +30,7 @@ import { readSpecFrontmatter, type SpecFrontmatter } from "../spec/spec-frontmat
 import { cloudStage, writtenPart } from "./gate.ts"
 import { cloudRecords, latestJob, surePr, updateCloudRecord, type CloudRecord } from "./records.ts"
 import type { SavedIssue, StageStart, WaitBoard } from "./wait-board.schema.ts"
+import { readLive } from "../folder-paths.ts"
 
 export { validWaitBoard, type WaitBoard } from "./wait-board.schema.ts"
 
@@ -416,7 +417,7 @@ export function noteWaitBoard(repo: string, id: string, waited: WaitBoard): void
 export async function settleCloudBoard(repo: string, row: CloudRecord, log: (line: string) => void): Promise<void> {
   let { item } = row
   if (row.itemPending) {
-    const text = readFileSync(row.spec, "utf8")
+    const text = readLive(row.spec)
     const spec = readSpecFrontmatter(text)
     if (spec.format !== "frontmatter") throw new Error(`지시서를 읽지 못해 보드 항목을 만들지 못했다: ${row.spec}`)
     item = cloudBoardItem(

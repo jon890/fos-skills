@@ -20,6 +20,7 @@ import { emptyHarvestRecord, type HarvestRecord, parseHarvestRecord } from "./kn
 import { knowledgeDir, scan } from "./knowledge-read.ts"
 import { nightDate } from "./night-log.ts"
 import { localDate } from "./study.ts"
+import { rethrowUnavailable } from "../folder-place.ts"
 
 function validDate(value: unknown): Date | null {
   if (typeof value !== "string" || value.trim() === "") return null
@@ -41,7 +42,8 @@ export function requestWorkerLines(repo: string, boardItem: string, now: Date): 
     }
     if (spans.length === 0) return []
     return workerCandidateLines(scan(knowledgeDir(repo)).candidates, spans)
-  } catch {
+  } catch (error) {
+    rethrowUnavailable(error)
     return []
   }
 }

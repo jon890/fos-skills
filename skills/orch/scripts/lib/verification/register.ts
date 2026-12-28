@@ -3,7 +3,6 @@
 // 등록 실패를 알리고 멈출지, 경고만 낼지는 부르는 쪽이 정한다.
 
 import { randomUUID } from "node:crypto"
-import { readFileSync } from "node:fs"
 import { basename } from "node:path"
 import {
   assignEvents,
@@ -27,7 +26,7 @@ import { verificationNeedOf, workerRoleOf } from "../spec/spec.ts"
 import { usedForImplementation } from "./caller.ts"
 import { requirePushed } from "./remote-target.ts"
 import { AlreadyMerged, readVerification, registerVerification, verificationRecords, withVerificationLock } from "./store.ts"
-import { fileKey, keyPath } from "../folder-paths.ts"
+import { fileKey, keyPath, readLive } from "../folder-paths.ts"
 
 export type WorkerRef = { dispatch: string; terminal: string | null }
 const stamp = () => ({ at: new Date().toISOString(), newId: randomUUID })
@@ -206,7 +205,7 @@ export function carriedNumber(launch: Launch | null): { verification?: string } 
   if (!launch) return {}
   if (launch.verification) return { verification: launch.verification }
   try {
-    return launch.spec && workerRoleOf(readFileSync(launch.spec, "utf8")) === "verify" ? { verification: launch.dispatch } : {}
+    return launch.spec && workerRoleOf(readLive(launch.spec)) === "verify" ? { verification: launch.dispatch } : {}
   } catch {
     return {}
   }

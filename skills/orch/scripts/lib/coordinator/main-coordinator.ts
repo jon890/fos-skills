@@ -17,7 +17,7 @@
 //     없으면 다른 저장소 설정의 pipeline.main_repos 에 그 저장소가 있는 메인이 맡는다(한 메인이 여러 저장소를 맡는다, 사용자 결정 2026-12-11).
 //     찾는 순서는 보낸 저장소, 그다음 `orca repo list` 의 git 저장소다. 메인이 있는 첫 저장소를 via 로 돌려준다.
 //     main_repos 의 항목은 저장소 경로다. 상대경로는 그 설정을 가진 저장소의 주 checkout 기준이고 `~` 를 홈으로 푼다.
-//     설정을 읽지 못한 저장소는 건너뛴다. 아무도 맡지 않았는데 목록을 읽지 못했으면 unknown 이다.
+//     설정을 읽지 못한 저장소는 건너뛴다. 작업 폴더를 정하지 못한 저장소도 건너뛰고 한 줄로 알린다(lib/folder-place.ts 의 visitOther). 아무도 맡지 않았는데 목록을 읽지 못했으면 unknown 이다.
 // runAlive(run): 그 Run 의 coordinator_handle 터미널에서 에이전트가 실행 중인가. 읽지 못하면 null.
 // findReachableMain(repo), runReachable(run, repo): 요청과 알림을 받을 곳이다. 터미널이 모두 죽었어도 루프가 등록된 Run 으로 살아 있으면 그 Run 이다(함수 위 주석).
 // 사용처: loop/lifecycle.ts(loop start), loop/takeover.ts, lib/coordinator/requests.ts(받는 메인과 답 대상), status/orch-status.ts,
@@ -33,6 +33,7 @@ import { real } from "../fs.ts"
 import { git, mainCheckout } from "../git.ts"
 import { isRegistered, loopStatus, readLoop, registeredRuns } from "./loop.ts"
 import { orcaJson } from "../orca.ts"
+import { rethrowUnavailable, visitOther } from "../folder-place.ts"
 
 type Json = Record<string, unknown>
 export type MainResult = MainVerdict | { kind: "unknown"; error: string }
@@ -162,7 +163,7 @@ export function registeredCheckouts(): { ok: true; repos: string[] } | { ok: fal
   return { ok: true, repos: uniqueCheckouts(paths.filter((path) => path !== null)) }
 }
 
-// ORCH_DIR 은 호출한 저장소 설정이다. 다른 저장소의 등록은 그 주 checkout 의 기본 루트에서 읽는다.
+// ORCH_DIR 은 호출한 저장소 설정이다. 다른 저장소의 등록은 그 주 checkout 의 기본 루트에서 읽는다. 작업 폴더를 정하지 못한 저장소는 건너뛰고 한 줄로 알린다.
 export function otherLoopRepo(repo: string, run: string): string | null {
   const listed = listedRepos()
   if (!listed.ok) return null
@@ -170,7 +171,7 @@ export function otherLoopRepo(repo: string, run: string): string | null {
   for (const row of listed.repos) {
     if (typeof row?.path !== "string" || !row.path || (row.kind !== undefined && row.kind !== "git")) continue
     const checkout = repoRootCheckout(row.path)
-    if (checkout && real(checkout) !== own && isRegistered(checkout, run, "") && loopStatus(checkout, Date.now(), "").alive) return checkout
+    if (checkout && real(checkout) !== own && visitOther(checkout, () => isRegistered(checkout, run, "") && loopStatus(checkout, Date.now(), "").alive)) return checkout
   }
   return null
 }
@@ -244,7 +245,8 @@ export function coveredRepos(repo: string): string[] {
   let listed: unknown
   try {
     listed = loadConfig(repo).pipeline?.main_repos
-  } catch {
+  } catch (error) {
+    rethrowUnavailable(error)
     return []
   }
   if (!Array.isArray(listed)) return []
@@ -277,8 +279,9 @@ export function findReceivingMain(repo: string, fromRepo: string): ReceivingMain
   ]
   let unknown: string | null = null
   for (const via of uniqueCheckouts(paths.filter(pathExists).map((p) => mainCheckout(p)))) {
-    if (via === target || !coveredRepos(via).includes(target)) continue
-    const main = findReachableMain(via)
+    if (via === target) continue
+    const main = visitOther(via, () => (coveredRepos(via).includes(target) ? findReachableMain(via) : null))
+    if (!main) continue
     if (main.kind === "main") return { main, via }
     if (main.kind === "unknown") unknown ??= main.error
   }

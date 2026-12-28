@@ -8,6 +8,11 @@ import { cloudRow, cloudSpec, cloudWorld, type CloudWorld } from "../../../tests
 import { test } from "../../../tests/helpers/lock-test.ts"
 import { linkedWorktree } from "../../../tests/helpers/repo-git.ts"
 import { registerRun } from "../coordinator/loop.ts"
+import { coveredRepos, findReceivingMain, otherLoopRepo } from "../coordinator/main-coordinator.ts"
+import { otherRepos } from "../cleanup/orphan-repos.ts"
+import { feedbackFolders } from "../records/feedback-loop.ts"
+import { collectStarts } from "../usage/routing-policy.ts"
+import { FOLDER_RECORD } from "../work-folder.ts"
 import { real, saveText } from "../fs.ts"
 import { fixedRecommend, lintSpecs } from "../../spec/spec-lint.ts"
 import { readSpecFrontmatter } from "../spec/spec-frontmatter.ts"
@@ -731,6 +736,59 @@ test("자기 메인이나 저장소 목록을 Orca 에서 읽지 못하면 맡�
   Object.assign(orca, { repos: [hub, world.repo], runs: null })
   world.run(() => registerRun(world.repo, "run_own", null))
   assert.equal(kind(), "unknown", "자기 메인이 있는지 읽지 못했다")
+})
+
+// 저장소 하나가 막혔거나 이동이 멈춘 두 상태
+const STUCK: [string, (repo: string) => void][] = [
+  ["막혔다", (repo) => (mkdirSync(join(repo, ".foreman")), writeFileSync(join(repo, ".foreman/board.json"), "{}"))],
+  ["이동이 멈췄다", (repo) => (mkdirSync(join(repo, ".orch/store-gate"), { recursive: true }), writeFileSync(join(repo, ".orch", FOLDER_RECORD), "{}"))],
+]
+
+for (const [label, stick] of STUCK) {
+  test(`등록된 다른 저장소 하나가 ${label}고 해도 루프 찾기, 요청 받을 메인 찾기, 저장소 목록은 기다리지 않고 나머지 저장소로 답한다`, () => {
+    const bad = world.addRepo("bad")
+    world.config({ pipeline: { main_repos: [world.repo] } }, bad)
+    loopOf(bad, true)
+    stick(bad)
+    const hub = addHub()
+    answerOrca({ repos: [bad, hub, world.repo], runs: ["run"] })
+    const orca = world.extra!
+    world.extra = (argv, opts) => (argv.includes("ls-files") ? { code: 0, stdout: "", stderr: "", timedOut: false } : orca(argv, opts))
+    const started = Date.now()
+    world.run(() => {
+      registerRun(hub, "run", null)
+      assert.equal(otherLoopRepo(world.repo, "run"), hub)
+      assert.equal(otherLoopRepo(world.repo, "run_none"), null)
+      assert.deepEqual(cloudKeeper(world.repo), { kind: "main", repo: hub })
+      assert.deepEqual([findReceivingMain(world.repo, world.repo).via, findReceivingMain(world.repo, world.repo).main.kind], [hub, "main"])
+      const repos = [bad, hub].map((path) => ({ name: basename(path), path }))
+      assert.deepEqual(
+        feedbackFolders(repos).map((folder) => folder.repo.path),
+        [hub],
+      )
+      const read = (repo: string) =>
+        (cloudFile(repo).read(existsSync), [{ effective: { agent: "claude", model: OPUS, effort: "high" }, account: null }]) as unknown as ReturnType<Parameters<typeof collectStarts>[1]>
+      assert.equal(
+        collectStarts(
+          [bad, hub].map((path) => ({ path, home: false })),
+          read,
+        ).length,
+        1,
+      )
+      const others = otherRepos(world.repo)
+      assert.ok(others.ok && others.repos.includes(bad), "정리는 그 저장소를 목록에 두고, 볼 차례에 이유를 남긴다")
+      const seen = untrackedClouds(world.repo).places.find((place) => place.repo === bad)
+      assert.match(seen?.error ?? "", /정할 수 없다|이름을 바꾸는 중/)
+    })
+    assert.ok(Date.now() - started < 10_000, "멈춘 이동을 30초씩 기다리지 않는다")
+  })
+}
+
+test("이 저장소의 설정을 막힌 폴더 때문에 읽지 못하면 맡은 저장소가 없다고 하지 않는다", () => {
+  world.config({ pipeline: { main_repos: [world.repo] } })
+  STUCK[0][1](world.repo)
+  world.extra = (argv) => (argv.includes("ls-files") ? { code: 0, stdout: "", stderr: "", timedOut: false } : null)
+  assert.throws(() => world.run(() => coveredRepos(world.repo)), /STATE-FOLDER/)
 })
 
 test("메인이 ORCH_DIR 을 써도 담당 저장소의 기록은 그 저장소에서 읽고, 읽은 뒤 ORCH_DIR 을 되돌린다", () => {

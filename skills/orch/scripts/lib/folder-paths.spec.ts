@@ -8,8 +8,9 @@ import { tempDir } from "../../../../modules/testkit/temp.ts"
 import { moveFolder, moveFolderBack } from "../../tests/helpers/moved-folder.ts"
 import { linkedWorktree } from "../../tests/helpers/repo-git.ts"
 import { test } from "../../tests/helpers/repo-path-test.ts"
-import { fileKey, keyPath, liveArgs, livePath, livePathOr, liveSetting, liveWait } from "./folder-paths.ts"
+import { fileKey, keyPath, liveArgs, livePath, livePathOr, liveSetting, liveWait, readLive } from "./folder-paths.ts"
 import { currentRunner, withRun } from "./proc.ts"
+import { FOLDER_RECORD } from "./work-folder.ts"
 
 let top = ""
 let repo = ""
@@ -105,6 +106,31 @@ test("다른 저장소의 폴더를 정하지 못하면 livePath 는 던지고, 
   })
   assert.equal(livePathOr(null), null)
   assert.equal(livePathOr(undefined), undefined)
+})
+
+test("다른 저장소의 이동이 멈춰 있어도 저장된 칸은 기다리지 않고 적힌 대로 내고, 파일을 열 때만 기다렸다가 지금 자리에서 읽는다", () => {
+  const path = old("specs/a.md")
+  const real = Atomics.wait
+  let waits = 0
+  let onWait = () => {}
+  Atomics.wait = (() => (waits++, onWait(), "timed-out")) as typeof Atomics.wait
+  try {
+    put(`.orch/${FOLDER_RECORD}`)
+    for (let i = 0; i < 3; i++) {
+      assert.equal(livePathOr(path), path)
+      assert.deepEqual(liveWait({ spec: path, args: ["--spec", path], cwd: top }), { spec: path, args: ["--spec", path], cwd: top })
+    }
+    assert.equal(waits, 0)
+    onWait = () => {
+      rmSync(old(FOLDER_RECORD))
+      moveFolder(repo)
+      onWait = () => {}
+    }
+    assert.equal(readLive(path), "글")
+    assert.equal(waits, 1)
+  } finally {
+    Atomics.wait = real
+  }
 })
 
 test("설정 값은 적은 꼴(상대 경로, 절대 경로)을 지켜 바꾼다", () => {

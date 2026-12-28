@@ -280,6 +280,7 @@ import { TEMP_PATH } from "../lib/spec/temp-path.ts"
 import { COMMANDS, GROUPS } from "../lib/commands.ts"
 import { renderHelp, usageLine } from "../lib/help/format.ts"
 import { SPEC_HELP, lintLine } from "../lib/help/spec.ts"
+import { rethrowUnavailable } from "../lib/folder-place.ts"
 
 const HELP = SPEC_HELP["spec lint"]
 const USAGE = usageLine(HELP)
@@ -1241,7 +1242,8 @@ function boardErrors(spec: Spec, repoRoot: string, source: LoopSource, worktree:
     file = boardPath(repoRoot)
     if (!existsSync(file)) return []
     items = readBoard(file)
-  } catch {
+  } catch (error) {
+    rethrowUnavailable(error)
     return []
   }
   if (none) {

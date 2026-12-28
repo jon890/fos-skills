@@ -106,6 +106,8 @@ export async function withReposLock(work: () => Promise<void>): Promise<boolean>
 // orch 로 워크트리를 만든 흔적. 없으면 그 저장소의 브랜치는 사용자의 것이라 보지 않는다
 function hasTrace(repo: string): boolean {
   if (!usesWorkFolder(repo)) return false
+  // 기다리지 않고 볼 저장소로 둔다. skipReason 이 이유를 남긴다
+  if (folderDoubt(repo) !== null) return true
   if (existsSync(dedicatedFolder(repo))) return true
   try {
     return namesIn(stateFile(repo, "launched-workers")).some((name) => name.endsWith(".json")) || stateFile(repo, "launch-history.jsonl").read((path) => existsSync(path))

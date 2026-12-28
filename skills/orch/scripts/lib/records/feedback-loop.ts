@@ -17,6 +17,7 @@ import { findMain } from "../coordinator/main-coordinator.ts"
 import { notifyRun } from "../coordinator/run-notice.ts"
 import { moveToTrash } from "../spec/spec.ts"
 import { run } from "../proc.ts"
+import { visitOther } from "../folder-place.ts"
 
 export type FeedbackRepo = { name: string; path: string }
 export type FeedbackRow = { repo: FeedbackRepo; candidate: Candidate; group: string; detail?: string; pr?: number; version?: string; resultStatus?: string }
@@ -39,7 +40,8 @@ export type FeedbackFolder = { dir: string; repo: FeedbackRepo; repos: FeedbackR
 // 저장소마다 후보 폴더를 도는 곳은 모두 이 목록을 돈다. 등록된 이름마다 읽으면 같은 후보를 두 번 센다
 export function feedbackFolders(repos: FeedbackRepo[]): FeedbackFolder[] {
   const byDir = new Map<string, FeedbackRepo[]>()
-  for (const repo of repos) {
+  // 하나만 물었으면 그 저장소의 오류를 그대로 낸다
+  for (const repo of repos.length > 1 ? repos.filter(({ path }) => visitOther(path, () => pathOf("feedback", path)) !== undefined) : repos) {
     // 링크로 같은 곳을 가리키는 폴더도 하나로 본다
     const key = realPath(pathOf("feedback", repo.path))
     byDir.set(key, [...(byDir.get(key) ?? []), repo])

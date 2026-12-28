@@ -57,6 +57,7 @@ import { handoffHold } from "../lib/distribution/handoff-hold.ts"
 import { dispatchRepo } from "../lib/coordinator/main-guard.ts"
 import { assignsMergeToHuman, branchesOf } from "../lib/spec/spec.ts"
 import { parseDoneSeen, type DoneSeen } from "./done-seen.schema.ts"
+import { readLive } from "../lib/folder-paths.ts"
 
 type Json = Record<string, any>
 const PR_FIELDS = "number,title,headRefName,headRefOid,author,isDraft,url,state"
@@ -137,7 +138,7 @@ function branchMerged(repo: string, launch: { branch?: string | null; spec?: str
   let branch = launch?.branch ?? null
   if (!branch && launch?.spec) {
     try {
-      branch = branchesOf(readFileSync(launch.spec, "utf8"))[0] ?? null
+      branch = branchesOf(readLive(launch.spec))[0] ?? null
     } catch {
       branch = null
     }
@@ -310,7 +311,7 @@ export async function watchCompletions(repo: string, run: string, base: string, 
       let shouldReturn = verified.status === "suspicious" || prState === "OPEN"
       if (shouldReturn && launch?.spec) {
         try {
-          shouldReturn = !assignsMergeToHuman(readFileSync(launch.spec, "utf8"))
+          shouldReturn = !assignsMergeToHuman(readLive(launch.spec))
         } catch {
           // 지시서를 확인하지 못하면 기존 절차를 따른다.
         }

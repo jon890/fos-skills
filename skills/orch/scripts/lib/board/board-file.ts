@@ -12,6 +12,7 @@ import { ConfigError, loadConfig } from "../config.ts"
 import { livePath } from "../folder-paths.ts"
 import { real } from "../fs.ts"
 import { mainCheckout } from "../git.ts"
+import { rethrowUnavailable } from "../folder-place.ts"
 
 // orch 가 보드를 쓰는 입구. 보드 저장소의 transact 를 부르고, board.ts CLI 가 내던 글(stdout 의 결과 JSON 한 줄,
 // stderr 의 경고와 거절 글, 종료 코드 0/1)을 함께 돌려준다. 호출부가 사람에게 보이던 글과 종료 코드를 그대로 낼 수 있게 하려는 것이다.
@@ -64,13 +65,15 @@ export function boardPath(repo: string, explicit?: string | null): string {
 
 // finish.board 를 설정한 저장소의 승인 카드가 쓰는 루트. 보드창은 보드가 있는 루트의 store/board/approvals.json
 // (옛 배치면 state/approvals.json)을 읽으므로, 카드도 그 루트에 저장해야 창에 보인다. 설정이 없거나 깨졌거나 보드 위치가 `<루트>/.orch/board.json` 꼴이 아니면 repo 를 그대로 쓴다.
+// 보드가 있는 저장소의 폴더를 정하지 못하면 던진다. repo 로 바꾸면 카드가 없는 것으로 보고 새 승인 파일을 만든다
 export function approvalRoot(repo: string): string {
   try {
     const configured = loadConfig(repo).finish?.board
     if (typeof configured !== "string" || !configured) return repo
     const file = boardPath(repo)
     return boardRootOf(file) ?? legacyBoardRoot(file) ?? repo
-  } catch {
+  } catch (error) {
+    rethrowUnavailable(error)
     return repo
   }
 }

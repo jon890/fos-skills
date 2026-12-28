@@ -47,7 +47,7 @@ import { startPhase, unconfirmed } from "./confirm.ts"
 import { memoryNote, recallLimits, rememberLimits } from "./limit-memory.ts"
 import { ACCOUNT_FIX, cloudEnabled, cloudRecords, counted, ENABLE_FIX, unfinished, type CloudRecord } from "./records.ts"
 import { keyPath, livePath } from "../folder-paths.ts"
-import { folderDoubt, withHeldFolder } from "../folder-place.ts"
+import { folderDoubt, withHeldFolder, visitOther } from "../folder-place.ts"
 
 export { cloudEnabled } from "./records.ts"
 
@@ -457,8 +457,10 @@ export function cloudKeeper(repo: string, now = Date.now()): CloudKeeper {
   const target = real(repo)
   const idle: string[] = []
   for (const via of listed.repos) {
-    if (via === target || !coveredRepos(via).includes(target)) continue
-    const loop = servingLoop(via, now)
+    if (via === target) continue
+    // 폴더를 정하지 못한 저장소의 루프는 상태를 읽지 못해 이 일을 맡을 수 없다. 건너뛰고 다른 메인을 찾는다
+    const loop = visitOther(via, () => (coveredRepos(via).includes(target) ? servingLoop(via, now) : null))
+    if (!loop) continue
     if (loop.ok) return { kind: "main", repo: via }
     idle.push(loop.dead === null ? `${basename(via)}: Run 없음` : `${basename(via)}: ${loop.dead}`)
   }
@@ -492,6 +494,9 @@ function atDefaultRoot<T>(action: () => T): T {
 function cloudsOf(repo: string): CloudsOf {
   const place = { repo, tag: (_row: CloudRecord) => ` [저장소 ${basename(repo)}]` }
   try {
+    // 기다리지 않는다. 다른 저장소 하나 때문에 목록 전체가 늦어진다
+    const doubt = folderDoubt(repo)
+    if (doubt !== null) throw new Error(doubt)
     const rows = cloudRecords(repo)
     const keeper = rows.some(unfinished) ? cloudKeeper(repo) : null
     const lost = keeper?.kind === "unknown" ? ", 맡은 상주 루프를 확인하지 못함" : keeper?.kind === "none" || (keeper?.kind === "own" && keeper.idle) ? ", 맡은 상주 루프 없음" : ""

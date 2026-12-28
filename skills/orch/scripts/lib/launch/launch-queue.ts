@@ -56,7 +56,8 @@ import { branchesOf, launchBranch } from "../spec/spec.ts"
 import { cloudOnlySpec, readSpecFrontmatter, specMeta, type SpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import { identity, sameIdentity } from "../process.ts"
 import { shQuote } from "../py.ts"
-import { liveWait } from "../folder-paths.ts"
+import { liveWait, readLive } from "../folder-paths.ts"
+import { rethrowUnavailable } from "../folder-place.ts"
 
 export const REPLAY_ID = "ORCH_LAUNCH_WAIT_ID"
 export const REPLAY_RUN = "ORCH_LAUNCH_WAIT_RUN"
@@ -242,7 +243,7 @@ const runsOn = (clouds: CloudRecord[], own: string, item: string): boolean =>
 
 const specMetaOf = (row: LaunchWait): SpecFrontmatter | null => {
   try {
-    const spec = readSpecFrontmatter(readFileSync(row.spec!, "utf8"))
+    const spec = readSpecFrontmatter(readLive(row.spec!))
     return spec.format === "frontmatter" ? spec.meta : null
   } catch {
     return null
@@ -337,7 +338,7 @@ export async function raiseCloudWaits(repo: string, log: (line: string) => void,
   // 올릴 항목이면 raiseWaitItem 의 입력을 낸다. 보드에 두지 않거나 이름이 겹친 항목은 틱마다 잠금을 잡지 않게 잠금 앞에서도 본다
   const targetOf = (row: LaunchWait) => {
     if (!waits(row)) return null
-    const text = readFileSync(row.spec!, "utf8")
+    const text = readLive(row.spec!)
     const spec = readSpecFrontmatter(text)
     if (spec.format !== "frontmatter" || !spec.meta.branch || held?.(row, spec.meta)) return null
     const target = { meta: spec.meta, text, branch: spec.meta.branch, known: row.item ?? null, name: optionValue(row.args, "--name") ?? row.id }
@@ -466,7 +467,7 @@ function opensPr(launch: Launch): boolean {
     if (meta?.kind !== "work" || meta.merge?.by !== "human") return false
   }
   try {
-    return newWorkOfSpec(readFileSync(launch.spec ?? "", "utf8"), false) === "pr"
+    return newWorkOfSpec(readLive(launch.spec ?? ""), false) === "pr"
   } catch {
     return launch.completion !== "none"
   }
@@ -979,7 +980,7 @@ export async function keepOffCloud(repo: string, feature: { ids: string[]; issue
   const onBranch = (row: LaunchWait) => {
     if (!feature.branch || !row.spec) return false
     try {
-      return branchesOf(readFileSync(row.spec, "utf8"))[0] === feature.branch
+      return branchesOf(readLive(row.spec))[0] === feature.branch
     } catch {
       return false
     }
@@ -1038,7 +1039,8 @@ export function replayHandedOver(repo: string, branch: string | null | undefined
     )
     if (!record) return null
     return `브랜치 ${branch} 의 기능을 인계 ${record.id} 로 다른 인스턴스(${record.peer.environment})에 ${record.state === "preparing" ? "넘기려고 표시했다" : "넘겼다"}. 여기서 시작하지 않는다`
-  } catch {
+  } catch (error) {
+    rethrowUnavailable(error)
     return null
   }
 }
