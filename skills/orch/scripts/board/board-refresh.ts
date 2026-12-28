@@ -1,4 +1,5 @@
 // 자동 실행과 수동 실행은 같은 저장 보드의 회차를 공유한다. 원격 쓰기는 설정 issues.auto_close 를 켠 저장소의 이슈 닫기뿐이다(lib/board/issue-evidence.ts).
+import { randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
 import { resolve } from "node:path"
 import { parseArgs } from "node:util"
@@ -8,10 +9,14 @@ import { expandArgs } from "../lib/args.ts"
 import { mainCheckout } from "../lib/git.ts"
 import { readBoard, itemsOfRepo, boardOwnership, foreignPrs } from "../lib/board/board.ts"
 import { boardPath } from "../lib/board/board-file.ts"
-import { emptyConditions, readConditions } from "../lib/board/issue-conditions.ts"
+import { checkSelfWorker } from "../lib/board/approvals.ts"
+import { BATCH, due as dueUnits, prCount, readCompare, saveCompare, waiting, weight } from "../lib/board/issue-compare.ts"
+import type { Compare, Unit } from "../lib/board/issue-compare.schema.ts"
+import { emptyConditions, readConditions, type Comparison } from "../lib/board/issue-conditions.ts"
 import { closeByEvidence, writeAccess, type CanWrite } from "../lib/board/issue-evidence.ts"
 import { autoClose, closeByConditions, closeTarget, issueAssessment, readIssues, repoKey } from "../lib/board/issues.ts"
 import { announced, consumeRequests, due, hash, publish, questions, refreshStore, recipient, settled, unread } from "../lib/board/refresh-state.ts"
+import { saveSummary, sentUnits, stuckIssues } from "../lib/board/refresh-summary.ts"
 import { type Finding, type State } from "../lib/board/refresh-state.schema.ts"
 import { readRecently, readTasks, taskFindings, taskTargets } from "../lib/board/task-refresh.ts"
 import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
@@ -22,7 +27,7 @@ import { originRepository } from "../lib/distribution/multi-mac-policy.ts"
 import { refreshBudget, Busy, BUSY_EXIT, Deferred, HOUR, Refused, lockBefore } from "../lib/github/refresh-budget.ts"
 import { isDetail, readBatch, type Read, type Snapshot, type Target } from "../lib/github/refresh-query.ts"
 import { boardHelp } from "../lib/help/board.ts"
-import { withRunDeadline } from "../lib/proc.ts"
+import { RunDeadline, withRunDeadline } from "../lib/proc.ts"
 import { ownPrs } from "./board-activity.ts"
 import { audit, applyPlans, auditText, type AuditReader, type AuditReport } from "./board-audit.ts"
 
@@ -31,6 +36,9 @@ const JUDGE_MS = 5000
 const TASK_RESERVE_MS = 6000
 // 한 회차에 닫으려고 확인하는 이슈 수. 이슈마다 조회와 쓰기가 여러 번이라 시한과 시간당 예산 안에 든다
 const CLOSE_MAX = 3
+// 사람이 부른 회차가 worker 인지, 메인 세션인지 확인하는 시간과, 그 뒤에 회차가 쓰는 시간
+const GUARD_MS = 50_000
+const ROUND_MS = 30_000
 
 function reader(): AuditReader {
   return {
@@ -390,12 +398,52 @@ async function closeListed(repo: string, state: State, listed: Finding[], budget
   return closed
 }
 
+// 설정을 끈 저장소에는 자료를 남기지 않는다. 받은 답은 다시 켰을 때 쓴다
+function dropUnits(repo: string): void {
+  const data = readCompare(repo)
+  if (data.units.length) saveCompare(repo, { ...data, units: [] })
+}
+
+// 대조할 자료를 10자리까지 채우고 메인 세션에 알린다. 새 자료도 다시 알릴 자료도 없으면 깨우지 않는다.
+// 메인 Run 이 없으면 자료만 두고 다음 회차에 다시 본다
+async function askMain(repo: string, data: Compare, found: Comparison, { id, start, run }: { id: string; start: number; run: string | null }): Promise<void> {
+  data.units = found.keep(data.units)
+  // 새 자료를 만들지 못해도 남긴 자료와 답은 저장한다
+  saveCompare(repo, data)
+  const room = BATCH - waiting(data.units, start).reduce((sum, one) => sum + weight(one), 0)
+  data.units.push(...(await found.pick(data.units, room, id)))
+  const rows = run ? dueUnits(data.units, start) : []
+  const before = rows.map((one): [Unit, number, number] => [one, one.asked, one.at])
+  // 보내기 전에 적는다. 보낸 뒤 끊겨도 같은 자료를 바로 다시 알리지 않는다
+  for (const one of rows) Object.assign(one, { asked: one.asked + 1, at: start })
+  saveCompare(repo, data)
+  if (!run || !rows.length) return
+  const issues = new Set(rows.map((one) => one.issue)).size
+  const sent = deliverNotice(
+    run,
+    "BOARD-REFRESH",
+    `이슈 ${issues}개의 끝나는 조건을 머지된 PR ${prCount(rows)}개와 대조한다. orch board conditions --pending 으로 자료를 읽고 orch board conditions answer --file <JSON> 으로 답한다. 사용자에게 묻지 않는다.`,
+  )
+  if (sent.ok || sent.unconfirmed) return
+  for (const [one, asked, at] of before) Object.assign(one, { asked, at })
+  saveCompare(repo, data)
+  throw new Error("메인 세션에 알리지 못했다: " + sent.error)
+}
+
 // 설정 issues.close_by_conditions 를 켠 저장소에서 이슈의 조건으로 닫을 목록을 새로 만든다. 읽기만 한다.
 // 설정을 읽지 못한 회차는 앞 목록을 그대로 둔다. 다른 저장소의 차례라 읽지 못했으면 참을 돌려준다
-export async function listConditions(repo: string, at: Origin, state: Pick<State, "conditions">, budget: ReturnType<typeof refreshBudget>, save: () => void): Promise<boolean> {
+export async function listConditions(
+  repo: string,
+  at: Origin,
+  state: Pick<State, "conditions">,
+  budget: ReturnType<typeof refreshBudget>,
+  save: () => void,
+  round: { id: string; start: number; run: string | null },
+): Promise<boolean> {
   let busy = false
   const rule = closeByConditions(repo)
   if (rule === "off") {
+    dropUnits(repo)
     if (!state.conditions) return false
     delete state.conditions
     save()
@@ -407,7 +455,15 @@ export async function listConditions(repo: string, at: Origin, state: Pick<State
   else if (at.host !== "github.com") saved.error = "github.com 의 저장소만 읽는다"
   else {
     try {
-      await readConditions({ repo, slug: at.repo, budget, canWrite: writeAccess(at.repo, budget), saved, save })
+      const data = readCompare(repo)
+      const found = await readConditions({ repo, slug: at.repo, budget, canWrite: writeAccess(at.repo, budget), saved, save, answers: data.answers })
+      delete saved.compareError
+      save()
+      try {
+        await askMain(repo, data, found, round)
+      } catch (e) {
+        saved.compareError = (e as Error).message
+      }
     } catch (e) {
       saved.error = (e as Error).message
       busy = e instanceof Busy
@@ -422,8 +478,11 @@ export async function refresh(repo: string, file: string, auto: boolean, preview
   const store = refreshStore(file, repo)
   store.init()
   const requested = Date.now()
-  return lockBefore(store.lock, deadline, async () => {
-    const state = store.read()
+  const round = { id: randomUUID(), start: requested }
+  // 요약에 적을 상태. 상태를 읽기 전에 실패했으면 null 이다
+  let loaded: State | null = null
+  const work = async () => {
+    const state = (loaded = store.read())
     if (auto && !due(state, Date.now())) return { skipped: "한 시간 이내" }
     if (!preview && (state.finished ?? 0) >= requested) return { skipped: "겹친 회차", state }
     if (Date.now() >= deadline) return { skipped: "실행 시한" }
@@ -570,14 +629,28 @@ export async function refresh(repo: string, file: string, auto: boolean, preview
     save()
     if (run) for (const line of closed) deliverNotice(run, "ISSUE-CLOSED", line)
     // 보드와 PR 을 맞춘 뒤 남은 시간에 읽는다. 여기서 실패해도 위 결과는 그대로다
-    const waiting = !ask && !error && (await listConditions(repo, at, state, budget, save))
+    const waiting = !ask && !error && (await listConditions(repo, at, state, budget, save, { ...round, run }))
+    // 목록이나 대조 자료를 만들지 못했으면 이슈를 끝까지 맞추지 못한 회차다
+    const unlisted = ask || error ? undefined : (state.conditions?.error ?? state.conditions?.compareError)
     // 보드에 조회할 연결이 없으면 이 조회가 회차의 첫 호출이다. 차례를 놓쳤으면 한 시간을 기다리지 않고 가까운 틱에서 다시 한다
     if (waiting && auto && !data.targets.size) {
       delete state.auto
       save()
       return { state, stats: budget.stats, applied, closed, error: state.conditions?.error, busy: true }
     }
-    return { state, stats: budget.stats, applied, error, closed }
+    return { state, stats: budget.stats, applied, error, closed, unlisted }
+  }
+  return lockBefore(store.lock, deadline, async () => {
+    round.start = Date.now()
+    try {
+      const result: Awaited<ReturnType<typeof work>> & { skipped?: string; error?: string; busy?: boolean; closed?: string[]; unlisted?: string } = await work()
+      // 건너뛴 회차와 다른 저장소의 차례를 기다리는 자동 회차는 앞 결과를 그대로 둔다
+      if (!preview && !result.skipped && !(auto && result.busy)) saveSummary(repo, loaded, { round: round.id, closed: result.closed?.length, error: result.error ?? result.unlisted })
+      return result
+    } catch (e) {
+      if (!preview) saveSummary(repo, loaded, { round: round.id, error: (e as Error).message })
+      throw e
+    }
   })
 }
 
@@ -603,19 +676,44 @@ export function waitLines(repo: string, state: State): string[] {
 
 const seen = (at?: number) => (at ? new Date(at).toLocaleString("ko-KR", { timeZone: "Asia/Seoul" }) : "")
 
-// `--ask` 의 출력. `후보` 만 묻고, `뺌` 과 `미확인` 은 이유와 마지막 상태를 보이기만 한다
-export function askLines(state: State, now: number): string[] {
+// `--ask` 의 출력. `대조` 는 메인 세션이 먼저 답할 것이다. `후보` 만 묻고, `뺌` 과 `미확인` 은 이유와 마지막 상태를 보이기만 한다
+export function askLines(state: State, now: number, units: Unit[] = []): string[] {
   const { ask, held, missed } = questions(state, now)
+  const stuck = stuckIssues(units, now)
   return [
-    `BOARD-ASK 물을 후보 ${ask.length}, 뺀 후보 ${held.length}, 읽지 못한 대상 ${missed.length}`,
+    `BOARD-ASK 물을 후보 ${ask.length}, ${stuck.length ? `대조하지 못한 이슈 ${stuck.length}, ` : ""}뺀 후보 ${held.length}, 읽지 못한 대상 ${missed.length}`,
+    ...stuck.map((rows) => `대조 ${rows[0].url} 여러 번 알렸지만 답이 없다. 머지된 PR ${prCount(rows)}개, 읽지 않은 댓글 ${rows.reduce((sum, one) => sum + one.comments.length, 0)}건`),
     ...ask.flatMap((c) => [`후보 ${c.key} ${c.reason}`, ...holdLines(c)]),
     ...held.map((c) => `뺌 ${c.key} ${c.reason} · 마지막 확인 ${seen(c.at) || "없음"}`),
     ...missed.map(([key, r]) => `미확인 ${key} ${r.reason} · 마지막 상태 ${r.last?.state ?? "확인 전"} ${seen(r.at)}`.trimEnd()),
   ]
 }
 
+// 사람이 부른 회차를 시작해도 되는가. worker 는 메인과 같은 Run 에 묶여 있어 guardWrite 가 막지 못하므로 먼저 본다.
+// 두 확인을 합쳐 50초를 넘기면 시작하지 않는다. 0 이면 시작한다
+async function guardRound(repo: string, reason: unknown): Promise<number> {
+  const refuse = (why: string) => {
+    console.error("board refresh:", why)
+    return 1
+  }
+  const late = `메인 세션인지 확인하는 데 ${GUARD_MS / 1000}초를 넘겨 새로 고침을 시작하지 않았다`
+  const until = performance.now() + GUARD_MS
+  try {
+    return await withRunDeadline(until, async () => {
+      const { worker } = await checkSelfWorker()
+      if (performance.now() >= until) return refuse(late)
+      if (worker) return refuse("worker 는 새로 고침을 부르지 않는다. 상주 루프가 한 시간마다 돌고, 급하면 메인 세션이 부른다")
+      if (worker === null) return refuse("이 터미널이 worker 인지 확인하지 못해 새로 고침을 시작하지 않았다")
+      return guardWrite(repo, "board refresh", reason).code
+    })
+  } catch (e) {
+    if (e instanceof RunDeadline) return refuse(late)
+    throw e
+  }
+}
+
 export async function main(argv: string[], auto = false): Promise<number> {
-  const start = Date.now()
+  let start = Date.now()
   let values
   try {
     values = parseArgs({ args: expandArgs(argv, OPTIONS), options: OPTIONS }).values
@@ -636,21 +734,23 @@ export async function main(argv: string[], auto = false): Promise<number> {
     }
     const repo = mainCheckout(cwd)
     if (!auto && !values.show && !values["dry-run"]) {
-      const guard = guardWrite(boardRepo(cwd, file), "board refresh", values["not-main"])
-      if (guard.code) return guard.code
+      const code = await guardRound(boardRepo(cwd, file), values["not-main"])
+      if (code) return code
+      // 확인이 느려도 회차는 30초를 온전히 쓴다
+      start = Date.now()
     }
     // 저장소 이름을 못 읽으면 저장한 결과를 `후보 0` 으로 내지 않고 이유를 낸다
     if (values.show) origin(repo)
     const result = values.show
       ? { state: refreshStore(file, repo).read(), error: undefined, applied: undefined, skipped: undefined, busy: undefined, closed: undefined }
-      : await withRunDeadline(performance.now() + 30000, () => refresh(repo, file, auto, !!values["dry-run"], start + 30000, !!values.ask))
+      : await withRunDeadline(performance.now() + ROUND_MS, () => refresh(repo, file, auto, !!values["dry-run"], start + ROUND_MS, !!values.ask))
     if (auto && result.busy) return BUSY_EXIT
     if (auto && result.error) console.error(result.error)
     if (values.json) console.log(JSON.stringify(result))
     else if (!auto && values.ask) {
       if (result.skipped || result.error) console.log("BOARD-REFRESH", result.skipped ?? result.error)
       const state = result.state ?? refreshStore(file, repo).read()
-      console.log([...auditText(overview(repo, file, state, result.applied, !!values["dry-run"])), ...askLines(state, Date.now())].join("\n"))
+      console.log([...auditText(overview(repo, file, state, result.applied, !!values["dry-run"])), ...askLines(state, Date.now(), sentUnits(repo))].join("\n"))
     } else if (!auto) {
       console.log("BOARD-REFRESH", result.skipped ?? result.error ?? "후보 " + result.state?.candidates.length)
       const held = new Set(result.state ? questions(result.state, Date.now()).held : [])
