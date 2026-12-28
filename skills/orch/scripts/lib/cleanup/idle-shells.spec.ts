@@ -3,7 +3,7 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { withRun } from "../proc.ts"
-import { closeHint, endedShellVerdict, idleShellVerdict, loginShell, orcaTerminals, recheckExited } from "./idle-shells.ts"
+import { closeHint, closeRechecked, endedShellVerdict, idleShellVerdict, loginShell, orcaTerminals } from "./idle-shells.ts"
 import type { Holder, ShellTerminal } from "./idle-shells.ts"
 
 const PATH = "/w/repo/worktrees/feat"
@@ -95,23 +95,25 @@ describe("idleShellVerdict", () => {
   })
 })
 
-describe("recheckExited", () => {
+describe("closeRechecked", () => {
   const verdict = { close: ["t1", "t2"], exited: ["t2"] }
+  const same = (handles: string[]) => handles
+  const never = () => assert.fail("닫았다")
 
   test("여전히 끝난 탭이면 닫고, 그사이 사라진 터미널은 뺀다", () => {
     assert.deepEqual(
-      recheckExited(verdict, () => [shell("t1"), tab("t2")]),
-      { close: ["t1", "t2"] },
+      closeRechecked(verdict, same, () => [shell("t1"), tab("t2")]),
+      { value: ["t1", "t2"] },
     )
     assert.deepEqual(
-      recheckExited(verdict, () => [shell("t1")]),
-      { close: ["t1"] },
+      closeRechecked(verdict, same, () => [shell("t1")]),
+      { value: ["t1"] },
     )
   })
 
   test("그사이 셸이나 에이전트가 다시 열렸거나 목록을 읽지 못하면 아무것도 닫지 않는다", () => {
     const why = (read: () => ShellTerminal[] | null) => {
-      const got = recheckExited(verdict, read)
+      const got = closeRechecked(verdict, never, read)
       return "keep" in got ? got.keep : ""
     }
     assert.match(
@@ -131,8 +133,8 @@ describe("recheckExited", () => {
   test("끝난 탭이 없으면 목록을 다시 읽지 않는다", () => {
     const shells = { close: ["t1"], exited: [] }
     assert.deepEqual(
-      recheckExited(shells, () => assert.fail("다시 읽었다")),
-      shells,
+      closeRechecked(shells, same, () => assert.fail("다시 읽었다")),
+      { value: ["t1"] },
     )
   })
 })

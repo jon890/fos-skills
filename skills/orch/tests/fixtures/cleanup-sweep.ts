@@ -581,19 +581,41 @@ export function deadTab(path: string, handle = 'term_dead', over: Row = {}): Row
   return { handle, worktreePath: path, ptyId: null, incarnationId: null, connected: false, writable: false, lastOutputAt: null, preview: '', verdict: 'exited', ...over }
 }
 
-// 정리가 nth 번째로 터미널 목록을 읽기 바로 앞에, 그 목록의 끝난 탭에서 셸이 다시 열린다. 읽은 횟수를 돌려주는 함수를 낸다
-export function reviveAtList(nth: number): () => number {
+// 터미널 목록을 읽을 때 바꿀 상태. "fail" 을 돌려주면 그 조회가 실패한다
+export type ListChange = (state: { terminals: Row[]; processes: Proc[] }) => void | 'fail'
+
+// 정리가 터미널 목록을 읽기 바로 앞에 change 를 부른다. when 은 부를 차례(몇 번째 조회)이거나, 부를지 정하는 함수다. 읽은 횟수를 돌려주는 함수를 낸다
+export function atTerminalList(when: number | (() => boolean), change: ListChange): () => number {
   const file = join(fx.tmp, 'state.json')
   let listed = 0
   fx.answers.set(join(fx.bin, 'orca'), (args) => {
-    if (args[0] === 'terminal' && args[1] === 'list' && ++listed === nth) {
-      const state = JSON.parse(readFileSync(file, 'utf8'))
-      state.terminals = state.terminals.map((t: Row) => (t.verdict === 'exited' ? { handle: t.handle, worktreePath: t.worktreePath, connected: true, lastOutputAt: null } : t))
-      writeFileSync(file, JSON.stringify(state))
-    }
+    if (args[0] !== 'terminal' || args[1] !== 'list') return null
+    listed++
+    if (!(typeof when === 'number' ? listed === when : when())) return null
+    const state = JSON.parse(readFileSync(file, 'utf8'))
+    if (change(state) === 'fail') return { code: 1, stdout: '', stderr: 'orca: 응답 없음\n', timedOut: false }
+    writeFileSync(file, JSON.stringify(state))
     return null
   })
   return () => listed
+}
+
+// 둘째 조회부터 한 번에 하나씩 change 를 넣어 가며 path 가 지워질 때까지 정리한다. 남긴 차례마다 그 출력을 낸다.
+// 첫 조회는 정리를 시작할 때 읽어, 실패하면 정리 전체가 멈춘다
+export async function sweepEachList(path: string, change: ListChange, args: string[] = ['--apply']): Promise<string[]> {
+  const kept: string[] = []
+  for (let nth = 2; ; nth++) {
+    const listed = atTerminalList(nth, change)
+    const out = await runSweep(args)
+    if (!existsSync(path)) return kept
+    assert.ok(listed() >= nth, `넣은 변화 없이 남았다\n${out}`)
+    kept.push(out)
+  }
+}
+
+// 목록의 끝난 탭에서 셸이 다시 열린다
+export const revive: ListChange = (state) => {
+  state.terminals = state.terminals.map((t) => (t.verdict === 'exited' ? { handle: t.handle, worktreePath: t.worktreePath, connected: true, lastOutputAt: null } : t))
 }
 
 // 로컬 브랜치 이름과 원격 브랜치 이름이 다른 worktree. 원격 브랜치는 그대로 둔다.

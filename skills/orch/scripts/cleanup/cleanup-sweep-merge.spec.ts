@@ -15,6 +15,7 @@ import { VERIFY_MERGED_MS, readVerifyRecord, verifyPath, writeVerifyRecord } fro
 import { withVerificationLock } from "../lib/verification/store.ts"
 import type { SweepContext } from "./cleanup-sweep.ts"
 import {
+  atTerminalList,
   branches,
   callIn,
   calls,
@@ -34,12 +35,15 @@ import {
   mergedWorkerWithTerminal,
   remoteBranches,
   renamedWorktree,
+  revive,
   runSweep,
   save,
   SCRIPT,
   squashMerge,
   sweepCalls,
+  sweepEachList,
   worktree,
+  type ListChange,
   type Row,
 } from "../../tests/fixtures/cleanup-sweep.ts"
 import { setMemoryReserve } from "../../tests/fixtures/github-memory-model.ts"
@@ -668,6 +672,39 @@ describe("머지 판정과 기본 정리", () => {
     exists(path, out)
     has(out, "ctx_busy")
     lacks(calls(), "terminal close")
+  })
+
+  for (const [name, change, reason] of [
+    ["셸이 다시 열려 있으면", revive, "확인하는 사이 끝난 탭에서 셸이 다시 열렸다(터미널 term_dead)"],
+    ["목록을 읽지 못하면", () => "fail", "터미널 목록 조회 실패"],
+  ] as [string, ListChange, string][])
+    test(`머지된 워크트리도 끝난 탭을 닫기 앞의 조회에서 ${name} 아무 터미널도 닫지 않고 남긴다`, async () => {
+      const path = worktree("merged-tab")
+      squashMerge("merged-tab", path)
+      fx.workers = [{ dispatchId: "ctx_s", workerState: "succeeded", dispatchStatus: "completed", agentTerminalHandle: "term_s", resource: { worktreeId: `x::${path}` } }]
+      // 다른 표기의 경로로 열린 탭은 살아 있으면 닫지 않는 터미널이다
+      symlinkSync(fx.wts, join(fx.tmp, "tabs"))
+      fx.terminals = [{ handle: "term_s", worktreePath: path }, deadTab(join(fx.tmp, "tabs", "merged-tab"))]
+      const kept = await sweepEachList(path, change, ["--run", "run_x", "--apply"])
+      const stopped = kept.filter((out) => out.includes(`남김 ${path}: ${reason}`))
+      assert.ok(stopped.length, kept.join("\n"))
+      for (const part of ["터미널 닫음 term_s", "dispatch release"]) lacks(stopped[0], part)
+      for (const handle of ["term_s", "term_dead"]) has(calls(), `terminal close --terminal ${handle}`)
+    })
+
+  test("머지된 워크트리의 끝난 탭을 닫은 뒤 새 터미널이 열려 있으면 지우지 않는다", async () => {
+    const path = worktree("late-open")
+    squashMerge("late-open", path)
+    fx.workers = [{ dispatchId: "ctx_s", workerState: "succeeded", dispatchStatus: "completed", agentTerminalHandle: "term_s", resource: { worktreeId: `x::${path}` } }]
+    fx.terminals = [deadTab(path)]
+    atTerminalList(
+      () => calls().includes("terminal close"),
+      (state) => void state.terminals.push({ handle: "term_new", worktreePath: path }),
+    )
+    const out = await runSweep(["--run", "run_x", "--apply"])
+    exists(path, out)
+    has(out, `남김 ${path}: 끝난 탭을 닫은 뒤에도 Orca 터미널이 있다(term_new)`)
+    lacks(calls(), "terminal close --terminal term_new")
   })
 
   test("cherry 로 판정한 워크트리에 셸이 끝난 탭만 있으면 터미널로 막지 않고 주인 없는 것의 판정에 맡긴다", async () => {

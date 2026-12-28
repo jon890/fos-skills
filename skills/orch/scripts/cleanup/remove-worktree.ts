@@ -87,7 +87,7 @@ import { orchDir } from "../lib/paths.ts"
 import { WORK_FOLDER_NAMES } from "../lib/work-folder.ts"
 import { defaultBase, git as gitIn } from "../lib/git.ts"
 import { github } from "../lib/github/port.ts"
-import { closeTerminal, holderRows, idleShellVerdict, orcaTerminals, recheckExited } from "../lib/cleanup/idle-shells.ts"
+import { closeRechecked, closeTerminal, holderRows, idleShellVerdict, orcaTerminals } from "../lib/cleanup/idle-shells.ts"
 import { LookupError, allWorkers, blocker, rowHandles, sessionBase } from "../lib/cleanup/ownership.ts"
 import { LIVE_DISPATCH } from "../lib/worker/workers.ts"
 import { RemoteProof, isRemoteRef, keepMarkReason, lockedWorktrees, revArgs, under } from "./steps/shared.ts"
@@ -632,13 +632,12 @@ async function closeIdleShells(target: string, main: string, pids: string[], mer
   // 앞의 소유 확인 뒤에 사용자가 넘겨받았을 수 있다. 닫기 바로 앞에서 다시 본다
   const reason = await blocker(target)
   if (reason) return { kept: reason }
-  const closable = recheckExited(verdict)
-  if ("keep" in closable) {
-    out(`유휴 셸 터미널을 닫지 않는다: ${closable.keep}`)
-    return false
-  }
-  for (const handle of closable.close) out(closeTerminal(handle) ? `유휴 셸 터미널 닫음 ${handle}` : `유휴 셸 터미널 닫기 실패 ${handle}`)
-  return true
+  const done = closeRechecked(verdict, (handles) => {
+    for (const handle of handles) out(closeTerminal(handle) ? `유휴 셸 터미널 닫음 ${handle}` : `유휴 셸 터미널 닫기 실패 ${handle}`)
+  })
+  if (!("keep" in done)) return true
+  out(`유휴 셸 터미널을 닫지 않는다: ${done.keep}`)
+  return false
 }
 
 // 삭제 직전에 열린 PR 을 새로 조회한다. 조회에 실패하면 브랜치를 남긴다.

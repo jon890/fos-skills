@@ -5,7 +5,7 @@
 import { createHash } from "node:crypto"
 import { statSync } from "node:fs"
 import { deleteBranch } from "../../lib/cleanup/delete-branch.ts"
-import { closeTerminal, holderRows, idleShellVerdict, orcaTerminals, recheckExited } from "../../lib/cleanup/idle-shells.ts"
+import { closeRechecked, closeTerminal, holderRows, idleShellVerdict, orcaTerminals } from "../../lib/cleanup/idle-shells.ts"
 import { lookAt } from "../../lib/cleanup/last-look.ts"
 import { otherRepos } from "../../lib/cleanup/nested-repos.ts"
 import { CHECKS, type CheckName } from "../../lib/cleanup/orphan-judge.ts"
@@ -232,12 +232,13 @@ async function closeShells(path: string): Promise<void> {
   const live = (await allWorkers()).filter((row) => LIVE_DISPATCH.has(String(row.dispatchStatus)))
   const verdict = idleShellVerdict({ path, terminals, holders, claimed: new Set(live.flatMap((row) => [...rowHandles(row)])) })
   if ("keep" in verdict) throw new Refused(verdict.keep)
-  const closable = recheckExited(verdict)
-  if ("keep" in closable) throw new Refused(closable.keep)
-  for (const handle of closable.close) {
-    if (!closeTerminal(handle)) throw new Refused(`터미널을 닫지 못했다: ${handle}`)
-    out(`빈 셸 터미널 닫음 ${handle}`)
-  }
+  const done = closeRechecked(verdict, (handles) => {
+    for (const handle of handles) {
+      if (!closeTerminal(handle)) throw new Refused(`터미널을 닫지 못했다: ${handle}`)
+      out(`빈 셸 터미널 닫음 ${handle}`)
+    }
+  })
+  if ("keep" in done) throw new Refused(done.keep)
   for (let waited = 0; cwdUsers(path).length; waited++) {
     if (waited >= IDLE_GRACE) throw new Refused("터미널을 닫은 뒤에도 그 경로를 쓰는 프로세스가 남았다")
     pause()

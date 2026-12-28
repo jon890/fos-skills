@@ -7,7 +7,7 @@
 import { existsSync } from "node:fs"
 import { readKeys } from "../../core/config-zone.ts"
 import { deleteBranch } from "../../lib/cleanup/delete-branch.ts"
-import { closeTerminal, exitedTab, holderRows, idleShellVerdict, orcaTerminals, recheckExited } from "../../lib/cleanup/idle-shells.ts"
+import { closeRechecked, closeTerminal, exitedTab, holderRows, idleShellVerdict, orcaTerminals } from "../../lib/cleanup/idle-shells.ts"
 import { lookAt } from "../../lib/cleanup/last-look.ts"
 import { bundle, bundlesLocal, restoreCommand } from "../../lib/cleanup/orphan-bundle.ts"
 import { appendHistory, loadOrphans, saveEntries } from "../../lib/cleanup/orphan-record.ts"
@@ -200,12 +200,13 @@ async function closeShells(path: string, log: (line: string) => void): Promise<v
   const verdict = idleShellVerdict({ path, terminals: here, holders, claimed: new Set(live.flatMap((row) => [...rowHandles(row)])) })
   if ("keep" in verdict) throw new Kept(verdict.keep)
   if (holders.length !== open.length) throw new Kept("그 경로를 쓰는 셸 수가 터미널 수와 다르다")
-  const closable = recheckExited(verdict)
-  if ("keep" in closable) throw new Kept(closable.keep)
-  for (const handle of closable.close) {
-    if (!closeTerminal(handle)) throw new Kept(`빈 셸 터미널을 닫지 못했다: ${handle}`, true)
-    log(`주인 없음 빈 셸 터미널 닫음 ${handle} (${path})`)
-  }
+  const done = closeRechecked(verdict, (handles) => {
+    for (const handle of handles) {
+      if (!closeTerminal(handle)) throw new Kept(`빈 셸 터미널을 닫지 못했다: ${handle}`, true)
+      log(`주인 없음 빈 셸 터미널 닫음 ${handle} (${path})`)
+    }
+  })
+  if ("keep" in done) throw new Kept(done.keep)
   for (let waited = 0; cwdUsers(path).length; waited++) {
     if (waited >= IDLE_GRACE) throw new Kept("터미널을 닫은 뒤에도 그 경로를 쓰는 프로세스가 남았다", true)
     run(["sleep", "1"])

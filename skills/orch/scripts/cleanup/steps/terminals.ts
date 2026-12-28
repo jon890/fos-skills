@@ -1,11 +1,11 @@
 import type { Args, Log, Pr, Terminal } from "./shared.ts"
 import { LookupError, rowHandles, workerWorktree } from "../../lib/cleanup/ownership.ts"
-import { REAL_HOST, holderPids, onlyIdleShells } from "./processes.ts"
+import { REAL_HOST, describe, holderPids, onlyIdleShells } from "./processes.ts"
 import { RUN_TIMEOUT_SEC, resourceOf, run, truthy } from "./shared.ts"
 import type { WorkerRow } from "../../lib/cleanup/ownership.ts"
 import { closeTerminal as closeOrcaTerminal, orcaBin, withFull } from "../../lib/orca.ts"
 import { isFinished, isLive } from "../../lib/worker/worker-state.ts"
-import { exitedTab } from "../../lib/cleanup/idle-shells.ts"
+import { closeRechecked, exitedTab } from "../../lib/cleanup/idle-shells.ts"
 import { isObject } from "../../core/json.ts"
 import { readLaunch } from "../../lib/launch/launched.ts"
 import { realPath } from "../../lib/fs.ts"
@@ -105,11 +105,30 @@ export function closeTerminals(handles: string[], apply: boolean, log: Log, what
   }
 }
 
-// 그 워크트리에 남은 끝난 탭을 닫는다. listed 에 그런 탭이 있었을 때만, 닫기 바로 앞에서 목록을 다시 읽어 여전히 끝난 탭인 것을 닫는다
-export function closeExitedTabs(listed: Terminal[], path: string, apply: boolean, log: Log): void {
-  const exited = (terminals: Terminal[]) => terminalsAt(terminals.filter(exitedTab), path)
-  const seen = exited(listed)
-  if (seen.length) closeTerminals(apply ? exited(liveTerminals() ?? []) : seen, apply, log, "끝난 탭")
+const exitedAt = (terminals: Terminal[], path: string): string[] => terminalsAt(terminals.filter(exitedTab), path)
+
+// 그 워크트리에 남은 끝난 탭을 닫는다. 그사이 셸이 다시 열렸거나 목록을 읽지 못했으면 닫지 않고, 워크트리를 남길 이유를 낸다
+export function closeExitedTabs(listed: Terminal[], path: string, apply: boolean, log: Log): string | null {
+  const exited = exitedAt(listed, path)
+  if (!exited.length) return null
+  const close = (handles: string[]) => closeTerminals(handles, apply, log, "끝난 탭")
+  if (!apply) {
+    close(exited)
+    return null
+  }
+  const done = closeRechecked({ close: exited, exited }, close, liveTerminals)
+  return "keep" in done ? done.keep : null
+}
+
+// 끝난 탭을 닫은 워크트리에 지우기 바로 앞에서 터미널이나 쓰는 프로세스가 남았으면 그 이유. listed 에 끝난 탭이 없었으면 다시 보지 않는다
+export function usedAfterTabs(listed: Terminal[], path: string): string | null {
+  if (!exitedAt(listed, path).length) return null
+  const now = liveTerminals()
+  if (now === null) return "터미널 목록 조회 실패"
+  const left = terminalsAt(now, path)
+  if (left.length) return `끝난 탭을 닫은 뒤에도 Orca 터미널이 있다(${left.join(", ")})`
+  const pids = holderPids(path, REAL_HOST)
+  return pids.length ? `끝난 탭을 닫은 뒤 그 경로를 쓰는 프로세스 ${pids.length} 개(${describe(pids, REAL_HOST)})` : null
 }
 
 // --close-own-taken-over 로 소유 확인에서 뺄 터미널 handle 집합. 조건 하나라도 어긋나면 빈 집합이다.

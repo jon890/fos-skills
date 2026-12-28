@@ -307,6 +307,7 @@ import {
   terminalPath,
   terminalsAt,
   unprovenAt,
+  usedAfterTabs,
   workersAt,
 } from "./terminals.ts"
 import { branchTip, deleteRemote, ensureCommit, merged, openHeadReason, openHeadsNow, ownPr, prCandidates, protectedReason, remotePlan, unpushed } from "./prs.ts"
@@ -317,7 +318,7 @@ import { deleteBranch } from "../../lib/cleanup/delete-branch.ts"
 import { finishStarted } from "../../lib/queue/finish-marks.ts"
 import { fire } from "../../lib/coordinator/events.ts"
 import { launchesAt } from "../../lib/launch/launched.ts"
-import { exitedTab, idleShellVerdict, recheckExited, terminalExited } from "../../lib/cleanup/idle-shells.ts"
+import { closeRechecked, exitedTab, idleShellVerdict, terminalExited } from "../../lib/cleanup/idle-shells.ts"
 import { heldDispatch, isFinished, isLive, judge, readScreens, screenHandles } from "../../lib/worker/worker-state.ts"
 import type { Held } from "../../lib/worker/worker-state.ts"
 import { isObject } from "../../core/json.ts"
@@ -493,7 +494,8 @@ async function sweepThrowaway(repo: string, path: string, kind: Throwaway, args:
   const unread = brokenOwnerReason(repo)
   if (unread) return skip(unread)
   const origin = kind.kind === "verify" ? originBranch(path) : null
-  closeExitedTabs(terminals, path, true, log)
+  const used = closeExitedTabs(terminals, path, true, log) ?? usedAfterTabs(terminals, path)
+  if (used) return skip(used)
   const done = git(repo, "worktree", "remove", path)
   if (done.code === 0) {
     log(`${noun} 삭제 ${path} (${tag})`)
@@ -1244,11 +1246,12 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
   const plan = remotePlan(repo, branch, m.pr)
   // 경로의 터미널은 끝난 워크트리(PR MERGED, PR 없이 끝남)일 때만 모두 닫는다. cherry 로만 판정한 브랜치는 막 만든 브랜치일 수 있다.
   // 머지 없이 CLOSED 가 된 내 PR 이면 그 dispatch 가 쓴 터미널만 닫는다
-  if (byDone) closeTerminals(terminalsAt(terminals, path), args.apply, log)
-  else {
-    if (closing && m.pr) closeForClosedPr(closing, m.pr, args.apply, log, "  ")
-    closeExitedTabs(terminals, path, args.apply, log)
-  }
+  // 끝난 탭은 위의 확인에서 열린 터미널로 세지 않았다. 셸이 다시 열렸으면 다른 터미널을 닫기 전에 멈춘다
+  const seen = terminals
+  const revived = closeExitedTabs(seen, path, args.apply, log)
+  if (revived) return keep(revived, `남김 ${path}: ${revived}`)
+  if (byDone) closeTerminals(openAt(seen, path), args.apply, log)
+  else if (closing && m.pr) closeForClosedPr(closing, m.pr, args.apply, log, "  ")
   releaseDispatches(mine, args.apply, log, "  ")
   // 남은 프로세스를 끌지 정하는 판정. 터미널은 위에서 닫으므로 화면은 보지 않는다. PR 없이 끝난 워크트리는 화면까지 보고 이미 done 이다
   const finished = byDone ? judge({ rows: mine, pr: byPr ? (m.pr ?? { state: "MERGED" }) : "none", ahead: 0 }) : null
@@ -1288,14 +1291,13 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
     const verdict = unproven.length
       ? { keep: `다른 표기의 경로로 열려 worker 의 것인지 확인하지 못한 터미널 ${unproven.join(", ")}` }
       : idleShellVerdict({ path: target, terminals: shells, holders: holdersOf(path, REAL_HOST), claimed: args.foreign ?? new Set() })
-    const closable = "close" in verdict ? recheckExited(verdict) : verdict
-    if ("close" in closable) {
+    const closeAll = (handles: string[]) => {
       log(`  남은 프로세스 ${pids.length} 개가 유휴 셸뿐이다. Orca 터미널을 닫고 다시 시도한다`)
-      closeTerminals(closable.close, true, log, "유휴 셸 터미널")
-      pids = await waitFree(path, args.wait, args.pollInterval)
-    } else {
-      log(`  유휴 셸 터미널을 닫지 않는다: ${closable.keep}`)
+      closeTerminals(handles, true, log, "유휴 셸 터미널")
     }
+    const done = "keep" in verdict ? verdict : closeRechecked(verdict, closeAll)
+    if ("keep" in done) log(`  유휴 셸 터미널을 닫지 않는다: ${done.keep}`)
+    else pids = await waitFree(path, args.wait, args.pollInterval)
   }
   if (pids.length && args.killHolders && !orphan) {
     const blocker = killBlocker(finished, path)
@@ -1320,6 +1322,8 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
   if (keepQueuedWorktree()) return
   if (orphan && !(await checkOrphanUse())) return
   if (nestedWorktrees(repo, path).length) return keep("안에 다른 워크트리가 있다", `건너뜀 ${path}: 안에 다른 워크트리가 있다`)
+  const used = usedAfterTabs(seen, path)
+  if (used) return keep(used, `남김 ${path}: ${used}`)
   // after-cleanup 은 저장소의 정리가 끝난 뒤 cleanup-sweep.ts 가 한 번 낸다. 워크트리마다 또 나지 않게 한다
   const removeArgs = [path, "--delete-branch", "--skip-event", "--look", look, ...(m.mergedHead ? ["--merged-head", m.mergedHead] : [])]
   if (args.notMain !== undefined) removeArgs.push("--not-main", args.notMain)

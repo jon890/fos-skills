@@ -88,6 +88,24 @@ test("셸이 끝난 탭만 남은 워크트리도 띄우기 전에 그 탭을 �
   assert.deepEqual(cut.closed, [])
 })
 
+test("닫기 바로 앞에서 끝난 탭의 셸이 다시 열려 있거나 목록을 읽지 못하면 아무것도 닫지 않는다", () => {
+  const wt = realpathSync(tempDir())
+  const exited = { handle: "t1", worktreePath: wt, connected: false, verdict: "exited" }
+  // 작업 폴더가 다른 셸이 다시 열려 프로세스 목록에는 보이지 않는다
+  const again: [string, ShellTerminal[] | null][] = [
+    ["셸이 다시 열림", [{ handle: "t1", worktreePath: wt, connected: true }]],
+    ["목록을 읽지 못함", null],
+  ]
+  for (const [name, second] of again) {
+    const { io, closed } = world([exited], [])
+    const lists: (ShellTerminal[] | null)[] = [[exited], second]
+    io.terminals = () => (lists.length ? lists.shift()! : assert.fail("더 읽었다"))
+    assert.deepEqual(closeIdleShells(wt, "", io), [], name)
+    assert.deepEqual(closed, [], name)
+    assert.equal(lists.length, 0, `${name}: 닫기 앞에서 다시 읽는다`)
+  }
+})
+
 test("--terminal 로 이어 쓸 터미널은 판정에서 빼고 닫지 않는다", () => {
   const wt = realpathSync(tempDir())
   const { io, closed } = world(

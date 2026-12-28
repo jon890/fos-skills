@@ -7,6 +7,7 @@ import { dirname, join } from "node:path"
 import { beforeEach, describe } from "node:test"
 import { test } from "../../tests/helpers/repo-path-test.ts"
 import {
+  atTerminalList,
   branches,
   callIn,
   deadTab,
@@ -20,7 +21,7 @@ import {
   idleShell,
   inWorld,
   lacks,
-  reviveAtList,
+  revive,
   runSweep,
   save,
   squashMerge,
@@ -697,7 +698,7 @@ describe("orch cleanup discard", () => {
     const confirm = fingerprint((await discard(path)).out)
     let kept = 0
     for (;;) {
-      const listed = reviveAtList(kept + 1)
+      const listed = atTerminalList(kept + 1, revive)
       const done = await discard(path, "--confirm", confirm)
       if (listed() <= kept) {
         gone(path, done.out)
