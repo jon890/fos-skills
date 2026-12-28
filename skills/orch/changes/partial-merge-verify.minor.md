@@ -1,0 +1,1 @@
+- 구현을 여러 PR 로 나눈 기능에서 남은 구현 차수가 있으면, PR 이 머지돼도 verify 와 docs-consolidate 단계를 끝내지 않아요.

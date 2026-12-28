@@ -115,3 +115,55 @@ test("같은 구현 단계의 다른 worker PR 이 머지 전이어도 항목에
   updateFollowState(repo, (state) => setRecord(state, "req-137", "5", { state: "ignored", mergedAt: "", stages: [], notified: null }))
   assert.equal(merge(repo, featureItem([row(1, 5), row(2, 6)]), "6", false).lines[2], "✓ 3. 기능 implementation")
 })
+
+// 구현 다섯 차수의 단계 줄(3~7)과 verify(8). worker 는 차수 하나와 verify 를 함께 맡는다
+function splitItem(done: number[], parts: number[], lines = [1, 2, 3, 4, 5]) {
+  const item = featureItem(parts.map((part) => ({ ...row(part, 1200 + part), "feature-steps": `${part + 2},8` })))
+  item.details.splice(2, 1, ...lines.map((part) => ({ text: `${part + 2}. 기능 implementation ${part}/5`, done: done.includes(part) })), { text: "8. 기능 verify", done: false })
+  return item
+}
+
+const lineOf = (lines: string[], step: number) => lines.find((line) => line.slice(2).startsWith(`${step}. `))
+
+for (const [name, done, part] of [
+  ["1/5 머지는 1/5 만 끝내고 verify 를 남긴다", [], 1],
+  ["2/5 머지는 2/5 만 끝내고 verify 를 남긴다", [1], 2],
+  ["먼저 머지된 5/5 는 끝나고 3/5, 4/5 가 남아 verify 를 남긴다", [1, 2], 5],
+] as const) {
+  test(name, (t) => {
+    const repo = tempDir("feature-split-", t)
+    const { plan, lines } = merge(repo, splitItem([...done], [part]), String(1200 + part), true)
+    assert.equal(lineOf(lines, part + 2), `✓ ${part + 2}. 기능 implementation ${part}/5`, "맡은 구현 단계를 끝내지 않았다")
+    assert.equal(lineOf(lines, 8), "  8. 기능 verify", "남은 구현이 있는데 verify 를 닫았다")
+    assert.deepEqual([plan.status, plan.add, plan.lastStage], ["doing", null, false])
+  })
+}
+
+test("뒤 차수 줄이 아직 없는 1/5 머지는 verify 를 남기고 다음 차수 줄을 더한다", (t) => {
+  const repo = tempDir("feature-split-", t)
+  const { lines } = merge(repo, splitItem([], [1], [1]), "1201", false)
+  assert.deepEqual(lines.slice(2), ["✓ 3. 기능 implementation 1/5", "  8. 기능 verify", "  9. [auto] 기능 implementation 2/5 (앞 사건: #1201 merge)"])
+})
+
+test("5/5 가 먼저 끝난 기능에서 마지막으로 남은 4/5 가 머지되면 verify 를 닫고 다음 단계로 넘긴다", (t) => {
+  const repo = tempDir("feature-split-", t)
+  const { plan, lines } = merge(repo, splitItem([1, 2, 3, 5], [4]), "1204", false)
+  assert.deepEqual([lineOf(lines, 6), lineOf(lines, 8)], ["✓ 6. 기능 implementation 4/5", "✓ 8. 기능 verify"])
+  assert.equal(plan.add, "[auto] 기능 docs-consolidate (앞 사건: #1204 merge)", "이미 끝난 5/5 를 다시 더하거나 다음 단계를 빠뜨렸다")
+})
+
+test("마지막으로 남은 4/5 의 머지 마무리가 뒤 PR 이 남았다고 하면 4/5 와 verify 를 닫지 않는다", (t) => {
+  const repo = tempDir("feature-split-", t)
+  const { lines } = merge(repo, splitItem([1, 2, 3, 5], [4]), "1204", true)
+  assert.deepEqual([lineOf(lines, 6), lineOf(lines, 8)], ["  6. 기능 implementation 4/5", "  8. 기능 verify"])
+})
+
+test("열린 구현 차수가 있는데 verify 줄 없이 5/5 가 머지되면 verify 줄을 미리 더하지 않는다", (t) => {
+  const repo = tempDir("feature-split-", t)
+  const item = splitItem([1, 2], [5])
+  item.details.pop()
+  item.workers[0]["feature-steps"] = "7"
+  const { plan, lines } = merge(repo, item, "1205", false)
+  assert.equal(lineOf(lines, 7), "✓ 7. 기능 implementation 5/5")
+  assert.equal(plan.add, null, "3/5, 4/5 가 남았는데 verify 줄을 더했다")
+})
