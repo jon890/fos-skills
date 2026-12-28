@@ -430,6 +430,21 @@ describe("오래 남은 남김 표시", () => {
     assert.match(noticeNext("TEMP-WORKTREE-KEPT 0 x") ?? "", /7일 넘은 남김 표시/)
   })
 
+  test("알린 표시의 명령을 그대로 부르면 이유를 이어 조건을 붙일 수 있다", async () => {
+    const path = spent("adopt")
+    lock(path, "PR #12 의 측정")
+    await judge()
+    ageMarks()
+    const [text] = await notices()
+    has(text, `  조건 붙이기: `)
+    has(text, `cleanup keep --release ${path} --repo ${fx.repo} --reason 'PR #12 의 측정' --until <조건>`)
+    save()
+    const done = await callIn(KEEP, ["--release", path, "--repo", fx.repo, "--reason", "PR #12 의 측정", "--until", "PR #12 머지"])
+    assert.equal(done.status, 0, done.stderr)
+    fx.prViews["12"] = { state: "MERGED" }
+    has(await judge(), `남김 표시 풂 ${path}: PR #12 머지`)
+  })
+
   // utimes 는 밀리초를 반올림할 수 있어 초 단위 시각만 준다
   const lockedSince = (path: string, at: number) => utimesSync(placeFile(path, "locked"), new Date(at), new Date(at))
 
@@ -457,6 +472,120 @@ describe("오래 남은 남김 표시", () => {
       ),
     )
     assert.equal((await notices()).length, 1)
+  })
+})
+
+describe("조건 없는 표시의 이유에 적힌 PR", () => {
+  const DAY_LATER = () => Date.now() + GRACE_MS + 1000
+  // 앞에 PR 을 물은 때를 하루 앞으로 당긴다
+  function ageAsked(): void {
+    inWorld(() => saveEntries(fx.repo, loadOrphans(fx.repo).entries, { mark_prs_at: new Date(Date.now() - GRACE_MS - 1000).toISOString() }))
+  }
+  const asked = () => sweepCalls("pulls.refsByNumbers").length
+
+  test("모두 머지되거나 닫혔으면 7일을 기다리지 않고 두 명령과 함께 한 번 알리고, 저절로 풀지 않는다", async () => {
+    const path = spent("ended")
+    lock(path, "#12 와 #13 의 측정을 다시 본다")
+    Object.assign(fx.prViews, { "12": { state: "MERGED" }, "13": { state: "CLOSED" } })
+    lacks(await judge(), "남김 표시 풂")
+    const [text, ...more] = await notices()
+    assert.equal(more.length, 0)
+    for (const part of [
+      "이유에 적힌 PR 이 모두 끝난 남김 표시 1개",
+      `- ${path}: #12 와 #13 의 측정을 다시 본다`,
+      "이유에 적힌 PR 이 끝났다(PR #12 머지, PR #13 닫힘)",
+      `cleanup keep --release ${path} --repo ${fx.repo} --reason '#12 와 #13 의 측정을 다시 본다' --until <조건>`,
+      `  풀기: `,
+    ])
+      has(text, part)
+    assert.ok(
+      text.split("\n").some((line) => line.endsWith(`cleanup keep --release ${path} --repo ${fx.repo}`)),
+      text,
+    )
+    assert.ok(world.locks.has(path))
+    const count = asked()
+    ageAsked()
+    await judge()
+    assert.deepEqual(await notices(DAY_LATER()), [], "다시 알리지 않는다")
+    assert.equal(asked(), count, "알린 표시의 PR 은 다시 묻지 않는다")
+    assert.ok(world.locks.has(path))
+  })
+
+  test("하나라도 열려 있으면 알리지 않고, 하루 뒤 다시 물어 모두 끝났으면 알린다", async () => {
+    const path = spent("open")
+    lock(path, "#12, #13 을 기다린다")
+    fx.prViews["13"] = { state: "MERGED" }
+    await judge()
+    assert.deepEqual(await notices(), [])
+    fx.prViews["12"] = { state: "MERGED" }
+    await judge()
+    assert.equal(asked(), 1, "하루에 한 번만 묻는다")
+    assert.equal(saved().marks![path].ended, undefined)
+    ageAsked()
+    await judge()
+    has((await notices())[0], "PR #12 머지, PR #13 머지")
+  })
+
+  test("읽지 못했으면 알리지 않고 하루 뒤 다시 묻는다", async () => {
+    const path = spent("unread")
+    lock(path, "#77 을 다시 본다")
+    await judge()
+    await judge()
+    assert.equal(asked(), 1)
+    assert.equal(saved().marks![path].ended, undefined)
+    assert.deepEqual(await notices(), [])
+    fx.prViews["77"] = { state: "MERGED" }
+    ageAsked()
+    await judge()
+    has((await notices())[0], "PR #77 머지")
+  })
+
+  test("이번 정리가 이미 읽은 PR 은 새로 묻지 않고, 여러 표시의 번호는 한 번에 묻는다", async () => {
+    const [known, one, two] = ["known-mark", "one-mark", "two-mark"].map(spent)
+    // 가짜 GitHub 가 브랜치 이름으로 주는 PR 의 번호는 1 이다
+    spent("read")
+    fx.prs.read = ["MERGED", ""]
+    lock(known, "#1 뒤에 지운다")
+    await judge()
+    assert.equal(asked(), 0)
+    assert.equal(saved().marks![known].ended, "PR #1 머지")
+    Object.assign(fx.prViews, { "21": { state: "MERGED" }, "22": { state: "MERGED" } })
+    lock(one, "#21")
+    lock(two, "#22")
+    await judge()
+    assert.equal(asked(), 1)
+    has((await notices())[0], "남김 표시 3개")
+  })
+
+  test("7일이 지나 알린 뒤에 PR 이 끝나면 한 번 더 알린다", async () => {
+    const path = spent("later")
+    lock(path, "#12 를 기다린다")
+    await judge()
+    ageMarks()
+    has((await notices())[0], "7일 넘게 남아 있다")
+    fx.prViews["12"] = { state: "MERGED" }
+    ageAsked()
+    await judge()
+    has((await notices(DAY_LATER()))[0], "이유에 적힌 PR 이 모두 끝난 남김 표시 1개")
+  })
+
+  test("--forever 로 표시한 것은 이유의 PR 이 끝났거나 7일이 지나도 알리지 않는다", async () => {
+    const path = spent("forever")
+    save()
+    assert.equal((await callIn(KEEP, ["--repo", fx.repo, path, "--reason", "PR #12 부터 날마다 도는 확인 폴더", "--forever"])).status, 0)
+    fx.prViews["12"] = { state: "MERGED" }
+    lacks(await judge(), "남김 표시 풂")
+    ageMarks()
+    assert.deepEqual(await notices(), [])
+    assert.equal(asked(), 0)
+    assert.ok(world.locks.has(path))
+  })
+
+  test("미리 보기는 PR 을 묻지도 적지도 않는다", async () => {
+    lock(spent("preview"), "#12")
+    await runSweep(["--orphans"])
+    assert.equal(asked(), 0)
+    assert.deepEqual(saved(), { entries: {} })
   })
 })
 

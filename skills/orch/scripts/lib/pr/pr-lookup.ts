@@ -165,6 +165,11 @@ export class PrLookup {
   knownStates(ref: RepoRef): Map<number, string> {
     const read = this.target && `${this.target.host}/${this.target.owner}/${this.target.name}`
     if (read?.toLowerCase() !== `${ref.host}/${ref.slug}`.toLowerCase()) return new Map()
+    return this.readStates()
+  }
+
+  // 이 실행이 이름으로 이미 읽은, 이 저장소 PR 의 번호와 state. 새로 조회하지 않는다
+  readStates(): Map<number, string> {
     return new Map([...this.heads.values()].flatMap(({ prs }) => prs.map((pr) => [pr.number, pr.state] as const)))
   }
 
