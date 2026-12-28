@@ -33,6 +33,7 @@
 | --- | --- |
 | [lib/bundle.ts](../../../../skills/orch/scripts/lib/bundle.ts) | 지금 설치본이 자기 번들과 다른지, 번들의 버전이 무엇인지. 루프가 같은 판정을 따로 만들지 않는다(스펙 DECISION6) |
 | [loop/self-update.ts](../../../../skills/orch/scripts/loop/self-update.ts) | 옛 루프 쪽의 일. 다시 뜰지 정하고, 넘기고, 알린다 |
+| [core/loop-next-step.ts](../../../../skills/orch/scripts/core/loop-next-step.ts) | 정한 답을 언제 실행할지. 틱 결과를 저장하고 느린 틱이 끝난 뒤에 넘긴다 |
 | [loop/lifecycle.ts](../../../../skills/orch/scripts/loop/lifecycle.ts) | 틱 사이에 위 모듈을 부르는 것, 새 루프 쪽의 넘겨받기, 틱 실패의 원인 줄 |
 | [notice-digest.ts](../../../../skills/orch/scripts/lib/coordinator/notice-digest.ts) | 바로 보낼 알림과 모아 보낼 알림, 연속 실패의 횟수 |
 
