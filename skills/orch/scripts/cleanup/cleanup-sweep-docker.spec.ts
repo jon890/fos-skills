@@ -214,6 +214,36 @@ describe("컨테이너 목록을 읽지 못한 워크트리", () => {
     gone(path, await runSweep(APPLY))
   })
 
+  for (const [scenario, current, existsOnDisk] of [
+    ["기본 소켓 파일이 있는데 데몬이 응답하지 않으면", "default", true],
+    ["사용하던 다른 context 의 소켓이 사라지면", "desktop", false],
+  ] as const) {
+    test(`Docker ${scenario} 다른 엔진의 빈 목록을 근거로 compose 워크트리를 지우지 않는다`, async () => {
+      const path = launchedOnly("offline-compose", "compose.yaml")
+      const socket = join(fx.tmp, `${current}.sock`)
+      if (existsOnDisk) writeFileSync(socket, "")
+      fx.env.DOCKER = join(fx.tmp, "docker-configured")
+      const rows = [
+        { Name: current, Current: true, DockerEndpoint: `unix://${socket}` },
+        { Name: "colima", Current: false, DockerEndpoint: `unix://${join(fx.tmp, "colima.sock")}` },
+      ]
+      const calls: string[][] = []
+      fx.answers.set(fx.env.DOCKER, (args) => {
+        calls.push(args)
+        if (args[0] === "context") return { code: 0, stdout: rows.map((row) => JSON.stringify(row)).join("\n"), stderr: "", timedOut: false }
+        if (args[1] === current) {
+          return { code: 1, stdout: "", stderr: `dial unix ${socket}: connect: ${existsOnDisk ? "connection refused" : "no such file or directory"}`, timedOut: false }
+        }
+        return { code: 0, stdout: "", stderr: "", timedOut: false }
+      })
+      const out = await runSweep(APPLY)
+      exists(path, out)
+      has(out, `남김 ${path}: ${UNREAD}`)
+      has(out, socket)
+      assert.ok(calls.every((args) => args[1] !== "colima"))
+    })
+  }
+
   test("Docker 를 읽지 못해 남긴 줄은 짧은 출력에서도 Docker 를, Orca 나 GitHub 를 읽지 못한 줄은 그 조회를 확인하라고 안내한다", () => {
     const next = (line: string) => nextAction(line, CLEANUP_NEXT)
     for (const line of [
@@ -265,8 +295,9 @@ test("현재 Docker 가 꺼진 정리는 Colima 에서 끝난 임시 워크트�
 
   const calls: string[][] = []
   fx.env.DOCKER = join(fx.tmp, "docker-contexts")
+  const missingSocket = join(fx.tmp, "default.sock")
   const contexts = [
-    DEFAULT_DOCKER_CONTEXT,
+    JSON.stringify({ Name: "default", Current: true, DockerEndpoint: `unix://${missingSocket}` }),
     JSON.stringify({ Name: "colima", Current: false, DockerEndpoint: "unix:///tmp/colima.sock" }),
     JSON.stringify({ Name: "other", Current: false, DockerEndpoint: "ssh://remote" }),
   ].join("\n")
@@ -277,7 +308,7 @@ test("현재 Docker 가 꺼진 정리는 Colima 에서 끝난 임시 워크트�
   fx.answers.set(fx.env.DOCKER, (args) => {
     calls.push(args)
     if (args[0] === "context" && args[1] === "ls") return { code: 0, stdout: contexts, stderr: "", timedOut: false }
-    if (args[1] === "default") return { code: 1, stdout: "", stderr: "dial unix /var/run/docker.sock: connect: connection refused", timedOut: false }
+    if (args[1] === "default") return { code: 1, stdout: "", stderr: `dial unix ${missingSocket}: connect: no such file or directory`, timedOut: false }
     assert.deepEqual(args.slice(0, 2), ["--context", "colima"])
     const stdout = args[2] === "ps" ? "hold\nold\n" : args[3] === "inspect" ? JSON.stringify(containers) : ""
     return { code: 0, stdout, stderr: "", timedOut: false }

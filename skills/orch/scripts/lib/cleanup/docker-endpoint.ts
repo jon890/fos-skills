@@ -1,6 +1,6 @@
 // 정리 한 번에 Docker 접속 대상을 고정한다. worktree 삭제 자식에도 같은 선택을 넘긴다.
 import { AsyncLocalStorage } from "node:async_hooks"
-import { statSync } from "node:fs"
+import { lstatSync, statSync } from "node:fs"
 import { isObject } from "../../core/json.ts"
 import { realPath } from "../fs.ts"
 import { withNext } from "../help/next.ts"
@@ -61,6 +61,17 @@ function endpointDetail({ name, address }: Endpoint): string {
   return `${name} ${label(address)}`
 }
 
+// 설정된 소켓이나 끊어진 심볼릭 링크가 있으면 다른 엔진의 목록으로 대신하지 않는다.
+function defaultSocketAbsent({ name, address }: Endpoint): boolean {
+  if (name !== "default" || !address.startsWith("unix:///")) return false
+  try {
+    lstatSync(address.slice("unix://".length))
+    return false
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT"
+  }
+}
+
 function connect(raw: Runner, env: NodeJS.ProcessEnv): Connection {
   const context = env.DOCKER_CONTEXT
   const host = env.DOCKER_HOST
@@ -108,7 +119,8 @@ function connect(raw: Runner, env: NodeJS.ProcessEnv): Connection {
   const argsFor = (row: { name: string; address: string }): Endpoint => ({ ...row, args: ["--context", row.name] })
   const primary = argsFor(current)
   if (probe(primary)) return { endpoint: primary }
-  if (context || pin || (current.address && !current.address.startsWith("unix:///"))) return unavailable(tried.join(", "))
+  if (context || pin) return unavailable(tried.join(", "))
+  if (!defaultSocketAbsent(primary)) return unavailable(tried.join(", "), stopped)
 
   const reachable = rows
     .filter((row) => row.name !== current.name && row.address.startsWith("unix:///"))
