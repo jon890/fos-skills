@@ -1064,6 +1064,57 @@ describe("도는 루프", () => {
     })
   })
 
+  // 새 버전으로 넘기기로 정한 루프가 느린 틱을 기다리는 사이에 during 을 끼운 뒤 느린 틱을 끝낸다
+  async function whileWaitingSlow(during: () => void) {
+    config({ pipeline: { tick_sec: 0.02, slow_sec: 3600 } })
+    const { codes, hooks } = exits()
+    let release = () => {}
+    const released = new Promise<void>((resolve) => (release = resolve))
+    let result = { code: -1, stdout: "", stderr: "", spawned: -1, codes }
+    await withNewBundle(async (spawned) => {
+      const r = await withExit(hooks, async () => {
+        const done = loop(["--run", "r1", "--foreground"], {}, async (args) => {
+          if (args.includes("--slow")) await released
+          else await nextTurn()
+          return line()
+        })
+        try {
+          // LOOP-STALE 을 쓴 차례에 느린 틱 기다리기까지 이어 가므로, 이 줄이 보이면 기다리는 중이다
+          await until(() => /^LOOP-STALE /m.test(logText()), "새 버전을 알아채지 못했다")
+          assert.equal(spawned(), 0, "느린 틱이 끝나기 전에 넘겼다")
+          during()
+        } finally {
+          release()
+        }
+        // 루프가 이어 돌면 끝나게 한다
+        await until(() => spawned() > 0 || codes.length > 0 || /^LOOP-EMPTY /m.test(logText()), "느린 틱이 끝난 뒤 이어 가지 않았다")
+        rmSync(orchFile("state", "loop-runs", "r1.json"), { force: true })
+        return done
+      })
+      result = { ...result, code: r.code, stdout: r.stdout, stderr: r.stderr, spawned: spawned() }
+    })
+    return result
+  }
+
+  test("새 버전으로 넘기려고 느린 틱을 기다린 뒤 멈춤 신호가 없으면 새 루프를 한 번 띄운다", async () => {
+    const r = await whileWaitingSlow(() => {})
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    assert.deepEqual([r.codes, r.spawned], [[], 1])
+  })
+
+  test("새 버전으로 넘기려고 느린 틱을 기다리는 동안 멈춤 신호를 받으면 새 루프를 띄우지 않고 143 으로 끝난다", async () => {
+    const r = await whileWaitingSlow(() => shutDown("SIGTERM"))
+    assert.equal(r.code, 143, r.stdout + r.stderr)
+    assert.deepEqual([r.codes, r.spawned], [[143], 0])
+  })
+
+  test("새 버전으로 넘기려고 느린 틱을 기다리는 동안 마지막 Run 의 등록이 빠지면 새 루프를 띄우지 않고 끝난다", async () => {
+    const r = await whileWaitingSlow(() => rmSync(orchFile("state", "loop-runs", "r1.json")))
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    assert.equal(r.spawned, 0)
+    assert.match(logText(), /^LOOP-EMPTY /m)
+  })
+
   test("틱 실패를 알리지 못하면 보낸 것으로 적지 않고 다음 틱의 같은 실패에 한 번 알린다", async () => {
     config({ pipeline: { tick_sec: 0.02 } })
     // 모아 보내기 파일 자리에 폴더가 있어 알림을 쌓지 못한다

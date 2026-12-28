@@ -222,7 +222,7 @@
 | `~/.cache/orch/github/budget-headers.json` | 실제 조회의 응답 헤더로 읽은 남은 GitHub 한도를 이 머신의 orch 프로세스가 5분 동안 나눠 쓰게 한다. | [`gh-budget-headers.schema.ts`](../skills/orch/scripts/lib/github/gh-budget-headers.schema.ts) |
 | `~/.cache/orch/github/budget.json` | `gh api rate_limit` 로 읽은 남은 GitHub 한도를 이 머신의 orch 프로세스가 1분 동안 나눠 쓰게 한다. | [`gh-budget.schema.ts`](../skills/orch/scripts/lib/github/gh-budget.schema.ts) |
 | `~/.cache/orch/github/rate-limit.json` | GitHub API 한도 초과를 적어, 풀릴 때까지 이 머신의 모든 저장소에서 같은 인증 주체, 호스트, 자원의 gh 호출을 건너뛰게 한다. | [`gh-rate-limit-machine.schema.ts`](../skills/orch/scripts/lib/github/gh-rate-limit-machine.schema.ts) |
-| `~/.cache/orch/github/refresh-github.com.json` | 모든 저장소의 보드 새로 고침이 공유하는 호출 예약과 대기 순서를 기록한다. | [`refresh-budget.schema.ts`](../skills/orch/scripts/lib/github/refresh-budget.schema.ts) |
+| `~/.cache/orch/github/refresh-<호스트>.json` | 같은 호스트를 쓰는 저장소의 보드 새로 고침이 공유하는 호출 예약과 대기 순서를 기록한다. | [`refresh-budget.schema.ts`](../skills/orch/scripts/lib/github/refresh-budget.schema.ts) |
 | `~/.cache/orch/heavy-slot/<pid>.json` | 모든 저장소가 함께 쓰는 맥 공용 무거운 검사 대기열에 선 검사 하나의 등록이다. | [`slot-entry.schema.ts`](../skills/orch/scripts/slot/slot-entry.schema.ts) |
 | `~/.cache/orch/heavy-slot/allowance.state` | 맥 공용 무거운 검사 대기열이 지금 동시에 돌려도 된다고 보는 무게 합과 마지막으로 늘린 시각이다. | [`slot-allowance.schema.ts`](../skills/orch/scripts/slot/slot-allowance.schema.ts) |
 | `~/.cache/orch/heavy-slot/queue.lock` | 맥 공용 무거운 검사 대기열의 등록, 자리 잡기, 반납을 한 번에 하나씩 하게 하는 잠금이다. | [`slot-lock.schema.ts`](../skills/orch/scripts/slot/slot-lock.schema.ts) |
@@ -246,6 +246,7 @@
 | `~/.cache/orch/session-versions/<pid>.json` | 도는 세션이 쓰는 플러그인 버전이다. | [`session-version.schema.ts`](../skills/orch/scripts/lib/machine/session-version.schema.ts) |
 | `~/.cache/orch/step-ready.json` | 다음 단계라고 이미 알린 보드 단계를 보드마다 적어 같은 단계를 한 번만 알리게 한다. | [`step-ready.schema.ts`](../skills/orch/scripts/lib/advance/step-ready.schema.ts) |
 | `~/.cache/orch/wait-events.json` | 사건 대기 줄의 확인이 실패했다고 이미 알린 것을 보드마다 적어 같은 줄의 같은 실패를 한 번만 알리게 한다. | [`wait-events.schema.ts`](../skills/orch/scripts/lib/advance/wait-events.schema.ts) |
+| `~/.cache/orch/work-mode.json` | 출근 모드를 켠 시각, 꺼질 시각, 켠 저장소를 적고 모든 저장소의 루프와 띄우기가 읽는다. | [`work-mode.schema.ts`](../skills/orch/scripts/lib/machine/work-mode.schema.ts) |
 | `~/.cache/orch/worker-holds/<해시>.json` | `orch worker send` 가 전달한 대기 조건이라, 있는 동안 루프가 그 worker 에게 재촉을 보내지 않는다. | [`worker-hold.schema.ts`](../skills/orch/scripts/lib/advance/worker-hold.schema.ts) |
 | `~/.cache/orch/worker-launch/allowance.json` | 이 맥이 worker 수를 마지막으로 늘린 시각과 그때의 수다. | [`worker-launch-allowance.schema.ts`](../skills/orch/scripts/lib/machine/worker-launch-allowance.schema.ts) |
 | `~/.cache/orch/worker-launch/launch.lock` | 모든 저장소가 worker 를 띄울 자리를 한 번에 하나씩 확인하게 하는 잠금이다. | [`worker-launch-lock.schema.ts`](../skills/orch/scripts/lib/machine/worker-launch-lock.schema.ts) |
@@ -279,7 +280,7 @@
 | `store-gate/mover.lock` | 상태를 옮기는 프로세스가 하나만 돌게 하는 잠금이다. | [`state-mover-lock.schema.ts`](../skills/orch/scripts/lib/state-mover-lock.schema.ts) |
 | `store/unknown/` | 상태를 옮길 때 orch 가 모르던 이름, 받을 Run 을 모르는 옛 알림, 그사이 옛 버전이 다시 만든 파일을 그대로 둔다. | [`state-unknown.schema.ts`](../skills/orch/scripts/lib/state-unknown.schema.ts) |
 | `study/<slug>.md` | 사용자가 나중에 공부하거나 글로 쓸 후보 하나를 상태와 함께 적는다. | [`study.schema.ts`](../skills/orch/scripts/lib/records/study.schema.ts) |
-| `~/.config/orch/config.json` | 이 맥 하나의 검사와 worker 상한, 사람 없는 인스턴스 여부, 클라우드 세션, 기능 분배를 정하는 머신 설정이다. | [`machine-config.schema.ts`](../skills/orch/scripts/lib/machine/machine-config.schema.ts) |
+| `~/.config/orch/config.json` | 이 맥 하나의 검사와 worker 상한, 사람 없는 인스턴스 여부, 클라우드 세션, 기능 분배, 출근 모드를 정하는 머신 설정이다. | [`machine-config.schema.ts`](../skills/orch/scripts/lib/machine/machine-config.schema.ts) |
 | `~/.config/orch/docker-created/<dispatch>.json` | docker 래퍼가 그 dispatch 의 워크트리에서 만든 Docker 자원을 적어 정리가 회수할 근거로 쓴다. | [`docker-index.schema.ts`](../skills/orch/scripts/lib/cleanup/docker-index.schema.ts) |
 | `~/.config/orch/peer-boundary.json` | 이 맥이 다른 맥과 협업할 때 허용하는 상대, 저장소, 코디네이터 주소를 정하는 머신 정책이다. | [`machine-policy.schema.ts`](../skills/orch/scripts/lib/distribution/machine-policy.schema.ts) |
 | `~/.config/orch/private-words.txt` | 공개 저장소에 들어가면 안 되는 낱말을 사용자가 한 줄에 하나씩 적는다. | [`private-words.schema.ts`](../skills/orch/scripts/lib/private-words.schema.ts) |

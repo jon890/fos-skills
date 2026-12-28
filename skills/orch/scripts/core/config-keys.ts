@@ -415,7 +415,11 @@ export const CLOUD = {
   codex: optional(objectOf("enabled 를 담은 객체여야 한다"), "Codex 시작을 끈다", "맥 설정 cloud.codex 에 max(기본 3)와 repos(저장소별 환경과 계정)를 둔다", {
     fields: { enabled: { text: "cloud.enabled 와 함께 켜면 표시한 Codex 작은 고침과 구현 단계를 클라우드에서 먼저 시작한다", default: { kind: "value", value: false } } },
   }),
-  enabled: valued(bool, false, "true 면 지시서에 cloud: true 를 적은 작업을 맥의 자리와 상관없이 해당 에이전트의 클라우드 세션에서 먼저 시작한다. 시작할 수 없으면 맥에서 띄운다"),
+  enabled: valued(
+    bool,
+    false,
+    "true 면 지시서에 cloud: true 를 적은 작업을 맥의 자리와 상관없이 해당 에이전트의 클라우드 세션에서 먼저 시작한다. 시작할 수 없으면 맥에서 띄운다. 출근한 동안(orch work on)에는 cloud 칸이 없는 지시서도 그렇게 한다",
+  ),
 } as const satisfies SectionKeys
 
 // 표 밖 읽기: core/distribute.ts 의 repoDistribute 는 던지지 않고 문제 목록을 돌려준다(docs/features/orch/instance-distribution/design.md 의 「분배 설정」).

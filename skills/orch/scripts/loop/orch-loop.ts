@@ -133,6 +133,7 @@
 //     9-2. 멈춘 PR 알림. steps/stuck-prs.ts. 앞 단계들이 읽은 CI, 스레드, 검증, 큐와 충돌을 모아 보므로 그 뒤에 둔다
 //     10. 자리 보유와 메모리 대기 확인. steps/heavy-slot.ts
 //     10-1. 디스크 알림. steps/disk-notice.ts
+//     10-2. 출근 모드 정리. steps/work-mode.ts. 꺼질 시각이 지났으면 상태 파일을 지우고 메인마다 한 번 알린다
 //     11. 미답변 질문 확인. steps/unanswered.ts
 //     12. 모아 보내기와 완료 보고·끊긴 worker 확인. steps/reports.ts
 //     13. 답 없는 요청 알림. steps/requests.ts
@@ -218,6 +219,7 @@ import { checkWaitEventLines } from "./steps/wait-events.ts"
 import { notifyPendingDecisions } from "./steps/decisions.ts"
 import { checkHeavySlot } from "./steps/heavy-slot.ts"
 import { notifyDiskLowStep } from "./steps/disk-notice.ts"
+import { endWorkMode } from "./steps/work-mode.ts"
 import { notifyMainStuck } from "./steps/main-stuck.ts"
 import { notifyMerged } from "./steps/merged.ts"
 import { checkMovement } from "./steps/movement.ts"
@@ -365,6 +367,7 @@ async function tick(config: Context, n: number, kind: TickKind, parent: ParentGu
         collect(state, await step("notifyStuckPrs", () => notifyStuckPrs(ctx, state)))
         collect(state, await step("checkHeavySlot", () => checkHeavySlot(ctx, state)))
         collect(state, await step("notifyDiskLowStep", () => notifyDiskLowStep(ctx, state)))
+        collect(state, await step("endWorkMode", () => endWorkMode(ctx, state)))
         collect(state, await step("checkUnanswered", () => checkUnanswered(ctx, state)))
         collect(state, await step("checkReports", () => checkReports(ctx, state)))
         collect(state, await step("notifyUnacked", () => notifyUnacked(ctx, state)))

@@ -39,6 +39,9 @@
 //     맥 전체 worker 상한과 증원 간격(머신 설정 capacity.grow_interval_sec, 기본 120초)을 확인하고 Orca 목록에 반영되기 전까지 한 자리를 예약한다.
 //     증원 간격은 증원 예약을 잡은 시각(시작했으면 시작 시각)부터 센다. 준비가 길어도 간격이 지나면 다음 증원을 받는다(받은 요청 99).
 //     여러 저장소가 기다리면 등록 시각이 이른 요청에 차례를 준다(lib/machine/launch-turn.ts). 다른 저장소의 더 이른 요청이 기다리면 이 요청은 양보한다.
+//     출근한 동안(lib/machine/work-mode.ts 의 workSplit) 개인 저장소의 요청은 개인 저장소 worker 가 work.personal_max 개 이상이면 cause max 로 기다린다.
+//     개인 worker 의 수는 Orca 목록의 워크트리와 시작 예약의 저장소로 센다. 저장소를 모르면 개인으로 센다. 이미 도는 worker 와 그 자리를 이어 쓰는 띄우기는 막지 않는다.
+//     회사 저장소의 요청은 맥 전체 상한만 보고, 개인 저장소의 앞선 요청에 양보하지 않는다.
 //     한 번도 관측되지 않았고 자원이 없는 unsupervised 기록은 그 터미널이 목록에 없으면 자리에 세지 않는다. 목록을 읽지 못하면 센다.
 //     띄우지 못하면 { reason, cause } 를 낸다. 잠금 경쟁이나 증원 간격이면 다시 시도할 시각도 낸다.
 //     파일(머신 폴더의 worker-launch/)의 형식은 worker-launch-lock.schema.ts, worker-launch-allowance.schema.ts, worker-launch-start.schema.ts 가 정의한다.
@@ -61,9 +64,12 @@ import { describeWaiter, earlierWaiter } from "./launch-turn.ts"
 import type { WaitCause } from "./launch-turn.schema.ts"
 import { growIntervalSec, launchCpu, workerMax } from "./machine-config.ts"
 import { freeText, readMemory, type Free } from "./memory.ts"
+import { workSplit } from "./work-mode.ts"
+import { repoKind, type RepoKind } from "./work-repo.ts"
 import { parseWorkerAllowance, type WorkerAllowance } from "./worker-launch-allowance.schema.ts"
 import { parseWorkerStart, type WorkerStart } from "./worker-launch-start.schema.ts"
-import { allWorkers, LookupError, rowHandles, type WorkerRow } from "../cleanup/ownership.ts"
+import { allWorkers, LookupError, rowHandles, workerWorktree, type WorkerRow } from "../cleanup/ownership.ts"
+import { mainCheckout } from "../git.ts"
 import { identity, sameIdentity } from "../process.ts"
 import { acquireQueueLock, releaseQueueLock } from "../queue/queue-lock.ts"
 import { isLive } from "../worker/worker-state.ts"
@@ -325,6 +331,21 @@ function growWait(sec: number): string {
   return sec % 60 === 0 ? `${sec / 60}분을` : `${sec}초를`
 }
 
+// 출근한 동안 이 요청을 개인과 회사 가운데 무엇으로 볼지. 나누지 않으면 null 이다. 원격이나 별칭을 읽지 못한 요청은 막지 않게 회사 쪽으로 본다
+function workShare(repo: string | undefined, now: number): { personal: boolean; max: number; isPersonal: (repo: string | null | undefined) => boolean } | null {
+  const split = repo === undefined ? null : workSplit(now)
+  if (!split) return null
+  const known = new Map<string, RepoKind>()
+  const kindOf = (path: string): RepoKind => {
+    // 같은 저장소의 워크트리는 판정이 같다. worker 마다 다시 읽지 않는다
+    const main = mainCheckout(path)
+    const kind = known.get(main) ?? repoKind(path, split.settings)
+    known.set(main, kind)
+    return kind
+  }
+  return { personal: kindOf(repo!) === "personal", max: split.settings.personalMax, isPersonal: (path) => !path || kindOf(path) !== "work" }
+}
+
 export async function reserveWorker(
   deps: {
     observe?: typeof observe
@@ -333,6 +354,9 @@ export async function reserveWorker(
     now?: () => number
     reuseTerminal?: string
     replaceTerminal?: string
+    // 방금 끈 worker 의 일을 이어받는 띄우기(orch worker relaunch). 하던 일을 끊지 않는 것이 먼저라 개인 상한을 잠깐 넘을 수 있다.
+    // 넘은 동안 새 개인 작업은 시작하지 않고, 맥 전체 상한은 이때도 지킨다. 출근한 동안의 개인 상한과, 그 상한에 막힌 다른 개인 저장소의 앞선 요청을 보지 않는다
+    takesOver?: boolean
     turn?: { repo: string; registeredAt: number }
     probe?: boolean
   } = {},
@@ -353,7 +377,9 @@ export async function reserveWorker(
   if (blocked) return { reason: blocked, cause: "closed" }
   // 일반 요청은 양보 여부를 먼저 확인해 다른 저장소의 잠금 경쟁을 줄인다.
   // 교체는 실제로 이어 쓸 자리가 있는지 Orca 목록을 확인한 뒤 차례를 정한다.
-  const ahead = !deps.replaceTerminal && !deps.reuseTerminal && deps.turn ? earlierWaiter(deps.turn, clock()) : null
+  let share = workShare(deps.turn?.repo, clock())
+  const passes = (repo: string) => share !== null && (!share.personal || deps.takesOver === true) && share.isPersonal(repo)
+  const ahead = !deps.replaceTerminal && !deps.reuseTerminal && deps.turn ? earlierWaiter(deps.turn, clock(), passes) : null
   if (ahead) return { reason: describeWaiter(ahead), cause: "turn" }
   const dir = join(machineDir(), "worker-launch")
   mkdirSync(dir, { recursive: true })
@@ -379,6 +405,7 @@ export async function reserveWorker(
     let committed = parseWorkerAllowance(readJson(allowanceFile), now)
     let provisional = committed
     let pending = 0
+    const pendingRepos: (string | undefined)[] = []
     const replacing = new Set<string>()
     for (const name of readdirSync(dir).filter((name) => name.startsWith("start-") && name.endsWith(".json"))) {
       const file = join(dir, name)
@@ -402,7 +429,10 @@ export async function reserveWorker(
       if (!visible && pendingStart) {
         if (growth && raisedAt >= provisional.raisedAt) provisional = growth
         // 옛 에이전트가 살아 있는 동안 같은 자리를 두 번 세지 않는다. 옛 터미널이 닫히면 예약이 자리를 지킨다.
-        if (!start.replaces || !terminals.has(start.replaces)) pending++
+        if (!start.replaces || !terminals.has(start.replaces)) {
+          pending++
+          pendingRepos.push(start.repo)
+        }
         if (start.replaces) replacing.add(start.replaces)
       } else {
         // worker-start 까지 간 예약은 시각을 옮긴 뒤에 지운다. 끊긴 실행의 시작 여부는 모를 수 있다.
@@ -414,13 +444,20 @@ export async function reserveWorker(
       }
     }
     const occupied = active.size + pending
+    // 목록을 읽는 사이 출근 모드가 켜지거나 꺼졌을 수 있다. 개인 상한과 차례는 지금의 모드로 정한다
+    share = workShare(deps.turn?.repo, clock())
     const replaces = deps.replaceTerminal
     if (replaces && replacing.has(replaces)) return { reason: "같은 터미널을 다시 띄우는 중이다", cause: "other" }
     const replacement = replaces && terminals.has(replaces) ? replaces : undefined
     if (occupied + (replacement ? 0 : 1) > max) return { reason: `맥 전체 worker 상한 ${occupied}/${max}`, cause: "max" }
+    if (share?.personal && !replacement && !deps.takesOver) {
+      const { isPersonal } = share
+      const personal = new Set(activeRows.filter((row) => isPersonal(workerWorktree(row))).map((row) => row.agentTerminalHandle || row.dispatchId || row)).size + pendingRepos.filter(isPersonal).length
+      if (personal >= share.max) return { reason: `출근한 동안 맥의 개인 저장소 worker 상한 ${personal}/${share.max}. 나머지 자리는 회사 저장소가 쓴다`, cause: "max" }
+    }
     const growSec = growIntervalSec()
     // Orca 목록을 읽는 동안 더 먼저 등록한 요청이 생겼을 수 있다.
-    const earlier = !replacement && deps.turn ? earlierWaiter(deps.turn, now) : null
+    const earlier = !replacement && deps.turn ? earlierWaiter(deps.turn, now, passes) : null
     if (earlier) return { reason: describeWaiter(earlier), cause: "turn" }
     const allowance = committed.raisedAt >= provisional.raisedAt ? committed : provisional
     const growAt = allowance.raisedAt + growSec * 1000
@@ -433,6 +470,7 @@ export async function reserveWorker(
     const owner = identity(process.pid)
     if (!owner) throw new Error("띄우기 프로세스를 확인하지 못했다")
     const start: WorkerStart = {
+      ...(deps.turn ? { repo: mainCheckout(deps.turn.repo) } : {}),
       pid: process.pid,
       identity: owner,
       at: now,

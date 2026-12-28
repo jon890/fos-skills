@@ -3085,6 +3085,107 @@ test("배포 설정이 있는 저장소는 배포 성공 없이 완료하지 못
   assert.equal((await closeWith("fail", evidence, result)).got.value.state, "failed")
 })
 
+const MERGE = "a".repeat(40)
+const LATER = "c".repeat(40)
+const RUN = "https://github.com/Example/repo/actions/runs/55"
+const FAILED_DEPLOY = { url: DIRECT_PR, merge_commit: MERGE, deployment: "unknown", deploy_commit: null, deploy_verdict: "failure" }
+const DEPLOY_RUN = { status: "completed", conclusion: "success", head_sha: LATER, head_branch: "main", path: ".github/workflows/deploy.yml", name: "Deploy", workflow_id: 7 }
+
+// 배포 설정이 있는 저장소에서 마무리가 실패로 기록한 PR 의 요청을, summary 를 적고 success 로 닫아 본다
+async function closeAfterFailedDeploy(
+  summary: string | null,
+  run: Json | null = DEPLOY_RUN,
+  behind = 0,
+  finish: Json | null = { deploy_workflow: "deploy.yml", deploy_branch: "main" },
+  evidence: Json = FAILED_DEPLOY,
+) {
+  assert.equal((await machine(sendArgs())).code, 0)
+  writeFileSync(join(receiver, ".orch/board.json"), '{"items":[]}')
+  if (finish) writeFileSync(join(receiver, ".orch/config.json"), JSON.stringify({ finish }))
+  const github = new MemoryGitHub({ prs: {}, runs: run ? { "55": run } : {}, behind: { [`${MERGE}...${LATER}`]: behind } })
+  return closeWith("done", [evidence], { merged_prs: [DIRECT_PR], deployment: "success", summary }, github)
+}
+
+for (const workflow of ["deploy.yml", "Deploy", ".github/workflows/deploy.yml", "7"]) {
+  test(`배포가 실패로 기록된 PR 은 머지 커밋이 든 뒤의 성공한 배포 실행으로 닫힌다: ${workflow}`, async () => {
+    const { got } = await closeAfterFailedDeploy(`다시 배포했다 ${RUN}/attempts/2`, DEPLOY_RUN, 0, { deploy_workflow: workflow, deploy_branch: "main" })
+    assert.equal(got.code, 0, JSON.stringify(got.value))
+    assert.equal(got.value.state, "done")
+    assert.deepEqual(record(receiver, "R1").pr_evidence, [{ url: DIRECT_PR, merge_commit: MERGE, deployment: "success", deploy_commit: LATER }])
+    assert.equal(record(receiver, "R1").result.deployment, "success")
+  })
+}
+
+const REFUSED_RUNS: [string, Parameters<typeof closeAfterFailedDeploy>, RegExp][] = [
+  ["배포 실행 주소 없이 글만 적으면", ["배포를 다시 확인했다"], /summary 에 배포 실행 주소\(https:\/\/github\.com\/example\/repo\/actions\/runs\/<번호>\)가 없다/],
+  ["다른 저장소의 실행으로는", ["https://github.com/other/repo/actions/runs/55"], /받는 저장소\(github\.com\/example\/repo\)의 실행이 아니다/],
+  ["실패한 실행으로는", [RUN, { ...DEPLOY_RUN, conclusion: "failure" }], /성공한 실행이 아니다\(failure\)/],
+  ["끝나지 않은 실행으로는", [RUN, { ...DEPLOY_RUN, status: "in_progress", conclusion: null }], /성공한 실행이 아니다\(in_progress\)/],
+  ["머지 커밋이 들지 않은 실행으로는", [RUN, DEPLOY_RUN, 2], /커밋 ccccccc 에 .*\/pull\/8 의 머지 커밋 aaaaaaa 이 없다/],
+  ["배포가 아닌 workflow 의 실행으로는", [RUN, { ...DEPLOY_RUN, path: ".github/workflows/test.yml", name: "Tests", workflow_id: 8 }], /배포 workflow deploy\.yml 의 main 실행이 아니다\(Tests, main\)/],
+  ["배포 브랜치가 아닌 실행으로는", [RUN, { ...DEPLOY_RUN, head_branch: "feature" }], /배포 workflow deploy\.yml 의 main 실행이 아니다\(Deploy, feature\)/],
+]
+
+for (const [name, args, note] of REFUSED_RUNS) {
+  test(`${name} 배포가 실패로 기록된 요청을 닫지 않는다`, async () => {
+    const { got } = await closeAfterFailedDeploy(...args)
+    assert.deepEqual([got.code, got.value.code], [3, "REQUEST-RESULT-UNCONFIRMED"], JSON.stringify(got.value))
+    assert.deepEqual(Object.keys(got.value).sort(), ["code", "id", "reason"])
+    assert.match(got.value.reason, /배포 기록 unknown\(https:\/\/github\.com\/example\/repo\/pull\/8 failure\), 받은 값 success · 배포가 필요한 저장소다/)
+    assert.match(got.value.reason, note)
+    assert.match(got.value.reason, /다음: 머지 커밋이 든 성공한 배포 실행의 주소를 summary 에, .*request done R1 .*--result-file .*request fail R1 .*--reason "<이유>" --knowledge/)
+    assert.equal(record(receiver, "R1").state, "sent")
+    assert.deepEqual(record(receiver, "R1").pr_evidence, [FAILED_DEPLOY])
+  })
+}
+
+test("배포 실행을 읽지 못하면 종료 코드 1 이고 다시 부르라고 알린다", async () => {
+  const { got } = await closeAfterFailedDeploy(RUN, null)
+  assert.deepEqual([got.code, got.value.code], [1, "REQUEST-PR-LOOKUP-FAIL"], JSON.stringify(got.value))
+  assert.match(got.value.reason, /배포 실행을 읽지 못했다: .*actions\/runs\/55/)
+  assert.deepEqual(record(receiver, "R1").pr_evidence, [FAILED_DEPLOY])
+})
+
+test("배포를 설정하지 않은 저장소의 배포 없는 근거는 실행 주소로도 성공이 되지 않는다", async () => {
+  const evidence = { url: DIRECT_PR, merge_commit: MERGE, deployment: "not_required", deploy_commit: null }
+  const { got, github } = await closeAfterFailedDeploy(RUN, DEPLOY_RUN, 0, null, evidence)
+  assert.deepEqual([got.code, got.value.code], [3, "REQUEST-RESULT-UNCONFIRMED"], JSON.stringify(got.value))
+  assert.match(got.value.reason, /배포 기록 not_required\(\S+ not_required\), 받은 값 success · 배포가 필요 없는 저장소다\. 다음: deployment 를 not_required 로 적는다/)
+  assert.deepEqual(github.calls, [])
+})
+
+test("배포 설정이 없으면 성공한 실행을 적어도 실패 기록을 바꾸지 않고 설정을 적으라고 알린다", async () => {
+  const { got, github } = await closeAfterFailedDeploy(RUN, { ...DEPLOY_RUN, path: ".github/workflows/test.yml", name: "Tests" }, 0, null)
+  assert.deepEqual([got.code, got.value.code], [3, "REQUEST-RESULT-UNCONFIRMED"], JSON.stringify(got.value))
+  assert.match(got.value.reason, /배포가 필요 없는 저장소다\. 다음: 설정에 finish\.deploy_workflow 와 deploy_branch 를 적는다/)
+  assert.deepEqual(record(receiver, "R1").pr_evidence, [FAILED_DEPLOY])
+  assert.deepEqual(github.calls, [])
+})
+
+test("PR 없는 요청의 배포 값을 거절하면 not_required 로 적으라고 알린다", async () => {
+  assert.equal((await machine(sendArgs())).code, 0)
+  writeFileSync(join(receiver, ".orch/config.json"), JSON.stringify({ finish: { deploy_workflow: "deploy.yml", deploy_branch: "main" } }))
+  for (const deployment of ["success", "unknown"]) {
+    const { got } = await closeWith("done", [], { merged_prs: [], deployment, summary: "문서만 확인했다" })
+    assert.equal(got.value.code, "REQUEST-RESULT-UNCONFIRMED", JSON.stringify(got.value))
+    assert.ok(got.value.reason.endsWith(`배포 기록 not_required, 받은 값 ${deployment}. 다음: deployment 를 not_required 로 적는다`), got.value.reason)
+  }
+  const { got } = await closeWith("done", [], { merged_prs: [], deployment: "not_required", summary: "문서만 확인했다" })
+  assert.equal(got.value.state, "done", JSON.stringify(got.value))
+})
+
+test("결과의 PR 이 기록과 다르면 빠진 주소와 남는 주소를 거절 줄에 적는다", async () => {
+  assert.equal((await machine(sendArgs())).code, 0)
+  writeFileSync(join(receiver, ".orch/board.json"), '{"items":[]}')
+  const recorded = "https://github.com/example/repo/pull/7"
+  edit({ pr_evidence: [{ url: recorded, merge_commit: MERGE, deployment: "not_required", deploy_commit: null }] })
+  const path = resultFile({ merged_prs: [DIRECT_PR], deployment: "not_required", summary: "고쳤다" })
+  const github = new MemoryGitHub({ prs: { [DIRECT_PR]: { state: "OPEN", mergeCommit: null } } })
+  const done = await withGitHub(github, () => request(["done", "--id", "R1", "--repo", receiver, "--scope-version", "1", "--result-file", path, "--no-knowledge", "점검했다"]))
+  assert.equal(done.code, 3, done.stderr)
+  assert.ok(done.stdout.startsWith(`REQUEST-RESULT-UNCONFIRMED R1 빠진 PR ${recorded} · 남는 PR ${DIRECT_PR}. 다음: merged_prs 에는 `), done.stdout)
+})
+
 test("지식 후보 id 사이의 빈 칸은 버리고 적은 후보만 붙인다", async () => {
   knowledgeCandidate("2026-12-11-aaaaaaaa", "로그인", "담김", [{ date: "2026-12-11", fact: "토큰은 하루 뒤 끝난다", from: "대화" }])
   assert.equal((await send()).code, 0)
