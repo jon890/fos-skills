@@ -1167,6 +1167,58 @@ function dispatchDocumentWarnings(spec: Spec, repo: Repo, source: LoopSource): D
   return warnings
 }
 
+const GOAL_FIELDS = ["지금 값과 맞출 값", "재는 명령", "그대로 있어야 하는 동작이나 조건", "멈출 때의 시간 한도나 시도 횟수"]
+const GOAL_HEADING = /^##\s+목표와 채점\s*$/
+const MEASURABLE_IMPROVEMENT =
+  /(?<![\p{L}])(?:속도|실행 시간|응답 시간|지연 시간|처리량|용량|메모리 사용량|비용|정확도|정확률|오류율)(?:을|를|이|가)?\s*(?:(?:더|\d+(?:\.\d+)?\s*(?:%p?|배|ms|초|분|GB|MB)(?:로|으로)?)\s*)?(?:개선|최적화|향상|높[이인]|올[리린]|줄[이인]|낮[추춘]|단축|절감|감축|늘[리린]|빠르게)|\b(?:improve|reduce|increase|decrease|lower|optimi[sz]e)\s+(?:(?:the|p\d+)\s+)*(?:latency|runtime|throughput|capacity|costs?|accuracy)\b/iu
+
+function measurableGoalWarning(spec: Spec): Draft[] {
+  const { document } = spec
+  // 비교 리뷰는 PR 번호를 숨기려고 kind: work 와 review 행을 쓴다.
+  if (document.format !== "frontmatter" || document.meta.kind !== "work" || document.meta.worker.row === "review") return []
+
+  const lines = outsideFences(splitLines(document.body))
+    .join("\n")
+    .replace(/<!--[\s\S]*?(?:-->|$)/g, (comment) => comment.replace(/[^\n]/g, ""))
+    .split("\n")
+  const goalAt = lines.findIndex((line) => GOAL_HEADING.test(line))
+  const lineNo = (index: number) => index + document.bodyLine
+  if (goalAt < 0) {
+    const titleAt = lines.findIndex((line) => /^#\s+\S/.test(line))
+    const taskAt = lines.findIndex((line) => /^##\s+할 일(?:\s.*)?$/.test(line))
+    const taskEnd = lines.findIndex((line, index) => index > taskAt && [1, 2].includes(headingDepth(line)))
+    const taskLines = taskAt < 0 ? [] : lines.slice(taskAt + 1, taskEnd < 0 ? undefined : taskEnd)
+    const improves = (line: string) => MEASURABLE_IMPROVEMENT.test(line.replaceAll("**", "").replace(/`[^`]*`/g, ""))
+    const taskMatch = taskLines.findIndex(improves)
+    const at = titleAt >= 0 && improves(lines[titleAt]) ? titleAt : taskMatch >= 0 ? taskAt + 1 + taskMatch : -1
+    if (at < 0) return []
+    return [draft(spec.name, lineNo(at), "목표와 채점", "측정할 개선 목표가 보인다. `## 목표와 채점` 절에 지금 값과 목표, 재는 명령, 유지할 조건, 멈출 기준을 적는다")]
+  }
+
+  const end = lines.findIndex((line, index) => index > goalAt && [1, 2].includes(headingDepth(line)))
+  const values = new Map<string, string>()
+  let index = 0
+  for (const line of lines.slice(goalAt + 1, end < 0 ? undefined : end)) {
+    const item = /^(?:[-*+]|\d+[.)])(?:[ \t]+(.*))?$/.exec(line.trimEnd())
+    if (!item) continue
+    const value = (item[1] ?? "")
+      .replace(/^\[[ xX]\](?:\s+|$)/, "")
+      .replaceAll("**", "")
+      .trim()
+    const named = GOAL_FIELDS.find((field) => value.startsWith(`${field}:`))
+    const field = named ?? GOAL_FIELDS[index]
+    if (field === undefined) continue
+    // 작업 틀의 목록은 이름 없이 네 칸을 순서대로 채운다. 이름을 쓴 칸은 적은 자리에서 찾는다.
+    index = Math.max(index, GOAL_FIELDS.indexOf(field) + 1)
+    values.set(field, named ? value.slice(named.length + 1).trim() : value)
+  }
+  const missing = GOAL_FIELDS.filter((field) => {
+    const value = values.get(field)
+    return !value || /^\{\{.*\}\}$/.test(value)
+  })
+  return missing.length === 0 ? [] : [draft(spec.name, lineNo(goalAt), "목표와 채점", `비어 있는 칸을 채운다: ${missing.join(", ")}`)]
+}
+
 function loopErrors(spec: Spec, repoRoot: string, source: LoopSource): Draft[] {
   const { text, document } = spec
   if (reviewPrOfSpec(text) !== null || interimOf(text) !== null) return []
@@ -1595,7 +1647,7 @@ function lint(
     if (!launched.has(spec.key))
       errors.push(...selectionErrors(spec, repo.root), ...loopErrors(spec, repo.root, source), ...featureStageErrors(spec), ...boardErrors(spec, repo.root, source, worktree))
     if (targets.has(spec.key) && !launched.has(spec.key))
-      warnings.push(...commonRefWarnings(spec), ...recommendWarnings(spec, repo.root, recommend), ...besidePaths(spec, repo), ...publicTextWarnings(spec, repo.root))
+      warnings.push(...commonRefWarnings(spec), ...recommendWarnings(spec, repo.root, recommend), ...besidePaths(spec, repo), ...publicTextWarnings(spec, repo.root), ...measurableGoalWarning(spec))
     const remote = targets.has(spec.key) ? remoteWithCodex(text) : null
     if (remote) errors.push(draft(spec.name, remote.no, "원격", `허락 줄의 \`${remote.phrase}\` 와 codex 선택이 함께 있다. ${REMOTE_HINT}`))
     const risky = targets.has(spec.key) ? riskyGrokChoice(text) : null
@@ -1795,7 +1847,26 @@ export function lintSpecs(options: LintOptions): Finding[] {
 }
 
 // stderr 요약에서 따로 세는 경고 종류와 순서. 여기 없고 아래 FORMAT_KINDS 도 아닌 경고는 「경로 경고」 로 센다
-const COUNTED_KINDS = ["겹침 경고", "제목", "공통", "보드", "완료", "임시", "본문", "공통 참조", "Grok", "폴더", "새 명령", "추천", "머지 보류", "계획 경로", "시작 전 실측", "클라우드", "이슈"]
+const COUNTED_KINDS = [
+  "겹침 경고",
+  "제목",
+  "공통",
+  "보드",
+  "완료",
+  "임시",
+  "본문",
+  "공통 참조",
+  "Grok",
+  "폴더",
+  "새 명령",
+  "추천",
+  "머지 보류",
+  "계획 경로",
+  "시작 전 실측",
+  "목표와 채점",
+  "클라우드",
+  "이슈",
+]
 // 요약에 세지 않는 형식 경고
 const FORMAT_KINDS = new Set(["전환", "프론트매터", "작업 경로"])
 
