@@ -10,7 +10,7 @@
 // nullIsAbsent 가 true 면 null 을 생략과 같게 보고 기본값을 채운다. false 면 null 도 꼴이 판정한다(지금 거절한다).
 // 설명과 기본값 설명은 show --all 출력이라 글자를 바꾸면 출력이 달라진다.
 //
-// core 경계: 아무것도 불러오지 않는 core 모듈(json.ts, regexp.ts, board-pr-stages.ts, step-ready.ts, 형식만 불러오는 model-table.ts)과 regexp.ts 만 부르는 overlap.ts, node:path 만 거치는 approval-command.ts 만 import 한다. config.ts 를 불러오면 순환이라 절 이름을 글자로 쓴다.
+// core 경계: 아무것도 불러오지 않는 core 모듈(json.ts, regexp.ts, board-pr-stages.ts, step-ready.ts, 형식만 불러오는 model-table.ts)과 regexp.ts 만 부르는 overlap.ts, shell-args.ts 만 부르는 approval-command.ts 만 import 한다. config.ts 를 불러오면 순환이라 절 이름을 글자로 쓴다.
 // zod 는 불러오지 않는다. 의존 설치가 실패한 머신에서도 설정을 읽는 명령이 돈다(스펙 REQ3).
 
 import { DEFAULT_SKIP_OPTIONS, isOptionName, shapeWords } from "./approval-command.ts"
