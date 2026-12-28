@@ -1,9 +1,12 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
 import { test } from "node:test"
 import { withLocker } from "../flock.ts"
+import { withGhCaller } from "./gh-caller.ts"
+import { recordResponse } from "./gh-counters.ts"
+import { machineAccountKey } from "./gh-rate-limit.ts"
 import { withOutside } from "./outside.ts"
 import { canReserve, refreshBudget, HOUR } from "./refresh-budget.ts"
 
@@ -74,3 +77,51 @@ for (const scenario of [...Object.keys(refusals), "응답 유실", "비용 초�
     )
   })
 }
+
+test("보드의 자동 새로 고침은 다른 서비스의 몫보다 적게 남으면 쉬고, 사람이 부른 새로 고침은 나간다", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "refresh-"))
+  const saved = process.env.ORCH_MACHINE_CONFIG
+  t.after(() => {
+    if (saved === undefined) delete process.env.ORCH_MACHINE_CONFIG
+    else process.env.ORCH_MACHINE_CONFIG = saved
+    rmSync(root, { recursive: true, force: true })
+  })
+  process.env.ORCH_MACHINE_CONFIG = join(root, "config.json")
+  writeFileSync(process.env.ORCH_MACHINE_CONFIG, JSON.stringify({ limits: { github_graphql_reserve: 2000 } }))
+  const now = Date.now()
+  const reset = Math.floor(now / 1000) + 1800
+  const head = `HTTP/2.0 200 OK\r\nX-Ratelimit-Limit: 5000\r\nX-Ratelimit-Used: 3500\r\nX-Ratelimit-Remaining: 1500\r\nX-Ratelimit-Reset: ${reset}\r\nX-Ratelimit-Resource: graphql\r\n\r\n`
+  recordResponse(root, machineAccountKey(process.env), "github.com", "api graphql", head, now)
+  let calls = 0
+  const round = (id: string, caller: string) =>
+    withGhCaller(caller, () =>
+      refreshBudget(
+        ".",
+        id,
+        now + 50_000,
+        () => {},
+        root,
+        () => now,
+      ).query("query", "batch", 1),
+    )
+  const ok = (data: unknown) => ({ code: 0, stdout: JSON.stringify(data), stderr: "", timedOut: false })
+  await withLocker(
+    async (_, fn) => fn(),
+    () =>
+      withOutside(
+        {
+          refreshPage(q) {
+            if (!q) return ok({ resources: { graphql: { limit: 5000, remaining: 1500, reset } } })
+            calls++
+            return ok({ data: { rateLimit: { cost: 1 } } })
+          },
+        },
+        async () => {
+          await assert.rejects(round("a", "board auto-refresh"), /GH-RESERVED \S+ graphql: /)
+          assert.equal(calls, 0)
+          await round("b", "board refresh")
+          assert.equal(calls, 1)
+        },
+      ),
+  )
+})

@@ -14,6 +14,7 @@ import { runDeadlineLeft } from "../proc.ts"
 import { isObject } from "../../core/json.ts"
 import { type Entry, parseEntry, type Scopes } from "./gh-cache.schema.ts"
 import { ghCaller } from "./gh-caller.ts"
+import { apart, counterHeaders, counterOf, readCounters, reservedResult, reserveHold } from "./gh-counters.ts"
 import { type EtagStore, isEtagFile, pruneEtags, readEtag, splitHeaders, writeEtag } from "./gh-etag.ts"
 import type { GhCall, GhLookup } from "./gh-log.schema.ts"
 import { activeMark, exemptFromMark, headerResetAt, headerResource, machineGhDir, markUntil, rateLimitedLine, rateLimitedResult, rateLimitOutput, readMarks, recordMark } from "./gh-rate-limit.ts"
@@ -272,7 +273,16 @@ export type BudgetOptions = {
   freshSince?: number
   // 한도 초과 공유 표시(lib/github/gh-rate-limit.ts)의 키. account 는 accountKey(저장소 파일), machineAccount 는 machineAccountKey(머신 폴더), host 는 API 호스트 이름이다.
   // resetLookup 은 오류에 초기화 시각이 없을 때 자원의 초기화 시각을 읽는다(`gh api rate_limit`). 주지 않으면 표시를 읽지도 쓰지도 않는다
-  limit?: { account: string; machineAccount: string; host: string; resource: string; resetLookup?: (resource: string, secondary: boolean) => number | undefined }
+  // kind 와 showsHead 는 카운터를 구분한다(gh-counters.ts). kind 는 queryKind 이고, showsHead 는 이 호출이 응답 헤더를 함께 받는지다. kind 가 없으면 카운터를 모르는 것으로 본다
+  limit?: {
+    account: string
+    machineAccount: string
+    host: string
+    resource: string
+    kind?: string
+    showsHead?: boolean
+    resetLookup?: (resource: string, secondary: boolean) => number | undefined
+  }
 }
 
 // pid 가 없는 잠금과 회수 표시는 이 시간이 지난 뒤에만 지운다. 잠금을 막 만든 프로세스가 pid 를 쓰기 전의 짧은 순간을 지킨다
@@ -372,11 +382,27 @@ export function apiEndpoint(args: string[]): string | null {
     .join("/")
 }
 
+// 카운터를 구분하는 조회 종류. 호출 기록의 명령과 REST 종류(endpoint)를 합친 이름이라 기록에서도 같은 값을 만든다
+export function queryKind(args: string[]): string {
+  return callKind({ command: commandOf(args), endpoint: apiEndpoint(args) ?? undefined })
+}
+
+export const callKind = (call: { command: string; endpoint?: string }): string => (call.command === "api" && call.endpoint ? call.endpoint : call.command)
+
+const commandOf = (args: string[]): string => (args[0] === "api" ? (args.includes("graphql") ? "api graphql" : "api") : args.slice(0, 2).join(" "))
+
+// 응답 헤더를 함께 받을 수 있는 조회인가. 여러 쪽을 잇는 조회는 쪽마다 머리말이 끼어 본문을 나눌 수 없고, gh pr 같은 명령에는 머리말을 내는 옵션이 없다
+export function showsHead(args: string[]): boolean {
+  return args[0] === "api" && readOnly(args) && !args.some((arg) => ["--paginate", "--slurp", "--silent", "--verbose", "--include"].includes(arg))
+}
+
 export function budgetGh(args: string[], repo: string, identity: unknown, execute: () => RunResult & { notModified?: true }, options: BudgetOptions = {}): RateLimitedResult {
   const start = Date.now()
   const state = ghState(repo)
   const limit = options.limit && process.env.ORCH_GH_CACHE !== "0" && !exemptFromMark(args) ? options.limit : undefined
   let limited = false
+  let reserved = false
+  let refused = false
   let notModified: true | undefined
   const writable = !readOnly(args)
   // 쓰기가 바꾸는 범위. null 이면 저장소 캐시를 모두 비운다
@@ -431,6 +457,15 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
       limited = true
       return (result = rateLimitedResult(mark))
     }
+    // 다른 서비스의 몫이 남았는지는 읽기만 본다. 쓰기는 이미 시작한 일을 끝내는 것이라 보낸다
+    const hold =
+      limit?.kind && !writable
+        ? reserveHold(machineGhDir(), { account: limit.machineAccount, host: limit.host, resource: limit.resource, kind: limit.kind, showsHead: limit.showsHead === true })
+        : null
+    if (hold) {
+      reserved = true
+      return (result = reservedResult(hold))
+    }
     // 쓰기 실패도 서버에서 반영됐을 수 있어 실행하기 전에 비운다. 무엇을 바꾸는지 모르면 저장소 전체를 비운다.
     if (writable)
       state((root) => {
@@ -444,7 +479,10 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
       }, undefined)
     const fetched = Date.now()
     ;({ notModified, ...result } = execute())
-    if (limit && result.code !== 0) result = markRateLimit(state, limit, result)
+    if (limit && result.code !== 0) {
+      result = markRateLimit(state, limit, result)
+      refused = result.rateLimitedUntil !== undefined
+    }
     if (locked && ttl > 0 && (result.code === 0 || (args[0] === "pr" && args[1] === "checks" && result.code === 8))) {
       try {
         const seconds = options.ttlSeconds?.(result) ?? readTtl(args, result, options.prHistory)
@@ -471,7 +509,7 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
     if (locked) state.release(unlock)
     try {
       const now = new Date()
-      const command = args[0] === "api" ? (args.includes("graphql") ? "api graphql" : "api") : args.slice(0, 2).join(" ")
+      const command = commandOf(args)
       const endpoint = command === "api" ? apiEndpoint(args) : null
       const lookup = options.lookup ?? (repoUrlOnly(args) ? "repo-url" : undefined)
       const call: GhCall = {
@@ -482,8 +520,11 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
         durationMs: Date.now() - start,
         cacheHit: hit,
         caller: ghCaller(),
+        ...(options.limit ? { host: options.limit.host.toLowerCase() } : {}),
         ...(notModified ? { notModified } : {}),
+        ...(refused ? { refused: true } : {}),
         ...(limited ? { rateLimited: true } : {}),
+        ...(reserved ? { reserved: true } : {}),
       }
       const line = JSON.stringify(call)
       state((root) => {
@@ -496,11 +537,16 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
   }
 }
 
-// 이 머신과 이 저장소의 표시 가운데 걸리는 것. 저장소 표시에 machineAccount 가 있으면 그 값도 같아야 한다(gh auth switch 뒤의 다른 계정을 막지 않는다)
+// 이 머신과 이 저장소의 표시 가운데 걸리는 것. 거절된 조회와 다른 카운터인 것이 확실하면 걸리지 않는다. 저장소 표시에 machineAccount 가 있으면 그 값도 같아야 한다(gh auth switch 뒤의 다른 계정을 막지 않는다)
 function sharedMark(state: GhState, limit: NonNullable<BudgetOptions["limit"]>) {
   const now = Date.now()
+  const { kind } = limit
+  const share = kind ? readCounters(machineGhDir(), limit.machineAccount, limit.host, now) : null
+  // 창이 새로 시작해 제 카운터를 모르는 조회는 한 번 보내 본다. 같은 카운터면 거절된 응답의 헤더로 알게 되어 다음부터 막힌다. 보내 봐도 알 수 없는 조회는 막는다
+  const unknown = (refused: string) => limit.showsHead === true && share !== null && kind !== undefined && !counterOf(share, kind) && counterOf(share, refused) !== undefined
+  const passes = (refused: string) => share !== null && kind !== undefined && (apart(share, kind, refused) || unknown(refused))
   const local = state(readMarks, []).filter((mark) => mark.machineAccount === undefined || mark.machineAccount === limit.machineAccount)
-  return activeMark(readMarks(machineGhDir()), limit.machineAccount, limit.host, limit.resource, now) ?? activeMark(local, limit.account, limit.host, limit.resource, now)
+  return activeMark(readMarks(machineGhDir()), limit.machineAccount, limit.host, limit.resource, now, passes) ?? activeMark(local, limit.account, limit.host, limit.resource, now, passes)
 }
 
 // stdout 이 GitHub 의 오류 응답이면 그 응답이 적은 오류 글, 아니면 빈 글이다.
@@ -532,7 +578,9 @@ function markRateLimit(state: GhState, limit: NonNullable<BudgetOptions["limit"]
   const resource = headerResource(text) ?? limit.resource
   // 부르는 사이 다른 프로세스가 더 늦은 시각을 적었으면 그 시각을 지킨다
   const until = Math.max(markUntil(headerResetAt(text, now) ?? limit.resetLookup?.(resource, found.secondary), now), sharedMark(state, { ...limit, resource })?.until ?? 0)
-  const mark = { account: limit.account, host: limit.host, resource, until, at: now }
+  // 헤더가 없는 거절과, 카운터와 상관없이 걸리는 두 번째 한도(secondary)는 자원 전체를 막는다
+  const counted = !found.secondary && limit.kind !== undefined && counterHeaders(result.stdout)?.remaining === 0
+  const mark = { account: limit.account, host: limit.host, resource, ...(counted ? { kind: limit.kind } : {}), until, at: now }
   recordMark(machineGhDir(), { ...mark, account: limit.machineAccount }, now)
   // 저장소 파일만 읽는 옛 버전의 프로세스도 같은 시각까지 쉬게 한다
   state((root) => recordMark(root, { ...mark, machineAccount: limit.machineAccount }, now), undefined)

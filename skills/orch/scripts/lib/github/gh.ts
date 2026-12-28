@@ -17,7 +17,7 @@ import { run } from "../proc.ts"
 import { apiHostname, GhRateLimit, remoteHost } from "./gh-call.ts"
 import type { BudgetResources } from "./gh-budget.schema.ts"
 import type { Slowdown } from "./gh-rate-limit.ts"
-import { BUDGET_RESOURCES, HEADER_SHARE, leastRemaining, machineAccountKey, machineGhDir, readBudget, recordBudget, resourcesSlowdown } from "./gh-rate-limit.ts"
+import { BUDGET_RESOURCES, HEADER_SHARE, leastRemaining, machineAccountKey, machineGhDir, readBudget, recordBudget, reservedBudget, resourcesSlowdown } from "./gh-rate-limit.ts"
 import { failureText, github } from "./port.ts"
 import type { GhFailure } from "./port.ts"
 import type { HeadRun } from "../../core/checks.ts"
@@ -39,10 +39,12 @@ export {
   ghRetryable,
   parseNames,
   remoteHost,
+  reservedError,
   RULES_JQ,
   rulesPlanLimited,
   throwOnGhRateLimit,
   withGhRateLimitErrors,
+  withGhReserveErrors,
   withGhRetryableErrors,
   withGhTrace,
 } from "./gh-call.ts"
@@ -110,7 +112,8 @@ export function ghBudgetSlowdown(cwd: string, now = Date.now()): Slowdown {
           const got = github().checks.rateLimitHeaders(host, name, { cwd })
           if (got.ok && got.value) probed[name] = got.value
         } catch (e) {
-          if (e instanceof GhRateLimit && e.resetAt) probed[name] = { remaining: 0, limit: 5000, reset: e.resetAt / 1000 }
+          if (e instanceof GhRateLimit && e.reserved) probed[name] = reservedBudget(e.reserved)
+          else if (e instanceof GhRateLimit && e.resetAt) probed[name] = { remaining: 0, limit: 5000, reset: e.resetAt / 1000 }
         }
       }
       headers = probed

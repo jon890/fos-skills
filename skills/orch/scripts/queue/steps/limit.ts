@@ -2,6 +2,7 @@
 // 여기는 기다리기만 한다. 다 기다린 뒤 무엇을 다시 판정할지는 부른 쪽(merge.ts, setup.ts)이 정한다.
 
 import { GhRateLimit, rateLimitReset, withGhRateLimitErrors } from "../../lib/github/gh.ts"
+import { reservedWhy } from "../../lib/github/gh-rate-limit.ts"
 import { API_RESUME, API_WAIT } from "../../lib/queue/limit-wait.ts"
 import { TURN_PHASES } from "../../lib/queue/queue-turn.ts"
 import type { StepContext, StepState } from "./model.ts"
@@ -107,23 +108,30 @@ export class LimitWaits {
   async wait(error: GhRateLimit, what: string): Promise<boolean> {
     const { stepContext, state, n } = this
     const now = Date.now()
-    const free = this.isFree(error, now)
+    // 다른 서비스의 몫을 남기려고 쉰 조회는 GitHub 이 거절한 것이 아니다. 초기화 시각이 정해져 있어 포기할 까닭이 없으므로 횟수로 세지 않는다
+    const early = this.isFree(error, now)
+    const free = early || error.reserved !== undefined
     const step = free ? Math.min(this.uncounted++, BACKOFF_SEC.length - 1) : this.spend(what)
     const later = this.laterReset(error, now)
-    const reset = (free ? undefined : later) ?? resetOf(error, state.repoDir, now)
+    const reset = (free ? undefined : later) ?? (error.reserved ? error.resetAt : resetOf(error, state.repoDir, now))
     // 풀린다던 시각이 지나고도 거절됐으면 그 시각만 믿지 않고 더 기다린다
     const backoff = now + (reset !== undefined && step === 0 ? 1 : BACKOFF_SEC[step]) * 1000
     // 늦은 쪽이 풀리면 그쪽으로 읽을 수 있으므로 그보다 오래 자지 않는다
-    const least = free ? Math.min(backoff, this.freeUntil + 1000) : backoff
+    const least = early ? Math.min(backoff, this.freeUntil + 1000) : backoff
     const until = Math.min(Math.max(least, (reset ?? 0) + 1000), now + MAX_WAIT_MS)
     const at = clock(until)
+    // 한도 초과가 아니라 다른 서비스의 몫을 남기려고 쉬는 것이면 그렇게 알린다
+    const cause = error.reserved ? `${reservedWhy(error.reserved)}(${error.resource}). 그래서` : `GitHub API 한도(${error.resource})로`
     log(
-      `${API_WAIT} ${n} GitHub API 한도(${error.resource})로 ${what}하지 못했다. ${reset === undefined ? "초기화 시각을 몰라 " : ""}${at} 까지 기다린다(${free ? `${clock(this.freeUntil)} 전이라 횟수로 세지 않는다` : `${step + 1}/${LIMIT_WAITS}`})`,
+      `${API_WAIT} ${n} ${cause} ${what}하지 못했다. ${reset === undefined ? "초기화 시각을 몰라 " : ""}${at} 까지 기다린다(${early ? `${clock(this.freeUntil)} 전이라 횟수로 세지 않는다` : free ? "한도 초과가 아니라 횟수로 세지 않는다" : `${step + 1}/${LIMIT_WAITS}`})`,
     )
     // 머지를 요청한 것은 차례 PR 하나다. 뒤 PR 은 아직 판정하지 않았다. 묶음이면 묶음 PR 에 든 구성 PR 을 모두 요청한 것이다
     const requested = (pr: number) => pr === Number(n) || state.batching?.prs?.includes(pr) === true
     const next = (pr: number) => (this.asked && requested(pr) ? "머지 요청은 이미 보냈다. PR 상태를 먼저 확인한다" : "자동 머지를 켰으면 상주 루프가 다시 걸고, 아니면 이 PR 을 직접 다시 건다")
-    state.waiting = state.remaining.map((pr) => ({ pr, reason: `GitHub API 한도가 ${at} 에 풀리기를 기다리다 머지 큐가 끝났다. ${next(pr)}` }))
+    state.waiting = state.remaining.map((pr) => ({
+      pr,
+      reason: `${error.reserved ? `다른 서비스의 GitHub 몫을 남기려고 ${at} 까지` : `GitHub API 한도가 ${at} 에 풀리기를`} 기다리다 머지 큐가 끝났다. ${next(pr)}`,
+    }))
     turn(stepContext, state, TURN_PHASES.limit)
     for (let left = Math.ceil((until - now) / 1000); left > 0 && Date.now() < until; left -= NAP_SEC) {
       await nap(stepContext, Math.min(left, NAP_SEC, Math.max(0, until - Date.now()) / 1000))

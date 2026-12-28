@@ -1,9 +1,11 @@
 // PR 조회, 이벤트 입력과 큐 차례 기록.
 
+import { currentChecks, judgeChecks } from "../../core/checks.ts"
 import type { FireContext } from "../../lib/coordinator/events.ts"
 import { baseHead, fetchPrHead } from "../../lib/pr/conflicts.ts"
 import { baseMergesOnly } from "../../lib/pr/feature-evidence.ts"
 import { checkSnapshot } from "../../lib/github/gh.ts"
+import { noteGhRead } from "../../lib/github/gh-caller.ts"
 import type { CheckSnapshot } from "../../lib/github/gh.ts"
 import { github, renderShape } from "../../lib/github/port.ts"
 import type { RestPr } from "../../lib/github/rest-pr.ts"
@@ -88,6 +90,8 @@ export async function checkRollup(stepContext: StepContext, state: StepState, fr
       const pr = got.data
       if (pr === null) return null
       if (!pr.headRefOid || pr.headRefOid !== ph) throw new HeadChanged(`${n} 검사 중 HEAD 가 바뀌었다 checked=${ph.slice(0, 8)} now=${pr.headRefOid?.slice(0, 8) || "?"}`)
+      const { pending, missing, none } = judgeChecks(currentChecks(pr.statusCheckRollup, ph), { required: state.requiredChecks, allowNoChecks: state.allowNoChecks })
+      noteGhRead(pending === 0 && missing.length === 0 && (!none || state.allowNoChecks))
       return pr
     }
     if (attempt >= state.ghRetries) return null

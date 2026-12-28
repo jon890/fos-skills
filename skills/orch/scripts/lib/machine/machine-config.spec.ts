@@ -317,3 +317,12 @@ test("Codex 주간 상한이 0부터 100 사이의 수가 아니면 거절한다
     assert.match(set.stderr, /limits\.codex_weekly: 0 이상 100 이하의 수여야 한다/)
   }
 })
+
+test("다른 서비스에 남길 GitHub 몫은 양의 정수만 받고, 100 보다 커도 된다", async () => {
+  for (const key of ["github_rest_reserve", "github_graphql_reserve"]) {
+    const set = await run(["set", `limits.${key}`, "1000", "--json", "--machine"])
+    assert.equal(set.status, 0, set.stderr)
+    for (const value of ["0", "-1", "1.5", '"1000"']) assert.equal((await run(["set", `limits.${key}`, value, "--json", "--machine"])).status, 1, `${key} ${value}`)
+  }
+  assert.deepEqual(JSON.parse((await run(["show", "limits", "--machine"])).stdout), { github_rest_reserve: 1000, github_graphql_reserve: 1000 })
+})

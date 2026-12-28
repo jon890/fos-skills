@@ -101,6 +101,7 @@
 //   `API-WAIT <PR> GitHub API 한도(<자원>)로 <무엇>하지 못했다. <월-일 시:분> 까지 기다린다(<횟수>/3)` 를 내고 풀리는 시각까지 잔다.
 //   시각을 모르거나 풀린 뒤에도 거절되면 60초, 120초, 240초로 늘린다. 한 번은 1시간을 넘지 않는다. 다 기다리면 `API-RESUME <PR> ...` 를 낸다.
 //   REST 와 GraphQL 이 모두 막혔으면 먼저 풀리는 쪽까지 기다린다. 늦은 쪽이 풀리기 전에 다시 거절된 것은 횟수로 세지 않는다. 처음 기다린 때부터 1시간까지만 그렇게 한다.
+//   CI 를 기다리며 되풀이하는 확인은 자동 조회라 다른 서비스의 GitHub 몫을 남기려고 쉴 수 있다(lib/github/gh-counters.ts). GitHub 이 거절한 것이 아니므로 쉬는 시각까지 기다리고 횟수로 세지 않는다.
 //   그 뒤 PR 을 다시 읽어 1 부터 판정한다. 기다리기 전의 판정은 쓰지 않는다. 다만 before-merge 와 `PR:명령` 을 이미 마쳤으면
 //   HEAD 와 base 이름이 같은 동안 다시 내지 않는다(steps/model.ts 의 commandsDone). 앞지르기에서 제 차례로 돌아온 PR 과 정리 전 재판정도 같다.
 //   그 사이 HEAD 가 바뀌었으면 base 만 합친 것일 때만 이어 가고, 새 커밋이 섞였으면 STOP 으로 뺀다. 이 보류는 정리 전에 다시 판정하지 않는다.
@@ -337,6 +338,7 @@ import { closeSync, existsSync, fstatSync, openSync, realpathSync, writeFileSync
 import { dirname } from "node:path"
 import { fileURLToPath } from "node:url"
 import { ConfigError, loadConfig } from "../lib/config.ts"
+import { leaveAutomatic } from "../lib/github/gh-caller.ts"
 import { renderHelp } from "../lib/help/format.ts"
 import { MERGE_NEXT, RUN } from "../lib/help/queue.ts"
 import { nextAction, withNext } from "../lib/help/next.ts"
@@ -700,6 +702,8 @@ if (directRun(process.argv[1], import.meta.main)) {
   outliveReaders()
   process.on("SIGTERM", onSignal)
   process.on("SIGINT", onSignal)
+  // 상주 루프가 띄웠어도 이미 시작한 머지다. 자동 조회로 쉬지 않게 한다(lib/github/gh-caller.ts)
+  leaveAutomatic("queue run")
   withRunInherit(relayChild, () => main(process.argv.slice(2))).then(
     (code) => {
       process.exitCode = code

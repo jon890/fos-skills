@@ -91,5 +91,11 @@ export type MachineConfig = {
     // 도는 Codex worker 는 상주 루프가 다른 제공자로 바꾸고, 쉬는 Codex worker 에게는 메시지를 보내지 않고, worker 의 `codex exec` 는 훅이 막는다.
     // 사용자가 직접 연 Codex 창은 막지 않는다. 0 이상 100 이하의 수. 없으면 제공자의 소진만 판단한다.
     codex_weekly?: number
+    // 이 컴퓨터의 자동 조회(상주 루프, 머지 큐가 기다리며 되풀이하는 확인, 보드의 자동 새로 고침)가 남겨 둘 github.com 의 REST 요청 수.
+    // 응답 헤더의 남은 수가 이보다 적은 한도 카운터로는 초기화 시각까지 자동 조회를 보내지 않는다. 사람이 부른 명령, 이미 시작한 머지와 쓰기는 보낸다.
+    // 양의 안전한 정수, 기본 없음. 없으면 남기지 않는다. GitHub 의 한도(개인 계정은 시간당 5,000)보다 작게 적는다. 읽는 곳은 lib/github/gh-counters.ts 다
+    github_rest_reserve?: number
+    // 위와 같고 GraphQL 의 점수다
+    github_graphql_reserve?: number
   }
 }

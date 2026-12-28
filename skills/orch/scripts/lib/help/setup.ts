@@ -12,6 +12,7 @@ export const CONFIG_GUIDE = `저장소마다 다른 것을 두는 자리(폴더�
   배포 완료 기다리기: finish.deploy_workflow 와 finish.deploy_branch
   루프의 자동 머지: queue.auto_merge 와 queue.auto_review
   이 컴퓨터의 Codex 주간 사용량 상한(%): \`orch config set limits.codex_weekly 70 --machine\`. 이르면 새 일과 도는 Codex worker 를 다른 제공자로 바꾸고, 쉬는 Codex worker 와 worker 의 \`codex exec\` 는 막는다. 직접 연 창은 막지 않는다. 10%p 전에 알린다
+  다른 서비스에 남길 GitHub 한도: \`orch config set limits.github_rest_reserve 1000 --machine\`, GraphQL 은 limits.github_graphql_reserve. 남은 수가 그보다 적으면 자동 조회만 초기화 시각까지 쉰다. \`orch doctor gh-usage\` 로 본다
   CI 가 없는 저장소: queue.allow_no_checks
 `
 

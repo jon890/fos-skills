@@ -6,7 +6,8 @@ import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { locked } from "../flock.ts"
 import { outside } from "./outside.ts"
 import { splitHeaders } from "./gh-etag.ts"
-import { activeMark, headerResetAt, HEADER_SHARE, leastRemaining, machineAccountKey, machineGhDir, markUntil, rateLimitOutput, readBudget, readMarks } from "./gh-rate-limit.ts"
+import { recordResponse, reserveHold } from "./gh-counters.ts"
+import { activeMark, headerResetAt, HEADER_SHARE, leastRemaining, machineAccountKey, machineGhDir, markUntil, rateLimitOutput, readBudget, readMarks, reservedLine } from "./gh-rate-limit.ts"
 
 export const HOUR = 3600000
 const HOST = "github.com"
@@ -73,6 +74,9 @@ export function refreshBudget(repo: string, id: string, deadline: number, begin:
         book.entries = book.entries.filter((e) => now - e.at < HOUR)
         book.queue = book.queue.filter((e) => now - e.at < 180000)
         if (book.pause > now || book.blocked.includes(shape) || ["graphql", "core"].some((r) => activeMark(readMarks(root), account, HOST, r, now))) throw new Deferred("GitHub 조회 중단 표시")
+        // 자동 회차만 쉰다. 사람이 부른 새로 고침은 보낸다
+        const hold = reserveHold(root, { account, host: HOST, resource: "graphql", kind: "api graphql", showsHead: true }, now)
+        if (hold) throw new Deferred(reservedLine(hold))
         if (!started && !book.queue.some((e) => e.id === id)) book.queue.push({ id, at: now })
         if ((!started && book.queue[0].id !== id) || (book.last > 0 && now - book.last < 1000 && !started)) {
           save()
@@ -92,6 +96,7 @@ export function refreshBudget(repo: string, id: string, deadline: number, begin:
           const response = outside().refreshPage(q, repo, left())
           const { head, body } = splitHeaders(response.stdout)
           const failure = head + "\n" + response.stderr
+          if (q !== null) recordResponse(root, account, HOST, "api graphql", response.stdout, clock())
           let page
           try {
             page = JSON.parse(body)

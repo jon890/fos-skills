@@ -7,8 +7,8 @@ import { AsyncLocalStorage } from "node:async_hooks"
 import { execFile } from "node:child_process"
 import { BATCH_BRANCH_PREFIX } from "../../core/batch.ts"
 import { currentChecks, judgeChecks } from "../../core/checks.ts"
-import { gh, ghBin, parseNames, RULES_JQ, rulesPlanLimited, throwOnGhRateLimit } from "./gh-call.ts"
-import { headerBudget } from "./gh-rate-limit.ts"
+import { gh, ghBin, heldQuery, parseNames, RULES_JQ, rulesPlanLimited, throwOnGhRateLimit } from "./gh-call.ts"
+import { headerBudget, reservedBudget } from "./gh-rate-limit.ts"
 import type { GhOptions, GhResult } from "./gh-call.ts"
 import { commentRows } from "../private-words.ts"
 import { NO_LIMIT_MS, runAsync } from "../proc.ts"
@@ -558,6 +558,9 @@ export const ghPort: GitHub = {
       return withCause(pages, failure)
     },
     async unresolvedThreads(ref, pr, command) {
+      // 이 명령은 gh() 를 지나지 않아 여기서 묻는다
+      const held = heldQuery(ref.host, "graphql", "review threads")
+      if (held) return { ok: false, failure: { kind: "exit", code: held.code, stdout: held.stdout, stderr: held.stderr, command: `bash -c ${command}` } }
       const [owner, repo] = ref.slug.split("/")
       const env = { PR: String(pr.number), BRANCH: pr.branch, OWNER: owner ?? "", REPO: repo ?? "", GH_HOST: ref.host, ORCH_GH_CACHE: "0" }
       const done = await runAsync(["bash", "-c", command], { env, timeoutMs: NO_LIMIT_MS })
@@ -732,6 +735,8 @@ export const ghPort: GitHub = {
     rateLimitHeaders(host, resource, readOpt) {
       const { args, opts } = ghArgv.rateLimitHeaders(host, resource, readOpt)
       const result = ghCall(args, opts)
+      // 몫을 남기려고 쉬는 중이면 쉬게 한 카운터의 값이다
+      if (result.reserved) return got({ ok: true, value: reservedBudget(result.reserved), result })
       // 한도 초과 표시로 실행하지 않았으면 남은 것이 없다. 실행했으면 403 같은 실패 응답에도 헤더가 있다
       if (result.rateLimitedUntil !== undefined && !result.stdout) return got({ ok: true, value: { remaining: 0, limit: 5000, reset: result.rateLimitedUntil / 1000 }, result })
       return got({ ok: true, value: headerBudget(result.stdout), result })
