@@ -54,7 +54,7 @@
 //             그 PR 의 deployment 가 success 인데 summary 가 비면 2.
 //     done 의 뒤에 성공한 배포
 //             마무리가 배포를 success 로 남기지 못한 PR 을 결과가 success 라고 하면 summary 의 https://<호스트>/<owner>/<저장소>/actions/runs/<번호> 를 GitHub 에서 확인한다.
-//             받는 저장소의 성공한 실행이고 실행한 커밋이 머지 커밋을 품으면 근거를 success 로 바꾼다. finish.deploy_workflow 가 있으면 그 workflow 의 deploy_branch 실행만 센다.
+//             finish.deploy_workflow 가 deploy_branch 에서 성공한 실행이고 실행한 커밋이 머지 커밋을 품으면 근거를 success 로 바꾼다. 그 설정이 없으면 바꾸지 않는다.
 //             실행을 읽지 못하면 REQUEST-PR-LOOKUP-FAIL 과 1. 조건이 다르면 REQUEST-RESULT-UNCONFIRMED 줄에 어긋난 칸과 다음에 할 일을 적고 3.
 //     list    REQUEST <번호> <상태> from=<보낸 저장소 이름> <요청 이름> 줄을 번호 순으로 낸다. --open 은 끝나지 않은 것만이다. 0.
 //     보드를 쓰지 못하면 BOARD-SKIP <저장소> <항목>(보드 파일 없음)이나 BOARD-FAIL <저장소> <항목> <이유> 를 더 낸다. 종료 코드는 바꾸지 않는다.
@@ -677,19 +677,19 @@ function isWorkflow(run: DeployRun, wanted: string): boolean {
 }
 
 // PR 마무리가 배포를 success 로 기록하지 못한 PR 을, 부른 쪽이 success 라고 하면 summary 에 적은 배포 실행으로 확인해 success 근거로 바꾼다.
-// 받는 저장소의 실행이고, 성공했고, 실행한 커밋이 그 PR 의 머지 커밋을 품어야 한다. finish.deploy_workflow 가 있으면 그 workflow 가 deploy_branch 에서 돈 것만 센다.
-// 그 설정이 없는 저장소는 not_required 근거를 바꾸지 않는다. 배포하지 않는 저장소의 CI 실행을 배포 성공으로 남기지 않는다.
+// 받는 저장소의 실행이고, 성공했고, 실행한 커밋이 그 PR 의 머지 커밋을 품어야 한다. finish.deploy_workflow 가 deploy_branch 에서 돈 것만 센다.
+// 그 설정이 없으면 어느 실행이 배포인지 알 수 없어 바꾸지 않는다. CI 실행을 배포 성공으로 남기지 않는다.
 // notes 는 바꾸지 못한 까닭이다. 거절 줄에 붙인다
 function redeployed(repo: string, number: number, result: RequestResult, direct: PrEvidence[], config: Record<string, unknown>): { evidence: PrEvidence[]; notes: string[] } {
   const none = { evidence: [], notes: [] }
-  if (result.deployment !== "success") return none
+  const workflow = String(config.deploy_workflow ?? "")
+  if (result.deployment !== "success" || !workflow) return none
   const record = readRequestStrict(repo, number)
   if (!record || isClosed(record.state)) return none
-  const workflow = String(config.deploy_workflow ?? "")
   const branch = String(config.deploy_branch ?? "")
   const rows = [...completionEvidence(record), ...direct].filter((pr) => result.merged_prs.includes(pr.url))
   const unknown = rows.filter((pr) => pr.deployment === "unknown")
-  const targets = unknown.length ? unknown : workflow && rows.every((pr) => pr.deployment === "not_required") ? rows : []
+  const targets = unknown.length ? unknown : rows.every((pr) => pr.deployment === "not_required") ? rows : []
   if (!targets.length) return none
   const { host, slug } = receiving(repo, number)
   const runs = new Map([...(result.summary ?? "").matchAll(RUN_URL)].map((m) => [m[0], { host: m[1].toLowerCase(), slug: m[2].toLowerCase(), id: m[3] }]))
@@ -714,7 +714,7 @@ function redeployed(repo: string, number: number, result: RequestResult, direct:
       notes.push(`${url} 은 성공한 실행이 아니다(${run.conclusion || run.status || "상태 없음"})`)
       continue
     }
-    if (workflow && (!isWorkflow(run, workflow) || run.head_branch !== branch)) {
+    if (!isWorkflow(run, workflow) || run.head_branch !== branch) {
       notes.push(`${url} 은 배포 workflow ${workflow} 의 ${branch} 실행이 아니다(${run.name ?? "이름 없음"}, ${run.head_branch ?? "브랜치 없음"})`)
       continue
     }

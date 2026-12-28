@@ -3133,7 +3133,7 @@ for (const [name, args, note] of REFUSED_RUNS) {
     assert.deepEqual(Object.keys(got.value).sort(), ["code", "id", "reason"])
     assert.match(got.value.reason, /배포 기록 unknown\(https:\/\/github\.com\/example\/repo\/pull\/8 failure\), 받은 값 success · 배포가 필요한 저장소다/)
     assert.match(got.value.reason, note)
-    assert.match(got.value.reason, /다음: 머지 커밋이 든 성공한 배포 실행의 주소를 summary 에 적고 .*request fail R1/)
+    assert.match(got.value.reason, /다음: 머지 커밋이 든 성공한 배포 실행의 주소를 summary 에, .*request done R1 .*--result-file .*request fail R1 .*--reason "<이유>" --knowledge/)
     assert.equal(record(receiver, "R1").state, "sent")
     assert.deepEqual(record(receiver, "R1").pr_evidence, [FAILED_DEPLOY])
   })
@@ -3152,6 +3152,26 @@ test("배포를 설정하지 않은 저장소의 배포 없는 근거는 실행 
   assert.deepEqual([got.code, got.value.code], [3, "REQUEST-RESULT-UNCONFIRMED"], JSON.stringify(got.value))
   assert.match(got.value.reason, /배포 기록 not_required\(\S+ not_required\), 받은 값 success · 배포가 필요 없는 저장소다\. 다음: deployment 를 not_required 로 적는다/)
   assert.deepEqual(github.calls, [])
+})
+
+test("배포 설정이 없으면 성공한 실행을 적어도 실패 기록을 바꾸지 않고 설정을 적으라고 알린다", async () => {
+  const { got, github } = await closeAfterFailedDeploy(RUN, { ...DEPLOY_RUN, path: ".github/workflows/test.yml", name: "Tests" }, 0, null)
+  assert.deepEqual([got.code, got.value.code], [3, "REQUEST-RESULT-UNCONFIRMED"], JSON.stringify(got.value))
+  assert.match(got.value.reason, /배포가 필요 없는 저장소다\. 다음: 설정에 finish\.deploy_workflow 와 deploy_branch 를 적는다/)
+  assert.deepEqual(record(receiver, "R1").pr_evidence, [FAILED_DEPLOY])
+  assert.deepEqual(github.calls, [])
+})
+
+test("PR 없는 요청의 배포 값을 거절하면 not_required 로 적으라고 알린다", async () => {
+  assert.equal((await machine(sendArgs())).code, 0)
+  writeFileSync(join(receiver, ".orch/config.json"), JSON.stringify({ finish: { deploy_workflow: "deploy.yml", deploy_branch: "main" } }))
+  for (const deployment of ["success", "unknown"]) {
+    const { got } = await closeWith("done", [], { merged_prs: [], deployment, summary: "문서만 확인했다" })
+    assert.equal(got.value.code, "REQUEST-RESULT-UNCONFIRMED", JSON.stringify(got.value))
+    assert.ok(got.value.reason.endsWith(`배포 기록 not_required, 받은 값 ${deployment}. 다음: deployment 를 not_required 로 적는다`), got.value.reason)
+  }
+  const { got } = await closeWith("done", [], { merged_prs: [], deployment: "not_required", summary: "문서만 확인했다" })
+  assert.equal(got.value.state, "done", JSON.stringify(got.value))
 })
 
 test("결과의 PR 이 기록과 다르면 빠진 주소와 남는 주소를 거절 줄에 적는다", async () => {

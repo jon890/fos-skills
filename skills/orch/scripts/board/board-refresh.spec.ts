@@ -1089,7 +1089,7 @@ const gheRepo = GHE + "/" + repo
 type Call = { host: string; q: string }
 
 // origin 주소가 remote 인 저장소에서 action 을 돌린다. ssh 별칭은 GHE 호스트로 풀고, GitHub 에 보낸 호스트와 질의를 calls 에 남긴다
-async function onOrigin(remote: string | null, action: (calls: Call[]) => unknown) {
+async function onOrigin(remote: string | null, action: (calls: Call[]) => unknown, limited = true) {
   const calls: Call[] = []
   const probe = (command: string) => {
     if (command === "ssh") return { status: 0, stdout: "hostname " + GHE + "\n" }
@@ -1098,8 +1098,11 @@ async function onOrigin(remote: string | null, action: (calls: Call[]) => unknow
   const refreshPage = (q: string | null, _cwd: string, _timeoutMs: number, host: string) => {
     calls.push({ host, q: q ?? "rate_limit" })
     const numbers = [...(q ?? "").matchAll(/number:(\d+)\)/g)].map((m) => Number(m[1]))
+    // 호출 한도를 끈 서버는 rate_limit 이 404 이고 rateLimit 이 null 이다
+    if (!q && !limited)
+      return { code: 1, stdout: "HTTP/2.0 404 Not Found\n\n" + JSON.stringify({ message: "Rate limiting is not enabled." }), stderr: "gh: Rate limiting is not enabled. (HTTP 404)", timedOut: false }
     const data = q
-      ? { data: { ...Object.fromEntries(numbers.map((n, i) => ["r" + i, pr(n)])), rateLimit: { cost: 1 } } }
+      ? { data: { ...Object.fromEntries(numbers.map((n, i) => ["r" + i, pr(n)])), rateLimit: limited ? { cost: 1 } : null } }
       : { resources: { graphql: { limit: 5000, remaining: 5000, reset: Date.now() / 1000 + 3600 } } }
     return { code: 0, stdout: JSON.stringify(data), stderr: "", timedOut: false }
   }
@@ -1127,6 +1130,25 @@ test("GitHub Enterprise 저장소의 새로 고침은 그 호스트로 조회하
   })
   assert.equal(done.code, 0, done.stderr)
   assert.ok(existsSync(join(tmp, "github", "refresh-" + GHE + ".json")), "호출 예약은 그 호스트의 장부에 적는다")
+})
+
+test("호출 한도를 끈 GitHub Enterprise 서버도 조회하고, github.com 의 같은 응답은 실패다", async () => {
+  for (const [remote, failed] of [
+    ["https://" + GHE + "/example/app.git", false],
+    ["https://github.com/example/app.git", true],
+  ] as const) {
+    const file = withPr()
+    const done = await onOrigin(
+      remote,
+      async () => {
+        const result = await refresh(tmp, file, false, false, Date.now() + 30000)
+        assert.equal(result.error, failed ? "GitHub 응답을 확인하지 못했다" : undefined)
+        if (!failed) assert.equal(result.state!.results[gheRepo + "#1"].status, "ok")
+      },
+      false,
+    )
+    assert.equal(done.code, 0, done.stderr)
+  }
 })
 
 test("호스트가 다른 같은 이름의 저장소가 저장한 조회 결과는 다시 쓰지 않는다", async (t) => {

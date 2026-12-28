@@ -1111,17 +1111,24 @@ function unconfirmedRefusal(
     extra.length ? `남는 PR ${extra.join(", ")}` : "",
     repeated ? "merged_prs 에 같은 PR 이 겹친다" : "",
     deploy ? `배포 기록 ${recorded.deployment}${pending.length ? `(${pending.join(", ")})` : ""}${answered ? `, 받은 값 ${result.deployment}` : ""}` : "",
-    deploy && answered && action === "done" ? (required ? "배포가 필요한 저장소다" : "배포가 필요 없는 저장소다") : "",
+    deploy && answered && action === "done" && rows.length ? (required ? "배포가 필요한 저장소다" : "배포가 필요 없는 저장소다") : "",
     ...(deploy ? notes : []),
   ].filter(Boolean)
   const steps: string[] = []
   if (missing.length || extra.length || repeated) steps.push("merged_prs 에는 머지를 확인한 이 저장소의 PR 을 한 번씩 모두 적고, 다른 저장소의 PR 은 summary 에 적는다")
   if (deploy && (rows.length || !extra.length)) {
-    const fail = `\`${orchWord()} request fail ${record.id} --repo ${shQuote(record.repo)}\``
+    const knowledge = '--knowledge <후보 id> 나 --no-knowledge "<이유>"'
+    const command = (verb: string, rest: string) => `\`${orchWord()} request ${verb} ${record.id} --repo ${shQuote(record.repo)} ${rest} ${knowledge}\``
+    const config = required === false ? "설정에 finish.deploy_workflow 와 deploy_branch 를 적는다. " : ""
     if (action === "fail") steps.push(`fail 의 deployment 에는 unknown 이나 기록한 값 ${recorded.deployment} 을 적는다`)
     else if (recorded.deployment === "success") steps.push("deployment 를 success 로 적는다")
-    else if (recorded.deployment === "not_required" && !required) steps.push("deployment 를 not_required 로 적는다")
-    else steps.push(`머지 커밋이 든 성공한 배포 실행의 주소를 summary 에 적고 deployment 를 success 로 다시 부른다. 배포를 확인하지 못했으면 ${fail} 로 남긴다`)
+    // PR 이 없으면 머지 커밋이 없어 배포 실행으로 확인할 것이 없다
+    else if (!rows.length || (recorded.deployment === "not_required" && !required)) steps.push("deployment 를 not_required 로 적는다")
+    else {
+      const done = command("done", "--scope-version <버전> --result-file <JSON>")
+      steps.push(`${config}머지 커밋이 든 성공한 배포 실행의 주소를 summary 에, success 를 deployment 에 적고 ${done} 을 다시 부른다`)
+      steps.push(`배포를 확인하지 못했으면 ${command("fail", '--reason "<이유>"')} 로 남긴다`)
+    }
   }
   const line = `REQUEST-RESULT-UNCONFIRMED ${record.id} ${cells.join(" · ")}`
   return { ok: false, code: 3, line: withNext(line, steps.join(". ") || null) }

@@ -9,6 +9,8 @@ import { splitHeaders } from "./gh-etag.ts"
 import { activeMark, headerResetAt, HEADER_SHARE, leastRemaining, machineAccountKey, machineGhDir, markUntil, rateLimitOutput, readBudget, readMarks } from "./gh-rate-limit.ts"
 
 export const HOUR = 3600000
+// 호출 한도를 끈 GitHub Enterprise 서버에서 자체 상한(1%)을 셈하는 기준이다. github.com 의 기본 GraphQL 한도와 같게 둔다
+const UNLIMITED_BASE = 5000
 
 export type Page = { data?: Record<string, unknown>; errors?: { path?: unknown[]; type?: string; message?: string }[] }
 
@@ -54,6 +56,8 @@ export function refreshBudget(repo: string, id: string, deadline: number, begin:
   const account = machineAccountKey(process.env)
   const stats = { graphql: 0, points: 0, rest: 0 }
   let started = false
+  // GitHub Enterprise 는 호출 한도를 끌 수 있다. 그때 rate_limit 은 404 이고 GraphQL 의 rateLimit 은 null 이다
+  let unlimited = false
   let observed: Observation | undefined
   let observedAt = 0
   const left = () => {
@@ -109,6 +113,10 @@ export function refreshBudget(repo: string, id: string, deadline: number, begin:
             save()
             throw new Refused("GitHub가 조회를 거절해 이번 회차를 중단했다")
           }
+          if (q === null && host !== "github.com" && /^HTTP\/\S+ 404/.test(head) && /rate limiting is not enabled/i.test(String(page?.message))) {
+            unlimited = true
+            return { resources: { graphql: { limit: UNLIMITED_BASE, remaining: UNLIMITED_BASE, reset: (clock() + HOUR) / 1000 } } }
+          }
           if (!page || (response.code !== 0 && !page.data)) {
             const scope = errors?.some((e) => e.type === "INSUFFICIENT_SCOPES")
             throw new Error(scope ? "gh 토큰의 권한이 부족하다. Project 조회에는 read:project 가 필요하다" : "GitHub 응답을 확인하지 못했다")
@@ -132,6 +140,13 @@ export function refreshBudget(repo: string, id: string, deadline: number, begin:
         book.entries.push(entry)
         const page = call(text)
         const rate = page.data?.rateLimit
+        // 한도가 없는 서버는 비용을 알려주지 않는다. 예약한 값을 그대로 센다
+        if (unlimited && rate === null) {
+          stats.points += points
+          save()
+          left()
+          return page
+        }
         if (!Number.isSafeInteger(rate?.cost) || rate.cost < 0) throw new Error("GitHub 조회 비용 미확인")
         entry.points = rate.cost
         stats.points += rate.cost
