@@ -24,6 +24,8 @@
 
 `docker --context "$DOCKER_CONTEXT_NAME" version` 의 `Server` 에서 엔진 버전을 본다. 아래 예시는 `defaultMaxUsedSpace` 가 추가된 Docker Engine 28 이상에서 기존 설정에 합친다. [Docker Engine 28 설정 구현](https://github.com/moby/moby/blob/v28.0.0/daemon/config/builder.go)
 
+Docker Engine 28 이상에서 `defaultKeepStorage` 만 설정하면 최소 용량(`Reserved Space`)을 정한다. 상한을 설정하려면 `defaultMaxUsedSpace` 를 추가한다.
+
 `builder.gc.policy` 가 이미 있으면 그 규칙이 우선한다. 이때는 기존 정책의 마지막 전체 캐시 규칙(`all: true`, 필터 없음)에 `maxUsedSpace` 를 설정한다. 캐시를 남길 최소 용량(`reservedSpace` 또는 `defaultReservedSpace`, 이전 이름은 `keepStorage` 또는 `defaultKeepStorage`)이 상한보다 높으면 최소 용량도 조정한다. [사용자 정의 정리 정책](https://docs.docker.com/build/cache/garbage-collection/#custom-gc-policies-in-the-docker-daemon-configuration-file)
 
 ```json

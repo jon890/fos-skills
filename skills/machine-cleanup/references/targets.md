@@ -197,8 +197,10 @@ Docker 의 기본 빌더(`docker` 드라이버)는 주기적으로 빌드 캐시
    ```
 
 2. 설정 변경과 재시작은 사용자 승인 뒤에만 한다. `20GB` 는 예시다. 이미지와 볼륨에 필요한 디스크 여유를 먼저 남기고, 자주 돌리는 빌드의 캐시를 얼마나 유지할지 보고 상한을 고른다. [런타임별 설정](runtimes.md#빌드-캐시-상한-설정) 예시를 기존 설정에 합친다.
-3. [런타임별 재시작 방법](runtimes.md#빌드-캐시-상한-설정)을 따른다. 재시작 동안 실행 중인 컨테이너가 중단된다. 엔진이 돌아오면 같은 context 에서 `docker ps` 를 다시 실행해 필요한 컨테이너가 돌아왔는지 확인한다.
-4. `docker --context "$DOCKER_CONTEXT_NAME" buildx inspect "$DOCKER_CONTEXT_NAME"` 로 context 에 연결된 기본 빌더를 확인한다. `Driver: docker` 와 마지막 전체 캐시 규칙(`All: true`, 필터 없음)의 `Max Used Space` 를 본다. 출력의 단위가 GiB 이면 설정값과 같은 단위로 환산해 비교한다. [기본 빌더와 context](https://docs.docker.com/build/builders/#default-builder), [Buildx 출력 형식](https://github.com/docker/buildx/blob/master/commands/inspect.go)
+3. [런타임별 재시작 방법](runtimes.md#빌드-캐시-상한-설정)을 따른다. 재시작 동안 실행 중인 컨테이너가 중단된다. 엔진이 돌아오면 `docker --context "$DOCKER_CONTEXT_NAME" ps` 로 필요한 컨테이너가 돌아왔는지 확인한다.
+4. `docker --context "$DOCKER_CONTEXT_NAME" buildx inspect "$DOCKER_CONTEXT_NAME"` 로 context 에 연결된 기본 빌더를 확인한다. `Driver: docker` 와 마지막 전체 캐시 규칙(`All: true`, 필터 없음)의 `Max Used Space` 를 본다. [기본 빌더와 context](https://docs.docker.com/build/builders/#default-builder), [Buildx 출력 형식](https://github.com/docker/buildx/blob/master/commands/inspect.go)
+
+   Docker 는 이 설정의 `GB` 를 `GiB` 로 읽으므로 숫자를 그대로 비교한다. 예를 들어 `20GB` 를 설정하면 `20GiB` 로 표시된다. [Docker Engine 단위 처리](https://github.com/moby/moby/blob/master/daemon/internal/builder-next/controller.go)
 
 캐시가 줄면 먼저 VM 안에 여유 공간이 생긴다. 맥에서 공간을 돌려받고 확보량을 확인하려면 [5단계](../SKILL.md#5-재측정과-보고)의 `runtime_reclaim.ts` 를 쓴다. 런타임에 따라 스크립트가 VM 디스크를 회수하거나 런타임이 돌려준 공간을 잰다.
 
