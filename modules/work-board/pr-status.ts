@@ -1,4 +1,4 @@
-// 보드 창에서 쓰는 읽기 전용 PR 상태. 훅이 이 파일을 불러오므로 Node 내장 모듈은 쓰지 않는다.
+// 보드 창에서 쓰는 읽기 전용 PR 상태. 색은 창이 정한 열린 PR 의 것(open)만 넘기고 그 밖의 상태는 글자로만 알린다. 훅이 이 파일을 불러오므로 Node 내장 모듈은 쓰지 않는다.
 export type PrRef = { repo: string; number: number; merged?: boolean }
 export type PrSnapshot = { at?: number; state?: "OPEN" | "MERGED" | "CLOSED"; draft?: boolean; status: "ok" | "failed" | "deferred" }
 export type PrRefresh = { results: Record<number, PrSnapshot>; failed?: boolean }
@@ -20,11 +20,11 @@ export function linkedPrStatus(ref: PrRef, done: boolean, now: number, saved: Pr
   const merged = ref.merged || last?.state === "MERGED"
   const useLive = !merged && open && (liveIsNewer || (last?.state === "OPEN" && last.draft === open.draft))
   const state: Label | undefined = merged
-    ? { label: "머지됨", color: "green" }
+    ? { label: "머지됨" }
     : useLive
       ? open
       : last?.state === "CLOSED"
-        ? { label: "닫힘", color: "red" }
+        ? { label: "닫힘" }
         : last?.state === "OPEN"
           ? { label: last.draft ? "초안" : "열림" }
           : undefined
@@ -36,7 +36,7 @@ export function linkedPrStatus(ref: PrRef, done: boolean, now: number, saved: Pr
   return {
     known: Boolean(state),
     label: state?.label ?? (notice || "확인 전"),
-    color: state?.color ?? (notice ? "yellow" : undefined),
+    color: state?.color,
     dim: state?.dim,
     lead: state?.lead,
     note: [state && notice, stale && "오래됨"].filter(Boolean).join(" · "),
