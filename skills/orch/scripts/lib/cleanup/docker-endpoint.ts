@@ -81,7 +81,8 @@ function connect(raw: Runner, env: NodeJS.ProcessEnv): Connection {
     tried.push(`${at}: ${firstLine(result)}`)
     return false
   }
-  if (host && !context) {
+  // Docker CLI 는 두 환경 변수가 있으면 DOCKER_HOST 를 쓰는 default context 를 고른다.
+  if (host) {
     const endpoint = { name: "DOCKER_HOST", address: host, args: ["--host", host] }
     return probe(endpoint) ? { endpoint } : unavailable(tried.join(", "))
   }

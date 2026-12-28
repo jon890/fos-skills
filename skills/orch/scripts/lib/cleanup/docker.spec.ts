@@ -117,6 +117,23 @@ describe("정리할 Docker 엔진", () => {
     assert.deepEqual(calls, [])
   })
 
+  for (const [description, hostReply] of [
+    ["응답하면 그 소켓에서만 읽는다", ok("live-db\n")],
+    ["꺼져 있으면 context 로 바꾸지 않는다", fail("dial unix /tmp/explicit.sock: connect: connection refused")],
+  ] as const) {
+    test(`DOCKER_HOST 와 DOCKER_CONTEXT 를 모두 주고 DOCKER_HOST 가 ${description}`, () => {
+      const host = "unix:///tmp/explicit.sock"
+      const { runner, calls } = engine(undefined, { [host]: hostReply }, { DOCKER_HOST: host, DOCKER_CONTEXT: "colima" })
+      const result = runner(["ps"])
+      assert.equal(result.code, hostReply.code)
+      assert.equal(result.stdout, hostReply.stdout)
+      assert.ok(
+        calls.every((args) => args[0] === "--host" && args[1] === host),
+        JSON.stringify(calls),
+      )
+    })
+  }
+
   test("응답하는 로컬 엔진이 여럿이면 둘의 이름을 알리고 삭제 명령을 보내지 않는다", () => {
     const { runner, calls } = engine([local("default", true), local("colima"), local("desktop")])
     const reason = runner(["rm", "a"]).unavailable?.reason ?? ""
