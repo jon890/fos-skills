@@ -265,6 +265,7 @@
 | `knowledge/<적은 날>-<해시>.md` | 맥락 문서에 넣을 지식 후보 하나를 주제, 상태, 출처가 붙은 사실과 함께 적는다. | [`knowledge.schema.ts`](../skills/orch/scripts/core/knowledge.schema.ts) |
 | `night-log/<YYYY-MM-DD>.md` | 사용자가 없는 밤에 대신 정한 결정, 처리한 알림과 막힘, 아침에 물을 것을 날짜마다 적는다. | [`night-record.schema.ts`](../skills/orch/scripts/lib/records/night-record.schema.ts) |
 | `peer-boundary.json` | orch 루트에 두는, 두 맥 협업과 분배에서 이 저장소가 등록한 상대 목록이다. | [`repo-peers.schema.ts`](../skills/orch/scripts/lib/distribution/repo-peers.schema.ts) |
+| `previews/night-log-<YYYY-MM-DD>/summary-<해시 12자>.json` | 밤사이 보고서에 담은 기록과 그 시간에 머지한 PR 번호를 적어, 기록을 옮긴 뒤에도 보고서를 다시 그린다. | [`night-brief.schema.ts`](../skills/orch/scripts/lib/records/night-brief.schema.ts) |
 | `queue/launch-wait.json#waitBoard` | 대기 목록의 항목이 보드에 올린 작업과 바꾼 칸을 적어, 시작하지 않고 끝나면 그 일만 되돌리게 한다. | [`wait-board.schema.ts`](../skills/orch/scripts/lib/cloud/wait-board.schema.ts) |
 | `queue/open-pr-starts.json` | 열린 PR 상한에서 자리를 받았지만 아직 띄운 기록을 남기지 않은 새 작업을 적는다. | [`open-pr-starts.schema.ts`](../skills/orch/scripts/lib/launch/open-pr-starts.schema.ts) |
 | `state` | 상태 파일을 옮긴 저장소의 표지로, 옛 버전이 같은 자리에 폴더를 다시 만들지 못하게 막는다. | [`state-marker.schema.ts`](../skills/orch/scripts/lib/state-marker.schema.ts) |

@@ -82,6 +82,7 @@ describe("표의 행", () => {
       "orch doctor run": "스펙 DECISION23. 스킬 첫 점검이 Run 별 점검을 하지 않는다",
       "orch night add run": "밤사이 기록은 Run 에 묶이지 않는다. --run 은 morning 의 카드만 쓴다",
       "orch night check run": "꼴 검사는 Run 을 쓰지 않는다. --run 은 morning 의 카드만 쓴다",
+      "orch night brief run": "보고서만 다시 그려 Run 을 쓰지 않는다. --run 은 morning 의 카드만 쓴다",
       "orch knowledge add run": "후보 적기는 Run 에 묶이지 않는다. --run 은 send 의 요청만 쓴다",
       "orch knowledge list run": "후보 목록은 Run 을 쓰지 않는다. --run 은 send 의 요청만 쓴다",
       "orch knowledge set run": "상태 고치기는 Run 을 쓰지 않는다. --run 은 send 의 요청만 쓴다",
