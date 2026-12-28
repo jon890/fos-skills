@@ -33,7 +33,7 @@ const inside = (path: string, folder: string): boolean => {
 // 워크트리 하나에서 읽은 원격 주소. read 가 false 면 읽지 못한 것이 있다. sshCommand 는 core.sshCommand 의 값이고, null 은 정하지 않은 것, 없으면 아직 읽지 않은 것이다
 type Read = { urls: string[]; read: boolean; sshCommand?: string | null }
 
-// 다 읽은 답만 넣는다. dirs 는 워크트리마다, configs 는 git 설정 전체가 같은 워크트리끼리(readShared), hosts 는 ssh 별칭마다의 답이다.
+// 다 읽은 답만 넣는다. dirs 는 워크트리마다, configs 는 git 설정 전체가 같은 워크트리끼리(readChecked), hosts 는 ssh 별칭마다의 답이다.
 // 워크트리의 목록은 판정할 때마다 새로 본다. 그 사이 만든 워크트리도 빠지지 않는다.
 // direct 면 보내기 직전의 확인이다. 다른 워크트리의 답을 쓰지 않고 워크트리마다 읽으며, 읽는 사이 설정이 바뀌었는지도 모두 본다
 type Memory = { dirs: Map<string, Read>; configs: Map<string, Read>; hosts: Map<string, string>; direct: boolean }
@@ -125,7 +125,7 @@ function shareKey(config: string, main: string): string | null {
 }
 
 // 설정이 같은 다른 워크트리의 답을 쓰거나, 읽어서 그 답으로 남긴다. direct 면 나누지 않고 읽기만 한다.
-// 읽는 사이 브랜치나 설정이 바뀌면 읽은 주소가 지금의 것이 아닐 수 있다. 앞뒤의 설정이 다르거나 뒤의 것을 읽지 못하면 원격을 읽지 못한 것으로 답하고, 다음 판정이 다시 읽는다.
+// 읽는 사이 브랜치나 설정이 바뀌면 읽은 주소가 지금의 것이 아닐 수 있다. 앞뒤의 설정이 다르면(하나만 읽은 것도) 원격을 읽지 못한 것으로 답하고, 다음 판정이 다시 읽는다. direct 면 둘 다 읽지 못해도 그렇다.
 // 주 checkout 의 설정 파일은 상대 경로로 나와 나눌 수는 없지만, 같은 폴더의 앞뒤는 비교할 수 있다
 function readChecked(dir: string, main: string, memory: Memory): Read {
   const config = configOf(dir)
@@ -133,8 +133,8 @@ function readChecked(dir: string, main: string, memory: Memory): Read {
   const known = key === null ? undefined : memory.configs.get(key)
   if (known) return known
   const from = readRemotes(dir)
+  if (configOf(dir) !== config || (config === null && memory.direct)) return { ...from, read: false }
   if (config === null) return from
-  if (configOf(dir) !== config) return { ...from, read: false }
   // 같은 키가 여럿이면 마지막 값이 `git config --get` 의 답이다. 값 없이 키만 적은 것은 빈 값이다
   const command = [...config.matchAll(/\0core\.sshcommand(?:\n([^\0]*))?(?=\0)/g)].at(-1)
   from.sshCommand = command ? (command[1] ?? "").trim() : null

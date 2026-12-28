@@ -20,7 +20,7 @@ let repo: string
 // 워크트리마다의 origin. null 이면 읽지 못한다. 적지 않은 워크트리는 OWN 이다
 let urls: Record<string, string | null>
 // 워크트리마다의 git 설정 전체. 적지 않으면 `git config --list` 가 실패한다. 배열이면 부를 때마다 앞에서 하나씩 낸다
-let configs: Record<string, string | string[]>
+let configs: Record<string, string | (string | undefined)[]>
 // `ssh -G` 의 답. null 이면 풀지 못한다
 let sshHost: string | null
 let asked: string[]
@@ -229,19 +229,18 @@ test("보내기 직전의 확인은 설정이 같은 워크트리도 하나씩 �
 })
 
 // 읽는 사이 w2 가 includeIf 로 회사 원격이 생기는 브랜치로 옮겼다. 원격은 옮기기 전에 읽어 개인 주소다
-for (const [name, after] of [
-  ["연결 워크트리의 설정이 회사 원격으로 바뀌면", () => common() + entry("local", "/etc/work.inc", `remote.origin.url\n${COMPANY}`)],
-  ["뒤의 설정을 읽지 못하면", () => undefined],
-] as const)
+for (const [name, listings] of [
+  ["연결 워크트리의 설정이 회사 원격으로 바뀌면", (text) => [text, text + entry("local", "/etc/work.inc", `remote.origin.url\n${COMPANY}`)]],
+  ["뒤의 설정을 읽지 못하면", (text) => [text, undefined]],
+  ["앞의 설정을 읽지 못했으면", (text) => [undefined, text]],
+] as [string, (text: string) => (string | undefined)[]][])
   test(`원격을 읽는 사이 ${name} 읽지 못한 것으로 보고 보내지 않는다. 다음 판정은 새로 읽는다`, () => {
     const [w1, w2] = ["w1", "w2"].map(tree)
     const own = entry("local", ".git/config", `remote.origin.url\n${OWN}`)
     const changed = [repo, w1, w2]
     for (const dir of changed) {
-      const before = dir === repo ? own : common()
-      const later = after()
       const moved = () => {
-        configs = { [repo]: own, [w1]: common(), [w2]: common(), [dir]: later === undefined ? [before] : [before, later] }
+        configs = { [repo]: own, [w1]: common(), [w2]: common(), [dir]: listings(dir === repo ? own : common()) }
       }
       run(() => {
         moved()
@@ -268,6 +267,11 @@ for (const [name, after] of [
       run(() => withDirectReads(() => workRepoBlock(repo))),
       null,
       "설정이 그대로면 보낸다",
+    )
+    configs[w2] = []
+    assert.ok(
+      run(() => withDirectReads(() => workRepoBlock(repo))),
+      "앞뒤를 모두 읽지 못해도 보내지 않는다",
     )
   })
 
