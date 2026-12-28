@@ -97,45 +97,55 @@ describe("idleShellVerdict", () => {
 
 describe("closeRechecked", () => {
   const verdict = { close: ["t1", "t2"], exited: ["t2"] }
-  const same = (handles: string[]) => handles
-  const never = () => assert.fail("닫았다")
 
-  test("여전히 끝난 탭이면 닫고, 그사이 사라진 터미널은 뺀다", () => {
-    assert.deepEqual(
-      closeRechecked(verdict, same, () => [shell("t1"), tab("t2")]),
-      { value: ["t1", "t2"] },
+  // 목록을 차례로 돌려주며 닫는다. 닫은 핸들과 남길 이유를 낸다
+  function run(chosen: { close: string[]; exited: string[] }, ...lists: (ShellTerminal[] | null)[]): { closed: string[]; kept: string | null } {
+    const closed: string[] = []
+    const kept = closeRechecked(
+      chosen,
+      (handle) => void closed.push(handle),
+      () => (lists.length ? lists.shift()! : assert.fail("더 읽었다")),
     )
-    assert.deepEqual(
-      closeRechecked(verdict, same, () => [shell("t1")]),
-      { value: ["t1"] },
-    )
+    assert.equal(lists.length, 0, "닫을 때마다 바로 앞에서 읽는다")
+    return { closed, kept }
+  }
+
+  test("여전히 끝난 탭이면 하나씩 닫고, 그사이 사라진 터미널은 뺀다", () => {
+    assert.deepEqual(run(verdict, [shell("t1"), tab("t2")], [tab("t2")]), { closed: ["t1", "t2"], kept: null })
+    assert.deepEqual(run(verdict, [shell("t1")], []), { closed: ["t1"], kept: null })
   })
 
   test("그사이 셸이나 에이전트가 다시 열렸거나 목록을 읽지 못하면 아무것도 닫지 않는다", () => {
-    const why = (read: () => ShellTerminal[] | null) => {
-      const got = closeRechecked(verdict, never, read)
-      return "keep" in got ? got.keep : ""
+    const cases: [ShellTerminal[] | null, RegExp][] = [
+      [[shell("t1"), shell("t2", { connected: true })], /셸이 다시 열렸다\(터미널 t2\)/],
+      [[shell("t1"), tab("t2", { agentIdentity: "claude" })], /터미널 t2/],
+      [null, /^터미널 목록 조회 실패$/],
+    ]
+    for (const [listed, want] of cases) {
+      const { closed, kept } = run(verdict, listed)
+      assert.deepEqual(closed, [])
+      assert.match(kept ?? "", want)
     }
-    assert.match(
-      why(() => [shell("t1"), shell("t2", { connected: true })]),
-      /셸이 다시 열렸다\(터미널 t2\)/,
-    )
-    assert.match(
-      why(() => [shell("t1"), tab("t2", { agentIdentity: "claude" })]),
-      /터미널 t2/,
-    )
-    assert.equal(
-      why(() => null),
-      "터미널 목록 조회 실패",
-    )
+  })
+
+  test("앞 탭을 닫는 동안 뒤 탭의 셸이 다시 열렸거나 목록을 읽지 못하면 뒤 탭은 닫지 않고 멈춘다", () => {
+    const tabs = { close: ["t1", "t2", "t3"], exited: ["t1", "t2", "t3"] }
+    const first = [tab("t1"), tab("t2"), tab("t3")]
+    // 바로 다음 차례가 아닌 탭이 살아나도 멈춘다
+    for (const again of ["t2", "t3"]) {
+      const { closed, kept } = run(
+        tabs,
+        first,
+        ["t2", "t3"].map((one) => (one === again ? shell(one, { connected: true }) : tab(one))),
+      )
+      assert.deepEqual(closed, ["t1"])
+      assert.match(kept ?? "", new RegExp(`다시 열렸다\\(터미널 ${again}\\)`))
+    }
+    assert.deepEqual(run(tabs, first, null), { closed: ["t1"], kept: "터미널 목록 조회 실패" })
   })
 
   test("끝난 탭이 없으면 목록을 다시 읽지 않는다", () => {
-    const shells = { close: ["t1"], exited: [] }
-    assert.deepEqual(
-      closeRechecked(shells, same, () => assert.fail("다시 읽었다")),
-      { value: ["t1"] },
-    )
+    assert.deepEqual(run({ close: ["t1", "t2"], exited: [] }), { closed: ["t1", "t2"], kept: null })
   })
 })
 

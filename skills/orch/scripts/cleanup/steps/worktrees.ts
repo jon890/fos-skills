@@ -296,6 +296,7 @@ import {
   closeExitedTabs,
   closeForClosedPr,
   closeTerminals,
+  exitedAt,
   externalLaunched,
   foreignAt,
   foreignHandles,
@@ -1251,7 +1252,12 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
   const revived = closeExitedTabs(seen, path, args.apply, log)
   if (revived) return keep(revived, `남김 ${path}: ${revived}`)
   if (byDone) closeTerminals(openAt(seen, path), args.apply, log)
-  else if (closing && m.pr) closeForClosedPr(closing, m.pr, args.apply, log, "  ")
+  else if (closing && m.pr) {
+    // 끝난 탭은 위에서 이미 닫았다
+    const tabs = exitedAt(seen, path)
+    const left = closing.filter((handle) => !tabs.includes(handle))
+    closeForClosedPr(left, m.pr, args.apply, log, "  ")
+  }
   releaseDispatches(mine, args.apply, log, "  ")
   // 남은 프로세스를 끌지 정하는 판정. 터미널은 위에서 닫으므로 화면은 보지 않는다. PR 없이 끝난 워크트리는 화면까지 보고 이미 done 이다
   const finished = byDone ? judge({ rows: mine, pr: byPr ? (m.pr ?? { state: "MERGED" }) : "none", ahead: 0 }) : null
@@ -1291,12 +1297,14 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
     const verdict = unproven.length
       ? { keep: `다른 표기의 경로로 열려 worker 의 것인지 확인하지 못한 터미널 ${unproven.join(", ")}` }
       : idleShellVerdict({ path: target, terminals: shells, holders: holdersOf(path, REAL_HOST), claimed: args.foreign ?? new Set() })
-    const closeAll = (handles: string[]) => {
-      log(`  남은 프로세스 ${pids.length} 개가 유휴 셸뿐이다. Orca 터미널을 닫고 다시 시도한다`)
-      closeTerminals(handles, true, log, "유휴 셸 터미널")
+    let told = false
+    const close = (handle: string) => {
+      if (!told) log(`  남은 프로세스 ${pids.length} 개가 유휴 셸뿐이다. Orca 터미널을 닫고 다시 시도한다`)
+      told = true
+      closeTerminals([handle], true, log, "유휴 셸 터미널")
     }
-    const done = "keep" in verdict ? verdict : closeRechecked(verdict, closeAll)
-    if ("keep" in done) log(`  유휴 셸 터미널을 닫지 않는다: ${done.keep}`)
+    const kept = "keep" in verdict ? verdict.keep : closeRechecked(verdict, close)
+    if (kept) log(`  유휴 셸 터미널을 닫지 않는다: ${kept}`)
     else pids = await waitFree(path, args.wait, args.pollInterval)
   }
   if (pids.length && args.killHolders && !orphan) {

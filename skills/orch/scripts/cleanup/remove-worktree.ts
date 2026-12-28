@@ -632,12 +632,9 @@ async function closeIdleShells(target: string, main: string, pids: string[], mer
   // 앞의 소유 확인 뒤에 사용자가 넘겨받았을 수 있다. 닫기 바로 앞에서 다시 본다
   const reason = await blocker(target)
   if (reason) return { kept: reason }
-  const done = closeRechecked(verdict, (handles) => {
-    for (const handle of handles) out(closeTerminal(handle) ? `유휴 셸 터미널 닫음 ${handle}` : `유휴 셸 터미널 닫기 실패 ${handle}`)
-  })
-  if (!("keep" in done)) return true
-  out(`유휴 셸 터미널을 닫지 않는다: ${done.keep}`)
-  return false
+  const kept = closeRechecked(verdict, (handle) => out(closeTerminal(handle) ? `유휴 셸 터미널 닫음 ${handle}` : `유휴 셸 터미널 닫기 실패 ${handle}`))
+  if (kept) out(`유휴 셸 터미널을 닫지 않는다: ${kept}`)
+  return !kept
 }
 
 // 삭제 직전에 열린 PR 을 새로 조회한다. 조회에 실패하면 브랜치를 남긴다.

@@ -106,6 +106,16 @@ test("닫기 바로 앞에서 끝난 탭의 셸이 다시 열려 있거나 목�
   }
 })
 
+test("앞의 끝난 탭을 닫는 동안 뒤 탭의 셸이 다시 열리면 뒤 탭은 닫지 않고, 닫은 것만 알린다", () => {
+  const wt = realpathSync(tempDir())
+  const dead = (handle: string) => ({ handle, worktreePath: wt, connected: false, verdict: "exited" })
+  const { io, closed } = world([], [])
+  io.terminals = () => (closed.length ? [{ handle: "t2", worktreePath: wt, connected: true }] : [dead("t1"), dead("t2")])
+  const { result, stdout } = captured(() => closeIdleShells(wt, "", io))
+  assert.deepEqual([result, closed], [["t1"], ["t1"]])
+  assert.match(stdout, /^LAUNCH-SHELL t1 /m)
+})
+
 test("--terminal 로 이어 쓸 터미널은 판정에서 빼고 닫지 않는다", () => {
   const wt = realpathSync(tempDir())
   const { io, closed } = world(

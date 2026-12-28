@@ -232,13 +232,11 @@ async function closeShells(path: string): Promise<void> {
   const live = (await allWorkers()).filter((row) => LIVE_DISPATCH.has(String(row.dispatchStatus)))
   const verdict = idleShellVerdict({ path, terminals, holders, claimed: new Set(live.flatMap((row) => [...rowHandles(row)])) })
   if ("keep" in verdict) throw new Refused(verdict.keep)
-  const done = closeRechecked(verdict, (handles) => {
-    for (const handle of handles) {
-      if (!closeTerminal(handle)) throw new Refused(`터미널을 닫지 못했다: ${handle}`)
-      out(`빈 셸 터미널 닫음 ${handle}`)
-    }
+  const kept = closeRechecked(verdict, (handle) => {
+    if (!closeTerminal(handle)) throw new Refused(`터미널을 닫지 못했다: ${handle}`)
+    out(`빈 셸 터미널 닫음 ${handle}`)
   })
-  if ("keep" in done) throw new Refused(done.keep)
+  if (kept) throw new Refused(kept)
   for (let waited = 0; cwdUsers(path).length; waited++) {
     if (waited >= IDLE_GRACE) throw new Refused("터미널을 닫은 뒤에도 그 경로를 쓰는 프로세스가 남았다")
     pause()

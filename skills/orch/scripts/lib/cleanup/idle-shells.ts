@@ -23,7 +23,7 @@
 //     9  셸 수가 터미널 수보다 적다                                     남긴다. 작업 폴더를 옮긴 터미널이 있다
 //     그 밖                                                            그 경로의 터미널을 끝난 탭까지 모두 닫는다
 //     남길 이유에는 막은 터미널의 handle 과 할 일을 적는다.
-//     고른 터미널은 closeRechecked 로만 닫는다. 끝난 탭이 있으면 닫기 바로 앞에서 목록을 다시 읽는다.
+//     고른 터미널은 closeRechecked 로만 닫는다. 끝난 탭이 있으면 하나씩 닫기 바로 앞에서 목록을 다시 읽는다.
 //     경로는 터미널의 worktreePath 와 글자 그대로 비교한다. `orca terminal list` 가 워크트리 경로를 그대로 준다.
 //
 // 끝난 worker 의 터미널은 endedShellVerdict 가 worker 행으로 먼저 고르고, 위의 판정은 닫기 직전에 한다(cleanup/steps/ended-shells.ts).
@@ -101,23 +101,24 @@ export function idleShellVerdict(input: { path: string; terminals: readonly Shel
   return { close: all, exited }
 }
 
-// 터미널 목록을 다시 읽어, 끝난 탭으로 본 것이 여전히 끝난 탭인지 본다. 그사이 사라진 터미널은 닫을 것에서 뺀다.
-// 끝난 탭이 없으면 다시 읽지 않는다
-function recheckExited(verdict: Closing, read: () => ShellTerminal[] | null): { close: string[] } | { keep: string } {
-  if (verdict.exited.length === 0) return verdict
-  const listed = read()
-  if (listed === null) return { keep: "터미널 목록 조회 실패" }
-  const now = new Map(listed.map((t) => [t.handle, t] as const))
-  const revived = verdict.exited.filter((handle) => now.has(handle) && !exitedTab(now.get(handle)!))
-  if (revived.length) return { keep: `확인하는 사이 끝난 탭에서 셸이 다시 열렸다(터미널 ${revived.join(", ")}). ${closeHint(revived)}` }
-  return { close: verdict.close.filter((handle) => now.has(handle)) }
-}
-
-// 판정이 고른 터미널을 닫는다. 닫기 바로 앞의 다시 확인을 부르는 쪽이 빠뜨리지 않게 여기서 함께 한다.
-// 끝난 탭에서 셸이 다시 열렸거나 목록을 읽지 못하면 close 를 부르지 않고 남길 이유를 낸다
-export function closeRechecked<T>(verdict: Closing, close: (handles: string[]) => T, read: () => ShellTerminal[] | null = orcaTerminals): { value: T } | { keep: string } {
-  const now = recheckExited(verdict, read)
-  return "keep" in now ? now : { value: close(now.close) }
+// 판정이 고른 터미널을 하나씩 닫고, 다 닫지 못했으면 워크트리를 남길 이유를 낸다. 부르는 쪽이 다시 확인을 빠뜨리지 않게 여기서 함께 한다.
+// 끝난 탭이 있으면 하나를 닫을 때마다 바로 앞에서 목록을 다시 읽는다. 아직 닫지 않은 끝난 탭의 셸이 다시 열렸거나 목록을 읽지 못하면 거기서 멈춘다.
+// 그사이 사라진 터미널은 건너뛴다. 한계: 목록을 읽고 닫기 요청이 실행되기까지의 순간에 다시 열린 셸은 막지 못한다
+export function closeRechecked(verdict: Closing, close: (handle: string) => void, read: () => ShellTerminal[] | null = orcaTerminals): string | null {
+  const exited = new Set(verdict.exited)
+  for (const handle of verdict.close) {
+    if (verdict.exited.length) {
+      const listed = read()
+      if (listed === null) return "터미널 목록 조회 실패"
+      const now = new Map(listed.map((t) => [t.handle, t] as const))
+      const revived = [...exited].filter((one) => now.has(one) && !exitedTab(now.get(one)!))
+      if (revived.length) return `확인하는 사이 끝난 탭에서 셸이 다시 열렸다(터미널 ${revived.join(", ")}). ${closeHint(revived)}`
+      exited.delete(handle)
+      if (!now.has(handle)) continue
+    }
+    close(handle)
+  }
+  return null
 }
 
 // orch 가 띄운 worker 의 터미널을 닫아도 되는지 worker 행으로 본다. launched 는 그 터미널로 띄운 기록이 있는 dispatch 다.

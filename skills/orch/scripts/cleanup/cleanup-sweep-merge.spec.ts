@@ -982,6 +982,23 @@ describe("다른 Run 의 터미널", () => {
     lacks(calls(), "terminal close --terminal term_dead")
   })
 
+  test("머지 없이 닫힌 내 PR 의 워크트리를 지울 때 worker 의 터미널이 끝난 탭이면 닫기를 한 번만 요청한다", async () => {
+    const path = worktree("closed-once")
+    const head = git("-C", path, "rev-parse", "HEAD")
+    git("-C", fx.repo, "push", "-q", "origin", `${head}:refs/heads/main`)
+    git("-C", fx.repo, "push", "-q", "origin", "--delete", "closed-once")
+    fx.prs["closed-once"] = ["CLOSED", head]
+    fx.prAuthors["closed-once"] = "me"
+    fx.ghUser = "me"
+    const worker = (id: string) => ({ dispatchId: `ctx_${id}`, workerState: "succeeded", dispatchStatus: "completed", agentTerminalHandle: `term_${id}`, resource: { worktreeId: `x::${path}` } })
+    fx.workers = [worker("dead"), worker("open")]
+    fx.terminals = [deadTab(path), { handle: "term_open", worktreePath: path }]
+    const out = await runSweep(["--run", "run_x", "--remove-kept", path, "--apply"])
+    gone(path, out)
+    const closes = sweepCalls("terminal close").map((call) => /--terminal (\S+)/.exec(call)?.[1])
+    assert.deepEqual(closes, ["term_dead", "term_open"])
+  })
+
   test("PR 이 MERGED 가 아니면 터미널을 닫지 않는다", async () => {
     const path = freshGoneBranch("fresh")
     fx.terminals = [{ handle: "term_f", worktreePath: path }]

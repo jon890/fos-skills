@@ -200,13 +200,11 @@ async function closeShells(path: string, log: (line: string) => void): Promise<v
   const verdict = idleShellVerdict({ path, terminals: here, holders, claimed: new Set(live.flatMap((row) => [...rowHandles(row)])) })
   if ("keep" in verdict) throw new Kept(verdict.keep)
   if (holders.length !== open.length) throw new Kept("그 경로를 쓰는 셸 수가 터미널 수와 다르다")
-  const done = closeRechecked(verdict, (handles) => {
-    for (const handle of handles) {
-      if (!closeTerminal(handle)) throw new Kept(`빈 셸 터미널을 닫지 못했다: ${handle}`, true)
-      log(`주인 없음 빈 셸 터미널 닫음 ${handle} (${path})`)
-    }
+  const kept = closeRechecked(verdict, (handle) => {
+    if (!closeTerminal(handle)) throw new Kept(`빈 셸 터미널을 닫지 못했다: ${handle}`, true)
+    log(`주인 없음 빈 셸 터미널 닫음 ${handle} (${path})`)
   })
-  if ("keep" in done) throw new Kept(done.keep)
+  if (kept) throw new Kept(kept)
   for (let waited = 0; cwdUsers(path).length; waited++) {
     if (waited >= IDLE_GRACE) throw new Kept("터미널을 닫은 뒤에도 그 경로를 쓰는 프로세스가 남았다", true)
     run(["sleep", "1"])

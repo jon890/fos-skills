@@ -254,6 +254,18 @@ describe("리뷰 흔적", () => {
     )
   })
 
+  test("리뷰 워크트리의 첫 끝난 탭을 닫는 동안 둘째 탭의 셸이 다시 열리면 둘째 탭은 닫지 않고 워크트리를 남긴다", async () => {
+    fx.prViews["85"] = { state: "MERGED", headRefOid: prHead(85) }
+    const path = reviewWorktree(85)
+    fx.terminals = [deadTab(path, "term_0"), deadTab(path, "term_1")]
+    atTerminalList(() => calls().includes("terminal close"), revive)
+    const out = await runSweep(["--apply"])
+    assert.ok(existsSync(path), out)
+    has(out, `건너뜀 리뷰 워크트리 ${path} (#85): 확인하는 사이 끝난 탭에서 셸이 다시 열렸다(터미널 term_1)`)
+    assert.equal(sweepCalls("terminal close").length, 1)
+    lacks(calls(), "terminal close --terminal term_1")
+  })
+
   const late: [string, (path: string) => ListChange, string][] = [
     ["다른 터미널이 열려 있으면", (path) => (state) => void state.terminals.push({ handle: "term_new", worktreePath: path }), "끝난 탭을 닫은 뒤에도 Orca 터미널이 있다(term_new)"],
     [

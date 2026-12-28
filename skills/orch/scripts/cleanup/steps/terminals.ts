@@ -105,19 +105,16 @@ export function closeTerminals(handles: string[], apply: boolean, log: Log, what
   }
 }
 
-const exitedAt = (terminals: Terminal[], path: string): string[] => terminalsAt(terminals.filter(exitedTab), path)
+// 그 워크트리에 남은 끝난 탭
+export const exitedAt = (terminals: Terminal[], path: string): string[] => terminalsAt(terminals.filter(exitedTab), path)
 
-// 그 워크트리에 남은 끝난 탭을 닫는다. 그사이 셸이 다시 열렸거나 목록을 읽지 못했으면 닫지 않고, 워크트리를 남길 이유를 낸다
+// 그 워크트리에 남은 끝난 탭을 닫는다. 그사이 셸이 다시 열렸거나 목록을 읽지 못했으면 거기서 멈추고, 워크트리를 남길 이유를 낸다
 export function closeExitedTabs(listed: Terminal[], path: string, apply: boolean, log: Log): string | null {
   const exited = exitedAt(listed, path)
   if (!exited.length) return null
-  const close = (handles: string[]) => closeTerminals(handles, apply, log, "끝난 탭")
-  if (!apply) {
-    close(exited)
-    return null
-  }
-  const done = closeRechecked({ close: exited, exited }, close, liveTerminals)
-  return "keep" in done ? done.keep : null
+  if (apply) return closeRechecked({ close: exited, exited }, (handle) => closeTerminals([handle], true, log, "끝난 탭"), liveTerminals)
+  closeTerminals(exited, false, log, "끝난 탭")
+  return null
 }
 
 // 끝난 탭을 닫은 워크트리에 지우기 바로 앞에서 터미널이나 쓰는 프로세스가 남았으면 그 이유. listed 에 끝난 탭이 없었으면 다시 보지 않는다
