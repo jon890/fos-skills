@@ -14,7 +14,7 @@ import { parseAccountList, selectedCodexAccount } from "../accounts/worker-accou
 import { readCodexLimits } from "../accounts/codex-limits.ts"
 import { limitClearedAt } from "../worker/limit-cleared.ts"
 import { createHash } from "node:crypto"
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs"
 import { basename, dirname, join, posix, resolve } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { sections } from "../../../../../modules/kit/markdown-tables.ts"
@@ -329,9 +329,10 @@ function recordsAt(root: string): CloudRecord[] {
   const main = dirname(root)
   const name = existsSync(join(main, NEW_FOLDER, FOLDER_MARK)) ? NEW_FOLDER : (basename(root) as WorkFolderName)
   const folder = join(main, name)
-  const rows = existsSync(folder) ? withHeldFolder(main, name, () => cloudRecords({ root: folder })) : []
-  // 읽는 사이 이름이 바뀌었으면 빈 폴더를 읽었을 수 있다
-  if (!existsSync(folder)) throw new Error(unsure)
+  // 자리가 폴더가 아니면 기록이 다른 폴더에 있을 수 있다. 읽는 사이 이름이 바뀌어도 같다. 빈 목록으로 세지 않는다
+  const isFolder = () => statSync(folder, { throwIfNoEntry: false })?.isDirectory() === true
+  const rows = isFolder() ? withHeldFolder(main, name, () => cloudRecords({ root: folder })) : []
+  if (!isFolder()) throw new Error(unsure)
   return rows
 }
 

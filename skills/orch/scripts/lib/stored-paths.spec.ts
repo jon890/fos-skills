@@ -300,13 +300,34 @@ test("다른 저장소가 폴더를 정하지 못하면 클라우드 자리의 �
   const count = () => world.run(countActive)
   // 이동 표시를 잃은 .foreman 에 상태가 있고 .orch 는 없다
   renameSync(join(other, ".orch"), join(other, ".foreman"))
-  const blocked = count()
-  assert.equal(blocked.ok, false)
-  assert.match(blocked.ok ? "" : blocked.reason, /셀 수 없다\(.*other\/\.orch\): .*정할 수 없다/)
-  assert.deepEqual(readdirSync(dir), names)
+  const refused = (label: string) => {
+    const blocked = count()
+    assert.match(blocked.ok ? "" : blocked.reason, /셀 수 없다\(.*other\/\.orch\): .*정할 수 없다/, label)
+    assert.deepEqual(readdirSync(dir), names, label)
+  }
+  refused("자리가 없다")
+  writeFileSync(join(other, ".orch"), "")
+  refused("자리가 파일이다")
+  rmSync(join(other, ".orch"))
   // 정리하면 다시 센다
   renameSync(join(other, ".foreman"), join(other, ".orch"))
   assert.deepEqual(count(), { ok: true, count: 1 })
+})
+
+test("저장소를 폴더째 지웠거나 다른 곳으로 옮겼으면 클라우드 자리의 옛 줄을 지우고 시작을 막지 않는다", () => {
+  const other = world.addRepo("other")
+  editCloudRecords(other, (rows) => void rows.push(cloudRow("a", other)))
+  const dir = join(process.env.ORCH_MACHINE_DIR!, "cloud/active")
+  mkdirSync(dir, { recursive: true })
+  for (const move of [() => {}, () => moveFolder(other)]) {
+    move()
+    noteActive(other)
+    assert.equal(readdirSync(dir).length, 1)
+    renameSync(other, `${other}-away`)
+    assert.deepEqual(world.run(countActive), { ok: true, count: 0 })
+    assert.deepEqual(readdirSync(dir), [])
+    renameSync(`${other}-away`, other)
+  }
 })
 
 test("다른 저장소가 막혔거나 이름을 바꾸는 중이어도 자리에 적힌 폴더의 클라우드 작업을 기다리지 않고 센다", () => {
