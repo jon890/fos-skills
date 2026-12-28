@@ -1,0 +1,204 @@
+// 회사 저장소 판정이 한 구간 안에서 읽은 원격을 다시 쓰는 규칙을 가짜 git 으로 본다. 판정의 답은 work-mode.spec.ts 가 본다.
+import assert from "node:assert/strict"
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { afterEach, beforeEach, test } from "node:test"
+import { linkedWorktree, repoGit } from "../../../tests/helpers/repo-git.ts"
+import { remoteAnswer } from "../../../tests/helpers/ssh-answer.ts"
+import { withRun, type RunResult } from "../proc.ts"
+import { forgetRepoReads, repoKind, withRepoReads, workRepoBlock } from "./work-repo.ts"
+
+const OWN = "https://github.com/octo/app.git"
+const COMPANY = "https://git.example.com/team/app.git"
+const settings = { hosts: ["git.example.com"], paths: [] as string[] }
+const answer = (stdout: string, code = 0): RunResult => ({ code, stdout, stderr: "", timedOut: false })
+
+let root: string
+let saved: NodeJS.ProcessEnv
+let repo: string
+// 워크트리마다의 origin. null 이면 읽지 못한다. 적지 않은 워크트리는 OWN 이다
+let urls: Record<string, string | null>
+// 워크트리마다의 git 설정 전체. 적지 않으면 `git config --list` 가 실패한다
+let configs: Record<string, string>
+// `ssh -G` 의 답. null 이면 풀지 못한다
+let sshHost: string | null
+let asked: string[]
+
+beforeEach(() => {
+  saved = { ...process.env }
+  root = realpathSync(mkdtempSync(join(tmpdir(), "work-repo-")))
+  process.env.ORCH_MACHINE_DIR = join(root, "machine")
+  process.env.ORCH_MACHINE_CONFIG = join(root, "machine.json")
+  process.env.GIT_CEILING_DIRECTORIES = root
+  writeFileSync(join(root, "machine.json"), JSON.stringify({ work: { hosts: settings.hosts } }))
+  repo = join(root, "app")
+  mkdirSync(join(repo, ".git"), { recursive: true })
+  urls = {}
+  configs = {}
+  sshHost = "github.com"
+  asked = []
+})
+
+afterEach(() => {
+  for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key]
+  Object.assign(process.env, saved)
+  rmSync(root, { recursive: true, force: true })
+})
+
+const tree = (name: string): string => {
+  const dir = join(root, name)
+  linkedWorktree(repo, dir)
+  return dir
+}
+
+const run = <T>(action: () => T): T =>
+  withRun((argv, opts) => {
+    if (argv[0] === "ssh") return (asked.push("ssh"), sshHost === null ? answer("", 255) : answer(`hostname ${sshHost}\n`))
+    const dir = argv[2]
+    if (argv.includes("remote")) {
+      if (!argv.includes("get-url")) asked.push(`remote ${dir.slice(root.length + 1)}`)
+      const url = dir in urls ? urls[dir] : OWN
+      return url === null ? answer("", 128) : remoteAnswer(argv, { origin: url })
+    }
+    if (argv.includes("core.sshCommand")) return (asked.push("sshCommand"), answer("", 1))
+    if (argv.includes("--list")) return dir in configs ? answer(configs[dir]) : answer("", 128)
+    return repoGit(() => answer("", 1))(argv, opts)
+  }, action)
+
+// 앞서 센 것을 돌려주고 비운다
+const reads = (): string[] => asked.splice(0)
+const kind = (at = repo) => repoKind(at, settings)
+
+test("한 구간에서 같은 저장소는 한 번만 읽는다. 어느 워크트리에서 부르든, 두 물음을 섞어도 같다", () => {
+  const linked = tree("w1")
+  urls = { [repo]: "git@code:octo/app.git", [linked]: "git@code:octo/app.git" }
+  run(() =>
+    withRepoReads(() => {
+      assert.deepEqual([kind(), workRepoBlock(repo), kind(linked), workRepoBlock(linked), kind()], ["personal", null, "personal", null, "personal"])
+    }),
+  )
+  assert.deepEqual(reads().sort(), ["remote app", "remote w1", "ssh", "sshCommand", "sshCommand"])
+})
+
+test("기다린 뒤에도 같은 구간이면 다시 읽지 않고, 구간 안에서 새로 만든 워크트리만 더 읽는다", async () => {
+  await run(() =>
+    withRepoReads(async () => {
+      kind()
+      await new Promise((resolve) => setImmediate(resolve))
+      assert.equal(kind(), "personal")
+      assert.deepEqual(reads(), ["remote app"])
+      urls[tree("w1")] = COMPANY
+      assert.equal(kind(), "work")
+      assert.deepEqual(reads(), ["remote w1"])
+    }),
+  )
+})
+
+test("구간이 끝나고 원격이 바뀌면 새 답이 나온다. 구간을 열지 않은 프로세스는 부를 때마다 읽는다", () => {
+  run(() => {
+    const tick = () => withRepoReads(() => [kind(), workRepoBlock(repo)?.work, kind()])
+    assert.deepEqual(tick(), ["personal", undefined, "personal"])
+    urls[repo] = COMPANY
+    assert.deepEqual(tick(), ["work", true, "work"])
+    urls[repo] = OWN
+    assert.equal(kind(), "personal")
+    urls[repo] = COMPANY
+    assert.equal(kind(), "work")
+    // 다른 명령을 같은 프로세스에서 부른 것처럼 안에서 다시 연 구간은 바깥이 읽은 것을 쓰지 않는다
+    withRepoReads(() => {
+      kind()
+      urls[repo] = OWN
+      assert.deepEqual([kind(), withRepoReads(() => kind())], ["work", "personal"])
+    })
+  })
+})
+
+test("읽지 못한 답은 같은 구간에서도 다음에 다시 읽는다. 읽은 워크트리는 다시 읽지 않는다", () => {
+  const linked = tree("w1")
+  urls[linked] = null
+  run(() =>
+    withRepoReads(() => {
+      assert.deepEqual([kind(), workRepoBlock(repo)?.settled], ["unknown", undefined])
+      assert.deepEqual(reads(), ["remote app", "remote w1", "remote w1"])
+      urls[linked] = COMPANY
+      assert.deepEqual([kind(), workRepoBlock(repo)?.work], ["work", true])
+      assert.deepEqual(reads(), ["remote w1"])
+    }),
+  )
+})
+
+test("풀지 못한 ssh 별칭은 한 판정 안에서만 다시 쓰고, 다음 판정이 다시 푼다", () => {
+  urls[repo] = "git@code:octo/app.git"
+  sshHost = null
+  run(() =>
+    withRepoReads(() => {
+      assert.equal(kind(), "unknown")
+      assert.deepEqual(reads(), ["remote app", "ssh"], "받는 주소와 올리는 주소가 같은 별칭이다")
+      sshHost = "git.example.com"
+      assert.deepEqual([kind(), kind()], ["work", "work"])
+      assert.deepEqual(reads(), ["ssh"])
+    }),
+  )
+})
+
+test("읽은 것을 버리면 같은 구간에서도 바뀐 원격을 보고, 그 뒤의 판정도 새 답을 쓴다", () => {
+  run(() =>
+    withRepoReads(() => {
+      assert.equal(workRepoBlock(repo), null)
+      urls[repo] = COMPANY
+      assert.equal(workRepoBlock(repo), null, "버리기 전에는 읽은 답이다")
+      forgetRepoReads()
+      assert.deepEqual([workRepoBlock(repo)?.work, kind()], [true, "work"])
+    }),
+  )
+})
+
+test("git 설정 전체가 같은 연결 워크트리는 하나만 읽고, 설정이 다르거나 저장소를 찾지 못한 워크트리는 따로 읽는다", () => {
+  const [w1, w2, codex1, codex2, branch, blank, broken, other] = ["w1", "w2", "codex1", "codex2", "branch", "blank", "broken", "other"].map(tree)
+  const entry = (scope: string, file: string, text: string) => `${scope}\0file:${file}\0${text}\0`
+  const common = (at = repo) => entry("global", "/home/.gitconfig", "user.name\nme") + entry("local", join(at, ".git/config"), `remote.origin.url\n${OWN}`)
+  const own = (dir: string) => common() + entry("worktree", join(repo, ".git/worktrees", dir, "config.worktree"), "core.sshcommand\nssh -i key")
+  configs = {
+    [w1]: common(),
+    [w2]: common(),
+    // 자리는 다르지만 내용이 같은 config.worktree 다
+    [codex1]: own("codex1"),
+    [codex2]: own("codex2"),
+    // includeIf 로 원격이 하나 바뀐 워크트리
+    [branch]: common() + entry("local", "/home/work.inc", `remote.origin.url\n${COMPANY}`),
+    // git 은 저장소를 찾지 못해도 전역 설정만 내고 성공한다. 공용 설정이 빈 저장소와 구분되지 않는다
+    [blank]: entry("global", "/home/.gitconfig", "user.name\nme"),
+    [broken]: entry("global", "/home/.gitconfig", "user.name\nme"),
+    // 워크트리가 있던 자리에 다른 저장소를 받았다
+    [other]: common(join(root, "elsewhere")),
+  }
+  assert.equal(
+    run(() => kind()),
+    "personal",
+  )
+  const alone = ["remote app", "remote blank", "remote branch", "remote broken", "remote codex1", "remote other", "remote w1"]
+  assert.deepEqual(reads().sort(), alone)
+  for (const dir of [branch, broken, other]) {
+    urls = { [dir]: COMPANY }
+    assert.equal(
+      run(() => kind()),
+      "work",
+      dir,
+    )
+    urls = { [dir]: null }
+    assert.equal(
+      run(() => kind()),
+      "unknown",
+      dir,
+    )
+  }
+  // 읽지 못한 답은 설정이 같은 다른 워크트리에도 쓰지 않는다
+  reads()
+  urls = { [w1]: null }
+  assert.equal(
+    run(() => kind()),
+    "unknown",
+  )
+  assert.deepEqual(reads().sort(), [...alone, "remote w2"])
+})

@@ -4,15 +4,17 @@
 //   workRepoBlock   클라우드로 보내지 않을 이유. git 이 쓰는 원격 주소가 모두 정확히 github.com 이라고 확인한 저장소만 보낸다.
 //                   회사 목록에 없다는 것은 근거가 아니다. 다르게 적힌 이름과 풀지 못한 별칭은 하나씩 맞히지 않고 맥에 남긴다
 //
+// 같은 구간(withRepoReads) 안에서는 한 번 읽은 워크트리를 다시 읽지 않는다. 구간은 루프의 틱 하나나 명령 하나다.
 // 자리(lib/machine/machine-capacity.ts), 대기 목록의 차례(lib/launch/launch-queue.ts), 클라우드의 확인(lib/cloud/records.ts 의 cloudOff, lib/cloud/gate.ts 의 cloudRepo)이 쓴다.
 // 설계: docs/features/orch/machine-load/design.md 의 「출근 모드」.
+import { AsyncLocalStorage } from "node:async_hooks"
 import { readdirSync, readFileSync, statSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { ConfigError } from "../../core/config.ts"
 import { real } from "../fs.ts"
-import { git, mainCheckout } from "../git.ts"
+import { git, gitMemoKey, mainCheckout } from "../git.ts"
 import { expandUser } from "../paths.ts"
-import { run } from "../proc.ts"
+import { run, type RunResult } from "../proc.ts"
 import { workSettings, type WorkSettings } from "./machine-config.ts"
 
 // unknown 은 원격이나 ssh 별칭을 읽지 못한 것이다
@@ -24,6 +26,29 @@ const CLOUD_HOST = "github.com"
 const inside = (path: string, folder: string): boolean => {
   const root = real(expandUser(folder)).replace(/\/+$/, "")
   return path === root || path.startsWith(`${root}/`)
+}
+
+// ---- 읽은 것의 기억 ---------------------------------------------------------------------------------------------
+
+// 워크트리 하나에서 읽은 원격 주소. read 가 false 면 읽지 못한 것이 있다. sshCommand 는 읽은 core.sshCommand 의 답이다
+type Read = { urls: string[]; read: boolean; sshCommand?: RunResult }
+
+// 다 읽은 답만 넣는다. dirs 는 워크트리마다, configs 는 git 설정 전체가 같은 워크트리끼리(sameConfig), hosts 는 ssh 별칭마다의 답이다.
+// 워크트리의 목록은 판정할 때마다 새로 본다. 그 사이 만든 워크트리도 빠지지 않는다
+type Memory = { dirs: Map<string, Read>; configs: Map<string, Read>; hosts: Map<string, string> }
+
+const memories = new AsyncLocalStorage<Memory>()
+const emptyMemory = (): Memory => ({ dirs: new Map(), configs: new Map(), hosts: new Map() })
+// 구간 밖에서는 판정 하나가 끝나면 버린다. 상주 루프의 부모처럼 오래 도는 프로세스에 옛 답이 남지 않는다
+const memoryNow = (): Memory => memories.getStore() ?? emptyMemory()
+
+// action 과 거기서 이어진 비동기 흐름이 읽은 답을 함께 쓴다. 안에서 다시 열면 새로 읽는다
+export const withRepoReads = <T>(action: () => T): T => memories.run(emptyMemory(), action)
+
+// 이 구간이 읽은 것을 버린다. 클라우드로 보내기 직전의 확인(lib/cloud/work-place.ts 의 sendRefusal)이 부른다
+export function forgetRepoReads(): void {
+  const memory = memories.getStore()
+  for (const answers of memory ? [memory.dirs, memory.configs, memory.hosts] : []) answers.clear()
 }
 
 // ---- 원격 -------------------------------------------------------------------------------------------------------
@@ -59,24 +84,52 @@ function worktreesOf(given: string): Worktrees {
   return { places, lost, hidden }
 }
 
-type Remotes = Worktrees & { urls: { url: string; dir: string }[]; read: boolean }
+type Remotes = Worktrees & { urls: { url: string; dir: string; from: Read }[]; read: boolean }
 
-// 워크트리마다 원격 이름을 읽고, 이름마다 받는 주소와 올리는 주소를 모두 읽는다. insteadOf, config.worktree, includeIf 는 git 이 이미 적용한 값이다.
+// 원격 이름을 읽고, 이름마다 받는 주소와 올리는 주소를 모두 읽는다. insteadOf, config.worktree, includeIf 는 git 이 이미 적용한 값이다.
 // `git remote -v` 는 쓰지 않는다. 받는 주소가 여럿이고 올리는 주소가 따로 있으면 첫 받는 주소만 낸다.
 // 이름 앞의 `--` 는 하이픈으로 시작하는 이름을 옵션으로 읽지 않게 한다
-function remotesOf(given: string): Remotes {
+function readRemotes(dir: string): Read {
+  const listed = git(dir, ["remote"])
+  const found: Read = { urls: [], read: listed.code === 0 }
+  for (const name of listed.code === 0 ? listed.stdout.split("\n").filter(Boolean) : []) {
+    for (const push of [[], ["--push"]]) {
+      const all = git(dir, ["remote", "get-url", ...push, "--all", "--", name])
+      const urls = all.code === 0 ? all.stdout.split("\n").filter(Boolean) : []
+      if (urls.length === 0) found.read = false
+      found.urls.push(...urls)
+    }
+  }
+  return found
+}
+
+// 이 연결 워크트리에서 git 이 쓰는 설정 전체. 같은 저장소의 두 워크트리에서 이 글이 같으면 원격 주소와 core.sshCommand 의 답도 같다.
+// git 이 그 워크트리에서 찾고 적용한 값이라 config.worktree 와 includeIf 의 차이가 여기에 드러난다. 옛 방식의 원격 파일(.git/remotes)은 공용 폴더에 있다.
+// `git config` 는 저장소를 찾지 못해도 성공하므로 주 checkout 의 설정 파일을 읽었을 때만 쓴다. 다른 저장소로 바뀐 폴더와 깨진 워크트리는 null 이라 따로 읽는다.
+// config.worktree 의 자리는 워크트리마다 달라 빼고 내용만 견준다. 비밀값이 들 수 있어 견주는 데만 쓴다
+function sameConfig(dir: string, main: string): string | null {
+  const all = git(dir, ["config", "--list", "--show-scope", "--show-origin", "-z"])
+  if (all.code !== 0 || !all.stdout.includes(`local\0file:${join(main, ".git", "config")}\0`)) return null
+  return `${main}\0${all.stdout.replace(/(^|\0)worktree\0file:[^\0]*\0/g, "$1worktree\0\0")}`
+}
+
+function remotesOf(given: string, memory: Memory): Remotes {
   const found: Remotes = { ...worktreesOf(given), urls: [], read: true }
+  const [main] = found.places
   for (const dir of found.places) {
-    const listed = git(dir, ["remote"])
-    if (listed.code !== 0) found.read = false
-    for (const name of listed.code === 0 ? listed.stdout.split("\n").filter(Boolean) : []) {
-      for (const push of [[], ["--push"]]) {
-        const all = git(dir, ["remote", "get-url", ...push, "--all", "--", name])
-        const urls = all.code === 0 ? all.stdout.split("\n").filter(Boolean) : []
-        if (urls.length === 0) found.read = false
-        found.urls.push(...urls.map((url) => ({ url, dir })))
+    const key = gitMemoKey(dir)
+    let from = memory.dirs.get(key)
+    if (!from) {
+      // 견줄 연결 워크트리가 둘은 있어야 줄어든다. 주 checkout 은 설정 파일의 자리가 상대 경로로 나와 늘 따로 읽는다
+      const config = dir !== main && found.places.size > 2 ? sameConfig(dir, main) : null
+      from = (config === null ? undefined : memory.configs.get(config)) ?? readRemotes(dir)
+      if (from.read) {
+        memory.dirs.set(key, from)
+        if (config !== null) memory.configs.set(config, from)
       }
     }
+    found.read &&= from.read
+    for (const url of from.urls) found.urls.push({ url, dir, from })
   }
   return found
 }
@@ -96,19 +149,19 @@ function addressOf(url: string): Address | null {
 type Resolve = (address: Address) => string | null
 
 // ssh 설정의 별칭을 실제 호스트로 푼다. `Match` 는 사용자와 포트에 따라 다른 호스트를 고를 수 있어 함께 준다. 풀지 못하면 null 이다.
-// 상주 루프는 오래 돌아 그 사이 ssh 설정이 바뀔 수 있다. 답은 한 번의 판정 안에서만 다시 쓴다
-function resolver(): Resolve {
-  const answers = new Map<string, string | null>()
+// 풀지 못한 답은 이 판정 안에서만 다시 쓴다
+function resolver(memory: Memory): Resolve {
+  const failed = new Set<string>()
   return ({ host, user, port }) => {
     if (host.startsWith("-") || user?.startsWith("-")) return null
     const argv = ["ssh", "-G", ...(port ? ["-p", port] : []), ...(user ? ["-l", user] : []), host]
     const key = argv.join(" ")
-    let name = answers.get(key)
-    if (name === undefined) {
-      const done = run(argv)
-      name = (done.code === 0 && done.stdout.match(/^hostname (\S+)$/m)?.[1]) || null
-      answers.set(key, name)
-    }
+    const known = memory.hosts.get(key)
+    if (known !== undefined || failed.has(key)) return known ?? null
+    const done = run(argv)
+    const name = (done.code === 0 && done.stdout.match(/^hostname (\S+)$/m)?.[1]) || null
+    if (name === null) failed.add(key)
+    else memory.hosts.set(key, name)
     return name
   }
 }
@@ -134,7 +187,10 @@ function kindOf({ places, urls, read }: Remotes, settings: Rules, hostOf: Resolv
 }
 
 // 원격 가운데 하나라도 회사 호스트면 회사 저장소다. 개인 복사본의 upstream 이 회사 저장소여도 코드는 회사의 것이다
-export const repoKind = (repo: string, settings: Rules): RepoKind => kindOf(remotesOf(repo), settings, resolver())
+export function repoKind(repo: string, settings: Rules): RepoKind {
+  const memory = memoryNow()
+  return kindOf(remotesOf(repo, memory), settings, resolver(memory))
+}
 
 // ---- 클라우드 ---------------------------------------------------------------------------------------------------
 
@@ -143,20 +199,22 @@ export const repoKind = (repo: string, settings: Rules): RepoKind => kindOf(remo
 const WORD = "(?:'[^'\\n]*'|\"[^\"$`\\\\\\n]*\"|[^\\s'\"$`\\\\;&|<>()])+"
 const PLAIN_SSH = new RegExp(`^(?:[^\\s'"$]*/)?ssh(?:\\s+(?:-i\\s*${WORD}|-o\\s*(?=['"]?(?:IdentitiesOnly|IdentityAgent)=)${WORD}))*$`)
 
-function plainSsh(dir: string): boolean {
+function plainSsh(dir: string, from: Read): boolean {
   if (process.env.GIT_SSH_COMMAND === undefined && process.env.GIT_SSH !== undefined) return PLAIN_SSH.test(process.env.GIT_SSH)
   if (process.env.GIT_SSH_COMMAND !== undefined) return PLAIN_SSH.test(process.env.GIT_SSH_COMMAND.trim())
-  const set = git(dir, ["config", "--get", "core.sshCommand"])
+  const set = from.sshCommand ?? git(dir, ["config", "--get", "core.sshCommand"])
+  // 1 은 값이 없다는 답이다. 다른 코드는 읽지 못한 것이다
+  if (set.code === 0 || set.code === 1) from.sshCommand = set
   return set.code === 1 || (set.code === 0 && PLAIN_SSH.test(set.stdout.trim()))
 }
 
 // 원격이 모두 정확히 github.com 이면 null 이다. settled 는 원격을 다 읽고 정한 답이라 기다려도 풀리지 않는 것이다
 function notGithub({ urls, read, lost, hidden }: Remotes, hostOf: Resolve): { settled: boolean } | null {
-  const hosts = urls.map(({ url, dir }) => {
+  const hosts = urls.map(({ url, dir, from }) => {
     const address = addressOf(url)
     if (!address?.ssh) return address?.port === undefined ? (address?.host ?? "") : ""
     const host = hostOf(address)
-    return host === null || plainSsh(dir) ? host : ""
+    return host === null || plainSsh(dir, from) ? host : ""
   })
   if (read && !lost && !hidden && hosts.length > 0 && hosts.every((host) => host === CLOUD_HOST)) return null
   return { settled: read && !lost && !hosts.includes(null) }
@@ -175,8 +233,9 @@ export function workRepoBlock(repo: string): { reason: string; work?: true; sett
     return { reason: `회사 저장소인지 확인하지 못했다: ${error.message}`, fix: CONFIG_FIX }
   }
   if (!settings.split) return null
-  const remotes = remotesOf(repo)
-  const hostOf = resolver()
+  const memory = memoryNow()
+  const remotes = remotesOf(repo, memory)
+  const hostOf = resolver(memory)
   if (kindOf(remotes, settings, hostOf) === "work") return { reason: "회사 저장소라 클라우드로 보내지 않는다(머신 설정 work.hosts, work.paths)", work: true, settled: true }
   const other = notGithub(remotes, hostOf)
   if (!other) return null
