@@ -40,7 +40,9 @@ test("성공한 CronCreate 뒤 예약 구역에 일정과 할 일을 그린다",
   expect(created).toEqual({ result: { id: "job-1", humanSchedule: "5분마다", recurring: true, nextFireAt: at + 5 * 60 * 1000 } })
   const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
   expect(await ui.find({ type: "Box", key: "schedules" })).toBeTruthy()
-  expect(await ui.find({ type: "Text", text: /^오늘 \d\d:\d\d  ↻ CI 확인 · 5분마다$/ })).toBeTruthy()
+  expect(await ui.find({ type: "Text", text: /^오늘 \d+\/\d+ \(.\)$/ })).toBeTruthy()
+  expect(await ui.find({ type: "Text", text: /^\d\d:\d\d$/ })).toBeTruthy()
+  expect(await ui.find({ type: "Text", text: /^CI 확인  5분 뒤  ↻ 5분마다$/ })).toBeTruthy()
   expect(await ui.find({ type: "Text", text: /^cron / })).toBeUndefined()
   await ui.press({ key: "fold-schedule:job-1:detail" })
   expect(await ui.find({ type: "Text", text: /^cron \*\/5 \* \* \* \* · 만료 / })).toBeTruthy()
@@ -63,6 +65,15 @@ test("한 번만 도는 예약은 실행 시각이 지나면 화면에서 사라
   await ui.unmount()
 })
 
+// 머지 큐 명령의 답에 독립 검증 판정이 없으면 모든 PR 이 막히지 않은 것으로 채운다. 검증 표시는 look-now.spec.ts 가 본다
+function withVerifications(argv: string[], result) {
+  if (!argv.some((arg) => String(arg).endsWith("/work-board/bin/merge-queue.ts")) || !argv.includes("--prs")) return result
+  const view = result.exitCode === 0 ? JSON.parse(result.stdout) : { enabled: false, running: false, prs: {}, error: null }
+  const pulls = JSON.parse(argv[argv.indexOf("--prs") + 1]) as { number: number; head: string }[]
+  const verifications = Object.fromEntries(pulls.map(({ number, head }) => [number, { head, state: "clear" }]))
+  return { exitCode: 0, stdout: JSON.stringify({ verifications, ...view }), stderr: "" }
+}
+
 async function start(
   $,
   on,
@@ -78,7 +89,7 @@ async function start(
   on("ui.open", () => ({ value: { isPlaced: true } }))
   on("session.start", (_, e) => ({ cwd: e.cwd }))
   on("session.cwd", () => ({ value: "/repo" }))
-  on("process.run", (_, e) => ({ value: e.argv[0] === "git" ? { exitCode: 0, stdout: "/repo/.git\n", stderr: "" } : processResult(e.argv) }))
+  on("process.run", (_, e) => ({ value: e.argv[0] === "git" ? { exitCode: 0, stdout: "/repo/.git\n", stderr: "" } : withVerifications(e.argv, processResult(e.argv)) }))
   on("fs.exists", (_, e) => ({ value: e.path === "/repo/.orch/board.json" }))
   on("fs.read", () => ({ value: typeof board === "function" ? board() : board }))
   on("clock.now", () => ({ value: typeof now === "function" ? now() : now }))
@@ -887,7 +898,15 @@ test("큐를 쓰는 저장소에서 열린 PR 아래에 머지 줄을 붙이고,
   // 머지 줄은 gh 를 부르지 않는다. PR 은 별도 주기로 orch 공유 캐시를 읽는다.
   expect(calls.filter((argv) => argv[0] === "gh")).toEqual([])
   expect(calls.filter((argv) => String(argv[2]).endsWith("/github.ts") && argv[3] === "prs").length).toBeGreaterThan(0)
-  expect(calls.find((argv) => String(argv[2]).endsWith("merge-queue.ts"))).toEqual(["node", "--disable-warning=ExperimentalWarning", expect.stringContaining("merge-queue.ts"), "--repo", "/repo"])
+  expect(calls.find((argv) => String(argv[2]).endsWith("merge-queue.ts"))).toEqual([
+    "node",
+    "--disable-warning=ExperimentalWarning",
+    expect.stringContaining("merge-queue.ts"),
+    "--repo",
+    "/repo",
+    "--prs",
+    expect.any(String),
+  ])
   await ui.unmount()
 })
 
@@ -1617,7 +1636,7 @@ test("누른 항목의 클라우드 작업만 펼쳐지고 다시 누르면 접�
   await ui.unmount()
 })
 
-test("기한이 지났거나 되돌리는 중인 클라우드 작업은 접혀 있어도 지금 볼 것에 한 줄씩 보인다", async ($, on) => {
+test("기한이 지났거나 되돌리는 중인 클라우드 작업은 접힌 제목에 수로만 세고 펼치면 상태가 보인다", async ($, on) => {
   const sessions = [cloudJob("late", "a", "overdue"), cloudJob("back", "a", "ended"), cloudJob("fine", "a")]
   await start(
     $,
@@ -1626,15 +1645,17 @@ test("기한이 지났거나 되돌리는 중인 클라우드 작업은 접혀 �
     CLOUD_BOARD,
   )
   const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
-  await until(async () => (await shownText(ui, "look-now")).includes("late 작업"))
-  const shown = await shownText(ui, "look-now")
-  expect(shown).toContain("☁ late 작업  ·  기한 지남")
-  expect(shown).toContain("☁ back 작업  ·  시작하지 못해 되돌리는 중")
-  expect(shown).not.toContain("fine 작업")
-  // 막히지 않은 작업에는 빨간색을 쓰지 않는다. 상자와 항목은 접힌 채다
-  expect(redTexts((await ui.find({ type: "Box", key: "look-now" })) as Drawn)).toEqual([])
-  expect(await shownText(ui, "live-clouds")).toBe("클라우드 작업  도는 중 2  ·  기한 지남 1")
+  await until(async () => Boolean(await ui.find({ type: "Box", key: "live-clouds" })))
+  expect(await shownText(ui, "live-clouds")).toBe("클라우드 작업  도는 중 2  ·  코디네이터가 처리 중 2")
+  expect(await ui.find({ type: "Text", text: /late 작업/ })).toBeUndefined()
   expect(await shownText(ui, "item-a")).not.toContain("late 작업")
+  await ui.press({ key: "fold-live-clouds-rows" })
+  const shown = await shownText(ui, "live-clouds")
+  expect(shown).toMatch(/late 작업  ·  기한 지남/)
+  expect(shown).toMatch(/back 작업  ·  시작하지 못해 되돌리는 중/)
+  // 막히지 않은 작업에는 빨간색을 쓰지 않는다
+  expect(redTexts((await ui.find({ type: "Box", key: "live-clouds" })) as Drawn)).toEqual([])
+  await ui.press({ key: "fold-live-clouds-rows" })
   // 세션 링크는 펼친 줄에만 건다
   expect(await sessionLinks(ui)).toEqual([])
   await ui.unmount()
@@ -1857,7 +1878,7 @@ test("취소 여럿과 required 실패만 있으면 모든 자리가 검사 멈�
     expect(redTexts(place)).toEqual([])
   }
   expect((await ui.find({ type: "Text", text: /^검사 멈춤$/ }))?.props.dimColor).toBe(true)
-  expect(await ui.find({ type: "Box", key: "look-pr-61" })).toBeUndefined()
+  expect(textOf((await ui.find({ type: "Button", key: "fold-live-prs-rest" })) as Drawn)).not.toContain("처리 중")
   expect(await shownText(ui, "pr-61")).toContain("CI 0/4 · 취소 3")
   expect(await shownText(ui, "live-prs")).toContain("머지 가능 0")
   expect(statusLine([], { prs: parsePullRequests(JSON.stringify([STOPPED_PR])) })).toBe("PR 1   /board")
@@ -1878,15 +1899,9 @@ test("아무도 고치지 않는 실패는 모든 자리가 같은 검사 이름
       expect(redTexts(place)).toEqual(i === 0 ? [] : [...marks[at], said[i]])
     }
   }
-  for (const [number, name] of [
-    [62, "quality"],
-    [63, "required"],
-  ] as const) {
-    const look = (await ui.find({ type: "Box", key: "look-pr-" + number })) as Drawn
-    expect(redTexts(look).map(spaced)).toEqual(["✗", "실패 " + name])
-    expect(textOf(look)).toContain("[PR #" + number + "] 작업 " + number)
-    expect(textOf(look)).not.toContain("Checks")
-  }
+  await ui.press({ key: "fold-live-prs-rest" })
+  expect(textOf((await ui.find({ type: "Button", key: "fold-live-prs-rest" })) as Drawn)).toBe("나머지 PR 3개 (코디네이터가 처리 중 2 · 멈춤 1)")
+  expect(redTexts((await ui.find({ type: "Box", key: "live-prs" })) as Drawn)).toEqual([])
   expect(statusLine([], { prs: parsePullRequests(JSON.stringify(prs)) })).toBe("PR 3(CI 실패 2)   /board")
   await ui.unmount()
 })
@@ -1899,7 +1914,6 @@ test("초안이어도 멈춤과 실패를 가리지 않는다", async ($, on) =>
   const ui = await startChecks($, on, prs)
   for (const place of (await places(ui, 61, 0)).slice(0, 2)) expect(textOf(place)).toMatch(/초안\s+·\s+검사 멈춤/)
   for (const place of (await places(ui, 62, 1)).slice(0, 2)) expect(textOf(place)).toMatch(/초안\s+·\s+✗ 실패 quality/)
-  expect(spaced(await shownText(ui, "look-pr-62"))).toContain("초안 · 실패 quality")
   await ui.unmount()
 })
 

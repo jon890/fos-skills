@@ -16,6 +16,7 @@ import { actionsIds, currentChecks, FAILED_CONCLUSIONS, FAILED_STATES } from "..
 import { lastMove, STUCK_MS } from "../../../skills/orch/scripts/core/stuck-prs.ts"
 import { normalizeLines, openPrRowTexts, parseStep, stepBody, stepPrNumbers, stepProgress, stepRows, stepRowsWithRaw, waitCauseGroups, waitCauses, waitReasons } from "./wait-reasons.js"
 import { requestView } from "./request-tag.js"
+import { parseStepMark } from "./step-marks.js"
 import { PR_MS, createNetworkPoll } from "./network-poll.js"
 import { updateSchedules, visibleSchedules, sortSchedules, scheduleDays, scheduleParts, scheduleDetail, scheduleSoon } from "./schedules.js"
 // 단계 줄과 대기 사유는 wait-reasons.js 가 갖는다. 이 창의 이름으로 불러 쓰던 곳(테스트, orch 훅)을 위해 다시 내보낸다
@@ -53,13 +54,14 @@ export { openPrRowTexts, parseStep, stepBody, stepProgress, stepRows, waitReason
 //        gh 는 부르지 않는다. 열린 PR 상자의 PR 아래 한 줄로 붙인다. 큐를 쓰지 않는 저장소에서는 붙이지 않는다.
 //        같은 출력의 verifications 는 독립 검증 판정이다. 큐를 쓰지 않는 저장소에서도 읽어, 검증을 기다리는 PR 을 「머지 가능」 으로 보이지 않는다(verificationOf).
 //   3-1-1. 클라우드 작업: 같은 플러그인의 bin/cloud-sessions.ts 출력. orch 의 기록 파일과 대기 목록만 읽는다. 도는 작업도 기다리는 작업도 없으면 상자도 없다.
-//          항목 아래 줄과 상자는 접혀 있다. 기한이 지난 작업, 시작하지 못해 되돌리는 작업, 루프가 더 보내지 않기로 한 작업은 「지금 볼 것」 에 보인다(cloudNeedsLook).
+//          항목 아래 줄과 상자는 접혀 있다. 기한이 지난 작업, 시작하지 못해 되돌리는 작업, 루프가 더 보내지 않기로 한 작업은 접힌 제목에 「코디네이터가 처리 중 n」 으로 센다(cloudNeedsLook).
 //          루프가 그 세션에 고치라고 보낸 기록(problems)으로 실패한 PR 이 고치는 중인지 막혔는지를 가린다(fixState).
 //   3-2. 승인 대기: 훅의 파일 API 로 읽고 orch 가 해석한 열린 대기. 「승인 대기」 상자와 상태 줄의 「승인 n」 을 그리고,
 //        사람이 「승인」, 「고쳐 달라」 를 누르면 bin/approvals.ts press 를 불러 orch 에 기록과 신호를 맡긴다.
 //   4. 플러그인 버전: 이 mod 가 실린 설치본($.plugin.root)과 원격 main 의 커밋, plugin.json version 을 비교한다.
 // 색은 상자마다 하나다. 진행 중 노랑, 대기 하늘색, 완료 초록, 클라우드 자주색이고 진행 막대는 그 상자의 색이다. 링크는 하늘색, PR 꼬리표는 자주색이다.
 // 상태의 빨강은 아무도 고치지 않는 실패와 충돌, 막힘, 끊기거나 멈춘 worker 에만 쓴다. 고치는 중은 노랑이고 멈춘 클라우드 작업의 검사는 흐리다.
+// 「지금 볼 것」 에는 사용자가 할 일만 둔다. 실패와 막힘은 열린 PR 과 클라우드 작업 상자에 수로만 세고 펼쳐야 빨갛게 보인다. STUCK_MS 넘게 손대지 못한 것만 한 줄로 올린다.
 // 결정 필요와 real 쓰기 승인도 빨강이다. 먼저 볼 것은 색이 아니라 맨 위 상자와 굵은 글로 알린다.
 // 파일과 로컬 명령은 계속 읽는다. 네트워크 조회는 network-poll.js 가 창 표시와 최근 입력, 조회별 주기로 제한한다.
 
@@ -977,9 +979,27 @@ export function stuckProblems(row, prs) {
   return Object.keys(PROBLEMS).filter((kind) => stillStuck(kind, row.problems?.[kind], pr))
 }
 
-// 「지금 볼 것」 에 보일 작업: 기한이 지났거나, 시작하지 못해 되돌리는 중이거나, 막혔다. 아무도 고치지 않는 실패는 PR 줄로 보인다
+// 코디네이터가 볼 작업: 기한이 지났거나, 시작하지 못해 되돌리는 중이거나, 막혔다
 export function cloudNeedsLook(row, prs) {
   return row.state === "overdue" || !CLOUD_STATES[row.state] || stuckProblems(row, prs).length > 0
+}
+
+// 마지막으로 손댄 시각(ms). 고치라고 보낸 시각도 손댄 것이다. 모르면 null 이고 오래됐다고 하지 않는다
+const ordersOf = (rows) => rows.flatMap((row) => Object.values(row.problems ?? {}).map((problem) => Date.parse(problem.at))).filter(Number.isFinite)
+
+export function prMovedAt(pr, view) {
+  return pr.movedAt ? Math.max(pr.movedAt, ...ordersOf((view?.sessions ?? []).filter((row) => row.pr === pr.number))) : null
+}
+
+export function cloudMovedAt(row) {
+  const times = [Date.parse(row.lateSince || ""), ...ordersOf([row])].filter(Number.isFinite)
+  return times.length ? Math.max(...times) : null
+}
+
+// STUCK_MS 넘게 손대지 못한 것만 모은 한 줄. 「막힌 PR 3개, 가장 오래된 것 5시간」. 없으면 빈 글이다
+export function longStuckText(label, times, at) {
+  const old = times.filter((time) => time !== null && at - time >= STUCK_MS)
+  return old.length ? label + " " + old.length + "개, 가장 오래된 것 " + spanText((at - Math.min(...old)) / 60000) : ""
 }
 
 // 실패했거나 충돌한 PR 을 담당이 고치고 있는지. 상주 루프가 클라우드 작업에 남긴 기록(view 의 problems)만 본다.
@@ -1095,13 +1115,16 @@ function openPrStatus(pr, queue, clouds) {
   return { ...verdict, label, color: line.color, rank: 1 }
 }
 
-// 열린 PR 을 세는 묶음. 접힌 화면에 줄로 보이는 것은 fail 과 merge 다
-const PR_GROUPS = { merging: "머지 중", fixing: "고치는 중", running: "검사 중", stopped: "멈춤" }
+// 사용자가 할 일이 아니라 코디네이터가 챙기는 실패, 충돌, 막힘을 접힌 줄에서 세는 말
+const HANDLED = "코디네이터가 처리 중"
+// 열린 PR 을 세는 묶음. 접힌 화면에 줄로 보이는 것은 merge 와 merging 이다
+const PR_GROUPS = { fail: HANDLED, merging: "머지 중", fixing: "고치는 중", verify: "검증 대기", running: "검사 중", stopped: "멈춤" }
 
 function prGroup(pr, status) {
   if (status.fix === "fixing") return "fixing"
   if (status.color === "red") return "fail"
   if (status.color === "green") return status.label === "머지 가능" ? "merge" : "merging"
+  if (status.label === PR_GROUPS.verify) return "verify"
   return status.stopped ? "stopped" : pr.pending > 0 ? "running" : "other"
 }
 
@@ -2602,9 +2625,16 @@ export function register(on) {
       const title = row.title || row.id
       return row.url ? Link({ key: "link", href: row.url, children: [Text({ color: "cyan", underline: true, children: [title] })] }) : title
     }
+    // 루프가 더 고치라고 보내지 않는 까닭. 막히지 않았으면 빈 글이다
+    const stuckText = (row) => {
+      const failed = (row.pr && openPrs.get(row.pr)?.failed) || []
+      const problems = stuckProblems(row, live.prs).map((kind) => (kind === "ci" && failed.length ? failText(failed).replace("✗ ", "") : PROBLEMS[kind]))
+      return problems.length ? "막힘 · " + problems.join(", ") + " · 자동으로 더 고치지 않아요" : ""
+    }
     const cloudRow = (row, inItem = false) => {
       const status = row.pr ? openPrs.get(row.pr) : undefined
-      const shown = status && (status.failed.length > 0 || status.stopped || status.fix || status.color === "red")
+      const stuck = stuckText(row)
+      const shown = !stuck && status && (status.failed.length > 0 || status.stopped || status.fix || status.color === "red")
       const line = Text({
         key: "line",
         color: row.state === "overdue" ? "yellow" : undefined,
@@ -2615,6 +2645,7 @@ export function register(on) {
           "  ·  " + cloudStatus(row).join("  ·  "),
           ...(row.pr ? ["  ·  ", prLink(row.pr, null, "cloud-row-pr")] : []),
           ...(shown ? ["  ·  ", Text({ color: status.color, dimColor: status.dim, children: [status.label] })] : []),
+          ...(stuck ? ["  ·  ", Text({ color: "red", children: [stuck] })] : []),
         ],
       })
       const lost = !row.url && !inItem
@@ -3164,7 +3195,7 @@ export function register(on) {
     const workerView = !live.errors.workers && looseList.length === 0 ? [] : [workerBox()]
 
     // 클라우드에서 도는 작업과 시작을 기다리는 작업. 없으면 상자를 그리지 않는다. 기록이 깨졌으면 작업을 놓치지 않게 이유와 읽은 쪽을 함께 보인다
-    // 상자는 접혀 있고 제목 줄이 단추다. 접힌 채로는 읽지 못한 이유만 보인다. 사람이 볼 작업은 「지금 볼 것」 에 있다
+    // 상자는 접혀 있고 제목 줄이 단추다. 접힌 채로는 읽지 못한 이유만 보인다. 기한이 지났거나 막힌 작업은 제목에 수로만 세고, 이유는 펼친 줄에 있다
     const cloudBox = (clouds) => {
       const foldable = clouds.sessions.length + clouds.waits.length > 0
       if (foldable) shownFolds.add("live-clouds:rows")
@@ -3172,7 +3203,7 @@ export function register(on) {
       const counts = [
         ["도는 중", clouds.sessions.filter((row) => CLOUD_STATES[row.state]).length],
         ["대기", clouds.waits.length],
-        ["기한 지남", clouds.sessions.filter((row) => row.state === "overdue").length],
+        [HANDLED, lookClouds.length],
       ].flatMap(([label, count]) => (count > 0 ? [label + " " + count] : []))
       const title = "클라우드 작업" + (clouds.error ? "  -" : counts.length ? "  " + counts.join("  ·  ") : "")
       return box("live-clouds", "magenta", foldable ? foldButton({ id: "live-clouds" }, "rows", title, "  ", { bold: true, color: "magenta" }) : title, [
@@ -3191,7 +3222,7 @@ export function register(on) {
     const groupOf = (pr) => prGroup(pr, openPrs.get(pr.number))
     const groupTexts = (list, groups) => Object.entries(groups).flatMap(([group, label]) => ((count) => (count > 0 ? [label + " " + count] : []))(list.filter((pr) => groupOf(pr) === group).length))
     const prAuthor = (pr) => (pr.author ? [Text({ dimColor: true, children: ["  @" + pr.author] })] : [])
-    // 접힌 상자와 「지금 볼 것」 의 PR 한 줄: 표시, 번호와 제목, 판정. 제목은 자르지 않고 다음 줄로 넘긴다
+    // 접힌 상자의 PR 한 줄: 표시, 번호와 제목, 판정. 제목은 자르지 않고 다음 줄로 넘긴다
     const prShort = (pr, key) => {
       const status = openPrs.get(pr.number)
       const said = (status.lead ? status.lead + " · " : "") + status.label.replace("✗ ", "")
@@ -3252,9 +3283,9 @@ export function register(on) {
         ],
       })
     }
-    // 접힌 상자는 머지할 수 있거나 머지 중인 것과 아무도 고치지 않는 실패와 충돌만 줄로 보이고, 나머지는 수를 적은 단추 하나로 접는다
+    // 접힌 상자는 머지할 수 있거나 머지 중인 것만 줄로 보이고, 나머지는 수를 적은 단추 하나로 접는다. 실패와 충돌의 이유는 펼친 줄에 있다
     const prRows = () => {
-      const lines = sortedPrs.filter((pr) => ["merge", "merging", "fail"].includes(groupOf(pr))).slice(0, PRS_SHOWN)
+      const lines = sortedPrs.filter((pr) => ["merge", "merging"].includes(groupOf(pr))).slice(0, PRS_SHOWN)
       const rest = sortedPrs.filter((pr) => !lines.includes(pr))
       shownFolds.add("live-prs:rest")
       const counts = groupTexts(rest, PR_GROUPS)
@@ -3266,6 +3297,9 @@ export function register(on) {
         foldButton({ id: "live-prs" }, "rest", rest.length > 0 ? "나머지 PR " + rest.length + "개" + (counts.length ? " (" + counts.join(" · ") + ")" : "") : "자세히"),
       ]
     }
+    // 코디네이터가 챙길 실패, 충돌, 막힘. 실패로 센 PR 의 클라우드 작업은 PR 로만 센다
+    const failingPrs = allPrs.filter((pr) => groupOf(pr) === "fail")
+    const lookClouds = (live.clouds?.sessions ?? []).filter((row) => cloudNeedsLook(row, live.prs) && !failingPrs.some((pr) => pr.number === row.pr))
     const prView = () =>
       live.prs === null && !live.errors.prs
         ? []
@@ -3284,39 +3318,51 @@ export function register(on) {
             ),
           ]
 
-    // 막혔거나 기한이 지났거나 시작하지 못한 클라우드 작업 한 줄. 막힌 것은 빨강, 기한이 지난 것은 노랑이다
-    const lookCloud = (row) => {
-      const stuck = stuckProblems(row, live.prs)
-      const color = stuck.length > 0 ? "red" : row.state === "overdue" ? "yellow" : undefined
-      const status = row.pr ? openPrs.get(row.pr) : undefined
-      const problems = stuck.map((kind) => (kind === "ci" && status?.failed.length ? failText(status.failed).replace("✗ ", "") : PROBLEMS[kind]))
-      const reason = problems.length > 0 ? "막힘 · " + problems.join(", ") + " · 자동으로 더 고치지 않아요" : cloudState(row)
-      return Text({
-        key: "look-cloud-" + row.id,
-        bold: true,
-        wrap: "wrap",
-        children: [
-          Text({ color, children: [stuck.length > 0 ? "✗ ☁ " : "☁ "] }),
-          row.title || row.id, // 링크를 못 그리는 터미널은 주소를 글자로 붙여, 세션 링크는 펼친 줄에만 건다
-          ...(row.pr ? ["  ·  ", prLink(row.pr, null, "look-cloud-pr")] : []),
-          "  ·  ",
-          Text({ color, children: [reason] }),
-        ],
+    // 사용자만 할 수 있는 일: 지금 단계가 [ask] 인 항목. 같은 단계의 승인 대기가 열려 있으면 그쪽에만 보인다
+    const askRows = [...items]
+      .sort((a, b) => rank(a) - rank(b))
+      .flatMap((item) => {
+        if (!checkable(item)) return []
+        const step = parseStepMark(stepRows(item).find((row) => row.state === "now")?.text)
+        if (step?.mark !== "ask" || approvals.open.some((entry) => entry.item === item.id && Number(entry.step) === step.number)) return []
+        return [{ item, text: step.body }]
       })
-    }
+    const askView = () =>
+      askRows.length === 0
+        ? []
+        : [
+            part(
+              "live-ask",
+              "yellow",
+              "직접 할 일  " + askRows.length,
+              askRows.map(({ item, text }) =>
+                Box({
+                  key: "ask-" + item.id,
+                  flexDirection: "column",
+                  children: [
+                    Box({
+                      flexDirection: "row",
+                      columnGap: 1,
+                      children: [Text({ color: "yellow", children: ["●"] }), Text({ bold: true, wrap: "wrap", children: [requestView(item)?.title || item.title || item.id] })],
+                    }),
+                    indent("ask-step", 2, Text({ wrap: "wrap", children: [text] })),
+                  ],
+                }),
+              ),
+            ),
+          ]
 
-    // 지금 볼 것: 결정 필요, 승인 대기, 아무도 고치지 않는 실패와 충돌, 막혔거나 기한이 지난 클라우드 작업.
+    // 지금 볼 것: 승인 대기, 결정 필요, 직접 할 일. 실패와 막힘은 오래 손대지 못한 것만 한 줄로 올린다
     const lookView = () => {
-      const failing = allPrs.filter((pr) => groupOf(pr) === "fail" && openPrs.get(pr.number).fix !== "stuck")
-      const clouded = (live.clouds?.sessions ?? []).filter((row) => cloudNeedsLook(row, live.prs))
       const rows = [
-        ...clouded.filter((row) => stuckProblems(row, live.prs).length > 0).map(lookCloud),
-        ...failing.filter((pr) => sortedPrs.includes(pr)).map((pr) => prShort(pr, "look-pr-" + pr.number)),
-        ...clouded.filter((row) => stuckProblems(row, live.prs).length === 0).map(lookCloud),
-      ]
-      const hidden = failing.filter((pr) => !sortedPrs.includes(pr)).length
-      if (hidden > 0) rows.push(dim("look-hidden", "다른 작성자의 고칠 PR " + hidden + "개는 아래 a 로 작성자를 바꾸면 보여요"))
-      const parts = [...approvalView(), ...decideView(), ...(rows.length ? [Box({ key: "look-rows", flexDirection: "column", children: rows })] : [])]
+        longStuckText(
+          "막힌 PR",
+          failingPrs.map((pr) => prMovedAt(pr, live.clouds)),
+          now,
+        ),
+        longStuckText("막힌 클라우드 작업", lookClouds.map(cloudMovedAt), now),
+      ].flatMap((text, i) => (text ? [Text({ key: ["look-stuck-prs", "look-stuck-clouds"][i], color: "yellow", bold: true, wrap: "wrap", children: ["● " + text] })] : []))
+      const parts = [...approvalView(), ...decideView(), ...askView(), ...(rows.length ? [Box({ key: "look-rows", flexDirection: "column", children: rows })] : [])]
       // 읽지 못했거나 아직 읽지 않은 것이 있으면 볼 것이 없다고 하지 않는다. 이유는 그 원천의 상자에 있고, 상자를 그리지 못하는 원천만 여기에 적는다
       const unread = [
         ...(board && board.error ? ["보드"] : []),
@@ -3344,7 +3390,7 @@ export function register(on) {
     }
     // 상자 아래 한 줄. 고치는 중과 그 밖의 수는 열린 PR 상자의 단추에 있다
     const countsView = () => {
-      const groups = groupTexts(allPrs, { merge: "머지 가능", running: PR_GROUPS.running, stopped: PR_GROUPS.stopped })
+      const groups = groupTexts(allPrs, { merge: "머지 가능", verify: PR_GROUPS.verify, running: PR_GROUPS.running, stopped: PR_GROUPS.stopped })
       const texts = [
         "진행 중 " + sectionItems("doing").length,
         "열린 PR " + (live.errors.prs ? "읽지 못함" : live.prs ? prCount(live.prs.length, live.prs) + (groups.length ? " (" + groups.join(" · ") + ")" : "") : "-"),
