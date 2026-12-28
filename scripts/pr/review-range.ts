@@ -78,9 +78,12 @@ export function contains(cwd: string, ancestor: string, descendant: string, run:
   }
 }
 
-/** 두 지점의 diff 를 파일마다 나눈다. 저장소나 사용자의 diff 설정에 흔들리지 않게 형식을 고정한다. */
+/**
+ * 두 지점의 diff 를 파일마다 나눈다. 저장소나 사용자의 diff 설정에 흔들리지 않게 형식을 고정한다.
+ * git 은 두 커밋을 비교할 때도 PR 의 .gitmodules 에 적힌 ignore 를 따른다. 서브모듈 변경이 빠지지 않게 끈다.
+ */
 export function readDiff(cwd: string, from: string, to: string, run: Git = git): DiffFile[] {
-  return parseDiff(run(cwd, ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames", "--unified=3", "--src-prefix=a/", "--dst-prefix=b/", from, to]))
+  return parseDiff(run(cwd, ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none", "--find-renames", "--unified=3", "--src-prefix=a/", "--dst-prefix=b/", from, to]))
 }
 
 export function parseDiff(text: string): DiffFile[] {
