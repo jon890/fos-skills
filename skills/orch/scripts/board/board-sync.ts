@@ -803,9 +803,13 @@ export function main(argv: string[]): number {
     // 이 저장소가 맡지 않는 항목이다. 아무것도 쓰지 않는다
     const unpicked: string[] = []
     const waited: Decision["waited"] = new Map()
-    // 이번 틱에 대기를 푼 단계. 상태를 정할 때는 표시를 뗀 뒤의 글을 본다.
+    // 표시를 뗀 글은 이번 틱의 상태 판정과 다음 틱의 완료 방지에 함께 쓴다.
     const unmarked = new Map<number, string>()
     const released: Decision["released"] = []
+    const rememberRelease = (number: number, text: string, told: boolean): void => {
+      unmarked.set(number, text)
+      released.push({ step: releasedBody(text), told })
+    }
     const skip = (): Decision => ({ skip: true, cmds: [], finish: false, logs, notice: null, reflected: null, unpicked, linked: [], waited, released: [] })
     const cmds: BoardOp[] = []
     const after: BoardOp[] = []
@@ -922,9 +926,8 @@ export function main(argv: string[]): number {
           continue
         }
         after.push(...ops)
-        unmarked.set(step.number, text)
         // [auto], [ask] 는 그 표시의 알림이 가고, 사건 꼬리표 단계는 사건이 끝낸다. 둘 다 따로 알리지 않는다
-        released.push({ step: releasedBody(text), told: Boolean(parseEventTag(step.text)) || parseStepMark(text)?.mark !== null })
+        rememberRelease(step.number, text, Boolean(parseEventTag(step.text)) || parseStepMark(text)?.mark !== null)
         out(`board-sync: ${id} 의 ${step.number} 번 단계가 기다리던 시각이 지나 wait 표시를 뗀다. 단계는 끝내지 않는다`)
       }
     }
@@ -1388,8 +1391,7 @@ export function main(argv: string[]): number {
     // PR 대기가 풀린 일을 뒤이은 배포나 앞서 맡은 리뷰의 완료로 끝내지 않는다. 할 일은 머지 알림에 적는다.
     if (after.some((op) => op.kind === "step-mark" || op.kind === "step-edit")) {
       for (const { number, text } of releasedMergeWaits(itemSteps(item), after)) {
-        unmarked.set(number, text)
-        released.push({ step: releasedBody(text), told: true })
+        rememberRelease(number, text, true)
         out(`board-sync: ${id} 의 대기 표시를 뗐다. 남은 일은 ${text}. 일이 끝났으면 orch board step ${id} ${number} done`)
       }
     }
@@ -1418,7 +1420,7 @@ export function main(argv: string[]): number {
             continue
           }
           after.push(...ops)
-          unmarked.set(step.number, text)
+          rememberRelease(step.number, text, true)
           out(`board-sync: ${id} 의 ${step.number} 번 단계가 기다리던 PR #${pr} 가 머지돼 wait 표시를 뗀다. 단계는 끝내지 않는다`)
         }
         for (const pr of taggedWaits(item, ignored)) {

@@ -939,6 +939,31 @@ describe("board-sync 마일스톤 항목", () => {
     assert.deepEqual(r.board.a.details, [step("1. PR", true), step("2. 머지", true), step("3. 배포", true), step("4. 릴리스", false)])
   })
 
+  test("다른 항목의 PR 대기를 푼 다음 배포가 성공해도 설치 확인은 끝내지 않는다", async () => {
+    const sha = mergeSha()
+    config({ board: { done_after: "deploy" }, finish: { task_pattern: "^\\[(PROJ-[0-9]+)\\]", deploy_workflow: "deploy.yml", deploy_branch: "main" } })
+    states["7"] = "MERGED"
+    states["info:7"] = { title: "[PROJ-1] 작업", headRefName: "feat/a" }
+    states["merge:7"] = sha
+    states["99"] = "OPEN"
+    states.runs = [{ headSha: sha, status: "in_progress", conclusion: null }]
+    const wait = "2. [wait: PR #99 머지] 설치 확인"
+    const merged = await sync([{ id: "other", status: "doing", pr: 7, stages: "merge=1,deploy=3", details: ["1. PR 머지", wait, "3. 배포"] }])
+    assert.equal(merged.code, 0, merged.result.stderr)
+    assert.deepEqual(merged.board.other.details, [step("1. PR #7 머지", true), step(wait, false), step("3. 배포", false)])
+
+    states["99"] = "MERGED"
+    const released = await sync([merged.board.other])
+    assert.equal(released.code, 0, released.result.stderr)
+    assert.deepEqual(released.board.other.details, [step("1. PR #7 머지", true), step("2. 설치 확인", false), step("3. 배포", false)])
+
+    states.runs = [{ headSha: sha, status: "completed", conclusion: "success" }]
+    const deployed = await sync([released.board.other])
+    assert.equal(deployed.code, 0, deployed.result.stderr)
+    assert.deepEqual(deployed.board.other.details, [step("1. PR #7 머지", true), step("2. 설치 확인", false), step("3. 배포", true)])
+    assert.equal(deployed.board.other.status, "doing")
+  })
+
   test("머지를 처음 보는 틱에 배포가 이미 끝났으면 [deploy] 단계까지 끝내고 닫는다", async () => {
     const sha = mergeSha()
     config({ board: { done_after: "deploy" }, finish: { task_pattern: "^\\[(PROJ-[0-9]+)\\]", deploy_workflow: "deploy.yml", deploy_branch: "main" } })

@@ -3196,6 +3196,27 @@ describe("finish-pr 보드 항목 찾기", { concurrency: 4 }, () => {
     has(r.stdout, "보드 m 는 done 지점 전이거나 끝나지 않은 단계가 남아 단계만 끝내고 PR 77 를 merged-pr 에 적었다")
   })
 
+  test("다른 항목의 PR 대기를 동기화가 푼 뒤 배포까지 마무리해도 설치 확인은 남는다", async (t) => {
+    const c = setup(t)
+    const file = join(c.repo, ".orch", "board.json")
+    const merge = { text: "1. PR #77 머지", done: true }
+    const wait = { text: "2. [wait: PR #99 머지] 설치 확인", done: false }
+    const deploy = { text: "3. 배포", done: false }
+    board(c, [{ id: "other", status: "doing", pr: 77, "merged-pr": 77, stages: "merge=1,deploy=3", details: [merge, wait, deploy] }])
+    writeFileSync(join(c.repo, ".orch", "config.json"), JSON.stringify({ board: { done_after: "deploy" } }))
+    writeFileSync(join(c.tmp, "state.json"), JSON.stringify({ ...c.state, prs: { 99: { state: "MERGED" } } }))
+    const item = () => JSON.parse(readFileSync(file, "utf8")).items[0]
+    const synced = await c.syncBoard(file)
+    assert.equal(synced.code, 0, both(synced))
+    const check = { text: "2. 설치 확인", done: false }
+    assert.deepEqual(item().details, [merge, check, deploy], both(synced))
+
+    const finished = await c.finish([...DEPLOY, "--complete", "--board", file])
+    assert.equal(finished.code, 0, both(finished))
+    assert.deepEqual(item().details, [merge, check, { ...deploy, done: true }], both(finished))
+    assert.equal(item().status, "doing")
+  })
+
   test("마일스톤 항목은 배포가 성공하면 [deploy] 단계까지 끝내고 done 지점 전이면 doing 으로 둔다", async (t) => {
     const c = setup(t)
     mkdirSync(join(c.repo, ".orch"), { recursive: true })
