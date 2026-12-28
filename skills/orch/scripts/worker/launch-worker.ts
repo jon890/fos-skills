@@ -1722,7 +1722,7 @@ type CloudWish = ({ ok: true; model: string; codex: boolean } | { ok: false; rea
 function cloudWish(a: Args, argv: string[], repo: string, remote: boolean): CloudWish | null {
   const spec = readSpecFrontmatter(readFileSync(a.spec, "utf8"))
   if (spec.format !== "frontmatter" || !cloudEnabled(repo)) return null
-  const place = spec.meta.cloud ? null : workPlace(repo, spec)
+  const place = spec.meta.cloud ? null : workPlace(repo, a.spec, spec)
   if (!spec.meta.cloud && !place?.cloud) return null
   const mode = place?.cloud ? { workAt: place.at } : {}
   if (agentBlock(repo, spec.meta) !== null) return null
@@ -2230,7 +2230,7 @@ async function executeMain(given: string[], execute: typeof runAsync, admission:
   // 출근 모드가 정한 자리와, 맡길 수 있는 지시서인데 맥으로 보내는 이유
   const placeNow = () => {
     const read = readSpecFrontmatter(readFileSync(a.spec, "utf8"))
-    const place = local && !remoteSelector ? workPlace(retryRepo, read) : null
+    const place = local && !remoteSelector ? workPlace(retryRepo, a.spec, read) : null
     return { place, agent: place?.cloud && read.format === "frontmatter" ? agentBlock(retryRepo, read.meta) : null }
   }
   if (gate.deferFinish) {

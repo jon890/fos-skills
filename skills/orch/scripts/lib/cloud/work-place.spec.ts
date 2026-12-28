@@ -9,6 +9,7 @@ import { test } from "../../../tests/helpers/lock-test.ts"
 import { main as configCommand } from "../../config/orch-config.ts"
 import { changeWorkMode } from "../machine/work-mode.ts"
 import type { RunResult } from "../proc.ts"
+import { ownMark } from "../spec/common-document.ts"
 import { readSpecFrontmatter, specMeta, verificationChoiceNotice } from "../spec/spec-frontmatter.ts"
 import { cloudEnabled, cloudOnlyProblem, cloudRepo, cloudVerdict, codexEnabled, codexVerdict } from "./gate.ts"
 import { cloudOff, cloudRefusal } from "./records.ts"
@@ -29,6 +30,7 @@ beforeEach(() => {
     return argv.includes("symbolic-ref") ? answer("origin/main\n") : null
   }
   machine()
+  common([])
 })
 afterEach(() => world.close())
 
@@ -40,7 +42,7 @@ const company = () => void (remotes = { origin: "https://github.com/octo/app.git
 
 const place = (lines: string[] = [], body = "") => {
   const file = cloudSpec(world.repo, "a", { lines, body })
-  return world.run(() => workPlace(world.repo, readSpecFrontmatter(readFileSync(file, "utf8")), world.now))
+  return world.run(() => workPlace(world.repo, file, readSpecFrontmatter(readFileSync(file, "utf8")), world.now))
 }
 
 const reasonOf = (found: ReturnType<typeof place>) => (found && !found.cloud ? found.reason : JSON.stringify(found))
@@ -62,11 +64,46 @@ test("맥에서만 되는 일과, 맡길 수 없는 지시서는 막지 않고 �
   assert.match(reasonOf(place(["cloud: false"])), /cloud: false/)
   assert.match(reasonOf(place(["permissions: [ push ]"])), /pr-create 가 없다/)
   assert.match(reasonOf(place(["reserve: { requests: [ { kind: adr, module: docs, name: new-rule } ] }"])), /번호 예약/)
-  assert.match(reasonOf(place([], "- `~/.config/app.json` 을 읽어 비교한다.\n")), /본문의 ~\/\.config\/app\.json 는 클라우드 세션에 없는 경로다/)
+  assert.match(reasonOf(place([], "- `~/.config/app.json` 을 읽어 비교한다.\n")), /보낼 글에 이 컴퓨터의 경로 ~\/\.config\/app\.json 가 있다/)
+  assert.match(reasonOf(place([], "- `.orch/notes.md` 를 읽어 비교한다.\n")), /본문의 \.orch\/notes\.md 는 클라우드 세션에 없는 경로다/)
   assert.match(reasonOf(place([], "- PR 을 둘로 나눈다.\n")), /PR 여럿/)
   assert.equal(place([], "- 브라우저에서 보이는 글을 고친다. 로컬 DB 이름을 문서에 적는다.\n")?.cloud, true, "낱말로 짐작하지 않는다")
   const explicit = place(["cloud: true"])
   assert.deepEqual(explicit && explicit.cloud && explicit.auto, false)
+})
+
+// 처음 읽을 문서를 설정으로 정하고 저장소의 규칙을 더 적은 공통 지시서
+const common = (rules: string[], readFirst?: string) => {
+  world.config({ cloud: { enabled: true }, ...(readFirst ? { worker: { common: { read_first: readFirst } } } : {}) })
+  writeFileSync(join(world.repo, "spec-common.md"), [ownMark(), "", "# 공통", "", "## 이 저장소의 규칙", "", ...rules, ""].join("\n"))
+}
+
+const enableCodex = () => {
+  const file = join(world.repo, ".orch/config.json")
+  const config = JSON.parse(readFileSync(file, "utf8"))
+  writeFileSync(file, JSON.stringify({ ...config, cloud: { enabled: true, codex: { enabled: true } } }))
+}
+
+const CODEX = "worker: { agent: codex, model: gpt-5.5, effort: medium, row: small-fix, reason: 작은 변경 }"
+
+test("홈 폴더의 문서를 함께 읽으라는 공통 규칙이 있는 저장소의 보통 작업도 클라우드로 간다", () => {
+  common(
+    ["- 먼저 `AGENTS.md`, `~/.claude/references/a.md`, `~/.claude/references/b.md`, 고칠 스킬의 `SKILL.md` 를 읽는다.", `- 검증 명령은 \`${world.repo}/docs/checks.md\` 의 "로컬 검증" 을 따른다.`],
+    "`AGENTS.md`, `README.md`, `~/.claude/references/a.md`",
+  )
+  enableCodex()
+  turnOn()
+  for (const lines of [[], [CODEX]]) assert.equal(place(lines)?.cloud, true, reasonOf(place(lines)))
+})
+
+test("보낼 글에 홈 폴더의 경로가 남으면 지시서의 어느 칸이나 공통 지시서에서 왔든 맥으로 보낸다", () => {
+  turnOn()
+  common(["- 검사는 `~/tools/check.sh` 로 한다."])
+  enableCodex()
+  for (const lines of [[], [CODEX]]) assert.match(reasonOf(place(lines)), /보낼 글에 이 컴퓨터의 경로 ~\/tools\/check\.sh 가 있다/, String(lines))
+  common([])
+  assert.match(reasonOf(place(["merge: { draft: /Users/me/plan.md 를 먼저 본다 }"])), /\/Users\/me\/plan\.md/)
+  assert.match(reasonOf(place(["common: spec-other.md"])), /공통 지시서: .*spec-other\.md/)
 })
 
 test("클라우드를 켜지 않은 저장소, Codex 클라우드를 켜지 않은 저장소의 Codex 지시서는 맥이다", () => {

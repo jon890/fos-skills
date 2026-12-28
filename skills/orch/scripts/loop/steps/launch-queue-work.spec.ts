@@ -138,6 +138,66 @@ test("시작 직전에 꺼졌거나 지시서를 고쳤으면 시작하지 않�
   assert.match(String(flags()[0][4]), /cloud 표시가 없거나/)
 })
 
+// 지금까지의 git 답에 앞서 한 번씩 부른다
+const during = (when: (argv: string[]) => boolean, change: () => void) => {
+  const answers = world.extra!
+  world.extra = (argv, opts) => {
+    if (when(argv)) change()
+    return answers(argv, opts)
+  }
+}
+
+const starting = () => cloudRecords(world.repo).some((row) => row.state === "starting")
+
+test("고른 뒤 복사본을 받는 사이 출근 모드가 끝나거나 cloud: false 로 고치면 자리를 잡지 않고 맥의 차례로 돌린다", async () => {
+  for (const [change, reason] of [
+    [() => void turnOff(), /출근 모드가 꺼졌다/],
+    [() => void (world.now += HOUR), /출근 모드가 꺼졌다/],
+    [() => void cloudSpec(world.repo, "a", { lines: ["cloud: false"] }), /cloud: false/],
+  ] as const) {
+    turnOn()
+    await editLaunchWaits(world.repo, (rows) => void rows.splice(0))
+    await queue(plain("a", { cloud: issue, cloudFirst: true, workAt: world.now }))
+    let done = false
+    during(
+      (argv) => !done && argv.includes("fetch") && argv.some((arg) => arg.includes("octo__app")),
+      () => ((done = true), change()),
+    )
+    await tick()
+    assert.ok(done, "복사본을 받는 명령을 봤다")
+    assert.deepEqual([started, cloudRecords(world.repo)], [[], []])
+    assert.match(String(flags()[0][4]), reason)
+    assert.equal(flags()[0][3], false, "맥의 차례를 기다린다")
+  }
+})
+
+test("자리를 잡은 뒤 보내기 전에 출근 모드가 끝나면 자리를 풀고 맥의 차례로 돌린다. 직접 표시한 작업은 그대로 보낸다", async () => {
+  await queue(plain("auto", { cloud: issue, cloudFirst: true, workAt: world.now }), plain("own", { cloud: issue, cloudFirst: true }, ["cloud: true"]))
+  turnOn()
+  during(starting, turnOff)
+  await tick()
+  assert.deepEqual(started, ["own"])
+  const [row] = launchWaits(world.repo)
+  assert.deepEqual([row.id, row.cloud, row.cloudFirst], ["auto", undefined, undefined])
+  assert.match(row.cloudReturned ?? "", /출근 모드가 꺼졌다/)
+  assert.deepEqual(
+    cloudRecords(world.repo).map(({ id, state }) => [id, state]),
+    [
+      ["auto", "ended"],
+      ["own", "running"],
+    ],
+  )
+})
+
+test("고른 뒤 공통 지시서에 홈 폴더의 경로가 들어오면 보내지 않는다", async () => {
+  await queue(plain("a", { cloud: issue, cloudFirst: true, workAt: world.now }))
+  turnOn()
+  writeFileSync(join(world.repo, "spec-common.md"), `${ownMark()}\n\n# 공통\n\n- 검사는 \`~/tools/check.sh\` 로 한다.\n`)
+  await tick()
+  assert.deepEqual(started, [])
+  assert.match(String(flags()[0][4]), /이 컴퓨터의 경로 ~\/tools\/check\.sh/)
+})
+
 test("회사 저장소에서는 기다리던 항목에 어떤 표시가 있어도 클라우드에서 시작하지 않는다", async () => {
   await queue(plain("a"), plain("t", { cloud: issue, cloudFirst: true }, ["cloud: true"]), plain("o", { cloud: issue, cloudFirst: true, cloudOnly: true }, ["cloud: only"]))
   remote = "https://git.example.com/team/app.git"

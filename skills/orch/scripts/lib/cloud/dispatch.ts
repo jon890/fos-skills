@@ -12,7 +12,6 @@
 import { git } from "../git.ts"
 import { launchCodex, type CodexJob } from "./codex-run.ts"
 import { codexDir, codexRoom, codexVerdict, type CodexTarget } from "./gate.ts"
-import { codexPrompt } from "./prompt.ts"
 import { existsSync, mkdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { issueKey } from "../../core/issue-text.ts"
@@ -49,9 +48,9 @@ import { readSpecFrontmatter, type SpecFrontmatter } from "../spec/spec-frontmat
 import { boardItemOf, boardMoved, cloudBoardItem, cloudIssue, linkCloudIssue, madeItem, noteWaitBoard, takenItem } from "./board.ts"
 import { cloudSpecProblems, cloudTarget, cloudVerdict, featureDocs, MAC_FIX, noteActive, prBaseOf, roomLeft, withCloudLock, type CloudAccount, type FeatureDocs, type Verdict } from "./gate.ts"
 import { macWork, remoteWork, type MacWork } from "./mac-work.ts"
-import { cloudPrompt } from "./prompt.ts"
+import { homePath, homeReason, outgoingText } from "./outgoing.ts"
 import { cloudOff, cloudRecords, editCloudRecords, failCloud, freshId, newCloudRecord, runCloud, sessionRefusal, updateCloudRecord, updateStarting, type CloudRecord } from "./records.ts"
-import { workPlace } from "./work-place.ts"
+import { placeChanged, workPlace } from "./work-place.ts"
 import { refreshClone, startCloudSession, type CloudStart, type StartInput } from "./start.ts"
 
 type Say = (line: string) => void
@@ -127,6 +126,8 @@ export async function recoverClouds(repo: string, now: number): Promise<void> {
 // ---- 시작 ----
 
 type Ready = {
+  // 지시서에 표시가 없어 출근 모드가 골랐다
+  auto: boolean
   meta: SpecFrontmatter
   docs: FeatureDocs | null
   title: string
@@ -205,7 +206,7 @@ async function ready(repo: string, row: LaunchWait, now: number, log: Say, readL
     return no(`지시서를 읽지 못했다: ${(error as Error).message}`)
   }
   const spec = readSpecFrontmatter(text)
-  const place = spec.format === "frontmatter" && !spec.meta.cloud ? workPlace(repo, spec, now) : null
+  const place = spec.format === "frontmatter" && !spec.meta.cloud ? workPlace(repo, row.spec!, spec, now) : null
   if (place && !place.cloud) return no(place.reason)
   if (spec.format !== "frontmatter" || !(spec.meta.cloud || place)) return no("지시서에 cloud 표시가 없거나 형식이 틀렸다")
   const { meta } = spec
@@ -249,6 +250,7 @@ async function ready(repo: string, row: LaunchWait, now: number, log: Say, readL
     if (fetch.code !== 0 || !/^[a-f0-9]{40}$/.test(start) || remoteBase.code !== 0 || remoteBase.stdout.trim() !== start + "\t" + ref) return no("원격 기준 커밋을 확인하지 못했다")
     return {
       ok: true,
+      auto: place !== null,
       meta,
       title: spec.title ?? meta.branch!,
       docs: null,
@@ -269,6 +271,7 @@ async function ready(repo: string, row: LaunchWait, now: number, log: Say, readL
   if (!fresh.ok) return fresh
   return {
     ok: true,
+    auto: place !== null,
     docs: fresh.docs,
     meta,
     title: spec.title ?? meta.branch!,
@@ -285,18 +288,19 @@ async function ready(repo: string, row: LaunchWait, now: number, log: Say, readL
 
 // 자리를 잡는다. 머신 잠금 안에서 수를 세고, 대기 항목이 그대로일 때만 기록을 쓴 다음 항목을 뺀다.
 // 인계 송신과 같은 잠금 안에서 인계를 다시 본다. 복사본을 받는 사이 들어온 인계를 놓치지 않고, 기록을 쓴 뒤의 인계는 board-handoff 가 거절한다
-async function reserve(repo: string, row: LaunchWait, input: Ready, now: number, gate: OpenPrGate | null): Promise<Verdict> {
+async function reserve(repo: string, row: LaunchWait, input: Ready, clock: () => number, gate: OpenPrGate | null): Promise<Verdict> {
   return await locked(lockFile(repo), () => {
     const hold = heldBy(repo, row, input.meta) ?? nameTaken(repo, row, input.meta)
     if (hold) return { ok: false as const, reason: hold }
     // 복사본을 받는 사이 맥에서 먼저 떴을 수 있다. 잠금을 오래 쥐지 않게 원격은 다시 묻지 않는다
     const mac = macNow(repo, row, input.meta.branch!)
-    return mac ? { ok: false as const, reason: macReason(mac) } : takeRoom(repo, row, input, now, gate)
+    return mac ? { ok: false as const, reason: macReason(mac) } : takeRoom(repo, row, input, clock, gate)
   })
 }
 
-function takeRoom(repo: string, row: LaunchWait, input: Ready, now: number, gate: OpenPrGate | null): Promise<Verdict> {
+function takeRoom(repo: string, row: LaunchWait, input: Ready, clock: () => number, gate: OpenPrGate | null): Promise<Verdict> {
   return withCloudLock(async () => {
+    const now = clock()
     const exec = input.execution
     if (exec.provider === "codex") {
       const room = codexRoom(repo, exec.target.slug, input.meta.worker.model, now)
@@ -314,6 +318,8 @@ function takeRoom(repo: string, row: LaunchWait, input: Ready, now: number, gate
       if (!own?.cloud || own.outcome || own.held || own.claimedAt !== undefined) return { ok: false, reason: "그 사이 대기 항목이 바뀌었다" }
       const hold = holdStart(repo, gate, rows, own)
       if (hold) return { ok: false, reason: hold }
+      const changed = input.auto ? placeChanged(repo, own.spec!, clock()) : null
+      if (changed) return { ok: false, reason: changed }
       const { meta, title } = input
       const effort = meta.worker.effort ?? null
       if ((own.cloud.provider ?? "claude") !== exec.provider) return { ok: false, reason: "대기 중 제공자가 바뀌었다" }
@@ -354,20 +360,27 @@ async function startOne(repo: string, row: LaunchWait, input: Ready, deps: Requi
   }
   const issue = cloudIssue(repo, item, row.cloud!)
   const exec = input.execution
-  const prompt =
-    exec.provider === "codex"
-      ? codexPrompt({ ...input, id: row.id }, exec.target.slug, exec.start)
-      : cloudPrompt({
-          id: row.id,
-          meta: input.meta,
-          docs: input.docs,
-          title: input.title,
-          body: input.body,
-          common: input.common,
-          base: input.base,
-          defaultBranch: input.defaultBranch,
-          issue,
-        })
+  const { auto, meta, docs, title, body, common, base, defaultBranch } = input
+  const prompt = outgoingText(repo, {
+    auto,
+    id: row.id,
+    meta,
+    docs,
+    title,
+    body,
+    common,
+    base,
+    defaultBranch,
+    issue,
+    ...(exec.provider === "codex" ? { codex: { slug: exec.target.slug, start: exec.start } } : {}),
+  })
+  // 보드와 이슈를 맞추는 사이 모드가 끝났을 수 있고, 공통 지시서는 고른 뒤에 바뀌었을 수 있다. 잡은 자리를 풀고 맥의 차례로 돌린다
+  const home = auto ? homePath(prompt) : null
+  const changed = auto ? (home ? homeReason(home) : placeChanged(repo, row.spec!, now())) : null
+  if (changed) {
+    if (updateStarting(repo, row.id, (record) => failCloud(record, changed, now()))) await returnRows(repo)
+    return log(`CLOUD-START-SKIP ${row.id} ${changed}`)
+  }
   const mine = updateStarting(repo, row.id, (record) => {
     record.item = item
     record.itemPending = itemPending
@@ -477,7 +490,7 @@ export async function startCloudWaits(repo: string, held: string, given: CloudDe
     // 한 항목의 확인이 예외로 끝나도 뒤의 항목은 본다. 이유는 그 항목에 남긴다
     const input = await ready(repo, row, deps.now(), deps.log, readLive).catch((error: Error): Verdict<Ready> => ({ ok: false, reason: `확인하다 오류가 났다: ${error.message.split("\n")[0]}` }))
     const taken = input.ok
-      ? await reserve(repo, row, input, deps.now(), gate).catch((error: Error): Verdict => {
+      ? await reserve(repo, row, input, deps.now, gate).catch((error: Error): Verdict => {
           // 기록을 이미 썼으면 맥으로 넘기지 않는다. 다음 틱의 복구가 정한다
           if (cloudRecords(repo).some((record) => record.id === row.id && record.state === "starting")) throw error
           return { ok: false, reason: `자리를 잡다 오류가 났다: ${error.message.split("\n")[0]}` }
