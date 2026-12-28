@@ -1,7 +1,7 @@
 // 작업 폴더의 이름을 바꾸기 전에 프로세스 목록에서 옛 버전과, 그 저장소에서 도는 orch 명령을 찾는다(lib/layout/folder-check.ts).
 // 확인하지 못한 것은 옛 버전이나 이 저장소의 명령으로 본다.
 
-import { existsSync, readFileSync, statSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, isAbsolute, join, resolve, sep } from "node:path"
 import { mainCheckout } from "../git.ts"
@@ -22,7 +22,19 @@ const SCRIPT = /^((?:.*?\/)?)(skills\/orch\/(?:bin\/orch\.ts|(?:scripts|hooks)\/
 // 상대 경로는 그 프로세스의 작업 폴더로 푼다. 번들을 알아내지 못하면 bundle 이 null 이다
 export type OrchRun = { bundle: string | null; script: string; args: string }
 
-const ORCH_HOME = join(import.meta.dirname, "../../..")
+const BUNDLE = join(import.meta.dirname, "../../../../..")
+
+// 이 번들의 orch 스크립트 가운데 적힌 상대 경로로 끝나는 것. 어느 폴더에서 띄웠는지 모를 때만 쓴다
+function scriptEndingWith(file: string): string | null {
+  const tail = `/${file.replace(/^(?:\.{1,2}\/)+/, "")}`
+  for (const dir of ["skills/orch/bin", "skills/orch/scripts", "skills/orch/hooks", "extensions/work-board/bin"]) {
+    // 스킬만 내보낸 번들에는 보드 폴더가 없다
+    if (!existsSync(join(BUNDLE, dir))) continue
+    const found = readdirSync(join(BUNDLE, dir), { recursive: true, encoding: "utf8" }).find((name) => `/${dir}/${name}`.endsWith(tail))
+    if (found !== undefined) return `${dir}/${found}`
+  }
+  return null
+}
 
 export function orchRun(command: string, cwdOf: () => string | null = () => null): OrchRun | null {
   const node = NODE.exec(command)
@@ -38,8 +50,10 @@ export function orchRun(command: string, cwdOf: () => string | null = () => null
   if (file === undefined) return split(rest)
   const cwd = cwdOf()
   if (cwd !== null) return split(resolve(cwd, file) + rest.slice(file.length))
-  // 작업 폴더를 모르면 skills/orch 안에서 띄운 스크립트일 수 있는지도 이름으로 본다
-  return split(rest) ?? (existsSync(join(ORCH_HOME, file)) ? { bundle: null, script: join("skills/orch", file), args: rest.slice(file.length).trim() } : null)
+  const known = split(rest)
+  if (known !== null) return known
+  const script = scriptEndingWith(file)
+  return script === null ? null : { bundle: null, script, args: rest.slice(file.length).trim() }
 }
 
 const loopMode = (run: OrchRun): "foreground" | "tick" | null => {
@@ -144,13 +158,16 @@ export function unawareRuns(table: Process[], cwds: Cwds = readCwds): Process[] 
 
 const expand = (path: string): string => (path.startsWith("~/") ? join(homedir(), path.slice(2)) : path)
 
-// 경로가 든 저장소. 작업 폴더 안의 경로면 그 바로 위가 저장소다. git 이 아닌 홈은 이렇게만 알 수 있다. 아직 없는 파일이면 있는 상위 폴더로 본다
-function mainAt(path: string): string {
+// 경로가 저장소 main 의 것인지. 경로가 든 저장소와, 경로에 있는 작업 폴더마다 그 바로 위 폴더를 본다.
+// git 이 아닌 홈은 작업 폴더로만 알 수 있고, 다른 작업 폴더 안에 둔 저장소도 있어 하나라도 맞으면 그렇다고 본다. 아직 없는 파일이면 있는 상위 폴더로 본다
+function belongs(path: string, main: string): boolean {
   const parts = path.split(sep)
-  const inFolder = parts.findIndex((part, n) => n > 0 && isWorkFolderName(part))
-  let at = inFolder < 0 ? path : parts.slice(0, inFolder).join(sep) || sep
-  while (!existsSync(at) && at !== dirname(at)) at = dirname(at)
-  return mainCheckout(statSync(at, { throwIfNoEntry: false })?.isDirectory() === false ? dirname(at) : at)
+  const holders = parts.flatMap((part, n) => (n > 0 && isWorkFolderName(part) ? [parts.slice(0, n).join(sep) || sep] : []))
+  return [path, ...holders].some((one) => {
+    let at = one
+    while (!existsSync(at) && at !== dirname(at)) at = dirname(at)
+    return mainCheckout(statSync(at, { throwIfNoEntry: false })?.isDirectory() === false ? dirname(at) : at) === main
+  })
 }
 
 // 있는지 보지 않아도 경로라고 알 수 있는 상대 경로. feat/a 같은 브랜치 이름과 구분한다
@@ -183,30 +200,27 @@ export function commandsIn(main: string, table: Process[], cwds: Cwds = readCwds
     const run = own.has(one.pid) ? null : orchRun(one.command, () => whereOf(one.pid))
     return run === null || waitsLong(run) || runsLoop(run) ? [] : [{ one, run }]
   })
-  const touches = ({ one, run }: (typeof runs)[number]): boolean =>
+  type Run = (typeof runs)[number]
+  const touches = ({ one, run }: Run): boolean =>
     pathWords(run.args).some((word) => {
       const path = expand(word)
-      if (isAbsolute(path)) return mainAt(path) === main
+      if (isAbsolute(path)) return belongs(path, main)
       const cwd = whereOf(one.pid)
       if (cwd === null) return plainlyPath(path)
       const full = resolve(cwd, path)
-      return (plainlyPath(path) || existsSync(full)) && mainAt(full) === main
+      return (plainlyPath(path) || existsSync(full)) && belongs(full, main)
     })
-  const repoOf = ({ one }: (typeof runs)[number]): string | null => {
+  // 폴더를 모르거나 도는 사이 지워졌으면 이 저장소의 것으로 본다. 지워진 워크트리는 어느 저장소의 것이었는지 알 수 없다
+  const inside = (dir: string | null): boolean => dir === null || !existsSync(dir) || belongs(dir, main)
+  const runsHere = ({ one }: Run): boolean => {
     const named = repoArgOf(one.command)
-    if (named !== null) return named
+    if (named !== null) return named === main
     // 상대 경로로 준 --repo 는 작업 폴더의 저장소와 다를 수 있다
     const given = /(?:^|\s)--repo[=\s]+(\S+)/.exec(one.command)?.[1]
     const cwd = whereOf(one.pid)
-    if (given !== undefined) return cwd === null ? null : mainAt(resolve(cwd, expand(given)))
+    if (given !== undefined) return inside(cwd === null ? null : resolve(cwd, expand(given)))
     const child = runs.find((other) => other.one.ppid === one.pid && repoArgOf(other.one.command) !== null)
-    if (child) return repoArgOf(child.one.command)
-    return cwd === null ? null : mainAt(cwd)
+    return child ? repoArgOf(child.one.command) === main : inside(cwd)
   }
-  return runs
-    .filter((each) => {
-      const repo = repoOf(each)
-      return repo === null || repo === main || touches(each)
-    })
-    .map(({ one, run }) => ({ ...one, script: run.script }))
+  return runs.filter((each) => runsHere(each) || touches(each)).map(({ one, run }) => ({ ...one, script: run.script }))
 }

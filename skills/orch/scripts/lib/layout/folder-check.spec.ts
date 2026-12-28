@@ -219,10 +219,40 @@ test("git 저장소가 아닌 홈을 옮길 때도, 다른 저장소에서 홈�
   assert.equal((await at.inGit(() => moveFolderWhenIdle(home, "new", at.looks))).kind, "done")
 })
 
+test("도는 사이 작업 폴더가 지워진 명령은 어느 저장소의 것인지 몰라 막는다", async () => {
+  at.state.cwds = new Map([[105, join(at.top, "gone")]])
+  for (const args of ["", "--repo ."]) {
+    at.state.table = [proc(105, orch("scripts/status/orch-status.ts", args))]
+    await kept(/orch 명령이나 훅.*pid 105/)
+  }
+})
+
+test("다른 작업 폴더 안에 둔 저장소도 거기서 도는 명령과 그 안의 경로를 받은 명령이 있으면 막는다", async () => {
+  const nested = join(at.top, "home/.orch/clones/lib")
+  mkdirSync(join(at.top, "home/.orch/clones"), { recursive: true })
+  renameSync(repo, nested)
+  assert.equal(at.git.run(["init"], { cwd: nested }).code, 0)
+  const other = join(at.top, "other")
+  mkdirSync(join(other, ".git"), { recursive: true })
+  const cases: [string, string][] = [
+    ["", nested],
+    ["--repo .", nested],
+    [`--spec ${nested}/.orch/specs/a.md`, other],
+  ]
+  for (const [args, cwd] of cases) {
+    at.state.table = [proc(105, orch("scripts/status/orch-status.ts", args))]
+    at.state.cwds = new Map([[105, cwd]])
+    const answer = await at.inGit(() => moveFolderWhenIdle(nested, "new", at.looks))
+    assert.match((answer as { reason?: string }).reason ?? "", /pid 105/, args)
+  }
+})
+
 test("작업 폴더를 읽지 못한 프로세스가 skills/orch 안에서 띄운 스크립트일 수 있으면 막고, 다른 상대 경로 스크립트는 막지 않는다", async () => {
   at.state.cwds = null
-  at.state.table = [proc(105, "node scripts/status/orch-status.ts")]
-  await kept(/pid 105/)
+  for (const script of ["scripts/status/orch-status.ts", "status/orch-status.ts", "../bin/orch.ts", "orch.ts"]) {
+    at.state.table = [proc(105, `node ${script} --repo ${repo}`)]
+    await kept(/pid 105/)
+  }
   at.state.table = [proc(105, "node scripts/build-site.ts")]
   await moved()
 })
