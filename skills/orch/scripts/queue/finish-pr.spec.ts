@@ -2409,7 +2409,8 @@ describe("finish-pr after-deploy", { concurrency: 4 }, () => {
     c.state.runs = runs([c.merge, "completed", "skipped"])
     const file = join(c.tmp, "in.jsonl")
     hook(c, recorder(file))
-    const r = await c.finish([...DEPLOY, "--board-id", "item-1"])
+    // 부하가 있어도 두 번 넘게 쉬도록 배포 기한을 1.2초로 둔다
+    const r = await c.finish([...DEPLOY, "--board-id", "item-1", "--deploy-timeout", "0.02"])
     assert.equal(r.code, 1, both(r))
     assert.equal(lastLine(r), "FINISH-FAIL", both(r))
     assert.equal(inputs(file)[0]?.deploy, "timeout")
@@ -3725,10 +3726,17 @@ describe("finish-pr 머지 알림", { concurrency: 4 }, () => {
     writeFileSync(join(launches, "ctx_w.json"), JSON.stringify(launch))
     const machine = { ORCH_MACHINE_DIR: c.env.ORCH_MACHINE_DIR!, ORCH_MACHINE_CONFIG: join(c.tmp, "machine.json") }
     codexWeekly(machine)
-    const r = await c.finish(["--run", "run_1", "--complete", "--worker-done-timeout", "1"], machine)
+    // 호출 안의 시계는 실제 시간에 쉰 만큼을 더한 값이다
+    let spent = Infinity
+    const timed = async (args: string[]) => {
+      const from = Date.now()
+      const code = await main(args)
+      spent = Date.now() - from
+      return code
+    }
+    const r = await c.finish(["--run", "run_1", "--complete", "--worker-done-timeout", "1"], machine, "77", timed)
     assert.equal(r.code, 0, both(r))
-    const waited = c.slept.reduce((sum, ms) => sum + ms, 0)
-    assert.ok(waited < 30_000, `시한까지 기다리지 않는다: ${waited}ms`)
+    assert.ok(spent < 30_000, `시한까지 기다리지 않는다: ${spent}ms`)
     assert.deepEqual(starting(c.calls(), SEND), [])
     has(r.stdout, "notify: worker 멈춤: ctx_w 는 Codex 주간 상한이라")
     assert.ok(starting(c.calls(), "sweep ").length > 0, c.calls().join("\n"))
