@@ -27,7 +27,7 @@ describe("조건 읽기", () => {
 })
 
 describe("이유 글에 적힌 PR 번호", () => {
-  const origins = ["https://github.example/Owner/repo.git", "git@github.example:Owner/repo.git", "ssh://git@github.example/Owner/repo"]
+  const home = { host: "github.example", slug: "Owner/repo" }
   const cases: [string, number[]][] = [
     ["PR #12 와 #13 의 측정", [12, 13]],
     ["PR#12, (#12) 다시", [12]],
@@ -41,7 +41,7 @@ describe("이유 글에 적힌 PR 번호", () => {
   ]
   for (const [reason, want] of cases)
     test(`${reason || "(빈 이유)"} 에서 이 저장소의 번호는 ${want.length ? want.map((n) => `#${n}`).join(", ") : "없다"}`, () => {
-      for (const origin of origins) assert.deepEqual(prsIn(reason, origin), want, origin)
+      assert.deepEqual(prsIn(reason, home), want)
     })
 })
 

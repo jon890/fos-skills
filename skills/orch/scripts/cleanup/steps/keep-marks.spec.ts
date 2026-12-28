@@ -20,6 +20,7 @@ import { noticeNext } from "../../lib/help/notices.ts"
 import { releaseMarks } from "./keep-marks.ts"
 import { sweepLine } from "./output.ts"
 import { stateFile } from "../../lib/state-layout.ts"
+import { withProbe, type Probe } from "../../lib/distribution/multi-mac-policy.ts"
 
 const KEEP = fileURLToPath(new URL("../keep-worktree.ts", import.meta.url))
 let world: OrphanGit
@@ -29,9 +30,16 @@ beforeEach(() => {
   fx.wts = dedicatedFolder(fx.repo)
   fx.answers.set(join(fx.bin, "docker"), () => ({ code: 0, stdout: "", stderr: "", timedOut: false }))
   fx.prViews["12"] = { state: "OPEN" }
+  origin = "https://github.example/owner/repo.git"
 })
 
-const judge = (...args: string[]) => runSweep(["--orphans", "--apply", ...args])
+// origin 의 주소. 정리가 이유에 적힌 PR 의 저장소를 이것으로 정한다. ssh 설정의 별칭은 github.example 이다
+let origin = ""
+
+const probe: Probe = (command, args) =>
+  command === "ssh" ? { status: 0, stdout: `hostname ${args[1] === "work-alias" ? "github.example" : args[1]}\n` } : { status: origin ? 0 : 2, stdout: `${origin}\n` }
+
+const judge = (...args: string[]) => withProbe(probe, () => runSweep(["--orphans", "--apply", ...args]))
 const saved = () => inWorld(() => loadOrphans(fx.repo))
 
 const history = (): Record<string, unknown>[] =>
@@ -555,6 +563,39 @@ describe("조건 없는 표시의 이유에 적힌 PR", () => {
     await judge()
     assert.equal(asked(), 1)
     has((await notices())[0], "남김 표시 3개")
+  })
+
+  test("GH_REPO 가 다른 저장소를 골라도 그 저장소의 같은 번호를 쓰지 않고 origin 의 PR 을 묻는다", async () => {
+    const path = spent("other-repo")
+    lock(path, "https://github.example/owner/repo/pull/1 뒤에 지운다")
+    // 다른 저장소의 #1 은 머지됐고 이번 정리가 이미 읽는다. origin 의 #1 은 열려 있다
+    fx.env.GH_REPO = "github.example/other/repo"
+    spent("read")
+    fx.prs.read = ["MERGED", ""]
+    fx.prViews["1"] = { state: "OPEN" }
+    await judge()
+    const [call, ...more] = sweepCalls("pulls.refsByNumbers")
+    assert.equal(more.length, 0)
+    has(call, "owner/repo")
+    lacks(call, "other/repo")
+    assert.equal(saved().marks![path].ended, undefined)
+    assert.deepEqual(await notices(), [])
+  })
+
+  test("origin 이 ssh 별칭이면 실제 호스트의 저장소에 묻고, origin 을 확인하지 못하면 묻지도 끝난 것으로 적지도 않는다", async () => {
+    const path = spent("alias")
+    lock(path, "#12 뒤에 지운다")
+    fx.prViews["12"] = { state: "MERGED" }
+    for (origin of ["", "/srv/git/repo.git"]) {
+      await judge()
+      assert.equal(asked(), 0, origin)
+      assert.equal(saved().marks![path].ended, undefined, origin)
+    }
+    origin = "git@work-alias:owner/repo.git"
+    await judge()
+    assert.equal(asked(), 1)
+    has(sweepCalls("pulls.refsByNumbers")[0], "github.example")
+    assert.equal(saved().marks![path].ended, "PR #12 머지")
   })
 
   test("7일이 지나 알린 뒤에 PR 이 끝나면 한 번 더 알린다", async () => {

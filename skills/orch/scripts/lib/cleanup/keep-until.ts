@@ -44,14 +44,9 @@ export function reasonOf(lock: string): string {
 }
 
 // 이유 글에 적힌 이 저장소의 PR 이나 이슈 번호. 번호가 PR 인지는 부르는 쪽이 조회해서 가린다.
-// `#12` 는 이 저장소의 것으로 읽는다. `주인/이름#12` 와 PR 주소는 origin 의 주소와 같은 저장소일 때만 센다
-export function prsIn(reason: string, origin: string): number[] {
-  const home = origin
-    .trim()
-    .replace(/(?:\.git)?\/?$/, "")
-    .replace(/:(?!\/\/)/, "/")
-    .toLowerCase()
-  const own = (place: string) => new RegExp(`[/@]${place.toLowerCase().replace(/[.+]/g, "\\$&")}$`).test(home)
+// `#12` 는 이 저장소(home)의 것으로 읽는다. `주인/이름#12` 와 PR 주소는 home 과 같은 저장소일 때만 센다
+export function prsIn(reason: string, home: { host: string; slug: string }): number[] {
+  const own = (place: string) => [home.slug, `${home.host}/${home.slug}`].some((name) => name.toLowerCase() === place.toLowerCase())
   const numbers = [
     ...[...reason.matchAll(/(?:\bPR|(?<![\w/&#.-]))#([1-9]\d{0,8})(?![\w-])/gi)].map((m) => m[1]),
     ...[...reason.matchAll(/([\w.-]+\/[\w.-]+)#([1-9]\d{0,8})(?![\w-])/g)].filter((m) => own(m[1])).map((m) => m[2]),

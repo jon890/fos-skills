@@ -11,9 +11,10 @@ import { readKeep, sameKeep } from "../../lib/cleanup/keep-records.ts"
 import { judgeMark, prsIn, updateMarks, type MarkState } from "../../lib/cleanup/keep-until.ts"
 import { appendHistory, GRACE_MS, loadOrphans, saveEntries } from "../../lib/cleanup/orphan-record.ts"
 import type { Entries, Marks } from "../../lib/cleanup/orphans.schema.ts"
+import { originRepository } from "../../lib/distribution/multi-mac-policy.ts"
 import { realPath } from "../../lib/fs.ts"
 import { oneLine } from "../../lib/output.ts"
-import { statesIn } from "../../lib/pr/pr-lookup.ts"
+import { refsIn, statesIn } from "../../lib/pr/pr-lookup.ts"
 import { lookupOf } from "./prs.ts"
 import { git, lockedWorktrees, worktrees, type Log } from "./shared.ts"
 
@@ -38,21 +39,22 @@ function prStates(repo: string, records: readonly (KeepRecord | null)[]): Map<st
 }
 
 // 조건 없는 표시(paths)의 이유에 적힌 이 저장소의 PR 이 모두 끝났는지 적은 marks. 물었으면 asked 가 참이다.
+// 번호는 origin 의 저장소 것으로 읽고 상태도 그 저장소에서만 읽는다. GH_REPO 가 다른 저장소를 고를 수 있어서다. origin 을 확인하지 못하면 적지 않는다.
 // 이미 읽은 상태로 정해지지 않는 번호는 앞에 물은 때부터 하루가 지났을 때만 묻는다. 물어도 읽지 못한 번호가 있으면 끝난 것으로 적지 않는다
 function withEndedPrs(repo: string, marks: Marks, paths: readonly string[], askedAt: string | undefined, now: number): { marks: Marks; asked: boolean } {
-  const origin = git(repo, "remote", "get-url", "origin").out
-  const wanted = paths.flatMap((path) => {
-    const numbers = marks[path].ended_notified_at ? [] : prsIn(marks[path].lock, origin)
-    return numbers.length ? [{ path, numbers }] : []
-  })
+  // 번호가 적힌 이유가 없으면 origin 도 읽지 않는다
+  const unsent = paths.filter((path) => !marks[path].ended_notified_at && /[#/]\d/.test(marks[path].lock))
+  const origin = unsent.length ? originRepository(repo) : null
+  if (!origin) return { marks, asked: false }
+  const home = { host: origin.host, slug: origin.repo }
+  const wanted = unsent.map((path) => ({ path, numbers: prsIn(marks[path].lock, home) })).filter(({ numbers }) => numbers.length)
   if (!wanted.length) return { marks, asked: false }
-  const lookup = lookupOf(repo)
   // 이슈 번호면 null 이다
-  const states = new Map<number, string | null>(lookup.readStates())
+  const states = new Map<number, string | null>(lookupOf(repo).knownStates(home))
   const settled = (numbers: readonly number[]) => numbers.every((n) => states.has(n)) || numbers.some((n) => states.get(n) === "OPEN")
   const left = wanted.filter(({ numbers }) => !settled(numbers)).flatMap(({ numbers }) => numbers.filter((n) => !states.has(n)))
   const asked = left.length > 0 && !(askedAt !== undefined && now - Date.parse(askedAt) < GRACE_MS)
-  if (asked) for (const [n, { kind, state }] of lookup.refs(left)) states.set(n, kind === "pr" ? state : null)
+  if (asked) for (const [n, { kind, state }] of refsIn(home, left, repo)) states.set(n, kind === "pr" ? state : null)
   const next = { ...marks }
   for (const { path, numbers } of wanted) {
     if (!asked && !settled(numbers)) continue
