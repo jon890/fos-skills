@@ -5,9 +5,7 @@ import { STEP, hideEventTag, parseEventTag, stageTag } from "./event-tags.js"
 import { parseStepMark } from "./step-marks.js"
 import { hiddenStageLine, prRowsOf, rowMerged, rowText } from "../../../modules/work-board/pr-rows.ts"
 import { withoutEvidence } from "../../../skills/orch/scripts/core/evidence.ts"
-import { prStages } from "../../../skills/orch/scripts/core/milestones.ts"
-import { prNumbers } from "../../../skills/orch/scripts/core/board-pr-stages.ts"
-import { boardWorkerRows } from "../../../skills/orch/scripts/core/board-workers.ts"
+import { prNumbers, stagesOf } from "../../../skills/orch/scripts/core/board-pr-stages.ts"
 
 const DONE_MARKS = ["✓", "[x]", "[X]"]
 const LEAD_MARK = /^\s*(✓|\[[xX ]\]|▶|◇)\s*/
@@ -167,20 +165,24 @@ export function stepPrNumbers(item, row) {
   if (!row.step) return []
   const parsed = parseStepMark(row.raw)
   const body = withoutEvidence(parsed.body)
-  const linked = prNumbers([
-    item.pr,
-    ...boardWorkerRows(item)
-      .filter((worker) => worker.role === "impl" || worker.role === "follow")
-      .map((worker) => worker.pr),
-  ])
+  const workers = (Array.isArray(item.workers) ? item.workers : []).filter((worker) => worker?.role === "impl" || worker?.role === "follow")
+  const linked = prNumbers([item.pr, ...workers.map((worker) => worker.pr)])
   const known = new Set([...linked, ...prNumbers(item["merged-pr"]), ...prRowsOf(item).flatMap((one) => one.prs.map((pr) => String(pr.number)))])
-  const explicit = [...body.matchAll(/\bPRs?\s+#\d+(?![A-Za-z0-9])(?:\s*[,/]\s*#\d+(?![A-Za-z0-9]))*/gi)].flatMap((match) => [...prNumbers(match[0])])
+  const explicit = [...body.matchAll(/\bPRs?\s*#\d+(?![A-Za-z0-9])(?:\s*[,/]\s*#\d+(?![A-Za-z0-9]))*/gi)].flatMap((match) => [...match[0].matchAll(/#(\d+)/g)].map((part) => part[1]))
   const knownInText = [...body.matchAll(/(?<![\w/.-])#([1-9]\d*)(?![A-Za-z0-9])/g)].map((match) => match[1]).filter((pr) => known.has(pr))
   const cause = rowCause(item, row)
   const refs = new Set([...(cause?.kind === "pr" ? [String(cause.pr)] : []), ...explicit, ...knownInText])
   if (row.counted) {
+    const base = stagesOf(item)
+    const groups = new Map()
+    // 최근 후속 worker의 PR·머지 단계가 항목의 같은 단계를 대신한다. 배포와 릴리스는 항목에 하나씩이다.
+    for (const worker of workers.sort((a, b) => String(a.at ?? "").localeCompare(String(b.at ?? "")))) {
+      const stages = stagesOf(worker)
+      if (stages?.merge !== undefined) for (const number of prNumbers(worker.pr)) groups.set(number, stages)
+    }
     for (const pr of linked) {
-      if (Object.values(prStages(item, pr) || {}).includes(parsed.number)) refs.add(pr)
+      const own = groups.get(pr) || base
+      if ([own?.pr, own?.merge, base?.deploy, base?.release].includes(parsed.number)) refs.add(pr)
     }
     for (const check of Array.isArray(item.checks) ? item.checks : []) {
       if (check?.step === parsed.number && check.pr) refs.add(String(check.pr))

@@ -28,7 +28,7 @@ async function pane(items: object[], prs: object[], saved: Record<string, PrRefr
 }
 
 test("사람이 쓴 단계 글 아래에 여러 PR의 상태를 보이고 열린 PR 상자와 같은 리뷰 대기를 쓴다", async () => {
-  const text = "2. CI가 통과하면 배송 날짜가 없는 주문 표시를 확인하고 머지한다 (PR #41, #42, #43) (앞 사건: #99 merge)"
+  const text = "2. CI가 통과하면 배송 날짜가 없는 주문 표시를 확인하고 머지한다 (PR#41, #42, #43) (앞 사건: #99 merge)"
   const board = await pane(
     [{ id: "order", status: "doing", details: [step("1. 머지 (#42 merge)", true), step(text)] }],
     [openPr(41, { mergeStateStatus: "BLOCKED", reviewDecision: "REVIEW_REQUIRED" })],
@@ -107,6 +107,29 @@ test("이슈 번호와 저장소가 붙은 다른 PR 참조를 현재 저장소�
   const tree = await board.render()
   assert.match(textOf(byKey(tree, "steps")), /이슈 #12에 답하고 example\/parcel#41도 확인/)
   assert.equal(byKey(tree, "steps-with-prs"), undefined)
+})
+
+test("후속 작업의 PR은 항목의 앞선 머지 단계에 섞이지 않고 자기 단계에 나온다", async () => {
+  const board = await pane(
+    [
+      {
+        id: "order",
+        status: "doing",
+        pr: "41, 42",
+        stages: "merge=1",
+        workers: [{ role: "follow", worktree: "retry", pr: 42, stages: "merge=2" }],
+        details: [step("1. 주문 API 머지"), step("2. 결제 재시도 머지")],
+      },
+    ],
+    [openPr(41), openPr(42)],
+    {},
+  )
+  const tree = await board.render()
+  const current = byKey(tree, "steps-with-prs")
+  assert.equal(textOf(byKey(current, "/repo#41")), "PR #41 머지 가능")
+  assert.equal(byKey(current, "/repo#42"), undefined)
+  byKey(tree, "fold-order-todo")!.props.onPress()
+  assert.equal(textOf(byKey(byKey(await board.render(), "ft-0-with-prs"), "/repo#42")), "PR #42 머지 가능")
 })
 
 test("새로 고침 기록에서 같은 저장소의 PR 상태만 읽고 손상된 기록은 조회 실패로 보낸다", (t) => {
