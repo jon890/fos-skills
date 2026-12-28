@@ -14,11 +14,11 @@ export type Start = { at: string; list: string; except: string[] }
 export type Mark = { text: string; detail?: string; prs: number[] }
 
 // 본문을 한 번 보낸 일. after 는 보내기 전의 마지막 개정이고, 한 번도 고치지 않은 이슈면 null 이다. before 는 그때 본문의 해시, sent 는 보낸 본문의 해시다.
-// accepted 는 GitHub 가 받았다고 답한 것이고, lost 는 보냈지만 답을 받지 못한 것이다
-export type Attempt = { after: string | null; before: string; sent: string; at: string; accepted?: true; lost?: true }
+// texts 는 그때 바꾼 조건의 글이다. accepted 는 GitHub 가 받았다고 답한 것이고, lost 는 보냈지만 답을 받지 못한 것이다
+export type Attempt = { after: string | null; before: string; sent: string; at: string; texts: string[]; accepted?: true; lost?: true }
 
-// again 은 사람의 글을 덮어 그 글에 체크만 다시 넣어 보낸 일이다. texts 는 그때 바꾼 조건이다
-export type Write = Attempt & { checked: boolean; again?: Attempt & { texts: string[] } }
+// again 은 사람의 글을 덮어 그 글에 체크만 다시 넣어 보낸 일이다
+export type Write = Attempt & { checked: boolean; again?: Attempt }
 
 // writing 체크를 넣는 중, done 넣었다, undoing 되돌리는 중, undone 되돌렸다. 중간에 끊기면 write 를 보고 이어 간다
 export type CheckRecord = {
@@ -49,7 +49,9 @@ export type Checks = {
 }
 
 const text = (value: unknown): value is string => typeof value === "string" && value !== ""
-const attempt = (one: unknown): boolean => isObject(one) && (one.after === null || text(one.after)) && text(one.before) && text(one.sent) && text(one.at)
+
+const attempt = (one: unknown): boolean =>
+  isObject(one) && (one.after === null || text(one.after)) && text(one.before) && text(one.sent) && text(one.at) && Array.isArray(one.texts) && one.texts.every(text)
 
 // 형식이 틀리면 던진다. 빈 값으로 읽으면 되돌릴 기록과 끊긴 쓰기를 잃는다
 export function parseChecks(value: unknown): Checks {

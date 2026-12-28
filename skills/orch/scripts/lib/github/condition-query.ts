@@ -233,9 +233,12 @@ export function wholeHistory(found: History | null, body: string): Revision[] | 
   return known.length === found.total && (!known.length || known[0].body === body) ? known : null
 }
 
-const timesOf = (node: Edited): CheckTimes | null => {
-  const known = wholeHistory(historyOf(node), node.body)
-  return known && checkTimes(known)
+// 본문과 최근 편집 기록. 기록을 읽지 못했으면 history 가 null 이다
+export type IssueBody = { body: string; history: History | null }
+
+export const editsOf = ({ body, history }: IssueBody): Pick<IssueComments, "times" | "history"> => {
+  const known = wholeHistory(history, body)
+  return { times: known && checkTimes(known), history }
 }
 
 type TalkNode = { databaseId: number; body: string; createdAt: string; lastEditedAt: string | null; author: Actor; editor: Actor }
@@ -291,13 +294,13 @@ export async function readIssueNow(slug: string, number: number, query: Query): 
     open: node.state === "OPEN",
     authored: node.viewerDidAuthor === true,
     issue: { number, url: node.url, title: node.title, body: node.body, updatedAt: node.updatedAt, ...linksOf(events, slug, base) },
-    comments: { updatedAt: node.updatedAt, comments, times: timesOf(node), history: historyOf(node) },
+    comments: { updatedAt: node.updatedAt, comments, ...editsOf({ body: node.body, history: historyOf(node) }) },
     history: historyOf(node),
   }
 }
 
 // 본문을 보낸 뒤 덮은 글이 있는지 볼 때 쓴다
-export async function readIssueBody(slug: string, number: number, query: Query): Promise<{ body: string; history: History | null }> {
+export async function readIssueBody(slug: string, number: number, query: Query): Promise<IssueBody> {
   const { repository } = await ask<{ issue: Edited | null }>(slug, `issue(number:${number}){${history}}`, "conditions-body", 1, query)
   if (typeof repository.issue?.body !== "string") throw new Error(`이슈 #${number} 의 본문을 읽지 못했다`)
   return { body: repository.issue.body, history: historyOf(repository.issue) }
@@ -315,7 +318,7 @@ export async function readComments(slug: string, numbers: number[], query: Query
     for (const [n] of batch) {
       const issue = repository["i" + n]
       if (!issue) throw new Error(`이슈 #${n} 의 댓글을 읽지 못했다`)
-      const row = found.get(n) ?? { updatedAt: issue.updatedAt, comments: [], times: timesOf(issue as Edited), history: historyOf(issue as Edited) }
+      const row = found.get(n) ?? { updatedAt: issue.updatedAt, comments: [], ...editsOf({ body: issue.body ?? "", history: historyOf(issue as Edited) }) }
       if (row.updatedAt !== issue.updatedAt) throw new Error("읽는 동안 이슈가 바뀌었다")
       row.comments.push(...issue.comments.nodes.map((one) => talkOf(one, n)))
       found.set(n, row)

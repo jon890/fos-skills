@@ -320,7 +320,7 @@ const left: Partial<Checks> = {
       state: "writing",
       at: "2026-12-27T00:00:00Z",
       marks: [{ text: "조건 하나", prs: [9] }],
-      write: { after: null, before: sha(BODY), sent: sha(DONE), at: "2026-12-27T00:00:00Z", checked: true },
+      write: { after: null, before: sha(BODY), sent: sha(DONE), at: "2026-12-27T00:00:00Z", texts: ["조건 하나"], checked: true },
     },
   ],
   claims: { [KEY]: { token: "t1", url: ISSUE, comment: 5, at: "2026-12-27T00:00:00Z" } },
@@ -450,7 +450,8 @@ test("사람이 뺐다가 다시 넣은 체크는 옛 기록의 PR 로 판정하
   // PR 11 이 되돌려졌으면 기록의 PR 9 가 그대로여도 닫을 이슈가 아니다. PR 9 가 되돌려져도 사람의 체크에 undo 를 권하지 않는다
   for (const undone of [11, 9]) {
     const w = live()
-    const found = await rounds(started(fixture()), w, 2, (i) => {
+    // 되돌림을 도중에 안 회차와, 처음부터 알고 시작한 다음 회차가 같은 답을 낸다
+    const found = await rounds(started(fixture()), w, 3, (i) => {
       if (i !== 2) return
       edit(w, BODY)
       w.prs[11] = {}
@@ -461,6 +462,44 @@ test("사람이 뺐다가 다시 넣은 체크는 옛 기록의 PR 로 판정하
     assert.equal(row.close, false)
     assert.ok(row.reasons.includes(`이미 체크한 조건의 근거가 되돌려졌을 수 있다: PR #${undone}`), row.reasons.join())
     assert.ok(!row.reasons.join().includes("conditions undo"))
+  }
+})
+
+test("알림으로 끝난 기록이어도 사람이 뺐다가 다시 넣은 체크면 그 기록의 PR 을 근거로 쓰지 않는다", async () => {
+  const w = live()
+  w.live!.before = nth("PATCH issue", 1, () => edit(w, BODY + "\n사람 글"))
+  w.live!.after = nth("PATCH issue", 1, () => edit(w, DONE + "\n또 저장한 글"))
+  const f = started(fixture())
+  const found = await rounds(f, w, 2, (i) => {
+    if (i !== 2) return
+    assert.ok(stored(f).records[0].alert)
+    edit(w, BODY)
+    edit(w, DONE)
+    w.prs[11] = { revertedBy: [12] }
+  })
+  assert.equal(found!.rows[0].close, false)
+  assert.match(found!.rows[0].reasons.join(), /이미 체크한 조건의 근거가 되돌려졌을 수 있다: PR #11/)
+})
+
+test("체크를 넣은 바로 그 회차에도 넣은 체크를 우리 것으로 알아보고 다른 되돌려진 PR 때문에 의심하지 않는다", async () => {
+  const w = live({ body: "- [ ] 하나", prs: { 8: { revertedBy: [10] }, 9: { body: marked(["하나"]) } } })
+  const { found } = await run(w)
+  assert.deepEqual([w.body, found.rows[0].close], ["- [x] 하나", true], found.rows[0].reasons.join())
+})
+
+test("편집이 20건을 넘어도 우리 개정이 보이면 기록의 PR 을 믿고, 보이지 않으면 되돌려진 PR 을 의심한다", async () => {
+  const body = "- [ ] 하나"
+  for (const [more, close] of [
+    [3, true],
+    [20, false],
+  ] as const) {
+    const w = live({ body, prs: { 8: { revertedBy: [10] }, 9: { body: marked(["하나"]) } } })
+    const found = await rounds(started(fixture()), w, 2, (i) => {
+      if (i !== 2) return
+      for (let n = 1; n <= more; n++) edit(w, `- [x] 하나\n\n글 ${n}`)
+      w.total = 30
+    })
+    assert.equal(found!.rows[0].close, close, found!.rows[0].reasons.join())
   }
 })
 

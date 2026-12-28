@@ -4,14 +4,14 @@
 // 확실하지 않으면 아무것도 보내지 않고 알린다. 새로 고침의 쓰기는 설정이 켜져 있고 사용자의 첫 답이 있을 때만 하고, 보낼 때마다 다시 본다.
 // 기록은 회차 잠금 안에서만 쓴다. 이슈를 고칠 때는 그 안에서 저장소의 인계 잠금, 이슈의 맡음 잠금을 이 차례로 잡는다.
 import { createHash, randomUUID } from "node:crypto"
-import { issueConditions, issueRef, markConditions, wasUnchecked, type Revision } from "../../core/issue-text.ts"
+import { checkOwner, issueConditions, issueRef, markConditions, type Revision } from "../../core/issue-text.ts"
 import { deliverNotice } from "../coordinator/run-notice.ts"
 import { claimBody, claimText, issueClaimLock, judgeClaims, parseMarker, sameSide, type ClaimState } from "../distribution/claims.ts"
 import { lockFile } from "../distribution/handoff-records.ts"
 import type { SelfMac } from "../distribution/machine-policy.schema.ts"
 import { loadMachinePolicy } from "../distribution/multi-mac-policy.ts"
 import { saveText, savedText } from "../fs.ts"
-import { readIssueBody, readIssueNow, type History, type IssueNow } from "../github/condition-query.ts"
+import { readIssueBody, readIssueNow, type IssueBody, type IssueNow } from "../github/condition-query.ts"
 import { withGhCaller } from "../github/gh-caller.ts"
 import { Deferred, lockBefore, Refused, type RefreshBudget } from "../github/refresh-budget.ts"
 import { stateFile } from "../state-layout.ts"
@@ -60,7 +60,7 @@ export function knownChecks({ records }: Checks): (key: string) => Known {
 export type Trace = { kind: "none" } | { kind: "ok"; edit: string } | { kind: "over"; edit: string; human: Revision; last: boolean } | { kind: "unsure"; human?: Revision }
 
 // 보낸 본문이 편집 기록의 어디에 있는지 찾고, 그 바로 앞 개정이 보내기 전 본문과 같은지 본다
-export function trace(now: { body: string; history: History | null }, { after, before, sent }: Pick<Attempt, "after" | "before" | "sent">): Trace {
+export function trace(now: IssueBody, { after, before, sent }: Pick<Attempt, "after" | "before" | "sent">): Trace {
   const unsure: Trace = { kind: "unsure" }
   if (!now.history) return unsure
   const { total, edits } = now.history
@@ -138,7 +138,7 @@ async function sendBody(work: Work, record: CheckRecord, body: string, attempt: 
 }
 
 // done 은 고쳤다, dropped 는 보내지 못했다, held 는 확실하지 않아 알릴 것을 남겼다, later 는 다음 회차에 다시 본다
-type Settled = { end: "done" | "dropped" | "held" | "later"; body: string }
+type Settled = { end: "done" | "dropped" | "held" | "later"; now: IssueBody }
 
 // 보낸 뒤의 확인. 끊긴 기록도 여기서 이어 간다. hold 는 사람의 글을 되살려 보내기 전에 이 이슈를 맡는다
 async function settle(work: Work, data: Checks, record: CheckRecord, hold: () => Promise<boolean>): Promise<Settled> {
@@ -150,24 +150,26 @@ async function settle(work: Work, data: Checks, record: CheckRecord, hold: () =>
     delete record.write
     save()
   }
-  const alert = ({ body, history }: { body: string; history: History | null }, at?: string): Settled => {
-    const where = at ? `이슈의 편집 기록에서 ${kst(at)} 개정을` : "이슈의 최근 편집 기록을"
+  const alert = (now: IssueBody, found?: Trace): Settled => {
+    const human = found && "human" in found ? found.human : undefined
+    const where = human ? `이슈의 편집 기록에서 ${kst(human.at)} 개정을` : "이슈의 최근 편집 기록을"
     record.alert = { text: `이슈 본문을 고치는 사이 사람이 저장한 글이 지금 본문에 없을 수 있다. ${where} 확인한다` }
     record.state = "done"
     // 되돌리다 멈췄으면 우리가 뺀 체크가 사람의 글로 다시 들어갔을 수 있다. 다시 부른 되돌리기는 지금부터의 편집만 사람의 것으로 본다
-    if (!record.write!.checked) record.edit = history?.edits[0]?.id ?? record.edit
+    if (!record.write!.checked) record.edit = now.history?.edits[0]?.id ?? record.edit
+    else if (found?.kind === "over") record.edit = found.edit
     delete record.write
     save()
-    return { end: "held", body }
+    return { end: "held", now }
   }
-  // texts 는 우리가 넣은 조건이다. 보낸 조건 가운데 일부만 우리 것일 때 준다
-  const finish = (body: string, edit: string, texts?: string[]): Settled => {
+  // texts 는 우리가 바꾼 조건이다. 보낸 조건 가운데 일부를 사람이 먼저 바꿨으면 나머지만 준다
+  const finish = (now: IssueBody, edit: string, texts: string[]): Settled => {
     if (record.write!.checked) {
       record.edit = edit
-      if (texts) record.marks = record.marks.filter((mark) => texts.includes(mark.text))
+      record.marks = record.marks.filter((mark) => texts.includes(mark.text))
       if (!record.marks.length) {
         drop()
-        return { end: "dropped", body }
+        return { end: "dropped", now }
       }
       record.state = "done"
     } else {
@@ -176,13 +178,20 @@ async function settle(work: Work, data: Checks, record: CheckRecord, hold: () =>
     }
     delete record.write
     save()
-    return { end: "done", body }
+    return { end: "done", now }
   }
-  // 덮은 사람의 글에 체크를 바꾸면 보낸 본문이 되는가. 사람이 같은 조건 일부를 직접 바꾼 것뿐이라 사라진 글이 없다. 나머지 조건의 글을 낸다
-  const merged = (found: Trace, { sent }: Attempt): string[] | null => {
+  // 덮은 사람의 글에 이번에 바꾸기로 한 조건만 다시 바꾼 본문. 되돌릴 때 사람의 체크로 보고 뺀 조건은 여기서도 건드리지 않는다
+  const redo = (human: Revision, { texts }: Attempt) =>
+    markConditions(
+      human.body,
+      record.marks.filter((mark) => texts.includes(mark.text)),
+      record.write!.checked,
+    )
+  // 그 본문이 보낸 본문과 같은가. 사람이 같은 조건 일부를 먼저 바꾼 것뿐이라 사라진 글이 없다. 나머지 조건의 글을 낸다
+  const merged = (found: Trace, attempt: Attempt): string[] | null => {
     if (found.kind !== "over") return null
-    const next = markConditions(found.human.body, record.marks, record.write!.checked)
-    return sha(next.body) === sent ? next.changed : null
+    const next = redo(found.human, attempt)
+    return sha(next.body) === attempt.sent ? next.changed : null
   }
   let held = false
   for (;;) {
@@ -192,32 +201,32 @@ async function settle(work: Work, data: Checks, record: CheckRecord, hold: () =>
     if (sent.again) {
       const found = trace(now, sent.again)
       const rest = merged(found, sent.again)
-      if (found.kind === "ok" || (found.kind === "over" && rest)) return finish(now.body, found.edit, rest ?? sent.again.texts)
-      if (found.kind !== "none") return alert(now, found.human?.at)
-      if ((sent.again.accepted || sent.again.lost) && !old(sent.again.at)) return { end: "later", body: now.body }
+      if (found.kind === "ok" || (found.kind === "over" && rest)) return finish(now, found.edit, rest ?? sent.again.texts)
+      if (found.kind !== "none") return alert(now, found)
+      if ((sent.again.accepted || sent.again.lost) && !old(sent.again.at)) return { end: "later", now }
       if (sent.again.accepted) return alert(now)
       // 되살리는 글을 보내지 못했다. 처음 보낸 글부터 다시 본다
       delete sent.again
       save()
     }
     const found = trace(now, sent)
-    if (found.kind === "ok") return finish(now.body, found.edit)
+    if (found.kind === "ok") return finish(now, found.edit, sent.texts)
     if (found.kind === "none") {
-      if ((sent.accepted || sent.lost) && !old(sent.at)) return { end: "later", body: now.body }
+      if ((sent.accepted || sent.lost) && !old(sent.at)) return { end: "later", now }
       if (sent.accepted) return alert(now)
       drop()
-      return { end: "dropped", body: now.body }
+      return { end: "dropped", now }
     }
     const rest = merged(found, sent)
-    if (found.kind === "over" && rest) return finish(now.body, found.edit, rest)
-    if (found.kind === "unsure" || !found.last) return alert(now, found.human?.at)
+    if (found.kind === "over" && rest) return finish(now, found.edit, rest)
+    if (found.kind === "unsure" || !found.last) return alert(now, found)
     if (!held) {
-      if (!(await hold())) return alert(now, found.human.at)
+      if (!(await hold())) return alert(now, found)
       held = true
       continue
     }
     // 덮은 글에 체크만 다시 넣는다. 그 글에서 조건이 없어졌거나 바뀌었으면 사람의 글을 그대로 되살린다
-    const next = markConditions(found.human.body, record.marks, sent.checked)
+    const next = redo(found.human, sent)
     sent.again = { after: found.edit, before: sent.sent, sent: sha(next.body), at: new Date().toISOString(), texts: next.changed }
     save()
     await sendBody(work, record, next.body, sent.again, save, () => {
@@ -328,10 +337,16 @@ const newId = (records: CheckRecord[]): string => {
   }
 }
 
-const attemptOf = (now: IssueNow, body: string): Attempt => ({ after: now.history?.edits[0]?.id ?? null, before: sha(now.issue.body), sent: sha(body), at: new Date().toISOString() })
+const attemptOf = (now: IssueNow, { body, changed }: { body: string; changed: string[] }): Attempt => ({
+  after: now.history?.edits[0]?.id ?? null,
+  before: sha(now.issue.body),
+  sent: sha(body),
+  at: new Date().toISOString(),
+  texts: changed,
+})
 
 // 이슈 하나의 끝난 조건에 체크를 넣는다. judge 는 이슈와 근거 PR 을 새로 읽어 판정한다
-async function checkIssue(work: Work, data: Checks, key: string, judge: (key: string) => Promise<Fresh>): Promise<{ record?: CheckRecord; fresh?: Fresh; body?: string; hold?: string }> {
+async function checkIssue(work: Work, data: Checks, key: string, judge: (key: string) => Promise<Fresh>): Promise<{ record?: CheckRecord; fresh?: Fresh; after?: IssueBody; hold?: string }> {
   return await inLocks(work, key, async () => {
     let fresh = await judge(key)
     if (!fresh.marks.length) return { fresh, hold: "새로 읽으니 채울 조건이 없다" }
@@ -349,7 +364,7 @@ async function checkIssue(work: Work, data: Checks, key: string, judge: (key: st
         state: "writing",
         at: new Date().toISOString(),
         marks,
-        write: { ...attemptOf(fresh.now, next.body), checked: true },
+        write: { ...attemptOf(fresh.now, next), checked: true },
       }
       data.records.push(record)
       const save = () => saveChecks(work.repo, data)
@@ -358,8 +373,8 @@ async function checkIssue(work: Work, data: Checks, key: string, judge: (key: st
         data.records.splice(data.records.indexOf(record), 1)
         save()
       })
-      const { end, body } = await settle(work, data, record, async () => true)
-      return end === "done" ? { record, fresh, body } : { fresh, body, hold: end === "held" ? record.alert!.text : "보낸 체크를 편집 기록에서 아직 확인하지 못했다" }
+      const { end, now } = await settle(work, data, record, async () => true)
+      return end === "done" ? { record, fresh, after: now } : { fresh, after: now, hold: end === "held" ? record.alert!.text : "보낸 체크를 편집 기록에서 아직 확인하지 못했다" }
     } finally {
       await release(work, data, key)
     }
@@ -438,7 +453,7 @@ export async function applyChecks(round: Round, found: Comparison): Promise<void
         note(round, done.record)
         delete tried[key]
       } else tried[key] = { at: Date.now(), hold: done.hold! }
-      if (done.fresh) found.update(done.fresh, done.body, knownChecks(data)(key))
+      if (done.fresh) found.update(done.fresh, done.after, knownChecks(data)(key))
     } catch (e) {
       tried[key] = { at: Date.now(), hold: (e as Error).message }
       if (stops(e)) break
@@ -512,7 +527,7 @@ async function undoRecord(work: Work, data: Checks, id: string): Promise<{ ok: b
     const plan = () => {
       const { boxes } = issueConditions(now.issue.body)
       const same = (mark: Mark) => boxes.filter((one) => one.text === mark.text && one.detail === mark.detail)
-      const ours = record.marks.filter((mark) => !wasUnchecked(now.history?.edits ?? [], record.edit, mark.text))
+      const ours = record.marks.filter((mark) => checkOwner(now.history?.edits ?? [], record.edit, mark.text) !== "gone")
       const next = markConditions(now.issue.body, ours, false)
       const left = record.marks.flatMap((mark) => {
         if (next.changed.includes(mark.text)) return []
@@ -536,7 +551,7 @@ async function undoRecord(work: Work, data: Checks, id: string): Promise<{ ok: b
       if (!now.history || (now.history.total > 0 && now.history.edits[0]?.body !== now.issue.body)) return { ok: false, lines: [`${url} 편집 기록을 읽지 못해 되돌리지 않았다`] }
       record.state = "undoing"
       delete record.alert
-      record.write = { ...attemptOf(now, next.body), checked: false }
+      record.write = { ...attemptOf(now, next), checked: false }
       const save = () => saveChecks(work.repo, data)
       save()
       await sendBody(work, record, next.body, record.write, save, () => {

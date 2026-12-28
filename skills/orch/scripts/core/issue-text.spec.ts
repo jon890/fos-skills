@@ -127,6 +127,13 @@ test("체크한 채 글만 고친 조건은 체크가 새로 들어간 것으로
   assert.deepEqual([...checkTimes(history)], [["화면이 열린디", { removed: "t1" }]])
 })
 
+test("같은 글의 조건이 두 번 있을 때 겹친 줄을 지운 것은 새 체크로 보지 않는다", () => {
+  for (const twice of ["- [x] 하나\n- [ ] 하나", "- [ ] 하나\n- [x] 하나"]) {
+    const history = ["- [x] 하나", twice].map((body, i) => ({ id: String(i), at: `t${1 - i}`, body }))
+    assert.equal(checkTimes(history).size, 0)
+  }
+})
+
 test("아래 설명에만 운영에서 확인하라고 적은 조건에도 확인 줄을 둔다", () => {
   const { boxes } = issueConditions("- [ ] 새 화면이 열린다\n  - 운영 환경에서 확인한다")
   assert.match(conditionBlock("https://github.com/jon890/fos-skills/issues/12", boxes), /새 화면이 열린다\n {4}- 확인:$/)

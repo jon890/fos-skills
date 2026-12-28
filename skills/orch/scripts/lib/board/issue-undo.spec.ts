@@ -148,6 +148,27 @@ test("사람이 체크를 뺐다가 다시 넣은 조건은 사람의 체크라 
   assert.match(got.out, /다시 들어간 체크라/)
 })
 
+test("알림으로 끝난 기록이어도 그 뒤에 사람이 뺐다가 다시 넣은 체크는 빼지 않는다", async () => {
+  const f = started(fixture())
+  const w: World = { ...world(), live: { calls: [] } }
+  const once = (hook: "before" | "after", body: string) => {
+    w.live![hook] = (name) => {
+      if (name !== "PATCH issue") return
+      delete w.live![hook]
+      edit(w, body)
+    }
+  }
+  once("before", BODY + "\n사람 글")
+  once("after", DONE + "\n또 저장한 글")
+  await rounds(f, w)
+  const [record] = stored(f).records
+  assert.ok(record.alert)
+  edit(w, BODY)
+  edit(w, DONE)
+  const got = await command(f, w, promptly, ["undo", record.id])
+  assert.deepEqual([got.code, w.body], [0, DONE], got.err)
+})
+
 test("되돌리는 사이 사람이 저장하면 그 글을 되살리고 체크만 뺀다", async () => {
   const { w, undo } = await checked()
   let once = false
@@ -171,6 +192,29 @@ test("되돌리는 사이 사람이 체크 하나를 먼저 뺐으면 나머지�
   const got = await undo()
   assert.equal(got.code, 0, got.err)
   assert.deepEqual([w.body, patches(w), stored(f).records[0].state], [body, 1, "undone"])
+})
+
+test("되돌리는 사이 사람이 저장해도 사람이 다시 넣은 체크는 빼지 않는다", async () => {
+  const body = "- [ ] 하나\n- [ ] 둘\n- [ ] 셋"
+  const all = body.replaceAll("[ ]", "[x]")
+  // 사람이 끼어들며 저장한 글과 끝난 뒤의 본문
+  const cases = [
+    ["- [x] 하나\n- [ ] 둘\n- [x] 셋", "- [x] 하나\n- [ ] 둘\n- [ ] 셋"],
+    [all + "\n\n더한 글", "- [x] 하나\n- [ ] 둘\n- [ ] 셋\n\n더한 글"],
+  ]
+  for (const [human, last] of cases) {
+    const { w, undo } = await checked({ body, prs: { 9: { body: marked(["하나", "둘", "셋"]) } } })
+    edit(w, "- [ ] 하나\n- [x] 둘\n- [x] 셋")
+    edit(w, all)
+    w.live!.before = (name) => {
+      if (name !== "PATCH issue") return
+      delete w.live!.before
+      edit(w, human)
+    }
+    const got = await undo()
+    assert.deepEqual([got.code, w.body], [0, last], got.err)
+    assert.match(got.out, /건드리지 않았다: 하나/)
+  }
 })
 
 test("되돌리는 사이 사람이 앞뒤로 저장하면 더 보내지 않고, 확인한 뒤 다시 부르면 마친다", async () => {
@@ -222,7 +266,17 @@ test("되돌리다 어느 자리에서 끊겨도 같은 명령이 되돌리기�
 test("설정을 끈 뒤 남은 끊긴 기록과 맡음 댓글을 되돌리기로 정리한다", async () => {
   const at = "2026-12-01T00:00:00Z"
   const f = started(fixture({ config: {} }), {
-    records: [{ id: "chk-1", issue: KEY, url: ISSUE, state: "writing", at, marks: [{ text: "조건 하나", prs: [9] }], write: { after: null, before: sha(BODY), sent: sha(DONE), at, checked: true } }],
+    records: [
+      {
+        id: "chk-1",
+        issue: KEY,
+        url: ISSUE,
+        state: "writing",
+        at,
+        marks: [{ text: "조건 하나", prs: [9] }],
+        write: { after: null, before: sha(BODY), sent: sha(DONE), texts: ["조건 하나"], at, checked: true },
+      },
+    ],
     claims: { [KEY]: { token: "t1", url: ISSUE, comment: 5, at } },
   })
   const w: World = { ...world({ comments: [{ id: 5, ...claimMarker("jon890", ME, { short: "t1" }) }] }), live: { calls: [] } }

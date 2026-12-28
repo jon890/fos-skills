@@ -1,15 +1,17 @@
 // 이슈의 끝나는 조건과 머지된 PR 을 읽어 닫을 목록과 닫지 못하는 이유를 만든다(docs/features/board/board-refresh/design.md 의 「조건으로 닫기」).
 // 읽기만 한다. 체크는 lib/board/issue-check.ts 가 넣는다. 확인하지 못한 것이 하나라도 있으면 닫을 이슈로 세지 않는다.
-import { closeToken, hasOpenTask, issueConditions, issueKey, needsResult, wasUnchecked, type Condition } from "../../core/issue-text.ts"
+import { checkOwner, closeToken, hasOpenTask, issueConditions, issueKey, needsResult, type Condition } from "../../core/issue-text.ts"
 import { claimText, formalClaims, judgeClaims, parseMarker, sameSide } from "../distribution/claims.ts"
 import { loadMachinePolicy } from "../distribution/multi-mac-policy.ts"
 import {
+  editsOf,
   readComments,
   readIssueNow,
   readOpenIssues,
   readPrFacts,
   readPrTexts,
   revOf,
+  type IssueBody,
   type IssueComment,
   type IssueComments,
   type IssueNow,
@@ -263,20 +265,21 @@ function judgeIssue(input: Judged): { row: ConditionRow; onlyTalk: boolean } {
   if (stale) reasons.push(`다시 연 뒤에 나온 근거가 없는 조건 ${stale}개가 있다`)
   if (issue.reopened && !boxes.length && !prose) reasons.push("다시 열린 이슈다. 그 뒤에 머지된 PR 과 대조해야 한다")
   if (written && !prose) reasons.push("체크 칸이 아닌 글로 적은 조건이 있어 PR 과 대조해야 한다")
-  // 이 컴퓨터가 넣은 체크는 기록의 근거 PR 을 본다. 우리가 넣은 뒤에 빠졌다가 다시 들어간 체크는 다른 사람의 것이라 기록을 쓰지 않는다
-  const known = (text: string) => {
-    const mine = input.known?.get(text)
-    return mine && !wasUnchecked(input.comments?.history?.edits ?? [], mine.edit, text) ? mine : undefined
+  // 이 컴퓨터가 넣은 체크는 기록의 근거 PR 을 본다. 넣은 뒤에 빠졌다가 다시 들어간 체크는 다른 사람의 것이라 기록을 쓰지 않는다.
+  // 편집 기록을 아직 읽지 않았으면 우리 것으로 본다. 닫을 이슈와 근거가 되돌려진 이슈는 읽은 뒤 다시 판정한다
+  const mine = (text: string) => {
+    const one = input.known?.get(text)
+    return one && { ...one, owner: input.comments ? checkOwner(input.comments.history?.edits ?? [], one.edit, text) : ("ours" as const) }
   }
-  // 편집 기록을 다 알지 못하면 우리 체크가 그대로인지도 모른다
-  const blurred = !!input.comments && !input.comments.times
-  for (const { text } of boxes.filter((one) => one.checked)) {
-    const fallen = known(text)?.prs.filter((n) => stateOf(n) !== "standing") ?? []
-    if (fallen.length) reasons.push(`체크한 조건의 근거가 되돌려졌을 수 있다(PR ${list(fallen)}): ${text}. orch board conditions undo ${known(text)!.id} 로 체크를 뺀다`)
+  const ticked = boxes.filter((one) => one.checked).map(({ text }) => ({ text, by: mine(text) }))
+  for (const { text, by } of ticked) {
+    const fallen = by && by.owner !== "gone" ? by.prs.filter((n) => stateOf(n) !== "standing") : []
+    const how = by?.owner === "ours" ? `orch board conditions undo ${by.id} 로 체크를 뺀다` : "편집 기록에서 누가 넣은 체크인지 확인한다"
+    if (fallen.length) reasons.push(`체크한 조건의 근거가 되돌려졌을 수 있다(PR ${list(fallen)}): ${text}. ${how}`)
   }
-  // 기록이 없으면 누가 어느 PR 로 넣은 체크인지 모른다. 다른 컴퓨터가 되돌린 PR 로 넣은 체크일 수 있다
+  // 우리 것으로 확인한 체크가 아니면 누가 어느 PR 로 넣었는지 모른다. 다른 컴퓨터가 되돌린 PR 로 넣은 체크일 수 있다
   const undone = prs.filter((pr) => stateOf(pr.number) !== "standing").map((pr) => pr.number)
-  if (undone.length && boxes.some((one) => one.checked && (blurred || !known(one.text)))) reasons.push(`이미 체크한 조건의 근거가 되돌려졌을 수 있다: PR ${list(undone)}`)
+  if (undone.length && ticked.some(({ by }) => by?.owner !== "ours")) reasons.push(`이미 체크한 조건의 근거가 되돌려졌을 수 있다: PR ${list(undone)}`)
   if (!input.self) reasons.push("머신 정책을 읽지 못해 맡은 쪽을 확인하지 못했다")
   else if (!input.writers.has(input.self.login)) reasons.push("이슈를 쓸 권한이 없다")
   const talk = talkReasons(input)
@@ -335,8 +338,8 @@ export type Comparison = {
   ready: () => string[]
   // 이슈 하나와 근거 PR 을 새로 읽어 다시 판정한다
   judge: (key: string) => Promise<Fresh>
-  // 새로 읽은 이슈로 목록의 줄을 고친다. body 는 고친 뒤의 본문이고, 없으면 읽은 그대로다
-  update: (fresh: Fresh, body: string | undefined, known: Known) => void
+  // 새로 읽은 이슈로 목록의 줄을 고친다. after 는 고친 뒤에 읽은 본문이고, 없으면 읽은 그대로다
+  update: (fresh: Fresh, after: IssueBody | undefined, known: Known) => void
 }
 
 // 목록을 새로 만들어 saved 에 적는다. 끝까지 읽지 못하면 던지고, 앞 목록과 읽은 PR 은 남긴다
@@ -418,10 +421,13 @@ export async function readConditions({ repo, slug, budget, canWrite, saved, save
   const talkers = (issue: OpenIssue) => talks.get(issue.number)!.comments.flatMap((c) => [c.login, c.editor])
   let last = await judge(targets)
 
-  // 닫거나 채울 것이 있는 이슈만 댓글을 읽는다. 그 PR 은 새로 읽는다. PR 의 고친 시각은 다른 PR 이 되돌려도 바뀌지 않을 수 있다.
+  // 이 컴퓨터가 넣은 체크의 근거가 되돌려졌는가. 그 체크가 아직 우리 것인지 편집 기록을 읽어야 안다
+  const fallen = (issue: OpenIssue) => [...(inputOf(issue).known?.values() ?? [])].some(({ prs }) => prs.some((n) => stateOf(n) !== "standing"))
+
+  // 닫거나 채울 것이 있는 이슈와 근거가 되돌려진 이슈만 댓글을 읽는다. 그 PR 은 새로 읽는다. PR 의 고친 시각은 다른 PR 이 되돌려도 바뀌지 않을 수 있다.
   // 새로 읽은 PR 이 다른 이슈의 판정을 바꿀 수 있어, 댓글을 읽지 않은 이슈가 남지 않을 때까지 되풀이한다
   for (;;) {
-    const hopeful = last.filter(({ row, issue }) => (!row.reasons.length || row.fill.length || row.written || issue.reopened) && !talks.has(issue.number)).map(({ issue }) => issue)
+    const hopeful = last.filter(({ row, issue }) => (!row.reasons.length || row.fill.length || row.written || issue.reopened || fallen(issue)) && !talks.has(issue.number)).map(({ issue }) => issue)
     if (!hopeful.length) break
     await load([...new Set(hopeful.flatMap((one) => one.prs.map((pr) => pr.number)))].filter((n) => !fresh.has(n)))
     const numbers = hopeful.map((one) => one.number)
@@ -530,12 +536,12 @@ export async function readConditions({ repo, slug, budget, canWrite, saved, save
     return { now, marks: marksOf(inputOf(issue), row) }
   }
 
-  const update = ({ now }: Fresh, body: string | undefined, mine: Known) => {
-    const issue = body === undefined ? now.issue : { ...now.issue, body }
+  const update = ({ now }: Fresh, after: IssueBody | undefined, mine: Known) => {
+    const issue = after ? { ...now.issue, body: after.body } : now.issue
     const key = issueKey(issue.url)!
     byKey.set(key, issue)
     checked.set(key, mine)
-    talks.set(issue.number, now.comments)
+    talks.set(issue.number, after ? { ...now.comments, ...editsOf(after) } : now.comments)
     replace(issue, now.open && now.authored)
   }
 

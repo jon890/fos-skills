@@ -530,16 +530,14 @@ export function markConditions(body: string, wanted: Pick<Condition, "text" | "d
   return same ? { body: next, changed } : { body, changed: [] }
 }
 
-// 우리 개정 ours 뒤에 그 조건의 체크가 빠진 적이 있는가. 지금 체크가 있으면 다른 사람이 다시 넣은 것이다. 우리 개정을 찾지 못하면 모르므로 거짓이다. 최근 개정이 앞이다
-export function wasUnchecked(edits: { id: string; body: string | null }[], ours: string | undefined, text: string): boolean {
-  const newer = edits.slice(
-    0,
-    Math.max(
-      0,
-      edits.findIndex((one) => one.id === ours),
-    ),
-  )
-  return newer.some((one) => one.body !== null && !issueConditions(one.body).boxes.some((box) => box.text === text && box.checked))
+// 우리 개정 ours 가 넣은 체크가 아직 우리 것인가. gone 이면 그 뒤에 빠진 적이 있어, 지금 있는 체크는 다른 사람이 다시 넣은 것이다.
+// 우리 개정을 찾지 못하거나 그 뒤의 개정이 지워졌으면 unknown 이다. 최근 개정이 앞이다
+export function checkOwner(edits: { id: string; body: string | null }[], ours: string | undefined, text: string): "ours" | "gone" | "unknown" {
+  const at = edits.findIndex((one) => one.id === ours)
+  if (at < 0) return "unknown"
+  const newer = edits.slice(0, at)
+  if (newer.some((one) => one.body !== null && !issueConditions(one.body).boxes.some((box) => box.text === text && box.checked))) return "gone"
+  return newer.some((one) => one.body === null) ? "unknown" : "ours"
 }
 
 // 본문의 한 개정. body 는 그 개정의 본문 전체다
@@ -552,7 +550,9 @@ export function checkTimes(revisions: Revision[]): CheckTimes {
   const times: CheckTimes = new Map()
   let before = new Map<string, boolean>()
   for (const one of [...revisions].reverse()) {
-    const now = new Map(issueConditions(one.body).boxes.map((box) => [box.text, box.checked]))
+    // 같은 글의 칸이 여럿이면 하나라도 체크했을 때 체크한 것으로 본다. 겹친 줄을 지운 것이 새 체크로 보이지 않는다
+    const now = new Map<string, boolean>()
+    for (const box of issueConditions(one.body).boxes) now.set(box.text, box.checked || !!now.get(box.text))
     for (const [text, checked] of before) if (checked && !now.get(text)) times.set(text, { ...times.get(text), removed: one.at })
     for (const [text, checked] of now) if (checked && before.get(text) === false) times.set(text, { ...times.get(text), added: one.at })
     before = now
