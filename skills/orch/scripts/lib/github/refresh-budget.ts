@@ -15,6 +15,9 @@ export type Page = { data?: Record<string, unknown>; errors?: { path?: unknown[]
 
 export class Deferred extends Error {}
 
+// GitHub 가 조회를 거절했다. 회차를 모두 멈춘다
+export class Refused extends Error {}
+
 // 다른 회차가 쓰는 중이라 부르지 못했다. 차례를 지키려면 가까운 틱에서 다시 시도해야 한다
 export class Busy extends Deferred {}
 
@@ -104,9 +107,12 @@ export function refreshBudget(repo: string, id: string, deadline: number, begin:
           ) {
             book.pause = markUntil(headerResetAt(head, clock()), clock())
             save()
-            throw new Error("GitHub가 조회를 거절해 이번 회차를 중단했다")
+            throw new Refused("GitHub가 조회를 거절해 이번 회차를 중단했다")
           }
-          if (!page || (response.code !== 0 && !page.data)) throw new Error("GitHub 응답을 확인하지 못했다")
+          if (!page || (response.code !== 0 && !page.data)) {
+            const scope = errors?.some((e) => e.type === "INSUFFICIENT_SCOPES")
+            throw new Error(scope ? "gh 토큰의 권한이 부족하다. Project 조회에는 read:project 가 필요하다" : "GitHub 응답을 확인하지 못했다")
+          }
           return page
         }
         const shared = leastRemaining(readBudget(root, account, HOST, now), readBudget(root, account, HOST, now, HEADER_SHARE), now).graphql
