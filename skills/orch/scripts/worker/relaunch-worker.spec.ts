@@ -666,6 +666,8 @@ describe("띄우기 전 확인", () => {
     const head = () => memory.run(["-C", wt, "rev-parse", "HEAD"], { env }).stdout
     const before = head()
     writeFileSync(join(wt, "a.txt"), "고치던 내용\n")
+    writeFileSync(join(wt, "staged.txt"), "스테이지한 일\n")
+    git("-C", wt, "add", "staged.txt")
     writeFileSync(join(wt, "draft.md"), "초안\n")
     const r = await relaunch(["--working-ack", "Codex 주간 상한", "--dirty-ack", "이어받는다"], [])
     assert.equal(r.code, 0, r.out)
@@ -673,6 +675,7 @@ describe("띄우기 전 확인", () => {
     assert.equal(head(), before)
     assert.equal(readFileSync(join(wt, "a.txt"), "utf8"), "고치던 내용\n")
     assert.equal(readFileSync(join(wt, "draft.md"), "utf8"), "초안\n")
+    assert.equal(memory.run(["-C", wt, "diff", "--cached", "--name-only"], { env }).stdout, "staged.txt\n")
   })
 
   test("Codex 뒤에 Claude 까지 실행 중에 걸리면 한도 기록이 정상으로 보여도 Codex 로 되돌아가지 않고 Grok 으로 띄운다", async () => {
