@@ -79,6 +79,8 @@ export const GH_CALLERS: Readonly<Record<string, "automatic" | "direct">> = {
   "queue merge": "direct",
   "queue run": "direct",
   "queue finish": "direct",
+  // 보드의 자동 새로 고침이 완료 댓글을 단 뒤 이슈를 닫기 직전에 하는 확인(lib/board/issue-evidence.ts)
+  "board close issue": "direct",
 }
 
 export function automaticCaller(name: string): boolean {
