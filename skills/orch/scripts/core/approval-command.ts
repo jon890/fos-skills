@@ -85,10 +85,14 @@ export function shapeEnd(shape: readonly string[], word: (i: number) => string |
 const OFF = /^(?:false|no|none|off|0|)$/i
 
 // 실제로 쓰지 않는 호출인가. 꺼진 값(`--dry-run=false`, `--dry-run no`)과 `--` 뒤의 글은 옵션으로 보지 않는다.
-// literal 은 자리의 낱말이 글자 그대로인가다. `--dry-run=$X` 처럼 켜졌는지 모르는 것도 보지 않는다
+// literal 은 자리의 낱말이 글자 그대로인가다. `--dry-run=$X` 처럼 켜졌는지 모르는 것도 보지 않는다.
+// 같은 옵션이 두 번 나오면 뒤의 값이 앞을 덮을 수 있어 쓰는 호출로 본다
 export function skipsRun(words: readonly string[], options: readonly string[], literal: (i: number) => boolean = () => true): boolean {
   const end = words.indexOf("--")
-  return (end < 0 ? words : words.slice(0, end)).some((word, i, all) => {
+  const given = end < 0 ? words : words.slice(0, end)
+  const names = given.map((word) => word.split("=", 1)[0]).filter((name) => options.includes(name))
+  if (new Set(names).size < names.length) return false
+  return given.some((word, i, all) => {
     const cut = word.indexOf("=")
     if (cut < 0) return options.includes(word) && !(i + 1 < all.length && OFF.test(all[i + 1]))
     return options.includes(word.slice(0, cut)) && literal(i) && !OFF.test(word.slice(cut + 1))
@@ -98,21 +102,85 @@ export function skipsRun(words: readonly string[], options: readonly string[], l
 const SECRET = /TOKEN|SECRET|PASSW|CREDENTIAL|(?:^|_)(?:PASS|PAT|AUTH|KEY|APIKEY)(?:_|$)/i
 // 옵션의 `--key` 는 대상의 이름인 도구가 있어, 앞말이 있을 때만 비밀값으로 본다
 const SECRET_OPTION = /TOKEN|SECRET|PASSW|CREDENTIAL|(?:^|_)(?:PASS|PAT|AUTH)(?:_|$)|(?:API|ACCESS|PRIVATE|SIGNING|ENCRYPTION)_?KEY/i
-// 비밀번호가 든 주소(`scheme://user:password@host`)의 비밀번호
-const URL_PASSWORD = /(?<=:\/\/[^/\s@:]*:)[^/\s]+(?=@)/g
 const HEADER = /\b(?:authorization|cookie)\s*:|^x-[\w-]*(?:token|key|auth)[\w-]*\s*:|\bbearer\s+\S/i
-// 주소의 질의와 JSON 에 든 비밀값(`?token=x`, `{"token":"x"}`)
-const FIELD = /[?&"'][\w-]*(?:token|secret|password|passwd|api_?key)["']?\s*[:=]/i
+// JSON 에 든 비밀값(`{"token":"x"}`)
+const JSON_FIELD = /["'][\w-]*(?:token|secret|password|passwd|api_?key)["']?\s*:/i
 
-// 비교하고 적을 환경 변수. 이름이 비밀값이면 null 이고, 주소의 비밀번호는 가린다. 서버가 다르면 다른 값으로 남는다
-export const plainAssignment = (word: string): string | null => (SECRET.test(word.slice(0, word.indexOf("="))) ? null : word.replace(URL_PASSWORD, "***"))
+const HIDDEN = "***"
+const isSecretName = (name: string) => SECRET.test(name.replaceAll("-", "_"))
 
-// 비밀값이 든 인자(`--token` 옵션, `--env API_KEY=x`, 인증 헤더, 비밀번호가 든 주소)인가. 승인 파일과 안내에 남기지 않는다
-export function isSecretArgument(word: string): boolean {
-  if (SECRET_OPTION.test((/^--?([A-Za-z][\w-]*)/.exec(word)?.[1] ?? "").replaceAll("-", "_"))) return true
-  if (HEADER.test(word) || FIELD.test(word) || word.replace(URL_PASSWORD, "") !== word) return true
-  return [...word.matchAll(/(?:^|[=,;\s])([A-Za-z_]\w*)=/g)].some(([, name]) => SECRET.test(name))
+// 주소에 든 사용자 정보. `@` 가 여럿이면 마지막 것 앞까지다. 긴 글에서 시간이 제곱으로 늘지 않게 앞뒤로 읽는 길이를 묶는다
+const USER_INFO = /([A-Za-z][\w+.-]{0,30}):\/\/([^/?#\s]*)@/g
+// 사용자 정보에 비밀번호만 두는 주소. 콜론이 없으면 계정 이름이다
+const SHELL_SCHEME = /(?:^|\+)(?:ssh|sftp|scp)$/i
+const WEB_SCHEME = /^(?:https?|wss?)$|\+https?$/i
+// 비밀번호에 `/` 나 `?` 가 그대로 들어 어디까지인지 알 수 없는 주소. `host:80/a@b` 의 숫자는 포트다
+const UNCLEAR_ADDRESS = /:\/\/[^/?#\s@]*:(?!\d*[/?#])[^/?#\s@]*[/?#]\S{0,2000}@/
+
+// 서버와 경로는 남기고 사용자 정보의 비밀값만 가린다.
+// 웹 주소는 계정 자리에 토큰을 두기도 해(`https://토큰@host`, `https://토큰:x@host`) 계정까지 가린다. `git` 은 계정 이름이다
+const hideUserInfo = (text: string) =>
+  text.replace(USER_INFO, (_all, scheme: string, info: string) => {
+    const cut = info.indexOf(":")
+    const user = cut < 0 ? info : info.slice(0, cut)
+    const password = cut < 0 ? "" : info.slice(cut + 1)
+    const named = user === "" || user === "git" || SHELL_SCHEME.test(scheme) || (password !== "" && !WEB_SCHEME.test(scheme))
+    return `${scheme}://${named ? user : HIDDEN}${password === "" ? "" : `:${HIDDEN}`}@`
+  })
+
+const NEXT_FIELD = /\s*(?:$|-{0,2}[A-Za-z_][\w.-]*=)/y
+
+// `이름=값` 의 이름이 비밀값이면 값을 가린다. 값은 앞의 구분자가 정하는 데까지다(`?token=x&a=1`, `host=h;password=x`).
+// 어디까지인지 알 수 없으면 null 이다
+function hideFields(text: string): string | null {
+  const field = /(^|[?&#;,=\s"'{])-{0,2}([A-Za-z_][\w.-]*)=/g
+  let out = ""
+  let done = 0
+  for (let found = field.exec(text); found; found = field.exec(text)) {
+    const from = field.lastIndex
+    if (!isSecretName(found[2])) {
+      // `--env=API_KEY=x` 의 `=` 를 다음 이름의 구분자로 다시 읽는다
+      field.lastIndex = from - 1
+      continue
+    }
+    if (/["']/.test(text[from] ?? "")) return null
+    const inUrl = /[?&#]/.test(found[1])
+    const stop = inUrl ? /[&#\s]/g : found[1] === ";" ? /;/g : found[1] === "," ? /,/g : /\s/g
+    stop.lastIndex = from
+    const to = stop.exec(text)?.index ?? text.length
+    // 구분자 뒤가 다음 `이름=` 이 아니면 값에 구분자가 든 것일 수 있다(`DB_PASS=a,b`)
+    NEXT_FIELD.lastIndex = to + 1
+    if (!inUrl && to < text.length && !NEXT_FIELD.test(text)) return null
+    if (to > from) out += text.slice(done, from) + HIDDEN
+    else out += text.slice(done, to)
+    done = to
+    field.lastIndex = to
+  }
+  return out + text.slice(done)
 }
+
+// 비밀값만 가린 글. 가릴 곳을 구분할 수 없으면 null 이다
+function hideSecrets(text: string): string | null {
+  if (HEADER.test(text) || JSON_FIELD.test(text) || UNCLEAR_ADDRESS.test(text)) return null
+  return hideFields(hideUserInfo(text))
+}
+
+const optionIsSecret = (word: string) => SECRET_OPTION.test((/^--?([A-Za-z][\w-]*)/.exec(word)?.[1] ?? "").replaceAll("-", "_"))
+// `password: x` 처럼 적은 설정 글. `auth:8080` 의 서버 이름과 구별하려고 공백이나 따옴표가 이어질 때만 본다
+const LABEL = /(?:^|[\s,{"'])([A-Za-z_][\w-]*)["']?:(?=\s+\S|["'])/g
+
+// 비교하고 적을 환경 변수. 이름이 비밀값이면 null 이다. 값에 든 비밀값은 가리고 나머지를 남겨, 서버가 다르면 다른 값으로 남는다.
+// 가릴 곳을 구분할 수 없으면 값 전체를 가린다. 가린 글을 다시 넣어도 같은 글이 나온다(승인 파일의 글도 이 함수를 거친다)
+export function plainAssignment(word: string): string | null {
+  const cut = word.indexOf("=") + 1
+  if (SECRET.test(word.slice(0, cut - 1))) return null
+  const value = word.slice(cut)
+  const unclear = value.split(/\s+/).some((part, i, all) => i + 1 < all.length && optionIsSecret(part)) || [...value.matchAll(LABEL)].some(([, name]) => isSecretName(name))
+  return word.slice(0, cut) + ((unclear ? null : hideSecrets(value)) ?? HIDDEN)
+}
+
+// 비밀값이 든 인자(`--token` 옵션, `--env API_KEY=x`, 인증 헤더, 비밀번호나 토큰이 든 주소)인가. 승인 파일과 안내에 남기지 않는다
+export const isSecretArgument = (word: string): boolean => optionIsSecret(word) || hideSecrets(word) !== word
 
 // 앞에 붙은 환경 변수와 명령을 나눈다. 비밀값인 변수는 뺀다
 export function splitAssignments(words: readonly string[]): { env: string[]; words: string[] } {

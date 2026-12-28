@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { covers, isOptionName, isSecretArgument, literalAt, literalWords, shapeEnd, shapeWords, skipsRun, splitAssignments } from "./approval-command.ts"
+import { covers, isOptionName, isSecretArgument, literalAt, literalWords, plainAssignment, shapeEnd, shapeWords, skipsRun, splitAssignments } from "./approval-command.ts"
 
 const SEND = ["chat", "send"]
 const call = (words: string[], env: string[] | null = [], literal = words.length) => ({ shape: SEND, env, words, literal })
@@ -32,8 +32,18 @@ test("셸이 값을 바꾸지 않는 낱말만 글자 그대로로 본다", () =
 })
 
 test("쓰지 않는 호출의 옵션은 켜진 것만 보고, -- 뒤의 글은 보지 않는다", () => {
-  for (const words of [["--dry-run"], ["--dry-run=client"], ["--dry-run", "--", "x"]]) assert.ok(skipsRun(words, ["--dry-run"]), words.join(" "))
-  for (const words of [["--dry-run=false"], ["--dry-run", "false"], ["--dry-run=none"], ["--", "--dry-run"], ["--dry-runs"], ["dry-run"]]) assert.ok(!skipsRun(words, ["--dry-run"]), words.join(" "))
+  for (const words of [["--dry-run"], ["--dry-run=client"], ["--dry-run", "--", "--dry-run"]]) assert.ok(skipsRun(words, ["--dry-run"]), words.join(" "))
+  for (const words of [
+    ["--dry-run=false"],
+    ["--dry-run", "false"],
+    ["--dry-run=none"],
+    ["--", "--dry-run"],
+    ["--dry-runs"],
+    ["dry-run"],
+    ["--dry-run", "--dry-run=false"],
+    ["--dry-run", "--room", "1", "--dry-run"],
+  ])
+    assert.ok(!skipsRun(words, ["--dry-run"]), words.join(" "))
 })
 
 test("앞부분의 낱말이 처음부터 모두 같고 대상이 있어야 맞는다", () => {
@@ -79,6 +89,9 @@ test("비밀값이 든 인자를 옵션의 이름과 주소의 비밀번호로 �
     "--api-key=x",
     "--db-password",
     "https://me:pw@host/a",
+    "https://fake@host/a",
+    "https://fake:x@host",
+    "redis://fake@host",
     "API_KEY=x",
     "--env=A=1,DB_PASS=x",
     "Authorization: Basic x",
@@ -87,5 +100,63 @@ test("비밀값이 든 인자를 옵션의 이름과 주소의 비밀번호로 �
     '{"token":"x"}',
   ])
     assert.ok(isSecretArgument(word), word)
-  for (const word of ["--room", "--author", "--key", "--keyword", "--env=A=1", "인증 헤더", "token", "https://host:80/a@b", "-k"]) assert.ok(!isSecretArgument(word), word)
+  for (const word of [
+    "--room",
+    "--author",
+    "--key",
+    "--keyword",
+    "--env=A=1",
+    "인증 헤더",
+    "token",
+    "https://host:80/a@b",
+    "https://host/a?page=1",
+    "ssh://git@host/a",
+    "git@host:a/b",
+    "https://git@host/a",
+    "-k",
+  ])
+    assert.ok(!isSecretArgument(word), word)
+})
+
+test("환경 변수의 값에서 인증 정보만 가리고 서버와 경로는 남긴다", () => {
+  for (const [value, plain] of [
+    ["https://fake@host/a", "https://***@host/a"],
+    ["https://fake:x-oauth@host/a", "https://***:***@host/a"],
+    ["https://host/a?token=fake&page=1", "https://host/a?token=***&page=1"],
+    ["https://host/a?page=1&api-key=fake#top", "https://host/a?page=1&api-key=***#top"],
+    ["https://host/a#access_token=fake", "https://host/a#access_token=***"],
+    ["pg://app:fa@ke@host/db", "pg://app:***@host/db"],
+    ["redis://fake@host", "redis://***@host"],
+    ["pg://u:fake@a/x,pg://u:fake@b/x", "pg://u:***@a/x,pg://u:***@b/x"],
+    ["jdbc:x://host/db;user=app;password=fake,1;ssl=true", "jdbc:x://host/db;user=app;password=***;ssl=true"],
+    ["host=a password=fake port=1", "host=a password=*** port=1"],
+    ["A=1,DB_PASS=fake,B=2", "A=1,DB_PASS=***,B=2"],
+    // 어디까지가 비밀값인지 알 수 없으면 모두 가린다
+    ["pg://u:fa/ke@host/db", "***"],
+    ["password='fa ke' host=a", "***"],
+    ["A=1,DB_PASS=fa,ke", "***"],
+    ["Authorization: Bearer fake", "***"],
+    ['{"token":"fake","host":"a"}', "***"],
+    ["password: fake", "***"],
+    ["--room 1 --token fake", "***"],
+    // 비밀값이 아니면 그대로 둔다
+    ["ssh://git@host/a", "ssh://git@host/a"],
+    ["ssh://deploy@host/a", "ssh://deploy@host/a"],
+    ["https://git@host/a", "https://git@host/a"],
+    ["https://host:80/a@b", "https://host:80/a@b"],
+    ["auth:8080", "auth:8080"],
+    ["https://host/a?page=1", "https://host/a?page=1"],
+    ["", ""],
+  ]) {
+    assert.equal(plainAssignment(`URL=${value}`), `URL=${plain}`)
+    // 승인 파일에 적은 글을 다시 넣어도 같다
+    assert.equal(plainAssignment(`URL=${plain}`), `URL=${plain}`)
+  }
+  assert.equal(plainAssignment("API_KEY=fake"), null)
+})
+
+test("아주 긴 값에서도 비밀값을 가리는 시간이 제곱으로 늘지 않는다", () => {
+  const started = performance.now()
+  for (const unit of ["a", "a://", "://a:b/", "a=", "?a=", "token=x&", "'", ' "a', "x:y@"]) plainAssignment(`A=${unit.repeat(Math.floor(190_000 / unit.length))}`)
+  assert.ok(performance.now() - started < 3_000)
 })
