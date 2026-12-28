@@ -11,7 +11,8 @@ import { splitHeaders } from "./gh-etag.ts"
 import { activeMark, headerResetAt, HEADER_SHARE, leastRemaining, machineAccountKey, machineGhDir, markUntil, rateLimitOutput, readBudget, readMarks } from "./gh-rate-limit.ts"
 
 export const HOUR = 3600000
-const HOST = "github.com"
+// 호출 한도를 끈 GitHub Enterprise 서버에서 자체 상한(1%)을 셈하는 기준이다. github.com 의 기본 GraphQL 한도와 같게 둔다
+const UNLIMITED_BASE = 5000
 
 export type Page = { data?: Record<string, unknown>; errors?: { path?: unknown[]; type?: string; message?: string }[] }
 
@@ -66,10 +67,21 @@ const turn = (queue: Waiting[], now: number) => (queue.find((e) => e.manual && n
 export type RestAnswer = { status: number; body: unknown }
 export type RefreshBudget = ReturnType<typeof refreshBudget>
 
-// wait 이 참이면 다른 저장소가 조회하는 동안 시한까지 차례를 기다린다. 사람이 부른 회차만 준다
-export function refreshBudget(repo: string, id: string, deadline: number, begin: () => void, root = machineGhDir(), clock = Date.now, wait = false, pause: (ms: number) => Promise<unknown> = sleep) {
+// wait 이 참이면 다른 저장소가 조회하는 동안 시한까지 차례를 기다린다. 사람이 부른 회차만 준다.
+// 호출 한도는 호스트마다 다르므로 장부도 host 마다 나눈다
+export function refreshBudget(
+  repo: string,
+  id: string,
+  deadline: number,
+  begin: () => void,
+  root = machineGhDir(),
+  clock = Date.now,
+  wait = false,
+  pause: (ms: number) => Promise<unknown> = sleep,
+  host = "github.com",
+) {
   mkdirSync(root, { recursive: true, mode: 0o700 })
-  const file = join(root, "refresh-github.com.json")
+  const file = join(root, "refresh-" + host + ".json")
   const account = machineAccountKey(process.env)
   const stats = { graphql: 0, points: 0, rest: 0 }
   let started = false
@@ -100,7 +112,7 @@ export function refreshBudget(repo: string, id: string, deadline: number, begin:
     const save = () => writeFileAtomic(file, JSON.stringify(book), { mode: 0o600 })
     book.entries = book.entries.filter((e) => now - e.at < HOUR)
     book.queue = book.queue.filter((e) => now - e.at < (e.manual ? MANUAL_GONE_MS : 180000))
-    if (book.pause > now || book.blocked.includes(shape) || ["graphql", "core"].some((r) => activeMark(readMarks(root), account, HOST, r, now))) throw new Deferred("GitHub 조회 중단 표시")
+    if (book.pause > now || book.blocked.includes(shape) || ["graphql", "core"].some((r) => activeMark(readMarks(root), account, host, r, now))) throw new Deferred("GitHub 조회 중단 표시")
     if (!started) {
       const mine = book.queue.find((e) => e.id === id && !!e.manual === wait)
       if (!mine) book.queue.push({ id, at: now, ...(wait ? { manual: true as const } : {}) })
@@ -111,7 +123,7 @@ export function refreshBudget(repo: string, id: string, deadline: number, begin:
       }
       book.queue = book.queue.filter((e) => e.id !== id)
     }
-    const shared = leastRemaining(readBudget(root, account, HOST, now), readBudget(root, account, HOST, now, HEADER_SHARE), now)
+    const shared = leastRemaining(readBudget(root, account, host, now), readBudget(root, account, host, now, HEADER_SHARE), now)
     const seen = observed[resource]
     if (!seen || seen.reset * 1000 <= now || now - observedAt >= 60000) {
       const known = shared[resource]
@@ -119,7 +131,7 @@ export function refreshBudget(repo: string, id: string, deadline: number, begin:
       else {
         // 한도 확인은 어느 한도도 쓰지 않는다
         stats.rest++
-        observed = answer(book, save, () => outside().refreshPage(null, repo, left())).resources ?? {}
+        observed = answer(book, save, () => outside().refreshPage(null, repo, left(), host)).resources ?? {}
       }
       observedAt = now
     }
@@ -163,7 +175,7 @@ export function refreshBudget(repo: string, id: string, deadline: number, begin:
   }
 
   function answer(book: Ledger, save: () => void, request: () => RunResult) {
-    const { page, code } = sent(
+    const { page, head, code } = sent(
       book,
       save,
       request,
@@ -173,6 +185,9 @@ export function refreshBudget(repo: string, id: string, deadline: number, begin:
         !!page?.errors?.some((e) => e.type === "RATE_LIMITED" || rateLimitOutput(e.message ?? "")) ||
         (!page?.data && !!rateLimitOutput(body)),
     )
+    if (host !== "github.com" && /^HTTP\/\S+ 404/.test(head) && /rate limiting is not enabled/i.test(String((page as { message?: unknown } | null)?.message))) {
+      return { resources: { graphql: { limit: UNLIMITED_BASE, remaining: UNLIMITED_BASE, reset: (clock() + HOUR) / 1000 } } }
+    }
     const errors: Page["errors"] = page?.errors
     if (!page || (code !== 0 && !page.data)) {
       const scope = errors?.some((e) => e.type === "INSUFFICIENT_SCOPES")
@@ -185,8 +200,16 @@ export function refreshBudget(repo: string, id: string, deadline: number, begin:
     const points = Math.max(1, Math.ceil(connections / 100)) + 1
     return reserved("graphql", points, shape, (book, entry, save) => {
       stats.graphql++
-      const page = answer(book, save, () => outside().refreshPage(text, repo, left()))
+      const page = answer(book, save, () => outside().refreshPage(text, repo, left(), host))
       const rate = page.data?.rateLimit
+      // GitHub Enterprise 는 호출 한도를 끌 수 있다. 그때 rate_limit 은 404 이고 본문의 rateLimit 은 null 이라 예약한 값을 그대로 센다.
+      // 헤더에는 한도 값이 남아 다른 조회가 공유하면 rate_limit 을 부르지 않으므로, null 만 보고 받는다
+      if (host !== "github.com" && rate === null) {
+        stats.points += points
+        save()
+        left()
+        return page
+      }
       if (!Number.isSafeInteger(rate?.cost) || rate.cost < 0) throw new Error("GitHub 조회 비용 미확인")
       entry.points = rate.cost
       stats.points += rate.cost
