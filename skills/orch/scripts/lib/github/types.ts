@@ -101,8 +101,9 @@ export interface GitHub {
     files(ref: RepoRef, n: number | string, shape: PrFilesShape, read?: { cwd?: string }): Got<unknown>
     texts(ref: RepoRef, n: number | string, kind: PrTextKind): Got<PrText[]>
     reviews(ref: RepoRef, n: number | string, head: string, read: { cwd: string; timeoutMs?: number }): ReviewPages
-    // 풀리지 않은 줄 댓글 스레드 수를 세는 명령(--threads-cmd)의 출력. 명령의 stderr 는 그대로 흘린다
-    unresolvedThreads(ref: RepoRef, pr: { number: number; branch: string }, command: string): Promise<Got<string>>
+    // 풀리지 않은 줄 댓글 스레드 수를 세는 명령(--threads-cmd)의 출력. 명령의 stderr 는 그대로 흘린다.
+    // read 가 없으면 명령은 이 프로세스의 폴더에서 시간 제한 없이 돈다
+    unresolvedThreads(ref: RepoRef, pr: { number: number; branch: string }, command: string, read?: { cwd?: string; timeoutMs?: number }): Promise<Got<string>>
     updateBranch(ref: { slug: string; host?: string }, n: number, expectedHead?: string): Got<string>
     // --jq 없이 읽은 JSON(read.shape 가 있으면 그 꼴로 읽은 사실). 번호가 null 이면 gh 가 지금 브랜치의 PR 을 고른다. 꼴은 검사하지 않는다(ghJson 과 같다)
     viewJson(n: number | string | null, fields: string, read?: PrViewRead): Got<PrFacts>
