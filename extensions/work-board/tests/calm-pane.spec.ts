@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { byKey, elements, liveRun, paneHarness, textOf } from "./pane-harness.ts"
+import { byKey, elements, liveRun, paneHarness, textOf, workerRow } from "./pane-harness.ts"
 
 const NOW = Date.parse("2026-11-20T01:00:00Z")
 const ago = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString()
@@ -30,13 +30,16 @@ const session = ({ id, pr = null, state = pr ? "pr-open" : "running", ...rest }:
 const sent = (minutes = 20): Problem => ({ state: "sent", at: ago(minutes) })
 const stuck = (minutes = 20): Problem => ({ state: "stuck", at: ago(minutes) })
 
-// clouds 가 null 이면 기록을 읽는 명령이 실패한다
-async function board({ items = [], prs = [], clouds = [], approvals = [] }: { items?: object[]; prs?: object[]; clouds?: Session[] | null; approvals?: object[] }) {
-  const live = liveRun({ prs })
+type Setup = { items?: object[]; prs?: object[]; clouds?: Session[] | null; approvals?: object[]; workers?: object[]; failed?: Set<string> }
+
+// clouds 가 null 이면 기록을 읽는 명령이 실패한다. failed 에 적은 이름이 인자의 끝에 있는 명령은 실패한다
+async function board({ items = [], prs = [], clouds = [], approvals = [], workers = [], failed = new Set() }: Setup) {
+  const live = liveRun({ prs, workers })
   const pane = await paneHarness({
     files: { "/repo/board.json": JSON.stringify({ items }), "/repo/approvals.json": JSON.stringify({ entries: approvals }) },
     visible: true,
     run(argv) {
+      if (argv.some((arg) => [...failed].some((name) => arg.endsWith(name)))) return { exitCode: 1, stderr: "연결이 끊겼다" }
       if (argv.some((arg) => arg.endsWith("/cloud-sessions.ts")))
         return clouds ? { stdout: JSON.stringify({ sessions: clouds.map(session), waits: [], error: null }) } : { exitCode: 1, stderr: "기록을 읽지 못했다" }
       if (argv.includes("check")) return { stdout: JSON.stringify({ ok: true, result: { messages: [] } }) }
@@ -80,12 +83,55 @@ test("루프가 더 보내지 않기로 한 작업은 접혀 있어도 지금 �
   })
   const tree = await pane.render()
   const look = byKey(tree, "look-now")
-  assert.equal(textOf(byKey(look, "look-cloud-ci")), "✗ ☁ ci 작업  ·  [PR #41]  ·  막힘 · 실패 quality · 세션이 풀지 못했어요")
+  assert.equal(textOf(byKey(look, "look-cloud-ci")), "✗ ☁ ci 작업  ·  [PR #41]  ·  막힘 · 실패 quality · 자동으로 더 고치지 않아요")
   assert.match(textOf(byKey(look, "look-cloud-review")), /막힘 · 리뷰 지적/)
   assert.equal(byKey(look, "look-cloud-solved"), undefined)
   assert.ok(colored(byKey(look, "look-cloud-ci"), "red").length > 0)
   // 같은 PR 을 실패 줄로 한 번 더 적지 않는다
   assert.equal(byKey(look, "look-pr-41"), undefined)
+})
+
+test("막힌 작업은 검사가 취소됐거나 없거나 선택 검사만 실패해도 풀린 것으로 보지 않는다", async () => {
+  const prs = {
+    취소: openPr(41, [check("quality", "CANCELLED")]),
+    "모으는 검사의 실패와 취소": openPr(41, [check("required", "FAILURE"), check("quality", "CANCELLED")]),
+    "선택 검사의 실패": openPr(41, [check("quality", "SUCCESS"), check("claude-review", "FAILURE")], { mergeStateStatus: "UNSTABLE" }),
+    "검사 없음": openPr(41, []),
+    "새 커밋의 검사 중": openPr(41, [check("quality", "")]),
+  }
+  for (const [name, pr] of Object.entries(prs)) {
+    const tree = await (await board({ prs: [pr], clouds: [{ id: "a", pr: 41, problems: { ci: stuck() } }] })).render()
+    assert.match(textOf(byKey(byKey(tree, "look-now"), "look-cloud-a")), /막힘 · 실패/, name)
+    assert.deepEqual(colored(byKey(tree, "live-prs")), [], name)
+  }
+})
+
+test("조회가 한 번 실패해도 펼친 상자는 펼친 채 남는다", async () => {
+  const failed = new Set<string>()
+  const pane = await board({ prs: [failing(41), openPr(42, [check("quality", "")])], clouds: [{ id: "a" }], workers: [workerRow("w1", "loose")], failed })
+  const keys = ["fold-live-prs-rest", "fold-live-clouds-rows", "fold-live-workers-rows"]
+  const opened = async () => {
+    const tree = await pane.render()
+    return keys.map((key) => textOf(byKey(tree, key)).endsWith("접기"))
+  }
+  // 열린 PR 은 5분마다, 사용자가 창을 쓰는 동안만 다시 읽는다
+  const later = async () => {
+    pane.state.at += 6 * 60_000
+    await pane.typed()
+    for (const every of [5000, 45_000]) await pane.tick(every)
+  }
+  const tree = await pane.render()
+  for (const key of keys) press(tree, key)
+  assert.deepEqual(await opened(), [true, true, true])
+  for (const name of ["prs", "cloud-sessions.ts", "worker-list"]) failed.add(name)
+  await later()
+  const broken = await pane.render()
+  assert.match(textOf(byKey(broken, "live-prs")), /읽지 못했어요/)
+  assert.match(textOf(byKey(broken, "live-workers")), /읽지 못했어요/)
+  assert.equal(byKey(broken, "live-clouds"), undefined)
+  failed.clear()
+  await later()
+  assert.deepEqual(await opened(), [true, true, true])
 })
 
 test("기록이 없거나 읽지 못한 실패와 충돌은 고치는 중이라고 하지 않고 지금 볼 것에 보인다", async () => {

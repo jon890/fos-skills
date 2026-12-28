@@ -1635,7 +1635,8 @@ test("기한이 지났거나 되돌리는 중인 클라우드 작업은 접혀 �
   expect(redTexts((await ui.find({ type: "Box", key: "look-now" })) as Drawn)).toEqual([])
   expect(await shownText(ui, "live-clouds")).toBe("클라우드 작업  도는 중 2  ·  기한 지남 1")
   expect(await shownText(ui, "item-a")).not.toContain("late 작업")
-  expect(await sessionLinks(ui)).toEqual([SESSION_URL + "late", SESSION_URL + "back"])
+  // 세션 링크는 펼친 줄에만 건다
+  expect(await sessionLinks(ui)).toEqual([])
   await ui.unmount()
 })
 

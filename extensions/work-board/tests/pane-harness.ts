@@ -82,6 +82,8 @@ export async function paneHarness({ files = {}, run, visible = false }: Options 
       await Promise.all(timers.filter((timer) => timer.ms === ms).map((timer) => timer.fn()))
       await flush()
     },
+    // 사용자가 입력란에 글을 친 것처럼 한다
+    typed: () => hooks.get("prompt.edit")!($, {}, next),
     render: () => hooks.get("ui.render")!($, { requestId: "work-board", surface: "terminal" }, next) as Promise<Element>,
   }
 }

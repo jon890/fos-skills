@@ -909,11 +909,12 @@ function cloudStatus(row) {
 
 const PROBLEMS = { ci: "실패", conflict: "충돌", review: "리뷰 지적" }
 
-// 루프가 더 보내지 않기로 한 문제의 종류. 열린 PR 목록에서 실패나 충돌이 풀린 것을 확인했으면 뺀다. 새 커밋의 검사가 도는 동안은 아직 모르므로 남긴다
+// 루프가 더 보내지 않기로 한 문제의 종류. 열린 PR 목록에서 통과나 충돌이 풀린 것을 확인했으면 뺀다.
+// 루프는 검사가 통과해야 기록을 지운다. 검사가 돌거나, 없거나, 취소만 됐거나, 선택 검사가 실패했으면 풀린 것이 아니므로 남긴다
 export function stuckProblems(row, prs) {
   const pr = row.pr && (prs ?? []).find((one) => one.number === row.pr)
   const solved = {
-    ci: () => checkResult(pr).failed.length === 0 && pr.pending === 0,
+    ci: () => ciPassed(pr),
     conflict: () => !["DIRTY", "UNKNOWN", ""].includes(pr.merge),
     review: () => false,
   }
@@ -3231,14 +3232,14 @@ export function register(on) {
       if (row.pr) accented.add(row.pr)
       const status = row.pr ? openPrs.get(row.pr) : undefined
       const problems = stuck.map((kind) => (kind === "ci" && status?.failed.length ? failText(status.failed).replace("✗ ", "") : PROBLEMS[kind]))
-      const reason = problems.length > 0 ? "막힘 · " + problems.join(", ") + " · 세션이 풀지 못했어요" : cloudState(row)
+      const reason = problems.length > 0 ? "막힘 · " + problems.join(", ") + " · 자동으로 더 고치지 않아요" : cloudState(row)
       return Text({
         key: "look-cloud-" + row.id,
         bold: true,
         wrap: "wrap",
         children: [
           Text({ color, children: [stuck.length > 0 ? "✗ ☁ " : "☁ "] }),
-          cloudTitle(row),
+          row.title || row.id, // 링크를 못 그리는 터미널은 주소를 글자로 붙여, 세션 링크는 펼친 줄에만 건다
           ...(row.pr ? ["  ·  ", prLink(row.pr, null, "look-cloud-pr")] : []),
           "  ·  ",
           Text({ color, children: [reason] }),
@@ -3357,6 +3358,10 @@ export function register(on) {
       })
     }
     const scheduleView = activeSchedules.length ? [box("schedules", "예약  " + activeSchedules.length + "  · 이 세션 한정", activeSchedules.map(scheduleRow))] : []
+    // 이번 조회만 실패한 상자는 단추가 없어도 펼친 상태를 남긴다. 다음 조회가 성공하면 그대로 이어진다
+    if (live.errors.prs) shownFolds.add("live-prs:rest")
+    if (live.errors.clouds) shownFolds.add("live-clouds:rows")
+    if (live.errors.workers) shownFolds.add("live-workers:rows")
     if (board && !board.error) for (const id of folded) if (!shownFolds.has(id)) folded.delete(id)
     for (const id of ["live-clouds:rows", "live-workers:rows"]) if (!shownFolds.has(id)) folded.delete(id)
 
