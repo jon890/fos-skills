@@ -18,6 +18,7 @@ import { modelPrices } from "../lib/usage/model-prices.ts"
 import { mainCheckout } from "../lib/git.ts"
 import { createCoordinatorReader } from "../lib/usage/coordinator-tokens.ts"
 import { createSessionFileReader } from "../lib/usage/session-files.ts"
+import { accountKey, createAccountNameReader } from "../lib/usage/account-names.ts"
 import { createPrTitleReader } from "../lib/usage/dashboard-pr-titles.ts"
 import { diagnosisJson, overviewJson, PERIODS, READING, reposJson, snapshot, taskCardsJson, taskLogJson, tasksJson, tasksReading, type Context, type Period } from "../lib/usage/dashboard-data.ts"
 import { readRoutingPolicy, routingRecommendation } from "../lib/usage/routing-policy.ts"
@@ -30,7 +31,6 @@ const PAGE = fileURLToPath(new URL("./page.html", import.meta.url))
 const SNAPSHOT_TTL_MS = 30_000
 
 const API_PATHS = new Set(["/api/repos", "/api/overview", "/api/candidates", "/api/tasks", "/api/tasks/cards", "/api/tasks/log", "/api/diagnosis"])
-const DIAGNOSIS_READ_BUDGET_MS = 5_000
 
 type DashboardSnapshot = {
   id: number
@@ -59,7 +59,7 @@ const onSignals: OnStop = (stop) => {
   process.once("SIGTERM", stop)
 }
 
-export function main(argv: string[], onStop: OnStop = onSignals, currentTime = Date.now): Promise<number> | number {
+export function main(argv: string[], onStop: OnStop = onSignals, currentTime = Date.now, readAccountNames = createAccountNameReader()): Promise<number> | number {
   let port: number
   try {
     const { values } = parseArgs({ args: argv, options: { port: { type: "string" }, help: { type: "boolean", short: "h" } } })
@@ -140,8 +140,19 @@ export function main(argv: string[], onStop: OnStop = onSignals, currentTime = D
       const { readAt, ctx, data: s } = cached
       let body: unknown
       if (url.pathname === "/api/repos") body = reposJson(s)
-      else if (url.pathname === "/api/overview") body = overviewJson(s, ctx, repo, period)
-      else if (url.pathname === "/api/tasks") {
+      else if (url.pathname === "/api/overview") {
+        const overview = overviewJson(s, ctx, repo, period)
+        const { limits } = overview
+        if (Array.isArray(limits)) {
+          // 이름을 읽는 동안에도 다른 요청에 답한다. 읽지 못해도 한도는 그대로 보인다
+          void readAccountNames(now).then((names) => {
+            res.setHeader("x-orch-read-at", new Date(readAt).toISOString())
+            send(res, 200, JSON.stringify({ ...overview, limits: limits.map((limit) => ({ ...limit, account_name: names.get(accountKey(limit.provider, limit.account)) ?? null })) }))
+          })
+          return
+        }
+        body = overview
+      } else if (url.pathname === "/api/tasks") {
         if (cached.tokenError) throw cached.tokenError
         const groups = tasksJson(s, ctx, repo, period, 0)
         if (req.method === "GET") {
@@ -163,8 +174,13 @@ export function main(argv: string[], onStop: OnStop = onSignals, currentTime = D
         body = cards
       } else if (url.pathname === "/api/tasks/log") body = taskLogJson(s, url.searchParams.get("repo") ?? "", url.searchParams.get("key") ?? "", ctx, req.method === "HEAD" ? 0 : undefined)
       else if (url.pathname === "/api/diagnosis") {
-        const diagnosis = diagnosisJson(s, ctx, repo, period, Date.now() + DIAGNOSIS_READ_BUDGET_MS)
-        if (req.method === "GET" && diagnosis.coordinator.some(({ share }) => "reason" in share && share.reason === READING)) res.setHeader("x-orch-tasks-reading", "1")
+        // 메인 세션의 기록은 스레드가 읽는다. 여기서 읽으면 몇 초 동안 다른 화면에도 답하지 못한다
+        if (cached.tokenError) throw cached.tokenError
+        const diagnosis = diagnosisJson(s, ctx, repo, period, 0)
+        if (req.method === "GET" && diagnosis.coordinator.some(({ share }) => "reason" in share && share.reason === READING)) {
+          startTaskTokens(cached)
+          res.setHeader("x-orch-tasks-reading", "1")
+        }
         body = diagnosis
       } else return send(res, 404, JSON.stringify({ error: "없는 경로" }))
       if (body === null) return send(res, 404, JSON.stringify({ error: "기록 없음" }))

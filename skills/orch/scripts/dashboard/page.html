@@ -3,90 +3,98 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>orch 대시보드</title>
+<title>foreman 대시보드</title>
 <style>
-  :root { --bg: #f6f7f9; --card: #fff; --line: #e3e6ea; --ink: #1d2430; --mute: #6b7480; --accent: #2f6fde; --warn: #b4580a; }
+  :root { color-scheme: light dark; --bg: #f4f6f9; --card: #fff; --soft: #f7f9fc; --line: #e2e7ee; --ink: #1a2230; --mute: #667284; --accent: #2f6fde; --accent-soft: #e8f0fe; --ok: #1f7a45; --ok-soft: #e4f5ea; --warn: #a75a06; --warn-soft: #fff1dc; --bad: #c5312b; --bad-soft: #fde9e7; --claude: #c9622e; --codex: #12866f; --grok: #6d4bc4; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #12161d; --card: #1b212b; --soft: #212936; --line: #303a49; --ink: #e8edf4; --mute: #9aa7b8; --accent: #7aa7ff; --accent-soft: #223351; --ok: #6fd498; --ok-soft: #1c3a2a; --warn: #f0b264; --warn-soft: #3d2d17; --bad: #ff8d85; --bad-soft: #44211f; --claude: #f09a6c; --codex: #55cdb2; --grok: #b39bf5; } }
   * { box-sizing: border-box; }
-  body { margin: 0; font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif; background: var(--bg); color: var(--ink); }
-  header { display: flex; gap: 16px; align-items: center; padding: 12px 20px; background: var(--card); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 1; }
-  header h1 { font-size: 16px; margin: 0 8px 0 0; }
-  select { font: inherit; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
-  nav { display: flex; gap: 4px; padding: 0 20px; background: var(--card); border-bottom: 1px solid var(--line); }
-  nav button { font: inherit; border: 0; background: none; padding: 10px 14px; cursor: pointer; color: var(--mute); border-bottom: 2px solid transparent; }
-  nav button.on { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
-  main { padding: 20px; max-width: 1280px; }
-  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
-  .card .k { color: var(--mute); font-size: 12px; }
-  .card .v { font-size: 22px; font-weight: 600; margin-top: 4px; }
-  .card .s { color: var(--mute); font-size: 12px; margin-top: 4px; }
-  .why { color: var(--warn); font-weight: 500; }
-  table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; margin-bottom: 18px; }
-  th, td { padding: 7px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
-  th { font-size: 12px; color: var(--mute); font-weight: 500; background: #fafbfc; }
-  td.n { text-align: right; font-variant-numeric: tabular-nums; }
-  tr.click { cursor: pointer; } tr.click:hover { background: #f2f6ff; }
-  .log { background: #fbfcfe; } .log ol { margin: 6px 0; padding-left: 20px; } .log li { margin: 2px 0; }
-  h2 { font-size: 15px; margin: 22px 0 8px; } h2 .s { color: var(--mute); font-weight: 400; font-size: 12px; margin-left: 8px; }
-  .note { color: var(--mute); font-size: 12px; margin: 6px 0 14px; }
-  .tok { font-size: 12px; color: var(--mute); white-space: nowrap; }
-  .task-meta { font-size: 12px; color: var(--mute); overflow-wrap: anywhere; }
-  .pill { display: inline-block; white-space: nowrap; padding: 1px 8px; border-radius: 10px; font-size: 12px; background: #eef2f7; }
-  .pill.live { background: #e5f4ea; color: #1d6b39; }
-  header { flex-wrap: wrap; }
-  #repo, #period, .work-filters select { max-width: min(260px, 60vw); }
-  .work-filters { margin-bottom: 16px; }
-  .model-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; gap: 14px; }
-  @media (max-width: 1150px) { .model-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-  @media (max-width: 720px) { .model-cards { grid-template-columns: minmax(0, 1fr); } }
-  .model-card { min-width: 0; overflow-wrap: anywhere; }
-  .model-card h2 { margin: 0 0 8px; font-size: 16px; }
-  .model-card h3 { font-size: 13px; margin: 14px 0 4px; }
-  .model-summary { display: flex; justify-content: space-between; align-items: end; gap: 8px; }
-  .model-cost { font-size: 25px; color: #184a99; font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .model-summary .note { margin: 0; }
-  .model-count { text-align: right; white-space: nowrap; }
-  .model-metrics { margin: 12px 0; border-block: 1px solid var(--line); padding: 8px 0; }
-  .model-metrics summary, .metric-set summary { cursor: pointer; font-weight: 600; }
-  .metric-set { margin: 4px 0 4px 12px; }
-  .metric-list { margin: 4px 0; }
-  .metric-list div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 8px; }
-  .metric-list dd { margin: 0; }
-  .metric-list small { display: block; color: var(--mute); }
-  .recent-tasks { list-style: none; margin: 0; padding: 0; }
-  .recent-tasks li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--line); }
-  .task-open, .task-more { border: 0; background: none; color: #2357a3; cursor: pointer; font: inherit; text-align: left; padding: 0; }
-  .task-open { width: 100%; display: block; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
-  .task-more { margin-top: 8px; }
-  .task-number { white-space: nowrap; font-variant-numeric: tabular-nums; }
-  .active-tasks { table-layout: fixed; }
-  .active-tasks :is(th, td) { overflow-wrap: anywhere; }
-  .active-tasks th:nth-child(1) { width: 40%; }
-  .active-tasks th:nth-child(4), .active-tasks th:nth-child(5) { width: 8rem; }
-  #task-detail { width: min(850px, calc(100% - 32px)); max-height: 88vh; padding: 20px; border: 1px solid var(--line); border-radius: 12px; color: var(--ink); overflow-wrap: anywhere; }
-  #task-detail::backdrop { background: rgb(20 31 48 / 38%); }
+  body { margin: 0; font: 14px/1.55 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif; background: var(--bg); color: var(--ink); word-break: keep-all; }
+  button, select, input { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  header { position: sticky; top: 0; z-index: 2; background: var(--card); border-bottom: 1px solid var(--line); }
+  .bar { max-width: 1240px; margin: 0 auto; padding: 0 24px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 20px; min-height: 56px; }
+  header h1 { font-size: 15px; margin: 0; }
+  nav { display: flex; gap: 2px; align-self: stretch; }
+  nav button { border: 0; background: none; padding: 0 12px; min-height: 44px; cursor: pointer; color: var(--mute); border-bottom: 2px solid transparent; }
+  nav button:hover { color: var(--ink); }
+  nav button.on { color: var(--ink); border-bottom-color: var(--accent); font-weight: 650; }
+  .scope { margin-left: auto; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  select, input[type=search] { padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); max-width: 220px; }
+  main { max-width: 1240px; margin: 0 auto; padding: 24px 24px 64px; }
+  main.busy { opacity: .55; }
+  h2 { font-size: 16px; margin: 32px 0 10px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+  main > h2:first-child { margin-top: 0; }
+  h2 .s { color: var(--mute); font-weight: 400; font-size: 13px; }
+  h2 .more { margin-left: auto; }
+  .link { border: 0; background: none; color: var(--accent); cursor: pointer; padding: 0; text-align: left; }
+  .link:hover { text-decoration: underline; }
+  .note { color: var(--mute); font-size: 13px; margin: 8px 0; }
+  .why { color: var(--bad); }
+  .panel { background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
+  .grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
+  .stat { padding: 16px 18px; }
+  .stat .k { color: var(--mute); font-size: 13px; }
+  .stat .v { font-size: 26px; font-weight: 680; line-height: 1.25; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .stat .d { color: var(--mute); font-size: 12.5px; margin-top: 4px; }
+  .limit { padding: 16px 18px; }
+  .limit .top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+  .limit b { font-size: 22px; font-variant-numeric: tabular-nums; }
+  .meter { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; margin: 10px 0 8px; }
+  .meter i { display: block; height: 100%; border-radius: 4px; background: var(--accent); }
+  .meter.warn i { background: var(--warn); } .meter.bad i { background: var(--bad); }
+  .scroll { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { padding: 10px 14px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: middle; }
+  tbody tr:last-child > td { border-bottom: 0; }
+  th { font-size: 12.5px; color: var(--mute); font-weight: 500; white-space: nowrap; }
+  th.n, td.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  tr.pick { cursor: pointer; } tr.pick:hover > td { background: var(--soft); }
+  tr.on > td { background: var(--accent-soft); }
+  tr.sub > td { background: var(--soft); padding: 14px 18px 18px; }
+  td .sub { color: var(--mute); font-size: 12.5px; }
+  td.time { white-space: nowrap; }
+  td .title { max-width: 440px; }
+  .few { color: var(--mute); } .few small { font-size: 11.5px; }
+  .none { color: var(--mute); opacity: .7; }
+  .model { white-space: nowrap; font-weight: 600; }
+  .model::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 8px; background: var(--mute); }
+  .model.claude::before { background: var(--claude); } .model.codex::before { background: var(--codex); } .model.grok::before { background: var(--grok); }
+  .pill { display: inline-block; white-space: nowrap; padding: 2px 9px; border-radius: 10px; font-size: 12.5px; background: var(--soft); color: var(--mute); }
+  .pill.ok { background: var(--ok-soft); color: var(--ok); } .pill.warn { background: var(--warn-soft); color: var(--warn); } .pill.main { background: var(--accent-soft); color: var(--accent); }
+  .share { display: inline-block; width: 64px; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; vertical-align: middle; margin-right: 8px; }
+  .share i { display: block; height: 100%; background: var(--accent); }
+  .title { display: block; max-width: 520px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .explain { padding: 14px 18px; border-left: 4px solid var(--accent); }
+  .explain p { margin: 0; } .explain p + p { margin-top: 6px; color: var(--mute); }
+  details { margin-top: 12px; } summary { cursor: pointer; color: var(--mute); padding: 6px 0; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 8px 0; }
+  .filters { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 10px; }
+  #task-detail { width: min(820px, calc(100% - 32px)); max-height: 88vh; padding: 22px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); color: var(--ink); overflow-wrap: anywhere; }
+  #task-detail::backdrop { background: rgb(10 16 26 / 45%); }
   .detail-head { display: flex; justify-content: space-between; align-items: start; gap: 12px; }
-  .detail-head h2 { margin: 0; font-size: 18px; }
-  .detail-close { flex: none; font: inherit; }
-  .detail-body ul, .detail-body ol { padding-inline-start: 22px; }
-  .detail-body .task-number { margin-inline-start: 8px; }
+  .detail-head h2 { margin: 0; font-size: 18px; display: block; }
+  .detail-close { flex: none; border: 1px solid var(--line); background: var(--soft); border-radius: 8px; padding: 6px 12px; cursor: pointer; }
+  .detail-body h3 { font-size: 14px; margin: 18px 0 4px; } .detail-body ul, .detail-body ol { padding-inline-start: 20px; margin: 4px 0; }
+  @media (max-width: 760px) { .bar, main { padding-inline: 14px; } .scope { margin-left: 0; padding-bottom: 8px; } nav { overflow-x: auto; } nav button { white-space: nowrap; } .title { max-width: 60vw; } }
 </style>
 </head>
 <body>
-<header>
-  <h1>orch 대시보드</h1>
-  <label>저장소 <select id="repo"></select></label>
-  <label>기간 <select id="period">
-    <option value="this-week">이번 주</option><option value="last-week">지난주</option><option value="4-weeks">최근 4주</option><option value="all">전체</option>
-  </select></label>
-  <span class="note" id="stamp"></span>
-</header>
-<nav>
-  <button data-tab="overview" class="on">개요</button>
-  <button data-tab="candidates">모델 추천</button>
-  <button data-tab="tasks">작업 목록</button>
-  <button data-tab="diagnosis">토큰 절약 진단</button>
-</nav>
+<header><div class="bar">
+  <h1>foreman 대시보드</h1>
+  <nav>
+    <button data-tab="overview" class="on">개요</button>
+    <button data-tab="tasks">작업</button>
+    <button data-tab="candidates">모델 추천</button>
+    <button data-tab="diagnosis">토큰 절약</button>
+  </nav>
+  <div class="scope">
+    <span id="scope"><select id="repo" aria-label="저장소"></select>
+    <select id="period" aria-label="기간">
+      <option value="this-week">이번 주</option><option value="last-week">지난주</option><option value="4-weeks">최근 4주</option><option value="all">전체 기간</option>
+    </select></span>
+    <span class="note" id="stamp"></span>
+  </div>
+</div></header>
 <main id="main"></main>
 <dialog id="task-detail" aria-labelledby="detail-title"></dialog>
 <script>
@@ -94,333 +102,324 @@
 const $ = (s) => document.querySelector(s)
 function el(tag, attrs, ...kids) {
   const e = document.createElement(tag)
-  for (const [k, v] of Object.entries(attrs || {})) { if (k === 'class') e.className = v; else if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else e.setAttribute(k, v) }
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue
+    if (k === 'class') e.className = v
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v)
+    else e.setAttribute(k, v)
+  }
   for (const k of kids.flat()) if (k != null) e.append(k instanceof Node ? k : String(k))
   return e
 }
-const isMissing = (v) => v && typeof v === 'object' && v.value === null && 'reason' in v
-const why = (v) => el('span', { class: 'why' }, v.reason)
-function withMissing(content, missing) {
-  return missing ? el('span', {}, content, el('span', { class: 'tok' }, ` (빠진 ${missing}건)`)) : content
-}
-function show(v, fmt) {
-  if (v == null) return '-'
-  if (isMissing(v)) return withMissing(why(v), v.missing)
-  if (typeof v === 'object' && 'value' in v) {
-    const s = fmt(v.value)
-    if (v.missing_turns) return el('span', {}, s, el('span', { class: 'tok' }, ` (단가 없는 턴 ${v.missing_turns}개)`))
-    return withMissing(s, v.missing)
-  }
-  return fmt(v)
-}
 const usd = (n) => `$${n >= 100 ? n.toFixed(0) : n.toFixed(2)}`
 const pct = (n) => `${(n * 100).toFixed(1)}%`
-const pctRaw = (n) => `${n.toFixed(n < 10 ? 2 : 1)}%`
-const num = (n) => n >= 1e9 ? `${(n / 1e9).toFixed(2)}B` : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}K` : String(Math.round(n))
-const mins = (n) => { const m = Math.round(n); return m >= 60 ? `${Math.floor(m / 60)}시간 ${m % 60}분` : `${m}분` }
-const ratio = (n) => n.toFixed(2)
-function tokens(t) {
-  if (isMissing(t)) return withMissing(why(t), t.missing)
-  const v = t && 'value' in t && t.value && typeof t.value === 'object' ? t.value : t
-  const part = (k, label) => v[k] == null ? `${label} -` : `${label} ${num(v[k])}`
-  const composition = el('span', { class: 'tok' }, [part('input', '입력'), part('output', '출력'), part('cache_read', '캐시 읽기'), part('cache_write', '캐시 쓰기')].join(', '))
-  return withMissing(composition, t.missing)
+const num = (n) => n >= 1e8 ? `${(n / 1e8).toFixed(1)}억` : n >= 1e4 ? `${Math.round(n / 1e4).toLocaleString('ko-KR')}만` : String(Math.round(n))
+const mins = (n) => { const m = Math.round(n); return m >= 2880 ? `${Math.floor(m / 1440)}일 ${Math.floor(m % 1440 / 60)}시간` : m >= 60 ? `${Math.floor(m / 60)}시간 ${m % 60}분` : `${m}분` }
+const times = (n) => `${n.toFixed(2)}회`
+const valueOf = (v) => v == null ? null : typeof v === 'object' ? ('value' in v ? v.value : null) : v
+// 기록이 없는 값은 흐린 줄표로 두고 까닭은 마우스를 올리면 보인다. 빠진 기록은 고칠 문제가 아니라 색으로 알리지 않는다
+const none = (reason) => el('span', { class: 'none', title: reason || '기록 없음' }, '–')
+const show = (v, fmt) => valueOf(v) !== null ? fmt(valueOf(v)) : v?.reason === '읽는 중' ? el('span', { class: 'none' }, '읽는 중') : none(v?.reason)
+const when = (at) => new Date(at).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+function until(at) {
+  const m = Math.max(0, Math.round((Date.parse(at) - Date.now()) / 60000))
+  return m >= 1440 ? `${Math.floor(m / 1440)}일 ${Math.floor(m % 1440 / 60)}시간 뒤` : `${mins(m)} 뒤`
 }
+
+const ROWS = { 'impl-planned': '계획된 구현', 'impl-explore': '탐색이 필요한 구현', 'small-fix': '작은 수정', 'simple-apply': '단순 반영', design: '설계와 문서', 'hard-design': '어려운 설계와 디버깅', 'impl-hard': '어려운 구현', visual: '화면 확인', 'ui-design': '화면 디자인', review: '리뷰와 검증', 'security-review': '보안 리뷰' }
+const rowName = (row) => row ? ROWS[row] ?? row : '종류 기록 없음'
+const SIZES = { small: '작음', medium: '중간', large: '큼' }
+const sizeName = (size) => SIZES[size] ?? '크기 기록 없음'
+const PROVIDER = { claude: 'Claude', codex: 'Codex', grok: 'Grok' }
+const fullWorker = (w) => [w?.agent, w?.model, w?.effort].filter(Boolean).join(' ') || '모델 기록 없음'
+function shortModel(w) {
+  const model = w?.model ?? ''
+  const claude = /^claude-([a-z]+)-(\d+)-(\d+)/.exec(model)
+  const gpt = /^gpt-([\d.]+)-(\w+)/.exec(model)
+  const name = claude ? `${claude[1][0].toUpperCase()}${claude[1].slice(1)} ${claude[2]}.${claude[3]}` : gpt ? `Codex ${gpt[1]} ${gpt[2]}` : model.replace(/^grok-/, 'Grok ') || '모델 기록 없음'
+  return [name, w?.effort].filter(Boolean).join(' ')
+}
+const model = (w) => el('span', { class: `model ${w?.agent ?? ''}`, title: fullWorker(w) }, shortModel(w))
+const same = (a, b) => !!a && !!b && a.agent === b.agent && a.model === b.model && a.effort === b.effort
+
 async function get(path, signal) {
   const res = await fetch(path, { signal })
   if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText)
   return { data: await res.json(), readAt: res.headers.get('x-orch-read-at'), reading: res.headers.has('x-orch-tasks-reading') }
 }
-function card(k, v, s) { return el('div', { class: 'card' }, el('div', { class: 'k' }, k), el('div', { class: 'v' }, v), s ? el('div', { class: 's' }, s) : null) }
-function table(head, rows) {
-  return el('table', {}, el('thead', {}, el('tr', {}, head.map(h => el('th', {}, h)))), el('tbody', {}, rows))
+// head 는 이름이나 [이름, 오른쪽 정렬] 이다
+// 화면을 다시 그려도 펼친 칸을 그대로 둔다
+const unfolded = new Set()
+const fold = (key, label, ...kids) => el('details', { open: unfolded.has(key) ? '' : null, ontoggle: (e) => { if (e.target.open) unfolded.add(key); else unfolded.delete(key) } }, el('summary', {}, label), ...kids)
+function table(head, rows, empty) {
+  if (!rows.length) return el('p', { class: 'note' }, empty ?? '보일 것이 없어요.')
+  return el('div', { class: 'panel scroll' }, el('table', {}, el('thead', {}, el('tr', {}, head.map(h => Array.isArray(h) ? el('th', { class: 'n' }, h[0]) : el('th', {}, h)))), el('tbody', {}, rows)))
 }
+const n = (...kids) => el('td', { class: 'n' }, ...kids)
+const td = (...kids) => el('td', {}, ...kids)
+const heading = (text, note, more) => el('h2', {}, text, note ? el('span', { class: 's' }, note) : null, more ? el('button', { class: 'link more', type: 'button', onclick: more[1] }, more[0]) : null)
+const stat = (k, v, d) => el('div', { class: 'panel stat' }, el('div', { class: 'k' }, k), el('div', { class: 'v' }, v), d ? el('div', { class: 'd' }, d) : null)
 
-function overview(o) {
-  const limits = isMissing(o.limits) ? [card('주간 한도 사용', why(o.limits), o.limits_note)]
-    : o.limits.map(l => card(`${l.provider} 한도 (${l.label}), ${l.account}`, pctRaw(l.used_pct), `초기화 ${new Date(l.resets_at).toLocaleString('ko-KR')}`))
+// ── 개요 ──
+const accountName = l => l.account_name ?? (l.account === 'system-default' ? '기본 계정' : /^[0-9a-f]{8}-/.test(l.account) ? `${l.account.slice(0, 8)}…` : l.account)
+function limitCard(l) {
+  const level = l.used_pct >= 85 ? 'bad' : l.used_pct >= 70 ? 'warn' : ''
+  return el('div', { class: 'panel limit' },
+    el('div', { class: 'top' }, el('span', { class: `model ${l.provider}`, title: l.account }, `${PROVIDER[l.provider] ?? l.provider} · ${accountName(l)}`), el('b', {}, `${Math.round(l.used_pct)}%`)),
+    el('div', { class: `meter ${level}`, role: 'meter', 'aria-valuenow': l.used_pct, 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-label': `${l.label} 사용량` }, el('i', { style: `width:${Math.min(100, l.used_pct)}%` })),
+    el('div', { class: 'note', style: 'margin:0' }, `${l.label} 한도 · ${when(l.resets_at)} 초기화 (${until(l.resets_at)})`))
+}
+function overview({ o, t }) {
+  const limits = Array.isArray(o.limits) ? o.limits : []
+  const now = valueOf(o.merge_minutes_median), before = valueOf(o.merge_minutes_previous)
+  const costed = o.merged_prs - (o.cost_per_pr?.missing ?? 0)
+  const partial = costed < o.merged_prs ? `기록 있는 ${costed}건만` : `${costed}건 기준`
+  const gap = now === null || before === null ? null : Math.round(now - before)
+  const busiest = [...(t?.cards ?? [])].filter(c => c.done_count).sort((a, b) => b.done_count - a.done_count)
+  const fresh = byAge((t?.active ?? []).filter(x => !isStale(x)))
+  const top = Math.max(1, ...busiest.map(c => c.done_count))
   return [
-    el('div', { class: 'cards' },
-      card('머지한 PR', o.merged_prs),
-      card('API 환산 비용 합계', show(o.cost_total, usd)),
-      card('PR 하나 평균 비용', show(o.cost_per_pr, usd)),
-      card('머지까지 걸린 시간 중앙값', show(o.merge_minutes_median, mins), el('span', {}, '바로 앞 기간 ', show(o.merge_minutes_previous, mins))),
-      card('캐시 읽기 비율', show(o.cache_read_ratio, pct), '전체 토큰 가운데 캐시 읽기'),
-    ),
-    el('h2', {}, '주간 한도', el('span', { class: 's' }, '계정 전체 값')),
-    el('div', { class: 'cards' }, limits),
-    el('p', { class: 'note' }, o.limits_note),
+    heading('한도', '계정마다 쓴 양이에요'),
+    limits.length ? el('div', { class: 'grid' }, [...limits].sort((a, b) => b.used_pct - a.used_pct).map(limitCard)) : el('p', { class: 'note' }, '한도를 읽지 못했어요.'),
+    /^한도 모름/.test(o.limits_note ?? '') ? el('p', { class: 'note' }, o.limits_note) : null,
+    heading('결과'),
+    el('div', { class: 'grid' },
+      stat('머지한 PR', `${o.merged_prs}건`),
+      stat('머지까지 걸린 시간', show(o.merge_minutes_median, mins), gap === null ? '중앙값' : gap === 0 ? '앞 기간과 같아요' : `앞 기간보다 ${mins(Math.abs(gap))} ${gap > 0 ? '늘었어요' : '줄었어요'}`),
+      stat('PR 하나에 든 비용', show(o.cost_per_pr, usd), `API 요금 기준 평균 · ${partial}`),
+      stat('비용 합계', show(o.cost_total, usd), `API 요금 기준${o.cost_total?.missing ? ` · ${o.cost_total.missing}건은 기록 없음` : ''}`)),
+    heading('지금 하는 일', t ? `${fresh.length}개${t.active.length > fresh.length ? ` · 하루 넘게 끝나지 않은 일 ${t.active.length - fresh.length}개는 작업 화면에 있어요` : ''}` : '읽는 중', t && t.active.length > 6 ? ['모두 보기', () => navigate({ tab: 'tasks' })] : null),
+    t ? activeTable(fresh.slice(0, 6)) : null,
+    heading('모델별로 끝낸 일', null, ['모델 고르는 기준 보기', () => navigate({ tab: 'candidates' })]),
+    t ? table(['모델', '끝낸 일', ['작업 하나 평균 비용']], busiest.slice(0, 6).map(c => el('tr', {}, td(model(c.worker)),
+      td(el('span', { class: 'share', style: 'width:160px' }, el('i', { style: `width:${c.done_count / top * 100}%` })), `${c.done_count}건`), n(cardCost(c))))) : null,
   ]
 }
+const cardCost = (c) => valueOf(c.average_cost) === null ? none('비용 기록 없음')
+  : el('span', { class: c.insufficient ? 'few' : null, title: `비용 기록 ${c.cost_observed}건, 없는 것 ${c.cost_missing}건` }, usd(c.average_cost.value), el('small', {}, ` ${c.cost_observed}건 기준`))
 
-function candidates(c) {
-  const pick = el('select', { 'aria-label': '모델 표 행', onchange: (e) => navigate({ row: e.target.value }) },
-    c.rows.map(r => { const o = el('option', { value: r }, r); if (r === c.row) o.selected = true; return o }))
-  const sizes = { small: '작음', medium: '중간', large: '큼' }
-  const metrics = {
-    ci_failures_per_pr: ['CI 실패/PR', ratio],
-    redispatch_ratio: ['재배정', pct],
-    follow_up_ratio: ['재수정', pct],
-    human_questions_per_pr: ['질문/PR', ratio],
-    cost_per_pr: ['비용/PR', usd],
-    merge_minutes_median: ['머지 시간 중앙값', mins],
-    severe_per_pr: ['첫 리뷰 심각 지적/PR', ratio],
+// ── 모델 추천 ──
+const METRICS = {
+  cost_per_pr: ['PR당 비용', usd], merge_minutes_median: ['머지까지', mins], ci_failures_per_pr: ['CI 실패', times],
+  redispatch_ratio: ['다시 맡김', pct], follow_up_ratio: ['다시 고침', pct], human_questions_per_pr: ['질문', times],
+}
+const LACK = { cost_per_pr: '비용', ci_failures_per_pr: 'CI 실패', redispatch_ratio: '다시 맡긴 비율', follow_up_ratio: '머지 뒤 다시 고친 비율', human_questions_per_pr: '질문 수' }
+const NEED = 5
+function measured(m, fmt) {
+  if (!m || m.value === null) return none(Object.entries(m?.reasons ?? {}).map(([reason, count]) => `${reason} ${count}건`).join(', '))
+  return m.observed < NEED ? el('span', { class: 'few', title: `기록 ${m.observed}건이라 아직 믿기 어려워요` }, fmt(m.value), el('small', {}, ` ${m.observed}건`)) : el('span', { title: `기록 ${m.observed}건` }, fmt(m.value))
+}
+function rowState(c) {
+  if (c.recommendations.length) return ['ok', '순위 있음']
+  if (!c.candidates.some(x => x.prs)) return ['', '기록 없음']
+  return ['', '기록 모으는 중']
+}
+function explain(c) {
+  const main = c.candidates.find(x => same(x, c.default_candidate))
+  const lines = []
+  if (c.recommendations.length) lines.push(`품질 기준을 통과한 후보 가운데 가장 나은 모델은 ${c.recommendations.map(shortModel).join(', ')}예요.`)
+  else if (!c.size_weights) lines.push('순위를 매기지 못했어요. 계산할 때 최근 4주 안에 크기가 기록된 이 종류의 작업이 없었어요.')
+  else {
+    const lack = {}
+    for (const x of c.candidates) if (x.eligible && x.prs >= NEED) for (const i of x.issues) if (i.reason === '측정 부족') lack[i.metric] = (lack[i.metric] ?? 0) + 1
+    const worst = Object.entries(lack).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([k]) => LACK[k])
+    lines.push(`순위를 매기지 못했어요. 작업 크기마다 PR ${NEED}건의 기록이 필요한데${worst.length ? `, ${worst.join(', ')} 기록이 가장 모자라요` : ' 아직 모자라요'}.`)
   }
-  const name = x => [x.agent, x.model, x.effort ?? '기본'].filter(Boolean).join(' ')
-  const time = at => new Date(at).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })
-  const measure = (v, fmt) => {
-    const missing = Object.entries(v.reasons).map(([reason, count]) => `${reason} ${count}건`)
-    return el('span', {}, v.value === null ? '미기록' : fmt(v.value),
-      el('span', { class: 'tok' }, ` · ${[`관측 ${v.observed}건`, ...missing].join(' · ')}`))
-  }
-  const rank = x => x.verdict ? el('span', { class: 'why' }, x.verdict)
-    : x.rank == null ? el('span', { class: 'why' }, '순위 없음')
-    : el('span', {}, `${x.rank}등 `, x.rank === 1 ? el('span', { class: 'pill live' }, '추천') : null)
-  const summary = table(['후보', 'PR 수', '머지', '가중 비용', '가중 시간', '순위', '배정 비율'],
-    c.candidates.map(x => el('tr', {}, el('td', {}, name(x)), el('td', { class: 'n' }, x.prs ?? '미기록'), el('td', { class: 'n' }, x.merged ?? '미기록'),
-      el('td', { class: 'n' }, show(x.weighted_cost, usd)), el('td', { class: 'n' }, show(x.weighted_minutes ?? null, mins)), el('td', {}, rank(x)),
-      el('td', { class: 'n' }, x.ratio == null ? '비율 없음' : pct(x.ratio)))))
-  const history = (c.history ?? []).slice().reverse()
-  const changes = history.length ? el('details', {}, el('summary', {}, '기본 후보 변경 이력'),
-    el('ul', {}, history.map(({ from, to, at, reason }) => el('li', {}, `${time(at)} · ${name(from)} → ${name(to)}. ${reason}`)))) : null
-  const body = c.candidates.flatMap(x => [...Object.entries(sizes), ...(x.prs == null ? [] : [['all', '전체 참고']])].map(([size, label]) => {
-    const cell = size === 'all' ? x : x.by_size[size]
-    const reasons = x.issues.filter(issue => issue.bucket === size).map(issue => {
-      const [label, format] = metrics[issue.metric]
-      const values = issue.reason === '기준 초과'
-        ? `${format(issue.value)}, 기준 ${format(issue.required)}`
-        : `${issue.value}건, 필요 ${issue.required}건`
-      return el('div', { class: 'why' }, `${label} ${issue.reason} (${values})`)
-    })
-    return el('tr', {}, el('td', {}, name(x)), el('td', {}, label), el('td', {}, cell.prs, todosOnly(cell)),
-      Object.entries(metrics).map(([key, [, format]]) => el('td', { class: 'n' }, measure(cell[key], format))),
-      el('td', {}, reasons))
+  if (c.default_candidate) lines.push(`${c.recommendations.length ? '지금' : '그동안'} ${shortModel(c.default_candidate)} 에 ${main?.ratio != null ? pct(main.ratio) : '대부분'}를 맡기고, 나머지 후보는 조금씩 맡겨 보며 기록을 모아요.`)
+  if (c.held_reason) lines.push(`마지막 계산이 끝나지 못했어요: ${c.held_reason}`)
+  return el('div', { class: 'panel explain' }, lines.map(line => el('p', {}, line)))
+}
+function bySize(x) {
+  return el('div', {}, table(['작업 크기', ['PR'], ...Object.values(METRICS).map(([label]) => [label]), '순위에 필요한 것'], Object.entries(SIZES).map(([size, label]) => {
+    const cell = x.by_size[size]
+    const issues = x.issues.filter(i => i.bucket === size)
+    const lack = issues.filter(i => i.reason !== '기준 초과').length, over = issues.filter(i => i.reason === '기준 초과')
+    return el('tr', {}, td(label), n(cell.prs), Object.entries(METRICS).map(([k, [, f]]) => n(measured(cell[k], f))),
+      td(over.map(i => el('div', {}, el('span', { class: 'pill warn' }, `${LACK[i.metric]} 기준 ${METRICS[i.metric][1](i.required)} 넘음`))), lack ? el('span', { class: 'sub' }, `기록 ${lack}가지 모자람`) : over.length ? null : '충분'))
+  })))
+}
+const opened = new Set()
+function candidates({ all, row }) {
+  const c = all.find(x => x.row === row) ?? all[0]
+  const summary = table(['작업 종류', '주로 맡는 모델', ['맡는 비율'], ['최근 4주 PR'], '순위'], all.map(x => {
+    const main = x.candidates.find(y => same(y, x.default_candidate))
+    const [tone, label] = rowState(x)
+    const pick = () => navigate({ row: x.row })
+    return el('tr', { class: `pick${x === c ? ' on' : ''}`, onclick: pick }, td(el('button', { class: 'link', type: 'button', 'aria-pressed': String(x === c) }, rowName(x.row))),
+      td(x.default_candidate ? model(x.default_candidate) : none()), n(main?.ratio != null ? pct(main.ratio) : none()), n(x.candidates.reduce((sum, y) => sum + (y.prs ?? 0), 0)), td(el('span', { class: `pill ${tone}` }, label)))
   }))
-  const weights = Object.entries(sizes).map(([size, label]) => `${label} ${pct(c.size_weights?.[size] ?? 0)}`)
+  const used = c.candidates.filter(x => x.prs || x.rank || same(x, c.default_candidate))
+  const idle = c.candidates.filter(x => !used.includes(x))
+  const rows = used.flatMap(x => {
+    const id = `${c.row} ${fullWorker(x)}`
+    const line = el('tr', { class: 'pick', onclick: () => { if (!opened.delete(id)) opened.add(id); redraw() } },
+      td(el('button', { class: 'link', type: 'button', 'aria-expanded': String(opened.has(id)) }, model(x)), ' ', x.rank ? el('span', { class: 'pill ok' }, x.rank === 1 ? '1등 · 추천' : `${x.rank}등`) : null, same(x, c.default_candidate) ? el('span', { class: 'pill main' }, '기본') : null, !x.eligible ? el('span', { class: 'pill' }, '지금은 안 고름') : null),
+      n(x.ratio == null ? none('새로 맡기지 않아요') : pct(x.ratio)), n(x.prs ?? 0), Object.entries(METRICS).map(([k, [, f]]) => n(measured(x[k], f))))
+    return opened.has(id) ? [line, el('tr', { class: 'sub' }, el('td', { colspan: 9 }, bySize(x)))] : [line]
+  })
   return [
-    el('div', {}, '모델 표 행 ', pick),
-    el('p', { class: 'note' }, '현재 기본 후보 ', el('strong', {}, c.default_candidate ? name(c.default_candidate) : '없음'),
-      c.calculated_at == null ? null : ` · 마지막 반영 ${time(c.calculated_at)}`),
-    c.distribution === 'withheld' ? el('p', { class: 'why' }, '배정 비율 없음') : null,
-    c.excluded_mixed ? el('p', { class: 'why' }, `모델이 섞여 비교에서 뺀 PR ${c.excluded_mixed}건`) : null,
-    c.held_reason ? el('p', { class: 'why' }, c.held_reason) : null,
-    c.calculated_at == null ? null : el('p', { class: 'note' }, c.note),
-    el('p', { class: c.size_weights ? 'note' : 'why' }, c.size_weights ? `입력 크기 비중 · ${weights.join(' · ')}${c.size_works ? ` · 작업 ${c.size_works.total}건 중 할 일 수로만 정함 ${c.size_works.todos_only}건` : ''}` : '판단 보류 · 크기 비중 없음'),
-    c.candidates.length ? summary : null,
-    changes,
-    body.length ? el('h2', {}, '입력 크기별 실측') : null,
-    body.length ? table(['후보', '입력 크기', 'PR 수', ...Object.values(metrics).map(([label]) => label), '판정 근거'], body) : null,
+    heading('작업 종류마다 맡는 모델', '줄을 누르면 아래에 자세히 나와요'), summary,
+    heading(rowName(c.row), c.calculated_at == null ? '아직 계산하지 않음' : `${when(c.calculated_at)} 계산 · 하루 한 번`),
+    explain(c),
+    el('div', { style: 'height:12px' }),
+    table(['모델', ['맡는 비율'], ['PR'], ...Object.values(METRICS).map(([label]) => [label])], rows, '이 종류의 기록이 아직 없어요.'),
+    el('p', { class: 'note' }, '맡는 순서대로예요. 흐린 값은 기록이 5건이 안 돼 아직 믿기 어려워요. 모델을 누르면 작업 크기별로 볼 수 있어요.'),
+    idle.length ? fold(`idle ${c.row}`, `아직 맡긴 적 없는 후보 ${idle.length}개`, el('div', { class: 'chips' }, idle.map(model))) : null,
+    c.history?.length ? fold(`history ${c.row}`, '기본 모델이 바뀐 기록', el('ul', {}, c.history.slice().reverse().map(h => el('li', {}, `${when(h.at)} · ${shortModel(h.from)} → ${shortModel(h.to)}. ${h.reason}`)))) : null,
   ]
 }
 
-const WORK_METRICS = {
-  cost_per_pr: ['머지당 비용', usd],
-  merge_minutes_median: ['머지 시간 중앙값', mins],
-  ci_failures_per_pr: ['PR당 CI 실패', ratio],
-  redispatch_ratio: ['재실행', pct],
-  follow_up_ratio: ['재수정', pct],
-  human_questions_per_pr: ['PR당 사용자 질문', ratio],
-  severe_per_pr: ['PR당 심각 지적', ratio],
-}
-const SIZE_LABEL = { small: '작음', medium: '중간', large: '큼' }
-const SIZE_OF = (size) => SIZE_LABEL[size] || '미기록'
-const todosOnly = (cohort) => cohort.todos_only ? ` (할 일 수로만 ${cohort.todos_only}건)` : ''
-const ROW_LABEL = { design: '설계', 'impl-planned': '계획된 구현', 'impl-explore': '탐색 구현' }
-const rowName = (row) => row ? ROW_LABEL[row] ?? row : '작업 종류 미기록'
-const fullWorker = (w) => [w.agent, w.model, w.effort].filter(Boolean).join(' ') || '모델 기록 없음'
+// ── 작업 ──
 const workKey = (task) => JSON.stringify([task.repo, task.key])
-
-function sizeMetrics(cohort, insufficient) {
-  return el('dl', { class: 'metric-list' }, Object.entries(WORK_METRICS).map(([key, [label, format]]) => {
-    const metric = cohort[key]
-    const reasons = Object.entries(metric.reasons).map(([reason, count]) => `${reason === '기록 없음' ? '미기록' : reason} ${count}건`).join(', ')
-    return el('div', {}, el('dt', {}, label), el('dd', {},
-      metric.value === null ? reasons || '미기록' : format(metric.value),
-      el('small', {}, `관측 ${metric.observed}건${insufficient.includes(key) ? ' · 표본 부족' : ''}`,
-        key === 'cost_per_pr' ? ` · 비용 확인 머지 ${cohort.cost_merged}건` : '',
-        metric.value !== null && reasons ? ` · ${reasons}` : '')))
-  }))
-}
-
-const expandedCards = new Set()
-let openTask
-let detailRequest
-let detailTrigger
-function taskButton(task) {
-  return el('button', {
-    type: 'button', class: 'task-open', title: task.title, 'data-task': workKey(task),
-    onclick: (event) => showTask(task, event.currentTarget),
-  }, task.title)
-}
-function renderDetail(log) {
-  const relation = { same: '같은 제공자', different: '다른 제공자', unknown: '관계 미상' }
-  const status = { merged: '머지', closed: '닫힘', active: '진행 중' }
-  const ended = log.status !== 'active'
+const taskMeta = (task) => [task.repo_name, task.pr ? `#${task.pr}` : task.branch].filter(Boolean).join(' · ')
+const taskCell = (task) => td(el('button', { type: 'button', class: 'link title', title: task.title, 'data-task': workKey(task), onclick: () => showTask(task) }, task.title), el('div', { class: 'sub' }, taskMeta(task)))
+const activeTable = (list) => table(['작업', '모델', '종류', ['지난 시간'], ['비용']], list.map(t => el('tr', {}, taskCell(t), td(model(t.worker)), el('td', { class: 'time' }, rowName(t.row)), n(show(t.minutes, mins)), n(show(t.cost, usd)))), '지금 하는 일이 없어요.')
+const DAY = 1440
+const byAge = (list) => [...list].sort((a, b) => (valueOf(a.minutes) ?? 0) - (valueOf(b.minutes) ?? 0))
+const isStale = (t) => (valueOf(t.minutes) ?? 0) >= DAY
+let filter = { model: '', text: '', limit: 20 }
+function tasks({ t }) {
+  const done = t.cards.flatMap(c => c.tasks.map(task => ({ ...task, worker: c.worker, card: c.key }))).sort((a, b) => Date.parse(b.ended_at ?? 0) - Date.parse(a.ended_at ?? 0))
+  const fresh = byAge(t.active.filter(x => !isStale(x))), stale = byAge(t.active.filter(isStale))
+  const box = el('div', {})
+  const fill = () => {
+    const text = filter.text.trim().toLowerCase()
+    const found = done.filter(x => (!filter.model || x.card === filter.model) && (!text || `${x.title} ${taskMeta(x)}`.toLowerCase().includes(text)))
+    box.replaceChildren(table(['작업', '모델', '종류', '크기', '끝난 때', ['걸린 시간'], ['비용']], found.slice(0, filter.limit).map(x => el('tr', {}, taskCell(x), td(model(x.worker)), el('td', { class: 'time' }, rowName(x.row)), td(x.input_size ? sizeName(x.input_size) : none('크기 기록 없음')),
+      el('td', { class: 'time' }, x.ended_at ? when(x.ended_at) : none(), x.status === '머지' ? null : el('div', {}, el('span', { class: 'pill warn' }, x.status))), n(show(x.minutes, mins)), n(show(x.cost, usd)))), '찾은 작업이 없어요.'),
+      ...(found.length > filter.limit ? [el('p', {}, el('button', { class: 'link', type: 'button', onclick: () => { filter.limit += 30; fill() } }, `더 보기 (${found.length - filter.limit}건 남음)`))] : []))
+  }
+  const pick = el('select', { 'aria-label': '모델', onchange: (e) => { filter = { ...filter, model: e.target.value, limit: 20 }; fill() } }, el('option', { value: '' }, '모든 모델'), t.cards.filter(c => c.done_count).map(c => el('option', { value: c.key }, `${c.name} (${c.done_count})`)))
+  pick.value = filter.model
+  const find = el('input', { type: 'search', placeholder: '제목, 저장소, PR 번호', 'aria-label': '작업 찾기', value: filter.text, oninput: (e) => { filter = { ...filter, text: e.target.value, limit: 20 }; fill() } })
+  fill()
+  const kinds = el('select', { 'aria-label': '작업 종류', onchange: (e) => navigate({ taskRow: e.target.value }) }, ['', ...new Set([...t.scope.rows, ...(t.scope.row ? [t.scope.row] : [])])].map(id => el('option', { value: id }, id ? rowName(id) : '모든 종류')))
+  kinds.value = t.scope.row ?? ''
   return [
-    el('p', { class: 'note' }, status[log.status],
-      ended ? ` · 입력 크기 ${SIZE_OF(log.input_size?.bucket)} · 결과 PR 크기 ${SIZE_OF(log.size?.bucket)}` : '',
-      log.size ? ` (${log.size.lines}줄, ${log.size.files}개 파일)` : ''),
-    log.cost ? el('p', {}, '작업 전체 비용 ', show(log.cost, usd)) : null,
-    log.tokens ? el('p', {}, '토큰 ', tokens(log.tokens)) : null,
-    log.reason ? el('p', {}, '추천 모델과 다른 이유 ', log.reason) : null,
-    el('h3', {}, '모델별 실행'),
-    el('ul', {}, log.executions.map(run => el('li', {}, fullWorker(run.worker),
-      el('span', { class: 'task-number' }, show(run.cost, usd)), run.reason ? el('div', {}, run.reason) : null))),
-    ended ? el('h3', {}, '리뷰 출처') : null,
-    ended ? (log.reviews.length ? el('ul', {}, log.reviews.map(r => el('li', {}, `${r.source} · ${r.provider ?? '제공자 미상'} · ${relation[r.relation]}`))) : el('p', { class: 'note' }, '리뷰 기록 없음')) : null,
-    log.exclusions?.length ? el('p', { class: 'note' }, `집계에서 빠진 항목 · ${log.exclusions.join(', ')}`) : null,
-    el('h3', {}, '처리 로그'),
-    log.steps.length ? el('ol', {}, log.steps.map(step => el('li', {}, new Date(step.at).toLocaleString('ko-KR'), ' ', step.text))) : el('p', { class: 'note' }, '기록 없음'),
+    heading('지금 하는 일', `${fresh.length}개`), activeTable(fresh),
+    stale.length ? fold('stale', `하루 넘게 끝나지 않은 일 ${stale.length}개 · 멈췄거나 기록만 남았을 수 있어요`, activeTable(stale)) : null,
+    heading('끝난 일', `${done.length}건`), el('div', { class: 'filters' }, kinds, pick, find), box,
+    t.corrupt.length ? el('p', { class: 'note' }, `읽지 못한 기록: ${t.corrupt.map(r => `${r.name} ${r.count}줄`).join(', ')}`) : null,
   ]
 }
-async function showTask(task, trigger) {
-  const dialog = $('#task-detail')
-  const alreadyOpen = dialog.open
+let openTask, detailRequest
+function renderDetail(log) {
+  const relation = { same: '구현과 같은 제공자', different: '다른 제공자', unknown: '구현한 쪽을 모름' }
+  const status = { merged: '머지됨', closed: '닫힘', active: '진행 중' }
+  const TOKENS = { input: '입력', output: '출력', cache_read: '캐시 읽기', cache_write: '캐시 쓰기' }
+  const count = ([key, label]) => el('li', {}, `${label} `, log.tokens[key] == null ? none() : num(log.tokens[key]))
+  return [
+    el('p', { class: 'note' }, [status[log.status], log.input_size?.bucket ? `맡길 때 크기 ${sizeName(log.input_size.bucket)}` : null, log.size ? `바뀐 줄 ${log.size.lines}줄, 파일 ${log.size.files}개` : null].filter(Boolean).join(' · ')),
+    log.cost ? el('p', {}, '비용 ', el('b', {}, show(log.cost, usd))) : null,
+    log.reason ? el('p', {}, `추천과 다른 모델을 쓴 까닭: ${log.reason}`) : null,
+    el('h3', {}, '토큰'), !log.tokens || log.tokens.reason ? el('p', { class: 'note' }, log.tokens?.reason ?? '기록 없음') : el('ul', {}, Object.entries(TOKENS).map(count)),
+    el('h3', {}, '맡은 모델'), el('ul', {}, log.executions.map(run => el('li', {}, model(run.worker), ' ', show(run.cost, usd), run.reason ? ` · ${run.reason}` : null))),
+    log.reviews?.length ? el('h3', {}, '리뷰') : null, log.reviews?.length ? el('ul', {}, log.reviews.map(r => el('li', {}, `${r.source} · ${r.provider ?? '제공자 모름'} · ${relation[r.relation]}`))) : null,
+    el('h3', {}, '진행 기록'), log.steps.length ? el('ol', {}, log.steps.map(step => el('li', {}, `${when(step.at)} ${step.text}`))) : el('p', { class: 'note' }, '기록 없음'),
+  ]
+}
+async function showTask(task) {
+  const dialog = $('#task-detail'), again = dialog.open
   detailRequest?.abort()
   const controller = new AbortController()
   detailRequest = controller
-  openTask = task
-  if (trigger) detailTrigger = trigger
-  const body = alreadyOpen ? dialog.querySelector('.detail-body') : el('div', { class: 'detail-body' }, '읽는 중')
-  if (alreadyOpen) {
-    $('#detail-title').textContent = task.title
-    dialog.querySelector('.task-meta').textContent = taskMeta(task)
-  } else {
-    dialog.replaceChildren(el('div', { class: 'detail-head' }, el('h2', { id: 'detail-title' }, task.title),
-      el('button', { class: 'detail-close', type: 'button', onclick: () => dialog.close() }, '닫기')),
-      el('div', { class: 'task-meta' }, taskMeta(task)), body)
+  openTask = workKey(task)
+  const body = again ? dialog.querySelector('.detail-body') : el('div', { class: 'detail-body' }, '읽는 중')
+  if (!again) {
+    dialog.replaceChildren(el('div', { class: 'detail-head' }, el('h2', { id: 'detail-title' }, task.title), el('button', { class: 'detail-close', type: 'button', onclick: () => dialog.close() }, '닫기')), el('div', { class: 'note' }, taskMeta(task)), body)
     dialog.showModal()
   }
   try {
     const { data } = await get(`/api/tasks/log?${new URLSearchParams({ repo: task.repo, key: task.key })}`, controller.signal)
     if (!controller.signal.aborted) body.replaceChildren(...renderDetail(data).filter(Boolean))
-  } catch (e) {
-    if (!controller.signal.aborted) body.replaceChildren(el('p', { class: 'why' }, e.message))
-  }
+  } catch (e) { if (!controller.signal.aborted) body.replaceChildren(el('p', { class: 'why' }, e.message)) }
 }
 
-const taskMeta = (task) => [task.repo_name, task.branch, task.pr ? `#${task.pr}` : null].filter(Boolean).join(' · ')
-function modelCard(model) {
-  const list = el('ul', { class: 'recent-tasks' })
-  const more = el('button', { class: 'task-more', type: 'button', onclick: () => {
-    if (!expandedCards.delete(model.key)) expandedCards.add(model.key)
-    fill()
-  } })
-  function fill() {
-    const expanded = expandedCards.has(model.key)
-    more.textContent = expanded ? '접기' : `더 보기 (${model.tasks.length - 4}건)`
-    more.setAttribute('aria-expanded', String(expanded))
-    list.replaceChildren(...model.tasks.slice(0, expanded ? undefined : 4).map(task => el('li', {},
-      el('div', {}, taskButton(task), el('div', { class: 'task-meta' }, `${task.repo_name} · ${rowName(task.row)} · ${task.input_size ? SIZE_OF(task.input_size) : '크기 미기록'} · ${task.status}`)),
-      el('span', { class: 'task-number' }, show(task.cost, usd)))))
-  }
-  fill()
-  return el('article', { class: 'card model-card' },
-    el('h2', { title: fullWorker(model.worker) }, model.name),
-    el('div', { class: 'model-summary' },
-      el('div', {}, el('div', { class: 'note' }, '작업 하나 평균 비용'), el('div', { class: 'model-cost' }, model.average_cost.value === null ? '미기록' : usd(model.average_cost.value)),
-        el('div', { class: 'note' }, `비용 확인 ${model.cost_observed}건 · 미기록 ${model.cost_missing}건`, model.insufficient ? ' · 표본 부족' : '')),
-      el('div', { class: 'model-count' }, el('div', {}, `종료 ${model.done_count}건`), el('div', {}, `진행 중 ${model.active_count}건`))),
-    model.cohorts.length ? el('details', { class: 'model-metrics' },
-      el('summary', {}, '입력 크기별 실측'),
-      model.cohorts.map(({ row, by_size, insufficient_metrics }) => el('section', {}, el('h3', {}, rowName(row)),
-        Object.entries(by_size).map(([size, cohort]) => el('details', { class: 'metric-set' },
-          el('summary', {}, `${SIZE_OF(size)} · 종료 ${cohort.prs}건${todosOnly(cohort)}`), sizeMetrics(cohort, insufficient_metrics[size])))))) : null,
-    model.tasks.length ? el('h3', {}, '최근 종료 작업') : null,
-    list, model.tasks.length > 4 ? more : null)
-}
-
-function tasks({ scope, cards, active, corrupt, excluded_mixed }) {
-  const choices = ['', ...new Set([...scope.rows, ...(scope.row ? [scope.row] : [])])]
-  const rowSelect = el('select', { id: 'task-row', onchange: (event) => navigate({ taskRow: event.target.value }) },
-    choices.map(id => el('option', { value: id }, id ? rowName(id) : '전체')))
-  rowSelect.value = scope.row ?? ''
-  const activeTable = table(['작업', '현재 모델', '작업 종류', '경과 시간', 'API 환산 비용'], active.map(task =>
-    el('tr', {}, el('td', {}, taskButton(task), el('div', { class: 'task-meta' }, taskMeta(task))),
-      el('td', { title: fullWorker(task.worker) }, task.model_name), el('td', {}, rowName(task.row)),
-      el('td', { class: 'n task-number' }, show(task.minutes, mins)), el('td', { class: 'n task-number' }, show(task.cost, usd)))))
-  activeTable.className = 'active-tasks'
+// ── 토큰 절약 ──
+const isReading = (c) => c.share?.reason === '읽는 중'
+function diagnosis({ d }) {
+  const hit = d.patterns.filter(p => p.tasks.length), clear = d.patterns.filter(p => !p.tasks.length)
+  const known = d.coordinator.filter(c => c.coordinator_tokens > 0).sort((a, b) => b.coordinator_tokens - a.coordinator_tokens)
+  const reading = d.coordinator.filter(isReading).length
+  const rest = d.coordinator.filter(c => !known.includes(c) && !isReading(c))
   return [
-    el('div', { class: 'work-filters' }, el('label', {}, '작업 종류 ', rowSelect)),
-    corrupt.length ? el('p', { class: 'note' }, corrupt.map(r => `${r.name} · 손상 줄 ${r.count}개`).join(', ')) : null,
-    excluded_mixed ? el('p', { class: 'note' }, `모델이 섞여 비교에서 뺀 PR ${excluded_mixed}건`) : null,
-    cards.length ? el('div', { class: 'model-cards' }, cards.map(modelCard)) : el('p', { class: 'note' }, '선택한 범위에 작업이 없어요.'),
-    el('h2', {}, '진행 중인 작업'), active.length ? activeTable : el('p', { class: 'note' }, '진행 중인 작업이 없어요.'),
+    heading('줄일 수 있는 비용', hit.length ? `${usd(hit.reduce((sum, p) => sum + (p.extra_total ?? 0), 0))} 쯤 더 들었어요` : '지금은 걸린 작업이 없어요'),
+    hit.length ? el('div', { class: 'grid', style: 'grid-template-columns:repeat(auto-fit,minmax(340px,1fr))' }, hit.map(p => el('div', { class: 'panel stat' }, el('div', { class: 'k' }, `${p.title} · ${p.tasks.length}건`), el('div', { class: 'v' }, p.extra_total === null ? none('비용 모름') : usd(p.extra_total)),
+      el('p', { style: 'margin:6px 0' }, p.fix), el('div', { class: 'd' }, `기준: ${p.threshold}`),
+      fold(`pattern ${p.title}`, '걸린 작업 보기', el('ul', { style: 'margin:0;padding-left:18px' }, p.tasks.map(t => el('li', {}, `${t.title || t.key}${t.pr ? ` #${t.pr}` : ''} `, t.extra == null ? none('비용 모름') : usd(t.extra)))), el('div', { class: 'd' }, `계산: ${p.method}`))))) : null,
+    clear.length ? el('p', { class: 'note' }, `걸린 작업이 없는 항목: ${clear.map(p => p.title).join(', ')}`) : null,
+    heading('메인 세션이 쓴 토큰', '일을 나누고 확인하는 세션의 몫이에요. 높을수록 직접 하는 일이 많아요'),
+    table(['저장소', '메인 세션의 비율', ['메인 세션'], ['맡긴 작업']], known.map(c => { const share = valueOf(c.share); return el('tr', {}, td(c.name), td(share === null ? none(c.share?.reason) : [el('span', { class: 'share', style: 'width:180px' }, el('i', { style: `width:${share * 100}%` })), `${Math.round(share * 100)}%`, c.share.missing ? el('span', { class: 'sub' }, ` 작업 ${c.share.missing}건은 기록 없음`) : null]), n(num(c.coordinator_tokens)), n(show(c.task_tokens, num))) }), reading ? '기록을 읽고 있어요.' : '메인 세션 기록이 없어요.'),
+    reading ? el('p', { class: 'note' }, `저장소 ${reading}개의 기록을 더 읽고 있어요. 읽는 대로 나타나요.`) : null,
+    rest.length ? fold('no-record', `메인 세션 기록이 없는 저장소 ${rest.length}개`, el('div', { class: 'chips' }, rest.map(c => el('span', {}, c.name)))) : null,
   ]
 }
 
-function diagnosis(d) {
-  const rows = d.patterns.flatMap(p => {
-    const tr = el('tr', { class: 'click' }, el('td', {}, p.title, el('div', { class: 'tok' }, p.threshold)), el('td', { class: 'n' }, p.tasks.length),
-      el('td', { class: 'n' }, p.extra_total === null ? '-' : usd(p.extra_total), p.unknown ? el('span', { class: 'tok' }, ` (비용 모름 ${p.unknown}건)`) : null), el('td', {}, p.method), el('td', {}, p.fix))
-    tr.addEventListener('click', () => {
-      if (tr.nextSibling && tr.nextSibling.classList && tr.nextSibling.classList.contains('log')) { tr.nextSibling.remove(); return }
-      tr.after(el('tr', { class: 'log' }, el('td', { colspan: '5' }, p.tasks.length ? el('ol', {}, p.tasks.map(t => el('li', {}, `${t.repo || ''} ${t.title || t.key}${t.pr ? ' #' + t.pr : ''} `, t.extra == null ? el('span', { class: 'why' }, '비용 모름') : usd(t.extra)))) : '해당 작업 없음')))
-    })
-    return [tr]
-  })
-  const coord = table(['저장소', '코디네이터 토큰', 'PR 작업 토큰', '코디네이터 비율'],
-    d.coordinator.map(c => el('tr', {}, el('td', {}, c.name), el('td', { class: 'n' }, c.coordinator_tokens == null ? '-' : num(c.coordinator_tokens)), el('td', { class: 'n' }, show(c.task_tokens, num)), el('td', { class: 'n' }, show(c.share, pct)))))
-  return [table(['패턴', '해당 작업', '더 든 비용 추정', '추정 방법', '줄이는 법'], rows), el('h2', {}, '코디네이터 몫', el('span', { class: 's' }, '전체 토큰 가운데 코디네이터 세션 몫')), coord]
-}
-
+// ── 화면 전환 ──
 const TABS = { overview, candidates, tasks, diagnosis }
-let request
-let refresh
+let request, refresh, last, shownTab
+// 서버는 30초마다 기록을 새로 읽어 잠깐 덜 읽은 값을 준다. 이미 보인 값이 읽는 중으로 돌아가지 않게 덜 읽은 응답은 그리지 않는다
+const pending = ({ d, t }) => (d?.coordinator.filter(isReading).length ?? 0) + (t?.active.filter(x => x.cost?.reason === '읽는 중').length ?? 0)
+const redraw = () => $('#main').replaceChildren(...TABS[last.tab](last.data).flat().filter(Boolean))
 function locationState() {
   const params = new URLSearchParams(location.search)
-  const tab = params.get('tab')
   const selection = (id, fallback) => Array.from($(id).options).some(o => o.value === params.get(id.slice(1))) ? params.get(id.slice(1)) : fallback
-  return { tab: Object.hasOwn(TABS, tab) ? tab : 'overview', repo: selection('#repo', 'all'), period: selection('#period', 'this-week'), row: params.get('row') || '', taskRow: params.get('taskRow') || '' }
+  return { tab: Object.hasOwn(TABS, params.get('tab')) ? params.get('tab') : 'overview', repo: selection('#repo', 'all'), period: selection('#period', 'this-week'), row: params.get('row') || '', taskRow: params.get('taskRow') || '' }
 }
 function navigate(change) {
   const current = locationState()
   if (Object.keys(change).every(key => current[key] === change[key])) return
-  const next = { ...current, ...change }
-  const search = new URLSearchParams(next)
-  if (!next.row) search.delete('row')
-  if (!next.taskRow) search.delete('taskRow')
+  const search = new URLSearchParams({ ...current, ...change })
+  for (const key of ['row', 'taskRow']) if (!search.get(key)) search.delete(key)
   history.pushState(null, '', `/?${search}`)
+  if (change.row !== undefined && last?.tab === 'candidates' && Object.keys(change).length === 1) { last.data.row = change.row; return redraw() }
   render()
 }
+async function read(tab, { repo, period, row, taskRow }, signal, partial) {
+  const q = (extra = {}) => new URLSearchParams({ repo, period, ...extra })
+  if (tab === 'candidates') {
+    const first = await get('/api/candidates', signal)
+    const all = await Promise.all(first.data.rows.map(id => id === first.data.row ? first : get(`/api/candidates?${new URLSearchParams({ row: id })}`, signal)))
+    return { ...first, data: { all: all.map(x => x.data), row: row || first.data.row } }
+  }
+  if (tab === 'overview') {
+    const o = await get(`/api/overview?${q()}`, signal)
+    partial({ o: o.data })
+    const t = await get(`/api/tasks/cards?${q()}`, signal)
+    return { ...t, data: { o: o.data, t: t.data } }
+  }
+  const got = await get(tab === 'tasks' ? `/api/tasks/cards?${q({ row: taskRow })}` : `/api/${tab}?${q()}`, signal)
+  return { ...got, data: tab === 'tasks' ? { t: got.data } : { d: got.data } }
+}
 async function render() {
-  const { tab, repo, period, row, taskRow } = locationState()
-  $('#repo').value = repo
-  $('#period').value = period
-  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab))
+  const state = locationState(), { tab } = state
+  $('#repo').value = state.repo
+  $('#period').value = state.period
+  document.querySelectorAll('nav button').forEach(b => { b.classList.toggle('on', b.dataset.tab === tab); b.setAttribute('aria-current', b.dataset.tab === tab ? 'page' : 'false') })
+  // 모델 추천은 등록 저장소 전체의 최근 4주로 하루 한 번 계산해 저장소와 기간을 고르지 않는다
+  $('#scope').hidden = tab === 'candidates'
   const main = $('#main')
-  const stamp = $('#stamp')
-  expandedCards.clear()
   detailRequest?.abort()
-  openTask = undefined
-  detailTrigger = undefined
   if ($('#task-detail')?.open) $('#task-detail').close()
-  main.replaceChildren(el('p', { class: 'note' }, '읽는 중'))
-  stamp.textContent = ''
+  if (shownTab === tab) main.classList.add('busy')
+  else main.replaceChildren(el('p', { class: 'note' }, '기록을 읽고 있어요. 처음에는 몇 초 걸려요.'))
   request?.abort()
   clearTimeout(refresh)
-  const controller = new AbortController()
-  request = controller
-  const path = tab === 'tasks' ? 'tasks/cards' : tab
-  const url = `/api/${path}?${new URLSearchParams({ repo, period, row: tab === 'tasks' ? taskRow : row })}`
+  const controller = request = new AbortController()
+  const draw = (data) => { last = { tab, data }; shownTab = tab; main.classList.remove('busy'); redraw() }
   async function load(retry = false) {
     try {
-      const { data, readAt, reading } = await get(url, controller.signal)
+      const got = await read(tab, state, controller.signal, (data) => { if (!retry && !controller.signal.aborted) draw(data) })
       if (controller.signal.aborted) return
-      main.replaceChildren(...TABS[tab](data).flat().filter(Boolean))
-      if (tab === 'tasks' && openTask && $('#task-detail').open) {
-        const key = workKey(openTask)
-        const task = [...data.active, ...data.cards.flatMap(card => card.tasks)].find(task => workKey(task) === key)
-        if (task) {
-          detailTrigger = Array.from(main.querySelectorAll('[data-task]')).find(button => button.dataset.task === key)
-          void showTask(task)
-        } else $('#task-detail').close()
-      }
-      if (readAt) stamp.textContent = `읽은 시각 ${new Date(readAt).toLocaleTimeString('ko-KR')}`
-      if (reading) refresh = setTimeout(() => load(true), 1500)
+      // 찾는 글을 적는 동안 다시 그리면 입력이 끊긴다
+      const typing = document.activeElement?.type === 'search'
+      if (!retry || (!typing && pending(got.data) <= pending(last.data))) draw(got.data)
+      if (got.readAt) $('#stamp').textContent = `${new Date(got.readAt).toLocaleTimeString('ko-KR', { hour: 'numeric', minute: '2-digit' })} 기준`
+      if (got.reading || (retry && typing)) refresh = setTimeout(() => load(true), 1500)
     } catch (e) {
       if (controller.signal.aborted) return
-      const error = el('p', { class: 'why' }, e.message)
+      main.classList.remove('busy')
+      const error = el('p', { class: 'why' }, `읽지 못했어요: ${e.message}`)
       if (retry) main.prepend(error)
       else main.replaceChildren(error)
     }
@@ -430,18 +429,11 @@ async function render() {
 async function init() {
   const { data: repos } = await get('/api/repos')
   const sel = $('#repo')
-  sel.append(el('option', { value: 'all' }, '전체'))
-  for (const r of repos) sel.append(el('option', { value: r.path }, r.has_records ? r.name : `${r.name} (기록 없음)`))
+  sel.append(el('option', { value: 'all' }, '모든 저장소'), ...repos.filter(r => r.has_records).map(r => el('option', { value: r.path }, r.name)))
   sel.addEventListener('change', () => navigate({ repo: sel.value }))
   $('#period').addEventListener('change', (e) => navigate({ period: e.target.value }))
   for (const b of document.querySelectorAll('nav button')) b.addEventListener('click', () => navigate({ tab: b.dataset.tab }))
-  $('#task-detail').addEventListener('close', () => {
-    if ($('#task-detail').open) return
-    detailRequest?.abort()
-    openTask = undefined
-    detailTrigger?.focus()
-    detailTrigger = undefined
-  })
+  $('#task-detail').addEventListener('close', () => { detailRequest?.abort(); [...document.querySelectorAll('[data-task]')].find(b => b.dataset.task === openTask)?.focus() })
   addEventListener('popstate', render)
   render()
 }

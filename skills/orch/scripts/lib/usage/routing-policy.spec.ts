@@ -810,6 +810,20 @@ test("추천은 순위 순서로 보이고 순위 없는 후보는 끝에 두며
   }
 })
 
+test("순위가 없으면 기본 후보, 실적이 많은 후보 순으로 보이고 고를 수 없는 후보는 맨 뒤에 둔다", () => {
+  const opus = "claude-opus-5-6"
+  const table = selectionTable([modelRow("work", claude(opus, "high"), claude("claude-fable-5-2", "high"))])
+  const got = runPolicy({ table, rankOf: () => null })
+  const snapshot = readRoutingPolicy(got.file)!
+  const [base] = snapshot.rows[0].candidates!
+  const candidate = (model: string, merged: number, eligible = true) => ({ ...base, agent: "claude", model, effort: "high", rank: null, merged, prs: merged, eligible })
+  snapshot.rows[0].candidates = [candidate("claude-a", 1), candidate("claude-old", 90, false), candidate("claude-b", 7), candidate(opus, 3)]
+  assert.deepEqual(
+    routingRecommendation(snapshot, "work", table).candidates.map((each) => each.model),
+    [opus, "claude-b", "claude-a", "claude-old"],
+  )
+})
+
 test("모델 표에 없는 행의 추천을 물으면 다른 행의 순위를 대신 주지 않고, 첫 행으로 바꾸라고 했을 때만 첫 행을 준다", () => {
   const table = selectionTable([modelRow("work", claude("claude-opus-5-6", "high")), modelRow("other", claude("claude-fable-5-2", "high"))])
   const got = runPolicy({ table, rankOf: () => 1 })

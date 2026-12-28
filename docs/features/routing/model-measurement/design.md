@@ -224,10 +224,13 @@ Claude 와 Codex 가 섞인 옛 PR 은 Codex 몫만 나눌 수 없어 "토큰 �
 - 저장소와 기간은 개요, 작업 목록, 진단에 적용한다. 추천은 모든 저장소의 스냅샷이고, 한도 카드는 계정 전체 값이다.
 - 기본 기간은 이번 주 월요일 0시부터다. 진행 중인 작업은 기간과 관계없이 보인다.
 - 탭과 선택은 주소에 남아 뒤로 가기로 돌아간다.
+- 한도 기록에는 계정 id 만 있다. 개요 API 가 `orca account list` 로 읽은 이름을 `account_name` 으로 더한다. 이름은 저장하지 않고, 읽지 못하면 화면이 id 앞자리를 보인다. 규칙은 [account-names.ts](../../../../skills/orch/scripts/lib/usage/account-names.ts) 에 있다.
+- 코디네이터의 토큰은 읽는 데 몇 초 걸려 스레드가 읽는다. 진단 API 는 기다리지 않고 "읽는 중" 과 `x-orch-tasks-reading` 머리로 답하고, 화면이 다시 묻는다. 화면은 이미 보인 값보다 덜 읽은 응답은 그리지 않는다.
+- 기록이 없는 값은 줄표로 보이고 이유는 마우스를 올리면 나온다.
 
-![모델별 카드와 진행 중인 작업](dashboard-speed-titles.png)
+![한도와 결과, 지금 하는 일을 보이는 개요 화면](dashboard-overview.png)
 
-[작업 상세 화면](dashboard-task-detail-1024.png)도 있다. 두 화면은 합성 기록으로 찍었다. 상세 화면은 토큰을 네 항목으로 나눈 줄이 들어가기 전에 찍어 그 줄이 없다.
+[작업 화면](dashboard-tasks.png)과 [작업 상세 화면](dashboard-task-detail.png)도 있다. 모두 합성 기록으로 찍었다.
 
 ## 실패와 일관성
 

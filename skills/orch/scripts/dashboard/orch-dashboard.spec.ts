@@ -23,6 +23,7 @@ import { withGhExecAsync } from "../lib/github/gh-port.ts"
 import type { GhExecAsync } from "../lib/github/gh-port.ts"
 import { claudeProjectName } from "../lib/usage/tokens-claude.ts"
 import { writeTaskCardFixtures } from "../../tests/helpers/dashboard-task-card-fixture.ts"
+import { accountKey, type AccountNames } from "../lib/usage/account-names.ts"
 import { allowedHost, main } from "./orch-dashboard.ts"
 
 let dir: string
@@ -59,7 +60,14 @@ function freePort(): Promise<number> {
 }
 
 // ready 는 서버가 포트를 열고 주소 줄을 낸 뒤 풀린다. done 은 서버가 끝난 뒤의 종료 코드와 출력이다
-function start(port: number, gh: GhExecAsync = failingGh, now = Date.now, repos = [join(dir, "repo")]): { ready: Promise<void>; stop: () => void; done: Promise<InProcessResult> } {
+// 계정 이름은 실제 orca 에 묻지 않고 준 값을 쓴다
+function start(
+  port: number,
+  gh: GhExecAsync = failingGh,
+  now = Date.now,
+  repos = [join(dir, "repo")],
+  names: AccountNames = new Map(),
+): { ready: Promise<void>; stop: () => void; done: Promise<InProcessResult> } {
   const env = {
     HOME: join(dir, "home"),
     ORCH_DASHBOARD_REPOS: repos.join("\n"),
@@ -86,6 +94,7 @@ function start(port: number, gh: GhExecAsync = failingGh, now = Date.now, repos 
             listening()
           },
           now,
+          async () => names,
         ),
       ),
     { env, cwd: join(dir, "repo") },
@@ -125,7 +134,7 @@ test("127.0.0.1 에 주소 한 줄을 내고 GET 과 HEAD 를 받으며 잘못�
   await s.ready
   const page = await call(port, "/")
   assert.equal(page.status, 200)
-  assert.match(page.body, /토큰 절약 진단/)
+  assert.match(page.body, /토큰 절약/)
   assert.equal((await call(port, "/?tab=tasks&repo=all&period=this-week")).body, page.body)
   for (const path of ["/api/repos", "/api/overview?repo=all&period=this-week", "/api/candidates", "/api/tasks?repo=all&period=4-weeks", "/api/diagnosis?repo=all&period=all"]) {
     const got = await call(port, path)
@@ -349,6 +358,7 @@ class Element {
   events = new Map<string, (event?: unknown) => void>()
   attributes = new Map<string, string>()
   textContent = ""
+  classList = { add() {}, remove() {} }
   addEventListener(name: string, callback: (event?: unknown) => void) {
     this.events.set(name, callback)
   }
@@ -377,10 +387,13 @@ class Element {
   }
 }
 
-async function renderPage(page: string, response: { status: number; body: string }, search = "?tab=candidates&row=impl-planned", onFetch?: (url: string) => void) {
+// 응답이 주소마다 다르면 함수로 준다
+type PageResponse = { status: number; body: string }
+
+async function renderPage(page: string, given: PageResponse | ((url: string) => PageResponse), search = "?tab=candidates&row=impl-planned", onFetch?: (url: string) => void) {
   const script = page.match(/<script>([\s\S]+)<\/script>/)?.[1]
   assert.ok(script)
-  const nodes = new Map(["#main", "#stamp", "#repo", "#period"].map((key) => [key, new Element("div")]))
+  const nodes = new Map(["#main", "#stamp", "#repo", "#period", "#scope"].map((key) => [key, new Element("div")]))
   await runInNewContext(script.replace(/^init\(\).+$/m, "render()"), {
     location: { search },
     AbortController,
@@ -390,6 +403,7 @@ async function renderPage(page: string, response: { status: number; body: string
     document: { createElement: (tag: string) => new Element(tag), querySelector: (id: string) => nodes.get(id), querySelectorAll: () => [] },
     fetch: async (url: string) => {
       onFetch?.(url)
+      const response = typeof given === "function" ? given(url) : given
       return { ok: response.status === 200, json: async () => JSON.parse(response.body), headers: new Headers() }
     },
   })
@@ -448,38 +462,39 @@ test("작업 카드 API는 선택한 PR 제목만 채우고 같은 로그 키와
   assert.deepEqual(stateContents(), before)
 })
 
-test("화면은 추천과 작업의 행을 따로 전달하고 더 보기와 접기로 종료 작업을 찾는다", async () => {
+test("작업 화면은 고른 종류의 끝난 일을 제목과 모델로 찾고 하루 넘게 끝나지 않은 일은 접어 둔다", async () => {
   const now = Date.parse("2026-12-17T00:00:00Z")
   const { a, b } = writeTaskCardFixtures(dir, now)
   const port = await freePort()
   const server = start(port, failingGh, () => now, [a, b])
   await server.ready
-  const page = await call(port, "/")
+  const page = (await call(port, "/")).body
   const response = await waitForTasks(port, "/api/tasks/cards?row=design")
+  const cards = JSON.parse(response.body)
+  const done = cards.cards.flatMap((card: { tasks: unknown[] }) => card.tasks).length
   const urls: string[] = []
-  const render = async (tab: string, actual: typeof response) => renderPage(page.body, actual, `?tab=${tab}&row=impl-planned&taskRow=design`, (url) => urls.push(url))
-  const main = await render("tasks", response)
-  const opus = main.find("article").find((article) => article.text.includes("Opus 5.5 medium"))!
-  const more = opus.find("button").find((button) => button.className === "task-more")!
-  assert.equal(opus.find("li").length, 4)
-  more.events.get("click")!()
-  assert.equal(opus.find("li").length, 6)
-  assert.equal(more.textContent, "접기")
-  more.events.get("click")!()
-  assert.equal(opus.find("li").length, 4)
-  assert.match(main.text, /진행 중인 예제 작업/)
-  const recommendation = await call(port, "/api/candidates?row=impl-planned")
-  await render("candidates", recommendation)
+  const main = await renderPage(page, response, "?tab=tasks&row=impl-planned&taskRow=design", (url) => urls.push(url))
   assert.deepEqual(
-    urls.map((url) => {
-      const parsed = new URL(url, "http://127.0.0.1")
-      return [parsed.pathname, parsed.searchParams.get("row")]
-    }),
-    [
-      ["/api/tasks/cards", "design"],
-      ["/api/candidates", "impl-planned"],
-    ],
+    urls.map((url) => [new URL(url, "http://127.0.0.1").pathname, new URL(url, "http://127.0.0.1").searchParams.get("row")]),
+    [["/api/tasks/cards", "design"]],
   )
+  const shown = () => main.find("table").at(-1)!.find("tr").length - 1
+  assert.equal(shown(), done)
+  const [folded] = main.find("details")
+  assert.match(folded.text, /하루 넘게 끝나지 않은 일 \d+개/)
+  assert.match(folded.text, /진행 중인 예제 작업/)
+  assert.equal(folded.attributes.has("open"), false)
+
+  const card = cards.cards.find((each: { done_count: number }) => each.done_count)
+  const model = main.find("select").at(-1)!
+  model.events.get("change")!({ target: { value: card.key } })
+  assert.equal(shown(), card.done_count)
+  model.events.get("change")!({ target: { value: "" } })
+  const search = main.find("input")[0]
+  search.events.get("input")!({ target: { value: "없는 제목" } })
+  assert.match(main.text, /찾은 작업이 없어요/)
+  search.events.get("input")!({ target: { value: "" } })
+  assert.equal(shown(), done)
 })
 
 test("CLI와 HTTP가 같은 공동 1위와 근거를 내고 추천 탭이 값과 누락 사유를 표에 그린다", async () => {
@@ -547,18 +562,20 @@ test("CLI와 HTTP가 같은 공동 1위와 근거를 내고 추천 탭이 값과
   const filtered = await call(port, `/api/candidates?row=${row}&repo=other&period=last-week`)
   assert.equal(filtered.body, api.body)
   const page = (await call(port, "/")).body
-  const rendered = await renderPage(page, api)
-  assert.equal(rendered.find("span").filter((e) => e.className === "pill live" && e.text === "추천").length, 2)
-  const cells = rendered.find("td").map((item) => item.text)
-  assert.ok(cells.includes("0.00 · 관측 5건"))
-  assert.ok(cells.some((cell) => cell.includes("미기록 · 관측 0건 · 관찰 중 5건")))
-  assert.ok(cells.some((cell) => cell.includes("CI 실패/PR 기준 초과")))
-  assert.ok(cells.some((cell) => cell.includes("기록 없음 1건")))
-  assert.doesNotMatch(rendered.text, /한도|점수/)
-
-  assert.match(rendered.text, /배정 비율/)
-  assert.ok(cells.includes(`${(saved.candidates.find((candidate) => candidate.rank === 1).ratio * 100).toFixed(1)}%`))
-  assert.match(rendered.text, /기본 후보 변경 이력.*medium → codex gpt-6\.2-sol high.*품질 기준을 통과한 단독 1위/)
+  // 화면은 종류마다 한 번씩 묻는다. 자료가 있는 종류 하나만 보인다
+  const only = (body: string) => ({ status: 200, body: JSON.stringify({ ...JSON.parse(body), rows: [row] }) })
+  const rendered = await renderPage(page, only(api.body))
+  const badges = (label: string) => rendered.find("span").filter((e) => e.className === "pill ok" && e.text === label).length
+  assert.equal(badges("1등 · 추천"), 2)
+  assert.equal(badges("순위 있음"), 1)
+  assert.match(rendered.text, /가장 나은 모델은 Codex 6\.2 sol high, Codex 6\.2 sol medium/)
+  assert.match(rendered.text, /계획된 구현/)
+  const cells = rendered.find("td")
+  assert.ok(cells.some((cell) => cell.text === "0.00회"))
+  assert.ok(cells.some((cell) => cell.text === "1.00회 4건"))
+  assert.ok(cells.some((cell) => cell.text === "–" && cell.find("span").some((e) => e.attributes.get("title") === "관찰 중 5건")))
+  assert.ok(cells.some((cell) => cell.text === `${(saved.candidates.find((candidate) => candidate.rank === 1).ratio * 100).toFixed(1)}%`))
+  assert.match(rendered.text, /Codex 6\.2 sol medium → Codex 6\.2 sol high.*품질 기준을 통과한 단독 1위/)
   writeFileSync(join(state, "work-assignments.json"), "{}")
   writeFileSync(join(state, "routing-log.jsonl"), "깨진 기록")
   serverTime += 31_000
@@ -568,7 +585,7 @@ test("CLI와 HTTP가 같은 공동 1위와 근거를 내고 추천 탭이 값과
   serverTime += 31_000
   const missing = await call(port, `/api/candidates?row=${row}`)
   assert.equal(missing.status, 200)
-  assert.match((await renderPage(page, missing)).text, /현재 기본 후보.*배정 비율 없음/)
+  assert.match((await renderPage(page, only(missing.body))).text, /기록 없음.*순위를 매기지 못했어요.*이 종류의 작업이 없었어요/)
 })
 
 test("주소를 읽을 수 없는 요청에는 400 을 내고 서버가 계속 답한다", async () => {
@@ -588,20 +605,51 @@ test("포트 80 에서는 브라우저가 포트를 뗀 Host 도 받고 다른 �
   assert.equal(allowedHost("evil.example", 80), false)
 })
 
-test("코디네이터 기록을 시간 안에 다 읽지 못한 진단은 다시 읽으라는 머리를 함께 낸다", async (t) => {
+test("토큰 절약 화면은 메인 세션의 기록을 기다리지 않고 답하고, 읽기가 끝난 뒤 다시 물으면 채운 값을 낸다", async () => {
   const port = await freePort()
   const s = start(port)
   await s.ready
-  // 부를 때마다 10초가 지나 5초인 읽기 한도를 넘긴다
-  let at = Date.now()
-  const clock = t.mock.method(Date, "now", () => (at += 10_000))
-  const late = await call(port, "/api/diagnosis?period=all")
-  assert.equal(JSON.parse(late.body).coordinator[0].share.reason, "읽는 중")
-  assert.equal(late.reading, true)
-  clock.mock.restore()
-  const done = await call(port, "/api/diagnosis?period=all")
+  const url = "/api/diagnosis?period=all"
+  const first = await call(port, url)
+  assert.equal(JSON.parse(first.body).coordinator[0].share.reason, "읽는 중")
+  assert.equal(first.reading, true)
+  const page = (await call(port, "/")).body
+  assert.match((await renderPage(page, first, "?tab=diagnosis")).text, /저장소 1개의 기록을 더 읽고 있어요/)
+  const done = await waitForTasks(port, url)
   assert.notEqual(JSON.parse(done.body).coordinator[0].share.reason, "읽는 중")
-  assert.equal(done.reading, false)
+  assert.doesNotMatch((await renderPage(page, done, "?tab=diagnosis")).text, /읽고 있어요/)
+})
+
+test("한도 카드는 계정 id 대신 이름을 보이고, 이름을 모르는 계정은 id 앞자리를 보인다", async () => {
+  const now = Date.parse("2026-12-17T00:00:00Z")
+  const known = "11111111-2222-3333-4444-555555555555"
+  const unknown = "99999999-2222-3333-4444-555555555555"
+  const cycle = (account: string, max_used: number) => ({
+    provider: "claude",
+    account,
+    limit: "주간",
+    label: "주간",
+    max_used,
+    first_at: "2026-12-16T00:00:00.000Z",
+    last_at: "2026-12-16T01:00:00.000Z",
+    resets_at: "2026-12-20T00:00:00.000Z",
+  })
+  writeFileSync(join(dir, "repo", ".orch", "state", "limit-cycles.json"), JSON.stringify({ a: cycle(known, 40), b: cycle(unknown, 90) }))
+  const port = await freePort()
+  const server = start(port, failingGh, () => now, undefined, new Map([[accountKey("claude", known), "example"]]))
+  await server.ready
+  const overview = await call(port, "/api/overview")
+  assert.deepEqual(
+    JSON.parse(overview.body).limits.map((limit: { account: string; account_name: string | null }) => [limit.account, limit.account_name]),
+    [
+      [known, "example"],
+      [unknown, null],
+    ],
+  )
+  const cards = await waitForTasks(port, "/api/tasks/cards")
+  const main = await renderPage((await call(port, "/")).body, (url) => (url.startsWith("/api/overview") ? overview : cards), "?tab=overview")
+  assert.match(main.text, /Claude · 99999999….*Claude · example/, "많이 쓴 계정이 먼저 보인다")
+  assert.doesNotMatch(main.text, new RegExp(known))
 })
 
 test("화면은 60분에 가까운 시간을 시간으로 올려 적고 60분을 남기지 않는다", async () => {
@@ -610,7 +658,8 @@ test("화면은 60분에 가까운 시간을 시간으로 올려 적고 60분을
   await s.ready
   const page = (await call(port, "/")).body
   const body = JSON.stringify({ limits: [], merge_minutes_median: { value: 119.5 }, merge_minutes_previous: { value: 59.6 } })
-  const text = (await renderPage(page, { status: 200, body }, "?tab=overview")).text
+  const cards = await waitForTasks(port, "/api/tasks/cards")
+  const text = (await renderPage(page, (url) => (url.startsWith("/api/overview") ? { status: 200, body } : cards), "?tab=overview")).text
   assert.match(text, /2시간 0분/)
   assert.match(text, /1시간 0분/)
   assert.doesNotMatch(text, /60분/)
