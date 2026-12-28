@@ -31,8 +31,8 @@
 //     그때는 워크트리의 원본을 지우지 말라고 덧붙인다
 // 유휴 셸: 점유 프로세스가 OMC session-end hook 뿐이 아니면, 먼저 lib/cleanup/idle-shells.ts 의 idleShellVerdict 로 Orca 기본 셸만 쥐었는지 본다.
 // 닫을 것이면 소유 상태를 다시 읽고 그 터미널을 `orca terminal close` 로 닫은 뒤 셸이 끝나기를 IDLE_GRACE 초까지 기다린다.
-// 살아 있는 dispatch 의 터미널(모든 Run)은 닫지 않는다. 그 워크트리에 끝난 worker dispatch 기록(resource.worktreeId)이 없으면
-// 사람이 연 셸일 수 있어 닫지 않는다. 아래 거부 조건(커밋 안 된 변경 등)에 걸리면 닫지 않고 그 거부 줄로 끝난다. 출력 줄은 `유휴 셸 터미널 닫음 <handle>` 이나
+// 살아 있는 dispatch 의 워크트리와 터미널(모든 Run)은 남긴다. sweep 등이 부르는 자동 정리는 끝난 worker 의 워크트리에서만 셸을 닫는다.
+// 직접 지목한 워크트리는 worker 기록이 없어도 빈 셸을 닫는다. 커밋 안 된 변경 등의 거부 조건에 걸리면 셸을 닫기 전에 멈춘다. 출력 줄은 `유휴 셸 터미널 닫음 <handle>` 이나
 // `유휴 셸 터미널을 닫지 않는다: <이유>` 다. 그 경로에 Orca 터미널이 없으면 아무 줄도 내지 않는다.
 // 출력 줄: 경로가 디렉터리가 아니면 `없음: <경로>`, 거부하면 `거부: <이유>`, 사용자 보유 터미널이나 소유 상태 조회 실패면
 // `남김: <이유> (<경로>)` 다. 소유 판정은 lib/cleanup/ownership.ts 의 blocker 다.
@@ -87,9 +87,10 @@ import { orchDir } from "../lib/paths.ts"
 import { WORK_FOLDER_NAMES } from "../lib/work-folder.ts"
 import { defaultBase, git as gitIn } from "../lib/git.ts"
 import { github } from "../lib/github/port.ts"
-import { closeRechecked, closeTerminal, holderRows, idleShellVerdict, orcaTerminals } from "../lib/cleanup/idle-shells.ts"
-import { LookupError, allWorkers, blocker, rowHandles, sessionBase } from "../lib/cleanup/ownership.ts"
+import { closeRechecked, closeTerminal, holderRows, idleShellVerdict, orcaPtyProcesses, orcaTerminals, protectedShellReason, ptyKeepReason, terminalExited } from "../lib/cleanup/idle-shells.ts"
+import { LookupError, allWorkers, blocker, rowHandles, sessionBase, workerWorktree } from "../lib/cleanup/ownership.ts"
 import { LIVE_DISPATCH } from "../lib/worker/workers.ts"
+import { isLive } from "../lib/worker/worker-state.ts"
 import { RemoteProof, isRemoteRef, keepMarkReason, lockedWorktrees, revArgs, under } from "./steps/shared.ts"
 import { liveReviews, liveVerify, originBranch, reviewKeepReason, reviewPrOfBranch, reviewPrState, verifyOriginKept, verifySpecAt } from "../lib/review/review.ts"
 import { allLiveSpecPaths } from "../lib/spec/spec.ts"
@@ -541,6 +542,46 @@ export function rewrittenInto(target: string, commit: string, tips: string[]): b
   return commits.code === 0 && commits.stdout.split("\n").every((sha) => !sha || onRemoteByChange(target, sha, tips))
 }
 
+function treeEntries(repo: string, commit: string): Map<string, string> | null {
+  const tree = git(repo, ["ls-tree", "-r", "-z", commit])
+  if (tree.code !== 0 || tree.stdout.includes("\uFFFD")) return null
+  const entries = new Map<string, string>()
+  for (const row of tree.stdout.split("\0").filter(Boolean)) {
+    const tab = row.indexOf("\t")
+    if (tab < 0 || entries.has(row.slice(tab + 1))) return null
+    entries.set(row.slice(tab + 1), row.slice(0, tab))
+  }
+  return entries
+}
+
+// 제목이 달라지는 squash 는 갈라진 뒤의 전체 변경을 기준의 한 커밋과 비교한다.
+// 바뀐 경로에서 앞뒤 모드와 객체 ID 가 모두 같아야 한다. 공백·바이너리 변경이나 한쪽을 버리는 merge driver 에 기대지 않는다.
+export function branchChangesRemain(repo: string, tip: string, base: string): boolean {
+  const split = git(repo, ["merge-base", "--all", tip, base])
+  const parent = split.stdout.trim()
+  if (split.code !== 0 || !parent || /\s/.test(parent)) return false
+  const before = treeEntries(repo, parent)
+  const after = treeEntries(repo, tip)
+  const current = treeEntries(repo, base)
+  if (!before || !after || !current) return false
+  const paths = changedPaths(before, after)
+  // 기준에 한 번 들어간 뒤 되돌린 변경은 남긴다. 다른 변경이 섞인 파일은 내용 전체가 있는지 증명하지 못하므로 보수적으로 남긴다.
+  if (!paths.length || !paths.every((path) => current.get(path) === after.get(path))) return false
+  if (rewrittenInto(repo, tip, [base])) return true
+  const candidates = listCommits(repo, ["--first-parent", "-n", String(MAX_CANDIDATES), base, "--not", parent]) ?? []
+  return candidates.some((candidate) => {
+    if (candidate.parents.length !== 1) return false
+    const oldTree = treeEntries(repo, candidate.parents[0])
+    const newTree = treeEntries(repo, candidate.sha)
+    if (!oldTree || !newTree) return false
+    return changedPaths(oldTree, newTree).length === paths.length && paths.every((path) => oldTree.get(path) === before.get(path) && newTree.get(path) === after.get(path))
+  })
+}
+
+function changedPaths(before: ReadonlyMap<string, string>, after: ReadonlyMap<string, string>): string[] {
+  return [...new Set([...before.keys(), ...after.keys()])].filter((path) => before.get(path) !== after.get(path))
+}
+
 // 원격에 없는 커밋이 있거나 있는지 모르는 이유. 없으면 null 이다. count 는 그 ref 들에 없는 커밋 수이고, 세지 못하면 -1 이다
 function unpushedReason(proof: RemoteProof, count: (refs: string[]) => number): string | null {
   const lost = proof.lost((refs) => count(refs) || null)
@@ -591,16 +632,37 @@ function settledRefusal(target: string, main: string, mergedHead: string, proof:
   }
 }
 
+function idleTerminals(target: string): ReturnType<typeof orcaTerminals> {
+  // Orca 가 준 경로와 target(실경로)을 같은 꼴로 맞춘다. macOS 임시 폴더는 /var 와 /private/var 로 갈린다
+  return (
+    orcaTerminals()
+      ?.map((t) => (typeof t.worktreePath === "string" ? { ...t, worktreePath: realPath(t.worktreePath) } : t))
+      .filter((t) => t.worktreePath === target) ?? null
+  )
+}
+
+async function directOwnerReason(target: string): Promise<string | null> {
+  try {
+    const live = (await allWorkers()).filter(isLive)
+    if (live.some((row) => workerWorktree(row) === target)) return "살아 있는 worker 가 이 워크트리를 쓴다"
+    const terminals = idleTerminals(target)
+    if (!terminals) return "터미널 목록 조회 실패"
+    const claimed = new Set(live.flatMap((row) => [...rowHandles(row)]))
+    return protectedShellReason(terminals, claimed)
+  } catch (e) {
+    if (!(e instanceof LookupError)) throw e
+    return "worker 목록 조회 실패"
+  }
+}
+
 // 머리 주석의 「유휴 셸」. 닫았으면 true 다. 소유 상태나 끝난 탭을 다시 확인하다 남길 이유가 생기면 그 이유를 내고, 부르는 쪽은 지우지 않고 끝낸다
-async function closeIdleShells(target: string, main: string, pids: string[], mergedHead: string, proof: RemoteProof): Promise<boolean | { kept: string } | { refused: string }> {
-  const listed = orcaTerminals()
-  if (listed === null) {
+async function closeIdleShells(target: string, main: string, pids: string[], mergedHead: string, proof: RemoteProof, automatic: boolean): Promise<boolean | { kept: string } | { refused: string }> {
+  const terminals = idleTerminals(target)
+  if (terminals === null) {
     out("유휴 셸 터미널을 닫지 않는다: 터미널 목록 조회 실패")
     return false
   }
-  // Orca 가 준 경로와 target(실경로)을 같은 꼴로 맞춘다. macOS 임시 폴더는 /var 와 /private/var 로 갈린다
-  const terminals = listed.map((t) => (typeof t.worktreePath === "string" ? { ...t, worktreePath: realPath(t.worktreePath) } : t))
-  if (!terminals.some((t) => t.worktreePath === target)) return false
+  if (!terminals.length) return false
   const holders = holderRows(pids)
   if (holders === null) {
     out("유휴 셸 터미널을 닫지 않는다: 프로세스 조회 실패")
@@ -610,7 +672,9 @@ async function closeIdleShells(target: string, main: string, pids: string[], mer
   let finished: boolean
   try {
     const rows = await allWorkers()
-    claimed = new Set(rows.filter((row) => LIVE_DISPATCH.has(String(row.dispatchStatus))).flatMap((row) => [...rowHandles(row)]))
+    const live = rows.filter(isLive)
+    if (live.some((row) => workerWorktree(row) === target)) return { kept: "살아 있는 worker 가 이 워크트리를 쓴다" }
+    claimed = new Set(live.flatMap((row) => [...rowHandles(row)]))
     finished = rows.some((row) => given(row.dispatchId) && !LIVE_DISPATCH.has(String(row.dispatchStatus)) && worktreeOf(row) === target)
   } catch (e) {
     if (!(e instanceof LookupError)) throw e
@@ -622,18 +686,48 @@ async function closeIdleShells(target: string, main: string, pids: string[], mer
     out(`유휴 셸 터미널을 닫지 않는다: ${verdict.keep}`)
     return false
   }
-  // 사람이 연 셸도 자식 없는 로그인 셸이다. worker 가 끝난 워크트리에서만 Orca 가 다시 띄운 기본 셸로 본다(2026-11-04 독립 리뷰)
-  if (!finished) {
+  // 자동 정리는 끝난 worker 기록을 요구한다. 직접 정리는 사용자가 지목했으므로 빈 셸도 정리한다.
+  if (automatic && !finished) {
     out("유휴 셸 터미널을 닫지 않는다: 이 워크트리에 끝난 worker dispatch 기록이 없다(사람이 연 셸일 수 있다)")
     return false
   }
   const { refused } = settledRefusal(target, main, mergedHead, proof)
   if (refused) return { refused }
   // 앞의 소유 확인 뒤에 사용자가 넘겨받았을 수 있다. 닫기 바로 앞에서 다시 본다
-  const reason = await blocker(target)
+  const reason = await blocker(target, new Set(), async () => {
+    const rows = await allWorkers()
+    const live = rows.filter(isLive)
+    if (live.some((row) => workerWorktree(row) === target)) throw new LookupError("확인하는 사이 살아 있는 worker 가 나타났다")
+    claimed = new Set(live.flatMap((row) => [...rowHandles(row)]))
+    return rows
+  })
   if (reason) return { kept: reason }
-  const kept = closeRechecked(verdict, (handle) => out(closeTerminal(handle) ? `유휴 셸 터미널 닫음 ${handle}` : `유휴 셸 터미널 닫기 실패 ${handle}`))
-  return kept ? { kept } : true
+  const freshTerminals = idleTerminals(target)
+  if (!freshTerminals) return { kept: "닫기 직전 터미널 목록 조회 실패" }
+  const ptys = freshTerminals.some((terminal) => !terminalExited(terminal)) ? orcaPtyProcesses() : null
+  const freshPids = usingPids(target)
+  const freshHolders = freshPids && holderRows(freshPids)
+  if (!freshHolders) return { kept: "닫기 직전 프로세스 조회 실패" }
+  const fresh = idleShellVerdict({ path: target, terminals: freshTerminals, holders: freshHolders, claimed })
+  if ("keep" in fresh) return { kept: fresh.keep }
+  const noProof = ptyKeepReason(freshTerminals, freshHolders, ptys)
+  if (noProof) return { kept: noProof }
+  if (
+    fresh.close.length !== verdict.close.length ||
+    !fresh.close.every((handle) => verdict.close.includes(handle)) ||
+    fresh.exited.length !== verdict.exited.length ||
+    !fresh.exited.every((handle) => verdict.exited.includes(handle))
+  )
+    return { kept: "확인하는 사이 터미널 상태가 바뀌었다" }
+  let failed = false
+  const kept = closeRechecked(fresh, (handle) => {
+    if (closeTerminal(handle)) out(`유휴 셸 터미널 닫음 ${handle}`)
+    else {
+      failed = true
+      out(`유휴 셸 터미널 닫기 실패 ${handle}`)
+    }
+  })
+  return kept ? { kept } : failed ? { kept: "유휴 셸 터미널을 닫지 못했다" } : true
 }
 
 // 삭제 직전에 열린 PR 을 새로 조회한다. 조회에 실패하면 브랜치를 남긴다.
@@ -806,7 +900,7 @@ async function executeMain(argv: string[]): Promise<number> {
     const onlyHooks = hooks.length === holders.length
     if (!onlyHooks && !idleTried) {
       idleTried = true
-      const closed = await closeIdleShells(target, repo, holders, mergedHead, proof)
+      const closed = await closeIdleShells(target, repo, holders, mergedHead, proof, values["skip-event"] === true)
       if (typeof closed === "object" && "refused" in closed) {
         out(closed.refused)
         return 1
@@ -837,6 +931,13 @@ async function executeMain(argv: string[]): Promise<number> {
     return 1
   }
   if (!(await owned())) return 1
+  if (!values["skip-event"]) {
+    const reason = await directOwnerReason(target)
+    if (reason) {
+      out(`남김: ${reason} (${target})`)
+      return 1
+    }
+  }
   // 위의 대기가 끝난 뒤 원격을 받는 동안(원격마다 최대 2분) 이 폴더를 쓰기 시작한 프로세스가 있을 수 있다
   const late = usingPids(target)
   if (late === null) return 1

@@ -120,7 +120,10 @@ const page = () => {
   return [at, st.page_size]
 }
 if (has('terminal', 'list')) {
-  out({ result: { terminals: st.terminals } })
+  out({ result: { terminals: st.terminals.map((t) => ({ ptyId: t.handle, ...t })) } })
+} else if (has('diagnostics', 'memory')) {
+  const sessions = Object.values(st.processes).filter((p) => p.terminal).map((p) => ({ sessionId: p.terminal, pid: p.pid }))
+  out({ result: { worktrees: [{ sessions }] } })
 } else if (has('orchestration', 'worker-list') && !a.includes('--run')) {
   // 모든 Run 범위 조회. 묶인 터미널 handle 이 넘어오면 범위가 그 Run 으로 좁혀진다
   const source = process.env.ORCA_TERMINAL_HANDLE ? 'bound' : st.scope || 'all'

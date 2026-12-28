@@ -448,7 +448,7 @@ export class MemoryGitHub implements GitHub {
     edit: (ref, n, text, read) => this.answer('pulls.edit', [ref, n, text, read], ghArgv.editPr(ref, n, text, read), ref.host, () => {
       const pr = this.pr(n)
       if (!pr) return undefined
-      pr.title = text.title
+      if (text.title !== undefined) pr.title = text.title
       pr.body = text.body
       return `${String(pr.url ?? '')}\n`
     }),

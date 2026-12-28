@@ -344,8 +344,8 @@ export const ghArgv = {
     if (!new RegExp(`^${BATCH_BRANCH_PREFIX}[A-Za-z0-9][A-Za-z0-9-]*$`).test(branch)) throw new Error(`묶음의 임시 브랜치가 아니라 지우지 않는다: ${branch}`)
     return { args: api(ref, "-X", "DELETE", `repos/${ref.slug}/git/refs/heads/${branch}`), opts: { cwd: read.cwd, cache: false } }
   },
-  editPr: (ref: RepoRef, n: number, text: { title: string; body: string }, read: { cwd: string }): Invocation => ({
-    args: ["pr", "edit", String(n), "--repo", `${ref.host}/${ref.slug}`, "--title", text.title, "--body", text.body],
+  editPr: (ref: RepoRef, n: number, text: { title?: string; body: string }, read: { cwd: string }): Invocation => ({
+    args: ["pr", "edit", String(n), "--repo", `${ref.host}/${ref.slug}`, ...(text.title === undefined ? [] : ["--title", text.title]), "--body", text.body],
     opts: { cwd: read.cwd, cache: false },
   }),
   comment: (ref: RepoRef, n: number | string, body: string, read: { cwd: string }): Invocation => ({

@@ -25,6 +25,7 @@ import { expandArgs } from "../lib/args.ts"
 import type { KeepUntil } from "../lib/cleanup/keep-records.schema.ts"
 import { CHANGED, lockNow, readKeep, recordKeep, replaceKeep, requireSame, withKeepLock, type LockFile } from "../lib/cleanup/keep-records.ts"
 import { hasTag, lockText, parseUntil, untilText, type Until } from "../lib/cleanup/keep-until.ts"
+import { editRemoteKeep, parseRemoteUntil, readRemoteKeep, remotePrState, type RemoteKeepUntil } from "../lib/cleanup/remote-keep.ts"
 import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
 import { realPath } from "../lib/fs.ts"
 import { git, mainCheckout } from "../lib/git.ts"
@@ -44,6 +45,8 @@ const OPTIONS = {
   until: { type: "string" },
   forever: { type: "boolean" },
   release: { type: "string" },
+  pr: { type: "string" },
+  "release-pr": { type: "string" },
   help: { type: "boolean", short: "h" },
 } as const
 
@@ -75,6 +78,59 @@ const NEEDS_END = [
   '  끝이 없으면: orch cleanup keep <워크트리> --reason "날마다 도는 확인 폴더" --forever',
 ].join("\n")
 
+function closedBranchPr(repo: string, n: number) {
+  const got = jsonResult<{ state?: unknown; headRefName?: unknown; headRefOid?: unknown; isCrossRepository?: unknown; body?: unknown; url?: unknown }>(
+    github().pulls.viewJson(n, "state,headRefName,headRefOid,isCrossRepository,body,url", { cwd: repo, repoFromCwd: true, cache: false, refresh: true, lookup: "number-one" }),
+  )
+  if (!got.ok) throw new Error(got.error)
+  const { state, headRefName: name, headRefOid: tip, isCrossRepository, body, url } = got.data ?? {}
+  const ref = typeof url === "string" ? apiTarget(url) : null
+  if (state !== "CLOSED" || isCrossRepository !== false || typeof name !== "string" || !name || typeof tip !== "string" || !tip || typeof body !== "string" || !ref) {
+    throw new Error("이 저장소에서 머지 없이 닫힌 PR 의 브랜치와 본문을 확인하지 못했다")
+  }
+  return { ref, name, tip, body }
+}
+
+function checkRemoteUntil(repo: string, n: number, until: RemoteKeepUntil): void {
+  if ("at" in until && Date.parse(until.at) <= Date.now()) throw new Error("이미 지난 시각이다")
+  if (!("prs" in until)) return
+  if (until.prs.includes(n)) throw new Error("지금 닫힌 PR 자신의 머지를 기다리는 조건은 쓸 수 없다")
+  const states = until.prs.map((number) => ({ number, state: remotePrState(repo, number) }))
+  for (const { number, state } of states) {
+    if (state === "CLOSED") throw new Error(`PR #${number} 이 머지 없이 닫혔다`)
+    if (state !== "OPEN" && state !== "MERGED") throw new Error(`기다리는 PR #${number} 의 상태를 읽지 못했다`)
+  }
+  if (states.every(({ state }) => state === "MERGED")) throw new Error("기다리는 PR 이 모두 머지됐다")
+}
+
+function keepRemote(n: number, from: string, notMain: string | undefined, mark: { reason: string; until: RemoteKeepUntil } | null): number {
+  const repo = mainCheckout(from)
+  const guard = guardWrite(repo, "cleanup keep", notMain)
+  if (guard.code !== 0) return guard.code
+  try {
+    const first = closedBranchPr(repo, n)
+    const current = readRemoteKeep(first.body)
+    if (current && "error" in current) throw new Error(`${current.error}. PR 본문의 표시 줄을 확인한다`)
+    if (!current && !mark) throw new Error("남김 표시가 없다")
+    if (mark) checkRemoteUntil(repo, n, mark.until)
+    const body = editRemoteKeep(first.body, current, mark)
+    withKeepLock(repo, () => {
+      // 같은 저장소의 명령은 잠금으로 순서를 정한다. 웹이나 다른 컴퓨터에서 이미 바꾼 본문도 덮지 않는다.
+      const last = closedBranchPr(repo, n)
+      if (last.body !== first.body || last.tip !== first.tip || last.name !== first.name || last.ref.host !== first.ref.host || last.ref.slug !== first.ref.slug) {
+        throw new Error("확인하는 사이 PR 이 바뀌었다. 지금 본문을 확인하고 다시 실행한다")
+      }
+      const done = jsonResult(github().pulls.edit(last.ref, n, { body }, { cwd: repo }))
+      if (!done.ok) throw new Error(done.error)
+    })
+    out(mark ? `남김 표시했다 PR #${n} (${first.name}): ${mark.reason}` : `남김 표시를 풀었다 PR #${n} (${first.name})`)
+    return 0
+  } catch (e) {
+    err(`cleanup keep: PR #${n} 의 표시를 바꾸지 못했다 (${oneLine((e as Error).message)})`)
+    return 1
+  }
+}
+
 export function main(argv: string[]): number {
   let parsed
   try {
@@ -87,6 +143,19 @@ export function main(argv: string[]): number {
   if (values.help) {
     out(renderHelp(KEEP))
     return 0
+  }
+  const pr = values.pr ?? values["release-pr"]
+  if (pr !== undefined) {
+    const n = Number(pr)
+    const reason = values.reason?.trim()
+    const releasePr = values["release-pr"] !== undefined
+    const until = values.forever ? ({ forever: true } as const) : parseRemoteUntil(values.until?.trim() ?? "")
+    const mixed = positionals.length || values.release !== undefined || (releasePr && (values.pr !== undefined || values.reason !== undefined || values.until !== undefined || values.forever))
+    if (mixed || !/^[1-9]\d*$/.test(pr) || !Number.isSafeInteger(n) || (!releasePr && (!reason || /[\r\n]/.test(reason) || !until || (values.forever && values.until !== undefined)))) {
+      err(usageError(KEEP, "PR 에 표시하려면 --pr 번호와 --reason, --until 또는 --forever 를 준다. 풀려면 --release-pr 번호를 준다"))
+      return 2
+    }
+    return keepRemote(n, values.repo ?? process.cwd(), values["not-main"], releasePr ? null : { reason: reason!, until: until! })
   }
   const release = values.release !== undefined
   const given = release ? values.release! : positionals[0]
