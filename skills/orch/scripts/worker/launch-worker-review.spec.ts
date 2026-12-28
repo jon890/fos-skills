@@ -389,9 +389,15 @@ describe("리뷰 worker 준비", () => {
   })
 
   // 브랜치만 맞는 Claude 클라우드 작업 뒤에 같은 브랜치의 맥 이력이 생겨 구현한 쪽을 모른다
-  const unsure = (agent: string, model: string) => {
+  const unsure = (agent: string, model: string, provider?: "codex") => {
     implementedBy(agent, model, "high")
-    const cloud = { branch: "feat/impl", specBranch: "feat/impl", launchedAt: 1_800_000_000_000, state: "running" as const }
+    const cloud = {
+      ...(provider ? { provider, model: "gpt-6.2-sol", base: "main", codex: { slug: "o/r", start: "a".repeat(40) } } : {}),
+      branch: "feat/impl",
+      specBranch: "feat/impl",
+      launchedAt: 1_800_000_000_000,
+      state: "running" as const,
+    }
     withWorldGit(() => editCloudRecords(proj, (rows) => void rows.push(cloudRow("c1", proj, cloud))))
   }
 
@@ -408,7 +414,7 @@ describe("리뷰 worker 준비", () => {
     assert.equal(wrong.code, 2, both(wrong))
     const same = await reviewLaunch(args, "--impl-agent", "codex")
     assert.equal(same.code, 1, both(same))
-    assert.match(same.stderr, /구현한 codex 가 지시서의 리뷰 worker 와 같은 제공자다\. 지시서의 worker 를 claude /)
+    assert.match(same.stderr, /구현한 codex 가 리뷰 worker 와 같은 제공자다\. 지시서의 worker 를 claude /)
     assert.deepEqual([existsSync(reviewWt), lines("orca orchestration worker-start")], [false, []])
     chooseReviewer(opusHigh.agent, opusHigh.model, opusHigh.effort)
     const allocation = await drawReview("review", "claude", [opusHigh, solHigh], ["--impl-agent", "codex"])
@@ -419,6 +425,33 @@ describe("리뷰 worker 준비", () => {
     unsure("grok", "grok-4.5")
     const r = await reviewLaunch(chooseReviewer(solHigh.agent, solHigh.model, solHigh.effort))
     assert.equal(r.code, 0, both(r))
+  })
+
+  // Codex 의 한도만 찬 맥
+  const codexFull = () => {
+    env.ORCH_SYSTEM_CODEX_HOME = join(tmp, "codex-home")
+    codexUsage(env.ORCH_SYSTEM_CODEX_HOME, 100)
+    state({ accounts: { codex: { activeAccountId: null, systemDefault: { providerAccountId: CREATOR } } }, next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
+  }
+  const limited = (args: string[]) => launch(["--repo", proj, "--name", "review-pr-5", "--", ...args], false)
+
+  test("구현한 쪽을 모르는 확인은 지시서의 제공자가 아니라 한도로 바꾼 뒤 실제로 띄울 제공자를 본다", async () => {
+    unsure("grok", "grok-4.5", "codex")
+    const args = chooseReviewer(solHigh.agent, solHigh.model, solHigh.effort)
+    codexFull()
+    const r = await limited(args)
+    assert.equal(r.code, 0, both(r))
+    assert.match(lines("orca orchestration worker-start")[0], /--agent claude /)
+  })
+
+  test("한도로 바꿀 제공자가 모두 구현했을 수 있는 쪽이면 띄우지 않고 --impl-agent 를 안내한다", async () => {
+    unsure("grok", "grok-4.5")
+    const args = chooseReviewer(solHigh.agent, solHigh.model, solHigh.effort)
+    codexFull()
+    const r = await limited(args)
+    assert.equal(r.code, 1, both(r))
+    assert.match(both(r), /거부: .*바꿀 모델은 있지만 리뷰 PR #5 을 구현한 쪽을 모른다\..*--impl-agent/)
+    assert.deepEqual([existsSync(reviewWt), lines("orca orchestration worker-start")], [false, []])
   })
 
   test("알려 준 구현 제공자는 대기 항목에 남아 차례가 됐을 때 다시 묻지 않고, 다시 띄울 때는 같은 확인을 거친다", async () => {

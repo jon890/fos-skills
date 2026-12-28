@@ -39,6 +39,7 @@ import { makeFolder } from "../lib/folder-place.ts"
 import { git, mainCheckout } from "../lib/git.ts"
 import { oneLine } from "../lib/output.ts"
 import { pathOf } from "../lib/paths.ts"
+import { shQuote } from "../lib/py.ts"
 import { MODEL_TABLE } from "../core/model-table.ts"
 import { implementationOf, type Implementation } from "../lib/review/implementation-history.ts"
 import { fillReviewSpec, isRereviewFile, reviewBranchFor, reviewerFor, reviewFloorOf, unfilled } from "../lib/review/review-spec.ts"
@@ -161,7 +162,7 @@ export function main(argv: string[]): number {
   process.stdout.write(`REVIEW-SPEC ${file}\n`)
   process.stdout.write(`REVIEW-SPEC-WORKER impl=${implementer.agent}${implementer.model ? `/${implementer.model}` : ""} review=${reviewer.agent}/${reviewer.model}/${reviewer.effort}\n`)
   // 띄우기도 같은 기록을 보므로 알려 준 값을 다시 준다
-  const launch = history.unsure ? `. 띄울 때는 --impl-agent 를 다시 준다: orch worker launch --spec ${file} --name ${branch.replaceAll("/", "-")} --impl-agent ${implementer.agent}` : ""
+  const launch = history.unsure ? `. 띄울 때는 --impl-agent 를 다시 준다: orch worker launch --spec ${shQuote(file)} --name ${branch.replaceAll("/", "-")} --impl-agent ${implementer.agent}` : ""
   process.stdout.write(`${specNext(`REVIEW-SPEC-FILL ${unfilled(text).join("; ")}`)}${launch}\n`)
   if (!floor) process.stdout.write(`REVIEW-SPEC-WARN 구현 모델의 등급을 몰라 리뷰 모델을 맞추지 못했다. 구현 모델보다 낮지 않은지 확인한다\n`)
   else if (floor.worker.model !== implementer.model) process.stdout.write(`REVIEW-SPEC-WARN 같은 브랜치를 만든 가장 높은 모델 ${floor.worker.model} 의 등급에 맞춰 골랐다\n`)

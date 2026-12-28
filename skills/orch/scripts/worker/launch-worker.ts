@@ -1007,6 +1007,7 @@ export function decideSettings(
     limitedProviders?: readonly string[]
     run?: string
     belowFloor?: (candidate: Candidate) => string | null
+    ownReview?: (candidate: Candidate, replaced: boolean) => string | null
     // 여러 조합을 한 번에 확인할 때 같은 한도 조회를 함께 쓴다
     usage?: ReturnType<typeof launchLimits>
   },
@@ -1153,7 +1154,7 @@ export function decideSettings(
   }
   let start = initial
   let rest: () => Iterable<Prepared> = function* () {
-    for (const c of alternatives()) if (!opts.belowFloor?.(c) && !hooksPending(c)) yield c
+    for (const c of alternatives()) if (!opts.belowFloor?.(c) && !opts.ownReview?.(c, true) && !hooksPending(c)) yield c
   }
   let hookReason: string | null = null
   // 한도 판정까지 끝나야 실제로 띄울 조합을 알므로 경고는 그 뒤에 낸다
@@ -1172,6 +1173,9 @@ export function decideSettings(
     hookWarning = (result) => `Codex 계정 홈의 hook 이 신뢰를 기다려(${pendingText}) ${result}. ${advice}`
   }
   const choice = chooseWithinLimits(start, rest, evidenceOf, now)
+  // 바꾼 조합은 rest 가 이미 걸렀다. 한도가 풀려도 띄울 수 없는 조합이면 한도가 아니라 이 이유로 거절한다
+  const own = "blocked" in choice || choice.chosen === initial ? opts.ownReview?.(initial, false) : null
+  if (own) return reject(own, 1)
   if ("blocked" in choice) {
     if (hookWarning) warnings.push(hookWarning("codex 로 띄우지 않는다"))
     notices.push(...refusalLines(choice.blocked))
@@ -1180,11 +1184,17 @@ export function decideSettings(
       : initial.agent === "grok" && !choice.blocked.some(({ windows }) => windows.some((w) => w.usageCap !== undefined))
         ? `Grok 과 행 ${selection.row} 의 다른 후보 모두 사용 한도가 남지 않았다`
         : "한도 표의 순서에서 고를 수 있는 모델이 모두 사용 한도에 걸렸다"
+    const skipped = opts.ownReview && [...alternatives()].map((candidate) => opts.ownReview!(candidate, true)).find((why) => why !== null)
     // 한 모델은 띄우기를 막는 창이 모두 풀려야 쓸 수 있다
     const retryAt = Math.min(...choice.blocked.map((entry) => Math.max(...entry.windows.map((window) => window.resetsAt ?? Infinity))))
     return {
       ...result,
-      reject: { text: opts.belowFloor ? `${none}. 구현 모델보다 낮은 리뷰 모델로는 바꾸지 않는다` : none, code: 1, limited: true, ...(Number.isFinite(retryAt) ? { retryAt } : {}) },
+      reject: {
+        text: [none, ...(skipped ? [`바꿀 모델은 있지만 ${skipped}`] : []), ...(opts.belowFloor ? ["구현 모델보다 낮은 리뷰 모델로는 바꾸지 않는다"] : [])].join(". "),
+        code: 1,
+        limited: true,
+        ...(Number.isFinite(retryAt) ? { retryAt } : {}),
+      },
     }
   }
   const { chosen, reason } = choice
@@ -2036,21 +2046,17 @@ async function executeMain(given: string[], execute: typeof runAsync, admission:
     return `${low}.${better ? ` 지시서의 worker 를 ${better.agent} ${better.model} effort ${better.effort} 로 고친다.` : ""} 일부러 낮추는 것이면 --grade-ack "<이유>" 를 준다`
   }
   if (a.gradeAck !== null && gradeProblem(requested)) out(`grade-ack: ${a.gradeAck}`)
-  // 알려 준 제공자가 지시서의 worker 와 같으면 자기 PR 을 리뷰한다. 한도 때문에 같은 제공자로 바뀌는 것은 전처럼 두고 리뷰에 표시한다
-  if (review && a.implAgent !== null && requested.agent === a.implAgent && rowId !== "security-review") {
+  const belowFloor = review?.floor && a.gradeAck === null ? gradeProblem : undefined
+  // 자기 PR 을 리뷰하게 되는 조합의 이유. 한도와 배정까지 보고 고른 조합을 decideSettings 가 견주므로 모든 띄우기 길이 거친다. 보안 리뷰는 구현 제공자와 관계없이 Claude 다.
+  // 한도 때문에 알려 준 제공자로 바뀌는 것(replaced)은 전처럼 두고 리뷰에 표시한다
+  const ownReview = (candidate: Candidate, replaced: boolean): string | null => {
+    if (!review || rowId === "security-review") return null
+    if (review.maybe.includes(candidate.agent!))
+      return `리뷰 PR #${guardedPr} 을 구현한 쪽을 모른다. 클라우드 기록과 맥의 이력에 있는 제공자(${review.maybe.join(", ")})가 달라 ${candidate.agent} 가 자기 PR 을 리뷰할 수 있다. orch worker cloud-list 와 PR 로 확인하고 --impl-agent claude|codex|grok 로 구현한 제공자를 알려 주면 띄운다`
+    if (replaced || a.implAgent === null || candidate.agent !== a.implAgent) return null
     const other = reviewerFor(a.implAgent, MODEL_TABLE, review.floor)
-    err(
-      `거부: 리뷰 PR #${guardedPr} 을 구현한 ${a.implAgent} 가 지시서의 리뷰 worker 와 같은 제공자다.${other ? ` 지시서의 worker 를 ${other.agent} ${other.model} effort ${other.effort} 로 고친다` : " 다른 제공자의 모델로 고친다"}`,
-    )
-    return 1
+    return `리뷰 PR #${guardedPr} 을 구현한 ${a.implAgent} 가 리뷰 worker 와 같은 제공자다. 지시서의 worker 를 ${other ? `${other.agent} ${other.model} effort ${other.effort} 로` : "다른 제공자의 모델로"} 고친다`
   }
-  // 구현한 쪽을 모를 때 그쪽일 수 있는 제공자로는 띄우지 않는다. 지시서의 조합, 배정, 한도 대체, 다시 띄우기가 모두 belowFloor 를 거친다. 보안 리뷰는 구현 제공자와 관계없이 Claude 다
-  const implementerProblem = (candidate: Candidate): string | null =>
-    rowId !== "security-review" && review?.maybe.includes(candidate.agent!)
-      ? `리뷰 PR #${guardedPr} 을 구현한 쪽을 모른다. 클라우드 기록과 맥의 이력에 있는 제공자(${review.maybe.join(", ")})가 달라 ${candidate.agent} 가 자기 PR 을 리뷰할 수 있다. orch worker cloud-list 와 PR 로 확인하고 --impl-agent claude|codex|grok 로 구현한 제공자를 알려 주면 띄운다. 그 제공자가 지시서의 worker 와 같으면 지시서를 고친다`
-      : null
-  const belowFloor =
-    review?.maybe.length || (review?.floor && a.gradeAck === null) ? (candidate: Candidate) => implementerProblem(candidate) ?? (a.gradeAck === null ? gradeProblem(candidate) : null) : undefined
 
   let firstRequested: Candidate | undefined
   // 배정에 함께 저장한 최초 요청이 있으면 그것이 기준이다. 이 칸이 없는 옛 배정만 기본 후보나 첫 실행 기록에서 읽는다.
@@ -2065,7 +2071,7 @@ async function executeMain(given: string[], execute: typeof runAsync, admission:
     // 최초 요청과 지시서(또는 인자)의 조합이 다르면 배정을 쓰지 않는다(머리 주석의 「0-0」). 최초 요청을 알 수 없으면 추첨 결과를 지킨다
     if (differsFromFirst(allocation)) return undefined
     // 앞 배정 뒤 더 높은 모델이 구현을 이어받았으면 그 배정 대신 지시서의 조합을 쓴다
-    if (belowFloor?.(allocation.selected)) return undefined
+    if (belowFloor?.(allocation.selected) || ownReview(allocation.selected, false)) return undefined
     return allocation.selected
   }
   let saved: RoutingAllocation | undefined
@@ -2127,7 +2133,17 @@ async function executeMain(given: string[], execute: typeof runAsync, admission:
   const deferDecision = !a.preflight && (mayDraw || (!!savedSelection && !sameCandidate(savedSelection, requested)))
   const decide = (selected?: Candidate, usage?: ReturnType<typeof launchLimits>) => {
     passthru.splice(0, passthru.length, ...originalArgs)
-    return decideSettings(a.spec, passthru, retryRepo, { retry: !!a.task, continuation, selected, policyRow: policyRow ?? null, limitedProviders: a.limitedProviders, run: a.run, belowFloor, usage })
+    return decideSettings(a.spec, passthru, retryRepo, {
+      retry: !!a.task,
+      continuation,
+      selected,
+      policyRow: policyRow ?? null,
+      limitedProviders: a.limitedProviders,
+      run: a.run,
+      belowFloor,
+      ownReview,
+      usage,
+    })
   }
   const firstDecision = deferDecision ? null : decide(a.preflight ? selectedFor(saved) : undefined)
   let decided = firstDecision
