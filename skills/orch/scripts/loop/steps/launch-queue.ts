@@ -105,7 +105,7 @@ import { stateFile } from "../../lib/state-layout.ts"
 import { replacementHandle, senderRejectedText } from "../../lib/terminal-rebind.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import { log, oneLine } from "./shared.ts"
-import { folderDoubt } from "../../lib/folder-place.ts"
+import { folderDoubt, visitOther } from "../../lib/folder-place.ts"
 
 const workerScripts = {
   launch: fileURLToPath(new URL("../../worker/launch-worker.ts", import.meta.url)),
@@ -988,7 +988,8 @@ async function retryOtherLaunchWaits({ repo, root }: WaitLocation, run: string, 
       for (const row of waits) {
         if (accepts(row)) continue
         const owner = registeredBy(repo, row)
-        if (owner && row.originRepo && launchLoopRuns(row.originRepo, row.originRoot ?? "").includes(owner)) continue
+        const source = row.originRepo
+        if (owner && source && visitOther(source, () => launchLoopRuns(source, row.originRoot ?? "").includes(owner))) continue
         if (owner && !otherRuns.has(owner))
           otherRuns.set(
             owner,
@@ -1005,7 +1006,7 @@ async function retryOtherLaunchWaits({ repo, root }: WaitLocation, run: string, 
         else if (!row.originRepo) {
           const from = mainCheckout(row.cwd)
           if (from === origin.repo) unownedNotice.set(row.id, "origin")
-          else if (from === repo || atDefaultRoot(() => launchLoopRuns(from).length === 0)) unownedNotice.set(row.id, "unassigned")
+          else if (from === repo || !visitOther(from, () => launchLoopRuns(from, "").length > 0)) unownedNotice.set(row.id, "unassigned")
         }
         skip.add(row.id)
       }

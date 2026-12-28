@@ -2556,6 +2556,11 @@ test("앞 Run 의 루프를 확인할 수 없어도 뒤 요청은 띄우고 앞 
     launchWaits(other).map((row) => row.run),
     ["run_o"],
   )
+  await editLaunchWaits(other, (rows) => {
+    rows[0].originRepo = broken
+  })
+  await registerUncovered(other, "third")
+  assert.deepEqual((await coveredTick({ repos: [broken], launch: async (name) => started(name) })).launches, ["third"])
 })
 
 test("저장소의 Run 을 넘겨받은 루프가 같은 저장소에서 등록한 대기의 이름과 인자를 함께 바꾸고 알린다", async () => {
