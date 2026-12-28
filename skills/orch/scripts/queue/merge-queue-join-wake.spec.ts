@@ -60,7 +60,7 @@ async function meet(t: TestContext, options: Meet, w = stepsWorld(t)) {
       mergedAt[String(args[0])] = now
       confirming = true
     }
-    if ((method === "checks.rollup" && String(args[0]) === "1") || (method === "repos.rest" && String(args[0]).includes("/commits/abc/"))) queries.push(`${now} ${method}`)
+    if ((method === "checks.rollup" && String(args[0]) === "1") || (method === "repos.rest" && String(args[1]).includes("/commits/abc/"))) queries.push(`${now} ${method}`)
   }
   const offer = (n: number) => {
     const head = String((options.given[n] as Json).headRefOid)
