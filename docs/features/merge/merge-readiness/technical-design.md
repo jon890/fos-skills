@@ -401,13 +401,19 @@ work-board 는 이 문구를 정규식(`WAIT_TEXTS`)으로 찾아 짧은 말로 
 | `queue.allow_no_checks` | bool, false | true 면 CI 체크가 하나도 없는 PR 을 체크 통과로 본다. CI 가 없는 저장소가 켠다(REQ4) |
 | `queue.block_skipped_required` | bool, false | true 면 필수 체크가 SKIPPED 로 끝났을 때 막는다(저장소가 보낸 요청 141) |
 | `queue.required_rules` | `{ when: { label?, paths? }, require }` 목록, 없음 | `when` 이 맞으면 `require` 의 체크를 필수로 더한다(요청 141) |
-| `queue.verification_carry_over` | `{ enabled, reverify_paths, reverify_labels? }`, 없음 | 켜면 기준 브랜치가 PR 과 같은 파일을 바꿔도, 정한 조건을 모두 만족할 때 앞 독립 검증의 통과를 이어 쓴다 |
+| `queue.verification_carry_over` | `{ enabled, reverify_paths, reverify_labels?, without_base_merge?, bot_overlap? }`, 없음 | 켜면 기준 브랜치가 PR 과 같은 파일을 바꿔도, 정한 조건을 모두 만족할 때 앞 독립 검증의 통과를 이어 쓴다 |
+| `queue.up_to_date_when` | `always`, `overlap`, `risky`. `always` | `queue.require_up_to_date` 를 켰을 때 어느 PR 에 최신화를 요구할지 정한다. `risky` 는 위험한 PR 에만 요구한다 |
 | `queue.batch` | `{ enabled, risky_paths }`, 없음 | 켜면 여러 PR 을 한 번의 CI 로 묶어 머지할 수 있다. `risky_paths` 를 고친 PR 은 묶지 않는다. Draft 의 `ci` 단계도 바꾼다 |
 
 - **`queue.block_skipped_required`**: 경로에 따라 필수 체크를 건너뛰게 짠 저장소가 갑자기 막히지 않게 기본은 통과다.
 - **`queue.required_rules`**: `label` 은 PR 에 그 라벨이 있다는 뜻이고, `paths` 는 바뀐 파일 가운데 glob 에 맞는 것이 하나라도 있다는 뜻이다. 둘 다 적으면 둘 다 맞아야 한다.
   - `paths` 와 `require` 는 문자열이나 그 목록이다. glob 문법은 `queue.integration_tests` 의 `paths` 와 같고 `<모듈>` 은 쓰지 않는다.
 - **`queue.verification_carry_over`**: 조건은 [독립 검증 설계](../verify-before-merge/design.md#앞-통과를-이어-쓰는-판정)가 갖는다.
+- **`queue.up_to_date_when: risky`**: 위험한 PR 은 `verification_carry_over` 의 `reverify_paths` 나 `reverify_labels` 에 맞는 PR 이다. 라벨이나 바뀐 파일을 읽지 못해도 위험한 PR 로 본다.
+  - 경로는 PR 이 바꾼 파일과 기준 브랜치에 합쳤을 때 바뀔 파일로 본다. 기준 브랜치가 폴더를 옮기면 PR 의 변경이 위험한 경로로 들어갈 수 있다.
+  - 통과한 독립 검증을 [봇만 바꾼 겹침](../verify-before-merge/design.md#봇만-바꾼-겹침)으로 이어 쓰는 PR 에는 요구하지 않는다. 독립 검증을 요청하지 않은 위험한 PR 에는 이 예외가 없다.
+  - 최신화하지 않기로 한 PR 은 머지 직전에 라벨과 파일을 다시 읽는다. 리뷰를 기다리는 사이 위험한 라벨이 붙을 수 있다.
+  - 상주 루프의 최신화(`pipeline.refresh_slots`)와 묶을 PR 고르기도 같은 판정(`lib/queue/risky-update.ts`)을 쓴다. 묶음 PR 에는 구성 PR 의 라벨이 없어 늘 최신화를 요구한다.
 
 세 호출부가 모두 설정 파일에서 직접 읽는다. 명령줄 옵션은 만들지 않는다. 머지 전 검사만 읽는 키의 목록(`QUEUE_GATE_KEYS`)에는 넣지 않고, 세 곳이 함께 읽는 키의 목록(`core/config.ts` 의 `QUEUE_READINESS_KEYS`)에 넣는다.
 

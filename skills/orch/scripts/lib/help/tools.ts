@@ -40,7 +40,7 @@ export const SESSION_GUIDE = `사용자에게 보고하기
     status: 진행, 대기, 막힘. wrapup 의 [오늘 끝낸 일], 이유와 질문이 있는 알림도 여기 담는다
     merge-<PR 번호나 항목 id>: 머지 결과와 남은 일. FINISH-FAIL 의 이유, 실패한 체크를 넘긴 이유와 대신 한 검증
     spec-<보드 항목 id>: 확인받을 스펙. 목표, 범위 밖, 요구사항 표, 결정 표, 설계로 넘길 것. 작성자(위임) 행과 대신 정한 결정(plan 스킬의 check_feature.ts --list-proxy-decisions)은 따로 짚는다
-  아침 요약은 orch night morning 이 만든 파일을 연다.
+  아침 요약은 orch night morning 이 만든 파일에 orch night brief 로 핵심을 넣어 연다.
   채팅 한 줄로 끝내는 것: 할 일이 없는 확인, 루프 없이 띄운 이유, 지식 묶음의 개수.
   묻는 법은 orch question --help.
 `

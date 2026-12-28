@@ -548,6 +548,7 @@ const ROWS: Row[] = [
   { group: "night", verb: "add", script: "night/night-log.ts", prepend: ["add"], context: ["repo"], legacy: null, usage: "orch night add --section decided|handled|ask --text <한 줄>" },
   { group: "night", verb: "check", script: "night/night-log.ts", prepend: ["check"], context: ["repo"], legacy: null, usage: "orch night check" },
   { group: "night", verb: "morning", script: "night/night-log.ts", prepend: ["morning"], context: ["repo", "run"], runFrom: "run-current", legacy: null, usage: "orch night morning" },
+  { group: "night", verb: "brief", script: "night/night-log.ts", prepend: ["brief"], context: ["repo"], legacy: null, usage: "orch night brief --file <JSON>" },
   // knowledge. 맥락 문서 저장소로 넘길 지식 후보(lib/records/knowledge.ts). 옛 이름이 없는 새 명령이다
   {
     group: "knowledge",

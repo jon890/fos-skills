@@ -125,7 +125,7 @@ export function ownProblem(state: StepState): string | null {
   if (given.length > 0) return `${given.join(", ")} 는 도는 큐에 전할 수 없다`
   if (!state.joinDir) return "merge-with-finish 가 띄운 큐가 아니다"
   if (!queueRun(state)) return "이 큐의 Run 을 모른다"
-  return joinable(state) ? null : "--stop-on-hold 나 --up-to-date-when always 인 큐는 앞지르지 않는다"
+  return joinable(state) ? null : "--stop-on-hold 나 --up-to-date-when always, risky 인 큐는 앞지르지 않는다"
 }
 
 function hostProblem(stepContext: StepContext, state: StepState, host: Host): string | null {
