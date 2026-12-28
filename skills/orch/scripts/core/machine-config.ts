@@ -8,7 +8,7 @@
 import { DISTRIBUTE_MACHINE_KEYS, machineDistributeProblems } from "./distribute.ts"
 import { isObject } from "./json.ts"
 
-export const MACHINE_SECTIONS: readonly string[] = ["capacity", "distribute", "machine", "cloud", "limits", "work"]
+export const MACHINE_SECTIONS: readonly string[] = ["capacity", "distribute", "machine", "cloud", "limits", "work", "issues"]
 export const CAPACITY_KEYS: readonly string[] = ["slot_max", "worker_max", "open_cpu", "close_cpu", "min_mem", "launch_cpu", "grow_interval_sec"]
 export const DEFAULT_SLOT_MAX = 4
 export const DEFAULT_WORKER_MAX = 10
@@ -43,6 +43,7 @@ const KEYS: Record<string, readonly string[]> = {
   cloud: CLOUD_KEYS,
   limits: ["codex_weekly"],
   work: WORK_KEYS,
+  issues: ["auto_close"],
 }
 
 export function machineKnown(names: string[]): boolean {
@@ -91,6 +92,8 @@ export function machineSectionProblems(raw: unknown, section: string): string[] 
       } else if (section === "work" && key !== "personal_max") {
         const problem = workKeyProblem(key, value)
         if (problem) found.push(problem)
+      } else if (section === "issues") {
+        if (typeof value !== "boolean") found.push(`issues.${key}: true 나 false 여야 한다`)
       } else if (section === "cloud" && key === "codex") {
         if (
           !isObject(value) ||

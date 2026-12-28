@@ -402,6 +402,11 @@ export const ISSUES = {
   scope: valued(anything, "feature" as unknown, "이슈를 자동으로 만드는 범위. feature 는 기능 항목, all 은 모든 새 작업 항목"),
   link_from_task: valued(anything, false as unknown, "true 면 업무에 적힌 같은 저장소의 이슈를 연결하고 완료 시 닫는다"),
   project: optional(anything, "Project 에 넣지 않는다", "새 이슈를 넣을 GitHub Project. <owner>/<번호>"),
+  auto_close: computedBy(
+    anything,
+    "머신 설정의 issues.auto_close, 그것도 없으면 false",
+    "true 면 닫혔다가 다시 열린 이슈를 새 완료 근거로도 닫는다. false 면 후보로만 보인다. 연결 항목이 모두 끝난 이슈의 처음 닫기는 이 설정과 관계없다",
+  ),
 } as const satisfies SectionKeys
 
 // 읽는 곳: lib/cloud/gate.ts. 계정, 동시 수와 사용량 기준은 머신 설정이 둔다.
