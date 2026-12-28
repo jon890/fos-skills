@@ -158,6 +158,23 @@ export function autoClose(featureRepo: string): boolean {
   }
 }
 
+// 이슈의 끝나는 조건으로 닫을 목록을 만들지. 저장소 설정에서만 읽고 issues.auto_close 와 서로 읽지 않는다.
+// 읽지 못했거나 값이 틀리면 unread 다. 꺼진 것과 나눠, 읽지 못한 회차가 앞서 만든 목록을 지우지 않게 한다
+export function closeByConditions(featureRepo: string): "on" | "off" | "unread" {
+  try {
+    const own = loadConfig(featureRepo).issues?.close_by_conditions
+    return own === true ? "on" : own === undefined || own === false ? "off" : "unread"
+  } catch (e) {
+    if (e instanceof ConfigError) return "unread"
+    throw e
+  }
+}
+
+// repo 에서 띄우는 worker 에게 끝낸 조건을 PR 에 적으라고 안내할지. 표식은 이슈와 같은 저장소의 PR 만 근거라, 다른 저장소의 이슈면 안내하지 않는다
+export function tellsConditions(repo: string, issue: string): boolean {
+  return parseIssueUrl(issue)?.repo.toLowerCase() === repoIdentity(repo)?.toLowerCase() && closeByConditions(repo) === "on"
+}
+
 type BoardRead = { ok: true; items: Record<string, unknown>[] } | { ok: false; error: string }
 
 // missingOk 가 거짓이면 보드 파일이 없는 것도 읽기 실패로 본다. 닫기는 파일이 사라진 보드를 빈 보드로 읽지 않는다
@@ -1618,6 +1635,53 @@ export function closeTarget(repo: string, key: string, data: IssuesData, reopene
       return fresh.ok && closeBoardSnapshot(fresh.items) === snapshot
     },
   }
+}
+
+// 이슈가 이 보드의 항목과 어떻게 이어져 있는가.
+//   none 연결 없음, preparing 붙이는 중이거나 업무 참조와 인계 기록에만 있음, detached 사람이 떼어 냄, unread 보드나 기록을 읽지 못함.
+//   linked 의 hold 는 연결 항목 때문에 닫지 못하는 이유이고, 모두 끝났으면 null 이다
+export type IssueLink = { kind: "none" | "preparing" | "detached" | "unread" } | { kind: "linked"; hold: string | null }
+
+// 기록과 보드 어디에도 없을 때만 none 이다. issueAssessment 의 null 은 네 경우를 나누지 않아 여기서 따로 본다. GitHub 를 부르지 않는다
+export function issueLinks(repo: string, keys: string[]): Map<string, IssueLink> {
+  const board = readBoardItems(repo, false)
+  let data: IssuesData
+  let handoffs: HandoffRecord[]
+  try {
+    data = readIssues(repo)
+    handoffs = readRecords(repo)
+  } catch {
+    return new Map(keys.map((key) => [key, { kind: "unread" }]))
+  }
+  if (!board.ok) return new Map(keys.map((key) => [key, { kind: "unread" }]))
+  const items = recordsOf(board.items)
+  // 이슈 칸이 비었지만 업무 칸이나 지시서가 가리키는 이슈. 설정 issues.link_from_task 가 꺼져 있어도 연결 없음으로 보지 않는다
+  const tasks = new Set<string | null>()
+  const note = (task: unknown, refs: string[], from: string) => {
+    if (typeof task !== "string" && !refs.length) return
+    for (const one of taskIssueRef(task, refs, repoIdentity(from) ?? "")?.candidates ?? []) tasks.add(issueKey(one.url))
+  }
+  for (const row of board.items) {
+    const rec = typeof row.id === "string" ? data.items[row.id] : undefined
+    if (!row.issue && !rec?.detached) note(row.task, rec?.taskRef ?? [], featureRepoOf(repo, row))
+  }
+  for (const rec of Object.values(data.items)) if (!rec.item && rec.taskRef) note(null, rec.taskRef, rec.repo ?? repo)
+
+  const linkOf = (key: string): IssueLink => {
+    const records = Object.values(data.items).filter((rec) => issueKey(rec.issue) === key)
+    const active = records.filter((rec) => !rec.detached)
+    if (tasks.has(key) || active.some((rec) => (rec.state !== "linked" && rec.state !== "handed-off") || waitingItem(data, items, rec))) return { kind: "preparing" }
+    if (active.length || board.items.some((row) => issueKey(row.issue) === key)) {
+      const target = closeTarget(repo, key, data, !!data.closures[key]?.closed)
+      const hold = !target
+        ? "연결한 보드 항목이 끝나지 않았거나 확인하지 못했다"
+        : (target.problem ?? (target.decision.reason === "completed" ? null : "완료 없이 지운 보드 항목이 있어 기존 판정은 계획 안 함이다"))
+      return { kind: "linked", hold }
+    }
+    if (records.length) return { kind: "detached" }
+    return { kind: handoffs.some((one) => issueKey(one.issue) === key) ? "preparing" : "none" }
+  }
+  return new Map(keys.map((key) => [key, linkOf(key)]))
 }
 
 function closeSharedIssue(repo: string, key: string): string[] {

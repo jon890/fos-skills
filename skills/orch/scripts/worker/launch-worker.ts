@@ -244,7 +244,7 @@ import { boardPath } from "../lib/board/board-file.ts"
 import { launchBoardNotice } from "../lib/board/board-window.ts"
 import { featureStageText } from "../core/feature-stages.ts"
 import { issueLine } from "../core/issue-text.ts"
-import { issuesConfig, launchIssueInput, linkPreparedIssue, prepareIssue, type Prepared } from "../lib/board/issues.ts"
+import { issuesConfig, launchIssueInput, linkPreparedIssue, prepareIssue, tellsConditions, type Prepared } from "../lib/board/issues.ts"
 import { expandArgs } from "../lib/args.ts"
 import { readKeys } from "../core/config-zone.ts"
 import { ConfigError, loadConfig } from "../lib/config.ts"
@@ -2693,7 +2693,7 @@ async function executeMain(given: string[], execute: typeof runAsync, admission:
     }
     let workerSpecLine = firstLine.line.trim()
     if (sshInstruction) workerSpecLine += ` ${sshInstruction}`
-    if (preparedIssue.issue) workerSpecLine += ` ${issueLine(preparedIssue.issue)}`
+    if (preparedIssue.issue) workerSpecLine += ` ${issueLine(preparedIssue.issue, tellsConditions(issueRepo, preparedIssue.issue))}`
     let commonPath: string
     let copiedSpec: string
     try {

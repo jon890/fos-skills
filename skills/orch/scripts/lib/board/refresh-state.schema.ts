@@ -1,9 +1,10 @@
+import type { Conditions } from "./issue-conditions.ts"
 import { isObject } from "../../core/json.ts"
 import type { Snapshot } from "../github/refresh-query.ts"
 
 export const STORED = {
   path: "~/.cache/orch/board-refresh/<보드 해시>/<저장소 해시>/state.json",
-  summary: "저장 보드별 마지막 조회와 남은 페이지, 외부 업무 상태, 후보별 전달 결과를 기록한다.",
+  summary: "저장 보드별 마지막 조회와 남은 페이지, 외부 업무 상태, 후보별 전달 결과, 이슈의 조건으로 닫을 목록을 기록한다.",
   cleanup: "연결이 사라진 조회는 다음 회차에 지우고 전달 기록은 같은 근거를 다시 보내지 않도록 남긴다.",
 }
 export type Result = {
@@ -33,6 +34,8 @@ export type State = {
   // 수신 Run과 근거별 영수증. 전송을 시작했으면 영수증이 없더라도 다시 보내지 않는다.
   // 자동 닫기를 켠 저장소에만 있다. armed 는 닫을 목록을 알리고 난 시각이고, 그 뒤 회차부터 닫는다. tried 는 이슈마다 마지막으로 닫으려 한 결과다
   closing?: { armed?: number; tried: Record<string, { at: number; hold?: string; approval?: string }> }
+  // 이슈의 끝나는 조건으로 닫을 목록. 설정 issues.close_by_conditions 를 켠 저장소에만 있다
+  conditions?: Conditions
   delivery: Record<string, { status: "unknown" | "failed" | "sent"; receipt?: string }>
 }
 

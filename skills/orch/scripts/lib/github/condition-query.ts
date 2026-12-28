@@ -1,0 +1,207 @@
+// 이슈의 끝나는 조건과 근거 PR 을 묶어 읽는다(docs/features/board/board-refresh/design.md 의 「조건으로 닫기」). 읽기만 한다.
+// 판정은 lib/board/issue-conditions.ts 가 한다. 끝 페이지까지 읽지 못하면 던지거나 읽지 못했다고 적는다.
+import { conditionMark, revertedNumbers, type ConditionMark } from "../../core/issue-text.ts"
+import type { Page } from "./refresh-budget.ts"
+
+export type Query = (text: string, shape: string, connections: number) => Promise<Page>
+export type OpenIssue = {
+  number: number
+  url: string
+  title: string
+  body: string
+  updatedAt: string
+  // 기본 브랜치에 머지된 같은 저장소의 PR 번호와 고친 시각
+  prs: { number: number; updatedAt: string }[]
+  // 마지막으로 다시 연 시각
+  reopened: string | null
+}
+// 머지된 PR 하나에서 조건 판정에 쓰는 것만 남긴 값. 본문은 저장하지 않는다
+export type PrFact = {
+  number: number
+  updatedAt: string
+  mergedAt: string
+  // 기본 브랜치에 머지됐다
+  onBase: boolean
+  commit: string | null
+  // 머지 뒤에 본문을 고쳤다
+  editedLate: boolean
+  // 본문을 쓰고 고친 계정. 앱이나 지워진 계정, 지워졌거나 20건을 넘는 편집 기록이 있으면 null 이다
+  writers: string[] | null
+  mark: ConditionMark
+  // 이 PR 을 되돌린다고 적은, 기본 브랜치에 머지된 PR. 이 PR 을 가리키는 PR 이 많아 다 읽지 못했으면 null 이다
+  revertedBy: number[] | null
+}
+export type IssueComments = { updatedAt: string; comments: { id: number; login: string; author: string; body: string }[] }
+
+type Actor = { __typename: string; login: string } | null
+type Connection<T> = { nodes: T[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } }
+type Source = { __typename?: string; number: number; state: string; body: string; updatedAt: string; baseRefName: string; repository: { nameWithOwner: string } }
+type Events = Connection<{ __typename: string; createdAt?: string; source?: Source | null }>
+type IssueNode = { number: number; url: string; title: string; body: string; updatedAt: string; viewerDidAuthor: boolean; timelineItems: Events }
+type PrNode = {
+  number: number
+  state: string
+  body: string
+  updatedAt: string
+  mergedAt: string | null
+  lastEditedAt: string | null
+  baseRefName: string
+  mergeCommit: { oid: string } | null
+  author: Actor
+  userContentEdits: { totalCount: number; nodes: { deletedAt: string | null; editor: Actor }[] } | null
+  timelineItems: Events
+}
+
+const ISSUES = 50
+const EVENTS = 50
+const PRS = 30
+const EDITS = 20
+const TALKS = 20
+const quote = JSON.stringify
+const rate = "rateLimit{cost limit remaining resetAt}"
+const page = "pageInfo{hasNextPage endCursor}"
+const actor = "{__typename login}"
+
+const events = (size: number, fields: string, kinds: string, after = "") =>
+  `timelineItems(first:${size},itemTypes:[${kinds}]${after ? ",after:" + quote(after) : ""}){${page} nodes{__typename ... on ReopenedEvent{createdAt} ... on CrossReferencedEvent{source{__typename ... on PullRequest{number state updatedAt baseRefName repository{nameWithOwner} ${fields}}}}}}`
+
+const linkEvents = (after = "") => events(EVENTS, "", "CROSS_REFERENCED_EVENT,REOPENED_EVENT", after)
+
+function next(connection: Connection<unknown> | undefined): string | null {
+  if (!connection?.nodes || typeof connection.pageInfo?.hasNextPage !== "boolean") throw new Error("마지막 페이지인지 확인하지 못했다")
+  if (!connection.pageInfo.hasNextPage) return null
+  if (!connection.pageInfo.endCursor) throw new Error("다음 페이지를 확인하지 못했다")
+  return connection.pageInfo.endCursor
+}
+
+const chunks = <T>(all: T[], size: number): T[][] => Array.from({ length: Math.ceil(all.length / size) }, (_, i) => all.slice(i * size, (i + 1) * size))
+
+async function ask<T>(slug: string, fields: string, shape: string, connections: number, query: Query, head = ""): Promise<{ viewer?: { login: string }; repository: T }> {
+  const [owner, name] = slug.split("/")
+  const got = await query(`query{${rate} ${head} repository(owner:${quote(owner)},name:${quote(name)}){${fields}}}`, shape, connections)
+  const data = got.data as { viewer?: { login: string }; repository?: T | null } | undefined
+  if (got.errors?.length || !data?.repository) throw new Error("이슈의 조건을 읽지 못했다")
+  return { viewer: data.viewer, repository: data.repository }
+}
+
+// 지금 계정이 만든 열린 이슈를 모두 읽는다. login 은 앞 회차에 읽은 계정이다. 계정으로 고르는 조회라 모르거나 바뀌었으면 먼저 확인한다
+export async function readOpenIssues(slug: string, login: string | undefined, query: Query): Promise<{ login: string; base: string; issues: OpenIssue[] }> {
+  type Answer = { defaultBranchRef: { name: string } | null; issues?: Connection<IssueNode> }
+  let who = login
+  let base = ""
+  let after: string | null = null
+  const issues = new Map<number, OpenIssue>()
+  for (;;) {
+    const list = who
+      ? `issues(states:OPEN,first:${ISSUES},filterBy:{createdBy:${quote(who)}},orderBy:{field:CREATED_AT,direction:ASC}${after ? ",after:" + quote(after) : ""}){${page} nodes{number url title body updatedAt viewerDidAuthor ${linkEvents()}}}`
+      : ""
+    const { viewer, repository }: { viewer?: { login: string }; repository: Answer } = await ask<Answer>(slug, `defaultBranchRef{name} ${list}`, "conditions-list", ISSUES + 1, query, "viewer{login}")
+    if (!viewer?.login || !repository.defaultBranchRef?.name) throw new Error("계정이나 기본 브랜치를 확인하지 못했다")
+    base = repository.defaultBranchRef.name
+    if (viewer.login !== who) {
+      who = viewer.login
+      after = null
+      issues.clear()
+      continue
+    }
+    after = next(repository.issues)
+    for (const node of repository.issues!.nodes) {
+      if (!node.viewerDidAuthor || typeof node.body !== "string") throw new Error("이슈의 작성자나 본문을 확인하지 못했다")
+      const found = [...node.timelineItems.nodes]
+      for (let cursor = next(node.timelineItems); cursor;) {
+        const more: { repository: { issue: IssueNode | null } } = await ask<{ issue: IssueNode | null }>(
+          slug,
+          `issue(number:${node.number}){updatedAt ${linkEvents(cursor)}}`,
+          "conditions-links",
+          1,
+          query,
+        )
+        if (more.repository.issue?.updatedAt !== node.updatedAt) throw new Error("읽는 동안 이슈가 바뀌었다")
+        found.push(...more.repository.issue.timelineItems.nodes)
+        cursor = next(more.repository.issue.timelineItems)
+      }
+      const prs = new Map<number, { number: number; updatedAt: string }>()
+      let reopened: string | null = null
+      for (const event of found) {
+        if (event.__typename === "ReopenedEvent" && event.createdAt) reopened = event.createdAt
+        if (mergedHere(event.source, slug, base)) prs.set(event.source!.number, { number: event.source!.number, updatedAt: event.source!.updatedAt })
+      }
+      issues.set(node.number, { number: node.number, url: node.url, title: node.title, body: node.body, updatedAt: node.updatedAt, prs: [...prs.values()], reopened })
+    }
+    if (!after) return { login: who, base, issues: [...issues.values()] }
+  }
+}
+
+const mergedHere = (pr: Source | null | undefined, slug: string, base: string): boolean =>
+  pr?.__typename === "PullRequest" && pr.state === "MERGED" && pr.baseRefName === base && pr.repository?.nameWithOwner.toLowerCase() === slug.toLowerCase()
+
+function writersOf(pr: PrNode): string[] | null {
+  const edits = pr.userContentEdits
+  if (!edits || edits.totalCount > EDITS || edits.nodes.length !== edits.totalCount || edits.nodes.some((one) => one.deletedAt)) return null
+  if (pr.lastEditedAt && !edits.nodes.length) return null
+  const people = [pr.author, ...edits.nodes.map((one) => one.editor)]
+  return people.every((one) => one?.__typename === "User") ? [...new Set(people.map((one) => one!.login))] : null
+}
+
+// PR 을 30개씩 묶어 읽는다. 묶음마다 save 를 불러, 시한이나 예산으로 끊겨도 읽은 것은 남긴다
+export async function readPrFacts(slug: string, numbers: number[], query: Query, save: (facts: PrFact[]) => void = () => {}): Promise<{ base: string; facts: PrFact[] }> {
+  const all: PrFact[] = []
+  let base = ""
+  const fields = `number state body updatedAt mergedAt lastEditedAt baseRefName mergeCommit{oid} author${actor} userContentEdits(first:${EDITS}){totalCount nodes{deletedAt editor${actor}}} ${events(EVENTS, "body", "CROSS_REFERENCED_EVENT")}`
+  for (const batch of chunks([...new Set(numbers)], PRS)) {
+    const { repository } = await ask<Record<string, PrNode | null> & { defaultBranchRef: { name: string } | null }>(
+      slug,
+      `defaultBranchRef{name} ${batch.map((n) => `p${n}:pullRequest(number:${n}){${fields}}`).join(" ")}`,
+      "conditions-prs",
+      batch.length * 2,
+      query,
+    )
+    if (!repository.defaultBranchRef?.name) throw new Error("기본 브랜치를 확인하지 못했다")
+    base = repository.defaultBranchRef.name
+    const facts = batch.map((n): PrFact => {
+      const pr: PrNode | null = repository["p" + n]
+      if (pr?.number !== n || pr.state !== "MERGED" || !pr.mergedAt || typeof pr.body !== "string") throw new Error(`PR #${n} 을 읽지 못했다`)
+      const more = next(pr.timelineItems) !== null
+      const revertedBy = pr.timelineItems.nodes.flatMap(({ source }) => (mergedHere(source, slug, base) && revertedNumbers(source!.body, slug).includes(n) ? [source!.number] : []))
+      return {
+        number: n,
+        updatedAt: pr.updatedAt,
+        mergedAt: pr.mergedAt,
+        onBase: pr.baseRefName === base,
+        commit: pr.mergeCommit?.oid ?? null,
+        editedLate: !!pr.lastEditedAt && Date.parse(pr.lastEditedAt) > Date.parse(pr.mergedAt),
+        writers: writersOf(pr),
+        mark: conditionMark(pr.body, slug),
+        revertedBy: more ? null : [...new Set(revertedBy)],
+      }
+    })
+    all.push(...facts)
+    save(facts)
+  }
+  return { base, facts: all }
+}
+
+// 이슈마다 댓글을 끝까지 읽는다
+export async function readComments(slug: string, numbers: number[], query: Query): Promise<Map<number, IssueComments>> {
+  type Node = { updatedAt: string; comments: Connection<{ databaseId: number; body: string; author: Actor }> }
+  const found = new Map<number, IssueComments>()
+  const cursors = new Map<number, string | null>(numbers.map((n) => [n, null]))
+  while (cursors.size) {
+    const batch = [...cursors].slice(0, TALKS)
+    const fields = batch.map(([n, after]) => `i${n}:issue(number:${n}){updatedAt comments(first:100${after ? ",after:" + quote(after) : ""}){${page} nodes{databaseId body author${actor}}}}`)
+    const { repository } = await ask<Record<string, Node | null>>(slug, fields.join(" "), "conditions-comments", batch.length, query)
+    for (const [n] of batch) {
+      const issue = repository["i" + n]
+      if (!issue) throw new Error(`이슈 #${n} 의 댓글을 읽지 못했다`)
+      const row = found.get(n) ?? { updatedAt: issue.updatedAt, comments: [] }
+      if (row.updatedAt !== issue.updatedAt) throw new Error("읽는 동안 이슈가 바뀌었다")
+      // login 은 사람 계정일 때만 채운다. 앱의 댓글은 쓰기 권한을 확인할 수 없다
+      for (const c of issue.comments.nodes) row.comments.push({ id: c.databaseId, login: c.author?.__typename === "User" ? c.author.login : "", author: c.author?.login ?? "", body: c.body })
+      found.set(n, row)
+      const cursor = next(issue.comments)
+      if (cursor) cursors.set(n, cursor)
+      else cursors.delete(n)
+    }
+  }
+  return found
+}

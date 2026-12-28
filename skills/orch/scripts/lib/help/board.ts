@@ -425,6 +425,19 @@ export const BOARD_HELP: Record<string, HelpDoc> = {
     ],
     exit: EXIT,
   },
+  "board conditions": {
+    command: "orch board conditions",
+    purpose:
+      "이슈의 끝나는 조건과 머지된 PR 을 대조한 결과를 본다. 읽기만 하고 이슈를 바꾸지 않는다. `닫을 이슈` 는 조건이 모두 채워졌거나 머지된 PR 이 채운 이슈다. `후보` 는 닫지 못하는 이유를 함께 낸다. 목록은 `issues.close_by_conditions` 를 켠 저장소에서 한 시간마다 새로 만든다. 대상은 지금 gh 계정이 만든 열린 이슈다.",
+    args: "[--dry-run] [--json] | --pr-block <이슈>",
+    options: [
+      REPO,
+      ["--dry-run", "설정과 관계없이 지금 읽고, 결과를 저장하지 않는다. 공용 호출 예산은 차감한다"],
+      ["--json", "목록을 JSON 으로 낸다"],
+      ["--pr-block", "이슈 번호나 주소. 남은 조건을 PR 본문에 붙일 글로 낸다. 이 PR 로 끝낸 줄만 남긴다. `확인:` 줄이 비면 채우지 않은 것으로 읽는다"],
+    ],
+    exit: EXIT,
+  },
   "board routine": {
     command: "orch board routine",
     purpose:
