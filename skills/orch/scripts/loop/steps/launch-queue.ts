@@ -103,6 +103,7 @@ import { stateFile } from "../../lib/state-layout.ts"
 import { replacementHandle, senderRejectedText } from "../../lib/terminal-rebind.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import { log, oneLine } from "./shared.ts"
+import { folderDoubt } from "../../lib/folder-place.ts"
 
 const workerScripts = {
   launch: fileURLToPath(new URL("../../worker/launch-worker.ts", import.meta.url)),
@@ -865,6 +866,9 @@ export const withRepoName = (text: string, repo: string): string => text.replace
 const cloudWait = (row: LaunchWait) => Boolean(row.cloud || row.cloudPending || row.cloudFirst || row.cloudOnly)
 
 async function retryCoveredLaunchWaits(repo: string, run: string, ctx: StepContext, cloud: CloudDeps, lookups: LookupRound): Promise<void> {
+  // 기다리지 않는다. 담당 저장소 하나가 멈춰 있으면 루프 전체가 늦어진다
+  const doubt = folderDoubt(repo)
+  if (doubt !== null) throw new Error(`${repoName(repo)}: ${doubt}`)
   await inCoveredRepo(async (home) => {
     if (findMain(repo).kind !== "none") return
     // 클라우드 표시한 항목이 없으면 맡은 메인을 찾느라 Orca 를 부르지 않는다. 그 뒤에 들어온 항목은 다음 틱이 본다.

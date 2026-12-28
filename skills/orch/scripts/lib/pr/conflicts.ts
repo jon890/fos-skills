@@ -59,7 +59,7 @@ import type { RunOptions } from "../proc.ts"
 import { splitNext } from "../help/next.ts"
 import { github, jsonResult } from "../github/port.ts"
 import { jsonOf, saveText } from "../fs.ts"
-import { makeParent, pathOf } from "../paths.ts"
+import { trackedFile, makeParent, pathOf } from "../paths.ts"
 import { batchHold } from "../queue/batch-guard.ts"
 import { stateFile, type StateFile } from "../state-layout.ts"
 import { LIVE_DISPATCH } from "../worker/workers.ts"
@@ -250,7 +250,7 @@ function workerChoice(launch: Launch | null, sourceText: string | null): WorkerC
 }
 
 function followUp(repo: string, pr: OpenPr, base: string, baseSha: string, files: string[], file: string, choice: WorkerChoice, dispatch: string, previous?: SpecFrontmatter): void {
-  const common = join(pathOf("specs", repo), "spec-common.md")
+  const common = trackedFile(repo, join("specs", "spec-common.md"))
   const lines: string[] = []
   if (!previous) {
     if (existsSync(common)) lines.push(`먼저 공통 지시서 ${common} 를 읽는다.`, "")

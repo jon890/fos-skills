@@ -8,13 +8,14 @@ import { orphanGit } from "../../../tests/fixtures/orphan-git.ts"
 import { withRun } from "../proc.ts"
 import { classifyIgnored, COMPARE_MAX_FILES, inScratch, ORCH_SPEC, type Ignored } from "./disposable.ts"
 
-test("작업 폴더 지시서 경로는 지금 이름만 맞는다", () => {
-  const expected = /^\.orch\/worker-specs\/(?:spec-common\.md$|[0-9a-f]{12}\/)/
+test("버릴 지시서 사본과 남길 scratch 를 두 폴더 이름에서 모두 알아본다", () => {
+  const expected = /^\.(?:orch|foreman)\/worker-specs\/(?:spec-common\.md$|[0-9a-f]{12}\/)/
   assert.equal(ORCH_SPEC.source, expected.source)
   assert.equal(ORCH_SPEC.flags, expected.flags)
   assert.equal(inScratch(".orch/scratch"), true)
   assert.equal(inScratch(".orch/scratch/a"), true)
-  assert.equal(inScratch(".foreman/scratch"), false)
+  assert.equal(inScratch(".foreman/scratch/build/a"), true)
+  assert.equal(inScratch(".foremen/scratch"), false)
 })
 
 let root = ""
@@ -134,6 +135,16 @@ describe("무시 파일 분류", () => {
     write(tree, ".orch/scratch/out/result.md", "r")
     write(tree, ".orch/scratch/.DS_Store", "r")
     assert.deepEqual(keep(), [".orch/scratch/.DS_Store", ".orch/scratch/out/result.md"])
+  })
+
+  test("워크트리의 폴더가 어느 이름이든 scratch 의 build 는 남기고 worker-specs 의 지시서 사본은 버린다", () => {
+    writeFileSync(join(main, ".git", "info", "exclude"), "/.foreman/\n", { flag: "a" })
+    for (const name of [".orch", ".foreman"]) {
+      write(tree, `${name}/scratch/build/result.md`, "r")
+      write(tree, `${name}/worker-specs/0123456789ab/spec.md`, "s")
+      write(tree, `${name}/worker-specs/spec-common.md`, "s")
+    }
+    assert.deepEqual(keep(), [".foreman/scratch/build/result.md", ".orch/scratch/build/result.md"])
   })
 
   test("앞에 공백이 있거나 CR 이 붙은 * 는 스스로를 무시하는 규칙으로 보지 않는다", () => {

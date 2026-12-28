@@ -12,7 +12,7 @@
 import { git } from "../git.ts"
 import { launchCodex, type CodexJob } from "./codex-run.ts"
 import { codexDir, codexRoom, codexVerdict, type CodexTarget } from "./gate.ts"
-import { existsSync, mkdirSync, readFileSync } from "node:fs"
+import { existsSync, mkdirSync } from "node:fs"
 import { join } from "node:path"
 import { issueKey } from "../../core/issue-text.ts"
 import { lintSpecs, renderFinding, fixedRecommend } from "../../spec/spec-lint.ts"
@@ -54,6 +54,7 @@ import { localPath, localReason, outgoingText } from "./outgoing.ts"
 import { cloudOff, cloudRecords, editCloudRecords, failCloud, freshId, newCloudRecord, runCloud, sessionRefusal, updateCloudRecord, updateStarting, type CloudRecord } from "./records.ts"
 import { macOnly, sendRefusal, workPlace } from "./work-place.ts"
 import { refreshClone, startCloudSession, type CloudStart, type StartInput } from "./start.ts"
+import { readLive as readLiveFile } from "../folder-paths.ts"
 
 type Say = (line: string) => void
 
@@ -63,7 +64,7 @@ export const START_FAILURES = STREAK_LIMIT
 // 지금 지시서가 아직 cloud: only 인지. 저장하는 중이라 읽거나 해석하지 못하면 아니라고 본다. 파일이 없어진 것은 바꾸는 중으로 보지 않는다
 function stillOnly(file: string): boolean {
   try {
-    const spec = readSpecFrontmatter(readFileSync(file, "utf8"))
+    const spec = readSpecFrontmatter(readLiveFile(file))
     return spec.format === "frontmatter" && spec.meta.cloud === "only"
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "ENOENT"
@@ -220,7 +221,7 @@ async function ready(repo: string, row: LaunchWait, now: number, log: Say, readL
   if (handlerFile("before-launch", repo)) return no("before-launch 핸들러가 있는 저장소는 맥에서만 띄운다. 핸들러가 볼 워크트리가 없다", MAC_FIX)
   let text: string
   try {
-    text = readFileSync(row.spec!, "utf8")
+    text = readLiveFile(row.spec!)
   } catch (error) {
     return no(`지시서를 읽지 못했다: ${(error as Error).message}`)
   }

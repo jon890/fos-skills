@@ -1,7 +1,7 @@
 // orch config show/get/set/unset. 값 검사는 이 명령과 doctor 만 검사표를 동적으로 읽어 쓴다.
 // 짧은 출력도 JSON 과 CONFIG-SET/UNSET 을 그대로 낸다. 경고·거절·재시작 안내는 stderr 다.
 // -- 로 시작하는 값은 -- 뒤에 둔다. 그때 --json 은 -- 앞에 둔다.
-import { existsSync, mkdirSync, realpathSync } from "node:fs"
+import { existsSync, realpathSync } from "node:fs"
 import { dirname, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { LockTimeout } from "../../../../modules/file-lock.ts"
@@ -20,6 +20,7 @@ import { configNext, GET, SET, SHOW, UNSET } from "../lib/help/config.ts"
 import { loopStatus } from "../lib/coordinator/loop.ts"
 import { repoArgProblem } from "../lib/git.ts"
 import { requireMigrated } from "../lib/paths.ts"
+import { makeFolder } from "../lib/folder-place.ts"
 
 const USAGE =
   "사용법: orch config show [--all] [<절>|<절.키>] | get <절.키> | set <절.키> <값> [<절.키> <값>...] [--json] | unset <경로>... [--repo <폴더> | --machine]\n--machine 은 저장소 대신 이 맥의 머신 설정(ORCH_MACHINE_CONFIG, 기본 ~/.config/orch/config.json)을 읽고 쓴다.\nshow --all [<절>|<절.키>] 은 저장소의 활성 키를 설정 키, 현재 값, 기본값, 재정의 여부, 설명 열로 보인다.\n-- 로 시작하는 값은 -- 뒤에 둔다. 그때 --json 은 -- 앞에 둔다."
@@ -97,7 +98,7 @@ function runMachine(verb: string, values: string[], paths: string[][], json: boo
   const changes: { names: string[]; old: unknown; value: unknown }[] = []
   let created = false
   let left: string[] = []
-  mkdirSync(dirname(file), { recursive: true })
+  makeFolder(dirname(file))
   updateConfig(
     dirname(file),
     (raw, exists) => {

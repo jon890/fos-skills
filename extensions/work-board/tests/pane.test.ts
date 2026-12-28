@@ -1705,6 +1705,33 @@ test("창은 옛 .omc 보드를 읽지 않고 .orch/board.json 으로 옮기라�
   await ui.unmount()
 })
 
+// 경로를 구하는 명령이 실패해도 창은 옮긴 저장소의 새 폴더를 읽는다
+for (const [name, folder] of [
+  ["폴더를 옮긴 저장소", ".foreman"],
+  ["옮기지 않은 저장소", ".orch"],
+])
+  test(`보드 경로를 구하는 명령이 실패하면 ${name}에서는 ${folder} 의 보드를 읽는다`, async ($, on) => {
+    const reads: string[] = []
+    on("command.register", (_, e) => ({ value: { command: e.name } }))
+    on("ui.open", () => ({ value: { isPlaced: true } }))
+    on("session.start", (_, e) => ({ cwd: e.cwd }))
+    on("session.cwd", () => ({ value: "/repo" }))
+    on("process.run", (_, e) => ({ value: e.argv[0] === "git" ? { exitCode: 0, stdout: "/repo/.git\n", stderr: "" } : { exitCode: 1, stdout: "", stderr: "없음" } }))
+    on("fs.exists", (_, e) => ({ value: e.path === `/repo/${folder}/board.json` || (folder === ".foreman" && e.path === "/repo/.foreman/store-gate/root.json") }))
+    on("fs.read", (_, e) => {
+      reads.push(e.path)
+      return { value: BOARD }
+    })
+    on("clock.now", () => ({ value: Date.parse("2026-10-22T10:05:00+09:00") }))
+    on("clock.every", () => ({ value: undefined }))
+    on("ui.status", () => ({ value: undefined }))
+    await $.session.start({ cwd: "/repo", surface: "terminal", isInteractive: true })
+    const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
+    expect(await ui.find({ type: "Text", text: /단계 항목/ })).toBeTruthy()
+    expect(reads).toContain(`/repo/${folder}/board.json`)
+    await ui.unmount()
+  })
+
 // 공유 보드: bin/board-file.ts 가 finish.board 경로를 돌려주면 주 checkout 의 .orch/board.json 대신 그 파일을 읽는다
 test("창은 orch 가 정한 공유 보드 파일을 읽는다", async ($, on) => {
   const reads: string[] = []

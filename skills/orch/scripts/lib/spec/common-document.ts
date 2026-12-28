@@ -11,10 +11,11 @@ import { bundleRoot } from "../bundle.ts"
 import { ConfigError, loadConfig } from "../config.ts"
 import type { Config } from "../config.ts"
 import { defaultBase, git, mainCheckout } from "../git.ts"
-import { expandUser, pathOf } from "../paths.ts"
+import { trackedFile, expandUser } from "../paths.ts"
 import { shQuote } from "../py.ts"
 import { CONDITIONAL_RULES, nameIssues, outsideFences, splitRuleLines, topItems } from "./common-rules.ts"
 import { readSpecFrontmatter } from "./spec-frontmatter.ts"
+import { livePath, livePathOr } from "../folder-paths.ts"
 
 export const COMMON_FILE = "spec-common.md"
 const OWN_MARK = /^\uFEFF?<!--\s*orch-common:\s*own\b/
@@ -25,7 +26,7 @@ const SLOT = /\{\{([A-Z_]+)\}\}/g
 // 저장소 파일의 자리. finish.specs_dir 가 있으면 그 폴더다(주 checkout 기준)
 export function commonFile(repo: string, config?: Config): string {
   const dir = (config ?? loadConfig(repo)).finish?.specs_dir
-  return join(typeof dir === "string" && dir ? resolve(mainCheckout(repo), dir) : pathOf("specs", repo), COMMON_FILE)
+  return typeof dir === "string" && dir ? livePath(join(resolve(mainCheckout(repo), dir), COMMON_FILE)) : trackedFile(repo, join("specs", COMMON_FILE))
 }
 
 // 지시서가 가리키는 공통 지시서. 옛 형식은 지시서와 같은 폴더의 파일이다. 상대 경로는 저장소 루트, 지시서 폴더 순으로 찾는다
@@ -34,8 +35,8 @@ export function commonRefOf(spec: string, repo: string): string {
   const document = readSpecFrontmatter(readFileSync(spec, "utf8"))
   if (document.format !== "frontmatter") return join(dir, COMMON_FILE)
   const ref = expandUser(document.meta.common)
-  if (isAbsolute(ref)) return ref
-  const candidates = [join(mainCheckout(repo), ref), join(dir, ref)]
+  if (isAbsolute(ref)) return livePath(ref)
+  const candidates = [livePath(join(mainCheckout(repo), ref)), livePath(join(dir, ref))]
   return candidates.find((file) => existsSync(file)) ?? candidates[0]
 }
 
@@ -49,7 +50,7 @@ export const isOwn = (text: string): boolean => OWN_MARK.test(text)
 
 // 정리 표시가 가리키는 보관한 원본
 export function keptOriginal(text: string): string | null {
-  return isOwn(text) ? (/보관한 원본 (.+?) 를 읽는다 -->/.exec(splitRuleLines(text)[0])?.[1] ?? null) : null
+  return isOwn(text) ? livePathOr(/보관한 원본 (.+?) 를 읽는다 -->/.exec(splitRuleLines(text)[0])?.[1] ?? null) : null
 }
 
 export type CommonState = "own" | "absent" | "copy"

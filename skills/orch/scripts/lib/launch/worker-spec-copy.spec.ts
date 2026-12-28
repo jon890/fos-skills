@@ -3,11 +3,13 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync,
 import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import { test } from "../../../tests/helpers/repo-path-test.ts"
+import { moveFolder } from "../../../tests/helpers/moved-folder.ts"
+import { linkedWorktree } from "../../../tests/helpers/repo-git.ts"
 import { ownMark } from "../spec/common-document.ts"
 import { besideWarnings, copyWorkerSpec, ORCH_RELATIVE, receivedCommon, workerCommonPath as commonAt, workerSpecLine, writeOwnFile, writeWorkerCommon } from "./worker-spec-copy.ts"
 
-test("작업 폴더 상대 경로 식은 지금 소스와 같다", () => {
-  const expected = /(^|[\s`'"(<[:=])(?:\.\/)?\.orch\/(?=(?:data|from-workers|specs(?=\/(?!spec-common\.md)))\/)/gm
+test("지시서 본문의 상대 경로 식은 두 폴더 이름을 맞춘다", () => {
+  const expected = /(^|[\s`'"(<[:=])(?:\.\/)?\.(?:orch|foreman)\/(?=(?:data|from-workers|specs(?=\/(?!spec-common\.md)))\/)/gm
   assert.equal(ORCH_RELATIVE.source, expected.source)
   assert.equal(ORCH_RELATIVE.flags, expected.flags)
 })
@@ -436,5 +438,37 @@ test("저장소 경로에 공백과 한글이 있거나 경로 뒤에 조사와 
     } finally {
       rmSync(top, { recursive: true, force: true })
     }
+  }
+})
+
+test("폴더를 옮기기 전에 쓴 지시서도 사본에서는 지금 경로를 가리키고, 같은 지시서를 다시 보내면 같은 사본에 쓴다", () => {
+  const { root, spec, done } = attachmentRepo({
+    ".orch/specs/spec-task.md": "# 일\n\n조사: `<root>/.orch/data/item/report.md`\n폴더: <root>/.orch/data/item/\n상대: .orch/data/item/report.md\n",
+    ".orch/data/item/report.md": "자료는 <root>/.orch/data/item/a.json 이다\n",
+    ".orch/data/item/a.json": "{}",
+  })
+  const tree = join(dirname(root), `${basename(root)}-tree`)
+  try {
+    mkdirSync(join(root, ".git"))
+    linkedWorktree(root, tree)
+    const before = copyWorkerSpec(spec, root, tree, commonAt(tree))
+    moveFolder(root)
+    const after = copyWorkerSpec(join(root, ".foreman/specs/spec-task.md"), root, tree, commonAt(tree))
+    // 앞서 띄운 워크트리에는 옛 이름의 worker-specs 만 있어 거기서 이어 쓴다
+    assert.equal(after, before)
+    const text = readFileSync(after, "utf8")
+    assert.ok(text.includes(`폴더: ${root}/.foreman/data/item/`), text)
+    assert.ok(!text.includes(`${root}/.orch/`), text)
+    // 첨부와 첨부가 가리키는 파일도 옛 경로에서 찾아 사본을 만든다
+    const report = readFileSync(/조사: `(\S+)`/.exec(text)![1], "utf8")
+    assert.equal(readFileSync(/자료는 (\S+)/.exec(report)![1], "utf8"), "{}")
+    // 새 워크트리는 주 checkout 의 이름을 따른다
+    const next = `${tree}-next`
+    linkedWorktree(root, next)
+    assert.ok(copyWorkerSpec(join(root, ".foreman/specs/spec-task.md"), root, next, commonAt(next)).startsWith(join(next, ".foreman/worker-specs/")))
+    rmSync(next, { recursive: true })
+  } finally {
+    rmSync(tree, { recursive: true, force: true })
+    done()
   }
 })

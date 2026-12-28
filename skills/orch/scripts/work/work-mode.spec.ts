@@ -6,6 +6,7 @@ import { join } from "node:path"
 import { afterEach, beforeEach, test } from "node:test"
 import { repoGit } from "../../tests/helpers/repo-git.ts"
 import { resolveNew } from "../lib/commands.ts"
+import { FOLDER_RECORD } from "../lib/work-folder.ts"
 import { tellListeners, WORK_OFF, WORK_ON, workListeners, type Listeners } from "../lib/coordinator/work-notice.ts"
 import { noticeBody } from "../lib/help/notices.ts"
 import { savedWorkMode, workMode, workModeFile } from "../lib/machine/work-mode.ts"
@@ -281,4 +282,20 @@ test("상주 루프가 돌지 않는 저장소의 메인은 찾지 않는다", (
     { listeners: [], failures: [] },
   )
   assert.ok(!asked.some((argv) => argv.includes("terminal")), "터미널을 조회하지 않는다")
+})
+
+test("작업 폴더를 정하지 못한 저장소가 있어도 멈추지 않고, 그 저장소만 확인하지 못했다고 남긴다", () => {
+  const [stuck, quiet] = ["stuck", "quiet"].map((name) => join(root, name))
+  for (const each of [stuck, quiet]) mkdirSync(join(each, ".git"), { recursive: true })
+  mkdirSync(join(stuck, ".orch/store-gate"), { recursive: true })
+  writeFileSync(join(stuck, ".orch", FOLDER_RECORD), "{}")
+  const runner = (argv: string[], opts = {}) =>
+    argv.includes("repo") && argv.includes("list")
+      ? answer(JSON.stringify({ ok: true, result: { repos: [stuck, quiet].map((path) => ({ path, kind: "git" })) } }))
+      : repoGit(() => answer("", 1))(argv, opts)
+  const settings = { offAt: "19:00", personalMax: 3, hosts: ["git.example.com"], paths: [], split: true }
+  const found = withRun(runner, () => workListeners(repo, settings, now))
+  assert.ok("failures" in found)
+  assert.deepEqual([found.listeners, found.failures.map((one) => one.repo)], [[], [stuck]])
+  assert.match(found.failures[0].error, /이름을 바꾸는 중/)
 })

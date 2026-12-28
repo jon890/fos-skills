@@ -298,7 +298,7 @@
 
 import { shellSshAgentLines, worktreeSshAgentLines } from "../lib/launch/ssh-agent.ts"
 import { callerRun, mainDoctorLines } from "../lib/coordinator/main-guard.ts"
-import { BOARD_FILE, boardRoot, defaultBoardPath, legacyBoardIn } from "../../../../modules/work-board/path.ts"
+import { boardPathIn, boardRoot, defaultBoardPath, legacyBoardIn } from "../../../../modules/work-board/path.ts"
 import { boardFormatProblem } from "../../../../modules/work-board/format.ts"
 import { legacyBoardRoot, resolveBoardSetting } from "../lib/board/board-file.ts"
 import { accessSync, constants, existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync } from "node:fs"
@@ -338,7 +338,7 @@ import { defaultBase, git as repoGit, mainCheckout } from "../lib/git.ts"
 import { orchContext } from "../lib/bundle.ts"
 import { fragmentDoctorLines } from "../lib/setup/shared-fragments.ts"
 import { isRegistered, loopStatus, readLoop, recheckMs, registeredRuns } from "../lib/coordinator/loop.ts"
-import { orchDir, pathOf } from "../lib/paths.ts"
+import { trackedFile, pathOf } from "../lib/paths.ts"
 import { acceptedPr, isCore, isHeld, isOpen as feedbackOpen, scan as scanFeedback, type Candidate as FeedbackCandidate } from "../lib/records/feedback.ts"
 import { feedbackFolders, feedbackRepos, prResult, sentMarker } from "../lib/records/feedback-loop.ts"
 import { moveToTrash } from "../lib/spec/spec.ts"
@@ -674,7 +674,7 @@ async function checkRepo(repo: string, schema: Schema | null, read: ReturnType<t
 // 머리 주석의 OLD-BOARD 줄이 시키는 일. 옛 파일과 새 파일 가운데 무엇이 있는지에 따라 다르다.
 // 새 파일이 있는데 옮기라고 하면 옛 파일로 새 보드를 덮어쓸 수 있다
 function oldBoardAction(repo: string, old: string): string {
-  const fresh = join(legacyBoardRoot(old) ?? mainCheckout(repo), BOARD_FILE)
+  const fresh = boardPathIn(legacyBoardRoot(old) ?? mainCheckout(repo))
   // 명령은 백틱으로 감싼다. 뒤에 붙는 마침표까지 복사하면 명령이 실패한다
   const setting = `\`${orchWord()} config set finish.board ${shQuote(fresh)}${repoOption(repo)}\``
   if (!existsSync(old)) {
@@ -1205,8 +1205,9 @@ function checkFeedback(repo: string, config: unknown): { lines: string[]; trash:
   let count = found.candidates.filter((candidate) => counted(candidate) && (coreRepo || !isCore(candidate))).length + (coreRepo ? found.legacy.length : 0)
   if (coreRepo) {
     try {
-      for (const { dir: otherDir, repo: other } of feedbackFolders(feedbackRepos())) {
-        if (realPath(otherDir) === realPath(dir)) continue
+      for (const { dir: otherDir, repo: other, unread } of feedbackFolders(feedbackRepos())) {
+        // 읽지 못한 저장소는 visitOther 가 REPO-SKIP 으로 알렸다
+        if (unread !== undefined || realPath(otherDir) === realPath(dir)) continue
         const remote = scanFeedback(otherDir)
         const withHeld = delegated || feedbackReviewer(readConfigFile(other.path).value) !== null
         count += remote.candidates.filter((candidate) => counted(candidate, withHeld) && isCore(candidate)).length + remote.legacy.length
@@ -1567,7 +1568,6 @@ function staleWaiters(configDir: string): string[] {
 // 머리 주석의 「옛 꼴과 직접 경로 판정」이 보는 파일. 저장소 루트 기준 상대경로와 절대경로다. __pycache__ 폴더와 *.pyc 는 건너뛴다
 function callFiles(repo: string): string[] {
   const root = mainCheckout(repo)
-  const orch = orchDir(root)
   const files: string[] = []
   const walk = (dir: string, depth: number) => {
     let entries
@@ -1585,10 +1585,11 @@ function callFiles(repo: string): string[] {
     }
   }
   for (const name of ["overlay.md", "config.json", join("specs", "spec-common.md")]) {
-    if (isFile(join(orch, name))) files.push(join(orch, name))
+    const file = trackedFile(root, name)
+    if (isFile(file)) files.push(file)
   }
-  walk(join(orch, "bin"), 0)
-  walk(join(orch, "hooks"), 0)
+  walk(pathOf("bin", root), 0)
+  walk(pathOf("hooks", root), 0)
   walk(join(root, ".claude", "skills"), 6)
   return files
 }
@@ -1662,8 +1663,8 @@ const RETIRED_TEXTS: { kind: string; test: (text: string) => boolean; fix: strin
 
 function checkCalls(repo: string): string[] {
   const root = mainCheckout(repo)
-  const overlay = join(orchDir(root), "overlay.md")
-  const common = join(orchDir(root), "specs", "spec-common.md")
+  const overlay = pathOf("overlay", root)
+  const common = trackedFile(root, join("specs", "spec-common.md"))
   const lines: string[] = []
   for (const file of callFiles(root)) {
     const script = !/\.(?:md|json)$/i.test(file)

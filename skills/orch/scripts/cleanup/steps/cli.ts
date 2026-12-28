@@ -56,6 +56,7 @@ import { sweepLine } from "./output.ts"
 import { CLEANUP_NEXT, SWEEP } from "../../lib/help/cleanup.ts"
 import { renderHelp, usageError } from "../../lib/help/format.ts"
 import { nextAction, splitNext, withNext, type NextRule } from "../../lib/help/next.ts"
+import { folderDoubt } from "../../lib/folder-place.ts"
 
 // 남기거나 실패한 줄에만 할 일을 붙인다
 const NEEDS_NEXT = /^\s*(?:KEPT |FAILED |건너뜀|남김|거부:|.*(?:남긴다|실패))/
@@ -159,6 +160,13 @@ export async function prepareSession(argv: string[]): Promise<Session | { code: 
     return { code: 2 }
   }
   const repos = [...new Set<string>(values.repo.map((repo) => realPath(repo)))]
+  // 폴더를 정하지 못하면 살아 있는 worker 를 끝난 것으로 볼 수 있다
+  for (const repo of repos) {
+    const unsure = folderDoubt(repo)
+    if (!unsure) continue
+    err(`cleanup-sweep: ${unsure}. 아무것도 지우지 않았다`)
+    return { code: 1 }
+  }
   const guardWorktrees = new Map<string, Set<string>>()
   if (values["other-repo"]) {
     if (repos.length !== 1 || !values.orphans || values.run) {

@@ -16,13 +16,14 @@
 //   표시를 쓴 뒤에 실행권이 쥐어져 있는 것을 본 요청은, 쥔 쪽이 놓은 뒤의 확인에서 반드시 보인다.
 //   그래서 끝나는 마무리와 새 요청이 어떤 순서로 겹쳐도 요청 뒤에 시작한 실행이 하나는 있다(PR 558 리뷰의 겹침).
 
-import { existsSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs"
+import { existsSync, unlinkSync, writeFileSync } from "node:fs"
 import { dirname, resolve } from "node:path"
 import { saveText } from "../fs.ts"
 import { peek } from "../owner-lock.ts"
 import { stateFile, type StateFile } from "../state-layout.ts"
 import { claimFile, holderLiveness, prNumber, releaseClaim, takeClaim } from "./pr-claim.ts"
 import type { Claim, Holder } from "./pr-claim.ts"
+import { makeFolder } from "../folder-place.ts"
 
 export function rerunFile(repo: string, pr: string | number): StateFile {
   return stateFile(repo, "finish-rerun", prNumber(pr))
@@ -70,7 +71,7 @@ function claimFinish(repo: string, pr: string | number, pidFile: string): Begin 
       reason = taken.reason
       continue
     }
-    mkdirSync(dirname(resolve(pidFile)), { recursive: true })
+    makeFolder(dirname(resolve(pidFile)))
     writeFileSync(pidFile, String(process.pid))
     return { kind: "run", claim: taken.claim }
   }

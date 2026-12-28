@@ -52,7 +52,7 @@ import { LockTimeout } from "../../../../modules/file-lock.ts"
 import { ConfigError, updateConfig } from "../lib/config.ts"
 import { gitBin, mainCheckout } from "../lib/git.ts"
 import { isObject } from "../core/json.ts"
-import { existsSync, lstatSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
+import { existsSync, lstatSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { dirname, isAbsolute, join, relative } from "node:path"
 import { parseArgs } from "node:util"
 import { expandArgs } from "../lib/args.ts"
@@ -64,6 +64,7 @@ import { emit } from "../lib/output.ts"
 import type { Rule as ShortRule } from "../lib/output.ts"
 import { renderHelp } from "../lib/help/format.ts"
 import { MIGRATE_HOOKS } from "../lib/help/doctor.ts"
+import { makeFolder } from "../lib/folder-place.ts"
 
 // pgrep -f 의 확장 정규식이다. 옮긴 명령은 ps 의 명령줄이 `node … <이름>.ts` 이고, merge-queue.sh 는 남은 옛 경로다
 const BUSY = "(merge-queue|merge_queue|merge-with-finish|finish-pr)\\.(sh|py|ts)"
@@ -428,7 +429,7 @@ function migrateHooks(repo: string, apply: boolean): number {
   }
   const written: HookWrite[] = []
   for (const w of writes) {
-    mkdirSync(dirname(w.file), { recursive: true })
+    makeFolder(dirname(w.file))
     try {
       // 계획한 뒤 그 사이에 생긴 파일도 덮지 않는다
       writeFileSync(w.file, w.body, { encoding: "utf8", flag: "wx" })

@@ -252,6 +252,7 @@ import { enforceCodexCap } from "./steps/codex-cap.ts"
 import { renderHelp, usageError } from "../lib/help/format.ts"
 import type { HelpDoc } from "../lib/help/format.ts"
 import { LOOP_HELP } from "../lib/help/loop.ts"
+import { StateUnavailable } from "../lib/folder-place.ts"
 
 // --help 와 사용법 오류의 도움말. 사람은 `orch loop <동작>` 으로 부르므로 동작마다 그 도움말을 낸다
 const HELP: Record<Mode, HelpDoc> = {
@@ -496,6 +497,8 @@ async function executeMain(argv: string[], entrypoint: string, tickRunner?: Tick
 }
 
 export function reportError(e: unknown): void {
+  // 짧은 출력은 판정 줄만 내고, 로그는 막힌 폴더 안에 있다. 이유 없이 1 로 끝나지 않게 화면에 낸다
+  if (e instanceof StateUnavailable) process.stderr.write(`orch-loop: ${e.message}\n`)
   log(`orch-loop: ${(e as Error)?.stack ?? String(e)}`)
   process.exitCode = 1
 }

@@ -1,43 +1,39 @@
-// 작업 폴더 이름의 함수를 본다. 값은 지금 폴더 이름이다.
+// 작업 폴더 이름의 함수를 본다. 어느 이름을 쓰는지는 folder-place.spec.ts 가 본다.
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { isWorkFolderName, workFolderKey, workFolderKeyName, workFolderName, workFolderNamePattern, workFolderRel } from "./work-folder.ts"
+import { isWorkFolderName, NEW_FOLDER, OLD_FOLDER, otherFolderName, workFolderKey, workFolderNamePattern, workFolderRel } from "./work-folder.ts"
 
-test("폴더 이름은 .orch 이다", () => {
-  assert.equal(workFolderName(), ".orch")
+test("옛 이름은 .orch, 새 이름은 .foreman 이고 서로의 짝이다", () => {
+  assert.deepEqual([OLD_FOLDER, NEW_FOLDER], [".orch", ".foreman"])
+  assert.equal(otherFolderName(OLD_FOLDER), NEW_FOLDER)
+  assert.equal(otherFolderName(NEW_FOLDER), OLD_FOLDER)
 })
 
-test("상대 경로는 이름 뒤에 조각을 슬래시로 붙인다", () => {
+test("형식 설명에 쓰는 상대 경로는 .orch 뒤에 조각을 슬래시로 붙인다", () => {
   assert.equal(workFolderRel("board.json"), ".orch/board.json")
-  assert.equal(workFolderRel("worker-specs"), ".orch/worker-specs")
 })
 
-test("조각 비교는 같은 이름만 참으로 본다", () => {
-  assert.equal(isWorkFolderName(".orch"), true)
-  assert.equal(isWorkFolderName(".orch-old"), false)
-  assert.equal(isWorkFolderName(".foreman"), false)
+test("조각 비교는 두 이름만 참으로 보고 더 긴 이름은 거짓으로 본다", () => {
+  for (const name of [".orch", ".foreman"]) assert.equal(isWorkFolderName(name), true, name)
+  for (const name of [".orch-old", ".foreman2", "orch", "foreman", ""]) assert.equal(isWorkFolderName(name), false, name)
 })
 
-test("패턴 문자열은 점 이스케이프이고 조각 끝에서는 더 긴 이름을 맞지 않는다", () => {
-  assert.equal(workFolderNamePattern(), "\\.orch")
+test("패턴 문자열은 두 이름을 맞추고 조각 끝에서는 더 긴 이름을 맞지 않는다", () => {
   const segment = new RegExp(`^${workFolderNamePattern()}$`)
-  assert.equal(segment.test(".orch"), true)
-  assert.equal(segment.test(".orch-old"), false)
-  assert.equal(segment.test(".foreman"), false)
+  for (const name of [".orch", ".foreman"]) assert.equal(segment.test(name), true, name)
+  for (const name of [".orch-old", "xorch", "xforeman"]) assert.equal(segment.test(name), false, name)
 })
 
-test("키 이름은 지금 폴더 이름과 같고, 저장소 바로 아래 조각만 키로 바꾼다", () => {
-  assert.equal(workFolderKeyName(), workFolderName())
-  assert.equal(workFolderKey(".orch/specs/a.md"), ".orch/specs/a.md")
-  assert.equal(workFolderKey(".orch"), ".orch")
-  assert.equal(workFolderKey("spec.md"), "spec.md")
-  assert.equal(workFolderKey(".foreman/specs/a.md", ".foreman"), ".orch/specs/a.md")
-  assert.equal(workFolderKey(".foreman", ".foreman"), ".orch")
-  assert.equal(workFolderKey(".foreman/specs/.foreman/a.md", ".foreman"), ".orch/specs/.foreman/a.md")
-  assert.equal(workFolderKey("docs/.foreman/a.md", ".foreman"), "docs/.foreman/a.md")
-  assert.notEqual(workFolderKey("docs/.foreman/a.md", ".foreman"), workFolderKey("docs/.orch/a.md", ".foreman"))
-  assert.equal(workFolderKey(".foreman-last-used", ".foreman"), ".foreman-last-used")
-  assert.equal(workFolderKey("dir.foreman/a.md", ".foreman"), "dir.foreman/a.md")
-  assert.equal(workFolderKey(".orch/specs/a.md", ".foreman"), ".orch/specs/a.md")
-  assert.equal(workFolderKey("/repo/.foreman/specs/a.md", ".foreman"), "/repo/.foreman/specs/a.md")
+test("키는 저장소 바로 아래의 작업 폴더만 .orch 로 적고 그 아래의 같은 이름은 그대로 둔다", () => {
+  for (const [given, key] of [
+    [".orch/specs/a.md", ".orch/specs/a.md"],
+    [".foreman/specs/a.md", ".orch/specs/a.md"],
+    [".foreman", ".orch"],
+    [".foreman/specs/.foreman/a.md", ".orch/specs/.foreman/a.md"],
+    ["docs/.foreman/a.md", "docs/.foreman/a.md"],
+    [".foreman-last-used", ".foreman-last-used"],
+    ["/repo/.foreman/specs/a.md", "/repo/.foreman/specs/a.md"],
+    ["spec.md", "spec.md"],
+  ])
+    assert.equal(workFolderKey(given), key, given)
 })

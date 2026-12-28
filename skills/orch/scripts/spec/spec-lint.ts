@@ -243,7 +243,7 @@ import { apiTarget } from "../lib/github/gh.ts"
 import { github } from "../lib/github/port.ts"
 import { GITHUB_PR_FILES_MAX } from "../lib/pr/pr-files.ts"
 import { orchDir, pathOf, requireMigrated } from "../lib/paths.ts"
-import { workFolderName, workFolderNamePattern } from "../lib/work-folder.ts"
+import { WORK_FOLDER_NAMES, workFolderNamePattern } from "../lib/work-folder.ts"
 import { readMoves } from "../lib/cleanup/legacy-handoff.ts"
 import { reviewPrOf, reviewPrOfSpec, verifySpecOf } from "../lib/review/review.ts"
 import { prDecisionOf } from "../lib/spec/completion.ts"
@@ -281,6 +281,7 @@ import { TEMP_PATH } from "../lib/spec/temp-path.ts"
 import { COMMANDS, GROUPS } from "../lib/commands.ts"
 import { renderHelp, usageLine } from "../lib/help/format.ts"
 import { SPEC_HELP, lintLine } from "../lib/help/spec.ts"
+import { rethrowUnavailable } from "../lib/folder-place.ts"
 
 const HELP = SPEC_HELP["spec lint"]
 const USAGE = usageLine(HELP)
@@ -410,8 +411,8 @@ function orchRootPrefix(repoRoot: string): string {
 }
 
 function orchHandoffPrefix(prefix: string, repoRoot: string): boolean {
-  const slash = `${workFolderName()}/`
-  if (prefix === "" || prefix === slash || prefix.endsWith(`/${slash}`) || ORCH_HANDOFF_PREFIX.test(prefix)) return true
+  const slashes = WORK_FOLDER_NAMES.map((name) => `${name}/`)
+  if (prefix === "" || slashes.some((slash) => prefix === slash || prefix.endsWith(`/${slash}`)) || ORCH_HANDOFF_PREFIX.test(prefix)) return true
   const root = orchRootPrefix(repoRoot)
   return prefix === root || prefix.endsWith(root)
 }
@@ -1242,7 +1243,8 @@ function boardErrors(spec: Spec, repoRoot: string, source: LoopSource, worktree:
     file = boardPath(repoRoot)
     if (!existsSync(file)) return []
     items = readBoard(file)
-  } catch {
+  } catch (error) {
+    rethrowUnavailable(error)
     return []
   }
   if (none) {

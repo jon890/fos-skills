@@ -3,8 +3,8 @@
 //
 // `cloud` 칸이 없는 지시서를 `cloud: true` 처럼 다룬다. 맡길 수 없는 지시서를 막는 확인(cloudSpecProblems, cloudOrderNotices)을 그대로 거치고, 걸리면 막지 않고 맥으로 보낸다.
 // 경로는 실제로 보낼 완성된 글(outgoing.ts)에서 본다. `브라우저` 같은 낱말로 짐작하지 않는다. 맥에서만 되는 일은 지시서에 `cloud: false` 를 적는다.
-import { readFileSync } from "node:fs"
 import { handlerFile } from "../coordinator/events.ts"
+import { readLive } from "../folder-paths.ts"
 import { defaultBase } from "../git.ts"
 import { clearCloud, editLaunchWaits, launchWaits, type LaunchWait } from "../launch/launch-queue.ts"
 import { clockText, workSplit } from "../machine/work-mode.ts"
@@ -63,7 +63,7 @@ export function workPlace(repo: string, file: string, spec: FrontmatterRead, now
 export function sendRefusal(repo: string, file: string, { text, auto }: { text: string; auto: boolean }, now: number): string | null {
   let current: string
   try {
-    current = readFileSync(file, "utf8")
+    current = readLive(file)
   } catch {
     return "지시서를 읽지 못했다"
   }
@@ -81,7 +81,7 @@ export function macOnly(file: string | null): boolean {
 
 function specOf(file: string): FrontmatterRead | null {
   try {
-    return readSpecFrontmatter(readFileSync(file, "utf8"))
+    return readSpecFrontmatter(readLive(file))
   } catch {
     return null
   }

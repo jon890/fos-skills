@@ -28,6 +28,7 @@ import { namesIn, realPath, textOf } from "../fs.ts"
 import { git } from "../git.ts"
 import { stateFile, type StateFile } from "../state-layout.ts"
 import { parseLaunch, type Launch, type Undelivered } from "./launched-workers.schema.ts"
+import { livePathOr } from "../folder-paths.ts"
 
 const DIR = "launched-workers"
 
@@ -60,7 +61,10 @@ export function readLaunch(repo: string, dispatch: string): Launch | null {
   const saved = file && textOf(file)
   if (saved === null) return null
   try {
-    return parseLaunch(JSON.parse(saved), dispatch)
+    const launch = parseLaunch(JSON.parse(saved), dispatch)
+    if (!launch) return null
+    const undelivered = launch.undelivered?.map((entry) => ({ ...entry, spec: livePathOr(entry.spec) }))
+    return { ...launch, spec: livePathOr(launch.spec), ...(undelivered ? { undelivered } : {}) }
   } catch {
     return null
   }

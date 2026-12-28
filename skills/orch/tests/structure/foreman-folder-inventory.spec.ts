@@ -164,7 +164,7 @@ test("저장된 경로 표가 필수 필드와 함수를 그 파일에 적는다
 
   const finishArgs = rowOf(rows, "finish_args")
   assert.match(finishArgs.파일, /followups\.schema\.ts/)
-  assert.match(finishArgs["절대 경로인지"], /보드와 지시서만/)
+  assert.match(finishArgs["절대 경로인지"], /받은 경로 인자/)
   assert.match(finishArgs["쓰는 함수"], /지금 쓰는 함수 없음/)
   assert.match(finishArgs["읽는 함수"], /restartFinish/)
   assert.match(finishArgs["읽는 함수"], /boardOptionsOf/)
@@ -184,7 +184,7 @@ test("저장된 경로 표가 필수 필드와 함수를 그 파일에 적는다
 
   const batchArgs = rowOf(rows, "members[].finishArgs")
   assert.match(batchArgs.파일, /batches\.schema\.ts/)
-  assert.match(batchArgs["절대 경로인지"], /pid 파일만/)
+  assert.match(batchArgs["절대 경로인지"], /pid 파일과 받은 경로 인자/)
   assert.equal(batchArgs["키인지"], "아니오")
   assert.match(batchArgs["쓰는 함수"], /finishBaseArgs/)
   assert.match(batchArgs["쓰는 함수"], /openBatch/)
@@ -196,6 +196,12 @@ test("저장된 경로 표가 필수 필드와 함수를 그 파일에 적는다
   assert.equal(reply["키인지"], "아니오")
   assert.match(reply["쓰는 함수"], /reply/)
   assert.match(reply["읽는 함수"], /settleJoin/)
+
+  const report = rowOf(rows, "Progress.lastReport")
+  assert.match(report.파일, /night-log\.schema\.ts/)
+  assert.equal(report["절대 경로인지"], "예")
+  assert.match(report["쓰는 함수"], /nightStep/)
+  assert.match(report["읽는 함수"], /brief/)
 
   const handler = rowOf(rows, "HookLogLine.handler")
   assert.match(handler.파일, /hooks-log\.schema\.ts/)
@@ -209,6 +215,7 @@ test("저장된 경로 표가 필수 필드와 함수를 그 파일에 적는다
   assert.equal(movedFrom["절대 경로인지"], "예")
   assert.equal(movedFrom["키인지"], "아니오")
   assert.match(movedFrom["쓰는 함수"], /migrateLegacyHandoff/)
+  assert.match(movedFrom["읽는 함수"], /readMoves/)
   assert.match(movedFrom["읽는 함수"], /legacyHandoffRefusal/)
 
   const movedTo = rowOf(rows, "Move.to")
@@ -216,6 +223,7 @@ test("저장된 경로 표가 필수 필드와 함수를 그 파일에 적는다
   assert.match(movedTo["절대 경로인지"], /작업 폴더와 휴지통/)
   assert.equal(movedTo["키인지"], "아니오")
   assert.match(movedTo["쓰는 함수"], /migrateLegacyHandoff/)
+  assert.match(movedTo["읽는 함수"], /readMoves/)
   assert.match(movedTo["읽는 함수"], /pruneMoves/)
   assert.match(movedTo["읽는 함수"], /legacyHandoffRefusal/)
 
@@ -223,6 +231,27 @@ test("저장된 경로 표가 필수 필드와 함수를 그 파일에 적는다
   assert.match(ready.파일, /step-ready\.ts/)
   assert.match(ready.필드, /realpathSync/)
   assert.match(ready.필드, /resolve/)
+
+  // 필드 이름이 다른 행의 일부와 겹치거나 짧아, 파일과 필드가 모두 맞는 행을 찾는다
+  for (const [file, field, writer, reader] of [
+    ["config-keys.ts", "finish.specs_dir", "updateConfig", "context"],
+    ["config-keys.ts", "cleanup.orch_dir", "updateConfig", "cleanupSettings"],
+    ["config-keys.ts", "cleanup.previews", "updateConfig", "cleanupSettings"],
+    ["approvals.schema.ts", "source.path", "htmlPreview", "intactSha"],
+    ["launched-workers.schema.ts", "spec", "recordLaunch", "readLaunch"],
+    ["launch-wait-row.ts", "LaunchRequest.args", "deferLaunch", "launchWaits"],
+    ["gate.ts", "active/ 의 파일 이름. orch 루트의 해시", "noteActive", "countActive"],
+    ["refresh-state.ts", "board-refresh/ 의 폴더 이름. 보드 실경로의 해시", "refreshStore", "refreshStore"],
+    ["board-auto-notified.schema.ts", "<보드>#<항목>", "notifyAuto", "notifyAuto"],
+    ["board-checks.schema.ts", "checks 의 열쇠. <보드># 로 시작한다", "boardKey", "boardKey"],
+    ["wait-events.schema.ts", "WaitEventRecords.boards", "checkWaitEvents", "remapWaitEventNotices"],
+    ["issues.schema.ts", '["spec", ...] 열쇠의 지시서', "prepareIssue", "prepareIssue"],
+    ["Orca 의 작업 글", '"원본 지시서 경로(정리용)"', "workerSpecLine", "specPaths"],
+  ]) {
+    const row = rows.find((one) => one.파일 === file && one.필드 === field)
+    assert.ok(row, `행이 없다: ${file} ${field}`)
+    assert.ok(row["쓰는 함수"].includes(writer) && row["읽는 함수"].includes(reader), `함수가 다르다: ${file} ${field}`)
+  }
 
   const copy = rows.find((row) => row.파일.includes("worker-spec-copy.ts"))
   assert.ok(copy, "worker-spec-copy.ts 행이 없다")

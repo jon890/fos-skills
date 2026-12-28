@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict"
 import { existsSync, mkdirSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { beforeEach, describe } from "node:test"
 import { test } from "../../../tests/helpers/repo-path-test.ts"
 import { branches, calls, exists, fx, git, gone, has, hook, idleShell, inWorld, lacks, remoteBranches, runSweep, squashMerge, worktree, type Row } from "../../../tests/fixtures/cleanup-sweep.ts"
@@ -31,8 +31,8 @@ import type { Entry } from "../../lib/cleanup/orphans.schema.ts"
 import { savedText } from "../../lib/fs.ts"
 import { recordLaunch } from "../../lib/launch/launched.ts"
 import { holdRelaunch, HOLD_MS } from "../../lib/launch/relaunch-hold.ts"
-import { stateFile } from "../../lib/state-layout.ts"
-import { DELETE_LIMIT } from "./orphan-delete.ts"
+import { limitStateWait, stateFile } from "../../lib/state-layout.ts"
+import { DELETE_LIMIT, deletionOff } from "./orphan-delete.ts"
 import { sweepLine } from "./output.ts"
 
 let world: OrphanGit
@@ -381,6 +381,25 @@ describe("직전 확인 사이에 생긴 변화", () => {
     assert.ok(entries()[path].would_delete_at)
     beforeConfirm(1, () => (fx.prViews["7"] = { state: "OPEN" }))
     exists(path, await sweep())
+  })
+
+  test("판정 뒤에 작업 폴더의 이름을 바꾸기 시작하면 기다리지 않고 멈추고, 워크트리와 브랜치를 남긴다", async () => {
+    const path = merged("moving")
+    await planned(path)
+    const record = join(fx.repo, ".orch/store-gate/folder-move.json")
+    limitStateWait(50)
+    try {
+      beforeConfirm(1, () => {
+        mkdirSync(dirname(record), { recursive: true })
+        writeFileSync(record, "{}")
+      })
+      exists(path, await runSweep(["--orphans", "--apply"], { code: 1 }))
+      assert.ok(branches().has("moving"))
+      assert.equal(existsSync(record), true)
+      assert.match(inWorld(() => deletionOff(fx.repo)) ?? "", /^작업 폴더의 이름을 바꾸는 중이다/)
+    } finally {
+      limitStateWait(30_000)
+    }
   })
 
   test("판정 뒤에 새로 끊긴 dispatch 가 있는 임시 워크트리는 하루를 다시 세게 남긴다", async () => {

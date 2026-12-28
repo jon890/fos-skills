@@ -3,6 +3,7 @@
 import { basename } from "node:path"
 import { atDefaultRoot } from "../cloud/gate.ts"
 import { cloudEnabled } from "../cloud/records.ts"
+import { visitOther } from "../folder-place.ts"
 import { real } from "../fs.ts"
 import { ConfigError } from "../../core/config.ts"
 import { workSettings, type WorkSettings } from "../machine/machine-config.ts"
@@ -47,7 +48,14 @@ export function workListeners(own: string, settings: WorkSettings, now = Date.no
     found.set(main.run, listener)
   }
   if (process.env.ORCH_DIR) look(real(own))
-  atDefaultRoot(() => listed.repos.forEach(look))
+  // 작업 폴더를 정하지 못한 저장소 하나 때문에 나머지 메인에 알리지 못하면 안 된다. 그 저장소는 확인하지 못한 것으로 남긴다
+  const visit = (repo: string) =>
+    visitOther(
+      repo,
+      () => look(repo),
+      (error) => void failures.push({ repo, error }),
+    )
+  atDefaultRoot(() => listed.repos.forEach(visit))
   return { listeners: [...found.values()], failures }
 }
 

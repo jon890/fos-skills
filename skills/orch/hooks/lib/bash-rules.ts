@@ -9,10 +9,10 @@
 //     따옴표나 역슬래시로 쪼갠 낱말(`g"h"`, `me\rge`)도 셸과 규칙은 한 낱말로 읽는다. 그래서 정규식은 searchText 가 만든 글에 댄다.
 //     따옴표 안, 주석, heredoc 본문을 빼는 일은 규칙이 한다. 여기서는 빼지 않는다.
 
-import { readFileSync, statSync } from "node:fs"
+import { existsSync, readFileSync, statSync } from "node:fs"
 import { createRequire } from "node:module"
 import { dirname, join, resolve } from "node:path"
-import { workFolderName } from "../../scripts/lib/work-folder.ts"
+import { WORK_FOLDER_NAMES } from "../../scripts/lib/work-folder.ts"
 import type { shortPolls } from "../block-gh-poll.ts"
 import type { unqueuedHeavy } from "../block-unqueued-heavy.ts"
 
@@ -63,7 +63,10 @@ function requiredHere(cwd: string): RegExp[] {
                 .replace(/^gitdir: /, "")
                 .trim(),
             ).replace(/\/worktrees\/[^/]+$/, "")
-        const { heavy } = JSON.parse(readFileSync(join(dirname(common), workFolderName(), "config.json"), "utf8"))
+        // 두 이름 가운데 설정이 있는 쪽을 읽는다. 폴더 판단은 규칙이 한다
+        const file = WORK_FOLDER_NAMES.map((name) => join(dirname(common), name, "config.json")).find((path) => existsSync(path))
+        if (file === undefined) return []
+        const { heavy } = JSON.parse(readFileSync(file, "utf8"))
         return heavy.require_slot.map((source: string) => new RegExp(source))
       }
       if (dir === dirname(dir)) return []

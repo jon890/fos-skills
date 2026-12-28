@@ -17,6 +17,7 @@ import { findMain } from "../coordinator/main-coordinator.ts"
 import { notifyRun } from "../coordinator/run-notice.ts"
 import { moveToTrash } from "../spec/spec.ts"
 import { run } from "../proc.ts"
+import { visitOther } from "../folder-place.ts"
 
 export type FeedbackRepo = { name: string; path: string }
 export type FeedbackRow = { repo: FeedbackRepo; candidate: Candidate; group: string; detail?: string; pr?: number; version?: string; resultStatus?: string }
@@ -34,19 +35,24 @@ function canonical(path: string): string {
 
 // 후보 폴더 하나와 그것을 함께 쓰는 등록 저장소들. Orca 에는 저장소와 그 하위 폴더, 워크트리가 따로 등록될 수 있고 이들의 후보 폴더는 하나다.
 // repo 는 git 루트로 등록한 저장소이고, 그런 등록이 없으면 먼저 나온 것이다. repos 는 등록된 순서다.
-export type FeedbackFolder = { dir: string; repo: FeedbackRepo; repos: FeedbackRepo[] }
+// unread 는 작업 폴더를 정하지 못해 읽지 못한 이유다. 그때 dir 은 비었다. 목록에서 빼면 거기 있는 대표 후보를 없는 것으로 보고 중복 후보를 기각한다
+export type FeedbackFolder = { dir: string; repo: FeedbackRepo; repos: FeedbackRepo[]; unread?: string }
 
 // 저장소마다 후보 폴더를 도는 곳은 모두 이 목록을 돈다. 등록된 이름마다 읽으면 같은 후보를 두 번 센다
 export function feedbackFolders(repos: FeedbackRepo[]): FeedbackFolder[] {
-  const byDir = new Map<string, FeedbackRepo[]>()
+  const byDir = new Map<string, { shared: FeedbackRepo[]; unread?: string }>()
   for (const repo of repos) {
+    const dirOf = () => pathOf("feedback", repo.path)
+    let unread: string | undefined
+    // 하나만 물었으면 그 저장소의 오류를 그대로 낸다
+    const dir = repos.length > 1 ? visitOther(repo.path, dirOf, (why) => void (unread = why)) : dirOf()
     // 링크로 같은 곳을 가리키는 폴더도 하나로 본다
-    const key = realPath(pathOf("feedback", repo.path))
-    byDir.set(key, [...(byDir.get(key) ?? []), repo])
+    const key = dir === undefined ? mainCheckout(repo.path) : realPath(dir)
+    byDir.set(key, { shared: [...(byDir.get(key)?.shared ?? []), repo], unread })
   }
-  return [...byDir.values()].map((shared) => {
+  return [...byDir.values()].map(({ shared, unread }) => {
     const repo = shared.find((row) => real(row.path) === mainCheckout(row.path)) ?? shared[0]
-    return { dir: pathOf("feedback", repo.path), repo, repos: shared }
+    return unread === undefined ? { dir: pathOf("feedback", repo.path), repo, repos: shared } : { dir: "", repo, repos: shared, unread }
   })
 }
 
@@ -75,8 +81,8 @@ export function localFeedbackCount(repoPath: string, repos: FeedbackRepo[] = fee
   if (cache && time - cache.at >= 0 && time - cache.at <= BOARD_CACHE_MS) entries = cache.entries
   const sendable = new Set(entries.map((row) => `${row.repo}\t${row.slug}\t${row.status}`))
   let count = 0
-  for (const { dir, repo, repos: shared } of feedbackFolders(coreBoard ? repos : repos.filter((row) => canonical(row.path) === current))) {
-    if (!existsSync(dir)) continue
+  for (const { dir, repo, repos: shared, unread } of feedbackFolders(coreBoard ? repos : repos.filter((row) => canonical(row.path) === current))) {
+    if (unread !== undefined || !existsSync(dir)) continue
     // 하위 폴더에서 열었어도 이 저장소의 것이다. 남긴 쪽(repo)의 경로만 보면 다른 저장소로 읽힌다
     const own = shared.some((row) => canonical(row.path) === current)
     for (const candidate of scan(dir).candidates) {
@@ -106,8 +112,12 @@ export function pendingFeedback(repoPath: string, repos: FeedbackRepo[]): Pendin
   const coreBoard = core !== undefined && canonical(core.path) === current
   const here = repos.find((row) => canonical(row.path) === current) ?? { name: basename(current), path: current }
   const out: PendingFeedback = { rows: [], errors: [] }
-  for (const { dir, repo, repos: shared } of feedbackFolders(coreBoard ? [here, ...repos.filter((row) => row !== here)] : [here])) {
+  for (const { dir, repo, repos: shared, unread } of feedbackFolders(coreBoard ? [here, ...repos.filter((row) => row !== here)] : [here])) {
     const own = shared.includes(here)
+    if (unread !== undefined) {
+      out.errors.push({ repo, here: own, reason: unread })
+      continue
+    }
     if (!existsSync(dir)) continue
     try {
       readdirSync(dir)
@@ -229,7 +239,12 @@ export function collectFeedback(repos = feedbackRepos(), trash = feedbackTrash()
   const unreadRepos = new Set<string>()
   const unread = new Set<string>()
   const folders = feedbackFolders(repos)
-  for (const { dir, repo } of folders) {
+  for (const { dir, repo, unread: why } of folders) {
+    if (why !== undefined) {
+      unreadRepos.add(repo.name)
+      errors.push(`${repo.name}\t${why}`)
+      continue
+    }
     if (!existsSync(dir)) continue
     try {
       readdirSync(dir)

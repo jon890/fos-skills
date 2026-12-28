@@ -33,6 +33,7 @@ import { forgetLookups, isAncestor, openHeadsNow } from "./prs.ts"
 import type { Pr } from "./shared.ts"
 import { releaseDispatches } from "./terminals.ts"
 import { removeWorktree } from "./worktrees.ts"
+import { folderDoubt } from "../../lib/folder-place.ts"
 
 // 한 차례에 저장소 하나에서 지우는 수. 판정에 결함이 있을 때 한 번에 모두 잃지 않게 한다. 근거는 설계의 "한 차례의 상한" 이 갖는다
 export const DELETE_LIMIT = 5
@@ -57,6 +58,9 @@ type Job = { ctx: StepContext; state: StepState; base: string; entries: Entries 
 
 // 지우지 않는 이유. 지워도 되면 null 이다. 설정이 틀렸거나 읽지 못하면 지우지 않는다
 export function deletionOff(repo: string): string | null {
+  // 폴더를 정하지 못하면 띄운 기록이 비어 보여 살아 있는 worker 의 것을 지울 수 있다
+  const doubt = folderDoubt(repo)
+  if (doubt !== null) return doubt
   try {
     return readKeys(loadConfig(repo), "cleanup", ["orphan"]).orphan?.delete === false ? "설정 cleanup.orphan.delete 가 false 다" : null
   } catch (e) {

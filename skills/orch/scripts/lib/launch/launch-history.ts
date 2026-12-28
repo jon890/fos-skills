@@ -5,6 +5,7 @@ import type { Launch } from "./launched-workers.schema.ts"
 import { parseLaunchHistory, type LaunchHistory } from "./launch-history.schema.ts"
 import { stateFile, type StateFile } from "../state-layout.ts"
 import { savedText } from "../fs.ts"
+import { livePathOr } from "../folder-paths.ts"
 
 // 할 일 수는 「## 할 일」 절의 맨 앞 번호 목록(`1. `) 수, 절이 없으면 null 이다.
 // 파일 수는 지시서 전체의 백틱 조각 가운데 경로 꼴(공백 없이 `/` 가 들어가거나 `이름.확장자`)의 서로 다른 수다. URL 과 `:줄` 꼬리는 뺀다
@@ -28,7 +29,7 @@ export function launchHistory(repo: string, skipped?: () => void): LaunchHistory
   return text.split("\n").flatMap((line, index) => {
     if (!line.trim()) return []
     const row = parseLaunchHistory(line)
-    if (row) return [row]
+    if (row) return [{ ...row, spec: livePathOr(row.spec) }]
     process.stderr.write(`LAUNCH-HISTORY-SKIP ${file}:${index + 1} 손상된 줄을 건너뛴다\n`)
     skipped?.()
     return []
