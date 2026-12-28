@@ -9,6 +9,8 @@ import type { CiCheck } from "../../core/checks.ts"
 
 export type Outside = {
   refreshPage(query: string | null, cwd: string, timeoutMs: number): RunResult
+  // 한도 카운터의 지금 헤더를 읽는 실제 조회 하나(doctor/gh-usage-report.ts). 한도를 1 쓴다. 막힌 때에도 헤더를 보려고 한도 초과 표시, 남길 몫, 캐시를 거치지 않는다
+  counterHead(query: string[], cwd: string): RunResult
   // 배포 workflow 의 최근 실행(머지 뒤 마무리 queue/finish-pr.ts, 보드 동기화, 후속 일). 출력은 gh 의 JSON 글 그대로다. timeoutMs 는 준 때만 넘긴다
   deployRuns(q: { branch: string; workflow: string }, read: { cwd: string; timeoutMs?: number }): RunResult
   // 상주 루프의 base workflow 실패 조회(체크 알림 loop/steps/ci.ts, 클라우드 PR loop/steps/cloud-notices.ts)
@@ -21,6 +23,7 @@ const real: Outside = {
   // 예약 하나가 실제 요청 하나와 맞도록 자동 페이지 순회와 거절 뒤 확인 호출을 하지 않는다.
   refreshPage: (query, cwd, timeoutMs) =>
     run([ghBin(), "api", "--hostname", "github.com", "-i", ...(query === null ? ["rate_limit"] : ["graphql", "-f", "query=" + query])], { cwd, timeoutMs, killSignal: "SIGKILL" }),
+  counterHead: (query, cwd) => run([ghBin(), "api", "--hostname", "github.com", "-i", ...query], { cwd, timeoutMs: 15_000 }),
   deployRuns: (q, read) =>
     gh(["run", "list", "--branch", q.branch, "--workflow", q.workflow, "--limit", "15", "--json", "headSha,status,conclusion"], {
       cwd: read.cwd,
