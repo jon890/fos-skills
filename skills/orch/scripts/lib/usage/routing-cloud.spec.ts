@@ -168,6 +168,54 @@ test("세션이 PR 을 닫고 같은 작업 표시로 다시 만들면 새 PR �
   )
 })
 
+test("적은 뒤 같은 세션이 다시 연 PR 도 적고, 앞 PR 의 CI 와 시간은 다시 세지 않는다", async () => {
+  const sibling = (number: number, createdAt: string, mergedAt: string) => ({
+    ...PR,
+    number,
+    url: `https://github.com/test/repo/pull/${number}`,
+    createdAt,
+    mergedAt,
+    body: "<!-- orch-cloud job1 -->",
+  })
+  const earlier = sibling(5, "2026-11-06T01:05:00Z", "2026-11-06T02:00:00Z")
+  f.state.siblings = [earlier]
+  f.state.pr = earlier as typeof f.state.pr
+  f.save()
+  save(cloud("job1", { pr: 5 }))
+  await sweepRouting(f.dir, SWEPT)
+  f.state.siblings = [earlier, sibling(7, "2026-11-07T05:00:00Z", "2026-11-07T05:30:00Z")]
+  f.save()
+  await sweepRouting(f.dir, SWEPT + 2 * 86_400_000)
+  assert.deepEqual(
+    f.rows().map((row) => [row.pr, mergeMinutes(row).value]),
+    [
+      [5, 60],
+      [7, null],
+    ],
+  )
+  const ran = f
+    .calls()
+    .map((call) => decodeURIComponent(String(call[1])))
+    .filter((endpoint) => endpoint.includes("/actions/runs?"))
+  assert.match(ran.at(-1)!, /created=2026-11-06T02:00:00\.000Z\.\./)
+})
+
+for (const [name, quoted] of [
+  ["코드 블록", "```\n<!-- orch-cloud job1 -->\n```"],
+  ["인용문", "> <!-- orch-cloud job1 -->"],
+] as const) {
+  test(`${name}에 옮겨 적은 작업 표시로는 맥 PR 을 클라우드 작업에 붙이지 않는다`, async () => {
+    save(cloud("job1", { pr: 5 }))
+    body(quoted)
+    macLaunch("2026-11-06T01:05:00Z")
+    await recordRouting(f.dir, 7, "merged")
+    assert.deepEqual(
+      f.rows()[0].dispatches.map((d) => [d.dispatch, d.opened_pr]),
+      [["ctx_a", true]],
+    )
+  })
+}
+
 test("PR 번호를 아직 모르는 작업은 본문의 작업 표시로 연결한다", async () => {
   save(cloud("job1", { pr: null, prBy: undefined }))
   body("<!-- orch-cloud job1 -->")

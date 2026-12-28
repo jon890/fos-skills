@@ -651,11 +651,15 @@ async function collect(repo: string, pr: number, outcome: Outcome, sweep?: Sweep
   const target = apiTarget(info.url)
   if (!target) throw new Error("PR URL 형식 오류")
   if (routingRecords(repo).some((row) => row.pr === pr && row.repo.toLowerCase() === target.slug.toLowerCase() && (row.outcome === outcome || row.outcome === "merged"))) return
+  const siblings = branchPrs(repo, info.headRefName, sweep)
   const {
     mac: rows,
     cloud: { runs: cloud, opener: openedBy, sure },
-  } = runsFor(info, branchPrs(repo, info.headRefName, sweep), history, clouds)
+  } = runsFor(info, siblings, history, clouds)
   if (!rows.length && !cloud.length) return
+  // 세션이 같은 브랜치의 앞 PR 뒤에 다시 연 PR 이면, 앞 PR 의 CI 와 시간을 다시 세지 않는다
+  const after = previousEnd(info, siblings)
+  const carried = cloud.some((run) => run.launchedAt! <= after)
   const review = fetched(() => reviews(repo, target, pr))
   const first = review?.first_reviews[0] ?? null
   const size = fetched(() => prSize(repo, target, info))
@@ -673,7 +677,8 @@ async function collect(repo: string, pr: number, outcome: Outcome, sweep?: Sweep
     const starts = assignments.flatMap((row) => (row.first_dispatch && ids.has(row.first_dispatch) && Number.isFinite(ms(row.first_started_at)) ? [ms(row.first_started_at)] : []))
     return Math.min(ms(dispatches[0].at), ...starts)
   }
-  const since = Math.min(rows.length ? activityStart(rows) : Infinity, ...cloud.map((run) => run.launchedAt!))
+  const started = Math.min(rows.length ? activityStart(rows) : Infinity, ...cloud.map((run) => run.launchedAt!))
+  const since = carried ? Math.max(started, after) : started
   const ci = fetched(() => {
     // 현재 커밋 목록에서 사라진 force-push head도 브랜치 실행 이력에는 남는다.
     const created = `${rows.length && since >= ms(rows[0].at) ? rows[0].at : new Date(since).toISOString()}..${info.mergedAt ?? info.closedAt}`
@@ -805,8 +810,9 @@ async function collect(repo: string, pr: number, outcome: Outcome, sweep?: Sweep
     tokens_source: tokens.tokens_source,
     tokens_reader: TOKENS_READER,
     events: message || ci ? { ready_at: message?.ready_at ?? null, questions: message?.asked ?? null, ci: ci?.runs ?? null } : null,
-    // 클라우드 세션은 사용자 답을 기다리지 않는다. 0 이어야 띄운 때부터 머지까지의 시간이 비교에 든다
-    minutes_waiting_user_to_end: rows.length ? (message?.minutes_waiting_user_to_end ?? null) : 0,
+    // 클라우드 세션은 사용자 답을 기다리지 않는다. 0 이어야 띄운 때부터 머지까지의 시간이 비교에 든다.
+    // 다시 연 PR 은 띄운 때부터 재면 앞 PR 의 시간이 들어 모름으로 둔다
+    minutes_waiting_user_to_end: carried ? null : rows.length ? (message?.minutes_waiting_user_to_end ?? null) : 0,
   })
 }
 

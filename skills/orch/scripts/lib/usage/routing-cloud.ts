@@ -10,7 +10,7 @@ import { relative } from "node:path"
 import { canonicalModel, CURRENT_FAMILY_IDS } from "../../core/model-names.ts"
 import type { CloudRecord, CloudWork } from "../cloud/cloud-sessions.schema.ts"
 import { actualOf } from "../cloud/prompt.ts"
-import { prBasis } from "../cloud/track.ts"
+import { prBasis, writtenLines } from "../cloud/track.ts"
 import { realPath } from "../fs.ts"
 import { measureInput, unmeasured } from "../launch/work-assignment.ts"
 import type { RoutingRecord } from "./routing-log.schema.ts"
@@ -19,7 +19,7 @@ type Json = Record<string, any>
 type Dispatch = RoutingRecord["dispatches"][number]
 
 const ms = (value: unknown): number => (typeof value === "string" ? Date.parse(value) : NaN)
-const MARK_LINE = /^[ \t]*<!-- orch-cloud ([\w-]+) -->[ \t\r]*$/gm
+const MARK_LINE = /^<!-- orch-cloud ([\w-]+) -->$/
 
 export const cloudDispatchId = (id: string): string => `cloud:${id}`
 
@@ -56,7 +56,8 @@ export type CloudRuns = { runs: CloudRecord[]; opener: CloudRecord | null; sure:
 export function cloudRunsOf(records: CloudRecord[], pr: Json, after: number, macBefore: boolean): CloudRuns {
   const created = ms(pr.createdAt)
   const body = typeof pr.body === "string" ? pr.body : ""
-  const marks = [...body.matchAll(MARK_LINE)].map(([, id]) => id)
+  // 코드 블록이나 인용문에 옮겨 적은 표시는 그 작업을 말한 것이지 그 작업의 PR 이라는 뜻이 아니다
+  const marks = writtenLines(body).flatMap((line) => MARK_LINE.exec(line.trim())?.[1] ?? [])
   const none = { runs: [], opener: null, sure: null }
   // 우리 기록에 없는 표시는 상대 인스턴스의 PR 이다
   if (marks.length && !records.some((row) => marks.includes(row.id))) return none
