@@ -25,7 +25,7 @@ const refs = [
   { id: "r3", open: false, prs: [] },
 ]
 
-test("앞 PR 이 큐 차례이고 뒤 PR 의 worker 가 답을 기다리면 앞 줄은 작업 중, 뒤 줄은 답 기다림이고 큐가 관여한 줄에는 터미널 단추가 없다", () => {
+test("앞 PR 이 큐 차례이고 뒤 PR 의 worker 가 답을 기다리면 앞 줄은 작업 중, 뒤 줄은 답 기다림이고 큐가 관여한 줄에는 터미널 버튼이 없다", () => {
   const rows = [assigned("a", "r1", { status: "done" }), assigned("b", "r2")]
   const activity = boardActivity(rows, [], input(["b"]), { item: {}, activePrs: [41] }, refs)
   assert.deepEqual(activity.rows.get("r1"), { working: true, answering: false, terminal: undefined })
@@ -34,7 +34,7 @@ test("앞 PR 이 큐 차례이고 뒤 PR 의 worker 가 답을 기다리면 앞 
   assert.equal(activity.steps.size, 0)
 })
 
-test("답한 뒤에는 두 PR 줄이 함께 작업 중이고, worker 가 하나로 특정되는 줄만 터미널 단추를 가진다", () => {
+test("답한 뒤에는 두 PR 줄이 함께 작업 중이고, worker 가 하나로 특정되는 줄만 터미널 버튼을 가진다", () => {
   const rows = [assigned("a", "r1"), assigned("b", "r2"), assigned("c", "r2")]
   const three = input([], [worker("a"), worker("b"), worker("c")])
   const activity = boardActivity(rows, [], three, undefined, refs)

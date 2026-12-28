@@ -84,7 +84,7 @@ test("저장된 실제 단계 번호로 두 줄을 동시에 표시하고 완료
   assert.equal(view.workers.get(rows[0])?.relativeTime, "3분 전")
 })
 
-test("실제 단계가 둘로 갈리면 제목에만 표시하고 두 워커가 같은 단계에서 일하면 단추를 숨긴다", () => {
+test("실제 단계가 둘로 갈리면 제목에만 표시하고 두 워커가 같은 단계에서 일하면 버튼을 숨긴다", () => {
   const ambiguous = row("a", { "feature-steps": "2,3" })
   const one = boardActivity([ambiguous], steps, input)
   assert.equal(one.active, true)
@@ -93,7 +93,7 @@ test("실제 단계가 둘로 갈리면 제목에만 표시하고 두 워커가 
   assert.deepEqual(both.steps.get(1), { working: true, answering: false, terminal: undefined })
 })
 
-test("새 배정과 같은 워크트리를 써도 옛 dispatch에는 활동과 전환 단추가 생기지 않는다", () => {
+test("새 배정과 같은 워크트리를 써도 옛 dispatch에는 활동과 전환 버튼이 생기지 않는다", () => {
   const rows = [row("old", { worktree: workers[0].worktree }), row("a", { status: "done" }), row("a", { status: "lost" })]
   assert.equal(boardActivity(rows, steps, input).workers.size, 0)
   const legacy = row("a", { dispatch: null, at: "2026-12-08T01:29:00Z" })
@@ -175,7 +175,7 @@ test("머지 단계가 완료됐거나 현재 PR의 단계를 특정할 수 없�
   }
 })
 
-test("큐와 워커가 같은 단계에 있으면 단계 단추만 숨기고 다른 단계의 답 기다림은 유지한다", () => {
+test("큐와 워커가 같은 단계에 있으면 단계 버튼만 숨기고 다른 단계의 답 기다림은 유지한다", () => {
   const rows = [row("a", { "feature-steps": "2" }), row("b", { "feature-steps": "3" })]
   const view = boardActivity(
     rows,

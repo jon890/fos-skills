@@ -1,4 +1,4 @@
-// 보드 창의 「끝난 업무 맞추기」(u)를 누른 뒤의 단추, 결과 줄, 알림을 본다. 회차를 돌리는 bin/refresh.ts 의 답은 가짜다.
+// 보드 창의 「끝난 업무 맞추기」(u)를 누른 뒤의 버튼, 결과 줄, 알림을 본다. 회차를 돌리는 bin/refresh.ts 의 답은 가짜다.
 // 스펙: docs/features/board/board-refresh/spec.md REQ10
 //
 // 실행: node --test extensions/work-board/tests/refresh-pane.spec.ts
@@ -82,7 +82,7 @@ test("u 를 누르면 입력란에 글을 채우지 않고 90초 제한으로 �
   assert.equal(init?.timeoutMs, 90_000)
 })
 
-test("도는 동안 단추는 맞추는 중이고, 두 번 눌러도 회차는 한 번만 돈다. 끝나면 다시 누를 수 있다", async () => {
+test("도는 동안 버튼은 맞추는 중이고, 두 번 눌러도 회차는 한 번만 돈다. 끝나면 다시 누를 수 있다", async () => {
   let finish: (reply: Reply) => void = () => {}
   const b = await board({ reply: () => new Promise<Reply>((done) => (finish = done)) })
   await b.press()
