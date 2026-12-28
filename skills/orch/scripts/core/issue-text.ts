@@ -156,11 +156,17 @@ export function sharedCloseDecision(decisions: CloseDecision[]): { reason: "comp
   return { reason: "completed", prs: [...prs].sort((a, b) => Number(a) - Number(b)) }
 }
 
-// 자동으로 닫지 않는 완료 후보도 예시 코드와 인용 글은 근거로 삼지 않는다.
-function evidenceLines(body: string, marker: string): string[] | null {
+const CHECKLIST = "<!-- orch-completion-checklist -->"
+const COMPLETES = "<!-- orch-completes-issue -->"
+const APPROVE = "<!-- orch-approve-completion v1 -->"
+
+// 예시 코드와 인용 글은 근거로도, 남은 할 일로도 보지 않는다. start 는 표식 다음 줄이고, 표식이 없거나 두 번 있으면 -1 이다
+function scan(body: string, marker: string): { lines: string[]; start: number; open: boolean } {
   const lines = body.replaceAll("\r\n", "\n").split("\n")
   let fence = "",
-    start = -1
+    start = -1,
+    repeated = false,
+    open = false
   // 본문 시작 열은 목록 기호의 길이와 뒤따르는 공백에 따라 달라진다.
   const columns = [0]
   let emptyItem = false
@@ -209,17 +215,26 @@ function evidenceLines(body: string, marker: string): string[] | null {
       lines[i] = ""
       continue
     }
-    if (marker === "<!-- orch-completion-checklist -->" && listed && content.startsWith("[ ]")) return null
+    if (listed && content.startsWith("[ ]")) open = true
     if (line.trimEnd() === marker) {
-      if (start !== -1) return null
+      repeated = start !== -1
+      if (repeated) break
       start = i + 1
     }
   }
-  return start < 0 ? null : lines.slice(start)
+  return { lines, start: repeated ? -1 : start, open }
 }
 
+function evidenceLines(body: string, marker: string): string[] | null {
+  const { lines, start, open } = scan(body, marker)
+  return start < 0 || (marker === CHECKLIST && open) ? null : lines.slice(start)
+}
+
+// 본문에 체크하지 않은 할 일이 있는가
+export const hasOpenTask = (body: string): boolean => scan(body, "").open
+
 export function completedChecklist(body: string): boolean {
-  const lines = evidenceLines(body, "<!-- orch-completion-checklist -->")
+  const lines = evidenceLines(body, CHECKLIST)
   if (!lines || !/^[-*+] \[[xX]\] \S/.test(lines[0] ?? "")) return false
   for (const line of lines) {
     if (!line.trim()) break
@@ -229,9 +244,57 @@ export function completedChecklist(body: string): boolean {
 }
 
 export function completesIssue(body: string, repo: string): string | null {
-  const line = evidenceLines(body, "<!-- orch-completes-issue -->")?.[0]
+  const line = evidenceLines(body, COMPLETES)?.[0]
   const issue = parseIssueAddress(line)
   return issue && sameRepo(issue.repo, repo) && line === issue.url ? issueKey(line) : null
+}
+
+// 목록 기호와 체크 표시를 뗀 글. 체크만 바꾼 줄은 앞 개정과 같은 줄로 본다
+const bareLine = (line: string): string =>
+  line
+    .trim()
+    .replace(/^[-*+] (?:\[[ xX]\] )?/, "")
+    .trim()
+
+// 마지막 편집자가 완료 목록 전체를 새로 넣었는가. 한 줄이라도 앞 개정에 있던 글이면 다른 사람이 쓴 목록에 체크만 한 것일 수 있다
+export function insertedChecklist(body: string, before: string): boolean {
+  if (!completedChecklist(body)) return false
+  const old = new Set(before.split(/\r?\n/).map(bareLine))
+  const lines = evidenceLines(body, CHECKLIST)!
+  const end = lines.findIndex((line) => !line.trim())
+  return lines.slice(0, end < 0 ? undefined : end).every((line) => !old.has(bareLine(line)))
+}
+
+// 마지막 편집자가 이슈 완료 표식과 주소를 새로 넣었는가
+export function insertedCompletion(body: string, before: string, repo: string): boolean {
+  return completesIssue(body, repo) !== null && !before.includes(COMPLETES)
+}
+
+// 완료 근거로 쓴 본문의 한 개정. at 은 마지막으로 고친 시각이고, 고친 적이 없으면 만든 시각이다
+export type BodyRevision = { url: string; id: string; at: string; sha: string }
+
+// 쓰기 권한자가 이슈 댓글로 다는 승인. 본문이 바뀌면 sha 와 시각이 달라져 다시 승인해야 한다
+export const approvalText = (rev: BodyRevision): string => `${APPROVE}\n${rev.url} ${rev.id} ${rev.at} ${rev.sha}`
+
+export const approves = (comment: string, rev: BodyRevision): boolean => comment.replaceAll("\r\n", "\n").trim() === approvalText(rev)
+
+const CLOSE_STAMP = /<!-- orch-issue-close ([\w-]+) -->$/
+
+export const closeStamp = (token: string): string => `<!-- orch-issue-close ${token} -->`
+export const closeToken = (body: string): string | null => CLOSE_STAMP.exec(body.trimEnd())?.[1] ?? null
+
+// 이슈에 남기는 완료 근거. 사람이 어떤 근거로 닫혔는지와 되돌리는 법을 알 수 있게 한다
+export function evidenceComment(reasons: string[], token: string): string {
+  return [
+    "완료 근거를 확인해 이 이슈를 자동으로 닫습니다.",
+    reasons.map((one) => `- ${one}`).join("\n"),
+    "남은 일이 있으면 이슈를 다시 열어 주세요. 다시 연 이슈는 같은 근거로 닫지 않습니다.",
+    closeStamp(token),
+  ].join("\n\n")
+}
+
+export function withheldComment(token: string): string {
+  return ["완료 근거를 확인했지만 닫기 직전에 이슈가 바뀌어 닫지 않았습니다.", closeStamp(token)].join("\n\n")
 }
 
 // ---- PR 본문 ----
