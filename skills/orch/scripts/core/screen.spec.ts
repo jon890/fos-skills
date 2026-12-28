@@ -3,7 +3,7 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { CODEX_APPROVAL, CODEX_LIMIT_REQUEST } from "../../tests/fixtures/worker-screens.ts"
-import { backgroundWork, choicePrompt, otherAccountPrompt, readScreen, stallHash } from "./screen.ts"
+import { backgroundWork, choicePrompt, grokPermission, otherAccountPrompt, readScreen, stallHash } from "./screen.ts"
 
 function claudeScreen(status: string): string[] {
   return `⏺ 검사를 다시 돌린다.
@@ -176,6 +176,21 @@ describe("선택 창", () => {
   for (const [label, screen] of ignored) {
     test(`선택 창이 아니다: ${label}`, () => {
       assert.equal(choicePrompt(screen.split("\n")), null)
+    })
+  }
+})
+
+describe("Grok 의 허락 창", () => {
+  const PROMPT = "  A permission rule may apply to this action, so always-approve leaves it to you.\n  Yes, proceed\n  No, reject"
+  for (const [label, screen, expected] of [
+    ["안내 문구와 번호 없는 선택지", PROMPT, true],
+    ["첫 줄이 Always allow 이고 안내 문구가 없다", "  Always allow: example-tool\n  Yes, proceed\n  No, reject", true],
+    ["커서와 번호가 붙은 선택지", "  ❯ 1. Yes, proceed\n    2. No, reject", true],
+    ["답변 본문이 인용했다", `⏺ 화면에 이렇게 떴다.\n${PROMPT}\n───────────────\n❯\n───────────────`, false],
+    ["빈 화면이다", "", false],
+  ] as const) {
+    test(`${expected ? "알아본다" : "아니다"}: ${label}`, () => {
+      assert.equal(grokPermission(screen.split("\n")), expected)
     })
   }
 })

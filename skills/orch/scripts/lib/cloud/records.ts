@@ -19,7 +19,7 @@ import { withOwnerLock } from "../owner-lock.ts"
 import { launchBranch } from "../spec/spec.ts"
 import { cloudOnlySpec } from "../spec/spec-frontmatter.ts"
 import { stateFile, type StatePlace } from "../state-layout.ts"
-import { parseCloudRecords, type CloudRecord, type CloudState, type OrderKind, type OrderOutcome, type PrBasis } from "./cloud-sessions.schema.ts"
+import { parseCloudRecords, type CloudRecord, type CloudState, type CloudWork, type OrderKind, type OrderOutcome, type PrBasis } from "./cloud-sessions.schema.ts"
 import { orderText, startText } from "./confirm.ts"
 import { livePathOr, liveWait } from "../folder-paths.ts"
 
@@ -141,7 +141,9 @@ export function cloudLine(row: CloudRecord, now = Date.now()): string {
 
 // ---- 상태 전이 ----
 
-export function newCloudRecord(row: LaunchWait, spec: { path: string; title: string; branch: string; model: string; effort: string | null; base?: string | null }, now: number): CloudRecord {
+type NewSpec = { path: string; title: string; branch: string; model: string; effort: string | null; base?: string | null; work?: CloudWork }
+
+export function newCloudRecord(row: LaunchWait, spec: NewSpec, now: number): CloudRecord {
   return {
     id: row.id,
     state: "starting",
@@ -171,6 +173,7 @@ export function newCloudRecord(row: LaunchWait, spec: { path: string; title: str
     note: null,
     row: structuredClone(row),
     returning: false,
+    ...(spec.work ? { work: spec.work } : {}),
   }
 }
 

@@ -128,6 +128,7 @@ const BOARD_OPTIONS: Record<string, object> = {
   "board sync": flags(parsed("board/board-sync.ts").filter((name) => !SYNC_INTERNAL.includes(name))),
   "board refresh": flags(parsed("board/board-refresh.ts")),
   "board audit": flags(parsed("board/board-audit.ts")),
+  "board routine": {},
   "board tidy": flags(parsed("board/board-tidy.ts")),
   "board release": flags(parsed("board/board-release.ts")),
   "board follow": flags(parsed("board/board-follow.ts")),
@@ -216,7 +217,7 @@ const FEEDBACK: Record<string, string[]> = {
   notify: ["trash"],
 }
 const NIGHT: Record<string, string[]> = {
-  add: ["section", "text", "repo", "run"],
+  add: ["section", "text", "item", "recommend", "keep", "repo", "run"],
   check: ["repo", "run"],
   morning: ["repo", "run", "not-main"],
   brief: ["file", "report", "repo", "run"],
