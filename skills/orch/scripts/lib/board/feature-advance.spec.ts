@@ -167,3 +167,19 @@ test("열린 구현 차수가 있는데 verify 줄 없이 5/5 가 머지되면 v
   assert.equal(lineOf(lines, 7), "✓ 7. 기능 implementation 5/5")
   assert.equal(plan.add, null, "3/5, 4/5 가 남았는데 verify 줄을 더했다")
 })
+
+test("2/5, 3/5, 4/5 의 단계 줄이 아직 없어도 먼저 머지된 5/5 는 verify 를 남긴다", (t) => {
+  const repo = tempDir("feature-split-", t)
+  const { plan, lines } = merge(repo, splitItem([1], [5], [1, 5]), "1205", false)
+  assert.equal(lineOf(lines, 7), "✓ 7. 기능 implementation 5/5")
+  assert.equal(lineOf(lines, 8), "  8. 기능 verify", "띄우지 않은 차수가 남았는데 verify 를 닫았다")
+  assert.equal(plan.add, null)
+})
+
+test("구현 단계 줄이 미리 있어도 스펙 PR 머지는 설계 단계 줄을 더한다", (t) => {
+  const repo = tempDir("feature-split-", t)
+  const item = featureItem([{ ...row(1, 1201), "feature-steps": "1" }])
+  item.details.splice(0, 3, { text: "1. 기능 spec", done: false }, { text: "3. 기능 implementation", done: false })
+  const { lines } = merge(repo, item, "1201", false)
+  assert.equal(lines.at(-1), "  4. [auto] 기능 technical-design (앞 사건: #1201 merge)", "설계 단계 줄을 빠뜨렸다")
+})
