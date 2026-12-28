@@ -47,6 +47,9 @@ const NOTHING = [
   "BOARD-PR-ROW-KEPT",
   "BOARD-PR-ROW-UNASSIGNED",
   "BOT-PR-QUEUED",
+  "CODEX-CAP-MOVED",
+  "CODEX-CAP-NEAR",
+  "CODEX-CAP-REACHED",
   "CLOUD-CI-WAIT",
   "CLOUD-IDLE",
   "CLOUD-PR-BASE",
@@ -93,6 +96,9 @@ export const NOTICE_NEXT: NextRule[] = [
   [/^WORKER-IDLE \S+ exited /, LOST],
   [/^WORKER-IDLE (\S+)/, (m) => `\`orch worker continue --dispatch ${m[1]}\``],
   [/^WORKER-STALLED (\S+)/, (m) => `\`orch worker screen <터미널>\` 로 화면을 보고 \`orch worker send --dispatch ${m[1]} --no-reply --body "<이어서 할 일>"\``],
+  [/^CODEX-CAP-STOPPED (\S+)/, "본문의 이유를 해결한다. 제공자가 없어서면 한도가 풀리는 시각과 멈춘 일을 사용자에게 알린다. 지시서에 재개 절을 적고 본문의 명령으로 다시 띄운다"],
+  [/^CODEX-CAP-FAIL (\S+)/, (m) => `이유를 해결한다. 그 worker 가 Codex 를 계속 쓰면 \`orca orchestration worker-stop --dispatch ${m[1]}\` 로 멈춘다. 워크트리는 남는다`],
+  [/^CODEX-CAP-UNKNOWN /, "`orca account list` 로 Codex 사용량이 보이는지 확인한다. 상한을 지켜야 하면 도는 Codex worker 를 직접 확인한다"],
   [/^WORKER-LIMITED /, "다시 띄우기 전에 할 일은 `orch worker relaunch --help`. Orca 가 같은 worker 에 대해 보낸 한도 경보에는 답하지 않는다. 답하면 worker 가 깨어나 다시 한도에 걸린다"],
   [/^DONE-SUSPECT [\s\S]*(?:되돌리지 않았다|이어 맡기지 못했다)/, ""],
   [
@@ -159,6 +165,11 @@ export const NOTICE_NEXT: NextRule[] = [
       followStageLine(m[2])
         ? nextStage(m[1])
         : `\`orch board auto-check ${m[1]}\` 이 AUTO-OK 면 사용자에게 다시 묻지 않고 띄운다. 지시서의 board.id 와 board.step 에 항목과 단계 번호를 적고, 답에 "다음 단계 자동 진행: <무엇을>, <agent·모델>, <묻지 않은 이유(근거)>" 한 줄을 쓴다. AUTO-REJECT 면 띄우지 않고 이유를 확인한다. 근거가 없거나 이미 띄운 단계는 \`orch board step\` 으로 ask 로 바꿔 사용자에게 묻는다`,
+  ],
+  [
+    /^STEP-READY (\S+) plain (?:(\d+)[.)])?/,
+    (m) =>
+      `기다리던 시각이 지나 이 단계의 차례다. 단계는 끝나지 않았다. 단계 글의 일을 하고(맡길 일이면 지시서의 board.id 와 board.step 에 항목과 단계 번호를 적어 띄운다), 일이 끝난 뒤 \`orch board step ${m[1]} ${m[2] ?? "<번호>"} done\` 으로 끝낸다. 지시서나 사용자가 허락하지 않은 일이면 먼저 사용자에게 묻는다`,
   ],
   [/^STEP-READY (\S+) ask \d+[.)]?\s+(?:\[ask\]\s*)?기능 (?:spec|technical-design|plan|implementation(?:\s+\d+\/\d+)?|verify|docs-consolidate)\s*(?:[:(（]|$)/, (m) => nextStage(m[1])],
   [

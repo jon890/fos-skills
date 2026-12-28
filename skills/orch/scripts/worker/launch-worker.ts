@@ -299,6 +299,8 @@ import { candidateOverrideOf, pinnedSelection, riskyWord, routingPin, rowWorkers
 import { MODEL_TABLE, type ModelTable } from "../core/model-table.ts"
 import { limitRowOf } from "../lib/accounts/limit-table.ts"
 import { gradeOf } from "../lib/accounts/model-grade.ts"
+import { codexCapBlock, recentCodexWeekly } from "../lib/accounts/codex-cap.ts"
+import { commonModel } from "../lib/accounts/codex-limits.ts"
 import { launchLimits, type LimitReading } from "../lib/accounts/launch-limits.ts"
 import { terminalRows } from "../lib/worker/sessions.ts"
 import { limitCheckFor, limitResetAt } from "../lib/worker/worker-limited.ts"
@@ -340,7 +342,7 @@ import { resolveRepoArg } from "../lib/coordinator/main-coordinator.ts"
 import type { WorkerLease } from "../lib/machine/machine-capacity.ts"
 import { loadMachineSection } from "../lib/machine/machine-config.ts"
 import { releaseRelaunchesAt } from "../lib/launch/relaunch-hold.ts"
-import { blockedWindows, chooseWithinLimits, exhaustedWindows, refusalLines, type LimitEvidence } from "../core/model-limits.ts"
+import { blockedWindows, chooseWithinLimits, exhaustedWindows, refusalLines, withUsageCap, type LimitEvidence } from "../core/model-limits.ts"
 import { keepHookTrust, pendingSummary, type HookTrust } from "../lib/accounts/codex-hook-trust.ts"
 import type { Candidate } from "../lib/spec/spec.ts"
 import { reservedLine, reserveRequestsOf, withReservedBlock } from "../lib/spec/spec-reserve.ts"
@@ -1066,15 +1068,10 @@ export function decideSettings(
     if (agent === "codex" && local && codexWeeklyCap === undefined) codexWeeklyCap = loadMachineSection("limits")?.codex_weekly ?? null
     const alertedAt = found.windows.some((window) => window.resetsAt === null) || opts.limitedProviders?.includes(agent) ? alertedReset(agent, now) : undefined
     // 한도 주기 기록에 넘기는 조회값은 그대로 두고 띄우기 판정에만 설정 상한을 붙인다.
-    const usageCap = agent === "codex" ? codexWeeklyCap : null
-    const evidence = {
-      ...found,
-      windows: found.windows.map((window) => {
-        if (window.resetsAt === null && alertedAt) return { ...window, alertedAt }
-        if (window.label === "주간" && typeof usageCap === "number") return { ...window, usageCap }
-        return window
-      }),
-    }
+    // 루프가 상한에 이른 것으로 본 사용량을 띄우기가 놓치면 멈춘 worker 를 다시 Codex 로 띄운다. 그래서 같은 관측을 함께 본다.
+    const usageCap = (agent === "codex" ? codexWeeklyCap : null) ?? null
+    const capped = withUsageCap(found, usageCap, now, usageCap !== null && commonModel(model) ? recentCodexWeekly(usage.account("codex"), now) : null)
+    const evidence = { ...capped, windows: capped.windows.map((window) => (window.resetsAt === null && alertedAt ? { ...window, alertedAt } : window)) }
     const when = alertedAt ? `Orca 경보의 초기화 시각은 ${new Date(alertedAt).toISOString()} 다.` : "풀리는 시각을 모른다."
     if (!depleted.has(agent) && evidence.windows.some((window) => window.resetsAt === null)) {
       notices.push(`USAGE-DEPLETED ${agent} ${when} 한도가 풀린 것을 확인했으면 ${orchWord()} worker limit-clear ${agent} 로 푼다. 정상 한도가 적힌 새 기록이 생겨도 풀린다`)
@@ -2128,6 +2125,10 @@ async function executeMain(given: string[], execute: typeof runAsync, admission:
     const text = readFileSync(a.spec, "utf8")
     const rejected = selectionVerdict(text, retryRepo, { launch: true, retry: true, continuation, policyRow: policyRow ?? null })
     if (rejected.length) throw new Stop(rejected.join("; "), 1)
+    // 열린 Codex 터미널에 이으면 상한을 넘은 뒤에도 Codex 가 일한다. 상한에 이르렀을 때만 그 터미널의 에이전트를 읽는다
+    const capped = isLocalEnvironment(remoteSelector) ? codexCapBlock() : null
+    if (capped && terminalRows().some((row) => row.handle === reusedTerminal && row.agentIdentity === "codex"))
+      throw new Stop(`${capped}. Codex 터미널 ${reusedTerminal} 에 일을 잇지 않는다. 터미널을 닫고 --terminal 없이 다시 띄우면 다른 제공자로 뜬다`, 1)
   }
   if (!requireMigrated(a.repo || a.worktree.replace(/^path:/, ""), "launch-worker", null)) return 2
   // 설정은 워크트리를 만들고 번호를 잡기 전에 읽는다. 설정 오류(2)로 멈출 때 만들다 만 것이 남지 않는다

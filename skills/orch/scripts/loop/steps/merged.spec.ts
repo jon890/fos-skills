@@ -6,6 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import type { TestContext } from "node:test"
+import { codexWeekly } from "../../../tests/fixtures/codex-cap.ts"
 import { MemoryGit } from "../../../../../modules/testkit/git-memory.ts"
 import { tempDir } from "../../../../../modules/testkit/temp.ts"
 import type { MemoryFailure } from "../../../tests/fixtures/github-memory-model.ts"
@@ -83,7 +84,11 @@ function setup(t: TestContext) {
     }
     if (args[1] === "send") return reply({ message: { id: "m" } })
     if (args[1] === "worker-list") return reply({ workers: [row], page: {} })
-    if (args[1] === "worker-show") return reply({ dispatch: { id: "d1", status: "running", runId: "r" }, worker: { worktreeId: row.resource.worktreeId, agentTerminalHandle: "" } })
+    if (args[1] === "worker-show")
+      return reply({
+        dispatch: { id: "d1", status: "running", runId: "r" },
+        worker: { worktreeId: row.resource.worktreeId, agentTerminalHandle: "", startOptions: { agent: (row as { projection?: { provider: { id: string } } }).projection?.provider.id } },
+      })
     if (args[1] === "check" || args[1] === "inbox") return reply({ messages: [] })
     if (args[0] === "repo") return reply({ repos: [] })
     return reply({})
@@ -126,7 +131,7 @@ function setup(t: TestContext) {
   const loopFile = () => readFileSync(join(repo, ".orch", "state", "loop.json"), "utf8")
   // 선택 창에 막혀 다시 보내기를 기다리던 PR 로 만든다
   const waiting = () => saveText(stateFile(repo, "merged-notified.json"), `${JSON.stringify({ 1: `WAITING d1 ${new Date(START).toISOString()}` })}\n`)
-  return { tick, sent, views, record, net, unsure, loopFile, waiting, owed, freeRecord }
+  return { tick, sent, views, record, net, unsure, loopFile, waiting, owed, freeRecord, notices, env, row }
 }
 
 test("목록에서 빠진 PR 을 묵은 OPEN 으로 읽은 틱이 이어져도, MERGED 로 읽힌 틱에 한 번 알린다", async (t) => {
@@ -140,6 +145,20 @@ test("목록에서 빠진 PR 을 묵은 OPEN 으로 읽은 틱이 이어져도, 
   assert.equal(sent.length, 1)
   assert.match(sent[0], /^PR #1 이 MERGED 됐다\(머지 커밋 c0ffee\)/)
   assert.equal(views(), 3, "알린 뒤에는 다시 조회하지 않는다")
+})
+
+test("Codex 주간 상한에 이르렀으면 쉬는 Codex worker 에게 머지를 알리지 않고, 다시 보내거나 다른 제공자로 바꾸지도 않는다", async (t) => {
+  const { tick, sent, record, notices, env, row } = setup(t)
+  Object.assign(row, { projection: { provider: { id: "codex" } } })
+  env.ORCH_MACHINE_CONFIG = join(env.ORCH_MACHINE_DIR!, "config.json")
+  codexWeekly(env, { now: START })
+  await tick(0, true)
+  await tick(5, false, "MERGED")
+  assert.match(record(), /^MERGED d1 Codex 주간 상한/)
+  await tick(8, false, "MERGED")
+  assert.deepEqual(sent, [])
+  // 틱이 상한 단계를 부른다. 바꾸려 했으면 MOVED 나 FAIL 이 함께 온다
+  assert.deepEqual(notices.map((text) => /CODEX-CAP-\w+/.exec(text)?.[0]).filter(Boolean), ["CODEX-CAP-REACHED"])
 })
 
 test("계속 OPEN 이면 처음 본 때부터 한 시간까지만 조회한다", async (t) => {

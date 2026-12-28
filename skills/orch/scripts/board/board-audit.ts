@@ -299,8 +299,7 @@ export function audit(repo: string, file: string, reader: AuditReader, now: Date
       const mark = parseStepMark(step.text)
       const at = mark?.mark === "wait" ? waitTimeMs(mark.condition) : null
       if (at === null || at > now.getTime()) continue
-      happened.push(`${step.number}번 단계가 기다리던 시각이 지났다`)
-      ending.add(step.number)
+      happened.push(`${step.number}번 단계가 기다리던 시각이 지나 대기 표시를 뗄 차례다`)
     }
     const turn = own
       ? syncTurn(item, {

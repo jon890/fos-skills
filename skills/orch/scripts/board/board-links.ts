@@ -190,7 +190,7 @@ type TurnInput = {
   doneAfter: BoardSettings["doneAfter"] | null
   // 동기화가 이번에 기능 단계나 PR 줄을 맡은 worker 줄에 연결할 PR
   linking: ReadonlySet<string>
-  // 동기화가 머지와 상관없이 먼저 끝낼 단계(지난 시각 대기, 일어난 사건의 꼬리표)
+  // 동기화가 머지와 상관없이 먼저 끝낼 단계(일어난 사건의 꼬리표). 지난 시각 대기는 표시만 떼므로 여기 들지 않는다
   ending: ReadonlySet<number>
 }
 

@@ -57,8 +57,8 @@ export async function notifyStepReady(ctx: StepContext, state: StepState): Promi
     ctx.lookup.paths ??= worktreePaths(ctx.repo)
     const prs = state.prs.ok && state.prs.mine.every((pr) => pr.branch.trim()) ? state.prs.mine.map((pr) => ({ number: String(pr.number), branch: pr.branch })) : null
     const steps = boardReadySteps(ctx.repo, known ? liveSteps(rows) : null, ctx.lookup.paths, prs)
-    withBoardNotices(ctx.repo, boardPath(ctx.repo), (previous) => {
-      const result = readyNotices(previous, steps, now, workerLimitedAt())
+    withBoardNotices(ctx.repo, boardPath(ctx.repo), (previous, untold) => {
+      const result = readyNotices(previous, untold(steps), now, workerLimitedAt())
       for (const { id, key, kind, notice } of result.fire) {
         // PR 줄 알림(차례가 된 줄, 표에서 빠져 남긴 줄, 배정이 풀린 worker)은 기록의 열쇠가 줄마다 따로다
         const text = kind === "STEP-READY" ? `${id} ${notice.mark} ${notice.step}` : `${id} ${notice.step}`

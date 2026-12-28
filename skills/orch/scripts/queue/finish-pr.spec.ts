@@ -11,6 +11,7 @@ import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import { describe, test } from "node:test"
 import type { TestContext } from "node:test"
+import { codexWeekly } from "../../tests/fixtures/codex-cap.ts"
 import { main as orch } from "../../bin/orch.ts"
 import { main, reportError } from "./finish-pr.ts"
 import { refreshStore } from "../lib/board/refresh-state.ts"
@@ -3381,6 +3382,45 @@ describe("finish-pr 보드 항목 찾기", { concurrency: 4 }, () => {
     }
   })
 
+  test("시각 대기를 풀어 둔 단계는 남은 단계가 그것 하나여도, --board-id 로 마무리해도 끝내지 않고 항목을 done 으로 바꾸지 않는다", async (t) => {
+    for (const args of [[], ["--board-id", "a"]]) {
+      const c = setup(t)
+      const file = join(c.repo, ".orch", "board.json")
+      board(c, [{ id: "a", status: "doing", pr: 77, details: [{ text: "1. 결과 확인", done: false }] }])
+      mkdirSync(c.env.ORCH_MACHINE_DIR!, { recursive: true })
+      writeFileSync(join(c.env.ORCH_MACHINE_DIR!, "step-ready.json"), JSON.stringify({ released: { [realpathSync(file)]: [{ item: "a", step: "결과 확인", at: 1, told: true }] } }))
+      const r = await c.finish(args)
+      assert.equal(r.code, 0, both(r))
+      const [item] = JSON.parse(readFileSync(file, "utf8")).items
+      assert.deepEqual([item.status, item.details[0].done], ["doing", false], `${args.join(" ")}: ${both(r)}`)
+    }
+  })
+
+  test("시각 대기를 풀어 둔 단계는 마일스톤 항목의 PR 마무리가 끝내지 않고 항목을 done 으로 바꾸지 않는다", async (t) => {
+    const c = setup(t)
+    const file = join(c.repo, ".orch", "board.json")
+    board(c, [
+      {
+        id: "a",
+        status: "doing",
+        pr: 77,
+        stages: "pr=1,merge=3",
+        details: [
+          { text: "1. PR", done: true },
+          { text: "2. 예외를 줄인다", done: false },
+          { text: "3. 머지", done: false },
+        ],
+      },
+    ])
+    mkdirSync(c.env.ORCH_MACHINE_DIR!, { recursive: true })
+    writeFileSync(join(c.env.ORCH_MACHINE_DIR!, "step-ready.json"), JSON.stringify({ released: { [realpathSync(file)]: [{ item: "a", step: "예외를 줄인다", at: 1, told: true }] } }))
+    const r = await c.finish([])
+    assert.equal(r.code, 0, both(r))
+    const [item] = JSON.parse(readFileSync(file, "utf8")).items
+    assert.equal(item.details[1].done, false, both(r))
+    assert.notEqual(item.status, "done", both(r))
+  })
+
   test("판정하지 못한 PR 의 항목은 앞 단계가 이미 끝났고 이 PR 의 단계만 남았으면 닫는다", async (t) => {
     for (const item of [
       {
@@ -3704,6 +3744,25 @@ describe("finish-pr 머지 알림", { concurrency: 4 }, () => {
     assert.deepEqual(starting(c.calls(), SEND), [])
     has(r.stdout, "notify: worker 멈춤: ctx_w 에 머지를 알리지 못한 채")
     lacks(r.stdout, "머지 알림 뒤")
+  })
+
+  test("Codex 주간 상한에 이르렀으면 머지 알림을 되풀이하거나 기다리지 않고, 쉬는 Codex worker 를 멈춘 뒤 정리한다", async (t) => {
+    const c = setup(t)
+    prompted(c, ["› Ask Codex to do anything"])
+    Object.assign(c.state.orca as Json, { projections: { ctx_w: { stage: { activity: "done" } } } })
+    const launches = join(c.repo, ".orch/state/launched-workers")
+    mkdirSync(launches, { recursive: true })
+    const launch = { dispatch: "ctx_w", task: "t", terminal: "term_w", worktree: c.wt, branch: "feat/x", run: "run_1", spec: join(c.specs, "spec-x.md"), agent: "codex" }
+    writeFileSync(join(launches, "ctx_w.json"), JSON.stringify(launch))
+    const machine = { ORCH_MACHINE_DIR: c.env.ORCH_MACHINE_DIR!, ORCH_MACHINE_CONFIG: join(c.tmp, "machine.json") }
+    codexWeekly(machine)
+    const started = Date.now()
+    const r = await c.finish(["--run", "run_1", "--complete", "--worker-done-timeout", "1"], machine)
+    assert.equal(r.code, 0, both(r))
+    assert.ok(Date.now() - started < 30_000, "시한까지 기다리지 않는다")
+    assert.deepEqual(starting(c.calls(), SEND), [])
+    has(r.stdout, "notify: worker 멈춤: ctx_w 는 Codex 주간 상한이라")
+    assert.ok(starting(c.calls(), "sweep ").length > 0, c.calls().join("\n"))
   })
 
   test("살아 있는 worker 가 없으면 알리지 않는다", async (t) => {
