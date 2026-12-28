@@ -1021,7 +1021,7 @@ describe("도는 루프", () => {
       assert.equal(spawned(), 1)
     })
     assert.match(logText(), /^LOOP-UNSAVED [^]*^LOOP-SAVED [^]*^LOOP-UPDATE-FAIL /m)
-    assert.equal((loopState()?.errors as Json)["told:conflicts"], "PR #7 을 알렸다")
+    assert.equal((loopState()!.errors as Json)["told:conflicts"], "PR #7 을 알렸다")
   })
 
   test("틱이 도는 동안 멈춤 신호를 받으면 끊긴 틱을 알리거나 새 버전으로 넘기지 않고 143 으로 끝난다", async () => {
@@ -1072,7 +1072,7 @@ describe("도는 루프", () => {
     // 틱이 시작할 때 적혀 있는 이유
     const seen: unknown[] = []
     const r = await loop(["--run", "r1", "--foreground"], {}, async () => {
-      seen.push((loopState()?.errors as Json)["tick@r1"])
+      seen.push((loopState()!.errors as Json)["tick@r1"])
       if (seen.length === 2) rmSync(digest, { recursive: true })
       if (seen.length === 3) rmSync(orchFile("state", "loop-runs", "r1.json"))
       return seen.length === 3 ? line() : { ...line(), code: 3 }
