@@ -65,7 +65,10 @@ export function noteResponse(share: GhCounterShare, kind: string, seen: CounterH
   const [match] = counters.filter((counter) => sameCounter(counter, counter.id === kinds[kind], seen, now)).toSorted((a, b) => Math.abs(a.used - seen.used) - Math.abs(b.used - seen.used))
   if (match) {
     const next = { ...match, limit: seen.limit, used: Math.max(match.used, seen.used), remaining: Math.min(match.remaining, seen.remaining), at: now }
-    return { ...share, counters: counters.map((counter) => (counter === match ? next : counter)), kinds: { ...kinds, [kind]: match.id } }
+    // 갑자기 늘었으면, 창이 같은 때 시작한 다른 카운터를 하나로 보던 것일 수 있다. 함께 묶인 다른 조회 종류는 잊어 한 번 보내 다시 배우게 한다.
+    // 그대로 두면 넉넉한 쪽도 쉬느라 응답을 받지 못해 초기화 시각까지 갈라지지 않는다
+    const others = sameCounter(match, false, seen, now) ? kinds : Object.fromEntries(Object.entries(kinds).filter(([, id]) => id !== match.id))
+    return { ...share, counters: counters.map((counter) => (counter === match ? next : counter)), kinds: { ...others, [kind]: match.id } }
   }
   // 초기화 시각이 같은 카운터가 이제야 둘로 갈렸으면, 하나로 보던 동안 적은 조회 종류는 어느 쪽인지 모른다. 잊고 다음 응답에서 다시 배운다
   const twins = counters.filter((counter) => counter.resource === seen.resource && Math.abs(counter.reset - seen.reset) <= RESET_JITTER_SEC).map((counter) => counter.id)

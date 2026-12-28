@@ -189,6 +189,12 @@ export function rateLimitedAt(text: string): number | undefined {
   return Number.isFinite(time) ? time : undefined
 }
 
+// 실제 한도가 풀리는 시각(ms). 함께 적힌 몫 쉼의 시각은 보지 않는다
+export function limitResetAt(text: string): number | undefined {
+  const found = text.match(new RegExp(`\\b${RATE_LIMITED} \\d{4}-\\S+`))?.[0]
+  return found === undefined ? undefined : rateLimitedAt(found)
+}
+
 // 조회 한도 때문에 읽지 못한 실패 글인지. 실제 거절, 표시 때문에 실행하지 않은 호출, 몫을 남기려고 쉰 호출을 모두 가린다
 export function rateLimited(text: string): boolean {
   return rateLimitOutput(text) !== null || rateLimitedAt(text) !== undefined

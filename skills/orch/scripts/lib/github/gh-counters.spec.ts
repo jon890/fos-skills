@@ -61,6 +61,18 @@ test("같은 조회의 사용 수가 얼마나 빨리 늘었든 같은 카운터
   )
 })
 
+test("하나로 묶인 두 카운터 가운데 한쪽이 갑자기 늘면 다른 쪽은 다시 물어 갈라진다", () => {
+  let share = noteResponse(empty, "pulls", seen(1, SEC + 3600), NOW)
+  share = noteResponse(share, "files", seen(1, SEC + 3600), NOW)
+  share = noteResponse(share, "pulls", seen(4100, SEC + 3600), NOW + MIN)
+  assert.equal(counterOf(share, "pulls")?.used, 4100)
+  assert.equal(counterOf(share, "files"), undefined)
+  share = noteResponse(share, "files", seen(20, SEC + 3600), NOW + MIN)
+  share = noteResponse(share, "pulls", seen(4101, SEC + 3600), NOW + MIN)
+  assert.ok(apart(share, "pulls", "files"))
+  assert.equal(counterOf(share, "files")?.remaining, 4980)
+})
+
 test("초기화 시각이 지난 카운터는 버리고 새 응답으로 다시 안다", () => {
   const share = noteResponse(noteResponse(empty, "pulls", seen(4900, SEC + 60), NOW), "pulls", seen(3, SEC + 3660), NOW + 61_000)
   assert.deepEqual(
@@ -160,10 +172,31 @@ test("REST 조회를 쉰 뒤 GraphQL 이 다른 까닭으로 실패해도, 몫 �
     assert.equal(view(++n).code, 1)
   }
   t.mock.timers.setTime(NOW + 15 * MIN)
+  // 그런 PR 이 없다는 것은 GitHub 의 답이다. 쉰 것으로 바꾸지 않는다
+  w.rest.graphql = () => fail("GraphQL: Could not resolve to a PullRequest with the number of 40. (repository.pullRequest)\n")
+  assert.match(withGhReserveErrors(() => view(40)).stderr, /Could not resolve/)
   w.rest.graphql = () => ({ code: 0, stdout: '{"state":"OPEN"}', stderr: "", timedOut: false })
   w.rest.rateLimit = () => ({ resources: {} })
   const answered = withGhReserveErrors(() => view(50))
   assert.equal(answered.code, 0, answered.stderr)
+})
+
+test("REST 는 한도 초과이고 GraphQL 은 몫 때문에 쉬어도, 몫 쉼을 던지는 범위에는 쉰 것으로 알린다", (t) => {
+  const w = world(t, { github_graphql_reserve: 500 })
+  const run = <T>(action: () => T) => w.rest.run(() => withGhCaller("loop checkCi", action))
+  const reset = SEC + 40 * 60
+  w.rest.graphql = () => ({
+    code: 0,
+    stdout: `HTTP/2.0 200 OK\r\nX-Ratelimit-Limit: 5000\r\nX-Ratelimit-Used: 4900\r\nX-Ratelimit-Remaining: 100\r\nX-Ratelimit-Reset: ${reset}\r\nX-Ratelimit-Resource: graphql\r\n\r\n{}`,
+    stderr: "",
+    timedOut: false,
+  })
+  run(() => gh(["api", "graphql", "-f", "query=query{node{id}}"], { cwd: w.rest.repo }))
+  w.rest.restFailure = fail(
+    "gh: API rate limit exceeded for user ID 1. (HTTP 403)\n",
+    `HTTP/2.0 403 Forbidden\r\nX-Ratelimit-Remaining: 0\r\nX-Ratelimit-Reset: ${SEC + 600}\r\nX-Ratelimit-Resource: core\r\n\r\n{}`,
+  )
+  assert.throws(() => withGhReserveErrors(() => run(() => gh(["pr", "view", "9", "--json", "state"], { cwd: w.rest.repo }))), reservedError)
 })
 
 test("한쪽 카운터가 한도 초과로 거절돼도 다른 카운터의 조회는 나간다", (t) => {

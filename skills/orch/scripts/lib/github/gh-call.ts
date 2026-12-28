@@ -181,15 +181,18 @@ export function gh(args: string[], opts: GhOptions = {}): GhResult {
 // 먼저 풀린다던 쪽이 다시 거절할 수 있어 예외에는 늦은 쪽의 시각도 싣는다. 머지 큐가 그 전의 거절을 대기 횟수로 세지 않는다(queue/steps/limit.ts)
 type RestLimit = { until: number; resource: string; reserved?: ReserveHold }
 
-// REST 를 다른 서비스의 몫 때문에 쉬었으면, GraphQL 이 다른 까닭으로 실패해도 쉰 조회를 받는 범위에는 쉰 것으로 던진다. 쉬지 않았으면 REST 가 답했을 조회다
+// REST 를 다른 서비스의 몫 때문에 쉬었으면, GraphQL 이 한도나 연결 때문에 실패해도 쉰 조회를 받는 범위에는 쉰 것으로 던진다. 쉬지 않았으면 REST 가 답했을 조회다.
+// 그런 PR 이 없다는 답처럼 GitHub 이 답한 실패는 그대로 돌려준다
 function withEarlierReset(graphql: () => GhResult, rest: RestLimit, host: string): GhResult {
   try {
     const result = graphql()
-    if (result.code !== 0 && rest.reserved && retryableErrors.getStore() === "reserve") throwOnGhReserve(rest.reserved, host)
+    if (rest.reserved && retryableErrors.getStore() === "reserve" && allCallsFail(result)) throwOnGhReserve(rest.reserved, host)
     if (result.rateLimitedUntil === undefined || result.rateLimitedUntil <= rest.until) return result
     return { ...result, rateLimitedUntil: rest.until, reserved: rest.reserved, stderr: `${rest.reserved ? reservedLine(rest.reserved) : rateLimitedLine(rest.until)}\n${result.stderr}` }
   } catch (error) {
     if (!(error instanceof GhRateLimit)) throw error
+    // 쉰 조회만 받는 범위에서는 REST 가 한도로 막혔어도 쉬었다는 까닭을 잃지 않는다
+    if (error.reserved && retryableErrors.getStore() === "reserve") throw error
     const own = error.resetAt
     if (own === undefined) throw new GhRateLimit(error.host, rest.resource, rest.until, error.secondary, undefined, rest.reserved)
     if (own <= rest.until) throw new GhRateLimit(error.host, error.resource, own, error.secondary, rest.until, error.reserved)
