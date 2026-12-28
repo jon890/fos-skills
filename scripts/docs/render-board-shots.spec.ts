@@ -8,6 +8,8 @@ import { delimiter, join } from "node:path"
 import { test } from "node:test"
 import { autoMergeOn } from "../../skills/orch/scripts/lib/board-queries/board-merge-queue.ts"
 import { readBoardVerifications } from "../../skills/orch/scripts/lib/board-queries/board-verifications.ts"
+import { withRun } from "../../skills/orch/scripts/lib/proc.ts"
+import { repoGit } from "../../skills/orch/tests/helpers/repo-git.ts"
 import { captureOutput } from "../../modules/testkit/capture.ts"
 import { tempDir } from "../../modules/testkit/temp.ts"
 import { useSpawn } from "../lib/spawn.ts"
@@ -18,6 +20,10 @@ import { respond } from "./board-shot/fake-cli.ts"
 import { main } from "./render-board-shots.ts"
 
 const NOW = new Date("2026-12-23T05:00:00Z")
+// 저장소 위치만 답하고 다른 명령은 실패로 끝낸다
+const gitPlace = repoGit((argv) => {
+  throw new Error(`예시 저장소의 위치 말고 다른 명령을 불렀다: ${argv.join(" ")}`)
+})
 const SCENES: Scene[] = ["overview", "progress", "full", "look-ask", "look-none", "look-stuck"]
 
 test("예시 데이터의 주소는 모두 예시 저장소와 example.com 이고 메일 주소와 홈 폴더 경로가 없다", () => {
@@ -31,15 +37,18 @@ test("예시 데이터의 주소는 모두 예시 저장소와 example.com 이�
 test("비교 장면의 저장소는 자동 머지를 켜지 않았고, 검증을 기다리는 PR 과 통과한 PR 의 기록이 있다", (t) => {
   const before = useSpawn((() => ({ status: 0, stdout: "", stderr: "" })) as never)
   t.after(() => useSpawn(before))
-  const demo = writeDemo(join(tempDir("board-shot-", t), "look"), "look-none", 7, "abc1234", NOW)
+  const demo = withRun(gitPlace, () => writeDemo(join(tempDir("board-shot-", t), "look"), "look-none", 7, "abc1234", NOW))
   const prs = (demoData("look-none", NOW, 7).fixture.prs as { number: number; headRefName: string; headRefOid: string }[]).map(({ number, headRefName, headRefOid }) => ({
     number,
     branch: headRefName,
     head: headRefOid,
   }))
-  const found = readBoardVerifications(demo.repo, prs)
+  const found = withRun(gitPlace, () => readBoardVerifications(demo.repo, prs))
   assert.deepEqual([found[431].state, found[421].state, found[427].state], ["wait", "clear", "clear"])
-  assert.equal(autoMergeOn(demo.repo), false)
+  assert.equal(
+    withRun(gitPlace, () => autoMergeOn(demo.repo)),
+    false,
+  )
   assert.ok(!existsSync(join(demo.repo, ".orch", "state", "queue-turn", "7.json")))
 })
 
