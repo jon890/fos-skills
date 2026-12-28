@@ -192,9 +192,10 @@ function confirmed(state: StepState, n: string, snapshot: CheckSnapshot, fresh: 
   if (!rollup || rollup instanceof GhRateLimit) {
     // 취소는 새 실행에 밀린 것일 수 있어 확실한 실패로 보지 않는다
     if (waiting || blocking.some((row) => failed(row) && real(row) && row.conclusion !== "CANCELLED")) {
+      const told = Date.now() < proof.retryAt
       proof.retryAt = rollup?.resetAt ?? Date.now() + ROLLUP_RETRY_MS
-      // 한도를 기다리는 줄(API-WAIT) 없이 체크 대기로 보이므로 까닭과 풀리는 시각을 알린다. 이 뒤로는 retryAt 까지 다시 읽지 않아 한 번만 나온다
-      if (rollup) log(`CHECK-WAIT ${n} GitHub API 한도(${rollup.resource})로 체크 롤업을 읽지 못했다. ${clock(proof.retryAt)} 까지 REST 로 읽은 체크만 보고 기다린다`)
+      // 한도를 기다리는 줄(API-WAIT) 없이 체크 대기로 보이므로 까닭과 풀리는 시각을 알린다. 같은 기다림에서는 한 번만 낸다
+      if (rollup && !told) log(`CHECK-WAIT ${n} GitHub API 한도(${rollup.resource})로 체크 롤업을 읽지 못했다. ${clock(proof.retryAt)} 까지 REST 로 읽은 체크만 본다`)
       return held()
     }
     if (rollup) throw rollup
@@ -318,10 +319,11 @@ export function restRollup(state: StepState, n: string, head: string, fresh: boo
 // 최근 커밋 count 개(옛 것부터). 마지막 커밋이 PR 의 HEAD 가 아니면 읽는 사이 바뀐 것이라 null 이다. GitHub 는 이 목록을 250개까지만 준다
 const COMMITS_MAX = 250
 
-function restCommits(state: StepState, n: string, pr: RestPr, count: number): { headRefOid: string; commits: { oid: string }[] } | null {
+// fresh 면 기억한 커밋을 쓰지 않는다
+function restCommits(state: StepState, n: string, pr: RestPr, count: number, fresh: boolean): { headRefOid: string; commits: { oid: string }[] } | null {
   const total = pr.commitCount ?? 0
   if (total < 1 || total > COMMITS_MAX) return null
-  const known = pr.headRefOid === state.p.ph ? knownCommits(state, restRepo(state)) : null
+  const known = !fresh && pr.headRefOid === state.p.ph ? knownCommits(state, restRepo(state)) : null
   if (known && known.length >= Math.min(count, total)) return { headRefOid: pr.headRefOid, commits: known.map((oid) => ({ oid })) }
   const last = Math.ceil(total / PER_PAGE)
   const first = Math.max(1, Math.ceil((total - count + 1) / PER_PAGE))
@@ -378,9 +380,9 @@ export function restReads(state: StepState, wait: (seconds: number) => Promise<v
       },
       headNow: () => again()?.headRefOid ?? null,
       createdAt: () => current()?.createdAt || null,
-      commits: (count) => {
+      commits: (count, fresh) => {
         const found = current()
-        return found && restCommits(state, n, found, count)
+        return found && restCommits(state, n, found, count, fresh)
       },
       files: () => knownFiles(state, restRepo(state), () => fileRows(state, n)),
     },

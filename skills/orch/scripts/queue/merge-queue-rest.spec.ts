@@ -334,6 +334,7 @@ function setup(t: TestContext, prs: Record<string, Pr>, config: Json = {}, host?
     queue: (...args: string[]): Promise<Done> => call(queueMain, ["--required", "CI", "--no-sweep", "--keep-branch", ...args]),
     gate: (...args: string[]): Promise<Done> => call(gateMain, ["--required", "CI", ...args]),
     batchCheck: (...args: string[]): Promise<Done> => call(batchCheckMain, args),
+    call,
     env,
     dir,
   }
@@ -1483,8 +1484,63 @@ describe("HEAD 가 정하는 값을 여러 PR 에 한 번에 읽는다", () => {
     assert.deepEqual(await checked(failing, ...names), { stdout, files: COUNT * 2, commits: COUNT, runs: COUNT * 2, batch: 1 })
   })
 
-  test("회사용 서버의 저장소는 지금처럼 PR 마다 읽는다", async (t) => {
+  test("회사용 서버의 저장소는 지금처럼 PR 마다 읽고, 호출 수도 고치기 전과 같다", async (t) => {
     assert.deepEqual({ ...(await checked(batchWorld(t, "git.example.com"), ...names)), stdout: "" }, { stdout: "", files: COUNT * 2, commits: COUNT, runs: COUNT * 2, batch: 0 })
+    const c = batchWorld(t, "git.example.com")
+    await checked(c, ...names)
+    assert.deepEqual([c.world.count("rest"), c.world.count("graphql")], [243, 20], JSON.stringify(kinds(c.world)))
+  })
+
+  test("앞 커밋이 기준 브랜치에 들어가 PR 의 커밋이 줄면, 기억한 앞 커밋의 리뷰 한도를 근거로 쓰지 않는다", async (t) => {
+    const c = batchWorld(t)
+    const row = c.world.rows.get("1")!
+    row.past = [PAST]
+    c.world.state.commitStatuses[PAST] = { statuses: [{ context: "review", state: "failure", created_at: new Date().toISOString(), target_url: `https://github.com/${REF}/actions/runs/77/job/770` }] }
+    c.world.state.checkRuns["770"] = { output: { summary: "You've hit your weekly limit · resets 11:59pm (UTC)" } }
+    const before = await c.gate("1")
+    assert.equal(before.code, 0, both(before))
+    row.past = []
+    c.world.landed.push(["modules/other/a.ts"])
+    const after = await c.gate("1")
+    assert.equal(after.code, 1, both(after))
+    assert.match(after.stdout, /리뷰 체크\(review\) 성공이 없다/)
+  })
+
+  test("머지 직전의 판정은 앞 커밋도 기억한 것을 쓰지 않고 새로 읽는다", async (t) => {
+    const c = batchWorld(t)
+    const { world } = c
+    await checked(c, ...names)
+    const state = new StepState(parseArgs(["--repo", c.dir, "1"]))
+    state.restRepo = { host: "github.com", slug: REF }
+    const { head } = world.rows.get("1")!
+    for (const [fresh, asked] of [
+      [false, 0],
+      [true, 1],
+    ] as const) {
+      world.calls.length = 0
+      let got: { commits: { oid: string }[] } | null = null
+      await c.call(async () => {
+        state.pr = { n: "1", ph: head, base: "main" } as StepState["pr"]
+        got = restReads(state, async () => {}, true).rest!.commits(11, fresh)
+        return 0
+      }, [])
+      assert.deepEqual([got, perPr(world).commits], [{ headRefOid: head, commits: [{ oid: PAST }, { oid: head }] }, asked])
+    }
+  })
+
+  test("처음 읽었을 때 충돌 여부를 계산 중이면, 그 값으로 20초를 기다리지 않고 바로 다시 읽는다", async (t) => {
+    const c = batchWorld(t)
+    const row = c.world.rows.get("1")!
+    row.mergeable = null
+    let reads = 0
+    // 첫 응답을 만든 뒤에 불리므로 두 번째 조회부터 계산이 끝나 있다
+    c.world.before = (method, args) => {
+      if (method === "repos.rest" && String(args[1]).endsWith("/pulls/1") && ++reads === 1) row.mergeable = true
+    }
+    const from = performance.now()
+    await checked(c, "1")
+    assert.ok(performance.now() - from < 10_000)
+    assert.equal(reads, 2)
   })
 
   test("push 해 HEAD 가 바뀐 PR 의 파일과 커밋은 기억한 값을 쓰지 않고 다시 읽는다", async (t) => {
@@ -1506,15 +1562,16 @@ describe("HEAD 가 정하는 값을 여러 PR 에 한 번에 읽는다", () => {
     assert.deepEqual(reads, { ...NONE, batch: 1 })
   })
 
-  test("이름을 바꾼 파일이 있는 PR 은 옛 경로를 REST 로 한 번 읽어 기억하고, 다른 HEAD 의 목록이면 기억하지 않는다", async (t) => {
+  test("이름을 바꾼 파일이 있는 PR 은 옛 경로를 REST 로 한 번 읽어 기억하고, 다른 HEAD 의 목록이면 기억하지 않고 부를 때마다 한 번씩 읽는다", async (t) => {
     const c = batchWorld(t)
     c.world.fileRows = (row) => (row.n === 3 ? rename(row) : row.files.map((filename) => ({ filename, status: "modified" })))
     assert.equal((await checked(c, ...names)).files, 1)
     assert.equal((await checked(c, ...names)).files, 0)
     const stale = batchWorld(t)
     stale.world.fileRows = (row) => (row.n === 3 ? rename(row, "0".repeat(40)) : row.files.map((filename) => ({ filename, status: "modified" })))
-    assert.ok((await checked(stale, ...names)).files > 1)
-    assert.ok((await checked(stale, ...names)).files > 1)
+    // 겹침과 판정이 한 번씩 읽는다
+    assert.equal((await checked(stale, ...names)).files, 2)
+    assert.equal((await checked(stale, ...names)).files, 2)
   })
 
   test("위험 경로에서 밖으로 옮긴 파일은 기억한 목록에서도 옛 경로로 가려낸다", async (t) => {

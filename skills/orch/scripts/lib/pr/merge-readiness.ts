@@ -81,8 +81,8 @@ type RestReads = {
   // 부른 시점의 PR HEAD. 바뀐 파일 목록에는 HEAD 가 없어, 목록을 읽은 뒤의 HEAD 를 붙이는 데 쓴다
   headNow(): string | null
   createdAt(): string | null
-  // PR 의 최근 커밋(옛 것부터 count 개 이상)과 그때의 HEAD
-  commits(count: number): { headRefOid: string; commits: { oid: string }[] } | null
+  // PR 의 최근 커밋(옛 것부터 count 개 이상)과 그때의 HEAD. fresh 면 기억한 커밋을 쓰지 않는다
+  commits(count: number, fresh: boolean): { headRefOid: string; commits: { oid: string }[] } | null
   // 같은 HEAD 와 기준 커밋에서 기억한 바뀐 파일. 없으면 null 이고 새로 읽는다
   files?(): HeadFile[] | null
 }
@@ -397,7 +397,7 @@ function inheritedReviewQuota(c: ReadContext): Fact<Facts["inheritedReviewQuota"
   const { target } = c
   const cwd = c.read.ghRepo ?? target.repo
   const remaining = new Set(missingReviewChecks(c.snapshot.facts, c.policy))
-  const byRest = c.read.rest?.commits(INHERIT_COMMITS)
+  const byRest = c.read.rest?.commits(INHERIT_COMMITS, c.ask.fresh === true)
   const got = byRest ? { ok: true as const, value: byRest } : github().pulls.view(target.number, "commits,headRefOid", { cwd })
   const pr = got.ok ? (got.value as { commits?: unknown; headRefOid?: unknown } | null) : null
   if (typeof pr?.headRefOid !== "string" || !Array.isArray(pr.commits)) return fail("이전 커밋의 리뷰 상태 조회 실패")

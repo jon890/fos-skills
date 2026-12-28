@@ -1,6 +1,6 @@
 // 머지 큐와 머지 전 검사가 PR 마다 되풀이해 읽던 바뀐 파일, 최근 커밋, Actions 실행의 종류를 기억한 값에서 준다.
 //
-// 열쇠는 PR 번호와 HEAD 다. 바뀐 파일은 기준 브랜치가 앞서면 이미 들어간 변경이 빠질 수 있어 기준 브랜치의 커밋도 같아야 한다. 그 커밋은 git ls-remote 로 읽어 API 한도를 쓰지 않는다.
+// 열쇠는 PR 번호와 HEAD 다. 바뀐 파일과 커밋은 기준 브랜치가 앞서거나 바뀌면 이미 들어간 것이 빠질 수 있어 기준 브랜치의 커밋도 같아야 한다. 그 커밋은 git ls-remote 로 읽어 API 한도를 쓰지 않는다.
 // 맞는 값이 없으면 이 큐의 PR 을 묶어 GraphQL 한 번으로 읽는다(lib/queue/head-facts.ts). 뒤 PR 은 그 응답을 쓴다. 다른 큐와 머지 전 검사도 파일로 나눠 쓴다.
 // 여기 함수가 null 이면 기억한 값도 묶음 조회도 쓰지 못한 것이고, 부르는 쪽(rest.ts, migrations.ts)이 지금처럼 REST 로 읽는다. GraphQL 한도에 걸려도 같다.
 // github.com 에서만 쓴다. 회사용 서버의 조회는 바꾸지 않는다.
@@ -88,9 +88,16 @@ function current(state: StepState, ref: RepoRef | null, tip: string | null): Hea
   return null
 }
 
+// 기준 브랜치의 지금 커밋에서 읽은 값
+function atTip(state: StepState, ref: RepoRef | null): HeadFacts | null {
+  if (!batchesFacts(ref) || !state.pr?.base) return null
+  const tip = baseTip(state, state.p.base)
+  return tip === null ? null : current(state, ref, tip)
+}
+
 // 지금 PR 의 최근 커밋(옛 것부터, 마지막이 HEAD)
 export function knownCommits(state: StepState, ref: RepoRef | null): string[] | null {
-  return current(state, ref, null)?.commits ?? null
+  return atTip(state, ref)?.commits ?? null
 }
 
 // 지금 PR 의 HEAD 에서 돈 Actions 실행의 종류. 실행은 나중에 더 생길 수 있어 없는 번호는 부르는 쪽이 REST 로 찾는다
@@ -105,29 +112,29 @@ export function rememberRuns(state: StepState, ref: RepoRef | null, head: string
   if (facts?.head === head && Object.keys(runs).some((id) => !facts.runs[id])) remember(state, ref, [[state.p.n, { ...facts, runs: { ...facts.runs, ...runs } }]])
 }
 
-// 지금 PR 이 바꾼 파일. 이름을 바꾼 파일이 있거나 100개를 넘으면 readAll 이 REST 로 읽은 전체 목록을 쓰고, 그것이 같은 HEAD 의 것이면 함께 기억한다
+// 지금 PR 이 바꾼 파일. 이름을 바꾼 파일이 있거나 100개를 넘으면 readAll 이 REST 로 읽은 전체 목록을 쓰고, 그것이 같은 HEAD 의 것이면 함께 기억한다. 아니면 방금 읽은 목록으로 돌려주기만 한다
 export function knownFiles(state: StepState, ref: RepoRef | null, readAll: () => unknown[] | null): HeadFile[] | null {
-  if (!batchesFacts(ref) || !state.pr?.base) return null
-  const tip = baseTip(state, state.p.base)
-  const facts = tip === null ? null : current(state, ref, tip)
-  if (!facts) return null
+  const facts = atTip(state, ref)
+  if (!batchesFacts(ref) || !facts) return null
   if (facts.files) return facts.files
-  const files = restFilesAt(readAll(), facts.head)
-  if (files) remember(state, ref, [[state.p.n, { ...facts, files }]])
-  return files
+  const all = restFilesAt(readAll(), facts.head)
+  if (all?.sameHead) remember(state, ref, [[state.p.n, { ...facts, files: all.files }]])
+  return all?.files ?? null
 }
 
 // REST 의 파일 목록에는 HEAD 가 따로 없고 파일 주소의 ref 에만 있다. 지운 파일의 주소는 HEAD 를 가리키지 않아, 지운 파일뿐이면 어느 HEAD 의 것인지 모른다
-function restFilesAt(rows: unknown[] | null, head: string): HeadFile[] | null {
-  const found: HeadFile[] = []
+function restFilesAt(rows: unknown[] | null, head: string): { files: HeadFile[]; sameHead: boolean } | null {
+  if (!rows) return null
+  const files: HeadFile[] = []
   let seen = false
-  for (const row of (rows ?? []) as (Record<string, unknown> | null)[]) {
+  let other = false
+  for (const row of rows as (Record<string, unknown> | null)[]) {
     if (typeof row?.filename !== "string" || typeof row.status !== "string") return null
     if (row.status !== "removed") {
-      if (/[?&]ref=([0-9a-f]+)$/.exec(String(row.contents_url))?.[1] !== head) return null
-      seen = true
+      if (/[?&]ref=([0-9a-f]+)$/.exec(String(row.contents_url))?.[1] === head) seen = true
+      else other = true
     }
-    found.push({ filename: row.filename, status: row.status, ...(typeof row.previous_filename === "string" ? { previous_filename: row.previous_filename } : {}) })
+    files.push({ filename: row.filename, status: row.status, ...(typeof row.previous_filename === "string" ? { previous_filename: row.previous_filename } : {}) })
   }
-  return seen ? found : null
+  return { files, sameHead: seen && !other }
 }
