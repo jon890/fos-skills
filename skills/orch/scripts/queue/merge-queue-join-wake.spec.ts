@@ -32,7 +32,9 @@ type Meet = {
   // 잘 때마다 부른다. now 는 지금까지 잔 초다
   onSleep?: (now: number, w: World) => void
   // GitHub 를 부를 때마다 부른다
-  onCall?: (method: string, args: unknown[], w: World) => void
+  onCall?: (method: string, args: unknown[], w: World, offer: (n: number) => void) => void
+  // 잠 밖에서 흐른 초. 앞지르기에 시간이 드는 것처럼 onCall 이 늘린다
+  clock?: { spent: number }
 }
 
 // PR 1 을 든 큐를 돌린다. 넘기는 쪽은 상주 루프처럼 reply 없이 넘김 파일을 쓴다
@@ -45,13 +47,19 @@ async function meet(t: TestContext, options: Meet, w = stepsWorld(t)) {
   const mergedAt: Record<string, number> = {}
   // 차례 PR 의 체크를 읽은 조회와 그 시각
   const queries: string[] = []
+  // 큐가 보는 단조 시계를 잔 초와 잠 밖에서 흐른 초에 맞춘다
+  t.mock.method(performance, "now", () => (now + (options.clock?.spent ?? 0)) * 1000)
   w.before = (method, args) => {
-    options.onCall?.(method, args, w)
+    options.onCall?.(method, args, w, offer)
     if (method === "pulls.merge") {
       mergedAt[String(args[0])] = now
       confirming = true
     }
     if ((method === "checks.rollup" && String(args[0]) === "1") || (method === "repos.rest" && String(args[0]).includes("/commits/abc/"))) queries.push(`${now} ${method}`)
+  }
+  const offer = (n: number) => {
+    const head = String((options.given[n] as Json).headRefOid)
+    writeJoin(joinFile(folder, n), { pr: n, item: String(n), head, run: RUN_ID, last: false, pid: process.pid, at: "2026-01-01T00:00:00Z", status: "pending" })
   }
   const stepContext: StepContext = {
     script: SCRIPT,
@@ -66,10 +74,7 @@ async function meet(t: TestContext, options: Meet, w = stepsWorld(t)) {
       const { joins } = options
       if (joins && offeredAt === null && now >= joins.at) {
         offeredAt = now
-        for (const n of joins.prs) {
-          const head = String((options.given[n] as Json).headRefOid)
-          writeJoin(joinFile(folder, n), { pr: n, item: String(n), head, run: RUN_ID, last: false, pid: process.pid, at: "2026-01-01T00:00:00Z", status: "pending" })
-        }
+        for (const n of joins.prs) offer(n)
       }
       options.onSleep?.(now, w)
     },
@@ -202,6 +207,78 @@ test("넘김이 왔는데 차례 PR 의 바꾼 파일을 읽지 못하면 같은
   )
   assert.equal(fetched, 1, r.stdout + r.stderr)
   assert.deepEqual(r.merged, ["1 abc"], r.stdout + r.stderr)
+})
+
+// PR 2 를 머지할 때마다 다음 PR 을 넘긴다. 앞지르는 동안 넘김이 잇달아 오는 것이다
+const chain = (last: number) => (method: string, args: unknown[]) => {
+  if (method !== "pulls.merge") return
+  const n = Number(args[0])
+  return n >= 2 && n < last ? n + 1 : undefined
+}
+
+test("넘김 네 건이 이어 와도 차례 PR 의 체크를 정해진 간격 안에 다시 읽고, 그사이 통과한 차례 PR 은 남은 넘김보다 먼저 머지한다", async (t) => {
+  const clock = { spent: 0 }
+  const next = chain(5)
+  // 차례 PR 의 체크를 읽은 단조 시각
+  const read: number[] = []
+  const r = await meet(t, {
+    given: Object.fromEntries([1, 2, 3, 4, 5].map((n) => [n, pr(n, n === 1 ? { statusCheckRollup: THREE_RUNNING } : {})])),
+    args: ["--poll-min-sec", "300", "--poll-max-sec", "300"],
+    joins: { at: 30, prs: [2] },
+    clock,
+    onCall: (method, args, w, offer) => {
+      if (method === "checks.rollup" && String(args[0]) === "1") read.push(performance.now() / 1000)
+      if (method !== "pulls.merge" || String(args[0]) === "1") return
+      // 차례 PR 이 아닌 PR 을 머지할 때마다 100초가 든다
+      clock.spent += 100
+      // 첫 앞지르기 때 차례 PR 의 CI 가 통과한다
+      if (String(args[0]) === "2") w.change(1, { statusCheckRollup: CI })
+      const n = next(method, args)
+      if (n !== undefined) offer(n)
+    },
+  })
+  assert.deepEqual(r.merged, ["2 abc", "3 abc", "4 abc", "1 abc"], r.stdout + r.stderr)
+  // 셋째 앞지르기가 끝난 330초에 간격 300초가 지나 있어, 넷째 넘김보다 먼저 읽는다
+  assert.equal(
+    read.find((at) => at > 30),
+    330,
+    `${read}`,
+  )
+})
+
+test("1초가 안 걸리는 앞지르기가 이어져도 쓴 시간을 모아 간격에서 빼고 차례 PR 의 체크를 읽는다", async (t) => {
+  const clock = { spent: 0 }
+  const next = chain(9)
+  const r = await meet(t, {
+    given: Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [n, pr(n, n === 1 ? { statusCheckRollup: THREE_RUNNING } : {})])),
+    args: ["--poll-min-sec", "3", "--poll-max-sec", "3"],
+    joins: { at: 30, prs: [2] },
+    clock,
+    onCall: (method, args, w, offer) => {
+      if (method !== "pulls.merge" || String(args[0]) === "1") return
+      clock.spent += 0.75
+      if (String(args[0]) === "2") w.change(1, { statusCheckRollup: CI })
+      const n = next(method, args)
+      if (n !== undefined) offer(n)
+    },
+  })
+  // 네 번째 앞지르기까지 3초가 쌓여 차례 PR 을 읽고, 다섯 번째 넘김 뒤에 머지한다
+  assert.deepEqual(r.merged, ["2 abc", "3 abc", "4 abc", "5 abc", "1 abc"], r.stdout + r.stderr)
+})
+
+test("앞지르기에 쓴 시간은 차례 PR 의 --check-timeout 에 세지 않는다", async (t) => {
+  const clock = { spent: 0 }
+  const r = await meet(t, {
+    given: { 1: pr(1, { statusCheckRollup: RUNNING }), 2: pr(2) },
+    args: ["--check-timeout", "10"],
+    joins: { at: 47, prs: [2] },
+    clock,
+    onCall: (method, args) => {
+      if (method === "pulls.merge" && String(args[0]) === "2") clock.spent += 100
+    },
+  })
+  assert.match(r.stdout, /^STOP 1 체크 대기 10분 초과/m, r.stdout + r.stderr)
+  assert.equal(r.end, 600)
 })
 
 describe("일찍 깨어나도 차례 PR 의 체크 조회 수가 늘지 않고 대기 한도가 그대로다", () => {

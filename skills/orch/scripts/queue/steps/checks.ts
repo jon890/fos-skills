@@ -250,25 +250,26 @@ function takesJoins(state: StepState): boolean {
   return state.mode !== "quick" && joinable(state) && p.beforeHead === null && p.hookMergedHead !== p.ph
 }
 
-// 다음 조회까지의 잠. seconds 가운데 slept 만큼 잤다. settledByRest 는 REST 로 끝난 것을 보고 SETTLED_SEC 를 마저 자는 중이다
-type Sleep = { seconds: number; slept: number; settledByRest: boolean }
+// 다음 조회까지의 잠. seconds 가운데 slept 만큼 잤다. settledByRest 는 REST 로 끝난 것을 보고 SETTLED_SEC 를 마저 자는 중이다.
+// away 는 앞지르기에 쓴 시간 가운데 seconds 에서 아직 빼지 않은 1초 미만의 ms 다
+type Sleep = { seconds: number; slept: number; settledByRest: boolean; away: number }
 
 // 넘김에 대기를 미룰 때 남기는 값. 같은 PR 의 같은 HEAD 로 돌아온 대기는 체크를 읽지 않고 남은 잠부터 이어 한다.
-// sleep 이 null 이면 자기 전에 미룬 것이라 돌아와 간격을 정한다
-type PausedWait = { n: string; head: string; waited: number; idle: number; attempt: number; notes: number; probing: boolean; checks: NonNullable<Judged>; sleep: Sleep | null }
+// sleep 이 null 이면 자기 전에 미룬 것이라 돌아와 간격을 정한다. deferredAt 은 미룬 단조 시각(ms)이다
+type PausedWait = { n: string; head: string; waited: number; idle: number; attempt: number; notes: number; probing: boolean; checks: NonNullable<Judged>; sleep: Sleep | null; deferredAt: number }
 
 // 큐 하나에 미룬 대기는 많아야 하나다
 const pausedWaits = new WeakMap<StepState, PausedWait>()
 
 // 차례 PR 의 체크를 기다리는 동안 넘김이 왔으면 대기를 미뤄 넘긴 PR 을 앞지르게 한다(merge_queue.ts 머리 주석의 「넘김」). 세던 값은 남긴다.
 // 바꾼 파일을 읽지 못하면 미루지 않고 그때 본 넘김을 tried 에 적는다. 자는 동안 같은 넘김으로 되풀이해 깨지 않고 다음 조회 뒤에 다시 본다
-function deferForJoins(stepContext: StepContext, state: StepState, tried: Set<string>, wait: Omit<PausedWait, "n" | "head">): void {
+function deferForJoins(stepContext: StepContext, state: StepState, tried: Set<string>, wait: Omit<PausedWait, "n" | "head" | "deferredAt">): void {
   if (!takesJoins(state)) return
   const keys = pendingJoins(state).map(seenKey)
   if (keys.every((key) => tried.has(key))) return
   const files = prFiles(stepContext, state)
   if (files !== null) {
-    pausedWaits.set(state, { n: state.p.n, head: state.p.ph, ...wait })
+    pausedWaits.set(state, { n: state.p.n, head: state.p.ph, deferredAt: performance.now(), ...wait })
     throw new Deferred(state.p.n, files, "join")
   }
   for (const key of keys) tried.add(key)
@@ -556,14 +557,22 @@ export async function waitChecks(stepContext: StepContext, state: StepState, opt
         pending === 0 && missingLimit > 0 ? Math.max(0, missingLimit - idle) : Infinity,
         stepContext.waitLeft?.() ?? Infinity,
       )
-      sleep = { seconds, slept: 0, settledByRest: false }
+      sleep = { seconds, slept: 0, settledByRest: false, away: 0 }
+    }
+    // 앞지르기에 쓴 시간은 다음 조회까지 남은 간격에서 뺀다. 남은 간격이 없으면 새 넘김이 있어도 미루지 않고 체크부터 읽는다.
+    // 대기 한도와 필수 체크가 나타나지 않은 시간에는 잔 초만 센다
+    if (resumed) {
+      sleep.away += performance.now() - resumed.deferredAt
+      const whole = Math.floor(sleep.away / 1000)
+      sleep.away -= whole * 1000
+      sleep.seconds = Math.max(sleep.slept, sleep.seconds - whole)
     }
     const step = NEAR_DONE_SEC * (stepContext.slowdown ?? 1)
     // REST 로 다음에 볼 때. 미뤘다가 이어 자도 보던 때를 그대로 지킨다
     let probeAt = probing && !sleep.settledByRest && nearDone(state, checks) ? (Math.floor(sleep.slept / step) + 1) * step : Infinity
     // 간격이 0 이어도 한 번은 자서 신호를 받을 틈을 준다
     do {
-      deferForJoins(stepContext, state, tried, { waited, idle, attempt, notes, probing, checks, sleep })
+      if (sleep.slept < sleep.seconds) deferForJoins(stepContext, state, tried, { waited, idle, attempt, notes, probing, checks, sleep })
       const part = Math.min(sleep.seconds - sleep.slept, probeAt - sleep.slept, takesJoins(state) ? JOIN_LOOK_SEC : Infinity)
       await nap(stepContext, part)
       sleep.slept += part
