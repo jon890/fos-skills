@@ -442,6 +442,16 @@ describe("Orca 기본 셸", () => {
     assert.deepEqual(r.closed, [])
   })
 
+  test("다른 폴더를 보고 있는 에이전트 터미널과 아직 점유 프로세스가 없는 살아 있는 worker 도 남긴다", async () => {
+    const agent = await removeWorktree({ terminals: [{ ...shell(), agentIdentity: "codex" }] })
+    assert.equal(agent.code, 1, agent.out)
+    has(agent.out, "에이전트 터미널 term_1")
+    const worker = await removeWorktree({ workers: [{ ...done()[0], dispatchStatus: "running" }] })
+    assert.equal(worker.code, 1, worker.out)
+    has(worker.out, "살아 있는 worker 가 이 워크트리를 쓴다")
+    assert.equal(existsSync(wt), true)
+  })
+
   test("살아 있는 dispatch 의 터미널은 닫지 않는다", async () => {
     const workers = [...done(), { dispatchId: "ctx_r", dispatchStatus: "running", agentTerminalHandle: "term_1", resource: { terminalHandle: "term_1", ownershipState: "owned" } }]
     const r = await removeWorktree({ procs: [proc(42, "-zsh", { terminal: "term_1" })], terminals: [shell()], workers })
@@ -462,7 +472,7 @@ describe("Orca 기본 셸", () => {
   test("첫 셸을 닫아 쓰는 프로세스가 없어져도, 그동안 뒤 탭의 셸이 다시 열렸으면 지우지 않고 이유를 알린다", async () => {
     const tab = { ...shell("term_2"), connected: false, verdict: "exited" }
     const state = { procs: [proc(42, "-zsh", { terminal: "term_1" })], terminals: [shell(), tab], workers: done() }
-    const kept = await removeWorktree({ ...state, reviveOnClose: "term_2" })
+    const kept = await removeWorktree({ ...state, reviveOnClose: "term_2" }, ["--wait", "1"])
     assert.equal(kept.code, 1, kept.out)
     has(kept.out, "남김: 확인하는 사이 끝난 탭에서 셸이 다시 열렸다(터미널 term_2)")
     assert.deepEqual(kept.closed, ["term_1"])
@@ -474,26 +484,26 @@ describe("Orca 기본 셸", () => {
     assert.equal(existsSync(wt), false)
   })
 
-  // 사람이 연 셸도 자식 없는 로그인 셸이다. worker 기록이 없는 워크트리의 셸은 닫지 않는다(2026-11-04 PR #337 독립 리뷰의 재현)
-  test("끝난 worker 기록이 없는 워크트리의 셸은 사람이 연 것일 수 있어 닫지 않는다", async () => {
+  // 직접 지목하면 사람이 연 빈 셸도 닫는다. 자동 정리는 아래처럼 기존 worker 기록을 요구한다.
+  test("직접 지목한 워크트리를 빈 셸만 쥐었으면 worker 기록 없이도 닫고 지운다", async () => {
     const human = { handle: "human", worktreePath: wt, title: "My interactive terminal" }
     const r = await removeWorktree({ procs: [proc(42, "-zsh", { terminal: "human" })], terminals: [human], workers: [] })
-    assert.equal(r.code, 1, r.out)
-    has(r.out, "유휴 셸 터미널을 닫지 않는다: 이 워크트리에 끝난 worker dispatch 기록이 없다")
-    assert.deepEqual(r.closed, [])
-    assert.equal(existsSync(wt), true)
+    assert.equal(r.code, 0, r.out)
+    has(r.out, "유휴 셸 터미널 닫음 human")
+    assert.deepEqual(r.closed, ["human"])
+    assert.equal(existsSync(wt), false)
   })
 
-  test("dispatch 번호가 없거나 아직 도는 dispatch 의 기록만 있으면 끝난 worker 가 없다고 보고 닫지 않는다", async () => {
+  test("자동 정리에서 dispatch 번호가 없거나 아직 도는 dispatch 의 기록만 있으면 끝난 worker 가 없다고 보고 닫지 않는다", async () => {
     const [row] = done()
     const other = { ...row, agentTerminalHandle: "term_other", resource: { ...row.resource, terminalHandle: "term_other" } }
     for (const worker of [
       { ...row, dispatchId: null },
       { ...other, dispatchStatus: "running" },
     ]) {
-      const r = await removeWorktree({ procs: [proc(42, "-zsh", { terminal: "term_1" })], terminals: [shell()], workers: [worker] })
+      const r = await removeWorktree({ procs: [proc(42, "-zsh", { terminal: "term_1" })], terminals: [shell()], workers: [worker] }, ["--skip-event"])
       assert.equal(r.code, 1, r.out)
-      has(r.out, "이 워크트리에 끝난 worker dispatch 기록이 없다")
+      has(r.out, worker.dispatchStatus === "running" ? "살아 있는 worker 가 이 워크트리를 쓴다" : "이 워크트리에 끝난 worker dispatch 기록이 없다")
       assert.deepEqual(r.closed, [])
     }
   })
@@ -509,7 +519,7 @@ describe("Orca 기본 셸", () => {
     assert.equal(existsSync(wt), false)
   })
 
-  test("다른 워크트리의 끝난 worker 기록으로는 셸을 닫지 않는다", async () => {
+  test("자동 정리에서 다른 워크트리의 끝난 worker 기록으로는 셸을 닫지 않는다", async () => {
     const other = join(tmp, "other")
     const link = join(tmp, "link")
     mkdirSync(other)
@@ -518,7 +528,7 @@ describe("Orca 기본 셸", () => {
     // 경로가 비었으면 지금 작업 폴더로 풀린다. 그 폴더가 지울 워크트리여도 기록으로 보지 않는다
     for (const id of [`repo-id::${other}`, `repo-id::${link}`, `repo-id::${wt}-2`, `repo-id::${dirname(wt)}`, "repo-id::", "repo-id", wt]) {
       const workers = [{ ...row, resource: { ...row.resource, worktreeId: id } }]
-      const r = await removeWorktree({ procs: [proc(42, "-zsh", { terminal: "term_1" })], terminals: [shell()], workers }, [], { cwd: wt })
+      const r = await removeWorktree({ procs: [proc(42, "-zsh", { terminal: "term_1" })], terminals: [shell()], workers }, ["--skip-event"], { cwd: wt })
       assert.equal(r.code, 1, `${id}\n${r.out}`)
       has(r.out, "이 워크트리에 끝난 worker dispatch 기록이 없다")
       assert.deepEqual(r.closed, [], id)

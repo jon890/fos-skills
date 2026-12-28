@@ -74,14 +74,19 @@ export function closeHint(handles: readonly unknown[]): string {
   return `다 쓴 터미널이면 \`orca terminal close --terminal ${handles.length === 1 ? String(handles[0]) : "<터미널>"}\` 로 닫는다`
 }
 
+export function protectedShellReason(terminals: readonly ShellTerminal[], claimed?: ReadonlySet<unknown>): string | null {
+  const agent = terminals.find((t) => given(t.agentIdentity))
+  if (agent) return `에이전트 터미널 ${String(agent.handle)}. ${closeHint([agent.handle])}`
+  const worker = terminals.find((t) => claimed?.has(t.handle))
+  return worker ? `worker 터미널 ${String(worker.handle)}. 그 worker 가 끝나면 닫을 수 있다` : null
+}
+
 // 머리 주석의 판정. claimed 는 닫으면 안 되는 터미널 handle(살아 있는 worker, 다른 Run 의 worker)이다
 export function idleShellVerdict(input: { path: string; terminals: readonly ShellTerminal[]; holders: readonly Holder[]; claimed?: ReadonlySet<unknown> }): IdleShellVerdict {
   const here = input.terminals.filter((t) => t.worktreePath === input.path && typeof t.handle === "string" && t.handle)
   if (here.length === 0) return { keep: "그 경로에 Orca 터미널이 없다" }
-  const agent = here.find((t) => given(t.agentIdentity))
-  if (agent) return { keep: `에이전트 터미널 ${String(agent.handle)}. ${closeHint([agent.handle])}` }
-  const claimed = here.find((t) => input.claimed?.has(t.handle))
-  if (claimed) return { keep: `worker 터미널 ${String(claimed.handle)}. 그 worker 가 끝나면 닫을 수 있다` }
+  const protectedReason = protectedShellReason(here, input.claimed)
+  if (protectedReason) return { keep: protectedReason }
   if (input.holders.some((h) => h.unread)) return { keep: "그 경로를 쓰는 프로세스를 읽지 못했다" }
   const all = here.map((t) => String(t.handle))
   const exited = here.filter(terminalExited).map((t) => String(t.handle))
