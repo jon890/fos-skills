@@ -13,23 +13,18 @@
 //       4     내 PR 의 원격 끝점이 모든 PR head 와 다르다                   남긴다
 //       5     닫힌 내 PR 의 남김 표시가 유효하거나 읽지 못했다              남긴다
 //       6     원격 끝점과 같은 MERGED 또는 CLOSED PR 이 있다                지운다
-//       7     PR 이력 없이 내 커밋으로만 작업한 7일 지난 브랜치다           지금 기준 트리에 그 변경이 모두 있으면 지운다. 없으면 한 번 모아 알린다
+//       7     PR 이력 없이 내 커밋으로만 작업한 7일 지난 브랜치다           기준 트리에 변경이 모두 있고 worker 의 커밋과 겹치지 않으면 지운다
 //       8     나머지                                                      남긴다
 //
 //     내가 만든 닫힌 PR 은 작성자로 읽고, PR 이력이 없는지는 후보마다 작성자 제한 없이 모든 상태에서 그 이름을 조회한다.
 //     작성자 목록이 잘렸을 수 있으면 삭제할 브랜치 이름으로 다시 읽어 예전 PR 의 남김 표시도 확인한다.
 //     PR 이 없는 브랜치는 끝 커밋을 이 저장소에 보관한 뒤 지운다. 지운 이름, 끝 커밋과 복원 명령을 정리 기록에 적는다.
 import { appendFileSync, statSync } from "node:fs"
-import { inside, isFile, realPath, savedText, saveText } from "../../lib/fs.ts"
-import { basename, isAbsolute, join, resolve } from "node:path"
-import { fileURLToPath } from "node:url"
-import { pathOf } from "../../lib/paths.ts"
-import { WORK_FOLDER_NAMES } from "../../lib/work-folder.ts"
+import { realPath, savedText, saveText } from "../../lib/fs.ts"
+import { git as gitExact, gitMayFind } from "../../lib/git.ts"
 import { stateFile } from "../../lib/state-layout.ts"
 import { withOwnerLock } from "../../lib/owner-lock.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
-import { allLaunches } from "../../lib/launch/launched.ts"
-import type { Launch } from "../../lib/launch/launched-workers.schema.ts"
 import { unfinishedClouds } from "../../lib/cloud/records.ts"
 import { isLive } from "../../lib/worker/worker-state.ts"
 import { rowHandles, workerWorktree } from "../../lib/cleanup/ownership.ts"
@@ -38,16 +33,14 @@ import { remoteKeepReason, remotePrState } from "../../lib/cleanup/remote-keep.t
 import type { RemoteBranchDeletion } from "../../lib/cleanup/remote-branches-history.schema.ts"
 import { parseRemoteBranchNotices } from "../../lib/cleanup/remote-branches-notified.schema.ts"
 import { shQuote } from "../../lib/py.ts"
-import { branchChangesRemain, stoppedGit } from "../remove-worktree.ts"
-import { reviewPrOf, reviewPrOfBranch, verifyTargetOfSpec } from "../../lib/review/review.ts"
-import { originRepository, parseRemote, withProbe } from "../../lib/distribution/multi-mac-policy.ts"
-import { run } from "../../lib/proc.ts"
+import { branchChangesRemain } from "../remove-worktree.ts"
 import { queuedSpecPaths } from "./specs.ts"
 import { brokenOwnerReason } from "../../lib/cleanup/owner-records.ts"
+import { listedWorktrees } from "../../lib/cleanup/verify-records.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import type { PrListQuery } from "../../lib/github/types.ts"
 import { github, jsonResult } from "../../lib/github/port.ts"
-import { fetchBase, git, lines, readText, worktrees } from "./shared.ts"
+import { fetchBase, git, lines, readText } from "./shared.ts"
 import { hasCommit, isAncestor, longLivedReason } from "./prs.ts"
 import { isObject } from "../../core/json.ts"
 
@@ -61,7 +54,7 @@ const TASK_BRANCH = /^(?:feat|feature|fix|bugfix|refactor|perf)\/.+/
 
 type Deletion = { name: string; tip: string; pr?: ClosedPr }
 type Unmerged = { name: string; tip: string; why: string }
-type ActiveBranches = { branches: Set<string>; unattributed: number }
+type WorkerCommits = { heads: string[]; paths: string[] }
 
 type ClosedPr = { body?: unknown; number: number; state: string; headRefName: string; headRefOid: string; baseRefName: string; isCrossRepository: boolean }
 
@@ -164,154 +157,77 @@ function usedRemoteNames(repo: string, worktreeBranches: ReadonlySet<string>): M
   return used
 }
 
-function fileOrigin(repo: string, url: string): string | null {
-  if (url.startsWith("file://")) return realPath(fileURLToPath(url))
-  if (isAbsolute(url) || url.startsWith(".")) return realPath(resolve(repo, url))
-  return null
-}
-
-function sameOrigin(repo: string, path: string, mainUrl: string, otherUrl: string): boolean | null {
-  const a = parseRemote(mainUrl)
-  const b = parseRemote(otherUrl)
-  if (a && b) {
-    if (a.repo !== b.repo) return false
-    if (a.host === b.host) return true
-    return withProbe(
-      (command, argv, opts) => {
-        const done = run([command, ...argv], { cwd: opts.cwd, timeoutMs: opts.timeout })
-        return { status: done.code, stdout: done.stdout }
-      },
-      () => {
-        const main = originRepository(repo)
-        const other = originRepository(path)
-        return main && other ? main.host === other.host && main.repo === other.repo : null
-      },
-    )
-  }
-  const left = fileOrigin(repo, mainUrl)
-  const right = fileOrigin(path, otherUrl)
-  return left && right ? left === right : mainUrl === otherUrl ? true : null
-}
-
-// 워크트리마다 설정이 다를 수 있어 그 폴더에서 실제 origin 을 확인한다.
-function usesOrigin(repo: string, path: string, origin: string): boolean | null {
-  if (!statSync(path, { throwIfNoEntry: false })?.isDirectory()) return null
-  const dir = git(path, "rev-parse", "--absolute-git-dir")
-  if (dir.code !== 0) return /not a git repository/i.test(dir.err) ? false : null
-  const remote = git(path, "remote", "get-url", "origin")
-  return remote.code === 0 && remote.out ? sameOrigin(repo, path, origin, remote.out) : null
-}
-
-function recordedBranches(repo: string, path: string, launches: ReadonlySet<Launch>, reviewHeads: Map<number, string | null>, apply: boolean): string[] {
-  if (!launches.size) return []
-  // 중간에 멈춘 작업의 브랜치는 예전 띄우기 기록으로 대신하지 않는다.
-  const gitState = stoppedGit(path)
-  if ("failed" in gitState || gitState.unread || gitState.notesUnread || gitState.name) return []
-  const names = new Set<string>()
-  for (const launch of launches) {
-    if (launch.branch) names.add(launch.branch)
-    const text = launch.spec ? readText(launch.spec) : null
-    const pr = (launch.spec ? reviewPrOf(basename(launch.spec), text) : null) ?? (launch.branch ? reviewPrOfBranch(launch.branch) : null)
-    if (pr !== null) {
-      if (!reviewHeads.has(pr)) {
-        const got = github().pulls.viewJson(pr, "headRefName", { cwd: repo, repoFromCwd: true, cache: !apply, refresh: apply, lookup: "number-one" })
-        reviewHeads.set(pr, got.ok && typeof got.value?.headRefName === "string" ? got.value.headRefName : null)
-      }
-      const name = reviewHeads.get(pr)
-      if (!name) return []
-      names.add(name)
-    } else if (text) {
-      const target = verifyTargetOfSpec(text)
-      if (target) names.add(target.branch)
-    }
-  }
-  return [...names]
-}
-
-// 대기열과 클라우드 기록 자체도 다시 읽는다. 앞 단계의 지시서 정리 때 읽은 목록에 들어 있지 않을 수 있다.
-async function activeBranches(ctx: StepContext, specsDir: string | null): Promise<ActiveBranches | string> {
-  const { repo, args, terminals, log } = ctx
+// 이 저장소의 대기열과 끝나지 않은 클라우드 기록이 쓰는 브랜치.
+function queuedBranches(repo: string): Set<string> | string {
   try {
-    const live = await args.allLiveSpecs?.()
-    if (!live) return "진행 중인 작업의 지시서 목록을 읽지 못했다"
-    const trees = [realPath(repo), ...worktrees(repo).map(([path]) => realPath(path))]
-    const dirs = [pathOf("specs", repo), ...(specsDir ? [specsDir] : [])]
-    for (const path of trees) for (const folder of WORK_FOLDER_NAMES) dirs.push(join(path, folder, "worker-specs"))
-    const roots = dirs.map(realPath)
-    const localSpec = (path: string): boolean => roots.some((root) => inside(path, root))
     const cloud = unfinishedClouds(repo)
-    const branches = new Set(cloud.flatMap((row) => [row.branch, row.specBranch].filter(Boolean)))
-    const required = new Set(queuedSpecPaths(repo))
-    const paths = new Set([...required, ...[...live].filter(localSpec)])
-    const ignored: string[] = []
-    for (const path of live) {
-      if (paths.has(path)) continue
-      // 다른 clone 에서 도는 worker 의 지시서일 수 있다. 읽을 수 있는 지시서가 쓰는 이름은 함께 남긴다.
-      const text = isFile(path) ? readText(path) : null
-      if (text === null || branchUnreadable(text)) ignored.push(path)
-      else for (const name of branchesOf(text)) branches.add(name)
-    }
-    if (ignored.length) log(`이 저장소 밖에서 읽지 못한 지시서 경로 ${ignored.length}개 건너뜀 (${ignored.slice(0, 5).join(", ")})`)
-
-    const workers = (await args.allWorkers()).filter(isLive)
-    const launches = new Map(allLaunches(repo).map((launch) => [launch.dispatch, launch]))
-    const terminalPaths = new Map(terminals.flatMap((row) => (typeof row.worktreePath === "string" ? [[row.handle, realPath(row.worktreePath)] as const] : [])))
-    const workerPaths = new Map<string, Set<Launch>>()
-    let unattributed = 0
-    for (const worker of workers) {
-      const launch = typeof worker.dispatchId === "string" ? launches.get(worker.dispatchId) : undefined
-      const knownPaths = [workerWorktree(worker), ...[...rowHandles(worker)].map((handle) => terminalPaths.get(handle))].filter((path): path is string => !!path)
-      for (const path of knownPaths) {
-        const known = workerPaths.get(path) ?? new Set<Launch>()
-        if (launch && realPath(launch.worktree) === path) known.add(launch)
-        workerPaths.set(path, known)
-      }
-      if (launch?.branch) branches.add(launch.branch)
-      if (launch?.spec && !launch.branch && !knownPaths.length) {
-        const spec = realPath(launch.spec)
-        required.add(spec)
-        paths.add(spec)
-      }
-      if (launch && !launch.branch && !launch.spec && !knownPaths.length) return "이 저장소에서 도는 worker 의 워크트리나 브랜치를 읽지 못했다"
-      // Run 하나가 여러 저장소를 맡을 수 있다. 워크트리나 띄우기 기록으로 연결되지 않은 worker 가 있으면
-      // PR 으로 끝 커밋을 되찾을 수 있는 가지까지만 정리한다.
-      if (!launch && !knownPaths.length) unattributed++
-    }
-    const origin = git(repo, "remote", "get-url", "origin")
-    if (origin.code !== 0 || !origin.out) return "이 저장소의 원격 주소를 읽지 못했다"
-    const reviewHeads = new Map<number, string | null>()
-    for (const [path, history] of workerPaths) {
-      const belongs = usesOrigin(repo, path, origin.out)
-      if (belongs === false) continue
-      if (belongs === null) return `진행 중인 worker 의 브랜치를 읽지 못했다: ${path}`
-      const seen = git(path, "branch", "--show-current")
-      if (seen.code !== 0) return `진행 중인 worker 의 브랜치를 읽지 못했다: ${path}`
-      const checked = seen.out ? [seen.out] : recordedBranches(repo, path, history, reviewHeads, args.apply)
-      if (!checked.length) return `같은 원격에서 진행 중인 worker 의 브랜치를 확인하지 못했다: ${path}`
-      // 다른 clone 에서는 로컬 이름과 원격 upstream 이름이 다를 수 있다. 원격 별칭과 무관한 원래 ref 를 쓴다.
-      for (const name of checked) {
-        branches.add(name)
-        const upstream = git(path, "config", "--get-all", `branch.${name}.merge`)
-        if (upstream.code === 1 && upstream.err === "") continue
-        const refs = lines(upstream.out)
-        if (upstream.code !== 0 || !refs.length || refs.some((ref) => !ref.startsWith("refs/heads/") || ref === "refs/heads/")) {
-          return `진행 중인 worker 의 upstream 을 읽지 못했다: ${path}`
-        }
-        for (const ref of refs) branches.add(ref.slice("refs/heads/".length))
-      }
-    }
-    for (const path of paths) {
+    const branches = new Set(cloud.flatMap(({ branch, specBranch }) => [branch, specBranch].filter(Boolean)))
+    for (const path of new Set(queuedSpecPaths(repo))) {
       const text = readText(path)
-      if (text === null || branchUnreadable(text)) return `진행 중인 작업의 지시서에서 브랜치를 읽지 못했다: ${path}`
+      if (text === null || branchUnreadable(text)) return `대기 중인 작업의 지시서에서 브랜치를 읽지 못했다: ${path}`
       const names = branchesOf(text)
-      if (!names.length && required.has(path) && !cloud.some((row) => realPath(row.spec) === path && row.specBranch)) return `진행 중인 작업의 지시서에 브랜치가 없다: ${path}`
+      if (!names.length && !cloud.some((row) => realPath(row.spec) === path && row.specBranch)) return `대기 중인 작업의 지시서에 브랜치가 없다: ${path}`
       for (const name of names) branches.add(name)
     }
-    if (unattributed) log(`저장소를 확인하지 못한 worker ${unattributed}개가 있어 PR 없는 원격 브랜치를 남긴다`)
-    return { branches, unattributed }
+    return branches
   } catch (e) {
-    return `진행 중인 작업 기록을 읽지 못했다: ${(e as Error).message}`
+    return `대기 중인 작업의 지시서 목록을 읽지 못했다: ${(e as Error).message}`
   }
+}
+
+const workerGitEnv = { LC_ALL: "C", GIT_NO_LAZY_FETCH: "1" }
+
+// PR 없는 브랜치의 끝 커밋과 비교할 HEAD 및 다른 작업 폴더를 모은다.
+async function workerCommits({ repo, args, terminals }: StepContext): Promise<WorkerCommits | string> {
+  const local = listedWorktrees(repo)
+  if (!local?.length) return "이 저장소의 워크트리 HEAD 를 읽지 못했다"
+  const localPaths = new Set(local.map(({ path }) => path))
+  const terminalPaths = new Map(terminals.flatMap(({ handle, worktreePath }) => (typeof worktreePath === "string" && worktreePath ? [[handle, realPath(worktreePath)] as const] : [])))
+  const paths = new Set<string>()
+  try {
+    for (const worker of (await args.allWorkers()).filter(isLive)) {
+      const known = [workerWorktree(worker), ...[...rowHandles(worker)].map((handle) => terminalPaths.get(handle))]
+      if (!known.some(Boolean)) return "진행 중인 worker 의 작업 폴더를 확인하지 못했다"
+      for (const path of known) if (path && !localPaths.has(path)) paths.add(path)
+    }
+  } catch (e) {
+    return `진행 중인 worker 목록을 읽지 못했다: ${(e as Error).message}`
+  }
+  const gitPaths: string[] = []
+  for (const path of paths) {
+    try {
+      if (!statSync(path).isDirectory()) return `진행 중인 worker 의 작업 폴더를 읽지 못했다: ${path}`
+    } catch {
+      return `진행 중인 worker 의 작업 폴더를 읽지 못했다: ${path}`
+    }
+    const dir = gitExact(path, ["rev-parse", "--absolute-git-dir"], { env: workerGitEnv })
+    if (dir.code === 0) gitPaths.push(path)
+    // 끊어진 .git 파일이나 읽기 오류는 Git 저장소가 없는 폴더와 구분한다.
+    else if (!dir.stderr.startsWith("fatal: not a git repository (or any ") || gitMayFind(path)) {
+      return `진행 중인 worker 의 작업 폴더를 읽지 못했다: ${path}`
+    }
+  }
+  return { heads: [...new Set(local.map(({ sha }) => sha))], paths: gitPaths }
+}
+
+function workerKeepReason(repo: string, tip: string, workers: WorkerCommits | string): string | null {
+  if (typeof workers === "string") return workers
+  for (const head of workers.heads) {
+    if (head === tip) return "워크트리 HEAD 가 끝 커밋과 같다"
+    const contains = isAncestor(repo, tip, head)
+    const extendsHead = contains === false ? isAncestor(repo, head, tip) : false
+    if (contains || extendsHead) return "워크트리 HEAD 와 끝 커밋이 이어져 있다"
+    if (contains === null || extendsHead === null) return "워크트리 HEAD 와의 커밋 관계를 읽지 못했다"
+  }
+  for (const path of workers.paths) {
+    const object = gitExact(path, ["cat-file", "-e", tip], { env: workerGitEnv })
+    if (object.code === 0) return `진행 중인 worker 의 작업 폴더에 끝 커밋이 있다: ${path}`
+    if (object.code === 1 && !object.stderr) continue
+    // 객체 형식이 다른 저장소에서는 Git 이 해시를 유효한 객체 이름으로 읽지 못한다.
+    if (object.code === 128 && object.stderr.trimEnd() === `fatal: Not a valid object name ${tip}`) continue
+    return `진행 중인 worker 의 작업 폴더에서 끝 커밋을 확인하지 못했다: ${path}`
+  }
+  return null
 }
 
 function readBase(repo: string, base: string, tip: string | undefined): string | null {
@@ -427,8 +343,8 @@ async function sweepRemoteBranches(ctx: StepContext, state: StepState): Promise<
   if (typeof open === "string") return skipped(open)
   const used = usedRemoteNames(repo, state.remaining)
   if (typeof used === "string") return skipped(used)
-  const active = await activeBranches(ctx, state.specsDir)
-  if (typeof active === "string") return skipped(active)
+  const queued = queuedBranches(repo)
+  if (typeof queued === "string") return skipped(queued)
   const byName = new Map<string, ClosedPr[]>()
   for (const pr of prs) byName.set(pr.headRefName, [...(byName.get(pr.headRefName) ?? []), pr])
   const prStates = new Map<number, string | undefined>(prs.map((pr) => [pr.number, pr.state]))
@@ -443,13 +359,14 @@ async function sweepRemoteBranches(ctx: StepContext, state: StepState): Promise<
   const deletions: Deletion[] = []
   const unmerged: Unmerged[] = []
   let baseTip: string | null | undefined
+  let workers: WorkerCommits | string | undefined
   for (const [name, tip] of heads) {
     const group = byName.get(name) ?? []
     let reason: string | undefined
     if (group.some((pr) => pr.isCrossRepository)) reason = "fork 의 브랜치다"
     else if (longLivedReason(repo, name, base)) reason = "보호 브랜치다"
     else if (used.has(name)) reason = used.get(name)
-    else if (active.branches.has(name)) reason = "진행 중인 작업이 쓴다"
+    else if (queued.has(name)) reason = "대기열이나 클라우드 작업이 쓴다"
     else if (open.bases.has(name)) reason = "열린 PR 의 base 다"
     else if (open.heads.has(name)) reason = "열린 PR 의 head 다"
     if (reason) {
@@ -488,13 +405,16 @@ async function sweepRemoteBranches(ctx: StepContext, state: StepState): Promise<
     // 끝 커밋이 내 것이어도 다른 사람이 만든 PR 이 하나라도 있으면 PR 없는 지우기 대상으로 보지 않는다.
     const history = ghList(repo, { state: "all", head: name, limit: 1, fields: "number" }, apply)
     if (typeof history === "string") return skipped(history)
-    if (history.length || active.unattributed) {
-      if (!apply) log(`원격 브랜치 남김 ${name}: ${history.length ? "같은 이름의 PR 이력이 있다" : "저장소를 확인하지 못한 worker 가 있다"}`)
+    if (history.length) {
+      if (!apply) log(`원격 브랜치 남김 ${name}: 같은 이름의 PR 이력이 있다`)
       continue
     }
     const ancestor = isAncestor(repo, tip, baseTip)
     if (ancestor === false && branchChangesRemain(repo, tip, baseTip)) {
-      deletions.push({ name, tip })
+      workers ??= await workerCommits(ctx)
+      const protectedBy = workerKeepReason(repo, tip, workers)
+      if (protectedBy) log(`원격 브랜치 남김 ${name}: ${protectedBy}`)
+      else deletions.push({ name, tip })
     } else if (ancestor === false) unmerged.push({ name, tip, why: "기준에 모든 변경이 들어갔는지 확인하지 못했다" })
     else if (!apply) log(`원격 브랜치 남김 ${name}: 기준과의 커밋 관계를 읽지 못했다`)
   }

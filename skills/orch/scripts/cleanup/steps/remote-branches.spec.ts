@@ -4,8 +4,7 @@
 
 import assert from "node:assert/strict"
 import { mkdirSync, writeFileSync } from "node:fs"
-import { dirname, join } from "node:path"
-import { pathToFileURL } from "node:url"
+import { join } from "node:path"
 import { beforeEach, describe, test, type TestContext } from "node:test"
 import { calls, exists, fx, git, has, inWorld, lacks, makeRepo, remoteBranches, renamedWorktree, runSweep, worktree } from "../../../tests/fixtures/cleanup-sweep.ts"
 import { breakLaunch } from "../../../tests/fixtures/temp-worktrees.ts"
@@ -306,11 +305,11 @@ describe("PR 이력이 없는 원격 브랜치", () => {
     return tip
   }
 
-  function squashRemote(name: string, extraFile = false): { tip: string; squash: string; base: string } {
+  function squashRemote(name: string, extraFile = false, file = "guide.md"): { tip: string; squash: string; base: string } {
     const base = git("-C", fx.repo, "rev-parse", "origin/main")
     const topic = worktree(name, { commits: 0 })
-    writeFileSync(join(topic, "guide.md"), `작업에서 고친 글 ${name}\n`)
-    git("-C", topic, "add", "guide.md")
+    writeFileSync(join(topic, file), `작업에서 고친 글 ${name}\n`)
+    git("-C", topic, "add", file)
     git("-C", topic, "commit", "-qm", "guide 변경")
     const shared = git("-C", topic, "rev-parse", "HEAD^{tree}")
     if (extraFile) {
@@ -322,6 +321,7 @@ describe("PR 이력이 없는 원격 브랜치", () => {
     const squash = git("-C", fx.repo, "commit-tree", shared, "-p", base, "-m", "기준에 넣은 작업")
     git("-C", topic, "push", "-q", "origin", name)
     git("-C", fx.repo, "push", "-q", "origin", `${squash}:refs/heads/main`)
+    git("-C", fx.repo, "merge", "-q", "--ff-only", squash)
     git("-C", fx.repo, "worktree", "remove", topic)
     git("-C", fx.repo, "branch", "-D", name)
     return { tip, squash, base }
@@ -392,6 +392,7 @@ describe("PR 이력이 없는 원격 브랜치", () => {
     const tree = git("-C", topic, "rev-parse", "HEAD^{tree}")
     const squash = git("-C", fx.repo, "commit-tree", tree, "-p", "origin/main", "-m", "기준에 넣은 작업")
     git("-C", fx.repo, "push", "-q", "origin", `${squash}:refs/heads/main`)
+    git("-C", fx.repo, "merge", "-q", "--ff-only", squash)
     git("-C", fx.repo, "worktree", "remove", topic)
     git("-C", fx.repo, "branch", "-D", "feat/squashed")
     identities(t)
@@ -433,168 +434,115 @@ describe("PR 이력이 없는 원격 브랜치", () => {
     has(out, "원격 브랜치 정리 건너뜀")
   })
 
-  test("같은 브랜치의 진행 중인 지시서가 있으면 기준에 들어간 브랜치와 닫힌 PR 의 브랜치를 남긴다", async (t) => {
-    squashRemote("feat/active")
-    closedPr("feat/active-pr", remoteOnly("feat/active-pr"), { number: 7, state: "CLOSED" })
-    const path = inWorld(() => join(pathOf("specs", fx.repo), "active.md"))
-    mkdirSync(dirname(path), { recursive: true })
-    writeFileSync(path, "브랜치: `feat/active`\n브랜치: `feat/active-pr`\n")
-    fx.tasks = [{ id: "task_running", status: "running", spec: path }]
-    identities(t)
-    const out = await runSweep(APPLY)
-    kept("feat/active", out)
-    kept("feat/active-pr", out)
-    has(out, "진행 중인 작업이 쓴다")
-  })
+  const activeWorker = (path?: string): void => {
+    fx.tasks = [{ id: "task_worker", status: "running", spec: "" }]
+    fx.allWorkers = [{ taskId: "task_worker", dispatchId: "ctx_worker", dispatchStatus: "running", resource: path ? { worktreeId: `repo-id::${path}` } : {} }]
+  }
 
-  test("진행 중인 작업의 지시서나 그 목록을 읽지 못하면 저장소의 삭제를 멈춘다", async (t) => {
-    squashRemote("feat/unknown-work")
-    identities(t)
-    const missing = inWorld(() => join(pathOf("specs", fx.repo), "missing.md"))
-    fx.tasks = [{ id: "task_running", status: "running", spec: missing }]
-    let out = await runSweep(APPLY, { code: 2 })
-    kept("feat/unknown-work", out)
-    has(out, "지시서에서 브랜치를 읽지 못했다")
-    fx.tasksFail = true
-    out = await runSweep(APPLY, { code: 2 })
-    kept("feat/unknown-work", out)
-    has(out, "지시서 목록을 읽지 못했다")
-  })
-
-  test("다른 저장소의 경로처럼 보이는 글자가 오래된 Task 에 남아 있어도 이 저장소의 정리를 이어 간다", async () => {
-    closedPr("feat/closed", remoteOnly("feat/closed"), { number: 7, state: "CLOSED" })
-    fx.tasks = [{ id: "task_foreign", status: "running", spec: "확인 자료 /some-other-plan/phase-05.md /some-other-plan/phase-06.md" }]
+  test("실행 중인 다른 checkout 에 닫은 PR 의 끝 커밋이 있어도 브랜치를 정리하고 복원 명령을 기록한다", async () => {
+    const tip = remoteOnly("feat/closed")
+    closedPr("feat/closed", tip, { number: 7, state: "CLOSED" })
+    const clone = join(fx.tmp, "other-clone")
+    git("clone", "-q", git("-C", fx.repo, "remote", "get-url", "origin"), clone)
+    git("-C", clone, "checkout", "-q", "--detach", tip)
+    activeWorker(clone)
+    fx.tasks[0].spec = "브랜치 지시서 /some-other-plan/phase-05.md"
+    inWorld(() => recordLaunch(fx.repo, { dispatch: "ctx_worker", branch: "feat/other", worktree: clone, run: "run_own", terminal: null }))
     const out = await runSweep(APPLY)
     deleted("feat/closed", out)
-    assert.equal(out.split("\n").filter((line) => line.includes("이 저장소 밖에서 읽지 못한 지시서 경로")).length, 1, out)
-    has(out, "/some-other-plan/phase-05.md")
+    const recorded = JSON.parse(inWorld(() => savedText(stateFile(fx.repo, "remote-branches-history.jsonl"))!))
+    assert.equal(recorded.pr, 7)
+    assert.equal(recorded.tip, tip)
+    assert.equal(recorded.restore, `git fetch origin refs/pull/7/head && git push --force-with-lease=refs/heads/feat/closed: origin ${tip}:refs/heads/feat/closed`)
   })
 
-  test("같은 원격을 받은 다른 체크아웃의 지시서가 쓰는 브랜치도 남긴다", async () => {
-    closedPr("feat/other-clone", remoteOnly("feat/other-clone"), { number: 7, state: "CLOSED" })
-    const clone = join(fx.tmp, "other-clone")
-    git("clone", "-q", git("-C", fx.repo, "remote", "get-url", "origin"), clone)
-    const spec = join(clone, ".orch", "specs", "held.md")
-    mkdirSync(dirname(spec), { recursive: true })
-    writeFileSync(spec, "브랜치: `feat/other-clone`\n")
-    fx.tasks = [{ id: "task_other_clone", status: "running", spec }]
-    fx.allWorkers = [{ taskId: "task_other_clone", dispatchId: "ctx_other_clone", dispatchStatus: "running", resource: { worktreeId: `repo-id::${clone}` } }]
-    const out = await runSweep(APPLY)
-    kept("feat/other-clone", out)
-    has(out, "진행 중인 작업이 쓴다")
-  })
+  for (const relation of ["같음", "조상", "자손"] as const) {
+    test(`이 저장소에서 이름 없이 꺼낸 HEAD 와 PR 없는 브랜치의 끝 커밋이 이어져 있으면 남긴다 (${relation})`, async (t) => {
+      const { base, tip } = squashRemote("feat/active")
+      const tree = git("-C", fx.repo, "rev-parse", `${tip}^{tree}`)
+      const head = relation === "같음" ? tip : relation === "조상" ? base : git("-C", fx.repo, "commit-tree", tree, "-p", tip, "-m", "이어서 한 작업")
+      const path = join(fx.tmp, "local-worktree")
+      git("-C", fx.repo, "worktree", "add", "-q", "--detach", path, head)
+      activeWorker(path)
+      inWorld(() => recordLaunch(fx.repo, { dispatch: "ctx_worker", branch: "feat/other", worktree: path, run: "run_own", terminal: null }))
+      identities(t)
+      const out = await runSweep(APPLY)
+      kept("feat/active", out)
+      has(out, relation === "같음" ? "워크트리 HEAD 가 끝 커밋과 같다" : "워크트리 HEAD 와 끝 커밋이 이어져 있다")
+    })
+  }
 
-  test("브랜치를 적지 않은 worker 도 다른 체크아웃의 현재 브랜치와 upstream 으로 찾아 보호한다", async () => {
-    closedPr("feat/checked-out", remoteOnly("feat/checked-out"), { number: 7, state: "CLOSED" })
-    closedPr("feat/its-upstream", remoteOnly("feat/its-upstream"), { number: 8, state: "CLOSED" })
-    const clone = join(fx.tmp, "other-clone")
-    const origin = git("-C", fx.repo, "remote", "get-url", "origin")
-    git("clone", "-q", origin, clone)
-    git("-C", clone, "config", "remote.origin.url", pathToFileURL(origin).href)
-    git("-C", clone, "branch", "-q", "--track", "feat/checked-out", "origin/feat/its-upstream")
-    git("-C", clone, "checkout", "-q", "feat/checked-out")
-    fx.tasks = [{ id: "task_other_clone", status: "running", spec: "검사가 실패한 이유를 찾는다" }]
-    fx.allWorkers = [{ taskId: "task_other_clone", dispatchId: "ctx_other_clone", dispatchStatus: "running", resource: { worktreeId: `repo-id::${clone}` } }]
-    const out = await runSweep(APPLY)
-    kept("feat/checked-out", out)
-    kept("feat/its-upstream", out)
-    has(out, "진행 중인 작업이 쓴다")
-  })
+  const cloneCases = [
+    { label: "예전 주소", url: "https://github.example/org/OldName.git", checkout: "detached" },
+    { label: "fork 와 PR ref upstream", url: "https://github.example/fork/Repo.git", checkout: "branch" },
+    { label: "SSH 별칭과 rebase", url: "git@old-alias:org/Repo.git", checkout: "rebase" },
+  ]
+  for (const { label, url, checkout } of cloneCases) {
+    test(`다른 checkout 에 끝 커밋이 있는 PR 없는 브랜치만 남긴다 (${label})`, async (t) => {
+      const { tip } = squashRemote("feat/active")
+      const clone = join(fx.tmp, "other-clone")
+      const origin = git("-C", fx.repo, "remote", "get-url", "origin")
+      git("clone", "-q", origin, clone)
+      git("-C", clone, "config", "remote.origin.url", url)
+      if (checkout === "branch") {
+        git("-C", clone, "checkout", "-qb", "work", tip)
+        git("-C", clone, "config", "remote.upstream.url", origin)
+        git("-C", clone, "config", "branch.work.remote", "upstream")
+        git("-C", clone, "config", "branch.work.merge", "refs/pull/9/head")
+      } else {
+        git("-C", clone, "checkout", "-q", "--detach", checkout === "rebase" ? "origin/main" : tip)
+        if (checkout === "rebase") mkdirSync(join(git("-C", clone, "rev-parse", "--absolute-git-dir"), "rebase-merge"))
+      }
+      // 다른 checkout 에는 이 끝 커밋을 받지 않았다. 두 브랜치의 변경은 모두 기준에 남아 있다.
+      squashRemote("feat/finished", false, "other-guide.md")
+      activeWorker(clone)
+      inWorld(() => recordLaunch(fx.repo, { dispatch: "ctx_worker", branch: "feat/other", worktree: clone, run: "run_own", terminal: null }))
+      identities(t)
+      const out = await runSweep(APPLY)
+      kept("feat/active", out)
+      deleted("feat/finished", out)
+      has(out, "진행 중인 worker 의 작업 폴더에 끝 커밋이 있다")
+    })
+  }
 
-  test("실행 중인 worker 의 작업 폴더에서 브랜치를 확인하지 못하면 닫힌 PR 의 브랜치도 남긴다", async () => {
-    closedPr("feat/unknown-checkout", remoteOnly("feat/unknown-checkout"), { number: 7, state: "CLOSED" })
-    fx.tasks = [{ id: "task_other_clone", status: "running", spec: "" }]
-    fx.allWorkers = [{ taskId: "task_other_clone", dispatchId: "ctx_other_clone", dispatchStatus: "running", resource: { worktreeId: `repo-id::${join(fx.tmp, "missing-clone")}` } }]
-    const out = await runSweep(APPLY, { code: 2 })
-    kept("feat/unknown-checkout", out)
-    has(out, "진행 중인 worker 의 브랜치를 읽지 못했다")
-  })
+  for (const folder of ["경로 없음", "폴더 없음", "끊어진 Git 파일"] as const) {
+    test(`worker 작업 폴더를 읽을 수 없으면 PR 없는 브랜치만 남긴다 (${folder})`, async (t) => {
+      squashRemote("feat/ambiguous")
+      closedPr("feat/from-pr", remoteOnly("feat/from-pr"), { number: 7, state: "CLOSED" })
+      const path = join(fx.tmp, "unreadable")
+      if (folder === "끊어진 Git 파일") {
+        mkdirSync(path)
+        writeFileSync(join(path, ".git"), `gitdir: ${join(fx.tmp, "missing-gitdir")}\n`)
+      }
+      activeWorker(folder === "경로 없음" ? undefined : path)
+      identities(t)
+      const out = await runSweep(APPLY)
+      kept("feat/ambiguous", out)
+      deleted("feat/from-pr", out)
+      has(out, "진행 중인 worker 의 작업 폴더를")
+    })
+  }
 
-  test("같은 원격의 worker 가 브랜치 없이 다른 커밋을 보고 있으면 닫힌 PR 의 브랜치도 정리를 미룬다", async () => {
-    closedPr("feat/during-bisect", remoteOnly("feat/during-bisect"), { number: 7, state: "CLOSED" })
-    const clone = join(fx.tmp, "other-clone")
-    git("clone", "-q", git("-C", fx.repo, "remote", "get-url", "origin"), clone)
-    git("-C", clone, "checkout", "-q", "--detach", "HEAD")
-    fx.tasks = [{ id: "task_bisect", status: "running", spec: "" }]
-    fx.allWorkers = [{ taskId: "task_bisect", dispatchId: "ctx_bisect", dispatchStatus: "running", resource: { worktreeId: `repo-id::${clone}` } }]
-    const out = await runSweep(APPLY, { code: 2 })
-    kept("feat/during-bisect", out)
-    has(out, "같은 원격에서 진행 중인 worker 의 브랜치를 확인하지 못했다")
-  })
-
-  test("원격이 다른 저장소의 같은 이름과 Git 밖에서 도는 worker 는 이 저장소의 정리를 막지 않는다", async () => {
-    closedPr("feat/finished", remoteOnly("feat/finished"), { number: 7, state: "CLOSED" })
-    const other = makeRepo("different")
-    git("-C", other, "checkout", "-qb", "feat/finished")
+  test("Git 이 없는 폴더와 끝 커밋이 없는 다른 저장소의 worker 는 PR 없는 브랜치 정리를 막지 않는다", async (t) => {
+    squashRemote("feat/finished")
     const plain = join(fx.tmp, "plain")
     mkdirSync(plain)
-    fx.tasks = [
-      { id: "task_other", status: "running", spec: "" },
-      { id: "task_plain", status: "running", spec: "" },
-    ]
-    fx.allWorkers = [
-      { taskId: "task_other", dispatchId: "ctx_other", dispatchStatus: "running", resource: { worktreeId: `other::${other}` } },
-      { taskId: "task_plain", dispatchId: "ctx_plain", dispatchStatus: "running", resource: { worktreeId: `plain::${plain}` } },
-    ]
-    const out = await runSweep(APPLY)
-    deleted("feat/finished", out)
-  })
-
-  test("detach 된 리뷰 checkout 은 이 저장소에서 띄운 기록의 PR 이름을 확인해 그 브랜치만 남긴다", async () => {
-    closedPr("feat/review-target", remoteOnly("feat/review-target"), { number: 7, state: "CLOSED" })
-    closedPr("feat/finished", remoteOnly("feat/finished"), { number: 8, state: "CLOSED" })
-    const path = join(fx.tmp, "review")
-    git("-C", fx.repo, "worktree", "add", "-q", "--detach", path, "origin/main")
-    const spec = join(path, "spec-review-pr-7.md")
-    writeFileSync(spec, "리뷰 PR: #7\n")
-    fx.tasks = [{ id: "task_review", status: "running", spec }]
-    fx.allWorkers = [{ taskId: "task_review", dispatchId: "ctx_review", dispatchStatus: "running", resource: { worktreeId: `repo-id::${path}` } }]
-    fx.prViews["7"] = { state: "CLOSED", headRefName: "feat/review-target" }
-    inWorld(() => recordLaunch(fx.repo, { dispatch: "ctx_review", worktree: path, run: "run_own", terminal: null, spec }))
-    const out = await runSweep(APPLY)
-    kept("feat/review-target", out)
-    deleted("feat/finished", out)
-  })
-
-  test("띄울 때 브랜치를 기록했어도 같은 원격의 worker 가 rebase 중이면 이번 정리를 미룬다", async () => {
-    closedPr("feat/rebasing", remoteOnly("feat/rebasing"), { number: 7, state: "CLOSED" })
-    const path = join(fx.tmp, "rebasing")
-    git("-C", fx.repo, "worktree", "add", "-q", "--detach", path, "origin/main")
-    const dir = git("-C", path, "rev-parse", "--absolute-git-dir")
-    mkdirSync(join(dir, "rebase-merge"))
-    fx.tasks = [{ id: "task_rebase", status: "running", spec: "" }]
-    fx.allWorkers = [{ taskId: "task_rebase", dispatchId: "ctx_rebase", dispatchStatus: "running", resource: { worktreeId: `repo-id::${path}` } }]
-    inWorld(() => recordLaunch(fx.repo, { dispatch: "ctx_rebase", branch: "feat/rebasing", worktree: path, run: "run_own", terminal: null }))
-    const out = await runSweep(APPLY, { code: 2 })
-    kept("feat/rebasing", out)
-    has(out, "같은 원격에서 진행 중인 worker 의 브랜치를 확인하지 못했다")
-  })
-
-  test("저장소를 모르는 worker 가 있으면 PR 없는 브랜치를 남기고 끝 커밋이 같은 닫힌 PR 의 브랜치는 정리한다", async (t) => {
-    squashRemote("feat/ambiguous")
-    closedPr("feat/from-pr", remoteOnly("feat/from-pr"), { number: 7, state: "CLOSED" })
-    fx.tasks = [{ id: "task_worker", status: "running", spec: "" }]
-    fx.allWorkers = [{ taskId: "task_worker", dispatchId: "ctx_unknown", dispatchStatus: "running", runId: "run_unknown" }]
+    const noOrigin = join(fx.tmp, "no-origin")
+    git("init", "-q", noOrigin)
+    const other = makeRepo("different")
+    git("-C", other, "checkout", "-qb", "feat/finished")
+    git("-C", other, "config", "remote.origin.url", "git@git.example:group/subgroup/unrelated.git")
+    const paths = [plain, noOrigin, other]
+    fx.tasks = paths.map((_, i) => ({ id: `task_${i}`, status: "running", spec: "" }))
+    fx.allWorkers = paths.map((path, i) => ({ taskId: `task_${i}`, dispatchId: `ctx_${i}`, dispatchStatus: "running", resource: { worktreeId: `repo-id::${path}` } }))
     identities(t)
     const out = await runSweep(APPLY)
-    kept("feat/ambiguous", out)
-    deleted("feat/from-pr", out)
-    has(out, "저장소를 확인하지 못한 worker")
-  })
-
-  test("워크트리 경로가 없는 worker 도 이 저장소의 띄우기 기록에서 브랜치를 찾는다", async () => {
-    closedPr("feat/launch", remoteOnly("feat/launch"), { number: 7, state: "CLOSED" })
-    fx.tasks = [{ id: "task_worker", status: "running", spec: "" }]
-    fx.allWorkers = [{ taskId: "task_worker", dispatchId: "ctx_launch", dispatchStatus: "running", runId: "run_own" }]
-    inWorld(() => recordLaunch(fx.repo, { dispatch: "ctx_launch", branch: "feat/launch", worktree: join(fx.tmp, "old"), run: "run_own", terminal: null }))
-    const out = await runSweep(APPLY)
-    kept("feat/launch", out)
-    has(out, "진행 중인 작업이 쓴다")
-    lacks(out, "저장소를 확인하지 못한 worker")
+    deleted("feat/finished", out)
   })
 
   test("대기열과 클라우드에 걸린 지시서의 브랜치는 워크트리가 없어도 남긴다", async (t) => {
-    squashRemote("feat/queued")
+    const { tip } = squashRemote("feat/queued")
+    closedPr("feat/queued", tip, { number: 7, state: "CLOSED" })
     squashRemote("feat/cloud")
     identities(t)
     const queued = join(fx.tmp, "queued.md")
@@ -611,6 +559,7 @@ describe("PR 이력이 없는 원격 브랜치", () => {
     const out = await runSweep(APPLY)
     kept("feat/queued", out)
     kept("feat/cloud", out)
+    has(out, "feat/queued: 대기열이나 클라우드 작업이 쓴다")
   })
 
   test("클라우드 작업 기록이나 대기 목록이 깨져 있으면 닫힌 PR 의 브랜치도 남긴다", async () => {
