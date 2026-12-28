@@ -244,7 +244,8 @@ function judge(target: CommitTarget, fetchCommit: (sha: string) => void): string
     const needsBase = files.some((file) => unmerged.has(file))
     return { base, files, needsBase, ...(needsBase && carry?.withoutBaseMerge ? { withoutBase: ref } : {}) }
   }
-  if (overlap.length === 0 && mixed.length === 0 && vanished.length === 0) return versions.length > 0 ? { ...carried(versions), versionOnly: true } : null
+  const clear = overlap.length === 0 && mixed.length === 0 && vanished.length === 0
+  if (clear && versions.length === 0) return null
   const again = (refused = ""): string => {
     if (overlap.length > 0) return stale("가 PR 이 고친 파일을 바꿨다", overlap, refused)
     return mixed.length > 0 ? stale("와 합치면 검증하지 않은 내용이 되는 파일이 있다", mixed, refused) : stale("와 합치면 PR 의 변경이 사라지는 파일이 있다", vanished, refused)
@@ -257,6 +258,10 @@ function judge(target: CommitTarget, fetchCommit: (sha: string) => void): string
   const guarded = [...pathsToGuard].filter((file) => carry.paths.some((path) => path.test(file)))
   // 봇 예외는 PR 이 고친 파일에만 쓴다. 병합이 다시 검증할 경로로 옮긴 파일은 늘 막는다
   const movedIn = guarded.filter((file) => !mine.has(file))
+  // 버전 파일도 정한 봇이 바꿨으면 봇만 바꾼 겹침으로 답한다. 위험한 PR 의 최신화를 면제하는 것은 봇 예외뿐이라, 번호만 바뀌었다는 답으로 덮지 않는다
+  const asksBot = carry.botOverlap !== undefined && (guarded.length > 0 || carry.labels.length > 0)
+  const versionsByBot = (): boolean => asksBot && movedIn.length === 0 && botOverlapProblem(target, bases[0], ref, versions, fetchCommit) === null
+  if (clear) return { ...carried(versions), ...(versionsByBot() ? { botOnly: true } : { versions }) }
   const refused = carry.botOverlap ? movedIn : guarded
   if (refused.length > 0) return refuse("다시 검증하도록 정한 경로를 고쳤다", refused)
   const blocked = [...new Set([...overlap, ...mixed])]
@@ -266,13 +271,14 @@ function judge(target: CommitTarget, fetchCommit: (sha: string) => void): string
   if (differs.length > 0) return refuse("PR 이 더하고 뺀 줄이 검증한 때와 다르거나 글로 비교할 수 없다", differs)
   // 위의 조건을 모두 지난 PR 에서만 GitHub 에 묻는다. 예외가 필요한지는 라벨을 읽기 전이라 라벨 설정이 있으면 함께 본다
   let bot: { botOnly: true } | { botRefused: string } | null = null
-  if (carry.botOverlap && (guarded.length > 0 || carry.labels.length > 0)) {
+  if (asksBot) {
     const asked = [...new Set([...shared, ...blocked])].filter((file) => !versions.includes(file))
     const problem = botOverlapProblem(target, bases[0], ref, asked, fetchCommit)
     if (problem !== null && guarded.length > 0) return refuse(`봇만 바꾼 겹침이 아니고(${problem}) 다시 검증하도록 정한 경로를 고쳤다`, guarded)
     bot = problem === null ? { botOnly: true } : { botRefused: problem }
   }
-  return { ...carried([...blocked, ...versions]), ...bot }
+  const apart = versions.length > 0 && !(bot !== null && "botOnly" in bot && versionsByBot())
+  return { ...carried([...blocked, ...versions]), ...bot, ...(apart ? { versions } : {}) }
 }
 
 // 값이 null 이면 통과가 유효하고, 글이면 다시 검증해야 하는 이유, 객체면 설정에 따라 이어 쓰는 통과다. git 이 실패하면 ok: false 다

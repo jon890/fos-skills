@@ -904,7 +904,7 @@ describe("버전 번호만 바뀐 겹침", () => {
       judge,
       passes(needsBase: boolean, carry?: CommitTarget["carry"], over: object = {}): void {
         const got = judge(carry)
-        assert.deepEqual(got.ok && got.value, { base: "main", files: [file], needsBase, versionOnly: true, ...over }, JSON.stringify(got))
+        assert.deepEqual(got.ok && got.value, { base: "main", files: [file], needsBase, versions: [file], ...over }, JSON.stringify(got))
       },
       refuses(expected: RegExp): void {
         const got = judge()
@@ -977,7 +977,7 @@ describe("버전 번호만 바뀐 겹침", () => {
     v.refuses(/바꿨다: src\/other\.ts\. 앞 통과를 이어 쓰지 못한다\. 다시 검증하도록 정한 경로를 고쳤다: skills\/x\/SKILL\.md\. /)
     // 다시 검증할 경로가 아니면 지금처럼 두 파일을 함께 이어 쓴다
     const got = v.judge(CARRY)
-    assert.deepEqual(got.ok && got.value, { base: "main", files: ["src/other.ts", FILE], needsBase: true }, JSON.stringify(got))
+    assert.deepEqual(got.ok && got.value, { base: "main", files: ["src/other.ts", FILE], needsBase: true, versions: [FILE] }, JSON.stringify(got))
   })
 
   test("기준 브랜치에 들어왔다 되돌려진 변경이 PR 의 줄을 없앴으면 버전 번호만 바뀌었어도 다시 검증한다", (t) => {
@@ -994,6 +994,12 @@ describe("버전 번호만 바뀐 겹침", () => {
       const open = v.judge(CARRY)
       assert.ok(open.ok && typeof open.value === "string" && /앞 통과를 이어 쓰지 못한다/.test(open.value), JSON.stringify(open))
     }
+  })
+
+  test("PR 과 같은 변경이 버전과 함께 기준 브랜치에 먼저 들어오면, 합친 결과가 검증한 내용과 번호만 달라도 다시 검증한다", (t) => {
+    const v = versionWorld(t, { mine: skill("0.1.0", "PR", "같은 끝 줄") })
+    v.w.base({ [FILE]: skill("0.2.0", "줄 1", "같은 끝 줄") })
+    v.refuses(REVERIFY)
   })
 
   test("PR 이 version 도 바꿨으면 같은 번호든 다른 번호든 다시 검증한다", (t) => {
@@ -1022,6 +1028,11 @@ describe("버전 번호만 바뀐 겹침", () => {
       v.w.base({ [FILE]: make("0.2.0") })
       v.refuses(REVERIFY)
     }
+    // 앞머리에 version 이 없고 본문에만 있다
+    const body = (version: string, first?: string) => `${skill("", first, undefined, "model: y")}version: ${version}\n`
+    const only = versionWorld(t, { start: body("0.1.0"), mine: body("0.1.0", "PR") })
+    only.w.base({ [FILE]: body("0.2.0") })
+    only.refuses(REVERIFY)
     // 값의 따옴표까지 바뀌면 번호만 바뀐 것이 아니다
     const quoted = versionWorld(t)
     quoted.w.base({ [FILE]: skill("0.2.0").replaceAll('"', "") })
@@ -1078,8 +1089,20 @@ describe("버전 번호만 바뀐 겹침", () => {
     v.w.git("checkout", "-q", "feat")
     v.w.landed.set(sha, { pr: 11, head: sha, opener: "app/release-bot", commits: [{ sha, author: "app/release-bot", committer: "app/release-bot" }] })
     const got = v.judge(carry)
-    assert.deepEqual(got.ok && got.value, { base: "main", files: ["src/other.ts", FILE], needsBase: true, botOnly: true }, JSON.stringify(got))
+    assert.deepEqual(got.ok && got.value, { base: "main", files: ["src/other.ts", FILE], needsBase: true, botOnly: true, versions: [FILE] }, JSON.stringify(got))
     assert.deepEqual(v.w.asked, [sha])
+  })
+
+  test("버전만 바꾼 파일도 봇 예외의 경로에 있으면 봇이 바꿨는지 확인하고, 봇이 아니면 버전 번호만 바뀐 겹침으로 이어 쓴다", (t) => {
+    const bot = "app/release-bot"
+    for (const opener of [bot, "worker"]) {
+      const v = versionWorld(t)
+      v.w.base({ [FILE]: skill("0.2.0") })
+      const sha = v.w.git("rev-parse", "main")
+      v.w.landed.set(sha, { pr: 11, head: sha, opener, commits: [{ sha, author: opener, committer: opener }] })
+      const got = v.judge({ ...GUARD, botOverlap: { paths: [/^skills\//], bots: [bot] } })
+      assert.deepEqual(got.ok && got.value, { base: "main", files: [FILE], needsBase: true, ...(opener === bot ? { botOnly: true } : { versions: [FILE] }) }, JSON.stringify(got))
+    }
   })
 })
 
