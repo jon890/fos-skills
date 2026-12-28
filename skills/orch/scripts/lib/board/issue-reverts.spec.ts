@@ -21,7 +21,7 @@ const pr = (number: number, commit: string, revertedBy: number[] | null = []): P
 const states = (facts: PrFact[], reverts: Revert[] = [], inside: Record<string, string[]> = {}) =>
   revertStates(new Map(facts.map((one) => [one.number, one])), reverts, (merge, sha) => !!inside[merge]?.includes(sha))
 
-test("GitHub 의 되돌리기 단추로 되돌리고 다시 되돌린 PR 은 병합 방식과 관계없이 근거로 센다", () => {
+test("GitHub 의 되돌리기 버튼으로 되돌리고 다시 되돌린 PR 은 병합 방식과 관계없이 근거로 센다", () => {
   const facts = [pr(1, "a", [2]), pr(2, "b", [3]), pr(3, "c")]
   // 스쿼시는 병합 커밋의 글에, 병합은 가지의 커밋에 되돌림 문구가 남는다
   const squash = [

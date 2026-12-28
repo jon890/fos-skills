@@ -191,7 +191,7 @@ test("앞 PR 이 큐 차례에서 체크를 기다리고 뒤 PR 의 worker 가 �
   expect(visibleText(await line("r3"))).toContain("PR3 화면 #41 · 머지 대기● 작업 중")
   // 다른 저장소의 같은 번호 PR 이 걸린 줄은 이 창의 큐와 맞추지 않는다
   expect(visibleText(await line("r5"))).not.toContain("작업 중")
-  // 큐가 관여한 줄과 답을 기다리는 줄에는 PR 줄의 터미널 단추가 없고, worker 줄의 단추와 마지막 활동 시각은 그대로다
+  // 큐가 관여한 줄과 답을 기다리는 줄에는 PR 줄의 터미널 버튼이 없고, worker 줄의 버튼과 마지막 활동 시각은 그대로다
   expect(await ui.find({ type: "Button", key: "terminal-open-a-row-r3" })).toBeUndefined()
   expect(await ui.find({ type: "Button", key: "terminal-open-a-row-r4" })).toBeUndefined()
   expect((await ui.find({ type: "Button", key: "terminal-open-a-w-0" })).props.label).toBe("터미널 이동")
@@ -207,7 +207,7 @@ test("앞 PR 이 큐 차례에서 체크를 기다리고 뒤 PR 의 worker 가 �
   )
   expect(visibleText(working)).toContain("● 작업 중")
   expect(visibleText(await line("r3"))).toContain("● 작업 중")
-  // 일하는 worker 가 하나로 특정된 줄의 단추는 그 worker 의 터미널로 간다
+  // 일하는 worker 가 하나로 특정된 줄의 버튼은 그 worker 의 터미널로 간다
   await ui.press({ key: "terminal-open-a-row-r4" })
   expect(switches).toEqual([["orca", "terminal", "switch", "--terminal", "term_dev", "--environment", "local", "--json"]])
   state.closed = true
@@ -215,7 +215,7 @@ test("앞 PR 이 큐 차례에서 체크를 기다리고 뒤 PR 의 worker 가 �
   expect(toasts.at(-1)).toContain("터미널로 이동하지 못했어요")
   state.closed = false
 
-  // 같은 줄에 일하는 worker 가 둘이면 단추를 붙이지 않는다
+  // 같은 줄에 일하는 worker 가 둘이면 버튼을 붙이지 않는다
   state.side = true
   await $.command.run({ command: "board" })
   await openItem(ui, "a")
