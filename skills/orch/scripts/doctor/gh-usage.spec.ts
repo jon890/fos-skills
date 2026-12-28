@@ -1,6 +1,6 @@
 // `orch doctor gh-usage` 가 인자와 기록을 읽지 못했을 때 0회로 내지 않는지 본다. gh-usage.ts 는 main 없이 읽힐 때 바로 돈다.
 import assert from "node:assert/strict"
-import { mkdirSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { afterEach, test } from "node:test"
 import { inProcess } from "../../tests/helpers/in-process.ts"
@@ -192,6 +192,25 @@ for (const [before, pulls, runs] of [
     const row = (count: number, kind: string) => `used=${count} blocked=${count > 4000 ? "reserve" : "no"} kinds=repos/*/*/${kind}`
     assert.deepEqual(lines.map((line) => line.match(/used=\d+|blocked=\S+|kinds=\S+/g)!.join(" ")).toSorted(), [row(pulls, "pulls"), row(runs, "actions/runs")].toSorted())
   })
+
+test("두 조회를 모르고 다른 조회의 카운터만 적혀 있어도, 값이 다른 두 카운터를 둘로 나눠 보인다", async () => {
+  const repo = repoWithCalls("here", 0)
+  let used: { pulls: number; runs?: number } = { pulls: 3950 }
+  const answer: Answer = (argv, cwd) => {
+    const line = argv.join(" ")
+    if (line.includes("/pulls")) return head("core", used.pulls, RESET)
+    if (line.includes("/actions/runs")) return used.runs === undefined ? { code: 1, stdout: "", stderr: "offline" } : head("core", used.runs, RESET)
+    return answers([])(argv, cwd)
+  }
+  await usage(["--repo", repo], repo, answer)
+  // 앞 응답을 PR 단건의 것으로 바꿔 적는다
+  const file = join(repo, "machine", "github", "counters.json")
+  writeFileSync(file, readFileSync(file, "utf8").replace('"repos/*/*/pulls"', '"repos/*/*/pulls/*"'))
+  used = { pulls: 4050, runs: 3900 }
+  const done = await usage(["--repo", repo], repo, answer)
+  const lines = done.stdout.split("\n").filter((line) => line.startsWith("GH-COUNTER github.com core"))
+  assert.deepEqual(lines.map((line) => /used=\d+/.exec(line)![0]).toSorted(), ["used=3900", "used=4050"])
+})
 
 test("최근 한 시간을 저장소, 부른 곳, 명령마다 실제 호출, 304, 거절, 보내지 않은 것으로 나눠 많은 순으로 보이고 회사용 서버는 따로 보인다", async () => {
   const repo = repoWithCalls("here", 0)

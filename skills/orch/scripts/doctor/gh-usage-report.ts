@@ -101,10 +101,10 @@ function probe(repo: string, slug: string | null, share: GhCounterShare, now: nu
   const noted = (from: GhCounterShare) => answers.toSorted((a, b) => a.seen.used - b.seen.used).reduce((next, { kind, seen }) => noteResponse(next, kind, seen, now), from)
   const before = share
   share = noted(before)
-  // 다른 카운터인 두 응답이 앞 기록 때문에 하나로 적혔으면, 두 조회와 아무도 가리키지 않던 카운터의 기록을 버리고 이번 응답으로 다시 적는다
+  // 다른 카운터인 두 응답이 앞 기록 때문에 하나로 적혔으면, 두 조회가 든 카운터와 아무도 가리키지 않던 카운터의 기록을 버리고 이번 응답으로 다시 적는다
   const pair = answers.slice(0, 2)
   if (pair.length === 2 && different(pair[0].seen, pair[1].seen) && pair.some(({ kind, seen }) => counterOf(share, kind)?.used !== seen.used)) {
-    const wrong = new Set(pair.map(({ kind }) => before.kinds[kind]?.id))
+    const wrong = new Set(pair.flatMap(({ kind }) => [before.kinds[kind]?.id, share.kinds[kind]?.id]))
     const kinds = Object.fromEntries(Object.entries(before.kinds).filter(([, last]) => !wrong.has(last.id)))
     const owned = new Set(Object.values(kinds).map((last) => last.id))
     share = noted({ ...before, kinds, counters: before.counters.filter((counter) => counter.resource !== pair[0].seen.resource || owned.has(counter.id)) })
