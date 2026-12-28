@@ -105,7 +105,7 @@ test("비공개여도 머신 정책의 owner 가 가진 저장소는 시작할 �
   assert.equal(world.run(() => cloudRepo(world.repo)).ok, true)
 })
 
-test("origin 의 소유자가 머신 정책의 owner 면 GitHub 한도가 바닥나도 묻지 않고 로컬의 기본 브랜치에서 시작한다", () => {
+test("origin 의 소유자가 머신 정책의 owner 면 GitHub 한도가 바닥나도 묻지 않고 받고, 기본 브랜치는 원격의 지금 값, 없으면 로컬의 origin/HEAD 로 정한다", () => {
   policy()
   world.originHead = "develop"
   world.facts = null
@@ -114,10 +114,16 @@ test("origin 의 소유자가 머신 정책의 owner 면 GitHub 한도가 바닥
     world.run(() => cloudRepo(world.repo)),
     { ok: true, slug: "octo/app", base: "develop" },
   )
+  // 기본 브랜치를 바꾼 뒤 로컬에는 옛 이름이 남았다
+  world.remoteHead = "next"
+  assert.deepEqual(
+    world.run(() => cloudRepo(world.repo)),
+    { ok: true, slug: "octo/app", base: "next" },
+  )
   assert.deepEqual(world.github.calls, [])
 })
 
-test("origin/HEAD 가 없으면 기본 브랜치를 GitHub 에서 읽고, 그것도 읽지 못하면 막는다", () => {
+test("원격도 origin/HEAD 도 읽지 못하면 기본 브랜치를 GitHub 에서 읽고, 그것도 읽지 못하면 막는다", () => {
   policy()
   assert.deepEqual(
     world.run(() => cloudRepo(world.repo)),
