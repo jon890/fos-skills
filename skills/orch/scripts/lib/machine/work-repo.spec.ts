@@ -157,7 +157,7 @@ test("읽은 것을 버리면 같은 구간에서도 바뀐 원격을 보고, �
 test("git 설정 전체가 같은 연결 워크트리는 하나만 읽고, 설정이 다르거나 저장소를 찾지 못한 워크트리는 따로 읽는다", () => {
   const [w1, w2, codex1, codex2, branch, blank, broken, other] = ["w1", "w2", "codex1", "codex2", "branch", "blank", "broken", "other"].map(tree)
   const entry = (scope: string, file: string, text: string) => `${scope}\0file:${file}\0${text}\0`
-  const common = (at = repo) => entry("global", "/home/.gitconfig", "user.name\nme") + entry("local", join(at, ".git/config"), `remote.origin.url\n${OWN}`)
+  const common = (at = repo) => entry("global", "/etc/gitconfig", "user.name\nme") + entry("local", join(at, ".git/config"), `remote.origin.url\n${OWN}`)
   const own = (dir: string) => common() + entry("worktree", join(repo, ".git/worktrees", dir, "config.worktree"), "core.sshcommand\nssh -i key")
   configs = {
     [w1]: common(),
@@ -166,10 +166,10 @@ test("git 설정 전체가 같은 연결 워크트리는 하나만 읽고, 설�
     [codex1]: own("codex1"),
     [codex2]: own("codex2"),
     // includeIf 로 원격이 하나 바뀐 워크트리
-    [branch]: common() + entry("local", "/home/work.inc", `remote.origin.url\n${COMPANY}`),
+    [branch]: common() + entry("local", "/etc/work.inc", `remote.origin.url\n${COMPANY}`),
     // git 은 저장소를 찾지 못해도 전역 설정만 내고 성공한다. 공용 설정이 빈 저장소와 구분되지 않는다
-    [blank]: entry("global", "/home/.gitconfig", "user.name\nme"),
-    [broken]: entry("global", "/home/.gitconfig", "user.name\nme"),
+    [blank]: entry("global", "/etc/gitconfig", "user.name\nme"),
+    [broken]: entry("global", "/etc/gitconfig", "user.name\nme"),
     // 워크트리가 있던 자리에 다른 저장소를 받았다
     [other]: common(join(root, "elsewhere")),
   }
