@@ -314,6 +314,22 @@ test("완료 칸에 있는 항목의 worker 가 같은 워크트리를 이어 �
   assert.equal(await noted({ items: [reviewed(row()), closed], workers: [workerRow("d2", "review-tree")], marks: [exited("d2")] }), "확인할 worker 1")
 })
 
+test("완료 칸의 worker 가 이어 맡아 멈추면 앞 dispatch 가 목록에 남아 있어도 세고, 앞 항목이 둘이면 가장 늦게 끝난 항목 하나에만 센다", async () => {
+  const closed = { id: "z", title: "마친 일", status: "done", details: [{ text: "1. 확인", done: true }], workers: [row({ dispatch: "d2", status: "working", endedAt: null })] }
+  const early = { ...reviewed(row({ dispatch: "d0", endedAt: ago(550) })), id: "early" }
+  const lists = { "앞 dispatch 가 남았다": [workerRow("d1", "review-tree"), workerRow("d2", "review-tree")], "앞 dispatch 가 없다": [workerRow("d2", "review-tree")] }
+  for (const [name, workers] of Object.entries(lists)) {
+    for (const items of [
+      [early, reviewed(row()), closed],
+      [reviewed(row()), closed, early],
+    ]) {
+      const tree = await (await board({ items, workers, marks: [exited("d1"), exited("d2")] })).render()
+      assert.equal(said(byKey(byKey(tree, "item-a"), "noted")), "확인할 worker 1", name)
+      assert.equal(said(byKey(byKey(tree, "item-early"), "noted")), "", name)
+    }
+  }
+})
+
 test("끝난 줄에 dispatch 가 없어도 이어 맡은 worker 가 멈추면 세고, 끝난 뒤 움직인 적이 없는 worker 는 끝난 worker 로 본다", async () => {
   const items = [{ ...reviewed(row({ dispatch: null })), worktree: "review-tree" }]
   const workers = [workerRow("d2", "review-tree")]
@@ -331,11 +347,15 @@ test("같은 워크트리의 앞뒤 worker 가 모두 끝났으면 뒤 worker �
 
 test("한 worker 가 여러 줄에 걸려도 한 번만 센다", () => {
   const live = { id: "d2", worktree: "t" }
-  const rows = [
-    { status: "done", dispatch: "d0", worktree: "t", live },
-    { status: "done", dispatch: "d1", worktree: "t", live },
-  ]
-  assert.deepEqual(watchedWorkers(rows, []), [live])
+  const item = {
+    id: "a",
+    status: "doing",
+    workers: [
+      { status: "done", dispatch: "d0", worktree: "t" },
+      { status: "done", dispatch: "d1", worktree: "t" },
+    ],
+  }
+  assert.deepEqual(watchedWorkers([item], [live]).get(item), [live])
 })
 
 // ---- 독립 검증 ----

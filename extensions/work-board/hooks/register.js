@@ -657,21 +657,29 @@ export function workerRowsFor(item, workers) {
   return live ? [{ role: "impl", worktree: item.worktree, status: "working", live, legacy: true }] : []
 }
 
-// 항목의 막대 줄에 「확인할 worker」 로 셀 살아 있는 worker. 끝난 줄의 worker 는 뒤에 알림이 오거나 dispatch 가 열린 채 남아도 세지 않는다.
-// 끝난 줄과 같은 워크트리에 다른 dispatch 가 돌면 그 일을 이어 맡은 worker 다. 다른 항목의 작업 중 줄이 이미 맡고 있지 않을 때만 여기서 센다.
-// 완료 칸의 항목은 접혀 있어 맡은 것으로 치지 않는다. cloudRows 는 완료로 적혔어도 클라우드가 일해 진행 중에 보이는 항목을 가린다
-export function watchedWorkers(rows, items, marks = null, cloudRows = new Map()) {
-  const rowsOf = (list) => list.flatMap((item) => (Array.isArray(item.workers) ? item.workers : [])).filter(Boolean)
-  const working = rowsOf(items.filter((item) => boardItemStatus(item, cloudRows) !== "done")).filter((row) => row.status === "working")
-  const held = (worker) => working.some((row) => (row.dispatch ? row.dispatch === worker.id : row.worktree === worker.worktree))
-  const ended = new Set([...rows, ...rowsOf(items)].filter((row) => row.status === "done" && row.dispatch).map((row) => row.dispatch))
-  // dispatch 가 없는 옛 줄은 같은 worker 인지 바로 알 수 없다. 줄이 끝난 뒤 파일과 커밋이 바뀐 적이 없으면 그 줄의 worker 로 본다
-  const same = (row) => {
-    const workedAt = marks?.[row.live.id]?.workedAt
-    return !row.dispatch && typeof workedAt === "number" && workedAt <= Date.parse(row.endedAt || "")
+// 살아 있는 worker 를 막대 줄의 「확인할 worker」 로 셀 항목(항목에서 worker 배열로). worker 마다 셀 항목을 여기서만 정한다.
+// 1. 보이는 항목의 작업 중 줄에 있으면 그 항목이다. 완료 칸의 항목은 접혀 있어 보이지 않는다
+// 2. 끝난 줄의 dispatch 면 일을 마친 worker 다. dispatch 가 열린 채 남거나 뒤에 알림이 와도 세지 않는다
+// 3. 그 밖에는 앞 일을 이어 맡은 worker 다. 같은 워크트리의 끝난 줄이 있는 진행 중이나 대기 항목 가운데 가장 늦게 끝난 하나에 센다
+// cloudRows 는 완료로 적혔어도 클라우드가 일해 진행 중에 보이는 항목을 가린다
+export function watchedWorkers(items, workers, marks = null, cloudRows = new Map()) {
+  const all = items.flatMap((item) => workerRowsFor(item, workers).map((row) => ({ item, row, status: boardItemStatus(item, cloudRows) })))
+  const found = new Map()
+  for (const worker of Array.isArray(workers) ? workers : []) {
+    const working = all.filter(({ row }) => row.status === "working" && row.live === worker)
+    const ended = all.filter(({ row }) => row.status === "done")
+    let owners = working.filter(({ status }) => status !== "done").map(({ item }) => item)
+    if (owners.length === 0 && !ended.some(({ row }) => row.dispatch === worker.id)) {
+      const before = ended.filter(({ row, status }) => row.worktree === worker.worktree && ["doing", "wait"].includes(status))
+      // dispatch 가 없는 옛 줄은 같은 worker 인지 바로 알 수 없다. 줄이 끝난 뒤 파일과 커밋이 바뀐 적이 없으면 그 줄의 worker 로 본다
+      const workedAt = marks?.[worker.id]?.workedAt
+      const same = working.length === 0 && typeof workedAt === "number" && before.some(({ row }) => !row.dispatch && workedAt <= Date.parse(row.endedAt || ""))
+      const endedAt = ({ row }) => Date.parse(row.endedAt || "") || 0
+      if (!same && before.length > 0) owners = [before.reduce((last, one) => (endedAt(one) > endedAt(last) ? one : last)).item]
+    }
+    for (const item of new Set(owners)) found.set(item, [...(found.get(item) ?? []), worker])
   }
-  const took = (row) => row.status === "done" && !ended.has(row.live.id) && !held(row.live) && !same(row)
-  return [...new Set(rows.filter((row) => row.live && (row.status === "working" || took(row))).map((row) => row.live))]
+  return found
 }
 
 // worker 줄 한 줄의 글: 「<역할> <워크트리>」 뒤에 PR 과 CI, ready 가 아닌 Orca 상태.
@@ -2530,6 +2538,7 @@ export function register(on) {
     }
     const items = board && Array.isArray(board.items) ? board.items : []
     const cloudRows = cloudsByItem(items, live.clouds)
+    const watched = watchedWorkers(items, live.workers, live.marks, cloudRows)
     const rank = (item) => (isBoardPriority(item.priority) ? item.priority : Number.MAX_SAFE_INTEGER + 1)
     const sectionItems = (status) => items.filter((item) => boardItemStatus(item, cloudRows) === status).sort((a, b) => rank(a) - rank(b))
     // 맡은 worker 가 없는 줄. 단계가 idle_min 넘게 worker 없이 남았으면 경과 시간을 붙이고 노란색으로 그린다
@@ -2884,7 +2893,7 @@ export function register(on) {
         const line = lines.find((line) => line.state === "now") || lines.find((line) => line.state === "todo")
         const said = step ? "▶ " + stepBody(step.text) + (step.check ? "  확인 대기" : "") : line ? "▶ " + line.text : clouds.length ? "☁ 클라우드 " + clouds.length + "개" : ""
         const lost = allRows.filter((row) => row.status === "lost").length
-        const noted = watchedWorkers(allRows, items, live.marks, cloudRows).filter((worker) => workerNotes(worker, live.marks, live.alertNotes).length > 0).length
+        const noted = (watched.get(item) ?? []).filter((worker) => workerNotes(worker, live.marks, live.alertNotes).length > 0).length
         const stalled = working.length === 0 && clouds.length === 0 && item.worktree ? idleStepMinutes(item, rows, now, idleMin) : null
         // 막대 칸의 폭이 같아 항목마다 막대도, 뒤의 글도 같은 열에서 시작한다. 뒤의 글이 길면 다음 줄로 넘어간다
         const sides = [
