@@ -2,16 +2,18 @@
 // 실제 Orca, 프로세스와 워크트리는 건드리지 않는다.
 
 import assert from "node:assert/strict"
+import { writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { beforeEach, describe } from "node:test"
 import { test } from "../../../tests/helpers/repo-path-test.ts"
 import { exists, fx, has, idleShell, inWorld, lacks, runSweep, sweepCalls, worktree, type Row } from "../../../tests/fixtures/cleanup-sweep.ts"
 import { orphanGit, type OrphanGit } from "../../../tests/fixtures/orphan-git.ts"
 import { breakLaunch, orphanConfig, saveNow } from "../../../tests/fixtures/temp-worktrees.ts"
-import { GRACE_MS } from "../../lib/cleanup/orphan-record.ts"
+import { GRACE_MS, loadEntries, saveEntries } from "../../lib/cleanup/orphan-record.ts"
 import { dedicatedFolder } from "../../lib/cleanup/orphan-repos.ts"
 import { recordLaunch } from "../../lib/launch/launched.ts"
 import { holdRelaunch } from "../../lib/launch/relaunch-hold.ts"
+import { stateFile } from "../../lib/state-layout.ts"
 
 const DAY_AGO = Date.now() - GRACE_MS - 60_000
 // Orca 의 시각은 시간대 없는 UTC 다
@@ -134,20 +136,55 @@ describe("끝난 일의 빈 터미널", () => {
     assert.deepEqual(closed(), ["term_1"])
   })
 
-  test("확인하는 사이 사람이 입력했거나 명령을 시작했으면 닫지 않는다", async () => {
+  // 닫을 대상을 모은 뒤, 끝난 시각을 물을 때 act 를 끼워 넣는다
+  function during(act: () => void): void {
     const orca = join(fx.bin, "orca")
     const answer = fx.answers.get(orca)!
-    const during = (act: () => void) => {
-      let done = false
-      fx.answers.set(orca, (args, env) => {
-        if (args[1] === "worker-show" && !done) {
-          done = true
-          act()
-          saveNow()
-        }
-        return answer(args, env)
-      })
-    }
+    let done = false
+    fx.answers.set(orca, (args, env) => {
+      if (args[1] === "worker-show" && !done) {
+        done = true
+        act()
+        saveNow()
+      }
+      return answer(args, env)
+    })
+  }
+
+  const held: [string, () => void, string][] = [
+    ["남김 표시를 했다", () => world.locks.set(path, "인계"), "남김 표시 (인계)"],
+    ["남김 표시가 풀렸다", () => release(Date.now()), "남김 표시가 풀린 지 하루가 지나지 않았다"],
+    ["푼 기록이 깨졌다", () => inWorld(() => stateFile(fx.repo, "orphans.json").write((at) => writeFileSync(at, "{"))), "남김 표시가 풀린 지 하루가 지나지 않았다"],
+    [
+      "표시를 읽지 못한다",
+      () => {
+        const run = fx.git.run
+        fx.git.run = (args, call) => (args.includes("--porcelain") && args.includes("worktree") ? { code: 128, stdout: "", stderr: "fatal: x\n", timedOut: false } : run.call(fx.git, args, call))
+      },
+      "남김 표시를 읽지 못했다",
+    ],
+  ]
+  for (const [name, change, why] of held)
+    test(`확인하는 사이 워크트리를 남기게 됐으면 닫지 않는다: ${name}`, async () => {
+      during(change)
+      has(await sweep(), why)
+      assert.deepEqual(closed(), [])
+    })
+
+  function release(at: number): void {
+    inWorld(() => saveEntries(fx.repo, loadEntries(fx.repo), { released: { [path]: new Date(at).toISOString() } }))
+  }
+
+  test("표시가 풀린 지 하루가 지나지 않았으면 남기고, 지나면 닫는다", async () => {
+    release(Date.now())
+    has(await sweep(), "끝난 일의 터미널을 닫지 않는다 term_1")
+    assert.deepEqual(closed(), [])
+    release(DAY_AGO)
+    await sweep()
+    assert.deepEqual(closed(), ["term_1"])
+  })
+
+  test("확인하는 사이 사람이 입력했거나 명령을 시작했으면 닫지 않는다", async () => {
     during(() => (row.resource.ownershipState = "user_owned"))
     has(await sweep(), "사람이 입력하지 않았는지 알 수 없다 (user_owned)")
     row.resource.ownershipState = "owned"

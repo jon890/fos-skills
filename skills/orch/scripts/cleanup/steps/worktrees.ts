@@ -351,7 +351,7 @@ import type { VerifyRecord } from "../../lib/cleanup/verify-worktrees.schema.ts"
 import { endingOf } from "../../lib/cleanup/temp-judge.ts"
 import { dropTempRecord, registeredMarkers, tempRecordAt, tempRecords, writeTempRecord } from "../../lib/cleanup/temp-records.ts"
 import { lookAt } from "../../lib/cleanup/last-look.ts"
-import { releasedByLoop } from "../../lib/cleanup/orphan-record.ts"
+import { RELEASED, releasedByLoop } from "../../lib/cleanup/orphan-record.ts"
 import { brokenOwnerReason } from "../../lib/cleanup/owner-records.ts"
 import { inAnyPull } from "../../lib/cleanup/temp-commits.ts"
 import { throwawayOf, type Throwaway } from "../../lib/cleanup/throwaway.ts"
@@ -549,8 +549,6 @@ function verifyUnfinished(repo: string, sha: string, since: number, shared: bool
   if (shared) return `${waiting}. HEAD 가 다른 워크트리와 겹친 적이 있어 어느 쪽의 검증 결과인지 모른다`
   return reported.some(({ events }) => verifyingNow(events)) ? `${waiting}. 그 브랜치에 끝나지 않은 검증이 있다` : null
 }
-
-const RELEASED = "남김 표시가 풀린 지 하루가 지나지 않았다"
 
 // 워크트리에 열린 터미널과 프로세스를 새로 읽어 닫을 빈 셸 터미널이나 남길 이유를 낸다. 조건은 머리 주석의 「기록한 검증 워크트리」 가 정한다.
 // 끝난 worker 의 빈 터미널 닫기(ended-shells.ts)도 부른다.

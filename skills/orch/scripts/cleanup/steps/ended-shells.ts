@@ -1,12 +1,12 @@
 // 끝난 worker 의 빈 터미널을 닫는다. 규칙은 docs/features/orch/orphan-cleanup/design.md 의 "끝난 일의 빈 터미널" 이 갖는다.
 // 띄우기 기록의 터미널이 그 워크트리에 아직 열려 있고, 그 터미널을 쓴 dispatch 가 모두 끝난 지 하루가 지났으며, 닫기 직전에 새로 읽어도 빈 셸일 때만 닫는다.
 // 하나라도 확인하지 못하면 남긴다. 워크트리와 dispatch 는 건드리지 않는다.
-//   워크트리에 표시(남김 표시, 다시 띄우기 대기, worker 띄우기 대기)가 있으면 남긴다
+//   워크트리에 표시(남김 표시, 다시 띄우기 대기, worker 띄우기 대기)가 있거나 남김 표시가 풀린 지 하루가 지나지 않았으면 남긴다
 //   설정 cleanup.orphan.delete 가 거짓이면 닫지 않는다
 
 import { existsSync } from "node:fs"
 import { endedShellVerdict } from "../../lib/cleanup/idle-shells.ts"
-import { GRACE_MS } from "../../lib/cleanup/orphan-record.ts"
+import { GRACE_MS, RELEASED, releasedByLoop } from "../../lib/cleanup/orphan-record.ts"
 import { brokenOwnerReason } from "../../lib/cleanup/owner-records.ts"
 import { rowHandles } from "../../lib/cleanup/ownership.ts"
 import { realPath } from "../../lib/fs.ts"
@@ -18,7 +18,7 @@ import { heldSince } from "../../lib/worker/worker-state.ts"
 import type { StepContext } from "./context.ts"
 import { launchWaitCheck, once } from "./orphan-collect.ts"
 import { deletionOff } from "./orphan-delete.ts"
-import { lockedWorktrees, RUN_TIMEOUT_SEC, truthy, worktrees, type Terminal } from "./shared.ts"
+import { keepMarkReason, lockedWorktrees, RUN_TIMEOUT_SEC, truthy, worktrees, type Terminal } from "./shared.ts"
 import { closeTerminals, liveTerminals, terminalExited, terminalPath } from "./terminals.ts"
 import { verifyShells } from "./worktrees.ts"
 
@@ -80,7 +80,16 @@ async function keepReason({ repo, args }: StepContext, shell: Shell, waits: Retu
   if (broken) return broken
   const shells = verifyShells(path)
   if ("keep" in shells) return shells.keep
-  return shells.close.includes(handle) ? null : "터미널이 이미 닫혔다"
+  return shells.close.includes(handle) ? heldReason(repo, path) : "터미널이 이미 닫혔다"
+}
+
+// 워크트리를 남기기로 한 이유. 대상을 모은 뒤 표시했을 수 있어 닫기 직전에 새로 읽는다. 없으면 null 이다
+function heldReason(repo: string, path: string): string | null {
+  const marks = lockedWorktrees(repo)
+  if (!marks) return "남김 표시를 읽지 못했다"
+  const mark = marks.get(path)
+  if (mark !== undefined) return keepMarkReason(mark)
+  return releasedByLoop(repo, path) ? RELEASED : null
 }
 
 export async function closeEndedShells(ctx: StepContext, now = Date.now()): Promise<void> {
