@@ -69,7 +69,15 @@ function configFilesOf(cwd: string): string[] {
               .trim(),
           ).replace(/\/worktrees\/[^/]+$/, "")
       const folders = WORK_FOLDER_NAMES.map((name) => join(dirname(common), name))
-      const present = (file: string) => lstatSync(file, { throwIfNoEntry: false }) !== undefined
+      const present = (file: string) => {
+        try {
+          return lstatSync(file, { throwIfNoEntry: false }) !== undefined
+        } catch (error) {
+          // 옮긴 뒤 옛 폴더 자리에 표지 파일이 있다.
+          if ((error as NodeJS.ErrnoException).code === "ENOTDIR") return false
+          throw error
+        }
+      }
       const files = folders.map((folder) => join(folder, "config.json"))
       const found = files.filter(present)
       // 두 이름을 보는 사이에 되돌렸거나 아직 옮기는 중이면 정확한 경로 판단에 맡긴다.

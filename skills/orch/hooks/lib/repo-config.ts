@@ -39,7 +39,7 @@ export function readRepoConfig(dir: string, read = (file: string) => readFileSyn
         throw new Error("저장소를 다시 찾지 못했다")
       }
       const absent = () => !lstatSync(found.file, { throwIfNoEntry: false })
-      if (!attempt && absent() && configOf(dir)?.file === found.file && absent()) return null
+      if (absent() && configOf(dir)?.file === found.file && absent()) return null
       return { ...found, text: read(found.file) }
     } catch (error) {
       if (attempt) throw new ConfigUnreadable(`orch 설정을 읽지 못해 명령을 막았다. 작업 폴더 이동과 설정 링크를 확인한 뒤 다시 부른다. ${(error as Error).message}`)

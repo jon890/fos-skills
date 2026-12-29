@@ -7,6 +7,7 @@ import { join } from "node:path"
 import { after, before, describe, test } from "node:test"
 import { compileHeavy } from "../scripts/core/heavy.ts"
 import { classify, laneOf, weightOf } from "../scripts/slot/heavy-slot.ts"
+import { beforeRead, moveFolder } from "../tests/helpers/moved-folder.ts"
 import { inProcess } from "../tests/helpers/in-process.ts"
 import { Lexer, main, unqueuedHeavy } from "./block-unqueued-heavy.ts"
 import { readRepoConfig } from "./lib/repo-config.ts"
@@ -444,6 +445,28 @@ describe("설정을 읽는 저장소", () => {
     passes("cd backend && ./gradlew test", plain)
     passes("./gradlew test", root)
     passes("./gradlew test", join(root, "없는-폴더"))
+  })
+
+  test("설정이 없는 저장소에서 위치를 확인하는 사이 폴더가 옮겨져도 통과한다", async () => {
+    const dir = makeRepo("moving-empty")
+    mkdirSync(join(dir, ".orch"))
+    const result = await beforeRead(
+      join(dir, ".orch/config.json"),
+      () => moveFolder(dir),
+      () => readRepoConfig(dir),
+      1,
+      "lstatSync",
+    )
+    assert.equal(result, null)
+  })
+
+  test("옛 위치가 표지 파일이어도 가벼운 명령은 사전 확인에서 끝난다", () => {
+    const dir = makeRepo("moved-marker", JSON.stringify({ heavy: HEAVY, approval: { commands: ["chat send"] } }))
+    moveFolder(dir)
+    assert.deepEqual(
+      matchingRules(inputOf("ls", dir)).map(({ file }) => file),
+      [],
+    )
   })
 
   test("설정을 열기 직전에 폴더가 옮겨지면 새 경로에서 다시 읽는다", () => {
