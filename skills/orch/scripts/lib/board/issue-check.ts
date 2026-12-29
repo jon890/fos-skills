@@ -423,6 +423,24 @@ function markClosed(work: Work, data: Checks, record: CheckRecord) {
   saveChecks(work.repo, data)
 }
 
+// 사람이 고친 댓글은 덮지 않는다. 응답을 잃었으면 같은 표지를 찾고, 고쳤다고 확인한 뒤에만 취소를 적는다
+async function cancelClose(work: Work, data: Checks, record: CheckRecord, now: IssueNow) {
+  const c = record.close!
+  const matches = now.comments.comments.filter((one) => one.login === c.login && closeToken(one.body) === c.token)
+  if (matches.length > 1 || (c.sent && !matches.length)) throw new Error("앞서 보낸 완료 댓글을 한 건으로 확인하지 못했다")
+  const comment = matches[0]
+  if (comment?.body === c.body) {
+    if (c.login !== now.login || (c.comment && c.comment !== comment.id)) throw new Error("완료 댓글의 작성자나 번호가 달라졌다")
+    const side = await sideOf(work, now)
+    if (side.state.pending || (side.state.holder && !mine(side))) throw new Error("다른 쪽이 맡았거나 넘기는 중이다")
+    const changed = await write(work, record.issue, ["-X", "PATCH", `repos/${work.slug}/issues/comments/${comment.id}`, "-f", "body=" + withheldComment(c.token)])
+    if (changed.status !== 200) throw new Error("완료 댓글을 고치지 못했다")
+    c.comment = comment.id
+  }
+  c.cancelled = true
+  saveChecks(work.repo, data)
+}
+
 async function finishClose(work: Work, data: Checks, record: CheckRecord, fresh: Fresh, judge: Comparison["judge"]): Promise<boolean> {
   const key = record.issue
   const save = () => saveChecks(work.repo, data)
@@ -446,8 +464,7 @@ async function finishClose(work: Work, data: Checks, record: CheckRecord, fresh:
     save()
   } else {
     if (!same(fresh)) {
-      c.cancelled = true
-      save()
+      await cancelClose(work, data, record, fresh.now)
       return false
     }
     c.sent = true
@@ -478,12 +495,7 @@ async function finishClose(work: Work, data: Checks, record: CheckRecord, fresh:
   const ready = link.kind === "none" || (link.kind === "linked" && !link.hold)
   if (comment.length !== 1 || comment[0].id !== c.comment) throw new Error("완료 댓글을 다시 확인하지 못했다")
   if (!same(last) || !ready || comment[0].body !== c.body || !mine(await sideOf(work, last.now))) {
-    if (comment[0].body === c.body) {
-      const changed = await write(work, key, ["-X", "PATCH", `repos/${work.slug}/issues/comments/${c.comment}`, "-f", "body=" + withheldComment(c.token)])
-      if (changed.status !== 200) throw new Error("완료 댓글을 고치지 못했다")
-    }
-    c.cancelled = true
-    save()
+    await cancelClose(work, data, record, last.now)
     return false
   }
   const done = await write(work, key, ["-X", "PATCH", endpoint, "-f", "state=closed", "-f", "state_reason=completed"])
@@ -614,14 +626,13 @@ export async function resumeChecks(round: Round): Promise<void> {
       console.error(`${record.id} 를 이어 처리하지 못했다:`, (e as Error).message)
     }
   }
-  for (const record of data.records.filter((r) => r.close?.comment && !r.close.closed && !r.close.cancelled && work.allowed(r.issue))) {
+  for (const record of data.records.filter((r) => r.close?.sent && !r.close.closed && !r.close.cancelled && work.allowed(r.issue))) {
     if (!enough(round)) return
     await inLocks(work, record.issue, async () => {
       const now = await readIssueNow(work.slug, numberOf(record.url), query(work))
       const c = record.close!
       if (now.open && now.issue.reopened !== c.reopened) {
-        c.cancelled = true
-        saveChecks(work.repo, data)
+        await cancelClose(work, data, record, now)
       }
       if (!now.open && now.issue.reopened === record.close!.reopened) {
         markClosed(work, data, record)
@@ -640,6 +651,22 @@ export async function applyChecks(round: Round, found: Comparison): Promise<void
   const { work, data, saved } = round
   if (!mayChange(work.repo)) return
   const tried = (saved.tried ??= {})
+  // 새 조건이나 할 일이 생긴 이슈는 닫기 대상에서 빠져 finishClose 로 들어가지 않는다
+  for (const record of data.records) {
+    const key = record.issue
+    if (!record.close || record.close.closed || record.close.cancelled || !work.allowed(key) || saved.rows.some((row) => row.key === key && row.close)) continue
+    if (!enough(round) || round.touched.size >= CHECK_MAX) return
+    round.touched.add(key)
+    try {
+      await inLocks(work, key, async () => {
+        const now = await readIssueNow(work.slug, numberOf(record.url), query(work))
+        if (now.open) await cancelClose(work, data, record, now)
+      })
+    } catch (e) {
+      if (stops(e)) return
+      console.error(`${record.id} 완료 댓글을 고치지 못했다:`, (e as Error).message)
+    }
+  }
   const ready = found.ready().filter((key) => !data.records.some((r) => r.issue === key && (r.write || (r.state === "undone" && r.close?.closed && !r.close.reverted))))
   for (const key of Object.keys(tried)) if (!ready.includes(key)) delete tried[key]
   for (const key of ready.filter((one) => work.allowed(one) && !round.touched.has(one)).sort((a, b) => (tried[a]?.at ?? 0) - (tried[b]?.at ?? 0))) {
@@ -763,10 +790,7 @@ export async function undoCheck(work: Work, data: Checks, id: string, say: (line
     await inLocks(work, pending.issue, async () => {
       const now = await readIssueNow(work.slug, numberOf(pending.url), query(work))
       if (!now.open && pending.close!.comment && now.issue.reopened === pending.close!.reopened) markClosed(work, data, pending)
-      else {
-        pending.close!.cancelled = true
-        saveChecks(work.repo, data)
-      }
+      else await cancelClose(work, data, pending, now)
     })
   }
   const { ok, lines } = await undoRecord(work, data, id)

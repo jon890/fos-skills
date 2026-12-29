@@ -803,3 +803,12 @@ test("체크가 모두 찬 이슈는 체크를 쓰지 않고 닫고 회차 요�
   const summary = JSON.parse(readFileSync(join(f.repo, ".orch", "state", "refresh-summary.json"), "utf8"))
   assert.deepEqual([summary.closed, summary.checked], [1, 0])
 })
+
+test("완료 댓글을 단 뒤 끊기고 사람이 조건을 더하면 다음 회차가 닫지 않았다고 고친다", async () => {
+  const make = () => live({ pendingTask: false })
+  const at = (await steps(make)).lastIndexOf("POST comment 뒤")
+  const { w, checks } = await killed(make, at, (w) => edit(w, w.body + "\n- [ ] 새 할 일"))
+  assert.ok(!w.closed)
+  assert.match(w.comments[0].body, /닫지 않았/)
+  assert.ok(checks.records[0].close?.cancelled)
+})
