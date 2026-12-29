@@ -110,8 +110,9 @@ ol.steps > li > p{margin:2px 0 0;font-size:15px;color:#33403f}
 /* 흐름도 */
 figure.diagram{margin:14px 0;padding:14px 18px;overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:8px}
 .diagram > svg,.diagram-preview > svg{display:block;margin:0 auto;max-width:100%;height:auto}
-.diagram-preview{display:block;width:100%;padding:0;border:0;background:none;color:inherit;cursor:zoom-in}
+.diagram-preview{display:block;width:100%;padding:0;border:0;background:none;color:inherit;font:inherit;cursor:zoom-in;text-align:inherit}
 .diagram-preview:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.diagram-hint{display:block;margin:8px 0 0;color:var(--muted);font-size:13px;text-align:right}
 .diagram-zoom{position:fixed;inset:0;width:100%;height:100%;max-width:none;max-height:none;
   margin:0;padding:0;border:0;background:var(--card);color:var(--ink)}
 .diagram-zoom[open]{display:flex;flex-direction:column}
@@ -354,7 +355,29 @@ flowchart LR
 })();
 
 (function(){
-  const diagrams = document.querySelectorAll('.diagram > svg[viewBox]');
+  // 기본 Mermaid 블록은 렌더 뒤 figure 없이 svg 만 남는다.
+  // 그림 안쪽 svg, 확대 버튼, 열린 확대 창 안의 svg 는 다시 잡지 않는다.
+  function alreadyPlaced(svg){
+    const parent = svg.parentElement;
+    return Boolean(parent && parent.closest('svg, .diagram-preview, .diagram-zoom'));
+  }
+  function captionOf(svg){
+    const parent = svg.parentElement;
+    if (!parent || String(parent.tagName || '').toUpperCase() !== 'FIGURE') return '';
+    for (const child of parent.children) {
+      if (String(child.tagName || '').toUpperCase() === 'FIGCAPTION') return child.textContent.trim();
+    }
+    return '';
+  }
+  const seen = new Set();
+  const diagrams = [];
+  function take(svg){
+    if (seen.has(svg) || alreadyPlaced(svg)) return;
+    seen.add(svg);
+    diagrams.push(svg);
+  }
+  document.querySelectorAll('svg[id^="report-mermaid-"]').forEach(take);
+  document.querySelectorAll('.diagram > svg[viewBox]').forEach(take);
   if (!diagrams.length) return;
 
   const dialog = document.createElement('dialog');
@@ -382,10 +405,13 @@ flowchart LR
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'diagram-preview';
-    const caption = diagram.parentElement.querySelector('figcaption')?.textContent.trim();
+    const caption = captionOf(diagram);
     button.setAttribute('aria-label', caption ? `흐름도 확대 보기 (${caption})` : '흐름도 확대 보기');
+    const hint = document.createElement('span');
+    hint.className = 'diagram-hint';
+    hint.textContent = '눌러 확대';
     diagram.before(button);
-    button.append(diagram);
+    button.append(diagram, hint);
     button.addEventListener('click', function(){
       svg = diagram;
       opener = button;
@@ -400,7 +426,9 @@ flowchart LR
   function closeZoom(){
     dialog.close();
     svg.style.removeProperty('transform');
-    opener.append(svg);
+    const hint = opener.querySelector('.diagram-hint');
+    if (hint) opener.insertBefore(svg, hint);
+    else opener.append(svg);
     opener.focus({preventScroll:true});
     drag = null;
   }
