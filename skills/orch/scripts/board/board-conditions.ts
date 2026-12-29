@@ -33,6 +33,7 @@ import { lockBefore, refreshBudget } from "../lib/github/refresh-budget.ts"
 import { registeredRuns } from "../lib/coordinator/loop.ts"
 import { boardHelp } from "../lib/help/board.ts"
 import { withRunDeadline } from "../lib/proc.ts"
+import { readRebindRun } from "../lib/coordinator/main-guard.ts"
 import { readCaller } from "../lib/verification/caller.ts"
 import { origin } from "./board-refresh.ts"
 
@@ -113,9 +114,14 @@ async function readNow(repo: string, file: string, saved: Conditions): Promise<C
 // 부른 쪽이 메인 세션이면 null, 아니면 거절하는 이유. worker 도 메인과 같은 Run 에 묶여 있어 터미널부터 본다.
 // 브랜치를 비워, 메인이 끊긴 저장소에서 worker 를 띄운 다른 Run 을 메인으로 받지 않는다
 async function refusal(repo: string): Promise<string | null> {
-  const got = await withRunDeadline(performance.now() + GUARD_MS, () => readCaller(repo, ""))
-  if (got.ok) return got.caller.kind === "coordinator" ? null : "worker 는 대조에 답하지 않는다"
-  return `메인 세션인지 확인하지 못했다. ${got.error}${got.rebind ? `\n${got.rebind}` : ""}`
+  return withRunDeadline(performance.now() + GUARD_MS, async () => {
+    const got = await readCaller(repo, "")
+    if (!got.ok) return `메인 세션인지 확인하지 못했다. ${got.error}${got.rebind ? `\n${got.rebind}` : ""}`
+    if (got.caller.kind !== "coordinator") return "worker 는 대조에 답하지 않는다"
+    // 같은 Run 의 터미널이 worker 목록에서 빠져 있을 수 있다.
+    const run = readRebindRun(got.caller.run)
+    return run.kind === "exists" && run.coordinator && run.coordinator === process.env.ORCA_TERMINAL_HANDLE ? null : "이 Run 에 묶인 메인 터미널인지 확인하지 못했다"
+  })
 }
 
 function readRows(file: string): unknown[] {

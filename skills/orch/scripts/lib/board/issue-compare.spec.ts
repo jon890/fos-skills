@@ -445,6 +445,7 @@ test("worker 와 메인인지 확인하지 못한 터미널의 답은 거절하�
     await round()
     for (const [terminal, why] of [
       ["term_worker", /답을 받지 않았다/],
+      ["term_unknown", /메인/],
       [null, /ORCA_TERMINAL_HANDLE 이 없어/],
     ] as const) {
       const got = await answer([yes], terminal)
@@ -636,7 +637,12 @@ test("첫 대조가 끝나야 q 에 목록이 뜨고 메인이 그 목록에 답
       f.env.ORCA_TERMINAL_HANDLE = "term_worker"
       w.workers = ["term_worker"]
       assert.equal((await start(list)).code, 1)
+      w.workers = []
+      assert.equal((await start(list)).code, 1)
       f.env.ORCA_TERMINAL_HANDLE = "term_main"
+      w.orcaFails = ["run-show"]
+      assert.equal((await start(list)).code, 1)
+      w.orcaFails = []
       assert.equal((await start("wrong")).code, 1)
       assert.equal((await start(list, "--except", "8")).code, 1)
       assert.equal((await start(list, "--not-main")).code, 2)
