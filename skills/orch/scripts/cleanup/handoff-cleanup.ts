@@ -22,6 +22,7 @@
 //           Run 없는 task-list 가 거절되면 모든 Run 의 Task 목록을 모은다. 일부라도 읽지 못하면 남기고 --run 재실행 명령을 알린다.
 //           브랜치가 모두 머지됐다는 이유로 아직 일하는 worker 의 지시서를 옮긴 일이 있었다
 //         · 띄우기 대기열에 없고, 최근 dispatch 가 성공으로 끝나지 않아 정리 단계에서 남긴 지시서도 아니다.
+//         · 목록을 만든 뒤 파일이 없거나, 본문을 읽은 뒤 수정 시각을 확인하기 전에 없으면 그 지시서만 건너뛴다. 다른 정리가 먼저 옮긴 것이다. 권한과 그 밖의 오류는 그대로 드러나 정리가 멈춘다
 //     - <orch>/<폴더>: 안의 파일까지 --folder-days 일 넘게 바뀌지 않았고, 보드 파일에 이름이 없고 <orch>/.keep 에도 없는 폴더
 //       (lib/paths.ts 에 정의한 orch 폴더는 건드리지 않는다. from-workers 는 아래 줄이 따로 본다. 옛 handoff 도 빼고 옮기기 단계만 다룬다)
 //     - <orch>/from-workers/ 의 끝난 산출물: 머지되거나 닫힌 PR 의 것, 이름 꼴 밖이거나 워크트리가 없어진 pending 으로
@@ -337,6 +338,18 @@ function mtimeSec(target: string): number {
   return statSync(target).mtimeMs / 1000
 }
 
+// 목록을 만든 뒤 다른 정리가 지시서를 옮기면 본문 읽기나 수정 시각 확인이 ENOENT 다.
+// 그 항목만 건너뛴다. 권한처럼 다른 오류는 그대로 올라가고, 정리는 거기서 멈춘다.
+function listedSpec(spec: string): { text: string; mtime: number } | null {
+  try {
+    const text = readFileSync(spec, "utf8")
+    return { text, mtime: mtimeSec(spec) }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null
+    throw error
+  }
+}
+
 // 워크트리가 쓰는 브랜치(NFC). rebase 로 멈춘 워크트리는 git 이 브랜치를 내지 않아 rebase 상태와 띄우기 기록의 브랜치로 본다. 읽지 못하면 null 이다
 function worktreeBranches(repo: string): Set<string> | null {
   const listed = runOut([gitBin(), "worktree", "list", "--porcelain"], repo)
@@ -508,10 +521,11 @@ async function candidates(args: Args, repo: string, orch: string, previews: stri
           })
         }
         for (const spec of judged) {
-          const text = readFileSync(spec, "utf8")
-          if (!specFinished(text, statuses, heads, remoteHas, worktreeHas, mergedHas, mtimeSec(spec))) continue
+          const listed = listedSpec(spec)
+          if (listed === null) continue
+          if (!specFinished(listed.text, statuses, heads, remoteHas, worktreeHas, mergedHas, listed.mtime)) continue
           finished.push(spec)
-          if (args.run !== null) prBodies.set(spec, prBodiesOf(spec, text))
+          if (args.run !== null) prBodies.set(spec, prBodiesOf(spec, listed.text))
         }
         if (finished.length > 0) {
           try {
