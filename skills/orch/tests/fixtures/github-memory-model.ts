@@ -39,6 +39,7 @@ export type MemoryIssue = {
   state?: string
   reason?: string
   author?: string
+  user?: { login: string }
   comments: IssueComment[]
   assignees: string[]
   pull_request?: object
@@ -478,7 +479,7 @@ export class MemoryGitHub implements GitHub {
       const issue = this.issue(slug, n)
       if (!issue) return undefined
       if (shape === 'title') return `${issue.title}\n`
-      return { number: n, title: issue.title, state: issue.state ?? 'open', ...(issue.author ? { user: { login: issue.author } } : {}), body: issue.body ?? '', ...(issue.pull_request ? { pull_request: issue.pull_request } : {}) }
+      return { number: n, title: issue.title, state: issue.state ?? 'open', ...(issue.user ? { user: issue.user } : {}), body: issue.body ?? '', ...(issue.pull_request ? { pull_request: issue.pull_request } : {}) }
     }),
     byCreator: (slug, login, since, read) => this.answer('issues.byCreator', [slug, login, since, read], ghArgv.issuesByCreator(slug, login, since, read), 'github.com',
       () => Object.entries(this.state.issues)

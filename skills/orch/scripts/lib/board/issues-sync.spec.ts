@@ -1221,7 +1221,7 @@ test("첫 답이 있어도 계획 안 함은 직접 만든 이슈에서만 유�
     const f = await linked()
     writeFileSync(f.config, JSON.stringify({ issues: { enabled: true, close_by_conditions: true } }))
     writeFileSync(join(f.repo, ".orch", "state", "issue-conditions.json"), JSON.stringify({ start: { at: new Date().toISOString(), list: "a", except: [] }, records: [], claims: {}, told: {} }))
-    patchIssue1(f, { author: login })
+    patchIssue1(f, { user: { login } })
     setBoard(f, [])
     await tick(f)
     const lines = await tick(f)

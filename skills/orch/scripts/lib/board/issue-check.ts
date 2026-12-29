@@ -426,18 +426,18 @@ function markClosed(work: Work, data: Checks, record: CheckRecord) {
 async function finishClose(work: Work, data: Checks, record: CheckRecord, fresh: Fresh, judge: Comparison["judge"]): Promise<boolean> {
   const key = record.issue
   const save = () => saveChecks(work.repo, data)
-  const path = `repos/${work.slug}/issues/${numberOf(record.url)}`
+  const endpoint = `repos/${work.slug}/issues/${numberOf(record.url)}`
   if (!record.close) {
     const token = randomUUID()
     const reasons = fresh.evidence!.map(({ text, prs }) => `- ${text}: ${prs.length ? prs.map((n) => "#" + n).join(" ") : "이미 체크됨"}`)
     const body = ["완료 조건을 확인했습니다.", ...reasons, `기록 ${record.id} · 되돌리기: \`orch board conditions undo ${record.id}\``, closeStamp(token)].join("\n\n")
-    record.close = { token, login: fresh.now.login, reopened: fresh.now.issue.reopened, snapshot: snapshot(fresh, token), body }
+    record.close = { token, login: fresh.now.login, reopened: fresh.now.issue.reopened, snapshot: snapshot(fresh, token), evidence: fresh.evidence, body }
     delete record.pendingClose
     save()
   }
   const c = record.close
   const find = (now: IssueNow) => now.comments.comments.filter((one) => one.login === c.login && closeToken(one.body) === c.token)
-  const same = (one: Fresh) => one.now.login === c.login && one.row?.close && !one.marks.length && snapshot(one, c.token) === c.snapshot
+  const same = (one: Fresh) => one.now.open && one.now.authored && one.now.login === c.login && one.row?.close && !one.marks.length && snapshot(one, c.token) === c.snapshot
   if (c.login !== fresh.now.login) throw new Error("완료 댓글을 쓴 계정이 달라졌다")
   const matches = find(fresh.now)
   if (matches.length > 1 || (c.sent && !matches.length)) throw new Error("앞서 보낸 완료 댓글을 한 건으로 확인하지 못했다")
@@ -452,7 +452,7 @@ async function finishClose(work: Work, data: Checks, record: CheckRecord, fresh:
     }
     c.sent = true
     save()
-    const posted = await write(work, key, [path + "/comments", "-f", "body=" + c.body]).catch((e: unknown) => {
+    const posted = await write(work, key, [endpoint + "/comments", "-f", "body=" + c.body]).catch((e: unknown) => {
       if (unsent(e)) {
         delete c.sent
         save()
@@ -471,6 +471,8 @@ async function finishClose(work: Work, data: Checks, record: CheckRecord, fresh:
     save()
   }
   const last = await judge(key, true)
+  // PR 과 권한을 다시 읽는 사이에도 사람이 이슈를 고칠 수 있다
+  last.now = await readIssueNow(work.slug, numberOf(record.url), query(work))
   const comment = find(last.now)
   const link = issueLinks(work.repo, [key]).get(key)!
   const ready = link.kind === "none" || (link.kind === "linked" && !link.hold)
@@ -484,7 +486,7 @@ async function finishClose(work: Work, data: Checks, record: CheckRecord, fresh:
     save()
     return false
   }
-  const done = await write(work, key, ["-X", "PATCH", path, "-f", "state=closed", "-f", "state_reason=completed"])
+  const done = await write(work, key, ["-X", "PATCH", endpoint, "-f", "state=closed", "-f", "state_reason=completed"])
   if (done.status !== 200 || (done.body as { state?: string })?.state !== "closed") throw new Error("닫은 결과를 확인하지 못했다")
   markClosed(work, data, record)
   return true
@@ -538,7 +540,7 @@ async function checkIssue(
       if (end === "done" && record.pendingClose && now.body === next.body) {
         try {
           const latest = await judge(key)
-          if (latest.row?.close && latest.now.issue.body === next.body && !latest.marks.length && (await finishClose(work, data, record, latest, judge))) {
+          if (latest.row?.close && latest.proof === fresh.proof && latest.now.issue.body === next.body && !latest.marks.length && (await finishClose(work, data, record, latest, judge))) {
             latest.now.open = false
             return { record, closed: record, fresh: latest }
           }
@@ -616,6 +618,11 @@ export async function resumeChecks(round: Round): Promise<void> {
     if (!enough(round)) return
     await inLocks(work, record.issue, async () => {
       const now = await readIssueNow(work.slug, numberOf(record.url), query(work))
+      const c = record.close!
+      if (now.open && now.issue.reopened !== c.reopened) {
+        c.cancelled = true
+        saveChecks(work.repo, data)
+      }
       if (!now.open && now.issue.reopened === record.close!.reopened) {
         markClosed(work, data, record)
         noteClosed(round, record)
@@ -750,8 +757,8 @@ async function reopen(work: Work, data: Checks, record: CheckRecord) {
 
 // 이 기록이 넣은 체크만 뺀다. say 는 사용자에게 보일 결과를 화면에 낸다. 중간에 끊기면 같은 명령이 남은 것만 한다
 export async function undoCheck(work: Work, data: Checks, id: string, say: (lines: string[]) => void): Promise<boolean> {
-  const key = data.records.find((one) => one.id === id)?.issue
   const pending = data.records.find((r) => r.id === id)
+  const key = pending?.issue
   if (pending?.close && !pending.close.closed && !pending.close.cancelled) {
     await inLocks(work, pending.issue, async () => {
       const now = await readIssueNow(work.slug, numberOf(pending.url), query(work))
@@ -805,6 +812,7 @@ async function undoRecord(work: Work, data: Checks, id: string): Promise<{ ok: b
   return await inLocks(work, key, async () => {
     let now = await readIssueNow(work.slug, numberOf(url), query(work))
     const read = async () => (now = await readIssueNow(work.slug, numberOf(url), query(work)))
+    if (record.close?.closed && !now.open && now.issue.reopened !== record.close.reopened) return { ok: false, lines: ["그 뒤 다시 닫힌 이슈라 체크를 빼지 않았다"] }
     // 그 뒤에 사람이 뺐다가 다시 넣은 체크는 사람의 것이라 두고, 글이나 설명이 바뀐 조건도 건드리지 않는다
     const plan = () => {
       const ours = record.marks.filter((mark) => checkOwner(now.history?.edits ?? [], record.edit, mark.text) !== "gone")
@@ -855,14 +863,14 @@ export function checkLines({ records, claims }: Checks): string[] {
   const urgent = records.filter((one) => one.alert || one.write || (one.close && !one.close.cancelled && (!one.close.closed || (one.state === "undone" && !one.close.reverted))))
   const rest = records.filter((one) => !urgent.includes(one)).slice(-SHOWN)
   const line = (one: CheckRecord) => {
-    const prs = [...new Set(one.marks.flatMap((mark) => mark.prs))]
+    const prs = [...new Set((one.close?.evidence ?? one.marks).flatMap((mark) => mark.prs))]
     const label = one.close?.closed ? (one.close.reverted ? "다시 열었음" : one.state === "undone" ? "다시 열기 미완료" : "닫음") : one.close && !one.close.cancelled ? "닫기 미완료" : state[one.state]
     return `${label} ${one.id} ${one.url} 조건 ${one.marks.length}개(PR ${prs.map((n) => "#" + n).join(" ")}) ${kst(one.undoneAt ?? one.at)}`
   }
   return [
     ...[...urgent.reverse(), ...rest.reverse()].flatMap((one) => [
       line(one),
-      ...one.marks.map((mark) => `  조건(PR ${mark.prs.map((n) => "#" + n).join(" ")}): ${mark.text}`),
+      ...(one.close?.evidence ?? one.marks).map((mark) => `  조건(PR ${mark.prs.map((n) => "#" + n).join(" ")}): ${mark.text}`),
       ...(one.alert ? [`  ${one.alert.text}`] : []),
       ...(one.write ? [`  다음 새로 고침이 이어 간다. 설정을 껐으면 orch board conditions undo ${one.id} 로 정리한다`] : []),
     ]),

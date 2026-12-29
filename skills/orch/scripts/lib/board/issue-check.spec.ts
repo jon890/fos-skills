@@ -779,3 +779,27 @@ test("첫 답 일주일 뒤 사람이 직접 연 이슈를 한 번만 보고한�
   assert.equal(reports.length, 1)
   assert.match(reports[0], /닫은 이슈 1건, 되돌린 이슈 0건, 사람이 다시 연 이슈 1건/)
 })
+
+test("체크가 이미 찼어도 진행 중인 연결이나 다른 작성자, 다른 쪽의 맡음이 있으면 쓰지 않는다", async () => {
+  for (const kind of ["진행 중", "다른 작성자", "다른 맡음", "남은 조건", "제외", "첫 답 없음", "설정 끔", "설정 오류"]) {
+    const w = live({ pendingTask: false, body: kind === "남은 조건" ? DONE + "\n- [ ] 남음" : DONE })
+    if (kind === "다른 작성자")
+      w.onAnswer = (page, q) => {
+        if (q.includes("issue(number:7){state")) page.data.repository.issue.viewerDidAuthor = false
+      }
+    if (kind === "다른 맡음") w.comments.push({ id: 1, ...claimMarker("jon890", PEER) })
+    const f = fixture(kind === "진행 중" ? { item: { status: "doing" }, record: {} } : kind === "설정 끔" ? { config: {} } : kind === "설정 오류" ? { config: "{" } : {})
+    if (kind !== "첫 답 없음") started(f, kind === "제외" ? { start: { ...answered, except: [KEY] } } : {})
+    await rounds(f, w)
+    assert.deepEqual(w.live!.calls, [], kind)
+  }
+})
+
+test("체크가 모두 찬 이슈는 체크를 쓰지 않고 닫고 회차 요약에 센다", async () => {
+  const w = live({ pendingTask: false, body: DONE })
+  const { f, checks } = await run(w)
+  assert.equal(w.closed, true)
+  assert.deepEqual(checks.records[0].marks, [])
+  const summary = JSON.parse(readFileSync(join(f.repo, ".orch", "state", "refresh-summary.json"), "utf8"))
+  assert.deepEqual([summary.closed, summary.checked], [1, 0])
+})

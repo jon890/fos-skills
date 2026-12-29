@@ -1,4 +1,4 @@
-// 자동 실행과 수동 실행은 같은 저장 보드의 회차를 공유한다. 원격 쓰기는 둘이다. 설정 issues.auto_close 를 켠 저장소의 이슈 닫기(lib/board/issue-evidence.ts)와, 설정 issues.close_by_conditions 를 켜고 첫 답을 받은 저장소의 체크 넣기(lib/board/issue-check.ts)다.
+// 자동 실행과 수동 실행은 같은 저장 보드의 회차를 공유한다. 원격 쓰기는 둘이다. 설정 issues.auto_close 를 켠 저장소의 이슈 닫기(lib/board/issue-evidence.ts)와, 설정 issues.close_by_conditions 를 켜고 첫 답을 받은 저장소의 체크와 닫기(lib/board/issue-check.ts)다.
 import { randomUUID } from "node:crypto"
 import { resolve } from "node:path"
 import { parseArgs } from "node:util"
@@ -12,7 +12,7 @@ import { checkSelfWorker } from "../lib/board/approvals.ts"
 import { BATCH, due as dueUnits, prCount, readCompare, saveCompare, waiting, weight } from "../lib/board/issue-compare.ts"
 import type { Compare, Unit } from "../lib/board/issue-compare.schema.ts"
 import { applyChecks, checkLines, knownChecks, mayChange, readChecks, resumeChecks, resetConditions, reportWeek, tellAlerts, type Round } from "../lib/board/issue-check.ts"
-import { emptyConditions, readConditions, type Comparison } from "../lib/board/issue-conditions.ts"
+import { conditionLines, emptyConditions, prepareList, readConditions, type Comparison } from "../lib/board/issue-conditions.ts"
 import { closeByEvidence, writeAccess, type CanWrite } from "../lib/board/issue-evidence.ts"
 import { autoClose, closeByConditions, conditionMode, closeTarget, issueAssessment, readIssues, repoKey } from "../lib/board/issues.ts"
 import { announced, consumeRequests, due, hash, publish, questions, refreshStore, recipient, settled, unread } from "../lib/board/refresh-state.ts"
@@ -468,6 +468,8 @@ export async function listConditions(repo: string, at: Origin, state: Pick<State
       try {
         await resumeChecks(writing)
         const found = await readConditions({ repo, slug: at.repo, budget, canWrite, saved, save, answers: data.answers, known: knownChecks(checks), restored: checks.restored })
+        delete saved.first
+        if (!checks.start) saved.initial ??= found.outstanding()
         delete saved.compareError
         save()
         reportWeek(writing)
@@ -475,6 +477,7 @@ export async function listConditions(repo: string, at: Origin, state: Pick<State
         save()
         try {
           await askMain(repo, data, found, round)
+          prepareList(saved, found, data.units, checks.start?.except)
         } catch (e) {
           saved.compareError = (e as Error).message
           round.refused = e instanceof NoticeRefused
@@ -720,8 +723,11 @@ const seen = (at?: number) => (at ? new Date(at).toLocaleString("ko-KR", { timeZ
 export function askLines(state: State, now: number, units: Unit[] = []): string[] {
   const { ask, held, missed } = questions(state, now)
   const stuck = stuckIssues(units, now)
+  const list = state.conditions
+  const first = list?.first && !list.error && !list.compareError ? list.first : null
   return [
     `BOARD-ASK 물을 후보 ${ask.length}, ${stuck.length ? `대조하지 못한 이슈 ${stuck.length}, ` : ""}뺀 후보 ${held.length}, 읽지 못한 대상 ${missed.length}`,
+    ...(first && list ? [`첫 목록 ${first.id} 사용자가 답한 뒤에만 조건으로 닫기를 시작한다`, ...conditionLines(list, seen(list.at))] : []),
     ...stuck.map((rows) => `대조 ${rows[0].url} 여러 번 알렸지만 답이 없다. 머지된 PR ${prCount(rows)}개, 읽지 않은 댓글 ${rows.reduce((sum, one) => sum + one.comments.length, 0)}건`),
     ...ask.flatMap((c) => [`후보 ${c.key} ${c.reason}`, ...holdLines(c)]),
     ...held.map((c) => `뺌 ${c.key} ${c.reason} · 마지막 확인 ${seen(c.at) || "없음"}`),
@@ -792,6 +798,8 @@ export async function main(argv: string[], auto = false): Promise<number> {
     else if (!auto && values.ask) {
       if (result.skipped || result.error) console.log("BOARD-REFRESH", result.skipped ?? result.error)
       const state = result.state ?? refreshStore(file, repo).read()
+      if (state.conditions?.first && conditionMode(repo) !== "old") delete state.conditions.first
+      if (state.conditions?.first && closeByConditions(repo) !== "on") delete state.conditions.first
       console.log([...auditText(overview(repo, file, state, result.applied, !!values["dry-run"])), ...askLines(state, Date.now(), sentUnits(repo))].join("\n"))
     } else if (!auto) {
       console.log("BOARD-REFRESH", result.skipped ?? result.error ?? "후보 " + result.state?.candidates.length)

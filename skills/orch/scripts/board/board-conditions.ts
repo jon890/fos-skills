@@ -1,10 +1,11 @@
 // `orch board conditions` 는 이슈의 끝나는 조건으로 닫을 목록과 닫지 못하는 이유를 내고, 메인 세션의 대조를 받는다.
-// 이슈를 바꾸는 것은 answer 와 undo 뿐이다. answer 는 사용자의 첫 답이 있는 저장소에서만 체크를 넣는다.
+// 이슈를 바꾸는 것은 answer 와 undo 뿐이다. answer 는 사용자의 첫 답이 있는 저장소에서만 체크하고 닫는다.
+//   start --list <목록 번호> [--except <번호>]: 사용자가 첫 목록을 보고 답한 뒤에 메인 세션이 부른다
 //   인자 없음: 마지막 새로 고침이 저장한 목록. GitHub 를 부르지 않는다
 //   --dry-run: 지금 읽어 보이고 저장하지 않는다. 설정을 켜기 전에 볼 수 있다
 //   --pending [--pr <번호>]: 메인 세션이 대조할 자료를 JSON 으로 낸다. GitHub 를 부르지 않는다
 //   answer --file <JSON>: 대조한 답을 검사해 저장하고 목록을 다시 판정한다. 메인 세션만 부른다
-//   undo <기록 번호>: 그 기록이 넣은 체크만 뺀다. 설정을 꺼도 되고 worker 로 확인됐을 때만 거절한다
+//   undo <기록 번호>: 그 기록이 넣은 체크를 빼고 닫은 이슈를 다시 연다. 설정을 꺼도 되고 worker 로 확인됐을 때만 거절한다
 //   --pr-block <이슈>: worker 가 PR 본문에 붙일 글. 표준 출력에는 붙일 글만 낸다
 // 설계: docs/features/board/board-refresh/design.md 의 「조건으로 닫기」
 //
@@ -19,11 +20,13 @@ import { expandArgs } from "../lib/args.ts"
 import { boardPath } from "../lib/board/board-file.ts"
 import { applyAnswers, BATCH, checkAnswers, material, prCount, readCompare, saveCompare, type Accepted } from "../lib/board/issue-compare.ts"
 import { applyChecks, knownChecks, mayChange, readChecks, resumeChecks, reportWeek, tellAlerts, undoCheck, type Round } from "../lib/board/issue-check.ts"
-import { conditionLines, emptyConditions, readConditions, type Conditions } from "../lib/board/issue-conditions.ts"
+import { conditionLines, emptyConditions, prepareList, readConditions, type Conditions } from "../lib/board/issue-conditions.ts"
 import { writeAccess } from "../lib/board/issue-evidence.ts"
-import { closeByConditions } from "../lib/board/issues.ts"
+import { closeByConditions, conditionMode, readIssues, writeIssues, withIssueLock } from "../lib/board/issues.ts"
 import { refreshStore } from "../lib/board/refresh-state.ts"
 import { failReason, saveSummary } from "../lib/board/refresh-summary.ts"
+import { saveText } from "../lib/fs.ts"
+import { stateFile } from "../lib/state-layout.ts"
 import { mainCheckout } from "../lib/git.ts"
 import { failureText, github } from "../lib/github/port.ts"
 import { lockBefore, refreshBudget } from "../lib/github/refresh-budget.ts"
@@ -45,6 +48,8 @@ const OPTIONS = {
   pending: { type: "boolean" },
   pr: { type: "string" },
   file: { type: "string" },
+  list: { type: "string" },
+  except: { type: "string", multiple: true },
   help: { type: "boolean", short: "h" },
 } as const
 
@@ -180,6 +185,8 @@ async function answer(repo: string, board: string, path: string): Promise<number
             restored: checks.restored,
           })
           data.units = found.keep(data.units)
+          delete listed.compareError
+          prepareList(listed, found, data.units, checks.start?.except)
           reportWeek(round)
           await applyChecks(round, found)
         })
@@ -203,6 +210,39 @@ async function answer(repo: string, board: string, path: string): Promise<number
     }
     return rejected.length || error ? 1 : 0
   })
+}
+
+// 사용자가 q 의 목록을 보고 답한 뒤에만 메인이 부른다. 표시부터 적어 중간에 멈춰도 기존 완료 닫기가 돌아오지 않는다
+async function start(repo: string, board: string, id: string, excluded: string[]) {
+  const why = await refusal(repo)
+  if (why) throw new Error("첫 답을 받지 않았다. " + why)
+  const at = githubRepo(repo)
+  const store = refreshStore(board, repo)
+  store.init()
+  return lockBefore(store.lock, Date.now() + ROUND_MS, async () =>
+    withIssueLock(repo, () => {
+      const state = store.read()
+      const list = state.conditions
+      if (!id || !list?.first || list.first.id !== id || list.error || list.compareError) throw new Error("지금 보인 첫 목록 번호로 답한다")
+      if (closeByConditions(repo) !== "on" || conditionMode(repo) !== "old") throw new Error("설정과 첫 답을 확인한다. 이미 시작했으면 다시 시작하지 않는다")
+      const except = excluded.map((n) => {
+        const key = at.repo.toLowerCase() + "#" + n
+        if (!/^[1-9]\d*$/.test(n) || !list.rows.some((row) => row.key === key)) throw new Error("목록에 없는 이슈 번호다: " + n)
+        return key
+      })
+      const data = readChecks(repo)
+      const issues = readIssues(repo)
+      issues.conditionsStarted = id
+      writeIssues(repo, issues)
+      data.start = { at: new Date().toISOString(), list: id, except: [...new Set(except)] }
+      saveText(stateFile(repo, "issue-conditions.json"), JSON.stringify(data))
+      delete list.first
+      delete list.initial
+      store.save(state)
+      console.log("BOARD-CONDITIONS-START 사용자 답을 저장했다. 다음 회차부터 조건을 확인해 닫는다")
+      return 0
+    }),
+  )
 }
 
 // 기록 하나가 넣은 체크를 뺀다. 사용자가 일반 터미널에서도 부르므로, worker 로 확인됐을 때만 거절한다
@@ -240,16 +280,19 @@ export async function main(argv: string[]): Promise<number> {
     console.log(boardHelp("conditions", []))
     return 0
   }
+  const starting = verbs[0] === "start"
   const answering = verbs[0] === "answer"
   const undoing = verbs[0] === "undo"
   const pr = values.pr === undefined ? undefined : /^#?([1-9]\d*)$/.exec(values.pr)?.[1]
-  const modes = [answering, undoing, values.pending, values["dry-run"], values["pr-block"] !== undefined].filter(Boolean).length
+  const modes = [starting, answering, undoing, values.pending, values["dry-run"], values["pr-block"] !== undefined].filter(Boolean).length
   if (
-    verbs.length !== (undoing ? 2 : answering ? 1 : 0) ||
+    verbs.length !== (undoing ? 2 : answering || starting ? 1 : 0) ||
     modes > 1 ||
+    starting !== (values.list !== undefined) ||
+    (!starting && values.except !== undefined) ||
     answering !== (values.file !== undefined) ||
     (values.pr !== undefined && (!values.pending || !pr)) ||
-    (values.json && (answering || undoing || values["pr-block"] !== undefined))
+    (values.json && (starting || answering || undoing || values["pr-block"] !== undefined))
   ) {
     console.error(boardHelp("conditions", []))
     return 2
@@ -263,6 +306,7 @@ export async function main(argv: string[]): Promise<number> {
       console.log("보드가 없어 건너뛴다")
       return 0
     }
+    if (starting) return await start(repo, file, values.list!, values.except ?? [])
     if (undoing) return await undo(repo, file, verbs[1])
     if (answering) return await answer(repo, file, values.file!)
     if (values.pending) {

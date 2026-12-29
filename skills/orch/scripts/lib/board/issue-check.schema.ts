@@ -3,7 +3,7 @@ import { isObject } from "../../core/json.ts"
 
 export const STORED = {
   path: "store/board/issue-conditions.json",
-  summary: "이슈의 조건으로 닫기를 시작해도 된다는 사용자의 첫 답과, 이슈 본문의 체크를 넣고 뺀 기록, 덮은 글을 되살린 개정, 고치는 동안 단 짧은 맡음 댓글을 적는다.",
+  summary: "이슈의 조건으로 닫기를 시작해도 된다는 사용자의 첫 답과, 이슈 본문의 체크를 넣고 뺀 기록, 완료 댓글과 닫기, 다시 열기 기록, 덮은 글을 되살린 개정, 고치는 동안 단 짧은 맡음 댓글을 적는다.",
   cleanup: "바꾼 기록은 되돌리기에, 되살린 개정은 체크를 뺀 때를 셀 때 쓰므로 지우지 않는다. 보내지 못한 것으로 확인한 기록과 지운 짧은 맡음은 다음 회차가 뺀다.",
 }
 
@@ -28,15 +28,16 @@ export type CheckRecord = {
   state: "writing" | "done" | "undoing" | "undone"
   at: string
   marks: Mark[]
-  // 체크를 넣은 우리 개정의 id. 확인하지 못했으면 없다. 이 뒤에 빠졌다가 다시 들어간 체크는 사람의 것으로 본다
   // 체크와 같은 회차에 닫을 예정이었으면 끊긴 뒤에도 같은 번호를 쓴다
   pendingClose?: boolean
+  // 완료 댓글을 보내기 전에 표지와 근거를 남긴다. 응답을 놓치면 같은 표지를 찾고, 닫거나 다시 연 뒤에만 각 단계를 마친다
   close?: {
     token: string
     login: string
     reopened: string | null
     snapshot: string
     body: string
+    evidence?: Mark[]
     comment?: number
     sent?: boolean
     closed?: string
@@ -45,6 +46,7 @@ export type CheckRecord = {
     reverted?: boolean
     manual?: boolean
   }
+  // 체크를 넣은 우리 개정의 id. 이 뒤에 빠졌다가 다시 들어간 체크는 사람의 것으로 본다
   edit?: string
   write?: Write
   // 사람의 글이 가려졌을 수 있다는 알림. told 면 메인 세션이 받았거나 되돌리기가 화면에 냈다. told 가 없으면 지우지 않는다.

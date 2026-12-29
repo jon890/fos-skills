@@ -4,7 +4,7 @@ import { issueKey, mergedComment, mergedPrNumbers, type PublicText, type Skip } 
 
 export const STORED = {
   path: "store/board/issues.json",
-  summary: "보드 항목과 GitHub 이슈의 연결, 이슈를 닫은 기록, 이슈 기능을 켜기 전부터 있던 항목을 적는다.",
+  summary: "보드 항목과 GitHub 이슈의 연결, 조건으로 닫기의 시작 표시, 이슈를 닫은 기록, 이슈 기능을 켜기 전부터 있던 항목을 적는다.",
   cleanup: "연결과 닫은 기록은 지우지 않는다. 재실행에서 중복 댓글과 닫기를 막는다. `baseline` 의 저장소 값은 `issues.enabled` 를 거짓으로 바꾸거나 지울 때 지운다.",
 }
 

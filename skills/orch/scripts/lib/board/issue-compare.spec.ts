@@ -7,6 +7,7 @@ import { mock, test } from "node:test"
 import { claimMarker, PEER, type ClaimFixture } from "../../../tests/helpers/claims-fixture.ts"
 import { BODY, command, fixture, marked, NOW, readOnly, started, within, world, type Options, type Pr, type World } from "../../../tests/helpers/conditions-world.ts"
 import { moveFolder } from "../../../tests/helpers/moved-folder.ts"
+import { main as configMain } from "../../config/orch-config.ts"
 import { main as conditionsMain } from "../../board/board-conditions.ts"
 import { askLines, refresh } from "../../board/board-refresh.ts"
 import { HOUR } from "../github/refresh-budget.ts"
@@ -368,7 +369,7 @@ test("답이 없으면 한 시간마다 세 번 더 알린 뒤 멈추고, q 의 
     await within(f, w, async () => {
       const lines = askLines(refreshStore(f.board, f.repo).read(), Date.now(), sentUnits(f.repo))
       assert.match(lines.join("\n"), /대조하지 못한 이슈 1[\s\S]*대조 https:.*PR 1개/)
-      assert.deepEqual([readSummary(f.repo)?.comparing, readSummary(f.repo)?.confirm], [0, 1])
+      assert.deepEqual([readSummary(f.repo)?.comparing, readSummary(f.repo)?.confirm], [0, 2], "대조하지 못한 이슈와 첫 목록을 함께 센다")
     })
   })
 })
@@ -617,5 +618,82 @@ test("첫 답을 받은 저장소는 대조 답을 받은 자리에서 체크하
       prepare,
     )
     assert.deepEqual([w.body, w.comments.length, !!w.closed, w.live!.calls.length], [body, body === BODY ? 0 : 1, body !== BODY, body === BODY ? 0 : 5])
+  }
+})
+
+test("첫 대조가 끝나야 q 에 목록이 뜨고 메인이 그 목록에 답한 뒤에만 닫는다", async () => {
+  for (const exclude of [true, false]) {
+    const w = plain({ live: { calls: [] } })
+    await play(w, {}, async ({ round, answer, f }) => {
+      const show = () => within(f, w, async () => askLines(refreshStore(f.board, f.repo).read(), Date.now(), sentUnits(f.repo)).join("\n"))
+      await round()
+      assert.doesNotMatch(await show(), /첫 목록/)
+      await answer([yes])
+      const shown = await show()
+      assert.match(shown, /닫을 이슈 https:/)
+      const list = /첫 목록 (\w+)/.exec(shown)![1]
+      const start = (id: string, ...args: string[]) => command(f, w, conditionsMain, ["start", "--list", id, ...args])
+      f.env.ORCA_TERMINAL_HANDLE = "term_worker"
+      w.workers = ["term_worker"]
+      assert.equal((await start(list)).code, 1)
+      f.env.ORCA_TERMINAL_HANDLE = "term_main"
+      assert.equal((await start("wrong")).code, 1)
+      assert.equal((await start(list, "--except", "8")).code, 1)
+      assert.equal((await start(list, "--not-main")).code, 2)
+      const result = await start(list, ...(exclude ? ["--except", "7"] : []))
+      assert.equal(result.code, 0, result.err)
+      assert.equal((await start(list)).code, 1)
+      assert.deepEqual(w.live!.calls, [])
+      assert.doesNotMatch(await show(), /첫 목록/)
+      await round()
+      if (exclude) assert.deepEqual(w.live!.calls, [])
+      else assert.ok(w.closed)
+    })
+  }
+})
+
+test("첫 회차 뒤에 붙은 PR 은 먼저 물은 쌍의 답을 기다리는 목록을 막지 않는다", async () => {
+  const w = plain()
+  await play(w, {}, async ({ round, answer, f }) => {
+    await round()
+    w.prs[12] = { body: "새 PR" }
+    await answer([{ ...yes, verdict: "아님" }])
+    await within(f, w, async () => assert.ok(refreshStore(f.board, f.repo).read().conditions?.first))
+  })
+})
+
+test("대조를 여러 번 알려도 답이 없으면 첫 목록에서 뺀 이슈와 이유가 보인다", async () => {
+  const w = plain()
+  await play(w, {}, async ({ round, f }) => {
+    for (let i = 0; i < 5; i++) await round()
+    const lines = await within(f, w, async () => askLines(refreshStore(f.board, f.repo).read(), Date.now(), sentUnits(f.repo)))
+    assert.match(lines.join("\n"), /대조 답이 없어 첫 목록에서 뺐다/)
+  })
+})
+
+test("설정을 끄거나 지우면 즉시 첫 답과 시작 표시를 지우고, 직접 끄면 다음 회차에 지운다", async () => {
+  for (const verb of ["set", "unset", "직접"]) {
+    const f = fixture()
+    const w = world({ run: "run_main" })
+    await within(f, w, async () => {
+      await refresh(f.repo, f.board, true, false, Date.now() + 30000)
+    })
+    const id = await within(f, w, async () => refreshStore(f.board, f.repo).read().conditions!.first!.id)
+    f.env.ORCA_TERMINAL_HANDLE = "term_main"
+    const got = await command(f, w, conditionsMain, ["start", "--list", id])
+    assert.equal(got.code, 0, got.err)
+    const state = (name: string) => JSON.parse(readFileSync(join(f.repo, ".orch", "state", name + ".json"), "utf8"))
+    assert.equal(state("issues").conditionsStarted, id)
+    assert.equal(state("issue-conditions").start.list, id)
+    if (verb === "직접") {
+      writeFileSync(join(f.repo, ".orch", "config.json"), "{}")
+      await within(f, w, () => refresh(f.repo, f.board, false, false, Date.now() + 30000))
+    } else {
+      const off = await command(f, w, configMain, [verb, "issues.close_by_conditions", ...(verb === "set" ? ["false", "--json"] : [])])
+      assert.equal(off.code, 0, off.err)
+    }
+    assert.equal(state("issues").conditionsStarted, undefined)
+    assert.equal(state("issue-conditions").start, undefined)
+    readOnly(f, w)
   }
 })

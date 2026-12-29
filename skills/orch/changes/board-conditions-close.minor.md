@@ -1,0 +1,2 @@
+- `issues.close_by_conditions` 를 켜면 `q` 에서 첫 목록을 볼 수 있어요. 허락하면 끝난 조건에 체크하고 조건을 모두 채운 이슈를 닫아요.
+- `orch board conditions undo <기록 번호>` 로 그때 넣은 체크를 빼고 닫은 이슈를 다시 열 수 있어요. 기록 번호는 완료 댓글과 `orch board refresh --show` 에 있어요.

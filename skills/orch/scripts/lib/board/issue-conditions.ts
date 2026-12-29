@@ -22,7 +22,7 @@ import {
 import type { RefreshBudget } from "../github/refresh-budget.ts"
 import type { Mark } from "./issue-check.schema.ts"
 import type { CanWrite } from "./issue-evidence.ts"
-import { BATCH, emptyAnswers, weight, WRITTEN } from "./issue-compare.ts"
+import { BATCH, isStuck, emptyAnswers, weight, WRITTEN } from "./issue-compare.ts"
 import type { Asked, Compare, IssueAnswers, Talk, Unit } from "./issue-compare.schema.ts"
 import { readRevertCommits, readRevertStates, type RevertState } from "./issue-reverts.ts"
 import { issueLinks, type IssueLink } from "./issues.ts"
@@ -41,6 +41,9 @@ export type ConditionRow = {
   other?: { mac: string; texts: string[] }
 }
 export type Conditions = {
+  // 처음 읽은 쌍만 기다린다. 새로 생긴 쌍은 다음 목록을 막지 않는다
+  initial?: string[]
+  first?: { id: string; omitted: string[] }
   // 목록을 끝까지 만든 시각
   at?: number
   // 마지막 회차가 끝나지 못한 이유. rows 는 앞 회차의 것이다
@@ -331,6 +334,7 @@ export type ConditionInput = {
 // 목록을 만들며 읽은 것으로 대조할 자료를 고른다
 export type Comparison = {
   // 아직 대조하지 않은 PR 과 이슈의 쌍 수
+  outstanding: () => string[]
   pairs: number
   // 지금도 물을 것만 남긴다. 이슈나 PR 이 바뀐 자료는 버리고 다음에 새로 고른다
   keep: (units: Unit[]) => Unit[]
@@ -564,7 +568,33 @@ export async function readConditions({ repo, slug, budget, canWrite, saved, save
     replace(issue, now.open && now.authored)
   }
 
-  return { ready, judge: judgeOne, update, pairs: targets.reduce((sum, one) => sum + needsOf(inputOf(one), denied).filter((need) => !need.whole).length, 0), keep, pick }
+  const outstanding = () =>
+    last.flatMap(({ issue, onlyTalk }) => {
+      const needs = needsOf(inputOf(issue), denied)
+      return needs.length ? needs.map((n) => n.id) : onlyTalk ? [issue.number + "-talk"] : []
+    })
+  return { outstanding, ready, judge: judgeOne, update, pairs: targets.reduce((sum, one) => sum + needsOf(inputOf(one), denied).filter((need) => !need.whole).length, 0), keep, pick }
+}
+
+// 대조하지 못한 이슈는 따로 보인다. 시작한 뒤에도 사용자가 뺀 이슈는 후보로만 둔다
+export function prepareList(saved: Conditions, found: Comparison, units: Unit[], except?: string[]) {
+  delete saved.first
+  let skipped = except ?? []
+  if (!except) {
+    const outstanding = new Set(found.outstanding())
+    saved.initial ??= [...outstanding]
+    const stuck = units.filter((u) => isStuck(u, Date.now()))
+    const waiting = saved.initial.filter((id) => outstanding.has(id))
+    if (waiting.some((id) => !stuck.some((u) => u.id === id))) return
+    skipped = [...new Set(stuck.filter((u) => waiting.includes(u.id)).map((u) => u.issue))]
+    saved.first = { id: revOf(String(saved.at), JSON.stringify(saved.rows), JSON.stringify(skipped)).slice(0, 16), omitted: skipped }
+  } else delete saved.initial
+  for (const row of saved.rows)
+    if (skipped.includes(row.key)) {
+      row.close = false
+      row.fill = []
+      row.reasons.unshift(except ? "사용자가 첫 목록에서 뺐다" : "대조 답이 없어 첫 목록에서 뺐다")
+    }
 }
 
 // 화면과 명령에 내는 줄. 이유는 닫지 못하는 이슈에만 붙는다
