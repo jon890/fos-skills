@@ -22,7 +22,15 @@ export async function main([command, ...args]: string[]): Promise<number> {
   if (command === "list") {
     const rows = launchWaits(repo)
     const moving = waitingForFolder(repo)
-    if (values.json) console.log(JSON.stringify(rows.map((row) => (folderBlocks(row, moving) ? { ...row, folderWait: FOLDER_WAIT_REASON } : row))))
+    if (values.json)
+      console.log(
+        JSON.stringify(
+          rows.map((row) => {
+            const { folderNew: _internal, ...shown } = row
+            return folderBlocks(row, moving) ? { ...shown, folderWait: FOLDER_WAIT_REASON } : shown
+          }),
+        ),
+      )
     else
       for (const row of rows) {
         const cloud = row.cloudOnly

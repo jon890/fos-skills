@@ -128,6 +128,7 @@ function list(file: string): LaunchWait[] {
           (row.distributeNote === undefined || typeof row.distributeNote === "string") &&
           (row.held === undefined || (isObject(row.held) && Number.isFinite(row.held.at) && typeof row.held.reason === "string")) &&
           cloudFields(row) &&
+          (row.folderNew === undefined || typeof row.folderNew === "boolean") &&
           (row.newWork === undefined || row.newWork === "pr" || row.newWork === "no-pr") &&
           textOrNone(row.openPrAck) &&
           textOrNone(row.prHold) &&
@@ -212,9 +213,18 @@ function freeHeld(row: LaunchWait): boolean {
   return true
 }
 
-// relaunch 는 멈춘 worker 를 이어 띄울 때도 --task 를 준다. 이때는 takesOver 가 없다.
-function newLocalLaunch(row: LaunchRequest): boolean {
-  return row.command === "launch" && !row.takesOver && !row.reuseTerminal && !row.replaceTerminal && optionValue(row.args, "--task") === null
+// 새 작업도 재시도할 때는 --worktree 를 받는다. 처음 등록한 값을 우선하고 옛 기록에만 인자를 본다.
+export function newLocalLaunch(row: LaunchRequest): boolean {
+  if (row.command !== "launch" || row.takesOver || row.reuseTerminal || row.replaceTerminal) return false
+  if (row.folderNew !== undefined) return row.folderNew
+  if (row.newWork !== undefined) return true
+  if (row.worktree) return false
+  const args = row.args.slice(0, row.args.includes("--") ? row.args.indexOf("--") : undefined)
+  return !args.some((arg) => /^--(?:task|retry-of|worktree|resume-remote|continued-from|follows)(?:=|$)/.test(arg))
+}
+
+function registerWait(request: LaunchRequest): LaunchWait {
+  return { ...request, folderNew: newLocalLaunch(request), id: randomUUID(), registeredAt: Date.now(), notifiedAt: null }
 }
 
 export function folderBlocks(row: LaunchWait, waiting: boolean): boolean {
@@ -567,11 +577,18 @@ function unopened(repo: string, gate: OpenPrGate): number {
 }
 
 // 대기 목록 잠금 안에서 본 기다리는 이유. row 가 목록에 없으면 맨 뒤에 등록할 요청이다
-function holdReason(repo: string, gate: OpenPrGate | null, rows: LaunchWait[], row: Pick<LaunchRequest, "newWork" | "openPrAck">, started?: number): string | null {
+function holdReason(
+  repo: string,
+  gate: OpenPrGate | null,
+  rows: LaunchWait[],
+  row: Pick<LaunchRequest, "newWork" | "openPrAck">,
+  started?: number,
+  moving = gate !== null && waitingForFolder(repo),
+): string | null {
   if (!gate || !limited(row)) return null
   const at = rows.indexOf(row as LaunchWait)
   const now = Date.now()
-  const ahead = (at < 0 ? rows : rows.slice(0, at)).filter((entry) => takesTurn(entry, now)).length
+  const ahead = (at < 0 ? rows : rows.slice(0, at)).filter((entry) => !folderBlocks(entry, moving) && takesTurn(entry, now)).length
   return limitReason(gate.limit, gate.open.count, started ?? unopened(repo, gate), ahead)
 }
 
@@ -594,7 +611,8 @@ export async function syncOpenPrHold(repo: string, gate: OpenPrGate | null, keep
   if (!launchWaits(repo).some((row) => row.prHold !== undefined || (gate && limited(row)))) return
   await editLaunchWaits(repo, (rows) => {
     const started = gate ? unopened(repo, gate) : 0
-    for (const row of rows) if (!row.outcome && row.claimedAt === undefined && !keep.has(row.id)) setHold(row, holdReason(repo, gate, rows, row, started))
+    const moving = gate !== null && waitingForFolder(repo)
+    for (const row of rows) if (!row.outcome && row.claimedAt === undefined && !keep.has(row.id)) setHold(row, holdReason(repo, gate, rows, row, started, moving))
   })
 }
 
@@ -833,7 +851,7 @@ async function queueCloudOnly(repo: string, request: LaunchRequest, meta: SpecFr
     let row = replay ? replayedRow(rows, replay, request) : rows.find((entry) => sameRequest(entry, request))
     if (row?.claimedAt !== undefined) throw new CloudRefused(`같은 지시서를 맥에서 띄우는 중이다(${row.id}). 결과를 확인한 뒤 다시 띄운다`)
     if (!row) {
-      row = { ...request, id: randomUUID(), registeredAt: Date.now(), notifiedAt: null }
+      row = registerWait(request)
       rows.push(row)
     }
     if (replay && row.held) return stillHeld(row)
@@ -904,7 +922,7 @@ export async function queueCloudFirst(repo: string, request: LaunchRequest & { c
     }
     if (same?.cloudFirst) freeHeld(same)
     if (same) return same.cloudFirst ? held(same) : null
-    const row: LaunchWait = { ...request, id: randomUUID(), registeredAt: Date.now(), notifiedAt: null, cloudFirst: true }
+    const row: LaunchWait = { ...registerWait(request), cloudFirst: true }
     rows.push(row)
     return held(row)
   })
@@ -945,7 +963,7 @@ export async function admitLaunch(
   // 차례는 등록 시각 순이다. 다시 시도하는 요청은 등록했던 시각을, 새 요청은 지금을 쓴다
   const takesOver = request.takesOver || waited?.takesOver
   const moving = waitingForFolder(repo)
-  const wait = moving && !takesOver && newLocalLaunch(request)
+  const wait = moving && !takesOver && newLocalLaunch(waited ?? request)
   if (wait && !replay) checkFolderLoop(repo, request)
   const turn = { repo, registeredAt: waited?.registeredAt ?? Date.now() }
   // 켰거나 도는 작업이 있는 저장소는 자리를 확정할 때마다 대기 목록 잠금 안에서 클라우드 기록을 본다. 루프가 같은 지시서를 시작하는 중일 수 있다
@@ -964,7 +982,7 @@ export async function admitLaunch(
       delete own?.prHold
       return null
     }
-    const row: LaunchWait = own ?? { ...request, id: randomUUID(), registeredAt: Date.now(), notifiedAt: null }
+    const row: LaunchWait = own ?? registerWait(request)
     freeHeld(row)
     if (own) markCloud(own, request)
     else rows.push(row)
@@ -1041,12 +1059,7 @@ export async function admitLaunch(
       }
       return { id: same.id, reason: "이미 같은 요청을 등록했다" }
     }
-    const row: LaunchWait = {
-      ...request,
-      id: randomUUID(),
-      registeredAt: Date.now(),
-      notifiedAt: null,
-    }
+    const row = registerWait(request)
     if (failure) recordTry(row, failure)
     rows.push(row)
     return { id: row.id, reason: failure?.reason ?? "이 저장소에 먼저 등록된 요청이 있다" }
@@ -1096,9 +1109,12 @@ export async function deferLaunch(repo: string, request: LaunchRequest, reason =
   const replay = process.env[REPLAY_ID]
   delete process.env[REPLAY_ID]
   const only = request.command === "launch" && cloudOnlySpec(request.spec) !== null
-  if (!only && !request.cloudPending && newLocalLaunch(request) && waitingForFolder(repo)) {
-    if (!replay) checkFolderLoop(repo, request)
-    reason = FOLDER_WAIT_REASON
+  if (!only && !request.cloudPending && waitingForFolder(repo)) {
+    const waited = replay ? launchWaits(repo).find((row) => row.id === replay) : undefined
+    if (newLocalLaunch(waited ?? request)) {
+      if (!replay) checkFolderLoop(repo, request)
+      reason = FOLDER_WAIT_REASON
+    }
   }
   const failure = { reason, cause: "other" as const }
   if (only) requireCloud(request)
@@ -1122,7 +1138,7 @@ export async function deferLaunch(repo: string, request: LaunchRequest, reason =
       }
       return { id: same.id, reason: same.claimedAt === undefined ? failure.reason : "이미 같은 요청을 등록했다" }
     }
-    const row: LaunchWait = { ...request, id: randomUUID(), registeredAt: Date.now(), notifiedAt: null }
+    const row: LaunchWait = registerWait(request)
     mark(row)
     recordTry(row, failure)
     rows.push(row)

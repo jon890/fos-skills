@@ -414,6 +414,8 @@ worker 와 코디네이터가 사용자에게 묻는 결정 질문의 본문 형
 - `at`: 붙잡은 시각(ms)
 - `reason`: 이유
 
+작업 폴더를 옮길 때 쓰는 `folderNew`는 처음 등록할 때 새 worker였는지를 나타낸다. 재시도할 때 인자가 달라져도 이 값을 쓴다. 옛 항목은 `newWork`와 인자에서 판단한다.
+
 열린 PR 상한(설정 `pipeline.max_open_prs`)을 보는 새 작업의 칸:
 
 - `newWork`: PR 을 열면 `pr`, 열지 않으면 `no-pr`

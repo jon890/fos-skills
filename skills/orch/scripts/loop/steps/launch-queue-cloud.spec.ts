@@ -98,7 +98,8 @@ test("폴더 이동으로 맥의 새 worker 가 기다리는 동안에도 클라
   const { repo } = world
   updateFolderWait(repo, () => ({ since: Date.now() - 86400000, checked: Date.now(), notified: true }))
   assert.ok(world.run(() => waitingForFolder(repo)))
-  await world.run(() => queue(repo, waitRow("plain", repo), wait("cloud")))
+  prLimit(1)
+  await world.run(() => queue(repo, waitRow("plain", repo, { newWork: "pr" }), wait("cloud", { newWork: "pr", cloudFirst: true })))
   await tick()
   assert.deepEqual(
     started.map((input) => input.id),

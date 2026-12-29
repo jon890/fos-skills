@@ -32,7 +32,7 @@
 //     --impl-agent     리뷰할 PR 을 구현한 제공자. 클라우드 기록과 맥의 이력이 달라 구현한 쪽을 모를 때 준다. 주면 기록보다 먼저 쓴다(0-0-0)
 //     --open-pr-ack    열린 PR 상한(설정 pipeline.max_open_prs)을 이번 한 번만 넘기는 이유. 빈 값은 사용법 오류다. `open-pr-ack: <이유>` 줄로 출력하고
 //                      띄운 기록과 이력의 open_pr_ack, 기다리는 항목의 openPrAck 에 남긴다. 이미 기다리는 같은 지시서에 주면 그 항목이 이유를 받는다.
-//                      --task, --worktree, --resume-remote, --terminal 과 kind 가 work 가 아닌 지시서는 상한을 보지 않아 필요 없다(newWorkOf)
+//                      --task, --worktree, --resume-remote, --terminal 과 kind 가 work 가 아닌 지시서는 상한을 보지 않아 필요 없다(launchWaitRequest)
 //     --run            worker-start 와 다시 띄우기에 줄 Run. 없으면 코디네이터에 묶인 Run 이다
 //     --no-pr      PR 없는 작업으로 기록해 완료 근거 경고를 생략한다
 //     --preflight      --task 와 함께 준다. 차례 0~1-1(선택, 모델, Claude 프로필, orch PATH, `허락:` 줄, orch 폴더 이전, worker.commit_check 설정, spec-lint)만 하고
@@ -358,7 +358,6 @@ import { keepHookTrust, pendingSummary, type HookTrust } from "../lib/accounts/c
 import type { Candidate } from "../lib/spec/spec.ts"
 import { reservedLine, reserveRequestsOf, withReservedBlock } from "../lib/spec/spec-reserve.ts"
 import type { Reserved } from "../lib/spec/spec-reserve.ts"
-import type { NewWork } from "../core/open-pr-limit.ts"
 import { launchSkipsPr } from "../lib/spec/completion.ts"
 import {
   artifactInstruction,
@@ -1830,15 +1829,11 @@ function cloudNote(repo: string, id: string, blocked: string | null, limitsNote:
 }
 
 // 열린 PR 상한을 보는 새 작업인지. 있는 브랜치나 PR 을 이어 고치는 띄우기와 리뷰, 검증은 쌓인 PR 을 줄이는 일이라 아니다
-function newWorkOf(a: Args, terminal: string | null): NewWork | null {
-  if (a.task || a.worktree || a.resumeRemote || a.continuedFrom || terminal) return null
-  return newWorkOfSpec(readFileSync(a.spec, "utf8"), a.noPr)
-}
-
 function launchWaitRequest(a: Args, argv: string[], repo: string, terminal: string | null, run: string | null, registered: Registered, item?: string | null): LaunchRequest {
   const fields = waitFields(repo, a.spec, a.worktree)
   const picked = item || fields.item
-  const newWork = newWorkOf(a, terminal)
+  const folderNew = !(a.task || a.retryOf || a.worktree || a.resumeRemote || a.continuedFrom || a.follows || terminal)
+  const newWork = folderNew ? newWorkOfSpec(readFileSync(a.spec, "utf8"), a.noPr) : null
   const takesOver = Boolean(process.env[TAKES_OVER]) && a.task !== ""
   delete process.env[TAKES_OVER]
   const caller = run ? null : callerRun()
@@ -1860,6 +1855,7 @@ function launchWaitRequest(a: Args, argv: string[], repo: string, terminal: stri
     ...(a.worktree ? { worktree: realPath(a.worktree.replace(/^path:/, "")) } : {}),
     ...(terminal ? { reuseTerminal: terminal } : {}),
     ...(registered === "none" ? {} : { verification: registered.number }),
+    folderNew,
     ...(newWork ? { newWork } : {}),
     ...(takesOver ? { takesOver: true as const } : {}),
     // 새 작업이 아니어도 넘긴다. 만든 워크트리로 다시 부른 요청이면 기다리는 항목이 이유를 받는다

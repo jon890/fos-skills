@@ -9,7 +9,7 @@ import { moveFolderTick } from "../../loop/folder-move-tick.ts"
 import { retryLaunchWaits } from "../../loop/steps/launch-queue.ts"
 import { folderCommand } from "../../paths/folder-command.ts"
 import { main as list } from "../../worker/launch-wait.ts"
-import { admitLaunch, launchWaits, queueCloudFirst, type LaunchRequest, type LaunchWait } from "../launch/launch-queue.ts"
+import { admitLaunch, editLaunchWaits, launchWaits, REPLAY_ID, queueCloudFirst, type LaunchRequest, type LaunchWait } from "../launch/launch-queue.ts"
 import { readFolderWait } from "./folder-move.ts"
 import { beginFolderAttempt, folderAutomation, waitingForFolder } from "./folder-wait.ts"
 
@@ -108,6 +108,11 @@ test("설정이 없으면 오래된 기록이 있어도 바로 띄우고 대기 
     assert.deepEqual(await admitLaunch(repo, request, async () => ({ lease: null })), { lease: null, replayed: false })
     assert.equal((await inProcess(() => list(["list", "--repo", repo]))).stdout, "")
     assert.equal((await inProcess(() => list(["list", "--json", "--repo", repo]))).stdout, "[]\n")
+    await admitLaunch(repo, request, async () => ({ cause: "closed", reason: "자리 없음" }))
+    const output = await inProcess(() => inGit(() => list(["list", "--json", "--repo", repo])))
+    const [row] = JSON.parse(output.stdout)
+    assert.equal(row.lastTry.reason, "자리 없음")
+    assert.equal("folderNew" in row || "folderWait" in row, false)
   })
 })
 
@@ -157,6 +162,40 @@ for (const release of ["이동", "보류"]) {
     })
   })
 }
+
+test("기존 작업을 가리키는 옵션으로 이어 띄울 때는 폴더를 기다리지 않는다", async (t) => {
+  const { repo, clock, inGit, request } = setup(t)
+  await inGit(async () => {
+    beginFolderAttempt(repo)
+    clock.now += DAY
+    for (const flag of ["--worktree", "--resume-remote", "--continued-from", "--follows", "--retry-of"]) {
+      const args = flag === "--resume-remote" ? [flag] : [flag, "previous"]
+      const result = await admitLaunch(repo, { ...request(flag), args }, async () => ({ lease: null }))
+      assert.ok("lease" in result, flag)
+    }
+  })
+})
+
+test("새 작업이 재시도 때 워크트리 인자를 받아도 처음 등록한 구분을 지킨다", async (t) => {
+  const { repo, clock, inGit, request } = setup(t)
+  await inGit(async () => {
+    beginFolderAttempt(repo)
+    const first = request("first")
+    const result = await admitLaunch(repo, first, async () => ({ cause: "closed", reason: "자리 없음" }))
+    assert.ok("id" in result)
+    const args = ["--worktree", repo]
+    await editLaunchWaits(repo, ([row]) => {
+      row.args = args
+      row.worktree = repo
+    })
+    clock.now += DAY
+    process.env[REPLAY_ID] = result.id
+    const retry = await admitLaunch(repo, { ...first, args, worktree: repo }, async () => ({ lease: null }))
+    assert.ok("id" in retry)
+    assert.match(retry.reason, /하루/)
+    assert.equal(launchWaits(repo)[0].folderNew, true)
+  })
+})
 
 test("새 작업이 이동을 기다려도 클라우드에서 먼저 시작할 요청은 그대로 등록한다", async (t) => {
   const { repo, clock, inGit, request } = setup(t)

@@ -40,6 +40,8 @@ export type LaunchRequest = {
   takesOver?: true
   // 열린 PR 상한(pipeline.max_open_prs)을 보는 새 작업. 옛 항목과, 이어 고치거나 리뷰, 검증하는 띄우기에는 없다
   newWork?: NewWork
+  // 처음 등록할 때 새 worker 였는지. 재시도 인자는 워크트리를 만든 뒤 달라질 수 있다.
+  folderNew?: boolean
   // 상한을 이번 한 번만 넘기기로 한 이유(--open-pr-ack)
   openPrAck?: string
 }

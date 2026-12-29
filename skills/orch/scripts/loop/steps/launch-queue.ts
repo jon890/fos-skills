@@ -65,6 +65,7 @@ import {
   launchWaitRoot,
   heldText,
   launchWaits,
+  newLocalLaunch,
   newWorkOfSpec,
   nextLaunchWait,
   openPrGate,
@@ -640,6 +641,7 @@ export async function retryLaunchWaits(
             entry.lastTry = { at, reason: retry.reason, cause: "other" }
           }
           if (retry.args && retry.worktree) {
+            entry.folderNew ??= newLocalLaunch(entry)
             entry.args = retry.args
             entry.worktree = retry.worktree
           }
