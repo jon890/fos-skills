@@ -812,3 +812,23 @@ test("완료 댓글을 단 뒤 끊기고 사람이 조건을 더하면 다음 �
   assert.match(w.comments[0].body, /닫지 않았/)
   assert.ok(checks.records[0].close?.cancelled)
 })
+
+test("끝내지 못한 이슈를 읽지 못해도 다른 이슈의 목록을 만든다", async () => {
+  const w = live({ pendingTask: false })
+  const f = started(fixture(), {
+    records: [
+      {
+        id: "early",
+        issue: KEY.replace("#7", "#8"),
+        url: ISSUE.replace("/7", "/8"),
+        state: "done",
+        at: new Date().toISOString(),
+        marks: [],
+        close: { token: "token", login: w.viewer, reopened: null, snapshot: "before", body: "완료", comment: 10, sent: true },
+      },
+    ],
+  })
+  const result = await rounds(f, w)
+  assert.equal(result?.error, undefined)
+  assert.equal(w.closed, true)
+})

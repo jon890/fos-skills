@@ -628,17 +628,23 @@ export async function resumeChecks(round: Round): Promise<void> {
   }
   for (const record of data.records.filter((r) => r.close?.sent && !r.close.closed && !r.close.cancelled && work.allowed(r.issue))) {
     if (!enough(round)) return
-    await inLocks(work, record.issue, async () => {
-      const now = await readIssueNow(work.slug, numberOf(record.url), query(work))
-      const c = record.close!
-      if (now.open && now.issue.reopened !== c.reopened) {
-        await cancelClose(work, data, record, now)
-      }
-      if (!now.open && now.issue.reopened === record.close!.reopened) {
-        markClosed(work, data, record)
-        noteClosed(round, record)
-      }
-    })
+    try {
+      await inLocks(work, record.issue, async () => {
+        const now = await readIssueNow(work.slug, numberOf(record.url), query(work))
+        const c = record.close!
+        if (now.open && now.issue.reopened !== c.reopened) {
+          await cancelClose(work, data, record, now)
+        }
+        if (!now.open && now.issue.reopened === record.close!.reopened) {
+          markClosed(work, data, record)
+          noteClosed(round, record)
+        }
+      })
+    } catch (e) {
+      if (stops(e)) return
+      round.touched.add(record.issue)
+      console.error(`${record.id} 의 닫기 결과를 확인하지 못했다:`, (e as Error).message)
+    }
   }
   for (const key of Object.keys(data.claims).filter((one) => work.allowed(one))) {
     if (!enough(round)) return
@@ -654,7 +660,7 @@ export async function applyChecks(round: Round, found: Comparison): Promise<void
   // 새 조건이나 할 일이 생긴 이슈는 닫기 대상에서 빠져 finishClose 로 들어가지 않는다
   for (const record of data.records) {
     const key = record.issue
-    if (!record.close || record.close.closed || record.close.cancelled || !work.allowed(key) || saved.rows.some((row) => row.key === key && row.close)) continue
+    if (round.touched.has(key) || !record.close || record.close.closed || record.close.cancelled || !work.allowed(key) || saved.rows.some((row) => row.key === key && row.close)) continue
     if (!enough(round) || round.touched.size >= CHECK_MAX) return
     round.touched.add(key)
     try {
