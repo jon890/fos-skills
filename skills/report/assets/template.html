@@ -355,12 +355,41 @@ flowchart LR
 })();
 
 (function(){
-  // viewBox 가 없는 Mermaid 결과도 확대한다. 속성 선택자의 대소문자에 기대지 않는다.
-  const diagrams = [...document.querySelectorAll('.diagram > svg')].filter(function(svg){
-    const id = svg.getAttribute('id') || '';
-    if (id.startsWith('report-mermaid-')) return true;
-    return Boolean(svg.getAttribute('viewBox') || svg.getAttribute('viewbox'));
-  });
+  // 기본 Mermaid 블록은 렌더 뒤 figure 없이 svg 만 남는다.
+  // 그림 안쪽 svg 와 이미 연결한 svg 는 다시 잡지 않는다.
+  function hasClass(node, name){
+    return String(node.getAttribute('class') || '').split(/\s+/).indexOf(name) >= 0;
+  }
+  function wrapped(svg){
+    for (let node = svg.parentElement; node; node = node.parentElement) {
+      if (hasClass(node, 'diagram-preview')) return true;
+    }
+    return false;
+  }
+  function nestedReport(svg){
+    for (let node = svg.parentElement; node; node = node.parentElement) {
+      const id = node.getAttribute('id') || '';
+      if (String(node.tagName || '').toUpperCase() === 'SVG' && id.startsWith('report-mermaid-')) return true;
+    }
+    return false;
+  }
+  function captionOf(svg){
+    const parent = svg.parentElement;
+    if (!parent || String(parent.tagName || '').toUpperCase() !== 'FIGURE') return '';
+    for (const child of parent.children) {
+      if (String(child.tagName || '').toUpperCase() === 'FIGCAPTION') return child.textContent.trim();
+    }
+    return '';
+  }
+  const seen = new Set();
+  const diagrams = [];
+  function take(svg){
+    if (seen.has(svg) || wrapped(svg) || nestedReport(svg)) return;
+    seen.add(svg);
+    diagrams.push(svg);
+  }
+  document.querySelectorAll('svg[id^="report-mermaid-"]').forEach(take);
+  document.querySelectorAll('.diagram > svg[viewBox]').forEach(take);
   if (!diagrams.length) return;
 
   const dialog = document.createElement('dialog');
@@ -388,7 +417,7 @@ flowchart LR
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'diagram-preview';
-    const caption = diagram.parentElement.querySelector('figcaption')?.textContent.trim();
+    const caption = captionOf(diagram);
     button.setAttribute('aria-label', caption ? `흐름도 확대 보기 (${caption})` : '흐름도 확대 보기');
     const hint = document.createElement('span');
     hint.className = 'diagram-hint';

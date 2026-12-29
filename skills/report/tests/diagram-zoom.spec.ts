@@ -2,10 +2,13 @@
 // 템플릿의 스크립트를 가짜 문서에서 그대로 실행한다. 브라우저의 클릭, 키보드, 뷰포트는 이 검사가 대신하지 않는다.
 
 import assert from "node:assert/strict"
-import { readFileSync } from "node:fs"
+import { readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
+import { useIo } from "../../../modules/kit/io.ts"
+import { tempDir } from "../../../modules/testkit/temp.ts"
 import { parseHtml } from "../scripts/check-report.ts"
+import { main } from "../scripts/render-mermaid.ts"
 
 const template = readFileSync(join(import.meta.dirname, "../assets/template.html"), "utf8")
 
@@ -77,6 +80,9 @@ function create(tag: string, active: { current: ElementNode | null }): ElementNo
     get parentElement() {
       return el.parent
     },
+    get tagName() {
+      return el.tag.toUpperCase()
+    },
     get children() {
       return el.childNodes.filter((node): node is ElementNode => node.nodeType === "element")
     },
@@ -134,6 +140,11 @@ function create(tag: string, active: { current: ElementNode | null }): ElementNo
       for (const fn of el.listeners.click ?? []) fn({ preventDefault() {} })
     },
   }
+  Object.defineProperty(el, "innerHTML", {
+    set(value: string) {
+      setInnerHtml(el, value, active)
+    },
+  })
   return el
 }
 
@@ -155,28 +166,42 @@ function hasClass(node: ElementNode, name: string) {
   return node.className.split(/\s+/).includes(name)
 }
 
+// 스크립트가 쓴 선택자를 그대로 해석한다. `.diagram > svg` 만 돌려주면 기본 블록 검사가 통과해 버린다.
+function matchCompound(node: ElementNode, compound: string): boolean {
+  const token = /([a-zA-Z][\w-]*)|\.([A-Za-z_-][\w-]*)|\[([A-Za-z_:][\w:.-]*)(?:(\^)?="([^"]*)")?\]/y
+  let cursor = 0
+  let ok = true
+  for (;;) {
+    token.lastIndex = cursor
+    const match = token.exec(compound)
+    if (!match) break
+    if (match.index !== cursor) break
+    cursor = token.lastIndex
+    if (match[1]) ok &&= node.tag === match[1].toLowerCase()
+    else if (match[2]) ok &&= hasClass(node, match[2])
+    else if (match[3]) {
+      const actual = node.getAttribute(match[3])
+      ok &&= actual !== null && (match[4] !== "^" || actual.startsWith(match[5] ?? ""))
+    }
+  }
+  if (cursor !== compound.length) throw new Error(`테스트 문서가 선택자를 모른다: ${compound}`)
+  return ok
+}
+
 function queryAll(root: ElementNode, sel: string): ElementNode[] {
-  if (sel === ".diagram > svg[viewBox]" || sel === ".diagram > svg") {
-    const viewBoxOnly = sel.endsWith("[viewBox]")
-    const found: ElementNode[] = []
-    for (const node of descendants(root)) {
-      if (!hasClass(node, "diagram")) continue
+  const parts = sel.trim().split(/\s*>\s*/)
+  if (parts.some((part) => part === "")) throw new Error(`테스트 문서가 선택자를 모른다: ${sel}`)
+  let nodes = descendants(root).filter((node) => matchCompound(node, parts[0]))
+  for (const part of parts.slice(1)) {
+    const next: ElementNode[] = []
+    for (const node of nodes) {
       for (const child of node.children) {
-        if (child.tag !== "svg") continue
-        if (viewBoxOnly && !child.getAttribute("viewBox")) continue
-        found.push(child)
+        if (matchCompound(child, part)) next.push(child)
       }
     }
-    return found
+    nodes = next
   }
-  if (sel === "button" || sel === "figcaption") {
-    return descendants(root).filter((node) => node.tag === sel)
-  }
-  if (sel.startsWith(".")) {
-    const name = sel.slice(1)
-    return descendants(root).filter((node) => hasClass(node, name))
-  }
-  throw new Error(`테스트 문서가 선택자를 모른다: ${sel}`)
+  return nodes
 }
 
 function setInnerHtml(el: ElementNode, html: string, active: { current: ElementNode | null }) {
@@ -265,15 +290,106 @@ function stageId(dialog: ElementNode) {
   return stage?.children.find((child) => child.tag === "svg")?.getAttribute("id")
 }
 
-test("viewBox 가 없는 기본 Mermaid 그림도 한 번만 확대 대상이 되고 눌러 확대가 보인다", () => {
+const MIXED_MAIN = `<h1>확대 동작 확인</h1><h2>기본 입력</h2><pre><code class="language-mermaid">---
+config:
+  look: handDrawn
+---
+flowchart LR
+  A[입력]:::source --&gt; B[완료]:::result
+  classDef source fill:#e1f3e8,stroke:#1d7a46
+  classDef result fill:#dbeafe,stroke:#1d4ed8
+</code></pre><h2>설명이 있는 그림</h2><figure class="diagram"><pre><code class="language-mermaid">---
+config:
+  look: handDrawn
+---
+flowchart LR
+  A[입력]:::source --&gt; B[완료]:::result
+  classDef source fill:#e1f3e8,stroke:#1d7a46
+  classDef result fill:#dbeafe,stroke:#1d4ed8
+</code></pre><figcaption>두 번째 그림</figcaption></figure><svg viewBox="0 0 20 20" width="20"><circle cx="10" cy="10" r="8"/></svg>`
+
+function fakeCli(command: string, args: string[]) {
+  assert.equal(command, "npx")
+  const arg = (name: string) => args[args.indexOf(name) + 1]
+  const svgId = arg("--svgId")
+  assert.match(svgId, /^report-mermaid-/)
+  writeFileSync(arg("--output"), `<svg id="${svgId}" viewBox="0 0 80 30"><svg id="marker" viewBox="0 0 4 4"></svg></svg>`)
+  return { status: 0, stdout: "", stderr: "" }
+}
+
+test("기본 입력은 figure 없이 렌더된 SVG 이고 그 그림만 확대되며 다른 그림의 설명을 가져가지 않는다", (t) => {
+  const dir = tempDir("diagram-zoom-", t)
+  const file = join(dir, "report.html")
+  const chrome = join(dir, "chrome")
+  writeFileSync(chrome, "", { mode: 0o755 })
+  const start = template.indexOf("<main>")
+  const end = template.indexOf("</main>")
+  assert.ok(start >= 0 && end > start)
+  writeFileSync(file, `${template.slice(0, start)}<main>${MIXED_MAIN}${template.slice(end)}`)
+
+  const out = { 1: "", 2: "" }
+  const saved = process.env.REPORT_CHROME_PATH
+  process.env.REPORT_CHROME_PATH = chrome
+  const previous = useIo({ write: (fd, text) => void (out[fd] += text), spawnSync: fakeCli as never })
+  let code = 1
+  try {
+    code = main([file])
+  } finally {
+    useIo(previous)
+    if (saved === undefined) delete process.env.REPORT_CHROME_PATH
+    else process.env.REPORT_CHROME_PATH = saved
+  }
+  assert.equal(code, 0, out[2])
+
+  const html = readFileSync(file, "utf8")
+  assert.doesNotMatch(html, /language-mermaid/)
+  assert.match(zoomScript(), /svg\[id\^="report-mermaid-"\]/)
+  assert.match(zoomScript(), /\.diagram > svg\[viewBox\]/)
+  const mainHtml = html.slice(html.indexOf("<main>"), html.indexOf("</main>") + "</main>".length)
   const dom = mount()
-  const plain = figure(dom.document, { id: "report-mermaid-plain" }, "서비스가 요청을 받아 처리한다.")
+  dom.document.body.innerHTML = mainHtml
+
+  const rootId = /^report-mermaid-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+  const roots = descendants(dom.document.body).filter((node) => node.tag === "svg" && rootId.test(node.getAttribute("id") || ""))
+  assert.deepEqual(
+    roots.map((node) => node.parentElement?.tag),
+    ["main", "figure"],
+  )
+  const nested = descendants(dom.document.body).filter((node) => (node.getAttribute("id") || "").endsWith("-marker"))
+  assert.equal(nested.length, 2)
+  for (const node of nested) assert.equal(node.parentElement?.tag, "svg")
+
   runZoom(dom)
   const buttons = previews(dom.document)
-  assert.deepEqual(buttons.map(connectedId), ["report-mermaid-plain"])
+  assert.deepEqual(
+    buttons.map((button) => button.getAttribute("aria-label")),
+    ["흐름도 확대 보기", "흐름도 확대 보기 (두 번째 그림)"],
+  )
   assert.equal(buttons[0].querySelector(".diagram-hint")?.textContent, "눌러 확대")
-  assert.equal(plain.cap.parentElement, plain.fig)
-  assert.equal(plain.cap.textContent, "서비스가 요청을 받아 처리한다.")
+  assert.equal(buttons[0].parentElement?.tag, "main")
+  assert.equal(buttons[1].parentElement?.tag, "figure")
+  const caption = descendants(dom.document.body).find((node) => node.tag === "figcaption")
+  assert.equal(caption?.textContent, "두 번째 그림")
+  assert.equal(caption?.parentElement?.tag, "figure")
+  assert.equal(caption?.parentElement, buttons[1].parentElement)
+  const unrelated = descendants(dom.document.body).find((node) => node.tag === "svg" && node.getAttribute("width") === "20")
+  assert.equal(unrelated?.parentElement?.tag, "main")
+  for (const node of nested) assert.equal(node.parentElement?.tag, "svg")
+
+  const bareId = connectedId(buttons[0])
+  buttons[0].click()
+  const dialog = descendants(dom.document.body).find((node) => hasClass(node, "diagram-zoom"))
+  assert.ok(dialog)
+  assert.equal(dialog.open, true)
+  assert.equal(stageId(dialog), bareId)
+  dialog.querySelectorAll("button")[2]?.click()
+  assert.equal(dialog.open, false)
+  assert.equal(dom.document.activeElement, buttons[0])
+  assert.equal(connectedId(buttons[0]), bareId)
+
+  runZoom(dom)
+  assert.equal(previews(dom.document).length, 2)
+  assert.equal(descendants(dom.document.body).filter((node) => hasClass(node, "diagram-zoom")).length, 1)
   assert.match(template, /\.diagram-hint\{[^}]*font-size:13px/)
 })
 
@@ -283,8 +399,8 @@ test("기존 그림은 설명을 유지한 채 연결되고 관련 없는 SVG �
   const mixed = figure(dom.document, { id: "report-mermaid-mixed" }, "그림과 장식이 함께 있다.")
   const icon = element(dom.document, "svg", { id: "icon-unrelated" })
   mixed.fig.append(icon)
-  const nested = element(dom.document, "svg", { id: "marker", viewBox: "0 0 4 4" })
-  hand.svg.append(nested)
+  const nested = element(dom.document, "svg", { id: "report-mermaid-mixed-marker", viewBox: "0 0 4 4" })
+  mixed.svg.append(nested)
   const loose = element(dom.document, "svg", { id: "loose-icon", viewBox: "0 0 16 16" })
   const paragraph = element(dom.document, "p")
   paragraph.append(loose)
@@ -293,19 +409,23 @@ test("기존 그림은 설명을 유지한 채 연결되고 관련 없는 SVG �
   runZoom(dom)
   assert.deepEqual(previews(dom.document).map(connectedId).sort(), ["hand-svg", "report-mermaid-mixed"])
   assert.equal(icon.parentElement, mixed.fig)
-  assert.equal(nested.parentElement, hand.svg)
+  assert.equal(nested.parentElement, mixed.svg)
   assert.equal(loose.parentElement, paragraph)
   assert.equal(hand.cap.textContent, "이미 SVG 로 둔 그림이다.")
+  assert.equal(hand.cap.parentElement, hand.fig)
 })
 
-test("여러 그림에서 연 그림만 확대되고 닫으면 그 버튼으로 포커스가 돌아온다", () => {
+test("figure 밖에 둔 기본 그림은 뒤 그림의 설명을 붙이지 않고 연 그림만 확대된다", () => {
   const dom = mount()
-  figure(dom.document, { id: "report-mermaid-first" }, "첫째 흐름이다.")
+  const bare = element(dom.document, "svg", { id: "report-mermaid-first" })
+  dom.document.body.append(bare)
   figure(dom.document, { id: "report-mermaid-second", viewBox: "0 0 20 10" }, "둘째 흐름이다.")
   runZoom(dom)
   const buttons = previews(dom.document)
   assert.equal(buttons.length, 2)
   for (const button of buttons) assert.equal(button.type, "button")
+  assert.equal(buttons[0].getAttribute("aria-label"), "흐름도 확대 보기")
+  assert.equal(buttons[1].getAttribute("aria-label"), "흐름도 확대 보기 (둘째 흐름이다.)")
 
   buttons[0].click()
   const dialog = descendants(dom.document.body).find((node) => hasClass(node, "diagram-zoom"))
@@ -326,7 +446,7 @@ test("여러 그림에서 연 그림만 확대되고 닫으면 그 버튼으로 
 
 test("확대 스크립트를 다시 실행해도 같은 그림에 버튼이 겹치지 않는다", () => {
   const dom = mount()
-  figure(dom.document, { id: "report-mermaid-again" }, "한 번만 연결한다.")
+  dom.document.body.append(element(dom.document, "svg", { id: "report-mermaid-again" }))
   figure(dom.document, { id: "hand-again", viewBox: "0 0 8 8" }, "기존 그림도 한 번이다.")
   runZoom(dom)
   runZoom(dom)
