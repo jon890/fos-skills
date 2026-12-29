@@ -3,12 +3,13 @@
 //
 // 접속 제한(스펙 DECISION16, 설계의 「실패와 일관성」): 127.0.0.1 에만 묶어 다른 머신에서 열리지 않는다.
 //     Host 머리가 127.0.0.1:<포트> 나 localhost:<포트>(포트 80 이면 포트를 뗀 꼴도) 가 아니면 403 이다. 다른 사이트가 이름을 이 맥 주소로 바꿔 붙여(DNS rebinding) 기록을 읽지 못하게 한다.
-//     GET 과 HEAD 밖의 메서드는 405 다. 서버는 파일을 쓰지 않는다. GitHub 는 로컬 기록에 없는 PR 제목을 읽을 때만 부른다.
+//     GET 과 HEAD 밖의 메서드는 405 다. 서버는 파일을 쓰지 않는다. GitHub 에서 PR 제목과 작업보드의 연결 PR 상태를 읽는다.
 // 사용법: orch dashboard [--port N]
 //     명령을 친 터미널에서 전경으로 돌고 Ctrl+C(SIGINT, SIGTERM)로 끈다. 기본 포트는 7788 이다.
 //     시작하면 `DASHBOARD http://127.0.0.1:<포트>/` 한 줄을 낸다.
 //     포트가 이미 쓰이면 다른 포트를 고르지 않고 `DASHBOARD-PORT-BUSY <포트>` 와 --port 안내를 내고 1 로 끝난다.
 // 종료 코드: 0 Ctrl+C 로 끔, 1 포트 사용 중이나 시작 실패, 2 사용법 오류.
+import { createBoardHttp } from "./board-http/board-http.ts"
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
 import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
@@ -84,6 +85,7 @@ export function main(argv: string[], onStop: OnStop = onSignals, currentTime = D
   const readSessionFile = createSessionFileReader()
   const readPrTitles = createPrTitleReader()
   const memo = new Map<string, { at: number; value: unknown }>()
+  const board = createBoardHttp(currentTime)
   const page = readFileSync(PAGE, "utf8")
   let recommendationCache: { readAt: number; data: ReturnType<typeof readRoutingPolicy> } | undefined
   let cached: DashboardSnapshot | null = null
@@ -111,10 +113,15 @@ export function main(argv: string[], onStop: OnStop = onSignals, currentTime = D
   }
 
   const handle = (req: IncomingMessage, res: ServerResponse) => {
+    res.setHeader("cache-control", "no-store")
+    res.setHeader("x-content-type-options", "nosniff")
+    res.setHeader("referrer-policy", "no-referrer")
+    res.setHeader("content-security-policy", "frame-ancestors 'none'")
     if (!allowedHost(req.headers.host, port)) return send(res, 403, JSON.stringify({ error: "Host 머리가 이 맥 주소가 아니다" }))
     if (req.method !== "GET" && req.method !== "HEAD") return send(res, 405, JSON.stringify({ error: "GET 과 HEAD 만 받는다" }))
     const url = URL.parse(req.url ?? "/", `http://127.0.0.1:${port}`)
     if (!url) return send(res, 400, JSON.stringify({ error: "주소를 읽을 수 없다" }))
+    if (url.pathname.startsWith("/api/board/") || url.pathname.startsWith("/board/")) return void board(req, res, url)
     if (url.pathname === "/") return send(res, 200, page, "text/html; charset=utf-8")
     if (!API_PATHS.has(url.pathname)) return send(res, 404, JSON.stringify({ error: "없는 경로" }))
     const repo = url.searchParams.get("repo") || "all"

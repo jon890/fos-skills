@@ -112,7 +112,16 @@ export function createBoardView(root: HTMLElement, request = fetch, write?: (tex
     status.textContent = state.message || [selected?.label, "작업보드", state.copied].filter(Boolean).join(" · ")
     const href = results.plan?.data?.href
     if (typeof href !== "string" || !/^\/board\/plan\/[a-zA-Z0-9_-]+$/.test(href)) plan.replaceChildren()
-    else if (plan.firstElementChild?.getAttribute("href") !== href) plan.replaceChildren(link("이슈 계획 ↗", href))
+    else if (plan.firstElementChild?.getAttribute("href") !== href) {
+      const anchor = link("이슈 계획 ↗", href)
+      anchor.onclick = () => {
+        void board.renewPlan()
+      }
+      anchor.onauxclick = (event) => {
+        if (event.button === 1) void board.renewPlan()
+      }
+      plan.replaceChildren(anchor)
+    }
     if (!state.manual && dialog.open) dialog.close()
     if (!selected || state.failed) return
     if (state.manual && !dialog.open) {
@@ -128,6 +137,11 @@ export function createBoardView(root: HTMLElement, request = fetch, write?: (tex
     function notice(part: Part) {
       const result = results[part]
       if (!result) return
+      if (result.partial) {
+        const note = el("p", labels[part] + " · " + result.partial)
+        note.className = "note"
+        fragment.append(note)
+      }
       if (result.warning) {
         const when = result.at ? " · 마지막 확인 " + time(result.at) : ""
         const again = button("다시 시도", () => board.retry(part))

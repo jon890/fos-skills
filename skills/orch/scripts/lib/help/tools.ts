@@ -57,7 +57,7 @@ export const INIT: HelpDoc = {
 
 export const DASHBOARD: HelpDoc = {
   command: "orch dashboard",
-  purpose: "실측 기록을 읽는 로컬 화면을 127.0.0.1 에 띄운다. 터미널을 차지하며 Ctrl+C 로 끈다.",
+  purpose: "실측 기록과 작업보드를 보는 로컬 화면을 127.0.0.1 에 띄운다. 작업보드 탭에서 메인 세션이 열린 저장소를 고른다. 터미널을 차지하며 Ctrl+C 로 끈다.",
   args: "[--port N]",
   options: [["--port", "포트(기본 7788)"]],
   exit: "0 Ctrl+C 로 끔, 1 포트 사용 중이나 시작 실패, 2 사용법 오류",
