@@ -135,6 +135,11 @@ test("127.0.0.1 에 주소 한 줄을 내고 GET 과 HEAD 를 받으며 잘못�
   const page = await call(port, "/")
   assert.equal(page.status, 200)
   assert.match(page.body, /토큰 절약/)
+  assert.match(page.body, /data-tab="board"/)
+  assert.equal((await call(port, "/api/board/repos")).status, 403)
+  assert.equal((await call(port, "/api/board/repos", { method: "HEAD" })).status, 405)
+  assert.equal((await call(port, "/board/state.ts", { host: `evil.example:${port}` })).status, 403)
+  assert.equal((await call(port, "/board/state.ts")).status, 200)
   assert.equal((await call(port, "/?tab=tasks&repo=all&period=this-week")).body, page.body)
   for (const path of ["/api/repos", "/api/overview?repo=all&period=this-week", "/api/candidates", "/api/tasks?repo=all&period=4-weeks", "/api/diagnosis?repo=all&period=all"]) {
     const got = await call(port, path)

@@ -77,6 +77,7 @@
   .detail-body h3 { font-size: 14px; margin: 18px 0 4px; } .detail-body ul, .detail-body ol { padding-inline-start: 20px; margin: 4px 0; }
   @media (max-width: 760px) { .bar, main { padding-inline: 14px; } .scope { margin-left: 0; padding-bottom: 8px; } nav { overflow-x: auto; } nav button { white-space: nowrap; } .title { max-width: 60vw; } }
 </style>
+<link rel="stylesheet" href="/board/board.css">
 </head>
 <body>
 <header><div class="bar">
@@ -84,6 +85,7 @@
   <nav>
     <button data-tab="overview" class="on">개요</button>
     <button data-tab="tasks">작업</button>
+    <button data-tab="board">작업보드</button>
     <button data-tab="candidates">모델 추천</button>
     <button data-tab="diagnosis">토큰 절약</button>
   </nav>
@@ -96,6 +98,7 @@
   </div>
 </div></header>
 <main id="main"></main>
+<main id="board" hidden></main>
 <dialog id="task-detail" aria-labelledby="detail-title"></dialog>
 <script>
 'use strict'
@@ -357,17 +360,19 @@ function diagnosis({ d }) {
 
 // ── 화면 전환 ──
 const TABS = { overview, candidates, tasks, diagnosis }
-let request, refresh, last, shownTab
+let request, refresh, last, shownTab, boardView, boardModule
 // 서버는 30초마다 기록을 새로 읽어 잠깐 덜 읽은 값을 준다. 이미 보인 값이 읽는 중으로 돌아가지 않게 덜 읽은 응답은 그리지 않는다
 const pending = ({ d, t }) => (d?.coordinator.filter(isReading).length ?? 0) + (t?.active.filter(x => x.cost?.reason === '읽는 중').length ?? 0)
 const redraw = () => $('#main').replaceChildren(...TABS[last.tab](last.data).flat().filter(Boolean))
 function locationState() {
   const params = new URLSearchParams(location.search)
   const selection = (id, fallback) => Array.from($(id).options).some(o => o.value === params.get(id.slice(1))) ? params.get(id.slice(1)) : fallback
-  return { tab: Object.hasOwn(TABS, params.get('tab')) ? params.get('tab') : 'overview', repo: selection('#repo', 'all'), period: selection('#period', 'this-week'), row: params.get('row') || '', taskRow: params.get('taskRow') || '' }
+  return { tab: params.get('tab') === 'board' || Object.hasOwn(TABS, params.get('tab')) ? params.get('tab') : 'overview', repo: selection('#repo', 'all'), period: selection('#period', 'this-week'), row: params.get('row') || '', taskRow: params.get('taskRow') || '' }
 }
 function navigate(change) {
   const current = locationState()
+  // 지표 목록이 아직 도착하지 않아도 탭 이동은 주소의 저장소를 보존한다.
+  if (change.tab) current.repo = new URLSearchParams(location.search).get('repo') || current.repo
   if (Object.keys(change).every(key => current[key] === change[key])) return
   const search = new URLSearchParams({ ...current, ...change })
   for (const key of ['row', 'taskRow']) if (!search.get(key)) search.delete(key)
@@ -397,14 +402,34 @@ async function render() {
   $('#period').value = state.period
   document.querySelectorAll('nav button').forEach(b => { b.classList.toggle('on', b.dataset.tab === tab); b.setAttribute('aria-current', b.dataset.tab === tab ? 'page' : 'false') })
   // 모델 추천은 등록 저장소 전체의 최근 4주로 하루 한 번 계산해 저장소와 기간을 고르지 않는다
-  $('#scope').hidden = tab === 'candidates'
+  const board = $('#board')
+  const onBoard = tab === 'board'
+  $('#scope').hidden = onBoard || tab === 'candidates'
+  $('#stamp').hidden = onBoard
+  if (board) board.hidden = !onBoard
   const main = $('#main')
   detailRequest?.abort()
   if ($('#task-detail')?.open) $('#task-detail').close()
-  if (shownTab === tab) main.classList.add('busy')
-  else main.replaceChildren(el('p', { class: 'note' }, '기록을 읽고 있어요. 처음에는 몇 초 걸려요.'))
   request?.abort()
   clearTimeout(refresh)
+  main.hidden = onBoard
+  if (onBoard) {
+    shownTab = tab
+    try {
+      boardModule ??= import('/board/board-view.ts')
+      const { createBoardView } = await boardModule
+      if (board.hidden) return
+      boardView ??= createBoardView(board)
+      return boardView.enter()
+    } catch {
+      boardModule = undefined
+      board.textContent = '작업보드를 열지 못했어요. 페이지를 새로고침해 주세요.'
+      return
+    }
+  }
+  if (shownTab === 'board') boardView?.leave()
+  if (shownTab === tab) main.classList.add('busy')
+  else main.replaceChildren(el('p', { class: 'note' }, '기록을 읽고 있어요. 처음에는 몇 초 걸려요.'))
   const controller = request = new AbortController()
   const draw = (data) => { last = { tab, data }; shownTab = tab; main.classList.remove('busy'); redraw() }
   async function load(retry = false) {
@@ -427,15 +452,22 @@ async function render() {
   await load()
 }
 async function init() {
-  const { data: repos } = await get('/api/repos')
   const sel = $('#repo')
-  sel.append(el('option', { value: 'all' }, '모든 저장소'), ...repos.filter(r => r.has_records).map(r => el('option', { value: r.path }, r.name)))
+  sel.append(el('option', { value: 'all' }, '모든 저장소'))
   sel.addEventListener('change', () => navigate({ repo: sel.value }))
   $('#period').addEventListener('change', (e) => navigate({ period: e.target.value }))
   for (const b of document.querySelectorAll('nav button')) b.addEventListener('click', () => navigate({ tab: b.dataset.tab }))
   $('#task-detail').addEventListener('close', () => { detailRequest?.abort(); [...document.querySelectorAll('[data-task]')].find(b => b.dataset.task === openTask)?.focus() })
   addEventListener('popstate', render)
-  render()
+  if (locationState().tab === 'board') void render()
+  try {
+    const { data: repos } = await get('/api/repos')
+    sel.append(...repos.filter(r => r.has_records).map(r => el('option', { value: r.path }, r.name)))
+  } catch {
+    sel.disabled = true
+    sel.options[0].text = '지표 저장소 목록을 읽지 못했어요'
+  }
+  if (locationState().tab !== 'board') void render()
 }
 init().catch(e => $('#main').replaceChildren(el('p', { class: 'why' }, e.message)))
 </script>

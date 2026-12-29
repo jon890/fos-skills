@@ -13,7 +13,7 @@ type Data = {
 }
 export const parts = ["board", "live", "approvals", "prs", "cloud", "plan"] as const
 export type Part = keyof Data
-type Result<T> = { data?: T; at?: string; warning?: string; loading?: boolean }
+type Result<T> = { data?: T; at?: string; partial?: string; warning?: string; loading?: boolean }
 export type Board = {
   repos: Repo[]
   selected?: Repo
@@ -148,7 +148,7 @@ export function createBoardState(draw: (state: Board, reset: boolean) => void, r
     if (!body || body.key !== key || body.version !== version || body.part !== part) return fail(part, !!body)
     if (body.state === "error") return fail(part)
     if (!["ok", "partial"].includes(body.state) || !body.data) return fail(part, true)
-    state.results[part] = { data: body.data, at: body.at, warning: body.state === "partial" ? body.message || "일부 자료를 확인하지 못했어요." : undefined }
+    state.results[part] = { data: body.data, at: body.at, partial: body.state === "partial" ? body.message || "일부 자료를 확인하지 못했어요." : undefined }
     render()
   }
 
@@ -186,6 +186,10 @@ export function createBoardState(draw: (state: Board, reset: boolean) => void, r
       clear()
     },
     refresh: () => refresh(),
+    renewPlan() {
+      delete state.results.plan
+      return load("plan")
+    },
     retry: (part: Part) => load(part),
     select(key: string) {
       if (!active) return
