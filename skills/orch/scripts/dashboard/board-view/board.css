@@ -1,0 +1,21 @@
+.work-board { overflow-wrap:anywhere; min-width:0 }
+.work-board .filters { align-items:center; gap:12px }
+.work-board label, .work-board select, .work-board input { max-width:100%; min-width:0 }
+.work-board [role=status] { font-weight:650; font-size:16px }
+.work-board .panel, .work-board > div > details { padding:14px 18px; border-radius:12px; border:1px solid var(--line); background:var(--card); margin-top:12px }
+.work-board summary { color:var(--ink); font-weight:600; scroll-margin-top:9rem }
+.work-board > details > summary { color:var(--mute); font-weight:400 }
+.work-board details details { padding:6px 12px; background:var(--soft); border-radius:8px; margin:6px 0 }
+.work-board details details[open] { padding-bottom:14px }
+.work-board p, .work-board li, .work-board summary { white-space:pre-wrap; max-width:78ch; line-height:1.7 }
+.work-board p { margin:8px 0 }
+.work-board ul { padding:0; list-style:none }
+.work-board li span { color:var(--accent) }
+.work-board dialog { width:min(540px,94vw); background:var(--card); color:var(--ink); border:1px solid var(--line); border-radius:12px }
+.work-board dialog::backdrop { background:rgb(10 16 26 / 45%) }
+.work-board textarea { width:100%; min-height:12em; margin:12px 0; font:inherit }
+@media(max-width:600px){
+ .work-board .filters label { display:grid; grid-template-columns:4em minmax(0,1fr); width:100%; align-items:center }
+ .work-board .panel, .work-board > div > details { padding:10px }
+ .work-board summary { padding:10px 0 }
+}
