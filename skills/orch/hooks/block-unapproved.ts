@@ -6,7 +6,7 @@
 // 설정: approval 절의 commands 와 skip_options(lib/approval-config.ts). 머신 설정과 저장소 설정을 합친다.
 //     commands 가 비었으면 아무것도 하지 않는다.
 //     저장소 설정은 명령이 도는 폴더, 세션을 띄운 폴더, 명령 안에서 cd 로 옮긴 폴더의 것을 모두 본다.
-//     파일을 읽지 못하거나 값이 틀리면 systemMessage 로 이유를 알리고 그 값 없이 판정한다. 다른 훅(block-unqueued-heavy.ts)과 같이 설정 문제로는 막지 않는다.
+//     저장소 설정 파일을 다시 읽어도 열리지 않으면 명령을 막는다. 값이 틀리면 systemMessage 로 이유를 알리고 그 값 없이 판정한다.
 //
 // 판정: 명령을 단순 명령으로 나눠(block-unqueued-heavy.ts 의 Lexer) 실제로 실행되는 낱말을 꼴과 견준다(core/approval-command.ts).
 //     앞의 대입, 제어문, 실행 도구(sudo, timeout 등), 대기열(`orch slot heavy --`), 함수 본문, `sh -c`, `eval`, `trap` 의 글, `$( )` 안도 본다. 따옴표 안의 글, 주석, heredoc 본문은 보지 않는다.
@@ -36,6 +36,7 @@ import type { ApprovalFile } from "../scripts/core/approvals.ts"
 import { ASSIGNMENT, programName } from "../scripts/core/shell-args.ts"
 import type { Permission } from "../scripts/lib/spec/spec-frontmatter.ts"
 import { commandAt, inSlot, layers, Lexer, Scripts, type Word } from "./block-unqueued-heavy.ts"
+import { ConfigUnreadable } from "./lib/repo-config.ts"
 import { approvalSettings, sessionDirs, type ApprovalSettings } from "./lib/approval-config.ts"
 import { expandHome } from "./lib/repo-config.ts"
 import { directRun, hookInvocation, mask, stripHeredocs } from "./shell-text.ts"
@@ -447,7 +448,15 @@ const write = (value: unknown) => new Promise<void>((done) => process.stdout.wri
 export async function main(readInput: () => string = () => readFileSync(0, "utf8")): Promise<number> {
   const invocation = hookInvocation(readInput())
   if (!invocation) return 0
-  const { calls, problems, cut } = gatedCalls(invocation.command, invocation.cwd)
+  let checked: ReturnType<typeof gatedCalls>
+  try {
+    checked = gatedCalls(invocation.command, invocation.cwd)
+  } catch (error) {
+    if (!(error instanceof ConfigUnreadable)) throw error
+    await write({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: error.message } })
+    return 0
+  }
+  const { calls, problems, cut } = checked
   let reason: string | null = null
   try {
     if (cut) reason = TOO_MANY

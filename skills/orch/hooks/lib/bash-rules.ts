@@ -9,11 +9,11 @@
 //     따옴표나 역슬래시로 쪼갠 낱말(`g"h"`, `me\rge`)도 셸과 규칙은 한 낱말로 읽는다. 그래서 정규식은 searchText 가 만든 글에 댄다.
 //     따옴표 안, 주석, heredoc 본문을 빼는 일은 규칙이 한다. 여기서는 빼지 않는다.
 
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs"
+import { lstatSync, readFileSync, realpathSync, statSync } from "node:fs"
 import { createRequire } from "node:module"
 import { dirname, join, resolve } from "node:path"
 import { machineConfigPath } from "../../scripts/lib/machine/machine.ts"
-import { WORK_FOLDER_NAMES } from "../../scripts/lib/work-folder.ts"
+import { FOLDER_RECORD, WORK_FOLDER_NAMES } from "../../scripts/lib/work-folder.ts"
 import type { shortPolls } from "../block-gh-poll.ts"
 import type { gatedCalls, settingsFor } from "../block-unapproved.ts"
 import type { unqueuedHeavy } from "../block-unqueued-heavy.ts"
@@ -68,21 +68,27 @@ function configFilesOf(cwd: string): string[] {
               .replace(/^gitdir: /, "")
               .trim(),
           ).replace(/\/worktrees\/[^/]+$/, "")
-      return WORK_FOLDER_NAMES.map((name) => join(dirname(common), name, "config.json"))
+      const folders = WORK_FOLDER_NAMES.map((name) => join(dirname(common), name))
+      const present = (file: string) => lstatSync(file, { throwIfNoEntry: false }) !== undefined
+      const files = folders.map((folder) => join(folder, "config.json"))
+      const found = files.filter(present)
+      // 두 이름을 보는 사이에 되돌렸거나 아직 옮기는 중이면 정확한 경로 판단에 맡긴다.
+      if (found.length > 1 || folders.some((folder) => present(join(folder, FOLDER_RECORD))) || (!found.length && files.some(present))) throw new Error("작업 폴더를 다시 확인한다")
+      return found
     }
     if (dir === dirname(dir)) return []
   }
 }
 
-// 이 폴더의 저장소가 정한 감쌀 명령(heavy.require_slot). 없거나 읽지 못하면 빈 목록이다
-function requiredHere(cwd: string): RegExp[] {
+// 설정을 읽지 못하면 null 로 정확한 판정에 맡긴다
+function requiredHere(cwd: string): RegExp[] | null {
   try {
-    const file = configFilesOf(cwd).find((path) => existsSync(path))
+    const [file] = configFilesOf(realpathSync(cwd))
     if (file === undefined) return []
     const { heavy } = JSON.parse(readFileSync(file, "utf8"))
-    return heavy.require_slot.map((source: string) => new RegExp(source))
+    return (heavy?.require_slot ?? []).map((source: string) => new RegExp(source))
   } catch {
-    return []
+    return null
   }
 }
 
@@ -105,7 +111,7 @@ function couldMatch(command: string, required: RegExp[]): boolean {
 function needsUnqueuedHeavy(_text: string, command: string, cwd: string): boolean {
   if (!/cd|pushd/.test(command) && !process.env.ORCH_DIR) {
     const required = requiredHere(cwd)
-    if (required.length === 0 || !couldMatch(command, required)) return false
+    if (required && (required.length === 0 || !couldMatch(command, required))) return false
   }
   try {
     const rule = createRequire(import.meta.url)("../block-unqueued-heavy.ts") as { unqueuedHeavy: typeof unqueuedHeavy }
@@ -141,7 +147,7 @@ function approvalNames(cwd: string): string[] | null {
       approval = JSON.parse(readFileSync(file, "utf8"))?.approval
     } catch (error) {
       const { code } = error as NodeJS.ErrnoException
-      if (code === "ENOENT" || code === "ENOTDIR") continue
+      if (file === machineConfigPath() && (code === "ENOENT" || code === "ENOTDIR")) continue
       return null
     }
     if (approval === undefined) continue
@@ -179,7 +185,11 @@ function approvalOn(command: string, cwd: string): boolean {
   } catch {
     // 규칙 파일을 읽지 못하면 명령 안의 cd 는 따라가지 못한다
     const { approvalSettings, sessionDirs } = load("./approval-config.ts") as typeof ApprovalConfig
-    return approvalSettings(sessionDirs(cwd)).shapes.length > 0
+    try {
+      return approvalSettings(sessionDirs(cwd)).shapes.length > 0
+    } catch {
+      return true
+    }
   }
 }
 
