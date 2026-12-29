@@ -710,3 +710,16 @@ test("첫 목록은 확인 시각이 달라도 내용이 같으면 같은 번호
     assert.notEqual(await id(), first)
   })
 })
+
+test("체크 기록이 깨져도 설정을 끈 명령과 뒤 회차는 성공하고 기록은 보존한다", async () => {
+  const f = fixture()
+  const w = world()
+  const file = join(f.repo, ".orch", "state", "issue-conditions.json")
+  writeFileSync(file, "{")
+  const got = await command(f, w, configMain, ["unset", "issues.close_by_conditions"])
+  assert.equal(got.code, 0, got.err)
+  const result = await within(f, w, () => refresh(f.repo, f.board, false, false, Date.now() + 30000))
+  assert.equal(result.error, undefined)
+  assert.equal(readFileSync(file, "utf8"), "{")
+  readOnly(f, w)
+})

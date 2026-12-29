@@ -446,7 +446,13 @@ export async function listConditions(repo: string, at: Origin, state: Pick<State
   let busy = false
   const rule = closeByConditions(repo)
   if (rule === "off") {
-    await resetConditions(repo)
+    try {
+      await resetConditions(repo)
+    } catch (e) {
+      const reason = `첫 답을 지우지 못했다: ${(e as Error).message}`
+      round.lines = [reason]
+      console.error(reason)
+    }
     dropUnits(repo)
     if (!state.conditions) return false
     delete state.conditions
