@@ -293,8 +293,8 @@ export function takeRollupPr(state: StepState): QueueRestPr | undefined {
 
 // head 의 체크 실행과 커밋 상태 전부를 gh 의 체크 롤업 꼴로 읽는다.
 // fresh 가 아니면 체크 실행과 커밋 상태는 같은 저장소의 다른 큐와 머지 전 검사(gate --wait)가 읽은 결과를 나눠 쓴다. 두 시간은 체크 롤업의 공유 캐시와 같다.
-// HEAD 는 그 조회가 끝난 뒤에 캐시 없이 읽는다. 체크를 읽는 동안 올라온 커밋을 지금 값으로 보고, 그 PR 응답을 바로 다음 판정에 넘긴다.
-// 그 PR 을 읽지 못하면 null 이다. 성공한 커밋 상태만 있을 때는 서버가 HEAD 를 확인하기 전에 스냅샷을 넘기지 않고, 부르는 쪽이 GraphQL 로 다시 읽는다.
+// 숨은 필수 체크의 실행 목록과 롤업을 읽은 뒤에 HEAD 를 캐시 없이 읽는다. 그 사이에 달린 줄 댓글과, 체크를 읽는 동안 올라온 커밋을 지금 값으로 본다.
+// 그 PR 응답을 바로 다음 판정에 넘긴다. 읽지 못하면 null 이다. 성공한 커밋 상태만 있을 때는 서버가 HEAD 를 확인하기 전에 스냅샷을 넘기지 않고, 부르는 쪽이 GraphQL 로 다시 읽는다.
 // headNow 를 주면 그것으로 HEAD 를 읽는다. 같은 판정에서 PR 을 이미 읽었거나 곧 읽을 때 조회를 합친다. 헤드가 달라지면 롤업을 더 맞추지 않는다.
 export function restRollup(state: StepState, n: string, head: string, fresh: boolean, required: readonly string[], headNow?: () => string | null): CheckSnapshot | null {
   if (!restRepo(state)) return null
@@ -307,11 +307,13 @@ export function restRollup(state: StepState, n: string, head: string, fresh: boo
   if (!checks) return null
   const rows = [...checks, ...statuses.map(statusRow)]
   // 부르는 쪽이 PR 을 갖고 있지 않으면, 체크를 맞춘 뒤에 한 번만 읽는다. 읽지 못하면 맞춘 결과를 내지 않는다.
+  // 실행 목록과 롤업은 이 PR 보다 먼저 읽는다. 그 사이에 달린 줄 댓글을 없는 것으로 넘기지 않는다.
   if (!headNow) {
+    const snapshot = { headRefOid: head, statusCheckRollup: rows }
+    const proven = confirmed(state, n, snapshot, fresh, required)
     const pr = restPr(state, n)
     if (!pr?.headRefOid) return null
     if (pr.headRefOid !== head) return { headRefOid: pr.headRefOid, statusCheckRollup: rows }
-    const proven = confirmed(state, n, { headRefOid: head, statusCheckRollup: rows }, fresh, required)
     if (!proven || proven.headRefOid !== head) return proven
     rollupBody.set(state, pr)
     return proven

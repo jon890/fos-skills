@@ -518,6 +518,21 @@ describe("한 번의 실행이 같은 주소를 묻는 횟수", () => {
     assert.ok(c.world.count("graphql", "checks.rollup") > 0, "GraphQL 대체 조회가 없었다")
   })
 
+  // 체크를 맞춘 직후의 PR 을 실행 목록보다 먼저 읽으면, 그 사이에 달린 줄 댓글을 0으로 보고 머지한다.
+  test("실행 목록을 읽는 동안 줄 댓글이 달리면 댓글이 없던 PR 을 머지하지 않는다", async (t) => {
+    const c = setup(t, { "1": pr("1", { comments: 0, checks: [{ name: "CI", doneAt: -600, run: 1 }] }) })
+    let armed = false
+    Object.defineProperty(c.world.state.threads, "1", { configurable: true, get: () => (armed ? "1" : "0"), set: () => {} })
+    c.world.before = (method) => {
+      if (method !== "checks.headRuns") return
+      armed = true
+      c.world.rows.get("1")!.comments = 1
+    }
+    const r = await c.queue("--check-timeout", "1", "1")
+    assert.deepEqual(c.world.merged(), [], both(r))
+    has(r.stdout, "미해결 리뷰 스레드")
+  })
+
   // 캐시 없이 읽은 체크가 실패여도 한 번 더 읽는다. 그 판정에 쓰는 실행 목록을 한 번 못 읽으면 새 실행에 밀린 체크가 실패로 남기 때문이다.
   // 이 조회를 줄이면 아래 두 테스트가 실패한다
   const missRunsOnce = (world: World, from: number) => {
