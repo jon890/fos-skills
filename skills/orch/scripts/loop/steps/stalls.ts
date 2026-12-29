@@ -4,7 +4,8 @@
 //     `orca orchestration worker-show` 의 worker.stage 와 worker.lastError 로 판정한다(lib/worker/sessions.ts 의 structuredScreen).
 //     한 틱의 화면 읽기와 worker-show 는 최대 4개까지 함께 시작한다. 하나가 끝나면 다음 worker 를 읽는다.
 //     상한 뒤의 worker 도 그 틱에서 빠짐없이 읽는다. 자리가 나면 느린 조회가 끝나기를 기다리지 않는다.
-//     판정과 알림은 목록 순서를 유지한다. 조회를 끝내지 못한 worker 는 이전 항목을 둔 채 다음 틱에 다시 읽는다.
+//     판정과 알림은 목록 순서를 유지한다. 그 worker 의 조회와 앞선 판정이 끝나면 뒤 조회를 기다리지 않고 판정한다.
+//     조회를 끝내지 못한 worker 는 이전 항목을 둔 채 다음 틱에 다시 읽는다.
 //     lastError 가 있으면 error 멈춤이고, 한도 문구면 사용 한도다. 움직임 확인에 넘길 화면은 없다. worker-show 를 읽지 못하면 화면을 읽지 못한 것과 같다.
 //     저장소에 worker-stalled 핸들러가 있으면 그것이 다시 시도시킬지와 횟수를 정한다(templates/hook.ts, 이유는 docs/features/orch/orch-events/flow.md 의 「멈춘 worker」). 핸들러가 없으면 코어 기본이 돈다:
 //     state=error 멈춤마다 pipeline.stall_error_retries(기본 3, 0 이면 끈다)번까지 `orch worker send` 로 「계속 진행해」 를 보낸다(lib/worker/stall-retry.ts).
@@ -116,20 +117,35 @@ async function readOne(worker: LiveWorker): Promise<readonly [string, StatusView
 
 // 목록 순서대로 최대 STATUS_READS 개만 진행 중이다. 커서를 조회 전에 올리므로 같은 worker 를 두 번 읽지 않는다.
 // 한 조회가 실패하거나 예외를 던져도 그 자리는 다음 worker 를 읽는다. 상한 뒤의 worker 도 그 틱에서 빠지지 않는다.
-async function readViews(workers: LiveWorker[]): Promise<Map<string, StatusView>> {
-  const pairs: (readonly [string, StatusView] | undefined)[] = Array.from({ length: workers.length })
+// next 는 그 자리의 조회가 끝나는 즉시 끝난다. 뒤 조회를 기다리지 않는다. done 은 자리 전부가 끝난 뒤다.
+function startReads(workers: LiveWorker[]): { next: () => Promise<readonly [string, StatusView]>; done: Promise<void> } {
+  const slots = workers.map(() => {
+    let resolve!: (pair: readonly [string, StatusView]) => void
+    const promise = new Promise<readonly [string, StatusView]>((done) => {
+      resolve = done
+    })
+    return { promise, resolve }
+  })
   let cursor = 0
   const take = async (): Promise<void> => {
     for (;;) {
       const index = cursor
       if (index >= workers.length) return
       cursor += 1
-      pairs[index] = await readOne(workers[index])
+      slots[index].resolve(await readOne(workers[index]))
     }
   }
-  await Promise.all(Array.from({ length: Math.min(STATUS_READS, workers.length) }, () => take()))
-  if (pairs.some((pair) => pair === undefined)) throw new Error(`상태 조회가 빠졌다: ${pairs.filter((pair) => pair !== undefined).length}/${workers.length}`)
-  return new Map(pairs as (readonly [string, StatusView])[])
+  const readers = Array.from({ length: Math.min(STATUS_READS, workers.length) }, () => take())
+  let nextIndex = 0
+  return {
+    async next() {
+      if (nextIndex >= workers.length) throw new Error(`상태 조회가 남보다 많다: ${workers.length}`)
+      const pair = await slots[nextIndex].promise
+      nextIndex += 1
+      return pair
+    },
+    done: Promise.all(readers).then(() => undefined),
+  }
 }
 
 // 머리 주석의 「멈춤 확인」. stalls 는 결과 줄에 담을 값, errors 는 Run 마다 errors 의 stalls@<Run> 에 둘 이유다
@@ -159,112 +175,118 @@ async function watchStalls(
     }
     planned.push({ run, rows: rows.rows, workers: liveWorkers(run, rows.rows) })
   }
-  // 목록을 다 모은 뒤에 조회한다. 동시에 4개까지 읽고, 판정은 목록 순서다
-  const views = await readViews(planned.flatMap((batch) => batch.workers))
-  for (const batch of planned) {
-    const { run } = batch
-    const failed: string[] = []
-    for (const row of batch.rows) {
-      const dispatch = String(row.dispatchId ?? "")
-      const terminal = String(row.agentTerminalHandle ?? "")
-      if (!dispatch || !terminal || !LIVE_DISPATCH.has(String(row.dispatchStatus))) continue
-      const view = views.get(`${run}\0${dispatch}`)
-      let lines: string[]
-      let limited: boolean
-      let screen: ReturnType<typeof readScreen>
-      if (!view || !view.ok || !isObject(view.data)) {
-        keep(dispatch)
-        const why = !view ? "조회 결과가 없다" : view.ok ? "결과가 객체가 아니다" : view.error
-        failed.push(isStructured(terminal, row.startOptions) ? `${dispatch} worker-show 를 읽지 못했다: ${oneLine(why)}` : `${terminal} 화면을 읽지 못했다: ${oneLine(why)}`)
-        continue
-      }
-      if (isStructured(terminal, row.startOptions)) {
-        // 구조화 worker 는 화면이 없다. worker-show 의 단계와 마지막 오류로 판정한다(lib/worker/sessions.ts 의 structuredScreen)
-        ;({ lines, limited, screen } = structuredScreen(view.data))
-      } else {
-        lines = screenLines(view.data)
-        // 움직임 확인이 화면이 바뀌었는지 본다. 화면을 두 번 읽지 않으려고 여기서 넘긴다
-        tails.set(dispatch, screenTail(lines))
-        limited = limitedScreen(lines)
-        screen = readScreen(lines)
-      }
-      if (limited) limitedNow.add(dispatch)
-      // 사용 한도는 설정과 관계없이 한도 멈춤마다 한 번 알린다. 한도가 아닌 화면을 확인하면 그 멈춤이 끝난 것이다. 판단하지 못한 화면에서는 기록을 유지한다
-      let limitedNotified = previous[dispatch]?.limitedNotified === true && (limited || screen.state === "unknown")
-      if (limited && !limitedNotified) {
-        const projection = isObject(row.projection) ? row.projection : {}
-        const provider = isObject(projection.provider) && typeof projection.provider.id === "string" ? projection.provider.id.trim() : ""
-        const text = `사용 한도 ${dispatch} ${terminal}: 사용자에게 묻지 않고 지시서에 재개 절을 쓴 뒤 ${orchWord()} worker relaunch --dispatch ${shQuote(dispatch)} 로 다음 제공자에 넘기고 결과만 알린다. 쓸 제공자가 없다고 거부할 때만 제공자마다 풀리는 시각을 사용자에게 알린다`
-        try {
-          sendNotice("WORKER-LIMITED", null, text, run)
-          limitedNotified = true
-          recordLimitStop(ctx.repo, dispatch, provider || null)
-          if (provider) {
-            try {
-              recordWorkerLimited(Date.now(), { run, provider, dispatch })
-            } catch (error) {
-              log(`orch-loop: 사용 한도 확인 기록을 쓰지 못했다: ${oneLine(error)}`)
-            }
-          }
-          log(text)
-        } catch (e) {
-          log(`orch-loop: 사용 한도 알림을 쓰지 못했다: ${oneLine(e)}`)
-        }
-      } else if (limited) {
-        // dispatch 를 적지 않던 옛 버전에서 이미 알린 worker 도 한도 화면이면 기존 한도 기록에 보충한다
-        const projection = isObject(row.projection) ? row.projection : {}
-        const provider = isObject(projection.provider) && typeof projection.provider.id === "string" ? projection.provider.id.trim() : ""
-        if (provider) {
-          try {
-            addLimitedDispatch(run, provider, dispatch)
-          } catch (error) {
-            log(`orch-loop: 사용 한도 기록에 dispatch 를 보충하지 못했다: ${oneLine(error)}`)
-          }
-        }
-      }
-      // 판단하지 못한 화면에서는 한도 알림 기록만 둔다.
-      if (limited || limitedNotified) {
-        stalls[dispatch] = { run, terminal, state: "limited", hash: "", errors: 0, since: iso(), ticks: 0, fired: limitedNotified, limitedNotified }
-      }
-      if (limited) continue
-      if (screen.state !== "error" && screen.state !== "idle") continue
-      const state: StallState = screen.state
-      const limit = ctx.stallTicks[state]
-      if (limit === 0) continue
-      if (state === "idle") {
-        if (readPause(dispatch)) continue
-        const asked = waiting.get(run) ?? null
-        // 질문을 읽지 못했으면 질문을 기다리는지 모른다. 세지도 지우지도 않는다
-        if (asked === null) {
+  // 목록을 다 모은 뒤에 조회한다. 동시에 4개까지 읽고, 그 조회와 앞 판정이 끝나면 뒤 조회를 기다리지 않고 판정한다.
+  const reads = startReads(planned.flatMap((batch) => batch.workers))
+  try {
+    for (const batch of planned) {
+      const { run } = batch
+      const failed: string[] = []
+      for (const row of batch.rows) {
+        const dispatch = String(row.dispatchId ?? "")
+        const terminal = String(row.agentTerminalHandle ?? "")
+        if (!dispatch || !terminal || !LIVE_DISPATCH.has(String(row.dispatchStatus))) continue
+        const pair = await reads.next()
+        if (pair[0] !== `${run}\0${dispatch}`) throw new Error(`상태 조회 순서가 어긋났다: ${pair[0]}`)
+        const view = pair[1]
+        let lines: string[]
+        let limited: boolean
+        let screen: ReturnType<typeof readScreen>
+        if (!view || !view.ok || !isObject(view.data)) {
           keep(dispatch)
+          const why = !view ? "조회 결과가 없다" : view.ok ? "결과가 객체가 아니다" : view.error
+          failed.push(isStructured(terminal, row.startOptions) ? `${dispatch} worker-show 를 읽지 못했다: ${oneLine(why)}` : `${terminal} 화면을 읽지 못했다: ${oneLine(why)}`)
           continue
         }
-        if (asked.dispatches.has(dispatch) || asked.terminals.has(terminal)) continue
-        // 백그라운드 셸이나 모니터를 기다리는 빈 입력란이다. 끝나면 하네스가 턴을 깨운다(core/screen.ts 의 「백그라운드 작업」)
-        if (backgroundWork(lines)) continue
+        if (isStructured(terminal, row.startOptions)) {
+          // 구조화 worker 는 화면이 없다. worker-show 의 단계와 마지막 오류로 판정한다(lib/worker/sessions.ts 의 structuredScreen)
+          ;({ lines, limited, screen } = structuredScreen(view.data))
+        } else {
+          lines = screenLines(view.data)
+          // 움직임 확인이 화면이 바뀌었는지 본다. 화면을 두 번 읽지 않으려고 여기서 넘긴다
+          tails.set(dispatch, screenTail(lines))
+          limited = limitedScreen(lines)
+          screen = readScreen(lines)
+        }
+        if (limited) limitedNow.add(dispatch)
+        // 사용 한도는 설정과 관계없이 한도 멈춤마다 한 번 알린다. 한도가 아닌 화면을 확인하면 그 멈춤이 끝난 것이다. 판단하지 못한 화면에서는 기록을 유지한다
+        let limitedNotified = previous[dispatch]?.limitedNotified === true && (limited || screen.state === "unknown")
+        if (limited && !limitedNotified) {
+          const projection = isObject(row.projection) ? row.projection : {}
+          const provider = isObject(projection.provider) && typeof projection.provider.id === "string" ? projection.provider.id.trim() : ""
+          const text = `사용 한도 ${dispatch} ${terminal}: 사용자에게 묻지 않고 지시서에 재개 절을 쓴 뒤 ${orchWord()} worker relaunch --dispatch ${shQuote(dispatch)} 로 다음 제공자에 넘기고 결과만 알린다. 쓸 제공자가 없다고 거부할 때만 제공자마다 풀리는 시각을 사용자에게 알린다`
+          try {
+            sendNotice("WORKER-LIMITED", null, text, run)
+            limitedNotified = true
+            recordLimitStop(ctx.repo, dispatch, provider || null)
+            if (provider) {
+              try {
+                recordWorkerLimited(Date.now(), { run, provider, dispatch })
+              } catch (error) {
+                log(`orch-loop: 사용 한도 확인 기록을 쓰지 못했다: ${oneLine(error)}`)
+              }
+            }
+            log(text)
+          } catch (e) {
+            log(`orch-loop: 사용 한도 알림을 쓰지 못했다: ${oneLine(e)}`)
+          }
+        } else if (limited) {
+          // dispatch 를 적지 않던 옛 버전에서 이미 알린 worker 도 한도 화면이면 기존 한도 기록에 보충한다
+          const projection = isObject(row.projection) ? row.projection : {}
+          const provider = isObject(projection.provider) && typeof projection.provider.id === "string" ? projection.provider.id.trim() : ""
+          if (provider) {
+            try {
+              addLimitedDispatch(run, provider, dispatch)
+            } catch (error) {
+              log(`orch-loop: 사용 한도 기록에 dispatch 를 보충하지 못했다: ${oneLine(error)}`)
+            }
+          }
+        }
+        // 판단하지 못한 화면에서는 한도 알림 기록만 둔다.
+        if (limited || limitedNotified) {
+          stalls[dispatch] = { run, terminal, state: "limited", hash: "", errors: 0, since: iso(), ticks: 0, fired: limitedNotified, limitedNotified }
+        }
+        if (limited) continue
+        if (screen.state !== "error" && screen.state !== "idle") continue
+        const state: StallState = screen.state
+        const limit = ctx.stallTicks[state]
+        if (limit === 0) continue
+        if (state === "idle") {
+          if (readPause(dispatch)) continue
+          const asked = waiting.get(run) ?? null
+          // 질문을 읽지 못했으면 질문을 기다리는지 모른다. 세지도 지우지도 않는다
+          if (asked === null) {
+            keep(dispatch)
+            continue
+          }
+          if (asked.dispatches.has(dispatch) || asked.terminals.has(terminal)) continue
+          // 백그라운드 셸이나 모니터를 기다리는 빈 입력란이다. 끝나면 하네스가 턴을 깨운다(core/screen.ts 의 「백그라운드 작업」)
+          if (backgroundWork(lines)) continue
+        }
+        const hash = stallHash(screen)
+        const before = previous[dispatch]
+        const continued = before && before.state === state && before.terminal === terminal
+        // 화면만 바뀐 멈춤(다시 시도한 worker 가 같은 오류로 끝남)은 since 를 두고 새 멈춤으로 센다. 핸들러가 since 로 횟수를 센다.
+        // 알린 뒤 다시 알리는 것은 오류 줄 수가 이제까지 본 수보다 늘 때뿐이다. 창 크기가 바뀌어 줄 수가 줄거나 되돌아온 화면은 같은 멈춤이다
+        const grew = continued && screen.errors > before.errors
+        const entry: Stall = !continued
+          ? { run, terminal, state, hash, errors: screen.errors, since: iso(), ticks: 1, fired: false }
+          : before.hash === hash
+            ? { ...before, run, ticks: before.ticks + 1 }
+            : { ...before, run, hash, errors: Math.max(before.errors, screen.errors), ticks: 1, fired: before.fired && !grew }
+        stalls[dispatch] = entry
+        if (entry.ticks < limit || entry.fired) continue
+        const notified = await notifyStall(ctx, run, row, entry, screenTail(lines), base)
+        if (notified === true) {
+          // 핸들러가 처리했다. 다시 시도한 뒤에도 화면이 그대로면 해시가 같으므로, 처음부터 다시 세 핸들러를 다시 부른다
+          entry.ticks = 0
+        } else if (notified === false) {
+          entry.fired = true
+        }
       }
-      const hash = stallHash(screen)
-      const before = previous[dispatch]
-      const continued = before && before.state === state && before.terminal === terminal
-      // 화면만 바뀐 멈춤(다시 시도한 worker 가 같은 오류로 끝남)은 since 를 두고 새 멈춤으로 센다. 핸들러가 since 로 횟수를 센다.
-      // 알린 뒤 다시 알리는 것은 오류 줄 수가 이제까지 본 수보다 늘 때뿐이다. 창 크기가 바뀌어 줄 수가 줄거나 되돌아온 화면은 같은 멈춤이다
-      const grew = continued && screen.errors > before.errors
-      const entry: Stall = !continued
-        ? { run, terminal, state, hash, errors: screen.errors, since: iso(), ticks: 1, fired: false }
-        : before.hash === hash
-          ? { ...before, run, ticks: before.ticks + 1 }
-          : { ...before, run, hash, errors: Math.max(before.errors, screen.errors), ticks: 1, fired: before.fired && !grew }
-      stalls[dispatch] = entry
-      if (entry.ticks < limit || entry.fired) continue
-      const notified = await notifyStall(ctx, run, row, entry, screenTail(lines), base)
-      if (notified === true) {
-        // 핸들러가 처리했다. 다시 시도한 뒤에도 화면이 그대로면 해시가 같으므로, 처음부터 다시 세 핸들러를 다시 부른다
-        entry.ticks = 0
-      } else if (notified === false) {
-        entry.fired = true
-      }
+      errors.set(run, failed.length > 0 ? failed.join("; ") : null)
     }
-    errors.set(run, failed.length > 0 ? failed.join("; ") : null)
+  } finally {
+    await reads.done
   }
   return { stalls, errors }
 }

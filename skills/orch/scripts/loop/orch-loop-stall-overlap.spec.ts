@@ -47,6 +47,7 @@ let git: MemoryGit
 let world: World
 let calls: string[][]
 let marks: Mark[]
+let noticeTimes: { at: number; body: string }[]
 let listedRuns: string[]
 let syncStatus: number
 let inflight = 0
@@ -96,7 +97,10 @@ function syncOrca(argv: string[]): RunResult {
     syncStatus += 1
     return answer(argv, world.timeout.has(argv[0] === "terminal" ? flag(argv, "--terminal") : flag(argv, "--dispatch")))
   }
-  if (sub === "send") return reply({ message: { id: "notice" } })
+  if (sub === "send") {
+    noticeTimes.push({ at: performance.now(), body: flag(argv, "--body") })
+    return reply({ message: { id: "notice" } })
+  }
   if (sub === "worker-list") {
     const run = flag(argv, "--run")
     listedRuns.push(run)
@@ -152,6 +156,7 @@ beforeEach(() => {
   world = { workers_by_run: {}, screens: {}, shows: {}, delayMs: {}, timeout: new Set(), boom: new Set() }
   calls = []
   marks = []
+  noticeTimes = []
   listedRuns = []
   syncStatus = 0
   inflight = 0
@@ -437,6 +442,26 @@ describe("상태 조회는 최대 넷까지 함께 한다", () => {
     const third = await tick()
     assert.deepEqual(stalledTexts("A"), expected)
     for (const index of [1, 2, 3, 4, 5, 6]) assert.equal(stallOf(third, `d${index}`)?.fired, true)
+    assert.equal(syncStatus, 0)
+  })
+
+  test("먼저 끝난 worker 의 멈춤 알림은 뒤 조회가 끝나기 전에 나간다", async () => {
+    const names = ["tA", "tB", "tC", "tD", "tE"]
+    world.workers_by_run = { A: workers(names) }
+    world.screens = Object.fromEntries(names.map((name) => [name, ERROR]))
+    world.delayMs = Object.fromEntries(names.map((name) => [name, name === "tA" ? 20 : SLOW_MS]))
+    await tick()
+    marks.length = 0
+    noticeTimes.length = 0
+    const result = await tick()
+    const seen = marks
+    assert.equal(peak, READ_CAP)
+    const slowEnd = Math.min(...["tB", "tC", "tD", "tE"].map((name) => named(seen, name).end))
+    const notice = noticeTimes.find((row) => row.body.includes("d1 error"))
+    assert.ok(notice, "d1 멈춤 알림이 없다")
+    assert.ok(notice.at < slowEnd - 80, `d1 알림 ${Math.round(notice.at)} 가 느린 조회 끝 ${Math.round(slowEnd)} 보다 이르지 않다`)
+    assert.deepEqual(stalledTexts("A"), ["d1 error 2틱 tA", "d2 error 2틱 tB", "d3 error 2틱 tC", "d4 error 2틱 tD", "d5 error 2틱 tE"])
+    for (const index of [1, 2, 3, 4, 5]) assert.equal(stallOf(result, `d${index}`)?.fired, true)
     assert.equal(syncStatus, 0)
   })
 })
