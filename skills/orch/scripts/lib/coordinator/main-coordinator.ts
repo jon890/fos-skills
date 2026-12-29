@@ -163,6 +163,29 @@ export function registeredCheckouts(): { ok: true; repos: string[] } | { ok: fal
   return { ok: true, repos: uniqueCheckouts(paths.filter((path) => path !== null)) }
 }
 
+// 작업보드 목록용 주 체크아웃. 등록 순서를 유지하고 같은 주 체크아웃은 처음 행의 표시명으로 한 번만 둔다.
+// 표시명이 없으면 폴더 이름이다. 조회 실패의 error 는 화면으로 내보내지 않는다.
+export type RegisteredCheckout = { root: string; label: string }
+
+export function registeredCheckoutRows(): { ok: true; repos: RegisteredCheckout[] } | { ok: false; error: string } {
+  const listed = listedRepos()
+  if (!listed.ok) return listed
+  const repos: RegisteredCheckout[] = []
+  const seen = new Set<string>()
+  for (const row of listed.repos) {
+    if (row?.kind !== undefined && row.kind !== "git") continue
+    if (typeof row?.path !== "string" || !row.path) continue
+    const checkout = repoRootCheckout(row.path)
+    if (!checkout) continue
+    const root = real(checkout)
+    if (seen.has(root)) continue
+    seen.add(root)
+    const named = typeof row.displayName === "string" ? row.displayName.trim() : ""
+    repos.push({ root, label: named || basename(root) })
+  }
+  return { ok: true, repos }
+}
+
 // 자기 저장소, 담당 저장소, 등록한 Run 의 대기를 다시 볼 수 있는 루프의 Run 목록이다
 export function launchLoopRuns(repo: string, rootOverride?: string): string[] {
   const loop = loopStatus(repo, Date.now(), rootOverride)
