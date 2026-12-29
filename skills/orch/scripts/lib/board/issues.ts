@@ -1730,7 +1730,7 @@ function closeSharedIssue(repo: string, key: string): string[] {
     return [line]
   }
   if (!m.ok) return hold(m.reason)
-  if (target.problem) return hold(target.problem)
+  if (target.linkProblem) return hold(target.linkProblem)
   const allowed = target.allowed(ghRepoFacts(featureRepo, issue.repo), m.owner)
   if (!allowed.ok) return hold(allowed.reason)
   const state = issueState(featureRepo, issue.repo, issue.number)
@@ -1742,6 +1742,7 @@ function closeSharedIssue(repo: string, key: string): string[] {
     return []
   }
 
+  if (target.problem) return hold(target.problem)
   const cwd = featureRepo
   const context = { cwd, issue }
   const apiOptions = { cwd, cache: false, timeoutMs: NO_LIMIT_MS } as const

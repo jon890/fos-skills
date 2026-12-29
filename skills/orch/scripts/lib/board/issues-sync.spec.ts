@@ -1228,3 +1228,13 @@ test("첫 답이 있어도 계획 안 함은 직접 만든 이슈에서만 유�
     assert.equal(issue1(f).state, login === "jon890" ? "closed" : "open", lines.join())
   }
 })
+
+test("조건으로 닫기를 시작한 뒤 사람이 직접 닫은 이슈도 닫힌 것으로 기록한다", async () => {
+  const f = await linked()
+  writeFileSync(f.config, JSON.stringify({ issues: { enabled: true, close_by_conditions: true } }))
+  writeFileSync(join(f.repo, ".orch", "state", "issue-conditions.json"), JSON.stringify({ start: { at: new Date().toISOString(), list: "a", except: [] }, records: [], claims: {}, told: {} }))
+  setBoard(f, [item(f, { status: "done", "merged-pr": "12" })])
+  patchIssue1(f, { state: "closed" })
+  await tick(f)
+  assert.equal(issueRecords(f).closures[KEY1]?.closed, true)
+})
