@@ -697,3 +697,16 @@ test("설정을 끄거나 지우면 즉시 첫 답과 시작 표시를 지우고
     readOnly(f, w)
   }
 })
+
+test("첫 목록은 확인 시각이 달라도 내용이 같으면 같은 번호이고 내용이 바뀌면 새 번호다", async () => {
+  await play(world({ run: "run_main" }), {}, async ({ f, w, round }) => {
+    const id = () => within(f, w, async () => refreshStore(f.board, f.repo).read().conditions!.first!.id)
+    await round()
+    const first = await id()
+    await round()
+    assert.equal(await id(), first)
+    w.body = BODY.replace("[ ]", "[x]")
+    await round()
+    assert.notEqual(await id(), first)
+  })
+})

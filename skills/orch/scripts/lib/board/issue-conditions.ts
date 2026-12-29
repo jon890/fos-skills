@@ -589,7 +589,7 @@ export function prepareList(saved: Conditions, found: Comparison, units: Unit[],
     const waiting = saved.initial.filter((id) => outstanding.has(id))
     if (waiting.some((id) => !stuck.some((u) => u.id === id))) return
     skipped = [...new Set(stuck.filter((u) => waiting.includes(u.id)).map((u) => u.issue))]
-    saved.first = { id: revOf(String(saved.at), JSON.stringify(saved.rows), JSON.stringify(skipped)).slice(0, 16), omitted: skipped }
+    saved.first = { id: revOf(JSON.stringify(saved.rows), JSON.stringify(skipped)).slice(0, 16), omitted: skipped }
   } else delete saved.initial
   for (const row of saved.rows)
     if (skipped.includes(row.key)) {
