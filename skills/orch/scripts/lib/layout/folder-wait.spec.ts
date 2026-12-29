@@ -168,11 +168,18 @@ test("기존 작업을 가리키는 옵션으로 이어 띄울 때는 폴더를 
   await inGit(async () => {
     beginFolderAttempt(repo)
     clock.now += DAY
-    for (const flag of ["--worktree", "--resume-remote", "--continued-from", "--follows", "--retry-of"]) {
+    for (const flag of ["--worktree", "--resume-remote", "--continued-from", "--retry-of"]) {
       const args = flag === "--resume-remote" ? [flag] : [flag, "previous"]
       const result = await admitLaunch(repo, { ...request(flag), args }, async () => ({ lease: null }))
       assert.ok("lease" in result, flag)
     }
+    const follows = ["--follows", "ctx_previous"]
+    const existing = await admitLaunch(repo, { ...request("old"), args: ["--worktree", repo, ...follows] }, async () => ({ lease: null }))
+    assert.ok("lease" in existing)
+    await assert.rejects(
+      admitLaunch(repo, { ...request("new"), args: ["--repo", repo, "--name", "new", ...follows] }, async () => ({ lease: null })),
+      /하루.*상주 루프/,
+    )
   })
 })
 

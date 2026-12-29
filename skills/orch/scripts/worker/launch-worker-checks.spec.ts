@@ -1720,6 +1720,15 @@ describe("열린 PR 상한", () => {
     assert.deepEqual([lines("make "), lines("orca orchestration worker-start"), waited(proj)], [[], [], [["pr", "열린 PR 1개, 상한 1개"]]])
   })
 
+  test("새 워크트리에 --follows로 이전 작업을 연결해도 열린 PR 상한을 지킨다", async () => {
+    const proj = project()
+    const r = await launch(["--repo", proj, "--name", "x", "--follows", "ctx_prev", "--", ...CLAUDE])
+    assert.equal(r.code, 0, both(r))
+    assert.match(r.stdout, /^LAUNCH-QUEUED \S+ 열린 PR 1개, 상한 1개/m)
+    assert.equal(launchWaits(proj)[0].folderNew, true)
+    assert.deepEqual(lines("make "), [])
+  })
+
   test("상한 설정이 없으면 열린 PR 이 있어도 지금처럼 바로 띄운다", async () => {
     const proj = project({})
     const r = await launch(["--repo", proj, "--name", "x", "--", ...CLAUDE])

@@ -220,7 +220,7 @@ export function newLocalLaunch(row: LaunchRequest): boolean {
   if (row.newWork !== undefined) return true
   if (row.worktree) return false
   const args = row.args.slice(0, row.args.includes("--") ? row.args.indexOf("--") : undefined)
-  return !args.some((arg) => /^--(?:task|retry-of|worktree|resume-remote|continued-from|follows)(?:=|$)/.test(arg))
+  return !args.some((arg) => /^--(?:task|retry-of|worktree|resume-remote|continued-from)(?:=|$)/.test(arg))
 }
 
 function registerWait(request: LaunchRequest): LaunchWait {

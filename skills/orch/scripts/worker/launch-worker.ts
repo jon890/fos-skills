@@ -1828,11 +1828,12 @@ function cloudNote(repo: string, id: string, blocked: string | null, limitsNote:
   return blocked === null ? `. 클라우드: 상주 루프가 다음 틱에 맥보다 먼저 시작해 본다${limitsNote}` : `. 클라우드에서도 시작하지 않는다: ${blocked}`
 }
 
-// 열린 PR 상한을 보는 새 작업인지. 있는 브랜치나 PR 을 이어 고치는 띄우기와 리뷰, 검증은 쌓인 PR 을 줄이는 일이라 아니다
 function launchWaitRequest(a: Args, argv: string[], repo: string, terminal: string | null, run: string | null, registered: Registered, item?: string | null): LaunchRequest {
   const fields = waitFields(repo, a.spec, a.worktree)
   const picked = item || fields.item
-  const folderNew = !(a.task || a.retryOf || a.worktree || a.resumeRemote || a.continuedFrom || a.follows || terminal)
+  // folderNew 는 작업 폴더 이동을 기다릴 새 worker인지 가린다. --follows는 앞 작업과 연결만 하므로 기존 워크트리인지 따로 본다.
+  const folderNew = !(a.task || a.retryOf || a.worktree || a.resumeRemote || a.continuedFrom || terminal)
+  // newWork 는 그중 열린 PR 상한을 보는 작업이다. 리뷰와 검증은 쌓인 PR을 줄이는 일이라 뺀다.
   const newWork = folderNew ? newWorkOfSpec(readFileSync(a.spec, "utf8"), a.noPr) : null
   const takesOver = Boolean(process.env[TAKES_OVER]) && a.task !== ""
   delete process.env[TAKES_OVER]
