@@ -333,8 +333,9 @@ export type ConditionInput = {
 
 // 목록을 만들며 읽은 것으로 대조할 자료를 고른다
 export type Comparison = {
-  // 아직 대조하지 않은 PR 과 이슈의 쌍 수
+  // 아직 대조하지 않은 쌍과 댓글 자료의 id 목록
   outstanding: () => string[]
+  // 아직 대조하지 않은 PR 과 이슈의 쌍 수
   pairs: number
   // 지금도 물을 것만 남긴다. 이슈나 PR 이 바뀐 자료는 버리고 다음에 새로 고른다
   keep: (units: Unit[]) => Unit[]

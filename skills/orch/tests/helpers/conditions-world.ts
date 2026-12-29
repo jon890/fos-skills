@@ -343,7 +343,7 @@ export function readOnly(f: ClaimFixture, w: World): void {
   assert.deepEqual(JSON.parse(readFileSync(f.state, "utf8")).calls ?? [], [])
 }
 
-// 첫 답을 받은 저장소로 만든다. 답을 적는 명령은 아직 없다
+// 첫 답과 체크 기록이 있는 파일
 export const CHECKS = (f: ClaimFixture) => join(f.repo, ".orch", "state", "issue-conditions.json")
 
 export function started(f: ClaimFixture, extra: Record<string, unknown> = {}): ClaimFixture {
