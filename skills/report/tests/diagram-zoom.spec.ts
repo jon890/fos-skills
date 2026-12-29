@@ -36,7 +36,9 @@ type ElementNode = {
   className: string
   readonly open: boolean
   readonly parentElement: ElementNode | null
+  readonly tagName: string
   readonly children: ElementNode[]
+  innerHTML: string
   textContent: string
   setAttribute(name: string, value: string): void
   getAttribute(name: string): string | null
@@ -46,6 +48,7 @@ type ElementNode = {
   addEventListener(type: string, fn: (event: { preventDefault(): void }) => void): void
   querySelector(sel: string): ElementNode | null
   querySelectorAll(sel: string): ElementNode[]
+  closest(sel: string): ElementNode | null
   showModal(): void
   close(): void
   focus(): void
@@ -127,6 +130,9 @@ function create(tag: string, active: { current: ElementNode | null }): ElementNo
     querySelectorAll(sel) {
       return queryAll(el, sel)
     },
+    closest(sel) {
+      return closestOf(el, sel)
+    },
     showModal() {
       el.opened = true
     },
@@ -188,6 +194,20 @@ function matchCompound(node: ElementNode, compound: string): boolean {
   return ok
 }
 
+function closestOf(node: ElementNode, sel: string): ElementNode | null {
+  const compounds = sel
+    .split(",")
+    .map((part) => part.trim())
+    .filter((part) => part !== "")
+  if (compounds.length === 0) throw new Error(`테스트 문서가 선택자를 모른다: ${sel}`)
+  let current: ElementNode | null = node
+  while (current) {
+    if (compounds.some((compound) => matchCompound(current as ElementNode, compound))) return current
+    current = current.parent
+  }
+  return null
+}
+
 function queryAll(root: ElementNode, sel: string): ElementNode[] {
   const parts = sel.trim().split(/\s*>\s*/)
   if (parts.some((part) => part === "")) throw new Error(`테스트 문서가 선택자를 모른다: ${sel}`)
@@ -238,19 +258,6 @@ function mount() {
     get activeElement() {
       return active.current
     },
-  }
-  const original = document.createElement
-  document.createElement = (tag: string) => {
-    const el = original(tag)
-    const inner = Object.getOwnPropertyDescriptor(el, "innerHTML")
-    if (!inner) {
-      Object.defineProperty(el, "innerHTML", {
-        set(value: string) {
-          setInnerHtml(el, value, active)
-        },
-      })
-    }
-    return el
   }
   return { document, window: { addEventListener() {} } }
 }
@@ -452,4 +459,22 @@ test("확대 스크립트를 다시 실행해도 같은 그림에 버튼이 겹�
   runZoom(dom)
   assert.equal(previews(dom.document).length, 2)
   assert.equal(descendants(dom.document.body).filter((node) => hasClass(node, "diagram-zoom")).length, 1)
+})
+
+test("확대 창이 열린 채 스크립트를 다시 실행해도 버튼과 창이 늘지 않고 열린 그림이 남는다", () => {
+  const dom = mount()
+  dom.document.body.append(element(dom.document, "svg", { id: "report-mermaid-open" }))
+  figure(dom.document, { id: "report-mermaid-other", viewBox: "0 0 8 8" }, "다른 그림이다.")
+  runZoom(dom)
+  const buttons = previews(dom.document)
+  assert.equal(buttons.length, 2)
+  buttons[0].click()
+  const dialogs = () => descendants(dom.document.body).filter((node) => hasClass(node, "diagram-zoom"))
+  assert.equal(dialogs().length, 1)
+  assert.equal(stageId(dialogs()[0]), "report-mermaid-open")
+  runZoom(dom)
+  assert.equal(previews(dom.document).length, 2)
+  assert.equal(dialogs().length, 1)
+  assert.equal(dialogs()[0].open, true)
+  assert.equal(stageId(dialogs()[0]), "report-mermaid-open")
 })

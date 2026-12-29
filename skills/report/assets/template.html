@@ -356,22 +356,10 @@ flowchart LR
 
 (function(){
   // 기본 Mermaid 블록은 렌더 뒤 figure 없이 svg 만 남는다.
-  // 그림 안쪽 svg 와 이미 연결한 svg 는 다시 잡지 않는다.
-  function hasClass(node, name){
-    return String(node.getAttribute('class') || '').split(/\s+/).indexOf(name) >= 0;
-  }
-  function wrapped(svg){
-    for (let node = svg.parentElement; node; node = node.parentElement) {
-      if (hasClass(node, 'diagram-preview')) return true;
-    }
-    return false;
-  }
-  function nestedReport(svg){
-    for (let node = svg.parentElement; node; node = node.parentElement) {
-      const id = node.getAttribute('id') || '';
-      if (String(node.tagName || '').toUpperCase() === 'SVG' && id.startsWith('report-mermaid-')) return true;
-    }
-    return false;
+  // 그림 안쪽 svg, 확대 버튼, 열린 확대 창 안의 svg 는 다시 잡지 않는다.
+  function alreadyPlaced(svg){
+    const parent = svg.parentElement;
+    return Boolean(parent && parent.closest('svg, .diagram-preview, .diagram-zoom'));
   }
   function captionOf(svg){
     const parent = svg.parentElement;
@@ -384,7 +372,7 @@ flowchart LR
   const seen = new Set();
   const diagrams = [];
   function take(svg){
-    if (seen.has(svg) || wrapped(svg) || nestedReport(svg)) return;
+    if (seen.has(svg) || alreadyPlaced(svg)) return;
     seen.add(svg);
     diagrams.push(svg);
   }
