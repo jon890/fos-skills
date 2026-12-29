@@ -71,7 +71,7 @@ function titleOf(row: LaunchWait): string {
   return basename(row.spec)
 }
 
-export function readBoardClouds(repo: string): CloudView {
+export function readBoardClouds(repo: string, checkSpec?: (file: string) => void): CloudView {
   const root = mainCheckout(repo)
   const now = Date.now()
   const errors: string[] = []
@@ -90,6 +90,7 @@ export function readBoardClouds(repo: string): CloudView {
   const waits = read(() => launchWaits(root))
     .filter((row) => waiting(row) && !records.some((record) => record.id === row.id))
     .sort((a, b) => a.registeredAt - b.registeredAt)
+  for (const row of waits) if (row.spec) checkSpec?.(row.spec)
   return {
     sessions: records.map((row) => {
       const { id, item, title, state, startedAt, url, pr } = row
