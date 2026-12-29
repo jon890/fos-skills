@@ -132,6 +132,52 @@ describe("선택 키", () => {
     )
   })
 
+  test("이미 있는 표시명과 겹치는 번호는 건너뛰고, 순서가 바뀌어도 같은 저장소의 번호를 유지한다", async () => {
+    const rows = [shop(["run_a"], "예제", "/virtual/order-a"), shop(["run_b"], "예제", "/virtual/order-b"), shop(["run_c"], "예제 1", "/virtual/order-c")]
+    let order = rows
+    const repos = listedRepos(async () => ({ ok: true, repos: order }))
+    const listed = await repos.list()
+    if (!listed.ok) throw new Error("겹치는 이름 목록이 실패했다")
+    assert.deepEqual(
+      listed.repos.map((row) => row.label),
+      ["예제 2", "예제 3", "예제 1"],
+    )
+    const byRoot = new Map<string, string>()
+    for (const row of listed.repos) {
+      const resolved = await repos.resolve(row.key, row.version)
+      if (!resolved.ok) throw new Error("표시명 확인 조회가 실패했다")
+      byRoot.set(resolved.root, row.label)
+    }
+    order = [...rows].reverse()
+    const flipped = await repos.list()
+    if (!flipped.ok) throw new Error("순서를 바꾼 목록이 실패했다")
+    for (const row of flipped.repos) {
+      const resolved = await repos.resolve(row.key, row.version)
+      if (!resolved.ok) throw new Error("순서 변경 뒤 조회가 실패했다")
+      assert.equal(row.label, byRoot.get(resolved.root))
+    }
+  })
+
+  test("Run, 터미널, 작업 식별자로 된 표시명과 폴더 이름은 화면에 두지 않는다", async () => {
+    const repos = listedRepos(async () => ({
+      ok: true,
+      repos: [
+        shop(["run_a"], "run_0123456789ab", "/virtual/order-shop"),
+        shop(["run_b"], "term_abcdef12-1234", "/virtual/pay-shop"),
+        shop(["run_c"], "ctx_01234567", "/virtual/ctx_89abcdef"),
+        shop(["run_d"], "run_secret", "/virtual/stock-shop"),
+        shop(["run_e"], "run_01234567", "/virtual/run_89abcdef"),
+        shop(["run_f"], "term_01234567", "/virtual/term_89abcdef"),
+      ],
+    }))
+    const listed = await repos.list()
+    if (!listed.ok) throw new Error("식별자 목록이 실패했다")
+    assert.deepEqual(
+      listed.repos.map((row) => row.label),
+      ["order-shop", "pay-shop", "저장소 1", "run_secret", "저장소 2", "저장소 3"],
+    )
+  })
+
   test("화면 목록에는 경로와 Run, 터미널 식별자가 없다", async () => {
     const repos = listedRepos(async () => ({ ok: true, repos: [{ root, label: root, runs: [runId] }] }))
     const listed = await repos.list()
@@ -167,12 +213,13 @@ describe("선택 키", () => {
       let calls = 0
       const repos = listedRepos(async () => {
         calls += 1
-        if (calls <= 2) return { ok: true, repos: [shop(["run_a"])] }
+        if (calls === 1) return { ok: true, repos: [shop(["run_a"])] }
         return item.next
       })
       const listed = await repos.list()
       if (!listed.ok) throw new Error(`${item.name} 준비 목록이 실패했다`)
       const resolved = await repos.resolve(listed.repos[0].key, listed.repos[0].version)
+      assert.equal(calls, 2, item.name)
       assert.equal(resolved.ok, false, item.name)
       if (!resolved.ok) assert.equal(resolved.kind, item.kind, item.name)
     }
@@ -215,6 +262,27 @@ describe("선택 키", () => {
     late({ ok: true, repos: [] })
     await delay(20)
     assert.deepEqual(await repos.resolve(second.repos[0].key, second.repos[0].version), { ok: true, root, runs: ["run_a"] })
+  })
+
+  test("같은 목록을 고르는 resolve 여러 번은 조회를 한 번만 한다", async () => {
+    let calls = 0
+    let release!: () => void
+    const gate = new Promise<void>((done) => {
+      release = done
+    })
+    const repos = listedRepos(async () => {
+      calls += 1
+      if (calls > 1) await gate
+      return { ok: true, repos: [shop(["run_a"]), shop(["run_b"], "예제 결제", "/virtual/pay-shop")] }
+    })
+    const listed = await repos.list()
+    if (!listed.ok) throw new Error("목록이 실패했다")
+    const pending = Promise.all(listed.repos.map((row) => repos.resolve(row.key, row.version)))
+    assert.equal(calls, 2)
+    release()
+    const resolved = await pending
+    assert.equal(calls, 2)
+    assert.ok(resolved.every((row) => row.ok))
   })
 
   test("같은 주 체크아웃이 한 응답에 두 번 있으면 먼저 온 행만 남긴다", async () => {
