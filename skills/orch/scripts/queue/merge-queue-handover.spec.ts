@@ -3,6 +3,7 @@ import assert from "node:assert/strict"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { setImmediate, setTimeout as delay } from "node:timers/promises"
 import { describe, test } from "node:test"
 import type { TestContext } from "node:test"
 import type { FakeStateGitHub } from "../../tests/fixtures/github-memory.ts"
@@ -12,7 +13,10 @@ import { fakePs } from "../../tests/helpers/fake-ps.ts"
 import { callIn, shell } from "../../tests/helpers/queue-world.ts"
 import type { Bins, HookFake } from "../../tests/helpers/queue-world.ts"
 import { identity } from "../lib/process.ts"
-import { main } from "./merge_queue.ts"
+import { run, withRunInherit } from "../lib/proc.ts"
+import { clearTurn, parseTurn, TURN_PHASES, turnFile, writeTurn } from "../lib/queue/queue-turn.ts"
+import { finishActiveQueue, main } from "./merge_queue.ts"
+import { joinsClosed, readJoin, writeJoin } from "./steps/join.ts"
 
 type Json = Record<string, unknown>
 const RUN_ID = "run_t"
@@ -130,6 +134,136 @@ const SETTINGS = [...BASE, "--require-up-to-date", "--up-to-date-when", "overlap
 const prOf = (input: string) => (JSON.parse(input) as { pr: { number: number } }).pr.number
 const readJson = (file: string) => JSON.parse(readFileSync(file, "utf8")) as Json
 const count = (text: string, part: string) => text.split(part).length - 1
+
+for (const [ending, sweepCode] of [
+  ["성공하는 경우", 0],
+  ["실패하는 경우", 7],
+  ["신호로 끊기는 경우", 143],
+] as const) {
+  test(`정리가 끝나기 전에 다음 큐가 들어오고, 자기 잠금과 PR 실행권을 지킨다. 정리가 ${ending}`, { timeout: 5000 }, async (t) => {
+    const c = setup(t)
+    c.env.CLEANUP_SWEEP = join(c.dir, "fake-sweep.sh")
+    const before = Promise.withResolvers<void>()
+    const allowMerge = Promise.withResolvers<void>()
+    const after = Promise.withResolvers<void>()
+    const allowSweep = Promise.withResolvers<void>()
+    const sweeping = Promise.withResolvers<void>()
+    const finishSweep = Promise.withResolvers<void>()
+    const nextBefore = Promise.withResolvers<void>()
+    const finishNext = Promise.withResolvers<void>()
+    const exits: number[] = []
+    const sweepPid = deadPid()
+    let nextStarted = false
+    let signalDone: Promise<void> | undefined
+    let sendSignal: (() => void) | undefined
+    const firstTurn = () => {
+      const turn = parseTurn(readFileSync(String(turnFile(c.dir, process.pid)), "utf8"))
+      assert.ok(turn)
+      return turn
+    }
+    const startNext = () => c.start([...ARGS, "2:echo 검사"], 2001)
+    const pending = c.offered(1001, 3)
+    const fakeIdentity = fakePs(() => assert.fail("모르는 ps 호출"))
+    c.bins.ps = (argv, opts) => {
+      if (!argv.includes("-Ao")) return fakeIdentity(argv, opts)
+      return { code: 0, stdout: `${sweepPid} node merge_queue.ts\n`, stderr: "", timedOut: false }
+    }
+    c.hook("before-merge", async (input) => {
+      if (prOf(input) === 1) {
+        before.resolve()
+        await allowMerge.promise
+      } else {
+        nextStarted = true
+        nextBefore.resolve()
+        await finishNext.promise
+      }
+      return { code: 0 }
+    })
+    c.hook("after-queue", async (input) => {
+      if (JSON.parse(input).merged_prs[0] === 1) {
+        after.resolve()
+        await allowSweep.promise
+      }
+      return { code: 0 }
+    })
+
+    const r = await c.world({ "1": pr(1), "2": pr(2) }, async () => {
+      const first = withRunInherit(
+        async (argv, opts) => {
+          if (argv[1] !== c.env.CLEANUP_SWEEP) return run(argv, opts)
+          process.stdout.write("가짜 저장소 정리 시작\n")
+          sendSignal = () => {
+            signalDone = finishActiveQueue(
+              "SIGTERM",
+              async () => {
+                await finishSweep.promise
+              },
+              (code) => void exits.push(code),
+            )
+          }
+          sweeping.resolve()
+          await finishSweep.promise
+          if (sweepCode !== 143) process.stdout.write("가짜 저장소 정리 종료\n")
+          return { code: sweepCode, timedOut: false }
+        },
+        () => c.start([...inRun(RUN_ID), "--required", "backend", "1"], 1001),
+      )
+      let next: Promise<number> | undefined
+      try {
+        await Promise.race([before.promise, first])
+        const firstLock = readFileSync(c.lock, "utf8")
+        if (sweepCode !== 143) next = startNext()
+        await setImmediate()
+        assert.equal(nextStarted, false)
+        assert.equal(readFileSync(c.lock, "utf8"), firstLock)
+        allowMerge.resolve()
+        await Promise.race([after.promise, first])
+        assert.equal(firstTurn().phase, TURN_PHASES.after)
+        assert.equal(nextStarted, false)
+        assert.equal(readFileSync(c.lock, "utf8"), firstLock)
+        writeJoin(pending, { pr: 3, item: "3", head: "abc", run: RUN_ID, last: false, pid: process.pid, at: new Date().toISOString(), status: "pending" })
+        allowSweep.resolve()
+        await Promise.race([sweeping.promise, first])
+        assert.equal(existsSync(c.lock), false, "저장소 정리를 시작한 뒤에도 앞 큐 잠금이 남았다")
+        assert.equal(joinsClosed(c.folder(1001)), true)
+        assert.equal(readJoin(pending)?.status, "declined")
+        const turn = firstTurn()
+        assert.equal(turn.phase, TURN_PHASES.end)
+        assert.deepEqual(turn.prs, [])
+        // 큐 둘은 테스트 프로세스 안에서 돈다. 실제로는 별도 PID 에 남아 있는 앞 큐의 차례 기록도 읽는다.
+        writeTurn(c.dir, { ...turn, pid: sweepPid })
+        if (sweepCode === 143) sendSignal?.()
+        next ??= startNext()
+        await Promise.race([nextBefore.promise, next, delay(2000, undefined, { ref: false })])
+        assert.equal(nextStarted, true, "앞 큐의 정리를 기다리느라 다음 큐의 머지 전 검사가 시작되지 않았다")
+        const nextLock = readFileSync(c.lock, "utf8")
+        assert.notEqual(nextLock, firstLock)
+        const duplicateFirst = await c.start([...ARGS, "1"], null)
+        finishSweep.resolve()
+        const firstCode = await first
+        await signalDone
+        assert.equal(readFileSync(c.lock, "utf8"), nextLock)
+        const duplicateNext = await c.start([...ARGS, "2"], null)
+        finishNext.resolve()
+        return [firstCode, await next, duplicateFirst, duplicateNext]
+      } finally {
+        clearTurn(c.dir, sweepPid)
+        allowMerge.resolve()
+        allowSweep.resolve()
+        finishSweep.resolve()
+        finishNext.resolve()
+        await Promise.allSettled([first, next, signalDone])
+      }
+    })
+    assert.deepEqual(r.codes, [0, 0, 4, 4], r.out + r.err)
+    assert.deepEqual(r.merged, [1, 2], r.out + r.err)
+    assert.deepEqual(exits, sweepCode === 143 ? [143] : [])
+    assert.match(r.out, /QUEUE-DONE[\s\S]*가짜 저장소 정리 시작/)
+    assert.equal(r.out.includes("가짜 저장소 정리 종료"), sweepCode !== 143)
+    assert.equal(r.out.includes("경고: cleanup-sweep.ts 가 실패했다."), sweepCode !== 0)
+    assert.equal(existsSync(c.lock), false)
+  })
+}
 
 function deadPid(): number {
   for (let pid = 4_000_000; ; pid++) {

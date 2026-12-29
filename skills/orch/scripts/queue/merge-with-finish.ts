@@ -153,7 +153,7 @@ import { emit, shortEnv } from "../lib/output.ts"
 import type { Rule } from "../lib/output.ts"
 import { scriptPath } from "../lib/commands.ts"
 import { outliveReaders } from "./merge_queue.ts"
-import { joinDir, joinFile, JOIN_DIR_ENV, readJoin, writeJoin } from "./steps/join.ts"
+import { joinDir, joinFile, JOIN_DIR_ENV, joinsClosed, readJoin, writeJoin } from "./steps/join.ts"
 import { DECLINED_BOT_OPTION, runArg } from "./steps/options.ts"
 
 export { launcher, withLaunch } from "../lib/queue/finish-launch.ts"
@@ -452,6 +452,7 @@ async function joinQueue(wrapper: Wrapper, pr: PrArg): Promise<number> {
   }
   const gone = () => !alive(target) || !existsSync(dir)
   if (gone()) return declined(`넘길 큐(pid ${target}) 가 돌지 않는다`)
+  if (joinsClosed(dir)) return declined("큐가 끝났다")
   writeJoin(file, {
     pr: Number(pr.number),
     item: pr.queueArg,
@@ -476,7 +477,7 @@ async function joinQueue(wrapper: Wrapper, pr: PrArg): Promise<number> {
       return 1
     }
     if (entry && entry.status === "declined") return declined(entry.reason ?? "큐가 받지 않았다")
-    if (!entry || gone()) return declined("큐가 끝났다")
+    if (!entry || gone() || joinsClosed(dir)) return declined("큐가 끝났다")
     await launcher().pause(pollMs)
   }
 }
