@@ -98,9 +98,7 @@
       ],
       "opts": {
         "cwd": "<TMP>/repo",
-        "refresh": false,
-        "cacheKey": "rest-head:1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "ttlSeconds": "<fn>"
+        "cache": false
       }
     },
     {
@@ -171,9 +169,7 @@
       ],
       "opts": {
         "cwd": "<TMP>/repo",
-        "refresh": true,
-        "cacheKey": "rest-head:1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "ttlSeconds": "<fn>"
+        "cache": false
       }
     },
     {
@@ -265,9 +261,7 @@
       ],
       "opts": {
         "cwd": "<TMP>/repo",
-        "refresh": true,
-        "cacheKey": "rest-head:1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "ttlSeconds": "<fn>"
+        "cache": false
       }
     },
     {
@@ -321,9 +315,7 @@
       ],
       "opts": {
         "cwd": "<TMP>/repo",
-        "refresh": true,
-        "cacheKey": "rest-head:1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "ttlSeconds": "<fn>"
+        "cache": false
       }
     },
     {

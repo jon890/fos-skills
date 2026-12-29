@@ -129,9 +129,7 @@
       ],
       "opts": {
         "cwd": "<TMP>/repo",
-        "refresh": false,
-        "cacheKey": "rest-head:1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "ttlSeconds": "<fn>"
+        "cache": false
       }
     },
     {
