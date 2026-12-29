@@ -14,7 +14,7 @@ import { registeredCheckoutRows, runCoordinators } from "../../lib/coordinator/m
 import { withRun } from "../../lib/proc.ts"
 import type { Runner } from "../../lib/proc.ts"
 import { linkedWorktree, repoGit } from "../../../tests/helpers/repo-git.ts"
-import { createBoardRepos, createLiveBoardRepos } from "./index.ts"
+import { createBoardRepos, createLiveBoardRepos } from "./board-repos.ts"
 import { openMainRuns, readOpenMains } from "./read.ts"
 import type { OpenMainDeps } from "./read.ts"
 import { runOffThread } from "./thread.ts"
