@@ -4,6 +4,7 @@
 // memoryLoopRepo 는 bare origin(<dest>-origin.git)과 그것을 clone 한 저장소(<dest>)를 메모리 git 에 만든다. origin/HEAD 가 main 을 가리킨다.
 // tickCall 은 loop-inproc.ts 의 loopCall 로 main 을 부른다. runner 는 아래 차례로 답한다.
 //   orca       opts.orca 가 준 함수. argv 의 첫 칸이 env.ORCA 인 호출이다. 함수가 undefined 를 내면 거절한다
+//   asyncOrca  runAsync 로 부른 orca. undefined 를 내면 동기 orca 로 넘긴다. 없으면 동기 orca 를 그대로 쓴다
 //   git        메모리 git. 루프가 git-exec 로 부르는 git 도 같은 곳으로 간다
 //   ps         opts.ps 의 줄(기본은 빈 목록). env.PS 로 준 경로도 같다
 //   orch worker send   틱이 worker 에게 보내는 `node bin/orch.ts worker send` 다. opts.workerSend 가 받은 인자(--dispatch 부터)로 답한다.
@@ -60,6 +61,8 @@ export type TickOptions = {
   cwd?: string
   gitRunner?: Runner
   orca?: (args: string[]) => RunResult | undefined
+  // runAsync 로 부른 orca. undefined 를 내면 동기 orca 로 넘긴다
+  asyncOrca?: (args: string[], opts: RunOptions) => Promise<RunResult | undefined>
   ps?: () => string
   hook?: HookExec
   extra?: (argv: string[], opts: RunOptions) => RunResult | undefined
@@ -91,7 +94,14 @@ export function tickCall(git: MemoryGit, argv: string[], opts: TickOptions): Pro
     return opts.extra?.(args, runOpts) ?? refuse(args, runOpts)
   }
   const hook: HookExec = opts.hook ?? (async (args) => ({ code: 127, stdout: "", stderr: `핸들러를 띄우지 않는다: ${args.join(" ")}\n` }))
-  const asyncRunner = (args: string[], runOpts: RunOptions, sync: Runner) => inprocAsyncRunner(async (a, o) => sync(a, o))(args, runOpts)
+  const asyncRunner = (args: string[], runOpts: RunOptions, sync: Runner) =>
+    inprocAsyncRunner(async (a, o) => {
+      if (env.ORCA && a[0] === env.ORCA && opts.asyncOrca) {
+        const answered = await opts.asyncOrca(a.slice(1), o)
+        if (answered !== undefined) return answered
+      }
+      return sync(a, o)
+    })(args, runOpts)
   return withMemorySpec(env, () => withHookExec(hook, () => loopCall(argv, { env: envOverlay(env), cwd: opts.cwd, now: opts.now, runner, asyncRunner, tick: opts.tick ?? inProcessTick })))
 }
 

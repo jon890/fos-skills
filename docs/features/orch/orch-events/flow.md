@@ -127,6 +127,8 @@ flowchart TD
 
 에이전트가 모델 오류를 내고 그대로 서 있으면 worker 는 스스로 다시 움직이지 못한다. 그래서 루프가 등록된 Run 의 살아 있는 worker 화면을 읽는다. 오류 화면(`error`)이 `pipeline.stall_ticks` 에 정한 틱 수만큼 이어지면 `worker-stalled` 를 낸다.
 
+한 틱에서 화면과 worker 상태를 동시에 읽는 수는 4개다. 하나가 끝나면 다음 worker 를 읽고, 그 틱의 살아 있는 worker 는 빠짐없이 읽는다.
+
 - 입력을 기다리는 화면(`idle`)은 `pipeline.stall_ticks` 의 `idle` 에 틱 수를 적었을 때만 본다.
 - 사람이 끊은 화면(`interrupted`)에는 내지 않는다.
 - 핸들러가 없으면 `error` 멈춤마다 `pipeline.stall_error_retries` 번까지 "계속 진행해" 를 보낸다.

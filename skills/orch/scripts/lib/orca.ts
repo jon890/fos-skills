@@ -26,7 +26,7 @@ import { resolve, sep } from "node:path"
 import { shQuote } from "./py.ts"
 import { isObject, objectOr } from "../core/json.ts"
 import { noteRejection } from "./orca-rejected-flags.ts"
-import { run, watchFailures } from "./proc.ts"
+import { run, runAsync, watchFailures } from "./proc.ts"
 import type { RunOptions, RunResult } from "./proc.ts"
 import { hasFrom, pickLiveHandle, readConnected, rememberHandle, runToRebind, senderRejection, type ListedRun } from "./terminal-rebind.ts"
 
@@ -67,14 +67,28 @@ const TAKES_FROM: ReadonlySet<string> = new Set(
 // `--from` 을 받지 않는 명령에서 `--from` 대신 쓴다
 export type OrcaOptions = RunOptions & { asTerminal?: string }
 
-export function orca(given: string[], options?: OrcaOptions): RunResult {
+// orca() 와 비동기 조회가 같은 인자를 쓰게 한다. 다시 묶기는 orca() 에만 있다
+function prepareOrca(
+  given: string[],
+  options?: OrcaOptions,
+): {
+  args: string[]
+  asTerminal: string | undefined
+  call: { args: string[]; opts?: RunOptions; handle?: string }
+  argv: string[]
+} {
   const { asTerminal, ...rest } = options ?? {}
   const opts: RunOptions | undefined = asTerminal ? { ...rest, env: { ...rest.env, ORCA_TERMINAL_HANDLE: asTerminal } } : options
   // 아래의 --from, --run 확인이 `-` 로 시작하는 글을 옵션으로 읽지 않게 먼저 합친다
   const args = joinDashText(given)
+  const call = asTerminal ? { args, opts } : steerRunCurrent(args, opts)
+  return { args, asTerminal, call, argv: [orcaBin(), ...withFull(call.args)] }
+}
+
+export function orca(given: string[], options?: OrcaOptions): RunResult {
+  const { args, asTerminal, call, argv } = prepareOrca(given, options)
   const previous = process.env.ORCA_TERMINAL_HANDLE
-  const call: ReturnType<typeof steerRunCurrent> = asTerminal ? { args, opts } : steerRunCurrent(args, opts)
-  const done = run([orcaBin(), ...withFull(call.args)], call.opts)
+  const done = run(argv, call.opts)
   if (!senderRejection(done.stdout, done.stderr, done.code)) {
     if (call.handle) rememberHandle(call.handle)
     return done
@@ -282,14 +296,23 @@ function neverRan(done: RunResult): boolean {
   return first.startsWith("orch 두 맥 경계: ") || first.startsWith(`${orcaBin()} 를 실행하지 못했다: `)
 }
 
-// --json 을 붙여 부르고 응답 봉투의 result 를 data 로 낸다. 봉투 전체가 아니다.
+type OrcaData<T> = { ok: true; data: T } | { ok: false; error: string; timedOut?: boolean; rejected?: boolean; notRun?: boolean }
+
+function readStdout(done: RunResult): { envelope: unknown; parsed: boolean } {
+  try {
+    return { envelope: JSON.parse(done.stdout), parsed: true }
+  } catch {
+    return { envelope: null, parsed: false }
+  }
+}
+
+// 응답 봉투의 result 를 data 로 낸다. 봉투 전체가 아니다.
 // 시간 초과여도 온전한 ok: true 와 result 가 있으면 성공이다. 그 밖의 비정상 종료는 실패이며,
 // 시간 초과 실패에는 재조회 판단용 timedOut 을 붙인다. 종료 코드 124 만으로 시간 초과를 추측하지 않는다.
 // rejected 는 Orca 가 동작을 거절한 경우다. 시간 초과, 깨진 응답, 열기 결과를 모른다는 봉투는 거절로 보지 않는다.
 // notRun 은 orca 를 실행하지 않고 끝난 경우다(neverRan). 쓰기 명령이면 아무것도 바뀌지 않았다.
-export function orcaJson<T>(args: string[], opts?: OrcaOptions): { ok: true; data: T } | { ok: false; error: string; timedOut?: boolean; rejected?: boolean; notRun?: boolean } {
+function interpretOrcaJson<T>(args: string[], done: RunResult, envelope: unknown, parsed: boolean): OrcaData<T> {
   const command = `orca ${args.join(" ")}`
-  const { done, envelope, parsed } = readEnvelope(args, opts)
   const envelopeObject = parsed && isObject(envelope) ? envelope : null
   // 이유가 보낸 글 뒤에만 있으면 첫 줄이나 앞부분만 보는 호출자에게 잘린다. Orca 의 코드와 메시지는 맨 앞에도 둔다
   const head = errorHead(envelope)
@@ -321,6 +344,21 @@ export function orcaJson<T>(args: string[], opts?: OrcaOptions): { ok: true; dat
   return { ok: true, data: body.result as T }
 }
 
+// --json 을 붙여 부르고 응답 봉투의 result 를 data 로 낸다. 계약은 interpretOrcaJson 이다.
+export function orcaJson<T>(args: string[], opts?: OrcaOptions): OrcaData<T> {
+  const { done, envelope, parsed } = readEnvelope(args, opts)
+  return interpretOrcaJson(args, done, envelope, parsed)
+}
+
+// orcaJson 과 같은 봉투를 비동기로 읽는다. 거절돼도 핸들을 다시 묶지 않는다.
+// 상주 루프는 ORCH_LOOP_BOUND 라 orca() 도 거절 뒤에 다시 묶지 않으므로, 루프의 조회 결과는 같다.
+export async function orcaJsonAsync<T>(args: string[], opts?: OrcaOptions): Promise<OrcaData<T>> {
+  const { argv, call } = prepareOrca([...args, "--json"], opts)
+  const done = await runAsync(argv, call.opts)
+  const { envelope, parsed } = readStdout(done)
+  return interpretOrcaJson(args, done, envelope, parsed)
+}
+
 // Orca 에 등록된 저장소의 외부 워크트리 표시 설정(`orca repo show` 의 externalWorktreeVisibility). 못 읽으면 빈 문자열이다.
 // `git worktree add` 로 만든 워크트리는 Orca 에게 외부 워크트리다. 이 값이 hide 면 Orca 가 숨겨 worker-start 가 그 경로를 찾지 못한다.
 export function repoVisibility(repo: string): string {
@@ -347,11 +385,7 @@ export function repoVisibilityActions(repo: string): string {
 // 응답 봉투를 읽는 곳은 하나다. 호출자는 결과 반환과 예외 처리 중 기존 계약을 고른다.
 function readEnvelope(args: string[], opts?: OrcaOptions): { done: RunResult; envelope: unknown; parsed: boolean } {
   const done = orca([...args, "--json"], opts)
-  try {
-    return { done, envelope: JSON.parse(done.stdout), parsed: true }
-  } catch {
-    return { done, envelope: null, parsed: false }
-  }
+  return { done, ...readStdout(done) }
 }
 
 // 실패 출력을 한 줄로 만든다. Orca 의 오류 봉투({ ok: false, error: { code, message } })면 `code: message` 이고,

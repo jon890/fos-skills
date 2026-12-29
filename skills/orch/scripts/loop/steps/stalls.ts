@@ -2,6 +2,9 @@
 //     `orca terminal read --screen` 으로 읽고 core/screen.ts 의 readScreen 으로 판정한다. 등록되지 않은 Run 의 worker 화면은 읽지 않는다.
 //     구조화 worker(터미널 handle 이 structworker_ 로 시작하거나 startOptions.mode.mode 가 structured)는 화면이 없어 읽지 않는다.
 //     `orca orchestration worker-show` 의 worker.stage 와 worker.lastError 로 판정한다(lib/worker/sessions.ts 의 structuredScreen).
+//     한 틱의 화면 읽기와 worker-show 는 최대 4개까지 함께 시작한다. 하나가 끝나면 다음 worker 를 읽는다.
+//     상한 뒤의 worker 도 그 틱에서 빠짐없이 읽는다. 자리가 나면 느린 조회가 끝나기를 기다리지 않는다.
+//     판정과 알림은 목록 순서를 유지한다. 조회를 끝내지 못한 worker 는 이전 항목을 둔 채 다음 틱에 다시 읽는다.
 //     lastError 가 있으면 error 멈춤이고, 한도 문구면 사용 한도다. 움직임 확인에 넘길 화면은 없다. worker-show 를 읽지 못하면 화면을 읽지 못한 것과 같다.
 //     저장소에 worker-stalled 핸들러가 있으면 그것이 다시 시도시킬지와 횟수를 정한다(templates/hook.ts, 이유는 docs/features/orch/orch-events/flow.md 의 「멈춘 worker」). 핸들러가 없으면 코어 기본이 돈다:
 //     state=error 멈춤마다 pipeline.stall_error_retries(기본 3, 0 이면 끈다)번까지 `orch worker send` 로 「계속 진행해」 를 보낸다(lib/worker/stall-retry.ts).
@@ -42,7 +45,7 @@ import { isObject } from "../../core/json.ts"
 import { orchWord } from "../../lib/commands.ts"
 import { fire } from "../../lib/coordinator/events.ts"
 import { defaultBase } from "../../lib/git.ts"
-import { orcaJson } from "../../lib/orca.ts"
+import { orcaJsonAsync } from "../../lib/orca.ts"
 import { capRefused } from "../../lib/accounts/codex-cap.ts"
 import { stateFile } from "../../lib/state-layout.ts"
 import { lostReason } from "../../lib/pr/conflicts.ts"
@@ -76,6 +79,59 @@ export function recordLimitStop(repo: string, dispatch: string, provider: string
   }
 }
 
+type StatusView = Awaited<ReturnType<typeof orcaJsonAsync<Record<string, unknown>>>>
+
+type LiveWorker = {
+  key: string
+  row: Record<string, unknown>
+  dispatch: string
+  terminal: string
+  structured: boolean
+}
+
+function liveWorkers(run: string, rows: Record<string, unknown>[]): LiveWorker[] {
+  const out: LiveWorker[] = []
+  for (const row of rows) {
+    const dispatch = String(row.dispatchId ?? "")
+    const terminal = String(row.agentTerminalHandle ?? "")
+    if (!dispatch || !terminal || !LIVE_DISPATCH.has(String(row.dispatchStatus))) continue
+    out.push({ key: `${run}\0${dispatch}`, row, dispatch, terminal, structured: isStructured(terminal, row.startOptions) })
+  }
+  return out
+}
+
+// 같은 틱에서 동시에 띄우는 상태 조회. 설정으로 바꾸지 않는다.
+const STATUS_READS = 4
+
+async function readOne(worker: LiveWorker): Promise<readonly [string, StatusView]> {
+  try {
+    const view = worker.structured
+      ? await orcaJsonAsync<Record<string, unknown>>(["orchestration", "worker-show", "--dispatch", worker.dispatch])
+      : await orcaJsonAsync<Record<string, unknown>>(["terminal", "read", "--terminal", worker.terminal, "--screen"])
+    return [worker.key, view] as const
+  } catch (error) {
+    return [worker.key, { ok: false as const, error: oneLine(error) }] as const
+  }
+}
+
+// 목록 순서대로 최대 STATUS_READS 개만 진행 중이다. 커서를 조회 전에 올리므로 같은 worker 를 두 번 읽지 않는다.
+// 한 조회가 실패하거나 예외를 던져도 그 자리는 다음 worker 를 읽는다. 상한 뒤의 worker 도 그 틱에서 빠지지 않는다.
+async function readViews(workers: LiveWorker[]): Promise<Map<string, StatusView>> {
+  const pairs: (readonly [string, StatusView] | undefined)[] = Array.from({ length: workers.length })
+  let cursor = 0
+  const take = async (): Promise<void> => {
+    for (;;) {
+      const index = cursor
+      if (index >= workers.length) return
+      cursor += 1
+      pairs[index] = await readOne(workers[index])
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(STATUS_READS, workers.length) }, () => take()))
+  if (pairs.some((pair) => pair === undefined)) throw new Error(`상태 조회가 빠졌다: ${pairs.filter((pair) => pair !== undefined).length}/${workers.length}`)
+  return new Map(pairs as (readonly [string, StatusView])[])
+}
+
 // 머리 주석의 「멈춤 확인」. stalls 는 결과 줄에 담을 값, errors 는 Run 마다 errors 의 stalls@<Run> 에 둘 이유다
 async function watchStalls(
   ctx: Context,
@@ -91,6 +147,7 @@ async function watchStalls(
   const keep = (dispatch: string) => {
     if (previous[dispatch]) stalls[dispatch] = previous[dispatch]
   }
+  const planned: { run: string; rows: Record<string, unknown>[]; workers: LiveWorker[] }[] = []
   for (const { run } of lookup.runs) {
     if (!run) continue
     const rows = rowsOf(run, lookup)
@@ -100,31 +157,32 @@ async function watchStalls(
       errors.set(run, `worker 목록을 읽지 못했다: ${oneLine(rows.error)}`)
       continue
     }
+    planned.push({ run, rows: rows.rows, workers: liveWorkers(run, rows.rows) })
+  }
+  // 목록을 다 모은 뒤에 조회한다. 동시에 4개까지 읽고, 판정은 목록 순서다
+  const views = await readViews(planned.flatMap((batch) => batch.workers))
+  for (const batch of planned) {
+    const { run } = batch
     const failed: string[] = []
-    for (const row of rows.rows) {
+    for (const row of batch.rows) {
       const dispatch = String(row.dispatchId ?? "")
       const terminal = String(row.agentTerminalHandle ?? "")
       if (!dispatch || !terminal || !LIVE_DISPATCH.has(String(row.dispatchStatus))) continue
+      const view = views.get(`${run}\0${dispatch}`)
       let lines: string[]
       let limited: boolean
       let screen: ReturnType<typeof readScreen>
+      if (!view || !view.ok || !isObject(view.data)) {
+        keep(dispatch)
+        const why = !view ? "조회 결과가 없다" : view.ok ? "결과가 객체가 아니다" : view.error
+        failed.push(isStructured(terminal, row.startOptions) ? `${dispatch} worker-show 를 읽지 못했다: ${oneLine(why)}` : `${terminal} 화면을 읽지 못했다: ${oneLine(why)}`)
+        continue
+      }
       if (isStructured(terminal, row.startOptions)) {
         // 구조화 worker 는 화면이 없다. worker-show 의 단계와 마지막 오류로 판정한다(lib/worker/sessions.ts 의 structuredScreen)
-        const shown = orcaJson<Record<string, unknown>>(["orchestration", "worker-show", "--dispatch", dispatch])
-        if (!shown.ok || !isObject(shown.data)) {
-          keep(dispatch)
-          failed.push(`${dispatch} worker-show 를 읽지 못했다: ${oneLine(shown.ok ? "결과가 객체가 아니다" : shown.error)}`)
-          continue
-        }
-        ;({ lines, limited, screen } = structuredScreen(shown.data))
+        ;({ lines, limited, screen } = structuredScreen(view.data))
       } else {
-        const read = orcaJson<Record<string, unknown>>(["terminal", "read", "--terminal", terminal, "--screen"])
-        if (!read.ok || !isObject(read.data)) {
-          keep(dispatch)
-          failed.push(`${terminal} 화면을 읽지 못했다: ${oneLine(read.ok ? "결과가 객체가 아니다" : read.error)}`)
-          continue
-        }
-        lines = screenLines(read.data)
+        lines = screenLines(view.data)
         // 움직임 확인이 화면이 바뀌었는지 본다. 화면을 두 번 읽지 않으려고 여기서 넘긴다
         tails.set(dispatch, screenTail(lines))
         limited = limitedScreen(lines)
