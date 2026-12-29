@@ -326,7 +326,7 @@ import type { ModelSwap } from "../lib/launch/launch-wait-row.ts"
 import { cloudRefusal, sessionRefusal } from "../lib/cloud/records.ts"
 import {
   admitLaunch,
-  CloudRefused,
+  LaunchRefused,
   deferLaunch,
   launchWaitLoopWarning,
   launchWaitRoot,
@@ -2461,7 +2461,7 @@ async function executeMain(given: string[], execute: typeof runAsync, admission:
         ...(changedAgent ? { cloudReturned: CHANGED_AGENT } : wish?.ok ? { cloud, ...(blocked ? { cloudBlocked: blocked } : {}) } : {}),
       })
     } catch (e) {
-      if (!(e instanceof CloudRefused)) throw e
+      if (!(e instanceof LaunchRefused)) throw e
       err(`거부: ${e.message}`)
       return 1
     }

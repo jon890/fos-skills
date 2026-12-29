@@ -1,0 +1,1 @@
+- 자동 이동을 켠 곳에서 작업 폴더를 하루 동안 옮기지 못하면 새 worker 가 기다려요. `orch worker wait-list` 와 `orch paths folder` 에서 이유와 대기를 푸는 방법을 볼 수 있어요.

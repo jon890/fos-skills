@@ -13,6 +13,7 @@ import { folderState, workFolder } from "../lib/folder-place.ts"
 import { mainCheckout } from "../lib/git.ts"
 import { folderProblem, moveFolderWhenIdle, moveWorktreesWhenIdle, passesSoon, placeProblem, REAL_LOOKS, versionProblem, worktreesLeft, type FolderLooks } from "../lib/layout/folder-check.ts"
 import { everMoved, folderHeld, markFolderNotified, readFolderAsk, readFolderResult, setFolderAsk, setFolderHold, type FolderAnswer } from "../lib/layout/folder-move.ts"
+import { FOLDER_WAIT_REASON, waitingForFolder } from "../lib/layout/folder-wait.ts"
 import { ignoreSession } from "../lib/layout/folder-process.ts"
 import { folderResultText, partsMovedText } from "../lib/layout/folder-report.ts"
 import { scanRepos } from "../lib/layout/folder-scan.ts"
@@ -69,6 +70,7 @@ async function show(main: string, looks: FolderLooks, out: Out): Promise<number>
   if (last) out(`FOLDER-LAST ${folderResultText(main, last)}`)
   const ask = readFolderAsk(main, name)
   if (ask) out(`FOLDER-ASKED ${ask.action === "try" ? "옮기는" : "되돌리는"} 일을 상주 루프에 맡겼다`)
+  if (waitingForFolder(main)) out(`FOLDER-WAIT ${FOLDER_WAIT_REASON}`)
   if (folderHeld(main, name)) out("FOLDER-HOLD 되돌린 저장소라 스스로 옮기지 않는다. 다시 켜기: orch paths folder enable")
   const reason = name === OLD_FOLDER ? await folderProblem(main, "new", looks) : ask ? await folderProblem(main, "old", looks) : null
   if (reason !== null) out(`FOLDER-WAIT ${reason}`)

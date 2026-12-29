@@ -10,6 +10,8 @@
 //
 // 알림: FOLDER-MOVED(옮겼다), FOLDER-REVERTED(되돌렸다)
 
+import { OLD_FOLDER } from "../lib/work-folder.ts"
+import { beginFolderAttempt, notifyFolderWait } from "../lib/layout/folder-wait.ts"
 import { mainCheckout } from "../lib/git.ts"
 import { folderState, workFolder } from "../lib/folder-place.ts"
 import { moveFolderWhenIdle, moveWorktreesWhenIdle, REAL_LOOKS, type FolderLooks } from "../lib/layout/folder-check.ts"
@@ -32,10 +34,12 @@ export async function moveFolderTick(repo: string, host: FolderMoveHost): Promis
     const name = workFolder(main)
     const looks = host.looks ?? REAL_LOOKS
     const ask = readFolderAsk(main, name)
-    if (ask !== null) {
-      const answer = await moveFolderWhenIdle(repo, ask.action === "try" ? "new" : "old", looks, ask)
+    const automatic = name === OLD_FOLDER && beginFolderAttempt(main)
+    if (ask !== null || automatic) {
+      const answer = await moveFolderWhenIdle(repo, ask?.action === "revert" ? "old" : "new", looks, ask ?? undefined)
       if (answer.kind === "done") return report(main, host)
-      if (answer.reason === ask.reason) return false
+      if (automatic) notifyFolderWait(main, host.notify)
+      if (!ask || answer.reason === ask.reason) return false
       host.log(`FOLDER-WAIT ${answer.reason}`)
       // Orca 를 기다리는 사이 사용자가 맡긴 일을 바꿨으면 그 일을 덮지 않는다
       if (readFolderAsk(main, name)?.at === ask.at) setFolderAsk(main, name, { ...ask, reason: answer.reason })

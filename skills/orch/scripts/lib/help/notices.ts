@@ -86,6 +86,7 @@ const NOTHING = [
   "STATE-MOVED",
   "FOLDER-MOVED",
   "FOLDER-REVERTED",
+  "FOLDER-WAIT",
 ]
 
 export const NOTICE_NEXT: NextRule[] = [

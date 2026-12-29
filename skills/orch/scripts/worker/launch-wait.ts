@@ -2,7 +2,8 @@
 import { parseArgs } from "node:util"
 import { mainCheckout } from "../lib/git.ts"
 import { swapText } from "../lib/cloud/records.ts"
-import { dropLaunchWait, heldText, launchWaits } from "../lib/launch/launch-queue.ts"
+import { waitingForFolder, FOLDER_WAIT_REASON } from "../lib/layout/folder-wait.ts"
+import { folderBlocks, dropLaunchWait, heldText, launchWaits } from "../lib/launch/launch-queue.ts"
 import { renderHelp, usageLine } from "../lib/help/format.ts"
 import { WAIT_DROP, WAIT_LIST } from "../lib/help/worker.ts"
 import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
@@ -20,7 +21,8 @@ export async function main([command, ...args]: string[]): Promise<number> {
   }
   if (command === "list") {
     const rows = launchWaits(repo)
-    if (values.json) console.log(JSON.stringify(rows))
+    const moving = waitingForFolder(repo)
+    if (values.json) console.log(JSON.stringify(rows.map((row) => (folderBlocks(row, moving) ? { ...row, folderWait: FOLDER_WAIT_REASON } : row))))
     else
       for (const row of rows) {
         const cloud = row.cloudOnly
@@ -33,7 +35,7 @@ export async function main([command, ...args]: string[]): Promise<number> {
                 ? ` 클라우드에서도 시작하지 못함: ${row.cloudBlocked}`
                 : ""
         console.log(
-          `${row.id} ${new Date(row.registeredAt).toISOString()} ${row.command} ${row.spec ?? row.args.join(" ")}${row.held ? ` 붙잡음: ${heldText(repo, row)}` : ""}${row.prHold ? ` 열린 PR 이 줄기를 기다림: ${row.prHold}` : ""}${row.prHold && row.cloudFirst ? "" : cloud}${row.cloudSwap ? ` 클라우드에서 시작할 모델: ${swapText(row.cloudSwap)}` : ""}`,
+          `${row.id} ${new Date(row.registeredAt).toISOString()} ${row.command} ${row.spec ?? row.args.join(" ")}${folderBlocks(row, moving) ? ` ${FOLDER_WAIT_REASON}` : ""}${row.held ? ` 붙잡음: ${heldText(repo, row)}` : ""}${row.prHold ? ` 열린 PR 이 줄기를 기다림: ${row.prHold}` : ""}${row.prHold && row.cloudFirst ? "" : cloud}${row.cloudSwap ? ` 클라우드에서 시작할 모델: ${swapText(row.cloudSwap)}` : ""}`,
         )
       }
     return 0
