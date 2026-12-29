@@ -29,7 +29,7 @@ import type { StepState } from "./model.ts"
 import { joinable, pendingJoins, seenKey } from "./join.ts"
 import { aheadOf, blockedStill, prFiles } from "./overlap.ts"
 import { checkRollup } from "./pr.ts"
-import { reviewChecks } from "./rest.ts"
+import { reviewChecks, takeRollupPr } from "./rest.ts"
 import { chomp, git, log, nap, slowedPoll, stop } from "./runtime.ts"
 
 export function requiredChecks(state: StepState): string[] {
@@ -58,34 +58,34 @@ export function requiredChecks(state: StepState): string[] {
 // 실패한 리뷰 체크 가운데 리뷰 계정의 사용 한도로 실패한 것. 판정은 머지 전 조건 표의 ci 조건과 같은 함수다
 // (core/merge-readiness.ts 의 REVIEW_QUOTA_PHRASES 와 reviewCheckName, lib/pr/merge-readiness.ts 의 readReviewQuota).
 // 리뷰 체크 설정이 없으면 이름에 review 가 든 체크를 본다
-function reviewQuota(state: StepState, rows: Record<string, unknown>[]): string[] {
+function reviewQuota(state: StepState, rows: Record<string, unknown>[]): { names: string[]; read: boolean } {
   const names = reviewChecks(state)
   const failed = new Set(judgeChecks(rows, { required: [], allowFail: state.o.allowFail, allowNoChecks: true }).failed)
   const candidates = rows.filter((row) => {
     const name = checkName(row)
     return name !== null && reviewCheckName(name, names) && failed.has(name)
   })
-  if (candidates.length === 0) return []
+  if (candidates.length === 0) return { names: [], read: false }
   const p = state.p
-  return readReviewQuota(state.o.repo, p.apiHost, `${p.owner}/${p.repo}`, candidates)
+  return { names: readReviewQuota(state.o.repo, p.apiHost, `${p.owner}/${p.repo}`, candidates), read: true }
 }
 
 // 필수 체크 규칙(queue.required_rules)이 이 HEAD 에 더한 체크. 라벨과 바뀐 파일은 머지 전 조건 표의 ci 조건과 같은 함수로 읽는다.
 // HEAD 별로 한 번 읽고, fresh 면 다시 읽어 그 사이 붙인 라벨을 본다. 읽지 못하면 앞서 읽은 값으로 기다리고 머지 전 조건이 조회 실패로 막는다
-async function ruleAddedChecks(state: StepState, fresh: boolean): Promise<string[]> {
+async function ruleAddedChecks(state: StepState, fresh: boolean): Promise<{ names: string[]; read: boolean }> {
   state.requiredRules ??= requiredRulesOf(loadConfig(state.repoDir || state.o.repo))
-  if (state.requiredRules.length === 0) return []
+  if (state.requiredRules.length === 0) return { names: [], read: false }
   const p = state.p
   const cached = state.ruleChecks?.head === p.ph ? state.ruleChecks.names : null
-  if (cached && !fresh) return cached
+  if (cached && !fresh) return { names: cached, read: false }
   const target = { repo: state.repoDir, number: Number(p.n), head: p.ph, base: p.base, branch: p.branch, host: p.apiHost, slug: `${p.owner}/${p.repo}`, draft: p.draft, cross: p.cross }
   const got = await ruleRequiredChecks(target, state.requiredRules, { ghRepo: state.o.repo })
   if (!got.ok) {
     log(`${p.n} 필수 체크 규칙의 라벨이나 바뀐 파일을 읽지 못했다(${got.error}). 머지 전 조건이 다시 본다`)
-    return cached ?? []
+    return { names: cached ?? [], read: true }
   }
   state.ruleChecks = { head: p.ph, names: got.value }
-  return got.value
+  return { names: got.value, read: true }
 }
 
 // 막는 실패로 세지 않는 체크. 명령줄과 설정의 허용 목록에 한도로 실패한 리뷰 체크를 더한다
@@ -98,15 +98,20 @@ function allowedOf(state: StepState, checks: Judged | null): string[] {
 // 상주 루프의 CI 감시(loop/steps/ci.ts)와 같은 판정이다
 export async function queueChecks(stepContext: StepContext, state: StepState, fresh = false) {
   let rollup = await checkRollup(stepContext, state, fresh)
+  // 체크를 맞춘 직후의 PR 이다. 그 뒤에 GitHub 를 더 읽으면 그 응답으로 판정하지 않는다.
+  let share = takeRollupPr(state)
+  if (share?.headRefOid !== state.p.ph) share = undefined
   if (rollup === null) return null
   let rows = currentChecks(rollup.statusCheckRollup, rollup.headRefOid)
   if (hasCancelled(rows)) {
+    share = undefined
     const p = state.p
     const slug = `${p.owner}/${p.repo}`
     let runs = readHeadRuns(state.o.repo, p.apiHost, slug, p.ph, fresh)
     // 체크 롤업 캐시(최대 300초)가 실행 목록(30초)보다 앞서, 끝난 새 실행의 체크가 아직 없으면 롤업을 한 번 다시 읽는다
     if (runs && !fresh && rollupMissesCompletedRun(rows, runs)) {
       const again = await checkRollup(stepContext, state, true)
+      takeRollupPr(state)
       if (again) {
         rollup = again
         runs = readHeadRuns(state.o.repo, p.apiHost, slug, p.ph, true) ?? runs
@@ -116,22 +121,26 @@ export async function queueChecks(stepContext: StepContext, state: StepState, fr
   }
   // 리뷰 계정의 사용 한도로 실패한 리뷰 체크는 실패로 세지 않는다(quota). 알림 줄은 머지 전 조건 표의 ci 조건이 낸다
   const quota = reviewQuota(state, rows)
+  if (quota.read) share = undefined
   // 규칙이 더한 필수 체크도 기다린다. SKIPPED 를 막을 체크는 머지 전 조건 표의 ci 조건과 같은 requiredFor 로 정한다
   state.blockSkippedRequired ??= blockSkippedRequiredOf(loadConfig(state.repoDir || state.o.repo))
-  const { required, skippedFails } = requiredFor(state.requiredChecks, await ruleAddedChecks(state, fresh), state.blockSkippedRequired)
+  const added = await ruleAddedChecks(state, fresh)
+  if (added.read) share = undefined
+  const { required, skippedFails } = requiredFor(state.requiredChecks, added.names, state.blockSkippedRequired)
   // 규칙이 더한 필수 체크는 --allow-fail 에 있어도 실패를 허용하지 않는다
   const allowFail = allowedFailures(state.o.allowFail, required)
   return {
     ...judgeChecks(rows, {
       required,
-      allowFail: [...allowFail, ...quota],
+      allowFail: [...allowFail, ...quota.names],
       allowNoChecks: state.allowNoChecks && !state.carryHeads.has(state.p.ph),
       skippedFails,
     }),
-    quota,
+    quota: quota.names,
     skippedFails,
     allowFail,
     rollup,
+    pr: share,
   }
 }
 

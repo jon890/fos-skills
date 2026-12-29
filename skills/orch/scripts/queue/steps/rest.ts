@@ -282,29 +282,43 @@ function runsTtl(stdout: string, required: readonly string[]): number {
   }
 }
 
-function headTtl(stdout: string, head: string): number {
-  try {
-    return (JSON.parse(stdout) as { head: { sha: string } }).head.sha === head ? TTL_PENDING : 0
-  } catch {
-    return 0
-  }
+// 체크를 맞춘 뒤에 읽은 PR. 그 응답을 바로 다음 판정이 쓴다. 다음에 롤업을 읽으면 지운다.
+const rollupBody = new WeakMap<StepState, QueueRestPr>()
+
+export function takeRollupPr(state: StepState): QueueRestPr | undefined {
+  const pr = rollupBody.get(state)
+  rollupBody.delete(state)
+  return pr
 }
 
-// head 의 체크 실행과 커밋 상태 전부를 gh 의 체크 롤업 꼴로 읽고, 그 뒤에 읽은 PR 의 HEAD 를 붙인다.
-// fresh 가 아니면 같은 저장소의 다른 큐와 머지 전 검사(gate --wait)가 읽은 결과를 나눠 쓴다. 두 시간은 체크 롤업의 공유 캐시와 같다.
-// headNow 를 주면 그것으로 HEAD 를 읽는다. 같은 판정에서 PR 을 이미 읽었거나 곧 읽을 때 조회를 합친다
+// head 의 체크 실행과 커밋 상태 전부를 gh 의 체크 롤업 꼴로 읽는다.
+// fresh 가 아니면 체크 실행과 커밋 상태는 같은 저장소의 다른 큐와 머지 전 검사(gate --wait)가 읽은 결과를 나눠 쓴다. 두 시간은 체크 롤업의 공유 캐시와 같다.
+// HEAD 는 그 조회가 끝난 뒤에 캐시 없이 읽는다. 체크를 읽는 동안 올라온 커밋을 지금 값으로 보고, 그 PR 응답을 바로 다음 판정에 넘긴다.
+// 그 PR 을 읽지 못하면 null 이다. 성공한 커밋 상태만 있을 때는 서버가 HEAD 를 확인하기 전에 스냅샷을 넘기지 않고, 부르는 쪽이 GraphQL 로 다시 읽는다.
+// headNow 를 주면 그것으로 HEAD 를 읽는다. 같은 판정에서 PR 을 이미 읽었거나 곧 읽을 때 조회를 합친다. 헤드가 달라지면 롤업을 더 맞추지 않는다.
 export function restRollup(state: StepState, n: string, head: string, fresh: boolean, required: readonly string[], headNow?: () => string | null): CheckSnapshot | null {
   if (!restRepo(state)) return null
+  rollupBody.delete(state)
   const runs = pages(state, `commits/${head}/check-runs`, "check_runs", { refresh: fresh, ttlSeconds: (result) => runsTtl(result.stdout, required) }, `rest-check-runs:${head}:${required.join(",")}`)
   if (!runs) return null
   const statuses = pages(state, `commits/${head}/status`, "statuses", { refresh: fresh, ttlSeconds: () => TTL_PENDING }, `rest-statuses:${head}`)
   if (!statuses) return null
-  const read: CallRead = { refresh: fresh, cacheKey: `rest-head:${n}:${head}`, ttlSeconds: (result) => headTtl(result.stdout, head) }
-  const now = headNow ? headNow() : (parsePr(get(state, `pulls/${n}`, read), n)?.headRefOid ?? null)
-  if (!now) return null
   const checks = withWorkflows(state, runs.map(checkRunRow), head, fresh)
   if (!checks) return null
-  const snapshot = { headRefOid: now, statusCheckRollup: [...checks, ...statuses.map(statusRow)] }
+  const rows = [...checks, ...statuses.map(statusRow)]
+  // 부르는 쪽이 PR 을 갖고 있지 않으면, 체크를 맞춘 뒤에 한 번만 읽는다. 읽지 못하면 맞춘 결과를 내지 않는다.
+  if (!headNow) {
+    const pr = restPr(state, n)
+    if (!pr?.headRefOid) return null
+    if (pr.headRefOid !== head) return { headRefOid: pr.headRefOid, statusCheckRollup: rows }
+    const proven = confirmed(state, n, { headRefOid: head, statusCheckRollup: rows }, fresh, required)
+    if (!proven || proven.headRefOid !== head) return proven
+    rollupBody.set(state, pr)
+    return proven
+  }
+  const now = headNow()
+  if (!now) return null
+  const snapshot = { headRefOid: now, statusCheckRollup: rows }
   return now === head ? confirmed(state, n, snapshot, fresh, required) : snapshot
 }
 
