@@ -465,7 +465,9 @@ async function waitMerged(args: Args, repo: string): Promise<Merged | null> {
       deadline = Date.now() + args.mergeTimeout * 60_000
       log(`PR ${args.pr} 를 다시 걸어 머지 대기 기한을 다시 잰다`)
     }
-    const done = github().pulls.viewJson(args.pr, PR_FIELDS, { cwd: repo, timeoutMs: RUN_TIMEOUT_MS })
+    // 첫 OPEN 응답은 캐시가 만료될 때까지 남는다. 머지 대기 한도는 그 만료보다 먼저 끝날 수 있다.
+    // 이 조회만 캐시를 끄므로 확인 간격마다 GitHub 에 다시 묻고, 다른 조회가 저장한 응답은 바꾸지 않는다.
+    const done = github().pulls.viewJson(args.pr, PR_FIELDS, { cwd: repo, timeoutMs: RUN_TIMEOUT_MS, cache: false })
     let data: Record<string, unknown> | null = null
     if (done.ok) {
       const parsed: unknown = done.value
