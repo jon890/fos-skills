@@ -2,7 +2,7 @@
 // Orca 와 git 을 실제로 띄우지 않는다. 페이지 조회와 주 체크아웃 합치기만 주입한 명령으로 확인한다.
 
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 import { afterEach, describe, test } from "node:test"
@@ -15,7 +15,7 @@ import { withRun } from "../../lib/proc.ts"
 import type { Runner } from "../../lib/proc.ts"
 import { linkedWorktree, repoGit } from "../../../tests/helpers/repo-git.ts"
 import { createBoardRepos, createLiveBoardRepos } from "./index.ts"
-import { readOpenMains } from "./read.ts"
+import { openMainRuns, readOpenMains } from "./read.ts"
 import type { OpenMainDeps } from "./read.ts"
 import { runOffThread } from "./thread.ts"
 
@@ -381,9 +381,103 @@ describe("열린 메인 고르기", () => {
     assert.equal(failed.ok, false)
     if (!failed.ok) assert.equal("repos" in failed, false)
   })
+
+  test("다른 저장소의 작업 폴더는 이 저장소 등록을 바꾸지 않는다", () => {
+    dir = realpathSync(mkdtempSync(join(tmpdir(), "board-repos-")))
+    const shopDir = join(dir, "shop")
+    const payDir = join(dir, "pay")
+    const moved = join(dir, "moved")
+    mkdirSync(join(shopDir, ".git"), { recursive: true })
+    mkdirSync(join(payDir, ".git"), { recursive: true })
+    mkdirSync(join(moved, ".foreman/store-gate"), { recursive: true })
+    writeFileSync(join(moved, ".foreman/store-gate/root.json"), "{}\n")
+    const writeRun = (place: string, run: string) => {
+      const folder = join(place, ".orch/state/loop-runs")
+      mkdirSync(folder, { recursive: true })
+      writeFileSync(join(folder, `${run}.json`), JSON.stringify({ run, registered_at: "2026-01-01T00:00:00.000Z" }))
+    }
+    writeRun(shopDir, "run_shop")
+    writeRun(payDir, "run_pay")
+    const previous = process.env.ORCH_DIR
+    const refuse: Runner = (argv) => {
+      refused.push(argv)
+      return { code: 127, stdout: "", stderr: "테스트는 프로세스를 띄우지 않는다", timedOut: false }
+    }
+    const readBoth = () =>
+      withRun(
+        (argv) => (basename(argv[0]) === "git" ? repoGit(refuse)(argv) : refuse(argv)),
+        () =>
+          readOpenMains({
+            checkouts: () => ({
+              ok: true,
+              repos: [
+                { root: real(shopDir), label: "예제 주문" },
+                { root: real(payDir), label: "예제 결제" },
+              ],
+            }),
+            coordinators: () =>
+              new Map([
+                ["run_shop", handle],
+                ["run_pay", "term_pay"],
+              ]),
+            terminals: () =>
+              new Map<string, TerminalFact>([
+                [handle, fact(handle)],
+                ["term_pay", fact("term_pay")],
+              ]),
+            runs: openMainRuns,
+          }),
+      )
+    try {
+      process.env.ORCH_DIR = join(shopDir, ".orch")
+      assert.deepEqual(readBoth(), {
+        ok: true,
+        repos: [
+          { root: real(shopDir), label: "예제 주문", runs: ["run_shop"] },
+          { root: real(payDir), label: "예제 결제", runs: ["run_pay"] },
+        ],
+      })
+      process.env.ORCH_DIR = join(moved, ".orch")
+      assert.deepEqual(readBoth(), {
+        ok: true,
+        repos: [
+          { root: real(shopDir), label: "예제 주문", runs: ["run_shop"] },
+          { root: real(payDir), label: "예제 결제", runs: ["run_pay"] },
+        ],
+      })
+    } finally {
+      if (previous === undefined) delete process.env.ORCH_DIR
+      else process.env.ORCH_DIR = previous
+    }
+  })
 })
 
 describe("동기 조회 스레드", () => {
+  test("다른 스레드는 이 프로세스의 Git 작업 폴더 환경을 받지 않는다", async () => {
+    const saved = {
+      GIT_DIR: process.env.GIT_DIR,
+      GIT_WORK_TREE: process.env.GIT_WORK_TREE,
+      GIT_COMMON_DIR: process.env.GIT_COMMON_DIR,
+      PATH: process.env.PATH,
+    }
+    process.env.GIT_DIR = "/virtual/other/.git"
+    process.env.GIT_WORK_TREE = "/virtual/other"
+    process.env.GIT_COMMON_DIR = "/virtual/other/.git"
+    const worker = new URL(
+      `data:text/javascript,${encodeURIComponent(
+        'import { parentPort } from "node:worker_threads"\nparentPort.postMessage({ gitDir: process.env.GIT_DIR ?? null, workTree: process.env.GIT_WORK_TREE ?? null, commonDir: process.env.GIT_COMMON_DIR ?? null, path: process.env.PATH ?? null })\n',
+      )}`,
+    )
+    try {
+      assert.deepEqual(await runOffThread(worker, 2_000), { gitDir: null, workTree: null, commonDir: null, path: saved.PATH ?? null })
+    } finally {
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
+    }
+  })
+
   test("동기 대기가 길어져도 메인 스레드의 타이머는 계속 돈다", async () => {
     const worker = new URL(
       `data:text/javascript,${encodeURIComponent(

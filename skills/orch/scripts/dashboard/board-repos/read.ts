@@ -10,6 +10,7 @@ import type { TerminalFact } from "../../core/main-coordinator.ts"
 import { readRunEntries } from "../../lib/coordinator/loop.ts"
 import type { RunRead } from "../../lib/coordinator/loop.ts"
 import { registeredCheckoutRows, runCoordinators, terminalFacts } from "../../lib/coordinator/main-coordinator.ts"
+import { givenRoot } from "../../lib/paths.ts"
 
 const COMMAND_TIMEOUT_MS = 10_000
 
@@ -47,6 +48,22 @@ export function readOpenMains(deps: OpenMainDeps = liveDeps()): OpenMainRead {
   return { ok: true, repos }
 }
 
+// 프로세스의 ORCH_DIR 은 그 프로세스가 띄운 저장소의 설정이다.
+// 그 값이 이 주 체크아웃의 작업 폴더이거나 비어 있을 때만 그대로 쓴다. 다른 고정 경로이거나 옮긴 옛 폴더면 이 저장소의 기본 작업 폴더를 쓴다.
+export function ownRegistrationDir(checkout: string, env: string | undefined = process.env.ORCH_DIR): string {
+  try {
+    const given = givenRoot(checkout, env)
+    if (given === null || given.moves) return env ?? ""
+    return ""
+  } catch {
+    return ""
+  }
+}
+
+export function openMainRuns(root: string): RunRead {
+  return readRunEntries(root, ownRegistrationDir(root))
+}
+
 function liveDeps(): OpenMainDeps {
   return {
     checkouts() {
@@ -55,6 +72,6 @@ function liveDeps(): OpenMainDeps {
     },
     coordinators: () => runCoordinators(COMMAND_TIMEOUT_MS),
     terminals: () => terminalFacts(COMMAND_TIMEOUT_MS),
-    runs: (root) => readRunEntries(root),
+    runs: openMainRuns,
   }
 }
