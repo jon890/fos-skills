@@ -608,7 +608,7 @@ export function conditionBlock(url: string, conditions: Pick<Condition, "text" |
   return [CONDITIONS, `- ${url}`, ...conditions.flatMap(({ text, detail }) => [`  - ${text}`, ...(needsResult(`${text}\n${detail ?? ""}`) ? ["    - 확인:"] : [])])].join("\n")
 }
 
-// PR 본문이 되돌린다고 적은 같은 저장소의 PR 번호. GitHub 의 되돌리기 단추가 `Reverts <owner>/<repo>#<번호>` 를 쓴다
+// PR 본문이 되돌린다고 적은 같은 저장소의 PR 번호. GitHub 의 되돌리기 버튼이 `Reverts <owner>/<repo>#<번호>` 를 쓴다
 export function revertedNumbers(body: string, repo: string): number[] {
   const found = scan(body, "").lines.flatMap((line) => {
     const m = /^\s*Reverts\s+(?:([\w.-]+\/[\w.-]+))?#([1-9]\d*)\b/i.exec(line)
