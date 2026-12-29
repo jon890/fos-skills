@@ -841,3 +841,22 @@ test("완료 댓글을 단 뒤 근거 PR 의 고친 시각만 달라지면 닫�
   await run(w)
   assert.equal(w.closed, true)
 })
+
+test("다시 연 기록이 최신순이어도 마지막으로 연 뒤에 머지한 PR 이 없으면 닫지 않는다", async () => {
+  const w = live({
+    pendingTask: false,
+    body: BODY.split("\n- [x]")[0],
+    reopened: "2026-12-21T00:00:00Z",
+    prs: { 9: { body: marked(), mergedAt: "2026-12-25T00:00:00Z" } },
+    onAnswer(page) {
+      const repo = page.data.repository
+      for (const issue of repo?.issues?.nodes ?? [repo?.issue]) {
+        if (!issue?.timelineItems) continue
+        issue.timelineItems.totalCount++
+        issue.timelineItems.nodes.unshift({ __typename: "ReopenedEvent", createdAt: "2026-12-27T00:00:00Z" })
+      }
+    },
+  })
+  await run(w)
+  assert.ok(!w.closed)
+})

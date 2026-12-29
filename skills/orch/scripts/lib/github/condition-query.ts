@@ -146,7 +146,7 @@ function linksOf(events: Events["nodes"], slug: string, base: string): Pick<Open
   const prs = new Map<number, { number: number; updatedAt: string }>()
   let reopened: string | null = null
   for (const event of events) {
-    if (event.__typename === "ReopenedEvent" && event.createdAt) reopened = event.createdAt
+    if (event.__typename === "ReopenedEvent" && event.createdAt && (!reopened || Date.parse(event.createdAt) >= Date.parse(reopened))) reopened = event.createdAt
     if (mergedHere(event.source, slug, base)) prs.set(event.source!.number, { number: event.source!.number, updatedAt: event.source!.updatedAt })
   }
   return { prs: [...prs.values()], reopened }
