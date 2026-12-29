@@ -98,18 +98,19 @@ test("여러 실행에서 같은 질문을 이력과 읽지 않은 목록으로 
   const a = fixture(t)
   a.put("board.json", { items: [{ id: "same", status: "doing", worktree: "예제" }] })
   const live = await a.read("live", ["run_a", "run_a", "run_b"], (args) => {
-    const id = args[args.indexOf("--run") + 1]
+    const id = args.includes("--run") ? args[args.indexOf("--run") + 1] : args[args.indexOf("--terminal") + 1].slice(4)
     if (args.includes("worker-list"))
       return ok({ workers: [{ dispatchId: "ctx_" + id, workerState: "working", dispatchStatus: "running", agentTerminalHandle: "term_" + id, resource: { worktreeId: a.root + "/예제" } }] })
-    if (args.includes("inbox")) return ok({ messages: [] })
-    assert.ok(args.includes("--all") || args.includes("--peek"))
+    if (args.includes("check")) return { ...ok(""), code: 1, stderr: "no_active_sender_terminal" }
+    assert.ok(args.includes("inbox"))
+    if (!args.includes("run:" + id)) return ok({ messages: [] })
     return ok({ messages: [{ id: "same", type: "question", run_id: id, to_handle: "run:" + id, from_handle: "dispatch:ctx_" + id, body: "확인 " + id + " term_private " + a.root + "/secret" }] })
   })
   assert.equal(live.state, "ok")
   assert.equal(live.data.questions.length, 2)
   assert.equal(live.data.workers[0].itemId, "same")
   assert.doesNotMatch(JSON.stringify(live), /term_|run_|ctx_|secret/)
-  assert.equal(a.calls.filter((args) => args.includes("--peek")).length, 2)
+  assert.equal(a.calls.filter((args) => args.includes("--pending-questions")).length, 2)
   assert.equal((await a.read("live", ["run_x"], () => ok({}))).state, "error")
   assert.equal((await a.read("live", ["run_x"], () => ok({ workers: [] }))).state, "partial")
 })
@@ -258,4 +259,29 @@ test("질문 이력 상한에 닿은 경우에만 오래된 질문 안내를 보
   const denied = await a.read("live", ["run_a"], () => ({ ...ok(""), code: 1, stderr: "permission denied" }))
   assert.equal(denied.state, "denied")
   assert.equal(denied.data, null)
+})
+
+test("다른 저장소에서 터미널 없이 읽을 때 최근 이력 밖의 미답변 질문만 추가하고 답한 질문은 뺀다", async (t) => {
+  for (const id of ["run_one", "run_two"]) {
+    const a = fixture(t)
+    const asker = "dispatch:ctx_demo"
+    const message = { type: "question", from_handle: asker, run_id: id, to_handle: "run:" + id }
+    const response = await a.read("live", [id], (args) => {
+      if (args.includes("worker-list")) return ok({ workers: [{ dispatchId: "ctx_demo", dispatchStatus: "running", workerState: "working" }] })
+      if (!args.includes("inbox")) return { ...ok(""), code: 1, stderr: "no_active_sender_terminal" }
+      if (args.includes(asker)) return ok({ messages: [{ id: "reply", thread_id: "answered", run_id: id, to_handle: asker }] })
+      assert.ok(args.includes("run:" + id))
+      return ok({
+        messages: args.includes("--pending-questions")
+          ? [{ ...message, id: "old", read: 0, created_at: "2026-01-02", body: "남긴 질문" }]
+          : [{ ...message, id: "answered", read: 1, created_at: "2026-01-01", body: "답한 질문" }],
+      })
+    })
+    assert.equal(response.state, "ok")
+    assert.deepEqual(
+      response.data.questions.map((q) => q.body),
+      ["남긴 질문"],
+    )
+    assert.ok(!a.calls.some((args) => args.includes("check")))
+  }
 })

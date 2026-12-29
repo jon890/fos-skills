@@ -35,7 +35,24 @@ export async function activity(target: Target, questions: boolean) {
     session: { root: () => target.root },
     process: {
       run: (args: string[]) => {
-        const result = run(args, { cwd: target.root, timeoutMs: 10000 })
+        // 창의 check는 호출 터미널이 필요하다. 서버에서는 해당 실행의 수신함과
+        // 최근 이력 밖의 미답변 질문을 읽고 답변 대조는 queryQuestions에 맡긴다.
+        const command =
+          args[2] === "check"
+            ? [
+                "orca",
+                "orchestration",
+                "inbox",
+                "--terminal",
+                "run:" + args[args.indexOf("--run") + 1],
+                "--limit",
+                "100",
+                ...(args.includes("--peek") ? ["--pending-questions"] : []),
+                "--full",
+                "--json",
+              ]
+            : args
+        const result = run(command, { cwd: target.root, timeoutMs: 10000 })
         if (result.code !== 0) failed(result.stderr)
         return { exitCode: result.code, stdout: result.stdout, stderr: result.stderr }
       },
