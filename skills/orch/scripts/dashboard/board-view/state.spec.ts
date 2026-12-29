@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { createBoardState, matches, owners, type Board } from "./state.ts"
-import { validPull } from "./index.ts"
+import { validPull } from "./board-view.ts"
 
 const a = { key: "a", label: "주문", version: "v1" }
 const b = { key: "b", label: "문의", version: "v1" }
