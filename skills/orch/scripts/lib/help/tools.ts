@@ -21,7 +21,7 @@ export const QUESTION_CLOSE: HelpDoc = {
 
 // `orch question --help` 의 동작 목록 뒤에 붙는 글. 코디네이터가 사용자에게 묻기 직전에 본다. 블록의 형식과 검사 규칙은 core/decision-blocks.ts 의 머리 주석에 있다
 export const QUESTION_GUIDE = `사용자에게 묻기
-  1. 이미 물어 답을 기다리는 결정은 다시 묻지 않는다. worker 가 전한 단추, 순서, 화면 문구는 코드나 화면으로 확인한 뒤 전한다.
+  1. 이미 물어 답을 기다리는 결정은 다시 묻지 않는다. worker 가 전한 버튼, 순서, 화면 문구는 코드나 화면으로 확인한 뒤 전한다.
   2. 배경이나 비교가 길면 report 스킬로 \`$(orch paths previews)/decision-<질문 id>.html\` 을 먼저 만든다. 선택지 비교와 권장 이유는 거기에 둔다.
   3. 채팅에 아래 블록을 남긴다. 처음 듣는 사람도 알게 쓴다. worker 가 보낸 블록은 배경 칸도 고치지 않고 그대로 옮긴다.
      결정: 무엇을 정하는지 한 줄

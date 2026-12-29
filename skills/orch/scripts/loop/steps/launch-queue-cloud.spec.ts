@@ -10,6 +10,8 @@ import { accountList } from "../../../tests/fixtures/cloud-accounts.ts"
 import { claimMarker, ME } from "../../../tests/helpers/claims-data.ts"
 import { POLICY } from "../../../tests/fixtures/multi-mac.ts"
 import { test } from "../../../tests/helpers/lock-test.ts"
+import { folderAutomation, waitingForFolder } from "../../lib/layout/folder-wait.ts"
+import { updateFolderWait } from "../../lib/layout/folder-move.ts"
 import { boardPath } from "../../lib/board/board-file.ts"
 import { readBoard } from "../../lib/board/board.ts"
 import { issuesFile, writeIssues } from "../../lib/board/issues.ts"
@@ -89,6 +91,23 @@ const tick = (repo = world.repo, cloud: false | object = {}) =>
 
 const states = (repo = world.repo) => cloudRecords(repo).map((row) => `${row.id} ${row.state}`)
 const waiting = (repo = world.repo) => launchWaits(repo).map((row) => row.id)
+
+test("폴더 이동으로 맥의 새 worker 가 기다리는 동안에도 클라우드 세션은 시작한다", async (t) => {
+  t.mock.method(folderAutomation, "enabled", () => true)
+  process.env.ORCH_CAPACITY_FORCE = "open"
+  const { repo } = world
+  updateFolderWait(repo, () => ({ since: Date.now() - 86400000, checked: Date.now(), notified: true }))
+  assert.ok(world.run(() => waitingForFolder(repo)))
+  prLimit(1)
+  await world.run(() => queue(repo, waitRow("plain", repo, { newWork: "pr" }), wait("cloud", { newWork: "pr", cloudFirst: true })))
+  await tick()
+  assert.deepEqual(
+    started.map((input) => input.id),
+    ["cloud"],
+  )
+  assert.deepEqual(replayed, [])
+  assert.deepEqual(waiting(), ["plain"])
+})
 
 test("메모리가 모자라면 표시한 항목을 등록 순서대로 시작하고, 맨 앞의 표시 없는 항목은 그대로 둔다", async () => {
   await queue(world.repo, waitRow("plain", world.repo), wait("b", { registeredAt: 3 }), wait("a", { registeredAt: 2 }))

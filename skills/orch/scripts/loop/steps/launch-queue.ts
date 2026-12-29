@@ -60,10 +60,12 @@ import { handoffHold } from "../../lib/distribution/handoff-hold.ts"
 import { lastLaunchOfTask, latestTerminal, launchForRetry, launchHistory, recordHistory } from "../../lib/launch/launch-history.ts"
 import {
   editLaunchWaits,
+  folderBlocks,
   launchClaimActive,
   launchWaitRoot,
   heldText,
   launchWaits,
+  newLocalLaunch,
   newWorkOfSpec,
   nextLaunchWait,
   openPrGate,
@@ -88,6 +90,7 @@ import { checkPostponed, type LookupRound, reconcileWaitingAssignments, recoverA
 import type { Launch } from "../../lib/launch/launched-workers.schema.ts"
 import { launchesAt, readLaunch, recordLaunch } from "../../lib/launch/launched.ts"
 import { describeWaiter, earlierWaiter, TURN_BUSY_MS, waitingRepositories } from "../../lib/machine/launch-turn.ts"
+import { waitingForFolder } from "../../lib/layout/folder-wait.ts"
 import { launchBlock, observe, reserveWorker } from "../../lib/machine/machine-capacity.ts"
 import { growIntervalSec } from "../../lib/machine/machine-config.ts"
 import { workSplit } from "../../lib/machine/work-mode.ts"
@@ -638,6 +641,7 @@ export async function retryLaunchWaits(
             entry.lastTry = { at, reason: retry.reason, cause: "other" }
           }
           if (retry.args && retry.worktree) {
+            entry.folderNew ??= newLocalLaunch(entry)
             entry.args = retry.args
             entry.worktree = retry.worktree
           }
@@ -757,8 +761,9 @@ export async function retryLaunchWaits(
           }
           continue
         }
+        const moving = waitingForFolder(repo)
         const next = nextLaunchWait(
-          rows.filter((row) => !interrupted.has(row.id)),
+          rows.filter((row) => !folderBlocks(row, moving) && !interrupted.has(row.id)),
           clock(),
         )
         // 정리가 아직 끝나지 않은 항목은 같은 틱에 두 번 띄워 보지 않는다
@@ -858,7 +863,8 @@ export async function retryLaunchWaits(
     await tellLostSpecs()
     await syncHold()
     const rows = launchWaits(repo)
-    const turnRows = rows.filter((row) => !skip.has(row.id))
+    const moving = waitingForFolder(repo)
+    const turnRows = rows.filter((row) => !folderBlocks(row, moving) && !skip.has(row.id))
     const told = new Set(rows.filter((row) => row.outcome).map((row) => row.id))
     for (const row of rows) {
       if (!accepts(row)) {
@@ -868,6 +874,7 @@ export async function retryLaunchWaits(
       if (row.outcome) {
         await sendOutcome(row)
       } else if (
+        !folderBlocks(row, moving) &&
         row.notifiedAt === null &&
         !row.cloudSpecLost &&
         row.claimedAt === undefined &&

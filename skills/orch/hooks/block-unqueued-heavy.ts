@@ -6,7 +6,7 @@
 // 설정: <orch 루트>/config.json 의 heavy 절
 //     require_slot  감싸야 하는 명령의 JS 정규식 목록. 없거나 비었으면 아무것도 막지 않는다
 //     light         그 가운데 감싸지 않아도 되는 가벼운 호출
-//     설정이 없거나 읽지 못하거나 값이 틀리면 막지 않는다. 값이 틀리면 `orch slot heavy` 도 2 로 끝나 안내대로 부를 수 없다.
+//     설정이 없거나 값이 틀리면 막지 않는다. 설정 파일을 읽지 못하면 막는다. 값이 틀리면 `orch slot heavy` 도 2 로 끝나 안내대로 부를 수 없다.
 //     orch 루트는 주 checkout 의 `.orch` 이고 워크트리도 그것을 쓴다. ORCH_DIR 은 그 저장소 안을 가리킬 때만 따른다.
 //
 // 판정:
@@ -32,9 +32,9 @@
 //
 // 사전 확인(lib/bash-rules.ts)이 unqueuedHeavy 를 훅 프로세스에서 바로 부른다. 그래서 여기서는 파일만 읽고(git 은 두 작업 폴더에 설정이 함께 있을 때만 띄운다), 무거운 import 는 main 안에서 한다.
 
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync } from "node:fs"
 import { resolve } from "node:path"
-import { configOf, expandHome } from "./lib/repo-config.ts"
+import { ConfigUnreadable, expandHome, readRepoConfig } from "./lib/repo-config.ts"
 import { ASSIGNMENT, layers, programName } from "../scripts/core/shell-args.ts"
 import { directRun, heredocBody, hookInvocation, MAX_PATH, type Heredoc } from "./shell-text.ts"
 
@@ -523,10 +523,10 @@ function rulesFrom(value: unknown): RegExp[] {
 }
 
 function rulesOf(dir: string): Rules | null {
+  const found = readRepoConfig(dir)
+  if (!found) return null
   try {
-    const found = configOf(dir)
-    if (!found) return null
-    const heavy = JSON.parse(readFileSync(found.file, "utf8")).heavy
+    const heavy = JSON.parse(found.text).heavy
     const required = rulesFrom(heavy?.require_slot)
     return required.length > 0 ? { required, light: rulesFrom(heavy.light) } : null
   } catch {
@@ -739,19 +739,22 @@ function reasonOf({ wrapped }: Unqueued): string {
 // 훅 입력을 읽어 막을 때만 거절 JSON 을 낸다. 늘 0 이다. 테스트는 readInput 으로 입력을 넘겨 이 프로세스에서 부른다
 export async function main(readInput?: () => string): Promise<number> {
   const invocation = hookInvocation(readInput?.())
-  const found = invocation && unqueuedHeavy(invocation.command, invocation.cwd)
-  if (!found) return 0
-  const config = configOf(found.dir)
-  if (!config) return 0
+  let reason: string
   try {
-    // 안내한 `orch slot heavy` 가 이 설정으로 돌 수 있을 때만 막는다. file 을 주면 git 을 띄우지 않는다
-    const { loadConfig } = await import("../scripts/lib/config.ts")
+    const found = invocation && unqueuedHeavy(invocation.command, invocation.cwd)
+    if (!found) return 0
+    const config = readRepoConfig(found.dir)
+    if (!config) return 0
+    // 안내한 `orch slot heavy` 가 이 설정으로 돌 수 있을 때만 막는다
+    const { validateConfig } = await import("../scripts/lib/config.ts")
     const { compileHeavy } = await import("../scripts/core/heavy.ts")
-    compileHeavy(loadConfig(config.root, { file: config.file }).heavy)
-  } catch {
-    return 0
+    compileHeavy(validateConfig(config.root, config.file, JSON.parse(config.text)).heavy)
+    reason = reasonOf(found)
+  } catch (error) {
+    if (!(error instanceof ConfigUnreadable)) return 0
+    reason = error.message
   }
-  const decision = { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reasonOf(found) }
+  const decision = { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason }
   process.stdout.write(JSON.stringify({ hookSpecificOutput: decision }) + "\n")
   return 0
 }

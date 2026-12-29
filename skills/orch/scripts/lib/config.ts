@@ -79,6 +79,11 @@ export function loadConfig(repo: string, opts: { file?: string } = {}): Config {
     rethrowUnavailable(e)
     throw new ConfigError(`설정 파일을 읽지 못했다: ${file}: ${(e as Error).message}`)
   }
+  return validateConfig(repo, file, parsed)
+}
+
+// Bash 훅은 작업 폴더 이동을 기다려 읽은 내용을 그대로 검사한다.
+export function validateConfig(repo: string, file: string, parsed: unknown): Config {
   if (!isObject(parsed)) throw new ConfigError(`${file} 의 최상위는 객체여야 한다`)
   const gone = REMOVED_SECTIONS.filter(({ section }) => Object.hasOwn(parsed, section))
   if (gone.length > 0)

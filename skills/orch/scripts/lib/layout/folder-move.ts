@@ -7,6 +7,7 @@
 //   root.json         이동 표시
 //   folder-last.json  마지막 결과
 //   folder-hold.json  되돌린 저장소의 보류
+//   folder-wait.json  자동 이동을 기다린 시각과 알림 여부
 //   folder-ask.json   상주 루프에 맡긴 일
 //   late-<시각>/       옮길 자리에 누가 만든 폴더. 지우지 않고 여기 둔다(lib/cleanup/late-records.ts 가 읽는다)
 //
@@ -21,6 +22,7 @@
 
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs"
 import { basename, dirname, join } from "node:path"
+import { parseFolderWait, type FolderWait } from "./folder-wait.schema.ts"
 import { parseFolderAsk, type FolderAsk } from "./folder-ask.schema.ts"
 import type { FolderHold } from "./folder-hold.schema.ts"
 import { parseFolderResult, type FolderResult } from "./folder-last.schema.ts"
@@ -73,6 +75,7 @@ function put(main: string, name: WorkFolderName, rel: string, value: unknown): v
   renameSync(temporary, join(main, name, rel))
 }
 
+const WAIT = `${GATE}/folder-wait.json`
 const HOLD = `${GATE}/folder-hold.json`
 const ASK = `${GATE}/folder-ask.json`
 
@@ -88,6 +91,23 @@ function change(main: string, name: WorkFolderName, work: () => void): boolean {
   return holdMover(join(gateOf(main, name), "mover.lock"), work) !== null
 }
 
+export const readFolderWait = (main: string): FolderWait | null => parseFolderWait(readJson(join(main, OLD_FOLDER, WAIT)))
+
+export function resetFolderWait(main: string): void {
+  if (existsSync(join(main, OLD_FOLDER, WAIT))) updateFolderWait(main, () => null)
+}
+
+const clearWait = (main: string, name: WorkFolderName) => rmSync(join(main, name, WAIT), { force: true })
+
+// 보류와 같은 잠금 안에서 읽고 쓴다. 이동하거나 보류한 뒤 옛 시각을 되살리지 않는다.
+export function updateFolderWait(main: string, update: (before: FolderWait | null) => FolderWait | null): void {
+  change(main, OLD_FOLDER, () => {
+    const next = folderHeld(main, OLD_FOLDER) ? null : update(readFolderWait(main))
+    if (next) put(main, OLD_FOLDER, WAIT, next)
+    else clearWait(main, OLD_FOLDER)
+  })
+}
+
 export function markFolderNotified(main: string, name: WorkFolderName, at: string): boolean {
   return change(main, name, () => {
     const last = readFolderResult(main, name)
@@ -98,7 +118,10 @@ export function markFolderNotified(main: string, name: WorkFolderName, at: strin
 export function setFolderHold(main: string, name: WorkFolderName, on: boolean): boolean {
   return change(main, name, () => {
     if (!on) rmSync(join(main, name, HOLD), { force: true })
-    else if (!folderHeld(main, name)) putHold(main, name)
+    else {
+      if (!folderHeld(main, name)) putHold(main, name)
+      clearWait(main, name)
+    }
   })
 }
 
@@ -203,6 +226,7 @@ function setAside(main: string, base: WorkFolderName, record: FolderMoveRecord):
 function finish(main: string, name: WorkFolderName, record: FolderMoveRecord): FolderResult {
   const late = setAsidePlaces(main, name, record)
   const result: FolderResult = { at: new Date().toISOString(), outcome: name === NEW_FOLDER ? "moved" : "reverted", late, notified: false }
+  clearWait(main, name)
   step("결과", () => put(main, name, LAST, result))
   rmSync(join(main, name, ASK), { force: true })
   if (name === OLD_FOLDER) step("이동 표시 지우기", () => rmSync(join(main, name, FOLDER_MARK), { force: true }))

@@ -7,17 +7,17 @@
 import { readFileSync } from "node:fs"
 import { DEFAULT_SKIP_OPTIONS, isOptionName, shapeWords } from "../../scripts/core/approval-command.ts"
 import { machineConfigPath } from "../../scripts/lib/machine/machine.ts"
-import { configOf } from "./repo-config.ts"
+import { readRepoConfig } from "./repo-config.ts"
 
 export type ApprovalSettings = { shapes: string[][]; skip: string[]; problems: string[] }
 
 const KEYS = ["commands", "skip_options"]
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value)
 
-function readInto(file: string, found: ApprovalSettings): void {
+function readInto(file: string, found: ApprovalSettings, text?: string): void {
   let config: unknown
   try {
-    config = JSON.parse(readFileSync(file, "utf8"))
+    config = JSON.parse(text ?? readFileSync(file, "utf8"))
   } catch (error) {
     const { code, message } = error as NodeJS.ErrnoException
     if (code !== "ENOENT" && code !== "ENOTDIR") found.problems.push(`${file}: ${message.split("\n")[0]}`)
@@ -52,16 +52,14 @@ function readInto(file: string, found: ApprovalSettings): void {
 export function approvalSettings(dirs: Iterable<string>): ApprovalSettings {
   const settings: ApprovalSettings = { shapes: [], skip: [...DEFAULT_SKIP_OPTIONS], problems: [] }
   const files = new Set([machineConfigPath()])
+  readInto(machineConfigPath(), settings)
   for (const dir of new Set(dirs)) {
-    try {
-      const found = configOf(dir)
-      if (found) files.add(found.file)
-    } catch (error) {
-      // 작업 폴더를 옮기는 중이거나 어느 폴더인지 정하지 못했다
-      settings.problems.push(error instanceof Error ? error.message : String(error))
+    const found = readRepoConfig(dir)
+    if (found && !files.has(found.file)) {
+      files.add(found.file)
+      readInto(found.file, settings, found.text)
     }
   }
-  for (const file of files) readInto(file, settings)
   return settings
 }
 

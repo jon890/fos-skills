@@ -2,7 +2,7 @@
 // 저장소는 임시 폴더에 `.git` 과 설정 파일만 만들어 흉내 내고, Orca 는 worker 목록만 답하는 메모리 가짜다. 승인 카드는 board-approval.ts 의 main 으로 실제로 올리고 닫는다.
 
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { after, beforeEach, describe, test } from "node:test"
@@ -526,13 +526,19 @@ describe("설정", () => {
     await denies(SEND)
   })
 
+  test("설정 링크가 끊기면 승인 검사를 건너뛰지 않고 명령을 막는다", async () => {
+    rmSync(configFile(), { force: true })
+    symlinkSync("lost.json", configFile())
+    assert.match(await denies(SEND), /config\.json/)
+  })
+
   test("이름을 옮긴 작업 폴더의 설정도 읽고, 어느 폴더인지 정하지 못하면 이유를 알린다", async () => {
     const moved = join(repo, ".foreman")
     mkdirSync(join(moved, "store-gate"), { recursive: true })
     writeFileSync(join(moved, "config.json"), JSON.stringify({ approval: { commands: ["chat send"] } }))
     writeFileSync(join(moved, "store-gate", "root.json"), "{}")
     // 옮긴 뒤 옛 폴더에 추적하지 않는 파일이 남아 있어 정할 수 없다
-    assert.match((await verdict(SEND)).notice ?? "", /STATE-FOLDER/)
+    assert.match((await verdict(SEND)).denied ?? "", /STATE-FOLDER/)
     renameSync(join(repo, ".orch"), join(root, `old-${count}`))
     assert.match(await denies(SEND), /승인 기록이 있어야/)
   })

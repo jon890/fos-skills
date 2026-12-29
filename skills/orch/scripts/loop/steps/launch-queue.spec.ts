@@ -680,7 +680,10 @@ async function checkQueuedLaunch(loopOwnsRepo: boolean, customRoot?: "absolute" 
       env: { ...fakeEnv, ORCH_SCRIPTS_DIR: SCRIPTS, ORCH_ENTRY_HOP: undefined, ORCH_CONTEXT: undefined, ORCH_OUTPUT: undefined, ORCH_DIR: undefined },
     })
     assert.equal(listed.code, 0, listed.stdout + listed.stderr)
-    assert.deepEqual(JSON.parse(listed.stdout), launchWaits(repo))
+    // 기존 워크트리로 이어 띄운다는 판단은 대기열에만 저장한다. 설정이 없는 곳의 공개 출력은 그대로다.
+    const [{ folderNew, ...shown }] = launchWaits(repo)
+    assert.equal(folderNew, false)
+    assert.deepEqual(JSON.parse(listed.stdout), [shown])
     const loopRepo = loopOwnsRepo ? repo : other
     const loopRoot = join(loopRepo, customRoot ? "custom-orch" : ".orch")
     const orchDirOverride = customRoot === "absolute" ? loopRoot : customRoot === "relative" ? "custom-orch" : undefined

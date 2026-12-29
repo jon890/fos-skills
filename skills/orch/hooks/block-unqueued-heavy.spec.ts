@@ -1,14 +1,16 @@
 // 감싸지 않은 무거운 명령을 막는 규칙의 판정과, 안내하는 감싼 명령을 본다. 저장소는 임시 폴더에 `.git` 과 설정 파일만 만들어 흉내 낸다.
 
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, realpathSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, before, describe, test } from "node:test"
 import { compileHeavy } from "../scripts/core/heavy.ts"
 import { classify, laneOf, weightOf } from "../scripts/slot/heavy-slot.ts"
+import { beforeRead, moveFolder } from "../tests/helpers/moved-folder.ts"
 import { inProcess } from "../tests/helpers/in-process.ts"
 import { Lexer, main, unqueuedHeavy } from "./block-unqueued-heavy.ts"
+import { readRepoConfig } from "./lib/repo-config.ts"
 import { matchingRules } from "./lib/bash-rules.ts"
 
 // 도움말(orch slot heavy --help)의 예시에, 쓰는 저장소의 light 에 있는 `cd` 와 `echo` 를 더했다
@@ -443,6 +445,53 @@ describe("설정을 읽는 저장소", () => {
     passes("cd backend && ./gradlew test", plain)
     passes("./gradlew test", root)
     passes("./gradlew test", join(root, "없는-폴더"))
+  })
+
+  test("설정이 없는 저장소에서 위치를 확인하는 사이 폴더가 옮겨져도 통과한다", async () => {
+    const dir = makeRepo("moving-empty")
+    mkdirSync(join(dir, ".orch"))
+    const result = await beforeRead(
+      join(dir, ".orch/config.json"),
+      () => moveFolder(dir),
+      () => readRepoConfig(dir),
+      1,
+      "lstatSync",
+    )
+    assert.equal(result, null)
+  })
+
+  test("옛 위치가 표지 파일이어도 가벼운 명령은 사전 확인에서 끝난다", () => {
+    const dir = makeRepo("moved-marker", JSON.stringify({ heavy: HEAVY, approval: { commands: ["chat send"] } }))
+    moveFolder(dir)
+    assert.deepEqual(
+      matchingRules(inputOf("ls", dir)).map(({ file }) => file),
+      [],
+    )
+  })
+
+  test("설정을 열기 직전에 폴더가 옮겨지면 새 경로에서 다시 읽는다", () => {
+    const dir = makeRepo("moving", JSON.stringify({ heavy: HEAVY }))
+    const files: string[] = []
+    const config = readRepoConfig(dir, (file) => {
+      files.push(file)
+      if (files.length === 1) {
+        renameSync(join(dir, ".orch"), join(dir, ".foreman"))
+        mkdirSync(join(dir, ".foreman/store-gate"))
+        writeFileSync(join(dir, ".foreman/store-gate/root.json"), "{}")
+      }
+      return readFileSync(file, "utf8")
+    })
+    assert.deepEqual(files, [join(dir, ".orch/config.json"), join(dir, ".foreman/config.json")])
+    assert.deepEqual(JSON.parse(config!.text).heavy, HEAVY)
+  })
+
+  test("설정 링크가 끊기면 사전 확인과 무거운 명령 검사 모두 통과시키지 않는다", async () => {
+    const dir = makeRepo("dangling", "{}")
+    const file = join(dir, ".orch/config.json")
+    rmSync(file)
+    symlinkSync("lost.json", file)
+    assert.match((await reasonOf("./gradlew test", dir)) ?? "", /config\.json/)
+    assert.ok(matchingRules(inputOf("./gradlew test", dir)).some(({ file }) => file === "block-unqueued-heavy.ts"))
   })
 
   test("읽지 못하거나 값이 틀린 설정은 통과한다. 대기열이 거절할 설정도 같다", async () => {
