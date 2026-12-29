@@ -2,12 +2,13 @@
 // 프로세스를 띄우지 않는다. pid 생존(process.kill 신호 0)은 t.mock 으로, ps 와 git 은 lib/proc 의 withRun 으로 답한다.
 
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { afterEach, beforeEach, describe, test } from "node:test"
 import type { TestContext } from "node:test"
-import { isLoopProcess, loopFile, tickPids, loopStatus, recheckMs, registerRun, registeredRuns } from "./loop.ts"
+import { isLoopProcess, loopFile, tickPids, loopStatus, recheckMs, registerRun, readRunEntries, registeredRuns } from "./loop.ts"
+import { stateFile } from "../state-layout.ts"
 import { withRun } from "../proc.ts"
 import type { RunOptions, RunResult, Runner } from "../proc.ts"
 import { linkedWorktree, repoGit } from "../../../tests/helpers/repo-git.ts"
@@ -83,6 +84,54 @@ test("Run 등록은 코디네이터 터미널을 보존하고 --start 재등록 
     assert.deepEqual(registeredRuns(repo), [{ run: "r", specs_dir: "specs", registered_at: registeredRuns(repo)[0].registered_at, coordinator_terminal: "term_first" }])
     registerRun(repo, "r", null, false, "term_current")
     assert.equal(registeredRuns(repo)[0].coordinator_terminal, "term_current")
+  }))
+
+test("등록 폴더가 없으면 빈 목록이고, 등록 시각이 이른 Run 이 앞이다", () =>
+  faked(() => {
+    assert.deepEqual(readRunEntries(repo), { ok: true, entries: [] })
+    assert.deepEqual(registeredRuns(repo), [])
+    registerRun(repo, "run_b", null, false, null, "2026-02-01T00:00:00.000Z")
+    registerRun(repo, "run_a", null, false, null, "2026-01-01T00:00:00.000Z")
+    const read = readRunEntries(repo)
+    assert.equal(read.ok, true)
+    if (!read.ok) return
+    assert.deepEqual(
+      read.entries.map((entry) => entry.run),
+      ["run_a", "run_b"],
+    )
+    assert.deepEqual(
+      registeredRuns(repo).map((entry) => entry.run),
+      ["run_a", "run_b"],
+    )
+  }))
+
+test("깨진 등록 파일은 빈 등록으로 보지 않고, 기존 조회는 그 파일을 건너뛴다", () =>
+  faked(() => {
+    registerRun(repo, "run_a", null)
+    const folder = String(stateFile(repo, "loop-runs"))
+    writeFileSync(join(folder, "broken.json"), "{")
+    assert.deepEqual(
+      registeredRuns(repo).map((entry) => entry.run),
+      ["run_a"],
+    )
+    assert.deepEqual(readRunEntries(repo), { ok: false })
+    for (const name of readdirSync(folder)) unlinkSync(join(folder, name))
+    writeFileSync(join(folder, "broken.json"), "{")
+    assert.deepEqual(registeredRuns(repo), [])
+    assert.deepEqual(readRunEntries(repo), { ok: false })
+  }))
+
+test("등록 폴더를 열지 못하면 빈 배열로 두지 않고, 기존 조회는 빈 배열을 유지한다", () =>
+  faked(() => {
+    registerRun(repo, "run_a", null)
+    const folder = String(stateFile(repo, "loop-runs"))
+    chmodSync(folder, 0)
+    try {
+      assert.deepEqual(registeredRuns(repo), [])
+      assert.deepEqual(readRunEntries(repo), { ok: false })
+    } finally {
+      chmodSync(folder, 0o755)
+    }
   }))
 
 function ago(seconds: number): string {

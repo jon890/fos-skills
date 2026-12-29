@@ -14,6 +14,7 @@
 //   renew 를 주면 registered_at 을 지금으로 새로 쓴다. 살아 있는 루프 없이 --start 한 세션이 자기 등록이 살아 있음을 알리는 데 쓴다
 //   (loop/lifecycle.ts 머리 주석의 「Run」).
 //   registeredRuns 는 registered_at 이 이른 순(같으면 Run id 순)이다. 앞이 주 Run 이다. 읽지 못한 파일은 건너뛴다.
+//   readRunEntries 는 같은 순서다. 등록 폴더가 없을 때만 빈 목록이고, 폴더나 파일을 읽지 못하면 실패다. 기존 호출자는 registeredRuns 를 그대로 쓴다.
 //
 // 생존(loopStatus): loop.json 이 있고, pid 가 살아 있고(lib/process.ts 의 alive), alive_at 이 now 에서 max(3 × tick_sec, 120) 초 안이고,
 //   그 pid 가 다른 프로그램의 것으로 확인되지 않으면(isStateLoop 이 false 가 아니면) 살아 있다. 죽은 루프의 pid 를 다른 프로세스가 곧바로
@@ -113,6 +114,10 @@ export function isRegistered(repo: string, run: string, rootOverride?: string): 
   return runFile(repo, run, rootOverride).read(readRunFile)?.run === run
 }
 
+function byRegistration(a: RunEntry, b: RunEntry): number {
+  return a.registered_at < b.registered_at ? -1 : a.registered_at > b.registered_at ? 1 : a.run < b.run ? -1 : a.run > b.run ? 1 : 0
+}
+
 export function registeredRuns(repo: string, rootOverride?: string): RunEntry[] {
   const entries = stateFile({ repo, dir: rootOverride }, "loop-runs").read((dir) => {
     let names: string[]
@@ -127,7 +132,45 @@ export function registeredRuns(repo: string, rootOverride?: string): RunEntry[] 
       .filter((e): e is RunEntry => e !== null)
       .map((e) => ({ ...e, specs_dir: e.specs_dir && liveSetting(mainCheckout(repo), e.specs_dir) }))
   })
-  return entries.sort((a, b) => (a.registered_at < b.registered_at ? -1 : a.registered_at > b.registered_at ? 1 : a.run < b.run ? -1 : a.run > b.run ? 1 : 0))
+  return entries.sort(byRegistration)
+}
+
+// 등록이 없으면 빈 목록이다. 폴더를 열지 못하거나 등록 파일이 깨졌으면 실패다. 실패를 빈 목록으로 바꾸지 않는다.
+export type RunRead = { ok: true; entries: RunEntry[] } | { ok: false }
+
+export function readRunEntries(repo: string, rootOverride?: string): RunRead {
+  try {
+    const entries = stateFile({ repo, dir: rootOverride }, "loop-runs").read((dir) => {
+      let names: string[]
+      try {
+        names = readdirSync(dir)
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return []
+        throw error
+      }
+      const parsed: RunEntry[] = []
+      for (const name of names) {
+        if (!name.endsWith(".json")) continue
+        const entry = readRunEntry(join(dir, name))
+        if (entry === "missing") continue
+        if (entry === "bad") throw new Error("등록 파일을 읽지 못했다")
+        parsed.push(entry)
+      }
+      return parsed
+    })
+    return { ok: true, entries: entries.sort(byRegistration) }
+  } catch {
+    return { ok: false }
+  }
+}
+
+// 읽는 사이에 지워진 파일은 등록이 아니다. 깨졌거나 열지 못하면 실패다.
+function readRunEntry(file: string): RunEntry | "missing" | "bad" {
+  try {
+    return parseRunEntry(JSON.parse(readFileSync(file, "utf8"))) ?? "bad"
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? "missing" : "bad"
+  }
 }
 
 export function lockFile(repo: string): StateFile {
