@@ -832,3 +832,12 @@ test("끝내지 못한 이슈를 읽지 못해도 다른 이슈의 목록을 만
   assert.equal(result?.error, undefined)
   assert.equal(w.closed, true)
 })
+
+test("완료 댓글을 단 뒤 근거 PR 의 고친 시각만 달라지면 닫는다", async () => {
+  const w = live({ pendingTask: false })
+  w.live!.after = nth("POST comment", 2, () => {
+    w.prs[9].updated = "2"
+  })
+  await run(w)
+  assert.equal(w.closed, true)
+})

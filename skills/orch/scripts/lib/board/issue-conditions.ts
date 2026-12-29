@@ -556,7 +556,9 @@ export async function readConditions({ repo, slug, budget, canWrite, saved, save
       return { text, prs: fill ? [fill.pr, ...(fill.with ?? [])] : ours ? saved.prs : [] }
     })
     if (row.written) evidence.push({ text: WRITTEN, prs: row.written })
-    return { now, row, evidence, proof: revOf(JSON.stringify([input.prs, input.link, evidence])), marks: marksOf(input, row) }
+    // 댓글이나 라벨만 바뀌어도 갱신 시각은 달라진다
+    const proof = input.prs.map((pr) => ({ ...pr, updatedAt: undefined }))
+    return { now, row, evidence, proof: revOf(JSON.stringify([proof, input.link, evidence])), marks: marksOf(input, row) }
   }
 
   const update = ({ now }: Fresh, after: IssueBody | undefined, mine: Known) => {
