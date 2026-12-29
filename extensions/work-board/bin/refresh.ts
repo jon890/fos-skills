@@ -18,7 +18,7 @@ import { mainCheckout } from "../../../skills/orch/scripts/lib/git.ts"
 
 export type RefreshAnswer = { own: boolean; summary: RefreshSummary | null; reason: string | null }
 type Said = { out: string; err: string }
-type Finished = { skipped?: string; applied?: { failed?: unknown[] } }
+type Finished = { error?: string; unlisted?: string; skipped?: string; applied?: { failed?: unknown[] } }
 
 const USAGE = "사용법: refresh.ts --repo DIR"
 // board-refresh.ts 의 refresh 가 겹쳐서 건너뛸 때 내는 이유
@@ -85,6 +85,8 @@ export async function runRefresh(folder: string, round: (argv: string[]) => Prom
   // 요약을 쓰지 못한 회차와 요약 없이 물러난 회차가 있다. 그때 남아 있는 앞 요약을 이번 결과로 보이지 않는다
   if (finished.skipped === OVERLAPPED) return fresh ? { own: false, summary, reason: null } : refused("다른 새로 고침과 겹쳤는데 그 결과가 남지 않았다")
   if (finished.skipped) return refused(`${finished.skipped} 때문에 새로 고침을 시작하지 않았다`)
+  const error = finished.error ?? finished.unlisted
+  if (error !== undefined && (!summary?.error || summary.round === before || !summary.error.includes(error))) return refused(error || "이유를 알 수 없는 오류로 끝났다")
   if (!summary || summary.round === before) return refused("새로 고침은 끝났지만 결과 요약을 읽지 못했다")
   // 보드를 고치지 못한 것은 요약에 없다
   const failed = finished.applied?.failed?.length ?? 0
