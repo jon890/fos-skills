@@ -11,10 +11,10 @@ import { boardPath } from "../lib/board/board-file.ts"
 import { checkSelfWorker } from "../lib/board/approvals.ts"
 import { BATCH, due as dueUnits, prCount, readCompare, saveCompare, waiting, weight } from "../lib/board/issue-compare.ts"
 import type { Compare, Unit } from "../lib/board/issue-compare.schema.ts"
-import { applyChecks, checkLines, knownChecks, mayChange, readChecks, resumeChecks, tellAlerts, type Round } from "../lib/board/issue-check.ts"
+import { applyChecks, checkLines, knownChecks, mayChange, readChecks, resumeChecks, resetConditions, reportWeek, tellAlerts, type Round } from "../lib/board/issue-check.ts"
 import { emptyConditions, readConditions, type Comparison } from "../lib/board/issue-conditions.ts"
 import { closeByEvidence, writeAccess, type CanWrite } from "../lib/board/issue-evidence.ts"
-import { autoClose, closeByConditions, closeTarget, issueAssessment, readIssues, repoKey } from "../lib/board/issues.ts"
+import { autoClose, closeByConditions, conditionMode, closeTarget, issueAssessment, readIssues, repoKey } from "../lib/board/issues.ts"
 import { announced, consumeRequests, due, hash, publish, questions, refreshStore, recipient, settled, unread } from "../lib/board/refresh-state.ts"
 import { failReason, saveSummary, sentUnits, stuckIssues } from "../lib/board/refresh-summary.ts"
 import { type Finding, type State } from "../lib/board/refresh-state.schema.ts"
@@ -437,7 +437,7 @@ async function askMain(repo: string, data: Compare, found: Comparison, { id, sta
 class NoticeRefused extends Error {}
 
 // 회차 하나의 자리. until 은 GitHub 조회의 시한이다. 나머지는 회차가 채운다. refused 는 대조 자료의 실패가 Orca 의 거절인지다
-export type ListRound = { id: string; start: number; run: string | null; until: number; checked?: number; lines?: string[]; refused?: boolean }
+export type ListRound = { id: string; start: number; run: string | null; until: number; closed?: number; checked?: number; lines?: string[]; refused?: boolean }
 
 // 설정 issues.close_by_conditions 를 켠 저장소에서 이슈의 조건으로 닫을 목록을 새로 만든다.
 // 사용자의 첫 답이 있으면 끝난 조건에 체크도 넣는다. 답이 없으면 읽기만 한다.
@@ -446,6 +446,7 @@ export async function listConditions(repo: string, at: Origin, state: Pick<State
   let busy = false
   const rule = closeByConditions(repo)
   if (rule === "off") {
+    await resetConditions(repo)
     dropUnits(repo)
     if (!state.conditions) return false
     delete state.conditions
@@ -460,6 +461,7 @@ export async function listConditions(repo: string, at: Origin, state: Pick<State
     try {
       const data = readCompare(repo)
       const checks = readChecks(repo)
+      if (conditionMode(repo) === "blocked") throw new Error("설정이나 첫 답을 읽지 못해 이슈를 바꾸지 않는다")
       const canWrite = writeAccess(at.repo, budget)
       const work = { repo, slug: at.repo, budget, canWrite, deadline: round.until, allowed: (key: string) => mayChange(repo, key) }
       const writing: Round = { work, data: checks, saved, run: round.run, checked: 0, lines: [], touched: new Set() }
@@ -468,6 +470,7 @@ export async function listConditions(repo: string, at: Origin, state: Pick<State
         const found = await readConditions({ repo, slug: at.repo, budget, canWrite, saved, save, answers: data.answers, known: knownChecks(checks), restored: checks.restored })
         delete saved.compareError
         save()
+        reportWeek(writing)
         await applyChecks(writing, found)
         save()
         try {
@@ -478,6 +481,7 @@ export async function listConditions(repo: string, at: Origin, state: Pick<State
         }
       } finally {
         // 뒤에서 실패해도 이미 고친 것은 회차의 결과에 센다
+        round.closed = writing.closed
         round.checked = writing.checked
         round.lines = writing.lines
         tellAlerts(writing)
@@ -668,7 +672,7 @@ export async function refresh(repo: string, file: string, auto: boolean, preview
       if (!preview && !result.skipped && !(auto && result.busy))
         saveSummary(repo, loaded, {
           round: round.id,
-          closed: result.closed?.length,
+          closed: (result.closed?.length ?? 0) + (round.closed ?? 0),
           checked: round.checked,
           // Orca 의 거절은 GitHub 조회의 시한이 아니라 회차의 시한으로 본다
           error: failReason(result.error ?? result.unlisted, !result.error && round.refused && result.unlisted === loaded?.conditions?.compareError ? deadline : until),

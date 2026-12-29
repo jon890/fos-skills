@@ -105,6 +105,8 @@ type Reclosure = {
 }
 
 export type IssuesData = {
+  // 조건으로 닫기의 첫 답을 받은 목록 번호. 답 파일이 사라져도 앞선 완료 닫기로 돌아가지 않는다
+  conditionsStarted?: string
   // 저장소와 생성 범위별 기존 항목 id 목록. 이슈 설정을 켠 순간의 목록이고 이 항목에는 이슈를 자동으로 만들지 않는다.
   // 설정을 명령 밖에서 켰으면 처음 필요할 때의 목록이다. `orch board issue` 와 분배는 이 목록을 보지 않고 만든다.
   // 열쇠는 생성 범위가 feature 면 저장소 실경로, all 이면 `all:<저장소 실경로>` 다
@@ -123,7 +125,7 @@ export const emptyIssues = (): IssuesData => ({ baseline: {}, items: {}, closure
 export function parseIssues(value: unknown): IssuesData | null {
   const data = value as Partial<IssuesData>
   if (!data || typeof data !== "object") return null
-  const result: IssuesData = { baseline: data.baseline ?? {}, items: data.items ?? {}, closures: data.closures ?? {} }
+  const result: IssuesData = { ...(data.conditionsStarted ? { conditionsStarted: data.conditionsStarted } : {}), baseline: data.baseline ?? {}, items: data.items ?? {}, closures: data.closures ?? {} }
   for (const rec of Object.values(result.items)) {
     const key = issueKey(rec.issue)
     if (!key) continue

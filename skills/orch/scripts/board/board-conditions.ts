@@ -18,7 +18,7 @@ import { isObject } from "../core/json.ts"
 import { expandArgs } from "../lib/args.ts"
 import { boardPath } from "../lib/board/board-file.ts"
 import { applyAnswers, BATCH, checkAnswers, material, prCount, readCompare, saveCompare, type Accepted } from "../lib/board/issue-compare.ts"
-import { applyChecks, knownChecks, mayChange, readChecks, resumeChecks, tellAlerts, undoCheck, type Round } from "../lib/board/issue-check.ts"
+import { applyChecks, knownChecks, mayChange, readChecks, resumeChecks, reportWeek, tellAlerts, undoCheck, type Round } from "../lib/board/issue-check.ts"
 import { conditionLines, emptyConditions, readConditions, type Conditions } from "../lib/board/issue-conditions.ts"
 import { writeAccess } from "../lib/board/issue-evidence.ts"
 import { closeByConditions } from "../lib/board/issues.ts"
@@ -180,6 +180,7 @@ async function answer(repo: string, board: string, path: string): Promise<number
             restored: checks.restored,
           })
           data.units = found.keep(data.units)
+          reportWeek(round)
           await applyChecks(round, found)
         })
       } catch (e) {
@@ -189,7 +190,8 @@ async function answer(repo: string, board: string, path: string): Promise<number
       saveCompare(repo, data)
       store.save(state)
       const rounds = [...new Set(kept.map((one) => one.unit.round))]
-      if (kept.length || writing?.checked) saveSummary(repo, state, { round: randomUUID(), answers: rounds, checked: writing?.checked, error: failReason(error, deadline) })
+      if (kept.length || writing?.checked || writing?.closed)
+        saveSummary(repo, state, { round: randomUUID(), answers: rounds, closed: writing?.closed, checked: writing?.checked, error: failReason(error, deadline) })
     }
     console.log(`BOARD-CONDITIONS-ANSWER 받은 답 ${kept.length}, 거절한 답 ${rejected.length}, 남은 자료 ${data.units.length}`)
     for (const line of writing?.lines ?? []) console.log(line)

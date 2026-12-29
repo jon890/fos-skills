@@ -1201,3 +1201,30 @@ test("보드에만 있는 이슈는 저장소 조회에 실패한 틱을 넘겨 
   assert.match((await tick(company)).join("\n"), /ISSUE-SKIP feat-h: 보드의 이슈 .* 를 닫기와 댓글 대상에서 뺀다/)
   assert.equal(issueRecords(company).items["feat-h"].state, "skipped")
 })
+
+test("첫 답이 오기 전만 기존 완료 닫기를 허용하고 답을 잃어도 조건을 지나치지 않는다", async () => {
+  for (const mode of ["대기", "시작", "분실", "깨짐"]) {
+    const f = await linked()
+    writeFileSync(f.config, JSON.stringify({ issues: { enabled: true, close_by_conditions: true } }))
+    const state = join(f.repo, ".orch", "state")
+    if (mode !== "대기") writeFileSync(join(state, "issues.json"), JSON.stringify({ ...issueRecords(f), conditionsStarted: "a" }))
+    if (mode === "깨짐") writeFileSync(join(state, "issue-conditions.json"), "{")
+    if (mode === "시작") writeFileSync(join(state, "issue-conditions.json"), JSON.stringify({ start: { at: new Date().toISOString(), list: "a", except: [] }, records: [], claims: {}, told: {} }))
+    setBoard(f, [item(f, { status: "done", "merged-pr": "12" })])
+    await tick(f)
+    assert.equal(issue1(f).state, mode === "대기" ? "closed" : "open", mode)
+  }
+})
+
+test("첫 답이 있어도 계획 안 함은 직접 만든 이슈에서만 유지한다", async () => {
+  for (const login of ["jon890", "other"]) {
+    const f = await linked()
+    writeFileSync(f.config, JSON.stringify({ issues: { enabled: true, close_by_conditions: true } }))
+    writeFileSync(join(f.repo, ".orch", "state", "issue-conditions.json"), JSON.stringify({ start: { at: new Date().toISOString(), list: "a", except: [] }, records: [], claims: {}, told: {} }))
+    patchIssue1(f, { author: login })
+    setBoard(f, [])
+    await tick(f)
+    const lines = await tick(f)
+    assert.equal(issue1(f).state, login === "jon890" ? "closed" : "open", lines.join())
+  }
+})

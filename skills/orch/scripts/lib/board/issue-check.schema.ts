@@ -8,7 +8,7 @@ export const STORED = {
 }
 
 // 사용자가 닫을 목록을 보고 답한 때와 그 목록의 번호. except 는 빼 달라고 한 이슈의 열쇠다. 이 칸이 없으면 이슈를 바꾸지 않는다
-export type Start = { at: string; list: string; except: string[] }
+export type Start = { at: string; list: string; except: string[]; reported?: boolean }
 
 // 체크를 넣거나 뺄 조건. detail 은 조건 아래에 단 설명의 원문이고, 글이나 설명이 달라졌으면 건드리지 않는다. prs 는 근거 PR 이다
 export type Mark = { text: string; detail?: string; prs: number[] }
@@ -29,6 +29,22 @@ export type CheckRecord = {
   at: string
   marks: Mark[]
   // 체크를 넣은 우리 개정의 id. 확인하지 못했으면 없다. 이 뒤에 빠졌다가 다시 들어간 체크는 사람의 것으로 본다
+  // 체크와 같은 회차에 닫을 예정이었으면 끊긴 뒤에도 같은 번호를 쓴다
+  pendingClose?: boolean
+  close?: {
+    token: string
+    login: string
+    reopened: string | null
+    snapshot: string
+    body: string
+    comment?: number
+    sent?: boolean
+    closed?: string
+    cancelled?: boolean
+    opened?: boolean
+    reverted?: boolean
+    manual?: boolean
+  }
   edit?: string
   write?: Write
   // 사람의 글이 가려졌을 수 있다는 알림. told 면 메인 세션이 받았거나 되돌리기가 화면에 냈다. told 가 없으면 지우지 않는다.
@@ -67,6 +83,8 @@ export function parseChecks(value: unknown): Checks {
   for (const one of value.records) {
     if (!isObject(one) || !text(one.id) || !text(one.issue) || !text(one.url) || !["writing", "done", "undoing", "undone"].includes(one.state as string) || !Array.isArray(one.marks)) throw broken()
     if (!one.marks.every((mark) => isObject(mark) && text(mark.text) && Array.isArray(mark.prs))) throw broken()
+    const c = one.close
+    if (c !== undefined && !(isObject(c) && text(c.token) && text(c.login) && text(c.snapshot) && text(c.body) && (c.reopened === null || text(c.reopened)))) throw broken()
     const busy = one.state === "writing" || one.state === "undoing"
     if (busy !== (one.write !== undefined) || (busy && !attempt(one.write))) throw broken()
   }

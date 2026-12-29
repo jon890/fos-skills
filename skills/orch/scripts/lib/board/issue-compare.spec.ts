@@ -616,6 +616,6 @@ test("첫 답을 받은 저장소는 대조 답을 받은 자리에서 체크하
       },
       prepare,
     )
-    assert.deepEqual([w.body, w.comments, w.live!.calls.length], [body, [], body === BODY ? 0 : 3])
+    assert.deepEqual([w.body, w.comments.length, !!w.closed, w.live!.calls.length], [body, body === BODY ? 0 : 1, body !== BODY, body === BODY ? 0 : 5])
   }
 })

@@ -308,7 +308,7 @@ function marksOf(input: Judged, row: ConditionRow): Mark[] {
 }
 
 // 이슈 하나를 새로 읽어 판정한 결과
-export type Fresh = { now: IssueNow; marks: Mark[] }
+export type Fresh = { now: IssueNow; marks: Mark[]; row?: ConditionRow; evidence?: Mark[]; proof?: string }
 
 export type ConditionInput = {
   repo: string
@@ -339,7 +339,7 @@ export type Comparison = {
   // 체크를 넣을 조건이 있는 이슈의 열쇠
   ready: () => string[]
   // 이슈 하나와 근거 PR 을 새로 읽어 다시 판정한다
-  judge: (key: string) => Promise<Fresh>
+  judge: (key: string, final?: boolean) => Promise<Fresh>
   // 새로 읽은 이슈로 목록의 줄을 고친다. after 는 고친 뒤에 읽은 본문이고, 없으면 읽은 그대로다
   update: (fresh: Fresh, after: IssueBody | undefined, known: Known) => void
 }
@@ -391,7 +391,7 @@ export async function readConditions({ repo, slug, budget, canWrite, saved, save
     for (const one of new Set(logins)) if (one && !writers.has(one) && !denied.has(one)) ((await canWrite(one)) ? writers : denied).add(one)
   }
   const talks = new Map<number, IssueComments>()
-  const commits = readRevertCommits(repo, base)
+  let commits = readRevertCommits(repo, base)
   let stateOf: Judged["stateOf"] = () => "unknown"
   const checked = new Map<string, Known>()
   const inputOf = (issue: OpenIssue): Judged => {
@@ -521,22 +521,38 @@ export async function readConditions({ repo, slug, budget, canWrite, saved, save
     relist()
   }
 
-  const ready = () => last.flatMap(({ issue, row }) => (marksOf(inputOf(issue), row).length ? [row.key] : []))
+  const ready = () => last.flatMap(({ issue, row }) => (row.close || marksOf(inputOf(issue), row).length ? [row.key] : []))
 
-  const judgeOne = async (key: string): Promise<Fresh> => {
+  const judgeOne = async (key: string, final = false): Promise<Fresh> => {
     const now = await readIssueNow(slug, byKey.get(key)!.number, query, restored)
     const { issue } = now
     // 연결한 항목도 지금 보드에서 다시 본다
     links.set(key, issueLinks(repo, [key]).get(key)!)
     if (!now.open || !now.authored || now.login !== login) return { now, marks: [] }
-    // 근거로 쓸 PR 과 아직 읽지 않은 PR 을 새로 읽는다
-    const compared = Object.keys(answers[key]?.prs ?? {}).map(Number)
-    await load(issue.prs.filter((pr) => facts.get(pr.number)?.updatedAt !== pr.updatedAt || facts.get(pr.number)!.mark.claims.length || compared.includes(pr.number)).map((pr) => pr.number))
+    await load(issue.prs.map((pr) => pr.number))
+    if (known) checked.set(key, known(key))
     byKey.set(key, issue)
     talks.set(issue.number, now.comments)
-    await allow([...talkers(issue), ...marked(issue).flatMap((pr) => pr.writers ?? [])])
+    const accounts = [...talkers(issue), ...marked(issue).flatMap((pr) => pr.writers ?? [])]
+    if (final) {
+      commits = readRevertCommits(repo, now.base)
+      for (const account of new Set([login, ...accounts])) {
+        if (!account) continue
+        writers.delete(account)
+        denied.delete(account)
+        ;((await canWrite(account, true)) ? writers : denied).add(account)
+      }
+    } else await allow(accounts)
     const [{ row }] = await judge([issue])
-    return { now, marks: marksOf(inputOf(issue), row) }
+    const input = inputOf(issue)
+    const evidence = issueConditions(issue.body).boxes.map(({ text }) => {
+      const fill = row.fill.find((one) => one.text === text)
+      const saved = input.known?.get(text)
+      const ours = saved && checkOwner(now.history?.edits ?? [], saved.edit, text) === "ours"
+      return { text, prs: fill ? [fill.pr, ...(fill.with ?? [])] : ours ? saved.prs : [] }
+    })
+    if (row.written) evidence.push({ text: WRITTEN, prs: row.written })
+    return { now, row, evidence, proof: revOf(JSON.stringify([input.prs, input.link, evidence])), marks: marksOf(input, row) }
   }
 
   const update = ({ now }: Fresh, after: IssueBody | undefined, mine: Known) => {

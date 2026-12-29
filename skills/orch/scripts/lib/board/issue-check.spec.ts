@@ -20,7 +20,7 @@ const sha = (body: string) => createHash("sha256").update(body).digest("hex")
 const stored = (f: ClaimFixture): Checks => JSON.parse(readFileSync(CHECKS(f), "utf8"))
 
 type Hooks = Partial<Pick<NonNullable<World["live"]>, "before" | "after">>
-const live = (extra: Partial<World> = {}, hooks: Hooks = {}): World => ({ ...world(extra), live: { calls: [], ...hooks } })
+const live = (extra: Partial<World> = {}, hooks: Hooks = {}): World => ({ ...world({ pendingTask: true, ...extra }), live: { calls: [], ...hooks } })
 const patches = (w: World) => w.live!.calls.filter((one) => one === "PATCH issue").length
 
 // n 번째로 name 이 불릴 때 한 번만 한다
@@ -410,7 +410,7 @@ test("사람이 설명만 더한 글을 체크 없이 되살렸으면 체크를 
   // 같은 회차의 목록에도 채울 조건으로 보인다
   assert.deepEqual([w.body, first!.rows[0].fill], [DETAIL, [{ text: "조건 하나", pr: 9 }]])
   const found = await rounds(f, w, 1, () => {}, false, LATER)
-  assert.deepEqual([w.body, found!.rows[0].close], [DETAIL.replace("[ ]", "[x]"), true], found!.rows[0].reasons.join())
+  assert.deepEqual([w.body, found!.rows[0].close], [DETAIL.replace("[ ]", "[x]"), false], found!.rows[0].reasons.join())
 })
 
 test("되살린 글을 보낸 직후 끊겨도 이어 받은 회차가 체크를 뺀 것으로 세지 않는다", async () => {
@@ -560,7 +560,8 @@ test("맡은 쪽이 없으면 짧게 맡고 체크한 뒤 맡음 댓글을 지�
   assert.deepEqual([w.body, w.comments, checks.claims], [DONE, [], {}])
   const [record] = checks.records
   assert.deepEqual([record.state, record.marks, record.write, record.edit], ["done", [{ text: "조건 하나", prs: [9] }], undefined, "edit1"])
-  assert.deepEqual([found.rows[0].close, found.rows[0].fill], [true, []])
+  assert.deepEqual([found.rows[0].close, found.rows[0].fill], [false, []])
+  assert.match(found.rows[0].reasons.join(), /댓글에 끝나지/)
   const summary = JSON.parse(readFileSync(join(f.repo, ".orch", "state", "refresh-summary.json"), "utf8"))
   assert.equal(summary.checked, 0)
 })
@@ -657,7 +658,7 @@ test("알림으로 끝난 기록이어도 사람이 뺐다가 다시 넣은 체�
 test("체크를 넣은 바로 그 회차에도 넣은 체크를 우리 것으로 알아보고 다른 되돌려진 PR 때문에 의심하지 않는다", async () => {
   const w = live({ body: "- [ ] 하나", prs: { 8: { revertedBy: [10] }, 9: { body: marked(["하나"]) } } })
   const { found } = await run(w)
-  assert.deepEqual([w.body, found.rows[0].close], ["- [x] 하나", true], found.rows[0].reasons.join())
+  assert.deepEqual([w.body, found.rows[0].reasons], ["- [x] 하나", ["댓글에 끝나지 않은 할 일이 있다"]], found.rows[0].reasons.join())
 })
 
 test("편집이 20건을 넘어도 우리 개정이 보이면 기록의 PR 을 믿고, 보이지 않으면 되돌려진 PR 을 의심한다", async () => {
@@ -672,7 +673,7 @@ test("편집이 20건을 넘어도 우리 개정이 보이면 기록의 PR 을 �
       for (let n = 1; n <= more; n++) edit(w, `- [x] 하나\n\n글 ${n}`)
       w.total = 30
     })
-    assert.equal(found!.rows[0].close, close, found!.rows[0].reasons.join())
+    assert.equal(found!.rows[0].reasons.filter((reason) => !reason.includes("댓글에 끝나지")).length === 0, close, found!.rows[0].reasons.join())
   }
 })
 
@@ -712,4 +713,69 @@ test("한 회차는 이슈를 세 개까지만 고치려 하고, 오래전에 �
     await applyChecks({ work, data: stored(f), saved, run: null, checked: 0, lines: [], touched: new Set() } as any, found as any)
   })
   assert.deepEqual(seen, [keys[2], keys[3], keys[4]])
+})
+
+test("체크부터 닫기까지 호출 앞뒤에서 끊겨도 완료 댓글과 닫기를 되풀이하지 않는다", async () => {
+  const make = () => live({ pendingTask: false })
+  const points = await steps(make)
+  assert.ok(points.includes("PATCH closed 뒤"))
+  for (const [i, name] of points.entries()) {
+    const { w, checks } = await killed(make, i)
+    const label = i + " " + name
+    // 보내기 직전에 끊기면 응답 유실과 구분할 수 없어 새 댓글을 달지 않는다
+    if (i === points.lastIndexOf("POST comment 앞")) {
+      assert.deepEqual([!!w.closed, w.comments.length], [false, 0], label)
+      continue
+    }
+    assert.deepEqual([w.closed, w.comments.length, w.live!.calls.filter((one) => one === "PATCH closed").length], [true, 1, 1], label)
+    const record = checks.records.find((r) => r.close?.closed)!
+    assert.ok(record, label)
+    assert.match(w.comments[0].body, new RegExp("undo " + record.id))
+    assert.match(w.comments[0].body, /조건 하나: #9/)
+  }
+})
+
+test("완료 댓글을 단 뒤 본문이나 댓글이 달라지면 닫지 않고 완료 댓글을 고친다", async () => {
+  for (const kind of ["본문", "댓글", "근거"]) {
+    const w = live({ pendingTask: false })
+    w.live!.after = nth("POST comment", 2, () => {
+      if (kind === "본문") edit(w, w.body + "\n수정")
+      else if (kind === "댓글") w.comments.push({ id: 200, login: "helper", body: "더 할 일이 있다" })
+      else w.prs[9].revertedBy = [10]
+    })
+    await run(w)
+    assert.ok(!w.closed, kind)
+    assert.match(w.comments[0].body, /닫지 않았/, kind)
+  }
+})
+
+test("직접 다시 열면 남은 체크마다 새 근거를 확인한 뒤에만 다시 닫는다", async () => {
+  const w = live({ pendingTask: false })
+  const f = started(fixture())
+  await rounds(f, w, 3, (i) => {
+    if (i === 2) {
+      assert.ok(w.closed)
+      w.closed = false
+      w.reopened = "2026-12-28T00:30:00Z"
+      w.prs[10] = { body: marked(), mergedAt: "2026-12-28T00:40:00Z" }
+    }
+    if (i === 3) {
+      assert.equal(w.closed, false)
+      w.prs[11] = { body: marked(["조건 둘"]), mergedAt: "2026-12-28T01:40:00Z" }
+    }
+  })
+  assert.equal(w.closed, true)
+  assert.equal(w.comments.length, 2)
+})
+
+test("첫 답 일주일 뒤 사람이 직접 연 이슈를 한 번만 보고한다", async () => {
+  const f = started(fixture())
+  const w = live({ pendingTask: false, run: "run_main" })
+  await rounds(f, w)
+  w.closed = false
+  w.reopened = "2026-12-28T01:00:00Z"
+  await rounds(f, w, 2, () => {}, false, LATER + 7 * 86400000)
+  const reports = w.notices.filter((line) => line.includes("첫 주 결과"))
+  assert.equal(reports.length, 1)
+  assert.match(reports[0], /닫은 이슈 1건, 되돌린 이슈 0건, 사람이 다시 연 이슈 1건/)
 })

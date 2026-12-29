@@ -32,7 +32,7 @@ const LOST_COMMENT = "앞서 단 완료 댓글을 찾지 못해 새로 달지 �
 type Evidence = { reason: string; rev: BodyRevision; source: Login; pr?: number }
 // closed 는 코디네이터에게 알릴 줄이다. approval 은 쓰기 권한자가 이슈에 달면 근거가 인정되는 댓글이다
 export type CloseResult = { closed: string } | { hold: string; approval?: string }
-export type CanWrite = (login: string) => Promise<boolean>
+export type CanWrite = (login: string, fresh?: boolean) => Promise<boolean>
 
 const revision = (doc: Doc): BodyRevision => ({ url: doc.url, id: doc.id, at: doc.edited ?? doc.created, sha: createHash("sha256").update(doc.body).digest("hex") })
 
@@ -82,8 +82,8 @@ const fingerprint = (proof: IssueProof, token: string): string =>
 // 권한은 회차마다 새로 읽고 그 회차 안에서만 나눠 쓴다
 export function writeAccess(slug: string, budget: Pick<RefreshBudget, "rest">): CanWrite {
   const known = new Map<string, boolean>()
-  return async (login) => {
-    if (!known.has(login)) {
+  return async (login, fresh) => {
+    if (fresh || !known.has(login)) {
       const { status, body } = await budget.rest([`repos/${slug}/collaborators/${encodeURIComponent(login)}/permission`])
       if (status !== 200 && status !== 404) throw new Error("저장소 권한을 확인하지 못했다")
       known.set(login, status === 200 && WRITE.includes(String((body as { permission?: unknown } | null)?.permission)))
@@ -110,6 +110,7 @@ async function close(repo: string, key: string, budget: Pick<RefreshBudget, "que
   const proof = await readIssueProof(issue.repo, issue.number, budget.query)
   const allowed = target.allowed(proof.repository, machine.owner)
   if (!allowed.ok) return { hold: allowed.reason }
+  if (target.mode() !== "old" && proof.doc.author?.toLowerCase() !== proof.viewer.toLowerCase()) return { hold: "지금 계정이 만든 이슈가 아니다" }
   if (proof.state !== "OPEN") return { hold: "이슈가 이미 닫혀 있다" }
   if (!proof.reopened) return { hold: "이슈를 다시 연 기록을 찾지 못했다" }
   if (hasOpenTask(proof.doc.body)) return { hold: "이슈 본문에 끝나지 않은 할 일이 있다" }
