@@ -589,3 +589,29 @@ test("닫은 기록은 체크를 먼저 빼고 다시 연다. 응답을 놓쳐�
     assert.match(w.comments[0].body, /되돌렸습니다/)
   }
 })
+
+for (const resume of [false, true]) {
+  test(`완료 댓글 뒤 끊긴 사이 사람이 닫은 이슈는 ${resume ? "다음 회차를 거쳐" : "바로"} 되돌려도 열지 않는다`, async () => {
+    const f = started(fixture())
+    const w: World = { ...world({ body: DONE }), live: { calls: [] } }
+    w.live!.before = (name) => {
+      if (name === "read now" && w.live!.calls.filter((one) => one === "POST comment").length === 2) {
+        w.dead = true
+        throw new Error("완료 댓글 뒤 끊겼다")
+      }
+    }
+    await rounds(f, w)
+    const record = stored(f).records[0]
+    assert.ok(record.close?.comment)
+    assert.ok(!w.live!.calls.includes("PATCH closed"))
+    w.dead = false
+    delete w.live!.before
+    w.closed = true
+    if (resume) await later(f, w)
+    const got = await command(f, w, promptly, ["undo", record.id])
+    assert.equal(got.code, 0, got.err)
+    assert.ok(w.closed)
+    assert.ok(!w.live!.calls.includes("PATCH open"))
+    assert.ok(stored(f).records[0].close?.cancelled)
+  })
+}

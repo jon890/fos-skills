@@ -40,6 +40,8 @@ export type CheckRecord = {
     evidence?: Mark[]
     comment?: number
     sent?: boolean
+    // 완료 댓글과 별개로 닫기 요청을 보내기 직전에 기록한다.
+    requested?: true
     closed?: string
     cancelled?: boolean
     opened?: boolean
@@ -86,7 +88,11 @@ export function parseChecks(value: unknown): Checks {
     if (!isObject(one) || !text(one.id) || !text(one.issue) || !text(one.url) || !["writing", "done", "undoing", "undone"].includes(one.state as string) || !Array.isArray(one.marks)) throw broken()
     if (!one.marks.every((mark) => isObject(mark) && text(mark.text) && Array.isArray(mark.prs))) throw broken()
     const c = one.close
-    if (c !== undefined && !(isObject(c) && text(c.token) && text(c.login) && text(c.snapshot) && text(c.body) && (c.reopened === null || text(c.reopened)))) throw broken()
+    if (
+      c !== undefined &&
+      !(isObject(c) && (c.requested === undefined || c.requested === true) && text(c.token) && text(c.login) && text(c.snapshot) && text(c.body) && (c.reopened === null || text(c.reopened)))
+    )
+      throw broken()
     const busy = one.state === "writing" || one.state === "undoing"
     if (busy !== (one.write !== undefined) || (busy && !attempt(one.write))) throw broken()
   }

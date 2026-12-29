@@ -135,9 +135,10 @@ const kst = (at: string): string => new Date(at).toLocaleString("ko-KR", { timeZ
 const numberOf = (url: string): number => issueRef(url, "")!.number
 
 // 허락은 호출 장부의 잠금을 얻고 보내기 직전에 본다. 잠금을 기다리는 사이 설정이 꺼질 수 있다
-function write(work: Work, key: string, args: string[], after?: Gate["after"]) {
+function write(work: Work, key: string, args: string[], after?: Gate["after"], beforeSend?: () => void) {
   const ready = () => {
     if (!work.allowed(key)) throw new Stopped("설정이 꺼졌거나 사용자의 첫 답이 없어 이슈를 바꾸지 않는다")
+    beforeSend?.()
   }
   return work.budget.rest(args, { after, ready })
 }
@@ -498,7 +499,18 @@ async function finishClose(work: Work, data: Checks, record: CheckRecord, fresh:
     await cancelClose(work, data, record, last.now)
     return false
   }
-  const done = await write(work, key, ["-X", "PATCH", endpoint, "-f", "state=closed", "-f", "state_reason=completed"])
+  const forget = () => {
+    delete c.requested
+    save()
+  }
+  const done = await write(work, key, ["-X", "PATCH", endpoint, "-f", "state=closed", "-f", "state_reason=completed"], undefined, () => {
+    c.requested = true
+    save()
+  }).catch((e: unknown) => {
+    if (unsent(e) && c.requested) forget()
+    throw e
+  })
+  if (done.status >= 400 && done.status < 500) forget()
   if (done.status !== 200 || (done.body as { state?: string })?.state !== "closed") throw new Error("닫은 결과를 확인하지 못했다")
   markClosed(work, data, record)
   return true
@@ -632,12 +644,14 @@ export async function resumeChecks(round: Round): Promise<void> {
       await inLocks(work, record.issue, async () => {
         const now = await readIssueNow(work.slug, numberOf(record.url), query(work))
         const c = record.close!
-        if (now.open && now.issue.reopened !== c.reopened) {
+        if (now.issue.reopened !== c.reopened || (!now.open && !c.requested)) {
           await cancelClose(work, data, record, now)
-        }
-        if (!now.open && now.issue.reopened === record.close!.reopened) {
+        } else if (!now.open) {
           markClosed(work, data, record)
           noteClosed(round, record)
+        } else if (c.requested) {
+          delete c.requested
+          saveChecks(work.repo, data)
         }
       })
     } catch (e) {
@@ -795,7 +809,7 @@ export async function undoCheck(work: Work, data: Checks, id: string, say: (line
   if (pending?.close && !pending.close.closed && !pending.close.cancelled) {
     await inLocks(work, pending.issue, async () => {
       const now = await readIssueNow(work.slug, numberOf(pending.url), query(work))
-      if (!now.open && pending.close!.comment && now.issue.reopened === pending.close!.reopened) markClosed(work, data, pending)
+      if (!now.open && pending.close!.requested && now.issue.reopened === pending.close!.reopened) markClosed(work, data, pending)
       else await cancelClose(work, data, pending, now)
     })
   }
