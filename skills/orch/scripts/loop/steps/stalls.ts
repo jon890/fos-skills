@@ -5,6 +5,7 @@
 //     한 틱의 화면 읽기와 worker-show 는 최대 4개까지 함께 시작한다. 하나가 끝나면 다음 worker 를 읽는다.
 //     상한 뒤의 worker 도 그 틱에서 빠짐없이 읽는다. 자리가 나면 느린 조회가 끝나기를 기다리지 않는다.
 //     판정과 알림은 목록 순서를 유지한다. 그 worker 의 조회와 앞선 판정이 끝나면 뒤 조회를 기다리지 않고 판정한다.
+//     알림과 "계속 진행해" 보내기는 비동기다. 그 동안 다른 조회는 출력을 받고, 시간 초과는 예정된 시각에 돈다.
 //     조회를 끝내지 못한 worker 는 이전 항목을 둔 채 다음 틱에 다시 읽는다.
 //     lastError 가 있으면 error 멈춤이고, 한도 문구면 사용 한도다. 움직임 확인에 넘길 화면은 없다. worker-show 를 읽지 못하면 화면을 읽지 못한 것과 같다.
 //     저장소에 worker-stalled 핸들러가 있으면 그것이 다시 시도시킬지와 횟수를 정한다(templates/hook.ts, 이유는 docs/features/orch/orch-events/flow.md 의 「멈춘 worker」). 핸들러가 없으면 코어 기본이 돈다:
@@ -50,10 +51,10 @@ import { orcaJsonAsync } from "../../lib/orca.ts"
 import { capRefused } from "../../lib/accounts/codex-cap.ts"
 import { stateFile } from "../../lib/state-layout.ts"
 import { lostReason } from "../../lib/pr/conflicts.ts"
-import { run as runCommand } from "../../lib/proc.ts"
+import { runAsync } from "../../lib/proc.ts"
 import type { LimitStop } from "./limit-stops.schema.ts"
 import { shQuote } from "../../lib/py.ts"
-import { sendNotice } from "../../lib/coordinator/run-notice.ts"
+import { sendNoticeAsync } from "../../lib/coordinator/run-notice.ts"
 import { readPause } from "../../lib/worker/pause.ts"
 import { retryStalled } from "../../lib/worker/stall-retry.ts"
 import { backgroundWork, readScreen, screenLines, screenTail, stallHash } from "../../core/screen.ts"
@@ -215,7 +216,7 @@ async function watchStalls(
           const provider = isObject(projection.provider) && typeof projection.provider.id === "string" ? projection.provider.id.trim() : ""
           const text = `사용 한도 ${dispatch} ${terminal}: 사용자에게 묻지 않고 지시서에 재개 절을 쓴 뒤 ${orchWord()} worker relaunch --dispatch ${shQuote(dispatch)} 로 다음 제공자에 넘기고 결과만 알린다. 쓸 제공자가 없다고 거부할 때만 제공자마다 풀리는 시각을 사용자에게 알린다`
           try {
-            sendNotice("WORKER-LIMITED", null, text, run)
+            await sendNoticeAsync("WORKER-LIMITED", null, text, run)
             limitedNotified = true
             recordLimitStop(ctx.repo, dispatch, provider || null)
             if (provider) {
@@ -292,13 +293,14 @@ async function watchStalls(
 }
 
 // 핸들러가 없을 때의 코어 기본(lib/worker/stall-retry.ts). 다시 진행시켰거나 갔는지 모르면 true 다. 보내지 못하면 알림으로 넘긴다
-function coreRetry(ctx: Context, dispatch: string, entry: Stall, runId: string): boolean {
+async function coreRetry(ctx: Context, dispatch: string, entry: Stall, runId: string): Promise<boolean> {
   // 일시 중지한 worker 를 「계속 진행해」 로 다시 움직이지 않는다. 오류는 코디네이터가 본다
   if (readPause(dispatch)) return false
   try {
-    return retryStalled(ctx.repo, { dispatch, state: entry.state, since: entry.since }, ctx.stallErrorRetries, (id, body) => {
-      // 실패하면 받은 글을 그대로 이유로 적으려고 긴 출력으로 부른다. 그 출력은 stderr 에 문맥 줄도 내므로 이유가 든 stdout 을 앞에 둔다
-      const done = runCommand([process.execPath, "--disable-warning=ExperimentalWarning", ORCH_BIN, "worker", "send", "--full", "--dispatch", id, "--body", body])
+    return await retryStalled(ctx.repo, { dispatch, state: entry.state, since: entry.since }, ctx.stallErrorRetries, async (id, body) => {
+      // 실패하면 받은 글을 그대로 이유로 적으려고 긴 출력으로 부른다. 그 출력은 stderr 에 문맥 줄도 내므로 이유가 든 stdout 을 앞에 둔다.
+      // runAsync 라 이 보내기가 이벤트 루프를 점유하지 않는다. 진행 중인 상태 조회는 출력을 받고 시간 초과가 돈다.
+      const done = await runAsync([process.execPath, "--disable-warning=ExperimentalWarning", ORCH_BIN, "worker", "send", "--full", "--dispatch", id, "--body", body])
       const lost = lostReason(done)
       if (lost) log(`orch-loop: ${runId} ${id} 에 이어 하라는 말이 갔는지 모른다(${lost}). 화면이 그대로면 다시 시도한다`)
       // 하던 일이 남은 worker 다. 같은 틱의 steps/codex-cap.ts 가 다른 제공자로 바꾼다
@@ -334,13 +336,13 @@ async function notifyStall(ctx: Context, run: string, row: Record<string, unknow
       { repo: ctx.repo, base, run },
     )
     // 'none' 은 핸들러가 없다는 뜻이다. 그때만 코어 기본이 다시 진행시킨다
-    handled = fired.result === "pass" || (fired.result === "none" && coreRetry(ctx, dispatch, entry, run))
+    handled = fired.result === "pass" || (fired.result === "none" && (await coreRetry(ctx, dispatch, entry, run)))
   } catch (e) {
     log(`orch-loop: worker-stalled 를 내지 못했다: ${oneLine(e)}`)
   }
   if (handled) return true
   try {
-    sendNotice("WORKER-STALLED", null, text, run)
+    await sendNoticeAsync("WORKER-STALLED", null, text, run)
   } catch (e) {
     log(`orch-loop: Orca 알림을 보내지 못했다: ${oneLine(e)}`)
     entry.fired = false

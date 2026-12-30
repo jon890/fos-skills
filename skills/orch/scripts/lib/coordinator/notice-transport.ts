@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { orcaJson } from "../orca.ts"
+import { orcaJson, orcaJsonAsync } from "../orca.ts"
 import { machineDir } from "../machine/machine.ts"
 import { noticeBody } from "../help/notices.ts"
 
@@ -58,33 +58,52 @@ export function noticeOutcome(sent: NoticeDelivery): NoticeResult {
 // options.source 는 payload 의 source 다. 기본 orch-loop 이고 요청 메시지(lib/coordinator/requests.ts)는 orch-request 를 준다. options.extra 는 payload 에 더할 칸이다
 // 본문 끝에는 이 알림을 받은 코디네이터가 할 일을 `다음:` 으로 붙인다(lib/help/notices.ts). 제목과 중복 억제 해시는 붙이기 전 글(options.tail 포함)로 만든다. options.tail 은 할 일 뒤에 둘 줄이고, options.body 는 할 일을 이미 붙인 본문이다
 // 확정 실패와 미확인 모두 중복 억제 기록을 지운다. 미확인을 보낸 것으로 보면 다른 저장소가 재전송을 건너뛴다.
-export function notifyRun(
-  run: string,
-  kind: string,
-  text: string,
-  pr: number | null = null,
-  options: { subject?: string; repo?: string; source?: string; extra?: Record<string, unknown>; tail?: string; body?: string } = {},
-): NoticeResult {
+// notifyRun 은 동기 실행이다. 다른 조회가 진행 중일 수 있는 멈춤 확인은 notifyRunAsync 를 쓴다. 그때는 출력을 읽고 시간 초과가 돈다.
+type NoticeOptions = { subject?: string; repo?: string; source?: string; extra?: Record<string, unknown>; tail?: string; body?: string }
+
+function prepareNotice(run: string, kind: string, text: string, pr: number | null, options: NoticeOptions): { peer: true } | { peer: false; mine: { file: string } | null; args: string[] } {
   const plain = options.tail ? `${text}\n${options.tail}` : text
   const mine = noticeOwner && pr === null ? claim(run, kind, plain, noticeOwner, options.repo) : null
-  if (mine?.peer) return { ok: true, id: "peer" }
-  const args = [
-    "orchestration",
-    "send",
-    "--to",
-    `run:${run}`,
-    "--type",
-    "status",
-    "--subject",
-    options.subject ?? `${kind} ${plain.replace(/\s+/g, " ").slice(0, 80)}`,
-    "--body",
-    [options.body ?? noticeBody(kind, text), ...(options.tail ? [options.tail] : [])].join("\n"),
-    "--payload",
-    JSON.stringify({ source: options.source ?? "orch-loop", kind, pr, ...(options.repo ? { repo: options.repo } : {}), ...options.extra }),
-  ]
-  let sent = orcaJson<Json>([...args, "--from", `run:${run}`])
-  if (!sent.ok && sent.error.includes("consumer_fenced")) sent = orcaJson<Json>(args)
+  if (mine?.peer) return { peer: true }
+  return {
+    peer: false,
+    mine,
+    args: [
+      "orchestration",
+      "send",
+      "--to",
+      `run:${run}`,
+      "--type",
+      "status",
+      "--subject",
+      options.subject ?? `${kind} ${plain.replace(/\s+/g, " ").slice(0, 80)}`,
+      "--body",
+      [options.body ?? noticeBody(kind, text), ...(options.tail ? [options.tail] : [])].join("\n"),
+      "--payload",
+      JSON.stringify({ source: options.source ?? "orch-loop", kind, pr, ...(options.repo ? { repo: options.repo } : {}), ...options.extra }),
+    ],
+  }
+}
+
+function finishNotice(mine: { file: string } | null, sent: NoticeDelivery): NoticeResult {
   const outcome = noticeOutcome(sent)
   if (!outcome.ok && mine) rmSync(mine.file, { force: true })
   return outcome
+}
+
+export function notifyRun(run: string, kind: string, text: string, pr: number | null = null, options: NoticeOptions = {}): NoticeResult {
+  const prepared = prepareNotice(run, kind, text, pr, options)
+  if (prepared.peer) return { ok: true, id: "peer" }
+  let sent = orcaJson<Json>([...prepared.args, "--from", `run:${run}`])
+  if (!sent.ok && sent.error.includes("consumer_fenced")) sent = orcaJson<Json>(prepared.args)
+  return finishNotice(prepared.mine, sent)
+}
+
+// notifyRun 과 같은 알림을 비동기로 보낸다. 멈춤 확인이 다른 worker 의 상태 조회와 겹칠 때 쓴다.
+export async function notifyRunAsync(run: string, kind: string, text: string, pr: number | null = null, options: NoticeOptions = {}): Promise<NoticeResult> {
+  const prepared = prepareNotice(run, kind, text, pr, options)
+  if (prepared.peer) return { ok: true, id: "peer" }
+  let sent = await orcaJsonAsync<Json>([...prepared.args, "--from", `run:${run}`])
+  if (!sent.ok && sent.error.includes("consumer_fenced")) sent = await orcaJsonAsync<Json>(prepared.args)
+  return finishNotice(prepared.mine, sent)
 }
