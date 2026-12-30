@@ -12,7 +12,7 @@ import { stateFile } from "../../lib/state-layout.ts"
 import { acquireQueueLock, releaseQueueLock } from "../../lib/queue/queue-lock.ts"
 import { isQueueCommand, processes } from "../../lib/queue/queue-process.ts"
 import { stopping } from "../../lib/proc.ts"
-import { readTurns } from "../../lib/queue/queue-turn.ts"
+import { readTurns, TURN_PHASES } from "../../lib/queue/queue-turn.ts"
 import { endTurn } from "./pr.ts"
 import { GhRateLimit, withGhRateLimitErrors } from "../../lib/github/gh.ts"
 import { Handover, introduceQueue } from "./handover.ts"
@@ -232,7 +232,7 @@ export async function lockQueue(stepContext: StepContext, state: StepState): Pro
         continue
       }
       const running = readTurns(state.repoDir, (pid) => pid !== process.pid && list.some((p) => p.pid === pid && isQueueCommand(p.command)))
-      if (running.length === 0) {
+      if (running.every((turn) => turn.phase === TURN_PHASES.end)) {
         const late = handover.last()
         if (late) unlockQueue(state)
         return late

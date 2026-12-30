@@ -1363,6 +1363,28 @@ describe("merge-with-finish 넘김", () => {
     has(gone.stdout, `JOIN-DECLINED 6 넘길 큐(pid ${pid}) 가 돌지 않는다`)
   })
 
+  test("머지를 끝낸 큐가 정리 중이면 새 넘김을 쓰지 않고, 방금 쓰고 기다리던 넘김도 끝난다", async (t) => {
+    const c = setup(t)
+    const dir = host(c)
+    const closed = join(dir, "closed")
+    const waiting = await c.wrap(
+      join_("5"),
+      {},
+      {
+        pause: async () => {
+          assert.equal(existsSync(closed), false, "큐가 끝났는데도 다시 기다렸다")
+          writeFileSync(closed, "")
+        },
+      },
+    )
+    assert.equal(waiting.code, 1, both(waiting))
+    has(waiting.stdout, "JOIN-DECLINED 5 큐가 끝났다")
+    const late = await c.wrap(join_("6"))
+    assert.equal(late.code, 1, both(late))
+    has(late.stdout, "JOIN-DECLINED 6 큐가 끝났다")
+    assert.equal(existsSync(join(dir, "6.json")), false)
+  })
+
   test("도는 큐가 쥔 PR 을 넘기면 QUEUE-DUP 으로 아무것도 걸지 않는다", async (t) => {
     const c = setup(t)
     host(c)
