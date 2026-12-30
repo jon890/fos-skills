@@ -76,6 +76,9 @@ import { killGraceMs } from "./env.ts"
 
 export type RunResult = { code: number; stdout: string; stderr: string; timedOut: boolean }
 export type RunOptions = {
+  // 전용 IPC는 요청한 자식에만 연다. 출력 수집이 끝나기 전에도 종료를 알린다.
+  ipc?: (child: ChildProcess) => void
+  spawned?: (pid: number) => void
   cwd?: string
   // process.env 위에 덮는다. 값이 undefined 인 키는 자식 환경에서 지운다.
   env?: Record<string, string | undefined>
@@ -515,7 +518,7 @@ export function runAsyncWith(start: Start, argv: string[], opts: RunOptions, sto
     const group = opts.group ?? false
     let child: ChildProcess
     try {
-      child = start(launch.argv[0], launch.argv.slice(1), { cwd: opts.cwd, env: childEnv(opts.env), stdio: ["pipe", "pipe", "pipe"], detached: group })
+      child = start(launch.argv[0], launch.argv.slice(1), { cwd: opts.cwd, env: childEnv(opts.env), stdio: opts.ipc ? ["pipe", "pipe", "pipe", "ipc"] : ["pipe", "pipe", "pipe"], detached: group })
     } catch (e) {
       resolve(reportFailure(argv, launch.failure(e as NodeJS.ErrnoException, "", ""), deadline))
       return
@@ -543,6 +546,8 @@ export function runAsyncWith(start: Start, argv: string[], opts: RunOptions, sto
     // 파일을 더 열 수 없으면(EMFILE, ENFILE) spawn 은 던지지 않고 파이프가 없는 자식을 돌려준 뒤 error 를 낸다. 띄우지 못한 자식의 파이프는 건드리지 않는다
     if (child.pid === undefined) return
 
+    opts.spawned?.(child.pid)
+    opts.ipc?.(child)
     child.stdout!.on("data", collect(out, "out"))
     child.stderr!.on("data", collect(err, "err"))
     // 자식이 stdin 을 읽기 전에 끝나면 EPIPE 가 난다. 결과는 종료 코드로 판정하므로 무시한다.

@@ -350,6 +350,11 @@ export function orcaJson<T>(args: string[], opts?: OrcaOptions): OrcaData<T> {
   return interpretOrcaJson(args, done, envelope, parsed)
 }
 
+export function terminalResult<T>(args: string[], done: RunResult): OrcaData<T> {
+  const { envelope, parsed } = readStdout(done)
+  return interpretOrcaJson(args, done, envelope, parsed)
+}
+
 // orcaJson 과 같은 봉투를 비동기로 읽는다. 거절돼도 핸들을 다시 묶지 않는다.
 // 상주 루프는 ORCH_LOOP_BOUND 라 orca() 도 거절 뒤에 다시 묶지 않으므로, 루프의 조회 결과는 같다.
 export async function orcaJsonAsync<T>(args: string[], opts?: OrcaOptions): Promise<OrcaData<T>> {
