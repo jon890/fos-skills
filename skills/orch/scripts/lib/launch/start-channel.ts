@@ -11,7 +11,7 @@ export const CHANNEL = "ORCH_START_CHANNEL"
 export const UNSENT = "LAUNCH-NOT-SENT"
 export const UNCERTAIN = "LAUNCH-UNCERTAIN"
 export const RETRY_TIMEOUT_MS = 60 * 60_000
-export type Ticket = { tick: string; repo: string; root?: string; id: string; until: number }
+export type Ticket = { tick: string; repo: string; root?: string; id: string; cloudReturned?: boolean; until: number }
 type Command = { kind: "worker" | "terminal"; args: string[]; timeoutMs: number } | { kind: "codex"; job: CodexJob }
 export type Request = Ticket & { attempt: number; command: Command; cwd: string; env: NodeJS.ProcessEnv }
 export type Reply = RunResult | "unsent" | "unknown"
@@ -70,27 +70,47 @@ export function startGate(tick: string, owns: () => boolean, execute: (r: Reques
   let open = true
   const sent = new Map<string, Promise<Reply>>()
   const rejected = new Set<string>()
+  const firstKind = new Map<string, Command["kind"]>()
+  const refused = new Set<string>()
+  const opened = new Set<string>()
   const accept = (r: Request): Promise<Reply> => {
     if (r.tick !== tick) return Promise.resolve("unsent")
-    const key = JSON.stringify([r.repo, r.root, r.id, r.attempt])
+    const cmd = r.command
+    const row = JSON.stringify([r.repo, r.root, r.id])
+    const first = JSON.stringify([row, cmd.kind, 1])
+    const key = JSON.stringify([row, cmd.kind, r.attempt])
     const previous = sent.get(key)
     if (previous) return previous
-    const cmd = r.command
-    const first = JSON.stringify([r.repo, r.root, r.id, 1])
+    // 터미널 생성 뒤 세션 없이 닫힌 경우에는 대기열에서 확인한 복귀 표시까지 필요하다.
+    const prior = firstKind.get(row)
+    if (prior && prior !== cmd.kind && !(cmd.kind === "worker" && (refused.has(row) || (opened.has(row) && r.cloudReturned)))) return Promise.resolve("unknown")
     if (!open || !owns() || (r.attempt !== 1 && !(r.attempt === 2 && cmd.kind === "worker" && rejected.has(first)))) return Promise.resolve("unsent")
     const left = r.until - now()
     if (!(left > 0)) return Promise.resolve("unsent")
     // 판정부터 spawn까지 await를 두지 않는다. 동기 예외도 다시 보내지 않는다.
+    if (!prior) firstKind.set(row, cmd.kind)
     sent.set(key, Promise.resolve("unknown"))
     const result = execute(r, Math.min(left, cmd.kind === "codex" ? left : cmd.timeoutMs))
       .then((reply): Reply => {
-        if (cmd.kind !== "worker" || reply.code === 0) return reply
+        if (cmd.kind !== "worker") {
+          if (!reply.timedOut && reply.code < 128) {
+            if (cmd.kind === "terminal") {
+              const result = terminalResult(cmd.args, reply)
+              if (result.ok) opened.add(row)
+              else if (result.rejected) refused.add(row)
+            } else if (reply.code === 1) refused.add(row)
+          }
+          return reply
+        }
+        if (reply.code === 0) return reply
         if (reply.timedOut || reply.code >= 128) return "unknown"
         // 전송 오류를 START-FAIL로 쓰면 대기열이 확정 거절로 읽는다.
         const parsed = JSON.parse(reply.stdout)
         const error = parsed?.error ?? parsed?.result?.error
-        const code = error?.code ?? error
-        if (code === "agent_session_operation_unknown" || (!code && !parsed?.failedStage && !parsed?.result?.failedStage)) return "unknown"
+        const raw = typeof error === "string" ? error : error?.code
+        const code = typeof raw === "string" ? raw.trim() : ""
+        const stage = parsed?.failedStage ?? parsed?.result?.failedStage
+        if (code === "agent_session_operation_unknown" || (!code && !(typeof stage === "string" && stage.trim()))) return "unknown"
         if (r.attempt === 1 && code === "selector_not_found") rejected.add(key)
         return reply
       })

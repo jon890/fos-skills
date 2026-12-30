@@ -41,7 +41,13 @@ test("전송을 닫은 뒤에도 중복 요청에는 원래 결과를 주고 새
 })
 
 test("응답이 깨지거나 접수 여부를 모른다고 답하면 시작 실패로 단정하지 않는다", async () => {
-  for (const stdout of ["", "연결 끊김", JSON.stringify({ ok: false, error: { code: "agent_session_operation_unknown" } })]) {
+  for (const stdout of [
+    "",
+    "연결 끊김",
+    JSON.stringify({ error: { message: "connection lost" } }),
+    JSON.stringify({ error: { code: "   " } }),
+    JSON.stringify({ ok: false, error: { code: "agent_session_operation_unknown" } }),
+  ]) {
     const gate = startGate(
       "t",
       () => true,
@@ -50,6 +56,28 @@ test("응답이 깨지거나 접수 여부를 모른다고 답하면 시작 실�
     )
     assert.equal(await gate.accept(request), "unknown")
     assert.equal(await gate.accept({ ...request, attempt: 2 }), "unsent")
+  }
+})
+
+test("클라우드 생성 거절이 확정돼야 같은 행의 일반 시작을 새로 한 번 보낸다", async () => {
+  for (const rejected of [true, false]) {
+    const calls: string[] = []
+    const gate = startGate(
+      "t",
+      () => true,
+      async (r) => {
+        calls.push(r.command.kind)
+        return r.command.kind === "worker" ? success : { ...success, code: 1, timedOut: !rejected, stdout: JSON.stringify({ ok: false, error: { code: "denied" } }) }
+      },
+      () => 0,
+    )
+    const cloud: Request = { ...request, command: { kind: "terminal", args: ["terminal", "create", "--title", "orch-cloud"], timeoutMs: 60000 } }
+    await gate.accept(cloud)
+    const result = await gate.accept(request)
+    await gate.accept(request)
+    await gate.accept(cloud)
+    assert.deepEqual(calls, rejected ? ["terminal", "worker"] : ["terminal"])
+    assert.deepEqual(result, rejected ? success : "unknown")
   }
 })
 

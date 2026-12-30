@@ -29,7 +29,7 @@ import { ownMark } from "../../lib/spec/common-document.ts"
 import { readSpecFrontmatter, retargetReceivedSpec } from "../../lib/spec/spec-frontmatter.ts"
 import type { RunResult } from "../../lib/proc.ts"
 import { main as waitCommand } from "../../worker/launch-wait.ts"
-import { NotSent } from "../../lib/launch/start-channel.ts"
+import { NotSent, startGate, currentTicket, type Ticket } from "../../lib/launch/start-channel.ts"
 import { retryLaunchWaits } from "./launch-queue.ts"
 
 const answer = (stdout = "", code = 0): RunResult => ({ code, stdout, stderr: "", timedOut: false })
@@ -42,7 +42,7 @@ let started: StartInput[]
 let replayed: string[]
 let notices: string[]
 let result: (input: StartInput) => CloudStart
-let replay: (row: LaunchWait) => Promise<RunResult>
+let replay: (row: LaunchWait, ticket?: Ticket) => Promise<RunResult>
 
 function prepare(repo: string): void {
   writeFileSync(join(repo, "spec-common.md"), `${ownMark()}\n\n# 공통\n\n- 작업 규칙을 지킨다.\n`)
@@ -82,9 +82,9 @@ const tick = (repo = world.repo, cloud: false | object = {}) =>
         notices.push(`${kind} ${text}`)
         return { ok: true, id: "sent" }
       },
-      replay: async (row) => {
+      replay: async (row, _run, _from, _skip, ticket) => {
         replayed.push(row.id)
-        return replay(row)
+        return replay(row, ticket)
       },
       cloud: cloud === false ? false : { start: async (input: StartInput) => (started.push(input), result(input)), ...cloud },
     }),
@@ -247,6 +247,43 @@ for (const [name, change, reason] of [
     assert.match(notice, reason)
   })
 }
+
+test("클라우드 터미널을 닫아 세션이 없음을 확인하면 같은 틱에 부모가 일반 시작도 보낸다", async () => {
+  macOpen()
+  await queue(world.repo, wait("a", { cloudFirst: true }))
+  const calls: string[] = []
+  const gate = startGate(
+    "tick",
+    () => true,
+    async (request) => {
+      calls.push(request.command.kind)
+      return answer(request.command.kind === "terminal" ? JSON.stringify({ ok: true, result: { handle: "closed" } }) : "LAUNCHED ctx_local term /worktree")
+    },
+    () => world.now,
+  )
+  const base = { attempt: 1, cwd: world.repo, env: {} }
+  replay = async (_row, ticket) => {
+    assert.ok(ticket?.cloudReturned)
+    const result = await gate.accept({ ...base, ...ticket, command: { kind: "worker", args: ["orchestration", "worker-start"], timeoutMs: 1000 } })
+    assert.ok(typeof result !== "string")
+    return result
+  }
+  process.env.ORCH_START_TICK = "tick"
+  try {
+    await tick(world.repo, {
+      start: async () => {
+        const ticket = currentTicket()
+        assert.ok(ticket)
+        await gate.accept({ ...base, ...ticket, command: { kind: "terminal", args: ["terminal", "create", "--title", "orch-cloud"], timeoutMs: 1000 } })
+        return { kind: "none", reason: "터미널을 닫았다" }
+      },
+    })
+  } finally {
+    delete process.env.ORCH_START_TICK
+  }
+  assert.deepEqual(calls, ["terminal", "worker"])
+  assert.match(notices.join(" "), /LAUNCH-WAIT-STARTED/)
+})
 
 test("클라우드에도 맥에도 자리가 없으면 이유를 남기고 기다리다, 맥의 자리가 나면 한 번만 뜬다", async () => {
   cloudFull()

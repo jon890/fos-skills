@@ -726,7 +726,7 @@ export async function retryLaunchWaits(
     let done: Attempt | null = null
     const attempt: ReplayAttempt = {}
     const tick = process.env.ORCH_START_TICK
-    const ticket = tick ? { tick, repo, root: process.env.ORCH_DIR, id: row.id, until: clock() + RETRY_TIMEOUT_MS } : undefined
+    const ticket = tick ? { tick, repo, root: process.env.ORCH_DIR, id: row.id, cloudReturned: Boolean(row.cloudReturned), until: clock() + RETRY_TIMEOUT_MS } : undefined
     const owns = (child: number) => {
       const entry = launchWaits(repo).find((e) => e.id === row.id)
       if (!ownsQueueLock(lock, held) || entry?.claimedBy !== child || entry.outcome || !launchClaimActive(entry) || (attempt.claim && !sameClaim(entry, attempt.claim))) return false
