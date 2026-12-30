@@ -2,7 +2,7 @@
 import type { ChildProcess } from "node:child_process"
 import { listen, startGate, type Request } from "../lib/launch/start-channel.ts"
 import type { RunOptions, RunResult } from "../lib/proc.ts"
-import { log, oneLine, type Prs } from "./steps/shared.ts"
+import { log, oneLine, relay, type Prs } from "./steps/shared.ts"
 import { launchWaitRoot } from "../lib/launch/launch-queue.ts"
 
 export const CHECK = "ORCH_LAUNCH_CHECK"
@@ -71,7 +71,8 @@ export function overlapChecks(start: (request: Request, ms: number, signal: Abor
             ipc: (child) => listen(child, gate.accept, gate.close),
           }),
         )
-        if (result.code !== 0) log("LAUNCH-WAIT-ERROR " + (result.stderr.trim() || result.code))
+        relay(result)
+        if (result.code !== 0 && !result.stderr.trim() && !/^LAUNCH-WAIT-ERROR .+/m.test(result.stdout)) log("LAUNCH-WAIT-ERROR " + result.code)
       } catch (error) {
         log("LAUNCH-WAIT-ERROR " + oneLine(error))
       } finally {

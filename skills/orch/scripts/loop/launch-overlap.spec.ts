@@ -1,3 +1,7 @@
+import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { setLogFile } from "./steps/shared.ts"
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { EventEmitter } from "node:events"
@@ -196,3 +200,36 @@ for (const reason of ["잠금 상실", "마지막 등록 해제", "인계", "인
     }
   })
 }
+
+test("확인 자식의 실패 원인을 부모 로그에 한 번 남기고 원문이 없을 때만 종료 코드를 쓴다", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] })
+  const dir = mkdtempSync(join(tmpdir(), "overlap-log-"))
+  const file = join(dir, "loop.log")
+  const before = setLogFile(file)
+  t.after(() => {
+    setLogFile(before)
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const tick = channel()
+  const checks = overlapChecks(async () => ok)
+  const results = [
+    { ...ok, code: 1, stdout: "LAUNCH-WAIT-ERROR 시작 기록 실패\n" },
+    { ...ok, code: 2, stderr: "시작 준비 실패\n" },
+    { ...ok, code: 3 },
+  ]
+  const gate = checks.begin(
+    "g-1",
+    "/repo",
+    10,
+    () => true,
+    async () => results.shift()!,
+  )
+  gate.connect(tick.child)
+  tick.child.emit("message", { tick: "g-1", repo: "/repo", branches: null })
+  for (let remaining = results.length; remaining > 0; remaining--) {
+    t.mock.timers.tick(10)
+    await new Promise((resolve) => setImmediate(resolve))
+  }
+  gate.close()
+  assert.deepEqual(readFileSync(file, "utf8").trim().split("\n"), ["LAUNCH-WAIT-ERROR 시작 기록 실패", "시작 준비 실패", "LAUNCH-WAIT-ERROR 3"])
+})
