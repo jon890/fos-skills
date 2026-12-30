@@ -15,6 +15,7 @@ import { keyPath, livePath } from "../folder-paths.ts"
 import { ensure, ensureIgnored, orchDir } from "../paths.ts"
 import { workFolderNamePattern } from "../work-folder.ts"
 import { COMMON_FILE, commonFile, commonRefOf, isOwn, keptOriginal, ownMark } from "../spec/common-document.ts"
+import { WORKER_ARTIFACT_GUIDE } from "../spec/spec.ts"
 import { readSpecFrontmatter, updateSpecFrontmatter } from "../spec/spec-frontmatter.ts"
 
 const TEXT_EXTENSIONS = new Set([".md", ".txt", ".json", ".yaml", ".yml", ".ts", ".tsx", ".js", ".py", ".sh"])
@@ -260,11 +261,23 @@ export function copyWorkerSpec(spec: string, repo: string, worktree: string, com
   return copy(source)
 }
 
+const ORIGINAL_SPEC_LABEL = " 원본 지시서 경로(정리용): "
+
 // 지시서를 복사하고 첫 지시 줄을 그 경로로 바꾼다. 본문에 공통 지시서 경로가 없는 옛 형식도 읽도록 경로를 줄에도 적는다.
 // Task 의 첫 지시 줄에는 정리 명령이 찾는 원본 경로도 남긴다.
 // 쓰지 못하면 던진다. 저장소 파일만 넘기면 worker 가 공통 규칙을 통째로 모른 채 일하기 때문이다(스펙 DECISION8)
 export function workerSpecLine(line: string, spec: string, repo: string, worktree: string, common: string): { line: string; spec: string } {
   const source = realpathSync(spec)
   const copied = copyWorkerSpec(source, repo, worktree, common)
-  return { line: `${line.replace(source, copied)} 공통 지시서는 ${common} 이다. 먼저 읽는다. 원본 지시서 경로(정리용): ${source}`, spec: copied }
+  return { line: `${line.replace(source, copied)} 공통 지시서는 ${common} 이다. 먼저 읽는다.${ORIGINAL_SPEC_LABEL}${source}`, spec: copied }
+}
+
+// 여러 줄 메모가 붙어도 원본 경로 표시는 마지막 줄에 덧붙는다. 메모가 옛 지시를 인용했을 수 있어 마지막 표시를 읽는다.
+export function originalWorkerSpec(instruction: string): string | null {
+  if (!/^지시서 \/[^\r\n]+? 를 끝까지 읽고 수행한다\. [^\r\n]*못 읽으면 escalation 으로 알린다\./u.test(instruction)) return null
+  const last = instruction.trimEnd().split("\n").at(-1) ?? ""
+  const marker = last.lastIndexOf(ORIGINAL_SPEC_LABEL)
+  if (marker === -1 || !/ 공통 지시서는 \/.+ 이다\. 먼저 읽는다\.$/u.test(last.slice(0, marker))) return null
+  const source = last.slice(marker + ORIGINAL_SPEC_LABEL.length).split(` ${WORKER_ARTIFACT_GUIDE}`, 1)[0]
+  return isAbsolute(source) && extname(source) === ".md" ? source : null
 }

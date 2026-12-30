@@ -57,6 +57,7 @@ import { continueWorker, openPrOf } from "../lib/worker/continue-worker.ts"
 import { pauseReason } from "../lib/worker/pause.ts"
 import { handoffHold } from "../lib/distribution/handoff-hold.ts"
 import { dispatchRepo } from "../lib/coordinator/main-guard.ts"
+import { originalWorkerSpec } from "../lib/launch/worker-spec-copy.ts"
 import { assignsMergeToHuman, branchesOf, taskRowsInRun } from "../lib/spec/spec.ts"
 import { parseDoneSeen, type DoneSeen } from "./done-seen.schema.ts"
 import { existsMoved, livePath, readLive } from "../lib/folder-paths.ts"
@@ -252,12 +253,7 @@ export async function watchCompletions(repo: string, run: string, base: string, 
     const here = commonDirOf(repo)
     if (!here || !owner || commonDirOf(owner) !== here) return false
     const spec = followUpTaskSpec(tasksInRun(), run, dispatch, task, next.followUpOf, next)
-    const line = spec?.split("\n", 1)[0] ?? ""
-    // 사본과 공통 문서의 권한이나 메일에 적힌 허락 문구를 대신 쓰지 않는다.
-    const source =
-      /^지시서 \/.+? 를 끝까지 읽고 수행한다\. .*?못 읽으면 escalation 으로 알린다\. .*?공통 지시서는 \/.+? 이다\. 먼저 읽는다\. 원본 지시서 경로\(정리용\): (\/[^\s`'"]+?\.md)(?=\s|$)/u.exec(
-        line,
-      )?.[1]
+    const source = spec === null ? null : originalWorkerSpec(spec)
     if (!source) return false
     try {
       const path = realPath(livePath(source, { soft: true }))

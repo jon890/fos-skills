@@ -16,7 +16,7 @@ import { forgetLaunch, recordLaunch } from "../lib/launch/launched.ts"
 import { writeRecord } from "../lib/distribution/handoff-records.ts"
 import { recordHistory } from "../lib/launch/launch-history.ts"
 import { writePause } from "../lib/worker/pause.ts"
-import { skipsPrReady } from "../lib/spec/spec.ts"
+import { skipsPrReady, WORKER_ARTIFACT_GUIDE } from "../lib/spec/spec.ts"
 import { noPrInstruction } from "../core/completion.ts"
 import { prReadyCases } from "../../tests/fixtures/pr-ready-cases.ts"
 import { loopFile, registerRun } from "../lib/coordinator/loop.ts"
@@ -323,8 +323,12 @@ for (const sample of [
   })
 for (const [name, changes, accepted] of [
   ["원본이 PR 없는 조사면", {}, true],
+  ["원본 경로에 공백이 있으면", { file: "작업 지시서.md" }, true],
+  ["옛 형식의 원본 경로에 공백이 있으면", { file: "작업 지시서.md", legacy: true }, true],
   ["Task가 목록의 둘째 페이지에 있으면", { paged: true }, true],
   ["원본이 PR 필수 작업이면", { instruction: "허락: PR 생성." }, false],
+  ["여러 줄 메모를 붙였으면", { note: " 첫 줄 메모\n둘째 줄 메모." }, true],
+  ["메모에 예전 원본 경로를 인용해도 새 작업이 PR 필수면", { quoted: true, instruction: "허락: PR 생성." }, false],
   ["원본이 없어졌으면", { missing: true }, false],
   ["원본 경로가 없으면", { unlinked: true }, false],
   ["완료 보고가 다른 작업을 가리키면", { dispatch: { taskId: "other-task" } }, false],
@@ -332,8 +336,20 @@ for (const [name, changes, accepted] of [
   ["다른 워크트리에서 시작했으면", { worktree: "other-worktree" }, false],
 ] as const) {
   test(`시작 기록이 없는 후속 작업에서 ${name} 완료 보고를 판정한다`, async () => {
-    const sample: { instruction?: string; missing?: boolean; unlinked?: boolean; dispatch?: object; originalRun?: string; worktree?: string; paged?: boolean } = changes
-    const source = join(repo, "spec-original.md")
+    const sample: {
+      instruction?: string
+      missing?: boolean
+      unlinked?: boolean
+      dispatch?: object
+      originalRun?: string
+      worktree?: string
+      file?: string
+      legacy?: boolean
+      paged?: boolean
+      note?: string
+      quoted?: boolean
+    } = changes
+    const source = join(repo, sample.file ?? "spec-original.md")
     const copy = join(repo, "worker-specs/spec-copy.md")
     mkdirSync(join(repo, ".git"))
     if (!sample.missing) writeFileSync(source, `# 후속 작업\n${sample.instruction ?? "허락: PR 은 열지 않는다."}\n`)
@@ -352,7 +368,11 @@ for (const [name, changes, accepted] of [
       dispatch: { id: "followup", runId: "R", taskId: "task", followUpOf: "original", ...sample.dispatch },
       worker: { worktreeId: `repo::${sample.worktree ? join(repo, sample.worktree) : repo}` },
     }
-    const spec = `지시서 ${copy} 를 끝까지 읽고 수행한다. 로컬 검증을 허락했다. 못 읽으면 escalation 으로 알린다.${sample.unlinked ? "" : ` 공통 지시서는 ${repo}/spec-common.md 이다. 먼저 읽는다. 원본 지시서 경로(정리용): ${source} 파일 경로 안내.`}`
+    const common = ` 공통 지시서는 ${repo}/spec-common.md 이다. 먼저 읽는다. 원본 지시서 경로(정리용): `
+    const older = join(repo, "이전.md")
+    if (sample.quoted) writeFileSync(older, "# 이전 작업\n허락: PR 은 열지 않는다.\n")
+    const note = sample.quoted ? `${common}${older} 예전 지시를 인용했다.` : (sample.note ?? "")
+    const spec = `지시서 ${copy} 를 끝까지 읽고 수행한다. 로컬 검증을 허락했다. 못 읽으면 escalation 으로 알린다.${note}${sample.unlinked ? "" : `${common}${source}${sample.legacy ? "" : ` ${WORKER_ARTIFACT_GUIDE}`}`}`
     const result = (data: unknown) => JSON.stringify({ ok: true, result: data })
     const completed = { ...done("followup"), subject: "완료: 조사 결과를 전달했다", outcome: "succeeded" }
     bin.setRules("orca", [

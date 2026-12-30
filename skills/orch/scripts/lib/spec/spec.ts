@@ -354,12 +354,14 @@ export function specInstruction(file: string, text: string, required = false): s
   ].join(" ")
 }
 
+export const WORKER_ARTIFACT_GUIDE = "파일 경로 안내. 일회성 파일은 작업 환경에서 `orch paths tmp`를 한 번 실행해 받은 고유 폴더에 둔다."
+
 // 이름과 상대 위치를 시작 메시지에 싣고, 임시 폴더와 orch 루트는 worker 쪽에서 얻는다.
 export function artifactInstruction(text: string, repo: string, worktree: string, boardId: string | null): string {
   const spec = readSpecFrontmatter(text)
   if (spec.format !== "frontmatter") return ""
   const name = basename(worktree)
-  const result = ["파일 경로 안내. 일회성 파일은 작업 환경에서 `orch paths tmp`를 한 번 실행해 받은 고유 폴더에 둔다."]
+  const result = [WORKER_ARTIFACT_GUIDE]
   if (allows(spec.meta, "pr-create")) {
     result.push(`PR 본문은 그 폴더의 \`pr-body-${name.replace(/[^\p{L}\p{N}_.-]/gu, "-")}.md\`에 쓰고 PR을 열 때까지 보관한다.`)
   }
