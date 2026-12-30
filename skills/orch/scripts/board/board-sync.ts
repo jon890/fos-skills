@@ -149,7 +149,7 @@ import { itemsOfRepo, readBoard } from "../lib/board/board.ts"
 import type { BoardItem, BoardStep } from "../core/board.ts"
 import { absorbedIds, detailLines, isWorkerReportStep, reflectedPrs } from "../core/board.ts"
 import { scopedPrKey } from "../core/board-pr-reference.ts"
-import { hasBareStepPr, readScopedPr, scopedSteps, stepPrScope, withLocalPrScope } from "../lib/board/step-pr-scope.ts"
+import { hasBareStepPr, hasScopedStepPr, readScopedPr, scopedSteps, stepPrScope, withLocalPrScope } from "../lib/board/step-pr-scope.ts"
 import { existsSync, readFileSync, realpathSync } from "node:fs"
 import { resolve } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -1022,7 +1022,9 @@ export function main(argv: string[]): number {
       const merged = review && reviewMerged() ? review[1] : null
       const held = heldSteps(steps)
       const closing = new Set(merged ? mergePrSteps(steps, merged) : [])
-      const remaining = steps.filter((step) => !step.done && !closing.has(step.number) && (parseStepMark(step.text)?.mark === "wait" || (merged && stepPrs(step).includes(merged))))
+      const remaining = steps.filter(
+        (step) => !step.done && !closing.has(step.number) && (parseStepMark(step.text)?.mark === "wait" || hasScopedStepPr(step) || (merged && stepPrs(step).includes(merged))),
+      )
       if (merged) {
         const edits = mergeWaitOps(id, remaining, merged)
         autoPr = merged

@@ -20,6 +20,10 @@ export type BarePrScope = "local" | PrRepository | null
 export type ScopedStep = { step: BoardStep; targets: ScopedPr[]; action: { kind: "done" | "release"; key: string } | null }
 const referencesOfStep = (step: BoardStep) => prReferences(withoutEvidence(hideEventTag(step.text)))
 
+export function hasScopedStepPr(step: BoardStep): boolean {
+  return referencesOfStep(step).some((ref) => ref.repo || step.localPrs === false)
+}
+
 export function hasBareStepPr(item: Record<string, unknown>, steps: BoardStep[]): boolean {
   const events = eventNumbers(item)
   return steps.some((step) => !step.done && !events.has(step.number) && stageTag(step.text) === null && referencesOfStep(step).some((ref) => !ref.repo))

@@ -1499,6 +1499,38 @@ test("다른 PR 을 다시 맡은 리뷰 항목은 항목 이름에 적힌 옛 P
   assert.deepEqual(got.board["review-pr-7"].details, item.details)
 })
 
+test("로컬 리뷰가 끝나도 다른 저장소나 저장소를 모르는 PR 의 머지 단계는 남겨 둔다", async () => {
+  gitRepo()
+  git(tmp, "remote", "add", "origin", "https://github.com/example/app.git")
+  const items = [
+    { id: "review-pr-7", status: "doing", details: [step("1. 리뷰", false), step("2. example/tools#7 머지", false)] },
+    { id: "review-pr-8", status: "doing", "request-to": "other", details: [step("1. 리뷰", false), step("2. PR #8 머지", false)] },
+  ]
+  writeFileSync(board, JSON.stringify({ items }))
+  writeFileSync(join(tmp, "state.json"), JSON.stringify({ 7: "MERGED", 8: "MERGED" }))
+  const result = await run(["--board", board, "--repo", tmp], {
+    command: (args) => {
+      const base = github()
+      return withGitHub(
+        {
+          ...base,
+          pulls: {
+            ...base.pulls,
+            viewJson: (n, fields, read) => (read?.repo === "github.com/example/tools" ? { ok: true, value: { state: "OPEN" } } : base.pulls.viewJson(n, fields, read)),
+          },
+        },
+        () => syncBoard(args),
+      )
+    },
+  })
+  assert.equal(result.code, 0, result.stderr)
+  for (const item of items) {
+    const updated = load()[item.id]
+    assert.deepEqual(updated.details, [{ ...item.details[0], done: true }, item.details[1]], item.id)
+    assert.notEqual(updated.status, "done")
+  }
+})
+
 test("배포 단계까지 끝난 뒤 다시 연 수동 단계는 그 PR 의 배포가 성공해 있어도 끝내지 않고 항목을 닫지 않는다", async () => {
   gitRepo()
   const sha = git(tmp, "rev-parse", "HEAD")
