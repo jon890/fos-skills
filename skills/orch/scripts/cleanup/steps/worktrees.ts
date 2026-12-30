@@ -319,7 +319,7 @@ import { deleteBranch } from "../../lib/cleanup/delete-branch.ts"
 import { finishStarted } from "../../lib/queue/finish-marks.ts"
 import { fire } from "../../lib/coordinator/events.ts"
 import { launchesAt } from "../../lib/launch/launched.ts"
-import { closeRechecked, exitedTab, idleShellVerdict, terminalExited } from "../../lib/cleanup/idle-shells.ts"
+import { changedShell, closeRechecked, exitedTab, holdersFromRows, idleShellVerdict, orcaPtyProcesses, ptyKeepReason, shellProcessRows, terminalExited } from "../../lib/cleanup/idle-shells.ts"
 import { heldDispatch, isFinished, isLive, judge, readScreens, screenHandles } from "../../lib/worker/worker-state.ts"
 import type { Held } from "../../lib/worker/worker-state.ts"
 import { isObject } from "../../core/json.ts"
@@ -569,26 +569,41 @@ function verifyUnfinished(repo: string, sha: string, since: number, shared: bool
 // 워크트리에 열린 터미널과 프로세스를 새로 읽어 닫을 빈 셸 터미널이나 남길 이유를 낸다. 조건은 머리 주석의 「기록한 검증 워크트리」 가 정한다.
 // 끝난 worker 의 빈 터미널 닫기(ended-shells.ts)도 부른다.
 // 터미널의 소유는 verifyShellOwner 가 따로 본다
-export function verifyShells(path: string): { close: string[] } | { keep: string; next: string | null } {
+export function verifyShells(path: string, expected?: { target?: Terminal; previous?: Terminal[] }): { close: string[]; checked: Terminal[] } | { keep: string; next: string | null } {
   const kept = (reason: string, next: string | null = null) => ({ keep: reason, next })
   const terminals = liveTerminals()?.filter((terminal) => !terminalExited(terminal)) ?? null
   if (terminals === null) return kept("터미널 목록 조회 실패")
   const here = terminalsAt(terminals, path)
+  const local = terminals.filter((t) => here.includes(String(t.handle)))
+  const previous = expected?.previous
+  if (previous) {
+    const opened = here.filter((handle) => !previous.some((t) => t.handle === handle))
+    if (opened.length) return kept(`확인하는 사이 터미널이 열렸다(${opened.join(", ")})`)
+  }
+  for (const before of expected?.target ? [expected.target] : (previous ?? [])) {
+    const current = local.find((t) => t.handle === before.handle)
+    if (current && changedShell(before, current)) return kept("확인하는 사이 터미널 상태가 바뀌었다")
+  }
+  const ptys = here.length ? orcaPtyProcesses() : null
   const cwds = REAL_HOST.holderCwds(path)
   const pids = [...cwds.keys()]
   const using = `그 경로를 쓰는 프로세스 ${pids.length} 개(${describe(pids, REAL_HOST)})`
-  if (!here.length) return pids.length ? kept(using) : { close: [] }
+  if (!here.length) return pids.length ? kept(using) : { close: [], checked: [] }
   const open = `Orca 터미널이 있다(${here.join(", ")})`
   const unproven = unprovenAt(terminals, path, [])
   if (unproven.length) return kept(`${open}. 워크트리와 다른 표기의 경로로 열렸고 worker 의 것인지 확인하지 못했다 (${unproven.join(", ")})`, aliasNext(terminals, path))
-  const verdict = idleShellVerdict({ path, terminals, holders: holdersOf(path, REAL_HOST) })
+  const rows = shellProcessRows()
+  if (!rows) return kept("프로세스 조회 실패")
+  const holders = holdersFromRows(pids, rows)
+  const verdict = idleShellVerdict({ path, terminals, holders })
   if ("keep" in verdict) return kept(`${open}. 닫지 않는 이유: ${verdict.keep}`)
-  const rows = REAL_HOST.psRows()
   if (pids.length !== here.length || pids.some((pid) => startedOutsideOrca(pid, rows, cwds))) return kept(`${open}. 그 터미널의 것이 아닌 셸이 있다. ${using}`)
-  const outputs = terminals.filter((t) => here.includes(String(t.handle))).map((t) => t.lastOutputAt)
+  const reason = ptyKeepReason(local, holders, ptys, terminals)
+  if (reason) return kept(reason)
+  const outputs = local.map((t) => t.lastOutputAt)
   if (outputs.some((at) => typeof at !== "number")) return kept(`${open}. 터미널의 마지막 출력 시각을 알 수 없다`)
   if (outputs.some((at) => Date.now() - Number(at) < RECENT_OUTPUT_MS)) return kept(`${open}. 최근 1시간 안에 출력이 있는 터미널이 있다`)
-  return verdict
+  return { close: verdict.close, checked: local }
 }
 
 // 그 빈 셸 터미널을 살아 있는 worker 나 사용자가 가져 닫으면 안 되는 이유. 닫아도 되면 빈 문자열이다
@@ -653,10 +668,8 @@ async function sweepRecordedVerify(s: Sweep, path: string, record: VerifyRecord,
   // 셸을 닫기 전에 본다. 셸이 없으면 아래에서 지우기 직전에 한 번만 본다
   const left = seen.close.length ? verifyLeft(repo, path, record.name, head.moved) : null
   if (left) return keep(left)
-  const shells = verifyShells(path)
+  const shells = verifyShells(path, { previous: seen.checked })
   if ("keep" in shells) return keep(shells.keep, shells.next)
-  const opened = shells.close.filter((handle) => !seen.close.includes(handle))
-  if (opened.length) return keep(`확인하는 사이 터미널이 열렸다(${opened.join(", ")})`)
   if (!(await releaseStillAllowsCleanup(repo, path, args, skipReleaseGrace))) return keep(RELEASED)
   if (!skipReleaseGrace) closeTerminals(shells.close, args.apply, log, "유휴 셸 터미널")
   if (!skipReleaseGrace && args.apply && shells.close.length) {

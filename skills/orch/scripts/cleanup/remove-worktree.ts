@@ -88,7 +88,18 @@ import { orchDir } from "../lib/paths.ts"
 import { WORK_FOLDER_NAMES } from "../lib/work-folder.ts"
 import { defaultBase, git as gitIn } from "../lib/git.ts"
 import { github } from "../lib/github/port.ts"
-import { closeRechecked, closeTerminal, holderRows, idleShellVerdict, orcaPtyProcesses, orcaTerminals, protectedShellReason, ptyKeepReason, terminalExited } from "../lib/cleanup/idle-shells.ts"
+import {
+  changedShell,
+  closeRechecked,
+  closeTerminal,
+  holderRows,
+  idleShellVerdict,
+  orcaPtyProcesses,
+  orcaTerminals,
+  protectedShellReason,
+  ptyKeepReason,
+  terminalExited,
+} from "../lib/cleanup/idle-shells.ts"
 import { LookupError, allWorkers, blocker, rowHandles, sessionBase, workerWorktree } from "../lib/cleanup/ownership.ts"
 import { LIVE_DISPATCH } from "../lib/worker/workers.ts"
 import { isLive } from "../lib/worker/worker-state.ts"
@@ -633,13 +644,9 @@ function settledRefusal(target: string, main: string, mergedHead: string, proof:
   }
 }
 
-function idleTerminals(target: string): ReturnType<typeof orcaTerminals> {
+function idleTerminals(target: string, listed = orcaTerminals()): ReturnType<typeof orcaTerminals> {
   // Orca 가 준 경로와 target(실경로)을 같은 꼴로 맞춘다. macOS 임시 폴더는 /var 와 /private/var 로 갈린다
-  return (
-    orcaTerminals()
-      ?.map((t) => (typeof t.worktreePath === "string" ? { ...t, worktreePath: realPath(t.worktreePath) } : t))
-      .filter((t) => t.worktreePath === target) ?? null
-  )
+  return listed?.map((t) => (typeof t.worktreePath === "string" ? { ...t, worktreePath: realPath(t.worktreePath) } : t)).filter((t) => t.worktreePath === target) ?? null
 }
 
 async function directOwnerReason(target: string): Promise<string | null> {
@@ -703,17 +710,19 @@ async function closeIdleShells(target: string, main: string, pids: string[], mer
     return rows
   })
   if (reason) return { kept: reason }
-  const freshTerminals = idleTerminals(target)
-  if (!freshTerminals) return { kept: "닫기 직전 터미널 목록 조회 실패" }
+  const listed = orcaTerminals()
+  const freshTerminals = idleTerminals(target, listed)
+  if (!listed || !freshTerminals) return { kept: "닫기 직전 터미널 목록 조회 실패" }
   const ptys = freshTerminals.some((terminal) => !terminalExited(terminal)) ? orcaPtyProcesses() : null
   const freshPids = usingPids(target)
   const freshHolders = freshPids && holderRows(freshPids)
   if (!freshHolders) return { kept: "닫기 직전 프로세스 조회 실패" }
   const fresh = idleShellVerdict({ path: target, terminals: freshTerminals, holders: freshHolders, claimed })
   if ("keep" in fresh) return { kept: fresh.keep }
-  const noProof = ptyKeepReason(freshTerminals, freshHolders, ptys)
+  const noProof = ptyKeepReason(freshTerminals, freshHolders, ptys, listed)
   if (noProof) return { kept: noProof }
   if (
+    freshTerminals.some((now) => terminals.some((before) => before.handle === now.handle && changedShell(before, now))) ||
     fresh.close.length !== verdict.close.length ||
     !fresh.close.every((handle) => verdict.close.includes(handle)) ||
     fresh.exited.length !== verdict.exited.length ||

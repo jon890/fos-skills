@@ -25,7 +25,7 @@ import { verifyShells } from "./worktrees.ts"
 // 한 차례에 이 시간까지만 본다. 터미널마다 Orca 와 프로세스를 새로 읽어, 많이 쌓인 저장소에서 정리의 제한 시간을 다 쓸 수 있다
 const WINDOW_MS = 60_000
 
-type Shell = { path: string; branch: string; handle: string; launched: Set<string> }
+type Shell = { path: string; branch: string; handle: string; initial: Terminal; launched: Set<string> }
 
 // dispatch 가 끝난 시각(ms). 읽지 못하면 null 이다
 function endedAt(dispatch: string): number | null {
@@ -41,7 +41,7 @@ function candidates(repo: string, now: number): Shell[] {
   const terminals = liveTerminals()
   if (!terminals) throw new Error("터미널 목록을 읽지 못했다")
   const quiet = (t: Terminal) => !terminalExited(t) && !truthy(t.agentIdentity) && typeof t.lastOutputAt === "number" && now - t.lastOutputAt >= GRACE_MS
-  const open = new Map(terminals.filter(quiet).map((t) => [t.handle, terminalPath(t)] as const))
+  const open = new Map(terminals.filter(quiet).map((t) => [t.handle, t] as const))
   const marks = lockedWorktrees(repo)
   if (!marks) throw new Error("git worktree 목록을 읽지 못했다")
   const branches = new Map(worktrees(repo).map(([path, branch]) => [realPath(path), branch]))
@@ -49,8 +49,9 @@ function candidates(repo: string, now: number): Shell[] {
   for (const { terminal, worktree, dispatch } of launches) {
     const path = realPath(worktree)
     const branch = branches.get(path)
-    if (branch === undefined || open.get(terminal) !== path || marks.has(path) || !existsSync(path)) continue
-    const shell = shells.get(terminal!) ?? { path, branch, handle: terminal!, launched: new Set() }
+    const initial = open.get(terminal)
+    if (branch === undefined || !initial || terminalPath(initial) !== path || marks.has(path) || !existsSync(path)) continue
+    const shell = shells.get(terminal!) ?? { path, branch, initial, handle: terminal!, launched: new Set() }
     shell.launched.add(dispatch)
     shells.set(shell.handle, shell)
   }
@@ -81,7 +82,7 @@ async function keepReason({ repo, args }: StepContext, shell: Shell, waits: Retu
   const held = heldReason(repo, path)
   if (held) return held
   // 앞의 확인을 하는 사이 셸이 일을 시작했을 수 있어 닫기 바로 앞에서 마지막으로 본다
-  const shells = verifyShells(path)
+  const shells = verifyShells(path, { target: shell.initial })
   if ("keep" in shells) return shells.keep
   return shells.close.includes(handle) ? null : "터미널이 이미 닫혔다"
 }

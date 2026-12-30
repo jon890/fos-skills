@@ -40,7 +40,7 @@ import { isObject, objectOr } from "../../core/json.ts"
 export type ShellTerminal = Record<string, unknown>
 // 그 경로를 작업 디렉터리로 쓰는 프로세스. command 는 `ps -o command=` 의 값이다.
 // unread 는 프로세스를 읽지 못했다는 표시다. 빈 목록으로 주면 쓰는 프로세스가 없는 것과 구분되지 않는다
-export type Holder = { pid: string; command: string; hasChildren: boolean; unread?: true }
+export type Holder = { pid: string; command: string; hasChildren: boolean; loginParent?: string; unread?: true }
 // exited 는 close 가운데 셸이 끝난 탭이다
 export type Closing = { close: string[]; exited: string[] }
 export type IdleShellVerdict = Closing | { keep: string }
@@ -151,17 +151,37 @@ export function endedShellVerdict(input: { path: string; handle: string; launche
 
 // pid 마다 명령과 자식 유무. ps 를 읽지 못하면 null 이다. 목록에 없는 pid(그사이 끝났다)는 뺀다
 export function holderRows(pids: readonly string[]): Holder[] | null {
+  const rows = shellProcessRows()
+  return rows && holdersFromRows(pids, rows)
+}
+
+export function shellProcessRows(): Map<string, [string, string]> | null {
   const done = run(["ps", "-axo", "pid=,ppid=,command="])
   if (done.code !== 0) return null
-  const commands = new Map<string, string>()
-  const parents = new Set<string>()
+  const rows = new Map<string, [string, string]>()
   for (const line of done.stdout.split("\n")) {
-    const m = /^\s*(\S+)\s+(\S+)\s+(\S.*)$/.exec(line)
-    if (!m) continue
-    commands.set(m[1], m[3])
-    parents.add(m[2])
+    if (!line.trim()) continue
+    const m = /^\s*(\d+)\s+(\d+)(?:\s+(.*))?$/.exec(line)
+    if (!m || rows.has(m[1])) return null
+    rows.set(m[1], [m[2], m[3] ?? ""])
   }
-  return pids.filter((pid) => commands.has(pid)).map((pid) => ({ pid, command: commands.get(pid) as string, hasChildren: parents.has(pid) }))
+  return rows
+}
+
+// 다른 폴더에서 일하는 자식도 세야 하므로 점유 PID 로 좁히기 전에 전체 프로세스를 본다.
+export function holdersFromRows(pids: readonly string[], rows: ReadonlyMap<string, [string, string]>): Holder[] {
+  const children = new Map<string, number>()
+  for (const [parent] of rows.values()) children.set(parent, (children.get(parent) ?? 0) + 1)
+  const holders: Holder[] = []
+  for (const pid of pids) {
+    const row = rows.get(pid)
+    if (!row) continue
+    const [parent, command] = row
+    const holder: Holder = { pid, command, hasChildren: children.has(pid) }
+    if (children.get(parent) === 1 && rows.get(parent)?.[1].split(/\s+/)[0] === "/usr/bin/login") holder.loginParent = parent
+    holders.push(holder)
+  }
+  return holders
 }
 
 // `orca terminal list` 의 터미널. 읽지 못하거나 목록이 잘렸으면 null 이다
@@ -173,30 +193,45 @@ export function orcaTerminals(): ShellTerminal[] | null {
 
 // 진단의 sessionId 는 터미널 목록의 ptyId 와 같다. 진단이 주는 PID 를 실제 점유 PID 와 대조한다.
 export function orcaPtyProcesses(): Map<string, string | null> | null {
-  const got = orcaJson<{ worktrees?: unknown }>(["diagnostics", "memory"])
-  if (!got.ok || !Array.isArray(got.data?.worktrees)) return null
+  const got = orcaJson<{ worktrees?: unknown; truncated?: unknown }>(["diagnostics", "memory"])
+  if (!got.ok || !Array.isArray(got.data?.worktrees) || got.data.truncated === true) return null
   const pids = new Map<string, string | null>()
   for (const row of got.data.worktrees) {
     if (!isObject(row) || !Array.isArray(row.sessions)) return null
     for (const session of row.sessions) {
-      if (!isObject(session) || typeof session.sessionId !== "string") continue
+      if (!isObject(session) || typeof session.sessionId !== "string" || !session.sessionId) return null
       const { sessionId, pid } = session
-      pids.set(sessionId, !pids.has(sessionId) && typeof pid === "number" && Number.isSafeInteger(pid) && pid > 0 ? String(pid) : null)
+      if (pids.has(sessionId)) return null
+      pids.set(sessionId, typeof pid === "number" && Number.isSafeInteger(pid) && pid > 0 ? String(pid) : null)
     }
   }
   return pids
 }
 
-export function ptyKeepReason(terminals: readonly ShellTerminal[], holders: readonly Holder[], pids: ReadonlyMap<string, string | null> | null): string | null {
+export function changedShell(before: ShellTerminal, after: ShellTerminal): boolean {
+  return before.ptyId !== after.ptyId || before.incarnationId !== after.incarnationId || before.lastOutputAt !== after.lastOutputAt
+}
+
+export function ptyKeepReason(
+  terminals: readonly ShellTerminal[],
+  holders: readonly Holder[],
+  pids: ReadonlyMap<string, string | null> | null,
+  listed: readonly ShellTerminal[] = terminals,
+): string | null {
   const seen = new Set<string>()
   for (const terminal of terminals) {
     if (terminalExited(terminal)) continue
-    const pid = typeof terminal.ptyId === "string" ? pids?.get(terminal.ptyId) : null
-    const holder = pid ? holders.find((one) => one.pid === pid) : undefined
-    if (!pid || !holder || seen.has(pid) || holder.unread || !loginShell(holder.command) || holder.hasChildren) {
-      return `터미널 ${String(terminal.handle)} 의 빈 로그인 셸이 이 워크트리를 쓰는지 확인하지 못했다`
+    const pid = typeof terminal.ptyId === "string" && terminal.ptyId ? pids?.get(terminal.ptyId) : null
+    const matches = pid ? holders.filter((one) => one.pid === pid || one.loginParent === pid) : []
+    const holder = matches[0]
+    const unproven = `터미널 ${String(terminal.handle)} 의 빈 로그인 셸이 이 워크트리를 쓰는지 확인하지 못했다`
+    if (listed.filter((other) => !terminalExited(other) && (other.handle === terminal.handle || other.ptyId === terminal.ptyId)).length !== 1) return unproven
+    if (!pids || matches.length !== 1 || !holder || seen.has(holder.pid) || holder.unread || !loginShell(holder.command) || holder.hasChildren) return unproven
+    // 다른 세션이 같은 셸을 부모 PID 또는 셸 PID 로 가리켜도 일대일이 아니다.
+    for (const [session, other] of pids) {
+      if (session !== terminal.ptyId && (other === holder.pid || other === holder.loginParent)) return unproven
     }
-    seen.add(pid)
+    seen.add(holder.pid)
   }
   return null
 }
