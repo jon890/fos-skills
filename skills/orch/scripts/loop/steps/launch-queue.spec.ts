@@ -49,7 +49,7 @@ import { unknownFlag } from "../../../tests/helpers/orca-flags.ts"
 import { inprocAsyncRunner } from "../../../tests/fixtures/orch-script-inproc.ts"
 import { main as orch } from "../../../bin/orch.ts"
 import { freshReference, SCRIPTS, startScript } from "../../../tests/helpers/entry-start.ts"
-import { registerRun, runKey } from "../../lib/coordinator/loop.ts"
+import { unregisterRun, registerRun, runKey } from "../../lib/coordinator/loop.ts"
 import { cloudSpec } from "../../../tests/helpers/cloud-world.ts"
 import { repoGit } from "../../../tests/helpers/repo-git.ts"
 import { initialState } from "./context.ts"
@@ -1937,6 +1937,37 @@ test("맥의 자리를 썼거나 썼을 수 있는 실행 뒤에는 증원 간�
       name,
     )
   }
+})
+
+test("전송 뒤 등록이 바뀌면 현재 주 Run에 알리고 실패하면 재등록한 요청자에게 결과만 다시 보낸다", async () => {
+  await queued({ ...request("first"), run: "old" })
+  registerRun(other, "old", null)
+  const events: string[] = []
+  const check = () =>
+    retryLaunchWaits(repo, "old", {
+      runs: [{ run: "old" }],
+      noticeOwner: { repo: other },
+      replay: async (_, target) => {
+        events.push("시작 " + target)
+        unregisterRun(other, "old")
+        registerRun(other, "new", null)
+        return launched("ctx_first")
+      },
+      notify: (target) => {
+        events.push("알림 " + target)
+        return target === "new" ? { ok: false, error: "실패" } : { ok: true, id: "ok" }
+      },
+    })
+  await assert.rejects(check(), /실패/)
+  assert.ok(launchWaits(repo)[0].outcome)
+  unregisterRun(other, "new")
+  await check()
+  assert.ok(launchWaits(repo)[0].outcome)
+  registerRun(other, "new", null)
+  registerRun(other, "old", null)
+  await check()
+  assert.deepEqual(events, ["시작 old", "알림 new", "알림 old"])
+  assert.deepEqual(names(), [])
 })
 
 test("등록에서 빠진 Run으로 시작하고 결과 알림만 주 Run으로 보낸다", async () => {

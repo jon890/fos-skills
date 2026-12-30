@@ -105,6 +105,7 @@ import { LIVE_DISPATCH, workerFor, workerRows } from "../../lib/worker/workers.t
 import { DIGEST_KINDS } from "../../lib/coordinator/notice-digest.ts"
 import { coveredRepos, launchLoopRuns, otherLaunchLoop, runCoordinators } from "../../lib/coordinator/main-coordinator.ts"
 import { repoName } from "../../lib/coordinator/requests.ts"
+import { readRunEntries } from "../../lib/coordinator/loop.ts"
 import { deliverNotice, notifyRun } from "../../lib/coordinator/run-notice.ts"
 import { real } from "../../lib/fs.ts"
 import { shQuote } from "../../lib/py.ts"
@@ -549,6 +550,7 @@ export async function retryLaunchWaits(
     cloud?: CloudDeps | false | "leave"
     // 이 루프에 등록된 Run. 주지 않으면 알림을 요청한 Run 에 그대로 보낸다
     runs?: readonly { run: string | null }[]
+    noticeOwner?: WaitLocation
     // 등록한 Run 의 루프가 대신 볼 때는 그 루프에 등록된 Run 의 항목만 재시도하고 알린다
     accepts?: (row: LaunchWait) => boolean
     // 담당 목록 밖에서 다른 루프도 맡지 않은 요청은 뒤 요청의 차례를 막지 않는다
@@ -618,7 +620,15 @@ export async function retryLaunchWaits(
   const sendOutcome = async (row: LaunchWait) => {
     if (!ownsQueueLock(lock, held)) return
     const outcome = row.outcome
-    if (!outcome || !notify(outcome.kind, `${row.id} ${row.spec ?? row.command}\n${outcome.text}`, noticeTo(row))) return
+    if (!outcome) return
+    // 응답을 기다리는 동안 요청자가 빠지거나 주 Run이 바뀌어도 시작 명의는 그대로 둔다.
+    let target = noticeTo(row)
+    if (deps.noticeOwner) {
+      const current = readRunEntries(deps.noticeOwner.repo, deps.noticeOwner.root ?? "")
+      if (!current.ok || !current.entries.length) return
+      target = noticeRun(registeredBy(repo, row) ?? run, current.entries, current.entries[0].run)
+    }
+    if (!notify(outcome.kind, `${row.id} ${row.spec ?? row.command}\n${outcome.text}`, target)) return
     await editLaunchWaits(repo, (rows) => {
       const at = rows.findIndex((entry) => entry.id === row.id)
       if (at >= 0 && ownsQueueLock(lock, held) && sameClaim(rows[at], row) && rows[at].outcome?.kind === outcome.kind && rows[at].outcome?.text === outcome.text) rows.splice(at, 1)
@@ -1120,6 +1130,7 @@ async function retryOtherLaunchWaits({ repo, root }: WaitLocation, run: string, 
         cloud: !covered || by === "none" ? false : by === "mine" ? cloud : "leave",
         ...(!covered ? { accepts, skip, transfer, unownedNotice, origin } : {}),
         runs: ctx.runs,
+        noticeOwner: process.env.ORCH_START_TICK ? origin : undefined,
         lookups,
         notify: (target, kind, text, pr, options) => {
           const named = withRepoName(text, repo)
@@ -1162,7 +1173,7 @@ export async function checkWaits(ctx: StepContext, openPrs: OpenPrs | null, clou
     const { repo, root } = location
     try {
       if (repo === own && root === homeRoot) {
-        await retryLaunchWaits(repo, ctx.primary, { runs: ctx.runs, openPrs, cloud, lookups })
+        await retryLaunchWaits(repo, ctx.primary, { runs: ctx.runs, noticeOwner: process.env.ORCH_START_TICK ? location : undefined, openPrs, cloud, lookups })
         if (singleStarted()) break
         for (const { run } of ctx.runs) {
           if (run && run !== ctx.primary) await reconcileWaitingAssignments(repo, run, workerRows, lookups)
