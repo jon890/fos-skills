@@ -336,6 +336,8 @@ for (const [name, changes, accepted] of [
   ["원본이 PR 없는 조사면", {}, true],
   ["원본 경로에 공백이 있으면", { file: "작업 지시서.md" }, true],
   ["옛 형식의 원본 경로에 공백이 있으면", { file: "작업 지시서.md", legacy: true }, true],
+  ["새 원본 경로에 유니코드 줄 구분자가 있으면", { file: "작업\u2028지시서.md" }, true],
+  ["옛 원본 경로에 유니코드 줄 구분자가 있으면", { file: "작업\u2028지시서.md", legacy: true }, true],
   ["Task가 목록의 둘째 페이지에 있으면", { paged: true }, true],
   ["첫 페이지에서 Task를 찾았으면", { laterFails: true }, true],
   ["Task를 찾기 전에 조회가 실패하면", { paged: true, laterFails: true }, true],
@@ -372,7 +374,7 @@ for (const [name, changes, accepted] of [
       verdict?: boolean
     } = changes
     const source = join(repo, sample.file ?? "spec-original.md")
-    const copy = join(repo, "worker-specs/spec-copy.md")
+    const copy = join(repo, "worker-specs", sample.file ?? "spec-copy.md")
     mkdirSync(join(repo, ".git"))
     if (!sample.missing) writeFileSync(source, `# 후속 작업\n${sample.instruction ?? "허락: PR 은 열지 않는다."}\n`)
     recordHistory(repo, {
