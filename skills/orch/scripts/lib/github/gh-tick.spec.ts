@@ -22,7 +22,7 @@ const OUTSIDE: RunResult = { code: 128, stdout: "", stderr: "fatal: not a git re
 
 test("호스트 이름 해석 실패는 전송 오류지만 HTTP 상태나 GraphQL 응답이 있으면 연결 실패로 보지 않는다", () => {
   const dns = "Could not resolve host: api.github.com"
-  assert.equal(ghTransportFailed({ ...OFFLINE, stderr: `curl: (6): ${dns}` }), true)
+  assert.equal(ghTransportFailed({ ...OFFLINE, stderr: `curl: (6) ${dns}` }), true)
   assert.equal(ghTransportFailed({ ...OFFLINE, stderr: `gh: ${dns} (HTTP 504)`, timedOut: true }), false)
   assert.equal(ghTransportFailed({ ...OFFLINE, stderr: `GraphQL: ${dns}` }), false)
   assert.equal(ghTransportFailed({ ...OFFLINE, stderr: "", timedOut: true }), true)
