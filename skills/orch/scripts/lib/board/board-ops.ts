@@ -82,11 +82,12 @@ export { stepPrs }
 // 앞에 작업 설명이 붙어도 글이 그 PR 의 머지로 끝나면 머지 단계다. 뒤의 괄호 설명은 떼되,
 // 구현하기(#7 머지)처럼 괄호 안에 머지할 PR 을 적었으면 그 안을 읽는다.
 function mergeTaskPr(body: string): PrReference | null {
-  const text = withoutEvidence(body)
-    .trim()
-    .replace(/(?:\s*\([^()#:/]*\))+$/, "")
-  const task = /\(([^()]+)\)$/.exec(text)?.[1].trim() ?? text
-  return mergeTaskReference(task)
+  let text = withoutEvidence(body).trim()
+  for (let tail = /\(([^()]*)\)$/.exec(text); tail; tail = /\(([^()]*)\)$/.exec(text)) {
+    if (prReferences(tail[1]).length > 0) return mergeTaskReference(tail[1].trim())
+    text = text.slice(0, tail.index).trimEnd()
+  }
+  return mergeTaskReference(text)
 }
 
 export function stepMergeTask(step: BoardStep): PrReference | null {
