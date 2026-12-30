@@ -9,6 +9,7 @@ import { listRequests } from "../coordinator/requests.ts"
 import { repositoryOfRemote } from "../distribution/multi-mac-policy.ts"
 import { git, mainCheckout } from "../git.ts"
 import { failureText, github } from "../github/port.ts"
+import { withGhHostRead } from "../github/gh-tick.ts"
 import { boardOwner } from "./board-file.ts"
 import { stepMergeTask, stepMergeWait } from "./board-ops.ts"
 import { boardOwnership } from "./board.ts"
@@ -119,7 +120,9 @@ export function scopedSteps(item: Record<string, unknown>, steps: BoardStep[], b
 export type ScopedPrRead = { state: "OPEN" | "CLOSED" | "MERGED" } | { error: string }
 
 export function readScopedPr(repo: string, pr: ScopedPr, currentHost: string | undefined): ScopedPrRead {
-  const found = github().pulls.viewJson(pr.number, "state", { cwd: repo, repo: prRepositoryKey(pr), host: pr.host, lookup: "pr-state-fresh", cache: false, hostLoginOnly: currentHost !== pr.host })
+  const hostLoginOnly = currentHost !== pr.host
+  const read = () => github().pulls.viewJson(pr.number, "state", { cwd: repo, repo: prRepositoryKey(pr), host: pr.host, lookup: "pr-state-fresh", cache: false, hostLoginOnly })
+  const found = hostLoginOnly ? withGhHostRead(pr.host, read) : read()
   if (!found.ok) return { error: failureText(found.failure).replace(/\s+/g, " ") }
   const state = found.value.state
   return state === "OPEN" || state === "MERGED" || state === "CLOSED" ? { state } : { error: "PR 상태를 읽지 못했다" }
