@@ -1,3 +1,4 @@
+import { ASSIGNMENT, layers, programName } from "../../core/shell-args.ts"
 import type { Span, Window } from "../../core/token-reader.ts"
 
 export type { Span }
@@ -23,17 +24,37 @@ export function includeActivity(w: Window, spans: Span[]) {
   }
 }
 
+function waitingCommand(command: string) {
+  const words = command.split(/\s+/).map((text) => ({ text }))
+  const start = words.findIndex((word) => !ASSIGNMENT.test(word.text))
+  if (start < 0) return false
+  const at = layers(words, start).starts.at(-1) ?? start
+  const program = programName(words[at].text)
+  const args = words.slice(at + 1).map((w) => w.text)
+  if (args.includes("--help") || args.includes("-h")) return false
+  if (program === "sleep") return args.length > 0
+  if (program === "orch") return (args[0] === "queue" && args[1] === "gate" && args.includes("--wait")) || (args[0] === "worker" && args[1] === "ask")
+  const positional: string[] = []
+  for (let i = 0; i < args.length && positional.length < 2; i++) {
+    if (args[i] === "-R" || args[i] === "--repo") i++
+    else if (!args[i].startsWith("-")) positional.push(args[i])
+  }
+  const name = [program, ...positional].join(" ")
+  const watch = args.findLast((arg) => arg === "--watch" || arg.startsWith("--watch="))
+  return name === "gh run watch" || (name === "gh pr checks" && (watch === "--watch" || watch === "--watch=true"))
+}
+
 // 대기를 위한 도구나 명령은 실행 시간이 길어도 작업 시간에 넣지 않는다.
 export function execution(name: string, command?: string): "wait" | "work" | "unknown" {
   if (/^(?:AskUserQuestion|Sleep|Wait|TaskOutput|Agent|Task|wait_agent|request_user_input|get_command_or_subagent_output|CollabAgentToolCall)$/i.test(name)) return "wait"
   if (typeof command !== "string") return "work"
   // 인용한 메시지 안의 명령 예시는 제외하고 실제 실행할 각 명령의 첫 낱말부터 본다.
   const commands = command
-    .replace(/'(?:[^']*)'|"(?:\\.|[^"\\])*"|\\./g, " ARG ")
+    .replace(/'(?:[^']*)'|"(?:\\.|[^"\\])*"|\\./g, "ARG")
     .split(/[;&|\n]+/)
     .map((s) => s.trim())
     .filter(Boolean)
-  const waits = commands.filter((c) => /^(?:\S*\/)?(?:sleep\s|orch\s+queue\s+gate\b.*\s--wait(?:\s|$)|gh\s+(?:pr\s+checks\b.*\s--watch(?:\s|$)|run\s+watch\b)|orch\s+worker\s+ask\b)/.test(c))
+  const waits = commands.filter(waitingCommand)
   return !waits.length ? "work" : waits.length === commands.length ? "wait" : "unknown"
 }
 
