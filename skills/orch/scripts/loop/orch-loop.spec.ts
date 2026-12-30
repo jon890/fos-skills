@@ -2,6 +2,9 @@
 // 루프는 테스트 프로세스 안에서 돌고 프로세스를 띄우지 않는다. 가짜 명령과 핸들러는 받은 인자와 입력을 파일에 적는다.
 // 공유 준비와 도우미는 tests/helpers/loop-harness.ts 에 있다. '여러 Run' 의 --stop 두 테스트는 --start 가 띄우는 루프를 가짜 프로세스 표(loop-host.ts)로 받는다.
 
+import { EventEmitter } from "node:events"
+import type { ChildProcess } from "node:child_process"
+import { overlapChecks } from "./launch-overlap.ts"
 import assert from "node:assert/strict"
 import fs, { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { syncBuiltinESMExports } from "node:module"
@@ -51,6 +54,56 @@ import type { Json } from "../../tests/helpers/loop-harness.ts"
 import { noticeHead } from "../../tests/helpers/notice-head.ts"
 
 useLoopHarness()
+
+for (const [kind, flags] of [
+  ["빠른", ["--fast"]],
+  ["전체", []],
+  ["느린", ["--slow"]],
+] as const) {
+  test(`${kind} 틱에서 조회 뒤 단계를 멈추면 ${kind === "느린" ? "확인을 건너뛴다" : "다음 주기에 한 번 시작한다"}`, async (t) => {
+    prs([{ ...MINE, headRefName: "mine" }, THEIRS])
+    t.mock.timers.enable({ apis: ["setInterval"] })
+    const tick = new EventEmitter() as ChildProcess
+    const calls: string[] = []
+    const done = { code: 0, stdout: "", stderr: "", timedOut: false }
+    const checks = overlapChecks(async (r) => {
+      calls.push(r.id)
+      return done
+    })
+    const gate = checks.begin(
+      "tick-1",
+      repo,
+      100,
+      () => true,
+      async (opts) => {
+        const child = new EventEmitter() as ChildProcess
+        opts.ipc!(child)
+        const { tick, branches } = JSON.parse(opts.input!)
+        if (branches?.join(",") === "mine")
+          child.emit("message", { key: "start", request: { tick, repo, id: "queued", attempt: 1, until: Date.now() + 1000, command: { kind: "worker", timeoutMs: 500 } } })
+        return done
+      },
+    )
+    gate.connect(tick)
+    t.after(gate.close)
+    const send = (snapshot: unknown) => {
+      tick.emit("message", snapshot)
+      t.mock.timers.tick(100)
+      return true
+    }
+    for (const [key, value] of Object.entries({ connected: true, send })) {
+      const before = Object.getOwnPropertyDescriptor(process, key)
+      Object.defineProperty(process, key, { configurable: true, value })
+      t.after(() => {
+        if (before) Object.defineProperty(process, key, before)
+        else Reflect.deleteProperty(process, key)
+      })
+    }
+    const result = await loop(["--run", "r", "--tick", "--tick-number", "1", ...flags], { ORCH_START_TICK: "tick-1" })
+    assert.equal(result.code, 0, result.stderr)
+    assert.deepEqual(calls, kind === "느린" ? [] : ["queued"])
+  })
+}
 
 test("질문·멈춤·끊김 확인과 정리는 한 틱의 worker 목록을 함께 쓴다", async () => {
   orca({ workers: [{ dispatchId: "done", dispatchStatus: "completed", taskId: "t" }], messages: [] })

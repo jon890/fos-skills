@@ -1,3 +1,4 @@
+import { withTicket } from "./start-channel.ts"
 // 띄우기 대기 목록이 같은 작업을 두 번 띄우거나 기다리던 작업을 잃지 않게 막는 조건을 본다.
 // 상주 루프의 한 틱은 loop/steps/launch-queue.spec.ts, 클라우드 시작은 loop/steps/launch-queue-cloud.spec.ts, 보드 되돌리기의 흐름은 lib/cloud/wait-board.spec.ts 가 본다.
 import assert from "node:assert/strict"
@@ -1120,3 +1121,47 @@ test("맥의 한도로 에이전트를 바꾼 요청은 대기열에서 다시 �
   assert.equal(waits()[0].cloudReturned, "맥 한도로 에이전트를 바꿨다")
   assert.equal(waits()[0].cloud, undefined)
 })
+
+for (const mode of ["일반", "클라우드 전용", "클라우드 우선", "일반으로 복귀"] as const) {
+  for (const open of [null, { count: 0, branches: [] }, { count: 1, branches: ["tick"] }]) {
+    test(`${mode} 재실행은 캐시가 바뀌어도 이번 틱의 조회 결과(${open === null ? "실패" : open.count + "건"})를 유지한다`, async () => {
+      openPrs(1, ...(open?.count ? [] : ["cached"]))
+      const asked = { ...request("a", { newWork: "pr" }, mode === "클라우드 전용" ? ["cloud: only"] : []), cloud }
+      await fill(row("a", { ...asked, ...(mode === "일반으로 복귀" ? { cloudReturned: "복귀" } : {}) }))
+      process.env[REPLAY_ID] = "a"
+      const ticket = { tick: "t", repo: world.repo, id: "a", until: 100, open }
+      await withTicket(ticket, () =>
+        world.run(async () => {
+          if (mode === "클라우드 우선" || mode === "일반으로 복귀") {
+            const result = await queueCloudFirst(world.repo, asked)
+            if (mode === "클라우드 우선") {
+              assert.ok(result)
+              return
+            }
+            assert.equal(result, null)
+          }
+          await admitLaunch(world.repo, asked, room)
+        }),
+      )
+      assert.equal(Boolean(waits()[0]?.prHold), Boolean(open?.count))
+      assert.deepEqual(
+        world.github.calls.filter((call) => call.method === "pulls.list"),
+        [],
+      )
+    })
+  }
+}
+
+for (const mismatch of ["저장소", "상태 루트"]) {
+  for (const resume of [true, false]) {
+    test(`${mismatch}가 다르면 ${resume ? "이어 띄우기는 상한 조회를 생략한다" : "새 작업은 대상의 열린 PR 상한에 걸린다"}`, async () => {
+      openPrs(1, "full")
+      const asked = request("a", resume ? { command: "resume", resumeDispatch: "ctx_a" } : { newWork: "pr" })
+      await fill(row("a", asked))
+      const ticket = { tick: "t", repo: mismatch === "저장소" ? "/other" : world.repo, root: mismatch === "상태 루트" ? "/other" : undefined, id: "a", until: 100, open: null }
+      const result = await withTicket(ticket, () => replay("a", asked))
+      assert.equal(place(result), resume ? "자리를 받았다" : "열린 PR 1개, 상한 1개")
+      assert.equal(!world.github.calls.some((call) => call.method === "pulls.list"), resume)
+    })
+  }
+}

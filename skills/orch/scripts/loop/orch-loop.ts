@@ -139,7 +139,7 @@
 //     13. 답 없는 요청 알림. steps/requests.ts
 //     14. 배포 뒤 할 일 알림. steps/followups.ts
 //     14-1. 밤사이 기록 알림. steps/night-log.ts. 06시 뒤 처리할 밤사이 기록이 있으면 주 Run 에 NIGHT-LOG 를 날짜마다 한 번 보낸다
-//     15. worker 띄우기 대기 확인. steps/launch-queue.ts
+//     15. worker 띄우기 대기 확인. 빠른 틱과 전체 틱은 열린 PR 조회 직후 부모에게 결과를 보내 이 단계 전에도 대기를 확인한다. steps/launch-queue.ts
 //     15-1. 질문 전달과 기다리는 기능 분배. steps/distribute.ts. 원격 인스턴스와 오가는 질문과 인계를 처리하고, 대기 목록 재시도가 띄우지 못하고 남긴 기능을 다른 인스턴스로 넘긴다. GitHub 에 닿지 않는 틱에도 질문 전달만은 한다
 //     16. 테스트 시간 기록. steps/test-times.ts. 설정 test_times.workflow 가 있을 때만 30분에 한 번 CI 기록을 모은다
 //     17. 한도 주기 기록. steps/limit-cycles.ts. 30분에 한 번 선택 계정의 한도를 읽어 store/records/limit-cycles.json 에 쌓는다
@@ -238,7 +238,11 @@ import { notifyStuckPrs } from "./steps/stuck-prs.ts"
 import { syncPrRows } from "./steps/pr-rows.ts"
 import { runStepChecks } from "./steps/step-checks.ts"
 import { checkStalls } from "./steps/stalls.ts"
-import { checkLaunchQueue } from "./steps/launch-queue.ts"
+import { text } from "node:stream/consumers"
+import { CHECK, publishPrs, snapshotOf } from "./launch-overlap.ts"
+import { withSingleStart } from "../lib/launch/start-channel.ts"
+import { launchWaitRoot } from "../lib/launch/launch-queue.ts"
+import { checkWaits, checkLaunchQueue } from "./steps/launch-queue.ts"
 import { fireTick } from "./steps/tick-event.ts"
 import { syncVerifications } from "./steps/verification.ts"
 import { checkUnanswered } from "./steps/unanswered.ts"
@@ -286,6 +290,18 @@ async function tick(config: Context, n: number, kind: TickKind, parent: ParentGu
     return 0
   }
   const ctx = stepContext(config, n, kind)
+  if (process.env[CHECK]) {
+    delete process.env[CHECK]
+    const id = process.env.ORCH_START_TICK
+    if (!id || kind === "slow" || !process.connected) return 1
+    const snapshot = snapshotOf(JSON.parse(await text(process.stdin)), id, ctx.repo)
+    if (!snapshot || snapshot.root !== launchWaitRoot(ctx.repo) || !(await parent.pause())) return 1
+    const branches = snapshot.branches
+    const result = await withSingleStart(() =>
+      withGhTick(() => withLoopCaller(ctx.repo, ctx.primary ?? ctx.run, () => checkWaits(ctx, branches === null ? null : { count: branches.length, branches: new Set(branches) }))),
+    )
+    return result.errors?.launchQueue ? 1 : 0
+  }
   // gh 호출 기록의 caller 칸에 단계 이름을 남긴다(lib/github/gh-caller.ts). 단계 밖의 호출은 `loop` 이다
   const step = async <T>(name: string, action: () => T): Promise<Awaited<T>> => {
     if (!(await parent.pause())) throw new TickStopped()
@@ -311,6 +327,7 @@ async function tick(config: Context, n: number, kind: TickKind, parent: ParentGu
           }
         } else loadCompletions(ctx)
         collect(state, await step("readOpenPrs", () => readOpenPrs(ctx, state)))
+        if (fast) publishPrs(ctx.repo, state.prs)
         const slow = kind !== "fast"
         if (slow) collect(state, await step("syncBoard", () => withGhTickChild(() => syncBoard(ctx, state))))
         // 결정 알림은 질문 확인이 읽은 미답변 질문(state.pending)을 쓰므로 질문 확인이 도는 틱에 함께 돈다

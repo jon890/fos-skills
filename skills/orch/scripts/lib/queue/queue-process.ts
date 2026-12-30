@@ -16,7 +16,7 @@ import { run } from "../proc.ts"
 import { LSOF_ENV } from "../process.ts"
 import { readTurns } from "./queue-turn.ts"
 
-export type Proc = { pid: number; command: string }
+export type Proc = { pid: number; ppid?: number; command: string }
 
 const QUEUE_NAMES = ["merge_queue.", "merge-queue.sh", "merge-with-finish."]
 // merge-with-finish 의 `번호[!|~][:명령]`
@@ -63,10 +63,14 @@ export function repoQueues(list: Proc[], repo: string): Proc[] {
 
 // 로캘이 C 면 ps 가 한글 경로를 ? 로 바꿔 내서 repoArgOf 가 폴더를 찾지 못한다. lsof 와 같은 UTF-8 로캘로 부른다.
 // COLUMNS 를 내보낸 셸에서는 ps 가 그 너비로 명령줄을 잘라 큐 이름과 --repo 가 빠지므로 지운다
-export function processes(): Proc[] | null {
-  const done = run([process.env.PS || "ps", "-Ao", "pid=,command="], { env: { ...LSOF_ENV, COLUMNS: undefined } })
+export function processes(parents = false): Proc[] | null {
+  const done = run([process.env.PS || "ps", "-Ao", parents ? "pid=,ppid=,command=" : "pid=,command="], { env: { ...LSOF_ENV, COLUMNS: undefined } })
   if (done.code !== 0) return null
   return done.stdout.split("\n").flatMap((line) => {
+    if (parents) {
+      const parts = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line)
+      return parts ? [{ pid: Number(parts[1]), ppid: Number(parts[2]), command: parts[3] }] : []
+    }
     const found = /^\s*(\d+)\s+(.*)$/.exec(line)
     return found ? [{ pid: Number(found[1]), command: found[2] }] : []
   })

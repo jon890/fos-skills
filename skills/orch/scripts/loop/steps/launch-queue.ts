@@ -3,6 +3,7 @@
 // 부모가 미전송을 확인하면 자기 선점만 풀고, 접수 여부가 불명확하면 다시 보내지 않는다.
 // 두 루프가 모두 없으면 등록한 Run 의 루프가 맥 공용 차례 등록부에서 저장소를 찾아 그 Run 의 대기를 다시 시도한다.
 //
+// 틱과 겹친 확인은 첫 전송의 결과까지 기다리고 다른 저장소도 더 보지 않는다. 끝 확인은 아래처럼 여러 건을 처리한다.
 // 한 틱에 여러 건  띄울 여유(lib/machine/machine-capacity.ts 의 launchBlock)가 있는 동안 맨 앞부터 차례로 띄운다(받은 요청 99). 한 건이 자리를 받으면(선점되거나 끝나면) 증원 간격
 //                  (머신 설정 capacity.grow_interval_sec)을 기다린 뒤 여유를 다시 보고 다음 건을 띄운다. 여유가 없거나, 다시 대기로 끝나거나
 //                  BATCH_MS 가 지나면 새로 띄우기를 멈춘다. 잠금 경쟁과 증원 간격은 기한 안에서 남은 시간을 기다렸다가 다시 시도한다.
@@ -97,7 +98,7 @@ import { launchBlock, observe, reserveWorker } from "../../lib/machine/machine-c
 import { growIntervalSec } from "../../lib/machine/machine-config.ts"
 import { workSplit } from "../../lib/machine/work-mode.ts"
 import { runAsync, scriptCommand, type RunResult } from "../../lib/proc.ts"
-import { CHANNEL, listen, sendUp, NotSent, RETRY_TIMEOUT_MS, UNSENT, UNCERTAIN, type Ticket } from "../../lib/launch/start-channel.ts"
+import { checkingSingle, singleStarted, CHANNEL, listen, sendUp, NotSent, RETRY_TIMEOUT_MS, UNSENT, UNCERTAIN, type Ticket } from "../../lib/launch/start-channel.ts"
 import { ownsQueueLock, acquireQueueLock, releaseLeftLocks, releaseQueueLock } from "../../lib/queue/queue-lock.ts"
 import { LIVE_WORKER } from "../../lib/worker/worker-state.ts"
 import { LIVE_DISPATCH, workerFor, workerRows } from "../../lib/worker/workers.ts"
@@ -726,7 +727,8 @@ export async function retryLaunchWaits(
     let done: Attempt | null = null
     const attempt: ReplayAttempt = {}
     const tick = process.env.ORCH_START_TICK
-    const ticket = tick ? { tick, repo, root: process.env.ORCH_DIR, id: row.id, cloudReturned: Boolean(row.cloudReturned), until: clock() + RETRY_TIMEOUT_MS } : undefined
+    const open = deps.openPrs ? { count: deps.openPrs.count, branches: [...deps.openPrs.branches] } : deps.openPrs
+    const ticket = tick ? { tick, repo, root: launchWaitRoot(repo), open, id: row.id, cloudReturned: Boolean(row.cloudReturned), until: clock() + RETRY_TIMEOUT_MS } : undefined
     const owns = (child: number) => {
       const entry = launchWaits(repo).find((e) => e.id === row.id)
       if (!ownsQueueLock(lock, held) || entry?.claimedBy !== child || entry.outcome || !launchClaimActive(entry) || (attempt.claim && !sameClaim(entry, attempt.claim))) return false
@@ -739,6 +741,7 @@ export async function retryLaunchWaits(
         done = attempt
         return attempt
       })
+    if (checkingSingle()) return task
     for (;;) {
       if (done !== null) return done
       const current = launchWaits(repo).find((entry) => entry.id === row.id)
@@ -801,7 +804,7 @@ export async function retryLaunchWaits(
         if (row.cloudOnly && row.cloudBlocked !== reason) await update(row.id, (entry) => void (entry.cloudBlocked = reason))
         continue
       }
-      if (clock() >= deadline || process.env.ORCH_START_HOLD || !ownsQueueLock(lock, held)) return
+      if (singleStarted() || clock() >= deadline || process.env.ORCH_START_HOLD || !ownsQueueLock(lock, held)) return
       settled.add(row.id)
       const running = new Map<string, Promise<Attempt>>()
       await launch(row, target, from, running)
@@ -816,7 +819,7 @@ export async function retryLaunchWaits(
       // 앞 건이 자리를 썼으면 다음 건 전에 증원 간격을 기다린다. 실패는 자리를 쓰지 않아 바로 다음 건을 본다
       let pace = false
       for (;;) {
-        if (process.env.ORCH_START_HOLD || !ownsQueueLock(lock, held)) return
+        if (singleStarted() || process.env.ORCH_START_HOLD || !ownsQueueLock(lock, held)) return
         await syncHold(prHeld)
         if (!ownsQueueLock(lock, held)) return
         const rows = launchWaits(repo).filter((row) => !skip.has(row.id))
@@ -884,8 +887,9 @@ export async function retryLaunchWaits(
           })
           continue
         }
-        if (clock() >= deadline || process.env.ORCH_START_HOLD || !ownsQueueLock(lock, held)) return
+        if (singleStarted() || clock() >= deadline || process.env.ORCH_START_HOLD || !ownsQueueLock(lock, held)) return
         const attempt = await launch(next, target, from, running)
+        if (singleStarted()) return
         if (attempt === "queued") {
           const current = launchWaits(repo).find((row) => row.id === next.id)
           if (current?.held) continue
@@ -977,8 +981,8 @@ export async function retryLaunchWaits(
       try {
         await syncWorkPlaces(repo, log, { now: clock() })
         await settlePending()
-        if (process.env.ORCH_START_HOLD) return
-        await startCloudWaits(repo, held, { now: clock, log, gate: readGate, ...deps.cloud }, () => clock() >= deadline)
+        if (singleStarted() || process.env.ORCH_START_HOLD) return
+        await startCloudWaits(repo, held, { now: clock, log, gate: readGate, ...deps.cloud }, () => singleStarted() || clock() >= deadline)
       } catch (error) {
         if (error instanceof NotSent) {
           process.env.ORCH_START_HOLD = "1"
@@ -990,6 +994,7 @@ export async function retryLaunchWaits(
     }
     // 클라우드 시작이 이번 틱에 결과를 붙인 항목. 알림을 보내지 못한 항목은 다음 틱에 다시 보낸다
     for (const row of launchWaits(repo)) if (accepts(row) && row.cloudOnly && row.outcome && !told.has(row.id)) await sendOutcome(row)
+    if (singleStarted()) return
     await syncCloudOnly(repo)
     await retry()
     if (failures.length) throw new Error(failures.join(" | "))
@@ -1130,6 +1135,11 @@ async function retryOtherLaunchWaits({ repo, root }: WaitLocation, run: string, 
 
 // cloud 는 테스트가 세션 시작을 바꿔 끼울 때만 준다
 export async function checkLaunchQueue(ctx: StepContext, state: StepState, cloud: CloudDeps = {}): Promise<StepResult> {
+  const open = state.prs.ok ? { count: state.prs.mine.length, branches: new Set(state.prs.mine.map((pr) => pr.branch)) } : null
+  return checkWaits(ctx, open, cloud)
+}
+
+export async function checkWaits(ctx: StepContext, openPrs: OpenPrs | null, cloud: CloudDeps = {}): Promise<StepResult> {
   // 이 프로세스가 앞서 놓지 못한 재시도 잠금부터 놓는다. ORCH_DIR 이 옮기기 전 경로면 아래에서 오류로 끝나 놓을 기회가 없다.
   // 상주 루프는 틱마다 프로세스가 새로 떠서, 거기서 남은 잠금은 프로세스가 끝난 뒤 다음 틱이나 다른 루프가 회수한다
   for (const left of releaseLeftLocks()) log(`LAUNCH-WAIT-ERROR 재시도 잠금을 놓지 못했다: ${left}`)
@@ -1148,11 +1158,12 @@ export async function checkLaunchQueue(ctx: StepContext, state: StepState, cloud
   add({ repo: own, root: homeRoot })
   for (const repo of covered) add({ repo })
   for (const location of locations.values()) {
+    if (singleStarted()) break
     const { repo, root } = location
     try {
       if (repo === own && root === homeRoot) {
-        const openPrs = state.prs.ok ? { count: state.prs.mine.length, branches: new Set(state.prs.mine.map((pr) => pr.branch)) } : null
         await retryLaunchWaits(repo, ctx.primary, { runs: ctx.runs, openPrs, cloud, lookups })
+        if (singleStarted()) break
         for (const { run } of ctx.runs) {
           if (run && run !== ctx.primary) await reconcileWaitingAssignments(repo, run, workerRows, lookups)
         }
