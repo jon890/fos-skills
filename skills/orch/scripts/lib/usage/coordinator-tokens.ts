@@ -358,7 +358,7 @@ export function createCoordinatorReader() {
       sessions++
       byId.set(id, usage)
     }
-    return { turns: sessions ? familyTurns(family, byId, readUsage) : [], sessions }
+    return { turns: sessions ? familyTurns(family, byId, readUsage).turns : [], sessions }
   }
 
   return {

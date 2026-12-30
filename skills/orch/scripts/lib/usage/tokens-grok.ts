@@ -119,12 +119,16 @@ export function grokFamilies(dirs: string[]) {
 }
 
 export function familyTurns(family: ReturnType<typeof grokFamilies>, usage: Map<string, GrokTurn[]>, read: SessionFileReader, w?: Window) {
-  if (!family.sessions.size) return []
+  if (!family.sessions.size) return { turns: [], incomplete: false }
+  let incomplete = false
   const requests = grokRequests(grokHome(), read)
   const grouped = new Map<string, Inference[]>()
   for (const [id, dir] of family.sessions) {
     const calls = requests.get(id) ?? []
-    if (w?.activity) includeActivity(w, grokActivity(dir, calls, read))
+    if (w?.activity) {
+      includeActivity(w, grokActivity(dir, calls, read))
+      for (const c of calls) if (c.at >= w.from && c.at < w.until && (!Number.isFinite(c.duration) || c.duration <= 0)) w.activity.push([c.at, c.at, "unknown"])
+    }
     for (const ancestor of family.ancestors(id)) {
       const list = grouped.get(ancestor) ?? []
       list.push(...calls)
@@ -139,6 +143,7 @@ export function familyTurns(family: ReturnType<typeof grokFamilies>, usage: Map<
     let previous = -Infinity
     for (const turn of [...turns].sort((a, b) => a.at - b.at)) {
       const selected = calls.filter((c) => c.at > previous && c.at <= turn.at)
+      if (w && turn.at >= w.until) break
       previous = turn.at
       if (turn.at <= covered) continue
       const parts = selected.map((c) => ({ input: c.input - c.cached, output: c.output, cache_read: c.cached, cache_write: 0 }))
@@ -148,21 +153,24 @@ export function familyTurns(family: ReturnType<typeof grokFamilies>, usage: Map<
         parts.length === turn.calls &&
         parts.length > 0 &&
         (["input", "output", "cache_read"] as const).every((k) => parts.every((x) => Number.isSafeInteger(x[k]) && x[k] >= 0) && parts.reduce((n, x) => n + x[k], 0) === turn.tokens[k])
+      if (w?.activity && turn.at >= w.from && turn.at < w.until && (parents.length || !turn.calls || selected.length !== turn.calls)) w.activity.push([turn.at, turn.at, "unknown"])
       result.push({ ...turn, grokRequests: complete ? parts : null })
     }
+    // 요청 완료 로그가 사용량 파일보다 먼저 기록될 수 있다.
+    if (w && !parents.length && calls.some((c) => c.at >= w.from && c.at < w.until && c.at > previous)) incomplete = true
   }
-  return result
+  return { turns: result, incomplete }
 }
 
 export function grokUsage(w: Window, readFile: SessionFileReader = readSessionFile): SessionUsage | null {
   const family = grokFamilies(grokSessionDirs(w.worktree))
   const byId = new Map<string, GrokTurn[]>()
   for (const [id, dir] of family.sessions) byId.set(id, grokTurns(dir, readFile))
-  const turns = familyTurns(family, byId, readFile, w).filter((t) => t.at >= w.from && t.at < w.until)
+  const all = familyTurns(family, byId, readFile, w)
+  const turns = all.turns.filter((t) => t.at >= w.from && t.at < w.until)
   const usage = usageOf(turns)
   if (!usage) return null
-  if (turns.some((t) => !t.grokRequests || canonicalModel(t.model) !== "grok-4.7") || usage.models.length !== 1) {
-    if (w.activity && turns.some((t) => !t.grokRequests)) w.activity.length = 0
+  if (all.incomplete || turns.some((t) => !t.grokRequests || canonicalModel(t.model) !== "grok-4.7") || usage.models.length !== 1) {
     return { ...usage, grokRequests: null }
   }
   return { ...usage, grokRequests: turns.flatMap((t) => t.grokRequests ?? []) }

@@ -1643,3 +1643,32 @@ test("긴 판독 중 스냅샷이 바뀌어도 같은 작업의 결과를 받고
   write(b, "routing-log.jsonl", [{ ...saved, merged_at: iso(NOW - 10000) }])
   assert.equal(value(snapshot(c, undefined, next)).value, null)
 })
+
+test("Grok의 마지막 턴 뒤에 요청이 있으면 비용은 미확인이고 실행 길이가 빠지면 시간만 미확인이다", () => {
+  const worker = { agent: "grok", model: "grok-4.7", effort: "high" }
+  const row = live("live1", NOW - HOUR, "grok", { effective: worker })
+  write(b, "launch-history.jsonl", [row])
+  const root = join(dir, "grok", "sessions", encodeURIComponent(row.worktree), "main"),
+    logs = join(dir, "grok", "logs")
+  mkdirSync(root, { recursive: true })
+  mkdirSync(logs, { recursive: true })
+  const c = ctx()
+  c.prices = new Map([["grok-4.7", { input: 2, cache_read: 0.5, output: 6, cache_write: null }]])
+  const calls = [10000, 5000].map((before) => ({
+    ts: iso(NOW - before),
+    sid: "main",
+    msg: "shell.turn.inference_done",
+    ctx: { model_elapsed_ms: 1000, prompt_tokens: 200000, cached_prompt_tokens: 0, completion_tokens: 10 },
+  }))
+  const turns = calls.map(({ ts }) => ({ endedAt: ts, primaryModelId: worker.model, inputTokens: 200000, cachedReadTokens: 0, outputTokens: 10, modelCalls: 1 }))
+  const measure = (n: number) => {
+    writeFileSync(join(root, "usage.json"), JSON.stringify({ turns: turns.slice(0, n) }))
+    writeFileSync(join(logs, "unified.jsonl"), calls.map((x) => JSON.stringify(x)).join("\n"))
+    const task = tasksJson(snapshot(c), c, b, "all")[0].active[0]
+    return [task.minutes.value, task.cost.value]
+  }
+  assert.deepEqual(measure(1), [2 / 60, null])
+  assert.deepEqual(measure(2), [2 / 60, 1.60024])
+  Reflect.deleteProperty(calls[1].ctx, "model_elapsed_ms")
+  assert.deepEqual(measure(2), [null, 1.60024])
+})
