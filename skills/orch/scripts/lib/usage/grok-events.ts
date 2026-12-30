@@ -1,6 +1,6 @@
 import { join } from "node:path"
 import type { SessionFileReader } from "./session-files.ts"
-import { waiting, type Span } from "./activity.ts"
+import { execution, type Span } from "./activity.ts"
 
 export type Inference = { at: number; duration: number; input: number; cached: number; output: number }
 
@@ -32,7 +32,7 @@ export function grokRequests(home: string, read: SessionFileReader) {
 }
 
 function waitingCommands(text: string) {
-  const ids = new Set<string>()
+  const ids = new Map<string, "unknown" | "wait">()
   for (const line of text.split("\n")) {
     if (!line.includes("tool_call")) continue
     let row
@@ -42,7 +42,8 @@ function waitingCommands(text: string) {
       continue
     }
     const tool = row?.params?.update
-    if (tool?.toolCallId && waiting("", tool.rawInput?.command)) ids.add(tool.toolCallId)
+    const kind = execution("", tool?.rawInput?.command)
+    if (tool?.toolCallId && kind !== "work") ids.set(tool.toolCallId, kind)
   }
   return ids
 }
@@ -57,7 +58,7 @@ function tools(text: string) {
     } catch {
       continue
     }
-    if (row?.type !== "tool_completed" || waiting(row.tool_name) || !Number.isFinite(row.duration_ms)) continue
+    if (row?.type !== "tool_completed" || execution(row.tool_name) === "wait" || !Number.isFinite(row.duration_ms)) continue
     const at = Date.parse(row.ts)
     spans.push({ id: row.tool_call_id, span: [at - row.duration_ms, at] })
   }
@@ -66,14 +67,17 @@ function tools(text: string) {
 
 export function grokActivity(dir: string, calls: Inference[], read: SessionFileReader): Span[] {
   const spans = calls.filter((c) => Number.isFinite(c.duration) && c.duration > 0).map(({ at, duration }): Span => [at - duration, at])
-  let waits = new Set<string>()
+  let waits = new Map<string, "unknown" | "wait">()
   try {
     waits = read(join(dir, "updates.jsonl"), waitingCommands)
   } catch {
     /* 옛 세션에는 명령이 없다 */
   }
   try {
-    for (const tool of read(join(dir, "events.jsonl"), tools)) if (!waits.has(tool.id)) spans.push(tool.span)
+    for (const tool of read(join(dir, "events.jsonl"), tools)) {
+      const kind = waits.get(tool.id)
+      if (kind !== "wait") spans.push(kind === "unknown" ? [tool.span[0], tool.span[1], "unknown"] : tool.span)
+    }
   } catch {
     /* 모델 기록만 남았다 */
   }

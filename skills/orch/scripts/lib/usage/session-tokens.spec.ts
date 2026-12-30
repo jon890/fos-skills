@@ -218,3 +218,21 @@ test("Grok은 상위 턴에 포함된 중첩 세션을 빼고 독립 세션과 �
   rmSync(join(root, "parent", "usage.json"))
   assert.equal(sessionTokens("grok", window)?.input, 55)
 })
+
+test("인용한 대기 문구는 명령으로 보지 않고 실행과 대기를 구분할 수 없는 구간은 미확인이다", async () => {
+  const { activeMinutes, claudeActivity } = await import("./activity.ts")
+  const measure = (command: string) =>
+    activeMinutes([
+      claudeActivity(
+        lines([
+          { type: "api-request", id: "req", timestamp: new Date(window.from) },
+          { type: "assistant", requestRef: "req", timestamp: new Date(window.from + 60000) },
+          { type: "call-started", name: "Bash", input: { command }, toolUseId: "id", timestamp: new Date(window.from + 60000) },
+          { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "id" }] }, timestamp: new Date(window.from + 120000) },
+        ]),
+      ),
+    ])
+  assert.equal(measure("git commit -m 'fix gh pr checks --watch'"), 2)
+  assert.equal(measure("gh pr checks 22 --watch"), 1)
+  assert.equal(measure("npm test && sleep 1"), null)
+})

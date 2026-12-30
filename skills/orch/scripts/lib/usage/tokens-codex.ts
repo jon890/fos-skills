@@ -9,7 +9,7 @@ import { readdirSync, realpathSync } from "node:fs"
 import { homedir } from "node:os"
 import { join, resolve } from "node:path"
 import type { SessionUsage, TokenReader, Tokens, Window } from "../../core/token-reader.ts"
-import { includeActivity, waiting, type Span } from "./activity.ts"
+import { includeActivity, execution, type Span } from "./activity.ts"
 import { usageOf, type UsageTurn } from "./session-usage.ts"
 import { readSessionFile, type SessionFileReader } from "./session-files.ts"
 
@@ -70,8 +70,9 @@ function parseRollout(text: string) {
       const p = row?.payload
       if (row?.type === "event_msg" && p?.type === "item_completed") {
         const item = p.item
-        if (["Reasoning", "AgentMessage", "CommandExecution", "McpToolCall", "FileChange", "WebSearch", "DynamicToolCall"].includes(item?.type) && !waiting(item.tool ?? item.name, item.command))
-          spans.push([p.started_at_ms, p.completed_at_ms])
+        const kind = execution(item?.tool ?? item?.name, item?.command)
+        if (["Reasoning", "AgentMessage", "CommandExecution", "McpToolCall", "FileChange", "WebSearch", "DynamicToolCall"].includes(item?.type) && kind !== "wait")
+          spans.push([p.started_at_ms, p.completed_at_ms, kind === "unknown" ? "unknown" : undefined])
         continue
       }
       const usage = row?.payload?.info?.total_token_usage
