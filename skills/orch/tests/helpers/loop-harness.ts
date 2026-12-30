@@ -253,11 +253,11 @@ async function asyncRunner(argv: string[], opts: RunOptions, sync: Runner): Prom
 
 // 루프를 한 번 부른다. argv 는 --repo 뒤다. tick 을 주면 --foreground 의 틱을 그 함수가 돈다(기본은 같은 프로세스의 main --tick).
 // --once 없는 --foreground 도 출력을 받아 결과로 낸다. node --test 의 결과 보고는 가로채지 않는다(in-process.ts 의 testReport)
-export async function loop(args: string[], extra: NodeJS.ProcessEnv = {}, tick: TickRunner = inProcessTick): Promise<Result> {
+export async function loop(args: string[], extra: NodeJS.ProcessEnv = {}, tick: TickRunner = inProcessTick, handler: HookExec = hookExec): Promise<Result> {
   const callEnv: Record<string, string | undefined> = Object.fromEntries(DROPPED.map((key) => [key, undefined]))
   Object.assign(callEnv, env, extra)
   const r = await withMemorySpec({ ...process.env, ...callEnv }, () =>
-    withHookExec(hookExec, () => world.host(() => loopCall(["--repo", repo, ...args], { env: callEnv, cwd: tmp, runner, asyncRunner, tick, passOutput: false }))),
+    withHookExec(handler, () => world.host(() => loopCall(["--repo", repo, ...args], { env: callEnv, cwd: tmp, runner, asyncRunner, tick, passOutput: false }))),
   )
   return { code: r.code, stdout: r.stdout, stderr: r.stderr, spawned: r.spawned }
 }

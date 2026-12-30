@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events"
 import assert from "node:assert/strict"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -31,6 +32,7 @@ import { FOLDER_LAST } from "../../lib/work-folder.ts"
 import { LIMIT_RECHECK_MS, RETRY_DELAYS_MS, retryLine, type LaunchRetry } from "../../lib/launch/launch-retry.ts"
 import { earlierWaiter, publishWaiting, TURN_BUSY_MS, TURN_IDLE_MS, waitingRepositories } from "../../lib/machine/launch-turn.ts"
 import { identity } from "../../lib/process.ts"
+import { sendUp, withSingleStart } from "../../lib/launch/start-channel.ts"
 import { replayLock } from "../../lib/cloud/dispatch.ts"
 import { baseArg, checkLaunchQueue, coordinatorFor, exitText, failureText, noPrArg, retryLaunchWaits, startCallWorktree } from "./launch-queue.ts"
 import { memoryOf, prsState } from "../../../tests/fixtures/github-spec.ts"
@@ -47,7 +49,7 @@ import { unknownFlag } from "../../../tests/helpers/orca-flags.ts"
 import { inprocAsyncRunner } from "../../../tests/fixtures/orch-script-inproc.ts"
 import { main as orch } from "../../../bin/orch.ts"
 import { freshReference, SCRIPTS, startScript } from "../../../tests/helpers/entry-start.ts"
-import { registerRun, runKey } from "../../lib/coordinator/loop.ts"
+import { unregisterRun, registerRun, runKey } from "../../lib/coordinator/loop.ts"
 import { cloudSpec } from "../../../tests/helpers/cloud-world.ts"
 import { repoGit } from "../../../tests/helpers/repo-git.ts"
 import { initialState } from "./context.ts"
@@ -1734,6 +1736,36 @@ test("다시 시도할 시각을 기다리는 작업에 처음 명령으로 이�
   assert.deepEqual(args, [["--spec", "a.md", "--worktree", "/wt/a", "--open-pr-ack=급한 수정"]])
 })
 
+for (const mode of ["겹친 확인", "끝 확인"]) {
+  test(`${mode}은 조회 실패 때도 장비 여유를 다시 보고 재실행에 명시적 실패를 넘긴다`, async () => {
+    await queued(newWork("first"))
+    prLimit(1)
+    process.env.ORCH_START_TICK = "g-1"
+    process.env.ORCH_CAPACITY_FORCE = "memory"
+    const github = openPrs("full")
+    const calls: string[] = []
+    const run = () =>
+      withGitHub(github, () =>
+        retryLaunchWaits(repo, "run_a", {
+          ...quiet,
+          openPrs: null,
+          replay: async (row, _run, _from, _skip, ticket) => {
+            assert.equal(ticket?.open, null)
+            return admitReplay(calls)(row)
+          },
+        }),
+      )
+    const check = () => (mode === "겹친 확인" ? withSingleStart(run) : run())
+    await check()
+    assert.equal(launchWaits(repo)[0].lastTry?.cause, "closed")
+    assert.deepEqual(calls, [])
+    process.env.ORCH_CAPACITY_FORCE = "open"
+    await check()
+    assert.deepEqual(calls, [join(repo, "first.md")])
+    assert.deepEqual(github.calls, [])
+  })
+}
+
 test("상한 설정이 없는 저장소는 열린 PR 을 조회하지 않고 바로 자리를 받는다", async () => {
   process.env.ORCH_CAPACITY_FORCE = "open"
   const github = openPrs("feat/x", "feat/y", "feat/z")
@@ -1907,6 +1939,37 @@ test("맥의 자리를 썼거나 썼을 수 있는 실행 뒤에는 증원 간�
   }
 })
 
+test("전송 뒤 등록이 바뀌면 현재 주 Run에 알리고 실패하면 재등록한 요청자에게 결과만 다시 보낸다", async () => {
+  await queued({ ...request("first"), run: "old" })
+  registerRun(other, "old", null)
+  const events: string[] = []
+  const check = () =>
+    retryLaunchWaits(repo, "old", {
+      runs: [{ run: "old" }],
+      noticeOwner: { repo: other },
+      replay: async (_, target) => {
+        events.push("시작 " + target)
+        unregisterRun(other, "old")
+        registerRun(other, "new", null)
+        return launched("ctx_first")
+      },
+      notify: (target) => {
+        events.push("알림 " + target)
+        return target === "new" ? { ok: false, error: "실패" } : { ok: true, id: "ok" }
+      },
+    })
+  await assert.rejects(check(), /실패/)
+  assert.ok(launchWaits(repo)[0].outcome)
+  unregisterRun(other, "new")
+  await check()
+  assert.ok(launchWaits(repo)[0].outcome)
+  registerRun(other, "new", null)
+  registerRun(other, "old", null)
+  await check()
+  assert.deepEqual(events, ["시작 old", "알림 new", "알림 old"])
+  assert.deepEqual(names(), [])
+})
+
 test("등록에서 빠진 Run으로 시작하고 결과 알림만 주 Run으로 보낸다", async () => {
   await queued({ ...request("first"), run: "run_old" })
   const events: string[] = []
@@ -1949,6 +2012,46 @@ test("선점한 자식이 끝나기 전에 재시도 잠금을 잃으면 죽은 
   assert.deepEqual(names(), ["first"])
   assert.equal(repeated, 0)
 })
+
+for (const success of [true, false]) {
+  test(`겹친 확인의 늦은 ${success ? "성공을" : "확정 실패를"} 한 번 기록하고 끝 확인과 다음 요청을 막는다`, async () => {
+    await queued("first", "second")
+    process.env.ORCH_START_TICK = "g-1"
+    const sent = Promise.withResolvers<void>()
+    const late = Promise.withResolvers<RunResult>()
+    const world = ordered(
+      {},
+      {
+        replay: async (row, _run, _from, _skip, ticket) => {
+          assert.ok(ticket)
+          assert.equal(row.spec, request("first").spec)
+          await edit(0, claimed(true))
+          const parent = Object.assign(new EventEmitter(), {
+            connected: true,
+            send: ({ key }: { key: string }) => {
+              sent.resolve()
+              void late.promise.then((reply) => parent.emit("message", { key, reply }))
+              return true
+            },
+          })
+          const result = await sendUp({ ...ticket, attempt: 1, cwd: repo, env: {}, command: { kind: "worker", args: [], timeoutMs: 1000 } }, parent as unknown as NodeJS.Process)
+          await edit(0, claimed(false))
+          assert.ok(typeof result !== "string")
+          return result
+        },
+      },
+    )
+    const pending = withSingleStart(world.tick)
+    await sent.promise
+    const end = ordered()
+    await end.tick()
+    assert.deepEqual(end.events, [])
+    late.resolve(success ? launched("ctx_first") : refused(null, "거부: 이미 있다"))
+    await pending
+    assert.deepEqual(world.events, [success ? "LAUNCH-WAIT-STARTED first" : "LAUNCH-WAIT-FAILED first"])
+    assert.deepEqual(names(), ["second"])
+  })
+}
 
 test("기한 10초 전에 보낸 명령이 30초 뒤 성공하면 기록하고 다음 행은 남긴다", async () => {
   await queued("first", "second")

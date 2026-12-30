@@ -34,6 +34,7 @@ import {
   holdStart,
   keepOffCloud,
   launchWaits,
+  launchWaitRoot,
   onlyWait,
   openPrGate,
   raiseCloudWaits,
@@ -574,7 +575,7 @@ export async function startCloudWaits(repo: string, held: string, given: CloudDe
       const tick = process.env.ORCH_START_TICK
       const start = () => startOne(repo, row, input, deps, held)
       try {
-        if (tick) await withTicket({ tick, repo, root: process.env.ORCH_DIR, id: row.id, until }, start)
+        if (tick) await withTicket({ tick, repo, root: launchWaitRoot(repo), id: row.id, until }, start)
         else await start()
       } catch (error) {
         if (error instanceof NotSent) {

@@ -7,7 +7,7 @@ import { sendNotice } from "../lib/coordinator/run-notice.ts"
 import { isTestCommand, processes, repoArgOf } from "../lib/queue/queue-process.ts"
 
 export type Previous = { pid: number; since: number }
-type Check = { runs?: string[]; repo: string; parent: number; slow?: number; previous: Previous[] }
+type Check = { runs?: string[]; repo: string; parent: number; slow?: number; check?: number; previous: Previous[] }
 
 // 설정에 없는 저장소도 앞 담당의 Run이 등록한 요청이면 대신 실행할 수 있다.
 function delegated(check: Check, named: string, pid: number, covered: typeof coveredRepos, localRuns: typeof launchLoopRuns) {
@@ -45,9 +45,12 @@ export function holdReason(check: Check, inspect = isLoopProcess, list = process
     if (live !== false) return live === null ? `이전 담당의 종료를 확인하지 못했다(pid ${pid})` : `이전 담당이 실행 중이다(pid ${pid})`
   }
   // 부모가 마지막으로 띄운 자식까지 보려면 부모 확인 뒤 목록을 새로 읽어야 한다.
-  const rows = list()
+  const rows = list(check.check !== undefined)
   if (!rows?.length) return "프로세스 목록을 읽지 못했다"
-  for (const { pid, command } of rows) {
+  const ownCheck = check.check !== undefined && rows.some((row) => row.pid === check.check && row.ppid === parent && row.command.includes("orch-loop."))
+  for (const { pid, command, ppid } of rows) {
+    // 앞 틱의 응답을 기다리는 우리 확인 자식과 그 재실행은 인수 대상이 아니다.
+    if (ownCheck && (pid === check.check || ppid === check.check)) continue
     if (pid === parent || pid === slow || pid === process.pid || isTestCommand(command)) continue
     if (!/(?:^|[/\s])(?:orch-loop|launch-worker|resume-worker|launch-check)\.(?:ts|js)(?:\s|$)/.test(command)) continue
     if (command.includes("orch-loop.") && !/ --(?:tick|foreground|launch-check)(?: |$)/.test(command)) continue

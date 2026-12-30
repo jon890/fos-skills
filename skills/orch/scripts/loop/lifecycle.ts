@@ -49,6 +49,7 @@
 //     --stop 도 --run 이 없으면 finish.run 을 쓴다.
 //     Run 하나를 빼는 종료는 stopRun 이 줄을 찍지 않고 RunStopResult 로 돌려준다. stop() 은 그 값을 --stop 의 줄과 종료 코드로 바꾼다.
 //
+// 빠른 틱과 전체 틱은 조회 뒤 tick_sec마다 별도 자식이 대기 한 건을 시작할 수 있다. 단발 실행은 끝 확인만 한다.
 // 틱 자식: 부모는 틱 자식 하나가 끝나면 pipeline.tick_sec 을 기다린 뒤 다음 틱 자식을 띄운다. 겹치지 않는다.
 //     pipeline.slow_sec 이 있고 --once 가 아니면 틱 자식을 --fast 로 띄우고, 느린 틱 자식(--slow, orch-loop.ts 머리 주석의 「느린 단계」)을
 //     따로 띄운다. 느린 틱은 앞 느린 틱이 끝났고 그 시작에서 slow_sec 이 지난 뒤, 빠른 틱을 띄우기 직전에 띄우고 기다리지 않는다.
@@ -161,7 +162,8 @@ import { alive, signal } from "../lib/process.ts"
 import { holderAlive, modifiedAt } from "../lib/owner-lock.ts"
 import { processes } from "../lib/queue/queue-process.ts"
 import { randomUUID } from "node:crypto"
-import { executeStart, listen, startGate } from "../lib/launch/start-channel.ts"
+import { overlapChecks } from "./launch-overlap.ts"
+import { executeStart } from "../lib/launch/start-channel.ts"
 import { launchCodex } from "../lib/cloud/codex-run.ts"
 import type { Previous } from "./launch-owner.ts"
 import { sendNotice } from "../lib/coordinator/run-notice.ts"
@@ -1307,8 +1309,10 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
     }
     return next.kind
   }
+  const checks = overlapChecks((r, ms, signal) => executeStart(r, ms, launchCodex, signal))
   // 이 루프가 끝나야 하면(넘겼거나 다른 루프에 잠금을 잃었다) 참이다. 거짓이면 이 진입점을 다시 시도하지 않고 계속 돈다
   const handOverTo = async (target: string, quiet = false): Promise<boolean> => {
+    await checks.stop()
     const outcome = await handOver({
       ctx,
       state,
@@ -1389,7 +1393,9 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
   }
   const checkOwner = async () => {
     const result = await runAsync(
-      scriptCommand(ownerScript, [JSON.stringify({ repo: ctx.repo, parent: process.pid, slow: slowPid, previous, runs: [...(old?.runs ?? []), old?.run, ctx.run].filter(Boolean), ...lastHold })]),
+      scriptCommand(ownerScript, [
+        JSON.stringify({ repo: ctx.repo, parent: process.pid, slow: slowPid, check: checks.pid(), previous, runs: [...(old?.runs ?? []), old?.run, ctx.run].filter(Boolean), ...lastHold }),
+      ]),
       { cwd: ctx.repo, group: true },
     )
     if (result.code === 0) {
@@ -1431,6 +1437,7 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
       }
       let step = runsNext()
       while (step === "wait-slow") {
+        await checks.stop()
         await slow
         step = runsNext()
       }
@@ -1463,12 +1470,15 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
       await markSession(process.pid)
       const tick = generation + "-" + n
       const allowed = tickRunner ? false : await checkOwner()
-      const gate = startGate(
+      const args = [...passArgs(ctx), "--tick", "--tick-number", String(n), ...(split ? ["--fast"] : [])]
+      const gate = checks.begin(
         tick,
+        ctx.repo,
+        once || !allowed ? 0 : ctx.tickSec * 1000,
         () => allowed && canStart(),
-        (r, ms) => executeStart(r, ms, launchCodex),
+        (opts) => runTick(args, { ...opts, cwd: ctx.repo, timeoutMs: NO_LIMIT_MS, group: true }),
       )
-      const done = await runTick([...passArgs(ctx), "--tick", "--tick-number", String(n), ...(split ? ["--fast"] : [])], {
+      const done = await runTick(args, {
         cwd: ctx.repo,
         timeoutMs: NO_LIMIT_MS,
         group: true,
@@ -1480,7 +1490,7 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
                 ORCH_START_HOLD: allowed ? "" : "1",
                 ORCH_OWNER_NOTICE: !allowed && !lastHold.notified.length ? (lastHold.reason ?? "루프 잠금이나 등록을 확인하지 못했다") : undefined,
               },
-              ipc: (child) => listen(child, gate.accept, gate.close),
+              ipc: gate.connect,
             }),
       }).finally(gate.close)
       // 신호로 끝내는 중이면 끊긴 틱을 실패로 알리지 않는다
@@ -1562,6 +1572,7 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
       await sleep(ctx.tickSec * 1000)
     }
   } finally {
+    await checks.stop()
     refresh?.close()
     pluginHooks?.close()
     stopTimer()

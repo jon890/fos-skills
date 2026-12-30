@@ -1,5 +1,6 @@
 // 대기열에서 클라우드 세션을 시작하고 중단에서 복구하는 동작을 한 프로세스에서 본다. 세션 시작은 가짜 함수로 답한다.
 // 「끊김」 은 그 지점의 쓰기나 호출이 예외로 끝나게 만들어 흉내 낸다. 뒤의 코드가 돌지 않아 프로세스가 죽은 것과 같은 상태가 남는다.
+import { EventEmitter } from "node:events"
 import assert from "node:assert/strict"
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
@@ -29,7 +30,7 @@ import { ownMark } from "../../lib/spec/common-document.ts"
 import { readSpecFrontmatter, retargetReceivedSpec } from "../../lib/spec/spec-frontmatter.ts"
 import type { RunResult } from "../../lib/proc.ts"
 import { main as waitCommand } from "../../worker/launch-wait.ts"
-import { NotSent, startGate, currentTicket, type Ticket } from "../../lib/launch/start-channel.ts"
+import { withSingleStart, sendUp, NotSent, startGate, currentTicket, type Ticket } from "../../lib/launch/start-channel.ts"
 import { retryLaunchWaits } from "./launch-queue.ts"
 
 const answer = (stdout = "", code = 0): RunResult => ({ code, stdout, stderr: "", timedOut: false })
@@ -247,6 +248,42 @@ for (const [name, change, reason] of [
     assert.match(notice, reason)
   })
 }
+
+for (const failure of [true, false])
+  test(failure ? "겹친 확인에서 클라우드 전송 후 기록이 실패하면 오류를 전달한다" : "겹친 확인이 클라우드로 보낸 뒤에는 다음 클라우드 요청과 일반 시작을 모두 남긴다", async () => {
+    macOpen()
+    await queue(world.repo, wait("a", { cloudFirst: true }), wait("b", { cloudFirst: true }))
+    const attempts: string[] = []
+    process.env.ORCH_START_TICK = "tick"
+    try {
+      const check = withSingleStart(() =>
+        tick(world.repo, {
+          start: async () => {
+            const ticket = currentTicket()
+            assert.ok(ticket)
+            attempts.push(ticket.id)
+            const parent = Object.assign(new EventEmitter(), {
+              connected: true,
+              send: ({ key }: { key: string }) => {
+                parent.emit("message", { key, reply: answer("closed") })
+                return true
+              },
+            })
+            await sendUp({ ...ticket, attempt: 1, command: { kind: "terminal", args: [], timeoutMs: 1 }, cwd: world.repo, env: {} }, parent as unknown as NodeJS.Process)
+            if (failure) throw new Error("시작 기록 실패")
+            return { kind: "none", reason: "세션 없음" }
+          },
+        }),
+      )
+      if (failure) await assert.rejects(check, /시작 기록 실패/)
+      else await check
+    } finally {
+      delete process.env.ORCH_START_TICK
+    }
+    assert.deepEqual(attempts, ["a"])
+    assert.deepEqual(replayed, [])
+    if (!failure) assert.deepEqual(waiting().sort(), ["a", "b"])
+  })
 
 test("클라우드 터미널을 닫아 세션이 없음을 확인하면 같은 틱에 부모가 일반 시작도 보낸다", async () => {
   macOpen()
