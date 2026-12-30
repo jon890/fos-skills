@@ -85,3 +85,14 @@ test("PR 참조는 영문자가 붙은 값과 근거를 빼고 읽되, 번호가
   assert.deepEqual(steps.map(stepPrs), [[], ["490"], ["49"], ["49"], []])
   assert.deepEqual(mergePrSteps(steps, "49"), [3])
 })
+
+test("머지 단계 뒤의 괄호 설명은 허용하고 그 안에 다른 PR 이 나오면 단계 완료를 보류한다", () => {
+  const steps = [
+    "1. PR #7 머지 (담당: 팀 A)",
+    "2. PR #7 머지 (CI/CD 확인)",
+    "3. PR #7 머지 (https://git.example.com/example/tools/pull/8 확인)",
+    "4. PR #7 머지 (example/tools#8 확인)",
+    "5. 작업 마무리(#7 머지) (담당: 팀 A)",
+  ].map((text, index) => ({ number: index + 1, done: false, text }))
+  assert.deepEqual(mergePrSteps(steps, "7"), [1, 2, 5])
+})

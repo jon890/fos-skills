@@ -11,6 +11,7 @@ import { splitHeaders } from "./gh-etag.ts"
 import { queryKind, readOnly } from "./gh-budget.ts"
 import { recordResponse, reserveHold } from "./gh-counters.ts"
 import { activeMark, headerResetAt, HEADER_SHARE, leastRemaining, machineAccountKey, machineGhDir, markUntil, rateLimitOutput, readBudget, readMarks, reservedLine } from "./gh-rate-limit.ts"
+import { storedGitHubLogin } from "./gh-options.ts"
 
 export const HOUR = 3600000
 // 호출 한도를 끈 GitHub Enterprise 서버에서 자체 상한(1%)을 셈하는 기준이다. github.com 의 기본 GraphQL 한도와 같게 둔다
@@ -106,10 +107,11 @@ export function refreshBudget(
   pause: (ms: number) => Promise<unknown> = sleep,
   host = "github.com",
   uncounted = false,
+  hostLoginOnly = false,
 ) {
   mkdirSync(root, { recursive: true, mode: 0o700 })
   const file = join(root, "refresh-" + host + ".json")
-  const account = machineAccountKey(process.env)
+  const account = machineAccountKey(hostLoginOnly ? { ...process.env, ...storedGitHubLogin } : process.env)
   const stats = { graphql: 0, points: 0, rest: 0 }
   let started = false
   let observed: Partial<Record<Resource, Observation>> = {}
@@ -166,7 +168,7 @@ export function refreshBudget(
         else {
           // 한도 확인은 어느 한도도 쓰지 않는다
           stats.rest++
-          observed = answer(book, save, () => outside().refreshPage(null, repo, left(), host)).resources ?? {}
+          observed = answer(book, save, () => outside().refreshPage(null, repo, left(), host, hostLoginOnly)).resources ?? {}
         }
         observedAt = now
       }
@@ -234,11 +236,11 @@ export function refreshBudget(
       save()
       throw new Refused("GitHub가 조회를 거절해 이번 회차를 중단했다")
     }
-    return { page, head, code: response.code }
+    return { page, head, code: response.code, stderr: response.stderr }
   }
 
   function answer(book: Ledger, save: () => void, request: () => RunResult) {
-    const { page, head, code } = sent(
+    const { page, head, code, stderr } = sent(
       book,
       save,
       request,
@@ -253,6 +255,7 @@ export function refreshBudget(
     }
     const errors: Page["errors"] = page?.errors
     if (!page || (code !== 0 && !page.data)) {
+      if (/^HTTP\/\S+ 401\b/.test(head) || /gh auth login|bad credentials|authentication required/i.test(stderr)) throw new Error(`${host} 에 로그인하지 않았거나 인증이 만료됐다`)
       const scope = errors?.some((e) => e.type === "INSUFFICIENT_SCOPES")
       throw new Error(scope ? "gh 토큰의 권한이 부족하다. Project 조회에는 read:project 가 필요하다" : "GitHub 응답을 확인하지 못했다")
     }
@@ -263,7 +266,7 @@ export function refreshBudget(
     const points = pointsOf(connections)
     const send = (book: Ledger, entry: Entry, save: () => void) => {
       stats.graphql++
-      const page = answer(book, save, () => counted(GRAPHQL_KIND, outside().refreshPage(text, repo, left(), host)))
+      const page = answer(book, save, () => counted(GRAPHQL_KIND, outside().refreshPage(text, repo, left(), host, hostLoginOnly)))
       const rate = page.data?.rateLimit
       // GitHub Enterprise 는 호출 한도를 끌 수 있다. 그때 rate_limit 은 404 이고 본문의 rateLimit 은 null 이라 예약한 값을 그대로 센다.
       // 헤더에는 한도 값이 남아 다른 조회가 공유하면 rate_limit 을 부르지 않으므로, null 만 보고 받는다

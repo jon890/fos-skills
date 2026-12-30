@@ -35,6 +35,7 @@ import { boardHelp } from "../lib/help/board.ts"
 import { expandArgs } from "../lib/args.ts"
 import { boardOwnership, foreignPrs, itemsOfRepo, taggedBoardSteps, boardSteps, prNumbers, linesRev } from "../lib/board/board.ts"
 import { absorbedMergeOps, mergedOps, opArgs, rewriteFirst, sameLinesPlan } from "../lib/board/board-ops.ts"
+import { stepPrScope, withLocalPrScope } from "../lib/board/step-pr-scope.ts"
 import { find, type BoardOp } from "../../../../modules/work-board/ops.ts"
 import { boardFormatProblem } from "../../../../modules/work-board/format.ts"
 import { ConfigError } from "../lib/config.ts"
@@ -292,11 +293,12 @@ export function main(argv: string[]): number {
       if (!found) waiting = true
     }
     if (waiting) continue
-    const steps = boardSteps(id, board)
-    if (steps === null) {
+    const read = boardSteps(id, board)
+    if (read === null) {
       err(`board-release: 단계 목록을 읽지 못했다: ${id}`)
       return 1
     }
+    const steps = withLocalPrScope(read, stepPrScope(repo, board).bare(item, read))
     if (steps.some((step) => step.number === stages.release && step.done)) continue
     // 릴리스 단계는 항목에 하나라 묶음은 항목 stages 그대로다. kinds 로 후속 묶음의 사건 단계를 수동 단계로 세지 않는다
     // 합친 항목은 릴리스 단계만 끝내고 앞의 수동 단계를 남긴다. 남은 일이 없으면 board-sync 가 닫는다

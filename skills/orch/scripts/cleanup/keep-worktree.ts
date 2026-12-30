@@ -25,6 +25,7 @@ import { expandArgs } from "../lib/args.ts"
 import type { KeepUntil } from "../lib/cleanup/keep-records.schema.ts"
 import { CHANGED, lockNow, readKeep, recordKeep, replaceKeep, requireSame, withKeepLock, type LockFile } from "../lib/cleanup/keep-records.ts"
 import { hasTag, lockText, parseUntil, untilText, type Until } from "../lib/cleanup/keep-until.ts"
+import { mergeWaitReference } from "../core/board-pr-reference.ts"
 import { editRemoteKeep, parseRemoteUntil, readRemoteKeep, remotePrState, type RemoteKeepUntil } from "../lib/cleanup/remote-keep.ts"
 import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
 import { realPath } from "../lib/fs.ts"
@@ -143,6 +144,10 @@ export function main(argv: string[]): number {
   if (values.help) {
     out(renderHelp(KEEP))
     return 0
+  }
+  if (values.until?.split(",").some((condition) => mergeWaitReference(condition.trim())?.repo)) {
+    err(usageError(KEEP, "남김 표시는 표시를 건 저장소의 PR 만 기다릴 수 있다. --until 에는 그 저장소의 PR 번호나 시각을 적는다"))
+    return 2
   }
   const pr = values.pr ?? values["release-pr"]
   if (pr !== undefined) {

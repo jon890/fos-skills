@@ -39,7 +39,7 @@ type Node = {
 }
 type Connection<T> = { nodes: T[]; pageInfo: { hasNextPage: boolean; endCursor: string | null }; totalCount: number }
 // project 는 이슈의 본문과 상태가 아니라 그 이슈가 놓인 Project 칸을 읽는 대상이다
-export type Target = { key: string; repo: string; number?: number; branch?: string; project?: boolean }
+export type Target = { key: string; repo: string; number?: number; branch?: string; project?: boolean; prHost?: string }
 export type Read = { target: Target; previous?: Snapshot }
 // 요약을 읽은 번호는 본문과 연결까지 읽는다. 브랜치는 요약과 상세가 같다
 export const isDetail = ({ target, previous }: Read) => !!previous && target.branch === undefined
@@ -65,7 +65,9 @@ function field(row: Read) {
     ? `issue(number:${t.number}){number ${cards}}`
     : t.branch !== undefined
       ? `pullRequests(first:50,headRefName:${quote(t.branch)},orderBy:{field:UPDATED_AT,direction:DESC}${after}){${pageInfo} nodes{${prFields}}}`
-      : `issueOrPullRequest(number:${t.number}){__typename ... on PullRequest{${prFields} updatedAt isDraft ${detail ? bodyFields + " mergedAt" : ""}} ... on Issue{number state updatedAt ${events} ${detail ? bodyFields : ""}}}`
+      : t.prHost
+        ? `pullRequest(number:${t.number}){__typename ${prFields} updatedAt isDraft}`
+        : `issueOrPullRequest(number:${t.number}){__typename ... on PullRequest{${prFields} updatedAt isDraft ${detail ? bodyFields + " mergedAt" : ""}} ... on Issue{number state updatedAt ${events} ${detail ? bodyFields : ""}}}`
   return `repository(owner:${quote(owner)},name:${quote(name)}){value:${value}}`
 }
 
@@ -111,6 +113,7 @@ function parse(value: unknown, row: Read): Snapshot {
   }
   const n = value as Node
   if (!n || n.number !== t.number || !n.updatedAt || !["Issue", "PullRequest"].includes(n.__typename) || !["OPEN", "CLOSED", "MERGED"].includes(n.state)) throw new Error("상태 미확인")
+  if (t.prHost && n.__typename !== "PullRequest") throw new Error("PR 미확인")
   if (n.__typename === "PullRequest") {
     if (!n.headRefName || typeof n.isDraft !== "boolean") throw new Error("PR 미확인")
     const completes = detail ? explicit(n, t.repo) : undefined

@@ -7,7 +7,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import { gh, GH_TICK_SKIPPED, ghBin } from "./gh.ts"
-import { ghTickStart, ghTransportFailed, withGhTick, withGhTickChild } from "./gh-tick.ts"
+import { ghNetworkObservations, ghTickStart, ghTransportFailed, withGhHostRead, withGhTick, withGhTickChild } from "./gh-tick.ts"
 import { failureOf } from "./gh-port.ts"
 import { withRun } from "../proc.ts"
 import type { RunResult } from "../proc.ts"
@@ -58,6 +58,32 @@ test("틱 밖에서는 연결 실패 뒤에도 다음 gh() 를 실행한다", ()
     () => [gh(["pr", "view", "5"], { cache: false }), gh(["pr", "view", "6"], { cache: false })],
   )
   assert.equal(ran, 2)
+})
+
+test("다른 호스트의 연결 실패는 그 호스트의 다음 조회만 건너뛰고 보드 저장소의 조회는 계속한다", async () => {
+  await withGhTick(async () => {
+    const hosts: (string | undefined)[] = []
+    const host = "git.example.com"
+    withRun(
+      (argv, opts) => {
+        if (argv[0] !== ghBin()) return OUTSIDE
+        const target = opts.env?.GH_HOST
+        hosts.push(target)
+        return target === host ? OFFLINE : { code: 0, stdout: '{"state":"OPEN"}', stderr: "", timedOut: false }
+      },
+      () => {
+        const foreign = () => withGhHostRead(host, () => gh(["pr", "view", "5"], { host, cache: false }))
+        assert.equal(foreign().code, 1)
+        assert.equal(foreign().skipped, true)
+        assert.equal(gh(["pr", "view", "5"], { host: "github.com", cache: false }).code, 0)
+      },
+    )
+    assert.deepEqual(hosts, [host, "github.com"])
+    assert.deepEqual(ghNetworkObservations(), [
+      { host, failed: true },
+      { host: "github.com", failed: false },
+    ])
+  })
 })
 
 test("틱 시작 시각은 틱 안에서 읽히고 자식에게 넘기는 환경 변수에도 같은 틱 폴더가 실리며 틱 밖에서는 없다", async () => {

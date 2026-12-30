@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { mock, test } from "node:test"
-import { gitRepo, run, tmp } from "../../tests/helpers/board-sync-world.ts"
+import { git, gitRepo, run, tmp } from "../../tests/helpers/board-sync-world.ts"
 import { beforeRead, moveFolder, moveFolderBack } from "../../tests/helpers/moved-folder.ts"
 import { withProbe } from "../lib/distribution/multi-mac-policy.ts"
 import { withOutside } from "../lib/github/outside.ts"
@@ -250,6 +250,49 @@ function setup(items: unknown[]) {
   writeFileSync(file, JSON.stringify({ items }))
   return file
 }
+
+test("보드 갱신은 호스트와 저장소가 다른 같은 번호의 PR 을 따로 확인하고 인증 실패를 알린다", async () => {
+  const file = setup([
+    { id: "local", status: "doing", details: ["1. [wait: PR #7 머지] 확인"] },
+    { id: "linked", status: "doing", details: ["1. [wait: PR example/tools#7 머지] 설치 확인"] },
+    { id: "enterprise", status: "doing", details: ["1. https://git.example.com/example/tools/pull/7 검토"] },
+    { id: "missing", status: "doing", "request-to": "other", details: ["1. [wait: PR #7 머지] 결과 확인"] },
+    { id: "undone", status: "doing", "auto-undone": "7", details: ["1. [wait: PR github.com/example/app#7 머지] 되돌린 결과 확인"] },
+  ])
+  git(tmp, "remote", "add", "origin", "https://github.com/example/app.git")
+  const seen: [string, string][] = []
+  const result = await run([], {
+    command: async () => {
+      const refreshPage = (q: string | null, _cwd: string, _timeout: number, host: string, hostLoginOnly?: boolean) => {
+        const ok = (data: unknown) => ({ code: 0, stdout: JSON.stringify(data), stderr: "", timedOut: false })
+        if (host === "git.example.com") {
+          assert.equal(hostLoginOnly, true)
+          return { code: 1, stdout: "", stderr: "run gh auth login", timedOut: false }
+        }
+        if (q === null) return ok({ resources: { graphql: { limit: 5000, remaining: 5000, reset: Date.now() / 1000 + 100 } } })
+        const name = /name:"([^"]+)"/.exec(q)?.[1] ?? ""
+        if (q.includes("pullRequest(number:")) assert.doesNotMatch(q, /name:"app"/)
+        seen.push([host, name])
+        const value = { ...pr(7).value, state: name === "tools" ? "MERGED" : "OPEN" }
+        return ok({ data: { r0: { value }, rateLimit: { cost: 1 } } })
+      }
+      return withProbe(
+        () => ({ status: 0, stdout: "https://github.com/example/app.git" }),
+        () => withOutside({ refreshPage }, () => main(["--ask", "--dry-run"])),
+      )
+    },
+  })
+  assert.equal(result.code, 0, result.stderr)
+  assert.deepEqual(seen.sort(), [
+    ["github.com", "app"],
+    ["github.com", "tools"],
+  ])
+  assert.match(result.stdout, /PR github.com\/example\/tools#7 머지됨/)
+  assert.match(result.stdout, /git.example.com\/example\/tools#7: PR 조회 실패.*인증/)
+  assert.match(result.stdout, /missing 1번: PR 저장소를 모름/)
+  assert.doesNotMatch(result.stdout, /linked 풀리지 않는 대기/)
+  assert.match(readFileSync(file, "utf8"), /\[wait: PR example\/tools#7 머지\] 설치 확인/)
+})
 
 test("공유 보드의 회차 잠금은 같고 저장소별 같은 번호 PR과 자동 시작 시각은 분리한다", async () => {
   const guest = join(tmp, "guest")

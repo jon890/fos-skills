@@ -45,6 +45,21 @@ describe("닫힌 PR 의 원격 브랜치 남김 표시 명령", () => {
     return String(result.value.body)
   }
 
+  test("다른 저장소를 적은 머지 조건은 PR 남김 표시와 워크트리 남김 표시에서 먼저 거절한다", async () => {
+    const port = githubPr("원래 본문")
+    const path = worktree("keep-local")
+    for (const [args, condition] of [
+      [["--pr", "7"], "#11 merge, git.example.com/example/tools#12 머지"],
+      [[path], "PR https://git.example.com/example/tools/pull/12 머지"],
+    ] as const) {
+      const result = await runKeep(port, ...args, "--reason", "나중에 확인", "--until", condition)
+      assert.equal(result.status, 2)
+      assert.match(result.stderr, /표시를 건 저장소의 PR 만 기다릴 수 있다/)
+    }
+    assert.deepEqual(port.calls, [])
+    assert.equal(world.locks.size, 0)
+  })
+
   test("여러 PR 이 머지될 때까지 표시하고, 표시만 풀어 원래 본문과 제목을 되돌린다", async () => {
     const original = "원래 본문\n\n"
     const port = githubPr(original)

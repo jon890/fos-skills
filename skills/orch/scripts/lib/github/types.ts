@@ -36,7 +36,7 @@ export type PrTextKind = "comments" | "reviews" | "lineComments"
 export type PrText = { id: string; body: string }
 export type RateLimits = Record<string, { remaining?: number; limit?: number; reset?: number }>
 // 옛 호출부가 gh() 에 그대로 넘기던 옵션. 준 칸만, 준 값 그대로 넘긴다(false 와 true 도 그대로다)
-export type CallRead = Pick<GhOptions, "cwd" | "cache" | "timeoutMs" | "killSignal" | "repoFromCwd" | "prHistory" | "refresh" | "host" | "cacheKey" | "ttlSeconds" | "lookup">
+export type CallRead = Pick<GhOptions, "cwd" | "cache" | "timeoutMs" | "killSignal" | "repoFromCwd" | "prHistory" | "refresh" | "host" | "cacheKey" | "ttlSeconds" | "lookup" | "hostLoginOnly">
 // pr view 를 옛 옵션 그대로 부른다. shape 가 있으면 --jq 꼴, repo 가 있으면 --repo 를 붙인다(repoFirst 면 --json 앞에)
 export type PrViewRead = CallRead & { shape?: PrShape; repo?: string; repoFirst?: true }
 // pr list 의 조건. order 는 옛 호출부의 인자 차례다. 낱말 목록이면 그 차례로 붙이고 값이 없는 낱말은 건너뛴다.

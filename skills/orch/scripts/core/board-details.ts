@@ -19,7 +19,7 @@ export function itemById<T extends Record<string, unknown>>(items: T[], id: stri
 
 export type BoardDetail = string | { text: string; done?: unknown }
 
-export type BoardStep = { number: number; done: boolean; text: string }
+export type BoardStep = { number: number; done: boolean; text: string; localPrs?: false }
 
 export function detailText(detail: BoardDetail): string {
   return typeof detail === "string" ? detail : detail.text

@@ -191,6 +191,7 @@ import { hasEventTags, findBoardItems, itemsOfRepo, noteLine, readBoard, boardSt
 import { linesRev, prRowsRev } from "../../../../modules/work-board/item.ts"
 import type { BoardOp } from "../../../../modules/work-board/ops.ts"
 import { absorbedMergeOps, intermediateOps, leftWork, mergePrSteps, mergedOps, releasedMergeWaits, rewriteFirst, sameLinesPlan, withAutoOps } from "../lib/board/board-ops.ts"
+import { stepPrScope, withLocalPrScope } from "../lib/board/step-pr-scope.ts"
 import { requestIssueCheck } from "../lib/board/refresh-state.ts"
 import { writeBoard, boardPath } from "../lib/board/board-file.ts"
 import type { BoardDetail, BoardStep } from "../lib/board/board.ts"
@@ -917,7 +918,7 @@ function boardRow(args: Args, repo: string, item: string): { row: Record<string,
     log(`보드 ${item} 의 단계 목록을 읽지 못했다`)
     return null
   }
-  return { row, steps }
+  return { row, steps: withLocalPrScope(steps, stepPrScope(repo, file).bare(row, steps)) }
 }
 
 // 이 PR 밖에 남은 PR(pr 칸에 있고, merged-pr 에 없고, 항목에서 제외하지 않았고, CLOSED 가 아니다)

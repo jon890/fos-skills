@@ -13,6 +13,7 @@ import { completeOpenPrChecks, openPrSelection, openPrSnapshotArgs, openPrSnapsh
 import { ghTickOffline, ghTickStart, ghTransportFailed, recordGhNetworkResult } from "./gh-tick.ts"
 import { apiHostname, remoteHost } from "./gh-host.ts"
 import type { GhOptions, GhResult } from "./gh-options.ts"
+import { storedGitHubLogin } from "./gh-options.ts"
 import { restRead } from "./gh-rest.ts"
 import { git, mainCheckout } from "../git.ts"
 import {
@@ -222,6 +223,7 @@ function ghDirect(args: string[], opts: GhOptions): GhResult {
   }
   // 저장소 주소는 하루 기억하므로 기준 저장소가 바뀐 것을 키로 알아챈다. 읽지 못하면 캐시를 쓰지 않는다
   const remotes = repoUrlOnly(args) ? baseRemotes(repo) : undefined
+  const login = opts.hostLoginOnly ? { ...process.env, ...storedGitHubLogin } : process.env
   const identity = [
     ghBin(),
     context.root,
@@ -229,16 +231,21 @@ function ghDirect(args: string[], opts: GhOptions): GhResult {
     opts.host ?? process.env.GH_HOST,
     opts.repoFromCwd ? undefined : process.env.GH_REPO,
     process.env.GH_CONFIG_DIR,
-    process.env.GH_TOKEN,
-    process.env.GITHUB_TOKEN,
-    process.env.GH_ENTERPRISE_TOKEN,
-    process.env.GITHUB_ENTERPRISE_TOKEN,
+    login.GH_TOKEN,
+    login.GITHUB_TOKEN,
+    login.GH_ENTERPRISE_TOKEN,
+    login.GITHUB_ENTERPRISE_TOKEN,
     // 브랜치에서 PR 을 추론하는 호출은 다른 워크트리와 섞지 않는다.
     args[0] === "pr" && ["view", "checks"].includes(args[1]) && (!args[2] || args[2].startsWith("-")) ? repo : null,
     // gh 는 로그인한 호스트의 원격만 후보로 보므로 로그인이 바뀐 것도 넣는다
-    ...(remotes ? [remotes, machineAccountKey(process.env)] : []),
+    ...(remotes ? [remotes, machineAccountKey(login)] : []),
   ]
-  const env = { ...(opts.host ? { GH_HOST: opts.host } : {}), ...(opts.repoFromCwd ? { GH_REPO: undefined } : {}), ORCH_GH_BUDGET_PARENT: String(process.pid) }
+  const env = {
+    ...(opts.hostLoginOnly ? storedGitHubLogin : {}),
+    ...(opts.host ? { GH_HOST: opts.host } : {}),
+    ...(opts.repoFromCwd ? { GH_REPO: undefined } : {}),
+    ORCH_GH_BUDGET_PARENT: String(process.pid),
+  }
   const host = networkHost(args, opts, context.origin)
   const resource = ghResource(args)
   // 되풀이해 묻는 REST 조회는 조건부 요청으로 보낸다. 기록은 캐시 폴더에 있어 캐시를 끈 실행에서는 쓰지 않는다
@@ -259,8 +266,8 @@ function ghDirect(args: string[], opts: GhOptions): GhResult {
           const headed = !path && !args.includes("-i") && showsHead(args) && automaticCaller(ghCaller()) && reserveFor(api, resource) !== undefined
           const kind = queryKind(args)
           return {
-            account: accountKey(process.env),
-            machineAccount: machineAccountKey(process.env),
+            account: accountKey(login),
+            machineAccount: machineAccountKey(login),
             host: api,
             resource,
             kind,

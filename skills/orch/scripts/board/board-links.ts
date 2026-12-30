@@ -192,11 +192,12 @@ type TurnInput = {
   linking: ReadonlySet<string>
   // 동기화가 머지와 상관없이 먼저 끝낼 단계(일어난 사건의 꼬리표). 지난 시각 대기는 표시만 떼므로 여기 들지 않는다
   ending: ReadonlySet<number>
+  steps?: BoardStep[]
 }
 
 // 연결된 PR 을 보고 동기화가 이번에 할 일. hold 는 반영하지 않고 상태와 대기 표시도 정하지 않는다. null 이면 상태를 정한다.
 // 이미 반영한 번호도 다시 반영할 수 있다. 마일스톤과 기능이 아닌 항목은 pr 칸에 남은 머지 PR 을 merged-pr 과 견주지 않는다
-export function syncTurn(item: BoardItem, { skipPrs, ignored, stateFor, branchFor, held, rules, doneAfter, linking, ending }: TurnInput): SyncTurn {
+export function syncTurn(item: BoardItem, { skipPrs, ignored, stateFor, branchFor, held, rules, doneAfter, linking, ending, steps = itemSteps(item) }: TurnInput): SyncTurn {
   const feature = isFeatureItem(item)
   const tagged = taggedItemSteps(item).length > 0
   const sure = (pr: string): MergeTurn => ({ pr, reflects: "yes", why: null, steps: [] })
@@ -204,7 +205,6 @@ export function syncTurn(item: BoardItem, { skipPrs, ignored, stateFor, branchFo
     const prs = (followUpPrs(item, new Set(), ignored)?.pending ?? []).filter((pr) => stateFor(pr) === "MERGED" && !held(pr))
     return prs.length > 0 ? { kind: "merge", merges: prs.map(sure), settles: false } : null
   }
-  const steps = itemSteps(item)
   const own = linkedPrs(item, skipPrs)
   const reflected = reflectedPrs(item)
   const unlinked = (pr: string): boolean => hasPrRows(item) && !hasFeaturePr(item, pr) && !linking.has(pr)
