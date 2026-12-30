@@ -1,5 +1,5 @@
 import { LockTimeout } from "../../../../../modules/file-lock.ts"
-import { noticeOwnerRepo, notifyRun, type NoticeResult } from "./notice-transport.ts"
+import { noticeOwnerRepo, notifyRun, notifyRunAsync, type NoticeResult } from "./notice-transport.ts"
 import { DIGEST_KINDS, dropLoopUpdates, heldLoopUpdates, queueDigest } from "./notice-digest.ts"
 
 export { NOTICE_PEER_SEC, notifyRun, setNoticeOwner } from "./notice-transport.ts"
@@ -17,6 +17,23 @@ export function sendNotice(kind: string, pr: number | null, text: string, run: s
     return
   }
   const sent = withHeldUpdates(repo, run, (tail) => notifyRun(run, kind, text, pr, { ...options, ...tail, ...(kind === "STEP-READY" && repo ? { repo } : {}) }))
+  if (!sent.ok) {
+    console.error(`NOTICE-FAIL ${kind} ${sent.error}`)
+    throw new Error(sent.error)
+  }
+}
+
+// sendNotice 와 같지만 전송을 기다릴 뿐 이벤트 루프를 점유하지 않는다. 멈춤 확인이 진행 중인 상태 조회와 겹칠 때 쓴다.
+export async function sendNoticeAsync(kind: string, pr: number | null, text: string, run: string | null, repo: string | null = null, now = false, options: { subject?: string } = {}): Promise<void> {
+  if (!run) {
+    console.log(`${kind} ${text}`)
+    return
+  }
+  if (repo && !now && DIGEST_KINDS.has(kind)) {
+    queueDigest(repo, run, kind, text)
+    return
+  }
+  const sent = await withHeldUpdatesAsync(repo, run, (tail) => notifyRunAsync(run, kind, text, pr, { ...options, ...tail, ...(kind === "STEP-READY" && repo ? { repo } : {}) }))
   if (!sent.ok) {
     console.error(`NOTICE-FAIL ${kind} ${sent.error}`)
     throw new Error(sent.error)
@@ -43,6 +60,14 @@ function withHeldUpdates(given: string | null, run: string, send: (tail: { tail?
   const repo = given ?? noticeOwnerRepo()
   const held = repo ? heldLoopUpdates(repo, run) : null
   const sent = send(held ? { tail: held.line } : {})
+  if (sent.ok && held && repo) dropLoopUpdates(repo, run, held.count)
+  return sent
+}
+
+async function withHeldUpdatesAsync(given: string | null, run: string, send: (tail: { tail?: string }) => Promise<NoticeResult>): Promise<NoticeResult> {
+  const repo = given ?? noticeOwnerRepo()
+  const held = repo ? heldLoopUpdates(repo, run) : null
+  const sent = await send(held ? { tail: held.line } : {})
   if (sent.ok && held && repo) dropLoopUpdates(repo, run, held.count)
   return sent
 }

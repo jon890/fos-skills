@@ -23,8 +23,14 @@ function readTries(file: string): StallRetries {
   }
 }
 
-// 보낼 차례면 횟수를 올려 쓰고 true 다. send 가 던지면 올린 횟수는 그대로 둔다(같은 멈춤을 무한히 다시 시도하지 않는다)
-export function retryStalled(repo: string, stall: { dispatch: string; state: string; since: string }, limit: number, send: (dispatch: string, body: string) => void): boolean {
+// 보낼 차례면 횟수를 올려 쓰고 true 다. send 가 던지면 올린 횟수는 그대로 둔다(같은 멈춤을 무한히 다시 시도하지 않는다).
+// send 가 Promise 를 돌려주면 그 전송이 끝난 뒤에 true 를 돌려준다. 전송 전에 돌아오면 부른 쪽이 다음 판정으로 넘어간다.
+export async function retryStalled(
+  repo: string,
+  stall: { dispatch: string; state: string; since: string },
+  limit: number,
+  send: (dispatch: string, body: string) => void | Promise<void>,
+): Promise<boolean> {
   if (stall.state !== "error" || limit <= 0) return false
   const due = stateFile(repo, "stall-retries.json").write((file) => {
     const all = readTries(file)
@@ -36,6 +42,6 @@ export function retryStalled(repo: string, stall: { dispatch: string; state: str
     return true
   })
   if (!due) return false
-  send(stall.dispatch, RETRY_BODY)
+  await send(stall.dispatch, RETRY_BODY)
   return true
 }

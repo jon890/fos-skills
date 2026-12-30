@@ -17,7 +17,7 @@ import type { RunResult } from "../../lib/proc.ts"
 const SCREEN = "• 테스트를 고쳤다.\n■ Selected model is at capacity. Please try a different model.\n› Ask Codex to do anything\n  ? for shortcuts"
 
 // 모델 오류로 멈춘 worker d1 이 있는 저장소. 보내기는 진입점의 짧은 출력까지 흉내 내 answer 로 끝난다
-function setup(t: TestContext, answer: { code: number; full?: string; short?: string }, capped = false) {
+function setup(t: TestContext, answer: { code: number; full?: string; short?: string }, capped = false, asyncOnly = false) {
   const tmp = realpathSync(mkdtempSync(join(tmpdir(), "loop-stalls-")))
   t.after(() => rmSync(tmp, { recursive: true, force: true }))
   const repo = join(tmp, "repo")
@@ -51,13 +51,24 @@ function setup(t: TestContext, answer: { code: number; full?: string; short?: st
   const stalled: string[] = []
   const logs: string[] = []
   const reply = (result: unknown): RunResult => ({ code: 0, stdout: `${JSON.stringify({ ok: true, result })}\n`, stderr: "", timedOut: false })
-  const orca = (args: string[]): RunResult => {
-    if (args[1] === "send" && args.includes("--payload")) {
+  const stallNotice = (args: string[]): boolean => {
+    if (args[1] !== "send" || !args.includes("--payload")) return false
+    const { kind } = JSON.parse(args[args.indexOf("--payload") + 1]) as { kind: string }
+    return kind === "WORKER-STALLED" || kind === "WORKER-LIMITED"
+  }
+  const recordNotice = (args: string[]): RunResult | undefined => {
+    if (args[1] !== "send") return undefined
+    if (args.includes("--payload")) {
       const { kind } = JSON.parse(args[args.indexOf("--payload") + 1]) as { kind: string }
       kinds.push(kind)
       if (kind === "WORKER-STALLED") stalled.push(noticeHead(args[args.indexOf("--body") + 1]))
     }
-    if (args[1] === "send") return reply({ message: { id: "notice" } })
+    return reply({ message: { id: "notice" } })
+  }
+  const orca = (args: string[]): RunResult => {
+    if (asyncOnly && stallNotice(args)) throw new Error("동기 알림")
+    const sent = recordNotice(args)
+    if (sent) return sent
     if (args[1] === "worker-list")
       return reply({
         workers: [
@@ -69,12 +80,24 @@ function setup(t: TestContext, answer: { code: number; full?: string; short?: st
     if (args[0] === "terminal" && args[1] === "read") return reply({ terminal: { tail: SCREEN.split("\n") } })
     return reply({})
   }
-  const workerSend = (args: string[]): RunResult => {
+  const recordSend = (args: string[]): RunResult => {
     sends.push(args[args.indexOf("--body") + 1])
     return { code: answer.code, stdout: `${(args.includes("--full") ? answer.full : answer.short) ?? ""}\n`, stderr: "", timedOut: answer.code === 124 }
   }
+  const workerSend = asyncOnly
+    ? (): RunResult => {
+        throw new Error("동기 보내기")
+      }
+    : recordSend
   const tick = async () => {
-    const done = await tickCall(git, ["--repo", repo, "--tick", "--tick-number", "1"], { env, cwd: tmp, orca, workerSend })
+    const done = await tickCall(git, ["--repo", repo, "--tick", "--tick-number", "1"], {
+      env,
+      cwd: tmp,
+      orca,
+      asyncOrca: async (args) => (asyncOnly && stallNotice(args) ? recordNotice(args) : undefined),
+      workerSend,
+      asyncWorkerSend: asyncOnly ? recordSend : undefined,
+    })
     assert.equal(done.code, 0, done.stdout + done.stderr)
     logs.push(done.stdout)
     const { errors, stalls } = lastJson(done)
@@ -127,4 +150,11 @@ test("「계속 진행해」 가 Codex 주간 상한으로 거절되면 같은 �
   assert.match(logs.join(""), /CODEX-CAP-MOVE d1/)
   assert.deepEqual(stalled, [], "멈춘 worker 로 따로 알리지 않는다")
   assert.ok(kinds.includes("CODEX-CAP-REACHED"), kinds.join(" "))
+})
+
+test("계속 진행 보내기와 멈춤 알림은 비동기 실행으로만 나간다", async (t) => {
+  const { tick, sends, stalled } = setup(t, { code: 0 }, false, true)
+  for (let i = 0; i < 12 && stalled.length === 0; i++) await tick()
+  assert.deepEqual(sends, ["계속 진행해", "계속 진행해", "계속 진행해"])
+  assert.deepEqual(stalled, ["d1 error 2틱 tA"])
 })
