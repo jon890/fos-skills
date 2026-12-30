@@ -123,7 +123,8 @@ function snapshots(action: () => void, meddle: (step: string) => void = () => {}
         rmSync(join(repo, name), { recursive: true, force: true })
         if (existsSync(join(store, String(n), name))) cpSync(join(store, String(n), name), join(repo, name), { recursive: true })
         const owner = join(repo, name, "store-gate/mover.lock/owner")
-        if (existsSync(join(repo, name, "store-gate/mover.lock"))) writeFileSync(owner, `${DEAD} 1766900000000-x`)
+        // inode가 재사용돼도 앞서 회수한 잠금과 이름이 겹치지 않도록 잠금마다 다른 토큰은 남긴다.
+        if (existsSync(owner)) writeFileSync(owner, readFileSync(owner, "utf8").replace(/^\d+ /, `${DEAD} `))
       }
     },
   }))
