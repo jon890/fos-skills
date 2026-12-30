@@ -269,12 +269,12 @@ export function undonePrs(item: Record<string, unknown>): Set<string> {
 
 // `[wait: PR #N 머지]` 로 다른 항목의 PR 을 기다리는 단계와 그 PR(board-sync.ts 머리 주석의 다른 항목의 PR 머지 설명).
 // 부르는 쪽이 이 저장소의 항목인지 먼저 본다. pr 칸의 PR 은 연결된 PR 의 머지 반영이 맡고, 되돌린 PR 은 다시 반영하지 않는다
-export function waitedPrs(repo: Pick<ActivityRepo, "rowsOf">, item: Record<string, unknown>, ignored: ReadonlySet<string> = new Set()): { step: BoardStep; pr: string }[] {
+export function waitedPrs(repo: Pick<ActivityRepo, "rowsOf">, item: Record<string, unknown>, ignored: ReadonlySet<string> = new Set(), steps = itemSteps(item)): { step: BoardStep; pr: string }[] {
   if (!JSON.stringify([item.details, item.next]).includes("[wait:")) return []
   if (repo.rowsOf(item) !== "own") return []
   const own = new Set([...linkedPrs(item, ignored), ...prNumbers(item["auto-undone"])])
   const events = eventNumbers(item)
-  return itemSteps(item).flatMap((step) => {
+  return steps.flatMap((step) => {
     const pr = step.done || events.has(step.number) || stageTag(step.text) !== null ? null : mergeWaitPr(step)
     return pr === null || own.has(pr) ? [] : [{ step, pr }]
   })

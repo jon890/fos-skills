@@ -45,6 +45,10 @@ export async function run(args: string[], opts: { env?: Record<string, string>; 
     env: { ORCA: orca, ORCH_MACHINE_DIR: join(tmp, "machine"), ...opts.env },
     runner: ([command, ...argv], call, refuse) => {
       if (command === "git") return memoryGit.run(argv, call)
+      if (command === orca && argv[0] === "repo" && argv[1] === "list") {
+        const { repos } = JSON.parse(readFileSync(join(tmp, "state.json"), "utf8"))
+        return { code: 0, stdout: JSON.stringify({ ok: true, result: { repos: repos ?? [] } }), stderr: "", timedOut: false }
+      }
       if (command !== orca || !(argv.includes("worker-show") || argv.includes("worker-list"))) return refuse([command, ...argv])
       const { dispatches, workers } = JSON.parse(readFileSync(join(tmp, "state.json"), "utf8"))
       // worker-list 는 state.json 에 workers 를 둔 테스트만 답한다. 배열이면 그 행이고, 글이면 그 이유로 실패한다

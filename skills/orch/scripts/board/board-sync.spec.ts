@@ -9,13 +9,107 @@ import { test } from "node:test"
 import { tmp, board, states, setStates, run, sync, load, step, worker, git, gitRepo, launched } from "../../tests/helpers/board-sync-world.ts"
 import type { Json } from "../../tests/helpers/board-sync-world.ts"
 import { commandStatus, liveDispatches } from "./board-activity.ts"
-import { keptForeignPrs } from "./board-sync.ts"
+import { keptForeignPrs, main as syncBoard } from "./board-sync.ts"
+import { github, withGitHub } from "../lib/github/port.ts"
 import { setRecord, updateFollowState } from "../lib/board/board-follow-state.ts"
 import { recordUnmatched, unmatchedRecords } from "../lib/board/board-unmatched.ts"
 import { boardPath } from "../lib/board/board-file.ts"
 import { registerRun } from "../lib/coordinator/loop.ts"
 import { withRun } from "../lib/proc.ts"
 import { repoRunner } from "../../tests/helpers/repo-git.ts"
+
+test("동기화는 같은 번호의 로컬 PR 이 먼저 머지돼도 다른 저장소를 기다리다가 그 PR 이 머지되면 단계를 푼다", async () => {
+  gitRepo()
+  git(tmp, "remote", "add", "origin", "https://github.com/example/board.git")
+  const text = [
+    step("1. [wait: PR example/other#7 머지] 설치 확인", false),
+    step("2. https://git.example.com/example/other/pull/7 머지", false),
+    step("3. [wait: git.example.com/example/other#7 merge]", false),
+  ]
+  const item = { id: "scoped", status: "doing", pr: "7", details: text }
+  writeFileSync(join(tmp, "state.json"), JSON.stringify({ 7: "MERGED" }))
+  writeFileSync(board, JSON.stringify({ items: [item] }))
+  const execute = (state: "OPEN" | "MERGED") =>
+    run(["--board", board, "--repo", tmp], {
+      command: (args) => {
+        const base = github()
+        return withGitHub(
+          {
+            ...base,
+            pulls: {
+              ...base.pulls,
+              viewJson(n, fields, read) {
+                if (!read?.repo) return base.pulls.viewJson(n, fields, read)
+                assert.equal(String(n), "7")
+                assert.ok(["github.com/example/other", "git.example.com/example/other"].includes(read.repo))
+                assert.equal(read.host, read.repo.split("/")[0])
+                assert.equal(read.hostLoginOnly, read.host === "git.example.com")
+                return { ok: true, value: { state } }
+              },
+            },
+          },
+          () => syncBoard(args),
+        )
+      },
+    })
+  const opened = await execute("OPEN")
+  assert.equal(opened.code, 0, opened.stderr)
+  assert.deepEqual(load().scoped.details, text)
+  const merged = await execute("MERGED")
+  assert.equal(merged.code, 0, merged.stderr)
+  assert.deepEqual(load().scoped.details, [step("1. 설치 확인", false), { ...text[1], done: true }, { ...text[2], done: true }])
+})
+
+test("동기화는 연결된 저장소의 번호를 읽고 저장소를 모르거나 인증이 실패한 단계를 그대로 둔다", async () => {
+  gitRepo()
+  const checkout = join(tmp, "other")
+  mkdirSync(checkout)
+  gitRepo(checkout)
+  git(tmp, "remote", "add", "origin", "https://github.com/example/board.git")
+  git(checkout, "remote", "add", "origin", "https://git.example.com/example/other.git")
+  const waiting = (id: string, fields: Json, condition = "#12") => ({
+    id,
+    status: "wait",
+    ...fields,
+    details: [step(`1. [wait: PR ${condition} 머지] 결과 확인`, false)],
+  })
+  const items = [
+    waiting("inferred", { "feature-repo": checkout }),
+    waiting("unknown", { "request-to": "other", workers: [worker("impl", "other", "unregistered")] }),
+    waiting("mixed", { "feature-repo": checkout, workers: [worker("impl", "here", "here")] }),
+    waiting("auth", {}, "git.example.com/example/private#12"),
+  ]
+  launched("here")
+  writeFileSync(board, JSON.stringify({ items }))
+  writeFileSync(join(tmp, "state.json"), JSON.stringify({ 12: "MERGED" }))
+  const got = await run(["--board", board, "--repo", tmp], {
+    command: (args) => {
+      const base = github()
+      return withGitHub(
+        {
+          ...base,
+          pulls: {
+            ...base.pulls,
+            viewJson(n, fields, read) {
+              if (!read?.repo) return base.pulls.viewJson(n, fields, read)
+              assert.equal(read.host, "git.example.com")
+              if (read.repo.endsWith("/private")) return { ok: false, failure: { kind: "exit", code: 1, command: "gh pr view", stdout: "", stderr: "gh auth login" } }
+              assert.equal(read.repo, "git.example.com/example/other")
+              return { ok: true, value: { state: "MERGED" } }
+            },
+          },
+        },
+        () => syncBoard(args),
+      )
+    },
+  })
+  assert.equal(got.code, 0, got.stderr)
+  assert.deepEqual(load().inferred.details, [step("1. 결과 확인", false)])
+  assert.match(got.stdout, /unknown 1번 PR 저장소를 모름/)
+  assert.match(got.stdout, /mixed 1번 PR 저장소를 모름/)
+  assert.match(got.stdout, /auth.*조회 실패.*gh auth login/)
+  for (const item of items.slice(1)) assert.deepEqual(load()[item.id].details, item.details)
+})
 
 test("저장소가 아닌 임시 폴더로 돌려도 기본 보드는 홈이 아니라 그 폴더에 있다", async () => {
   let path = ""
@@ -1353,7 +1447,7 @@ test("되돌린 PR 과 번호가 같은 다른 저장소의 PR 은 pr 칸에서 
   assert.deepEqual(prFields(), [["9"], ["7"]])
 })
 
-test("이 저장소가 전에 머지한 PR 과 번호가 같은 다른 저장소의 열린 PR 은 pr 칸에 남겨 그 저장소가 머지를 반영한다", async () => {
+test("같은 번호의 다른 저장소 PR 은 그 저장소가 머지를 기록하되 저장소를 모르는 단계는 남겨 둔다", async () => {
   // merged-pr 의 9 는 이 저장소의 옛 #9 다. 줄이 #7 을 새로 맡아 #9 를 가리키는 줄은 다른 저장소의 것뿐이다
   const { mine, theirs, tick } = sharedItem({ pr: "7, 9", "merged-pr": "9" })
   await tick(mine, { "7": "MERGED" })
@@ -1364,7 +1458,7 @@ test("이 저장소가 전에 머지한 PR 과 번호가 같은 다른 저장소
   assert.deepEqual(prFields(), [[], ["9", "7"]])
   assert.deepEqual(
     (load().a.details as Json[]).map((line) => line.done),
-    [true, true, false],
+    [true, false, false],
   )
 })
 

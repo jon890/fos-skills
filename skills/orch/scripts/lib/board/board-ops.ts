@@ -11,15 +11,20 @@ import { appendBeforeBasis, withoutWaitBasis } from "../../core/wait-basis.ts"
 import { advanceSteps, mergedList, prMergeEditLines } from "../../core/milestones.ts"
 import type { StageKind, Stages } from "../../core/board-pr-stages.ts"
 import type { LinkPlan } from "../../core/feature-link.ts"
-import { mergeWaitOf } from "../../core/step-ready.ts"
+import { mergeTaskReference, mergeWaitReference, prReferences, type PrReference } from "../../core/board-pr-reference.ts"
 import { STEP, parseEventTag } from "../../../../../extensions/work-board/hooks/event-tags.js"
 import { parseStepMark, withStepMark } from "../../../../../extensions/work-board/hooks/step-marks.js"
 
 // 조건 전체가 PR 하나의 머지인 wait 단계가 기다리는 PR 번호. `PR #N 머지`, `#N merge` 만 읽고 그 밖의 단계는 null 이다
 export function mergeWaitPr(step: BoardStep): string | null {
+  const ref = stepMergeWait(step)
+  return ref && !ref.repo && step.localPrs !== false ? ref.number : null
+}
+
+export function stepMergeWait(step: BoardStep): PrReference | null {
   const mark = parseStepMark(step.text)
   if (mark?.mark !== "wait") return null
-  return mergeWaitOf(mark.condition)
+  return mergeWaitReference(mark.condition)
 }
 
 // wait 단계에서 맨 앞 wait 표시만 뗀 글과 그렇게 고치는 동작. 뒤에 다른 표시가 있으면([wait: …] [auto] 구현) 그 표시가 남는다.
@@ -76,12 +81,18 @@ export { stepPrs }
 
 // 앞에 작업 설명이 붙어도 글이 그 PR 의 머지로 끝나면 머지 단계다. 뒤의 괄호 설명은 떼되,
 // 구현하기(#7 머지)처럼 괄호 안에 머지할 PR 을 적었으면 그 안을 읽는다.
-function mergeTaskPr(body: string): string | null {
+function mergeTaskPr(body: string): PrReference | null {
   const text = withoutEvidence(body)
     .trim()
-    .replace(/(?:\s*\([^()#]*\))+$/, "")
+    .replace(/(?:\s*\([^()#:/]*\))+$/, "")
   const task = /\(([^()]+)\)$/.exec(text)?.[1].trim() ?? text
-  return /#([1-9]\d*)\s*(?:[을를]\s*)?(?:머지(?:한다|하기)?|merge)\.?$/i.exec(task)?.[1] ?? /^(?:PR\s+)?(?:머지|merge)\s+#([1-9]\d*)$/i.exec(task)?.[1] ?? null
+  return mergeTaskReference(task)
+}
+
+export function stepMergeTask(step: BoardStep): PrReference | null {
+  const mark = parseStepMark(step.text)
+  if (mark?.mark || prReferences(withoutEvidence(step.text)).length !== 1) return null
+  return mergeTaskPr(mark?.body ?? step.text)
 }
 
 // 줄 끝 사건 꼬리표가 우선이다. 기다리는 조건만 있는 줄은 머지로 끝나고, 뒤에 일이 있으면 표시만 뗀다.
@@ -92,8 +103,9 @@ export function mergePrSteps(steps: BoardStep[], pr: string): number[] {
       const tag = parseEventTag(step.text)
       if (tag) return tag.event === "merge" && tag.pr === pr
       const mark = parseStepMark(step.text)
-      if (mark?.mark === "wait") return !mark.body && mergeWaitOf(mark.condition) === pr
-      return !mark?.mark && stepPrs(step).length === 1 && mergeTaskPr(mark?.body ?? step.text) === pr
+      if (mark?.mark === "wait") return !mark.body && mergeWaitPr(step) === pr
+      const ref = stepMergeTask(step)
+      return step.localPrs !== false && ref !== null && !ref.repo && ref.number === pr
     })
     .map((step) => step.number)
 }
@@ -113,7 +125,7 @@ export function releasedMergeWaits(steps: BoardStep[], ops: BoardOp[]): { number
   return ops.flatMap((op) => {
     if (op.kind !== "step-edit" && !(op.kind === "step-mark" && op.mark === "plain")) return []
     const step = steps.find((one) => one.number === Number(op.number))
-    if (!step || !mergeWaitPr(step)) return []
+    if (!step || !stepMergeWait(step)) return []
     const text = withoutWait(op.id, step).text
     if (op.kind === "step-edit" && op.text !== text) return []
     return [{ number: step.number, text }]
@@ -188,7 +200,7 @@ export function advanceOps(
   // 완료 지점 앞에 적힌 후속 작업도 PR 번호를 언급했다는 이유로 함께 끝내지 않는다.
   const plan = advanceSteps(steps, stages, reached, {
     ...opts,
-    holdWait: (step) => parseStepMark(step.text)?.mark === "wait" || opts.held?.has(step.number) === true || stepPrs(step).length > 0,
+    holdWait: (step) => parseStepMark(step.text)?.mark === "wait" || opts.held?.has(step.number) === true || prReferences(withoutEvidence(step.text)).length > 0,
   })
   const ops: BoardOp[] = plan.steps.map((number) => ({ kind: "step", id, number: String(number) }))
   if (plan.done) ops.push({ kind: "set", id, status: "done", fields: { worktree: "" } })

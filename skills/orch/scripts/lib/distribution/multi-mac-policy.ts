@@ -189,9 +189,13 @@ export function repoIdentity(cwd: string, resolveHost: (alias: string) => string
 export function originRepository(cwd: string, resolveHost: (alias: string) => string | null = sshHostname): { host: string; repo: string } | null {
   const done = probe("git", ["remote", "get-url", "origin"], { cwd, timeout: 3_000 })
   if (done.status !== 0) return null
-  const parsed = parseRemote(done.stdout)
+  return repositoryOfRemote(done.stdout, resolveHost)
+}
+
+export function repositoryOfRemote(remote: string, resolveHost: (alias: string) => string | null = sshHostname): { host: string; repo: string } | null {
+  const parsed = parseRemote(remote)
   if (!parsed) return null
-  const ssh = !/^(?:https?|git):\/\//.test(done.stdout.trim())
+  const ssh = !/^(?:https?|git):\/\//.test(remote.trim())
   const host = ssh && parsed.host !== "github.com" ? (resolveHost(parsed.host) ?? parsed.host) : parsed.host
   return { host: host.endsWith(".github.com") ? "github.com" : host, repo: parsed.repo }
 }

@@ -43,7 +43,9 @@ import { waitEventsOf } from "../core/wait-events.ts"
 import { expandArgs } from "../lib/args.ts"
 import { itemsOfRepo, itemSteps, prNumbers, readBoard, taggedItemSteps } from "../lib/board/board.ts"
 import { boardPath, writeBoard } from "../lib/board/board-file.ts"
-import { mergeWaitPr, withAutoOps, withoutWait } from "../lib/board/board-ops.ts"
+import { mergeWaitPr, stepMergeWait, withAutoOps, withoutWait } from "../lib/board/board-ops.ts"
+import { scopedSteps, stepPrScope, readScopedPr, withLocalPrScope, type ScopedPrRead } from "../lib/board/step-pr-scope.ts"
+import { prRepositoryKey, scopedPrKey, type ScopedPr } from "../core/board-pr-reference.ts"
 import { followLinks, ignoredPrs } from "../lib/board/board-unmatched.ts"
 import { boardSettings, eventNumbers, stagesOf, type BoardSettings } from "../lib/board/milestones.ts"
 import { isStageRow } from "../lib/cloud/board.ts"
@@ -139,7 +141,10 @@ class Reader {
   readonly heads = new Map<string, Pr[] | null>()
   private readonly asked = new Set<number>()
   private readonly lookup: PrLookup
+  private readonly scoped = new Map<string, ScopedPrRead>()
+  private readonly repo: string
   constructor(repo: string) {
+    this.repo = repo
     this.lookup = new PrLookup(repo, "number,state,headRefName")
   }
   read(numbers: Iterable<number>): void {
@@ -153,15 +158,23 @@ class Reader {
     this.lookup.prefetch(todo)
     for (const name of todo) this.heads.set(name, this.lookup.all(name))
   }
+  readScoped(pr: ScopedPr, currentHost: () => string | undefined): ScopedPrRead {
+    const key = scopedPrKey(pr)
+    if (!this.scoped.has(key)) this.scoped.set(key, readScopedPr(this.repo, pr, currentHost()))
+    return this.scoped.get(key)!
+  }
 }
 
-export type AuditReader = Pick<Reader, "refs" | "heads" | "read" | "readHeads"> & { collect?: (item: BoardItem, numbers: number[], branches: string[]) => void }
+export type AuditReader = Pick<Reader, "refs" | "heads" | "read" | "readHeads" | "readScoped"> & {
+  collect?: (item: BoardItem, numbers: number[], branches: string[], scoped: ScopedPr[]) => void
+}
 
 export function audit(repo: string, file: string, reader: AuditReader, now: Date): { report: AuditReport; plans: Plan[] } {
   const items = readBoard(file).filter((item) => item.status !== "done")
   const activity = activityRepo(repo, items, { board: file })
   const settles = statusItems(repo, file, items)
   const local = new Set(itemsOfRepo(repo, file, items).map((item) => String(item.id)))
+  const scope = stepPrScope(repo, file)
   const links = followLinks(repo)
   const requests = deliveryRequestItems(repo)
   const unread: string[] = []
@@ -191,7 +204,9 @@ export function audit(repo: string, file: string, reader: AuditReader, now: Date
   const mine = (item: BoardItem): boolean => local.has(String(item.id)) && activity.rowsOf(item) === "own" && !boardWorkerRows(item).some(activity.foreign)
   const looks = items.map((item) => {
     const own = mine(item)
-    const steps = itemSteps(item)
+    const rawSteps = itemSteps(item)
+    const bare = scope.bare(item, rawSteps)
+    const steps = withLocalPrScope(rawSteps, bare)
     const stageSteps = eventNumbers(item)
     const ignored = own ? ignoredPrs(repo, item, links) : new Set<string>()
     const skipPrs = new Set([...undonePrs(item), ...ignored])
@@ -213,17 +228,18 @@ export function audit(repo: string, file: string, reader: AuditReader, now: Date
     if (own) {
       const at = (step: BoardStep) => `${item.id} ${step.number}번`
       note(linked.map(Number), `${item.id} 의 PR`)
-      for (const step of plain) note(refsIn(step.text), at(step))
+      if (bare === "local") for (const step of plain) note(refsIn(step.text), at(step))
       for (const { step, pr } of tagged) note([pr], at(step))
       for (const { line } of interim) note(refsIn(line.text), `${item.id} 의 중간 과정`)
     }
-    if (own)
-      reader.collect?.(
-        item,
-        [...places.keys()],
-        targets.map((t) => t.branch),
-      )
-    return { item, own, steps, open, plain, tagged, ignored, skipPrs, linked, targets, interim, places }
+    const scoped = scopedSteps(item, plain, bare, scope.defaultHost)
+    reader.collect?.(
+      item,
+      [...places.keys()],
+      targets.map((t) => t.branch),
+      scoped.rows.flatMap(({ targets }) => targets),
+    )
+    return { item, own, steps, open, plain, tagged, ignored, skipPrs, linked, targets, interim, places, scoped, bare }
   })
   reader.readHeads(looks.flatMap(({ targets }) => targets.map(({ branch }) => branch)))
   for (const branch of new Set(looks.flatMap(({ targets }) => targets.map((one) => one.branch)))) {
@@ -249,14 +265,33 @@ export function audit(repo: string, file: string, reader: AuditReader, now: Date
     skipped: looks.flatMap(({ item, own }) => (own ? [] : [String(item.id)])),
   }
   const plans: Plan[] = []
+  const scopedWaits = new Map<string, ScopedPr>()
+  const unknownWaits = new Set<string>()
   for (const look of looks) {
-    const { item, own, open, plain, tagged, ignored, skipPrs, linked, targets, interim } = look
+    const { item, own, open, plain, tagged, ignored, skipPrs, linked, targets, interim, scoped, bare, steps } = look
     const id = String(item.id)
     const title = String(item.title ?? id)
     const lineOf = (text: string): number | null => allLines(item as Item).findIndex((line) => line.text === text) + 1 || null
     const rowOf = (step: BoardStep): Row => ({ id, title, step: step.number, line: lineOf(step.text), text: step.text })
     const suggest = (kind: CandidateKind, reason: string, step: BoardStep | null = null, line: number | null = null, text = step?.text ?? title, next: string | null = null) =>
       report.candidates.push({ id, kind, reason, step: step?.number ?? null, line: line ?? (step ? lineOf(step.text) : null), text, next })
+    for (const step of scoped.unknown) {
+      unread.push(`${id} ${step.number}번: PR 저장소를 모름. 소유자/저장소#번호 또는 PR 주소를 적는다`)
+      if (stepMergeWait(step)) unknownWaits.add(`${id}:${step.number}`)
+    }
+    for (const { step, targets, action } of scoped.rows) {
+      for (const pr of targets) {
+        const key = scopedPrKey(pr)
+        if (action?.key === key && stepMergeWait(step)) scopedWaits.set(`${id}:${step.number}`, pr)
+        const read = reader.readScoped(pr, scope.currentHost)
+        if ("error" in read) {
+          if (read.error) unread.push(`${id} ${step.number}번 ${key}: ${read.error}`)
+        } else if (read.state !== "OPEN") {
+          const reason = `PR ${key} ${read.state === "MERGED" ? "머지됨" : "머지 없이 닫힘"}`
+          suggest(read.state === "MERGED" && action?.key === key ? "sync" : "ended", reason, step)
+        }
+      }
+    }
 
     // 동기화가 먼저 할 것
     const waiting: string[] = []
@@ -314,6 +349,7 @@ export function audit(repo: string, file: string, reader: AuditReader, now: Date
           doneAfter,
           linking,
           ending,
+          steps,
         })
       : null
     const merges = turn?.kind === "merge" ? turn.merges : []
@@ -368,7 +404,7 @@ export function audit(repo: string, file: string, reader: AuditReader, now: Date
     const settling = own && settles(item) && (item.status === "doing" || item.status === "wait")
     const settled = settling && waiting.length === 0 && (turn === null || (turn.kind === "merge" && turn.settles))
     const unmarked = new Map<number, string>()
-    const waited = settling && activity.autoAdvance !== null ? waitedPrs(activity, item, ignored) : []
+    const waited = settling && activity.autoAdvance !== null ? waitedPrs(activity, item, ignored, steps) : []
     const freed = waited.filter(({ pr }) => refs.get(Number(pr))?.state === "MERGED")
     // 동기화를 기다리는 항목의 풀린 대기는 그 동기화가 이어서 뗀다
     const held = new Set(waiting.length === 0 ? [] : freed.map(({ step }) => step.number))
@@ -379,7 +415,7 @@ export function audit(repo: string, file: string, reader: AuditReader, now: Date
 
     for (const step of plain) {
       if (unmarked.has(step.number) || held.has(step.number)) continue
-      const refsHere = own ? refsIn(step.text).filter((n) => !merged.has(n) && ended(refs.get(n))) : []
+      const refsHere = own && bare === "local" ? refsIn(step.text).filter((n) => !merged.has(n) && ended(refs.get(n))) : []
       if (refsHere.length) {
         suggest("ended", `가리키는 ${refsHere.map((n) => endedText(n, refs.get(n)!)).join(", ")}`, step)
         continue
@@ -391,6 +427,7 @@ export function audit(repo: string, file: string, reader: AuditReader, now: Date
         if (own && refs.get(Number(pr))?.kind === "issue") suggest("wait", `#${pr} 은 PR 이 아니라 이슈라 머지로 풀리지 않는다`, step)
         continue
       }
+      if (stepMergeWait(step)) continue
       const event = waitEventOf(mark.condition)
       if (event !== null) {
         if (own && events !== null && !Object.hasOwn(events, event)) suggest("wait", `사건 ${event} 이 설정 board.wait_events 에 없다`, step)
@@ -400,7 +437,12 @@ export function audit(repo: string, file: string, reader: AuditReader, now: Date
     }
 
     // 상태는 걸린 PR 이 머지됐는지에 달렸다. 하나라도 읽지 못했으면 고치지 않는다
-    if (settled && [...linked, ...waited.map(({ pr }) => pr), ...tagged.map(({ pr }) => pr)].every((pr) => refs.has(Number(pr)))) {
+    if (
+      settled &&
+      scoped.unknown.length === 0 &&
+      scoped.rows.every(({ targets }) => targets.every((pr) => "state" in reader.readScoped(pr, scope.currentHost))) &&
+      [...linked, ...waited.map(({ pr }) => pr), ...tagged.map(({ pr }) => pr)].every((pr) => refs.has(Number(pr)))
+    ) {
       const snapshot = (pr: string): PrSnapshot => {
         const ref = refs.get(Number(pr))
         return ref?.kind === "pr" ? { state: ref.state, draft: ref.draft } : { state: null, draft: false }
@@ -455,15 +497,29 @@ export function audit(repo: string, file: string, reader: AuditReader, now: Date
     }
   }
 
-  for (const { cause, waits } of groupCauses(waitCauses(items), repo)) {
+  const scopedByRepo = new Map<string, ScopedPr>()
+  const causes = waitCauses(items).map((cause) => {
+    const key = `${cause.id}:${cause.step}`
+    const scoped = scopedWaits.get(key)
+    if (scoped) {
+      const repo = prRepositoryKey(scoped)
+      scopedByRepo.set(scopedPrKey(scoped), scoped)
+      return { ...cause, kind: "pr", pr: Number(scoped.number), repo, text: `PR ${scopedPrKey(scoped)} 머지` }
+    }
+    if (unknownWaits.has(key)) return { ...cause, kind: "text", text: `${cause.text} (저장소를 모름)` }
+    return cause
+  })
+  for (const { cause, waits } of groupCauses(causes, repo)) {
     const pr = cause.kind === "pr" ? cause.pr : null
     const here = pr !== null && !cause.repo
-    const place = pr !== null && cause.repo ? `${basename(cause.repo)} ` : ""
+    const scoped = scopedByRepo.get(`${cause.repo}#${pr}`)
+    const snapshot = scoped && reader.readScoped(scoped, scope.currentHost)
+    const place = pr !== null && cause.repo && !scoped ? `${basename(cause.repo)} ` : ""
     report.blocking.push({
       kind: cause.kind,
       text: place + cause.text,
       pr,
-      state: here ? (refs.get(pr)?.state ?? null) : null,
+      state: here ? (refs.get(pr)?.state ?? null) : snapshot && "state" in snapshot ? snapshot.state : null,
       holders: here ? looks.flatMap(({ item, own }) => (own && prNumbers(item.pr).has(String(pr)) ? [String(item.id)] : [])) : [],
       waits,
     })

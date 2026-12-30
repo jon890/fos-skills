@@ -14,7 +14,8 @@ const EXIT = "0 성공, 1 거절, 2 사용법이나 설정 오류"
 const BASIS: [string, string] = ["--only-then, --no-alert", "날짜 대기에 필수(40자). 그때만 가능, 알림 없음"]
 const BASIS_ARGS = '[--only-then|--no-alert "<이유>"]'
 
-const MERGE_STEP = '머지 때 `[wait: PR #N 머지] 확인`은 확인만 남고, 대기 표시뿐이면 끝난다. #N 참조만으로는 끝나지 않는다. 머지로 끝낼 단계에는 --on "<PR> merge" 를 붙인다.'
+const MERGE_STEP =
+  '머지 때 `[wait: PR #N 머지] 확인`은 확인만 남고, 대기 표시뿐이면 끝난다. #N 참조만으로는 끝나지 않는다. 글과 조건에 소유자/저장소#N, 호스트/소유자/저장소#N, PR 주소를 쓴다. --on "<PR> merge" 는 이 저장소에 쓴다.'
 
 // `orch board --help` 의 동작 목록 뒤에 붙는 글. 누가 무엇을 고치는지와 단계에 적는 것이다
 export const BOARD_GUIDE = `누가 고치나(보드가 없는 저장소는 건너뛴다. board.json 은 직접 고치지 않는다)
@@ -52,7 +53,7 @@ export const SET: HelpDoc = {
 export const STEP: HelpDoc = {
   command: "orch board step",
   purpose: `auto, ask, wait, plain 은 표시만 바꾼다. 글은 쉽게 쓴다("로컬 확인용 자리" 대신 "확인용 서버로 다시 확인한다").
-  [auto] 허락받은 기능 루프의 다음 단계, 배포, 리뷰 반영, 머지, 회차 뒤 정리를 바로 띄운다. (스펙: <경로>), (계획: <경로>), (앞 사건: #N merge), 보고 뒤면 (앞 사건: 보고) 중 하나를 적는다. 앞 사건만 근거인 기능 단계는 auto-check 없이 띄운다. board.auto_advance 가 false 면 다음 단계는 [ask] 다.
+  [auto] 허락받은 기능 루프의 다음 단계, 배포, 리뷰 반영, 머지, 정리를 띄운다. (스펙: <경로>), (계획: <경로>), (앞 사건: #N merge), 보고 뒤면 (앞 사건: 보고) 중 하나를 적는다. 앞 사건만 근거인 기능 단계는 auto-check 없이 띄운다. board.auto_advance 가 false 면 [ask] 다.
   [ask] 사용자에게 묻는다. 새 결정, 허락 밖의 real 쓰기와 배포.
   [wait] YYYY-MM-DD HH:MM(이 컴퓨터 시각), 사건 <이름>(board.wait_events)은 저절로 풀린다. 그 밖은 누구/무엇을 40자 안에 적고 풀리면 done.
   ${MERGE_STEP}

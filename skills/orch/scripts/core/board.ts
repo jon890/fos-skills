@@ -2,6 +2,7 @@ import { withoutEvidence } from "./evidence.ts"
 import { prNumbers } from "./board-details.ts"
 import type { BoardStep } from "./board-details.ts"
 import { stagesOf } from "./milestones.ts"
+import { prReferences } from "./board-pr-reference.ts"
 
 export { NOTE, absorbedIds, detailLines, detailText, itemById, noteLine, prNumbers, withNote } from "./board-details.ts"
 export type { BoardDetail, BoardItem, BoardStep } from "./board-details.ts"
@@ -19,7 +20,10 @@ export function reflectedPrs(item: Record<string, unknown>): Set<string> {
 // 근거 괄호 밖에서 참조한 PR 번호다. #49를 처럼 한글이 붙어도 읽되 #49dfc2 같은 색 값은 뺀다.
 // 못 맞춘 머지와 갱신 필요 알림에 쓴다. 이 번호만으로는 단계를 끝내지 않는다.
 export function stepPrs(step: BoardStep): string[] {
-  return [...new Set([...withoutEvidence(step.text).matchAll(/#([1-9]\d*)(?![A-Za-z0-9])/g)].map((found) => found[1]))]
+  if (step.localPrs === false) return []
+  return prReferences(withoutEvidence(step.text))
+    .filter((ref) => !ref.repo)
+    .map((ref) => ref.number)
 }
 
 export function prSteps(steps: BoardStep[], pr: string, includeDone = false): number[] {

@@ -20,23 +20,32 @@ function dispatchesAt(root: string): Set<string> {
 const launchedAt = (root: string, dispatch: string): boolean => /^[\w-][\w.-]*$/.test(dispatch) && stateFile({ root }, "launched-workers", `${dispatch}.json`).read(existsSync)
 
 // 저장소 목록과 이력은 처음 물을 때 한 번 읽는다
-export function dispatchUnknown(repo: string): (dispatch: string) => boolean {
-  let known: { root: string; dispatches: Set<string> }[] | null | undefined
+export function dispatchCheckouts(repo: string): (dispatch: string) => { matches: string[]; hasOther: boolean } | null {
+  let known: { checkout: string; root: string; dispatches: Set<string> }[] | null | undefined
+  let hasOther = false
   const read = () => {
     const listed = registeredCheckouts()
     if (!listed.ok) return null
     const here = mainCheckout(repo)
+    hasOther = listed.repos.some((one) => one !== here)
     if (listed.repos.some((one) => one !== here && folderDoubt(one) !== null)) return null
-    const roots = new Set([orchDir(repo), ...listed.repos.filter((one) => one !== here).map((one) => orchDir(one, ""))])
-    return [...roots].filter((root) => existsSync(root)).map((root) => ({ root, dispatches: dispatchesAt(root) }))
+    return [...new Set([here, ...listed.repos])].flatMap((checkout) => {
+      const root = checkout === here ? orchDir(repo) : orchDir(checkout, "")
+      return existsSync(root) ? [{ checkout, root, dispatches: dispatchesAt(root) }] : []
+    })
   }
   return (dispatch) => {
     try {
       if (known === undefined) known = read()
-      return known !== null && !known.some(({ root, dispatches }) => dispatches.has(dispatch) || launchedAt(root, dispatch))
+      return known ? { hasOther, matches: known.filter(({ root, dispatches }) => dispatches.has(dispatch) || launchedAt(root, dispatch)).map(({ checkout }) => checkout) } : null
     } catch {
       known = null
-      return false
+      return null
     }
   }
+}
+
+export function dispatchUnknown(repo: string): (dispatch: string) => boolean {
+  const checkouts = dispatchCheckouts(repo)
+  return (dispatch) => checkouts(dispatch)?.matches.length === 0
 }
