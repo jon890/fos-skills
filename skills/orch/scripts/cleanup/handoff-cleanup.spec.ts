@@ -525,6 +525,88 @@ describe("handoff-cleanup", () => {
     assert.match(r.stdout, /지시서 옮김 .*spec-x\.md -> .*spec-x\.md\.2/)
   })
 
+  // 다른 정리가 목록을 만든 뒤 지시서를 옮긴 것처럼 첫 지시서의 읽기나 수정 시각 확인만 실패시킨다.
+  async function withSpecGap<T>(mode: "gone-before-read" | "gone-before-mtime" | "eacces-read" | "eacces-mtime", body: () => Promise<T>): Promise<T> {
+    const realRead = fs.readFileSync
+    const realStat = fs.statSync
+    let sawRead = false
+    const miss = mode === "gone-before-read" || mode === "gone-before-mtime" ? "ENOENT" : "EACCES"
+    fs.readFileSync = ((file: fs.PathOrFileDescriptor, options?: unknown) => {
+      const target = typeof file === "string" ? file : ""
+      if (target.endsWith("/spec-first.md") && (mode === "gone-before-read" || mode === "eacces-read")) {
+        throw Object.assign(new Error(miss), { code: miss })
+      }
+      if (target.endsWith("/spec-first.md")) sawRead = true
+      return realRead(file, options as never)
+    }) as typeof fs.readFileSync
+    fs.statSync = ((file: fs.PathLike, options?: fs.StatSyncOptions) => {
+      if (sawRead && String(file).endsWith("/spec-first.md") && (mode === "gone-before-mtime" || mode === "eacces-mtime")) {
+        throw Object.assign(new Error(miss), { code: miss })
+      }
+      return realStat(file, options)
+    }) as typeof fs.statSync
+    syncBuiltinESMExports()
+    try {
+      return await body()
+    } finally {
+      fs.readFileSync = realRead
+      fs.statSync = realStat
+      syncBuiltinESMExports()
+    }
+  }
+
+  function movedLines(stdout: string): string[] {
+    return stdout.split("\n").filter((line) => /^(옮김 |지시서 옮김 )/.test(line))
+  }
+
+  for (const [title, mode] of [
+    ["목록을 만든 뒤 첫 지시서가 없으면", "gone-before-read"],
+    ["본문을 읽은 뒤 수정 시각을 보기 전에 없으면", "gone-before-mtime"],
+  ] as const) {
+    test(`${title} 그 지시서만 건너뛰고 뒤 후보를 기존 조건대로 옮긴다`, async () => {
+      const first = make(".orch/specs/spec-first.md", spec("feat/first", "item-done"))
+      const later = make(".orch/specs/spec-later.md", spec("feat/later", "item-done"))
+      const live = make(".orch/specs/spec-live.md", spec("feat/live", "item-doing"))
+      const queue = make(".orch/queue/q.out", "QUEUE-DONE\n", 4)
+      const data = make(".orch/raw.csv", "a,b\n", 2)
+      const done = await withSpecGap(mode, () => clean(["--apply"]))
+      const moved = movedLines(done.stdout)
+      assert.equal(done.code, 0, done.stderr)
+      assert.equal(existsSync(first), true, "없는 것으로 본 지시서를 이 실행이 옮겼다")
+      assert.equal(existsSync(later), false)
+      assert.equal(existsSync(join(trash, ".orch/specs/spec-later.md")), true)
+      assert.equal(existsSync(live), true, "끝나지 않은 항목의 지시서")
+      assert.equal(existsSync(queue), false)
+      assert.equal(existsSync(join(trash, ".orch/queue/q.out")), true)
+      assert.equal(existsSync(data), false)
+      assert.equal(existsSync(join(trash, ".orch/raw.csv")), true)
+      assert.deepEqual(
+        moved.map((line) => line.replace(/ -> .*/, "")),
+        ["옮김 .orch/raw.csv", "옮김 .orch/queue/q.out", `지시서 옮김 ${later}`],
+      )
+      assert.doesNotMatch(`${done.stdout}\n${done.stderr}`, /spec-first/)
+    })
+  }
+
+  for (const [title, mode] of [
+    ["지시서를 읽다 권한 오류가 나면", "eacces-read"],
+    ["수정 시각을 보다 권한 오류가 나면", "eacces-mtime"],
+  ] as const) {
+    test(`${title} 실패로 끝내고 뒤 후보를 옮기지 않는다`, async () => {
+      const files = [
+        make(".orch/specs/spec-first.md", spec("feat/first", "item-done")),
+        make(".orch/specs/spec-later.md", spec("feat/later", "item-done")),
+        make(".orch/queue/q.out", "QUEUE-DONE\n", 4),
+        make(".orch/raw.csv", "a,b\n", 2),
+      ]
+      const done = await withSpecGap(mode, () => clean(["--apply"]))
+      assert.equal(done.code, 1, done.stderr)
+      assert.match(done.stderr, /EACCES/)
+      assert.deepEqual(movedLines(done.stdout), [])
+      for (const file of files) assert.equal(existsSync(file), true, file)
+    })
+  }
+
   test("워크트리가 살아 있는 브랜치의 지시서는 남긴다", async () => {
     make(".orch/specs/spec-wt.md", spec("feat/wt", "item-done"))
     worktrees.set("feat/wt", join(tmp, "wt"))

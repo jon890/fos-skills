@@ -279,7 +279,8 @@
 //                         (예: --sweep-arg --run --sweep-arg run_x --sweep-arg --specs-dir --sweep-arg .orch/specs)
 //   --no-sweep            머지 뒤 cleanup-sweep.ts --apply 를 부르지 않는다
 //
-// 큐가 끝나면 머지한 PR 과 이미 MERGED 인 PR 의 base 마다(이 큐가 머지해 없어진 브랜치는 빼고) cleanup-sweep.ts --apply 로 머지된 worktree, 브랜치, 터미널, 지시서를 정리한다.
+// after-queue 까지 끝나면 차례 기록을 끝내고 큐 잠금을 푼다. 그 뒤 머지한 PR 과 이미 MERGED 인 PR 의 base 마다
+// (이 큐가 머지해 없어진 브랜치는 빼고) cleanup-sweep.ts --apply 로 머지된 worktree, 브랜치, 터미널, 지시서를 정리한다.
 // 정리가 실패해도 머지 결과는 바뀌지 않으므로 경고만 찍고 종료 코드는 0 이다.
 // CLEANUP_SWEEP 환경 변수로 정리 스크립트 경로를, GH 로 gh 실행 파일을 바꾼다.
 // 정리 스크립트는 확장자로 인터프리터를 고른다(lib/proc.ts 의 scriptCommand). 겹침 판정은 overlap_units.ts 의 overlapVerdict 를 함수로 부른다.
@@ -376,14 +377,14 @@ import { dropCopy, setup, unlockQueue } from "./steps/setup.ts"
 const SCRIPT = fileURLToPath(import.meta.url)
 const stepContext: StepContext = { script: SCRIPT, here: dirname(SCRIPT), sleepScale: 1 }
 
-async function runQueue(stepContext: StepContext, state: StepState): Promise<number> {
+async function runQueue(stepContext: StepContext, state: StepState): Promise<{ code: number; sweep: boolean }> {
   // 머지를 요청한 뒤 꺼진 묶음은 --batch 를 쓰지 않은 큐도 마저 한다(steps/batch-after.ts)
   const batches = await confirmBatches(stepContext, state)
   await resumePending(stepContext, state)
   await settleBatches(stepContext, state, batches)
   const selected = state.o.batch || state.o.batchResume !== undefined ? await runBatch(stepContext, state) : await selectQueue(stepContext, state)
   Object.assign(state, selected.changes)
-  if (selected.kind === "config") return await stopOnConfig(stepContext, state, selected.error)
+  if (selected.kind === "config") return { code: await stopOnConfig(stepContext, state, selected.error), sweep: false }
   turn(stepContext, state, TURN_PHASES.after, null)
   if (selected.kind === "done") {
     if (state.conflicted.length > 0) out(`QUEUE-CONFLICT ${state.conflicted.join(" ")}`)
@@ -393,13 +394,22 @@ async function runQueue(stepContext: StepContext, state: StepState): Promise<num
   const after = await afterQueue(stepContext, state)
   Object.assign(state, after.changes)
   if (after.kind === "config") throw after.error
-  if (selected.kind === "held") return 1
-  if (state.o.sweep) Object.assign(state, (await sweep(stepContext, state)).changes)
-  if (state.held.length > 0) return 1
-  return state.afterFailed || state.notifyFailed ? 3 : 0
+  if (selected.kind === "held") return { code: 1, sweep: false }
+  const code = state.held.length > 0 ? 1 : state.afterFailed || state.notifyFailed ? 3 : 0
+  return { code, sweep: state.o.sweep }
 }
 
-let active: StepState | null = null
+let active: { queue: StepState; claims: Claim[] } | null = null
+
+function releaseQueue(queue: StepState, signal: NodeJS.Signals | null): void {
+  closeJoins(queue, signal ? `큐가 ${signal} 로 끝났다` : "큐가 끝났다")
+  queue.joinDir = ""
+  if (signal) reportPending(queue)
+  dropCopy(stepContext, queue)
+  endTurn(stepContext, queue)
+  queue.turnPath = null
+  unlockQueue(queue)
+}
 
 // 동기 자식 실행(spawnSync) 중에는 신호 처리기가 돌지 않는다. 오래 걸리는 사용자 명령과 대기는 비동기로 부르므로
 // 그동안 받은 신호는 바로 처리되고, 짧은 git, gh 조회 중에 받은 것은 그 호출이 끝난 뒤 처리된다.
@@ -415,19 +425,16 @@ function onSignal(signal: NodeJS.Signals): void {
 
 export function finishActiveQueue(signal: NodeJS.Signals, stop: typeof stopChildren, exit: (code: number) => void): Promise<void> {
   // 핸들러가 신호로 끊기면 큐 본문이 아래 처리보다 먼저 끝난다. 본문도 신호를 받은 것을 알게 먼저 적는다
-  if (active) active.stopped = signal
+  const current = active
+  if (current) current.queue.stopped = signal
   return finishSignal(
     signal,
     stop,
     () => {
-      if (active) {
-        closeJoins(active, `큐가 ${signal} 로 끝났다`)
-        reportPending(active)
-        dropCopy(stepContext, active)
-        endTurn(stepContext, active)
-        unlockQueue(active)
+      if (current) {
+        releaseQueue(current.queue, signal)
+        dropClaims(current.claims)
       }
-      dropClaims()
     },
     exit,
   )
@@ -440,27 +447,26 @@ export function finishSignal(signal: NodeJS.Signals, stop: (signal: NodeJS.Signa
   })
 }
 
-// active, stepContext, exiting 은 이 모듈의 상태다. main 을 동시에 호출하지 않는다.
+// CLI 는 main 을 한 번만 부른다. active 는 이 실행의 신호 처리에 쓴다.
 export function main(argv: string[], runner?: typeof run): Promise<number> {
   return runner ? withRun(runner, () => mainImpl(argv)) : mainImpl(argv)
 }
 
-let claims: Claim[] = []
-
-function dropClaims(): void {
-  for (const claim of claims) releaseClaim(claim)
-  claims = []
+function dropClaims(claims: Claim[]): void {
+  for (const claim of claims.splice(0)) releaseClaim(claim)
 }
 
 async function mainImpl(argv: string[]): Promise<number> {
+  const claims: Claim[] = []
   try {
-    return await claimedMain(argv)
+    return await claimedMain(argv, claims)
   } finally {
-    dropClaims()
+    dropClaims(claims)
+    if (active?.claims === claims) active = null
   }
 }
 
-async function claimedMain(argv: string[]): Promise<number> {
+async function claimedMain(argv: string[], claims: Claim[]): Promise<number> {
   let queue: StepState
   let joined: JoinEntry | null = null
   try {
@@ -511,7 +517,7 @@ async function claimedMain(argv: string[]): Promise<number> {
       for (const line of refused.lines) out(line)
       return refused.code
     }
-    claims = claimed.claims
+    claims.push(...claimed.claims)
     if (opts.batchResume !== undefined) {
       const refused = takeBatch(opts.repo, opts.batchResume, opts.sweepArgs)
       if (refused) throw new Usage(refused)
@@ -523,7 +529,7 @@ async function claimedMain(argv: string[]): Promise<number> {
     if (opts.batch) queue.finishArgs = readFinishArgs(process.env[BATCH_FINISH_ENV])
     delete process.env[BATCH_FINISH_ENV]
     queue.claimTokens = [...new Set([inherit, ...claims.map((claim) => claim.token)].filter((t): t is string => Boolean(t)))]
-    active = queue
+    active = { queue, claims }
     const prepared = await setup(stepContext, queue)
     Object.assign(queue, prepared.changes)
     if (prepared.kind === "error") throw prepared.error
@@ -540,19 +546,19 @@ async function claimedMain(argv: string[]): Promise<number> {
     else out(renderHelp(RUN))
     return !e.message && argv.some((a) => a === "--help" || a === "-h") ? 0 : 2
   }
+  let result: Awaited<ReturnType<typeof runQueue>>
   try {
-    return joined ? finishJoined(stepContext, queue, joined) : await runQueue(stepContext, queue)
+    if (joined) return finishJoined(stepContext, queue, joined)
+    result = await runQueue(stepContext, queue)
   } catch (e) {
     if (!(e instanceof ConfigError)) throw e
     process.stderr.write(`${e.message}\n`)
     return 2
   } finally {
-    closeJoins(queue, "큐가 끝났다")
-    if (queue.stopped) reportPending(queue)
-    dropCopy(stepContext, queue)
-    endTurn(stepContext, queue)
-    unlockQueue(queue)
+    releaseQueue(queue, queue.stopped)
   }
+  if (result.sweep) await sweep(stepContext, queue)
+  return result.code
 }
 
 // 이 파일이 직접 실행된 진입인가. 링크 경로나 /var 와 /private/var 처럼 다른 경로로 불러도 실체 경로로 비교한다

@@ -30,11 +30,12 @@ import { run as editBoard } from "../../../../extensions/work-board/tests/board-
 import { memoryLoopRepo, must } from "../../tests/helpers/loop-tick.ts"
 import { freshReference, SCRIPTS, startScript } from "../../tests/helpers/entry-start.ts"
 import { inProcess } from "../../tests/helpers/in-process.ts"
-import type { Done, HookFake } from "../../tests/helpers/queue-world.ts"
+import { callIn, type Done, type HookFake } from "../../tests/helpers/queue-world.ts"
 import { runBody } from "../../tests/fixtures/node-body.ts"
 import { finishWorld } from "../../tests/fixtures/finish-pr-run.ts"
 import { CODEX_LIMIT_REQUEST } from "../../tests/fixtures/worker-screens.ts"
-import { fakeWaits } from "../../tests/helpers/fake-waits.ts"
+import { fakeWaits, replaceSleeps } from "../../tests/helpers/fake-waits.ts"
+import { restPull } from "../../tests/helpers/gh-rest-world.ts"
 
 // 정리 스크립트를 다시 부르는 횟수. finish-pr.ts 의 동작 규칙 값이다
 const CLEANUP_TRIES = 5
@@ -305,6 +306,76 @@ function refusing(refuse: (ops: BoardOp[]) => boolean): (args: string[]) => Prom
 }
 
 const DEPLOY = ["--deploy-workflow", "deploy.yml", "--deploy-branch", "main"]
+
+type FinishEvent = { kind: string; at: number; detail: string }
+
+// 메모리 GitHub 는 응답을 기억하지 않아 고치기 전에도 통과한다. 이 테스트는 gh 와 60초 기억을 그대로 두고, 시계는 쉰 시간만큼 앞으로 간다.
+function cachedMergeFinish(c: Ctx, pullsUntilMerged: number) {
+  c.git("remote", "set-url", "origin", "https://github.com/o/r.git")
+  const orchDir = join(c.repo, ".orch")
+  mkdirSync(orchDir)
+  const events: FinishEvent[] = []
+  let pulls = 0
+  const env = { ...c.env, GH: "gh", ORCH_GH_CACHE: "1", ORCH_DIR: orchDir }
+  delete env.ORCH_GH_CACHE_TTL_SECONDS
+  delete env.ORCH_OUTPUT
+  delete env.GH_REPO
+  delete env.GH_HOST
+  const gh = (argv: string[]): RunResult => {
+    const args = argv.slice(1)
+    const path = args.find((arg) => arg.startsWith("repos/"))
+    if (path === "repos/o/r/pulls/77") {
+      pulls += 1
+      const merged = pulls >= pullsUntilMerged
+      events.push({ kind: "view", at: Date.now(), detail: merged ? "MERGED" : "OPEN" })
+      const body = JSON.stringify(
+        restPull(77, {
+          state: merged ? "closed" : "open",
+          merged,
+          merge_commit_sha: merged ? c.merge : null,
+          merged_at: merged ? "2026-12-29T00:00:00Z" : null,
+          closed_at: merged ? "2026-12-29T00:00:00Z" : null,
+          head: { ref: "feat/absent" },
+        }),
+      )
+      return { code: 0, stdout: `${body}\n`, stderr: "", timedOut: false }
+    }
+    if (args.includes("rate_limit") || args.includes("user")) return { code: 0, stdout: "{}\n", stderr: "", timedOut: false }
+    events.push({ kind: "gh", at: Date.now(), detail: args.join(" ") })
+    return { code: 1, stdout: "", stderr: `모르는 gh: ${args.join(" ")}\n`, timedOut: false }
+  }
+  return callIn(
+    async () => {
+      const start = Date.now()
+      let skipped = 0
+      const restore = replaceSleeps(
+        () => start + skipped,
+        (ms) => {
+          events.push({ kind: "sleep", at: start + skipped, detail: String(ms) })
+          skipped += ms
+        },
+      )
+      try {
+        return await main(["77", "--repo", c.repo, "--poll-interval", "1", "--merge-timeout", "0.15", "--deploy-timeout", "0.01"])
+      } finally {
+        restore()
+      }
+    },
+    env,
+    {
+      git: (argv, opts) => c.memory.run(argv.slice(1), opts),
+      gh: (argv) => gh(argv),
+      python3: (argv) => {
+        events.push({ kind: "sweep", at: Date.now(), detail: argv.slice(2).join(" ") })
+        return { code: 0, stdout: "", stderr: "", timedOut: false }
+      },
+    },
+  ).then((done) => ({ ...done, events }))
+}
+
+function cachedDetail(r: { code: number | null; stdout: string; stderr: string; events: FinishEvent[] }): string {
+  return `${both(r)}\n--- events\n${r.events.map((event) => `${event.kind} ${event.at} ${event.detail}`).join("\n")}`
+}
 
 describe("finish-pr 흐름", { concurrency: 4 }, () => {
   test("MERGED 확인 뒤 해당 PR의 from-workers 폴더만 휴지통으로 옮긴다", async (t) => {
@@ -741,6 +812,37 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
     assert.equal(r.code, 1, both(r))
     has(r.stdout, "머지를 기다리다 시간이 지났다")
     has(r.stdout, "FINISH-FAIL")
+    assert.equal(existsSync(c.wt), true)
+  })
+
+  test("캐시가 켜져 있어도 첫 OPEN 을 읽은 뒤 제한 시간 안에 MERGED 를 확인한다", async (t) => {
+    const c = setup(t)
+    const r = await cachedMergeFinish(c, 4)
+    const detail = cachedDetail(r)
+    const views = r.events.filter((event) => event.kind === "view")
+    const firstMerged = views.findIndex((event) => event.detail === "MERGED")
+    assert.equal(firstMerged, 3, detail)
+    assert.deepEqual(
+      views.slice(0, 4).map((event) => event.detail),
+      ["OPEN", "OPEN", "OPEN", "MERGED"],
+      detail,
+    )
+    for (let i = 1; i < 4; i++) assert.equal(views[i].at - views[i - 1].at, 1000, detail)
+    assert.deepEqual(
+      r.events.filter((event) => event.kind === "gh"),
+      [],
+      detail,
+    )
+    assert.equal(r.code, 0, detail)
+    has(r.stdout, "머지됨", detail)
+    lacks(r.stdout, "시간이 지났다", detail)
+    const mergedAt = views[firstMerged].at
+    const sweeps = r.events.filter((event) => event.kind === "sweep")
+    assert.ok(sweeps.length >= 1, detail)
+    assert.ok(
+      sweeps.every((event) => event.at >= mergedAt),
+      detail,
+    )
     assert.equal(existsSync(c.wt), true)
   })
 

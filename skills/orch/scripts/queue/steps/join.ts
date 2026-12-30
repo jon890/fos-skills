@@ -30,6 +30,12 @@ export function joinFile(dir: string, pr: number | string): string {
   return join(dir, `${pr}.json`)
 }
 
+const closedFile = (dir: string) => join(dir, "closed")
+
+export function joinsClosed(dir: string): boolean {
+  return existsSync(closedFile(dir))
+}
+
 // 없거나 깨졌으면 null 이다
 export function readJoin(file: string): JoinEntry | null {
   try {
@@ -108,6 +114,14 @@ export function settleJoin(state: StepState, entry: JoinEntry, status: Exclude<J
 // 큐가 끝날 때 아직 기다리는 넘김을 받지 않은 것으로 적는다. 상주 루프는 다음 틱에 다시 판정해 새 큐로 걸고, 직접 건 큐는 잠금을 잡아 스스로 처리한다
 export function closeJoins(state: StepState, reason: string): void {
   if (!state.joinDir) return
+  // 래퍼는 저장소 정리 중에도 살아 있다. 이 뒤에 도착한 넘김도 큐가 끝난 것을 알 수 있게 먼저 표시한다
+  if (existsSync(state.joinDir)) {
+    try {
+      writeFileAtomic(closedFile(state.joinDir), "")
+    } catch (e) {
+      process.stderr.write(`경고: 머지 큐의 넘김 종료를 표시하지 못했다: ${(e as Error)?.message ?? String(e)}\n`)
+    }
+  }
   state.joinSeen.clear()
   state.joinLater.clear()
   for (const entry of pendingJoins(state)) {
