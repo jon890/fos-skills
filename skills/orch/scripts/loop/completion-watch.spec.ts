@@ -321,6 +321,54 @@ for (const sample of [
     assert.equal(notices().length, sample.accepted ? 0 : 1)
     assert.ok(state().ids.includes("followup"))
   })
+for (const [name, changes, accepted] of [
+  ["원본이 PR 없는 조사면", {}, true],
+  ["원본이 PR 필수 작업이면", { instruction: "허락: PR 생성." }, false],
+  ["원본이 없어졌으면", { missing: true }, false],
+  ["원본 경로가 없으면", { unlinked: true }, false],
+  ["완료 보고가 다른 작업을 가리키면", { dispatch: { taskId: "other-task" } }, false],
+  ["앞 배정이 다른 Run에 속하면", { originalRun: "other-run" }, false],
+  ["다른 워크트리에서 시작했으면", { worktree: "other-worktree" }, false],
+] as const) {
+  test(`시작 기록이 없는 후속 작업에서 ${name} 완료 보고를 판정한다`, async () => {
+    const sample: { instruction?: string; missing?: boolean; unlinked?: boolean; dispatch?: object; originalRun?: string; worktree?: string } = changes
+    const source = join(repo, "spec-original.md")
+    const copy = join(repo, "worker-specs/spec-copy.md")
+    mkdirSync(join(repo, ".git"))
+    if (!sample.missing) writeFileSync(source, `# 후속 작업\n${sample.instruction ?? "허락: PR 은 열지 않는다."}\n`)
+    recordHistory(repo, {
+      dispatch: "original",
+      task: "original-task",
+      run: sample.originalRun ?? "R",
+      branch: "feat/previous",
+      worktree: repo,
+      at: "2026-11-10T00:00:10Z",
+      title: null,
+      row: null,
+      retry_of: null,
+    })
+    const show = {
+      dispatch: { id: "followup", runId: "R", taskId: "task", followUpOf: "original", ...sample.dispatch },
+      worker: { worktreeId: `repo::${sample.worktree ? join(repo, sample.worktree) : repo}` },
+    }
+    const spec = `지시서 ${copy} 를 끝까지 읽고 수행한다. 로컬 검증을 허락했다. 못 읽으면 escalation 으로 알린다.${sample.unlinked ? "" : ` 공통 지시서는 ${repo}/spec-common.md 이다. 먼저 읽는다. 원본 지시서 경로(정리용): ${source} 파일 경로 안내.`}`
+    const result = (data: unknown) => JSON.stringify({ ok: true, result: data })
+    const completed = { ...done("followup"), subject: "완료: 조사 결과를 전달했다", outcome: "succeeded" }
+    bin.setRules("orca", [
+      { args: ["check", "worker_done"], stdout: envelope([completed]) },
+      { args: ["check", "status,question,merge_ready"], stdout: envelope([]) },
+      { args: ["inbox"], stdout: envelope([]) },
+      { args: ["worker-show", "followup"], stdout: result(show) },
+      { args: ["task-list"], stdout: result({ tasks: [{ id: "task", run_id: "R", spec }] }) },
+      { args: ["send"], stdout: result({ message: { id: "notice" } }) },
+    ])
+    await watch()
+    assert.deepEqual(state().suspects, accepted ? [] : ["followup"])
+    assert.equal(notices().length, accepted ? 0 : 1)
+    assert.ok(state().ids.includes("followup"))
+  })
+}
+
 test("띄우기 기록이 지워져도 영구 이력의 리뷰 지시서와 첫 판정 status 로 리뷰 worker 완료를 의심하지 않는다", async () => {
   const spec = join(repo, "spec-review.md")
   writeFileSync(spec, "# 리뷰\n\n리뷰 PR: #9\n")

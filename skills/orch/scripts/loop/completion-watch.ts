@@ -29,11 +29,12 @@
 //   되돌리는 사이에 머지되면 준비됨 status 는 앞 Task 에 있고 머지 시각은 새 dispatch 보다 앞서 거짓 DONE-SUSPECT 가 났다.
 //   영구 이력에 없는 dispatch 는 띄운 기록 파일을 쓴 시각을 쓴다. worker-start 가 실패를 돌려줬지만 worker 가 뜬 띄우기는 띄운 기록만 남아
 //   머지된 PR 의 완료 보고를 DONE-SUSPECT 로 알렸다(2026-12-07 nhncloud-cli).
+//   시작 기록이 빠진 후속 Task 는 같은 Run 과 워크트리의 앞 배정에 이어졌을 때만 그 Task 에 적힌 원본 지시서로 PR 필요 여부를 확인한다.
 //   머지 알림으로 열린 후속 Task 는 Orca 의 followUpOf 로 이전 준비 보고를 찾고, PR 의 브랜치·head·머지 커밋을 대조한다.
 import { existsSync, readFileSync, statSync } from "node:fs"
 import { dirname, isAbsolute, join } from "node:path"
 import { writeFileAtomic } from "../../../../modules/kit/atomic-write.ts"
-import { classify, context, isReport, noPrInstruction, payload, priorReadyOf, REPORT_TYPES } from "../lib/spec/completion.ts"
+import { classify, context, followUpTaskSpec, isReport, noPrInstruction, payload, priorReadyOf, REPORT_TYPES } from "../lib/spec/completion.ts"
 import { senderOf } from "../core/message-fields.ts"
 import { mergeNotice } from "../core/merge-notice.ts"
 import { orcaJson } from "../lib/orca.ts"
@@ -42,8 +43,8 @@ import { github, jsonResult } from "../lib/github/port.ts"
 import { linkBoardPr, prTaskRef } from "../lib/board/board.ts"
 import { boardPath } from "../lib/board/board-file.ts"
 import { dedicatedFolder } from "../lib/cleanup/orphan-repos.ts"
-import { realPath } from "../lib/fs.ts"
-import { makeParent } from "../lib/paths.ts"
+import { inside, isFile, realPath } from "../lib/fs.ts"
+import { makeParent, orchDir } from "../lib/paths.ts"
 import { stateFile } from "../lib/state-layout.ts"
 import { isRegistered, loopStatus, runKey } from "../lib/coordinator/loop.ts"
 import { reviewPrOfDispatch } from "../lib/review/review.ts"
@@ -58,7 +59,7 @@ import { handoffHold } from "../lib/distribution/handoff-hold.ts"
 import { dispatchRepo } from "../lib/coordinator/main-guard.ts"
 import { assignsMergeToHuman, branchesOf } from "../lib/spec/spec.ts"
 import { parseDoneSeen, type DoneSeen } from "./done-seen.schema.ts"
-import { existsMoved, readLive } from "../lib/folder-paths.ts"
+import { existsMoved, livePath, readLive } from "../lib/folder-paths.ts"
 import { StateUnavailable } from "../lib/folder-place.ts"
 
 type Json = Record<string, any>
@@ -235,17 +236,49 @@ export async function watchCompletions(repo: string, run: string, base: string, 
     classified = classify(fresh, statuses, options)
   }
   let tasks: Json[] | undefined
+  function tasksInRun(): Json[] {
+    if (!tasks) {
+      const listed = orcaJson<Json>(["orchestration", "task-list", "--run", run])
+      tasks = listed.ok && Array.isArray(listed.data.tasks) ? listed.data.tasks : []
+    }
+    return tasks
+  }
+
+  function followUpNoPr(dispatch: string, task: unknown, shown: Json): boolean {
+    const next = shown.dispatch
+    if (typeof task !== "string" || typeof next?.followUpOf !== "string" || next.id !== dispatch || next.taskId !== task || next.runId !== run) return false
+    const original = launchOf(next.followUpOf)
+    if (original?.run !== run || !original.task || original.task === task || !original.worktree) return false
+    const id = String(shown.worker?.worktreeId ?? shown.worker?.startOptions?.resolvedWorktreeId ?? shown.worker?.startOptions?.worktree ?? "")
+    const worktree = id.includes("::") ? id.slice(id.indexOf("::") + 2) : id.replace(/^path:/, "")
+    if (!isAbsolute(worktree) || realPath(worktree) !== realPath(original.worktree)) return false
+    const owner = existsSync(join(worktree, ".git")) ? worktree : orcaRepoOf({ ok: true, data: shown })
+    const here = commonDirOf(repo)
+    if (!here || !owner || commonDirOf(owner) !== here) return false
+    const spec = followUpTaskSpec(tasksInRun(), run, dispatch, task, next.followUpOf, next)
+    const line = spec?.split("\n", 1)[0] ?? ""
+    // 사본과 공통 문서의 권한이나 메일에 적힌 허락 문구를 대신 쓰지 않는다.
+    const source =
+      /^지시서 \/.+? 를 끝까지 읽고 수행한다\. .*?못 읽으면 escalation 으로 알린다\. .*?공통 지시서는 \/.+? 이다\. 먼저 읽는다\. 원본 지시서 경로\(정리용\): (\/[^\s`'"]+?\.md)(?=\s|$)/u.exec(
+        line,
+      )?.[1]
+    if (!source) return false
+    try {
+      const path = realPath(livePath(source, { soft: true }))
+      if (![mainCheckout(repo), orchDir(repo)].some((root) => inside(path, realPath(root))) || !isFile(path)) return false
+      return noPrInstruction(readFileSync(path, "utf8"))
+    } catch {
+      return false
+    }
+  }
+
   function mergedFollowUp(message: Json, dispatch: string, task: unknown, prior: Json | null) {
     if (typeof prior?.followUpOf !== "string" || prior.runId !== run || prior.taskId !== task || prior.id !== dispatch) return null
     const original = launchOf(prior.followUpOf)
     if (original?.run !== run || !original.task || original.task === task || !original.branch) return null
     const ready = priorReadyOf(statuses, message, original.task, prior.followUpOf)
     if (!ready) return null
-    if (!tasks) {
-      const listed = orcaJson<Json>(["orchestration", "task-list", "--run", run])
-      tasks = listed.ok && Array.isArray(listed.data.tasks) ? listed.data.tasks : []
-    }
-    const spec = tasks.find((row) => row.id === task)?.spec
+    const spec = tasksInRun().find((row) => row.id === task)?.spec
     const firstLine = typeof spec === "string" ? spec.split("\n", 1)[0] : ""
     if (!firstLine.startsWith(`PR #${ready.pr} 이 MERGED 됐다`)) return null
     const got = jsonResult<Json>(github().pulls.viewJson(String(ready.pr), `${PR_FIELDS},mergeCommit`, { cwd: repo }))
@@ -272,16 +305,21 @@ export async function watchCompletions(repo: string, run: string, base: string, 
     const id = String(message.id)
     const launch = launchOf(dispatch)
     let verified = message.completionVerification as Json | undefined
-    const shown = !launch && dispatch && verified?.status === "suspicious" ? orcaJson<Json>(["orchestration", "worker-show", "--dispatch", dispatch]) : null
-    if (shown && foreignDispatch(repo, run, dispatch, shown)) {
+    const shown = !launch?.spec && !launch?.verification && dispatch && verified?.status === "suspicious" ? orcaJson<Json>(["orchestration", "worker-show", "--dispatch", dispatch]) : null
+    if (!launch && shown && foreignDispatch(repo, run, dispatch, shown)) {
       passed(message)
       return
+    }
+    const recoveredNoPr = shown?.ok && followUpNoPr(dispatch, task, shown.data)
+    if (recoveredNoPr) {
+      const recovered = classify([{ ...message, type: "worker_done" }], [], { isNoPr: () => true })[0].completionVerification as Json | undefined
+      if (recovered?.kind === "no-pr") verified = recovered
     }
     if (launch?.completion !== "none" && (verified?.status === "ready" || verified?.status === "suspicious")) {
       let pr: Json | null = null
       let prState: string | null = null
       // 아래의 PR 조회는 다른 서비스의 몫을 남기려고 쉬면 던진다. PR 이 없거나 머지되지 않은 것으로 읽지 않고 다음 틱에 다시 본다
-      const followUp = shown?.ok ? withGhReserveErrors(() => mergedFollowUp(message, dispatch, task, shown.data.dispatch ?? null)) : null
+      const followUp = !launch && !recoveredNoPr && shown?.ok ? withGhReserveErrors(() => mergedFollowUp(message, dispatch, task, shown.data.dispatch ?? null)) : null
       let v = followUp?.data
       if (followUp) verified = followUp.verified
       if (!v && verified.status === "ready" && typeof verified.pr === "number") {
@@ -345,7 +383,7 @@ export async function watchCompletions(repo: string, run: string, base: string, 
         const exclude = (seen.returned ?? []).flatMap((key) => /^pr:(\d+)$/.exec(key)?.[1] ?? []).map(Number)
         const excludeBranches = (seen.returned ?? []).flatMap((key) => /^branch:(.+)$/.exec(key)?.[1] ?? [])
         // PR 을 열지 않는 지시서(허락 줄의 `PR 은 열지 않는다`)는 보고 형식만 틀려도 근거 없는 완료가 된다. PR 을 열라는 글로 되돌리지 않는다
-        const early = verified.status === "suspicious" && options.isNoPr(dispatch) === false
+        const early = verified.status === "suspicious" && !recoveredNoPr && options.isNoPr(dispatch) === false
         const back = await continueWorker(repo, dispatch, { run, knownPr: typeof pr?.number === "number" ? pr.number : null, exclude, excludeBranches, early })
         if (back.kind === "ok") {
           // 되돌린 기록과 알릴 글을 함께 남긴다. 알림이 실패해도 다음 틱이 되돌리지 않고 알림만 다시 보낸다
