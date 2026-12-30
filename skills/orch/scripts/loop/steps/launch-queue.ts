@@ -991,22 +991,22 @@ export async function retryLaunchWaits(
       try {
         await syncWorkPlaces(repo, log, { now: clock() })
         await settlePending()
-        if (singleStarted() || process.env.ORCH_START_HOLD) return
-        await startCloudWaits(repo, held, { now: clock, log, gate: readGate, ...deps.cloud }, () => singleStarted() || clock() >= deadline)
+        if (!singleStarted() && !process.env.ORCH_START_HOLD) await startCloudWaits(repo, held, { now: clock, log, gate: readGate, ...deps.cloud }, () => singleStarted() || clock() >= deadline)
       } catch (error) {
         if (error instanceof NotSent) {
           process.env.ORCH_START_HOLD = "1"
-          return
+        } else {
+          failures.push(oneLine(error))
+          interrupted = new Set(unfinishedClouds(repo).map((row) => row.id))
         }
-        failures.push(oneLine(error))
-        interrupted = new Set(unfinishedClouds(repo).map((row) => row.id))
       }
     }
     // 클라우드 시작이 이번 틱에 결과를 붙인 항목. 알림을 보내지 못한 항목은 다음 틱에 다시 보낸다
     for (const row of launchWaits(repo)) if (accepts(row) && row.cloudOnly && row.outcome && !told.has(row.id)) await sendOutcome(row)
-    if (singleStarted()) return
-    await syncCloudOnly(repo)
-    await retry()
+    if (!singleStarted() && !process.env.ORCH_START_HOLD) {
+      await syncCloudOnly(repo)
+      await retry()
+    }
     if (failures.length) throw new Error(failures.join(" | "))
   } finally {
     releaseQueueLock(lock, held)
