@@ -36,12 +36,12 @@ function ready(changes: Json = {}): Json {
 test("후속 작업의 지시는 같은 Run과 배정을 가리키는 Task에서 읽는다", () => {
   const shown = { id: "ctx_new", taskId: "task_new", runId: "R", followUpOf: "ctx_old" }
   const task = { id: "task_new", run_id: "R", dispatch_id: "ctx_new", spec: "담당 지시" }
-  const read = (tasks: unknown, dispatch = "ctx_new", before = "ctx_old") => followUpTaskSpec(tasks, "R", dispatch, "task_new", before, shown)
-  assert.equal(read([task]), task.spec)
-  assert.equal(read([{ ...task, run_id: "other" }]), null)
-  assert.equal(read([{ ...task, dispatch_id: "ctx_other" }]), null)
-  assert.equal(read([{ ...task, id: "task_other" }]), null)
-  assert.equal(read([task], "ctx_new", "ctx_new"), null)
+  const read = (row: unknown, dispatch = "ctx_new", before = "ctx_old") => followUpTaskSpec(row, "R", dispatch, "task_new", before, shown)
+  assert.equal(read(task), task.spec)
+  assert.equal(read({ ...task, run_id: "other" }), null)
+  assert.equal(read({ ...task, dispatch_id: "ctx_other" }), null)
+  assert.equal(read({ ...task, id: "task_other" }), null)
+  assert.equal(read(task, "ctx_new", "ctx_new"), null)
 })
 
 describe("classify", () => {

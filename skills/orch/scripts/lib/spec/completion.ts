@@ -37,11 +37,11 @@ export function launchSkipsPr(noPr: boolean, specText: string): boolean {
 }
 
 // Orca 의 후속 배정과 Task 목록을 함께 보아 같은 Run에서 실제로 이어진 작업의 지시만 읽는다.
-export function followUpTaskSpec(tasks: unknown, run: string, dispatch: string, task: string, before: string, shown: unknown): string | null {
+export function followUpTaskSpec(taskRow: unknown, run: string, dispatch: string, task: string, before: string, shown: unknown): string | null {
   const current = objectOr(shown)
   if (!run || !dispatch || !task || !before || dispatch === before || current.id !== dispatch || current.taskId !== task || current.runId !== run || current.followUpOf !== before) return null
-  if (!Array.isArray(tasks)) return null
-  const row = tasks.find((item) => item?.id === task)
+  const row = objectOr(taskRow)
+  if (row.id !== task) return null
   const taskRun = row?.run_id ?? row?.runId
   const taskDispatch = row?.dispatch_id ?? row?.dispatchId
   if ((taskRun != null && taskRun !== run) || (taskDispatch != null && taskDispatch !== dispatch)) return null

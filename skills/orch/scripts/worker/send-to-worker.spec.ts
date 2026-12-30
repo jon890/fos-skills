@@ -98,7 +98,9 @@ if (is('orchestration', 'dispatch-show')) {
   out({ dispatch: (state.latest_of || {})[opt('--task')] || state.latest || null })
 }
 if (is('orchestration', 'task-list')) {
+  if (opt('--cursor') && state.follow_later_fails) print('다음 페이지 조회 실패', 1)
   if (state.follow_cursor && !opt('--cursor')) out({ tasks: [{ id: 'task_other' }], page: { nextCursor: 'next' } })
+  if (state.follow_later_fails && !opt('--cursor')) out({ tasks: state.follow_tasks || [], page: { nextCursor: 'next' } })
   out({ tasks: state.follow_tasks || [] })
 }
 if (is('orchestration', 'run-current')) out({ runId: state.current_run ?? null })
@@ -1982,7 +1984,17 @@ describe("Orca 후속 일과 기록", () => {
     assert.equal(sent().length, 1)
   })
 
+  test("첫 페이지에서 시작한 후속 작업을 찾으면 뒤 페이지가 실패해도 기록한다", async () => {
+    freshFollowUp((st) => (st.follow_later_fails = true))
+    const result = await send("--spec", join(tmp, "next.md"))
+    assert.equal(result.code, 0, both(result))
+    assert.deepEqual(linked(), ["ctx_1 ctx_new"])
+    assert.equal(lines("orca orchestration task-list").length, 1)
+    assert.equal(sent().length, 1)
+  })
+
   for (const [reason, change] of [
+    ["작업을 찾기 전 목록 조회가 실패하면", (st: Json) => Object.assign(st, { follow_cursor: true, follow_later_fails: true })],
     ["배정 조회에 실패하면", (st: Json) => delete st.dispatches.ctx_new],
     ["다른 배정을 조회하면", (st: Json) => (st.dispatches.ctx_new.dispatch.id = "ctx_other")],
     ["다른 작업에 속하면", (st: Json) => (st.dispatches.ctx_new.dispatch.taskId = "task_other")],

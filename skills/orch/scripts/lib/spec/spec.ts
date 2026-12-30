@@ -433,7 +433,12 @@ type Page<K extends string> = { [P in K]?: unknown } & { page?: { nextCursor?: u
 
 // 한 조회를 page.nextCursor 가 없을 때까지 이어 읽는다. 한 페이지라도 실패하면 null 이다.
 // 같은 cursor 가 다시 오면 끝나지 않는 조회라 실패로 본다.
-function readAll<K extends string>(args: string[], key: K, onFailure: (reason: string) => void = () => {}): { rows: Record<string, unknown>[]; source: unknown } | null {
+function readAll<K extends string>(
+  args: string[],
+  key: K,
+  onFailure: (reason: string) => void = () => {},
+  stopAt?: (row: Record<string, unknown>) => boolean,
+): { rows: Record<string, unknown>[]; source: unknown } | null {
   const rows: Record<string, unknown>[] = []
   const seen = new Set<string>()
   let source: unknown = undefined
@@ -454,7 +459,11 @@ function readAll<K extends string>(args: string[], key: K, onFailure: (reason: s
       onFailure(`${args.join(" ")} 의 ${key} 목록이 배열이 아니다`)
       return null
     }
-    for (const row of list) if (typeof row === "object" && row !== null) rows.push(row as Record<string, unknown>)
+    for (const row of list) {
+      if (typeof row !== "object" || row === null) continue
+      rows.push(row as Record<string, unknown>)
+      if (stopAt?.(row as Record<string, unknown>)) return { rows, source }
+    }
     const next = got.data.page?.nextCursor
     cursor = typeof next === "string" && next ? next : null
     if (cursor !== null) {
@@ -468,8 +477,18 @@ function readAll<K extends string>(args: string[], key: K, onFailure: (reason: s
   return { rows, source }
 }
 
-export function taskRowsInRun(run: string): Record<string, unknown>[] | null {
-  return readAll(["orchestration", "task-list", "--run", run], "tasks")?.rows ?? null
+// 대상 Task 가 나오면 뒤 페이지는 읽지 않는다. 조회 실패는 목록을 끝까지 읽고도 대상이 없는 경우와 다르다.
+export function taskInRun(run: string, task: string): Record<string, unknown> | null {
+  const listed = readAll(
+    ["orchestration", "task-list", "--run", run],
+    "tasks",
+    (reason) => {
+      throw new Error(`task-list 에서 ${task} 를 확인하지 못했다: ${reason}`)
+    },
+    (row) => row.id === task,
+  )
+  const last = listed?.rows.at(-1)
+  return last?.id === task ? last : null
 }
 
 // 살아 있는 dispatch 가 쓰는 지시서의 실경로 집합. 판정할 수 없으면 null 이다.

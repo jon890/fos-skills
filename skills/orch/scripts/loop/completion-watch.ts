@@ -58,7 +58,7 @@ import { pauseReason } from "../lib/worker/pause.ts"
 import { handoffHold } from "../lib/distribution/handoff-hold.ts"
 import { dispatchRepo } from "../lib/coordinator/main-guard.ts"
 import { originalWorkerSpec } from "../lib/launch/worker-spec-copy.ts"
-import { assignsMergeToHuman, branchesOf, taskRowsInRun } from "../lib/spec/spec.ts"
+import { assignsMergeToHuman, branchesOf, taskInRun } from "../lib/spec/spec.ts"
 import { parseDoneSeen, type DoneSeen } from "./done-seen.schema.ts"
 import { existsMoved, livePath, readLive } from "../lib/folder-paths.ts"
 import { StateUnavailable } from "../lib/folder-place.ts"
@@ -236,11 +236,6 @@ export async function watchCompletions(repo: string, run: string, base: string, 
     statuses = [...statuses, ...mine]
     classified = classify(fresh, statuses, options)
   }
-  let tasks: Json[] | undefined
-  function tasksInRun(): Json[] {
-    return (tasks ??= taskRowsInRun(run) ?? [])
-  }
-
   function followUpKind(dispatch: string, task: unknown, shown: Json): "no-pr" | "review" | null {
     const next = shown.dispatch
     if (typeof task !== "string" || typeof next?.followUpOf !== "string" || next.id !== dispatch || next.taskId !== task || next.runId !== run) return null
@@ -252,7 +247,7 @@ export async function watchCompletions(repo: string, run: string, base: string, 
     const owner = existsSync(join(worktree, ".git")) ? worktree : orcaRepoOf({ ok: true, data: shown })
     const here = commonDirOf(repo)
     if (!here || !owner || commonDirOf(owner) !== here) return null
-    const spec = followUpTaskSpec(tasksInRun(), run, dispatch, task, next.followUpOf, next)
+    const spec = followUpTaskSpec(taskInRun(run, task), run, dispatch, task, next.followUpOf, next)
     const source = spec === null ? null : originalWorkerSpec(spec)
     if (!source) return null
     try {
@@ -268,12 +263,18 @@ export async function watchCompletions(repo: string, run: string, base: string, 
   }
 
   function mergedFollowUp(message: Json, dispatch: string, task: unknown, prior: Json | null) {
-    if (typeof prior?.followUpOf !== "string" || prior.runId !== run || prior.taskId !== task || prior.id !== dispatch) return null
+    if (typeof task !== "string" || typeof prior?.followUpOf !== "string" || prior.runId !== run || prior.taskId !== task || prior.id !== dispatch) return null
     const original = launchOf(prior.followUpOf)
     if (original?.run !== run || !original.task || original.task === task || !original.branch) return null
     const ready = priorReadyOf(statuses, message, original.task, prior.followUpOf)
     if (!ready) return null
-    const spec = tasksInRun().find((row) => row.id === task)?.spec
+    let spec: unknown
+    try {
+      spec = taskInRun(run, task)?.spec
+    } catch {
+      // 머지 알림의 Task 를 조회하지 못했으면 기존 PR 완료 검사로 이어 간다.
+      return null
+    }
     const firstLine = typeof spec === "string" ? spec.split("\n", 1)[0] : ""
     if (!firstLine.startsWith(`PR #${ready.pr} 이 MERGED 됐다`)) return null
     const got = jsonResult<Json>(github().pulls.viewJson(String(ready.pr), `${PR_FIELDS},mergeCommit`, { cwd: repo }))

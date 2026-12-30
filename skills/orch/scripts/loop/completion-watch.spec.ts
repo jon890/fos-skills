@@ -326,6 +326,8 @@ for (const [name, changes, accepted] of [
   ["원본 경로에 공백이 있으면", { file: "작업 지시서.md" }, true],
   ["옛 형식의 원본 경로에 공백이 있으면", { file: "작업 지시서.md", legacy: true }, true],
   ["Task가 목록의 둘째 페이지에 있으면", { paged: true }, true],
+  ["첫 페이지에서 Task를 찾았으면", { laterFails: true }, true],
+  ["Task를 찾기 전에 조회가 실패하면", { paged: true, laterFails: true }, true],
   ["원본이 PR 필수 작업이면", { instruction: "허락: PR 생성." }, false],
   ["여러 줄 메모를 붙였으면", { note: " 첫 줄 메모\n둘째 줄 메모." }, true],
   ["메모에 예전 원본 경로를 인용해도 새 작업이 PR 필수면", { quoted: true, instruction: "허락: PR 생성." }, false],
@@ -349,6 +351,7 @@ for (const [name, changes, accepted] of [
       file?: string
       legacy?: boolean
       paged?: boolean
+      laterFails?: boolean
       note?: string
       quoted?: boolean
       verdict?: boolean
@@ -383,19 +386,28 @@ for (const [name, changes, accepted] of [
       { ...completed, id: "progress", type: "status", subject: "검토 중", created_at: "2026-11-10T00:00:20Z" },
       { ...completed, id: "verdict", type: "status", subject: "완료: 리뷰 결과를 전달했다", created_at: "2026-11-10T00:00:30Z" },
     ]
-    bin.setRules("orca", [
+    const taskRow = { id: "task", run_id: "R", spec }
+    const taskRules = (fail: boolean) => [
       { args: ["check", "worker_done"], stdout: envelope([completed]) },
       { args: ["check", "status,question,merge_ready"], stdout: envelope(sample.verdict ? reviewStatuses : []) },
       { args: ["inbox"], stdout: envelope([]) },
       { args: ["worker-show", "followup"], stdout: result(show) },
-      { args: ["task-list", "--cursor", "next"], stdout: result({ tasks: [{ id: "task", run_id: "R", spec }] }) },
+      { args: ["task-list", "--cursor", "next"], stdout: fail ? "" : result({ tasks: [taskRow] }), code: fail ? 1 : 0 },
       {
         args: ["task-list"],
-        stdout: result(sample.paged ? { tasks: [], page: { nextCursor: "next" } } : { tasks: [{ id: "task", run_id: "R", spec }] }),
+        stdout: result({ tasks: sample.paged ? [] : [taskRow], ...(sample.paged || sample.laterFails ? { page: { nextCursor: "next" } } : {}) }),
       },
       { args: ["send"], stdout: result({ message: { id: "notice" } }) },
-    ])
+    ]
+    bin.setRules("orca", taskRules(sample.laterFails === true))
+    if (sample.paged && sample.laterFails) {
+      await assert.rejects(watch(), /task-list/)
+      assert.equal(notices().length, 0)
+      assert.ok(!state().ids.includes("followup"))
+      bin.setRules("orca", taskRules(false))
+    }
     await watch()
+    if (sample.laterFails && !sample.paged) assert.equal(bin.calls().filter(({ argv }) => argv.includes("--cursor")).length, 0)
     assert.deepEqual(state().suspects, accepted ? [] : ["followup"])
     assert.equal(notices().length, accepted ? 0 : 1)
     assert.ok(state().ids.includes("followup"))

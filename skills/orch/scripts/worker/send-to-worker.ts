@@ -77,7 +77,7 @@ import { dismissQuestion } from "../lib/coordinator/questions.ts"
 import { scriptPath } from "../lib/commands.ts"
 import { choicePrompt, classify, screenLines } from "../core/screen.ts"
 import { limitedScreen, STRUCTURED_PREFIX } from "../lib/worker/sessions.ts"
-import { artifactInstruction, autoStepNumberOf, branchesOf, selectionsOf, specInstruction, taskRowsInRun } from "../lib/spec/spec.ts"
+import { artifactInstruction, autoStepNumberOf, branchesOf, selectionsOf, specInstruction, taskInRun } from "../lib/spec/spec.ts"
 import { readSpecFrontmatter } from "../lib/spec/spec-frontmatter.ts"
 import { recordStepLaunch } from "../lib/advance/auto-advance.ts"
 import { selectionVerdict } from "../lib/spec/selection.ts"
@@ -877,7 +877,7 @@ async function recordFollowUp(a: Args, prior: Described, run: string, receipt: J
       const worktree = worktreeOf(objectOr(shown.worker))
       if (!prior.runId || prior.runId !== run || !prior.taskId || prior.taskId === task || !isAbsolute(worktree) || !isAbsolute(prior.worktree) || realPath(worktree) !== realPath(prior.worktree))
         return uncertain("앞 작업의 Run·Task·워크트리와 연결을 확인하지 못했다")
-      if (followUpTaskSpec(taskRowsInRun(run), run, dispatch, task, a.dispatch, shown.dispatch) !== spec.line) return uncertain("앞 배정과 새 Task 의 지시가 맞는지 확인하지 못했다")
+      if (followUpTaskSpec(taskInRun(run, task), run, dispatch, task, a.dispatch, shown.dispatch) !== spec.line) return uncertain("앞 배정과 새 Task 의 지시가 맞는지 확인하지 못했다")
     } catch (error) {
       return uncertain(oneLine((error as Error).message))
     }
