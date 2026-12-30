@@ -377,7 +377,7 @@ test("다시 시도의 이유에 든 비밀값은 대기 기록과 마지막 알
 test("worker 를 시작하는 호출까지 간 실행은 잠깐의 문제라는 줄이 있어도 다시 시도하지 않는다", async () => {
   await admitLaunch(repo, request("first"))
   process.env.ORCH_CAPACITY_FORCE = "open"
-  const world = retryWorld({ first: () => ({ ...refused(LOST, "연결이 끊겼다"), stdout: `LAUNCH-START-CALL ${other}\n` }) })
+  const world = retryWorld({ first: () => ({ ...refused(LOST, "연결이 끊겼다"), stderr: `LAUNCH-START-CALL ${other}\n${retryLine(LOST)}\n` }) })
   await world.tick()
   world.now += 3_600_000
   await world.tick()
@@ -1905,6 +1905,83 @@ test("맥의 자리를 썼거나 썼을 수 있는 실행 뒤에는 증원 간�
       name,
     )
   }
+})
+
+test("등록에서 빠진 Run으로 시작하고 결과 알림만 주 Run으로 보낸다", async () => {
+  await queued({ ...request("first"), run: "run_old" })
+  const events: string[] = []
+  await retryLaunchWaits(repo, "run_main", {
+    runs: [{ run: "run_main" }],
+    replay: async (_, run) => {
+      events.push(run)
+      return launched("ctx_first")
+    },
+    notify: (target) => {
+      events.push(target)
+      return { ok: true, id: "sent" }
+    },
+  })
+  assert.deepEqual(events, ["run_old", "run_main"])
+})
+
+test("기한 10초 전에 보낸 명령이 30초 뒤 성공하면 기록하고 다음 행은 남긴다", async () => {
+  await queued("first", "second")
+  const world = ordered(
+    {
+      first: () => {
+        world.now += 30000
+        return launched("ctx_first")
+      },
+    },
+    {
+      coordinator: () => {
+        world.now += 290000
+        return "term"
+      },
+    },
+  )
+  await world.tick()
+  assert.deepEqual(world.events, ["first", "LAUNCH-WAIT-STARTED first"])
+  assert.deepEqual(names(), ["second"])
+})
+
+test("전송 전에 거절되면 선점만 풀고 워크트리 인자를 남기며 다음 요청도 보내지 않는다", async () => {
+  await queued("first", "second")
+  const world = ordered({
+    first: async () => {
+      await edit(0, claimed(false))
+      return refused({ ...LOST, args: ["--worktree", other], worktree: other }, "LAUNCH-NOT-SENT")
+    },
+  })
+  await world.tick()
+  const first = launchWaits(repo)[0]
+  assert.deepEqual([first.claimedAt, first.retry, first.worktree, first.args], [undefined, undefined, other, ["--worktree", other]])
+  assert.deepEqual(world.events, ["first"])
+})
+
+test("인수 보류 중에는 죽은 선점을 한 번만 알리고 살아 있는 선점과 새 요청을 남긴다", async () => {
+  await queued("first", "second", "third")
+  await edit(0, claimed(false))
+  await edit(1, claimed(true))
+  process.env.ORCH_START_HOLD = "1"
+  const world = ordered()
+  await world.tick()
+  await world.tick()
+  assert.deepEqual(world.events, ["LAUNCH-WAIT-UNKNOWN first"])
+  assert.deepEqual(names(), ["second", "third"])
+})
+
+test("접수 뒤 단절되면 실패 출력이 있어도 미확정 결과를 한 번만 알린다", async () => {
+  await queued("first")
+  const world = ordered({
+    first: async () => {
+      await edit(0, claimed(false))
+      return refused(null, "LAUNCH-START-CALL /work\nLAUNCH-UNCERTAIN\nSTART-FAIL 연결 끊김")
+    },
+  })
+  await world.tick()
+  await world.tick()
+  assert.deepEqual(world.events, ["first", "LAUNCH-WAIT-UNKNOWN first"])
 })
 
 test("한 틱에서 새로 띄우기는 5분까지만 시작하고 남은 항목은 다음 틱에 띄운다", async () => {

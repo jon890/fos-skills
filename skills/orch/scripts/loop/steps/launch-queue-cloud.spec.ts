@@ -29,6 +29,7 @@ import { ownMark } from "../../lib/spec/common-document.ts"
 import { readSpecFrontmatter, retargetReceivedSpec } from "../../lib/spec/spec-frontmatter.ts"
 import type { RunResult } from "../../lib/proc.ts"
 import { main as waitCommand } from "../../worker/launch-wait.ts"
+import { NotSent } from "../../lib/launch/start-channel.ts"
 import { retryLaunchWaits } from "./launch-queue.ts"
 
 const answer = (stdout = "", code = 0): RunResult => ({ code, stdout, stderr: "", timedOut: false })
@@ -91,6 +92,40 @@ const tick = (repo = world.repo, cloud: false | object = {}) =>
 
 const states = (repo = world.repo) => cloudRecords(repo).map((row) => `${row.id} ${row.state}`)
 const waiting = (repo = world.repo) => launchWaits(repo).map((row) => row.id)
+
+test("인수 보류 중 클라우드 대기를 유지하고 보류가 풀린 뒤에만 시작한다", async () => {
+  await queue(world.repo, wait("cloud", { cloudFirst: true }))
+  process.env.ORCH_START_HOLD = "1"
+  try {
+    await tick()
+    assert.deepEqual(waiting(), ["cloud"])
+    assert.deepEqual(states(), [])
+    assert.deepEqual(started, [])
+  } finally {
+    delete process.env.ORCH_START_HOLD
+  }
+  await tick()
+  assert.deepEqual(states(), ["cloud running"])
+})
+
+test("클라우드 명령을 보내지 못하면 실패 횟수를 늘리지 않고 앞 차례를 돌려준다", async () => {
+  await queue(world.repo, wait("first", { cloudFirst: true }), wait("second", { cloudFirst: true }))
+  try {
+    await tick(world.repo, {
+      start: async () => {
+        throw new NotSent()
+      },
+    })
+    assert.deepEqual(states(), ["first ended"])
+    const rows = launchWaits(world.repo)
+    assert.equal(rows.length, 2)
+    assert.ok(rows.every((row) => row.cloudFirst && !row.outcome))
+    assert.deepEqual(replayed, [])
+    assert.deepEqual(notices, [])
+  } finally {
+    delete process.env.ORCH_START_HOLD
+  }
+})
 
 test("폴더 이동으로 맥의 새 worker 가 기다리는 동안에도 클라우드 세션은 시작한다", async (t) => {
   t.mock.method(folderAutomation, "enabled", () => true)

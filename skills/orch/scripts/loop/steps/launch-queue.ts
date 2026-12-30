@@ -1,4 +1,6 @@
 // 상주 루프가 자기 저장소와 자체 루프가 없는 담당 저장소의 대기를 다시 시도하고 지연과 결과를 알린다.
+// 부모가 이전 담당의 종료를 확인하기 전에는 결과 복구와 알림만 한다. 재실행 자식은 선점 후 첫 명령을 틱을 거쳐 부모에게 보낸다.
+// 부모가 미전송을 확인하면 자기 선점만 풀고, 접수 여부가 불명확하면 다시 보내지 않는다.
 // 두 루프가 모두 없으면 등록한 Run 의 루프가 맥 공용 차례 등록부에서 저장소를 찾아 그 Run 의 대기를 다시 시도한다.
 //
 // 한 틱에 여러 건  띄울 여유(lib/machine/machine-capacity.ts 의 launchBlock)가 있는 동안 맨 앞부터 차례로 띄운다(받은 요청 99). 한 건이 자리를 받으면(선점되거나 끝나면) 증원 간격
@@ -95,7 +97,8 @@ import { launchBlock, observe, reserveWorker } from "../../lib/machine/machine-c
 import { growIntervalSec } from "../../lib/machine/machine-config.ts"
 import { workSplit } from "../../lib/machine/work-mode.ts"
 import { runAsync, scriptCommand, type RunResult } from "../../lib/proc.ts"
-import { acquireQueueLock, releaseLeftLocks, releaseQueueLock } from "../../lib/queue/queue-lock.ts"
+import { CHANNEL, listen, sendUp, NotSent, RETRY_TIMEOUT_MS, UNSENT, UNCERTAIN, type Ticket } from "../../lib/launch/start-channel.ts"
+import { ownsQueueLock, acquireQueueLock, releaseLeftLocks, releaseQueueLock } from "../../lib/queue/queue-lock.ts"
 import { LIVE_WORKER } from "../../lib/worker/worker-state.ts"
 import { LIVE_DISPATCH, workerFor, workerRows } from "../../lib/worker/workers.ts"
 import { DIGEST_KINDS } from "../../lib/coordinator/notice-digest.ts"
@@ -107,6 +110,7 @@ import { shQuote } from "../../lib/py.ts"
 import { stateFile } from "../../lib/state-layout.ts"
 import { replacementHandle, senderRejectedText } from "../../lib/terminal-rebind.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
+import { reportHold } from "../launch-owner.ts"
 import { log, oneLine } from "./shared.ts"
 import { folderDoubt, followsMove, visitOther } from "../../lib/folder-place.ts"
 
@@ -115,7 +119,6 @@ const workerScripts = {
   resume: fileURLToPath(new URL("../../worker/resume-worker.ts", import.meta.url)),
 }
 
-const RETRY_TIMEOUT_MS = 60 * 60_000
 // 한 틱에서 새로 띄우기를 시작하는 시간. 지나면 남은 항목은 다음 틱에 띄운다
 const BATCH_MS = 5 * 60_000
 // 띄운 실행이 자리를 받았는지(선점했는지) 대기 목록을 다시 읽는 간격
@@ -207,7 +210,7 @@ function exitSignal(code: number): string | null {
 // 판정 줄 없이 끝난 실행이 worker-start 를 부르기 직전에 남긴 워크트리. 표지가 없으면 null
 export function startCallWorktree(result: RunResult): string | null {
   const prefix = `${START_CALL} `
-  const line = `${result.stdout}\n${result.stderr}`
+  const line = result.stderr
     .split("\n")
     .filter((entry) => entry.startsWith(prefix))
     .at(-1)
@@ -399,16 +402,40 @@ const unknownOutcome = {
   text: "앞 실행의 결과를 받지 못했다. worker 목록에서 시작 여부를 확인한다.",
 }
 
-function replay(row: LaunchWait, run: string, from: string, skip: ReadonlySet<string>) {
+type ReplayAttempt = { pid?: number; claim?: LaunchWait; unsent?: boolean }
+
+function replay(row: LaunchWait, run: string, from: string, skip: ReadonlySet<string>, ticket: Ticket | undefined, owns: (pid: number) => boolean, attempt: ReplayAttempt) {
   return runAsync(scriptCommand(workerScripts[row.command], row.args), {
     cwd: row.cwd,
     env: {
       [REPLAY_ID]: row.id,
+      [CHANNEL]: ticket && JSON.stringify(ticket),
       [REPLAY_RUN]: run,
       [REPLAY_FROM]: from,
       [REPLAY_SKIP]: [...skip].join(","),
       ORCH_OUTPUT: "short",
     },
+    spawned: (pid) => {
+      attempt.pid = pid
+    },
+    ipc: ticket
+      ? (child) => {
+          let open = true
+          listen(
+            child,
+            async (request) => {
+              const valid = open && child.pid && owns(child.pid) && request.id === row.id && request.tick === ticket.tick && request.command.kind === (row.command === "resume" ? "terminal" : "worker")
+              const answer = valid ? await sendUp({ ...request, ...ticket }) : "unsent"
+              attempt.unsent = answer === "unsent"
+              if (attempt.unsent) process.env.ORCH_START_HOLD = "1"
+              return answer
+            },
+            () => {
+              open = false
+            },
+          )
+        }
+      : undefined,
     timeoutMs: RETRY_TIMEOUT_MS,
     group: true,
   })
@@ -545,12 +572,13 @@ export async function retryLaunchWaits(
   const skip = new Set(deps.skip)
   const unownedNotice = new Map(deps.unownedNotice)
   // 틱마다 등록부의 시각을 갱신해 이 루프가 살아 있음을 알린다. 비었으면 지운다
-  const waits = refreshLaunchTurn(repo, clock())
+  let waits = refreshLaunchTurn(repo, clock())
   if (waits.length === 0 && !needsRecovery(repo)) return
   const lock = replayLock(repo)
   const held = acquireQueueLock(lock)
   if (!held) return
   const now = clock()
+  const deadline = now + BATCH_MS
   const sleep = deps.sleep ?? pause
   const failures: string[] = []
   const notify = (kind: string, content: string, target = run): boolean => {
@@ -585,26 +613,56 @@ export async function retryLaunchWaits(
     const content = result ? `${name}\n${result.text}` : `worker 띄우기 대기 30분 ${name}\n${reason}`
     if (notify(result?.kind ?? "LAUNCH-WAIT-LONG", content)) await update(row.id, (entry) => void (entry.unownedNotifiedRun = run))
   }
+  const sameClaim = (a: LaunchWait, b: LaunchWait) => a.claimedBy === b.claimedBy && a.claimedIdentity === b.claimedIdentity && a.claimedAt === b.claimedAt
   const sendOutcome = async (row: LaunchWait) => {
+    if (!ownsQueueLock(lock, held)) return
     const outcome = row.outcome
     if (!outcome || !notify(outcome.kind, `${row.id} ${row.spec ?? row.command}\n${outcome.text}`, noticeTo(row))) return
     await editLaunchWaits(repo, (rows) => {
       const at = rows.findIndex((entry) => entry.id === row.id)
-      if (at >= 0) rows.splice(at, 1)
+      if (at >= 0 && ownsQueueLock(lock, held) && sameClaim(rows[at], row) && rows[at].outcome?.kind === outcome.kind && rows[at].outcome?.text === outcome.text) rows.splice(at, 1)
     })
   }
   const settle = async (row: LaunchWait, outcome: NonNullable<LaunchWait["outcome"]>) => {
-    row.outcome = outcome
+    let saved = false
     await update(row.id, (entry) => {
+      if (!ownsQueueLock(lock, held) || entry.outcome || !sameClaim(entry, row)) return
       entry.outcome = outcome
+      saved = true
     })
-    await sendOutcome(row)
+    if (saved) await sendOutcome({ ...row, outcome })
   }
   // 한 건의 실행 결과를 기록한다. queued 는 다시 대기로 끝남, failed 는 자리를 쓰지 않고 실패함이다
-  const finish = async (row: LaunchWait, result: RunResult, target: string, from: string): Promise<Attempt> => {
+  const finish = async (row: LaunchWait, result: RunResult, target: string, from: string, attempt: ReplayAttempt): Promise<Attempt> => {
     if (result.code === 0 && result.stdout.split("\n").some((line) => line.startsWith(`LAUNCH-QUEUED ${row.id} `))) return "queued"
     const current = launchWaits(repo).find((entry) => entry.id === row.id)
-    if (!current || launchClaimActive(current)) return "started"
+    if (
+      !current ||
+      current.outcome ||
+      !ownsQueueLock(lock, held) ||
+      (attempt.pid && current.claimedBy !== undefined && current.claimedBy !== attempt.pid) ||
+      (attempt.claim && !sameClaim(current, attempt.claim)) ||
+      launchClaimActive(current)
+    )
+      return "started"
+    row = current
+    const markers = result.stderr.split("\n")
+    if (attempt.unsent || (!attempt.pid && markers.includes(UNSENT))) {
+      const hint = readRetry(result.stderr)
+      await update(row.id, (entry) => {
+        if (!ownsQueueLock(lock, held) || entry.outcome || !sameClaim(entry, row)) return
+        delete entry.claimedAt
+        delete entry.claimedBy
+        delete entry.claimedIdentity
+        if (hint?.args && hint.worktree) {
+          entry.folderNew ??= newLocalLaunch(entry)
+          entry.args = hint.args
+          entry.worktree = hint.worktree
+        }
+      })
+      process.env.ORCH_START_HOLD = "1"
+      return "queued"
+    }
     const failure = () => failureText(result, saveOutput(repo, row.id, result))
     if (result.stderr.split("\n").includes(START_FENCED)) {
       const retryHint = row.command === "resume" ? "출력의 NEXT 명령을 쓴다." : `남은 워크트리가 있으면 출력의 이어 띄우기 명령을 쓴다.\n${manualCommand(row, target)}`
@@ -624,7 +682,7 @@ export async function retryLaunchWaits(
     let outcome = verdict ? { kind: "LAUNCH-WAIT-STARTED", text: `${verdict}\n${runSettings(repo, verdict.split(" ")[1], result.stdout)}${cloudReason(current)}` } : null
     const worktree = verdict ? null : startCallWorktree(result)
     // 시작 호출까지 갔거나 시간 초과로 끊긴 실행은 떴을 수 있어 다시 시도하지 않는다
-    const retry = verdict || worktree || result.timedOut || current.cloudOnly ? null : readRetry(result.stderr)
+    const retry = verdict || worktree || result.timedOut || result.code >= 128 || markers.includes(UNCERTAIN) || current.cloudOnly ? null : readRetry(result.stderr)
     if (retry) {
       // 이유는 대기 기록과 알림에 남으므로 실패 출력처럼 비밀값을 가린다
       retry.reason = maskText(retry.reason)
@@ -632,6 +690,7 @@ export async function retryLaunchWaits(
       const wait = nextRetry(current.retry, retry, at)
       if (wait || current.held) {
         await update(row.id, (entry) => {
+          if (!ownsQueueLock(lock, held) || entry.outcome || !sameClaim(entry, row)) return
           delete entry.claimedAt
           delete entry.claimedBy
           delete entry.claimedIdentity
@@ -651,19 +710,31 @@ export async function retryLaunchWaits(
       }
       outcome = { kind: "LAUNCH-WAIT-FAILED", text: `잠깐의 문제로 ${current.retry?.count ?? 0}번 다시 시도했지만 시작하지 못했다. 마지막 이유: ${retry.reason}\n\n${failure()}` }
     }
-    const probed = worktree ? await probeStarted(repo, target, current, result, worktree, (deps.workers ?? workerRows)(target), failure) : null
+    const uncertain = markers.includes(UNCERTAIN) || result.timedOut || result.code >= 128
+    const probed = worktree
+      ? await probeStarted(repo, target, current, markers.includes(UNCERTAIN) ? { ...result, stderr: "", stdout: "" } : result, worktree, (deps.workers ?? workerRows)(target), failure)
+      : null
     if (probed) {
       outcome = probed
       log(`${probed.kind} ${row.id} ${worktree} ${exitText(result)}`)
-    } else if (!verdict && result.timedOut && current.claimedAt !== undefined) outcome = unknownOutcome
+    } else if (!verdict && uncertain && current.claimedAt !== undefined) outcome = unknownOutcome
     await settle(row, outcome ?? { kind: "LAUNCH-WAIT-FAILED", text: failure() })
     return verdict || probed || current.claimedAt !== undefined ? "started" : "failed"
   }
   // 띄운 실행이 자리를 받을 때까지(선점하거나 끝날 때까지) 기다린다
   const launch = async (row: LaunchWait, target: string, from: string, running: Map<string, Promise<Attempt>>): Promise<Attempt> => {
     let done: Attempt | null = null
-    const task = (deps.replay ?? replay)(row, target, from, skip)
-      .then((result) => finish(row, result, target, from))
+    const attempt: ReplayAttempt = {}
+    const tick = process.env.ORCH_START_TICK
+    const ticket = tick ? { tick, repo, root: process.env.ORCH_DIR, id: row.id, until: clock() + RETRY_TIMEOUT_MS } : undefined
+    const owns = (child: number) => {
+      const entry = launchWaits(repo).find((e) => e.id === row.id)
+      if (!ownsQueueLock(lock, held) || entry?.claimedBy !== child || entry.outcome || !launchClaimActive(entry) || (attempt.claim && !sameClaim(entry, attempt.claim))) return false
+      attempt.claim = entry
+      return true
+    }
+    const task = (deps.replay ?? replay)(row, target, from, skip, ticket, owns, attempt)
+      .then((result) => finish(row, result, target, from, attempt))
       .then((attempt) => {
         done = attempt
         return attempt
@@ -730,6 +801,7 @@ export async function retryLaunchWaits(
         if (row.cloudOnly && row.cloudBlocked !== reason) await update(row.id, (entry) => void (entry.cloudBlocked = reason))
         continue
       }
+      if (clock() >= deadline || process.env.ORCH_START_HOLD || !ownsQueueLock(lock, held)) return
       settled.add(row.id)
       const running = new Map<string, Promise<Attempt>>()
       await launch(row, target, from, running)
@@ -739,13 +811,13 @@ export async function retryLaunchWaits(
   const retry = async () => {
     // 이번 틱에 띄워 결과를 기다리는 실행. 항목 id 로 찾는다
     const running = new Map<string, Promise<Attempt>>()
-    const deadline = clock() + BATCH_MS
-    const held = new Set<string>()
+    const prHeld = new Set<string>()
     try {
       // 앞 건이 자리를 썼으면 다음 건 전에 증원 간격을 기다린다. 실패는 자리를 쓰지 않아 바로 다음 건을 본다
       let pace = false
-      for (let first = true; ; first = false) {
-        await syncHold(held)
+      for (;;) {
+        if (process.env.ORCH_START_HOLD) return
+        await syncHold(prHeld)
         const rows = launchWaits(repo).filter((row) => !skip.has(row.id))
         // 앞 실행이 끊겨 선점만 남은 항목은 이미 worker 를 띄웠을 수 있다. 자동으로 같은 요청을 다시 실행하지 않는다
         const lost = rows.find((row) => !row.outcome && row.claimedAt !== undefined && !launchClaimActive(row))
@@ -768,7 +840,7 @@ export async function retryLaunchWaits(
         )
         // 정리가 아직 끝나지 않은 항목은 같은 틱에 두 번 띄워 보지 않는다
         if (!next || !accepts(next) || (next.cloudPending && settled.has(next.id))) return
-        if (!first && clock() >= deadline) return
+        if (clock() >= deadline) return
         if (pace) {
           await sleep(growIntervalSec() * 1000)
           pace = false
@@ -811,12 +883,13 @@ export async function retryLaunchWaits(
           })
           continue
         }
+        if (clock() >= deadline || process.env.ORCH_START_HOLD || !ownsQueueLock(lock, held)) return
         const attempt = await launch(next, target, from, running)
         if (attempt === "queued") {
           const current = launchWaits(repo).find((row) => row.id === next.id)
           if (current?.held) continue
           if (current?.prHold !== undefined) {
-            held.add(next.id)
+            prHeld.add(next.id)
             continue
           }
           const lastTry = current?.lastTry
@@ -832,6 +905,7 @@ export async function retryLaunchWaits(
     }
   }
   try {
+    waits = launchWaits(repo)
     const transferable = new Set<string>()
     if (deps.transfer?.size && deps.origin) {
       const stillHere = launchLoopRuns(deps.origin.repo, deps.origin.root ?? "")
@@ -859,9 +933,10 @@ export async function retryLaunchWaits(
       })
     }
     await recoverClouds(repo, now)
-    await syncCloudOnly(repo)
+    const recoveryOnly = Boolean(process.env.ORCH_START_HOLD)
+    if (!recoveryOnly) await syncCloudOnly(repo)
     await tellLostSpecs()
-    await syncHold()
+    if (!recoveryOnly) await syncHold()
     const rows = launchWaits(repo)
     const moving = waitingForFolder(repo)
     const turnRows = rows.filter((row) => !folderBlocks(row, moving) && !skip.has(row.id))
@@ -873,6 +948,8 @@ export async function retryLaunchWaits(
       }
       if (row.outcome) {
         await sendOutcome(row)
+      } else if (recoveryOnly && row.claimedAt !== undefined && !launchClaimActive(row)) {
+        await settle(row, unknownOutcome)
       } else if (
         !folderBlocks(row, moving) &&
         row.notifiedAt === null &&
@@ -886,6 +963,10 @@ export async function retryLaunchWaits(
         })
       }
     }
+    if (recoveryOnly) {
+      if (failures.length) throw new Error(failures.join(" | "))
+      return
+    }
     if (deps.cloud === false) {
       await syncWorkPlaces(repo, log, { now: clock(), mark: false })
       await releaseCloudFirst(repo, "이 저장소에 자기 상주 루프가 없어 클라우드에서 시작하지 못한다. 이 저장소를 맡은 메인의 루프도 찾지 못했다")
@@ -893,8 +974,13 @@ export async function retryLaunchWaits(
       try {
         await syncWorkPlaces(repo, log, { now: clock() })
         await settlePending()
-        await startCloudWaits(repo, held, { now: clock, log, gate: readGate, ...deps.cloud })
+        if (process.env.ORCH_START_HOLD) return
+        await startCloudWaits(repo, held, { now: clock, log, gate: readGate, ...deps.cloud }, () => clock() >= deadline)
       } catch (error) {
+        if (error instanceof NotSent) {
+          process.env.ORCH_START_HOLD = "1"
+          return
+        }
         failures.push(oneLine(error))
         interrupted = new Set(unfinishedClouds(repo).map((row) => row.id))
       }
@@ -1045,6 +1131,7 @@ export async function checkLaunchQueue(ctx: StepContext, state: StepState, cloud
   // 상주 루프는 틱마다 프로세스가 새로 떠서, 거기서 남은 잠금은 프로세스가 끝난 뒤 다음 틱이나 다른 루프가 회수한다
   for (const left of releaseLeftLocks()) log(`LAUNCH-WAIT-ERROR 재시도 잠금을 놓지 못했다: ${left}`)
   if (!ctx.primary) return {}
+  if (process.env.ORCH_OWNER_NOTICE) reportHold(ctx.repo, process.env.ORCH_OWNER_NOTICE, [])
   let error: string | null = null
   const postponed: NonNullable<LookupRound["postponed"]> = []
   const lookups: LookupRound = { timedOut: false, postponed }
