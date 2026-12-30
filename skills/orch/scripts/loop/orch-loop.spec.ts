@@ -4,6 +4,14 @@
 
 import { EventEmitter } from "node:events"
 import type { ChildProcess } from "node:child_process"
+import { test as lockTest } from "../../tests/helpers/lock-test.ts"
+import { Readable } from "node:stream"
+import { main } from "./orch-loop.ts"
+import { run, withRunAsync } from "../lib/proc.ts"
+import { registerRun } from "../lib/coordinator/loop.ts"
+import { editLaunchWaits, launchWaits } from "../lib/launch/launch-queue.ts"
+import { CHANNEL, sendUp } from "../lib/launch/start-channel.ts"
+import { waitRow } from "../../tests/helpers/cloud-world.ts"
 import { overlapChecks } from "./launch-overlap.ts"
 import assert from "node:assert/strict"
 import fs, { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
@@ -60,9 +68,15 @@ for (const [kind, flags] of [
   ["전체", []],
   ["느린", ["--slow"]],
 ] as const) {
-  test(`${kind} 틱에서 조회 뒤 단계를 멈추면 ${kind === "느린" ? "확인을 건너뛴다" : "다음 주기에 한 번 시작한다"}`, async (t) => {
+  lockTest(`${kind} 틱에서 조회 뒤 단계를 멈추면 ${kind === "느린" ? "확인을 건너뛴다" : "다음 주기에 한 번 시작한다"}`, async (t) => {
     prs([{ ...MINE, headRefName: "mine" }, THEIRS])
     t.mock.timers.enable({ apis: ["setInterval"] })
+    hook("tick")
+    orca({ runs: [{ id: "r", coordinator_handle: "term" }] })
+    const args = ["--run", "r", "--tick", "--tick-number", "1", ...flags]
+    let started = false
+    let published = false
+    const complete = Promise.withResolvers<number>()
     const tick = new EventEmitter() as ChildProcess
     const calls: string[] = []
     const done = { code: 0, stdout: "", stderr: "", timedOut: false }
@@ -76,19 +90,39 @@ for (const [kind, flags] of [
       100,
       () => true,
       async (opts) => {
-        const child = new EventEmitter() as ChildProcess
-        opts.ipc!(child)
-        const { tick, branches } = JSON.parse(opts.input!)
-        if (branches?.join(",") === "mine")
-          child.emit("message", { key: "start", request: { tick, repo, id: "queued", attempt: 1, until: Date.now() + 1000, command: { kind: "worker", timeoutMs: 500 } } })
-        return done
+        started = true
+        const child = Object.assign(new EventEmitter(), { connected: true, send: (msg: unknown) => parent.emit("message", msg) })
+        const parent = Object.assign(new EventEmitter(), { connected: true, send: (msg: unknown) => child.emit("message", msg) })
+        opts.ipc!(child as unknown as ChildProcess)
+        const stdin = Object.getOwnPropertyDescriptor(process, "stdin")!
+        Object.defineProperty(process, "stdin", { configurable: true, value: Readable.from([opts.input!]) })
+        Object.assign(process.env, opts.env)
+        try {
+          const code = await withRunAsync(
+            async (argv, options) => {
+              if (!argv.some((arg) => arg.endsWith("launch-worker.ts"))) return run(argv, options)
+              const ticket = JSON.parse(options!.env![CHANNEL]!)
+              const reply = await sendUp({ ...ticket, attempt: 1, cwd: repo, env: {}, command: { kind: "worker", args: [], timeoutMs: 1000 } }, parent as unknown as NodeJS.Process)
+              assert.equal(reply, done)
+              return { ...done, stdout: "LAUNCHED ctx_a term /worktree" }
+            },
+            () => main(["--repo", repo, ...args]),
+          )
+          complete.resolve(code)
+          return { ...done, code }
+        } catch (error) {
+          complete.reject(error)
+          throw error
+        } finally {
+          Object.defineProperty(process, "stdin", stdin)
+        }
       },
     )
     gate.connect(tick)
     t.after(gate.close)
     const send = (snapshot: unknown) => {
+      published = true
       tick.emit("message", snapshot)
-      t.mock.timers.tick(100)
       return true
     }
     for (const [key, value] of Object.entries({ connected: true, send })) {
@@ -99,7 +133,23 @@ for (const [kind, flags] of [
         else Reflect.deleteProperty(process, key)
       })
     }
-    const result = await loop(["--run", "r", "--tick", "--tick-number", "1", ...flags], { ORCH_START_TICK: "tick-1" })
+    let during: string[] = []
+    const result = await loop(args, { ORCH_START_TICK: "tick-1", ORCH_CAPACITY_FORCE: "open" }, undefined, async (argv) => {
+      if (argv.at(-1)?.endsWith("/tick.ts")) {
+        registerRun(repo, "r", null)
+        await editLaunchWaits(repo, (rows) => {
+          rows.push(waitRow("queued", repo, { run: "r", registeredAt: Date.now() }))
+        })
+        t.mock.timers.tick(100)
+        assert.ok(started)
+        assert.equal(await complete.promise, 0)
+        during = [...calls]
+        assert.deepEqual(launchWaits(repo), [])
+      }
+      return done
+    })
+    assert.equal(published, kind !== "느린")
+    assert.deepEqual(during, kind === "느린" ? [] : ["queued"])
     assert.equal(result.code, 0, result.stderr)
     assert.deepEqual(calls, kind === "느린" ? [] : ["queued"])
   })
