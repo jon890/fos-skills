@@ -467,7 +467,70 @@ describe("한 번의 실행이 같은 주소를 묻는 횟수", () => {
     const c = setup(t, { "1": pr("1", { checks: done() }) })
     const r = await c.queue("1")
     assert.equal(r.code, 0, both(r))
-    assert.deepEqual(asked(c.world), { "pulls/1": 6, ...heads(2, 2, 2) })
+    // 다섯 번은 체크 전 HEAD, 체크를 맞춘 직후의 PR(바로 다음 판정이 다시 읽지 않는다), 머지 직전 fresh, Draft 와 base, 머지 뒤 확인이다.
+    // 머지 직전 fresh 를 빼면 4가 되어 이 검사가 실패한다.
+    assert.deepEqual(asked(c.world), { "pulls/1": 5, ...heads(2, 2, 2) })
+  })
+
+  test("머지 큐: 이미 끝난 PR 여러 건도 첫 병합 전의 조회 수와 대기는 PR 한 건과 같다", async (t) => {
+    const beforeMerge = async (names: string[]) => {
+      const c = setup(
+        t,
+        many(names, (n) => pr(n, { checks: done() })),
+      )
+      let atMerge = Number.NaN
+      c.world.before = (method) => {
+        if (Number.isNaN(atMerge) && method === "pulls.merge") atMerge = c.world.clock
+      }
+      const r = await c.queue(...names)
+      assert.equal(r.code, 0, both(r))
+      assert.equal(atMerge, 0, `${names.length}건이 첫 병합 전에 ${atMerge}초를 기다렸다`)
+      const mergeAt = c.world.calls.findIndex(({ method }) => method === "pulls.merge")
+      assert.ok(mergeAt > 0)
+      return asked({ calls: c.world.calls.slice(0, mergeAt) } as World)
+    }
+    const one = await beforeMerge(["1"])
+    const nine = await beforeMerge(numbers(9))
+    assert.equal(one["pulls/1"], 4)
+    assert.deepEqual(nine, one)
+  })
+
+  // 성공한 커밋 상태는 롤업을 다시 읽지 않는다. 체크 뒤 PR 을 읽지 못하면 그 스냅샷을 통과로 넘기지 않고 GraphQL 로 다시 읽는다.
+  // GraphQL 도 실패하면 머지 전 검사는 통과하지 않는다. 체크 실행을 본 뒤의 PR 만 실패시키고, 그 다음 판정의 PR 은 읽히게 둔다.
+  test("머지 전 검사 --wait: 성공한 커밋 상태만 있을 때 체크 뒤 PR 을 읽지 못하면 그 커밋을 통과시키지 않는다", async (t) => {
+    const c = setup(t, { "1": pr("1", { checks: [], statuses: [{ context: "CI", state: "SUCCESS" }] }) })
+    let afterChecks = false
+    c.world.rest = (endpoint, value) => {
+      if (endpoint.includes("/check-runs")) afterChecks = true
+      if (afterChecks && endpoint.endsWith("/pulls/1")) {
+        afterChecks = false
+        return undefined
+      }
+      return value
+    }
+    c.world.before = (method) => {
+      if (method === "checks.rollup") c.world.failNext("checks.rollup", { kind: "exit", code: 1, stderr: "gh: HTTP 502\n" })
+    }
+    const r = await c.gate("--wait", "1")
+    assert.equal(r.code, 1, both(r))
+    lacks(r.stdout, "GATE-OK")
+    has(r.stdout, "체크 조회 실패")
+    assert.ok(c.world.count("graphql", "checks.rollup") > 0, "GraphQL 대체 조회가 없었다")
+  })
+
+  // 체크를 맞춘 직후의 PR 을 실행 목록보다 먼저 읽으면, 그 사이에 달린 줄 댓글을 0으로 보고 머지한다.
+  test("실행 목록을 읽는 동안 줄 댓글이 달리면 댓글이 없던 PR 을 머지하지 않는다", async (t) => {
+    const c = setup(t, { "1": pr("1", { comments: 0, checks: [{ name: "CI", doneAt: -600, run: 1 }] }) })
+    let armed = false
+    Object.defineProperty(c.world.state.threads, "1", { configurable: true, get: () => (armed ? "1" : "0"), set: () => {} })
+    c.world.before = (method) => {
+      if (method !== "checks.headRuns") return
+      armed = true
+      c.world.rows.get("1")!.comments = 1
+    }
+    const r = await c.queue("--check-timeout", "1", "1")
+    assert.deepEqual(c.world.merged(), [], both(r))
+    has(r.stdout, "미해결 리뷰 스레드")
   })
 
   // 캐시 없이 읽은 체크가 실패여도 한 번 더 읽는다. 그 판정에 쓰는 실행 목록을 한 번 못 읽으면 새 실행에 밀린 체크가 실패로 남기 때문이다.
@@ -741,7 +804,8 @@ const LATER_DROPPED: [string, Check[]][] = [
   ],
 ]
 
-// 숨은 실행이 없는 PR 의 GraphQL 과 REST 조회 수. 숨은 필수 체크를 확인하는 조회를 넓히기 전 코드에서 잰 값이다
+// 숨은 실행이 없는 PR 의 GraphQL 과 REST 조회 수. 숨은 필수 체크를 확인하는 조회를 넓히기 전 코드에서 잰 값이다.
+// 통과해서 머지하는 줄은 체크를 맞춘 직후의 PR 을 다음 판정이 다시 읽지 않아 REST 가 하나 적다. 실패로 멈추거나 그 사이에 GitHub 를 더 읽으면 그대로다.
 const COUNTS: [string, (matrix: () => Check[]) => Check[], number, number][] = [
   [
     "한도로 실패한 리뷰 체크가 있다",
@@ -752,7 +816,7 @@ const COUNTS: [string, (matrix: () => Check[]) => Check[], number, number][] = [
     3,
     16,
   ],
-  ["모두 통과했다", () => [{ name: "CI", doneAt: -600, run: 1 }], 2, 14],
+  ["모두 통과했다", () => [{ name: "CI", doneAt: -600, run: 1 }], 2, 13],
   [
     "도는 체크를 기다린다",
     () => [
@@ -760,7 +824,7 @@ const COUNTS: [string, (matrix: () => Check[]) => Check[], number, number][] = [
       { name: "lint", doneAt: 300, run: 2, workflow: 2 },
     ],
     3,
-    71,
+    70,
   ],
   [
     "체크가 실패했다",
@@ -1410,17 +1474,24 @@ describe("머지 전 검사 --wait", () => {
     })
   }
 
-  test("PR 과 체크 조회의 공유 캐시 키가 실행마다 같다", async (t) => {
+  test("체크 조회의 공유 캐시 키는 실행마다 같고, 체크 뒤의 PR 상세는 캐시를 쓰지 않는다", async (t) => {
     const keys = async () => {
       const c = setup(t, { "1": pr("1") })
       await c.gate("--wait", "1")
-      return c.world.calls
-        .filter(({ method, args }) => method === "repos.rest" && (args[2] as { cache?: boolean } | undefined)?.cache !== false)
+      const rest = c.world.calls.filter(({ method }) => method === "repos.rest")
+      const cached = rest
+        .filter(({ args }) => (args[2] as { cache?: boolean } | undefined)?.cache !== false)
         .map(({ args }) => (args[2] as { cacheKey?: string } | undefined)?.cacheKey)
         .filter((key) => key !== undefined)
+      const pulls = rest.filter(({ args }) => String(args[1]).endsWith("pulls/1"))
+      assert.ok(pulls.length > 0)
+      assert.ok(pulls.every(({ args }) => (args[2] as { cache?: boolean } | undefined)?.cache === false))
+      assert.ok(cached.some((key) => String(key).includes("rest-check-runs:")))
+      assert.ok(cached.some((key) => String(key).includes("rest-statuses:")))
+      assert.ok(cached.every((key) => !String(key).includes("rest-head:")))
+      return cached
     }
     const first = await keys()
-    assert.ok(first.some((key) => key.startsWith("rest-head:1:")))
     assert.deepEqual(await keys(), first)
   })
 })

@@ -649,8 +649,10 @@ async function readyOnce(stepContext: StepContext, state: StepState, prCommand: 
       throw e
     }
 
-    // 방금 기다리며 읽은 체크로 이어서 판정한다. 머지 직전(아래 fresh)에는 새로 읽는다
-    let seen: Seen | undefined = checks ? { rollup: checks.rollup } : undefined
+    // 방금 기다리며 읽은 체크와, 그 체크를 맞춘 직후에 읽은 PR 로 이어서 판정한다.
+    // 그 사이에 리뷰 한도나 필수 체크 규칙을 읽었으면 PR 은 비어 있고 판정이 다시 읽는다.
+    // 머지 직전(아래 fresh)과 Draft, 기준 브랜치 재확인에는 이 PR 을 넘기지 않는다.
+    let seen: Seen | undefined = checks?.rollup ? { rollup: checks.rollup, ...(checks.pr?.headRefOid === p.ph ? { pr: checks.pr } : {}) } : undefined
     // 한도로 실패한 리뷰 체크는 아래 알림 줄(자동 리뷰 한도, 코디네이터 리뷰로 대신)로 남는다
     const allowed = (checks?.allowedFailed ?? []).filter((name) => !checks?.quota.includes(name))
     for (const name of sortedCheckNames(allowed).flatMap((name) => name.split("\n"))) {
