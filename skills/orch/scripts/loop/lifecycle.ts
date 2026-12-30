@@ -1388,7 +1388,10 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
     return registered.ok && (!hadRuns || registered.entries.length > 0)
   }
   const checkOwner = async () => {
-    const result = await runAsync(scriptCommand(ownerScript, [JSON.stringify({ repo: ctx.repo, parent: process.pid, slow: slowPid, previous, ...lastHold })]), { cwd: ctx.repo, group: true })
+    const result = await runAsync(
+      scriptCommand(ownerScript, [JSON.stringify({ repo: ctx.repo, parent: process.pid, slow: slowPid, previous, runs: [...(old?.runs ?? []), old?.run, ctx.run].filter(Boolean), ...lastHold })]),
+      { cwd: ctx.repo, group: true },
+    )
     if (result.code === 0) {
       try {
         const answer = JSON.parse(result.stdout.trim().split("\n").at(-1)!)

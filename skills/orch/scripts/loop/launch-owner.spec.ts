@@ -30,6 +30,31 @@ test("같은 Run 재시작과 다른 Run 인수 모두 이전 부모가 끝난 �
   assert.deepEqual(events, ["1 10", "목록"])
 })
 
+test("다른 저장소의 무관한 수동 실행은 제외하고 대행 중이거나 소속을 모르는 실행은 기다린다", () => {
+  for (const script of ["launch-worker", "resume-worker"]) {
+    const list = () => [...current, { pid: 7, command: "node " + script + ".ts --repo /away" }]
+    for (const named of ["/away", "/repo", null]) {
+      const reason = holdReason(
+        input,
+        () => false,
+        list,
+        () => named,
+        () => false,
+      )
+      assert.equal(reason === null, named === "/away")
+    }
+    assert.ok(
+      holdReason(
+        input,
+        () => false,
+        list,
+        () => "/away",
+        () => true,
+      ),
+    )
+  }
+})
+
 test("인계 실패로 돌아오면 후임과 구버전 틱, 소속을 모르는 재실행의 종료도 확인한다", () => {
   const restored = { ...input, previous: [...input.previous, { pid: 9, since: 20 }] }
   assert.match(
