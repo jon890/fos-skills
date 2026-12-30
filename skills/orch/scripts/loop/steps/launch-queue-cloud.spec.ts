@@ -29,6 +29,7 @@ import { ownMark } from "../../lib/spec/common-document.ts"
 import { readSpecFrontmatter, retargetReceivedSpec } from "../../lib/spec/spec-frontmatter.ts"
 import type { RunResult } from "../../lib/proc.ts"
 import { main as waitCommand } from "../../worker/launch-wait.ts"
+import { NotSent, startGate, currentTicket, type Ticket } from "../../lib/launch/start-channel.ts"
 import { retryLaunchWaits } from "./launch-queue.ts"
 
 const answer = (stdout = "", code = 0): RunResult => ({ code, stdout, stderr: "", timedOut: false })
@@ -41,7 +42,7 @@ let started: StartInput[]
 let replayed: string[]
 let notices: string[]
 let result: (input: StartInput) => CloudStart
-let replay: (row: LaunchWait) => Promise<RunResult>
+let replay: (row: LaunchWait, ticket?: Ticket) => Promise<RunResult>
 
 function prepare(repo: string): void {
   writeFileSync(join(repo, "spec-common.md"), `${ownMark()}\n\n# 공통\n\n- 작업 규칙을 지킨다.\n`)
@@ -81,9 +82,9 @@ const tick = (repo = world.repo, cloud: false | object = {}) =>
         notices.push(`${kind} ${text}`)
         return { ok: true, id: "sent" }
       },
-      replay: async (row) => {
+      replay: async (row, _run, _from, _skip, ticket) => {
         replayed.push(row.id)
-        return replay(row)
+        return replay(row, ticket)
       },
       cloud: cloud === false ? false : { start: async (input: StartInput) => (started.push(input), result(input)), ...cloud },
     }),
@@ -91,6 +92,40 @@ const tick = (repo = world.repo, cloud: false | object = {}) =>
 
 const states = (repo = world.repo) => cloudRecords(repo).map((row) => `${row.id} ${row.state}`)
 const waiting = (repo = world.repo) => launchWaits(repo).map((row) => row.id)
+
+test("인수 보류 중 클라우드 대기를 유지하고 보류가 풀린 뒤에만 시작한다", async () => {
+  await queue(world.repo, wait("cloud", { cloudFirst: true }))
+  process.env.ORCH_START_HOLD = "1"
+  try {
+    await tick()
+    assert.deepEqual(waiting(), ["cloud"])
+    assert.deepEqual(states(), [])
+    assert.deepEqual(started, [])
+  } finally {
+    delete process.env.ORCH_START_HOLD
+  }
+  await tick()
+  assert.deepEqual(states(), ["cloud running"])
+})
+
+test("클라우드 명령을 보내지 못하면 실패 횟수를 늘리지 않고 앞 차례를 돌려준다", async () => {
+  await queue(world.repo, wait("first", { cloudFirst: true }), wait("second", { cloudFirst: true }))
+  try {
+    await tick(world.repo, {
+      start: async () => {
+        throw new NotSent()
+      },
+    })
+    assert.deepEqual(states(), ["first ended"])
+    const rows = launchWaits(world.repo)
+    assert.equal(rows.length, 2)
+    assert.ok(rows.every((row) => row.cloudFirst && !row.outcome))
+    assert.deepEqual(replayed, [])
+    assert.deepEqual(notices, [])
+  } finally {
+    delete process.env.ORCH_START_HOLD
+  }
+})
 
 test("폴더 이동으로 맥의 새 worker 가 기다리는 동안에도 클라우드 세션은 시작한다", async (t) => {
   t.mock.method(folderAutomation, "enabled", () => true)
@@ -212,6 +247,43 @@ for (const [name, change, reason] of [
     assert.match(notice, reason)
   })
 }
+
+test("클라우드 터미널을 닫아 세션이 없음을 확인하면 같은 틱에 부모가 일반 시작도 보낸다", async () => {
+  macOpen()
+  await queue(world.repo, wait("a", { cloudFirst: true }))
+  const calls: string[] = []
+  const gate = startGate(
+    "tick",
+    () => true,
+    async (request) => {
+      calls.push(request.command.kind)
+      return answer(request.command.kind === "terminal" ? JSON.stringify({ ok: true, result: { handle: "closed" } }) : "LAUNCHED ctx_local term /worktree")
+    },
+    () => world.now,
+  )
+  const base = { attempt: 1, cwd: world.repo, env: {} }
+  replay = async (_row, ticket) => {
+    assert.ok(ticket?.cloudReturned)
+    const result = await gate.accept({ ...base, ...ticket, command: { kind: "worker", args: ["orchestration", "worker-start"], timeoutMs: 1000 } })
+    assert.ok(typeof result !== "string")
+    return result
+  }
+  process.env.ORCH_START_TICK = "tick"
+  try {
+    await tick(world.repo, {
+      start: async () => {
+        const ticket = currentTicket()
+        assert.ok(ticket)
+        await gate.accept({ ...base, ...ticket, command: { kind: "terminal", args: ["terminal", "create", "--title", "orch-cloud"], timeoutMs: 1000 } })
+        return { kind: "none", reason: "터미널을 닫았다" }
+      },
+    })
+  } finally {
+    delete process.env.ORCH_START_TICK
+  }
+  assert.deepEqual(calls, ["terminal", "worker"])
+  assert.match(notices.join(" "), /LAUNCH-WAIT-STARTED/)
+})
 
 test("클라우드에도 맥에도 자리가 없으면 이유를 남기고 기다리다, 맥의 자리가 나면 한 번만 뜬다", async () => {
   cloudFull()

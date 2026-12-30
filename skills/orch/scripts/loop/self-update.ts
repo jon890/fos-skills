@@ -180,6 +180,7 @@ type HandoverOptions = {
   createLock: (lock: string) => boolean
   args: string[]
   waitMs: number
+  onHeir?: (pid: number) => void
   noticeSuffix?: string
   // 버전이 그대로인 다시 뜨기다. 왜 다시 떴는지는 부른 쪽이 이미 알렸다
   quiet?: boolean
@@ -270,6 +271,7 @@ export async function handOver(opts: HandoverOptions): Promise<"handed" | "faile
         child.unref()
         pid = child.pid
         heir = pid ?? null
+        if (pid !== undefined) opts.onHeir?.(pid)
         if (pid !== undefined) {
           // 띄우는 사이 다른 루프가 잠금을 얻었으면 덮어쓰지 않는다
           const taken = otherHolder()

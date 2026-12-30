@@ -15,9 +15,9 @@ import { codexDir, type CodexTarget } from "./gate.ts"
 
 export type CodexJob = CodexTarget & { id: string; branch: string; repo: string; prompt: string; model: string; effort: string | null }
 
-export function launchCodex(job: CodexJob): Promise<boolean> {
+export function launchCodex(job: CodexJob, env = process.env): Promise<boolean> {
   return new Promise((resolve) => {
-    const start = () => spawn(process.execPath, [fileURLToPath(import.meta.url)], { cwd: job.repo, detached: true, stdio: ["pipe", "ignore", "ignore"] })
+    const start = () => spawn(process.execPath, [fileURLToPath(import.meta.url)], { cwd: job.repo, env, detached: true, stdio: ["pipe", "ignore", "ignore"] })
     let child: ReturnType<typeof start>
     try {
       child = start()

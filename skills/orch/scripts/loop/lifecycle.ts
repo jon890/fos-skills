@@ -64,6 +64,8 @@
 //     부모가 KILL 로 죽으면 신호를 전하지 못한다. 그래서 틱 자식은 PARENT_POLL_MS(2초)마다 부모가 ORCH_LOOP_PARENT 로 넘긴 pid 를 보고, process.ppid 가
 //     그 pid 와 다르거나 그 pid 가 죽었으면 SIGHUP 을 받은 것처럼 자기 자식을 끝내고 129 로 끝난다. 동기 조회(질문 조회, gh) 중에는 타이머가
 //     돌지 못하므로 단계를 시작하기 전마다 이벤트 루프에 한 번 양보하고 같은 것을 본다(ParentGuard 의 pause). 사라졌으면 다음 단계를 시작하지 않는다.
+//     빠른 틱과 전체 틱마다 별도 자식이 이전 담당과 잔류 실행을 확인한다. 종료가 불명확하면 복구와 알림만 한다.
+//     시작 명령은 이 부모가 틱 전용 연결에서 한 번만 보낸다. 단발도 틱이 결과를 저장할 때까지 기다린다.
 //     앞 루프가 남긴 틱: 새로 뜬 루프(넘겨받기가 아닌 시작)는 첫 틱 전에 프로세스 목록을 한 번 읽어 이 저장소의 틱 자식을 찾고, 끝날 때까지 기다린다.
 //     두 틱이 겹치면 같은 조회와 알림이 두 번 나간다. 기다리는 한도는 ORCH_LOOP_OLD_TICK_WAIT_SEC(양수 초, 기본 60)이고, 넘기면 LOOP-OLD-TICK 줄을 남기고
 //     첫 틱을 돈다. 기다리는 동안에도 생존 타이머가 돈다. 넘겨줄 때는 옛 루프가 자기 틱을 모두 끝낸 뒤라 보지 않는다.
@@ -132,6 +134,7 @@ import {
   lockFile,
   loopStatus,
   readLoop,
+  readRunEntries,
   registeredRuns,
   registerRun,
   runsLockFile,
@@ -157,6 +160,10 @@ import type { RunOptions, RunResult } from "../lib/proc.ts"
 import { alive, signal } from "../lib/process.ts"
 import { holderAlive, modifiedAt } from "../lib/owner-lock.ts"
 import { processes } from "../lib/queue/queue-process.ts"
+import { randomUUID } from "node:crypto"
+import { executeStart, listen, startGate } from "../lib/launch/start-channel.ts"
+import { launchCodex } from "../lib/cloud/codex-run.ts"
+import type { Previous } from "./launch-owner.ts"
 import { sendNotice } from "../lib/coordinator/run-notice.ts"
 import { waiterPids } from "../lib/coordinator/waiters.ts"
 import { orchWord } from "../lib/commands.ts"
@@ -1095,9 +1102,23 @@ export async function openLoopAs(ctx: Context, self: number, env: NodeJS.Process
 }
 
 // 앞 루프가 남긴 이 저장소의 틱이 끝나기를 기다린다(머리 주석의 「앞 루프가 남긴 틱」). 목록을 읽지 못하면 기다리지 않는다
-async function waitOldTicks(repo: string): Promise<void> {
+const ownerScript = fileURLToPath(new URL("./launch-owner.ts", import.meta.url))
+
+async function oldTicks(repo: string): Promise<number[]> {
+  const result = await runAsync(scriptCommand(ownerScript, ["ticks", repo]), { cwd: repo, group: true })
+  // 목록을 못 읽어도 각 틱 앞에서 다시 심사할 때까지 시작을 열지 않는다.
+  try {
+    const pids = JSON.parse(result.stdout)
+    if (result.code === 0 && Array.isArray(pids) && pids.every(Number.isInteger)) return pids
+  } catch {
+    /* 다음 심사로 넘긴다 */
+  }
+  return []
+}
+
+async function waitOldTicks(repo: string, injected: boolean): Promise<void> {
   const left = () => pids.filter((pid) => pid !== process.pid && alive(pid))
-  const pids = tickPids(processes() ?? [], repo)
+  const pids = injected ? tickPids(processes() ?? [], repo) : await oldTicks(repo)
   if (left().length === 0) return
   const waitMs = envMs("ORCH_LOOP_OLD_TICK_WAIT_SEC", 60)
   log(`앞 루프가 남긴 틱(pid ${left().join(", ")})이 끝나기를 기다린다`)
@@ -1138,6 +1159,11 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
     log(`LOOP-RUNNING ${holder} run=${runOf(readLoop(ctx.repo), holder)}`)
     return 4
   }
+  const old = readLoop(ctx.repo)
+  const previous: Previous[] = []
+  if (old?.pid) previous.push({ pid: Number(old.pid), since: Date.parse(old.started_at ?? "") })
+  if (handover?.from && !previous.some((p) => p.pid === handover.from)) previous.push({ pid: handover.from, since: Date.now() })
+  const generation = randomUUID()
   const holder = await takeLock(lock, ctx.repo, handover?.from ?? null)
   if (holder !== null) return lostTo(holder)
   process.on("exit", () => releaseLock(lock))
@@ -1216,6 +1242,7 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
   // 느린 틱(머리 주석의 「틱 자식」). split 이 거짓이면 틱 자식 하나가 모든 단계를 돈다
   const split = !once && ctx.slowSec !== null
   let slow: Promise<void> | null = null
+  let slowPid: number | undefined
   let slowAt = Number.NEGATIVE_INFINITY
   // 남은 GitHub 한도가 낮으면 slow_sec 에 배수를 곱해 느린 틱을 늦춘다(lib/github/gh.ts 의 ghBudgetSlowdown). 첫 느린 틱은 바로 띄운다.
   // 배수가 바뀔 때만 GH-SLOWDOWN 한 줄을 남긴다. 언제 읽고 띄울지는 core/loop-next-step.ts 의 slowTickStep 이 정한다
@@ -1247,7 +1274,14 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
   // 잠금을 잃어 끝내는 중이다. 이 루프가 끊은 느린 틱을 실패로 알리지 않는다
   let lost = false
   const runSlow = (n: number): Promise<void> =>
-    runTick([...passArgs(ctx), "--tick", "--tick-number", String(n), "--slow"], { cwd: ctx.repo, timeoutMs: slowTickLimitMs(ctx.slowSec as number), group: true })
+    runTick([...passArgs(ctx), "--tick", "--tick-number", String(n), "--slow"], {
+      cwd: ctx.repo,
+      timeoutMs: slowTickLimitMs(ctx.slowSec as number),
+      group: true,
+      spawned: (pid) => {
+        slowPid = pid
+      },
+    })
       .then((done) => {
         if (lost || missingRepo(ctx.repo)) return
         const parsed = tickResult(done, update.target !== null)
@@ -1261,6 +1295,7 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
       })
       .catch((e) => log(`orch-loop: 느린 틱을 마무리하지 못했다: ${oneLine(e)}`))
       .finally(() => {
+        slowPid = undefined
         slow = null
       })
   // 새 버전으로 다시 뜰지 정한다(self-update.ts 의 decide). 기다리는 이유가 바뀔 때만 한 줄을 남긴다
@@ -1290,6 +1325,7 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
       createLock,
       args: passArgs(ctx),
       waitMs: startWaitMs(),
+      onHeir: (pid) => previous.push({ pid, since: Date.now() }),
       noticeSuffix: pluginUpdateNoticeSuffix(readUpdateReport(updateStateDir()), bundleVersion(target)),
       quiet,
     })
@@ -1345,10 +1381,41 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
       }
     }
   }
+  let lastHold: { reason: string | null; notified: string[] } = { reason: null, notified: [] }
+  const canStart = () => {
+    if (exitScope().exiting || stopping() || lockPid(lock) !== process.pid) return false
+    const registered = readRunEntries(ctx.repo)
+    return registered.ok && (!hadRuns || registered.entries.length > 0)
+  }
+  const checkOwner = async () => {
+    const result = await runAsync(
+      scriptCommand(ownerScript, [JSON.stringify({ repo: ctx.repo, parent: process.pid, slow: slowPid, previous, runs: [...(old?.runs ?? []), old?.run, ctx.run].filter(Boolean), ...lastHold })]),
+      { cwd: ctx.repo, group: true },
+    )
+    if (result.code === 0) {
+      try {
+        const answer = JSON.parse(result.stdout.trim().split("\n").at(-1)!)
+        if (Array.isArray(answer.notified)) {
+          lastHold = answer
+          if (answer.reason === null) {
+            previous.length = 0
+            return canStart()
+          }
+          log(`LAUNCH-WAIT-OWNER ${answer.reason}`)
+          return false
+        }
+      } catch {
+        /* 조회 실패는 시작 보류다 */
+      }
+    }
+    lastHold = { reason: "이전 담당을 조회하는 자식의 응답이 없다", notified: [] }
+    log("LAUNCH-WAIT-OWNER 이전 담당 확인에 실패해 새 시작을 보류한다")
+    return false
+  }
   const refresh = once || tickRunner ? null : refreshWatcher(ctx.repo, log)
   const pluginHooks = once ? null : watchPluginHookTrust(ctx.repo, log)
   try {
-    if (!handover) await waitOldTicks(ctx.repo)
+    if (!handover) await waitOldTicks(ctx.repo, Boolean(tickRunner))
     for (let n = 1; ; n++) {
       if (missingRepo(ctx.repo)) return signalCode(stopping() ?? "SIGTERM")
       // 루프 셋 이상이 함께 시작하면 얻은 잠금을 다른 루프가 회수하고 셋째가 새로 만들 수 있다(머리 주석의 「한 저장소에 하나」)
@@ -1394,11 +1461,28 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
       }
       log(`tick ${n} ${iso()}`)
       await markSession(process.pid)
+      const tick = generation + "-" + n
+      const allowed = tickRunner ? false : await checkOwner()
+      const gate = startGate(
+        tick,
+        () => allowed && canStart(),
+        (r, ms) => executeStart(r, ms, launchCodex),
+      )
       const done = await runTick([...passArgs(ctx), "--tick", "--tick-number", String(n), ...(split ? ["--fast"] : [])], {
         cwd: ctx.repo,
         timeoutMs: NO_LIMIT_MS,
         group: true,
-      })
+        ...(tickRunner
+          ? {}
+          : {
+              env: {
+                ORCH_START_TICK: tick,
+                ORCH_START_HOLD: allowed ? "" : "1",
+                ORCH_OWNER_NOTICE: !allowed && !lastHold.notified.length ? (lastHold.reason ?? "루프 잠금이나 등록을 확인하지 못했다") : undefined,
+              },
+              ipc: (child) => listen(child, gate.accept, gate.close),
+            }),
+      }).finally(gate.close)
       // 신호로 끝내는 중이면 끊긴 틱을 실패로 알리지 않는다
       if (missingRepo(ctx.repo)) return signalCode(stopping() ?? "SIGTERM")
       // 결과는 바로 저장한다. 아래의 플러그인 갱신이 길어지는 동안 루프가 끝나면 다음 루프가 이미 보낸 알림을 다시 보낸다

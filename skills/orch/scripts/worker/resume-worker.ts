@@ -89,7 +89,8 @@ import { handOverStatePath, writeState } from "../lib/state-layout.ts"
 import { run } from "../lib/proc.ts"
 import { checkLaunchSettings } from "../lib/accounts/model-check.ts"
 import { shQuote } from "../lib/py.ts"
-import { FOUND, GO, readFound, writeRequest } from "../lib/launch/resume.ts"
+import { createTerminal, NotSent, currentTicket, UNCERTAIN, UNSENT } from "../lib/launch/start-channel.ts"
+import { REQUEST, FOUND, GO, readFound, writeRequest } from "../lib/launch/resume.ts"
 import type { Agent } from "../lib/launch/resume-request.schema.ts"
 import { classify, otherAccountPrompt, screenLines, screenTail } from "../core/screen.ts"
 import { checkWorkerOrch, installedLauncherDir } from "../lib/launch/worker-path.ts"
@@ -395,8 +396,16 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
     pathPrefix = `export PATH=${shQuote(dir)}:"$PATH"; `
   }
   const command = `${pathPrefix}${shQuote(process.execPath)} --disable-warning=ExperimentalWarning ${shQuote(execPath)} ${shQuote(dir)} --nonce=${nonce} && . ${shQuote(join(dir, "launch.sh"))}`
-  const created = orcaJson<Json>(["terminal", "create", "--worktree", `path:${target.worktree}`, "--title", "resume", "--command", command])
+  const created = await createTerminal<Json>(["terminal", "create", "--worktree", `path:${target.worktree}`, "--title", "resume", "--command", command]).catch((error) => {
+    if (error instanceof NotSent) {
+      console.error(UNSENT)
+      admission.lease?.cancel()
+      rmSync(join(dir, REQUEST), { force: true })
+    }
+    throw error
+  })
   const fresh = created.ok ? text(objectOr(created.data.terminal).handle) || text(created.data.handle) : ""
+  if (!fresh && currentTicket() && (created.ok || !created.rejected)) console.error(UNCERTAIN)
   if (!fresh) throw new Fail("find", `새 터미널을 열지 못했다: ${created.ok ? "응답에 handle 이 없다" : created.error}`, again)
   setLockTerminal(dir, fresh)
   let session = ""
