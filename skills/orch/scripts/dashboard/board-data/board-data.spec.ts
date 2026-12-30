@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { createHash } from "node:crypto"
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, utimesSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, dirname } from "node:path"
@@ -92,6 +93,130 @@ test("공유 보드에서 같은 항목과 PR 번호의 소유자를 나누고 �
   )
   assert.deepEqual(guest.data[0].prs, [7])
   assert.deepEqual(readFileSync(file), before)
+})
+
+function activeWorker(run: string, status = "fresh") {
+  return {
+    dispatchId: "ctx_" + run,
+    workerState: "working",
+    dispatchStatus: "running",
+    agentTerminalHandle: "term_" + run,
+    workspace: "예제",
+    projection: { host: { id: "local" }, stage: { activity: "working" }, evidence: { liveStatus: status }, liveness: { verdict: "live" } },
+  }
+}
+
+test("같은 항목과 담당 이름이 있어도 해당 저장소의 실제 활동만 담당과 단계에 표시하고 질문에 답하면 돌아온다", async (t) => {
+  const a = fixture(t),
+    b = fixture(t)
+  const item = {
+    id: "same",
+    status: "doing",
+    details: ["1. 주문 확인", "2. 결과 저장"],
+    workers: [{ role: "impl", status: "working", worktree: "예제", "feature-steps": "1" }],
+  }
+  a.put("board.json", { items: [{ ...item, title: "주문" }] })
+  b.put("board.json", { items: [{ ...item, title: "문의" }] })
+  const run = "run_a"
+  const channel = "dispatch:ctx_" + run
+  let waiting = false
+  let answered = false
+  const fake: Runner = (args) => {
+    if (args.includes("worker-list")) return ok({ workers: [activeWorker(run)] })
+    assert.ok(args.includes("inbox"))
+    if (args.includes(channel)) return ok({ messages: answered ? [{ id: "reply", thread_id: "question", run_id: run, to_handle: channel }] : [] })
+    return ok({ messages: waiting ? [{ id: "question", type: "question", run_id: run, to_handle: "run:" + run, from_handle: channel, body: "확인해 주세요" }] : [] })
+  }
+  const work = async () => (await a.read("board", [run], fake)).data[0]
+  const before = await work()
+  assert.equal(before.working, true)
+  assert.equal(before.workers[0].activity, "working")
+  assert.deepEqual(
+    before.steps.map((s) => s.activity),
+    ["working", undefined],
+  )
+  waiting = true
+  const question = await work()
+  assert.equal(question.working, undefined)
+  assert.equal(question.workers[0].activity, "answering")
+  assert.equal(question.steps[0].activity, "answering")
+  answered = true
+  assert.equal((await work()).working, true)
+  const other = await b.read("board", ["run_b"], (args) => (args.includes("worker-list") ? ok({ workers: [activeWorker("run_b", "stale")] }) : ok({ messages: [] })))
+  assert.equal(other.data[0].title, "문의")
+  assert.equal(other.data[0].working, undefined)
+  assert.equal(other.data[0].workers[0].activity, undefined)
+  assert.doesNotMatch(JSON.stringify([before, question, other]), /ctx_|term_|run_/)
+})
+
+test("CI나 리뷰 대기, 조회 실패, 다른 배정과 끝난 담당에는 작업 중을 표시하지 않는다", async (t) => {
+  const a = fixture(t)
+  const run = "run_a"
+  const worker = activeWorker(run)
+  const assignment = { role: "impl", status: "working", worktree: "예제" }
+  const item = { id: "open", title: "예제 작업", status: "doing" }
+  a.put("board.json", {
+    items: [
+      { ...item, workers: [{ ...assignment, dispatch: worker.dispatchId }] },
+      { ...item, id: "older", workers: [{ ...assignment, dispatch: "ctx_older" }] },
+      { ...item, id: "done", status: "done", workers: [{ ...assignment, status: "done" }] },
+    ],
+  })
+  const identity = "같은 프로세스"
+  let inbox = ok({ messages: [] })
+  let listing = ok({ workers: [worker] })
+  const fake: Runner = (args) => {
+    if (args.includes("-p")) return ok(identity)
+    return args.includes("worker-list") ? listing : inbox
+  }
+  const read = () => a.read("board", [run], fake)
+  assert.deepEqual(
+    (await read()).data.map((row) => row.working),
+    [true, undefined, undefined],
+  )
+  const wait = a.put("state/gate-activity/" + process.pid + ".json", {
+    terminal: worker.agentTerminalHandle,
+    pr: "12",
+    pid: process.pid,
+    identity: createHash("sha256").update(identity).digest("hex"),
+  })
+  assert.ok((await read()).data.every((row) => !row.working))
+  rmSync(wait)
+  inbox = { ...ok(""), code: 1 }
+  const failedQuestions = await read()
+  assert.equal(failedQuestions.state, "partial")
+  assert.ok(failedQuestions.data.every((row) => !row.working))
+  listing = { ...ok(""), code: 1 }
+  const failedWorkers = await read()
+  assert.equal(failedWorkers.state, "partial")
+  assert.ok(failedWorkers.data.every((row) => !row.working))
+})
+
+test("한 곳의 열린 PR에 확실히 연결된 작업만 PR에 표시하고 다른 저장소나 여러 PR이 걸리면 담당 줄에만 표시한다", async (t) => {
+  const a = fixture(t),
+    b = fixture(t)
+  const run = "run_a"
+  const worker = activeWorker(run)
+  const item = {
+    id: "sample",
+    status: "doing",
+    workers: [{ role: "impl", status: "working", worktree: "예제", dispatch: worker.dispatchId, "pr-row": "private-row" }],
+  }
+  const row = { id: "private-row", number: 1, name: "주문 취소", requirements: [], after: [], status: "계획 전" }
+  const own = { repo: a.root, number: 12, merged: false }
+  const foreign = { repo: b.root, number: 12, merged: false }
+  const fake: Runner = (args) => (args.includes("worker-list") ? ok({ workers: [worker] }) : ok({ messages: [] }))
+  for (const [prs, expected] of [
+    [[own], [{ number: 12, activity: "working" }]],
+    [[foreign], []],
+    [[own, foreign], []],
+  ]) {
+    a.put("board.json", { items: [{ ...item, "pr-rows": [{ ...row, prs }] }] })
+    const response = await a.read("board", [run], fake)
+    assert.equal(response.data[0].workers[0].activity, "working")
+    assert.deepEqual(response.data[0].prActivity, expected)
+    assert.doesNotMatch(JSON.stringify(response), /private-row|ctx_|term_|run_/)
+  }
 })
 
 test("여러 실행에서 같은 질문을 이력과 읽지 않은 목록으로 봐도 실행마다 한 번만 보이고 읽음 처리를 하지 않는다", async (t) => {

@@ -1,6 +1,17 @@
 type Repo = { key: string; version: string; label: string }
-type Worker = { name: string; role?: string; status: string; itemId?: string; pr?: number; at?: string; endedAt?: string }
-export type Item = { id: string; title: string; status: string; steps: { text: string; state: string }[]; workers: Worker[]; prs: number[]; wait: string[] }
+export type Activity = "working" | "answering"
+type Worker = { name: string; role?: string; status: string; itemId?: string; pr?: number; at?: string; endedAt?: string; activity?: Activity }
+export type Item = {
+  id: string
+  title: string
+  status: string
+  working?: boolean
+  steps: { text: string; state: string; activity?: Activity }[]
+  workers: Worker[]
+  prs: number[]
+  prActivity?: { number: number; activity: Activity }[]
+  wait: string[]
+}
 type Notice = { title: string; body?: string }
 export type Pull = { number: number; title: string; url: string; state: string; ci: string; review: string; merge: string }
 type Data = {
@@ -19,6 +30,7 @@ export type Board = {
   selected?: Repo
   message: string
   failed: boolean
+  activityCurrent: boolean
   results: { [P in Part]?: Result<Data[P]> }
   copying: boolean
   copied?: string
@@ -42,12 +54,19 @@ export function matches(item: Item, query: string, live?: Worker[]) {
 }
 
 export function createBoardState(draw: (state: Board, reset: boolean) => void, request = fetch, write = (text: string) => navigator.clipboard.writeText(text)) {
-  const state: Board = { repos: [], message: "", failed: false, results: {}, copying: false }
+  const state: Board = { repos: [], message: "", failed: false, activityCurrent: false, results: {}, copying: false }
+  const activityLifetime = 30_000
+  let expiry: ReturnType<typeof setTimeout> | undefined
   const pending = new Map<Part | "list", AbortController>()
   let active = false,
     first = true
   let copyEpoch = 0
   const render = (reset = false) => draw(state, reset)
+
+  function clearActivity() {
+    clearTimeout(expiry)
+    state.activityCurrent = false
+  }
 
   // 요청 객체 자체가 순번이다. 취소를 무시한 응답도 현재 객체와 다르면 버린다.
   function begin(name: Part | "list") {
@@ -59,6 +78,7 @@ export function createBoardState(draw: (state: Board, reset: boolean) => void, r
 
   function clear(selected?: Repo, message = "", failed = false) {
     copyEpoch++
+    clearActivity()
     for (const c of pending.values()) c.abort()
     pending.clear()
     Object.assign(state, { selected, message, failed, results: {}, copied: undefined, manual: undefined })
@@ -120,6 +140,8 @@ export function createBoardState(draw: (state: Board, reset: boolean) => void, r
     if (!active || !repo || state.failed) return
     const { key, version } = repo
     const token = begin(part)
+    const started = performance.now()
+    if (part === "board") clearActivity()
     const result = (state.results[part] ??= {}) as Result<unknown>
     result.loading = true
     render()
@@ -146,9 +168,21 @@ export function createBoardState(draw: (state: Board, reset: boolean) => void, r
     if (status === 503) return unavailable()
     if (status === 401 || status === 403) return fail(part, true)
     if (!body || body.key !== key || body.version !== version || body.part !== part) return fail(part, !!body)
+    if (body.state === "denied") return fail(part, true)
     if (body.state === "error") return fail(part)
     if (!["ok", "partial"].includes(body.state) || !body.data) return fail(part, true)
     state.results[part] = { data: body.data, at: body.at, partial: body.state === "partial" ? body.message || "일부 자료를 확인하지 못했어요." : undefined }
+    if (part === "board") {
+      const remaining = activityLifetime - (performance.now() - started)
+      const items = state.results.board?.data
+      if (remaining > 0 && items?.some((item) => item.working || item.workers.some((worker) => worker.activity))) {
+        state.activityCurrent = true
+        expiry = setTimeout(() => {
+          clearActivity()
+          render()
+        }, remaining)
+      }
+    }
     render()
   }
 

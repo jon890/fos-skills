@@ -1,9 +1,11 @@
 import { realpathSync } from "node:fs"
 import { join, sep } from "node:path"
 import { parentPort, workerData } from "node:worker_threads"
-import { stepRows, waitReasons } from "../../../../../extensions/work-board/hooks/register.js"
+import { activityPrRows, parseStep, stepRows, waitReasons } from "../../../../../extensions/work-board/hooks/register.js"
 import { withGitExec } from "../../../../../modules/kit/git-exec.ts"
-import { readBoard, type Item } from "../../../../../modules/work-board/store.ts"
+import { boardActivity } from "../../../../../modules/work-board/activity.ts"
+import { prRowsOf } from "../../../../../modules/work-board/pr-rows.ts"
+import { readBoard } from "../../../../../modules/work-board/store.ts"
 import { boardOwner, boardPath, approvalRoot } from "../../lib/board/board-file.ts"
 import { approvalsFile, readApprovals } from "../../lib/board/approvals.ts"
 import { readBoardClouds } from "../../lib/board-queries/board-cloud-sessions.ts"
@@ -12,6 +14,7 @@ import { loadConfig } from "../../lib/config.ts"
 import { git, mainCheckout } from "../../lib/git.ts"
 import { pathOf } from "../../lib/paths.ts"
 import { withRunCwd, withRunDeadline } from "../../lib/proc.ts"
+import { readGateActivity } from "../../lib/queue/gate-activity.ts"
 import { WORK_FOLDER_NAMES } from "../../lib/work-folder.ts"
 import { activity, display, failed, liveView, rows, type Target } from "./live.ts"
 import { checked, Denied, latestPlan } from "./plan.ts"
@@ -49,16 +52,19 @@ function board(root: string) {
   return { items, partial, owner }
 }
 
+function openApprovals(root: string, owner: string) {
+  const home = approvalRoot(root)
+  if (home !== owner && home !== root) throw new Denied()
+  folders(home)
+  approvalsFile(root).read((file) => checked(home, file))
+  return readApprovals(root).entries.filter((card) => card.state === "open")
+}
+
 function approvals(target: Target) {
   const { root, runs } = target
   const source = board(root)
-  const home = approvalRoot(root)
-  if (home !== source.owner && home !== root) throw new Denied()
-  folders(home)
-  approvalsFile(root).read((file) => checked(home, file))
   let partial = false
-  const data = readApprovals(root).entries.flatMap((card) => {
-    if (card.state !== "open") return []
+  const data = openApprovals(root, source.owner).flatMap((card) => {
     if (!runs.includes(card.run) || (card.item && !source.items.some((item) => item.id === card.item))) {
       partial = true
       return []
@@ -77,8 +83,14 @@ function clouds(root: string) {
   return view
 }
 
-async function boardView(target: Target, items: Item[], partial: boolean) {
+function activityLabel(value: { working: boolean; answering: boolean } | undefined) {
+  return value?.working ? ("working" as const) : value?.answering ? ("answering" as const) : undefined
+}
+
+async function boardView(target: Target, source: ReturnType<typeof board>) {
   const { root } = target
+  const { items, owner } = source
+  let partial = source.partial
   const running = new Set<string | null>()
   try {
     const view = clouds(root)
@@ -88,32 +100,72 @@ async function boardView(target: Target, items: Item[], partial: boolean) {
     failed(error)
     partial = true
   }
-  const live = await activity(target, false).catch((error) => {
+  let open: ReturnType<typeof openApprovals> | null = null
+  try {
+    if (target.runs.length) open = openApprovals(root, owner).filter((card) => !card.item || items.some((item) => item.id === card.item))
+  } catch (error) {
     failed(error)
-    return { active: [], partial: true, show: display(target) }
+    partial = true
+  }
+  const live = await activity(target, { openApprovals: open }).catch((error) => {
+    failed(error)
+    return { active: [], answering: new Set<string>(), partial: true, show: display(target) }
   })
-  const { active, show } = live
+  const { active, answering, show } = live
+  let gateWaits: Set<string> | null = null
+  if (active.some((worker) => worker.host === "local" && worker.activity === "working")) {
+    try {
+      gateWaits = new Set(readGateActivity(root, undefined, (file, directory) => checked(root, file, directory)))
+    } catch (error) {
+      failed(error)
+      partial = true
+    }
+  }
+  const input = { workers: active, answering, gateWaits, terminals: [], now: Date.now() }
   return result(
     items.map((item) => {
       const prs = linked(item, root)
+      const workers = rows(item, active)
+      const steps = stepRows(item).filter((row) => row.step)
+      const prRows: { id: string; open: boolean; prs: number[] }[] = activityPrRows(item, root)
+      const current = workers.filter((row) => !row.endedAt && !(item.status === "done" && row.legacy))
+      const view = boardActivity(
+        current,
+        steps.map((row) => ({ ...row, number: parseStep(row.text)?.number })),
+        input,
+        undefined,
+        prRows,
+      )
+      const uniquePrRows = new Set(
+        prRowsOf(item)
+          .filter((row) => row.prs.filter((pr) => !pr.merged).length === 1)
+          .map((row) => row.id),
+      )
+      const prActivity = prRows.flatMap((row) => {
+        if (!row.open || row.prs.length !== 1 || !uniquePrRows.has(row.id)) return []
+        const [number] = row.prs
+        const activity = activityLabel(view.rows.get(row.id))
+        return activity && prs.includes(number) && prRows.filter((other) => other.open && other.prs.includes(number)).length === 1 ? [{ number, activity }] : []
+      })
       return {
         id: show(item.id),
         title: show(item.title) || show(item.id),
         status: running.has(item.id) ? "doing" : show(item.status),
         priority: typeof item.priority === "number" ? item.priority : undefined,
         progress: show(item.progress),
-        steps: stepRows(item)
-          .filter((row) => row.step)
-          .map((row) => ({ text: show(row.text), state: row.state })),
-        workers: rows(item, active).map((row) => ({
+        working: view.active || undefined,
+        steps: steps.map((row, index) => ({ text: show(row.text), state: row.state, activity: activityLabel(view.steps.get(index)) })),
+        workers: workers.map((row) => ({
           name: show(row.worktree),
           role: show(row.role),
           status: show(row.status),
           pr: row.pr && prs.includes(Number(row.pr)) ? Number(row.pr) : undefined,
           at: show(row.at),
           endedAt: show(row.endedAt) || undefined,
+          activity: activityLabel(view.workers.get(row)),
         })),
         prs,
+        prActivity,
         wait: item.status === "wait" ? waitReasons(item).map(show) : [],
       }
     }),
@@ -137,18 +189,19 @@ async function query(target: Target, part: Part) {
     if (view.error && !data.length) throw new Error()
     return result(data, !!view.error)
   }
-  const { items, partial } = board(root)
+  const source = board(root)
+  const { items, partial } = source
   if (part === "prs") {
     const prs = pulls(target, items)
     return result(prs.data, partial || prs.partial)
   }
   if (part === "live") {
-    const live = await activity(target, true)
+    const live = await activity(target, { questions: true })
     const data = liveView(items, live)
     if (live.limited && !partial && !live.partial) return { state: "partial" as const, data, message: "최근 질문을 기준으로 표시해요. 오래된 질문은 빠질 수 있어요." }
     return result(data, partial || live.partial)
   }
-  return boardView(target, items, partial)
+  return boardView(target, source)
 }
 
 export async function collect(target: Target, part: Part) {

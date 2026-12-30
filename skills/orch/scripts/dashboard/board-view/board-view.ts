@@ -1,4 +1,4 @@
-import { createBoardState, matches, owners, type Board, type Part, type Pull } from "./state.ts"
+import { createBoardState, matches, owners, type Activity, type Board, type Part, type Pull } from "./state.ts"
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, ...children: (Node | string)[]) {
   const node = document.createElement(tag)
@@ -32,13 +32,24 @@ export function validPull(pr: Pull) {
   }
 }
 
-function pull(pr: Pull) {
-  const title = "#" + pr.number + " " + pr.title
-  return el("p", validPull(pr) ? link(title, pr.url) : title, " · " + pr.state + " · 검사 " + pr.ci + " · 리뷰 " + pr.review + " · 머지 " + pr.merge)
+function addActivity(row: HTMLElement, activity?: Activity) {
+  if (!activity) return
+  const badge = el("span", activity === "working" ? "작업 중" : "답 기다림")
+  badge.className = activity === "working" ? "pill ok" : "pill warn"
+  row.append(" ", badge)
 }
 
-function fold(key: string, title: string, open = false) {
-  const box = el("details", el("summary", title))
+function pull(pr: Pull, activity?: Activity) {
+  const title = "#" + pr.number + " " + pr.title
+  const row = el("p", validPull(pr) ? link(title, pr.url) : title, " · " + pr.state + " · 검사 " + pr.ci + " · 리뷰 " + pr.review + " · 머지 " + pr.merge)
+  if (pr.state === "OPEN") addActivity(row, activity)
+  return row
+}
+
+function fold(key: string, title: string, open = false, activity?: Activity) {
+  const summary = el("summary", title)
+  addActivity(summary, activity)
+  const box = el("details", summary)
   box.dataset.fold = key
   box.open = open
   return box
@@ -100,7 +111,7 @@ export function createBoardView(root: HTMLElement, request = fetch, write?: (tex
       field.value = ""
       if (dialog.open) dialog.close()
     }
-    const { repos, selected, results } = state
+    const { repos, selected, results, activityCurrent } = state
     const options = [...select.options]
     if (options.length !== repos.length + 1 || repos.some((r, i) => options[i + 1].value !== r.key || options[i + 1].text !== r.label)) {
       select.replaceChildren(new Option("저장소 선택", ""), ...repos.map((r) => new Option(r.label, r.key)))
@@ -181,7 +192,7 @@ export function createBoardView(root: HTMLElement, request = fetch, write?: (tex
       if (!rows?.length) continue
       const group = fold(key, label + " · " + rows.length, key === "doing" || key === "decide" || !!search.value)
       for (const item of rows) {
-        const box = fold("item:" + item.id, item.title)
+        const box = fold("item:" + item.id, item.title, false, activityCurrent && item.working ? "working" : undefined)
         const { current: workers, history } = owners(item, live)
         const copy = button("확인 요청문 복사", () => board.copy(item.id))
         copy.setAttribute("aria-disabled", String(state.copying))
@@ -190,25 +201,33 @@ export function createBoardView(root: HTMLElement, request = fetch, write?: (tex
           const [mark, name] = step.state === "done" ? ["✓", "완료"] : step.state === "now" ? ["▶", "진행 중"] : ["○", "예정"]
           const symbol = el("span", mark)
           symbol.setAttribute("aria-label", name)
-          steps.append(el("li", symbol, " ", step.text))
+          const row = el("li", symbol, " ", step.text)
+          if (activityCurrent) addActivity(row, step.activity)
+          steps.append(row)
         }
         box.append(steps)
         for (const reason of item.wait) box.append(el("p", "대기 · " + reason))
-        const workerText = (w: (typeof workers)[number]) =>
-          [w.name, w.role, w.status === "working" ? "진행 중" : w.status === "done" ? "종료" : w.status, w.pr && "#" + w.pr, w.at && time(w.at), w.endedAt && time(w.endedAt)]
-            .filter(Boolean)
-            .join(" · ")
-        box.append(el("p", "현재 담당 · " + (workers.map(workerText).join("\n") || "없음")))
+        const workerLine = (w: (typeof workers)[number], current = false) => {
+          const activity = current && activityCurrent ? w.activity : undefined
+          const status = activity ? "" : w.status === "working" ? "배정됨" : w.status === "done" ? "종료" : w.status
+          const text = [w.name, w.role, status, w.pr && "#" + w.pr, w.at && time(w.at), w.endedAt && time(w.endedAt)].filter(Boolean).join(" · ")
+          const row = el("p", text)
+          addActivity(row, activity)
+          return row
+        }
+        box.append(el("p", workers.length ? "현재 담당" : "현재 담당 · 없음"))
+        for (const worker of workers) box.append(workerLine(worker, true))
         if (history.length) {
           const past = fold("past:" + item.id, "담당 이력")
-          for (const w of history) past.append(el("p", workerText(w)))
+          for (const w of history) past.append(workerLine(w))
           box.append(past)
         }
         if (item.prs.length && prs) {
           box.append(el("strong", "연결된 PR"))
           for (const n of item.prs) {
             const pr = prs.find((p) => p.number === n)
-            box.append(pr ? pull(pr) : el("p", "#" + n + " · 상태 확인 불가"))
+            const activity = activityCurrent ? item.prActivity?.find((ref) => ref.number === n)?.activity : undefined
+            box.append(pr ? pull(pr, activity) : el("p", "#" + n + " · 상태 확인 불가"))
           }
         }
         box.append(copy)
@@ -219,7 +238,7 @@ export function createBoardView(root: HTMLElement, request = fetch, write?: (tex
     if (prs) {
       const open = prs.filter((p) => ["open", "열림", "열린"].includes(p.state.toLowerCase()))
       const list = fold("prs", "열린 PR · " + open.length)
-      list.append(...open.map(pull))
+      list.append(...open.map((pr) => pull(pr)))
       fragment.append(list)
     }
     const clouds = results.cloud?.data

@@ -1,12 +1,23 @@
 import { queryQuestions, queryWorkers, workerRowsFor } from "../../../../../extensions/work-board/hooks/register.js"
+import { answeringDispatches } from "../../../../../modules/work-board/activity.ts"
 import type { Item } from "../../../../../modules/work-board/store.ts"
 import { run } from "../../lib/proc.ts"
 import { Denied } from "./plan.ts"
 
 export type Target = { root: string; runs: readonly string[] }
-export type Active = { id: string; worktree: string; terminal: string; state: string; host?: string }
+export type Active = Awaited<ReturnType<typeof queryWorkers>>[number]
 type Question = { id: string; type: string; text: string; dispatch: string }
-type WorkerRow = { worktree: string; status: string; role: string; pr?: number; at?: string; endedAt?: string; live: Active | null; dispatch?: string }
+type WorkerRow = {
+  worktree: string
+  status: string
+  role: string
+  pr?: number
+  at?: string
+  endedAt?: string
+  live: Active | null
+  dispatch?: string
+  legacy?: boolean
+}
 
 export function rows(item: Item, workers: Active[]): WorkerRow[] {
   return workerRowsFor(item, workers)
@@ -25,9 +36,10 @@ export function failed(error: unknown) {
   if (error instanceof Denied || /EACCES|EPERM|permission denied|access denied|forbidden|unauthorized|HTTP (401|403|404)/i.test(String(error))) throw new Denied()
 }
 
-export async function activity(target: Target, questions: boolean) {
+export async function activity(target: Target, options: { questions: true } | { openApprovals: readonly { id: string; run: string }[] | null }) {
   const active: Active[] = []
   const pending: Question[] = []
+  const answering = new Set<string>()
   let limited = false
   let partial = false,
     success = false
@@ -61,14 +73,28 @@ export async function activity(target: Target, questions: boolean) {
   for (const id of new Set(target.runs)) {
     try {
       const workers: Active[] = await queryWorkers(adapter, id)
-      active.push(...workers)
       success = true
-      if (questions) {
-        const result = await queryQuestions(adapter, id, workers)
-        partial ||= result.unverified > 0
-        limited ||= result.limited
-        pending.push(...result.questions)
+      if ("questions" in options) {
+        active.push(...workers)
+        const read = await queryQuestions(adapter, id, workers)
+        partial ||= read.unverified > 0
+        limited ||= read.limited
+        pending.push(...read.questions)
+        continue
       }
+      let confirmed = false
+      if (workers.length && options.openApprovals) {
+        try {
+          const read = await queryQuestions(adapter, id, workers)
+          for (const dispatch of answeringDispatches(id, read.questionDispatches, read.askingDispatches, options.openApprovals)) answering.add(dispatch)
+          confirmed = !read.unverified && !read.limited
+          partial ||= !confirmed
+        } catch (error) {
+          failed(error)
+          partial = true
+        }
+      }
+      active.push(...workers.map((w) => (w.activity === "working" && (!confirmed || !w.host || !w.terminal) ? { ...w, activity: undefined } : w)))
     } catch (error) {
       failed(error)
       partial = true
@@ -78,6 +104,7 @@ export async function activity(target: Target, questions: boolean) {
   return {
     active,
     pending,
+    answering,
     limited,
     partial,
     show: display(

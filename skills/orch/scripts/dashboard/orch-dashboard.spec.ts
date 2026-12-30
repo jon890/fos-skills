@@ -362,7 +362,9 @@ class Element {
   className = ""
   events = new Map<string, (event?: unknown) => void>()
   attributes = new Map<string, string>()
+  dataset: Record<string, string> = {}
   textContent = ""
+  open = false
   classList = { add() {}, remove() {} }
   addEventListener(name: string, callback: (event?: unknown) => void) {
     this.events.set(name, callback)
@@ -370,14 +372,15 @@ class Element {
   setAttribute(name: string, value: string) {
     this.attributes.set(name, value)
   }
-  append(child: Element | string) {
-    this.children.push(child)
+  append(...children: (Element | string)[]) {
+    this.children.push(...children)
   }
   replaceChildren(...children: Element[]) {
     this.children = children
+    if (this.tag === "select") this.options = children
   }
-  querySelectorAll() {
-    return []
+  querySelectorAll(tag: string) {
+    return this.find(tag).filter((child) => child !== this)
   }
 
   readonly tag: string
@@ -391,6 +394,111 @@ class Element {
     return [...(this.tag === tag ? [this] : []), ...this.children.flatMap((child) => (typeof child === "string" ? [] : child.find(tag)))]
   }
 }
+
+test("접힌 작업의 활동과 펼친 담당 및 단계의 답변 대기가 보이고 오래되거나 전환한 자료의 배지는 사라진다", async () => {
+  const port = await freePort()
+  const server = start(port)
+  await server.ready
+  const state = (await call(port, "/board/state.ts")).body
+  const view = (await call(port, "/board/board-view.ts")).body
+  const root = new Element("section")
+  let expire: (() => void) | undefined
+  let mode: "working" | "answering" | "error" = "working"
+  let defer = false
+  const queued = Promise.withResolvers<Response>()
+  const calls: string[] = []
+  const repos = ["orders", "support"].map((key) => ({ key, version: "v1", label: key === "orders" ? "예시 주문" : "예시 문의" }))
+  const item = (key: string, activity?: "working" | "answering") => ({
+    id: "same",
+    title: key === "orders" ? "주문 취소 기록 표시" : "문의 내역 표시",
+    status: "doing",
+    steps: [{ text: "1. 취소 내역 확인", state: "now", activity }],
+    workers: [{ name: "예시 담당", role: "구현", status: "working", activity }],
+    prs: [],
+    wait: [],
+    working: activity === "working",
+  })
+  const board = runInNewContext(state.replaceAll("export ", "") + "\n" + view.replace(/^import .*\n/m, "").replaceAll("export ", "") + "\ncreateBoardView(root, request)", {
+    root,
+    document: {
+      createElement: (tag: string) => new Element(tag),
+      createDocumentFragment: () => new Element("fragment"),
+    },
+    HTMLElement: Element,
+    Option: class extends Element {
+      value: string
+      constructor(text: string, value: string) {
+        super("option")
+        this.textContent = text
+        this.value = value
+      }
+    },
+    AbortController,
+    URLSearchParams,
+    performance,
+    window: { setInterval: () => 1, clearInterval() {} },
+    setTimeout: (handler: () => void) => (expire = handler),
+    clearTimeout: () => (expire = undefined),
+    async request(path: string) {
+      const url = new URL(path, "http://localhost")
+      if (!url.search) return Response.json(repos)
+      const query = Object.fromEntries(url.searchParams)
+      const { part, key } = query
+      calls.push(key + "/" + part)
+      if (part === "board" && key === "orders") {
+        if (defer) return queued.promise
+        return Response.json({ ...query, state: mode === "error" ? "error" : "ok", data: [item(key, mode === "error" ? undefined : mode)] })
+      }
+      return Response.json({ ...query, state: "ok", data: part === "board" ? [item(key)] : part === "live" ? { questions: [], workers: [] } : [] })
+    },
+  })
+  await board.enter()
+  const select = root.find("select")[0] as Element & { value: string; onchange: () => Promise<unknown> }
+  const selectRepo = (key: string) => {
+    select.value = key
+    return select.onchange()
+  }
+  const card = () => root.find("details").find((node) => node.dataset.fold === "item:same")!
+  await selectRepo("orders")
+  assert.equal(card().open, false)
+  const workingTitle = card().find("summary")[0].text
+  assert.equal(workingTitle, "주문 취소 기록 표시 작업 중")
+  card().open = true
+  assert.match(card().text, /취소 내역 확인 작업 중.*예시 담당 · 구현 작업 중/)
+  mode = "answering"
+  await board.refresh()
+  assert.equal(card().open, true)
+  const answering = card()
+    .find("li")
+    .concat(card().find("p"))
+    .map((row) => row.text)
+  assert.deepEqual(answering, ["▶ 1. 취소 내역 확인 답 기다림", "현재 담당", "예시 담당 · 구현 답 기다림"])
+  assert.equal(card().find("summary")[0].text, "주문 취소 기록 표시")
+  assert.ok(expire)
+  const beforeExpiry = calls.length
+  expire()
+  assert.equal(calls.length, beforeExpiry)
+  assert.doesNotMatch(card().text, /답 기다림|작업 중/)
+
+  mode = "working"
+  await board.refresh()
+  assert.match(card().text, /작업 중/)
+  mode = "error"
+  await board.refresh()
+  assert.doesNotMatch(card().text, /답 기다림|작업 중/)
+  assert.match(card().text, /예시 담당 · 구현 · 배정됨/)
+  assert.match(root.text, /읽지 못했어요/)
+
+  defer = true
+  const refreshing = board.refresh()
+  await new Promise((resolve) => setImmediate(resolve))
+  await selectRepo("support")
+  queued.resolve(Response.json({ key: "orders", version: "v1", part: "board", state: "ok", data: [item("orders", "working")] }))
+  await refreshing
+  assert.equal(card().find("summary")[0].text, "문의 내역 표시")
+  assert.doesNotMatch(root.text, /주문 취소 기록|작업 중/)
+  board.leave()
+})
 
 // 응답이 주소마다 다르면 함수로 준다
 type PageResponse = { status: number; body: string }
