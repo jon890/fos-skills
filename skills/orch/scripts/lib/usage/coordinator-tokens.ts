@@ -14,12 +14,12 @@ import { join, resolve } from "node:path"
 import type { Tokens } from "../../core/task-cost.ts"
 import { claudeHomes, claudeProjectName, claudeSessionFiles } from "./tokens-claude.ts"
 import { codexCounts, codexHomes, codexTokenDelta, ZERO_CODEX_COUNTS } from "./tokens-codex.ts"
-import { grokSessionDirs, grokTurns } from "./tokens-grok.ts"
+import { grokSessionDirs, grokTurns, grokFamilies, familyTurns, type GrokTurn } from "./tokens-grok.ts"
 import { createSessionFileReader } from "./session-files.ts"
 
 export const NO_RECORD = "기록 없음"
 export const READING = "읽는 중"
-export type Turn = { at: number; model: string | null; tokens: Tokens }
+export type Turn = { grokRequests?: Tokens[] | null; at: number; model: string | null; tokens: Tokens }
 export type CoordinatorTurns = ({ turns: Turn[]; sessions: number } | { reason: typeof NO_RECORD | typeof READING }) & { missing?: number }
 
 const MARK = "orca orchestration"
@@ -316,10 +316,11 @@ export function createCoordinatorReader() {
   }
 
   function grokTurnsOf(checkout: string, unreadable: () => void): { turns: Turn[]; sessions: number } {
-    const turns: Turn[] = []
+    const family = grokFamilies(grokSessionDirs(checkout))
+    const byId = new Map<string, GrokTurn[]>()
     let sessions = 0
     const seen = new Set<string>()
-    for (const dir of grokSessionDirs(checkout)) {
+    for (const [id, dir] of family.sessions) {
       const real = realOr(dir)
       if (seen.has(real)) continue
       seen.add(real)
@@ -355,9 +356,9 @@ export function createCoordinatorReader() {
       })
       if (unread) continue
       sessions++
-      turns.push(...usage)
+      byId.set(id, usage)
     }
-    return { turns, sessions }
+    return { turns: sessions ? familyTurns(family, byId, readUsage).turns : [], sessions }
   }
 
   return {

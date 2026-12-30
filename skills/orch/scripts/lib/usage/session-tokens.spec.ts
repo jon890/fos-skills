@@ -178,3 +178,70 @@ test("한 응답의 스트리밍 줄이 기간 경계에 걸쳐도 이어진 두
   assert.deepEqual(sessionTokens("claude", window), { input: 1, output: 10, cache_read: 100, cache_write: 5 })
   assert.deepEqual(sessionTokens("claude", { worktree, from: window.until, until: Date.parse("2026-12-11T03:00:00Z") }), { input: 1, output: 10, cache_read: 100, cache_write: 5 })
 })
+
+test("Codex는 긴 명령을 그대로 세고 CI 대기와 재개 전 공백은 세지 않는다", () => {
+  const dirName = join(dir, "home", ".codex", "sessions", "2026/12/11")
+  mkdirSync(dirName, { recursive: true })
+  const event = (type: string, start: number, end: number, command?: string) => ({
+    type: "event_msg",
+    payload: { type: "item_completed", item: { type, command }, started_at_ms: window.from + start, completed_at_ms: window.from + end },
+  })
+  writeFileSync(
+    join(dirName, "rollout-test.jsonl"),
+    lines([
+      { type: "session_meta", payload: { cwd: worktree, timestamp: new Date(window.from).toISOString() } },
+      event("Reasoning", 0, 3000),
+      event("CommandExecution", 3000, 1800000, "npm test"),
+      event("CommandExecution", 1800000, 3000000, "orch queue gate 3 --wait"),
+      event("AgentMessage", 3500000, 3800000),
+    ]),
+  )
+  const activity: [number, number][] = []
+  sessionTokens("codex", { ...window, activity })
+  assert.deepEqual(
+    activity.map(([a, b]) => b - a),
+    [3000, 1797000, 100000],
+  )
+})
+
+test("Grok은 상위 턴에 포함된 중첩 세션을 빼고 독립 세션과 상위 기록 뒤에 끝난 하위 턴은 남긴다", () => {
+  const turn = (minutes: number, inputTokens: number) => ({ endedAt: window.from + minutes * 60000, inputTokens, cachedReadTokens: 0, outputTokens: 1 })
+  const folder = encodeURIComponent(worktree)
+  const root = join(dir, "grok", "sessions", folder)
+  grokUsage([turn(30, 100)], folder, "parent")
+  grokUsage([turn(20, 40), turn(40, 8)], folder, "child")
+  grokUsage([turn(10, 10)], folder, "nested")
+  grokUsage([turn(15, 7)], folder, "independent")
+  mkdirSync(join(root, "parent", "subagents", "child"), { recursive: true })
+  mkdirSync(join(root, "child", "subagents", "nested"), { recursive: true })
+  assert.equal(sessionTokens("grok", window)?.input, 115)
+  rmSync(join(root, "parent", "usage.json"))
+  assert.equal(sessionTokens("grok", window)?.input, 55)
+})
+
+test("인용한 대기 문구는 명령으로 보지 않고 실행과 대기를 구분할 수 없는 구간은 미확인이다", async () => {
+  const { activeMinutes, claudeActivity } = await import("./activity.ts")
+  const measure = (command: string) =>
+    activeMinutes([
+      claudeActivity(
+        lines([
+          { type: "api-request", id: "req", timestamp: new Date(window.from) },
+          { type: "assistant", requestRef: "req", timestamp: new Date(window.from + 60000) },
+          { type: "call-started", name: "Bash", input: { command }, toolUseId: "id", timestamp: new Date(window.from + 60000) },
+          { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "id" }] }, timestamp: new Date(window.from + 120000) },
+        ]),
+      ),
+    ])
+  assert.equal(measure("git commit -m 'fix gh pr checks --watch'"), 2)
+  assert.equal(measure("gh pr checks 22 --watch"), 1)
+  assert.equal(measure("npm test && sleep 1"), null)
+  assert.equal(measure("npm test && GH_PAGER=cat gh pr checks 22 --watch"), null)
+  assert.equal(measure("npm test && timeout 300 gh pr checks 22 --watch"), null)
+  assert.equal(measure('GH_PAGER="cat" timeout 300 gh -R demo/repo pr checks 22 --watch=true'), 1)
+  assert.equal(measure("timeout 300 orch queue gate 27 --wait"), 1)
+  assert.equal(measure("timeout --signal TERM -k 5 300 orch queue gate 27 --wait --no-review-request"), 1)
+  assert.equal(measure("gh pr checks 27 --watch=true --interval 120"), 1)
+  assert.equal(measure("gh pr checks 27 --watch=false"), 2)
+  assert.equal(measure("git commit -m 'timeout 300 orch queue gate 27 --wait'"), 2)
+  assert.equal(measure("npm test && timeout 300 gh pr checks 27 --watch=true"), null)
+})

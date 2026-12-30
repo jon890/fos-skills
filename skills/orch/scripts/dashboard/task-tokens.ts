@@ -1,7 +1,7 @@
 import { parentPort } from "node:worker_threads"
 import { setImmediate } from "node:timers/promises"
 import { createCoordinatorReader, type CoordinatorTurns } from "../lib/usage/coordinator-tokens.ts"
-import { readCoordinatorTurns, READING, snapshot, type Context } from "../lib/usage/dashboard-data.ts"
+import { measureDone, type Measurement, type MeasureRequest, readCoordinatorTurns, READING, snapshot, type Context } from "../lib/usage/dashboard-data.ts"
 import { createSessionFileReader } from "../lib/usage/session-files.ts"
 
 type Snapshot = ReturnType<typeof snapshot>
@@ -14,6 +14,22 @@ export type TaskTokenResult = {
   id: number
   active: ReturnType<Snapshot["readActiveRecords"]>
   coordinatorTurns: Map<string, CoordinatorTurns>
+}
+
+export type HistoryRequest = { id: number; jobs: Map<string, MeasureRequest> }
+export type HistoryResult = { id: number; results: Map<string, Measurement> }
+
+async function history({ id, jobs }: HistoryRequest) {
+  let results = new Map<string, Measurement>()
+  for (const [key, job] of jobs) {
+    results.set(key, measureDone(job, readSessionFile))
+    if (results.size >= 20) {
+      port.postMessage({ id, results } satisfies HistoryResult)
+      results = new Map()
+    }
+    await setImmediate()
+  }
+  if (results.size) port.postMessage({ id, results } satisfies HistoryResult)
 }
 
 const READ_BUDGET_MS = 5_000
@@ -41,7 +57,8 @@ async function read(request: TaskTokenRequest): Promise<void> {
   }
 }
 
-port.on("message", (request: TaskTokenRequest) => {
+port.on("message", (request: TaskTokenRequest | HistoryRequest) => {
+  if ("jobs" in request) return void history(request)
   latest = request.id
   void read(request)
 })

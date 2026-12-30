@@ -8,7 +8,7 @@
 // 첫 리뷰는 출처(first_review_source)마다 따로 센다. 척도가 달라 한 칸에 섞지 않는다. 출처가 없는 옛 기록은 UNKNOWN_SOURCE 다.
 import { canonicalModel, usedModel } from "../../core/model-names.ts"
 import { mixedRecord, workerOf } from "../../core/routing-candidates.ts"
-import { NO_PRICE, NO_TOKENS, recordCost, recordTokens, type Missing, type Prices } from "../../core/task-cost.ts"
+import { NO_PRICE, NO_REQUESTS, NO_TOKENS, recordCost, recordTokens, type Missing, type Prices } from "../../core/task-cost.ts"
 import type { RoutingRecord, SizeBucket } from "./routing-log.schema.ts"
 
 export type { Prices } from "../../core/task-cost.ts"
@@ -73,7 +73,7 @@ const bucketOf = (record: RoutingRecord): SizeBucket | null => (record.size && [
 // dispatch 마다 그 모델 단가로 더한다. dispatch 별 토큰이 없는 옛 기록만 PR 을 연 모델 단가를 쓴다(core/task-cost.ts 의 recordCost)
 function costSummary(records: RoutingRecord[], prices: Prices, factor: number | null): Pick<ReportRow, "estimated_cost_usd_median" | "estimated_cost_missing"> {
   const costs = records.map((r) => recordCost(r, factor, prices))
-  const missing = [NO_PRICE, NO_TOKENS].map((reason) => [reason, costs.filter((c) => "reason" in c && c.reason === reason).length] as const)
+  const missing = [NO_PRICE, NO_REQUESTS, NO_TOKENS].map((reason) => [reason, costs.filter((c) => "reason" in c && c.reason === reason).length] as const)
   return { estimated_cost_usd_median: median(costs.map((c) => c.value)), estimated_cost_missing: Object.fromEntries(missing.filter(([, count]) => count)) }
 }
 

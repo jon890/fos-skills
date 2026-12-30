@@ -6,8 +6,11 @@
 //     턴은 모델 호출 수십 번을 묶은 굵은 단위라 기간을 걸치는 턴은 endedAt 이 든 쪽에 통째로 넣는다. 끝나지 않은 턴은 usage.json 에 없다.
 // 맞는 턴이 하나도 없으면 null 이다(읽지 못함).
 import { readdirSync, realpathSync } from "node:fs"
+import { canonicalModel } from "../../core/model-names.ts"
+import { includeActivity } from "./activity.ts"
+import { grokActivity, grokRequests, type Inference } from "./grok-events.ts"
 import { homedir } from "node:os"
-import { join, resolve } from "node:path"
+import { basename, join, resolve } from "node:path"
 import type { SessionUsage, TokenReader, Tokens, Window } from "../../core/token-reader.ts"
 import { usageOf } from "./session-usage.ts"
 import { readSessionFile, type SessionFileReader } from "./session-files.ts"
@@ -58,7 +61,7 @@ export function grokSessionDirs(worktree: string, home = grokHome()): string[] {
   return dirs
 }
 
-export type GrokTurn = { at: number; model: string | null; tokens: Tokens }
+export type GrokTurn = { calls: number | null; grokRequests?: Tokens[] | null; at: number; model: string | null; tokens: Tokens }
 
 function parseTurns(text: string): GrokTurn[] {
   let data: any
@@ -79,7 +82,9 @@ function parseTurns(text: string): GrokTurn[] {
       cache_read: cached,
       cache_write: count(turn.cacheWriteTokens ?? turn.cachedWriteTokens ?? turn.cacheCreationTokens),
     }
-    return [{ at, model: typeof turn.model === "string" ? turn.model : null, tokens }]
+    if (input === null && tokens.output === null && cached === null) return []
+    const model = turn.model ?? turn.primaryModelId
+    return [{ at, calls: count(turn.modelCalls), model: typeof model === "string" ? model : null, tokens }]
   })
 }
 
@@ -91,16 +96,84 @@ export function grokTurns(dir: string, readFile: SessionFileReader = readSession
   }
 }
 
-export function grokUsage(w: Window, readFile?: SessionFileReader): SessionUsage | null {
-  const turns: GrokTurn[] = []
-  const seen = new Set<string>()
-  for (const dir of grokSessionDirs(w.worktree)) {
+// 하위 폴더는 세션 ID만 담고, 실제 세션은 부모와 같은 층에 있다.
+// 부모에 남은 마지막 턴 이후의 하위 기록은 아직 상위 합계에 포함되지 않았다.
+export function grokFamilies(dirs: string[]) {
+  const parents = new Map<string, string>()
+  const sessions = new Map<string, string>()
+  for (const dir of dirs) {
     const real = realOr(dir)
-    if (seen.has(real)) continue
-    seen.add(real)
-    for (const turn of grokTurns(real, readFile)) if (turn.at >= w.from && turn.at < w.until) turns.push(turn)
+    sessions.set(basename(real), real)
+    for (const child of names(join(real, "subagents"))) parents.set(child, basename(real))
   }
-  return usageOf(turns)
+  const ancestors = (id: string) => {
+    const seen = new Set<string>([id])
+    while (parents.has(id)) {
+      id = parents.get(id)!
+      if (seen.has(id)) break
+      seen.add(id)
+    }
+    return [...seen]
+  }
+  return { sessions, ancestors }
+}
+
+export function familyTurns(family: ReturnType<typeof grokFamilies>, usage: Map<string, GrokTurn[]>, read: SessionFileReader, w?: Window) {
+  if (!family.sessions.size) return { turns: [], incomplete: false }
+  let incomplete = false
+  const requests = grokRequests(grokHome(), read)
+  const grouped = new Map<string, Inference[]>()
+  for (const [id, dir] of family.sessions) {
+    const calls = requests.get(id) ?? []
+    if (w?.activity) {
+      includeActivity(w, grokActivity(dir, calls, read))
+      for (const c of calls) if (c.at >= w.from && c.at < w.until && (!Number.isFinite(c.duration) || c.duration <= 0)) w.activity.push([c.at, c.at, "unknown"])
+    }
+    for (const ancestor of family.ancestors(id)) {
+      const list = grouped.get(ancestor) ?? []
+      list.push(...calls)
+      grouped.set(ancestor, list)
+    }
+  }
+  const result: GrokTurn[] = []
+  for (const [id, turns] of usage) {
+    const parents = family.ancestors(id).slice(1)
+    const covered = Math.max(-Infinity, ...parents.flatMap((p) => usage.get(p)?.map((t) => t.at) ?? []))
+    const calls = grouped.get(id) ?? []
+    let previous = -Infinity
+    for (const turn of [...turns].sort((a, b) => a.at - b.at)) {
+      const selected = calls.filter((c) => c.at > previous && c.at <= turn.at)
+      if (w && turn.at >= w.until) break
+      previous = turn.at
+      if (turn.at <= covered) continue
+      const parts = selected.map((c) => ({ input: c.input - c.cached, output: c.output, cache_read: c.cached, cache_write: 0 }))
+      const complete =
+        !parents.length &&
+        selected.every((c) => Number.isSafeInteger(c.input) && Number.isSafeInteger(c.cached) && Number.isSafeInteger(c.output)) &&
+        parts.length === turn.calls &&
+        parts.length > 0 &&
+        (["input", "output", "cache_read"] as const).every((k) => parts.every((x) => Number.isSafeInteger(x[k]) && x[k] >= 0) && parts.reduce((n, x) => n + x[k], 0) === turn.tokens[k])
+      if (w?.activity && turn.at >= w.from && turn.at < w.until && (parents.length || !turn.calls || selected.length !== turn.calls)) w.activity.push([turn.at, turn.at, "unknown"])
+      result.push({ ...turn, grokRequests: complete ? parts : null })
+    }
+    // 요청 완료 로그가 사용량 파일보다 먼저 기록될 수 있다.
+    if (w && !parents.length && calls.some((c) => c.at >= w.from && c.at < w.until && c.at > previous)) incomplete = true
+  }
+  return { turns: result, incomplete }
+}
+
+export function grokUsage(w: Window, readFile: SessionFileReader = readSessionFile): SessionUsage | null {
+  const family = grokFamilies(grokSessionDirs(w.worktree))
+  const byId = new Map<string, GrokTurn[]>()
+  for (const [id, dir] of family.sessions) byId.set(id, grokTurns(dir, readFile))
+  const all = familyTurns(family, byId, readFile, w)
+  const turns = all.turns.filter((t) => t.at >= w.from && t.at < w.until)
+  const usage = usageOf(turns)
+  if (!usage) return null
+  if (all.incomplete || turns.some((t) => !t.grokRequests || canonicalModel(t.model) !== "grok-4.7") || usage.models.length !== 1) {
+    return { ...usage, grokRequests: null }
+  }
+  return { ...usage, grokRequests: turns.flatMap((t) => t.grokRequests ?? []) }
 }
 
 export const grokTokens = (w: Window, readFile?: SessionFileReader): Tokens | null => grokUsage(w, readFile)?.tokens ?? null
