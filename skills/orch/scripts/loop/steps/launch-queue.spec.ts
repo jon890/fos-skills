@@ -1924,6 +1924,32 @@ test("등록에서 빠진 Run으로 시작하고 결과 알림만 주 Run으로 
   assert.deepEqual(events, ["run_old", "run_main"])
 })
 
+test("선점한 자식이 끝나기 전에 재시도 잠금을 잃으면 죽은 선점을 다시 고르지 않는다", async () => {
+  await queued("first")
+  let lost = false
+  let repeated = 0
+  const world = ordered(
+    {
+      first: async () => {
+        await edit(0, claimed(false))
+        replayLock(repo).write((file) => writeFileSync(file, "다른 담당"))
+        lost = true
+        return launched("ctx_first")
+      },
+    },
+    {
+      accepts: () => {
+        if (lost && ++repeated > 2) throw new Error("잠금을 잃고도 같은 행을 다시 골랐다")
+        return true
+      },
+    },
+  )
+  await world.tick()
+  assert.deepEqual(world.events, ["first"])
+  assert.deepEqual(names(), ["first"])
+  assert.equal(repeated, 0)
+})
+
 test("기한 10초 전에 보낸 명령이 30초 뒤 성공하면 기록하고 다음 행은 남긴다", async () => {
   await queued("first", "second")
   const world = ordered(

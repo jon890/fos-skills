@@ -630,7 +630,7 @@ export async function retryLaunchWaits(
       entry.outcome = outcome
       saved = true
     })
-    if (saved) await sendOutcome({ ...row, outcome })
+    if (saved && ownsQueueLock(lock, held)) await sendOutcome({ ...row, outcome })
   }
   // 한 건의 실행 결과를 기록한다. queued 는 다시 대기로 끝남, failed 는 자리를 쓰지 않고 실패함이다
   const finish = async (row: LaunchWait, result: RunResult, target: string, from: string, attempt: ReplayAttempt): Promise<Attempt> => {
@@ -816,8 +816,9 @@ export async function retryLaunchWaits(
       // 앞 건이 자리를 썼으면 다음 건 전에 증원 간격을 기다린다. 실패는 자리를 쓰지 않아 바로 다음 건을 본다
       let pace = false
       for (;;) {
-        if (process.env.ORCH_START_HOLD) return
+        if (process.env.ORCH_START_HOLD || !ownsQueueLock(lock, held)) return
         await syncHold(prHeld)
+        if (!ownsQueueLock(lock, held)) return
         const rows = launchWaits(repo).filter((row) => !skip.has(row.id))
         // 앞 실행이 끊겨 선점만 남은 항목은 이미 worker 를 띄웠을 수 있다. 자동으로 같은 요청을 다시 실행하지 않는다
         const lost = rows.find((row) => !row.outcome && row.claimedAt !== undefined && !launchClaimActive(row))
@@ -942,6 +943,7 @@ export async function retryLaunchWaits(
     const turnRows = rows.filter((row) => !folderBlocks(row, moving) && !skip.has(row.id))
     const told = new Set(rows.filter((row) => row.outcome).map((row) => row.id))
     for (const row of rows) {
+      if (!ownsQueueLock(lock, held)) return
       if (!accepts(row)) {
         await tellUnowned(row)
         continue
@@ -963,6 +965,7 @@ export async function retryLaunchWaits(
         })
       }
     }
+    if (!ownsQueueLock(lock, held)) return
     if (recoveryOnly) {
       if (failures.length) throw new Error(failures.join(" | "))
       return
