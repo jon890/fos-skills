@@ -32,7 +32,7 @@
 //   시작 기록이 빠진 후속 Task 는 같은 Run 과 워크트리의 앞 배정에 이어졌을 때만 그 Task 에 적힌 원본 지시서로 PR 필요 여부를 확인한다.
 //   머지 알림으로 열린 후속 Task 는 Orca 의 followUpOf 로 이전 준비 보고를 찾고, PR 의 브랜치·head·머지 커밋을 대조한다.
 import { existsSync, readFileSync, statSync } from "node:fs"
-import { dirname, isAbsolute, join } from "node:path"
+import { basename, dirname, isAbsolute, join } from "node:path"
 import { writeFileAtomic } from "../../../../modules/kit/atomic-write.ts"
 import { classify, context, followUpTaskSpec, isReport, noPrInstruction, payload, priorReadyOf, REPORT_TYPES } from "../lib/spec/completion.ts"
 import { senderOf } from "../core/message-fields.ts"
@@ -47,7 +47,7 @@ import { inside, isFile, realPath } from "../lib/fs.ts"
 import { makeParent, orchDir } from "../lib/paths.ts"
 import { stateFile } from "../lib/state-layout.ts"
 import { isRegistered, loopStatus, runKey } from "../lib/coordinator/loop.ts"
-import { reviewPrOfDispatch } from "../lib/review/review.ts"
+import { reviewPrOf, reviewPrOfDispatch, verifySpecOf } from "../lib/review/review.ts"
 import { readLaunch } from "../lib/launch/launched.ts"
 import { launchedAt, launchHistory } from "../lib/launch/launch-history.ts"
 import { git, mainCheckout } from "../lib/git.ts"
@@ -241,26 +241,29 @@ export async function watchCompletions(repo: string, run: string, base: string, 
     return (tasks ??= taskRowsInRun(run) ?? [])
   }
 
-  function followUpNoPr(dispatch: string, task: unknown, shown: Json): boolean {
+  function followUpKind(dispatch: string, task: unknown, shown: Json): "no-pr" | "review" | null {
     const next = shown.dispatch
-    if (typeof task !== "string" || typeof next?.followUpOf !== "string" || next.id !== dispatch || next.taskId !== task || next.runId !== run) return false
+    if (typeof task !== "string" || typeof next?.followUpOf !== "string" || next.id !== dispatch || next.taskId !== task || next.runId !== run) return null
     const original = launchOf(next.followUpOf)
-    if (original?.run !== run || !original.task || original.task === task || !original.worktree) return false
+    if (original?.run !== run || !original.task || original.task === task || !original.worktree) return null
     const id = String(shown.worker?.worktreeId ?? shown.worker?.startOptions?.resolvedWorktreeId ?? shown.worker?.startOptions?.worktree ?? "")
     const worktree = id.includes("::") ? id.slice(id.indexOf("::") + 2) : id.replace(/^path:/, "")
-    if (!isAbsolute(worktree) || realPath(worktree) !== realPath(original.worktree)) return false
+    if (!isAbsolute(worktree) || realPath(worktree) !== realPath(original.worktree)) return null
     const owner = existsSync(join(worktree, ".git")) ? worktree : orcaRepoOf({ ok: true, data: shown })
     const here = commonDirOf(repo)
-    if (!here || !owner || commonDirOf(owner) !== here) return false
+    if (!here || !owner || commonDirOf(owner) !== here) return null
     const spec = followUpTaskSpec(tasksInRun(), run, dispatch, task, next.followUpOf, next)
     const source = spec === null ? null : originalWorkerSpec(spec)
-    if (!source) return false
+    if (!source) return null
     try {
       const path = realPath(livePath(source, { soft: true }))
-      if (![mainCheckout(repo), orchDir(repo)].some((root) => inside(path, realPath(root))) || !isFile(path)) return false
-      return noPrInstruction(readFileSync(path, "utf8"))
+      if (![mainCheckout(repo), orchDir(repo)].some((root) => inside(path, realPath(root))) || !isFile(path)) return null
+      const text = readFileSync(path, "utf8")
+      if (reviewPrOf(basename(path), text) !== null) return "review"
+      if (verifySpecOf(text)) return null
+      return noPrInstruction(text) ? "no-pr" : null
     } catch {
-      return false
+      return null
     }
   }
 
@@ -302,16 +305,19 @@ export async function watchCompletions(repo: string, run: string, base: string, 
       passed(message)
       return
     }
-    const recoveredNoPr = shown?.ok && followUpNoPr(dispatch, task, shown.data)
-    if (recoveredNoPr) {
-      const recovered = classify([{ ...message, type: "worker_done" }], [], { isNoPr: () => true })[0].completionVerification as Json | undefined
-      if (recovered?.kind === "no-pr") verified = recovered
+    const recoveredKind = shown?.ok ? followUpKind(dispatch, task, shown.data) : null
+    if (recoveredKind) {
+      const [recovered] = classify([{ ...message, type: "worker_done" }], statuses, {
+        isNoPr: () => recoveredKind === "no-pr",
+        isReview: () => recoveredKind === "review",
+      })
+      verified = recovered.completionVerification as Json | undefined
     }
     if (launch?.completion !== "none" && (verified?.status === "ready" || verified?.status === "suspicious")) {
       let pr: Json | null = null
       let prState: string | null = null
       // 아래의 PR 조회는 다른 서비스의 몫을 남기려고 쉬면 던진다. PR 이 없거나 머지되지 않은 것으로 읽지 않고 다음 틱에 다시 본다
-      const followUp = !launch && !recoveredNoPr && shown?.ok ? withGhReserveErrors(() => mergedFollowUp(message, dispatch, task, shown.data.dispatch ?? null)) : null
+      const followUp = !launch && !recoveredKind && shown?.ok ? withGhReserveErrors(() => mergedFollowUp(message, dispatch, task, shown.data.dispatch ?? null)) : null
       let v = followUp?.data
       if (followUp) verified = followUp.verified
       if (!v && verified.status === "ready" && typeof verified.pr === "number") {
@@ -344,7 +350,7 @@ export async function watchCompletions(repo: string, run: string, base: string, 
       const skipped = `skip:${dispatch}`
       let mark = dispatch
       // 사람이 머지할 PR 은 worker 에게 되돌리지 않는다. 필요한 준비 보고가 없으면 알림만 보낸다.
-      let shouldReturn = verified.status === "suspicious" || prState === "OPEN"
+      let shouldReturn = !recoveredKind && (verified.status === "suspicious" || prState === "OPEN")
       if (shouldReturn && launch?.spec) {
         try {
           shouldReturn = !assignsMergeToHuman(readLive(launch.spec))
@@ -375,7 +381,7 @@ export async function watchCompletions(repo: string, run: string, base: string, 
         const exclude = (seen.returned ?? []).flatMap((key) => /^pr:(\d+)$/.exec(key)?.[1] ?? []).map(Number)
         const excludeBranches = (seen.returned ?? []).flatMap((key) => /^branch:(.+)$/.exec(key)?.[1] ?? [])
         // PR 을 열지 않는 지시서(허락 줄의 `PR 은 열지 않는다`)는 보고 형식만 틀려도 근거 없는 완료가 된다. PR 을 열라는 글로 되돌리지 않는다
-        const early = verified.status === "suspicious" && !recoveredNoPr && options.isNoPr(dispatch) === false
+        const early = verified.status === "suspicious" && options.isNoPr(dispatch) === false
         const back = await continueWorker(repo, dispatch, { run, knownPr: typeof pr?.number === "number" ? pr.number : null, exclude, excludeBranches, early })
         if (back.kind === "ok") {
           // 되돌린 기록과 알릴 글을 함께 남긴다. 알림이 실패해도 다음 틱이 되돌리지 않고 알림만 다시 보낸다

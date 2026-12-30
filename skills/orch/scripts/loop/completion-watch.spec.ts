@@ -329,6 +329,9 @@ for (const [name, changes, accepted] of [
   ["원본이 PR 필수 작업이면", { instruction: "허락: PR 생성." }, false],
   ["여러 줄 메모를 붙였으면", { note: " 첫 줄 메모\n둘째 줄 메모." }, true],
   ["메모에 예전 원본 경로를 인용해도 새 작업이 PR 필수면", { quoted: true, instruction: "허락: PR 생성." }, false],
+  ["PR 없는 독립 검증에 별도 결과 보고가 없으면", { instruction: "worker 역할: 검증\n허락: PR 은 열지 않는다." }, false],
+  ["리뷰 결과를 따로 보고하지 않았으면", { instruction: "리뷰 PR: #9\n허락: PR 은 열지 않는다." }, false],
+  ["리뷰 진행 보고 뒤에 결과를 보냈으면", { instruction: "리뷰 PR: #9\n허락: PR 은 열지 않는다.", verdict: true }, true],
   ["원본이 없어졌으면", { missing: true }, false],
   ["원본 경로가 없으면", { unlinked: true }, false],
   ["완료 보고가 다른 작업을 가리키면", { dispatch: { taskId: "other-task" } }, false],
@@ -348,6 +351,7 @@ for (const [name, changes, accepted] of [
       paged?: boolean
       note?: string
       quoted?: boolean
+      verdict?: boolean
     } = changes
     const source = join(repo, sample.file ?? "spec-original.md")
     const copy = join(repo, "worker-specs/spec-copy.md")
@@ -375,9 +379,13 @@ for (const [name, changes, accepted] of [
     const spec = `지시서 ${copy} 를 끝까지 읽고 수행한다. 로컬 검증을 허락했다. 못 읽으면 escalation 으로 알린다.${note}${sample.unlinked ? "" : `${common}${source}${sample.legacy ? "" : ` ${WORKER_ARTIFACT_GUIDE}`}`}`
     const result = (data: unknown) => JSON.stringify({ ok: true, result: data })
     const completed = { ...done("followup"), subject: "완료: 조사 결과를 전달했다", outcome: "succeeded" }
+    const reviewStatuses = [
+      { ...completed, id: "progress", type: "status", subject: "검토 중", created_at: "2026-11-10T00:00:20Z" },
+      { ...completed, id: "verdict", type: "status", subject: "완료: 리뷰 결과를 전달했다", created_at: "2026-11-10T00:00:30Z" },
+    ]
     bin.setRules("orca", [
       { args: ["check", "worker_done"], stdout: envelope([completed]) },
-      { args: ["check", "status,question,merge_ready"], stdout: envelope([]) },
+      { args: ["check", "status,question,merge_ready"], stdout: envelope(sample.verdict ? reviewStatuses : []) },
       { args: ["inbox"], stdout: envelope([]) },
       { args: ["worker-show", "followup"], stdout: result(show) },
       { args: ["task-list", "--cursor", "next"], stdout: result({ tasks: [{ id: "task", run_id: "R", spec }] }) },
