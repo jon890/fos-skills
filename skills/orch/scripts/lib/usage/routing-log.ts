@@ -31,7 +31,7 @@ import { context, isReport, payload, readyOf } from "../spec/completion.ts"
 import { finishRunning } from "../queue/finish-claim.ts"
 import { acquireLock, releaseLock } from "../coordinator/events.ts"
 import { apiHostname, apiTarget, GhOffline, ghBudgetSlowdown, remoteHost } from "../github/gh.ts"
-import { ghHostTicks, ghTickOffline } from "../github/gh-tick.ts"
+import { ghHostTicks, ghTickOffline, withGhTickIfNeeded } from "../github/gh-tick.ts"
 import { git } from "../git.ts"
 import { github } from "../github/port.ts"
 import type { Got } from "../github/types.ts"
@@ -1003,7 +1003,11 @@ async function asOtherRepo(work: () => Promise<void>): Promise<void> {
   }
 }
 
-export async function sweepRouting(repo: string, now = Date.now()): Promise<void> {
+export function sweepRouting(repo: string, now = Date.now()): Promise<void> {
+  return withGhTickIfNeeded(() => sweepRoutingInTick(repo, now))
+}
+
+async function sweepRoutingInTick(repo: string, now: number): Promise<void> {
   // now 는 훑는 동안 그대로다. 채우는 차례만 지금 시각으로 정한다(backfill-turn.ts)
   const ahead = now - Date.now()
   const clock = () => Date.now() + ahead

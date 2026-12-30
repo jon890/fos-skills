@@ -19,6 +19,11 @@ export async function withGhTick<T>(action: () => Promise<T>): Promise<T> {
   }
 }
 
+// 루프 안에서는 부모의 표시를 쓰고, 단독 실행에서만 새 표시를 만든다
+export function withGhTickIfNeeded<T>(action: () => Promise<T>): Promise<T> {
+  return failureMarker() === undefined ? withGhTick(action) : action()
+}
+
 // 기다리는 보드·정리 명령에만 넘긴다. 틱과 별도로 도는 머지 큐에는 넘기지 않는다.
 export async function withGhTickChild<T>(action: () => Promise<T>): Promise<T> {
   const previous = process.env[ENV]

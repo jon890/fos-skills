@@ -275,31 +275,31 @@ for (const [label, stderr] of [
   })
 }
 
-test("같은 호스트의 담당 저장소에는 보류를 다시 알리지 않고 다른 호스트의 종료 PR은 기록한다", async () => {
-  const same = join(f.dir, "same")
-  const other = join(f.dir, "other")
-  writeFileSync(join(f.dir, ".orch/config.json"), JSON.stringify({ pipeline: { main_repos: [same, other] } }))
-  f.history(launch())
-  const orch = process.env.ORCH_DIR
-  delete process.env.ORCH_DIR
-  try {
-    for (const repo of [same, other]) {
-      mkdirSync(join(repo, ".git"), { recursive: true })
-      editCloudRecords(repo, (rows) => void rows.push(cloudRow("job", repo, { branch: "feat/a", state: "ended", launchedAt: Date.parse("2026-11-06T01:00:00Z"), pr: 7 })))
+for (const inTick of [true, false]) {
+  test(`${inTick ? "정기 틱" : "단독 정리"}에서 연결이 끊긴 호스트는 보류하고 다른 호스트의 종료 PR은 기록한다`, async () => {
+    const same = join(f.dir, "same")
+    const other = join(f.dir, "other")
+    writeFileSync(join(f.dir, ".orch/config.json"), JSON.stringify({ pipeline: { main_repos: [same, other] } }))
+    f.history(launch())
+    const orch = process.env.ORCH_DIR
+    delete process.env.ORCH_DIR
+    try {
+      for (const repo of [same, other]) {
+        mkdirSync(join(repo, ".git"), { recursive: true })
+        editCloudRecords(repo, (rows) => void rows.push(cloudRow("job", repo, { branch: "feat/a", state: "ended", launchedAt: Date.parse("2026-11-06T01:00:00Z"), pr: 7 })))
+      }
+    } finally {
+      process.env.ORCH_DIR = orch
     }
-  } finally {
-    process.env.ORCH_DIR = orch
-  }
 
-  const host = "github.example.org"
-  Object.assign(f.state.pr, { url: `https://${host}/test/repo/pull/7` })
-  f.save()
-  const calls: string[] = []
-  const fallback = currentRunner()
-  const errors = await sweepErrors(() =>
-    withGhTick(async () => {
-      recordGhNetworkResult({ code: 1, stdout: "", stderr: "error connecting to api.github.com", timedOut: false }, "github.com")
-      await withRun(
+    const host = "github.example.org"
+    Object.assign(f.state.pr, { url: `https://${host}/test/repo/pull/7` })
+    f.save()
+    const calls: string[] = []
+    const fallback = currentRunner()
+    const unavailable = { code: 1, stdout: "", stderr: "error connecting to api.github.com", timedOut: false }
+    const sweep = () =>
+      withRun(
         (argv, opts) => {
           if (argv[0] === "git" && argv.join(" ").endsWith("remote get-url origin")) {
             return { code: 0, stdout: `https://${argv[2] === other ? host : "github.com"}/test/repo.git\n`, stderr: "", timedOut: false }
@@ -312,20 +312,30 @@ test("같은 호스트의 담당 저장소에는 보류를 다시 알리지 않�
           }
           if (argv[0] === process.env.GH) {
             calls.push(opts?.cwd ?? "")
+            if (opts?.cwd !== other) return unavailable
             if (argv[1] === "repo") return { code: 0, stdout: JSON.stringify({ url: `https://${host}/test/repo` }), stderr: "", timedOut: false }
           }
           return fallback(argv, opts)
         },
         () => sweepRouting(f.dir, NOW),
       )
-    }),
-  )
-  assert.equal(errors.length, 1, errors.join(""))
-  assert.match(errors[0], /연결.*보류/)
-  assert.deepEqual([...new Set(calls)], [other])
-  const row = JSON.parse(readFileSync(join(other, ".orch/state/routing-log.jsonl"), "utf8"))
-  assert.equal(row.pr, 7)
-})
+    const errors = await sweepErrors(() =>
+      inTick
+        ? withGhTick(async () => {
+            recordGhNetworkResult(unavailable, "github.com")
+            await sweep()
+          })
+        : sweep(),
+    )
+    assert.equal(errors.length, 1, errors.join(""))
+    assert.match(errors[0], /연결.*보류/)
+    assert.equal(calls.filter((cwd) => cwd === f.dir).length, inTick ? 0 : 1)
+    assert.equal(calls.includes(same), false)
+    assert.equal(calls.includes(other), true)
+    const row = JSON.parse(readFileSync(join(other, ".orch/state/routing-log.jsonl"), "utf8"))
+    assert.equal(row.pr, 7)
+  })
+}
 
 test("묶음 조회가 GitHub API 한도에 걸리면 이전 캐시를 보존하고 브랜치별 호출 없이 한 줄만 알린다", async (t) => {
   cacheOn(t)
