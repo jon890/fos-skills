@@ -19,6 +19,11 @@ export async function withGhTick<T>(action: () => Promise<T>): Promise<T> {
   }
 }
 
+// 루프 안에서는 부모의 표시를 쓰고, 단독 실행에서만 새 표시를 만든다
+export function withGhTickIfNeeded<T>(action: () => Promise<T>): Promise<T> {
+  return failureMarker() === undefined ? withGhTick(action) : action()
+}
+
 // 기다리는 보드·정리 명령에만 넘긴다. 틱과 별도로 도는 머지 큐에는 넘기지 않는다.
 export async function withGhTickChild<T>(action: () => Promise<T>): Promise<T> {
   const previous = process.env[ENV]
@@ -113,7 +118,7 @@ const serverResponse = (text: string): boolean => /\bHTTP(?:\/\d(?:\.\d)?)?\s+[1
 export function ghTransportError(text: string): boolean {
   return (
     !serverResponse(text) &&
-    /(?:^|:\s+)(?:error connecting to\s+\S+|dial (?:tcp|udp)\b|proxyconnect tcp\b|lookup \S+.*(?:no such host|server misbehaving)|connect: (?:connection refused|no route to host|network is unreachable)|(?:i\/o|TLS handshake) timeout|context deadline exceeded\b|net\/http: request canceled.*Timeout|connection reset\b|read tcp.*connection reset by peer)/im.test(
+    /(?:^|:\s+)(?:error connecting to\s+\S+|(?:curl: \(6\) )?Could not resolve host:\s+\S+|dial (?:tcp|udp)\b|proxyconnect tcp\b|lookup \S+.*(?:no such host|server misbehaving)|connect: (?:connection refused|no route to host|network is unreachable)|(?:i\/o|TLS handshake) timeout|context deadline exceeded\b|net\/http: request canceled.*Timeout|connection reset\b|read tcp.*connection reset by peer)/im.test(
       text,
     )
   )

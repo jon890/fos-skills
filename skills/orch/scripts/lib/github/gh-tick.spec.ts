@@ -7,7 +7,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import { gh, GH_TICK_SKIPPED, ghBin } from "./gh.ts"
-import { ghTickStart, withGhTick, withGhTickChild } from "./gh-tick.ts"
+import { ghTickStart, ghTransportFailed, withGhTick, withGhTickChild } from "./gh-tick.ts"
 import { failureOf } from "./gh-port.ts"
 import { withRun } from "../proc.ts"
 import type { RunResult } from "../proc.ts"
@@ -19,6 +19,14 @@ process.env.ORCH_DIR = mkdtempSync(join(tmpdir(), "gh-log-"))
 const OFFLINE = { code: 1, stdout: "", stderr: "error connecting to api.github.com\n", timedOut: false }
 // gh 가 저장소 위치를 묻는 git 에는 저장소 밖이라고 답한다. 프로세스를 띄우지 않는다
 const OUTSIDE: RunResult = { code: 128, stdout: "", stderr: "fatal: not a git repository (or any of the parent directories): .git\n", timedOut: false }
+
+test("호스트 이름 해석 실패는 전송 오류지만 HTTP 상태나 GraphQL 응답이 있으면 연결 실패로 보지 않는다", () => {
+  const dns = "Could not resolve host: api.github.com"
+  assert.equal(ghTransportFailed({ ...OFFLINE, stderr: `curl: (6) ${dns}` }), true)
+  assert.equal(ghTransportFailed({ ...OFFLINE, stderr: `gh: ${dns} (HTTP 504)`, timedOut: true }), false)
+  assert.equal(ghTransportFailed({ ...OFFLINE, stderr: `GraphQL: ${dns}` }), false)
+  assert.equal(ghTransportFailed({ ...OFFLINE, stderr: "", timedOut: true }), true)
+})
 
 test("틱 안에서 연결 실패 뒤 다음 gh() 는 실행 없이 skipped 로 끝나고 gh 구현은 이를 건너뜀으로 읽는다", async () => {
   const ran: string[][] = []

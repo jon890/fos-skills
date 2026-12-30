@@ -11,6 +11,8 @@ import { FOLLOW_UP_MS } from "../lib/usage/routing-follow-up.ts"
 import { QUIET_TTL } from "../lib/usage/closed-prs.ts"
 import { markFinishStarted } from "../lib/queue/finish-marks.ts"
 import { fixture, launch, PR } from "../../tests/fixtures/routing-fakes.ts"
+import { recordGhNetworkResult, withGhTick } from "../lib/github/gh-tick.ts"
+import { currentRunner, withRun } from "../lib/proc.ts"
 
 let f: ReturnType<typeof fixture>
 beforeEach(() => {
@@ -210,27 +212,144 @@ test("묶음 조회의 한 쪽을 넘긴 브랜치는 따로 읽고, 그 조회�
   assert.equal(f.rows()[0].branch, "feat/b")
 })
 
-async function sweepErrors(): Promise<string[]> {
+async function sweepErrors(sweep = () => sweepRouting(f.dir, NOW)): Promise<string[]> {
   const errors: string[] = []
   const mocked = mock.method(process.stderr, "write", (chunk: string) => {
     errors.push(String(chunk))
     return true
   })
   try {
-    await sweepRouting(f.dir, NOW)
+    await sweep()
   } finally {
     mocked.mock.restore()
   }
   return errors
 }
 
-test("묶음 조회가 GitHub API 한도에 걸리면 브랜치마다 다시 부르지 않고 한 줄만 알린다", async () => {
+for (const [label, stderr] of [
+  ["이미 연결이 끊긴 틱", ""],
+  ["gh 연결 오류", "error connecting to api.github.com"],
+  ["gh DNS 조회 실패", "lookup api.github.com: no such host"],
+  ["호스트 이름 해석 실패", "Could not resolve host: api.github.com"],
+]) {
+  test(`${label}에는 브랜치 293개의 조회를 한 줄로 보류하고 다음 정상 틱에서 이어 조회한다`, async (t) => {
+    cacheOn(t)
+    const cacheFile = join(f.dir, ".orch/state/routing-closed.json")
+    const old = launch()
+    f.history(old)
+    await withGhTick(() => sweepRouting(f.dir, NOW))
+    const original = f.rows()[0]
+    await storeFollowUps(f.dir, [{ original, merge_sha: original.merge_sha, follow_up: { state: "complete", checked_at: new Date(NOW).toISOString(), prs: [9] } }])
+    const before = readFileSync(cacheFile, "utf8")
+    const pending = Array.from({ length: 293 }, (_, i) => launch({ dispatch: `ctx_${i}`, branch: `feat/b${i}` }))
+    f.history(...pending)
+    const fallBack = currentRunner()
+    const failure = { code: 1, stdout: "", stderr: stderr || "error connecting to api.github.com", timedOut: false }
+    let calls = 0
+    const errors = await sweepErrors(() =>
+      withGhTick(async () => {
+        if (!stderr) recordGhNetworkResult(failure, "github.com")
+        await withRun(
+          (argv, opts) => {
+            if (argv[0] !== process.env.GH) return fallBack(argv, opts)
+            calls++
+            return failure
+          },
+          () => sweepRouting(f.dir, NOW),
+        )
+      }),
+    )
+    assert.deepEqual({ calls, logs: errors.length }, { calls: stderr ? 1 : 0, logs: 1 })
+    assert.match(errors[0], /^ROUTING-LOG-FAIL sweep .*연결.*보류/)
+    assert.equal(readFileSync(cacheFile, "utf8"), before)
+    assert.deepEqual(
+      f.rows().map((row) => row.pr),
+      [7],
+    )
+    assert.deepEqual(f.rows()[0].follow_up?.prs, [9])
+
+    const beforeRetry = sweepCalls(f.calls()).length
+    assert.deepEqual(await sweepErrors(() => withGhTick(() => sweepRouting(f.dir, NOW))), [])
+    assert.ok(sweepCalls(f.calls()).length > beforeRetry)
+    assert.equal(Object.keys(JSON.parse(readFileSync(cacheFile, "utf8"))).length, pending.length + 1)
+  })
+}
+
+for (const inTick of [true, false]) {
+  test(`${inTick ? "정기 틱" : "단독 정리"}에서 연결이 끊긴 호스트는 보류하고 다른 호스트의 종료 PR은 기록한다`, async () => {
+    const same = join(f.dir, "same")
+    const other = join(f.dir, "other")
+    writeFileSync(join(f.dir, ".orch/config.json"), JSON.stringify({ pipeline: { main_repos: [same, other] } }))
+    f.history(launch())
+    const orch = process.env.ORCH_DIR
+    delete process.env.ORCH_DIR
+    try {
+      for (const repo of [same, other]) {
+        mkdirSync(join(repo, ".git"), { recursive: true })
+        editCloudRecords(repo, (rows) => void rows.push(cloudRow("job", repo, { branch: "feat/a", state: "ended", launchedAt: Date.parse("2026-11-06T01:00:00Z"), pr: 7 })))
+      }
+    } finally {
+      process.env.ORCH_DIR = orch
+    }
+
+    const host = "github.example.org"
+    Object.assign(f.state.pr, { url: `https://${host}/test/repo/pull/7` })
+    f.save()
+    const calls: string[] = []
+    const fallback = currentRunner()
+    const unavailable = { code: 1, stdout: "", stderr: "error connecting to api.github.com", timedOut: false }
+    const sweep = () =>
+      withRun(
+        (argv, opts) => {
+          if (argv[0] === "git" && argv.join(" ").endsWith("remote get-url origin")) {
+            return { code: 0, stdout: `https://${argv[2] === other ? host : "github.com"}/test/repo.git\n`, stderr: "", timedOut: false }
+          }
+          if (argv[0] === "git" && argv[3] === "config" && argv[4] === "--get-regexp") {
+            return { code: 1, stdout: "", stderr: "", timedOut: false }
+          }
+          if (argv[0] === "git" && argv[3] === "remote" && argv.length === 4) {
+            return { code: 0, stdout: "origin\n", stderr: "", timedOut: false }
+          }
+          if (argv[0] === process.env.GH) {
+            calls.push(opts?.cwd ?? "")
+            if (opts?.cwd !== other) return unavailable
+            if (argv[1] === "repo") return { code: 0, stdout: JSON.stringify({ url: `https://${host}/test/repo` }), stderr: "", timedOut: false }
+          }
+          return fallback(argv, opts)
+        },
+        () => sweepRouting(f.dir, NOW),
+      )
+    const errors = await sweepErrors(() =>
+      inTick
+        ? withGhTick(async () => {
+            recordGhNetworkResult(unavailable, "github.com")
+            await sweep()
+          })
+        : sweep(),
+    )
+    assert.equal(errors.length, 1, errors.join(""))
+    assert.match(errors[0], /연결.*보류/)
+    assert.equal(calls.filter((cwd) => cwd === f.dir).length, inTick ? 0 : 1)
+    assert.equal(calls.includes(same), false)
+    assert.equal(calls.includes(other), true)
+    const row = JSON.parse(readFileSync(join(other, ".orch/state/routing-log.jsonl"), "utf8"))
+    assert.equal(row.pr, 7)
+  })
+}
+
+test("묶음 조회가 GitHub API 한도에 걸리면 이전 캐시를 보존하고 브랜치별 호출 없이 한 줄만 알린다", async (t) => {
+  cacheOn(t)
+  f.history(launch({ dispatch: "ctx_saved", branch: "feat/saved" }))
+  assert.deepEqual(await sweepErrors(), [])
+  const cacheFile = join(f.dir, ".orch/state/routing-closed.json")
+  const before = readFileSync(cacheFile, "utf8")
   f.history(launch(), launch({ dispatch: "ctx_b", branch: "feat/b" }))
   f.state.limit = "graphql"
   f.save()
   const errors = await sweepErrors()
-  assert.deepEqual(errors, ["ROUTING-LOG-FAIL sweep GitHub API 한도에 걸려 훑기를 멈췄다. 남은 브랜치 2개는 다음 훑기에서 읽는다\n"])
+  assert.deepEqual(errors, ["ROUTING-LOG-FAIL sweep GitHub API 한도에 걸려 훑기를 멈췄다. 남은 브랜치 3개는 다음 훑기에서 읽는다\n"])
   assert.equal(f.calls().filter((args) => args[0] === "pr").length, 0)
+  assert.equal(readFileSync(cacheFile, "utf8"), before)
   assert.deepEqual(f.rows(), [])
 })
 

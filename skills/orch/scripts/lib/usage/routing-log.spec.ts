@@ -6,6 +6,7 @@ import { afterEach, beforeEach, type TestContext } from "node:test"
 import { test as commandTest } from "../../../tests/helpers/command-test.ts"
 import { withRepoPathGit } from "../../../tests/helpers/repo-path-test.ts"
 import { budgetGh } from "../github/gh-budget.ts"
+import { BATCH, closedPrs } from "./closed-prs.ts"
 import { withGitHub } from "../github/port.ts"
 import {
   MAX_MESSAGE_LIMIT,
@@ -1984,6 +1985,24 @@ test("브랜치 목록을 읽다 GitHub 한도에 걸리면 남은 브랜치 수
   const lines = await stderrOf(t, () => sweepRouting(f.dir, Date.parse("2026-11-06T03:00:00Z")))
   assert.deepEqual(lines, ["ROUTING-LOG-FAIL sweep GitHub API 한도에 걸려 훑기를 멈췄다. 남은 브랜치 2개는 다음 훑기에서 읽는다\n"])
   assert.deepEqual(f.rows(), [])
+})
+
+test("개별 브랜치를 다시 읽다가 연결이 끊기면 뒤의 브랜치는 건너뛰고 성공한 묶음만 캐시에 남긴다", async (t) => {
+  t.mock.method(Date, "now", () => Date.parse("2026-11-06T03:00:00Z"))
+  const before = process.env.ORCH_GH_CACHE
+  process.env.ORCH_GH_CACHE = "1"
+  t.after(() => {
+    if (before === undefined) delete process.env.ORCH_GH_CACHE
+    else process.env.ORCH_GH_CACHE = before
+  })
+  const branches = new Map(Array.from({ length: BATCH + 2 }, (_, i) => [`feat/${i}`, launch({ dispatch: `ctx_${i}` })]))
+  f.github.failNext("pulls.closedByHeads", { kind: "exit", stderr: "gh: Bad Gateway (HTTP 502)" })
+  f.github.failNext("pulls.list", { kind: "timeout" })
+  assert.throws(() => closedPrs(f.dir, branches), /gh pr list/)
+  const calls = f.github.calls.filter((call) => call.method === "pulls.list")
+  assert.equal(calls.length, 1)
+  const cache = JSON.parse(readFileSync(join(f.dir, ".orch/state/routing-closed.json"), "utf8"))
+  assert.deepEqual(Object.keys(cache), [`ctx_${BATCH}\nfeat/${BATCH}`, `ctx_${BATCH + 1}\nfeat/${BATCH + 1}`])
 })
 
 test("끝난 지 30일이 지난 PR 도 그 브랜치에서 최근에 띄운 실행이 있으면 훑기가 남긴다", async (t) => {
