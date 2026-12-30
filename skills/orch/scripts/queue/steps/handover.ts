@@ -27,7 +27,7 @@ import { queueLockOwner } from "../../lib/queue/queue-lock.ts"
 import { TURN_PHASES } from "../../lib/queue/queue-turn.ts"
 import { stateFile } from "../../lib/state-layout.ts"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
-import { joinable, joinFile, queueRun, readJoin } from "./join.ts"
+import { joinable, joinFile, joinsClosed, queueRun, readJoin } from "./join.ts"
 import { addsMigration } from "./migrations.ts"
 import type { Options, StepContext, StepState } from "./model.ts"
 import { Usage } from "./model.ts"
@@ -103,7 +103,7 @@ function hostOf(state: StepState, owner: { pid: number; identity: string }): Hos
     try {
       const [dir, text] = folders.read((path) => [join(path, name), readFileSync(join(path, name, HOST_FILE), "utf8")])
       const host = parseJoinHost(JSON.parse(text))
-      if (host && host.pid === owner.pid && sameIdentity(host.identity, owner.identity)) return { dir, pid: owner.pid, run: host.run, terms: host.terms }
+      if (host && host.pid === owner.pid && sameIdentity(host.identity, owner.identity) && !joinsClosed(dir)) return { dir, pid: owner.pid, run: host.run, terms: host.terms }
     } catch {
       // 소개 파일이 없는 옛 큐이거나 그사이 끝난 큐다
     }
