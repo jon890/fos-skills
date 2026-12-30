@@ -9,6 +9,7 @@ import { join, resolve } from "node:path"
 import { profilesRoot } from "../accounts/claude-profile.ts"
 import { readSessionFile, type SessionFileReader } from "./session-files.ts"
 import type { SessionUsage, TokenReader, Tokens, Window } from "../../core/token-reader.ts"
+import { claudeActivity, includeActivity } from "./activity.ts"
 import { usageOf } from "./session-usage.ts"
 
 const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0)
@@ -55,7 +56,7 @@ export function claudeSessionFiles(dir: string): string[] {
 
 type SessionTurn = { id: string; at: number; model: string | null; tokens: Tokens }
 
-function parseTurns(text: string): SessionTurn[] {
+function parseTurns(text: string) {
   const turns = new Map<string, SessionTurn>()
   for (const line of text.split("\n")) {
     if (!line.includes('"usage"')) continue
@@ -76,7 +77,7 @@ function parseTurns(text: string): SessionTurn[] {
       tokens: { input: num(usage.input_tokens), output: num(usage.output_tokens), cache_read: num(usage.cache_read_input_tokens), cache_write: num(usage.cache_creation_input_tokens) },
     })
   }
-  return [...turns.values()]
+  return { turns: [...turns.values()], spans: claudeActivity(text) }
 }
 
 export function claudeUsage(w: Window, readFile: SessionFileReader = readSessionFile): SessionUsage | null {
@@ -90,7 +91,9 @@ export function claudeUsage(w: Window, readFile: SessionFileReader = readSession
       read.add(real)
       const sub = file.split(/[\\/]/).at(-2) === "subagents"
       try {
-        for (const turn of readFile(real, parseTurns)) if (turn.at >= w.from && turn.at < w.until) seen.set(turn.id, { ...turn, sub })
+        const parsed = readFile(real, parseTurns)
+        includeActivity(w, parsed.spans)
+        for (const turn of parsed.turns) if (turn.at >= w.from && turn.at < w.until) seen.set(turn.id, { ...turn, sub })
       } catch {
         continue
       }

@@ -905,7 +905,7 @@ test("PR 하나의 비용은 머지된 PR 가운데 비용을 아는 수로 나�
   const { total } = tasksJson(s, c, "all", "this-week")[0]
   assert.deepEqual(total.cost, { value: 85, missing: 1 })
   assert.deepEqual(total.tokens, { value: M(14_000_000, 30_000_000), missing: 1 })
-  assert.deepEqual(total.merge_minutes_median, { value: 80 })
+  assert.deepEqual(total.merge_minutes_median, { value: null, reason: "기록 없음" })
 })
 
 test("끝난 PR 이 없는 기간의 비용과 시간은 0 이 아니라 이유를 낸다", () => {
@@ -1131,7 +1131,7 @@ test("메인이 넘겨받은 작업은 같은 워크트리와 브랜치의 최�
   claudeSession(original.worktree, "worker", [{ at: NOW - HOUR / 2, input: 1_000_000 }])
   assert.deepEqual(
     activeOf().map((r) => [r.key, r.cost.value, r.minutes.value]),
-    [["moved", 5, 60]],
+    [["moved", 5, null]],
   )
   assert.deepEqual(
     snapshot(ctx())
@@ -1239,7 +1239,7 @@ test("다시 띄운 작업은 띄우기 기록이 둘 다 남아 있어도 한 �
     const rows = activeOf()
     assert.deepEqual(
       rows.map((r) => [r.key, r.cost.value, r.minutes.value]),
-      [["live1", 15, 60]],
+      [["live1", 15, null]],
     )
   }
 })
@@ -1538,4 +1538,33 @@ test("끝난 PR 이 아직 없어도 진행 중 작업이 있는 저장소를 �
       ["gone", "기록 없음"],
     ],
   )
+})
+
+test("하루를 걸쳐 재개한 작업에서 겹친 도구와 모델 시간을 한 번만 세고 답변 대기를 빼며 완료 뒤에도 같은 값을 낸다", () => {
+  const first = live("live1", NOW - 23 * HOUR, "claude")
+  write(b, "launch-history.jsonl", [first])
+  const project = join(dir, "home", ".claude", "projects", claudeProjectName(first.worktree))
+  mkdirSync(project, { recursive: true })
+  const events = [
+    { type: "api-request", id: "req", timestamp: iso(NOW - 22 * HOUR) },
+    { type: "assistant", requestRef: "req", timestamp: iso(NOW - 21 * HOUR) },
+    { type: "call-started", name: "AskUserQuestion", toolUseId: "wait", timestamp: iso(NOW - 20 * HOUR) },
+    { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "wait" }] }, timestamp: iso(NOW - 3 * HOUR) },
+    { type: "call-started", name: "Bash", toolUseId: "build", timestamp: iso(NOW - 2 * HOUR) },
+    { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "build" }] }, timestamp: iso(NOW - HOUR) },
+  ]
+  writeFileSync(join(project, "main.jsonl"), events.map((x) => JSON.stringify(x)).join("\n"))
+  writeFileSync(
+    join(project, "sub.jsonl"),
+    events
+      .slice(0, 2)
+      .map((x, i) => JSON.stringify({ ...x, timestamp: iso(NOW - (1.5 - i) * HOUR) }))
+      .join("\n"),
+  )
+  assert.equal(activeOf()[0].minutes.value, 150)
+  write(b, "routing-log.jsonl", [record("test/beta", 77, iso(NOW - 1), { minutes_waiting_user_to_end: 900 }, [run("live1", NOW - 23 * HOUR, opus, null, { opened_pr: true })])])
+  const c = ctx(),
+    s = snapshot(c)
+  assert.equal(tasksJson(s, c, b, "all")[0].done[0].minutes.value, 150)
+  assert.equal(taskCardsJson(s, c, b, "all", null).cards[0].tasks[0].minutes.value, 150)
 })

@@ -9,6 +9,7 @@ import { readdirSync, realpathSync } from "node:fs"
 import { homedir } from "node:os"
 import { join, resolve } from "node:path"
 import type { SessionUsage, TokenReader, Tokens, Window } from "../../core/token-reader.ts"
+import { includeActivity, waiting, type Span } from "./activity.ts"
 import { usageOf, type UsageTurn } from "./session-usage.ts"
 import { readSessionFile, type SessionFileReader } from "./session-files.ts"
 
@@ -55,14 +56,22 @@ function parseRollout(text: string) {
   const start = Date.parse(meta?.payload?.timestamp ?? meta?.timestamp)
   if (meta?.type !== "session_meta" || typeof cwd !== "string" || !Number.isFinite(start)) return null
   const turns: Array<{ at: number; model: string | null; tokens: CodexCounts }> = []
+  const spans: Span[] = []
   let model: string | null = null
   for (const line of lines) {
     const context = line.includes('"turn_context"')
-    if (!context && !line.includes('"total_token_usage"')) continue
+    if (!context && !line.includes('"item_completed"') && !line.includes('"total_token_usage"')) continue
     try {
       const row = JSON.parse(line)
       if (context && row?.type === "turn_context") {
         if (typeof row.payload?.model === "string") model = row.payload.model
+        continue
+      }
+      const p = row?.payload
+      if (row?.type === "event_msg" && p?.type === "item_completed") {
+        const item = p.item
+        if (["Reasoning", "AgentMessage", "CommandExecution", "McpToolCall", "FileChange", "WebSearch", "DynamicToolCall"].includes(item?.type) && !waiting(item.tool ?? item.name, item.command))
+          spans.push([p.started_at_ms, p.completed_at_ms])
         continue
       }
       const usage = row?.payload?.info?.total_token_usage
@@ -72,7 +81,7 @@ function parseRollout(text: string) {
       continue
     }
   }
-  return { cwd: resolve(cwd), start, sub: typeof meta.payload.source === "object" && meta.payload.source !== null, turns }
+  return { spans, cwd: resolve(cwd), start, sub: typeof meta.payload.source === "object" && meta.payload.source !== null, turns }
 }
 
 export function codexUsage(w: Window, readFile: SessionFileReader = readSessionFile): SessionUsage | null {
@@ -107,6 +116,7 @@ export function codexUsage(w: Window, readFile: SessionFileReader = readSessionF
         }
         if (!rollout || rollout.cwd !== worktree || !(rollout.start >= w.from && rollout.start < w.until)) continue
         // 집계를 끝낼 시각 뒤의 누적값은 다른 일의 토큰이라 until 앞의 token_count 까지만 센다.
+        includeActivity(w, rollout.spans)
         let before = ZERO_CODEX_COUNTS
         for (const turn of rollout.turns) {
           if (!(turn.at < w.until)) continue

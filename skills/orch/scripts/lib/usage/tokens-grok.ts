@@ -6,6 +6,9 @@
 //     턴은 모델 호출 수십 번을 묶은 굵은 단위라 기간을 걸치는 턴은 endedAt 이 든 쪽에 통째로 넣는다. 끝나지 않은 턴은 usage.json 에 없다.
 // 맞는 턴이 하나도 없으면 null 이다(읽지 못함).
 import { readdirSync, realpathSync } from "node:fs"
+import { basename } from "node:path"
+import { includeActivity } from "./activity.ts"
+import { grokActivity, grokRequests } from "./grok-events.ts"
 import { homedir } from "node:os"
 import { join, resolve } from "node:path"
 import type { SessionUsage, TokenReader, Tokens, Window } from "../../core/token-reader.ts"
@@ -91,13 +94,15 @@ export function grokTurns(dir: string, readFile: SessionFileReader = readSession
   }
 }
 
-export function grokUsage(w: Window, readFile?: SessionFileReader): SessionUsage | null {
+export function grokUsage(w: Window, readFile: SessionFileReader = readSessionFile): SessionUsage | null {
   const turns: GrokTurn[] = []
   const seen = new Set<string>()
+  const requests = w.activity ? grokRequests(grokHome(), readFile) : null
   for (const dir of grokSessionDirs(w.worktree)) {
     const real = realOr(dir)
     if (seen.has(real)) continue
     seen.add(real)
+    if (requests) includeActivity(w, grokActivity(real, requests.get(basename(real)) ?? [], readFile))
     for (const turn of grokTurns(real, readFile)) if (turn.at >= w.from && turn.at < w.until) turns.push(turn)
   }
   return usageOf(turns)

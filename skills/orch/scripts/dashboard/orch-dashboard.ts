@@ -23,7 +23,7 @@ import { accountKey, createAccountNameReader } from "../lib/usage/account-names.
 import { createPrTitleReader } from "../lib/usage/dashboard-pr-titles.ts"
 import { diagnosisJson, overviewJson, PERIODS, READING, reposJson, snapshot, taskCardsJson, taskLogJson, tasksJson, tasksReading, type Context, type Period } from "../lib/usage/dashboard-data.ts"
 import { readRoutingPolicy, routingRecommendation } from "../lib/usage/routing-policy.ts"
-import type { TaskTokenRequest, TaskTokenResult } from "./task-tokens.ts"
+import type { HistoryRequest, HistoryResult, TaskTokenRequest, TaskTokenResult } from "./task-tokens.ts"
 import { renderHelp } from "../lib/help/format.ts"
 import { DASHBOARD } from "../lib/help/tools.ts"
 
@@ -38,6 +38,7 @@ type DashboardSnapshot = {
   readAt: number
   ctx: Context
   data: ReturnType<typeof snapshot>
+  sent: Set<string>
   tokensStarted: boolean
   tokenError?: Error
 }
@@ -98,8 +99,16 @@ export function main(argv: string[], onStop: OnStop = onSignals, currentTime = D
     if (!tokenWorker) {
       const worker = new Worker(new URL("./task-tokens.ts", import.meta.url))
       tokenWorker = worker
-      worker.on("message", ({ id, active, coordinatorTurns }: TaskTokenResult) => {
-        if (cached?.id !== id) return
+      worker.on("message", (message: TaskTokenResult | HistoryResult) => {
+        if (cached?.id !== message.id) return
+        if ("results" in message) {
+          for (const [key, value] of message.results) {
+            cached.data.measured.set(key, value)
+            cached.data.pending.delete(key)
+          }
+          return
+        }
+        const { active, coordinatorTurns } = message
         cached.data.setActiveRecords(active)
         for (const [repo, turns] of coordinatorTurns) cached.ctx.coordinatorTurns!.set(repo, turns)
       })
@@ -110,6 +119,18 @@ export function main(argv: string[], onStop: OnStop = onSignals, currentTime = D
     }
     const { now, home, prices, coordinatorTurns } = current.ctx
     tokenWorker.postMessage({ id: current.id, data: current.data.data, now, home, prices, coordinatorTurns: coordinatorTurns! } satisfies TaskTokenRequest)
+  }
+
+  function startHistory(current: DashboardSnapshot) {
+    const jobs = current.data.pending
+    if (!jobs.size) return false
+    startTaskTokens(current)
+    const next = new Map([...jobs].filter(([key]) => !current.sent.has(key)))
+    if (next.size) {
+      tokenWorker!.postMessage({ id: current.id, jobs: next } satisfies HistoryRequest)
+      for (const key of next.keys()) current.sent.add(key)
+    }
+    return true
   }
 
   const handle = (req: IncomingMessage, res: ServerResponse) => {
@@ -142,7 +163,7 @@ export function main(argv: string[], onStop: OnStop = onSignals, currentTime = D
       if (!cached || now - cached.ctx.now >= SNAPSHOT_TTL_MS) {
         const ctx: Context = { now, prices: modelPrices(), home, coordinator, memo, readSessionFile, coordinatorTurns: new Map() }
         const data = snapshot(ctx)
-        cached = { id: ++snapshotId, readAt: Date.now(), ctx, data, tokensStarted: false }
+        cached = { id: ++snapshotId, readAt: Date.now(), ctx, data, sent: new Set(), tokensStarted: false }
       }
       const { readAt, ctx, data: s } = cached
       let body: unknown
@@ -166,7 +187,7 @@ export function main(argv: string[], onStop: OnStop = onSignals, currentTime = D
           const reading = tasksReading(groups)
           if (reading) startTaskTokens(cached)
           const readingTitles = readPrTitles(groups.flatMap(({ active, done }) => [...active, ...done]))
-          if (reading || readingTitles) res.setHeader("x-orch-tasks-reading", "1")
+          if (startHistory(cached) || reading || readingTitles) res.setHeader("x-orch-tasks-reading", "1")
         }
         body = groups
       } else if (url.pathname === "/api/tasks/cards") {
@@ -176,7 +197,7 @@ export function main(argv: string[], onStop: OnStop = onSignals, currentTime = D
           const reading = cards.active.some((task) => "reason" in task.cost && task.cost.reason === READING)
           if (reading) startTaskTokens(cached)
           const readingTitles = readPrTitles([...cards.active, ...cards.cards.flatMap(({ tasks }) => tasks)])
-          if (reading || readingTitles) res.setHeader("x-orch-tasks-reading", "1")
+          if (startHistory(cached) || reading || readingTitles) res.setHeader("x-orch-tasks-reading", "1")
         }
         body = cards
       } else if (url.pathname === "/api/tasks/log") body = taskLogJson(s, url.searchParams.get("repo") ?? "", url.searchParams.get("key") ?? "", ctx, req.method === "HEAD" ? 0 : undefined)

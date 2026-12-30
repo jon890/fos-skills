@@ -178,3 +178,28 @@ test("한 응답의 스트리밍 줄이 기간 경계에 걸쳐도 이어진 두
   assert.deepEqual(sessionTokens("claude", window), { input: 1, output: 10, cache_read: 100, cache_write: 5 })
   assert.deepEqual(sessionTokens("claude", { worktree, from: window.until, until: Date.parse("2026-12-11T03:00:00Z") }), { input: 1, output: 10, cache_read: 100, cache_write: 5 })
 })
+
+test("Codex는 긴 명령을 그대로 세고 CI 대기와 재개 전 공백은 세지 않는다", () => {
+  const dirName = join(dir, "home", ".codex", "sessions", "2026/12/11")
+  mkdirSync(dirName, { recursive: true })
+  const event = (type: string, start: number, end: number, command?: string) => ({
+    type: "event_msg",
+    payload: { type: "item_completed", item: { type, command }, started_at_ms: window.from + start, completed_at_ms: window.from + end },
+  })
+  writeFileSync(
+    join(dirName, "rollout-test.jsonl"),
+    lines([
+      { type: "session_meta", payload: { cwd: worktree, timestamp: new Date(window.from).toISOString() } },
+      event("Reasoning", 0, 3000),
+      event("CommandExecution", 3000, 1800000, "npm test"),
+      event("CommandExecution", 1800000, 3000000, "orch queue gate 3 --wait"),
+      event("AgentMessage", 3500000, 3800000),
+    ]),
+  )
+  const activity: [number, number][] = []
+  sessionTokens("codex", { ...window, activity })
+  assert.deepEqual(
+    activity.map(([a, b]) => b - a),
+    [3000, 1797000, 100000],
+  )
+})
