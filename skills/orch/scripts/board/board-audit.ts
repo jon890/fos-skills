@@ -208,7 +208,7 @@ export function audit(repo: string, file: string, reader: AuditReader, now: Date
     const bare = scope.bare(item, rawSteps)
     const steps = withLocalPrScope(rawSteps, bare)
     const stageSteps = eventNumbers(item)
-    const ignored = own ? ignoredPrs(repo, item, links) : new Set<string>()
+    const ignored = ignoredPrs(repo, item, links)
     const skipPrs = new Set([...undonePrs(item), ...ignored])
     const outside = stepsOf(item as Item).outside
     const interim = own ? outside.filter(({ line }) => !line.done && line.text.startsWith(INTERIM)) : []
@@ -232,7 +232,8 @@ export function audit(repo: string, file: string, reader: AuditReader, now: Date
       for (const { step, pr } of tagged) note([pr], at(step))
       for (const { line } of interim) note(refsIn(line.text), `${item.id} 의 중간 과정`)
     }
-    const scoped = scopedSteps(item, plain, bare, scope.defaultHost)
+    const undone = prNumbers(item["auto-undone"])
+    const scoped = scopedSteps(item, plain, bare, scope.defaultHost, (pr) => prRepositoryKey(pr) === scope.currentKey() && (ignored.has(pr.number) || undone.has(pr.number)))
     reader.collect?.(
       item,
       [...places.keys()],

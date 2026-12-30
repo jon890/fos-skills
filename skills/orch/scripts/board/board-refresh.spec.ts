@@ -257,6 +257,7 @@ test("보드 갱신은 호스트와 저장소가 다른 같은 번호의 PR 을 
     { id: "linked", status: "doing", details: ["1. [wait: PR example/tools#7 머지] 설치 확인"] },
     { id: "enterprise", status: "doing", details: ["1. https://git.example.com/example/tools/pull/7 검토"] },
     { id: "missing", status: "doing", "request-to": "other", details: ["1. [wait: PR #7 머지] 결과 확인"] },
+    { id: "undone", status: "doing", "auto-undone": "7", details: ["1. [wait: PR github.com/example/app#7 머지] 되돌린 결과 확인"] },
   ])
   git(tmp, "remote", "add", "origin", "https://github.com/example/app.git")
   const seen: [string, string][] = []
@@ -270,6 +271,7 @@ test("보드 갱신은 호스트와 저장소가 다른 같은 번호의 PR 을 
         }
         if (q === null) return ok({ resources: { graphql: { limit: 5000, remaining: 5000, reset: Date.now() / 1000 + 100 } } })
         const name = /name:"([^"]+)"/.exec(q)?.[1] ?? ""
+        if (q.includes("pullRequest(number:")) assert.doesNotMatch(q, /name:"app"/)
         seen.push([host, name])
         const value = { ...pr(7).value, state: name === "tools" ? "MERGED" : "OPEN" }
         return ok({ data: { r0: { value }, rateLimit: { cost: 1 } } })

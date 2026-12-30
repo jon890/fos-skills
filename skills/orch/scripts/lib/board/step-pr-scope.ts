@@ -85,14 +85,24 @@ export function stepPrScope(repo: string, file: string) {
     const [target] = remotes.values()
     return local && prRepositoryKey(local) === prRepositoryKey(target) ? "local" : target
   }
-  return { bare, owner: owner === null || owner === here, defaultHost: () => originOf(owner ?? here)?.host, currentHost: () => originOf(here)?.host }
+  const currentKey = () => {
+    const current = originOf(here)
+    return current ? prRepositoryKey(current) : null
+  }
+  return { bare, owner: owner === null || owner === here, defaultHost: () => originOf(owner ?? here)?.host, currentHost: () => originOf(here)?.host, currentKey }
 }
 
 export function withLocalPrScope(steps: BoardStep[], bare: BarePrScope): BoardStep[] {
   return bare === "local" ? steps : steps.map((step) => ({ ...step, localPrs: false }))
 }
 
-export function scopedSteps(item: Record<string, unknown>, steps: BoardStep[], bare: BarePrScope, host: () => string | undefined): { rows: ScopedStep[]; unknown: BoardStep[] } {
+export function scopedSteps(
+  item: Record<string, unknown>,
+  steps: BoardStep[],
+  bare: BarePrScope,
+  host: () => string | undefined,
+  excluded: (target: ScopedPr) => boolean,
+): { rows: ScopedStep[]; unknown: BoardStep[] } {
   const rows: ScopedStep[] = []
   const unknown: BoardStep[] = []
   const events = eventNumbers(item)
@@ -112,6 +122,7 @@ export function scopedSteps(item: Record<string, unknown>, steps: BoardStep[], b
         continue
       }
       const target = { ...remote, number: ref.number }
+      if (excluded(target)) continue
       targets.set(scopedPrKey(target), target)
       if (actionable?.number === ref.number && actionable.repo === ref.repo && actionable.host === ref.host)
         action = { key: scopedPrKey(target), kind: mark?.mark === "wait" && mark.body ? "release" : "done" }

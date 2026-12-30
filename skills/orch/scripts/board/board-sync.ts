@@ -148,7 +148,7 @@ import { followLinks, ignoredPrs, recordWaiting, recordUnmatched, recordUnpicked
 import { itemsOfRepo, readBoard } from "../lib/board/board.ts"
 import type { BoardItem, BoardStep } from "../core/board.ts"
 import { absorbedIds, detailLines, isWorkerReportStep, reflectedPrs } from "../core/board.ts"
-import { scopedPrKey } from "../core/board-pr-reference.ts"
+import { prRepositoryKey, scopedPrKey } from "../core/board-pr-reference.ts"
 import { hasBareStepPr, hasScopedStepPr, readScopedPr, scopedSteps, stepPrScope, withLocalPrScope } from "../lib/board/step-pr-scope.ts"
 import { existsSync, readFileSync, realpathSync } from "node:fs"
 import { resolve } from "node:path"
@@ -830,7 +830,14 @@ export function main(argv: string[]): number {
     const stepsOfItem = () => withLocalPrScope(itemSteps(item), bare)
     // 저장소가 특정된 단계만 따로 반영한다. 이 결과를 다른 PR 의 반영 기록과 섞으면 같은 번호의 PR 을 되돌릴 때 함께 풀린다.
     if ((scope.owner || repoItems.has(id)) && autoAdvance !== null && (item.status === "doing" || item.status === "wait")) {
-      const scoped = scopedSteps(item, stepsOfItem(), bare, () => look.ask("step-pr-host", scope.defaultHost))
+      const undone = prNumbers(item["auto-undone"])
+      const scoped = scopedSteps(
+        item,
+        stepsOfItem(),
+        bare,
+        () => look.ask("step-pr-host", scope.defaultHost),
+        (pr) => prRepositoryKey(pr) === look.ask("step-pr-local-key", scope.currentKey) && (undone.has(pr.number) || q.ignored({ ...item, id }).has(pr.number)),
+      )
       const edits: BoardOp[] = []
       const copy: Board = { items: [structuredClone(item) as Item] }
       for (const step of scoped.unknown) out(`board-sync: ${id} ${step.number}번 PR 저장소를 모름. 소유자/저장소#번호 또는 PR 주소를 적는다`)

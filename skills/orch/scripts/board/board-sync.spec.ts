@@ -1531,6 +1531,20 @@ test("로컬 리뷰가 끝나도 다른 저장소나 저장소를 모르는 PR �
   }
 })
 
+test("저장소가 붙은 로컬 PR 도 제외와 되돌림을 지키고 다른 저장소의 같은 번호는 따로 반영한다", async () => {
+  gitRepo()
+  git(tmp, "remote", "add", "origin", "https://github.com/example/app.git")
+  setStates({ 7: "MERGED" })
+  withRun(repoRunner, () => updateFollowState(tmp, (state) => setRecord(state, "ignored", "7", { state: "ignored", mergedAt: "", stages: [], notified: null })))
+  const details = [step("1. [wait: PR example/app#7 머지] 확인", false), step("2. github.com/example/tools#7 머지", false), step("3. git.example.com/example/app#7 머지", false)]
+  const got = await sync([
+    { id: "ignored", status: "doing", details },
+    { id: "undone", status: "doing", "auto-undone": "7", details },
+  ])
+  assert.equal(got.code, 0, got.result.stderr)
+  for (const id of ["ignored", "undone"]) assert.deepEqual(got.board[id].details, [details[0], { ...details[1], done: true }, { ...details[2], done: true }], id)
+})
+
 test("배포 단계까지 끝난 뒤 다시 연 수동 단계는 그 PR 의 배포가 성공해 있어도 끝내지 않고 항목을 닫지 않는다", async () => {
   gitRepo()
   const sha = git(tmp, "rev-parse", "HEAD")
