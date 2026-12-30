@@ -97,7 +97,10 @@ if (is('orchestration', 'dispatch-show')) {
   if (failed) print(failed === 'gone' ? JSON.stringify({ ok: false, error: { code: 'task_not_found', message: 'gone' } }) : 'connection lost', 1)
   out({ dispatch: (state.latest_of || {})[opt('--task')] || state.latest || null })
 }
-if (is('orchestration', 'task-list')) out({ tasks: state.follow_tasks || [] })
+if (is('orchestration', 'task-list')) {
+  if (state.follow_cursor && !opt('--cursor')) out({ tasks: [{ id: 'task_other' }], page: { nextCursor: 'next' } })
+  out({ tasks: state.follow_tasks || [] })
+}
 if (is('orchestration', 'run-current')) out({ runId: state.current_run ?? null })
 // mailboxes 는 메일함(--terminal)마다의 글이다. 주지 않으면 어느 메일함에나 inbox 가 있다
 if (is('orchestration', 'inbox')) out({ messages: state.mailboxes ? state.mailboxes[opt('--terminal')] || [] : state.inbox || [] })
@@ -1969,6 +1972,14 @@ describe("Orca 후속 일과 기록", () => {
     assert.deepEqual(linked(), ["ctx_1 ctx_new"])
     assert.equal(sent().length, 1)
     assert.deepEqual(lines("launch"), [])
+  })
+
+  test("새로 시작한 후속 작업이 Task 목록의 둘째 페이지에 있어도 기록한다", async () => {
+    freshFollowUp((st) => (st.follow_cursor = true))
+    const result = await send("--spec", join(tmp, "next.md"))
+    assert.equal(result.code, 0, both(result))
+    assert.deepEqual(linked(), ["ctx_1 ctx_new"])
+    assert.equal(sent().length, 1)
   })
 
   for (const [reason, change] of [

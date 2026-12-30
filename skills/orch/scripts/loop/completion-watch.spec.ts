@@ -323,6 +323,7 @@ for (const sample of [
   })
 for (const [name, changes, accepted] of [
   ["원본이 PR 없는 조사면", {}, true],
+  ["Task가 목록의 둘째 페이지에 있으면", { paged: true }, true],
   ["원본이 PR 필수 작업이면", { instruction: "허락: PR 생성." }, false],
   ["원본이 없어졌으면", { missing: true }, false],
   ["원본 경로가 없으면", { unlinked: true }, false],
@@ -331,7 +332,7 @@ for (const [name, changes, accepted] of [
   ["다른 워크트리에서 시작했으면", { worktree: "other-worktree" }, false],
 ] as const) {
   test(`시작 기록이 없는 후속 작업에서 ${name} 완료 보고를 판정한다`, async () => {
-    const sample: { instruction?: string; missing?: boolean; unlinked?: boolean; dispatch?: object; originalRun?: string; worktree?: string } = changes
+    const sample: { instruction?: string; missing?: boolean; unlinked?: boolean; dispatch?: object; originalRun?: string; worktree?: string; paged?: boolean } = changes
     const source = join(repo, "spec-original.md")
     const copy = join(repo, "worker-specs/spec-copy.md")
     mkdirSync(join(repo, ".git"))
@@ -359,7 +360,11 @@ for (const [name, changes, accepted] of [
       { args: ["check", "status,question,merge_ready"], stdout: envelope([]) },
       { args: ["inbox"], stdout: envelope([]) },
       { args: ["worker-show", "followup"], stdout: result(show) },
-      { args: ["task-list"], stdout: result({ tasks: [{ id: "task", run_id: "R", spec }] }) },
+      { args: ["task-list", "--cursor", "next"], stdout: result({ tasks: [{ id: "task", run_id: "R", spec }] }) },
+      {
+        args: ["task-list"],
+        stdout: result(sample.paged ? { tasks: [], page: { nextCursor: "next" } } : { tasks: [{ id: "task", run_id: "R", spec }] }),
+      },
       { args: ["send"], stdout: result({ message: { id: "notice" } }) },
     ])
     await watch()

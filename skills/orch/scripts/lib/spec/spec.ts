@@ -466,6 +466,10 @@ function readAll<K extends string>(args: string[], key: K, onFailure: (reason: s
   return { rows, source }
 }
 
+export function taskRowsInRun(run: string): Record<string, unknown>[] | null {
+  return readAll(["orchestration", "task-list", "--run", run], "tasks")?.rows ?? null
+}
+
 // 살아 있는 dispatch 가 쓰는 지시서의 실경로 집합. 판정할 수 없으면 null 이다.
 //
 // 살아 있는 것:

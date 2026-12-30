@@ -57,7 +57,7 @@ import { continueWorker, openPrOf } from "../lib/worker/continue-worker.ts"
 import { pauseReason } from "../lib/worker/pause.ts"
 import { handoffHold } from "../lib/distribution/handoff-hold.ts"
 import { dispatchRepo } from "../lib/coordinator/main-guard.ts"
-import { assignsMergeToHuman, branchesOf } from "../lib/spec/spec.ts"
+import { assignsMergeToHuman, branchesOf, taskRowsInRun } from "../lib/spec/spec.ts"
 import { parseDoneSeen, type DoneSeen } from "./done-seen.schema.ts"
 import { existsMoved, livePath, readLive } from "../lib/folder-paths.ts"
 import { StateUnavailable } from "../lib/folder-place.ts"
@@ -237,11 +237,7 @@ export async function watchCompletions(repo: string, run: string, base: string, 
   }
   let tasks: Json[] | undefined
   function tasksInRun(): Json[] {
-    if (!tasks) {
-      const listed = orcaJson<Json>(["orchestration", "task-list", "--run", run])
-      tasks = listed.ok && Array.isArray(listed.data.tasks) ? listed.data.tasks : []
-    }
-    return tasks
+    return (tasks ??= taskRowsInRun(run) ?? [])
   }
 
   function followUpNoPr(dispatch: string, task: unknown, shown: Json): boolean {
