@@ -276,10 +276,11 @@ function candidates({ all, row }) {
 const workKey = (task) => JSON.stringify([task.repo, task.key])
 const taskMeta = (task) => [task.repo_name, task.pr ? `#${task.pr}` : task.branch].filter(Boolean).join(' · ')
 const taskCell = (task) => td(el('button', { type: 'button', class: 'link title', title: task.title, 'data-task': workKey(task), onclick: () => showTask(task) }, task.title), el('div', { class: 'sub' }, taskMeta(task)))
-const activeTable = (list) => table(['작업', '모델', '종류', ['지난 시간'], ['비용']], list.map(t => el('tr', {}, taskCell(t), td(model(t.worker)), el('td', { class: 'time' }, rowName(t.row)), n(show(t.minutes, mins)), n(show(t.cost, usd)))), '지금 하는 일이 없어요.')
+const taskMeasure = (v, format) => v?.value === null && v.reason !== '읽는 중' ? el('span', { class: 'none', title: v.reason }, '미확인') : show(v, format)
+const activeTable = (list) => table(['작업', '모델', '종류', ['활동 시간'], ['비용']], list.map(t => el('tr', {}, taskCell(t), td(model(t.worker)), el('td', { class: 'time' }, rowName(t.row)), n(taskMeasure(t.minutes, mins)), n(taskMeasure(t.cost, usd)))), '지금 하는 일이 없어요.')
 const DAY = 1440
-const byAge = (list) => [...list].sort((a, b) => (valueOf(a.minutes) ?? 0) - (valueOf(b.minutes) ?? 0))
-const isStale = (t) => (valueOf(t.minutes) ?? 0) >= DAY
+const byAge = (list) => [...list].sort((a, b) => a.elapsed_minutes - b.elapsed_minutes)
+const isStale = (t) => t.elapsed_minutes >= DAY
 let filter = { model: '', text: '', limit: 20 }
 function tasks({ t }) {
   const done = t.cards.flatMap(c => c.tasks.map(task => ({ ...task, worker: c.worker, card: c.key }))).sort((a, b) => Date.parse(b.ended_at ?? 0) - Date.parse(a.ended_at ?? 0))
@@ -288,8 +289,8 @@ function tasks({ t }) {
   const fill = () => {
     const text = filter.text.trim().toLowerCase()
     const found = done.filter(x => (!filter.model || x.card === filter.model) && (!text || `${x.title} ${taskMeta(x)}`.toLowerCase().includes(text)))
-    box.replaceChildren(table(['작업', '모델', '종류', '크기', '끝난 때', ['걸린 시간'], ['비용']], found.slice(0, filter.limit).map(x => el('tr', {}, taskCell(x), td(model(x.worker)), el('td', { class: 'time' }, rowName(x.row)), td(x.input_size ? sizeName(x.input_size) : none('크기 기록 없음')),
-      el('td', { class: 'time' }, x.ended_at ? when(x.ended_at) : none(), x.status === '머지' ? null : el('div', {}, el('span', { class: 'pill warn' }, x.status))), n(show(x.minutes, mins)), n(show(x.cost, usd)))), '찾은 작업이 없어요.'),
+    box.replaceChildren(table(['작업', '모델', '종류', '크기', '끝난 때', ['활동 시간'], ['비용']], found.slice(0, filter.limit).map(x => el('tr', {}, taskCell(x), td(model(x.worker)), el('td', { class: 'time' }, rowName(x.row)), td(x.input_size ? sizeName(x.input_size) : none('크기 기록 없음')),
+      el('td', { class: 'time' }, x.ended_at ? when(x.ended_at) : none(), x.status === '머지' ? null : el('div', {}, el('span', { class: 'pill warn' }, x.status))), n(taskMeasure(x.minutes, mins)), n(taskMeasure(x.cost, usd)))), '찾은 작업이 없어요.'),
       ...(found.length > filter.limit ? [el('p', {}, el('button', { class: 'link', type: 'button', onclick: () => { filter.limit += 30; fill() } }, `더 보기 (${found.length - filter.limit}건 남음)`))] : []))
   }
   const pick = el('select', { 'aria-label': '모델', onchange: (e) => { filter = { ...filter, model: e.target.value, limit: 20 }; fill() } }, el('option', { value: '' }, '모든 모델'), t.cards.filter(c => c.done_count).map(c => el('option', { value: c.key }, `${c.name} (${c.done_count})`)))

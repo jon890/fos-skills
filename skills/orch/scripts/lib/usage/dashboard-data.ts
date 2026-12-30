@@ -717,6 +717,7 @@ function specTitle(a: Active): string | null {
 function activeTask(s: Snapshot, ctx: Context, d: RepoData, a: ReturnType<Snapshot["readActiveRecords"]>[number]) {
   return {
     ...taskRow(s, ctx, d, a.record, "진행 중", a.minutes),
+    elapsed_minutes: Math.max(0, (ctx.now - Date.parse(a.record.dispatches[0]?.at ?? a.active.anchor.at)) / 60_000),
     ...(a.pending ? { tokens: missing(READING), cost: missing(READING) } : {}),
     key: a.active.launch.dispatch,
     title: specTitle(a.active) ?? (a.active.launch.branch || a.active.launch.task || a.active.launch.dispatch),
