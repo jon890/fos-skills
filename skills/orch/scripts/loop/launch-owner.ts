@@ -1,7 +1,7 @@
 // 부모가 생존 시각을 쓸 수 있도록 프로세스 조회와 보류 알림은 별도 자식에서 한다.
 import { isLoopProcess, registeredRuns, tickPids } from "../lib/coordinator/loop.ts"
-import { coveredRepos } from "../lib/coordinator/main-coordinator.ts"
-import { waitingRepositories } from "../lib/machine/launch-turn.ts"
+import { coveredRepos, launchLoopRuns } from "../lib/coordinator/main-coordinator.ts"
+import { waitingRegistry } from "../lib/machine/launch-turn.ts"
 import { launchWaits } from "../lib/launch/launch-queue.ts"
 import { sendNotice } from "../lib/coordinator/run-notice.ts"
 import { isTestCommand, processes, repoArgOf } from "../lib/queue/queue-process.ts"
@@ -10,16 +10,25 @@ export type Previous = { pid: number; since: number }
 type Check = { runs?: string[]; repo: string; parent: number; slow?: number; previous: Previous[] }
 
 // 설정에 없는 저장소도 앞 담당의 Run이 등록한 요청이면 대신 실행할 수 있다.
-function delegated(check: Check, named: string, pid: number) {
-  if (coveredRepos(check.repo).includes(named)) return true
-  for (const { repo, root, target } of waitingRepositories()) {
+function delegated(check: Check, named: string, pid: number, covered: typeof coveredRepos, localRuns: typeof launchLoopRuns) {
+  if (covered(check.repo).includes(named)) return true
+  const registry = waitingRegistry()
+  if (!registry.complete) return true
+  for (const { repo, root, target } of registry.rows) {
     if (repo !== named && target !== named) continue
     if (repo === check.repo) return true
     const home = process.env.ORCH_DIR
     try {
       if (root === undefined) delete process.env.ORCH_DIR
       else process.env.ORCH_DIR = root
-      if (launchWaits(repo).some((row) => (!row.claimedBy || row.claimedBy === pid) && (!row.originRepo || row.originRepo === check.repo || (row.run && check.runs?.includes(row.run))))) return true
+      let runs: string[] | undefined
+      for (const row of launchWaits(repo)) {
+        if (row.claimedBy && row.claimedBy !== pid) continue
+        if (row.originRepo === check.repo || (row.run && check.runs?.includes(row.run))) return true
+        if (row.originRepo) continue
+        // 이어 띄우기는 출처가 없어도 등록 Run을 이 저장소 자체 루프가 맡았으면 구별할 수 있다.
+        if (!row.run || !(runs ??= localRuns(repo)).includes(row.run)) return true
+      }
     } finally {
       if (home === undefined) delete process.env.ORCH_DIR
       else process.env.ORCH_DIR = home
@@ -28,7 +37,7 @@ function delegated(check: Check, named: string, pid: number) {
   return false
 }
 
-export function holdReason(check: Check, inspect = isLoopProcess, list = processes, resolveRepo = repoArgOf, belongs = delegated): string | null {
+export function holdReason(check: Check, inspect = isLoopProcess, list = processes, resolveRepo = repoArgOf, covered = coveredRepos, localRuns = launchLoopRuns): string | null {
   const { repo, parent, slow, previous } = check
   for (const { pid, since } of previous) {
     if (pid === parent) continue
@@ -43,7 +52,7 @@ export function holdReason(check: Check, inspect = isLoopProcess, list = process
     if (!/(?:^|[/\s])(?:orch-loop|launch-worker|resume-worker|launch-check)\.(?:ts|js)(?:\s|$)/.test(command)) continue
     if (command.includes("orch-loop.") && !/ --(?:tick|foreground|launch-check)(?: |$)/.test(command)) continue
     const named = resolveRepo(command)
-    if (named && named !== repo && !(/(?:launch|resume)-worker\./.test(command) && belongs(check, named, pid))) continue
+    if (named && named !== repo && !(/(?:launch|resume)-worker\./.test(command) && delegated(check, named, pid, covered, localRuns))) continue
     return `앞 실행이 남았거나 담당 저장소를 확인하지 못했다(pid ${pid})`
   }
   return null

@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { holdReason, reportHold } from "./launch-owner.ts"
@@ -30,7 +33,15 @@ test("같은 Run 재시작과 다른 Run 인수 모두 이전 부모가 끝난 �
   assert.deepEqual(events, ["1 10", "목록"])
 })
 
-test("다른 저장소의 무관한 수동 실행은 제외하고 대행 중이거나 소속을 모르는 실행은 기다린다", () => {
+test("다른 저장소의 무관한 수동 실행은 제외하고 대행 중이거나 소속을 모르는 실행은 기다린다", (t) => {
+  const original = process.env.ORCH_MACHINE_DIR
+  const dir = mkdtempSync(join(tmpdir(), "launch-owner-"))
+  process.env.ORCH_MACHINE_DIR = dir
+  t.after(() => {
+    if (original === undefined) delete process.env.ORCH_MACHINE_DIR
+    else process.env.ORCH_MACHINE_DIR = original
+    rmSync(dir, { recursive: true, force: true })
+  })
   for (const script of ["launch-worker", "resume-worker"]) {
     const list = () => [...current, { pid: 7, command: "node " + script + ".ts --repo /away" }]
     for (const named of ["/away", "/repo", null]) {
@@ -39,7 +50,7 @@ test("다른 저장소의 무관한 수동 실행은 제외하고 대행 중이�
         () => false,
         list,
         () => named,
-        () => false,
+        () => [],
       )
       assert.equal(reason === null, named === "/away")
     }
@@ -49,7 +60,7 @@ test("다른 저장소의 무관한 수동 실행은 제외하고 대행 중이�
         () => false,
         list,
         () => "/away",
-        () => true,
+        () => ["/away"],
       ),
     )
   }
