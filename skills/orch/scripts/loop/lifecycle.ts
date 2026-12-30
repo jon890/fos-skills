@@ -1309,8 +1309,10 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
     }
     return next.kind
   }
+  const checks = overlapChecks((r, ms, signal) => executeStart(r, ms, launchCodex, signal))
   // 이 루프가 끝나야 하면(넘겼거나 다른 루프에 잠금을 잃었다) 참이다. 거짓이면 이 진입점을 다시 시도하지 않고 계속 돈다
   const handOverTo = async (target: string, quiet = false): Promise<boolean> => {
+    await checks.stop()
     const outcome = await handOver({
       ctx,
       state,
@@ -1389,7 +1391,6 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
     const registered = readRunEntries(ctx.repo)
     return registered.ok && (!hadRuns || registered.entries.length > 0)
   }
-  const checks = overlapChecks((r, ms) => executeStart(r, ms, launchCodex))
   const checkOwner = async () => {
     const result = await runAsync(
       scriptCommand(ownerScript, [
@@ -1436,6 +1437,7 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
       }
       let step = runsNext()
       while (step === "wait-slow") {
+        await checks.stop()
         await slow
         step = runsNext()
       }
@@ -1570,6 +1572,7 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
       await sleep(ctx.tickSec * 1000)
     }
   } finally {
+    await checks.stop()
     refresh?.close()
     pluginHooks?.close()
     stopTimer()

@@ -138,14 +138,14 @@ export function startGate(tick: string, owns: () => boolean, execute: (r: Reques
   }
 }
 
-export function executeStart(r: Request, timeoutMs: number, codex: (job: CodexJob, env: NodeJS.ProcessEnv) => Promise<boolean>): Promise<RunResult> {
+export function executeStart(r: Request, timeoutMs: number, codex: (job: CodexJob, env: NodeJS.ProcessEnv) => Promise<boolean>, signal?: AbortSignal): Promise<RunResult> {
   const cmd = r.command
   const env: NodeJS.ProcessEnv = { ...r.env }
   for (const name of Object.keys(process.env)) if (!(name in env)) env[name] = undefined
   if (cmd.kind === "codex") return codex(cmd.job, env).then((ok) => ({ code: ok ? 0 : 1, stdout: "", stderr: "", timedOut: false }))
   const [group, action] = cmd.args
   if (!(cmd.kind === "worker" ? group === "orchestration" && action === "worker-start" : group === "terminal" && action === "create")) throw new Error("시작 명령이 아니다")
-  return runAsync([r.env.ORCA || orcaBin(), ...withFull(cmd.args)], { cwd: r.cwd, env, timeoutMs, group: true })
+  return runAsync([r.env.ORCA || orcaBin(), ...withFull(cmd.args)], { cwd: r.cwd, env, timeoutMs, group: true, signal })
 }
 
 function commandEnv() {

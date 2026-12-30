@@ -87,7 +87,7 @@ for (const [label, branches] of [
     assert.equal(check.answers.get("other"), "unsent")
     assert.equal(check.answers.get("retry"), "unsent")
     finished.resolve(ok)
-    await finished.promise
+    await new Promise((resolve) => setImmediate(resolve))
     t.mock.timers.tick(100)
     second.close()
     t.mock.timers.tick(300)
@@ -137,3 +137,62 @@ test("앞 틱에서 응답을 기다리는 우리 확인 자식과 재실행만 
   )
   assert.ok(holdReason(input, undefined, () => [...own, { pid: 13, ppid: 9, command: "node orch-loop.ts --tick" }]))
 })
+
+for (const reason of ["잠금 상실", "마지막 등록 해제", "인계", "인계 실패"]) {
+  test(`${reason} 때 앞 틱의 확인과 명령을 함께 종료한다`, async (t) => {
+    t.mock.timers.enable({ apis: ["setInterval"] })
+    const stopped: string[] = []
+    const wait = (name: string, signal?: AbortSignal) =>
+      new Promise<typeof ok>((resolve) => {
+        signal?.addEventListener("abort", () => {
+          stopped.push(name)
+          resolve(ok)
+        })
+      })
+    const checks = overlapChecks((r, _, signal) => (r.tick === "next" ? Promise.resolve(ok) : wait("명령", signal)))
+    const tick = channel(),
+      check = channel()
+    let lock = true,
+      registered = true
+    const old = checks.begin(
+      "g-1",
+      "/repo",
+      10,
+      () => lock && registered,
+      (opts) => {
+        opts.ipc!(check.child)
+        return wait("확인", opts.signal)
+      },
+    )
+    old.connect(tick.child)
+    tick.child.emit("message", { tick: "g-1", repo: "/repo", branches: [] })
+    t.mock.timers.tick(10)
+    check.request("first")
+    if (reason === "잠금 상실") lock = false
+    if (reason === "마지막 등록 해제") registered = false
+    if (!lock || !registered) {
+      tick.request("refused", "/other")
+      await Promise.resolve()
+      assert.equal(tick.answers.get("refused"), "unsent")
+    }
+    old.close()
+    assert.deepEqual(stopped, [])
+    await checks.stop()
+    assert.deepEqual(stopped.sort(), ["명령", "확인"])
+    if (reason === "인계 실패") {
+      const restored = channel()
+      const next = checks.begin(
+        "next",
+        "/repo",
+        0,
+        () => true,
+        async () => ok,
+      )
+      next.connect(restored.child)
+      restored.child.emit("message", { key: "again", request: { tick: "next", id: "a", repo: "/repo", attempt: 1, until: Date.now() + 1000, command: { kind: "worker", timeoutMs: 1000 } } })
+      await new Promise((resolve) => setImmediate(resolve))
+      assert.equal(restored.answers.get("again"), ok)
+      next.close()
+    }
+  })
+}
