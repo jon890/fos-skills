@@ -85,11 +85,11 @@ const gitRunner = (argv: string[], opts: RunOptions = {}): RunResult => {
   return { code: 0, stdout: `${common}\n`, stderr: "", timedOut: false }
 }
 
-const watch = async () => {
+const watch = async (run = runner) => {
   try {
-    return await withRun(runner, () =>
+    return await withRun(run, () =>
       withRunAsync(
-        async (argv, opts) => runner(argv, opts),
+        async (argv, opts) => run(argv, opts),
         () => withGitHub(gh, () => watchCompletions(repo, "R", "main")),
       ),
     )
@@ -249,6 +249,7 @@ test("status 100행 뒤의 준비 상태는 inbox 에서 읽어 ready 이벤트�
 
 for (const sample of [
   { name: "이전 작업에서 준비한 PR의 머지 알림", accepted: true },
+  { name: "같은 Task의 두 번째 조회가 실패하는 머지 알림", failRepeatedTaskRead: true, accepted: true },
   { name: "다른 서비스의 몫 때문에 한 번 쉬고 다시 읽은 머지 알림", held: true, accepted: true },
   { name: "열린 PR", state: "OPEN" },
   { name: "다른 머지 커밋", commit: "c".repeat(40) },
@@ -267,6 +268,7 @@ for (const sample of [
   name: string
   accepted?: boolean
   held?: boolean
+  failRepeatedTaskRead?: boolean
   state?: string
   commit?: string
   readyHead?: string
@@ -294,7 +296,11 @@ for (const sample of [
     }
     const completed = { ...done("followup"), outcome: "succeeded" }
     const spec = sample.spec ?? `${mergeNotice(7, merge)}\n\n할 일: 이 턴에서 실행한다.`
-    const show = { dispatch: { id: "followup", runId: "R", taskId: "task", followUpOf: "original", ...sample.show } }
+    if (sample.failRepeatedTaskRead) mkdirSync(join(repo, ".git"))
+    const show = {
+      dispatch: { id: "followup", runId: "R", taskId: "task", followUpOf: "original", ...sample.show },
+      ...(sample.failRepeatedTaskRead ? { worker: { worktreeId: `repo::${repo}` } } : {}),
+    }
     const result = (data: unknown) => JSON.stringify({ ok: true, result: data })
     const tasks = sample.tasks ? sample.tasks(spec) : [{ id: "task", spec }]
     bin.setRules("orca", [
@@ -316,7 +322,12 @@ for (const sample of [
       assert.equal(notices().length, 0)
       setMemoryReserve(null)
     }
-    await watch()
+    let taskReads = 0
+    await watch((argv, opts) => {
+      if (sample.failRepeatedTaskRead && argv.includes("task-list") && ++taskReads > 1) return { code: 1, stdout: "", stderr: "일시 조회 실패", timedOut: false }
+      return runner(argv, opts)
+    })
+    if (sample.failRepeatedTaskRead) assert.equal(taskReads, 1)
     assert.deepEqual(state().suspects, sample.accepted ? [] : ["followup"])
     assert.equal(notices().length, sample.accepted ? 0 : 1)
     assert.ok(state().ids.includes("followup"))

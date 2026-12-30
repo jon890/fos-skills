@@ -235,6 +235,16 @@ export async function watchCompletions(repo: string, run: string, base: string, 
     statuses = [...statuses, ...mine]
     classified = classify(fresh, statuses, options)
   }
+  // 같은 틱의 원본 지시서 확인과 머지 확인은 한 번 읽은 Task 를 같이 쓴다.
+  const tasks = new Map<string, ReturnType<typeof taskInRun>>()
+  function taskOf(id: string): ReturnType<typeof taskInRun> {
+    const cached = tasks.get(id)
+    if (cached !== undefined) return cached
+    const task = taskInRun(run, id)
+    tasks.set(id, task)
+    return task
+  }
+
   function followUpKind(dispatch: string, task: unknown, shown: Json): "no-pr" | "review" | null {
     const next = shown.dispatch
     if (typeof task !== "string" || typeof next?.followUpOf !== "string" || next.id !== dispatch || next.taskId !== task || next.runId !== run) return null
@@ -246,7 +256,7 @@ export async function watchCompletions(repo: string, run: string, base: string, 
     const owner = existsSync(join(worktree, ".git")) ? worktree : orcaRepoOf({ ok: true, data: shown })
     const here = commonDirOf(repo)
     if (!here || !owner || commonDirOf(owner) !== here) return null
-    const spec = followUpTaskSpec(taskInRun(run, task), run, dispatch, task, next.followUpOf, next)
+    const spec = followUpTaskSpec(taskOf(task), run, dispatch, task, next.followUpOf, next)
     const source = spec === null ? null : originalWorkerSpec(spec)
     if (!source) return null
     try {
@@ -269,7 +279,7 @@ export async function watchCompletions(repo: string, run: string, base: string, 
     if (!ready) return null
     let spec: unknown
     try {
-      spec = taskInRun(run, task)?.spec
+      spec = taskOf(task)?.spec
     } catch {
       // 머지 알림의 Task 를 조회하지 못했으면 기존 PR 완료 검사로 이어 간다.
       return null
