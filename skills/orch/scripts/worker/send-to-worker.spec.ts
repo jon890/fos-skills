@@ -97,6 +97,12 @@ if (is('orchestration', 'dispatch-show')) {
   if (failed) print(failed === 'gone' ? JSON.stringify({ ok: false, error: { code: 'task_not_found', message: 'gone' } }) : 'connection lost', 1)
   out({ dispatch: (state.latest_of || {})[opt('--task')] || state.latest || null })
 }
+if (is('orchestration', 'task-list')) {
+  if (opt('--cursor') && state.follow_later_fails) print('다음 페이지 조회 실패', 1)
+  if (state.follow_cursor && !opt('--cursor')) out({ tasks: [{ id: 'task_other' }], page: { nextCursor: 'next' } })
+  if (state.follow_later_fails && !opt('--cursor')) out({ tasks: state.follow_tasks || [], page: { nextCursor: 'next' } })
+  out({ tasks: state.follow_tasks || [] })
+}
 if (is('orchestration', 'run-current')) out({ runId: state.current_run ?? null })
 // mailboxes 는 메일함(--terminal)마다의 글이다. 주지 않으면 어느 메일함에나 inbox 가 있다
 if (is('orchestration', 'inbox')) out({ messages: state.mailboxes ? state.mailboxes[opt('--terminal')] || [] : state.inbox || [] })
@@ -128,6 +134,9 @@ if (is('orchestration', 'send')) {
   if (state.send_ambiguous) print('connection lost', 1)
   if (state.fenced && args.includes('--from')) {
     print(JSON.stringify({ ok: false, error: { code: 'consumer_fenced', message: 'run consumer is fenced to another terminal' } }), 1)
+  }
+  if (state.receipt?.delivery === 'started_fresh' && state.follow_tasks === undefined) {
+    state.follow_tasks = [{ id: 'task_new', run_id: opt('--run'), spec: opt('--body') }]
   }
   out(state.receipt || { message: { id: 'msg_sent' } })
 }
@@ -1941,6 +1950,72 @@ describe("Orca 후속 일과 기록", () => {
     })
   }
 
+  function freshFollowUp(change: (state: Json) => void = () => {}): void {
+    follow("started_fresh")
+    const st = readState()
+    st.dispatches.ctx_1.dispatch.taskId = "task_1"
+    Object.assign(st.dispatches.ctx_new.dispatch, { runId: "run_x", taskId: "task_new", followUpOf: "ctx_1" })
+    st.dispatches.ctx_new.worker.worktreeId = st.dispatches.ctx_1.worker.worktreeId
+    change(st)
+    state(st)
+  }
+
+  test("새로 시작한 후속 작업의 배정과 지시서를 확인해 띄우기 기록을 남긴다", async () => {
+    freshFollowUp()
+    const source = join(tmp, "next.md")
+    const result = await send("--spec", source)
+    assert.equal(result.code, 0, both(result))
+    assert.match(result.stdout, /^FOLLOW-UP ctx_1 ctx_new task_new$/m)
+    const record = JSON.parse(readFileSync(join(tmp, "orch/state/launched-workers/ctx_new.json"), "utf8"))
+    assert.equal(record.run, "run_x")
+    assert.equal(record.spec, source)
+    assert.equal(record.worktree, "/w/feat")
+    assert.equal(record.terminal, "term_new")
+    assert.deepEqual(linked(), ["ctx_1 ctx_new"])
+    assert.equal(sent().length, 1)
+    assert.deepEqual(lines("launch"), [])
+  })
+
+  test("새로 시작한 후속 작업이 Task 목록의 둘째 페이지에 있어도 기록한다", async () => {
+    freshFollowUp((st) => (st.follow_cursor = true))
+    const result = await send("--spec", join(tmp, "next.md"))
+    assert.equal(result.code, 0, both(result))
+    assert.deepEqual(linked(), ["ctx_1 ctx_new"])
+    assert.equal(sent().length, 1)
+  })
+
+  test("첫 페이지에서 시작한 후속 작업을 찾으면 뒤 페이지가 실패해도 기록한다", async () => {
+    freshFollowUp((st) => (st.follow_later_fails = true))
+    const result = await send("--spec", join(tmp, "next.md"))
+    assert.equal(result.code, 0, both(result))
+    assert.deepEqual(linked(), ["ctx_1 ctx_new"])
+    assert.equal(lines("orca orchestration task-list").length, 1)
+    assert.equal(sent().length, 1)
+  })
+
+  for (const [reason, change] of [
+    ["작업을 찾기 전 목록 조회가 실패하면", (st: Json) => Object.assign(st, { follow_cursor: true, follow_later_fails: true })],
+    ["배정 조회에 실패하면", (st: Json) => delete st.dispatches.ctx_new],
+    ["다른 배정을 조회하면", (st: Json) => (st.dispatches.ctx_new.dispatch.id = "ctx_other")],
+    ["다른 작업에 속하면", (st: Json) => (st.dispatches.ctx_new.dispatch.taskId = "task_other")],
+    ["다른 Run에 속하면", (st: Json) => (st.dispatches.ctx_new.dispatch.runId = "run_other")],
+    ["다른 배정의 후속이면", (st: Json) => (st.dispatches.ctx_new.dispatch.followUpOf = "ctx_other")],
+    ["워크트리가 다르면", (st: Json) => (st.dispatches.ctx_new.worker.worktreeId = "repo::/w/other")],
+    ["작업 목록에 없으면", (st: Json) => (st.follow_tasks = [])],
+    ["작업의 지시가 다르면", (st: Json) => (st.follow_tasks = [{ id: "task_new", run_id: "run_x", spec: "다른 지시" }])],
+  ] as const) {
+    test(`새로 시작한 후속 작업이 ${reason} 기록하거나 다시 보내지 않는다`, async () => {
+      freshFollowUp(change)
+      const result = await send("--spec", join(tmp, "next.md"))
+      assert.equal(result.code, 5, both(result))
+      assert.match(result.stdout, /중복 전송하지 말고/)
+      assert.equal(existsSync(join(tmp, "orch/state/launched-workers/ctx_new.json")), false)
+      assert.equal(existsSync(join(tmp, "orch/state/dispatch-links.jsonl")), false)
+      assert.equal(sent().length, 1)
+      assert.deepEqual(lines("launch"), [])
+    })
+  }
+
   test("이어 맡기기의 까닭(--origin)을 영구 이력에 남기고 지시서 없는 --origin 은 사용법 오류다", async () => {
     follow()
     const prior = join(tmp, "orch/state/launched-workers/ctx_1.json")
@@ -1980,7 +2055,7 @@ describe("Orca 후속 일과 기록", () => {
       const sent = lines("orca orchestration send")[0]
       assert.match(sent, /지시서 .*\/\.orch\/worker-specs\/[^ ]+\.md 를 끝까지 읽고/)
       assert.ok(sent.includes(`공통 지시서는 ${common} 이다`), sent)
-      assert.ok(sent.includes(`원본 지시서 경로(정리용): ${spec}`), sent)
+      assert.ok(sent.includes(`원본 지시서 경로(정리용): ${JSON.stringify(spec)}`), sent)
       assert.equal(readFileSync(common, "utf8"), "처음 받은 문서")
     })
 

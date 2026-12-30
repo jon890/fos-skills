@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, afterEach, before, beforeEach, describe } from "node:test"
 import { test } from "../../../tests/helpers/command-test.ts"
-import { allLiveSpecPaths, BRANCH_LINE, boardIdOf, boardIdsOf, branchesOf, deleteSpecs, experimentOf, liveSpecPaths, permissionsOf, selectionsOf, specCandidates } from "./spec.ts"
+import { allLiveSpecPaths, BRANCH_LINE, boardIdOf, boardIdsOf, branchesOf, deleteSpecs, experimentOf, liveSpecPaths, permissionsOf, runSpecPaths, selectionsOf, specCandidates } from "./spec.ts"
 import { fileURLToPath } from "node:url"
 import { fakeCommandRules } from "../../../tests/fixtures/fake-bin.ts"
 import { copyWorkerSpec, workerSpecLine } from "../launch/worker-spec-copy.ts"
@@ -523,6 +523,35 @@ describe("liveSpecPaths", () => {
     const { line } = workerSpecLine(`지시서 ${original} 를 끝까지 읽는다.`, original, base, worktree, common)
     rules({ args: ["task-list"], stdout: envelope({ tasks: [{ id: "tx", status: "running", spec: line }] }) }, { args: ["worker-list"], stdout: envelope({ workers: [] }) })
     assert.deepEqual(liveSpecPaths("run_x"), new Set([copied, original]))
+  })
+
+  test("공백과 따옴표가 있는 원본 지시서도 작업이 살아 있는 동안 정리에서 지킨다", () => {
+    const original = join(base, '조사 "원본".md')
+    const worktree = join(base, "quoted-spec-worktree")
+    mkdirSync(worktree)
+    writeFileSync(original, "원본")
+    const common = join(worktree, ".orch", "worker-specs", "spec-common.md")
+    const { line } = workerSpecLine(`지시서 ${original} 를 끝까지 읽고 수행한다. 못 읽으면 escalation 으로 알린다.`, original, base, worktree, common)
+    rules({ args: ["task-list"], stdout: envelope({ tasks: [{ id: "tx", status: "running", spec: line }] }) }, { args: ["worker-list"], stdout: envelope({ workers: [] }) })
+    assert.ok(liveSpecPaths("run_x")?.has(original))
+  })
+
+  test("백슬래시를 JSON에 기록해도 실제 원본만 해당 Run의 정리 대상이 된다", () => {
+    const original = join(base, "spec-name\\part.md")
+    const other = join(base, "spec-name\\\\part.md")
+    const worktree = join(base, "backslash-spec-worktree")
+    mkdirSync(worktree)
+    writeFileSync(original, "원본")
+    writeFileSync(other, "다른 Run의 지시서")
+    const common = join(worktree, ".orch", "worker-specs", "spec-common.md")
+    const { line } = workerSpecLine(`지시서 ${original} 를 끝까지 읽고 수행한다. 못 읽으면 escalation 으로 알린다.`, original, base, worktree, common)
+    const guide = ` 일을 시작하기 전에 ${join(worktree, "AGENTS.md")} 를 읽고 따른다.`
+    for (const spec of [line, line + guide]) {
+      rules({ args: ["task-list"], stdout: envelope({ tasks: [{ id: "tx", spec }] }) })
+      const paths = runSpecPaths("run_x")
+      assert.ok(paths?.has(original))
+      assert.ok(!paths.has(other))
+    }
   })
 })
 

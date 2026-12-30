@@ -38,7 +38,7 @@ describe("합친 공통 지시서", () => {
       const copied = /지시서 (\S+\/\.orch\/worker-specs\/\S+\.md) 를 끝까지 읽고/.exec(line)?.[1]
       assert.ok(copied, line)
       assert.ok(readFileSync(copied, "utf8").includes(`공통 지시서: ${merged()}`))
-      assert.ok(line.includes(`원본 지시서 경로(정리용): ${spec}`), line)
+      assert.ok(line.includes(`원본 지시서 경로(정리용): ${JSON.stringify(spec)}`), line)
     })
 
   test("틀을 바꾸면 다음 worker 의 문서만 바뀌고 이미 띄운 worker 의 문서와 저장소 파일은 그대로다", async () => {

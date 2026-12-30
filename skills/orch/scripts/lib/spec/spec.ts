@@ -150,12 +150,53 @@ export function experimentOf(text: string): Experiment | null {
   return { no, name: head?.[1] ?? "", candidates, problems }
 }
 
+export const WORKER_ARTIFACT_GUIDE = "파일 경로 안내. 일회성 파일은 작업 환경에서 `orch paths tmp`를 한 번 실행해 받은 고유 폴더에 둔다."
+export const WORKER_SOURCE_LABEL = " 이다. 먼저 읽는다. 원본 지시서 경로(정리용): "
+
+const literalPattern = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+const WORKER_SOURCE_TAIL = new RegExp(
+  String.raw`^.* 공통 지시서는 \/.+?${literalPattern(WORKER_SOURCE_LABEL)}("(?:[^"\\]|\\.)*"|\/.+?\.md)(?: 일을 시작하기 전에 \/.+? 를 읽고 따른다\.)?(?: ${literalPattern(WORKER_ARTIFACT_GUIDE)}.*)?$`,
+  "dsu",
+)
+
+// 물리적으로 마지막 줄에 덧붙인 필드다. 파일명 안의 유니코드 구분 문자는 줄바꿈으로 보지 않는다.
+function workerSourceField(instruction: string): { path: string | null; start: number; end: number } | null {
+  if (!/^지시서 \/[^\r\n]+? 를 끝까지 읽고 수행한다\. [^\r\n]*못 읽으면 escalation 으로 알린다\./u.test(instruction)) return null
+  const text = instruction.trimEnd()
+  const offset = text.lastIndexOf("\n") + 1
+  const match = WORKER_SOURCE_TAIL.exec(text.slice(offset))
+  const span = match?.indices?.[1]
+  if (!span) return null
+  const start = span[0] + offset
+  const end = span[1] + offset
+  const value = text.slice(start, end)
+  let path: string | null = null
+  try {
+    const source = value.startsWith('"') ? JSON.parse(value) : value
+    if (isAbsolute(source) && extname(source) === ".md") path = source
+  } catch {
+    // 경로 값이 깨졌어도 뒤의 일반 경로 검사에는 직렬화된 값을 넘기지 않는다.
+  }
+  return { path, start, end }
+}
+
+export function originalWorkerSpec(instruction: string): string | null {
+  return workerSourceField(instruction)?.path ?? null
+}
+
 // spec 줄에서 / 로 시작하고 .md 로 끝나는 경로. 뒤에 글자나 점이 이어지면 경로의 끝이 아니다.
 // u 플래그로 글자를 유니코드로 본다. 옮기기 전 Python 의 \w 가 한글도 글자로 보았다.
 const SPEC_PATH = /(\/[^\s`'"]+?\.md)(?![\p{L}\p{N}\p{M}_.])/gu
+
 // 첫 지시 줄에는 합친 공통 지시서의 경로도 있다. 작업 지시서가 아니라서 뺀다.
 // Orca 의 작업 글에는 띄울 때의 경로가 남는다. 폴더를 옮긴 뒤에도 살아 있는 worker 의 지시서로 알아보게 지금 자리로 바꾼다
-const specPaths = (text: string): string[] => [...text.matchAll(SPEC_PATH)].filter((m) => basename(m[1]) !== "spec-common.md").map((m) => realPath(livePath(m[1], { soft: true })))
+const specPaths = (text: string): string[] => {
+  const source = workerSourceField(text)
+  const otherFields = source ? `${text.slice(0, source.start)} ${text.slice(source.end)}` : text
+  const paths = [...otherFields.matchAll(SPEC_PATH)].map((match) => match[1])
+  if (source?.path) paths.push(source.path)
+  return paths.filter((path) => basename(path) !== "spec-common.md").map((path) => realPath(livePath(path, { soft: true })))
+}
 
 const ACTIVE = new Set(["pending", "dispatched", "running"])
 const PAGE_LIMIT = "100"
@@ -359,7 +400,7 @@ export function artifactInstruction(text: string, repo: string, worktree: string
   const spec = readSpecFrontmatter(text)
   if (spec.format !== "frontmatter") return ""
   const name = basename(worktree)
-  const result = ["파일 경로 안내. 일회성 파일은 작업 환경에서 `orch paths tmp`를 한 번 실행해 받은 고유 폴더에 둔다."]
+  const result = [WORKER_ARTIFACT_GUIDE]
   if (allows(spec.meta, "pr-create")) {
     result.push(`PR 본문은 그 폴더의 \`pr-body-${name.replace(/[^\p{L}\p{N}_.-]/gu, "-")}.md\`에 쓰고 PR을 열 때까지 보관한다.`)
   }
@@ -429,9 +470,14 @@ export function coordinatorCommandWarning(text: string): { no: number; command: 
 
 type Page<K extends string> = { [P in K]?: unknown } & { page?: { nextCursor?: unknown }; scope?: { source?: unknown } }
 
-// 한 조회를 page.nextCursor 가 없을 때까지 이어 읽는다. 한 페이지라도 실패하면 null 이다.
-// 같은 cursor 가 다시 오면 끝나지 않는 조회라 실패로 본다.
-function readAll<K extends string>(args: string[], key: K, onFailure: (reason: string) => void = () => {}): { rows: Record<string, unknown>[]; source: unknown } | null {
+// 한 조회를 page.nextCursor 가 없거나 stopAt 이 행을 고를 때까지 이어 읽는다.
+// 페이지 조회가 실패하거나 같은 cursor 가 반복되면 실패를 알리고 null 을 돌려준다.
+function readAll<K extends string>(
+  args: string[],
+  key: K,
+  onFailure: (reason: string) => void = () => {},
+  stopAt?: (row: Record<string, unknown>) => boolean,
+): { rows: Record<string, unknown>[]; source: unknown } | null {
   const rows: Record<string, unknown>[] = []
   const seen = new Set<string>()
   let source: unknown = undefined
@@ -452,7 +498,11 @@ function readAll<K extends string>(args: string[], key: K, onFailure: (reason: s
       onFailure(`${args.join(" ")} 의 ${key} 목록이 배열이 아니다`)
       return null
     }
-    for (const row of list) if (typeof row === "object" && row !== null) rows.push(row as Record<string, unknown>)
+    for (const row of list) {
+      if (typeof row !== "object" || row === null) continue
+      rows.push(row as Record<string, unknown>)
+      if (stopAt?.(row as Record<string, unknown>)) return { rows, source }
+    }
     const next = got.data.page?.nextCursor
     cursor = typeof next === "string" && next ? next : null
     if (cursor !== null) {
@@ -464,6 +514,20 @@ function readAll<K extends string>(args: string[], key: K, onFailure: (reason: s
     }
   }
   return { rows, source }
+}
+
+// 대상 Task 가 나오면 뒤 페이지는 읽지 않는다. 조회 실패는 목록을 끝까지 읽고도 대상이 없는 경우와 다르다.
+export function taskInRun(run: string, task: string): Record<string, unknown> | null {
+  const listed = readAll(
+    ["orchestration", "task-list", "--run", run],
+    "tasks",
+    (reason) => {
+      throw new Error(`task-list 에서 ${task} 를 확인하지 못했다: ${reason}`)
+    },
+    (row) => row.id === task,
+  )
+  const last = listed?.rows.at(-1)
+  return last?.id === task ? last : null
 }
 
 // 살아 있는 dispatch 가 쓰는 지시서의 실경로 집합. 판정할 수 없으면 null 이다.

@@ -15,6 +15,7 @@ import { keyPath, livePath } from "../folder-paths.ts"
 import { ensure, ensureIgnored, orchDir } from "../paths.ts"
 import { workFolderNamePattern } from "../work-folder.ts"
 import { COMMON_FILE, commonFile, commonRefOf, isOwn, keptOriginal, ownMark } from "../spec/common-document.ts"
+import { WORKER_SOURCE_LABEL } from "../spec/spec.ts"
 import { readSpecFrontmatter, updateSpecFrontmatter } from "../spec/spec-frontmatter.ts"
 
 const TEXT_EXTENSIONS = new Set([".md", ".txt", ".json", ".yaml", ".yml", ".ts", ".tsx", ".js", ".py", ".sh"])
@@ -266,5 +267,5 @@ export function copyWorkerSpec(spec: string, repo: string, worktree: string, com
 export function workerSpecLine(line: string, spec: string, repo: string, worktree: string, common: string): { line: string; spec: string } {
   const source = realpathSync(spec)
   const copied = copyWorkerSpec(source, repo, worktree, common)
-  return { line: `${line.replace(source, copied)} 공통 지시서는 ${common} 이다. 먼저 읽는다. 원본 지시서 경로(정리용): ${source}`, spec: copied }
+  return { line: `${line.replace(source, copied)} 공통 지시서는 ${common}${WORKER_SOURCE_LABEL}${JSON.stringify(source)}`, spec: copied }
 }

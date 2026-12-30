@@ -6,7 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe } from "node:test"
 import { test } from "../../../tests/helpers/repo-path-test.ts"
-import { classify, doneSteps, isoTime, noPrInstruction, prDecisionOf } from "./completion.ts"
+import { classify, doneSteps, followUpTaskSpec, isoTime, noPrInstruction, prDecisionOf } from "./completion.ts"
 import { recordLaunch } from "../launch/launched.ts"
 import { reviewPrOfDispatch } from "../review/review.ts"
 
@@ -32,6 +32,17 @@ function message(kind: string, second = 1, changes: Json = {}): Json {
 function ready(changes: Json = {}): Json {
   return message("status", 1, { subject: `준비됨 #123, head ${SHA}`, ...changes })
 }
+
+test("후속 작업의 지시는 같은 Run과 배정을 가리키는 Task에서 읽는다", () => {
+  const shown = { id: "ctx_new", taskId: "task_new", runId: "R", followUpOf: "ctx_old" }
+  const task = { id: "task_new", run_id: "R", dispatch_id: "ctx_new", spec: "담당 지시" }
+  const read = (row: unknown, dispatch = "ctx_new", before = "ctx_old") => followUpTaskSpec(row, "R", dispatch, "task_new", before, shown)
+  assert.equal(read(task), task.spec)
+  assert.equal(read({ ...task, run_id: "other" }), null)
+  assert.equal(read({ ...task, dispatch_id: "ctx_other" }), null)
+  assert.equal(read({ ...task, id: "task_other" }), null)
+  assert.equal(read(task, "ctx_new", "ctx_new"), null)
+})
 
 describe("classify", () => {
   test("준비 상태 없이 온 하위 세션의 완료는 의심스럽고 원본은 바뀌지 않는다", () => {

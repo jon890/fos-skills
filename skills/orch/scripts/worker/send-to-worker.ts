@@ -6,6 +6,7 @@
 // --dispatch 가 클라우드 작업의 id(orch worker cloud-list)면 Orca 를 부르지 않고 그 세션에 추가 지시로 보낸다(sendCloud). --body, --body-file, --not-main 만 받는다.
 // 끝난 dispatch 의 질문에 답만 달면 0 이다. --spec 이 있으면 허락/worker 선택을 검사한 한 줄 지시를 send 한다.
 // follow_up/reopened 영수증은 새 Task/dispatch 와 새 worker-show 의 터미널로 띄우기 기록을 남긴다.
+// started_fresh 는 같은 Run·워크트리·앞 dispatch 와 새 Task 의 지시를 대조한 뒤 같은 기록을 남긴다.
 // 실행 설정은 새 dispatch 의 실제 값, 앞 기록 순으로 물려받고 보드와 worker-launched 이벤트도 갱신한다.
 // delivered 영수증은 새 Task 없이 전달된 것으로 0 이다. 다른 불완전 영수증은 전송 사실과 값을 알리고 5 다.
 // 새 터미널 조회나 기록 쓰기 실패는 경고만 내며 이미 전달된 일을 다시 띄우지 않는다.
@@ -60,12 +61,12 @@ import { objectOr } from "../core/json.ts"
 import { randomUUID } from "node:crypto"
 import { AsyncLocalStorage } from "node:async_hooks"
 import { existsSync, readFileSync, realpathSync } from "node:fs"
-import { basename, join, resolve } from "node:path"
+import { basename, isAbsolute, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { real, realPath } from "../lib/fs.ts"
 import { parseArgs } from "node:util"
 import { expandArgs } from "../lib/args.ts"
-import { context } from "../lib/spec/completion.ts"
+import { context, followUpTaskSpec } from "../lib/spec/completion.ts"
 import { emit, oneLine, shortEnv, short, shortLine } from "../lib/output.ts"
 import type { Rule } from "../lib/output.ts"
 import { RunDeadline, runAsync, runDeadlineLeft, runInherit, scriptCommand, withRunCwd, withRunDeadline } from "../lib/proc.ts"
@@ -76,7 +77,7 @@ import { dismissQuestion } from "../lib/coordinator/questions.ts"
 import { scriptPath } from "../lib/commands.ts"
 import { choicePrompt, classify, screenLines } from "../core/screen.ts"
 import { limitedScreen, STRUCTURED_PREFIX } from "../lib/worker/sessions.ts"
-import { artifactInstruction, autoStepNumberOf, branchesOf, selectionsOf, specInstruction } from "../lib/spec/spec.ts"
+import { artifactInstruction, autoStepNumberOf, branchesOf, selectionsOf, specInstruction, taskInRun } from "../lib/spec/spec.ts"
 import { readSpecFrontmatter } from "../lib/spec/spec-frontmatter.ts"
 import { recordStepLaunch } from "../lib/advance/auto-advance.ts"
 import { selectionVerdict } from "../lib/spec/selection.ts"
@@ -288,12 +289,17 @@ function coordinatorRun(): string | null {
 
 type Described = { status: unknown; handle: string; worktree: string; runId: string; taskId: string; followUpOf: string; settings: Settings }
 
+function worktreeOf(worker: Json): string {
+  const options = objectOr(worker.startOptions)
+  const id = String(worker.worktreeId || options.resolvedWorktreeId || options.worktree || "")
+  return id.includes("::") ? id.slice(id.indexOf("::") + 2) : id.replace(/^path:/, "")
+}
+
 function describe(dispatchId: string): Described {
   const shown = workerOrcaJson(["orchestration", "worker-show", "--dispatch", dispatchId])
   const dispatch = objectOr(shown.dispatch)
   const worker = objectOr(shown.worker)
-  const worktreeId = String(worker.worktreeId || "")
-  const worktree = worktreeId.includes("::") ? worktreeId.slice(worktreeId.indexOf("::") + 2) : worktreeId
+  const worktree = worktreeOf(worker)
   const handle = String(worker.agentTerminalHandle || dispatch.assigneeHandle || "")
   const options = objectOr(worker.startOptions)
   const launch = objectOr(options.launch)
@@ -853,13 +859,28 @@ async function recordFollowUp(a: Args, prior: Described, run: string, receipt: J
     out(`delivered: Orca 가 ${sent || a.dispatch} 로 깨운다. delivery=delivered 이므로 새 Task 기록은 남기지 않는다`)
     return 0
   }
-  const dispatch = String(receipt.dispatchId || "")
-  const task = String(receipt.taskId || "")
-  if (!["follow_up", "reopened"].includes(String(receipt.delivery)) || !dispatch || !task) {
+  const dispatch = typeof receipt.dispatchId === "string" ? receipt.dispatchId : ""
+  const task = typeof receipt.taskId === "string" ? receipt.taskId : ""
+  const uncertain = (reason: string) => {
     out(
-      `note: 전송은 성공했지만 후속 Task 영수증을 확인하지 못했다: ${JSON.stringify({ delivery: receipt.delivery ?? null, dispatchId: dispatch, taskId: task })}. 중복 전송하지 말고 worker-show 로 확인한다`,
+      `note: 전송은 성공했지만 후속 Task 영수증을 확인하지 못했다: ${JSON.stringify({ delivery: receipt.delivery ?? null, dispatchId: dispatch, taskId: task })}. ${reason}. 중복 전송하지 말고 worker-show 로 확인한다`,
     )
     return 5
+  }
+  if (!["follow_up", "reopened", "started_fresh"].includes(String(receipt.delivery)) || !dispatch || !task) {
+    return uncertain("영수증에 확인할 배정과 Task 가 없다")
+  }
+  let shown: Json | undefined
+  if (receipt.delivery === "started_fresh") {
+    try {
+      shown = workerOrcaJson(["orchestration", "worker-show", "--dispatch", dispatch])
+      const worktree = worktreeOf(objectOr(shown.worker))
+      if (!prior.runId || prior.runId !== run || !prior.taskId || prior.taskId === task || !isAbsolute(worktree) || !isAbsolute(prior.worktree) || realPath(worktree) !== realPath(prior.worktree))
+        return uncertain("앞 작업의 Run·Task·워크트리와 연결을 확인하지 못했다")
+      if (followUpTaskSpec(taskInRun(run, task), run, dispatch, task, a.dispatch, shown.dispatch) !== spec.line) return uncertain("앞 배정과 새 Task 의 지시가 맞는지 확인하지 못했다")
+    } catch (error) {
+      return uncertain(oneLine((error as Error).message))
+    }
   }
   const repo = recordPlace(prior.worktree)
   linkFollowUp(repo, a.dispatch, dispatch)
@@ -873,7 +894,7 @@ async function recordFollowUp(a: Args, prior: Described, run: string, receipt: J
   apply(objectOr(inherited?.effective))
   let terminal: string | null = null
   try {
-    const shown = workerOrcaJson(["orchestration", "worker-show", "--dispatch", dispatch])
+    shown ??= workerOrcaJson(["orchestration", "worker-show", "--dispatch", dispatch])
     apply(objectOr(objectOr(objectOr(objectOr(shown.worker).startOptions).launch).effective))
     terminal = String(objectOr(shown.worker).agentTerminalHandle || objectOr(shown.resource).terminalHandle || objectOr(objectOr(shown.worker).resource).terminalHandle || "") || null
     if (!terminal) throw new Error("새 터미널 handle 이 없다")
