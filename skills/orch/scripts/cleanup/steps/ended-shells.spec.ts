@@ -151,6 +151,43 @@ describe("끝난 일의 빈 터미널", () => {
     })
   }
 
+  function loginParent(): void {
+    Object.assign(fx.processes[0], { ppid: 500, terminal: undefined })
+    fx.processes.push({ pid: 500, cwd: "/", command: "/usr/bin/login -pfl user", terminal: "term_1" })
+  }
+
+  test("PR 없이 끝난 조사도 진단이 로그인 부모를 가리키고 작업 폴더에 빈 셸만 있으면 닫는다", async () => {
+    delete fx.prs.ended
+    loginParent()
+    await sweep()
+    assert.deepEqual(closed(), ["term_1"])
+  })
+
+  const changes: [string, () => void][] = [
+    ["다른 폴더에 형제 프로세스가 생겼다", () => fx.processes.push({ pid: 800, ppid: 500, cwd: "/", command: "sleep 5" })],
+    ["셸에서 작업을 시작했다", () => fx.processes.push({ pid: 800, ppid: 601, cwd: "/", command: "vim" })],
+    ["다른 경로의 터미널도 같은 세션을 쓴다", () => fx.terminals.push({ handle: "term_other", worktreePath: "/", ptyId: "term_1" })],
+    ["진단에 같은 세션이 두 번 나온다", () => fx.processes.push({ pid: 800, cwd: "/", command: "-zsh", terminal: "term_1" })],
+    ["진단에서 부모가 사라졌다", () => delete fx.processes[1].terminal],
+    [
+      "같은 터미널에 다른 세션이 열렸다",
+      () => {
+        fx.terminals[0].ptyId = "new"
+        fx.processes[1].terminal = "new"
+      },
+    ],
+    ["하루 안에 출력이 생겼다", () => (fx.terminals[0].lastOutputAt = Date.now() - GRACE_MS / 2)],
+    ["worker 가 다시 일을 시작했다", () => Object.assign(row, { dispatchStatus: "running", workerState: "working" })],
+  ]
+  for (const [name, change] of changes)
+    test(`로그인 부모를 확인하는 사이 바뀌면 남긴다. ${name}`, async () => {
+      loginParent()
+      during(change)
+      const out = await sweep()
+      assert.deepEqual(closed(), [], out)
+      lacks(out, "빈 터미널 확인 건너뜀")
+    })
+
   const held: [string, () => void, string][] = [
     ["남김 표시를 했다", () => world.locks.set(path, "인계"), "남김 표시 (인계)"],
     ["남김 표시가 풀렸다", () => release(Date.now()), "남김 표시가 풀린 지 하루가 지나지 않았다"],

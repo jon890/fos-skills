@@ -3,7 +3,7 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { withRun } from "../proc.ts"
-import { closeHint, closeRechecked, endedShellVerdict, idleShellVerdict, loginShell, orcaTerminals } from "./idle-shells.ts"
+import { closeHint, closeRechecked, endedShellVerdict, idleShellVerdict, loginShell, orcaTerminals, holderRows, ptyKeepReason } from "./idle-shells.ts"
 import type { Holder, ShellTerminal } from "./idle-shells.ts"
 
 const PATH = "/w/repo/worktrees/feat"
@@ -186,4 +186,49 @@ describe("endedShellVerdict", () => {
       assert.match("keep" in got ? got.keep : "", why)
     })
   }
+})
+
+describe("터미널과 작업 폴더를 쓰는 셸의 관계", () => {
+  const terminal = shell("t", { ptyId: "s" })
+  const tree = "20 1 /usr/bin/login -pfl user\n21 20 -/bin/zsh -l"
+  function proof(ps = tree, sessions = new Map([["s", "20"]]), terminals = [terminal], pids = ["21"]) {
+    const holders = withRun(
+      () => ({ code: 0, stdout: ps, stderr: "", timedOut: false }),
+      () => holderRows(pids),
+    )
+    return ptyKeepReason(terminals, holders!, sessions)
+  }
+
+  test("진단이 셸 또는 그 셸만 띄운 로그인 프로세스를 가리키면 허용한다", () => {
+    assert.equal(proof(tree, new Map([["s", "21"]])), null)
+    assert.equal(proof(), null)
+  })
+
+  for (const [why, ps] of [
+    ["다른 폴더에 형제 프로세스가 있다", tree + "\n22 20 sleep 1"],
+    ["셸에서 명령을 실행한다", tree + "\n22 21 vim"],
+    ["부모가 다른 프로그램이다", tree.replace("/usr/bin/login", "/tmp/login")],
+    ["부모 정보가 없다", "21 20 -zsh"],
+    ["직계 자식이 아니다", tree.replace("21 20", "22 20 sh\n21 22")],
+    ["로그인 셸이 아니다", tree.replace("-/bin/zsh", "zsh")],
+  ])
+    test(`셸을 남긴다. ${why}`, () => assert.ok(proof(ps)))
+
+  test("같은 부모나 셸을 다른 세션이 가리키거나 같은 세션을 두 터미널이 쓰면 남긴다", () => {
+    for (const other of ["20", "21"])
+      assert.ok(
+        proof(
+          tree,
+          new Map([
+            ["s", "20"],
+            ["other", other],
+          ]),
+        ),
+      )
+    assert.ok(proof(tree, undefined, [terminal, shell("other", { ptyId: "s" })]))
+  })
+
+  test("다른 워크트리의 자식 대신 이 폴더에 있는 별개 셸로 증명하지 않는다", () => {
+    assert.ok(proof(tree + "\n31 1 -zsh", undefined, undefined, ["31"]))
+  })
 })
