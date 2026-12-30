@@ -82,18 +82,19 @@ export function startGate(tick: string, owns: () => boolean, execute: (r: Reques
     if (!(left > 0)) return Promise.resolve("unsent")
     // 판정부터 spawn까지 await를 두지 않는다. 동기 예외도 다시 보내지 않는다.
     sent.set(key, Promise.resolve("unknown"))
-    const result = execute(r, Math.min(left, cmd.kind === "codex" ? left : cmd.timeoutMs)).catch(() => "unknown" as const)
-    if (cmd.kind === "worker" && r.attempt === 1)
-      void result.then((reply) => {
-        if (typeof reply === "string" || reply.code === 0 || reply.timedOut || reply.code >= 128) return
-        try {
-          const parsed = JSON.parse(reply.stdout)
-          const error = parsed?.error ?? parsed?.result?.error
-          if ((error?.code ?? error) === "selector_not_found") rejected.add(key)
-        } catch {
-          /* 명시적 거절만 재호출한다 */
-        }
+    const result = execute(r, Math.min(left, cmd.kind === "codex" ? left : cmd.timeoutMs))
+      .then((reply): Reply => {
+        if (cmd.kind !== "worker" || reply.code === 0) return reply
+        if (reply.timedOut || reply.code >= 128) return "unknown"
+        // 전송 오류를 START-FAIL로 쓰면 대기열이 확정 거절로 읽는다.
+        const parsed = JSON.parse(reply.stdout)
+        const error = parsed?.error ?? parsed?.result?.error
+        const code = error?.code ?? error
+        if (code === "agent_session_operation_unknown" || (!code && !parsed?.failedStage && !parsed?.result?.failedStage)) return "unknown"
+        if (r.attempt === 1 && code === "selector_not_found") rejected.add(key)
+        return reply
       })
+      .catch(() => "unknown" as const)
     sent.set(key, result)
     return result
   }

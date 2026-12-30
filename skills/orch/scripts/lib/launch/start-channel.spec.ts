@@ -40,6 +40,19 @@ test("전송을 닫은 뒤에도 중복 요청에는 원래 결과를 주고 새
   assert.deepEqual(calls, [50000])
 })
 
+test("응답이 깨지거나 접수 여부를 모른다고 답하면 시작 실패로 단정하지 않는다", async () => {
+  for (const stdout of ["", "연결 끊김", JSON.stringify({ ok: false, error: { code: "agent_session_operation_unknown" } })]) {
+    const gate = startGate(
+      "t",
+      () => true,
+      async () => ({ ...success, code: 1, stdout }),
+      () => 0,
+    )
+    assert.equal(await gate.accept(request), "unknown")
+    assert.equal(await gate.accept({ ...request, attempt: 2 }), "unsent")
+  }
+})
+
 test("선택자가 없다는 응답을 받은 때만 같은 행을 한 번 더 전송한다", async () => {
   for (const code of ["selector_not_found", "consumer_fenced"]) {
     const calls: number[] = []
