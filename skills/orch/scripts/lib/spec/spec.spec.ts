@@ -524,6 +524,17 @@ describe("liveSpecPaths", () => {
     rules({ args: ["task-list"], stdout: envelope({ tasks: [{ id: "tx", status: "running", spec: line }] }) }, { args: ["worker-list"], stdout: envelope({ workers: [] }) })
     assert.deepEqual(liveSpecPaths("run_x"), new Set([copied, original]))
   })
+
+  test("공백과 따옴표가 있는 원본 지시서도 작업이 살아 있는 동안 정리에서 지킨다", () => {
+    const original = join(base, '조사 "원본".md')
+    const worktree = join(base, "quoted-spec-worktree")
+    mkdirSync(worktree)
+    writeFileSync(original, "원본")
+    const common = join(worktree, ".orch", "worker-specs", "spec-common.md")
+    const { line } = workerSpecLine(`지시서 ${original} 를 끝까지 읽고 수행한다. 못 읽으면 escalation 으로 알린다.`, original, base, worktree, common)
+    rules({ args: ["task-list"], stdout: envelope({ tasks: [{ id: "tx", status: "running", spec: line }] }) }, { args: ["worker-list"], stdout: envelope({ workers: [] }) })
+    assert.ok(liveSpecPaths("run_x")?.has(original))
+  })
 })
 
 test("자동 진행 단계는 지시서 머리에 명시한 번호만 읽는다", () => {

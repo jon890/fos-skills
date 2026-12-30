@@ -2055,7 +2055,7 @@ describe("Orca 후속 일과 기록", () => {
       const sent = lines("orca orchestration send")[0]
       assert.match(sent, /지시서 .*\/\.orch\/worker-specs\/[^ ]+\.md 를 끝까지 읽고/)
       assert.ok(sent.includes(`공통 지시서는 ${common} 이다`), sent)
-      assert.ok(sent.includes(`원본 지시서 경로(정리용): ${spec}`), sent)
+      assert.ok(sent.includes(`원본 지시서 경로(정리용): ${JSON.stringify(spec)}`), sent)
       assert.equal(readFileSync(common, "utf8"), "처음 받은 문서")
     })
 

@@ -328,6 +328,9 @@ for (const [name, changes, accepted] of [
   ["Task가 목록의 둘째 페이지에 있으면", { paged: true }, true],
   ["첫 페이지에서 Task를 찾았으면", { laterFails: true }, true],
   ["Task를 찾기 전에 조회가 실패하면", { paged: true, laterFails: true }, true],
+  ["산출물 이름에 원본 경로 안내 문구가 있어도", { artifactLabel: true }, true],
+  ["옛 원본 경로 뒤의 산출물 이름에 같은 문구가 있어도", { artifactLabel: true, legacy: true }, true],
+  ["원본 파일명에 원본 경로 안내 문구가 있어도", { file: "작업 원본 지시서 경로(정리용): 개편.md" }, true],
   ["원본이 PR 필수 작업이면", { instruction: "허락: PR 생성." }, false],
   ["여러 줄 메모를 붙였으면", { note: " 첫 줄 메모\n둘째 줄 메모." }, true],
   ["메모에 예전 원본 경로를 인용해도 새 작업이 PR 필수면", { quoted: true, instruction: "허락: PR 생성." }, false],
@@ -352,6 +355,7 @@ for (const [name, changes, accepted] of [
       legacy?: boolean
       paged?: boolean
       laterFails?: boolean
+      artifactLabel?: boolean
       note?: string
       quoted?: boolean
       verdict?: boolean
@@ -379,7 +383,10 @@ for (const [name, changes, accepted] of [
     const older = join(repo, "이전.md")
     if (sample.quoted) writeFileSync(older, "# 이전 작업\n허락: PR 은 열지 않는다.\n")
     const note = sample.quoted ? `${common}${older} 예전 지시를 인용했다.` : (sample.note ?? "")
-    const spec = `지시서 ${copy} 를 끝까지 읽고 수행한다. 로컬 검증을 허락했다. 못 읽으면 escalation 으로 알린다.${note}${sample.unlinked ? "" : `${common}${source}${sample.legacy ? "" : ` ${WORKER_ARTIFACT_GUIDE}`}`}`
+    const artifact = sample.artifactLabel ? " 데이터를 `data/작업 원본 지시서 경로(정리용): 개편/`에 둔다." : ""
+    const guide = sample.legacy && !artifact ? "" : ` ${WORKER_ARTIFACT_GUIDE}${artifact}`
+    const original = sample.unlinked ? "" : `${common}${sample.legacy ? source : JSON.stringify(source)}${guide}`
+    const spec = `지시서 ${copy} 를 끝까지 읽고 수행한다. 로컬 검증을 허락했다. 못 읽으면 escalation 으로 알린다.${note}${original}`
     const result = (data: unknown) => JSON.stringify({ ok: true, result: data })
     const completed = { ...done("followup"), subject: "완료: 조사 결과를 전달했다", outcome: "succeeded" }
     const reviewStatuses = [
