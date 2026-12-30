@@ -158,6 +158,7 @@ type Active = { launch: Launch; rows: LaunchHistory[]; anchor: LaunchHistory }
 type RepoData = {
   repo: Repo
   history?: Map<string, LaunchHistory>
+  byWorktree?: Map<string, LaunchHistory[]>
   records: RoutingRecord[]
   corrupt: number
   active: Active[]
@@ -282,10 +283,17 @@ function loadRepo(repo: Repo): RepoData {
         sameExecution && prev.links === a.links && prev.launch.run === a.launch.run && (linkOrder.get(a.launch.dispatch) ?? Infinity) < (linkOrder.get(prev.launch.dispatch) ?? Infinity)
       if (!prev || Date.parse(prev.anchor.at) < Date.parse(a.anchor.at) || longerChain || earlierLink) latest.set(a.launch.worktree, a)
     }
+    const byWorktree = new Map<string, LaunchHistory[]>()
+    for (const row of history) {
+      const list = byWorktree.get(row.worktree) ?? []
+      list.push(row)
+      byWorktree.set(row.worktree, list)
+    }
     const factor = readCodexFactor(repo.path)?.factor ?? null
     return {
       repo,
       records,
+      byWorktree,
       history: new Map(history.map((row) => [row.dispatch, row])),
       corrupt,
       active: [...latest.values()],
@@ -348,24 +356,24 @@ function remember<T>(memo: Context["memo"], key: string, ttl: number, fn: () => 
 
 type MeasuredDispatch = RoutingRecord["dispatches"][number] & { activity: Span[] }
 export type Measurement = { minutes: Value; record: RoutingRecord }
-export type MeasureRequest = { record: RoutingRecord; rows: LaunchHistory[] }
+export type MeasureRequest = { record: RoutingRecord; rows: LaunchHistory[]; windows: ReturnType<typeof dispatchWindow>[] }
 
 function minutesFrom(groups: Span[][]): Value {
   const value = activeMinutes(groups)
   return value === null ? missing("활동 시간 미확인") : { value }
 }
 
-export function measureDone({ record, rows }: MeasureRequest, read?: SessionFileReader): Measurement {
+export function measureDone({ record, rows, windows }: MeasureRequest, read?: SessionFileReader): Measurement {
   const groups: Span[][] = []
   const dispatches = record.dispatches.slice()
   let changed = false
-  for (const row of rows) {
+  for (const [index, row] of rows.entries()) {
     const i = dispatches.findIndex((d) => d.dispatch === row.dispatch)
     const activity: Span[] = []
     groups.push(activity)
     const agent = row.effective?.agent ?? row.agent
     if (i < 0 || !agent || !row.worktree || !Number.isFinite(Date.parse(row.at)) || !Number.isFinite(endOf(record))) continue
-    const usage = sessionUsage(agent, { ...dispatchWindow(row, rows, endOf(record)), activity }, read)
+    const usage = sessionUsage(agent, { ...windows[index], activity }, read)
     if (agent === "grok" && usage) {
       dispatches[i] = { ...dispatches[i], ...usage }
       changed = true
@@ -379,13 +387,13 @@ export function measureDone({ record, rows }: MeasureRequest, read?: SessionFile
 }
 
 // 모든 등록 저장소를 한 번에 읽는다
-export function snapshot(ctx: Context, data = listRepos(ctx.home, ctx).map(loadRepo)) {
+export function snapshot(ctx: Context, data = listRepos(ctx.home, ctx).map(loadRepo), previous?: { measured: Map<string, Measurement>; pending: Map<string, MeasureRequest> }) {
   const repos = data.map((d) => d.repo)
   const cycles = Object.values(combineCycles(data.map((d) => d.cycles)))
   const factor = factorForReading(data.map((d) => d.factor))
   const readDispatches = new Map<LaunchHistory, MeasuredDispatch>()
-  const measured = new Map<string, Measurement>(),
-    pending = new Map<string, MeasureRequest>()
+  const measured = previous?.measured ?? new Map<string, Measurement>(),
+    pending = previous?.pending ?? new Map<string, MeasureRequest>()
   const readActive = (deadline: number) => data.flatMap((d) => d.active.map((a) => activeRecord(d, a, ctx, deadline, readDispatches)))
   let activeRecords: ReturnType<typeof readActive> | undefined
   return {
@@ -396,16 +404,17 @@ export function snapshot(ctx: Context, data = listRepos(ctx.home, ctx).map(loadR
     measured,
     pending,
     completed(d: RepoData, record: RoutingRecord, deadline: number): Measurement {
-      const key = JSON.stringify([d.repo.path, record.pr])
-      const cached = measured.get(key)
-      if (cached) return cached
       const rows = record.dispatches.flatMap((x) => d.history?.get(x.dispatch) ?? [])
       if (!rows.length) return { record, minutes: missing("활동 시간 미확인") }
+      const windows = rows.map((row) => dispatchWindow(row, d.byWorktree?.get(row.worktree) ?? rows, endOf(record)))
+      const key = JSON.stringify([d.repo.path, record, windows])
+      const cached = measured.get(key)
+      if (cached) return cached
       if (Date.now() >= deadline) {
-        pending.set(key, { record, rows })
+        pending.set(key, { record, rows, windows })
         return { record, minutes: missing(READING) }
       }
-      const got = measureDone({ record, rows }, ctx.readSessionFile)
+      const got = measureDone({ record, rows, windows }, ctx.readSessionFile)
       measured.set(key, got)
       pending.delete(key)
       return got
@@ -437,7 +446,7 @@ function activeRecord(d: RepoData, a: Active, ctx: Context, deadline: number, re
     if (read) return read
     const agent = row.effective?.agent ?? row.agent ?? null
     const activity: Span[] = []
-    const window = { ...dispatchWindow(row, rows, now), activity }
+    const window = { ...dispatchWindow(row, d.byWorktree?.get(row.worktree) ?? rows, now), activity }
     let usage: SessionUsage | null = null
     const skipped = agent && Date.now() >= deadline
     if (skipped) pending = true

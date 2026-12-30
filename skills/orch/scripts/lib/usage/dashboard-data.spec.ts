@@ -1128,7 +1128,10 @@ test("메인이 넘겨받은 작업은 같은 워크트리와 브랜치의 최�
     live("other-branch", NOW - HOUR / 2, "claude", { branch: "feat/other" }),
   ])
   launched(live("moved", NOW - HOUR / 4, "claude", { run: "new-run" }))
-  claudeSession(original.worktree, "worker", [{ at: NOW - HOUR / 2, input: 1_000_000 }])
+  claudeSession(original.worktree, "worker", [
+    { at: NOW - HOUR * 0.75, input: 1_000_000 },
+    { at: NOW - HOUR / 2, input: 2_000_000 },
+  ])
   assert.deepEqual(
     activeOf().map((r) => [r.key, r.cost.value, r.minutes.value]),
     [["moved", 5, null]],
@@ -1606,4 +1609,37 @@ test("Grok은 하위 요청까지 한 번만 세고 입력 20만부터 캐시와
   const partial = tasksJson(snapshot(c), c, b, "all")[0].done[0]
   assert.deepEqual(partial.cost, { value: null, reason: "요청별 사용량 미확인" })
   assert.equal(partial.minutes.value, null)
+})
+
+test("같은 폴더를 다른 브랜치가 이어 쓰면 완료한 작업은 다음 실행 전의 시간만 센다", () => {
+  const first = live("old", NOW - 3 * HOUR, "claude")
+  write(b, "launch-history.jsonl", [first, live("new", NOW - HOUR, "claude", { branch: "other" })])
+  write(b, "routing-log.jsonl", [record("test/beta", 89, iso(NOW - 1), {}, [run("old", NOW - 3 * HOUR, opus, M(100), { opened_pr: true })])])
+  const project = join(dir, "home", ".claude", "projects", claudeProjectName(first.worktree))
+  mkdirSync(project, { recursive: true })
+  const events = [2, 0.5].flatMap((h) => [
+    { type: "api-request", id: String(h), timestamp: iso(NOW - h * HOUR) },
+    { type: "assistant", requestRef: String(h), timestamp: iso(NOW - h * HOUR + 60000) },
+  ])
+  writeFileSync(join(project, "s.jsonl"), events.map((x) => JSON.stringify(x)).join("\n"))
+  const c = ctx()
+  assert.equal(tasksJson(snapshot(c), c, b, "all")[0].done[0].minutes.value, 1)
+})
+
+test("긴 판독 중 스냅샷이 바뀌어도 같은 작업의 결과를 받고 바뀐 기록은 다시 읽는다", () => {
+  const first = live("old", NOW - 3 * HOUR, "claude")
+  write(b, "launch-history.jsonl", [first])
+  const saved = record("test/beta", 90, iso(NOW - 1), {}, [run("old", NOW - 3 * HOUR, opus, M(100), { opened_pr: true })])
+  write(b, "routing-log.jsonl", [saved])
+  const c = ctx(),
+    s = snapshot(c)
+  const value = (snap: ReturnType<typeof snapshot>) => tasksJson(snap, c, b, "all", 0)[0].done[0].minutes
+  assert.equal(value(s).value, null)
+  const next = snapshot({ ...c, now: NOW + 31000 }, undefined, s)
+  const [key, job] = [...s.pending][0]
+  s.measured.set(key, { record: job.record, minutes: { value: 7 } })
+  s.pending.delete(key)
+  assert.equal(value(next).value, 7)
+  write(b, "routing-log.jsonl", [{ ...saved, merged_at: iso(NOW - 10000) }])
+  assert.equal(value(snapshot(c, undefined, next)).value, null)
 })

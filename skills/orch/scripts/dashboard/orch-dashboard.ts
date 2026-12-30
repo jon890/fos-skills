@@ -38,7 +38,7 @@ type DashboardSnapshot = {
   readAt: number
   ctx: Context
   data: ReturnType<typeof snapshot>
-  sent: Set<string>
+  history: { sent: Set<string>; completedAt: number }
   tokensStarted: boolean
   tokenError?: Error
 }
@@ -100,14 +100,17 @@ export function main(argv: string[], onStop: OnStop = onSignals, currentTime = D
       const worker = new Worker(new URL("./task-tokens.ts", import.meta.url))
       tokenWorker = worker
       worker.on("message", (message: TaskTokenResult | HistoryResult) => {
-        if (cached?.id !== message.id) return
+        if (!cached) return
         if ("results" in message) {
           for (const [key, value] of message.results) {
+            if (!cached.history.sent.delete(key)) continue
             cached.data.measured.set(key, value)
             cached.data.pending.delete(key)
           }
+          if (!cached.history.sent.size) cached.history.completedAt = currentTime()
           return
         }
+        if (cached.id !== message.id) return
         const { active, coordinatorTurns } = message
         cached.data.setActiveRecords(active)
         for (const [repo, turns] of coordinatorTurns) cached.ctx.coordinatorTurns!.set(repo, turns)
@@ -125,10 +128,10 @@ export function main(argv: string[], onStop: OnStop = onSignals, currentTime = D
     const jobs = current.data.pending
     if (!jobs.size) return false
     startTaskTokens(current)
-    const next = new Map([...jobs].filter(([key]) => !current.sent.has(key)))
+    const next = new Map([...jobs].filter(([key]) => !current.history.sent.has(key)))
     if (next.size) {
       tokenWorker!.postMessage({ id: current.id, jobs: next } satisfies HistoryRequest)
-      for (const key of next.keys()) current.sent.add(key)
+      for (const key of next.keys()) current.history.sent.add(key)
     }
     return true
   }
@@ -162,8 +165,10 @@ export function main(argv: string[], onStop: OnStop = onSignals, currentTime = D
       }
       if (!cached || now - cached.ctx.now >= SNAPSHOT_TTL_MS) {
         const ctx: Context = { now, prices: modelPrices(), home, coordinator, memo, readSessionFile, coordinatorTurns: new Map() }
-        const data = snapshot(ctx)
-        cached = { id: ++snapshotId, readAt: Date.now(), ctx, data, sent: new Set(), tokensStarted: false }
+        // 진행 중인 과거 기록은 새 스냅샷에서도 이어 읽는다. 마지막 결과가 도착한 뒤 한 주기까지 재사용한다.
+        const previous: DashboardSnapshot | null = cached && !cached.tokenError && (cached.history.sent.size || now - cached.history.completedAt < SNAPSHOT_TTL_MS) ? cached : null
+        const data = snapshot(ctx, undefined, previous?.data)
+        cached = { id: ++snapshotId, readAt: Date.now(), ctx, data, history: previous?.history ?? { sent: new Set(), completedAt: -Infinity }, tokensStarted: false }
       }
       const { readAt, ctx, data: s } = cached
       let body: unknown

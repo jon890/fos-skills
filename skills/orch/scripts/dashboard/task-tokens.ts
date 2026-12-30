@@ -22,7 +22,6 @@ export type HistoryResult = { id: number; results: Map<string, Measurement> }
 async function history({ id, jobs }: HistoryRequest) {
   let results = new Map<string, Measurement>()
   for (const [key, job] of jobs) {
-    if (id < latest) return
     results.set(key, measureDone(job, readSessionFile))
     if (results.size >= 20) {
       port.postMessage({ id, results } satisfies HistoryResult)
