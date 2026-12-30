@@ -102,6 +102,7 @@ for (const [kind, flags] of [
             async (argv, options) => {
               if (!argv.some((arg) => arg.endsWith("launch-worker.ts"))) return run(argv, options)
               const ticket = JSON.parse(options!.env![CHANNEL]!)
+              assert.deepEqual(ticket.open, { count: 1, branches: ["mine"] })
               const reply = await sendUp({ ...ticket, attempt: 1, cwd: repo, env: {}, command: { kind: "worker", args: [], timeoutMs: 1000 } }, parent as unknown as NodeJS.Process)
               assert.equal(reply, done)
               return { ...done, stdout: "LAUNCHED ctx_a term /worktree" }
