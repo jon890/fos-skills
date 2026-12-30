@@ -1,12 +1,14 @@
 import { queryQuestions, queryWorkers, workerRowsFor } from "../../../../../extensions/work-board/hooks/register.js"
 import { answeringDispatches } from "../../../../../modules/work-board/activity.ts"
 import type { Item } from "../../../../../modules/work-board/store.ts"
+import { isUserDecision } from "../../core/decisions.ts"
+import { isExpired } from "../../core/questions.ts"
 import { run } from "../../lib/proc.ts"
 import { Denied } from "./plan.ts"
 
 export type Target = { root: string; runs: readonly string[] }
 export type Active = Awaited<ReturnType<typeof queryWorkers>>[number]
-type Question = { id: string; type: string; text: string; dispatch: string }
+type Question = { id: string; type: string; text: string; dispatch: string; run: string }
 type WorkerRow = {
   worktree: string
   status: string
@@ -79,7 +81,7 @@ export async function activity(target: Target, options: { questions: true } | { 
         const read = await queryQuestions(adapter, id, workers)
         partial ||= read.unverified > 0
         limited ||= read.limited
-        pending.push(...read.questions)
+        pending.push(...read.questions.map((question) => ({ ...question, run: id })))
         continue
       }
       let confirmed = false
@@ -114,18 +116,24 @@ export async function activity(target: Target, options: { questions: true } | { 
   }
 }
 
-export function liveView(items: Item[], live: Awaited<ReturnType<typeof activity>>) {
+export function liveView(items: Item[], live: Awaited<ReturnType<typeof activity>>, hidden: (question: Question) => boolean) {
   const { active, pending, show } = live
   const assigned = new Map<Active, string>()
   for (const item of items)
     for (const row of rows(item, active)) {
       if (row.status === "working" && row.live && (!row.dispatch || row.dispatch === row.live.id)) assigned.set(row.live, show(item.id))
     }
+  const now = Date.now() / 1000
+  const questions = pending.flatMap((q) => {
+    const message = { body: q.text }
+    if (!isUserDecision(message) || isExpired(message, now) || hidden(q)) return []
+    const [heading] = q.text.split(/\r?\n/)
+    const title = show(heading.slice("결정:".length).trim())
+    const body = show(q.text.slice(heading.length).trim())
+    return title ? [{ title, body, kind: q.type === "escalation" ? ("blocker" as const) : ("decision" as const) }] : []
+  })
   return {
     workers: active.map((w) => ({ name: show(w.worktree) || "담당자", status: show(w.state), itemId: assigned.get(w) })),
-    questions: pending.map((q) => ({
-      title: show(active.find((w) => w.id === q.dispatch || w.terminal === q.dispatch)?.worktree) || (q.type === "question" ? "질문" : "도움 요청"),
-      body: show(q.text),
-    })),
+    questions,
   }
 }

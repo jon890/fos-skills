@@ -32,11 +32,16 @@ export function validPull(pr: Pull) {
   }
 }
 
+function badge(label: string, tone: string) {
+  const chip = el("span", label)
+  chip.className = "pill board-pill"
+  chip.setAttribute("data-tone", tone)
+  return chip
+}
+
 function addActivity(row: HTMLElement, activity?: Activity) {
-  if (!activity) return
-  const badge = el("span", activity === "working" ? "작업 중" : "답 기다림")
-  badge.className = activity === "working" ? "pill ok" : "pill warn"
-  row.append(" ", badge)
+  if (activity === "working") row.append(" ", badge("작업 중", "wait"))
+  if (activity === "answering") row.append(" ", badge("답 기다림", "muted"))
 }
 
 function pull(pr: Pull, activity?: Activity) {
@@ -100,11 +105,13 @@ export function createBoardView(root: HTMLElement, request = fetch, write?: (tex
   const board = createBoardState(draw, request, write)
   select.onchange = () => board.select(select.value)
   let current: Board
+  const opened = new Map<string, boolean>()
   search.oninput = () => draw(current, false)
 
   function draw(state: Board, reset: boolean) {
     current = state
     if (reset) {
+      opened.clear()
       search.value = ""
       help.open = false
       content.replaceChildren()
@@ -141,7 +148,7 @@ export function createBoardView(root: HTMLElement, request = fetch, write?: (tex
       field.select()
     }
 
-    const opened = new Map(Array.from(content.querySelectorAll("details"), (d) => [d.dataset.fold, d.open]))
+    for (const d of content.querySelectorAll("details")) if (d.dataset.fold) opened.set(d.dataset.fold, d.open)
     const focus = document.activeElement
     const focusKey = focus instanceof HTMLElement && content.contains(focus) ? focus.closest("details")?.dataset.fold : undefined
     const fragment = document.createDocumentFragment()
@@ -165,15 +172,11 @@ export function createBoardView(root: HTMLElement, request = fetch, write?: (tex
 
     const alerts = el("section", el("strong", "지금 볼 것"))
     alerts.className = "panel"
-    for (const [kind, rows] of [
-      ["질문", results.live?.data?.questions],
-      ["승인 대기", results.approvals?.data],
-    ] as const) {
-      for (const row of rows ?? []) {
-        const badge = el("span", kind)
-        badge.className = "pill warn"
-        alerts.append(el("p", badge, " ", el("strong", row.title), row.body ? "\n" + row.body : ""))
-      }
+    const notices = [...(results.approvals?.warning ? [] : (results.approvals?.data ?? [])), ...(results.live?.warning ? [] : (results.live?.data?.questions ?? []))]
+    const distinct = new Map(notices.map((row) => [JSON.stringify([row.kind ?? "approval", row.title, row.body || ""]), row]))
+    for (const row of distinct.values()) {
+      const label = row.kind === "decision" ? "결정 필요" : row.kind === "blocker" ? "막힘" : "승인 대기"
+      alerts.append(el("p", badge(label, row.kind === "decision" || row.kind === "blocker" ? "decide" : "doing"), " ", el("strong", row.title), row.body ? "\n" + row.body : ""))
     }
     if (alerts.children.length > 1) fragment.append(alerts)
     for (const part of ["live", "approvals", "plan", "board", "prs", "cloud"] as const) notice(part)
@@ -182,17 +185,20 @@ export function createBoardView(root: HTMLElement, request = fetch, write?: (tex
     const prs = results.prs?.data
     const filtered = items?.filter((i) => matches(i, search.value, live))
     if (items && !filtered?.length) fragment.append(el("p", items.length ? "검색 결과가 없어요." : "작업이 없어요."))
-    for (const [key, label] of [
-      ["decide", "결정 필요"],
-      ["doing", "진행 중"],
-      ["wait", "대기"],
-      ["done", "완료"],
+    for (const [key, label, mark] of [
+      ["decide", "결정 필요", "◆"],
+      ["doing", "진행 중", "▶"],
+      ["wait", "대기", "◇"],
+      ["done", "완료", "✓"],
     ]) {
       const rows = filtered?.filter((i) => i.status === key || i.status === label)
       if (!rows?.length) continue
-      const group = fold(key, label + " · " + rows.length, key === "doing" || key === "decide" || !!search.value)
+      const group = fold(key, mark + " " + label + " · " + rows.length, true)
+      group.setAttribute("data-tone", key)
+      group.className = "board-group"
       for (const item of rows) {
-        const box = fold("item:" + item.id, item.title, false, activityCurrent && item.working ? "working" : undefined)
+        const box = fold("item:" + item.id, item.title, true, activityCurrent && item.working ? "working" : undefined)
+        box.className = "board-item"
         const { current: workers, history } = owners(item, live)
         const copy = button("확인 요청문 복사", () => board.copy(item.id))
         copy.setAttribute("aria-disabled", String(state.copying))
@@ -201,21 +207,24 @@ export function createBoardView(root: HTMLElement, request = fetch, write?: (tex
           const [mark, name] = step.state === "done" ? ["✓", "완료"] : step.state === "now" ? ["▶", "진행 중"] : ["○", "예정"]
           const symbol = el("span", mark)
           symbol.setAttribute("aria-label", name)
+          symbol.setAttribute("data-tone", step.state === "now" ? "doing" : step.state === "done" ? "done" : "muted")
           const row = el("li", symbol, " ", step.text)
           if (activityCurrent) addActivity(row, step.activity)
           steps.append(row)
         }
         box.append(steps)
-        for (const reason of item.wait) box.append(el("p", "대기 · " + reason))
+        for (const reason of item.wait) box.append(el("p", badge("대기", "wait"), " " + reason))
         const workerLine = (w: (typeof workers)[number], current = false) => {
           const activity = current && activityCurrent ? w.activity : undefined
-          const status = activity ? "" : w.status === "working" ? "배정됨" : w.status === "done" ? "종료" : w.status
-          const text = [w.name, w.role, status, w.pr && "#" + w.pr, w.at && time(w.at), w.endedAt && time(w.endedAt)].filter(Boolean).join(" · ")
-          const row = el("p", text)
+          const status = activity ? "" : w.status === "working" ? "배정됨" : w.status === "done" ? "종료" : w.status === "lost" ? "끊김" : w.status
+          const text = [w.role, status, w.pr && "#" + w.pr, w.at && time(w.at), w.endedAt && time(w.endedAt)].filter(Boolean).join(" · ")
+          const row = el("p", el("strong", w.name), text ? " · " + text : "")
+          row.className = "board-worker"
+          row.setAttribute("data-tone", w.status === "lost" ? "decide" : current ? "doing" : "muted")
           addActivity(row, activity)
           return row
         }
-        box.append(el("p", workers.length ? "현재 담당" : "현재 담당 · 없음"))
+        box.append(el("p", el("strong", workers.length ? "현재 담당" : "현재 담당 · 없음")))
         for (const worker of workers) box.append(workerLine(worker, true))
         if (history.length) {
           const past = fold("past:" + item.id, "담당 이력")
@@ -247,7 +256,7 @@ export function createBoardView(root: HTMLElement, request = fetch, write?: (tex
       for (const row of clouds) list.append(el("p", [row.name, row.status, row.detail].filter(Boolean).join(" · ")))
       fragment.append(list)
     }
-    for (const box of fragment.querySelectorAll("details")) box.open = opened.get(box.dataset.fold) ?? box.open
+    for (const box of fragment.querySelectorAll("details")) if (box.dataset.fold) box.open = opened.get(box.dataset.fold) ?? box.open
     content.replaceChildren(fragment)
     if (focusKey) {
       const box = Array.from(content.querySelectorAll("details")).find((d) => d.dataset.fold === focusKey)

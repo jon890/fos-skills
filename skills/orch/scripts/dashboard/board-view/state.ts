@@ -12,7 +12,7 @@ export type Item = {
   prActivity?: { number: number; activity: Activity }[]
   wait: string[]
 }
-type Notice = { title: string; body?: string }
+type Notice = { title: string; body?: string; kind?: "approval" | "decision" | "blocker" }
 export type Pull = { number: number; title: string; url: string; state: string; ci: string; review: string; merge: string }
 type Data = {
   board: Item[]

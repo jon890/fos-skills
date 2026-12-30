@@ -229,7 +229,9 @@ test("여러 실행에서 같은 질문을 이력과 읽지 않은 목록으로 
     if (args.includes("check")) return { ...ok(""), code: 1, stderr: "no_active_sender_terminal" }
     assert.ok(args.includes("inbox"))
     if (!args.includes("run:" + id)) return ok({ messages: [] })
-    return ok({ messages: [{ id: "same", type: "question", run_id: id, to_handle: "run:" + id, from_handle: "dispatch:ctx_" + id, body: "확인 " + id + " term_private " + a.root + "/secret" }] })
+    return ok({
+      messages: [{ id: "same", type: "question", run_id: id, to_handle: "run:" + id, from_handle: "dispatch:ctx_" + id, body: "결정: 표시 방식\n확인 " + id + " term_private " + a.root + "/secret" }],
+    })
   })
   assert.equal(live.state, "ok")
   assert.equal(live.data.questions.length, 2)
@@ -275,6 +277,76 @@ test("승인 대기만 해당 실행에 표시하고 명령의 내부 경로와 
   assert.match(response.data[0].body, /확인/)
   assert.doesNotMatch(JSON.stringify(response), /private|다른 요청/)
   assert.deepEqual(readFileSync(file), before)
+})
+
+test("지금 볼 것에는 사용자가 처리할 열린 승인과 결정 및 막힘만 표시한다", async (t) => {
+  const a = fixture(t)
+  const run = "run_a"
+  a.put("board.json", {
+    items: [
+      { id: "publish", status: "doing", title: "공지 게시", details: ["1. [ask] 공지 검토", "2. [auto] 게시"] },
+      { id: "account", status: "wait", title: "계정 연결", details: ["✓ 1. 연결 준비", "2. [wait: 사용자] 계정으로 로그인"] },
+      { id: "choice", status: "decide", title: "취소 정책", details: ["참고: 배경", "✓ 답한 결정", "취소 기한 선택"] },
+      { id: "prior", status: "doing", title: "아직 시기가 아님", details: ["1. [wait: PR #12 머지] 자동 처리", "2. [ask] 나중에 확인"] },
+      { id: "done", status: "done", title: "완료 항목", details: ["1. [wait: 사용자] 오래된 표시"] },
+    ],
+  })
+  const card = {
+    id: "publish",
+    version: 1,
+    kind: "step",
+    state: "open",
+    title: "공지 검토",
+    run,
+    terminal: null,
+    item: "publish",
+    step: 1,
+    then: null,
+    command: null,
+    note: null,
+    reason: null,
+    real: null,
+    press: null,
+    preview: null,
+    closedAt: null,
+    createdAt: "2026-01-01T00:00:00Z",
+  }
+  a.put("state/approvals.json", { seq: 2, entries: [card, { ...card, id: "decision-card", item: null, step: null, version: 2, title: "별도 승인된 결정" }] })
+  const approvals = await a.read("approvals", [run])
+  assert.deepEqual(
+    approvals.data.map(({ kind, title }) => [kind, title]),
+    [
+      ["approval", "공지 검토"],
+      ["decision", "별도 승인된 결정"],
+      ["decision", "취소 정책"],
+      ["blocker", "계정 연결"],
+    ],
+  )
+  assert.doesNotMatch(JSON.stringify(approvals), /답한 결정|배경|나중에 확인|오래된 표시/)
+  a.put("state/questions-closed.json", { [run]: { closed: "이미 처리" } })
+  const questions = [
+    ["visible", "결정: 배송 기한\n대안을 고르세요"],
+    ["internal", "검증 SHA 갱신 부탁합니다"],
+    ["expired", "결정: 만료된 결정\n만료: 2020-01-01T00:00:00Z"],
+    ["closed", "결정: 닫힌 결정"],
+    ["answered", "결정: 답한 결정"],
+    ["card", "결정: 승인 카드와 중복"],
+    ["escalation", "도구가 끊겨 자동으로 다시 시도합니다"],
+  ].map(([id, body]) => ({
+    id,
+    type: id === "escalation" ? "escalation" : "question",
+    body,
+    run_id: run,
+    to_handle: "run:" + run,
+    from_handle: "dispatch:ctx_" + id,
+  }))
+  const live = await a.read("live", [run], (args) => {
+    if (args.includes("worker-list")) return ok({ workers: questions.map((q) => activeWorker(q.id)) })
+    if (args.includes("dispatch:ctx_answered")) return ok({ messages: [{ id: "reply", thread_id: "answered", run_id: run, to_handle: "dispatch:ctx_answered" }] })
+    return ok({ messages: args.includes("run:" + run) ? questions : [] })
+  })
+  assert.deepEqual(live.data.questions, [{ kind: "decision", title: "배송 기한", body: "대안을 고르세요" }])
+  assert.doesNotMatch(JSON.stringify(live), /검증 SHA|자동으로 다시 시도|승인 카드와 중복|ctx_|run_/)
 })
 
 function pull(url: string, number: number, state = "OPEN") {
@@ -398,8 +470,8 @@ test("다른 저장소에서 터미널 없이 읽을 때 최근 이력 밖의 �
       assert.ok(args.includes("run:" + id))
       return ok({
         messages: args.includes("--pending-questions")
-          ? [{ ...message, id: "old", read: 0, created_at: "2026-01-02", body: "남긴 질문" }]
-          : [{ ...message, id: "answered", read: 1, created_at: "2026-01-01", body: "답한 질문" }],
+          ? [{ ...message, id: "old", read: 0, created_at: "2026-01-02", body: "결정: 주문 정책\n남긴 질문" }]
+          : [{ ...message, id: "answered", read: 1, created_at: "2026-01-01", body: "결정: 주문 정책\n답한 질문" }],
       })
     })
     assert.equal(response.state, "ok")

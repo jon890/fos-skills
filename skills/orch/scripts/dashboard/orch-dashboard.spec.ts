@@ -395,12 +395,13 @@ class Element {
   }
 }
 
-test("접힌 작업의 활동과 펼친 담당 및 단계의 답변 대기가 보이고 오래되거나 전환한 자료의 배지는 사라진다", async () => {
+test("처음 펼친 작업을 수동으로 접거나 열면 갱신 뒤에도 상태를 유지하고 활동 배지는 만료된다", async () => {
   const port = await freePort()
   const server = start(port)
   await server.ready
   const state = (await call(port, "/board/state.ts")).body
   const view = (await call(port, "/board/board-view.ts")).body
+  const css = (await call(port, "/board/board.css")).body
   const root = new Element("section")
   let expire: (() => void) | undefined
   let mode: "working" | "answering" | "error" = "working"
@@ -418,6 +419,16 @@ test("접힌 작업의 활동과 펼친 담당 및 단계의 답변 대기가 �
     wait: [],
     working: activity === "working",
   })
+  const sample = (key: string, activity?: "working" | "answering") => [
+    item(key, activity),
+    ...["decide", "wait", "done"].map((status) => ({
+      ...item(key),
+      id: status,
+      title: { decide: "취소 요금 결정", wait: "정산 대기", done: "주문 검색 완료" }[status],
+      status,
+    })),
+  ]
+  const blocker = { kind: "blocker", title: "계정 연결 확인", body: "사용자가 계정을 연결해야 진행할 수 있어요" }
   const board = runInNewContext(state.replaceAll("export ", "") + "\n" + view.replace(/^import .*\n/m, "").replaceAll("export ", "") + "\ncreateBoardView(root, request)", {
     root,
     document: {
@@ -447,9 +458,10 @@ test("접힌 작업의 활동과 펼친 담당 및 단계의 답변 대기가 �
       calls.push(key + "/" + part)
       if (part === "board" && key === "orders") {
         if (defer) return queued.promise
-        return Response.json({ ...query, state: mode === "error" ? "error" : "ok", data: [item(key, mode === "error" ? undefined : mode)] })
+        return Response.json({ ...query, state: mode === "error" ? "error" : "ok", data: sample(key, mode === "error" ? undefined : mode) })
       }
-      return Response.json({ ...query, state: "ok", data: part === "board" ? [item(key)] : part === "live" ? { questions: [], workers: [] } : [] })
+      const notices = key === "orders" ? [blocker] : []
+      return Response.json({ ...query, state: "ok", data: part === "board" ? sample(key) : part === "live" ? { questions: notices, workers: [] } : part === "approvals" ? notices : [] })
     },
   })
   await board.enter()
@@ -460,12 +472,28 @@ test("접힌 작업의 활동과 펼친 담당 및 단계의 답변 대기가 �
   }
   const card = () => root.find("details").find((node) => node.dataset.fold === "item:same")!
   await selectRepo("orders")
-  assert.equal(card().open, false)
+  assert.equal(card().open, true)
+  assert.equal(root.text.match(/계정 연결 확인/g)?.length, 1)
+  for (const [status, color] of [
+    ["decide", "bad"],
+    ["doing", "board-yellow"],
+    ["wait", "board-cyan"],
+    ["done", "ok"],
+  ]) {
+    const group = root.find("details").find((node) => node.dataset.fold === status)!
+    assert.equal(group.attributes.get("data-tone"), status)
+    assert.equal(group.open, true)
+    assert.match(css, new RegExp(`data-tone="${status}"\\] \\{ --board-tone:var\\(--${color}\\)`))
+  }
   const workingTitle = card().find("summary")[0].text
   assert.equal(workingTitle, "주문 취소 기록 표시 작업 중")
-  card().open = true
+  assert.equal(card().find("summary")[0].find("span")[0].attributes.get("data-tone"), "wait")
   assert.match(card().text, /취소 내역 확인 작업 중.*예시 담당 · 구현 작업 중/)
+  card().open = false
   mode = "answering"
+  await board.refresh()
+  assert.equal(card().open, false)
+  card().open = true
   await board.refresh()
   assert.equal(card().open, true)
   const answering = card()
@@ -497,6 +525,7 @@ test("접힌 작업의 활동과 펼친 담당 및 단계의 답변 대기가 �
   await refreshing
   assert.equal(card().find("summary")[0].text, "문의 내역 표시")
   assert.doesNotMatch(root.text, /주문 취소 기록|작업 중/)
+  assert.doesNotMatch(root.text, /지금 볼 것|계정 연결 확인/)
   board.leave()
 })
 
