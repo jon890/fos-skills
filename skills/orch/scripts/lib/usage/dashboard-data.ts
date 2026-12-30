@@ -357,13 +357,25 @@ function minutesFrom(groups: Span[][]): Value {
 
 export function measureDone({ record, rows }: MeasureRequest, read?: SessionFileReader): Measurement {
   const groups: Span[][] = []
+  const dispatches = record.dispatches.slice()
+  let changed = false
   for (const row of rows) {
+    const i = dispatches.findIndex((d) => d.dispatch === row.dispatch)
     const activity: Span[] = []
     groups.push(activity)
     const agent = row.effective?.agent ?? row.agent
-    if (agent && row.worktree && Number.isFinite(Date.parse(row.at)) && Number.isFinite(endOf(record))) sessionUsage(agent, { ...dispatchWindow(row, rows, endOf(record)), activity }, read)
+    if (i < 0 || !agent || !row.worktree || !Number.isFinite(Date.parse(row.at)) || !Number.isFinite(endOf(record))) continue
+    const usage = sessionUsage(agent, { ...dispatchWindow(row, rows, endOf(record)), activity }, read)
+    if (agent === "grok" && usage) {
+      dispatches[i] = { ...dispatches[i], ...usage }
+      changed = true
+    }
   }
-  return { record, minutes: minutesFrom(groups) }
+  if (changed) {
+    const tokens = dispatches.flatMap((d) => d.tokens ?? [])
+    record = { ...record, dispatches, tokens: tokens.length === dispatches.length ? sumTokens(tokens) : null }
+  }
+  return { record, minutes: rows.length === dispatches.length ? minutesFrom(groups) : missing("활동 시간 미확인") }
 }
 
 // 모든 등록 저장소를 한 번에 읽는다
@@ -388,7 +400,7 @@ export function snapshot(ctx: Context, data = listRepos(ctx.home, ctx).map(loadR
       const cached = measured.get(key)
       if (cached) return cached
       const rows = record.dispatches.flatMap((x) => d.history?.get(x.dispatch) ?? [])
-      if (rows.length !== record.dispatches.length) return { record, minutes: missing("활동 시간 미확인") }
+      if (!rows.length) return { record, minutes: missing("활동 시간 미확인") }
       if (Date.now() >= deadline) {
         pending.set(key, { record, rows })
         return { record, minutes: missing(READING) }
@@ -446,7 +458,7 @@ function activeRecord(d: RepoData, a: Active, ctx: Context, deadline: number, re
       retry_of: row.retry_of ?? null,
       opened_pr: i === 0,
       tokens: usage?.tokens ?? null,
-      ...(usage ? { models: usage.models, model_tokens: usage.model_tokens } : {}),
+      ...usage,
       account: row.account ?? null,
       ...launchNote(row),
     }
@@ -668,21 +680,23 @@ function coordinatorPart(ctx: Context, d: RepoData, range: Range, deadline: numb
   if ("reason" in got) return { status: got.reason, turns: 0, tokens: missing(got.reason), cost: { ...missing(got.reason), ...incomplete }, missing: got.missing ?? 0 }
   const turns = got.turns.filter((t) => within(t.at, range))
   const tokens = addTokens(turns.map((t: Turn) => t.tokens)).tokens
+  let reason: string = NO_PRICE
   let cost = 0,
     noPrice = 0
   for (const t of turns) {
-    const c = tokenCost(t.tokens, canonicalModel(t.model), ctx.prices)
+    const c = tokenCost(t.tokens, canonicalModel(t.model), ctx.prices, t.grokRequests)
     if (c.value === null) {
-      if (c.reason === NO_PRICE) noPrice++
+      reason = c.reason
+      noPrice++
     } else cost += c.value
   }
-  // 단가를 아는 턴이 하나도 없으면 0 이 아니라 "단가 없음" 이다. missing 은 단가 없는 턴 수다
+  // 가격을 확인한 턴만 더하고 나머지 턴 수를 남긴다.
   const priced = turns.length - noPrice
   return {
     status: null,
     turns: turns.length,
     tokens,
-    cost: { ...(turns.length && !priced ? missing(NO_PRICE) : { value: cost, missing_turns: noPrice }), ...incomplete },
+    cost: { ...(turns.length && !priced ? missing(reason) : { value: cost, missing_turns: noPrice }), ...incomplete },
     missing: got.missing ?? 0,
   }
 }
@@ -885,8 +899,9 @@ function taskExecutions(record: RoutingRecord, s: Snapshot, ctx: Context, pendin
 export function taskLogJson(s: Snapshot, repo: string, key: string, ctx?: Context, deadline?: number) {
   const d = s.data.find((x) => x.repo.path === repo)
   if (!d) return null
-  const record = d.records.find((r) => String(r.pr) === key)
-  if (record) {
+  const saved = d.records.find((r) => String(r.pr) === key)
+  if (saved) {
+    const record = ctx ? s.completed(d, saved, deadline ?? Infinity).record : saved
     const steps = timeline(record)
     if (!ctx) return { steps }
     const executions = taskExecutions(record, s, ctx)

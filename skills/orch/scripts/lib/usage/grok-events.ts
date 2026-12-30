@@ -65,7 +65,7 @@ function tools(text: string) {
 }
 
 export function grokActivity(dir: string, calls: Inference[], read: SessionFileReader): Span[] {
-  const spans = calls.map(({ at, duration }): Span => [at - duration, at])
+  const spans = calls.filter((c) => Number.isFinite(c.duration) && c.duration > 0).map(({ at, duration }): Span => [at - duration, at])
   let waits = new Set<string>()
   try {
     waits = read(join(dir, "updates.jsonl"), waitingCommands)

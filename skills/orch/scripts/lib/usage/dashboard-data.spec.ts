@@ -1568,3 +1568,42 @@ test("하루를 걸쳐 재개한 작업에서 겹친 도구와 모델 시간을 
   assert.equal(tasksJson(s, c, b, "all")[0].done[0].minutes.value, 150)
   assert.equal(taskCardsJson(s, c, b, "all", null).cards[0].tasks[0].minutes.value, 150)
 })
+
+test("Grok은 하위 요청까지 한 번만 세고 입력 20만부터 캐시와 출력 단가도 두 배로 계산하며 옛 기록은 보존한다", () => {
+  const worker = { agent: "grok", model: "grok-4.7", effort: "high" }
+  const first = live("live1", NOW - HOUR, "grok", { effective: worker })
+  write(b, "launch-history.jsonl", [first])
+  const root = join(dir, "grok", "sessions", encodeURIComponent(first.worktree))
+  mkdirSync(join(root, "parent", "subagents", "child"), { recursive: true })
+  mkdirSync(join(root, "child"), { recursive: true })
+  const turn = { primaryModelId: "grok-4.7-build", endedAt: iso(NOW - 10000), inputTokens: 399999, cachedReadTokens: 300000, outputTokens: 30, modelCalls: 2, costUsdTicks: 1 }
+  writeFileSync(join(root, "parent", "usage.json"), JSON.stringify({ turns: [turn] }))
+  writeFileSync(join(root, "child", "usage.json"), JSON.stringify({ turns: [{ ...turn, inputTokens: 200000, cachedReadTokens: 150000, outputTokens: 20, modelCalls: 1 }] }))
+  const log = join(dir, "grok", "logs")
+  mkdirSync(log, { recursive: true })
+  const calls = ["parent", "child"].map((sid, i) =>
+    JSON.stringify({
+      ts: iso(NOW - 30000 + i * 5000),
+      sid,
+      msg: "shell.turn.inference_done",
+      ctx: { model_elapsed_ms: 10000, prompt_tokens: 199999 + i, cached_prompt_tokens: 150000, completion_tokens: 10 + i * 10 },
+    }),
+  )
+  const file = join(log, "unified.jsonl")
+  writeFileSync(file, calls.join("\n"))
+  const c = ctx()
+  c.prices = new Map([...prices, ["grok-4.7", { input: 2, cache_read: 0.5, output: 6, cache_write: null }]])
+  const expected = (49999 * 2 + 150000 * 0.5 + 10 * 6 + 2 * (50000 * 2 + 150000 * 0.5 + 20 * 6)) / 1e6
+  const active = tasksJson(snapshot(c), c, b, "all")[0].active[0]
+  assert.deepEqual(active.cost, { value: expected })
+  assert.equal(active.minutes.value, 0.25)
+  write(b, "routing-log.jsonl", [record("test/beta", 88, iso(NOW - 1), {}, [run("live1", NOW - HOUR, worker, M(999999), { opened_pr: true })])])
+  const s = snapshot(c)
+  assert.equal(taskCardsJson(s, c, b, "all", null).cards[0].tasks[0].cost.value, expected)
+  assert.equal(taskLogJson(s, b, "88", c)?.cost?.value, expected)
+  assert.equal(s.data.find((d) => d.repo.path === b)?.records[0].dispatches[0].tokens?.input, 999999)
+  writeFileSync(file, calls[0])
+  const partial = tasksJson(snapshot(c), c, b, "all")[0].done[0]
+  assert.deepEqual(partial.cost, { value: null, reason: "요청별 사용량 미확인" })
+  assert.equal(partial.minutes.value, null)
+})

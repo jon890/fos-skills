@@ -203,3 +203,18 @@ test("Codex는 긴 명령을 그대로 세고 CI 대기와 재개 전 공백은 
     [3000, 1797000, 100000],
   )
 })
+
+test("Grok은 상위 턴에 포함된 중첩 세션을 빼고 독립 세션과 상위 기록 뒤에 끝난 하위 턴은 남긴다", () => {
+  const turn = (minutes: number, inputTokens: number) => ({ endedAt: window.from + minutes * 60000, inputTokens, cachedReadTokens: 0, outputTokens: 1 })
+  const folder = encodeURIComponent(worktree)
+  const root = join(dir, "grok", "sessions", folder)
+  grokUsage([turn(30, 100)], folder, "parent")
+  grokUsage([turn(20, 40), turn(40, 8)], folder, "child")
+  grokUsage([turn(10, 10)], folder, "nested")
+  grokUsage([turn(15, 7)], folder, "independent")
+  mkdirSync(join(root, "parent", "subagents", "child"), { recursive: true })
+  mkdirSync(join(root, "child", "subagents", "nested"), { recursive: true })
+  assert.equal(sessionTokens("grok", window)?.input, 115)
+  rmSync(join(root, "parent", "usage.json"))
+  assert.equal(sessionTokens("grok", window)?.input, 55)
+})

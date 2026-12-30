@@ -26,7 +26,7 @@ export function includeActivity(w: Window, spans: Span[]) {
 // 대기를 위한 도구나 명령은 실행 시간이 길어도 작업 시간에 넣지 않는다.
 export function waiting(name: string, command?: string) {
   return (
-    /^(?:AskUserQuestion|Sleep|Wait|TaskOutput|wait_agent|request_user_input|get_command_or_subagent_output|CollabAgentToolCall)$/i.test(name) ||
+    /^(?:AskUserQuestion|Sleep|Wait|TaskOutput|Agent|Task|wait_agent|request_user_input|get_command_or_subagent_output|CollabAgentToolCall)$/i.test(name) ||
     /(?:^|[;&|\s])(?:sleep\s|orch\s+queue\s+gate\b.*--wait|gh\s+(?:pr checks\b.*--watch|run watch\b)|orch\s+worker\s+ask\b)/.test(command ?? "")
   )
 }
