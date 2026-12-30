@@ -113,7 +113,7 @@ const serverResponse = (text: string): boolean => /\bHTTP(?:\/\d(?:\.\d)?)?\s+[1
 export function ghTransportError(text: string): boolean {
   return (
     !serverResponse(text) &&
-    /(?:^|:\s+)(?:error connecting to\s+\S+|dial (?:tcp|udp)\b|proxyconnect tcp\b|lookup \S+.*(?:no such host|server misbehaving)|connect: (?:connection refused|no route to host|network is unreachable)|(?:i\/o|TLS handshake) timeout|context deadline exceeded\b|net\/http: request canceled.*Timeout|connection reset\b|read tcp.*connection reset by peer)/im.test(
+    /(?:^|:\s+)(?:error connecting to\s+\S+|Could not resolve host:\s+\S+|dial (?:tcp|udp)\b|proxyconnect tcp\b|lookup \S+.*(?:no such host|server misbehaving)|connect: (?:connection refused|no route to host|network is unreachable)|(?:i\/o|TLS handshake) timeout|context deadline exceeded\b|net\/http: request canceled.*Timeout|connection reset\b|read tcp.*connection reset by peer)/im.test(
       text,
     )
   )
