@@ -47,7 +47,7 @@ test("조건식·대괄호·변수 초기화로 만든 승인 상태도 잡는�
 test("동작 이름 revise 는 상태로 세지 않는다", () => {
   for (const source of ["await pressApproval($, entry, 'revise', value)", "action === 'revise' ? subject : other", "const action = 'approve'"]) assert.deepEqual(stateLiterals(source), [])
 })
-test("승인 기록을 쓰는 길은 한 줄기다: applyPress → recordPress → bin/approvals.ts press → register.js 의 pressApproval", () => {
+test("기존 창과 공통 처리기만 같은 승인 기록 함수를 부른다", () => {
   const callers = (name: string) =>
     ["skills/orch/scripts", "skills/orch/hooks", "extensions/work-board/bin", "extensions/work-board/hooks"]
       .flatMap((dir) => sources(join(root, dir)))
@@ -56,7 +56,7 @@ test("승인 기록을 쓰는 길은 한 줄기다: applyPress → recordPress �
   assert.deepEqual(callers("applyPress"), ["skills/orch/scripts/lib/board/approvals.ts"])
   assert.deepEqual(
     callers("recordPress").filter((file) => !file.endsWith("lib/board/approvals.ts")),
-    ["extensions/work-board/bin/approvals.ts"],
+    ["skills/orch/scripts/lib/board-queries/approval/runtime.ts", "extensions/work-board/bin/approvals.ts"],
   )
   const register = lines("extensions/work-board/hooks/register.js")
   assert.equal(count(register, /["']press["'],\s*entry\.id/g), 1, "register.js 에서 press 동작을 부르는 인자를 만드는 곳은 approvalArgv 하나다")

@@ -378,3 +378,10 @@ test("다른 카드가 사이에 올라와도 같은 카드의 직전 버전을 
   assert.equal(previousCard(next.file, next.entry)?.version, first.entry.version)
   assert.equal(previousCard(next.file, first.entry), null)
 })
+
+test("승인 상태라도 수정 요청 기록을 실행 근거로 쓰지 않는다", () => {
+  const entry = approved()
+  entry.press!.action = "revise"
+  assert.equal(checkVerdict(entry, facts()).ok, false)
+  assert.deepEqual(applyUsed({ seq: 1, entries: [entry] }, "demo", 1, "nonce", now), { reason: "신호를 읽지 못함" })
+})

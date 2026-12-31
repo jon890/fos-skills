@@ -186,7 +186,7 @@ export function checkVerdict(entry: Approval | null, facts: CheckFacts): { ok: t
   if (reason || !entry) return { ok: false, reason: reason ?? "기록 없음" }
   if (entry.preview && (!facts.previewSha || facts.previewSha !== entry.preview.sha256)) return { ok: false, reason: "미리보기가 바뀜" }
   if (facts.askedVersion !== null && facts.askedVersion !== entry.version) return { ok: false, reason: "버전이 다름" }
-  if (!entry.press || !facts.message.found || !facts.workers.ok) return { ok: false, reason: "신호를 읽지 못함" }
+  if (entry.press?.action !== "approve" || !facts.message.found || !facts.workers.ok) return { ok: false, reason: "신호를 읽지 못함" }
   if ([facts.message.sender, entry.press.terminal, entry.terminal].some((h) => !!h && facts.workers.ok && facts.workers.workerHandles.has(h))) return { ok: false, reason: "worker 가 보냄" }
   return { ok: true }
 }
@@ -195,7 +195,7 @@ export function applyUsed(file: ApprovalFile, id: string, version: number, nonce
   const entry = latest(file, id)
   const reason = stateReason(entry)
   if (!entry || entry.version !== version || reason) return { reason: reason ?? "버전이 다름" }
-  if (!entry.press || entry.press.nonce !== nonce) return { reason: "신호를 읽지 못함" }
+  if (entry.press?.action !== "approve" || entry.press.nonce !== nonce) return { reason: "신호를 읽지 못함" }
   return { file: { ...file, entries: file.entries.map((e) => (e === entry ? { ...e, state: "used", closedAt: now.toISOString() } : e)) } }
 }
 
