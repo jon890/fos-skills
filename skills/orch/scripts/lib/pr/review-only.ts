@@ -36,7 +36,7 @@ function validNumber(n: unknown): n is number {
 // 호출자가 실제 푸시 URL과 지시서, 배정에서 읽은 단서를 모두 넘긴다.
 export function branchTarget(cwd: string, remote: string, ref: string, hints: Partial<Target>[]): Target | null {
   const parsed = parseRemote(remote)
-  if (!parsed || !ref.startsWith("refs/heads/") || !validBranch(ref.slice(11)) || /:\d+\//.test(remote)) return null
+  if (!parsed || !ref.startsWith("refs/heads/") || !validBranch(ref.slice(11)) || /^\w+:\/\/[^/]+:\d+\//.test(remote.trim())) return null
   const ssh = !/^(?:https?|git):\/\//.test(remote.trim())
   const head = { host: ssh ? apiHostname(parsed.host, cwd) : parsed.host, slug: parsed.repo, ref }
   const result: Target = { head }

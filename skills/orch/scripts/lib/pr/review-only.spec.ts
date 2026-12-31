@@ -53,6 +53,19 @@ test("HTTPS 호스트와 같은 이름의 SSH 별칭은 원격 주소 형식에 
   )
 })
 
+test("SSH 경로의 숫자 소유자는 새 작업으로 조회하고 URL의 명시 포트는 보류한다", () => {
+  const remote = branchTarget(".", "git@git.example:123/app.git", head.ref, [])
+  assert.ok(remote)
+  assert.equal(remote.head.slug, "123/app")
+  const memory = new MemoryGitHub({ protection: (_, q) => (q.kind === "source" ? { ...source, full_name: "123/app" } : data({ nameWithOwner: "123/app", pullRequests: page([]) })) })
+  assert.deepEqual(
+    withGitHub(memory, () => lookupBranch(".", remote)),
+    { pr: null, branch: { status: "꺼짐" } },
+  )
+  assert.equal(memory.calls.length, 2)
+  for (const url of ["https://git.example:123/org/app.git", "ssh://git@git.example:123/org/app.git"]) assert.equal(branchTarget(".", url, head.ref, []), null)
+})
+
 test("단건 조회는 지정한 호스트에서 매번 라벨을 끝까지 읽고 두 구현의 결과가 같다", () => {
   const answers = [data({ p1: row(1, { labels: page([{ name: "x" }], 2, "next") }) }), data({ p1: row(1, { labels: page([label], 2) }) }), data({ p1: row(1) })]
   const run = () => [lookupPr(".", pr, head), lookupPr(".", pr, head)]
