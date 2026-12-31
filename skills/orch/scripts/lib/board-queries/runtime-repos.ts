@@ -51,7 +51,11 @@ export function runtimeRepos(source: Source = fresh) {
     return { ok: true, repos }
   }
 
-  async function resolve({ key, version }: { key: string; version: string }, signal?: AbortSignal, opened?: { scope: string; run: string }): Promise<{ ok: true; target: Target } | Failure> {
+  async function resolve(
+    { key, version }: { key: string; version: string },
+    signal?: AbortSignal,
+    opened?: { scope: string; run: string } | "receipt",
+  ): Promise<{ ok: true; target: Target; sameVersion: boolean } | Failure> {
     const result = await snapshot(signal)
     if (!result) return { ok: false, kind: "unavailable" }
     const row = result.byKey.get(key)
@@ -59,9 +63,9 @@ export function runtimeRepos(source: Source = fresh) {
     const access = result.access.get(row.root)
     if (!access) return { ok: false, kind: "denied" }
     const scope = JSON.stringify(access)
-    if (opened ? scope !== opened.scope || row.runs[0] !== opened.run : row.version !== version) return { ok: false, kind: "changed" }
+    if (opened !== "receipt" && (opened ? scope !== opened.scope || row.runs[0] !== opened.run : row.version !== version)) return { ok: false, kind: "changed" }
     const { owner, board } = access
-    return { ok: true, target: { scope, root: row.root, runs: row.runs, owner, board } }
+    return { ok: true, sameVersion: row.version === version, target: { scope, root: row.root, runs: row.runs, owner, board } }
   }
 
   // 조회용 콜백에만 경로와 Run을 준다. 작업 중 대상이 바뀌면 자료를 버린다.

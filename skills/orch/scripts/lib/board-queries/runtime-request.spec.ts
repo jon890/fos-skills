@@ -253,3 +253,19 @@ test("상주 루프만 남은 저장소는 열기에 동의하면 연결된 메�
     assert.equal(env.sends, 1)
   })
 })
+
+test("열기 뒤 응답을 잃으면 옛 버전으로 접수증만 복구하고 새 등록과 다른 본문은 막는다", async (t) => {
+  const { env, api, select, sandbox } = fixture(t, false)
+  await sandbox(async () => {
+    const input = await select()
+    await api.send(input)
+    const receipt = await api.decide(input.id, true, "codex")
+    assert.ok(receipt.ok)
+    assert.deepEqual(await api.send(input), receipt)
+    assert.deepEqual(await api.send({ ...input, body: "다른 본문" }), { ok: false, kind: "conflict" })
+    assert.deepEqual(await api.send({ ...input, id: `panel-${input.key}-${crypto.randomUUID()}` }), { ok: false, kind: "changed" })
+    env.allowed = false
+    assert.deepEqual(await api.send(input), { ok: false, kind: "denied" })
+    assert.equal(env.sends, 1)
+  })
+})

@@ -64,12 +64,15 @@ export function runtimeRequests(repos: Repos, open: Open = ensureMain, inspect: 
 
   async function register(input: Submission, approved: boolean, agent?: Agent): Promise<Result> {
     const { id, body } = input
-    const found = await repos.resolve(input)
+    // 열기 뒤에는 메인 목록과 버전이 달라진다. 같은 키의 접수증만 최신 권한으로 읽는다.
+    const found = await repos.resolve(input, undefined, "receipt")
     if (!found.ok) return found
     const { root, scope, runs } = found.target
-    if (!accessible(root, true)) return { ok: false, kind: "denied" }
+    if (!accessible(root, false)) return { ok: false, kind: "denied" }
     const prior = readDelivery(root, { repo: root, run: null, id })
     if (prior) return prior.panel_notice && prior.body === body ? { ok: true, receipt: receipt(prior) } : { ok: false, kind: "conflict" }
+    if (!found.sameVersion) return { ok: false, kind: "changed" }
+    if (!accessible(root, true)) return { ok: false, kind: "denied" }
     const title = Array.from(body.trim().split(/\r?\n/, 1)[0]).slice(0, 80).join("")
     // 잠금을 기다리면서 대상이나 권한이 바뀌면 열기와 번호 할당 직전에 멈춘다.
     function current(expected?: string) {
