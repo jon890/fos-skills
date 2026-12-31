@@ -6,7 +6,7 @@ import { runtimeRepos } from "./runtime-repos.ts"
 import type { RuntimeSource } from "./runtime-source.ts"
 
 const unavailable = { ok: false, kind: "unavailable" } as const
-type Target = { root: string; runs: string[] }
+type Target = { root: string; runs: string[]; owner: string }
 type Read = (target: Target, part: "board" | "results", signal: AbortSignal) => Promise<{ ok: true; data: BoardView | Results } | typeof unavailable | { ok: false; kind: "denied" }>
 
 function valid(value: unknown): value is Query {
@@ -39,7 +39,7 @@ export function panelReader(repos: ReturnType<typeof runtimeRepos>, read: Read) 
       return list.ok ? chunk(input, list.repos) : list
     }
     const { part } = input
-    const result = await repos.query(input.repo, (target) => read({ root: target.root, runs: target.runs }, part, signal), signal)
+    const result = await repos.query(input.repo, (target) => read({ root: target.root, runs: target.runs, owner: target.owner }, part, signal), signal)
     if (!result.ok) return result
     return result.data.ok ? chunk(input, result.data.data) : result.data
   }

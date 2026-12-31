@@ -9,7 +9,6 @@ import { Denied } from "../../dashboard/board-data/plan.ts"
 import { pulls } from "../../dashboard/board-data/prs.ts"
 import { git, mainCheckout } from "../git.ts"
 import { withRunCwd, withRunDeadline } from "../proc.ts"
-import { approvalRoot } from "../board/board-file.ts"
 import { replyHistory } from "../coordinator/panel-replies.ts"
 import { readBoardMergeQueue } from "./board-merge-queue.ts"
 import { readBoardVerifications } from "./board-verifications.ts"
@@ -74,10 +73,10 @@ function results(target: Target): Results {
   return { history: lines, sources }
 }
 
-export async function panelView(target: Target, now = Date.now(), provided?: ReturnType<typeof readBoardMergeQueue>): Promise<BoardView> {
+export async function panelView(target: Target & { owner?: string }, now = Date.now(), provided?: ReturnType<typeof readBoardMergeQueue>): Promise<BoardView> {
   const { root } = target
   const { sources, read } = readings()
-  const source = read("작업", () => board(root)) ?? { items: [], owner: root, partial: false }
+  const source = read("작업", () => board(root)) ?? { items: [], owner: target.owner ?? root, partial: false }
   const queue: ReturnType<typeof readBoardMergeQueue> = read("머지", () => provided ?? readBoardMergeQueue(root)) ?? { enabled: false, running: false, prs: {}, error: null }
   const attention: Line[] = []
   const history: Line[] = []
@@ -85,7 +84,7 @@ export async function panelView(target: Target, now = Date.now(), provided?: Ret
     failed(queue.error)
     sources.머지 = "차례를 확인하지 못했습니다."
   }
-  const entries = read("승인", () => approvalEntries(root, sources.작업 ? approvalRoot(root) : source.owner))
+  const entries = read("승인", () => approvalEntries(root, source.owner))
   const cards = read("사용자 단계", () => approvals(target, source, entries ?? [], true))
   if (!sources.승인 && cards?.state === "partial") sources.승인 = "일부 승인 대상을 확인하지 못했습니다."
   function addCard(row: { kind: string; title: string; body: string }) {
