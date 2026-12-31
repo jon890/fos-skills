@@ -77,7 +77,7 @@ test("기존 창처럼 승인과 겹치는 직접 단계는 한 번만 보이고
       priority: 1,
       status: "doing",
       details: ["1. [ask] 공지 검토", "2. [ask] 다음 검토"],
-      workers: [{ role: "impl", worktree: "담당", status: "working", "feature-steps": "1" }],
+      workers: [{ role: "follow", worktree: "담당", status: "working", "feature-steps": "1" }],
     },
     { id: "merge", title: "합치기", priority: 1, status: "doing", pr: 8 },
     { id: "choice", title: "조건 선택", status: "decide", details: ["기한 선택"] },
@@ -168,6 +168,7 @@ test("기존 창처럼 승인과 겹치는 직접 단계는 한 번만 보이고
   assert.match(view.history[0].detail, /공지 검토 작업 중/)
   waiting = true
   assert.equal(view.history[4].detail.match(/로그인/g)?.length, 1)
+  assert.match(view.history[0].detail, /후속/)
   const changed = await runView()
   assert.equal(changed.history[0].title, "작업")
   assert.match(changed.history[0].detail, /답 기다림/)

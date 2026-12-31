@@ -27,7 +27,7 @@ function activity(state?: string) {
 }
 
 function role(value: string) {
-  const names: Record<string, string> = { impl: "구현", review: "리뷰", verify: "검증", followup: "후속" }
+  const names: Record<string, string> = { impl: "구현", review: "리뷰", verify: "검증", follow: "후속" }
   return names[value] ?? value
 }
 
