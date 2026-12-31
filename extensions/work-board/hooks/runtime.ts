@@ -26,7 +26,8 @@ export function runtimePane(call, invalidate, toast) {
   let suspended = false
   let run = ""
   let loadedRun = ""
-  const replies = new Map<string, Reply>()
+  // 발송 전 거절된 글은 초안만 남기고, 전달 여부를 모르면 전송 번호까지 보존한다.
+  const replies = new Map<string, Reply | string>()
   const slot = (card) => JSON.stringify([card.origin, card.id, card.version])
   const reason = (kind) => reasons[kind] || "처리 결과를 확인하지 못했어요"
   async function refresh(current: string) {
@@ -51,7 +52,7 @@ export function runtimePane(call, invalidate, toast) {
       }
       if (pending && pending.version !== next.choice.version) consent = undefined
       for (const [key, input] of replies) {
-        const delivered = next.answers.some((r) => slot(r.card) === key && r.state === "delivered" && r.id === input.id && r.attempt === input.attempt)
+        const delivered = typeof input !== "string" && next.answers.some((r) => slot(r.card) === key && r.state === "delivered" && r.id === input.id && r.attempt === input.attempt)
         if (!next.questions.some((q) => slot(q.card) === key) || delivered) replies.delete(key)
       }
       awaitingNumbers = false
@@ -76,7 +77,8 @@ export function runtimePane(call, invalidate, toast) {
       consent = result.kind
     } else {
       if (result && ["changed", "invalid", "denied", "closed", "conflict"].includes(result.kind)) {
-        if (command.verb !== "reply") pending = undefined
+        if (command.verb === "reply") replies.set(slot(command.input.card), command.input.body)
+        else pending = undefined
         consent = undefined
       }
       toast(reason(result?.kind))
@@ -165,14 +167,15 @@ export function runtimePane(call, invalidate, toast) {
       const lines = [line("reply-target", label + " · " + text)]
       if (prior) lines.push(line("reply-result", prior.state === "delivered" ? "답변 전달 완료" : prior.state === "checking" ? "답변 전달 확인 중" : prior.reason || "답변 전달 실패"))
       if (!busy && !awaitingNumbers && (!prior || prior.state === "failed")) {
-        const held = replies.get(name)
+        const draft = replies.get(name)
+        const held = typeof draft === "string" ? undefined : draft
         lines.push(
           Input({
             key: "reply-" + name,
             label: "답변",
             rows: 3,
             submitLabel: "보내기",
-            ...(held ? { value: held.body } : {}),
+            ...(draft ? { value: typeof draft === "string" ? draft : draft.body } : {}),
             onSubmit: (body, event) => {
               if (!active(event) || !body.trim()) return
               const retry = held && prior?.state === "failed" && prior.attempt === held.attempt

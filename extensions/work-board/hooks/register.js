@@ -1761,11 +1761,11 @@ async function loadApprovals($, force = false) {
 }
 
 // 이 창의 터미널과 worker 여부를 읽는다. 한 번 worker 로 본 터미널은 그 세션 동안 worker 로 둔다. 조회가 실패하면 worker 를 모른다(null)고 두고 버튼을 숨긴다
-async function loadApprovalSelf($, live) {
+async function loadApprovalSelf($, periodic) {
   if (approvalSelfBusy) return
   approvalSelfBusy = true
   // 전체 조회(released 포함)가 한 번 성공하기 전에 --live 로 넘어가면 끝난 worker 터미널이 worker 가 아닌 것으로 읽힌다
-  const useLive = live && approvalSelfFull
+  const useLive = periodic && approvalSelfFull
   const started = Date.now()
   let exitCode = null
   let terminal = null
@@ -1775,7 +1775,7 @@ async function loadApprovalSelf($, live) {
   try {
     const cwd = await startFolder($)
     const result = await $.process.run(
-      ["node", "--disable-warning=ExperimentalWarning", $.plugin.root + "/extensions/work-board/bin/approvals.ts", ...approvalSelfArgs(live, approvalSelfFull)],
+      ["node", "--disable-warning=ExperimentalWarning", $.plugin.root + "/extensions/work-board/bin/approvals.ts", ...approvalSelfArgs(periodic, approvalSelfFull)],
       cwd ? { timeoutMs: SELF_TIMEOUT_MS, cwd } : { timeoutMs: SELF_TIMEOUT_MS },
     )
     exitCode = result.exitCode
@@ -2084,6 +2084,21 @@ async function loadMotionSetting($) {
 }
 
 export function register(on) {
+  let polling = false
+  function startPolling($) {
+    if (polling || approvalSelf.worker === true) return
+    polling = true
+    $.clock.every(FILE_MS, () => loadFile($))
+    $.clock.every(FILE_MS, () => loadInstalledNewer($))
+    $.clock.every(FILE_MS, () => loadApprovals($))
+    $.clock.every(FILE_MS, () => loadSummary($))
+    $.clock.every(SELF_LIVE_MS, () => {
+      if (approvalSelf.worker !== true && (approvals.open.length > 0 || paneOpen) && approvalSelf.known) return loadApprovalSelf($, true)
+    })
+    $.clock.every(FILE_MS, () => pollNetwork($))
+    $.clock.every(LIVE_MS, () => loadLive($))
+  }
+
   on("session.start", async ($, e, next) => {
     await loadMotionSetting($)
     try {
@@ -2097,15 +2112,7 @@ export function register(on) {
     await loadSummary($)
     if (approvalSelf.worker !== true) {
       networkPoll.input(await $.clock.now())
-      $.clock.every(FILE_MS, () => loadFile($))
-      $.clock.every(FILE_MS, () => loadInstalledNewer($))
-      $.clock.every(FILE_MS, () => loadApprovals($))
-      $.clock.every(FILE_MS, () => loadSummary($))
-      $.clock.every(SELF_LIVE_MS, () => {
-        if (approvalSelf.worker !== true && (approvals.open.length > 0 || paneOpen) && approvalSelf.known) return loadApprovalSelf($, true)
-      })
-      $.clock.every(FILE_MS, () => pollNetwork($))
-      $.clock.every(LIVE_MS, () => loadLive($))
+      startPolling($)
       loadLive($)
       void loadInstall($).then(() => {
         $.clock.after(1000, () => loadInstalledNewer($))
@@ -2120,6 +2127,7 @@ export function register(on) {
     resetPane()
     paneOpen = true
     if (!approvalSelf.known) await loadApprovalSelf($, false)
+    startPolling($)
     folded.clear()
     await loadMotionSetting($)
     await loadFile($)

@@ -323,3 +323,58 @@ test("다른 창에서 수정한 카드는 승인 대기에서 빠지고 수정 
     assert.match(textOf(byKey(tree, "approval-results")), /상품 변경.*수정 요청.*기한 변경.*전달 확인/)
   }
 })
+
+test("시작 훅 없이 창을 다시 열어도 다른 창의 변경을 읽고 터미널 주기 조회는 한 번만 한다", async () => {
+  const pane = await paneHarness({ visible: true, files: { "/repo/approvals.json": '{"entries":[]}' } })
+  await pane.open()
+  await pane.close()
+  await pane.open()
+  pane.state.files["/repo/approvals.json"] = JSON.stringify({ entries: [real] })
+  await pane.tick(5000)
+  assert.ok(byKey(await pane.render(), "approval-p"))
+  const count = () => pane.state.calls.filter((a) => a.includes("self")).length
+  const before = count()
+  await pane.tick(60000)
+  assert.equal(count() - before, 1)
+})
+
+const answerField = async (pane) => elements(byKey(await pane.render(), "q-q")).find((e) => e.type === "Input")?.props
+
+test("터미널 조회가 복구되면 원래 실행에서 실패한 답변의 초안을 다시 보여 준다", async () => {
+  let sent = false
+  const pane = await windowFor((c) => {
+    if (c.verb === "read") return { ...snapshot(), questions: c.run === "run_1" ? snapshot().questions : [], answers: sent ? [{ card, id: "two", attempt: "three", state: "failed" }] : [] }
+    sent = true
+    return { ok: true }
+  })
+  ;(await answerField(pane)).onSubmit("내일", person)
+  await pane.flush()
+  const run = pane.state.run
+  pane.state.run = (args) => (args.includes("self") ? { stdout: '{"worker":null}' } : run(args))
+  await pane.tick(60000)
+  assert.equal(await answerField(pane), undefined)
+  pane.state.run = run
+  await pane.tick(60000)
+  assert.equal((await answerField(pane))?.value, "내일")
+})
+
+for (const rejected of [true, false])
+  test(rejected ? "발송 전에 거절한 답변은 초안을 고쳐 최신 저장소 버전으로 보낸다" : "답변 전달이 불확실하면 같은 번호와 원문만 다시 보낸다", async () => {
+    const calls = []
+    const pane = await windowFor((c) => {
+      if (c.verb === "read") return calls.length ? { ...snapshot(), choice: { ...snapshot().choice, version: "v2" }, numbers: ["a", "b", "c"] } : snapshot()
+      calls.push(c.input)
+      return { ok: false, kind: rejected ? "changed" : "unavailable" }
+    })
+    ;(await answerField(pane)).onSubmit("내일", person)
+    await pane.flush()
+    const field = await answerField(pane)
+    assert.equal(field.value, "내일")
+    field.onSubmit("모레", person)
+    if (!rejected) {
+      assert.equal(calls.length, 1)
+      field.onSubmit("내일", person)
+    }
+    await pane.flush()
+    assert.deepEqual(calls[1], rejected ? { key: "repo", version: "v2", card, id: "b", attempt: "c", body: "모레" } : calls[0])
+  })
