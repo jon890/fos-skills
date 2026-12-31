@@ -16,7 +16,7 @@ export function linked(item: Item, root: string): number[] {
 }
 
 const fields =
-  "number title url state isDraft mergeStateStatus reviewDecision updatedAt commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{__typename ... on CheckRun{name status conclusion detailsUrl startedAt completedAt} ... on StatusContext{context state targetUrl}}}}}}}"
+  "number title url state headRefName headRefOid isDraft mergeStateStatus reviewDecision updatedAt commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{__typename ... on CheckRun{name status conclusion detailsUrl startedAt completedAt} ... on StatusContext{context state targetUrl}}}}}}}"
 type Pull = {
   number: number
   title: string
@@ -46,6 +46,7 @@ function view(row: Pull, repo: string, show: (value: unknown) => string, expecte
   return {
     number,
     rank: state !== "OPEN" ? 5 : cut ? 1 : verdict.rank,
+    parsed: pr,
     publicRow: {
       number,
       title: show(title),
@@ -118,5 +119,5 @@ export function pulls(target: Target, items: Item[]) {
     }
   } while (cursor !== null || numbers.length)
   const data = sortPullRequests(result.values(), (row) => row).map((row) => row.publicRow)
-  return { data, partial: partial || data.some((row) => row.ci === "일부 검사 누락") }
+  return { data, open: [...result.values()].filter((row) => row.publicRow.state === "OPEN").map((row) => row.parsed), partial: partial || data.some((row) => row.ci === "일부 검사 누락") }
 }

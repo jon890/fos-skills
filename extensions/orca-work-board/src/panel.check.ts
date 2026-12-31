@@ -1,0 +1,26 @@
+import { defineCheck } from "orca/testing"
+import type { Query } from "../../../modules/work-board/panel.ts"
+
+export default defineCheck({
+  history: {
+    results: {
+      "plugin.request": ({ input }: { input: Query }) => {
+        const data =
+          input.part === "list"
+            ? [{ key: "a", label: "검사 저장소", version: "v", main: true, readable: true, approvalScope: null }]
+            : input.part === "results"
+              ? []
+              : {
+                  warnings: [],
+                  attention: [{ label: "승인 필요", title: "공지 검토", tone: "warning" }],
+                  history: [
+                    { label: "진행 중", title: "작업 · 작업 중", detail: "1. 확인", tone: "warning" },
+                    { label: "대기", title: "계정 연결", detail: "답 기다림", tone: "accent" },
+                  ],
+                }
+        return { output: { ok: true, version: "v", text: JSON.stringify(data), next: null } }
+      },
+    },
+  },
+  denied: { results: { "plugin.request": { output: { ok: false, kind: "denied" } } } },
+})

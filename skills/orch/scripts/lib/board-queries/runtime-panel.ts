@@ -1,0 +1,55 @@
+import { createHash } from "node:crypto"
+import type { Answer, Query, BoardView, Line } from "../../../../../modules/work-board/panel.ts"
+import { environment } from "../../dashboard/board-data/board-data.ts"
+import { runOffThread } from "../../dashboard/board-repos/thread.ts"
+import { runtimeRepos } from "./runtime-repos.ts"
+import type { RuntimeSource } from "./runtime-source.ts"
+
+const unavailable = { ok: false, kind: "unavailable" } as const
+type Target = { root: string; runs: string[] }
+type Read = (target: Target, part: "board" | "results", signal: AbortSignal) => Promise<{ ok: true; data: BoardView | Line[] } | typeof unavailable | { ok: false; kind: "denied" }>
+
+function valid(value: unknown): value is Query {
+  if (!value || typeof value !== "object" || Buffer.byteLength(JSON.stringify(value)) > 65536) return false
+  const row = value as Query
+  if (!(
+    (row.cursor === null && row.version === null) ||
+    (typeof row.cursor === "string" && /^[1-9]\d{0,14}$/.test(row.cursor) && typeof row.version === "string" && /^[a-f0-9]{64}$/.test(row.version))
+  ))
+    return false
+  return row.part === "list" ? Object.keys(row).length === 3 : (row.part === "board" || row.part === "results") && Object.keys(row).length === 4 && Object.hasOwn(row, "repo")
+}
+
+// JSON 문자열 자체를 나눈다. 한 줄이 응답 한도를 넘거나 객체가 많아도 완성한 뒤 한 번만 해석한다.
+function chunk(input: Query, data: unknown): Answer {
+  const source = JSON.stringify(data)
+  const version = createHash("sha256").update(source).digest("hex")
+  const start = Number(input.cursor)
+  if ((input.version !== null && input.version !== version) || start >= source.length) return { ok: false, kind: "changed" }
+  let end = Math.min(start + 512 * 1024, source.length)
+  while (Buffer.byteLength(JSON.stringify(source.slice(start, end))) > 1024 * 1024 - 256) end = start + Math.floor((end - start) / 2)
+  return { ok: true, version, text: source.slice(start, end), next: end === source.length ? null : String(end) }
+}
+
+export function panelReader(repos: ReturnType<typeof runtimeRepos>, read: Read) {
+  return async (input: unknown, signal: AbortSignal): Promise<Answer> => {
+    if (!valid(input) || signal.aborted) return unavailable
+    if (input.part === "list") {
+      const list = await repos.list(signal)
+      return list.ok ? chunk(input, list.repos) : list
+    }
+    const { part } = input
+    const result = await repos.query(input.repo, (target) => read({ root: target.root, runs: target.runs }, part, signal), signal)
+    if (!result.ok) return result
+    return result.data.ok ? chunk(input, result.data.data) : result.data
+  }
+}
+
+export function installedReader() {
+  const thread = new URL("./runtime-thread.mjs", import.meta.url)
+  const repos = runtimeRepos(async (signal) => (await runOffThread(thread, 15000, { env: environment(process.cwd()), signal })) as RuntimeSource)
+  return panelReader(repos, async (target, part, signal) => {
+    const reply = (await runOffThread(thread, 24000, { env: environment(target.root), signal, workerData: { panel: true, target, part } })) as Awaited<ReturnType<Read>>
+    return reply.ok || reply.kind === "denied" ? reply : unavailable
+  })
+}

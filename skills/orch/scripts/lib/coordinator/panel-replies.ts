@@ -73,14 +73,14 @@ function locked<T>(root: string, name: string, work: (prior: PanelReply | null, 
   })
 }
 
-export function replyHistory(root: string) {
+export function replyHistory(root: string, reconcile = true) {
   const names = folder(root).read((dir) => (checked(root, dir, true) ? readdirSync(dir) : []))
   return names
     .filter((n) => /^[a-f0-9]{64}\.json$/.test(n))
     .flatMap((name) => {
       const row = readReply(root, name)
       if (!row) return []
-      if (row.state !== "checking") return [receipt(row)]
+      if (!reconcile || row.state !== "checking") return [receipt(row)]
       return locked(root, name, (prior) => (prior ? [receipt(prior)] : []))
     })
 }

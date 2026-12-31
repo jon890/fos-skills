@@ -1,0 +1,157 @@
+import assert from "node:assert/strict"
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync, readFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { test } from "../../../tests/helpers/repo-path-test.ts"
+import { repoGit } from "../../../tests/helpers/repo-git.ts"
+import { withRun } from "../proc.ts"
+import { runtimeRepos } from "./runtime-repos.ts"
+import { panelReader } from "./runtime-panel.ts"
+import { panelView } from "./runtime-thread.ts"
+
+async function fixture() {
+  const identity = ["1", "2"]
+  const access = { identity, ownerIdentity: identity, root: "/repo", owner: "/repo", board: "/repo/.orch/board.json", home: "/repo" }
+  const row: { root: string; label: string; runs: string[]; access: typeof access | null } = { root: "/repo", label: "자료", runs: ["run_a"], access }
+  const repos = runtimeRepos(async () => ({ ok: true, repos: [row] }))
+  const list = await repos.list()
+  assert.ok(list.ok)
+  const [{ key, version }] = list.repos
+  return { row, repos, query: { part: "board", repo: { key, version }, cursor: null, version: null } }
+}
+
+test("한도를 넘는 한 줄과 많은 객체도 UTF-8 응답 크기를 지키며 복원하고 도중에 바뀐 원문은 버린다", async () => {
+  const { repos, query } = await fixture()
+  const signal = new AbortController().signal
+  const lines = Array.from({ length: 10100 }, () => ({ title: "가", label: "완료", tone: "success" as const }))
+  lines[0].title = '한글😀"\\'.repeat(140000)
+  const read = panelReader(repos, async () => ({ ok: true, data: lines }))
+  const first = await read(query, signal)
+  assert.ok(first.ok && first.next)
+  let reply = first
+  let body = ""
+  for (;;) {
+    assert.ok(reply.ok && Buffer.byteLength(JSON.stringify(reply)) <= 1048576)
+    body += reply.text
+    if (!reply.next) break
+    reply = await read({ ...query, cursor: reply.next, version: reply.version }, signal)
+  }
+  assert.deepEqual(JSON.parse(body), lines)
+  lines[0].title = "변경"
+  assert.deepEqual(await read({ ...query, cursor: first.next, version: first.version }, signal), { ok: false, kind: "changed" })
+})
+
+test("경로와 명령, 64 KiB를 넘는 요청과 취소된 조회를 막고 읽은 뒤 권한이 사라지면 원문을 버린다", async () => {
+  const { repos, query, row } = await fixture()
+  const controller = new AbortController()
+  let calls = 0
+  const read = panelReader(repos, async () => {
+    calls++
+    row.access = null
+    return { ok: true, data: [] }
+  })
+  for (const input of [
+    { ...query, command: "send" },
+    { ...query, repo: { ...query.repo, root: "/tmp" } },
+    { ...query, repo: { ...query.repo, key: "가".repeat(22000) } },
+  ]) {
+    assert.equal((await read(input, controller.signal)).ok, false)
+  }
+  controller.abort()
+  assert.equal((await read(query, controller.signal)).ok, false)
+  assert.equal(calls, 0)
+  assert.deepEqual(await read(query, new AbortController().signal), { ok: false, kind: "denied" })
+  assert.equal(calls, 1)
+})
+
+test("기존 창처럼 승인과 겹치는 직접 단계는 한 번만 보이고 내부 질문은 활동 표시만 바꾼다", async (t) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "panel-")))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  for (const dir of [".git", ".orch/state"]) mkdirSync(join(root, dir), { recursive: true })
+  const file = join(root, ".orch/board.json")
+  const items = [
+    { id: "later", title: "나중", priority: 3, status: "doing" },
+    { id: "work", title: "작업", priority: 1, status: "doing", details: ["1. [ask] 공지 검토"], workers: [{ role: "impl", worktree: "담당", status: "working", "feature-steps": "1" }] },
+    { id: "merge", title: "합치기", priority: 1, status: "doing", pr: 8 },
+    { id: "choice", title: "조건 선택", status: "decide", details: ["기한 선택"] },
+    { id: "wait", title: "계정 연결", status: "wait", details: ["1. [wait: 사용자] 로그인"] },
+    { id: "end", title: "끝", status: "done" },
+  ]
+  writeFileSync(file, JSON.stringify({ items }))
+  const run = "run_a"
+  const card = {
+    id: "publish",
+    version: 1,
+    kind: "step",
+    state: "open",
+    title: "공지 검토",
+    run,
+    terminal: null,
+    item: "work",
+    step: 1,
+    then: null,
+    command: null,
+    note: null,
+    reason: null,
+    real: null,
+    press: null,
+    preview: null,
+    closedAt: null,
+    createdAt: "2026-01-01T00:00:00Z",
+  }
+  writeFileSync(join(root, ".orch/state/approvals.json"), JSON.stringify({ seq: 1, entries: [card] }))
+  const url = "https://git.example.org/demo/sample"
+  const worker = {
+    dispatchId: "ctx_a",
+    workerState: "working",
+    dispatchStatus: "running",
+    agentTerminalHandle: "term_a",
+    workspace: "담당",
+    projection: { host: { id: "local" }, stage: { activity: "working" }, evidence: { liveStatus: "fresh" }, liveness: { verdict: "live" } },
+  }
+  const ok = (value: unknown) => ({ code: 0, stderr: "", timedOut: false, stdout: typeof value === "string" ? value : JSON.stringify(value) })
+  const nodes = [9, 8, 7].map((number) => ({
+    number,
+    title: "검사",
+    state: "OPEN",
+    url: url + "/pull/" + number,
+    mergeStateStatus: number === 9 ? "DIRTY" : "CLEAN",
+    updatedAt: "2026-01-01T00:00:00Z",
+    reviewDecision: "APPROVED",
+    commits: { nodes: [{ commit: { statusCheckRollup: null } }] },
+  }))
+  let waiting = false
+  const runView = () =>
+    withRun(
+      repoGit((args) => {
+        if (args[0] === "git") return ok(args.includes("get-url") ? url + ".git" : "")
+        if (args.includes("worker-list")) return ok({ workers: [worker] })
+        if (args.includes("inbox"))
+          return ok({
+            messages: waiting && args.includes("run:" + run) ? [{ id: "ask", type: "question", body: "내부 전달 사항", run_id: run, to_handle: "run:" + run, from_handle: "dispatch:ctx_a" }] : [],
+          })
+        return ok({ data: { repository: { url, pullRequests: { nodes, pageInfo: { hasNextPage: false } } } } })
+      }),
+      () => panelView({ root, runs: [run] }, Date.parse("2026-01-04T00:00:00Z"), { enabled: true, running: true, prs: {}, activePrs: [8], error: null }),
+    )
+  const view = await runView()
+  assert.deepEqual(
+    view.history.slice(0, 6).map((row) => row.title),
+    ["작업 · 작업 중", "합치기 · 작업 중", "나중", "조건 선택", "계정 연결", "끝"],
+  )
+  assert.deepEqual(
+    view.history.slice(6).map((row) => row.title),
+    ["#7 검사", "#8 검사", "#9 검사"],
+  )
+  assert.deepEqual(
+    view.attention.map((row) => row.title.slice(0, 5)),
+    ["공지 검토", "조건 선택", "계정 연결", "막힌 PR"],
+  )
+  assert.match(view.history[0].detail, /공지 검토 작업 중/)
+  waiting = true
+  const changed = await runView()
+  assert.equal(changed.history[0].title, "작업")
+  assert.match(changed.history[0].detail, /답 기다림/)
+  assert.doesNotMatch(JSON.stringify(changed), /내부 전달 사항|ctx_a|term_a|run_a/)
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { items })
+})
