@@ -1,5 +1,5 @@
 // 창마다 하나씩 만든다. 화면에는 저장소 키와 카드의 불투명한 식별자만 남긴다.
-export type Choice = { key: string; version: string; label: string; main: boolean; readable: boolean }
+export type Choice = { key: string; version: string; label: string; main: boolean; readable: boolean; approvalScope: string | null }
 export type SelectionError = "missing" | "changed" | "denied" | "unavailable"
 type Failure = { ok: false; kind: SelectionError }
 type List = { ok: true; repos: Choice[] } | Failure
@@ -7,10 +7,6 @@ type Ref = Pick<Choice, "key" | "version">
 export type Card = { kind: "approval"; id: string; version: number } | { kind: "question"; origin: string; id: string; version: number }
 type Page<T> = { ok: true; version: string; rows: T[]; next: string | null } | Failure
 type Reader<T> = (repo: Ref, cursor: string | null, version: string | null) => Promise<Page<T>>
-
-function cardKey(card: Card) {
-  return JSON.stringify([card.kind, card.kind === "question" ? card.origin : null, card.id, card.version])
-}
 
 export function boardWindow<T>() {
   const drafts = new Map<string, Map<string, string>>()
@@ -27,6 +23,10 @@ export function boardWindow<T>() {
   let ready = false
   let reconcile = true
   let lost = false
+
+  function cardKey(card: Card) {
+    return JSON.stringify([card.kind, card.kind === "question" ? card.origin : selected?.approvalScope, card.id, card.version])
+  }
 
   function reset(choice?: Choice, reason?: SelectionError) {
     selection++
@@ -64,7 +64,7 @@ export function boardWindow<T>() {
     if (selected && !same) lost = true
     if (lost) return reset(undefined, "missing")
     const next = same ?? (choices.length === 1 ? choices[0] : undefined)
-    if (error || next?.key !== selected?.key || next?.version !== selected?.version || next?.readable !== selected?.readable) reset(next)
+    if (error || next?.key !== selected?.key || next?.version !== selected?.version || next?.readable !== selected?.readable || next?.approvalScope !== selected?.approvalScope) reset(next)
     else selected = next
   }
 

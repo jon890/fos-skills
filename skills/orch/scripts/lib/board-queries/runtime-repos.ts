@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import { environment } from "../../dashboard/board-data/board-data.ts"
 import { createRepoIndex } from "../../dashboard/board-repos/catalog.ts"
 import { runOffThread } from "../../dashboard/board-repos/thread.ts"
@@ -15,6 +16,7 @@ async function fresh(signal?: AbortSignal) {
 // 한 프로세스에 하나를 둔다. 요청마다 새 스레드에서 등록과 권한을 확인하고 도착 순으로 키를 갱신한다.
 export function runtimeRepos(source: Source = fresh) {
   const remember = createRepoIndex()
+  const approvalScopes = new Map<string, string>()
   let tail = Promise.resolve()
 
   function snapshot(signal?: AbortSignal) {
@@ -37,7 +39,14 @@ export function runtimeRepos(source: Source = fresh) {
     if (!result) return { ok: false, kind: "unavailable" }
     const repos = result.choices.map((choice) => {
       const row = result.byKey.get(choice.key)!
-      return { ...choice, main: row.runs.length > 0, readable: !!result.access.get(row.root) }
+      const access = result.access.get(row.root)
+      const main = row.runs.length > 0
+      if (!access) return { ...choice, main, readable: false, approvalScope: null }
+      // 승인 번호는 저장소마다 다시 시작한다. 메인만 바뀌면 같은 초안을 찾는다.
+      const storage = JSON.stringify([access.home, access.home === row.root ? access.identity : access.ownerIdentity])
+      const approvalScope = approvalScopes.get(storage) ?? randomUUID()
+      approvalScopes.set(storage, approvalScope)
+      return { ...choice, main, readable: true, approvalScope }
     })
     return { ok: true, repos }
   }

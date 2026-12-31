@@ -5,6 +5,7 @@ import { join } from "node:path"
 import type { TestContext } from "node:test"
 import { test } from "../../../tests/helpers/repo-path-test.ts"
 import { readOpenMains, type OpenMainDeps } from "../../dashboard/board-repos/read.ts"
+import { boardWindow } from "../../../../../modules/work-board/selection.ts"
 import { runtimeRepos } from "./runtime-repos.ts"
 import { runtimeSource } from "./runtime-source.ts"
 
@@ -56,7 +57,7 @@ test("주 저장소가 같은 등록은 합치고 메인이 없는 등록은 패
       ["예제 2", false, true],
     ],
   )
-  assert.deepEqual(Object.keys(list[0]).sort(), ["key", "label", "main", "readable", "version"])
+  assert.deepEqual(Object.keys(list[0]).sort(), ["approvalScope", "key", "label", "main", "readable", "version"])
   assert.deepEqual(readOpenMains(deps), { ok: true, repos: [{ root: a, label: "예제", runs: ["run_original"] }] })
   const { key, version } = list[1]
   assert.deepEqual(await api.query({ key, version }, async (target) => target.root === b && !target.runs.length), { ok: true, data: true })
@@ -139,4 +140,35 @@ test("같은 경로에 다른 저장소가 들어오면 이전 키를 폐기한�
   first.repos[0].access.identity = ["다른 장치", "새 폴더"]
   assert.deepEqual(await changed.query({ key, version }, async () => assert.fail()), { ok: false, kind: "missing" })
   assert.notEqual((await choices(changed))[0].key, key)
+})
+
+test("메인이 바뀌면 승인 초안을 유지하고 공유 보드를 바꾸면 같은 번호와 버전의 글을 분리한다", async (t) => {
+  const { api, a, b, replace } = fixture(t)
+  const w = boardWindow<string>()
+  const card = { kind: "approval" as const, id: "a1", version: 1 }
+  const refresh = async () => {
+    await w.refresh(api.list)
+    if (!w.state().selected) w.select(w.state().choices[0].key)
+    await w.read(
+      async () => ({ ok: true, rows: [], version: "1", next: null }),
+      async () => ({ ok: true }),
+    )
+  }
+  await refresh()
+  w.state().edit("새 작업")
+  w.state().edit("원래 승인", card)
+  replace()
+  await refresh()
+  assert.equal(w.draft(card), "원래 승인")
+  const board = join(b, ".orch/board.json")
+  writeFileSync(board, "{}")
+  const config = join(a, ".orch/config.json")
+  writeFileSync(config, JSON.stringify({ finish: { board } }))
+  await refresh()
+  assert.equal(w.draft(card), undefined)
+  assert.equal(w.draft(), "새 작업")
+  w.state().edit("공유 승인", card)
+  writeFileSync(config, "{}")
+  await refresh()
+  assert.equal(w.draft(card), "원래 승인")
 })

@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { boardWindow, type Choice, type Card } from "./selection.ts"
 
-const repo = (key: string): Choice => ({ key, version: "v", main: true, readable: true, label: "예제" })
+const repo = (key: string): Choice => ({ key, version: "v", main: true, approvalScope: key, readable: true, label: "예제" })
 const a = repo("a")
 const b = repo("b")
 
