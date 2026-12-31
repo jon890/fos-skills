@@ -4,6 +4,7 @@ import { MemoryGitHub } from "../../../tests/fixtures/github-memory-model.ts"
 import { withGitHub } from "../github/port.ts"
 import { withGhCall } from "../github/gh-port.ts"
 import { withGhRetryableErrors } from "../github/gh-call.ts"
+import { withRun } from "../proc.ts"
 import { branchTarget, lookupBranch, lookupPr, openPullHeads } from "./review-only.ts"
 
 const base = { host: "git.example", slug: "org/app" }
@@ -28,6 +29,29 @@ const row = (number: number, fields: object = {}) => ({
 })
 
 const success = (value: unknown) => ({ code: 0, timedOut: false, stderr: "", stdout: JSON.stringify(value) })
+
+test("HTTPS 호스트와 같은 이름의 SSH 별칭은 원격 주소 형식에 따라 서로 다른 보호 상태를 읽는다", () => {
+  const calls: string[][] = []
+  withRun(
+    (argv) => {
+      calls.push(argv)
+      return { code: 0, stdout: "hostname mirror.example\n", stderr: "", timedOut: false }
+    },
+    () => {
+      const memory = new MemoryGitHub({
+        protection: (repo, q) => {
+          const item = row(1, { url: `https://${repo.host}/org/app/pull/1`, labels: page(repo.host === "reviewhost" ? [label] : []) })
+          return q.kind === "source" ? source : q.kind === "branch" ? data({ pullRequests: page([item]) }) : data({ p1: item })
+        },
+      })
+      const lookup = (url: string) => withGitHub(memory, () => lookupBranch(".", branchTarget(".", url, head.ref, [])!).branch.status)
+      assert.equal(lookup("https://reviewhost/org/app.git"), "켜짐")
+      assert.deepEqual(calls, [])
+      assert.equal(lookup("git@reviewhost:org/app.git"), "꺼짐")
+      assert.deepEqual(calls, [["ssh", "-G", "reviewhost"]])
+    },
+  )
+})
 
 test("단건 조회는 지정한 호스트에서 매번 라벨을 끝까지 읽고 두 구현의 결과가 같다", () => {
   const answers = [data({ p1: row(1, { labels: page([{ name: "x" }], 2, "next") }) }), data({ p1: row(1, { labels: page([label], 2) }) }), data({ p1: row(1) })]

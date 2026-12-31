@@ -37,7 +37,8 @@ function validNumber(n: unknown): n is number {
 export function branchTarget(cwd: string, remote: string, ref: string, hints: Partial<Target>[]): Target | null {
   const parsed = parseRemote(remote)
   if (!parsed || !ref.startsWith("refs/heads/") || !validBranch(ref.slice(11)) || /:\d+\//.test(remote)) return null
-  const head = { host: apiHostname(parsed.host, cwd), slug: parsed.repo, ref }
+  const ssh = !/^(?:https?|git):\/\//.test(remote.trim())
+  const head = { host: ssh ? apiHostname(parsed.host, cwd) : parsed.host, slug: parsed.repo, ref }
   const result: Target = { head }
   for (const hint of hints) {
     if (hint.head && !sameBranch(head, hint.head)) return null
