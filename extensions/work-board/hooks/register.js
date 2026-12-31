@@ -2083,22 +2083,23 @@ async function loadMotionSetting($) {
   }
 }
 
-export function register(on) {
-  let polling = false
-  function startPolling($) {
-    if (polling || approvalSelf.worker === true) return
-    polling = true
-    $.clock.every(FILE_MS, () => loadFile($))
-    $.clock.every(FILE_MS, () => loadInstalledNewer($))
-    $.clock.every(FILE_MS, () => loadApprovals($))
-    $.clock.every(FILE_MS, () => loadSummary($))
-    $.clock.every(SELF_LIVE_MS, () => {
-      if (approvalSelf.worker !== true && (approvals.open.length > 0 || paneOpen) && approvalSelf.known) return loadApprovalSelf($, true)
-    })
-    $.clock.every(FILE_MS, () => pollNetwork($))
-    $.clock.every(LIVE_MS, () => loadLive($))
-  }
+let polling = false
 
+function startPolling($) {
+  if (polling || approvalSelf.worker === true) return
+  polling = true
+  $.clock.every(FILE_MS, () => loadFile($))
+  $.clock.every(FILE_MS, () => loadInstalledNewer($))
+  $.clock.every(FILE_MS, () => loadApprovals($))
+  $.clock.every(FILE_MS, () => loadSummary($))
+  $.clock.every(SELF_LIVE_MS, () => {
+    if (approvalSelf.worker !== true && (approvals.open.length > 0 || paneOpen) && approvalSelf.known) return loadApprovalSelf($, true)
+  })
+  $.clock.every(FILE_MS, () => pollNetwork($))
+  $.clock.every(LIVE_MS, () => loadLive($))
+}
+
+export function register(on) {
   on("session.start", async ($, e, next) => {
     await loadMotionSetting($)
     try {
