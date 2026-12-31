@@ -181,8 +181,8 @@ export async function boardView(
           current,
           steps.map((row) => ({ ...row, number: parseStep(row.text)?.number })),
           input,
-          { item, activePrs: panel?.activePrs.filter((n) => prs.includes(n)) ?? [] },
-          prRows,
+          !panel || item.status === "done" ? undefined : { item, activePrs: panel.activePrs.filter((n) => prs.includes(n)) },
+          panel && item.status === "done" ? [] : prRows,
         )
         const uniquePrRows = new Set(
           prRowsOf(item)

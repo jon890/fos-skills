@@ -82,7 +82,7 @@ test("기존 창처럼 승인과 겹치는 직접 단계는 한 번만 보이고
     { id: "merge", title: "합치기", priority: 1, status: "doing", pr: 8 },
     { id: "choice", title: "조건 선택", status: "decide", details: ["기한 선택"] },
     { id: "wait", title: "계정 연결", status: "wait", details: ["1. [wait: 사용자] 로그인"] },
-    { id: "end", title: "끝", status: "done" },
+    { id: "end", title: "끝", status: "done", pr: 8 },
   ]
   writeFileSync(file, JSON.stringify({ items }))
   const run = "run_a"
