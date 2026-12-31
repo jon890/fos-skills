@@ -6,6 +6,7 @@ import { decisionEntries, hash } from "../../core/decisions.ts"
 import { payloadOf } from "../../core/message-fields.ts"
 import { approvalOf } from "../../core/questions.ts"
 import { runCoordinators, terminalFacts } from "../coordinator/main-coordinator.ts"
+import { validNumber } from "../coordinator/panel-replies.schema.ts"
 import { deliverReply, originOf, replyHistory } from "../coordinator/panel-replies.ts"
 import { snapshot, type TaskStates } from "../coordinator/questions.ts"
 import { LIVE_DISPATCH, workerRows } from "../worker/workers.ts"
@@ -58,8 +59,8 @@ export function runtimeReplies(repos: ReturnType<typeof runtimeRepos>, inspect: 
 
   async function send(value: Reply) {
     const invalid = { ok: false, kind: "invalid" } as const
-    if (!value || Object.keys(value).length !== 5 || !value.card || Object.keys(value.card).length !== 4) return invalid
-    const { key, version, id, body } = value
+    if (!value || Object.keys(value).length !== 6 || !value.card || Object.keys(value.card).length !== 4) return invalid
+    const { key, version, id, attempt, body } = value
     const { kind, origin, id: question, version: revision } = value.card
     if (
       typeof key !== "string" ||
@@ -67,8 +68,8 @@ export function runtimeReplies(repos: ReturnType<typeof runtimeRepos>, inspect: 
       typeof body !== "string" ||
       !body.trim() ||
       body.includes("\0") ||
-      typeof id !== "string" ||
-      !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/.test(id) ||
+      !validNumber(id) ||
+      !validNumber(attempt) ||
       kind !== "question" ||
       typeof origin !== "string" ||
       typeof question !== "string" ||
@@ -84,7 +85,7 @@ export function runtimeReplies(repos: ReturnType<typeof runtimeRepos>, inspect: 
     const run = runs.find((r) => originOf(root, r) === origin)
     if (!run) return { ok: false, kind: "closed" } as const
     try {
-      return deliverReply(root, run, { key, version, id, body, card }, () => {
+      return deliverReply(root, run, { key, version, id, attempt, body, card }, () => {
         const match = questions(root, run).find((q) => q.card.id === question && q.card.version === revision)
         if (!match) return false
         const latest = inspect()

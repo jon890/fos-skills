@@ -7,8 +7,8 @@ export type Submission = Ref & { id: string; body: string }
 type Ref = Pick<Choice, "key" | "version">
 export type Card = { kind: "approval"; id: string; version: number } | { kind: "question"; origin: string; id: string; version: number }
 export type Question = Extract<Card, { kind: "question" }>
-export type Reply = Submission & { card: Question }
-export type ReplyReceipt = Pick<Reply, "card" | "id"> & { state: "checking" | "delivered" | "failed"; reason?: string }
+export type Reply = Submission & { card: Question; attempt: string }
+export type ReplyReceipt = Pick<Reply, "card" | "id" | "attempt"> & { state: "checking" | "delivered" | "failed"; reason?: string }
 type Page<T> = { ok: true; version: string; rows: T[]; next: string | null } | Failure
 type Reader<T> = (repo: Ref, cursor: string | null, version: string | null) => Promise<Page<T>>
 
@@ -139,7 +139,7 @@ export function boardWindow<T>() {
     replies.delete(slot)
     const saved = drafts.get(key)
     const name = cardKey(receipt.card)
-    if (receipt.id === input.id && receipt.state === "delivered" && saved?.get(name) === input.body) saved.delete(name)
+    if (receipt.id === input.id && receipt.attempt === input.attempt && receipt.state === "delivered" && saved?.get(name) === input.body) saved.delete(name)
   }
 
   function state() {
@@ -162,12 +162,12 @@ export function boardWindow<T>() {
         if (current) return { ...current, version, card: { ...current.card } }
         const body = draft(card)
         if (!body?.trim() || body.includes("\0")) return
-        const input = { key, version, card: { ...card }, body, id: prior?.id ?? crypto.randomUUID() }
+        const input = { key, version, card: { ...card }, body, attempt: crypto.randomUUID(), id: prior?.id ?? crypto.randomUUID() }
         replies.set(slot, input)
         return { ...input, card: { ...card } }
       },
       receive: (receipt: ReplyReceipt) => {
-        if (epoch !== view || !selected || !ready || replies.get(replyKey(selected.key, receipt.card))?.id !== receipt.id) return
+        if (epoch !== view || !selected || !ready || replies.get(replyKey(selected.key, receipt.card))?.attempt !== receipt.attempt) return
         request++
         settleReply(selected.key, receipt)
         receipts = [...receipts.filter((r) => r.card.origin !== receipt.card.origin || r.card.id !== receipt.card.id), receipt]

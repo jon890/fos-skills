@@ -1,3 +1,4 @@
+import { boardWindow } from "../../../../../modules/work-board/selection.ts"
 import assert from "node:assert/strict"
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -25,7 +26,7 @@ function fixture(t: TestContext) {
     const result = await repos.list()
     assert.ok(result.ok)
     const { key, version } = result.repos[0]
-    return { api, ref: { key, version } }
+    return { api, repos, ref: { key, version } }
   }
   const sandbox = (work: () => Promise<void>) =>
     withRun(
@@ -52,7 +53,7 @@ function fixture(t: TestContext) {
     const { api, ref } = await restart()
     const questions = await api.list(ref)
     assert.ok(questions.ok)
-    const input = { ...ref, card: questions.data[0].card, id: crypto.randomUUID(), body: "왼쪽" }
+    const input = { ...ref, card: questions.data[0].card, id: crypto.randomUUID(), attempt: crypto.randomUUID(), body: "왼쪽" }
     return { api, input, ref }
   }
   return { env, q, restart, sandbox, setup }
@@ -153,7 +154,7 @@ test("확정 거절 뒤에만 같은 번호로 다시 보내고 실패 이유를
     assert.equal(result.receipt.state, "failed")
     assert.ok(result.receipt.reason)
     env.outcome = "ok"
-    const second = await api.send({ ...input, body: "수정한 답변" })
+    const second = await api.send({ ...input, attempt: crypto.randomUUID(), body: "수정한 답변" })
     assert.ok(second.ok)
     assert.equal(second.receipt.id, input.id)
     assert.equal(second.receipt.state, "delivered")
@@ -191,5 +192,46 @@ test("확정 실패 후 같은 실행의 반장이 교체되면 새로 확인한
     assert.ok(retried.ok && retried.receipt.state === "delivered")
     assert.equal(retried.receipt.id, input.id)
     assert.equal(env.sends.length, 2)
+  })
+})
+
+test("반장 교체 후 두 창이 실패 번호로 서로 다른 글을 다시 보내면 전달된 글만 지운다", async (t) => {
+  const { env, setup, restart, sandbox } = fixture(t)
+  await sandbox(async () => {
+    const { api, input } = await setup()
+    env.outcome = "reject"
+    const result = await api.send(input)
+    assert.ok(result.ok && result.receipt.state === "failed")
+    env.handle = "replacement"
+    env.outcome = "ok"
+    const next = await restart()
+    const listed = await next.api.list(next.ref)
+    assert.ok(listed.ok)
+    const { card } = listed.data[0]
+    async function prepare(body: string) {
+      const w = boardWindow<string>()
+      await w.refresh(next.repos.list)
+      const read = () =>
+        w.read(
+          async () => ({ ok: true, rows: [], next: null, version: "new" }),
+          async (ref) => {
+            const history = await next.api.history(ref)
+            return history.ok ? { ok: true, replies: history.data } : history
+          },
+        )
+      await read()
+      w.state().edit(body, card)
+      const retry = w.state().reply(card)!
+      assert.equal(retry.id, input.id)
+      return { w, read, retry }
+    }
+    const a = await prepare("가")
+    const b = await prepare("나")
+    const results = await Promise.all([next.api.send(a.retry), next.api.send(b.retry)])
+    assert.equal(results.filter((r) => r.ok).length, 1)
+    assert.equal(env.sends.length, 2)
+    await Promise.all([a.read(), b.read()])
+    assert.equal(a.w.draft(card), results[0].ok ? undefined : "가")
+    assert.equal(b.w.draft(card), results[1].ok ? undefined : "나")
   })
 })

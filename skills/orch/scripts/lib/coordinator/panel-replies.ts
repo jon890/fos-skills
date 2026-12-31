@@ -17,12 +17,12 @@ export function originOf(root: string, run: string) {
   return hash([root, run])
 }
 
-function receipt({ id, card, state, reason }: PanelReply): ReplyReceipt {
-  return { id, card, state, ...(reason ? { reason } : {}) }
+function receipt({ id, attempt, card, state, reason }: PanelReply): ReplyReceipt {
+  return { id, attempt, card, state, ...(reason ? { reason } : {}) }
 }
 
 function payload(root: string, row: PanelReply) {
-  return { source, repo: root, question: row.card.id, version: row.card.version, delivery_id: row.id }
+  return { source, repo: root, question: row.card.id, version: row.card.version, delivery_id: row.id, attempt: row.attempt }
 }
 
 function received(root: string, row: PanelReply) {
@@ -95,7 +95,7 @@ export function deliverReply(root: string, run: string, input: Reply, open: () =
       return { ok: true, receipt: receipt(prior) } as const
     }
     if (!open()) return { ok: false, kind: "closed" } as const
-    const row: PanelReply = { run, card, id: prior?.id ?? id, digest, state: "checking" }
+    const row: PanelReply = { run, card, attempt: input.attempt, id: prior?.id ?? id, digest, state: "checking" }
     save(row)
     const delivery = orcaJson<Record<string, unknown>>([
       "orchestration",

@@ -11,14 +11,18 @@ export type PanelReply = ReplyReceipt & {
   digest: string // 본문을 저장하지 않고 같은 글인지 비교한다
 }
 
+export function validNumber(value: unknown): value is string {
+  return typeof value === "string" && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/.test(value)
+}
+
 export function parsePanelReply(value: unknown): PanelReply {
   const row = value as PanelReply
   const card = row?.card
   if (
     typeof row?.run !== "string" ||
     !row.run ||
-    typeof row.id !== "string" ||
-    !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/.test(row.id) ||
+    !validNumber(row.id) ||
+    !validNumber(row.attempt) ||
     card?.kind !== "question" ||
     typeof card.id !== "string" ||
     !card.id ||
@@ -30,5 +34,13 @@ export function parsePanelReply(value: unknown): PanelReply {
     (row.reason !== undefined && typeof row.reason !== "string")
   )
     throw new Error("답변 기록이 잘못되었습니다")
-  return { run: row.run, id: row.id, card: { kind: "question", origin: card.origin, id: card.id, version: card.version }, state: row.state, digest: row.digest, reason: row.reason }
+  return {
+    run: row.run,
+    id: row.id,
+    attempt: row.attempt,
+    card: { kind: "question", origin: card.origin, id: card.id, version: card.version },
+    state: row.state,
+    digest: row.digest,
+    reason: row.reason,
+  }
 }

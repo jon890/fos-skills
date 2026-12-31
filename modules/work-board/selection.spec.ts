@@ -217,7 +217,7 @@ test("답변 입력을 질문별로 고정하고 승인과 구별하며 전환 �
   assert.deepEqual(state.reply(question), input)
   w.select("b")
   await w.read(async () => page("b"), done)
-  const receipt = { id: input.id, card: question, state: "delivered" as const }
+  const receipt = { id: input.id, attempt: input.attempt, card: question, state: "delivered" as const }
   state.receive(receipt)
   assert.deepEqual(w.state().receipts, [])
   w.select("a")
@@ -239,7 +239,7 @@ test("재접속 전 조회가 늦게 끝나도 새 창의 확인 중인 답변�
   const wait = new Promise<void>((resolve) => {
     release = resolve
   })
-  const receipt = { id: "first", card: question, state: "checking" as const }
+  const receipt = { id: "first", attempt: "first", card: question, state: "checking" as const }
   const old = w.read(
     async () => page("old"),
     async () => {
@@ -268,10 +268,10 @@ test("응답이 끊긴 답변은 다음 조회에서 대조하고 수신이 확�
   const state = w.state()
   state.edit("원래 글", question)
   const input = state.reply(question)!
-  state.receive({ card: question, id: input.id, state: "checking" })
+  state.receive({ card: question, id: input.id, attempt: input.attempt, state: "checking" })
   await w.read(
     async () => page("a"),
-    async () => ({ ok: true, replies: [{ card: question, id: input.id, state: "delivered" }] }),
+    async () => ({ ok: true, replies: [{ card: question, id: input.id, attempt: input.attempt, state: "delivered" }] }),
   )
   assert.equal(w.draft(question), undefined)
   assert.equal(w.state().receipts[0].state, "delivered")
@@ -282,7 +282,7 @@ test("다른 창이 답하면 일반 갱신에서도 결과를 대조하고 새 
   await w.refresh(list(a))
   await w.read(async () => page("a"), done)
   w.state().edit("내 글", question)
-  const receipt = { card: question, id: "other", state: "delivered" as const }
+  const receipt = { card: question, id: "other", attempt: "other", state: "delivered" as const }
   await w.read(
     async () => page("a"),
     async () => ({ ok: true, replies: [receipt] }),
@@ -295,7 +295,7 @@ test("다른 창이 답하면 일반 갱신에서도 결과를 대조하고 새 
 test("반장 교체 뒤 새 카드에서만 같은 질문의 실패 번호를 복구한다", async () => {
   const w = boardWindow<string>()
   await w.refresh(list(a))
-  const result = async () => ({ ok: true as const, replies: [{ card: question, id: "first", state: "failed" as const }] })
+  const result = async () => ({ ok: true as const, replies: [{ card: question, id: "first", attempt: "first", state: "failed" as const }] })
   await w.read(async () => page("a"), result)
   const old = w.state()
   old.edit("이전 글", question)
