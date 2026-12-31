@@ -122,6 +122,8 @@ export function boardWindow<T>() {
 
   function state() {
     const epoch = view
+    // 같은 조회로 확인한 종료는 모두 반영한다. 선택이나 조회 결과가 바뀌면 rows도 교체된다.
+    const snapshot = rows
     return {
       choices: choices.map((row) => ({ ...row })),
       selected: selected && { ...selected },
@@ -133,7 +135,7 @@ export function boardWindow<T>() {
         if (epoch === view) edit(text, card)
       },
       retire: (card: Card) => {
-        if (epoch === view) retire(card)
+        if (snapshot === rows && ready) retire(card)
       },
       confirm: (card: Card, now: number) => epoch === view && confirm(card, now),
     }

@@ -179,3 +179,19 @@ test("다음 조각에서 계속 버전 변경을 알리면 재시도를 멈추�
   assert.equal(w.state().error, "changed")
   assert.equal(w.state().canSend, false)
 })
+
+test("한 화면에서 동시에 닫힌 카드의 초안과 확인을 모두 지우고 이전 편집을 막는다", async () => {
+  const w = boardWindow<string>()
+  await w.refresh(list(a))
+  await w.read(async () => page("원본"), done)
+  const state = w.state()
+  const second = { ...card, id: "두 번째" }
+  const cards = [card, second]
+  cards.forEach((item) => state.edit("쓰던 글", item))
+  assert.equal(state.confirm(second, 0), false)
+  cards.forEach(state.retire)
+  state.edit("늦은 수정", card)
+  assert.equal(state.confirm(second, 1), false)
+  assert.equal(w.state().confirm(second, 2), false)
+  assert.deepEqual(cards.map(w.draft), [undefined, undefined])
+})
