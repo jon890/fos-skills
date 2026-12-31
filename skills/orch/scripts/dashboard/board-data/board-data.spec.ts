@@ -594,3 +594,20 @@ for (const [channel, stdout, stderr] of [
     assert.equal(reply.data, null)
   })
 }
+
+test("답변을 더 읽다가 권한을 잃으면 앞에서 읽은 담당자와 질문도 지운다", async (t) => {
+  const a = fixture(t)
+  const run = "run_a"
+  let expanded = false
+  const reply = await a.read("live", [run], (args) => {
+    if (args.includes("worker-list")) return ok({ workers: [activeWorker("a")] })
+    if (args.includes("run:" + run))
+      return ok({ messages: [{ type: "question", id: "question", run_id: run, to_handle: "run:" + run, from_handle: "dispatch:ctx_a", body: "결정: 일정", created_at: "2025-01-01T00:00:00Z" }] })
+    if (args.includes("200")) return ok({ messages: Array.from({ length: 200 }, () => ({ created_at: "2026-01-01T00:00:00Z" })) })
+    expanded = true
+    return { ...ok("permission denied"), stderr: "warning", code: 1 }
+  })
+  assert.ok(expanded)
+  assert.equal(reply.state, "denied")
+  assert.equal(reply.data, null)
+})

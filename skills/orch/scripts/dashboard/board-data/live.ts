@@ -67,7 +67,7 @@ export async function activity(target: Target, options: { questions: true } | { 
       success = true
       if ("questions" in options) {
         active.push(...workers)
-        const read = await readBoardQuestions(readCommand, id, workers)
+        const read = await readBoardQuestions(readCommand, id, workers, failed)
         partial ||= read.unverified > 0
         limited ||= read.limited
         pending.push(...read.questions.map((question) => ({ ...question, run: id })))
@@ -76,7 +76,7 @@ export async function activity(target: Target, options: { questions: true } | { 
       let confirmed = false
       if (workers.length && options.openApprovals) {
         try {
-          const read = await readBoardQuestions(readCommand, id, workers)
+          const read = await readBoardQuestions(readCommand, id, workers, failed)
           for (const dispatch of answeringDispatches(id, read.questionDispatches, read.askingDispatches, options.openApprovals)) answering.add(dispatch)
           confirmed = !read.unverified && !read.limited
           partial ||= !confirmed

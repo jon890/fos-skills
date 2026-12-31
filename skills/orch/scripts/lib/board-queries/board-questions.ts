@@ -130,7 +130,12 @@ function dispatchOf(m) {
 // Orca 자동 알림(autoAlertKind)은 questions 에 넣지 않고 alerts 로 따로 낸다.
 // 회신은 `dispatch:<그 worker 터미널의 지금 dispatch>` 로 가서 발신 터미널의 inbox 에 나오지 않는다.
 // 그래서 질문마다 발신자, payload 의 dispatch, 그 질문이 붙은 살아 있는 worker 의 dispatch 를 읽는다.
-export async function readBoardQuestions(run: (argv: string[]) => Promise<string>, runId: string, active: readonly { id?: string; terminal: string }[] | null = null) {
+export async function readBoardQuestions(
+  run: (argv: string[]) => Promise<string>,
+  runId: string,
+  active: readonly { id?: string; terminal: string }[] | null = null,
+  onPartialError?: (error: unknown) => void,
+) {
   const history = messageRows(await run(["orca", "orchestration", "check", "--run", runId, "--all", "--types", "question,escalation", "--full", "--json"]))
   const unread = messageRows(await run(["orca", "orchestration", "check", "--run", runId, "--peek", "--types", "question,escalation", "--full", "--json"]))
   const ids = new Set((active ?? []).map((w) => w.id))
@@ -175,6 +180,7 @@ export async function readBoardQuestions(run: (argv: string[]) => Promise<string
             return rows.filter((m) => m.thread_id && threads.has(m.thread_id))
           } catch (error) {
             if (limit === REPLY_LIMIT) throw error
+            onPartialError?.(error)
             return []
           }
         }),
