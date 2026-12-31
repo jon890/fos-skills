@@ -1,3 +1,7 @@
+import { existsSync } from "node:fs"
+import { isAbsolute } from "node:path"
+import { worktreeOf } from "../../core/movement.ts"
+import { ownWorktree } from "../../lib/worker/worktree-scope.ts"
 import { readBoardQuestions } from "../../lib/board-queries/board-questions.ts"
 import { readBoardWorkers } from "../../lib/board-queries/board-worker-list.ts"
 import { observedWorkers, workerRowsFor } from "../../../../../modules/work-board/workers.ts"
@@ -63,7 +67,16 @@ export async function activity(target: Target, options: { questions: true } | { 
   }
   for (const id of new Set(target.runs)) {
     try {
-      const workers: Active[] = await readBoardWorkers(id, readCommand)
+      const workers: Active[] = await readBoardWorkers(
+        id,
+        readCommand,
+        "includeQuestions" in options && options.includeQuestions
+          ? (row) => {
+              const dir = worktreeOf(row)
+              return !!dir && isAbsolute(dir) && existsSync(dir) && ownWorktree(target.root, row)
+            }
+          : undefined,
+      )
       success = true
       if ("questions" in options) {
         active.push(...workers)

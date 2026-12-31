@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync, readFileSy
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "../../../tests/helpers/repo-path-test.ts"
-import { repoGit } from "../../../tests/helpers/repo-git.ts"
+import { linkedWorktree, repoGit } from "../../../tests/helpers/repo-git.ts"
 import { withRun } from "../proc.ts"
 import { runtimeRepos } from "./runtime-repos.ts"
 import { panelReader } from "./runtime-panel.ts"
@@ -101,7 +101,12 @@ test("기존 창처럼 승인과 겹치는 직접 단계는 한 번만 보이고
   }
   writeFileSync(join(root, ".orch/state/approvals.json"), JSON.stringify({ seq: 1, entries: [card] }))
   const url = "https://git.example.org/demo/sample"
+  const here = join(root, "담당")
+  const other = join(root, "다른저장소", "담당")
+  linkedWorktree(root, here)
+  mkdirSync(join(other, ".git"), { recursive: true })
   const worker = {
+    resource: { worktreeId: "a::" + here },
     dispatchId: "ctx_a",
     workerState: "working",
     dispatchStatus: "running",
@@ -125,16 +130,22 @@ test("기존 창처럼 승인과 겹치는 직접 단계는 한 번만 보이고
     withRun(
       repoGit((args) => {
         if (args[0] === "git") return ok(args.includes("get-url") ? url + ".git" : "")
-        if (args.includes("worker-list")) return ok({ workers: [worker] })
+        if (args.includes("worker-list")) return ok({ workers: [{ ...worker, dispatchId: "ctx_other", agentTerminalHandle: "term_other", resource: { worktreeId: "b::" + other } }, worker] })
         if (args.includes("inbox"))
           return ok({
-            messages: waiting && args.includes("run:" + run) ? [{ id: "ask", type: "question", body: "내부 전달 사항", run_id: run, to_handle: "run:" + run, from_handle: "dispatch:ctx_a" }] : [],
+            messages: args.includes("run:" + run)
+              ? [
+                  { id: "other", type: "question", body: "결정: 다른 곳의 질문", run_id: run, to_handle: "run:" + run, from_handle: "dispatch:ctx_other" },
+                  ...(waiting ? [{ id: "ask", type: "question", body: "내부 전달 사항", run_id: run, to_handle: "run:" + run, from_handle: "dispatch:ctx_a" }] : []),
+                ]
+              : [],
           })
         return ok({ data: { repository: { url, pullRequests: { nodes, pageInfo: { hasNextPage: false } } } } })
       }),
       () => panelView({ root, runs: [run] }, Date.parse("2026-01-04T00:00:00Z"), { enabled: true, running: true, prs: {}, activePrs: [8], error: null }),
     )
   const view = await runView()
+  assert.doesNotMatch(JSON.stringify(view), /다른 곳의 질문/)
   assert.deepEqual(
     view.history.slice(0, 6).map((row) => row.title),
     ["작업 · 작업 중", "합치기 · 작업 중", "나중", "조건 선택", "계정 연결", "끝"],
