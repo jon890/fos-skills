@@ -9,9 +9,9 @@
 // 다시 돌기 표시(finish-rerun.schema.ts): 도는 마무리가 끝날 때 한 번 더 돌라는 요청이다. orch followup done 과, 머지를 기다리는 PR 을 다시 건 merge-with-finish.ts 가 쓴다.
 //   저장소와 PR 번호로 정한 자리에 둔다. pid 파일 옆에 두면 로그 폴더를 따로 준 마무리(--finish-log-dir)와 followup done 이 다른 자리를 본다(PR 568 리뷰)
 //   쓰는 쪽  표시를 쓴 뒤 실행권을 본다. 쥔 쪽이 살아 있으면 그대로 두고, 아니면 표시를 둔 채 새 마무리를 띄운다
-//   시작     실행권을 잡으면 표시를 지운다. 지금 시작하는 실행이 그 요청보다 뒤라 요청을 대신한다
-//   끝       표시가 있으면 가져가 한 번 더 돈다. 없으면 pid 파일을 지우고 실행권을 놓은 뒤 표시를 한 번 더 본다.
-//            있으면 실행권을 먼저 다시 잡고 표시를 가져가 돈다. 다른 마무리가 먼저 잡았으면 표시를 두고 끝낸다.
+//   시작     실행권을 잡고 새 회차를 저장한 뒤 표시를 지운다. 지금 시작하는 실행이 그 요청보다 뒤라 요청을 대신한다
+//   끝       표시가 있으면 새 회차를 시작해 한 번 더 돈다. 없으면 pid 파일을 지우고 실행권을 놓은 뒤 표시를 한 번 더 본다.
+//            있으면 실행권을 먼저 다시 잡고 새 회차를 시작한다. 다른 마무리가 먼저 잡았으면 표시를 두고 끝낸다.
 //            그 마무리가 시작할 때나 끝날 때 가져간다. 남의 표시를 먼저 가져가지 않으려고 실행권을 잡은 뒤에만 가져간다
 //   표시를 쓴 뒤에 실행권이 쥐어져 있는 것을 본 요청은, 쥔 쪽이 놓은 뒤의 확인에서 반드시 보인다.
 //   그래서 끝나는 마무리와 새 요청이 어떤 순서로 겹쳐도 요청 뒤에 시작한 실행이 하나는 있다(PR 558 리뷰의 겹침).
@@ -59,7 +59,7 @@ export type Begin = { kind: "run"; claim: Claim } | { kind: "running"; holder: H
 const UNKNOWN_TRIES = 3
 const UNKNOWN_WAIT_MS = 300
 
-function claimFinish(repo: string, pr: string | number, pidFile: string): Begin {
+export function beginFinish(repo: string, pr: string | number, pidFile: string): Begin {
   const pause = new Int32Array(new SharedArrayBuffer(4))
   let reason = ""
   for (let i = 0; i < UNKNOWN_TRIES; i++) {
@@ -87,16 +87,9 @@ function dropFinish(pidFile: string, claim: Claim): void {
   releaseClaim(claim)
 }
 
-// 머리 주석의 「시작」
-export function beginFinish(repo: string, pr: string | number, pidFile: string): Begin {
-  const begun = claimFinish(repo, pr, pidFile)
-  if (begun.kind === "run") takeRerun(repo, pr)
-  return begun
-}
-
 // 머리 주석의 「끝」 앞 절반. 표시가 있으면 true 이고 실행권을 그대로 쥔다. 없으면 pid 파일을 지우고 실행권을 놓는다
 export function rerunOrRelease(repo: string, pr: string | number, pidFile: string, claim: Claim): boolean {
-  if (takeRerun(repo, pr)) return true
+  if (rerunFile(repo, pr).read(existsSync)) return true
   dropFinish(pidFile, claim)
   return false
 }
@@ -107,10 +100,10 @@ export function retakeForRerun(repo: string, pr: string | number, pidFile: strin
   // 다시 잡았는데 표시가 없으면(다른 마무리가 그 사이 가져갔다) 놓고 처음부터 다시 본다. 다시 쥔 동안 들어온 표시를 놓치지 않는다
   for (;;) {
     if (!rerunFile(repo, pr).read(existsSync)) return { kind: "done" }
-    const again = claimFinish(repo, pr, pidFile)
+    const again = beginFinish(repo, pr, pidFile)
     if (again.kind === "running") return { kind: "done" }
     if (again.kind === "unknown") return { kind: "lost", reason: again.reason }
-    if (takeRerun(repo, pr)) return { kind: "rerun", claim: again.claim }
+    if (rerunFile(repo, pr).read(existsSync)) return { kind: "rerun", claim: again.claim }
     dropFinish(pidFile, again.claim)
   }
 }
