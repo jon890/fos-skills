@@ -4,11 +4,14 @@ import { join } from "node:path"
 import { mock, test } from "node:test"
 import { git, gitRepo, run, tmp } from "../../tests/helpers/board-sync-world.ts"
 import { beforeRead, moveFolder, moveFolderBack } from "../../tests/helpers/moved-folder.ts"
+import { fixture, world, within, readOnly } from "../../tests/helpers/conditions-world.ts"
 import { withProbe } from "../lib/distribution/multi-mac-policy.ts"
 import { withOutside } from "../lib/github/outside.ts"
 import { withRunAsync } from "../lib/proc.ts"
 import { issueAssessment } from "../lib/board/issues.ts"
 import { publish, due, questions, refreshStore } from "../lib/board/refresh-state.ts"
+import { readSummary, saveSummary } from "../lib/board/refresh-summary.ts"
+import { readRefreshRound } from "../lib/board/refresh-round.ts"
 import { parseState } from "../lib/board/refresh-state.schema.ts"
 import { Deferred, HOUR } from "../lib/github/refresh-budget.ts"
 import { askLines, checkTargets, main, refresh } from "./board-refresh.ts"
@@ -338,9 +341,87 @@ test("공유 보드의 회차 잠금은 같고 저장소별 같은 번호 PR과 
   assert.equal(result.code, 0, result.stderr)
   assert.deepEqual(Object.keys(a.read().results), [repo + "#1"])
   assert.equal(b.read().auto, undefined)
+  assert.equal(readRefreshRound(b), null)
+  assert.equal(readRefreshRound(a)?.phase, "finished")
 })
 
-test("수동 실행과 두 루프가 겹쳐도 한 번만 조회하고 확실한 중간 과정만 끝낸다", async () => {
+test("두 창이 겹치고 보드 항목 반영이 거절되면 같은 실패 사유와 이전 성공 시각을 본다", async (t) => {
+  const file = setup([interim(1)])
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() })
+  const done = await onOrigin("https://github.com/example/app.git", async () => {
+    const previous = saveSummary(tmp, null, { round: "prior" })
+    t.mock.timers.tick(1000)
+    const start = () => refresh(tmp, file, false, false, Date.now() + 30000)
+    // 조회 뒤 반영 단계로 넘어갈 때 다른 창이 보드 항목을 고친다.
+    const [owner, joined] = await beforeRead(
+      join(refreshStore(file, tmp).dir, "round.json"),
+      () => writeFileSync(file, JSON.stringify({ items: [{ ...interim(1), title: "수정한 일" }] })),
+      () => Promise.all([start(), start()]),
+      2,
+      "lstatSync",
+    )
+    assert.equal(owner.applied.failed.length, 1)
+    assert.deepEqual(joined.sync, owner.sync)
+    const summary = readSummary(tmp)
+    assert.match(owner.sync.error, /항목이 바뀌어/)
+    assert.equal(summary.error, owner.sync.error)
+    assert.deepEqual(summary, joined.sync.summary)
+    assert.equal(summary.success, previous.success)
+    assert.notEqual(summary.at, previous.at)
+  })
+  assert.equal(done.code, 0, done.stderr)
+})
+
+test("동기화 도중 들어온 화면이 같은 회차를 읽고 대조 알림은 한 번만 보낸다", async () => {
+  const f = fixture()
+  const w = world({ run: "run_main", prs: { 9: { body: "조건 하나를 끝내고 테스트를 추가했다" } } })
+  await within(f, w, async () => {
+    const store = refreshStore(f.board, f.repo)
+    let joined, active
+    w.onAnswer = () => {
+      if (joined) return
+      active = readRefreshRound(store)
+      joined = refresh(f.repo, f.board, false, false, Date.now() + 30000)
+    }
+    const owner = await refresh(f.repo, f.board, true, false, Date.now() + 30000)
+    assert.equal(active.phase, "conditions")
+    assert.equal(active.id, owner.sync.id)
+    assert.deepEqual((await joined).sync, owner.sync)
+    assert.equal(w.notices.length, 1)
+    readOnly(f, w)
+  })
+})
+
+test("조회 기록이 깨져도 두 화면이 앞선 성공 대신 이번 실패를 보고 중단 뒤 다시 시작한다", async () => {
+  const f = fixture()
+  const w = world()
+  await within(f, w, async () => {
+    const store = refreshStore(f.board, f.repo)
+    const start = () => refresh(f.repo, f.board, false, false, Date.now() + 30000)
+    const first = await start()
+    const state = store.read()
+    await refresh(f.repo, f.board, false, true, Date.now() + 30000)
+    assert.deepEqual(readRefreshRound(store), first.sync)
+    writeFileSync(join(store.dir, "state.json"), "{")
+    const [owner, other] = await Promise.allSettled([start(), start()])
+    assert.equal(owner.status, "rejected")
+    const failed = readRefreshRound(store)
+    assert.ok(failed.error)
+    assert.notEqual(failed.id, first.sync.id)
+    assert.equal(failed.summary.round, failed.id)
+    assert.deepEqual(other.value.sync, failed)
+    store.save(state)
+    writeFileSync(join(store.dir, "round.json"), JSON.stringify({ id: "stopped", phase: "reading", deadline: Date.now() - 1, start: Date.now() - 30000, missed: [] }))
+    assert.equal(readRefreshRound(store).phase, "interrupted")
+    const recovered = await start()
+    assert.notEqual(recovered.sync.id, "stopped")
+    assert.equal(recovered.sync.phase, "finished")
+    assert.equal(recovered.sync.error, undefined)
+    readOnly(f, w)
+  })
+})
+
+test("두 화면과 예약 실행이 같은 진행과 요약을 읽고 중간 과정을 한 번만 끝낸다", async () => {
   const file = setup([{ id: "a", title: "일", status: "doing", details: ["1. 남은 일", "중간 과정: PR #1 확인"] }])
   let calls = 0
   const result = await run([], {
@@ -362,9 +443,14 @@ test("수동 실행과 두 루프가 겹쳐도 한 번만 조회하고 확실한
               },
             },
             async () => {
-              const results = await Promise.all([true, false, true].map((auto) => refresh(tmp, file, auto, false, Date.now() + 30000)))
+              const results = await Promise.all([true, false, false].map((auto) => refresh(tmp, file, auto, false, Date.now() + 30000)))
               assert.equal(results[0].error, undefined)
               assert.equal(results.filter((r) => r.skipped).length, 2)
+              const saved = readRefreshRound(refreshStore(file, tmp))
+              assert.equal(saved.phase, "finished")
+              assert.equal(saved.summary.round, saved.id)
+              for (const r of results) assert.deepEqual(r.sync, saved)
+              assert.equal(results.filter((r) => r.applied?.fixes.length).length, 1)
               const s = refreshStore(file, tmp).read()
               assert.equal(due(s, s.auto + HOUR - 1), false)
               assert.equal(due(s, s.auto + HOUR), true)
@@ -1019,7 +1105,12 @@ test("q 는 조회에 실패한 대상만 다시 읽고, 또 실패하면 이유
   await session(file, async (round) => {
     await round(completed())
     mock.timers.tick(HOUR)
+    const store = refreshStore(file, tmp, tmp)
+    const last = store.read().results[repo + "#102"].at
     await round(completed([102]))
+    const missed = readRefreshRound(store).missed.find((row) => row.key === repo + "#102")
+    assert.equal(missed.status, "failed")
+    assert.equal(missed.at, last)
     mock.timers.tick(60000)
     assert.deepEqual((await round(completed([102]), { ask: true })).asked, [102])
     const out = lines(file)
