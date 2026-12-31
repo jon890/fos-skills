@@ -24,11 +24,12 @@ function setup(t: TestContext) {
   t.after(() => rmSync(cwd, { recursive: true, force: true }))
   const store = { instance: "one", place: { root: join(cwd, "one") }, head }
   const dest = { instance: "two", place: { root: join(cwd, "two") }, head }
-  const state = { current: firstOwner(store), open: false, protected: false, oid, reads: 0 }
+  const state = { current: firstOwner(store), open: false, multiple: false, protectOnRead: 0, protected: false, oid, reads: 0 }
   const owner: Owner = { ...store, owner: state.current, current: () => state.current }
   const memory = new MemoryGitHub({
     protection: (_, q) => {
       state.reads++
+      if (state.reads === state.protectOnRead) state.protected = true
       if (q.kind === "source") return { full_name: base.slug, node_id: "root", fork: false, private: false, visibility: "public", forks_count: 0 }
       const row = {
         number: 7,
@@ -39,7 +40,9 @@ function setup(t: TestContext) {
         headRefOid: state.oid,
         labels: page(state.protected ? [{ name: "orch:review-only" }] : []),
       }
-      return { data: { repository: { id: "root", nameWithOwner: base.slug, ...(q.kind === "branch" ? { pullRequests: page(state.open ? [row] : []) } : state.open ? { p7: row } : {}) } } }
+      const second = { ...row, number: 8, url: url.replace("/7", "/8") }
+      const rows = state.multiple ? [row, second] : state.open ? [row] : []
+      return { data: { repository: { id: "root", nameWithOwner: base.slug, ...(q.kind === "branch" ? { pullRequests: page(rows) } : state.open ? { p7: row, p8: second } : {}) } } }
     },
   })
   const sent: Attempt[] = []
@@ -232,4 +235,33 @@ test("기록이 깨졌거나 이전 담당의 최종 기록이 사라지면 인�
   )
   assert.equal(run("resume").status, "held")
   assert.deepEqual(sent, [])
+})
+
+test("번호가 없으면 단일 PR을 찾아 본문 편집과 배정에 연결하고 다른 번호로 바뀌면 보류한다", (t) => {
+  const { state, run, proof, sent } = setup(t)
+  state.open = true
+  proof.hints = [{ base, linked: true }]
+  assert.equal(run("edit-body").status, "held")
+  proof.hints = [{ base }]
+  state.multiple = true
+  assert.equal(run("edit-body").status, "held")
+  state.multiple = false
+  state.oid = "b".repeat(40)
+  assert.equal(run("edit-body").status, "held")
+  state.oid = oid
+  state.protectOnRead = state.reads + 4
+  assert.equal(run("edit-body").protection?.status, "켜짐")
+  state.protected = false
+  assert.equal(run("edit-body").attempt?.url, url)
+  proof.hints = [{ base, number: 8 }]
+  assert.equal(run("push").status, "held")
+  assert.equal(sent.length, 1)
+})
+
+test("번호 없는 배정도 브랜치에서 찾은 단일 PR 주소를 발송 전에 남긴다", (t) => {
+  const { state, run } = setup(t)
+  state.open = true
+  assert.equal(run("dispatch").attempt?.url, url)
+  state.open = false
+  assert.equal(run("start").status, "held")
 })

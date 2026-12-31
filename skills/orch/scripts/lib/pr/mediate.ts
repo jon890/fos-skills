@@ -22,23 +22,27 @@ function evidence(executor: Executor, req: Request) {
 
 function resolveTarget(e: Evidence, history: Attempt[]): Target | null {
   const hints = [...e.hints]
-  const created = history.find((row) => row.assignment === e.assignment && row.action === "create" && row.outcome === "completed")
-  if (created) {
-    const [host, ...repo] = created.base.slice(8).split("/")
-    hints.push({ base: { host, slug: repo.join("/") }, number: pullNumber(created.base, created.url!)!, linked: true })
+  const linked = history.find((row) => row.assignment === e.assignment && row.url !== null)
+  if (linked?.url) {
+    const [host, ...repo] = linked.base.slice(8).split("/")
+    hints.push({ base: { host, slug: repo.join("/") }, number: pullNumber(linked.base, linked.url)!, linked: true })
   }
   return branchTarget(e.cwd, e.remote, e.ref, hints)
 }
 
-function protection(e: Evidence, t: Target, req: Request): Protection {
-  if (req.action === "edit-body") {
-    if (!t.base || !t.number) return unknownProtection("편집할 PR이 없다")
-    return lookupPr(e.cwd, { ...t.base, number: t.number }, t.head, e.oid)
-  }
+function protection(e: Evidence, t: Target, req: Request, base: string): Protection {
+  if (!t.base) return unknownProtection("기준 저장소가 없다")
+  const edit = req.action === "edit-body"
+  if (edit && t.number !== undefined) return lookupPr(e.cwd, { ...t.base, number: t.number }, t.head, e.oid)
   const { pr, branch } = lookupBranch(e.cwd, t)
-  if (branch.status !== "꺼짐") return branch
-  if (req.action === "create" && pr) return unknownProtection("이미 연결할 PR이 있다", pr.url)
-  return branch
+  if (!edit && branch.status !== "꺼짐") return branch
+  if (!pr) return edit ? unknownProtection("편집할 PR이 없다") : branch
+  if (pr.status !== "꺼짐") return pr
+  if (req.action === "create") return unknownProtection("이미 연결할 PR이 있다", pr.url)
+  const number = pr.url && pullNumber(base, pr.url)
+  if (!number) return unknownProtection("PR 주소를 확인하지 못했다")
+  // 이전에 닫힌 PR이 공유 브랜치를 보호해도 단건 편집은 현재 PR만 다시 확인한다.
+  return edit ? lookupPr(e.cwd, { ...t.base, number }, t.head, e.oid) : pr
 }
 
 function settle(row: Attempt, reply: Reply, cwd: string, owner: Owner) {
@@ -80,13 +84,13 @@ export function mediate(owner: Owner, executor: Executor | null, value: unknown)
       if (!e) return held("격리나 작업 권한을 확인하지 못했다", previous)
       const t = resolveTarget(e, journal.history)
       if (!t?.base || !sameBranch(t.head, owner.head)) return held("실제 대상과 배정이 다르다", previous)
-      const check = protection(e, t, req)
+      const base = "https://" + t.base.host.toLowerCase() + "/" + t.base.slug.toLowerCase()
+      const check = protection(e, t, req, base)
       if (check.status !== "꺼짐") return held(check.reason ?? check.status, previous, check)
       if (previous) return held("이미 보낸 요청이 있다", previous, check)
       const fresh = evidence(executor, req)
       if (!fresh || !isDeepStrictEqual(fresh, e) || !owns(owner, journal)) return held("발송 직전 배정이나 권한이 바뀌었다")
-      const base = "https://" + t.base.host.toLowerCase() + "/" + t.base.slug.toLowerCase()
-      const row: Attempt = { ...req, assignment: e.assignment, base, url: t.number ? base + "/pull/" + t.number : null, oid: e.oid, attempt: journal.history.length + 1, outcome: "unknown" }
+      const row: Attempt = { ...req, assignment: e.assignment, base, url: check.url ?? null, oid: e.oid, attempt: journal.history.length + 1, outcome: "unknown" }
       journal.history.push(row)
       save(journal)
       sent = { ...row }
