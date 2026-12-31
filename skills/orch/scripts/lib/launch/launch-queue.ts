@@ -23,6 +23,7 @@
 //   수는 대기 목록 잠금 안에서 센다. 그래야 맥과 클라우드가 거의 동시에 시작해도 하나만 마지막 자리를 받는다. 열린 PR 목록과 살아 있는 dispatch 는 잠금 앞에서 읽는다(openPrGate).
 //   시작했지만 PR 이 없는 작업은 세 곳에서 읽는다: 준비 중인 띄우기(queue/open-pr-starts.json), 띄운 기록 가운데 살아 있는 dispatch, 클라우드에서 도는 작업.
 //   newWork 와 openPrAck 는 등록할 때 정한 값을 끝까지 쓴다. 워크트리를 만든 뒤 다시 시도하면 인자가 --worktree 로 바뀌어 이어 고치는 일로 보이기 때문이다.
+import { currentTicket } from "./start-channel.ts"
 import { randomUUID } from "node:crypto"
 import { existsSync, readFileSync } from "node:fs"
 import { join, resolve } from "node:path"
@@ -634,7 +635,13 @@ function takeLimit(row: LaunchWait, request: LaunchRequest): void {
   delete row.prHold
 }
 
-const requestGate = (repo: string, request: LaunchRequest): Promise<OpenPrGate | null> => (request.newWork ? openPrGate(repo) : Promise.resolve(null))
+// 클라우드 우선에서 일반 시작으로 넘어가도 같은 재실행의 조회값을 쓴다.
+function requestGate(repo: string, request: LaunchRequest): Promise<OpenPrGate | null> {
+  if (!request.newWork) return Promise.resolve(null)
+  const ticket = currentTicket()
+  const open = ticket && ticket.repo === mainCheckout(repo) && ticket.root === launchWaitRoot(repo) ? ticket.open : undefined
+  return openPrGate(repo, open ? { count: open.count, branches: new Set(open.branches) } : open)
+}
 
 function recordTry(row: LaunchWait, failure: Pick<LastTry, "reason" | "cause" | "retryAt">): void {
   const at = Date.now()

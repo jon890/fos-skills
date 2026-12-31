@@ -39,6 +39,7 @@ import { workAssignments } from "../launch/work-assignment.ts"
 import type { WorkAssignment } from "../launch/work-assignments.schema.ts"
 import { MODEL_TABLE, type ModelTable } from "../../core/model-table.ts"
 import { modelRowIds, rowWorkers } from "../spec/selection.ts"
+import { activeMinutes, type Span } from "./activity.ts"
 import { sessionUsage, type SessionUsage } from "./session-tokens.ts"
 import { createCoordinatorReader, type CoordinatorTurns, type Turn } from "./coordinator-tokens.ts"
 import type { SessionFileReader } from "./session-files.ts"
@@ -156,6 +157,8 @@ export function listRepos(home: string | null, ctx?: RepoLookup, strict = false)
 type Active = { launch: Launch; rows: LaunchHistory[]; anchor: LaunchHistory }
 type RepoData = {
   repo: Repo
+  history?: Map<string, LaunchHistory>
+  byWorktree?: Map<string, LaunchHistory[]>
   records: RoutingRecord[]
   corrupt: number
   active: Active[]
@@ -280,10 +283,18 @@ function loadRepo(repo: Repo): RepoData {
         sameExecution && prev.links === a.links && prev.launch.run === a.launch.run && (linkOrder.get(a.launch.dispatch) ?? Infinity) < (linkOrder.get(prev.launch.dispatch) ?? Infinity)
       if (!prev || Date.parse(prev.anchor.at) < Date.parse(a.anchor.at) || longerChain || earlierLink) latest.set(a.launch.worktree, a)
     }
+    const byWorktree = new Map<string, LaunchHistory[]>()
+    for (const row of history) {
+      const list = byWorktree.get(row.worktree) ?? []
+      list.push(row)
+      byWorktree.set(row.worktree, list)
+    }
     const factor = readCodexFactor(repo.path)?.factor ?? null
     return {
       repo,
       records,
+      byWorktree,
+      history: new Map(history.map((row) => [row.dispatch, row])),
       corrupt,
       active: [...latest.values()],
       checks: parseLocalChecks(textOf(stateFile(repo.path, "local-checks.jsonl")) ?? ""),
@@ -343,12 +354,46 @@ function remember<T>(memo: Context["memo"], key: string, ttl: number, fn: () => 
   return value
 }
 
+type MeasuredDispatch = RoutingRecord["dispatches"][number] & { activity: Span[] }
+export type Measurement = { minutes: Value; record: RoutingRecord }
+export type MeasureRequest = { record: RoutingRecord; rows: LaunchHistory[]; windows: ReturnType<typeof dispatchWindow>[] }
+
+function minutesFrom(groups: Span[][]): Value {
+  const value = activeMinutes(groups)
+  return value === null ? missing("활동 시간 미확인") : { value }
+}
+
+export function measureDone({ record, rows, windows }: MeasureRequest, read?: SessionFileReader): Measurement {
+  const groups: Span[][] = []
+  const dispatches = record.dispatches.slice()
+  let changed = false
+  for (const [index, row] of rows.entries()) {
+    const i = dispatches.findIndex((d) => d.dispatch === row.dispatch)
+    const activity: Span[] = []
+    groups.push(activity)
+    const agent = row.effective?.agent ?? row.agent
+    if (i < 0 || !agent || !row.worktree || !Number.isFinite(Date.parse(row.at)) || !Number.isFinite(endOf(record))) continue
+    const usage = sessionUsage(agent, { ...windows[index], activity }, read)
+    if (agent === "grok" && usage) {
+      dispatches[i] = { ...dispatches[i], ...usage }
+      changed = true
+    }
+  }
+  if (changed) {
+    const tokens = dispatches.flatMap((d) => d.tokens ?? [])
+    record = { ...record, dispatches, tokens: tokens.length === dispatches.length ? sumTokens(tokens) : null }
+  }
+  return { record, minutes: rows.length === dispatches.length ? minutesFrom(groups) : missing("활동 시간 미확인") }
+}
+
 // 모든 등록 저장소를 한 번에 읽는다
-export function snapshot(ctx: Context, data = listRepos(ctx.home, ctx).map(loadRepo)) {
+export function snapshot(ctx: Context, data = listRepos(ctx.home, ctx).map(loadRepo), previous?: { measured: Map<string, Measurement>; pending: Map<string, MeasureRequest> }) {
   const repos = data.map((d) => d.repo)
   const cycles = Object.values(combineCycles(data.map((d) => d.cycles)))
   const factor = factorForReading(data.map((d) => d.factor))
-  const readDispatches = new Map<LaunchHistory, RoutingRecord["dispatches"][number]>()
+  const readDispatches = new Map<LaunchHistory, MeasuredDispatch>()
+  const measured = previous?.measured ?? new Map<string, Measurement>(),
+    pending = previous?.pending ?? new Map<string, MeasureRequest>()
   const readActive = (deadline: number) => data.flatMap((d) => d.active.map((a) => activeRecord(d, a, ctx, deadline, readDispatches)))
   let activeRecords: ReturnType<typeof readActive> | undefined
   return {
@@ -356,6 +401,24 @@ export function snapshot(ctx: Context, data = listRepos(ctx.home, ctx).map(loadR
     data,
     cycles,
     factor,
+    measured,
+    pending,
+    completed(d: RepoData, record: RoutingRecord, deadline: number): Measurement {
+      const rows = record.dispatches.flatMap((x) => d.history?.get(x.dispatch) ?? [])
+      if (!rows.length) return { record, minutes: missing("활동 시간 미확인") }
+      const windows = rows.map((row) => dispatchWindow(row, d.byWorktree?.get(row.worktree) ?? rows, endOf(record)))
+      const key = JSON.stringify([d.repo.path, record, windows])
+      const cached = measured.get(key)
+      if (cached) return cached
+      if (Date.now() >= deadline) {
+        pending.set(key, { record, rows, windows })
+        return { record, minutes: missing(READING) }
+      }
+      const got = measureDone({ record, rows, windows }, ctx.readSessionFile)
+      measured.set(key, got)
+      pending.delete(key)
+      return got
+    },
     readActiveRecords(deadline = Date.now() + LIVE_TOKEN_BUDGET_MS) {
       // 읽은 실행 기록은 재사용하고, 건너뛴 기록은 이 스냅샷의 다음 요청에서 이어 읽는다.
       if (!activeRecords || (Date.now() < deadline && activeRecords.some((a) => a.pending))) {
@@ -372,7 +435,7 @@ export function snapshot(ctx: Context, data = listRepos(ctx.home, ctx).map(loadR
 type Snapshot = ReturnType<typeof snapshot>
 
 // 진행 중인 작업을 기록 꼴로 만든다. 지금 닫혔다고 보고 지금까지 토큰을 dispatch 마다 읽는다.
-function activeRecord(d: RepoData, a: Active, ctx: Context, deadline: number, readDispatches: Map<LaunchHistory, RoutingRecord["dispatches"][number]>) {
+function activeRecord(d: RepoData, a: Active, ctx: Context, deadline: number, readDispatches: Map<LaunchHistory, MeasuredDispatch>) {
   const now = ctx.now
   const workId = a.launch.work_id ?? a.anchor.work_id
   const assignment = workId ? d.assignments?.get(workId) : undefined
@@ -382,7 +445,8 @@ function activeRecord(d: RepoData, a: Active, ctx: Context, deadline: number, re
     const read = readDispatches.get(row)
     if (read) return read
     const agent = row.effective?.agent ?? row.agent ?? null
-    const window = dispatchWindow(row, rows, now)
+    const activity: Span[] = []
+    const window = { ...dispatchWindow(row, d.byWorktree?.get(row.worktree) ?? rows, now), activity }
     let usage: SessionUsage | null = null
     const skipped = agent && Date.now() >= deadline
     if (skipped) pending = true
@@ -394,6 +458,7 @@ function activeRecord(d: RepoData, a: Active, ctx: Context, deadline: number, re
       }
     }
     const dispatch = {
+      activity,
       dispatch: row.dispatch,
       at: row.at,
       ...routingSettings(row),
@@ -402,7 +467,7 @@ function activeRecord(d: RepoData, a: Active, ctx: Context, deadline: number, re
       retry_of: row.retry_of ?? null,
       opened_pr: i === 0,
       tokens: usage?.tokens ?? null,
-      ...(usage ? { models: usage.models, model_tokens: usage.model_tokens } : {}),
+      ...usage,
       account: row.account ?? null,
       ...launchNote(row),
     }
@@ -437,7 +502,7 @@ function activeRecord(d: RepoData, a: Active, ctx: Context, deadline: number, re
     tokens_reader: 2,
     tokens_source: all ? "session" : "unavailable",
   } as unknown as RoutingRecord & { closed_at: string }
-  return { repo: d.repo.path, active: a, pending, record }
+  return { repo: d.repo.path, active: a, pending, record, minutes: pending ? missing(READING) : minutesFrom(dispatches.map((x) => x.activity)) }
 }
 
 function pick(s: Snapshot, repo: string): RepoData[] {
@@ -624,21 +689,23 @@ function coordinatorPart(ctx: Context, d: RepoData, range: Range, deadline: numb
   if ("reason" in got) return { status: got.reason, turns: 0, tokens: missing(got.reason), cost: { ...missing(got.reason), ...incomplete }, missing: got.missing ?? 0 }
   const turns = got.turns.filter((t) => within(t.at, range))
   const tokens = addTokens(turns.map((t: Turn) => t.tokens)).tokens
+  let reason: string = NO_PRICE
   let cost = 0,
     noPrice = 0
   for (const t of turns) {
-    const c = tokenCost(t.tokens, canonicalModel(t.model), ctx.prices)
+    const c = tokenCost(t.tokens, canonicalModel(t.model), ctx.prices, t.grokRequests)
     if (c.value === null) {
-      if (c.reason === NO_PRICE) noPrice++
+      reason = c.reason
+      noPrice++
     } else cost += c.value
   }
-  // 단가를 아는 턴이 하나도 없으면 0 이 아니라 "단가 없음" 이다. missing 은 단가 없는 턴 수다
+  // 가격을 확인한 턴만 더하고 나머지 턴 수를 남긴다.
   const priced = turns.length - noPrice
   return {
     status: null,
     turns: turns.length,
     tokens,
-    cost: { ...(turns.length && !priced ? missing(NO_PRICE) : { value: cost, missing_turns: noPrice }), ...incomplete },
+    cost: { ...(turns.length && !priced ? missing(reason) : { value: cost, missing_turns: noPrice }), ...incomplete },
     missing: got.missing ?? 0,
   }
 }
@@ -658,7 +725,8 @@ function specTitle(a: Active): string | null {
 
 function activeTask(s: Snapshot, ctx: Context, d: RepoData, a: ReturnType<Snapshot["readActiveRecords"]>[number]) {
   return {
-    ...taskRow(s, ctx, d, a.record, "진행 중", { value: Math.max(0, (ctx.now - Date.parse(a.record.dispatches[0]?.at ?? "")) / 60_000) }),
+    ...taskRow(s, ctx, d, a.record, "진행 중", a.minutes),
+    elapsed_minutes: Math.max(0, (ctx.now - Date.parse(a.record.dispatches[0]?.at ?? a.active.anchor.at)) / 60_000),
     ...(a.pending ? { tokens: missing(READING), cost: missing(READING) } : {}),
     key: a.active.launch.dispatch,
     title: specTitle(a.active) ?? (a.active.launch.branch || a.active.launch.task || a.active.launch.dispatch),
@@ -673,7 +741,8 @@ export function tasksJson(s: Snapshot, ctx: Context, repo: string, period: Perio
     const done = d.records
       .filter((r) => within(endOf(r), current))
       .sort((a, b) => endOf(b) - endOf(a))
-      .map((r) => taskRow(s, ctx, d, r, r.outcome === "merged" ? "머지" : "닫힘", minutesOf(r)))
+      .map((r) => s.completed(d, r, deadline))
+      .map(({ record: r, minutes }) => taskRow(s, ctx, d, r, r.outcome === "merged" ? "머지" : "닫힘", minutes))
     const cost = sumValues(done.map((t) => t.cost))
     const tokens = addTokens(done.map((t) => ("value" in t.tokens ? null : (t.tokens as Tokens))))
     const med = median(done.filter((t) => t.status === "머지").flatMap((t) => (t.minutes.value === null ? [] : [t.minutes.value])))
@@ -748,9 +817,10 @@ export function taskCardsJson(s: Snapshot, ctx: Context, repo: string, period: P
   const byRow = new Map<string | null, RoutingRecord[]>()
   // 모델이 섞인 PR 은 모델 카드의 비교에서 뺀다
   let excludedMixed = 0
-  for (const { d, r } of done) {
-    const kind = r.task_row || null
+  for (const { d, r: original } of done) {
+    const kind = original.task_row || null
     if (row && row !== kind) continue
+    const { record: r, minutes } = s.completed(d, original, deadline)
     if (mixedRecord(r)) {
       excludedMixed++
       continue
@@ -759,7 +829,7 @@ export function taskCardsJson(s: Snapshot, ctx: Context, repo: string, period: P
     if (!opener) continue
     const cost = totalExecutionCost(r, executionCosts(r, opts))
     cardFor(workerOf(opener)).tasks.push({
-      ...taskRow(s, ctx, d, r, r.outcome === "merged" ? "머지" : "닫힘", minutesOf(r), cost),
+      ...taskRow(s, ctx, d, r, r.outcome === "merged" ? "머지" : "닫힘", minutes, cost),
       input_size: sizedByTodos(r.input_size)?.bucket ?? null,
       row: kind,
       ended_at: new Date(endOf(r)).toISOString(),
@@ -839,8 +909,9 @@ function taskExecutions(record: RoutingRecord, s: Snapshot, ctx: Context, pendin
 export function taskLogJson(s: Snapshot, repo: string, key: string, ctx?: Context, deadline?: number) {
   const d = s.data.find((x) => x.repo.path === repo)
   if (!d) return null
-  const record = d.records.find((r) => String(r.pr) === key)
-  if (record) {
+  const saved = d.records.find((r) => String(r.pr) === key)
+  if (saved) {
+    const record = ctx ? s.completed(d, saved, deadline ?? Infinity).record : saved
     const steps = timeline(record)
     if (!ctx) return { steps }
     const executions = taskExecutions(record, s, ctx)

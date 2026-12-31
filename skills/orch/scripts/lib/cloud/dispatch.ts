@@ -10,6 +10,7 @@
 // 클라우드에서만 시작하는 항목(cloudOnly)은 어느 경우에도 맥으로 넘기지 않는다. 시작 전에 막히면 이유를 적고 다음 틱에 다시 보고, 세션 없이 끝나면 새 id 로 되돌려 다시 시작한다.
 //   기다려도 풀리지 않는 이유(Verdict 의 fix)이거나 START_FAILURES 번 실패했으면 결과(LAUNCH-WAIT-FAILED)를 붙인다. 대기열 단계가 한 번 알리고 뺀다.
 import { git } from "../git.ts"
+import { withTicket, requestStart, NotSent, RETRY_TIMEOUT_MS } from "../launch/start-channel.ts"
 import { launchCodex, type CodexJob } from "./codex-run.ts"
 import { codexDir, codexRoom, codexVerdict, type CodexTarget } from "./gate.ts"
 import { mkdirSync } from "node:fs"
@@ -33,6 +34,7 @@ import {
   holdStart,
   keepOffCloud,
   launchWaits,
+  launchWaitRoot,
   onlyWait,
   openPrGate,
   raiseCloudWaits,
@@ -396,7 +398,7 @@ function takeRoom(repo: string, row: LaunchWait, input: Ready, clock: () => numb
   })
 }
 
-async function startOne(repo: string, row: LaunchWait, input: Ready, deps: Required<CloudDeps>): Promise<void> {
+async function startOne(repo: string, row: LaunchWait, input: Ready, deps: Required<CloudDeps>, held: string): Promise<void> {
   const { now, log } = deps
   // 자리를 잡을 때의 확인과 기록 쓰기 사이에 맥에서 떴을 수 있다. 맥은 브랜치를 만든 뒤 기록을 읽으므로, 기록을 쓴 뒤 브랜치를 다시 읽으면 둘 가운데 하나는 상대를 본다
   const mac = macNow(repo, row, input.meta.branch!)
@@ -442,6 +444,7 @@ async function startOne(repo: string, row: LaunchWait, input: Ready, deps: Requi
     if (updateStarting(repo, row.id, (record) => (again ? retryCloud : failCloud)(record, changed, now()))) await returnRows(repo)
     return log(`CLOUD-START-SKIP ${row.id} ${changed}`)
   }
+  requireLock(repo, held)
   const mine = updateStarting(repo, row.id, (record) => {
     record.item = item
     record.itemPending = itemPending
@@ -458,7 +461,11 @@ async function startOne(repo: string, row: LaunchWait, input: Ready, deps: Requi
   if (!mine) return log(`CLOUD-START-SKIP ${row.id} 시작하는 사이 기록이 바뀌어 터미널을 열지 않았다`)
   const { model, effort } = input.meta.worker
   if (exec.provider === "codex") {
-    const started = await deps.codex({ ...exec.target, repo, id: row.id, branch: input.meta.branch!, model, effort: effort ?? null, prompt }).catch(() => null)
+    const job = { ...exec.target, repo, id: row.id, branch: input.meta.branch!, model, effort: effort ?? null, prompt }
+    const answer = process.env.ORCH_START_TICK ? await requestStart({ kind: "codex", job }) : null
+    if (answer === "unsent") throw new NotSent()
+    const started = answer === null ? await deps.codex(job).catch(() => null) : answer === "unknown" ? null : answer.code === 0
+    requireLock(repo, held)
     if (started === null) return log(`CLOUD-START ${row.id} Codex 시작 여부 미확인`)
     if (!started) {
       updateCloudRecord(repo, row.id, (record) => {
@@ -477,9 +484,13 @@ async function startOne(repo: string, row: LaunchWait, input: Ready, deps: Requi
     model,
     effort: effort ?? null,
     prompt,
-    onTerminal: (handle) => void updateCloudRecord(repo, row.id, (record) => void (record.terminal = handle)),
+    onTerminal: (handle) => {
+      requireLock(repo, held)
+      updateStarting(repo, row.id, (record) => void (record.terminal = handle))
+    },
   })
   log(`CLOUD-START ${row.id} ${done.kind}${done.kind === "started" ? "" : ` ${done.reason}`}${input.limitsNote ? `. ${input.limitsNote}` : ""}`)
+  requireLock(repo, held)
   const moved = updateStarting(repo, row.id, (record) => {
     if (done.kind === "none") failCloud(record, done.reason, now())
     else runCloud(record, done.kind === "started" ? { url: done.url } : { note: done.reason })
@@ -517,7 +528,7 @@ function requireLock(repo: string, held: string): void {
 
 // held 는 acquireQueueLock 이 준 재시도 잠금의 값이다. 앞 항목의 시작이 오래 걸리므로 항목마다 다시 확인한다.
 // 표시한 항목을 등록 순서대로 시작한다. 맥의 자리는 보지 않고, 맨 앞이 아니어도 본다. 시작하지 못한 항목은 맥의 차례로 넘긴다
-export async function startCloudWaits(repo: string, held: string, given: CloudDeps = {}): Promise<void> {
+export async function startCloudWaits(repo: string, held: string, given: CloudDeps = {}, expired = () => false): Promise<void> {
   requireLock(repo, held)
   const deps = { now: Date.now, log: () => {}, start: startCloudSession, codex: launchCodex, gate: () => openPrGate(repo), ...given }
   const marked = (row: LaunchWait) => row.cloud && row.spec && row.command === "launch" && !row.outcome && !row.held && row.claimedAt === undefined
@@ -548,6 +559,8 @@ export async function startCloudWaits(repo: string, held: string, given: CloudDe
     })
   for (const row of rows.sort((a, b) => a.registeredAt - b.registeredAt)) {
     requireLock(repo, held)
+    if (expired()) return
+    const until = deps.now() + RETRY_TIMEOUT_MS
     if ((gate || row.prHold !== undefined) && (await waitsForPrs(row.id))) continue
     // 한 항목의 확인이 예외로 끝나도 뒤의 항목은 본다. 이유는 그 항목에 남긴다
     const input = await ready(repo, row, deps.now(), deps.log, readLive).catch((error: Error): Verdict<Ready> => ({ ok: false, reason: `확인하다 오류가 났다: ${error.message.split("\n")[0]}` }))
@@ -559,7 +572,21 @@ export async function startCloudWaits(repo: string, held: string, given: CloudDe
         })
       : input
     if (input.ok && taken.ok) {
-      await startOne(repo, row, input, deps)
+      const tick = process.env.ORCH_START_TICK
+      const start = () => startOne(repo, row, input, deps, held)
+      try {
+        if (tick) await withTicket({ tick, repo, root: launchWaitRoot(repo), id: row.id, until }, start)
+        else await start()
+      } catch (error) {
+        if (error instanceof NotSent) {
+          requireLock(repo, held)
+          updateCloudRecord(repo, row.id, (record) => {
+            if (record.state === "starting" || (record.codex && record.state === "running")) retryCloud(record, "담당이 바뀌어 보내지 않았다", deps.now())
+          })
+          await returnRows(repo)
+        }
+        throw error
+      }
       live = undefined
       continue
     }

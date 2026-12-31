@@ -230,7 +230,7 @@ test("저장소 파일이 아직 없어도 지시서는 합친 문서를 가리�
     const common = writeWorkerCommon(w.worktree, "합친 문서\n")
     const { line, spec } = workerSpecLine(`지시서 ${w.spec} 를 끝까지 읽는다.`, w.spec, w.root, w.worktree, common)
     assert.equal(readFileSync(spec, "utf8"), `공통 지시서: ${common}\n`)
-    assert.equal(line, `지시서 ${spec} 를 끝까지 읽는다. 공통 지시서는 ${common} 이다. 먼저 읽는다. 원본 지시서 경로(정리용): ${w.spec}`)
+    assert.equal(line, `지시서 ${spec} 를 끝까지 읽는다. 공통 지시서는 ${common} 이다. 먼저 읽는다. 원본 지시서 경로(정리용): ${JSON.stringify(w.spec)}`)
   } finally {
     w.done()
   }

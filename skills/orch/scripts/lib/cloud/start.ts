@@ -16,6 +16,7 @@ import { screenLines } from "../../core/screen.ts"
 import { terminalFacts } from "../coordinator/main-coordinator.ts"
 import { git } from "../git.ts"
 import { machineDir } from "../machine/machine.ts"
+import { createTerminal, NotSent } from "../launch/start-channel.ts"
 import { closeTerminal, orcaJson } from "../orca.ts"
 import { shQuote } from "../py.ts"
 import type { CloudJob } from "./cloud-job.schema.ts"
@@ -123,8 +124,12 @@ export async function startCloudSession(input: StartInput, wait: { ms?: number; 
   }
 
   const command = [process.execPath, RUN_SCRIPT, jobFile(input.id)].map(shQuote).join(" ")
-  const created = orcaJson<{ terminal?: { handle?: unknown }; handle?: unknown }>(["terminal", "create", "--worktree", `path:${input.repo}`, "--title", "orch-cloud", "--command", command], {
-    timeoutMs: 60_000,
+  const created = await createTerminal<{ terminal?: { handle?: unknown }; handle?: unknown }>(
+    ["terminal", "create", "--worktree", `path:${input.repo}`, "--title", "orch-cloud", "--command", command],
+    60_000,
+  ).catch((error) => {
+    if (error instanceof NotSent) revoke(input.id)
+    throw error
   })
   const handle = created.ok ? (created.data?.terminal?.handle ?? created.data?.handle) : null
   if (typeof handle !== "string" || !handle) {

@@ -905,7 +905,7 @@ test("PR 하나의 비용은 머지된 PR 가운데 비용을 아는 수로 나�
   const { total } = tasksJson(s, c, "all", "this-week")[0]
   assert.deepEqual(total.cost, { value: 85, missing: 1 })
   assert.deepEqual(total.tokens, { value: M(14_000_000, 30_000_000), missing: 1 })
-  assert.deepEqual(total.merge_minutes_median, { value: 80 })
+  assert.deepEqual(total.merge_minutes_median, { value: null, reason: "기록 없음" })
 })
 
 test("끝난 PR 이 없는 기간의 비용과 시간은 0 이 아니라 이유를 낸다", () => {
@@ -1128,10 +1128,13 @@ test("메인이 넘겨받은 작업은 같은 워크트리와 브랜치의 최�
     live("other-branch", NOW - HOUR / 2, "claude", { branch: "feat/other" }),
   ])
   launched(live("moved", NOW - HOUR / 4, "claude", { run: "new-run" }))
-  claudeSession(original.worktree, "worker", [{ at: NOW - HOUR / 2, input: 1_000_000 }])
+  claudeSession(original.worktree, "worker", [
+    { at: NOW - HOUR * 0.75, input: 1_000_000 },
+    { at: NOW - HOUR / 2, input: 2_000_000 },
+  ])
   assert.deepEqual(
     activeOf().map((r) => [r.key, r.cost.value, r.minutes.value]),
-    [["moved", 5, 60]],
+    [["moved", 5, null]],
   )
   assert.deepEqual(
     snapshot(ctx())
@@ -1239,7 +1242,7 @@ test("다시 띄운 작업은 띄우기 기록이 둘 다 남아 있어도 한 �
     const rows = activeOf()
     assert.deepEqual(
       rows.map((r) => [r.key, r.cost.value, r.minutes.value]),
-      [["live1", 15, 60]],
+      [["live1", 15, null]],
     )
   }
 })
@@ -1538,4 +1541,134 @@ test("끝난 PR 이 아직 없어도 진행 중 작업이 있는 저장소를 �
       ["gone", "기록 없음"],
     ],
   )
+})
+
+test("하루를 걸쳐 재개한 작업에서 겹친 도구와 모델 시간을 한 번만 세고 답변 대기를 빼며 완료 뒤에도 같은 값을 낸다", () => {
+  const first = live("live1", NOW - 23 * HOUR, "claude")
+  write(b, "launch-history.jsonl", [first])
+  const project = join(dir, "home", ".claude", "projects", claudeProjectName(first.worktree))
+  mkdirSync(project, { recursive: true })
+  const events = [
+    { type: "api-request", id: "req", timestamp: iso(NOW - 22 * HOUR) },
+    { type: "assistant", requestRef: "req", timestamp: iso(NOW - 21 * HOUR) },
+    { type: "call-started", name: "AskUserQuestion", toolUseId: "wait", timestamp: iso(NOW - 20 * HOUR) },
+    { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "wait" }] }, timestamp: iso(NOW - 3 * HOUR) },
+    { type: "call-started", name: "Bash", toolUseId: "build", timestamp: iso(NOW - 2 * HOUR) },
+    { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "build" }] }, timestamp: iso(NOW - HOUR) },
+  ]
+  writeFileSync(join(project, "main.jsonl"), events.map((x) => JSON.stringify(x)).join("\n"))
+  writeFileSync(
+    join(project, "sub.jsonl"),
+    events
+      .slice(0, 2)
+      .map((x, i) => JSON.stringify({ ...x, timestamp: iso(NOW - (1.5 - i) * HOUR) }))
+      .join("\n"),
+  )
+  assert.equal(activeOf()[0].minutes.value, 150)
+  write(b, "routing-log.jsonl", [record("test/beta", 77, iso(NOW - 1), { minutes_waiting_user_to_end: 900 }, [run("live1", NOW - 23 * HOUR, opus, null, { opened_pr: true })])])
+  const c = ctx(),
+    s = snapshot(c)
+  assert.equal(tasksJson(s, c, b, "all")[0].done[0].minutes.value, 150)
+  assert.equal(taskCardsJson(s, c, b, "all", null).cards[0].tasks[0].minutes.value, 150)
+})
+
+test("Grok은 하위 요청까지 한 번만 세고 입력 20만부터 캐시와 출력 단가도 두 배로 계산하며 옛 기록은 보존한다", () => {
+  const worker = { agent: "grok", model: "grok-4.7", effort: "high" }
+  const first = live("live1", NOW - HOUR, "grok", { effective: worker })
+  write(b, "launch-history.jsonl", [first])
+  const root = join(dir, "grok", "sessions", encodeURIComponent(first.worktree))
+  mkdirSync(join(root, "parent", "subagents", "child"), { recursive: true })
+  mkdirSync(join(root, "child"), { recursive: true })
+  const turn = { primaryModelId: "grok-4.7-build", endedAt: iso(NOW - 10000), inputTokens: 399999, cachedReadTokens: 300000, outputTokens: 30, modelCalls: 2, costUsdTicks: 1 }
+  writeFileSync(join(root, "parent", "usage.json"), JSON.stringify({ turns: [turn] }))
+  writeFileSync(join(root, "child", "usage.json"), JSON.stringify({ turns: [{ ...turn, inputTokens: 200000, cachedReadTokens: 150000, outputTokens: 20, modelCalls: 1 }] }))
+  const log = join(dir, "grok", "logs")
+  mkdirSync(log, { recursive: true })
+  const calls = ["parent", "child"].map((sid, i) =>
+    JSON.stringify({
+      ts: iso(NOW - 30000 + i * 5000),
+      sid,
+      msg: "shell.turn.inference_done",
+      ctx: { model_elapsed_ms: 10000, prompt_tokens: 199999 + i, cached_prompt_tokens: 150000, completion_tokens: 10 + i * 10 },
+    }),
+  )
+  const file = join(log, "unified.jsonl")
+  writeFileSync(file, calls.join("\n"))
+  const c = ctx()
+  c.prices = new Map([...prices, ["grok-4.7", { input: 2, cache_read: 0.5, output: 6, cache_write: null }]])
+  const expected = (49999 * 2 + 150000 * 0.5 + 10 * 6 + 2 * (50000 * 2 + 150000 * 0.5 + 20 * 6)) / 1e6
+  const active = tasksJson(snapshot(c), c, b, "all")[0].active[0]
+  assert.deepEqual(active.cost, { value: expected })
+  assert.equal(active.minutes.value, 0.25)
+  write(b, "routing-log.jsonl", [record("test/beta", 88, iso(NOW - 1), {}, [run("live1", NOW - HOUR, worker, M(999999), { opened_pr: true })])])
+  const s = snapshot(c)
+  assert.equal(taskCardsJson(s, c, b, "all", null).cards[0].tasks[0].cost.value, expected)
+  assert.equal(taskLogJson(s, b, "88", c)?.cost?.value, expected)
+  assert.equal(s.data.find((d) => d.repo.path === b)?.records[0].dispatches[0].tokens?.input, 999999)
+  writeFileSync(file, calls[0])
+  const partial = tasksJson(snapshot(c), c, b, "all")[0].done[0]
+  assert.deepEqual(partial.cost, { value: null, reason: "요청별 사용량 미확인" })
+  assert.equal(partial.minutes.value, null)
+})
+
+test("같은 폴더를 다른 브랜치가 이어 쓰면 완료한 작업은 다음 실행 전의 시간만 센다", () => {
+  const first = live("old", NOW - 3 * HOUR, "claude")
+  write(b, "launch-history.jsonl", [first, live("new", NOW - HOUR, "claude", { branch: "other" })])
+  write(b, "routing-log.jsonl", [record("test/beta", 89, iso(NOW - 1), {}, [run("old", NOW - 3 * HOUR, opus, M(100), { opened_pr: true })])])
+  const project = join(dir, "home", ".claude", "projects", claudeProjectName(first.worktree))
+  mkdirSync(project, { recursive: true })
+  const events = [2, 0.5].flatMap((h) => [
+    { type: "api-request", id: String(h), timestamp: iso(NOW - h * HOUR) },
+    { type: "assistant", requestRef: String(h), timestamp: iso(NOW - h * HOUR + 60000) },
+  ])
+  writeFileSync(join(project, "s.jsonl"), events.map((x) => JSON.stringify(x)).join("\n"))
+  const c = ctx()
+  assert.equal(tasksJson(snapshot(c), c, b, "all")[0].done[0].minutes.value, 1)
+})
+
+test("긴 판독 중 스냅샷이 바뀌어도 같은 작업의 결과를 받고 바뀐 기록은 다시 읽는다", () => {
+  const first = live("old", NOW - 3 * HOUR, "claude")
+  write(b, "launch-history.jsonl", [first])
+  const saved = record("test/beta", 90, iso(NOW - 1), {}, [run("old", NOW - 3 * HOUR, opus, M(100), { opened_pr: true })])
+  write(b, "routing-log.jsonl", [saved])
+  const c = ctx(),
+    s = snapshot(c)
+  const value = (snap: ReturnType<typeof snapshot>) => tasksJson(snap, c, b, "all", 0)[0].done[0].minutes
+  assert.equal(value(s).value, null)
+  const next = snapshot({ ...c, now: NOW + 31000 }, undefined, s)
+  const [key, job] = [...s.pending][0]
+  s.measured.set(key, { record: job.record, minutes: { value: 7 } })
+  s.pending.delete(key)
+  assert.equal(value(next).value, 7)
+  write(b, "routing-log.jsonl", [{ ...saved, merged_at: iso(NOW - 10000) }])
+  assert.equal(value(snapshot(c, undefined, next)).value, null)
+})
+
+test("Grok의 마지막 턴 뒤에 요청이 있으면 비용은 미확인이고 실행 길이가 빠지면 시간만 미확인이다", () => {
+  const worker = { agent: "grok", model: "grok-4.7", effort: "high" }
+  const row = live("live1", NOW - HOUR, "grok", { effective: worker })
+  write(b, "launch-history.jsonl", [row])
+  const root = join(dir, "grok", "sessions", encodeURIComponent(row.worktree), "main"),
+    logs = join(dir, "grok", "logs")
+  mkdirSync(root, { recursive: true })
+  mkdirSync(logs, { recursive: true })
+  const c = ctx()
+  c.prices = new Map([["grok-4.7", { input: 2, cache_read: 0.5, output: 6, cache_write: null }]])
+  const calls = [10000, 5000].map((before) => ({
+    ts: iso(NOW - before),
+    sid: "main",
+    msg: "shell.turn.inference_done",
+    ctx: { model_elapsed_ms: 1000, prompt_tokens: 200000, cached_prompt_tokens: 0, completion_tokens: 10 },
+  }))
+  const turns = calls.map(({ ts }) => ({ endedAt: ts, primaryModelId: worker.model, inputTokens: 200000, cachedReadTokens: 0, outputTokens: 10, modelCalls: 1 }))
+  const measure = (n: number) => {
+    writeFileSync(join(root, "usage.json"), JSON.stringify({ turns: turns.slice(0, n) }))
+    writeFileSync(join(logs, "unified.jsonl"), calls.map((x) => JSON.stringify(x)).join("\n"))
+    const task = tasksJson(snapshot(c), c, b, "all")[0].active[0]
+    return [task.minutes.value, task.cost.value]
+  }
+  assert.deepEqual(measure(1), [2 / 60, null])
+  assert.deepEqual(measure(2), [2 / 60, 1.60024])
+  Reflect.deleteProperty(calls[1].ctx, "model_elapsed_ms")
+  assert.deepEqual(measure(2), [null, 1.60024])
 })

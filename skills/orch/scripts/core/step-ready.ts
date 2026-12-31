@@ -1,4 +1,6 @@
 // 다음 단계 알림의 중복과 사용 한도 뒤 재알림을 판단한다. 입출력은 호출자가 맡는다.
+import { mergeWaitReference } from "./board-pr-reference.ts"
+
 export const LIMITED_PAUSE_MS = 30 * 60_000
 // 항목이나 PR 줄에 마지막으로 보낸 알림. 저장 형식은 lib/advance/step-ready.schema.ts 가 정한다
 export type ReadyNotice = {
@@ -71,9 +73,10 @@ export function waitTimeMs(condition: string | null): number | null {
   return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day && date.getHours() === hour && date.getMinutes() === minute ? date.getTime() : null
 }
 
-// 조건 전체가 PR 하나의 머지면 그 번호. `PR #N 머지`, `#N merge` 만 읽는다. 보드의 wait 단계와 정리의 남김 표시가 함께 쓴다
+// 남김 표시는 그 저장소에 있는 PR 의 번호로만 해제한다.
 export function mergeWaitOf(condition: string | null): string | null {
-  return /^(?:PR\s+)?#([1-9]\d*)\s+(?:머지|merge)$/i.exec(condition ?? "")?.[1] ?? null
+  const pr = mergeWaitReference(condition)
+  return pr && !pr.repo ? pr.number : null
 }
 
 // 사건 대기 줄의 조건 `사건 <이름>` 에서 이름을 읽는다. 이름 규칙이 틀리면 null 이다(사람이 끝내는 글 조건으로 본다)

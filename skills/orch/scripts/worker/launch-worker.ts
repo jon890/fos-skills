@@ -347,6 +347,7 @@ import {
   START_FENCED,
   verificationNumber,
 } from "../lib/launch/launch-queue.ts"
+import { currentTicket, requestStart, UNSENT, UNCERTAIN } from "../lib/launch/start-channel.ts"
 import { ghTransient, gitTransient, retryLine, type LaunchRetry } from "../lib/launch/launch-retry.ts"
 import { launchLoopRuns, otherLoopRepo, resolveRepoArg } from "../lib/coordinator/main-coordinator.ts"
 import type { WorkerLease } from "../lib/machine/machine-capacity.ts"
@@ -2817,9 +2818,19 @@ async function executeMain(given: string[], execute: typeof runAsync, admission:
       // 대기열 루프가 판정 줄 없이 끝난 실행에서 이 워크트리의 dispatch 를 조회하는 표지다(loop/steps/launch-queue.ts 의 「판정 줄 없는 끝」)
       err(`${START_CALL} ${worktree}`)
       startInvoked = true
+      let attempt = 0
       const startWorker = async (): Promise<RunResult> => {
         admission.mayRun = true
-        const answer = await call(["orchestration", "worker-start", ...args, "--json"], LONG_MS)
+        const command = ["orchestration", "worker-start", ...args, "--json"]
+        const answer = currentTicket() ? await requestStart({ kind: "worker", args: command, timeoutMs: LONG_MS }, ++attempt) : await call(command, LONG_MS)
+        if (answer === "unsent") {
+          admission.mayRun = false
+          admission.lease?.cancel()
+          await releaseUnstarted()
+          markRetry({ cause: "busy", reason: "담당이 바뀌어 보내지 않았다" })
+          return stop(UNSENT)
+        }
+        if (answer === "unknown" || (currentTicket() && (answer.timedOut || answer.code >= 128))) return stop(UNCERTAIN)
         admission.mayRun = !rejectedBeforeStart(answer, a.task || null)
         return answer
       }

@@ -1,4 +1,4 @@
-// 보드 창의 「끝난 업무 맞추기」(u)가 부르는 창 전용 명령이다. orch board refresh 의 수동 회차를 돌고 결과를 stdout 에 JSON 한 줄로 낸다.
+// 보드 창의 「업무 상태 동기화」(u)가 부르는 창 전용 명령이다. orch board refresh 의 수동 회차를 돌고 결과를 stdout 에 JSON 한 줄로 낸다.
 // 사용법: refresh.ts --repo DIR
 //
 // 출력: {"own": b, "summary": RefreshSummary | null, "reason": string | null}

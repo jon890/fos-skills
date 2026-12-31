@@ -6,16 +6,18 @@
 //   묶음 조회  브랜치마다 GraphQL `pullRequests(headRefName:, states: [CLOSED, MERGED])` 를 별칭으로 묶어 BATCH 개씩 한 번에 읽는다.
 //              `gh pr list --head <브랜치> --state closed` 와 같은 조건과 순서(만든 시각 역순)다.
 //              한 별칭이 PAGE 개를 넘으면(hasNextPage) 그 브랜치는 예전처럼 `--limit 1000` 으로 따로 읽는다.
-//              묶음 조회가 한도 밖 이유로 실패하거나, 별칭이 없거나 꼴이 다르거나, 저장소 주소를 읽지 못하면 그 브랜치도 따로 읽는다
+//              개별 조회로 다시 볼 수 있는 묶음 오류, 누락된 별칭, 응답 형식 오류는 해당 브랜치를 따로 읽는다
 //   캐시       routing-closed.json 에 실행(dispatch)과 브랜치마다 결과와 만료 시각을 둔다. 형식은 routing-closed.schema.ts 가 정의한다.
 //              실행 뒤 열린 PR 이 끝났거나 띄운 지 RECENT_MS 가 지난 실행이면 하루, 아니면(닫힌 PR 이 없을 때 포함) QUIET_TTL 초다.
 //              ORCH_GH_CACHE=0 이면 쓰지 않고, ORCH_GH_CACHE_TTL_SECONDS 가 있으면 그 값이다(lib/github/gh-budget.ts 의 readTtl 과 같다)
 //   한도       GitHub API 한도 오류가 나면 그 자리에서 조회를 멈추고 limited 를 참으로 낸다. 부르는 쪽이 한 줄만 알린다
+//   연결       GitHub 연결에 실패하면 조회를 멈추고 GhOffline 을 던진다. 그 전에 받은 결과는 캐시에 남긴다
 
 import { isObject } from "../../core/json.ts"
-import { apiTarget, GhRateLimit } from "../github/gh.ts"
+import { apiTarget, GhOffline, GhRateLimit } from "../github/gh.ts"
 import { limitText } from "../github/gh-budget.ts"
 import { rateLimitedAt } from "../github/gh-rate-limit.ts"
+import { ghTickOffline, ghTransportFailed } from "../github/gh-tick.ts"
 import { failureText, github } from "../github/port.ts"
 import type { GhFailure } from "../github/types.ts"
 import { CLOSED_FIELDS, CLOSED_PAGE, closedQuery } from "../github/pr-queries.ts"
@@ -48,7 +50,12 @@ export function rateLimited(error: unknown): boolean {
 
 // gh 실패를 던질 오류로 바꾼다. 한도인지는 stderr 와 GitHub 의 오류 응답만 보고 정한다(limitText)
 export function ghError(failure: GhFailure): Error {
-  return rateLimited(limitText(failure)) ? new GhRateLimit("", "", undefined, false) : new Error(failureText(failure))
+  if (rateLimited(limitText(failure))) return new GhRateLimit("", "", undefined, false)
+  const message = failureText(failure)
+  if (failure.kind === "skipped" || (failure.kind !== "parse" && ghTransportFailed({ ...failure, timedOut: failure.kind === "timeout" }))) {
+    return new GhOffline(message)
+  }
+  return new Error(message)
 }
 
 export { closedQuery }
@@ -90,7 +97,7 @@ function repoTarget(repo: string): { host: string; owner: string; name: string }
   const view = github().repos.info(null, "url", { cwd: repo })
   if (!view.ok) {
     const error = ghError(view.failure)
-    if (rateLimited(error)) throw error
+    if (rateLimited(error) || error instanceof GhOffline) throw error
     return null
   }
   const info: unknown = view.value
@@ -130,6 +137,7 @@ export function closedPrs(repo: string, launches: Map<string, Launch>, now = Dat
     else todo.push(branch)
   }
   try {
+    if (todo.length && ghTickOffline()) throw new GhOffline()
     const single: string[] = []
     const target = todo.length ? repoTarget(repo) : null
     for (let at = 0; at < todo.length; at += BATCH) {
@@ -140,7 +148,7 @@ export function closedPrs(repo: string, launches: Map<string, Launch>, now = Dat
       }
       const done = github().pulls.closedByHeads({ host: target.host, slug: `${target.owner}/${target.name}` }, chunk, { cwd: repo })
       const error = done.ok ? null : ghError(done.failure)
-      if (error && rateLimited(error)) throw error
+      if (rateLimited(error) || error instanceof GhOffline) throw error
       const answer: unknown = done.ok ? done.value : null
       const data = isObject(answer) && isObject(answer.data) && isObject(answer.data.repository) ? answer.data.repository : null
       chunk.forEach((branch, i) => {
@@ -153,7 +161,7 @@ export function closedPrs(repo: string, launches: Map<string, Launch>, now = Dat
       try {
         keep(branch, listOne(repo, branch))
       } catch (e) {
-        if (rateLimited(e)) throw e
+        if (rateLimited(e) || e instanceof GhOffline) throw e
         result.failed.set(branch, String((e as Error).message))
       }
     }

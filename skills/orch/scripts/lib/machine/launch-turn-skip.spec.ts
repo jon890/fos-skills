@@ -14,6 +14,7 @@ import { identity } from "../process.ts"
 import { currentRunner, withRun } from "../proc.ts"
 import { linkedWorktree, repoGit } from "../../../tests/helpers/repo-git.ts"
 import { acquireQueueLock, releaseQueueLock } from "../queue/queue-lock.ts"
+import { holdReason } from "../../loop/launch-owner.ts"
 import { retryLaunchWaits } from "../../loop/steps/launch-queue.ts"
 
 let root: string
@@ -54,6 +55,47 @@ const waitingFiles = (): Waiting[] => {
     .filter((name) => name.endsWith(".json"))
     .map((name) => JSON.parse(readFileSync(join(dir, name), "utf8")))
 }
+
+function otherOwner(runs: string[] = ["B"], previous = ["A"]) {
+  const home = join(root, "home")
+  mkdirSync(home, { recursive: true })
+  return holdReason(
+    { repo: home, parent: 2, previous: [], runs: previous },
+    () => false,
+    () => [{ pid: 7, command: "node resume-worker.ts --repo " + repo }],
+    () => repo,
+    undefined,
+    () => runs,
+  )
+}
+
+test("다른 담당의 이어 띄우기는 등록한 Run이 그 담당에게 있으면 보류하지 않는다", async () => {
+  process.env.ORCH_CAPACITY_FORCE = "memory"
+  await admitLaunch(repo, { ...request("b"), command: "resume", run: "B", resumeDispatch: "ctx_b" })
+  await editLaunchWaits(repo, (rows) => {
+    rows[0].claimedBy = 7
+    rows[0].claimedAt = now
+    delete rows[0].originRepo
+  })
+  assert.equal(waitingFiles()[0].repo, repo)
+  assert.equal(otherOwner(), null)
+  assert.ok(otherOwner([]))
+  assert.ok(otherOwner(["B"], ["B"]))
+})
+
+test("공용 등록부에 대기가 없으면 진행하고 조회 실패나 손상으로 소속이 불명확하면 보류한다", () => {
+  const dir = join(process.env.ORCH_MACHINE_DIR!, "worker-launch", "waiting")
+  assert.equal(otherOwner(), null)
+  mkdirSync(join(dir, "broken.json"), { recursive: true })
+  assert.ok(otherOwner())
+  rmSync(dir, { recursive: true })
+  mkdirSync(dir)
+  writeFileSync(join(dir, "bad.json"), "{}")
+  assert.ok(otherOwner())
+  rmSync(dir, { recursive: true })
+  writeFileSync(dir, "목록을 읽을 수 없다")
+  assert.ok(otherOwner())
+})
 
 test("맥 상태가 아닌 이유로 뜨지 못한 앞 요청은 다른 저장소의 차례를 막지 않는다", () => {
   publishWaiting("/repo/a", { id: "a1", registeredAt: now - 60_000, lastTry: { at: now - 1000, reason: "Run 조회 실패", cause: "other" } }, now)

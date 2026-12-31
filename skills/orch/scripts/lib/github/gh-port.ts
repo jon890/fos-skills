@@ -133,7 +133,7 @@ const BOOLEAN_FIELDS = new Set(["isCrossRepository", "isDraft"])
 const api = (ref: RepoRef, ...rest: string[]) => ["api", "--hostname", ref.host, ...rest]
 const readOpts = (read: Read = {}): GhOptions => ({ ...read })
 // 준 칸만 호출부가 적은 차례 그대로 옮긴다. shape 와 repo 는 gh 인자라 옵션이 아니다
-const CALL_KEYS = new Set(["cwd", "cache", "timeoutMs", "killSignal", "repoFromCwd", "prHistory", "refresh", "host", "cacheKey", "ttlSeconds", "lookup"])
+const CALL_KEYS = new Set(["cwd", "cache", "timeoutMs", "killSignal", "repoFromCwd", "prHistory", "refresh", "host", "cacheKey", "ttlSeconds", "lookup", "hostLoginOnly"])
 const callOpts = (read: CallRead = {}): GhOptions => Object.fromEntries(Object.entries(read).filter(([key, value]) => CALL_KEYS.has(key) && value !== undefined)) as GhOptions
 
 const STATE_FIRST: readonly ListFlag[] = ["state", "head", "base", "search", "author", "limit", "json", "jq"]

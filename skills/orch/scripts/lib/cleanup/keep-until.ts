@@ -1,7 +1,7 @@
 // 남김 표시(orch cleanup keep)가 풀리는 조건. 표시는 git worktree lock 이고, 조건은 관리 기록(keep-records.ts)에 적는다.
 // lock 의 이유 글 끝에도 `[orch-until: <조건>]` 을 붙이지만 사람이 보라는 것이다. 누구나 적을 수 있는 글이라 판정에 쓰지 않는다.
 //   끝 없음  `--forever` 로 표시한 것. 풀지도 알리지도 않는다. 이유 글에는 아무것도 붙이지 않고 관리 기록에만 적는다
-//   조건   `PR #N 머지`, `YYYY-MM-DD HH:MM`(이 컴퓨터 시각). 보드의 [wait: ...] 와 같은 코드(core/step-ready.ts)로 읽는다
+//   조건   이 저장소의 `PR #N 머지`, `YYYY-MM-DD HH:MM`(이 컴퓨터 시각)
 //   판정   release 는 조건이 찼다, stuck 은 저절로 풀리지 않는다, wait 는 기다리거나 PR 상태를 읽지 못했다
 // 조건 없는 표시의 이유에서 읽은 PR 번호(prsIn)는 알릴 때만 쓴다. 누구나 적는 글이라 푸는 근거가 되지 않는다.
 // 이 파일은 조회하지 않는다. lock 과 PR 상태는 cleanup/steps/keep-marks.ts 가 읽고, 알림은 lib/cleanup/orphan-notice.ts 가 보낸다.

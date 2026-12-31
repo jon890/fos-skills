@@ -2,6 +2,17 @@
 // 루프는 테스트 프로세스 안에서 돌고 프로세스를 띄우지 않는다. 가짜 명령과 핸들러는 받은 인자와 입력을 파일에 적는다.
 // 공유 준비와 도우미는 tests/helpers/loop-harness.ts 에 있다. '여러 Run' 의 --stop 두 테스트는 --start 가 띄우는 루프를 가짜 프로세스 표(loop-host.ts)로 받는다.
 
+import { EventEmitter } from "node:events"
+import type { ChildProcess } from "node:child_process"
+import { test as lockTest } from "../../tests/helpers/lock-test.ts"
+import { Readable } from "node:stream"
+import { main } from "./orch-loop.ts"
+import { run, withRunAsync } from "../lib/proc.ts"
+import { registerRun } from "../lib/coordinator/loop.ts"
+import { editLaunchWaits, launchWaits } from "../lib/launch/launch-queue.ts"
+import { CHANNEL, sendUp } from "../lib/launch/start-channel.ts"
+import { waitRow } from "../../tests/helpers/cloud-world.ts"
+import { overlapChecks } from "./launch-overlap.ts"
 import assert from "node:assert/strict"
 import fs, { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { syncBuiltinESMExports } from "node:module"
@@ -51,6 +62,99 @@ import type { Json } from "../../tests/helpers/loop-harness.ts"
 import { noticeHead } from "../../tests/helpers/notice-head.ts"
 
 useLoopHarness()
+
+for (const [kind, flags] of [
+  ["빠른", ["--fast"]],
+  ["전체", []],
+  ["느린", ["--slow"]],
+] as const) {
+  lockTest(`${kind} 틱에서 조회 뒤 단계를 멈추면 ${kind === "느린" ? "확인을 건너뛴다" : "다음 주기에 한 번 시작한다"}`, async (t) => {
+    prs([{ ...MINE, headRefName: "mine" }, THEIRS])
+    t.mock.timers.enable({ apis: ["setInterval"] })
+    hook("tick")
+    orca({ runs: [{ id: "r", coordinator_handle: "term" }] })
+    const args = ["--run", "r", "--tick", "--tick-number", "1", ...flags]
+    let started = false
+    let published = false
+    const complete = Promise.withResolvers<number>()
+    const tick = new EventEmitter() as ChildProcess
+    const calls: string[] = []
+    const done = { code: 0, stdout: "", stderr: "", timedOut: false }
+    const checks = overlapChecks(async (r) => {
+      calls.push(r.id)
+      return done
+    })
+    const gate = checks.begin(
+      "tick-1",
+      repo,
+      100,
+      () => true,
+      async (opts) => {
+        started = true
+        const child = Object.assign(new EventEmitter(), { connected: true, send: (msg: unknown) => parent.emit("message", msg) })
+        const parent = Object.assign(new EventEmitter(), { connected: true, send: (msg: unknown) => child.emit("message", msg) })
+        opts.ipc!(child as unknown as ChildProcess)
+        const stdin = Object.getOwnPropertyDescriptor(process, "stdin")!
+        Object.defineProperty(process, "stdin", { configurable: true, value: Readable.from([opts.input!]) })
+        Object.assign(process.env, opts.env)
+        try {
+          const code = await withRunAsync(
+            async (argv, options) => {
+              if (!argv.some((arg) => arg.endsWith("launch-worker.ts"))) return run(argv, options)
+              const ticket = JSON.parse(options!.env![CHANNEL]!)
+              assert.deepEqual(ticket.open, { count: 1, branches: ["mine"] })
+              const reply = await sendUp({ ...ticket, attempt: 1, cwd: repo, env: {}, command: { kind: "worker", args: [], timeoutMs: 1000 } }, parent as unknown as NodeJS.Process)
+              assert.equal(reply, done)
+              return { ...done, stdout: "LAUNCHED ctx_a term /worktree" }
+            },
+            () => main(["--repo", repo, ...args]),
+          )
+          complete.resolve(code)
+          return { ...done, code }
+        } catch (error) {
+          complete.reject(error)
+          throw error
+        } finally {
+          Object.defineProperty(process, "stdin", stdin)
+        }
+      },
+    )
+    gate.connect(tick)
+    t.after(gate.close)
+    const send = (snapshot: unknown) => {
+      published = true
+      tick.emit("message", snapshot)
+      return true
+    }
+    for (const [key, value] of Object.entries({ connected: true, send })) {
+      const before = Object.getOwnPropertyDescriptor(process, key)
+      Object.defineProperty(process, key, { configurable: true, value })
+      t.after(() => {
+        if (before) Object.defineProperty(process, key, before)
+        else Reflect.deleteProperty(process, key)
+      })
+    }
+    let during: string[] = []
+    const result = await loop(args, { ORCH_START_TICK: "tick-1", ORCH_CAPACITY_FORCE: "open" }, undefined, async (argv) => {
+      if (argv.at(-1)?.endsWith("/tick.ts")) {
+        registerRun(repo, "r", null)
+        await editLaunchWaits(repo, (rows) => {
+          rows.push(waitRow("queued", repo, { run: "r", registeredAt: Date.now() }))
+        })
+        t.mock.timers.tick(100)
+        assert.ok(started)
+        assert.equal(await complete.promise, 0)
+        during = [...calls]
+        assert.deepEqual(launchWaits(repo), [])
+      }
+      return done
+    })
+    assert.equal(published, kind !== "느린")
+    assert.deepEqual(during, kind === "느린" ? [] : ["queued"])
+    assert.equal(result.code, 0, result.stderr)
+    assert.deepEqual(calls, kind === "느린" ? [] : ["queued"])
+  })
+}
 
 test("질문·멈춤·끊김 확인과 정리는 한 틱의 worker 목록을 함께 쓴다", async () => {
   orca({ workers: [{ dispatchId: "done", dispatchStatus: "completed", taskId: "t" }], messages: [] })

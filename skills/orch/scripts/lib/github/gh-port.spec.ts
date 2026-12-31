@@ -9,7 +9,7 @@ import type { GhOptions, GhResult } from "./gh.ts"
 import { ghPort, withGhCall, withGhExecAsync } from "./gh-port.ts"
 import type { ExecAsyncOptions } from "./gh-port.ts"
 import { ghBin } from "./gh.ts"
-import { NO_LIMIT_MS } from "../proc.ts"
+import { childEnv, NO_LIMIT_MS, withRun } from "../proc.ts"
 import { completePullFiles } from "../pr/pr-files.ts"
 import { readJobLog } from "./action-job-log.ts"
 import { loadTrustedBotReviews, repoWriter, writeAccess } from "../review/review-bot.ts"
@@ -32,6 +32,30 @@ function calls<T>(results: GhResult[], action: () => T): { value: T; calls: Call
   }, action)
   return { value, calls: seen }
 }
+
+test("다른 호스트에서 저장된 로그인으로 PR 을 읽을 때 공용 토큰을 자식 프로세스에 넘기지 않는다", () => {
+  const tokens = ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"]
+  const saved = new Map(tokens.map((name) => [name, process.env[name]]))
+  try {
+    for (const token of tokens) process.env[token] = "example-test-token"
+    const result = withRun(
+      (argv, opts) => {
+        if (argv[0] !== ghBin()) return failed("git 저장소 없음")
+        const env = childEnv(opts.env)!
+        assert.equal(env.GH_HOST, "git.example.com")
+        for (const token of tokens) assert.equal(env[token], undefined)
+        return ok('{"state":"OPEN"}')
+      },
+      () => ghPort.pulls.viewJson(7, "state", { cwd: "/example", repo: "git.example.com/example/tools", host: "git.example.com", hostLoginOnly: true, cache: false }),
+    )
+    assert.ok(result.ok)
+  } finally {
+    for (const [name, value] of saved) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+  }
+})
 
 test("봇 리뷰를 읽지 못하면 막는 판정과 글은 그대로 두고, gh 의 실패 글을 cause 에 따로 준다", () => {
   const limit = "RATE-LIMITED 2026-12-25T01:00:00.000Z graphql: API rate limit already exceeded."

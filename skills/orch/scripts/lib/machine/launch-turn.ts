@@ -81,22 +81,30 @@ function blocks(entry: Waiting, now: number): boolean {
 
 // 차례를 막는지와 별개로 등록된 저장소를 찾을 때도 쓴다. root 는 적은 뒤에 옮긴 폴더를 따라간다
 export function waitingRepositories(): Waiting[] {
+  return waitingRegistry().rows
+}
+
+// 차례 조회는 읽은 항목만 쓰지만 담당 인수는 빠진 항목이 있으면 판단을 보류한다.
+export function waitingRegistry(): { rows: Waiting[]; complete: boolean } {
+  let complete = true
   let names: string[]
   try {
     names = readdirSync(waitingDir()).filter((name) => name.endsWith(".json"))
-  } catch {
-    return []
+  } catch (error) {
+    return { rows: [], complete: (error as NodeJS.ErrnoException).code === "ENOENT" }
   }
   const rows: Waiting[] = []
   for (const name of names) {
     try {
-      const entry = parseWaiting(JSON.parse(readFileSync(join(waitingDir(), name), "utf8")))
+      const raw = JSON.parse(readFileSync(join(waitingDir(), name), "utf8"))
+      const entry = parseWaiting(raw)
+      if (!entry?.repo || raw.root !== entry.root || raw.target !== entry.target) complete = false
       if (entry !== null) rows.push(entry.root === undefined ? entry : { ...entry, root: livePathOr(entry.root) })
     } catch {
-      continue
+      complete = false
     }
   }
-  return rows
+  return { rows, complete }
 }
 
 // turn 보다 먼저 등록한 다른 저장소의 요청. 없으면 null 이다. skip 은 차례를 막지 않는 저장소를 가린다

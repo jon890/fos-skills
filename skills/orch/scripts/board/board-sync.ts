@@ -148,6 +148,8 @@ import { followLinks, ignoredPrs, recordWaiting, recordUnmatched, recordUnpicked
 import { itemsOfRepo, readBoard } from "../lib/board/board.ts"
 import type { BoardItem, BoardStep } from "../core/board.ts"
 import { absorbedIds, detailLines, isWorkerReportStep, reflectedPrs } from "../core/board.ts"
+import { prRepositoryKey, scopedPrKey } from "../core/board-pr-reference.ts"
+import { hasBareStepPr, hasScopedStepPr, readScopedPr, scopedSteps, stepPrScope, withLocalPrScope } from "../lib/board/step-pr-scope.ts"
 import { existsSync, readFileSync, realpathSync } from "node:fs"
 import { resolve } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -467,9 +469,15 @@ function foreignPrsOf(rows: WorkerRow[], foreign: (row: WorkerRow) => boolean): 
 
 // 끝나지 않았는데 머지된 PR 번호(#N)를 가리키는 단계. 이 틱의 명령이 끝낼 단계, stages 가 가리키는 사건 단계,
 // 사건 꼬리표나 자동 진행 표시가 있는 단계는 따로 끝나므로 뺀다. 다른 저장소의 PR 과 항목에서 제외한 PR(skip)은 조회하지 않는다
-function staleSteps(item: Record<string, unknown>, id: string, commands: BoardOp[], stateFor: (pr: unknown) => string | null, skip: Set<string>): { number: number; pr: string; text: string }[] {
+function staleSteps(
+  item: Record<string, unknown>,
+  id: string,
+  steps: BoardStep[],
+  commands: BoardOp[],
+  stateFor: (pr: unknown) => string | null,
+  skip: Set<string>,
+): { number: number; pr: string; text: string }[] {
   if (!/#\d/.test(JSON.stringify([item.details, item.next]))) return []
-  const steps = itemSteps(item)
   const scheduled = new Set(stepNumbers(commands, id))
   const events = eventNumbers(item)
   const known = reflectedPrs(item)
@@ -612,6 +620,7 @@ export function main(argv: string[]): number {
   const localItems = new Set([...repoItems, ...completedItems])
   if (activity.autoAdvanceError !== null) err(`board-sync: board.auto_advance 를 읽지 못해 사람 차례 상태를 바꾸지 않는다: ${activity.autoAdvanceError}`)
   const root = mainCheckout(repo)
+  const scope = stepPrScope(repo, board)
   const runs: { runs: RunRow[] | null } = { runs: null }
   // 머리 주석의 「GitHub 조회 묶기」. 처음 물을 때 이번 틱에 볼 항목들의 것을 함께 읽고, 읽지 못한 것은 null 이라 부르는 쪽이 하나씩 읽는다.
   // 후보에 빠진 것이 있어도 하나씩 읽을 뿐 판정은 같다
@@ -631,7 +640,7 @@ export function main(argv: string[]): number {
   const itemPrs = (item: Record<string, unknown>, reviews: Map<string, number | null>): string[] => {
     const foreign = foreignPrsOf(boardWorkerRows(item), isForeign)
     const reflected = reflectedPrs(item)
-    const steps = itemSteps(item).filter((step) => !step.done && (parseEventTag(step.text) || !parseStepMark(step.text)?.mark))
+    const steps = withLocalPrScope(itemSteps(item), scope.bare(item, itemSteps(item))).filter((step) => !step.done && (parseEventTag(step.text) || !parseStepMark(step.text)?.mark))
     const target = isReviewItem(item, reviewOrigins) ? (rowsReviewPr(item) ?? reviewPrOfItem(String(item.id), reviews)) : null
     return [
       ...[...prNumbers(item.pr)].filter((one) => !foreign.has(one)),
@@ -641,7 +650,8 @@ export function main(argv: string[]): number {
     ]
   }
   // 머리 주석의 「다른 항목의 PR 머지」 로 볼 단계와 그 PR. 번호가 이 저장소의 것으로 확실한 항목만 본다
-  const waitedPrs = (item: Record<string, unknown>, ignored?: ReadonlySet<string>) => (repoItems.has(String(item.id)) ? waitedPrsOf(activity, item, ignored) : [])
+  const waitedPrs = (item: Record<string, unknown>, ignored?: ReadonlySet<string>, steps = withLocalPrScope(itemSteps(item), scope.bare(item, itemSteps(item)))) =>
+    repoItems.has(String(item.id)) ? waitedPrsOf(activity, item, ignored, steps) : []
   // 줄 끝 꼬리표로 기다리는 다른 항목의 PR. 그 PR 이 머지 없이 닫히면 사건이 오지 않아 줄이 끝나지 않는다.
   // 이 항목의 PR 과 다른 저장소의 worker 줄이 있는 항목은 닫혀도 wait 로 내려가지 않아 멈춘 것이 따로 드러나므로 뺀다
   const taggedWaits = (item: Record<string, unknown>, ignored: ReadonlySet<string>): Set<string> => {
@@ -811,6 +821,51 @@ export function main(argv: string[]): number {
       released.push({ step: releasedBody(text), told })
     }
     const skip = (): Decision => ({ skip: true, cmds: [], finish: false, logs, notice: null, reflected: null, unpicked, linked: [], waited, released: [] })
+    const originalSteps = itemSteps(item)
+    const bare = hasBareStepPr(item, originalSteps)
+      ? look.ask(`step-pr-scope:${JSON.stringify([item["feature-repo"], item["request-to"], item["request-from"], id, boardWorkerRows(item).map((row) => [row.role, row.dispatch])])}`, () =>
+          scope.bare(item, originalSteps),
+        )
+      : "local"
+    const stepsOfItem = () => withLocalPrScope(itemSteps(item), bare)
+    // 저장소가 특정된 단계만 따로 반영한다. 이 결과를 다른 PR 의 반영 기록과 섞으면 같은 번호의 PR 을 되돌릴 때 함께 풀린다.
+    if ((scope.owner || repoItems.has(id)) && autoAdvance !== null && (item.status === "doing" || item.status === "wait")) {
+      const undone = prNumbers(item["auto-undone"])
+      const scoped = scopedSteps(
+        item,
+        stepsOfItem(),
+        bare,
+        () => look.ask("step-pr-host", scope.defaultHost),
+        (pr) => prRepositoryKey(pr) === look.ask("step-pr-local-key", scope.currentKey) && (undone.has(pr.number) || q.ignored({ ...item, id }).has(pr.number)),
+      )
+      const edits: BoardOp[] = []
+      const copy: Board = { items: [structuredClone(item) as Item] }
+      for (const step of scoped.unknown) out(`board-sync: ${id} ${step.number}번 PR 저장소를 모름. 소유자/저장소#번호 또는 PR 주소를 적는다`)
+      for (const { step, targets, action } of scoped.rows) {
+        for (const pr of targets) {
+          const key = scopedPrKey(pr)
+          const read = look.ask(`step-pr:${key}`, () => readScopedPr(repo, pr, scope.currentHost()))
+          if ("error" in read) {
+            out(`board-sync: ${id} ${step.number}번 PR ${key} 조회 실패. ${read.error}`)
+            continue
+          }
+          if (read.state !== "MERGED" || action?.key !== key || releasedHeld(releasedRows(), item, [step], "").has(step.number)) continue
+          const freeing = action.kind === "release" ? withoutWait(id, step) : null
+          const ops = freeing?.ops ?? [stepOp(id, step.number)]
+          const trial = structuredClone(copy)
+          if (!ops.every((op) => applyOp(op, trial).ok)) continue
+          copy.items = trial.items
+          edits.push(...ops)
+          if (freeing) rememberRelease(step.number, freeing.text, true)
+          out(`board-sync: ${id} ${step.number}번 PR ${key} 가 머지돼 ${freeing ? "대기 표시를 뗐다" : "단계를 끝냈다"}`)
+        }
+      }
+      if (edits.length) {
+        if (releasedUnreadable) return skip()
+        return { ...skip(), skip: false, cmds: edits, released }
+      }
+    }
+    if (sharedLoop && !ownItems.has(id)) return skip()
     const cmds: BoardOp[] = []
     const after: BoardOp[] = []
     // 갈래는 끝낼 단계(after), 반영한 PR(reflected), 닫자는 근거(bases)만 낸다. 닫을지와 닫는 동작은 갈래가 끝난 뒤 한곳에서 정한다
@@ -882,7 +937,7 @@ export function main(argv: string[]): number {
     const rowOps = [...cmds]
     const rowsOnly = (): Decision => ({ skip: false, cmds: extendUndo(item, rowOps), finish: false, logs, notice: null, reflected: null, unpicked, linked: [], waited, released: [] })
     const old = (Array.isArray(item.details) ? item.details : []) as Detail[]
-    const reportSteps = !SKIP_STATUS.has(String(item.status)) && old.some((detail) => isWorkerReportStep(textOf(detail))) ? itemSteps(item) : []
+    const reportSteps = !SKIP_STATUS.has(String(item.status)) && old.some((detail) => isWorkerReportStep(textOf(detail))) ? stepsOfItem() : []
     const reportStep = reportSteps.find((step) => !step.done && isWorkerReportStep(step.text))
     let details = old
     const feature = isFeatureItem(item)
@@ -911,7 +966,7 @@ export function main(argv: string[]): number {
     }
     // 머리 주석의 「시각 대기」. 단계는 끝내지 않고 표시만 뗀다
     if (item.status !== "done" && JSON.stringify([item.details, item.next]).includes("[wait:")) {
-      const steps = itemSteps(item)
+      const steps = stepsOfItem()
       const events = eventNumbers(item)
       for (const step of steps) {
         if (step.done || events.has(step.number) || stageTag(step.text) !== null) continue
@@ -969,12 +1024,14 @@ export function main(argv: string[]): number {
       (rowsDone || (review && ((!Array.isArray(item.workers) && (completedItems.includes(id) || (/^review-pr-\d+$/.test(id) && completedReviews.includes(target!)))) || reviewMerged())))
     const featureReporter = workerRows.find((row) => row.dispatch && row["feature-report"] === "pending" && (row.status === "done" || workerEnds[row.dispatch] === "done"))
     if (reviewDone) {
-      const steps = itemSteps(item)
+      const steps = stepsOfItem()
       // 리뷰가 끝나도 머지를 기다렸다가 할 일은 남긴다. 다음 틱에도 같은 리뷰 완료로 끝내지 않는다.
       const merged = review && reviewMerged() ? review[1] : null
       const held = heldSteps(steps)
       const closing = new Set(merged ? mergePrSteps(steps, merged) : [])
-      const remaining = steps.filter((step) => !step.done && !closing.has(step.number) && (parseStepMark(step.text)?.mark === "wait" || (merged && stepPrs(step).includes(merged))))
+      const remaining = steps.filter(
+        (step) => !step.done && !closing.has(step.number) && (parseStepMark(step.text)?.mark === "wait" || hasScopedStepPr(step) || (merged && stepPrs(step).includes(merged))),
+      )
       if (merged) {
         const edits = mergeWaitOps(id, remaining, merged)
         autoPr = merged
@@ -988,7 +1045,7 @@ export function main(argv: string[]): number {
     } else if (review) {
       // 리뷰 브랜치에는 구현 PR 을 연결하지 않는다. 리뷰 완료 보고나 대상 PR 머지로만 끝낸다.
     } else if (featureReporter && !SKIP_STATUS.has(String(item.status))) {
-      const steps = itemSteps(item)
+      const steps = stepsOfItem()
       const source = { report: featureReporter.dispatch! }
       const plan = q.featureAdvance({ ...item, id }, steps, source)
       if (!plan || advanceProblem(plan)) {
@@ -1026,7 +1083,7 @@ export function main(argv: string[]): number {
       const given = reports.map((row) => workerSteps[row.dispatch!])
       const numberless = given.some((one) => one.noPr && one.steps === null)
       const noPr = given.some((one) => one.noPr)
-      const steps = itemSteps(item)
+      const steps = stepsOfItem()
       const events = eventNumbers(item)
       const scheduled = new Set(stepNumbers(after, id))
       // 사건 단계(stages 의 번호, 줄 앞 [merge] 표시, 줄 끝 (#N merge) 꼬리표)는 그 사건이 끝낸다
@@ -1169,7 +1226,7 @@ export function main(argv: string[]): number {
         // PR 줄이 있는 항목에서 어느 줄에도 걸리지 않은 머지 PR 은 반영할 PR 로 고르지 않는다. 걸린 PR 이 뒤에 있으면 그 머지가 매 틱 밀린다
         unlinkedMerged = pending.filter((one) => !hasFeaturePr(item, one))
         // 줄을 고를 근거가 없는 PR 도 같은 이유로 고르지 않는다. 걸린 단계와 어긋난 PR 은 줄 없이 머지만 적으므로 그대로 둔다
-        const pendingSteps = itemSteps(item)
+        const pendingSteps = stepsOfItem()
         unpicked.push(...pending.filter((one) => rowUnpicked({ ...item, id }, pendingSteps, one) && mergeStageHold({ ...item, id }, pendingSteps, one, () => q.prFiles(one)) === null))
         return pending.filter((one) => !unlinkedMerged.includes(one) && !unpicked.includes(one))
       })
@@ -1201,13 +1258,13 @@ export function main(argv: string[]): number {
       } else if (merged && unpicked.includes(num)) {
         // 반영할 다른 PR 이 없다. 이 PR 은 두고 시각 대기 같은 나머지 판정은 저장한다
         hold = true
-      } else if (merged && !hold && hasFeaturePr(item, num) && (stageHold = mergeStageHold({ ...item, id }, itemSteps(item), num, () => q.prFiles(num))) !== null) {
+      } else if (merged && !hold && hasFeaturePr(item, num) && (stageHold = mergeStageHold({ ...item, id }, stepsOfItem(), num, () => q.prFiles(num))) !== null) {
         // 머리 주석의 「걸린 단계만 반영」. 단계는 그대로 두고 머지만 기록해 다음 틱에 다시 판정하지 않는다
         out(stageHoldLine(id, num, stageHold))
         cmds.push(mergedOnlyOp({ ...item, id }, num))
         hold = true
       } else if (merged && !hold && hasFeaturePr(item, num)) {
-        const steps = itemSteps(item)
+        const steps = stepsOfItem()
         const plan = q.featureAdvance({ ...item, id }, steps, num)
         // 설계 표가 깨졌거나 머지 커밋을 읽지 못하면 이 항목만 건너뛰고 다음 틱에 다시 읽는다
         if (!plan || advanceProblem(plan)) {
@@ -1226,7 +1283,7 @@ export function main(argv: string[]): number {
         details = old
         hold = true
       } else if (stages && !(unreadable && numbers.length > 1) && (state === "OPEN" || merged || openNumbers.length > 0)) {
-        const steps = itemSteps(item)
+        const steps = stepsOfItem()
         const settings = q.settings("마일스톤 항목의 머지 반영을 건너뛴다")
         const doneAfter = settings?.doneAfter ?? null
         const deploy = settings?.deploy ?? null
@@ -1322,7 +1379,7 @@ export function main(argv: string[]): number {
           }
         }
       } else if (merged && !hold && !stages && tagged.length === 0) {
-        const steps = itemSteps(item)
+        const steps = stepsOfItem()
         const verdict = absorbed ? null : q.judge(num, item["task-ref"])
         const label = verdict === null || verdict.last === null ? (verdict?.retry ? "다음 틱에 다시 판정" : "머지 단계만 끝냄") : verdict.last ? "마지막" : "중간"
         if (verdict) out(`board-sync: ${id} 마지막 PR 판정: ${label}(${verdict.reason})`)
@@ -1356,7 +1413,7 @@ export function main(argv: string[]): number {
         // 머리 주석의 「단계를 모두 끝낸 doing 항목」
         // 이번 틱에 끝나는 줄도 남은 것으로 본다. 닫기는 다음 틱에 한다
         const worker = closeWorker({})
-        const steps = itemSteps(item)
+        const steps = stepsOfItem()
         // PR 줄이 있는 항목은 줄이 모두 머지된 것이 마지막 단계가 끝난 것이다. 마지막 줄이 머지될 때 남아 있던 일반 단계를 나중에 끝내면 여기서 닫는다
         const stageFinished = hasPrRows(item) ? rowsItemDone(item, 0) : finalFeatureStageFinished(item, steps)
         // pr 칸의 PR 을 모두 본다. 상태를 읽지 못한 PR 도 열린 것으로 본다
@@ -1381,7 +1438,7 @@ export function main(argv: string[]): number {
     if (plain && !feature && !hold && tagged.length) {
       const linked = linkedPrs(item, skipPrs)
       const closing = new Set(stepNumbers(after, id))
-      const waits = itemSteps(item).filter((step) => !step.done && !closing.has(step.number) && mergeWaitPr(step))
+      const waits = stepsOfItem().filter((step) => !step.done && !closing.has(step.number) && mergeWaitPr(step))
       const merged = autoPr ?? linked.find((pr) => waits.some((step) => mergeWaitStep(step, pr)) && stateFor(pr) === "MERGED" && !q.finishing(pr))
       if (merged) {
         autoPr = merged
@@ -1390,7 +1447,7 @@ export function main(argv: string[]): number {
     }
     // PR 대기가 풀린 일을 뒤이은 배포나 앞서 맡은 리뷰의 완료로 끝내지 않는다. 할 일은 머지 알림에 적는다.
     if (after.some((op) => op.kind === "step-mark" || op.kind === "step-edit")) {
-      for (const { number, text } of releasedMergeWaits(itemSteps(item), after)) {
+      for (const { number, text } of releasedMergeWaits(stepsOfItem(), after)) {
         rememberRelease(number, text, true)
         out(`board-sync: ${id} 의 대기 표시를 뗐다. 남은 일은 ${text}. 일이 끝났으면 orch board step ${id} ${number} done`)
       }
@@ -1402,7 +1459,7 @@ export function main(argv: string[]): number {
       // 머리 주석의 「다른 항목의 PR 머지」. 머지를 반영하는 틱에는 하지 않는다. 그 동작 묶음에는 되돌리기 표시가 붙고, 되돌릴 때 이 표시까지 풀린다
       const reflecting = advance !== null || reflected !== null || autoPr !== null
       if (!reflecting) {
-        for (const { step, pr } of waitedPrs(item, ignored)) {
+        for (const { step, pr } of waitedPrs(item, ignored, stepsOfItem())) {
           if (closing.has(step.number)) continue
           const state = stateFor(pr)
           if (state !== null && !waited.has(pr)) waited.set(pr, state === "CLOSED" ? "closed" : null)
@@ -1442,7 +1499,7 @@ export function main(argv: string[]): number {
           openPrs: q.openPrsKnown,
         })
         // 표시를 다음 틱에 뗄 줄이 있으면 내리지 않는다. 내리면 그 틱에 다시 올린다
-        const freeing = reflecting && next === "wait" && waitedPrs(item, ignored).some(({ step, pr }) => !closing.has(step.number) && stateFor(pr) === "MERGED")
+        const freeing = reflecting && next === "wait" && waitedPrs(item, ignored, stepsOfItem()).some(({ step, pr }) => !closing.has(step.number) && stateFor(pr) === "MERGED")
         if (!statusSet && next && !freeing) {
           after.push({ kind: "set", id, status: next })
           const why =
@@ -1453,7 +1510,7 @@ export function main(argv: string[]): number {
     }
     let staleNotice: Decision["notice"] = null
     if (!hold && !closable() && !review && item.status !== "done") {
-      const stale = staleSteps(item, id, [...cmds, ...after], stateFor, new Set([...foreignPrs, ...ignored]))
+      const stale = staleSteps(item, id, stepsOfItem(), [...cmds, ...after], stateFor, new Set([...foreignPrs, ...ignored]))
       // 같은 항목·단계·PR·글은 한 번만 알린다. 해결돼 목록에서 빠지면 기록도 지워 다시 생기면 알린다
       const seen = notified[id] ?? {}
       const next: Record<string, string> = {}
@@ -1524,7 +1581,7 @@ export function main(argv: string[]): number {
   let reserved: string | null = null
   for (const item of items) {
     const id = String(item.id)
-    if (sharedLoop && !ownItems.has(id)) continue
+    if (sharedLoop && !ownItems.has(id) && !scope.owner) continue
     // 잠금 밖의 첫 판정. 외부 조회를 실제로 부르며 조회표를 채운다
     let first: Decision
     try {

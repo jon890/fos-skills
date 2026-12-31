@@ -1054,7 +1054,7 @@ describe("띄우기", () => {
     assert.ok(lines("orca orchestration worker-start")[0].includes(`--worktree path:${worktree} --agent claude`))
     assert.match(lines("orca orchestration worker-start")[0], /지시서 .*\/\.orch\/worker-specs\/[^ ]+\.md 를 끝까지 읽고/)
     assert.doesNotMatch(lines("orca orchestration worker-start")[0], new RegExp(`지시서 ${spec} 를`))
-    assert.ok(lines("orca orchestration worker-start")[0].includes(`원본 지시서 경로(정리용): ${spec}`))
+    assert.ok(lines("orca orchestration worker-start")[0].includes(`원본 지시서 경로(정리용): ${JSON.stringify(spec)}`))
     assert.ok(r.stdout.trimEnd().endsWith(`LAUNCHED ctx_1 ${worktree}`), r.stdout)
   })
 

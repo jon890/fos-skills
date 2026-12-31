@@ -1,4 +1,4 @@
-// 보드 창의 「끝난 업무 맞추기」 가 부르는 bin/refresh.ts 의 답을 본다. 회차와 메인 확인은 실제 코드이고 GitHub 와 Orca 만 가짜다.
+// 보드 창의 「업무 상태 동기화」 가 부르는 bin/refresh.ts 의 답을 본다. 회차와 메인 확인은 실제 코드이고 GitHub 와 Orca 만 가짜다.
 // 스펙: docs/features/board/board-refresh/spec.md REQ10
 //
 // 실행: node --test extensions/work-board/tests/refresh-bin.spec.ts

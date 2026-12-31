@@ -12,19 +12,32 @@ export type Price = { input?: number | null; output?: number | null; cache_read?
 export type Prices = Map<string, Price>
 export const NO_PRICE = "단가 없음"
 export const NO_TOKENS = "토큰 기록 없음"
-export type Missing = { value: null; reason: typeof NO_PRICE | typeof NO_TOKENS }
+export const NO_REQUESTS = "요청별 사용량 미확인"
+export type Missing = { value: null; reason: typeof NO_PRICE | typeof NO_TOKENS | typeof NO_REQUESTS }
 export type Cost = { value: number } | Missing
 
 const KEYS = ["input", "output", "cache_read", "cache_write"] as const
 const count = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0
 
-export function tokenCost(tokens: Tokens | null | undefined, model: string | null | undefined, prices: Prices): Cost {
+export function tokenCost(tokens: Tokens | null | undefined, model: string | null | undefined, prices: Prices, requests?: Tokens[] | null): Cost {
   if (!tokens || !KEYS.some((k) => count(tokens[k]))) return { value: null, reason: NO_TOKENS }
   const price = prices.get(canonicalModel(model) ?? "")
   if (!price) return { value: null, reason: NO_PRICE }
+  let charged = tokens
+  if (canonicalModel(model) === "grok-4.7") {
+    // 요청별 기본 단가로 환산할 토큰 수만 만든다. 화면과 기록에 쓰는 실제 토큰은 그대로 둔다.
+    if (!requests?.length) return { value: null, reason: NO_REQUESTS }
+    const billed: Tokens = { input: 0, cache_read: 0, output: 0, cache_write: 0 }
+    for (const request of requests) {
+      if (!count(request.input) || !count(request.cache_read) || !count(request.output)) return { value: null, reason: NO_REQUESTS }
+      const factor = request.input + request.cache_read >= 200000 ? 2 : 1
+      for (const key of KEYS) billed[key]! += (request[key] ?? 0) * factor
+    }
+    charged = billed
+  }
   let total = 0
   for (const key of KEYS) {
-    const n = tokens[key]
+    const n = charged[key]
     if (!count(n)) continue
     const rate = price[key]
     if (rate === null) continue
@@ -41,12 +54,12 @@ export function tokenCost(tokens: Tokens | null | undefined, model: string | nul
 export type ModelTokens = Record<string, Tokens>
 
 // 실행 하나의 비용. 모델별 토큰이 있으면 모델마다 그 단가로 더하고, 없으면 실행의 토큰 전체를 model 단가로 계산한다
-export function dispatchCost(run: { tokens?: Tokens | null; model_tokens?: ModelTokens | null }, model: string | null | undefined, prices: Prices): Cost {
+export function dispatchCost(run: { grokRequests?: Tokens[] | null; tokens?: Tokens | null; model_tokens?: ModelTokens | null }, model: string | null | undefined, prices: Prices): Cost {
   const parts = Object.entries(run.model_tokens ?? {})
-  if (!parts.length) return tokenCost(run.tokens, model, prices)
+  if (!parts.length) return tokenCost(run.tokens, model, prices, run.grokRequests)
   let total: number | null = null
   for (const [name, tokens] of parts) {
-    const cost = tokenCost(tokens, name, prices)
+    const cost = tokenCost(tokens, name, prices, run.grokRequests)
     if (cost.value === null) {
       if (cost.reason === NO_TOKENS) continue
       return cost
@@ -101,6 +114,7 @@ export function recordCost(record: RecordLike, factor: number | null, prices: Pr
     }
     return total === null ? { value: null, reason: NO_TOKENS } : { value: total }
   }
+  if (record.dispatches.length > 1 && record.dispatches.some((d) => canonicalModel(usedModel(d)) === "grok-4.7")) return { value: null, reason: NO_REQUESTS }
   const opener = record.dispatches.find((d) => d.opened_pr) ?? record.dispatches[0]
   return tokenCost(recordTokens(record, factor), opener ? usedModel(opener) : null, prices)
 }

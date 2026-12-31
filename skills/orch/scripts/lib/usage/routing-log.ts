@@ -30,7 +30,9 @@ import type { Config } from "../../core/config.ts"
 import { context, isReport, payload, readyOf } from "../spec/completion.ts"
 import { finishRunning } from "../queue/finish-claim.ts"
 import { acquireLock, releaseLock } from "../coordinator/events.ts"
-import { apiTarget, ghBudgetSlowdown } from "../github/gh.ts"
+import { apiHostname, apiTarget, GhOffline, ghBudgetSlowdown, remoteHost } from "../github/gh.ts"
+import { ghHostTicks, ghTickOffline, withGhTickIfNeeded } from "../github/gh-tick.ts"
+import { git } from "../git.ts"
 import { github } from "../github/port.ts"
 import type { Got } from "../github/types.ts"
 import { observeFollowUps, type FollowUpUpdate } from "./routing-follow-up.ts"
@@ -635,12 +637,12 @@ function branchPrs(repo: string, branch: string, sweep?: Sweep): Json[] {
 }
 
 async function collect(repo: string, pr: number, outcome: Outcome, sweep?: Sweep): Promise<void> {
-  // GitHub 를 읽다 실패하면 그 값만 null 이다. 한도 오류는 그대로 던져 줄을 적지 않는다
+  // 일반 조회 실패는 그 값만 null 이다. 한도에 걸리거나 훑는 중 연결이 끊기면 줄을 적지 않는다
   const fetched = <T>(fn: () => T): T | null => {
     try {
       return fn()
     } catch (e) {
-      if (rateLimited(e)) throw e
+      if (rateLimited(e) || (sweep && e instanceof GhOffline)) throw e
       return null
     }
   }
@@ -904,10 +906,12 @@ async function sweepLaunches(repo: string, records: RoutingRecord[], now: number
         // 이미 이 결과로 적은 PR 은 collect 가 PR 을 조회한 뒤에야 빠진다. 같은 브랜치의 새 실행 이력이 남아 있으면 훑기마다 되풀이된다
         if (recorded(records, pr)) continue
         const error = await tryRecord(repo, pr.number, pr.state === "MERGED" ? "merged" : "closed", listed)
+        if (error instanceof GhOffline) throw error
         if (error && rateLimited(error)) return stop(left + 1)
         if (error) process.stderr.write(`ROUTING-LOG-FAIL ${pr.number} ${oneLine(error)}\n`)
       }
     } catch (e) {
+      if (e instanceof GhOffline) throw e
       process.stderr.write(`ROUTING-LOG-FAIL ${branch} ${oneLine(e)}\n`)
     }
   }
@@ -931,7 +935,10 @@ async function sweepClouds(repo: string, now: number, listed: Sweep, clock: () =
     // 안 본 지 오래된 작업이 먼저고, 그 안에서는 새 작업이 먼저다
     .sort((a, b) => (a.routingTriedAt ?? 0) - (b.routingTriedAt ?? 0) || b.launchedAt! - a.launchedAt!)
   if (!waiting.length) return
-  if (ghBudgetSlowdown(repo, now).factor > 1) {
+  if (ghTickOffline()) throw new GhOffline()
+  const slowdown = ghBudgetSlowdown(repo, now)
+  if (ghTickOffline()) throw new GhOffline()
+  if (slowdown.factor > 1) {
     const left = waiting.filter(pending).length
     if (left) process.stderr.write(`routing: GitHub 조회 한도가 적게 남아 클라우드 작업 ${left}개의 처리 기록을 미룬다\n`)
     return
@@ -954,6 +961,7 @@ async function sweepClouds(repo: string, now: number, listed: Sweep, clock: () =
       if (seen.size === 0 && !takeBackfillTurn(repo, clock)) return
       seen.add(pr.number)
       const error = await tryRecord(repo, pr.number, pr.state === "MERGED" ? "merged" : "closed", listed)
+      if (error instanceof GhOffline) throw error
       if (error && rateLimited(error)) return limitLine("남은 클라우드 작업은 다음 훑기에서 읽는다")
       if (error) process.stderr.write(`ROUTING-LOG-FAIL ${pr.number} ${oneLine(error)}\n`)
       updateCloudRecord(repo, row.id, (entry) => void (entry.routingTriedAt = now))
@@ -963,7 +971,7 @@ async function sweepClouds(repo: string, now: number, listed: Sweep, clock: () =
 
 // run 지정과 무관하다. 기록 뒤의 새 이력이 있으면 재사용한 브랜치도 다시 조회한다.
 // 닫힌 PR 은 lib/usage/closed-prs.ts 가 묶어 읽고 캐시한다. GitHub API 한도에 걸리면 읽던 PR 은 적지 않고 남은 것과 함께 두며 한 줄만 알린다
-async function sweepOne(repo: string, now: number, clock: () => number): Promise<void> {
+async function sweepOne(repo: string, now: number, clock: () => number, reportOffline: () => void): Promise<void> {
   try {
     const records = routingRecords(repo)
     const corrections = readCorrections(repo)
@@ -979,7 +987,8 @@ async function sweepOne(repo: string, now: number, clock: () => number): Promise
     const listed: Sweep = new Map()
     if (await sweepLaunches(repo, records, now, listed)) await sweepClouds(repo, now, listed, clock)
   } catch (e) {
-    process.stderr.write(`ROUTING-LOG-FAIL sweep ${oneLine(e)}\n`)
+    if (e instanceof GhOffline) reportOffline()
+    else process.stderr.write(`ROUTING-LOG-FAIL sweep ${oneLine(e)}\n`)
   }
 }
 
@@ -994,21 +1003,56 @@ async function asOtherRepo(work: () => Promise<void>): Promise<void> {
   }
 }
 
-export async function sweepRouting(repo: string, now = Date.now()): Promise<void> {
+export function sweepRouting(repo: string, now = Date.now()): Promise<void> {
+  return withGhTickIfNeeded(() => sweepRoutingInTick(repo, now))
+}
+
+async function sweepRoutingInTick(repo: string, now: number): Promise<void> {
   // now 는 훑는 동안 그대로다. 채우는 차례만 지금 시각으로 정한다(backfill-turn.ts)
   const ahead = now - Date.now()
   const clock = () => Date.now() + ahead
-  await sweepOne(repo, now, clock)
-  for (const other of coveredRepos(repo)) {
-    if (real(other) === real(repo)) continue
-    await asOtherRepo(async () => {
-      try {
-        const doubt = folderDoubt(other)
-        if (doubt !== null) throw new Error(doubt)
-        if (cloudRecords(other).length) await sweepOne(other, now, clock)
-      } catch (e) {
-        process.stderr.write(`ROUTING-LOG-FAIL sweep ${other} ${oneLine(e)}\n`)
-      }
-    })
+  let homeOffline = false
+  await sweepOne(repo, now, clock, () => {
+    homeOffline = true
+    offlineLine()
+  })
+  const others = coveredRepos(repo).filter((other) => real(other) !== real(repo))
+  if (!others.length) return
+  const homeHost = routingHost(repo)
+  const notified = new Set(homeOffline ? [homeHost] : [])
+  const hosts = ghHostTicks()
+  try {
+    for (const other of others) {
+      await asOtherRepo(async () => {
+        try {
+          const doubt = folderDoubt(other)
+          if (doubt !== null) throw new Error(doubt)
+          if (!cloudRecords(other).length) return
+          const host = routingHost(other)
+          const sweep = () =>
+            sweepOne(other, now, clock, () => {
+              if (notified.has(host)) return
+              notified.add(host)
+              offlineLine()
+            })
+          if (host === homeHost) await sweep()
+          else await hosts.run(host, sweep)
+        } catch (e) {
+          process.stderr.write(`ROUTING-LOG-FAIL sweep ${other} ${oneLine(e)}\n`)
+        }
+      })
+    }
+  } finally {
+    hosts.close()
   }
+}
+
+function offlineLine(): void {
+  process.stderr.write("ROUTING-LOG-FAIL sweep GitHub 연결에 실패해 남은 배정 이력 조회를 보류했다\n")
+}
+
+function routingHost(repo: string): string {
+  const origin = git(repo, ["remote", "get-url", "origin"]).stdout.trim()
+  const selected = process.env.GH_REPO?.match(/^([^/]+)\/[^/]+\/[^/]+$/)?.[1]
+  return apiHostname(selected || process.env.GH_HOST || remoteHost(origin) || "github.com", repo).toLowerCase()
 }

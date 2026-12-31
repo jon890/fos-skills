@@ -1,8 +1,8 @@
-// sync 장면 넷의 요약. 단축키 줄과 그 위의 상태 맞춤 줄을 사용자가 승인한 사진(2026-12-28)과 비교할 때 쓴다. 보드는 overview 와 같다.
+// sync 장면 넷의 요약. 단축키 줄과 그 위의 상태 동기화 줄을 사용자가 승인한 사진(2026-12-28)과 비교할 때 쓴다. 보드는 overview 와 같다.
 //   sync-idle     평소. 문서 사진의 overview 도 이 요약을 쓴다
 //   sync-running  u 를 눌러 회차가 도는 중이다. capture.ts 가 u 를 누르고, 가짜 gh 가 늦게 답한다
 //   sync-compare  조회를 마쳤고 메인 세션의 대조가 남았다
-//   sync-fail     맞추지 못했다
+//   sync-fail     동기화하지 못했다
 
 import type { RefreshSummary } from "../../../skills/orch/scripts/lib/board/refresh-summary.schema.ts"
 

@@ -8,6 +8,7 @@ import type { RunResult } from "../proc.ts"
 
 const ENV = "ORCH_GH_TICK_FAILURE"
 const tickFailure = new AsyncLocalStorage<string>()
+const observationsAt = new AsyncLocalStorage<string>()
 
 export async function withGhTick<T>(action: () => Promise<T>): Promise<T> {
   const dir = mkdtempSync(join(tmpdir(), "orch-gh-tick-"))
@@ -17,6 +18,11 @@ export async function withGhTick<T>(action: () => Promise<T>): Promise<T> {
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+}
+
+// 루프 안에서는 부모의 표시를 쓰고, 단독 실행에서만 새 표시를 만든다
+export function withGhTickIfNeeded<T>(action: () => Promise<T>): Promise<T> {
+  return failureMarker() === undefined ? withGhTick(action) : action()
 }
 
 // 기다리는 보드·정리 명령에만 넘긴다. 틱과 별도로 도는 머지 큐에는 넘기지 않는다.
@@ -91,6 +97,13 @@ function failureMarker(): string | undefined {
   return tickFailure.getStore() ?? process.env[ENV]
 }
 
+// 보드처럼 한 틱 안에서 다른 호스트도 읽는 호출은 그 호스트의 실패만 따로 막는다.
+export function withGhHostRead<T>(host: string, action: () => T): T {
+  const tick = failureMarker()
+  if (!tick) return action()
+  return observationsAt.run(tick, () => tickFailure.run(`${tick}.host-${encodeURIComponent(host.toLowerCase())}`, action))
+}
+
 // 지금 틱이 시작한 시각(ms). 틱 밖이거나 틱이 끝나 폴더가 사라졌으면 undefined 다
 export function ghTickStart(): number | undefined {
   const marker = failureMarker()
@@ -113,7 +126,7 @@ const serverResponse = (text: string): boolean => /\bHTTP(?:\/\d(?:\.\d)?)?\s+[1
 export function ghTransportError(text: string): boolean {
   return (
     !serverResponse(text) &&
-    /(?:^|:\s+)(?:error connecting to\s+\S+|dial (?:tcp|udp)\b|proxyconnect tcp\b|lookup \S+.*(?:no such host|server misbehaving)|connect: (?:connection refused|no route to host|network is unreachable)|(?:i\/o|TLS handshake) timeout|context deadline exceeded\b|net\/http: request canceled.*Timeout|connection reset\b|read tcp.*connection reset by peer)/im.test(
+    /(?:^|:\s+)(?:error connecting to\s+\S+|(?:curl: \(6\) )?Could not resolve host:\s+\S+|dial (?:tcp|udp)\b|proxyconnect tcp\b|lookup \S+.*(?:no such host|server misbehaving)|connect: (?:connection refused|no route to host|network is unreachable)|(?:i\/o|TLS handshake) timeout|context deadline exceeded\b|net\/http: request canceled.*Timeout|connection reset\b|read tcp.*connection reset by peer)/im.test(
       text,
     )
   )
@@ -154,7 +167,7 @@ export function recordGhNetworkResult(result: RunResult, host: string): void {
   if (failed || result.code === 0 || serverResponse(error)) {
     const observation: GhNetworkObservation = { host: host.toLowerCase(), failed }
     try {
-      appendFileSync(`${marker}.jsonl`, JSON.stringify(observation) + "\n")
+      appendFileSync(`${observationsAt.getStore() ?? marker}.jsonl`, JSON.stringify(observation) + "\n")
     } catch {
       /* 틱이 끝났다 */
     }
