@@ -55,7 +55,8 @@ export async function activity(target: Target, options: { questions: true } | { 
         : args
     const result = run(command, { cwd: target.root, timeoutMs: 10000 })
     if (result.code !== 0) {
-      failed(result.stderr || result.stdout)
+      failed(result.stderr)
+      failed(result.stdout)
       throw new Error("조회 실패")
     }
     return result.stdout

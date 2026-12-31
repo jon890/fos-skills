@@ -582,9 +582,15 @@ test("검사가 잘린 PR은 통과로 추정하지 않고 다음 쪽 연결이 
   )
 })
 
-test("질문 조회가 표준 출력으로만 권한 거절을 알리면 읽어 둔 담당자도 응답에서 지운다", async (t) => {
-  const a = fixture(t)
-  const reply = await a.read("live", ["run_a"], (args) => (args.includes("worker-list") ? ok({ workers: [activeWorker("a")] }) : { ...ok("permission denied"), code: 1 }))
-  assert.equal(reply.state, "denied")
-  assert.equal(reply.data, null)
-})
+for (const [channel, stdout, stderr] of [
+  ["표준 출력만 있는 경우", "permission denied", ""],
+  ["표준 오류에 경고가 섞인 경우", "permission denied", "warning: old config"],
+  ["표준 출력에 경고가 섞인 경우", "warning: old config", "permission denied"],
+]) {
+  test(`질문 조회 권한을 잃으면 읽어 둔 담당자도 응답에서 지운다 (${channel})`, async (t) => {
+    const a = fixture(t)
+    const reply = await a.read("live", ["run_a"], (args) => (args.includes("worker-list") ? ok({ workers: [activeWorker("a")] }) : { ...ok(stdout), stderr, code: 1 }))
+    assert.equal(reply.state, "denied")
+    assert.equal(reply.data, null)
+  })
+}
