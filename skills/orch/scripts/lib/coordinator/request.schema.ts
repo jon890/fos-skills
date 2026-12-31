@@ -92,6 +92,8 @@ export type RequestRecord = {
   delivery_id?: string
   // 연동 요청이 받는 메인에게 전달됐는지. 기존 요청도 알림이 시간 초과되거나 영수증 id 가 없으면 delivery_id 없이 pending 을 남기고, 루프가 전달을 확인하면 이 칸을 지운다
   delivery_state?: "pending" | "delivered"
+  // 패널에서만 쓴다. 발송 전에 checking을 남기고 명시적으로 거절된 경우만 ready로 되돌린다.
+  panel_notice?: "ready" | "checking"
   // 공개 응답이 바뀌면 올린다. 없으면 1 로 읽는다
   response_version?: number
   // 결과. 끝나기 전에도 PR 근거(pr_evidence)를 적을 때 그 근거로 고친다. 근거도 결과도 없는 기록과 옛 기록에는 없다
@@ -205,6 +207,7 @@ export function isIntactRequest(r: RequestRecord): boolean {
     (r.applied_scope_version !== undefined && (!isVersion(r.applied_scope_version) || r.applied_scope_version > (r.scope_version ?? 1))) ||
     (r.scope_proposals !== undefined && (!Array.isArray(r.scope_proposals) || !r.scope_proposals.every(validScope))) ||
     (r.pending_scope_notices !== undefined && (!Array.isArray(r.pending_scope_notices) || r.pending_scope_notices.some((side) => side !== "to" && side !== "from"))) ||
+    (r.panel_notice !== undefined && (!r.delivery_id || (r.panel_notice !== "ready" && r.panel_notice !== "checking"))) ||
     (r.delivery_id !== undefined &&
       (typeof r.delivery_id !== "string" || !r.delivery_id.trim() || (r.delivery_state !== "pending" && r.delivery_state !== "delivered") || r.response_version === undefined))
   )

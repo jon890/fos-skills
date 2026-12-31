@@ -3,12 +3,14 @@ export type Choice = { key: string; version: string; label: string; main: boolea
 export type SelectionError = "missing" | "changed" | "denied" | "unavailable"
 type Failure = { ok: false; kind: SelectionError }
 type List = { ok: true; repos: Choice[] } | Failure
+export type Submission = Ref & { id: string; body: string }
 type Ref = Pick<Choice, "key" | "version">
 export type Card = { kind: "approval"; id: string; version: number } | { kind: "question"; origin: string; id: string; version: number }
 type Page<T> = { ok: true; version: string; rows: T[]; next: string | null } | Failure
 type Reader<T> = (repo: Ref, cursor: string | null, version: string | null) => Promise<Page<T>>
 
 export function boardWindow<T>() {
+  const pending = new Map<string, Submission>()
   const drafts = new Map<string, Map<string, string>>()
   let choices: Choice[] = []
   let selected: Choice | undefined
@@ -130,6 +132,17 @@ export function boardWindow<T>() {
       error,
       rows: [...rows],
       ready,
+      submit: () => {
+        if (epoch !== view || !selected || !ready) return
+        const { key, version } = selected
+        const current = pending.get(key)
+        if (current) return { ...current }
+        const body = draft()
+        if (!body?.trim()) return
+        const input = { key, version, body, id: `panel-${key}-${crypto.randomUUID()}` }
+        pending.set(key, input)
+        return { ...input }
+      },
       canSend: ready && !!selected?.main,
       edit: (text: string, card?: Card) => {
         if (epoch === view) edit(text, card)
@@ -172,12 +185,22 @@ export function boardWindow<T>() {
     return false
   }
 
+  // 다른 저장소를 보는 사이 접수돼도 원래 글만 지운다. 응답이 유실되면 번호를 계속 보관한다.
+  function settle(key: string, id: string, accepted: boolean) {
+    const input = pending.get(key)
+    if (!input || input.id !== id) return
+    pending.delete(key)
+    const saved = drafts.get(key)
+    if (accepted && saved?.get("") === input.body) saved.delete("")
+  }
+
   function close() {
     closed = true
     choices = []
     drafts.clear()
+    pending.clear()
     reset()
   }
 
-  return { state, select, refresh, reconnect, read, draft, close }
+  return { state, select, refresh, reconnect, read, draft, settle, close }
 }

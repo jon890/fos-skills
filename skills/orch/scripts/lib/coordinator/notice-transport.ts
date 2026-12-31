@@ -95,7 +95,7 @@ export function notifyRun(run: string, kind: string, text: string, pr: number | 
   const prepared = prepareNotice(run, kind, text, pr, options)
   if (prepared.peer) return { ok: true, id: "peer" }
   let sent = orcaJson<Json>([...prepared.args, "--from", `run:${run}`])
-  if (!sent.ok && sent.error.includes("consumer_fenced")) sent = orcaJson<Json>(prepared.args)
+  if (!sent.ok && sent.rejectionCode === "consumer_fenced") sent = orcaJson<Json>(prepared.args)
   return finishNotice(prepared.mine, sent)
 }
 
@@ -104,6 +104,6 @@ export async function notifyRunAsync(run: string, kind: string, text: string, pr
   const prepared = prepareNotice(run, kind, text, pr, options)
   if (prepared.peer) return { ok: true, id: "peer" }
   let sent = await orcaJsonAsync<Json>([...prepared.args, "--from", `run:${run}`])
-  if (!sent.ok && sent.error.includes("consumer_fenced")) sent = await orcaJsonAsync<Json>(prepared.args)
+  if (!sent.ok && sent.rejectionCode === "consumer_fenced") sent = await orcaJsonAsync<Json>(prepared.args)
   return finishNotice(prepared.mine, sent)
 }

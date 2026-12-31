@@ -6,7 +6,7 @@ import type { RuntimeSource } from "./runtime-source.ts"
 import type { Choice, SelectionError } from "../../../../../modules/work-board/selection.ts"
 
 type Source = (signal?: AbortSignal) => Promise<RuntimeSource>
-type Target = { root: string; runs: string[]; owner: string; board: string }
+type Target = { scope: string; root: string; runs: string[]; owner: string; board: string }
 type Failure = { ok: false; kind: SelectionError }
 
 async function fresh(signal?: AbortSignal) {
@@ -51,16 +51,21 @@ export function runtimeRepos(source: Source = fresh) {
     return { ok: true, repos }
   }
 
-  async function resolve({ key, version }: { key: string; version: string }, signal?: AbortSignal): Promise<{ ok: true; target: Target } | Failure> {
+  async function resolve(
+    { key, version }: { key: string; version: string },
+    signal?: AbortSignal,
+    opened?: { scope: string; run: string } | "receipt",
+  ): Promise<{ ok: true; target: Target; sameVersion: boolean } | Failure> {
     const result = await snapshot(signal)
     if (!result) return { ok: false, kind: "unavailable" }
     const row = result.byKey.get(key)
     if (!row) return { ok: false, kind: "missing" }
     const access = result.access.get(row.root)
     if (!access) return { ok: false, kind: "denied" }
-    if (row.version !== version) return { ok: false, kind: "changed" }
+    const scope = JSON.stringify(access)
+    if (opened !== "receipt" && (opened ? scope !== opened.scope || row.runs[0] !== opened.run : row.version !== version)) return { ok: false, kind: "changed" }
     const { owner, board } = access
-    return { ok: true, target: { root: row.root, runs: row.runs, owner, board } }
+    return { ok: true, sameVersion: row.version === version, target: { scope, root: row.root, runs: row.runs, owner, board } }
   }
 
   // 조회용 콜백에만 경로와 Run을 준다. 작업 중 대상이 바뀌면 자료를 버린다.
@@ -88,5 +93,5 @@ export function runtimeRepos(source: Source = fresh) {
       return { ok: false, kind: "unavailable" }
     }
   }
-  return { list, query }
+  return { list, query, resolve }
 }

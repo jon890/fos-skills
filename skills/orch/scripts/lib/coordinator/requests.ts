@@ -11,6 +11,8 @@
 // 메시지: lib/coordinator/run-notice.ts 의 notifyRun 으로 `orca orchestration send --to run:<Run>` 을 보낸다. payload 의 source 는 orch-request 다.
 //     답의 대상은 core 의 replyTarget 이다. 보낸 Run 에 닿는지는 lib/coordinator/main-coordinator.ts 의 runReachable 로 본다. 터미널이 바뀌었어도 루프가 그 Run 으로 살아 있으면 닿는다.
 
+import { payloadOf, recipientOf } from "../../core/message-fields.ts"
+import { orcaJson } from "../orca.ts"
 import { existsSync, readdirSync, unlinkSync } from "node:fs"
 import { basename } from "node:path"
 import type { LockOptions } from "../../../../../modules/file-lock.ts"
@@ -175,6 +177,10 @@ function deliveryRecords(repo: string): RequestRecord[] {
   const live = new Set(found.map((record) => record.id))
   const closed = Object.entries(readArchive(repo)).filter(([id]) => !live.has(id))
   return [...found, ...closed.map(([id, record]) => checked(repo, Number(id.slice(1)), record))]
+}
+
+export function panelRequests(repo: string) {
+  return deliveryRecords(repo).filter((r) => r.panel_notice && r.repo === repo && r.from.repo === repo && r.from.run === null && r.delivery_id?.startsWith("panel-"))
 }
 
 type DeliveryKey = { repo: string; run: string | null; id: string }
@@ -540,7 +546,12 @@ export function requestNotice(target: string, kind: string, record: RequestRecor
     subject,
     repo: record.repo,
     source: SOURCE,
-    extra: { request: record.id, from_repo: record.from.repo, ...(record.delivery_id === undefined ? {} : { response_version: record.response_version }) },
+    extra: {
+      request: record.id,
+      ...(record.panel_notice ? { delivery_id: record.delivery_id } : {}),
+      from_repo: record.from.repo,
+      ...(record.delivery_id === undefined ? {} : { response_version: record.response_version }),
+    },
   })
   if (sent.ok) return { ok: true }
   // Orca 오류 문자열의 명령 인자에 요청 본문과 제목이 들어간다. 연동 진단에는 그 값을 가린다.
@@ -796,7 +807,7 @@ export function openRequest(record: RequestRecord, notify: () => RequestSendResu
   })
 }
 
-type DeliveryInput = Pick<RequestRecord, "repo" | "title" | "body" | "from"> & { deliveryId: string }
+type DeliveryInput = Pick<RequestRecord, "repo" | "title" | "body" | "from"> & { deliveryId: string; panel?: true }
 
 // seq.json 잠금에서 식별자 조회부터 원본 기록까지 끝낸다. 외부 반영은 번호 잠금을 놓은 뒤 요청 잠금에서 한다.
 // lock 은 잠금 대기의 덮어쓰기다. 테스트가 기다리는 사이(pause)에 다른 전송을 넣는 자리다
@@ -813,6 +824,7 @@ export function registerDelivery(input: DeliveryInput, mainRun: () => string, lo
       const record: RequestRecord = {
         ...newRecord({ ...input, number, toRun, now: new Date().toISOString() }),
         delivery_id: input.deliveryId,
+        ...(input.panel ? { panel_notice: "ready" as const } : {}),
         delivery_state: "pending",
         response_version: 1,
         pending_replies: [],
@@ -906,6 +918,30 @@ export function isPublicRequest(record: Pick<RequestRecord, "delivery_id">): boo
   return isPublicDelivery(record.delivery_id)
 }
 
+// 응답이 끊겨도 원래 메인의 같은 전송만 인정한다. 내역이 없다는 사실은 실패의 증거가 아니다.
+function receivedPanelRequest(record: RequestRecord): boolean {
+  const history = orcaJson<{ messages?: unknown }>(["orchestration", "check", "--run", record.to_run, "--all", "--types", "status"], { timeoutMs: 10000 })
+  if (!history.ok || !Array.isArray(history.data?.messages)) return false
+  return history.data.messages.some((message) => {
+    if (!message || typeof message !== "object" || recipientOf(message) !== `run:${record.to_run}`) return false
+    const data = payloadOf(message)
+    return data.source === SOURCE && data.kind === "REQUEST" && data.repo === record.repo && data.request === record.id && data.delivery_id === record.delivery_id
+  })
+}
+
+function deliverPanel(record: RequestRecord, main: string | null): DeliveryRetry {
+  if (record.panel_notice === "checking") {
+    if (receivedPanelRequest(record)) return { record: updateResponse(record, { delivery_state: "delivered" }), boards: [] }
+    return { record, boards: [], unconfirmed: true }
+  }
+  if (main !== record.to_run) return { record, boards: [] }
+  const started = updateResponse(record, { panel_notice: "checking" })
+  const sent = requestNotice(main, "REQUEST", started, requestText(started))
+  if (sent.ok) return { record: updateResponse(started, { delivery_state: "delivered" }), boards: [] }
+  if (sent.unconfirmed) return { record: started, boards: [], error: sent.error, unconfirmed: true }
+  return { record: updateResponse(started, { panel_notice: "ready" }), boards: [], error: sent.error }
+}
+
 export function retryDelivery(repo: string, number: number, main: string | null): DeliveryRetry {
   return lockRequest(repo, number, () => {
     const record = readRequestStrict(repo, number)
@@ -923,6 +959,7 @@ export function retryDelivery(repo: string, number: number, main: string | null)
     let unconfirmed: true | undefined
     const { record: withBoard, outcomes } = syncBoards(updated)
     updated = withBoard
+    if (updated.delivery_state === "pending" && updated.panel_notice) return { ...deliverPanel(updated, main), boards: outcomes }
     if (updated.delivery_state === "pending" && main) {
       const sent = requestNotice(main, "REQUEST", updated, requestText(updated))
       if (sent.ok) updated = updateResponse(updated, { delivery_state: "delivered", to_run: main })

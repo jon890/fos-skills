@@ -13,7 +13,7 @@ import { RunDeadline, runDeadlineLeft, withRunDeadline } from "../proc.ts"
 import { shQuote } from "../py.ts"
 import { registeredRuns } from "./loop.ts"
 import { agentOf, isoTime, parseOpenRecord, type Agent, type OpenRecord } from "./main-open.schema.ts"
-import { findReceivingMain, runCoordinators, terminalFacts, type ReceivingMain } from "./main-coordinator.ts"
+import { findMain, findReceivingMain, runCoordinators, terminalFacts, type ReceivingMain } from "./main-coordinator.ts"
 
 export const OPEN_MAIN_OPTIONS = {
   "open-main": { type: "string" },
@@ -33,6 +33,8 @@ type Input = {
   kind: "요청" | "알림" | "지식 묶음"
   args: string[]
   options: OpenMainOptions
+  localOnly?: true
+  beforeLaunch?: () => boolean
   out: (line: string) => void
 }
 
@@ -123,6 +125,11 @@ function question(input: Input, agent: Agent | null, unknown?: string): Stop {
   return { noMain: true, lines }
 }
 
+// 패널의 목록은 선택한 저장소에 터미널이 연결된 메인만 보여 준다. 대기 중에도 같은 기준을 쓴다.
+function receiving(input: Input): ReceivingMain {
+  return input.localOnly ? { main: findMain(input.repo), via: null } : findReceivingMain(input.repo, input.fromRepo)
+}
+
 function found(result: ReceivingMain): result is FoundMain {
   return result.main.kind === "main"
 }
@@ -154,6 +161,7 @@ function startApproved(input: Input, file: StateFile, record: OpenRecord | null,
   const openedAt = Math.max(timing.now(), record ? Date.parse(record.opened_at) + 1 : 0)
   const pending: OpenRecord = { terminal: null, agent: chosen, model, opened_at: new Date(openedAt).toISOString(), agent_seen: false }
   const args = ["agent", "launch", "--agent", chosen, ...(model === null ? [] : ["--model", model]), "--worktree", `path:${input.repo}`, "--surface", "terminal", "--prompt", START_PROMPT]
+  if (input.beforeLaunch && !input.beforeLaunch()) return fail("열기에 동의한 저장소가 바뀌었다")
   writeRecord(file, pending)
   const launched = orcaJson<{ outcome?: { kind?: unknown; handle?: unknown } }>(args, { timeoutMs: 60_000 })
   if (!launched.ok && launched.rejected) {
@@ -171,7 +179,7 @@ function startApproved(input: Input, file: StateFile, record: OpenRecord | null,
 }
 
 function waitForMain(input: Input, record: OpenRecord & { terminal: string }, timing: OpenMainClock): FoundMain | Stop {
-  const { repo, fromRepo, out } = input
+  const { repo, out } = input
   out(guided(`MAIN-OPEN-WAIT ${record.terminal} agent=${record.agent}`))
   const deadline = timing.now() + MAIN_WAIT_MS
   let step = record.agent_seen ? 1 : 0
@@ -182,7 +190,7 @@ function waitForMain(input: Input, record: OpenRecord & { terminal: string }, ti
     if (budget <= 0) break
     try {
       const result = withRunDeadline(performance.now() + budget, () => {
-        const result = findReceivingMain(repo, fromRepo)
+        const result = receiving(input)
         if (found(result)) return result
         const terminals = terminalFacts()
         const fact = typeof terminals === "string" ? null : terminals.get(record.terminal)
@@ -251,7 +259,7 @@ function openOrWait(input: Input, timing: OpenMainClock): FoundMain | Stop {
     const agent = agentOf(pane?.agentIdentity)
     const file = recordFile(repo)
     const choose = (locked: boolean): Choice => {
-      const checked = findReceivingMain(repo, fromRepo)
+      const checked = receiving(input)
       if (found(checked)) return checked
       if (checked.main.kind === "unknown") return fail(checked.main.error)
       const current = readRecord(file)
