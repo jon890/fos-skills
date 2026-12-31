@@ -152,11 +152,12 @@ test("확정 거절 뒤에만 같은 번호로 다시 보내고 실패 이유를
     assert.equal(result.receipt.state, "failed")
     assert.ok(result.receipt.reason)
     env.outcome = "ok"
-    const second = await api.send(input)
+    const second = await api.send({ ...input, body: "수정한 답변" })
     assert.ok(second.ok)
     assert.equal(second.receipt.id, input.id)
     assert.equal(second.receipt.state, "delivered")
     assert.equal(env.sends.length, 2)
+    assert.ok(env.sends[1].includes("수정한 답변"))
   })
 })
 

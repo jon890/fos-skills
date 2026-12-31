@@ -89,7 +89,7 @@ export function deliverReply(root: string, run: string, input: Reply, open: () =
   const { card, id, body } = input
   const digest = hash(body)
   return locked(root, nameOf(card.origin, card.id), (prior, save) => {
-    if (prior && (prior.card.version !== card.version || prior.digest !== digest)) return { ok: false, kind: "conflict" } as const
+    if (prior && (prior.card.version !== card.version || (prior.digest !== digest && !(prior.state === "failed" && prior.id === id)))) return { ok: false, kind: "conflict" } as const
     if (prior && (prior.state !== "failed" || prior.id !== id)) return { ok: true, receipt: receipt(prior) } as const
     if (!open()) return { ok: false, kind: "closed" } as const
     const row: PanelReply = { run, card, id: prior?.id ?? id, digest, state: "checking" }
@@ -113,7 +113,7 @@ export function deliverReply(root: string, run: string, input: Reply, open: () =
     if (sent.ok) row.state = "delivered"
     else if (!sent.unconfirmed) {
       row.state = "failed"
-      row.reason = "반장이 답변을 받지 못했습니다. 같은 글로 다시 시도하세요."
+      row.reason = "반장이 답변을 받지 못했습니다. 답변을 확인한 뒤 다시 시도하세요."
     }
     return { ok: true, receipt: save(row) } as const
   })
