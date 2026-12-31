@@ -1,4 +1,4 @@
-// 자동 실행과 수동 실행은 같은 저장 보드의 회차를 공유한다. 원격 쓰기는 둘이다. 설정 issues.auto_close 를 켠 저장소의 이슈 닫기(lib/board/issue-evidence.ts)와, 설정 issues.close_by_conditions 를 켜고 첫 답을 받은 저장소의 체크 넣기(lib/board/issue-check.ts)다.
+// 자동 실행과 수동 실행은 같은 저장 보드의 회차를 공유한다. 원격 쓰기는 둘이다. 설정 issues.auto_close 를 켠 저장소의 이슈 닫기(lib/board/issue-evidence.ts)와, 설정 issues.close_by_conditions 를 켜고 첫 답을 받은 저장소의 체크와 닫기(lib/board/issue-check.ts)다.
 import { randomUUID } from "node:crypto"
 import { resolve } from "node:path"
 import { parseArgs } from "node:util"
@@ -12,10 +12,10 @@ import { boardPath } from "../lib/board/board-file.ts"
 import { checkSelfWorker } from "../lib/board/approvals.ts"
 import { BATCH, due as dueUnits, prCount, readCompare, saveCompare, waiting, weight } from "../lib/board/issue-compare.ts"
 import type { Compare, Unit } from "../lib/board/issue-compare.schema.ts"
-import { applyChecks, checkLines, knownChecks, mayChange, readChecks, resumeChecks, tellAlerts, type Round } from "../lib/board/issue-check.ts"
-import { emptyConditions, readConditions, type Comparison } from "../lib/board/issue-conditions.ts"
+import { applyChecks, checkLines, knownChecks, mayChange, readChecks, resumeChecks, resetConditions, reportWeek, tellAlerts, type Round } from "../lib/board/issue-check.ts"
+import { conditionLines, emptyConditions, prepareList, readConditions, type Comparison } from "../lib/board/issue-conditions.ts"
 import { closeByEvidence, writeAccess, type CanWrite } from "../lib/board/issue-evidence.ts"
-import { autoClose, closeByConditions, closeTarget, issueAssessment, readIssues, repoKey } from "../lib/board/issues.ts"
+import { autoClose, closeByConditions, conditionMode, closeTarget, issueAssessment, readIssues, repoKey } from "../lib/board/issues.ts"
 import { announced, consumeRequests, due, hash, publish, questions, refreshStore, recipient, settled, unread } from "../lib/board/refresh-state.ts"
 import { failReason, saveSummary, sentUnits, stuckIssues } from "../lib/board/refresh-summary.ts"
 import { type Finding, type State } from "../lib/board/refresh-state.schema.ts"
@@ -450,7 +450,7 @@ async function askMain(repo: string, data: Compare, found: Comparison, { id, sta
 class NoticeRefused extends Error {}
 
 // 회차 하나의 자리. until 은 GitHub 조회의 시한이다. 나머지는 회차가 채운다. refused 는 대조 자료의 실패가 Orca 의 거절인지다
-export type ListRound = { id: string; start: number; run: string | null; until: number; checked?: number; lines?: string[]; refused?: boolean }
+export type ListRound = { id: string; start: number; run: string | null; until: number; closed?: number; checked?: number; lines?: string[]; refused?: boolean }
 
 // 설정 issues.close_by_conditions 를 켠 저장소에서 이슈의 조건으로 닫을 목록을 새로 만든다.
 // 사용자의 첫 답이 있으면 끝난 조건에 체크도 넣는다. 답이 없으면 읽기만 한다.
@@ -459,6 +459,13 @@ export async function listConditions(repo: string, at: Origin, state: Pick<State
   let busy = false
   const rule = closeByConditions(repo)
   if (rule === "off") {
+    try {
+      await resetConditions(repo)
+    } catch (e) {
+      const reason = `첫 답을 지우지 못했다: ${(e as Error).message}`
+      round.lines = [reason]
+      console.error(reason)
+    }
     dropUnits(repo)
     if (!state.conditions) return false
     delete state.conditions
@@ -473,24 +480,30 @@ export async function listConditions(repo: string, at: Origin, state: Pick<State
     try {
       const data = readCompare(repo)
       const checks = readChecks(repo)
+      if (conditionMode(repo) === "blocked") throw new Error("설정이나 첫 답을 읽지 못해 이슈를 바꾸지 않는다")
       const canWrite = writeAccess(at.repo, budget)
       const work = { repo, slug: at.repo, budget, canWrite, deadline: round.until, allowed: (key: string) => mayChange(repo, key) }
       const writing: Round = { work, data: checks, saved, run: round.run, checked: 0, lines: [], touched: new Set() }
       try {
         await resumeChecks(writing)
         const found = await readConditions({ repo, slug: at.repo, budget, canWrite, saved, save, answers: data.answers, known: knownChecks(checks), restored: checks.restored })
+        delete saved.first
+        if (!checks.start) saved.initial ??= found.outstanding()
         delete saved.compareError
         save()
+        reportWeek(writing)
         await applyChecks(writing, found)
         save()
         try {
           await askMain(repo, data, found, round)
+          prepareList(saved, found, data.units, checks.start?.except)
         } catch (e) {
           saved.compareError = (e as Error).message
           round.refused = e instanceof NoticeRefused
         }
       } finally {
         // 뒤에서 실패해도 이미 고친 것은 회차의 결과에 센다
+        round.closed = writing.closed
         round.checked = writing.checked
         round.lines = writing.lines
         tellAlerts(writing)
@@ -688,7 +701,7 @@ export async function refresh(repo: string, file: string, auto: boolean, preview
       if (!preview && !result.skipped && !(auto && result.busy))
         saveSummary(repo, loaded, {
           round: round.id,
-          closed: result.closed?.length,
+          closed: (result.closed?.length ?? 0) + (round.closed ?? 0),
           checked: round.checked,
           // Orca 의 거절은 GitHub 조회의 시한이 아니라 회차의 시한으로 본다
           error: failReason(result.error ?? result.unlisted, !result.error && round.refused && result.unlisted === loaded?.conditions?.compareError ? deadline : until),
@@ -736,8 +749,11 @@ const seen = (at?: number) => (at ? new Date(at).toLocaleString("ko-KR", { timeZ
 export function askLines(state: State, now: number, units: Unit[] = []): string[] {
   const { ask, held, missed } = questions(state, now)
   const stuck = stuckIssues(units, now)
+  const list = state.conditions
+  const first = list?.first && !list.error && !list.compareError ? list.first : null
   return [
     `BOARD-ASK 물을 후보 ${ask.length}, ${stuck.length ? `대조하지 못한 이슈 ${stuck.length}, ` : ""}뺀 후보 ${held.length}, 읽지 못한 대상 ${missed.length}`,
+    ...(first && list ? [`첫 목록 ${first.id} 사용자가 답한 뒤에만 조건으로 닫기를 시작한다`, ...conditionLines(list, seen(list.at))] : []),
     ...stuck.map((rows) => `대조 ${rows[0].url} 여러 번 알렸지만 답이 없다. 머지된 PR ${prCount(rows)}개, 읽지 않은 댓글 ${rows.reduce((sum, one) => sum + one.comments.length, 0)}건`),
     ...ask.flatMap((c) => [`후보 ${c.key} ${c.reason}`, ...holdLines(c)]),
     ...held.map((c) => `뺌 ${c.key} ${c.reason} · 마지막 확인 ${seen(c.at) || "없음"}`),
@@ -808,6 +824,8 @@ export async function main(argv: string[], auto = false): Promise<number> {
     else if (!auto && values.ask) {
       if (result.skipped || result.error) console.log("BOARD-REFRESH", result.skipped ?? result.error)
       const state = result.state ?? refreshStore(file, repo).read()
+      if (state.conditions?.first && conditionMode(repo) !== "old") delete state.conditions.first
+      if (state.conditions?.first && closeByConditions(repo) !== "on") delete state.conditions.first
       console.log([...auditText(overview(repo, file, state, result.applied, !!values["dry-run"])), ...askLines(state, Date.now(), sentUnits(repo))].join("\n"))
     } else if (!auto) {
       console.log("BOARD-REFRESH", result.skipped ?? result.error ?? "후보 " + result.state?.candidates.length)

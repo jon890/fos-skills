@@ -4,21 +4,22 @@
 // 확실하지 않으면 아무것도 보내지 않고 알린다. 새로 고침의 쓰기는 설정이 켜져 있고 사용자의 첫 답이 있을 때만 하고, 보낼 때마다 다시 본다.
 // 기록은 회차 잠금 안에서만 쓴다. 이슈를 고칠 때는 그 안에서 저장소의 인계 잠금, 이슈의 맡음 잠금을 이 차례로 잡는다.
 import { createHash, randomUUID } from "node:crypto"
-import { checkOwner, issueConditions, issueRef, markConditions, type Revision } from "../../core/issue-text.ts"
+import { checkOwner, closeStamp, closeToken, withheldComment, issueConditions, issueRef, markConditions, type Revision } from "../../core/issue-text.ts"
 import { deliverNotice } from "../coordinator/run-notice.ts"
 import { claimBody, claimText, issueClaimLock, judgeClaims, parseMarker, sameSide, type ClaimState } from "../distribution/claims.ts"
 import { lockFile } from "../distribution/handoff-records.ts"
 import type { SelfMac } from "../distribution/machine-policy.schema.ts"
 import { loadMachinePolicy } from "../distribution/multi-mac-policy.ts"
-import { saveText, savedText } from "../fs.ts"
+import { saveText } from "../fs.ts"
 import { BODY_READ, readIssueBody, readIssueNow, type IssueBody, type IssueNow } from "../github/condition-query.ts"
 import { withGhCaller } from "../github/gh-caller.ts"
 import { Deferred, lockBefore, pointsOf, Refused, type Gate, type RefreshBudget } from "../github/refresh-budget.ts"
 import { stateFile } from "../state-layout.ts"
-import { parseChecks, type Attempt, type CheckRecord, type Checks } from "./issue-check.schema.ts"
+import { type Attempt, type CheckRecord, type Checks } from "./issue-check.schema.ts"
 import type { Comparison, Conditions, Fresh, Known } from "./issue-conditions.ts"
 import type { CanWrite } from "./issue-evidence.ts"
-import { closeByConditions } from "./issues.ts"
+import { closeByConditions, withIssueLock, conditionMode, readChecks, readIssues, writeIssues, issueLinks } from "./issues.ts"
+export { readChecks } from "./issues.ts"
 import { hash, peerById, tellPeer } from "./refresh-state.ts"
 
 // 한 회차에 고치는 이슈 수와, 새 이슈를 시작할 때 남아 있어야 하는 시간
@@ -32,11 +33,6 @@ const CALL_MS = 1_500
 const file = (repo: string) => stateFile(repo, "issue-conditions.json")
 const sha = (body: string): string => createHash("sha256").update(body).digest("hex")
 
-export function readChecks(repo: string): Checks {
-  const text = savedText(file(repo))
-  return text === null ? { records: [], claims: {}, told: {}, restored: [] } : parseChecks(JSON.parse(text))
-}
-
 // 첫 답은 여기서 바꾸지 않는다. 회차가 도는 사이 지워진 답을 되살리지 않게 파일의 값을 그대로 둔다
 function saveChecks(repo: string, data: Checks): void {
   const { start } = readChecks(repo)
@@ -44,9 +40,27 @@ function saveChecks(repo: string, data: Checks): void {
   saveText(file(repo), JSON.stringify({ ...(start ? { start } : {}), ...rest }))
 }
 
+// 설정을 껐을 때 회차 잠금 안에서 실행한다. 되돌리기 기록은 그대로 둔다
+export async function resetConditions(repo: string) {
+  if (!readChecks(repo).start && !readIssues(repo).conditionsStarted) return
+  await withIssueLock(repo, () => {
+    if (closeByConditions(repo) !== "off") return
+    const data = readChecks(repo)
+    const issues = readIssues(repo)
+    if (data.start) {
+      delete data.start
+      saveText(file(repo), JSON.stringify(data))
+    }
+    if (issues.conditionsStarted) {
+      delete issues.conditionsStarted
+      writeIssues(repo, issues)
+    }
+  })
+}
+
 // 이 저장소의 이슈를 지금 바꿔도 되는가. 설정이 꺼졌거나, 읽지 못했거나, 첫 답이 없거나, 사용자가 뺀 이슈면 거짓이다
 export function mayChange(repo: string, key?: string): boolean {
-  if (closeByConditions(repo) !== "on") return false
+  if (conditionMode(repo) !== "started") return false
   const { start } = readChecks(repo)
   return !!start && (key === undefined || !start.except.includes(key))
 }
@@ -121,9 +135,10 @@ const kst = (at: string): string => new Date(at).toLocaleString("ko-KR", { timeZ
 const numberOf = (url: string): number => issueRef(url, "")!.number
 
 // 허락은 호출 장부의 잠금을 얻고 보내기 직전에 본다. 잠금을 기다리는 사이 설정이 꺼질 수 있다
-function write(work: Work, key: string, args: string[], after?: Gate["after"]) {
+function write(work: Work, key: string, args: string[], after?: Gate["after"], beforeSend?: () => void) {
   const ready = () => {
     if (!work.allowed(key)) throw new Stopped("설정이 꺼졌거나 사용자의 첫 답이 없어 이슈를 바꾸지 않는다")
+    beforeSend?.()
   }
   return work.budget.rest(args, { after, ready })
 }
@@ -392,17 +407,141 @@ const attemptOf = (now: IssueNow, { body, changed }: { body: string; changed: st
   texts: changed,
 })
 
+// 완료 댓글과 잠깐 맡은 댓글은 회차 사이에 달거나 지울 수 있다. 그 밖의 변경은 닫기를 멈춘다
+function snapshot({ now, proof }: Fresh, token: string) {
+  const { issue, comments, history } = now
+  return hash([issue.body, issue.title, issue.reopened, history, proof, comments.comments.filter((c) => closeToken(c.body) !== token && !parseMarker(c.body)?.short)])
+}
+
+function markClosed(work: Work, data: Checks, record: CheckRecord) {
+  const issues = readIssues(work.repo)
+  const closure = (issues.closures[record.issue] ??= {})
+  closure.closed = true
+  closure.reason = "completed"
+  delete closure.hold
+  writeIssues(work.repo, issues)
+  record.close!.closed = new Date().toISOString()
+  saveChecks(work.repo, data)
+}
+
+// 사람이 고친 댓글은 덮지 않는다. 응답을 잃었으면 같은 표지를 찾고, 고쳤다고 확인한 뒤에만 취소를 적는다
+async function cancelClose(work: Work, data: Checks, record: CheckRecord, now: IssueNow) {
+  const c = record.close!
+  const matches = now.comments.comments.filter((one) => one.login === c.login && closeToken(one.body) === c.token)
+  if (matches.length > 1 || (c.sent && !matches.length)) throw new Error("앞서 보낸 완료 댓글을 한 건으로 확인하지 못했다")
+  const comment = matches[0]
+  if (comment?.body === c.body) {
+    if (c.login !== now.login || (c.comment && c.comment !== comment.id)) throw new Error("완료 댓글의 작성자나 번호가 달라졌다")
+    const side = await sideOf(work, now)
+    if (side.state.pending || (side.state.holder && !mine(side))) throw new Error("다른 쪽이 맡았거나 넘기는 중이다")
+    const changed = await write(work, record.issue, ["-X", "PATCH", `repos/${work.slug}/issues/comments/${comment.id}`, "-f", "body=" + withheldComment(c.token)])
+    if (changed.status !== 200) throw new Error("완료 댓글을 고치지 못했다")
+    c.comment = comment.id
+  }
+  c.cancelled = true
+  saveChecks(work.repo, data)
+}
+
+async function finishClose(work: Work, data: Checks, record: CheckRecord, fresh: Fresh, judge: Comparison["judge"]): Promise<boolean> {
+  const key = record.issue
+  const save = () => saveChecks(work.repo, data)
+  const endpoint = `repos/${work.slug}/issues/${numberOf(record.url)}`
+  if (!record.close) {
+    const token = randomUUID()
+    const reasons = fresh.evidence!.map(({ text, prs }) => `- ${text}: ${prs.length ? prs.map((n) => "#" + n).join(" ") : "이미 체크됨"}`)
+    const body = ["완료 조건을 확인했습니다.", ...reasons, `기록 ${record.id} · 되돌리기: \`orch board conditions undo ${record.id}\``, closeStamp(token)].join("\n\n")
+    record.close = { token, login: fresh.now.login, reopened: fresh.now.issue.reopened, snapshot: snapshot(fresh, token), evidence: fresh.evidence, body }
+    delete record.pendingClose
+    save()
+  }
+  const c = record.close
+  const find = (now: IssueNow) => now.comments.comments.filter((one) => one.login === c.login && closeToken(one.body) === c.token)
+  const same = (one: Fresh) => one.now.open && one.now.authored && one.now.login === c.login && one.row?.close && !one.marks.length && snapshot(one, c.token) === c.snapshot
+  if (c.login !== fresh.now.login) throw new Error("완료 댓글을 쓴 계정이 달라졌다")
+  const matches = find(fresh.now)
+  if (matches.length > 1 || (c.sent && !matches.length)) throw new Error("앞서 보낸 완료 댓글을 한 건으로 확인하지 못했다")
+  if (matches.length) {
+    c.comment = matches[0].id
+    save()
+  } else {
+    if (!same(fresh)) {
+      await cancelClose(work, data, record, fresh.now)
+      return false
+    }
+    c.sent = true
+    save()
+    const posted = await write(work, key, [endpoint + "/comments", "-f", "body=" + c.body]).catch((e: unknown) => {
+      if (unsent(e)) {
+        delete c.sent
+        save()
+      }
+      throw e
+    })
+    const id = Number((posted.body as { id?: number })?.id)
+    if (posted.status !== 201 || !Number.isSafeInteger(id)) {
+      if (posted.status >= 400 && posted.status < 500) {
+        delete c.sent
+        save()
+      }
+      throw new Error("완료 댓글을 확인하지 못했다")
+    }
+    c.comment = id
+    save()
+  }
+  const last = await judge(key, true)
+  // PR 과 권한을 다시 읽는 사이에도 사람이 이슈를 고칠 수 있다
+  last.now = await readIssueNow(work.slug, numberOf(record.url), query(work))
+  const comment = find(last.now)
+  const link = issueLinks(work.repo, [key]).get(key)!
+  const ready = link.kind === "none" || (link.kind === "linked" && !link.hold)
+  if (comment.length !== 1 || comment[0].id !== c.comment) throw new Error("완료 댓글을 다시 확인하지 못했다")
+  if (!same(last) || !ready || comment[0].body !== c.body || !mine(await sideOf(work, last.now))) {
+    await cancelClose(work, data, record, last.now)
+    return false
+  }
+  const forget = () => {
+    delete c.requested
+    save()
+  }
+  const done = await write(work, key, ["-X", "PATCH", endpoint, "-f", "state=closed", "-f", "state_reason=completed"], undefined, () => {
+    c.requested = true
+    save()
+  }).catch((e: unknown) => {
+    if (unsent(e) && c.requested) forget()
+    throw e
+  })
+  if (done.status >= 400 && done.status < 500) forget()
+  if (done.status !== 200 || (done.body as { state?: string })?.state !== "closed") throw new Error("닫은 결과를 확인하지 못했다")
+  markClosed(work, data, record)
+  return true
+}
+
 // 이슈 하나의 끝난 조건에 체크를 넣는다. judge 는 이슈와 근거 PR 을 새로 읽어 판정한다
-async function checkIssue(work: Work, data: Checks, key: string, judge: (key: string) => Promise<Fresh>): Promise<{ record?: CheckRecord; fresh?: Fresh; after?: IssueBody; hold?: string }> {
+async function checkIssue(
+  work: Work,
+  data: Checks,
+  key: string,
+  judge: (key: string) => Promise<Fresh>,
+): Promise<{ closed?: CheckRecord; record?: CheckRecord; fresh?: Fresh; after?: IssueBody; hold?: string }> {
   return await inLocks(work, key, async () => {
     let fresh = await judge(key)
-    if (!fresh.marks.length) return { fresh, hold: "새로 읽으니 채울 조건이 없다" }
+    if (!fresh.marks.length && !fresh.row?.close) return { fresh, hold: "새로 읽으니 채울 조건이 없다" }
     try {
       const refused = await takeHold(work, data, key, fresh.now.issue.url, fresh.now, async () => (fresh = await judge(key)).now)
       if (refused) return { hold: refused }
       const { issue } = fresh.now
       const next = markConditions(issue.body, fresh.marks, true)
-      if (!next.changed.length) return { fresh, hold: "새로 읽으니 채울 조건이 없다" }
+      if (!next.changed.length) {
+        if (!fresh.row?.close) return { fresh, hold: "새로 읽으니 닫을 수 없다" }
+        let prior = data.records.find((r) => r.issue === key && r.state === "done" && (r.pendingClose || (r.close && !r.close.closed && !r.close.cancelled)))
+        if (!prior) {
+          prior = { id: newId(data.records), issue: key, url: issue.url, state: "done", at: new Date().toISOString(), marks: [] }
+          data.records.push(prior)
+        }
+        const closed = await finishClose(work, data, prior, fresh, judge)
+        if (closed) fresh.now.open = false
+        return closed ? { fresh, closed: prior } : { fresh, hold: "닫기 직전에 이슈가 바뀌었다" }
+      }
       const marks = fresh.marks.filter((mark) => next.changed.includes(mark.text))
       const record: CheckRecord = {
         id: newId(data.records),
@@ -411,6 +550,7 @@ async function checkIssue(work: Work, data: Checks, key: string, judge: (key: st
         state: "writing",
         at: new Date().toISOString(),
         marks,
+        pendingClose: fresh.row?.close,
         write: { ...attemptOf(fresh.now, next), checked: true },
       }
       data.records.push(record)
@@ -421,6 +561,19 @@ async function checkIssue(work: Work, data: Checks, key: string, judge: (key: st
         save()
       })
       const { end, now } = await settle(work, data, record)
+      if (end === "done" && record.pendingClose && now.body === next.body) {
+        try {
+          const latest = await judge(key)
+          if (latest.row?.close && latest.proof === fresh.proof && latest.now.issue.body === next.body && !latest.marks.length && (await finishClose(work, data, record, latest, judge))) {
+            latest.now.open = false
+            return { record, closed: record, fresh: latest }
+          }
+          delete record.pendingClose
+          save()
+        } catch (e) {
+          return { record, fresh, after: now, hold: (e as Error).message }
+        }
+      }
       return end === "done" ? { record, fresh, after: now } : { fresh, after: now, hold: end === "held" ? record.alert!.text : "보낸 체크를 편집 기록에서 아직 확인하지 못했다" }
     } finally {
       await release(work, data, key)
@@ -450,6 +603,7 @@ export type Round = {
   // 알릴 메인 Run. 없으면 기록에만 남는다
   run: string | null
   // 이번에 체크한 조건 수와 화면에 낼 줄
+  closed?: number
   checked: number
   lines: string[]
   // 이번에 고친 이슈
@@ -462,6 +616,11 @@ const stops = (e: unknown): boolean => e instanceof Deferred || e instanceof Ref
 const note = (round: Round, record: CheckRecord) => {
   round.checked += record.marks.length
   round.lines.push(`ISSUE-CHECKED ${record.url} 조건 ${record.marks.length}개에 체크했다. 되돌리기: orch board conditions undo ${record.id}`)
+}
+
+function noteClosed(round: Round, record: CheckRecord) {
+  round.closed = (round.closed ?? 0) + 1
+  round.lines.push(`ISSUE-CLOSED ${record.url} 되돌리기: orch board conditions undo ${record.id}`)
 }
 
 // 앞 회차가 끝내지 못한 쓰기와 남은 맡음 댓글을 먼저 정리한다. 사람의 글이 가려져 있을 수 있어 목록을 만들기 전에 한다
@@ -479,6 +638,28 @@ export async function resumeChecks(round: Round): Promise<void> {
       console.error(`${record.id} 를 이어 처리하지 못했다:`, (e as Error).message)
     }
   }
+  for (const record of data.records.filter((r) => r.close?.sent && !r.close.closed && !r.close.cancelled && work.allowed(r.issue))) {
+    if (!enough(round)) return
+    try {
+      await inLocks(work, record.issue, async () => {
+        const now = await readIssueNow(work.slug, numberOf(record.url), query(work))
+        const c = record.close!
+        if (now.issue.reopened !== c.reopened || (!now.open && !c.requested)) {
+          await cancelClose(work, data, record, now)
+        } else if (!now.open) {
+          markClosed(work, data, record)
+          noteClosed(round, record)
+        } else if (c.requested) {
+          delete c.requested
+          saveChecks(work.repo, data)
+        }
+      })
+    } catch (e) {
+      if (stops(e)) return
+      round.touched.add(record.issue)
+      console.error(`${record.id} 의 닫기 결과를 확인하지 못했다:`, (e as Error).message)
+    }
+  }
   for (const key of Object.keys(data.claims).filter((one) => work.allowed(one))) {
     if (!enough(round)) return
     await inLocks(work, key, () => release(work, data, key)).catch(() => {})
@@ -490,17 +671,33 @@ export async function applyChecks(round: Round, found: Comparison): Promise<void
   const { work, data, saved } = round
   if (!mayChange(work.repo)) return
   const tried = (saved.tried ??= {})
-  const ready = found.ready()
+  // 새 조건이나 할 일이 생긴 이슈는 닫기 대상에서 빠져 finishClose 로 들어가지 않는다
+  for (const record of data.records) {
+    const key = record.issue
+    if (round.touched.has(key) || !record.close || record.close.closed || record.close.cancelled || !work.allowed(key) || saved.rows.some((row) => row.key === key && row.close)) continue
+    if (!enough(round) || round.touched.size >= CHECK_MAX) return
+    round.touched.add(key)
+    try {
+      await inLocks(work, key, async () => {
+        const now = await readIssueNow(work.slug, numberOf(record.url), query(work))
+        if (now.open) await cancelClose(work, data, record, now)
+      })
+    } catch (e) {
+      if (stops(e)) return
+      console.error(`${record.id} 완료 댓글을 고치지 못했다:`, (e as Error).message)
+    }
+  }
+  const ready = found.ready().filter((key) => !data.records.some((r) => r.issue === key && (r.write || (r.state === "undone" && r.close?.closed && !r.close.reverted))))
   for (const key of Object.keys(tried)) if (!ready.includes(key)) delete tried[key]
   for (const key of ready.filter((one) => work.allowed(one) && !round.touched.has(one)).sort((a, b) => (tried[a]?.at ?? 0) - (tried[b]?.at ?? 0))) {
     if (round.touched.size >= CHECK_MAX || !enough(round)) break
     round.touched.add(key)
     try {
       const done = await checkIssue(work, data, key, found.judge)
-      if (done.record) {
-        note(round, done.record)
-        delete tried[key]
-      } else tried[key] = { at: Date.now(), hold: done.hold! }
+      if (done.record) note(round, done.record)
+      if (done.closed) noteClosed(round, done.closed)
+      if (done.hold) tried[key] = { at: Date.now(), hold: done.hold }
+      else delete tried[key]
       if (done.fresh) found.update(done.fresh, done.after, knownChecks(data)(key))
     } catch (e) {
       tried[key] = { at: Date.now(), hold: (e as Error).message }
@@ -508,6 +705,37 @@ export async function applyChecks(round: Round, found: Comparison): Promise<void
     }
   }
   tellHolders(round)
+}
+
+// 다시 열린 뒤 또 닫힌 이슈도 세기 위해 새로 읽은 목록을 닫기 전에 본다
+export function reportWeek({ work, data, run, saved }: Round) {
+  const start = data.start
+  if (!start || start.reported || !mayChange(work.repo)) return
+  const closed = data.records.filter((r) => r.close?.closed && Date.parse(r.close.closed) >= Date.parse(start.at))
+  const open = new Set(saved.rows.map((row) => row.key))
+  let changed = false
+  for (const record of closed) {
+    const c = record.close!
+    if (!c.manual && !c.opened && record.state === "done" && open.has(record.issue)) {
+      c.manual = true
+      changed = true
+    }
+  }
+  if (changed) saveChecks(work.repo, data)
+  if (!run || Date.now() - Date.parse(start.at) < 7 * 86400000) return
+  const current = readChecks(work.repo)
+  if (current.start?.list !== start.list) return
+  current.start.reported = true
+  saveText(file(work.repo), JSON.stringify(current))
+  const sent = deliverNotice(
+    run,
+    "BOARD-REFRESH",
+    `조건으로 닫기 첫 주 결과. 닫은 이슈 ${closed.length}건, 되돌린 이슈 ${closed.filter((r) => r.close?.reverted).length}건, 사람이 다시 연 이슈 ${closed.filter((r) => r.close?.manual).length}건`,
+  )
+  if (!sent.ok && !sent.unconfirmed) {
+    delete current.start.reported
+    saveText(file(work.repo), JSON.stringify(current))
+  }
 }
 
 // 다른 인스턴스가 맡은 이슈에 끝난 조건이 있으면 등록한 상대에게 한 번 알린다. 보내기 전에 적어, 도착을 모르는 알림을 되풀이하지 않는다
@@ -540,11 +768,57 @@ export function tellAlerts({ work: { repo }, data, run }: Pick<Round, "work" | "
 
 // ---- 되돌리기 ----
 
+// 체크를 뺀 기록과 다시 연 기록을 나눈다. 다시 열기나 댓글을 고치다 끊겨도 본문은 다시 보내지 않는다
+async function reopen(work: Work, data: Checks, record: CheckRecord) {
+  const c = record.close!
+  const key = record.issue
+  const save = () => saveChecks(work.repo, data)
+  await inLocks(work, key, async () => {
+    const read = () => readIssueNow(work.slug, numberOf(record.url), query(work))
+    let now = await read()
+    const reread = async () => (now = await read())
+    try {
+      const refused = await takeHold(work, data, key, record.url, now, reread)
+      if (refused) throw new Error(refused)
+      if (!now.open && !c.opened && now.issue.reopened === c.reopened) {
+        const result = await write(work, key, ["-X", "PATCH", `repos/${work.slug}/issues/${numberOf(record.url)}`, "-f", "state=open"])
+        if (result.status !== 200 || (result.body as { state?: string })?.state !== "open") throw new Error("다시 열었는지 확인하지 못했다")
+      } else if (!now.open && !c.opened) throw new Error("그 뒤 다시 닫힌 이슈라 열지 않았다")
+      c.opened = true
+      save()
+      const comment = now.comments.comments.find((one) => one.id === c.comment && one.login === c.login && closeToken(one.body) === c.token)
+      if (!comment) throw new Error("되돌린 사실을 적을 완료 댓글을 찾지 못했다")
+      const body = c.body.replace(closeStamp(c.token), "이 기록을 되돌렸습니다.\n\n" + closeStamp(c.token))
+      if (comment.body !== body) {
+        if (comment.body !== c.body) throw new Error("완료 댓글이 바뀌어 고치지 않았다")
+        const result = await write(work, key, ["-X", "PATCH", `repos/${work.slug}/issues/comments/${c.comment}`, "-f", "body=" + body])
+        if (result.status !== 200) throw new Error("완료 댓글을 고치지 못했다")
+      }
+      c.reverted = true
+      save()
+    } finally {
+      await release(work, data, key)
+    }
+  })
+}
+
 // 이 기록이 넣은 체크만 뺀다. say 는 사용자에게 보일 결과를 화면에 낸다. 중간에 끊기면 같은 명령이 남은 것만 한다
 export async function undoCheck(work: Work, data: Checks, id: string, say: (lines: string[]) => void): Promise<boolean> {
-  const key = data.records.find((one) => one.id === id)?.issue
+  const pending = data.records.find((r) => r.id === id)
+  const key = pending?.issue
+  if (pending?.close && !pending.close.closed && !pending.close.cancelled) {
+    await inLocks(work, pending.issue, async () => {
+      const now = await readIssueNow(work.slug, numberOf(pending.url), query(work))
+      if (!now.open && pending.close!.requested && now.issue.reopened === pending.close!.reopened) markClosed(work, data, pending)
+      else await cancelClose(work, data, pending, now)
+    })
+  }
   const { ok, lines } = await undoRecord(work, data, id)
   const record = data.records.find((one) => one.id === id)
+  if (ok && record?.close?.closed && !record.close.reverted) {
+    await reopen(work, data, record)
+    lines.push(`${record.url} 다시 열고 완료 댓글에 되돌렸다고 적었다`)
+  }
   if (record && unseen(record)) {
     say([`${record.url} ${record.alert!.text}`, ...lines])
     // 부른 사람이 화면에서 보았으므로 메인 세션에 또 알리지 않는다. 내기 전에 끊기면 적지 않아 다음에 다시 낸다
@@ -582,6 +856,7 @@ async function undoRecord(work: Work, data: Checks, id: string): Promise<{ ok: b
   return await inLocks(work, key, async () => {
     let now = await readIssueNow(work.slug, numberOf(url), query(work))
     const read = async () => (now = await readIssueNow(work.slug, numberOf(url), query(work)))
+    if (record.close?.closed && !now.open && now.issue.reopened !== record.close.reopened) return { ok: false, lines: ["그 뒤 다시 닫힌 이슈라 체크를 빼지 않았다"] }
     // 그 뒤에 사람이 뺐다가 다시 넣은 체크는 사람의 것이라 두고, 글이나 설명이 바뀐 조건도 건드리지 않는다
     const plan = () => {
       const ours = record.marks.filter((mark) => checkOwner(now.history?.edits ?? [], record.edit, mark.text) !== "gone")
@@ -629,16 +904,17 @@ const SHOWN = 10
 // 바꾼 기록과 사람이 볼 것. 최근 기록부터 낸다. 끝내지 못한 쓰기는 설정을 꺼도 보인다
 export function checkLines({ records, claims }: Checks): string[] {
   const state = { writing: "체크를 넣다 끊김", done: "체크함", undoing: "되돌리다 끊김", undone: "되돌림" }
-  const urgent = records.filter((one) => one.alert || one.write)
+  const urgent = records.filter((one) => one.alert || one.write || (one.close && !one.close.cancelled && (!one.close.closed || (one.state === "undone" && !one.close.reverted))))
   const rest = records.filter((one) => !urgent.includes(one)).slice(-SHOWN)
   const line = (one: CheckRecord) => {
-    const prs = [...new Set(one.marks.flatMap((mark) => mark.prs))]
-    return `${state[one.state]} ${one.id} ${one.url} 조건 ${one.marks.length}개(PR ${prs.map((n) => "#" + n).join(" ")}) ${kst(one.undoneAt ?? one.at)}`
+    const prs = [...new Set((one.close?.evidence ?? one.marks).flatMap((mark) => mark.prs))]
+    const label = one.close?.closed ? (one.close.reverted ? "다시 열었음" : one.state === "undone" ? "다시 열기 미완료" : "닫음") : one.close && !one.close.cancelled ? "닫기 미완료" : state[one.state]
+    return `${label} ${one.id} ${one.url} 조건 ${one.marks.length}개(PR ${prs.map((n) => "#" + n).join(" ")}) ${kst(one.undoneAt ?? one.at)}`
   }
   return [
     ...[...urgent.reverse(), ...rest.reverse()].flatMap((one) => [
       line(one),
-      ...one.marks.map((mark) => `  조건(PR ${mark.prs.map((n) => "#" + n).join(" ")}): ${mark.text}`),
+      ...(one.close?.evidence ?? one.marks).map((mark) => `  조건(PR ${mark.prs.map((n) => "#" + n).join(" ")}): ${mark.text}`),
       ...(one.alert ? [`  ${one.alert.text}`] : []),
       ...(one.write ? [`  다음 새로 고침이 이어 간다. 설정을 껐으면 orch board conditions undo ${one.id} 로 정리한다`] : []),
     ]),

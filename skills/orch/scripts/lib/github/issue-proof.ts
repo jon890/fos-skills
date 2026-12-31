@@ -104,7 +104,7 @@ export async function readIssueProof(slug: string, number: number, query: (text:
     } else if (comments !== null) throw new Error("이슈 댓글을 읽지 못했다")
     if (issue.timelineItems) {
       for (const event of issue.timelineItems.nodes) {
-        if (event.__typename === "ReopenedEvent") proof.reopened = { id: event.id!, at: event.createdAt! }
+        if (event.__typename === "ReopenedEvent" && (!proof.reopened || Date.parse(event.createdAt!) >= Date.parse(proof.reopened.at))) proof.reopened = { id: event.id!, at: event.createdAt! }
         const pr = event.source
         if (pr?.__typename !== "PullRequest" || pr.state !== "MERGED" || !pr.mergedAt || pr.repository?.nameWithOwner.toLowerCase() !== slug.toLowerCase()) continue
         // 읽지 못한 PR 은 근거로 쓰지 않을 뿐이다. 그 PR 하나가 다른 근거까지 막지 않게 한다

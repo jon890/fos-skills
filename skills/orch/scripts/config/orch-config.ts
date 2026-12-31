@@ -286,6 +286,32 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     }
     report(existing)
     if (created) warn("설정 파일을 새로 만듦")
+    if (changes.some((change) => within("issues.close_by_conditions", change.names.join(".")))) {
+      try {
+        const { closeByConditions } = await import("../lib/board/issues.ts")
+        if (closeByConditions(repo) === "off") {
+          const { boardPath } = await import("../lib/board/board-file.ts")
+          const { refreshStore } = await import("../lib/board/refresh-state.ts")
+          const { lockBefore } = await import("../lib/github/refresh-budget.ts")
+          const { resetConditions } = await import("../lib/board/issue-check.ts")
+          const board = boardPath(repo)
+          if (existsSync(board)) {
+            const store = refreshStore(board, repo)
+            store.init()
+            await lockBefore(store.lock, Date.now() + 40000, async () => {
+              await resetConditions(repo)
+              const state = store.read()
+              if (state.conditions) {
+                delete state.conditions
+                store.save(state)
+              }
+            })
+          } else await resetConditions(repo)
+        }
+      } catch (error) {
+        warn(`설정은 저장했다. 첫 답을 지우지 못했다: ${(error as Error).message}`)
+      }
+    }
     // 이슈 기능을 켜는 순간의 기능 항목은 기존 항목으로 남겨 자동으로 만들지 않는다(docs/features/orch/issue-tracking/design.md 의 baseline)
     const issueChange = changes.find((change) => change.changed && within("issues.enabled", change.names.join(".")))
     if (issueChange) {

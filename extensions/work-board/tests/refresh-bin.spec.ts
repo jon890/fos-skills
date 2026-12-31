@@ -133,3 +133,12 @@ test("저장소를 주지 않거나 모르는 인자를 주면 2 로 끝난다",
     assert.match(stderr, /사용법/)
   }
 })
+
+for (const field of ["error", "unlisted"]) {
+  test(`메인 확인 중 앞 회차가 성공해도 요약을 못 남긴 이번 회차의 ${field} 오류를 보인다`, async () => {
+    const f = fixture()
+    const save = () => saveSummary(f.repo, null, { round: "앞 회차" })
+    const got = await within(f, world(), () => runRefresh(f.repo, said(JSON.stringify({ [field]: "조회 실패" }), "", save)))
+    assert.deepEqual([got.summary, got.reason], [null, "조회 실패"])
+  })
+}

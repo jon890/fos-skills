@@ -16,6 +16,7 @@
 // GitHub 호출: 만들기는 gh issue create, 닫기는 gh issue close, Project 는 gh project item-add, 나머지는 gh api 다.
 //   저장소 사실(lib/github/gh.ts 의 ghRepoFacts)만 공유 캐시를 쓰고 이슈 목록, 상태, 스펙 내용은 캐시 없이 읽는다.
 
+import { parseChecks, type Checks } from "./issue-check.schema.ts"
 import { randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
 import { isFeatureItem } from "../../core/feature-stages.ts"
@@ -170,6 +171,26 @@ export function closeByConditions(featureRepo: string): "on" | "off" | "unread" 
   }
 }
 
+export function readChecks(repo: string): Checks {
+  const text = savedText(stateFile(repo, "issue-conditions.json"))
+  return text === null ? { records: [], claims: {}, told: {}, restored: [] } : parseChecks(JSON.parse(text))
+}
+
+// 답을 잃었을 때 앞선 완료 닫기가 남은 조건을 지나치지 않게 한다
+export function conditionMode(repo: string): "old" | "started" | "blocked" {
+  const setting = closeByConditions(repo)
+  if (setting === "off") return "old"
+  if (setting === "unread") return "blocked"
+  try {
+    const marker = readIssues(repo).conditionsStarted
+    const { start } = readChecks(repo)
+    if (marker && marker !== start?.list) return "blocked"
+    return start ? "started" : "old"
+  } catch {
+    return "blocked"
+  }
+}
+
 // repo 에서 띄우는 worker 에게 끝낸 조건을 PR 에 적으라고 안내할지. 표식은 이슈와 같은 저장소의 PR 만 근거라, 다른 저장소의 이슈면 안내하지 않는다
 export function tellsConditions(repo: string, issue: string): boolean {
   return parseIssueUrl(issue)?.repo.toLowerCase() === repoIdentity(repo)?.toLowerCase() && closeByConditions(repo) === "on"
@@ -321,16 +342,16 @@ function createIssue(cwd: string, slug: string, title: string, body: string): { 
   return { ok: true, url }
 }
 
-function issueState(cwd: string, slug: string, number: number): { ok: true; state: string } | { ok: false; reason: string; failure?: GhFailure["kind"] } {
+function issueState(cwd: string, slug: string, number: number): { ok: true; state: string; author?: string } | { ok: false; reason: string; failure?: GhFailure["kind"] } {
   const done = github().issues.view(slug, number, { cwd, cache: false })
   if (!done.ok) {
     if (done.failure.kind === "parse") return { ok: false, reason: "이슈 응답이 JSON 이 아니다" }
     return { ok: false, reason: `이슈를 읽지 못했다: ${failLine(done.failure)}`, failure: done.failure.kind }
   }
-  const data = done.value as { state?: unknown; pull_request?: unknown } | null
+  const data = done.value as { state?: unknown; user?: { login?: string }; pull_request?: unknown } | null
   if (data === null) return { ok: false, reason: "이슈 응답이 JSON 이 아니다" }
   if (data.pull_request) return { ok: false, reason: "이슈가 아니라 PR 이다" }
-  return data.state === "open" || data.state === "closed" ? { ok: true, state: data.state } : { ok: false, reason: "이슈 상태를 읽지 못했다" }
+  return data.state === "open" || data.state === "closed" ? { ok: true, state: data.state, author: data.user?.login } : { ok: false, reason: "이슈 상태를 읽지 못했다" }
 }
 
 function addToProject(cwd: string, project: NonNullable<IssuesConfig["project"]>, url: string): string | null {
@@ -1619,16 +1640,27 @@ export function closeTarget(repo: string, key: string, data: IssuesData, reopene
     if (rec.source === "task") taskRepos.add(rowRepo)
   }
   const taskLinkProblem = () => ([...taskRepos].some((one) => !issuesConfig(one).linkFromTask) ? "설정 issues.link_from_task 가 꺼져 있다" : null)
+  const featureRepo = featureRepoOfRecord(repo, records[0], itemOfRecord(items, records[0]))
+  const mode = () => conditionMode(featureRepo)
+  const transition = () => {
+    const state = mode()
+    if (decision.reason !== "completed") return null
+    if (state === "blocked") return "설정이나 조건으로 닫기의 첫 답을 확인하지 못했다"
+    return state === "started" ? "조건으로 닫기를 시작한 저장소다" : null
+  }
+  const linkProblem = !m.ok ? m.reason : mismatch ? "이슈에 연결한 항목의 저장소를 확인하지 못했다" : taskLinkProblem()
   const snapshot = closeBoardSnapshot(board.items)
   return {
     decision,
     label: records[0].item ?? key,
     url,
     issue,
-    featureRepo: featureRepoOfRecord(repo, records[0], itemOfRecord(items, records[0])),
+    featureRepo,
+    mode,
     machine: m,
-    problem: !m.ok ? m.reason : mismatch ? "이슈에 연결한 항목의 저장소를 확인하지 못했다" : taskLinkProblem(),
-    taskLinkProblem,
+    linkProblem,
+    problem: transition() ?? linkProblem,
+    taskLinkProblem: () => transition() ?? taskLinkProblem(),
     allowed: (facts: Parameters<typeof taskRepoAllowed>[0], owner: string) => (taskRepos.size ? taskRepoAllowed(facts, owner) : repoAllowed(facts, owner)),
     boardUnchanged: () => {
       const fresh = readBoardItems(repo, false)
@@ -1675,7 +1707,7 @@ export function issueLinks(repo: string, keys: string[]): Map<string, IssueLink>
       const target = closeTarget(repo, key, data, !!data.closures[key]?.closed)
       const hold = !target
         ? "연결한 보드 항목이 끝나지 않았거나 확인하지 못했다"
-        : (target.problem ?? (target.decision.reason === "completed" ? null : "완료 없이 지운 보드 항목이 있어 기존 판정은 계획 안 함이다"))
+        : (target.linkProblem ?? (target.decision.reason === "completed" ? null : "완료 없이 지운 보드 항목이 있어 기존 판정은 계획 안 함이다"))
       return { kind: "linked", hold }
     }
     if (records.length) return { kind: "detached" }
@@ -1698,7 +1730,7 @@ function closeSharedIssue(repo: string, key: string): string[] {
     return [line]
   }
   if (!m.ok) return hold(m.reason)
-  if (target.problem) return hold(target.problem)
+  if (target.linkProblem) return hold(target.linkProblem)
   const allowed = target.allowed(ghRepoFacts(featureRepo, issue.repo), m.owner)
   if (!allowed.ok) return hold(allowed.reason)
   const state = issueState(featureRepo, issue.repo, issue.number)
@@ -1710,6 +1742,7 @@ function closeSharedIssue(repo: string, key: string): string[] {
     return []
   }
 
+  if (target.problem) return hold(target.problem)
   const cwd = featureRepo
   const context = { cwd, issue }
   const apiOptions = { cwd, cache: false, timeoutMs: NO_LIMIT_MS } as const
@@ -1719,6 +1752,7 @@ function closeSharedIssue(repo: string, key: string): string[] {
   }
   try {
     const login = currentLogin(cwd)
+    if (decision.reason !== "completed" && target.mode() !== "old" && state.author?.toLowerCase() !== login.toLowerCase()) return hold("지금 계정이 만든 이슈인지 확인하지 못했다")
     if (!permissionReader(context)(login)) return hold("이슈를 쓸 권한이 없다")
     const { state: ownership, comments } = readClaims(context)
     if (ownership.pending || (ownership.holder && !sameSide(ownership.holder, { login, mac: m.self.id }))) return hold(claimText(ownership))

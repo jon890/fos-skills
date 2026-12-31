@@ -38,7 +38,7 @@ export function failReason(error: string | undefined, until: number): string | u
 export type Outcome = { round: string; answers?: string[]; closed?: number; checked?: number; error?: string }
 
 // state 를 읽지 못한 실패면 null 을 준다. 그때 확인할 것의 수는 앞 요약의 값이다. 요약을 쓰지 못해도 이미 끝난 일을 실패로 만들지 않는다
-export function saveSummary(repo: string, state: Pick<State, "results" | "tasks" | "candidates"> | null, { round, answers, closed = 0, checked = 0, error }: Outcome): void {
+export function saveSummary(repo: string, state: Pick<State, "results" | "tasks" | "candidates" | "conditions"> | null, { round, answers, closed = 0, checked = 0, error }: Outcome): void {
   try {
     const now = Date.now()
     const at = new Date(now).toISOString()
@@ -53,7 +53,9 @@ export function saveSummary(repo: string, state: Pick<State, "results" | "tasks"
       closed,
       checked,
       comparing: prCount(waiting(units, now)),
-      confirm: state ? questions(state as State, now).ask.length + stuckIssues(units, now).length : (before?.confirm ?? 0),
+      confirm: state
+        ? questions(state as State, now).ask.length + Number(!!state.conditions?.first && !state.conditions.error && !state.conditions.compareError) + stuckIssues(units, now).length
+        : (before?.confirm ?? 0),
       ...(error ? { error } : {}),
     }
     saveText(file(repo), JSON.stringify(summary))

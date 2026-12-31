@@ -22,7 +22,7 @@ import {
 import type { RefreshBudget } from "../github/refresh-budget.ts"
 import type { Mark } from "./issue-check.schema.ts"
 import type { CanWrite } from "./issue-evidence.ts"
-import { BATCH, emptyAnswers, weight, WRITTEN } from "./issue-compare.ts"
+import { BATCH, isStuck, emptyAnswers, weight, WRITTEN } from "./issue-compare.ts"
 import type { Asked, Compare, IssueAnswers, Talk, Unit } from "./issue-compare.schema.ts"
 import { readRevertCommits, readRevertStates, type RevertState } from "./issue-reverts.ts"
 import { issueLinks, type IssueLink } from "./issues.ts"
@@ -41,6 +41,9 @@ export type ConditionRow = {
   other?: { mac: string; texts: string[] }
 }
 export type Conditions = {
+  // 처음 읽은 쌍만 기다린다. 새로 생긴 쌍은 다음 목록을 막지 않는다
+  initial?: string[]
+  first?: { id: string; omitted: string[] }
   // 목록을 끝까지 만든 시각
   at?: number
   // 마지막 회차가 끝나지 못한 이유. rows 는 앞 회차의 것이다
@@ -308,7 +311,7 @@ function marksOf(input: Judged, row: ConditionRow): Mark[] {
 }
 
 // 이슈 하나를 새로 읽어 판정한 결과
-export type Fresh = { now: IssueNow; marks: Mark[] }
+export type Fresh = { now: IssueNow; marks: Mark[]; row?: ConditionRow; evidence?: Mark[]; proof?: string }
 
 export type ConditionInput = {
   repo: string
@@ -330,6 +333,8 @@ export type ConditionInput = {
 
 // 목록을 만들며 읽은 것으로 대조할 자료를 고른다
 export type Comparison = {
+  // 아직 대조하지 않은 쌍과 댓글 자료의 id 목록
+  outstanding: () => string[]
   // 아직 대조하지 않은 PR 과 이슈의 쌍 수
   pairs: number
   // 지금도 물을 것만 남긴다. 이슈나 PR 이 바뀐 자료는 버리고 다음에 새로 고른다
@@ -339,7 +344,7 @@ export type Comparison = {
   // 체크를 넣을 조건이 있는 이슈의 열쇠
   ready: () => string[]
   // 이슈 하나와 근거 PR 을 새로 읽어 다시 판정한다
-  judge: (key: string) => Promise<Fresh>
+  judge: (key: string, final?: boolean) => Promise<Fresh>
   // 새로 읽은 이슈로 목록의 줄을 고친다. after 는 고친 뒤에 읽은 본문이고, 없으면 읽은 그대로다
   update: (fresh: Fresh, after: IssueBody | undefined, known: Known) => void
 }
@@ -391,7 +396,7 @@ export async function readConditions({ repo, slug, budget, canWrite, saved, save
     for (const one of new Set(logins)) if (one && !writers.has(one) && !denied.has(one)) ((await canWrite(one)) ? writers : denied).add(one)
   }
   const talks = new Map<number, IssueComments>()
-  const commits = readRevertCommits(repo, base)
+  let commits = readRevertCommits(repo, base)
   let stateOf: Judged["stateOf"] = () => "unknown"
   const checked = new Map<string, Known>()
   const inputOf = (issue: OpenIssue): Judged => {
@@ -521,22 +526,40 @@ export async function readConditions({ repo, slug, budget, canWrite, saved, save
     relist()
   }
 
-  const ready = () => last.flatMap(({ issue, row }) => (marksOf(inputOf(issue), row).length ? [row.key] : []))
+  const ready = () => last.flatMap(({ issue, row }) => (row.close || marksOf(inputOf(issue), row).length ? [row.key] : []))
 
-  const judgeOne = async (key: string): Promise<Fresh> => {
+  const judgeOne = async (key: string, final = false): Promise<Fresh> => {
     const now = await readIssueNow(slug, byKey.get(key)!.number, query, restored)
     const { issue } = now
     // 연결한 항목도 지금 보드에서 다시 본다
     links.set(key, issueLinks(repo, [key]).get(key)!)
     if (!now.open || !now.authored || now.login !== login) return { now, marks: [] }
-    // 근거로 쓸 PR 과 아직 읽지 않은 PR 을 새로 읽는다
-    const compared = Object.keys(answers[key]?.prs ?? {}).map(Number)
-    await load(issue.prs.filter((pr) => facts.get(pr.number)?.updatedAt !== pr.updatedAt || facts.get(pr.number)!.mark.claims.length || compared.includes(pr.number)).map((pr) => pr.number))
+    await load(issue.prs.map((pr) => pr.number))
+    if (known) checked.set(key, known(key))
     byKey.set(key, issue)
     talks.set(issue.number, now.comments)
-    await allow([...talkers(issue), ...marked(issue).flatMap((pr) => pr.writers ?? [])])
+    const accounts = [...talkers(issue), ...marked(issue).flatMap((pr) => pr.writers ?? [])]
+    if (final) {
+      commits = readRevertCommits(repo, now.base)
+      for (const account of new Set([login, ...accounts])) {
+        if (!account) continue
+        writers.delete(account)
+        denied.delete(account)
+        ;((await canWrite(account, true)) ? writers : denied).add(account)
+      }
+    } else await allow(accounts)
     const [{ row }] = await judge([issue])
-    return { now, marks: marksOf(inputOf(issue), row) }
+    const input = inputOf(issue)
+    const evidence = issueConditions(issue.body).boxes.map(({ text }) => {
+      const fill = row.fill.find((one) => one.text === text)
+      const saved = input.known?.get(text)
+      const ours = saved && checkOwner(now.history?.edits ?? [], saved.edit, text) === "ours"
+      return { text, prs: fill ? [fill.pr, ...(fill.with ?? [])] : ours ? saved.prs : [] }
+    })
+    if (row.written) evidence.push({ text: WRITTEN, prs: row.written })
+    // 댓글이나 라벨만 바뀌어도 갱신 시각은 달라진다
+    const proof = input.prs.map((pr) => ({ ...pr, updatedAt: undefined }))
+    return { now, row, evidence, proof: revOf(JSON.stringify([proof, input.link, evidence])), marks: marksOf(input, row) }
   }
 
   const update = ({ now }: Fresh, after: IssueBody | undefined, mine: Known) => {
@@ -548,7 +571,33 @@ export async function readConditions({ repo, slug, budget, canWrite, saved, save
     replace(issue, now.open && now.authored)
   }
 
-  return { ready, judge: judgeOne, update, pairs: targets.reduce((sum, one) => sum + needsOf(inputOf(one), denied).filter((need) => !need.whole).length, 0), keep, pick }
+  const outstanding = () =>
+    last.flatMap(({ issue, onlyTalk }) => {
+      const needs = needsOf(inputOf(issue), denied)
+      return needs.length ? needs.map((n) => n.id) : onlyTalk ? [issue.number + "-talk"] : []
+    })
+  return { outstanding, ready, judge: judgeOne, update, pairs: targets.reduce((sum, one) => sum + needsOf(inputOf(one), denied).filter((need) => !need.whole).length, 0), keep, pick }
+}
+
+// 대조하지 못한 이슈는 따로 보인다. 시작한 뒤에도 사용자가 뺀 이슈는 후보로만 둔다
+export function prepareList(saved: Conditions, found: Comparison, units: Unit[], except?: string[]) {
+  delete saved.first
+  let skipped = except ?? []
+  if (!except) {
+    const outstanding = new Set(found.outstanding())
+    saved.initial ??= [...outstanding]
+    const stuck = units.filter((u) => isStuck(u, Date.now()))
+    const waiting = saved.initial.filter((id) => outstanding.has(id))
+    if (waiting.some((id) => !stuck.some((u) => u.id === id))) return
+    skipped = [...new Set(stuck.filter((u) => waiting.includes(u.id)).map((u) => u.issue))]
+    saved.first = { id: revOf(JSON.stringify(saved.rows), JSON.stringify(skipped)).slice(0, 16), omitted: skipped }
+  } else delete saved.initial
+  for (const row of saved.rows)
+    if (skipped.includes(row.key)) {
+      row.close = false
+      row.fill = []
+      row.reasons.unshift(except ? "사용자가 첫 목록에서 뺐다" : "대조 답이 없어 첫 목록에서 뺐다")
+    }
 }
 
 // 화면과 명령에 내는 줄. 이유는 닫지 못하는 이슈에만 붙는다

@@ -39,6 +39,9 @@ export type Pr = {
 export type World = {
   body: string
   prs: Record<number, Pr>
+  closed?: boolean
+  // 체크만 확인하는 시나리오에서는 댓글에 끝나지 않은 일을 남긴다
+  pendingTask?: boolean
   reopened?: string
   // 이슈 본문의 편집 기록. 최근 것이 앞이고 맨 앞은 지금 본문이어야 한다. total 은 실제로 고친 횟수다
   edits?: { id?: string; at: string; body: string; deleted?: boolean }[]
@@ -122,7 +125,7 @@ function github(w: World) {
     return http(200, body)
   }
   const talk = () =>
-    w.comments.map((c) => ({
+    [...w.comments, ...(w.pendingTask ? [{ id: 99, login: w.viewer, body: "- [ ] 확인할 일", bot: false, editor: undefined, editedAt: undefined }] : [])].map((c) => ({
       databaseId: c.id,
       body: c.body,
       createdAt: MERGED,
@@ -147,6 +150,7 @@ function github(w: World) {
       return live(`${method} comment`, () => {
         const found = w.comments.find((c) => c.id === id)
         if (!found) return http(404, {})
+        if (method === "PATCH") found.body = body
         if (method === "DELETE") w.comments = w.comments.filter((c) => c !== found)
         return method === "DELETE" ? { ...http(204, null), stdout: "HTTP/2.0 204 No Content\r\n\r\n" } : http(200, { id, body: found.body })
       })
@@ -155,6 +159,13 @@ function github(w: World) {
         const next = Math.max(100, ...w.comments.map((c) => c.id)) + 1
         w.comments.push({ id: next, login: w.viewer, body })
         return http(201, { id: next })
+      })
+    const state = args.find((one) => one.startsWith("state="))?.slice(6)
+    if (state && method === "PATCH" && path.endsWith("/issues/7"))
+      return live("PATCH " + state, () => {
+        w.closed = state === "closed"
+        if (!w.closed) w.reopened = new Date().toISOString()
+        return http(200, { state })
       })
     assert.ok(method === "PATCH" && path.endsWith("/issues/7") && !args.some((one) => one.startsWith("state")), args.join(" "))
     return live("PATCH issue", () => {
@@ -174,14 +185,24 @@ function github(w: World) {
       if (/ issue\(number:7\)\{state /.test(q))
         return live("read now", () => {
           const events = [...(w.reopened ? [{ __typename: "ReopenedEvent", createdAt: w.reopened }] : []), ...Object.keys(w.prs).map((n) => crossed(Number(n)))]
-          repository.issue = { state: "OPEN", number: 7, url: ISSUE, title: "이슈 제목", updatedAt: "1", viewerDidAuthor: true, ...edited(w), comments: whole(talk()), timelineItems: whole(events) }
+          repository.issue = {
+            state: w.closed ? "CLOSED" : "OPEN",
+            number: 7,
+            url: ISSUE,
+            title: "이슈 제목",
+            updatedAt: "1",
+            viewerDidAuthor: true,
+            ...edited(w),
+            comments: whole(talk()),
+            timelineItems: whole(events),
+          }
           return answer(q, { rateLimit, viewer: { login: w.viewer }, repository })
         })
       if (/\{issue\(number:7\)\{body /.test(q)) return live("read body", () => answer(q, { rateLimit, repository: { issue: edited(w) } }))
       if (q.includes("viewer{login}")) {
         const events = [...(w.reopened ? [{ __typename: "ReopenedEvent", createdAt: w.reopened }] : []), ...Object.keys(w.prs).map((n) => crossed(Number(n)))]
         const issue = { number: 7, url: ISSUE, title: "이슈 제목", body: w.body, updatedAt: "1", viewerDidAuthor: true, timelineItems: whole(events) }
-        if (q.includes("issues(")) repository.issues = whole(q.includes(`createdBy:"${w.viewer}"`) ? [issue] : [])
+        if (q.includes("issues(")) repository.issues = whole(!w.closed && q.includes(`createdBy:"${w.viewer}"`) ? [issue] : [])
         return answer(q, { rateLimit, viewer: { login: w.viewer }, repository })
       }
       if (/p\d+:pullRequest/.test(q)) {
@@ -322,11 +343,11 @@ export function readOnly(f: ClaimFixture, w: World): void {
   assert.deepEqual(JSON.parse(readFileSync(f.state, "utf8")).calls ?? [], [])
 }
 
-// 첫 답을 받은 저장소로 만든다. 답을 적는 명령은 아직 없다
+// 첫 답과 체크 기록이 있는 파일
 export const CHECKS = (f: ClaimFixture) => join(f.repo, ".orch", "state", "issue-conditions.json")
 
 export function started(f: ClaimFixture, extra: Record<string, unknown> = {}): ClaimFixture {
-  writeFileSync(CHECKS(f), JSON.stringify({ start: { at: MERGED, list: "list-1", except: [] }, records: [], claims: {}, told: {}, ...extra }))
+  writeFileSync(CHECKS(f), JSON.stringify({ start: { at: new Date(NOW).toISOString(), list: "list-1", except: [] }, records: [], claims: {}, told: {}, ...extra }))
   return f
 }
 

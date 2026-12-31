@@ -374,6 +374,7 @@ test("쓰기 권한자가 지금 개정을 승인하면 외부 기여자의 근�
 
 // 닫지 않는 이유마다 하나. 두 회차를 돌려 닫기를 시작한 뒤에도 GitHub 에 쓰지 않는지 본다
 const holds: Record<string, { change: (w: World) => void; hold: RegExp }> = {
+  "다시 연 기록이 최신순이고 근거가 마지막으로 열기 전 글이면": { change: (w) => w.reopened.unshift({ id: "RE_2", at: "2026-12-22T00:00:00Z" }), hold: /다시 연 뒤에 쓴 완료 근거가 없다/ },
   "근거가 다시 열기 전에 쓴 글이면": { change: (w) => (w.reopened = [{ id: "RE_1", at: "2026-12-22T00:00:00Z" }]), hold: /다시 연 뒤에 쓴 완료 근거가 없다/ },
   "근거 PR 의 본문을 다시 열기 전에 썼으면": {
     change: (w) => {
@@ -828,4 +829,14 @@ test("앞 개정에 표식이 있으면 목록을 통째로 바꿔도 새로 넣
   assert.equal(insertedChecklist(LIST, "처음 쓴 글"), true)
   assert.equal(insertedChecklist(LIST, "<!-- orch-completion-checklist -->\n- [x] 옛 일"), false)
   assert.equal(insertedChecklist(LIST, "- 새 일 하나"), false)
+})
+
+test("다시 연 이슈의 기존 근거 닫기는 첫 답을 받기 전까지만 한다", async () => {
+  for (const started of [false, true]) {
+    const f = fixture({ config: { issues: { auto_close: true, close_by_conditions: true } } })
+    if (started) writeFileSync(join(f.repo, ".orch", "state", "issue-conditions.json"), JSON.stringify({ start: { at: AFTER, list: "a", except: [] }, records: [], claims: {}, told: {} }))
+    const w = world()
+    await rounds(f, w, 3)
+    assert.equal(closes(w), started ? 0 : 1)
+  }
 })

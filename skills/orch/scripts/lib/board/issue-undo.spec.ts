@@ -33,7 +33,7 @@ async function later(f: ClaimFixture, w: World, count = 1) {
 // 회차가 체크를 넣은 저장소와 그 기록 번호. 쓰기 기록은 비운다
 async function checked(extra: Partial<World> = {}) {
   const f = started(fixture())
-  const w: World = { ...world(extra), live: { calls: [] } }
+  const w: World = { ...world({ pendingTask: true, ...extra }), live: { calls: [] } }
   await rounds(f, w)
   const { id } = stored(f).records[0]
   w.live!.calls = []
@@ -564,3 +564,54 @@ test("새로 고침의 --show 는 체크한 기록의 번호와 근거 PR 을 �
   await undo()
   assert.match(await show(), new RegExp(`되돌림 ${id}`))
 })
+
+test("닫은 기록은 체크를 먼저 빼고 다시 연다. 응답을 놓쳐도 남은 일만 한다", async () => {
+  for (const step of ["PATCH issue", "PATCH open", "PATCH comment"]) {
+    const { w, undo } = await checked({ pendingTask: false })
+    assert.ok(w.closed)
+    w.live!.after = (name) => {
+      if (name === step) {
+        w.dead = true
+        throw new Error("응답 유실")
+      }
+    }
+    await undo()
+    w.dead = false
+    delete w.live!.after
+    const got = await undo()
+    assert.equal(got.code, 0, got.err + got.out)
+    assert.deepEqual(
+      w.live!.calls.filter((one) => one.startsWith("PATCH")),
+      ["PATCH issue", "PATCH open", "PATCH comment"],
+    )
+    assert.equal(w.body, BODY)
+    assert.equal(w.closed, false)
+    assert.match(w.comments[0].body, /되돌렸습니다/)
+  }
+})
+
+for (const resume of [false, true]) {
+  test(`완료 댓글 뒤 끊긴 사이 사람이 닫은 이슈는 ${resume ? "다음 회차를 거쳐" : "바로"} 되돌려도 열지 않는다`, async () => {
+    const f = started(fixture())
+    const w: World = { ...world({ body: DONE }), live: { calls: [] } }
+    w.live!.before = (name) => {
+      if (name === "read now" && w.live!.calls.filter((one) => one === "POST comment").length === 2) {
+        w.dead = true
+        throw new Error("완료 댓글 뒤 끊겼다")
+      }
+    }
+    await rounds(f, w)
+    const record = stored(f).records[0]
+    assert.ok(record.close?.comment)
+    assert.ok(!w.live!.calls.includes("PATCH closed"))
+    w.dead = false
+    delete w.live!.before
+    w.closed = true
+    if (resume) await later(f, w)
+    const got = await command(f, w, promptly, ["undo", record.id])
+    assert.equal(got.code, 0, got.err)
+    assert.ok(w.closed)
+    assert.ok(!w.live!.calls.includes("PATCH open"))
+    assert.ok(stored(f).records[0].close?.cancelled)
+  })
+}
