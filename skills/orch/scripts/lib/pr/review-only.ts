@@ -41,7 +41,10 @@ export function branchTarget(cwd: string, remote: string, ref: string, hints: Pa
   let host = parsed.host
   if (ssh) {
     if (!/^[a-z0-9][\w.-]*$/i.test(host)) return null
-    const result = run(["ssh", "-G", host], { cwd, timeoutMs: 3000 })
+    // SSH 설정의 Match user 조건도 실제 푸시와 같아야 한다.
+    const user = remote.trim().match(/^(?:ssh:\/\/)?([^@/]+)@/)?.[1]
+    if (user && !/^[\w.-]+$/.test(user)) return null
+    const result = run(["ssh", "-G", ...(user ? ["-l", user] : []), host], { cwd, timeoutMs: 3000 })
     const resolved = result.stdout.match(/^hostname (\S+)$/m)?.[1]
     if (result.code !== 0 || result.timedOut || !resolved) return null
     host = resolved.toLowerCase()

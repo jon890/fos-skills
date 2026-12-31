@@ -48,7 +48,20 @@ test("HTTPS 호스트와 같은 이름의 SSH 별칭은 원격 주소 형식에 
       assert.equal(lookup("https://reviewhost/org/app.git"), "켜짐")
       assert.deepEqual(calls, [])
       assert.equal(lookup("git@reviewhost:org/app.git"), "꺼짐")
-      assert.deepEqual(calls, [["ssh", "-G", "reviewhost"]])
+      assert.deepEqual(calls, [["ssh", "-G", "-l", "git", "reviewhost"]])
+    },
+  )
+})
+
+test("SSH 사용자에 따라 호스트가 달라지면 두 원격 주소 형식에서 모두 사용자 이름을 전달한다", () => {
+  withRun(
+    (argv) => {
+      const isGit = argv.join(" ") === "ssh -G -l git git.example"
+      return { ...success(null), stdout: isGit ? "hostname mirror.example\n" : "hostname git.example\n" }
+    },
+    () => {
+      for (const remote of ["git@git.example:org/app.git", "ssh://git@git.example/org/app.git"]) assert.equal(branchTarget(".", remote, head.ref, [])?.head.host, "mirror.example")
+      assert.equal(branchTarget(".", "git.example:org/app.git", head.ref, [])?.head.host, "git.example")
     },
   )
 })
