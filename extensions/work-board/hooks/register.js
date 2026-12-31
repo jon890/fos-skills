@@ -63,7 +63,7 @@ import { BOARD_NAME, LEGACY_BOARD_FILES } from "../../../modules/work-board/loca
 import { FOLDER_MARK, isWorkFolderName, NEW_FOLDER, OLD_FOLDER } from "../../../skills/orch/scripts/lib/work-folder.ts"
 import { byPriority } from "../../../modules/work-board/priority.ts"
 import { answeringDispatches, boardActivity } from "../../../modules/work-board/activity.ts"
-import { prRowsOf, rowMerged, liveRowText, rowViews } from "../../../modules/work-board/pr-rows.ts"
+import { prRowsOf, rowMerged, rowPaneText, liveRowText, rowViews } from "../../../modules/work-board/pr-rows.ts"
 import { linkedPrStatus, uniquePrRefs } from "../../../modules/work-board/pr-status.ts"
 import { compareFosPluginVersions } from "../../../modules/kit/fos-plugin-version.ts"
 import { boardFormatProblem } from "../../../modules/work-board/format.ts"
@@ -521,11 +521,16 @@ const PROGRESS = /^\s*(\d+)\s*\/\s*(\d+)\s*$/
 
 // 화면에 그릴 PR 줄. 머지된 줄이 둘 이상이면 한 줄로 묶여 맨 앞에 오고, 나머지는 표 순서다(modules/work-board/pr-rows.ts 의 rowViews). 줄의 글은 liveRowText 가 낸다
 // state 는 단계 줄과 같은 낱말이다: done(머지됨), todo(차례 전), now(그 밖의 미머지 줄)
-export function prRowLines(item, activities = new Map()) {
+export function prRowLines(item, activities) {
   return rowViews(item).map((view) =>
     view.kind === "merged-group"
       ? { key: "merged", id: null, text: view.text, state: "done" }
-      : { key: view.row.id, id: view.row.id, text: liveRowText(view.row, activities.get(view.row.id)), state: rowMerged(view.row) ? "done" : view.row.status === "차례 전" ? "todo" : "now" },
+      : {
+          key: view.row.id,
+          id: view.row.id,
+          text: activities ? liveRowText(view.row, activities.get(view.row.id)) : rowPaneText(view.row),
+          state: rowMerged(view.row) ? "done" : view.row.status === "차례 전" ? "todo" : "now",
+        },
   )
 }
 
