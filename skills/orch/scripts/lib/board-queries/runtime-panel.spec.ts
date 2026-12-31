@@ -218,3 +218,36 @@ test("기존 창처럼 승인과 겹치는 직접 단계는 한 번만 보이고
   assert.ok(broken.history.some((row) => row.title === "#7 검사"))
   assert.ok(broken.sources.작업)
 })
+
+test("최근 메시지 한도에 닿아도 원문과 반장이 확인된 질문은 답변할 수 있고 대상 불명은 막는다", async (t) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "panel-question-")))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  for (const dir of [".git", ".orch/state"]) mkdirSync(join(root, dir), { recursive: true })
+  writeFileSync(join(root, ".orch/board.json"), '{"items":[]}')
+  const run = "run_a"
+  const q = { id: "ask", type: "question", body: "결정: 계속할까요?", run_id: run, to_handle: "run:" + run, from_handle: "dispatch:ctx_a", thread_id: "ask" }
+  const ok = (result: unknown) => ({ code: 0, stderr: "", timedOut: false, stdout: JSON.stringify({ ok: true, result }) })
+  const read = (count: number, connected = true, body = q.body) =>
+    withRun(
+      repoGit((args) => {
+        if (args.includes("run-list")) return ok({ runs: [{ id: run, coordinator_handle: "sender" }] })
+        if (args[1] === "terminal") return ok({ terminals: [{ handle: "sender", connected, agentIdentity: "codex" }] })
+        if (args.includes("worker-list"))
+          return ok({ workers: [{ resource: { worktreeId: "a::" + root }, dispatchId: "ctx_a", dispatchStatus: "running", workerState: "working", agentTerminalHandle: "term_a", workspace: "담당" }] })
+        if (args.includes("check")) return ok({ messages: [{ ...q, body }] })
+        if (args.includes("inbox")) return ok({ messages: args.includes("run:" + run) ? [q, ...Array.from({ length: count }, (_, i) => ({ ...q, id: "s" + i, type: "status", body: "상태" }))] : [] })
+        return ok({})
+      }),
+      () => panelView({ root, runs: [run] }, Date.now(), { enabled: false, running: false, prs: {}, error: null }),
+    )
+  const normal = await read(98)
+  assert.equal(normal.attention[0]?.card?.id, "ask", JSON.stringify(normal))
+  const limited = await read(99)
+  assert.ok(limited.sources.질문)
+  assert.equal(limited.attention[0]?.card?.id, "ask")
+  for (const unknown of [await read(99, false), await read(99, true, "결정: 교체")]) {
+    assert.ok(unknown.sources.질문)
+    assert.ok(unknown.attention.length)
+    assert.equal(unknown.attention[0].card, undefined)
+  }
+})

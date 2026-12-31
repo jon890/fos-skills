@@ -25,7 +25,7 @@ function sender(run: string) {
 }
 
 // 패널에는 실행과 터미널 이름을 내보내지 않는다. 같은 실행에서 반장이 교체돼도 예전 버튼은 무효다.
-function questions(root: string, run: string) {
+export function questions(root: string, run: string) {
   const handle = sender(run)
   if (!handle) return []
   const rows = workerRows(run)

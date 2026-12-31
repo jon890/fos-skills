@@ -242,7 +242,11 @@ export async function boardView(
   )
 }
 
-export async function decisions(target: Target, source: ReturnType<typeof board>, panel?: { live: Awaited<ReturnType<typeof activity>>; cards: ReturnType<typeof approvalEntries>; now: number }) {
+export async function decisions(
+  target: Target,
+  source: ReturnType<typeof board>,
+  panel?: { live: Awaited<ReturnType<typeof activity>>; cards: ReturnType<typeof approvalEntries>; now: number; visible?: Parameters<typeof liveView>[4] },
+) {
   const { root } = target
   const { items, partial } = source
   const live = panel?.live ?? (await activity(target, { questions: true }))
@@ -258,6 +262,7 @@ export async function decisions(target: Target, source: ReturnType<typeof board>
     live,
     (q) => Object.hasOwn(dismissed, q.id) || Object.hasOwn(closed[q.run] ?? {}, q.id) || cards.some((card) => card.run === q.run && card.id === "decision-" + q.id),
     panel?.now ?? Date.now(),
+    panel?.visible,
   )
   if (live.limited && !partial && !live.partial) return { state: "partial" as const, data, message: "최근 질문을 기준으로 표시해요. 오래된 질문은 빠질 수 있어요." }
   return result(data, partial || live.partial)

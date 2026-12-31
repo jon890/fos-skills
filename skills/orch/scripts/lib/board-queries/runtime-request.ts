@@ -12,7 +12,7 @@ import type { runtimeRepos } from "./runtime-repos.ts"
 type Repos = ReturnType<typeof runtimeRepos>
 type Ref = Pick<Submission, "key" | "version">
 type Open = (input: Parameters<typeof ensureMain>[0]) => ReturnType<typeof ensureMain> | Promise<ReturnType<typeof ensureMain>>
-type Failure = { ok: false; kind: SelectionError | "invalid" | "conflict" | "consent" | "declined" | "agent" | "uncertain" }
+type Failure = { ok: false; kind: SelectionError | "invalid" | "conflict" | "consent" | "declined" | "agent" | "openFailed" }
 type Result = Failure | { ok: true; receipt: ReturnType<typeof receipt> }
 
 function receipt(r: RequestRecord) {
@@ -53,6 +53,14 @@ function accessible(root: string, write: boolean) {
 export function requestHistory(root: string) {
   if (!accessible(root, false)) throw new Denied()
   return panelRequests(root).map(receipt)
+}
+
+// 이미 접수된 원래 번호만 사용한다. 불명확한 발송은 잠금 안에서 수신 여부만 대조한다.
+export function retryPanel(root: string, id: string, main: string | undefined) {
+  if (!main || !accessible(root, true)) return false
+  const prior = readDelivery(root, { repo: root, run: null, id })
+  if (!prior?.panel_notice || prior.to_run !== main) return false
+  return !!retryDelivery(root, prior.number, main).record
 }
 
 // 호스트가 창마다 하나를 두고, 동의 버튼에는 전송 번호만 연결한다.
@@ -104,7 +112,8 @@ export function runtimeRequests(repos: Repos, open: Open = ensureMain, inspect: 
           waiting.set(id, input)
           return { ok: false, kind: "agent" }
         }
-        return { ok: false, kind: "uncertain" }
+        // 탭이 열렸는지 불분명해도 여기서 끝나면 요청 등록은 시작하지 않았다.
+        return { ok: false, kind: "openFailed" }
       }
       if (opened.via) return { ok: false, kind: "changed" }
       main = opened.main.run

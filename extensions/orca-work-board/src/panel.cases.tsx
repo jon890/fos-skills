@@ -1,6 +1,6 @@
 import { assert, mockHost, mount, test } from "orca/testing"
 import * as panel from "./panel"
-import type { Query } from "../../../modules/work-board/panel.ts"
+import type { Query, Command, Outcome, Results } from "../../../modules/work-board/panel.ts"
 
 test("목록에서 고른 저장소의 처리 결과를 먼저 읽고 지금 볼 것 뒤에 내역을 펼친다", async () => {
   const parts: string[] = []
@@ -76,5 +76,252 @@ test("도중에 바뀐 조각을 버리고 연결 복구 때 이력부터 다시
   await view.post("board.changed", null)
   assert.deepEqual(parts.slice(-3), ["list", "results", "board"])
   assert.ok(view.find({ text: "새 작업 내역" }))
+  await view.unmount()
+})
+
+function fakePanel(main = true) {
+  const actions: Command[] = []
+  const results: Results = { sources: {}, history: [], requests: [], replies: [] }
+  let keys = ["가", "나"]
+  const card = { kind: "question" as const, origin: "원래 질문", id: "질문", version: 1 }
+  let respond: (action: Command) => Outcome = () => "running"
+  const host = mockHost({
+    requests: {
+      "board.action": (action: Command) => {
+        actions.push(action)
+        return respond(action)
+      },
+      "board.read": (query: Query) => {
+        const data =
+          query.part === "list"
+            ? keys.map((key) => ({ key, label: key, main, version: "v", readable: true, approvalScope: null }))
+            : query.part === "results"
+              ? results
+              : {
+                  sources: {},
+                  history: [],
+                  attention: main ? [{ label: "결정 필요", title: "어떻게 할까요?", tone: "warning", card }] : [],
+                }
+        return { ok: true as const, text: JSON.stringify(data), version: "v", next: null }
+      },
+    },
+  })
+  return {
+    host,
+    card,
+    actions,
+    results,
+    remove: () => {
+      keys = ["나"]
+    },
+    on: (run: typeof respond) => {
+      respond = run
+    },
+  }
+}
+
+test("저장소와 질문 버전이 같은 초안만 복원하고 대상이 사라지면 입력을 막는다", async () => {
+  const fake = fakePanel()
+  const view = await mount(panel, { host: fake.host })
+  const select = (key: string) => view.select({ label: "저장소" }, key)
+  await select("가")
+  await view.type({ label: "가 · 새 작업" }, "어제 작업")
+  await view.type({ label: "가 · 답변" }, "첫 답")
+  await select("나")
+  assert.ok(!JSON.stringify(view.tree()).includes("어제 작업"))
+  await select("가")
+  assert.ok(JSON.stringify(view.tree()).includes("첫 답"))
+  fake.card.version++
+  await view.post("board.changed", null)
+  assert.ok(!JSON.stringify(view.tree()).includes("첫 답"))
+  assert.ok(JSON.stringify(view.tree()).includes("어제 작업"))
+  fake.remove()
+  await view.post("board.changed", null)
+  assert.ok(!view.find({ text: "작업 요청" }))
+  assert.equal(fake.actions.length, 0)
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test("메인 열기를 취소하면 초안을 유지하고 동의할 때만 같은 번호와 원문을 보낸다", async () => {
+  const fake = fakePanel(false)
+  fake.on((c) => (c.verb === "send" ? "consent" : "running"))
+  const view = await mount(panel, { host: fake.host })
+  await view.select({ label: "저장소" }, "가")
+  await view.type({ label: "가 · 새 작업" }, "처음 입력")
+  await view.press({ text: "작업 요청" })
+  assert.deepEqual(view.errors, [])
+  await view.press({ text: "취소" })
+  assert.equal(fake.actions[1].verb, "cancel")
+  await view.press({ text: "작업 요청" })
+  await view.press({ text: "열고 보내기" })
+  const [first, , second, open] = fake.actions
+  assert.ok(first.verb === "send" && second.verb === "send" && open.verb === "open")
+  assert.deepEqual(open.input, second.input)
+  assert.equal(open.input.body, "처음 입력")
+  fake.results.requests = [open.input.id]
+  fake.results.history = [{ label: "접수", title: "접수 내역", tone: "success" }]
+  await view.post("board.changed", null)
+  assert.ok(view.find({ text: "접수 내역" }))
+  assert.ok(!JSON.stringify(view.tree()).includes("처음 입력"))
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test("답변의 응답을 잃으면 이력을 확인하고 발송 전 실패가 확정됐을 때만 같은 번호로 재시도한다", async () => {
+  const fake = fakePanel()
+  fake.on((c) => {
+    if (c.verb === "reply") throw new Error("끊김")
+    return "running"
+  })
+  const view = await mount(panel, { host: fake.host })
+  await view.select({ label: "저장소" }, "가")
+  await view.type({ label: "가 · 답변" }, "그대로 진행")
+  await view.press({ text: "답변 보내기" })
+  const first = fake.actions[0]
+  assert.ok(first.verb === "reply")
+  assert.deepEqual(first.input.card, fake.card)
+  const { id, attempt, card } = first.input
+  fake.results.replies = [{ id, attempt, card, state: "checking" }]
+  await view.post("board.changed", null)
+  assert.ok(view.find({ text: "답변 전달 확인 중" }))
+  assert.ok(!view.find({ text: "답변 보내기" }))
+  fake.results.replies = [{ id, attempt, card, state: "failed", reason: "발송 실패" }]
+  await view.post("board.changed", null)
+  await view.press({ text: "답변 다시 보내기" })
+  const again = fake.actions.filter((c) => c.verb === "reply")[1]
+  assert.equal(again.input.id, id)
+  assert.ok(again.input.attempt !== attempt)
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test("동기화 진행과 실패한 대상의 마지막 확인 시각을 표시하고 재시도한다", async () => {
+  const fake = fakePanel()
+  fake.results.sync = { line: { label: "동기화", title: "업무 확인 중", tone: "accent" }, running: true, failed: false }
+  const view = await mount(panel, { host: fake.host })
+  await view.select({ label: "저장소" }, "가")
+  assert.ok(view.find({ text: "업무 확인 중" }))
+  fake.results.sync = { line: { label: "동기화", title: "실패", detail: "작업 A · 마지막 확인 오전 10시", tone: "danger" }, running: false, failed: true }
+  await view.post("board.changed", null)
+  assert.ok(view.find({ text: "작업 A · 마지막 확인 오전 10시" }))
+  await view.press({ text: "동기화 재시도" })
+  assert.equal(fake.actions[0].verb, "sync")
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test("큰 글은 자르거나 전송하지 않고 접수 응답이 사라진 요청은 내역에서 원래 번호로 찾는다", async () => {
+  const fake = fakePanel()
+  const view = await mount(panel, { host: fake.host })
+  await view.select({ label: "저장소" }, "가")
+  await view.type({ label: "가 · 새 작업" }, "가".repeat(23000))
+  await view.press({ text: "작업 요청" })
+  assert.equal(fake.actions.length, 0)
+  assert.ok(JSON.stringify(view.tree()).includes("64 KiB"))
+  await view.type({ label: "가 · 새 작업" }, "원래 글", { replace: true })
+  fake.on((c) => {
+    if (c.verb === "send") {
+      fake.results.requests = [c.input.id]
+      fake.results.history = [{ label: "완료", title: "요청 1번", tone: "success", detail: "작업을 마쳤습니다." }]
+      throw new Error("응답 유실")
+    }
+    return "running"
+  })
+  await view.press({ text: "작업 요청" })
+  await view.post("board.changed", null)
+  assert.equal(fake.actions.filter((c) => c.verb === "send").length, 1)
+  assert.ok(!JSON.stringify(view.tree()).includes("원래 글"))
+  assert.ok(view.find({ text: "작업을 마쳤습니다." }))
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+for (const status of ["uncertain", "missing"] as const)
+  for (const verb of ["send", "reply"] as const) {
+    test((verb === "send" ? "작업" : "답변") + " 응답 유실 뒤 " + (status === "missing" ? "번호를 찾지 못해도" : "결과를 몰라도") + " 이력이 도착할 때까지 원문과 번호를 고정한다", async () => {
+      const fake = fakePanel()
+      fake.on((c) => {
+        if (c.verb === verb) throw new Error("응답 유실")
+        return status
+      })
+      const view = await mount(panel, { host: fake.host })
+      await view.select({ label: "저장소" }, "가")
+      const label = verb === "send" ? "가 · 새 작업" : "가 · 답변"
+      const text = verb === "send" ? "작업 요청" : "답변 보내기"
+      await view.type({ label }, "원래 입력")
+      await view.press({ text })
+      await view.post("board.changed", null)
+      assert.ok(JSON.stringify(view.tree()).includes("원래 입력"))
+      assert.ok(!view.find({ text }))
+      await view.press({ text: "전달 내역 확인" })
+      const sent = fake.actions.filter((c) => c.verb === verb)
+      assert.equal(sent.length, 1)
+      const first = sent[0]
+      if (first.verb === "send") fake.results.requests = [first.input.id]
+      else if (first.verb === "reply") {
+        const { id, attempt, card } = first.input
+        fake.results.replies = [{ id, attempt, card, state: "failed", reason: "확정 실패" }]
+      }
+      await view.post("board.changed", null)
+      if (first.verb === "send") {
+        assert.ok(!JSON.stringify(view.tree()).includes("원래 입력"))
+        assert.ok(view.find({ text }))
+      } else if (first.verb === "reply") {
+        await view.press({ text: "답변 다시 보내기" })
+        const again = fake.actions.filter((c) => c.verb === "reply")[1]
+        assert.equal(again.input.id, first.input.id)
+        assert.notEqual(again.input.attempt, first.input.attempt)
+      }
+      assert.deepEqual(view.errors, [])
+      await view.unmount()
+    })
+  }
+
+test("다른 창의 확정 실패가 늦게 도착하면 둘째 창의 초안을 살리고 원래 답변 번호로만 재시도한다", async () => {
+  const fake = fakePanel()
+  fake.on((c) => (c.verb === "reply" ? "failed" : "running"))
+  const view = await mount(panel, { host: fake.host })
+  await view.select({ label: "저장소" }, "가")
+  await view.type({ label: "가 · 답변" }, "같은 답")
+  await view.press({ text: "답변 보내기" })
+  assert.ok(!view.find({ text: "답변 보내기" }))
+  const first = fake.actions[0]
+  assert.ok(first.verb === "reply")
+  const prior = { card: first.input.card, id: "첫 창 번호", attempt: "첫 창 시도", state: "failed" as const, reason: "실패" }
+  fake.results.replies = [prior]
+  await view.post("board.changed", null)
+  assert.ok(JSON.stringify(view.tree()).includes("같은 답"))
+  assert.equal(fake.actions.filter((c) => c.verb === "reply").length, 1)
+  fake.on(() => "uncertain")
+  await view.press({ text: "답변 다시 보내기" })
+  const retry = fake.actions.filter((c) => c.verb === "reply")[1]
+  assert.equal(retry.input.id, prior.id)
+  assert.notEqual(retry.input.attempt, first.input.attempt)
+  assert.equal(retry.input.body, "같은 답")
+  await view.post("board.changed", null)
+  assert.ok(!view.find({ text: "답변 다시 보내기" }))
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test("메인 열기 실패 뒤에도 초안을 보존하고 다시 동의한 요청만 보낸다", async () => {
+  const fake = fakePanel(false)
+  fake.on((c) => (c.verb === "send" ? "consent" : "openFailed"))
+  const view = await mount(panel, { host: fake.host })
+  await view.select({ label: "저장소" }, "가")
+  await view.type({ label: "가 · 새 작업" }, "초안")
+  await view.press({ text: "작업 요청" })
+  await view.press({ text: "열고 보내기" })
+  for (let i = 0; i < 3; i++) await view.post("board.changed", null)
+  assert.ok(JSON.stringify(view.tree()).includes("등록하지 않았습니다"))
+  assert.ok(JSON.stringify(view.tree()).includes("초안"))
+  assert.ok(!view.find({ text: "전달 내역 확인" }))
+  await view.type({ label: "가 · 새 작업" }, " 수정")
+  await view.press({ text: "작업 요청" })
+  assert.ok(view.find({ text: "열고 보내기" }))
+  assert.equal(fake.actions.filter((c) => c.verb === "open").length, 1)
+  const second = fake.actions.filter((c) => c.verb === "send")[1]
+  assert.equal(second.input.body, "초안 수정")
   await view.unmount()
 })

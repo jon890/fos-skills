@@ -1,8 +1,17 @@
-import type { SelectionError } from "./selection.ts"
+import type { SelectionError, Submission, Reply, ReplyReceipt, Question } from "./selection.ts"
 
-export type Line = { label: string; tone: "accent" | "warning" | "success" | "danger" | "neutral"; title: string; detail?: string }
-export type Results = { history: Line[]; sources: Record<string, string | null> }
+export type Line = { label: string; tone: "accent" | "warning" | "success" | "danger" | "neutral"; title: string; detail?: string; card?: Question; retry?: string; item?: string }
+export type Results = { requests?: string[]; replies?: ReplyReceipt[]; sync?: { line: Line; running: boolean; failed: boolean }; history: Line[]; sources: Record<string, string | null> }
 export type BoardView = Results & { attention: Line[] }
 export type Ref = { key: string; version: string }
 export type Query = ({ part: "list" } | { part: "results" | "board"; repo: Ref }) & { cursor: string | null; version: string | null }
+export type Action =
+  | { verb: "send"; input: Submission }
+  | { verb: "open"; input: Submission; agent?: "claude" | "codex" }
+  | { verb: "reply"; input: Reply }
+  | { verb: "sync"; input: Ref & { id: string } }
+  | { verb: "retry"; input: Ref & { id: string; delivery: string } }
+export type Command = Action | { verb: "status" | "cancel"; id: string }
+export type Outcome = "openFailed" | "failed" | "running" | "saved" | "consent" | "agent" | "invalid" | "conflict" | "closed" | "uncertain" | SelectionError
+
 export type Answer = { ok: true; version: string; next: string | null; text: string } | { ok: false; kind: SelectionError }
