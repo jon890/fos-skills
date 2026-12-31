@@ -83,7 +83,17 @@ export function runtimeRequests(repos: Repos, open: Open = ensureMain, inspect: 
         waiting.set(id, input)
         return { ok: false, kind: "consent" }
       }
-      const opened = await open({ repo: root, fromRepo: root, title, kind: "요청", args: [], beforeLaunch: () => current(), options: { "open-main": "보드에서 열기 허락", agent }, out: () => {} })
+      const opened = await open({
+        repo: root,
+        fromRepo: root,
+        title,
+        kind: "요청",
+        args: [],
+        localOnly: true,
+        beforeLaunch: () => current(),
+        options: { "open-main": "보드에서 열기 허락", agent },
+        out: () => {},
+      })
       if (!("main" in opened)) {
         if (opened.code === 2 && !agent) {
           waiting.set(id, input)

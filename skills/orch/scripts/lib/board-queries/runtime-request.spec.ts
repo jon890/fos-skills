@@ -7,6 +7,8 @@ import { test } from "../../../tests/helpers/repo-path-test.ts"
 import { repoGit } from "../../../tests/helpers/repo-git.ts"
 import { fakePs } from "../../../tests/helpers/fake-ps.ts"
 import { boardWindow } from "../../../../../modules/work-board/selection.ts"
+import { registerRun } from "../coordinator/loop.ts"
+import { ensureMain } from "../coordinator/open-main.ts"
 import { withRun } from "../proc.ts"
 import { archiveRequest, panelRequests, requestsDir, retryDelivery, writeRequest } from "../coordinator/requests.ts"
 import { runtimeRepos } from "./runtime-repos.ts"
@@ -56,6 +58,13 @@ function fixture(t: TestContext, main = true) {
       repoGit(
         fakePs((args) => {
           const ok = (result: unknown) => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: "", timedOut: false })
+          if (args.includes("run-list")) return ok({ runs: [{ id: "first", coordinator_handle: "t" }] })
+          if (args[1] === "terminal") return ok({ terminals: env.runs.length ? [{ handle: "t", agentIdentity: "codex", connected: true }] : [] })
+          if (args[1] === "repo" && args.includes("show")) return ok({})
+          if (args[1] === "agent" && args.includes("launch")) {
+            env.opens++
+            return ok({ outcome: { kind: "terminal", handle: "t" } })
+          }
           if (args.includes("check")) {
             assert.equal(args[args.indexOf("--run") + 1], "first")
             return ok({ messages: env.messages })
@@ -214,5 +223,33 @@ test("번호 잠금을 얻었을 때 대상이 이미 사라졌으면 요청을 
     assert.equal((await api.send(input)).ok, false)
     assert.deepEqual(panelRequests(root), [])
     assert.equal(env.sends, 0)
+  })
+})
+
+test("상주 루프만 남은 저장소는 열기에 동의하면 연결된 메인이 생길 때까지 기다린다", async (t) => {
+  const { root, env, select, repos, inspect, sandbox } = fixture(t, false)
+  await sandbox(async () => {
+    const now = new Date().toISOString()
+    registerRun(root, "first", null, false, "t")
+    writeFileSync(join(root, ".orch/state/loop.json"), JSON.stringify({ pid: process.pid, repo: root, run: "first", bound_run: "first", tick_sec: 300, started_at: now, alive_at: now }))
+    let elapsed = Date.now()
+    const api = runtimeRequests(
+      repos,
+      (input) =>
+        ensureMain(input, {
+          now: () => elapsed,
+          sleep: (ms) => {
+            elapsed += ms
+            env.runs = ["first"]
+          },
+        }),
+      inspect,
+    )
+    const input = await select()
+    assert.deepEqual(await api.send(input), { ok: false, kind: "consent" })
+    const result = await api.decide(input.id, true, "codex")
+    assert.equal(env.opens, 1)
+    assert.ok(result.ok, JSON.stringify(result))
+    assert.equal(env.sends, 1)
   })
 })
