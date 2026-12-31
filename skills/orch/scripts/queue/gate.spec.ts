@@ -60,6 +60,23 @@ test("--repo 를 주지 않으면 지금 폴더의 저장소와 그 설정으로
   assert.equal(r.code, 0)
 })
 
+test("격리 점검은 보호를 확인하지 못해도 대기 옵션의 리뷰 댓글과 CI 재실행 없이 조건을 읽는다", async (t) => {
+  const { w, saved } = world(t)
+  const reports: string[] = []
+  const result = await w.within({ 1: pr(1, { headRefOid: SHA, mergeable: "CONFLICTING", statusCheckRollup: [{ name: "CI", status: "COMPLETED", conclusion: "CANCELLED" }] }) }, () =>
+    main(["--repo", w.dir, "--threads-cmd", "echo 0", "--required-check", "CI", "--wait", "1"], portRunner(false), {
+      report: (line) => reports.push(line),
+      review: async () => "",
+      bind: () => null,
+    }),
+  )
+  assert.equal(result.code, 1, both(result))
+  assert.match(reports.join("\n"), /보호 확인 불가.*CONFLICTING.*변경 보류/)
+  assert.equal(w.count("pulls.comment") + w.count("checks.rerunFailed"), 0)
+  assert.deepEqual(saved(), [])
+  assert.doesNotMatch(result.stdout + result.stderr, /orch queue|orch config/)
+})
+
 describe("검사하는 도중 바뀐 PR", () => {
   test("머지됐는데 머지 커밋을 읽지 못하면 GATE-OK 나 GATE-MERGED 로 끝내지 않는다", async (t) => {
     const { gate } = world(t)

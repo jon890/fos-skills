@@ -110,6 +110,8 @@ import { QUEUE_VALUE_OPTIONS } from "../core/queue-options.ts"
 import { renderHelp } from "../lib/help/format.ts"
 import { withNext } from "../lib/help/next.ts"
 import { GATE, gateNext } from "../lib/help/queue.ts"
+import { defaultThreadsCmd } from "../lib/pr/merge-readiness.ts"
+import { inspectProtection, inspectionLine, type Inspection } from "../lib/pr/inspection.ts"
 import { autoReviewHint } from "../lib/review/review-request.ts"
 import { activeReviewRuns } from "../lib/review/review-runs.ts"
 import { allowLocalProblem } from "../lib/pr/local-work.ts"
@@ -413,11 +415,11 @@ async function waitGate(stepContext: StepContext, state: StepState, remember: (p
   return { ...readiness, reasons: [ci, ...readiness.reasons], ...(ciPending && !blocked ? { pending: waitLimit(state), resume: true } : {}) }
 }
 
-export function main(argv: string[], runner?: typeof run): Promise<number> {
-  return runner ? withRun(runner, () => mainImpl(argv)) : mainImpl(argv)
+export function main(argv: string[], runner?: typeof run, inspection?: Inspection): Promise<number> {
+  return runner ? withRun(runner, () => mainImpl(argv, inspection)) : mainImpl(argv, inspection)
 }
 
-async function mainImpl(argv: string[]): Promise<number> {
+async function mainImpl(argv: string[], inspection?: Inspection): Promise<number> {
   const stepContext: StepContext = { script: SCRIPT, here: dirname(SCRIPT), sleepScale: 1 }
   if (argv.some((arg) => arg === "--help" || arg === "-h")) {
     print([renderHelp(GATE)])
@@ -452,7 +454,7 @@ async function mainImpl(argv: string[]): Promise<number> {
     }
     state.repoDir = process.cwd()
     readQueueEnv(stepContext, state)
-    if (autoMergeConfig(config).review === null) {
+    if (!inspection && autoMergeConfig(config).review === null) {
       process.stderr.write("경고: 리뷰 영수증 검사가 꺼져 있다. 검사하려면 queue.auto_review 에 trusted_bots 또는 review_checks 를 설정한다.\n")
     }
   } catch (e) {
@@ -465,6 +467,19 @@ async function mainImpl(argv: string[]): Promise<number> {
     return 2
   }
   try {
+    if (inspection) {
+      state.o.threadsCmd = defaultThreadsCmd(stepContext.here)
+      const current = await gatePr(stepContext, state, n)
+      if (current.state !== "OPEN") return 1
+      await loadPr(stepContext, state, n, current)
+      const p = state.p
+      const pr = { number: Number(n), url: p.url, branch: p.branch, head: p.ph, draft: p.draft }
+      const protection = inspectProtection(state.repoDir, pr)
+      const result = await gateReasons(stepContext, state, "all")
+      if (result.reasons.some((r) => r.kind === "conflict")) inspection.report(inspectionLine(pr, protection, gateConflict(state).text))
+      inspection.report(inspectionLine(pr, protection, result.summary + " · 걸린 조건 " + (result.reasons.map((r) => r.kind).join(", ") || "없음")))
+      return protection.status !== "꺼짐" || result.reasons.some((r) => r.stage === "ready") ? 1 : 0
+    }
     if (state.o.wait) {
       const start = performance.now()
       let slept = 0
