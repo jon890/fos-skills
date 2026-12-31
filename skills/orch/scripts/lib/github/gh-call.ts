@@ -117,7 +117,8 @@ export function throwOnGhRateLimit(result: GhResult, host: string, resource: str
   const found = rateLimitOutput(limitText(result))
   if (!found && result.rateLimitedUntil === undefined) return
   const output = `${result.stderr}\n${result.stdout}`
-  const rejected = executed && !!found && !result.timedOut && !ghTransportFailed(result)
+  // 머지 전 검사에서는 포트 공통의 한도 정보만 전달한다. 이력 수집이 켜는 한도 전용 범위에서만 출처를 쓴다.
+  const rejected = ghRateLimitOnly() && executed && !!found && !result.timedOut && !ghTransportFailed(result)
   throw new GhRateLimit(host, headerResource(output) ?? resource, result.rateLimitedUntil ?? headerResetAt(output, now), found?.secondary ?? false, undefined, result.reserved, rejected)
 }
 
