@@ -6,11 +6,16 @@ type List = { ok: true; repos: Choice[] } | Failure
 export type Submission = Ref & { id: string; body: string }
 type Ref = Pick<Choice, "key" | "version">
 export type Card = { kind: "approval"; id: string; version: number } | { kind: "question"; origin: string; id: string; version: number }
+export type Question = Extract<Card, { kind: "question" }>
+export type Reply = Submission & { card: Question; attempt: string }
+export type ReplyReceipt = Pick<Reply, "card" | "id" | "attempt"> & { state: "checking" | "delivered" | "failed"; reason?: string }
 type Page<T> = { ok: true; version: string; rows: T[]; next: string | null } | Failure
 type Reader<T> = (repo: Ref, cursor: string | null, version: string | null) => Promise<Page<T>>
 
 export function boardWindow<T>() {
   const pending = new Map<string, Submission>()
+  const replies = new Map<string, Reply>()
+  let receipts: ReplyReceipt[] = []
   const drafts = new Map<string, Map<string, string>>()
   let choices: Choice[] = []
   let selected: Choice | undefined
@@ -23,7 +28,6 @@ export function boardWindow<T>() {
   let view = 0
   let closed = false
   let ready = false
-  let reconcile = true
   let lost = false
 
   function cardKey(card: Card) {
@@ -33,10 +37,10 @@ export function boardWindow<T>() {
   function reset(choice?: Choice, reason?: SelectionError) {
     selection++
     view++
-    reconcile = true
     selected = choice
     error = reason ?? (choice && !choice.readable ? "denied" : undefined)
     rows = []
+    receipts = []
     ready = false
     confirmation = undefined
   }
@@ -78,18 +82,20 @@ export function boardWindow<T>() {
   }
 
   // 결과 대조와 모든 조각이 끝날 때까지 이전 선택의 자료를 화면에 넣지 않는다.
-  async function read(page: Reader<T>, results: (repo: Ref) => Promise<{ ok: true } | Failure>) {
+  async function read(page: Reader<T>, results: (repo: Ref) => Promise<{ ok: true; replies?: ReplyReceipt[] } | Failure>) {
     if (closed || !selected?.readable || error) return
     const repo = { key: selected.key, version: selected.version }
     const epoch = selection
     const id = ++request
     const current = () => epoch === selection && id === request
     try {
-      if (reconcile) {
-        const result = await results(repo)
-        if (!current()) return
-        if (!result.ok) return reset(selected, result.kind)
-        reconcile = false
+      // 다른 창이 보낸 답도 반영해야 하므로 일반 갱신에서도 이력을 먼저 읽는다.
+      const result = await results(repo)
+      if (!current()) return
+      if (!result.ok) return reset(selected, result.kind)
+      if (result.replies) {
+        receipts = result.replies
+        for (const receipt of receipts) settleReply(repo.key, receipt)
       }
       // 계속 바뀌는 원본은 한 번만 다시 읽고 다음 갱신을 기다린다.
       for (let attempt = 0; attempt < 2; attempt++) {
@@ -122,6 +128,20 @@ export function boardWindow<T>() {
     }
   }
 
+  function replyKey(key: string, card: Question) {
+    return JSON.stringify([key, cardKey(card)])
+  }
+
+  function settleReply(key: string, receipt: ReplyReceipt) {
+    const slot = replyKey(key, receipt.card)
+    const input = replies.get(slot)
+    if (!input || receipt.state === "checking") return
+    replies.delete(slot)
+    const saved = drafts.get(key)
+    const name = cardKey(receipt.card)
+    if (receipt.id === input.id && receipt.attempt === input.attempt && receipt.state === "delivered" && saved?.get(name) === input.body) saved.delete(name)
+  }
+
   function state() {
     const epoch = view
     // 같은 조회로 확인한 종료는 모두 반영한다. 선택이나 조회 결과가 바뀌면 rows도 교체된다.
@@ -131,6 +151,28 @@ export function boardWindow<T>() {
       selected: selected && { ...selected },
       error,
       rows: [...rows],
+      receipts: receipts.map((r) => ({ ...r, card: { ...r.card } })),
+      reply: (card: Card) => {
+        if (epoch !== view || !ready || !selected?.main || card.kind !== "question") return
+        const prior = receipts.find((r) => r.card.origin === card.origin && r.card.id === card.id)
+        if (prior && prior.state !== "failed") return
+        const { key, version } = selected
+        const slot = replyKey(key, card)
+        const current = replies.get(slot)
+        if (current) return { ...current, version, card: { ...current.card } }
+        const body = draft(card)
+        if (!body?.trim() || body.includes("\0")) return
+        const input = { key, version, card: { ...card }, body, attempt: crypto.randomUUID(), id: prior?.id ?? crypto.randomUUID() }
+        replies.set(slot, input)
+        return { ...input, card: { ...card } }
+      },
+      receive: (receipt: ReplyReceipt) => {
+        if (epoch !== view || !selected || !ready || replies.get(replyKey(selected.key, receipt.card))?.attempt !== receipt.attempt) return
+        request++
+        settleReply(selected.key, receipt)
+        receipts = [...receipts.filter((r) => r.card.origin !== receipt.card.origin || r.card.id !== receipt.card.id), receipt]
+        view++
+      },
       ready,
       submit: () => {
         if (epoch !== view || !selected || !ready) return
@@ -170,12 +212,13 @@ export function boardWindow<T>() {
     if (!selected) return
     const key = cardKey(card)
     drafts.get(selected.key)?.delete(key)
+    if (card.kind === "question") replies.delete(replyKey(selected.key, card))
     view++
     if (confirmation?.key === key) confirmation = undefined
   }
 
   function confirm(card: Card, now: number) {
-    if (!ready || !selected?.main) return false
+    if (!ready || !selected?.main || card.kind !== "approval") return false
     const key = cardKey(card)
     if (confirmation?.key === key && now < confirmation.until) {
       confirmation = undefined
@@ -199,6 +242,7 @@ export function boardWindow<T>() {
     choices = []
     drafts.clear()
     pending.clear()
+    replies.clear()
     reset()
   }
 
