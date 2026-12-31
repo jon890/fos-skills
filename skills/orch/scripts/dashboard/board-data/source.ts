@@ -4,7 +4,7 @@ import { parentPort, workerData } from "node:worker_threads"
 import { activityPrRows } from "../../../../../modules/work-board/pulls.ts"
 import { sortBoardItems } from "../../../../../modules/work-board/priority.ts"
 import { parseStep, stepRows, waitReasons } from "../../../../../modules/work-board/wait-reasons.ts"
-import { userSteps } from "../../../../../modules/work-board/attention.ts"
+import { manualDecisions, userSteps } from "../../../../../modules/work-board/attention.ts"
 import { withGitExec } from "../../../../../modules/kit/git-exec.ts"
 import { boardActivity } from "../../../../../modules/work-board/activity.ts"
 import { prRowsOf } from "../../../../../modules/work-board/pr-rows.ts"
@@ -12,7 +12,6 @@ import { readBoard } from "../../../../../modules/work-board/store.ts"
 import { boardOwner, boardPath, approvalRoot } from "../../lib/board/board-file.ts"
 import { itemSteps } from "../../lib/board/board.ts"
 import { approvalsFile, readApprovals } from "../../lib/board/approvals.ts"
-import { decisionEntries } from "../../core/decisions.ts"
 import { plainFile, savedText } from "../../lib/fs.ts"
 import { parseQuestionsClosed } from "../../lib/coordinator/questions-closed.schema.ts"
 import { parseDismissed } from "../../lib/coordinator/questions-dismissed.schema.ts"
@@ -75,7 +74,7 @@ function approvals(target: Target, source: ReturnType<typeof board>) {
   let partial = source.partial
   const itemsById = new Map(items.map((item) => [item.id, item]))
   const coveredSteps = new Map<string, Set<number | null>>()
-  const coveredDecisions = new Map<string, Set<string>>()
+  const open: { item: string; title: string }[] = []
   const data = approvalEntries(target.root, owner).flatMap((card) => {
     if (card.state !== "open") return []
     const item = card.item ? itemsById.get(card.item) : undefined
@@ -87,20 +86,19 @@ function approvals(target: Target, source: ReturnType<typeof board>) {
       const steps = coveredSteps.get(item.id) ?? new Set()
       steps.add(card.step)
       coveredSteps.set(item.id, steps)
-      const titles = coveredDecisions.get(item.id) ?? new Set()
-      titles.add(card.title.trim())
-      coveredDecisions.set(item.id, titles)
+      open.push({ item: item.id, title: card.title })
     }
     const show = display(target, [card.terminal ?? ""])
     const kind = card.id.startsWith("decision-") ? "decision" : "approval"
     return [{ kind, title: show(card.title), body: [card.real?.target, card.real?.change, card.real?.rollback, card.command, card.then, card.note].filter(Boolean).map(show).join("\n") }]
   })
   const show = display(target)
-  for (const { item } of decisionEntries([], items, [])) {
-    if (!item || coveredDecisions.get(item.id)?.has(item.text)) continue
-    const title = show(itemsById.get(item.id)?.title) || show(item.text)
-    const text = show(item.text)
-    data.push({ kind: "decision", title, body: text === title ? "" : text })
+  for (const { item, texts } of manualDecisions(items, open)) {
+    for (const line of texts) {
+      const text = show(line)
+      const title = show(item.title) || text
+      data.push({ kind: "decision", title, body: text === title ? "" : text })
+    }
   }
   for (const item of items.filter((item) => item.status === "doing" || item.status === "wait")) {
     for (const action of userSteps(itemSteps(item), coveredSteps.get(item.id))) {

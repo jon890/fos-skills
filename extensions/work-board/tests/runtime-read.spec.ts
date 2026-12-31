@@ -6,6 +6,7 @@ import { importedFiles } from "../../../scripts/test-runner/test-select.ts"
 import { blockedWork, directActions, userDecision } from "../../../modules/work-board/attention.ts"
 import { STUCK_MS } from "../../../skills/orch/scripts/core/stuck-prs.ts"
 import { readBoardQuestions } from "../../../skills/orch/scripts/lib/board-queries/board-questions.ts"
+import { statusLine } from "../hooks/register.js"
 import { byKey, liveRun, openItem, paneHarness, textOf, workerRow } from "./pane-harness.ts"
 
 test("웹 조회가 간접 경로로도 창 훅을 불러오지 않는다", () => {
@@ -82,4 +83,22 @@ test("질문 조회가 불완전하면 활동을 추정하지 않고 확인한 �
     ["working", undefined],
   )
   assert.equal(active.activity, "working")
+})
+
+test("창이 수동 결정에서 참고와 끝낸 줄을 빼고 승인 카드가 다루는 줄을 다시 세지 않는다", async () => {
+  const item = { id: "choice", status: "decide", title: "취소 정책", details: ["참고: 배경", "✓ 답한 결정", "취소 기한 선택", "대상 선택"] }
+  const card = { id: "decision-choice", version: 1, kind: "command", item: item.id, run: "run_1", state: "open", title: "취소 기한 선택", createdAt: "2026-11-20T00:00:00Z" }
+  const pane = await paneHarness({
+    visible: true,
+    files: { "/repo/board.json": JSON.stringify({ items: [item] }), "/repo/approvals.json": JSON.stringify({ entries: [card] }) },
+    run: (args) => (args.includes("check") ? { stdout: JSON.stringify({ messages: [] }) } : liveRun({})(args)),
+  })
+  await pane.start()
+  const tree = await pane.render()
+  const decisions = textOf(byKey(tree, "live-decide"))
+  assert.match(statusLine([item], { openApprovals: [card] }), /결정 필요 1/)
+  assert.match(decisions, /결정 필요  1/)
+  assert.match(decisions, /대상 선택/)
+  assert.doesNotMatch(decisions, /배경|답한 결정|취소 기한 선택/)
+  assert.match(textOf(byKey(tree, "approvals")), /취소 기한 선택/)
 })

@@ -1,5 +1,7 @@
 import { isExpired } from "../../skills/orch/scripts/core/questions.ts"
-import { normalizeLines, stepRows } from "./wait-reasons.ts"
+import { decisionLines, lines } from "../../skills/orch/scripts/core/decision-lines.ts"
+import type { BoardItem } from "../../skills/orch/scripts/core/board.ts"
+import { parseStep, stepRows } from "./wait-reasons.ts"
 import { parseStepMark } from "./step-marks.ts"
 import { byPriority } from "./priority.ts"
 import { cloudNeedsLook, cloudMovedAt, longStuckText, prMovedAt } from "./pulls.ts"
@@ -42,14 +44,38 @@ export function decisionQuestions(questions, run: string, open, now: number) {
   })
 }
 
-// decide 항목의 남은 결정 수. 항목마다 details 와 next 의 끝나지 않은 줄을 세고, 줄이 없는 항목은 1 로 센다
-export function decideCount(items) {
+// 승인 카드는 그대로 두고 같은 항목에서 이미 카드로 보이는 결정만 뺀다.
+export function manualDecisions(items: readonly BoardItem[], open: readonly { item?: string | null; title: string }[] = []) {
+  const covered = new Map<string, Set<string>>()
+  for (const card of open) {
+    if (!card.item) continue
+    const titles = covered.get(card.item) ?? new Set<string>()
+    titles.add(card.title.trim())
+    covered.set(card.item, titles)
+  }
   return items
     .filter((item) => item.status === "decide")
-    .reduce((sum, item) => {
-      const lines = [...normalizeLines(item.details), ...normalizeLines(item.next)].filter((line) => line.text.trim())
-      return sum + (lines.length === 0 ? 1 : lines.filter((line) => !line.done).length)
-    }, 0)
+    .sort(byPriority)
+    .flatMap((item) => {
+      const texts = decisionLines(item).filter((text) => !covered.get(item.id)?.has(text))
+      return texts.length ? [{ item, texts }] : []
+    })
+}
+
+// 결정 개수에서는 끝난 단계를 빼지만 창의 진행 요약에는 원래 위치와 완료 표시를 남긴다.
+export function decisionDisplay(item: BoardItem, texts: readonly string[]) {
+  const pending = new Set(texts)
+  const visible = (value: unknown) =>
+    (Array.isArray(value) ? value : String(value || "").split("\n")).filter((line) => {
+      if (parseStep(line)?.done) return true
+      const [text] = lines([line])
+      return text && pending.delete(text)
+    })
+  return { ...item, details: visible(item.details), next: visible(item.next) }
+}
+
+export function decideCount(items: readonly BoardItem[], open: readonly { item?: string | null; title: string }[] = []) {
+  return manualDecisions(items, open).reduce((count, row) => count + row.texts.length, 0)
 }
 
 // ---- 항목 상태 확인 ----

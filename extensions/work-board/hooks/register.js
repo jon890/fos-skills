@@ -51,7 +51,7 @@ import {
   sortPullRequests,
 } from "../../../modules/work-board/pulls.ts"
 import { observedWorkers, workerFor, unmappedWorkers, workerRowsFor, boardItemStatus } from "../../../modules/work-board/workers.ts"
-import { decisionQuestions, decideCount, checkable, directActions, blockedWork } from "../../../modules/work-board/attention.ts"
+import { decisionDisplay, manualDecisions, decisionQuestions, decideCount, checkable, directActions, blockedWork } from "../../../modules/work-board/attention.ts"
 import { MAX_REPLY_LIMIT } from "../../../skills/orch/scripts/core/question-reply-coverage.ts"
 import { boardApprovalReader } from "../../../skills/orch/scripts/lib/board-queries/board-approval-view.ts"
 import { boardSummaryReader } from "../../../skills/orch/scripts/lib/board-queries/board-refresh-view.ts"
@@ -924,7 +924,7 @@ export function statusLine(items, state, freshness = null, approvalCount = 0) {
   }
   const parts = []
   if (approvalCount > 0) parts.push("승인 " + approvalCount)
-  const decide = decideCount(items) + (Array.isArray(state.questions) ? state.questions.length : state.questions || 0)
+  const decide = decideCount(items, state.openApprovals) + (Array.isArray(state.questions) ? state.questions.length : state.questions || 0)
   if (state.errors && state.errors.questions) parts.push("결정 필요 확인 불가")
   else if (decide > 0 || state.questionsLimited) parts.push("결정 필요 " + decide + (state.questionsLimited ? "(최근 질문 기준)" : ""))
   if (Array.isArray(state.workers)) parts.push("worker " + state.workers.length)
@@ -1033,7 +1033,7 @@ function refreshStatus($) {
   if (approvalSelf.worker !== true) {
     const items = board && Array.isArray(board.items) ? board.items : []
     const questions = decisionQuestions(live.questions, live.runId, approvals.open, now)
-    const text = statusLine(items, { ...live, questions }, { paused: networkPaused, prsAt: prsReadAt }, approvals.open.length)
+    const text = statusLine(items, { ...live, questions, openApprovals: approvals.open }, { paused: networkPaused, prsAt: prsReadAt }, approvals.open.length)
     if (sentStatus !== text) {
       sentStatus = text
       $.ui.status(text)
@@ -2496,7 +2496,7 @@ export function register(on) {
     }
 
     // 결정 필요: worker 질문 수와 수동 decide 항목의 남은 줄
-    const decideRows = items.filter((item) => item.status === "decide").sort(byPriority)
+    const decideRows = manualDecisions(items, approvals.open)
     const asked = decisionQuestions(live.questions, live.runId, approvals.open, now)
     const questionView = (q) => {
       const worker = Array.isArray(live.workers) ? live.workers.find((w) => w.id === q.dispatch) : null
@@ -2518,20 +2518,21 @@ export function register(on) {
         ],
       })
     }
+    const decisionCount = decideRows.reduce((sum, row) => sum + row.texts.length, asked.length)
     const questionError = live.errors.questions
     const decideView = () =>
-      decideCount(decideRows) + asked.length === 0 && !questionError && !live.questionsUnverified
+      decisionCount === 0 && !questionError && !live.questionsUnverified
         ? []
         : [
-            part("live-decide", questionError ? undefined : "red", questionError ? "결정 필요  확인 불가" : "결정 필요  " + (decideCount(decideRows) + asked.length), [
+            part("live-decide", questionError ? undefined : "red", questionError ? "결정 필요  확인 불가" : "결정 필요  " + decisionCount, [
               ...(questionError ? [dim("qe", "읽지 못했어요: " + questionError)] : []),
               ...(live.questionsLimited ? [dim("ql", "최근 질문 100건과 읽지 않은 질문 최대 100건 기준이에요. 더 오래된 미답변은 빠질 수 있어요.")] : []),
               ...(live.questionsUnverified ? [dim("qu", `질문 ${live.questionsUnverified}개의 답변 여부를 확인하지 못했어요. 최근 메시지 ${MAX_REPLY_LIMIT}개까지 읽어요.`)] : []),
               ...asked.map(questionView),
-              ...decideRows.map((item) =>
+              ...decideRows.map(({ item, texts }) =>
                 boardItemStatus(item, cloudRows) === "doing"
                   ? Text({ key: "decision-" + item.id, wrap: "wrap", children: [(item.title || item.id) + " · 진행 중 항목에서 확인"] })
-                  : itemView(item, SECTIONS[0]),
+                  : itemView(decisionDisplay(item, texts), SECTIONS[0]),
               ),
             ]),
           ]
