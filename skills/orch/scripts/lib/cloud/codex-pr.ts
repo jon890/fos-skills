@@ -216,7 +216,13 @@ function reconcile(repo: string, id: string, now: number, deps: typeof io) {
     } catch (error) {
       if (!sent && error instanceof WriteHeld) {
         save((r) => {
-          if (r.codex!.intentAt === now) delete r.codex!.intentAt
+          const current = r.codex!
+          if (current.intentAt !== now || current.finishedAt !== c.finishedAt) return
+          delete current.intentAt
+          if (now >= deadline) {
+            current.handoff = "PR 생성 기한까지 발송 보류 · " + error.message.trim()
+            current.remote = "있음"
+          }
         })
         return
       }

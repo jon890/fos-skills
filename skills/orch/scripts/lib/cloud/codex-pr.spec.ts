@@ -8,6 +8,7 @@ import { cloudRecords, editCloudRecords, updateCloudRecord } from "./records.ts"
 import { cloudMark } from "./prompt.ts"
 import { consumeCodex } from "./codex-run.ts"
 import { codexDir } from "./gate.ts"
+import { cloudSettings } from "../machine/machine-config.ts"
 import { reconcileCodex } from "./codex-pr.ts"
 import { linkCloudPrs } from "../../loop/steps/cloud-prs.ts"
 import { setMemoryReserve } from "../../../tests/fixtures/github-memory-model.ts"
@@ -365,4 +366,26 @@ test("클라우드 PR을 보내기 전에 보호 판정이 보류되면 생성 �
   await tick()
   await tick()
   assert.equal(requests, 1)
+})
+
+test("클라우드 PR 발송 전 보호 보류가 기한까지 이어지면 요청 없이 사유를 남기고 한 번만 인계한다", () => {
+  let checks = 0
+  world.github.writeDecision = () => {
+    checks++
+    return { status: "확인 불가", reason: "쓰기 권한 없음" }
+  }
+  world.run(() => {
+    const deadline = row().launchedAt! + cloudSettings().deadlineMin * 60000
+    reconcileCodex(world.repo, "a", deadline - 1)
+    assert.equal(row().codex.handoff, undefined)
+    reconcileCodex(world.repo, "a", deadline)
+    assert.match(row().codex.handoff, /쓰기 권한 없음/)
+    assert.equal(row().codex.intentAt, undefined)
+    const handed = row()
+    const before = checks
+    reconcileCodex(world.repo, "a", deadline + 1)
+    assert.equal(checks, before)
+    assert.deepEqual(row(), handed)
+    assert.equal(requests, 0)
+  })
 })
