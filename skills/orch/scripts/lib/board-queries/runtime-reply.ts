@@ -1,3 +1,6 @@
+import { existsSync } from "node:fs"
+import { worktreeOf } from "../../core/movement.ts"
+import { ownWorktree } from "../worker/worktree-scope.ts"
 import type { Question, Reply, Submission } from "../../../../../modules/work-board/selection.ts"
 import { decisionEntries, hash } from "../../core/decisions.ts"
 import { payloadOf } from "../../core/message-fields.ts"
@@ -29,7 +32,11 @@ function questions(root: string, run: string) {
   const tasks = new Map<string, TaskStates | null>()
   const { pending } = snapshot(run, { rows, tasks, refreshClosed: false })
   if (tasks.get(run) === null) throw new Error("작업 종료 여부를 확인할 수 없습니다")
-  const active = rows.rows.filter((row) => LIVE_DISPATCH.has(String(row.dispatchStatus)))
+  // 여러 저장소에 등록된 실행이라도 질문은 작업자의 주 저장소 한 곳에서만 잠그고 보낸다.
+  const active = rows.rows.filter((row) => {
+    const worktree = worktreeOf(row)
+    return LIVE_DISPATCH.has(String(row.dispatchStatus)) && worktree && existsSync(worktree) && ownWorktree(root, row)
+  })
   return decisionEntries(pending, [], active).flatMap(({ question }) => {
     if (!question || typeof question.id !== "string") return []
     const message = pending.find((m) => m.id === question.id)

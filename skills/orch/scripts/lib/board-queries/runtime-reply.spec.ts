@@ -17,7 +17,7 @@ function fixture(t: TestContext) {
   mkdirSync(join(root, ".orch/state"), { recursive: true })
   const access = { identity: ["1"], ownerIdentity: ["1"], board: join(root, ".orch/board.json"), owner: root, home: root }
   const q = { id: "q", type: "question", run_id: "original", to_handle: "run:original", from_handle: "dispatch:d", thread_id: "q", body: "결정: 어느 쪽인가요?", payload: {} }
-  const env = { runs: ["other", "original"], handle: "sender", live: true, closed: false, allowed: true, outcome: "ok", mail: [] as unknown[], sends: [] as string[][] }
+  const env = { worktree: root, runs: ["other", "original"], handle: "sender", live: true, closed: false, allowed: true, outcome: "ok", mail: [] as unknown[], sends: [] as string[][] }
   const inspect = () => ({ ok: true as const, repos: [{ root, label: "예제", access: env.allowed ? access : null, runs: env.runs }] })
   async function restart() {
     const repos = runtimeRepos(async () => inspect())
@@ -34,7 +34,7 @@ function fixture(t: TestContext) {
           const ok = (result: unknown) => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: "", timedOut: false })
           if (args.includes("run-list")) return ok({ runs: [{ id: "original", coordinator_handle: env.handle }] })
           if (args[1] === "terminal") return ok({ terminals: [{ handle: env.handle, connected: env.live, agentIdentity: "codex" }] })
-          if (args.includes("worker-list")) return ok({ workers: [{ dispatchId: "d", dispatchStatus: "running" }] })
+          if (args.includes("worker-list")) return ok({ workers: [{ dispatchId: "d", dispatchStatus: "running", resource: { worktreeId: "id::" + env.worktree } }] })
           if (args.includes("check")) return ok({ messages: args.includes("status") ? env.mail : [q] })
           if (args.includes("inbox")) return ok({ messages: env.closed ? [{ ...q, id: "answered", type: "status", from_handle: "run:original", to_handle: "dispatch:d" }] : [] })
           if (args.includes("send")) {
@@ -157,5 +157,18 @@ test("확정 거절 뒤에만 같은 번호로 다시 보내고 실패 이유를
     assert.equal(second.receipt.id, input.id)
     assert.equal(second.receipt.state, "delivered")
     assert.equal(env.sends.length, 2)
+  })
+})
+
+test("같은 실행에 등록된 다른 저장소의 질문을 숨기고 이미 열린 버튼으로도 답하지 않는다", async (t) => {
+  const { env, setup, sandbox } = fixture(t)
+  await sandbox(async () => {
+    const { api, input, ref } = await setup()
+    const other = join(env.worktree, "other")
+    mkdirSync(join(other, ".git"), { recursive: true })
+    env.worktree = other
+    assert.deepEqual(await api.list(ref), { ok: true, data: [] })
+    assert.equal((await api.send(input)).ok, false)
+    assert.equal(env.sends.length, 0)
   })
 })
