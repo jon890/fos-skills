@@ -55,7 +55,7 @@ test("비교 장면의 저장소는 자동 머지를 켜지 않았고, 검증을
   assert.ok(!existsSync(join(demo.repo, ".orch", "state", "queue-turn", "7.json")))
 })
 
-test("상태 맞춤의 네 장면은 창이 읽는 요약을 남기고, 찍는 때와 상관없이 승인받은 사진과 같은 글을 보인다", (t) => {
+test("상태 동기화의 네 장면은 창이 읽는 요약을 남기고, 찍는 때와 상관없이 승인받은 사진과 같은 글을 보인다", (t) => {
   const before = useSpawn((() => ({ status: 0, stdout: "", stderr: "" })) as never)
   t.after(() => useSpawn(before))
   // 한국 시간으로 날짜가 바뀐 직후다. 줄의 시각은 돌리는 컴퓨터의 시간대로 나오므로 글만 비교한다
@@ -70,10 +70,10 @@ test("상태 맞춤의 네 장면은 창이 읽는 요약을 남기고, 찍는 �
     }),
   )
   assert.deepEqual(lines, {
-    "sync-idle": "상태 맞춤  · 이슈 3개 닫음 · 확인할 것 2개",
-    "sync-running": "상태 맞춤  · 이슈 3개 닫음 · 확인할 것 2개",
-    "sync-compare": "상태 맞춤  · PR 3개 대조 중 · 확인할 것 2개",
-    "sync-fail": "맞추지 못함: GitHub 조회 한도가 모자람 · 마지막 성공 ",
+    "sync-idle": "상태 동기화  · 이슈 3개 닫음 · 확인할 것 2개",
+    "sync-running": "상태 동기화  · 이슈 3개 닫음 · 확인할 것 2개",
+    "sync-compare": "상태 동기화  · PR 3개 대조 중 · 확인할 것 2개",
+    "sync-fail": "동기화하지 못함: GitHub 조회 한도가 모자람 · 마지막 성공 ",
   })
 })
 
