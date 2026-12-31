@@ -16,6 +16,11 @@ import { memoryLoopRepo, must } from "../../tests/helpers/loop-tick.ts"
 import { batchMember, batchRecord, putBatch } from "../../tests/fixtures/batch-record.ts"
 import { callIn } from "../../tests/helpers/queue-world.ts"
 import { serve } from "../../tests/fixtures/notify-conflicts-run.ts"
+import { main as notifyMain } from "./notify-conflicts.ts"
+import { main as loopMain } from "../loop/orch-loop.ts"
+import { firstOwner } from "../lib/pr/write-record.ts"
+import type { Inspection } from "../lib/pr/inspection.ts"
+import type { Executor } from "../lib/launch/isolated.ts"
 import { main as orch } from "../../bin/orch.ts"
 import { throughEntry } from "../../tests/helpers/entry-start.ts"
 import { noticeHead } from "../../tests/helpers/notice-head.ts"
@@ -317,6 +322,252 @@ beforeEach(() => {
 })
 
 afterEach(() => rmSync(tmp, { recursive: true, force: true }))
+
+function inspectionWorld(draft: boolean, contracts = false) {
+  setupConflict()
+  mkdirSync(join(repo, ".orch"), { recursive: true })
+  writeFileSync(
+    join(repo, ".orch/config.json"),
+    JSON.stringify({ pipeline: { authors: ["me"] }, queue: { required: ["CI"] }, ...(contracts ? { contracts: { merge_command: "unused", paths: ["^a[.]txt$"] } } : {}) }),
+  )
+  const base = { host: "ghe.example.com", slug: "owner/repo" }
+  const head = { ...base, ref: "refs/heads/feat" }
+  const oid = git(repo, "rev-parse", "origin/feat")
+  const store = { instance: "one", place: { root: join(tmp, "journal") }, head }
+  const owner = firstOwner(store)
+  const state = { on: true, paused: false, assignment: "ctx_live", permit: true, current: owner, oid, observe: "unknown" as "unknown" | "completed", isolated: true }
+  const rows = JSON.parse(readFileSync(join(tmp, "prs.json"), "utf8")) as PrFacts[]
+  const pr = {
+    ...rows[0],
+    number: 7,
+    headRefName: "feat",
+    headRefOid: oid,
+    state: "OPEN",
+    baseRefName: "main",
+    isDraft: draft,
+    mergeable: "CONFLICTING",
+    headRepository: { nameWithOwner: base.slug },
+    statusCheckRollup: [{ name: "CI", status: "COMPLETED", conclusion: "FAILURE" }],
+  }
+  const page = (nodes: unknown[]) => ({ nodes, totalCount: nodes.length, pageInfo: { hasNextPage: false } })
+  const gh = new (class extends MemoryGitHub {
+    protected override listRows() {
+      return [pr]
+    }
+  })({
+    user: "me",
+    prs: { 7: pr },
+    threads: { 7: "2" },
+    protection: (_, q) => {
+      if (q.kind === "source") return { full_name: base.slug, node_id: "root", fork: false, private: false, visibility: "public", forks_count: 0 }
+      const row = { ...pr, headRefOid: state.oid, labels: page(state.on ? [{ name: "orch:review-only" }] : []) }
+      return { data: { repository: { nameWithOwner: base.slug, id: "root", p7: row, pullRequests: page([row]) } } }
+    },
+  })
+  const lines: string[] = []
+  const actions: string[] = []
+  const executor: Executor = {
+    inspect: () =>
+      state.permit
+        ? {
+            cwd: repo,
+            assignment: state.assignment,
+            remote: "https://ghe.example.com/owner/repo.git",
+            ref: head.ref,
+            hints: [{ base }],
+            oid,
+            readOnlyTree: true,
+            noWriteCredentials: true,
+            brokerOnly: true,
+            permitted: true,
+          }
+        : null,
+    execute: (row) => {
+      actions.push(row.action + " " + row.assignment)
+      if (row.action === "merge-base") state.on = true
+      return { outcome: "completed" }
+    },
+    observe: () => ({ outcome: state.observe }),
+  }
+  const runtime: Inspection = {
+    report: (line) => lines.push(line),
+    review: async () => "검토 결과",
+    bind: () => (state.isolated ? { owner: { ...store, owner, current: () => state.current }, executor, assignment: state.assignment, paused: state.paused } : null),
+  }
+  const run = async (tick = false) => {
+    const done = await inWorld(() =>
+      withGitHub(gh, () =>
+        tick ? loopMain(["--repo", repo, "--tick", "--tick-number", "1"], undefined, undefined, undefined, runtime) : notifyMain(["--repo", repo, "--base", "main"], undefined, runtime),
+      ),
+    )
+    assert.equal(done.code, tick ? 0 : 1, done.both)
+    assert.deepEqual(sent(), [])
+    assert.deepEqual(specFiles(), [])
+    assert.deepEqual(hookInputs(), [])
+    assert.deepEqual(
+      gh.calls.filter((c) => /comment|rerun|updateBranch|merge|edit|setDraft/.test(c.method)),
+      [],
+    )
+  }
+  return { state, actions, lines, run, executor, gh }
+}
+
+for (const draft of [true, false]) {
+  test(`${draft ? "Draft" : "일반"} PR 보호 중 루프와 충돌 명령은 실패와 리뷰를 읽고 지시와 계약 처리를 보류한다`, async () => {
+    const { actions, lines, run } = inspectionWorld(draft, true)
+    await run(true)
+    await run()
+    assert.deepEqual(actions, [])
+    assert.equal(existsSync(stateFile()), false)
+    const report = lines.join("\n")
+    assert.match(report, /보호 켜짐 · CI failed.*CI/)
+    assert.match(report, /미해결 리뷰 2 · 머지 가능 여부 CONFLICTING/)
+    assert.match(report, /읽기 전용 리뷰 검토 결과/)
+    assert.equal(lines.filter((line) => line.includes("충돌 파일") && line.includes("a.txt")).length, 2)
+    assert.doesNotMatch(report, /orch |push|고쳐/)
+  })
+}
+
+test("보호 해제 뒤 같은 충돌의 현재 담당과 권한, 일시 중지를 확인하고 한 번만 배정한다", async () => {
+  const { state, actions, run } = inspectionWorld(true)
+  await run()
+  state.on = false
+  state.assignment = "ctx_new"
+  state.paused = true
+  await run(true)
+  state.paused = false
+  state.permit = false
+  await run()
+  state.permit = true
+  state.oid = "e".repeat(40)
+  await run()
+  state.oid = git(repo, "rev-parse", "origin/feat")
+  assert.deepEqual(actions, [])
+  await run(true)
+  await run()
+  assert.deepEqual(actions, ["dispatch ctx_new"])
+})
+
+test("기존 발송 기록과 접수 불명 기록, 격리 미지원이면 보호 해제 뒤에도 발송하지 않는다", async () => {
+  const { state, actions, run, lines } = inspectionWorld(false)
+  state.on = false
+  state.isolated = false
+  await run()
+  assert.match(lines.join("\n"), /격리 실행기/)
+  state.isolated = true
+  mkdirSync(dirname(stateFile()), { recursive: true })
+  for (const key of [featKey(), "unsure:" + featKey()]) {
+    writeFileSync(stateFile(), JSON.stringify({ [key]: "ctx_old" }))
+    await run()
+    await run(true)
+  }
+  assert.deepEqual(actions, [])
+})
+
+for (const tick of [true, false]) {
+  for (const revoked of ["권한", "격리 증거"]) {
+    test(`${tick ? "루프" : "충돌 명령"}에서 마지막 PR 조회 중 ${revoked} 변경을 감지하면 기록을 소비하지 않고 보류한다`, async () => {
+      const { state, actions, run, executor, gh } = inspectionWorld(false)
+      state.on = false
+      const read = executor.inspect
+      const protection = gh.state.protection!
+      let checks = 0
+      let changed = false
+      executor.inspect = (req) => {
+        checks++
+        const proof = read(req)
+        if (!changed || !proof) return proof
+        return revoked === "권한" ? null : { ...proof, remote: proof.remote.replace(".git", "") }
+      }
+      gh.state.protection = (ref, q) => {
+        if (checks >= 2 && q.kind === "labels") changed = true
+        return protection(ref, q)
+      }
+      await run(tick)
+      assert.equal(changed, true)
+      assert.deepEqual(actions, [])
+      gh.state.protection = protection
+      changed = false
+      await run(tick)
+      await run(!tick)
+      assert.deepEqual(actions, ["dispatch ctx_live"])
+    })
+  }
+  for (const change of ["일시 중지", "담당 교체", "기존 발송"]) {
+    test(`${tick ? "루프" : "충돌 명령"}에서 보호 해제 뒤 마지막 권한 확인 중 ${change} 상태를 감지하면 발송을 보류하고 기록을 소비하지 않는다`, async () => {
+      const { state, actions, run, executor } = inspectionWorld(false)
+      await run(tick)
+      state.on = false
+      const read = executor.inspect
+      let count = 0
+      executor.inspect = (req) => {
+        const proof = read(req)
+        if (++count === 2) {
+          if (change === "일시 중지") state.paused = true
+          if (change === "담당 교체") state.assignment = "ctx_new"
+          if (change === "기존 발송") {
+            mkdirSync(dirname(stateFile()), { recursive: true })
+            writeFileSync(stateFile(), JSON.stringify({ [featKey()]: "ctx_old" }))
+          }
+        }
+        return proof
+      }
+      await run(tick)
+      assert.ok(count >= 2)
+      assert.deepEqual(actions, [])
+      state.paused = false
+      if (change === "기존 발송") writeFileSync(stateFile(), "{}")
+      await run(tick)
+      await run(!tick)
+      assert.deepEqual(actions, ["dispatch " + state.assignment])
+    })
+  }
+}
+
+test("마지막 권한 대조 중 라벨을 붙이면 지시서를 만들지 않고 같은 충돌을 다음에 다시 본다", async () => {
+  const { state, actions, executor, run } = inspectionWorld(false)
+  state.on = false
+  const read = executor.inspect
+  let count = 0
+  executor.inspect = (req) => {
+    if (++count === 2) state.on = true
+    return read(req)
+  }
+  await run()
+  assert.deepEqual(actions, [])
+  state.on = false
+  await run()
+  assert.deepEqual(actions, ["dispatch ctx_live"])
+})
+
+test("계약 병합 중 보호하면 푸시만 보류하고 해제 뒤 병합을 반복하지 않는다", async () => {
+  const { state, actions, run, lines } = inspectionWorld(false, true)
+  state.on = false
+  await run()
+  assert.deepEqual(actions, ["merge-base ctx_live"], lines.join("\n"))
+  state.on = false
+  await run(true)
+  await run()
+  assert.deepEqual(actions, ["merge-base ctx_live", "push ctx_live"], lines.join("\n"))
+})
+
+test("보호 중에도 접수 불명인 배정을 확인하고 해제 뒤 결과가 나와도 다시 보내지 않는다", async () => {
+  const { state, actions, run, lines, executor } = inspectionWorld(false)
+  executor.execute = (row) => {
+    actions.push(row.action)
+    throw new Error("응답 단절")
+  }
+  state.on = false
+  await run()
+  state.on = true
+  await run(true)
+  assert.match(lines.join("\n"), /기존 요청 dispatch #1 접수 확인 중/)
+  state.on = false
+  await run()
+  state.observe = "completed"
+  await run()
+  assert.deepEqual(actions, ["dispatch"])
+})
 
 describe("살아 있는 dispatch", () => {
   test("충돌한 PR 을 내고 그 워크트리의 살아 있는 worker 에게 한 번만 알린다", async () => {

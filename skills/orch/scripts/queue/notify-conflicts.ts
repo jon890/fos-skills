@@ -79,6 +79,7 @@ import { parseArgs } from "node:util"
 import { expandArgs } from "../lib/args.ts"
 import { ConfigError, loadConfig } from "../lib/config.ts"
 import { readKeys } from "../core/config-zone.ts"
+import { inspectConflict, type Inspection } from "../lib/pr/inspection.ts"
 import { concludeConflict, conflictFailure, findConflicts, loadNotified, notifiedFile, notifiedKey, resolveConflict } from "../lib/pr/conflicts.ts"
 import type { OpenPr, WorkerFound } from "../lib/pr/conflicts.ts"
 import type { FireContext } from "../lib/coordinator/events.ts"
@@ -131,11 +132,11 @@ function parse(argv: string[]): Args | "help" | null {
   return { notMain: values["not-main"], repo: values.repo, base: values.base, run: values.run, state: values.state, dryRun: values["dry-run"] }
 }
 
-export function main(argv: string[], runner?: Runner): Promise<number> {
-  return runner ? withRun(runner, () => executeMain(argv)) : executeMain(argv)
+export function main(argv: string[], runner?: Runner, inspection?: Inspection): Promise<number> {
+  return runner ? withRun(runner, () => executeMain(argv, inspection)) : executeMain(argv, inspection)
 }
 
-async function executeMain(argv: string[]): Promise<number> {
+async function executeMain(argv: string[], inspection?: Inspection): Promise<number> {
   const a = parse(argv)
   if (a === null) return 2
   if (a === "help") {
@@ -183,6 +184,10 @@ async function executeMain(argv: string[]): Promise<number> {
   }
   // 짧은 출력(진입점의 orch queue conflicts)은 PR 마다 결과가 정해진 뒤 `CONFLICT <PR> <브랜치> <결과>` 한 줄이다.
   // resolveConflict 가 내는 들여 쓴 줄로 결과를 정하고, CONFLICT-ORPHAN 은 그 줄 하나만 낸다(머리 주석의 「짧은 출력」)
+  if (inspection) {
+    for (const { pr, files } of mine) inspectConflict(repo, pr, { base, baseSha, files }, inspection, { file: notified, dryRun: a.dryRun })
+    return 1
+  }
   const brief = short()
 
   const state = loadNotified(notified)

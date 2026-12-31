@@ -256,6 +256,8 @@ import { moveRefusedCodex } from "./steps/codex-cap-refused.ts"
 import { enforceCodexCap } from "./steps/codex-cap.ts"
 import { renderHelp, usageError } from "../lib/help/format.ts"
 import type { HelpDoc } from "../lib/help/format.ts"
+import type { Inspection } from "../lib/pr/inspection.ts"
+import { inspectionTick } from "./inspection.ts"
 import { LOOP_HELP } from "../lib/help/loop.ts"
 import { StateUnavailable } from "../lib/folder-place.ts"
 
@@ -421,11 +423,11 @@ function collect(state: StepState, result: StepResult): void {
 
 // 실행 범위만 주입한다. 기본 진입점과 자식 실행은 실제 CLI 그대로다.
 // tickRunner 는 --foreground 가 틱 자식을 돌리는 방법이다. 테스트 진입점만 준다(lifecycle.ts 의 TickRunner)
-export function main(argv: string[], runner?: (argv: string[], opts?: RunOptions) => RunResult, entrypoint = SELF, tickRunner?: TickRunner): Promise<number> {
-  return runner ? withRun(runner, () => executeMain(argv, entrypoint, tickRunner)) : executeMain(argv, entrypoint, tickRunner)
+export function main(argv: string[], runner?: (argv: string[], opts?: RunOptions) => RunResult, entrypoint = SELF, tickRunner?: TickRunner, inspection?: Inspection): Promise<number> {
+  return runner ? withRun(runner, () => executeMain(argv, entrypoint, tickRunner, inspection)) : executeMain(argv, entrypoint, tickRunner, inspection)
 }
 
-async function executeMain(argv: string[], entrypoint: string, tickRunner?: TickRunner): Promise<number> {
+async function executeMain(argv: string[], entrypoint: string, tickRunner?: TickRunner, inspection?: Inspection): Promise<number> {
   let values
   let mode: Mode
   let tickNumber = 0
@@ -482,6 +484,10 @@ async function executeMain(argv: string[], entrypoint: string, tickRunner?: Tick
     return 2
   }
   const repo = mainCheckout(resolve(values.repo as string))
+  if (inspection) {
+    if (mode !== "tick") return 2
+    return inspectionTick(repo, inspection, context(repo, values.run, values["specs-dir"]).allowNoChecks)
+  }
   if (mode === "stop") {
     let run = (values.run as string | undefined) || null
     if (!run && !values.all) {

@@ -139,6 +139,7 @@ describe("스크립트 폴더", () => {
       "cleanup/discard-ended.ts": "discard 가 --ended 를 받으면 부르는 모듈이다. 직접 실행하지 않는다",
       "cleanup/legacy-notices.ts": "cleanup-sweep 가 옛 알림을 이전할 때 부르는 단계다. 직접 실행하지 않는다",
       "dashboard/task-tokens.ts": "orch-dashboard 가 작업과 코디네이터 토큰을 별도 스레드에서 읽을 때 부른다. 직접 실행하지 않는다",
+      "loop/inspection.ts": "orch-loop 가 격리 실행기의 점검 요청을 처리한다. 직접 실행하지 않는다",
       "loop/launch-overlap.ts": "루프 부모가 이번 틱의 조회를 받고 대기 확인 자식을 띄우는 공통 모듈이다",
       "loop/launch-owner.ts": "루프 부모가 앞 담당과 자식의 종료를 확인하고 보류를 알릴 때 띄우는 자식이다",
       "loop/completion-watch.ts": "orch-loop 가 완료 보고를 확인할 때 부르는 단계다. 직접 실행하지 않는다",
