@@ -9,6 +9,7 @@ export type { HeadRun }
 
 // API 를 부를 호스트와 owner/repo
 export type RepoRef = { host: string; slug: string }
+export type ProtectionQuery = { kind: "source" } | { kind: "forks" | "open"; after?: string } | { kind: "branch"; name: string; after?: string } | { kind: "labels"; numbers: number[]; after?: string }
 // 읽기마다 옛 호출부가 준 옵션. cwd 가 없으면 gh 가 지금 폴더에서 돈다. cache 가 false 면 공유 캐시를 건너뛴다(없으면 공유 캐시)
 export type Read = { cwd?: string; cache?: false }
 
@@ -96,6 +97,8 @@ export interface GitHub {
     urlAsync(cwd: string): Promise<string | null>
   }
   pulls: {
+    // 보호 판정용 최신 응답 한 쪽. source는 REST, 나머지는 GraphQL이다.
+    protection(ref: RepoRef, query: ProtectionQuery, cwd: string): Got<unknown>
     view(n: number | string, fields: string, opts?: { shape?: PrShape; cwd?: string }): Got<PrFacts>
     // lines 는 머지 전 검사의 한 줄씩 JSON(filename, previous_filename, status), all 은 pr-files 의 전체 응답이다
     files(ref: RepoRef, n: number | string, shape: PrFilesShape, read?: { cwd?: string }): Got<unknown>

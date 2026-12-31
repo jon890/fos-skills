@@ -4,6 +4,7 @@
 // 타입은 types.ts 에서 가져온다. port.ts 가 기본 포트로 이 파일을 import 하므로 여기서 port.ts 를 import 하지 않는다.
 
 import { AsyncLocalStorage } from "node:async_hooks"
+import { protectionArgs } from "./review-only.ts"
 import { execFile } from "node:child_process"
 import { BATCH_BRANCH_PREFIX } from "../../core/batch.ts"
 import { currentChecks, judgeChecks } from "../../core/checks.ts"
@@ -156,6 +157,7 @@ function listArgs(q: PrListQuery): string[] {
 
 // 메서드마다 옛 호출부의 인자와 옵션
 export const ghArgv = {
+  protection: protectionArgs,
   requiredChecks: (ref: RepoRef, base: string): Invocation => ({ args: api(ref, `repos/${ref.slug}/rules/branches/${base}`, "--jq", RULES_JQ), opts: { cache: false } }),
   currentUser: (host: string | undefined, read: { cwd?: string } & Pick<CallRead, "cache" | "timeoutMs"> = {}): Invocation => ({
     args: ["api", "user", "--jq", ".login"],
@@ -522,6 +524,9 @@ export const ghPort: GitHub = {
     },
   },
   pulls: {
+    protection(ref, query, cwd) {
+      return got(read(ghArgv.protection(ref, query, cwd), json))
+    },
     view(n, fields, opts = {}) {
       const shape = opts.shape ?? "."
       return got(read(ghArgv.view(n, fields, shape, opts.cwd), (stdout) => parseShape(shape, stdout)))
