@@ -242,7 +242,7 @@ test("여러 실행에서 같은 질문을 이력과 읽지 않은 목록으로 
   assert.equal((await a.read("live", ["run_x"], () => ok({ workers: [] }))).state, "partial")
 })
 
-test("승인 대기만 해당 실행에 표시하고 명령의 내부 경로와 터미널을 가린다", async (t) => {
+test("같은 제목의 승인도 해당 실행에서 각각 표시하고 명령의 내부 경로와 터미널을 가린다", async (t) => {
   const a = fixture(t)
   const card = {
     kind: "command",
@@ -263,17 +263,22 @@ test("승인 대기만 해당 실행에 표시하고 명령의 내부 경로와 
     createdAt: "2026-01-01T00:00:00Z",
   }
   const file = a.put("state/approvals.json", {
-    seq: 3,
+    seq: 4,
     entries: [
       { ...card, id: "a", version: 1 },
       { ...card, id: "b", version: 2, run: "run_b", title: "다른 요청" },
       { ...card, id: "c", version: 3, state: "used" },
+      { ...card, id: "d", version: 4, command: "별도 작업" },
     ],
   })
   const before = readFileSync(file)
   const response = await a.read("approvals", ["run_a"])
   assert.equal(response.state, "partial")
-  assert.equal(response.data.length, 1)
+  assert.deepEqual(
+    response.data.map((row) => row.title),
+    ["요청", "요청"],
+  )
+  assert.equal(response.data[1].body, "별도 작업")
   assert.match(response.data[0].body, /확인/)
   assert.doesNotMatch(JSON.stringify(response), /private|다른 요청/)
   assert.deepEqual(readFileSync(file), before)
@@ -502,4 +507,77 @@ test("다른 저장소에서 터미널 없이 읽을 때 최근 이력 밖의 �
     )
     assert.ok(!a.calls.some((args) => args.includes("check")))
   }
+})
+
+test("같은 입력에서 창과 공통 모듈의 단계와 담당 이력 및 PR 판정 순서를 웹 공개 값과 대조한다", async (t) => {
+  const host = await import("../../../../../extensions/work-board/hooks/register.js")
+  const { sortBoardItems } = await import("../../../../../modules/work-board/priority.ts")
+  const { stepRows } = await import("../../../../../modules/work-board/wait-reasons.ts")
+  const { mergeVerdict, parsePullRequests, sortPullRequests } = await import("../../../../../modules/work-board/pulls.ts")
+  const a = fixture(t)
+  const items = [
+    ["last", 3],
+    ["first", 1],
+    ["second", 1],
+  ].map(([id, priority]) => ({
+    id,
+    priority,
+    status: "doing",
+    title: id,
+    details: ["✓ 1. 준비", "2. 검토"],
+    workers: [
+      { worktree: "later", status: "done", role: "impl", at: "2026-01-02T00:00:00Z" },
+      { worktree: "early", status: "done", role: "impl", at: "2026-01-01T00:00:00Z" },
+    ],
+  }))
+  a.put("board.json", { items })
+  const board = await a.read("board")
+  assert.deepEqual(
+    board.data.map((row) => row.id),
+    ["first", "second", "last"],
+  )
+  assert.deepEqual(
+    board.data.map((row) => row.id),
+    sortBoardItems(items).map((row) => row.id),
+  )
+  assert.deepEqual(host.stepRows(items[0]), stepRows(items[0]))
+  assert.deepEqual(
+    board.data[0].steps.map((row) => row.state),
+    stepRows(items[0]).map((row) => row.state),
+  )
+  assert.deepEqual(
+    board.data[0].workers.map((row) => row.name),
+    host.workerRowsFor(items[0], []).map((row) => row.worktree),
+  )
+  const input = [{ ...pull(a.url, 1), mergeStateStatus: "DIRTY" }, pull(a.url, 9), pull(a.url, 3)]
+  const pageResult = await a.read("prs", [], () => page(a.url, input))
+  const raw = JSON.stringify(input.map((row) => ({ ...row, statusCheckRollup: row.commits.nodes[0].commit.statusCheckRollup.contexts.nodes })))
+  const common = sortPullRequests(parsePullRequests(raw))
+  assert.deepEqual(common, host.sortPullRequests(host.parsePullRequests(raw)))
+  assert.deepEqual(
+    pageResult.data.map((row) => row.number),
+    [3, 9, 1],
+  )
+  assert.deepEqual(
+    pageResult.data.map((row) => row.merge),
+    common.map((row) => mergeVerdict(row).label),
+  )
+  assert.deepEqual(Object.keys(pageResult.data[0]).sort(), ["ci", "merge", "number", "review", "state", "title", "url"])
+})
+
+test("검사가 잘린 PR은 통과로 추정하지 않고 다음 쪽 연결이 끊기면 확인한 결과만 남긴다", async (t) => {
+  const a = fixture(t)
+  const row = pull(a.url, 2)
+  row.commits.nodes[0].commit.statusCheckRollup.contexts.pageInfo.hasNextPage = true
+  let first = true
+  const reply = await a.read("prs", [], () => {
+    if (!first) return { ...ok(""), code: 1, stderr: "connection reset" }
+    first = false
+    return page(a.url, [row], {}, "next")
+  })
+  assert.equal(reply.state, "partial")
+  assert.deepEqual(
+    reply.data.map(({ number, ci, merge }) => [number, ci, merge]),
+    [[2, "일부 검사 누락", "확인 필요"]],
+  )
 })

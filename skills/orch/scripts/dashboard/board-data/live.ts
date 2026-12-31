@@ -1,13 +1,14 @@
-import { queryQuestions, queryWorkers, workerRowsFor } from "../../../../../extensions/work-board/hooks/register.js"
+import { readBoardQuestions } from "../../lib/board-queries/board-questions.ts"
+import { readBoardWorkers } from "../../lib/board-queries/board-worker-list.ts"
+import { observedWorkers, workerRowsFor } from "../../../../../modules/work-board/workers.ts"
 import { answeringDispatches } from "../../../../../modules/work-board/activity.ts"
 import type { Item } from "../../../../../modules/work-board/store.ts"
-import { isUserDecision } from "../../core/decisions.ts"
-import { isExpired } from "../../core/questions.ts"
+import { userDecision } from "../../../../../modules/work-board/attention.ts"
 import { run } from "../../lib/proc.ts"
 import { Denied } from "./plan.ts"
 
 export type Target = { root: string; runs: readonly string[] }
-export type Active = Awaited<ReturnType<typeof queryWorkers>>[number]
+export type Active = Awaited<ReturnType<typeof readBoardWorkers>>[number]
 type Question = { id: string; type: string; text: string; dispatch: string; run: string }
 type WorkerRow = {
   worktree: string
@@ -45,40 +46,27 @@ export async function activity(target: Target, options: { questions: true } | { 
   let limited = false
   let partial = false,
     success = false
-  const adapter = {
-    session: { root: () => target.root },
-    process: {
-      run: (args: string[]) => {
-        // 창의 check는 호출 터미널이 필요하다. 서버에서는 해당 실행의 수신함과
-        // 최근 이력 밖의 미답변 질문을 읽고 답변 대조는 queryQuestions에 맡긴다.
-        const command =
-          args[2] === "check"
-            ? [
-                "orca",
-                "orchestration",
-                "inbox",
-                "--terminal",
-                "run:" + args[args.indexOf("--run") + 1],
-                "--limit",
-                "100",
-                ...(args.includes("--peek") ? ["--pending-questions"] : []),
-                "--full",
-                "--json",
-              ]
-            : args
-        const result = run(command, { cwd: target.root, timeoutMs: 10000 })
-        if (result.code !== 0) failed(result.stderr)
-        return { exitCode: result.code, stdout: result.stdout, stderr: result.stderr }
-      },
-    },
+  const readCommand = async (args: string[]) => {
+    // 창의 check는 호출 터미널이 필요하다. 서버에서는 해당 실행의 수신함과
+    // 최근 이력 밖의 미답변 질문을 읽고 답변 대조는 readBoardQuestions에 맡긴다.
+    const command =
+      args[2] === "check"
+        ? ["orca", "orchestration", "inbox", "--terminal", "run:" + args[args.indexOf("--run") + 1], "--limit", "100", ...(args.includes("--peek") ? ["--pending-questions"] : []), "--full", "--json"]
+        : args
+    const result = run(command, { cwd: target.root, timeoutMs: 10000 })
+    if (result.code !== 0) {
+      failed(result.stderr)
+      throw new Error("조회 실패")
+    }
+    return result.stdout
   }
   for (const id of new Set(target.runs)) {
     try {
-      const workers: Active[] = await queryWorkers(adapter, id)
+      const workers: Active[] = await readBoardWorkers(id, readCommand)
       success = true
       if ("questions" in options) {
         active.push(...workers)
-        const read = await queryQuestions(adapter, id, workers)
+        const read = await readBoardQuestions(readCommand, id, workers)
         partial ||= read.unverified > 0
         limited ||= read.limited
         pending.push(...read.questions.map((question) => ({ ...question, run: id })))
@@ -87,7 +75,7 @@ export async function activity(target: Target, options: { questions: true } | { 
       let confirmed = false
       if (workers.length && options.openApprovals) {
         try {
-          const read = await queryQuestions(adapter, id, workers)
+          const read = await readBoardQuestions(readCommand, id, workers)
           for (const dispatch of answeringDispatches(id, read.questionDispatches, read.askingDispatches, options.openApprovals)) answering.add(dispatch)
           confirmed = !read.unverified && !read.limited
           partial ||= !confirmed
@@ -96,7 +84,7 @@ export async function activity(target: Target, options: { questions: true } | { 
           partial = true
         }
       }
-      active.push(...workers.map((w) => (w.activity === "working" && (!confirmed || !w.host || !w.terminal) ? { ...w, activity: undefined } : w)))
+      active.push(...observedWorkers(workers, confirmed))
     } catch (error) {
       failed(error)
       partial = true
@@ -111,26 +99,23 @@ export async function activity(target: Target, options: { questions: true } | { 
     partial,
     show: display(
       target,
-      active.flatMap((w) => [w.id, w.terminal, w.host ?? ""]),
+      active.flatMap((w) => [w.id ?? "", w.terminal, w.host ?? ""]),
     ),
   }
 }
 
-export function liveView(items: Item[], live: Awaited<ReturnType<typeof activity>>, hidden: (question: Question) => boolean) {
+export function liveView(items: Item[], live: Awaited<ReturnType<typeof activity>>, hidden: (question: Question) => boolean, now: number) {
   const { active, pending, show } = live
   const assigned = new Map<Active, string>()
   for (const item of items)
     for (const row of rows(item, active)) {
       if (row.status === "working" && row.live && (!row.dispatch || row.dispatch === row.live.id)) assigned.set(row.live, show(item.id))
     }
-  const now = Date.now() / 1000
   const questions = pending.flatMap((q) => {
-    const message = { body: q.text }
-    if (!isUserDecision(message) || isExpired(message, now) || hidden(q)) return []
-    const text = q.text.trim().slice("결정:".length).trimStart()
-    const [heading] = text.split(/\r?\n/, 1)
-    const title = show(heading.trim())
-    const body = show(text.slice(heading.length).trim())
+    const decision = userDecision(q.text, now)
+    if (!decision || hidden(q)) return []
+    const title = show(decision.title)
+    const body = show(decision.body)
     return title ? [{ title, body, kind: q.type === "escalation" ? ("blocker" as const) : ("decision" as const) }] : []
   })
   return {

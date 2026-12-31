@@ -12,8 +12,8 @@ import { advanceSteps, mergedList, prMergeEditLines } from "../../core/milestone
 import type { StageKind, Stages } from "../../core/board-pr-stages.ts"
 import type { LinkPlan } from "../../core/feature-link.ts"
 import { mergeTaskReference, mergeWaitReference, prReferences, type PrReference } from "../../core/board-pr-reference.ts"
-import { STEP, parseEventTag } from "../../../../../extensions/work-board/hooks/event-tags.js"
-import { parseStepMark, withStepMark } from "../../../../../extensions/work-board/hooks/step-marks.js"
+import { STEP, parseEventTag } from "../../../../../modules/work-board/event-tags.ts"
+import { parseStepMark, withStepMark } from "../../../../../modules/work-board/step-marks.ts"
 
 // 조건 전체가 PR 하나의 머지인 wait 단계가 기다리는 PR 번호. `PR #N 머지`, `#N merge` 만 읽고 그 밖의 단계는 null 이다
 export function mergeWaitPr(step: BoardStep): string | null {

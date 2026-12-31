@@ -49,9 +49,9 @@ import { withoutEvidence } from "../../skills/orch/scripts/core/evidence.ts"
 import { onlyBasisChanged } from "../../skills/orch/scripts/core/wait-basis.ts"
 import { boardWorkerRows } from "../../skills/orch/scripts/core/board-workers.ts"
 import { featureStageLineHead, featureStageOfLine, nextStageLine, openFeatureStageLine, sameFeatureStage } from "../../skills/orch/scripts/core/feature-stages.ts"
-import { STEP, parseEventTag, stageTag, withEventTag } from "../../extensions/work-board/hooks/event-tags.js"
-import { withStepMark, parseStepMark } from "../../extensions/work-board/hooks/step-marks.js"
-import { lineProblem, waitConditionProblem } from "../../extensions/work-board/hooks/line-rules.js"
+import { STEP, parseEventTag, stageTag, withEventTag } from "./event-tags.ts"
+import { withStepMark, parseStepMark } from "./step-marks.ts"
+import { lineProblem, waitConditionProblem } from "./line-rules.ts"
 
 export { stepSource, type Line }
 // 보드 파일의 형식은 board.schema.ts 가 정한다. 이 파일의 이름으로 불러 쓰던 곳을 위해 다시 내보낸다
