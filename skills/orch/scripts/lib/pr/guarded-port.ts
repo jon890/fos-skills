@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import { createHash } from "node:crypto"
 import { reviewOnlyLabel } from "../../core/review-only.ts"
-import { guarded, protectedRuntime, preflight, inWriteScope, type Write, type WriteRuntime } from "./guarded-write.ts"
+import { guardedGroup, guarded, protectedRuntime, preflight, inWriteScope, type Write, type WriteRuntime } from "./guarded-write.ts"
 import { requireKnown } from "../queue/protection.ts"
 import { github, withGitHub, type GitHub, type Got } from "../github/port.ts"
 
@@ -78,14 +78,9 @@ export function launchProtectedQueue(prs: readonly { number: number; head: strin
   if (!launch) return { ok: false as const, error: "격리된 머지 큐 실행기를 확인하지 못했다" }
   const detail = fingerprint(args)
   for (const pr of prs) preflight({ kind: "launch", number: pr.number, oid: pr.head, detail })
-  const submit = (i: number): import("../proc.ts").Detached => {
-    const pr = prs[i]
-    if (!pr) return launch(args, fd)
-    return guarded(
-      { kind: "launch", number: pr.number, oid: pr.head, detail },
-      () => submit(i + 1),
-      (r) => (r.ok ? "accepted" : "failed"),
-    )
-  }
-  return submit(0)
+  return guardedGroup(
+    prs.map((pr) => ({ kind: "launch", number: pr.number, oid: pr.head, detail })),
+    () => launch(args, fd),
+    (r) => (r.ok ? "accepted" : "failed"),
+  )
 }

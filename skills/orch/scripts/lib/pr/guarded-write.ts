@@ -128,10 +128,42 @@ export function preflight(req: Write) {
 }
 
 export function guarded<T>(request: Write, send: () => T, result: (value: T) => Outcome): T {
+  return guardedGroup([request], send, result)
+}
+
+export function guardedGroup<T>(requests: Write[], send: () => T, result: (value: T) => Outcome): T {
   const runtime = protectedRuntime()
   if (!runtime) return send()
-  const req = structuredClone(request)
-  try {
+  const pending: { journal: Journal; save: (j: Journal) => void; row: Attempt; verify: () => void }[] = []
+  // 모든 잠금과 판정을 얻기 전에는 어느 브랜치에도 발송 기록을 남기지 않는다.
+  const submit = () => {
+    for (const item of pending) item.verify()
+    const saved: typeof pending = []
+    try {
+      for (const item of pending) {
+        item.journal.history.push(item.row)
+        saved.push(item)
+        item.save(item.journal)
+      }
+    } catch (error) {
+      for (const { journal, save } of saved) {
+        journal.history.pop()
+        save(journal)
+      }
+      throw error
+    }
+    const value = send()
+    const outcome = result(value)
+    for (const { journal, save, row } of pending) {
+      row.outcome = outcome
+      save(journal)
+    }
+    requireKnown(outcome !== "unknown", "접수 확인 중이다")
+    return value
+  }
+  const lock = (index: number): T => {
+    if (index === requests.length) return submit()
+    const req = structuredClone(requests[index])
     const b = inspect(runtime, req)
     const first = snapshot(b)
     const { owner } = b
@@ -141,26 +173,27 @@ export function guarded<T>(request: Write, send: () => T, result: (value: T) => 
       requireKnown(!last || last.outcome === "completed" || last.outcome === "failed", "앞 요청의 접수나 결과를 확인 중이다")
       const id = JSON.stringify(["queue", req.kind, b.id])
       requireKnown(!journal.history.some((a) => a.id === id), "이미 보낸 요청이다")
-      const url = check(runtime, req, b)
-      requireKnown(isDeepStrictEqual(first, snapshot(inspect(runtime, req))) && owns(owner, journal), "발송 직전 대상이나 권한이 바뀌었다")
+      const verify = () => {
+        requireKnown(isDeepStrictEqual(first, snapshot(inspect(runtime, req))) && owns(owner, journal), "발송 직전 대상이나 권한이 바뀌었다")
+        row.url = check(runtime, req, b)
+      }
       const row: Attempt = {
         id,
         action: "queue",
         assignment: b.assignment,
         attempt: journal.history.length + 1,
         base: `https://${runtime.repo.host}/${runtime.repo.slug}`.toLowerCase(),
-        url,
+        url: null,
         oid: b.oid,
         outcome: "unknown",
       }
-      journal.history.push(row)
-      save(journal)
-      const value = send()
-      row.outcome = result(value)
-      save(journal)
-      requireKnown(row.outcome !== "unknown", "접수 확인 중이다")
-      return value
+      pending.push({ journal, save, row, verify })
+      return lock(index + 1)
     })
+  }
+  try {
+    requireKnown(requests.length)
+    return lock(0)
   } catch (error) {
     const held = error instanceof WriteHeld ? error : new WriteHeld("실행 조건이나 요청 결과를 확인하지 못했다")
     runtime.report("변경 보류 · " + held.message)

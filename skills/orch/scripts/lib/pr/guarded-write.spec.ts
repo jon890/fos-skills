@@ -316,3 +316,49 @@ test("머지 전 훅이 기준 브랜치 갱신을 요청한 사이 보호하면
   assert.equal(w.calls("pulls.updateBranch").length, 0)
   assert.equal(w.calls("pulls.merge").length, 0)
 })
+
+test("자동 큐의 마지막 PR이 발송 전에 막히면 앞 PR도 기록을 쓰지 않고 해제 뒤 한 번만 보낸다", (t) => {
+  const { w, runtime, state, run } = world(t)
+  const prs = [1, 2].map((number) => ({ number, head: String(w.pr(number).headRefOid) }))
+  const bind = runtime.bind
+  let checks = 0
+  let sent = 0
+  runtime.bind = (req) => {
+    if (req.number === 2 && ++checks === 3) state.blocked.add(2)
+    return bind(req)
+  }
+  runtime.launch = () => ({ ok: true, pid: ++sent })
+  const submit = () => run(() => launchProtectedQueue(prs, ["1", "2"], 1))
+  assert.throws(submit, WriteHeld)
+  assert.equal(sent, 0)
+  state.blocked.clear()
+  state.attempt++
+  assert.equal(submit()?.ok, true)
+  assert.equal(state.observed, 0)
+  assert.equal(sent, 1)
+  assert.throws(submit, WriteHeld)
+  assert.equal(sent, 1)
+})
+
+test("여러 PR을 자동 큐에 보낸 뒤 응답이 끊기면 각 PR을 따로 재시도해도 다시 보내지 않는다", (t) => {
+  const { w, runtime, state, run } = world(t)
+  const prs = [1, 2].map((number) => ({ number, head: String(w.pr(number).headRefOid) }))
+  let sent = 0
+  runtime.launch = () => {
+    sent++
+    throw Error("응답 단절")
+  }
+  const submit = (items: typeof prs) =>
+    run(() =>
+      launchProtectedQueue(
+        items,
+        items.map((p) => String(p.number)),
+        1,
+      ),
+    )
+  assert.throws(() => submit(prs), WriteHeld)
+  state.attempt++
+  for (const pr of prs) assert.throws(() => submit([pr]), WriteHeld)
+  assert.equal(sent, 1)
+  assert.equal(state.observed, 2)
+})
