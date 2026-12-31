@@ -12,7 +12,7 @@ mkdirSync(join(out, "src"))
 copyFileSync(join(project, "orca-plugin.json"), join(out, "orca-plugin.json"))
 for (const file of ["panel.ts", "selection.ts"]) copyFileSync(join("modules/work-board", file), join(out, "src", file === "panel.ts" ? "model.ts" : file))
 for (const file of ["panel.tsx", "panel.check.ts", "protocol.ts", "panel.test.tsx", "worker.test.ts"]) {
-  const source = readFileSync(join(project, "src", file.replace("worker.test.ts", "worker.cases.ts")), "utf8")
+  const source = readFileSync(join(project, "src", file.replace(".test.", ".cases.")), "utf8")
   writeFileSync(
     join(out, "src", file),
     source.replace("./worker.ts", "./worker.mjs").replaceAll("../../../modules/work-board/selection.ts", "./selection.ts").replaceAll("../../../modules/work-board/panel.ts", "./model.ts"),
