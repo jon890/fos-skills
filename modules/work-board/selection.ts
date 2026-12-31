@@ -154,7 +154,7 @@ export function boardWindow<T>() {
       receipts: receipts.map((r) => ({ ...r, card: { ...r.card } })),
       reply: (card: Card) => {
         if (epoch !== view || !ready || !selected?.main || card.kind !== "question") return
-        const prior = receipts.find((r) => cardKey(r.card) === cardKey(card))
+        const prior = receipts.find((r) => r.card.origin === card.origin && r.card.id === card.id)
         if (prior && prior.state !== "failed") return
         const { key, version } = selected
         const slot = replyKey(key, card)
@@ -170,7 +170,7 @@ export function boardWindow<T>() {
         if (epoch !== view || !selected || !ready || replies.get(replyKey(selected.key, receipt.card))?.id !== receipt.id) return
         request++
         settleReply(selected.key, receipt)
-        receipts = [...receipts.filter((r) => cardKey(r.card) !== cardKey(receipt.card)), receipt]
+        receipts = [...receipts.filter((r) => r.card.origin !== receipt.card.origin || r.card.id !== receipt.card.id), receipt]
         view++
       },
       ready,

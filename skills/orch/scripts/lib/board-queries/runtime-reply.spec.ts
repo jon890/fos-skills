@@ -174,3 +174,22 @@ test("같은 실행에 등록된 다른 저장소의 질문을 숨기고 이미 
     assert.equal(env.sends.length, 0)
   })
 })
+
+test("확정 실패 후 같은 실행의 반장이 교체되면 새로 확인한 질문에만 원래 번호로 다시 보낸다", async (t) => {
+  const { env, setup, sandbox } = fixture(t)
+  await sandbox(async () => {
+    const { api, input } = await setup()
+    env.outcome = "reject"
+    const first = await api.send(input)
+    assert.ok(first.ok && first.receipt.state === "failed")
+    env.handle = "replacement"
+    env.outcome = "ok"
+    assert.equal((await api.send(input)).ok, false)
+    const next = await setup()
+    assert.notEqual(next.input.card.version, input.card.version)
+    const retried = await next.api.send({ ...next.input, id: input.id })
+    assert.ok(retried.ok && retried.receipt.state === "delivered")
+    assert.equal(retried.receipt.id, input.id)
+    assert.equal(env.sends.length, 2)
+  })
+})

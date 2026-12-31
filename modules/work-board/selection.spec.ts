@@ -291,3 +291,18 @@ test("다른 창이 답하면 일반 갱신에서도 결과를 대조하고 새 
   assert.equal(w.state().reply(question), undefined)
   assert.equal(w.draft(question), "내 글")
 })
+
+test("반장 교체 뒤 새 카드에서만 같은 질문의 실패 번호를 복구한다", async () => {
+  const w = boardWindow<string>()
+  await w.refresh(list(a))
+  const result = async () => ({ ok: true as const, replies: [{ card: question, id: "first", state: "failed" as const }] })
+  await w.read(async () => page("a"), result)
+  const old = w.state()
+  old.edit("이전 글", question)
+  await w.read(async () => page("b"), result)
+  const current = { ...question, version: 2 }
+  assert.equal(old.reply(question), undefined)
+  assert.equal(w.draft(current), undefined)
+  w.state().edit("새 답변", current)
+  assert.equal(w.state().reply(current)?.id, "first")
+})
