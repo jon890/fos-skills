@@ -150,7 +150,8 @@ export async function panelView(target: Target & { owner?: string }, now = Date.
       live.data.questions.forEach((row, index) => {
         addCard(row)
         const q = visible[index]
-        if (!q || live.state === "partial") return
+        // 일부 질문이 누락돼도 보이는 질문의 원문과 반장은 개별적으로 대조한다.
+        if (!q) return
         if (!byRun.has(q.run)) byRun.set(q.run, read("답변 대상", () => questions(root, q.run)) ?? [])
         const match = byRun.get(q.run)?.find((r) => r.card.id === q.id && r.text === q.text)
         if (match) attention[attention.length - 1].card = match.card
