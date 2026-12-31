@@ -28,7 +28,6 @@ export function boardWindow<T>() {
   let view = 0
   let closed = false
   let ready = false
-  let reconcile = true
   let lost = false
 
   function cardKey(card: Card) {
@@ -38,7 +37,6 @@ export function boardWindow<T>() {
   function reset(choice?: Choice, reason?: SelectionError) {
     selection++
     view++
-    reconcile = true
     selected = choice
     error = reason ?? (choice && !choice.readable ? "denied" : undefined)
     rows = []
@@ -91,15 +89,13 @@ export function boardWindow<T>() {
     const id = ++request
     const current = () => epoch === selection && id === request
     try {
-      if (reconcile || receipts.some((r) => r.state === "checking") || [...replies.values()].some((r) => r.key === repo.key)) {
-        const result = await results(repo)
-        if (!current()) return
-        if (!result.ok) return reset(selected, result.kind)
-        if (result.replies) {
-          receipts = result.replies
-          for (const receipt of receipts) settleReply(repo.key, receipt)
-        }
-        reconcile = false
+      // 다른 창이 보낸 답도 반영해야 하므로 일반 갱신에서도 이력을 먼저 읽는다.
+      const result = await results(repo)
+      if (!current()) return
+      if (!result.ok) return reset(selected, result.kind)
+      if (result.replies) {
+        receipts = result.replies
+        for (const receipt of receipts) settleReply(repo.key, receipt)
       }
       // 계속 바뀌는 원본은 한 번만 다시 읽고 다음 갱신을 기다린다.
       for (let attempt = 0; attempt < 2; attempt++) {

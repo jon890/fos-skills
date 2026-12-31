@@ -276,3 +276,18 @@ test("응답이 끊긴 답변은 다음 조회에서 대조하고 수신이 확�
   assert.equal(w.draft(question), undefined)
   assert.equal(w.state().receipts[0].state, "delivered")
 })
+
+test("다른 창이 답하면 일반 갱신에서도 결과를 대조하고 새 번호를 주지 않는다", async () => {
+  const w = boardWindow<string>()
+  await w.refresh(list(a))
+  await w.read(async () => page("a"), done)
+  w.state().edit("내 글", question)
+  const receipt = { card: question, id: "other", state: "delivered" as const }
+  await w.read(
+    async () => page("a"),
+    async () => ({ ok: true, replies: [receipt] }),
+  )
+  assert.deepEqual(w.state().receipts, [receipt])
+  assert.equal(w.state().reply(question), undefined)
+  assert.equal(w.draft(question), "내 글")
+})
