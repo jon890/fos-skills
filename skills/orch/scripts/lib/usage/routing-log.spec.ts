@@ -2221,3 +2221,20 @@ test("세션을 확인한 뒤 조회 도중 사용량이나 배정이 바뀌면 
   assert.deepEqual(f.rows(), [])
   assert.ok(routingRetry(f.dir, 7))
 })
+
+test("Codex 완료 뒤 추가 사용량에 종료 근거가 없으면 이력을 비워 두고 후보를 보존한다", async () => {
+  prepareRound()
+  sessionOf()
+  const file = join(f.home(), ".codex/sessions/2026/11/06/rollout-x.jsonl")
+  const timestamp = "2026-11-06T01:05:00Z"
+  appendFileSync(
+    file,
+    JSON.stringify({ type: "event_msg", timestamp, payload: { type: "token_count", info: { total_token_usage: { input_tokens: 333, cached_input_tokens: 3, output_tokens: 99 } } } }) + "\n",
+  )
+  await sweepRouting(f.dir, mergedTime + 120000)
+  assert.deepEqual(f.rows(), [])
+  assert.ok(routingRetry(f.dir, 7))
+  appendFileSync(file, JSON.stringify({ type: "event_msg", timestamp, payload: { type: "task_complete" } }) + "\n")
+  await sweepRouting(f.dir, mergedTime + 180000)
+  assert.equal(f.rows()[0].tokens?.input, 330)
+})

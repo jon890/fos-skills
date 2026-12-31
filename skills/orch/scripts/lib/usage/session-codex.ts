@@ -65,6 +65,7 @@ function readTurns(rows: Row[], w: Window, sub: boolean) {
     const current = codexCounts(total)
     turns.push({ at: tick(row.timestamp), model, sub, tokens: codexTokenDelta(previous, current) })
     previous = current
+    finished = false
     counted = true
   }
   requireEvidence(finished)
