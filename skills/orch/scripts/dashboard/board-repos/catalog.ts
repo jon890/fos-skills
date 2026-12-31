@@ -27,21 +27,19 @@ export type BoardRepos = {
   resolve(key: string, version: string): Promise<BoardRepoResolveResult>
 }
 
-type Incoming = { root: string; label: string; runs: string[] }
+type Incoming = { identity?: string; scope?: string; root: string; label: string; runs: string[] }
 
-type OpenRepo = { key: string; version: string; signature: string; root: string; label: string; runs: string[] }
+type OpenRepo = { identity?: string; key: string; version: string; signature: string; root: string; label: string; runs: string[] }
 
 type Snapshot = { ok: true; choices: BoardRepoChoice[]; byKey: Map<string, { version: string; root: string; runs: string[] }> } | { ok: false }
 
-export function createBoardRepos(source: () => Promise<unknown>, options?: { timeoutMs?: number }): BoardRepos {
-  const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS
-  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new Error("timeoutMs 는 양수다")
+// 웹과 패널은 각자 목록을 걸러 별도 인스턴스에 넘긴다. scope는 조회 쪽에서만 아는 대상 정보다.
+export function createRepoIndex() {
   const open = new Map<string, OpenRepo>()
   const retired = new Set<string>()
   const used = new Set<string>()
   const numbers = new Map<string, Map<string, number>>()
   const nextNumber = new Map<string, number>()
-  let inflight: Promise<Snapshot> | null = null
 
   function mint(): string {
     for (;;) {
@@ -53,18 +51,19 @@ export function createBoardRepos(source: () => Promise<unknown>, options?: { tim
     }
   }
 
-  function remember(repos: Incoming[]): Snapshot {
+  function remember(repos: Incoming[]) {
     const seen = new Set<string>()
     const next = new Map<string, OpenRepo>()
     for (const repo of repos) {
       if (seen.has(repo.root)) continue
       seen.add(repo.root)
       const runs = [...repo.runs]
-      const signature = runs.join("\0")
+      const signature = JSON.stringify([repo.scope, runs])
       const previous = open.get(repo.root)
-      const key = previous ? previous.key : mint()
-      const version = previous && previous.signature === signature ? previous.version : mint()
-      next.set(repo.root, { key, version, signature, root: repo.root, label: repo.label, runs })
+      const identity = repo.identity ?? previous?.identity
+      const key = previous && previous.identity === identity ? previous.key : mint()
+      const version = previous && previous.key === key && previous.signature === signature ? previous.version : mint()
+      next.set(repo.root, { identity, key, version, signature, root: repo.root, label: displayLabel(repo.label, repo.root), runs })
     }
     for (const [root, row] of open) {
       if (!next.has(root)) retired.add(row.key)
@@ -74,7 +73,7 @@ export function createBoardRepos(source: () => Promise<unknown>, options?: { tim
     const choices = labelAll(next)
     const byKey = new Map<string, { version: string; root: string; runs: string[] }>()
     for (const row of next.values()) byKey.set(row.key, { version: row.version, root: row.root, runs: [...row.runs] })
-    return { ok: true, choices, byKey }
+    return { ok: true as const, choices, byKey }
   }
 
   function labelAll(rows: Map<string, OpenRepo>): BoardRepoChoice[] {
@@ -119,6 +118,15 @@ export function createBoardRepos(source: () => Promise<unknown>, options?: { tim
     }
     return [...rows.values()].map((row) => ({ key: row.key, version: row.version, label: labeled.get(row.root) ?? row.label }))
   }
+
+  return remember
+}
+
+export function createBoardRepos(source: () => Promise<unknown>, options?: { timeoutMs?: number }): BoardRepos {
+  const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new Error("timeoutMs 는 양수다")
+  const remember = createRepoIndex()
+  let inflight: Promise<Snapshot> | null = null
 
   function load(): Promise<Snapshot> {
     if (inflight) return inflight
@@ -181,7 +189,7 @@ function parseRepos(value: unknown): { ok: true; repos: Incoming[] } | { ok: fal
     if (typeof item.label !== "string") return { ok: false }
     if (!Array.isArray(item.runs) || item.runs.some((run) => typeof run !== "string" || !run || run.includes("\0"))) return { ok: false }
     if (item.runs.length === 0) continue
-    repos.push({ root: item.root, label: displayLabel(item.label, item.root), runs: [...item.runs] })
+    repos.push({ root: item.root, label: item.label, runs: [...item.runs] })
   }
   return { ok: true, repos }
 }
