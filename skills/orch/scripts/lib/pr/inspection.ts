@@ -99,13 +99,7 @@ function request(repo: string, pr: Subject, change: Change, runtime: Inspection,
       observe: (row, head) => executor.observe(row, head),
     },
     { action, id },
-    () => {
-      const final = lookupPr(repo, { ...base, number: pr.number }, owner.head, { oid: pr.head, openOnly: true })
-      if (final.status !== "꺼짐") return final
-      // 권한과 라벨을 읽는 동안 배정이 멈추거나 다른 실행기가 같은 충돌을 보냈을 수 있다.
-      const hold = holdReason()
-      return hold ? unknownProtection(hold, pr.url) : final
-    },
+    { protection: () => lookupPr(repo, { ...base, number: pr.number }, owner.head, { oid: pr.head, openOnly: true }), holdReason },
   )
   if (result.status === "recorded") {
     report(describe(result.attempt))

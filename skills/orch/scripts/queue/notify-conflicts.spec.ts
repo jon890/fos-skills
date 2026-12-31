@@ -465,6 +465,34 @@ test("기존 발송 기록과 접수 불명 기록, 격리 미지원이면 보�
 })
 
 for (const tick of [true, false]) {
+  for (const revoked of ["권한", "격리 증거"]) {
+    test(`${tick ? "루프" : "충돌 명령"}에서 마지막 PR 조회 중 ${revoked} 변경을 감지하면 기록을 소비하지 않고 보류한다`, async () => {
+      const { state, actions, run, executor, gh } = inspectionWorld(false)
+      state.on = false
+      const read = executor.inspect
+      const protection = gh.state.protection!
+      let checks = 0
+      let changed = false
+      executor.inspect = (req) => {
+        checks++
+        const proof = read(req)
+        if (!changed || !proof) return proof
+        return revoked === "권한" ? null : { ...proof, remote: proof.remote.replace(".git", "") }
+      }
+      gh.state.protection = (ref, q) => {
+        if (checks >= 2 && q.kind === "labels") changed = true
+        return protection(ref, q)
+      }
+      await run(tick)
+      assert.equal(changed, true)
+      assert.deepEqual(actions, [])
+      gh.state.protection = protection
+      changed = false
+      await run(tick)
+      await run(!tick)
+      assert.deepEqual(actions, ["dispatch ctx_live"])
+    })
+  }
   for (const change of ["일시 중지", "담당 교체", "기존 발송"]) {
     test(`${tick ? "루프" : "충돌 명령"}에서 보호 해제 뒤 마지막 권한 확인 중 ${change} 상태를 감지하면 발송을 보류하고 기록을 소비하지 않는다`, async () => {
       const { state, actions, run, executor } = inspectionWorld(false)
@@ -485,7 +513,7 @@ for (const tick of [true, false]) {
         return proof
       }
       await run(tick)
-      assert.equal(count, 2)
+      assert.ok(count >= 2)
       assert.deepEqual(actions, [])
       state.paused = false
       if (change === "기존 발송") writeFileSync(stateFile(), "{}")

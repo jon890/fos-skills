@@ -71,7 +71,7 @@ export function requestWrite(owner: Owner, environment: keyof typeof executors, 
 }
 
 // 신뢰 경계 안의 실행기만 owner와 executor를 고른다. value만 작업자의 입력이다.
-export function mediate(owner: Owner, executor: Executor | null, value: unknown, beforeSend?: () => Protection): Result {
+export function mediate(owner: Owner, executor: Executor | null, value: unknown, beforeSend?: { protection: () => Protection; holdReason: () => string | null }): Result {
   let sent: Attempt | undefined
   try {
     const req = requestOf(value)
@@ -90,9 +90,14 @@ export function mediate(owner: Owner, executor: Executor | null, value: unknown,
       if (previous) return held("이미 보낸 요청이 있다", previous, check)
       const fresh = evidence(executor, req)
       if (!fresh || !isDeepStrictEqual(fresh, e) || !owns(owner, journal)) return held("발송 직전 배정이나 권한이 바뀌었다")
-      const final = beforeSend?.()
-      if (final && final.status !== "꺼짐") return held(final.reason ?? final.status, previous, final)
-      if (final && !owns(owner, journal)) return held("발송 직전 담당이 바뀌었다")
+      if (beforeSend) {
+        const final = beforeSend.protection()
+        if (final.status !== "꺼짐") return held(final.reason ?? final.status, previous, final)
+        // 원격 조회가 끝난 뒤 실행 권한과 격리 증거부터 다시 읽고 마지막에 배정 상태를 본다.
+        if (!isDeepStrictEqual(evidence(executor, req), e)) return held("발송 직전 실행 권한이나 격리 증거가 바뀌었다")
+        const reason = beforeSend.holdReason()
+        if (reason || !owns(owner, journal)) return held(reason ?? "발송 직전 담당이 바뀌었다")
+      }
       const row: Attempt = { ...req, assignment: e.assignment, base, url: check.url ?? null, oid: e.oid, attempt: journal.history.length + 1, outcome: "unknown" }
       journal.history.push(row)
       save(journal)
