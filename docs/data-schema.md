@@ -45,6 +45,7 @@
 
 | 경로 | 담는 것 | 형식 |
 | --- | --- | --- |
+| `store/workers/branch-writes/<브랜치 식별자>.json` | 브랜치별 담당, 인계와 배정별 PR 생성 결과, 보낸 요청의 처리 상태를 기록한다. | [`write-record.schema.ts`](../skills/orch/scripts/lib/pr/write-record.schema.ts) |
 | `store/workers/cloud-sessions.json` | 클라우드 작업의 제공자, 상태, PR과 알림, Claude 세션 주소와 추가 지시, Codex 실행 결과와 답의 설명, PR 생성 시도, 인계를 기록한다. | [`cloud-sessions.schema.ts`](../skills/orch/scripts/lib/cloud/cloud-sessions.schema.ts) |
 | `store/workers/continue-stops.json` | `orch worker continue` 가 보고 없이 턴을 끝낸 worker 에게 이어 하라고 보낸 횟수를 브랜치와 단계마다 적는다. | [`continue-stops.schema.ts`](../skills/orch/scripts/lib/worker/continue-stops.schema.ts) |
 | `store/workers/dispatch-links.jsonl` | worker 를 이어 띄우거나 다른 Run 으로 옮겨 dispatch 가 바뀐 기록을 한 줄에 하나씩 적는다. | [`dispatch-links.schema.ts`](../skills/orch/scripts/lib/board/dispatch-links.schema.ts) |

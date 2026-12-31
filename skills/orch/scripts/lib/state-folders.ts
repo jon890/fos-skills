@@ -27,6 +27,7 @@ export const STATE_FOLDERS = {
     "relaunch-hold",
     "relaunch-lock",
     "work-assignments.json",
+    "branch-writes",
     "work-assignments.lock",
     "continue-stops.json",
     "stall-retries.json",

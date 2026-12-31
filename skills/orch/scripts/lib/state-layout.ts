@@ -3,7 +3,7 @@
 //
 // 배치는 둘이다. orch 루트마다 따로 정하고, `.orch/state` 의 종류로 구분한다(layoutAt).
 //   옛 배치  <orch 루트>/state/<이름>
-//   새 배치  <orch 루트>/store/<폴더>/<이름>. 폴더는 아래 표가 정한다. state 자리에는 옮겼다고 적은 파일이 있다
+//   새 배치  <orch 루트>/store/<폴더>/<이름>. 폴더는 state-folders.ts의 STATE_FOLDERS가 정한다. state 자리에는 옮겼다고 적은 파일이 있다
 // 옮기기와 되돌리기는 lib/state-move.ts 가 한다. 여기서는 죽은 옮기기를 만났을 때 이어 하기만 부른다.
 //
 // 상태 구간(readState, writeState):
@@ -56,7 +56,7 @@ export const STATE_ROOT_NAMES: readonly string[] = [OLD_DIR, NEW_DIR, GATE, `${O
 export type StatePlace = string | { repo: string; dir?: string } | { root: string }
 
 export type StateSection = {
-  // 이름의 지금 경로. 이름은 위 표의 것이고, 폴더 안의 파일은 뒤에 붙인다
+  // 이름의 지금 경로. 이름은 STATE_FOLDERS에 등록하고, 폴더 안의 파일은 뒤에 붙인다
   at(name: StateName, ...rest: string[]): string
   // 상태 폴더가 이미 있는지
   exists: boolean

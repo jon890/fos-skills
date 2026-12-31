@@ -137,12 +137,12 @@ function labels(cwd: string, repo: Repo, pr: Candidate, first: Row): string[] {
   return names
 }
 
-export function lookupPr(cwd: string, pr: Pull, expected?: Branch): Protection {
+export function lookupPr(cwd: string, pr: Pull, expected?: Branch, expectedOid?: string): Protection {
   try {
     check(validNumber(pr.number))
     const row = object(read(cwd, pr, { kind: "labels", numbers: [pr.number] })[`p${pr.number}`])
     const current = candidate(pr, row)
-    check(current.number === pr.number && (!expected || sameBranch(current.head, expected)))
+    check(current.number === pr.number && (!expected || sameBranch(current.head, expected)) && (expectedOid === undefined || current.oid === expectedOid))
     current.labels = labels(cwd, pr, current, row)
     return protectedPr(current)
   } catch {
