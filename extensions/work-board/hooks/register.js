@@ -63,18 +63,18 @@ import { BOARD_NAME, LEGACY_BOARD_FILES } from "../../../modules/work-board/loca
 import { FOLDER_MARK, isWorkFolderName, NEW_FOLDER, OLD_FOLDER } from "../../../skills/orch/scripts/lib/work-folder.ts"
 import { byPriority } from "../../../modules/work-board/priority.ts"
 import { answeringDispatches, boardActivity } from "../../../modules/work-board/activity.ts"
-import { hasPrRows, prRowsOf, rowMerged, rowPaneText, rowViews, rowsProgress } from "../../../modules/work-board/pr-rows.ts"
+import { prRowsOf, rowMerged, rowPaneText, rowViews } from "../../../modules/work-board/pr-rows.ts"
 import { linkedPrStatus, uniquePrRefs } from "../../../modules/work-board/pr-status.ts"
 import { compareFosPluginVersions } from "../../../modules/kit/fos-plugin-version.ts"
 import { boardFormatProblem } from "../../../modules/work-board/format.ts"
 import { itemById } from "../../../skills/orch/scripts/core/board-details.ts"
-import { normalizeLines, openPrRowTexts, parseStep, prRowsAfter, stepBody, stepPrNumbers, stepProgress, stepRows, stepRowsWithRaw, waitCauseGroups, waitCauses, waitReasons } from "./wait-reasons.js"
+import { itemProgress, openPrRowTexts, parseStep, prRowsAfter, stepBody, stepPrNumbers, stepProgress, stepRows, stepRowsWithRaw, waitCauseGroups, waitCauses, waitReasons } from "./wait-reasons.js"
 import { requestView } from "./request-tag.js"
 import { PR_MS, createNetworkPoll } from "./network-poll.js"
 import { comparedHere, failedToast, refreshLine, refreshToast } from "./refresh-line.js"
 import { updateSchedules, visibleSchedules, sortSchedules, scheduleDays, scheduleParts, scheduleDetail, scheduleSoon } from "./schedules.js"
 // 단계 줄과 대기 사유는 wait-reasons.js 가 갖는다. 이 창의 이름으로 불러 쓰던 곳(테스트, orch 훅)을 위해 다시 내보낸다
-export { openPrRowTexts, parseStep, prRowsAfter, stepBody, stepProgress, stepRows, waitReasons } from "./wait-reasons.js"
+export { itemProgress, openPrRowTexts, parseStep, prRowsAfter, stepBody, stepProgress, stepRows, waitReasons } from "./wait-reasons.js"
 /** @typedef {import('../../../types/index.d.ts').BoardSchedule} BoardSchedule */
 
 // 저장소의 작업 현황을 창과 상태 줄에 보여 준다.
@@ -516,19 +516,6 @@ export function stepMark(row) {
 }
 
 const PROGRESS = /^\s*(\d+)\s*\/\s*(\d+)\s*$/
-
-// progress 가 「N/M」 이면 그 값을, 아니면 details 의 단계, 그것도 없으면 next 의 줄을 센다. 없으면 null
-export function itemProgress(item) {
-  const match = PROGRESS.exec(String(item.progress || ""))
-  if (match && Number(match[2]) > 0) return Math.min(Number(match[1]), Number(match[2])) + "/" + Number(match[2])
-  if (hasPrRows(item)) {
-    // 보드 명령(board.ts 의 progressOf)과 같게 센다. 숨긴 자동 단계 줄은 빼고, 묶어 보이는 머지된 줄도 PR 수만큼 센다
-    const steps = stepRows(item).filter((row) => row.step && row.counted)
-    const [merged, rows] = rowsProgress(item)
-    return steps.filter((row) => row.state === "done").length + merged + "/" + (steps.length + rows)
-  }
-  return stepProgress(item.details) || stepProgress(normalizeLines(item.next))
-}
 
 // ---- PR 줄 ----
 

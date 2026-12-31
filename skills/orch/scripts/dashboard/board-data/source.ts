@@ -3,11 +3,10 @@ import { join, sep } from "node:path"
 import { parentPort, workerData } from "node:worker_threads"
 import { activityPrRows } from "../../../../../modules/work-board/pulls.ts"
 import { byPriority, sortBoardItems } from "../../../../../modules/work-board/priority.ts"
-import { prRowsAfter, parseStep, stepRows, waitReasons } from "../../../../../modules/work-board/wait-reasons.ts"
+import { itemProgress, prRowsAfter, parseStep, stepRows, waitReasons } from "../../../../../modules/work-board/wait-reasons.ts"
 import { manualDecisions, userSteps } from "../../../../../modules/work-board/attention.ts"
 import { withGitExec } from "../../../../../modules/kit/git-exec.ts"
 import { boardActivity } from "../../../../../modules/work-board/activity.ts"
-import { progressOf } from "../../../../../modules/work-board/ops.ts"
 import { rowViews, rowPaneText, prRowsOf } from "../../../../../modules/work-board/pr-rows.ts"
 import { readBoard } from "../../../../../modules/work-board/store.ts"
 import { boardOwner, boardPath, approvalRoot } from "../../lib/board/board-file.ts"
@@ -216,7 +215,7 @@ export async function boardView(
           title: show(item.title) || show(item.id),
           status: running.has(item.id) ? "doing" : show(item.status),
           priority: typeof item.priority === "number" ? item.priority : undefined,
-          progress: panel ? (progressOf(item)?.join("/") ?? show(item.progress)) : show(item.progress),
+          progress: panel ? (itemProgress(item) ?? "") : show(item.progress),
           working: view.active || undefined,
           steps: lines,
           workers: workers.map((row) => ({

@@ -192,6 +192,11 @@ test("기존 창처럼 승인과 겹치는 직접 단계는 한 번만 보이고
   assert.ok(partial.history.some((row) => row.title === "작업" && !row.detail?.includes("작업 중")))
   assert.ok(partial.history.some((row) => row.title === "#7 검사"))
   assert.match(partial.sources.승인 ?? "", /형식/)
+  const progressItem = { ...items[0], details: ["1. 기능 implementation"], next: ["✓ 2. 배포 확인"] }
+  writeFileSync(file, JSON.stringify({ items: [progressItem] }))
+  assert.match((await runView()).history[0].detail, /^1\/2\n/)
+  writeFileSync(file, JSON.stringify({ items: [{ ...progressItem, details: ["✓ 2. 배포 확인"] }] }))
+  assert.match((await runView()).history[0].detail, /^1\/2\n/)
   writeFileSync(file, "{")
   const broken = await runView()
   assert.ok(broken.history.some((row) => row.title === "#7 검사"))

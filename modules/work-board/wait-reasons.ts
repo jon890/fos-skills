@@ -3,10 +3,25 @@
 import { waitEventOf, waitTimeMs } from "../../skills/orch/scripts/core/step-ready.ts"
 import { STEP, hideEventTag, parseEventTag, stageTag } from "./event-tags.ts"
 import { parseStepMark } from "./step-marks.ts"
-import { hiddenStageLine, prRowsOf, rowMerged, rowText } from "./pr-rows.ts"
+import { hasPrRows, rowsProgress, hiddenStageLine, prRowsOf, rowMerged, rowText } from "./pr-rows.ts"
 import { withoutEvidence } from "../../skills/orch/scripts/core/evidence.ts"
 import { withoutWaitBasis } from "../../skills/orch/scripts/core/wait-basis.ts"
 import { prNumbers, stagesOf } from "../../skills/orch/scripts/core/board-pr-stages.ts"
+
+const PROGRESS = /^\s*(\d+)\s*\/\s*(\d+)\s*$/
+
+// progress 가 「N/M」 이면 그 값을, 아니면 details 의 단계, 그것도 없으면 next 의 줄을 센다. 없으면 null
+export function itemProgress(item) {
+  const match = PROGRESS.exec(String(item.progress || ""))
+  if (match && Number(match[2]) > 0) return Math.min(Number(match[1]), Number(match[2])) + "/" + Number(match[2])
+  if (hasPrRows(item)) {
+    // 숨긴 자동 단계 줄은 빼고, 묶어 보이는 머지된 줄도 PR 수만큼 센다
+    const steps = stepRows(item).filter((row) => row.step && row.counted)
+    const [merged, rows] = rowsProgress(item)
+    return steps.filter((row) => row.state === "done").length + merged + "/" + (steps.length + rows)
+  }
+  return stepProgress(item.details) || stepProgress(normalizeLines(item.next))
+}
 
 const DONE_MARKS = ["✓", "[x]", "[X]"]
 const LEAD_MARK = /^\s*(✓|\[[xX ]\]|▶|◇)\s*/
