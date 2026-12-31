@@ -236,3 +236,44 @@ test("큰 글은 자르거나 전송하지 않고 접수 응답이 사라진 요
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })
+
+for (const status of ["uncertain", "missing"] as const)
+  for (const verb of ["send", "reply"] as const) {
+    test((verb === "send" ? "작업" : "답변") + " 응답 유실 뒤 " + (status === "missing" ? "번호를 찾지 못해도" : "결과를 몰라도") + " 이력이 도착할 때까지 원문과 번호를 고정한다", async () => {
+      const fake = fakePanel()
+      fake.on((c) => {
+        if (c.verb === verb) throw new Error("응답 유실")
+        return status
+      })
+      const view = await mount(panel, { host: fake.host })
+      await view.select({ label: "저장소" }, "가")
+      const label = verb === "send" ? "가 · 새 작업" : "가 · 답변"
+      const text = verb === "send" ? "작업 요청" : "답변 보내기"
+      await view.type({ label }, "원래 입력")
+      await view.press({ text })
+      await view.post("board.changed", null)
+      assert.ok(JSON.stringify(view.tree()).includes("원래 입력"))
+      assert.ok(!view.find({ text }))
+      await view.press({ text: "전달 내역 확인" })
+      const sent = fake.actions.filter((c) => c.verb === verb)
+      assert.equal(sent.length, 1)
+      const first = sent[0]
+      if (first.verb === "send") fake.results.requests = [first.input.id]
+      else if (first.verb === "reply") {
+        const { id, attempt, card } = first.input
+        fake.results.replies = [{ id, attempt, card, state: "failed", reason: "확정 실패" }]
+      }
+      await view.post("board.changed", null)
+      if (first.verb === "send") {
+        assert.ok(!JSON.stringify(view.tree()).includes("원래 입력"))
+        assert.ok(view.find({ text }))
+      } else if (first.verb === "reply") {
+        await view.press({ text: "답변 다시 보내기" })
+        const again = fake.actions.filter((c) => c.verb === "reply")[1]
+        assert.equal(again.input.id, first.input.id)
+        assert.notEqual(again.input.attempt, first.input.attempt)
+      }
+      assert.deepEqual(view.errors, [])
+      await view.unmount()
+    })
+  }

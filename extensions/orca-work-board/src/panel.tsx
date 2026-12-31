@@ -36,6 +36,10 @@ function slot(key: string, card?: Question | string) {
   return JSON.stringify([key, card ?? ""])
 }
 
+function awaitingHistory(status: Outcome) {
+  return status === "running" || status === "uncertain" || status === "missing" || status === "saved"
+}
+
 function panelControls(board: ReturnType<typeof boardWindow<string>>, signal: AbortSignal) {
   const jobs = new Map<string, Job>()
   const known = new Map<string, Question[]>()
@@ -72,9 +76,10 @@ function panelControls(board: ReturnType<typeof boardWindow<string>>, signal: Ab
   }
   async function poll(key: string) {
     for (const job of jobs.values()) {
-      if (job.action.input.key !== key || job.status !== "running") continue
+      if (job.action.input.key !== key || !awaitingHistory(job.status) || job.status === "saved") continue
+      const previous = job.status
       const status = await plugin.request("board.action", { verb: "status", id: jobId(job.action) })
-      if (job.status === "running") job.status = status
+      if (job.status === previous) job.status = status
     }
   }
   async function start(name: string, action: Action) {
@@ -101,11 +106,12 @@ function panelControls(board: ReturnType<typeof boardWindow<string>>, signal: Ab
     const job = jobs.get(name)
     const receipt = card && snapshot.receipts.find((r) => r.card.origin === card.origin && r.card.id === card.id)
     if (receipt && receipt.state !== "failed") return <Text>{receipt.state === "checking" ? "답변 전달 확인 중" : "답변 전달 완료"}</Text>
-    const frozen = job && ["running", "agent", "consent", "saved"].includes(job.status)
+    const waiting = job && awaitingHistory(job.status)
+    const frozen = waiting || job?.status === "agent" || job?.status === "consent"
     const text = board.draft(card) ?? ""
     const blocked = card ? !snapshot.canSend || !!results.sources.답변 : !!results.sources.요청
     const submit = () => {
-      if (!snapshot.current() || blocked || frozen || jobs.get(name)?.status === "running") return
+      if (!snapshot.current() || blocked || frozen || jobs.get(name) !== job) return
       if (job) {
         if (job.action.verb === "reply") snapshot.release(job.action.input.card, job.action.input.attempt)
         else board.settle(key, job.action.input.id, false)
@@ -143,8 +149,12 @@ function panelControls(board: ReturnType<typeof boardWindow<string>>, signal: Ab
           }}
         />
         {receipt?.reason ? <Text tone="danger">{receipt.reason}</Text> : null}
-        {job ? <Text>{job.status === "invalid" ? "공백과 전송 크기(최대 64 KiB)를 확인하세요." : messages[job.status]}</Text> : null}
-        {job?.status === "consent" || job?.status === "agent" ? (
+        {job ? <Text>{job.status === "missing" ? messages.uncertain : job.status === "invalid" ? "공백과 전송 크기(최대 64 KiB)를 확인하세요." : messages[job.status]}</Text> : null}
+        {waiting ? (
+          <Button variant="ghost" onPress={() => refresh()}>
+            전달 내역 확인
+          </Button>
+        ) : job?.status === "consent" || job?.status === "agent" ? (
           <Row>
             {job.status === "consent" ? (
               <Button onPress={() => decide(true)}>열고 보내기</Button>
