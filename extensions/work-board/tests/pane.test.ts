@@ -484,7 +484,7 @@ for (const hasQuestion of [false, true]) {
     const message = { run_id: "r", to_handle: "run:r", from_handle: "dispatch:d" }
     const ready = { ...message, id: "ready", type: "status", subject: `준비됨 #7, head ${"a".repeat(40)}` }
     const stop = { ...message, id: "msg_stop_wait", type: "escalation", subject: "Worker stopped without reporting" }
-    const question = { ...message, id: "q", type: "question", body: "검사 범위를 정해 주세요" }
+    const question = { ...message, id: "q", type: "question", body: "결정: 검사 범위를 정해 주세요" }
     await start($, on, (argv) => ({
       exitCode: 0,
       stderr: "",
@@ -595,13 +595,10 @@ test("결정 형식의 질문은 제목을 굵게, 권장안을 그 아래 줄�
   await ui.unmount()
 })
 
-test("결정 형식이 없는 질문은 본문 앞부분을 그대로 보인다", async ($, on) => {
+test("결정 형식이 없는 내부 질문의 상자와 본문을 숨긴다", async ($, on) => {
   const ui = await mountWithQuestion($, on, "A 와 B 중 무엇으로 할까요?")
-  const box = await ui.find({ type: "Box", key: "q-q" })
-  const [, body, ...rest] = box.children as Drawn[]
-  expect(textOf(body)).toBe("  A 와 B 중 무엇으로 할까요?")
-  expect(body.props.bold).toBeUndefined()
-  expect(rest).toEqual([])
+  expect(await ui.find({ type: "Box", key: "q-q" })).toBeUndefined()
+  expect(await ui.find({ type: "Text", text: /A 와 B 중/ })).toBeUndefined()
   await ui.unmount()
 })
 
@@ -1240,7 +1237,7 @@ const liveResult = (argv, workers) => ({
     result: argv.includes("run-current")
       ? { run: { id: "r" } }
       : argv.includes("check")
-        ? { messages: [{ id: "q", type: "question", run_id: "r", to_handle: "run:r", from_handle: "dispatch:d", body: "검사 범위를 정해 주세요" }] }
+        ? { messages: [{ id: "q", type: "question", run_id: "r", to_handle: "run:r", from_handle: "dispatch:d", body: "결정: 검사 범위를 정해 주세요" }] }
         : argv.includes("inbox")
           ? { messages: [] }
           : argv.includes("worker-list")

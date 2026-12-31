@@ -17,7 +17,7 @@ import { hasPrRows, pickRow, prRowsOf, rowLabel, rowMerged } from "../../../../.
 import { find, normalizeItem, stepsOf, type BoardOp, type Fields, type Item } from "../../../../../modules/work-board/ops.ts"
 import { itemObject, readBoard as readStoreBoard } from "../../../../../modules/work-board/store.ts"
 import type { BoardItem, BoardDetail, BoardStep } from "../../core/board.ts"
-import { parseEventTag } from "../../../../../extensions/work-board/hooks/event-tags.js"
+import { parseEventTag } from "../../../../../modules/work-board/event-tags.ts"
 import { existsSync, readFileSync } from "node:fs"
 import { basename } from "node:path"
 import { mainCheckout } from "../git.ts"

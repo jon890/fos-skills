@@ -1,4 +1,4 @@
-import { mergeVerdict, ownPrs, parsePullRequests, prNumbers } from "../../../../../extensions/work-board/hooks/register.js"
+import { mergeVerdict, ownPrs, parsePullRequests, prNumbers, sortPullRequests } from "../../../../../modules/work-board/pulls.ts"
 import { prRowsOf } from "../../../../../modules/work-board/pr-rows.ts"
 import type { Item } from "../../../../../modules/work-board/store.ts"
 import { git } from "../../lib/git.ts"
@@ -42,14 +42,19 @@ function view(row: Pull, repo: string, show: (value: unknown) => string, expecte
   const cut = rollup?.contexts.pageInfo.hasNextPage ?? false
   const [pr] = parsePullRequests(JSON.stringify([{ ...row, statusCheckRollup: rollup?.contexts.nodes ?? [] }]))
   const ci = cut ? "일부 검사 누락" : pr.fail ? "실패" : pr.pending ? "검사 중" : pr.pass ? "통과" : "검사 없음"
+  const verdict = mergeVerdict(pr)
   return {
     number,
-    title: show(title),
-    url: link,
-    state,
-    ci,
-    review: show(pr.review) || "리뷰 없음",
-    merge: state === "OPEN" ? (cut ? "확인 필요" : show(mergeVerdict(pr).label)) : state === "MERGED" ? "머지 완료" : "닫힘",
+    rank: state !== "OPEN" ? 5 : cut ? 1 : verdict.rank,
+    publicRow: {
+      number,
+      title: show(title),
+      url: link,
+      state,
+      ci,
+      review: show(pr.review) || "리뷰 없음",
+      merge: state === "OPEN" ? (cut ? "확인 필요" : show(verdict.label)) : state === "MERGED" ? "머지 완료" : "닫힘",
+    },
   }
 }
 
@@ -112,6 +117,6 @@ export function pulls(target: Target, items: Item[]) {
       if (!result.has(n)) result.set(n, view(row, repo, show, n))
     }
   } while (cursor !== null || numbers.length)
-  const data = [...result.values()]
+  const data = sortPullRequests(result.values(), (row) => row).map((row) => row.publicRow)
   return { data, partial: partial || data.some((row) => row.ci === "일부 검사 누락") }
 }

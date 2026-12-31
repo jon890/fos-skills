@@ -1,3 +1,5 @@
+import { flatten, decisionLines } from "./decision-lines.ts"
+export { flatten, lines, NOTE_LINE } from "./decision-lines.ts"
 import { createHash } from "node:crypto"
 import { payload } from "./completion.ts"
 import { withoutFollowUpTurn } from "./follow-up-turn.ts"
@@ -8,7 +10,6 @@ import type { BoardItem } from "./board.ts"
 import { autoAlertKind } from "./stop-reports.ts"
 
 export type Entry = { key: string; question?: { id: unknown; dispatch: string; text: string }; item?: { id: string; text: string } }
-export const NOTE_LINE = /^참고\s*:/
 export const DECISION_ACK = "사용자에게 올렸다. 직접 정하지 말고 사용자 답을 기다린다."
 export const DECISION_HOLD = "사용자 결정의 답을 기다린다"
 
@@ -18,20 +19,8 @@ export function isDecisionAck(body: unknown): boolean {
 
 export const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex")
 
-export const flatten = (value: unknown) =>
-  String(value || "")
-    .replace(/\s+/g, " ")
-    .trim()
-
 export function isUserDecision(message: Message): boolean {
   return /^결정:\s*\S/.test(String(payload(message).question || message.body || "").trim())
-}
-
-export function lines(value: unknown): string[] {
-  return (Array.isArray(value) ? value : String(value || "").split("\n")).flatMap((line) => {
-    const text = typeof line === "string" ? line : line?.text
-    return (typeof line !== "string" && line?.done === true) || /^\s*(?:✓|\[[xX]\])/.test(String(text || "")) ? [] : flatten(text) && !NOTE_LINE.test(flatten(text)) ? [flatten(text)] : []
-  })
 }
 
 export function decisionEntries(pending: Message[], items: BoardItem[], active: { dispatchId?: unknown; agentTerminalHandle?: unknown }[]): Entry[] {
@@ -53,15 +42,7 @@ export function decisionEntries(pending: Message[], items: BoardItem[], active: 
     entries.push({ key: `question:${dispatch}:${hash(flatten(text))}`, question: { id: message.id, dispatch, text } })
   }
   for (const item of items.filter((item) => item.status === "decide")) {
-    const open = [...lines(item.details), ...lines(item.next)]
-    const raw = [...(Array.isArray(item.details) ? item.details : String(item.details || "").split("\n")), ...(Array.isArray(item.next) ? item.next : String(item.next || "").split("\n"))]
-    // 결정 줄이 있었는데 모두 끝났으면 더 물을 결정이 없다. `참고:` 줄만 있으면 제목으로 묻는다
-    const decisionLine = (line: unknown) => {
-      const text = flatten(typeof line === "string" ? line : (line as { text?: unknown } | null)?.text)
-      return Boolean(text) && !NOTE_LINE.test(text.replace(/^(?:✓|\[[xX]\])\s*/, ""))
-    }
-    if (!open.length && raw.some(decisionLine)) continue
-    for (const text of open.length ? open : [flatten(item.title) || item.id]) {
+    for (const text of decisionLines(item)) {
       entries.push({ key: `board:${item.id}:${hash([item.title, text])}`, item: { id: item.id, text } })
     }
   }

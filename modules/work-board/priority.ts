@@ -12,12 +12,16 @@ export function sortBoardItems<T extends object>(items: readonly T[]): T[] {
     const index = STATUS_ORDER.indexOf(String((item as { status?: unknown }).status))
     return index === -1 ? STATUS_ORDER.length : index
   }
-  const priorityRank = (item: T) => {
-    const { priority } = item as { priority?: unknown }
-    return isBoardPriority(priority) ? priority : Number.MAX_SAFE_INTEGER
-  }
   return items
     .map((item, index) => ({ item, index }))
-    .sort((a, b) => statusRank(a.item) - statusRank(b.item) || priorityRank(a.item) - priorityRank(b.item) || a.index - b.index)
+    .sort((a, b) => statusRank(a.item) - statusRank(b.item) || byPriority(a.item, b.item) || a.index - b.index)
     .map(({ item }) => item)
+}
+
+export function byPriority(a: object, b: object) {
+  const rank = (item: object) => {
+    const { priority } = item as { priority?: unknown }
+    return isBoardPriority(priority) ? priority : Number.MAX_SAFE_INTEGER + 1
+  }
+  return rank(a) - rank(b)
 }
