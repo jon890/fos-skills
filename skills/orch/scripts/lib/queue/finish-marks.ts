@@ -88,6 +88,21 @@ const MERGED_AT = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/
 // 만들고 시각을 쓰기 전에 죽으면 빈 파일이 남는다. 시각이 아닌 내용은 남긴 적이 없는 것으로 보고 새로 쓴다
 export function markMergedAt(repo: string, pr: string | number, at = new Date()): void {
   if (!valid(pr)) throw new Error(`PR 번호가 아니다: ${pr}`)
+  try {
+    saveMergedAt(repo, pr, at)
+  } catch (error) {
+    // 이미 머지는 확인했다. 대기 해제까지 실패해도 호출자가 기록할 시각 오류는 바꾸지 않는다.
+    try {
+      endMergeWait(repo, pr)
+    } catch {
+      // 원래 오류를 보존한다.
+    }
+    throw error
+  }
+  endMergeWait(repo, pr)
+}
+
+function saveMergedAt(repo: string, pr: string | number, at: Date): void {
   stateFile(repo, MERGED_DIR, String(pr)).write((file) => {
     mkdirSync(dirname(file), { recursive: true })
     const text = `${at.toISOString().replace(/\.\d{3}Z$/, "Z")}\n`
@@ -98,5 +113,4 @@ export function markMergedAt(repo: string, pr: string | number, at = new Date())
       if (!MERGED_AT.test(readFileSync(file, "utf8").trim())) writeFileAtomic(file, text)
     }
   })
-  endMergeWait(repo, pr)
 }
