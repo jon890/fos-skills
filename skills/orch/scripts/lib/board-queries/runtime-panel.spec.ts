@@ -93,6 +93,9 @@ test("기존 창처럼 승인과 겹치는 직접 단계는 한 번만 보이고
   ]
   writeFileSync(file, JSON.stringify({ items }))
   const run = "run_a"
+  const previewPath = join(root, ".orch/previews/post.md")
+  mkdirSync(join(root, ".orch/previews"))
+  writeFileSync(previewPath, "달라진 원문")
   const card = {
     id: "publish",
     version: 1,
@@ -109,7 +112,7 @@ test("기존 창처럼 승인과 겹치는 직접 단계는 한 번만 보이고
     reason: null,
     real: null,
     press: null,
-    preview: null,
+    preview: { path: previewPath, sha256: "원래 해시" },
     closedAt: null,
     createdAt: "2026-01-01T00:00:00Z",
   }
@@ -172,6 +175,9 @@ test("기존 창처럼 승인과 겹치는 직접 단계는 한 번만 보이고
     view.attention.map((row) => row.title.slice(0, 5)),
     ["공지 검토", "조건 선택", "계정 연결", "막힌 PR"],
   )
+  assert.equal(view.attention[0].approval?.preview.canApprove, false)
+  assert.ok(view.attention[0].approval?.refusal)
+  assert.ok(view.attention.slice(1).every((row) => !row.approval))
   assert.match(view.history[0].detail, /공지 검토 작업 중/)
   waiting = true
   assert.equal(view.history[4].detail.match(/로그인/g)?.length, 1)

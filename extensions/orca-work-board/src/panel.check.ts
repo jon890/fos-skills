@@ -7,12 +7,19 @@ export default defineCheck({
       "plugin.request": ({ input }: { input: Query }) => {
         const data =
           input.part === "list"
-            ? [{ key: "a", label: "검사 저장소", version: "v", main: true, readable: true, approvalScope: null }]
+            ? [{ key: "a", label: "검사 저장소", version: "v", main: true, readable: true, approvalScope: "home" }]
             : input.part === "results"
               ? { history: [], sources: {} }
               : {
                   sources: {},
-                  attention: [{ label: "승인 필요", title: "공지 검토", tone: "warning" }],
+                  attention: [
+                    {
+                      label: "승인 필요",
+                      title: "공지 검토",
+                      tone: "warning",
+                      approval: { id: "post", version: 1, post: true, preview: { canApprove: true, kind: "revision", before: "첫 글", after: "고친 글" } },
+                    },
+                  ],
                   history: [
                     { label: "진행 중", title: "작업 · 작업 중", detail: "1. 확인", tone: "warning" },
                     { label: "대기", title: "계정 연결", detail: "답 기다림", tone: "accent" },

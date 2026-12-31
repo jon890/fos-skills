@@ -1,6 +1,15 @@
 import type { SelectionError, Submission, Reply, ReplyReceipt, Question } from "./selection.ts"
 
-export type Line = { label: string; tone: "accent" | "warning" | "success" | "danger" | "neutral"; title: string; detail?: string; card?: Question; retry?: string; item?: string }
+export type Line = {
+  label: string
+  tone: "accent" | "warning" | "success" | "danger" | "neutral"
+  title: string
+  detail?: string
+  card?: Question
+  approval?: ApprovalView
+  retry?: string
+  item?: string
+}
 export type Results = { requests?: string[]; replies?: ReplyReceipt[]; sync?: { line: Line; running: boolean; failed: boolean }; history: Line[]; sources: Record<string, string | null> }
 export type BoardView = Results & { attention: Line[] }
 export type Ref = { key: string; version: string }
@@ -15,3 +24,15 @@ export type Command = Action | { verb: "status" | "cancel"; id: string }
 export type Outcome = "openFailed" | "failed" | "running" | "saved" | "consent" | "agent" | "invalid" | "conflict" | "closed" | "uncertain" | SelectionError
 
 export type Answer = { ok: true; version: string; next: string | null; text: string } | { ok: false; kind: SelectionError }
+
+export type ApprovalView = {
+  id: string
+  version: number
+  post: boolean
+  real?: { target: string; change: string; rollback: string }
+  preview: import("./preview/compare.ts").Comparison
+  refusal?: string
+}
+export type Decision = { repo: Ref; id: string; version: number; action: "approve" | "decline" | "revise"; note: string | null; click: string; first: string | null }
+export type Proof = { click: string; token: string }
+export type PressResult = { ok: boolean; reason?: string; confirm?: boolean }

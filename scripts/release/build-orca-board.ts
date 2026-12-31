@@ -10,6 +10,8 @@ const queries = "skills/orch/scripts/lib/board-queries"
 mkdirSync(out)
 mkdirSync(join(out, "src"))
 copyFileSync(join(project, "orca-plugin.json"), join(out, "orca-plugin.json"))
+mkdirSync(join(out, "src/preview"))
+copyFileSync("modules/work-board/preview/compare.ts", join(out, "src/preview/compare.ts"))
 for (const file of ["panel.ts", "selection.ts"]) copyFileSync(join("modules/work-board", file), join(out, "src", file === "panel.ts" ? "model.ts" : file))
 for (const file of ["panel.tsx", "panel.check.ts", "protocol.ts", "panel.test.tsx", "worker.test.ts"]) {
   const source = readFileSync(join(project, "src", file.replace(".test.", ".cases.")), "utf8")

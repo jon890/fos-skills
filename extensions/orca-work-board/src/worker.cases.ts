@@ -12,3 +12,12 @@ test("등록한 패널 밖의 요청과 임의의 경로를 거부한다", async
   assert.equal(await worker.request("board.action", action, { panel: "panel" }), "invalid")
   await worker.deactivate()
 })
+
+test("등록된 창 이름만으로는 승인할 수 없고 다른 창에 확인값을 주지 않는다", async () => {
+  const worker = await mountWorker(main, { host: mockHost() })
+  const decision = { repo: { key: "k", version: "v" }, id: "item", version: 1, action: "approve" as const, note: null, click: "c", first: null }
+  assert.equal(await worker.request("board.prepare", decision, { panel: "other" }), false)
+  assert.equal(await worker.request("board.prepare", decision, { panel: "panel" }), true)
+  assert.equal((await worker.request("board.press", { click: "c", token: "임의" }, { panel: "panel" })).ok, false)
+  await worker.deactivate()
+})

@@ -1,3 +1,7 @@
+import { commandText, readPressSignal } from "../board/approvals.ts"
+import { approvalRefusal, belongsToRepo, runtimeApprovals, unsafeDetails } from "./approval/runtime.ts"
+import { readPreview } from "./preview/read.ts"
+import type { Decision } from "../../../../../modules/work-board/panel.ts"
 import { parentPort, workerData } from "node:worker_threads"
 import { withGitExec } from "../../../../../modules/kit/git-exec.ts"
 import { blockedWork } from "../../../../../modules/work-board/attention.ts"
@@ -105,6 +109,19 @@ function results(target: Target): Results {
     title: row.request + " · " + show(row.title),
     detail: [show(row.reason), show(row.result?.summary), row.delivery === "ready" ? "메인에 전달하지 못했습니다." : ""].filter(Boolean).join("\n"),
   }))
+  const decisions =
+    read("승인 결과", () => {
+      const source = board(target.root)
+      const items = new Set(source.items.map((item) => item.id))
+      return approvalEntries(target.root, source.owner).filter((entry) => target.runs.includes(entry.run) && (!entry.item || items.has(entry.item)) && belongsToRepo(target.root, entry))
+    }) ?? []
+  const statesByCard = { approved: "승인 기록", used: "승인 사용", revise: "수정 요청", declined: "보내지 않음", replaced: "새 시안으로 교체", cancelled: "취소" }
+  const recent = decisions.filter((entry) => entry.press).sort((a, b) => Date.parse(b.press!.at) - Date.parse(a.press!.at))[0]
+  for (const entry of decisions) {
+    if (entry.state === "open") continue
+    const delivery = entry === recent ? (readPressSignal(entry) ? "전달 확인" : "전달 확인 중") : ""
+    lines.push({ label: statesByCard[entry.state], title: show(entry.title) + " · v" + entry.version, detail: [show(entry.note), delivery].filter(Boolean).join("\n"), tone: "neutral" })
+  }
   const replies = read("답변", () => replyHistory(target.root)) ?? []
   for (const row of replies)
     lines.push({
@@ -128,14 +145,50 @@ export async function panelView(target: Target & { owner?: string }, now = Date.
     failed(queue.error)
     sources.머지 = "차례를 확인하지 못했습니다."
   }
-  const entries = read("승인", () => approvalEntries(root, source.owner))
-  const cards = read("사용자 단계", () => approvals(target, source, entries ?? [], true))
+  const stored = read("승인", () => approvalEntries(root, source.owner))
+  const entries =
+    stored?.filter((entry) => {
+      if (entry.state !== "open") return true
+      // 직접 실행은 시안이 없다. board가 선택한 저장소로 좁힌 항목과 원래 메인을 모두 확인한다.
+      if (entry.kind === "command") return !!entry.item && source.items.some((item) => item.id === entry.item) && target.runs.includes(entry.run)
+      return belongsToRepo(root, entry)
+    }) ?? null
+  if (entries && stored && entries.length !== stored.length) sources.승인 = "시안이나 직접 실행 명령의 소속을 확인하지 못한 카드는 표시하지 않습니다."
+  const byRow = new Map<object, ReturnType<typeof approvalEntries>[number]>()
+  const cards = read("사용자 단계", () => approvals(target, source, entries ?? [], true, byRow))
   if (!sources.승인 && cards?.state === "partial") sources.승인 = "일부 승인 대상을 확인하지 못했습니다."
   function addCard(row: { kind: string; title: string; body: string }) {
     const label = row.kind === "direct" ? "직접 할 일" : row.kind === "approval" ? "승인 필요" : row.kind === "blocker" ? "막힘" : "결정 필요"
     attention.push({ label, title: row.title, detail: row.body, tone: label === "직접 할 일" || label === "승인 필요" ? "warning" : "danger" })
   }
-  cards?.data.forEach(addCard)
+  // 제목이 같거나 표시 순서가 달라도 원래 승인 카드에만 버튼을 붙인다.
+  cards?.data.forEach((row) => {
+    addCard(row)
+    const entry = byRow.get(row)
+    if (!entry) return
+    const line = attention[attention.length - 1]
+    const unsafe = unsafeDetails(entry)
+    if (entry.kind === "command") {
+      line.label = "직접 할 일"
+      line.detail = unsafe ? "표시할 수 없는 문자가 있습니다." : (entry.command ?? undefined)
+      return
+    }
+    const command = entry.thenRun ? "실행할 명령: " + commandText(entry.thenRun) : null
+    line.title = unsafe ? "대상 확인 필요" : entry.title
+    line.detail = unsafe
+      ? "표시할 수 없는 문자가 있습니다."
+      : [entry.then, command && !entry.then?.includes(command) ? command : null, entry.command, ...entry.links.map((link) => "게시 대상 · " + link)].filter(Boolean).join("\n")
+    const preview = readPreview(root, entry.id, entry.version)
+    line.approval = {
+      id: entry.id,
+      version: entry.version,
+      post: entry.kind === "post",
+      real: unsafe ? undefined : (entry.real ?? undefined),
+      preview,
+      refusal: approvalRefusal(root, entry, preview) ?? undefined,
+    }
+  })
+  if (entries?.some((entry) => entry.state === "open" && !target.runs.includes(entry.run))) sources.승인 = "처음 요청한 메인을 확인하지 못한 카드는 승인할 수 없습니다."
   const openApprovals = entries?.filter((card) => card.state === "open" && (!card.item || source.items.some((item) => item.id === card.item))) ?? null
   const observed = await readActivity(target, { openApprovals, includeQuestions: true }).catch((error) => {
     failed(error)
@@ -263,6 +316,38 @@ export function panelRunner(run: Runner, reply = false): Runner {
       return run([...args, "--from", args[4]], options)
     }
     return run(args, options)
+  }
+}
+
+export async function executeDecision(target: RuntimeTarget, decision: Decision, at: number, first?: number, inspect = runtimeSource) {
+  const { repo, id, version, action, note, click } = decision
+  const repos = runtimeRepos(async () => inspect(), target.root, { ...repo, target })
+  const api = runtimeApprovals(
+    repos,
+    (ref, input) => ref.key === repo.key && ref.version === repo.version && input.click === click,
+    inspect,
+    () => at,
+    first,
+  )
+  const result = await api.press(repo, { id, version, action, note, click })
+  return result.ok ? { ok: true } : { ok: false, reason: result.reason, confirm: "confirm" in result && result.confirm }
+}
+
+if (parentPort && workerData?.decision) {
+  const { target, decision, at, first } = workerData
+  try {
+    parentPort.postMessage(
+      await withRun(panelRunner(runProcess, true), () =>
+        withRunCwd(target.root, () =>
+          withGitExec(
+            (args, opts) => git(opts.cwd ?? target.root, args),
+            () => executeDecision(target, decision, at, first),
+          ),
+        ),
+      ),
+    )
+  } catch {
+    parentPort.postMessage({ ok: false, reason: "승인 결과를 다시 확인해 주세요" })
   }
 }
 

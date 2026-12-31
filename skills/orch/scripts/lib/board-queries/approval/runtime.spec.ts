@@ -1,3 +1,6 @@
+import { panelApprovals } from "./panel.ts"
+import { executeDecision, collectPanel, panelView } from "../runtime-thread.ts"
+import type { Proof } from "../../../../../../modules/work-board/panel.ts"
 import assert from "node:assert/strict"
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -68,7 +71,7 @@ async function fixture(t: TestContext, kind: "post" | "real" = "post", body = "�
       }),
       work,
     )
-  return { root, ref, window, env, sandbox, path, entry: () => readApprovals(root).entries[0] }
+  return { root, ref, repos, inspect, window, env, sandbox, path, entry: () => readApprovals(root).entries[0] }
 }
 
 test("승인과 수정이 겹쳐도 두 창이 첫 답을 다시 읽고 신호는 한 번만 보낸다", async (t) => {
@@ -302,3 +305,190 @@ for (const replace of [false, true]) {
     })
   })
 }
+
+test("패널 전용 확인값을 한 번만 받고 새 스레드에서도 같은 창이 연속으로 누른 운영 변경만 승인한다", async (t) => {
+  const { ref, repos, inspect, env, sandbox, entry } = await fixture(t, "real")
+  await sandbox(async () => {
+    const proofs = new Map<string, Proof>()
+    const api = panelApprovals(
+      repos,
+      (panel, proof) => proofs.set(panel, proof),
+      (target, input, at, first) => executeDecision(target, input, at, first, inspect),
+      () => env.now,
+    )
+    const click = async (panel: string, id: string, first: string | null) => {
+      assert.ok(api.prepare(panel, { ...approve, repo: ref, click: id, first }))
+      const proof = proofs.get(panel)!
+      assert.equal((await api.press("other", proof)).ok, false)
+      const result = await api.press(panel, proof)
+      assert.equal((await api.press(panel, proof)).ok, false)
+      return result
+    }
+    assert.equal((await click("a", "1", null)).confirm, true)
+    assert.equal((await click("a", "1", "1")).ok, false)
+    assert.equal((await click("b", "2", "1")).confirm, true)
+    env.now = 10000
+    assert.equal((await click("a", "3", "1")).confirm, true)
+    assert.equal((await click("a", "4", null)).confirm, true)
+    assert.equal(env.sends, 0)
+    env.now += 9999
+    assert.equal((await click("a", "5", "4")).ok, true)
+    assert.equal((await click("b", "6", "2")).ok, false)
+    assert.equal(entry().state, "approved")
+    assert.equal(env.sends, 1)
+  })
+})
+
+test("승인 카드의 게시 주소와 명령 인자를 생략하지 않고 제어 문자가 섞이면 승인을 막는다", async (t) => {
+  const { root, entry, window, ref, env, sandbox } = await fixture(t)
+  const original = entry()
+  const file = join(root, ".orch/state/approvals.json")
+  const show = async (title: string) => {
+    const card = { ...original, title, then: "deploy /live", thenRun: ["deploy", "/live"], links: ["https://example.org/post/42"] }
+    writeFileSync(file, JSON.stringify({ seq: 1, entries: [card] }))
+    return withRun(
+      repoGit(() => ({ code: 1, stdout: "", stderr: "", timedOut: false })),
+      async () => {
+        const view = await panelView({ root, runs: ["R"] }, Date.now(), { enabled: false, running: false, prs: {}, error: null })
+        return view.attention[0]
+      },
+    )
+  }
+  const row = await show("공개 /live")
+  assert.equal(row.title, "공개 /live")
+  assert.match(row.detail!, /deploy \/live/)
+  assert.match(row.detail!, /https:\/\/example.org\/post\/42/)
+  assert.equal(row.approval?.refusal, undefined)
+  const unsafe = await show("공지\u202e제목")
+  assert.ok(unsafe.approval?.refusal)
+  await sandbox(async () => {
+    assert.equal((await window().press(ref, approve)).ok, false)
+    assert.equal(env.sends, 0)
+  })
+})
+
+test("공유 보드 소유자도 선택한 메인과 작업에 속한 승인 결과만 읽는다", async (t) => {
+  const { root, entry } = await fixture(t)
+  const base = { ...entry(), state: "revise", closedAt: new Date().toISOString() }
+  const entries = [
+    { ...base, note: "내 수정" },
+    { ...base, version: 2, run: "other", note: "다른 저장소 수정" },
+    { ...base, version: 3, item: "gone", note: "빠진 항목 수정" },
+  ]
+  writeFileSync(join(root, ".orch/state/approvals.json"), JSON.stringify({ seq: 3, entries }))
+  await withRun(
+    repoGit(() => ({ code: 1, stdout: "", stderr: "", timedOut: false })),
+    async () => {
+      const read = async (runs: string[]) => JSON.stringify(await collectPanel({ root, runs }, "results"))
+      const result = await read(["R"])
+      assert.match(result, /내 수정/)
+      assert.doesNotMatch(result, /다른 저장소 수정|빠진 항목 수정/)
+      assert.doesNotMatch(await read([]), /수정/)
+    },
+  )
+})
+
+test("같은 보드와 메인을 쓰는 저장소라도 시안이 속한 곳에서만 카드와 결과를 읽고 결정한다", async (t) => {
+  const { root, entry, ref, window, sandbox, env } = await fixture(t)
+  const other = realpathSync(mkdtempSync(join(tmpdir(), "shared-board-")))
+  t.after(() => rmSync(other, { recursive: true, force: true }))
+  for (const dir of [".git", ".orch/previews/demo"]) mkdirSync(join(other, dir), { recursive: true })
+  const board = join(root, ".orch/board.json")
+  writeFileSync(board, JSON.stringify({ items: [] }))
+  writeFileSync(join(other, ".orch/config.json"), JSON.stringify({ finish: { board } }))
+  const path = join(other, ".orch/previews/demo/post.md")
+  writeFileSync(path, "원래 저장소 글")
+  const card = { ...entry(), title: "원래 저장소 제목", then: "deploy /live", links: ["https://example.org/private"], preview: { path, sha256: previewSha(path)! } }
+  const file = join(root, ".orch/state/approvals.json")
+  const save = (preview: typeof card.preview | null) =>
+    writeFileSync(
+      file,
+      JSON.stringify({
+        seq: 2,
+        entries: [
+          { ...card, preview, version: 1, state: "revise", note: "수정 비공개", closedAt: new Date().toISOString() },
+          { ...card, preview, version: 2 },
+        ],
+      }),
+    )
+  const view = async (repo: string) =>
+    withRun(
+      repoGit(() => ({ code: 1, stdout: "", stderr: "", timedOut: false })),
+      async () => {
+        const target = { root: repo, runs: ["R"] }
+        return JSON.stringify([await collectPanel(target, "results"), await panelView(target, Date.now(), { enabled: false, running: false, prs: {}, error: null })])
+      },
+    )
+  save(card.preview)
+  const local = await view(other)
+  assert.match(local, /원래 저장소 글/)
+  assert.match(local, /수정 비공개/)
+  assert.doesNotMatch(await view(root), /원래 저장소|deploy|example.org|수정 비공개/)
+  await sandbox(async () => {
+    for (const preview of [card.preview, null]) {
+      save(preview)
+      assert.equal((await window().read(ref, { id: "demo", version: 2 })).data, null)
+      for (const action of ["approve", "revise", "decline"] as const) {
+        assert.equal((await window().press(ref, { ...revise, version: 2, action })).ok, false)
+        assert.equal(readApprovals(root).entries[1].state, "open")
+      }
+    }
+    assert.equal(env.sends, 0)
+    save(card.preview)
+    const access = runtimeAccess(other)
+    const inspect = () => ({ ok: true as const, repos: [{ root: other, runs: ["R"], label: "원래", access }] })
+    const repos = runtimeRepos(async () => inspect())
+    const list = await repos.list()
+    assert.ok(list.ok)
+    const { key, version } = list.repos[0]
+    for (const [action, state] of [
+      ["approve", "approved"],
+      ["revise", "revise"],
+      ["decline", "declined"],
+    ] as const) {
+      save(card.preview)
+      const result = await runtimeApprovals(repos, () => true, inspect).press({ key, version }, { ...revise, version: 2, action })
+      assert.ok(result.ok, JSON.stringify(result))
+      assert.equal(readApprovals(root).entries[1].state, state)
+    }
+    assert.equal(env.sends, 3)
+  })
+})
+
+test("시안 없는 직접 실행 명령은 선택한 저장소의 작업과 메인이 맞을 때만 글로 보이고 어떤 결정도 받지 않는다", async (t) => {
+  const { root, entry, ref, window, sandbox, env } = await fixture(t)
+  const original = entry()
+  const board = join(root, ".orch/board.json")
+  writeFileSync(
+    board,
+    JSON.stringify({
+      items: [
+        { id: "here", title: "현재 작업", status: "doing" },
+        { id: "other", title: "다른 작업", status: "doing", "feature-repo": root + "-other" },
+      ],
+    }),
+  )
+  const command = { ...original, kind: "command", preview: null, command: "git status", item: "here", then: "숨긴 후속", links: ["https://example.org/private"] }
+  const entries = [
+    command,
+    { ...command, id: "other", version: 2, item: "other", command: "외부 명령" },
+    { ...command, id: "unknown", version: 3, item: null, command: "불명 명령" },
+    { ...command, id: "other-run", version: 4, run: "S", command: "다른 실행 명령" },
+  ]
+  writeFileSync(join(root, ".orch/state/approvals.json"), JSON.stringify({ seq: 4, entries }))
+  const view = await withRun(
+    repoGit(() => ({ code: 1, stdout: "", stderr: "", timedOut: false })),
+    () => panelView({ root, runs: ["R"] }, Date.now(), { enabled: false, running: false, prs: {}, error: null }),
+  )
+  const row = view.attention.find((line) => line.detail === "git status")
+  assert.ok(row)
+  assert.equal(row.label, "직접 할 일")
+  assert.equal(row.approval, undefined)
+  assert.equal(row.card, undefined)
+  assert.doesNotMatch(JSON.stringify(view), /외부 명령|불명 명령|다른 실행 명령|숨긴 후속|example.org/)
+  await sandbox(async () => {
+    for (const action of ["approve", "revise", "decline"] as const) assert.equal((await window().press(ref, { ...revise, action })).ok, false)
+    assert.equal(env.sends, 0)
+    assert.equal(entry().state, "open")
+  })
+})
