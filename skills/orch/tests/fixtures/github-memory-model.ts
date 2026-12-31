@@ -15,12 +15,13 @@ import type { RunResult } from '../../scripts/lib/proc.ts'
 import { ghArgv } from '../../scripts/lib/github/gh-port.ts'
 import type { Invocation } from '../../scripts/lib/github/gh-port.ts'
 import { createHash } from 'node:crypto'
-import type { CheckSnapshot, GhFailure, GitHub, Got, IssueComment, PrFacts, PrListQuery, PrRow, PrText, PrTextKind, RateLimits } from '../../scripts/lib/github/types.ts'
+import type { CheckSnapshot, GhFailure, GitHub, Got, ProtectionQuery, RepoRef, IssueComment, PrFacts, PrListQuery, PrRow, PrText, PrTextKind, RateLimits } from '../../scripts/lib/github/types.ts'
 import { CONNECTIONS, readReviewPages, withCause } from '../../scripts/lib/github/review-pages.ts'
 import { CLOSED_FIELDS, CLOSED_PAGE } from '../../scripts/lib/github/pr-queries.ts'
 import type { Connection, ReviewPageRequest } from '../../scripts/lib/github/review-pages.ts'
 
 export type MemoryMethod =
+  | 'pulls.protection'
   | 'repos.requiredChecks' | 'repos.currentUser' | 'repos.permission' | 'repos.info'
   | 'repos.behindBy' | 'repos.rest' | 'repos.urlAsync' | 'repos.createBranch' | 'repos.deleteBatchBranch'
   | 'pulls.byHeads' | 'pulls.closedByHeads' | 'pulls.byNumbers' | 'pulls.refsByNumbers' | 'pulls.replyRows' | 'pulls.titlesAsync'
@@ -62,6 +63,7 @@ export type MemoryReviews = {
 }
 
 export type MemoryState = {
+  protection?: (ref: RepoRef, query: ProtectionQuery) => unknown
   // base 별 필수 체크. plan-limited 는 무료 플랜이라 규칙을 읽지 못하는 저장소다
   requiredChecks: Record<string, string[] | 'plan-limited'>
   user: string | null
@@ -308,6 +310,8 @@ export class MemoryGitHub implements GitHub {
   }
 
   pulls: GitHub['pulls'] = {
+    protection: (ref, query, cwd) =>
+      this.answer('pulls.protection', [ref, query, cwd], ghArgv.protection(ref, query, cwd), ref.host, () => this.state.protection?.(ref, query)),
     view: (n, fields, opts = {}) => this.answer('pulls.view', [n, fields, opts], ghArgv.view(n, fields, opts.shape, opts.cwd), 'github.com', () => {
       const pr = this.pr(n)
       if (!pr) return undefined
