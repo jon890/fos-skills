@@ -38,7 +38,7 @@ export function failReason(error: string | undefined, until: number): string | u
 export type Outcome = { round: string; answers?: string[]; closed?: number; checked?: number; error?: string }
 
 // state 를 읽지 못한 실패면 null 을 준다. 그때 확인할 것의 수는 앞 요약의 값이다. 요약을 쓰지 못해도 이미 끝난 일을 실패로 만들지 않는다
-export function saveSummary(repo: string, state: Pick<State, "results" | "tasks" | "candidates"> | null, { round, answers, closed = 0, checked = 0, error }: Outcome): void {
+export function saveSummary(repo: string, state: Pick<State, "results" | "tasks" | "candidates"> | null, { round, answers, closed = 0, checked = 0, error }: Outcome): RefreshSummary | undefined {
   try {
     const now = Date.now()
     const at = new Date(now).toISOString()
@@ -57,6 +57,7 @@ export function saveSummary(repo: string, state: Pick<State, "results" | "tasks"
       ...(error ? { error } : {}),
     }
     saveText(file(repo), JSON.stringify(summary))
+    return summary
   } catch (e) {
     console.error("새로 고침 요약을 쓰지 못했다:", (e as Error).message)
   }

@@ -17,6 +17,8 @@ import { emptyConditions, readConditions, type Comparison } from "../lib/board/i
 import { closeByEvidence, writeAccess, type CanWrite } from "../lib/board/issue-evidence.ts"
 import { autoClose, closeByConditions, closeTarget, issueAssessment, readIssues, repoKey } from "../lib/board/issues.ts"
 import { announced, consumeRequests, due, hash, publish, questions, refreshStore, recipient, settled, unread } from "../lib/board/refresh-state.ts"
+import { readRefreshRound, saveRefreshRound } from "../lib/board/refresh-round.ts"
+import type { Phase, RefreshRound } from "../lib/board/refresh-round.schema.ts"
 import { failReason, saveSummary, sentUnits, stuckIssues } from "../lib/board/refresh-summary.ts"
 import { type Finding, type State } from "../lib/board/refresh-state.schema.ts"
 import { readRecently, readTasks, taskFindings, taskTargets } from "../lib/board/task-refresh.ts"
@@ -508,17 +510,28 @@ export async function listConditions(repo: string, at: Origin, state: Pick<State
 export async function refresh(repo: string, file: string, auto: boolean, preview: boolean, deadline: number, ask = false) {
   const store = refreshStore(file, repo)
   store.init()
+  const before = preview ? null : readRefreshRound(store)
   const requested = Date.now()
   const round: ListRound = { id: randomUUID(), start: requested, run: null, until: deadline }
   // 요약에 적을 상태. 상태를 읽기 전에 실패했으면 null 이다
   let loaded: State | null = null
   // GitHub 조회를 끝내야 하는 때
   let until = deadline
+  const progress = (phase: Phase) => {
+    if (!preview) saveRefreshRound(store, { id: round.id, start: round.start, deadline, phase }, loaded)
+  }
+  const finish = (error?: string, closed?: number, busy = false, failed?: string) => {
+    const summary = auto && busy ? undefined : saveSummary(repo, loaded, { round: round.id, checked: round.checked, closed, error })
+    const failure = error ?? failed ?? (busy ? "다른 저장소의 조회 차례" : summary ? undefined : "회차 요약을 저장하지 못했다")
+    return saveRefreshRound(store, { id: round.id, start: round.start, deadline, phase: "finished", ...(summary && { summary }), ...(failure && { error: failure }), busy }, loaded)
+  }
   const work = async () => {
     const state = (loaded = store.read())
     if (auto && !due(state, Date.now())) return { skipped: "한 시간 이내" }
-    if (!preview && (state.finished ?? 0) >= requested) return { skipped: "겹친 회차", state }
+    // 기존 창은 종료와 같은 밀리초에 누른 경우도 겹침으로 본다. 중단된 회차에는 이 조건을 쓰지 않는다.
+    if (!preview && (state.finished ?? 0) >= requested && (!before || (before.phase === "finished" && !before.error))) return { skipped: "겹친 회차", state, sync: before ?? undefined }
     if (Date.now() >= deadline) return { skipped: "실행 시한" }
+    progress("reading")
     // 차례를 놓친 자동 회차는 시작 시각을 남기지 않아 가까운 틱에서 다시 돈다
     const again = auto && state.auto === undefined
     const at = origin(repo)
@@ -563,6 +576,7 @@ export async function refresh(repo: string, file: string, auto: boolean, preview
     const statuses = new Map(data.items.map((i) => [i.id, i]))
     // 업무는 GitHub 장부 밖이라 GitHub 조회의 성패와 따로 읽는다. 이번에 읽었거나 이미 알린 차이만 낸다
     const readExternal = async () => {
+      if (external) progress("tasks")
       const read = await readTasks(state.tasks, tasks, deadline - JUDGE_MS, maxAge)
       state.tasks = read.results
       for (const key of read.fresh) readTaskKeys.add(key)
@@ -652,6 +666,7 @@ export async function refresh(repo: string, file: string, auto: boolean, preview
       state.candidates = [...candidates, ...kept]
       return { state, stats: stats(), applied: { fixes: plans.flatMap((p) => p.fixes), failed: [] }, error }
     }
+    progress("applying")
     const applied = applyPlans(file, plans, localIso(now), deadline)
     if (!autoClose(repo)) delete state.closing
     else state.closing ??= { tried: {} }
@@ -669,6 +684,7 @@ export async function refresh(repo: string, file: string, auto: boolean, preview
     save()
     if (run) for (const line of closed) deliverNotice(run, "ISSUE-CLOSED", line)
     // 보드와 PR 을 맞춘 뒤 남은 시간에 읽는다. 여기서 실패해도 위 결과는 그대로다
+    if (!ask && !error) progress("conditions")
     const waiting = !ask && !error && (await listConditions(repo, at, state, budget, save, Object.assign(round, { run, until: readUntil })))
     // 목록이나 대조 자료를 만들지 못했으면 이슈를 끝까지 맞추지 못한 회차다
     const unlisted = ask || error ? undefined : (state.conditions?.error ?? state.conditions?.compareError)
@@ -682,20 +698,29 @@ export async function refresh(repo: string, file: string, auto: boolean, preview
   }
   return lockBefore(store.lock, deadline, async () => {
     round.start = Date.now()
+    // 대기 중 새 회차가 끝났거나, 요청할 때 돌던 회차가 끝났다. 잠금을 잡고도 진행 기록만 남았다면 이전 실행이 중단된 것이다.
+    const current = preview ? null : readRefreshRound(store)
+    if (current?.phase === "finished" && (before?.id !== current.id || before.phase !== "finished")) {
+      // 조회 기록 자체가 깨진 실패도 같은 회차로 돌려준다.
+      let state: State | undefined
+      try {
+        state = store.read()
+      } catch (e) {
+        if (!current.error) throw e
+      }
+      return { skipped: "겹친 회차", sync: current, state, error: current.error, busy: current.busy, applied: undefined, closed: undefined, checks: undefined }
+    }
     try {
-      const result: Awaited<ReturnType<typeof work>> & { skipped?: string; error?: string; busy?: boolean; closed?: string[]; unlisted?: string; checks?: string[] } = await work()
-      // 건너뛴 회차와 다른 저장소의 차례를 기다리는 자동 회차는 앞 결과를 그대로 둔다
-      if (!preview && !result.skipped && !(auto && result.busy))
-        saveSummary(repo, loaded, {
-          round: round.id,
-          closed: result.closed?.length,
-          checked: round.checked,
-          // Orca 의 거절은 GitHub 조회의 시한이 아니라 회차의 시한으로 본다
-          error: failReason(result.error ?? result.unlisted, !result.error && round.refused && result.unlisted === loaded?.conditions?.compareError ? deadline : until),
-        })
+      const result: Awaited<ReturnType<typeof work>> & { sync?: RefreshRound; skipped?: string; error?: string; busy?: boolean; closed?: string[]; unlisted?: string; checks?: string[] } = await work()
+      if (!preview && !result.skipped) {
+        // Orca 의 거절은 GitHub 조회의 시한이 아니라 회차의 시한으로 본다
+        const failed = result.applied?.failed.map(({ id, reason }) => `${id} ${reason}`).join(", ")
+        const error = failReason(result.error ?? result.unlisted, !result.error && round.refused && result.unlisted === loaded?.conditions?.compareError ? deadline : until)
+        result.sync = finish(error, result.closed?.length, result.busy, failed || undefined)
+      }
       return result
     } catch (e) {
-      if (!preview) saveSummary(repo, loaded, { round: round.id, checked: round.checked, error: failReason((e as Error).message, until) })
+      if (!preview) finish(failReason((e as Error).message, until))
       throw e
     }
   })
@@ -804,8 +829,11 @@ export async function main(argv: string[], auto = false): Promise<number> {
       : await withRunDeadline(performance.now() + ROUND_MS, () => refresh(repo, file, auto, !!values["dry-run"], start + ROUND_MS, !!values.ask))
     if (auto && result.busy) return BUSY_EXIT
     if (auto && result.error) console.error(result.error)
-    if (values.json) console.log(JSON.stringify(result))
-    else if (!auto && values.ask) {
+    if (values.json) {
+      const output = { ...result }
+      if ("sync" in output) delete output.sync
+      console.log(JSON.stringify(output))
+    } else if (!auto && values.ask) {
       if (result.skipped || result.error) console.log("BOARD-REFRESH", result.skipped ?? result.error)
       const state = result.state ?? refreshStore(file, repo).read()
       console.log([...auditText(overview(repo, file, state, result.applied, !!values["dry-run"])), ...askLines(state, Date.now(), sentUnits(repo))].join("\n"))
