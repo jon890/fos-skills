@@ -1,7 +1,7 @@
 // PR 종료 시 남기는 관측 기록. 형식과 칸의 뜻은 routing-log.schema.ts 가 정의하고, 여기에는 값을 세는 규칙을 적는다.
 // 수집기 실패는 해당 값만 null, 쓰기 실패는 ROUTING-LOG-FAIL 한 줄이며 정리를 막지 않는다.
 // GitHub API 한도는 다르게 본다. 빈 칸으로 적은 줄은 다시 채우지 않으므로 적지 않고 멈춘다. 훑기(sweepRouting)가 멈추면 다음 훑기가 이어 모은다.
-// 머지 뒤 마무리(recordRouting)가 멈추면, 마무리가 그 PR 을 놓은 뒤(finishHolds)의 훑기가 적는다. 마무리의 다른 실패로 줄이 없는 PR 도 같다.
+// 마무리 중 실제 한도 거절을 받은 단일 실행은 다음 전체 정리에서 세션 사용량을 확인하면 먼저 쓴다. 나머지는 finishHolds가 풀려야 쓴다.
 //
 // 클라우드 작업(cloud-sessions.json)이 연 PR 도 같은 줄을 남긴다. 실행을 고르는 규칙과 dispatch 의 꼴은 routing-cloud.ts 에 있다.
 // 맥이 이어받은 PR 은 클라우드와 맥의 실행이 한 줄에 함께 든다. 세션 토큰을 읽을 수 없는 실행이 섞인 PR 은 합을 내지 않는다(일부만 더한 값을 적지 않는다).
@@ -19,7 +19,8 @@
 //     구간 경계(sizeBucket)는 2026-11-20~27 12개 저장소 PR 261건의 세 분위수에서 정한 고정값이다.
 //     줄 120·350, 파일 6·15, 모듈 3·6 미만이면 그 지표가 0·1, 이상이면 2 점이다. 합이 1 이하 small, 4 이하 medium, 그 위 large 다.
 //     그 표본에서 small 91, medium 82, large 88 건이고, 백분위 평균으로 셋으로 나눈 구간과 236건(90%)이 같다.
-import { readFileSync, statSync } from "node:fs"
+import { isDeepStrictEqual } from "node:util"
+import { readdirSync, readFileSync, statSync } from "node:fs"
 import { homedir } from "node:os"
 import { join, resolve } from "node:path"
 import { loadConfig } from "../config.ts"
@@ -28,9 +29,11 @@ import type { ReviewProvider } from "../../core/config-keys.ts"
 import { parseModel } from "../../core/model-names.ts"
 import type { Config } from "../../core/config.ts"
 import { context, isReport, payload, readyOf } from "../spec/completion.ts"
+import { writtenLines } from "../cloud/track.ts"
+import { clearRetry, currentRound, routingPending, routingRetry, routingStart, sameRetry, saveRetry, withRoutingRound, type RoutingProof, type RoutingRetry } from "../queue/routing-retry.ts"
 import { finishRunning } from "../queue/finish-claim.ts"
 import { acquireLock, releaseLock } from "../coordinator/events.ts"
-import { apiHostname, apiTarget, GhOffline, ghBudgetSlowdown, remoteHost } from "../github/gh.ts"
+import { GhRateLimit, withGhRateLimitErrors, apiHostname, apiTarget, GhOffline, ghBudgetSlowdown, remoteHost } from "../github/gh.ts"
 import { ghHostTicks, ghTickOffline, withGhTickIfNeeded } from "../github/gh-tick.ts"
 import { git } from "../git.ts"
 import { github } from "../github/port.ts"
@@ -60,7 +63,7 @@ import type { LaunchHistory } from "../launch/launch-history.schema.ts"
 import { orcaJson } from "../orca.ts"
 import { jsonOf, real, savedText, saveText } from "../fs.ts"
 import { stateFile, type StateFile } from "../state-layout.ts"
-import { SLACK_MS, sessionTokens, sessionUsage, TOKENS_READER, type SessionUsage } from "./session-tokens.ts"
+import { SLACK_MS, earlySessionUsage, sessionTokens, sessionUsage, TOKENS_READER, type SessionUsage } from "./session-tokens.ts"
 import type { SessionFileReader } from "./session-files.ts"
 import type { Tokens } from "../../core/task-cost.ts"
 import { accountSwitches } from "./account-switches.ts"
@@ -140,26 +143,42 @@ export function routingRecords(repo: string, onInvalid?: (error: Error) => void)
 }
 
 // 같은 outcome은 보존하고 closed → merged만 바꾼다. 잠금 뒤 다시 읽어 동시 PR도 보존한다.
-async function editRoutingRecords(repo: string, edit: (rows: RoutingRecord[]) => boolean): Promise<void> {
+async function editRoutingRecords(repo: string, edit: (rows: RoutingRecord[]) => boolean, guard?: WriteGuard): Promise<void> {
   const lock = stateFile(repo, "routing-log.lock")
   if (!(await acquireLock(lock, Date.now() + 5000))) throw new Error("기록 잠금 시간 초과")
   try {
-    const rows = routingRecords(repo)
-    if (!edit(rows)) return
-    saveText(routingLogFile(repo), rows.map((row) => JSON.stringify(row)).join("\n") + "\n")
+    const commit = () => {
+      const rows = routingRecords(repo)
+      if (guard && !guard.allowed()) return
+      if (edit(rows)) saveText(routingLogFile(repo), rows.map((row) => JSON.stringify(row)).join("\n") + "\n")
+      const retry = guard?.retry
+      if (retry && hasMerged(rows, retry)) clearRetry(repo, retry)
+    }
+    if (guard) withRoutingRound(repo, guard.pr, commit)
+    else commit()
   } finally {
     releaseLock(lock)
   }
 }
 
-export async function writeRoutingRecord(repo: string, record: RoutingRecord): Promise<void> {
-  await editRoutingRecords(repo, (rows) => {
-    const index = rows.findIndex((row) => row.pr === record.pr && row.repo.toLowerCase() === record.repo.toLowerCase())
-    if (index >= 0 && (rows[index].outcome === record.outcome || rows[index].outcome === "merged")) return false
-    if (index < 0) rows.push(record)
-    else rows[index] = record
-    return true
-  })
+type WriteGuard = { pr: number; allowed: () => boolean; retry?: RoutingRetry | null }
+
+function hasMerged(rows: RoutingRecord[], retry: RoutingRetry): boolean {
+  return rows.some((row) => row.outcome === "merged" && row.pr === retry.pr && row.repo.toLowerCase() === retry.slug.toLowerCase() && (!row.merge_sha || row.merge_sha === retry.merge))
+}
+
+export async function writeRoutingRecord(repo: string, record: RoutingRecord, guard?: WriteGuard): Promise<void> {
+  await editRoutingRecords(
+    repo,
+    (rows) => {
+      const index = rows.findIndex((row) => row.pr === record.pr && row.repo.toLowerCase() === record.repo.toLowerCase())
+      if (index >= 0 && (rows[index].outcome === record.outcome || rows[index].outcome === "merged")) return false
+      if (index < 0) rows.push(record)
+      else rows[index] = record
+      return true
+    },
+    guard,
+  )
 }
 
 const correctionsFile = (repo: string) => stateFile(repo, "routing-corrections.json")
@@ -504,10 +523,16 @@ export function accountsOf(row: LaunchHistory, switches: AccountSwitch[], window
 // dispatch 기간을 한도 초기화 시각과 계정 바뀐 시각에서 나눈 조각.
 // 조각 값은 기간 처음부터 그 끝까지 누적 판독의 차이다. Codex 판독이 시작한 세션의 누적값이라 기간을 잘라 다시 읽으면 걸친 세션 뒤쪽이 빠지기 때문이다.
 // 조각 판독이 null 이면 그 사이 쓴 토큰이 없는 것이다. 차이가 음수인 항목은 0 으로 둔다
-export function segmentsOf(agent: string, window: { worktree: string; from: number; until: number }, cuts: number[], readFile?: SessionFileReader): Segment[] {
+export function segmentsOf(
+  agent: string,
+  window: { worktree: string; from: number; until: number },
+  cuts: number[],
+  readFile?: SessionFileReader,
+  cumulative?: (until: number) => Tokens | null,
+): Segment[] {
   const edges = [window.from, ...cuts.filter((t) => t > window.from && t < window.until).sort((a, b) => a - b), window.until]
   const zero: Tokens = { input: 0, output: 0, cache_read: 0, cache_write: 0 }
-  const cum = edges.map((t, i) => (i === 0 ? zero : (sessionTokens(agent, { ...window, until: t }, readFile) ?? zero)))
+  const cum = edges.map((t, i) => (i === 0 ? zero : ((cumulative ? cumulative(t) : sessionTokens(agent, { ...window, until: t }, readFile)) ?? zero)))
   return edges.slice(1).map((t, i) => {
     const tokens = {} as Tokens
     for (const key of Object.keys(zero) as Array<keyof Tokens>) {
@@ -636,7 +661,34 @@ function branchPrs(repo: string, branch: string, sweep?: Sweep): Json[] {
   return prs
 }
 
-async function collect(repo: string, pr: number, outcome: Outcome, sweep?: Sweep): Promise<void> {
+type Collection = { sweep?: Sweep; guard?: WriteGuard; early?: { candidate: RoutingRetry; branch: string }; proof?: RoutingProof }
+
+function samePull(info: Json, candidate: RoutingRetry, branch: string): boolean {
+  const url = `https://${candidate.host}/${candidate.slug}/pull/${candidate.pr}`
+  return (
+    info.number === candidate.pr && info.url?.replace(/\/$/, "").toLowerCase() === url.toLowerCase() && info.state === "MERGED" && info.headRefName === branch && Number.isFinite(ms(info.mergedAt))
+  )
+}
+
+// 일반 수집은 깨진 행을 건너뛴다. 조기 수집은 누락된 행에 이어 띄운 배정이 있을 수 있어 보류한다.
+function singleLaunch(repo: string, row: LaunchHistory, history: LaunchHistory[]): boolean {
+  const launches = allLaunches(repo)
+  const complete = stateFile(repo, "launched-workers").read((dir) => {
+    try {
+      return readdirSync(dir)
+        .filter((name) => name.endsWith(".json"))
+        .every((name) => launches.some((entry) => name === entry.dispatch + ".json"))
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === "ENOENT"
+    }
+  })
+  return (
+    complete &&
+    !launches.some((entry) => entry.dispatch !== row.dispatch && (entry.resumed?.from === row.dispatch || (entry.worktree === row.worktree && !history.some((h) => h.dispatch === entry.dispatch))))
+  )
+}
+
+async function collect(repo: string, pr: number, outcome: Outcome, { sweep, guard, early }: Collection): Promise<void> {
   // 일반 조회 실패는 그 값만 null 이다. 한도에 걸리거나 훑는 중 연결이 끊기면 줄을 적지 않는다
   const fetched = <T>(fn: () => T): T | null => {
     try {
@@ -646,7 +698,14 @@ async function collect(repo: string, pr: number, outcome: Outcome, sweep?: Sweep
       return null
     }
   }
-  const history = launchHistory(repo)
+  const history = launchHistory(
+    repo,
+    early
+      ? () => {
+          throw new Error("띄우기 이력 누락")
+        }
+      : undefined,
+  )
   // 읽지 못한 클라우드 기록을 빈 목록으로 보면 그 PR 이 맥 실행만의 줄로 굳는다. 던져서 이 PR 을 적지 않는다
   const clouds = cloudRecords(repo)
   if (!history.length && !clouds.length) return
@@ -655,12 +714,42 @@ async function collect(repo: string, pr: number, outcome: Outcome, sweep?: Sweep
   const target = apiTarget(info.url)
   if (!target) throw new Error("PR URL 형식 오류")
   if (routingRecords(repo).some((row) => row.pr === pr && row.repo.toLowerCase() === target.slug.toLowerCase() && (row.outcome === outcome || row.outcome === "merged"))) return
-  const siblings = branchPrs(repo, info.headRefName, sweep)
+  if (
+    early &&
+    (!samePull(info, early.candidate, early.branch) ||
+      info.mergeCommit?.oid !== early.candidate.merge ||
+      typeof info.body !== "string" ||
+      writtenLines(info.body).some((line) => /^<!-- orch-cloud\b/.test(line.trim())))
+  )
+    return
+  const siblings = branchPrs(repo, info.headRefName, early ? undefined : sweep)
+  if (
+    early &&
+    (!siblings.some((s) => samePull(s, early.candidate, early.branch) && s.createdAt === info.createdAt && s.mergedAt === info.mergedAt) ||
+      siblings.some((s) => !Number.isInteger(s.number) || s.headRefName !== early.branch || !Number.isFinite(ms(s.createdAt)) || !["OPEN", "MERGED", "CLOSED"].includes(s.state)))
+  )
+    return
   const {
     mac: rows,
     cloud: { runs: cloud, opener: openedBy, sure },
   } = runsFor(info, siblings, history, clouds)
   if (!rows.length && !cloud.length) return
+  let verified: ReturnType<typeof earlySessionUsage> = null
+  if (early) {
+    const row = rows[0]
+    if (cloud.length || rows.length !== 1 || row.dispatch !== early.candidate.dispatch || row.origin === "returned" || row.origin === "stopped" || !singleLaunch(repo, row, history)) return
+    verified = earlySessionUsage(row.effective?.agent ?? row.agent ?? "", dispatchWindow(row, history, ms(info.mergedAt)), row.dispatch)
+    if (!verified || !guard) return
+    const allowed = guard.allowed
+    const evidence = verified
+    guard.allowed = () => {
+      evidence.verify()
+      const latest = launchHistory(repo, () => {
+        throw new Error("띄우기 이력 누락")
+      })
+      return isDeepStrictEqual(history, latest) && isDeepStrictEqual(clouds, cloudRecords(repo)) && singleLaunch(repo, row, latest) && allowed()
+    }
+  }
   // 세션이 같은 브랜치의 앞 PR 뒤에 다시 연 PR 이면, 앞 PR 의 CI 와 시간을 다시 세지 않는다
   const after = previousEnd(info, siblings)
   const carried = cloud.some((run) => run.launchedAt! <= after)
@@ -735,89 +824,98 @@ async function collect(repo: string, pr: number, outcome: Outcome, sweep?: Sweep
         relation: entry.provider && provider ? (entry.provider === provider ? "same" : "different") : "unknown",
       }))
     : null
-  const read = rows.length ? collectTokens(rows, history, ended) : null
+  const read: Collected | null = verified
+    ? { tokens: verified.tokens, tokens_source: "session", each: new Map([[rows[0].dispatch, verified.tokens]]), usage: new Map([[rows[0].dispatch, verified]]) }
+    : rows.length
+      ? collectTokens(rows, history, ended)
+      : null
   const tokens =
     cloud.length || !read ? { tokens: null, tokens_source: "unavailable" as const, each: read?.each ?? new Map<string, Tokens | null>(), usage: read?.usage ?? new Map<string, SessionUsage>() } : read
-  const switches = attempt(() => accountSwitches(repo)) ?? []
-  const cycles = Object.values(attempt(() => readLimitCycles(repo)) ?? {})
+  const switches = attempt(() => accountSwitches(repo))
+  const resetHistory = attempt(() => readLimitCycles(repo))
+  const cycles = Object.values(resetHistory ?? {})
   const extra = new Map(
     rows.map((row) => {
       const window = dispatchWindow(row, history, ended)
-      const accounts = accountsOf(row, switches, window)
+      const accounts = accountsOf(row, switches ?? [], window)
       const agent = row.effective?.agent ?? row.agent
       const cuts = [...(agent ? resetCuts(cycles, agent, window.from, window.until) : []), ...accounts.map((a) => ms(a.at))]
-      const segments = agent && tokens.each.get(row.dispatch) ? attempt(() => segmentsOf(agent, window, cuts)) : null
+      const segments = (!verified || (switches && resetHistory)) && agent && tokens.each.get(row.dispatch) ? attempt(() => segmentsOf(agent, window, cuts, undefined, verified?.tokensUntil)) : null
       return [row.dispatch, { account: row.account ?? null, accounts, segments }]
     }),
   )
-  await writeRoutingRecord(repo, {
-    version: 1,
-    recorded_at: new Date().toISOString(),
-    pr,
-    repo: target.slug,
-    branch: info.headRefName,
-    pr_title: typeof info.title === "string" ? info.title : null,
-    merged_at: outcome === "merged" ? info.mergedAt : null,
-    ...(outcome === "merged" && /^[a-f0-9]{40}$/i.test(info.mergeCommit?.oid ?? "") ? { merge_sha: info.mergeCommit.oid } : {}),
-    ...(outcome === "merged" ? { follow_up: { state: "observing", checked_at: null, prs: [] } } : {}),
-    closed_at: outcome === "closed" ? info.closedAt : null,
-    outcome,
-    dispatches: [
-      ...cloudRuns,
-      ...rows.map((row) => ({
-        dispatch: row.dispatch,
-        at: row.at,
-        ...routingSettings(row),
-        experiment: row.experiment ?? null,
-        row: row.row ?? null,
-        retry_of: row.retry_of ?? null,
-        opened_pr: !cloudOpener && row.dispatch === opener?.dispatch,
-        origin: row.origin ?? null,
-        alternation: !!row.effective?.alternation,
-        spec_todos: row.spec_todos ?? null,
-        spec_files: row.spec_files ?? null,
-        tokens: tokens.each.get(row.dispatch) ?? null,
-        tokens_source: tokens.each.get(row.dispatch) ? ("session" as const) : null,
-        ...modelUsage(tokens.usage.get(row.dispatch)),
-        ...launchNote(row),
-        ...extra.get(row.dispatch)!,
-      })),
-    ].sort((a, b) => ms(a.at) - ms(b.at)),
-    ...(macFirst && lineage!.assignment ? { work_id: lineage!.assignment.work_id, ...(lineage!.assignment.allocation ? { allocation: lineage!.assignment.allocation } : {}) } : {}),
-    input_size: firstInput,
-    redispatched: cloud.length ? cloud.length + rows.length > 1 : linked && lineage!.complete ? lineage!.rows.length > 1 : null,
-    human_questions:
-      !cloud.length && linked && lineage!.complete
-        ? ((lineage!.rows.length === rows.length ? message?.human_questions : resumed && attempt(() => messages(pr, lineage!.rows, ended, resumed, activityStart(lineage!.rows)))?.human_questions) ??
-          null)
-        : null,
-    review_observations: observed,
-    task_row: openedCloud ? openedCloud.row : (opener?.row ?? null),
-    first_review: first?.counts ?? null,
-    first_review_source: first?.source ?? null,
-    first_review_at: first?.at ?? null,
-    first_reviews: review?.first_reviews ?? null,
-    size_grade: review?.size_grade ?? null,
-    size,
-    review_rounds: review?.rounds ? review.rounds.length : null,
-    reviews: review?.rounds ?? null,
-    fix_commits_after_review: first && commits ? commits.filter((c) => ms(c.commit?.committer?.date) > ms(first.at)).length : null,
-    returned: rows.filter((row) => row.origin === "returned").length,
-    stopped: message?.stopped ?? null,
-    ci_failures: cloud.length || (linked && lineage!.rows.length === rows.length) ? (ci?.failures ?? null) : null,
-    questions: message?.questions ?? null,
-    escalations: message?.escalations ?? null,
-    coordinator_messages: message?.coordinator_messages ?? null,
-    minutes_to_ready: message?.minutes_to_ready ?? null,
-    minutes_waiting_user: message?.minutes_waiting_user ?? null,
-    tokens: tokens.tokens,
-    tokens_source: tokens.tokens_source,
-    tokens_reader: TOKENS_READER,
-    events: message || ci ? { ready_at: message?.ready_at ?? null, questions: message?.asked ?? null, ci: ci?.runs ?? null } : null,
-    // 클라우드 세션은 사용자 답을 기다리지 않는다. 0 이어야 띄운 때부터 머지까지의 시간이 비교에 든다.
-    // 다시 연 PR 은 띄운 때부터 재면 앞 PR 의 시간이 들어 모름으로 둔다
-    minutes_waiting_user_to_end: carried ? null : rows.length ? (message?.minutes_waiting_user_to_end ?? null) : 0,
-  })
+  await writeRoutingRecord(
+    repo,
+    {
+      version: 1,
+      recorded_at: new Date().toISOString(),
+      pr,
+      repo: target.slug,
+      branch: info.headRefName,
+      pr_title: typeof info.title === "string" ? info.title : null,
+      merged_at: outcome === "merged" ? info.mergedAt : null,
+      ...(outcome === "merged" && /^[a-f0-9]{40}$/i.test(info.mergeCommit?.oid ?? "") ? { merge_sha: info.mergeCommit.oid } : {}),
+      ...(outcome === "merged" ? { follow_up: { state: "observing", checked_at: null, prs: [] } } : {}),
+      closed_at: outcome === "closed" ? info.closedAt : null,
+      outcome,
+      dispatches: [
+        ...cloudRuns,
+        ...rows.map((row) => ({
+          dispatch: row.dispatch,
+          at: row.at,
+          ...routingSettings(row),
+          experiment: row.experiment ?? null,
+          row: row.row ?? null,
+          retry_of: row.retry_of ?? null,
+          opened_pr: !cloudOpener && row.dispatch === opener?.dispatch,
+          origin: row.origin ?? null,
+          alternation: !!row.effective?.alternation,
+          spec_todos: row.spec_todos ?? null,
+          spec_files: row.spec_files ?? null,
+          tokens: tokens.each.get(row.dispatch) ?? null,
+          tokens_source: tokens.each.get(row.dispatch) ? ("session" as const) : null,
+          ...modelUsage(tokens.usage.get(row.dispatch)),
+          ...launchNote(row),
+          ...extra.get(row.dispatch)!,
+        })),
+      ].sort((a, b) => ms(a.at) - ms(b.at)),
+      ...(macFirst && lineage!.assignment ? { work_id: lineage!.assignment.work_id, ...(lineage!.assignment.allocation ? { allocation: lineage!.assignment.allocation } : {}) } : {}),
+      input_size: firstInput,
+      redispatched: cloud.length ? cloud.length + rows.length > 1 : linked && lineage!.complete ? lineage!.rows.length > 1 : null,
+      human_questions:
+        !cloud.length && linked && lineage!.complete
+          ? ((lineage!.rows.length === rows.length ? message?.human_questions : resumed && attempt(() => messages(pr, lineage!.rows, ended, resumed, activityStart(lineage!.rows)))?.human_questions) ??
+            null)
+          : null,
+      review_observations: observed,
+      task_row: openedCloud ? openedCloud.row : (opener?.row ?? null),
+      first_review: first?.counts ?? null,
+      first_review_source: first?.source ?? null,
+      first_review_at: first?.at ?? null,
+      first_reviews: review?.first_reviews ?? null,
+      size_grade: review?.size_grade ?? null,
+      size,
+      review_rounds: review?.rounds ? review.rounds.length : null,
+      reviews: review?.rounds ?? null,
+      fix_commits_after_review: first && commits ? commits.filter((c) => ms(c.commit?.committer?.date) > ms(first.at)).length : null,
+      returned: rows.filter((row) => row.origin === "returned").length,
+      stopped: message?.stopped ?? null,
+      ci_failures: cloud.length || (linked && lineage!.rows.length === rows.length) ? (ci?.failures ?? null) : null,
+      questions: message?.questions ?? null,
+      escalations: message?.escalations ?? null,
+      coordinator_messages: message?.coordinator_messages ?? null,
+      minutes_to_ready: message?.minutes_to_ready ?? null,
+      minutes_waiting_user: message?.minutes_waiting_user ?? null,
+      tokens: tokens.tokens,
+      tokens_source: tokens.tokens_source,
+      tokens_reader: TOKENS_READER,
+      events: message || ci ? { ready_at: message?.ready_at ?? null, questions: message?.asked ?? null, ci: ci?.runs ?? null } : null,
+      // 클라우드 세션은 사용자 답을 기다리지 않는다. 0 이어야 띄운 때부터 머지까지의 시간이 비교에 든다.
+      // 다시 연 PR 은 띄운 때부터 재면 앞 PR 의 시간이 들어 모름으로 둔다
+      minutes_waiting_user_to_end: carried ? null : rows.length ? (message?.minutes_waiting_user_to_end ?? null) : 0,
+    },
+    guard,
+  )
 }
 
 // 진행 중인 작업의 처리 로그. 기록과 같은 꼴로 dispatch 들의 메일함에서 질문과 준비 시각을 읽는다.
@@ -830,21 +928,31 @@ export function liveEvents(rows: LaunchHistory[], now = Date.now(), repo?: strin
 }
 
 // 기록하고 실패 이유를 낸다. 부르는 쪽이 한도 오류를 가려 알린다
-async function tryRecord(repo: string, pr: number, outcome: Outcome, sweep?: Sweep): Promise<Error | null> {
+async function tryRecord(repo: string, pr: number, outcome: Outcome, options: Collection): Promise<Error | null> {
   try {
-    await collect(repo, pr, outcome, sweep)
+    const run = () => collect(repo, pr, outcome, options)
+    if (options.proof) await withGhRateLimitErrors(run)
+    else await run()
     return null
   } catch (e) {
+    if (options.proof && e instanceof GhRateLimit && e.rejected) {
+      try {
+        saveRetry(repo, options.proof)
+      } catch (error) {
+        process.stderr.write(`ROUTING-LOG-FAIL ${pr} 재시도 근거 저장 실패: ${oneLine(error)}\n`)
+      }
+    }
     return e instanceof Error ? e : new Error(String(e))
   }
 }
 
 const oneLine = (e: unknown) => String(e instanceof Error ? e.message : e).replace(/\s+/g, " ")
 
-export async function recordRouting(repo: string, pr: number, outcome: Outcome): Promise<void> {
-  const error = await tryRecord(repo, pr, outcome)
+export async function recordRouting(repo: string, pr: number, outcome: Outcome, proof?: RoutingProof, round = proof?.round): Promise<void> {
+  const guard = round ? { pr, allowed: () => currentRound(repo, pr) === round && !routingPending(repo, pr) } : undefined
+  const error = await tryRecord(repo, pr, outcome, { proof, guard })
   if (!error) return
-  const why = rateLimited(error) ? "GitHub API 한도에 걸려 적지 않았다. 머지와 마무리 시작에서 한 시간이 지난 뒤의 정리가 다시 본다" : oneLine(error)
+  const why = rateLimited(error) ? "GitHub API 한도에 걸려 적지 않았다. 다음 전체 정리에서 종료와 세션 사용량을 확인할 수 있으면 먼저 적고, 그 밖에는 마무리 보호가 끝나면 적는다" : oneLine(error)
   process.stderr.write(`ROUTING-LOG-FAIL ${pr} ${why}\n`)
 }
 
@@ -853,11 +961,50 @@ export const FINISH_HOLD_MS = 3600_000
 
 // 마무리가 아직 기록할 수 있는 PR 인지. 실행권이 있는 마무리는 끝날 때까지 두고, 실행권 없이 직접 돌린 마무리는 시작 표시의 수정 시각과 머지 시각으로 본다.
 // 표시만 보고 늘 건너뛰면 한도에 걸려 줄을 쓰지 못한 마무리의 PR 은 정기 정리가 그 표시를 옮길 때까지 기록되지 않는다.
-// 정리는 cleanup.state_days 가 지나고 PR 이 닫혔고 워크트리와 실행권이 남지 않은 표시만 옮긴다(cleanup/steps/state.ts 의 finishCandidates)
+// 정리는 cleanup.state_days 가 지나고 PR 이 닫혔고 워크트리와 실행권이 남지 않은 표시만 옮긴다(cleanup/steps/state.ts 의 sweepFinishMarks)
 function finishHolds(repo: string, pr: Json, now: number): boolean {
-  const started = stateFile(repo, "finish-started", String(pr.number)).read((file) => statSync(file, { throwIfNoEntry: false })?.mtimeMs)
+  if (routingPending(repo, pr.number) || finishRunning(repo, pr.number)) return true
+  const started = routingStart(repo, pr.number)
   if (started === undefined) return false
-  return Math.max(started, ms(pr.mergedAt)) + FINISH_HOLD_MS > now || finishRunning(repo, pr.number)
+  const latest = Math.max(started, ms(pr.mergedAt))
+  return !Number.isFinite(latest) || latest + FINISH_HOLD_MS > now
+}
+
+// 조회 전 판정과 저장 직전 판정은 같은 잠금을 쓴다. 외부 호출 동안에는 잡아 두지 않는다.
+function collectionFor(repo: string, pr: Json, now: number, sweep: Sweep, local: boolean): Collection | null {
+  if (pr.state !== "MERGED") return { sweep }
+  const n = pr.number
+  return withRoutingRound(repo, n, () => {
+    const candidate = routingRetry(repo, n)
+    if (!finishHolds(repo, pr, now)) {
+      return { sweep, guard: { pr: n, retry: candidate, allowed: () => !finishHolds(repo, pr, now) } }
+    }
+    if (!local || !candidate || !samePull(pr, candidate, pr.headRefName) || !Number.isFinite(routingStart(repo, n))) return null
+    return { sweep, early: { candidate, branch: pr.headRefName }, guard: { pr: n, retry: candidate, allowed: () => sameRetry(repo, candidate) } }
+  })
+}
+
+// 저장과 후보 정리 사이에 중단됐으면 이미 기록한 브랜치를 제외하기 전에 같은 회차만 정리한다.
+async function reconcileRetries(repo: string, records: RoutingRecord[]): Promise<void> {
+  const numbers = stateFile(repo, "routing-retry").read((dir) => {
+    try {
+      return readdirSync(dir)
+        .filter((name) => /^[1-9]\d*\.json$/.test(name))
+        .map((name) => Number(name.slice(0, -5)))
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return []
+      throw error
+    }
+  })
+  for (const pr of numbers) {
+    const retry = routingRetry(repo, pr)
+    if (!retry || !hasMerged(records, retry)) continue
+    try {
+      await editRoutingRecords(repo, () => false, { pr, retry, allowed: () => sameRetry(repo, retry) })
+    } catch (error) {
+      process.stderr.write(`ROUTING-LOG-FAIL ${pr} ${oneLine(error)}\n`)
+    }
+  }
 }
 
 // collect 의 「이미 적은 PR」 조건을 목록의 PR 만으로 본다
@@ -875,6 +1022,7 @@ async function sweepLaunches(repo: string, records: RoutingRecord[], now: number
     limitLine(`남은 브랜치 ${left}개는 다음 훑기에서 읽는다`)
     return false
   }
+  await reconcileRetries(repo, records)
   const allHistory = launchHistory(repo)
   const branches = new Map<string, LaunchHistory>()
   for (const row of allHistory) {
@@ -899,13 +1047,14 @@ async function sweepLaunches(repo: string, records: RoutingRecord[], now: number
       const prs = closed.found.get(branch) ?? []
       for (const pr of prs) {
         if (pr.state !== "CLOSED" && pr.state !== "MERGED") continue
-        if (pr.state === "MERGED" && finishHolds(repo, pr, now)) continue
         // 띄운 지도 끝난 지도 오래된 PR 은 두어, 옛 이력을 한꺼번에 조회하거나 실패를 끝없이 되풀이하지 않는다
         if (Math.max(ms(branches.get(branch)!.at), ms(pr.mergedAt ?? pr.closedAt)) < now - RECENT_MS) continue
         if (!dispatchesFor(pr, prs, allHistory).length) continue
         // 이미 이 결과로 적은 PR 은 collect 가 PR 을 조회한 뒤에야 빠진다. 같은 브랜치의 새 실행 이력이 남아 있으면 훑기마다 되풀이된다
         if (recorded(records, pr)) continue
-        const error = await tryRecord(repo, pr.number, pr.state === "MERGED" ? "merged" : "closed", listed)
+        const options = collectionFor(repo, pr, now, listed, true)
+        if (!options) continue
+        const error = await tryRecord(repo, pr.number, pr.state === "MERGED" ? "merged" : "closed", options)
         if (error instanceof GhOffline) throw error
         if (error && rateLimited(error)) return stop(left + 1)
         if (error) process.stderr.write(`ROUTING-LOG-FAIL ${pr.number} ${oneLine(error)}\n`)
@@ -960,7 +1109,9 @@ async function sweepClouds(repo: string, now: number, listed: Sweep, clock: () =
       // 차례는 실제로 적을 PR 이 있을 때만 잡는다
       if (seen.size === 0 && !takeBackfillTurn(repo, clock)) return
       seen.add(pr.number)
-      const error = await tryRecord(repo, pr.number, pr.state === "MERGED" ? "merged" : "closed", listed)
+      const options = collectionFor(repo, pr, now, listed, false)
+      if (!options) continue
+      const error = await tryRecord(repo, pr.number, pr.state === "MERGED" ? "merged" : "closed", options)
       if (error instanceof GhOffline) throw error
       if (error && rateLimited(error)) return limitLine("남은 클라우드 작업은 다음 훑기에서 읽는다")
       if (error) process.stderr.write(`ROUTING-LOG-FAIL ${pr.number} ${oneLine(error)}\n`)

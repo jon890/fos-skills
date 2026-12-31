@@ -33,7 +33,7 @@ export const sessionTokens = (agent: string, w: Window, readFile?: SessionFileRe
 export const sessionUsage = (agent: string, w: Window, readFile?: SessionFileReader): SessionUsage | null => (Object.hasOwn(READERS, agent) ? READERS[agent].usage(w, readFile) : null)
 
 // 종료된 단일 배정의 전체 사용량이 원본에서 확인될 때만 보호 기간 안에 기록한다.
-export function earlySessionUsage(agent: string, w: Window, dispatch: string): (SessionUsage & { tokensUntil(until: number): Tokens | null }) | null {
+export function earlySessionUsage(agent: string, w: Window, dispatch: string): (SessionUsage & { verify(): void; tokensUntil(until: number): Tokens | null }) | null {
   try {
     if (!Number.isFinite(w.from) || !Number.isFinite(w.until) || w.from >= w.until || !dispatch) return null
     const files = new Evidence()
@@ -43,7 +43,7 @@ export function earlySessionUsage(agent: string, w: Window, dispatch: string): (
     const usage = usageOf(turns)
     if (!usage || Object.values(usage.tokens).some((n) => n == null || !Number.isSafeInteger(n) || n < 0)) return null
     files.verify()
-    return { ...usage, tokensUntil: (until) => usageOf(turns.filter((turn) => turn.at < until))?.tokens ?? null }
+    return { ...usage, verify: () => files.verify(), tokensUntil: (until) => usageOf(turns.filter((turn) => turn.at < until))?.tokens ?? null }
   } catch {
     return null
   }

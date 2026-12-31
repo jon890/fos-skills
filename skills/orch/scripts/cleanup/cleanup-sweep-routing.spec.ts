@@ -1,7 +1,10 @@
 import assert from "node:assert/strict"
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { fx, runSweepFull } from "../../tests/fixtures/cleanup-sweep.ts"
+import { prepare } from "./steps/prepare.ts"
+import type { StepContext, StepState } from "./steps/context.ts"
+import { withCleanupGitHub } from "../../tests/fixtures/cleanup-github.ts"
+import { fx, runSweepFull, inWorld, save } from "../../tests/fixtures/cleanup-sweep.ts"
 import { afterEach, beforeEach, mock, type TestContext } from "node:test"
 import { test } from "../../tests/helpers/command-test.ts"
 import { cloudRow } from "../../tests/helpers/cloud-world.ts"
@@ -128,7 +131,7 @@ test("이미 적은 PR 은 같은 브랜치에 새 실행 이력이 남아 있�
   assert.equal(f.calls().filter((args) => args[0] === "pr" && args[1] === "view").length, count)
 })
 
-test("cleanup CLI가 apply일 때만 run 없이 routing을 쓴다", async () => {
+test("모의 정리와 워크트리 일부 정리는 이력을 쓰지 않고 전체 정리 적용 때만 쓴다", async () => {
   const state = join(fx.repo, ".orch/state")
   mkdirSync(state, { recursive: true })
   writeFileSync(join(state, "launch-history.jsonl"), JSON.stringify(launch({ at: new Date(Date.now() - 3600_000).toISOString() })) + "\n")
@@ -137,6 +140,11 @@ test("cleanup CLI가 apply일 때만 run 없이 routing을 쓴다", async () => 
   fx.prViews["7"] = pr
   fx.env.ORCA_USAGE_DIR = join(fx.tmp, "missing-usage")
   await runSweepFull([])
+  assert.throws(() => readFileSync(join(state, "routing-log.jsonl")))
+  const args = { base: "main", apply: true, specsDir: fx.tmp, guardWorktrees: new Map([[fx.repo, new Set<string>()]]) }
+  save()
+  const ctx = { repo: fx.repo, args, workers: [], terminals: [], log: () => {} } as unknown as StepContext
+  await inWorld(() => withCleanupGitHub(fx.env, () => prepare(ctx, {} as StepState)))
   assert.throws(() => readFileSync(join(state, "routing-log.jsonl")))
   const done = await runSweepFull(["--apply"])
   assert.ok(!done.stderr.includes("ROUTING-LOG-FAIL"), done.stderr)

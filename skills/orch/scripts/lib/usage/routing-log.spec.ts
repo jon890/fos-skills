@@ -1,10 +1,14 @@
 import assert from "node:assert/strict"
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { utimesSync } from "node:fs"
+import { askRerun } from "../queue/finish-claim.ts"
+import { statSync, unlinkSync, utimesSync } from "node:fs"
 import { afterEach, beforeEach, type TestContext } from "node:test"
 import { test as commandTest } from "../../../tests/helpers/command-test.ts"
 import { withRepoPathGit } from "../../../tests/helpers/repo-path-test.ts"
+import { throwOnGhRateLimit } from "../github/gh-call.ts"
+import { routingRetry, routingRetryFile, saveRetry, type RoutingProof } from "../queue/routing-retry.ts"
+import { saveText } from "../fs.ts"
 import { budgetGh } from "../github/gh-budget.ts"
 import { BATCH, closedPrs } from "./closed-prs.ts"
 import { withGitHub } from "../github/port.ts"
@@ -2021,4 +2025,199 @@ test("진행 중인 작업의 실행을 띄운 순서와 다르게 받아도 첫
   f.save()
   const events = liveEvents([launch({ dispatch: "ctx_b", at: "2026-11-06T01:20:00Z", retry_of: "ctx_a" }), launch()], Date.parse("2026-11-06T02:00:00Z"))
   assert.equal(events?.questions?.length, 1)
+})
+
+const mergedTime = Date.parse(PR.mergedAt)
+const proof: RoutingProof = {
+  pr: 7,
+  startedAt: PR.mergedAt.replace("Z", ".000Z"),
+  round: "12345678-1234-4321-8123-123456789abc",
+  host: "github.com",
+  slug: "test/repo",
+  merge: PR.mergeCommit.oid,
+  dispatch: "ctx_a",
+  ended: true,
+}
+
+function prepareRound(candidate = true) {
+  finishStartedAt(mergedTime)
+  Object.assign(f.state.pr, { body: "" })
+  saveText(routingRetryFile(f.dir, 7), JSON.stringify({ pr: 7, startedAt: proof.startedAt, round: proof.round }))
+  if (candidate) saveRetry(f.dir, proof)
+  f.save()
+}
+
+function sessionOf(dispatch = "ctx_a") {
+  const timestamp = "2026-11-06T01:01:00Z"
+  f.codexSession("2026/11/06", [
+    { type: "session_meta", payload: { id: "root", timestamp, cwd: launch().worktree, source: "cli" } },
+    {
+      type: "event_msg",
+      timestamp,
+      payload: {
+        type: "user_message",
+        message: `You are working inside Orca, a multi-agent IDE. You are a dispatched worker.
+Your coordinator receives mail you send with no recipient.
+Your task ID is: task_a
+orca orchestration send --task-id task_a --dispatch-id ${dispatch}`,
+      },
+    },
+    { type: "turn_context", payload: { model: "gpt-6.1-sol" } },
+    { type: "event_msg", timestamp, payload: { type: "token_count", info: { total_token_usage: { input_tokens: 20, cached_input_tokens: 3, output_tokens: 6 } } } },
+    { type: "event_msg", timestamp, payload: { type: "task_complete" } },
+  ])
+}
+
+for (const early of [false, true]) {
+  test(`가상 시계에서 90초에 한도가 풀리면 ${early ? "종료를 확인한 후보는 120초" : "기존 보호 대상은 3600초"}에 한 줄만 남긴다`, async (t) => {
+    prepareRound(false)
+    sessionOf()
+    const mark = join(f.dir, ".orch/state/finish-started/7")
+    const before = readFileSync(mark, "utf8")
+    f.github.onCall("pulls.viewJson", 1, () => throwOnGhRateLimit({ code: 1, stdout: "", stderr: "GraphQL: API rate limit exceeded", timedOut: false }, "github.com", "graphql", mergedTime, true))
+    if (early) await recordRouting(f.dir, 7, "merged", proof)
+    else {
+      f.github.failNext("pulls.viewJson", { kind: "rateLimit" })
+      await recordRouting(f.dir, 7, "merged")
+    }
+    assert.deepEqual(f.rows(), [])
+    assert.deepEqual(routingRetry(f.dir, 7), early ? { ...proof, rateLimited: true } : null)
+    f.github.failNext("pulls.closedByHeads", { kind: "rateLimit", resetAt: mergedTime + 90000 })
+    await sweepRouting(f.dir, mergedTime + 30000)
+    assert.deepEqual(f.rows(), [])
+    const outer = currentRunner()
+    await withRun(
+      (argv, opts) => (argv.includes("lstart=") ? { code: 0, stdout: "Mon Dec 15 10:00:00 2026 node finish-pr.ts\n", stderr: "", timedOut: false } : outer(argv, opts)),
+      async () => {
+        const held = takeClaim(claimFile(f.dir, "finish", 7), { note: "finish" })
+        assert.equal(held.kind, "taken")
+        try {
+          await sweepRouting(f.dir, mergedTime + 120000)
+          assert.equal(f.rows().length, early ? 1 : 0)
+        } finally {
+          releaseClaim(held.claim)
+        }
+      },
+    )
+    if (!early) await sweepRouting(f.dir, mergedTime + FINISH_HOLD_MS)
+    const calls = f.github.calls.map((call) => call.method)
+    t.diagnostic(`가상 시계 ${early ? "조기" : "일반"} 기록까지 GitHub 포트 호출 ${calls.length}회: ${calls.join(",")}`)
+    const [row] = f.rows()
+    assert.equal(row.tokens_source, "session")
+    assert.deepEqual(row.tokens, { input: 17, cache_read: 3, cache_write: 0, output: 6 })
+    assert.deepEqual(row.dispatches[0].tokens, row.tokens)
+    assert.deepEqual(row.dispatches[0].segments?.[0].tokens, row.tokens)
+    assert.equal(routingRetry(f.dir, 7), null)
+    assert.equal(readFileSync(mark, "utf8"), before)
+    assert.equal(statSync(mark).mtimeMs, mergedTime)
+    await sweepRouting(f.dir, mergedTime + FINISH_HOLD_MS + 1000)
+    assert.equal(f.rows().length, 1)
+  })
+}
+
+test("출처가 없는 거절과 연결 실패는 종료 증명이 있어도 시작 정보만 유지한다", async () => {
+  prepareRound(false)
+  for (const kind of ["rateLimit", "offline", "exit"] as const) {
+    f.github.failNext("pulls.viewJson", { kind })
+    await recordRouting(f.dir, 7, "merged", proof)
+    assert.equal(routingRetry(f.dir, 7), null)
+  }
+})
+
+test("사용량 집계만 있거나 다른 배정의 세션이면 보호를 유지하고 만료 뒤 일반 집계로 복구한다", async () => {
+  prepareRound()
+  f.usage("codex", [{ firstTimestamp: "2026-11-06T01:01:00Z", primaryWorktreeId: "wt_a", totalInputTokens: 100, totalCachedInputTokens: 40, totalOutputTokens: 30 }])
+  await sweepRouting(f.dir, mergedTime + 120000)
+  assert.deepEqual(f.rows(), [])
+  sessionOf("ctx_other")
+  await sweepRouting(f.dir, mergedTime + 180000)
+  assert.deepEqual(f.rows(), [])
+  assert.ok(routingRetry(f.dir, 7))
+  await sweepRouting(f.dir, mergedTime + FINISH_HOLD_MS)
+  assert.equal(f.rows().length, 1)
+  assert.equal(routingRetry(f.dir, 7), null)
+})
+
+for (const why of ["머지 커밋 변경", "알 수 없는 클라우드 표시", "복수 배정", "손상 이력", "조회 중 재시작", "조회 중 요청", "조회 중 후보 삭제", "한도 재거절", "연결 실패"]) {
+  test(`조기 재시도 중 ${why}이면 저장하지 않는다`, async () => {
+    prepareRound()
+    sessionOf()
+    if (why === "머지 커밋 변경") f.state.pr.mergeCommit = { oid: "b".repeat(40) }
+    if (why === "알 수 없는 클라우드 표시") Object.assign(f.state.pr, { body: "<!-- orch-cloud unknown -->" })
+    if (why === "복수 배정") f.history(launch({ dispatch: "ctx_b", at: "2026-11-06T01:20:00Z" }))
+    if (why === "손상 이력") appendFileSync(join(f.dir, ".orch/state/launch-history.jsonl"), "{\n")
+    if (why === "한도 재거절" || why === "연결 실패") f.github.failNext("pulls.viewJson", { kind: why === "한도 재거절" ? "rateLimit" : "offline" })
+    if (why.startsWith("조회 중"))
+      f.github.onCall("repos.rest", 1, () => {
+        if (why === "조회 중 요청") askRerun(f.dir, 7)
+        else if (why === "조회 중 재시작") saveText(routingRetryFile(f.dir, 7), JSON.stringify({ ...proof, round: "98765432-1234-4321-8123-123456789abc", rateLimited: true }))
+        else routingRetryFile(f.dir, 7).write((file) => unlinkSync(file))
+      })
+    await sweepRouting(f.dir, mergedTime + 120000)
+    assert.deepEqual(f.rows(), [])
+    if (why !== "조회 중 요청" && why !== "조회 중 후보 삭제") assert.ok(routingRetry(f.dir, 7))
+  })
+}
+
+test("일반 정리가 조회하는 동안 새 마무리가 시작되면 이력을 저장하지 않는다", async () => {
+  f.github.onCall("repos.rest", 1, () => finishStartedAt(mergedTime))
+  await sweepRouting(f.dir, mergedTime + 120000)
+  assert.deepEqual(f.rows(), [])
+})
+
+test("이력 저장 직후 중단돼 후보만 남으면 브랜치 제외 전에 같은 후보를 치운다", async () => {
+  prepareRound()
+  await recordRouting(f.dir, 7, "merged")
+  assert.ok(routingRetry(f.dir, 7))
+  await sweepRouting(f.dir, mergedTime + 120000)
+  assert.equal(f.rows().length, 1)
+  assert.equal(routingRetry(f.dir, 7), null)
+})
+
+test("마무리와 정리가 어느 순서로 저장해도 닫힘 줄을 머지 한 줄로 교체한다", async () => {
+  Object.assign(f.state.pr, { state: "CLOSED", mergedAt: null, closedAt: PR.mergedAt })
+  await recordRouting(f.dir, 7, "closed")
+  assert.equal(f.rows()[0].outcome, "closed")
+  Object.assign(f.state.pr, PR)
+  prepareRound()
+  sessionOf()
+  await Promise.all([sweepRouting(f.dir, mergedTime + 120000), recordRouting(f.dir, 7, "merged", proof)])
+  await sweepRouting(f.dir, mergedTime + 130000)
+  assert.deepEqual(
+    f.rows().map((row) => row.outcome),
+    ["merged"],
+  )
+  assert.equal(routingRetry(f.dir, 7), null)
+})
+
+test("시작 표시 없이 실패 정보가 손상돼도 유효한 회차 시각부터 59분에는 보호하고 60분에 복구한다", async () => {
+  prepareRound()
+  unlinkSync(join(f.dir, ".orch/state/finish-started/7"))
+  const started = mergedTime + 300000
+  saveText(routingRetryFile(f.dir, 7), JSON.stringify({ ...proof, startedAt: new Date(started).toISOString(), dispatch: null, rateLimited: true }))
+  await sweepRouting(f.dir, started + 59 * 60000)
+  assert.deepEqual(f.rows(), [])
+  await sweepRouting(f.dir, started + 60 * 60000)
+  assert.equal(f.rows().length, 1)
+})
+
+test("회차 시작을 읽을 수 없으면 한 시간이 지나도 보호한다", async () => {
+  prepareRound()
+  saveText(routingRetryFile(f.dir, 7), "{")
+  await sweepRouting(f.dir, mergedTime + FINISH_HOLD_MS * 2)
+  assert.deepEqual(f.rows(), [])
+})
+
+test("세션을 확인한 뒤 조회 도중 사용량이나 배정이 바뀌면 후보만 남긴다", async () => {
+  prepareRound()
+  sessionOf()
+  f.github.onCall("repos.rest", 1, () => appendFileSync(join(f.home(), ".codex/sessions/2026/11/06/rollout-x.jsonl"), "{"))
+  await sweepRouting(f.dir, mergedTime + 120000)
+  assert.deepEqual(f.rows(), [])
+  assert.ok(routingRetry(f.dir, 7))
+  sessionOf()
+  f.github.onCall("pulls.list", 2, () => f.history(launch({ dispatch: "ctx_b", at: "2026-11-06T01:30:00Z" })))
+  await sweepRouting(f.dir, mergedTime + 180000)
+  assert.deepEqual(f.rows(), [])
+  assert.ok(routingRetry(f.dir, 7))
 })
