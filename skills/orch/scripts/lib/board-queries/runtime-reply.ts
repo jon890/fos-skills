@@ -38,7 +38,7 @@ function questions(root: string, run: string) {
     return LIVE_DISPATCH.has(String(row.dispatchStatus)) && worktree && existsSync(worktree) && ownWorktree(root, row)
   })
   return decisionEntries(pending, [], active).flatMap(({ question }) => {
-    if (!question || typeof question.id !== "string") return []
+    if (!question || typeof question.id !== "string" || question.id.includes("\0")) return []
     const message = pending.find((m) => m.id === question.id)
     if (!message || approvalOf(message) || payloadOf(message).source === "board-approval") return []
     const version = Number.parseInt(hash([handle, question.dispatch, question.text]).slice(0, 13), 16)
@@ -66,12 +66,14 @@ export function runtimeReplies(repos: ReturnType<typeof runtimeRepos>, inspect: 
       typeof version !== "string" ||
       typeof body !== "string" ||
       !body.trim() ||
+      body.includes("\0") ||
       typeof id !== "string" ||
       !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/.test(id) ||
       kind !== "question" ||
       typeof origin !== "string" ||
       typeof question !== "string" ||
       !question ||
+      question.includes("\0") ||
       !Number.isSafeInteger(revision)
     )
       return invalid

@@ -94,24 +94,23 @@ export function deliverReply(root: string, run: string, input: Reply, open: () =
     if (!open()) return { ok: false, kind: "closed" } as const
     const row: PanelReply = { run, card, id: prior?.id ?? id, digest, state: "checking" }
     save(row)
-    const sent = noticeOutcome(
-      orcaJson<Record<string, unknown>>([
-        "orchestration",
-        "send",
-        "--to",
-        "run:" + run,
-        "--type",
-        "status",
-        "--subject",
-        "작업보드 질문 답변 " + card.id,
-        "--body",
-        body,
-        "--payload",
-        JSON.stringify(payload(root, row)),
-      ]),
-    )
+    const delivery = orcaJson<Record<string, unknown>>([
+      "orchestration",
+      "send",
+      "--to",
+      "run:" + run,
+      "--type",
+      "status",
+      "--subject",
+      "작업보드 질문 답변 " + card.id,
+      "--body",
+      body,
+      "--payload",
+      JSON.stringify(payload(root, row)),
+    ])
+    const sent = noticeOutcome(delivery)
     if (sent.ok) row.state = "delivered"
-    else if (!sent.unconfirmed) {
+    else if (!sent.unconfirmed || (!delivery.ok && delivery.notRun)) {
       row.state = "failed"
       row.reason = "반장이 답변을 받지 못했습니다. 답변을 확인한 뒤 다시 시도하세요."
     }

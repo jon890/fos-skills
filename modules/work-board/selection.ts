@@ -165,7 +165,7 @@ export function boardWindow<T>() {
         const current = replies.get(slot)
         if (current) return { ...current, version, card: { ...current.card } }
         const body = draft(card)
-        if (!body?.trim()) return
+        if (!body?.trim() || body.includes("\0")) return
         const input = { key, version, card: { ...card }, body, id: prior?.id ?? crypto.randomUUID() }
         replies.set(slot, input)
         return { ...input, card: { ...card } }

@@ -64,6 +64,7 @@ test("두 창이 동시에 답해도 질문 번호와 원래 반장에게만 일
     const { api, input } = await setup()
     const other = await setup()
     assert.deepEqual(await api.send({ ...input, body: "  " }), { ok: false, kind: "invalid" })
+    assert.deepEqual(await api.send({ ...input, body: "왼\0쪽" }), { ok: false, kind: "invalid" })
     const [first, second] = await Promise.all([api.send(input), other.api.send({ ...other.input, body: "오른쪽" })])
     assert.ok(first.ok, JSON.stringify(first))
     assert.deepEqual(second, { ok: false, kind: "conflict" })

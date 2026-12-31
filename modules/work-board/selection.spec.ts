@@ -204,6 +204,8 @@ test("답변 입력을 질문별로 고정하고 승인과 구별하며 전환 �
   const state = w.state()
   state.edit(" ", question)
   assert.equal(state.reply(question), undefined)
+  state.edit("입력\0오류", question)
+  assert.equal(state.reply(question), undefined)
   state.edit("허락", card)
   assert.equal(state.reply(card), undefined)
   assert.equal(state.confirm(question, 1), false)
