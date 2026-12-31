@@ -30,6 +30,11 @@
   ],
   "migrated_docs": ["githooks/", "scripts/", "skills/pr-review/", "skills/report/", "skills/presentation/", "skills/browser/", "skills/plan/", "skills/harness-cleanup/", "skills/machine-cleanup/", "skills/spec/", "skills/technical-design/", "skills/implementation/", "skills/docs-audit/", "skills/docs-consolidate/", "export-only-skills/content-preview/", "export-only-skills/korean-check/"],
   "bare_imports": [
+    { "path": "extensions/orca-work-board/src/panel.check.ts", "name": "orca/testing" },
+    { "path": "extensions/orca-work-board/src/panel.tsx", "name": "orca" },
+    { "path": "extensions/orca-work-board/src/worker.ts", "name": "orca/worker" },
+    { "path": "extensions/orca-work-board/src/worker.cases.ts", "name": "orca/testing" },
+    { "path": "extensions/orca-work-board/src/panel.cases.tsx", "name": "orca/testing" },
     { "path": "extensions/work-board/tests/*.test.ts", "name": "claude-code/testing" },
     { "path": "scripts/pr/claude-review.spec.ts", "name": "yaml" },
     { "path": "skills/orch/scripts/core/config-schema.ts", "name": "zod" },

@@ -1,6 +1,7 @@
 // PR 줄의 활동 연결(modules/work-board/activity.ts)과 화면에 넘길 줄(hooks/register.js)을 렌더러 없이 본다
 import assert from "node:assert/strict"
 import { test } from "node:test"
+import { liveRowText } from "../../../modules/work-board/pr-rows.ts"
 import { boardActivity } from "../../../modules/work-board/activity.ts"
 import { routineText } from "../../../skills/orch/scripts/lib/help/routines.ts"
 import { activityPrRows, checkPrompt, idleStepMinutes, itemProgress, prRowLines, prRowsAfter, stepRows, waitReasons } from "../hooks/register.js"
@@ -168,4 +169,26 @@ test("PR 줄이 모두 머지되면 창은 끝나지 않은 기능 verify, docs-
   )
   // 단계 셋 가운데 둘, PR 하나 가운데 하나
   assert.equal(itemProgress(item), "3/4")
+})
+
+test("PR 줄은 활동 표시와 저장된 작업 중 문구를 중복하지 않고 미확인 때만 배정을 보인다", () => {
+  const saved = row("r2", 2, "등록", { status: "작업 중" })
+  const label = (activity, extra = {}) => prRowLines({ "pr-rows": [{ ...saved, ...extra }] }, new Map([["r2", activity]]))[0].text
+  for (const activity of [undefined, { working: true }, { answering: true }]) {
+    assert.equal(label(activity), activity ? "PR2 등록" : "PR2 등록 · 배정")
+    assert.equal(label(activity, { progress: { text: "테스트 작성", status: "작업 중" } }), "PR2 등록 · 테스트 작성")
+  }
+})
+
+test("PR 상태를 별도로 그리면 같은 상태를 본문에서 빼고 실제 활동과 진행 문구를 남긴다", () => {
+  const active = { working: true, answering: false }
+  const saved = { ...row("r2", 2, "등록"), status: "리뷰 대기", open: { status: "리뷰 대기" } }
+  assert.equal(liveRowText(saved, active, false), "PR2 등록 · 리뷰 대기")
+  assert.equal(liveRowText(saved, active, true), "PR2 등록")
+  const work = { ...saved, status: "작업 중", progress: { text: "테스트 작성", status: "작업 중" } }
+  for (const known of [true, false]) {
+    assert.equal(liveRowText(work, active, known), "PR2 등록 · 테스트 작성")
+    assert.equal(liveRowText(work, undefined, known), "PR2 등록 · 테스트 작성")
+    assert.equal(liveRowText({ ...work, progress: undefined }, active, known), "PR2 등록")
+  }
 })

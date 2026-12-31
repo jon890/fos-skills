@@ -3,10 +3,25 @@
 import { waitEventOf, waitTimeMs } from "../../skills/orch/scripts/core/step-ready.ts"
 import { STEP, hideEventTag, parseEventTag, stageTag } from "./event-tags.ts"
 import { parseStepMark } from "./step-marks.ts"
-import { hiddenStageLine, prRowsOf, rowMerged, rowText } from "./pr-rows.ts"
+import { hasPrRows, rowsProgress, hiddenStageLine, prRowsOf, rowMerged, rowText } from "./pr-rows.ts"
 import { withoutEvidence } from "../../skills/orch/scripts/core/evidence.ts"
 import { withoutWaitBasis } from "../../skills/orch/scripts/core/wait-basis.ts"
 import { prNumbers, stagesOf } from "../../skills/orch/scripts/core/board-pr-stages.ts"
+
+const PROGRESS = /^\s*(\d+)\s*\/\s*(\d+)\s*$/
+
+// progress 가 「N/M」 이면 그 값을, 아니면 details 의 단계, 그것도 없으면 next 의 줄을 센다. 없으면 null
+export function itemProgress(item) {
+  const match = PROGRESS.exec(String(item.progress || ""))
+  if (match && Number(match[2]) > 0) return Math.min(Number(match[1]), Number(match[2])) + "/" + Number(match[2])
+  if (hasPrRows(item)) {
+    // 숨긴 자동 단계 줄은 빼고, 묶어 보이는 머지된 줄도 PR 수만큼 센다
+    const steps = stepRows(item).filter((row) => row.step && row.counted)
+    const [merged, rows] = rowsProgress(item)
+    return steps.filter((row) => row.state === "done").length + merged + "/" + (steps.length + rows)
+  }
+  return stepProgress(item.details) || stepProgress(normalizeLines(item.next))
+}
 
 const DONE_MARKS = ["✓", "[x]", "[X]"]
 const LEAD_MARK = /^\s*(✓|\[[xX ]\]|▶|◇)\s*/
@@ -235,4 +250,11 @@ export function groupCauses(causes, root = "") {
 // 항목 둘 이상이 함께 기다리는 원인. 보드 창의 대기 묶음이 쓴다
 export function waitCauseGroups(causes, root = "") {
   return groupCauses(causes, root).filter((group) => group.items > 1)
+}
+
+// PR 줄을 끼울 자리. 스펙과 설계 단계 줄 가운데 마지막 줄의 순서다(stepRows 의 인덱스). 없으면 -1 이라 맨 앞이다
+const DESIGN_STAGE = /^\d+[.)]?\s+(?:\[[^\]]*\]\s+)?기능 (?:spec|technical-design)(?:\s|:|$)/
+
+export function prRowsAfter(rows) {
+  return rows.reduce((last, row, at) => (row.step && DESIGN_STAGE.test(stepBody(row.text)) ? at : last), -1)
 }

@@ -63,18 +63,18 @@ import { BOARD_NAME, LEGACY_BOARD_FILES } from "../../../modules/work-board/loca
 import { FOLDER_MARK, isWorkFolderName, NEW_FOLDER, OLD_FOLDER } from "../../../skills/orch/scripts/lib/work-folder.ts"
 import { byPriority } from "../../../modules/work-board/priority.ts"
 import { answeringDispatches, boardActivity } from "../../../modules/work-board/activity.ts"
-import { hasPrRows, prRowsOf, rowMerged, rowPaneText, rowViews, rowsProgress } from "../../../modules/work-board/pr-rows.ts"
+import { prRowsOf, rowMerged, rowPaneText, liveRowText, rowViews } from "../../../modules/work-board/pr-rows.ts"
 import { linkedPrStatus, uniquePrRefs } from "../../../modules/work-board/pr-status.ts"
 import { compareFosPluginVersions } from "../../../modules/kit/fos-plugin-version.ts"
 import { boardFormatProblem } from "../../../modules/work-board/format.ts"
 import { itemById } from "../../../skills/orch/scripts/core/board-details.ts"
-import { normalizeLines, openPrRowTexts, parseStep, stepBody, stepPrNumbers, stepProgress, stepRows, stepRowsWithRaw, waitCauseGroups, waitCauses, waitReasons } from "./wait-reasons.js"
+import { itemProgress, openPrRowTexts, parseStep, prRowsAfter, stepBody, stepPrNumbers, stepRows, stepRowsWithRaw, waitCauseGroups, waitCauses, waitReasons } from "./wait-reasons.js"
 import { requestView } from "./request-tag.js"
 import { PR_MS, createNetworkPoll } from "./network-poll.js"
 import { comparedHere, failedToast, refreshLine, refreshToast } from "./refresh-line.js"
 import { updateSchedules, visibleSchedules, sortSchedules, scheduleDays, scheduleParts, scheduleDetail, scheduleSoon } from "./schedules.js"
 // 단계 줄과 대기 사유는 wait-reasons.js 가 갖는다. 이 창의 이름으로 불러 쓰던 곳(테스트, orch 훅)을 위해 다시 내보낸다
-export { openPrRowTexts, parseStep, stepBody, stepProgress, stepRows, waitReasons } from "./wait-reasons.js"
+export { itemProgress, openPrRowTexts, parseStep, prRowsAfter, stepBody, stepProgress, stepRows, waitReasons } from "./wait-reasons.js"
 /** @typedef {import('../../../types/index.d.ts').BoardSchedule} BoardSchedule */
 
 // 저장소의 작업 현황을 창과 상태 줄에 보여 준다.
@@ -517,36 +517,21 @@ export function stepMark(row) {
 
 const PROGRESS = /^\s*(\d+)\s*\/\s*(\d+)\s*$/
 
-// progress 가 「N/M」 이면 그 값을, 아니면 details 의 단계, 그것도 없으면 next 의 줄을 센다. 없으면 null
-export function itemProgress(item) {
-  const match = PROGRESS.exec(String(item.progress || ""))
-  if (match && Number(match[2]) > 0) return Math.min(Number(match[1]), Number(match[2])) + "/" + Number(match[2])
-  if (hasPrRows(item)) {
-    // 보드 명령(board.ts 의 progressOf)과 같게 센다. 숨긴 자동 단계 줄은 빼고, 묶어 보이는 머지된 줄도 PR 수만큼 센다
-    const steps = stepRows(item).filter((row) => row.step && row.counted)
-    const [merged, rows] = rowsProgress(item)
-    return steps.filter((row) => row.state === "done").length + merged + "/" + (steps.length + rows)
-  }
-  return stepProgress(item.details) || stepProgress(normalizeLines(item.next))
-}
-
 // ---- PR 줄 ----
 
-// 화면에 그릴 PR 줄. 머지된 줄이 둘 이상이면 한 줄로 묶여 맨 앞에 오고, 나머지는 표 순서다(modules/work-board/pr-rows.ts 의 rowViews). 줄의 글은 rowPaneText 가 낸다
+// 화면에 그릴 PR 줄. 머지된 줄이 둘 이상이면 한 줄로 묶여 맨 앞에 오고, 나머지는 표 순서다(modules/work-board/pr-rows.ts 의 rowViews). 줄의 글은 liveRowText 가 낸다
 // state 는 단계 줄과 같은 낱말이다: done(머지됨), todo(차례 전), now(그 밖의 미머지 줄)
-export function prRowLines(item) {
+export function prRowLines(item, activities) {
   return rowViews(item).map((view) =>
     view.kind === "merged-group"
       ? { key: "merged", id: null, text: view.text, state: "done" }
-      : { key: view.row.id, id: view.row.id, text: rowPaneText(view.row), state: rowMerged(view.row) ? "done" : view.row.status === "차례 전" ? "todo" : "now" },
+      : {
+          key: view.row.id,
+          id: view.row.id,
+          text: activities ? liveRowText(view.row, activities.get(view.row.id)) : rowPaneText(view.row),
+          state: rowMerged(view.row) ? "done" : view.row.status === "차례 전" ? "todo" : "now",
+        },
   )
-}
-
-// PR 줄을 끼울 자리. 스펙과 설계 단계 줄 가운데 마지막 줄의 순서다(stepRows 의 인덱스). 없으면 -1 이라 맨 앞이다
-const DESIGN_STAGE = /^\d+[.)]?\s+(?:\[[^\]]*\]\s+)?기능 (?:spec|technical-design)(?:\s|:|$)/
-
-export function prRowsAfter(rows) {
-  return rows.reduce((last, row, at) => (row.step && DESIGN_STAGE.test(stepBody(row.text)) ? at : last), -1)
 }
 
 // 진행 중 항목들의 끝낸 단계 합과 전체 단계 합. missing 은 진행률이 없는 진행 중 항목 수다
@@ -2559,12 +2544,13 @@ export function register(on) {
         done ? undefined : { item, activePrs: (live.queue?.activePrs || []).filter((n) => !foreignPr(item, n, rootDir)) },
         done ? [] : activityPrRows(item, rootDir),
       )
-      const lines = done ? [] : prRowLines(item)
+      const lines = done ? [] : prRowLines(item, activity.rows)
       const drawPrLines = () =>
         lines.map((line) => {
           const row = prRowsOf(item).find((row) => row.id === line.id)
           const refs = (row?.prs || []).map((pr) => ({ ...pr, repo: pr.repo || item["feature-repo"] || rootDir }))
-          const draw = (known) => prRowLine(item, known && row ? { ...line, text: rowPaneText(row, true) } : line, line.id ? activity.rows.get(line.id) : undefined)
+          const active = line.id ? activity.rows.get(line.id) : undefined
+          const draw = (known) => prRowLine(item, known && row ? { ...line, text: liveRowText(row, active, true) } : line, active)
           return withPrStatuses(draw, "pr-row-" + line.key, refs, line.state === "done")
         })
       // 제목 버튼의 요청문에는 대표 줄(작업 중 구현·후속 줄 가운데 worktree 칸과 같은 것)의 worker 하나를 넘긴다

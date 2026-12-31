@@ -74,6 +74,14 @@ export function rowPaneText(row: PrRow, showsPrStatus = false): string {
   return rowText(repeated ? { ...row, wait: undefined, "wait-note": undefined } : row)
 }
 
+// 저장된 작업 중은 배정 이력이다. 실제 활동은 두 창 모두 본문 뒤에 별도로 붙인다.
+export function liveRowText(row: PrRow, activity?: { working: boolean; answering: boolean }, showsPrStatus = false) {
+  if (row.status !== ROW_STATUS.working) return rowPaneText(row, showsPrStatus)
+  const wait = row["wait-note"] ?? (showsPrStatus && row.open?.status === row.status ? undefined : row.wait)
+  const note = row.progress?.text || (activity?.working || activity?.answering ? "" : "배정")
+  return [rowHeading(row), note, wait ? "기다림: " + wait : ""].filter(Boolean).join(" · ")
+}
+
 // REQ7 의 묶은 줄. `머지됨: PR1 #1060, PR2 #1100`
 export function mergedGroupText(rows: PrRow[]): string {
   return "머지됨: " + rows.map((row) => [rowLabel(row) || row.name, prList(row)].filter(Boolean).join(" ")).join(", ")

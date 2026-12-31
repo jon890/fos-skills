@@ -78,7 +78,7 @@ const shared: BoardWorkerMemory = new Map()
 
 // worker-list 는 페이지를 나눌 수 있다. 한 페이지만 읽어 살아 있는 dispatch 를 빠뜨리면 닫힌 질문이 보드에 남는다.
 // workers 는 창이 그리는 값, open 은 같은 행으로 멈춤 판정에 넘길 값이다. 판정이 목록을 다시 읽지 않게 함께 낸다
-export async function readBoardWorkerList(runId: string, run: (argv: string[]) => Promise<string>, memories: BoardWorkerMemory = shared) {
+export async function readBoardWorkerList(runId: string, run: (argv: string[]) => Promise<string>, memories: BoardWorkerMemory = shared, belongs?: (row: WorkerRow) => boolean) {
   const cursors = new Set<string>()
   const fetch = async ({ state, cursor }: PageRequest) => {
     // 좁힌 조회와 전체 조회는 커서 값이 같을 수 있어 상태와 함께 본다
@@ -105,9 +105,10 @@ export async function readBoardWorkerList(runId: string, run: (argv: string[]) =
     memories.clear()
     memories.set(runId, memory)
   }
-  return { workers: boardWorkers(rows), open: openRows(rows) }
+  const scoped = belongs ? rows.filter(isLiveWorker).filter(belongs) : rows
+  return { workers: boardWorkers(scoped), open: openRows(scoped) }
 }
 
-export async function readBoardWorkers(runId: string, run: (argv: string[]) => Promise<string>) {
-  return (await readBoardWorkerList(runId, run)).workers
+export async function readBoardWorkers(runId: string, run: (argv: string[]) => Promise<string>, belongs?: (row: WorkerRow) => boolean) {
+  return (await readBoardWorkerList(runId, run, shared, belongs)).workers
 }

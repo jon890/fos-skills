@@ -1,0 +1,25 @@
+{
+  "manifestVersion": 2,
+  "id": "work-board",
+  "name": "작업보드",
+  "version": "0.1.0",
+  "description": "저장소별 작업 내역과 지금 볼 일을 확인합니다.",
+  "engines": {
+    "orca": ">=1.4.329"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.mjs",
+  "contributes": {
+    "panels": [
+      {
+        "id": "panel",
+        "title": "작업보드",
+        "icon": "blocks",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ]
+  },
+  "capabilities": []
+}

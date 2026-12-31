@@ -15,11 +15,11 @@ function workerEnv(): Record<string, string> {
   return env
 }
 
-export function runOffThread(url: URL, timeoutMs: number, options?: { env?: NodeJS.ProcessEnv; signal?: AbortSignal }): Promise<unknown> {
+export function runOffThread(url: URL, timeoutMs: number, options?: { env?: NodeJS.ProcessEnv; signal?: AbortSignal; workerData?: unknown }): Promise<unknown> {
   return new Promise((resolve) => {
     const signal = options?.signal
     if (signal?.aborted) return resolve({ ok: false })
-    const worker = new Worker(url, { env: options?.env ?? workerEnv() })
+    const worker = new Worker(url, { env: options?.env ?? workerEnv(), workerData: options?.workerData })
     let settled = false
     const finish = (value: unknown) => {
       if (settled) return
