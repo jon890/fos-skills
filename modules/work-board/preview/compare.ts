@@ -30,8 +30,16 @@ function sections(text: string) {
       continue
     }
     if (marker) fence = marker
-    const match = /^ {0,3}#{1,6}[ \t]+(변경|수정)[ \t]*(전|후)[ \t]*$/.exec(line[0])
-    if (match) headers.push({ label: match[1], side: match[2], start: line.index, end: line.index + line[0].length })
+    const end = line.index + line[0].length
+    const atx = /^ {0,3}#{1,6}[ \t]+(변경|수정)[ \t]*(전|후)(?:[ \t]+#+)?[ \t]*$/.exec(line[0])
+    if (atx) {
+      headers.push({ label: atx[1], side: atx[2], start: line.index, end })
+      continue
+    }
+    const title = /^ {0,3}(변경|수정)[ \t]*(전|후)[ \t]*$/.exec(line[0])
+    if (!title) continue
+    const underline = /^\r?\n {0,3}(?:=+|-+)[ \t]*(?=\r?\n|$)/.exec(text.slice(end))
+    if (underline) headers.push({ label: title[1], side: title[2], start: line.index, end: end + underline[0].length })
   }
   return headers
 }

@@ -25,3 +25,16 @@ test("생성기의 본문만 읽고 비어 있거나 여러 개인 본문으로 
   assert.equal(embeddedBody(head + slot), "  글  ")
   for (const html of [head, slot, head + slot + slot, head + slot.slice(0, -1)]) assert.equal(embeddedBody(html), null)
 })
+
+test("닫는 기호와 밑줄 제목도 전후를 구분하고 한쪽이 비면 승인을 보류한다", () => {
+  for (const [left, right] of [
+    ["## 변경 전 ##", "## 변경 후 ##"],
+    ["변경 전\n===", "변경 후\n---"],
+  ]) {
+    assert.equal(comparePreview(left + "\n\n" + right + "\n새 글", () => undefined).canApprove, false)
+    assert.deepEqual(
+      comparePreview(left + "\n앞\n" + right + "\n뒤", () => undefined),
+      { canApprove: true, kind: "explicit", before: "앞", after: "뒤" },
+    )
+  }
+})
