@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { TestContext } from "node:test"
@@ -9,6 +9,8 @@ import { confirmation } from "../../../../../../modules/work-board/approval/conf
 import { applyAdd, emptyFile } from "../../../core/approvals.ts"
 import { previewSha, readApprovals, updateApprovals } from "../../board/approvals.ts"
 import { withRun } from "../../proc.ts"
+import { FOLDER_DAYS, PREVIEW_GRACE_MS, previewCandidates } from "../../cleanup/folder-retention.ts"
+import { readPreview } from "../preview/read.ts"
 import { archivePreview } from "../preview/archive.ts"
 import { runtimeAccess } from "../runtime-source.ts"
 import { runtimeRepos } from "../runtime-repos.ts"
@@ -256,3 +258,47 @@ test("이름을 바꾼 저장소의 옛 루트가 같은 저장소를 가리키�
     assert.equal(env.sends, 1)
   })
 })
+
+for (const replace of [false, true]) {
+  test(replace ? "저장소 이름 변경 전 사본을 수정본과 비교하고 승인한다" : "저장소 이름 변경 전 열린 카드와 원문을 정리에서 보호하고 새 목록에서 승인한다", async (t) => {
+    const { root, sandbox, path, env } = await fixture(t)
+    const moved = root + "-moved"
+    t.after(() => rmSync(moved, { recursive: true, force: true }))
+    await sandbox(async () => {
+      updateApprovals(root, (file) => {
+        const entry = file.entries[0]
+        entry.id = "separate"
+        archivePreview(root, entry, file)
+        return { file: { ...file }, result: null }
+      })
+      renameSync(root, moved)
+      symlinkSync(moved, root, "dir")
+      const host = { now: Date.now() + (FOLDER_DAYS + 2) * 86400000, graceMs: PREVIEW_GRACE_MS, folderDays: FOLDER_DAYS }
+      const candidates = previewCandidates(join(moved, ".orch/previews"), readApprovals(moved).entries, new Map(), new Set(), host).candidates
+      assert.deepEqual(candidates, [])
+      const inspect = () => ({ ok: true as const, repos: [{ root: moved, label: "변경", runs: ["R"], access: runtimeAccess(moved) }] })
+      const repos = runtimeRepos(async () => inspect())
+      const list = await repos.list()
+      assert.ok(list.ok)
+      const { key, version } = list.repos[0]
+      if (replace) {
+        const nextPath = path.replace(root, moved)
+        writeFileSync(nextPath, "수정")
+        updateApprovals(moved, (file, now) => {
+          const { id, kind, title, run, terminal, item, step, command, then, real } = file.entries[0]
+          const added = applyAdd(file, { id, kind, title, run, terminal, item, step, command, then, real, replace: true, preview: { path: nextPath, sha256: previewSha(nextPath)! } }, now)
+          assert.ok("entry" in added)
+          archivePreview(moved, added.entry, added.file)
+          return { file: added.file, result: null }
+        })
+        assert.deepEqual(readPreview(moved, "separate", 2), { canApprove: true, kind: "revision", before: "원문", after: "수정" })
+      } else {
+        assert.deepEqual(readPreview(moved, "separate", 1), { canApprove: true, kind: "new", after: "원문" })
+      }
+      const api = runtimeApprovals(repos, () => true, inspect)
+      const result = await api.press({ key, version }, { ...approve, id: "separate", version: replace ? 2 : 1 })
+      assert.equal(result.ok, true, JSON.stringify(result))
+      assert.equal(env.sends, 1)
+    })
+  })
+}
