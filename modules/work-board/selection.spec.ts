@@ -195,3 +195,82 @@ test("한 화면에서 동시에 닫힌 카드의 초안과 확인을 모두 지
   assert.equal(w.state().confirm(second, 2), false)
   assert.deepEqual(cards.map(w.draft), [undefined, undefined])
 })
+
+test("답변 입력을 질문별로 고정하고 승인과 구별하며 전환 전 응답은 버린다", async () => {
+  const w = boardWindow<string>()
+  await w.refresh(list(a, b))
+  w.select("a")
+  await w.read(async () => page("a"), done)
+  const state = w.state()
+  state.edit(" ", question)
+  assert.equal(state.reply(question), undefined)
+  state.edit("허락", card)
+  assert.equal(state.reply(card), undefined)
+  assert.equal(state.confirm(question, 1), false)
+  assert.equal(state.confirm(question, 2), false)
+  state.edit("원래 글", question)
+  const input = state.reply(question)!
+  assert.equal(input.body, "원래 글")
+  state.edit("새 글", question)
+  assert.deepEqual(state.reply(question), input)
+  w.select("b")
+  await w.read(async () => page("b"), done)
+  const receipt = { id: input.id, card: question, state: "delivered" as const }
+  state.receive(receipt)
+  assert.deepEqual(w.state().receipts, [])
+  w.select("a")
+  const pending = w.read(
+    async () => page("a"),
+    async () => ({ ok: true, replies: [receipt] }),
+  )
+  assert.equal(w.state().reply(question), undefined)
+  await pending
+  assert.equal(w.draft(question), "새 글")
+  assert.equal(w.state().reply(question), undefined)
+  assert.deepEqual(w.state().receipts, [receipt])
+})
+
+test("재접속 전 조회가 늦게 끝나도 새 창의 확인 중인 답변을 덮지 않는다", async () => {
+  const w = boardWindow<string>()
+  await w.refresh(list(a))
+  let release!: () => void
+  const wait = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const receipt = { id: "first", card: question, state: "checking" as const }
+  const old = w.read(
+    async () => page("old"),
+    async () => {
+      await wait
+      return { ok: true, replies: [{ ...receipt, state: "delivered" }] }
+    },
+  )
+  w.reconnect()
+  await w.refresh(list(a))
+  await w.read(
+    async () => page("new"),
+    async () => ({ ok: true, replies: [receipt] }),
+  )
+  release()
+  await old
+  w.state().edit("답변", question)
+  assert.equal(w.state().reply(question), undefined)
+  assert.deepEqual(w.state().receipts, [receipt])
+  assert.deepEqual(w.state().rows, ["new"])
+})
+
+test("응답이 끊긴 답변은 다음 조회에서 대조하고 수신이 확인된 글만 지운다", async () => {
+  const w = boardWindow<string>()
+  await w.refresh(list(a))
+  await w.read(async () => page("a"), done)
+  const state = w.state()
+  state.edit("원래 글", question)
+  const input = state.reply(question)!
+  state.receive({ card: question, id: input.id, state: "checking" })
+  await w.read(
+    async () => page("a"),
+    async () => ({ ok: true, replies: [{ card: question, id: input.id, state: "delivered" }] }),
+  )
+  assert.equal(w.draft(question), undefined)
+  assert.equal(w.state().receipts[0].state, "delivered")
+})
