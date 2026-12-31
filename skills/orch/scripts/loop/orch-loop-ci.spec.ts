@@ -17,7 +17,7 @@ import { CODEX_APPROVAL, CODEX_LIMIT_REQUEST } from "../../tests/fixtures/worker
 import { withoutFollowUpTurn } from "../core/follow-up-turn.ts"
 import { withLocker } from "../lib/flock.ts"
 import { claimFile, releaseClaim, takeClaim } from "../lib/queue/pr-claim.ts"
-import { markFinishStarted, markWaitFailed } from "../lib/queue/finish-marks.ts"
+import { markFinishStarted } from "../lib/queue/finish-marks.ts"
 import { repoGit } from "../../tests/helpers/repo-git.ts"
 import { RunDeadline, withRun } from "../lib/proc.ts"
 import { github as githubPort } from "../lib/github/port.ts"
@@ -1310,7 +1310,7 @@ describe("머지 알림", () => {
       return { code: 0, stdout: "Mon Dec 15 10:00:00 2026 node finish-pr", stderr: "", timedOut: false }
     })
     const taken = withRun(runner, () => {
-      markWaitFailed(repo, 1, markFinishStarted(repo, 1))
+      markFinishStarted(repo, 1, "queue")
       return takeClaim(claimFile(repo, "finish", 1))
     })
     assert.equal(taken.kind, "taken")
@@ -1329,7 +1329,7 @@ describe("머지 알림", () => {
     await once()
     withRun(
       repoGit((args) => assert.fail(args.join(" "))),
-      () => markWaitFailed(repo, 1, markFinishStarted(repo, 1)),
+      () => markFinishStarted(repo, 1, "queue"),
     )
     merged(1)
     await once()

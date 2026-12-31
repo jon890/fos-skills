@@ -110,9 +110,10 @@ describe("띄우기 기록과 마무리 표시", () => {
     fx.prViews["41"] = { state: "MERGED" }
     const done = "state/finish-started/41"
     file(done, "2026-10-01T10:00:00Z\n")
-    const failed = "state/finish-wait-failed/41"
-    file(failed, "1 2 3\n")
-    const held = file("state/finish-wait-failed/42", "1 2 4\n")
+    const failed = "state/finish-wait/41"
+    file(failed, "2026-10-01T10:00:00Z\n")
+    file("state/pr-claims/finish-41/owner", { pid: 2147483647, identity: "gone", token: "old", note: "finish", at: "2026-10-01T10:00:00Z" })
+    const held = file("state/finish-wait/42", "2026-10-01T10:00:00Z\n")
     const unknown = file("state/finish-started/42", "2026-10-01T10:00:00Z\n")
     const out = await sweep()
     exists(unknown, out)

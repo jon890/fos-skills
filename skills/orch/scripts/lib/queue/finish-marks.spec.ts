@@ -40,6 +40,16 @@ describe("finish-marks", () => {
     assert.match(readFileSync(file, "utf8"), /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\n$/)
   })
 
+  gitTest("큐가 시작 직후 종료되어 실행권만 사라져도 머지를 확인하기 전에는 누락을 알린다", () => {
+    markFinishStarted(repo, 12, "queue")
+    assert.equal(finishStarted(repo, 12), false)
+    markFinishStarted(repo, 12, "queue")
+    assert.equal(finishStarted(repo, 12), false)
+    markMergedAt(repo, 12)
+    assert.equal(finishStarted(repo, 12), true)
+    assert.equal(existsSync(join(repo, ".orch/state/finish-wait/12")), false)
+  })
+
   gitTest("PR 번호가 아니면 남기지 않고 본 적 없는 것으로 본다", () => {
     assert.throws(() => markFinishStarted(repo, "../x"), /PR 번호가 아니다/)
     assert.equal(finishStarted(repo, "../x"), false)

@@ -316,7 +316,7 @@ import type { RemotePlan } from "./prs.ts"
 import { RECENT_OUTPUT_MS, hasCompose, hiddenFiles, worktreeStatus } from "./orphan-collect.ts"
 import { deleteSpecFiles, liveSpecsAllRuns, specsKept, trashLaunchedSpecs } from "./specs.ts"
 import { deleteBranch } from "../../lib/cleanup/delete-branch.ts"
-import { finishStarted } from "../../lib/queue/finish-marks.ts"
+import { finishStatus } from "../../lib/queue/finish-marks.ts"
 import { fire } from "../../lib/coordinator/events.ts"
 import { launchesAt } from "../../lib/launch/launched.ts"
 import { changedShell, closeRechecked, exitedTab, holdersFromRows, idleShellVerdict, orcaPtyProcesses, ptyKeepReason, shellProcessRows, terminalExited } from "../../lib/cleanup/idle-shells.ts"
@@ -1026,7 +1026,7 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
   if (outsideRun && !orphan) {
     if (branch && !protectedReason(repo, branch, args.base)) {
       const previous = merged(repo, branch, args.base)
-      if (previous.pr?.state === "MERGED" && !finishStarted(repo, String(previous.pr.number))) {
+      if (previous.pr?.state === "MERGED" && finishStatus(repo, previous.pr.number) === "missing") {
         log(
           `FINISH-MISSING #${previous.pr.number} ${branch}: ${path} 는 이 Run 의 worker 행이 없고 머지 뒤 마무리 표시가 없다. 코디네이터가 실제 담당 Run 으로 마무리하고 남은 경로를 Run 범위 없는 정리로 확인한다`,
         )
@@ -1296,9 +1296,12 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
   }
 
   if (keepUnreadOwner()) return
+  // 머지를 기다리던 마무리가 여기서 끝날 수 있다. 다음 정리가 누락을 확인할 때까지 작업 폴더를 둔다.
+  const finish = byPr && m.pr ? finishStatus(repo, m.pr.number) : null
+  if (finish === "running") return keep("마무리가 머지를 기다리는 중", `남김 ${path}: 마무리가 머지를 기다리는 중`)
   log(`정리 ${path} (${branch}, ${m.why})`)
   // 머리 주석의 「마무리 빠짐」
-  if (byPr && m.pr && !finishStarted(repo, String(m.pr.number))) {
+  if (m.pr && finish === "missing") {
     log(`FINISH-MISSING #${m.pr.number} ${branch}: 머지 뒤 마무리(finish-pr)가 돈 적이 없다. 배포 확인, 업무 완료, 보드 done 이 빠졌을 수 있다`)
   }
   let look = ""

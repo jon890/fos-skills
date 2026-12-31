@@ -176,7 +176,7 @@ import { setTimeout as sleep } from "node:timers/promises"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 import { expandArgs } from "../lib/args.ts"
-import { markFinishStarted, markMergedAt, markWaitFailed } from "../lib/queue/finish-marks.ts"
+import { markFinishStarted, markMergedAt } from "../lib/queue/finish-marks.ts"
 import { ignoredPrs, recordUnmatched } from "../lib/board/board-unmatched.ts"
 import { peekFollowState } from "../lib/board/board-follow-state.ts"
 import { mergeStageHold } from "../core/merge-stage.ts"
@@ -1093,25 +1093,13 @@ function prState(repo: string, pr: string): string | null {
 }
 
 async function finish(args: Args, repo: string): Promise<number> {
-  let start: string | undefined
   try {
-    start = markFinishStarted(repo, args.pr)
+    markFinishStarted(repo, args.pr, args.pidFile ? "queue" : "direct")
   } catch (e) {
     // 표시를 남기지 못하면 정리가 이 PR 을 FINISH-MISSING 으로 한 번 더 알릴 뿐이다
     process.stderr.write(`finish-pr: 마무리 표시를 남기지 못했다: ${(e as Error).message}\n`)
   }
-  let merged: Merged | null = null
-  try {
-    merged = await waitMerged(args, repo)
-  } finally {
-    if (!merged && args.pidFile && start) {
-      try {
-        markWaitFailed(repo, args.pr, start)
-      } catch (error) {
-        log(`머지 대기 실패를 남기지 못했다: ${(error as Error).message}`)
-      }
-    }
-  }
+  const merged = await waitMerged(args, repo)
   if (merged === null) return fail()
   const { merge, branch } = merged
   log(`PR ${args.pr} 머지됨 ${merge.slice(0, 9)} (${branch})`)

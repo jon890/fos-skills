@@ -38,6 +38,7 @@ import { allLiveSpecPaths } from "../../lib/spec/spec.ts"
 import { orchDir, pathOf } from "../../lib/paths.ts"
 import { harvestKeep } from "../../lib/records/knowledge-harvest.ts"
 import { publicDataDir } from "../../lib/records/knowledge-public-read.ts"
+import { finishRunning } from "../../lib/queue/finish-claim.ts"
 import { claimFile } from "../../lib/queue/pr-claim.ts"
 import { pruneMerged } from "../../lib/pr/pr-lookup.ts"
 import { pidFileAlive } from "../../lib/process.ts"
@@ -119,7 +120,10 @@ function finishCandidates(repo: string, base: string, state: StepState, dir: str
     if (!pr || !closedPr(pr.state)) return []
     // 워크트리가 남아 있으면 정리가 다음에도 이 표시를 보고 마무리 누락을 판정한다.
     if (branches.size && (!pr.head || branches.has(pr.head))) return []
-    if (pidFileAlive(join(pathOf("queue", repo), `finish-${name}.pid`)) || claimFile(repo, "finish", name).read(existsSync)) return []
+    // 신호로 끝난 큐는 실행권 파일도 남긴다. 대기 기록이 있으면 실제 소유자가 살아 있는지 본다.
+    if (stateFile(repo, "finish-wait", name).read(existsSync)) {
+      if (finishRunning(repo, name)) return []
+    } else if (pidFileAlive(join(pathOf("queue", repo), `finish-${name}.pid`)) || claimFile(repo, "finish", name).read(existsSync)) return []
     return [file]
   })
 }
@@ -384,7 +388,7 @@ async function sweepRetention(ctx: StepContext, state: StepState): Promise<void>
   // 봇 PR 단계(loop/steps/bot-prs.ts)의 큐 로그. 그 PR 이 열려 있으면 보류 알림이 읽을 수 있어 닫힌 PR 의 로그만 옮긴다
   for (const file of queueLogCandidates({ dir: at("bot-prs"), host, days: stateDays, kind: "auto-merge" })) trashState(file, "bot-prs")
   for (const file of await launchCandidates(ctx, state, at("launched-workers"), cutoff)) trashState(file, "launched-workers")
-  for (const dir of ["finish-started", "finish-wait-failed"] as const) {
+  for (const dir of ["finish-started", "finish-wait"] as const) {
     for (const file of finishCandidates(repo, args.base, state, at(dir), cutoff)) trashState(file, dir)
   }
   for (const file of relayCandidates(repo, cutoff)) trashState(file, "relay")

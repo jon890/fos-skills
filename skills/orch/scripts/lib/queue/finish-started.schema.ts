@@ -1,6 +1,6 @@
 // store/merge/finish-started/<PR> 의 형식. 읽고 쓰는 곳은 lib/queue/finish-marks.ts 다.
 // 파일 이름은 PR 번호다. 내용은 표시를 남긴 시각 한 줄이고 ISO 8601 UTC 에서 밀리초를 뺀 꼴이다(`2026-11-02T03:04:05Z`).
-// 누락 판정은 대기 실패 기록과 파일 식별자를 대조한다. 배정 이력은 수정 시각을 본다. 마무리가 다시 돌면 새 시각으로 덮어쓴다
+// 누락 판정은 대기 기록과 파일 식별자를 대조한다. 배정 이력은 수정 시각을 본다. 큐 재시도는 수정 시각만 갱신하고 직접 실행은 새 파일로 교체한다
 
 export const STORED = {
   path: "store/merge/finish-started/<PR>",

@@ -2,7 +2,8 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { calls, exists, fx, git, runSweep, squashMerge, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
+import { markFinishStarted } from "../lib/queue/finish-marks.ts"
+import { calls, exists, inWorld, fx, git, runSweep, squashMerge, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
 
 function shareWorkers(): void {
   const dir = join(fx.tmp, "tick")
@@ -21,6 +22,17 @@ test("Run 을 지정한 정리는 다른 Run 의 워크트리와 목록을 조�
   assert.match(out, /이 Run 의 워크트리가 아니다/)
   assert.match(out, /FINISH-MISSING #\d+.*실제 담당 Run/)
   assert.doesNotMatch(calls(), /run-list|worker-list.*--run foreign|task-list.*--run foreign/)
+})
+
+test("현재 Run 에 worker 가 없어도 대기 중 끊긴 큐의 누락을 알리고 다른 Run 의 작업 폴더를 유지한다", async () => {
+  const foreign = worktree("late-foreign")
+  squashMerge("late-foreign", foreign, false)
+  fx.runs = { own: [], foreign: [{ dispatchId: "foreign", dispatchStatus: "running", resource: { worktreeId: `repo::${foreign}` } }] }
+  fx.scope = "flag"
+  inWorld(() => markFinishStarted(fx.repo, 1, "queue"))
+  const out = await runSweep(["--run", "own", "--apply"])
+  exists(foreign, out)
+  assert.match(out, /FINISH-MISSING #1 late-foreign:.*실제 담당 Run/)
 })
 
 test("틱이 준 worker 행은 정리에서 다시 읽지 않는다", async () => {

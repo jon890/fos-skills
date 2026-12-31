@@ -1669,6 +1669,27 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
     assert.equal(finishStarted(c.repo, 77), true)
   })
 
+  test("직접 실행이 먼저 기다릴 때 뒤늦게 시작한 큐만 실패해도 직접 실행을 보호한다", async (t) => {
+    const c = setup(t)
+    const result = await c.finish([], {}, "77", async (args) => {
+      let merged = false
+      let ended = false
+      const direct = withPrFacts(() => ({ state: merged ? "MERGED" : "OPEN" }))([...args, "--merge-timeout", "2"]).finally(() => {
+        ended = true
+      })
+      const code = await withPrFacts(() => ({ state: "OPEN" }))([...args, "--merge-timeout", "0", "--pid-file", join(c.tmp, "finish-77.pid")])
+      const held = finishStarted(c.repo, 77)
+      const waiting = !ended
+      merged = true
+      const done = await direct
+      assert.equal(code, 1)
+      assert.ok(waiting)
+      assert.ok(held)
+      return done
+    })
+    assert.equal(result.code, 0, both(result))
+  })
+
   test("큐 대기 중 직접 실행이 남긴 시작 표시는 큐가 실패해도 유효하다", async (t) => {
     const c = setup(t)
     const entry = withPrFacts(() => {
