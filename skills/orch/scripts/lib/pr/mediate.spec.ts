@@ -265,3 +265,32 @@ test("번호 없는 배정도 브랜치에서 찾은 단일 PR 주소를 발송 
   state.open = false
   assert.equal(run("start").status, "held")
 })
+
+test("반환 인계는 기존 작업이 같은 상태에서만 PR 생성 결과와 주소를 확정한다", (t) => {
+  const { owner, dest, state, run, observe, executor } = setup(t)
+  run("patch")
+  executor.execute = () => ({ outcome: "accepted" })
+  run("create")
+  const receipt = receiveWrites(dest, freezeWrites(owner, dest.instance), owner.current)
+  const next = { ...dest, owner: JSON.parse(receipt).owner, current: owner.current }
+  const change = (_: string, id: string) => {
+    state.current = id
+    return true
+  }
+  assert.ok(confirmWrites(owner, receipt, change))
+  executor.observe = () => created
+  state.open = true
+  assert.equal(observe(next).attempt?.url, url)
+  const back = freezeWrites(next, owner.instance)
+  for (const patch of [{ assignment: "another" }, { action: "push" }, { oid: "b".repeat(40) }, { base: "https://git.example/org/other" }, { attempt: 3 }, { outcome: "failed" }, { url }]) {
+    const copy = JSON.parse(back)
+    Object.assign(copy.history[0], patch)
+    assert.throws(() => receiveWrites(owner, JSON.stringify(copy), owner.current), JSON.stringify(patch))
+  }
+  const stale = JSON.parse(back)
+  Object.assign(stale.history[1], { outcome: "unknown", url: null })
+  assert.throws(() => receiveWrites(owner, JSON.stringify(stale), owner.current))
+  const returned = receiveWrites(owner, back, owner.current)
+  assert.ok(confirmWrites(next, returned, change))
+  assert.equal(run("push", "after", { ...owner, owner: state.current }).attempt?.url, url)
+})
