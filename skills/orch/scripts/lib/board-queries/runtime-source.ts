@@ -57,4 +57,4 @@ export function runtimeSource(deps?: OpenMainDeps) {
 
 export type RuntimeSource = ReturnType<typeof runtimeSource>
 
-if (parentPort) parentPort.postMessage(runtimeSource())
+if (parentPort && process.argv[1] === import.meta.filename) parentPort.postMessage(runtimeSource())

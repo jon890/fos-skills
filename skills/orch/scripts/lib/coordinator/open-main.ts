@@ -33,6 +33,7 @@ type Input = {
   kind: "요청" | "알림" | "지식 묶음"
   args: string[]
   options: OpenMainOptions
+  beforeLaunch?: () => boolean
   out: (line: string) => void
 }
 
@@ -154,6 +155,7 @@ function startApproved(input: Input, file: StateFile, record: OpenRecord | null,
   const openedAt = Math.max(timing.now(), record ? Date.parse(record.opened_at) + 1 : 0)
   const pending: OpenRecord = { terminal: null, agent: chosen, model, opened_at: new Date(openedAt).toISOString(), agent_seen: false }
   const args = ["agent", "launch", "--agent", chosen, ...(model === null ? [] : ["--model", model]), "--worktree", `path:${input.repo}`, "--surface", "terminal", "--prompt", START_PROMPT]
+  if (input.beforeLaunch && !input.beforeLaunch()) return fail("열기에 동의한 저장소가 바뀌었다")
   writeRecord(file, pending)
   const launched = orcaJson<{ outcome?: { kind?: unknown; handle?: unknown } }>(args, { timeoutMs: 60_000 })
   if (!launched.ok && launched.rejected) {
