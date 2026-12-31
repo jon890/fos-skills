@@ -44,6 +44,8 @@
 //     충돌 처리(pr-conflict)와 메시지와 기록을 합치지 않는다. 충돌한 PR 은 충돌 찾기의 clean 에 없어 이 단계에 오지 않는다.
 //     오류 이유는 `; ` 로 이어 errors 의 refresh 에 둔다(errors.ts 머리 주석의 「오류 줄 억제」)
 
+import { protectedRuntime } from "../../lib/pr/guarded-write.ts"
+import { WriteHeld } from "../../lib/queue/protection.ts"
 import { isPublicBranch } from "../../core/knowledge-public.ts"
 import { readyCommand } from "../../core/verification.ts"
 import { requestBaseMerge } from "../../lib/records/knowledge-public-store.ts"
@@ -199,7 +201,14 @@ async function refreshBehind(ctx: Context, mine: OwnPr[], ci: Record<string, CiE
         wait(pr, `${local}(${judged.reason})`)
         continue
       }
-      const done = updateBranch(pr.slug, { number: pr.number, isDraft: pr.draft }, "refresh", { host: pr.host, expectedHead: pr.head })
+      let done
+      try {
+        done = updateBranch(pr.slug, { number: pr.number, isDraft: pr.draft }, "refresh", { host: pr.host, expectedHead: pr.head })
+      } catch (error) {
+        if (!(error instanceof WriteHeld)) throw error
+        wait(pr, error.message)
+        continue
+      }
       if (done.code === 0) {
         keep(pr.number, { base: found.baseSha, from: pr.head, at, action: "update", value: "updated" })
         used += 1
@@ -208,6 +217,10 @@ async function refreshBehind(ctx: Context, mine: OwnPr[], ci: Record<string, CiE
         keep(pr.number, { base: found.baseSha, from: pr.head, at, action: "update", value: "failed" })
         errors.add(`#${pr.number} update-branch 실패: ${oneLine(done.stderr || done.stdout || `종료 코드 ${done.code}`)}`)
       }
+      continue
+    }
+    if (protectedRuntime()) {
+      wait(pr, "격리된 작업자 발송 확인 필요")
       continue
     }
     const sent = await tellRefresh(ctx, pr, base, found.baseSha, judged.reason, lookup)

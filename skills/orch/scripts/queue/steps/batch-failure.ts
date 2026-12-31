@@ -3,6 +3,10 @@
 // 기준 커밋도 같은 체크가 실패했거나, 증거 없이 혼자 실패한 PR 이 둘이면 묶음을 멈춘다.
 // 묶음 PR 을 만들거나 머지하지 못한 것(other)은 나누지 않고 남은 PR 을 모두 원래 상태로 남긴다.
 
+import { onSend } from "../../lib/pr/guarded-port.ts"
+import { withBatchLock } from "../../lib/queue/batch-store.ts"
+import { protectedRuntime, settled } from "../../lib/pr/guarded-write.ts"
+import { checkGroup, requireKnown } from "../../lib/queue/protection.ts"
 import type { Batch, BatchEvidence, BatchPull } from "../../core/batches.schema.ts"
 import { actionsIds, currentChecks, failedCheck, judgeChecks } from "../../core/checks.ts"
 import { baseContentTree, checkOutcome, mergedPartners, nextSplit, VERIFY_CHECK, type CheckView, type SplitAction, type SplitFacts } from "../../core/batch-split.ts"
@@ -70,6 +74,12 @@ export async function handleCiFailure(stepContext: StepContext, state: StepState
   if (action.kind === "stop") {
     stopBatch(stepContext, state, run, action.reason)
     return "stop"
+  }
+  if (protectedRuntime()) {
+    const batch = readRecord(run.repo, run.id)
+    requireKnown(batch.current && batch.phase === "checking")
+    requireKnown(settled({ kind: "rerun", branch: batch.current.branch, number: batch.current.pr ?? undefined, oid: batch.current.head }), "앞 실행 결과를 확인 중이다")
+    checkGroup(run.repo, run.rules.ref, batch, batch.current)
   }
   if (action.kind === "split") splitBatch(state, run, action.front, action.back)
   else dropOne(state, run, action)
@@ -457,8 +467,19 @@ function attemptsNoted(seen: Record<string, number> | null, runs: readonly numbe
 // 하나도 못 돌렸으면 시도 번호를 한 번 더 읽는다. 번호가 올라갔으면 응답만 못 받은 것이라 기다린다. 그대로면 기다리지 않는다.
 // 번호를 한 번도 못 봤는데 거절되면 바로 나누지 않는다. 그 실행이 아직 돌 수 있어, 나누면 CI 가 취소된다. 끝날 때까지 기다린 뒤 다시 요청한다
 async function requestRerun(stepContext: StepContext, state: StepState, run: BatchRun, branch: string, runs: readonly number[], before: Record<string, number>): Promise<"again" | "split"> {
-  saveRerun(run, branch, runs, before)
-  const posted = postRerun(state, run.rules.ref, runs)
+  const posted = protectedRuntime()
+    ? withBatchLock(run.repo, run.id, (record) => {
+        const batch = record.batch
+        requireKnown(batch?.current?.branch === branch && batch.phase === "checking")
+        return onSend(
+          () => record.save(withPull(batch, branch, () => ({ rerun: { runs: [...runs], at: nowIso(), before } }))),
+          () => postRerun(state, run.rules.ref, runs),
+        )
+      })
+    : onSend(
+        () => saveRerun(run, branch, runs, before),
+        () => postRerun(state, run.rules.ref, runs),
+      )
   if (posted.accepted.length > 0) {
     if (posted.rejected.length > 0) saveRerun(run, branch, runs, before, posted.rejected)
     return "again"

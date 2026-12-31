@@ -1,6 +1,7 @@
 // 쓰지 않을 묶음 PR 을 치운다. CI 를 취소하고 PR 을 닫은 뒤 임시 브랜치를 지운다. 머지한 묶음 PR 은 임시 브랜치만 지운다.
 // 하나씩 마칠 때마다 기록의 cleanup 에 적는다. 마치지 못한 일은 남기고 다음에 도는 머지 큐가 다시 한다(steps/batch-after.ts).
 
+import { WriteHeld } from "../../lib/queue/protection.ts"
 import type { Batch, BatchPull } from "../../core/batches.schema.ts"
 import { parseHeadRuns } from "../../core/checks.ts"
 import type { RepoRef } from "../../lib/github/types.ts"
@@ -72,7 +73,15 @@ export function cleanPulls(state: StepState, id: string, ref: RepoRef): void {
     for (const [key, what, act] of pull.merged ? steps.slice(2) : steps) {
       if (pull.cleanup[key] !== null) continue
       if (stopping() || state.stopped) return
-      const failed = act()
+      let failed: string | null
+      try {
+        failed = act()
+      } catch (error) {
+        if (!(error instanceof WriteHeld)) throw error
+        out(`경고: ${nameOf(pull)} 정리 보류 · ${error.message}`)
+        left = true
+        break
+      }
       if (failed !== null) {
         left = true
         out(`경고: ${nameOf(pull)} 의 ${what} 못했다. 다음 머지 큐가 다시 한다: ${failed}`)

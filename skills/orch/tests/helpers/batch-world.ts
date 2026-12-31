@@ -117,6 +117,7 @@ export function batchWorld(t: TestContext, given: BatchWorld) {
   }
 
   const w = {
+    enter: (work: () => Promise<number>) => work(),
     dir,
     repo,
     orch,
@@ -210,7 +211,7 @@ export function batchWorld(t: TestContext, given: BatchWorld) {
       }
       let done: Done
       try {
-        done = await callIn(() => withGitHub(github, () => main(["--repo", repo, "--no-sweep", ...args])), env, { git: runGit, bash: shell(), orca: runOrca }, { cwd: repo, hooks })
+        done = await callIn(() => withGitHub(github, () => w.enter(() => main(["--repo", repo, "--no-sweep", ...args]))), env, { git: runGit, bash: shell(), orca: runOrca }, { cwd: repo, hooks })
       } catch (error) {
         if (!dead) throw error
         done = { code: null, stdout: "", stderr: (error as Error).message }

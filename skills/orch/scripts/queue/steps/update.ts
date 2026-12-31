@@ -6,6 +6,7 @@
 // 앞 독립 검증을 이어 쓸 때 겹친 변경이 아직 HEAD 에 없으면 합친다. without_base_merge 를 켜면 큐가 별도로 요구하는 최신화만 따른다.
 // before-merge 핸들러의 합치기 요청(종료 코드 11)도 같은 합치기(mergeBaseOnce)를 쓴다. 횟수 한도와 보류는 mergeForHook 이 정한다.
 
+import { preflight } from "../../lib/pr/guarded-write.ts"
 import { isPublicBranch } from "../../core/knowledge-public.ts"
 import { carriedCommit } from "../../core/merge-readiness.ts"
 import type { CarriedCommit } from "../../core/merge-readiness.ts"
@@ -179,6 +180,7 @@ export async function mergeBaseOnce(stepContext: StepContext, state: StepState, 
   const p = state.p
   const n = p.n
   refuseWhenStopping(n)
+  preflight({ kind: "update", number: Number(n), oid: p.ph, repo: { host: p.apiHost, slug: p.owner + "/" + p.repo } })
   // 공개 지식 PR 은 GitHub 의 update-branch 로 합치지 않는다. 게시 모듈이 합친 결과를 검사하고, 내용이 바뀌면 새 승인을 받아 같은 PR 에 올린다
   if (isPublicBranch(p.branch)) {
     const asked = requestBaseMerge(state.repoDir, p.branch)

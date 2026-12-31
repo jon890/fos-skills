@@ -50,6 +50,8 @@ import { mask, readPrivateWords } from "../../lib/private-words.ts"
 import { livePathOr } from "../../lib/folder-paths.ts"
 import { jsonOf, saveText } from "../../lib/fs.ts"
 import { stateFile } from "../../lib/state-layout.ts"
+import { launchProtectedQueue } from "../../lib/pr/guarded-port.ts"
+import { candidateHold, protectedRuntime } from "../../lib/pr/guarded-write.ts"
 import { launchDetached, scriptCommand } from "../../lib/proc.ts"
 import { repoQueues } from "../../lib/queue/queue-process.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
@@ -243,7 +245,13 @@ async function botPrStep(ctx: StepContext, others: OtherPr[], state: BotPrState,
     if (known.at !== null || notYet.failed) log(`BOT-PR-WAIT #${d.row.number} ${text}`)
     else if (notify(ctx, "BOT-PR-HELD", d.row.number, text)) known.at = iso()
   }
-  const fresh = passed.filter(unbatched)
+  const fresh = passed.filter(unbatched).filter(({ row }) => {
+    if (!protectedRuntime()) return true
+    const repo = apiTarget(row.url)
+    const hold = repo ? candidateHold(row.number, row.head, repo) : "봇 PR 주소를 확인하지 못했다"
+    if (hold) protectedRuntime()?.report(hold)
+    return !hold
+  })
   if (fresh.length === 0) return
 
   // 4. 띄우기
@@ -259,7 +267,12 @@ async function botPrStep(ctx: StepContext, others: OtherPr[], state: BotPrState,
   })
   let launched: Awaited<ReturnType<typeof launchDetached>>
   try {
-    launched = await launchDetached(scriptCommand(process.env.MERGE_WITH_FINISH || scriptPath("merge-with-finish"), args), ctx.repo, fd)
+    launched =
+      launchProtectedQueue(
+        fresh.map((d) => d.row),
+        args,
+        fd,
+      ) ?? (await launchDetached(scriptCommand(process.env.MERGE_WITH_FINISH || scriptPath("merge-with-finish"), args), ctx.repo, fd))
   } finally {
     closeSync(fd)
   }

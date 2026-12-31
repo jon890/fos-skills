@@ -8,6 +8,8 @@
 //                   그쪽은 구성 PR 이 아직 열려 있으면 머지되지 않은 것으로 보고 기록을 지운다
 //   settleBatches   남은 뒤처리와 치우지 못한 묶음 PR 을 마저 하고, 끝난 기록을 지운다
 
+import { WriteHeld } from "../../lib/queue/protection.ts"
+import { protectedRuntime, settled } from "../../lib/pr/guarded-write.ts"
 import type { Batch, BatchPull } from "../../core/batches.schema.ts"
 import type { RepoRef } from "../../lib/github/types.ts"
 import { ConfigError } from "../../lib/config.ts"
@@ -86,7 +88,7 @@ async function settleMember(stepContext: StepContext, state: StepState, id: stri
     recordNotes(state, live.declined)
   } else {
     clearHolds(state)
-    if (member.finishSince !== null && member.finishArgs.length > 0) {
+    if (!protectedRuntime() && member.finishSince !== null && member.finishArgs.length > 0) {
       const failed = await keepFinish(repo, n, member.finishArgs)
       if (failed) out(`경고: ${n} 머지 뒤 마무리를 다시 띄우지 못했다: ${failed}. 직접 \`orch queue finish ${n}\` 를 부른다`)
     }
@@ -154,7 +156,7 @@ export async function settleMembers(stepContext: StepContext, state: StepState, 
           await settleMember(stepContext, state, id, pr, now, live?.get(pr) ?? null)
         } catch (error) {
           refuseWhenStopping(n)
-          if (!(error instanceof Stop) || state.stopped) throw error
+          if (!(error instanceof Stop || error instanceof WriteHeld) || state.stopped) throw error
           // 한 PR 의 뒤처리가 막혀도 다른 PR 의 뒤처리는 한다
           troubled.add(pr)
           state.notifyFailed = true
@@ -229,6 +231,10 @@ export async function confirmBatches(stepContext: StepContext, state: StepState)
           ),
         )
       } else {
+        if (!settled({ kind: "merge", repo: refOf(batch), branch: current.branch, number: current.pr, oid: current.head, method: "merge" })) {
+          out(`경고: 묶음 PR #${current.pr} 의 머지 접수 확인 중 · 분할과 재시도 보류`)
+          continue
+        }
         out(`경고: 앞 큐가 머지를 요청한 묶음 PR #${current.pr} 은 머지되지 않았다. 구성 PR ${prs.join(" ")} 은 그대로 열려 있다(묶음 ${id})`)
         now = editBatch(state.repoDir, id, (next) => ({ ...inPhase(next, "checking"), owner: ownerAfter(state, next) }))
         reopenMembers(state, now, current.prs)

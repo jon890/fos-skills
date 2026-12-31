@@ -1,0 +1,318 @@
+import { mergeContracts } from "./contract-merge.ts"
+import { withRun } from "../proc.ts"
+import assert from "node:assert/strict"
+import { join } from "node:path"
+import { test, type TestContext } from "node:test"
+import { batchWorld, PASSED } from "../../../tests/helpers/batch-world.ts"
+import { withProtectedWrites, launchProtectedQueue } from "./guarded-port.ts"
+import { github, withGitHub } from "../github/port.ts"
+import { firstOwner, type Owner } from "./write-record.ts"
+import { type WriteRuntime } from "./guarded-write.ts"
+import { WriteHeld } from "../queue/protection.ts"
+import { callMerge } from "../../queue/steps/merge.ts"
+import { main as reply } from "../../pr/pr-reply.ts"
+import { updateBranch } from "../github/gh.ts"
+
+const repo = { host: "github.com", slug: "owner/repo" }
+const page = (nodes: unknown[]) => ({ nodes, totalCount: nodes.length, pageInfo: { hasNextPage: false } })
+const label = { name: "orch:review-only" }
+
+function world(t: TestContext) {
+  const w = batchWorld(t, { prs: [1, 2, 3] })
+  const state = { blocked: new Set<number>(), indirect: false, short: false, permitted: true, observed: 0, attempt: 0 }
+  const owners = new Map<string, Owner>()
+  const logs: string[] = []
+  const rows = () =>
+    Object.entries(w.github.state.prs).map(([key, p]) => ({ ...p, number: Number(key), headRepository: { nameWithOwner: repo.slug }, labels: page(state.blocked.has(Number(key)) ? [label] : []) }))
+  w.github.state.protection = (_, q) => {
+    if (q.kind === "source") return { full_name: repo.slug, node_id: "root", fork: false, private: false, visibility: "public", forks_count: 0 }
+    const items = rows()
+    const values =
+      q.kind === "labels"
+        ? Object.fromEntries(items.map((p) => ["p" + p.number, p]))
+        : { pullRequests: page(items.filter((p) => (q.kind === "branch" ? p.headRefName === q.name : p.state === "OPEN"))) }
+    return { data: { repository: { id: "root", nameWithOwner: repo.slug, ...values } } }
+  }
+  const rest = w.github.repos.rest
+  w.github.repos.rest = (host, url, o, all) => {
+    const pull = /\/pulls\/(\d+)$/.exec(url)
+    if (pull && o.cache === false) {
+      const n = Number(pull[1])
+      return { ok: true, value: { number: n, state: "open", draft: w.pr(n).isDraft, head: { sha: w.pr(n).headRefOid }, base: { ref: "main", sha: w.remote("main") } } }
+    }
+    if (url.includes("/compare/") && all) {
+      const commits = [{ sha: url.split("...")[1].split("?")[0] }]
+      if (state.indirect) commits.push({ sha: String(w.pr(3).headRefOid) })
+      return { ok: true, value: [{ base_commit: { sha: w.remote("main") }, total_commits: commits.length + Number(state.short), commits }] }
+    }
+    return rest(host, url, o, all)
+  }
+  const runtime: WriteRuntime = {
+    cwd: w.repo,
+    repo,
+    report: (line) => logs.push(line),
+    observe: (row) => {
+      if (row.url && w.pr(Number(row.url.split("/").at(-1)))?.state === "MERGED") return "completed"
+      state.observed++
+      return "unknown"
+    },
+    bind: (req) => {
+      if (!state.permitted) return null
+      const pr = rows().find((row) => (req.number !== undefined ? row.number === req.number : req.branch ? row.headRefName === req.branch : row.number === (w.opened.at(-1) ?? 1)))
+      const branch = String(req.branch ?? pr?.headRefName)
+      let owner = owners.get(branch)
+      if (!owner) {
+        const store = { instance: "one", place: { root: join(w.dir, "journal") }, head: { ...repo, ref: "refs/heads/" + branch } }
+        const id = firstOwner(store)
+        owner = { ...store, owner: id, current: () => id }
+        owners.set(branch, owner)
+      }
+      const oid = String(pr?.headRefOid ?? req.oid ?? w.remote(branch))
+      return { owner, number: pr?.number, oid, base: "main", assignment: branch, id: JSON.stringify([req, oid, state.attempt]), isolated: true, permitted: true, paused: false }
+    },
+  }
+  w.enter = (work) => withProtectedWrites(runtime, work)
+  const run = <T>(work: () => T) => withGitHub(w.github, () => withProtectedWrites(runtime, work))
+  return { w, state, runtime, logs, run }
+}
+
+test("직접 편집과 Draft 전환, 댓글, 훅 갱신과 자동 큐 발송은 매번 같은 커밋의 보호를 다시 본다", (t) => {
+  const { w, run, state, runtime } = world(t)
+  let launches = 0
+  runtime.launch = () => ({ ok: true, pid: ++launches })
+  run(() => {
+    const o = { cwd: w.repo }
+    const oid = String(w.pr(1).headRefOid)
+    const edit = () => github().pulls.edit(repo, 1, { body: "변경" }, o)
+    state.blocked.add(1)
+    for (const send of [
+      edit,
+      () => github().pulls.setDraft(repo, 1, true, o),
+      () => github().pulls.setDraft(repo, 1, false, o),
+      () => github().pulls.comment(repo, 1, "요청", o),
+      () => updateBranch(repo.slug, { number: 1, isDraft: false }, "merge-turn", { host: repo.host, expectedHead: oid }),
+      () => launchProtectedQueue([{ number: 1, head: oid }], [], 1),
+    ])
+      assert.throws(send, WriteHeld)
+    assert.equal(launches, 0)
+    assert.equal(w.calls("pulls.updateBranch").length, 0)
+    assert.equal(w.calls("pulls.edit").length, 0)
+    state.blocked.clear()
+    assert.ok(edit().ok)
+    assert.equal(w.calls("pulls.edit").length, 1)
+    assert.throws(edit, WriteHeld)
+  })
+})
+
+test("단건 머지는 목록 밖 보호 PR의 마지막 커밋이나 잘린 비교 결과를 만나면 요청하지 않는다", (t) => {
+  const { w, state, run } = world(t)
+  const merge = () => run(() => callMerge("1", "merge", String(w.pr(1).headRefOid)))
+  state.blocked.add(3)
+  state.indirect = true
+  assert.throws(merge, /pull\/3/)
+  state.indirect = false
+  state.short = true
+  assert.throws(merge, /커밋 목록/)
+  assert.equal(w.calls("pulls.merge").length, 0)
+  state.short = false
+  assert.ok(merge().ok)
+})
+
+test("접수 응답이 끊기면 새 요청 번호로 재시도해도 앞 요청의 결과만 읽는다", (t) => {
+  const { w, state, run } = world(t)
+  let sent = 0
+  w.github.pulls.edit = () => {
+    sent++
+    throw Error("단절")
+  }
+  const send = () => run(() => github().pulls.edit(repo, 1, { body: "수정" }, { cwd: w.repo }))
+  assert.throws(send, WriteHeld)
+  state.attempt++
+  assert.throws(send, WriteHeld)
+  assert.equal(sent, 1)
+  assert.equal(state.observed, 1)
+})
+
+test("묶음 큐가 목록 밖 보호 PR까지 머지할 때 최종 요청을 보류한다", async (t) => {
+  const { w, state, logs } = world(t)
+  state.blocked.add(3)
+  state.indirect = true
+  const r = await w.run("--batch", "1", "2")
+  assert.equal(w.opened.length, 1, r.text + logs)
+  assert.equal(w.calls("pulls.merge").length, 0, r.text)
+  assert.match(logs.join(" "), /pull\/3/)
+})
+
+test("묶음 큐에서 보호된 구성원을 빼고 남은 PR을 새로 합쳐 정상 머지한다", async (t) => {
+  const { w, state, logs } = world(t)
+  state.blocked.add(1)
+  const r = await w.run("--batch", "1", "2", "3")
+  assert.equal(w.pr(1).state, "OPEN")
+  assert.equal(w.pr(2).state, "MERGED", r.text + logs)
+  assert.equal(w.pr(3).state, "MERGED")
+})
+
+test("임시 PR에 보호를 켜면 재시도와 닫기, CI 취소 및 브랜치 삭제를 보류한다", async (t) => {
+  const { w, state, run } = world(t)
+  w.checks = () => {
+    state.blocked.add(4)
+    return PASSED
+  }
+  const r = await w.run("--batch", "1", "2")
+  assert.equal(w.opened.length, 1, r.text)
+  const n = w.opened[0]
+  assert.equal(n, 4)
+  const branch = String(w.pr(n).headRefName)
+  const o = { cwd: w.repo }
+  run(() => {
+    for (const send of [
+      () => github().checks.rerunFailed(repo, 12, o),
+      () => github().checks.cancelRun(repo, 12, o),
+      () => github().pulls.close(repo, n, o),
+      () => github().repos.deleteBatchBranch(repo, branch, o),
+    ])
+      assert.throws(send, WriteHeld)
+  })
+  assert.equal(w.calls("pulls.merge").length, 0)
+  assert.ok(w.batchBranches().includes(branch))
+})
+
+test("리뷰 회신 명령은 스레드 조회 뒤 보호가 켜지면 리뷰를 만들지 않는다", (t) => {
+  const { runtime, run, state, logs } = world(t)
+  let mutations = 0
+  runtime.review = (args) => {
+    const q = args.find((a) => a.startsWith("query=")) ?? ""
+    if (q.includes("mutation")) mutations++
+    state.blocked.add(1)
+    const node = q.includes("pullRequest {")
+      ? { pullRequest: { id: "pr", number: 1, url: "https://github.com/owner/repo/pull/1" }, comments: { nodes: [], pageInfo: { hasPreviousPage: false } } }
+      : { reviews: { nodes: [] } }
+    return [0, JSON.stringify({ data: { node } }), ""]
+  }
+  const status = run(() =>
+    reply(["--pr", "1", "-"], undefined, {
+      readStdin: () => JSON.stringify({ T1: "고쳤습니다." }),
+      runBatch: () => {
+        throw Error("중개 우회")
+      },
+      sleep: () => {},
+      writeErr: () => {},
+    }),
+  )
+  assert.equal(status, 1)
+  assert.equal(mutations, 0)
+  assert.match(logs.join(" "), /보호 켜짐/)
+})
+
+test("묶음을 다시 시작하면 중단 뒤 보호된 구성원을 빼고 새 임시 PR에서 검사한다", async (t) => {
+  const { w, state, logs } = world(t)
+  w.killAt((method, args) => method === "checks.rollup" && args[0] === String(w.opened[0]))
+  await w.run("--batch", "1", "2", "3")
+  const [record] = w.records()
+  assert.equal(record.phase, "checking")
+  state.blocked.add(1)
+  const result = await w.run("--batch-resume", record.id)
+  assert.equal(w.opened.length, 2, result.text + logs)
+  assert.equal(w.pr(1).state, "OPEN")
+  assert.equal(w.pr(2).state, "MERGED", result.text + logs)
+  assert.equal(w.pr(w.opened[0]).state, "CLOSED")
+})
+
+test("실패한 묶음의 재실행 직전에 구성원을 보호하면 이전 CI를 재실행하지 않고 나머지만 검사한다", async (t) => {
+  const { w, state, logs, runtime } = world(t)
+  w.checks = (_, i) => (i === 0 ? [{ ...PASSED[0], conclusion: "FAILURE", detailsUrl: "https://github.com/owner/repo/actions/runs/55/job/1" }] : PASSED)
+  const bind = runtime.bind
+  runtime.bind = (req) => {
+    if (req.kind === "rerun") state.blocked.add(1)
+    return bind(req)
+  }
+  const result = await w.run("--batch", "1", "2", "3")
+  assert.ok(state.blocked.has(1), result.text + logs)
+  assert.equal(w.calls("checks.rerunFailed").length, 0)
+  assert.equal(w.pr(1).state, "OPEN")
+  assert.equal(w.pr(2).state, "MERGED", result.text + logs)
+})
+
+test("묶음 머지 응답이 끊기면 다음 큐도 열린 상태만 보고 분할하거나 다시 보내지 않는다", async (t) => {
+  const { w, logs } = world(t)
+  let sent = 0
+  w.github.pulls.merge = () => {
+    sent++
+    throw Error("응답 단절")
+  }
+  const result = await w.run("--batch", "1", "2")
+  const [record] = w.records()
+  assert.equal(record?.phase, "merging", result.text + logs)
+  await w.run("--batch-resume", record.id)
+  assert.equal(w.records()[0]?.phase, "merging")
+  assert.equal(sent, 1)
+  assert.equal(w.opened.length, 1)
+})
+
+test("단건 큐는 보호된 PR을 건너뛰고 같은 큐의 다음 PR을 머지한다", async (t) => {
+  const { w, state, logs } = world(t)
+  for (const n of [1, 2]) w.pr(n).statusCheckRollup = PASSED
+  state.blocked.add(1)
+  const result = await w.run("--continue-on-hold", "1", "2")
+  assert.equal(w.pr(1).state, "OPEN")
+  assert.equal(w.pr(2).state, "MERGED", result.text + logs)
+  assert.equal(w.calls("pulls.merge").length, 1)
+})
+
+test("실패한 묶음의 분할 직전에 임시 PR을 보호하면 원래 묶음과 브랜치를 유지한다", async (t) => {
+  const { w, state, logs } = world(t)
+  w.checks = () => {
+    state.blocked.add(4)
+    return [{ ...PASSED[0], conclusion: "FAILURE" }]
+  }
+  const result = await w.run("--batch", "1", "2", "3")
+  assert.match(logs.join(" ") + result.text, /보호 켜짐/)
+  assert.equal(w.opened.length, 1)
+  assert.equal(w.records()[0]?.current?.pr, 4, result.text)
+  assert.equal(w.pr(4).state, "OPEN")
+  assert.equal(w.calls("pulls.close").length, 0)
+  assert.equal(w.calls("repos.deleteBatchBranch").length, 0)
+})
+
+test("계약을 합치는 중 보호가 켜지면 로컬 병합 결과를 푸시하지 않는다", async (t) => {
+  const { w, state, run } = world(t)
+  let diff = 0
+  const calls: string[][] = []
+  const target = { number: 1, branch: "feat/1", head: String(w.pr(1).headRefOid), base: "main", baseSha: w.remote("main") }
+  await assert.rejects(
+    run(() =>
+      withRun(
+        (argv) => {
+          calls.push(argv)
+          const stdout = argv.includes("diff") && diff++ === 0 ? "a.yml\n" : argv.includes("rev-parse") ? "a".repeat(40) : ""
+          return { code: argv.includes("merge") ? 1 : 0, stdout, stderr: "", timedOut: false }
+        },
+        () =>
+          mergeContracts(w.repo, target, { command: "merge-tool", paths: /yml$/ }, () => {
+            state.blocked.add(1)
+            return null
+          }),
+      ),
+    ),
+    WriteHeld,
+  )
+  assert.ok(calls.some((args) => args.includes("commit")))
+  assert.ok(!calls.some((args) => args.includes("push")))
+})
+
+test("머지 전 훅이 기준 브랜치 갱신을 요청한 사이 보호하면 갱신과 머지가 모두 멈춘다", async (t) => {
+  const { w, state, runtime } = world(t)
+  w.pr(1).statusCheckRollup = PASSED
+  w.hook("before-merge", () => {
+    throw Error("기존 훅을 직접 실행했다")
+  })
+  w.github.repos.behindBy = () => ({ ok: true, value: "1" })
+  runtime.beforeMerge = async () => {
+    state.blocked.add(1)
+    return { result: "update", durationMs: 1, code: 0, reason: "갱신 요청" }
+  }
+  const result = await w.run("1")
+  assert.ok(state.blocked.has(1), result.text)
+  assert.equal(w.calls("pulls.updateBranch").length, 0)
+  assert.equal(w.calls("pulls.merge").length, 0)
+})

@@ -4,6 +4,7 @@
 //   3. resumeBatch   꺼진 마무리를 다시 띄우고 남은 검사 순서를 steps/batch.ts 에 넘긴다. 검사 중이던 묶음 PR 은 openedPull 이 찾는다
 // 머지를 요청한 뒤 꺼진 묶음은 이 명령 없이도 다음에 도는 머지 큐가 뒤처리를 마저 한다(steps/batch-after.ts). 이 큐도 이어 가기 전에 같은 일을 먼저 한다.
 
+import { protectedRuntime } from "../../lib/pr/guarded-write.ts"
 import type { Batch, BatchPull } from "../../core/batches.schema.ts"
 import { leftPrs, memberOf, ownedElsewhere, resumable, stays } from "../../lib/queue/batch-state.ts"
 import { readBatch, withBatchLock } from "../../lib/queue/batch-store.ts"
@@ -88,6 +89,7 @@ export async function resumeBatch(stepContext: StepContext, state: StepState, id
 
 // 마무리가 머지를 기다리는 기한을 다시 재게 하고, 꺼진 마무리는 기록의 인자로 다시 띄운다. 처음부터 띄우지 않은 PR 은 그대로 둔다
 export async function keepFinishes(repo: string, id: string): Promise<void> {
+  if (protectedRuntime()) return
   for (const { pr, finishArgs } of readRecord(repo, id).members.filter((one) => stays(one) && one.finishSince !== null)) {
     const failed = await keepFinish(repo, String(pr), finishArgs)
     if (failed) out(`경고: ${pr} 마무리를 이어 가지 못했다: ${failed}. 머지된 뒤 직접 \`orch queue finish ${pr}\` 를 부른다`)

@@ -2,6 +2,7 @@
 // 머지 커밋을 PR 마다 두면 구성 PR 이 저마다 머지됨이 되고 `git revert -m 1 <그 머지 커밋>` 으로 PR 하나만 되돌릴 수 있다.
 // 작업 폴더를 만들지 않고 merge-tree 와 commit-tree 로 합친다. 체크아웃한 파일을 건드리지 않아 주 checkout 의 작업 중 변경과 부딪히지 않는다.
 
+import { guardedGit } from "../../lib/pr/guarded-write.ts"
 import { BATCH_BRANCH_PREFIX } from "../../core/batch.ts"
 import type { Batch, BatchPull } from "../../core/batches.schema.ts"
 import { callerGitSshEnv, git as gitIn } from "../../lib/git.ts"
@@ -80,7 +81,7 @@ export function pushBatch(state: StepState, id: string, prs: number[], made: Ext
   })
   const branch = saved.current?.branch ?? ""
   // 임시 커밋이라 저장소의 pre-push 훅을 돌리지 않는다. 검사는 묶음 PR 의 CI 가 한다
-  const pushed = git("-c", "core.hooksPath=/dev/null", "push", "-q", "origin", `${head}:refs/heads/${branch}`)
+  const pushed = guardedGit({ kind: "push", branch, oid: head }, () => git("-c", "core.hooksPath=/dev/null", "push", "-q", "origin", `${head}:refs/heads/${branch}`))
   if (pushed.code !== 0) stop(`묶음 임시 브랜치를 push 하지 못했다(${branch}): ${oneLine(pushed.stderr, 200)}`)
   return branch
 }

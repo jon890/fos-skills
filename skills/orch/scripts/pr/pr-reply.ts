@@ -18,6 +18,9 @@
 // 종료 코드: reply-batch 의 종료 코드를 그대로 낸다(0 성공, 1 GitHub 호출 실패, 2 사용법 오류, 3 확인이 필요해 멈췄다).
 // 이 명령의 인자가 틀리면 2, pr-review 스크립트를 찾지 못하면 3 이다.
 
+import { fingerprint } from "../lib/pr/guarded-port.ts"
+import { guarded, protectedRuntime, type WriteRuntime } from "../lib/pr/guarded-write.ts"
+import { checkBodies, loadMap, replyAsReview, type Gh } from "../../../pr-review/scripts/review_reply.ts"
 import { spawnSync } from "node:child_process"
 import { existsSync, readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
@@ -119,6 +122,39 @@ const realDeps: ReplyDeps = {
   writeErr: (text) => process.stderr.write(text),
 }
 
+// 별도 스크립트를 띄우면 요청 사이에 보호를 재검사할 수 없어 같은 회신 엔진에 중개 통로를 넘긴다.
+function protectedReply(runtime: WriteRuntime, args: string[], input: string | undefined): number {
+  const value = (name: string) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined)
+  const { repo } = runtime
+  const number = Number(value("--pr"))
+  const api = runtime.review
+  if (!api || (value("--repo") ?? repo.slug).toLowerCase() !== repo.slug.toLowerCase()) return 3
+  try {
+    const entries = loadMap(args.at(-1)!, () => input ?? "")
+    if (checkBodies(entries).length) return 3
+    const call: Gh = (argv) => {
+      const query = argv
+        .find((a) => a.startsWith("query="))
+        ?.slice(6)
+        .trimStart()
+      if (query?.startsWith("query") || argv[1]?.startsWith("repos/")) return api(argv)
+      return guarded(
+        { kind: "review", repo, number, detail: fingerprint(argv) },
+        () => api(argv),
+        ([code, out]) => {
+          if (code !== 0) return "unknown"
+          const response = JSON.parse(out)
+          return response.data && !response.errors ? "completed" : "unknown"
+        },
+      )
+    }
+    return replyAsReview(call, entries, { host: repo.host, repo: repo.slug, pr: number, dryRun: args.includes("--dry-run"), noFix: args.includes("--no-fix"), fixCommit: value("--fix-commit") })
+  } catch (error) {
+    runtime.report(String(error))
+    return 1
+  }
+}
+
 export function main(argv: string[], script = THREADS_SCRIPT, deps: ReplyDeps = realDeps): number {
   if (argv.length === 1 && (argv[0] === "--help" || argv[0] === "-h")) {
     console.log(renderHelp(PR_REPLY))
@@ -140,6 +176,8 @@ export function main(argv: string[], script = THREADS_SCRIPT, deps: ReplyDeps = 
   }
   const pr = args[args.indexOf("--pr") + 1]
   const input = args.at(-1) === "-" ? deps.readStdin() : undefined
+  const runtime = protectedRuntime()
+  if (runtime) return protectedReply(runtime, args, input)
   for (let retry = 0; ; retry++) {
     const done = deps.runBatch([script, ...args], input)
     if (done.stderr) deps.writeErr(done.stderr)
