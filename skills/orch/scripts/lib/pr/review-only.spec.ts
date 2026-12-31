@@ -200,6 +200,16 @@ test("여러 열린 후보는 명시한 번호가 있을 때만 연결한다", (
   })
 })
 
+test("이전 연결을 잃고 새 PR이 보호되면 브랜치만 보호하고 이전 PR 주소는 비운다", () => {
+  const next = row(2, { labels: page([label]) })
+  const memory = new MemoryGitHub({ protection: (_, q) => (q.kind === "source" ? source : q.kind === "branch" ? data({ pullRequests: page([next]) }) : data({ p2: next })) })
+  const result = withGitHub(memory, () => lookupBranch(".", { ...target, linked: true }))
+  assert.equal(result.branch.status, "켜짐")
+  assert.equal(result.branch.url, next.url)
+  assert.equal(result.pr?.status, "확인 불가")
+  assert.equal(result.pr?.url, undefined)
+})
+
 test("이전 연결의 번호를 잃었으면 같은 브랜치의 새 PR에 연결하지 않는다", () => {
   const memory = new MemoryGitHub({ protection: (_, q) => (q.kind === "source" ? source : q.kind === "branch" ? data({ pullRequests: page([row(2)]) }) : data({ p2: row(2) })) })
   const result = withGitHub(memory, () => lookupBranch(".", { ...target, linked: true }))

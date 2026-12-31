@@ -36,7 +36,7 @@ export function decideBranch(target: Target, facts: Findings): { pr: Protection 
   const missing = (target.linked && target.number === undefined) || (target.number !== undefined && !candidates.length)
   const unresolved = facts.incomplete ?? (candidates.length > 1 ? "열린 PR이 여럿이다" : missing ? "기존 PR 연결을 확인하지 못했다" : undefined)
   const direct = candidates.length === 1 ? protectedPr(candidates[0]) : null
-  const pr = direct?.status === "켜짐" || (target.number !== undefined && direct) ? direct : unresolved ? unknownProtection(unresolved) : direct
+  const pr = unresolved && !(target.number !== undefined && direct) ? unknownProtection(unresolved) : direct
   const branch = on ?? (unresolved ? unknownProtection(unresolved) : (known.find((p) => p.status === "확인 불가") ?? { status: "꺼짐" }))
   return { pr, branch }
 }
