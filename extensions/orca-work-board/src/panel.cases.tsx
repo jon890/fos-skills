@@ -277,3 +277,30 @@ for (const status of ["uncertain", "missing"] as const)
       await view.unmount()
     })
   }
+
+test("다른 창의 확정 실패가 늦게 도착하면 둘째 창의 초안을 살리고 원래 답변 번호로만 재시도한다", async () => {
+  const fake = fakePanel()
+  fake.on((c) => (c.verb === "reply" ? "failed" : "running"))
+  const view = await mount(panel, { host: fake.host })
+  await view.select({ label: "저장소" }, "가")
+  await view.type({ label: "가 · 답변" }, "같은 답")
+  await view.press({ text: "답변 보내기" })
+  assert.ok(!view.find({ text: "답변 보내기" }))
+  const first = fake.actions[0]
+  assert.ok(first.verb === "reply")
+  const prior = { card: first.input.card, id: "첫 창 번호", attempt: "첫 창 시도", state: "failed" as const, reason: "실패" }
+  fake.results.replies = [prior]
+  await view.post("board.changed", null)
+  assert.ok(JSON.stringify(view.tree()).includes("같은 답"))
+  assert.equal(fake.actions.filter((c) => c.verb === "reply").length, 1)
+  fake.on(() => "uncertain")
+  await view.press({ text: "답변 다시 보내기" })
+  const retry = fake.actions.filter((c) => c.verb === "reply")[1]
+  assert.equal(retry.input.id, prior.id)
+  assert.notEqual(retry.input.attempt, first.input.attempt)
+  assert.equal(retry.input.body, "같은 답")
+  await view.post("board.changed", null)
+  assert.ok(!view.find({ text: "답변 다시 보내기" }))
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})

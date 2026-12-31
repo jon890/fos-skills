@@ -189,3 +189,39 @@ test("예약 실행이 적은 회차에서 진행 단계와 실패한 대상의 
   assert.equal(failed?.failed, true)
   assert.match(failed?.line.detail ?? "", /example\/app#1 · 실패 · 권한 없음 · 마지막 확인 .*31.*1:40/)
 })
+
+test("두 창이 같은 질문에 같은 답을 보내면 앞선 확정 실패를 돌려주고 원래 번호로만 재시도한다", async (t) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "panel-answer-")))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  mkdirSync(join(root, ".git"))
+  mkdirSync(join(root, ".orch/state"), { recursive: true })
+  const { target, ref, inspect } = await fixture(root)
+  const question = { id: "q", type: "question", run_id: "main", to_handle: "run:main", from_handle: "dispatch:d", thread_id: "q", body: "결정: 진행할까요?", payload: {} }
+  let sends = 0
+  const runner = repoGit(
+    fakePs((args) => {
+      const ok = (result: unknown) => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: "", timedOut: false })
+      if (args.includes("run-list")) return ok({ runs: [{ id: "main", coordinator_handle: "sender" }] })
+      if (args[1] === "terminal") return ok({ terminals: [{ handle: "sender", connected: true, agentIdentity: "codex" }] })
+      if (args.includes("worker-list")) return ok({ workers: [{ dispatchId: "d", dispatchStatus: "running", resource: { worktreeId: "id::" + root } }] })
+      if (args.includes("inbox")) return ok({ messages: args.includes("run:main") ? [question] : [] })
+      assert.ok(args.includes("send"), args.join(" "))
+      assert.equal(args[args.indexOf("--to") + 1], "run:main")
+      assert.equal(args[args.indexOf("--from") + 1], "run:main")
+      sends++
+      if (sends === 1) return { code: 1, stdout: JSON.stringify({ ok: false, error: { code: "x", message: "offline" } }), stderr: "", timedOut: false }
+      return ok({ message: { id: "receipt" } })
+    }),
+  )
+  await withRun(panelRunner(runner, true), async () => {
+    const [{ card }] = questions(root, "main")
+    const input = { ...ref, card, id: crypto.randomUUID(), attempt: crypto.randomUUID(), body: "진행" }
+    const reply = { verb: "reply" as const, input }
+    assert.equal(await executeAction(target, reply, inspect), "failed")
+    const other = { ...input, id: crypto.randomUUID(), attempt: crypto.randomUUID() }
+    assert.equal(await executeAction(target, { verb: "reply", input: other }, inspect), "failed")
+    assert.equal(sends, 1)
+    assert.equal(await executeAction(target, { verb: "reply", input: { ...other, id: input.id, attempt: crypto.randomUUID() } }, inspect), "saved")
+    assert.equal(sends, 2)
+  })
+})

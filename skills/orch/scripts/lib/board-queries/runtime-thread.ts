@@ -242,7 +242,8 @@ export async function executeAction(target: RuntimeTarget, action: Action, inspe
   }
   if (action.verb === "reply") {
     const answer = await runtimeReplies(repos, inspect).send(action.input)
-    return answer.ok ? "saved" : answer.kind
+    if (!answer.ok) return answer.kind
+    return answer.receipt.state === "failed" ? "failed" : "saved"
   }
   const requests = runtimeRequests(repos, undefined, inspect)
   let answer = await requests.send(action.input)

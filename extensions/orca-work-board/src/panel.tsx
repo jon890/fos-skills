@@ -18,6 +18,7 @@ const messages: Record<Outcome, string> = {
   denied: "권한을 확인하세요.",
   running: "처리 중입니다.",
   saved: "처리 결과를 확인합니다.",
+  failed: "실패한 답변의 전송 번호를 확인합니다.",
   invalid: "입력 내용과 길이를 확인하세요.",
   conflict: "먼저 보낸 내용이 있습니다. 내역을 확인하세요.",
   closed: "질문이 닫혔거나 반장이 바뀌었습니다.",
@@ -37,7 +38,7 @@ function slot(key: string, card?: Question | string) {
 }
 
 function awaitingHistory(status: Outcome) {
-  return status === "running" || status === "uncertain" || status === "missing" || status === "saved"
+  return status === "running" || status === "uncertain" || status === "missing" || status === "failed" || status === "saved"
 }
 
 function panelControls(board: ReturnType<typeof boardWindow<string>>, signal: AbortSignal) {
@@ -70,13 +71,20 @@ function panelControls(board: ReturnType<typeof boardWindow<string>>, signal: Ab
           jobs.delete(name)
         }
       } else if (action.verb === "reply") {
-        if (results.replies?.some((r) => r.attempt === action.input.attempt)) jobs.delete(name)
+        const { card, attempt } = action.input
+        const receipt = results.replies?.find((r) => r.card.origin === card.origin && r.card.id === card.id)
+        if (receipt?.attempt === attempt) jobs.delete(name)
+        else if (status === "failed" && receipt?.state === "failed") {
+          // 같은 답을 먼저 보낸 창의 확정 실패만 인계한다. 이전 실패 이력만 보고 진행 중인 시도를 풀지 않는다.
+          board.state().release(card, attempt)
+          jobs.delete(name)
+        }
       } else if (status === "saved") jobs.delete(name)
     }
   }
   async function poll(key: string) {
     for (const job of jobs.values()) {
-      if (job.action.input.key !== key || !awaitingHistory(job.status) || job.status === "saved") continue
+      if (job.action.input.key !== key || !awaitingHistory(job.status) || job.status === "saved" || job.status === "failed") continue
       const previous = job.status
       const status = await plugin.request("board.action", { verb: "status", id: jobId(job.action) })
       if (job.status === previous) job.status = status
