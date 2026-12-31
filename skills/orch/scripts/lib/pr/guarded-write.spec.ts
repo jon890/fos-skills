@@ -1,3 +1,4 @@
+import { host as replyHost } from "../../../../pr-review/scripts/io.ts"
 import { writeFileSync } from "node:fs"
 import { withOutside } from "../github/outside.ts"
 import { mergeContracts } from "./contract-merge.ts"
@@ -563,4 +564,20 @@ test("회신 파일 오류는 사용법 오류로, 본문 참조는 해당 줄�
   assert.equal(submit(), 3)
   assert.match(messages.join(" "), /T1.*1/)
   assert.equal(state.observed, 0)
+})
+
+test("저장소를 지정해도 로그인 호스트와 원격 주소를 확인하지 못하면 회신 사용법 오류로 끝난다", (t) => {
+  const { w } = world(t)
+  const file = join(w.dir, "host-map.json")
+  writeFileSync(file, JSON.stringify({ T1: "수정했습니다." }))
+  const previous = process.env.GH_HOST
+  delete process.env.GH_HOST
+  t.mock.method(replyHost, "spawn", () => ({ code: 1, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) }))
+  try {
+    const status = withGitHub(w.github, () => reply(["--repo", "other/project", "--pr", "1", file]))
+    assert.equal(status, 2)
+    assert.equal(w.github.calls.length, 0)
+  } finally {
+    if (previous !== undefined) process.env.GH_HOST = previous
+  }
 })

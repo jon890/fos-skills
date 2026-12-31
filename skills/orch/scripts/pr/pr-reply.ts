@@ -20,7 +20,7 @@
 
 import { fingerprint } from "../lib/pr/guarded-port.ts"
 import { guarded, protectedRuntime, type WriteRuntime } from "../lib/pr/guarded-write.ts"
-import { resolveHost } from "../../../pr-review/scripts/gh_host.ts"
+import { HostError, resolveHost } from "../../../pr-review/scripts/gh_host.ts"
 import { MapError, checkBodies, loadMap, replyAsReview, type Gh } from "../../../pr-review/scripts/review_reply.ts"
 import { outside } from "../lib/github/outside.ts"
 import { github } from "../lib/github/port.ts"
@@ -185,7 +185,7 @@ function protectedReply(args: string[], input: string | undefined, report: Write
     }
     return replyAsReview(call, entries, { host: repo.host, repo: repo.slug, pr: number, dryRun: args.includes("--dry-run"), noFix: args.includes("--no-fix"), fixCommit: value("--fix-commit") })
   } catch (error) {
-    if (error instanceof MapError) {
+    if (error instanceof MapError || error instanceof HostError) {
       report("orch pr reply: " + error.message)
       return 2
     }
