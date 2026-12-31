@@ -948,7 +948,9 @@ async function tryRecord(repo: string, pr: number, outcome: Outcome, options: Co
 
 const oneLine = (e: unknown) => String(e instanceof Error ? e.message : e).replace(/\s+/g, " ")
 
-export async function recordRouting(repo: string, pr: number, outcome: Outcome, proof?: RoutingProof, round = proof?.round): Promise<void> {
+export async function recordRouting(repo: string, pr: number, outcome: Outcome, proof?: RoutingProof, round: string | null | undefined = proof?.round): Promise<void> {
+  // 마무리가 시작 표시만 남겼으면 뒤에 시작한 회차와 구별할 수 없어 보호가 끝난 뒤 정리에 맡긴다.
+  if (round === null) return
   const guard = round ? { pr, allowed: () => currentRound(repo, pr) === round && !routingPending(repo, pr) } : undefined
   const error = await tryRecord(repo, pr, outcome, { proof, guard })
   if (!error) return

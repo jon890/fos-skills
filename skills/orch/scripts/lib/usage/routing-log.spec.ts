@@ -2265,3 +2265,18 @@ test("Claude 손자 세션 파일이 빠지거나 연결이 겹치면 이력을 
   await sweepRouting(f.dir, mergedTime + 180000)
   assert.equal(f.rows()[0].tokens?.input, 9)
 })
+
+test("시작 표시만 남긴 회차가 새 회차의 이력을 선점하지 않고 새 회차만 한 줄을 기록한다", async () => {
+  finishStartedAt(mergedTime)
+  const first = recordRouting(f.dir, 7, "merged", undefined, null)
+  prepareRound(false)
+  sessionOf()
+  await first
+  assert.deepEqual(f.rows(), [])
+  await recordRouting(f.dir, 7, "merged", proof)
+  await recordRouting(f.dir, 7, "merged", proof)
+  assert.deepEqual(
+    f.rows().map((row) => row.tokens?.input),
+    [17],
+  )
+})

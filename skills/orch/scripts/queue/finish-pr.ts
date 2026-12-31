@@ -1169,7 +1169,7 @@ async function finish(args: Args, repo: string, claim: Claim | null, round: Rout
   const worker = worktree ? await prWorker(args, worktree, !!(claim && round && url && merge)) : null
   const ended = worktree && worker ? await tellMerged(args, worktree, merge, worker) : null
   const proof = worker?.single ? routingProof(round, claim, url, merge, ended) : undefined
-  await recordRouting(repo, Number(args.pr), "merged", proof, round?.round)
+  await recordRouting(repo, Number(args.pr), "merged", proof, round?.round ?? null)
   const holdBoard = !merged.fork && boardProblem === null && holdBoardOnHookFailure(args, repo, branch, worktree)
   const problems: string[] = []
   let handoffProblem = false
