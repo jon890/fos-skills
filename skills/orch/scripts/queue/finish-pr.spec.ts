@@ -3879,6 +3879,30 @@ describe("finish-pr 머지 알림", { concurrency: 4 }, () => {
     })
   }
 
+  test("이력 잠금을 읽지 못해도 정리와 배포 확인을 마친다", async (t) => {
+    const c = setup(t)
+    c.state.routing = {
+      number: 77,
+      url: "https://git.example.com/owner/repo/pull/77",
+      headRefName: "feat/x",
+      headRefOid: "head",
+      state: "MERGED",
+      createdAt: "2026-11-06T01:10:00Z",
+      mergedAt: "2026-11-06T02:00:00Z",
+      closedAt: null,
+    }
+    const state = join(c.repo, ".orch/state")
+    mkdirSync(join(state, "routing-log.lock"), { recursive: true })
+    writeFileSync(join(state, "launch-history.jsonl"), JSON.stringify({ dispatch: "ctx_w", at: "2026-11-06T01:00:00Z", worktree: c.wt, branch: "feat/x" }) + "\n")
+    const r = await c.finish(["--pid-file", join(c.tmp, "finish-77.pid"), "--complete", ...DEPLOY], { ORCA_USAGE_DIR: join(c.tmp, "missing-usage") })
+    assert.equal(r.code, 0, both(r))
+    has(r.stderr, "ROUTING-LOG-FAIL 77")
+    has(r.stderr, "EISDIR")
+    has(r.stdout, "배포 성공")
+    assert.equal(existsSync(c.wt), false)
+    assert.equal(lastLine(r), "FINISH-DONE")
+  })
+
   test("routing 기록 쓰기가 실패해도 worker 정리를 마친다", async (t) => {
     const c = setup(t)
     mkdirSync(join(c.repo, ".orch/state/routing-log.jsonl"), { recursive: true })
