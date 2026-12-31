@@ -70,7 +70,14 @@ test("기존 창처럼 승인과 겹치는 직접 단계는 한 번만 보이고
   for (const dir of [".git", ".orch/state"]) mkdirSync(join(root, dir), { recursive: true })
   const file = join(root, ".orch/board.json")
   const items = [
-    { id: "later", title: "나중", priority: 3, status: "doing" },
+    {
+      id: "later",
+      title: "나중",
+      priority: 3,
+      status: "doing",
+      details: ["✓ 1. 기능 spec", "2. 기능 implementation", "3. 배포 확인"],
+      "pr-rows": [{ id: "r1", number: 1, name: "조회 연결", status: "계획 전", prs: [], after: [], requirements: [], wait: "확인" }],
+    },
     {
       id: "work",
       title: "작업",
@@ -169,6 +176,7 @@ test("기존 창처럼 승인과 겹치는 직접 단계는 한 번만 보이고
   waiting = true
   assert.equal(view.history[4].detail.match(/로그인/g)?.length, 1)
   assert.match(view.history[0].detail, /후속/)
+  assert.match(view.history[2].detail, /1\/3[\s\S]*기능 spec[\s\S]*PR1 조회 연결 · 계획 전 · 기다림: 확인[\s\S]*배포 확인/)
   const changed = await runView()
   assert.equal(changed.history[0].title, "작업")
   assert.match(changed.history[0].detail, /답 기다림/)

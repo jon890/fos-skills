@@ -3,11 +3,12 @@ import { join, sep } from "node:path"
 import { parentPort, workerData } from "node:worker_threads"
 import { activityPrRows } from "../../../../../modules/work-board/pulls.ts"
 import { byPriority, sortBoardItems } from "../../../../../modules/work-board/priority.ts"
-import { parseStep, stepRows, waitReasons } from "../../../../../modules/work-board/wait-reasons.ts"
+import { prRowsAfter, parseStep, stepRows, waitReasons } from "../../../../../modules/work-board/wait-reasons.ts"
 import { manualDecisions, userSteps } from "../../../../../modules/work-board/attention.ts"
 import { withGitExec } from "../../../../../modules/kit/git-exec.ts"
 import { boardActivity } from "../../../../../modules/work-board/activity.ts"
-import { prRowsOf } from "../../../../../modules/work-board/pr-rows.ts"
+import { progressOf } from "../../../../../modules/work-board/ops.ts"
+import { rowViews, rowPaneText, prRowsOf } from "../../../../../modules/work-board/pr-rows.ts"
 import { readBoard } from "../../../../../modules/work-board/store.ts"
 import { boardOwner, boardPath, approvalRoot } from "../../lib/board/board-file.ts"
 import { itemSteps } from "../../lib/board/board.ts"
@@ -195,14 +196,29 @@ export async function boardView(
           const activity = activityLabel(view.rows.get(row.id))
           return activity && prs.includes(number) && prRows.filter((other) => other.open && other.prs.includes(number)).length === 1 ? [{ number, activity }] : []
         })
+        const lines = steps.map((row, index) => ({ text: show(row.text), state: row.state, activity: activityLabel(view.steps.get(index)) }))
+        if (panel) {
+          const planned = rowViews(item).map((line) => {
+            if (line.kind === "merged-group") return { text: show(line.text), state: "done", activity: undefined }
+            const row = line.row
+            const status = activityLabel(view.rows.get(row.id))
+            const visible = row.status === "작업 중" ? { ...row, status: status === "working" ? "작업 중" : "배정" } : row
+            return {
+              text: show(rowPaneText(visible)),
+              state: row.status === "머지됨" ? "done" : row.status === "차례 전" ? "todo" : "now",
+              activity: row.status === "작업 중" && status === "working" ? undefined : status,
+            }
+          })
+          lines.splice(prRowsAfter(steps) + 1, 0, ...planned)
+        }
         return {
           id: show(item.id),
           title: show(item.title) || show(item.id),
           status: running.has(item.id) ? "doing" : show(item.status),
           priority: typeof item.priority === "number" ? item.priority : undefined,
-          progress: show(item.progress),
+          progress: panel ? (progressOf(item)?.join("/") ?? show(item.progress)) : show(item.progress),
           working: view.active || undefined,
-          steps: steps.map((row, index) => ({ text: show(row.text), state: row.state, activity: activityLabel(view.steps.get(index)) })),
+          steps: lines,
           workers: workers.map((row) => ({
             name: show(row.worktree),
             role: show(row.role),

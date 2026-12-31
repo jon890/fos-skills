@@ -236,3 +236,10 @@ export function groupCauses(causes, root = "") {
 export function waitCauseGroups(causes, root = "") {
   return groupCauses(causes, root).filter((group) => group.items > 1)
 }
+
+// PR 줄을 끼울 자리. 스펙과 설계 단계 줄 가운데 마지막 줄의 순서다(stepRows 의 인덱스). 없으면 -1 이라 맨 앞이다
+const DESIGN_STAGE = /^\d+[.)]?\s+(?:\[[^\]]*\]\s+)?기능 (?:spec|technical-design)(?:\s|:|$)/
+
+export function prRowsAfter(rows) {
+  return rows.reduce((last, row, at) => (row.step && DESIGN_STAGE.test(stepBody(row.text)) ? at : last), -1)
+}

@@ -68,13 +68,13 @@ import { linkedPrStatus, uniquePrRefs } from "../../../modules/work-board/pr-sta
 import { compareFosPluginVersions } from "../../../modules/kit/fos-plugin-version.ts"
 import { boardFormatProblem } from "../../../modules/work-board/format.ts"
 import { itemById } from "../../../skills/orch/scripts/core/board-details.ts"
-import { normalizeLines, openPrRowTexts, parseStep, stepBody, stepPrNumbers, stepProgress, stepRows, stepRowsWithRaw, waitCauseGroups, waitCauses, waitReasons } from "./wait-reasons.js"
+import { normalizeLines, openPrRowTexts, parseStep, prRowsAfter, stepBody, stepPrNumbers, stepProgress, stepRows, stepRowsWithRaw, waitCauseGroups, waitCauses, waitReasons } from "./wait-reasons.js"
 import { requestView } from "./request-tag.js"
 import { PR_MS, createNetworkPoll } from "./network-poll.js"
 import { comparedHere, failedToast, refreshLine, refreshToast } from "./refresh-line.js"
 import { updateSchedules, visibleSchedules, sortSchedules, scheduleDays, scheduleParts, scheduleDetail, scheduleSoon } from "./schedules.js"
 // 단계 줄과 대기 사유는 wait-reasons.js 가 갖는다. 이 창의 이름으로 불러 쓰던 곳(테스트, orch 훅)을 위해 다시 내보낸다
-export { openPrRowTexts, parseStep, stepBody, stepProgress, stepRows, waitReasons } from "./wait-reasons.js"
+export { openPrRowTexts, parseStep, prRowsAfter, stepBody, stepProgress, stepRows, waitReasons } from "./wait-reasons.js"
 /** @typedef {import('../../../types/index.d.ts').BoardSchedule} BoardSchedule */
 
 // 저장소의 작업 현황을 창과 상태 줄에 보여 준다.
@@ -540,13 +540,6 @@ export function prRowLines(item) {
       ? { key: "merged", id: null, text: view.text, state: "done" }
       : { key: view.row.id, id: view.row.id, text: rowPaneText(view.row), state: rowMerged(view.row) ? "done" : view.row.status === "차례 전" ? "todo" : "now" },
   )
-}
-
-// PR 줄을 끼울 자리. 스펙과 설계 단계 줄 가운데 마지막 줄의 순서다(stepRows 의 인덱스). 없으면 -1 이라 맨 앞이다
-const DESIGN_STAGE = /^\d+[.)]?\s+(?:\[[^\]]*\]\s+)?기능 (?:spec|technical-design)(?:\s|:|$)/
-
-export function prRowsAfter(rows) {
-  return rows.reduce((last, row, at) => (row.step && DESIGN_STAGE.test(stepBody(row.text)) ? at : last), -1)
 }
 
 // 진행 중 항목들의 끝낸 단계 합과 전체 단계 합. missing 은 진행률이 없는 진행 중 항목 수다
