@@ -3,10 +3,13 @@
 //   bin/approvals.ts 는 main 을 내보내지 않고 읽힐 때 process.argv 로 한 번 돈다. 그래서 호출마다 쿼리를 바꾼 주소로 다시 읽는다
 // orca 는 아래 규칙 가짜가, 저장소 위치를 묻는 git 은 repoGit 이 답한다(`.git` 폴더 하나로 저장소)
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, realpathSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
+import fs, { existsSync } from "node:fs"
+import { syncBuiltinESMExports } from "node:module"
+import { registerRun, unregisterRun } from "../coordinator/loop.ts"
 import { applyAdd, emptyFile } from "../../core/approvals.ts"
 import type { ApprovalFile } from "../../core/approvals.ts"
 import { inProcess } from "../../../tests/helpers/in-process.ts"
@@ -23,8 +26,8 @@ const loads = { count: 0 }
 const envelope = (result: unknown) => JSON.stringify({ ok: true, result })
 const workers = (handles: string[] = []) => envelope({ workers: handles.map((agentTerminalHandle) => ({ agentTerminalHandle, dispatchId: "d" })), scope: { source: "all" }, page: {} })
 
-function fixture(rules: Rule[]) {
-  const root = mkdtempSync(join(tmpdir(), "approvals-bin-"))
+function fixture(rules: Rule[], active = true) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "approvals-bin-")))
   mkdirSync(join(root, ".git"))
   const calls: { argv: string[] }[] = []
   const fake = { calls: () => calls }
@@ -32,6 +35,10 @@ function fixture(rules: Rule[]) {
     if (argv[0] !== ORCA) return repoGit(refuse)(argv, opts)
     const args = argv.slice(1)
     calls.push({ argv: args })
+    if (args[0] === "repo" && args.includes("list")) return { code: 0, stdout: envelope({ repos: [{ path: root }] }), stderr: "", timedOut: false }
+    if (args[0] === "terminal" && args.includes("list")) return { code: 0, stdout: envelope({ terminals: [{ handle: "term_c", agentIdentity: "codex" }] }), stderr: "", timedOut: false }
+    if (args.includes("run-list") && !rules.some((r) => r.args?.includes("run-list")))
+      return { code: 0, stdout: envelope({ runs: [{ id: "R", coordinator_handle: "term_c" }] }), stderr: "", timedOut: false }
     const rule = rules.find((r) => !r.args || r.args.every((a) => args.includes(a))) ?? {}
     return { code: rule.code ?? 0, stdout: rule.stdout ?? "", stderr: rule.stderr ?? "", timedOut: false }
   }
@@ -58,6 +65,7 @@ function fixture(rules: Rule[]) {
   const run = async (args: string[], terminal: string | null = "term_c") => {
     const env = { ORCH_DIR: join(root, ".orch"), ORCA, ORCA_TERMINAL_HANDLE: terminal ?? undefined }
     const action = async () => {
+      registerRun(root, active ? "R" : "other", null, false, "term_c")
       const argv = process.argv
       process.argv = [argv[0], "approvals.ts", ...args]
       try {
@@ -199,6 +207,107 @@ test("press: worker 터미널은 종료 코드 1 이고 기록이 그대로다",
     assert.equal(r.code, 1)
     assert.match(r.err, /worker 터미널/)
     assert.equal(f.read().entries[0].state, "open")
+  } finally {
+    f.clean()
+  }
+})
+
+test("창에서 직접 누르지 않았거나 필수 원문이 없으면 승인 기록과 신호가 남지 않는다", async () => {
+  const f = fixture([{ args: ["send"], stdout: SENT }, { stdout: workers() }])
+  try {
+    for (const origin of ["plugin", "person"]) {
+      const result = await f.run(["press", "demo", "1", "approve", "--origin", origin, "--repo", f.root])
+      assert.equal(result.code, 1)
+      assert.match(result.err, origin === "plugin" ? /직접/ : /시안|원문|승인 기록/)
+    }
+    assert.equal(f.read().entries[0].state, "open")
+    assert.equal(sends(f).length, 0)
+  } finally {
+    f.clean()
+  }
+})
+
+test("창에서 비교한 시안이 변조되면 거절하고 원문을 복원해도 두 창의 첫 답만 보낸다", async () => {
+  const { previewSha } = await import("../board/approvals.ts")
+  const f = fixture([{ args: ["send"], stdout: SENT }, { stdout: workers() }])
+  try {
+    const dir = join(f.root, ".orch/previews/demo")
+    mkdirSync(dir, { recursive: true })
+    const file = join(dir, "body.md")
+    const body = "# 변경 전\n배송\n# 변경 후\n당일 배송"
+    writeFileSync(file, body)
+    const sha = previewSha(file)!
+    const data = f.read()
+    data.entries[0].preview = { path: file, sha256: sha }
+    writeFileSync(f.file, JSON.stringify(data))
+    const target = ["--repo", f.root, "--file", f.file]
+    const result = await f.run(["preview", "demo", "1", ...target])
+    assert.equal(result.code, 0, result.err)
+    assert.equal(JSON.parse(result.out).after, "당일 배송")
+    const press = (action: string) => f.run(["press", "demo", "1", action, "--origin", "engine", ...target, "--sha", sha])
+    writeFileSync(file, "다른 글")
+    assert.equal((await press("approve")).code, 1)
+    assert.equal(f.read().entries[0].state, "open")
+    writeFileSync(file, body)
+    const accepted = await press("approve")
+    assert.equal(accepted.code, 0, accepted.err)
+    assert.equal((await press("decline")).code, 1)
+    assert.equal(sends(f).length, 1)
+  } finally {
+    f.clean()
+  }
+})
+
+test("다른 메인만 남으면 예전 카드의 답을 기록하거나 보내지 않는다", async () => {
+  const f = fixture([{ args: ["send"], stdout: SENT }, { stdout: workers() }], false)
+  try {
+    const result = await f.run(["press", "demo", "1", "decline", "--origin", "person", "--repo", f.root])
+    assert.equal(result.code, 1)
+    assert.equal(f.read().entries[0].state, "open")
+    assert.equal(sends(f).length, 0)
+  } finally {
+    f.clean()
+  }
+})
+
+test("승인 파일 잠금을 얻는 사이 원래 실행이 해제되면 답을 저장하지 않는다", async (t) => {
+  const f = fixture([{ args: ["send"], stdout: SENT }, { stdout: workers() }])
+  let removed = false
+  const read = fs.readFileSync
+  const mock = t.mock.method(fs, "readFileSync", function (file, ...args) {
+    if (!removed && file === f.file && existsSync(f.file + ".lock")) {
+      removed = true
+      unregisterRun(f.root, "R")
+    }
+    return read(file, ...args)
+  })
+  syncBuiltinESMExports()
+  try {
+    const result = await f.run(["press", "demo", "1", "decline", "--origin", "person", "--repo", f.root])
+    assert.ok(removed)
+    assert.equal(result.code, 1)
+    assert.equal(f.read().entries[0].state, "open")
+    assert.equal(sends(f).length, 0)
+  } finally {
+    mock.mock.restore()
+    syncBuiltinESMExports()
+    f.clean()
+  }
+})
+
+test("다른 창의 수정 신호는 같은 카드와 누름 번호가 수신함에 있을 때만 전달을 확인한다", async () => {
+  const inbox = { args: ["inbox"], stdout: envelope({ messages: [] }) }
+  const f = fixture([inbox, { args: ["send"], stdout: SENT }, { stdout: workers() }])
+  try {
+    const target = ["--repo", f.root, "--file", f.file]
+    assert.equal((await f.run(["press", "demo", "1", "revise", "--note=고침", "--origin", "engine", ...target])).code, 0)
+    const read = async () => JSON.parse((await f.run(["receipt", "demo", "1", ...target])).out)
+    assert.deepEqual(await read(), { confirmed: false })
+    const args = sends(f)[0].argv
+    const value = (key) => args[args.indexOf(key) + 1]
+    inbox.stdout = envelope({ messages: [{ id: "msg_1", type: "status", subject: value("--subject"), from_handle: "human", to_handle: "run:R", payload: value("--payload") }] })
+    assert.deepEqual(await read(), { confirmed: true })
+    assert.equal(sends(f).length, 1)
   } finally {
     f.clean()
   }

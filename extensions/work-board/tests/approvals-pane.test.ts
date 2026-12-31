@@ -69,6 +69,7 @@ async function start(
       // selves 는 부를 때마다 앞에서 하나씩 쓰고, 마지막 것은 계속 쓴다
       const self = opts.selves ? (opts.selves.length > 1 ? opts.selves.shift() : opts.selves[0]) : opts.self
       if (verb === "self") return { value: opts.selfResult ?? { exitCode: 0, stdout: JSON.stringify(self ?? { terminal: "term_c", worker: false }) + "\n", stderr: "" } }
+      if (verb === "preview") return { value: { exitCode: 0, stdout: JSON.stringify({ canApprove: true, kind: "new", after: "원문" }), stderr: "" } }
       if (verb === "press") return { value: (opts.press ?? (() => ({ exitCode: 0, stdout: "PRESS-OK msg_1\n", stderr: "" })))(e.argv) }
     }
     return { value: { exitCode: 1, stdout: "", stderr: "없음" } }
@@ -238,7 +239,7 @@ test("「승인」 을 누르면 press 를 부르고 성공하면 상자에서 �
   })
   const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
   await ui.press({ key: "approval:post-1:3:approve" })
-  expect(presses(h.calls)).toEqual([["press", "post-1", "3", "approve", "--origin", "engine", "--repo", "/repo"]])
+  expect(presses(h.calls)).toEqual([["press", "post-1", "3", "approve", "--origin", "engine", "--repo", "/repo", "--file", APPROVALS, "--sha", "x"]])
   expect(h.toasts).toContain("승인을 보내는 중이에요: 361 마무리 댓글 등록")
   expect(h.toasts).toContain("승인을 보냈어요: 361 마무리 댓글 등록")
   expect(await ui.find({ type: "Button", key: "approval:post-1:3:approve" })).toBeFalsy()
@@ -283,7 +284,7 @@ test("「고쳐 달라」 는 글칸을 열고, 빈 글은 아무것도 부르�
   expect(presses(h.calls)).toEqual([])
   expect(await ui.find({ type: "Input", key: "approval-note:post-1:3" })).toBeTruthy()
   await ui.input({ key: "approval-note:post-1:3", text: "제목을 짧게" })
-  expect(presses(h.calls)).toEqual([["press", "post-1", "3", "revise", "--origin", "engine", "--repo", "/repo", "--note=제목을 짧게"]])
+  expect(presses(h.calls)).toEqual([["press", "post-1", "3", "revise", "--origin", "engine", "--repo", "/repo", "--file", APPROVALS, "--sha", "x", "--note=제목을 짧게"]])
   expect(h.toasts).toContain("고쳐 달라를 보냈어요: 361 마무리 댓글 등록")
   await ui.unmount()
 })
@@ -317,8 +318,8 @@ test("외부 게시만 보내지 않음을 보이고 이유를 비우거나 적�
   await ui.press({ key: "approval:post-2:4:decline" })
   await ui.input({ key: "approval:post-2:4:decline-note", text: "게시 보류" })
   expect(presses(h.calls)).toEqual([
-    ["press", "post-1", "3", "decline", "--origin", "engine", "--repo", "/repo"],
-    ["press", "post-2", "4", "decline", "--origin", "engine", "--repo", "/repo", "--note=게시 보류"],
+    ["press", "post-1", "3", "decline", "--origin", "engine", "--repo", "/repo", "--file", APPROVALS, "--sha", "x"],
+    ["press", "post-2", "4", "decline", "--origin", "engine", "--repo", "/repo", "--file", APPROVALS, "--sha", "x", "--note=게시 보류"],
   ])
   await ui.unmount()
 })

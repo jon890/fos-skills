@@ -1,3 +1,4 @@
+import { hash } from "../../core/decisions.ts"
 import { randomUUID } from "node:crypto"
 import { environment } from "../../dashboard/board-data/board-data.ts"
 import { createRepoIndex } from "../../dashboard/board-repos/catalog.ts"
@@ -14,7 +15,7 @@ async function fresh(signal?: AbortSignal) {
 }
 
 // 한 프로세스에 하나를 둔다. 요청마다 새 스레드에서 등록과 권한을 확인하고 도착 순으로 키를 갱신한다.
-export function runtimeRepos(source: Source = fresh) {
+export function runtimeRepos(source: Source = fresh, fixedRoot?: string) {
   const remember = createRepoIndex()
   const approvalScopes = new Map<string, string>()
   let tail = Promise.resolve()
@@ -26,6 +27,14 @@ export function runtimeRepos(source: Source = fresh) {
         const read = await source(signal)
         if (!read.ok || signal?.aborted) return null
         const access = new Map(read.repos.map((row) => [row.root, row.access]))
+        // Claude Code는 호출마다 새 프로세스다. 시작 폴더 하나만 노출하고 같은 실체와 구성에서만 이전 호출의 번호를 받는다.
+        if (fixedRoot) {
+          const row = read.repos.find((r) => r.root === fixedRoot)
+          if (!row) return { choices: [], byKey: new Map<string, { root: string; runs: string[]; version: string }>(), access }
+          const key = hash([row.root, row.access?.identity])
+          const version = hash([row.access, row.runs])
+          return { choices: [{ key, version, label: row.label }], byKey: new Map([[key, { root: row.root, runs: row.runs, version }]]), access }
+        }
         const { choices, byKey } = remember(read.repos.map((row) => ({ ...row, identity: JSON.stringify(row.access?.identity), scope: JSON.stringify(row.access) })))
         return { choices, byKey, access }
       })

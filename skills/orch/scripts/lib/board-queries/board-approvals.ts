@@ -3,7 +3,7 @@ import { resolve } from "node:path"
 import { approvalRoot } from "../board/board-file.ts"
 import { handOverStatePath } from "../state-layout.ts"
 
-export { checkSelfWorker, recordPress } from "../board/approvals.ts"
+export { checkSelfWorker, recordPress, readApprovals, readPressSignal } from "../board/approvals.ts"
 
 // 보드 창이 이 경로의 파일을 읽는다. 파일이 없어지면 창이 다시 묻는다
 export const boardApprovalPath = (repo: string): string => handOverStatePath(approvalRoot(repo), "approvals.json")
