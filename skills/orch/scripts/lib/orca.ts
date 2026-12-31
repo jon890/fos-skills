@@ -296,7 +296,7 @@ function neverRan(done: RunResult): boolean {
   return first.startsWith("orch 두 맥 경계: ") || first.startsWith(`${orcaBin()} 를 실행하지 못했다: `)
 }
 
-type OrcaData<T> = { ok: true; data: T } | { ok: false; error: string; timedOut?: boolean; rejected?: boolean; notRun?: boolean }
+type OrcaData<T> = { ok: true; data: T } | { ok: false; error: string; timedOut?: boolean; rejected?: boolean; rejectionCode?: string; notRun?: boolean }
 
 function readStdout(done: RunResult): { envelope: unknown; parsed: boolean } {
   try {
@@ -317,7 +317,9 @@ function interpretOrcaJson<T>(args: string[], done: RunResult, envelope: unknown
   // 이유가 보낸 글 뒤에만 있으면 첫 줄이나 앞부분만 보는 호출자에게 잘린다. Orca 의 코드와 메시지는 맨 앞에도 둔다
   const head = errorHead(envelope)
   const lead = head ? `${head}. ` : ""
-  const rejected = !done.timedOut && envelopeObject?.ok === false && objectOr(envelopeObject.error).code !== "agent_session_operation_unknown"
+  const code = objectOr(envelopeObject?.error).code
+  const rejected = !done.timedOut && envelopeObject?.ok === false && code !== "agent_session_operation_unknown"
+  const rejection = rejected ? { rejected: true, ...(typeof code === "string" ? { rejectionCode: code } : {}) } : {}
   const completed = done.timedOut && envelopeObject?.ok === true && "result" in envelopeObject
   if (done.code !== 0 && !completed) {
     const stderr = done.stderr
@@ -328,7 +330,7 @@ function interpretOrcaJson<T>(args: string[], done: RunResult, envelope: unknown
     return {
       ok: false,
       ...(done.timedOut ? { timedOut: true } : {}),
-      ...(rejected ? { rejected: true } : {}),
+      ...rejection,
       ...(neverRan(done) ? { notRun: true } : {}),
       error: `${lead}${command} 가 종료 코드 ${done.code} 로 끝났다: ${detail}`,
     }
@@ -338,8 +340,7 @@ function interpretOrcaJson<T>(args: string[], done: RunResult, envelope: unknown
     return { ok: false, error: `${command} 의 응답이 봉투 객체가 아니다` }
   }
   const body = envelope as { ok?: unknown; result?: unknown; error?: unknown }
-  if (body.ok === false)
-    return { ok: false, ...(rejected ? { rejected: true } : {}), error: `${lead}${command} 가 실패를 알렸다: ${brief([JSON.stringify(body.error ?? null), done.stderr].filter(Boolean).join(" "))}` }
+  if (body.ok === false) return { ok: false, ...rejection, error: `${lead}${command} 가 실패를 알렸다: ${brief([JSON.stringify(body.error ?? null), done.stderr].filter(Boolean).join(" "))}` }
   if (!("result" in body)) return { ok: false, error: `${command} 의 응답에 result 가 없다` }
   return { ok: true, data: body.result as T }
 }

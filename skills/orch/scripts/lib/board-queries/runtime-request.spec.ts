@@ -269,3 +269,18 @@ test("열기 뒤 응답을 잃으면 옛 버전으로 접수증만 복구하고 
     assert.equal(env.sends, 1)
   })
 })
+
+test("본문에 consumer_fenced가 있어도 시간 초과와 다른 거절 코드는 즉시 재발송하지 않는다", async (t) => {
+  const { env, api, select, sandbox } = fixture(t)
+  await sandbox(async () => {
+    const input = await select()
+    input.body = "consumer_fenced 오류를 확인해 주세요"
+    env.outcome = "lost"
+    const lost = await api.send(input)
+    assert.ok(lost.ok && lost.receipt.delivery === "checking")
+    assert.equal(env.sends, 1)
+    env.outcome = "reject"
+    await api.send({ ...input, id: `panel-${input.key}-${crypto.randomUUID()}` })
+    assert.equal(env.sends, 2)
+  })
+})
