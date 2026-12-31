@@ -1,3 +1,5 @@
+import { panelApprovals } from "./approval/panel.ts"
+import type { Proof, PressResult } from "../../../../../modules/work-board/panel.ts"
 import { createHash } from "node:crypto"
 import type { Answer, Query, BoardView, Results } from "../../../../../modules/work-board/panel.ts"
 import { environment } from "../../dashboard/board-data/board-data.ts"
@@ -47,7 +49,7 @@ export function panelReader(repos: ReturnType<typeof runtimeRepos>, read: Read) 
   }
 }
 
-export function installedPanel(notify: (panel: string) => void) {
+export function installedPanel(notify: (panel: string) => void, post: (panel: string, proof: Proof) => void) {
   const thread = new URL("./runtime-thread.mjs", import.meta.url)
   const repos = runtimeRepos(async (signal) => (await runOffThread(thread, 15000, { env: environment(process.cwd()), signal })) as RuntimeSource)
   const read = panelReader(repos, async (target, part, signal) => {
@@ -63,5 +65,9 @@ export function installedPanel(notify: (panel: string) => void) {
     },
     notify,
   )
-  return { read, act }
+  const approvals = panelApprovals(repos, post, async (target, decision, at, first) => {
+    const response = (await runOffThread(thread, 60000, { env: environment(target.root), workerData: { target, decision, at, first } })) as PressResult
+    return response.ok || response.reason ? response : { ok: false, reason: "승인 결과를 다시 확인해 주세요" }
+  })
+  return { read, act, ...approvals }
 }

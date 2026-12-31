@@ -325,3 +325,58 @@ test("메인 열기 실패 뒤에도 초안을 보존하고 다시 동의한 요
   assert.equal(second.input.body, "초안 수정")
   await view.unmount()
 })
+
+test("시안 원문은 글자로 비교하고 게시 거절과 수정 요청을 나누며 교체된 카드의 글은 버린다", async () => {
+  let version = 1
+  const decisions: import("../../../modules/work-board/panel.ts").Decision[] = []
+  let deliver: (click: string) => void
+  const host = mockHost({
+    requests: {
+      "board.read": (query: Query) => {
+        const preview = version === 3 ? { canApprove: false, reason: "원문 누락" } : { canApprove: true, kind: "revision", before: "기존 공지", after: "<b>새 공지</b>" }
+        const approval = { id: "a", version, post: version === 1, preview, real: version === 2 ? { target: "운영", change: "전환", rollback: "복원" } : undefined }
+        const data =
+          query.part === "list"
+            ? [{ key: "a", label: "대상", main: true, readable: true, approvalScope: "home", version: "v" }]
+            : query.part === "results"
+              ? { history: [], sources: {} }
+              : { history: [], sources: {}, attention: [{ label: "승인 필요", tone: "warning", title: "검토", approval }] }
+        return { ok: true as const, text: JSON.stringify(data), version: "v", next: null }
+      },
+      "board.prepare": (input) => {
+        decisions.push(input)
+        deliver(input.click)
+        return true
+      },
+      "board.press": (proof) => {
+        assert.equal(proof.token, "확인")
+        if (version === 2) return { ok: false, confirm: true, reason: "10초 안에 한 번 더 눌러 주세요" }
+        version++
+        return { ok: true }
+      },
+    },
+  })
+  const view = await mount(panel, { host })
+  deliver = (click) => {
+    void view.post("board.proof", { click, token: "확인" })
+  }
+  assert.ok(view.find({ text: "기존 공지" }) && view.find({ text: "<b>새 공지</b>" }))
+  assert.ok(view.find({ text: "보내지 않음" }))
+  await view.post("board.proof", { click: "임의", token: "확인" })
+  assert.equal(decisions.length, 0)
+  await view.type({ label: "대상 · 고칠 내용" }, "문장 수정")
+  await view.press({ text: "수정 요청" })
+  assert.equal(decisions[0].action, "revise")
+  assert.equal(decisions[0].note, "문장 수정")
+  assert.ok(!view.find({ text: "보내지 않음" }) && !JSON.stringify(view.tree()).includes("문장 수정"))
+  assert.ok(view.find({ text: "복구 방법 · 복원" }))
+  await view.press({ text: "운영 변경 승인" })
+  assert.ok(view.find({ text: "운영 변경 확정" }))
+  await view.press({ text: "운영 변경 확정" })
+  assert.equal(decisions[2].first, decisions[1].click)
+  version = 3
+  await view.post("board.changed", null)
+  assert.ok(view.find({ text: "원문 누락" }) && !view.find({ text: "승인" }))
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})

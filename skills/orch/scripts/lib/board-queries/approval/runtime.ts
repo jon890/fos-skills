@@ -13,9 +13,8 @@ type Card = { id: string; version: number }
 type Input = Omit<PressRequest, "origin"> & { click: string }
 type Repos = ReturnType<typeof runtimeRepos>
 
-export function approvalRefusal(root: string, entry: Approval) {
+export function approvalRefusal(root: string, entry: Approval, preview = readPreview(root, entry.id, entry.version)) {
   if (!validateAdd(entry).ok) return "승인에 필요한 정보가 없어요"
-  const preview = readPreview(root, entry.id, entry.version)
   if (!preview.canApprove) return preview.reason
   // 사본을 비교한 경우 실행에 쓰는 파일도 링크와 해시를 검사한다. 구형 카드는 readPreview에서 확인했다.
   if (entry.preview?.archive) {
@@ -29,7 +28,13 @@ export function approvalRefusal(root: string, entry: Approval) {
 }
 
 // 호스트가 창마다 하나를 두고 전환과 재접속 때 reset한다. 실제 버튼에서 온 입력인지 호스트가 검사한다.
-export function runtimeApprovals(repos: Repos, authorize: (ref: Ref, input: Input) => boolean, inspect: () => ReturnType<typeof runtimeSource> = runtimeSource, clock = () => performance.now()) {
+export function runtimeApprovals(
+  repos: Repos,
+  authorize: (ref: Ref, input: Input) => boolean,
+  inspect: () => ReturnType<typeof runtimeSource> = runtimeSource,
+  clock = () => performance.now(),
+  first?: number,
+) {
   const clicks = confirmation()
   let generation = 0
 
@@ -95,13 +100,20 @@ export function runtimeApprovals(repos: Repos, authorize: (ref: Ref, input: Inpu
             const refusal = approvalRefusal(root, entry)
             if (refusal) return refusal
           }
-          const result = clicks.press(JSON.stringify([selection.key, selection.version, id, version]), at, entry.kind === "real" && action === "approve")
+          const card = JSON.stringify([selection.key, selection.version, id, version])
+          // 패널은 누를 때마다 새 스레드를 쓴다. 같은 창과 카드에서 확인한 첫 누름만 복원한다.
+          if (first !== undefined) {
+            clicks.press(card, first, true)
+            first = undefined
+          }
+          const result = clicks.press(card, at, entry.kind === "real" && action === "approve")
           confirm = result === "confirm"
           return confirm ? "10초 안에 한 번 더 눌러 주세요" : null
         },
       },
     )
     if (epoch !== generation) return { ok: false, reason: "선택이 바뀌었어요" } as const
+    if (confirm) return { ...outcome, confirm }
     const result = await read(selection, { id, version })
     if (epoch !== generation || !result.ok) return { ok: false, reason: "승인 결과를 다시 조회해 주세요" } as const
     return { ...outcome, confirm, card: result.data }

@@ -1,3 +1,6 @@
+import { panelApprovals } from "./panel.ts"
+import { executeDecision } from "../runtime-thread.ts"
+import type { Proof } from "../../../../../../modules/work-board/panel.ts"
 import assert from "node:assert/strict"
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -68,7 +71,7 @@ async function fixture(t: TestContext, kind: "post" | "real" = "post", body = "�
       }),
       work,
     )
-  return { root, ref, window, env, sandbox, path, entry: () => readApprovals(root).entries[0] }
+  return { root, ref, repos, inspect, window, env, sandbox, path, entry: () => readApprovals(root).entries[0] }
 }
 
 test("승인과 수정이 겹쳐도 두 창이 첫 답을 다시 읽고 신호는 한 번만 보낸다", async (t) => {
@@ -302,3 +305,36 @@ for (const replace of [false, true]) {
     })
   })
 }
+
+test("패널 전용 확인값을 한 번만 받고 새 스레드에서도 같은 창이 연속으로 누른 운영 변경만 승인한다", async (t) => {
+  const { ref, repos, inspect, env, sandbox, entry } = await fixture(t, "real")
+  await sandbox(async () => {
+    const proofs = new Map<string, Proof>()
+    const api = panelApprovals(
+      repos,
+      (panel, proof) => proofs.set(panel, proof),
+      (target, input, at, first) => executeDecision(target, input, at, first, inspect),
+      () => env.now,
+    )
+    const click = async (panel: string, id: string, first: string | null) => {
+      assert.ok(api.prepare(panel, { ...approve, repo: ref, click: id, first }))
+      const proof = proofs.get(panel)!
+      assert.equal((await api.press("other", proof)).ok, false)
+      const result = await api.press(panel, proof)
+      assert.equal((await api.press(panel, proof)).ok, false)
+      return result
+    }
+    assert.equal((await click("a", "1", null)).confirm, true)
+    assert.equal((await click("a", "1", "1")).ok, false)
+    assert.equal((await click("b", "2", "1")).confirm, true)
+    env.now = 10000
+    assert.equal((await click("a", "3", "1")).confirm, true)
+    assert.equal((await click("a", "4", null)).confirm, true)
+    assert.equal(env.sends, 0)
+    env.now += 9999
+    assert.equal((await click("a", "5", "4")).ok, true)
+    assert.equal((await click("b", "6", "2")).ok, false)
+    assert.equal(entry().state, "approved")
+    assert.equal(env.sends, 1)
+  })
+})

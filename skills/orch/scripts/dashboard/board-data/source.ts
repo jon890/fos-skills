@@ -69,7 +69,7 @@ export function approvalEntries(root: string, owner: string) {
   return readApprovals(root).entries
 }
 
-export function approvals(target: Target, source: ReturnType<typeof board>, cards = approvalEntries(target.root, source.owner), currentOnly = false) {
+export function approvals(target: Target, source: ReturnType<typeof board>, cards = approvalEntries(target.root, source.owner), currentOnly = false, visible?: Map<object, (typeof cards)[number]>) {
   const { items } = source
   let partial = source.partial
   const itemsById = new Map(items.map((item) => [item.id, item]))
@@ -90,7 +90,9 @@ export function approvals(target: Target, source: ReturnType<typeof board>, card
     }
     const show = display(target, [card.terminal ?? ""])
     const kind = card.id.startsWith("decision-") ? "decision" : "approval"
-    return [{ kind, title: show(card.title), body: [card.real?.target, card.real?.change, card.real?.rollback, card.command, card.then, card.note].filter(Boolean).map(show).join("\n") }]
+    const row = { kind, title: show(card.title), body: [card.real?.target, card.real?.change, card.real?.rollback, card.command, card.then, card.note].filter(Boolean).map(show).join("\n") }
+    visible?.set(row, card)
+    return [row]
   })
   const show = display(target)
   for (const { item, texts } of manualDecisions(items, open)) {

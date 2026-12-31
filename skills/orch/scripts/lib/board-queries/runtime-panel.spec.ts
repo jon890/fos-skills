@@ -172,6 +172,9 @@ test("기존 창처럼 승인과 겹치는 직접 단계는 한 번만 보이고
     view.attention.map((row) => row.title.slice(0, 5)),
     ["공지 검토", "조건 선택", "계정 연결", "막힌 PR"],
   )
+  assert.equal(view.attention[0].approval?.preview.canApprove, false)
+  assert.ok(view.attention[0].approval?.refusal)
+  assert.ok(view.attention.slice(1).every((row) => !row.approval))
   assert.match(view.history[0].detail, /공지 검토 작업 중/)
   waiting = true
   assert.equal(view.history[4].detail.match(/로그인/g)?.length, 1)

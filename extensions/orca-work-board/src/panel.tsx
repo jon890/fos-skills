@@ -1,6 +1,6 @@
 import { atom, read, set, Stack, Row, Text, Heading, Button, Textarea, Badge, Card, Select, Separator, plugin, type PanelContext } from "orca"
 import { boardWindow, type Choice, type Question, type SelectionError } from "../../../modules/work-board/selection.ts"
-import type { Action, Outcome, Answer, BoardView, Results, Line, Query, Ref } from "../../../modules/work-board/panel.ts"
+import type { ApprovalView, Decision, Proof, Action, Outcome, Answer, BoardView, Results, Line, Query, Ref } from "../../../modules/work-board/panel.ts"
 
 const errors = {
   missing: "저장소 등록이 바뀌었습니다. 다시 선택하세요.",
@@ -28,6 +28,7 @@ const messages: Record<Outcome, string> = {
   agent: "메인을 열 에이전트를 선택하세요.",
 }
 type Job = { action: Action; status: Outcome }
+let approvals: ReturnType<typeof approvalControls>
 let controls: ReturnType<typeof panelControls>
 
 function jobId(action: Action) {
@@ -220,8 +221,165 @@ function panelControls(board: ReturnType<typeof boardWindow<string>>, signal: Ab
   }
 }
 
+function approvalControls(board: ReturnType<typeof boardWindow<string>>, signal: AbortSignal) {
+  let waiting: { click: string; resolve: (proof?: Proof) => void } | undefined
+  let expiration: ReturnType<typeof setTimeout> | undefined
+  let first: { name: string; click: string; until: number } | undefined
+  let busy: string | undefined
+  let notice: { name: string; text: string } | undefined
+  let epoch = 0
+  const known = new Map<string, Pick<ApprovalView, "id" | "version">[]>()
+  function reset() {
+    epoch++
+    clearTimeout(expiration)
+    waiting?.resolve()
+    waiting = first = busy = notice = undefined
+  }
+
+  function reconcile(repo: Choice, data: BoardView) {
+    if (data.sources.승인 || data.sources.작업 || !repo.approvalScope) return
+    const snapshot = board.state()
+    const cards = data.attention.flatMap((row) => (row.approval ? [row.approval] : []))
+    const key = JSON.stringify([repo.key, repo.approvalScope])
+    for (const old of known.get(key) ?? []) {
+      if (!cards.some((c) => c.id === old.id && c.version === old.version)) snapshot.retire({ kind: "approval", id: old.id, version: old.version })
+    }
+    known.set(
+      key,
+      cards.map(({ id, version }) => ({ id, version })),
+    )
+  }
+
+  function form(repo: Choice, entry: ApprovalView, results: Results) {
+    const { id, version, preview, real } = entry
+    const card = { kind: "approval" as const, id, version }
+    const name = JSON.stringify([repo.key, repo.version, id, version])
+    const snapshot = board.state()
+    const text = board.draft(card) ?? ""
+    const blocked = !repo.main || !repo.approvalScope || !!results.sources["승인 결과"]
+    const frozen = blocked || !!busy
+    const confirming = first?.name === name && Date.now() < first.until
+    async function submit(action: Decision["action"]) {
+      if (frozen || busy || !snapshot.current() || (action === "approve" && (!preview.canApprove || entry.refusal))) return
+      const until = Date.now() + 10000
+      const generation = epoch
+      const click = crypto.randomUUID()
+      const input: Decision = {
+        repo: { key: repo.key, version: repo.version },
+        id,
+        version,
+        action,
+        click,
+        first: confirming && first?.name === name && Date.now() < first.until ? first.click : null,
+        note: action === "revise" ? text : null,
+      }
+      clearTimeout(expiration)
+      busy = name
+      first = notice = undefined
+      set(state, { ...read(state) })
+      const proof = new Promise<Proof | undefined>((resolve) => {
+        waiting = { click, resolve }
+      })
+      const timer = setTimeout(() => {
+        if (waiting?.click === click) waiting.resolve()
+      }, 5000)
+      try {
+        const ticket = (await plugin.request("board.prepare", input)) && (await proof)
+        if (!ticket || !snapshot.current() || generation !== epoch || signal.aborted) throw new Error()
+        const result = await plugin.request("board.press", ticket)
+        if (generation !== epoch) return
+        if (result.confirm && Date.now() < until) {
+          first = { name, click, until }
+          expiration = setTimeout(() => {
+            if (first?.click !== click || signal.aborted) return
+            first = notice = undefined
+            set(state, { ...read(state) })
+          }, until - Date.now())
+        }
+        if (!result.ok) notice = { name, text: result.confirm && !first ? "확인 시간이 지났습니다. 다시 눌러 주세요." : (result.reason ?? "승인 결과를 다시 확인해 주세요.") }
+      } catch {
+        if (generation === epoch) notice = { name, text: "결과를 확인하지 못했습니다. 내역과 입력 길이를 확인하세요." }
+      } finally {
+        clearTimeout(timer)
+        if (generation === epoch) {
+          waiting = busy = undefined
+          if (first && !signal.aborted) set(state, { ...read(state) })
+          else if (!signal.aborted) await refresh()
+        }
+      }
+    }
+    return (
+      <Stack gap="xs">
+        {preview.canApprove ? (
+          <Stack gap="xs">
+            {preview.kind !== "new" ? (
+              <Stack gap="xs">
+                {preview.context ? <Text>{preview.context}</Text> : null}
+                <Text weight="semibold">변경 전</Text>
+                <Text>{preview.before}</Text>
+              </Stack>
+            ) : null}
+            <Text weight="semibold">{preview.kind === "new" ? "새 글" : "변경 후"}</Text>
+            <Text>{preview.after}</Text>
+          </Stack>
+        ) : null}
+        {real ? (
+          <Stack gap="xs">
+            <Text tone="danger">{"대상 · " + real.target}</Text>
+            <Text tone="danger">{"변경 · " + real.change}</Text>
+            <Text tone="danger">{"복구 방법 · " + real.rollback}</Text>
+          </Stack>
+        ) : null}
+        <Text weight="semibold">{repo.label + " · v" + version}</Text>
+        {blocked ? <Text tone="danger">메인과 승인 기록을 확인해 주세요.</Text> : null}
+        {notice?.name === name ? <Text tone="warning">{notice.text}</Text> : null}
+        {!preview.canApprove || entry.refusal ? (
+          <Text tone="danger">{!preview.canApprove ? preview.reason : entry.refusal}</Text>
+        ) : (
+          <Button disabled={frozen} onPress={() => submit("approve")}>
+            {real ? (confirming ? "운영 변경 확정" : "운영 변경 승인") : "승인"}
+          </Button>
+        )}
+        <Textarea
+          key={name}
+          label={repo.label + " · 고칠 내용"}
+          value={text}
+          rows={2}
+          disabled={frozen}
+          onChange={(value) => {
+            if (!frozen && snapshot.current()) {
+              snapshot.edit(value, card)
+              set(state, { ...read(state) })
+            }
+          }}
+        />
+        <Row>
+          <Button disabled={frozen || !text.trim() || text.includes("\0")} onPress={() => submit("revise")}>
+            수정 요청
+          </Button>
+          {entry.post ? (
+            <Button disabled={frozen} variant="ghost" onPress={() => submit("decline")}>
+              보내지 않음
+            </Button>
+          ) : null}
+        </Row>
+      </Stack>
+    )
+  }
+  return {
+    reset,
+    form,
+    reconcile,
+    receive: (proof: Proof) => {
+      if (waiting && proof?.click === waiting.click) waiting.resolve(proof)
+    },
+  }
+}
+
 export function setup(ctx: PanelContext) {
   const board = boardWindow<string>()
+  approvals = approvalControls(board, ctx.signal)
+  ctx.subscriptions.push(plugin.on("board.proof", approvals.receive))
   controls = panelControls(board, ctx.signal)
   const successes = new Map<string, string>()
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -233,7 +391,10 @@ export function setup(ctx: PanelContext) {
     const controller = new AbortController()
     current = controller
     const { signal } = controller
-    if (key) board.select(key)
+    if (key) {
+      approvals.reset()
+      board.select(key)
+    }
     function publish(view?: Rendered) {
       if (signal.aborted) return
       const { choices, selected, error } = board.state()
@@ -266,7 +427,10 @@ export function setup(ctx: PanelContext) {
         return list.ok ? { ok: true, repos: list.data } : list
       })
       if (signal.aborted) return
-      if (!board.state().ready) publish()
+      if (!board.state().ready) {
+        approvals.reset()
+        publish()
+      }
       let results: Results = { history: [], sources: {} }
       await board.read(
         async (repo, cursor, version) => {
@@ -283,7 +447,10 @@ export function setup(ctx: PanelContext) {
       )
       if (signal.aborted) return
       const snapshot = board.state()
-      if (!snapshot.ready) return publish()
+      if (!snapshot.ready) {
+        approvals.reset()
+        return publish()
+      }
       const data = JSON.parse(snapshot.rows.join("")) as BoardView
       const warnings: string[] = []
       const now = new Date().toLocaleString("ko-KR", { timeZone: "Asia/Seoul" })
@@ -292,6 +459,7 @@ export function setup(ctx: PanelContext) {
         if (reason) warnings.push(name + " · " + reason + " 마지막 성공 " + (successes.get(id) ?? "기록 없음"))
         else successes.set(id, now)
       }
+      if (snapshot.selected) approvals.reconcile(snapshot.selected, data)
       if (snapshot.selected) controls.reconcile(snapshot.selected, results, data)
       const history = [...data.history]
       for (const result of results.history) {
@@ -304,6 +472,7 @@ export function setup(ctx: PanelContext) {
       publish({ attention: data.attention, warnings, history, results })
     } catch {
       if (!signal.aborted) {
+        approvals.reset()
         board.reconnect()
         publish()
       }
@@ -317,6 +486,7 @@ export function setup(ctx: PanelContext) {
     () => {
       clearTimeout(timer)
       current?.abort()
+      approvals.reset()
       controls.close()
       board.close()
     },
@@ -335,6 +505,7 @@ function line(row: Line, index: number) {
           <Text weight="semibold">{row.title}</Text>
         </Row>
         {row.detail ? <Text>{row.detail}</Text> : null}
+        {row.approval && view && selected ? approvals.form(selected, row.approval, view.results) : null}
         {row.card && view && selected ? controls.form(selected, view.results, row.card) : null}
         {row.retry && view && selected ? controls.sync(selected, view.results, row.retry) : null}
       </Stack>
