@@ -58,7 +58,7 @@ export async function panelView(target: Target, now = Date.now(), queue = readBo
   const history: Line[] = []
   if (queue.error) warnings.push("머지 차례를 확인하지 못했습니다.")
   const entries = approvalEntries(root, source.owner)
-  const cards = approvals(target, source, entries)
+  const cards = approvals(target, source, entries, true)
   if (cards.state === "partial") warnings.push("일부 승인 대상을 확인하지 못했습니다.")
   function addCard(row: { kind: string; title: string; body: string }) {
     const label = row.kind === "approval" ? "승인 필요" : row.kind === "blocker" ? "막힘" : "결정 필요"

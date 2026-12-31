@@ -2,7 +2,7 @@ import { realpathSync } from "node:fs"
 import { join, sep } from "node:path"
 import { parentPort, workerData } from "node:worker_threads"
 import { activityPrRows } from "../../../../../modules/work-board/pulls.ts"
-import { sortBoardItems } from "../../../../../modules/work-board/priority.ts"
+import { byPriority, sortBoardItems } from "../../../../../modules/work-board/priority.ts"
 import { parseStep, stepRows, waitReasons } from "../../../../../modules/work-board/wait-reasons.ts"
 import { manualDecisions, userSteps } from "../../../../../modules/work-board/attention.ts"
 import { withGitExec } from "../../../../../modules/kit/git-exec.ts"
@@ -69,7 +69,7 @@ export function approvalEntries(root: string, owner: string) {
   return readApprovals(root).entries
 }
 
-export function approvals(target: Target, source: ReturnType<typeof board>, cards = approvalEntries(target.root, source.owner)) {
+export function approvals(target: Target, source: ReturnType<typeof board>, cards = approvalEntries(target.root, source.owner), currentOnly = false) {
   const { items } = source
   let partial = source.partial
   const itemsById = new Map(items.map((item) => [item.id, item]))
@@ -100,8 +100,16 @@ export function approvals(target: Target, source: ReturnType<typeof board>, card
       data.push({ kind: "decision", title, body: text === title ? "" : text })
     }
   }
-  for (const item of items.filter((item) => item.status === "doing" || item.status === "wait")) {
-    for (const action of userSteps(itemSteps(item), coveredSteps.get(item.id))) {
+  const active = items.filter((item) => item.status === "doing" || item.status === "wait")
+  if (currentOnly) active.sort(byPriority)
+  for (const item of active) {
+    const steps = currentOnly
+      ? stepRows(item).flatMap((row) => {
+          const step = row.state === "now" ? parseStep(row.text) : null
+          return step ? [{ ...step, text: row.text }] : []
+        })
+      : itemSteps(item)
+    for (const action of userSteps(steps, coveredSteps.get(item.id))) {
       data.push({ kind: action.kind, title: show(item.title) || show(item.id), body: show(action.body) })
     }
   }

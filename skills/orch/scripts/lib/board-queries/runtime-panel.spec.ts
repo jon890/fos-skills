@@ -71,7 +71,14 @@ test("기존 창처럼 승인과 겹치는 직접 단계는 한 번만 보이고
   const file = join(root, ".orch/board.json")
   const items = [
     { id: "later", title: "나중", priority: 3, status: "doing" },
-    { id: "work", title: "작업", priority: 1, status: "doing", details: ["1. [ask] 공지 검토"], workers: [{ role: "impl", worktree: "담당", status: "working", "feature-steps": "1" }] },
+    {
+      id: "work",
+      title: "작업",
+      priority: 1,
+      status: "doing",
+      details: ["1. [ask] 공지 검토", "2. [ask] 다음 검토"],
+      workers: [{ role: "impl", worktree: "담당", status: "working", "feature-steps": "1" }],
+    },
     { id: "merge", title: "합치기", priority: 1, status: "doing", pr: 8 },
     { id: "choice", title: "조건 선택", status: "decide", details: ["기한 선택"] },
     { id: "wait", title: "계정 연결", status: "wait", details: ["1. [wait: 사용자] 로그인"] },
