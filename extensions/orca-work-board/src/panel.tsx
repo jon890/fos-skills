@@ -1,6 +1,6 @@
 import { atom, read, set, Stack, Row, Text, Heading, Button, Badge, Card, Select, Separator, plugin, type PanelContext } from "orca"
 import { boardWindow, type Choice, type SelectionError } from "../../../modules/work-board/selection.ts"
-import type { Answer, BoardView, Line, Query, Ref } from "../../../modules/work-board/panel.ts"
+import type { Answer, BoardView, Results, Line, Query, Ref } from "../../../modules/work-board/panel.ts"
 
 const errors = {
   missing: "저장소 등록이 바뀌었습니다. 다시 선택하세요.",
@@ -8,12 +8,14 @@ const errors = {
   changed: "조회 중 내용이 바뀌었습니다. 다시 확인합니다.",
   unavailable: "연결을 확인할 수 없습니다. 다시 시도합니다.",
 }
-type State = { choices: Choice[]; selected?: Choice; error?: SelectionError; view?: BoardView }
+type Rendered = Pick<BoardView, "history" | "attention"> & { warnings: string[] }
+type State = { choices: Choice[]; selected?: Choice; error?: SelectionError; view?: Rendered }
 const state = atom<State>({ choices: [] })
 let refresh: (key?: string) => Promise<void>
 
 export function setup(ctx: PanelContext) {
   const board = boardWindow<string>()
+  const successes = new Map<string, string>()
   let timer: ReturnType<typeof setTimeout> | undefined
   let current: AbortController | undefined
   refresh = async (key) => {
@@ -24,7 +26,7 @@ export function setup(ctx: PanelContext) {
     current = controller
     const { signal } = controller
     if (key) board.select(key)
-    function publish(view?: BoardView) {
+    function publish(view?: Rendered) {
       if (signal.aborted) return
       const { choices, selected, error } = board.state()
       set(state, { choices, selected, error, view })
@@ -57,7 +59,7 @@ export function setup(ctx: PanelContext) {
       })
       if (signal.aborted) return
       if (!board.state().ready) publish()
-      let results: Line[] = []
+      let results: Results = { history: [], sources: {} }
       await board.read(
         async (repo, cursor, version) => {
           const input: Query = { part: "board", repo, cursor, version }
@@ -65,7 +67,7 @@ export function setup(ctx: PanelContext) {
           return response.ok ? { ...response, rows: [response.text] } : response
         },
         async (repo) => {
-          const read = await load<Line[]>({ part: "results", repo })
+          const read = await load<Results>({ part: "results", repo })
           if (read.ok) results = read.data
           return read
         },
@@ -74,7 +76,14 @@ export function setup(ctx: PanelContext) {
       const snapshot = board.state()
       if (!snapshot.ready) return publish()
       const data = JSON.parse(snapshot.rows.join("")) as BoardView
-      publish({ ...data, history: [...data.history, ...results] })
+      const warnings: string[] = []
+      const now = new Date().toLocaleString("ko-KR", { timeZone: "Asia/Seoul" })
+      for (const [name, reason] of Object.entries({ ...data.sources, ...results.sources })) {
+        const id = JSON.stringify([snapshot.selected?.key, snapshot.selected?.version, name])
+        if (reason) warnings.push(name + " · " + reason + " 마지막 성공 " + (successes.get(id) ?? "기록 없음"))
+        else successes.set(id, now)
+      }
+      publish({ attention: data.attention, warnings, history: [...data.history, ...results.history] })
     } catch {
       if (!signal.aborted) {
         board.reconnect()

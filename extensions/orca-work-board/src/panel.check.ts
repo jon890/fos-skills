@@ -9,9 +9,9 @@ export default defineCheck({
           input.part === "list"
             ? [{ key: "a", label: "검사 저장소", version: "v", main: true, readable: true, approvalScope: null }]
             : input.part === "results"
-              ? []
+              ? { history: [], sources: {} }
               : {
-                  warnings: [],
+                  sources: {},
                   attention: [{ label: "승인 필요", title: "공지 검토", tone: "warning" }],
                   history: [
                     { label: "진행 중", title: "작업 · 작업 중", detail: "1. 확인", tone: "warning" },

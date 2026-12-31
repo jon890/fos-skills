@@ -25,7 +25,7 @@ test("한도를 넘는 한 줄과 많은 객체도 UTF-8 응답 크기를 지키
   const signal = new AbortController().signal
   const lines = Array.from({ length: 10100 }, () => ({ title: "가", label: "완료", tone: "success" as const }))
   lines[0].title = '한글😀"\\'.repeat(140000)
-  const read = panelReader(repos, async () => ({ ok: true, data: lines }))
+  const read = panelReader(repos, async () => ({ ok: true, data: { history: lines, sources: {} } }))
   const first = await read(query, signal)
   assert.ok(first.ok && first.next)
   let reply = first
@@ -36,7 +36,7 @@ test("한도를 넘는 한 줄과 많은 객체도 UTF-8 응답 크기를 지키
     if (!reply.next) break
     reply = await read({ ...query, cursor: reply.next, version: reply.version }, signal)
   }
-  assert.deepEqual(JSON.parse(body), lines)
+  assert.deepEqual(JSON.parse(body).history, lines)
   lines[0].title = "변경"
   assert.deepEqual(await read({ ...query, cursor: first.next, version: first.version }, signal), { ok: false, kind: "changed" })
 })
@@ -48,7 +48,7 @@ test("경로와 명령, 64 KiB를 넘는 요청과 취소된 조회를 막고 �
   const read = panelReader(repos, async () => {
     calls++
     row.access = null
-    return { ok: true, data: [] }
+    return { ok: true, data: { history: [], sources: {} } }
   })
   for (const input of [
     { ...query, command: "send" },
@@ -185,4 +185,15 @@ test("기존 창처럼 승인과 겹치는 직접 단계는 한 번만 보이고
 
   writeFileSync(file, JSON.stringify({ items: [...items, { id: "direct", title: "계정", status: "doing", details: ["1. [ask] 로그인하기"] }] }))
   assert.ok((await runView()).attention.some((row) => row.label === "직접 할 일" && row.detail === "로그인하기" && row.tone === "warning"))
+
+  waiting = false
+  writeFileSync(join(root, ".orch/state/approvals.json"), "{")
+  const partial = await runView()
+  assert.ok(partial.history.some((row) => row.title === "작업" && !row.detail?.includes("작업 중")))
+  assert.ok(partial.history.some((row) => row.title === "#7 검사"))
+  assert.match(partial.sources.승인 ?? "", /형식/)
+  writeFileSync(file, "{")
+  const broken = await runView()
+  assert.ok(broken.history.some((row) => row.title === "#7 검사"))
+  assert.ok(broken.sources.작업)
 })

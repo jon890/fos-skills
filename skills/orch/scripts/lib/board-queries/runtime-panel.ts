@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import type { Answer, Query, BoardView, Line } from "../../../../../modules/work-board/panel.ts"
+import type { Answer, Query, BoardView, Results } from "../../../../../modules/work-board/panel.ts"
 import { environment } from "../../dashboard/board-data/board-data.ts"
 import { runOffThread } from "../../dashboard/board-repos/thread.ts"
 import { runtimeRepos } from "./runtime-repos.ts"
@@ -7,7 +7,7 @@ import type { RuntimeSource } from "./runtime-source.ts"
 
 const unavailable = { ok: false, kind: "unavailable" } as const
 type Target = { root: string; runs: string[] }
-type Read = (target: Target, part: "board" | "results", signal: AbortSignal) => Promise<{ ok: true; data: BoardView | Line[] } | typeof unavailable | { ok: false; kind: "denied" }>
+type Read = (target: Target, part: "board" | "results", signal: AbortSignal) => Promise<{ ok: true; data: BoardView | Results } | typeof unavailable | { ok: false; kind: "denied" }>
 
 function valid(value: unknown): value is Query {
   if (!value || typeof value !== "object" || Buffer.byteLength(JSON.stringify(value)) > 65536) return false

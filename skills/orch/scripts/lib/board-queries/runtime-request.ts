@@ -1,7 +1,7 @@
 import { accessSync, constants, readdirSync } from "node:fs"
 import { dirname, join } from "node:path"
 import type { SelectionError, Submission } from "../../../../../modules/work-board/selection.ts"
-import { checked } from "../../dashboard/board-data/plan.ts"
+import { checked, Denied } from "../../dashboard/board-data/plan.ts"
 import { ensureMain } from "../coordinator/open-main.ts"
 import type { Agent } from "../coordinator/main-open.schema.ts"
 import { panelRequests, readDelivery, registerDelivery, requestsDir, retryDelivery, type RequestRecord } from "../coordinator/requests.ts"
@@ -51,7 +51,7 @@ function accessible(root: string, write: boolean) {
 }
 
 export function requestHistory(root: string) {
-  if (!accessible(root, false)) throw new Error("요청 기록을 읽을 수 없습니다")
+  if (!accessible(root, false)) throw new Denied()
   return panelRequests(root).map(receipt)
 }
 
