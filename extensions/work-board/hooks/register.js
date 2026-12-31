@@ -1765,12 +1765,18 @@ async function loadApprovalSelf($, live) {
   if (approvalSelf.worker === true && worker !== true) reason += " (이전에 worker로 확인한 창)"
   const ms = Date.now() - started
   const detail = reason + " | 터미널 " + (terminal ?? "확인되지 않음") + " | 종료 코드 " + (exitCode ?? "확인되지 않음") + " | " + ms + "ms | 플러그인 " + $.plugin.root
+  const previous = approvalSelf.worker
   const next = approvalSelf.worker === true ? true : worker
   approvalSelf = { known: true, terminal, worker: next, late: next === null && late, ms, detail }
-  if (next === false) startInputs($)
-  else {
-    inputs?.close()
-    inputs = undefined
+  if (next === false) {
+    if (inputs && previous === null) void inputs.resume(live.runId)
+    else startInputs($)
+  } else {
+    if (next === null) inputs?.suspend()
+    else {
+      inputs?.close()
+      inputs = undefined
+    }
     clicks.reset()
     armed = null
   }

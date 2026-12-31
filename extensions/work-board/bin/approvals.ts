@@ -20,6 +20,7 @@
 //
 // 종료 코드: 0 성공(self, where 는 늘 0), 1 거절이나 실패(stderr 에 이유 한 줄), 2 사용법 오류
 
+import { readRunEntries } from "../../../skills/orch/scripts/lib/coordinator/loop.ts"
 import { runtimeAccess, runtimeSource } from "../../../skills/orch/scripts/lib/board-queries/runtime-source.ts"
 import { approvalRefusal } from "../../../skills/orch/scripts/lib/board-queries/approval/runtime.ts"
 import { readPreview } from "../../../skills/orch/scripts/lib/board-queries/preview/read.ts"
@@ -74,7 +75,7 @@ async function main(): Promise<number> {
       return 1
     }
     const root = resolve(v.repo)
-    let runs: string[] = []
+    let registrations = new Map<string, string>()
     let scope = ""
     const done = await recordPress(
       root,
@@ -85,12 +86,17 @@ async function main(): Promise<number> {
           const source = runtimeSource()
           const row = source.ok && source.repos.find((r) => r.root === root)
           if (!row || !row.access) return false
-          runs = row.runs
+          const current = readRunEntries(root)
+          if (!current.ok) return false
+          registrations = new Map(current.entries.filter((e) => row.runs.includes(e.run)).map((e) => [e.run, JSON.stringify(e)]))
           scope = JSON.stringify(row.access)
           return !v.file || v.file === boardApprovalPath(root)
         },
         locked: (entry) => {
-          if (!runs.includes(entry.run) || JSON.stringify(runtimeAccess(root)) !== scope) return "처음 요청한 반장을 확인할 수 없어요"
+          // 잠금을 기다리는 동안 해제되거나 교체된 등록은 쓰지 않는다. 잠금 안에서는 로컬 파일만 읽는다.
+          const current = readRunEntries(root)
+          const active = current.ok && current.entries.find((e) => e.run === entry.run)
+          if (!active || registrations.get(entry.run) !== JSON.stringify(active) || JSON.stringify(runtimeAccess(root)) !== scope) return "처음 요청한 반장을 확인할 수 없어요"
           if (v.sha && entry.preview?.sha256 !== v.sha) return "내용이 바뀌었어요"
           if (v.file && v.file !== boardApprovalPath(root)) return "승인 저장소가 바뀌었어요"
           return action === "approve" ? approvalRefusal(root, entry) : null

@@ -191,3 +191,38 @@ test("수정 요청을 보내는 중 카드가 잠시 닫혀도 거절 뒤 같�
   assert.equal(byKey(await pane.render(), "approval-note:p:1")?.props.value, "기한 변경")
   assert.match(pane.state.toasts.at(-1), /발송 거절/)
 })
+
+test("메인 열기 동의 중 터미널 조회가 잠시 끊기면 입력을 숨기고 같은 전송 번호로 복구한다", async () => {
+  let worker = false
+  const calls = []
+  const pane = await paneHarness({
+    visible: true,
+    files: { "/repo/board.json": '{"items":[]}', "/repo/approvals.json": '{"entries":[]}' },
+    run: (args) => {
+      if (args.includes("self")) return { stdout: JSON.stringify({ terminal: "t", worker }) }
+      if (args.some((a) => a.endsWith("/runtime.ts"))) {
+        const c = JSON.parse(args.at(-1)!)
+        if (c.verb === "read") return { stdout: JSON.stringify({ ...snapshot(), choice: { ...snapshot().choice, main: false } }) }
+        calls.push(c)
+        return { stdout: JSON.stringify({ ok: false, kind: "consent" }) }
+      }
+      return liveRun({})(args)
+    },
+  })
+  await pane.start()
+  await pane.open()
+  byKey(await pane.render(), "new-task-repo")!.props.onSubmit("배송", person)
+  await pane.flush()
+  const old = byKey(await pane.render(), "open-main")!.props.onPress
+  worker = null
+  await pane.tick(60000)
+  assert.equal(byKey(await pane.render(), "open-main"), undefined)
+  old(person)
+  assert.equal(calls.length, 1)
+  worker = false
+  await pane.tick(60000)
+  assert.match(textOf(await pane.render()), /보낼까요\? 배송/)
+  byKey(await pane.render(), "open-main")!.props.onPress(person)
+  await pane.flush()
+  assert.deepEqual(calls[1].input, calls[0].input)
+})

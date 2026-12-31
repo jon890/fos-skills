@@ -22,13 +22,14 @@ export function runtimePane(call, invalidate, toast) {
   let busy = false
   let generation = 0
   let closed = false
+  let suspended = false
   let run = ""
   let loadedRun = ""
   const replies = new Map<string, Reply>()
   const slot = (card) => JSON.stringify([card.origin, card.id, card.version])
   const reason = (kind) => reasons[kind] || "처리 결과를 확인하지 못했어요"
   async function refresh(current: string) {
-    if (closed || busy) return
+    if (closed || busy || suspended) return
     run = current
     const id = ++generation
     const result = await call({ verb: "read", run }).catch(() => null)
@@ -86,7 +87,7 @@ export function runtimePane(call, invalidate, toast) {
   function draw({ Text, Button, Input }, origin) {
     const snapshot = data
     const epoch = generation
-    const active = (event) => !closed && !busy && !error && generation === epoch && snapshot === data && ["engine", "person"].includes(event?.origin?.kind || origin())
+    const active = (event) => !closed && !suspended && !busy && !error && generation === epoch && snapshot === data && ["engine", "person"].includes(event?.origin?.kind || origin())
     const line = (key, text) => Text({ key, wrap: "wrap", children: [text] })
     const retry = () => Button({ key: "retry-runtime", label: "다시 조회", onPress: () => refresh(run) })
     if (!snapshot || error) return { request: error ? [line("runtime-error", error), retry()] : [], answer: () => [] }
@@ -185,6 +186,15 @@ export function runtimePane(call, invalidate, toast) {
   }
   return {
     refresh,
+    suspend: () => {
+      suspended = true
+      generation++
+      error = "터미널 확인 중이에요"
+    },
+    resume: (current: string) => {
+      suspended = false
+      return refresh(current)
+    },
     draw,
     close: () => {
       closed = true

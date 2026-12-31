@@ -7,7 +7,9 @@ import { mkdirSync, mkdtempSync, realpathSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
-import { registerRun } from "../coordinator/loop.ts"
+import fs, { existsSync } from "node:fs"
+import { syncBuiltinESMExports } from "node:module"
+import { registerRun, unregisterRun } from "../coordinator/loop.ts"
 import { applyAdd, emptyFile } from "../../core/approvals.ts"
 import type { ApprovalFile } from "../../core/approvals.ts"
 import { inProcess } from "../../../tests/helpers/in-process.ts"
@@ -264,6 +266,31 @@ test("다른 메인만 남으면 예전 카드의 답을 기록하거나 보내�
     assert.equal(f.read().entries[0].state, "open")
     assert.equal(sends(f).length, 0)
   } finally {
+    f.clean()
+  }
+})
+
+test("승인 파일 잠금을 얻는 사이 원래 실행이 해제되면 답을 저장하지 않는다", async (t) => {
+  const f = fixture([{ args: ["send"], stdout: SENT }, { stdout: workers() }])
+  let removed = false
+  const read = fs.readFileSync
+  const mock = t.mock.method(fs, "readFileSync", function (file, ...args) {
+    if (!removed && file === f.file && existsSync(f.file + ".lock")) {
+      removed = true
+      unregisterRun(f.root, "R")
+    }
+    return read(file, ...args)
+  })
+  syncBuiltinESMExports()
+  try {
+    const result = await f.run(["press", "demo", "1", "decline", "--origin", "person", "--repo", f.root])
+    assert.ok(removed)
+    assert.equal(result.code, 1)
+    assert.equal(f.read().entries[0].state, "open")
+    assert.equal(sends(f).length, 0)
+  } finally {
+    mock.mock.restore()
+    syncBuiltinESMExports()
     f.clean()
   }
 })
