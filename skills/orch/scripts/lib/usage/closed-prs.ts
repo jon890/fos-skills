@@ -38,7 +38,7 @@ const ENDED_TTL = 86_400
 // 훑기가 자주 보는 기간. 이보다 먼저 띄운 실행은 하루에 한 번만 조회한다
 export const RECENT_MS = 30 * 86400_000
 const CACHE_FILE = "routing-closed.json"
-// gh-call.ts 의 throwOnGhRateLimit 과 같은 꼴이다. 그 함수는 머지 전 검사 안에서만 던지므로 여기서는 gh 의 출력으로 읽는다
+// 한도 예외를 켜지 않은 일반 훑기에서도 gh 출력으로 중단 여부를 판단한다
 const LIMIT_TEXT = /\b(?:API rate limit (?:already )?exceeded|RATE_LIMITED|HTTP 429|secondary rate limit)\b/i
 const ms = (value: unknown): number => (typeof value === "string" ? Date.parse(value) : NaN)
 
@@ -48,7 +48,7 @@ export function rateLimited(error: unknown): boolean {
   return error instanceof GhRateLimit || (typeof error === "string" && (LIMIT_TEXT.test(error) || rateLimitedAt(error) !== undefined))
 }
 
-// gh 실패를 던질 오류로 바꾼다. 한도인지는 stderr 와 GitHub 의 오류 응답만 보고 정한다(limitText)
+// 포트가 돌려준 실패에는 실행 여부가 없어 한도여도 rejected는 거짓이다. 마무리에서 실제 거절은 gh가 직접 던진다
 export function ghError(failure: GhFailure): Error {
   if (rateLimited(limitText(failure))) return new GhRateLimit("", "", undefined, false)
   const message = failureText(failure)

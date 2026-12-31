@@ -54,7 +54,7 @@ for (const cache of ["0", "1"]) {
     world.restFailure = fail(PRIMARY, COMMENTS)
     assert.throws(
       () => read(world),
-      (error: unknown) => error instanceof GhRateLimit && !error.secondary,
+      (error: unknown) => error instanceof GhRateLimit && !error.secondary && error.rejected,
     )
   })
 
@@ -63,10 +63,46 @@ for (const cache of ["0", "1"]) {
     world.restFailure = fail(SECONDARY, COMMENTS)
     assert.throws(
       () => read(world),
-      (error: unknown) => error instanceof GhRateLimit && error.secondary,
+      (error: unknown) => error instanceof GhRateLimit && error.secondary && error.rejected,
     )
   })
 }
+
+test("PR을 REST와 GraphQL로 읽다 한도에 걸린 뒤 공유 표시만 보고 건너뛴 조회는 실제 거절로 세지 않는다", (t) => {
+  const world = ghRestWorld(t)
+  world.restFailure = fail(PRIMARY)
+  world.graphql = () => fail(PRIMARY)
+  const view = () => world.run(() => withGhRateLimitErrors(() => gh(["pr", "view", "7", "--json", "state"], { cwd: world.repo, cache: false })))
+  for (const rejected of [true, false]) {
+    assert.throws(view, (error: unknown) => error instanceof GhRateLimit && error.rejected === rejected)
+    assert.equal(world.count("rest"), 1)
+    assert.equal(world.count("graphql"), 1)
+  }
+})
+
+test("GraphQL을 공유 표시로 건너뛰어도 같은 PR 조회에서 REST가 받은 한도 거절은 유지한다", (t) => {
+  const world = ghRestWorld(t)
+  world.restFailure = fail(PRIMARY)
+  world.graphql = () => fail(PRIMARY)
+  const read = (args: string[]) => world.run(() => gh(args, { cwd: world.repo, cache: false }))
+  assert.notEqual(read(["api", "graphql", "-f", "query=query{repository{id}}"]).rateLimitedUntil, undefined)
+  assert.throws(
+    () => withGhRateLimitErrors(() => read(["pr", "view", "7", "--json", "state"])),
+    (error: unknown) => error instanceof GhRateLimit && error.rejected,
+  )
+  assert.equal(world.count("rest"), 1)
+  assert.equal(world.count("graphql"), 1)
+})
+
+test("실행 출처를 알 수 없는 한도 예외와 시간 초과 결과는 실제 거절로 세지 않는다", (t) => {
+  const world = ghRestWorld(t)
+  assert.equal(new GhRateLimit("", "", undefined, false).rejected, false)
+  world.restFailure = { ...fail(PRIMARY), timedOut: true }
+  assert.throws(
+    () => world.run(() => withGhRateLimitErrors(() => gh(["api", "repos/o/r/issues/7"], { cwd: world.repo, cache: false }))),
+    (error: unknown) => error instanceof GhRateLimit && !error.rejected,
+  )
+})
 
 for (const args of [
   ["run", "download", "5"],
