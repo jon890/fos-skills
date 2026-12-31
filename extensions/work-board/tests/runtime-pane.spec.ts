@@ -128,3 +128,66 @@ test("원문을 확인하지 못한 카드는 승인만 막고 수정 요청은 
   assert.equal(byKey(tree, "approval:p:1:approve"), undefined)
   assert.ok(byKey(tree, "approval:p:1:revise"))
 })
+
+test("반장이 교체된 뒤 실패한 답변을 다시 보내면 원래 번호와 새 질문 버전을 쓴다", async () => {
+  const calls = []
+  const pane = await windowFor((c) => {
+    if (c.verb === "read") return { ...snapshot(), answers: [{ card: { ...card, version: 0 }, state: "failed", id: "original-number" }] }
+    calls.push(c)
+    return { ok: true }
+  })
+  elements(byKey(await pane.render(), "q-q"))
+    .find((e) => e.type === "Input")!
+    .props.onSubmit("내일", person)
+  await pane.flush()
+  assert.equal(calls[0].input.id, "original-number")
+  assert.deepEqual(calls[0].input.card, card)
+})
+
+test("터미널 판정이 늦어도 열린 창에서 일반 사용자로 확인되면 입력을 시작한다", async () => {
+  let worker = null
+  const pane = await paneHarness({
+    visible: true,
+    files: { "/repo/board.json": '{"items":[]}', "/repo/approvals.json": JSON.stringify({ entries: [real] }) },
+    run: (args) => {
+      if (args.includes("self")) return { stdout: JSON.stringify({ terminal: "t", worker }) }
+      if (args.some((a) => a.endsWith("/runtime.ts"))) return { stdout: JSON.stringify(snapshot()) }
+      return liveRun({})(args)
+    },
+  })
+  await pane.start()
+  await pane.open()
+  assert.equal(byKey(await pane.render(), "new-task-repo"), undefined)
+  worker = false
+  await pane.tick(60000)
+  assert.ok(byKey(await pane.render(), "new-task-repo"))
+})
+
+test("수정 요청을 보내는 중 카드가 잠시 닫혀도 거절 뒤 같은 카드에 쓴 글을 복원한다", async () => {
+  let fail
+  const waiting = new Promise((resolve) => {
+    fail = resolve
+  })
+  let entries = [real]
+  const pane = await paneHarness({
+    files: { "/repo/approvals.json": () => JSON.stringify({ entries }) },
+    run: async (args) => {
+      if (args.includes("press")) {
+        await waiting
+        return { exitCode: 1, stderr: "발송 거절" }
+      }
+      return null
+    },
+  })
+  await pane.start()
+  byKey(await pane.render(), "approval:p:1:revise")!.props.onPress()
+  byKey(await pane.render(), "approval-note:p:1")!.props.onSubmit("기한 변경", person)
+  await pane.flush()
+  entries = []
+  await pane.tick(5000)
+  entries = [real]
+  fail()
+  await pane.flush()
+  assert.equal(byKey(await pane.render(), "approval-note:p:1")?.props.value, "기한 변경")
+  assert.match(pane.state.toasts.at(-1), /발송 거절/)
+})

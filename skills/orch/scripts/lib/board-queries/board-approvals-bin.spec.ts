@@ -7,6 +7,7 @@ import { mkdirSync, mkdtempSync, realpathSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
+import { registerRun } from "../coordinator/loop.ts"
 import { applyAdd, emptyFile } from "../../core/approvals.ts"
 import type { ApprovalFile } from "../../core/approvals.ts"
 import { inProcess } from "../../../tests/helpers/in-process.ts"
@@ -23,7 +24,7 @@ const loads = { count: 0 }
 const envelope = (result: unknown) => JSON.stringify({ ok: true, result })
 const workers = (handles: string[] = []) => envelope({ workers: handles.map((agentTerminalHandle) => ({ agentTerminalHandle, dispatchId: "d" })), scope: { source: "all" }, page: {} })
 
-function fixture(rules: Rule[]) {
+function fixture(rules: Rule[], active = true) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "approvals-bin-")))
   mkdirSync(join(root, ".git"))
   const calls: { argv: string[] }[] = []
@@ -32,6 +33,10 @@ function fixture(rules: Rule[]) {
     if (argv[0] !== ORCA) return repoGit(refuse)(argv, opts)
     const args = argv.slice(1)
     calls.push({ argv: args })
+    if (args[0] === "repo" && args.includes("list")) return { code: 0, stdout: envelope({ repos: [{ path: root }] }), stderr: "", timedOut: false }
+    if (args[0] === "terminal" && args.includes("list")) return { code: 0, stdout: envelope({ terminals: [{ handle: "term_c", agentIdentity: "codex" }] }), stderr: "", timedOut: false }
+    if (args.includes("run-list") && !rules.some((r) => r.args?.includes("run-list")))
+      return { code: 0, stdout: envelope({ runs: [{ id: "R", coordinator_handle: "term_c" }] }), stderr: "", timedOut: false }
     const rule = rules.find((r) => !r.args || r.args.every((a) => args.includes(a))) ?? {}
     return { code: rule.code ?? 0, stdout: rule.stdout ?? "", stderr: rule.stderr ?? "", timedOut: false }
   }
@@ -58,6 +63,7 @@ function fixture(rules: Rule[]) {
   const run = async (args: string[], terminal: string | null = "term_c") => {
     const env = { ORCH_DIR: join(root, ".orch"), ORCA, ORCA_TERMINAL_HANDLE: terminal ?? undefined }
     const action = async () => {
+      registerRun(root, active ? "R" : "other", null, false, "term_c")
       const argv = process.argv
       process.argv = [argv[0], "approvals.ts", ...args]
       try {
@@ -245,6 +251,18 @@ test("창에서 비교한 시안이 변조되면 거절하고 원문을 복원�
     assert.equal(accepted.code, 0, accepted.err)
     assert.equal((await press("decline")).code, 1)
     assert.equal(sends(f).length, 1)
+  } finally {
+    f.clean()
+  }
+})
+
+test("다른 메인만 남으면 예전 카드의 답을 기록하거나 보내지 않는다", async () => {
+  const f = fixture([{ args: ["send"], stdout: SENT }, { stdout: workers() }], false)
+  try {
+    const result = await f.run(["press", "demo", "1", "decline", "--origin", "person", "--repo", f.root])
+    assert.equal(result.code, 1)
+    assert.equal(f.read().entries[0].state, "open")
+    assert.equal(sends(f).length, 0)
   } finally {
     f.clean()
   }

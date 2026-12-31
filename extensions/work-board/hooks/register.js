@@ -304,12 +304,25 @@ let approvalSelfRetried = false // 모름 뒤 짧은 간격의 다시 확인을 
 let approvalSelfBusy = false
 let approvalOrigin = "none" // ui.press, ui.input 이벤트에서 확인한 호출자
 let inputs
+let paneOpen = false
 let approvalsEpoch = 0
 let clicks = confirmation()
 let clickNumber = 0
 const comparisons = new Map()
 
+function startInputs($) {
+  if (paneOpen && !inputs && approvalSelf.worker === false) {
+    inputs = runtimePane(
+      async (command) => JSON.parse(await run($, ["node", $.plugin.root + "/extensions/work-board/bin/runtime.ts", JSON.stringify(command)], 120000)),
+      () => $.ui.invalidate("ui.render"),
+      (text) => $.ui.toast(text),
+    )
+    void inputs.refresh(live.runId)
+  }
+}
+
 function resetPane() {
+  paneOpen = false
   inputs?.close()
   inputs = undefined
   approvalsEpoch++
@@ -1656,7 +1669,6 @@ async function loadApprovals($, force = false) {
       comparisons.clear()
       clicks.reset()
       armed = null
-      approvalsEpoch++
       for (const old of approvals.open)
         if (!open.some((row) => sameApproval(old, row))) {
           for (const action of ["revise", "decline"]) unsentNotes.delete(approvalKey(old, action))
@@ -1700,7 +1712,7 @@ async function loadApprovals($, force = false) {
       if (epoch !== approvalsEpoch) return
       if (approvals.open.some((e) => sameApproval(e, entry))) comparisons.set(key, result)
     }
-  if (approvalForm && !approvals.open.some((e) => sameApproval(e, approvalForm))) approvalForm = null
+  if (approvalForm && !pressing.has(approvalKey(approvalForm, "press")) && !approvals.open.some((e) => sameApproval(e, approvalForm))) approvalForm = null
   // worker 터미널인지는 승인 대기가 있을 때만 읽는다. 조회가 무겁다
   if (approvals.open.length > 0 && !approvalSelf.known) void loadApprovalSelf($, false)
   refreshStatus($)
@@ -1755,6 +1767,13 @@ async function loadApprovalSelf($, live) {
   const detail = reason + " | 터미널 " + (terminal ?? "확인되지 않음") + " | 종료 코드 " + (exitCode ?? "확인되지 않음") + " | " + ms + "ms | 플러그인 " + $.plugin.root
   const next = approvalSelf.worker === true ? true : worker
   approvalSelf = { known: true, terminal, worker: next, late: next === null && late, ms, detail }
+  if (next === false) startInputs($)
+  else {
+    inputs?.close()
+    inputs = undefined
+    clicks.reset()
+    armed = null
+  }
   console.warn("[work-board] 승인 창 조회: " + detail)
   // 모르면 SELF_LIVE_MS 를 기다리지 않고 짧은 간격으로 한 번 더 확인한다. 그 뒤로는 주기 조회에 맡긴다
   if (next !== null) approvalSelfRetried = false
@@ -1871,7 +1890,7 @@ async function openWorkerTerminal($, terminal) {
 // 창이 승인 기록을 쓰는 유일한 자리다. 사람이 누른 버튼의 처리가 부른다. 스크립트가 지금 버전인지, 열려 있는지, worker 인지를 다시 확인한다.
 // 성공하면 그 대기를 상자에서 바로 빼고, 실패하면 이유를 toast 로 보이고 상자는 그대로 둔다
 async function pressApproval($, entry, action, note, origin, epoch) {
-  if (epoch !== approvalsEpoch || approvals.error) return
+  if (epoch !== approvalsEpoch || approvals.error || !approvals.open.some((e) => sameApproval(e, entry))) return
   const key = approvalKey(entry, "press")
   if (pressing.has(key)) return
   pressing.set(key, action)
@@ -1899,6 +1918,10 @@ async function pressApproval($, entry, action, note, origin, epoch) {
       await loadApprovals($)
     } finally {
       pressing.delete(key)
+      if (!approvals.error && !approvals.open.some((e) => sameApproval(e, entry))) {
+        if (approvalForm && sameApproval(approvalForm, entry)) approvalForm = null
+        unsentNotes.delete(approvalKey(entry, action))
+      }
       $.ui.invalidate("ui.render")
     }
   }
@@ -1911,7 +1934,7 @@ async function approveApproval($, entry, event, click, epoch) {
   const key = approvalKey(entry, "approve")
   now = await $.clock.now()
   if (pressing.has(approvalKey(entry, "press"))) return
-  if (epoch !== approvalsEpoch || approvals.error || !comparisons.get(key)?.canApprove) return
+  if (epoch !== approvalsEpoch || approvals.error || !approvals.open.some((e) => sameApproval(e, entry)) || !comparisons.get(key)?.canApprove) return
   if (clicks.press(key, now, entry.kind === "real") === "confirm") {
     armed = { key, until: now + REAL_ARM_MS }
     $.ui.toast("real 에 씁니다. 10초 안에 승인을 한 번 더 누르세요: " + entry.title)
@@ -2031,7 +2054,7 @@ export function register(on) {
       $.clock.every(FILE_MS, () => loadApprovals($))
       $.clock.every(FILE_MS, () => loadSummary($))
       $.clock.every(SELF_LIVE_MS, () => {
-        if (approvalSelf.worker !== true && approvals.open.length > 0 && approvalSelf.known) return loadApprovalSelf($, true)
+        if (approvalSelf.worker !== true && (approvals.open.length > 0 || paneOpen) && approvalSelf.known) return loadApprovalSelf($, true)
       })
       $.clock.every(FILE_MS, () => pollNetwork($))
       $.clock.every(LIVE_MS, () => loadLive($))
@@ -2055,14 +2078,8 @@ export function register(on) {
     networkPoll.input(await $.clock.now())
     loadLive($)
     void pollNetwork($, true)
-    if (approvalSelf.worker === false) {
-      inputs = runtimePane(
-        async (command) => JSON.parse(await run($, ["node", $.plugin.root + "/extensions/work-board/bin/runtime.ts", JSON.stringify(command)], 120000)),
-        () => $.ui.invalidate("ui.render"),
-        (text) => $.ui.toast(text),
-      )
-      void inputs.refresh(live.runId)
-    }
+    paneOpen = true
+    startInputs($)
     await $.ui.open({ id: PANE, title: "작업 현황", closeOnEscape: true })
     return {}
   })

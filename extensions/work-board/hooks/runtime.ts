@@ -157,7 +157,7 @@ export function runtimePane(call, invalidate, toast) {
       if (!row) return []
       const { card } = row
       const name = slot(card)
-      const prior = answers.find((r) => slot(r.card) === name)
+      const prior = answers.find((r) => r.card.origin === card.origin && r.card.id === card.id)
       const lines = [line("reply-target", label + " · " + text)]
       if (prior) lines.push(line("reply-result", prior.state === "delivered" ? "답변 전달 완료" : prior.state === "checking" ? "답변 전달 확인 중" : prior.reason || "답변 전달 실패"))
       if (!busy && (!prior || prior.state === "failed")) {
