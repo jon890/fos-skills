@@ -15,6 +15,7 @@ import {
   latest,
   pickGrants,
   pressExpired,
+  previousCard,
   prune,
   revertPress,
   RUN_GRANT_MS,
@@ -368,4 +369,12 @@ test("묶은 명령의 꼴이 틀린 승인 파일은 읽지 않는다", () => {
   const entry = usedFor("demo", 1, ["chat", "send", "1"])
   for (const patch of [{ thenRun: "chat send" }, { thenRun: [] }, { thenRun: [1] }, { ranAt: "어제" }])
     assert.throws(() => parseFile(JSON.stringify({ seq: 1, entries: [{ ...entry, ...patch }] })), JSON.stringify(patch))
+})
+
+test("다른 카드가 사이에 올라와도 같은 카드의 직전 버전을 찾는다", () => {
+  const first = added(emptyFile())
+  const other = added(first.file, { ...input(), id: "other" })
+  const next = added(other.file)
+  assert.equal(previousCard(next.file, next.entry)?.version, first.entry.version)
+  assert.equal(previousCard(next.file, first.entry), null)
 })

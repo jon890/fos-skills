@@ -32,7 +32,18 @@ export type Press = {
   nonce: string
 }
 
+export type Snapshot = {
+  version: number
+  directory: string
+  sha256: string
+  markdown: boolean
+  sourceSha?: string
+}
+
 export type Preview = {
+  // 기존 check는 아래 경로를 계속 검사한다. 비교용 사본은 직전 카드가 정리돼도 한 단계까지만 남긴다.
+  archive?: { home: string; current: Snapshot; previous: Snapshot | null | "missing" }
+
   // 보여 줄 파일의 절대경로와 내용 해시. Markdown 원문을 HTML 로 바꿔 보이는 카드는 HTML 이다
   path: string
   sha256: string

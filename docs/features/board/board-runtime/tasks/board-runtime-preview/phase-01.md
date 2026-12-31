@@ -47,3 +47,4 @@ node scripts/run-tests.ts --changed
 | `skills/orch/scripts/lib/board-queries/preview/read.ts` | 신규 |
 | `modules/work-board/preview/compare.ts` | 신규 |
 | `modules/work-board/preview/compare.spec.ts` | 신규 |
+| `docs/features/board/board-approval/design.md` | 수정 |
