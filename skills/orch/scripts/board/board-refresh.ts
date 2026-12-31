@@ -520,9 +520,9 @@ export async function refresh(repo: string, file: string, auto: boolean, preview
   const progress = (phase: Phase) => {
     if (!preview) saveRefreshRound(store, { id: round.id, start: round.start, deadline, phase }, loaded)
   }
-  const finish = (error?: string, closed?: number, busy = false, failed?: string) => {
+  const finish = (error?: string, closed?: number, busy = false) => {
     const summary = auto && busy ? undefined : saveSummary(repo, loaded, { round: round.id, checked: round.checked, closed, error })
-    const failure = error ?? failed ?? (busy ? "다른 저장소의 조회 차례" : summary ? undefined : "회차 요약을 저장하지 못했다")
+    const failure = error ?? (busy ? "다른 저장소의 조회 차례" : summary ? undefined : "회차 요약을 저장하지 못했다")
     return saveRefreshRound(store, { id: round.id, start: round.start, deadline, phase: "finished", ...(summary && { summary }), ...(failure && { error: failure }), busy }, loaded)
   }
   const work = async () => {
@@ -716,7 +716,7 @@ export async function refresh(repo: string, file: string, auto: boolean, preview
         // Orca 의 거절은 GitHub 조회의 시한이 아니라 회차의 시한으로 본다
         const failed = result.applied?.failed.map(({ id, reason }) => `${id} ${reason}`).join(", ")
         const error = failReason(result.error ?? result.unlisted, !result.error && round.refused && result.unlisted === loaded?.conditions?.compareError ? deadline : until)
-        result.sync = finish(error, result.closed?.length, result.busy, failed || undefined)
+        result.sync = finish(error ?? (failed || undefined), result.closed?.length, result.busy)
       }
       return result
     } catch (e) {

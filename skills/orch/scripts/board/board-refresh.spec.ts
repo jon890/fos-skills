@@ -10,6 +10,7 @@ import { withOutside } from "../lib/github/outside.ts"
 import { withRunAsync } from "../lib/proc.ts"
 import { issueAssessment } from "../lib/board/issues.ts"
 import { publish, due, questions, refreshStore } from "../lib/board/refresh-state.ts"
+import { readSummary, saveSummary } from "../lib/board/refresh-summary.ts"
 import { readRefreshRound } from "../lib/board/refresh-round.ts"
 import { parseState } from "../lib/board/refresh-state.schema.ts"
 import { Deferred, HOUR } from "../lib/github/refresh-budget.ts"
@@ -342,6 +343,33 @@ test("공유 보드의 회차 잠금은 같고 저장소별 같은 번호 PR과 
   assert.equal(b.read().auto, undefined)
   assert.equal(readRefreshRound(b), null)
   assert.equal(readRefreshRound(a)?.phase, "finished")
+})
+
+test("두 창이 겹치고 보드 항목 반영이 거절되면 같은 실패 사유와 이전 성공 시각을 본다", async (t) => {
+  const file = setup([interim(1)])
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() })
+  const done = await onOrigin("https://github.com/example/app.git", async () => {
+    const previous = saveSummary(tmp, null, { round: "prior" })
+    t.mock.timers.tick(1000)
+    const start = () => refresh(tmp, file, false, false, Date.now() + 30000)
+    // 조회 뒤 반영 단계로 넘어갈 때 다른 창이 보드 항목을 고친다.
+    const [owner, joined] = await beforeRead(
+      join(refreshStore(file, tmp).dir, "round.json"),
+      () => writeFileSync(file, JSON.stringify({ items: [{ ...interim(1), title: "수정한 일" }] })),
+      () => Promise.all([start(), start()]),
+      2,
+      "lstatSync",
+    )
+    assert.equal(owner.applied.failed.length, 1)
+    assert.deepEqual(joined.sync, owner.sync)
+    const summary = readSummary(tmp)
+    assert.match(owner.sync.error, /항목이 바뀌어/)
+    assert.equal(summary.error, owner.sync.error)
+    assert.deepEqual(summary, joined.sync.summary)
+    assert.equal(summary.success, previous.success)
+    assert.notEqual(summary.at, previous.at)
+  })
+  assert.equal(done.code, 0, done.stderr)
 })
 
 test("동기화 도중 들어온 화면이 같은 회차를 읽고 대조 알림은 한 번만 보낸다", async () => {
