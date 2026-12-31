@@ -102,3 +102,26 @@ test("창이 수동 결정에서 참고와 끝낸 줄을 빼고 승인 카드가
   assert.doesNotMatch(decisions, /배경|답한 결정|취소 기한 선택/)
   assert.match(textOf(byKey(tree, "approvals")), /취소 기한 선택/)
 })
+
+for (const hasCard of [true, false]) {
+  test(`승인 카드가 ${hasCard ? "있어도" : "없어도"} 결정과 진행 중 항목의 접기 전후 진행률은 원래 단계 기준이다`, async () => {
+    const item = { id: "choice", status: "decide", title: "취소 정책", details: ["✓ 1. 조사", "2. 기한 선택", "3. 대상 선택"] }
+    const job = { id: "job", status: "doing", title: "작업", details: ["✓ 1. 조사", "2. 구현", "3. 검사"] }
+    const card = { id: "decision-choice", version: 1, kind: "command", item: item.id, step: 2, run: "run_1", state: "open", title: "2. 기한 선택", createdAt: "2026-11-20T00:00:00Z" }
+    const pane = await paneHarness({
+      visible: true,
+      files: { "/repo/board.json": JSON.stringify({ items: [item, job] }), "/repo/approvals.json": JSON.stringify({ entries: hasCard ? [card] : [] }) },
+      run: (args) => (args.includes("check") ? { stdout: JSON.stringify({ messages: [] }) } : liveRun({})(args)),
+    })
+    await pane.start()
+    for (const tree of [await pane.render(), await openItem(pane, "job"), await openItem(pane, "job")]) {
+      const decisions = textOf(byKey(tree, "live-decide")).replaceAll("\u00a0", " ")
+      assert.match(decisions, /1\/3/)
+      assert.match(decisions, /끝낸 단계 1개/)
+      assert.match(decisions, /남은 단계 1개/)
+      assert.match(decisions, hasCard ? /결정 필요  1.*대상 선택/ : /결정 필요  2.*기한 선택/)
+      assert.equal(textOf(tree).split("기한 선택").length - 1, 1)
+      assert.match(textOf(byKey(tree, "item-job")), /1\/3/)
+    }
+  })
+}

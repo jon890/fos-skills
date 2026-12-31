@@ -1,7 +1,7 @@
 import { isExpired } from "../../skills/orch/scripts/core/questions.ts"
-import { decisionLines, lines } from "../../skills/orch/scripts/core/decision-lines.ts"
+import { decisionLines, flatten } from "../../skills/orch/scripts/core/decision-lines.ts"
 import type { BoardItem } from "../../skills/orch/scripts/core/board.ts"
-import { parseStep, stepRows } from "./wait-reasons.ts"
+import { normalizeLines, stepRows } from "./wait-reasons.ts"
 import { parseStepMark } from "./step-marks.ts"
 import { byPriority } from "./priority.ts"
 import { cloudNeedsLook, cloudMovedAt, longStuckText, prMovedAt } from "./pulls.ts"
@@ -62,16 +62,10 @@ export function manualDecisions(items: readonly BoardItem[], open: readonly { it
     })
 }
 
-// 결정 개수에서는 끝난 단계를 빼지만 창의 진행 요약에는 원래 위치와 완료 표시를 남긴다.
-export function decisionDisplay(item: BoardItem, texts: readonly string[]) {
-  const pending = new Set(texts)
-  const visible = (value: unknown) =>
-    (Array.isArray(value) ? value : String(value || "").split("\n")).filter((line) => {
-      if (parseStep(line)?.done) return true
-      const [text] = lines([line])
-      return text && pending.delete(text)
-    })
-  return { ...item, details: visible(item.details), next: visible(item.next) }
+// 승인으로 가린 단계도 진행률과 활동 위치에는 필요하므로 표시할 줄의 원래 순번만 고른다.
+export function decisionIndexes(rows: readonly { raw: string; state: string }[], texts: readonly string[]) {
+  const pending = new Set(normalizeLines(texts).map((line) => flatten(line.text)))
+  return new Set(rows.flatMap((row, index) => (row.state !== "done" && pending.delete(flatten(row.raw)) ? [index] : [])))
 }
 
 export function decideCount(items: readonly BoardItem[], open: readonly { item?: string | null; title: string }[] = []) {

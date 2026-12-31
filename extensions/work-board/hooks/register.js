@@ -51,7 +51,7 @@ import {
   sortPullRequests,
 } from "../../../modules/work-board/pulls.ts"
 import { observedWorkers, workerFor, unmappedWorkers, workerRowsFor, boardItemStatus } from "../../../modules/work-board/workers.ts"
-import { decisionDisplay, manualDecisions, decisionQuestions, decideCount, checkable, directActions, blockedWork } from "../../../modules/work-board/attention.ts"
+import { decisionIndexes, manualDecisions, decisionQuestions, decideCount, checkable, directActions, blockedWork } from "../../../modules/work-board/attention.ts"
 import { MAX_REPLY_LIMIT } from "../../../skills/orch/scripts/core/question-reply-coverage.ts"
 import { boardApprovalReader } from "../../../skills/orch/scripts/lib/board-queries/board-approval-view.ts"
 import { boardSummaryReader } from "../../../skills/orch/scripts/lib/board-queries/board-refresh-view.ts"
@@ -2222,7 +2222,7 @@ export function register(on) {
     // 줄이 없으면(수가 progress 값에서 났다) 지금처럼 글만 그린다. 진행 중과 대기 항목만 버튼을 그린다
     // 지금 단계가 없으면 수가 줄 맨 앞에 온다. 그때는 끝낸 단계 앞에 ✓ 를 붙여 표시 칸에서 시작하고, 끝낸 단계가 없으면 본문 열에서 시작한다
     // prLines 는 PR 줄이다. 접힌 보기에서도 모두 그리고, 순서가 prAfter 인 단계 줄(설계 단계) 바로 뒤에 끼운다
-    const foldedSteps = (item, rows, activity, prLines = [], prAfter = -1) => {
+    const foldedSteps = (item, rows, activity, prLines = [], prAfter = -1, decisionTexts = null) => {
       const reflected = new Set(prNumbers(item["merged-pr"]))
       const mergedInRows = prRowsOf(item).flatMap((row) => row.prs.filter((pr) => pr.merged))
       const drawStep = (key, row, extra, work, activityKey) => {
@@ -2237,7 +2237,16 @@ export function register(on) {
       }
       const summary = stepSummary(rows, item.progress)
       const lists = foldLists(rows)
-      const always = new Set([...activity.keys()].map((index) => rows[index]))
+      const visible = decisionTexts ? decisionIndexes(rows, decisionTexts) : null
+      const show = (at) => !visible || visible.has(at)
+      let nowAt = rows.findIndex((row, at) => show(at) && row.state === "now")
+      if (visible && nowAt < 0) {
+        nowAt = rows.findIndex((row, at) => show(at) && row.step && row.counted)
+        if (nowAt < 0) nowAt = rows.findIndex((row, at) => show(at) && row.step)
+        if (nowAt < 0) nowAt = visible.values().next().value ?? -1
+      }
+      const current = visible && nowAt >= 0 ? { ...rows[nowAt], state: "now" } : rows[nowAt]
+      const always = new Set([...activity.keys()].filter((at) => show(at) && at !== nowAt).map((index) => rows[index]))
       const visibleTodo = lists.todo.filter((row) => always.has(row))
       lists.todo = lists.todo.filter((row) => !always.has(row))
       const summarySide = summary.now ? summary.now.counted : true
@@ -2251,10 +2260,10 @@ export function register(on) {
         shownFolds.add(item.id + ":" + part.kind)
         return foldButton(item, part.kind, nbsp(part.text), "\u00a0")
       })
-      const nowAt = rows.findIndex((row) => row.state === "now")
       // 참고 줄(번호 없는 줄)은 항목의 끝낸 단계나 남은 단계 목록을 하나라도 펼치면 함께 보인다. 접힌 보기에서는 그리지 않는다
       const anyOpen = pressable && (folded.has(item.id + ":done") || folded.has(item.id + ":todo"))
       const opened = rows.flatMap((row, at) => {
+        if (!show(at)) return []
         if (at !== nowAt && activity.has(at)) return [{ at, line: drawStep(item.id + "-activity-" + at, row, undefined, activity.get(at)) }]
         if (!row.step && row.state === "note") return anyOpen ? [{ at, line: drawStep("fn-" + rows.indexOf(row), row) }] : []
         const kind = row.step && row.state === "done" ? "done" : row.step && row.state === "todo" ? "todo" : null
@@ -2265,8 +2274,8 @@ export function register(on) {
       // 지금 단계가 없을 때의 수 줄은 끝낸 단계의 요약이라 PR 줄보다 앞에 둔다
       const ordered = [
         ...opened.filter(({ at }) => nowAt < 0 || at < nowAt),
-        ...(summary.now
-          ? [{ at: nowAt, line: drawStep("steps", summary.now, extra, activity.get(nowAt), item.id + "-steps") }]
+        ...(current
+          ? [{ at: nowAt, line: drawStep("steps", current, extra, activity.get(nowAt), item.id + "-steps") }]
           : nodes.length
             ? [{ at: -1, line: indent("steps", summary.done ? 2 : 2 + STEP_MARK_WIDTH, Box({ key: "counts", flexDirection: "row", flexWrap: "wrap", children: nodes })) }]
             : []),
@@ -2368,7 +2377,7 @@ export function register(on) {
     // 진행 중과 대기 항목은 접혀 제목, 막대 줄, 「▶ 지금 단계」 다. 대기 항목은 지금 단계 대신 막대 줄에 첫 원인을 적는다.
     // 「자세히」 로 펼친 항목과 결정 필요 항목은 「표시 제목」, 대기 항목의 첫 원인, 막대, 담당·PR 줄(있을 때), 「▶ 지금 단계」, worker 줄을 그린다. 끝낸 단계와 남은 단계는 수 버튼으로 접는다
     // 완료 항목은 막대 줄이 없다
-    const itemView = (item, section) => {
+    const itemView = (item, section, decisionTexts = null) => {
       const done = section.status === "done"
       const foldable = section.status === "doing" || section.status === "wait"
       const bar = progressBar(itemProgress(item), 10)
@@ -2487,7 +2496,7 @@ export function register(on) {
                 ),
               ]
             : []),
-          ...foldedSteps(item, rows, activity.steps, drawPrLines(), prRowsAfter(rows)),
+          ...foldedSteps(item, rows, activity.steps, drawPrLines(), prRowsAfter(rows), decisionTexts),
           ...workerViews,
           ...itemClouds(item, clouds),
           ...(!done && working.length === 0 && clouds.length === 0 && item.worktree ? [indent("w", 2, idleView(item, rows))] : []),
@@ -2532,7 +2541,7 @@ export function register(on) {
               ...decideRows.map(({ item, texts }) =>
                 boardItemStatus(item, cloudRows) === "doing"
                   ? Text({ key: "decision-" + item.id, wrap: "wrap", children: [(item.title || item.id) + " · 진행 중 항목에서 확인"] })
-                  : itemView(decisionDisplay(item, texts), SECTIONS[0]),
+                  : itemView(item, SECTIONS[0], texts),
               ),
             ]),
           ]
