@@ -111,7 +111,7 @@ export function approvals(target: Target, source: ReturnType<typeof board>, card
         })
       : itemSteps(item)
     for (const action of userSteps(steps, coveredSteps.get(item.id))) {
-      data.push({ kind: action.kind, title: show(item.title) || show(item.id), body: show(action.body) })
+      data.push({ kind: currentOnly && action.kind === "decision" ? "direct" : action.kind, title: show(item.title) || show(item.id), body: show(action.body) })
     }
   }
   return result(data, partial)

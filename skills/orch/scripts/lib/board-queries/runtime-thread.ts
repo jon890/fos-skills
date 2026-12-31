@@ -61,8 +61,8 @@ export async function panelView(target: Target, now = Date.now(), queue = readBo
   const cards = approvals(target, source, entries, true)
   if (cards.state === "partial") warnings.push("일부 승인 대상을 확인하지 못했습니다.")
   function addCard(row: { kind: string; title: string; body: string }) {
-    const label = row.kind === "approval" ? "승인 필요" : row.kind === "blocker" ? "막힘" : "결정 필요"
-    attention.push({ label, title: row.title, detail: row.body, tone: label === "승인 필요" ? "warning" : "danger" })
+    const label = row.kind === "direct" ? "직접 할 일" : row.kind === "approval" ? "승인 필요" : row.kind === "blocker" ? "막힘" : "결정 필요"
+    attention.push({ label, title: row.title, detail: row.body, tone: label === "직접 할 일" || label === "승인 필요" ? "warning" : "danger" })
   }
   cards.data.forEach(addCard)
   const openApprovals = entries.filter((card) => card.state === "open" && (!card.item || source.items.some((item) => item.id === card.item)))

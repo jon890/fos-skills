@@ -182,4 +182,7 @@ test("기존 창처럼 승인과 겹치는 직접 단계는 한 번만 보이고
   assert.match(changed.history[0].detail, /답 기다림/)
   assert.doesNotMatch(JSON.stringify(changed), /내부 전달 사항|ctx_a|term_a|run_a/)
   assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { items })
+
+  writeFileSync(file, JSON.stringify({ items: [...items, { id: "direct", title: "계정", status: "doing", details: ["1. [ask] 로그인하기"] }] }))
+  assert.ok((await runView()).attention.some((row) => row.label === "직접 할 일" && row.detail === "로그인하기" && row.tone === "warning"))
 })
