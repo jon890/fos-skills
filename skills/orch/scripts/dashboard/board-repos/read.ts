@@ -1,6 +1,6 @@
-// 이 기기에 등록된 저장소 가운데 열린 메인이 있는 곳만 고른다.
+// 패널은 등록 전체를 읽고 웹은 열린 메인이 있는 곳만 고른다.
 // 주 체크아웃 실경로로 워크트리를 합치고, run-list 의 모든 페이지와 터미널 목록을 한 번씩 읽은 뒤 judgeMain 에 넘긴다.
-// 메인이 없고 루프만 남은 저장소, 다른 저장소를 대신 맡는 설정은 넣지 않는다.
+// 루프만 살아 있는 저장소는 메인이 없다고 본다. 다른 저장소를 대신 맡는 설정은 넣지 않는다.
 // 등록이 없으면 그 저장소를 빼는 빈 결과다. 등록이나 Orca 를 읽지 못하면 목록 전체가 실패다.
 // 이 함수는 git 과 Orca 를 동기로 부른다. 대시보드 이벤트 루프에서는 createLiveBoardRepos 가 다른 스레드에서 부른다.
 // 설계: docs/features/board/dashboard-board/design.md 의 「로컬 조회」.
@@ -28,6 +28,11 @@ export type OpenMain = { root: string; label: string; runs: string[] }
 export type OpenMainRead = { ok: true; repos: OpenMain[] } | { ok: false }
 
 export function readOpenMains(deps: OpenMainDeps = liveDeps()): OpenMainRead {
+  const read = readRegisteredMains(deps)
+  return read.ok ? { ok: true, repos: read.repos.filter((row) => row.runs.length > 0) } : read
+}
+
+export function readRegisteredMains(deps: OpenMainDeps = liveDeps()): OpenMainRead {
   const checkouts = deps.checkouts()
   if (!checkouts.ok) return { ok: false }
   const coordinators = deps.coordinators()
@@ -42,8 +47,7 @@ export function readOpenMains(deps: OpenMainDeps = liveDeps()): OpenMainRead {
     const read = deps.runs(row.root)
     if (!read.ok) return { ok: false }
     const verdict = judgeMain(read.entries, coordinators, terminals)
-    if (verdict.kind !== "main") continue
-    repos.push({ root: row.root, label: row.label, runs: [...verdict.alive] })
+    repos.push({ root: row.root, label: row.label, runs: verdict.kind === "main" ? [...verdict.alive] : [] })
   }
   return { ok: true, repos }
 }
