@@ -464,6 +464,38 @@ test("기존 발송 기록과 접수 불명 기록, 격리 미지원이면 보�
   assert.deepEqual(actions, [])
 })
 
+for (const tick of [true, false]) {
+  for (const change of ["일시 중지", "담당 교체", "기존 발송"]) {
+    test(`${tick ? "루프" : "충돌 명령"}에서 보호 해제 뒤 마지막 권한 확인 중 ${change} 상태를 감지하면 발송을 보류하고 기록을 소비하지 않는다`, async () => {
+      const { state, actions, run, executor } = inspectionWorld(false)
+      await run(tick)
+      state.on = false
+      const read = executor.inspect
+      let count = 0
+      executor.inspect = (req) => {
+        const proof = read(req)
+        if (++count === 2) {
+          if (change === "일시 중지") state.paused = true
+          if (change === "담당 교체") state.assignment = "ctx_new"
+          if (change === "기존 발송") {
+            mkdirSync(dirname(stateFile()), { recursive: true })
+            writeFileSync(stateFile(), JSON.stringify({ [featKey()]: "ctx_old" }))
+          }
+        }
+        return proof
+      }
+      await run(tick)
+      assert.equal(count, 2)
+      assert.deepEqual(actions, [])
+      state.paused = false
+      if (change === "기존 발송") writeFileSync(stateFile(), "{}")
+      await run(tick)
+      await run(!tick)
+      assert.deepEqual(actions, ["dispatch " + state.assignment])
+    })
+  }
+}
+
 test("마지막 권한 대조 중 라벨을 붙이면 지시서를 만들지 않고 같은 충돌을 다음에 다시 본다", async () => {
   const { state, actions, executor, run } = inspectionWorld(false)
   state.on = false
