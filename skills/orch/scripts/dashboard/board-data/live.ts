@@ -122,7 +122,7 @@ export async function activity(target: Target, options: { questions: true } | { 
   }
 }
 
-export function liveView(items: Item[], live: Awaited<ReturnType<typeof activity>>, hidden: (question: Question) => boolean, now: number) {
+export function liveView(items: Item[], live: Awaited<ReturnType<typeof activity>>, hidden: (question: Question) => boolean, now: number, visible?: (question: Question) => void) {
   const { active, pending, show } = live
   const assigned = new Map<Active, string>()
   for (const item of items)
@@ -134,6 +134,7 @@ export function liveView(items: Item[], live: Awaited<ReturnType<typeof activity
     if (!decision || hidden(q)) return []
     const title = show(decision.title)
     const body = show(decision.body)
+    if (title) visible?.(q)
     return title ? [{ title, body, kind: q.type === "escalation" ? ("blocker" as const) : ("decision" as const) }] : []
   })
   return {

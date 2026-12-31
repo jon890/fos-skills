@@ -8,12 +8,20 @@ import { activity as readActivity, failed, display, type Target } from "../../da
 import { Denied } from "../../dashboard/board-data/plan.ts"
 import { pulls } from "../../dashboard/board-data/prs.ts"
 import { git, mainCheckout } from "../git.ts"
-import { withRunCwd, withRunDeadline } from "../proc.ts"
+import { withRunCwd, withRunDeadline, withRun, runProcess, type Runner } from "../proc.ts"
 import { replyHistory } from "../coordinator/panel-replies.ts"
 import { readBoardMergeQueue } from "./board-merge-queue.ts"
 import { readBoardVerifications } from "./board-verifications.ts"
 import { runtimeSource } from "./runtime-source.ts"
-import { requestHistory } from "./runtime-request.ts"
+import { existsSync } from "node:fs"
+import { refresh } from "../../board/board-refresh.ts"
+import { boardPath } from "../board/board-file.ts"
+import { refreshStore } from "../board/refresh-state.ts"
+import { readRefreshRound } from "../board/refresh-round.ts"
+import { runtimeRepos, type RuntimeTarget } from "./runtime-repos.ts"
+import { questions, runtimeReplies } from "./runtime-reply.ts"
+import type { Action, Outcome } from "../../../../../modules/work-board/panel.ts"
+import { runtimeRequests, retryPanel, requestHistory } from "./runtime-request.ts"
 
 const labels = {
   doing: ["진행 중", "warning"],
@@ -53,24 +61,60 @@ function readings() {
   return { sources, read }
 }
 
+export function roundView(target: Target, file: string, base?: string): Results["sync"] {
+  if (!existsSync(file)) return
+  const round = readRefreshRound(refreshStore(file, target.root, base))
+  if (!round) return
+  const show = display(target)
+  const phases = { reading: "자료 조회 중", tasks: "업무 확인 중", applying: "결과 반영 중", conditions: "조건 확인 중", finished: "동기화 완료", interrupted: "동기화 중단" }
+  const running = round.phase !== "finished" && round.phase !== "interrupted"
+  const failed = !running && !!(round.error || round.missed.length || round.phase === "interrupted")
+  const summary = round.summary
+  const detail = [
+    show(round.error),
+    summary && "마지막 확인 " + localTime(summary.at),
+    summary && "확인 " + summary.checked + "건 · 닫음 " + summary.closed + "건 · 마지막 성공 " + (localTime(summary.success) || "기록 없음"),
+    ...round.missed.map((row) =>
+      [show(row.key), row.status === "failed" ? "실패" : "보류", show(row.reason), "마지막 확인 " + (row.at === undefined ? "기록 없음" : localTime(new Date(row.at).toISOString()))]
+        .filter(Boolean)
+        .join(" · "),
+    ),
+  ]
+  return {
+    running,
+    failed,
+    line: {
+      label: "동기화",
+      tone: running ? "accent" : failed ? "danger" : "success",
+      title: failed && round.phase === "finished" ? "일부 또는 전체 실패" : phases[round.phase],
+      detail: detail.filter(Boolean).join("\n"),
+    },
+  }
+}
+
 function results(target: Target): Results {
   const { sources, read } = readings()
   const show = display(target)
   const states = { sent: "전송", accepted: "접수", done: "완료", rejected: "거절", failed: "실패", held: "보류" }
-  const lines: Line[] = (read("요청", () => requestHistory(target.root)) ?? []).map((row) => ({
-    label: states[row.state],
+  const requests = read("요청", () => requestHistory(target.root)) ?? []
+  const lines: Line[] = requests.map((row) => ({
+    item: show(row.item),
+    ...(row.delivery === "ready" && row.state === "sent" ? { retry: row.id } : {}),
+    label: row.state === "sent" && row.delivery !== "delivered" ? (row.delivery === "ready" ? "전달 대기" : "전달 확인 중") : states[row.state],
     tone: row.state === "failed" ? "danger" : "neutral",
-    title: show(row.title),
-    detail: show(row.reason),
+    title: row.request + " · " + show(row.title),
+    detail: [show(row.reason), show(row.result?.summary), row.delivery === "ready" ? "메인에 전달하지 못했습니다." : ""].filter(Boolean).join("\n"),
   }))
-  for (const row of read("답변", () => replyHistory(target.root, false)) ?? [])
+  const replies = read("답변", () => replyHistory(target.root)) ?? []
+  for (const row of replies)
     lines.push({
       label: "답변",
       tone: row.state === "failed" ? "danger" : "neutral",
       title: { checking: "전달 확인 중", delivered: "전달 완료", failed: "전달 실패" }[row.state],
       detail: show(row.reason),
     })
-  return { history: lines, sources }
+  const sync = read("동기화", () => roundView(target, boardPath(target.root))) ?? undefined
+  return { history: lines, sources, sync, requests: requests.map((row) => row.id), replies }
 }
 
 export async function panelView(target: Target & { owner?: string }, now = Date.now(), provided?: ReturnType<typeof readBoardMergeQueue>): Promise<BoardView> {
@@ -99,9 +143,18 @@ export async function panelView(target: Target & { owner?: string }, now = Date.
   })
   if (target.runs.length && entries) {
     try {
-      const live = await decisions(target, source, { live: observed, cards: entries, now })
+      const visible: Awaited<ReturnType<typeof readActivity>>["pending"] = []
+      const live = await decisions(target, source, { live: observed, cards: entries, now, visible: (q) => visible.push(q) })
       sources.질문 = live.state === "partial" ? live.message : null
-      live.data.questions.forEach(addCard)
+      const byRun = new Map<string, ReturnType<typeof questions>>()
+      live.data.questions.forEach((row, index) => {
+        addCard(row)
+        const q = visible[index]
+        if (!q || live.state === "partial") return
+        if (!byRun.has(q.run)) byRun.set(q.run, read("답변 대상", () => questions(root, q.run)) ?? [])
+        const match = byRun.get(q.run)?.find((r) => r.card.id === q.id && r.text === q.text)
+        if (match) attention[attention.length - 1].card = match.card
+      })
     } catch (error) {
       failed(error)
       sources.질문 = "결정 질문을 확인하지 못했습니다."
@@ -128,7 +181,7 @@ export async function panelView(target: Target & { owner?: string }, now = Date.
       ),
       ...item.prs.map((n) => ["PR #" + n, activity(item.prActivity.find((row) => row.number === n)?.activity)].filter(Boolean).join(" · ")),
     ]
-    history.push({ label, tone, title: item.title + (item.working ? " · 작업 중" : ""), detail: detail.filter(Boolean).join("\n") })
+    history.push({ item: item.id, label, tone, title: item.title + (item.working ? " · 작업 중" : ""), detail: detail.filter(Boolean).join("\n") })
   }
   let open: ReturnType<typeof pulls>["open"] = []
   let states = new Map()
@@ -174,10 +227,65 @@ export async function collectPanel(target: Target, part: "results" | "board") {
   )
 }
 
+export async function executeAction(target: RuntimeTarget, action: Action, inspect = runtimeSource): Promise<Outcome> {
+  const { root } = target
+  const { key, version } = action.input
+  const repos = runtimeRepos(async () => inspect(), root, { key, version, target })
+  if (action.verb === "sync" || action.verb === "retry") {
+    const checked = await repos.resolve({ key, version })
+    if (!checked.ok) return checked.kind
+    if (action.verb === "retry") return retryPanel(root, action.input.delivery, checked.target.runs[0]) ? "saved" : "changed"
+    if (!existsSync(target.board)) return "missing"
+    const round = await withRunDeadline(performance.now() + 30000, () => refresh(root, target.board, false, false, Date.now() + 30000))
+    return round.sync ? "saved" : "unavailable"
+  }
+  if (action.verb === "reply") {
+    const answer = await runtimeReplies(repos, inspect).send(action.input)
+    return answer.ok ? "saved" : answer.kind
+  }
+  const requests = runtimeRequests(repos, undefined, inspect)
+  let answer = await requests.send(action.input)
+  if (action.verb === "open" && !answer.ok && answer.kind === "consent") answer = await requests.decide(action.input.id, true, action.agent)
+  return answer.ok ? "saved" : answer.kind === "declined" ? "invalid" : answer.kind
+}
+
+// 패널에는 명령을 호출할 터미널이 없다. 질문과 전달 확인은 해당 실행의 수신함만 읽는다.
+// 일반 답변도 요청 알림처럼 원래 실행에 명시적으로 보낸다.
+export function panelRunner(run: Runner, reply = false): Runner {
+  return (args, options) => {
+    if (args[1] === "orchestration" && args[2] === "check" && args[3] === "--run" && args[4]) {
+      const command = [args[0], "orchestration", "inbox", "--terminal", "run:" + args[4], "--limit", "100", ...(args.includes("--peek") ? ["--pending-questions"] : []), "--full", "--json"]
+      return run(command, options)
+    }
+    if (reply && args[1] === "orchestration" && args[2] === "send" && args[3] === "--to" && args[4]?.startsWith("run:") && !args.includes("--from")) {
+      return run([...args, "--from", args[4]], options)
+    }
+    return run(args, options)
+  }
+}
+
+if (parentPort && workerData?.action) {
+  const { target, action } = workerData
+  try {
+    parentPort.postMessage(
+      await withRun(panelRunner(runProcess, action.verb === "reply"), () =>
+        withRunCwd(target.root, () =>
+          withGitExec(
+            (args, opts) => git(opts.cwd ?? target.root, args),
+            () => executeAction(target, action),
+          ),
+        ),
+      ),
+    )
+  } catch (error) {
+    parentPort.postMessage(error instanceof Denied ? "denied" : "uncertain")
+  }
+}
+
 if (parentPort && !workerData) parentPort.postMessage(runtimeSource())
 if (parentPort && workerData?.panel) {
   try {
-    parentPort.postMessage({ ok: true, data: await collectPanel(workerData.target, workerData.part) })
+    parentPort.postMessage({ ok: true, data: await withRun(panelRunner(runProcess), () => collectPanel(workerData.target, workerData.part)) })
   } catch (error) {
     parentPort.postMessage({ ok: false, kind: error instanceof Denied ? "denied" : "unavailable" })
   }

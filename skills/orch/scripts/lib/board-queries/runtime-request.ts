@@ -55,6 +55,14 @@ export function requestHistory(root: string) {
   return panelRequests(root).map(receipt)
 }
 
+// 이미 접수된 원래 번호만 사용한다. 불명확한 발송은 잠금 안에서 수신 여부만 대조한다.
+export function retryPanel(root: string, id: string, main: string | undefined) {
+  if (!main || !accessible(root, true)) return false
+  const prior = readDelivery(root, { repo: root, run: null, id })
+  if (!prior?.panel_notice || prior.to_run !== main) return false
+  return !!retryDelivery(root, prior.number, main).record
+}
+
 // 호스트가 창마다 하나를 두고, 동의 버튼에는 전송 번호만 연결한다.
 export function runtimeRequests(repos: Repos, open: Open = ensureMain, inspect: () => ReturnType<typeof runtimeSource> = runtimeSource) {
   const waiting = new Map<string, Submission>()

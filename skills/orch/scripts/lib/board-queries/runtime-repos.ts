@@ -7,7 +7,7 @@ import type { RuntimeSource } from "./runtime-source.ts"
 import type { Choice, SelectionError } from "../../../../../modules/work-board/selection.ts"
 
 type Source = (signal?: AbortSignal) => Promise<RuntimeSource>
-type Target = { scope: string; root: string; runs: string[]; owner: string; board: string }
+export type RuntimeTarget = { scope: string; root: string; runs: string[]; owner: string; board: string }
 type Failure = { ok: false; kind: SelectionError }
 
 async function fresh(signal?: AbortSignal) {
@@ -15,7 +15,7 @@ async function fresh(signal?: AbortSignal) {
 }
 
 // 한 프로세스에 하나를 둔다. 요청마다 새 스레드에서 등록과 권한을 확인하고 도착 순으로 키를 갱신한다.
-export function runtimeRepos(source: Source = fresh, fixedRoot?: string) {
+export function runtimeRepos(source: Source = fresh, fixedRoot?: string, binding?: { key: string; version: string; target: RuntimeTarget }) {
   const remember = createRepoIndex()
   const approvalScopes = new Map<string, string>()
   let tail = Promise.resolve()
@@ -28,11 +28,13 @@ export function runtimeRepos(source: Source = fresh, fixedRoot?: string) {
         if (!read.ok || signal?.aborted) return null
         const access = new Map(read.repos.map((row) => [row.root, row.access]))
         // Claude Code는 호출마다 새 프로세스다. 시작 폴더 하나만 노출하고 같은 실체와 구성에서만 이전 호출의 번호를 받는다.
+        // 패널의 작업 스레드는 호스트가 대조한 같은 대상과 실행 구성에만 원래 키와 버전을 연결한다.
         if (fixedRoot) {
           const row = read.repos.find((r) => r.root === fixedRoot)
           if (!row) return { choices: [], byKey: new Map<string, { root: string; runs: string[]; version: string }>(), access }
-          const key = hash([row.root, row.access?.identity])
-          const version = hash([row.access, row.runs])
+          const key = binding?.key ?? hash([row.root, row.access?.identity])
+          const same = binding && binding.target.scope === JSON.stringify(row.access) && JSON.stringify(binding.target.runs) === JSON.stringify(row.runs)
+          const version = same ? binding.version : hash([row.access, row.runs])
           return { choices: [{ key, version, label: row.label }], byKey: new Map([[key, { root: row.root, runs: row.runs, version }]]), access }
         }
         const { choices, byKey } = remember(read.repos.map((row) => ({ ...row, identity: JSON.stringify(row.access?.identity), scope: JSON.stringify(row.access) })))
@@ -64,7 +66,7 @@ export function runtimeRepos(source: Source = fresh, fixedRoot?: string) {
     { key, version }: { key: string; version: string },
     signal?: AbortSignal,
     opened?: { scope: string; run: string } | "receipt",
-  ): Promise<{ ok: true; target: Target; sameVersion: boolean } | Failure> {
+  ): Promise<{ ok: true; target: RuntimeTarget; sameVersion: boolean } | Failure> {
     const result = await snapshot(signal)
     if (!result) return { ok: false, kind: "unavailable" }
     const row = result.byKey.get(key)
@@ -78,7 +80,7 @@ export function runtimeRepos(source: Source = fresh, fixedRoot?: string) {
   }
 
   // 조회용 콜백에만 경로와 Run을 준다. 작업 중 대상이 바뀌면 자료를 버린다.
-  async function query<T>(request: unknown, read: (target: Target) => Promise<T>, signal?: AbortSignal): Promise<{ ok: true; data: T } | Failure> {
+  async function query<T>(request: unknown, read: (target: RuntimeTarget) => Promise<T>, signal?: AbortSignal): Promise<{ ok: true; data: T } | Failure> {
     if (
       !request ||
       typeof request !== "object" ||

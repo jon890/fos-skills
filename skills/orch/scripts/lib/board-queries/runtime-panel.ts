@@ -2,6 +2,8 @@ import { createHash } from "node:crypto"
 import type { Answer, Query, BoardView, Results } from "../../../../../modules/work-board/panel.ts"
 import { environment } from "../../dashboard/board-data/board-data.ts"
 import { runOffThread } from "../../dashboard/board-repos/thread.ts"
+import { panelActions } from "./runtime-actions.ts"
+import type { Outcome } from "../../../../../modules/work-board/panel.ts"
 import { runtimeRepos } from "./runtime-repos.ts"
 import type { RuntimeSource } from "./runtime-source.ts"
 
@@ -45,11 +47,21 @@ export function panelReader(repos: ReturnType<typeof runtimeRepos>, read: Read) 
   }
 }
 
-export function installedReader() {
+export function installedPanel(notify: (panel: string) => void) {
   const thread = new URL("./runtime-thread.mjs", import.meta.url)
   const repos = runtimeRepos(async (signal) => (await runOffThread(thread, 15000, { env: environment(process.cwd()), signal })) as RuntimeSource)
-  return panelReader(repos, async (target, part, signal) => {
+  const read = panelReader(repos, async (target, part, signal) => {
     const reply = (await runOffThread(thread, 24000, { env: environment(target.root), signal, workerData: { panel: true, target, part } })) as Awaited<ReturnType<Read>>
     return reply.ok || reply.kind === "denied" ? reply : unavailable
   })
+  // 패널 조회의 취소 신호는 이미 접수한 작업에 전달하지 않는다.
+  const act = panelActions(
+    repos,
+    async (target, action) => {
+      const result = await runOffThread(thread, 180000, { env: environment(target.root), workerData: { target, action } })
+      return typeof result === "string" ? (result as Outcome) : "uncertain"
+    },
+    notify,
+  )
+  return { read, act }
 }

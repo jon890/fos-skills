@@ -135,7 +135,7 @@ export function boardWindow<T>() {
   function settleReply(key: string, receipt: ReplyReceipt) {
     const slot = replyKey(key, receipt.card)
     const input = replies.get(slot)
-    if (!input || receipt.state === "checking") return
+    if (!input || receipt.state === "checking" || (receipt.state === "failed" && receipt.attempt !== input.attempt)) return
     replies.delete(slot)
     const saved = drafts.get(key)
     const name = cardKey(receipt.card)
@@ -174,6 +174,12 @@ export function boardWindow<T>() {
         view++
       },
       ready,
+      current: () => epoch === view && ready && !closed,
+      release: (card: Question, attempt: string) => {
+        if (!selected || epoch !== view) return
+        const slot = replyKey(selected.key, card)
+        if (replies.get(slot)?.attempt === attempt) replies.delete(slot)
+      },
       submit: () => {
         if (epoch !== view || !selected || !ready) return
         const { key, version } = selected
