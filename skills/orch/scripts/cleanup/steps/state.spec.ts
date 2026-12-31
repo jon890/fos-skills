@@ -108,6 +108,7 @@ describe("띄우기 기록과 마무리 표시", () => {
 
   test("상태를 읽지 못한 PR 의 마무리 표시는 남기고 머지된 PR 의 표시만 옮긴다", async () => {
     fx.prViews["41"] = { state: "MERGED" }
+    Object.assign(fx.prViews["41"], { mergedAt: "2026-10-01T11:00:00Z" })
     const done = "state/finish-started/41"
     file(done, "2026-10-01T10:00:00Z\n")
     const failed = "state/finish-wait/41"
@@ -119,6 +120,45 @@ describe("띄우기 기록과 마무리 표시", () => {
     exists(unknown, out)
     exists(held, out)
     moved([done, failed], out)
+  })
+})
+
+describe("마무리 회차 보관", () => {
+  test("보관 기간이 0일이어도 최근 시작과 최근 머지, 시각 미확인은 연속 정리에서 모두 보호한다", async () => {
+    config({ cleanup: { state_days: 0 } })
+    const old = new Date(Date.now() - DAY).toISOString()
+    const recent = new Date(Date.now() - 30 * 60_000).toISOString()
+    const kept: string[] = []
+    for (const [n, start, merge] of [
+      [71, recent, old],
+      [72, old, recent],
+      [73, "?", old],
+      [74, old, "?"],
+      [75, old, old],
+    ] as const) {
+      const merged = { state: "MERGED", mergedAt: merge }
+      fx.prViews[n] = merged
+      for (const rel of [`state/finish-started/${n}`, `state/finish-wait/${n}`, `state/routing-retry/${n}.json`]) {
+        const target = file(rel, rel.endsWith(".json") ? { pr: n, startedAt: start } : old)
+        if (n !== 75) kept.push(target)
+      }
+    }
+    const first = await sweep()
+    moved(["state/finish-started/75", "state/finish-wait/75", "state/routing-retry/75.json"], first)
+    for (const out of [first, await sweep()]) for (const target of kept) exists(target, out)
+  })
+
+  test("대기 파일이 없으면 죽은 실행권도 보존하고 대기 중 죽은 소유자의 파일은 함께 정리한다", async () => {
+    const owner = { pid: 2147483647, identity: "gone", token: "old", note: "finish", at: "2026-10-01T10:00:00Z" }
+    for (const n of [78, 79]) {
+      fx.prViews[n] = { state: "CLOSED" }
+      file(`state/pr-claims/finish-${n}/owner`, owner)
+      file(`state/routing-retry/${n}.json`, "{")
+    }
+    file("state/finish-wait/79", "대기")
+    const out = await sweep()
+    moved(["state/routing-retry/79.json", "state/finish-wait/79"], out)
+    exists(orch("state/routing-retry/78.json"), out)
   })
 })
 
