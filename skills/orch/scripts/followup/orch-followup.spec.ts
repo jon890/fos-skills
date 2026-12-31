@@ -12,7 +12,7 @@ import { test } from "node:test"
 import type { TestContext } from "node:test"
 import { main as orch } from "../../bin/orch.ts"
 import { freshReference, throughEntry } from "../../tests/helpers/entry-start.ts"
-import { fakePs } from "../../tests/helpers/fake-ps.ts"
+import { fakeCommand, fakePs } from "../../tests/helpers/fake-ps.ts"
 import { inProcess } from "../../tests/helpers/in-process.ts"
 import { repoRunner, repoTop } from "../../tests/helpers/repo-git.ts"
 import { withGitTop } from "../../../../modules/work-board/path.ts"
@@ -90,7 +90,7 @@ function finishArgs(c: Ctx): string[] {
 }
 
 // 그 PR 의 마무리 실행권. identity 를 주지 않으면 fakePs 가 답하는 그 pid 의 값이다
-function claim(c: Ctx, pid: number, identity = `Mon Dec 14 00:00:00 2026 node test-process-${pid}`): void {
+function claim(c: Ctx, pid: number, identity = `Mon Dec 14 00:00:00 2026 ${fakeCommand(pid)}`): void {
   const dir = join(c.repo, ".orch", "state", "pr-claims", "finish-787")
   mkdirSync(dir, { recursive: true })
   writeFileSync(join(dir, "owner"), JSON.stringify({ pid, identity, token: "t", at: HOUR_AGO, note: "finish" }))
