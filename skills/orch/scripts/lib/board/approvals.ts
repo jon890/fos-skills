@@ -212,7 +212,13 @@ export function keepPreview(repo: string, id: string, source: string, asked: str
   return { path: copy, sha256, copied: bodies.map((body) => join(target, body.name)), skipped, unrelated }
 }
 
+export const RUNTIME_ORIGIN = "board-runtime"
+
 export function readSignal(entry: Approval): CheckFacts["message"] {
+  if (entry.press?.origin === RUNTIME_ORIGIN) {
+    const receipt = entry.press.action === "approve" && readPressSignal(entry)
+    return receipt ? { found: true, sender: receipt.sender } : { found: false }
+  }
   // inbox 는 최신 메시지부터 돌려준다(core/message-fields.ts 의 실측). 이미 읽은 신호도 소비 없이 읽는다.
   const result = orcaJson<{ messages?: unknown }>(["orchestration", "inbox", "--terminal", `run:${entry.run}`, "--limit", "200"])
   if (!result.ok || !Array.isArray(result.data?.messages)) return { found: false }
@@ -231,7 +237,7 @@ const PRESS_SIGNALS: Record<PressAction, { type: string; title: string }> = {
 const pressSubject = (entry: Approval, action: PressAction): string => `${PRESS_SIGNALS[action].title} ${entry.id} ${entry.version}`
 
 // 누름의 신호가 올린 Run 의 메일함에 도착했는지. 없거나 메일함을 읽지 못하면 null 이다. messageId 를 주면 그 메시지만 본다
-function readPressSignal(entry: Approval, messageId?: string): { id: string; sender: string } | null {
+export function readPressSignal(entry: Approval, messageId?: string): { id: string; sender: string } | null {
   const press = entry.press
   if (!press) return null
   const result = orcaJson<{ messages?: unknown }>(["orchestration", "inbox", "--terminal", `run:${entry.run}`, "--limit", "200", "--full"], {
@@ -284,25 +290,31 @@ export type PressOutcome = { ok: true; messageId: string } | { ok: false; reason
 export const SEND_TIMEOUT_MS = 30_000
 const REVERT_FAILED = "승인 기록을 되돌리지 못했어요. 코디네이터에게 다시 올려 달라고 하세요"
 
-// 창에서 사람이 누른 버튼을 기록하고 올린 Run 으로 신호를 보낸다. 창 전용 스크립트 bin/approvals.ts 만 부른다.
-// 기록을 먼저 쓰고 신호를 보내며, 보내지 못하면 되돌린다. 보냈는지 모르면(시간 초과, 메시지 id 없는 영수증) 메일함에서 신호를 먼저 찾고, 있으면 보낸 것으로 본다.
-// 찾지 못하면 승인과 고쳐 달라는 되돌리고, 거절은 기록을 둔다. 성공하면 기록을 다시 쓰지 않는다(check 가 nonce 로 메시지를 찾는다).
-export async function recordPress(repo: string, request: PressRequest): Promise<PressOutcome> {
+// 기존 창과 공통 처리기가 같은 잠금을 쓴다. 공통 처리기의 추가 판정도 저장 직전에 한다.
+export async function recordPress(repo: string, request: PressRequest, guard?: { beforeLock: () => boolean; locked: (entry: Approval) => string | null }): Promise<PressOutcome> {
+  if (guard) request = { ...request, origin: RUNTIME_ORIGIN }
+  else if (request.origin === RUNTIME_ORIGIN) return { ok: false, reason: "창에서 다시 확인해 주세요" }
   const terminal = process.env.ORCA_TERMINAL_HANDLE || null
   if (terminal) {
     const { worker } = await checkSelfWorker()
     if (worker !== false) return { ok: false, reason: worker ? "worker 터미널에서는 누를 수 없어요" : "worker 터미널인지 확인하지 못했어요" }
   }
+  if (guard && !guard.beforeLock()) return { ok: false, reason: "처음 요청한 반장을 확인할 수 없어요" }
   const nonce = randomUUID()
   let pressed: Approval
   try {
-    const written = updateApprovals(repo, (file, now) => {
+    const written = updateApprovals<{ refusal: string } | { entry: Approval }>(repo, (file, now) => {
       const next = applyPress(file, { ...request, terminal, nonce }, now)
+      if ("entry" in next && guard) {
+        const refusal = guard.locked(next.entry)
+        if (refusal) return { file, result: { refusal } }
+      }
       return { file: "file" in next ? next.file : file, result: next }
     })
     if ("refusal" in written) return { ok: false, reason: written.refusal }
     pressed = written.entry
   } catch (error) {
+    if (guard) return { ok: false, reason: "승인 기록을 저장하지 못했어요" }
     return { ok: false, reason: `승인 파일을 쓰지 못했어요: ${(error as Error).message}` }
   }
   const decline = request.action === "decline"
@@ -325,6 +337,7 @@ export async function recordPress(repo: string, request: PressRequest): Promise<
   if (sent.ok || !sent.rejected) {
     const delivered = readPressSignal(pressed)
     if (delivered) return { ok: true, messageId: delivered.id }
+    if (guard) return { ok: false, reason: "첫 답을 기록했어요. 신호가 도착했는지 다시 확인해 주세요" }
     if (decline) return { ok: false, reason: "거절 신호가 도착했는지 확인하지 못했어요. 코디네이터에게 카드를 다시 올려 달라고 하세요" }
   }
   const why = sent.ok ? "신호 영수증에 메시지 id 가 없어요" : sent.error
@@ -338,5 +351,6 @@ export async function recordPress(repo: string, request: PressRequest): Promise<
     return { ok: false, reason: REVERT_FAILED }
   }
   if (decline) return { ok: false, reason: "Orca가 거절 신호를 받지 않았어요. 이 카드에서 다시 제출할 수 있어요" }
+  if (guard) return { ok: false, reason: "신호가 거절됐어요. 카드 상태를 확인해 주세요" }
   return { ok: false, reason: `신호를 보내지 못했어요: ${why.split("\n")[0]}` }
 }

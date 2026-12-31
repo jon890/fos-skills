@@ -2028,3 +2028,28 @@ test("작업 폴더를 옮겨도 열린 사본을 지키고 수정본에서 직�
   assert.equal(add.code, 0, add.err)
   assert.deepEqual(await f.compare("separate", 2), { canApprove: true, kind: "revision", before: "처음", after: "고침" })
 })
+
+test("공통 화면 승인은 일반 답변으로 쓸 수 없고 재접속 후 조회해도 한 번만 쓴다", async () => {
+  const f = fixture()
+  try {
+    await f.add()
+    const payload = f.approve()
+    const data = f.read()
+    data.entries[0].press!.origin = "board-runtime"
+    f.write(data)
+    const message = { id: "receipt", from_handle: "term_sender", to_handle: "run:R", subject: "APPROVED demo 1", type: "status", payload }
+    const signal = (over: Record<string, unknown>) => f.fake.setRules([{ args: ["inbox"], stdout: envelope({ messages: [{ ...message, ...over }] }) }, { stdout: workers() }])
+    for (const over of [{ type: "answer" }, { from_handle: "" }, { to_handle: "run:other" }, { subject: "일반 답변" }]) {
+      signal(over)
+      assert.match((await f.run(["check", "demo"])).out, /신호를 읽지 못함/)
+      assert.equal(f.read().entries[0].state, "approved")
+    }
+    signal({})
+    assert.equal((await f.run(["check", "demo", "--peek"])).code, 0)
+    assert.equal(f.read().entries[0].state, "approved")
+    assert.equal((await f.run(["check", "demo"])).code, 0)
+    assert.match((await f.run(["check", "demo"])).out, /이미 사용함/)
+  } finally {
+    f.clean()
+  }
+})

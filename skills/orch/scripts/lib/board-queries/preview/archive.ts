@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto"
 import { closeSync, constants, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
-import { dirname, join, sep } from "node:path"
+import { dirname, join, resolve, sep } from "node:path"
 import { previousCard, type Approval, type ApprovalFile } from "../../../core/approvals.ts"
-import type { Snapshot } from "../../../core/approvals.schema.ts"
+import type { Preview, Snapshot } from "../../../core/approvals.schema.ts"
 import { checked } from "../../../dashboard/board-data/plan.ts"
 import { isMarkdown } from "../../board/approval-preview.ts"
 import { approvalRoot } from "../../board/board-file.ts"
@@ -32,19 +32,30 @@ export function previewRoot(repo: string) {
   return root
 }
 
+// 저장소 이름을 바꾼 뒤 옛 루트만 링크로 남긴 경우에는 새 루트부터 다시 검사한다.
+export function sameRoot(home: string, saved: string) {
+  return typeof saved === "string" && resolve(saved) === saved && realpathSync(saved) === home
+}
+
+export function localPreviewPath(root: string, saved: string) {
+  const file = livePathOr(saved)
+  if (file.startsWith(root + sep)) return file
+  const repo = dirname(dirname(root))
+  const suffix = root.slice(repo.length) + sep
+  const index = file.lastIndexOf(suffix)
+  if (index <= 0 || !sameRoot(repo, file.slice(0, index))) throw new Error("다른 저장소의 시안이에요")
+  return repo + file.slice(index)
+}
+
+export function verifiedPreview(root: string, preview: Preview) {
+  const html = verifiedBytes(root, localPreviewPath(root, preview.path), preview.sha256)
+  const source = preview.source && verifiedBytes(root, localPreviewPath(root, preview.source.path), preview.source.sha256)
+  return { html, source }
+}
+
 function snapshot(root: string, entry: Approval): Snapshot {
   const preview = entry.preview!
-  // 저장소 이름을 바꾼 뒤 옛 루트만 링크로 남긴 경우에는 새 루트부터 다시 검사한다.
-  function local(file: string) {
-    if (file.startsWith(root + sep)) return file
-    const repo = dirname(dirname(root))
-    const suffix = root.slice(repo.length) + sep
-    const index = file.lastIndexOf(suffix)
-    if (index <= 0 || realpathSync(file.slice(0, index)) !== repo) throw new Error("다른 저장소의 시안이에요")
-    return repo + file.slice(index)
-  }
-  const html = verifiedBytes(root, local(preview.path), preview.sha256)
-  const source = preview.source && verifiedBytes(root, local(preview.source.path), preview.source.sha256)
+  const { html, source } = verifiedPreview(root, preview)
   const group = join(root, entry.id)
   if (!checked(root, group, true)) mkdirSync(group)
   const directory = mkdtempSync(join(group, "v" + entry.version + "-"))
@@ -64,14 +75,11 @@ export function archivePreview(repo: string, entry: Approval, file: ApprovalFile
   if (prior) {
     previous = "missing"
     const old = prior.preview?.archive
-    if (old?.home === home && old.current?.version === prior.version && typeof old.current.directory === "string" && livePathOr(old.current.directory).startsWith(root + sep))
-      previous = { ...old.current, directory: livePathOr(old.current.directory) }
-    else if (prior.preview && !old) {
-      try {
-        previous = snapshot(root, prior)
-      } catch {
-        /* 덮어쓴 옛 원문은 복원할 수 없다. */
-      }
+    try {
+      if (old && sameRoot(home, old.home) && old.current?.version === prior.version) previous = { ...old.current, directory: localPreviewPath(root, old.current.directory) }
+      else if (prior.preview && !old) previous = snapshot(root, prior)
+    } catch {
+      /* 덮어쓴 옛 원문이나 연결이 끊긴 사본은 복원할 수 없다. */
     }
   }
   entry.preview.archive = { home, current: snapshot(root, entry), previous }

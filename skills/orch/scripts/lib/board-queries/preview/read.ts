@@ -6,14 +6,13 @@ import { parseFile, type Snapshot } from "../../../core/approvals.schema.ts"
 import { approvalsFile } from "../../board/approvals.ts"
 import { isMarkdown } from "../../board/approval-preview.ts"
 import { approvalRoot } from "../../board/board-file.ts"
-import { livePathOr } from "../../folder-paths.ts"
 import { mainCheckout } from "../../git.ts"
-import { previewRoot, verifiedBytes } from "./archive.ts"
+import { localPreviewPath, previewRoot, sameRoot, verifiedBytes, verifiedPreview } from "./archive.ts"
 
 const decode = (data: Buffer) => new TextDecoder("utf-8", { fatal: true }).decode(data)
 
 function stored(root: string, id: string, copy: Snapshot) {
-  const dir = livePathOr(copy.directory)
+  const dir = localPreviewPath(root, copy.directory)
   if (!Number.isSafeInteger(copy.version) || dirname(dir) !== join(root, id) || !basename(dir).startsWith("v" + copy.version + "-")) return null
   if (typeof copy.sha256 !== "string" || typeof copy.markdown !== "boolean" || (copy.sourceSha !== undefined && typeof copy.sourceSha !== "string")) return null
   const data = verifiedBytes(root, join(dir, "preview"), copy.sha256)
@@ -26,14 +25,20 @@ function original(root: string, home: string, entry: Approval) {
   if (!preview) return null
   if (preview.archive !== undefined) {
     const { current, home: owner } = preview.archive
-    if (home !== owner || current.version !== entry.version || current.sha256 !== preview.sha256 || current.sourceSha !== preview.source?.sha256 || current.markdown !== isMarkdown(preview.path))
+    if (
+      !sameRoot(home, owner) ||
+      current.version !== entry.version ||
+      current.sha256 !== preview.sha256 ||
+      current.sourceSha !== preview.source?.sha256 ||
+      current.markdown !== isMarkdown(preview.path)
+    )
       return null
     return stored(root, entry.id, current)
   }
   // 구형 카드는 카드 자체가 지정한 파일만 사용한다.
-  const data = verifiedBytes(root, livePathOr(preview.path), preview.sha256)
-  if (preview.source) return decode(verifiedBytes(root, livePathOr(preview.source.path), preview.source.sha256))
-  return isMarkdown(preview.path) ? decode(data) : embeddedBody(decode(data))
+  const { html, source } = verifiedPreview(root, preview)
+  if (source) return decode(source)
+  return isMarkdown(preview.path) ? decode(html) : embeddedBody(decode(html))
 }
 
 // runtimeRepos.query가 확인한 저장소에서만 호출한다. 경로나 HTML을 응답에 넣지 않는다.
