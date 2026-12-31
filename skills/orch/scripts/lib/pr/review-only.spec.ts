@@ -53,8 +53,22 @@ test("HTTPS 호스트와 같은 이름의 SSH 별칭은 원격 주소 형식에 
   )
 })
 
+test("점이 있는 SSH 별칭도 실제 호스트를 조회하고 해석에 실패하면 보류한다", () => {
+  const resolve = (code: number, stdout: string) =>
+    withRun(
+      () => ({ code, stdout, stderr: "", timedOut: false }),
+      () => branchTarget(".", "ssh://git@git.example/org/app.git", head.ref, []),
+    )
+  assert.equal(resolve(0, "hostname mirror.example\n")?.head.host, "mirror.example")
+  assert.equal(resolve(1, "hostname git.example\n"), null)
+  assert.equal(resolve(0, ""), null)
+})
+
 test("SSH 경로의 숫자 소유자는 새 작업으로 조회하고 URL의 명시 포트는 보류한다", () => {
-  const remote = branchTarget(".", "git@git.example:123/app.git", head.ref, [])
+  const remote = withRun(
+    () => ({ ...success(null), stdout: "hostname git.example\n" }),
+    () => branchTarget(".", "git@git.example:123/app.git", head.ref, []),
+  )
   assert.ok(remote)
   assert.equal(remote.head.slug, "123/app")
   const memory = new MemoryGitHub({ protection: (_, q) => (q.kind === "source" ? { ...source, full_name: "123/app" } : data({ nameWithOwner: "123/app", pullRequests: page([]) })) })
@@ -226,7 +240,7 @@ test("누락된 head와 라벨, GraphQL 오류 또는 잘린 목록을 해제로
 })
 
 test("원격 주소와 배정, 지시서의 전체 ref와 번호가 맞아야 대상을 만든다", () => {
-  const resolve = (...hints: Parameters<typeof branchTarget>[3]) => branchTarget(".", "git@git.example:org/app.git", head.ref, hints)
+  const resolve = (...hints: Parameters<typeof branchTarget>[3]) => branchTarget(".", "https://git.example/org/app.git", head.ref, hints)
   assert.equal(resolve({ base }, { number: 2 })?.number, 2)
   assert.equal(resolve({ number: 1 }, { number: 2 }), null)
   assert.equal(resolve({ head: { ...head, ref: "work/a" } }), null)

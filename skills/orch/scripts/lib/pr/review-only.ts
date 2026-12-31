@@ -6,7 +6,7 @@ import type { ProtectionQuery } from "../github/port.ts"
 import { PR_STATES } from "../github/pr-queries.ts"
 import { validBranch } from "../spec/spec-frontmatter.ts"
 import { parseRemote } from "../distribution/multi-mac-policy.ts"
-import { apiHostname } from "../github/gh-host.ts"
+import { run } from "../proc.ts"
 
 type Row = Record<string, unknown>
 type Repo = Repository & { id?: string }
@@ -38,7 +38,15 @@ export function branchTarget(cwd: string, remote: string, ref: string, hints: Pa
   const parsed = parseRemote(remote)
   if (!parsed || !ref.startsWith("refs/heads/") || !validBranch(ref.slice(11)) || /^\w+:\/\/[^/]+:\d+\//.test(remote.trim())) return null
   const ssh = !/^(?:https?|git):\/\//.test(remote.trim())
-  const head = { host: ssh ? apiHostname(parsed.host, cwd) : parsed.host, slug: parsed.repo, ref }
+  let host = parsed.host
+  if (ssh) {
+    if (!/^[a-z0-9][\w.-]*$/i.test(host)) return null
+    const result = run(["ssh", "-G", host], { cwd, timeoutMs: 3000 })
+    const resolved = result.stdout.match(/^hostname (\S+)$/m)?.[1]
+    if (result.code !== 0 || result.timedOut || !resolved) return null
+    host = resolved.toLowerCase()
+  }
+  const head = { host, slug: parsed.repo, ref }
   const result: Target = { head }
   for (const hint of hints) {
     if (hint.head && !sameBranch(head, hint.head)) return null
