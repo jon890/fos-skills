@@ -25,7 +25,7 @@ import { lateCommits, lateText } from "../../lib/cloud/late-commits.ts"
 import { longLivedReason } from "../../cleanup/steps/prs.ts"
 import { verificationRecords } from "../../lib/verification/store.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
-import { finishStarted } from "../../lib/queue/finish-marks.ts"
+import { finishStatus } from "../../lib/queue/finish-marks.ts"
 import { github, jsonResult } from "../../lib/github/port.ts"
 import { stateFile } from "../../lib/state-layout.ts"
 import { jsonOf, saveText } from "../../lib/fs.ts"
@@ -97,7 +97,7 @@ async function tellMerged(ctx: Context, mine: OwnPr[], previous: Record<string, 
   const reopened = [...open].filter((n) => Object.hasOwn(seen, n) && (!waits(n) || waitsOpen(n)) && !String(seen[n]).startsWith("MERGED"))
   for (const n of reopened) delete seen[n]
   if (reopened.length > 0) saveText(file, `${JSON.stringify(seen)}\n`)
-  const gone = [...new Set([...Object.keys(previous), ...Object.keys(seen).filter(waits)])].filter((n) => !open.has(n) && !finishStarted(ctx.repo, n))
+  const gone = [...new Set([...Object.keys(previous), ...Object.keys(seen).filter(waits)])].filter((n) => !open.has(n))
   if (gone.length === 0 || !lookup.runs.some((entry) => entry.run)) return null
   const errors: string[] = []
   let changed = false
@@ -107,6 +107,19 @@ async function tellMerged(ctx: Context, mine: OwnPr[], previous: Record<string, 
   }
   for (const n of gone) {
     if (Object.hasOwn(seen, n) && !waits(n)) continue
+    // 이번 틱이 열린 목록에서 사라진 PR 을 마지막으로 보는 때일 수 있다. 대기 중이면 결과를 다음 틱에 다시 본다.
+    const status = finishStatus(ctx.repo, n)
+    if (status === "running") {
+      if (!waits(n)) note(n, `${WAITING} 마무리`)
+      continue
+    }
+    if (status === "started") {
+      if (waits(n)) {
+        delete seen[n]
+        changed = true
+      }
+      continue
+    }
     const got = jsonResult<Record<string, unknown>>(github().pulls.viewJson(n, "state,headRefName,mergeCommit,headRefOid,isCrossRepository", { cwd: ctx.repo }))
     if (!got.ok || !isObject(got.data)) {
       note(n, `${WAITING} PR 조회`)
@@ -148,6 +161,11 @@ async function tellMerged(ctx: Context, mine: OwnPr[], previous: Record<string, 
     const dispatch = String(found.row.dispatchId)
     const commit = isObject(data.mergeCommit) ? String(data.mergeCommit.oid ?? "") : ""
     const body = mergeNotice(n, commit)
+    // PR 과 worker 를 찾는 사이 큐가 마무리를 다시 시작할 수 있다.
+    if (finishStatus(ctx.repo, n) !== "missing") {
+      note(n, `${WAITING} 마무리`)
+      continue
+    }
     const sent = await sendToWorker(["--dispatch", dispatch, "--body", body, "--run", found.run, "--no-reply"], { cwd: ctx.repo, timeoutMs: SEND_MS, settled: true })
     relay(sent)
     log(`MERGED-NOTIFY #${n} ${dispatch} 종료 코드 ${sent.code}`)

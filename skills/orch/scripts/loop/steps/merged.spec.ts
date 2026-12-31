@@ -151,7 +151,8 @@ test("Codex 주간 상한에 이르렀으면 쉬는 Codex worker 에게 머지�
   const { tick, sent, record, notices, env, row } = setup(t)
   Object.assign(row, { projection: { provider: { id: "codex" } } })
   env.ORCH_MACHINE_CONFIG = join(env.ORCH_MACHINE_DIR!, "config.json")
-  codexWeekly(env, { now: START })
+  // 임시 머신 설정에서도 실제 디스크 여유에 따라 정리 프로세스를 띄우지 않는다.
+  codexWeekly(env, { now: START, config: { machine: { disk_free_gb: 0 } } })
   await tick(0, true)
   await tick(5, false, "MERGED")
   assert.match(record(), /^MERGED d1 Codex 주간 상한/)

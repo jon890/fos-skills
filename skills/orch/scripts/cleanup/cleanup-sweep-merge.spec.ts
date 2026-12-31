@@ -10,6 +10,9 @@ import { test } from "../../tests/helpers/repo-path-test.ts"
 import { sweepLine } from "./cleanup-sweep.ts"
 import { realPath } from "../lib/fs.ts"
 import { allLaunches, recordLaunch } from "../lib/launch/launched.ts"
+import { withRun } from "../lib/proc.ts"
+import { claimFile, releaseClaim, takeClaim } from "../lib/queue/pr-claim.ts"
+import { markFinishStarted } from "../lib/queue/finish-marks.ts"
 import { stateFile } from "../lib/state-layout.ts"
 import { VERIFY_MERGED_MS, readVerifyRecord, verifyPath, writeVerifyRecord } from "../lib/cleanup/verify-records.ts"
 import { withVerificationLock } from "../lib/verification/store.ts"
@@ -606,6 +609,37 @@ describe("머지 판정과 기본 정리", () => {
     const out = await runSweep(["--run", "run_x", "--apply"])
     gone(path, out)
     has(out, "FINISH-MISSING #1 direct-merge: 머지 뒤 마무리(finish-pr)가 돈 적이 없다")
+  })
+
+  test("마무리 실행권이 남아 있으면 작업 폴더를 남기고 대기 실패 뒤 정리할 때 누락을 알린다", async () => {
+    const path = mergedWorkerWithTerminal("wait-merge", "succeeded", "completed")
+    const ps = { code: 0, stdout: "Mon Dec 15 10:00:00 2026 node finish-pr", stderr: "", timedOut: false }
+    fx.answers.set(join(fx.bin, "ps"), (args) => (args.includes("lstart=") ? ps : null))
+    const taken = inWorld(() => {
+      markFinishStarted(fx.repo, 1, "queue")
+      const file = claimFile(fx.repo, "finish", 1)
+      return withRun(
+        () => ps,
+        () => takeClaim(file),
+      )
+    })
+    assert.equal(taken.kind, "taken")
+    const args = ["--run", "run_x", "--apply"]
+    const waiting = await runSweep(args)
+    exists(path, waiting)
+    lacks(waiting, "FINISH-MISSING")
+    inWorld(() => releaseClaim(taken.claim))
+    const out = await runSweep(args)
+    gone(path, out)
+    has(out, "FINISH-MISSING #1 wait-merge")
+  })
+
+  test("큐 대기가 끝난 뒤 늦게 머지되면 시작 표시가 있어도 정리하며 누락을 알린다", async () => {
+    const path = mergedWorkerWithTerminal("late-merge", "succeeded", "completed")
+    inWorld(() => markFinishStarted(fx.repo, 1, "queue"))
+    const out = await runSweep(["--run", "run_x", "--apply"])
+    gone(path, out)
+    has(out, "FINISH-MISSING #1 late-merge")
   })
 
   test("마무리가 돈 표시가 있으면 FINISH-MISSING 을 내지 않는다", async () => {

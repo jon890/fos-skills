@@ -259,7 +259,7 @@
 //     치우지 않고 남기더라도 `worker-release` 로 반납한다(--apply 가 없으면 반납할 것만 낸다). reclaimable 은 Orca 가 거둘 수 있다고 적은
 //     터미널이다. 반납하지 않으면 worker 프로세스가 워크트리를 쥔 채 남아 정리가 「남은 프로세스」 로 미뤘다(2026-11-02 ctx_ea9fb7dac42e)
 //
-// 마무리 빠짐: PR 이 MERGED 라 워크트리를 치울 때 그 PR 에 마무리(finish-pr.ts)가 돈 표시(lib/queue/finish-marks.ts)가 없으면
+// 마무리 빠짐: PR 이 MERGED 라 워크트리를 치울 때 그 PR 에 마무리(finish-pr.ts)가 돈 표시(lib/queue/finish-marks.ts)가 없거나 큐가 머지 확인 전에 실패했으면
 //     `정리` 줄 다음에 `FINISH-MISSING #<PR> <브랜치>: …` 한 줄을 낸다. 치우기는 그대로 한다. 상주 루프가 이 줄을 알림 파일에 옮긴다.
 //     `gh pr merge` 로 바로 머지해 배포 확인, 업무 완료, 보드 done 이 빠진 PR 을 코디네이터가 알게 하려는 것이다.
 //     worker 터미널과 dispatch 는 여기서 닫고 반납하므로, 마무리를 뒤늦게 돌려도 정리는 다시 할 일이 없다
@@ -316,7 +316,7 @@ import type { RemotePlan } from "./prs.ts"
 import { RECENT_OUTPUT_MS, hasCompose, hiddenFiles, worktreeStatus } from "./orphan-collect.ts"
 import { deleteSpecFiles, liveSpecsAllRuns, specsKept, trashLaunchedSpecs } from "./specs.ts"
 import { deleteBranch } from "../../lib/cleanup/delete-branch.ts"
-import { finishStarted } from "../../lib/queue/finish-marks.ts"
+import { finishStatus } from "../../lib/queue/finish-marks.ts"
 import { fire } from "../../lib/coordinator/events.ts"
 import { launchesAt } from "../../lib/launch/launched.ts"
 import { changedShell, closeRechecked, exitedTab, holdersFromRows, idleShellVerdict, orcaPtyProcesses, ptyKeepReason, shellProcessRows, terminalExited } from "../../lib/cleanup/idle-shells.ts"
@@ -1026,7 +1026,7 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
   if (outsideRun && !orphan) {
     if (branch && !protectedReason(repo, branch, args.base)) {
       const previous = merged(repo, branch, args.base)
-      if (previous.pr?.state === "MERGED" && !finishStarted(repo, String(previous.pr.number))) {
+      if (previous.pr?.state === "MERGED" && finishStatus(repo, previous.pr.number) === "missing") {
         log(
           `FINISH-MISSING #${previous.pr.number} ${branch}: ${path} 는 이 Run 의 worker 행이 없고 머지 뒤 마무리 표시가 없다. 코디네이터가 실제 담당 Run 으로 마무리하고 남은 경로를 Run 범위 없는 정리로 확인한다`,
         )
@@ -1296,9 +1296,12 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
   }
 
   if (keepUnreadOwner()) return
+  // 머지를 기다리던 마무리가 여기서 끝날 수 있다. 다음 정리가 누락을 확인할 때까지 작업 폴더를 둔다.
+  const finish = byPr && m.pr ? finishStatus(repo, m.pr.number) : null
+  if (finish === "running") return keep("마무리가 머지를 기다리는 중", `남김 ${path}: 마무리가 머지를 기다리는 중`)
   log(`정리 ${path} (${branch}, ${m.why})`)
   // 머리 주석의 「마무리 빠짐」
-  if (byPr && m.pr && !finishStarted(repo, String(m.pr.number))) {
+  if (m.pr && finish === "missing") {
     log(`FINISH-MISSING #${m.pr.number} ${branch}: 머지 뒤 마무리(finish-pr)가 돈 적이 없다. 배포 확인, 업무 완료, 보드 done 이 빠졌을 수 있다`)
   }
   let look = ""

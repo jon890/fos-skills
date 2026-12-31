@@ -25,6 +25,7 @@ import { github, withGitHub } from "../lib/github/port.ts"
 import type { GitHub } from "../lib/github/types.ts"
 import { baseRefspec } from "../lib/pr/merge-readiness.ts"
 import { askRerun, beginFinish } from "../lib/queue/finish-claim.ts"
+import { finishStarted, markFinishStarted, markMergedAt } from "../lib/queue/finish-marks.ts"
 import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
 import { run as editBoard } from "../../../../extensions/work-board/tests/board-run.ts"
 import { memoryLoopRepo, must } from "../../tests/helpers/loop-tick.ts"
@@ -1612,6 +1613,106 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
       c.calls().some((line) => line.startsWith("gh run list --branch main --workflow deploy.yml")),
       c.calls().join("\n"),
     )
+  })
+
+  async function failMergeWait(c: Ctx, state = "OPEN") {
+    const pid = join(c.tmp, "finish-77.pid")
+    const entry = withPrFacts(() => ({ state }))
+    const result = await c.finish(["--pid-file", pid], {}, "77", entry)
+    assert.equal(result.code, 1, both(result))
+    return pid
+  }
+
+  for (const [state, reason] of [
+    ["OPEN", "시간을 넘긴"],
+    ["CLOSED", "머지 없이 닫힌"],
+  ]) {
+    test(`큐가 머지를 기다리다 ${reason} PR 은 늦게 머지되면 누락을 알리되 배정 이력용 시작 표시는 남긴다`, async (t) => {
+      const c = setup(t)
+      await failMergeWait(c, state)
+      assert.ok(existsSync(join(c.repo, ".orch/state/finish-started/77")))
+      assert.equal(finishStarted(c.repo, 77), false)
+    })
+  }
+
+  test("큐가 머지 조회 중 예외로 끝나도 뒤늦은 머지의 누락을 알린다", async (t) => {
+    const c = setup(t)
+    const entry = withPrFacts(() => {
+      throw new Error("조회 중단")
+    })
+    await c.finish(["--pid-file", join(c.tmp, "finish-77.pid")], {}, "77", async (args) => {
+      await assert.rejects(entry(args), /조회 중단/)
+      return 1
+    })
+    assert.equal(finishStarted(c.repo, 77), false)
+  })
+
+  test("앞선 큐의 대기가 실패해도 새 마무리가 실행권을 잡은 순간부터 누락으로 보지 않는다", async (t) => {
+    const c = setup(t)
+    const pid = await failMergeWait(c)
+    await c.finish([], {}, "77", async () => {
+      assert.equal(beginFinish(c.repo, 77, pid).kind, "run")
+      assert.equal(finishStarted(c.repo, 77), true)
+      return 0
+    })
+  })
+
+  test("큐가 머지 대기를 다시 시작하면 대기 중에도 머지를 확인한 뒤에도 누락으로 보지 않는다", async (t) => {
+    const c = setup(t)
+    const args = ["--pid-file", await failMergeWait(c)]
+    const retry = withPrFacts(() => {
+      assert.equal(finishStarted(c.repo, 77), true)
+      return { state: "MERGED" }
+    })
+    const result = await c.finish(args, {}, "77", retry)
+    assert.equal(result.code, 0, both(result))
+    assert.equal(finishStarted(c.repo, 77), true)
+  })
+
+  test("직접 실행이 먼저 기다릴 때 뒤늦게 시작한 큐만 실패해도 직접 실행을 보호한다", async (t) => {
+    const c = setup(t)
+    const result = await c.finish([], {}, "77", async (args) => {
+      let merged = false
+      let ended = false
+      const direct = withPrFacts(() => ({ state: merged ? "MERGED" : "OPEN" }))([...args, "--merge-timeout", "2"]).finally(() => {
+        ended = true
+      })
+      const code = await withPrFacts(() => ({ state: "OPEN" }))([...args, "--merge-timeout", "0", "--pid-file", join(c.tmp, "finish-77.pid")])
+      const held = finishStarted(c.repo, 77)
+      const waiting = !ended
+      merged = true
+      const done = await direct
+      assert.equal(code, 1)
+      assert.ok(waiting)
+      assert.ok(held)
+      return done
+    })
+    assert.equal(result.code, 0, both(result))
+  })
+
+  test("큐 대기 중 직접 실행이 남긴 시작 표시는 큐가 실패해도 유효하다", async (t) => {
+    const c = setup(t)
+    const entry = withPrFacts(() => {
+      markFinishStarted(c.repo, 77)
+      return { state: "CLOSED" }
+    })
+    const result = await c.finish(["--pid-file", join(c.tmp, "finish-77.pid")], {}, "77", entry)
+    assert.equal(result.code, 1, both(result))
+    assert.equal(finishStarted(c.repo, 77), true)
+  })
+
+  test("이미 머지를 확인한 PR 은 다음 큐의 조회가 실패해도 누락으로 보지 않는다", async (t) => {
+    const c = setup(t)
+    const entry = withPrFacts(() => {
+      markMergedAt(c.repo, 77)
+      return { state: "CLOSED" }
+    })
+    const result = await c.finish(["--pid-file", join(c.tmp, "finish-77.pid")], {}, "77", entry)
+    assert.equal(result.code, 1, both(result))
+    assert.equal(finishStarted(c.repo, 77), true)
+    // 정기 정리가 머지 시각을 먼저 옮겨도 이미 처리한 PR 을 누락으로 바꾸지 않는다.
+    rmSync(join(c.repo, ".orch/state/merged-at/77"))
+    assert.equal(finishStarted(c.repo, 77), true)
   })
 
   test("pid 파일은 도는 동안 쓰고 끝나면 지운다", async (t) => {
