@@ -6,7 +6,7 @@ import { importedFiles } from "../../../scripts/test-runner/test-select.ts"
 import { blockedWork, directActions, userDecision } from "../../../modules/work-board/attention.ts"
 import { STUCK_MS } from "../../../skills/orch/scripts/core/stuck-prs.ts"
 import { readBoardQuestions } from "../../../skills/orch/scripts/lib/board-queries/board-questions.ts"
-import { queryQuestions } from "../hooks/register.js"
+import { byKey, liveRun, openItem, paneHarness, textOf, workerRow } from "./pane-harness.ts"
 
 test("웹 조회가 간접 경로로도 창 훅을 불러오지 않는다", () => {
   const root = new URL("../../../", import.meta.url)
@@ -21,25 +21,34 @@ test("웹 조회가 간접 경로로도 창 훅을 불러오지 않는다", () =
 })
 
 test("창과 공통 조회가 같은 재전송을 묶고 내부 질문은 답 대기 판정에만 쓴다", async () => {
-  const workers = [
-    { id: "one", terminal: "a" },
-    { id: "two", terminal: "b" },
-  ]
+  const workers = [workerRow("one", "first"), workerRow("two", "second")]
   const rows = [
     ["one", "결정: 이전"],
     ["one", "결정:\r\n  배송 기한\n첫 줄\n둘째 줄"],
     ["two", "내부 확인"],
-  ].map(([id, body], index) => ({ body, id: String(index + 1), type: "question", from_handle: "dispatch:" + id, run_id: "r", to_handle: "run:r" }))
+  ].map(([id, body], index) => ({ body, id: String(index + 1), type: "question", from_handle: "dispatch:" + id, run_id: "run_1", to_handle: "run:run_1" }))
   const run = async (argv: string[]) => JSON.stringify({ messages: argv.includes("check") ? rows : [] })
-  const host = await queryQuestions({ process: { run: async (argv) => ({ exitCode: 0, stdout: await run(argv) }) } }, "r", workers)
-  const shared = await readBoardQuestions(run, "r", workers)
-  assert.deepEqual(shared, host)
+  const shared = await readBoardQuestions(
+    run,
+    "run_1",
+    workers.map((w) => ({ id: w.dispatchId, terminal: w.agentTerminalHandle })),
+  )
   assert.equal(shared.questions[0].repeats, 1)
   assert.deepEqual(shared.askingDispatches, ["one", "two"])
-  assert.deepEqual(
-    shared.questions.map((q) => userDecision(q.text, 0)),
-    [{ title: "배송 기한", body: "첫 줄\n둘째 줄" }, null],
-  )
+  const item = { id: "job", title: "테스트 작업", status: "doing", details: ["1. 준비"], workers: [{ worktree: "second", role: "impl", dispatch: "two", status: "working", "feature-steps": "1" }] }
+  const live = liveRun({ workers })
+  const pane = await paneHarness({
+    visible: true,
+    files: { "/repo/board.json": JSON.stringify({ items: [item] }), "/repo/approvals.json": JSON.stringify({ entries: [] }) },
+    run: async (args) => (args.includes("check") || args.includes("inbox") ? { stdout: await run(args) } : live(args)),
+  })
+  await pane.start()
+  const tree = await openItem(pane, "job")
+  assert.match(textOf(tree), /답 기다림/)
+  assert.doesNotMatch(textOf(tree), /내부 확인|첫 줄|둘째 줄|이전/)
+  assert.equal(byKey(tree, "q-3"), undefined)
+  assert.match(textOf(byKey(tree, "live-decide")), /결정 필요  1/)
+  assert.match(textOf(byKey(tree, "q-2")), /배송 기한/)
   assert.equal(userDecision("결정: 기한\n만료: 2026-01-01T00:00:00Z", Date.UTC(2026, 0, 1)), null)
 })
 

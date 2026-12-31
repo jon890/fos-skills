@@ -51,7 +51,7 @@ import {
   sortPullRequests,
 } from "../../../modules/work-board/pulls.ts"
 import { observedWorkers, workerFor, unmappedWorkers, workerRowsFor, boardItemStatus } from "../../../modules/work-board/workers.ts"
-import { decisionOf, decideCount, checkable, directActions, blockedWork } from "../../../modules/work-board/attention.ts"
+import { decisionQuestions, decideCount, checkable, directActions, blockedWork } from "../../../modules/work-board/attention.ts"
 import { MAX_REPLY_LIMIT } from "../../../skills/orch/scripts/core/question-reply-coverage.ts"
 import { boardApprovalReader } from "../../../skills/orch/scripts/lib/board-queries/board-approval-view.ts"
 import { boardSummaryReader } from "../../../skills/orch/scripts/lib/board-queries/board-refresh-view.ts"
@@ -99,7 +99,7 @@ export { openPrRowTexts, parseStep, stepBody, stepProgress, stepRows, waitReason
 //      그 안의 요약 줄(「끝낸 단계 n개」, 「남은 단계 n개」, 「✓ 끝난 worker N」, 「☁ 클라우드 N개」)을 누르면 그 목록만 펼친다.
 //      완료 칸은 기본으로 접혀 있고 눌러서 펼치고 접는다. 펼친 줄의 끝낸 줄은 취소선으로 보인다.
 //   2. 실제 상태: orca orchestration(이 세션이 묶인 run 의 worker 와 답을 기다리는 질문)과 gh(열린 PR, CI).
-//      결정 필요 상자에는 worker 의 question 과 worker 가 직접 보낸 escalation 만 넣는다. Orca 자동 알림(autoAlertKind)은 빼고,
+//      결정 필요 상자에는 worker 의 question 과 escalation 가운데 사용자 결정만 넣는다. Orca 자동 알림(autoAlertKind)은 빼고,
 //      그 worker 의 줄에 상태로 붙인다(docs/features/board/board-decision-box/spec.md).
 //   3. 두레이 업무 알림은 읽지 않는다. 팀 비서가 맡는다(docs/features/board/layer-split/design.md 의 REQ1).
 //   3-1. 머지 줄: 같은 플러그인의 bin/merge-queue.ts 출력. orch 설정, 상태 파일과 루프 로그에서 PR 마다 머지 가능 여부와 대기 이유를 읽고
@@ -1032,7 +1032,8 @@ let sentStatus
 function refreshStatus($) {
   if (approvalSelf.worker !== true) {
     const items = board && Array.isArray(board.items) ? board.items : []
-    const text = statusLine(items, live, { paused: networkPaused, prsAt: prsReadAt }, approvals.open.length)
+    const questions = decisionQuestions(live.questions, live.runId, approvals.open, now)
+    const text = statusLine(items, { ...live, questions }, { paused: networkPaused, prsAt: prsReadAt }, approvals.open.length)
     if (sentStatus !== text) {
       sentStatus = text
       $.ui.status(text)
@@ -2496,11 +2497,10 @@ export function register(on) {
 
     // 결정 필요: worker 질문 수와 수동 decide 항목의 남은 줄
     const decideRows = items.filter((item) => item.status === "decide").sort(byPriority)
-    const asked = Array.isArray(live.questions) ? live.questions : []
+    const asked = decisionQuestions(live.questions, live.runId, approvals.open, now)
     const questionView = (q) => {
       const worker = Array.isArray(live.workers) ? live.workers.find((w) => w.id === q.dispatch) : null
       const who = worker && worker.worktree ? worker.worktree : q.dispatch || "worker"
-      const decision = decisionOf(q.text)
       return Box({
         key: "q-" + q.id,
         flexDirection: "column",
@@ -2513,12 +2513,8 @@ export function register(on) {
               Text({ bold: true, wrap: "wrap", children: [(q.type === "escalation" ? "막힘 · " : "질문 · ") + who + (q.repeats > 0 ? " · 다시 보냄 " + q.repeats : "")] }),
             ],
           }),
-          ...(decision
-            ? [
-                Text({ bold: true, wrap: "wrap", children: ["  " + questionText(decision.title)] }),
-                ...(decision.recommend ? [Text({ wrap: "wrap", children: ["  권장: " + questionText(decision.recommend)] })] : []),
-              ]
-            : [Text({ wrap: "wrap", children: ["  " + questionText(q.text)] })]),
+          Text({ bold: true, wrap: "wrap", children: ["  " + questionText(q.title)] }),
+          ...(q.recommend ? [Text({ wrap: "wrap", children: ["  권장: " + questionText(q.recommend)] })] : []),
         ],
       })
     }

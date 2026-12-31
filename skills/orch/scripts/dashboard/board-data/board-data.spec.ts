@@ -581,3 +581,10 @@ test("검사가 잘린 PR은 통과로 추정하지 않고 다음 쪽 연결이 
     [[2, "일부 검사 누락", "확인 필요"]],
   )
 })
+
+test("질문 조회가 표준 출력으로만 권한 거절을 알리면 읽어 둔 담당자도 응답에서 지운다", async (t) => {
+  const a = fixture(t)
+  const reply = await a.read("live", ["run_a"], (args) => (args.includes("worker-list") ? ok({ workers: [activeWorker("a")] }) : { ...ok("permission denied"), code: 1 }))
+  assert.equal(reply.state, "denied")
+  assert.equal(reply.data, null)
+})

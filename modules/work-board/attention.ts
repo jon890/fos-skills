@@ -11,12 +11,35 @@ export function decisionOf(text) {
     .split(/\r?\n/)
     .map((line) => line.trim())
   if (!lines[0] || !lines[0].startsWith("결정:")) return null
-  const recommend = lines.find((line) => line.startsWith("권장:"))
   const first = lines[0].slice("결정:".length).trim()
-  if (!first) return null
-  const more = lines.filter((line) => line.startsWith("결정:")).length - 1
+  return first ? decisionSummary(first, lines.slice(1)) : null
+}
+
+function decisionSummary(first: string, lines: string[]) {
+  const recommend = lines.find((line) => line.startsWith("권장:"))
+  const more = lines.filter((line) => line.startsWith("결정:")).length
   const title = more > 0 ? `${first} 외 ${more}개` : first
   return { title, recommend: recommend ? recommend.slice("권장:".length).trim() : null }
+}
+
+// 질문 원문은 답 대기 판정에 남겨 두고 창과 상태 줄에는 제목과 권장안만 넘긴다.
+export function decisionQuestions(questions, run: string, open, now: number) {
+  return (questions ?? []).flatMap(({ id, type, dispatch, repeats, text }) => {
+    const decision = userDecision(text, now)
+    if (!decision || open.some((card) => card.run === run && card.id === "decision-" + id)) return []
+    return [
+      {
+        id,
+        type,
+        dispatch,
+        repeats,
+        ...decisionSummary(
+          decision.title,
+          decision.body.split(/\r?\n/).map((line) => line.trim()),
+        ),
+      },
+    ]
+  })
 }
 
 // decide 항목의 남은 결정 수. 항목마다 details 와 next 의 끝나지 않은 줄을 세고, 줄이 없는 항목은 1 로 센다
