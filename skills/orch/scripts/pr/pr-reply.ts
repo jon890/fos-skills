@@ -1,7 +1,7 @@
 // 사용법: orch pr reply --pr <N> <회신 map> [--resolve (--fix-commit <SHA> | --no-fix)] [--dry-run] [--repo <owner>/<repo>]
 //
-// worker 가 자기 PR 의 리뷰 스레드에 회신하고 해결하는 명령이다. 안에서 pr-review 의 `review_threads.ts reply-batch` 를 부른다.
-// map 꼴, 회신을 리뷰 하나로 묶는 흐름, 실패 처리는 그 스크립트(skills/pr-review/scripts/review_threads.ts)가 소유한다.
+// worker 가 자기 PR 의 리뷰 스레드에 회신하고 해결하는 명령이다. pr-review 의 회신 엔진을 같은 프로세스에서 부른다.
+// map 꼴, 회신을 리뷰 하나로 묶는 흐름, 실패 처리는 회신 엔진(skills/pr-review/scripts/review_reply.ts)가 소유한다.
 //
 // 따로 둔 까닭: worker 가 `gh api` 로 답글과 resolveReviewThread 를 부르면 auto mode 분류기가 거부해 코디네이터가 대신 달았다(PR #1118).
 // 워크트리 권한 설정(worker/worktree-deny.ts)이 이 명령만 허용해, 허락 범위를 자기 PR 의 회신과 해결로 좁힌다.
@@ -10,7 +10,7 @@
 // 두 경우는 map 을 나눠 따로 부른다.
 // 그 확인이 필요하면 reply-batch 가 종료 코드 3 으로 아무것도 달지 않고 멈추고, worker 는 코디네이터에게 묻는다.
 //
-// GitHub API 한도(보조 한도 포함): reply-batch 가 1 로 끝나고 stderr 에 한도 문구가 있으면 `API-WAIT <PR> ...` 줄을 내고 기다렸다가 같은 인자로 다시 부른다.
+// GitHub API 한도(보조 한도 포함): 회신 엔진이 1 로 끝나고 첫 API 실패가 한도 거절이면 `API-WAIT <PR> ...` 줄을 내고 기다렸다가 같은 인자로 다시 부른다.
 // 기다리는 시간은 60초에서 두 배씩 늘려 900초까지, 다시 부르기는 RATE_LIMIT_RETRIES 번까지다. 그래도 한도면 마지막 종료 코드 1 로 끝난다.
 // reply-batch 는 같은 본문의 내 답글이 이미 있으면 건너뛰고, 이번에 만든 pending 리뷰는 실패할 때 지우므로 다시 불러도 답글이 겹치지 않는다.
 // map 을 stdin(`-`)으로 받으면 처음 한 번 읽어 두고 다시 부를 때도 같은 내용을 넘긴다.
@@ -116,8 +116,11 @@ const realDeps: ReplyDeps = {
     const repo = got.ok ? apiTarget(String((got.value as { url?: string })?.url ?? "")) : null
     if (!repo) return { status: 3, stderr: "회신 대상 저장소를 확인하지 못했다\n" }
     let stderr = ""
+    let rejected: string | undefined
     const review: Gh = (argv) => {
       const r = outside().reviewRequest(repo.host, argv)
+      // 회신 엔진은 실패를 직접 출력한다. 첫 실패가 한도 거절일 때만 바깥 루프가 재시도한다.
+      if (r.code !== 0 && rejected === undefined) rejected = r.timedOut ? "" : r.stderr || r.stdout
       return [r.code, r.stdout, r.stderr]
     }
     const status = protectedReply(
@@ -131,7 +134,7 @@ const realDeps: ReplyDeps = {
       args,
       input,
     )
-    return { status, stderr }
+    return { status, stderr: rejected && rateLimitOutput(rejected) ? rejected : stderr }
   },
   sleep: (seconds) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, seconds * 1000),
   readStdin: () => readFileSync(0, "utf8"),

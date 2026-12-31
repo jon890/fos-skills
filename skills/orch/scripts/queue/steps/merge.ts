@@ -544,7 +544,15 @@ function mergeLocked(stepContext: StepContext, state: StepState, events: Verific
 export function callMerge(n: string, method: string, matchHead: string): MergeOutput {
   try {
     const merge = github().pulls.merge(n, { method, matchHead })
-    if (!merge.ok && (merge.failure.kind === "timeout" || /connection reset|timed out|unexpected EOF|응답 단절/i.test(merge.failure.stderr))) throw new WriteHeld("머지 접수 확인 중이다")
+    if (!merge.ok) {
+      // 전송 오류의 문구를 열거하면 모르는 오류를 거절로 오판해 다시 보낸다.
+      const rejected =
+        merge.failure.kind === "exit" &&
+        /^(?:GraphQL: (?:Base branch was modified|Pull Request is not mergeable|Head branch was modified|Head sha was modified).*\(mergePullRequest\)|gh: .*\(HTTP (?:400|401|403|404|405|409|422)\))$/im.test(
+          merge.failure.stderr,
+        )
+      if (!rejected) throw new WriteHeld("머지 접수 확인 중이다")
+    }
     const { stdout, stderr } = merge.ok ? merge.value : merge.failure
     return { ok: merge.ok, stdout, stderr }
   } catch (error) {

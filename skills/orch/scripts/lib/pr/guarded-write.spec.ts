@@ -9,7 +9,7 @@ import { batchWorld, PASSED } from "../../../tests/helpers/batch-world.ts"
 import { withProtectedWrites, launchProtectedQueue } from "./guarded-port.ts"
 import { github, withGitHub } from "../github/port.ts"
 import { firstOwner, type Owner } from "./write-record.ts"
-import { type WriteRuntime } from "./guarded-write.ts"
+import { guarded, type WriteRuntime } from "./guarded-write.ts"
 import { WriteHeld } from "../queue/protection.ts"
 import { callMerge } from "../../queue/steps/merge.ts"
 import { main as reply } from "../../pr/pr-reply.ts"
@@ -431,4 +431,72 @@ test("일반 회신 명령도 조회 뒤 라벨을 붙이면 리뷰를 게시하
   assert.ok(state.blocked.has(1))
   assert.equal(writes, 0)
   assert.ok(w.calls("pulls.protection").length)
+})
+
+for (const batch of [false, true])
+  test(`기본 ${batch ? "묶음" : "단건"} 머지 응답이 EOF로 끝나면 재발송과 정리를 보류한다`, async (t) => {
+    const { w } = world(t)
+    w.enter = (work) => work()
+    w.github.state.rest["repos/" + repo.slug] = { default_branch: "main", allow_merge_commit: true, permissions: { push: true }, full_name: repo.slug }
+    if (!batch) w.pr(1).statusCheckRollup = PASSED
+    w.github.failNext("pulls.merge", { kind: "exit", stderr: 'Post "https://api.github.com/graphql": EOF' })
+    await w.run(...(batch ? ["--batch", "1", "2"] : ["1"]))
+    const record = w.records()[0]
+    if (batch) assert.equal(record?.phase, "merging")
+    await w.run(...(batch ? ["--batch-resume", record.id] : ["1"]))
+    assert.equal(w.calls("pulls.merge").length, 1)
+    assert.equal(w.calls("repos.deleteBatchBranch").length, 0)
+    assert.equal(w.calls("pulls.close").length, 0)
+  })
+
+test("같은 커밋이어도 다른 PR의 CI나 소속을 모르는 실행은 다시 보내지 않는다", (t) => {
+  const { w, state } = world(t)
+  w.github.state.rest["repos/" + repo.slug] = { permissions: { push: true }, full_name: repo.slug }
+  const oid = String(w.pr(1).headRefOid)
+  w.pr(2).headRefOid = oid
+  state.blocked.add(2)
+  const submit = () =>
+    withGitHub(w.github, () =>
+      guarded(
+        { kind: "rerun", repo, number: 1, oid, run: "45" },
+        () => github().checks.rerunFailed(repo, 45, { cwd: w.repo }),
+        () => "accepted",
+      ),
+    )
+  const set = (numbers: number[]) => (w.github.state.runs["45"] = { id: 45, head_sha: oid, pull_requests: numbers.map((number) => ({ number, head: { sha: oid } })) })
+  for (const numbers of [[2], [], [1, 2]]) {
+    set(numbers)
+    assert.throws(submit, WriteHeld)
+  }
+  assert.equal(w.calls("checks.rerunFailed").length, 0)
+  set([1])
+  submit()
+  assert.equal(w.calls("checks.rerunFailed").length, 1)
+})
+
+test("일반 회신의 조회가 명시적으로 한도에 걸리면 같은 입력으로 다시 시도한다", (t) => {
+  const { w } = world(t)
+  w.github.state.repo.url = "https://github.com/owner/repo"
+  const file = join(w.dir, "rate-map.json")
+  writeFileSync(file, JSON.stringify({ T1: "고쳤습니다." }))
+  let calls = 0
+  const waits: number[] = []
+  t.mock.method(Atomics, "wait", (_buffer, _index, _value, ms) => {
+    waits.push(ms)
+    return "timed-out"
+  })
+  const status = withGitHub(w.github, () =>
+    withOutside(
+      {
+        reviewRequest: () => {
+          calls++
+          return { code: 1, stdout: "", stderr: calls === 1 ? "GraphQL: API rate limit exceeded" : "Post graphql: EOF", timedOut: false }
+        },
+      },
+      () => reply(["--pr", "1", file]),
+    ),
+  )
+  assert.equal(status, 1)
+  assert.equal(calls, 2)
+  assert.deepEqual(waits, [60000])
 })

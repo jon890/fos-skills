@@ -80,12 +80,16 @@ function checkTarget(req: Write) {
   if (req.run) {
     const response = github().checks.run(repo, Number(req.run), { cwd, cache: false })
     requireKnown(response.ok && isObject(response.value) && String(response.value.id) === req.run && validOid(response.value.head_sha), "CI 실행과 커밋을 확인하지 못했다")
+    const pulls = response.value.pull_requests
+    requireKnown(
+      Array.isArray(pulls) && pulls.length === 1 && isObject(pulls[0]) && typeof pulls[0].number === "number" && isObject(pulls[0].head) && pulls[0].head.sha === response.value.head_sha,
+      "CI 실행의 PR을 확인하지 못했다",
+    )
     if (number === undefined && req.kind === "rerun") {
-      const pulls = response.value.pull_requests
-      requireKnown(Array.isArray(pulls) && pulls.length === 1 && isObject(pulls[0]) && typeof pulls[0].number === "number", "CI 실행의 PR을 확인하지 못했다")
       number = pulls[0].number
       oid = response.value.head_sha
     }
+    requireKnown(number === pulls[0].number, "CI 실행의 PR이 다르다")
     requireKnown(response.value.head_sha === oid, "CI 실행의 커밋이 바뀌었다")
   }
   if (branch) {
