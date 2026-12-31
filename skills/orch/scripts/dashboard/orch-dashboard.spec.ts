@@ -397,7 +397,7 @@ class Element {
   }
 }
 
-test("처음 펼친 작업을 수동으로 접거나 열면 갱신 뒤에도 상태를 유지하고 활동 배지는 만료된다", async () => {
+test("문구가 같은 별도 요청을 모두 보여 주고 처음 펼친 작업을 수동으로 접거나 열면 갱신 뒤에도 상태를 유지하고 활동 배지는 만료된다", async () => {
   const port = await freePort()
   const server = start(port)
   await server.ready
@@ -475,7 +475,7 @@ test("처음 펼친 작업을 수동으로 접거나 열면 갱신 뒤에도 상
   const card = () => root.find("details").find((node) => node.dataset.fold === "item:same")!
   await selectRepo("orders")
   assert.equal(card().open, true)
-  assert.equal(root.text.match(/계정 연결 확인/g)?.length, 1)
+  assert.equal(root.text.match(/계정 연결 확인/g)?.length, 2)
   for (const [status, color] of [
     ["decide", "bad"],
     ["doing", "board-yellow"],

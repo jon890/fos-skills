@@ -127,9 +127,10 @@ export function liveView(items: Item[], live: Awaited<ReturnType<typeof activity
   const questions = pending.flatMap((q) => {
     const message = { body: q.text }
     if (!isUserDecision(message) || isExpired(message, now) || hidden(q)) return []
-    const [heading] = q.text.split(/\r?\n/)
-    const title = show(heading.slice("결정:".length).trim())
-    const body = show(q.text.slice(heading.length).trim())
+    const text = q.text.trim().slice("결정:".length).trimStart()
+    const [heading] = text.split(/\r?\n/, 1)
+    const title = show(heading.trim())
+    const body = show(text.slice(heading.length).trim())
     return title ? [{ title, body, kind: q.type === "escalation" ? ("blocker" as const) : ("decision" as const) }] : []
   })
   return {

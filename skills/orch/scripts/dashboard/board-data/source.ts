@@ -11,7 +11,10 @@ import { boardOwner, boardPath, approvalRoot } from "../../lib/board/board-file.
 import { itemSteps } from "../../lib/board/board.ts"
 import { approvalsFile, readApprovals } from "../../lib/board/approvals.ts"
 import { decisionEntries } from "../../core/decisions.ts"
-import { readClosed, readDismissed } from "../../lib/coordinator/questions.ts"
+import { plainFile, savedText } from "../../lib/fs.ts"
+import { parseQuestionsClosed } from "../../lib/coordinator/questions-closed.schema.ts"
+import { parseDismissed } from "../../lib/coordinator/questions-dismissed.schema.ts"
+import { dismissedFile } from "../../lib/coordinator/questions.ts"
 import { readBoardClouds } from "../../lib/board-queries/board-cloud-sessions.ts"
 import { cloudFile } from "../../lib/cloud/records.ts"
 import { loadConfig } from "../../lib/config.ts"
@@ -232,9 +235,11 @@ async function query(target: Target, part: Part) {
   if (part === "live") {
     const live = await activity(target, { questions: true })
     const file = stateFile(root, "questions-closed.json")
-    file.read((path) => checked(root, path))
-    const closed = readClosed(file)
-    const dismissed = readDismissed()
+    const closed = file.read((path) => {
+      checked(root, path)
+      return parseQuestionsClosed(JSON.parse(savedText(plainFile(path)) ?? "{}"))
+    })
+    const dismissed = parseDismissed(JSON.parse(savedText(plainFile(dismissedFile())) ?? "{}"))
     const cards = approvalEntries(root, source.owner)
     const data = liveView(items, live, (q) => Object.hasOwn(dismissed, q.id) || Object.hasOwn(closed[q.run] ?? {}, q.id) || cards.some((card) => card.run === q.run && card.id === "decision-" + q.id))
     if (live.limited && !partial && !live.partial) return { state: "partial" as const, data, message: "최근 질문을 기준으로 표시해요. 오래된 질문은 빠질 수 있어요." }

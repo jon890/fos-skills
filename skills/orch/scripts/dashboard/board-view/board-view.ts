@@ -173,8 +173,7 @@ export function createBoardView(root: HTMLElement, request = fetch, write?: (tex
     const alerts = el("section", el("strong", "지금 볼 것"))
     alerts.className = "panel"
     const notices = [...(results.approvals?.warning ? [] : (results.approvals?.data ?? [])), ...(results.live?.warning ? [] : (results.live?.data?.questions ?? []))]
-    const distinct = new Map(notices.map((row) => [JSON.stringify([row.kind ?? "approval", row.title, row.body || ""]), row]))
-    for (const row of distinct.values()) {
+    for (const row of notices) {
       const label = row.kind === "decision" ? "결정 필요" : row.kind === "blocker" ? "막힘" : "승인 대기"
       alerts.append(el("p", badge(label, row.kind === "decision" || row.kind === "blocker" ? "decide" : "doing"), " ", el("strong", row.title), row.body ? "\n" + row.body : ""))
     }

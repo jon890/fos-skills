@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, utimesSync } from "node:fs"
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, utimesSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, dirname } from "node:path"
 import type { TestContext } from "node:test"
@@ -325,7 +325,7 @@ test("지금 볼 것에는 사용자가 처리할 열린 승인과 결정 및 �
   assert.doesNotMatch(JSON.stringify(approvals), /답한 결정|배경|나중에 확인|오래된 표시/)
   a.put("state/questions-closed.json", { [run]: { closed: "이미 처리" } })
   const questions = [
-    ["visible", "결정: 배송 기한\n대안을 고르세요"],
+    ["visible", "결정:\r\n  \n  배송 기한\n대안을 고르세요"],
     ["internal", "검증 SHA 갱신 부탁합니다"],
     ["expired", "결정: 만료된 결정\n만료: 2020-01-01T00:00:00Z"],
     ["closed", "결정: 닫힌 결정"],
@@ -348,6 +348,27 @@ test("지금 볼 것에는 사용자가 처리할 열린 승인과 결정 및 �
   assert.deepEqual(live.data.questions, [{ kind: "decision", title: "배송 기한", body: "대안을 고르세요" }])
   assert.doesNotMatch(JSON.stringify(live), /검증 SHA|자동으로 다시 시도|승인 카드와 중복|ctx_|run_/)
 })
+
+for (const [name, file] of [
+  ["닫기", "state/questions-closed.json"],
+  ["숨김", "machine/questions-dismissed.json"],
+]) {
+  test(`질문 ${name} 기록은 없어도 되지만 읽기 권한이 없으면 결정을 다시 표시하지 않는다`, async (t) => {
+    const a = fixture(t)
+    const previous = process.env.ORCH_MACHINE_DIR
+    process.env.ORCH_MACHINE_DIR = join(a.root, ".orch", "machine")
+    t.after(() => {
+      if (previous === undefined) delete process.env.ORCH_MACHINE_DIR
+      else process.env.ORCH_MACHINE_DIR = previous
+    })
+    assert.equal((await a.read("live")).state, "ok")
+    const record = a.put(file, {})
+    chmodSync(record, 0)
+    const result = await a.read("live")
+    assert.equal(result.state, "denied")
+    assert.equal(result.data, null)
+  })
+}
 
 function pull(url: string, number: number, state = "OPEN") {
   return {
