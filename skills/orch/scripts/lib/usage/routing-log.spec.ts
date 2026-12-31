@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs"
+import { mkdirSync, appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { askRerun } from "../queue/finish-claim.ts"
 import { statSync, unlinkSync, utimesSync } from "node:fs"
@@ -2237,4 +2237,31 @@ test("Codex 완료 뒤 추가 사용량에 종료 근거가 없으면 이력을 
   appendFileSync(file, JSON.stringify({ type: "event_msg", timestamp, payload: { type: "task_complete" } }) + "\n")
   await sweepRouting(f.dir, mergedTime + 180000)
   assert.equal(f.rows()[0].tokens?.input, 330)
+})
+
+test("Claude 손자 세션 파일이 빠지거나 연결이 겹치면 이력을 비워 두고 후보를 보존한다", async () => {
+  prepareRound()
+  writeFileSync(join(f.dir, ".orch/state/launch-history.jsonl"), JSON.stringify(launch({ agent: "claude", effective: { agent: "claude", model: "claude", effort: "medium" } })) + "\n")
+  const timestamp = "2026-11-06T01:03:00Z"
+  const child = (agentId: string) => ({ type: "user", timestamp, toolUseResult: { agentId } })
+  const answer = (id: string) => ({
+    type: "assistant",
+    timestamp,
+    message: { id, model: "claude", stop_reason: "end_turn", usage: { input_tokens: 3, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } },
+  })
+  f.claudeSession(launch().worktree, [{ type: "user", timestamp, cwd: launch().worktree, sessionId: "s1", message: { content: "Dispatch ID is: ctx_a" } }, child("one"), answer("main")])
+  const dir = join(f.home(), ".claude/projects/-temp-worktree/s1/subagents")
+  mkdirSync(dir, { recursive: true })
+  const save = (id: string, rows: unknown[]) => writeFileSync(join(dir, "agent-" + id + ".jsonl"), rows.map((r) => JSON.stringify(r)).join("\n") + "\n")
+  save("one", [child("two"), answer("one")])
+  await sweepRouting(f.dir, mergedTime + 120000)
+  assert.deepEqual(f.rows(), [])
+  assert.ok(routingRetry(f.dir, 7))
+  save("two", [child("one"), answer("two")])
+  await sweepRouting(f.dir, mergedTime + 150000)
+  assert.deepEqual(f.rows(), [])
+  assert.ok(routingRetry(f.dir, 7))
+  save("two", [answer("two")])
+  await sweepRouting(f.dir, mergedTime + 180000)
+  assert.equal(f.rows()[0].tokens?.input, 9)
 })

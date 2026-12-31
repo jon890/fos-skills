@@ -61,18 +61,30 @@ export function claudeTurns(files: Evidence, w: Window, dispatch: string) {
     const seen = new Set<string>()
     result = readTurns(rows, w, false, seen)
     const subdir = join(dirname(file), id, "subagents")
-    const children = new Set(
-      files
-        .names(subdir)
-        .filter((name) => name.startsWith("agent-") && name.endsWith(".jsonl"))
-        .map((name) => realpathSync(join(subdir, name))),
-    )
-    // 도구 결과가 가리키는 하위 세션이 통째로 빠진 경우도 일부 합산이다.
-    const childIds = new Set([...children].map((child) => basename(child, ".jsonl").slice("agent-".length)))
-    for (const row of rows) if (row.toolUseResult?.agentId) requireEvidence(childIds.has(row.toolUseResult.agentId))
-    for (const child of children) {
-      const sub = files.rows(child)
+    // 각 하위 파일은 한 번만 세고, 모든 깊이의 도구 결과가 실제 파일 하나를 가리키는지 본다.
+    const children = new Map<string, string>()
+    const parents = new Map<string, string | null>()
+    for (const name of files.names(subdir)) {
+      if (!name.startsWith("agent-") || !name.endsWith(".jsonl")) continue
+      const child = name.slice("agent-".length, -".jsonl".length)
+      const file = realpathSync(join(subdir, name))
+      requireEvidence(child && basename(file) === name && dirname(file) === realpathSync(subdir))
+      children.set(child, file)
+    }
+    function checkLinks(parent: string | null, entries: Row[]) {
+      for (const entry of entries) {
+        const child = entry.toolUseResult?.agentId
+        if (child === undefined) continue
+        requireEvidence(children.has(child) && !parents.has(child))
+        for (let ancestor = parent; ancestor !== null; ancestor = parents.get(ancestor) ?? null) requireEvidence(ancestor !== child)
+        parents.set(child, parent)
+      }
+    }
+    checkLinks(null, rows)
+    for (const [child, file] of children) {
+      const sub = files.rows(file)
       requireEvidence(sub.every((row) => row.sessionId === undefined || row.sessionId === id))
+      checkLinks(child, sub)
       result.push(...readTurns(sub, w, true, seen))
     }
   }
