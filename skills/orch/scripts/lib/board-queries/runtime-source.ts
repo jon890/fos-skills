@@ -24,7 +24,7 @@ function readable(root: string, file: string) {
   return true
 }
 
-function inspect(root: string) {
+export function runtimeAccess(root: string) {
   const identity = checkout(root)
   readable(root, pathOf("config", root))
   const configured = loadConfig(root).finish?.board
@@ -47,7 +47,7 @@ export function runtimeSource(deps?: OpenMainDeps) {
     ok: true as const,
     repos: read.repos.map((row) => {
       try {
-        return { ...row, access: inspect(row.root) }
+        return { ...row, access: runtimeAccess(row.root) }
       } catch {
         return { ...row, access: null }
       }

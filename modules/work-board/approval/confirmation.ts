@@ -7,9 +7,13 @@ export function confirmation() {
     pending = undefined
   }
 
-  function press(card: string, click: string, at: number, twice: boolean) {
-    if (seen.has(click)) return "duplicate"
+  function claim(click: string) {
+    if (seen.has(click)) return false
     seen.add(click)
+    return true
+  }
+
+  function press(card: string, at: number, twice: boolean) {
     const first = pending
     reset()
     if (!twice || (first?.card === card && at >= first.at && at - first.at < 10_000)) return "ready"
@@ -17,5 +21,5 @@ export function confirmation() {
     return "confirm"
   }
 
-  return { press, reset }
+  return { claim, press, reset }
 }

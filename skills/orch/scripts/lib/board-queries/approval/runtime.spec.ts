@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { TestContext } from "node:test"
@@ -7,8 +7,10 @@ import { test } from "../../../../tests/helpers/repo-path-test.ts"
 import { repoGit } from "../../../../tests/helpers/repo-git.ts"
 import { confirmation } from "../../../../../../modules/work-board/approval/confirmation.ts"
 import { applyAdd, emptyFile } from "../../../core/approvals.ts"
-import { previewSha, readApprovals } from "../../board/approvals.ts"
+import { previewSha, readApprovals, updateApprovals } from "../../board/approvals.ts"
 import { withRun } from "../../proc.ts"
+import { archivePreview } from "../preview/archive.ts"
+import { runtimeAccess } from "../runtime-source.ts"
 import { runtimeRepos } from "../runtime-repos.ts"
 import { runtimeApprovals } from "./runtime.ts"
 
@@ -28,9 +30,13 @@ async function fixture(t: TestContext, kind: "post" | "real" = "post", body = "�
     new Date(),
   )
   writeFileSync(join(root, ".orch/state/approvals.json"), JSON.stringify(file))
-  const access = { owner: root, home: root, board: join(root, ".orch/board.json"), identity: ["1"], ownerIdentity: ["1"] }
-  const env = { runs: ["R"], allowed: true, sends: 0, now: 0, response: "ok", visible: true, trusted: true }
-  const inspect = () => ({ ok: true as const, repos: [{ root, label: "저장소", runs: env.runs, access: env.allowed ? access : null }] })
+  const access = runtimeAccess(root)
+  const env = { locked: false, runs: ["R"], allowed: true, sends: 0, now: 0, response: "ok", visible: true, trusted: true }
+  const inspect = () => ({
+    locked: (env.locked ||= existsSync(join(root, ".orch/state/approvals.json.lock"))),
+    ok: true as const,
+    repos: [{ root, label: "저장소", runs: env.runs, access: env.allowed ? access : null }],
+  })
   const repos = runtimeRepos(async () => inspect())
   const list = await repos.list()
   assert.ok(list.ok)
@@ -60,7 +66,7 @@ async function fixture(t: TestContext, kind: "post" | "real" = "post", body = "�
       }),
       work,
     )
-  return { ref, window, env, sandbox, path, entry: () => readApprovals(root).entries[0] }
+  return { root, ref, window, env, sandbox, path, entry: () => readApprovals(root).entries[0] }
 }
 
 test("승인과 수정이 겹쳐도 두 창이 첫 답을 다시 읽고 신호는 한 번만 보낸다", async (t) => {
@@ -69,7 +75,7 @@ test("승인과 수정이 겹쳐도 두 창이 첫 답을 다시 읽고 신호�
     const results = await Promise.all([window().press(ref, revise), window().press(ref, approve)])
     assert.equal(results.filter((r) => r.ok).length, 1, JSON.stringify(results))
     assert.equal(env.sends, 1)
-    for (const result of results) assert.deepEqual(result.card, { state: entry().state, note: entry().note, delivered: true })
+    for (const result of results) assert.deepEqual(result.card, { state: entry().state, note: entry().note, delivery: "confirmed" })
   })
 })
 
@@ -97,7 +103,7 @@ test("운영 변경은 같은 창에서 10초 안에 따로 누른 두 클릭만
 
 test("저장소나 카드 버전이 바뀌면 이전 클릭을 이어 쓰지 않는다", () => {
   const c = confirmation()
-  for (const [i, card] of ["A1", "B1", "A1", "A2"].entries()) assert.equal(c.press(card, String(i), i, true), "confirm")
+  for (const [i, card] of ["A1", "B1", "A1", "A2"].entries()) assert.equal(c.press(card, i, true), "confirm")
 })
 
 test("승인 경로와 권한, 원래 반장을 확인하지 못하면 기록하지 않는다", async (t) => {
@@ -112,10 +118,10 @@ test("승인 경로와 권한, 원래 반장을 확인하지 못하면 기록하
     assert.equal((await api.press(ref, approve)).ok, false)
     env.trusted = true
     env.allowed = false
-    assert.equal((await api.press(ref, approve)).ok, false)
+    assert.equal((await api.press(ref, { ...approve, click: "denied" })).ok, false)
     env.allowed = true
     env.runs = ["new"]
-    assert.equal((await api.press(ref, approve)).ok, false)
+    assert.equal((await api.press(ref, { ...approve, click: "other" })).ok, false)
 
     assert.equal(entry().state, "open")
     assert.equal(env.sends, 0)
@@ -129,10 +135,10 @@ test("응답과 메일함 조회가 모두 끊겨도 다른 답을 막고 재연
     env.visible = false
     const result = await window().press(ref, approve)
     assert.equal(result.ok, false)
-    assert.equal(result.card?.delivered, false)
+    assert.equal(result.card?.delivery, "pending")
     assert.equal((await window().press(ref, revise)).ok, false)
     env.visible = true
-    assert.deepEqual((await window().read(ref, approve)).data, { state: "approved", note: null, delivered: true })
+    assert.deepEqual((await window().read(ref, approve)).data, { state: "approved", note: null, delivery: "confirmed" })
     assert.equal(entry().state, "approved")
     assert.equal(env.sends, 1)
   })
@@ -164,3 +170,71 @@ for (const changed of [true, false]) {
     })
   })
 }
+
+test("저장소 조회 중 재접속해도 취소된 클릭 번호로 운영 변경을 확정할 수 없다", async (t) => {
+  const { ref, window, env, sandbox, entry } = await fixture(t, "real")
+  await sandbox(async () => {
+    const api = window()
+    const late = api.press(ref, approve)
+    api.reset()
+    assert.equal((await late).ok, false)
+    assert.equal((await api.press(ref, { ...approve, click: "new" })).confirm, true)
+    assert.equal((await api.press(ref, approve)).ok, false)
+    assert.equal(entry().state, "open")
+    assert.equal(env.sends, 0)
+    assert.equal((await api.press(ref, { ...approve, click: "next" })).ok, true)
+  })
+})
+
+test("발송 영수증이 먼저 오면 수신 확인을 기다리고 재조회로 도착을 확인한다", async (t) => {
+  const { ref, window, env, sandbox } = await fixture(t)
+  await sandbox(async () => {
+    const api = window()
+    env.visible = false
+    const result = await api.press(ref, approve)
+    assert.equal(result.ok, true)
+    assert.equal(result.messageId, "m")
+    assert.equal(result.card?.delivery, "pending")
+    env.visible = true
+    assert.equal((await api.read(ref, approve)).data?.delivery, "confirmed")
+    assert.equal(env.sends, 1)
+  })
+})
+
+test("수정본이 올라온 뒤에도 이전 버전의 답과 도착 여부를 읽고 예전 버튼은 거절한다", async (t) => {
+  const { ref, window, env, sandbox, root } = await fixture(t)
+  await sandbox(async () => {
+    assert.equal((await window().press(ref, revise)).ok, true)
+    updateApprovals(root, (file, now) => {
+      const { id, kind, title, run, terminal, preview, item, step, command, then, real } = file.entries[0]
+      return { file: applyAdd(file, { id, kind, title, run, terminal, preview, item, step, command, then, real }, now).file, result: null }
+    })
+    const answer = await window().read(ref, revise)
+    assert.equal(answer.data?.state, "revise")
+    assert.equal(answer.data?.delivery, "confirmed")
+    assert.equal((await window().press(ref, approve)).ok, false)
+    assert.equal(env.sends, 1)
+  })
+})
+
+test("승인 기록을 잠근 동안 전체 저장소와 반장 목록을 조회하지 않는다", async (t) => {
+  const { ref, window, env, sandbox } = await fixture(t)
+  await sandbox(async () => {
+    assert.equal((await window().press(ref, approve)).ok, true)
+    assert.equal(env.locked, false)
+  })
+})
+
+test("버전별 사본이 온전해도 실행에 쓸 원문이 달라지면 승인하지 않는다", async (t) => {
+  const { root, ref, window, env, sandbox, path, entry } = await fixture(t)
+  await sandbox(async () => {
+    updateApprovals(root, (file) => {
+      archivePreview(root, file.entries[0], file)
+      return { file: { ...file }, result: null }
+    })
+    writeFileSync(path, "변경")
+    assert.equal((await window().press(ref, approve)).ok, false)
+    assert.equal(entry().state, "open")
+    assert.equal(env.sends, 0)
+  })
+})

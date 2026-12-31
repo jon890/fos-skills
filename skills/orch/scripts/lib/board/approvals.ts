@@ -291,7 +291,7 @@ export const SEND_TIMEOUT_MS = 30_000
 const REVERT_FAILED = "승인 기록을 되돌리지 못했어요. 코디네이터에게 다시 올려 달라고 하세요"
 
 // 기존 창과 공통 처리기가 같은 잠금을 쓴다. 공통 처리기의 추가 판정도 저장 직전에 한다.
-export async function recordPress(repo: string, request: PressRequest, guard?: (entry: Approval) => string | null): Promise<PressOutcome> {
+export async function recordPress(repo: string, request: PressRequest, guard?: { beforeLock: () => boolean; locked: (entry: Approval) => string | null }): Promise<PressOutcome> {
   if (guard) request = { ...request, origin: RUNTIME_ORIGIN }
   else if (request.origin === RUNTIME_ORIGIN) return { ok: false, reason: "창에서 다시 확인해 주세요" }
   const terminal = process.env.ORCA_TERMINAL_HANDLE || null
@@ -299,13 +299,14 @@ export async function recordPress(repo: string, request: PressRequest, guard?: (
     const { worker } = await checkSelfWorker()
     if (worker !== false) return { ok: false, reason: worker ? "worker 터미널에서는 누를 수 없어요" : "worker 터미널인지 확인하지 못했어요" }
   }
+  if (guard && !guard.beforeLock()) return { ok: false, reason: "처음 요청한 반장을 확인할 수 없어요" }
   const nonce = randomUUID()
   let pressed: Approval
   try {
     const written = updateApprovals<{ refusal: string } | { entry: Approval }>(repo, (file, now) => {
       const next = applyPress(file, { ...request, terminal, nonce }, now)
       if ("entry" in next && guard) {
-        const refusal = guard(next.entry)
+        const refusal = guard.locked(next.entry)
         if (refusal) return { file, result: { refusal } }
       }
       return { file: "file" in next ? next.file : file, result: next }

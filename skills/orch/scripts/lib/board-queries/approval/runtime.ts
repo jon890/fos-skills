@@ -1,11 +1,12 @@
 import { confirmation } from "../../../../../../modules/work-board/approval/confirmation.ts"
-import { latest, validateAdd } from "../../../core/approvals.ts"
+import { validateAdd } from "../../../core/approvals.ts"
 import { readApprovals, readPressSignal, recordPress, RUNTIME_ORIGIN, type PressRequest } from "../../board/approvals.ts"
 import { approvalRoot } from "../../board/board-file.ts"
 import { orchDir } from "../../paths.ts"
+import { previewRoot, verifiedBytes } from "../preview/archive.ts"
 import { readPreview } from "../preview/read.ts"
 import type { runtimeRepos } from "../runtime-repos.ts"
-import { runtimeSource } from "../runtime-source.ts"
+import { runtimeAccess, runtimeSource } from "../runtime-source.ts"
 
 type Ref = { key: string; version: string }
 type Card = { id: string; version: number }
@@ -23,11 +24,8 @@ export function runtimeApprovals(repos: Repos, authorize: (ref: Ref, input: Inpu
   }
 
   function current(root: string, scope: string) {
-    const source = inspect()
-    const row = source.ok && source.repos.find((r) => r.root === root)
-    if (!row || !row.access || JSON.stringify(row.access) !== scope || approvalRoot(root) !== row.access.home) return null
-    for (const dir of [root, row.access.home]) if (orchDir(dir) !== orchDir(dir, "")) return null
-    return row
+    for (const dir of [root, approvalRoot(root)]) if (orchDir(dir) !== orchDir(dir, "")) return false
+    return JSON.stringify(runtimeAccess(root)) === scope
   }
 
   // 응답을 잃거나 다른 창이 먼저 눌렀어도 저장된 답을 읽는다. 신호를 재발송하거나 승인을 쓰지 않는다.
@@ -35,10 +33,10 @@ export function runtimeApprovals(repos: Repos, authorize: (ref: Ref, input: Inpu
     const epoch = generation
     const result = await repos.query(ref, async ({ root, scope }) => {
       if (!current(root, scope)) throw new Error("승인 저장소를 확인할 수 없어요")
-      const entry = latest(readApprovals(root), id)
-      if (!entry || entry.version !== version) return null
-      const delivered = entry.press ? !!readPressSignal(entry) : null
-      return { state: entry.state, note: entry.note, delivered }
+      const entry = readApprovals(root).entries.find((row) => row.id === id && row.version === version)
+      if (!entry) return null
+      const delivery = !entry.press ? null : readPressSignal(entry) ? "confirmed" : "pending"
+      return { state: entry.state, note: entry.note, delivery } as const
     })
     return generation === epoch ? result : ({ ok: false, kind: "changed" } as const)
   }
@@ -60,25 +58,46 @@ export function runtimeApprovals(repos: Repos, authorize: (ref: Ref, input: Inpu
       authorize(ref, input) !== true
     )
       return { ok: false, reason: "창에서 직접 눌러 주세요" } as const
+    if (!clicks.claim(click)) return { ok: false, reason: "이미 받은 클릭이에요" } as const
     const selection = { key: ref.key, version: ref.version }
     const resolved = await repos.resolve(selection)
     if (!resolved.ok || epoch !== generation) return { ok: false, reason: "저장소를 다시 선택해 주세요" } as const
     const { root, scope, runs } = resolved.target
     if (!current(root, scope)) return { ok: false, reason: "승인 저장소를 확인할 수 없어요" } as const
     let confirm = false
-    const outcome = await recordPress(root, { id, version, action, note, origin: RUNTIME_ORIGIN }, (entry) => {
-      const row = current(root, scope)
-      if (epoch !== generation || !row || !runs.includes(entry.run) || JSON.stringify(row.runs) !== JSON.stringify(runs)) return "처음 요청한 반장을 확인할 수 없어요"
-      if (action === "approve") {
-        if (!validateAdd(entry).ok) return "승인에 필요한 정보가 없어요"
-        const preview = readPreview(root, id, version)
-        if (!preview.canApprove) return preview.reason
-      }
-      const result = clicks.press(JSON.stringify([selection.key, selection.version, id, version]), click, at, entry.kind === "real" && action === "approve")
-      if (result === "duplicate") return "이미 받은 클릭이에요"
-      confirm = result === "confirm"
-      return confirm ? "10초 안에 한 번 더 눌러 주세요" : null
-    })
+    const outcome = await recordPress(
+      root,
+      { id, version, action, note, origin: RUNTIME_ORIGIN },
+      {
+        beforeLock: () => {
+          const source = inspect()
+          const row = source.ok && source.repos.find((r) => r.root === root)
+          return epoch === generation && !!row && JSON.stringify(row.access) === scope && JSON.stringify(row.runs) === JSON.stringify(runs)
+        },
+        locked: (entry) => {
+          if (epoch !== generation || !current(root, scope) || !runs.includes(entry.run)) return "처음 요청한 반장을 확인할 수 없어요"
+          if (action === "approve") {
+            if (!validateAdd(entry).ok) return "승인에 필요한 정보가 없어요"
+            const preview = readPreview(root, id, version)
+            if (!preview.canApprove) return preview.reason
+            // 사본을 비교한 경우 실행에 쓰는 파일도 링크와 해시를 검사한다. 구형 카드는 readPreview에서 확인했다.
+            if (entry.preview?.archive) {
+              try {
+                const dir = previewRoot(root)
+                const { path, sha256, source } = entry.preview
+                verifiedBytes(dir, path, sha256)
+                if (source) verifiedBytes(dir, source.path, source.sha256)
+              } catch {
+                return "실행할 원문이 바뀌었어요"
+              }
+            }
+          }
+          const result = clicks.press(JSON.stringify([selection.key, selection.version, id, version]), at, entry.kind === "real" && action === "approve")
+          confirm = result === "confirm"
+          return confirm ? "10초 안에 한 번 더 눌러 주세요" : null
+        },
+      },
+    )
     if (epoch !== generation) return { ok: false, reason: "선택이 바뀌었어요" } as const
     const result = await read(selection, { id, version })
     if (epoch !== generation || !result.ok) return { ok: false, reason: "승인 결과를 다시 조회해 주세요" } as const
