@@ -214,7 +214,13 @@ export async function boardView(
           })),
           prs,
           prActivity,
-          wait: item.status === "wait" ? waitReasons(item).map(show) : [],
+          wait: panel
+            ? stepRows(item)
+                .filter((row) => !row.step)
+                .map((row) => show(row.text))
+            : item.status === "wait"
+              ? waitReasons(item).map(show)
+              : [],
         }
       }),
     ),
