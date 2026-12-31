@@ -3,7 +3,7 @@
 //   bin/approvals.ts 는 main 을 내보내지 않고 읽힐 때 process.argv 로 한 번 돈다. 그래서 호출마다 쿼리를 바꾼 주소로 다시 읽는다
 // orca 는 아래 규칙 가짜가, 저장소 위치를 묻는 git 은 repoGit 이 답한다(`.git` 폴더 하나로 저장소)
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, realpathSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
@@ -24,7 +24,7 @@ const envelope = (result: unknown) => JSON.stringify({ ok: true, result })
 const workers = (handles: string[] = []) => envelope({ workers: handles.map((agentTerminalHandle) => ({ agentTerminalHandle, dispatchId: "d" })), scope: { source: "all" }, page: {} })
 
 function fixture(rules: Rule[]) {
-  const root = mkdtempSync(join(tmpdir(), "approvals-bin-"))
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "approvals-bin-")))
   mkdirSync(join(root, ".git"))
   const calls: { argv: string[] }[] = []
   const fake = { calls: () => calls }
@@ -199,6 +199,52 @@ test("press: worker 터미널은 종료 코드 1 이고 기록이 그대로다",
     assert.equal(r.code, 1)
     assert.match(r.err, /worker 터미널/)
     assert.equal(f.read().entries[0].state, "open")
+  } finally {
+    f.clean()
+  }
+})
+
+test("창에서 직접 누르지 않았거나 필수 원문이 없으면 승인 기록과 신호가 남지 않는다", async () => {
+  const f = fixture([{ args: ["send"], stdout: SENT }, { stdout: workers() }])
+  try {
+    for (const origin of ["plugin", "person"]) {
+      const result = await f.run(["press", "demo", "1", "approve", "--origin", origin, "--repo", f.root])
+      assert.equal(result.code, 1)
+      assert.match(result.err, origin === "plugin" ? /직접/ : /시안|원문|승인 기록/)
+    }
+    assert.equal(f.read().entries[0].state, "open")
+    assert.equal(sends(f).length, 0)
+  } finally {
+    f.clean()
+  }
+})
+
+test("창에서 비교한 시안이 변조되면 거절하고 원문을 복원해도 두 창의 첫 답만 보낸다", async () => {
+  const { previewSha } = await import("../board/approvals.ts")
+  const f = fixture([{ args: ["send"], stdout: SENT }, { stdout: workers() }])
+  try {
+    const dir = join(f.root, ".orch/previews/demo")
+    mkdirSync(dir, { recursive: true })
+    const file = join(dir, "body.md")
+    const body = "# 변경 전\n배송\n# 변경 후\n당일 배송"
+    writeFileSync(file, body)
+    const sha = previewSha(file)!
+    const data = f.read()
+    data.entries[0].preview = { path: file, sha256: sha }
+    writeFileSync(f.file, JSON.stringify(data))
+    const target = ["--repo", f.root, "--file", f.file]
+    const result = await f.run(["preview", "demo", "1", ...target])
+    assert.equal(result.code, 0, result.err)
+    assert.equal(JSON.parse(result.out).after, "당일 배송")
+    const press = (action: string) => f.run(["press", "demo", "1", action, "--origin", "engine", ...target, "--sha", sha])
+    writeFileSync(file, "다른 글")
+    assert.equal((await press("approve")).code, 1)
+    assert.equal(f.read().entries[0].state, "open")
+    writeFileSync(file, body)
+    const accepted = await press("approve")
+    assert.equal(accepted.code, 0, accepted.err)
+    assert.equal((await press("decline")).code, 1)
+    assert.equal(sends(f).length, 1)
   } finally {
     f.clean()
   }

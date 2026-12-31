@@ -284,3 +284,29 @@ test("본문에 consumer_fenced가 있어도 시간 초과와 다른 거절 코�
     assert.equal(env.sends, 2)
   })
 })
+
+test("창 명령을 새로 불러도 같은 저장소와 메인에서만 접수하고 응답 유실 뒤 같은 번호를 찾는다", async (t) => {
+  const { paneCommand } = await import("../../../../../extensions/work-board/bin/runtime.ts")
+  const { root, env, inspect, sandbox } = fixture(t, false)
+  await sandbox(async () => {
+    const first = await paneCommand(root, { verb: "read", run: "" }, inspect)
+    assert.ok(first.ok && "choice" in first, JSON.stringify(first))
+    const { key, version } = first.choice
+    const input = { key, version, id: "panel-" + key + "-" + first.numbers[0], body: "작업" }
+    assert.deepEqual(await paneCommand(root, { verb: "send", input }, inspect), { ok: false, kind: "consent" })
+    env.runs = ["first"]
+    assert.deepEqual(await paneCommand(root, { verb: "open", input }, inspect), { ok: false, kind: "changed" })
+    assert.equal(env.sends, 0)
+    const current = await runtimeRepos(async () => inspect(), root).list()
+    assert.ok(current.ok)
+    input.version = current.repos[0].version
+    const result = await paneCommand(root, { verb: "send", input }, inspect)
+    assert.ok(result.ok, JSON.stringify(result))
+    assert.deepEqual(await paneCommand(root, { verb: "send", input }, inspect), result)
+    assert.equal(env.sends, 1)
+    env.runs = []
+    const after = await paneCommand(root, { verb: "read", run: "" }, inspect)
+    assert.ok(after.ok && "history" in after)
+    assert.equal(after.history[0].id, input.id)
+  })
+})

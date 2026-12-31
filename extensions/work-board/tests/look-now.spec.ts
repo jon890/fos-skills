@@ -53,6 +53,7 @@ async function board({ items = [], clouds = [], approvals = [], marks = [], aler
     visible: true,
     run(argv) {
       const script = argv.find((arg) => arg.endsWith(".ts")) ?? ""
+      if (argv.includes("preview")) return { stdout: JSON.stringify({ canApprove: true, after: "원문" }) }
       if (script.endsWith("/cloud-sessions.ts")) return { stdout: JSON.stringify({ sessions: clouds, waits: [], error: null }) }
       if (script.endsWith("/worker-marks.ts")) return { stdout: JSON.stringify({ settings: { idleMin: 30, exited: true }, workers: marks, error: null }) }
       if (script.endsWith("/pr-refresh.ts")) return { stdout: JSON.stringify({ "/repo": { results: {} } }) }
@@ -169,9 +170,10 @@ test("창을 시작할 때 승인 파일을 읽다 오류가 나도 /board 와 �
   assert.match(looked(await pane.render()), /승인 대기를 읽지 못했어요: EACCES.*배포 허락/)
 })
 
-test("보던 승인 파일이 없어진 뒤 경로를 묻지 못하거나 파일을 해석할 수 없으면 앞서 읽은 승인의 수와 버튼을 남기고, 다시 읽히면 새 목록으로 바꾼다", async () => {
+test("보던 승인 파일이 없어진 뒤 경로를 묻지 못하거나 파일을 해석할 수 없으면 앞서 읽은 카드와 수정 버튼만 남기고, 다시 읽히면 새 목록으로 바꾼다", async () => {
   const file = "/repo/approvals.json"
-  const good = JSON.stringify({ entries: [deploy] })
+  const valid = { ...deploy, preview: { path: "/preview.md" } }
+  const good = JSON.stringify({ entries: [valid] })
   const breaks: Record<string, (files: Record<string, unknown>) => void> = {
     "상태 폴더를 읽지 못했다": (files) => void delete files[file],
     JSON: (files) => void (files[file] = "{깨짐"),
@@ -183,7 +185,7 @@ test("보던 승인 파일이 없어진 뒤 경로를 묻지 못하거나 파일
       .map((one) => said(one))
   for (const [reason, breakFile] of Object.entries(breaks)) {
     let failed = false
-    const pane = await board({ approvals: [deploy], approvalPath: () => (failed ? { exitCode: 1, stderr: "상태 폴더를 읽지 못했다" } : null) })
+    const pane = await board({ approvals: [valid], approvalPath: () => (failed ? { exitCode: 1, stderr: "상태 폴더를 읽지 못했다" } : null) })
     const before = buttons(await pane.render())
     assert.ok(before.length >= 2, "승인과 고쳐 달라 버튼")
     failed = true
@@ -192,7 +194,12 @@ test("보던 승인 파일이 없어진 뒤 경로를 묻지 못하거나 파일
     const tree = await pane.render()
     const look = looked(tree)
     assert.ok(look.includes("승인 대기  1") && look.includes("배포 허락") && look.includes("승인 대기를 읽지 못했어요") && look.includes(reason), look)
-    assert.deepEqual(buttons(tree), before, reason)
+    assert.ok(before.includes("승인"))
+    assert.deepEqual(
+      buttons(tree),
+      before.filter((b) => b !== "승인"),
+      reason,
+    )
     failed = false
     pane.state.files[file] = good.replace("배포 허락", "새 승인")
     await pane.tick(5000)

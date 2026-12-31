@@ -1,0 +1,196 @@
+import type { paneCommand } from "../bin/runtime.ts"
+import type { Reply, Submission } from "../../../modules/work-board/selection.ts"
+
+type Snapshot = Extract<Awaited<ReturnType<typeof paneCommand>>, { choice: unknown }>
+const states = { sent: "보냄", accepted: "접수", held: "보류", rejected: "거절", done: "완료", failed: "실패" }
+const reasons = {
+  missing: "등록된 메인을 확인해 주세요",
+  changed: "대상이 바뀌었어요. 다시 확인해 주세요",
+  denied: "저장소나 터미널 권한을 확인해 주세요",
+  closed: "질문이 닫혔어요",
+  conflict: "먼저 보낸 답이 있어요",
+  uncertain: "메인이 열렸는지 확인해 주세요",
+  invalid: "입력 내용을 확인해 주세요",
+}
+
+// 창을 닫으면 이 객체를 버린다. 명령 응답을 잃어도 같은 입력은 같은 번호로만 재시도한다.
+export function runtimePane(call, invalidate, toast) {
+  let data: Snapshot | undefined
+  let pending: Submission | undefined
+  let consent: "consent" | "agent" | undefined
+  let error = ""
+  let busy = false
+  let generation = 0
+  let closed = false
+  let run = ""
+  let loadedRun = ""
+  const replies = new Map<string, Reply>()
+  const slot = (card) => JSON.stringify([card.origin, card.id, card.version])
+  const reason = (kind) => reasons[kind] || "처리 결과를 확인하지 못했어요"
+  async function refresh(current: string) {
+    if (closed || busy) return
+    run = current
+    const id = ++generation
+    const result = await call({ verb: "read", run }).catch(() => null)
+    if (id !== generation || closed) return
+    if (!result?.ok) {
+      error = reason(result?.kind)
+      consent = undefined
+    } else {
+      const next: Snapshot = result
+      if (data && data.choice.key !== next.choice.key) {
+        error = "저장소가 바뀌었어요. 창을 다시 열어 주세요"
+        invalidate()
+        return
+      }
+      if (pending && next.history.some((r) => r.id === pending?.id)) {
+        pending = undefined
+        consent = undefined
+      }
+      if (pending && pending.version !== next.choice.version) consent = undefined
+      for (const key of replies.keys()) {
+        if (!next.questions.some((q) => slot(q.card) === key) || next.answers.some((r) => slot(r.card) === key && r.state !== "checking")) replies.delete(key)
+      }
+      loadedRun = current
+      data = next
+      error = ""
+    }
+    invalidate()
+  }
+
+  async function send(command) {
+    busy = true
+    ++generation
+    invalidate()
+    const result = await call(command).catch(() => null)
+    if (closed) return
+    if (result?.ok) {
+      if (command.verb === "reply") replies.delete(slot(command.input.card))
+      else pending = undefined
+      consent = undefined
+      toast("처리 결과를 확인하고 있어요")
+    } else if (result?.kind === "consent" || result?.kind === "agent") {
+      consent = result.kind
+    } else {
+      if (result && ["changed", "invalid", "denied", "closed", "conflict"].includes(result.kind)) {
+        if (command.verb === "reply") replies.delete(slot(command.input.card))
+        else pending = undefined
+        consent = undefined
+      }
+      toast(reason(result?.kind))
+    }
+    busy = false
+    await refresh(run)
+  }
+
+  function draw({ Text, Button, Input }, origin) {
+    const snapshot = data
+    const epoch = generation
+    const active = (event) => !closed && !busy && !error && generation === epoch && snapshot === data && ["engine", "person"].includes(event?.origin?.kind || origin())
+    const line = (key, text) => Text({ key, wrap: "wrap", children: [text] })
+    const retry = () => Button({ key: "retry-runtime", label: "다시 조회", onPress: () => refresh(run) })
+    if (!snapshot || error) return { request: error ? [line("runtime-error", error), retry()] : [], answer: () => [] }
+    const { choice, history, answers, questions, numbers } = snapshot
+    const { key, version, label } = choice
+    const request = history.map((r) =>
+      line(
+        r.id,
+        [r.request, r.title, r.delivery === "delivered" ? states[r.state] : r.delivery === "checking" ? "전달 확인 중" : "전달 대기", r.reason, r.result?.summary].filter(Boolean).join(" · "),
+      ),
+    )
+    request.push(line("request-target", label + " · 새 작업"))
+    if (busy) request.push(line("request-busy", "처리 중이에요"))
+    else if (consent && pending) {
+      request.push(line("consent", label + " 메인을 열고 이 작업을 보낼까요? " + pending.body))
+      for (const agent of consent === "agent" ? ["claude", "codex"] : [undefined]) {
+        request.push(
+          Button({
+            key: "open-" + (agent || "main"),
+            label: (agent || "메인") + " 열기",
+            onPress: (event) => {
+              if (active(event) && pending) void send({ verb: "open", agent, input: pending })
+            },
+          }),
+        )
+      }
+      request.push(
+        Button({
+          key: "cancel-open",
+          label: "열지 않음",
+          onPress: (event) => {
+            if (!active(event)) return
+            pending = undefined
+            consent = undefined
+            void refresh(run)
+          },
+        }),
+      )
+    } else if (pending) {
+      request.push(
+        line("pending", pending.body),
+        retry(),
+        Button({
+          key: "retry-send",
+          label: "같은 번호로 다시 보내기",
+          onPress: (event) => {
+            if (active(event) && pending) void send({ verb: "send", input: pending })
+          },
+        }),
+      )
+    } else
+      request.push(
+        Input({
+          key: "new-task-" + key,
+          label: "새 작업",
+          submitLabel: "보내기",
+          rows: 3,
+          onSubmit: (body, event) => {
+            if (!active(event) || !body.trim() || pending) return
+            pending = { key, version, body, id: "panel-" + key + "-" + numbers[0] }
+            void send({ verb: "send", input: pending })
+          },
+        }),
+      )
+    function answer(id, text, current) {
+      if (current !== loadedRun || current !== run) return []
+      const row = questions.find((q) => q.card.id === id && q.text === text)
+      if (!row) return []
+      const { card } = row
+      const name = slot(card)
+      const prior = answers.find((r) => slot(r.card) === name)
+      const lines = [line("reply-target", label + " · " + text)]
+      if (prior) lines.push(line("reply-result", prior.state === "delivered" ? "답변 전달 완료" : prior.state === "checking" ? "답변 전달 확인 중" : prior.reason || "답변 전달 실패"))
+      if (!busy && (!prior || prior.state === "failed")) {
+        const held = replies.get(name)
+        lines.push(
+          Input({
+            key: "reply-" + name,
+            label: "답변",
+            rows: 3,
+            submitLabel: "보내기",
+            ...(held ? { value: held.body } : {}),
+            onSubmit: (body, event) => {
+              if (!active(event) || !body.trim()) return
+              if (held && held.body !== body) return toast("먼저 보낸 답변을 확인해 주세요")
+              const input = held ?? { key, version, card, id: prior?.id ?? numbers[1], attempt: numbers[2], body }
+              replies.set(name, input)
+              void send({ verb: "reply", input })
+            },
+          }),
+        )
+      }
+      return lines
+    }
+    return { request, answer }
+  }
+  return {
+    refresh,
+    draw,
+    close: () => {
+      closed = true
+      data = undefined
+      pending = undefined
+      replies.clear()
+    },
+  }
+}

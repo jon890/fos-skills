@@ -5,11 +5,13 @@ import type { Approval } from "../../core/approvals.ts"
 
 type BoardApproval = Pick<Approval, "id" | "version" | "kind" | "title" | "createdAt" | "terminal" | "item" | "step" | "then" | "real" | "command" | "links"> & {
   preview: { path: string } | null
+  file: string
+  sha?: string
   run?: string
 }
 type ApprovalView = { open: BoardApproval[]; error?: never } | { open?: never; error: string }
 
-function openApprovals(source: string): ApprovalView {
+function openApprovals(source: string, file: string): ApprovalView {
   if (!String(source || "").trim()) return { open: [] }
   let data
   try {
@@ -23,6 +25,8 @@ function openApprovals(source: string): ApprovalView {
     .filter((e): e is Approval => e && e.state === "open" && typeof e.id === "string" && Number.isInteger(e.version) && typeof e.title === "string")
     .sort((a, b) => a.version - b.version)
     .map(({ id, version, kind, title, createdAt, run, terminal, item, step, then, real, command, preview, links }) => ({
+      file,
+      sha: preview?.sha256,
       id,
       version,
       kind,
@@ -78,6 +82,6 @@ export async function boardApprovalReader(repo: string, pluginRoot: string, run:
     }
     seen = true
     lost = ""
-    return openApprovals(await files.read(file))
+    return openApprovals(await files.read(file), file)
   }
 }

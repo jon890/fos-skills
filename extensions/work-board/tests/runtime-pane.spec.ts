@@ -1,0 +1,130 @@
+import assert from "node:assert/strict"
+import { test } from "node:test"
+import { byKey, elements, liveRun, paneHarness, textOf, workerRow } from "./pane-harness.ts"
+
+const person = { origin: { kind: "person" } }
+const question = { id: "q", type: "question", run_id: "run_1", from_handle: "dispatch:d", to_handle: "run:run_1", body: "결정: 배송 기한" }
+const card = { kind: "question", origin: "original", id: "q", version: 1 }
+
+const snapshot = () => ({
+  ok: true,
+  choice: { key: "repo", version: "v1", label: "상점", main: true },
+  history: [],
+  answers: [],
+  questions: [{ card, text: question.body }],
+  numbers: ["one", "two", "three"],
+})
+
+const real = { id: "p", version: 1, title: "상품 변경", state: "open", kind: "real", preview: { path: "/p" }, real: { target: "운영", change: "변경", rollback: "복원" } }
+
+async function windowFor(command, entries: object[] = [], preview = { canApprove: true, before: "옛 글", after: "새 글" }) {
+  const live = liveRun({ workers: [workerRow("d", "job")] })
+  const pane = await paneHarness({
+    visible: true,
+    files: { "/repo/board.json": '{"items":[]}', "/repo/approvals.json": JSON.stringify({ entries }) },
+    run: (args) => {
+      if (args.some((a) => a.endsWith("/runtime.ts"))) return { stdout: JSON.stringify(command(JSON.parse(args.at(-1)!))) }
+      if (args.includes("check") || args.includes("inbox")) return { stdout: JSON.stringify({ messages: args.includes("check") ? [question] : [] }) }
+      if (args.includes("preview")) return { stdout: JSON.stringify(preview) }
+      if (args.includes("press")) return { stdout: "PRESS-OK m" }
+      return live(args)
+    },
+  })
+  await pane.start()
+  await pane.open()
+  return pane
+}
+
+test("새 작업은 빈 글과 중복 제출을 막고 응답을 잃으면 재연결 때 접수 이력부터 읽는다", async () => {
+  const sends = []
+  const pane = await windowFor((c) => {
+    if (c.verb === "read") return { ...snapshot(), history: sends.length ? [{ id: sends[0].id, request: "R1", title: "배송", state: "accepted", delivery: "delivered" }] : [] }
+    sends.push(c.input)
+    throw Error("응답 유실")
+  })
+  const tree = await pane.render()
+  assert.match(textOf(tree), /상점 · 새 작업/)
+  const submit = byKey(tree, "new-task-repo")!.props.onSubmit
+  submit(" ", person)
+  submit("배송", { origin: { kind: "plugin" } })
+  assert.equal(sends.length, 0)
+  submit("배송", person)
+  submit("배송", person)
+  await pane.flush()
+  assert.deepEqual(sends, [{ key: "repo", version: "v1", body: "배송", id: "panel-repo-one" }])
+  await pane.close()
+  await pane.open()
+  submit("이전 창", person)
+  assert.match(textOf(await pane.render()), /R1 · 배송 · 접수/)
+  assert.equal(sends.length, 1)
+})
+
+test("메인 열기를 거절하면 보내지 않고 허락하면 같은 글과 번호만 한 번 넘긴다", async () => {
+  const calls = []
+  const pane = await windowFor((c) => {
+    if (c.verb === "read") return { ...snapshot(), choice: { ...snapshot().choice, main: false } }
+    calls.push(c)
+    return c.verb === "send" ? { ok: false, kind: "consent" } : { ok: true }
+  })
+  for (const button of ["cancel-open", "open-main"]) {
+    byKey(await pane.render(), "new-task-repo")!.props.onSubmit("배송", person)
+    await pane.flush()
+    const press = byKey(await pane.render(), button)!.props.onPress
+    press(person)
+    press(person)
+    await pane.flush()
+  }
+  assert.deepEqual(
+    calls.map((c) => c.verb),
+    ["send", "send", "open"],
+  )
+  assert.deepEqual(calls[1].input, calls[2].input)
+})
+
+test("사용자 결정은 같은 실행과 질문의 원문에서만 답하고 받은 답은 다시 보내지 않는다", async () => {
+  const calls = []
+  const pane = await windowFor((c) => {
+    if (c.verb === "read") return { ...snapshot(), answers: calls.length ? [{ card, state: "delivered" }] : [] }
+    calls.push(c)
+    return { ok: true }
+  })
+  const tree = await pane.render()
+  const input = elements(byKey(tree, "q-q")).find((e) => e.type === "Input")!
+  input.props.onSubmit(" ", person)
+  input.props.onSubmit("내일", person)
+  await pane.flush()
+  assert.deepEqual(calls, [{ verb: "reply", input: { key: "repo", version: "v1", id: "two", attempt: "three", card, body: "내일" } }])
+  assert.match(textOf(await pane.render()), /답변 전달 완료/)
+  assert.equal(
+    elements(byKey(await pane.render(), "q-q")).some((e) => e.type === "Input"),
+    false,
+  )
+})
+
+test("운영 쓰기는 변경 전후를 보이고 같은 클릭의 재전송과 창을 다시 열기 전 클릭은 세지 않는다", async () => {
+  const pane = await windowFor(snapshot, [real])
+  const presses = () => pane.state.calls.filter((a) => a.includes("press"))
+  const approve = async () => byKey(await pane.render(), "approval:p:1:approve")!.props.onPress
+  assert.match(textOf(await pane.render()), /변경 전\n옛 글\n변경 후\n새 글/)
+  const first = await approve()
+  first(person)
+  first(person)
+  await pane.flush()
+  assert.equal(presses().length, 0)
+  await pane.close()
+  await pane.open()
+  ;(await approve())(person)
+  await pane.flush()
+  assert.equal(presses().length, 0)
+  ;(await approve())(person)
+  await pane.flush()
+  assert.equal(presses().length, 1)
+})
+
+test("원문을 확인하지 못한 카드는 승인만 막고 수정 요청은 남긴다", async () => {
+  const pane = await windowFor(snapshot, [real], { canApprove: false, reason: "원문 없음" })
+  const tree = await pane.render()
+  assert.match(textOf(tree), /원문 없음/)
+  assert.equal(byKey(tree, "approval:p:1:approve"), undefined)
+  assert.ok(byKey(tree, "approval:p:1:revise"))
+})

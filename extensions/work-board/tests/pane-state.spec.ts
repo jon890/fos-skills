@@ -124,13 +124,18 @@ test("다른 저장소의 항목에는 이 저장소의 같은 번호 PR 링크,
 })
 
 test("명령이 실패하면 STALE-BUNDLE 안내 대신 실제 이유를 보인다", async () => {
-  const entry = { id: "p", version: 3, kind: "post", title: "댓글", state: "open", run: "run_1", terminal: "t", createdAt: "2026-11-20T00:30:00Z" }
+  const entry = { id: "p", version: 3, kind: "post", preview: { path: "/p" }, title: "댓글", state: "open", run: "run_1", terminal: "t", createdAt: "2026-11-20T00:30:00Z" }
   const pane = await paneHarness({
     files: { [BOARD]: board(), "/repo/approvals.json": JSON.stringify({ entries: [entry] }) },
-    run: (argv) => (argv.includes("press") ? { exitCode: 1, stderr: "STALE-BUNDLE orch: 현재 설치본과 다르다\n내용이 바뀌었어요\n" } : null),
+    run: (argv) =>
+      argv.includes("preview")
+        ? { stdout: JSON.stringify({ canApprove: true, after: "원문" }) }
+        : argv.includes("press")
+          ? { exitCode: 1, stderr: "STALE-BUNDLE orch: 현재 설치본과 다르다\n내용이 바뀌었어요\n" }
+          : null,
   })
   await pane.start()
-  byKey(await pane.render(), "approval:p:3:approve")!.props.onPress({})
+  byKey(await pane.render(), "approval:p:3:approve")!.props.onPress({ origin: { kind: "person" } })
   await pane.flush()
   assert.equal(pane.state.toasts.at(-1), "내용이 바뀌었어요. 새 미리보기를 확인하세요")
 })

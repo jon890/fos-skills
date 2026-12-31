@@ -1,5 +1,5 @@
 import { confirmation } from "../../../../../../modules/work-board/approval/confirmation.ts"
-import { validateAdd } from "../../../core/approvals.ts"
+import { validateAdd, type Approval } from "../../../core/approvals.ts"
 import { readApprovals, readPressSignal, recordPress, RUNTIME_ORIGIN, type PressRequest } from "../../board/approvals.ts"
 import { approvalRoot } from "../../board/board-file.ts"
 import { orchDir } from "../../paths.ts"
@@ -12,6 +12,21 @@ type Ref = { key: string; version: string }
 type Card = { id: string; version: number }
 type Input = Omit<PressRequest, "origin"> & { click: string }
 type Repos = ReturnType<typeof runtimeRepos>
+
+export function approvalRefusal(root: string, entry: Approval) {
+  if (!validateAdd(entry).ok) return "승인에 필요한 정보가 없어요"
+  const preview = readPreview(root, entry.id, entry.version)
+  if (!preview.canApprove) return preview.reason
+  // 사본을 비교한 경우 실행에 쓰는 파일도 링크와 해시를 검사한다. 구형 카드는 readPreview에서 확인했다.
+  if (entry.preview?.archive) {
+    try {
+      verifiedPreview(previewRoot(root), entry.preview)
+    } catch {
+      return "실행할 원문이 바뀌었어요"
+    }
+  }
+  return null
+}
 
 // 호스트가 창마다 하나를 두고 전환과 재접속 때 reset한다. 실제 버튼에서 온 입력인지 호스트가 검사한다.
 export function runtimeApprovals(repos: Repos, authorize: (ref: Ref, input: Input) => boolean, inspect: () => ReturnType<typeof runtimeSource> = runtimeSource, clock = () => performance.now()) {
@@ -77,17 +92,8 @@ export function runtimeApprovals(repos: Repos, authorize: (ref: Ref, input: Inpu
         locked: (entry) => {
           if (epoch !== generation || !current(root, scope) || !runs.includes(entry.run)) return "처음 요청한 반장을 확인할 수 없어요"
           if (action === "approve") {
-            if (!validateAdd(entry).ok) return "승인에 필요한 정보가 없어요"
-            const preview = readPreview(root, id, version)
-            if (!preview.canApprove) return preview.reason
-            // 사본을 비교한 경우 실행에 쓰는 파일도 링크와 해시를 검사한다. 구형 카드는 readPreview에서 확인했다.
-            if (entry.preview?.archive) {
-              try {
-                verifiedPreview(previewRoot(root), entry.preview)
-              } catch {
-                return "실행할 원문이 바뀌었어요"
-              }
-            }
+            const refusal = approvalRefusal(root, entry)
+            if (refusal) return refusal
           }
           const result = clicks.press(JSON.stringify([selection.key, selection.version, id, version]), at, entry.kind === "real" && action === "approve")
           confirm = result === "confirm"

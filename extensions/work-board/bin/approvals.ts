@@ -20,7 +20,10 @@
 //
 // 종료 코드: 0 성공(self, where 는 늘 0), 1 거절이나 실패(stderr 에 이유 한 줄), 2 사용법 오류
 
-import { resolve } from "node:path"
+import { approvalRefusal } from "../../../skills/orch/scripts/lib/board-queries/approval/runtime.ts"
+import { readPreview } from "../../../skills/orch/scripts/lib/board-queries/preview/read.ts"
+import { approvalRoot } from "../../../skills/orch/scripts/lib/board/board-file.ts"
+import { basename, resolve } from "node:path"
 import { parseArgs } from "node:util"
 import { boardApprovalPath, checkSelfWorker, recordPress } from "../../../skills/orch/scripts/lib/board-queries/board-approvals.ts"
 import { checkLiveWorkerTerminal } from "../../../skills/orch/scripts/lib/board-queries/board-worker-terminal.ts"
@@ -39,6 +42,12 @@ async function main(): Promise<number> {
   }
   const { values: v, positionals } = parsed
   const [verb, id, versionText, action] = positionals
+  if (verb === "preview" && positionals.length === 3 && v.repo) {
+    const root = resolve(v.repo)
+    if (v.file !== boardApprovalPath(root)) return 1
+    out(JSON.stringify({ ...readPreview(root, id, Number(versionText)), owner: basename(approvalRoot(root)) }))
+    return 0
+  }
   if (verb === "where" && positionals.length === 1 && v.repo) {
     out(boardApprovalPath(resolve(v.repo)))
     return 0
@@ -59,7 +68,24 @@ async function main(): Promise<number> {
     Number.isSafeInteger(Number(versionText)) &&
     (action === "approve" || action === "revise" || action === "decline")
   ) {
-    const done = await recordPress(resolve(v.repo), { id, version: Number(versionText), action, note: v.note ?? null, origin: v.origin })
+    if (!["engine", "person"].includes(v.origin)) {
+      err("창에서 직접 눌러 주세요")
+      return 1
+    }
+    const root = resolve(v.repo)
+    const done = await recordPress(
+      root,
+      { id, version: Number(versionText), action, note: v.note ?? null, origin: v.origin },
+      {
+        preserveOrigin: true,
+        beforeLock: () => !v.file || v.file === boardApprovalPath(root),
+        locked: (entry) => {
+          if (v.sha && entry.preview?.sha256 !== v.sha) return "내용이 바뀌었어요"
+          if (v.file && v.file !== boardApprovalPath(root)) return "승인 저장소가 바뀌었어요"
+          return action === "approve" ? approvalRefusal(root, entry) : null
+        },
+      },
+    )
     if (done.ok) {
       out(`PRESS-OK ${done.messageId}`)
       return 0
@@ -71,7 +97,7 @@ async function main(): Promise<number> {
   return 2
 }
 
-const OPTIONS = { repo: { type: "string" }, live: { type: "boolean" }, origin: { type: "string" }, note: { type: "string" } } as const
+const OPTIONS = { file: { type: "string" }, sha: { type: "string" }, repo: { type: "string" }, live: { type: "boolean" }, origin: { type: "string" }, note: { type: "string" } } as const
 try {
   process.exitCode = await main()
 } catch (error) {

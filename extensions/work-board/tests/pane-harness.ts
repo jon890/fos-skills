@@ -46,6 +46,7 @@ export async function paneHarness({ files = {}, run, visible = false }: Options 
     command: { register: async (command: { name: string }) => void state.commands.push(command.name) },
     prompt: { fill: async (prompt: { text: string }) => void state.filled.push(prompt.text) },
     ui: {
+      open() {},
       invalidate() {},
       status() {},
       toast: (text: string) => void state.toasts.push(text),
@@ -76,6 +77,14 @@ export async function paneHarness({ files = {}, run, visible = false }: Options 
     flush,
     start: async () => {
       await hooks.get("session.start")!($, {}, next)
+      await flush()
+    },
+    open: async () => {
+      await hooks.get("command.run")!($)
+      await flush()
+    },
+    close: async () => {
+      await hooks.get("ui.close")!($, {}, next)
       await flush()
     },
     tick: async (ms: number) => {
