@@ -93,6 +93,9 @@ test("기존 창처럼 승인과 겹치는 직접 단계는 한 번만 보이고
   ]
   writeFileSync(file, JSON.stringify({ items }))
   const run = "run_a"
+  const previewPath = join(root, ".orch/previews/post.md")
+  mkdirSync(join(root, ".orch/previews"))
+  writeFileSync(previewPath, "달라진 원문")
   const card = {
     id: "publish",
     version: 1,
@@ -109,7 +112,7 @@ test("기존 창처럼 승인과 겹치는 직접 단계는 한 번만 보이고
     reason: null,
     real: null,
     press: null,
-    preview: null,
+    preview: { path: previewPath, sha256: "원래 해시" },
     closedAt: null,
     createdAt: "2026-01-01T00:00:00Z",
   }

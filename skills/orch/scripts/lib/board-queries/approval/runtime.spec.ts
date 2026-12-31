@@ -387,3 +387,70 @@ test("공유 보드 소유자도 선택한 메인과 작업에 속한 승인 결
     },
   )
 })
+
+test("같은 보드와 메인을 쓰는 저장소라도 시안이 속한 곳에서만 카드와 결과를 읽고 결정한다", async (t) => {
+  const { root, entry, ref, window, sandbox, env } = await fixture(t)
+  const other = realpathSync(mkdtempSync(join(tmpdir(), "shared-board-")))
+  t.after(() => rmSync(other, { recursive: true, force: true }))
+  for (const dir of [".git", ".orch/previews/demo"]) mkdirSync(join(other, dir), { recursive: true })
+  const board = join(root, ".orch/board.json")
+  writeFileSync(board, JSON.stringify({ items: [] }))
+  writeFileSync(join(other, ".orch/config.json"), JSON.stringify({ finish: { board } }))
+  const path = join(other, ".orch/previews/demo/post.md")
+  writeFileSync(path, "원래 저장소 글")
+  const card = { ...entry(), title: "원래 저장소 제목", then: "deploy /live", links: ["https://example.org/private"], preview: { path, sha256: previewSha(path)! } }
+  const file = join(root, ".orch/state/approvals.json")
+  const save = (preview: typeof card.preview | null) =>
+    writeFileSync(
+      file,
+      JSON.stringify({
+        seq: 2,
+        entries: [
+          { ...card, preview, version: 1, state: "revise", note: "수정 비공개", closedAt: new Date().toISOString() },
+          { ...card, preview, version: 2 },
+        ],
+      }),
+    )
+  const view = async (repo: string) =>
+    withRun(
+      repoGit(() => ({ code: 1, stdout: "", stderr: "", timedOut: false })),
+      async () => {
+        const target = { root: repo, runs: ["R"] }
+        return JSON.stringify([await collectPanel(target, "results"), await panelView(target, Date.now(), { enabled: false, running: false, prs: {}, error: null })])
+      },
+    )
+  save(card.preview)
+  const local = await view(other)
+  assert.match(local, /원래 저장소 글/)
+  assert.match(local, /수정 비공개/)
+  assert.doesNotMatch(await view(root), /원래 저장소|deploy|example.org|수정 비공개/)
+  await sandbox(async () => {
+    for (const preview of [card.preview, null]) {
+      save(preview)
+      assert.equal((await window().read(ref, { id: "demo", version: 2 })).data, null)
+      for (const action of ["approve", "revise", "decline"] as const) {
+        assert.equal((await window().press(ref, { ...revise, version: 2, action })).ok, false)
+        assert.equal(readApprovals(root).entries[1].state, "open")
+      }
+    }
+    assert.equal(env.sends, 0)
+    save(card.preview)
+    const access = runtimeAccess(other)
+    const inspect = () => ({ ok: true as const, repos: [{ root: other, runs: ["R"], label: "원래", access }] })
+    const repos = runtimeRepos(async () => inspect())
+    const list = await repos.list()
+    assert.ok(list.ok)
+    const { key, version } = list.repos[0]
+    for (const [action, state] of [
+      ["approve", "approved"],
+      ["revise", "revise"],
+      ["decline", "declined"],
+    ] as const) {
+      save(card.preview)
+      const result = await runtimeApprovals(repos, () => true, inspect).press({ key, version }, { ...revise, version: 2, action })
+      assert.ok(result.ok, JSON.stringify(result))
+      assert.equal(readApprovals(root).entries[1].state, state)
+    }
+    assert.equal(env.sends, 3)
+  })
+})

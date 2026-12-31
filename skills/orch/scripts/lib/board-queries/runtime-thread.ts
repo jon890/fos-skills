@@ -1,5 +1,5 @@
 import { commandText, readPressSignal } from "../board/approvals.ts"
-import { approvalRefusal, runtimeApprovals, unsafeDetails } from "./approval/runtime.ts"
+import { approvalRefusal, belongsToRepo, runtimeApprovals, unsafeDetails } from "./approval/runtime.ts"
 import { readPreview } from "./preview/read.ts"
 import type { Decision } from "../../../../../modules/work-board/panel.ts"
 import { parentPort, workerData } from "node:worker_threads"
@@ -113,7 +113,7 @@ function results(target: Target): Results {
     read("승인 결과", () => {
       const source = board(target.root)
       const items = new Set(source.items.map((item) => item.id))
-      return approvalEntries(target.root, source.owner).filter((entry) => target.runs.includes(entry.run) && (!entry.item || items.has(entry.item)))
+      return approvalEntries(target.root, source.owner).filter((entry) => target.runs.includes(entry.run) && (!entry.item || items.has(entry.item)) && belongsToRepo(target.root, entry))
     }) ?? []
   const statesByCard = { approved: "승인 기록", used: "승인 사용", revise: "수정 요청", declined: "보내지 않음", replaced: "새 시안으로 교체", cancelled: "취소" }
   const recent = decisions.filter((entry) => entry.press).sort((a, b) => Date.parse(b.press!.at) - Date.parse(a.press!.at))[0]
@@ -145,7 +145,9 @@ export async function panelView(target: Target & { owner?: string }, now = Date.
     failed(queue.error)
     sources.머지 = "차례를 확인하지 못했습니다."
   }
-  const entries = read("승인", () => approvalEntries(root, source.owner))
+  const stored = read("승인", () => approvalEntries(root, source.owner))
+  const entries = stored?.filter((entry) => entry.state !== "open" || belongsToRepo(root, entry)) ?? null
+  if (entries && stored && entries.length !== stored.length) sources.승인 = "시안이 어느 저장소에 속하는지 확인할 수 없는 카드는 표시하지 않습니다."
   const byRow = new Map<object, ReturnType<typeof approvalEntries>[number]>()
   const cards = read("사용자 단계", () => approvals(target, source, entries ?? [], true, byRow))
   if (!sources.승인 && cards?.state === "partial") sources.승인 = "일부 승인 대상을 확인하지 못했습니다."
