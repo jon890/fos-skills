@@ -259,7 +259,7 @@
 //     치우지 않고 남기더라도 `worker-release` 로 반납한다(--apply 가 없으면 반납할 것만 낸다). reclaimable 은 Orca 가 거둘 수 있다고 적은
 //     터미널이다. 반납하지 않으면 worker 프로세스가 워크트리를 쥔 채 남아 정리가 「남은 프로세스」 로 미뤘다(2026-11-02 ctx_ea9fb7dac42e)
 //
-// 마무리 빠짐: PR 이 MERGED 라 워크트리를 치울 때 그 PR 에 마무리(finish-pr.ts)가 돈 표시(lib/queue/finish-marks.ts)가 없으면
+// 마무리 빠짐: PR 이 MERGED 라 워크트리를 치울 때 그 PR 에 마무리(finish-pr.ts)가 돈 표시(lib/queue/finish-marks.ts)가 없거나 큐가 머지 확인 전에 실패했으면
 //     `정리` 줄 다음에 `FINISH-MISSING #<PR> <브랜치>: …` 한 줄을 낸다. 치우기는 그대로 한다. 상주 루프가 이 줄을 알림 파일에 옮긴다.
 //     `gh pr merge` 로 바로 머지해 배포 확인, 업무 완료, 보드 done 이 빠진 PR 을 코디네이터가 알게 하려는 것이다.
 //     worker 터미널과 dispatch 는 여기서 닫고 반납하므로, 마무리를 뒤늦게 돌려도 정리는 다시 할 일이 없다

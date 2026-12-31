@@ -46,6 +46,7 @@ export const STATE_FOLDERS = {
     "external-prs.json",
     "pr-claims",
     "finish-started",
+    "finish-wait-failed",
     "finish-rerun",
     "merged-at",
     "merged-prs.json",

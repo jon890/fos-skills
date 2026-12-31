@@ -16,7 +16,10 @@ import { queuedNotices } from "../../tests/fixtures/queued-notices.ts"
 import { CODEX_APPROVAL, CODEX_LIMIT_REQUEST } from "../../tests/fixtures/worker-screens.ts"
 import { withoutFollowUpTurn } from "../core/follow-up-turn.ts"
 import { withLocker } from "../lib/flock.ts"
-import { RunDeadline } from "../lib/proc.ts"
+import { claimFile, releaseClaim, takeClaim } from "../lib/queue/pr-claim.ts"
+import { markFinishStarted, markWaitFailed } from "../lib/queue/finish-marks.ts"
+import { repoGit } from "../../tests/helpers/repo-git.ts"
+import { RunDeadline, withRun } from "../lib/proc.ts"
 import { github as githubPort } from "../lib/github/port.ts"
 import { throwOnGhReserve } from "../lib/github/gh-call.ts"
 import { withOutside } from "../lib/github/outside.ts"
@@ -1292,6 +1295,43 @@ describe("머지 알림", () => {
     await once()
     assert.deepEqual(sends(), [])
     github([left], ["test"], 0, { state })
+    await once()
+    await once()
+    assert.equal(sends().length, 1)
+    assert.match(sends()[0].body, /^PR #1 이 MERGED 됐다/)
+  })
+
+  test("PR 이 열린 목록에서 빠진 때에 실행권이 남아 있으면 기다렸다가 실패한 뒤 한 번만 알린다", async () => {
+    worker(1, "running")
+    github([pr(1, [check("test", "SUCCESS")])])
+    await once()
+    const runner = repoGit((args) => {
+      assert.equal(args[0], "ps")
+      return { code: 0, stdout: "Mon Dec 15 10:00:00 2026 node finish-pr", stderr: "", timedOut: false }
+    })
+    const taken = withRun(runner, () => {
+      markWaitFailed(repo, 1, markFinishStarted(repo, 1))
+      return takeClaim(claimFile(repo, "finish", 1))
+    })
+    assert.equal(taken.kind, "taken")
+    merged(1)
+    await once()
+    assert.deepEqual(sends(), [])
+    withRun(runner, () => releaseClaim(taken.claim))
+    await once()
+    await once()
+    assert.equal(sends().length, 1)
+  })
+
+  test("큐 대기가 끝난 뒤 늦게 머지되면 살아 있는 worker 에게 한 번만 알린다", async () => {
+    worker(1, "running")
+    github([pr(1, [check("test", "SUCCESS")])])
+    await once()
+    withRun(
+      repoGit((args) => assert.fail(args.join(" "))),
+      () => markWaitFailed(repo, 1, markFinishStarted(repo, 1)),
+    )
+    merged(1)
     await once()
     await once()
     assert.equal(sends().length, 1)

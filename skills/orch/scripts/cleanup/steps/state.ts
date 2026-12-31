@@ -384,7 +384,9 @@ async function sweepRetention(ctx: StepContext, state: StepState): Promise<void>
   // 봇 PR 단계(loop/steps/bot-prs.ts)의 큐 로그. 그 PR 이 열려 있으면 보류 알림이 읽을 수 있어 닫힌 PR 의 로그만 옮긴다
   for (const file of queueLogCandidates({ dir: at("bot-prs"), host, days: stateDays, kind: "auto-merge" })) trashState(file, "bot-prs")
   for (const file of await launchCandidates(ctx, state, at("launched-workers"), cutoff)) trashState(file, "launched-workers")
-  for (const file of finishCandidates(repo, args.base, state, at("finish-started"), cutoff)) trashState(file, "finish-started")
+  for (const dir of ["finish-started", "finish-wait-failed"] as const) {
+    for (const file of finishCandidates(repo, args.base, state, at(dir), cutoff)) trashState(file, dir)
+  }
   for (const file of relayCandidates(repo, cutoff)) trashState(file, "relay")
   // 아침 안내 훅이 세션마다 남긴 입력 안내 표시(hooks/night-log-morning.ts). state_days 가 지난 것만 옮긴다
   for (const { file } of oldFiles(at("night-log-hook"), /^[A-Za-z0-9._-]+$/, cutoff)) trashState(file, "night-log-hook")

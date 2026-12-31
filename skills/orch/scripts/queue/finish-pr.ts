@@ -68,7 +68,7 @@
 //     `orch followup done <PR>` 이 항목을 끝내고 이 마무리를 다시 띄우면 나머지를 이어 간다
 //
 // 마무리 표시: 시작할 때 lib/queue/finish-marks.ts 로 그 PR 에 마무리가 돈 것을 남긴다. cleanup-sweep 이 머지된 워크트리를 치울 때
-//     이 표시가 없으면 FINISH-MISSING 을 낸다(`gh pr merge` 로 바로 머지해 마무리가 빠진 PR). 남기지 못하면 stderr 에 한 줄 남기고 계속한다
+//     이 표시가 없거나 큐가 머지를 확인하기 전에 실패했으면 FINISH-MISSING 을 낸다(`gh pr merge` 로 바로 머지해 마무리가 빠진 PR). 남기지 못하면 stderr 에 한 줄 남기고 계속한다
 //
 // 마지막 PR 판정:
 //     --complete(merge-with-finish 의 `PR!`)면 마지막, --intermediate(`PR~`)면 중간이다. 둘 다 없으면 lib/pr/last-pr.ts 의 judgeLastPr 로
@@ -176,7 +176,7 @@ import { setTimeout as sleep } from "node:timers/promises"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 import { expandArgs } from "../lib/args.ts"
-import { markFinishStarted, markMergedAt } from "../lib/queue/finish-marks.ts"
+import { markFinishStarted, markMergedAt, markWaitFailed } from "../lib/queue/finish-marks.ts"
 import { ignoredPrs, recordUnmatched } from "../lib/board/board-unmatched.ts"
 import { peekFollowState } from "../lib/board/board-follow-state.ts"
 import { mergeStageHold } from "../core/merge-stage.ts"
@@ -1093,7 +1093,25 @@ function prState(repo: string, pr: string): string | null {
 }
 
 async function finish(args: Args, repo: string): Promise<number> {
-  const merged = await waitMerged(args, repo)
+  let start: string | undefined
+  try {
+    start = markFinishStarted(repo, args.pr)
+  } catch (e) {
+    // 표시를 남기지 못하면 정리가 이 PR 을 FINISH-MISSING 으로 한 번 더 알릴 뿐이다
+    process.stderr.write(`finish-pr: 마무리 표시를 남기지 못했다: ${(e as Error).message}\n`)
+  }
+  let merged: Merged | null = null
+  try {
+    merged = await waitMerged(args, repo)
+  } finally {
+    if (!merged && args.pidFile && start) {
+      try {
+        markWaitFailed(repo, args.pr, start)
+      } catch (error) {
+        log(`머지 대기 실패를 남기지 못했다: ${(error as Error).message}`)
+      }
+    }
+  }
   if (merged === null) return fail()
   const { merge, branch } = merged
   log(`PR ${args.pr} 머지됨 ${merge.slice(0, 9)} (${branch})`)
@@ -1602,12 +1620,6 @@ async function executeMain(argv: string[]): Promise<number> {
       return 1
     }
     claim = begun.claim
-  }
-  try {
-    markFinishStarted(repo, args.pr)
-  } catch (e) {
-    // 표시를 남기지 못하면 정리가 이 PR 을 FINISH-MISSING 으로 한 번 더 알릴 뿐이다
-    process.stderr.write(`finish-pr: 마무리 표시를 남기지 못했다: ${(e as Error).message}\n`)
   }
   try {
     let code = await finish(args, repo)

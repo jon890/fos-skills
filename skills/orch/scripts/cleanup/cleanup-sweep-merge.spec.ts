@@ -10,6 +10,7 @@ import { test } from "../../tests/helpers/repo-path-test.ts"
 import { sweepLine } from "./cleanup-sweep.ts"
 import { realPath } from "../lib/fs.ts"
 import { allLaunches, recordLaunch } from "../lib/launch/launched.ts"
+import { markFinishStarted, markWaitFailed } from "../lib/queue/finish-marks.ts"
 import { stateFile } from "../lib/state-layout.ts"
 import { VERIFY_MERGED_MS, readVerifyRecord, verifyPath, writeVerifyRecord } from "../lib/cleanup/verify-records.ts"
 import { withVerificationLock } from "../lib/verification/store.ts"
@@ -606,6 +607,14 @@ describe("머지 판정과 기본 정리", () => {
     const out = await runSweep(["--run", "run_x", "--apply"])
     gone(path, out)
     has(out, "FINISH-MISSING #1 direct-merge: 머지 뒤 마무리(finish-pr)가 돈 적이 없다")
+  })
+
+  test("큐 대기가 끝난 뒤 늦게 머지되면 시작 표시가 있어도 정리하며 누락을 알린다", async () => {
+    const path = mergedWorkerWithTerminal("late-merge", "succeeded", "completed")
+    inWorld(() => markWaitFailed(fx.repo, 1, markFinishStarted(fx.repo, 1)))
+    const out = await runSweep(["--run", "run_x", "--apply"])
+    gone(path, out)
+    has(out, "FINISH-MISSING #1 late-merge")
   })
 
   test("마무리가 돈 표시가 있으면 FINISH-MISSING 을 내지 않는다", async () => {
