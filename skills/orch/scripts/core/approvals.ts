@@ -83,6 +83,11 @@ export function latest(file: ApprovalFile, id: string): Approval | null {
   return file.entries.filter((e) => e.id === id).reduce<Approval | null>((best, e) => (!best || e.version > best.version ? e : best), null)
 }
 
+// 버전 번호는 승인 파일 전체에서 매긴다. 다른 카드가 중간에 올라올 수 있다.
+export function previousCard(file: ApprovalFile, entry: Approval): Approval | null {
+  return latest({ ...file, entries: file.entries.filter((row) => row.version < entry.version) }, entry.id)
+}
+
 export function isDeclined(entry: Approval | null): entry is DeclinedApproval {
   return entry?.state === "declined" && entry.kind === "post" && entry.press?.action === "decline" && entry.closedAt !== null
 }

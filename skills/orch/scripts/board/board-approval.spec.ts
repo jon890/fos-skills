@@ -2,6 +2,7 @@
 // Orca 는 규칙 표로 답하는 메모리 가짜(orca 실행기)이고, 저장소 위치를 묻는 git 은 repo-git.ts 가 답한다.
 // 신호 조회 중의 경쟁(다른 세션이 다시 올리거나 미리보기를 고침)은 가짜 Orca 가 inbox 에 답하기 전에 그 변경을 직접 일으켜 본다.
 
+import { readPreview } from "../lib/board-queries/preview/read.ts"
 import { splitNext } from "../lib/help/next.ts"
 import assert from "node:assert/strict"
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, symlinkSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs"
@@ -17,7 +18,8 @@ import { main as entry } from "../../bin/orch.ts"
 import { freshReference, startScript } from "../../tests/helpers/entry-start.ts"
 import { fakeWaits } from "../../tests/helpers/fake-waits.ts"
 import { inProcess } from "../../tests/helpers/in-process.ts"
-import { repoGit } from "../../tests/helpers/repo-git.ts"
+import { FOLDER_MARK } from "../lib/work-folder.ts"
+import { linkedWorktree, repoGit } from "../../tests/helpers/repo-git.ts"
 import { applyAdd, applyPress } from "../core/approvals.ts"
 import type { AddInput, ApprovalFile } from "../core/approvals.ts"
 import { FOLDER_DAYS, PREVIEW_GRACE_MS, previewCandidates } from "../lib/cleanup/folder-retention.ts"
@@ -44,7 +46,7 @@ const answer = (rule: FakeRule | undefined): RunResult => ({ code: rule?.code ??
 function fixture() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "approval-")))
   mkdirSync(join(root, ".git"))
-  // 기본 미리보기는 previews 폴더 안이라 그대로 기록된다. 밖의 미리보기 복사는 아래 별도 테스트가 본다
+  // 기본 미리보기는 previews 폴더 안이라 check가 받은 경로를 검사한다.
   const preview = join(root, ".orch/previews/demo/preview.html")
   mkdirSync(join(root, ".orch/previews/demo"), { recursive: true })
   writeFileSync(preview, marked("<p>확인</p>"))
@@ -114,7 +116,17 @@ function fixture() {
     { args: ["terminal", "list"], stdout: envelope({ terminals: terminals.map((handle) => ({ handle, agentIdentity: "claude", connected: true })) }) },
     { code: 1, stdout: JSON.stringify({ ok: false, error: { code: "consumer_fenced" } }) },
   ]
-  return { root, preview, env, file, fake, read, write, run, orch, add, approve, register, unbound, clean: () => rmSync(root, { recursive: true, force: true }) }
+  async function compare(id = "demo", version = 1) {
+    const result = await call(
+      async () => {
+        process.stdout.write(JSON.stringify(readPreview(root, id, version)))
+        return 0
+      },
+      { ORCH_DIR: undefined },
+    )
+    return JSON.parse(result.out) as ReturnType<typeof readPreview>
+  }
+  return { root, preview, env, file, fake, read, write, run, orch, add, approve, register, unbound, compare, clean: () => rmSync(root, { recursive: true, force: true }) }
 }
 
 test("spec.md 를 --then 없이 spec 카드로 올리면 승인 뒤 할 일을 채우고, 준 값과 다른 미리보기는 그대로 둔다", async () => {
@@ -704,7 +716,10 @@ test("HTML 로 만들지 못하는 .md 는 원문을 연결해 카드를 올리�
     const result = await f.run(["add", "a", "--title", "제목", "--kind", "spec", "--preview", plan, "--run", "R"])
     assert.equal(result.code, 0, result.err)
     assert.equal(result.err, "미리보기를 HTML 로 만들지 못해 원문을 연결했다: 본문이 1MB 를 넘는다")
-    assert.deepEqual(f.read().entries[0].preview, { path: plan, sha256: previewSha(plan) })
+    const { archive, ...raw } = f.read().entries[0].preview!
+    assert.deepEqual(raw, { path: plan, sha256: previewSha(plan) })
+    assert.equal(archive?.current.sha256, raw.sha256)
+    assert.deepEqual(await f.compare("a", 1), { canApprove: true, kind: "new", after: readFileSync(plan, "utf8") })
   } finally {
     f.clean()
   }
@@ -823,6 +838,7 @@ test("제목이나 미리보기 내용이 다르면 기존 대기를 보존하�
   try {
     assert.equal((await f.add()).code, 0)
     const before = readFileSync(f.file, "utf8")
+    const saved = readdirSync(join(f.root, ".orch/previews/demo"))
     const nextPreview = join(f.root, "new.html")
     writeFileSync(nextPreview, marked("<p>다른 내용</p>"))
     for (const args of [
@@ -836,7 +852,7 @@ test("제목이나 미리보기 내용이 다르면 기존 대기를 보존하�
       assert.match(refused.err, /다른 항목에 올리거나 --replace/)
     }
     assert.equal(readFileSync(f.file, "utf8"), before)
-    assert.deepEqual(readdirSync(join(f.root, ".orch/previews/demo")), ["preview.html"])
+    assert.deepEqual(readdirSync(join(f.root, ".orch/previews/demo")), saved)
     assert.equal((await f.add("demo", "post", ["--keep-open", "--replace"])).code, 2)
     const replaced = await f.add("demo", "post", ["--preview", nextPreview, "--replace"])
     assert.equal(replaced.code, 0, replaced.err)
@@ -1351,7 +1367,7 @@ test("옆 문서가 없거나 모두 관계있으면 복사하지 않은 문서�
     f.clean()
   }
 })
-test("previews 폴더 안의 미리보기는 복사하지 않고 받은 경로를 기록한다", async () => {
+test("previews 안에서도 기존 확인 경로는 유지하고 비교 사본은 카드 폴더에 둔다", async () => {
   const f = fixture()
   try {
     const result = await f.orch(["board", "approval", "add", "demo", "--title", "제목", "--kind", "post", "--preview", f.preview, "--run", "R"])
@@ -1887,4 +1903,128 @@ test("--then-run 은 변수나 연산자가 있는 글과 command 종류를 저�
   } finally {
     f.clean()
   }
+})
+
+test("같은 경로에 수정본을 덮어쓴 뒤 옛 카드가 정리돼도 직전 원문과 비교하고 사본이 없으면 보류한다", async (t) => {
+  const f = fixture()
+  t.after(f.clean)
+  const show = (text: string) => writeFileSync(f.preview, marked('<script type="text/markdown" id="src">' + text + "</script>"))
+  show("처음")
+  assert.equal((await f.add()).code, 0)
+  assert.deepEqual(await f.compare(), { canApprove: true, kind: "new", after: "처음" })
+  show("나중")
+  assert.equal((await f.add("demo", "post", ["--replace"])).code, 0)
+  assert.equal((await f.compare()).canApprove, false)
+  const file = f.read()
+  const first = file.entries.shift()!
+  f.write(file)
+  show("아직 등록하지 않은 글")
+  assert.deepEqual(await f.compare("demo", 2), { canApprove: true, kind: "revision", before: "처음", after: "나중" })
+  rmSync(join(first.preview!.archive!.current.directory, "preview"))
+  assert.equal((await f.compare("demo", 2)).canApprove, false)
+})
+
+test("시안과 Markdown을 각각 검사하고 다른 저장소와 폴더 링크, 파일 링크, 경로 이탈을 거절한다", async (t) => {
+  const f = fixture(),
+    other = fixture()
+  t.after(f.clean)
+  t.after(other.clean)
+  const plan = join(f.root, ".orch/previews/demo/plan.md")
+  writeFileSync(plan, "# 원문\n")
+  assert.equal((await f.run(["add", "demo", "--title", "글", "--kind", "spec", "--preview", plan, "--run", "R"])).code, 0)
+  const file = f.read()
+  const preview = file.entries[0].preview!
+  const archive = preview.archive!
+  const dir = archive.current.directory
+  const expected = { canApprove: true, kind: "new", after: "# 원문\n" }
+  assert.deepEqual(await f.compare(), expected)
+  mkdirSync(join(other.root, ".orch/state"), { recursive: true })
+  other.write(file)
+  assert.equal((await other.compare()).canApprove, false)
+  for (const name of ["source.md", "preview"]) {
+    const target = join(dir, name)
+    const data = readFileSync(target)
+    writeFileSync(target, "다른 글")
+    assert.equal((await f.compare()).canApprove, false)
+    rmSync(target)
+    symlinkSync(name === "source.md" ? plan : preview.path, target)
+    assert.equal((await f.compare()).canApprove, false)
+    rmSync(target)
+    writeFileSync(target, data)
+  }
+  renameSync(dir, dir + "-moved")
+  symlinkSync(dir + "-moved", dir)
+  assert.equal((await f.compare()).canApprove, false)
+  rmSync(dir)
+  renameSync(dir + "-moved", dir)
+  archive.current.directory = dir + "/../" + dir.split("/").at(-1)
+  f.write(file)
+  assert.equal((await f.compare()).canApprove, false)
+  delete preview.archive
+  f.write(file)
+  assert.deepEqual(await f.compare(), expected)
+  rmSync(plan)
+  assert.equal((await f.compare()).canApprove, false)
+})
+
+test("본문이 없는 생성기 시안은 옆 문서로 채우지 않고 이유를 돌려준다", async (t) => {
+  const f = fixture()
+  t.after(f.clean)
+  writeFileSync(join(f.root, ".orch/previews/demo/body.md"), "옆 글")
+  assert.equal((await f.add()).code, 0)
+  const result = await f.compare()
+  assert.ok(!result.canApprove && result.reason)
+})
+
+test("원래 파일과 카드 폴더가 달라도 열린 시안은 지키고 닫힌 뒤에는 기존 기한에 맞춰 정리한다", async (t) => {
+  const f = fixture()
+  t.after(f.clean)
+  assert.equal((await f.add("separate")).code, 0)
+  const file = f.read()
+  const host = { now: Date.now() + (FOLDER_DAYS + 2) * 86400000, graceMs: PREVIEW_GRACE_MS, folderDays: FOLDER_DAYS }
+  const removable = () => previewCandidates(join(f.root, ".orch/previews"), file.entries, new Map(), new Set(), host).candidates.some((c) => c.rel === "separate")
+  assert.equal(removable(), false)
+  file.entries[0].state = "cancelled"
+  file.entries[0].closedAt = new Date().toISOString()
+  assert.equal(removable(), true)
+})
+
+test("하위 폴더와 연결된 워크트리에서 올린 시안은 주 저장소에서 확인한다", async (t) => {
+  const f = fixture()
+  t.after(f.clean)
+  const sub = join(f.root, "sub"),
+    work = join(f.root, "work")
+  mkdirSync(sub)
+  linkedWorktree(f.root, work)
+  writeFileSync(f.preview, marked('<script type="text/markdown" id="src">내용</script>'))
+  for (const [id, repo, version] of [
+    ["sub", sub, 1],
+    ["work", work, 2],
+  ] as const) {
+    const add = await f.run(["add", id, "--title", "글", "--kind", "post", "--preview", f.preview, "--run", "R"], { ORCH_DIR: undefined }, repo)
+    assert.equal(add.code, 0, add.err)
+    assert.deepEqual(await f.compare(id, version), { canApprove: true, kind: "new", after: "내용" })
+  }
+})
+
+test("작업 폴더를 옮겨도 열린 사본을 지키고 수정본에서 직전 글을 읽는다", async (t) => {
+  const f = fixture()
+  t.after(f.clean)
+  const text = (body: string) => marked('<script type="text/markdown" id="src">' + body + "</script>")
+  writeFileSync(f.preview, text("처음"))
+  assert.equal((await f.add("separate")).code, 0)
+  const file = f.read()
+  const moved = join(f.root, ".foreman")
+  renameSync(join(f.root, ".orch"), moved)
+  mkdirSync(join(moved, "store-gate"), { recursive: true })
+  writeFileSync(join(moved, FOLDER_MARK), "{}")
+  const host = { now: Date.now() + (FOLDER_DAYS + 2) * 86400000, graceMs: PREVIEW_GRACE_MS, folderDays: FOLDER_DAYS }
+  const candidates = previewCandidates(join(moved, "previews"), file.entries, new Map(), new Set(), host).candidates
+  assert.ok(!candidates.some((c) => c.rel === "separate"))
+  assert.deepEqual(await f.compare("separate", 1), { canApprove: true, kind: "new", after: "처음" })
+  const preview = join(moved, "previews/demo/preview.html")
+  writeFileSync(preview, text("고침"))
+  const add = await f.run(["add", "separate", "--title", "글", "--kind", "post", "--preview", preview, "--run", "R", "--replace"], { ORCH_DIR: undefined })
+  assert.equal(add.code, 0, add.err)
+  assert.deepEqual(await f.compare("separate", 2), { canApprove: true, kind: "revision", before: "처음", after: "고침" })
 })

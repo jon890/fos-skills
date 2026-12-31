@@ -10,6 +10,7 @@
 // 승인 파일이 깨졌으면 옮기고 새로 시작한다. --keep-broken 이면 파일을 그대로 두고 1 로 끝난다.
 // post 종류는 content-preview 생성기가 head 에 넣는 표지(CONTENT_PREVIEW_MARK)가 없는 미리보기를 종료 코드 1 로 거절하고 같은 설치본의 생성기 절대 경로로 만드는 명령을 stderr 한 줄로 안내한다(lib/board/preview-generators.ts).
 // add 는 옛 <orch>/handoff/ 안의 미리보기를 옮긴 곳을 알리며 2 로 거절한다(lib/cleanup/legacy-handoff.ts).
+// 패널 비교용 사본은 승인 잠금 안에서 버전별로 따로 보관한다.
 // add 는 .orch/previews 밖의 미리보기를 본문과 함께 복사해 복사본을 기록하고 stderr 에 알린다(lib/board/approvals.ts 의 keepPreview).
 // 옆의 *.md 가운데 미리보기와 관계를 알 수 없는 것은 복사하지 않고, 개수와 복사시키는 방법(--body)을 stderr 한 줄로 알린다.
 // --body 는 미리보기와 같은 폴더의 .md 를 본문으로 고른다. 1MB 이하의 보통 파일이 아니거나 --preview 가 없으면 2 로 거절한다.
@@ -17,6 +18,7 @@
 // add --then-run "<명령 앞부분>" 은 승인 뒤 실행할 명령을 대상까지 적는다. 글자 그대로 넘어가는 낱말만 받아 나눠 저장하고, 승인 뒤 할 일(then)에도 적어 사용자가 창에서 본다.
 //   설정 approval.commands 에 맞는 명령은 Bash 훅(hooks/block-unapproved.ts)이 이 칸과 맞는 승인이 있을 때만 한 번 실행하게 한다. 사용자가 직접 치는 command 종류에는 주지 않는다.
 // 종료 코드: 0 반영·통과, 1 거절·조회/저장 실패, 2 사용법 오류, 3 add --version 의 조건이 맞지 않아 올리지 않음. 승인·고쳐 달라를 쓰는 명령은 없다.
+import { archivePreview } from "../lib/board-queries/preview/archive.ts"
 import { guardWrite, MAIN_GUARD_OPTIONS, runRecoveryHint } from "../lib/coordinator/main-guard.ts"
 import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs"
 import { fileURLToPath } from "node:url"
@@ -390,6 +392,7 @@ async function run(argv: string[]): Promise<number> {
             if (state && key && day && snapshot && html !== null) {
               const hash = input.preview.sha256
               result.entry.preview = { path: saveCardPreview(repo, key, hash, html), sha256: hash }
+              archivePreview(repo, result.entry, file)
               day.bindings ??= {}
               day.bindings[result.entry.version] = { sha256: hash, snapshot }
               writeState(repo, state)
@@ -407,6 +410,7 @@ async function run(argv: string[]): Promise<number> {
             for (const skipped of kept.skipped) err(`${BODY_SKIPPED}(링크, 폴더, 한도 초과): ${skipped}`)
             if (kept.unrelated.length) err(unrelatedNotice(kept.unrelated, !!input.keepOpen))
             result.entry.preview = isMarkdown(kept.path) ? htmlPreview(kept, input.title, input.preview.path) : { path: kept.path, sha256: kept.sha256 }
+            archivePreview(repo, result.entry, file)
           }
           return { file: result.file, result }
         },

@@ -43,6 +43,7 @@ import { applyExpire, pressExpired } from "../../core/approvals.ts"
 import type { Approval } from "../../core/approvals.ts"
 import { absorbedIds } from "../../core/board-details.ts"
 import { updateApprovals } from "../board/approvals.ts"
+import { livePathOr } from "../folder-paths.ts"
 import { inside, realPath } from "../fs.ts"
 import { NAMES } from "../paths.ts"
 
@@ -246,6 +247,10 @@ function previewNames(dir: string, path: string, form: (text: string) => string)
 // 카드가 가리키는 이름. HTML 로 만든 카드는 원문(source)도 지킨다. 원문이 옮겨지면 check 가 미리보기가 바뀐 것으로 본다
 function cardNames(dir: string, preview: NonNullable<Approval["preview"]>, form = (text: string) => text): Map<string, boolean> {
   const names = previewNames(dir, preview.path, form)
+  const archive = preview.archive
+  if (archive && typeof archive.current?.directory === "string") {
+    for (const [name, nested] of previewNames(dir, livePathOr(archive.current.directory), form)) names.set(name, (names.get(name) ?? false) || nested)
+  }
   if (preview.source) for (const [name, nested] of previewNames(dir, preview.source.path, form)) names.set(name, (names.get(name) ?? false) || nested)
   return names
 }
