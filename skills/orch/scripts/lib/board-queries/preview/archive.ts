@@ -2,7 +2,7 @@ import { createHash } from "node:crypto"
 import { closeSync, constants, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
 import { dirname, join, sep } from "node:path"
 import { previousCard, type Approval, type ApprovalFile } from "../../../core/approvals.ts"
-import type { Snapshot } from "../../../core/approvals.schema.ts"
+import type { Preview, Snapshot } from "../../../core/approvals.schema.ts"
 import { checked } from "../../../dashboard/board-data/plan.ts"
 import { isMarkdown } from "../../board/approval-preview.ts"
 import { approvalRoot } from "../../board/board-file.ts"
@@ -32,8 +32,7 @@ export function previewRoot(repo: string) {
   return root
 }
 
-function snapshot(root: string, entry: Approval): Snapshot {
-  const preview = entry.preview!
+export function verifiedPreview(root: string, preview: Preview) {
   // 저장소 이름을 바꾼 뒤 옛 루트만 링크로 남긴 경우에는 새 루트부터 다시 검사한다.
   function local(file: string) {
     if (file.startsWith(root + sep)) return file
@@ -45,6 +44,12 @@ function snapshot(root: string, entry: Approval): Snapshot {
   }
   const html = verifiedBytes(root, local(preview.path), preview.sha256)
   const source = preview.source && verifiedBytes(root, local(preview.source.path), preview.source.sha256)
+  return { html, source }
+}
+
+function snapshot(root: string, entry: Approval): Snapshot {
+  const preview = entry.preview!
+  const { html, source } = verifiedPreview(root, preview)
   const group = join(root, entry.id)
   if (!checked(root, group, true)) mkdirSync(group)
   const directory = mkdtempSync(join(group, "v" + entry.version + "-"))

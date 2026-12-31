@@ -3,7 +3,7 @@ import { validateAdd } from "../../../core/approvals.ts"
 import { readApprovals, readPressSignal, recordPress, RUNTIME_ORIGIN, type PressRequest } from "../../board/approvals.ts"
 import { approvalRoot } from "../../board/board-file.ts"
 import { orchDir } from "../../paths.ts"
-import { previewRoot, verifiedBytes } from "../preview/archive.ts"
+import { previewRoot, verifiedPreview } from "../preview/archive.ts"
 import { readPreview } from "../preview/read.ts"
 import type { runtimeRepos } from "../runtime-repos.ts"
 import { runtimeAccess, runtimeSource } from "../runtime-source.ts"
@@ -83,10 +83,7 @@ export function runtimeApprovals(repos: Repos, authorize: (ref: Ref, input: Inpu
             // 사본을 비교한 경우 실행에 쓰는 파일도 링크와 해시를 검사한다. 구형 카드는 readPreview에서 확인했다.
             if (entry.preview?.archive) {
               try {
-                const dir = previewRoot(root)
-                const { path, sha256, source } = entry.preview
-                verifiedBytes(dir, path, sha256)
-                if (source) verifiedBytes(dir, source.path, source.sha256)
+                verifiedPreview(previewRoot(root), entry.preview)
               } catch {
                 return "실행할 원문이 바뀌었어요"
               }

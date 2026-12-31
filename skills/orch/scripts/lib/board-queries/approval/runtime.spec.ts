@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { TestContext } from "node:test"
@@ -236,5 +236,23 @@ test("버전별 사본이 온전해도 실행에 쓸 원문이 달라지면 승�
     assert.equal((await window().press(ref, approve)).ok, false)
     assert.equal(entry().state, "open")
     assert.equal(env.sends, 0)
+  })
+})
+
+test("이름을 바꾼 저장소의 옛 루트가 같은 저장소를 가리키면 등록 때처럼 원문을 검사한다", async (t) => {
+  const { root, ref, window, env, sandbox, path } = await fixture(t)
+  const old = root + "-old"
+  symlinkSync(root, old, "dir")
+  t.after(() => rmSync(old, { force: true }))
+  await sandbox(async () => {
+    updateApprovals(root, (file) => {
+      const entry = file.entries[0]
+      entry.preview!.path = path.replace(root, old)
+      archivePreview(root, entry, file)
+      return { file: { ...file }, result: null }
+    })
+    const result = await window().press(ref, approve)
+    assert.equal(result.ok, true, JSON.stringify(result))
+    assert.equal(env.sends, 1)
   })
 })
