@@ -63,7 +63,7 @@ import { BOARD_NAME, LEGACY_BOARD_FILES } from "../../../modules/work-board/loca
 import { FOLDER_MARK, isWorkFolderName, NEW_FOLDER, OLD_FOLDER } from "../../../skills/orch/scripts/lib/work-folder.ts"
 import { byPriority } from "../../../modules/work-board/priority.ts"
 import { answeringDispatches, boardActivity } from "../../../modules/work-board/activity.ts"
-import { prRowsOf, rowMerged, rowPaneText, rowViews } from "../../../modules/work-board/pr-rows.ts"
+import { prRowsOf, rowMerged, liveRowText, rowViews } from "../../../modules/work-board/pr-rows.ts"
 import { linkedPrStatus, uniquePrRefs } from "../../../modules/work-board/pr-status.ts"
 import { compareFosPluginVersions } from "../../../modules/kit/fos-plugin-version.ts"
 import { boardFormatProblem } from "../../../modules/work-board/format.ts"
@@ -519,13 +519,13 @@ const PROGRESS = /^\s*(\d+)\s*\/\s*(\d+)\s*$/
 
 // ---- PR 줄 ----
 
-// 화면에 그릴 PR 줄. 머지된 줄이 둘 이상이면 한 줄로 묶여 맨 앞에 오고, 나머지는 표 순서다(modules/work-board/pr-rows.ts 의 rowViews). 줄의 글은 rowPaneText 가 낸다
+// 화면에 그릴 PR 줄. 머지된 줄이 둘 이상이면 한 줄로 묶여 맨 앞에 오고, 나머지는 표 순서다(modules/work-board/pr-rows.ts 의 rowViews). 줄의 글은 liveRowText 가 낸다
 // state 는 단계 줄과 같은 낱말이다: done(머지됨), todo(차례 전), now(그 밖의 미머지 줄)
-export function prRowLines(item) {
+export function prRowLines(item, activities = new Map()) {
   return rowViews(item).map((view) =>
     view.kind === "merged-group"
       ? { key: "merged", id: null, text: view.text, state: "done" }
-      : { key: view.row.id, id: view.row.id, text: rowPaneText(view.row), state: rowMerged(view.row) ? "done" : view.row.status === "차례 전" ? "todo" : "now" },
+      : { key: view.row.id, id: view.row.id, text: liveRowText(view.row, activities.get(view.row.id)), state: rowMerged(view.row) ? "done" : view.row.status === "차례 전" ? "todo" : "now" },
   )
 }
 
@@ -2539,12 +2539,13 @@ export function register(on) {
         done ? undefined : { item, activePrs: (live.queue?.activePrs || []).filter((n) => !foreignPr(item, n, rootDir)) },
         done ? [] : activityPrRows(item, rootDir),
       )
-      const lines = done ? [] : prRowLines(item)
+      const lines = done ? [] : prRowLines(item, activity.rows)
       const drawPrLines = () =>
         lines.map((line) => {
           const row = prRowsOf(item).find((row) => row.id === line.id)
           const refs = (row?.prs || []).map((pr) => ({ ...pr, repo: pr.repo || item["feature-repo"] || rootDir }))
-          const draw = (known) => prRowLine(item, known && row ? { ...line, text: rowPaneText(row, true) } : line, line.id ? activity.rows.get(line.id) : undefined)
+          const active = line.id ? activity.rows.get(line.id) : undefined
+          const draw = (known) => prRowLine(item, known && row ? { ...line, text: liveRowText(row, active, true) } : line, active)
           return withPrStatuses(draw, "pr-row-" + line.key, refs, line.state === "done")
         })
       // 제목 버튼의 요청문에는 대표 줄(작업 중 구현·후속 줄 가운데 worktree 칸과 같은 것)의 worker 하나를 넘긴다

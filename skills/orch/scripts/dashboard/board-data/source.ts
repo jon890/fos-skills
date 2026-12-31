@@ -7,7 +7,7 @@ import { itemProgress, prRowsAfter, parseStep, stepRows, waitReasons } from "../
 import { manualDecisions, userSteps } from "../../../../../modules/work-board/attention.ts"
 import { withGitExec } from "../../../../../modules/kit/git-exec.ts"
 import { boardActivity } from "../../../../../modules/work-board/activity.ts"
-import { rowViews, rowPaneText, prRowsOf } from "../../../../../modules/work-board/pr-rows.ts"
+import { rowViews, liveRowText, prRowsOf } from "../../../../../modules/work-board/pr-rows.ts"
 import { readBoard } from "../../../../../modules/work-board/store.ts"
 import { boardOwner, boardPath, approvalRoot } from "../../lib/board/board-file.ts"
 import { itemSteps } from "../../lib/board/board.ts"
@@ -200,12 +200,11 @@ export async function boardView(
           const planned = rowViews(item).map((line) => {
             if (line.kind === "merged-group") return { text: show(line.text), state: "done", activity: undefined }
             const row = line.row
-            const status = activityLabel(view.rows.get(row.id))
-            const visible = row.status === "작업 중" ? { ...row, status: status === "working" ? "작업 중" : "배정" } : row
+            const activeRow = view.rows.get(row.id)
             return {
-              text: show(rowPaneText(visible)),
+              text: show(liveRowText(row, activeRow)),
               state: row.status === "머지됨" ? "done" : row.status === "차례 전" ? "todo" : "now",
-              activity: row.status === "작업 중" && status === "working" && row.progress?.status !== row.status ? undefined : status,
+              activity: activityLabel(activeRow),
             }
           })
           lines.splice(prRowsAfter(steps) + 1, 0, ...planned)

@@ -194,13 +194,15 @@ test("기존 창처럼 승인과 겹치는 직접 단계는 한 번만 보이고
     return (await runView()).history[0].detail.split("\n").find((line) => line.includes("PR2 등록"))
   }
   const note = { text: "테스트 작성", status: "작업 중" }
-  assert.match(await prLine(), /PR2 등록 · 작업 중$/)
+  assert.match(await prLine(), /PR2 등록 작업 중$/)
   assert.match(await prLine(note), /PR2 등록 · 테스트 작성 작업 중$/)
   waiting = true
-  assert.match(await prLine(note), /테스트 작성.*답 기다림$/)
+  assert.match(await prLine(note), /PR2 등록 · 테스트 작성 답 기다림$/)
+  assert.match(await prLine(), /PR2 등록 답 기다림$/)
   waiting = false
   writeFileSync(join(root, ".orch/state/approvals.json"), "{")
-  assert.doesNotMatch(await prLine(note), /작업 중|답 기다림/)
+  assert.match(await prLine(note), /PR2 등록 · 테스트 작성$/)
+  assert.match(await prLine(), /PR2 등록 · 배정$/)
   writeFileSync(file, JSON.stringify({ items }))
   const partial = await runView()
   assert.ok(partial.history.some((row) => row.title === "작업" && !row.detail?.includes("작업 중")))
