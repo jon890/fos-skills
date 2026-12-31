@@ -364,7 +364,9 @@ class Element {
   className = ""
   events = new Map<string, (event?: unknown) => void>()
   attributes = new Map<string, string>()
+  dataset: Record<string, string> = {}
   textContent = ""
+  open = false
   classList = { add() {}, remove() {} }
   addEventListener(name: string, callback: (event?: unknown) => void) {
     this.events.set(name, callback)
@@ -372,14 +374,15 @@ class Element {
   setAttribute(name: string, value: string) {
     this.attributes.set(name, value)
   }
-  append(child: Element | string) {
-    this.children.push(child)
+  append(...children: (Element | string)[]) {
+    this.children.push(...children)
   }
   replaceChildren(...children: Element[]) {
     this.children = children
+    if (this.tag === "select") this.options = children
   }
-  querySelectorAll() {
-    return []
+  querySelectorAll(tag: string) {
+    return this.find(tag).filter((child) => child !== this)
   }
 
   readonly tag: string
@@ -393,6 +396,140 @@ class Element {
     return [...(this.tag === tag ? [this] : []), ...this.children.flatMap((child) => (typeof child === "string" ? [] : child.find(tag)))]
   }
 }
+
+test("문구가 같은 별도 요청을 모두 보여 주고 처음 펼친 작업을 수동으로 접거나 열면 갱신 뒤에도 상태를 유지하고 활동 배지는 만료된다", async () => {
+  const port = await freePort()
+  const server = start(port)
+  await server.ready
+  const state = (await call(port, "/board/state.ts")).body
+  const view = (await call(port, "/board/board-view.ts")).body
+  const css = (await call(port, "/board/board.css")).body
+  const root = new Element("section")
+  let expire: (() => void) | undefined
+  let mode: "working" | "answering" | "error" = "working"
+  let defer = false
+  const queued = Promise.withResolvers<Response>()
+  const calls: string[] = []
+  const repos = ["orders", "support"].map((key) => ({ key, version: "v1", label: key === "orders" ? "예시 주문" : "예시 문의" }))
+  const item = (key: string, activity?: "working" | "answering") => ({
+    id: "same",
+    title: key === "orders" ? "주문 취소 기록 표시" : "문의 내역 표시",
+    status: "doing",
+    steps: [{ text: "1. 취소 내역 확인", state: "now", activity }],
+    workers: [{ name: "예시 담당", role: "구현", status: "working", activity }],
+    prs: [],
+    wait: [],
+    working: activity === "working",
+  })
+  const sample = (key: string, activity?: "working" | "answering") => [
+    item(key, activity),
+    ...["decide", "wait", "done"].map((status) => ({
+      ...item(key),
+      id: status,
+      title: { decide: "취소 요금 결정", wait: "정산 대기", done: "주문 검색 완료" }[status],
+      status,
+    })),
+  ]
+  const blocker = { kind: "blocker", title: "계정 연결 확인", body: "사용자가 계정을 연결해야 진행할 수 있어요" }
+  const board = runInNewContext(state.replaceAll("export ", "") + "\n" + view.replace(/^import .*\n/m, "").replaceAll("export ", "") + "\ncreateBoardView(root, request)", {
+    root,
+    document: {
+      createElement: (tag: string) => new Element(tag),
+      createDocumentFragment: () => new Element("fragment"),
+    },
+    HTMLElement: Element,
+    Option: class extends Element {
+      value: string
+      constructor(text: string, value: string) {
+        super("option")
+        this.textContent = text
+        this.value = value
+      }
+    },
+    AbortController,
+    URLSearchParams,
+    performance,
+    window: { setInterval: () => 1, clearInterval() {} },
+    setTimeout: (handler: () => void) => (expire = handler),
+    clearTimeout: () => (expire = undefined),
+    async request(path: string) {
+      const url = new URL(path, "http://localhost")
+      if (!url.search) return Response.json(repos)
+      const query = Object.fromEntries(url.searchParams)
+      const { part, key } = query
+      calls.push(key + "/" + part)
+      if (part === "board" && key === "orders") {
+        if (defer) return queued.promise
+        return Response.json({ ...query, state: mode === "error" ? "error" : "ok", data: sample(key, mode === "error" ? undefined : mode) })
+      }
+      const notices = key === "orders" ? [blocker] : []
+      return Response.json({ ...query, state: "ok", data: part === "board" ? sample(key) : part === "live" ? { questions: notices, workers: [] } : part === "approvals" ? notices : [] })
+    },
+  })
+  await board.enter()
+  const select = root.find("select")[0] as Element & { value: string; onchange: () => Promise<unknown> }
+  const selectRepo = (key: string) => {
+    select.value = key
+    return select.onchange()
+  }
+  const card = () => root.find("details").find((node) => node.dataset.fold === "item:same")!
+  await selectRepo("orders")
+  assert.equal(card().open, true)
+  assert.equal(root.text.match(/계정 연결 확인/g)?.length, 2)
+  for (const [status, color] of [
+    ["decide", "bad"],
+    ["doing", "board-yellow"],
+    ["wait", "board-cyan"],
+    ["done", "ok"],
+  ]) {
+    const group = root.find("details").find((node) => node.dataset.fold === status)!
+    assert.equal(group.attributes.get("data-tone"), status)
+    assert.equal(group.open, true)
+    assert.match(css, new RegExp(`data-tone="${status}"\\] \\{ --board-tone:var\\(--${color}\\)`))
+  }
+  const workingTitle = card().find("summary")[0].text
+  assert.equal(workingTitle, "주문 취소 기록 표시 작업 중")
+  assert.equal(card().find("summary")[0].find("span")[0].attributes.get("data-tone"), "wait")
+  assert.match(card().text, /취소 내역 확인 작업 중.*예시 담당 · 구현 작업 중/)
+  card().open = false
+  mode = "answering"
+  await board.refresh()
+  assert.equal(card().open, false)
+  card().open = true
+  await board.refresh()
+  assert.equal(card().open, true)
+  const answering = card()
+    .find("li")
+    .concat(card().find("p"))
+    .map((row) => row.text)
+  assert.deepEqual(answering, ["▶ 1. 취소 내역 확인 답 기다림", "현재 담당", "예시 담당 · 구현 답 기다림"])
+  assert.equal(card().find("summary")[0].text, "주문 취소 기록 표시")
+  assert.ok(expire)
+  const beforeExpiry = calls.length
+  expire()
+  assert.equal(calls.length, beforeExpiry)
+  assert.doesNotMatch(card().text, /답 기다림|작업 중/)
+
+  mode = "working"
+  await board.refresh()
+  assert.match(card().text, /작업 중/)
+  mode = "error"
+  await board.refresh()
+  assert.doesNotMatch(card().text, /답 기다림|작업 중/)
+  assert.match(card().text, /예시 담당 · 구현 · 배정됨/)
+  assert.match(root.text, /읽지 못했어요/)
+
+  defer = true
+  const refreshing = board.refresh()
+  await new Promise((resolve) => setImmediate(resolve))
+  await selectRepo("support")
+  queued.resolve(Response.json({ key: "orders", version: "v1", part: "board", state: "ok", data: [item("orders", "working")] }))
+  await refreshing
+  assert.equal(card().find("summary")[0].text, "문의 내역 표시")
+  assert.doesNotMatch(root.text, /주문 취소 기록|작업 중/)
+  assert.doesNotMatch(root.text, /지금 볼 것|계정 연결 확인/)
+  board.leave()
+})
 
 // 응답이 주소마다 다르면 함수로 준다
 type PageResponse = { status: number; body: string }

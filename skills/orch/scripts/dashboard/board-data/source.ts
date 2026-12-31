@@ -1,17 +1,28 @@
 import { realpathSync } from "node:fs"
 import { join, sep } from "node:path"
 import { parentPort, workerData } from "node:worker_threads"
-import { stepRows, waitReasons } from "../../../../../extensions/work-board/hooks/register.js"
+import { activityPrRows, parseStep, stepRows, waitReasons } from "../../../../../extensions/work-board/hooks/register.js"
+import { parseStepMark } from "../../../../../extensions/work-board/hooks/step-marks.js"
 import { withGitExec } from "../../../../../modules/kit/git-exec.ts"
-import { readBoard, type Item } from "../../../../../modules/work-board/store.ts"
+import { boardActivity } from "../../../../../modules/work-board/activity.ts"
+import { prRowsOf } from "../../../../../modules/work-board/pr-rows.ts"
+import { readBoard } from "../../../../../modules/work-board/store.ts"
 import { boardOwner, boardPath, approvalRoot } from "../../lib/board/board-file.ts"
+import { itemSteps } from "../../lib/board/board.ts"
 import { approvalsFile, readApprovals } from "../../lib/board/approvals.ts"
+import { decisionEntries } from "../../core/decisions.ts"
+import { plainFile, savedText } from "../../lib/fs.ts"
+import { parseQuestionsClosed } from "../../lib/coordinator/questions-closed.schema.ts"
+import { parseDismissed } from "../../lib/coordinator/questions-dismissed.schema.ts"
+import { dismissedFile } from "../../lib/coordinator/questions.ts"
 import { readBoardClouds } from "../../lib/board-queries/board-cloud-sessions.ts"
 import { cloudFile } from "../../lib/cloud/records.ts"
 import { loadConfig } from "../../lib/config.ts"
 import { git, mainCheckout } from "../../lib/git.ts"
 import { pathOf } from "../../lib/paths.ts"
 import { withRunCwd, withRunDeadline } from "../../lib/proc.ts"
+import { readGateActivity } from "../../lib/queue/gate-activity.ts"
+import { stateFile } from "../../lib/state-layout.ts"
 import { WORK_FOLDER_NAMES } from "../../lib/work-folder.ts"
 import { activity, display, failed, liveView, rows, type Target } from "./live.ts"
 import { checked, Denied, latestPlan } from "./plan.ts"
@@ -49,23 +60,55 @@ function board(root: string) {
   return { items, partial, owner }
 }
 
-function approvals(target: Target) {
-  const { root, runs } = target
-  const source = board(root)
+function approvalEntries(root: string, owner: string) {
   const home = approvalRoot(root)
-  if (home !== source.owner && home !== root) throw new Denied()
+  if (home !== owner && home !== root) throw new Denied()
   folders(home)
   approvalsFile(root).read((file) => checked(home, file))
-  let partial = false
-  const data = readApprovals(root).entries.flatMap((card) => {
+  return readApprovals(root).entries
+}
+
+function approvals(target: Target, source: ReturnType<typeof board>) {
+  const { items, owner } = source
+  let partial = source.partial
+  const itemsById = new Map(items.map((item) => [item.id, item]))
+  const coveredSteps = new Map<string, Set<number | null>>()
+  const coveredDecisions = new Map<string, Set<string>>()
+  const data = approvalEntries(target.root, owner).flatMap((card) => {
     if (card.state !== "open") return []
-    if (!runs.includes(card.run) || (card.item && !source.items.some((item) => item.id === card.item))) {
+    const item = card.item ? itemsById.get(card.item) : undefined
+    if (!target.runs.includes(card.run) || (card.item && !item)) {
       partial = true
       return []
     }
+    if (item) {
+      const steps = coveredSteps.get(item.id) ?? new Set()
+      steps.add(card.step)
+      coveredSteps.set(item.id, steps)
+      const titles = coveredDecisions.get(item.id) ?? new Set()
+      titles.add(card.title.trim())
+      coveredDecisions.set(item.id, titles)
+    }
     const show = display(target, [card.terminal ?? ""])
-    return [{ title: show(card.title), body: [card.real?.target, card.real?.change, card.real?.rollback, card.command, card.then, card.note].filter(Boolean).map(show).join("\n") }]
+    const kind = card.id.startsWith("decision-") ? "decision" : "approval"
+    return [{ kind, title: show(card.title), body: [card.real?.target, card.real?.change, card.real?.rollback, card.command, card.then, card.note].filter(Boolean).map(show).join("\n") }]
   })
+  const show = display(target)
+  for (const { item } of decisionEntries([], items, [])) {
+    if (!item || coveredDecisions.get(item.id)?.has(item.text)) continue
+    const title = show(itemsById.get(item.id)?.title) || show(item.text)
+    const text = show(item.text)
+    data.push({ kind: "decision", title, body: text === title ? "" : text })
+  }
+  for (const item of items.filter((item) => item.status === "doing" || item.status === "wait")) {
+    for (const step of itemSteps(item).filter((step) => !step.done)) {
+      const mark = parseStepMark(step.text)
+      const userWait = mark?.mark === "wait" && mark.condition?.startsWith("사용자")
+      if (mark?.mark !== "ask" && !userWait) break
+      if (coveredSteps.get(item.id)?.has(step.number)) continue
+      data.push({ kind: userWait ? "blocker" : "decision", title: show(item.title) || show(item.id), body: show(mark.body) || show(mark.condition) })
+    }
+  }
   return result(data, partial)
 }
 
@@ -77,8 +120,14 @@ function clouds(root: string) {
   return view
 }
 
-async function boardView(target: Target, items: Item[], partial: boolean) {
+function activityLabel(value: { working: boolean; answering: boolean } | undefined) {
+  return value?.working ? ("working" as const) : value?.answering ? ("answering" as const) : undefined
+}
+
+async function boardView(target: Target, source: ReturnType<typeof board>) {
   const { root } = target
+  const { items, owner } = source
+  let partial = source.partial
   const running = new Set<string | null>()
   try {
     const view = clouds(root)
@@ -88,32 +137,72 @@ async function boardView(target: Target, items: Item[], partial: boolean) {
     failed(error)
     partial = true
   }
-  const live = await activity(target, false).catch((error) => {
+  let open: ReturnType<typeof approvalEntries> | null = null
+  try {
+    if (target.runs.length) open = approvalEntries(root, owner).filter((card) => card.state === "open" && (!card.item || items.some((item) => item.id === card.item)))
+  } catch (error) {
     failed(error)
-    return { active: [], partial: true, show: display(target) }
+    partial = true
+  }
+  const live = await activity(target, { openApprovals: open }).catch((error) => {
+    failed(error)
+    return { active: [], answering: new Set<string>(), partial: true, show: display(target) }
   })
-  const { active, show } = live
+  const { active, answering, show } = live
+  let gateWaits: Set<string> | null = null
+  if (active.some((worker) => worker.host === "local" && worker.activity === "working")) {
+    try {
+      gateWaits = new Set(readGateActivity(root, undefined, (file, directory) => checked(root, file, directory)))
+    } catch (error) {
+      failed(error)
+      partial = true
+    }
+  }
+  const input = { workers: active, answering, gateWaits, terminals: [], now: Date.now() }
   return result(
     items.map((item) => {
       const prs = linked(item, root)
+      const workers = rows(item, active)
+      const steps = stepRows(item).filter((row) => row.step)
+      const prRows: { id: string; open: boolean; prs: number[] }[] = activityPrRows(item, root)
+      const current = workers.filter((row) => !row.endedAt && !(item.status === "done" && row.legacy))
+      const view = boardActivity(
+        current,
+        steps.map((row) => ({ ...row, number: parseStep(row.text)?.number })),
+        input,
+        undefined,
+        prRows,
+      )
+      const uniquePrRows = new Set(
+        prRowsOf(item)
+          .filter((row) => row.prs.filter((pr) => !pr.merged).length === 1)
+          .map((row) => row.id),
+      )
+      const prActivity = prRows.flatMap((row) => {
+        if (!row.open || row.prs.length !== 1 || !uniquePrRows.has(row.id)) return []
+        const [number] = row.prs
+        const activity = activityLabel(view.rows.get(row.id))
+        return activity && prs.includes(number) && prRows.filter((other) => other.open && other.prs.includes(number)).length === 1 ? [{ number, activity }] : []
+      })
       return {
         id: show(item.id),
         title: show(item.title) || show(item.id),
         status: running.has(item.id) ? "doing" : show(item.status),
         priority: typeof item.priority === "number" ? item.priority : undefined,
         progress: show(item.progress),
-        steps: stepRows(item)
-          .filter((row) => row.step)
-          .map((row) => ({ text: show(row.text), state: row.state })),
-        workers: rows(item, active).map((row) => ({
+        working: view.active || undefined,
+        steps: steps.map((row, index) => ({ text: show(row.text), state: row.state, activity: activityLabel(view.steps.get(index)) })),
+        workers: workers.map((row) => ({
           name: show(row.worktree),
           role: show(row.role),
           status: show(row.status),
           pr: row.pr && prs.includes(Number(row.pr)) ? Number(row.pr) : undefined,
           at: show(row.at),
           endedAt: show(row.endedAt) || undefined,
+          activity: activityLabel(view.workers.get(row)),
         })),
         prs,
+        prActivity,
         wait: item.status === "wait" ? waitReasons(item).map(show) : [],
       }
     }),
@@ -126,7 +215,6 @@ async function query(target: Target, part: Part) {
   if (realpathSync(root) !== root || mainCheckout(root) !== root) throw new Denied()
   folders(root)
   if (part === "plan") return { ...result(null), plan: latestPlan(root) }
-  if (part === "approvals") return approvals(target)
   if (part === "cloud") {
     const view = clouds(root)
     const show = display(target)
@@ -137,18 +225,27 @@ async function query(target: Target, part: Part) {
     if (view.error && !data.length) throw new Error()
     return result(data, !!view.error)
   }
-  const { items, partial } = board(root)
+  const source = board(root)
+  const { items, partial } = source
+  if (part === "approvals") return approvals(target, source)
   if (part === "prs") {
     const prs = pulls(target, items)
     return result(prs.data, partial || prs.partial)
   }
   if (part === "live") {
-    const live = await activity(target, true)
-    const data = liveView(items, live)
+    const live = await activity(target, { questions: true })
+    const file = stateFile(root, "questions-closed.json")
+    const closed = file.read((path) => {
+      checked(root, path)
+      return parseQuestionsClosed(JSON.parse(savedText(plainFile(path)) ?? "{}"))
+    })
+    const dismissed = parseDismissed(JSON.parse(savedText(plainFile(dismissedFile())) ?? "{}"))
+    const cards = approvalEntries(root, source.owner)
+    const data = liveView(items, live, (q) => Object.hasOwn(dismissed, q.id) || Object.hasOwn(closed[q.run] ?? {}, q.id) || cards.some((card) => card.run === q.run && card.id === "decision-" + q.id))
     if (live.limited && !partial && !live.partial) return { state: "partial" as const, data, message: "최근 질문을 기준으로 표시해요. 오래된 질문은 빠질 수 있어요." }
     return result(data, partial || live.partial)
   }
-  return boardView(target, items, partial)
+  return boardView(target, source)
 }
 
 export async function collect(target: Target, part: Part) {

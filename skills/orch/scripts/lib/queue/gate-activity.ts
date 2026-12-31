@@ -1,6 +1,6 @@
 import { readdirSync, rmSync } from "node:fs"
 import { createHash } from "node:crypto"
-import { saveText, textOf } from "../fs.ts"
+import { plainFile, savedText, saveText, textOf } from "../fs.ts"
 import { stateFile, type StateFile } from "../state-layout.ts"
 import { identity } from "../process.ts"
 import { parseGateActivity, type GateActivity } from "./gate-activity.schema.ts"
@@ -35,8 +35,9 @@ export function recordGateWait(repo: string, pr: string, terminal: string): (() 
   }
 }
 
-export function readGateActivity(repo: string, processIdentity = identity): string[] {
+export function readGateActivity(repo: string, processIdentity = identity, check?: (file: string, directory?: boolean) => void): string[] {
   const files = stateFile(repo, "gate-activity").read((dir) => {
+    check?.(dir, true)
     try {
       return readdirSync(dir)
     } catch (error) {
@@ -47,14 +48,21 @@ export function readGateActivity(repo: string, processIdentity = identity): stri
   const terminals = new Set<string>()
   for (const file of files) {
     if (!/^\d+\.json$/.test(file)) continue
-    const text = textOf(activityFile(repo, file))
+    const record = activityFile(repo, file)
+    const text = check
+      ? record.read((path) => {
+          check(path)
+          return savedText(plainFile(path))
+        })
+      : textOf(record)
     if (text === null) continue
     try {
       const row = parseGateActivity(JSON.parse(text))
-      if (!row || file !== `${row.pid}.json`) continue
+      if (!row || file !== `${row.pid}.json`) throw new Error("검사 대기 기록을 확인할 수 없어요.")
       const current = processIdentity(row.pid)
       if (current && fingerprint(current) === row.identity) terminals.add(row.terminal)
-    } catch {
+    } catch (error) {
+      if (check) throw error
       /* 실행이 끝나 기록이 사라졌거나 읽을 수 없다 */
     }
   }

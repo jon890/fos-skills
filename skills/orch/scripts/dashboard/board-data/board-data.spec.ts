@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, utimesSync } from "node:fs"
+import { createHash } from "node:crypto"
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, utimesSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, dirname } from "node:path"
 import type { TestContext } from "node:test"
@@ -94,6 +95,130 @@ test("공유 보드에서 같은 항목과 PR 번호의 소유자를 나누고 �
   assert.deepEqual(readFileSync(file), before)
 })
 
+function activeWorker(run: string, status = "fresh") {
+  return {
+    dispatchId: "ctx_" + run,
+    workerState: "working",
+    dispatchStatus: "running",
+    agentTerminalHandle: "term_" + run,
+    workspace: "예제",
+    projection: { host: { id: "local" }, stage: { activity: "working" }, evidence: { liveStatus: status }, liveness: { verdict: "live" } },
+  }
+}
+
+test("같은 항목과 담당 이름이 있어도 해당 저장소의 실제 활동만 담당과 단계에 표시하고 질문에 답하면 돌아온다", async (t) => {
+  const a = fixture(t),
+    b = fixture(t)
+  const item = {
+    id: "same",
+    status: "doing",
+    details: ["1. 주문 확인", "2. 결과 저장"],
+    workers: [{ role: "impl", status: "working", worktree: "예제", "feature-steps": "1" }],
+  }
+  a.put("board.json", { items: [{ ...item, title: "주문" }] })
+  b.put("board.json", { items: [{ ...item, title: "문의" }] })
+  const run = "run_a"
+  const channel = "dispatch:ctx_" + run
+  let waiting = false
+  let answered = false
+  const fake: Runner = (args) => {
+    if (args.includes("worker-list")) return ok({ workers: [activeWorker(run)] })
+    assert.ok(args.includes("inbox"))
+    if (args.includes(channel)) return ok({ messages: answered ? [{ id: "reply", thread_id: "question", run_id: run, to_handle: channel }] : [] })
+    return ok({ messages: waiting ? [{ id: "question", type: "question", run_id: run, to_handle: "run:" + run, from_handle: channel, body: "확인해 주세요" }] : [] })
+  }
+  const work = async () => (await a.read("board", [run], fake)).data[0]
+  const before = await work()
+  assert.equal(before.working, true)
+  assert.equal(before.workers[0].activity, "working")
+  assert.deepEqual(
+    before.steps.map((s) => s.activity),
+    ["working", undefined],
+  )
+  waiting = true
+  const question = await work()
+  assert.equal(question.working, undefined)
+  assert.equal(question.workers[0].activity, "answering")
+  assert.equal(question.steps[0].activity, "answering")
+  answered = true
+  assert.equal((await work()).working, true)
+  const other = await b.read("board", ["run_b"], (args) => (args.includes("worker-list") ? ok({ workers: [activeWorker("run_b", "stale")] }) : ok({ messages: [] })))
+  assert.equal(other.data[0].title, "문의")
+  assert.equal(other.data[0].working, undefined)
+  assert.equal(other.data[0].workers[0].activity, undefined)
+  assert.doesNotMatch(JSON.stringify([before, question, other]), /ctx_|term_|run_/)
+})
+
+test("CI나 리뷰 대기, 조회 실패, 다른 배정과 끝난 담당에는 작업 중을 표시하지 않는다", async (t) => {
+  const a = fixture(t)
+  const run = "run_a"
+  const worker = activeWorker(run)
+  const assignment = { role: "impl", status: "working", worktree: "예제" }
+  const item = { id: "open", title: "예제 작업", status: "doing" }
+  a.put("board.json", {
+    items: [
+      { ...item, workers: [{ ...assignment, dispatch: worker.dispatchId }] },
+      { ...item, id: "older", workers: [{ ...assignment, dispatch: "ctx_older" }] },
+      { ...item, id: "done", status: "done", workers: [{ ...assignment, status: "done" }] },
+    ],
+  })
+  const identity = "같은 프로세스"
+  let inbox = ok({ messages: [] })
+  let listing = ok({ workers: [worker] })
+  const fake: Runner = (args) => {
+    if (args.includes("-p")) return ok(identity)
+    return args.includes("worker-list") ? listing : inbox
+  }
+  const read = () => a.read("board", [run], fake)
+  assert.deepEqual(
+    (await read()).data.map((row) => row.working),
+    [true, undefined, undefined],
+  )
+  const wait = a.put("state/gate-activity/" + process.pid + ".json", {
+    terminal: worker.agentTerminalHandle,
+    pr: "12",
+    pid: process.pid,
+    identity: createHash("sha256").update(identity).digest("hex"),
+  })
+  assert.ok((await read()).data.every((row) => !row.working))
+  rmSync(wait)
+  inbox = { ...ok(""), code: 1 }
+  const failedQuestions = await read()
+  assert.equal(failedQuestions.state, "partial")
+  assert.ok(failedQuestions.data.every((row) => !row.working))
+  listing = { ...ok(""), code: 1 }
+  const failedWorkers = await read()
+  assert.equal(failedWorkers.state, "partial")
+  assert.ok(failedWorkers.data.every((row) => !row.working))
+})
+
+test("한 곳의 열린 PR에 확실히 연결된 작업만 PR에 표시하고 다른 저장소나 여러 PR이 걸리면 담당 줄에만 표시한다", async (t) => {
+  const a = fixture(t),
+    b = fixture(t)
+  const run = "run_a"
+  const worker = activeWorker(run)
+  const item = {
+    id: "sample",
+    status: "doing",
+    workers: [{ role: "impl", status: "working", worktree: "예제", dispatch: worker.dispatchId, "pr-row": "private-row" }],
+  }
+  const row = { id: "private-row", number: 1, name: "주문 취소", requirements: [], after: [], status: "계획 전" }
+  const own = { repo: a.root, number: 12, merged: false }
+  const foreign = { repo: b.root, number: 12, merged: false }
+  const fake: Runner = (args) => (args.includes("worker-list") ? ok({ workers: [worker] }) : ok({ messages: [] }))
+  for (const [prs, expected] of [
+    [[own], [{ number: 12, activity: "working" }]],
+    [[foreign], []],
+    [[own, foreign], []],
+  ]) {
+    a.put("board.json", { items: [{ ...item, "pr-rows": [{ ...row, prs }] }] })
+    const response = await a.read("board", [run], fake)
+    assert.equal(response.data[0].workers[0].activity, "working")
+    assert.deepEqual(response.data[0].prActivity, expected)
+    assert.doesNotMatch(JSON.stringify(response), /private-row|ctx_|term_|run_/)
+  }
+})
+
 test("여러 실행에서 같은 질문을 이력과 읽지 않은 목록으로 봐도 실행마다 한 번만 보이고 읽음 처리를 하지 않는다", async (t) => {
   const a = fixture(t)
   a.put("board.json", { items: [{ id: "same", status: "doing", worktree: "예제" }] })
@@ -104,7 +229,9 @@ test("여러 실행에서 같은 질문을 이력과 읽지 않은 목록으로 
     if (args.includes("check")) return { ...ok(""), code: 1, stderr: "no_active_sender_terminal" }
     assert.ok(args.includes("inbox"))
     if (!args.includes("run:" + id)) return ok({ messages: [] })
-    return ok({ messages: [{ id: "same", type: "question", run_id: id, to_handle: "run:" + id, from_handle: "dispatch:ctx_" + id, body: "확인 " + id + " term_private " + a.root + "/secret" }] })
+    return ok({
+      messages: [{ id: "same", type: "question", run_id: id, to_handle: "run:" + id, from_handle: "dispatch:ctx_" + id, body: "결정: 표시 방식\n확인 " + id + " term_private " + a.root + "/secret" }],
+    })
   })
   assert.equal(live.state, "ok")
   assert.equal(live.data.questions.length, 2)
@@ -151,6 +278,97 @@ test("승인 대기만 해당 실행에 표시하고 명령의 내부 경로와 
   assert.doesNotMatch(JSON.stringify(response), /private|다른 요청/)
   assert.deepEqual(readFileSync(file), before)
 })
+
+test("지금 볼 것에는 사용자가 처리할 열린 승인과 결정 및 막힘만 표시한다", async (t) => {
+  const a = fixture(t)
+  const run = "run_a"
+  a.put("board.json", {
+    items: [
+      { id: "publish", status: "doing", title: "공지 게시", details: ["1. [ask] 공지 검토", "2. [auto] 게시"] },
+      { id: "account", status: "wait", title: "계정 연결", details: ["✓ 1. 연결 준비", "2. [wait: 사용자] 계정으로 로그인"] },
+      { id: "choice", status: "decide", title: "취소 정책", details: ["참고: 배경", "✓ 답한 결정", "취소 기한 선택"] },
+      { id: "prior", status: "doing", title: "아직 시기가 아님", details: ["1. [wait: PR #12 머지] 자동 처리", "2. [ask] 나중에 확인"] },
+      { id: "done", status: "done", title: "완료 항목", details: ["1. [wait: 사용자] 오래된 표시"] },
+    ],
+  })
+  const card = {
+    id: "publish",
+    version: 1,
+    kind: "step",
+    state: "open",
+    title: "공지 검토",
+    run,
+    terminal: null,
+    item: "publish",
+    step: 1,
+    then: null,
+    command: null,
+    note: null,
+    reason: null,
+    real: null,
+    press: null,
+    preview: null,
+    closedAt: null,
+    createdAt: "2026-01-01T00:00:00Z",
+  }
+  a.put("state/approvals.json", { seq: 2, entries: [card, { ...card, id: "decision-card", item: null, step: null, version: 2, title: "별도 승인된 결정" }] })
+  const approvals = await a.read("approvals", [run])
+  assert.deepEqual(
+    approvals.data.map(({ kind, title }) => [kind, title]),
+    [
+      ["approval", "공지 검토"],
+      ["decision", "별도 승인된 결정"],
+      ["decision", "취소 정책"],
+      ["blocker", "계정 연결"],
+    ],
+  )
+  assert.doesNotMatch(JSON.stringify(approvals), /답한 결정|배경|나중에 확인|오래된 표시/)
+  a.put("state/questions-closed.json", { [run]: { closed: "이미 처리" } })
+  const questions = [
+    ["visible", "결정:\r\n  \n  배송 기한\n대안을 고르세요"],
+    ["internal", "검증 SHA 갱신 부탁합니다"],
+    ["expired", "결정: 만료된 결정\n만료: 2020-01-01T00:00:00Z"],
+    ["closed", "결정: 닫힌 결정"],
+    ["answered", "결정: 답한 결정"],
+    ["card", "결정: 승인 카드와 중복"],
+    ["escalation", "도구가 끊겨 자동으로 다시 시도합니다"],
+  ].map(([id, body]) => ({
+    id,
+    type: id === "escalation" ? "escalation" : "question",
+    body,
+    run_id: run,
+    to_handle: "run:" + run,
+    from_handle: "dispatch:ctx_" + id,
+  }))
+  const live = await a.read("live", [run], (args) => {
+    if (args.includes("worker-list")) return ok({ workers: questions.map((q) => activeWorker(q.id)) })
+    if (args.includes("dispatch:ctx_answered")) return ok({ messages: [{ id: "reply", thread_id: "answered", run_id: run, to_handle: "dispatch:ctx_answered" }] })
+    return ok({ messages: args.includes("run:" + run) ? questions : [] })
+  })
+  assert.deepEqual(live.data.questions, [{ kind: "decision", title: "배송 기한", body: "대안을 고르세요" }])
+  assert.doesNotMatch(JSON.stringify(live), /검증 SHA|자동으로 다시 시도|승인 카드와 중복|ctx_|run_/)
+})
+
+for (const [name, file] of [
+  ["닫기", "state/questions-closed.json"],
+  ["숨김", "machine/questions-dismissed.json"],
+]) {
+  test(`질문 ${name} 기록은 없어도 되지만 읽기 권한이 없으면 결정을 다시 표시하지 않는다`, async (t) => {
+    const a = fixture(t)
+    const previous = process.env.ORCH_MACHINE_DIR
+    process.env.ORCH_MACHINE_DIR = join(a.root, ".orch", "machine")
+    t.after(() => {
+      if (previous === undefined) delete process.env.ORCH_MACHINE_DIR
+      else process.env.ORCH_MACHINE_DIR = previous
+    })
+    assert.equal((await a.read("live")).state, "ok")
+    const record = a.put(file, {})
+    chmodSync(record, 0)
+    const result = await a.read("live")
+    assert.equal(result.state, "denied")
+    assert.equal(result.data, null)
+  })
+}
 
 function pull(url: string, number: number, state = "OPEN") {
   return {
@@ -273,8 +491,8 @@ test("다른 저장소에서 터미널 없이 읽을 때 최근 이력 밖의 �
       assert.ok(args.includes("run:" + id))
       return ok({
         messages: args.includes("--pending-questions")
-          ? [{ ...message, id: "old", read: 0, created_at: "2026-01-02", body: "남긴 질문" }]
-          : [{ ...message, id: "answered", read: 1, created_at: "2026-01-01", body: "답한 질문" }],
+          ? [{ ...message, id: "old", read: 0, created_at: "2026-01-02", body: "결정: 주문 정책\n남긴 질문" }]
+          : [{ ...message, id: "answered", read: 1, created_at: "2026-01-01", body: "결정: 주문 정책\n답한 질문" }],
       })
     })
     assert.equal(response.state, "ok")

@@ -1,12 +1,25 @@
 import { queryQuestions, queryWorkers, workerRowsFor } from "../../../../../extensions/work-board/hooks/register.js"
+import { answeringDispatches } from "../../../../../modules/work-board/activity.ts"
 import type { Item } from "../../../../../modules/work-board/store.ts"
+import { isUserDecision } from "../../core/decisions.ts"
+import { isExpired } from "../../core/questions.ts"
 import { run } from "../../lib/proc.ts"
 import { Denied } from "./plan.ts"
 
 export type Target = { root: string; runs: readonly string[] }
-export type Active = { id: string; worktree: string; terminal: string; state: string; host?: string }
-type Question = { id: string; type: string; text: string; dispatch: string }
-type WorkerRow = { worktree: string; status: string; role: string; pr?: number; at?: string; endedAt?: string; live: Active | null; dispatch?: string }
+export type Active = Awaited<ReturnType<typeof queryWorkers>>[number]
+type Question = { id: string; type: string; text: string; dispatch: string; run: string }
+type WorkerRow = {
+  worktree: string
+  status: string
+  role: string
+  pr?: number
+  at?: string
+  endedAt?: string
+  live: Active | null
+  dispatch?: string
+  legacy?: boolean
+}
 
 export function rows(item: Item, workers: Active[]): WorkerRow[] {
   return workerRowsFor(item, workers)
@@ -25,9 +38,10 @@ export function failed(error: unknown) {
   if (error instanceof Denied || /EACCES|EPERM|permission denied|access denied|forbidden|unauthorized|HTTP (401|403|404)/i.test(String(error))) throw new Denied()
 }
 
-export async function activity(target: Target, questions: boolean) {
+export async function activity(target: Target, options: { questions: true } | { openApprovals: readonly { id: string; run: string }[] | null }) {
   const active: Active[] = []
   const pending: Question[] = []
+  const answering = new Set<string>()
   let limited = false
   let partial = false,
     success = false
@@ -61,14 +75,28 @@ export async function activity(target: Target, questions: boolean) {
   for (const id of new Set(target.runs)) {
     try {
       const workers: Active[] = await queryWorkers(adapter, id)
-      active.push(...workers)
       success = true
-      if (questions) {
-        const result = await queryQuestions(adapter, id, workers)
-        partial ||= result.unverified > 0
-        limited ||= result.limited
-        pending.push(...result.questions)
+      if ("questions" in options) {
+        active.push(...workers)
+        const read = await queryQuestions(adapter, id, workers)
+        partial ||= read.unverified > 0
+        limited ||= read.limited
+        pending.push(...read.questions.map((question) => ({ ...question, run: id })))
+        continue
       }
+      let confirmed = false
+      if (workers.length && options.openApprovals) {
+        try {
+          const read = await queryQuestions(adapter, id, workers)
+          for (const dispatch of answeringDispatches(id, read.questionDispatches, read.askingDispatches, options.openApprovals)) answering.add(dispatch)
+          confirmed = !read.unverified && !read.limited
+          partial ||= !confirmed
+        } catch (error) {
+          failed(error)
+          partial = true
+        }
+      }
+      active.push(...workers.map((w) => (w.activity === "working" && (!confirmed || !w.host || !w.terminal) ? { ...w, activity: undefined } : w)))
     } catch (error) {
       failed(error)
       partial = true
@@ -78,6 +106,7 @@ export async function activity(target: Target, questions: boolean) {
   return {
     active,
     pending,
+    answering,
     limited,
     partial,
     show: display(
@@ -87,18 +116,25 @@ export async function activity(target: Target, questions: boolean) {
   }
 }
 
-export function liveView(items: Item[], live: Awaited<ReturnType<typeof activity>>) {
+export function liveView(items: Item[], live: Awaited<ReturnType<typeof activity>>, hidden: (question: Question) => boolean) {
   const { active, pending, show } = live
   const assigned = new Map<Active, string>()
   for (const item of items)
     for (const row of rows(item, active)) {
       if (row.status === "working" && row.live && (!row.dispatch || row.dispatch === row.live.id)) assigned.set(row.live, show(item.id))
     }
+  const now = Date.now() / 1000
+  const questions = pending.flatMap((q) => {
+    const message = { body: q.text }
+    if (!isUserDecision(message) || isExpired(message, now) || hidden(q)) return []
+    const text = q.text.trim().slice("결정:".length).trimStart()
+    const [heading] = text.split(/\r?\n/, 1)
+    const title = show(heading.trim())
+    const body = show(text.slice(heading.length).trim())
+    return title ? [{ title, body, kind: q.type === "escalation" ? ("blocker" as const) : ("decision" as const) }] : []
+  })
   return {
     workers: active.map((w) => ({ name: show(w.worktree) || "담당자", status: show(w.state), itemId: assigned.get(w) })),
-    questions: pending.map((q) => ({
-      title: show(active.find((w) => w.id === q.dispatch || w.terminal === q.dispatch)?.worktree) || (q.type === "question" ? "질문" : "도움 요청"),
-      body: show(q.text),
-    })),
+    questions,
   }
 }
