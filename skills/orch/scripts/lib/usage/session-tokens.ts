@@ -11,6 +11,10 @@ import { claudeReader } from "./tokens-claude.ts"
 import { codexReader } from "./tokens-codex.ts"
 import { grokReader } from "./tokens-grok.ts"
 import type { SessionFileReader } from "./session-files.ts"
+import { Evidence } from "./session-evidence.ts"
+import { claudeTurns } from "./session-claude.ts"
+import { codexTurns } from "./session-codex.ts"
+import { usageOf } from "./session-usage.ts"
 
 export type { ModelTokens, SessionUsage, TokenReader, Tokens, Window } from "../../core/token-reader.ts"
 // 실행 이력의 at 은 worker 를 띄운 뒤에 적히므로 세션은 그보다 조금 먼저 시작할 수 있다. 호출하는 쪽이 SLACK_MS 만큼 앞당긴 기간을 준다.
@@ -27,3 +31,20 @@ export const TOKENS_READER = 2
 
 export const sessionTokens = (agent: string, w: Window, readFile?: SessionFileReader): Tokens | null => (Object.hasOwn(READERS, agent) ? READERS[agent].dispatch(w, readFile) : null)
 export const sessionUsage = (agent: string, w: Window, readFile?: SessionFileReader): SessionUsage | null => (Object.hasOwn(READERS, agent) ? READERS[agent].usage(w, readFile) : null)
+
+// 종료된 단일 배정의 전체 사용량이 원본에서 확인될 때만 보호 기간 안에 기록한다.
+export function earlySessionUsage(agent: string, w: Window, dispatch: string): (SessionUsage & { verify(): void; tokensUntil(until: number): Tokens | null }) | null {
+  try {
+    if (!Number.isFinite(w.from) || !Number.isFinite(w.until) || w.from >= w.until || !dispatch) return null
+    const files = new Evidence()
+    const all = agent === "claude" ? claudeTurns(files, w, dispatch) : agent === "codex" ? codexTurns(files, w, dispatch) : null
+    const turns = all?.filter((turn) => turn.at < w.until)
+    if (!turns?.some((turn) => !turn.sub) || turns.some((turn) => turn.model && Object.hasOwn(Object.prototype, turn.model))) return null
+    const usage = usageOf(turns)
+    if (!usage || Object.values(usage.tokens).some((n) => n == null || !Number.isSafeInteger(n) || n < 0)) return null
+    files.verify()
+    return { ...usage, verify: () => files.verify(), tokensUntil: (until) => usageOf(turns.filter((turn) => turn.at < until))?.tokens ?? null }
+  } catch {
+    return null
+  }
+}

@@ -48,6 +48,7 @@ export const STATE_FOLDERS = {
     "finish-started",
     "finish-wait",
     "finish-rerun",
+    "routing-retry",
     "merged-at",
     "merged-prs.json",
     "gate-waits",

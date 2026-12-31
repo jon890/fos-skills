@@ -24,6 +24,8 @@ import type { Runner, RunResult } from "../lib/proc.ts"
 import { github, withGitHub } from "../lib/github/port.ts"
 import type { GitHub } from "../lib/github/types.ts"
 import { baseRefspec } from "../lib/pr/merge-readiness.ts"
+import { GhRateLimit } from "../lib/github/gh-call.ts"
+import { routingPending, routingRetry, currentRound } from "../lib/queue/routing-retry.ts"
 import { askRerun, beginFinish } from "../lib/queue/finish-claim.ts"
 import { finishStarted, markFinishStarted, markMergedAt } from "../lib/queue/finish-marks.ts"
 import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
@@ -1724,6 +1726,62 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
     assert.equal(existsSync(join(c.tmp, "queue")), true)
   })
 
+  test("이전 회차를 무효화하지 못하면 머지 조회에 들어가지 않고 요청과 실패 원인을 남긴다", async (t) => {
+    const c = setup(t)
+    const broken = join(c.repo, ".orch/state/routing-retry/77.json")
+    mkdirSync(broken, { recursive: true })
+    let viewed = false
+    const result = await c.finish(
+      ["--pid-file", join(c.tmp, "pid"), "--merge-timeout", "0"],
+      {},
+      "77",
+      withPrFacts(() => {
+        viewed = true
+        return {}
+      }),
+    )
+    assert.equal(result.code, 1, both(result))
+    has(both(result), "PR 77 마무리 시작 실패")
+    assert.equal(viewed, false)
+    assert.ok(routingPending(c.repo, 77))
+    assert.equal(existsSync(join(c.tmp, "pid")), false)
+  })
+
+  test("회차 저장 재시도 중에는 실행권과 요청을 지키고 복구 뒤에 머지 조회를 시작한다", async (t) => {
+    const c = setup(t)
+    const broken = join(c.repo, ".orch/state/routing-retry/77.json")
+    mkdirSync(broken, { recursive: true })
+    const pid = join(c.tmp, "pid")
+    let waited = false
+    const result = await c.finish(["--pid-file", pid], {}, "77", async (args) => {
+      let now = Date.now()
+      const restore = replaceSleeps(
+        () => now,
+        (ms) => {
+          now += ms
+          if (waited) return
+          assert.ok(routingPending(c.repo, 77))
+          assert.ok(existsSync(pid))
+          assert.ok(existsSync(join(c.repo, ".orch/state/pr-claims/finish-77")))
+          rmSync(broken, { recursive: true })
+          waited = true
+        },
+      )
+      try {
+        return await withPrFacts(() => {
+          assert.ok(waited)
+          assert.ok(currentRound(c.repo, 77))
+          assert.equal(routingPending(c.repo, 77), false)
+          return {}
+        })(args)
+      } finally {
+        restore()
+      }
+    })
+    assert.equal(result.code, 0, both(result))
+    assert.ok(waited)
+  })
+
   test("도는 중에 들어온 다시 돌기 표시가 있으면 끝난 뒤 한 번 더 돌고 표시를 지운다", async (t) => {
     const c = setup(t)
     const pidFile = join(c.tmp, "queue", "finish-77.pid")
@@ -1731,7 +1789,16 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
     // 첫 정리가 도는 동안 orch followup done 이 남긴 다시 돌기 표시와 같다
     const marker = join(c.repo, ".orch", "state", "finish-rerun", "77")
     mkdirSync(join(c.repo, ".orch", "state", "finish-rerun"), { recursive: true })
-    const r = await c.finish(["--pid-file", pidFile], { FAKE_SWEEP_RERUN: marker })
+    const rounds: string[] = []
+    const entry = withPrFacts(() => {
+      const round = currentRound(c.repo, 77)
+      assert.ok(round)
+      assert.equal(routingPending(c.repo, 77), false)
+      rounds.push(round)
+      return {}
+    })
+    const r = await c.finish(["--pid-file", pidFile], { FAKE_SWEEP_RERUN: marker }, "77", entry)
+    assert.equal(new Set(rounds).size, 2, both(r))
     assert.equal(r.code, 0, both(r))
     has(r.stdout + r.stderr, "다시 돌기 표시가 있어 마무리를 한 번 더 돈다")
     assert.equal(starting(c.calls(), "sweep ").length, 2)
@@ -1761,8 +1828,12 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
     // 시계는 마무리 호출 안에서만 앞당겨지므로 첫 조회에서 잰다
     let from: number | undefined
     let asked = false
+    let round: string | undefined
     // 처음 기한은 900ms 다. 300ms 에 다시 걸고, 처음 기한을 넘긴 1초에 머지한다
     const entry = withPrFacts(() => {
+      round ??= currentRound(c.repo, 77)
+      assert.ok(round)
+      assert.equal(currentRound(c.repo, 77), round)
       from ??= Date.now()
       const spent = Date.now() - from
       if (spent >= 300 && !asked) {
@@ -3773,6 +3844,64 @@ describe("finish-pr 머지 알림", { concurrency: 4 }, () => {
   const live = (c: Ctx, status = "running") => {
     c.state.orca = { workers: [{ dispatchId: "ctx_w", dispatchStatus: status, resource: { worktreeId: `repo::${c.wt}` } }] }
   }
+
+  for (const [reason, status, pid, other, expected] of [
+    ["실행권과 종료 근거가 모두 있으면 후보를 남긴다", "completed", true, false, true],
+    ["직접 실행은 종료를 봐도 보류한다", "completed", false, false, false],
+    ["종료 미확인은 보류한다", "abandoned", true, false, false],
+    ["다른 Run에도 같은 작업 폴더의 배정이 있으면 보류한다", "completed", true, true, false],
+  ] as const) {
+    test(`이력 수집의 첫 PR 조회가 한도에 걸려도 마무리를 끝내며 ${reason}`, async (t) => {
+      const c = setup(t)
+      const resource = { worktreeId: `repo::${c.wt}` }
+      c.state.orca = {
+        runs: [{ id: "secondary" }],
+        workers: [
+          { runId: "primary", dispatchId: "ctx_w", dispatchStatus: status, resource },
+          ...(other ? [{ runId: "secondary", dispatchId: "ctx_other", dispatchStatus: "completed", resource }] : []),
+        ],
+      }
+      mkdirSync(join(c.repo, ".orch/state"), { recursive: true })
+      writeFileSync(join(c.repo, ".orch/state/launch-history.jsonl"), JSON.stringify({ dispatch: "ctx_w", at: "2026-11-06T01:00:00Z", worktree: c.wt, branch: "feat/x" }) + "\n")
+      const result = await c.finish(["--complete", "--run", "primary", ...(pid ? ["--pid-file", join(c.tmp, "pid")] : [])], {}, "77", (args) => {
+        const base = github()
+        const viewJson = ((n, fields, read) => {
+          if (fields.includes("changedFiles")) throw new GhRateLimit("git.example.com", "graphql", undefined, false, undefined, undefined, true)
+          return base.pulls.viewJson(n, fields, read)
+        }) as GitHub["pulls"]["viewJson"]
+        return withGitHub({ ...base, pulls: { ...base.pulls, viewJson } }, () => main(args))
+      })
+      assert.equal(result.code, 0, both(result))
+      has(result.stderr, "ROUTING-LOG-FAIL 77")
+      const retry = routingRetry(c.repo, 77)
+      assert.equal(retry?.dispatch ?? null, expected ? "ctx_w" : null, both(result))
+      if (expected) assert.equal(retry?.merge, c.merge)
+    })
+  }
+
+  test("이력 잠금을 읽지 못해도 정리와 배포 확인을 마친다", async (t) => {
+    const c = setup(t)
+    c.state.routing = {
+      number: 77,
+      url: "https://git.example.com/owner/repo/pull/77",
+      headRefName: "feat/x",
+      headRefOid: "head",
+      state: "MERGED",
+      createdAt: "2026-11-06T01:10:00Z",
+      mergedAt: "2026-11-06T02:00:00Z",
+      closedAt: null,
+    }
+    const state = join(c.repo, ".orch/state")
+    mkdirSync(join(state, "routing-log.lock"), { recursive: true })
+    writeFileSync(join(state, "launch-history.jsonl"), JSON.stringify({ dispatch: "ctx_w", at: "2026-11-06T01:00:00Z", worktree: c.wt, branch: "feat/x" }) + "\n")
+    const r = await c.finish(["--pid-file", join(c.tmp, "finish-77.pid"), "--complete", ...DEPLOY], { ORCA_USAGE_DIR: join(c.tmp, "missing-usage") })
+    assert.equal(r.code, 0, both(r))
+    has(r.stderr, "ROUTING-LOG-FAIL 77")
+    has(r.stderr, "EISDIR")
+    has(r.stdout, "배포 성공")
+    assert.equal(existsSync(c.wt), false)
+    assert.equal(lastLine(r), "FINISH-DONE")
+  })
 
   test("routing 기록 쓰기가 실패해도 worker 정리를 마친다", async (t) => {
     const c = setup(t)

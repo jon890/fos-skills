@@ -14,6 +14,7 @@ import { withRun } from "../proc.ts"
 import type { RunOptions, RunResult } from "../proc.ts"
 import { repoGit } from "../../../tests/helpers/repo-git.ts"
 import { askRerun, beginFinish, rerunFile, rerunOrRelease, retakeForRerun, takeRerun } from "./finish-claim.ts"
+import { clearRetry, currentRound, routingPending, routingRetry, routingStart, saveRetry, startRoutingRound, withRoutingRound } from "./routing-retry.ts"
 import { claimFile } from "./pr-claim.ts"
 
 const refuse = (argv: string[]): RunResult => {
@@ -51,7 +52,7 @@ function other(c: { repo: string; pidFile: string }): ReturnType<typeof beginFin
   return beginFinish(c.repo, 7, c.pidFile)
 }
 
-finishTest("시작하면 pid 를 쓰고 앞선 다시 돌기 표시를 지운다. 도는 동안 다른 마무리는 시작하지 못하고 pid 파일도 건드리지 못한다", (t) => {
+finishTest("실행권을 잡으면 pid 를 쓴다. 도는 동안 다른 마무리는 시작하지 못하고 pid 파일도 건드리지 못한다", (t) => {
   const c = setup(t)
   writeFileSync(join(c.repo, "x"), "")
   const begun = beginFinish(c.repo, 7, c.pidFile)
@@ -65,22 +66,24 @@ finishTest("시작하면 pid 를 쓰고 앞선 다시 돌기 표시를 지운다
   assert.equal(existsSync(String(claimFile(c.repo, "finish", 7))), false)
 })
 
-finishTest("시작할 때 있던 표시는 지금 실행이 대신하므로 지우고, 도는 중에 들어온 표시는 끝날 때 가져가 한 번 더 돈다", (t) => {
+finishTest("재실행과 최초 실행 모두 회차를 바꾸기 전까지 다시 돌기 표시를 남긴다", (t) => {
   const c = setup(t)
   const begun = beginFinish(c.repo, 7, c.pidFile)
   assert.equal(begun.kind, "run")
   if (begun.kind !== "run") return
   askRerun(c.repo, 7)
   assert.equal(rerunOrRelease(c.repo, 7, c.pidFile, begun.claim), true)
-  assert.equal(existsSync(c.marker), false)
+  assert.equal(existsSync(c.marker), true)
+  assert.ok(takeRerun(c.repo, 7))
   assert.equal(readFileSync(c.pidFile, "utf8"), String(process.pid))
   assert.equal(existsSync(String(claimFile(c.repo, "finish", 7))), true)
   assert.equal(rerunOrRelease(c.repo, 7, c.pidFile, begun.claim), false)
-  // 표시를 둔 채 새로 시작하면 그 표시를 지운다
+  // 표시를 둔 채 새로 시작하면 그 표시를 유지한다
   askRerun(c.repo, 7)
   const again = beginFinish(c.repo, 7, c.pidFile)
   assert.equal(again.kind, "run")
-  assert.equal(existsSync(c.marker), false)
+  assert.equal(existsSync(c.marker), true)
+  assert.ok(takeRerun(c.repo, 7))
   if (again.kind === "run") rerunOrRelease(c.repo, 7, c.pidFile, again.claim)
 })
 
@@ -93,7 +96,8 @@ finishTest("놓기 직전에 들어온 표시는 놓은 뒤의 확인에서 보�
   askRerun(c.repo, 7)
   const again = retakeForRerun(c.repo, 7, c.pidFile)
   assert.equal(again.kind, "rerun")
-  assert.equal(existsSync(c.marker), false)
+  assert.equal(existsSync(c.marker), true)
+  assert.ok(takeRerun(c.repo, 7))
   assert.equal(readFileSync(c.pidFile, "utf8"), String(process.pid))
   if (again.kind === "rerun") assert.equal(rerunOrRelease(c.repo, 7, c.pidFile, again.claim), false)
   assert.equal(retakeForRerun(c.repo, 7, c.pidFile).kind, "done")
@@ -128,6 +132,7 @@ finishTest("끝나는 마무리가 아직 쥐고 있을 때 띄운 마무리는 
   assert.equal(late.kind, "running")
   assert.equal(existsSync(c.marker), true)
   assert.equal(rerunOrRelease(c.repo, 7, c.pidFile, begun.claim), true)
+  assert.ok(takeRerun(c.repo, 7))
   assert.equal(rerunOrRelease(c.repo, 7, c.pidFile, begun.claim), false)
 })
 
@@ -141,6 +146,79 @@ finishTest("다시 돌기 표시는 pid 파일의 폴더와 상관없이 저장�
   assert.equal(String(rerunFile(c.repo, "007")), c.marker)
   assert.equal(existsSync(c.marker), true)
   assert.equal(rerunOrRelease(c.repo, 7, elsewhere, begun.claim), true)
+  assert.equal(takeRerun(c.repo, 7), true)
   assert.equal(takeRerun(c.repo, 7), false)
   assert.equal(rerunOrRelease(c.repo, 7, elsewhere, begun.claim), false)
+})
+
+function seedRound(repo: string) {
+  const round = startRoutingRound(repo, 7, "queue", "abc")
+  assert.ok(round)
+  const proof = { ...round, host: "git.example.com", slug: "o/r", merge: "a".repeat(40), dispatch: "ctx_w", ended: true as const }
+  saveRetry(repo, proof)
+  const retry = routingRetry(repo, 7)
+  assert.ok(retry)
+  return retry
+}
+
+finishTest("다시 돌기 요청을 처리하기 전에 잠금이 막히면 전 회차의 증거를 쓰지 않고 새 회차가 시작돼야 요청을 치운다", (t) => {
+  const { repo, marker } = setup(t)
+  const previous = seedRound(repo)
+  askRerun(repo, 7)
+  withRoutingRound(repo, 7, () => {
+    assert.throws(() => startRoutingRound(repo, 7, "rerun", "def"), /잠금/)
+    assert.equal(currentRound(repo, 7), previous.round)
+    assert.equal(routingRetry(repo, 7), null)
+    assert.ok(existsSync(marker))
+  })
+  const next = startRoutingRound(repo, 7, "rerun", "def")
+  assert.ok(next)
+  assert.notEqual(next.round, previous.round)
+  assert.equal(existsSync(marker), false)
+  saveRetry(repo, previous)
+  assert.equal(routingRetry(repo, 7), null)
+  const newer = { ...previous, ...next }
+  saveRetry(repo, newer)
+  withRoutingRound(repo, 7, () => clearRetry(repo, previous))
+  assert.deepEqual(routingRetry(repo, 7), newer)
+})
+
+finishTest("다른 직접 실행의 요청은 남겨 두고 종료한 호출의 표시만 회차 교체 뒤 치운다", (t) => {
+  const { repo, marker } = setup(t)
+  seedRound(repo)
+  const active = marker + ".start-" + process.pid + "-abc"
+  const stale = marker + ".start-2147483646-abc"
+  writeFileSync(active, "")
+  writeFileSync(stale, "")
+  assert.equal(routingRetry(repo, 7), null)
+  startRoutingRound(repo, 7, "direct", "def")
+  assert.ok(existsSync(active))
+  assert.equal(existsSync(stale), false)
+  assert.equal(routingPending(repo, 7), true)
+})
+
+finishTest("회차 교체만 실패하면 이전 후보를 없애고 기존 시작 표시로 보호한다", (t) => {
+  const { repo } = setup(t)
+  const previous = seedRound(repo)
+  const file = join(repo, ".orch/state/routing-retry/7.json")
+  mkdirSync(file + "." + process.pid + ".tmp")
+  assert.equal(startRoutingRound(repo, 7, "direct", "abc"), null)
+  assert.equal(existsSync(file), false)
+  assert.ok(Number.isFinite(routingStart(repo, 7)))
+  saveRetry(repo, previous)
+  assert.equal(routingRetry(repo, 7), null)
+})
+
+finishTest("시작 표시 저장 실패와 후보 손상 뒤에도 회차의 시작 시각은 유지하고 시각도 손상되면 보류한다", (t) => {
+  const { repo } = setup(t)
+  mkdirSync(join(repo, ".orch/state/finish-started/7"), { recursive: true })
+  const round = startRoutingRound(repo, 7, "direct", "abc")
+  assert.ok(round)
+  assert.equal(routingStart(repo, 7), Date.parse(round.startedAt))
+  const file = join(repo, ".orch/state/routing-retry/7.json")
+  writeFileSync(file, JSON.stringify({ ...round, ended: "true" }))
+  assert.equal(routingRetry(repo, 7), null)
+  assert.equal(routingStart(repo, 7), Date.parse(round.startedAt))
+  writeFileSync(file, "{")
+  assert.equal(routingStart(repo, 7), Infinity)
 })

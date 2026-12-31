@@ -38,6 +38,9 @@ import { allLiveSpecPaths } from "../../lib/spec/spec.ts"
 import { orchDir, pathOf } from "../../lib/paths.ts"
 import { harvestKeep } from "../../lib/records/knowledge-harvest.ts"
 import { publicDataDir } from "../../lib/records/knowledge-public-read.ts"
+import { github, jsonResult } from "../../lib/github/port.ts"
+import { routingPending, routingStart, withRoutingRound } from "../../lib/queue/routing-retry.ts"
+import { FINISH_HOLD_MS } from "../../lib/usage/routing-log.ts"
 import { finishRunning } from "../../lib/queue/finish-claim.ts"
 import { claimFile } from "../../lib/queue/pr-claim.ts"
 import { pruneMerged } from "../../lib/pr/pr-lookup.ts"
@@ -102,30 +105,68 @@ async function launchCandidates(ctx: StepContext, state: StepState, dir: string,
   }
 }
 
-function finishCandidates(repo: string, base: string, state: StepState, dir: string, cutoff: number): string[] {
-  const oldMarks = oldFiles(dir, /^[1-9]\d*$/, cutoff)
-  if (!oldMarks.length) return []
+// 대기 파일을 먼저 옮기면 죽은 소유자의 실행권 파일만 남아 나머지 표시를 영영 치우지 못한다.
+function sweepFinishMarks(ctx: StepContext, state: StepState, now: number, cutoff: number, trash: (file: string, name: string) => void): void {
+  const { repo, args, log } = ctx
+  const groups = new Map<number, Array<{ file: string; folder: string; mtime: number; ino: number }>>()
+  for (const folder of ["finish-started", "routing-retry", "finish-wait"] as const) {
+    const pattern = folder === "routing-retry" ? /^[1-9]\d*\.json$/ : /^[1-9]\d*$/
+    for (const { name, file, mtime } of oldFiles(handOverStatePath(repo, folder), pattern, cutoff)) {
+      const n = Number.parseInt(name, 10)
+      const stat = lstatSync(file, { throwIfNoEntry: false })
+      if (!stat?.isFile() || stat.mtimeMs !== mtime || !Number.isSafeInteger(n)) continue
+      const group = groups.get(n) ?? []
+      group.push({ file, folder, mtime, ino: stat.ino })
+      groups.set(n, group)
+    }
+  }
+  if (!groups.size) return
   const branches = new Set(
     state.listed
       .map(([path, branch]) => branch || rebasingBranch(path))
-      .filter((branch) => branch && branch !== base)
+      .filter((branch) => branch && branch !== args.base)
       .flatMap((branch) => prCandidates(repo, branch).map(([head]) => head)),
   )
-  const prs = lookupOf(repo).details(
-    oldMarks.map(({ name }) => Number(name)),
-    branches.size > 0,
-  )
-  return oldMarks.flatMap(({ file, name }) => {
-    const pr = prs.get(Number(name))
-    if (!pr || !closedPr(pr.state)) return []
-    // 워크트리가 남아 있으면 정리가 다음에도 이 표시를 보고 마무리 누락을 판정한다.
-    if (branches.size && (!pr.head || branches.has(pr.head))) return []
-    // 신호로 끝난 큐는 실행권 파일도 남긴다. 대기 기록이 있으면 실제 소유자가 살아 있는지 본다.
-    if (stateFile(repo, "finish-wait", name).read(existsSync)) {
-      if (finishRunning(repo, name)) return []
-    } else if (pidFileAlive(join(pathOf("queue", repo), `finish-${name}.pid`)) || claimFile(repo, "finish", name).read(existsSync)) return []
-    return [file]
-  })
+  const prs = lookupOf(repo).details([...groups.keys()], branches.size > 0)
+  for (const [n, files] of groups) {
+    const pr = prs.get(n)
+    if (!pr || !closedPr(pr.state) || (branches.size && (!pr.head || branches.has(pr.head)))) continue
+    const name = String(n)
+    try {
+      let merged = -Infinity
+      if (pr.state === "MERGED") {
+        // 번호 묶음 조회에는 머지 시각이 없다. 한 시간 이상 지난 머지 확인 기록이 있으면 추가 조회를 아낀다.
+        const confirmed = Date.parse(savedText(stateFile(repo, "merged-at", name)) ?? "")
+        if (confirmed + FINISH_HOLD_MS <= now) merged = confirmed
+        else {
+          const detail = jsonResult<unknown>(github().pulls.viewJson(name, "state,mergedAt", { cwd: repo, cache: false }))
+          if (!detail.ok || !isObject(detail.data) || detail.data.state !== "MERGED" || typeof detail.data.mergedAt !== "string") continue
+          merged = Date.parse(detail.data.mergedAt)
+          if (!Number.isFinite(merged)) continue
+        }
+      }
+      const move = () => {
+        if (routingPending(repo, n)) return
+        if (pr.state === "MERGED" && Math.max(merged, routingStart(repo, n) ?? -Infinity) + FINISH_HOLD_MS > now) return
+        const waiting = stateFile(repo, "finish-wait", name).read((file) => lstatSync(file, { throwIfNoEntry: false }))
+        if (
+          waiting
+            ? !waiting.isFile() || finishRunning(repo, n)
+            : pidFileAlive(join(pathOf("queue", repo), `finish-${name}.pid`)) || claimFile(repo, "finish", name).read((file) => !!lstatSync(file, { throwIfNoEntry: false }))
+        )
+          return
+        for (const { file, mtime, ino } of files) {
+          const stat = lstatSync(file, { throwIfNoEntry: false })
+          if (!stat?.isFile() || stat.ino !== ino || stat.mtimeMs !== mtime) return
+        }
+        for (const { file, folder } of files) trash(file, folder)
+      }
+      if (args.apply) withRoutingRound(repo, n, move)
+      else move()
+    } catch (error) {
+      log(`PR ${n} 마무리 표시 유지: ${(error as Error).message}`)
+    }
+  }
 }
 
 function directory(dir: string): boolean {
@@ -388,9 +429,7 @@ async function sweepRetention(ctx: StepContext, state: StepState): Promise<void>
   // 봇 PR 단계(loop/steps/bot-prs.ts)의 큐 로그. 그 PR 이 열려 있으면 보류 알림이 읽을 수 있어 닫힌 PR 의 로그만 옮긴다
   for (const file of queueLogCandidates({ dir: at("bot-prs"), host, days: stateDays, kind: "auto-merge" })) trashState(file, "bot-prs")
   for (const file of await launchCandidates(ctx, state, at("launched-workers"), cutoff)) trashState(file, "launched-workers")
-  for (const dir of ["finish-started", "finish-wait"] as const) {
-    for (const file of finishCandidates(repo, args.base, state, at(dir), cutoff)) trashState(file, dir)
-  }
+  sweepFinishMarks(ctx, state, now, cutoff, trashState)
   for (const file of relayCandidates(repo, cutoff)) trashState(file, "relay")
   // 아침 안내 훅이 세션마다 남긴 입력 안내 표시(hooks/night-log-morning.ts). state_days 가 지난 것만 옮긴다
   for (const { file } of oldFiles(at("night-log-hook"), /^[A-Za-z0-9._-]+$/, cutoff)) trashState(file, "night-log-hook")

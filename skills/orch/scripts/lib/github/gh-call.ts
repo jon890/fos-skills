@@ -58,8 +58,10 @@ export class GhRateLimit extends Error {
   readonly laterResetAt: number | undefined
   // 한도 초과가 아니라 다른 서비스의 몫을 남기려고 쉬는 것이면 그 까닭
   readonly reserved: ReserveHold | undefined
+  // 이번 조회에서 gh가 실제로 한도 거절을 받았다. 공유 표시, 예약분 보호와 출처를 모르는 실패는 제외한다
+  readonly rejected: boolean
 
-  constructor(host: string, resource: string, resetAt: number | undefined, secondary: boolean, laterResetAt?: number, reserved?: ReserveHold) {
+  constructor(host: string, resource: string, resetAt: number | undefined, secondary: boolean, laterResetAt?: number, reserved?: ReserveHold, rejected = false) {
     super(reserved ? reservedLine(reserved) : "GitHub API 한도 초과")
     this.host = host
     this.resource = resource
@@ -67,6 +69,7 @@ export class GhRateLimit extends Error {
     this.secondary = secondary
     this.laterResetAt = laterResetAt
     this.reserved = reserved
+    this.rejected = !reserved && rejected
   }
 }
 
@@ -75,7 +78,7 @@ export function withGhRetryableErrors<T>(action: () => T): T {
   return retryableErrors.run("all", action)
 }
 
-// 머지 큐만 쓴다. 한도만 던지고 연결 실패는 지금처럼 실패 값으로 돌려줘 부르는 쪽의 재시도를 탄다.
+// 머지 큐와 마무리의 이력 수집에서 한도만 던지고 연결 실패는 실패 값으로 돌려준다.
 export function withGhRateLimitErrors<T>(action: () => T): T {
   return retryableErrors.run("rate-limit", action)
 }
@@ -109,12 +112,14 @@ export function ghResource(args: readonly string[]): string {
 
 export const GH_TICK_SKIPPED = "이번 틱에 GitHub 에 연결하지 못해 gh 호출을 건너뛰었다"
 
-export function throwOnGhRateLimit(result: RunResult, host: string, resource: string, now = Date.now()): void {
-  if (!retryableErrors.getStore() || retryableErrors.getStore() === "reserve" || result.code === 0) return
+export function throwOnGhRateLimit(result: GhResult, host: string, resource: string, now = Date.now(), executed = false): void {
+  if (!retryableErrors.getStore() || (retryableErrors.getStore() === "reserve" && !result.reserved) || result.code === 0) return
   const found = rateLimitOutput(limitText(result))
-  if (!found) return
+  if (!found && result.rateLimitedUntil === undefined) return
   const output = `${result.stderr}\n${result.stdout}`
-  throw new GhRateLimit(host, headerResource(output) ?? resource, headerResetAt(output, now), found.secondary)
+  // 머지 전 검사에서는 포트 공통의 한도 정보만 전달한다. 이력 수집이 켜는 한도 전용 범위에서만 출처를 쓴다.
+  const rejected = ghRateLimitOnly() && executed && !!found && !result.timedOut && !ghTransportFailed(result)
+  throw new GhRateLimit(host, headerResource(output) ?? resource, result.rateLimitedUntil ?? headerResetAt(output, now), found?.secondary ?? false, undefined, result.reserved, rejected)
 }
 
 export function ghBin(): string {
@@ -166,7 +171,7 @@ export function gh(args: string[], opts: GhOptions = {}): GhResult {
       return done
     } catch (error) {
       if (error instanceof GhRateLimit) {
-        if (error.resetAt !== undefined) limit = { until: error.resetAt, resource: error.resource, reserved: error.reserved }
+        if (error.resetAt !== undefined) limit = { until: error.resetAt, resource: error.resource, reserved: error.reserved, rejected: error.rejected }
         return null
       }
       if (error instanceof GhOffline && !ghTickOffline()) return null
@@ -180,7 +185,7 @@ export function gh(args: string[], opts: GhOptions = {}): GhResult {
 
 // REST 와 GraphQL 이 모두 한도로 막혔으면 더 빨리 풀리는 쪽의 시각을 알린다. 그때 다시 물으면 풀린 쪽으로 읽는다.
 // 먼저 풀린다던 쪽이 다시 거절할 수 있어 예외에는 늦은 쪽의 시각도 싣는다. 머지 큐가 그 전의 거절을 대기 횟수로 세지 않는다(queue/steps/limit.ts)
-type RestLimit = { until: number; resource: string; reserved?: ReserveHold }
+type RestLimit = { until: number; resource: string; reserved?: ReserveHold; rejected?: boolean }
 
 // REST 를 다른 서비스의 몫 때문에 쉬었으면, GraphQL 이 한도나 연결 때문에 실패해도 예외를 받는 범위에는 쉰 것으로 던진다. 쉬지 않았으면 REST 가 답했을 조회다.
 // 그런 PR 이 없다는 답처럼 GitHub 이 답한 실패는 그대로 돌려준다
@@ -201,9 +206,11 @@ function withEarlierReset(graphql: () => GhResult, rest: RestLimit, host: string
 // 대신 부른 GraphQL 도 한도로 막혔을 때 던질 예외. 머지 큐가 REST 로 읽던 값(queue/steps/rest.ts)도 같은 규칙으로 고른다
 export function earlierReset(error: GhRateLimit, rest: RestLimit): GhRateLimit {
   const own = error.resetAt
-  if (own === undefined) return new GhRateLimit(error.host, rest.resource, rest.until, error.secondary, undefined, rest.reserved)
-  if (own <= rest.until) return new GhRateLimit(error.host, error.resource, own, error.secondary, rest.until, error.reserved)
-  return new GhRateLimit(error.host, rest.resource, rest.until, error.secondary, own, rest.reserved)
+  // 먼저 풀리는 쪽이 공유 표시여도 다른 쪽이 이번 조회에서 받은 거절은 유지한다
+  const rejected = !rest.reserved && !error.reserved && (error.rejected || rest.rejected === true)
+  if (own === undefined) return new GhRateLimit(error.host, rest.resource, rest.until, error.secondary, undefined, rest.reserved, rejected)
+  if (own <= rest.until) return new GhRateLimit(error.host, error.resource, own, error.secondary, rest.until, error.reserved, rejected)
+  return new GhRateLimit(error.host, rest.resource, rest.until, error.secondary, own, rest.reserved, rejected)
 }
 
 // gh 가 기준 저장소를 고를 때 보는 원격 주소, `gh repo set-default` 의 값, 주소를 바꿔 쓰는 insteadOf 설정. upstream 을 더하거나 기준을 바꾸면 달라진다.
@@ -276,7 +283,10 @@ function ghDirect(args: string[], opts: GhOptions): GhResult {
             resetLookup,
           }
         })()
+  // budgetGh는 공유 표시로 실행을 건너뛰어도 한도 문구를 돌려준다. 실행 결과에서만 거절을 확인한다
+  let executed = false
   const execute = (all: string[]) => {
+    executed = true
     const result = run([ghBin(), ...all], { cwd: opts.cwd, env, timeoutMs: opts.timeoutMs, killSignal: opts.killSignal })
     recordGhNetworkResult(result, host)
     if (limit && !exemptFromMark(args)) recordResponse(machineGhDir(), limit.machineAccount, limit.host, limit.kind, result.stdout, Date.now())
@@ -302,13 +312,9 @@ function ghDirect(args: string[], opts: GhOptions): GhResult {
   })
   // 실패한 조건부 요청은 한도의 초기화 시각을 읽으려고 머리말을 붙여 온다. 돌려줄 때는 원래처럼 본문만 남긴다
   const result = (path || headed) && done.code !== 0 ? { ...done, stdout: splitHeaders(done.stdout).body } : done
-  if (retryableErrors.getStore() && done.code !== 0 && (retryableErrors.getStore() !== "reserve" || result.reserved)) {
+  if (done.code !== 0) {
     if (ghRetryable() && ghTransportFailed(result)) throw new GhOffline()
-    if (result.rateLimitedUntil !== undefined) {
-      const output = `${done.stderr}\n${done.stdout}`
-      throw new GhRateLimit(host, headerResource(output) ?? resource, result.rateLimitedUntil, rateLimitOutput(limitText(done))?.secondary ?? false, undefined, result.reserved)
-    }
-    throwOnGhRateLimit(done, host, resource)
+    throwOnGhRateLimit(done, host, resource, Date.now(), executed)
   }
   return result
 }

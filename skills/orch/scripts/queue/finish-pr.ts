@@ -33,7 +33,7 @@
 //        Codex 주간 상한이라 거절한 6 은 다시 보내지도 기다리지도 않는다. 입력을 기다리는 worker 면 바로 멈춘다.
 //        출력 줄은 `notify: ` 로 시작한다
 //     3. worker 종료 대기 뒤 lib/usage/routing-log.ts로 PR 관측값을 기록한다. 기록 실패는 정리를 막지 않는다.
-//        GitHub 조회 한도에 걸리면 줄을 쓰지 않는다. 마무리가 끝난 뒤의 정리(같은 파일의 sweepRouting)가 적는다.
+//        GitHub 조회 한도에 걸리면 줄을 쓰지 않는다. 단일 worker 종료를 확인하고 실행권이 있으면 다음 전체 정리가 재시도를 판단한다.
 //     4. 그 PR 브랜치의 worker 를 정리한다. `cleanup-sweep.ts --apply` 가 dispatch 해제, 터미널 닫기,
 //        워크트리와 브랜치 삭제를 맡고, 이 명령은 그 브랜치의 워크트리가 사라졌는지 확인하며 다시 시도한다.
 //        배포 확인보다 먼저 한다. 기능 PR 도 같다
@@ -68,7 +68,7 @@
 //     `orch followup done <PR>` 이 항목을 끝내고 이 마무리를 다시 띄우면 나머지를 이어 간다
 //
 // 마무리 표시: 시작할 때 lib/queue/finish-marks.ts 로 그 PR 에 마무리가 돈 것을 남긴다. cleanup-sweep 이 머지된 워크트리를 치울 때
-//     이 표시가 없거나 큐가 머지를 확인하기 전에 실패했으면 FINISH-MISSING 을 낸다(`gh pr merge` 로 바로 머지해 마무리가 빠진 PR). 남기지 못하면 stderr 에 한 줄 남기고 계속한다
+//     이 표시가 없거나 큐가 머지를 확인하기 전에 실패했으면 FINISH-MISSING 을 낸다(`gh pr merge` 로 바로 머지해 마무리가 빠진 PR). 시작 표시와 회차를 모두 남기지 못하면 머지 대기 기한까지 재시도하고 실패를 알린다
 //
 // 마지막 PR 판정:
 //     --complete(merge-with-finish 의 `PR!`)면 마지막, --intermediate(`PR~`)면 중간이다. 둘 다 없으면 lib/pr/last-pr.ts 의 judgeLastPr 로
@@ -176,7 +176,8 @@ import { setTimeout as sleep } from "node:timers/promises"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 import { expandArgs } from "../lib/args.ts"
-import { markFinishStarted, markMergedAt } from "../lib/queue/finish-marks.ts"
+import { routingProof, startRoutingRound, type RoutingRound } from "../lib/queue/routing-retry.ts"
+import { markMergedAt } from "../lib/queue/finish-marks.ts"
 import { ignoredPrs, recordUnmatched } from "../lib/board/board-unmatched.ts"
 import { peekFollowState } from "../lib/board/board-follow-state.ts"
 import { mergeStageHold } from "../core/merge-stage.ts"
@@ -225,7 +226,7 @@ import { cleanupPrHandoff } from "../lib/pr/pr-handoff.ts"
 import { run, runAsync, scriptCommand, withRun } from "../lib/proc.ts"
 import type { Runner, RunResult } from "../lib/proc.ts"
 import { beginFinish, rerunOrRelease, retakeForRerun, takeRerun } from "../lib/queue/finish-claim.ts"
-import { releaseClaim } from "../lib/queue/pr-claim.ts"
+import { newToken, releaseClaim } from "../lib/queue/pr-claim.ts"
 import type { Claim } from "../lib/queue/pr-claim.ts"
 import { pyStr, shQuote } from "../lib/py.ts"
 import {
@@ -581,36 +582,45 @@ async function cleanupWorker(args: Args, repo: string, branch: string): Promise<
 
 // 머리 주석의 단계 2 에서 알릴 worker 행과 그 Run. --run 의 Run 에서 먼저 찾고, 없으면 다른 Run 에서 그 워크트리의 살아 있는 행(lib/worker/worker-state.ts 의 isLive,
 // 정리가 「살아 있는 dispatch」 로 건너뛰는 기준과 같다)을 찾는다. 경로가 이 PR 의 워크트리인 행만 고른다. 읽지 못하면 알리고 null 이다
-async function prWorker(args: Args, worktree: string): Promise<{ runId: string; row: Record<string, unknown> } | null> {
-  if (args.run) {
-    const found = workerRows(args.run)
+type PrWorker = { runId: string; row: Record<string, unknown>; single: boolean }
+
+function matchingWorkers(rows: Record<string, unknown>[], worktree: string) {
+  return rows.filter((row) => String(objectOr(row.resource).worktreeId ?? "").endsWith(`::${worktree}`))
+}
+
+// 알림과 보드는 기존 우선순위로 한 명을 고른다. 조기 기록에는 다른 Run 을 포함해 한 명뿐이라는 근거도 필요하다.
+async function prWorker(args: Args, worktree: string, prove: boolean): Promise<PrWorker | null> {
+  let complete = true
+  let count = 0
+  function inspect(runId: string, primary: boolean): PrWorker | null | false {
+    const found = workerRows(runId, undefined, { shapeStatus: true })
     if (!found.ok) {
-      log(`notify: worker 목록을 읽지 못해 머지를 알리지 않았다: ${found.error}`)
-      return null
+      complete = false
+      log(primary ? `notify: worker 목록을 읽지 못해 머지를 알리지 않았다: ${found.error}` : `notify: ${runId} 의 worker 목록을 읽지 못했다: ${found.error}`)
+      return false
     }
-    const row = workerFor(found.rows, worktree)
-    if (row) return { runId: args.run, row }
+    complete &&= !!found.shapeOk
+    count += matchingWorkers(found.rows, worktree).length
+    const row = workerFor(primary ? found.rows : found.rows.filter((row) => isLive(row)), worktree)
+    return row ? { runId, row, single: false } : null
   }
+  let chosen = args.run ? inspect(args.run, true) : null
+  if (chosen === false) return null
+  if (chosen && !prove) return chosen
   let runs: string[]
   try {
     runs = (await workerRuns()).map((run) => run.id).filter((id) => id !== args.run)
   } catch (e) {
     log(`notify: 다른 Run 의 목록을 읽지 못해 그 워크트리의 worker 를 찾지 않았다: ${(e as Error).message}`)
-    return null
+    return chosen
   }
   for (const runId of runs) {
-    const found = workerRows(runId)
-    if (!found.ok) {
-      log(`notify: ${runId} 의 worker 목록을 읽지 못했다: ${found.error}`)
-      continue
-    }
-    const row = workerFor(
-      found.rows.filter((r) => isLive(r)),
-      worktree,
-    )
-    if (row) return { runId, row }
+    const row = inspect(runId, false)
+    if (row && !chosen) chosen = row
+    if (chosen && (!prove || !complete || count > 1)) break
   }
-  return null
+  if (chosen) chosen.single = complete && count === 1 && typeof chosen.row.dispatchId === "string"
+  return chosen
 }
 
 // 머리 주석의 단계 2 의 멈춤. worker-show 의 projection.stage 가 턴을 끝냈고(activity done) 백그라운드 작업을 기다리지 않을 때만
@@ -633,9 +643,7 @@ function stopIdle(dispatch: string): boolean {
 
 // 머리 주석의 단계 2. 그 워크트리의 살아 있는 worker 에게 머지를 알리고, dispatch 가 끝나기를 기다린다.
 // 끝난 것을 실제로 확인한 dispatch id 를 낸다(이미 끝나 있었던 것과 멈춘 것 포함). 알리지 못했거나 시간 안에 끝나지 않았거나 worker 를 찾지 못하면 null 이다
-async function tellMerged(args: Args, worktree: string, merge: string): Promise<string | null> {
-  const found = await prWorker(args, worktree)
-  if (!found) return null
+async function tellMerged(args: Args, worktree: string, merge: string, found: PrWorker): Promise<string | null> {
   const { runId, row } = found
   if (!LIVE_DISPATCH.has(String(row.dispatchStatus))) {
     // 살아 있지 않아도 끝난 상태(FINISHED_DISPATCH)가 아니면 종료를 확인한 것이 아니다. abandoned 나 모르는 상태는 id 를 내지 않는다
@@ -644,6 +652,19 @@ async function tellMerged(args: Args, worktree: string, merge: string): Promise<
     return null
   }
   const dispatch = String(row.dispatchId)
+  function dispatchStatus(): string | null {
+    const rows = workerRows(runId, undefined, { shapeStatus: true })
+    if (!rows.ok) {
+      found.single = false
+      return null
+    }
+    // 종료한 배정은 resource 가 비기도 한다. 앞서 작업 폴더와 대조한 배정 식별자로 다시 찾는다.
+    const matching = rows.rows.filter((row) => row.dispatchId === dispatch)
+    const here = matchingWorkers(rows.rows, worktree)
+    const folder = objectOr(matching[0]?.resource).worktreeId
+    found.single &&= !!rows.shapeOk && matching.length === 1 && here.every((row) => row.dispatchId === dispatch) && (!folder || here.length === 1)
+    return String(matching[0]?.dispatchStatus ?? "")
+  }
   const pollMs = args.pollInterval * 1000
   const waitMs = args.workerDoneTimeout * 60_000
   const deadline = Date.now() + waitMs
@@ -653,8 +674,7 @@ async function tellMerged(args: Args, worktree: string, merge: string): Promise<
     for (;;) {
       const left = until - Date.now()
       if (left > 0) await sleep(Math.min(pollMs, left))
-      const rows = workerRows(runId)
-      const status = rows.ok ? String(rows.rows.find((r) => r.dispatchId === dispatch)?.dispatchStatus ?? "") : null
+      const status = dispatchStatus()
       if (status !== null && !LIVE_DISPATCH.has(status)) return status
       if (Date.now() >= until) return null
     }
@@ -711,9 +731,7 @@ async function tellMerged(args: Args, worktree: string, merge: string): Promise<
             ? `notify: worker 멈춤: ${dispatch} 에 머지 알림이 갔는지 모른 채 ${args.workerDoneTimeout}분이 지났고, 입력을 기다리고 있어 멈췄다`
             : `notify: worker 멈춤: ${dispatch} 가 머지 알림 뒤 ${args.workerDoneTimeout}분 동안 worker_done 없이 입력을 기다려 멈췄다`,
     )
-    const rows = workerRows(runId)
-    const status = rows.ok ? String(rows.rows.find((r) => r.dispatchId === dispatch)?.dispatchStatus ?? "") : ""
-    return exited(status)
+    return exited(dispatchStatus() ?? "")
   }
   log(`notify: worker 남음: ${dispatch} 가 아직 살아 있다. 정리가 그 워크트리를 살아 있는 worker 로 건너뛸 수 있다`)
   return null
@@ -1092,13 +1110,21 @@ function prState(repo: string, pr: string): string | null {
   return done.ok ? String(done.value.state ?? "").trim() : null
 }
 
-async function finish(args: Args, repo: string): Promise<number> {
-  try {
-    markFinishStarted(repo, args.pr, args.pidFile ? "queue" : "direct")
-  } catch (e) {
-    // 표시를 남기지 못하면 정리가 이 PR 을 FINISH-MISSING 으로 한 번 더 알릴 뿐이다
-    process.stderr.write(`finish-pr: 마무리 표시를 남기지 못했다: ${(e as Error).message}\n`)
+async function beginRound(args: Args, repo: string, again: boolean): Promise<RoutingRound | null> {
+  const deadline = Date.now() + args.mergeTimeout * 60_000
+  const request = newToken()
+  for (;;) {
+    try {
+      return startRoutingRound(repo, Number(args.pr), again ? "rerun" : args.pidFile ? "queue" : "direct", request)
+    } catch (error) {
+      const left = deadline - Date.now()
+      if (left <= 0) throw error
+      await restReleasing(Math.min(left, args.pollInterval * 1000), sleep)
+    }
   }
+}
+
+async function finish(args: Args, repo: string, claim: Claim | null, round: RoutingRound | null): Promise<number> {
   const merged = await waitMerged(args, repo)
   if (merged === null) return fail()
   const { merge, branch } = merged
@@ -1140,8 +1166,10 @@ async function finish(args: Args, repo: string): Promise<number> {
   const evidence = request && url && merge ? { url, merge_commit: merge } : null
   if (request && evidence) recordRequestPr(request, { ...evidence, deployment: args.deployWorkflow ? "unknown" : "not_required", deploy_commit: null })
   if (worktree === undefined) log(`notify: ${branch} 의 워크트리를 조회하지 못해 worker 에게 머지를 알리지 못했다`)
-  const ended = worktree ? await tellMerged(args, worktree, merge) : null
-  await recordRouting(repo, Number(args.pr), "merged")
+  const worker = worktree ? await prWorker(args, worktree, !!(claim && round && url && merge)) : null
+  const ended = worktree && worker ? await tellMerged(args, worktree, merge, worker) : null
+  const proof = worker?.single ? routingProof(round, claim, url, merge, ended) : undefined
+  await recordRouting(repo, Number(args.pr), "merged", proof, round?.round ?? null)
   const holdBoard = !merged.fork && boardProblem === null && holdBoardOnHookFailure(args, repo, branch, worktree)
   const problems: string[] = []
   let handoffProblem = false
@@ -1610,22 +1638,26 @@ async function executeMain(argv: string[]): Promise<number> {
     claim = begun.claim
   }
   try {
-    let code = await finish(args, repo)
-    // 도는 동안 후속 검증이 끝났으면(orch followup done 이 남긴 표시) 끝난 상태로 한 번 더 돌아 남긴 워크트리와 업무까지 끝낸다
-    while (pidFile && claim) {
+    for (let restarting = false; ; restarting = true) {
+      let round: RoutingRound | null
+      try {
+        round = await beginRound(args, repo, restarting)
+      } catch (error) {
+        return fail(`PR ${args.pr} 마무리 시작 실패: ${(error as Error).message}. 저장소 복구 뒤 마무리를 다시 건다`)
+      }
+      const code = await finish(args, repo, claim, round)
+      if (!pidFile || !claim) return code
       if (!rerunOrRelease(repo, args.pr, pidFile, claim)) {
         claim = null
         const again = retakeForRerun(repo, args.pr, pidFile)
         if (again.kind === "lost") process.stderr.write(`finish-pr: 다시 돌기 표시가 있지만 실행권을 확인하지 못했다. 표시는 남겼다: ${again.reason}\n`)
-        if (again.kind !== "rerun") break
+        if (again.kind !== "rerun") return code
         claim = again.claim
       }
       log("다시 돌기 표시가 있어 마무리를 한 번 더 돈다")
-      code = await finish(args, repo)
     }
-    return code
   } finally {
-    // 예외로 끝날 때만 남아 있다. 쥔 동안에만 pid 파일을 지운다
+    // 시작 실패나 예외로 끝날 때 남아 있다. 쥔 동안에만 pid 파일을 지운다
     if (pidFile && claim) {
       try {
         unlinkSync(pidFile)
