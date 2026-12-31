@@ -454,3 +454,41 @@ test("같은 보드와 메인을 쓰는 저장소라도 시안이 속한 곳에�
     assert.equal(env.sends, 3)
   })
 })
+
+test("시안 없는 직접 실행 명령은 선택한 저장소의 작업과 메인이 맞을 때만 글로 보이고 어떤 결정도 받지 않는다", async (t) => {
+  const { root, entry, ref, window, sandbox, env } = await fixture(t)
+  const original = entry()
+  const board = join(root, ".orch/board.json")
+  writeFileSync(
+    board,
+    JSON.stringify({
+      items: [
+        { id: "here", title: "현재 작업", status: "doing" },
+        { id: "other", title: "다른 작업", status: "doing", "feature-repo": root + "-other" },
+      ],
+    }),
+  )
+  const command = { ...original, kind: "command", preview: null, command: "git status", item: "here", then: "숨긴 후속", links: ["https://example.org/private"] }
+  const entries = [
+    command,
+    { ...command, id: "other", version: 2, item: "other", command: "외부 명령" },
+    { ...command, id: "unknown", version: 3, item: null, command: "불명 명령" },
+    { ...command, id: "other-run", version: 4, run: "S", command: "다른 실행 명령" },
+  ]
+  writeFileSync(join(root, ".orch/state/approvals.json"), JSON.stringify({ seq: 4, entries }))
+  const view = await withRun(
+    repoGit(() => ({ code: 1, stdout: "", stderr: "", timedOut: false })),
+    () => panelView({ root, runs: ["R"] }, Date.now(), { enabled: false, running: false, prs: {}, error: null }),
+  )
+  const row = view.attention.find((line) => line.detail === "git status")
+  assert.ok(row)
+  assert.equal(row.label, "직접 할 일")
+  assert.equal(row.approval, undefined)
+  assert.equal(row.card, undefined)
+  assert.doesNotMatch(JSON.stringify(view), /외부 명령|불명 명령|다른 실행 명령|숨긴 후속|example.org/)
+  await sandbox(async () => {
+    for (const action of ["approve", "revise", "decline"] as const) assert.equal((await window().press(ref, { ...revise, action })).ok, false)
+    assert.equal(env.sends, 0)
+    assert.equal(entry().state, "open")
+  })
+})

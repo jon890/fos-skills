@@ -146,8 +146,14 @@ export async function panelView(target: Target & { owner?: string }, now = Date.
     sources.머지 = "차례를 확인하지 못했습니다."
   }
   const stored = read("승인", () => approvalEntries(root, source.owner))
-  const entries = stored?.filter((entry) => entry.state !== "open" || belongsToRepo(root, entry)) ?? null
-  if (entries && stored && entries.length !== stored.length) sources.승인 = "시안이 어느 저장소에 속하는지 확인할 수 없는 카드는 표시하지 않습니다."
+  const entries =
+    stored?.filter((entry) => {
+      if (entry.state !== "open") return true
+      // 직접 실행은 시안이 없다. board가 선택한 저장소로 좁힌 항목과 원래 메인을 모두 확인한다.
+      if (entry.kind === "command") return !!entry.item && source.items.some((item) => item.id === entry.item) && target.runs.includes(entry.run)
+      return belongsToRepo(root, entry)
+    }) ?? null
+  if (entries && stored && entries.length !== stored.length) sources.승인 = "시안이나 직접 실행 명령의 소속을 확인하지 못한 카드는 표시하지 않습니다."
   const byRow = new Map<object, ReturnType<typeof approvalEntries>[number]>()
   const cards = read("사용자 단계", () => approvals(target, source, entries ?? [], true, byRow))
   if (!sources.승인 && cards?.state === "partial") sources.승인 = "일부 승인 대상을 확인하지 못했습니다."
@@ -162,12 +168,16 @@ export async function panelView(target: Target & { owner?: string }, now = Date.
     if (!entry) return
     const line = attention[attention.length - 1]
     const unsafe = unsafeDetails(entry)
+    if (entry.kind === "command") {
+      line.label = "직접 할 일"
+      line.detail = unsafe ? "표시할 수 없는 문자가 있습니다." : (entry.command ?? undefined)
+      return
+    }
     const command = entry.thenRun ? "실행할 명령: " + commandText(entry.thenRun) : null
     line.title = unsafe ? "대상 확인 필요" : entry.title
     line.detail = unsafe
       ? "표시할 수 없는 문자가 있습니다."
       : [entry.then, command && !entry.then?.includes(command) ? command : null, entry.command, ...entry.links.map((link) => "게시 대상 · " + link)].filter(Boolean).join("\n")
-    if (entry.kind === "command") return
     const preview = readPreview(root, entry.id, entry.version)
     line.approval = {
       id: entry.id,
