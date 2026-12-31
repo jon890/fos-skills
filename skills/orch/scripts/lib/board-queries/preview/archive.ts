@@ -6,6 +6,8 @@ import type { Snapshot } from "../../../core/approvals.schema.ts"
 import { checked } from "../../../dashboard/board-data/plan.ts"
 import { isMarkdown } from "../../board/approval-preview.ts"
 import { approvalRoot } from "../../board/board-file.ts"
+import { mainCheckout } from "../../git.ts"
+import { livePathOr } from "../../folder-paths.ts"
 import { pathOf } from "../../paths.ts"
 
 // 파일을 열기 전과 연 뒤의 대상이 같아야 한다. 읽은 바이트 자체를 검사하고 그대로 쓴다.
@@ -26,7 +28,7 @@ export function verifiedBytes(root: string, file: string, sha?: string) {
 
 export function previewRoot(repo: string) {
   const root = pathOf("previews", repo)
-  if (!checked(repo, root, true)) throw new Error("보관 폴더를 확인할 수 없어요")
+  if (!checked(mainCheckout(repo), root, true)) throw new Error("보관 폴더를 확인할 수 없어요")
   return root
 }
 
@@ -55,14 +57,15 @@ function snapshot(root: string, entry: Approval): Snapshot {
 // 승인 잠금 안에서 버전을 받은 뒤에만 복사한다. 이전 카드가 없을 때와 자료를 잃은 때를 구분한다.
 export function archivePreview(repo: string, entry: Approval, file: ApprovalFile) {
   if (!entry.preview) return
-  const home = realpathSync(approvalRoot(repo))
+  const home = mainCheckout(approvalRoot(repo))
   const root = previewRoot(repo)
   const prior = previousCard(file, entry)
   let previous: Snapshot | null | "missing" = null
   if (prior) {
     previous = "missing"
     const old = prior.preview?.archive
-    if (old?.home === home && old.current?.version === prior.version && typeof old.current.directory === "string" && old.current.directory.startsWith(root + sep)) previous = old.current
+    if (old?.home === home && old.current?.version === prior.version && typeof old.current.directory === "string" && livePathOr(old.current.directory).startsWith(root + sep))
+      previous = { ...old.current, directory: livePathOr(old.current.directory) }
     else if (prior.preview && !old) {
       try {
         previous = snapshot(root, prior)

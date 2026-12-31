@@ -18,7 +18,8 @@ import { main as entry } from "../../bin/orch.ts"
 import { freshReference, startScript } from "../../tests/helpers/entry-start.ts"
 import { fakeWaits } from "../../tests/helpers/fake-waits.ts"
 import { inProcess } from "../../tests/helpers/in-process.ts"
-import { repoGit } from "../../tests/helpers/repo-git.ts"
+import { FOLDER_MARK } from "../lib/work-folder.ts"
+import { linkedWorktree, repoGit } from "../../tests/helpers/repo-git.ts"
 import { applyAdd, applyPress } from "../core/approvals.ts"
 import type { AddInput, ApprovalFile } from "../core/approvals.ts"
 import { FOLDER_DAYS, PREVIEW_GRACE_MS, previewCandidates } from "../lib/cleanup/folder-retention.ts"
@@ -1986,4 +1987,44 @@ test("원래 파일과 카드 폴더가 달라도 열린 시안은 지키고 닫
   file.entries[0].state = "cancelled"
   file.entries[0].closedAt = new Date().toISOString()
   assert.equal(removable(), true)
+})
+
+test("하위 폴더와 연결된 워크트리에서 올린 시안은 주 저장소에서 확인한다", async (t) => {
+  const f = fixture()
+  t.after(f.clean)
+  const sub = join(f.root, "sub"),
+    work = join(f.root, "work")
+  mkdirSync(sub)
+  linkedWorktree(f.root, work)
+  writeFileSync(f.preview, marked('<script type="text/markdown" id="src">내용</script>'))
+  for (const [id, repo, version] of [
+    ["sub", sub, 1],
+    ["work", work, 2],
+  ] as const) {
+    const add = await f.run(["add", id, "--title", "글", "--kind", "post", "--preview", f.preview, "--run", "R"], { ORCH_DIR: undefined }, repo)
+    assert.equal(add.code, 0, add.err)
+    assert.deepEqual(await f.compare(id, version), { canApprove: true, kind: "new", after: "내용" })
+  }
+})
+
+test("작업 폴더를 옮겨도 열린 사본을 지키고 수정본에서 직전 글을 읽는다", async (t) => {
+  const f = fixture()
+  t.after(f.clean)
+  const text = (body: string) => marked('<script type="text/markdown" id="src">' + body + "</script>")
+  writeFileSync(f.preview, text("처음"))
+  assert.equal((await f.add("separate")).code, 0)
+  const file = f.read()
+  const moved = join(f.root, ".foreman")
+  renameSync(join(f.root, ".orch"), moved)
+  mkdirSync(join(moved, "store-gate"), { recursive: true })
+  writeFileSync(join(moved, FOLDER_MARK), "{}")
+  const host = { now: Date.now() + (FOLDER_DAYS + 2) * 86400000, graceMs: PREVIEW_GRACE_MS, folderDays: FOLDER_DAYS }
+  const candidates = previewCandidates(join(moved, "previews"), file.entries, new Map(), new Set(), host).candidates
+  assert.ok(!candidates.some((c) => c.rel === "separate"))
+  assert.deepEqual(await f.compare("separate", 1), { canApprove: true, kind: "new", after: "처음" })
+  const preview = join(moved, "previews/demo/preview.html")
+  writeFileSync(preview, text("고침"))
+  const add = await f.run(["add", "separate", "--title", "글", "--kind", "post", "--preview", preview, "--run", "R", "--replace"], { ORCH_DIR: undefined })
+  assert.equal(add.code, 0, add.err)
+  assert.deepEqual(await f.compare("separate", 2), { canApprove: true, kind: "revision", before: "처음", after: "고침" })
 })
