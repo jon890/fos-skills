@@ -1,3 +1,5 @@
+import { onSend } from "../pr/guarded-port.ts"
+import { WriteHeld } from "../queue/protection.ts"
 import { localPreflight } from "../pr/guarded-write.ts"
 // 완료한 작업은 PR 조회가 먼저다. 의도를 기록한 뒤에는 생성 응답을 잃어도 조회만 한다.
 import { isObject } from "../../core/json.ts"
@@ -108,7 +110,6 @@ function create(repo: string, row: CloudRecord) {
     "",
     `맥에서 시작 커밋 ${c.start}과 원격 작업 커밋 ${c.head}의 관계와 변경을 확인했습니다.`,
   ].join("\n")
-  localPreflight({ kind: "create", cwd: repo, repo: { host: "github.com", slug: c.slug }, branch: row.branch })
   github().pulls.create({ host: "github.com", slug: c.slug }, { head: row.branch, base: row.base!, title, body }, { cwd: repo })
 }
 
@@ -203,10 +204,23 @@ function reconcile(repo: string, id: string, now: number, deps: typeof io) {
     if (!still) return pass("PR 생성 직전 브랜치 또는 허락 변경")
     const current = cloudRecords(repo).find((r) => r.id === id)
     if (current?.state !== "running" || current.codex?.handoff) return
+    let sent = false
     try {
-      deps.create(repo, row)
-    } catch {
-      /* 요청이 도착했을 수 있으므로 다시 만들지 않는다 */
+      localPreflight({ kind: "create", cwd: repo, repo: { host: "github.com", slug: c.slug }, branch: row.branch })
+      onSend(
+        () => {
+          sent = true
+        },
+        () => deps.create(repo, row),
+      )
+    } catch (error) {
+      if (!sent && error instanceof WriteHeld) {
+        save((r) => {
+          if (r.codex!.intentAt === now) delete r.codex!.intentAt
+        })
+        return
+      }
+      // 이미 발송했으면 의도를 남겨 다음 틱도 조회만 한다.
     }
     recover()
   })

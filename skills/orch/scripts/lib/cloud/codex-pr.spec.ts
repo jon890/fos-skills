@@ -354,3 +354,15 @@ test("head 가 없는 중단 답은 원격 커밋을 대조하지 않고 인계�
   const c = row().codex!
   assert.deepEqual([c.handoff, c.remote, c.headRemote, requests], ["작업 중단", "있음", undefined, 0])
 })
+
+test("클라우드 PR을 보내기 전에 보호 판정이 보류되면 생성 기록을 남기지 않고 다음 틱에 한 번만 만든다", async () => {
+  const decision = world.github.writeDecision
+  world.github.writeDecision = () => ({ status: "확인 불가", reason: "조회 실패" })
+  await tick()
+  assert.equal(requests, 0)
+  assert.equal(row().codex.intentAt, undefined)
+  world.github.writeDecision = decision
+  await tick()
+  await tick()
+  assert.equal(requests, 1)
+})

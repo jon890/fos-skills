@@ -20,7 +20,7 @@ import { BATCH_VERSION, type Batch, type BatchMember } from "../../core/batches.
 import { judgeChecks } from "../../core/checks.ts"
 import { BATCH_PR_ASK } from "../../core/merge-readiness.ts"
 import { batchOf } from "../../core/queue-settings.ts"
-import { sameEvents } from "../../core/verification.ts"
+import { lastMerge, sameEvents } from "../../core/verification.ts"
 import { ConfigError, loadConfig } from "../../lib/config.ts"
 import { withGhRateLimitErrors } from "../../lib/github/gh.ts"
 import { stopping } from "../../lib/proc.ts"
@@ -173,6 +173,7 @@ async function openBatch(stepContext: StepContext, state: StepState, rules: Batc
 async function judged(stepContext: StepContext, state: StepState, n: string, rules: BatchRun["rules"], ask: Parameters<typeof judgeMember>[4]): Promise<MemberView> {
   try {
     const view = await new LimitWaits(stepContext, state, n).through("머지 조건을 조회", () => judgeMember(stepContext, state, n, rules.policy, ask))
+    if (!view.merged && lastMerge(view.events ?? [], view.pr)?.step === "attempt") return { ...view, blocks: ["앞 머지 요청의 접수를 확인 중이다"], worker: null }
     const hold = view.pull && !view.merged ? candidateHold(view.pr, view.pull.ph, rules.ref) : null
     return hold ? { ...view, blocks: [hold], worker: null } : view
   } catch (error) {
@@ -794,7 +795,10 @@ function mergeTogether(state: StepState, run: BatchRun, pull: Pr, views: readonl
       const lockNext = (locked: Verification[]): MergeOutput | null => {
         const view = sorted[locked.length]
         if (!view) return merge(locked)
-        return withVerificationLock(run.repo, view.pull?.branch ?? "", (one) => (sameEvents(one.events, view.events) ? lockNext([...locked, one]) : null))
+        return withVerificationLock(run.repo, view.pull?.branch ?? "", (one) => {
+          if (lastMerge(one.events ?? [], view.pr)?.step === "attempt") throw new WriteHeld(`#${view.pr} 앞 머지 요청의 접수를 확인 중이다`)
+          return sameEvents(one.events, view.events) ? lockNext([...locked, one]) : null
+        })
       }
       return lockNext([])
     })

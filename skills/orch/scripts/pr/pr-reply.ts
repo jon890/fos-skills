@@ -20,7 +20,8 @@
 
 import { fingerprint } from "../lib/pr/guarded-port.ts"
 import { guarded, protectedRuntime, type WriteRuntime } from "../lib/pr/guarded-write.ts"
-import { checkBodies, loadMap, replyAsReview, type Gh } from "../../../pr-review/scripts/review_reply.ts"
+import { resolveHost } from "../../../pr-review/scripts/gh_host.ts"
+import { MapError, checkBodies, loadMap, replyAsReview, type Gh } from "../../../pr-review/scripts/review_reply.ts"
 import { outside } from "../lib/github/outside.ts"
 import { github } from "../lib/github/port.ts"
 import { apiTarget } from "../lib/github/gh.ts"
@@ -112,27 +113,25 @@ export function rateLimitWaitSeconds(k: number): number {
 
 const realDeps: ReplyDeps = {
   runBatch: ([, ...args], input) => {
-    const got = github().repos.info(null, "url", { cwd: process.cwd(), cache: false })
-    const repo = got.ok ? apiTarget(String((got.value as { url?: string })?.url ?? "")) : null
-    if (!repo) return { status: 3, stderr: "회신 대상 저장소를 확인하지 못했다\n" }
     let stderr = ""
     let rejected: string | undefined
-    const review: Gh = (argv) => {
-      const r = outside().reviewRequest(repo.host, argv)
-      // 회신 엔진은 실패를 직접 출력한다. 첫 실패가 한도 거절일 때만 바깥 루프가 재시도한다.
-      if (r.code !== 0 && rejected === undefined) rejected = r.timedOut ? "" : r.stderr || r.stdout
-      return [r.code, r.stdout, r.stderr]
-    }
     const status = protectedReply(
-      {
-        repo,
-        report: (line) => {
-          stderr += line + "\n"
-        },
-        review,
-      },
       args,
       input,
+      (line) => {
+        stderr += line + "\n"
+      },
+      (slug) => {
+        const repo = replyRepo(slug)
+        if (!repo) return null
+        const review: Gh = (argv) => {
+          const r = outside().reviewRequest(repo.host, argv)
+          // 회신 엔진은 실패를 직접 출력한다. 첫 실패가 한도 거절일 때만 바깥 루프가 재시도한다.
+          if (r.code !== 0 && rejected === undefined) rejected = r.timedOut ? "" : r.stderr || r.stdout
+          return [r.code, r.stdout, r.stderr]
+        }
+        return { repo, review }
+      },
     )
     return { status, stderr: rejected && rateLimitOutput(rejected) ? rejected : stderr }
   },
@@ -141,16 +140,33 @@ const realDeps: ReplyDeps = {
   writeErr: (text) => process.stderr.write(text),
 }
 
-// 별도 스크립트를 띄우면 요청 사이에 보호를 재검사할 수 없어 같은 회신 엔진에 중개 통로를 넘긴다.
-function protectedReply(runtime: Pick<WriteRuntime, "repo" | "report" | "review">, args: string[], input: string | undefined): number {
+function replyRepo(slug?: string) {
+  if (slug) {
+    const [owner, name] = slug.split("/")
+    return { host: resolveHost(owner, name), slug }
+  }
+  const got = github().repos.info(null, "url", { cwd: process.cwd(), cache: false })
+  return got.ok ? apiTarget(String((got.value as { url?: string })?.url ?? "")) : null
+}
+
+// 입력 오류를 먼저 알리고, 스레드 조회와 쓰기에 같은 저장소를 사용한다.
+function protectedReply(args: string[], input: string | undefined, report: WriteRuntime["report"], target: (slug?: string) => Pick<WriteRuntime, "repo" | "review"> | null): number {
   const value = (name: string) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined)
-  const { repo } = runtime
   const number = Number(value("--pr"))
-  const api = runtime.review
-  if (!api || (value("--repo") ?? repo.slug).toLowerCase() !== repo.slug.toLowerCase()) return 3
   try {
     const entries = loadMap(args.at(-1)!, () => input ?? "")
-    if (checkBodies(entries).length) return 3
+    const hits = checkBodies(entries)
+    if (hits.length) {
+      report(hits.join("\n") + "\n의도한 참조면 백틱으로 감싸고, 아니면 평문으로 바꾼다. 아무것도 달지 않았다")
+      return 3
+    }
+    const slug = value("--repo")
+    const selected = target(slug)
+    if (!selected?.review || (slug && slug.toLowerCase() !== selected.repo.slug.toLowerCase())) {
+      report("회신 대상 저장소를 확인하지 못했다")
+      return 3
+    }
+    const { repo, review: api } = selected
     const call: Gh = (argv) => {
       const query = argv
         .find((a) => a.startsWith("query="))
@@ -169,7 +185,11 @@ function protectedReply(runtime: Pick<WriteRuntime, "repo" | "report" | "review"
     }
     return replyAsReview(call, entries, { host: repo.host, repo: repo.slug, pr: number, dryRun: args.includes("--dry-run"), noFix: args.includes("--no-fix"), fixCommit: value("--fix-commit") })
   } catch (error) {
-    runtime.report(String(error))
+    if (error instanceof MapError) {
+      report("orch pr reply: " + error.message)
+      return 2
+    }
+    report(String(error))
     return 1
   }
 }
@@ -196,7 +216,13 @@ export function main(argv: string[], script = THREADS_SCRIPT, deps: ReplyDeps = 
   const pr = args[args.indexOf("--pr") + 1]
   const input = args.at(-1) === "-" ? deps.readStdin() : undefined
   const runtime = protectedRuntime()
-  if (runtime) return protectedReply(runtime, args, input)
+  if (runtime)
+    return protectedReply(
+      args,
+      input,
+      (line) => runtime.report(line),
+      () => runtime,
+    )
   for (let retry = 0; ; retry++) {
     const done = deps.runBatch([script, ...args], input)
     if (done.stderr) deps.writeErr(done.stderr)

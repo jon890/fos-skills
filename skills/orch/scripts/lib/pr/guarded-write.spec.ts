@@ -500,3 +500,67 @@ test("일반 회신의 조회가 명시적으로 한도에 걸리면 같은 입�
   assert.equal(calls, 2)
   assert.deepEqual(waits, [60000])
 })
+
+test("단건 머지의 응답을 잃고 묶음을 만들면 미결 PR만 빼고 머지한다", async (t) => {
+  const { w } = world(t)
+  w.enter = (work) => work()
+  w.github.state.rest["repos/" + repo.slug] = { default_branch: "main", allow_merge_commit: true, permissions: { push: true }, full_name: repo.slug }
+  w.pr(1).statusCheckRollup = PASSED
+  w.github.failNext("pulls.merge", { kind: "exit", stderr: "Post graphql: EOF" })
+  await w.run("1")
+  assert.equal(w.calls("pulls.merge").length, 1)
+  w.pr(1).statusCheckRollup = []
+  const result = await w.run("--batch", "1", "2", "3")
+  assert.equal(w.pr(1).state, "OPEN", result.text)
+  assert.equal(w.pr(2).state, "MERGED", result.text)
+  assert.equal(w.pr(3).state, "MERGED")
+})
+
+test("일반 회신에서 저장소를 지정하면 현재 체크아웃 밖의 대상 호스트에서 스레드를 읽는다", (t) => {
+  const { w } = world(t)
+  const file = join(w.dir, "target-map.json")
+  writeFileSync(file, JSON.stringify({ T1: "수정했습니다." }))
+  const hosts: string[] = []
+  const previous = process.env.GH_HOST
+  process.env.GH_HOST = "git.example.com"
+  try {
+    const status = withGitHub(w.github, () =>
+      withOutside(
+        {
+          reviewRequest: (host, args) => {
+            hosts.push(host)
+            const q = args.find((a) => a.startsWith("query=")) ?? ""
+            const node = q.includes("pullRequest {")
+              ? { pullRequest: { id: "pr", number: 1, url: "https://git.example.com/other/project/pull/1" }, comments: { nodes: [], pageInfo: { hasPreviousPage: false } } }
+              : { reviews: { nodes: [] } }
+            return { code: 0, stdout: JSON.stringify({ data: { node } }), stderr: "", timedOut: false }
+          },
+        },
+        () => reply(["--repo", "other/project", "--pr", "1", "--dry-run", file]),
+      ),
+    )
+    assert.equal(status, 0)
+    assert.ok(hosts.length && hosts.every((h) => h === "git.example.com"))
+  } finally {
+    if (previous === undefined) delete process.env.GH_HOST
+    else process.env.GH_HOST = previous
+  }
+})
+
+test("회신 파일 오류는 사용법 오류로, 본문 참조는 해당 줄과 함께 저장소 조회 전에 알린다", (t) => {
+  const { w, state, runtime, run } = world(t)
+  const file = join(w.dir, "malformed-map.json")
+  const messages: string[] = []
+  runtime.review = () => {
+    throw Error("입력 검증 전 요청")
+  }
+  runtime.report = (line) => messages.push(line)
+  const submit = () => run(() => reply(["--pr", "1", file]))
+  assert.equal(submit(), 2)
+  writeFileSync(file, "{")
+  assert.equal(submit(), 2)
+  writeFileSync(file, JSON.stringify({ T1: "참조 #123" }))
+  assert.equal(submit(), 3)
+  assert.match(messages.join(" "), /T1.*1/)
+  assert.equal(state.observed, 0)
+})
