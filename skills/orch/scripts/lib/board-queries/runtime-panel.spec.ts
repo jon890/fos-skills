@@ -187,7 +187,21 @@ test("기존 창처럼 승인과 겹치는 직접 단계는 한 번만 보이고
   assert.ok((await runView()).attention.some((row) => row.label === "직접 할 일" && row.detail === "로그인하기" && row.tone === "warning"))
 
   waiting = false
+  const prLine = async (progress?: { status: string; text: string }) => {
+    const row = { id: "r2", number: 2, name: "등록", status: "작업 중", prs: [], after: [], requirements: [], progress }
+    const assigned = { id: "task", title: "신청", status: "doing", "pr-rows": [row], workers: [{ role: "impl", worktree: "담당", status: "working", "pr-row": "r2" }] }
+    writeFileSync(file, JSON.stringify({ items: [assigned] }))
+    return (await runView()).history[0].detail.split("\n").find((line) => line.includes("PR2 등록"))
+  }
+  const note = { text: "테스트 작성", status: "작업 중" }
+  assert.match(await prLine(), /PR2 등록 · 작업 중$/)
+  assert.match(await prLine(note), /PR2 등록 · 테스트 작성 작업 중$/)
+  waiting = true
+  assert.match(await prLine(note), /테스트 작성.*답 기다림$/)
+  waiting = false
   writeFileSync(join(root, ".orch/state/approvals.json"), "{")
+  assert.doesNotMatch(await prLine(note), /작업 중|답 기다림/)
+  writeFileSync(file, JSON.stringify({ items }))
   const partial = await runView()
   assert.ok(partial.history.some((row) => row.title === "작업" && !row.detail?.includes("작업 중")))
   assert.ok(partial.history.some((row) => row.title === "#7 검사"))

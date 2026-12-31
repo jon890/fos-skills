@@ -205,7 +205,7 @@ export async function boardView(
             return {
               text: show(rowPaneText(visible)),
               state: row.status === "머지됨" ? "done" : row.status === "차례 전" ? "todo" : "now",
-              activity: row.status === "작업 중" && status === "working" ? undefined : status,
+              activity: row.status === "작업 중" && status === "working" && row.progress?.status !== row.status ? undefined : status,
             }
           })
           lines.splice(prRowsAfter(steps) + 1, 0, ...planned)
