@@ -12,6 +12,6 @@ export type Action =
   | { verb: "sync"; input: Ref & { id: string } }
   | { verb: "retry"; input: Ref & { id: string; delivery: string } }
 export type Command = Action | { verb: "status" | "cancel"; id: string }
-export type Outcome = "failed" | "running" | "saved" | "consent" | "agent" | "invalid" | "conflict" | "closed" | "uncertain" | SelectionError
+export type Outcome = "openFailed" | "failed" | "running" | "saved" | "consent" | "agent" | "invalid" | "conflict" | "closed" | "uncertain" | SelectionError
 
 export type Answer = { ok: true; version: string; next: string | null; text: string } | { ok: false; kind: SelectionError }

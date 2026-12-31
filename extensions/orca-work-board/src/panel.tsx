@@ -22,6 +22,7 @@ const messages: Record<Outcome, string> = {
   invalid: "입력 내용과 길이를 확인하세요.",
   conflict: "먼저 보낸 내용이 있습니다. 내역을 확인하세요.",
   closed: "질문이 닫혔거나 반장이 바뀌었습니다.",
+  openFailed: "메인 열기를 완료하지 못해 작업을 등록하지 않았습니다. 열린 메인을 확인하고 다시 요청하세요.",
   uncertain: "전달 여부를 확인 중입니다. 내역을 다시 확인하세요.",
   consent: "메인을 열고 이 요청을 보낼까요?",
   agent: "메인을 열 에이전트를 선택하세요.",

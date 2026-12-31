@@ -32,6 +32,7 @@ function fixture(t: TestContext, main = true) {
       assert.ok(input.beforeLaunch?.())
       env.opens++
       assert.equal(input.repo, root)
+      if (env.outcome === "open-failed") return { code: 1, lines: ["MAIN-OPEN-FAIL 거절"] }
       if (env.outcome === "unknown") return { code: 1, lines: [] }
       if (env.outcome === "agent" && !input.options.agent) return { code: 2, lines: [] }
       env.runs = ["first"]
@@ -308,5 +309,21 @@ test("창 명령을 새로 불러도 같은 저장소와 메인에서만 접수�
     const after = await paneCommand(root, { verb: "read", run: "" }, inspect)
     assert.ok(after.ok && "history" in after)
     assert.equal(after.history[0].id, input.id)
+  })
+})
+
+test("메인 열기가 거절되면 등록 전 실패를 알리고 다시 동의한 요청만 접수한다", async (t) => {
+  const { root, env, api, select, sandbox } = fixture(t, false)
+  await sandbox(async () => {
+    const input = await select()
+    env.outcome = "open-failed"
+    await api.send(input)
+    assert.deepEqual(await api.decide(input.id, true), { ok: false, kind: "openFailed" })
+    assert.deepEqual(panelRequests(root), [])
+    assert.equal(env.sends, 0)
+    env.outcome = "ok"
+    assert.deepEqual(await api.send(input), { ok: false, kind: "consent" })
+    assert.ok((await api.decide(input.id, true)).ok)
+    assert.equal(env.sends, 1)
   })
 })

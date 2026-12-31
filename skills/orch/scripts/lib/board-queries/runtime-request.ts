@@ -12,7 +12,7 @@ import type { runtimeRepos } from "./runtime-repos.ts"
 type Repos = ReturnType<typeof runtimeRepos>
 type Ref = Pick<Submission, "key" | "version">
 type Open = (input: Parameters<typeof ensureMain>[0]) => ReturnType<typeof ensureMain> | Promise<ReturnType<typeof ensureMain>>
-type Failure = { ok: false; kind: SelectionError | "invalid" | "conflict" | "consent" | "declined" | "agent" | "uncertain" }
+type Failure = { ok: false; kind: SelectionError | "invalid" | "conflict" | "consent" | "declined" | "agent" | "openFailed" }
 type Result = Failure | { ok: true; receipt: ReturnType<typeof receipt> }
 
 function receipt(r: RequestRecord) {
@@ -112,7 +112,8 @@ export function runtimeRequests(repos: Repos, open: Open = ensureMain, inspect: 
           waiting.set(id, input)
           return { ok: false, kind: "agent" }
         }
-        return { ok: false, kind: "uncertain" }
+        // 탭이 열렸는지 불분명해도 여기서 끝나면 요청 등록은 시작하지 않았다.
+        return { ok: false, kind: "openFailed" }
       }
       if (opened.via) return { ok: false, kind: "changed" }
       main = opened.main.run
