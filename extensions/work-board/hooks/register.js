@@ -2083,11 +2083,9 @@ async function loadMotionSetting($) {
   }
 }
 
-let polling = false
-
-function startPolling($) {
-  if (polling || approvalSelf.worker === true) return
-  polling = true
+function startPolling($, session) {
+  if (session.polling || approvalSelf.worker === true) return
+  session.polling = true
   $.clock.every(FILE_MS, () => loadFile($))
   $.clock.every(FILE_MS, () => loadInstalledNewer($))
   $.clock.every(FILE_MS, () => loadApprovals($))
@@ -2100,6 +2098,8 @@ function startPolling($) {
 }
 
 export function register(on) {
+  const session = { polling: false }
+
   on("session.start", async ($, e, next) => {
     await loadMotionSetting($)
     try {
@@ -2113,7 +2113,7 @@ export function register(on) {
     await loadSummary($)
     if (approvalSelf.worker !== true) {
       networkPoll.input(await $.clock.now())
-      startPolling($)
+      startPolling($, session)
       loadLive($)
       void loadInstall($).then(() => {
         $.clock.after(1000, () => loadInstalledNewer($))
@@ -2128,7 +2128,7 @@ export function register(on) {
     resetPane()
     paneOpen = true
     if (!approvalSelf.known) await loadApprovalSelf($, false)
-    startPolling($)
+    startPolling($, session)
     folded.clear()
     await loadMotionSetting($)
     await loadFile($)
