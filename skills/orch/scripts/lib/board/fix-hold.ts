@@ -1,3 +1,4 @@
+import { localPreflight } from "../pr/guarded-write.ts"
 import { randomUUID } from "node:crypto"
 import { batchOf } from "../../core/queue-settings.ts"
 import { loadConfig } from "../config.ts"
@@ -38,6 +39,7 @@ function openPr(repo: string, pr: string) {
 }
 
 function setDraft(repo: string, target: RepoRef, pr: string, draft: boolean): void {
+  localPreflight({ cwd: repo, repo: target, number: Number(pr), kind: draft ? "draft" : "ready" })
   const changed = github().pulls.setDraft(target, pr, draft, { cwd: repo })
   if (!changed.ok) throw new Error(failureText(changed.failure))
 }
@@ -69,6 +71,7 @@ export function holdForFix(repo: string, pr: string, dispatch: string, takeOver:
     if (previous && previous.dispatch !== dispatch && !takeOver) {
       throw new Error(`PR #${pr} 에 다른 worker 가 맡은 수정 요청이 있다. 담당을 바꾸려면 --take-over 를 쓴다`)
     }
+    localPreflight({ cwd: repo, repo: remote.target, number: Number(pr), oid: remote.head, kind: "draft" })
     const batches = leaveBatches(repo, { url: remote.url, number: Number(pr) }, "수정 요청을 받았다. 고친 뒤 다시 묶는다")
     if (!previous && remote.draft && !batching(repo, batches)) return false
     // 다시 요청하거나 담당을 넘길 때도 처음 요청의 표시를 그대로 둔다. 그 사이 누가 Ready 로 바꿨으면 여기서 Draft 로 바꾼 PR 이다

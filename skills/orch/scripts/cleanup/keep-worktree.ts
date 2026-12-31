@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { localPreflight } from "../lib/pr/guarded-write.ts"
 // 정리에서 남길 워크트리를 이유와 함께 표시한다. 표시는 git worktree lock 이라 git 도 삭제를 거부한다.
 // 다른 도구가 건 lock 도 표시로 본다. 표시한 워크트리는 루프 정리, cleanup worktree, cleanup discard 가 모두 남긴다.
 //
@@ -121,6 +122,7 @@ function keepRemote(n: number, from: string, notMain: string | undefined, mark: 
       if (last.body !== first.body || last.tip !== first.tip || last.name !== first.name || last.ref.host !== first.ref.host || last.ref.slug !== first.ref.slug) {
         throw new Error("확인하는 사이 PR 이 바뀌었다. 지금 본문을 확인하고 다시 실행한다")
       }
+      localPreflight({ kind: "body", cwd: repo, repo: last.ref, number: n })
       const done = jsonResult(github().pulls.edit(last.ref, n, { body }, { cwd: repo }))
       if (!done.ok) throw new Error(done.error)
     })

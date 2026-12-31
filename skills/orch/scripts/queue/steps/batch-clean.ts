@@ -1,6 +1,7 @@
 // 쓰지 않을 묶음 PR 을 치운다. CI 를 취소하고 PR 을 닫은 뒤 임시 브랜치를 지운다. 머지한 묶음 PR 은 임시 브랜치만 지운다.
 // 하나씩 마칠 때마다 기록의 cleanup 에 적는다. 마치지 못한 일은 남기고 다음에 도는 머지 큐가 다시 한다(steps/batch-after.ts).
 
+import { localPreflight } from "../../lib/pr/guarded-write.ts"
 import { WriteHeld } from "../../lib/queue/protection.ts"
 import type { Batch, BatchPull } from "../../core/batches.schema.ts"
 import { parseHeadRuns } from "../../core/checks.ts"
@@ -24,12 +25,13 @@ export function retired(batch: Batch): Batch {
 }
 
 // 이미 끝난 실행을 취소하면 GitHub 는 409 로 답한다. 실행 목록을 읽지 못했거나 하나라도 취소하지 못하면 이유를 준다
-function cancelRuns(ref: RepoRef, cwd: string, head: string): string | null {
-  const read = github().checks.headRuns(ref, head, { cwd, refresh: true })
+function cancelRuns(ref: RepoRef, cwd: string, pull: BatchPull): string | null {
+  const read = github().checks.headRuns(ref, pull.head, { cwd, refresh: true })
   if (!read.ok) return why(read.failure)
   const runs = parseHeadRuns(read.value)
   if (!runs) return "실행 목록의 꼴을 읽지 못했다"
   for (const run of runs.filter((one) => one.status !== "completed")) {
+    localPreflight({ cwd, repo: ref, kind: "cancel", branch: pull.branch, oid: pull.head, number: pull.pr ?? undefined, run: String(run.id) })
     const done = github().checks.cancelRun(ref, run.id, { cwd })
     if (!done.ok && !/\b409\b/.test(done.failure.stderr)) return why(done.failure)
   }
@@ -46,13 +48,16 @@ function closePull(ref: RepoRef, cwd: string, pull: BatchPull): string | null {
     numbers = (found.value as { number: number }[]).map((one) => one.number)
   }
   for (const n of numbers) {
+    localPreflight({ cwd, repo: ref, kind: "close", branch: pull.branch, oid: pull.head, number: n })
     const done = github().pulls.close(ref, n, { cwd })
     if (!done.ok) return why(done.failure)
   }
   return null
 }
 
-function deleteBranch(ref: RepoRef, cwd: string, branch: string): string | null {
+function deleteBranch(ref: RepoRef, cwd: string, pull: BatchPull): string | null {
+  const { branch } = pull
+  localPreflight({ cwd, repo: ref, kind: "delete", branch, number: pull.pr ?? undefined, oid: pull.head })
   const done = github().repos.deleteBatchBranch(ref, branch, { cwd })
   if (done.ok) return null
   // 저장소가 머지하며 스스로 지웠거나 앞 큐가 지운 뒤 적지 못하고 꺼졌다
@@ -65,9 +70,9 @@ export function cleanPulls(state: StepState, id: string, ref: RepoRef): void {
   const cwd = state.repoDir
   for (const pull of readRecord(cwd, id).past.filter((one) => !pullCleaned(one))) {
     const steps: [keyof BatchPull["cleanup"], string, () => string | null][] = [
-      ["ciCancelledAt", "CI 를 취소하지", () => cancelRuns(ref, cwd, pull.head)],
+      ["ciCancelledAt", "CI 를 취소하지", () => cancelRuns(ref, cwd, pull)],
       ["closedAt", "PR 을 닫지", () => closePull(ref, cwd, pull)],
-      ["branchDeletedAt", "임시 브랜치를 지우지", () => deleteBranch(ref, cwd, pull.branch)],
+      ["branchDeletedAt", "임시 브랜치를 지우지", () => deleteBranch(ref, cwd, pull)],
     ]
     let left = false
     for (const [key, what, act] of pull.merged ? steps.slice(2) : steps) {

@@ -1,3 +1,5 @@
+import { WriteHeld } from "../queue/protection.ts"
+import { apiTarget } from "../github/gh.ts"
 // 열린 PR 의 충돌 찾기, PR 하나의 처리, (PR, PR HEAD, 충돌 파일) 마다 한 번 알린 기록의 한 벌이다.
 // 사용처: notify-conflicts.ts(머지 직후 한 번 보기), orch-loop.ts(틱의 마지막 단계). PR HEAD 받기(fetchPrHead)와
 // 충돌 판정은 lib/git.ts 의 conflicts(merge-tree) 한 벌이다.
@@ -347,8 +349,17 @@ export async function resolveConflict(args: {
       return batch ? batch.reason : (local = localWorkHold(repo, pr.headRefName, pr.headRefOid))
     }
     const held = holdPush()
-    const merged: ContractMerge =
-      held === null ? await mergeContracts(repo, { number, branch: pr.headRefName, head: pr.headRefOid, base, baseSha }, contracts, holdPush) : { kind: "failed", reason: held, output: "" }
+    let merged: ContractMerge
+    try {
+      merged =
+        held === null
+          ? await mergeContracts(repo, { ref: apiTarget(pr.url ?? "") ?? undefined, number, branch: pr.headRefName, head: pr.headRefOid, base, baseSha }, contracts, holdPush)
+          : { kind: "failed", reason: held, output: "" }
+    } catch (error) {
+      if (!(error instanceof WriteHeld)) throw error
+      out(`CONTRACT-MERGE-HOLD ${number} ${error.message}`)
+      return { kind: "skip" }
+    }
     if (merged.kind === "pushed") {
       out(`CONTRACT-MERGED ${number} ${merged.head.slice(0, 8)}`)
       if (merged.output) out(`  ${merged.output.replaceAll("\n", "\n  ")}`)

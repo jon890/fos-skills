@@ -1,7 +1,8 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import { createHash } from "node:crypto"
 import { reviewOnlyLabel } from "../../core/review-only.ts"
-import { guardedGroup, guarded, protectedRuntime, preflight, inWriteScope, type Write, type WriteRuntime } from "./guarded-write.ts"
+import { apiTarget } from "../github/gh.ts"
+import { candidateHold, guardedGroup, guarded, protectedRuntime, preflight, inWriteScope, type Write, type WriteRuntime } from "./guarded-write.ts"
 import { requireKnown } from "../queue/protection.ts"
 import { github, withGitHub, type GitHub, type Got } from "../github/port.ts"
 
@@ -71,9 +72,16 @@ export function withProtectedWrites<T>(runtime: WriteRuntime, work: () => T) {
 }
 
 // 별도 프로세스는 현재 호출 범위를 물려받지 않는다. 보호 경로에서는 수신 측도 검사하는 실행기만 쓴다.
-export function launchProtectedQueue(prs: readonly { number: number; head: string }[], args: string[], fd: number) {
+export function launchProtectedQueue(prs: readonly { number: number; head: string; url?: string }[], args: string[], fd: number) {
   const runtime = protectedRuntime()
-  if (!runtime) return null
+  if (!runtime) {
+    for (const pr of prs) {
+      const repo = apiTarget(pr.url ?? "")
+      const error = repo ? candidateHold(pr.number, pr.head, repo) : "자동 큐의 대상 저장소를 확인하지 못했다"
+      if (error) return { ok: false as const, error }
+    }
+    return null
+  }
   const launch = runtime.launch
   if (!launch) return { ok: false as const, error: "격리된 머지 큐 실행기를 확인하지 못했다" }
   const detail = fingerprint(args)

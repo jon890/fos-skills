@@ -1,3 +1,4 @@
+import { localPreflight } from "../pr/guarded-write.ts"
 // 루프와 머지 전 검사가 같은 HEAD 를 동시에 보더라도 댓글 확인과 등록을 한 번씩 한다.
 import { createHash } from "node:crypto"
 import { DEFAULT_REVIEW_MAX_ROUNDS, type TrustedReviewBot } from "../../core/auto-merge.ts"
@@ -117,6 +118,7 @@ export function requestBotReview(
         // 댓글 조회가 늦어도 같은 한도 댓글에는 재개 요청을 한 번만 올린다
         if (local[0] === head && local.includes(resumeLine)) return { kind: "already", reason: "한도 해제 뒤 이미 다시 요청했다" }
         const body = [bot.requestComment, "", marker, resumeLine].join("\n")
+        localPreflight({ kind: "comment", cwd: repo, repo: target, number: Number(target.number), oid: head })
         const done = github().pulls.comment(target, target.number, body, { cwd: repo })
         if (!done.ok) return { kind: "failed", reason: `리뷰 요청 댓글 등록 실패: ${oneLine(done.failure.stderr || done.failure.stdout)}` }
         saveText(file, `${head}\n${resumeLine}`)
@@ -143,6 +145,7 @@ export function requestBotReview(
       if (!heads && rereviewNotNeeded(data, bots)) return { kind: "skip", reason: "앞 영수증 뒤로 다시 확인할 지적이 없다" }
       const detail = requested ? retryLine : failure ? baselineLine : undefined
       const body = [bot.requestComment, "", marker, ...(detail ? [detail] : [])].join("\n")
+      localPreflight({ kind: "comment", cwd: repo, repo: target, number: Number(target.number), oid: head })
       const done = github().pulls.comment(target, target.number, body, { cwd: repo })
       if (!done.ok) return { kind: "failed", reason: `리뷰 요청 댓글 등록 실패: ${oneLine(done.failure.stderr || done.failure.stdout)}` }
       saveText(file, detail ? `${head}\n${detail}` : head)

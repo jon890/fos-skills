@@ -1,3 +1,5 @@
+import { github, withGitHub } from "../lib/github/port.ts"
+import { MemoryGitHub } from "../../tests/fixtures/github-memory-model.ts"
 // orch ci log 의 순수 함수와 진입점. 진입점은 가짜 gh 와 git 메모리 가짜의 임시 저장소로, 테스트 프로세스 안에서 main 을 부른다(tests/helpers/queue-world.ts).
 // 계약은 docs/features/merge/orch-ci-log/spec.md 와 design.md 다.
 import assert from "node:assert/strict"
@@ -270,7 +272,7 @@ function entrySetup(t: { after(fn: () => void): void }, { ignoreOrch = true } = 
   setState({})
   const run = async (args: string[], cwd = repo, entry = ENTRY) => {
     const done = await callIn(
-      () => entry(args),
+      () => withGitHub({ ...github(), writeDecision: new MemoryGitHub().writeDecision }, () => entry(args)),
       {
         ...process.env,
         GH: "gh",

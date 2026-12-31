@@ -246,7 +246,6 @@ async function botPrStep(ctx: StepContext, others: OtherPr[], state: BotPrState,
     else if (notify(ctx, "BOT-PR-HELD", d.row.number, text)) known.at = iso()
   }
   const fresh = passed.filter(unbatched).filter(({ row }) => {
-    if (!protectedRuntime()) return true
     const repo = apiTarget(row.url)
     const hold = repo ? candidateHold(row.number, row.head, repo) : "봇 PR 주소를 확인하지 못했다"
     if (hold) protectedRuntime()?.report(hold)

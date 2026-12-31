@@ -1566,3 +1566,22 @@ test("받은 요청 기록이 없거나 답을 받지 않으면 답했다고 적
     assert.deepEqual(replyAll(repo, "run_main", AT).lines, ["KNOWLEDGE-PUBLIC-REPLY R7 1"])
     assert.equal(replied(), true)
   }))
+
+test("공개 지식 PR의 합치기 커밋을 만든 뒤 보호가 켜지면 원격 브랜치와 본문을 보존한다", async () => {
+  const base = fake.commit({})
+  fake.remote.main = base
+  const key = await approved([cand("a", "Codex 리뷰 설정")], base)
+  publishOne(place(), key)
+  const first = readStore(repo).bundles[key].publish!
+  const moved = fake.commit({ "README.md": fake.doc("새 내용") }, [base], "docs: 다른 변경")
+  fake.remote.main = moved
+  requestBaseMerge(repo, first.branch)
+  draftAll(ctx(), { ok: true, commit: moved, branch: "main", files: [] }, [])
+  gh.onCall("pulls.viewJson", gh.calls.filter((c) => c.method === "pulls.viewJson").length + 1, (s) => {
+    s.prs[String(first.pr)].labels = [{ name: "orch:review-only" }]
+  })
+  const r = publishOne(place(), key)
+  assert.equal(fake.remote[first.branch], first.commit, r.lines.join("\n"))
+  assert.equal(gh.calls.filter((c) => c.method === "pulls.edit").length, 0)
+  assert.match(r.lines.join("\n"), /보호/)
+})

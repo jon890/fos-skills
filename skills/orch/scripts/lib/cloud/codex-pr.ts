@@ -1,3 +1,4 @@
+import { localPreflight } from "../pr/guarded-write.ts"
 // 완료한 작업은 PR 조회가 먼저다. 의도를 기록한 뒤에는 생성 응답을 잃어도 조회만 한다.
 import { isObject } from "../../core/json.ts"
 import { repoIdentity } from "../distribution/multi-mac-policy.ts"
@@ -107,6 +108,7 @@ function create(repo: string, row: CloudRecord) {
     "",
     `맥에서 시작 커밋 ${c.start}과 원격 작업 커밋 ${c.head}의 관계와 변경을 확인했습니다.`,
   ].join("\n")
+  localPreflight({ kind: "create", cwd: repo, repo: { host: "github.com", slug: c.slug }, branch: row.branch })
   github().pulls.create({ host: "github.com", slug: c.slug }, { head: row.branch, base: row.base!, title, body }, { cwd: repo })
 }
 

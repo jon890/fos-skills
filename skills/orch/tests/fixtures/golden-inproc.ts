@@ -1,3 +1,5 @@
+import { github, withGitHub } from '../../scripts/lib/github/port.ts'
+import { MemoryGitHub } from './github-memory-model.ts'
 // 고정 입력 기록의 실행 갈래. 명령의 main(argv, runner) 을 테스트 프로세스에서 부르고 바깥 명령 응답을 함수로 준다.
 // 자식 프로세스를 띄우지 않는다(test-speed 스펙 DECISION20). gh() 에 넘긴 (args, opts) 를 차례로 ghCalls 에 남긴다(설계 "호출 수 비교").
 // main 은 withRun(runner) 안에서 부른다. runner 를 받지 않는 명령도 바깥 명령 응답을 함수로 받는다.
@@ -115,5 +117,5 @@ function record(calls: unknown[]) {
 export async function goldenMain(script: string, args: string[], runner: Runner, ghCalls: unknown[]): Promise<number> {
   const module = (await import(pathToFileURL(script).href)) as { main: (argv: string[], run: Runner) => Promise<number> | number }
   const nested = inprocAsyncRunner(async (argv, opts) => runner(argv, opts))
-  return withGhTrace(record(ghCalls), () => withRunAsync(nested, () => module.main(args, runner)))
+  return withGitHub({...github(),writeDecision:new MemoryGitHub().writeDecision},()=>withGhTrace(record(ghCalls), () => withRunAsync(nested, () => module.main(args, runner))))
 }

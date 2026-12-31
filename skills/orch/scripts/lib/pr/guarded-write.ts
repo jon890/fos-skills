@@ -1,15 +1,18 @@
+import { github } from "../github/port.ts"
+import { isObject } from "../../core/json.ts"
 import { AsyncLocalStorage } from "node:async_hooks"
 import { isDeepStrictEqual } from "node:util"
 import { BATCH_BRANCH_PREFIX } from "../../core/batch.ts"
 import { sameBranch, sameRepo, type Repository } from "../../core/review-only.ts"
 import { readBatches } from "../queue/batch-store.ts"
 import { allow, checkGroup, checkMerge, requireKnown, WriteHeld } from "../queue/protection.ts"
-import { lookupBranch, lookupPr } from "./review-only.ts"
+import { git } from "../git.ts"
+import { branchTarget, lookupBranch, lookupPr } from "./review-only.ts"
 import { lockedJournal, owns, type Owner } from "./write-record.ts"
 import { validOid, type Attempt, type Journal, type Outcome } from "./write-record.schema.ts"
 
 type Operation = "launch" | "body" | "draft" | "ready" | "comment" | "review" | "update" | "merge" | "retarget" | "create" | "close" | "rerun" | "cancel" | "delete" | "push" | "branch"
-export type Write = { kind: Operation; repo?: Repository; number?: number; oid?: string; branch?: string; method?: string; run?: string; detail?: string }
+export type Write = { cwd?: string; base?: string; kind: Operation; repo?: Repository; number?: number; oid?: string; branch?: string; method?: string; run?: string; detail?: string }
 type Binding = { owner: Owner; id: string; assignment: string; oid: string; number?: number; base?: string; isolated: true; permitted: true; paused: false }
 // 실행기만 대상과 불변 요청 번호를 정한다. CI 실행 번호도 실제 PR과 커밋에 연결해야 한다.
 export type WriteRuntime = {
@@ -28,7 +31,14 @@ export const inWriteScope = <T>(runtime: WriteRuntime, work: () => T) => scope.r
 
 export function candidateHold(number: number, oid: string, repo?: Repository) {
   const runtime = protectedRuntime()
-  if (!runtime) return null
+  if (!runtime) {
+    try {
+      localCheck({ kind: "launch", repo, number, oid })
+      return null
+    } catch (error) {
+      return String(error)
+    }
+  }
   if (repo && !sameRepo(repo, runtime.repo)) return "저장소가 다르다"
   const p = lookupPr(runtime.cwd, { ...runtime.repo, number }, undefined, { oid, openOnly: true })
   return p.status === "꺼짐" ? null : `${p.url ?? ""} 보호 ${p.status} · ${p.reason}`
@@ -42,14 +52,63 @@ function inspect(runtime: WriteRuntime, req: Write) {
   return b
 }
 
-function check(runtime: WriteRuntime, req: Write, b: Binding) {
+function localCheck(req: Write) {
+  try {
+    return checkTarget(req)
+  } catch (error) {
+    if (error instanceof WriteHeld) throw error
+    throw new WriteHeld("변경 대상이나 쓰기 권한을 확인하지 못했다")
+  }
+}
+
+function checkTarget(req: Write) {
+  const decision = github().writeDecision?.(req)
+  if (decision) return allow(decision)
+  const { repo, branch, base, cwd = process.cwd() } = req
+  let { number, oid } = req
+  requireKnown(repo, "저장소를 확인하지 못했다")
+  const received = github().repos.rest(repo.host, `repos/${repo.slug}`, { cwd, cache: false }, false)
+  requireKnown(
+    received.ok &&
+      isObject(received.value) &&
+      typeof received.value.full_name === "string" &&
+      received.value.full_name.toLowerCase() === repo.slug.toLowerCase() &&
+      isObject(received.value.permissions) &&
+      received.value.permissions.push === true,
+    "저장소 쓰기 권한을 확인하지 못했다",
+  )
+  if (req.run) {
+    const response = github().checks.run(repo, Number(req.run), { cwd, cache: false })
+    requireKnown(response.ok && isObject(response.value) && String(response.value.id) === req.run && validOid(response.value.head_sha), "CI 실행과 커밋을 확인하지 못했다")
+    if (number === undefined && req.kind === "rerun") {
+      const pulls = response.value.pull_requests
+      requireKnown(Array.isArray(pulls) && pulls.length === 1 && isObject(pulls[0]) && typeof pulls[0].number === "number", "CI 실행의 PR을 확인하지 못했다")
+      number = pulls[0].number
+      oid = response.value.head_sha
+    }
+    requireKnown(response.value.head_sha === oid, "CI 실행의 커밋이 바뀌었다")
+  }
+  if (branch) {
+    if (req.kind === "push" || req.kind === "delete") {
+      const url = git(cwd, ["remote", "get-url", "--push", "--all", "origin"])
+      const ref = "refs/heads/" + branch
+      requireKnown(url.code === 0 && !url.stdout.trim().includes("\n") && branchTarget(cwd, url.stdout.trim(), ref, [{ head: { ...repo, ref } }]), "푸시 대상 저장소를 확인하지 못했다")
+    }
+    check({ repo, cwd }, req, { oid, number, base, owner: { head: { ...repo, ref: "refs/heads/" + branch } } })
+  } else {
+    requireKnown(number && !["merge", "update", "push", "create", "delete", "branch"].includes(req.kind))
+    allow(lookupPr(cwd, { ...repo, number }, undefined, oid ? { oid, openOnly: true } : undefined))
+  }
+}
+
+function check(runtime: Pick<WriteRuntime, "repo" | "cwd">, req: Write, b: { oid?: string; number?: number; base?: string; owner: Pick<Owner, "head"> }) {
   const { cwd, repo } = runtime
   const { oid, number, owner } = b
   const head = owner.head
   const branch = head.ref.slice(11)
   const cleanup = ["cancel", "close", "delete"].includes(req.kind)
   if (req.kind === "merge") {
-    requireKnown(number && b.base && req.method && ["merge", "squash", "rebase"].includes(req.method))
+    requireKnown(oid && number && b.base && req.method && ["merge", "squash", "rebase"].includes(req.method))
     checkMerge(cwd, repo, number, oid, req.method, b.base)
   }
   if (branch.startsWith(BATCH_BRANCH_PREFIX)) {
@@ -60,7 +119,7 @@ function check(runtime: WriteRuntime, req: Write, b: Binding) {
       .flatMap((batch) => [...batch.past, batch.current].flatMap((p) => (p?.branch === branch ? [{ batch, p }] : [])))
     requireKnown(!errors.length && matches.length === 1, "묶음 기록을 확인하지 못했다")
     const { batch, p } = matches[0]
-    requireKnown(p.head === oid && (p.pr === null || p.pr === number))
+    requireKnown(p.head === (oid ?? p.head) && (p.pr === null || p.pr === number))
     requireKnown(batch.phase !== "merging" || batch.current !== p, "묶음 머지 접수 확인 중이다")
     if (!cleanup) {
       requireKnown(batch.current === p && batch.phase === "checking")
@@ -76,7 +135,7 @@ function check(runtime: WriteRuntime, req: Write, b: Binding) {
     requireKnown(["push", "branch", "create", "delete", "cancel"].includes(req.kind))
     return null
   }
-  const p = lookupPr(cwd, { ...repo, number }, head, { oid, openOnly: !cleanup })
+  const p = lookupPr(cwd, { ...repo, number }, head, oid ? { oid, openOnly: !cleanup } : undefined)
   allow(p)
   return p.url!
 }
@@ -105,7 +164,7 @@ function observeLast(runtime: WriteRuntime, owner: Owner, journal: Journal, save
 // 재개와 분할 전에도 결과를 대조한다. PR이 열려 있다는 사실만으로는 실패를 확정할 수 없다.
 export function settled(req: Write) {
   const runtime = protectedRuntime()
-  if (!runtime) return true
+  if (!runtime) return req.kind !== "merge"
   try {
     const { owner } = inspect(runtime, req)
     return lockedJournal(owner, (journal, save) => {
@@ -124,7 +183,7 @@ export function preflight(req: Write) {
   if (runtime) {
     requireKnown(settled(req), "앞 요청의 결과를 확인하지 못했다")
     check(runtime, req, inspect(runtime, req))
-  }
+  } else localCheck(req)
 }
 
 export function guarded<T>(request: Write, send: () => T, result: (value: T) => Outcome): T {
@@ -133,7 +192,10 @@ export function guarded<T>(request: Write, send: () => T, result: (value: T) => 
 
 export function guardedGroup<T>(requests: Write[], send: () => T, result: (value: T) => Outcome): T {
   const runtime = protectedRuntime()
-  if (!runtime) return send()
+  if (!runtime) {
+    for (const req of requests) localCheck(req)
+    return send()
+  }
   const pending: { journal: Journal; save: (j: Journal) => void; row: Attempt; verify: () => void }[] = []
   // 모든 잠금과 판정을 얻기 전에는 어느 브랜치에도 발송 기록을 남기지 않는다.
   const submit = () => {
@@ -176,6 +238,7 @@ export function guardedGroup<T>(requests: Write[], send: () => T, result: (value
       const verify = () => {
         requireKnown(isDeepStrictEqual(first, snapshot(inspect(runtime, req))) && owns(owner, journal), "발송 직전 대상이나 권한이 바뀌었다")
         row.url = check(runtime, req, b)
+        requireKnown(isDeepStrictEqual(first, snapshot(inspect(runtime, req))) && owns(owner, journal), "조회 중 대상이나 권한이 바뀌었다")
       }
       const row: Attempt = {
         id,
@@ -203,4 +266,12 @@ export function guardedGroup<T>(requests: Write[], send: () => T, result: (value
 
 export function guardedGit<T extends { code: number }>(request: Write, send: () => T) {
   return guarded(request, send, (r) => (r.code === 0 ? "completed" : "unknown"))
+}
+
+export function localPreflight(req: Write) {
+  if (!protectedRuntime()) localCheck(req)
+}
+
+export function queueWrite(cwd: string, p: { apiHost: string; owner: string; repo: string; branch: string; n: string; ph: string; base: string }) {
+  return { cwd, repo: { host: p.apiHost, slug: p.owner + "/" + p.repo }, branch: p.branch, number: Number(p.n), oid: p.ph, base: p.base }
 }

@@ -12,7 +12,7 @@
 // 신호를 받으면 치우지 않고 기록을 그대로 둔 채 끝낸다. 머지를 요청한 뒤면 다음에 도는 머지 큐가 마저 하고(batch-after.ts), 그 전이면 `--batch-resume` 으로 이어 간다(batch-resume.ts).
 
 import { onSend } from "../../lib/pr/guarded-port.ts"
-import { candidateHold, protectedRuntime, settled } from "../../lib/pr/guarded-write.ts"
+import { candidateHold, localPreflight, queueWrite, settled } from "../../lib/pr/guarded-write.ts"
 import { WriteHeld } from "../../lib/queue/protection.ts"
 import { randomBytes } from "node:crypto"
 import { BATCH_MAX, pickBatch } from "../../core/batch.ts"
@@ -269,7 +269,7 @@ function settleTrouble(state: StepState, run: BatchRun, error: unknown, regroups
     leaveAll(`묶음 PR #${pull} 의 머지를 요청했지만 결과를 확인하지 못했다. 다음 머지 큐가 확인해 뒤처리를 한다`, here)
     return leaveAll(`앞 묶음의 머지 결과를 확인하지 못해 검사하지 않았다(묶음 ${run.id})`, later)
   }
-  if (error instanceof WriteHeld && protectedRuntime()) {
+  if (error instanceof WriteHeld) {
     const blocked = here.filter((n) => candidateHold(n, memberOf(batch, n).head, run.rules.ref))
     if (!blocked.length) return leaveAll(message)
     removeMembers(state, run.id, blocked, message)
@@ -306,7 +306,7 @@ async function checkGroup(stepContext: StepContext, state: StepState, run: Batch
   const members = views.map((view) => view.pr)
   let n = resumed?.n
   if (n === undefined) {
-    const branch = pushBatch(state, run.id, members, made)
+    const branch = pushBatch(state, run, members, made)
     n = String(await new LimitWaits(stepContext, state, String(members[0])).through("묶음 PR 을 열", (again) => openPull(state, run, views, branch, again)))
     out(`BATCH-PR ${run.id} #${n} 로 PR ${members.join(" ")} 를 함께 검사한다`)
     await extendFinishes(run)
@@ -781,6 +781,7 @@ function mergeTogether(state: StepState, run: BatchRun, pull: Pr, views: readonl
           called = true
           // 저장소가 squash 나 rebase 를 써도 묶음은 머지 커밋으로 머지한다. 다른 방법은 구성 PR 의 커밋을 없애 머지됨이 되지 않는다
         }
+        localPreflight({ ...queueWrite(state.repoDir, pull), kind: "merge", method: "merge" })
         const output = onSend(prepare, () => callMerge(pull.n, "merge", pull.ph))
         if (output.limited) return output
         try {

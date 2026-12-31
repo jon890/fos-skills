@@ -74,6 +74,8 @@ export type IssueRow = { url: unknown; body: unknown }
 export type RepoFile = { content?: unknown; sha?: unknown }
 
 export interface GitHub {
+  // 저장소 전체를 메모리에서 제공하는 구현은 같은 상태에서 쓰기 판정까지 할 수 있다.
+  writeDecision?(target: { number?: number; branch?: string; oid?: string; kind: string }): import("../../core/review-only.ts").Protection | undefined
   repos: {
     // base 의 저장소 규칙이 정한 필수 체크 이름. detail 이면 출력 끝 줄바꿈만 떼고 읽는다(머지 큐)
     requiredChecks(ref: RepoRef, base: string, opts?: { detail?: boolean }): Got<RequiredChecks>

@@ -21,7 +21,9 @@
 import { fingerprint } from "../lib/pr/guarded-port.ts"
 import { guarded, protectedRuntime, type WriteRuntime } from "../lib/pr/guarded-write.ts"
 import { checkBodies, loadMap, replyAsReview, type Gh } from "../../../pr-review/scripts/review_reply.ts"
-import { spawnSync } from "node:child_process"
+import { outside } from "../lib/github/outside.ts"
+import { github } from "../lib/github/port.ts"
+import { apiTarget } from "../lib/github/gh.ts"
 import { existsSync, readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -109,13 +111,27 @@ export function rateLimitWaitSeconds(k: number): number {
 }
 
 const realDeps: ReplyDeps = {
-  runBatch: (args, input) => {
-    const done = spawnSync(process.execPath, ["--disable-warning=ExperimentalWarning", ...args], {
+  runBatch: ([, ...args], input) => {
+    const got = github().repos.info(null, "url", { cwd: process.cwd(), cache: false })
+    const repo = got.ok ? apiTarget(String((got.value as { url?: string })?.url ?? "")) : null
+    if (!repo) return { status: 3, stderr: "회신 대상 저장소를 확인하지 못했다\n" }
+    let stderr = ""
+    const review: Gh = (argv) => {
+      const r = outside().reviewRequest(repo.host, argv)
+      return [r.code, r.stdout, r.stderr]
+    }
+    const status = protectedReply(
+      {
+        repo,
+        report: (line) => {
+          stderr += line + "\n"
+        },
+        review,
+      },
+      args,
       input,
-      stdio: [input === undefined ? "inherit" : "pipe", "inherit", "pipe"],
-      encoding: "utf8",
-    })
-    return { status: done.status, stderr: done.stderr ?? "", error: done.error }
+    )
+    return { status, stderr }
   },
   sleep: (seconds) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, seconds * 1000),
   readStdin: () => readFileSync(0, "utf8"),
@@ -123,7 +139,7 @@ const realDeps: ReplyDeps = {
 }
 
 // 별도 스크립트를 띄우면 요청 사이에 보호를 재검사할 수 없어 같은 회신 엔진에 중개 통로를 넘긴다.
-function protectedReply(runtime: WriteRuntime, args: string[], input: string | undefined): number {
+function protectedReply(runtime: Pick<WriteRuntime, "repo" | "report" | "review">, args: string[], input: string | undefined): number {
   const value = (name: string) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined)
   const { repo } = runtime
   const number = Number(value("--pr"))

@@ -1,3 +1,5 @@
+import { github, withGitHub } from "../../lib/github/port.ts"
+import { MemoryGitHub } from "../../../tests/fixtures/github-memory-model.ts"
 // refresh.ts 가 worker 에게 보낸 합치기의 결과를 어떻게 적는지 본다. 판정과 자리, update-branch 는 loop/orch-loop-refresh.spec.ts 가 본다.
 // 단계 함수를 직접 부른다. git 은 메모리 저장소, Orca 는 send-orca-fake 가 답하고 보내기는 진짜 sendToWorker 다. 프로세스를 띄우지 않는다.
 
@@ -26,6 +28,7 @@ const SHARED = "src/shared.txt"
 
 // PR #7 의 worker d1 이 살아 있고, 그 PR 과 base 가 worker 판단 파일을 모두 바꾼 저장소
 function setup(t: TestContext) {
+  const port = new MemoryGitHub()
   const tmp = realpathSync(mkdtempSync(join(tmpdir(), "loop-refresh-step-")))
   t.after(() => rmSync(tmp, { recursive: true, force: true }))
   const repo = join(tmp, "repo")
@@ -104,7 +107,7 @@ function setup(t: TestContext) {
           conflictBase: "main",
           found: { ok: true, baseSha, found: [], clean: two ? [listed, listed8] : [listed] },
         } as unknown as StepState
-        const { errors } = await withGhTick(() => refreshPrs(ctx, state))
+        const { errors } = await withGitHub({ ...github(), writeDecision: port.writeDecision }, () => withGhTick(() => refreshPrs(ctx, state)))
         previous = { ...previous, ...errors }
         return 0
       },
@@ -118,7 +121,7 @@ function setup(t: TestContext) {
     return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as Record<string, { value?: string }>)["7"] : undefined
   }
   const open = () => rmSync(join(repo, ".orch", "state", "loop-runs"), { recursive: true })
-  return { tick, fake, net, record, open, receipt, reject, notices, blockRecord, freeRecord, told: () => previous["told:refresh"] }
+  return { port, pr, tick, fake, net, record, open, receipt, reject, notices, blockRecord, freeRecord, told: () => previous["told:refresh"] }
 }
 
 // 합치기가 갔는지 모른다고 코디네이터에게 내는 알림
@@ -301,4 +304,11 @@ test("기록을 쓸 수 없는 동안에도 보낸 합치기는 틱마다 다시
   assert.equal(record()?.value, "d1")
   assert.equal(told(), null)
   assert.equal(fake.sent().length, 1)
+})
+
+test("점검 전용 공개 지식 PR은 게시 모듈에 합치기를 청하기 전에 보류한다", async (t) => {
+  const { port, pr, tick } = setup(t)
+  pr.branch = "knowledge-public/test"
+  port.state.prs["7"] = { labels: [{ name: "orch:review-only" }] }
+  assert.match(await tick(), /보호 켜짐/)
 })

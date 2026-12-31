@@ -1,3 +1,5 @@
+import { WriteHeld } from "../queue/protection.ts"
+import { localPreflight } from "../pr/guarded-write.ts"
 // 공통 지침 조각의 사본을 원본에 맞추는 갱신 PR 을 열거나 갱신한다. 상주 루프(loop/steps/fragment-pr.ts)가 틱마다 부른다.
 // 비교 대상은 원격 기준 브랜치다. 파일을 체크아웃하지 않고 임시 색인으로 커밋을 만들어 push 하므로 주 checkout 의 파일, 브랜치, 색인은 그대로다.
 // 규칙의 근거는 docs/features/repo/shared-fragments/design.md 의 「실패와 일관성」 이다.
@@ -293,13 +295,16 @@ function sync(repo: string, base: string, sources: string, holds: string[]): Omi
     const parents = head !== null && from !== head ? [head, baseSha] : [baseSha]
     const made = makeCommit(repo, { tree: baseSha, files: desiredFiles(targets), parents, message })
     if ("error" in made) throw new Hold(made.error)
+    localPreflight({ kind: "push", cwd: repo, repo: ref, branch: FRAGMENT_BRANCH, number: open?.number, oid: head ?? undefined })
     push(repo, made.commit)
   }
   if (open) {
+    localPreflight({ kind: "body", cwd: repo, repo: ref, number: open.number })
     const edited = github().pulls.edit(ref, open.number, { title: open.title, body: editedBody(open.body, targets) }, { cwd: repo })
     if (!edited.ok) throw new Hold(`갱신 PR #${open.number} 의 본문을 고치지 못했다: ${ghReason(edited.failure)}`)
     return { action: "updated", pr: open.number, url: open.url, names }
   }
+  localPreflight({ kind: "create", cwd: repo, repo: ref, branch: FRAGMENT_BRANCH })
   const created = github().pulls.create(ref, { head: FRAGMENT_BRANCH, base, title: FRAGMENT_PR_TITLE, body: newBody(targets) }, { cwd: repo })
   if (!created.ok) {
     // 다른 맥이 먼저 열었으면 할 일이 없다
@@ -316,7 +321,7 @@ export function syncFragmentPr(repo: string, base: string, sources = fragmentSou
   try {
     return { ...sync(repo, base, sources, holds), holds: [...new Set(holds)] }
   } catch (error) {
-    if (!(error instanceof Hold)) throw error
+    if (!(error instanceof Hold || error instanceof WriteHeld)) throw error
     return { action: null, pr: null, url: "", names: [], holds: [...new Set([...holds, error.message])] }
   }
 }

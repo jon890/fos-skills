@@ -1,3 +1,5 @@
+import { writeFileSync } from "node:fs"
+import { withOutside } from "../github/outside.ts"
 import { mergeContracts } from "./contract-merge.ts"
 import { withRun } from "../proc.ts"
 import assert from "node:assert/strict"
@@ -361,4 +363,72 @@ test("여러 PR을 자동 큐에 보낸 뒤 응답이 끊기면 각 PR을 따로
   for (const pr of prs) assert.throws(() => submit([pr]), WriteHeld)
   assert.equal(sent, 1)
   assert.equal(state.observed, 2)
+})
+
+for (const batch of [false, true])
+  test(`기본 ${batch ? "묶음" : "단건"} 큐는 보호된 PR과 브랜치를 보존하고 나머지 PR을 머지한다`, async (t) => {
+    const { w, state } = world(t)
+    w.enter = (work) => work()
+    w.github.state.rest["repos/" + repo.slug] = { default_branch: "main", allow_merge_commit: true, permissions: { push: true }, full_name: repo.slug }
+    if (!batch) for (const n of [1, 2, 3]) w.pr(n).statusCheckRollup = PASSED
+    state.blocked.add(1)
+    const head = w.remote("feat/1")
+    const r = await w.run(...(batch ? ["--batch", "1", "2", "3"] : ["--continue-on-hold", "1", "2"]))
+    assert.equal(w.pr(1).state, "OPEN", r.text)
+    assert.equal(w.remote("feat/1"), head)
+    assert.equal(w.pr(2).state, "MERGED", r.text)
+  })
+
+test("기본 큐는 권한을 확인하지 못하면 머지하지 않는다", async (t) => {
+  const { w } = world(t)
+  w.enter = (work) => work()
+  w.pr(1).statusCheckRollup = PASSED
+  await w.run("1")
+  assert.equal(w.calls("pulls.merge").length, 0)
+})
+
+for (const batch of [false, true])
+  test(`기본 ${batch ? "묶음" : "단건"} 큐도 머지 응답이 끊긴 뒤 열린 상태만으로 다시 보내지 않는다`, async (t) => {
+    const { w } = world(t)
+    w.enter = (work) => work()
+    w.github.state.rest["repos/" + repo.slug] = { default_branch: "main", allow_merge_commit: true, permissions: { push: true }, full_name: repo.slug }
+    if (!batch) w.pr(1).statusCheckRollup = PASSED
+    let sent = 0
+    w.github.pulls.merge = () => {
+      sent++
+      throw Error("응답 단절")
+    }
+    await w.run(...(batch ? ["--batch", "1", "2"] : ["1"]))
+    await w.run(...(batch ? ["--batch-resume", w.records()[0].id] : ["1"]))
+    assert.equal(sent, 1)
+    if (batch) assert.equal(w.records()[0].phase, "merging")
+  })
+
+test("일반 회신 명령도 조회 뒤 라벨을 붙이면 리뷰를 게시하지 않는다", (t) => {
+  const { w, state } = world(t)
+  w.github.state.repo.url = "https://github.com/owner/repo"
+  w.github.state.rest["repos/" + repo.slug] = { permissions: { push: true }, full_name: repo.slug }
+  const file = join(w.dir, "reply-map.json")
+  writeFileSync(file, JSON.stringify({ T1: "고쳤습니다." }))
+  let writes = 0
+  const status = withGitHub(w.github, () =>
+    withOutside(
+      {
+        reviewRequest: (_host, args) => {
+          const query = args.find((a) => a.startsWith("query=")) ?? ""
+          if (query.includes("mutation")) writes++
+          state.blocked.add(1)
+          const node = query.includes("pullRequest {")
+            ? { pullRequest: { id: "pr", number: 1, url: "https://github.com/owner/repo/pull/1" }, comments: { nodes: [], pageInfo: { hasPreviousPage: false } } }
+            : { reviews: { nodes: [] } }
+          return { code: 0, stdout: JSON.stringify({ data: { node } }), stderr: "", timedOut: false }
+        },
+      },
+      () => reply(["--pr", "1", file]),
+    ),
+  )
+  assert.equal(status, 1)
+  assert.ok(state.blocked.has(1))
+  assert.equal(writes, 0)
+  assert.ok(w.calls("pulls.protection").length)
 })

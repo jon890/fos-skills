@@ -36,7 +36,7 @@ import type { ContractSettings } from "../../core/contracts.ts"
 export { contractSettings }
 export type { ContractSettings }
 
-export type ContractTarget = { number: number; branch: string; head: string; base: string; baseSha: string }
+export type ContractTarget = { ref?: import("../../core/review-only.ts").Repository; number: number; branch: string; head: string; base: string; baseSha: string }
 
 export type ContractMerge = { kind: "pushed"; head: string; output: string } | { kind: "clean" } | { kind: "other"; files: string[] } | { kind: "failed"; reason: string; output: string }
 
@@ -57,7 +57,7 @@ function tail(text: string): string {
 }
 
 export async function mergeContracts(repo: string, target: ContractTarget, settings: ContractSettings, beforePush: () => string | null | Promise<string | null>): Promise<ContractMerge> {
-  const request = { kind: "push" as const, number: target.number, branch: target.branch, oid: target.head }
+  const request = { cwd: repo, repo: target.ref, kind: "push" as const, number: target.number, branch: target.branch, oid: target.head }
   preflight(request)
   const dir = mkdtempSync(join(tmpdir(), "orch-contract-"))
   let added = false

@@ -145,6 +145,15 @@ function memoryHold(method: MemoryMethod, args: readonly string[]): ReserveHold 
 
 export class MemoryGitHub implements GitHub {
   state: MemoryState
+  // 별도 API 응답을 꾸민 테스트는 실제 페이지 판정과 권한 조회를 거친다.
+  writeDecision: GitHub['writeDecision'] = ({number,branch}) => {
+    if (this.state.protection || this.failures.get('pulls.protection')?.length) return undefined
+    const rows = Object.entries(this.state.prs).filter(([n,p])=>Number(n)===number || (branch && p.headRefName===branch))
+    for(const [,p] of rows){
+      if(Array.isArray(p.labels) && p.labels.some(l=>String(l?.name ?? l).toLowerCase()==='orch:review-only'))return {status:'켜짐',reason:'점검 전용 PR이다'}
+    }
+    return {status:'꺼짐'}
+  }
   readonly calls: { method: MemoryMethod; args: unknown[] }[] = []
   private readonly failures = new Map<MemoryMethod, MemoryFailure[]>()
   private readonly changes = new Map<string, (state: MemoryState) => void>()
