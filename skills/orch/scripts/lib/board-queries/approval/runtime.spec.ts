@@ -1,5 +1,5 @@
 import { panelApprovals } from "./panel.ts"
-import { executeDecision } from "../runtime-thread.ts"
+import { executeDecision, collectPanel, panelView } from "../runtime-thread.ts"
 import type { Proof } from "../../../../../../modules/work-board/panel.ts"
 import assert from "node:assert/strict"
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
@@ -337,4 +337,53 @@ test("패널 전용 확인값을 한 번만 받고 새 스레드에서도 같은
     assert.equal(entry().state, "approved")
     assert.equal(env.sends, 1)
   })
+})
+
+test("승인 카드의 게시 주소와 명령 인자를 생략하지 않고 제어 문자가 섞이면 승인을 막는다", async (t) => {
+  const { root, entry, window, ref, env, sandbox } = await fixture(t)
+  const original = entry()
+  const file = join(root, ".orch/state/approvals.json")
+  const show = async (title: string) => {
+    const card = { ...original, title, then: "deploy /live", thenRun: ["deploy", "/live"], links: ["https://example.org/post/42"] }
+    writeFileSync(file, JSON.stringify({ seq: 1, entries: [card] }))
+    return withRun(
+      repoGit(() => ({ code: 1, stdout: "", stderr: "", timedOut: false })),
+      async () => {
+        const view = await panelView({ root, runs: ["R"] }, Date.now(), { enabled: false, running: false, prs: {}, error: null })
+        return view.attention[0]
+      },
+    )
+  }
+  const row = await show("공개 /live")
+  assert.equal(row.title, "공개 /live")
+  assert.match(row.detail!, /deploy \/live/)
+  assert.match(row.detail!, /https:\/\/example.org\/post\/42/)
+  assert.equal(row.approval?.refusal, undefined)
+  const unsafe = await show("공지\u202e제목")
+  assert.ok(unsafe.approval?.refusal)
+  await sandbox(async () => {
+    assert.equal((await window().press(ref, approve)).ok, false)
+    assert.equal(env.sends, 0)
+  })
+})
+
+test("공유 보드 소유자도 선택한 메인과 작업에 속한 승인 결과만 읽는다", async (t) => {
+  const { root, entry } = await fixture(t)
+  const base = { ...entry(), state: "revise", closedAt: new Date().toISOString() }
+  const entries = [
+    { ...base, note: "내 수정" },
+    { ...base, version: 2, run: "other", note: "다른 저장소 수정" },
+    { ...base, version: 3, item: "gone", note: "빠진 항목 수정" },
+  ]
+  writeFileSync(join(root, ".orch/state/approvals.json"), JSON.stringify({ seq: 3, entries }))
+  await withRun(
+    repoGit(() => ({ code: 1, stdout: "", stderr: "", timedOut: false })),
+    async () => {
+      const read = async (runs: string[]) => JSON.stringify(await collectPanel({ root, runs }, "results"))
+      const result = await read(["R"])
+      assert.match(result, /내 수정/)
+      assert.doesNotMatch(result, /다른 저장소 수정|빠진 항목 수정/)
+      assert.doesNotMatch(await read([]), /수정/)
+    },
+  )
 })

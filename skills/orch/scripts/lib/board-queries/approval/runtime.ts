@@ -13,7 +13,14 @@ type Card = { id: string; version: number }
 type Input = Omit<PressRequest, "origin"> & { click: string }
 type Repos = ReturnType<typeof runtimeRepos>
 
+// 승인 근거는 요약하거나 일부를 가리면 다른 대상으로 읽힐 수 있다.
+export function unsafeDetails(entry: Approval) {
+  const fields = [entry.title, entry.then, entry.command, ...entry.links, ...(entry.thenRun ?? []), ...Object.values(entry.real ?? {})]
+  return fields.some((value) => value && /[\p{Bidi_Control}\p{Cc}]/u.test(value.replaceAll("\n", "").replaceAll("\t", "")))
+}
+
 export function approvalRefusal(root: string, entry: Approval, preview = readPreview(root, entry.id, entry.version)) {
+  if (unsafeDetails(entry)) return "승인 대상에 표시할 수 없는 문자가 있어요"
   if (!validateAdd(entry).ok) return "승인에 필요한 정보가 없어요"
   if (!preview.canApprove) return preview.reason
   // 사본을 비교한 경우 실행에 쓰는 파일도 링크와 해시를 검사한다. 구형 카드는 readPreview에서 확인했다.
