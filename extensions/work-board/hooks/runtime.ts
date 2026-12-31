@@ -20,6 +20,7 @@ export function runtimePane(call, invalidate, toast) {
   let consent: "consent" | "agent" | undefined
   let error = ""
   let busy = false
+  let awaitingNumbers = false
   let generation = 0
   let closed = false
   let suspended = false
@@ -49,9 +50,11 @@ export function runtimePane(call, invalidate, toast) {
         consent = undefined
       }
       if (pending && pending.version !== next.choice.version) consent = undefined
-      for (const key of replies.keys()) {
-        if (!next.questions.some((q) => slot(q.card) === key) || next.answers.some((r) => slot(r.card) === key && r.state !== "checking")) replies.delete(key)
+      for (const [key, input] of replies) {
+        const delivered = next.answers.some((r) => slot(r.card) === key && r.state === "delivered" && r.id === input.id && r.attempt === input.attempt)
+        if (!next.questions.some((q) => slot(q.card) === key) || delivered) replies.delete(key)
       }
+      awaitingNumbers = false
       loadedRun = current
       data = next
       error = ""
@@ -66,20 +69,19 @@ export function runtimePane(call, invalidate, toast) {
     const result = await call(command).catch(() => null)
     if (closed) return
     if (result?.ok) {
-      if (command.verb === "reply") replies.delete(slot(command.input.card))
-      else pending = undefined
+      if (command.verb !== "reply") pending = undefined
       consent = undefined
       toast("처리 결과를 확인하고 있어요")
     } else if (result?.kind === "consent" || result?.kind === "agent") {
       consent = result.kind
     } else {
       if (result && ["changed", "invalid", "denied", "closed", "conflict"].includes(result.kind)) {
-        if (command.verb === "reply") replies.delete(slot(command.input.card))
-        else pending = undefined
+        if (command.verb !== "reply") pending = undefined
         consent = undefined
       }
       toast(reason(result?.kind))
     }
+    awaitingNumbers = true
     busy = false
     await refresh(run)
   }
@@ -87,7 +89,8 @@ export function runtimePane(call, invalidate, toast) {
   function draw({ Text, Button, Input }, origin) {
     const snapshot = data
     const epoch = generation
-    const active = (event) => !closed && !suspended && !busy && !error && generation === epoch && snapshot === data && ["engine", "person"].includes(event?.origin?.kind || origin())
+    const active = (event) =>
+      !closed && !suspended && !busy && !awaitingNumbers && !error && generation === epoch && snapshot === data && ["engine", "person"].includes(event?.origin?.kind || origin())
     const line = (key, text) => Text({ key, wrap: "wrap", children: [text] })
     const retry = () => Button({ key: "retry-runtime", label: "다시 조회", onPress: () => refresh(run) })
     if (!snapshot || error) return { request: error ? [line("runtime-error", error), retry()] : [], answer: () => [] }
@@ -100,7 +103,7 @@ export function runtimePane(call, invalidate, toast) {
       ),
     )
     request.push(line("request-target", label + " · 새 작업"))
-    if (busy) request.push(line("request-busy", "처리 중이에요"))
+    if (busy || awaitingNumbers) request.push(line("request-busy", "처리 중이에요"))
     else if (consent && pending) {
       request.push(line("consent", label + " 메인을 열고 이 작업을 보낼까요? " + pending.body))
       for (const agent of consent === "agent" ? ["claude", "codex"] : [undefined]) {
@@ -161,7 +164,7 @@ export function runtimePane(call, invalidate, toast) {
       const prior = answers.find((r) => r.card.origin === card.origin && r.card.id === card.id)
       const lines = [line("reply-target", label + " · " + text)]
       if (prior) lines.push(line("reply-result", prior.state === "delivered" ? "답변 전달 완료" : prior.state === "checking" ? "답변 전달 확인 중" : prior.reason || "답변 전달 실패"))
-      if (!busy && (!prior || prior.state === "failed")) {
+      if (!busy && !awaitingNumbers && (!prior || prior.state === "failed")) {
         const held = replies.get(name)
         lines.push(
           Input({
@@ -172,8 +175,9 @@ export function runtimePane(call, invalidate, toast) {
             ...(held ? { value: held.body } : {}),
             onSubmit: (body, event) => {
               if (!active(event) || !body.trim()) return
-              if (held && held.body !== body) return toast("먼저 보낸 답변을 확인해 주세요")
-              const input = held ?? { key, version, card, id: prior?.id ?? numbers[1], attempt: numbers[2], body }
+              const retry = held && prior?.state === "failed" && prior.attempt === held.attempt
+              if (held && !retry && held.body !== body) return toast("먼저 보낸 답변을 확인해 주세요")
+              const input = held && !retry ? held : { key, version, card, id: prior?.id ?? numbers[1], attempt: numbers[2], body }
               replies.set(name, input)
               void send({ verb: "reply", input })
             },

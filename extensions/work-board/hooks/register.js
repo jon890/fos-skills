@@ -309,6 +309,42 @@ let approvalsEpoch = 0
 let clicks = confirmation()
 let clickNumber = 0
 const comparisons = new Map()
+let approvalResults = []
+const deliveries = new Map()
+
+function readDeliveries($, root) {
+  const visible = new Set()
+  for (const row of approvalResults) {
+    const key = JSON.stringify([row.file, row.id, row.version, row.at])
+    visible.add(key)
+    row.key = key
+    const prior = deliveries.get(key)
+    if (prior && (prior.confirmed || prior.loading || now - prior.at < LIVE_MS)) continue
+    const check = { at: now, loading: true, confirmed: false }
+    deliveries.set(key, check)
+    void run($, [
+      "node",
+      "--disable-warning=ExperimentalWarning",
+      $.plugin.root + "/extensions/work-board/bin/approvals.ts",
+      "receipt",
+      row.id,
+      String(row.version),
+      "--repo",
+      root,
+      "--file",
+      row.file,
+    ])
+      .then((raw) => {
+        check.confirmed = JSON.parse(raw).confirmed === true
+      })
+      .catch(() => {})
+      .finally(() => {
+        check.loading = false
+        if (deliveries.get(key) === check) $.ui.invalidate("ui.render")
+      })
+  }
+  for (const key of deliveries.keys()) if (!visible.has(key)) deliveries.delete(key)
+}
 
 function startInputs($) {
   if (paneOpen && !inputs && approvalSelf.worker === false) {
@@ -331,6 +367,8 @@ function resetPane() {
   approvalForm = null
   unsentNotes.clear()
   comparisons.clear()
+  deliveries.clear()
+  approvalResults = []
 }
 
 let armed = null // real 대기의 「승인」 을 처음 누른 { key, until }
@@ -1664,7 +1702,11 @@ async function loadApprovals($, force = false) {
   if (!readApprovalView) return
   try {
     // 이유만 온 답이면 앞서 읽은 승인을 남긴다
-    const { open = approvals.open, error = "" } = await readApprovalView()
+    const { open = approvals.open, results = [], error = "" } = await readApprovalView()
+    if (!error && paneOpen && approvalSelf.worker === false) {
+      approvalResults = results
+      readDeliveries($, root)
+    }
     if (approvals.open.some((old) => !open.some((row) => sameApproval(old, row)))) {
       comparisons.clear()
       clicks.reset()
@@ -2076,6 +2118,8 @@ export function register(on) {
 
   on("command.run", { command: "board" }, async ($) => {
     resetPane()
+    paneOpen = true
+    if (!approvalSelf.known) await loadApprovalSelf($, false)
     folded.clear()
     await loadMotionSetting($)
     await loadFile($)
@@ -2084,7 +2128,6 @@ export function register(on) {
     networkPoll.input(await $.clock.now())
     loadLive($)
     void pollNetwork($, true)
-    paneOpen = true
     startInputs($)
     await $.ui.open({ id: PANE, title: "작업 현황", closeOnEscape: true })
     return {}
@@ -3239,6 +3282,28 @@ export function register(on) {
         ...prViews,
         ...scheduleView,
         ...sectionViews,
+        ...(approvalSelf.worker === false && approvalResults.length
+          ? [
+              Box({
+                key: "approval-results",
+                flexDirection: "column",
+                children: [
+                  dim("recent", "최근 승인 결과"),
+                  ...approvalResults.map((row) =>
+                    Text({
+                      key: row.key,
+                      wrap: "wrap",
+                      children: [
+                        [row.title, { approve: "승인", revise: "수정 요청", decline: "보내지 않음" }[row.action], row.note, deliveries.get(row.key)?.confirmed ? "전달 확인" : "전달 확인 중"]
+                          .filter(Boolean)
+                          .join(" · "),
+                      ],
+                    }),
+                  ),
+                ],
+              }),
+            ]
+          : []),
         ...(runtime?.request || []),
         ...(syncLine ? [dim("refresh-line", syncLine)] : []),
         // 단축키는 맨 아래 한 줄이다. 버튼 폭의 합이 창보다 넓으면 다음 줄로 넘긴다. flexWrap 이 없으면 오른쪽 버튼이 잘린다(R4)

@@ -9,7 +9,8 @@ type BoardApproval = Pick<Approval, "id" | "version" | "kind" | "title" | "creat
   sha?: string
   run?: string
 }
-type ApprovalView = { open: BoardApproval[]; error?: never } | { open?: never; error: string }
+type Result = Pick<Approval, "id" | "version" | "title" | "note"> & { file: string; action: string; at: string }
+type ApprovalView = { open: BoardApproval[]; results?: Result[]; error?: never } | { open?: never; results?: never; error: string }
 
 function openApprovals(source: string, file: string): ApprovalView {
   if (!String(source || "").trim()) return { open: [] }
@@ -43,7 +44,16 @@ function openApprovals(source: string, file: string): ApprovalView {
       ...(id.startsWith("decision-") && typeof run === "string" ? { run } : {}),
       preview: preview && { path: preview.path },
     }))
-  return { open }
+  // 메일함을 확인할 때 쓸 nonce와 발신자 정보는 창에 전달하지 않는다.
+  const results = data.entries
+    .filter(
+      (e): e is Approval =>
+        e && typeof e.id === "string" && Number.isSafeInteger(e.version) && typeof e.title === "string" && typeof e.press?.at === "string" && ["approve", "revise", "decline"].includes(e.press.action),
+    )
+    .map(({ id, version, title, note, press }) => ({ id, version, title, note: typeof note === "string" ? note : null, file, action: press.action, at: press.at }))
+    .sort((a, b) => b.at.localeCompare(a.at))
+    .slice(0, 5)
+  return results.length ? { open, results } : { open }
 }
 
 type BoardFiles = {

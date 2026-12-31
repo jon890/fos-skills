@@ -226,3 +226,100 @@ test("메인 열기 동의 중 터미널 조회가 잠시 끊기면 입력을 �
   await pane.flush()
   assert.deepEqual(calls[1].input, calls[0].input)
 })
+
+test("시작 훅을 거치지 않고 승인 대기 없이 열어도 터미널을 확인하고 작업과 답변을 받는다", async () => {
+  const live = liveRun({ workers: [workerRow("d", "job")] })
+  const pane = await paneHarness({
+    visible: true,
+    files: { "/repo/approvals.json": '{"entries":[]}' },
+    run: (args) => {
+      if (args.some((a) => a.endsWith("/runtime.ts"))) return { stdout: JSON.stringify(snapshot()) }
+      if (args.includes("check") || args.includes("inbox")) return { stdout: JSON.stringify({ messages: args.includes("check") ? [question] : [] }) }
+      return live(args)
+    },
+  })
+  await pane.open()
+  assert.ok(pane.state.calls.some((a) => a.includes("self")))
+  const tree = await pane.render()
+  assert.ok(byKey(tree, "new-task-repo"))
+  assert.ok(elements(byKey(tree, "q-q")).some((e) => e.type === "Input"))
+})
+
+test("새 작업 접수 뒤 이력 조회가 늦어지면 새 번호를 받을 때까지 이전 번호로 두 번째 작업을 보내지 않는다", async () => {
+  let release
+  const wait = new Promise((resolve) => {
+    release = resolve
+  })
+  const calls = []
+  const pane = await paneHarness({
+    visible: true,
+    run: async (args) => {
+      if (!args.some((a) => a.endsWith("/runtime.ts"))) return null
+      const command = JSON.parse(args.at(-1)!)
+      if (command.verb === "read") {
+        if (calls.length) await wait
+        return { stdout: JSON.stringify({ ...snapshot(), numbers: [String(calls.length), "a", "b"] }) }
+      }
+      calls.push(command.input)
+      return { stdout: '{"ok":true}' }
+    },
+  })
+  await pane.start()
+  await pane.open()
+  byKey(await pane.render(), "new-task-repo")!.props.onSubmit("첫 작업", person)
+  await pane.flush()
+  byKey(await pane.render(), "new-task-repo")?.props.onSubmit("둘째 작업", person)
+  release()
+  await pane.flush()
+  assert.equal(calls.length, 1)
+  byKey(await pane.render(), "new-task-repo")!.props.onSubmit("둘째 작업", person)
+  await pane.flush()
+  assert.deepEqual(
+    calls.map((c) => c.id),
+    ["panel-repo-0", "panel-repo-1"],
+  )
+})
+
+test("답변 발송이 확정 실패하면 초안을 복원하고 고친 글은 같은 번호와 새 시도로 보낸다", async () => {
+  const calls = []
+  const pane = await windowFor((c) => {
+    const receipt = { card, id: "two", attempt: "three", state: "failed" }
+    if (c.verb === "read") return { ...snapshot(), answers: calls.length ? [receipt] : [], numbers: calls.length ? ["x", "y", "fresh"] : snapshot().numbers }
+    calls.push(c.input)
+    return { ok: true, receipt }
+  })
+  const field = async () => elements(byKey(await pane.render(), "q-q")).find((e) => e.type === "Input")!.props
+  ;(await field()).onSubmit("내일", person)
+  await pane.flush()
+  assert.equal((await field()).value, "내일")
+  ;(await field()).onSubmit("모레", person)
+  await pane.flush()
+  assert.deepEqual(
+    calls.map((c) => [c.id, c.attempt, c.body]),
+    [
+      ["two", "three", "내일"],
+      ["two", "fresh", "모레"],
+    ],
+  )
+})
+
+test("다른 창에서 수정한 카드는 승인 대기에서 빠지고 수정 내용과 신호 도착 여부가 다시 열어도 남는다", async () => {
+  const pane = await paneHarness({
+    visible: true,
+    files: { "/repo/approvals.json": JSON.stringify({ entries: [real] }) },
+    run: (args) => (args.includes("receipt") ? { stdout: '{"confirmed":true}' } : null),
+  })
+  await pane.start()
+  await pane.open()
+  pane.state.files["/repo/approvals.json"] = JSON.stringify({ entries: [{ ...real, state: "revise", press: { action: "revise", at: "2026-11-20T01:00:00Z" }, note: "기한 변경" }] })
+  await pane.tick(5000)
+  for (const reopen of [false, true]) {
+    if (reopen) {
+      await pane.close()
+      await pane.open()
+    }
+    const tree = await pane.render()
+    assert.equal(byKey(tree, "approval-p"), undefined)
+    assert.match(textOf(byKey(tree, "approval-results")), /상품 변경.*수정 요청.*기한 변경.*전달 확인/)
+  }
+})

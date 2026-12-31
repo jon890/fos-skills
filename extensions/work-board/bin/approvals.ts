@@ -27,7 +27,7 @@ import { readPreview } from "../../../skills/orch/scripts/lib/board-queries/prev
 import { approvalRoot } from "../../../skills/orch/scripts/lib/board/board-file.ts"
 import { basename, resolve } from "node:path"
 import { parseArgs } from "node:util"
-import { boardApprovalPath, checkSelfWorker, recordPress } from "../../../skills/orch/scripts/lib/board-queries/board-approvals.ts"
+import { boardApprovalPath, checkSelfWorker, recordPress, readApprovals, readPressSignal } from "../../../skills/orch/scripts/lib/board-queries/board-approvals.ts"
 import { checkLiveWorkerTerminal } from "../../../skills/orch/scripts/lib/board-queries/board-worker-terminal.ts"
 
 const USAGE = "사용법: approvals.ts where --repo DIR | self [--live] | press <id> <버전> approve|revise|decline [--note=글] --origin kind --repo DIR"
@@ -44,6 +44,13 @@ async function main(): Promise<number> {
   }
   const { values: v, positionals } = parsed
   const [verb, id, versionText, action] = positionals
+  if (verb === "receipt" && positionals.length === 3 && v.repo) {
+    const root = resolve(v.repo)
+    if (v.file !== boardApprovalPath(root)) return 1
+    const entry = readApprovals(root).entries.find((row) => row.id === id && row.version === Number(versionText))
+    out(JSON.stringify({ confirmed: !!(entry?.press && readPressSignal(entry)) }))
+    return 0
+  }
   if (verb === "preview" && positionals.length === 3 && v.repo) {
     const root = resolve(v.repo)
     if (v.file !== boardApprovalPath(root)) return 1

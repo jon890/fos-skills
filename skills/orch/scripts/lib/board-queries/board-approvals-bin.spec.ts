@@ -294,3 +294,21 @@ test("승인 파일 잠금을 얻는 사이 원래 실행이 해제되면 답을
     f.clean()
   }
 })
+
+test("다른 창의 수정 신호는 같은 카드와 누름 번호가 수신함에 있을 때만 전달을 확인한다", async () => {
+  const inbox = { args: ["inbox"], stdout: envelope({ messages: [] }) }
+  const f = fixture([inbox, { args: ["send"], stdout: SENT }, { stdout: workers() }])
+  try {
+    const target = ["--repo", f.root, "--file", f.file]
+    assert.equal((await f.run(["press", "demo", "1", "revise", "--note=고침", "--origin", "engine", ...target])).code, 0)
+    const read = async () => JSON.parse((await f.run(["receipt", "demo", "1", ...target])).out)
+    assert.deepEqual(await read(), { confirmed: false })
+    const args = sends(f)[0].argv
+    const value = (key) => args[args.indexOf(key) + 1]
+    inbox.stdout = envelope({ messages: [{ id: "msg_1", type: "status", subject: value("--subject"), from_handle: "human", to_handle: "run:R", payload: value("--payload") }] })
+    assert.deepEqual(await read(), { confirmed: true })
+    assert.equal(sends(f).length, 1)
+  } finally {
+    f.clean()
+  }
+})
