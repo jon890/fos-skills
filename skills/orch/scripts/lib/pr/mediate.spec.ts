@@ -24,7 +24,7 @@ function setup(t: TestContext) {
   t.after(() => rmSync(cwd, { recursive: true, force: true }))
   const store = { instance: "one", place: { root: join(cwd, "one") }, head }
   const dest = { instance: "two", place: { root: join(cwd, "two") }, head }
-  const state = { current: firstOwner(store), open: false, multiple: false, protectOnRead: 0, protected: false, oid, reads: 0 }
+  const state = { current: firstOwner(store), open: false, multiple: false, protectOnRead: 0, closeOnRead: 0, finalState: "CLOSED", protected: false, oid, reads: 0 }
   const owner: Owner = { ...store, owner: state.current, current: () => state.current }
   const memory = new MemoryGitHub({
     protection: (_, q) => {
@@ -33,7 +33,7 @@ function setup(t: TestContext) {
       if (q.kind === "source") return { full_name: base.slug, node_id: "root", fork: false, private: false, visibility: "public", forks_count: 0 }
       const row = {
         number: 7,
-        state: "OPEN",
+        state: state.reads === state.closeOnRead ? state.finalState : "OPEN",
         url,
         headRefName: "work",
         headRepository: { nameWithOwner: base.slug },
@@ -293,4 +293,18 @@ test("반환 인계는 기존 작업이 같은 상태에서만 PR 생성 결과�
   const returned = receiveWrites(owner, back, owner.current)
   assert.ok(confirmWrites(next, returned, change))
   assert.equal(run("push", "after", { ...owner, owner: state.current }).attempt?.url, url)
+})
+
+test("번호를 추론한 PR이 편집 직전에 닫히거나 머지되면 연결과 발송을 보류한다", (t) => {
+  const { state, run, sent, proof } = setup(t)
+  state.open = true
+  for (const status of ["CLOSED", "MERGED"]) {
+    state.finalState = status
+    state.closeOnRead = state.reads + 4
+    assert.equal(run("edit-body").status, "held")
+  }
+  assert.deepEqual(sent, [])
+  proof.hints = [{ base, number: 7 }]
+  state.closeOnRead = state.reads + 1
+  assert.equal(run("edit-body").attempt?.url, url)
 })

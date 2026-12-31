@@ -33,7 +33,7 @@ function resolveTarget(e: Evidence, history: Attempt[]): Target | null {
 function protection(e: Evidence, t: Target, req: Request, base: string): Protection {
   if (!t.base) return unknownProtection("기준 저장소가 없다")
   const edit = req.action === "edit-body"
-  if (edit && t.number !== undefined) return lookupPr(e.cwd, { ...t.base, number: t.number }, t.head, e.oid)
+  if (edit && t.number !== undefined) return lookupPr(e.cwd, { ...t.base, number: t.number }, t.head, { oid: e.oid })
   const { pr, branch } = lookupBranch(e.cwd, t)
   if (!edit && branch.status !== "꺼짐") return branch
   if (!pr) return edit ? unknownProtection("편집할 PR이 없다") : branch
@@ -42,7 +42,7 @@ function protection(e: Evidence, t: Target, req: Request, base: string): Protect
   const number = pr.url && pullNumber(base, pr.url)
   if (!number) return unknownProtection("PR 주소를 확인하지 못했다")
   // 이전에 닫힌 PR이 공유 브랜치를 보호해도 단건 편집은 현재 PR만 다시 확인한다.
-  return edit ? lookupPr(e.cwd, { ...t.base, number }, t.head, e.oid) : pr
+  return edit ? lookupPr(e.cwd, { ...t.base, number }, t.head, { oid: e.oid, openOnly: true }) : pr
 }
 
 function settle(row: Attempt, reply: Reply, cwd: string, owner: Owner) {
@@ -54,7 +54,7 @@ function settle(row: Attempt, reply: Reply, cwd: string, owner: Owner) {
     if (!created || created.oid !== row.oid || typeof created.url !== "string") return
     const number = pullNumber(row.base, created.url)
     const [host, ...repo] = row.base.slice(8).split("/")
-    if (!number || lookupPr(cwd, { host, slug: repo.join("/"), number }, owner.head, row.oid).status === "확인 불가") return
+    if (!number || lookupPr(cwd, { host, slug: repo.join("/"), number }, owner.head, { oid: row.oid }).status === "확인 불가") return
     row.url = created.url
   }
   row.outcome = "completed"
