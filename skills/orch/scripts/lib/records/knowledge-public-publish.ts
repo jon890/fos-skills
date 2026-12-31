@@ -1,3 +1,5 @@
+import { preflight, guardedGit } from "../pr/guarded-write.ts"
+import { WriteHeld } from "../queue/protection.ts"
 // 승인한 공개 지식 원고를 같은 PR 에 게시하고 PR 상태를 회수해 후보별로 회신한다(설계 「첫 공개와 머지 검사」, 「실패와 일관성」).
 // 원고와 승인은 knowledge-public-review.ts, 처리 기록은 knowledge-public-store.ts 가 맡는다. 받는 메인의 루프만 이 모듈을 부른다.
 //
@@ -233,6 +235,15 @@ function branchPr(place: PublishPlace, branch: string, commit: string | null): {
 
 // 승인된 묶음 하나를 게시하거나 이어서 게시한다. 잘 모르면 기다린다
 export function publishOne(place: PublishPlace, key: string): PublishStep {
+  try {
+    return publish(place, key)
+  } catch (error) {
+    if (!(error instanceof WriteHeld)) throw error
+    return { lines: [`KNOWLEDGE-PUBLIC ${key} 보류: ${error.message}`] }
+  }
+}
+
+function publish(place: PublishPlace, key: string): PublishStep {
   const lines: string[] = []
   const store = readStore(place.repo)
   const bundle = store.bundles[key]
@@ -247,6 +258,15 @@ export function publishOne(place: PublishPlace, key: string): PublishStep {
     else if (known && savePublish(place.repo, key, bundle.rev, (p) => Object.assign(p, { pr: known.number, url: known.url, state: "open" }))) lines.push(`${tag} PR ${known.url}`)
     return { lines }
   }
+  const request = (remote: string | null) => ({
+    kind: "push" as const,
+    cwd: place.repo,
+    repo: place.ref,
+    number: pub.pr ?? undefined,
+    branch: pub.branch,
+    oid: remote ?? undefined,
+    detail: pub.commit ?? undefined,
+  })
   // 0. 머지 큐가 기준 브랜치 합치기를 청했고 내용이 승인한 그대로면 새 승인 없이 합치기 커밋을 만든다
   if (pub.state === "open" && pub.wantBase && pub.baseCommit !== draft.baseCommit) {
     // 게시한 기준이 원고의 기준보다 새롭다(commitBase). 원고 단계가 새 기준을 읽을 때까지 기다린다
@@ -254,6 +274,7 @@ export function publishOne(place: PublishPlace, key: string): PublishStep {
     const remote = remoteBranchHead(place.repo, pub.branch)
     const unread = typeof remote === "string" ? fetchHead(place.repo, `refs/heads/${pub.branch}`, remote) : remote === null ? "브랜치가 없다" : remote.error
     if (unread !== null) return { lines: [`${tag} 대기: 원격 브랜치를 받지 못했다(${unread})`] }
+    preflight(request(remote as string))
     if (editedElsewhere(place.repo, remote as string, draft, draft.baseCommit, null)) return { lines: askAgain(place, key, bundle.rev, tag, EDITED) }
     if (!savePublish(place.repo, key, bundle.rev, (p) => Object.assign(p, { state: "ready", commit: null, baseCommit: draft.baseCommit, wantBase: false }))) return { lines }
     lines.push(`${tag} 기준 브랜치 ${draft.baseCommit.slice(0, 12)} 를 같은 PR 에 합친다`)
@@ -281,6 +302,7 @@ export function publishOne(place: PublishPlace, key: string): PublishStep {
       if (editedElsewhere(place.repo, remote, draft, base, headAtReview(place.repo, remote, draft))) return { lines: [...lines, ...askAgain(place, key, bundle.rev, tag, EDITED)] }
     }
     const parents = typeof remote === "string" ? [remote, base] : [base]
+    preflight(request(remote))
     const made = makeCommit(place.repo, { tree: base, files: draft.files, parents, message: draft.title })
     if ("error" in made) {
       lines.push(`${tag} 대기: ${made.error}`)
@@ -326,7 +348,7 @@ export function publishOne(place: PublishPlace, key: string): PublishStep {
       }
     }
     if (remote !== pub.commit) {
-      const pushed = git(place.repo, ["push", "origin", `${pub.commit}:refs/heads/${pub.branch}`])
+      const pushed = guardedGit(request(remote), () => git(place.repo, ["push", "origin", `${pub.commit}:refs/heads/${pub.branch}`]))
       if (pushed.code !== 0) {
         const after = remoteBranchHead(place.repo, pub.branch)
         if (after !== pub.commit) {
@@ -359,6 +381,7 @@ export function publishOne(place: PublishPlace, key: string): PublishStep {
         number = found.number
         url = found.url
       } else {
+        preflight({ ...request(pub.commit), kind: "create" })
         const made = github().pulls.create(place.ref, { head: pub.branch, base: place.base, title: draft.title, body: draft.body }, { cwd: place.repo })
         if (!made.ok) {
           lines.push(`${tag} 대기: PR 을 열지 못했다. 다음 틱에 브랜치의 PR 을 조회해 잇는다`)
@@ -372,6 +395,7 @@ export function publishOne(place: PublishPlace, key: string): PublishStep {
         }
       }
     } else {
+      preflight({ ...request(pub.commit), kind: "body" })
       const edited = github().pulls.edit(place.ref, number, { title: draft.title, body: draft.body }, { cwd: place.repo })
       if (!edited.ok) {
         lines.push(`${tag} 대기: PR 문구를 고치지 못했다`)

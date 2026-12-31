@@ -1,5 +1,6 @@
 // 머지 뒤 이벤트, worker 알림과 정리 넘기기.
 
+import { protectedRuntime } from "../../lib/pr/guarded-write.ts"
 import { readyCommand } from "../../core/verification.ts"
 import { scriptPath } from "../../lib/commands.ts"
 import { ConfigError } from "../../lib/config.ts"
@@ -34,6 +35,11 @@ export async function afterQueue(stepContext: StepContext, state: StepState): Pr
 // 머지한 PR 이 있으면 after-queue 를 base 마다 한 번 낸다. 앞 큐가 돌리지 못하고 남긴 PR(steps/pending.ts)도 든다
 async function runAfterMerged(stepContext: StepContext, state: StepState): Promise<void> {
   if (!(state.merged.length > 0 && state.hooks.has("after-queue"))) return
+  if (protectedRuntime()) {
+    protectedRuntime()?.report("별도 머지 뒤 명령은 격리 확인 전까지 보류한다")
+    state.afterFailed = true
+    return
+  }
   const groups = new Map<string, StepState["merged"]>()
   for (const one of state.merged) {
     const base = state.mergedBases.get(one[0]) || "main"
@@ -129,6 +135,10 @@ export function syncBaseForHook(run: GitRun, base: string): { run: boolean; line
 
 // 머지가 끝난 뒤 cleanup-sweep --apply 로 정리한다. 실패해도 머지 결과는 그대로라 경고만 찍는다
 export async function sweep(stepContext: StepContext, state: StepState): Promise<StepResult<{ kind: "done" | "warning" }>> {
+  if (protectedRuntime()) {
+    protectedRuntime()?.report("별도 정리 명령은 격리 확인 전까지 보류한다")
+    return { kind: "warning", changes: {} }
+  }
   const sweep = process.env.CLEANUP_SWEEP ?? scriptPath("cleanup-sweep")
   if (state.sweepBases.size === 0) log("머지한 PR 이 없어 정리를 부르지 않는다")
   let ok = true
@@ -159,6 +169,10 @@ export async function stopOnConfig(stepContext: StepContext, state: StepState, e
 
 // 충돌로 뺀 PR 을 상주 루프의 알림 파일에 쓴다. 쓰지 못해도 큐는 이어 간다
 export function notifyConflict(stepContext: StepContext, state: StepState, n: string, reason: string): void {
+  if (protectedRuntime()) {
+    protectedRuntime()?.report(reason)
+    return
+  }
   const run = runArg(state.o.sweepArgs) ?? null
   try {
     sendNotice("QUEUE-CONFLICT", Number(n), reason, run)
@@ -172,6 +186,10 @@ export function notifyConflict(stepContext: StepContext, state: StepState, n: st
 // 시간 초과로 갔는지 모르면 화면을 먼저 확인하라고 붙인다. 바로 대신 전하면 같은 지시가 두 번 갈 수 있다
 export async function tellHeld(stepContext: StepContext, state: StepState, n: string, why: string): Promise<string> {
   const run = runArg(state.o.sweepArgs)
+  if (protectedRuntime()) {
+    protectedRuntime()?.report(why)
+    return ""
+  }
   const branch = state.pr?.branch ?? ""
   if (!run || !branch) {
     log(`${n} worker 에게 알리지 않는다(${run ? "브랜치 모름" : "Run 모름"})`)

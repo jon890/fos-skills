@@ -148,6 +148,8 @@ import { specTargets } from "../../lib/pr/spec-targets.ts"
 import { makeParent } from "../../lib/paths.ts"
 import { jsonOf, saveText } from "../../lib/fs.ts"
 import { stateFile, type StateFile } from "../../lib/state-layout.ts"
+import { launchProtectedQueue } from "../../lib/pr/guarded-port.ts"
+import { candidateHold, protectedRuntime } from "../../lib/pr/guarded-write.ts"
 import { launchDetached, scriptCommand } from "../../lib/proc.ts"
 import { endedInLimitWait } from "../../lib/queue/limit-wait.ts"
 import { turnLine } from "../../lib/queue/queue-turn.ts"
@@ -554,13 +556,13 @@ async function joinRunning(ctx: Context, state: AutoMergeState, queue: QueueReco
   }
   if (!again.some((p) => p.pid === queue.pid && p.command.includes("merge-with-finish."))) return
   for (const c of plain) {
-    if (batched(ctx, c.pr, errors)) continue
+    if (batched(ctx, c.pr, errors) || candidateHold(c.pr.number, c.pr.head, c.pr)) continue
     const n = c.pr.number
     const args = ["--repo", ctx.repo, "--run", queue.run, "--join", String(queue.pid), "--join-head", c.pr.head, String(n)]
     const { log: joinLog, fd } = openQueueLog(ctx.repo, `-join-${n}`)
     let launched: Awaited<ReturnType<typeof launchDetached>>
     try {
-      launched = await launchDetached(scriptCommand(process.env.MERGE_WITH_FINISH || scriptPath("merge-with-finish"), args), ctx.repo, fd)
+      launched = launchProtectedQueue([c.pr], args, fd) ?? (await launchDetached(scriptCommand(process.env.MERGE_WITH_FINISH || scriptPath("merge-with-finish"), args), ctx.repo, fd))
     } finally {
       closeSync(fd)
     }
@@ -663,6 +665,11 @@ async function autoMergeStep(
         const text = `${judged.wait}. 봇 영수증이나 리뷰 체크가 이 HEAD 에 생기면 다음 틱이 건다`
         if (notifyAutoMerge(ctx, "AUTO-MERGE-NO-REVIEW", pr.number, text, target.run)) state.unreviewed[key] = iso()
       }
+      continue
+    }
+    const protection = candidateHold(pr.number, pr.head, pr)
+    if (protection) {
+      protectedRuntime()?.report(protection)
       continue
     }
     const key = String(pr.number)
@@ -804,7 +811,12 @@ async function autoMergeStep(
   const { log: queueLog, fd } = openQueueLog(ctx.repo)
   let launched: Awaited<ReturnType<typeof launchDetached>>
   try {
-    launched = await launchDetached(scriptCommand(process.env.MERGE_WITH_FINISH || scriptPath("merge-with-finish"), args), ctx.repo, fd)
+    launched =
+      launchProtectedQueue(
+        order.map((n) => byNumber.get(n)!.pr),
+        args,
+        fd,
+      ) ?? (await launchDetached(scriptCommand(process.env.MERGE_WITH_FINISH || scriptPath("merge-with-finish"), args), ctx.repo, fd))
   } finally {
     closeSync(fd)
   }

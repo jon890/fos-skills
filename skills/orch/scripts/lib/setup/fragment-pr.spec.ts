@@ -1,3 +1,4 @@
+import { withProtectedWrites } from "../pr/guarded-port.ts"
 // 공통 지침 조각의 갱신 PR(lib/setup/fragment-pr.ts)을 본다(shared-fragments 스펙 REQ4).
 // git 은 tests/helpers/public-git.ts 의 가짜, GitHub 은 메모리 모델이다. 프로세스를 띄우지 않고 실제 GitHub 에 쓰지 않는다.
 import assert from "node:assert/strict"
@@ -437,4 +438,16 @@ nodeTest("배포하는 조각의 지금 원본은 버전 목록의 마지막에 
     assert.equal(history[name].at(-1), digest, `${name}.md 를 고쳤으면 history.json 의 ${name} 끝에 ${digest} 를 더한다. 앞 지문은 지우지 않는다`)
     assert.equal(new Set(history[name]).size, history[name].length, `${name}.md 가 지난 버전과 같다. 옛 설치본이 새 사본을 되돌리므로 내용을 조금이라도 다르게 쓴다`)
   }
+})
+
+test("격리 실행기가 권한을 확인하지 못하면 사본 갱신 브랜치를 푸시하지 않는다", (w) => {
+  w.base({ "AGENTS.md": doc(V1) })
+  const sources = w.bundle("v2", { rules: [V1, V2] })
+  const result = withRun(w.git.runner, () =>
+    withGitHub(w.gh, () =>
+      withProtectedWrites({ cwd: w.repo, repo: { host: "github.com", slug: "me/app" }, bind: () => null, observe: () => "unknown", report: () => {} }, () => syncFragmentPr(w.repo, "main", sources)),
+    ),
+  )
+  assert.match(result.holds.join(" "), /권한/)
+  w.untouched()
 })

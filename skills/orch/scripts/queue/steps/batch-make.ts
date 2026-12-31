@@ -2,6 +2,8 @@
 // 머지 커밋을 PR 마다 두면 구성 PR 이 저마다 머지됨이 되고 `git revert -m 1 <그 머지 커밋>` 으로 PR 하나만 되돌릴 수 있다.
 // 작업 폴더를 만들지 않고 merge-tree 와 commit-tree 로 합친다. 체크아웃한 파일을 건드리지 않아 주 checkout 의 작업 중 변경과 부딪히지 않는다.
 
+import { reviewOnlyLabel } from "../../core/review-only.ts"
+import { guardedGit, localPreflight } from "../../lib/pr/guarded-write.ts"
 import { BATCH_BRANCH_PREFIX } from "../../core/batch.ts"
 import type { Batch, BatchPull } from "../../core/batches.schema.ts"
 import { callerGitSshEnv, git as gitIn } from "../../lib/git.ts"
@@ -68,10 +70,10 @@ const body = (views: readonly MemberView[]): string =>
   ].join("\n")
 
 // 합친 커밋을 임시 브랜치로 push 한다. push 하기 전에 검사 중으로 적어, 도중에 꺼져도 남은 브랜치를 찾을 수 있다. 임시 브랜치 이름을 준다
-export function pushBatch(state: StepState, id: string, prs: number[], made: Extract<Made, { ok: true }>): string {
+export function pushBatch(state: StepState, run: BatchRun, prs: number[], made: Extract<Made, { ok: true }>): string {
   const cwd = state.repoDir
   const { head, tree, baseCommit } = made
-  const saved = editBatch(cwd, id, (batch) => {
+  const saved = editBatch(cwd, run.id, (batch) => {
     const [first, ...rest] = batch.pending
     if (first?.join(" ") !== prs.join(" ")) throw new Regroup("묶는 동안 구성 PR 이 빠졌다")
     const cleanup = { ciCancelledAt: null, closedAt: null, branchDeletedAt: null }
@@ -80,7 +82,7 @@ export function pushBatch(state: StepState, id: string, prs: number[], made: Ext
   })
   const branch = saved.current?.branch ?? ""
   // 임시 커밋이라 저장소의 pre-push 훅을 돌리지 않는다. 검사는 묶음 PR 의 CI 가 한다
-  const pushed = git("-c", "core.hooksPath=/dev/null", "push", "-q", "origin", `${head}:refs/heads/${branch}`)
+  const pushed = guardedGit({ kind: "push", cwd, repo: run.rules.ref, branch, oid: head }, () => git("-c", "core.hooksPath=/dev/null", "push", "-q", "origin", `${head}:refs/heads/${branch}`))
   if (pushed.code !== 0) stop(`묶음 임시 브랜치를 push 하지 못했다(${branch}): ${oneLine(pushed.stderr, 200)}`)
   return branch
 }
@@ -100,6 +102,8 @@ export function openPull(state: StepState, run: BatchRun, views: readonly Member
   let number = again ? openNumber(branch) : null
   if (number === null) {
     const labels = [...new Set(views.flatMap((view) => view.labels))]
+    if (labels.some(reviewOnlyLabel)) stop("점검 전용 라벨은 직접 설정한다")
+    localPreflight({ cwd, repo: ref, kind: "create", branch })
     const opened = github().pulls.create(ref, { head: branch, base: policy.defaultBranch, title: `chore: ${list(views)} 를 묶어 머지한다`, body: body(views), labels }, { cwd })
     if (!opened.ok) stop(`묶음 PR 을 열지 못했다(${branch}): ${why(opened.failure)}`)
     number = Number(/\/pull\/(\d+)$/.exec(opened.value.trim().split("\n").pop() ?? "")?.[1] ?? 0) || openNumber(branch)

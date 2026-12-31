@@ -11,13 +11,16 @@
 // 묶음 PR 을 만들거나 머지하지 못하면 나누지 않고 PR 을 모두 원래 상태로 남긴다.
 // 신호를 받으면 치우지 않고 기록을 그대로 둔 채 끝낸다. 머지를 요청한 뒤면 다음에 도는 머지 큐가 마저 하고(batch-after.ts), 그 전이면 `--batch-resume` 으로 이어 간다(batch-resume.ts).
 
+import { onSend } from "../../lib/pr/guarded-port.ts"
+import { candidateHold, localPreflight, queueWrite, settled } from "../../lib/pr/guarded-write.ts"
+import { WriteHeld } from "../../lib/queue/protection.ts"
 import { randomBytes } from "node:crypto"
 import { BATCH_MAX, pickBatch } from "../../core/batch.ts"
 import { BATCH_VERSION, type Batch, type BatchMember } from "../../core/batches.schema.ts"
 import { judgeChecks } from "../../core/checks.ts"
 import { BATCH_PR_ASK } from "../../core/merge-readiness.ts"
 import { batchOf } from "../../core/queue-settings.ts"
-import { sameEvents } from "../../core/verification.ts"
+import { lastMerge, sameEvents } from "../../core/verification.ts"
 import { ConfigError, loadConfig } from "../../lib/config.ts"
 import { withGhRateLimitErrors } from "../../lib/github/gh.ts"
 import { stopping } from "../../lib/proc.ts"
@@ -169,7 +172,10 @@ async function openBatch(stepContext: StepContext, state: StepState, rules: Batc
 // 한도에 걸리면 기다렸다가 PR 을 처음부터 다시 읽는다. 끝내 읽지 못한 PR 은 그 이유로 막힌 것이다
 async function judged(stepContext: StepContext, state: StepState, n: string, rules: BatchRun["rules"], ask: Parameters<typeof judgeMember>[4]): Promise<MemberView> {
   try {
-    return await new LimitWaits(stepContext, state, n).through("머지 조건을 조회", () => judgeMember(stepContext, state, n, rules.policy, ask))
+    const view = await new LimitWaits(stepContext, state, n).through("머지 조건을 조회", () => judgeMember(stepContext, state, n, rules.policy, ask))
+    if (!view.merged && lastMerge(view.events ?? [], view.pr)?.step === "attempt") return { ...view, blocks: ["앞 머지 요청의 접수를 확인 중이다"], worker: null }
+    const hold = view.pull && !view.merged ? candidateHold(view.pr, view.pull.ph, rules.ref) : null
+    return hold ? { ...view, blocks: [hold], worker: null } : view
   } catch (error) {
     refuseWhenStopping(n)
     if (!(error instanceof Stop)) throw error
@@ -242,7 +248,7 @@ function settleTrouble(state: StepState, run: BatchRun, error: unknown, regroups
   const raw = error instanceof Error ? error.message : String(error)
   // 큐의 오류는 처리하던 PR 번호로 시작한다. 구성 PR 의 이유에 묶음 PR 번호만 남지 않게 풀어 쓴다
   const message = raw.startsWith(`${pull} `) ? `묶음 PR #${raw}` : raw
-  const expected = error instanceof Stop || error instanceof Regroup || error instanceof ConfigError
+  const expected = error instanceof WriteHeld || error instanceof Stop || error instanceof Regroup || error instanceof ConfigError
   if (!expected) process.stderr.write(`${(error as Error)?.stack ?? message}\n`)
   const here = batch.current?.prs ?? []
   const later = batch.pending.flat()
@@ -263,6 +269,14 @@ function settleTrouble(state: StepState, run: BatchRun, error: unknown, regroups
   if (batch.phase === "merging") {
     leaveAll(`묶음 PR #${pull} 의 머지를 요청했지만 결과를 확인하지 못했다. 다음 머지 큐가 확인해 뒤처리를 한다`, here)
     return leaveAll(`앞 묶음의 머지 결과를 확인하지 못해 검사하지 않았다(묶음 ${run.id})`, later)
+  }
+  if (error instanceof WriteHeld) {
+    const blocked = here.filter((n) => candidateHold(n, memberOf(batch, n).head, run.rules.ref))
+    if (!blocked.length) return leaveAll(message)
+    removeMembers(state, run.id, blocked, message)
+    editBatch(run.repo, run.id, retired)
+    cleanPulls(state, run.id, run.rules.ref)
+    return "regroup"
   }
   if (ending(state)) return leaveAll(`머지 큐가 신호를 받아 끝났다. 묶음 ${run.id} 의 기록을 남긴다`)
   // 대기 중에 읽은 오류로 끝났어도 빠진 PR 이 있으면 그 까닭이 먼저다
@@ -293,7 +307,7 @@ async function checkGroup(stepContext: StepContext, state: StepState, run: Batch
   const members = views.map((view) => view.pr)
   let n = resumed?.n
   if (n === undefined) {
-    const branch = pushBatch(state, run.id, members, made)
+    const branch = pushBatch(state, run, members, made)
     n = String(await new LimitWaits(stepContext, state, String(members[0])).through("묶음 PR 을 열", (again) => openPull(state, run, views, branch, again)))
     out(`BATCH-PR ${run.id} #${n} 로 PR ${members.join(" ")} 를 함께 검사한다`)
     await extendFinishes(run)
@@ -337,7 +351,7 @@ async function onCiFailure(stepContext: StepContext, state: StepState, run: Batc
     try {
       action = await handleCiFailure(stepContext, state, run, error, () => landedThroughLimits(stepContext, state, run))
     } catch (caught) {
-      if (caught instanceof Regroup) return giveUp(caught)
+      if (caught instanceof Regroup || caught instanceof WriteHeld) return giveUp(caught)
       if (caught instanceof Stop && ending(state)) return "return"
       throw caught
     }
@@ -399,6 +413,8 @@ async function reopenGroup(stepContext: StepContext, state: StepState, run: Batc
   const batch = readRecord(run.repo, run.id)
   const { current } = batch
   if (!current) return null
+  if (!settled({ kind: current.pr === null ? "create" : "rerun", repo: run.rules.ref, branch: current.branch, number: current.pr ?? undefined, oid: current.head }))
+    throw new WriteHeld("묶음 요청의 결과를 확인 중이다")
   const views: MemberView[] = []
   for (const pr of current.prs) {
     const member = memberOf(batch, pr)
@@ -408,6 +424,8 @@ async function reopenGroup(stepContext: StepContext, state: StepState, run: Batc
   }
   if (views.length < current.prs.length) throw new Regroup("꺼진 사이 구성 PR 이 빠졌다")
   const n = await openedPull(stepContext, state, run, current)
+  const hold = candidateHold(Number(n), current.head, run.rules.ref)
+  if (hold) throw new WriteHeld(hold)
   out(`BATCH-PR ${run.id} #${n} 로 PR ${current.prs.join(" ")} 를 이어서 검사한다`)
   const { head, tree, baseCommit } = current
   return { views, made: { ok: true, head, tree, baseCommit }, n }
@@ -752,17 +770,20 @@ function mergeTogether(state: StepState, run: BatchRun, pull: Pr, views: readonl
         const note = (step: "attempt" | "done" | "failed") => {
           for (const [i, view] of sorted.entries()) locked[i].append(mergeEvent({ n: String(view.pr), ph: view.pull?.ph ?? "" }, step))
         }
-        record.save(inPhase(batch, "merging"))
-        try {
-          note("attempt")
-          for (const n of prs) notePending(state, n, pull.base, kinds.get(Number(n)) ?? "code", "asked")
-        } catch (error) {
-          record.save(batch)
-          throw error
+        const prepare = () => {
+          record.save(inPhase(batch, "merging"))
+          try {
+            note("attempt")
+            for (const n of prs) notePending(state, n, pull.base, kinds.get(Number(n)) ?? "code", "asked")
+          } catch (error) {
+            record.save(batch)
+            throw error
+          }
+          called = true
+          // 저장소가 squash 나 rebase 를 써도 묶음은 머지 커밋으로 머지한다. 다른 방법은 구성 PR 의 커밋을 없애 머지됨이 되지 않는다
         }
-        called = true
-        // 저장소가 squash 나 rebase 를 써도 묶음은 머지 커밋으로 머지한다. 다른 방법은 구성 PR 의 커밋을 없애 머지됨이 되지 않는다
-        const output = callMerge(pull.n, "merge", pull.ph)
+        localPreflight({ ...queueWrite(state.repoDir, pull), kind: "merge", method: "merge" })
+        const output = onSend(prepare, () => callMerge(pull.n, "merge", pull.ph))
         if (output.limited) return output
         try {
           note(output.ok ? "done" : "failed")
@@ -774,12 +795,15 @@ function mergeTogether(state: StepState, run: BatchRun, pull: Pr, views: readonl
       const lockNext = (locked: Verification[]): MergeOutput | null => {
         const view = sorted[locked.length]
         if (!view) return merge(locked)
-        return withVerificationLock(run.repo, view.pull?.branch ?? "", (one) => (sameEvents(one.events, view.events) ? lockNext([...locked, one]) : null))
+        return withVerificationLock(run.repo, view.pull?.branch ?? "", (one) => {
+          if (lastMerge(one.events ?? [], view.pr)?.step === "attempt") throw new WriteHeld(`#${view.pr} 앞 머지 요청의 접수를 확인 중이다`)
+          return sameEvents(one.events, view.events) ? lockNext([...locked, one]) : null
+        })
       }
       return lockNext([])
     })
   } catch (error) {
-    if (called) throw error
+    if (called || error instanceof WriteHeld) throw error
     dropPending(state, prs)
     return stop(`묶음 기록이나 독립 검증 기록을 잠그거나 쓰지 못해 머지하지 않았다: ${(error as Error).message}`)
   }

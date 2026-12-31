@@ -24,6 +24,7 @@
 //
 // 머지 큐의 통합 테스트 기록과 리뷰 판정은 이 merge 커밋을 「base 합치기」 로 받아들인다(lib/pr/feature-evidence.ts 의 baseMergesOnly 에 resolved 로 paths 를 준다).
 
+import { preflight, guardedGit } from "./guarded-write.ts"
 import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -35,7 +36,7 @@ import type { ContractSettings } from "../../core/contracts.ts"
 export { contractSettings }
 export type { ContractSettings }
 
-export type ContractTarget = { number: number; branch: string; head: string; base: string; baseSha: string }
+export type ContractTarget = { ref?: import("../../core/review-only.ts").Repository; number: number; branch: string; head: string; base: string; baseSha: string }
 
 export type ContractMerge = { kind: "pushed"; head: string; output: string } | { kind: "clean" } | { kind: "other"; files: string[] } | { kind: "failed"; reason: string; output: string }
 
@@ -56,6 +57,8 @@ function tail(text: string): string {
 }
 
 export async function mergeContracts(repo: string, target: ContractTarget, settings: ContractSettings, beforePush: () => string | null | Promise<string | null>): Promise<ContractMerge> {
+  const request = { cwd: repo, repo: target.ref, kind: "push" as const, number: target.number, branch: target.branch, oid: target.head }
+  preflight(request)
   const dir = mkdtempSync(join(tmpdir(), "orch-contract-"))
   let added = false
   try {
@@ -91,7 +94,7 @@ export async function mergeContracts(repo: string, target: ContractTarget, setti
     const head = git(dir, ["rev-parse", "HEAD"]).stdout.trim()
     const held = await beforePush()
     if (held !== null) return { kind: "failed", reason: held, output }
-    const push = git(dir, ["push", "--no-verify", "origin", `HEAD:refs/heads/${target.branch}`])
+    const push = guardedGit({ ...request, detail: head }, () => git(dir, ["push", "--no-verify", "origin", `HEAD:refs/heads/${target.branch}`]))
     if (push.code !== 0) return { kind: "failed", reason: `push 가 거부됐다: ${tail(push.stderr).split("\n").pop() ?? ""}`, output }
     return { kind: "pushed", head, output }
   } finally {

@@ -235,7 +235,7 @@ export class FakeStateGitHub extends MemoryGitHub {
       if (pr && how.matchHead === pr.headRefOid) {
         pr.state = 'MERGED'
         if (pr.merge_delay) pr.merge_pending = pr.merge_delay
-      } else this.failNext(method, { kind: 'exit', code: 1, stdout: 'head mismatch\n' })
+      } else this.failNext(method, { kind: 'exit', code: 1, stderr: 'GraphQL: Head branch was modified. Review and try the merge again. (mergePullRequest)\n' })
     }
     this.limit(method, args)
     if (method === 'pulls.list' && fake._list_fails) fail()

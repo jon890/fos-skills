@@ -14,7 +14,7 @@ export type Attempt = {
   id: string
   attempt: number
   assignment: string
-  action: Action
+  action: Action | "queue"
   oid: string
   base: string
   // PR 단건 쓰기 대상 또는 생성에 성공해 배정과 연결한 주소다.
@@ -60,7 +60,7 @@ export function parseJournal(value: unknown, branch: string): Journal {
       row.attempt !== i + 1 ||
       !text(row.assignment) ||
       !validOid(row.oid) ||
-      !actions.some((a) => a === row.action) ||
+      (row.action !== "queue" && !actions.some((a) => a === row.action)) ||
       !text(row.base) ||
       !/^https:\/\/[\w.-]+\/[\w-]+\/[\w.-]+$/.test(row.base) ||
       !(row.url === null || (text(row.url) && pullNumber(row.base, row.url))) ||

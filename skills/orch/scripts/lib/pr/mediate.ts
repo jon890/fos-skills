@@ -22,7 +22,7 @@ function evidence(executor: Executor, req: Request) {
 
 function resolveTarget(e: Evidence, history: Attempt[]): Target | null {
   const hints = [...e.hints]
-  const linked = history.find((row) => row.assignment === e.assignment && row.url !== null)
+  const linked = history.find((row) => row.action !== "queue" && row.assignment === e.assignment && row.url !== null)
   if (linked?.url) {
     const [host, ...repo] = linked.base.slice(8).split("/")
     hints.push({ base: { host, slug: repo.join("/") }, number: pullNumber(linked.base, linked.url)!, linked: true })
@@ -119,6 +119,7 @@ export function reconcile(owner: Owner, executor: Executor, cwd: string): Result
       if (!owns(owner, journal)) return held("담당을 확인하지 못했다")
       const row = pending(journal)
       if (!row) return held("미결 요청이 없다")
+      if (row.action === "queue") return held("큐 실행기가 결과를 확인해야 한다", row)
       const reply = executor.observe(Object.freeze({ ...row }), Object.freeze({ ...owner.head }))
       settle(row, reply, cwd, owner)
       save(journal)

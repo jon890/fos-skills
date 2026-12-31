@@ -368,3 +368,13 @@ test("묶기를 켠 저장소는 묶음 기록이 없어도 원래 Draft 인 PR 
   assert.equal(sent.code, 0, sent.stderr)
   assert.equal(c.record().wasDraft, true)
 })
+
+test("점검 전용 PR은 직접 수정 요청을 받아도 Draft로 바꾸거나 작업자에게 보내지 않는다", async (t) => {
+  const c = setup(t)
+  Object.assign(c.pr, { labels: [{ name: "orch:review-only" }] })
+  const outcome = await c.send()
+  assert.notEqual(outcome.code, 0)
+  assert.equal(c.pr.isDraft, false)
+  assert.equal(c.mailed(), 0)
+  assert.equal(c.record(), undefined)
+})

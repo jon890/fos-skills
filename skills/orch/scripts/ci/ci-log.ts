@@ -39,6 +39,8 @@
 //
 // 환경 변수: GH(gh 실행 파일), ORCH_CI_LOG_POLL_MS(--rerun 의 조회 간격, 기본 15000. 테스트가 줄인다)
 
+import { WriteHeld } from "../lib/queue/protection.ts"
+import { guarded } from "../lib/pr/guarded-write.ts"
 import { existsSync, realpathSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -397,7 +399,18 @@ export function main(argv: string[]): number {
           }
         }
         const path = target.kind === "job" || target.kind === "job-id" ? `actions/jobs/${entry.jobs[0].job}/rerun` : `actions/runs/${run}/rerun-failed-jobs`
-        const posted = gh(["api", "-X", "POST", "--hostname", where.host, `repos/${where.slug}/${path}`], { cwd: top, cache: false, timeoutMs: NO_LIMIT_MS })
+        let posted
+        try {
+          posted = guarded(
+            { kind: "rerun", cwd: top, repo: where, run: String(run), number: prForExternal?.number, oid: prForExternal?.headRefOid, detail: path },
+            () => gh(["api", "-X", "POST", "--hostname", where.host, `repos/${where.slug}/${path}`], { cwd: top, cache: false, timeoutMs: NO_LIMIT_MS }),
+            (r) => (r.code === 0 ? "accepted" : "unknown"),
+          )
+        } catch (error) {
+          if (!(error instanceof WriteHeld)) throw error
+          out("REFUSED " + error.message)
+          return 1
+        }
         if (posted.code !== 0) {
           fail("다시 돌리기", posted.stderr || posted.stdout)
           continue

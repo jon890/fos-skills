@@ -1,3 +1,5 @@
+import { WriteHeld } from "../../lib/queue/protection.ts"
+import { localPreflight, queueWrite } from "../../lib/pr/guarded-write.ts"
 // 필수 CI 체크 조회와 대기.
 
 import {
@@ -375,6 +377,13 @@ function rerunCancelled(state: StepState, checks: Judged | null): boolean {
     runs.add(ids.run)
   }
   for (const id of runs) {
+    try {
+      localPreflight({ ...queueWrite(state.repoDir, p), kind: "rerun", run: String(id) })
+    } catch (error) {
+      if (!(error instanceof WriteHeld)) throw error
+      log(`${p.n} CI 재실행 보류 · ${error.message}`)
+      return false
+    }
     const posted = github().checks.rerunFailed(ref, id, { cwd: state.o.repo })
     if (!posted.ok) {
       log(`${p.n} 취소된 실행 ${id} 를 다시 돌리지 못했다: ${chomp(posted.failure.stderr || posted.failure.stdout)}`)

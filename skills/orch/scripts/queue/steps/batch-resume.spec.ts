@@ -81,8 +81,17 @@ const PLACES: { name: string; phase: string; kept: boolean; when: (w: World) => 
     kept: true,
     when: (w) => () => phase(w) === "checking" && w.records()[0].members.every((one) => one.beforeMerge !== null),
   },
-  { name: "머지를 요청한다고 적고 요청하기 전에", phase: "merging", kept: true, when: (w) => (method, args, when) => isMerge(w, method, args) && when === "before" },
 ]
+test("머지 요청을 기록하고 응답 전에 꺼지면 다시 요청하거나 임시 PR을 닫지 않는다", async (t) => {
+  const { w, record, after, second, text } = await resumed(t, [1, 2], (w) => (method, args, when) => isMerge(w, method, args) && when === "before")
+  assert.equal(record.phase, "merging")
+  assert.equal(phase(w), "merging")
+  assert.match(second.stdout, /머지 접수 확인 중/)
+  assert.deepEqual(states(w, 1, 2, w.opened[0]), ["OPEN", "OPEN", "OPEN"], text)
+  assert.equal(w.opened.length, 1)
+  assert.deepEqual(after, [])
+})
+
 for (const place of PLACES) {
   test(`${place.name} 꺼진 묶음을 이어 가면 ${place.kept ? "CI 를 새로 돌리지 않고" : "묶음 PR 을 하나만 열어"} 머지하고 before-merge 를 PR 마다 한 번만 낸다`, async (t) => {
     const { w, record, opened, before, after, second, text } = await resumed(t, [1, 2], place.when)
@@ -217,7 +226,7 @@ test("이어 가다 다시 꺼져도 기록에서 이어 가고, 이어 간 큐�
   const [record] = w.records()
   // 없는 pid 다. 1 은 root 가 아니면 살아 있지만 확인하지 못한 프로세스로 읽혀 거절된다
   putBatch(w.orch, { ...record, owner: { pid: 99999999, identity: "끝난 프로세스" }, resumeNotifiedAt: record.createdAt })
-  w.killAt((method, args, when) => isMerge(w, method, args) && when === "before")
+  w.killAt(() => phase(w) === "checking" && w.records()[0].members.every((one) => one.beforeMerge !== null))
   const second = await w.run("--batch-resume", record.id, "--sweep-arg", "--run=run_new")
   const [taken] = w.records()
   assert.equal(taken.owner?.pid, process.pid, second.text)

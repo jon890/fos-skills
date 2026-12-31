@@ -38,18 +38,18 @@ async function resumed(t: Parameters<typeof batchWorld>[0], when: (w: World) => 
   return { w, first, second, record, after, queue, text: `${first.text}\n=== 둘째 큐\n${second.text}` }
 }
 
-test("머지를 요청하기 직전에 꺼지면 다음 큐가 머지되지 않은 것을 확인하고 PR 을 열어 둔다", async (t) => {
+test("머지 요청을 기록한 직후 꺼지면 다음 큐는 접수를 확인할 때까지 보류한다", async (t) => {
   const { w, record, after, queue, text } = await resumed(t, (w) => (method, args, when) => isBatchMerge(w, method, args) && when === "before")
   assert.equal(record.phase, "merging", "머지를 부르기 전에 적지 않았다")
   assert.deepEqual(states(w, 1, 2), ["OPEN", "OPEN"], text)
   assert.deepEqual([after, queue], [[], []], text)
   assert.notEqual(w.remote("feat/1"), "")
-  assert.match(text, /묶음 PR #10 은 머지되지 않았다/)
-  // 검사 중으로 되돌린다. 이어 가는 것은 --batch-resume 의 몫이다
+  assert.match(text, /묶음 PR #10 의 머지 접수 확인 중/)
+  // 열린 상태만으로 미접수와 처리 중인 요청을 구분할 수 없다.
   const [next] = w.records()
-  assert.deepEqual([next.phase, next.owner], ["checking", null])
+  assert.equal(next.phase, "merging")
   const steps = recordEvents(w.orch, "feat/1").flatMap((event) => (event.type === "merge" ? [event.step] : []))
-  assert.deepEqual(steps, ["attempt", "failed"])
+  assert.deepEqual(steps, ["attempt"])
 })
 
 test("머지를 요청한 직후에 꺼지면 다음 큐가 다시 머지하지 않고 PR 마다 뒤처리를 한 번 한다", async (t) => {
