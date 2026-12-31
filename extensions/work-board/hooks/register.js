@@ -68,7 +68,7 @@ import { linkedPrStatus, uniquePrRefs } from "../../../modules/work-board/pr-sta
 import { compareFosPluginVersions } from "../../../modules/kit/fos-plugin-version.ts"
 import { boardFormatProblem } from "../../../modules/work-board/format.ts"
 import { itemById } from "../../../skills/orch/scripts/core/board-details.ts"
-import { itemProgress, openPrRowTexts, parseStep, prRowsAfter, stepBody, stepPrNumbers, stepProgress, stepRows, stepRowsWithRaw, waitCauseGroups, waitCauses, waitReasons } from "./wait-reasons.js"
+import { itemProgress, openPrRowTexts, parseStep, prRowsAfter, stepBody, stepPrNumbers, stepRows, stepRowsWithRaw, waitCauseGroups, waitCauses, waitReasons } from "./wait-reasons.js"
 import { requestView } from "./request-tag.js"
 import { PR_MS, createNetworkPoll } from "./network-poll.js"
 import { comparedHere, failedToast, refreshLine, refreshToast } from "./refresh-line.js"
