@@ -44,10 +44,10 @@ function causeOf(text: string): Cause {
 
 function stageOf(key: string): Scope["stage"] {
   if (key.startsWith("task:")) return "task"
+  if (key.includes(":")) return "branch"
   if (/#\d+\/pull$/.test(key)) return "pull"
   if (/#\d+\/project$/.test(key)) return "project"
   if (/#\d+$/.test(key)) return "issue"
-  if (key.includes(":")) return "branch"
   return "read"
 }
 
@@ -79,7 +79,7 @@ function describe(group: Group) {
 function targetName(key: string, stage: Scope["stage"], index: number, hosts: Map<string, number>) {
   const task = /^task:(?:[\w-]+:)?(?:([가-힣\w.-]+)\/)?(\d+)$/.exec(key)
   if (task) return [task[1], "업무 #" + task[2]].filter(Boolean).join(" · ")
-  const scoped = /^(?:([\w.-]+)\/)?([\w-]+\/[\w.-]+)(?:#(\d+)(?:\/(?:pull|project))?|:([가-힣\w-]+(?:[./][가-힣\w-]+)*))$/.exec(key)
+  const scoped = /^(?:([\w.-]+)\/)?([\w-]+\/[\w.-]+)(?:#(\d+)(?:\/(?:pull|project))?|:([가-힣\w#-]+(?:[./][가-힣\w#-]+)*))$/.exec(key)
   if (scoped) {
     const [, host, repo, number, branch] = scoped
     if (host && !hosts.has(host)) hosts.set(host, hosts.size + 1)

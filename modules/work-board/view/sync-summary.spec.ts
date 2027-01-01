@@ -161,3 +161,11 @@ test("서로 다른 저장소의 같은 PR 번호와 브랜치, 업무를 상세
   for (const target of ["team/orders · PR #1", "team/items · PR #1", "브랜치 feature/cart", "업무 #123"]) assert.ok(text.includes(target))
   assert.doesNotMatch(text, /git.example|private|secret|task:|#1\/pull/)
 })
+
+test("브랜치 끝에 이슈 번호가 붙어도 실제 이슈와 구별하고 저장소와 이름을 표시한다", () => {
+  const keys = ["git.example/team/orders:feature/fix-#42", "team/orders:#42", "team/orders#42"]
+  const result = syncSummary({ ...round, missed: keys.map((key) => ({ ...missed[0], key })) })
+  const text = result.details.join("\n")
+  for (const label of ["브랜치 조회 2건", "이슈 조회 1건", "team/orders · 브랜치 feature/fix-#42", "team/orders · 브랜치 #42", "team/orders · 이슈 #42"]) assert.ok(text.includes(label), label)
+  assert.doesNotMatch(text, /git.example/)
+})
