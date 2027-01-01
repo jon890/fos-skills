@@ -274,3 +274,11 @@ test("저장소가 추가한 필수 검사를 직전에 읽어 누락과 조회 
     )
   }
 })
+
+test("요청 번호 연결 전에도 저장소 장애나 기록 유실이면 대기를 끝내고 실패한다", () => {
+  for (const storage of ["lost", "unavailable"] as const) {
+    const x = sample()
+    x.s.storage = storage
+    assert.equal(fixture(x).member.check.status, "failure")
+  }
+})

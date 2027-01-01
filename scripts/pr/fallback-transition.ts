@@ -22,6 +22,7 @@ function review(source: Source, trust: ReviewTrust, target: Check, final: boolea
   // 같은 범위의 건너뜀도 원래 요청에 연결된 예약과 이력을 확인한다.
   const original = evidence.attempts.find((a) => a.published.result !== "skipped")
   const fallback = original?.published.result === "usage_exhausted"
+  if (fallback && s.storage !== "available") return "failure"
   if (fallback && original.published.requestId === undefined && verifyPublish(s.input).status === "warning" && judgePublishProof(pr, trust, evidence).status === "unlinked") return "in_progress"
   const linked = fallback ? store.linkedEvidence(s, history) : evidence
   if ("status" in linked || (!fallback && verifyPublish(s.input).status === "failed")) return "failure"
