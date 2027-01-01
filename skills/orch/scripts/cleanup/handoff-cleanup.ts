@@ -15,9 +15,9 @@
 //           줄을 읽는 규칙은 lib/spec/spec.ts 의 boardIdsOf 가 소유한다. id 가 여럿이면 모두 본다. 다른 항목에 합친 항목은 합친 항목의 상태를 따른다
 //         · 백틱이 없어 읽지 못한 `브랜치:` 줄이 없다. 있으면 그 브랜치에 열린 PR 이 있는지 몰라 남긴다
 //         · 지시서의 `브랜치:` 가 모두 원격과 워크트리에 없고 그 브랜치의 열린 PR 도 없다. 워크트리 목록을 읽지 못하면 지시서를 옮기지 않는다.
-//           `git ls-remote --exit-code` 의 2(그 이름의 브랜치가 없다)만 원격에 없다고 본다. 그 밖의 실패는 원격에 있다고 보고 남긴다
+//           후보가 있을 때 원격 브랜치 목록을 한 번 읽는다. 목록이 비거나 온전히 읽지 못하면 지시서를 남긴다
 //         · 열린 PR 목록을 읽지 못하면 아무것도 옮기지 않는다
-//         · 살아 있는 dispatch 의 `--spec` 줄이 가리키는 지시서가 아니다. 그 판정과 옮기기는 lib/spec/spec.ts 의 deleteSpecs 한 곳이 맡는다.
+//         · 살아 있는 dispatch 의 `--spec` 줄이 가리키는 지시서가 아니다. 원격 조회 전에 빼고, 옮길 때도 lib/spec/spec.ts 의 deleteSpecs 가 확인한다.
 //           살아 있는 지시서 목록(liveSpecPaths)을 읽지 못하면 지시서마다 판정하지 않고 아무것도 옮기지 않는다.
 //           Run 없는 task-list 가 거절되면 모든 Run 의 Task 목록을 모은다. 일부라도 읽지 못하면 남기고 --run 재실행 명령을 알린다.
 //           브랜치가 모두 머지됐다는 이유로 아직 일하는 worker 의 지시서를 옮긴 일이 있었다
@@ -115,6 +115,7 @@ import { STATE_ROOT_NAMES } from "../lib/state-layout.ts"
 import { run } from "../lib/proc.ts"
 import { orchWord } from "../lib/commands.ts"
 import { shQuote } from "../lib/py.ts"
+import { validBranch } from "../lib/spec/spec-frontmatter.ts"
 import { boardIdsOf, branchesOf, branchUnreadable, deleteSpecs, liveSpecPaths, runSpecPaths, specCandidates } from "../lib/spec/spec.ts"
 import { emit } from "../lib/output.ts"
 import { HANDOFF } from "../lib/help/cleanup.ts"
@@ -240,27 +241,62 @@ function boardStatuses(boardText: string): Map<unknown, unknown> | null {
   return Array.isArray(items) ? itemStatuses(items) : null
 }
 
-// 지시서가 끝난 작업의 것인지. 살아 있는 dispatch 가 쓰는지는 여기서 보지 않는다. deleteSpecs 가 판정한다.
-function specFinished(
+// git ls-remote 는 전체 ref 또는 슬래시 뒤에서 시작하는 이름과 맞춘다.
+// 옛 지시서의 glob 등 일반 브랜치로 해석할 수 없는 이름은 정리하지 않는다.
+function remoteNames(repo: string): Set<string> | null {
+  const { code, out } = runOut([gitBin(), "ls-remote", "--exit-code", "--heads", "origin"], repo)
+  if (code !== 0 || !out.endsWith("\n") || out.includes("\uFFFD")) return null
+  const names = new Set<string>()
+  for (const line of out.slice(0, -1).split("\n")) {
+    const match = /^(?:[a-f0-9]{40}|[a-f0-9]{64})\t(refs\/heads\/.+)$/.exec(line)
+    // @, HEAD 등은 짧은 브랜치 이름으로는 거절해도 전체 참조명으로는 유효하다.
+    if (!match || !validBranch(match[1])) return null
+    const ref = nfc(match[1])
+    names.add(ref)
+    for (let i = ref.indexOf("/"); i !== -1; i = ref.indexOf("/", i + 1)) names.add(ref.slice(i + 1))
+  }
+  return names
+}
+
+type PendingSpec = { text: string; mtime: number; branches: string[] }
+
+async function excludeProtected(repo: string, specsDir: string, run: string | null, pending: Map<string, PendingSpec>): Promise<void> {
+  if (!pending.size) return
+  try {
+    const queued = new Set(queuedSpecPaths(repo))
+    const unsuccessful = await unsuccessfulSpecPaths(repo, specsDir, run)
+    for (const spec of pending.keys()) {
+      const path = realPath(spec)
+      const reason = queued.has(path) ? "띄우기 대기열에 있다" : unsuccessful.has(path) ? "dispatch 가 성공으로 끝나지 않았다" : null
+      if (reason) {
+        err(`지시서를 남긴다 ${spec}: ${reason}`)
+        pending.delete(spec)
+      }
+    }
+  } catch (e) {
+    err(`띄우기 대기열이나 dispatch 이력을 읽지 못해 지시서는 옮기지 않는다: ${(e as Error).message}`)
+    pending.clear()
+  }
+}
+
+function candidateBranches(
   text: string,
   statuses: Map<unknown, unknown> | null,
   openHeads: Set<string>,
-  remoteHas: (branch: string) => boolean,
-  worktreeHas: (branch: string) => boolean,
+  checkedOut: Set<string>,
   mergedHas: (branch: string, since: number) => boolean,
   specMtime: number,
-): boolean {
+): string[] | null {
   const branches = branchesOf(text)
-  if (branches.length === 0 || branchUnreadable(text)) return false
+  if (!branches.length || branchUnreadable(text) || branches.some((b) => !validBranch(b) || openHeads.has(nfc(b)) || checkedOut.has(nfc(b)))) return null
   for (const boardId of boardIdsOf(text)) {
-    if (statuses === null) return false
+    if (statuses === null) return null
     const status = statuses.get(nfc(boardId))
-    if (status !== undefined && status !== "done") return false
+    if (status !== undefined && status !== "done") return null
     // 보드에 항목이 없으면 done 을 먼저 비운 것일 수도, 아직 띄우지 않은 것일 수도 있다. 머지된 PR 이 있어야 끝난 것으로 본다
-    if (status === undefined && !branches.every((branch) => mergedHas(branch, specMtime))) return false
+    if (status === undefined && !branches.every((branch) => mergedHas(branch, specMtime))) return null
   }
-  if (branches.some((branch) => openHeads.has(nfc(branch)))) return false
-  return !branches.some((branch) => remoteHas(branch) || worktreeHas(branch))
+  return branches
 }
 
 // 보드 파일 본문에 이름이 들어 있거나 .keep 에 한 줄로 적혀 있는지. 한글의 정규형(NFC, NFD)이 달라도 같은 이름이다
@@ -449,6 +485,28 @@ async function ownedPrs(repo: string, ended: ReadonlySet<number>): Promise<Set<n
   return livePrs(repo, listed, ended, workerSnapshot().forWorktree, terminals)
 }
 
+function specProtection(repo: string, run: string | null) {
+  const heads = openPrHeads(repo)
+  if (!heads) {
+    err("gh 로 열린 PR 을 읽지 못해 지시서는 옮기지 않는다")
+    return null
+  }
+  const checkedOut = worktreeBranches(repo)
+  if (!checkedOut) {
+    err("git 워크트리 목록을 읽지 못해 지시서는 옮기지 않는다")
+    return null
+  }
+  let reason = "Task 또는 worker 목록의 범위를 확인하지 못했다"
+  const live = liveSpecPaths(run, undefined, (message) => {
+    reason = message.replace(/\s+/g, " ")
+  })
+  if (!live) {
+    err(`orca 로 살아 있는 dispatch 의 지시서를 읽지 못해 지시서는 옮기지 않는다: ${reason}; ${specRetry(repo, run)}`)
+    return null
+  }
+  return { heads, checkedOut, live }
+}
+
 async function candidates(args: Args, repo: string, orch: string, previews: string | null, board: string, now: number): Promise<Found> {
   const found: string[] = []
   // --run 이면 Run 에 묶을 수 없는 후보를 옮기지 않고 까닭을 낸다(머리 주석의 「Run 범위」)
@@ -474,7 +532,6 @@ async function candidates(args: Args, repo: string, orch: string, previews: stri
     : []
   const finished: string[] = []
   const prBodies = new Map<string, string[]>()
-  let live: Set<string> | null = new Set()
   let mine: Set<string> | null = null
   if (specFiles.length > 0 && args.run !== null) {
     let reason = ""
@@ -492,60 +549,30 @@ async function candidates(args: Args, repo: string, orch: string, previews: stri
           return false
         })
   const judged = args.run === null ? specFiles : ownSpecs
-  if (judged.length > 0) {
-    const heads = openPrHeads(repo)
-    const checkedOut = worktreeBranches(repo)
-    if (heads === null) {
-      err("gh 로 열린 PR 을 읽지 못해 지시서는 옮기지 않는다")
-    } else if (checkedOut === null) {
-      err("git 워크트리 목록을 읽지 못해 지시서는 옮기지 않는다")
-    } else {
-      let reason = "Task 또는 worker 목록의 범위를 확인하지 못했다"
-      live = liveSpecPaths(args.run, undefined, (message) => {
-        reason = message.replace(/\s+/g, " ")
+  const pending = new Map<string, PendingSpec>()
+  const initial = judged.length ? specProtection(repo, args.run) : null
+  if (initial) {
+    const { heads, checkedOut, live } = initial
+    // 읽지 못하면 머지되지 않은 것으로 본다. 쓰는 지시서를 옮기는 쪽보다 남기는 쪽이 안전하다
+    // 지시서를 만든 뒤에 머지된 PR 만 센다. 같은 브랜치 이름을 다시 쓴 새 지시서가 옛 PR 때문에 옮겨지지 않게 한다
+    const mergedHas = (b: string, since: number) => {
+      const got = jsonResult<unknown>(github().pulls.list({ state: "merged", head: b, limit: 20, fields: "mergedAt" }, { cwd: repo, timeoutMs: RUN_TIMEOUT_MS }))
+      if (!got.ok || !Array.isArray(got.data)) return false
+      return got.data.some((row) => {
+        const at = Date.parse((row as { mergedAt?: unknown } | null)?.mergedAt as string)
+        return Number.isFinite(at) && at / 1000 > since
       })
-      if (live === null) {
-        err(`orca 로 살아 있는 dispatch 의 지시서를 읽지 못해 지시서는 옮기지 않는다: ${reason}; ${specRetry(repo, args.run)}`)
-      } else {
-        // --exit-code 는 그 이름의 브랜치가 없을 때만 2 다. 네트워크나 인증 실패를 원격에 없다고 읽으면 쓰는 지시서를 옮긴다
-        const remoteHas = (b: string) => [...new Set([b, nfc(b), b.normalize("NFD")])].some((name) => runOut([gitBin(), "ls-remote", "--exit-code", "--heads", "origin", name], repo).code !== 2)
-        const worktreeHas = (b: string) => checkedOut.has(nfc(b))
-        // 읽지 못하면 머지되지 않은 것으로 본다. 쓰는 지시서를 옮기는 쪽보다 남기는 쪽이 안전하다
-        // 지시서를 만든 뒤에 머지된 PR 만 센다. 같은 브랜치 이름을 다시 쓴 새 지시서가 옛 PR 때문에 옮겨지지 않게 한다
-        const mergedHas = (b: string, since: number) => {
-          const got = jsonResult<unknown>(github().pulls.list({ state: "merged", head: b, limit: 20, fields: "mergedAt" }, { cwd: repo, timeoutMs: RUN_TIMEOUT_MS }))
-          if (!got.ok || !Array.isArray(got.data)) return false
-          return got.data.some((row) => {
-            const at = Date.parse((row as { mergedAt?: unknown } | null)?.mergedAt as string)
-            return Number.isFinite(at) && at / 1000 > since
-          })
-        }
-        for (const spec of judged) {
-          const listed = listedSpec(spec)
-          if (listed === null) continue
-          if (!specFinished(listed.text, statuses, heads, remoteHas, worktreeHas, mergedHas, listed.mtime)) continue
-          finished.push(spec)
-          if (args.run !== null) prBodies.set(spec, prBodiesOf(spec, listed.text))
-        }
-        if (finished.length > 0) {
-          try {
-            const queued = new Set(queuedSpecPaths(repo))
-            const unsuccessful = await unsuccessfulSpecPaths(repo, specsDir, args.run)
-            for (let i = finished.length - 1; i >= 0; i--) {
-              const spec = finished[i]
-              const path = realPath(spec)
-              const reason = queued.has(path) ? "띄우기 대기열에 있다" : unsuccessful.has(path) ? "dispatch 가 성공으로 끝나지 않았다" : null
-              if (reason) {
-                err(`지시서를 남긴다 ${spec}: ${reason}`)
-                finished.splice(i, 1)
-              }
-            }
-          } catch (e) {
-            err(`띄우기 대기열이나 dispatch 이력을 읽지 못해 지시서는 옮기지 않는다: ${(e as Error).message}`)
-            finished.length = 0
-          }
-        }
+    }
+    for (const spec of judged) {
+      const listed = listedSpec(spec)
+      if (!listed) continue
+      const branches = candidateBranches(listed.text, statuses, heads, checkedOut, mergedHas, listed.mtime)
+      if (!branches) continue
+      if (live.has(realPath(spec))) {
+        err(`지시서를 남긴다 ${spec}: 살아 있는 dispatch 가 쓴다`)
+        continue
       }
+      pending.set(spec, { ...listed, branches })
     }
   }
 
@@ -636,7 +663,31 @@ async function candidates(args: Args, repo: string, orch: string, previews: stri
       push(file, orch)
     }
   }
-  return { targets: dropNested([...found, ...finished]), specs: new Set(finished), live, prBodies, expired }
+
+  // 다른 후보까지 모두 살핀 뒤 원격을 한 번 읽고, 그동안 보호 상태가 바뀐 지시서는 남긴다.
+  await excludeProtected(repo, specsDir, args.run, pending)
+  const remote = pending.size ? remoteNames(repo) : null
+  if (remote) {
+    for (const [spec, before] of pending) {
+      if (before.branches.some((b) => remote.has(nfc(b)))) pending.delete(spec)
+    }
+  }
+  const current = remote && pending.size ? specProtection(repo, args.run) : null
+  if (current) {
+    await excludeProtected(repo, specsDir, args.run, pending)
+    const latest = boardStatuses(isFile(board) ? readFileSync(board, "utf8") : "")
+    for (const [spec, before] of pending) {
+      if (current.live.has(realPath(spec))) continue
+      if (before.branches.some((b) => current.heads.has(nfc(b)) || current.checkedOut.has(nfc(b)))) continue
+      // 보드에서 항목이 사라지면 머지 여부를 새로 확인해야 하므로 다음 정리까지 남긴다.
+      if (boardIdsOf(before.text).some((id) => !latest || latest.get(nfc(id)) !== statuses?.get(nfc(id)))) continue
+      const after = listedSpec(spec)
+      if (!after || after.text !== before.text || after.mtime !== before.mtime) continue
+      finished.push(spec)
+      if (args.run !== null) prBodies.set(spec, prBodiesOf(spec, before.text))
+    }
+  }
+  return { targets: dropNested([...found, ...finished]), specs: new Set(finished), live: current?.live ?? null, prBodies, expired }
 }
 
 // ---- 진입점 --------------------------------------------------------------------------------------------
