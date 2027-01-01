@@ -134,3 +134,35 @@ export function transition(trust: ReviewTrust, app: number, from: Stage, to: Sta
   if (!proof.required.includes(completion) || proof.incompleteBlocked !== true || proof.lookupBlocked !== true) return false
   return (from === "dual" && to === "replacement" && proof.claudeBlocked === true) || (from === "replacement" && to === "active")
 }
+
+// 전환과 복원은 발송 허용 여부만 바꾼다. 이미 사용한 키는 같은 저장소에서 계속 조회한다.
+export class Rollout {
+  #stage: Stage = "claude"
+  #trust: ReviewTrust
+  #app: number
+  readonly store: RequestStore
+
+  constructor(trust: ReviewTrust, app: number, store: RequestStore) {
+    this.#trust = structuredClone(trust)
+    this.#app = app
+    this.store = store
+  }
+
+  move(next: Stage, proof: Proofs) {
+    if (!transition(this.#trust, this.#app, this.#stage, next, proof)) return false
+    this.#stage = next
+    return true
+  }
+
+  publish(s: Snapshot) {
+    if (this.#stage !== "active" || !isDeepStrictEqual(this.#trust, s.input.trust)) return null
+    const scope = s.input.evidence.current
+    const lease = this.store.lock(scope)
+    if (!lease) return null
+    try {
+      return this.store.reserve(s, lease) ? this.store.send(s, lease) : null
+    } finally {
+      this.store.release(scope, lease)
+    }
+  }
+}

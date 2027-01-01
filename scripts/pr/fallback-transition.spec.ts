@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { trust } from "../../skills/orch/tests/fixtures/fallback-review.ts"
 import { confirmed, sample } from "./fallback-sample.ts"
-import { CompletionCheck, completion, runIfReady, transition, type Proofs } from "./fallback-transition.ts"
+import { Rollout, CompletionCheck, completion, runIfReady, transition, type Proofs } from "./fallback-transition.ts"
 
 const app = 51
 const routes = ["ready", "queue", "direct", "batch"] as const
@@ -228,4 +228,27 @@ test("뒤쪽 PR을 확인하는 동안 앞 검사 세대가 바뀌면 묶음을 
     return b.source
   }
   runIfReady("batch", members, () => assert.fail("머지 호출"))
+})
+
+test("복원 뒤 같은 커밋의 발송 기록을 유지하고 다시 전환해도 중복 예약과 발송을 거부한다", () => {
+  const x = confirmed()
+  x.store.release(x.scope, x.lease)
+  const repo = new Rollout(trust, app, x.store)
+  const enable = () => {
+    for (const stage of ["guards", "dual", "replacement", "active"] as const) assert.ok(repo.move(stage, proof))
+  }
+  enable()
+  assert.equal(repo.move("silent", proof), false)
+  for (const stage of ["restored", "silent", "claude"] as const) assert.ok(repo.move(stage, proof))
+  const fresh = sample("f".repeat(40))
+  assert.equal(repo.publish(fresh.s), null)
+  enable()
+  assert.equal(repo.store.judge(x.s, x.history).status, "passed")
+  const retry = sample()
+  const lease = repo.store.lock(retry.scope)!
+  assert.equal(repo.store.reserve(retry.s, lease), false)
+  repo.store.release(retry.scope, lease)
+  assert.equal(repo.publish(retry.s), null)
+  assert.ok(repo.publish(fresh.s))
+  assert.equal(repo.publish(fresh.s), null)
 })
