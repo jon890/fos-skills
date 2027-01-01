@@ -7,7 +7,7 @@ import { cloudCounts } from "../../../../../modules/work-board/view/sections.ts"
 import { checkSummary, mergeLine, verificationOf, CLOUD_STATES, PROBLEMS, stuckProblems } from "../../../../../modules/work-board/pulls.ts"
 import { createHash } from "node:crypto"
 import { pullFailure, failedCheck, syncSummary, cardData, sharedWaits, blockedPulls } from "../../../../../modules/work-board/view/index.ts"
-import { isStuckPull } from "../../../../../modules/work-board/pulls.ts"
+import { isStuckPull, pullDetails } from "../../../../../modules/work-board/view/pull-visibility.ts"
 import { commandText, readPressSignal } from "../board/approvals.ts"
 import { approvalRefusal, belongsToRepo, runtimeApprovals, unsafeDetails } from "./approval/runtime.ts"
 import { readPreview } from "./preview/read.ts"
@@ -92,6 +92,7 @@ function results(target: Target): Results {
   const requests = read("요청", () => requestHistory(target.root)) ?? []
   const lines: Line[] = requests.map((row) => ({
     item: show(row.item),
+    pendingDelivery: row.state === "sent" && row.delivery !== "delivered",
     ...(row.delivery === "ready" && row.state === "sent" ? { retry: row.id } : {}),
     label: row.state === "sent" && row.delivery !== "delivered" ? (row.delivery === "ready" ? "전달 대기" : "전달 확인 중") : states[row.state],
     tone: row.state === "failed" ? "danger" : "neutral",
@@ -109,11 +110,18 @@ function results(target: Target): Results {
   for (const entry of decisions) {
     if (entry.state === "open") continue
     const delivery = entry === recent ? (readPressSignal(entry) ? "전달 확인" : "전달 확인 중") : ""
-    lines.push({ label: statesByCard[entry.state], title: show(entry.title) + " · v" + entry.version, detail: [show(entry.note), delivery].filter(Boolean).join("\n"), tone: "neutral" })
+    lines.push({
+      pendingDelivery: entry === recent && delivery === "전달 확인 중",
+      label: statesByCard[entry.state],
+      title: show(entry.title) + " · v" + entry.version,
+      detail: [show(entry.note), delivery].filter(Boolean).join("\n"),
+      tone: "neutral",
+    })
   }
   const replies = read("답변", () => replyHistory(target.root)) ?? []
   for (const row of replies)
     lines.push({
+      pendingDelivery: row.state !== "delivered",
       label: "답변",
       tone: row.state === "failed" ? "danger" : "neutral",
       title: { checking: "전달 확인 중", delivered: "전달 완료", failed: "전달 실패" }[row.state],
@@ -302,6 +310,7 @@ export async function panelView(target: PanelTarget, now = Date.now(), provided?
     gaps.push(failure)
     sources.PR = "PR을 읽지 못했습니다."
   }
+  for (const [i, item] of source.items.entries()) projected[i].parts.push(...pullDetails(item, open, root, repository))
   const blocked = blockedWork(open, cloud, (pr) => prGroup(pr, states.get(pr.number)), now)
   const stuck = open.filter((pr) => isStuckPull(pr, states.get(pr.number), cloud, now))
   for (const row of blockedPulls(

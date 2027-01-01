@@ -41,6 +41,7 @@ import { github, renderShape } from "../github/port.ts"
 import type { PrTextKind } from "../github/port.ts"
 import { callerGitSshEnv, git as repoGit, mainCheckout } from "../git.ts"
 import { orcaJson } from "../orca.ts"
+import { findMain } from "../coordinator/main-coordinator.ts"
 import { oneLine } from "../output.ts"
 import { findingsText, mask, readPrivateWords, repoVisibility, textFindings } from "../private-words.ts"
 import type { PrivateWord } from "../private-words.ts"
@@ -50,7 +51,17 @@ import { botCommitsOnly, headsBeforeBaseMerges } from "../queue/bot-commits.ts"
 import { readLocalWork } from "./local-work.ts"
 import { completePullFiles, GITHUB_PR_FILES_MAX, readDiffNameStatus, retryRefLock } from "./pr-files.ts"
 import { addedPaths, pullRequestFiles } from "./reservations.ts"
-import { declinedFindingIds, judgeTrustedBotReviews, loadBotReviewSnapshot, repoWriter, reviewCapAckLine, reviewCapConfirmMarker, reviewCapExceededLine, reviewRounds } from "../review/review-bot.ts"
+import {
+  declinedFindingIds,
+  hasQuotaCodexReview,
+  judgeTrustedBotReviews,
+  loadBotReviewSnapshot,
+  repoWriter,
+  reviewCapAckLine,
+  reviewCapConfirmMarker,
+  reviewCapExceededLine,
+  reviewRounds,
+} from "../review/review-bot.ts"
 import { judgeVerifiedCommit } from "../verification/commit.ts"
 import { landedCommit } from "../verification/landed.ts"
 import { linkVerification } from "../verification/store.ts"
@@ -117,6 +128,7 @@ export const READ_ORDER: readonly FactName[] = [
   "foreignCommits",
   "reviewQuota",
   "inheritedReviewQuota",
+  "quotaCodexReview",
   "reviewQuotaConfirmed",
   "receipts",
   "body",
@@ -138,7 +150,35 @@ export const READ_ORDER: readonly FactName[] = [
 
 type PrFile = { filename: string; previous_filename: string | null; status: string | null }
 // filesCapped: API 가 3000개에서 잘렸고 git diff 로 전체를 구하지 못했다. 잘린 목록은 files 에 남기지 않는다.
-type ReadContext = { target: PrTarget; ask: ReadinessAsk; read: ReadOptions; policy: ReadinessPolicy; snapshot: ReadinessSnapshot; files?: PrFile[] | null; filesCapped?: boolean }
+type ReadContext = {
+  target: PrTarget
+  ask: ReadinessAsk
+  read: ReadOptions
+  policy: ReadinessPolicy
+  snapshot: ReadinessSnapshot
+  files?: PrFile[] | null
+  filesCapped?: boolean
+  quotaSnapshot?: ReturnType<typeof loadBotReviewSnapshot>
+}
+
+function quotaSnapshot(c: ReadContext) {
+  return (c.quotaSnapshot ??= loadBotReviewSnapshot(c.target.repo, c.target, c.target.head))
+}
+
+// 공개 리뷰에 쓴 문구와 별개로 이 저장소의 메인이 확인한 제출 건을 대조한다.
+function codexConfirmations(target: PrTarget): Set<string> {
+  const main = findMain(mainCheckout(target.repo))
+  if (main.kind !== "main") return new Set()
+  const run = readDecisionRun(main.run)
+  if (!run || run.coordinator !== main.terminal) return new Set()
+  const confirmed = new Set<string>()
+  for (const row of run.messages) {
+    if (row.type !== "status" || row.run_id !== main.run || typeof row.body !== "string") continue
+    if (row.from_handle !== main.terminal && row.from_handle !== `run:${main.run}`) continue
+    confirmed.add(withoutFollowUpTurn(row.body))
+  }
+  return confirmed
+}
 
 const PLAN_FILES_ERROR = "계획 폴더 검사에 필요한 전체 PR 파일 목록을 읽지 못했다"
 const MIGRATION_FILES_ERROR = "마이그레이션 검사에 필요한 전체 PR 파일 목록을 읽지 못했다"
@@ -635,10 +675,24 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
     return { ok: true, value: readReviewQuota(c.read.ghRepo ?? c.target.repo, c.target.host, c.target.slug, rows) }
   },
   inheritedReviewQuota,
+  quotaCodexReview(c) {
+    const { target } = c
+    const snapshot = quotaSnapshot(c)
+    if (!snapshot.ok) return fail(`Claude 사용량 소진. ${snapshot.wait}. 메인 작업반장이 확인한 뒤 다시 검사한다`)
+    const canWrite = repoWriter(target.repo, target)
+    const url = `https://${target.host}/${target.slug}/pull/${target.number}`
+    let confirmations: Set<string> | undefined
+    const confirmed = (login: string, id: string) => {
+      if (!canWrite(login)) return false
+      confirmations ??= codexConfirmations(target)
+      return confirmations.has(`Codex 독립 리뷰 완료 ${url} ${target.head} ${login} ${id}`)
+    }
+    return { ok: true, value: hasQuotaCodexReview(target.head, snapshot.data, confirmed), head: target.head }
+  },
   reviewQuotaConfirmed(c) {
     const { target } = c
     const reviewTarget = { host: target.host, slug: target.slug, number: String(target.number) }
-    const snapshot = loadBotReviewSnapshot(target.repo, reviewTarget, target.head)
+    const snapshot = quotaSnapshot(c)
     if (!snapshot.ok) return fail(snapshot.wait)
     const marker = reviewCapConfirmMarker(target.head)
     const canConfirm = repoWriter(target.repo, reviewTarget)

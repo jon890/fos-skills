@@ -58,32 +58,12 @@ test("읽는 중과 진행 항목 없는 상태, 읽기 실패를 구분한다",
   assert.doesNotMatch(failed, /진행 중인 일이 없어요/)
 })
 
-test("이력 제목 전체와 진척만 보이다가 완료 단계와 후속 실행을 따로 열고, 창을 다시 열면 접힌다", async () => {
+test("완료한 항목과 이력 버튼은 다시 열어도 보이지 않는다", async () => {
   const pane = await paneHarness({ files: { [file]: JSON.stringify({ items }) } })
   await pane.open()
-  press(await pane.render(), "done-open")
-  const folded = byKey(await pane.render(), "item-finished")
-  assert.equal(textOf(byKey(folded, "title")), title)
-  assert.equal(byKey(folded, "title")!.props.wrap, "wrap")
-  assert.equal(byKey(folded, "title")!.props.dimColor, true)
-  assert.equal(byKey(folded, "title")!.props.strikethrough, true)
-  assert.equal(byKey(folded, "title")!.props.bold, false)
-  assert.equal(textOf(folded), "✓" + title + "완료 9/9자세히")
-  assert.equal(byKey(folded, "now")!.props.flexDirection, "row")
-  assert.equal(byKey(folded, "now")!.props.flexWrap, "wrap")
-  assert.doesNotMatch(textOf(folded), /옛 기록|previous|작업 중/)
-  press(folded, "fold-finished-detail")
-  press(await pane.render(), "fold-finished-done")
-  const step = byKey(await pane.render(), "item-finished")
-  assert.match(textOf(step), /✓1\. 완료.*옛 기록.*9\. 정산 확정/)
-  assert.doesNotMatch(textOf(step), /previous/)
-  assert.ok(byKey(step, "fn-1")!.props.paddingLeft > byKey(step, "fd-0")!.props.paddingLeft)
-  press(step, "fold-finished-follow")
-  press(await pane.render(), "done-close")
-  press(await pane.render(), "done-open")
-  const reopened = textOf(byKey(await pane.render(), "item-finished"))
-  assert.match(reopened, /previous.*last/)
-  assert.equal(reopened.split("#2").length, 2)
+  const tree = await pane.render()
+  assert.equal(byKey(tree, "done-open"), undefined)
+  assert.ok(!textOf(tree).includes(title))
   await pane.close()
   await pane.open()
   assert.equal(byKey(await pane.render(), "item-finished"), undefined)
@@ -122,7 +102,7 @@ test("오래 막힌 PR은 마지막 변경 일수와 검증한 원본 링크를 
     url: "https://example.invalid/" + repo + "/pull/" + number,
     updatedAt: new Date(Date.parse("2026-11-20T01:00:00Z") - days * 86400000).toISOString(),
     mergeStateStatus: "DIRTY",
-    statusCheckRollup: [],
+    statusCheckRollup: [{ name: "unit", conclusion: "FAILURE" }],
   })
   const pane = await paneHarness({ files: { [file]: JSON.stringify({ items: [] }) }, run: liveRun({ prs: [pull(12, 3, "o/other"), pull(15, 19, "o/r")] }) })
   await pane.open()
@@ -148,4 +128,18 @@ test("진행 항목의 대기 조건은 읽을 수 있는 글로 보이고 실�
   const detail = item(await pane.render())
   assert.match(detail, /대기 조건 · 사용자 검토/)
   assert.doesNotMatch(detail, /\[wait:|\[auto\]/)
+})
+
+test("초안과 충돌만 있으면 지금 볼 것에 올리지 않고 작업 상세에서 링크와 이유를 확인한다", async () => {
+  const pr = { number: 15, title: "주문 확인", url: "https://example.invalid/o/r/pull/15", isDraft: true, mergeStateStatus: "DIRTY", statusCheckRollup: [], updatedAt: "2026-10-01T00:00:00Z" }
+  const pane = await paneHarness({ files: { [file]: JSON.stringify({ items: [{ id: "order", title: "주문", status: "doing", pr: 15 }] }) }, run: liveRun({ prs: [pr] }) })
+  await pane.open()
+  const first = await pane.render()
+  assert.equal(byKey(first, "blocked-0"), undefined)
+  assert.doesNotMatch(textOf(byKey(first, "look-now")), /막힌 PR/)
+  press(first, "fold-order-detail")
+  const detail = byKey(await pane.render(), "item-order")
+  const link = elements(detail).find((r) => r.type === "Link" && textOf(r) === "PR #15 · 초안 · 코드 충돌")
+  assert.equal(link?.props.href, pr.url)
+  await pane.close()
 })

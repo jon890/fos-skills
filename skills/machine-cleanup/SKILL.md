@@ -7,7 +7,7 @@ description: |
   worker PR 의 머지 뒤 워크트리, 브랜치 정리는 foreman 이 맡는다. 이 스킬은 foreman 이 띄운 워크트리를 지우지 않는다.
   하네스 지침(CLAUDE.md, 스킬 문서) 정리는 `harness-cleanup` 이 맡는다.
 metadata:
-  version: "0.15.0"
+  version: "0.16.0"
 ---
 
 # machine-cleanup
@@ -65,7 +65,9 @@ node "$SKILL_DIR/scripts/overlay_path.ts"
 
 ## 1. 조사
 
-`$DOCKER_DIR` 은 런타임별 이미지와 volume 조사 파일을 둘 폴더이고, 아래의 나머지 대문자 변수는 조사 JSON 을 저장할 파일 경로다. 4단계의 삭제 스크립트가 이 파일을 입력으로 받으므로, 사용자에게 보인 목록과 지우는 목록이 같다.
+휴지통만 다시 보려면 [휴지통 단독 조사](references/targets.md#휴지통)를 따른다. 이 맥의 큰 파일과 폴더를 더 찾아 달라고 요청한 경우에만 [Data 볼륨 확장 조사](references/data-survey.md)를 따르고 결과를 따로 보고한다.
+
+`$TRASH` 는 조사마다 새 파일 경로를 고른다. `$DOCKER_DIR` 은 런타임별 이미지와 volume 조사 파일을 둘 폴더이고, 아래의 나머지 대문자 변수는 조사 JSON 을 저장할 파일 경로다. 4단계의 삭제 스크립트가 이 파일을 입력으로 받으므로, 사용자에게 보인 목록과 지우는 목록이 같다.
 `survey_system.ts` 는 1분에서 5분, `survey_agent_tmp.ts` 는 길면 10분 넘게 걸리므로 백그라운드로 돌린다.
 
 ```bash
@@ -94,7 +96,7 @@ node "$SKILL_DIR/scripts/survey_agent_tmp.ts" --json-out "$AGENT_TMP"
 
 처음 보는 판단은 배경과 권장 이유를 먼저 설명한 뒤 묻는다.
 구조화 질문 도구가 있으면 여러 개를 고르는 방식으로 묶음 단위로 묻고, 권장 묶음을 첫째에 둔다.
-각 선택지에 확보 예상량과 되돌릴 수 있는지를 적는다.
+각 선택지에 확보 예상량과 되돌릴 수 있는지를 적는다. 확장 조사에서 고른 대상은 [보호 기준](references/data-survey.md#보호-기준)을 승인 전과 실행 직전에 다시 확인한다.
 
 묶음 예: 안전한 도구 캐시, Docker 정리(켜진 런타임마다 따로 한 묶음, 이름에 런타임 id 를 붙인다), 「켜서 조사하기」(꺼진 런타임마다 따로 한 묶음, 런타임 id 와 VM 디스크 크기를 적는다), Gradle 미사용 버전, Gradle 빌드 캐시, 끝난 세션의 임시 폴더, 머지된 워크트리와 브랜치, 오래된 대화 기록, 사용자가 직접 닫을 세션.
 

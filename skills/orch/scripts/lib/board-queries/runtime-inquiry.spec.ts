@@ -3,7 +3,8 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test, type TestContext } from "node:test"
-import { isStuckPull, openPrStatus, parsePullRequests } from "../../../../../modules/work-board/pulls.ts"
+import { isStuckPull } from "../../../../../modules/work-board/view/pull-visibility.ts"
+import { openPrStatus, parsePullRequests } from "../../../../../modules/work-board/pulls.ts"
 import { inquiryKey, inquiryWindow } from "../../../../../modules/work-board/view/inquiry.ts"
 import { inProcess } from "../../../tests/helpers/in-process.ts"
 import { repoGit } from "../../../tests/helpers/repo-git.ts"
@@ -176,11 +177,17 @@ test("열린 PR과 같은 PR의 막힘은 각 항목에 따로 접수하고 원�
       title: "변경",
       state: "OPEN",
       mergeStateStatus: "DIRTY",
+      reviewDecision: "CHANGES_REQUESTED",
       commits: { nodes: [{ commit: { statusCheckRollup: null } }] },
     }
     const nodes = [pr]
     const refreshPage = () => ({ code: 0, stderr: "", timedOut: false, stdout: JSON.stringify({ data: { repository: { url, pullRequests: { pageInfo: { hasNextPage: false }, nodes } } } }) })
     withOutside({ refreshPage }, () => {
+      pr.reviewDecision = ""
+      const conflictOnly = read()
+      assert.ok(conflictOnly[inquiryKey("pr", pr.url)]?.token)
+      assert.equal(conflictOnly[inquiryKey("warning", pr.url)], undefined)
+      pr.reviewDecision = "CHANGES_REQUESTED"
       const rows = read()
       const token = rows[inquiryKey("pr", pr.url)]?.token
       const warning = rows[inquiryKey("warning", pr.url)]?.token
@@ -260,7 +267,7 @@ test("앞선 저장소의 기록이 손상되어도 다른 저장소의 연결 P
 
 test("GitHub의 충돌이 그대로여도 클라우드가 고치기 시작하면 막힘 문의를 거둔다", () => {
   const at = "2025-01-01T00:00:00Z"
-  const [pr] = parsePullRequests(JSON.stringify([{ number: 7, updatedAt: at, mergeStateStatus: "DIRTY", statusCheckRollup: [] }]))
+  const [pr] = parsePullRequests(JSON.stringify([{ number: 7, updatedAt: at, mergeStateStatus: "DIRTY", reviewDecision: "CHANGES_REQUESTED", statusCheckRollup: [] }]))
   const fixing = { sessions: [{ pr: 7, problems: { conflict: { state: "sent", at } } }] }
   const now = Date.parse("2026-01-01T00:00:00Z")
   assert.ok(isStuckPull(pr, openPrStatus(pr, null, null), null, now))

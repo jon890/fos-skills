@@ -1,3 +1,4 @@
+import { countItems } from "./first-view-data.ts"
 // 창이 사용자가 할 일만 맨 위에 모으고 나머지를 접는지(지금 볼 것의 내용은 look-now.spec.ts), 상자와 상태마다 정한 색을 쓰는지 본다. 고치는 중과 막힘은 상주 루프가 클라우드 작업에 남긴 기록(problems)으로 가린다.
 //
 // 실행: node --test extensions/work-board/tests/calm-pane.spec.ts
@@ -202,13 +203,13 @@ test("상자 제목과 항목 표시, 진행 막대는 진행 중 노랑, 대기
   ]
   const pane = await board({ items, prs: [mergeable(42)], clouds: [{ id: "c" }] })
   press(await pane.render(), "wait-open")
-  press(await pane.render(), "done-open")
   press(await pane.render(), "fold-a-detail")
   const tree = await pane.render()
   const colorOf = (box: string, text: string) => elements(byKey(tree, box)).find((one) => one.type === "Text" && textOf(one) === text)?.props.color
   assert.deepEqual([colorOf("section-doing", "진행 중  1"), colorOf("item-a", "▶"), colorOf("item-a", "█████░░░░░ 1/2 (50%)")], ["yellow", "yellow", "yellow"])
   assert.deepEqual([colorOf("section-wait", "대기  1"), colorOf("item-w", "◇"), colorOf("item-w", "█████░░░░░ 1/2 (50%)")], ["cyan", "cyan", "cyan"])
-  assert.deepEqual([colorOf("section-done", "완료  1  이력"), colorOf("item-e", "✓")], ["green", "green"])
+  assert.equal(byKey(tree, "section-done"), undefined)
+  assert.equal(byKey(tree, "item-e"), undefined)
   assert.equal(colorOf("live-clouds", "클라우드 작업  도는 중 1"), "magenta")
   assert.equal(colorOf("live-prs", "열린 PR  1  ·  머지 가능 1"), "cyan")
   // 같은 PR 이 여러 자리에 나와도 자리마다 색이 있다
@@ -359,10 +360,31 @@ test("열린 PR 50개, 진행 중 20개, 클라우드 20개에서 고칠 것이 
   const tree = await (await board({ items, prs, clouds })).render()
   assert.deepEqual(redTexts(tree), [])
   assert.equal(textOf(byKey(tree, "look-now")), "지금 볼 것이 없어요")
-  assert.equal(textOf(byKey(tree, "counts")), "진행 중 20 · 열린 PR 50 (머지 가능 6 · 검사 중 32) · 클라우드 20")
+  assert.equal(textOf(byKey(tree, "counts")), "진행 중 20 · 대기 0 · 열린 PR 50 (머지 가능 6 · 검사 중 32) · 클라우드 20")
   // 상자마다의 줄: 제목 하나와, 항목마다 제목, 막대, 지금 단계 세 줄, 머지 가능한 PR 마다 한 줄, 나머지 PR 버튼 하나
   const lines = (key: string) => byKey(tree, key)!.props.children.flatMap((child: any) => (String(child.props.key).startsWith("item-") ? child.props.children : [child])).length
   assert.deepEqual([lines("section-doing"), lines("live-prs"), lines("live-clouds")], [61, 8, 1])
   // 단축키는 맨 아래 한 줄이다
   assert.equal((tree.props.children as any[]).at(-1).props.key, "shortcut-row")
+})
+
+test("빈 보드도 상단과 각 구역에 진행 중과 대기 0건을 표시하고 비어 있는 대기는 펼치지 않는다", async () => {
+  const tree = await (await board({ items: [] })).render()
+  assert.match(said(byKey(tree, "counts")), /^진행 중 0 · 대기 0 ·/)
+  assert.match(said(byKey(tree, "section-doing")), /^진행 중  0/)
+  assert.equal(said(byKey(tree, "section-wait")), "대기  0")
+  assert.equal(byKey(tree, "section-wait")?.props.color, "cyan")
+  assert.equal(byKey(tree, "wait-open"), undefined)
+})
+
+test("웹과 같은 자료로 대기를 열기 전후에 진행 중 두 건과 대기 한 건을 센다", async () => {
+  const pane = await board({ items: countItems })
+  try {
+    const first = await pane.render()
+    assert.match(said(byKey(first, "counts")), /^진행 중 2 · 대기 1 ·/)
+    press(first, "wait-open")
+    assert.match(said(byKey(await pane.render(), "counts")), /^진행 중 2 · 대기 1 ·/)
+  } finally {
+    await pane.close()
+  }
 })

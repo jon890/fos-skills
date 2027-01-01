@@ -2,6 +2,7 @@ import { independentActivity } from "../../../modules/work-board/activity.ts"
 import { createMotion } from "../../../modules/work-board/view/activity-frame.ts"
 import { cardSections, pullSection, pullCounts, cloudCounts, progressTotals } from "../../../modules/work-board/view/sections.ts"
 import { pullFailure, lookupWindow, visiblePullCounts, boardCards, cardData, blockedPulls, progressBar } from "../../../modules/work-board/view/index.ts"
+import { isStuckPull, pullDetails } from "../../../modules/work-board/view/pull-visibility.ts"
 import { approvalLines, comparisonText, reportRows, summary } from "../../../modules/work-board/view/report.ts"
 import { confirmation } from "../../../modules/work-board/approval/confirmation.ts"
 import { inquiryKey, sessionOnly } from "../../../modules/work-board/view/inquiry.ts"
@@ -34,7 +35,6 @@ export { workerFor, unmappedWorkers, workerRowsFor } from "../../../modules/work
 export { decisionOf, decideCount, checkable } from "../../../modules/work-board/attention.ts"
 import { questionText, readBoardQuestions } from "../../../skills/orch/scripts/lib/board-queries/board-questions.ts"
 import {
-  isStuckPull,
   prNumbers,
   itemPrRepos,
   foreignPr,
@@ -101,7 +101,7 @@ export { itemProgress, openPrRowTexts, parseStep, prRowsAfter, stepBody, stepPro
 //      진행 중(doing) 항목들의 끝낸 단계 합 / 전체 단계 합을 전체 진행률로 그린다.
 //      진행 중과 대기 항목은 접혀 제목, 막대 줄(대기 이유나 작업 중, 「자세히」), 「▶ 지금 단계」 만 보인다. 「자세히」 를 누르면 담당, PR, 단계, worker, 클라우드를 펼치고,
 //      그 안의 요약 줄(「끝낸 단계 n개」, 「남은 단계 n개」, 「✓ 끝난 worker N」, 「☁ 클라우드 N개」)을 누르면 그 목록만 펼친다.
-//      완료 칸은 기본으로 접혀 있고 눌러서 펼치고 접는다. 펼친 줄의 끝낸 줄은 취소선으로 보인다.
+//      완료 카드는 그리지 않는다. 진행 중인 카드 안의 끝낸 단계는 따로 연다.
 //   2. 실제 상태: orca orchestration(이 세션이 묶인 run 의 worker 와 답을 기다리는 질문)과 gh(열린 PR, CI).
 //      결정 필요 상자에는 worker 의 question 과 escalation 가운데 사용자 결정만 넣는다. Orca 자동 알림(autoAlertKind)은 빼고,
 //      그 worker 의 줄에 상태로 붙인다(docs/features/board/board-decision-box/spec.md).
@@ -445,7 +445,7 @@ export function prFor(worker, prs) {
 const ROLE_LABELS = { impl: "구현", follow: "후속", review: "리뷰", verify: "검증" }
 
 // 살아 있는 worker 를 막대 줄의 「확인할 worker」 로 셀 항목(항목에서 worker 배열로). worker 마다 셀 항목을 여기서만 정한다.
-// 1. 보이는 항목의 작업 중 줄에 있으면 그 항목이다. 완료 칸의 항목은 접혀 있어 보이지 않는다
+// 1. 보이는 항목의 작업 중 줄에 있으면 그 항목이다. 완료 항목은 보이지 않는다
 // 2. 끝난 줄의 dispatch 면 일을 마친 worker 다. dispatch 가 열린 채 남거나 뒤에 알림이 와도 세지 않는다
 // 3. 그 밖에는 앞 일을 이어 맡은 worker 다. 같은 워크트리의 끝난 줄이 있는 진행 중이나 대기 항목 가운데 가장 늦게 끝난 하나에 센다
 // cloudRows 는 완료로 적혔어도 클라우드가 일해 진행 중에 보이는 항목을 가린다
@@ -2330,6 +2330,7 @@ export function register(on) {
       )
       activityByItem.set(items[index], { rows, allRows, working, activity })
       const card = cardData(item)
+      if (!live.errors.prs) card.parts.push(...pullDetails(item, live.prs ?? [], rootDir, /^https:\/\/([^/]+\/[^/]+\/[^/]+)\/?$/.exec(repoUrl)?.[1] ?? null))
       card.working = !done && activity.active
       if (!done && [...activity.workers.values()].some((state) => state.answering)) card.answering = true
       // 작업 중이거나 답을 기다리는 단계는 접힌 나머지 단계의 수에 넣지 않는다.
@@ -2347,7 +2348,7 @@ export function register(on) {
       folded,
       groups.map((group) => causeGroupText(group, rootDir)),
     )
-    const sections = cardSections(cards, null, 0)
+    const sections = cardSections(cards, null)
     const originals = new Map(items.map((item) => [item.id, item]))
     // 맡은 worker 가 없는 줄. 단계가 idle_min 넘게 worker 없이 남았으면 경과 시간을 붙이고 노란색으로 그린다
     // 판정 명령을 읽지 못했으면 orch 기본값(30분)으로 잰다
@@ -2539,6 +2540,7 @@ export function register(on) {
         if (view.prIndex !== undefined) return [drawPrLine(view.prIndex)]
         if (view.workerIndex !== undefined && ["working", "lost"].includes(item.workers[view.workerIndex]?.status)) return []
         if (view.kind === "meta" && meta.length && (view.field === "담당" || view.field === "PR")) return []
+        if (view.url) return [indent("line-" + i, 2 * view.depth + 2, Link({ key: "pr-detail-" + i, href: view.url, children: [Text({ color: "cyan", underline: true, children: [view.text] })] }))]
         return [indent("line-" + i, 2 * view.depth + 2, Text({ bold: view.bold, dimColor: section.status === "done" || !view.bold, wrap: "wrap", children: [view.text] }))]
       }
       const summary = stepSummary(rows, item.progress)
@@ -3283,7 +3285,8 @@ export function register(on) {
     const countsView = () => {
       const groups = groupTexts(allPrs, { merge: "머지 가능", verify: PR_GROUPS.verify, running: PR_GROUPS.running, stopped: PR_GROUPS.stopped })
       const texts = [
-        "진행 중 " + (!fileRead ? "읽는 중" : board?.error ? "읽지 못함" : cards.doing.length),
+        "진행 중 " + (!fileRead ? "읽는 중" : board?.error ? "읽지 못함" : sections.counts.doing),
+        "대기 " + (!fileRead ? "읽는 중" : board?.error ? "읽지 못함" : sections.counts.wait),
         "열린 PR " + (live.errors.prs ? "읽지 못함" : live.prs ? prCount(live.prs.length, live.prs) + (groups.length ? " (" + groups.join(" · ") + ")" : "") : "-"),
         "클라우드 " + (live.errors.clouds ? "읽지 못함" : live.clouds ? live.clouds.sessions.length : "-"),
       ]
@@ -3294,12 +3297,13 @@ export function register(on) {
       const id = section.status
       const rows = cards[id]
       const causes = id === "wait" ? sharedCauses() : []
+      const title = section.label + "  " + sections.counts[id]
       if (!rows.length && !causes.length) {
-        if (id !== "doing" || board?.error) return []
-        return [dim("empty-doing", fileRead ? "진행 중인 일이 없어요" : "작업을 읽는 중이에요")]
+        if (board?.error) return []
+        if (!fileRead) return id === "doing" ? [dim("empty-doing", "작업을 읽는 중이에요")] : []
+        return [Text({ key: "section-" + id, bold: true, color: section.color, children: [title + (id === "doing" ? "  진행 중인 일이 없어요" : "")] })]
       }
-      const title = section.label + "  " + rows.length
-      const head = id === "doing" ? title : sectionButton(id, title + (id === "done" ? "  이력" : ""), section.color)
+      const head = id === "doing" ? title : sectionButton(id, title, section.color)
       const visible = id === "doing" ? sections.doing : sections[id].rows
       return [box("section-" + id, section.color, head, [...(sections.wait.causes.length ? causes : []), ...visible.map((card) => itemView(originals.get(card.id), card))], 1)]
     }
@@ -3310,7 +3314,7 @@ export function register(on) {
     const counts = countsView()
     const cloudViews = cloudView()
     const prViews = prView()
-    const sectionViews = [...manualView(SECTIONS[1]), ...manualView(SECTIONS[2]), ...decideView(), ...manualView(SECTIONS[3])]
+    const sectionViews = [...manualView(SECTIONS[1]), ...manualView(SECTIONS[2]), ...decideView()]
     // 예약은 다음 실행 순서이고 날짜마다 묶는다. 왼쪽 칸은 시각, 오른쪽은 무슨 일인지다. 한 시간 안에 도는 줄은 시각과 남은 시간이 노란색이다
     // 제목을 누르면 원래 식, 만료, 프롬프트 전문을 펼친다. 펼침 상태는 단계 요약 줄과 같은 folded 에 「schedule:<예약 id>:detail」 로 둔다
     const scheduleNow = schedules.length ? await $.clock.now() : now

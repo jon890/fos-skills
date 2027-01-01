@@ -285,7 +285,12 @@ export const REVIEW_WAIT = "리뷰 대기"
 
 // 머리 주석의 「judgeReview」. passedChecks 는 지금 HEAD 에서 success 인 review_checks 의 이름이고,
 // skipped 는 skip_authors 의 봇이 열고 그 봇의 커밋만 있는 PR 이라 건너뛴 것을 인정한 체크다
-export function judgeReview(input: { receipts: ReviewNote[]; passedChecks: string[]; skipped?: { author: string; checks: string[] } | null }, config: ReviewConfig): ReviewJudgement {
+export function judgeReview(
+  input: { claudeQuota?: boolean; receipts: ReviewNote[]; passedChecks: string[]; skipped?: { author: string; checks: string[] } | null },
+  config: ReviewConfig,
+): ReviewJudgement {
+  // Claude 한도는 호출자가 현재 커밋의 대체 검토와 확인 댓글을 별도로 판정한다.
+  if (input.claudeQuota) return { ok: false, wait: REVIEW_WAIT, missing: true }
   const basis = [
     ...input.receipts.map((note) =>
       note.capAck

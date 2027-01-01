@@ -2,12 +2,26 @@
 // PATH 에는 가짜 폴더만 두므로 이 머신의 docker, mise, brew 가 섞이지 않는다.
 
 import assert from "node:assert/strict"
-import { chmodSync, lstatSync, mkdirSync, readFileSync, symlinkSync, utimesSync } from "node:fs"
+import { syncBuiltinESMExports } from "node:module"
+import fs, { renameSync, linkSync, chmodSync, lstatSync, mkdirSync, readFileSync, symlinkSync, utimesSync } from "node:fs"
 import { join } from "node:path"
-import { describe, test } from "node:test"
+import { before, after, describe, test } from "node:test"
 import type { FakeRule } from "../../../modules/testkit/fake-bin.ts"
 import { canMoveApp } from "../scripts/survey_system.ts"
-import { Sandbox, write } from "./helpers.ts"
+import { withUnreadable, withGhost, Sandbox, write } from "./helpers.ts"
+
+const readDir = fs.readdirSync
+before(() => {
+  fs.readdirSync = ((path, ...args) => {
+    if (path === "/Applications") throw new Error("설치된 앱 조사 차단")
+    return Reflect.apply(readDir, fs, [path, ...args])
+  }) as typeof readDir
+  syncBuiltinESMExports()
+})
+after(() => {
+  fs.readdirSync = readDir
+  syncBuiltinESMExports()
+})
 
 // du 가짜의 규칙. 인자로 고르므로 호출 순서와 무관하다
 const duDirs = (root: string, rows: [number, string][]): FakeRule => ({ args: ["-d1", root], stdout: `${rows.map(([kb, p]) => `${kb}\t${p}`).join("\n")}\n` })
@@ -31,7 +45,7 @@ function setup(opts: Setup = {}) {
     { args: ["command="], stdout: opts.ps ?? "" },
     { args: ["pid="], stdout: "" },
   ])
-  box.fake("du", opts.du ?? [])
+  if (opts.du) box.fake("du", opts.du)
   opts.extra?.(box)
   const run = (env: Record<string, string | undefined> = {}) => box.run("survey_system", [], { env: box.env(env) })
   return { box, home: box.home, run }
@@ -494,13 +508,13 @@ describe("mise 와 스냅샷", () => {
   })
 
   test("로컬 스냅샷과 휴지통", () => {
-    const { run, home } = setup({
+    const { run } = setup({
       extra: (b) => {
         mkdirSync(join(b.home, ".Trash"), { recursive: true })
         b.fake("du", [duSize(join(b.home, ".Trash"), 5)])
       },
     })
-    assert.equal(section(run().stdout, "로컬 스냅샷과 휴지통"), `Snapshots for disk /:\ncom.apple.TimeMachine.2026-11-08-094100.local\n    5K\t${join(home, ".Trash")}\n맨 위 항목 0개\n`)
+    assert.equal(section(run().stdout, "로컬 스냅샷과 휴지통"), `Snapshots for disk /:\ncom.apple.TimeMachine.2026-11-08-094100.local\n맨 위 항목 0개\n   0개     0K  확인한 합계 (미확인 0개)\n`)
   })
 
   test("휴지통의 맨 위 항목 수와 orch 사본 폴더마다 크기, 마지막 수정 시각을 보인다", () => {
@@ -520,14 +534,13 @@ describe("mise 와 스냅샷", () => {
             utimesSync(path, stamp - 86400, stamp - 86400)
           }
         }
-        b.fake("du", [duSize(trash, 2048), duSize(join(trash, "orch-cleanup-2026-11-07"), 1024), duSize(join(trash, "orch-feedback"), 4), duSize(join(trash, "orch-study-2026-11-08"), 8)])
+        b.builtin("du", ({ args }) => ({ stdout: (args[1].includes("cleanup-") ? 1024 : args[1].endsWith("feedback") ? 4 : 8) + "\t" + args[1] + "\n" }))
       },
     })
     const trash = join(home, ".Trash")
     const lines = section(run().stdout, "로컬 스냅샷과 휴지통").split("\n").slice(2)
-    assert.deepEqual(lines, [
-      `  2.0M\t${trash}`,
-      "맨 위 항목 5개",
+    assert.equal(lines[0], "맨 위 항목 5개")
+    assert.deepEqual(lines.slice(-5), [
       "orch 사본 폴더. 지우면 정리한 지시서와 개선 후보 원본을 되살릴 수 없다",
       `  1.0M  마지막 수정 2026-11-08 09:41  ${join(trash, "orch-cleanup-2026-11-07")}`,
       `    4K  마지막 수정 2026-11-08 09:41  ${join(trash, "orch-feedback")}`,
@@ -546,8 +559,7 @@ describe("mise 와 스냅샷", () => {
         const trash = join(b.home, ".Trash")
         write(join(trash, "photo.png"), "x")
         write(join(trash, ".DS_Store"), "y")
-        // 휴지통 바로 아래 일반 파일의 행은 du -a 를 줄 때만 나온다
-        b.fake("du", [duSize(trash, 3), { args: ["-a", "-d1", trash], stdout: `3\t${join(trash, "photo.png")}\n0\t${join(trash, ".DS_Store")}\n3\t${trash}\n` }])
+        b.fake("du", [{ args: ["-sk", join(trash, ".DS_Store"), join(trash, "photo.png")], stdout: `3\t${join(trash, "photo.png")}\n0\t${join(trash, ".DS_Store")}\n` }])
       },
     })
     const trash = join(home, ".Trash")
@@ -582,4 +594,117 @@ describe("mise 와 스냅샷", () => {
     assert.equal(help.code, 0)
     assert.ok(help.stdout.startsWith("usage: "))
   })
+})
+
+test("단독 조사와 기본 조사는 같은 목록을 쓰고 교체품과 식별 실패는 제외한다", () => {
+  const { box, home } = setup()
+  const trash = join(home, ".Trash")
+  for (const name of ["zero", "known", "bad", "swap"]) write(join(trash, name))
+  let swap = true
+  box.builtin("du", ({ args }) => {
+    const paths = args.slice(1)
+    if (args[0] !== "-sk") return {}
+    if (swap && paths.includes(join(trash, "swap"))) {
+      swap = false
+      renameSync(join(trash, "swap"), join(home, "old"))
+      write(join(trash, "swap"))
+    }
+    return { stdout: paths.map((p) => (p.endsWith("zero") ? 0 : 8) + "\t" + p + "\n").join(""), stderr: paths.includes(join(trash, "bad")) ? "warning" : "" }
+  })
+  const first = join(home, "first")
+  const survey = (file: string, only = true) => box.run("survey_system", [...(only ? ["--trash-only"] : []), "--trash-json-out", file])
+  const items = (file: string) => JSON.parse(readFileSync(file, "utf8")).items
+  const done = withGhost(trash, () => survey(first))
+  assert.equal(done.code, 0)
+  assert.doesNotMatch(done.stdout, /스냅샷|메모리/)
+  assert.match(done.stdout, /재조사/)
+  assert.deepEqual(
+    items(first).map((i: { size_bytes: number | null }) => i.size_bytes),
+    [null, 8192, 0],
+  )
+  assert.match(done.stdout, /5개 +8K .*미확인 3개/)
+  const second = join(home, "second")
+  assert.equal(survey(second).code, 0)
+  const full = join(home, "full")
+  assert.equal(survey(full, false).code, 0)
+  assert.deepEqual(items(second), items(full))
+  write(join(trash, "new"))
+  assert.equal(survey(first).code, 1)
+  assert.equal(items(first).length, 3)
+  assert.equal(withUnreadable(trash, () => survey(join(home, "failed"))).code, 1)
+})
+
+test("언어 설정과 관계없이 한글 경로를 묶어서 재고 일부 실패하면 빈 파일과 실패를 구분한다", () => {
+  const box = new Sandbox()
+  const trash = join(box.home, ".Trash")
+  const empty = write(join(trash, "빈 파일"))
+  const known = write(join(trash, "사진"))
+  const bad = write(join(trash, "실패"))
+  let fail = false
+  let calls = 0
+  box.builtin("du", ({ args, env }) => {
+    calls++
+    const paths = args.slice(1)
+    const locale = env.LC_ALL || env.LC_CTYPE || env.LANG || "C"
+    const stdout = paths.map((p) => `${p === empty ? 0 : p === known ? 4 : 8}\t${p}\n`).join("")
+    return { stdout: /utf-8/i.test(locale) ? stdout : stdout.replace(/[가-힣]/g, "?"), code: fail && paths.includes(bad) ? 1 : 0 }
+  })
+  for (const env of [
+    box.env({ LC_ALL: undefined }),
+    box.env({ LANG: undefined, LC_ALL: undefined }),
+    box.env({ LANG: "ko_KR.UTF-8", LC_ALL: undefined }),
+    box.env({ LANG: "ko_KR.UTF-8", LC_ALL: "C" }),
+  ]) {
+    calls = 0
+    const done = box.run("survey_system", ["--trash-only"], { env })
+    assert.match(done.stdout, /3개 +12K .*미확인 0개/)
+    assert.equal(calls, 1)
+  }
+  fail = true
+  const done = box.run("survey_system", ["--trash-only"])
+  assert.match(done.stdout, /3개 +4K .*미확인 1개/)
+  assert.ok(done.stdout.includes(`0K  ${empty}`))
+  assert.ok(done.stdout.includes(`미확인  ${bad}`))
+})
+
+test("묶음에서 누락되면 다시 재고 줄바꿈과 하드 링크는 처음부터 단독으로 잰다", () => {
+  const box = new Sandbox()
+  const trash = join(box.home, ".Trash")
+  const first = write(join(trash, "link"))
+  linkSync(first, join(trash, "copy"))
+  write(join(trash, "line\nbreak"))
+  for (let i = 0; i < 140; i++) write(join(trash, "item" + i))
+  const batches: string[][] = []
+  box.builtin("du", ({ args }) => {
+    const paths = args.slice(1)
+    batches.push(paths)
+    return { stdout: "1\t" + paths[0] + "\n" }
+  })
+  const done = box.run("survey_system", ["--trash-only"])
+  assert.equal(done.code, 0)
+  assert.match(done.stdout, /143개 +143K .*미확인 0개/)
+  const groups = batches.filter((g) => g.length > 1)
+  assert.ok(groups.length > 1)
+  assert.ok(groups.flat().every((p) => p.includes("/item")))
+  assert.equal(batches.filter((g) => g.length === 1).length, 143)
+})
+
+test("부분 출력이나 엉뚱한 경로만 오면 모두 미확인이고 실제 빈 파일은 0이다", () => {
+  const box = new Sandbox()
+  const file = write(join(box.home, ".Trash", "empty"))
+  for (const response of [{ stdout: "0\t" + file + "\n", code: 1 }, { stdout: "0\tother\n" }]) {
+    box.builtin("du", () => response)
+    assert.match(box.run("survey_system", ["--trash-only"]).stdout, /1개 +미확인 +확인한 합계 \(미확인 1개\)/)
+  }
+  box.builtin("du", () => ({ stdout: "0\t" + file + "\n" }))
+  assert.match(box.run("survey_system", ["--trash-only"]).stdout, /1개 +0K +확인한 합계 \(미확인 0개\)/)
+})
+
+test("휴지통이 아직 없는 맥도 기본 조사는 빈 승인 목록을 새로 저장한다", () => {
+  const { box } = setup()
+  const out = join(box.root, "empty.json")
+  const done = box.run("survey_system", ["--trash-json-out", out])
+  assert.equal(done.code, 0)
+  assert.deepEqual(JSON.parse(readFileSync(out, "utf8")).items, [])
+  assert.equal(box.run("survey_system", ["--trash-only", "--trash-json-out", out]).code, 1)
 })

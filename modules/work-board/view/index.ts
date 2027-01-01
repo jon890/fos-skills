@@ -67,7 +67,7 @@ function stageText(raw: string, done: boolean) {
 
 // 패널에 보낼 필드만 고른다. 경로, 명령, 배정 번호와 원본 객체를 넘기지 않는다.
 export function cardData(item: Item, show: (value: unknown) => string = (v) => (typeof v === "string" ? v : ""), live?: Live) {
-  const status = item.status as Status
+  const status = item.status === styles.doing[2] ? "doing" : item.status === styles.wait[2] ? "wait" : (item.status as Status)
   const parts: Part[] = []
   const steps = stepRows(item)
   const planned = rowViews(item)

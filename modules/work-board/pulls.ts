@@ -187,16 +187,11 @@ export function stuckProblems(row, prs) {
 
 // 코디네이터가 볼 작업: 기한이 지났거나, 시작하지 못해 되돌리는 중이거나, 막혔다
 export function cloudNeedsLook(row, prs) {
-  return row.state === "overdue" || !CLOUD_STATES[row.state] || stuckProblems(row, prs).length > 0
+  return row.state === "overdue" || !CLOUD_STATES[row.state] || stuckProblems(row, prs).some((kind) => kind !== "conflict")
 }
 
 // 마지막으로 손댄 시각(ms). 고치라고 보낸 시각도 손댄 것이다. 모르면 null 이고 오래됐다고 하지 않는다
 const ordersOf = (rows) => rows.flatMap((row) => Object.values<{ at: string }>(row.problems ?? {}).map((problem) => Date.parse(problem.at))).filter(Number.isFinite)
-
-export function isStuckPull(pr, status, view, now) {
-  const at = prMovedAt(pr, view)
-  return prGroup(pr, status) === "fail" && at !== null && now - at >= STUCK_MS
-}
 
 export function prMovedAt(pr, view) {
   return pr.movedAt ? Math.max(pr.movedAt, ...ordersOf((view?.sessions ?? []).filter((row) => row.pr === pr.number))) : null

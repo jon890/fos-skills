@@ -136,7 +136,7 @@ export async function queueChecks(stepContext: StepContext, state: StepState, fr
   return {
     ...judgeChecks(rows, {
       required,
-      allowFail: [...allowFail, ...quota.names],
+      allowFail: allowedFailures([...allowFail, ...quota.names], required),
       allowNoChecks: state.allowNoChecks && !state.carryHeads.has(state.p.ph),
       skippedFails,
     }),

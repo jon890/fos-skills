@@ -157,6 +157,11 @@ export function launchWaits(repo: string): LaunchWait[] {
 const waitsFile = (repo: string): string => join(pathOf("queue", repo), "launch-wait.json")
 const savedRows = (repo: string): LaunchWait[] => list(waitsFile(repo))
 
+// 보드 복구를 기다리는 취소 건도 완료 기록 정리에서 보호한다.
+export function pendingBoardItems(repo: string) {
+  return savedRows(repo).flatMap((row) => [row.item, row.waitBoard?.item].filter((id): id is string => typeof id === "string"))
+}
+
 // 목록에서 빠졌지만 보드를 아직 되돌리지 않은 줄. 결과를 붙여 두어 이 값을 모르는 옛 버전도 다시 띄우지 않는다
 const DROPPED = "LAUNCH-WAIT-DROPPED"
 const isDropped = (row: LaunchWait): boolean => row.outcome?.kind === DROPPED

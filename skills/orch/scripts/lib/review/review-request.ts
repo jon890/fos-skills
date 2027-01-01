@@ -14,6 +14,7 @@ import { stateFile } from "../state-layout.ts"
 import { shQuote } from "../py.ts"
 import { RunDeadline } from "../proc.ts"
 import {
+  CODEX_RECEIPT,
   botRereviewAwaited,
   botReviewStarted,
   botReviewRunning,
@@ -176,9 +177,9 @@ export function requestBotReview(
 
 // 설정을 넣을 수 있는 리뷰 봇의 값. 영수증 표지와 커밋 줄은 실제 PR 의 봇 댓글에서 확인했다(fos-assistant, fos-skills 2026-12-14)
 const KNOWN_BOTS: Record<string, { receipt_marker: string; reviewed_commit: string; request_comment: string }> = {
-  "chatgpt-codex-connector[bot]": {
-    receipt_marker: "<!-- codex-review-receipt:v1 -->",
-    reviewed_commit: "^\\*\\*Reviewed commit:\\*\\* `([0-9a-fA-F]{7,40})`[ \\t]*\\r?$",
+  [`${CODEX_RECEIPT.login}[bot]`]: {
+    receipt_marker: CODEX_RECEIPT.receiptMarker,
+    reviewed_commit: CODEX_RECEIPT.reviewedCommit.source,
     request_comment: "@codex review",
   },
 }

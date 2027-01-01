@@ -11,6 +11,7 @@ export type Line = {
   url?: string
   decisionId?: string
   blocked?: boolean
+  pendingDelivery?: boolean
   retry?: string
   item?: string
 }

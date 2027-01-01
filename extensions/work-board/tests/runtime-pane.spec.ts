@@ -476,7 +476,7 @@ for (const recover of [false, true])
 test("클라우드가 충돌 수정을 시작하면 다음 GitHub 조회 전후 모두 막힘 답을 문의 번호에 한 번만 남긴다", async () => {
   const url = "https://example.invalid/o/r/pull/7"
   const updatedAt = "2025-01-01T00:00:00Z"
-  const live = liveRun({ prs: [{ url, number: 7, title: "배송", updatedAt, mergeStateStatus: "DIRTY", statusCheckRollup: [] }] })
+  const live = liveRun({ prs: [{ url, number: 7, title: "배송", updatedAt, mergeStateStatus: "DIRTY", reviewDecision: "CHANGES_REQUESTED", statusCheckRollup: [] }] })
   const row = { text: "R7 · 답변 · 원인 파악", receipt: { topic: "warning7", number: 7, version: 3, state: "closed", previous: 0, toRun: "m" } }
   let fixing = false,
     reads = 0

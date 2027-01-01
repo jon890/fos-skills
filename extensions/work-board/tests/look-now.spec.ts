@@ -451,3 +451,17 @@ test("PR 목록을 새로 읽을 때 새 커밋의 검증 판정도 함께 읽�
   assert.equal(pane.state.calls.filter((argv) => argv.at(-1) === "prs").length, 2)
   assert.equal(pane.state.calls.filter((argv) => argv[0] === "gh").length, 0)
 })
+
+test("단순 충돌만 빼고 같은 PR의 별도 리뷰 막힘은 한 번 알린다", async () => {
+  for (const review of [true, false]) {
+    const problem = { state: "stuck", at: ago(90), head: HEAD }
+    const pane = await board({
+      prs: [openPr(41, { updatedAt: ago(90), mergeStateStatus: "DIRTY" })],
+      clouds: [cloud("a", { state: "pr-open", pr: 41, problems: { conflict: problem, ...(review ? { review: problem } : {}) } })],
+    })
+    const tree = await pane.render()
+    assert.equal(said(byKey(tree, "look-stuck-prs")), "")
+    assert.equal(said(byKey(tree, "look-stuck-clouds")), review ? "● 막힌 클라우드 작업 1개, 가장 오래된 것 1시간" : "")
+    await pane.close()
+  }
+})

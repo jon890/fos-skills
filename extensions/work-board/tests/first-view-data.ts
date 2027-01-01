@@ -18,3 +18,12 @@ export const items = [
 export const cycle = ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢", "·"]
 
 export const waitingStep = { id: "waiting-step", title: "주문 배포", status: "doing", details: ["1. [wait: 사용자 검토] 배포", "2. [auto] 정리"] }
+
+// 웹 작업보드의 검색 전 표본과 같은 상태와 대기 사유를 두 호스트에 넣는다.
+export const countItems = [
+  { id: "same", title: "주문 취소 기록 표시", status: "doing", details: ["1. [wait: 공통 사유] 취소 내역 확인"] },
+  { id: "extra", title: "발송 준비", status: "진행 중" },
+  { id: "decide", title: "취소 요금 결정", status: "decide" },
+  { id: "wait", title: "정산 대기", status: "wait" },
+  { id: "done", title: "주문 검색 완료", status: "done" },
+]

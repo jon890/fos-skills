@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto"
+import { reviewQuotaHit } from "../../core/merge-readiness.ts"
 import { DEFAULT_REVIEW_MAX_ROUNDS } from "../../core/auto-merge.ts"
 import type { ReviewCapHandling, ReviewNote, TrustedReviewBot } from "../../core/auto-merge.ts"
 import { failureText, github } from "../github/port.ts"
@@ -80,6 +81,41 @@ export function hasCurrentBotReceipt(head: string, data: BotReviewData, bot: Tru
 }
 
 const CODEX_LOGIN = "chatgpt-codex-connector"
+export const CODEX_RECEIPT = {
+  login: CODEX_LOGIN,
+  receiptMarker: "<!-- codex-review-receipt:v1 -->",
+  reviewedCommit: /^\*\*Reviewed commit:\*\* `([0-9a-fA-F]{7,40})`[ \t]*\r?$/gm,
+}
+
+// 작업반장이 맡긴 리뷰는 spec-review.md의 등급표와 검토자 표시를 갖춘 제출 리뷰로 남긴다.
+function independentCodex(body: string): boolean {
+  const lines = ownLines(body).map((line) => line.trim())
+  if (!lines.includes("Codex 독립 리뷰")) return false
+  const grades = lines.flatMap((line) => /^\| [🔴🟠🟡🔵⚪] P([1-5]) [가-힣]+ \| (\d+) \|$/u.exec(line)?.[1] ?? [])
+  return grades.join("") === "12345"
+}
+
+export function hasQuotaCodexReview(head: string, data: BotReviewData, confirmed: (login: string, id: string) => boolean): boolean {
+  if (data.reviewThreads.some((thread) => !thread.isResolved)) return false
+  let completed = false
+  for (const review of data.reviews) {
+    if (review.commit?.oid !== head || !review.submittedAt || review.state === "DISMISSED") continue
+    const app = fromBot(review.author, CODEX_RECEIPT)
+    if (!app && !(review.author?.__typename === "User" && review.state === "COMMENTED" && review.id && independentCodex(review.body) && confirmed(review.author.login, review.id))) continue
+    if (review.state === "CHANGES_REQUESTED" || blockingBody(review.body, false)) return false
+    if (!["COMMENTED", "APPROVED"].includes(review.state) || reviewQuotaHit(review.body)) continue
+    if (review.body.trim() || review.comments?.totalCount) completed = true
+  }
+  for (const comment of data.comments) {
+    if (!fromBot(comment.author, CODEX_RECEIPT)) continue
+    const commit = receiptCommit(comment.body, CODEX_RECEIPT)
+    if (!commit || !head.startsWith(commit) || data.commits?.some((oid) => oid !== head && oid.startsWith(commit)) || reviewQuotaHit(comment.body)) continue
+    if (blockingBody(comment.body, false)) return false
+    if (cleanReceipt(comment.body, CODEX_RECEIPT)) completed = true
+  }
+  return completed
+}
+
 const RUNNING_STATUSES = ["in_progress", "running", "pending", "queued"]
 export const REVIEW_RETRY_PREFIX = "<!-- orch-bot-review-retry:"
 export const REVIEW_BASELINE_PREFIX = "<!-- orch-bot-review-baseline:"
