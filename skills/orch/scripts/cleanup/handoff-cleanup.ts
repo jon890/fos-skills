@@ -248,8 +248,9 @@ function remoteNames(repo: string): Set<string> | null {
   if (code !== 0 || !out.endsWith("\n") || out.includes("\uFFFD")) return null
   const names = new Set<string>()
   for (const line of out.slice(0, -1).split("\n")) {
-    const match = /^(?:[a-f0-9]{40}|[a-f0-9]{64})\t(refs\/heads\/(.+))$/.exec(line)
-    if (!match || !validBranch(match[2])) return null
+    const match = /^(?:[a-f0-9]{40}|[a-f0-9]{64})\t(refs\/heads\/.+)$/.exec(line)
+    // @, HEAD 등은 짧은 브랜치 이름으로는 거절해도 전체 참조명으로는 유효하다.
+    if (!match || !validBranch(match[1])) return null
     const ref = nfc(match[1])
     names.add(ref)
     for (let i = ref.indexOf("/"); i !== -1; i = ref.indexOf("/", i + 1)) names.add(ref.slice(i + 1))

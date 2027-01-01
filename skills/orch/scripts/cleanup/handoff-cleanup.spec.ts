@@ -535,6 +535,16 @@ describe("handoff-cleanup", () => {
     assert.ok(!gitCalls.some((line) => line.startsWith("ls-remote")))
   })
 
+  test("원격에 @, HEAD, 하이픈으로 시작하는 참조가 있어도 다른 지시서는 정리한다", async () => {
+    const names = ["@", "HEAD", "-old"]
+    for (const name of names) remoteBranches.add(name)
+    const kept = names.map((name) => make(`.orch/specs/spec-${name}.md`, spec(name, "item-done")))
+    const finished = make(".orch/specs/spec-finished.md", spec("finished", "item-done"))
+    await ok(["--apply"])
+    assert.ok(kept.every((file) => existsSync(file)))
+    assert.ok(!existsSync(finished))
+  })
+
   test("원격 조회 도중 고치거나 대기열에 넣은 지시서는 남긴다", async () => {
     const edited = make(".orch/specs/spec-changed.md", spec("old", "item-done"))
     const queued = make(".orch/specs/spec-wait.md", spec("wait", "item-done"))
