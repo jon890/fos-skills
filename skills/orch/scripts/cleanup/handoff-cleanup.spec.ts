@@ -545,6 +545,23 @@ describe("handoff-cleanup", () => {
     assert.ok(!existsSync(finished))
   })
 
+  for (const change of ["활성 작업", "진행 중인 보드 항목", "열린 PR", "워크트리"]) {
+    test(`원격 조회 중 보호 상태가 바뀌면 미리보기에서도 지시서를 뺀다 (${change})`, async () => {
+      const file = make(".orch/specs/spec-active.md", spec("active", "item-done"))
+      const env: Record<string, string> = {}
+      const open: string[] = []
+      onRemote = () => {
+        if (change === "활성 작업") env.FAKE_TASKS = JSON.stringify([{ id: "t1", status: "dispatched", spec: file }])
+        if (change === "진행 중인 보드 항목") make("board.json", JSON.stringify({ items: [{ id: "item-done", status: "doing" }] }))
+        if (change === "열린 PR") open.push("active")
+        if (change === "워크트리") worktrees.set("active", join(tmp, "active"))
+      }
+      const preview = await ok([], env, { open })
+      assert.doesNotMatch(preview.stdout, /spec-active/)
+      assert.equal(gitCalls.filter((line) => line.startsWith("ls-remote")).length, 1)
+    })
+  }
+
   test("원격 조회 도중 고치거나 대기열에 넣은 지시서는 남긴다", async () => {
     const edited = make(".orch/specs/spec-changed.md", spec("old", "item-done"))
     const queued = make(".orch/specs/spec-wait.md", spec("wait", "item-done"))

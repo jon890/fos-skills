@@ -485,6 +485,28 @@ async function ownedPrs(repo: string, ended: ReadonlySet<number>): Promise<Set<n
   return livePrs(repo, listed, ended, workerSnapshot().forWorktree, terminals)
 }
 
+function specProtection(repo: string, run: string | null) {
+  const heads = openPrHeads(repo)
+  if (!heads) {
+    err("gh 로 열린 PR 을 읽지 못해 지시서는 옮기지 않는다")
+    return null
+  }
+  const checkedOut = worktreeBranches(repo)
+  if (!checkedOut) {
+    err("git 워크트리 목록을 읽지 못해 지시서는 옮기지 않는다")
+    return null
+  }
+  let reason = "Task 또는 worker 목록의 범위를 확인하지 못했다"
+  const live = liveSpecPaths(run, undefined, (message) => {
+    reason = message.replace(/\s+/g, " ")
+  })
+  if (!live) {
+    err(`orca 로 살아 있는 dispatch 의 지시서를 읽지 못해 지시서는 옮기지 않는다: ${reason}; ${specRetry(repo, run)}`)
+    return null
+  }
+  return { heads, checkedOut, live }
+}
+
 async function candidates(args: Args, repo: string, orch: string, previews: string | null, board: string, now: number): Promise<Found> {
   const found: string[] = []
   // --run 이면 Run 에 묶을 수 없는 후보를 옮기지 않고 까닭을 낸다(머리 주석의 「Run 범위」)
@@ -510,7 +532,6 @@ async function candidates(args: Args, repo: string, orch: string, previews: stri
     : []
   const finished: string[] = []
   const prBodies = new Map<string, string[]>()
-  let live: Set<string> | null = new Set()
   let mine: Set<string> | null = null
   if (specFiles.length > 0 && args.run !== null) {
     let reason = ""
@@ -528,59 +549,30 @@ async function candidates(args: Args, repo: string, orch: string, previews: stri
           return false
         })
   const judged = args.run === null ? specFiles : ownSpecs
-  if (judged.length > 0) {
-    const heads = openPrHeads(repo)
-    const checkedOut = worktreeBranches(repo)
-    if (heads === null) {
-      err("gh 로 열린 PR 을 읽지 못해 지시서는 옮기지 않는다")
-    } else if (checkedOut === null) {
-      err("git 워크트리 목록을 읽지 못해 지시서는 옮기지 않는다")
-    } else {
-      let reason = "Task 또는 worker 목록의 범위를 확인하지 못했다"
-      live = liveSpecPaths(args.run, undefined, (message) => {
-        reason = message.replace(/\s+/g, " ")
+  const pending = new Map<string, PendingSpec>()
+  const initial = judged.length ? specProtection(repo, args.run) : null
+  if (initial) {
+    const { heads, checkedOut, live } = initial
+    // 읽지 못하면 머지되지 않은 것으로 본다. 쓰는 지시서를 옮기는 쪽보다 남기는 쪽이 안전하다
+    // 지시서를 만든 뒤에 머지된 PR 만 센다. 같은 브랜치 이름을 다시 쓴 새 지시서가 옛 PR 때문에 옮겨지지 않게 한다
+    const mergedHas = (b: string, since: number) => {
+      const got = jsonResult<unknown>(github().pulls.list({ state: "merged", head: b, limit: 20, fields: "mergedAt" }, { cwd: repo, timeoutMs: RUN_TIMEOUT_MS }))
+      if (!got.ok || !Array.isArray(got.data)) return false
+      return got.data.some((row) => {
+        const at = Date.parse((row as { mergedAt?: unknown } | null)?.mergedAt as string)
+        return Number.isFinite(at) && at / 1000 > since
       })
-      if (live === null) {
-        err(`orca 로 살아 있는 dispatch 의 지시서를 읽지 못해 지시서는 옮기지 않는다: ${reason}; ${specRetry(repo, args.run)}`)
-      } else {
-        // 읽지 못하면 머지되지 않은 것으로 본다. 쓰는 지시서를 옮기는 쪽보다 남기는 쪽이 안전하다
-        // 지시서를 만든 뒤에 머지된 PR 만 센다. 같은 브랜치 이름을 다시 쓴 새 지시서가 옛 PR 때문에 옮겨지지 않게 한다
-        const mergedHas = (b: string, since: number) => {
-          const got = jsonResult<unknown>(github().pulls.list({ state: "merged", head: b, limit: 20, fields: "mergedAt" }, { cwd: repo, timeoutMs: RUN_TIMEOUT_MS }))
-          if (!got.ok || !Array.isArray(got.data)) return false
-          return got.data.some((row) => {
-            const at = Date.parse((row as { mergedAt?: unknown } | null)?.mergedAt as string)
-            return Number.isFinite(at) && at / 1000 > since
-          })
-        }
-        const pending = new Map<string, PendingSpec>()
-        for (const spec of judged) {
-          const listed = listedSpec(spec)
-          if (!listed) continue
-          const branches = candidateBranches(listed.text, statuses, heads, checkedOut, mergedHas, listed.mtime)
-          if (!branches) continue
-          if (live.has(realPath(spec))) {
-            err(`지시서를 남긴다 ${spec}: 살아 있는 dispatch 가 쓴다`)
-            continue
-          }
-          pending.set(spec, { ...listed, branches })
-        }
-        await excludeProtected(repo, specsDir, args.run, pending)
-        // 느린 후보 판정이 끝난 뒤에 조회한다. 조회 중 바뀌거나 새로 대기 중인 지시서도 남긴다.
-        const remote = pending.size ? remoteNames(repo) : null
-        if (remote) {
-          for (const [spec, before] of pending) {
-            if (before.branches.some((b) => remote.has(nfc(b)))) pending.delete(spec)
-          }
-          await excludeProtected(repo, specsDir, args.run, pending)
-          for (const [spec, before] of pending) {
-            const after = listedSpec(spec)
-            if (!after || after.text !== before.text || after.mtime !== before.mtime) continue
-            finished.push(spec)
-            if (args.run !== null) prBodies.set(spec, prBodiesOf(spec, before.text))
-          }
-        }
+    }
+    for (const spec of judged) {
+      const listed = listedSpec(spec)
+      if (!listed) continue
+      const branches = candidateBranches(listed.text, statuses, heads, checkedOut, mergedHas, listed.mtime)
+      if (!branches) continue
+      if (live.has(realPath(spec))) {
+        err(`지시서를 남긴다 ${spec}: 살아 있는 dispatch 가 쓴다`)
+        continue
       }
+      pending.set(spec, { ...listed, branches })
     }
   }
 
@@ -671,7 +663,31 @@ async function candidates(args: Args, repo: string, orch: string, previews: stri
       push(file, orch)
     }
   }
-  return { targets: dropNested([...found, ...finished]), specs: new Set(finished), live, prBodies, expired }
+
+  // 다른 후보까지 모두 살핀 뒤 원격을 한 번 읽고, 그동안 보호 상태가 바뀐 지시서는 남긴다.
+  await excludeProtected(repo, specsDir, args.run, pending)
+  const remote = pending.size ? remoteNames(repo) : null
+  if (remote) {
+    for (const [spec, before] of pending) {
+      if (before.branches.some((b) => remote.has(nfc(b)))) pending.delete(spec)
+    }
+  }
+  const current = remote && pending.size ? specProtection(repo, args.run) : null
+  if (current) {
+    await excludeProtected(repo, specsDir, args.run, pending)
+    const latest = boardStatuses(isFile(board) ? readFileSync(board, "utf8") : "")
+    for (const [spec, before] of pending) {
+      if (current.live.has(realPath(spec))) continue
+      if (before.branches.some((b) => current.heads.has(nfc(b)) || current.checkedOut.has(nfc(b)))) continue
+      // 보드에서 항목이 사라지면 머지 여부를 새로 확인해야 하므로 다음 정리까지 남긴다.
+      if (boardIdsOf(before.text).some((id) => !latest || latest.get(nfc(id)) !== statuses?.get(nfc(id)))) continue
+      const after = listedSpec(spec)
+      if (!after || after.text !== before.text || after.mtime !== before.mtime) continue
+      finished.push(spec)
+      if (args.run !== null) prBodies.set(spec, prBodiesOf(spec, before.text))
+    }
+  }
+  return { targets: dropNested([...found, ...finished]), specs: new Set(finished), live: current?.live ?? null, prBodies, expired }
 }
 
 // ---- 진입점 --------------------------------------------------------------------------------------------
