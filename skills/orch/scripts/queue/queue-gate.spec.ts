@@ -33,6 +33,8 @@ const FAKE_ORCA = `const fs = require('node:fs')
 const state = JSON.parse(fs.readFileSync(process.env.FAKE_STATE, 'utf8'))
 const command = process.argv[3]
 const result = command === 'run-current' ? {run:null}
+  : command === 'run-list' ? {runs:[{id:'run_decision',coordinator_handle:'term_coordinator'}]}
+  : command === 'list' ? {terminals:[{handle:'term_coordinator',agentIdentity:'codex'}]}
   : command === 'run-show' ? {run:{id:'run_decision',coordinator_handle:'term_coordinator'}}
   : command === 'inbox' ? {messages:state.orcaMessages || []}
   : command === 'worker-list' ? {workers:state.orcaWorkers || [],scope:{source:'all'},page:{}}
@@ -427,7 +429,7 @@ describe("orch queue gate", () => {
   describe("자동 리뷰 체크의 사용 한도 실패", () => {
     const JOB = "22"
     const reviewRow = (name = "claude-review") => ({ name, status: "COMPLETED", conclusion: "FAILURE", detailsUrl: `https://git.example.com/owner/repo/actions/runs/11/job/${JOB}` })
-    const quotaPr = (name?: string) => pr({ statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS" }, reviewRow(name)] })
+    const quotaPr = (name?: string) => pr({ statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS" }, reviewRow(name)], bot_review: { comments: [receipt(HEAD)] } })
     const QUOTA_LOG = "2026-12-11T00:00:00Z Claude AI usage limit reached|1765400000\nError: process exited with code 1"
     const NOTE = "자동 리뷰 한도, 코디네이터 리뷰로 대신: claude-review"
     const configure = (c: Ctx) => writeFileSync(join(c.tmp, ".orch", "config.json"), JSON.stringify({ queue: { auto_review: { review_checks: ["claude-review"] } } }))
@@ -440,8 +442,8 @@ describe("orch queue gate", () => {
       { name: "claude-review-run", status: "COMPLETED", conclusion: "SKIPPED" },
       { name: "claude-review-carry-over", status: "COMPLETED", conclusion: "SUCCESS" },
     ]
-    const quotaFixture = (rollup: Json[], comments: Json[] = []): Json => ({
-      "1": pr({ statusCheckRollup: rollup, commits: [{ oid: previous }, { oid: intervening }, { oid: HEAD }], bot_review: { comments } }),
+    const quotaFixture = (rollup: Json[], comments: Json[] = [], reviewed = HEAD): Json => ({
+      "1": pr({ statusCheckRollup: rollup, commits: [{ oid: previous }, { oid: intervening }, { oid: HEAD }], bot_review: { comments: [...comments, receipt(reviewed)] } }),
       _quota_api: {
         [`commits/${intervening}/status`]: { statuses: [] },
         [`commits/${previous}/status`]: { statuses: [{ context: "claude-review", state: "error", target_url: reviewStatus.targetUrl, created_at: "2026-12-13T08:23:56Z" }] },
@@ -503,6 +505,9 @@ describe("orch queue gate", () => {
     test("새 커밋에 리뷰 상태가 없어도 같은 PR 의 이전 주간 한도가 유효하면 코디네이터 리뷰를 안내한다", async (t) => {
       const c = setup(t)
       configure(c)
+      const stale = await runQuotaFixture(c, quotaFixture(nextRollup, [], previous))
+      assert.equal(stale.code, 1, both(stale))
+      assert.match(gateReason(stale), /Codex/)
       const r = await runQuotaFixture(c, quotaFixture(nextRollup))
       assert.equal(r.code, 0, both(r))
       assert.ok(r.stdout.includes(NOTE), both(r))
@@ -567,7 +572,7 @@ describe("orch queue gate", () => {
         configure(c)
         const status = { context: "claude-review", state: "ERROR", targetUrl: `https://git.example.com/owner/repo/actions/runs/${run}` }
         const rollup = [status, reviewRow()]
-        const r = await gate(c, { "1": pr({ statusCheckRollup: rollup }), _job_logs: { [JOB]: log } }, 0)
+        const r = await gate(c, { "1": pr({ statusCheckRollup: rollup, bot_review: { comments: [receipt(HEAD)] } }), _job_logs: { [JOB]: log } }, 0)
         assert.equal(r.code, expected, both(r))
         if (expected === 0) assert.ok(r.stdout.includes(NOTE))
         else assert.match(both(r), /claude-review/)
@@ -617,15 +622,72 @@ describe("orch queue gate", () => {
       }
     })
 
-    test("같은 이름의 리뷰 체크 가운데 하나는 성공하고 하나가 한도로 실패하면 통과로 본다", async (t) => {
+    test("다른 실행이 성공해도 Claude 한도와 현재 커밋의 Codex 리뷰가 없으면 막는다", async (t) => {
       const c = setup(t)
       configure(c)
       const passed = { name: "claude-review", status: "COMPLETED", conclusion: "SUCCESS", detailsUrl: "https://git.example.com/owner/repo/actions/runs/12/job/33", workflowName: "other-review" }
       const rollup = [{ status: "COMPLETED", conclusion: "SUCCESS" }, { ...reviewRow(), workflowName: "review" }, passed]
       for (const wait of [[], ["--wait"]]) {
-        const r = await gate(c, { "1": pr({ statusCheckRollup: rollup }), _job_logs: { [JOB]: QUOTA_LOG, "33": "review passed" } }, 0, wait)
-        assert.equal(r.code, 0, both(r))
-        assert.match(r.stdout, new RegExp(`^${NOTE}$`, "m"))
+        const r = await gate(c, { "1": pr({ statusCheckRollup: rollup, bot_review: { comments: [] } }), _job_logs: { [JOB]: QUOTA_LOG, "33": "review passed" } }, 0, wait)
+        assert.equal(r.code, 1, both(r))
+        assert.match(gateReason(r), /Codex/)
+      }
+    })
+
+    test("준비 체크가 성공해도 Claude 한도는 지금 커밋의 신뢰한 Codex 검토로만 넘긴다", async (t) => {
+      const c = setup(t)
+      writeFileSync(join(c.tmp, ".orch", "config.json"), JSON.stringify({ queue: { auto_review: { review_checks: ["claude-review-prepare", "claude-review"] } } }))
+      const rollup = [{ name: "claude-review-prepare", status: "COMPLETED", conclusion: "SUCCESS" }, reviewRow()]
+      const review = { author: BOT, state: "COMMENTED", submittedAt: REVIEWED_AT, commit: { oid: HEAD }, body: "Codex Review" }
+      const check = (comments: Json[], reviews: Json[], threads = 0, rows = rollup) =>
+        gate(c, { "1": pr({ statusCheckRollup: rows, bot_review: { comments, reviews } }), _job_logs: { [JOB]: QUOTA_LOG } }, threads)
+      for (const comments of [[], [receipt(previous)], [{ ...receipt(HEAD), body: "검토했습니다" }], [receipt(HEAD, REVIEWED_AT, "Usage limit reached")]]) {
+        const stopped = await check(comments, [])
+        assert.equal(stopped.code, 1, both(stopped))
+        assert.match(gateReason(stopped), /Codex/)
+      }
+      for (const change of [
+        { author: { ...BOT, __typename: "User" } },
+        { commit: { oid: previous } },
+        { state: "PENDING" },
+        { state: "DISMISSED" },
+        { body: "Usage limit reached" },
+        { body: "🔴 P1 오류" },
+      ]) {
+        const stopped = await check([], [{ ...review, ...change }])
+        assert.equal(stopped.code, 1, both(stopped))
+      }
+      assert.equal((await check([], [review])).code, 0)
+      assert.equal((await check([receipt(HEAD)], [])).code, 0)
+      assert.equal((await check([], [review], 1)).code, 1)
+      assert.equal((await check([], [review], 0, [...rollup, reviewRow("Tests")])).code, 1)
+    })
+
+    test("직접 제출한 Codex 리뷰는 메인이 같은 저장소와 PR, 커밋, 제출자, 리뷰를 확인한 기록이 있어야 한다", async (t) => {
+      const c = setup(t)
+      configure(c)
+      const runs = join(c.tmp, ".orch", "store", "loop", "loop-runs")
+      mkdirSync(runs, { recursive: true })
+      writeFileSync(join(runs, "run_decision.json"), JSON.stringify({ run: "run_decision", coordinator_terminal: "term_coordinator" }))
+      const body = "| 등급 | 건수 |\n| --- | --- |\n| 🔴 P1 치명 | 0 |\n| 🟠 P2 높음 | 0 |\n| 🟡 P3 보통 | 0 |\n| 🔵 P4 낮음 | 0 |\n| ⚪ P5 참고 | 0 |\n\nCodex 독립 리뷰"
+      const review = { id: "PRR_checked", author: { __typename: "User", login: "writer" }, state: "COMMENTED", submittedAt: REVIEWED_AT, commit: { oid: HEAD }, body }
+      const record = { type: "status", run_id: "run_decision", from_handle: "run:run_decision", body: `Codex 독립 리뷰 완료 ${pr().url} ${HEAD} writer PRR_checked` }
+      const check = (orcaMessages: Json[], reviews: Json[] = [review], permission = "write") =>
+        gate(c, { "1": { ...quotaPr(), bot_review: { reviews } }, orcaMessages, _quota_api: { "collaborators/writer/permission": { permission } }, _job_logs: { [JOB]: QUOTA_LOG } }, 0)
+      const ok = await check([record])
+      assert.equal(ok.code, 0, both(ok))
+      assert.equal((await check([])).code, 1)
+      assert.equal((await check([record], [])).code, 1)
+      assert.equal((await check([record], [review], "read")).code, 1)
+      assert.equal((await check([record], [{ ...review, commit: { oid: previous } }])).code, 1)
+      assert.equal((await check([record], [{ ...review, body: body.replace("높음 | 0", "높음 | 1") }])).code, 1)
+      for (const change of [
+        { from_handle: "dispatch:ctx_worker" },
+        { run_id: "run_other" },
+        ...["owner/repo", "pull/1", HEAD, "writer", "PRR_checked"].map((part) => ({ body: record.body.replace(part, "other") })),
+      ]) {
+        const stopped = await check([{ ...record, ...change }])
+        assert.equal(stopped.code, 1, both(stopped))
       }
     })
 
@@ -659,7 +721,7 @@ describe("orch queue gate", () => {
       const comment = { author: { login: "coordinator", __typename: "User" }, body: `<!-- orch-review-cap-confirm:${HEAD} -->` }
       const q = await runQuotaFixture(
         c,
-        { "1": { ...quotaPr(), bot_review: { comments: [comment] } }, _quota_api: { "collaborators/coordinator/permission": { permission: "write" } }, _job_logs: { [JOB]: QUOTA_LOG } },
+        { "1": { ...quotaPr(), bot_review: { comments: [comment, receipt(HEAD)] } }, _quota_api: { "collaborators/coordinator/permission": { permission: "write" } }, _job_logs: { [JOB]: QUOTA_LOG } },
         "queue",
       )
       assert.equal(q.code, 0, both(q))

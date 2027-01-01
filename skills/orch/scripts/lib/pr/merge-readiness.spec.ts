@@ -942,7 +942,7 @@ test("이전 커밋의 상태가 30개를 넘어도 가장 가까운 커밋의 �
         const [size, page] = [Number(url.searchParams.get("per_page") ?? 30), Number(url.searchParams.get("page") ?? 1)]
         return { code: 0, stdout: JSON.stringify({ total_count: all.length, statuses: all.slice((page - 1) * size, page * size) }), stderr: "", timedOut: false }
       },
-      () => readiness(memory, gitOnly(), () => checkReadiness(target(repo), { scope: "full", only: ["review"] })),
+      () => readiness(memory, gitOnly(), () => checkReadiness(target(repo), { scope: "full", only: ["review"] }, { known: { quotaCodexReview: { ok: true, value: true, head: HEAD } } })),
     )
   }
   const inherited = await judge([old, HEAD])
@@ -1212,7 +1212,7 @@ test("이전 커밋의 리뷰 한도는 지금 HEAD 바로 앞에서부터 읽�
     const memory = github({ statusCheckRollup: [], commits })
     memory.state.checkRuns["20"] = { output: { title: `You've hit your weekly limit · resets ${((soon + 11) % 12) + 1}${soon < 12 ? "am" : "pm"} (UTC)` } }
     memory.state.commitStatuses[old] = { statuses: [{ ...LIMITED, ...over }] }
-    const got = await readiness(memory, gitOnly(), () => checkReadiness(target(repo), { scope: "full", only: ["review"] }))
+    const got = await readiness(memory, gitOnly(), () => checkReadiness(target(repo), { scope: "full", only: ["review"] }, { known: { quotaCodexReview: { ok: true, value: true, head: HEAD } } }))
     return got.basis ?? got.reasons.map((r) => r.code).join()
   }
   assert.equal(await judge(), "review-quota claude-review")
@@ -1308,7 +1308,7 @@ test("리뷰 한도의 확인 댓글은 쓰기 권한이 있는 사람이 지금
     memory.state.reviews["7"] = { pr, comments: [comment] }
     memory.state.permissions = { me: permission, "helper-bot": "write" }
     const rows = [{ name: "claude-review", status: "COMPLETED", conclusion: "FAILURE" }]
-    const known: Known = { reviewRollup: { ok: true, value: rows, head: HEAD }, reviewQuota: { ok: true, value: ["claude-review"] } }
+    const known: Known = { quotaCodexReview: { ok: true, value: true, head: HEAD }, reviewRollup: { ok: true, value: rows, head: HEAD }, reviewQuota: { ok: true, value: ["claude-review"] } }
     return (await readiness(memory, gitOnly(), () => checkReadiness(target(repo), { scope: "light", only: ["review"], requireQuotaConfirmation: true }, { known }))).reasons.map((r) => r.code)
   }
   const confirmed = `${reviewCapConfirmMarker(HEAD)} diff 를 확인했다`

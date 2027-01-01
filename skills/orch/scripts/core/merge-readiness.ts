@@ -76,6 +76,8 @@ export type Facts = {
   reviewQuota: string[]
   // 현재 HEAD 에 리뷰 상태가 없을 때, 같은 PR 의 이전 상태에서 확인한 아직 유효한 한도
   inheritedReviewQuota: string[]
+  // Claude 한도를 대신할 현재 HEAD의 Codex 검토를 확인했는가
+  quotaCodexReview: boolean
   // 지금 HEAD 를 검토한 쓰기 권한 계정의 확인 댓글이 있는가
   reviewQuotaConfirmed: boolean
   // 믿는 봇의 영수증 목록이나 봇이 거절한 이유
@@ -330,7 +332,7 @@ export function reviewQuotaCandidates(facts: FactValues, policy: ReadinessPolicy
   if (policy.reviewTrust) return []
   const names = policy.review?.checks ?? []
   const source = facts.checks?.ok ? facts.checks.value : facts.reviewRollup?.ok ? currentChecks(facts.reviewRollup.value) : []
-  const failed = new Set(judgeChecks(source, { required: [], allowFail: policy.allowFail, allowNoChecks: true }).failed)
+  const failed = new Set(judgeChecks(source, { required: [], allowFail: policy.allowFail.filter((name) => !isClaudeReview(name)), allowNoChecks: true }).failed)
   return source.filter((row) => {
     const name = (row.name ?? row.context) as unknown
     return typeof name === "string" && reviewCheckName(name, names) && failed.has(name)
@@ -391,8 +393,42 @@ function quotaReviewChecks(ctx: Ctx): string[] {
   return [...new Set([...quotaChecks(ctx), ...inherited])].filter((name) => ctx.policy.review?.checks.includes(name))
 }
 
+const isClaudeReview = (name: string) => /^claude-review(?:$|[- (])/i.test(name)
+
+function claudeQuota(ctx: Ctx): string[] {
+  return [...quotaChecks(ctx), ...(value(ctx, "inheritedReviewQuota") ?? [])].filter(isClaudeReview)
+}
+
+// 준비 단계 성공이나 앞 커밋의 영수증이 한도 경고를 가리기 전에 대체 검토부터 확인한다.
+function reviewNeeds(ctx: Ctx): FactName[] {
+  const names: FactName[] = ctx.ask.declinedBot?.length ? ["receipts"] : []
+  if (reviewQuotaCandidates(ctx.facts, ctx.policy).length > 0) names.push("reviewQuota")
+  if (names.some((name) => ctx.facts[name] === undefined)) return names
+  const passed = reviewPassed(ctx)
+  const missing = missingReviewChecks(ctx.facts, ctx.policy)
+  if (missing.includes("claude-review") && claudeQuota(ctx).length === 0 && !ctx.facts.inheritedReviewQuota) return [...names, "inheritedReviewQuota"]
+  if (claudeQuota(ctx).length > 0) {
+    names.push("quotaCodexReview")
+    if (ctx.ask.requireQuotaConfirmation && value(ctx, "quotaCodexReview")) names.push("reviewQuotaConfirmed")
+    return names
+  }
+  if (ctx.ask.declinedBot?.length) return [...names, ...skipNeeds(ctx)]
+  if (passed.length > 0) return names
+  const skip = skipNeeds(ctx)
+  if (skip.some((name) => !ctx.facts[name]?.ok) || reviewSkipped(ctx)) return [...names, ...skip]
+  if (ctx.policy.review?.trustedBots) names.push("receipts")
+  if (names.some((name) => ctx.facts[name] === undefined)) return names
+  const got = value(ctx, "receipts")
+  const botQuota = got?.quota ?? []
+  if (got && "receipts" in got && got.receipts.length > 0) return names
+  if (got && botQuota.length === 0 && "rejected" in got) return names
+  if (quotaReviewChecks(ctx).length === 0 && botQuota.length === 0 && missing.length > 0) names.push("inheritedReviewQuota")
+  if (ctx.ask.requireQuotaConfirmation && (quotaReviewChecks(ctx).length > 0 || botQuota.length > 0)) names.push("reviewQuotaConfirmed")
+  return names
+}
+
 function reviewPassed(ctx: Ctx): string[] {
-  const review = ctx.policy.review as ReviewConfig
+  const review = ctx.policy.review ?? { checks: [] }
   return review.checks.filter((name) => reviewCheckPassed(value(ctx, "reviewRollup"), name))
 }
 
@@ -479,14 +515,14 @@ export function ciPassed(snapshot: ReadinessSnapshot, policy: ReadinessPolicy): 
   if (!rows) return false
   if (ctx.pr.draft && (rows.length === 0 || rows.some((row) => row.conclusion === "SKIPPED"))) return false
   const { required, skippedFails } = requiredOf(ctx)
-  const allowFail = [...allowedFailures(policy.allowFail, required), ...quotaChecks(ctx)]
+  const allowFail = allowedFailures([...policy.allowFail, ...quotaChecks(ctx)], required)
   return judgeChecks(rows, { allowNoChecks: policy.allowNoChecks, required, allowFail, skippedFails }).state === "passed"
 }
 
 function carriedCiState(ctx: Ctx, rows: Facts["checks"]) {
   const quota = quotaChecks(ctx)
   const { required, skippedFails } = requiredOf(ctx)
-  const allowFail = [...allowedFailures(ctx.policy.allowFail, required), ...quota]
+  const allowFail = allowedFailures([...ctx.policy.allowFail, ...quota], required)
   return judgeChecks(rows, { allowNoChecks: ctx.policy.allowNoChecks, required, allowFail, skippedFails }).state
 }
 
@@ -530,7 +566,7 @@ export const CONDITIONS: readonly Condition[] = [
       const quota = quotaChecks(ctx)
       // 규칙이 더한 필수 체크는 기존 필수 체크와 같게 판정하고 SKIPPED 도 막는다. 필수 체크는 허용 목록에 있어도 실패를 허용하지 않는다
       const { required, skippedFails } = requiredOf(ctx)
-      const allowFail = [...allowedFailures(ctx.policy.allowFail, required), ...quota]
+      const allowFail = allowedFailures([...ctx.policy.allowFail, ...quota], required)
       if (ctx.ask.batchMember && fact.ok) {
         const { failed, checks } = judgeChecks(fact.value, { allowNoChecks: true, required: [], allowFail })
         const text = failedChecksText(failed.length, checks, allowFail, ctx.pr.number)
@@ -727,29 +763,12 @@ export const CONDITIONS: readonly Condition[] = [
     scope: "light",
     evaluate: 9,
     output: 5,
-    active: (ctx) => !ctx.policy.reviewTrust && (ctx.policy.review !== null || Boolean(ctx.ask.declinedBot?.length)),
+    active: (ctx) => !ctx.policy.reviewTrust && (ctx.policy.review !== null || claudeQuota(ctx).length > 0 || Boolean(ctx.ask.declinedBot?.length)),
     // 리뷰 체크가 실패했으면 한도인지도 본다(ci 조건과 같은 값이다)
-    needs: (ctx) =>
-      ctx.ask.declinedBot?.length
-        ? chain(ctx, ["reviewRollup", "receipts"], () => skipNeeds(ctx))
-        : chain(ctx, ["reviewRollup"], () => {
-            if (reviewPassed(ctx).length > 0) return []
-            const skip = skipNeeds(ctx)
-            if (skip.some((name) => !ctx.facts[name]?.ok) || reviewSkipped(ctx)) return skip
-            const names: FactName[] = ctx.policy.review?.trustedBots ? ["receipts"] : []
-            if (reviewQuotaCandidates(ctx.facts, ctx.policy).length > 0) names.push("reviewQuota")
-            if (names.some((name) => ctx.facts[name] === undefined)) return names
-            const got = value(ctx, "receipts")
-            const botQuota = got?.quota ?? []
-            if (got && "receipts" in got && got.receipts.length > 0) return names
-            if (got && botQuota.length === 0 && "rejected" in got) return names
-            if (quotaReviewChecks(ctx).length === 0 && botQuota.length === 0 && missingReviewChecks(ctx.facts, ctx.policy).length > 0) names.push("inheritedReviewQuota")
-            if (ctx.ask.requireQuotaConfirmation && (quotaReviewChecks(ctx).length > 0 || botQuota.length > 0)) names.push("reviewQuotaConfirmed")
-            return names
-          }),
+    needs: (ctx) => chain(ctx, ["reviewRollup"], () => reviewNeeds(ctx)),
     tolerates: ["reviewQuota", "inheritedReviewQuota", "reviewQuotaConfirmed"],
     judge(ctx) {
-      const review = ctx.policy.review as ReviewConfig
+      const review = ctx.policy.review ?? { checks: [] }
       const got = value(ctx, "receipts")
       const notes = got?.notes
       const botQuota = (got?.quota ?? []).map((login) => `봇 ${login}`)
@@ -761,12 +780,17 @@ export const CONDITIONS: readonly Condition[] = [
       const unread = ctx.ask.auto?.unread
       const receipts = got && "receipts" in got ? got.receipts : []
       const heads = unread ?? foreign?.heads
-      const judged = judgeReview({ receipts: heads ? receipts.filter((note) => reviewsAny(note, heads)) : receipts, passedChecks, skipped }, review)
+      const claude = claudeQuota(ctx)
+      if (claude.length > 0 && !value(ctx, "quotaCodexReview")) {
+        const text = `Claude 사용량 소진. HEAD ${ctx.pr.head}의 Codex 리뷰 완료를 확인하지 못했다. 메인 작업반장이 검토 결과를 확인한 뒤 다시 검사한다`
+        return { reasons: [reason(this, "review-blocked", text, "review", text)], notes }
+      }
+      const judged = judgeReview({ claudeQuota: claude.length > 0, receipts: heads ? receipts.filter((note) => reviewsAny(note, heads)) : receipts, passedChecks, skipped }, review)
       // 근거(basis)는 상주 루프만 로그에 남긴다. 머지 전 검사와 머지 큐에도 보이게 알림 줄로도 낸다
       if (judged.ok) return { basis: judged.basis.join("; "), notes: skipped ? [...(notes ?? []), reviewSkipText(skipped)] : notes }
       // 리뷰 체크가 리뷰 계정의 사용 한도로 실패했으면 코디네이터가 diff 를 읽는 것으로 대신한다.
       // 사람 지시 없이 머지를 거는 루프(ask.auto)는 리뷰 없이 머지하지 않도록 막는다
-      const quota = [...quotaReviewChecks(ctx), ...botQuota]
+      const quota = [...new Set([...claude, ...quotaReviewChecks(ctx), ...botQuota])]
       if (quota.length > 0) {
         const quotaNotes = [...(notes ?? []), ...quota.map(reviewQuotaNote)]
         if (ctx.ask.auto === undefined) {
@@ -776,7 +800,7 @@ export const CONDITIONS: readonly Condition[] = [
           }
           return { basis: `review-quota ${quota.join(", ")}`, notes: quotaNotes }
         }
-        const checks = quotaReviewChecks(ctx)
+        const checks = claude.length ? claude : quotaReviewChecks(ctx)
         const parts = [
           ...(checks.length > 0 ? [`리뷰 체크(${checks.join(", ")})가 리뷰 계정의 사용 한도로 실패했다`] : []),
           ...(botQuota.length > 0 ? [`리뷰 봇(${(got?.quota ?? []).join(", ")})이 사용 한도로 리뷰하지 못했다`] : []),

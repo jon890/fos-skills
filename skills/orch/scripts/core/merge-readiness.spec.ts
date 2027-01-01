@@ -505,6 +505,26 @@ test("한도 문구가 있는 리뷰 체크 실패는 ci 와 리뷰 조건을 �
   }
 })
 
+test("Claude 한도와 준비 성공이 함께 있으면 현재 커밋 검토, 확인 댓글, 필수 검사를 각각 확인한다", () => {
+  const prepare = { ...pass, name: "claude-review-prepare" }
+  const failed = { ...pass, name: "claude-review", conclusion: "FAILURE" }
+  const rows = [pass, prepare, failed]
+  const review = { checks: [prepare.name, failed.name] }
+  const facts: FactValues = {
+    checks: { ok: true, value: rows, head: HEAD },
+    reviewRollup: { ok: true, value: rows, head: HEAD },
+    reviewQuota: { ok: true, value: [failed.name] },
+    quotaCodexReview: { ok: true, value: true, head: HEAD },
+    reviewQuotaConfirmed: { ok: true, value: true, head: HEAD },
+  }
+  const judge = (change: FactValues, required = policy.required) => judgeReadiness(snap({ ...facts, ...change }), { ...policy, review, required }, { ...full, requireQuotaConfirmation: true })
+  assert.deepEqual(judge({}).reasons, [])
+  assert.equal(judge({ quotaCodexReview: { ok: true, value: false } }).reasons[0].code, "review-blocked")
+  assert.equal(judge({ reviewQuotaConfirmed: { ok: true, value: false } }).reasons[0].code, "review-quota-unconfirmed")
+  assert.equal(judge({}, [failed.name]).reasons[0].code, "ci-failed")
+  assert.equal(judgeReadiness(snap(facts), { ...loopPolicy, review }, { ...loop, stopAtFirst: false }).reasons[0].code, "review-quota")
+})
+
 test("사람 지시 없이 머지를 거는 루프는 한도로 실패한 리뷰 체크로 머지하지 않는다", () => {
   const review = { trustedBots: null, checks: ["Review"] } as unknown as ReadinessPolicy["review"]
   const rows = [{ name: "Review", status: "COMPLETED", conclusion: "FAILURE" }]
