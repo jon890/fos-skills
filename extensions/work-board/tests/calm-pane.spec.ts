@@ -202,13 +202,13 @@ test("상자 제목과 항목 표시, 진행 막대는 진행 중 노랑, 대기
   ]
   const pane = await board({ items, prs: [mergeable(42)], clouds: [{ id: "c" }] })
   press(await pane.render(), "wait-open")
-  press(await pane.render(), "done-open")
   press(await pane.render(), "fold-a-detail")
   const tree = await pane.render()
   const colorOf = (box: string, text: string) => elements(byKey(tree, box)).find((one) => one.type === "Text" && textOf(one) === text)?.props.color
   assert.deepEqual([colorOf("section-doing", "진행 중  1"), colorOf("item-a", "▶"), colorOf("item-a", "█████░░░░░ 1/2 (50%)")], ["yellow", "yellow", "yellow"])
   assert.deepEqual([colorOf("section-wait", "대기  1"), colorOf("item-w", "◇"), colorOf("item-w", "█████░░░░░ 1/2 (50%)")], ["cyan", "cyan", "cyan"])
-  assert.deepEqual([colorOf("section-done", "완료  1  이력"), colorOf("item-e", "✓")], ["green", "green"])
+  assert.equal(byKey(tree, "section-done"), undefined)
+  assert.equal(byKey(tree, "item-e"), undefined)
   assert.equal(colorOf("live-clouds", "클라우드 작업  도는 중 1"), "magenta")
   assert.equal(colorOf("live-prs", "열린 PR  1  ·  머지 가능 1"), "cyan")
   // 같은 PR 이 여러 자리에 나와도 자리마다 색이 있다

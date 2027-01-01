@@ -2345,7 +2345,7 @@ export function register(on) {
       folded,
       groups.map((group) => causeGroupText(group, rootDir)),
     )
-    const sections = cardSections(cards, null, 0)
+    const sections = cardSections(cards, null)
     const originals = new Map(items.map((item) => [item.id, item]))
     // 맡은 worker 가 없는 줄. 단계가 idle_min 넘게 worker 없이 남았으면 경과 시간을 붙이고 노란색으로 그린다
     // 판정 명령을 읽지 못했으면 orch 기본값(30분)으로 잰다
@@ -3286,7 +3286,7 @@ export function register(on) {
         return [dim("empty-doing", fileRead ? "진행 중인 일이 없어요" : "작업을 읽는 중이에요")]
       }
       const title = section.label + "  " + rows.length
-      const head = id === "doing" ? title : sectionButton(id, title + (id === "done" ? "  이력" : ""), section.color)
+      const head = id === "doing" ? title : sectionButton(id, title, section.color)
       const visible = id === "doing" ? sections.doing : sections[id].rows
       return [box("section-" + id, section.color, head, [...(sections.wait.causes.length ? causes : []), ...visible.map((card) => itemView(originals.get(card.id), card))], 1)]
     }
@@ -3297,7 +3297,7 @@ export function register(on) {
     const counts = countsView()
     const cloudViews = cloudView()
     const prViews = prView()
-    const sectionViews = [...manualView(SECTIONS[1]), ...manualView(SECTIONS[2]), ...decideView(), ...manualView(SECTIONS[3])]
+    const sectionViews = [...manualView(SECTIONS[1]), ...manualView(SECTIONS[2]), ...decideView()]
     // 예약은 다음 실행 순서이고 날짜마다 묶는다. 왼쪽 칸은 시각, 오른쪽은 무슨 일인지다. 한 시간 안에 도는 줄은 시각과 남은 시간이 노란색이다
     // 제목을 누르면 원래 식, 만료, 프롬프트 전문을 펼친다. 펼침 상태는 단계 요약 줄과 같은 folded 에 「schedule:<예약 id>:detail」 로 둔다
     const scheduleNow = schedules.length ? await $.clock.now() : now

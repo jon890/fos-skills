@@ -209,6 +209,8 @@ export type Item = Record<string, unknown> & {
   createdAt?: unknown
   // status, details, next 를 마지막으로 바꾼 시각. 새 항목도 남긴다. 제목만 바꾸거나 같은 줄을 다시 쓰면 그대로다. 창이 worker 없이 남은 단계의 경과 시간을 잰다
   stepAt?: unknown
+  // 완료 전환 시각. 단계나 제목을 고쳐도 유지하고 재개할 때 지운다.
+  completedAt?: unknown
   // 마지막 자동 반영 하나(AutoRecord). set 으로 쓰지 못하고 창에 그리지 않는다
   "auto-undo"?: unknown
   // 되돌린 머지와 연결의 PR 번호 목록. 확인 통과를 되돌린 경우는 넣지 않고, 다시 연 단계의 checks 정의를 지운다

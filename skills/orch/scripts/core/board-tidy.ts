@@ -46,7 +46,7 @@ export type TidyPlan =
 
 // 합칠 때 값을 어떻게 할지 정한 칸. 여기 없는 칸이 있는 항목은 합치지 않는다. 새 칸이 생기면 값을 잃는 대신 합치기를 멈추게 한다
 const KNOWN = new Set(
-  "id title createdAt status stepAt details next auto-undo workers branch merged-pr request-to worktree stages pr auto-undone priority issue task task-ref progress owner checks approval-decline-handled absorbed done-reason".split(
+  "id title createdAt status stepAt completedAt details next auto-undo workers branch merged-pr request-to worktree stages pr auto-undone priority issue task task-ref progress owner checks approval-decline-handled absorbed done-reason".split(
     " ",
   ),
 )

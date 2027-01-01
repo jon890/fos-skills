@@ -1,16 +1,15 @@
 import { CLOUD_STATES, HANDLED, PR_GROUPS, prGroup, sortPullRequests } from "../pulls.ts"
 import type { boardCards } from "./index.ts"
 
-// 공통 대기 원인은 진행 항목에도 생긴다. 이력과 결정은 별도 자료만 있어도 열 수 있다.
+// 공통 대기 원인은 진행 항목에도 생긴다. 결정은 별도 자료만 있어도 열 수 있다.
 // 결정 원문을 아직 모르면 null로 저장 카드를 사용한다. 조회에 성공한 빈 배열은 빈 구역이다.
-export function cardSections<T extends { id: string }>(cards: ReturnType<typeof boardCards>, decisions: readonly T[] | null, history: number) {
-  const { doing, wait, decide, done, visible, causes } = cards
+export function cardSections<T extends { id: string }>(cards: ReturnType<typeof boardCards>, decisions: readonly T[] | null) {
+  const { doing, wait, decide, visible, causes } = cards
   const originals = decisions && [...new Map(decisions.map((row) => [row.id, row])).values()]
   return {
     doing,
     wait: { count: wait.length + causes.length, causes: visible.wait ? causes : [], rows: visible.wait ? wait : [] },
     decide: { count: originals?.length ?? decide.length, rows: visible.decide && !originals ? decide : [], originals: visible.decide ? (originals ?? []) : [] },
-    done: { count: done.length + history, rows: visible.done ? done : [], showHistory: visible.done && history > 0 },
   }
 }
 

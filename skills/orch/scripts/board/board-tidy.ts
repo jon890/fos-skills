@@ -74,7 +74,7 @@ const linesOf = (item: Item): BoardDetail[] => ["details", "next"].flatMap((key)
 
 // 되돌린 닫기를 다시 하지 않으려고 남기는 내용 지문. 저장소가 찍는 stepAt 과 동기화가 비우는 worktree 는 뺀다
 function fingerprint(item: Item): string {
-  const { stepAt: _stepAt, worktree: _worktree, ...rest } = item
+  const { stepAt: _stepAt, completedAt: _completedAt, worktree: _worktree, ...rest } = item
   return createHash("sha256")
     .update(JSON.stringify(Object.entries(rest).sort(([a], [b]) => (a < b ? -1 : 1))))
     .digest("hex")

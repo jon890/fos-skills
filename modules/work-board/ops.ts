@@ -503,7 +503,7 @@ function applyApprovalDecline(op: ApprovalDeclineOp, board: Board, now: Date): b
 // 사본과 지금 항목이 같은가. 되돌리기가 "정리한 뒤 진행이 있었는가" 를 볼 때도 쓴다
 export function sameItem(now: Item, copy: Item, loose = false): boolean {
   const plain = (item: Item): Item => {
-    const { stepAt: _stepAt, ...rest } = item
+    const { stepAt: _stepAt, completedAt: _completedAt, ...rest } = item
     return JSON.parse(JSON.stringify(rest)) as Item
   }
   const [left, right] = [plain(now), plain(copy)]

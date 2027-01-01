@@ -32,6 +32,7 @@ import { dirname } from "node:path"
 import { writeFileAtomic } from "../kit/atomic-write.ts"
 import { refuseRealHomeInTest } from "../kit/real-home-guard.ts"
 import { LockTimeout, withFileLock, type Lock } from "../file-lock.ts"
+import { stampCompletion } from "./history-policy.ts"
 import { parseBoard } from "./board.schema.ts"
 import { applyOp, autoRefusal, backsUp, find, localIso, recordAuto, snapshot, stepKey, type Board, type BoardOp, type OpValue, type Refusal, type Warning } from "./ops.ts"
 import { existsMoved, readMoved } from "../../skills/orch/scripts/lib/folder-paths.ts"
@@ -131,6 +132,7 @@ function once(file: string, lock: Lock, plan: PurePlan, recompute: boolean, now:
   if (!Array.isArray(planned)) return { ok: false, refusal: planned.refuse, warnings: [] }
   const warnings: Warning[] = []
   const outcomes: OpOutcome[] = []
+  const finished = new Map(board.items.filter((item) => item.status === "done").map((item) => [item, item.completedAt ?? item.stepAt]))
   const before = new Map(board.items.map((item) => [item, stepKey(item)]))
   for (const [at, op] of planned.entries()) {
     const undone = autoRefusal(op, board)
@@ -146,7 +148,11 @@ function once(file: string, lock: Lock, plan: PurePlan, recompute: boolean, now:
   if (!outcomes.some((one) => one.changed)) return { ok: true, saved: false, outcomes, warnings }
   const stamp = localIso(now())
   board.updatedAt = stamp
-  for (const item of board.items) if (before.get(item) !== stepKey(item)) item.stepAt = stamp
+  for (const item of board.items) {
+    if (finished.has(item) && typeof finished.get(item) === "string") item.completedAt = finished.get(item)
+    stampCompletion(item, finished.has(item), stamp)
+    if (before.get(item) !== stepKey(item)) item.stepAt = stamp
+  }
   const backup = outcomes.some((one) => backsUp(one.op, one.value))
   if (recompute && (hashOf(bytesOf(file)) !== hash || !lock.held())) return AGAIN
   const onWarning = (warning: Warning) => {

@@ -630,7 +630,7 @@ export function setup(ctx: PanelContext) {
       }
       if (snapshot.selected) approvals.reconcile(snapshot.selected, data)
       if (snapshot.selected) controls.reconcile(snapshot.selected, results, data)
-      publish({ ...data, warnings, missing, history: [...data.history, ...results.history], results })
+      publish({ ...data, warnings, missing, history: results.history.filter((row) => row.retry || row.label === "전달 확인 중" || (row.label === "답변" && row.title !== "전달 완료")), results })
     } catch {
       if (!signal.aborted) {
         approvals.reset()
@@ -823,11 +823,7 @@ function content(view: Rendered, selected: Choice) {
   const sync = view.results.sync?.line
   const syncKey = "sync-" + view.results.sync?.startedAt
   for (const key of open) if (key.startsWith("sync-") && (!sync?.detail || key !== syncKey)) open.delete(key)
-  const sections = cardSections(
-    cards,
-    view.saved || (view.sources.승인 && !decisions.length) ? null : decisions.map((row, i) => ({ id: row.decisionId ?? row.card?.id ?? String(i), row })),
-    view.history.length,
-  )
+  const sections = cardSections(cards, view.saved || (view.sources.승인 && !decisions.length) ? null : decisions.map((row, i) => ({ id: row.decisionId ?? row.card?.id ?? String(i), row })))
   const totals = progressTotals(cards.doing.map((c) => c.progress))
   const loose = view.loose ?? []
   const cloud = view.cloud
@@ -848,7 +844,7 @@ function content(view: Rendered, selected: Choice) {
       if (key.startsWith("schedule:") && !view.schedules) continue
       if (key.includes(":") && !cards.valid.has(key) && !(key.endsWith(":cloud") && view.sources.클라우드)) open.delete(key)
     }
-  const shown = [...sections.doing, ...sections.wait.rows, ...sections.decide.rows, ...sections.done.rows]
+  const shown = [...sections.doing, ...sections.wait.rows, ...sections.decide.rows]
   const moving = shown.some((c) => c.places.moving) || (open.has("loose") && loose.some((r) => r.working))
   const frame = motion.update({ visible: read(visible), moving, interactive: true, reducedMotion: reduced })
   return (
@@ -927,9 +923,7 @@ function content(view: Rendered, selected: Choice) {
       {sections.decide.originals.map(({ row }, i) => line(row, i))}
       {sections.decide.rows.map(card)}
       {missing("questions")}
-      {sections.done.count ? button("done", cards.visible.done ? "이력 접기" : "이력 보기") : null}
-      {sections.done.rows.map(card)}
-      {sections.done.showHistory ? view.history.map(line) : null}
+      {view.history.map(line)}
       {loose.length ? button("loose", "미연결 담당 " + loose.length + (open.has("loose") ? " 접기" : " 펼치기")) : null}
       {open.has("loose")
         ? loose.map((r, i) => (
