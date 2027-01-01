@@ -1,0 +1,70 @@
+import assert from "node:assert/strict"
+import { lstatSync, readdirSync, readFileSync, symlinkSync } from "node:fs"
+import { join } from "node:path"
+import { test } from "node:test"
+import { surveyData } from "../scripts/survey_data.ts"
+import { Sandbox, write, withUnreadable } from "./helpers.ts"
+
+const stat = (path: string) => lstatSync(path, { bigint: true })
+test("숨김 파일과 폴더를 따로 정렬하고 같은 크기는 경로순으로 상위만 표시한다", () => {
+  const box = new Sandbox()
+  const root = box.home
+  const list = write(join(box.root, "approved"), "[]")
+  for (let i = 10; i < 35; i++) write(join(root, "." + i, "data"), "x")
+  const big = write(join(root, ".34", "large"), "x".repeat(65536))
+  const before = readdirSync(root, { recursive: true }).sort()
+  const lines: string[] = []
+  const { files, directories } = surveyData(root, (l) => lines.push(l), {
+    stat: (p) => Object.assign(stat(p), { blocks: p === big ? 128n : 8n }),
+    names: (p) => readdirSync(p).reverse(),
+  })
+  for (const rows of [files, directories]) {
+    assert.equal(rows.length, 20)
+    assert.ok(rows[0].path.includes(".34"))
+    assert.ok(rows[1].path.includes(".10"))
+    assert.ok(rows.every((r) => r.path !== root))
+  }
+  assert.equal(files[0].bytes, 65536)
+  assert.equal(directories[0].bytes, 73728)
+  assert.match(lines.join("\n"), /APFS.*공유 공간/)
+  assert.equal(lines.filter((l) => l.includes("20개 중 20개 표시")).length, 2)
+  assert.deepEqual(readdirSync(root, { recursive: true }).sort(), before)
+  assert.equal(readFileSync(list, "utf8"), "[]")
+  assert.equal(box.run("survey_data", ["--apply"]).code, 2)
+})
+
+test("링크와 다른 장치에는 진입하지 않고 읽지 못한 폴더의 조상만 순위에서 뺀다", () => {
+  const root = new Sandbox().home
+  const keep = write(join(root, "good", "data"), "ok")
+  const mount = join(root, "mount")
+  const link = join(root, "link")
+  const denied = join(root, "bad", "hidden")
+  write(join(mount, "other"), "no")
+  write(join(denied, "file"), "no")
+  symlinkSync(mount, link)
+  const visited: string[] = []
+  const lines: string[] = []
+  const { files, directories } = withUnreadable(denied, () =>
+    surveyData(root, (l) => lines.push(l), {
+      stat: (p) => (p === mount ? Object.assign(stat(p), { dev: -1n }) : stat(p)),
+      names: (p) => {
+        visited.push(p)
+        return readdirSync(p)
+      },
+    }),
+  )
+  assert.ok(!visited.includes(link) && !visited.includes(mount))
+  assert.deepEqual(
+    files.map((r) => r.path),
+    [keep],
+  )
+  assert.deepEqual(
+    directories.map((r) => r.path),
+    [join(root, "good")],
+  )
+  assert.ok(lines.some((l) => l.includes("다른 볼륨") && l.includes(mount)))
+  assert.ok(lines.some((l) => l.includes(denied) && l.includes("EACCES")))
+  assert.ok(lines.some((l) => l.includes(JSON.stringify(join(root, "bad"))) && l.includes("미확인")))
+  assert.ok(lines.some((l) => l.includes("20개 중 1개 표시")))
+  assert.throws(() => withUnreadable(root, () => surveyData(root, () => {})), /EACCES/)
+})
