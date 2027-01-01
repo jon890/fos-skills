@@ -9,11 +9,11 @@ const routes = ["ready", "queue", "direct", "batch"] as const
 
 function fixture(x = confirmed()) {
   const gate = new CompletionCheck(trust, app, x.scope.pr)
-  const source = { ...x, draft: false, rules: () => ({ ...proof }) }
+  const source = { ...x, draft: false, rules: structuredClone(proof) }
   const read = () => source
   const refresh = () => gate.finish(gate.begin(x.scope.head), read)!
   const check = refresh()
-  const member = { gate, read, check, source }
+  const member = { gate, read, check, loadRules: (): void => {} }
   const calls: string[][] = []
   const run = (route: (typeof routes)[number]) => runIfReady(route, [member], (heads) => calls.push(heads))
   return { ...source, source, refresh, member, calls, run, e: x.s.input.evidence }
@@ -257,16 +257,16 @@ test("저장소가 추가한 필수 검사를 직전에 읽어 누락과 조회 
   for (const x of [fixture(), fixture(normal())]) {
     const rules = { ...proof, required: ["CI", "integration", completion] }
     assert.ok(transition(trust, app, "dual", "replacement", rules))
-    x.source.rules = () => rules
+    x.source.rules = rules
     for (const route of routes) x.run(route)
     assert.deepEqual(x.calls, [])
     x.e.requiredChecks.push({ name: "integration", head: x.scope.head, conclusion: "SUCCESS" })
-    x.source.rules = () => {
+    x.member.loadRules = () => {
       throw new Error("필수 검사 조회 실패")
     }
     for (const route of routes) x.run(route)
     assert.deepEqual(x.calls, [])
-    x.source.rules = () => rules
+    x.member.loadRules = () => {}
     for (const route of routes) x.run(route)
     assert.deepEqual(
       x.calls,
@@ -296,10 +296,8 @@ test("요청 번호 연결 전에도 저장소 장애나 기록 유실이면 대
 test("마지막 필수 목록 조회가 앞 PR의 스레드를 열면 묶음 전체의 원본을 대조해 머지를 막는다", () => {
   const a = fixture(),
     b = fixture(confirmed(2))
-  let reads = 0
-  b.source.rules = () => {
-    if (++reads === 3) a.e.unresolvedThreads++
-    return proof
+  b.member.loadRules = () => {
+    a.e.unresolvedThreads++
   }
   runIfReady("batch", [a.member, b.member], (heads) => a.calls.push(heads))
   assert.equal(a.e.unresolvedThreads, 1)
@@ -310,16 +308,30 @@ test("필수 목록을 읽는 동안 CI가 실패하면 단일 PR의 보고와 �
   for (const route of ["ready", "queue", "direct"] as const) {
     const x = fixture()
     const ci = x.e.requiredChecks[0]
-    x.source.rules = () => {
+    x.member.loadRules = () => {
       ci.conclusion = "FAILURE"
-      return proof
     }
     x.run(route)
     assert.equal(ci.conclusion, "FAILURE")
     assert.deepEqual(x.calls, [])
-    x.source.rules = () => proof
+    x.member.loadRules = () => {}
     ci.conclusion = "SUCCESS"
     x.run(route)
     assert.deepEqual(x.calls, [[x.scope.head]])
   }
+})
+
+test("마지막 PR 조회가 앞 PR의 필수 목록을 교체하면 추가 검사 성공 뒤에만 묶음을 보낸다", () => {
+  const a = fixture(),
+    b = fixture(confirmed(2))
+  const run = () => runIfReady("batch", [a.member, b.member], (heads) => a.calls.push(heads))
+  b.member.loadRules = () => {
+    a.source.rules = { ...proof, required: [...proof.required, "integration"] }
+  }
+  run()
+  assert.ok(a.source.rules.required.includes("integration"))
+  assert.deepEqual(a.calls, [])
+  a.e.requiredChecks.push({ name: "integration", head: a.scope.head, conclusion: "SUCCESS" })
+  run()
+  assert.deepEqual(a.calls, [[a.scope.head, b.scope.head]])
 })

@@ -7,12 +7,12 @@ import type { Snapshot, History, RequestStore } from "./fallback-request.ts"
 export const completion = "orch-review-completion"
 type Target = { repoId: number; pr: number; head: string }
 type Check = Target & { name: string; app: number; generation: number; status: "in_progress" | "failure" | "success" }
-type Source = { s: Snapshot; store: RequestStore; history: History; draft: boolean; rules: () => Pick<Proofs, "repoId" | "app" | "required"> }
+type Source = { s: Snapshot; store: RequestStore; history: History; draft: boolean; rules: Pick<Proofs, "repoId" | "app" | "required"> }
 type Read = () => Source
 type Route = "ready" | "queue" | "direct" | "batch"
 
 function review(source: Source, trust: ReviewTrust, target: Check, final: boolean): Check["status"] {
-  const rules = final ? source.rules() : null
+  const rules = final ? source.rules : null
   const { s, history, store } = source
   const { pr, evidence } = s.input
   if (!isDeepStrictEqual(trust, s.input.trust) || target.repoId !== trust.repoId || target.pr !== pr.number || target.head !== pr.head) return "failure"
@@ -27,7 +27,7 @@ function review(source: Source, trust: ReviewTrust, target: Check, final: boolea
   if (fallback && original.published.requestId === undefined && verifyPublish(s.input).status === "warning" && judgePublishProof(pr, trust, evidence).status === "unlinked") return "in_progress"
   const linked = fallback ? store.linkedEvidence(s, history) : evidence
   if ("status" in linked || (!fallback && verifyPublish(s.input).status === "failed")) return "failure"
-  // 필수 검사 목록은 보고와 머지 직전에 조회한다. 리뷰 검사 자체는 발행 앱과 세대로 따로 확인한다.
+  // 리뷰 검사 자체는 발행 앱과 세대로 따로 확인한다.
   if (
     final &&
     (!rules ||
@@ -84,33 +84,27 @@ export class CompletionCheck {
     return Number.isSafeInteger(this.#app) && this.#app > 0 && check.status === "success" && isDeepStrictEqual(check, this.#current)
   }
 
-  allows(route: Route, check: Check, read: Read) {
-    try {
-      if (!this.current(check)) return false
-      const source = read()
-      return (route === "ready" || source.draft === false) && review(source, this.#trust, check, true) === "success"
-    } catch {
-      return false
-    }
+  allows(route: Route, check: Check, source: Source) {
+    return this.current(check) && (route === "ready" || source.draft === false) && review(source, this.#trust, check, true) === "success"
   }
 }
 
-type Member = { gate: CompletionCheck; check: Check; read: Read; source: Source }
+type Member = { gate: CompletionCheck; check: Check; read: Read; loadRules: () => void }
 
-// 모든 조회가 끝난 뒤에는 콜백 없이 같은 시점의 메모리 원본 전체를 복사한다.
-function batchSnapshot(members: Member[]) {
-  const rules = members.map(({ source }) => source.rules())
-  return structuredClone({ rules, rows: members.map(({ source: { s, history, draft } }) => ({ s, history, draft })) })
+// 조회가 돌려준 합성 원본은 마지막 조회까지 갱신된다. 예약 저장소는 읽기 전용으로 판정에만 쓴다.
+function snapshot(sources: Source[]) {
+  const rows = structuredClone(sources.map(({ s, history, draft, rules }) => ({ s, history, draft, rules })))
+  return rows.map((row, i) => ({ ...row, store: sources[i].store }))
 }
 
 export function runIfReady(route: Route, members: Member[], send: (heads: string[]) => void) {
   if (!members.length || (route !== "batch" && members.length !== 1)) return
-  // 합성 원본을 동기적으로 대조한다. 알림 누락으로 검사 세대가 그대로여도 변경을 감지한다.
   try {
-    const before = route === "batch" ? batchSnapshot(members) : null
-    if (!members.every((m) => m.gate.allows(route, m.check, m.read))) return
-    if (before && !isDeepStrictEqual(before, batchSnapshot(members))) return
-    if (!members.every((m) => m.gate.current(m.check))) return
+    const sources = members.map((m) => m.read())
+    for (const member of members) member.loadRules()
+    // 여기부터 전송까지는 조회 콜백을 실행하지 않는다.
+    const rows = snapshot(sources)
+    if (!members.every((m, i) => m.gate.allows(route, m.check, rows[i]))) return
   } catch {
     return
   }
