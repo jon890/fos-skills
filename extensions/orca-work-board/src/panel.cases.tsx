@@ -150,6 +150,76 @@ test("열린 메인이 없으면 조회 실패와 구별하고 새로 열린 한
   await view.unmount()
 })
 
+test("목록과 작업을 기다릴 때는 빈 안내를 숨기고 전환 뒤 늦게 온 작업과 입력을 버린다", async () => {
+  const draw = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
+  let release!: () => void
+  let delay = Promise.resolve()
+  let fail = false
+  const host = mockHost({
+    requests: {
+      "board.read": async (query: Query) => {
+        if (query.part === "list") await Promise.resolve()
+        if (query.part === "board") await delay
+        if (fail) throw new Error("끊김")
+        const data =
+          query.part === "list"
+            ? ["가", "나"].map((key) => ({ key, label: key, main: true, version: "v", readable: true, approvalScope: null }))
+            : query.part === "results"
+              ? { sources: {}, history: [] }
+              : { sources: {}, history: [{ label: "완료", title: query.repo.key + " 내역", tone: "success" }], attention: [] }
+        return { ok: true as const, text: JSON.stringify(data), version: "v", next: null }
+      },
+    },
+  })
+  const frames: string[] = []
+  const view = await mount(
+    {
+      setup: panel.setup,
+      default: () => {
+        const frame = panel.default()
+        const text = JSON.stringify(frame)
+        frames.push(text)
+        return frame
+      },
+    },
+    { host },
+  )
+  assert.ok(frames.some((frame) => frame.includes("저장소 목록 불러오는 중")))
+  assert.ok(!frames.some((frame) => frame.includes("열린 메인이 없습니다")))
+  const select = (key: string) => view.select({ label: "저장소" }, key)
+  await select("가")
+  await view.type({ label: "가 · 새 작업" }, "가 초안")
+  delay = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const refresh = view.post("board.changed", null)
+  await draw()
+  const updating = JSON.stringify(view.tree())
+  const previous = release
+  delay = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const switchingToNext = select("나")
+  await draw()
+  const switching = JSON.stringify(view.tree())
+  release()
+  await draw()
+  previous()
+  await Promise.all([switchingToNext, refresh])
+  await draw()
+  assert.ok(updating.includes("갱신 중") && updating.includes("가 내역") && updating.includes("가 초안"))
+  assert.ok(switching.includes("작업 불러오는 중"))
+  assert.ok(!switching.includes("가 내역") && !switching.includes("가 초안"))
+  assert.ok(!switching.includes("작업 내역이 없습니다."))
+  assert.ok(view.find({ text: "나 내역" }) && !view.find({ text: "가 내역" }))
+  fail = true
+  await view.post("board.changed", null)
+  assert.ok(view.find({ text: "연결을 확인할 수 없습니다. 다시 시도합니다." }))
+  assert.ok(!view.find({ text: "갱신 중" }) && !view.find({ text: "나 내역" }))
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
 function fakePanel() {
   const actions: Command[] = []
   const results: Results = { sources: {}, history: [], requests: [], replies: [] }
