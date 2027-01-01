@@ -185,6 +185,8 @@ export async function sweepRuns(ctx: StepContext, state: StepState): Promise<Ste
         const monoStart = process.hrtime.bigint()
         const done = await runAsync(scriptCommand(sweep, args), { cwd: ctx.repo, timeoutMs: SWEEP_TIMEOUT_MS, env: { ORCH_SWEEP_CACHE: cacheDir } })
         const monoMs = Number((process.hrtime.bigint() - monoStart) / 1_000_000n)
+        // 알림을 보내는 동안 잠든 시간은 정리 명령의 실행 시간에 넣지 않는다.
+        const wallMs = Date.now() - wallStart
         relay(done)
         relayFinishMissing(ctx.repo, done.stdout, run)
         relayApprovalExpired(ctx.repo, done.stdout)
@@ -200,7 +202,7 @@ export async function sweepRuns(ctx: StepContext, state: StepState): Promise<Ste
           report("cleanup", null, { run, limited })
           continue
         }
-        const verdict = sweepVerdict(done, Date.now() - wallStart, monoMs, stageOf(cacheDir), typeof ctx.previous[sleptKey] === "string")
+        const verdict = sweepVerdict(done, wallMs, monoMs, stageOf(cacheDir), typeof ctx.previous[sleptKey] === "string")
         if (verdict.kind === "slept") {
           log(`WATCH-SLEPT cleanup: ${verdict.reason}`)
           errors[sleptKey] = verdict.reason

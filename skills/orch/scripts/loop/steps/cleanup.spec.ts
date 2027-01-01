@@ -41,6 +41,7 @@ function setup(t: TestContext) {
     // Run 마다 차례로 쓰는 정리의 답. 다 쓰면 아무 일 없이 끝난다
     sweeps: {} as Record<string, Sweep[]>,
     noticeFails: false,
+    noticeDelay: 0,
     previous: {} as Record<string, string | null>,
     prs: { ok: false, error: "읽지 않음" } as StepState["prs"],
     github: {} as Record<string, unknown>,
@@ -84,6 +85,7 @@ function setup(t: TestContext) {
     const opt = (name: string) => argv[argv.indexOf(name) + 1]
     if (argv[2] === "worker-list") return c.unread.includes(opt("--run")) ? answer("", 1) : reply({ workers: [{ taskId: `t-${opt("--run")}`, dispatchId: "d1", dispatchStatus: "running" }], page: {} })
     if (argv[2] !== "send") return reply({})
+    ahead += c.noticeDelay
     if (c.noticeFails) return answer("", 1)
     c.sent.push({ run: opt("--to"), kind: JSON.parse(opt("--payload")).kind, body: opt("--body") })
     return reply({ message: { id: "m" } })
@@ -243,6 +245,18 @@ test("앞 Run 의 정리가 남긴 이유와 단계를 뒤 Run 의 실패에 붙
   const first = await c.tick()
   assert.deepEqual([first["cleanup@run_a"], first["cleanup@run_b"]], [undefined, "종료 코드 2"])
   assert.equal((await c.tick())["cleanup@run_b"], "종료 코드 124 (시간 초과)")
+})
+
+test("정리 시간 초과 뒤 알림 중에 잠들어도 실패한 단계를 알리고 다음 틱에 같은 마무리 알림을 보내지 않는다", async (t) => {
+  const c = setup(t)
+  const stdout = "FINISH-MISSING #7 feat-7: 마무리가 돈 적이 없다"
+  c.noticeDelay = 16 * 60_000
+  c.sweeps.run_a = [{ code: 124, timedOut: true, stage: "worktrees", stdout }, { stdout }]
+  const first = await c.tick()
+  assert.equal(first["cleanup@run_a"], "종료 코드 124 (시간 초과, 단계 worktrees)")
+  assert.equal(first["cleanup-slept@run_a"], undefined)
+  assert.equal((await c.tick())["cleanup@run_a"], null)
+  assert.equal(c.sent.filter(({ kind }) => kind === "FINISH-MISSING").length, 1)
 })
 
 test("잠자는 동안 끊긴 정리는 다음 회차에 넘기고, 다음 회차가 성공하면 지우고 또 실패하면 알린다", async (t) => {
