@@ -78,8 +78,8 @@ export function inspect(issue: ActiveIssue, source: Observations, list: Inventor
       if (owner.purpose !== "pr-body" || body === null || digest(body) !== file.hash) return hold("열린 PR의 본문이 다르다", "PR 확인")
     }
   }
-  if (!jsonEqual(list, source.inventory(id, { ...owner }, generation))) return hold("검사 도중 목록 변경")
   if (owner.purpose === "copy" && (!list.repository || !preservedCopy(use, parent, list.repository))) return hold("복사본의 변경이나 Git 객체 보존 미확인", "원본 대조")
+  if (!jsonEqual(list, source.inventory(id, { ...owner }, generation))) return hold("검사 도중 목록 변경")
   for (const file of list.files) {
     if (file.kind !== "input" && !saved(file.archive, parent, file.hash)) return hold("보관본 미확인", "보관 확인")
   }

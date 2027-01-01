@@ -402,6 +402,8 @@ test("발급한 복사본은 모든 객체가 별도로 보존된 때만 반납 
   w.inventory.files.push({ kind: "input", name: ".git/objects/sample", hash: createHash("sha256").update("객체").digest("hex") })
   const commit = "a".repeat(40) + "\n"
   let unique = ""
+  let revoke = false
+  let reads = 0
   w.runner.git = (argv: string[]) => {
     const repo = argv[2]
     if (repo !== w.use && repo !== archive) return w.git(argv)
@@ -410,10 +412,17 @@ test("발급한 복사본은 모든 객체가 별도로 보존된 때만 반납 
     if (command === "worktree list --porcelain -z") stdout = "worktree " + repo + "\0\0"
     if (command.startsWith("rev-parse ")) stdout = repo + "\nfalse\n"
     if (command.startsWith("cat-file ")) stdout = commit + unique
-    if (command.startsWith("rev-list ")) stdout = commit
+    if (command.startsWith("rev-list ")) {
+      stdout = commit
+      if (revoke && ++reads === 2) w.manager.inventory = () => null
+    }
     return { stdout, stderr: "", code: 0, timedOut: false }
   }
   assert.equal(w.assess().ready, true)
+  revoke = true
+  assert.equal(w.assess(check).ready, false)
+  assert.equal(reads, 2)
+  w.manager.inventory = () => w.inventory
   unique = "b".repeat(40) + "\n"
   assert.equal(w.assess(check).ready, false)
 })
