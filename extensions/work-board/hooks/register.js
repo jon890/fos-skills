@@ -295,6 +295,8 @@ let motion
 const networkPoll = createNetworkPoll()
 let networkPaused = true
 let prsReadAt = ""
+// 단계 상세에서만 마지막 판정을 보인다. 현재 목록과 활동, 실행 대상에는 쓰지 않는다.
+let stepStatuses = { root: "", at: 0, rows: new Map() }
 const liveLookup = lookupWindow()
 const prLookup = lookupWindow()
 let liveGaps = [],
@@ -1469,7 +1471,19 @@ async function loadGithub($) {
   const limited = live.prs?.length >= PR_LIMIT
   const gaps = !succeeded ? [pullFailure(live.errors.prs)] : limited ? [{ cause: "pullLimit", diagnosis: "limit", run: "" }] : []
   prGaps = prLookup(rootDir, ["pulls"], gaps, live.at, { pulls: (live.prs ?? []).map((pr) => "#" + pr.number + " " + pr.title) })
-  if (succeeded && !limited) prsReadAt = new Date(live.at).toISOString()
+  if (succeeded) {
+    stepStatuses = {
+      root: rootDir,
+      at: live.at,
+      rows: new Map(
+        live.prs.map((pr) => {
+          const { label, color, dim, lead } = openPrStatus(pr, live.queue, live.clouds)
+          return [pr.number, { label, color, dim, lead, at: live.at, draft: pr.draft }]
+        }),
+      ),
+    }
+    if (!limited) prsReadAt = new Date(live.at).toISOString()
+  } else if (stepStatuses.root !== rootDir) stepStatuses = { root: rootDir, at: 0, rows: new Map() }
   refreshStatus($)
 }
 
@@ -2357,13 +2371,15 @@ export function register(on) {
 
     // 들여 쓴 한 줄. 공백 대신 Box 의 왼쪽 여백으로 들여 써서 줄바꿈된 뒷줄도 같은 자리에서 시작한다
     const indent = (key, left, child) => Box({ key, paddingLeft: left, children: [child] })
-    const openPrs = new Map((live.prs || []).map((pr) => [pr.number, { ...openPrStatus(pr, live.queue, live.clouds), at: Date.parse(prsReadAt), draft: pr.draft }]))
+    const openPrs = new Map((live.prs || []).map((pr) => [pr.number, { ...openPrStatus(pr, live.queue, live.clouds), at: stepStatuses.at, draft: pr.draft }]))
     const withPrStatuses = (draw, key, refs, done) => {
       let known = false
       const statuses = uniquePrRefs(refs).flatMap((ref) => {
         const local = ref.repo === rootDir
         const saved = prRefresh.board === boardPath && Object.hasOwn(prRefresh.repos, ref.repo) ? prRefresh.repos[ref.repo] : undefined
-        const status = linkedPrStatus(ref, done, now, saved, local ? openPrs.get(ref.number) : undefined, local && Boolean(live.errors.prs))
+        const failed = local && Boolean(live.errors.prs)
+        const last = failed && stepStatuses.root === rootDir ? stepStatuses.rows.get(ref.number) : undefined
+        const status = linkedPrStatus(ref, done, now, saved, local ? (openPrs.get(ref.number) ?? last) : undefined, failed)
         if (!status) return []
         known ||= status.known
         const name = (local ? "" : ref.repo.split("/").filter(Boolean).at(-1) + " ") + "PR #" + ref.number
