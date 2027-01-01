@@ -137,7 +137,11 @@ function* pages(fetch: (after?: string) => unknown, key: (row: Row) => unknown, 
       check(seen.size === total)
       return
     }
-    check(info.hasNextPage === true && page.nodes.length && (total === undefined || seen.size < total))
+    check(info.hasNextPage === true && page.nodes.length)
+    if (total !== undefined && seen.size >= total) {
+      check(partial)
+      partial(null)
+    }
     after = string(info.endCursor)
     check(!cursors.has(after))
     cursors.add(after)
@@ -186,10 +190,10 @@ function labels(cwd: string, repo: Repo, pr: Candidate, first: Row): string[] {
 function byNumber(cwd: string, repo: Repo, number: number) {
   check(validNumber(number))
   let error: unknown
-  const result = read(cwd, repo, { kind: "labels", numbers: [number] }, (e) => {
-    error = e
-  })
   try {
+    const result = read(cwd, repo, { kind: "labels", numbers: [number] }, (e) => {
+      error = e
+    })
     const row = object(result[`p${number}`])
     const current = candidate(repo, row)
     check(current.number === number)
@@ -255,7 +259,7 @@ function network(cwd: string, { head, base }: Target, facts: Findings): Repo[] {
       )) {
         try {
           add({ host: head.host, slug: string(row.nameWithOwner), id: string(row.id) })
-          check(row.visibility === "PUBLIC")
+          check(row.visibility === "PUBLIC" || (unsupported && (row.visibility === "PRIVATE" || row.visibility === "INTERNAL")))
         } catch (error) {
           failed(error)
         }

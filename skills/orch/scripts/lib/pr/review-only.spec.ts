@@ -388,3 +388,41 @@ test("원본 조회가 실패해도 원격의 포크에서 읽은 보호를 알�
   assert.equal(result.branch.status, "켜짐")
   assert.equal(result.branch.url, item.url)
 })
+
+test("비공개 포크를 끝까지 읽었다면 조회 실패 대신 전체 범위를 증명할 근거를 안내한다", () => {
+  const privateFork = { ...fork, visibility: "PRIVATE" }
+  const memory = new MemoryGitHub({
+    protection: (repo, q) => {
+      if (q.kind === "source") return { ...hidden, forks_count: 1 }
+      const root = repo.slug === base.slug
+      return data({ ...(root ? {} : privateFork), forks: page(root ? [privateFork] : []), pullRequests: page([]) })
+    },
+  })
+  const result = withGitHub(memory, () => lookupBranch(".", target)).branch
+  assert.equal(result.status, "확인 불가")
+  assert.match(result.reason!, /전체 포크/)
+  assert.doesNotMatch(result.reason!, /조회 실패/)
+})
+
+test("권한 오류로 저장소가 비어 있으면 라벨 조회 권한을 확인하도록 안내한다", () => {
+  const memory = new MemoryGitHub({ protection: () => ({ data: { repository: null }, errors: [{ type: "FORBIDDEN" }] }) })
+  const result = withGitHub(memory, () => lookupPr(".", pr))
+  assert.equal(result.status, "확인 불가")
+  assert.match(result.reason!, /권한/)
+})
+
+test("전체 건수와 다음 쪽 표시가 어긋나면 보호는 계속 찾고 쓰기는 보류한다", () => {
+  for (const enabled of [false, true]) {
+    const item = row(2, { labels: page(enabled ? [label] : []) })
+    const memory = new MemoryGitHub({
+      protection: (_, q) => {
+        if (q.kind === "source") return source
+        if (q.kind === "branch") return data({ pullRequests: q.after ? page([item], 1) : page([row(1)], 1, "next") })
+        return data({ p1: row(1), p2: item })
+      },
+    })
+    const result = withGitHub(memory, () => lookupBranch(".", target)).branch
+    assert.equal(result.status, enabled ? "켜짐" : "확인 불가")
+    if (enabled) assert.equal(result.url, item.url)
+  }
+})
