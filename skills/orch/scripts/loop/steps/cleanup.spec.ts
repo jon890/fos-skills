@@ -12,6 +12,7 @@ import { runKey } from "../../lib/coordinator/loop.ts"
 import { jsonOf, saveText } from "../../lib/fs.ts"
 import { withRunAsync, type RunResult } from "../../lib/proc.ts"
 import { stateFile } from "../../lib/state-layout.ts"
+import { SWEEP_TIMEOUT_MS } from "./shared.ts"
 import { sweepReasons, sweepRuns } from "./cleanup.ts"
 import { context, initialState, stepContext, type StepContext, type StepState } from "./context.ts"
 
@@ -42,6 +43,7 @@ function setup(t: TestContext) {
     sweeps: {} as Record<string, Sweep[]>,
     noticeFails: false,
     noticeDelay: 0,
+    awake: () => null as number | null,
     previous: {} as Record<string, string | null>,
     prs: { ok: false, error: "읽지 않음" } as StepState["prs"],
     github: {} as Record<string, unknown>,
@@ -66,7 +68,11 @@ function setup(t: TestContext) {
           },
           () => {
             const ctx = stepContext(context(world.repo, "run_a", undefined), 1)
-            return sweepRuns({ ...ctx, runs: c.runs, primary: c.runs[0].run, previous: c.previous, lookup: { runs: c.runs, rows: new Map() }, ...edit }, { ...initialState(), prs: c.prs, waiting })
+            return sweepRuns(
+              { ...ctx, runs: c.runs, primary: c.runs[0].run, previous: c.previous, lookup: { runs: c.runs, rows: new Map() }, ...edit },
+              { ...initialState(), prs: c.prs, waiting },
+              c.awake,
+            )
           },
         ),
       )
@@ -257,6 +263,33 @@ test("정리 시간 초과 뒤 알림 중에 잠들어도 실패한 단계를 �
   assert.equal(first["cleanup-slept@run_a"], undefined)
   assert.equal((await c.tick())["cleanup@run_a"], null)
   assert.equal(c.sent.filter(({ kind }) => kind === "FINISH-MISSING").length, 1)
+})
+
+test("두 시계가 함께 간 동안 잠자기로 끊긴 정리는 다시 실행하지 않고 다음 회차도 실패하면 알린다", async (t) => {
+  const c = setup(t)
+  const minute = 60_000
+  const mono = process.hrtime.bigint
+  const now = Date.now()
+  t.mock.method(process.hrtime, "bigint", () => mono() + BigInt(Date.now() - now) * 1_000_000n)
+  const readings = [0, minute, 2 * minute, 3 * minute]
+  c.awake = () => readings.shift() ?? null
+  const timeout = { code: 124, timedOut: true, slept: 13 * minute, stage: "orphans" }
+  c.sweeps.run_a = [timeout, timeout]
+  const first = await c.tick()
+  assert.deepEqual([first["cleanup@run_a"], first["cleanup-slept@run_a"], c.swept.length], [undefined, "종료 코드 124 (잠자기 12분)", 1])
+  assert.equal((await c.tick())["cleanup@run_a"], "종료 코드 124 (잠자기 뒤 다시 실패)")
+  assert.equal(c.swept.length, 1)
+})
+
+test("절전과 겹쳐도 깨어 있던 시간이 제한에 닿으면 정리 단계를 붙여 알린다", async (t) => {
+  const c = setup(t)
+  const mono = process.hrtime.bigint
+  const now = Date.now()
+  t.mock.method(process.hrtime, "bigint", () => mono() + BigInt(Date.now() - now) * 1_000_000n)
+  const readings = [0, SWEEP_TIMEOUT_MS]
+  c.awake = () => readings.shift() ?? null
+  c.sweeps.run_a = [{ code: 124, timedOut: true, slept: 1_800_000, stage: "docker" }]
+  assert.equal((await c.tick())["cleanup@run_a"], "종료 코드 124 (시간 초과, 단계 docker)")
 })
 
 test("잠자는 동안 끊긴 정리는 다음 회차에 넘기고, 다음 회차가 성공하면 지우고 또 실패하면 알린다", async (t) => {

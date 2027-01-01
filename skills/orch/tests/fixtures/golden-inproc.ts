@@ -65,6 +65,7 @@ function goldenFallback(refused: string[][]): Runner {
   return (argv, opts = {}) => {
     const name = basename(argv[0])
     if (name === 'ps') return ps(argv, opts)
+    if (name === 'perl' && argv.at(-1) === 'print Time::HiRes::clock_gettime(Time::HiRes::CLOCK_UPTIME_RAW())') return result(0, '100')
     if (argv[0] === process.execPath && argv.some((arg) => arg.endsWith('.ts'))) return result(0)
     if (name === 'bash' && argv[1] === '-c' && argv[2] === 'echo 0') return result(0, '0\n')
     if (name === 'jq' && argv[1] === '-r') {
