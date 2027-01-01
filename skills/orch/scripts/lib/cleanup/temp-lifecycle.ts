@@ -44,14 +44,14 @@ function confirm(state: StateSection, manager: TempManager, request: TempRequest
   return owner
 }
 
-function checkTrees(state: StateSection, manager: Pick<TempManager, "repo" | "parent">, owner: TempOwner) {
+function checkTrees(state: StateSection, manager: Pick<TempManager, "repo" | "parent">, owner?: TempOwner) {
   let assigned = false
   const paths = records(state.at("launched-workers"), (value, name) => {
     const launch = parseLaunch(value, name)
-    if (launch && !launch.invalid_main_guard && name === owner.dispatch && launch.task === owner.task) assigned = true
+    if (owner && launch && !launch.invalid_main_guard && name === owner.dispatch && launch.task === owner.task) assigned = true
     return launch?.worktree
   })
-  if (!assigned) throw new Error("작업 배정을 확인하지 못했다")
+  if (owner && !assigned) throw new Error("작업 배정을 확인하지 못했다")
   paths.push(...records(state.at("temp-worktrees"), (v) => parseTempRecord(v)?.path), ...records(state.at("verify-worktrees"), (v) => parseVerifyRecord(v)?.path))
   const trees = gitTrees(manager.repo)
   if (trees[0] !== mainCheckout(manager.repo)) throw new Error("주 저장소를 확인하지 못했다")
@@ -134,7 +134,8 @@ function locked<T>(manager: RetentionManager, id: string, work: (issue: ActiveIs
       const issue = registry.issues.find((i) => i.id === id)
       if (!issue || issue.status !== "active" || issue.parent !== manager.parent || issue.owner.instance !== manager.instance) throw new Error("활성 발급 미확인")
       const before = structuredClone(registry)
-      checkTrees(state, manager, issue.owner)
+      // 인계하면 최초 배정은 사라진다. 이후에는 등록부와 실행 관리자가 소유를 확인한다.
+      checkTrees(state, manager)
       checkedUse(issue)
       const verify = () => {
         if (!jsonEqual(before, load(dir, started))) throw new Error("검사 도중 등록부 변경")

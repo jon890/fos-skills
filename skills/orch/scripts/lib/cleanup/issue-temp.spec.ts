@@ -8,7 +8,7 @@ import type { Action, TempRequest } from "../../core/temp-lifecycle.ts"
 import type { Inventory } from "./temp-content.ts"
 import { assessTemp, type RetentionManager, type TempManager } from "./temp-lifecycle.ts"
 import { parseRegistry } from "./temp-lifecycle.schema.ts"
-import { recordLaunch } from "../launch/launched.ts"
+import { forgetLaunch, recordLaunch } from "../launch/launched.ts"
 import { currentRunner, withRun } from "../proc.ts"
 import { stateFile } from "../state-layout.ts"
 import { issueTempCommand } from "./issue-temp.ts"
@@ -424,5 +424,19 @@ test("발급한 복사본은 모든 객체가 별도로 보존된 때만 반납 
   assert.equal(reads, 2)
   w.manager.inventory = () => w.inventory
   unique = "b".repeat(40) + "\n"
+  assert.equal(w.assess(check).ready, false)
+})
+
+test("인계로 최초 배정이 사라져도 종료를 확인해 반납하고 현재 워크트리와 겹치면 보류한다", () => {
+  const w = setup()
+  w.assign({ ...request, dispatch: "next" })
+  forgetLaunch(w.repo, request.dispatch)
+  w.issue({ ...request, purpose: "home" }, 2)
+  w.manager.stopped = () => null
+  assert.equal(w.assess().ready, false)
+  w.manager.stopped = () => ({ executionEnded: true, childrenEnded: true })
+  assert.equal(w.assess().ready, true)
+  assert.equal(w.assess(check).ready, true)
+  w.trees.push(w.use)
   assert.equal(w.assess(check).ready, false)
 })
