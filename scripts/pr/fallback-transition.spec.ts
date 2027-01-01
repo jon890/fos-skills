@@ -305,3 +305,21 @@ test("마지막 필수 목록 조회가 앞 PR의 스레드를 열면 묶음 전
   assert.equal(a.e.unresolvedThreads, 1)
   assert.deepEqual(a.calls, [])
 })
+
+test("필수 목록을 읽는 동안 CI가 실패하면 단일 PR의 보고와 머지를 막고 성공 뒤에만 허용한다", () => {
+  for (const route of ["ready", "queue", "direct"] as const) {
+    const x = fixture()
+    const ci = x.e.requiredChecks[0]
+    x.source.rules = () => {
+      ci.conclusion = "FAILURE"
+      return proof
+    }
+    x.run(route)
+    assert.equal(ci.conclusion, "FAILURE")
+    assert.deepEqual(x.calls, [])
+    x.source.rules = () => proof
+    ci.conclusion = "SUCCESS"
+    x.run(route)
+    assert.deepEqual(x.calls, [[x.scope.head]])
+  }
+})

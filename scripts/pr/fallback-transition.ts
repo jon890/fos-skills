@@ -12,6 +12,7 @@ type Read = () => Source
 type Route = "ready" | "queue" | "direct" | "batch"
 
 function review(source: Source, trust: ReviewTrust, target: Check, final: boolean): Check["status"] {
+  const rules = final ? source.rules() : null
   const { s, history, store } = source
   const { pr, evidence } = s.input
   if (!isDeepStrictEqual(trust, s.input.trust) || target.repoId !== trust.repoId || target.pr !== pr.number || target.head !== pr.head) return "failure"
@@ -27,7 +28,6 @@ function review(source: Source, trust: ReviewTrust, target: Check, final: boolea
   const linked = fallback ? store.linkedEvidence(s, history) : evidence
   if ("status" in linked || (!fallback && verifyPublish(s.input).status === "failed")) return "failure"
   // 필수 검사 목록은 보고와 머지 직전에 조회한다. 리뷰 검사 자체는 발행 앱과 세대로 따로 확인한다.
-  const rules = final ? source.rules() : null
   if (
     final &&
     (!rules ||
