@@ -39,3 +39,53 @@ export function authorize(request: TempRequest, execution: TempOwner | null): Te
   if (!jsonEqual(expected, request)) throw new Error("요청과 실행 기록이 다르다")
   return { ...expected, instance, until, recipient }
 }
+
+// 사용 번호는 발급 안에서 한 번만 쓴다. 늦은 반납이 새 사용을 끝내면 안 된다.
+export type TempUse = { key: string; session: string; kind: "use" | "reserve"; ended: boolean }
+export type Usage = { generation: number; uses: TempUse[] }
+export type Action = { key: string; session: string; kind: "use" | "reserve" | "release" | "cancel" | "check" }
+export type TempDecision = { ready: false; reason: string; retry: string } | { ready: true; id: string; generation: number }
+
+export function firstUsage(session: string): Usage {
+  return { generation: 1, uses: [{ key: "first", session, kind: "use", ended: false }] }
+}
+
+export function validUsage(value: unknown, session: string): value is Usage {
+  if (!isObject(value) || !Array.isArray(value.uses)) return false
+  const uses = value.uses
+  if (!uses.every((u) => isObject(u) && label(u.key) && label(u.session) && (u.kind === "use" || u.kind === "reserve") && typeof u.ended === "boolean")) return false
+  return (
+    uses[0]?.key === "first" &&
+    uses[0].session === session &&
+    uses[0].kind === "use" &&
+    new Set(uses.map((u) => u.key)).size === uses.length &&
+    value.generation === uses.length + uses.filter((u) => u.ended).length
+  )
+}
+
+export function changeUsage(usage: Usage, action: Action, stopped: boolean): Usage {
+  const { key, session, kind } = action
+  if (!label(key) || !label(session)) throw new Error("사용 번호와 세션이 필요하다")
+  const old = usage.uses.find((u) => u.key === key)
+  if (old && old.session !== session) throw new Error("다른 세션의 사용 기록이다")
+  const generation = usage.generation + 1
+  if (kind === "use" || kind === "reserve") {
+    if (old && (old.ended || old.kind !== kind)) throw new Error("새 사용 번호가 필요하다")
+    return old ? usage : { generation, uses: [...usage.uses, { key, session, kind, ended: false }] }
+  }
+  if (!old) throw new Error("등록하지 않은 사용이다")
+  if (kind === "check") return usage
+  if (kind !== (old.kind === "use" ? "release" : "cancel")) throw new Error("반납 또는 예약 해제 대상이 다르다")
+  if (old.ended || (kind === "release" && !stopped)) return usage
+  return { generation, uses: usage.uses.map((u) => (u === old ? { ...u, ended: true } : u)) }
+}
+
+export function hold(reason: string, retry = "다음 점검"): TempDecision {
+  return { ready: false, reason, retry }
+}
+
+export function usageHold(usage: Usage): TempDecision | null {
+  if (usage.uses.some((u) => !u.ended && u.kind === "use")) return hold("사용 중이거나 자식 종료 미확인", "마지막 반납")
+  if (usage.uses.some((u) => !u.ended)) return hold("후속 작업 예약", "예약 해제")
+  return null
+}

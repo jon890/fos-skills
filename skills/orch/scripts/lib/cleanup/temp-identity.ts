@@ -1,7 +1,7 @@
 import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { jsonEqual } from "../../core/json.ts"
-import { label } from "../../core/temp-lifecycle.ts"
+import { firstUsage, label } from "../../core/temp-lifecycle.ts"
 import { git } from "../git.ts"
 import { nestedRepos } from "./nested-repos.ts"
 import type { Identity, TempIssue } from "./temp-lifecycle.schema.ts"
@@ -46,6 +46,7 @@ export function createIssue(issue: TempIssue, parent: Identity): TempIssue {
     ...issue,
     status: "active",
     firstUse: issue.owner.session,
+    usage: firstUsage(issue.owner.session),
     identity: { parent, folder: created, marker: privateEntry(join(folder, "marker"), "marker"), use: privateEntry(join(folder, "use")) },
   }
 }

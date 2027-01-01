@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto"
 import { lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { isAbsolute, join } from "node:path"
 import { jsonEqual } from "../../core/json.ts"
-import { authorize, requestKey, type TempOwner, type TempRequest } from "../../core/temp-lifecycle.ts"
+import { inspect, type ActiveIssue, type Observations } from "./temp-content.ts"
+import { changeUsage, usageHold, hold, type Action, type TempDecision, authorize, requestKey, type TempOwner, type TempRequest } from "../../core/temp-lifecycle.ts"
 import { inside, realPath } from "../fs.ts"
 import { mainCheckout } from "../git.ts"
 import { parseLaunch } from "../launch/launched-workers.schema.ts"
@@ -39,13 +40,18 @@ function records(dir: string, read: (value: unknown, name: string) => string | u
 function confirm(state: StateSection, manager: TempManager, request: TempRequest): TempOwner {
   const owner = authorize(request, manager.active(request.dispatch, request.purpose, request.request))
   if (owner.instance !== manager.instance) throw new Error("실행 인스턴스가 다르다")
+  checkTrees(state, manager, owner)
+  return owner
+}
+
+function checkTrees(state: StateSection, manager: Pick<TempManager, "repo" | "parent">, owner?: TempOwner) {
   let assigned = false
   const paths = records(state.at("launched-workers"), (value, name) => {
     const launch = parseLaunch(value, name)
-    if (launch && !launch.invalid_main_guard && name === owner.dispatch && launch.task === owner.task) assigned = true
+    if (owner && launch && !launch.invalid_main_guard && name === owner.dispatch && launch.task === owner.task) assigned = true
     return launch?.worktree
   })
-  if (!assigned) throw new Error("작업 배정을 확인하지 못했다")
+  if (owner && !assigned) throw new Error("작업 배정을 확인하지 못했다")
   paths.push(...records(state.at("temp-worktrees"), (v) => parseTempRecord(v)?.path), ...records(state.at("verify-worktrees"), (v) => parseVerifyRecord(v)?.path))
   const trees = gitTrees(manager.repo)
   if (trees[0] !== mainCheckout(manager.repo)) throw new Error("주 저장소를 확인하지 못했다")
@@ -53,14 +59,13 @@ function confirm(state: StateSection, manager: TempManager, request: TempRequest
     const actual = realPath(path)
     if (inside(manager.parent, actual) || inside(actual, manager.parent)) throw new Error("전용 상위 폴더와 워크트리가 겹친다")
   }
-  return owner
 }
 
 function load(dir: string, started: string, initialize = false): Registry {
   if (initialize && !lstatSync(dir, { throwIfNoEntry: false }) && !lstatSync(started, { throwIfNoEntry: false })) {
     writeFileSync(started, "", { flag: "wx", mode: 0o600, flush: true })
     mkdirSync(dir, { mode: 0o700 })
-    return { version: 1, issues: [] }
+    return { version: 2, issues: [] }
   }
   privateEntry(started, "marker")
   if (lstatSync(started).size !== 0) throw new Error("발급 시작 표식이 손상됐다")
@@ -91,6 +96,7 @@ export function issueTemp(manager: TempManager, request: TempRequest): string {
         if (!jsonEqual(registry, load(dir, started))) throw new Error("발급 중 등록부가 바뀌었다")
       }
       if (old) {
+        if (old.status !== "active" || old.usage.uses[0].ended) throw new Error("첫 사용이 끝났다")
         if (old.parent !== manager.parent || !jsonEqual(owner, old.owner)) throw new Error("등록된 소유 정보가 다르다")
         checkCopy(old)
         recheck()
@@ -109,4 +115,66 @@ export function issueTemp(manager: TempManager, request: TempRequest): string {
       return checkedUse(active, true)
     })
   })
+}
+
+// 실행 관리자는 호출 세션과 실행 종료 증거를 발급 건, 사용 번호별로 대조한다.
+// 중단한 실행의 반납도 관리자가 같은 사용 번호로 요청한다.
+export type RetentionManager = Pick<TempManager, "repo" | "parent" | "instance"> &
+  Observations & {
+    authorized: (id: string, owner: TempOwner, action: Action) => boolean
+    stopped: (id: string, owner: TempOwner, action: Action) => { executionEnded: boolean; childrenEnded: boolean } | null
+  }
+
+function locked<T>(manager: RetentionManager, id: string, work: (issue: ActiveIssue, saveChange: () => void) => T): T {
+  return writeState(manager.repo, (state) => {
+    const dir = state.at("temp-lifecycle")
+    const started = state.at("temp-lifecycle-started")
+    return withOwnerLock(dir + ".lock", () => {
+      const registry = load(dir, started)
+      const issue = registry.issues.find((i) => i.id === id)
+      if (!issue || issue.status !== "active" || issue.parent !== manager.parent || issue.owner.instance !== manager.instance) throw new Error("활성 발급 미확인")
+      const before = structuredClone(registry)
+      // 인계하면 최초 배정은 사라진다. 이후에는 등록부와 실행 관리자가 소유를 확인한다.
+      checkTrees(state, manager)
+      checkedUse(issue)
+      const verify = () => {
+        if (!jsonEqual(before, load(dir, started))) throw new Error("검사 도중 등록부 변경")
+      }
+      const result = work(issue, () => {
+        verify()
+        save(dir, registry)
+        before.issues = structuredClone(registry.issues)
+      })
+      verify()
+      return result
+    })
+  })
+}
+
+// ready는 이 세대에서의 모의 판정이다. 배타 검사나 삭제 허가로 저장하지 않는다.
+export function assessTemp(manager: RetentionManager, id: string, action: Action): TempDecision {
+  try {
+    const snapshot = locked(manager, id, (issue, saveChange) => {
+      if (manager.authorized(id, { ...issue.owner }, { ...action }) !== true) throw new Error("실행과 세션 미확인")
+      const end = action.kind === "release" && !issue.usage.uses.find((u) => u.key === action.key)?.ended ? manager.stopped(id, { ...issue.owner }, { ...action }) : null
+      const next = changeUsage(issue.usage, action, end?.executionEnded === true && end.childrenEnded === true)
+      if (next !== issue.usage) {
+        issue.usage = next
+        saveChange()
+      }
+      return structuredClone(issue)
+    })
+    const busy = usageHold(snapshot.usage)
+    if (busy) return busy
+    const list = structuredClone(manager.inventory(id, { ...snapshot.owner }, snapshot.usage.generation))
+    if (!list) return hold("생성 목록 미확인", "목록 확인")
+    const decision = inspect(snapshot, manager, list, "initial")
+    if (!decision.ready) return decision
+    return locked(manager, id, (issue) => {
+      if (!jsonEqual(issue, snapshot)) return hold("검사 도중 사용 기록 변경", "마지막 반납")
+      return inspect(issue, manager, list, "locked")
+    })
+  } catch {
+    return hold("발급 기록이나 종료, 내용 확인 실패")
+  }
 }
