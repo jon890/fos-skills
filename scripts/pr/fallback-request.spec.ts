@@ -49,6 +49,7 @@ function sent() {
 function confirmed() {
   const x = sent()
   assert.ok(x.store.confirm(x.s, x.lease, x.receipt))
+  x.s.input.evidence.attempts[0].published.requestId = x.receipt.id
   return x
 }
 
@@ -79,6 +80,7 @@ test("응답 유실 뒤 원 실행의 게시 기록과 댓글을 대조해 확�
   assert.equal(store.confirm(s, next, { ...receipt, attempt: 1 }), false)
   assert.equal(store.confirm(s, next, { ...receipt, id: 28 }), false)
   assert.ok(store.confirm(s, next, receipt))
+  s.input.evidence.attempts[0].published.requestId = receipt.id
   assert.equal(store.judge(s, history).status, "passed")
   s.comments = []
   assert.equal(store.judge(s, history).status, "blocked")
@@ -142,6 +144,7 @@ test("요청 전부터 같은 커밋에 있던 완료 값을 다시 올려도 �
   assert.ok(store.send(s, lease))
   s.comments.push(comment)
   assert.ok(store.confirm(s, lease, receipt))
+  s.input.evidence.attempts[0].published.requestId = receipt.id
   s.before.completedHead = null
   assert.equal(store.judge(s, history).status, "blocked")
 })
@@ -214,6 +217,11 @@ test("새 시도의 소진을 다시 입증해야 원래 요청을 재사용한�
   for (const item of [e.latest, e.after, a, a.prepared, a.published, ...a.parts, ...s.input.executions]) item.attempt++
   assert.equal(store.judge(s, history).status, "blocked")
   e.check!.url = e.check!.url.replace("attempts/2", "attempts/3")
+  delete a.published.requestId
+  assert.equal(store.judge(s, history).status, "blocked")
+  a.published.requestId = 28
+  assert.equal(store.judge(s, history).status, "blocked")
+  a.published.requestId = 27
   assert.equal(store.judge(s, history).status, "passed")
   s.input.executions[1].finalError = null
   assert.equal(store.judge(s, history).status, "blocked")
@@ -229,5 +237,6 @@ test("새 커밋에는 새 소진 증거로 별도 요청을 예약할 수 있�
   assert.equal(store.send(s, lease)?.head, scope.head)
   s.comments.push(comment)
   assert.ok(store.confirm(s, lease, receipt))
+  s.input.evidence.attempts[0].published.requestId = receipt.id
   assert.equal(store.judge(s, history).status, "passed")
 })
