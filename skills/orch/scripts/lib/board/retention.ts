@@ -4,6 +4,7 @@ import { boardRootOf } from "../../../../../modules/work-board/path.ts"
 import { expireBoardHistory } from "../../../../../modules/work-board/store.ts"
 import { BOARD_ITEM_ID } from "../../core/test-times.ts"
 import { parseFile } from "../../core/approvals.schema.ts"
+import { deliveryRecords } from "../coordinator/requests.ts"
 import { readRecords } from "../distribution/handoff-records.ts"
 import { savedText } from "../fs.ts"
 import { pendingBoardItems } from "../launch/launch-queue.ts"
@@ -45,6 +46,11 @@ function protection(repo: string, file: string) {
   for (const group of tidy.proposals) group.ids.forEach(add)
   for (const ids of tidy.declined) ids.forEach(add)
   Object.keys(tidy.reopened).forEach(add)
+  // 옛 요청은 지금의 req- 접두사가 없는 항목 번호를 쓸 수 있다.
+  for (const { board } of deliveryRecords(repo)) {
+    add(board.to)
+    if (board.from !== null) add(board.from)
+  }
   for (const row of readRecords(repo)) add(row.item)
   pendingBoardItems(repo).forEach(add)
   const unmatched = text("board-unmatched.json")

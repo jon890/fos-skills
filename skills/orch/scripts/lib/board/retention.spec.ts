@@ -7,6 +7,7 @@ import { tmpdir } from "node:os"
 import { expireBoardHistory, transact, type Item } from "../../../../../modules/work-board/store.ts"
 import { withGitTop } from "../../../../../modules/work-board/path.ts"
 import { applyAdd, emptyFile } from "../../core/approvals.ts"
+import { newRecord } from "../coordinator/requests.ts"
 import { saveText } from "../fs.ts"
 import { stateFile } from "../state-layout.ts"
 import { expireLocalHistory, retentionTimer } from "./retention.ts"
@@ -250,4 +251,24 @@ test("한 저장에서 재개한 뒤 다시 마치면 이전 만료 시각에 �
   assert.ok(result.ok && result.saved)
   assert.equal(expire(), due + 86400000)
   assert.deepEqual(ids(), ["재완료"])
+})
+
+test("연결된 요청을 읽을 수 없으면 완료 카드와 요청 원본을 모두 보존한다", (t) => {
+  const { repo, put, expire, ids } = fixture(t)
+  put([card("옛 요청")])
+  const request = stateFile(repo, "requests", "R1.json")
+  saveText(request, "{")
+  assert.throws(() => expire())
+  assert.deepEqual(ids(), ["옛 요청"])
+  request.read((file) => assert.equal(readFileSync(file, "utf8"), "{"))
+})
+
+test("예전 번호로 접수한 미응답 요청은 보드에만 남은 완료 카드와 구별한다", (t) => {
+  const { repo, put, expire, ids } = fixture(t)
+  const record = newRecord({ repo, number: 1, title: "질문", body: "선택해 주세요", from: { repo, run: null }, toRun: "R", now: stamp })
+  record.board.to = "옛 요청"
+  saveText(stateFile(repo, "requests", "R1.json"), JSON.stringify(record))
+  put([card("옛 요청"), card("만료")])
+  expire()
+  assert.deepEqual(ids(), ["옛 요청"])
 })
