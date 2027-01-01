@@ -393,11 +393,14 @@ test("마지막 PR 조회에서 외부 보관본만 바뀌어도 본문을 남�
   assert.equal(calls, 3)
 })
 
-test("발급한 복사본은 모든 객체가 별도로 보존된 때만 반납 판정을 통과한다", () => {
+test("참조를 한 파일에 묶은 복사본은 모든 객체가 별도로 보존된 때만 반납 판정을 통과한다", () => {
   const w = setup("copy")
   const archive = join(w.root, "archive")
   w.inventory.repository = archive
   for (const dir of [archive, w.use]) mkdirSync(join(dir, ".git", "objects"), { recursive: true })
+  for (const name of ["heads", "tags"]) mkdirSync(join(w.use, ".git", "refs", name), { recursive: true })
+  writeFileSync(join(w.use, ".git", "packed-refs"), "참조")
+  w.inventory.files.push({ kind: "input", name: ".git/packed-refs", hash: createHash("sha256").update("참조").digest("hex") })
   writeFileSync(join(w.use, ".git", "objects", "sample"), "객체")
   w.inventory.files.push({ kind: "input", name: ".git/objects/sample", hash: createHash("sha256").update("객체").digest("hex") })
   const commit = "a".repeat(40) + "\n"

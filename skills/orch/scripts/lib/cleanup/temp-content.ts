@@ -49,7 +49,7 @@ function matches(use: string, files: Material[]): boolean {
       const stat = lstatSync(path)
       if (stat.dev !== dev || stat.uid !== process.getuid!()) return false
       if (stat.isDirectory()) {
-        if (!/^\.git\/(objects\/(pack|info)|refs\/(heads|tags)|branches)$/.test(name) && !directories.has(name)) return false
+        if (!/^\.git\/(objects\/(pack|info)|refs(\/(heads|tags))?|branches)$/.test(name) && !directories.has(name)) return false
         queue.push(name)
       } else if (!stat.isFile() || stat.nlink !== 1 || digest(readFileSync(path)) !== expected.get(name)) return false
       else expected.delete(name)
