@@ -21,17 +21,20 @@ export const QUESTION_CLOSE: HelpDoc = {
 
 // `orch question --help` 의 동작 목록 뒤에 붙는 글. 코디네이터가 사용자에게 묻기 직전에 본다. 블록의 형식과 검사 규칙은 core/decision-blocks.ts 의 머리 주석에 있다
 export const QUESTION_GUIDE = `사용자에게 묻기
-  1. 이미 물어 답을 기다리는 결정은 다시 묻지 않는다. worker 가 전한 버튼, 순서, 화면 문구는 코드나 화면으로 확인한 뒤 전한다.
-  2. 배경이나 비교가 길면 report 스킬로 \`$(orch paths previews)/decision-<질문 id>.html\` 을 먼저 만든다. 선택지 비교와 권장 이유는 거기에 둔다.
-  3. 채팅에 아래 블록을 남긴다. 처음 듣는 사람도 알게 쓴다. worker 가 보낸 블록은 배경 칸도 고치지 않고 그대로 옮긴다.
+  1. 답을 기다리는 결정은 다시 묻지 않는다. worker 가 전한 버튼, 순서, 화면 문구는 코드나 화면으로 확인한 뒤 전한다.
+  2. 배경이나 비교가 길면 report 스킬로 \`$(orch paths previews)/decision-<질문 id>.html\` 을 먼저 만든다. 비교와 권장 이유를 담는다.
+  3. 채팅에 아래 블록을 남긴다. 쉽게 쓰되 worker 의 블록은 배경까지 그대로 옮긴다.
      결정: 무엇을 정하는지 한 줄
      배경: 왜 지금 정해야 하는지 한 줄과 보고서 경로
      선택지:
      - 이름: 고르면 무엇이 달라지는지(둘 이상)
      권장: 이름. 이유
-  4. worker 의 질문이면 고른 답을 orch worker send --reply-to 로 보낸다.
-  5. AskUserQuestion 으로 물을 때는 항목마다 배경, 선택지, 권장안과 이유를 먼저 보인 뒤 4개씩 묻고, 권장안은 첫 선택지에 (Recommended) 를 붙인다.
-승인만 받을 일(외부 게시, 스펙 확인, real 쓰기)은 orch board approval --help, 답을 받을 수 없으면 orch night add --section ask.
+  4. 항목마다 배경, 선택지, 권장안과 이유를 먼저 보인다. 권장안은 첫 선택지에 (Recommended) 를 붙인다. 한 번에 4개씩 묻되 도구의 한도가 더 작으면 나눠 묻는다.
+     Claude Code 에서는 AskUserQuestion 을 쓴다. Codex 에서는 현재 세션이 제공하는 구조화 질문 도구(예: functions.request_user_input_async)를 확인해 쓴다.
+     다른 환경에서도 기본 질문 도구를 먼저 쓴다. 도구를 쓸 수 없을 때만 같은 내용으로 대화에서 묻는다.
+  5. 비동기 호출 뒤에는 실제 답을 기다린다. 기본 선택을 답으로 기록하거나 다시 묻지 않는다.
+     보드의 결정은 답을 받을 때마다 orch board answer 로 기록한다. worker 의 질문이면 orch worker send --reply-to 로 원래 질문에 답한다. 여럿이면 순서대로 D1=답, D2=답처럼 한 줄씩 쓴다.
+외부 게시, 스펙 확인, real 쓰기는 orch board approval --help 대로 승인 카드부터 올린다. Claude Code 의 스펙 확인 카드는 훅이 올린다. 답을 받을 수 없으면 orch night add --section ask.
 `
 
 // `orch session --help` 의 동작 목록 뒤에 붙는 글. 코디네이터가 사용자에게 보고하기 직전에 본다
@@ -73,7 +76,7 @@ export const RELAY_GUIDE = `사람 없는 원격 인스턴스의 코디네이터
   기능은 사용자가 가져갈 때만 루프가 되돌린다. 스스로 되돌리지 않는다.
   세션이 다시 뜨면 orch loop start 를 부른다. 끊긴 worker 는 orch worker --help 의 순서로 띄운다.
 하지 않는 것
-  AskUserQuestion 같은 로컬 질문 창. 볼 사람이 없어 세션이 멈춘다.
+  로컬 질문 도구. 볼 사람이 없어 세션이 멈춘다.
   다른 인스턴스의 터미널, 화면, 파일 읽기. 받은 기능을 또 넘기기(머신 설정에 distribute.instances 를 두지 않는다).
   계정 고르기와 로그인, 밤사이 기록(orch night). 대신 정하지 않고 relay ask 로 묻는다.
 `

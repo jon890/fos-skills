@@ -163,6 +163,7 @@
   - 비용이 드는 작업
   - 데이터 삭제
 - 코디네이터 판단이 필요하면 `orch worker ask` 로 묻고, 사용자가 정할 결정에는 `--decision` 을 붙인다. <!-- orch-rule: worker-ask -->
+  - worker 는 질문 도구나 대화로 사용자에게 직접 묻지 않는다.
   - 기기 코드처럼 사용자가 시간 안에 써야 하는 값은 바로 보내지 않는다. 먼저 「준비되면 답해 달라」 는 준비 신호를 묻고, 답을 받은 뒤 새 값을 내 `--expires-at <만료 시각>` 을 붙여 보낸다. 질문은 코디네이터를 거쳐 늦게 이르러 그 사이에 값이 만료된다.
   - 결정 질문을 보낸 뒤 Orca 가 「Decide it yourself」 안내를 보내도 사용자가 정할 결정은 정하지 않고 턴을 끝내 답을 기다린다. Orca 자체 안내라 질문 종류를 보지 않는다.
   - 코디네이터가 "사용자에게 올렸다" 로 먼저 답하면 정하지 않고 턴을 끝낸다. 사용자의 답은 같은 질문에 다시 온다.
@@ -230,7 +231,6 @@
 - `plan` 과 `implementation` 의 "사용자에게 확인" 단계는 위 "판단이 필요할 때" 의 기준으로 바꿔 읽는다. <!-- orch-rule: skill-confirm-steps -->
   - 두 스킬은 사용자와 대화하는 세션을 전제로 하지만 worker 는 사용자에게 묻지 못한다.
   - 기술 판단은 권장안으로 진행하고, ask 대상만 `worker-ask` 로 묻는다.
-  - `AskUserQuestion` 은 쓰지 않는다.
 - 루프를 쓰는 지시서는 `loop.stages` 에서 맡은 단계를 확인한다(기존 줄 형식은 `기능 단계:`). <!-- orch-rule: feature-stage-section -->
 - 맡은 보드 항목은 지시서의 `board.id` 에서 확인한다(기존 줄 형식은 `보드 항목 id:`). <!-- orch-rule: board-item -->
 - 프론트매터에 `loop.spec` 이 있으면 확인된 스펙으로 보고 technical-design 을 거쳐 plan 으로 간다. <!-- orch-rule: loop-with-spec -->
