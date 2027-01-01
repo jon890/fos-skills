@@ -73,6 +73,7 @@ export function repoGit(refuse: Runner) {
     const gitDir = gitDirOf(repo)
     const path = args.indexOf("--git-path")
     if (path >= 0 && args[path + 1]) return ok(join(gitDir, args[path + 1]))
+    if (args.includes("--show-toplevel") && args.includes("--git-common-dir")) return ok(repo + "\n" + commonDirOf(gitDir))
     if (args.includes("--git-common-dir")) return ok(commonDirOf(gitDir))
     if (args.includes("--git-dir")) return ok(gitDir)
     if (args.includes("--show-toplevel")) return ok(repo)

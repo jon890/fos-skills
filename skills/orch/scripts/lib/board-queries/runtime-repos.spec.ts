@@ -172,3 +172,74 @@ test("메인이 바뀌면 승인 초안을 유지하고 공유 보드를 바꾸�
   await refresh()
   assert.equal(w.draft(card), "원래 승인")
 })
+
+test("함께 대기하는 보드와 이력은 앞뒤 검사를 각각 공유하고 한쪽 취소로 다른 응답을 잃지 않는다", async (t) => {
+  const { source } = fixture(t)
+  let calls = 0
+  const cancel = new AbortController()
+  const api = runtimeRepos(async () => {
+    calls++
+    if (calls === 4) cancel.abort()
+    return source()
+  })
+  const [{ key, version }] = await choices(api)
+  const request = { key, version }
+  assert.deepEqual(await Promise.all([api.query(request, async () => "보드"), api.query(request, async () => "이력")]), [
+    { ok: true, data: "보드" },
+    { ok: true, data: "이력" },
+  ])
+  assert.equal(calls, 3)
+  assert.deepEqual(await Promise.all([api.query(request, async () => assert.fail(), cancel.signal), api.query(request, async () => "이력")]), [
+    { ok: false, kind: "unavailable" },
+    { ok: true, data: "이력" },
+  ])
+  assert.equal(calls, 5)
+})
+
+test("검사가 시작된 뒤 끝난 조회는 앞선 검사로 응답을 허용하지 않는다", async (t) => {
+  const { source, replace } = fixture(t)
+  const started = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  let checking = false
+  const api = runtimeRepos(async () => {
+    const snapshot = await source()
+    if (checking) {
+      started.resolve()
+      await release.promise
+    }
+    return snapshot
+  })
+  const [{ key, version }] = await choices(api)
+  const request = { key, version }
+  const slow = api.query(request, async () => {
+    await started.promise
+    replace()
+    release.resolve()
+    return "이전 보드"
+  })
+  const fast = api.query(request, async () => {
+    checking = true
+    return "이력"
+  })
+  assert.deepEqual(await fast, { ok: true, data: "이력" })
+  assert.deepEqual(await slow, { ok: false, kind: "changed" })
+})
+
+test("다른 저장소와 검사를 공유해도 각자 고른 자료와 부분 실패를 유지하고 마지막 검사 실패는 모두 거부한다", async (t) => {
+  const { a, b, source } = fixture(t)
+  let available = true
+  const api = runtimeRepos(async () => (available ? source() : { ok: false }))
+  const [first, second] = (await choices(api)).map(({ key, version }) => ({ key, version }))
+  const partial = { history: ["작업"], sources: { PR: "일부 PR을 확인하지 못했습니다." } }
+  const read = () => Promise.all([api.query(first, async (target) => (target.root === a ? partial : "다른 저장소")), api.query(second, async (target) => (target.root === b ? "이력" : "다른 저장소"))])
+  assert.deepEqual(await read(), [
+    { ok: true, data: partial },
+    { ok: true, data: "이력" },
+  ])
+  const fail = async () => {
+    available = false
+    return "이전 자료"
+  }
+  const failure = { ok: false, kind: "unavailable" }
+  assert.deepEqual(await Promise.all([api.query(first, fail), api.query(second, fail)]), [failure, failure])
+})

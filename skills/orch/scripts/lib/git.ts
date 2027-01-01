@@ -39,6 +39,25 @@ export function gitMemoKey(...parts: string[]): string {
 
 const mainCheckoutMemo = new Map<string, { main: string; found: boolean }>()
 
+// 보드 등록 목록에서는 한 번의 Git 조회로 최상위 경로를 대조하고 주 체크아웃도 구한다.
+// 경로에 줄바꿈이 있어 두 답을 가를 수 없으면 각각 조회한다.
+export function registeredRoot(repo: string): string | null {
+  const self = real(repo)
+  const result = git(repo, ["rev-parse", "--show-toplevel", "--path-format=absolute", "--git-common-dir"])
+  if (result.code !== 0) return null
+  const lines = result.stdout.replace(/\n$/, "").split("\n")
+  if (lines.length !== 2) {
+    const top = git(repo, ["rev-parse", "--show-toplevel"])
+    return top.code === 0 && top.stdout.trim() && real(top.stdout.trim()) === self ? mainCheckout(self) : null
+  }
+  const [top, common] = lines.map((line) => line.trim())
+  if (!top || !common || real(top) !== self) return null
+  const dir = real(common)
+  const main = basename(dir) === ".git" ? dirname(dir) : self
+  mainCheckoutMemo.set(gitMemoKey(self), { main, found: true })
+  return main
+}
+
 // repo 의 주 checkout. git 밖이거나 bare 저장소면 받은 폴더(realpath)다.
 // 같은 프로세스에서 같은 폴더를 다시 물으면 git 을 띄우지 않고 앞 답을 쓴다. 앞 답을 쓰는 조건은 둘이다.
 //   git 이 찾은 답: 받은 폴더와 주 checkout 이 둘 다 아직 있다. 워크트리를 지웠거나 주 checkout 을 옮겼으면 다시 묻는다.

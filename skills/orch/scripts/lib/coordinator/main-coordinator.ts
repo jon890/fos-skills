@@ -30,7 +30,7 @@ import { judgeMain, liveTerminal, loopHeldMain } from "../../core/main-coordinat
 import type { MainVerdict, TerminalFact } from "../../core/main-coordinator.ts"
 import { loadConfig } from "../config.ts"
 import { real } from "../fs.ts"
-import { git, mainCheckout } from "../git.ts"
+import { git, mainCheckout, registeredRoot } from "../git.ts"
 import { isRegistered, loopStatus, readLoop, registeredRuns } from "./loop.ts"
 import { orcaJson } from "../orca.ts"
 import { rethrowUnavailable, visitOther } from "../folder-place.ts"
@@ -175,7 +175,8 @@ export function registeredCheckoutRows(): { ok: true; repos: RegisteredCheckout[
   for (const row of listed.repos) {
     if (row?.kind !== undefined && row.kind !== "git") continue
     if (typeof row?.path !== "string" || !row.path) continue
-    const checkout = repoRootCheckout(row.path)
+    if (!isDirectory(row.path)) continue
+    const checkout = registeredRoot(row.path)
     if (!checkout) continue
     const root = real(checkout)
     if (seen.has(root)) continue
