@@ -216,11 +216,9 @@ test("펼친 항목의 막대는 제목이 짧든 길든 제목 바로 아래 �
     expect(barBox.props.paddingLeft).toBe(2)
   }
   expect(textOf((await ui.find({ type: "Box", key: "item-n" })) as Drawn)).toBe("▶진행률 없는 항목진행률 없음")
-  // 담당·PR 줄은 막대 아래, 단계 줄 위에 있다. 완료 항목에는 막대가 없다. 완료 칸은 눌러서 펼쳐야 보인다
+  // 진행 중 항목의 담당·PR 줄은 막대와 단계 사이에 둔다.
   expect((await keys(ui, "s")).slice(0, 4)).toEqual(["head", "bar", "detail", "meta"])
-  await pressDrawn(ui, "done-open")
-  expect((await keys(ui, "d")).includes("bar")).toBe(false)
-  expect((await keys(ui, "d"))[0]).toBe("head")
+  expect(await ui.find({ type: "Box", key: "item-d" })).toBeUndefined()
   await ui.unmount()
 })
 
@@ -413,7 +411,7 @@ test("루프 설정이 없는 저장소의 창에도 세션 끝내기 버튼이 
   await ui.unmount()
 })
 
-test("완료 칸은 기본으로 접혀 있고, 누르면 펴지고, 펴진 칸의 맨 위 줄을 누르면 접힌다", async ($, on) => {
+test("진행 중인 작업을 보면서 완료 구역이나 이력 버튼은 보이지 않는다", async ($, on) => {
   await start(
     $,
     on,
@@ -427,13 +425,8 @@ test("완료 칸은 기본으로 접혀 있고, 누르면 펴지고, 펴진 칸�
   )
   const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
   expect(await ui.find({ type: "Box", key: "item-d" })).toBeUndefined()
-  expect(await ui.find({ type: "Button", text: /이력.*펼치기/ })).toBeTruthy()
-  await pressDrawn(ui, "done-open")
-  expect(await ui.find({ type: "Box", key: "item-d" })).toBeTruthy()
-  expect(await ui.find({ type: "Button", text: /이력.*접기/ })).toBeTruthy()
-  await pressDrawn(ui, "done-close")
-  expect(await ui.find({ type: "Box", key: "item-d" })).toBeUndefined()
-  expect(await ui.find({ type: "Button", text: /이력.*펼치기/ })).toBeTruthy()
+  expect(await ui.find({ type: "Button", key: "done-open" })).toBeUndefined()
+  expect(await ui.find({ type: "Box", key: "item-a" })).toBeTruthy()
   await ui.unmount()
 })
 
@@ -848,16 +841,12 @@ test("번호만 있는 흐린 칩, 주소만 있는 링크와 결정·완료 줄
   const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
   await pressDrawn(ui, "wait-open")
   await openItems(ui, "ref", "url")
-  await pressDrawn(ui, "done-open")
   await pressDrawn(ui, "decide-open")
-  await openItems(ui, "done")
   const chip = await ui.find({ type: "Text", text: "[Jira PROJ-1]" })
   expect(chip?.props.dimColor).toBe(true)
   expect((await ui.find({ type: "Link", text: "[Jira]" }))?.props.href).toBe("https://example.dooray.com/task/1")
   expect(await ui.find({ type: "Text", text: "[Jira PROJ-2]" })).toBeTruthy()
-  const done = await ui.find({ type: "Link", text: "[Jira PROJ-3]" })
-  expect((done.children[0] as Drawn).props.dimColor).toBe(true)
-  expect((done.children[0] as Drawn).props.strikethrough).toBeFalsy()
+  expect(await ui.find({ type: "Link", text: "[Jira PROJ-3]" })).toBeUndefined()
   await ui.unmount()
 })
 
@@ -1227,7 +1216,7 @@ test("리뷰 줄만 작업 중인 항목에는 「worker 없음」 이 없고, �
   await ui.unmount()
 })
 
-test("완료 항목은 작업 중 줄만 그리고 끝난 줄과 끊김 줄은 그리지 않는다(완료 칸은 펼쳐야 보인다)", async ($, on) => {
+test("담당자 기록이 남아도 완료 항목을 다시 그리지 않는다", async ($, on) => {
   const done = {
     id: "x",
     title: "끝",
@@ -1241,11 +1230,7 @@ test("완료 항목은 작업 중 줄만 그리고 끝난 줄과 끊김 줄은 �
   }
   await start($, on, liveWorkers, WORKER_BOARD([done]))
   const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
-  await pressDrawn(ui, "done-open")
-  expect((await texts(ui, "x")).some((line) => line.startsWith("w"))).toBe(false)
-  await openItems(ui, "x")
-  const got = (await texts(ui, "x")).filter((line) => line.startsWith("w"))
-  expect(got).toEqual(["w-0:⚙ 리뷰 wr  PR #7  busy"])
+  expect(await ui.find({ type: "Box", key: "item-x" })).toBeUndefined()
   await ui.unmount()
 })
 
@@ -1504,7 +1489,7 @@ test("지금 단계가 없으면 끝낸 단계 수가 다른 줄의 표시와 �
   await ui.unmount()
 })
 
-test("완료 항목과 결정 항목에는 요약 버튼이 없고, 완료 칸을 펼쳐도 그렇다", async ($, on) => {
+test("결정을 펼쳐도 완료 구역은 표시하지 않는다", async ($, on) => {
   await start(
     $,
     on,
@@ -1520,8 +1505,7 @@ test("완료 항목과 결정 항목에는 요약 버튼이 없고, 완료 칸�
   await pressDrawn(ui, "decide-open")
   expect(textOf((await ui.find({ type: "Box", key: "item-q" })) as Drawn)).toContain("3. 리뷰")
   expect(await folds(ui)).toEqual([])
-  await pressDrawn(ui, "done-open")
-  expect(await folds(ui)).toEqual([])
+  expect(await ui.find({ type: "Button", key: "done-open" })).toBeUndefined()
   await ui.unmount()
 })
 

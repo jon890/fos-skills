@@ -117,6 +117,7 @@ import { existsSync } from "node:fs"
 import { basename, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { homedir } from "node:os"
+import { retentionTimer } from "../lib/board/retention.ts"
 import { setImmediate as nextTurn, setTimeout as sleep } from "node:timers/promises"
 import { isObject } from "../core/json.ts"
 import { bundleVersion, currentBundle, ownBundle } from "../lib/bundle.ts"
@@ -1418,6 +1419,7 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
     log("LAUNCH-WAIT-OWNER 이전 담당 확인에 실패해 새 시작을 보류한다")
     return false
   }
+  const retention = retentionTimer(ctx.repo, canStart, log)
   const refresh = once || tickRunner ? null : refreshWatcher(ctx.repo, log)
   const pluginHooks = once ? null : watchPluginHookTrust(ctx.repo, log)
   try {
@@ -1445,6 +1447,7 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
         log("LOOP-EMPTY 등록된 Run 이 없어 루프를 끝낸다")
         return 0
       }
+      if (n === 1) retention.check()
       hadRuns ||= runs.length > 0
       state.runs = runs
       state.run = runs[0] ?? ctx.run
@@ -1569,9 +1572,11 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
       saveResult()
       const code = await settle(done.code)
       if (code !== null) return code
+      retention.check()
       await sleep(ctx.tickSec * 1000)
     }
   } finally {
+    retention.stop()
     await checks.stop()
     refresh?.close()
     pluginHooks?.close()

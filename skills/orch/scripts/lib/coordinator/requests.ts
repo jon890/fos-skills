@@ -165,7 +165,7 @@ function checked(repo: string, number: number, r: unknown): RequestRecord {
   return r
 }
 
-function deliveryRecords(repo: string): RequestRecord[] {
+export function deliveryRecords(repo: string): RequestRecord[] {
   const names = requestsDir(repo).read((dir) => (existsSync(dir) ? readdirSync(dir) : []))
   const found = names
     .filter((name) => /^R\d+\.json$/.test(name))

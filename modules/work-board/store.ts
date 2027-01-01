@@ -27,12 +27,13 @@
 // 파일의 형식과 읽기 정규화는 board.schema.ts 가 정한다. 옛 형식(items 객체, status 'goal')은 읽지 않고 format.ts 의 안내로 예외를 던진다.
 
 import { createHash } from "node:crypto"
-import { copyFileSync, existsSync, readFileSync, renameSync, rmdirSync, unlinkSync } from "node:fs"
+import { lstatSync, realpathSync, copyFileSync, existsSync, readFileSync, renameSync, rmdirSync, unlinkSync } from "node:fs"
 import { dirname } from "node:path"
 import { writeFileAtomic } from "../kit/atomic-write.ts"
 import { refuseRealHomeInTest } from "../kit/real-home-guard.ts"
 import { LockTimeout, withFileLock, type Lock } from "../file-lock.ts"
-import { parseBoard } from "./board.schema.ts"
+import { classifyHistory, historyDeadline, stampCompletion } from "./history-policy.ts"
+import { parseBoard, type Item } from "./board.schema.ts"
 import { applyOp, autoRefusal, backsUp, find, localIso, recordAuto, snapshot, stepKey, type Board, type BoardOp, type OpValue, type Refusal, type Warning } from "./ops.ts"
 import { existsMoved, readMoved } from "../../skills/orch/scripts/lib/folder-paths.ts"
 import { makeFolder } from "../../skills/orch/scripts/lib/folder-place.ts"
@@ -131,6 +132,7 @@ function once(file: string, lock: Lock, plan: PurePlan, recompute: boolean, now:
   if (!Array.isArray(planned)) return { ok: false, refusal: planned.refuse, warnings: [] }
   const warnings: Warning[] = []
   const outcomes: OpOutcome[] = []
+  const finished = new Map(board.items.filter((item) => item.status === "done").map((item) => [item, item.completedAt]))
   const before = new Map(board.items.map((item) => [item, stepKey(item)]))
   for (const [at, op] of planned.entries()) {
     const undone = autoRefusal(op, board)
@@ -140,13 +142,22 @@ function once(file: string, lock: Lock, plan: PurePlan, recompute: boolean, now:
     const result = applyOp(op, board, now())
     for (const warning of result.warnings) warnings.push({ ...warning, at })
     if (!result.ok) return { ok: false, refusal: { ...result.refusal, at }, warnings }
+    if (target && target.status !== "done") finished.delete(target)
     if (op.auto && pre && target && board.items.includes(target)) recordAuto(target, pre, op.auto, now())
     outcomes.push({ op, changed: result.changed, ...(result.value === undefined ? {} : { value: result.value }) })
   }
   if (!outcomes.some((one) => one.changed)) return { ok: true, saved: false, outcomes, warnings }
-  const stamp = localIso(now())
+  const savedAt = now()
+  const stamp = localIso(savedAt)
   board.updatedAt = stamp
-  for (const item of board.items) if (before.get(item) !== stepKey(item)) item.stepAt = stamp
+  for (const item of board.items) {
+    if (finished.has(item) && typeof finished.get(item) === "string") item.completedAt = finished.get(item)
+    stampCompletion(item, finished.has(item), savedAt.toISOString())
+    if (before.get(item) !== stepKey(item)) {
+      if (finished.has(item) && item.status === "done" && consistentStep(item)) item.completedEditAt = stamp
+      item.stepAt = stamp
+    }
+  }
   const backup = outcomes.some((one) => backsUp(one.op, one.value))
   if (recompute && (hashOf(bytesOf(file)) !== hash || !lock.held())) return AGAIN
   const onWarning = (warning: Warning) => {
@@ -191,4 +202,125 @@ export function saveBoard(path: string, board: unknown, lock: { held(): boolean 
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
     }
   }
+}
+
+// 보드 전용 완료 기록만 다룬다. 읽기 명령이나 일반 del 경로에서는 호출하지 않는다.
+type Keep = ReadonlySet<string>
+type RetentionGuard = () => Keep
+type RetentionResult = { removed: number; backup: number; next: number | null }
+const plainFields = new Set(["id", "title", "status", "createdAt", "stepAt", "completedAt", "completedEditAt", "details", "next", "priority", "progress"])
+
+function instant(value: unknown): number {
+  if (typeof value !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?(?:Z|[+-]\d\d:\d\d)$/.test(value)) return NaN
+  const day = value.slice(0, 10)
+  const time = Date.parse(value)
+  return Number.isFinite(time) && new Date(day).toISOString().slice(0, 10) === day ? time : NaN
+}
+
+function consistentStep(row: Item) {
+  const end = instant(row.completedAt)
+  if (!Number.isFinite(end)) return false
+  if (row.completedEditAt !== undefined) return row.completedEditAt === row.stepAt && Number.isFinite(instant(row.stepAt))
+  return row.stepAt === undefined || instant(row.stepAt) <= end
+}
+
+function boardOnly(row: Item) {
+  if (/^(?:req-|review-pr-|cloud-|followup-|dispatch-|worker-)/.test(row.id)) return false
+  const end = instant(row.completedAt)
+  if (!Number.isFinite(end) || typeof row.title !== "string" || !row.title.trim()) return false
+  if (row.createdAt !== undefined && !(instant(row.createdAt) <= end)) return false
+  if (!consistentStep(row)) return false
+  if (Object.keys(row).some((key) => !plainFields.has(key))) return false
+  if (row.priority !== undefined && !Number.isSafeInteger(row.priority)) return false
+  if (row.progress !== undefined && (typeof row.progress !== "string" || !/^([1-9]\d*)\/\1$/.test(row.progress))) return false
+  for (const lines of [row.details, row.next]) {
+    if (lines === undefined) continue
+    if (!Array.isArray(lines) || lines.some((line) => !line || line.done !== true || typeof line.text !== "string" || Object.keys(line).some((key) => key !== "text" && key !== "done"))) return false
+  }
+  return true
+}
+
+function copyState(file: string) {
+  const stat = lstatSync(file, { bigint: true, throwIfNoEntry: false })
+  if (!stat) return null
+  if (!stat.isFile() || stat.nlink !== 1n || realpathSync(file) !== file) throw new Error("보드 파일의 실체를 확인하지 못했습니다.")
+  const bytes = readFileSync(file)
+  const text = bytes.toString("utf8")
+  if (!Buffer.from(text).equals(bytes)) throw new Error("보드 문자를 확인하지 못했습니다.")
+  parseBoard(text, file)
+  // 정규화 전의 항목과 알 수 없는 최상위 칸은 그대로 보존한다. 수치 손실이나 중복 키가 의심되면 덮어쓰지 않는다.
+  const board = JSON.parse(text) as Board
+  if (![JSON.stringify(board), JSON.stringify(board, null, 1), JSON.stringify(board, null, 2)].includes(text.trim())) throw new Error("보드의 원래 저장 형식을 확인하지 못했습니다.")
+  const ids = new Set<string>()
+  for (const item of board.items) {
+    if (typeof item.id !== "string" || !item.id.trim() || ids.has(item.id)) throw new Error("보드 항목 번호를 구분할 수 없습니다.")
+    ids.add(item.id)
+  }
+  return { file, board, bytes, stat }
+}
+
+export function expireBoardHistory(file: string, now: number, guard: RetentionGuard): RetentionResult {
+  refuseRealHomeInTest(file)
+  const result: RetentionResult = { removed: 0, backup: 0, next: null }
+  if (!Number.isFinite(now)) return result
+  return withFolderFile(file, (live) => {
+    if (live !== file || realpathSync(file) !== file) throw new Error("보드 위치가 바뀌었습니다.")
+    return withFileLock(
+      file,
+      (lock) => {
+        const original = copyState(file)
+        if (!original) return result
+        const backup = copyState(file + ".bak")
+        const copies = backup ? [backup, original] : [original]
+        const skip = new Set<string>()
+        const due = new Set<string>()
+        for (const copy of copies)
+          for (const row of copy.board.items) {
+            const deadline = historyDeadline(row)
+            if (deadline === null || !boardOnly(row) || instant(row.completedAt) > now) skip.add(row.id)
+            else if (deadline > now) {
+              skip.add(row.id)
+              result.next = Math.min(result.next ?? Infinity, deadline)
+            } else due.add(row.id)
+          }
+        if (![...due].some((id) => !skip.has(id))) return result
+        const protectedIds = guard()
+        function eligible(row: Item, keep: Keep) {
+          if (skip.has(row.id) || keep.has(row.id) || protectedIds.has(row.id)) return false
+          return classifyHistory(row, now, { approvals: false, replies: false, recovery: false, deduplication: false, statistics: false, active: false }) === "expired"
+        }
+        const stable = () =>
+          copies.every((copy) => {
+            const { file, stat, bytes } = copy
+            const current = lstatSync(file, { bigint: true })
+            return current.dev === stat.dev && current.ino === stat.ino && current.nlink === 1n && current.ctimeNs === stat.ctimeNs && realpathSync(file) === file && bytes.equals(readFileSync(file))
+          }) &&
+          (backup !== null || !lstatSync(file + ".bak", { throwIfNoEntry: false }))
+        for (const copy of copies) {
+          const remove = copy.board.items.filter((row) => eligible(row, protectedIds))
+          if (!remove.length) continue
+          const items = copy.board.items.filter((row) => !remove.includes(row))
+          const temporary = copy.file + "." + process.pid + ".tmp"
+          if (lstatSync(temporary, { throwIfNoEntry: false })) throw new Error("보드 임시 파일을 사용 중입니다.")
+          const content = JSON.stringify({ ...copy.board, items, updatedAt: new Date(now).toISOString() }, null, 1)
+          const saved = writeFileAtomic(copy.file, content, {
+            mode: Number(copy.stat.mode & 0o777n),
+            beforeRename: () => {
+              const latest = guard()
+              return remove.every((row) => eligible(row, latest)) && stable() && lock.held()
+            },
+          })
+          if (!saved) throw new Error("보드나 보호 기록이 바뀌어 정리를 중단했습니다.")
+          if (copy === backup) {
+            result.backup = remove.length
+            const fresh = copyState(copy.file)
+            if (!fresh || !fresh.bytes.equals(Buffer.from(content))) throw new Error("복구 사본이 바뀌었습니다.")
+            Object.assign(copy, fresh)
+          } else result.removed = remove.length
+        }
+        return result
+      },
+      { waitMs: 0 },
+    )
+  })
 }

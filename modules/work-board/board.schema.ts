@@ -12,7 +12,7 @@ export const STORED = {
   path: workFolderRel("board.json"),
   summary: "작업 현황 보드의 항목마다 상태, 단계 줄, PR, 맡은 worker 를 적는다.",
   cleanup:
-    "파일은 지우지 않는다. 항목은 `orch board del` 이 지우고, 아침 정리(`orch board tidy`)는 다른 항목에 합친 항목을, 맥 사이 인계는 넘긴 원본 항목을, 시작하지 않고 대기 목록에서 빠진 클라우드 작업은 그때 만든 그대로인 항목을 지운다.",
+    "파일은 지우지 않는다. 루프는 완료 후 24시간이 지난 보드 전용 카드를 본문과 복구 사본에서 정리한다. 그 밖의 항목은 `orch board del` 이 지우고, 아침 정리(`orch board tidy`)는 다른 항목에 합친 항목을, 맥 사이 인계는 넘긴 원본 항목을, 시작하지 않고 대기 목록에서 빠진 클라우드 작업은 그때 만든 그대로인 항목을 지운다.",
 }
 
 // `details` 와 `next` 의 줄 하나. 번호로 시작하는 줄은 진행률에 세는 단계고, 번호 없는 줄은 세지 않는 참고 줄이다
@@ -209,6 +209,12 @@ export type Item = Record<string, unknown> & {
   createdAt?: unknown
   // status, details, next 를 마지막으로 바꾼 시각. 새 항목도 남긴다. 제목만 바꾸거나 같은 줄을 다시 쓰면 그대로다. 창이 worker 없이 남은 단계의 경과 시간을 잰다
   stepAt?: unknown
+  // 완료 전환 시각. 단계나 제목을 고쳐도 유지하고 재개할 때 지운다.
+  completedAt?: unknown
+  // 완료 상태를 유지하며 설명을 바꾼 경우에만 해당 stepAt을 기록한다.
+  completedEditAt?: unknown
+  // 마지막 단계 시각을 옮긴 옛 기록은 실제 만료 처리에 쓰지 않는다.
+  completionEstimated?: unknown
   // 마지막 자동 반영 하나(AutoRecord). set 으로 쓰지 못하고 창에 그리지 않는다
   "auto-undo"?: unknown
   // 되돌린 머지와 연결의 PR 번호 목록. 확인 통과를 되돌린 경우는 넣지 않고, 다시 연 단계의 checks 정의를 지운다

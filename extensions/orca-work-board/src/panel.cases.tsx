@@ -1,4 +1,4 @@
-import { items, title, cycle, waitingStep } from "../../work-board/tests/first-view-data.ts"
+import { countItems, items, title, cycle, waitingStep } from "../../work-board/tests/first-view-data.ts"
 import { syncSummary, cardData } from "../../../modules/work-board/view/index.ts"
 declare const BOARD_VERSION: string
 import { assert, mockHost, mount, test } from "orca/testing"
@@ -41,7 +41,7 @@ test("목록에서 고른 저장소의 저장 본문부터 읽고 승인과 진�
   await view.unmount()
 })
 
-test("도중에 바뀐 조각을 버리고 연결 복구 때 저장 본문과 이력을 다시 읽는다", async () => {
+test("도중에 바뀐 조각을 버리고 연결 복구 때 완료 기록을 노출하지 않는다", async () => {
   let count = 0
   let connected = true
   const parts: string[] = []
@@ -74,8 +74,7 @@ test("도중에 바뀐 조각을 버리고 연결 복구 때 저장 본문과 �
   const view = await mount(panel, { host })
   assert.equal(count, 3)
   assert.ok(!view.find({ text: "새 작업 내역" }))
-  await view.press({ text: "이력 보기" })
-  assert.ok(view.find({ text: "새 작업 내역" }))
+  assert.ok(!view.find({ text: "이력 보기" }))
   await view.press({ text: "새로고침" })
   const warning = JSON.stringify(view.tree())
   assert.ok(warning.includes("승인 · 기록 형식 오류 마지막 성공") && !warning.includes("기록 없음"))
@@ -85,7 +84,7 @@ test("도중에 바뀐 조각을 버리고 연결 복구 때 저장 본문과 �
   connected = true
   await view.post("board.changed", null)
   assert.deepEqual(parts.slice(-4), ["list", "saved", "board", "results"])
-  assert.ok(view.find({ text: "새 작업 내역" }))
+  assert.ok(!view.find({ text: "새 작업 내역" }))
   await view.unmount()
 })
 
@@ -253,7 +252,7 @@ test("목록과 작업을 기다릴 때는 빈 안내를 숨기고 전환 뒤 �
   }
 })
 
-function fakePanel() {
+function fakePanel(rows: typeof countItems = []) {
   const actions: Command[] = []
   const results: Results = { sources: {}, history: [], requests: [], replies: [] }
   let keys = ["가", "나"]
@@ -275,6 +274,7 @@ function fakePanel() {
               : {
                   sources: {},
                   history: [],
+                  cards: rows.map((item) => cardData(item)),
                   attention: [{ label: "결정 필요", title: "어떻게 할까요?", tone: "warning", card }],
                 }
         return { ok: true as const, text: JSON.stringify(data), version: "v", next: null }
@@ -365,10 +365,13 @@ test("열기 동의 응답을 대역으로 받으면 취소할 때 초안을 유
   assert.deepEqual(open.input, second.input)
   assert.equal(open.input.body, "처음 입력")
   fake.results.requests = [open.input.id]
-  fake.results.history = [{ label: "접수", title: "접수 내역", tone: "success" }]
+  fake.results.history = [
+    { label: "접수", title: "접수 내역", tone: "success" },
+    { label: "승인 기록", title: "전달을 확인할 승인", tone: "neutral", pendingDelivery: true },
+  ]
   await view.post("board.changed", null)
-  await view.press({ text: "이력 보기" })
-  assert.ok(view.find({ text: "접수 내역" }))
+  assert.ok(!view.find({ text: "접수 내역" }))
+  assert.ok(view.find({ text: "전달을 확인할 승인" }))
   assert.ok(!JSON.stringify(view.tree()).includes("처음 입력"))
   assert.deepEqual(view.errors, [])
   await view.unmount()
@@ -460,8 +463,7 @@ test("큰 글은 자르거나 전송하지 않고 접수 응답이 사라진 요
   await view.post("board.changed", null)
   assert.equal(fake.actions.filter((c) => c.verb === "send").length, 1)
   assert.ok(!JSON.stringify(view.tree()).includes("원래 글"))
-  await view.press({ text: "이력 보기" })
-  assert.ok(view.find({ text: "작업을 마쳤습니다." }))
+  assert.ok(!view.find({ text: "작업을 마쳤습니다." }))
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })
@@ -625,7 +627,7 @@ test("시안 원문은 글자로 비교하고 게시 거절과 수정 요청을 
   await view.unmount()
 })
 
-test("같은 합성 보드에서 진행만 먼저 보고 이력에서 긴 완료 제목과 단계, 후속을 따로 펼친다", async () => {
+test("진행 중인 일과 대기 및 결정은 보이고 완료 제목과 이력은 숨긴다", async () => {
   const host = mockHost({
     requests: {
       "board.read": (q: Query) => {
@@ -649,7 +651,7 @@ test("같은 합성 보드에서 진행만 먼저 보고 이력에서 긴 완료
   try {
     assert.ok(view.find({ text: "작업보드 v" + BOARD_VERSION }))
     assert.ok(body().includes("▶ 주문 검토") && !body().includes("배송일 선택") && !body().includes("배포 승인 대기") && !body().includes(title))
-    await view.press({ text: "이력 보기" })
+    assert.ok(!view.find({ text: "이력 보기" }))
     const heading = view.find({ text: "▶ 주문 검토" })
     const current = view.find({ text: "▶ 1. 확인" })
     assert.equal(heading?.props.tone, "warning")
@@ -660,28 +662,31 @@ test("같은 합성 보드에서 진행만 먼저 보고 이력에서 긴 완료
     await view.press({ text: "동작 줄이기" })
     assert.equal(view.find({ text: "● 작업 중" })?.props.tone, "accent")
     assert.ok(view.find({ text: "░░░░░░░░░░ 0/2 (0%)" }))
-    const finished = view.find({ text: "✓ " + title })
-    assert.ok(finished)
-    assert.ok(view.find({ text: "완료 9/9" }))
-    assert.ok(view.find({ type: "Row", text: "완료 9/9 자세히" })?.props.wrap)
-    assert.ok(!body().includes("옛 기록") && !body().includes("정산 확정"))
-    assert.equal(finished.props.weight, "regular")
-    assert.equal(finished.props.muted, true)
-    await view.press(view.findAll({ text: "자세히" })[1])
-    await view.press({ text: "끝낸 단계 9개 펼치기" })
-    assert.ok(body().includes("9. 정산 확정") && !body().includes("9/9"))
-    assert.ok(body().includes("옛 기록") && !body().includes("previous"))
-    await view.press({ text: "후속 이력 2개 펼치기" })
-    assert.ok(body().includes("previous") && body().includes("last"))
-    assert.equal(body().split("#2").length, 2)
-    await view.press({ text: "이력 접기" })
+    assert.ok(!view.find({ text: "완료 9/9" }))
     assert.ok(!body().includes(title))
+    assert.ok(view.find({ text: "진행 중 1 · 대기 1" }))
+    assert.equal(view.find({ text: "대기 1" })?.props.tone, "accent")
     await view.press({ text: "대기 보기" })
     assert.ok(body().includes("◇ 배포 승인 대기"))
+    assert.ok(view.find({ text: "진행 중 1 · 대기 1" }))
+    assert.equal(view.find({ text: "◇ 배포 승인 대기" })?.props.tone, "accent")
     await view.press({ text: "결정 보기" })
     assert.ok(body().includes("배송일 선택"))
     assert.deepEqual(view.errors, [])
     assert.deepEqual(view.refusals, [])
+  } finally {
+    await view.unmount()
+  }
+})
+
+test("빈 저장 목록에는 상단과 두 구역에 0건을 표시하고 대기 버튼을 숨긴다", async () => {
+  const view = await mount(panel, { host: fakePanel().host })
+  try {
+    await view.select({ label: "저장소" }, "가")
+    assert.ok(view.find({ text: "진행 중 0 · 대기 0" }))
+    assert.ok(view.find({ text: "진행 중 0" }))
+    assert.equal(view.find({ text: "대기 0" })?.props.tone, "accent")
+    assert.ok(!view.find({ text: "대기 보기" }))
   } finally {
     await view.unmount()
   }
@@ -1128,6 +1133,18 @@ test("일부만 읽은 열린 PR을 작성자로 걸러도 전체와 검사 실�
     assert.ok(view.find({ text: "열린 PR 2+ · 검사 실패 1+" }))
     await view.select({ label: "작성자" }, "a")
     assert.ok(view.find({ text: "열린 PR 1+ / 2+ · 검사 실패 0+" }))
+  } finally {
+    await view.unmount()
+  }
+})
+
+test("웹과 같은 자료로 대기를 열기 전후에 진행 중 두 건과 대기 한 건을 센다", async () => {
+  const view = await mount(panel, { host: fakePanel(countItems).host })
+  try {
+    await view.select({ label: "저장소" }, "가")
+    assert.ok(view.find({ text: "진행 중 2 · 대기 1" }))
+    await view.press({ text: "대기 보기" })
+    assert.ok(view.find({ text: "진행 중 2 · 대기 1" }))
   } finally {
     await view.unmount()
   }

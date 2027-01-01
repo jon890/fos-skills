@@ -1,3 +1,4 @@
+import { detailReason } from "./view/pull-visibility.ts"
 import { isExpired } from "../../skills/orch/scripts/core/questions.ts"
 import { decisionLines, flatten } from "../../skills/orch/scripts/core/decision-lines.ts"
 import type { BoardItem } from "../../skills/orch/scripts/core/board.ts"
@@ -89,7 +90,8 @@ export function directActions(items, open) {
 }
 
 export function blockedWork(prs, clouds, groupOf, now: number) {
-  const failingPrs = prs.filter((pr) => groupOf(pr) === "fail")
+  const failures = prs.filter((pr) => groupOf(pr) === "fail")
+  const failingPrs = failures.filter((pr) => !detailReason(pr))
   const lookClouds = (clouds?.sessions ?? []).filter((row) => cloudNeedsLook(row, prs) && !failingPrs.some((pr) => pr.number === row.pr))
   return {
     lookClouds,
