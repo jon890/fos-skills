@@ -401,6 +401,7 @@ test("발급한 복사본은 모든 객체가 별도로 보존된 때만 반납 
   writeFileSync(join(w.use, ".git", "objects", "sample"), "객체")
   w.inventory.files.push({ kind: "input", name: ".git/objects/sample", hash: createHash("sha256").update("객체").digest("hex") })
   const commit = "a".repeat(40) + "\n"
+  let stored = commit
   let unique = ""
   let revoke = false
   let reads = 0
@@ -413,7 +414,7 @@ test("발급한 복사본은 모든 객체가 별도로 보존된 때만 반납 
     if (command.startsWith("rev-parse ")) stdout = repo + "\nfalse\n"
     if (command.startsWith("cat-file ")) stdout = commit + unique
     if (command.startsWith("rev-list ")) {
-      stdout = commit
+      stdout = stored
       if (revoke && ++reads === 2) w.manager.inventory = () => null
     }
     return { stdout, stderr: "", code: 0, timedOut: false }
@@ -422,6 +423,16 @@ test("발급한 복사본은 모든 객체가 별도로 보존된 때만 반납 
   revoke = true
   assert.equal(w.assess(check).ready, false)
   assert.equal(reads, 2)
+  w.manager.inventory = () => w.inventory
+  revoke = false
+  let lists = 0
+  w.manager.inventory = () => {
+    if (++lists === 3) stored = ""
+    return w.inventory
+  }
+  assert.equal(w.assess(check).ready, false, "마지막 목록 조회에서 보관 브랜치가 사라졌다")
+  assert.equal(stored, "")
+  stored = commit
   w.manager.inventory = () => w.inventory
   unique = "b".repeat(40) + "\n"
   assert.equal(w.assess(check).ready, false)

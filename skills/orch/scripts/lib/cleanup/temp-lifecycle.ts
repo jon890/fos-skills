@@ -168,11 +168,11 @@ export function assessTemp(manager: RetentionManager, id: string, action: Action
     if (busy) return busy
     const list = structuredClone(manager.inventory(id, { ...snapshot.owner }, snapshot.usage.generation))
     if (!list) return hold("생성 목록 미확인", "목록 확인")
-    const decision = inspect(snapshot, manager, list)
+    const decision = inspect(snapshot, manager, list, "initial")
     if (!decision.ready) return decision
     return locked(manager, id, (issue) => {
       if (!jsonEqual(issue, snapshot)) return hold("검사 도중 사용 기록 변경", "마지막 반납")
-      return inspect(issue, manager, list)
+      return inspect(issue, manager, list, "locked")
     })
   } catch {
     return hold("발급 기록이나 종료, 내용 확인 실패")

@@ -58,7 +58,7 @@ function matches(use: string, files: Material[]): boolean {
   return expected.size === 0
 }
 
-export function inspect(issue: ActiveIssue, source: Observations, list: Inventory): TempDecision {
+export function inspect(issue: ActiveIssue, source: Observations, list: Inventory, phase: "initial" | "locked"): TempDecision {
   const {
     id,
     owner,
@@ -78,8 +78,11 @@ export function inspect(issue: ActiveIssue, source: Observations, list: Inventor
       if (owner.purpose !== "pr-body" || body === null || digest(body) !== file.hash) return hold("열린 PR의 본문이 다르다", "PR 확인")
     }
   }
-  if (owner.purpose === "copy" && (!list.repository || !preservedCopy(use, parent, list.repository))) return hold("복사본의 변경이나 Git 객체 보존 미확인", "원본 대조")
+  const copySaved = () => owner.purpose !== "copy" || (list.repository && preservedCopy(use, parent, list.repository))
+  if (!copySaved()) return hold("복사본의 변경이나 Git 객체 보존 미확인", "원본 대조")
   if (!jsonEqual(list, source.inventory(id, { ...owner }, generation))) return hold("검사 도중 목록 변경")
+  // 마지막 목록을 읽는 동안에도 보관 브랜치가 사라질 수 있다.
+  if (phase === "locked" && !copySaved()) return hold("보관 저장소의 참조 변경", "원본 대조")
   for (const file of list.files) {
     if (file.kind !== "input" && !saved(file.archive, parent, file.hash)) return hold("보관본 미확인", "보관 확인")
   }
