@@ -18,6 +18,8 @@ import { updateBranch } from "../github/gh.ts"
 
 const repo = { host: "github.com", slug: "owner/repo" }
 const page = (nodes: unknown[]) => ({ nodes, totalCount: nodes.length, pageInfo: { hasNextPage: false } })
+const access = { viewerPermission: "WRITE", isFork: false, parent: null }
+const viewer = { id: "viewer" }
 const label = { name: "orch:review-only" }
 
 function world(t: TestContext) {
@@ -26,7 +28,13 @@ function world(t: TestContext) {
   const owners = new Map<string, Owner>()
   const logs: string[] = []
   const rows = () =>
-    Object.entries(w.github.state.prs).map(([key, p]) => ({ ...p, number: Number(key), headRepository: { nameWithOwner: repo.slug }, labels: page(state.blocked.has(Number(key)) ? [label] : []) }))
+    Object.entries(w.github.state.prs).map(([key, p]) => ({
+      ...p,
+      number: Number(key),
+      baseRefOid: w.remote("main"),
+      headRepository: { id: "root", nameWithOwner: repo.slug },
+      labels: page(state.blocked.has(Number(key)) ? [label] : []),
+    }))
   w.github.state.protection = (_, q) => {
     if (q.kind === "source") return { full_name: repo.slug, node_id: "root", fork: false, private: false, visibility: "public", forks_count: 0 }
     const items = rows()
@@ -34,7 +42,7 @@ function world(t: TestContext) {
       q.kind === "labels"
         ? Object.fromEntries(items.map((p) => ["p" + p.number, p]))
         : { pullRequests: page(items.filter((p) => (q.kind === "branch" ? p.headRefName === q.name : p.state === "OPEN"))) }
-    return { data: { repository: { id: "root", nameWithOwner: repo.slug, ...values } } }
+    return { data: { viewer, repository: { ...access, id: "root", nameWithOwner: repo.slug, ...values } } }
   }
   const rest = w.github.repos.rest
   w.github.repos.rest = (host, url, o, all) => {
@@ -370,7 +378,7 @@ for (const batch of [false, true])
   test(`기본 ${batch ? "묶음" : "단건"} 큐는 보호된 PR과 브랜치를 보존하고 나머지 PR을 머지한다`, async (t) => {
     const { w, state } = world(t)
     w.enter = (work) => work()
-    w.github.state.rest["repos/" + repo.slug] = { default_branch: "main", allow_merge_commit: true, permissions: { push: true }, full_name: repo.slug }
+    w.github.state.rest["repos/" + repo.slug] = { default_branch: "main", allow_merge_commit: true, permissions: { push: true }, node_id: "root", full_name: repo.slug }
     if (!batch) for (const n of [1, 2, 3]) w.pr(n).statusCheckRollup = PASSED
     state.blocked.add(1)
     const head = w.remote("feat/1")
@@ -392,7 +400,7 @@ for (const batch of [false, true])
   test(`기본 ${batch ? "묶음" : "단건"} 큐도 머지 응답이 끊긴 뒤 열린 상태만으로 다시 보내지 않는다`, async (t) => {
     const { w } = world(t)
     w.enter = (work) => work()
-    w.github.state.rest["repos/" + repo.slug] = { default_branch: "main", allow_merge_commit: true, permissions: { push: true }, full_name: repo.slug }
+    w.github.state.rest["repos/" + repo.slug] = { default_branch: "main", allow_merge_commit: true, permissions: { push: true }, node_id: "root", full_name: repo.slug }
     if (!batch) w.pr(1).statusCheckRollup = PASSED
     let sent = 0
     w.github.pulls.merge = () => {
@@ -408,7 +416,7 @@ for (const batch of [false, true])
 test("일반 회신 명령도 조회 뒤 라벨을 붙이면 리뷰를 게시하지 않는다", (t) => {
   const { w, state } = world(t)
   w.github.state.repo.url = "https://github.com/owner/repo"
-  w.github.state.rest["repos/" + repo.slug] = { permissions: { push: true }, full_name: repo.slug }
+  w.github.state.rest["repos/" + repo.slug] = { permissions: { push: true }, node_id: "root", full_name: repo.slug }
   const file = join(w.dir, "reply-map.json")
   writeFileSync(file, JSON.stringify({ T1: "고쳤습니다." }))
   let writes = 0
@@ -438,7 +446,7 @@ for (const batch of [false, true])
   test(`기본 ${batch ? "묶음" : "단건"} 머지 응답이 EOF로 끝나면 재발송과 정리를 보류한다`, async (t) => {
     const { w } = world(t)
     w.enter = (work) => work()
-    w.github.state.rest["repos/" + repo.slug] = { default_branch: "main", allow_merge_commit: true, permissions: { push: true }, full_name: repo.slug }
+    w.github.state.rest["repos/" + repo.slug] = { default_branch: "main", allow_merge_commit: true, permissions: { push: true }, node_id: "root", full_name: repo.slug }
     if (!batch) w.pr(1).statusCheckRollup = PASSED
     w.github.failNext("pulls.merge", { kind: "exit", stderr: 'Post "https://api.github.com/graphql": EOF' })
     await w.run(...(batch ? ["--batch", "1", "2"] : ["1"]))
@@ -452,7 +460,7 @@ for (const batch of [false, true])
 
 test("같은 커밋이어도 다른 PR의 CI나 소속을 모르는 실행은 다시 보내지 않는다", (t) => {
   const { w, state } = world(t)
-  w.github.state.rest["repos/" + repo.slug] = { permissions: { push: true }, full_name: repo.slug }
+  w.github.state.rest["repos/" + repo.slug] = { permissions: { push: true }, node_id: "root", full_name: repo.slug }
   const oid = String(w.pr(1).headRefOid)
   w.pr(2).headRefOid = oid
   state.blocked.add(2)
@@ -505,7 +513,7 @@ test("일반 회신의 조회가 명시적으로 한도에 걸리면 같은 입�
 test("단건 머지의 응답을 잃고 묶음을 만들면 미결 PR만 빼고 머지한다", async (t) => {
   const { w } = world(t)
   w.enter = (work) => work()
-  w.github.state.rest["repos/" + repo.slug] = { default_branch: "main", allow_merge_commit: true, permissions: { push: true }, full_name: repo.slug }
+  w.github.state.rest["repos/" + repo.slug] = { default_branch: "main", allow_merge_commit: true, permissions: { push: true }, node_id: "root", full_name: repo.slug }
   w.pr(1).statusCheckRollup = PASSED
   w.github.failNext("pulls.merge", { kind: "exit", stderr: "Post graphql: EOF" })
   await w.run("1")
@@ -613,3 +621,130 @@ for (const enabled of [true, false])
     assert.equal(w.opened.length, 0, result.text)
     assert.match(logs.join(" ") + result.text, expected)
   })
+
+test("직접 편집 직전에 보호가 아닌 라벨이 달라져도 이번 요청만 보류한다", (t) => {
+  const { w, run } = world(t)
+  const read = w.github.state.protection!
+  let count = 0
+  w.github.state.protection = (r, q) => {
+    const value = read(r, q) as { data: { repository: { p1: { labels: ReturnType<typeof page> } } } }
+    if (q.kind === "labels" && ++count > 1) value.data.repository.p1.labels = page([{ name: "new" }])
+    return value
+  }
+  const send = () => run(() => github().pulls.edit(repo, 1, { body: "수정" }, { cwd: w.repo }))
+  assert.throws(send, WriteHeld)
+  assert.equal(w.calls("pulls.edit").length, 0)
+  assert.ok(send().ok)
+})
+
+test("머지 직전 간접 머지 대상이 늘어나면 보호가 꺼져 있어도 보내지 않는다", (t) => {
+  const { w, run, state } = world(t)
+  const read = w.github.state.protection!
+  w.github.state.protection = (r, q) => {
+    if (q.kind === "open") state.indirect = true
+    return read(r, q)
+  }
+  assert.throws(() => run(() => callMerge("1", "merge", String(w.pr(1).headRefOid))), WriteHeld)
+  assert.equal(w.calls("pulls.merge").length, 0)
+})
+
+test("브랜치 갱신 중 포크 목록이 같은 수의 다른 저장소로 바뀌면 보내지 않는다", (t) => {
+  const { w, run } = world(t)
+  const read = w.github.state.protection!
+  let index = 0
+  w.github.state.protection = (r, q) => {
+    if (q.kind === "source") return { ...(read(r, q) as object), forks_count: 1 }
+    if (q.kind === "forks") {
+      const id = "fork" + ++index
+      return { data: { viewer, repository: { ...access, id: "root", nameWithOwner: repo.slug, forks: page([{ id, nameWithOwner: id + "/repo", visibility: "PUBLIC" }]) } } }
+    }
+    if (r.slug !== repo.slug) return { data: { viewer, repository: { ...access, isFork: true, parent: { id: "root" }, id: r.slug.split("/")[0], nameWithOwner: r.slug, pullRequests: page([]) } } }
+    return read(r, q)
+  }
+  assert.throws(() => run(() => github().pulls.updateBranch(repo, 1, String(w.pr(1).headRefOid))), WriteHeld)
+  assert.equal(w.calls("pulls.updateBranch").length, 0)
+})
+
+test("묶음의 첫 구성원을 읽은 뒤 보호가 켜지면 임시 브랜치를 푸시하지 않는다", async (t) => {
+  const { w, state, logs, runtime } = world(t)
+  const read = w.github.state.protection!
+  let first: string | undefined
+  const pushes: string[] = []
+  w.killAt((method, args, when) => {
+    if (method === "git" && when === "before" && args.includes("push")) pushes.push(args.join(" "))
+    return false
+  })
+  const bind = runtime.bind
+  w.github.state.protection = (r, q) => {
+    const result = read(r, q)
+    if (first && q.kind === "labels" && q.numbers.includes(1)) state.blocked.add(1)
+    return result
+  }
+  runtime.bind = (req) => {
+    if (req.kind === "push") first ??= req.branch
+    return bind(req)
+  }
+  const result = await w.run("--batch", "1", "2")
+  assert.ok(state.blocked.has(1), result.text + logs)
+  assert.ok(first)
+  assert.ok(!pushes.some((line) => line.includes(first!)), pushes.join(" "))
+  assert.equal(w.pr(1).state, "OPEN")
+  assert.equal(w.pr(2).state, "MERGED", result.text + logs)
+  assert.ok(pushes.some((line) => line.includes(String(w.pr(w.opened[0]).headRefName))))
+})
+
+test("쓰기 권한을 다시 읽을 때 권한 구성이 달라지면 직접 요청을 보류한다", (t) => {
+  const { w } = world(t)
+  let calls = 0
+  const rest = w.github.repos.rest
+  w.github.repos.rest = (host, url, o, all) =>
+    url === "repos/" + repo.slug ? { ok: true, value: { full_name: repo.slug, node_id: "root", permissions: { push: true, admin: ++calls === 1 } } } : rest(host, url, o, all)
+  let sent = false
+  assert.throws(
+    () =>
+      withGitHub(w.github, () =>
+        guarded(
+          { kind: "body", repo, number: 1 },
+          () => (sent = true),
+          () => "completed",
+        ),
+      ),
+    WriteHeld,
+  )
+  assert.equal(sent, false)
+})
+
+test("기준 브랜치에서 출발한 닫힌 PR을 보호하면 머지를 막고 목적지만 같으면 허용한다", (t) => {
+  const { w, run, state } = world(t)
+  state.blocked.add(2)
+  w.pr(2).state = "CLOSED"
+  w.pr(2).headRefName = "main"
+  const send = () => run(() => callMerge("1", "merge", String(w.pr(1).headRefOid)))
+  assert.throws(send, /pull\/2 보호 켜짐/)
+  assert.equal(w.calls("pulls.merge").length, 0)
+  w.pr(2).headRefName = "feat/2"
+  assert.ok(send().ok)
+})
+
+test("비공개 범위가 불완전해도 간접 머지될 PR의 보호 주소를 알린다", (t) => {
+  const { w, run, state } = world(t)
+  state.indirect = true
+  state.blocked.add(3)
+  const read = w.github.state.protection!
+  w.github.state.protection = (r, q) => (q.kind === "source" ? { ...(read(r, q) as object), private: true, visibility: "private" } : read(r, q))
+  assert.throws(() => run(() => callMerge("1", "merge", String(w.pr(1).headRefOid))), /pull\/3 보호 켜짐/)
+  assert.equal(w.calls("pulls.merge").length, 0)
+})
+
+test("같은 계정 권한으로도 조회하는 사람이 바뀌면 편집하지 않는다", (t) => {
+  const { w, run } = world(t)
+  const read = w.github.state.protection!
+  let id = 0
+  w.github.state.protection = (r, q) => {
+    const value = read(r, q) as { data: { viewer: { id: string } } }
+    value.data.viewer = { id: String(++id) }
+    return value
+  }
+  assert.throws(() => run(() => github().pulls.edit(repo, 1, { body: "수정" }, { cwd: w.repo })), WriteHeld)
+  assert.equal(w.calls("pulls.edit").length, 0)
+})
