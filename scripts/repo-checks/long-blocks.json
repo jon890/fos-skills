@@ -117,7 +117,6 @@
   "docs/features/repo/plugin-auto-update/design.md": ["0f5904c21483","7ff5f9812c39","85c78e22a2e6","f2ee50836bb8"],
   "docs/features/repo/plugin-auto-update/spec.md": ["5d025eae69af","8c0082e406c4","8cdd378ad64f","aed5e8d65cde","f7fa787d0789"],
   "docs/features/repo/plugin-auto-update/verification.md": ["70fcb24c25a0"],
-  "docs/features/repo/pr-review/design.md": ["c99d1e5511c2"],
   "docs/features/repo/project-docs/design.md": ["b5ad73e6a3b3","f323ce6a216f"],
   "docs/features/repo/project-docs/spec.md": ["3f6685b0d593"],
   "docs/features/repo/report/spec.md": ["6761fb0e0a3b"],

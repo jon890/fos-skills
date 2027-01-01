@@ -220,6 +220,8 @@ ORCH_SCRIPTS_DIR="$(git rev-parse --show-toplevel)/skills/orch/scripts" orch loo
 
 ## 저장소 구조
 
+별도 요구사항이나 설계 결정 없이 스킬을 합치거나 이름만 바꿀 때는 `SKILL.md`와 테스트로 관리해요. 설계가 복잡하거나 여러 스킬에 걸친 결정을 남겨야 할 때는 기능 문서를 따로 써요.
+
 폴더마다 어떤 파일을 두는지, 새 파일을 어디에 둘지, 무엇을 import 할 수 있는지는 [코드 구조](code-architecture.md)에 있어요.
 그 문서에는 파일 하나의 역할을 적지 않아요. 역할은 파일의 머리 주석에 적어요. 표에 파일을 적으면 `scripts/repo-checks/package-rules-doc.spec.ts` 가 막아요.
 
@@ -396,7 +398,10 @@ node scripts/docs/render-board-shots.ts
 
 두 `skills` 배열 가운데 하나라도 빠뜨리면 `node scripts/run-tests.ts scripts/repo-checks` 가 실패해요.
 
-팀에 내보내던 스킬을 없애거나 이름을 바꾸면 옛 이름을 `RETIRED_SKILLS` 로 옮겨요. 그래야 지난 내보내기 기록을 읽고 다음 내보내기가 팀의 옛 사본을 지워요.
+팀에 내보내던 스킬을 없애거나 이름을 바꾸면 옛 이름을 `RETIRED_SKILLS` 로 옮겨요. 그래야 지난 내보내기 기록을 읽고 다음 내보내기가 옛 사본의 공용 파일을 지워요.
+
+- 첫 내보내기 PR에서는 옛 폴더에 남은 `CHANGELOG.md`와 팀의 검사 목록, 문서에 남은 옛 이름을 직접 정리해요.
+- 지난 기록에는 직전 해시도 남으므로 그다음 내보내기까지 머지된 뒤에 `RETIRED_SKILLS`와 `upstream/team-skill-import.json`에서 옛 이름을 빼요.
 
 ## 코어와 오버레이
 
@@ -505,4 +510,4 @@ node scripts/release/bump-skill-minor.ts "$SKILL" --note "$NOTE"
 - `planning` 은 `plan`, `build-with-teams` 는 `implementation` 으로 바뀌었어요. 예전 명령 대신 새 이름으로 불러요.
 - 기존 계획 경로와 R1/D1 ID 는 읽기 호환으로 유지해요. 오버레이는 `.claude/plan-overlay.md`, `.claude/implementation-overlay.md` 로 이름을 바꿔요.
 - 문서 감사는 `/fos-skills:docs-audit` 로 불러요. 옛 이름 `docs-check` 의 오버레이는 읽지 않아요. 남아 있으면 `.claude/docs-audit-overlay.md` 로 이름을 바꿔요.
-- 리뷰 반영은 `/fos-skills:pr-review` 로 불러요. 옛 스킬 `review-fix` 의 `.claude/review-fix-overlay.md` 는 그대로 읽어요.
+- 리뷰 반영은 `/fos-skills:pr-review` 로 불러요. 옛 스킬 `review-fix` 의 `.claude/review-fix-overlay.md` 는 그대로 읽어요. 공통 지시서와 실행 중인 작업의 지시서에서 옛 이름이 사라지고 팀 플러그인도 새 버전을 배포한 뒤에만 `SKILL.md`에서 옛 이름과 경로 안내를 지워요.
