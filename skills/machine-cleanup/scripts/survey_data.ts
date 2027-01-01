@@ -3,7 +3,7 @@
 // 종료 코드 0은 부분 누락을 포함한 보고 완료, 1은 루트 조사 실패, 2는 사용법 오류다.
 
 import { lstatSync, readdirSync } from "node:fs"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 import { isMain, write } from "./io.ts"
 import { pyStrCompare } from "./kit/py.ts"
 
@@ -20,17 +20,25 @@ function rank(rows: Row[], row: Row) {
 }
 
 const disk = {
-  stat: (path: string) => lstatSync(path, { bigint: true }),
-  names: (path: string) => readdirSync(path),
+  stat: (_path: string, relative: string) => lstatSync(relative, { bigint: true }),
+  names: (_path: string, relative: string) => readdirSync(relative),
 }
 
-export function surveyData(root: string, report: (line: string) => void, fs = disk) {
+type Info = ReturnType<typeof disk.stat>
+
+function checkDirectory(path: string, expected: Info) {
+  const actual = lstatSync(path, { bigint: true })
+  if (!actual.isDirectory() || actual.dev !== expected.dev || actual.ino !== expected.ino) throw Object.assign(new Error("조사 중 폴더가 바뀌었다"), { code: "폴더 변경" })
+}
+
+export function surveyData(input: string, report: (line: string) => void, fs = disk) {
   const files: Row[] = []
   const directories: Row[] = []
-  const volume = fs.stat(root)
+  const root = resolve(input)
+  const volume = fs.stat(root, root)
   if (!volume.isDirectory()) throw new Error("Data 루트가 폴더가 아니다")
 
-  function visit(path: string, stat: ReturnType<typeof disk.stat>): number | null {
+  function visit(path: string, relative: string, stat: Info): number | null {
     if (stat.dev !== volume.dev) {
       report(`다른 볼륨 제외  ${JSON.stringify(path)}`)
       return 0
@@ -38,18 +46,48 @@ export function surveyData(root: string, report: (line: string) => void, fs = di
     const bytes = Number(stat.blocks) * 512
     if (stat.isFile()) rank(files, { path, bytes })
     if (!stat.isDirectory()) return bytes
+    // Node는 디렉터리 fd 기준 lstat을 제공하지 않는다. 동기 순회 동안 작업 폴더를
+    // 고정하고, 실제 진입한 폴더를 검증한 뒤 그 안의 한 단계 이름만 읽는다.
+    const parent = process.cwd()
+    const previousFiles = files.slice()
+    const previousDirs = directories.slice()
+    try {
+      checkDirectory(relative, stat)
+      let size: number | null
+      try {
+        process.chdir(relative)
+        checkDirectory(".", stat)
+        size = scan(path, stat, bytes)
+      } finally {
+        process.chdir(parent)
+      }
+      checkDirectory(relative, stat)
+      return size
+    } catch (error) {
+      files.splice(0, files.length, ...previousFiles)
+      directories.splice(0, directories.length, ...previousDirs)
+      throw error
+    }
+  }
+
+  function scan(path: string, stat: Info, bytes: number): number | null {
     let sum = bytes
     let complete = true
-    for (const name of fs.names(path)) {
+    for (const name of fs.names(path, ".")) {
       const child = join(path, name)
+      let directory = false
       try {
-        const size = visit(child, fs.stat(child))
+        const info = fs.stat(child, name)
+        directory = info.isDirectory()
+        const size = visit(child, name, info)
         if (size === null) complete = false
         else sum += size
       } catch (error) {
         complete = false
         report(`크기 미확인  ${JSON.stringify(child)}  ${(error as NodeJS.ErrnoException).code ?? "읽기 실패"}`)
       }
+      // 복귀 경로가 바뀌었으면 다음 형제를 읽기 전에 이 가지의 순위를 되돌린다.
+      if (directory) checkDirectory(".", stat)
     }
     if (!complete) {
       report(`크기 미확인  ${JSON.stringify(path)}  하위 항목 누락`)
@@ -59,7 +97,7 @@ export function surveyData(root: string, report: (line: string) => void, fs = di
     return sum
   }
 
-  visit(root, volume)
+  visit(root, root, volume)
   report("할당량은 예상치다. APFS 복제본의 공유 공간이 중복될 수 있다. 폴더와 그 안의 항목을 합산하지 않는다.")
   function show(label: string, rows: Row[]) {
     report(`## ${label} 상위 ${LIMIT}개 중 ${rows.length}개 표시`)

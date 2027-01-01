@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { lstatSync, readdirSync, readFileSync, symlinkSync } from "node:fs"
+import { renameSync, lstatSync, readdirSync, readFileSync, symlinkSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
 import { surveyData } from "../scripts/survey_data.ts"
@@ -15,8 +15,8 @@ test("숨김 파일과 폴더를 따로 정렬하고 같은 크기는 경로순�
   const before = readdirSync(root, { recursive: true }).sort()
   const lines: string[] = []
   const { files, directories } = surveyData(root, (l) => lines.push(l), {
-    stat: (p) => Object.assign(stat(p), { blocks: p === big ? 128n : 8n }),
-    names: (p) => readdirSync(p).reverse(),
+    stat: (p, name) => Object.assign(stat(name), { blocks: p === big ? 128n : 8n }),
+    names: (_, name) => readdirSync(name).reverse(),
   })
   for (const rows of [files, directories]) {
     assert.equal(rows.length, 20)
@@ -44,15 +44,14 @@ test("링크와 다른 장치에는 진입하지 않고 읽지 못한 폴더의 
   symlinkSync(mount, link)
   const visited: string[] = []
   const lines: string[] = []
-  const { files, directories } = withUnreadable(denied, () =>
-    surveyData(root, (l) => lines.push(l), {
-      stat: (p) => (p === mount ? Object.assign(stat(p), { dev: -1n }) : stat(p)),
-      names: (p) => {
-        visited.push(p)
-        return readdirSync(p)
-      },
-    }),
-  )
+  const { files, directories } = surveyData(root, (l) => lines.push(l), {
+    stat: (p, name) => (p === mount ? Object.assign(stat(name), { dev: -1n }) : stat(name)),
+    names: (p, name) => {
+      visited.push(p)
+      if (p === denied) throw Object.assign(new Error("EACCES"), { code: "EACCES" })
+      return readdirSync(name)
+    },
+  })
   assert.ok(!visited.includes(link) && !visited.includes(mount))
   assert.deepEqual(
     files.map((r) => r.path),
@@ -66,5 +65,45 @@ test("링크와 다른 장치에는 진입하지 않고 읽지 못한 폴더의 
   assert.ok(lines.some((l) => l.includes(denied) && l.includes("EACCES")))
   assert.ok(lines.some((l) => l.includes(JSON.stringify(join(root, "bad"))) && l.includes("미확인")))
   assert.ok(lines.some((l) => l.includes("20개 중 1개 표시")))
-  assert.throws(() => withUnreadable(root, () => surveyData(root, () => {})), /EACCES/)
+  assert.throws(() => withUnreadable(".", () => surveyData(root, () => {})), /EACCES/)
+})
+
+test("폴더가 열거 직전이나 직후에 링크로 바뀌면 바깥 항목을 읽지 않고 정상 가지는 유지한다", () => {
+  for (const when of ["stat", "names", "children"]) {
+    const box = new Sandbox()
+    const root = box.home
+    const dir = join(root, "swap")
+    const outside = join(box.root, "outside")
+    write(join(dir, "inside"))
+    write(join(outside, "outside-only"))
+    const good = write(join(root, "good"))
+    const lines: string[] = []
+    const visited: string[] = []
+    const swap = () => {
+      renameSync(dir, join(box.root, "old"))
+      symlinkSync(outside, dir)
+    }
+    const initial = process.cwd()
+    const { files, directories } = surveyData(root, (l) => lines.push(l), {
+      stat: (p, relative = p) => {
+        visited.push(p)
+        const info = stat(relative)
+        if (p === dir && when === "stat") swap()
+        if (p === join(dir, "inside") && when === "children") swap()
+        return info
+      },
+      names: (p, relative = p) => {
+        if (p === dir && when === "names") swap()
+        return readdirSync(relative)
+      },
+    })
+    assert.equal(process.cwd(), initial)
+    assert.deepEqual(
+      files.map((row) => row.path),
+      [good],
+    )
+    assert.deepEqual(directories, [])
+    assert.ok(!visited.includes(join(dir, "outside-only")))
+    assert.ok(lines.some((line) => line.includes(dir) && line.includes("미확인")))
+  }
 })
