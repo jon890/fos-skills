@@ -7,11 +7,11 @@ import type { Snapshot, History, RequestStore } from "./fallback-request.ts"
 export const completion = "orch-review-completion"
 type Target = { repoId: number; pr: number; head: string }
 type Check = Target & { name: string; app: number; generation: number; status: "in_progress" | "failure" | "success" }
-type Source = { s: Snapshot; store: RequestStore; history: History; draft: boolean }
+type Source = { s: Snapshot; store: RequestStore; history: History; draft: boolean; rules: () => Pick<Proofs, "repoId" | "app" | "required"> }
 type Read = () => Source
 type Route = "ready" | "queue" | "direct" | "batch"
 
-function review(source: Source, trust: ReviewTrust, target: Target, final: boolean): Check["status"] {
+function review(source: Source, trust: ReviewTrust, target: Check, final: boolean): Check["status"] {
   const { s, history, store } = source
   const { pr, evidence } = s.input
   if (!isDeepStrictEqual(trust, s.input.trust) || target.repoId !== trust.repoId || target.pr !== pr.number || target.head !== pr.head) return "failure"
@@ -25,7 +25,26 @@ function review(source: Source, trust: ReviewTrust, target: Target, final: boole
   if (fallback && original.published.requestId === undefined && verifyPublish(s.input).status === "warning" && judgePublishProof(pr, trust, evidence).status === "unlinked") return "in_progress"
   const linked = fallback ? store.linkedEvidence(s, history) : evidence
   if ("status" in linked || (!fallback && verifyPublish(s.input).status === "failed")) return "failure"
-  const result = final ? judgeFallbackReview(pr, trust, linked) : judgePublishProof(pr, trust, linked)
+  // 필수 검사 목록은 보고와 머지 직전에 조회한다. 리뷰 검사 자체는 발행 앱과 세대로 따로 확인한다.
+  const rules = final ? source.rules() : null
+  if (
+    final &&
+    (!rules ||
+      rules.repoId !== target.repoId ||
+      rules.app !== target.app ||
+      !Array.isArray(rules.required) ||
+      !rules.required.includes(completion) ||
+      !trust.required.every((name) => rules.required.includes(name)))
+  )
+    return "failure"
+  const result = rules
+    ? judgeFallbackReview(
+        pr,
+        trust,
+        linked,
+        rules.required.filter((name) => name !== completion),
+      )
+    : judgePublishProof(pr, trust, linked)
   return result.status === "passed" ? "success" : result.status === "pending" ? "in_progress" : "failure"
 }
 

@@ -9,7 +9,7 @@ const routes = ["ready", "queue", "direct", "batch"] as const
 
 function fixture(x = confirmed()) {
   const gate = new CompletionCheck(trust, app, x.scope.pr)
-  const source = { ...x, draft: false }
+  const source = { ...x, draft: false, rules: () => ({ ...proof }) }
   const read = () => source
   const refresh = () => gate.finish(gate.begin(x.scope.head), read)!
   const check = refresh()
@@ -251,4 +251,26 @@ test("복원 뒤 같은 커밋의 발송 기록을 유지하고 다시 전환해
   assert.equal(repo.publish(retry.s), null)
   assert.ok(repo.publish(fresh.s))
   assert.equal(repo.publish(fresh.s), null)
+})
+
+test("저장소가 추가한 필수 검사를 직전에 읽어 누락과 조회 실패를 막고 성공하면 각 경로를 연다", () => {
+  for (const x of [fixture(), fixture(normal())]) {
+    const rules = { ...proof, required: ["CI", "integration", completion] }
+    assert.ok(transition(trust, app, "dual", "replacement", rules))
+    x.source.rules = () => rules
+    for (const route of routes) x.run(route)
+    assert.deepEqual(x.calls, [])
+    x.e.requiredChecks.push({ name: "integration", head: x.scope.head, conclusion: "SUCCESS" })
+    x.source.rules = () => {
+      throw new Error("필수 검사 조회 실패")
+    }
+    for (const route of routes) x.run(route)
+    assert.deepEqual(x.calls, [])
+    x.source.rules = () => rules
+    for (const route of routes) x.run(route)
+    assert.deepEqual(
+      x.calls,
+      routes.map(() => [x.scope.head]),
+    )
+  }
 })
