@@ -793,7 +793,7 @@ test("같은 출처의 실패는 한 번만 표시하고 이전 시각과 대상
             : q.part === "results"
               ? { sources: {}, history: [] }
               : {
-                  sources: {},
+                  sources: broken ? { 작업: "활동 조회 누락", 질문: "활동 조회 누락" } : {},
                   history: broken ? [] : [{ title: "이전 PR", label: "PR", tone: "neutral" }],
                   attention: [],
                   cards: [],
@@ -816,6 +816,7 @@ test("같은 출처의 실패는 한 번만 표시하고 이전 시각과 대상
     await view.press({ text: "새로고침" })
     const tree = JSON.stringify(view.tree())
     assert.equal(tree.split("작업자 소속을").length, 2)
+    assert.doesNotMatch(tree, /활동 조회 누락|일부 자료|마지막 성공 기록 없음/)
     assert.ok(tree.includes("가 · GitHub에 다시 로그인하세요") && !tree.includes("마지막 성공") && !tree.includes("이전 PR"))
     await view.press({ text: "조회 상세 보기" })
     assert.ok(JSON.stringify(view.tree()).includes("마지막 성공"))

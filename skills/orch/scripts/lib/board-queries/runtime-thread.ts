@@ -204,8 +204,9 @@ export async function panelView(target: Target & { owner?: string }, now = Date.
   })
   if (!sources.작업 && view?.state === "partial") sources.작업 = view.message
   // 작업과 질문의 접근 제한 표시는 유지하고 화면에서는 같은 누락을 한 번만 설명한다.
-  if (gaps.length && !source.partial && view?.state === "partial" && observed.partial && !cloud.error) sources.작업 = "활동 조회 누락"
-  if (gaps.length && !source.partial && observed.partial && sources.질문) sources.질문 = "활동 조회 누락"
+  if (source.partial) gaps.push({ run: "", cause: "ownership" })
+  if (view?.state === "partial" && (source.partial || observed.partial || cloud.error)) sources.작업 = "활동 조회 누락"
+  if (gaps.length && (source.partial || observed.partial || observed.limited) && sources.질문) sources.질문 = "활동 조회 누락"
   const show = display(target)
   const liveById = new Map(view?.data.map((item) => [item.id, item]))
   const projected = source.items.map((item) => cardData(item, show, liveById.get(show(item.id))))

@@ -302,8 +302,8 @@ test("작업자 소속을 확인하지 못하면 작업과 질문을 모두 제�
     view.gaps?.map((g) => g.cause),
     ["membership", "pulls"],
   )
-  assert.ok(view.sources.작업)
-  assert.ok(view.sources.질문)
+  assert.equal(view.sources.작업, "활동 조회 누락")
+  assert.equal(view.sources.질문, "활동 조회 누락")
   assert.equal(view.cards![0].title, "신청")
   assert.deepEqual(view.attention, [])
 })

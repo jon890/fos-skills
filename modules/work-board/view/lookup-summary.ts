@@ -3,6 +3,7 @@ import { mergeVerdict, fixState } from "../pulls.ts"
 // 조회 세대와 대상 버전이 일치하는 응답만 호출자가 넘긴다. 과거 자료는 실행 근거로 돌려주지 않는다.
 const failures = {
   workers: ["workers", "작업자 목록을 읽지 못해 작업자와 질문을 확인하지 못했습니다"],
+  ownership: ["workers", "공유 보드에서 저장소를 확인할 수 없는 작업과 관련 질문은 제외했습니다"],
   membership: ["workers", "작업자 소속을 확인하지 못해 작업과 질문이 일부 빠질 수 있습니다"],
   questions: ["questions", "질문을 모두 확인하지 못했습니다"],
   history: ["questions", "조회 한도보다 오래된 질문은 확인하지 못했습니다"],
