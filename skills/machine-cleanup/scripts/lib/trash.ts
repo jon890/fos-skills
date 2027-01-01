@@ -6,7 +6,9 @@ const MAX_PATH_BYTES = 64 * 1024
 const MAX_FILES = 128
 
 function measure(paths: string[]): string | null {
-  const result = runText(["du", "-sk", ...paths], { timeoutSec: 600, closeStdin: true })
+  // macOS du는 C 로캘에서 한글을 ?로 바꾼다. LANG보다 우선하는 LC_ALL을 이 호출에만 지정한다.
+  const env = { ...process.env, LC_ALL: process.platform === "darwin" ? "en_US.UTF-8" : "C.UTF-8" }
+  const result = runText(["du", "-sk", ...paths], { env, timeoutSec: 600, closeStdin: true })
   return result.failure || result.code !== 0 || result.stderr ? null : result.stdout
 }
 
