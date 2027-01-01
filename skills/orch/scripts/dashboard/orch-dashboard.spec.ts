@@ -397,7 +397,7 @@ class Element {
   }
 }
 
-test("문구가 같은 별도 요청을 모두 보여 주고 처음 펼친 작업을 수동으로 접거나 열면 갱신 뒤에도 상태를 유지하고 활동 배지는 만료된다", async () => {
+test("검색과 접힘에도 전체 건수를 유지하고 빈 보드는 0건으로 표시하며 요청과 활동 배지를 갱신한다", async () => {
   const port = await freePort()
   const server = start(port)
   await server.ready
@@ -407,6 +407,7 @@ test("문구가 같은 별도 요청을 모두 보여 주고 처음 펼친 작�
   const root = new Element("section")
   let expire: (() => void) | undefined
   let mode: "working" | "answering" | "error" = "working"
+  let empty = false
   let defer = false
   const queued = Promise.withResolvers<Response>()
   const calls: string[] = []
@@ -422,7 +423,8 @@ test("문구가 같은 별도 요청을 모두 보여 주고 처음 펼친 작�
     working: activity === "working",
   })
   const sample = (key: string, activity?: "working" | "answering") => [
-    item(key, activity),
+    { ...item(key, activity), wait: ["공통 사유"] },
+    { ...item(key), id: "extra", title: "발송 준비", status: "진행 중" },
     ...["decide", "wait", "done"].map((status) => ({
       ...item(key),
       id: status,
@@ -460,7 +462,7 @@ test("문구가 같은 별도 요청을 모두 보여 주고 처음 펼친 작�
       calls.push(key + "/" + part)
       if (part === "board" && key === "orders") {
         if (defer) return queued.promise
-        return Response.json({ ...query, state: mode === "error" ? "error" : "ok", data: sample(key, mode === "error" ? undefined : mode) })
+        return Response.json({ ...query, state: mode === "error" ? "error" : "ok", data: empty ? [] : sample(key, mode === "error" ? undefined : mode) })
       }
       const notices = key === "orders" ? [blocker] : []
       return Response.json({ ...query, state: "ok", data: part === "board" ? sample(key) : part === "live" ? { questions: notices, workers: [] } : part === "approvals" ? notices : [] })
@@ -487,6 +489,20 @@ test("문구가 같은 별도 요청을 모두 보여 주고 처음 펼친 작�
     assert.equal(group.open, true)
     assert.match(css, new RegExp(`data-tone="${status}"\\] \\{ --board-tone:var\\(--${color}\\)`))
   }
+  const totals = () => root.find("p").find((node) => node.attributes.get("role") === "status")!.text
+  assert.match(totals(), /전체 진행 중 2건 · 대기 1건/)
+  const doing = () => root.find("details").find((node) => node.dataset.fold === "doing")!
+  doing().open = false
+  const search = root.find("input")[0] as Element & { value: string; oninput: () => void }
+  search.value = "발송"
+  search.oninput()
+  assert.equal(doing().open, false)
+  assert.equal(doing().find("summary")[0].text, "▶ 진행 중 · 1")
+  assert.match(totals(), /전체 진행 중 2건 · 대기 1건/)
+  search.value = ""
+  search.oninput()
+  assert.equal(doing().find("summary")[0].text, "▶ 진행 중 · 2")
+  doing().open = true
   const workingTitle = card().find("summary")[0].text
   assert.equal(workingTitle, "주문 취소 기록 표시 작업 중")
   assert.equal(card().find("summary")[0].find("span")[0].attributes.get("data-tone"), "wait")
@@ -502,7 +518,7 @@ test("문구가 같은 별도 요청을 모두 보여 주고 처음 펼친 작�
     .find("li")
     .concat(card().find("p"))
     .map((row) => row.text)
-  assert.deepEqual(answering, ["▶ 1. 취소 내역 확인 답 기다림", "현재 담당", "예시 담당 · 구현 답 기다림"])
+  assert.deepEqual(answering, ["▶ 1. 취소 내역 확인 답 기다림", "대기 공통 사유", "현재 담당", "예시 담당 · 구현 답 기다림"])
   assert.equal(card().find("summary")[0].text, "주문 취소 기록 표시")
   assert.ok(expire)
   const beforeExpiry = calls.length
@@ -519,6 +535,11 @@ test("문구가 같은 별도 요청을 모두 보여 주고 처음 펼친 작�
   assert.match(card().text, /예시 담당 · 구현 · 배정됨/)
   assert.match(root.text, /읽지 못했어요/)
 
+  empty = true
+  mode = "working"
+  await board.refresh()
+  assert.match(totals(), /전체 진행 중 0건 · 대기 0건/)
+  assert.equal(doing(), undefined)
   defer = true
   const refreshing = board.refresh()
   await new Promise((resolve) => setImmediate(resolve))
