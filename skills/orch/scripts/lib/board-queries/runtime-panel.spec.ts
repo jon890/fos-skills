@@ -1,4 +1,5 @@
 import { withOutside } from "../github/outside.ts"
+import { scheduleParts, scheduleDetail, updateSchedules, visibleSchedules, scheduleDays, scheduleSoon } from "../../../../../modules/work-board/view/schedules.ts"
 import assert from "node:assert/strict"
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -144,11 +145,41 @@ test("기존 창처럼 승인과 겹치는 직접 단계는 한 번만 보이고
     reviewDecision: "APPROVED",
     commits: { nodes: [{ commit: { statusCheckRollup: null } }] },
   }))
+  const next = Date.parse("2026-01-04T00:15:00Z")
+  const reservation = {
+    id: "active",
+    name: "정산",
+    enabled: true,
+    workspaceMode: "existing",
+    workspaceId: "here",
+    executionTargetType: "local",
+    nextRunAt: next,
+    rrule: "*/15 * * * *",
+    timezone: "Asia/Seoul",
+    prompt: "정산 점검\n전문 확인",
+  }
   let waiting = false
   const runView = () =>
     withRun(
       repoGit((args) => {
         if (args[0] === "git") return ok(args.includes("get-url") ? url + ".git" : "")
+        if (args[1] === "automations") {
+          assert.deepEqual(args, ["orca", "automations", "list", "--json"])
+          return ok({
+            ok: true,
+            result: {
+              automations: [
+                reservation,
+                ...[{ workspaceId: "other" }, { enabled: false }, { nextRunAt: next - 3600000 }, { executionTargetType: "remote" }, { workspaceMode: "new-per-run" }].map((extra, i) => ({
+                  ...reservation,
+                  id: String(i),
+                  prompt: "제외할 예약",
+                  ...extra,
+                })),
+              ],
+            },
+          })
+        }
         if (args.includes("worker-list")) return ok({ workers: [{ ...worker, dispatchId: "ctx_other", agentTerminalHandle: "term_other", resource: { worktreeId: "b::" + other } }, worker] })
         if (args.includes("inbox"))
           return ok({
@@ -161,7 +192,7 @@ test("기존 창처럼 승인과 겹치는 직접 단계는 한 번만 보이고
           })
         return ok({ data: { repository: { url, pullRequests: { nodes, pageInfo: { hasNextPage: false } } } } })
       }),
-      () => panelView({ root, runs: [run] }, Date.parse("2026-01-04T00:00:00Z"), { enabled: true, running: true, prs: {}, activePrs: [8], error: null }),
+      () => panelView({ root, runs: [run], workspaceId: "here" }, Date.parse("2026-01-04T00:00:00Z"), { enabled: true, running: true, prs: {}, activePrs: [8], error: null }),
     )
   const saved = savedView({ root, runs: [run] })
   assert.deepEqual(
@@ -173,6 +204,32 @@ test("기존 창처럼 승인과 겹치는 직접 단계는 한 번만 보이고
   assert.equal(login.gaps?.find((g) => g.cause === "pulls")?.userAction, "login")
   const view = await runView()
   assert.equal(saved.fingerprint, view.fingerprint)
+  await t.test("현재 공간의 활성 예약만 표시하고 Claude 세션 예약과 날짜, 남은 시간, 전문이 일치한다", () => {
+    assert.deepEqual(
+      view.schedules?.map((r) => r.prompt),
+      [reservation.prompt],
+    )
+    const now = next - 900000
+    const claude = updateSchedules(
+      [],
+      { tool: "CronCreate", cron: reservation.rrule, prompt: reservation.prompt, recurring: true },
+      { result: { id: "session", recurring: true, nextFireAt: next, humanSchedule: "15분마다" } },
+      now,
+    )
+    const summary = (rows) =>
+      scheduleDays(visibleSchedules(rows, now), now).map((day) => [
+        day.name,
+        day.rows.map((row) => {
+          const { time, title, detail, left } = scheduleParts(row, now)
+          return [time, title, detail, left, scheduleSoon(row, now), scheduleDetail(row).at(-1)]
+        }),
+      ])
+    assert.deepEqual(summary(view.schedules), summary(claude))
+    assert.deepEqual(scheduleDetail(view.schedules![0]), ["반복 · */15 * * * * · Asia/Seoul", reservation.prompt])
+    assert.deepEqual(visibleSchedules(view.schedules, next), [])
+    assert.equal(saved.schedules, undefined)
+    assert.doesNotMatch(JSON.stringify(view), /제외할 예약/)
+  })
   const cards = sortBoardItems(view.cards!)
   const detail = (card) => [card.progress, ...card.parts.map((p) => p.text)].join("\n")
   assert.doesNotMatch(JSON.stringify(view), /다른 곳의 질문/)
@@ -181,13 +238,14 @@ test("기존 창처럼 승인과 겹치는 직접 단계는 한 번만 보이고
     ["작업 · 작업 중", "합치기 · 작업 중", "나중", "조건 선택", "계정 연결", "끝"],
   )
   assert.deepEqual(
-    view.history.map((row) => row.title),
+    view.pulls!.map((row) => row.title),
     ["#7 검사", "#8 검사", "#9 검사"],
   )
   assert.deepEqual(
     view.attention.map((row) => row.title.slice(0, 5)),
     ["공지 검토", "조건 선택", "계정 연결", "막힌 PR"],
   )
+  assert.deepEqual(view.history, [])
   assert.equal(view.attention[0].approval?.preview.canApprove, false)
   assert.ok(view.attention[0].approval?.refusal)
   assert.ok(view.attention.slice(1).every((row) => !row.approval))
@@ -227,7 +285,7 @@ test("기존 창처럼 승인과 겹치는 직접 단계는 한 번만 보이고
   writeFileSync(file, JSON.stringify({ items }))
   const partial = await runView()
   assert.ok(partial.cards?.some((row) => row.title === "작업" && !row.working))
-  assert.ok(partial.history.some((row) => row.title === "#7 검사"))
+  assert.ok(partial.pulls!.some((row) => row.title === "#7 검사"))
   assert.match(partial.sources.승인 ?? "", /형식/)
   const progressItem = { ...items[0], details: ["1. 기능 implementation"], next: ["✓ 2. 배포 확인"] }
   writeFileSync(file, JSON.stringify({ items: [progressItem] }))
@@ -236,7 +294,7 @@ test("기존 창처럼 승인과 겹치는 직접 단계는 한 번만 보이고
   assert.match(detail((await runView()).cards![0]), /^1\/2\n/)
   writeFileSync(file, "{")
   const broken = await runView()
-  assert.ok(broken.history.some((row) => row.title === "#7 검사"))
+  assert.ok(broken.pulls!.some((row) => row.title === "#7 검사"))
   assert.ok(broken.sources.작업)
 })
 

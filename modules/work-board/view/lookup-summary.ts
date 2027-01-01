@@ -100,6 +100,10 @@ export function pullFailure(message: string): LookupGap {
   return { run: "", cause: "pulls", retry: "scheduled", ...(login ? { userAction: "login" as const } : {}), ...(/^(?:timeout|timed out)$/i.test(message) ? { diagnosis: "timeout" as const } : {}) }
 }
 
+export function failedCheck(pr: Parameters<typeof mergeVerdict>[0], clouds: Parameters<typeof fixState>[1]) {
+  return !!mergeVerdict(pr).failed.length && fixState(pr, clouds) !== "fixing"
+}
+
 export function visiblePullCounts(prs: readonly Parameters<typeof mergeVerdict>[0][], clouds: Parameters<typeof fixState>[1], limited: boolean) {
-  return pullCounts(prs.length, prs.filter((pr) => mergeVerdict(pr).failed.length && fixState(pr, clouds) !== "fixing").length, limited)
+  return pullCounts(prs.length, prs.filter((pr) => failedCheck(pr, clouds)).length, limited)
 }

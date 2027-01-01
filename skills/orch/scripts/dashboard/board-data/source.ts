@@ -1,3 +1,4 @@
+import { unmappedWorkers } from "../../../../../modules/work-board/workers.ts"
 import { realpathSync } from "node:fs"
 import { join, sep } from "node:path"
 import { parentPort, workerData } from "node:worker_threads"
@@ -6,7 +7,7 @@ import { byPriority, sortBoardItems } from "../../../../../modules/work-board/pr
 import { itemProgress, prRowsAfter, parseStep, stepRows, waitReasons } from "../../../../../modules/work-board/wait-reasons.ts"
 import { manualDecisions, userSteps } from "../../../../../modules/work-board/attention.ts"
 import { withGitExec } from "../../../../../modules/kit/git-exec.ts"
-import { boardActivity } from "../../../../../modules/work-board/activity.ts"
+import { boardActivity, independentActivity } from "../../../../../modules/work-board/activity.ts"
 import { rowViews, liveRowText, prRowsOf } from "../../../../../modules/work-board/pr-rows.ts"
 import { readBoard } from "../../../../../modules/work-board/store.ts"
 import { boardOwner, boardPath, approvalRoot } from "../../lib/board/board-file.ts"
@@ -133,7 +134,7 @@ function activityLabel(value: { working: boolean; answering: boolean } | undefin
 export async function boardView(
   target: Target,
   source: ReturnType<typeof board>,
-  panel?: { activePrs: number[]; live: Awaited<ReturnType<typeof activity>>; cloud: ReturnType<typeof clouds>; now: number },
+  panel?: { loose?: { name: string; working: boolean; answering: boolean }[]; activePrs: number[]; live: Awaited<ReturnType<typeof activity>>; cloud: ReturnType<typeof clouds>; now: number },
 ) {
   const { root } = target
   const { items, owner } = source
@@ -171,6 +172,14 @@ export async function boardView(
     }
   }
   const input = { workers: active, answering, gateWaits, terminals: [], now: panel?.now ?? Date.now() }
+  if (panel?.loose && !source.partial) {
+    const loose = unmappedWorkers(items, active)
+    const activity = independentActivity(loose, input)
+    for (const [index, worker] of loose.entries()) {
+      const state = activity[index]
+      panel.loose.push({ name: show(worker.worktree) || "담당자", working: !!state?.working, answering: !!state?.answering })
+    }
+  }
   return result(
     sortBoardItems(
       items.map((item) => {
@@ -197,7 +206,12 @@ export async function boardView(
           const activity = activityLabel(view.rows.get(row.id))
           return activity && prs.includes(number) && prRows.filter((other) => other.open && other.prs.includes(number)).length === 1 ? [{ number, activity }] : []
         })
-        const lines = steps.map((row, index) => ({ text: show(row.text), state: row.state, activity: activityLabel(view.steps.get(index)) }))
+        const lines = steps.map((row, index) => ({
+          text: show(row.text),
+          state: row.state,
+          activity: activityLabel(view.steps.get(index)),
+          ...(panel && view.steps.get(index)?.answering ? { answering: true } : {}),
+        }))
         if (panel) {
           const planned = rowViews(item).map((line) => {
             if (line.kind === "merged-group") return { text: show(line.text), state: "done", activity: undefined }
@@ -207,6 +221,7 @@ export async function boardView(
               text: show(liveRowText(row, activeRow)),
               state: row.status === "머지됨" ? "done" : row.status === "차례 전" ? "todo" : "now",
               activity: activityLabel(activeRow),
+              ...(activeRow?.answering ? { answering: true } : {}),
             }
           })
           lines.splice(prRowsAfter(steps) + 1, 0, ...planned)

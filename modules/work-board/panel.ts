@@ -8,6 +8,7 @@ export type Line = {
   card?: Question
   approval?: ApprovalView
   url?: string
+  decisionId?: string
   blocked?: boolean
   retry?: string
   item?: string
@@ -19,9 +20,13 @@ export type Results = {
   history: Line[]
   sources: Record<string, string | null>
 }
+export type OpenPull = Line & { number: number; failedCheck?: boolean; author: string; pending: number; status: import("./view/sections.ts").Status }
 export type BoardView = Results & {
   gaps?: import("./view/index.ts").LookupGap[]
-  pullCounts?: { open: string; failed: string }
+  loose?: { name: string; working: boolean; answering: boolean }[]
+  cloud?: { counts: string[]; rows: Line[] }
+  pulls?: OpenPull[]
+  schedules?: (import("../../types/index.d.ts").BoardSchedule & { source?: "orca"; timezone?: string })[]
   attention: Line[]
   cards?: import("./view/index.ts").CardData[]
   fingerprint?: string

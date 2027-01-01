@@ -1,4 +1,4 @@
-import { title, items } from "./first-view-data.ts"
+import { title, items, waitingStep } from "./first-view-data.ts"
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { byKey, elements, liveRun, paneHarness, textOf } from "./pane-harness.ts"
@@ -134,4 +134,18 @@ test("오래 막힌 PR은 마지막 변경 일수와 검증한 원본 링크를 
   const other = byKey(await pane.render(), "blocked-1")
   assert.match(textOf(other), /#12 주문 12/)
   assert.equal(other?.props.href, undefined)
+})
+
+test("진행 항목의 대기 조건은 읽을 수 있는 글로 보이고 실제 질문이 없으면 답 기다림으로 표시하지 않는다", async () => {
+  const pane = await paneHarness({ files: { [file]: JSON.stringify({ items: [waitingStep] }) } })
+  await pane.open()
+  const first = await pane.render()
+  const item = (tree) => textOf(byKey(tree, "item-waiting-step"))
+  assert.match(item(first), /대기 조건 · 사용자 검토/)
+  assert.doesNotMatch(item(first), /\[wait:|답 기다림|작업 중/)
+  press(first, "fold-waiting-step-detail")
+  press(await pane.render(), "fold-waiting-step-todo")
+  const detail = item(await pane.render())
+  assert.match(detail, /대기 조건 · 사용자 검토/)
+  assert.doesNotMatch(detail, /\[wait:|\[auto\]/)
 })

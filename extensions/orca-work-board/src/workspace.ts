@@ -34,14 +34,19 @@ export function workspaceMonitor(context: () => Promise<Context>, list: () => Pr
     if (!active || !next?.workspaceId || next.workspaceId !== active.id) invalidate()
   }
 
-  async function inspect() {
+  async function inspect(onChanged?: () => void) {
     const before = revision
     try {
       const id = (await context())?.workspaceId || null
       const root = id ? workspaceRoot(id, await list()) : null
-      if (before !== revision) return
+      // 처음 읽는 중에는 아직 active가 없어 focus가 패널에 갱신을 알리지 못한다.
+      if (before !== revision) {
+        onChanged?.()
+        return
+      }
       if (active && (active.id !== id || active.root !== root)) {
         invalidate()
+        onChanged?.()
         return
       }
       active ??= { id, root, generation: randomUUID() }

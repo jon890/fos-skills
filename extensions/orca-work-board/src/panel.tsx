@@ -2,7 +2,10 @@ import { atom, read, set, Stack, Row, Link, Code, Text, Heading, Button, Textare
 import { boardWindow, type Choice, type Question, type SelectionError } from "../../../modules/work-board/selection.ts"
 import type { ApprovalView, Decision, Proof, Action, Outcome, BoardView, Results, Line, Ref } from "../../../modules/work-board/panel.ts"
 
-import { boardCards, lookupWindow, type LookupRow } from "../../../modules/work-board/view/index.ts"
+import { createMotion } from "../../../modules/work-board/view/activity-frame.ts"
+import { cardSections, pullSection, pullCounts, progressTotals } from "../../../modules/work-board/view/sections.ts"
+import { scheduleDays, visibleSchedules, sortSchedules, scheduleParts, scheduleDetail, scheduleSoon } from "../../../modules/work-board/view/schedules.ts"
+import { boardCards, lookupWindow, lookupCounts, type LookupRow, progressBar } from "../../../modules/work-board/view/index.ts"
 import { approvalLines, comparisonText, reportRows, summary } from "../../../modules/work-board/view/report.ts"
 declare const BOARD_VERSION: string
 let workspace: string | null = null
@@ -440,7 +443,27 @@ function approvalControls(board: ReturnType<typeof boardWindow<BoardView>>, sign
   }
 }
 
+let motion: ReturnType<typeof createMotion>
+let visible: PanelContext["visible"]
+let reduced = false
+let authors = new Map<string, string>()
+const tick = atom(0)
+
 export function setup(ctx: PanelContext) {
+  visible = ctx.visible
+  reduced = false
+  authors = new Map()
+  const clock = createMotion(
+    (ms, callback) => {
+      const id = setTimeout(callback, ms)
+      return () => clearTimeout(id)
+    },
+    () => {
+      if (!ctx.signal.aborted && read(ctx.visible)) set(tick, read(tick) + 1)
+      else clock.stop()
+    },
+  )
+  motion = clock
   const board = boardWindow<BoardView>()
   workspace = null
   panes = new Map()
@@ -502,7 +525,7 @@ export function setup(ctx: PanelContext) {
           if (signal.aborted) throw new Error()
           if (answer.ok && command.part === "list" && !cursor) workspace = answer.generation ?? null
           if (!answer.ok) {
-            if (answer.kind === "changed" && cursor) break
+            if (answer.kind === "changed" && (cursor || command.part === "list")) break
             return answer
           }
           if (!answer.version || (version !== null && answer.version !== version) || (answer.next && seen.has(answer.next))) break
@@ -593,7 +616,7 @@ export function setup(ctx: PanelContext) {
         gaps.map((g) => ({ ...g, retry: g.retry ?? "scheduled" })),
         Date.now(),
         {
-          pulls: data.history.map((row) => row.title),
+          pulls: (data.pulls ?? []).map((row) => row.title),
           questions: data.attention.filter((row) => row.card).map((row) => row.title),
           workers: data.cards?.flatMap((card) => card.parts.filter((p) => p.kind === "worker" && p.group === "now").map((p) => p.text)) ?? [],
         },
@@ -634,6 +657,7 @@ export function setup(ctx: PanelContext) {
   ctx.signal.addEventListener(
     "abort",
     () => {
+      clock.stop()
       clearTimeout(timer)
       current?.abort()
       approvals.reset()
@@ -651,7 +675,7 @@ function documentText(row: Line) {
 }
 
 function reportLines(view: Rendered) {
-  return [...view.history, ...view.attention]
+  return [...view.history, ...view.attention, ...(view.cloud?.rows ?? []), ...(view.pulls ?? [])]
 }
 
 function sameLine(a: Line, b: Line) {
@@ -714,7 +738,7 @@ function content(view: Rendered, selected: Choice) {
   const open = panes.get(name) ?? new Set<string>()
   panes.set(name, open)
   const cards = boardCards(view.cards ?? [], open, view.causes ?? [])
-  if (!view.sources.작업 && !view.saved) for (const key of open) if (key.includes(":") && !cards.valid.has(key)) open.delete(key)
+
   function button(key: string, text: string) {
     return (
       <Button
@@ -731,6 +755,7 @@ function content(view: Rendered, selected: Choice) {
       </Button>
     )
   }
+  const badge = () => (frame ? <Text tone="accent">{frame}</Text> : null)
   function card(c: (typeof cards.doing)[number]) {
     const detail = c.hasDetails && c.status !== "decide" ? button(c.toggle, c.expanded ? "접기" : "자세히") : null
     return (
@@ -739,11 +764,13 @@ function content(view: Rendered, selected: Choice) {
           <Text tone={c.tone} weight={c.mutedTitle ? "regular" : "semibold"} muted={c.mutedTitle}>
             {c.mark + " " + c.title}
           </Text>
+          {c.places.item === "title" ? badge() : null}
           <Row gap="sm" wrap>
             {c.showBar ? <Text tone={c.tone}>{c.bar || c.progress}</Text> : null}
             {c.foldedProgress ? <Text tone={c.tone}>{c.foldedProgress}</Text> : null}
             {detail}
-            {c.workingText ? <Text tone="accent">{"● " + c.workingText}</Text> : null}
+            {c.places.item === "bar" ? badge() : null}
+            {c.answering ? <Text tone="accent">답 기다림</Text> : null}
           </Row>
           {c.currentLine ? <Text weight="semibold">{c.currentLine}</Text> : null}
           {c.status !== "doing" && c.summary ? <Text weight="semibold">{c.status === "decide" ? summary(c.summary) : c.summary}</Text> : null}
@@ -753,9 +780,17 @@ function content(view: Rendered, selected: Choice) {
             ) : (
               <Row key={String(i)} gap="xs">
                 {r.mark ? <Text tone={c.tone}>{"　".repeat(r.depth - 1) + r.mark}</Text> : null}
-                <Text weight={r.bold ? "semibold" : "regular"} muted={c.status === "done"}>
-                  {r.body ?? r.text}
-                </Text>
+                <Stack gap="xs">
+                  {r.url ? (
+                    <Link href={r.url}>{r.text}</Link>
+                  ) : (
+                    <Text weight={r.bold ? "semibold" : "regular"} muted={c.status === "done"}>
+                      {r.body ?? r.text}
+                    </Text>
+                  )}
+                  {c.places.rows[i]?.working ? badge() : null}
+                  {c.places.rows[i]?.answering ? <Text muted>답 기다림</Text> : null}
+                </Stack>
               </Row>
             ),
           )}
@@ -766,8 +801,6 @@ function content(view: Rendered, selected: Choice) {
   const attention = view.attention.filter((r) => (r.approval || r.label !== "결정 필요") && !r.blocked).sort((a, b) => Number(!!b.approval) - Number(!!a.approval))
   const decisions = view.attention.filter((r) => r.label === "결정 필요" && !r.approval)
   const blocked = view.attention.filter((r) => r.blocked)
-  const count = cards.wait.length + cards.causes.length
-  const history = view.history
   const missing = (section: LookupRow["section"]) =>
     view.missing
       ?.filter((r) => r.section === section)
@@ -790,7 +823,34 @@ function content(view: Rendered, selected: Choice) {
   const sync = view.results.sync?.line
   const syncKey = "sync-" + view.results.sync?.startedAt
   for (const key of open) if (key.startsWith("sync-") && (!sync?.detail || key !== syncKey)) open.delete(key)
-  const decisionsCount = decisions.length || (!view.saved && !view.sources.승인 ? 0 : cards.decide.length)
+  const sections = cardSections(
+    cards,
+    view.saved || (view.sources.승인 && !decisions.length) ? null : decisions.map((row, i) => ({ id: row.decisionId ?? row.card?.id ?? String(i), row })),
+    view.history.length,
+  )
+  const totals = progressTotals(cards.doing.map((c) => c.progress))
+  const loose = view.loose ?? []
+  const cloud = view.cloud
+  const prs = pullSection(view.pulls ?? [], (pr) => pr.status, authors.get(name) ?? "", open.has("prs"))
+  const incomplete = view.gaps?.some((g) => g.cause === "pulls" || g.cause === "pullLimit") ?? false
+  const counts = lookupCounts(prs.total, prs.filtered.filter((pr) => pr.failedCheck).length, incomplete)
+  if (!view.saved && !view.sources.PR) authors.set(name, prs.author)
+  const now = Date.now()
+  const schedules = sortSchedules(visibleSchedules(view.schedules ?? [], now))
+  for (const row of schedules) cards.valid.add("schedule:" + row.id)
+  if (!view.saved && !view.sources.작업) {
+    if (!loose.length) open.delete("loose")
+    if (!cloud?.rows.length && !view.sources.클라우드) open.delete("cloud")
+    if (!prs.all.length && !view.sources.PR) open.delete("prs")
+  }
+  if (!view.sources.작업 && !view.saved)
+    for (const key of open) {
+      if (key.startsWith("schedule:") && !view.schedules) continue
+      if (key.includes(":") && !cards.valid.has(key) && !(key.endsWith(":cloud") && view.sources.클라우드)) open.delete(key)
+    }
+  const shown = [...sections.doing, ...sections.wait.rows, ...sections.decide.rows, ...sections.done.rows]
+  const moving = shown.some((c) => c.places.moving) || (open.has("loose") && loose.some((r) => r.working))
+  const frame = motion.update({ visible: read(visible), moving, interactive: true, reducedMotion: reduced })
   return (
     <Stack gap="sm">
       {sync ? (
@@ -843,26 +903,107 @@ function content(view: Rendered, selected: Choice) {
       {blocked.slice(0, 1).map(line)}
       {blocked.length > 1 ? button("blocked", open.has("blocked") ? "나머지 막힘 접기" : "막힌 PR 더 보기") : null}
       {open.has("blocked") ? blocked.slice(1).map(line) : null}
+      <Text muted>
+        {[
+          "진행 중 " + cards.doing.length,
+          view.pulls && (!view.sources.PR || prs.all.length) ? "열린 PR " + prs.all.length + (incomplete ? "+" : "") : "",
+          cloud ? "클라우드 " + cloud.rows.length : "",
+        ]
+          .filter(Boolean)
+          .join(" · ")}
+      </Text>
+      <Text tone="warning">{"전체 진행률 " + (progressBar(totals.done + "/" + totals.total, 10) ?? "없음") + (totals.missing ? " · 진행률 없는 항목 " + totals.missing : "")}</Text>
       <Heading>진행 중</Heading>
       {cards.doing.length ? cards.doing.map(card) : !view.sources.작업 ? <Text muted>진행 중인 일이 없습니다.</Text> : null}
       {missing("workers")}
-      {count ? button("wait", cards.visible.wait ? "대기 접기" : "대기 보기") : null}
-      {cards.visible.wait
-        ? cards.causes.map((cause, i) => (
-            <Text key={String(i)} weight="semibold">
-              {cause}
-            </Text>
+      {sections.wait.count ? button("wait", cards.visible.wait ? "대기 접기" : "대기 보기") : null}
+      {sections.wait.causes.map((cause, i) => (
+        <Text key={String(i)} weight="semibold">
+          {cause}
+        </Text>
+      ))}
+      {sections.wait.rows.map(card)}
+      {sections.decide.count ? button("decide", cards.visible.decide ? "결정 접기" : "결정 보기") : null}
+      {sections.decide.originals.map(({ row }, i) => line(row, i))}
+      {sections.decide.rows.map(card)}
+      {missing("questions")}
+      {sections.done.count ? button("done", cards.visible.done ? "이력 접기" : "이력 보기") : null}
+      {sections.done.rows.map(card)}
+      {sections.done.showHistory ? view.history.map(line) : null}
+      {loose.length ? button("loose", "미연결 담당 " + loose.length + (open.has("loose") ? " 접기" : " 펼치기")) : null}
+      {open.has("loose")
+        ? loose.map((r, i) => (
+            <Row key={String(i)} gap="xs" wrap>
+              <Text tone="warning">{r.name}</Text>
+              {r.working ? badge() : null}
+              {r.answering ? <Text>답 기다림</Text> : null}
+            </Row>
           ))
         : null}
-      {cards.visible.wait ? cards.wait.map(card) : null}
-      {decisionsCount ? button("decide", cards.visible.decide ? "결정 접기" : "결정 보기") : null}
-      {decisionsCount && cards.visible.decide ? (decisions.length ? decisions.map(line) : cards.decide.map(card)) : null}
-      {missing("questions")}
-      {view.pullCounts ? <Text>{"열린 PR " + view.pullCounts.open + " · 검사 실패 " + view.pullCounts.failed}</Text> : null}
+      {cloud?.rows.length ? (
+        <Stack gap="xs">
+          {button("cloud", open.has("cloud") ? "클라우드 작업 접기" : "클라우드 작업 펼치기")}
+          <Text>{cloud.counts.join(" · ")}</Text>
+          {open.has("cloud") ? cloud.rows.map(line) : null}
+        </Stack>
+      ) : null}
+      {prs.all.length ? (
+        <Stack gap="xs">
+          <Heading>{"열린 PR " + counts.open + (prs.author ? " / " + prs.all.length + (incomplete ? "+" : "") : "") + (counts.failed !== "0" ? " · 검사 실패 " + counts.failed : "")}</Heading>
+          <Select
+            label="작성자"
+            value={prs.author || "*"}
+            options={[{ value: "*", label: "전체" }, ...Array.from(new Set(prs.all.map((p) => p.author).filter(Boolean)), (author) => ({ value: author, label: "@" + author }))]}
+            onChange={(author) => {
+              authors.set(name, author === "*" ? "" : author)
+              set(state, { ...read(state) })
+            }}
+          />
+          {prs.rows.map((p) => (
+            <Card key={String(p.number)}>
+              <Stack gap="xs">
+                <Badge tone={p.tone}>{p.label}</Badge>
+                {p.url ? <Link href={p.url}>{p.title}</Link> : <Text>{p.title}</Text>}
+                {p.author ? <Text muted>{"@" + p.author}</Text> : null}
+                {open.has("prs") ? <Text>{p.detail}</Text> : null}
+              </Stack>
+            </Card>
+          ))}
+          {pullCounts(prs.rest).length && !open.has("prs") ? <Text muted>{pullCounts(prs.rest).join(" · ")}</Text> : null}
+          {button("prs", open.has("prs") ? "열린 PR 접기" : prs.hidden ? "나머지 PR " + prs.hidden + "개" : "PR 자세히")}
+        </Stack>
+      ) : null}
       {missing("pulls")}
-      {history.length || cards.done.length ? button("done", cards.visible.done ? "이력 접기" : "이력 보기") : null}
-      {cards.visible.done ? cards.done.map(card) : null}
-      {cards.visible.done ? history.map(line) : null}
+      {schedules.length ? <Heading>예약</Heading> : null}
+      {scheduleDays(schedules, now).map((day) => (
+        <Stack key={day.name} gap="xs">
+          <Text weight="semibold">{day.name}</Text>
+          {day.rows.map((row) => {
+            const key = "schedule:" + row.id
+            const parts = scheduleParts(row, now)
+            return (
+              <Stack key={key} gap="xs">
+                <Text tone={scheduleSoon(row, now) ? "warning" : "accent"}>{[parts.time, parts.left, parts.repeat].filter(Boolean).join(" · ")}</Text>
+                {button(key, parts.title)}
+                {parts.detail ? <Text>{parts.detail}</Text> : null}
+                {open.has(key) ? <Text>{scheduleDetail(row).join("\n")}</Text> : null}
+              </Stack>
+            )
+          })}
+        </Stack>
+      ))}
+      {!view.saved && !view.schedules && !view.sources.예약 ? <Text muted>예약은 해당 저장소의 작업 공간에서 확인하세요.</Text> : null}
+      {moving ? (
+        <Button
+          variant="ghost"
+          onPress={() => {
+            reduced = !reduced
+            set(state, { ...read(state) })
+          }}
+        >
+          {reduced ? "동작 켜기" : "동작 줄이기"}
+        </Button>
+      ) : null}
       {!view.saved ? <Separator /> : null}
       {!view.saved ? controls.form(selected, view.results) : null}
     </Stack>
@@ -871,6 +1012,8 @@ function content(view: Rendered, selected: Choice) {
 
 export default function Panel() {
   const { choices, selected, error, view, loading } = read(state)
+  read(tick)
+  if (report || !view || !selected || !read(visible)) motion.stop()
   const title = <Heading>{"작업보드 v" + BOARD_VERSION}</Heading>
   if (report && selected && view && !view.saved) {
     const current = report.line

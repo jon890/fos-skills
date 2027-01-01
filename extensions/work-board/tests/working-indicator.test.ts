@@ -1,3 +1,4 @@
+import { cycle } from "./first-view-data.ts"
 import { expect, test } from "claude-code/testing"
 
 const NOW = Date.parse("2026-12-08T11:00:00Z")
@@ -226,7 +227,8 @@ test("세션 시작 훅 없이 연 대화형 보드에서 작업 중 표시가 �
   expect(await waitFor(() => badge("·"), Boolean)).toBeTruthy()
   expect(frames).toHaveLength(1)
   const callsBefore = calls.length
-  const marks = ["✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢", "·"]
+  expect(await badge("●")).toBeFalsy()
+  const marks = cycle.slice(1)
   for (const [i, mark] of marks.entries()) {
     frames[i]()
     expect(await waitFor(() => badge(mark), Boolean)).toBeTruthy()

@@ -151,3 +151,10 @@ export function boardActivity(
     steps: new Map([...byStep].map(([index, step]) => [index, shown(step)])),
   }
 }
+
+// 보드 항목과 연결되지 않은 담당도 같은 질문과 머지 대기 판정을 거친다.
+export function independentActivity(workers: readonly Worker[], input: Parameters<typeof boardActivity>[2]) {
+  const rows = workers.map((worker) => ({ dispatch: worker.id, status: "working", worktree: worker.worktree }))
+  const states = boardActivity(rows, [], input).workers
+  return rows.map((row) => states.get(row))
+}

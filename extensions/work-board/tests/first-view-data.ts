@@ -14,3 +14,7 @@ export const items = [
     ],
   },
 ]
+
+export const cycle = ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢", "·"]
+
+export const waitingStep = { id: "waiting-step", title: "주문 배포", status: "doing", details: ["1. [wait: 사용자 검토] 배포", "2. [auto] 정리"] }

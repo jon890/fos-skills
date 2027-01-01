@@ -53,11 +53,18 @@ export function panelReader(repos: ReturnType<typeof runtimeRepos>, read: Read) 
   }
 }
 
-export function installedPanel(notify: (panel: string) => void, post: (panel: string, proof: Proof) => void, current: () => Promise<boolean> = async () => true) {
+export function installedPanel(
+  notify: (panel: string) => void,
+  post: (panel: string, proof: Proof) => void,
+  current: () => Promise<boolean> = async () => true,
+  workspace?: { root: string | null; id: string | null },
+) {
   const thread = new URL("./runtime-thread.mjs", import.meta.url)
   const repos = runtimeRepos(async (signal, hint) => (await runOffThread(thread, 15000, { env: environment(process.cwd()), signal, workerData: { registration: true, hint } })) as RuntimeSource)
   const read = panelReader(repos, async (target, part, signal) => {
-    const reply = (await runOffThread(thread, 24000, { env: environment(target.root), signal, workerData: { panel: true, target, part } })) as Awaited<ReturnType<Read>>
+    // 선택한 저장소와 호스트가 확인한 로컬 작업 공간이 일치할 때만 예약을 읽는다.
+    const workspaceId = part === "board" && workspace?.root === target.root ? workspace.id : undefined
+    const reply = (await runOffThread(thread, 24000, { env: environment(target.root), signal, workerData: { panel: true, target: { ...target, workspaceId }, part } })) as Awaited<ReturnType<Read>>
     return reply.ok || reply.kind === "denied" || reply.kind === "changed" ? reply : unavailable
   })
   // 패널 조회의 취소 신호는 이미 접수한 작업에 전달하지 않는다.
