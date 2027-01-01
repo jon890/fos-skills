@@ -50,6 +50,11 @@ export function savedView(target: Target): BoardView {
   }
 }
 
+function localTime(value?: string) {
+  if (!value || !Number.isFinite(Date.parse(value))) return ""
+  return new Date(value).toLocaleString("ko-KR", { timeZone: "Asia/Seoul", dateStyle: "short", timeStyle: "short" })
+}
+
 // 성공 시각은 조각 버전이 바뀌지 않도록 완성된 응답을 받은 창에서만 기록한다.
 function readings() {
   const sources: Results["sources"] = {}
