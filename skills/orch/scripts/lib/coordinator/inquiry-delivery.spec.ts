@@ -137,6 +137,19 @@ test("발송 직전 메인이 교체되면 실패로 종결하고 보관 뒤 늦
     assert.equal(registerInquiry(issue()).record.number, 1)
   }))
 
+test("발송 직전 창을 전환하면 보내지 않고 복귀한 창에서 같은 번호로 한 번만 다시 보낸다", () =>
+  world(({ q, sent, issue }) => {
+    registerInquiry(q)
+    const switched = { ...q, access: () => true, resolve: () => (readRequestStrict(q.root, 1)?.panel_notice === "checking" ? null : q.resolve()) }
+    const recovered = deliverInquiry(switched, 1)
+    assert.equal(sent.length, 0)
+    assert.equal(recovered.record?.panel_notice, "ready")
+    const retry = issue()
+    assert.equal(deliverInquiry(retry, 1, recovered.record?.response_version).record?.delivery_state, "delivered")
+    deliverInquiry(retry, 1, recovered.record?.response_version)
+    assert.equal(sent.length, 1)
+  }))
+
 test("발송 응답이 사라지면 재시도와 루프는 재전송하지 않고 원래 수신 기록만 복구한다", () =>
   world(({ q, sent, modes, target }) => {
     registerInquiry(q)

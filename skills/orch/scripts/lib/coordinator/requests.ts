@@ -1018,7 +1018,11 @@ export function deliverInquiry(q: InquiryInput, number: number, expectedVersion?
     // 발송 전 기록에 실패하면 호출하지 않는다. 여기서 중단되면 이후 수신 이력만 조회한다.
     const started = updateResponse(record, { panel_notice: "checking" })
     const final = checkInquiry(q, record)
-    if (final === "denied") throw new Error("저장소 권한을 확인할 수 없습니다.")
+    if (final === "denied") {
+      // 창이 바뀌어도 발송 호출 전임이 확실하다. 양쪽 저장소 접근을 다시 확인한 뒤 같은 번호를 복구한다.
+      verifyInquiryAccess(q)
+      return { record: updateResponse(started, { panel_notice: "ready" }), boards: [], error: "발송 전에 대상이 바뀌었습니다. 다시 확인하세요." }
+    }
     if (final !== "send") return fail(started)
     const sent = requestNotice(started.to_run, "REQUEST", started, requestText(started))
     ensureRoots(q)
