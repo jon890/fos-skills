@@ -1,3 +1,4 @@
+import { reviewTrust } from "../../lib/pr/fallback-review.ts"
 import { WriteHeld } from "../../lib/queue/protection.ts"
 import { localPreflight, queueWrite } from "../../lib/pr/guarded-write.ts"
 // 필수 CI 체크 조회와 대기.
@@ -61,6 +62,7 @@ export function requiredChecks(state: StepState): string[] {
 // (core/merge-readiness.ts 의 REVIEW_QUOTA_PHRASES 와 reviewCheckName, lib/pr/merge-readiness.ts 의 readReviewQuota).
 // 리뷰 체크 설정이 없으면 이름에 review 가 든 체크를 본다
 function reviewQuota(state: StepState, rows: Record<string, unknown>[]): { names: string[]; read: boolean } {
+  if (reviewTrust()) return { names: [], read: false }
   const names = reviewChecks(state)
   const failed = new Set(judgeChecks(rows, { required: [], allowFail: state.o.allowFail, allowNoChecks: true }).failed)
   const candidates = rows.filter((row) => {

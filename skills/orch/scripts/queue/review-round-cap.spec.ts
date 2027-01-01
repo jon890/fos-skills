@@ -1,5 +1,7 @@
 // 믿는 봇 영수증으로 세는 재리뷰 회차와 상한. 같은 커밋은 한 회차이고, 상한에서는 요청을 막는다.
 
+import { withReviewSource } from "../lib/pr/fallback-review.ts"
+import { evidence, trust } from "../../tests/fixtures/fallback-review.ts"
 import assert from "node:assert/strict"
 import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
@@ -612,5 +614,19 @@ describe("리뷰 회차 상한", { concurrency: 1 }, () => {
       r.started.map((s) => [s.script, s.args]),
       [["queue/review-request.ts", ["12", "--repo", repo]]],
     )
+  })
+})
+
+test("연동 중 대체 요청은 보내지 않고 같은 표식이 있는 다른 봇의 일반 요청은 한 번만 보낸다", (t) => {
+  const h = harness(t)
+  h.arm(C1, data({ comments: [{ ...comment(C1, 1), body: "@codex review\n<!-- orch-bot-review-request:" + C1 + " -->" }] }))
+  withReviewSource({ trust, read: () => evidence() }, () => {
+    assert.equal(h.ask(C1, "loop").kind, "skip")
+    assert.equal(h.ask(C1, "gate").kind, "skip")
+    const other = { ...h.trusted[0], login: OTHER.login, requestComment: "@other review" }
+    const send = () => h.fake.run(() => requestBotReview(h.repo, ownPr(C1), C1, [...h.trusted, other], "loop"))
+    assert.equal(send().kind, "posted")
+    assert.equal(send().kind, "already")
+    assert.equal(h.posts().length, 1)
   })
 })

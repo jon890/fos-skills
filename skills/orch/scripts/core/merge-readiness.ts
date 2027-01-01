@@ -8,6 +8,7 @@
 // 값에 읽은 시점의 HEAD 가 붙어 있고 판단 대상 HEAD 와 다르면 다른 이유를 모두 버리고 head 이유 하나만 낸다.
 // 조회 실패(ok: false)는 그 값을 쓰는 조건 가운데 출력 순서가 가장 앞인 조건 자리에 lookup 이유 하나로 낸다.
 
+import { judgeFallbackReview, type ReviewEvidence, type ReviewTrust } from "./fallback-review.ts"
 import { underPublic } from "./knowledge-public.ts"
 import { judgeMigrations, judgeReview, migrationsOf, needsVacated, reviewSkipText, skipsReview } from "./auto-merge.ts"
 import type { PrAuthor, ReviewConfig, ReviewNote } from "./auto-merge.ts"
@@ -54,6 +55,7 @@ export type Fact<T> = { ok: true; value: T; head?: string } | { ok: false; error
 
 // snapshot 에 들어가는 값. 뜻과 읽는 곳은 설계의 「snapshot」 표가 소유한다
 export type Facts = {
+  reviewEvidence: ReviewEvidence
   // 지금 HEAD 의 롤업 행(currentChecks 를 거친 것)
   checks: Record<string, unknown>[]
   // PR 의 라벨 이름(필수 체크 규칙 queue.required_rules 의 when.label)
@@ -138,6 +140,7 @@ export type ReadinessPolicy = {
   required: string[]
   allowFail: string[]
   allowNoChecks: boolean
+  reviewTrust?: ReviewTrust
   review: ReviewConfig | null
   integrationRules: IntegrationRule[]
   migrationDirs: Record<string, string[]>
@@ -324,6 +327,7 @@ export function reviewCheckName(name: string, configured: readonly string[]): bo
 // 한도인지 볼 체크 행. 실패했고 허용 목록에 없는 리뷰 체크(reviewCheckName)다. 체크 롤업(checks)을 먼저 보고, 없으면 리뷰 롤업(reviewRollup)을 본다.
 // lib 는 이 행의 링크로 실행의 요약과 로그를 읽는다
 export function reviewQuotaCandidates(facts: FactValues, policy: ReadinessPolicy): Record<string, unknown>[] {
+  if (policy.reviewTrust) return []
   const names = policy.review?.checks ?? []
   const source = facts.checks?.ok ? facts.checks.value : facts.reviewRollup?.ok ? currentChecks(facts.reviewRollup.value) : []
   const failed = new Set(judgeChecks(source, { required: [], allowFail: policy.allowFail, allowNoChecks: true }).failed)
@@ -370,7 +374,7 @@ function carryNeeds(ctx: Ctx): FactName[] {
 }
 
 function quotaChecks(ctx: Ctx): string[] {
-  return value(ctx, "reviewQuota") ?? []
+  return ctx.policy.reviewTrust ? [] : (value(ctx, "reviewQuota") ?? [])
 }
 
 function quotaNotes(checks: string[]): string[] {
@@ -534,7 +538,7 @@ export const CONDITIONS: readonly Condition[] = [
       }
       // 묶기를 켠 저장소의 Draft 는 Draft 인 동안 CI 가 돌지 않을 수 있다. 체크가 없거나 필수 체크가 나타나지 않았거나 건너뛰었으면 머지만 막는다.
       // 실패한 체크와 도는 체크는 다른 PR 과 같게 막는다
-      const draftBatch = ctx.policy.batch === true && ctx.pr.draft
+      const draftBatch = !ctx.policy.reviewTrust && ctx.policy.batch === true && ctx.pr.draft
       const blockedSkips = draftBatch ? [] : skippedFails
       const checks = fact.ok ? judgeChecks(fact.value, { allowNoChecks: ctx.policy.allowNoChecks, required, allowFail, skippedFails: blockedSkips }) : null
       const reasons: Reason[] = []
@@ -701,6 +705,21 @@ export const CONDITIONS: readonly Condition[] = [
     },
   },
   {
+    id: "review-completion",
+    kind: "review",
+    stage: "ready",
+    scope: "light",
+    evaluate: 9,
+    output: 5,
+    active: (ctx) => Boolean(ctx.policy.reviewTrust),
+    needs: () => ["reviewEvidence"],
+    judge(ctx) {
+      const decision = judgeFallbackReview(ctx.pr, ctx.policy.reviewTrust as ReviewTrust, value(ctx, "reviewEvidence") as ReviewEvidence)
+      if (decision.status === "passed") return { basis: decision.text }
+      return { reasons: [reason(this, decision.status === "pending" ? "fallback-pending" : "review-blocked", decision.text, "review", decision.text)] }
+    },
+  },
+  {
     id: "review",
     kind: "review",
     stage: "ready",
@@ -708,7 +727,7 @@ export const CONDITIONS: readonly Condition[] = [
     scope: "light",
     evaluate: 9,
     output: 5,
-    active: (ctx) => ctx.policy.review !== null || Boolean(ctx.ask.declinedBot?.length),
+    active: (ctx) => !ctx.policy.reviewTrust && (ctx.policy.review !== null || Boolean(ctx.ask.declinedBot?.length)),
     // 리뷰 체크가 실패했으면 한도인지도 본다(ci 조건과 같은 값이다)
     needs: (ctx) =>
       ctx.ask.declinedBot?.length

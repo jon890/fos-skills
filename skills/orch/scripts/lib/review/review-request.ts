@@ -1,3 +1,4 @@
+import { reviewTrust } from "../pr/fallback-review.ts"
 import { localPreflight } from "../pr/guarded-write.ts"
 // 루프와 머지 전 검사가 같은 HEAD 를 동시에 보더라도 댓글 확인과 등록을 한 번씩 한다.
 import { createHash } from "node:crypto"
@@ -69,9 +70,14 @@ export function requestBotReview(
   maxRounds = DEFAULT_REVIEW_MAX_ROUNDS,
   options: { now?: number; heads?: readonly string[] } = {},
 ): RequestResult {
+  const linked = Boolean(reviewTrust())
+  if (linked) bots = bots.filter((candidate) => candidate.login.replace(/\[bot\]$/, "") !== "chatgpt-codex-connector" && !/^@codex\s+review\b/i.test(candidate.requestComment?.trim() ?? ""))
   const bot = bots.find((candidate) => candidate.requestComment)
   if (!bot) return { kind: "skip", reason: "요청 댓글(request_comment)을 설정한 믿는 봇이 없다" }
-  const key = createHash("sha256").update(`${target.host}/${target.slug}/${target.number}`).digest("hex")
+  const suffix = linked ? "/" + bot.login + "/" + bot.requestComment : ""
+  const key = createHash("sha256")
+    .update(`${target.host}/${target.slug}/${target.number}` + suffix)
+    .digest("hex")
   // 줄의 모양은 bot-review-requests.schema.ts 가 정의한다
   const file = stateFile(repo, "bot-review-requests", key)
   try {
@@ -82,7 +88,10 @@ export function requestBotReview(
       if (!snapshot.open) return { kind: "skip", reason: "PR 이 열려 있지 않다" }
       const data = snapshot.data
       const marker = `<!-- orch-bot-review-request:${head} -->`
-      const requests = data.comments.filter((comment) => comment.body.split(/\r?\n/).includes(marker))
+      const requests = data.comments.filter((comment) => {
+        const lines = comment.body.split(/\r?\n/)
+        return (!linked || lines[0].trim() === bot.requestComment) && lines.includes(marker)
+      })
       const failure = failedBotReview(head, data, bot)
       const retryLine = `${REVIEW_RETRY_PREFIX}${failure?.fingerprint} -->`
       const baselineLine = `${REVIEW_BASELINE_PREFIX}${failure?.fingerprint} -->`

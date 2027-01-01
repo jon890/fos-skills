@@ -4,6 +4,8 @@
 // 계획 폴더 검사(plan 스킬의 plan_folders.ts)는 외부 명령으로 보고 planAnswers 에 워크트리마다 답을 정한다.
 // 검사 자체의 판단(기준 브랜치에 없는 폴더 찾기)은 skills/plan 의 plan_folders 테스트가 본다. 여기서는 어느 워크트리에서 부르는지와 답을 읽는 쪽을 본다.
 
+import { withReviewSource } from "../lib/pr/fallback-review.ts"
+import { evidence, trust } from "../../tests/fixtures/fallback-review.ts"
 import assert from "node:assert/strict"
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -722,4 +724,29 @@ describe("진입점", () => {
       [["worker/worker-report.ts", ["--ready", "42", "--head", SHA], "short"]],
     )
   })
+})
+
+test("준비됨 직전 명시한 head나 요청이 다르거나 조회가 실패하면 선택과 메일을 남기지 않는다", async () => {
+  const current = evidence(42, SHA, "feat/x")
+  const send = (read: () => typeof current, head = SHA) =>
+    withReviewSource({ trust, read }, () =>
+      report(["--ready", "42", "--head", head], SENT, 0, undefined, {
+        PR_FACTS: JSON.stringify({ baseRefName: "main", headRefOid: SHA, isDraft: true, url: "https://github.com/owner/repo/pull/42", isCrossRepository: false }),
+      }),
+    )
+  assert.equal((await send(() => current, "a".repeat(40))).status, 1)
+  assert.equal(
+    (
+      await send(() => {
+        throw new Error()
+      })
+    ).status,
+    1,
+  )
+  current.request!.changes[0].requestId++
+  assert.equal((await send(() => current)).status, 1)
+  assert.deepEqual([orcaLog, recordEvents(tmp, "feat/x")], [[], []])
+  current.request!.changes[0].requestId--
+  assert.equal((await send(() => current)).status, 0)
+  assert.match(orcaLog.join(" "), /merge_ready/)
 })

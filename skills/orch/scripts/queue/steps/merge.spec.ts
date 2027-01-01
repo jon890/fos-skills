@@ -2,6 +2,8 @@
 // 앞 PR 이 먼저 머지돼 같은 파일이 바뀌면 겹침 검사가 뒤 PR 을 막는지, 머지한 뒤 이름이 같은 원격 태그를 남기고 브랜치만 지우는지 본다.
 // 한도를 기다린 뒤의 재판정, 머지 결과의 기록, 원격 브랜치 정리의 조건도 여기서 본다.
 // GitHub 는 메모리 모델, git 은 가짜가 답한다. 프로세스를 띄우지 않는다.
+import { withReviewSource } from "../../lib/pr/fallback-review.ts"
+import { evidence, trust } from "../../../tests/fixtures/fallback-review.ts"
 import assert from "node:assert/strict"
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
@@ -334,6 +336,43 @@ for (const gone of [false, true]) {
     assert.match(r.stdout, gone ? /원격 브랜치 feat-2 를 지우지 못했다/ : /원격 브랜치 삭제 feat-2/)
   })
 }
+
+test("머지 직전 같은 커밋의 리뷰 스레드가 다시 열리면 앞 판정을 버리고 머지를 요청하지 않는다", async (t) => {
+  const w = stepsWorld(t)
+  w.env.FAKE_REMOTE_HEAD = HEAD
+  const current = evidence()
+  current.check!.url = current.check!.url.replace("github.com", "git.example.com")
+  w.hook("before-merge", () => {
+    current.unresolvedThreads++
+    return { code: 0 }
+  })
+  const r = await withReviewSource({ trust: { ...trust, repository: "git.example.com/owner/repo" }, read: () => structuredClone(current) }, () =>
+    w.run({ 1: pr(1, { headRefOid: HEAD }) }, "--review-timeout", "0", "1"),
+  )
+  assert.equal(current.unresolvedThreads, 1, both(r))
+  assert.match(r.stdout, /미해결 리뷰 스레드/, both(r))
+  assert.equal(w.count("pulls.merge"), 0)
+})
+
+test("일반 봇이 없어도 진행 중인 대체 작업을 다시 읽고 완료 뒤 머지한다", async (t) => {
+  const w = stepsWorld(t)
+  w.env.FAKE_REMOTE_HEAD = HEAD
+  let reads = 0
+  const r = await withReviewSource(
+    {
+      trust: { ...trust, repository: "git.example.com/owner/repo" },
+      read: () => {
+        const current = evidence()
+        current.check!.url = current.check!.url.replace("github.com", "git.example.com")
+        if (++reads === 1) current.request!.changes[0].body = current.request!.changes[0].body.replace("completed", "in_progress")
+        return current
+      },
+    },
+    () => w.run({ 1: pr(1, { headRefOid: HEAD }) }, "1"),
+  )
+  assert.ok(reads >= 3, both(r))
+  assert.equal(w.count("pulls.merge"), 1, both(r))
+})
 
 const resetSoon = () => Math.floor(Date.now() / 1000) * 1000 + 20 * 60_000
 // 판정을 마친 뒤 초안인지와 기준 브랜치를 다시 읽는 조회
