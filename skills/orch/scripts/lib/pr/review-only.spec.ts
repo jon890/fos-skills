@@ -192,7 +192,7 @@ test("포크 다음 쪽의 한도 실패는 다른 호스트의 새 작업을 �
     const other = { ...head, host: "other.example" }
     assert.deepEqual(lookupBranch(".", { head: other }), { pr: null, branch: { status: "꺼짐" } })
   })
-  assert.equal(memory.calls.length, 5)
+  assert.ok(memory.calls.some(({ args }) => (args[0] as typeof base).slug === fork.nameWithOwner && (args[1] as { kind: string }).kind === "branch"))
 })
 
 test("비공개 범위, 포크 수 불일치, 빠진 기준 저장소와 끊긴 연결은 새 작업이 아니다", () => {
@@ -243,7 +243,8 @@ test("실제 포트도 원본과 모든 상태의 PR을 읽고 다음 포크 페
   )
   assert.equal(results[0].branch.status, "꺼짐")
   assert.equal(results[1].branch.status, "확인 불가")
-  assert.equal(calls.length, 5)
+  assert.match(results[1].branch.reason!, /호출 한도/)
+  for (const owner of ["org", "user"]) assert.ok(calls.slice(5).some((args) => args.at(-1)?.includes('owner:"' + owner + '"') && args.at(-1)?.includes("headRefName")))
   assert.deepEqual(calls[0], ["api", "--hostname", base.host, "repos/org/app"])
   assert.match(calls[1].at(-1)!, /headRefName:"work\/a", states:\[OPEN,CLOSED,MERGED\]/)
   assert.match(calls[4].at(-1)!, /forks\(first:100, after:"next"\)/)
@@ -291,3 +292,158 @@ test("간접 머지 대조용 열린 PR은 마지막 쪽의 head까지 반환하
     )
   }
 })
+
+const hidden = { ...source, private: true, visibility: "private" }
+
+test("비공개 원본의 범위를 증명하지 못해도 손자 포크에서 확인한 보호 주소를 알린다", () => {
+  const child = { id: "nested", nameWithOwner: "next/app", visibility: "PRIVATE" }
+  const item = row(9, { url: "https://git.example/next/app/pull/9", labels: page([label]) })
+  const memory = new MemoryGitHub({
+    protection: (repo, q) => {
+      if (q.kind === "source") return hidden
+      const current = repo.slug === base.slug ? {} : repo.slug === fork.nameWithOwner ? fork : child
+      if (q.kind === "forks") return data({ ...current, forks: page(repo.slug === base.slug ? [fork] : repo.slug === fork.nameWithOwner ? [child] : []) })
+      return data({ ...current, pullRequests: page(current === child ? [item] : []), p9: item })
+    },
+  })
+  const result = withGitHub(memory, () => lookupBranch(".", target))
+  assert.equal(result.branch.status, "켜짐")
+  assert.equal(result.branch.url, item.url)
+})
+
+test("목록 일부가 빠지고 라벨 묶음에 오류가 섞여도 개별 조회로 보호를 찾고 해제는 보류한다", () => {
+  for (const enabled of [true, false]) {
+    const item = row(2, { labels: page(enabled ? [label] : []) })
+    const memory = new MemoryGitHub({
+      protection: (_, q) => {
+        if (q.kind === "source") return source
+        if (q.kind === "branch") return data({ pullRequests: page([null, row(1), item]) })
+        if (q.kind === "labels" && q.numbers.length === 1) return data({ p1: row(1), p2: item })
+        return { ...data({ p1: row(1) }), errors: [{ type: "FORBIDDEN" }] }
+      },
+    })
+    const result = withGitHub(memory, () => lookupBranch(".", target))
+    assert.equal(result.branch.status, enabled ? "켜짐" : "확인 불가")
+    if (enabled) assert.equal(result.branch.url, item.url)
+  }
+})
+
+test("원본 조회가 끊겨도 알려진 기준 저장소의 명시한 PR은 head와 주소를 대조한다", () => {
+  for (const ref of ["work/a", "other"]) {
+    const item = row(1, { headRefName: ref, labels: page([label]) })
+    const memory = new MemoryGitHub({ protection: (_, q) => (q.kind === "labels" ? data({ p1: item }) : null) })
+    const result = withGitHub(memory, () => lookupBranch(".", { ...target, number: 1 }))
+    assert.equal(result.branch.status, ref === "work/a" ? "켜짐" : "확인 불가")
+  }
+})
+
+test("보호 미발견과 범위 미확인을 구분하고 실패한 대상과 재확인할 근거를 알린다", () => {
+  for (const [answer, pattern] of [
+    [hidden, /버전.*전체 포크/],
+    [source, /누락/],
+  ] as const) {
+    const memory = new MemoryGitHub({
+      protection: (_, q) => (q.kind === "source" ? answer : q.kind === "forks" ? data({ forks: page([]) }) : data({ pullRequests: page([], answer === source ? 1 : 0) })),
+    })
+    const result = withGitHub(memory, () => lookupBranch(".", target)).branch
+    assert.equal(result.status, "확인 불가")
+    assert.match(result.reason!, pattern)
+    assert.match(result.reason!, /org\/app/)
+  }
+  for (const [stderr, pattern] of [
+    ["HTTP 403", /권한/],
+    ["connection refused", /연결/],
+    ["API rate limit exceeded", /호출 한도/],
+  ] as const) {
+    const result = withGhCall(
+      () => ({ code: 1, stdout: "", stderr, timedOut: false }),
+      () => lookupPr(".", pr),
+    )
+    assert.equal(result.status, "확인 불가")
+    assert.match(result.reason!, pattern)
+    assert.equal(result.url, row(1).url)
+  }
+})
+
+test("번호만 읽힌 PR을 다시 조회하고 잘못된 라벨 뒤에서 찾은 보호만 인정한다", () => {
+  for (const enabled of [true, false]) {
+    const item = row(1, { labels: page([null, ...(enabled ? [label] : [])]) })
+    const memory = new MemoryGitHub({ protection: (_, q) => (q.kind === "source" ? source : q.kind === "branch" ? data({ pullRequests: page([{ number: 1 }]) }) : data({ p1: item })) })
+    const result = withGitHub(memory, () => lookupBranch(".", target))
+    assert.equal(result.branch.status, enabled ? "켜짐" : "확인 불가")
+    if (enabled) assert.equal(result.branch.url, item.url)
+  }
+})
+
+test("원본 조회가 실패해도 원격의 포크에서 읽은 보호를 알린다", () => {
+  const item = row(1, { url: "https://git.example/user/app/pull/1", labels: page([label]) })
+  const memory = new MemoryGitHub({
+    protection: (repo, q) => {
+      if (q.kind === "source") return null
+      if (repo.slug === base.slug) return data({ forks: page([fork]), pullRequests: page([]) })
+      return data({ ...fork, forks: page([]), pullRequests: page([item]), p1: item })
+    },
+  })
+  const result = withGitHub(memory, () => lookupBranch(".", target))
+  assert.equal(result.branch.status, "켜짐")
+  assert.equal(result.branch.url, item.url)
+})
+
+test("비공개 포크를 끝까지 읽었다면 조회 실패 대신 전체 범위를 증명할 근거를 안내한다", () => {
+  const privateFork = { ...fork, visibility: "PRIVATE" }
+  const memory = new MemoryGitHub({
+    protection: (repo, q) => {
+      if (q.kind === "source") return { ...hidden, forks_count: 1 }
+      const root = repo.slug === base.slug
+      return data({ ...(root ? {} : privateFork), forks: page(root ? [privateFork] : []), pullRequests: page([]) })
+    },
+  })
+  const result = withGitHub(memory, () => lookupBranch(".", target)).branch
+  assert.equal(result.status, "확인 불가")
+  assert.match(result.reason!, /전체 포크/)
+  assert.doesNotMatch(result.reason!, /조회 실패/)
+})
+
+test("권한 오류로 저장소가 비어 있으면 라벨 조회 권한을 확인하도록 안내한다", () => {
+  const memory = new MemoryGitHub({ protection: () => ({ data: { repository: null }, errors: [{ type: "FORBIDDEN" }] }) })
+  const result = withGitHub(memory, () => lookupPr(".", pr))
+  assert.equal(result.status, "확인 불가")
+  assert.match(result.reason!, /권한/)
+})
+
+test("전체 건수와 다음 쪽 표시가 어긋나면 보호는 계속 찾고 쓰기는 보류한다", () => {
+  for (const enabled of [false, true]) {
+    const item = row(2, { labels: page(enabled ? [label] : []) })
+    const memory = new MemoryGitHub({
+      protection: (_, q) => {
+        if (q.kind === "source") return source
+        if (q.kind === "branch") return data({ pullRequests: q.after ? page([item], 1) : page([row(1)], 1, "next") })
+        return data({ p1: row(1), p2: item })
+      },
+    })
+    const result = withGitHub(memory, () => lookupBranch(".", target)).branch
+    assert.equal(result.status, enabled ? "켜짐" : "확인 불가")
+    if (enabled) assert.equal(result.url, item.url)
+  }
+})
+
+for (const state of ["CLOSED", "MERGED"])
+  test(`열린 PR이 라벨 조회 중 ${state}로 바뀌면 같은 브랜치에서 확인한 보호만 알리고 쓰기는 보류한다`, () => {
+    for (const [ref, enabled] of [
+      ["work/a", true],
+      ["work/a", false],
+      ["other", true],
+    ] as const) {
+      const item = row(1, { state, headRefName: ref, labels: page(enabled ? [label] : []) })
+      const memory = new MemoryGitHub({ protection: (_, q) => (q.kind === "source" ? source : q.kind === "branch" ? data({ pullRequests: page([row(1)]) }) : data({ p1: item })) })
+      const result = withGitHub(memory, () => lookupBranch(".", { ...target, number: 1 }))
+      if (enabled && ref === "work/a") {
+        assert.equal(result.branch.status, "켜짐")
+        assert.equal(result.branch.url, item.url)
+        assert.equal(result.pr?.status, "켜짐")
+      } else {
+        assert.equal(result.branch.status, "확인 불가")
+        assert.equal(result.pr?.status, "확인 불가")
+      }
+    }
+  })
