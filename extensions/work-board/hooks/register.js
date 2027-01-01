@@ -1,5 +1,5 @@
 import { boardCards, cardData, blockedPulls, progressBar, workingLabel } from "../../../modules/work-board/view/index.ts"
-import { comparisonText, reportRows, summary } from "../../../modules/work-board/view/report.ts"
+import { approvalLines, comparisonText, reportRows, summary } from "../../../modules/work-board/view/report.ts"
 import { STUCK_MS } from "../../../skills/orch/scripts/core/stuck-prs.ts"
 import { confirmation } from "../../../modules/work-board/approval/confirmation.ts"
 import { runtimePane } from "./runtime.ts"
@@ -2860,9 +2860,9 @@ export function register(on) {
           ...(entry.then ? [indent("then", 2, dim("then", "승인하면: " + summary(entry.then)))] : []),
           ...(real
             ? [
-                indent("real-target", 2, Text({ key: "real-target", color: "red", wrap: "wrap", children: ["대상 환경: " + summary(real.target)] })),
-                indent("real-change", 2, Text({ key: "real-change", color: "red", wrap: "wrap", children: ["바꿀 것: " + summary(real.change)] })),
-                indent("real-rollback", 2, Text({ key: "real-rollback", color: "red", wrap: "wrap", children: ["되돌리는 법: " + summary(real.rollback)] })),
+                indent("real-target", 2, Text({ key: "real-target", color: "red", wrap: "wrap", children: ["대상 환경: " + approvalLines(real.target).join("\n")] })),
+                indent("real-change", 2, Text({ key: "real-change", color: "red", wrap: "wrap", children: ["바꿀 것: " + approvalLines(real.change).join("\n")] })),
+                indent("real-rollback", 2, Text({ key: "real-rollback", color: "red", wrap: "wrap", children: ["되돌리는 법: " + approvalLines(real.rollback).join("\n")] })),
               ]
             : []),
           ...(entry.command ? [indent("command", 2, Text({ key: "command", wrap: "wrap", children: ["! " + entry.command] }))] : []),

@@ -562,7 +562,13 @@ test("시안 원문은 글자로 비교하고 게시 거절과 수정 요청을 
     requests: {
       "board.read": (query: Query) => {
         const preview = version === 3 ? { canApprove: false, reason: "원문 누락" } : { canApprove: true, kind: "revision", before: "기존 공지", after: "<b>새 공지</b>" }
-        const approval = { id: "a", version, post: version === 1, preview, real: version === 2 ? { target: "운영", change: "전환", rollback: "복원" } : undefined }
+        const approval = {
+          id: "a",
+          version,
+          post: version === 1,
+          preview,
+          real: version === 2 ? { target: "운영 | 실제 대상", change: "전환\n기존 연결 종료", rollback: "수동 복원. 먼저 서비스를 중지하세요." } : undefined,
+        }
         const data =
           query.part === "list"
             ? [{ key: "a", preferred: true, label: "대상", main: true, readable: true, approvalScope: "home", version: "v" }]
@@ -604,7 +610,7 @@ test("시안 원문은 글자로 비교하고 게시 거절과 수정 요청을 
   assert.equal(decisions[0].action, "revise")
   assert.equal(decisions[0].note, "문장 수정")
   assert.ok(!view.find({ text: "보내지 않음" }) && !JSON.stringify(view.tree()).includes("문장 수정"))
-  assert.ok(view.find({ text: "복구 방법 · 복원" }))
+  for (const text of ["대상 · 운영 | 실제 대상", "변경 · 전환", "기존 연결 종료", "복구 방법 · 수동 복원. 먼저 서비스를 중지하세요."]) assert.equal(view.find({ text })?.props.tone, "danger")
   await view.press({ text: "운영 변경 승인" })
   assert.ok(view.find({ text: "운영 변경 확정" }))
   await view.press({ text: "운영 변경 확정" })

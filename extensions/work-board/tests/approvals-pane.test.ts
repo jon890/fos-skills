@@ -257,9 +257,12 @@ test("예전 화면의 버튼은 스크립트가 거절하고 toast 가 스펙 �
 })
 
 test("real 대기는 대상 환경, 바꿀 것, 되돌리는 법을 빨강으로 보이고 두 번 눌러야 신호가 간다", async ($, on) => {
-  const h = await start($, on, { approvals: file(entry({ id: "real-1", kind: "real", real: { target: "real DB", change: "컬럼 추가", rollback: "컬럼 삭제" } })) })
+  const h = await start($, on, {
+    approvals: file(entry({ id: "real-1", kind: "real", real: { target: "운영 | 실제 대상", change: "전환\n기존 연결 종료", rollback: "수동 복원. 먼저 서비스를 중지하세요." } })),
+  })
   const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
-  for (const text of [/대상 환경: real DB/, /바꿀 것: 컬럼 추가/, /되돌리는 법: 컬럼 삭제/]) expect((await ui.find({ type: "Text", text })).props.color).toBe("red")
+  for (const text of [/대상 환경: 운영 \| 실제 대상/, /바꿀 것: 전환\n기존 연결 종료/, /되돌리는 법: 수동 복원\. 먼저 서비스를 중지하세요\./])
+    expect((await ui.find({ type: "Text", text })).props.color).toBe("red")
   await ui.press({ key: "approval:real-1:3:approve" })
   expect(presses(h.calls)).toEqual([])
   expect(h.toasts.some((t) => t.startsWith("real 에 씁니다. 10초 안에 승인을 한 번 더 누르세요"))).toBe(true)

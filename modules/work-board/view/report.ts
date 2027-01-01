@@ -14,6 +14,10 @@ function plain(text: string) {
   return text.replace(/\p{Cc}/gu, (c) => (c === "\t" ? c : "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0")))
 }
 
+export function approvalLines(text: string) {
+  return text.split(/\r\n?|\n/).map(plain)
+}
+
 function cells(line: string) {
   if (!line.includes("|")) return []
   const parts = line.split(/(?<!\\)\|/)

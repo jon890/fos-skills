@@ -3,7 +3,7 @@ import { boardWindow, type Choice, type Question, type SelectionError } from "..
 import type { ApprovalView, Decision, Proof, Action, Outcome, BoardView, Results, Line, Ref } from "../../../modules/work-board/panel.ts"
 
 import { boardCards } from "../../../modules/work-board/view/index.ts"
-import { comparisonText, reportRows, summary } from "../../../modules/work-board/view/report.ts"
+import { approvalLines, comparisonText, reportRows, summary } from "../../../modules/work-board/view/report.ts"
 declare const BOARD_VERSION: string
 let workspace: string | null = null
 let panes = new Map<string, Set<string>>()
@@ -328,9 +328,19 @@ function approvalControls(board: ReturnType<typeof boardWindow<BoardView>>, sign
       <Stack gap="xs">
         {real ? (
           <Stack gap="xs">
-            <Text tone="danger">{"대상 · " + summary(real.target)}</Text>
-            <Text tone="danger">{"변경 · " + summary(real.change)}</Text>
-            <Text tone="danger">{"복구 방법 · " + summary(real.rollback)}</Text>
+            {[
+              ["대상", real.target],
+              ["변경", real.change],
+              ["복구 방법", real.rollback],
+            ].map(([label, value]) => (
+              <Stack key={label} gap="none">
+                {approvalLines(value).map((line, index) => (
+                  <Text key={String(index)} tone="danger">
+                    {index ? line || "　" : label + " · " + line}
+                  </Text>
+                ))}
+              </Stack>
+            ))}
           </Stack>
         ) : null}
         <Text weight="semibold">{repo.label + " · v" + version}</Text>
