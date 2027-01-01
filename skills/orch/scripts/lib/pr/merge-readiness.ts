@@ -941,7 +941,8 @@ export function acceptedHeads(snapshot: ReadinessSnapshot | undefined): string[]
 // checkReadiness 의 review 조건과 같은 판단으로 acceptedHeads 만 구한다. 다른 값이 필요해지면 멈춘다. 여기서 읽는 값은 모두 바로 답한다(Promise 가 아니다)
 export function readAcceptedHeads(target: PrTarget): { ok: true; heads: string[] | undefined } | { ok: false; error: string } {
   const read: ReadOptions = {}
-  const policy = readinessPolicy(target.repo, read)
+  // 일반 봇에 요청할 커밋 범위만 구한다. 대체 완료는 머지와 준비됨에서 따로 확인한다.
+  const policy = { ...readinessPolicy(target.repo, read), reviewTrust: undefined }
   const ask: ReadinessAsk = { scope: "light", only: ["review"], stopAtFirst: true }
   const snapshot: ReadinessSnapshot = { pr: { ...target, repository: `${target.host}/${target.slug}`.toLowerCase() }, facts: {} }
   const c: ReadContext = { target, ask, read, policy, snapshot }
