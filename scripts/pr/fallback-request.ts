@@ -182,10 +182,16 @@ export class RequestStore {
   }
 
   judge(s: Snapshot, history: History) {
+    const linked = this.linkedEvidence(s, history)
+    return "status" in linked ? linked : judgeFallbackReview(s.input.pr, s.input.trust, linked)
+  }
+
+  linkedEvidence(s: Snapshot, history: History) {
     try {
-      const { pr, trust, evidence: e } = s.input
+      const { evidence: e } = s.input
       const r = this.#records.get(key(e.current))
-      if (!r?.receipt || s.storage !== "available" || e.attempts[0]?.published.requestId !== r.receipt.id || !original(s, r, r.receipt)) return blocked("예약과 요청 원문을 확인할 수 없다")
+      if (!r?.receipt || s.storage !== "available" || e.attempts.find((a) => a.published.result !== "skipped")?.published.requestId !== r.receipt.id || !original(s, r, r.receipt))
+        return blocked("예약과 요청 원문을 확인할 수 없다")
       const rows = ordered(history.changes, r.before.sequence, history.last)
       if (!rows) return blocked("앱 변경 이력이 빠지거나 충돌했다")
       if (rows.some((row) => row.scope === undefined) && !restoreScope(r, s, history.movements)) return blocked("검토 중 범위를 복원할 수 없다")
@@ -195,8 +201,9 @@ export class RequestStore {
       const request = { ...comment, before: r.before, state: "confirmed", changes }
       if (e.request !== undefined && !isDeepStrictEqual(e.request, request)) return blocked("게시한 요청과 수집한 이력이 다르다")
       const linked = { ...e, request }
-      if (verifyPublish({ ...s.input, evidence: linked }).status !== "warning") return blocked("이번 게시 기록에서 소진과 요청을 확인할 수 없다")
-      return judgeFallbackReview(pr, trust, linked)
+      const verdict = verifyPublish({ ...s.input, evidence: linked })
+      if (verdict.status !== "warning" && verdict.status !== "skipped") return blocked("이번 게시 기록에서 소진과 요청을 확인할 수 없다")
+      return linked
     } catch {
       return blocked("요청 이력을 확인할 수 없다")
     }
