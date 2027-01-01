@@ -2,7 +2,7 @@ import { jsonEqual } from "../../core/json.ts"
 import { hold, label, quiet, type Action, type ServiceState, type TempHold, type TempOwner } from "../../core/temp-lifecycle.ts"
 import { assessTemp, visitRegistry, type RetentionManager, type TempManager } from "./temp-lifecycle.ts"
 import type { Binding, Registry, TempIssue } from "./temp-lifecycle.schema.ts"
-import { recoverTemp } from "./temp-recovery.ts"
+import { closedAndAbsent, recoverTemp } from "./temp-recovery.ts"
 
 // 시스템 서비스가 계정별로 호출을 직렬화한다. locked는 재시작해도 유지하는
 // 계정 배정 잠금이다. 관리자만 쓰는 저장소의 발급 목록과 등록부를 별도로 확인한다.
@@ -160,8 +160,12 @@ export function releaseManaged(m: ExecutionManager): boolean {
       if (issue.status !== "closed" || recoverTemp({ ...guarded(m), prove: () => null }, issue.id) !== "closed") return false
       notice(m, issue)
     }
-    const ready = visitRegistry(m.repo, (registry) => jsonEqual(rows, bound(m, registry)) && !registry.bindings.some((b) => b.lease === m.lease && b.notices.some((n) => !n.sent)))
-    return ready && quiet(m.service()) && m.cleanerEnded() === true && m.locked() === true && m.unlock(m.lease) === true
+    return visitRegistry(m.repo, (registry) => {
+      if (!jsonEqual(rows, bound(m, registry)) || registry.bindings.some((b) => b.lease === m.lease && b.notices.some((n) => !n.sent))) return false
+      if (!quiet(m.service()) || m.cleanerEnded() !== true || m.locked() !== true) return false
+      // 알림을 보내는 동안 앞서 확인한 경로가 다시 생겼을 수 있다.
+      return rows.every(closedAndAbsent) && m.unlock(m.lease) === true
+    })
   } catch {
     m.error(`${m.lease} 재배정 확인 실패, 잠금 유지 후 다음 점검 때 재확인`)
     return false

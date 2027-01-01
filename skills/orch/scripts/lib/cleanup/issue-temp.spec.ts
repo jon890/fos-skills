@@ -915,3 +915,28 @@ test("보류 사유가 달라지고 정리가 끝나도 전달하지 못한 알�
   assert.match(w.notices[1], /배타 실행/)
   w.controls()
 })
+
+test("누락 알림을 다시 보내는 동안 앞에서 확인한 발급 경로가 생기거나 상위를 읽지 못하면 배정 잠금을 유지한다", () => {
+  for (const kind of ["recreated", "parent"]) {
+    const w = managedFixture()
+    const firstFolder = dirname(w.issue())
+    w.issue("2")
+    w.state.events = "populated 1"
+    w.manager.notify = () => false
+    assert.equal(w.run(), false)
+    w.state.events = "populated 0"
+    assert.ok(w.run())
+    w.manager.notify = (text) => {
+      if (text.includes(w.assigned[1].id)) {
+        if (kind === "recreated") mkdirSync(firstFolder)
+        else renameSync(w.parent, w.parent + "-old")
+      }
+      return true
+    }
+    assert.equal(w.release(), false)
+    assert.ok(w.manager.locked())
+    if (kind === "parent") renameSync(w.parent + "-old", w.parent)
+    else assert.ok(existsSync(firstFolder))
+    w.controls()
+  }
+})

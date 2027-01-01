@@ -113,15 +113,17 @@ function verifyPreservation(issue: Issue, manager: RecoveryManager, list: Invent
   }
 }
 
+export function closedAndAbsent(issue: TempIssue): boolean {
+  if (issue.status !== "closed" || !issue.closedParent) return false
+  requireMatch(parentIdentity(issue.parent), issue.closedParent)
+  return !lstatSync(join(issue.parent, issue.id), { throwIfNoEntry: false })
+}
+
 export function recoverTemp(manager: RecoveryManager, id: string, onHold?: (reason?: TempHold) => void): "closed" | "held" {
   try {
     return withTempRecord(manager, id, (issue, persist) => {
       if (issue.status === "pending") return "held"
-      if (issue.status === "closed") {
-        if (!issue.closedParent) return "held"
-        requireMatch(parentIdentity(issue.parent), issue.closedParent)
-        return lstatSync(join(issue.parent, id), { throwIfNoEntry: false }) ? "held" : "closed"
-      }
+      if (issue.status === "closed") return closedAndAbsent(issue) ? "closed" : "held"
       if (usageHold(issue.usage)) return "held"
       const generation = issue.usage.generation
       const list = structuredClone(manager.inventory(id, { ...issue.owner }, generation))
