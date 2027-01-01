@@ -203,7 +203,7 @@ export class RequestStore {
       const linked = { ...e, request }
       const verdict = verifyPublish({ ...s.input, evidence: linked })
       if (verdict.status !== "warning" && verdict.status !== "skipped") return blocked("이번 게시 기록에서 소진과 요청을 확인할 수 없다")
-      return linked
+      return structuredClone(linked)
     } catch {
       return blocked("요청 이력을 확인할 수 없다")
     }

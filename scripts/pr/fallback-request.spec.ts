@@ -190,3 +190,11 @@ test("새 커밋에는 새 소진 증거로 별도 요청을 예약할 수 있�
   s.input.evidence.attempts[0].published.requestId = receipt.id
   assert.equal(store.judge(s, history).status, "passed")
 })
+
+test("검증 자료를 바꿔도 보존한 예약과 이후 판정은 그대로다", () => {
+  const { store, s, history } = confirmed()
+  const linked = store.linkedEvidence(s, history)
+  assert.ok("request" in linked && linked.request)
+  linked.request.before.completedHead = linked.current.head
+  assert.equal(store.judge(s, history).status, "passed")
+})
