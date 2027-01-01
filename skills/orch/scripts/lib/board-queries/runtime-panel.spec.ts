@@ -1,3 +1,4 @@
+import { scheduleParts, scheduleDetail, updateSchedules, visibleSchedules, scheduleDays, scheduleSoon } from "../../../../../modules/work-board/view/schedules.ts"
 import assert from "node:assert/strict"
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -143,11 +144,41 @@ test("기존 창처럼 승인과 겹치는 직접 단계는 한 번만 보이고
     reviewDecision: "APPROVED",
     commits: { nodes: [{ commit: { statusCheckRollup: null } }] },
   }))
+  const next = Date.parse("2026-01-04T00:15:00Z")
+  const reservation = {
+    id: "active",
+    name: "정산",
+    enabled: true,
+    workspaceMode: "existing",
+    workspaceId: "here",
+    executionTargetType: "local",
+    nextRunAt: next,
+    rrule: "*/15 * * * *",
+    timezone: "Asia/Seoul",
+    prompt: "정산 점검\n전문 확인",
+  }
   let waiting = false
   const runView = () =>
     withRun(
       repoGit((args) => {
         if (args[0] === "git") return ok(args.includes("get-url") ? url + ".git" : "")
+        if (args[1] === "automations") {
+          assert.deepEqual(args, ["orca", "automations", "list", "--json"])
+          return ok({
+            ok: true,
+            result: {
+              automations: [
+                reservation,
+                ...[{ workspaceId: "other" }, { enabled: false }, { nextRunAt: next - 3600000 }, { executionTargetType: "remote" }, { workspaceMode: "new-per-run" }].map((extra, i) => ({
+                  ...reservation,
+                  id: String(i),
+                  prompt: "제외할 예약",
+                  ...extra,
+                })),
+              ],
+            },
+          })
+        }
         if (args.includes("worker-list")) return ok({ workers: [{ ...worker, dispatchId: "ctx_other", agentTerminalHandle: "term_other", resource: { worktreeId: "b::" + other } }, worker] })
         if (args.includes("inbox"))
           return ok({
@@ -160,7 +191,7 @@ test("기존 창처럼 승인과 겹치는 직접 단계는 한 번만 보이고
           })
         return ok({ data: { repository: { url, pullRequests: { nodes, pageInfo: { hasNextPage: false } } } } })
       }),
-      () => panelView({ root, runs: [run] }, Date.parse("2026-01-04T00:00:00Z"), { enabled: true, running: true, prs: {}, activePrs: [8], error: null }),
+      () => panelView({ root, runs: [run], workspaceId: "here" }, Date.parse("2026-01-04T00:00:00Z"), { enabled: true, running: true, prs: {}, activePrs: [8], error: null }),
     )
   const saved = savedView({ root, runs: [run] })
   assert.deepEqual(
@@ -170,6 +201,32 @@ test("기존 창처럼 승인과 겹치는 직접 단계는 한 번만 보이고
   assert.ok(!JSON.stringify(saved).includes("ctx_a"))
   const view = await runView()
   assert.equal(saved.fingerprint, view.fingerprint)
+  await t.test("현재 공간의 활성 예약만 표시하고 Claude 세션 예약과 날짜, 남은 시간, 전문이 일치한다", () => {
+    assert.deepEqual(
+      view.schedules?.map((r) => r.prompt),
+      [reservation.prompt],
+    )
+    const now = next - 900000
+    const claude = updateSchedules(
+      [],
+      { tool: "CronCreate", cron: reservation.rrule, prompt: reservation.prompt, recurring: true },
+      { result: { id: "session", recurring: true, nextFireAt: next, humanSchedule: "15분마다" } },
+      now,
+    )
+    const summary = (rows) =>
+      scheduleDays(visibleSchedules(rows, now), now).map((day) => [
+        day.name,
+        day.rows.map((row) => {
+          const { time, title, detail, left } = scheduleParts(row, now)
+          return [time, title, detail, left, scheduleSoon(row, now), scheduleDetail(row).at(-1)]
+        }),
+      ])
+    assert.deepEqual(summary(view.schedules), summary(claude))
+    assert.deepEqual(scheduleDetail(view.schedules![0]), ["반복 · */15 * * * * · Asia/Seoul", reservation.prompt])
+    assert.deepEqual(visibleSchedules(view.schedules, next), [])
+    assert.equal(saved.schedules, undefined)
+    assert.doesNotMatch(JSON.stringify(view), /제외할 예약/)
+  })
   const cards = sortBoardItems(view.cards!)
   const detail = (card) => [card.progress, ...card.parts.map((p) => p.text)].join("\n")
   assert.doesNotMatch(JSON.stringify(view), /다른 곳의 질문/)

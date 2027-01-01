@@ -19,7 +19,7 @@ export type BoardView = Results & {
   loose?: { name: string; working: boolean; answering: boolean }[]
   cloud?: { counts: string[]; rows: Line[] }
   pulls?: OpenPull[]
-  schedules?: import("../../types/index.d.ts").BoardSchedule[]
+  schedules?: (import("../../types/index.d.ts").BoardSchedule & { source?: "orca"; timezone?: string })[]
   attention: Line[]
   cards?: import("./view/index.ts").CardData[]
   fingerprint?: string

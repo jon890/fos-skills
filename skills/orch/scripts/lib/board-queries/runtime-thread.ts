@@ -17,7 +17,7 @@ import { activity as readActivity, failed, display, type Target } from "../../da
 import { Denied } from "../../dashboard/board-data/plan.ts"
 import { pulls } from "../../dashboard/board-data/prs.ts"
 import { git, mainCheckout } from "../git.ts"
-import { withRunCwd, withRunDeadline, withRun, runProcess, type Runner } from "../proc.ts"
+import { run, withRunCwd, withRunDeadline, withRun, runProcess, type Runner } from "../proc.ts"
 import { replyHistory } from "../coordinator/panel-replies.ts"
 import { readBoardMergeQueue } from "./board-merge-queue.ts"
 import { readBoardVerifications } from "./board-verifications.ts"
@@ -140,7 +140,37 @@ function results(target: Target): Results {
   return { history: lines, sources, sync, requests: requests.map((row) => row.id), replies }
 }
 
-export async function panelView(target: Target & { owner?: string }, now = Date.now(), provided?: ReturnType<typeof readBoardMergeQueue>): Promise<BoardView> {
+type PanelTarget = Target & { owner?: string; workspaceId?: string | null }
+
+function scheduledWork(target: PanelTarget, now: number): BoardView["schedules"] {
+  const { workspaceId } = target
+  if (!workspaceId) return
+  const result = run(["orca", "automations", "list", "--json"], { cwd: target.root, timeoutMs: 3000 })
+  if (result.code !== 0 || result.timedOut) throw new Error("예약 조회 실패")
+  const reply = JSON.parse(result.stdout)
+  if (!reply.ok || !Array.isArray(reply.result?.automations)) throw new Error("예약 목록 확인 실패")
+  const show = display(target, [workspaceId])
+  const rows: NonNullable<BoardView["schedules"]> = []
+  for (const row of reply.result.automations) {
+    if (row?.enabled !== true || row.executionTargetType !== "local" || row.workspaceMode !== "existing" || row.workspaceId !== workspaceId) continue
+    if (typeof row.id !== "string" || !row.id || !Number.isFinite(row.nextRunAt) || row.nextRunAt <= now || typeof row.prompt !== "string" || typeof row.rrule !== "string" || !row.rrule) continue
+    rows.push({
+      id: createHash("sha256").update(row.id).digest("hex"),
+      source: "orca",
+      cron: row.rrule,
+      schedule: row.rrule,
+      prompt: show(row.prompt),
+      next: row.nextRunAt,
+      recurring: true,
+      offset: 0,
+      expires: null,
+      timezone: show(row.timezone),
+    })
+  }
+  return rows
+}
+
+export async function panelView(target: PanelTarget, now = Date.now(), provided?: ReturnType<typeof readBoardMergeQueue>): Promise<BoardView> {
   const { root } = target
   const { sources, read } = readings()
   const source = read("작업", () => board(root)) ?? { items: [], owner: target.owner ?? root, partial: false }
@@ -324,7 +354,9 @@ export async function panelView(target: Target & { owner?: string }, now = Date.
     if (sessions.length && !card.summary) card.summary = "☁ 클라우드 " + sessions.length + "개"
     for (const r of sessions) card.parts.push({ group: "cloud", kind: "meta", depth: 1, text: [r.title, r.detail].join(" · "), url: r.url })
   }
+  const schedules = target.workspaceId ? (read("예약", () => scheduledWork(target, now)) ?? undefined) : undefined
   return {
+    schedules,
     loose,
     pulls: listed,
     cloud: { counts: cloudCounts(cloud, blocked.lookClouds.length), rows: cloudRows },

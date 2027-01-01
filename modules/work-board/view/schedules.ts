@@ -95,7 +95,8 @@ export function visibleSchedules(current, at) {
   return current.flatMap((row) => {
     if (!row || !Number.isFinite(row.next)) return []
     if (row.next > at) return [row]
-    if (!row.recurring) return []
+    // Orca의 다음 실행은 호스트가 시간대와 반복 규칙을 적용해 계산한다.
+    if (!row.recurring || row.source === "orca") return []
     const offset = row.offset || 0
     const nextAfter = (time) => {
       const found = nextCron(row.cron, time - offset)
@@ -221,6 +222,7 @@ export function leftText(ms) {
 
 // 반복 예약의 짧은 주기. 하루 한 번이면 시각이 이미 앞에 있어 「매일」 만 쓴다. 읽는 말이 없으면 식 대신 「반복」 이고 식은 펼친 자리에 있다
 export function repeatText(row) {
+  if (row.source === "orca") return "반복"
   const text = cronText(row)
   if (text === row.cron) return "반복"
   return /^매일 \d\d:\d\d$/.test(text) ? "매일" : text
@@ -251,5 +253,6 @@ export function scheduleParts(row, now) {
 
 // 펼친 자리: 원래 식, 만료, 세션 한정 안내, 프롬프트 전문
 export function scheduleDetail(row) {
+  if (row.source === "orca") return [["반복", row.cron, row.timezone].filter(Boolean).join(" · "), row.prompt.trim()]
   return ["cron " + row.cron + (row.expires === null ? "" : " · 만료 " + dateTime(row.expires)), "이 세션에서만 살아요. 세션이 끝나면 사라져요", row.prompt.trim()]
 }

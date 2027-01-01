@@ -777,6 +777,7 @@ function content(view: Rendered, selected: Choice) {
   }
   if (!view.sources.작업 && !view.saved)
     for (const key of open) {
+      if (key.startsWith("schedule:") && !view.schedules) continue
       if (key.includes(":") && !cards.valid.has(key) && !(key.endsWith(":cloud") && view.sources.클라우드)) open.delete(key)
     }
   const shown = [...sections.doing, ...sections.wait.rows, ...sections.decide.rows, ...sections.done.rows]
@@ -874,7 +875,7 @@ function content(view: Rendered, selected: Choice) {
           })}
         </Stack>
       ))}
-      {!view.saved && !view.schedules ? <Text muted>세션 예약은 해당 세션의 작업보드에서 확인하세요.</Text> : null}
+      {!view.saved && !view.schedules && !view.sources.예약 ? <Text muted>예약은 해당 저장소의 작업 공간에서 확인하세요.</Text> : null}
       {moving ? (
         <Button
           variant="ghost"

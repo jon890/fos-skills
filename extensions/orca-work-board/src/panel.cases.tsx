@@ -801,7 +801,7 @@ test("여러 활동이 한 주기를 공유하고 숨기거나 답을 기다릴 
                   loose: [{ name: "담당자", working: !answering, answering }],
                   cloud: { counts: ["도는 중 1"], rows: [{ label: "실행", title: "주문 처리", tone: "accent" }] },
                   pulls: [{ number: 7, label: "검증 대기", title: "#7 검사", author: "dev", tone: "warning", status: { rank: 1, color: "yellow", label: "검증 대기" } }],
-                  schedules: [{ id: "a", prompt: "정산 점검\n전문 확인", next: Date.now() + 30000, cron: "* * * * *", recurring: true, expires: null }],
+                  schedules: [{ id: "a", prompt: "정산 점검\n전문 확인", next: Date.now() + 30000, source: "orca", timezone: "Asia/Seoul", cron: "*/15 * * * *", recurring: true, expires: null }],
                 }
         return { ok: true as const, next: null, version: "a", text: JSON.stringify(data) }
       },
@@ -815,7 +815,7 @@ test("여러 활동이 한 주기를 공유하고 숨기거나 답을 기다릴 
     await view.press({ text: "클라우드 작업 펼치기" })
     await view.press({ text: "나머지 PR 1개" })
     await view.press({ text: "정산 점검" })
-    assert.ok(JSON.stringify(view.tree()).includes("cron * * * * *"))
+    assert.ok(JSON.stringify(view.tree()).includes("반복 · */15 * * * * · Asia/Seoul"))
     assert.ok(view.find({ text: "#7 검사" }))
     assert.ok(view.find({ text: "주문 처리" }))
     await view.setVisible(false)

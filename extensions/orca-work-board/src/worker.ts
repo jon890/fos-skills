@@ -27,6 +27,7 @@ export default function activate(orca: OrcaWorkerApi) {
       (panel) => orca.panels.post("board.changed", null, { panel }),
       (panel, proof) => orca.panels.post("board.proof", proof, { panel }),
       current,
+      space,
     )
     return { space, current, runtime }
   }
