@@ -3,7 +3,6 @@ import { createMotion } from "../../../modules/work-board/view/activity-frame.ts
 import { cardSections, pullSection, pullCounts, cloudCounts, progressTotals } from "../../../modules/work-board/view/sections.ts"
 import { pullFailure, lookupWindow, visiblePullCounts, boardCards, cardData, blockedPulls, progressBar } from "../../../modules/work-board/view/index.ts"
 import { approvalLines, comparisonText, reportRows, summary } from "../../../modules/work-board/view/report.ts"
-import { STUCK_MS } from "../../../skills/orch/scripts/core/stuck-prs.ts"
 import { confirmation } from "../../../modules/work-board/approval/confirmation.ts"
 import { inquiryKey, sessionOnly } from "../../../modules/work-board/view/inquiry.ts"
 import { runtimePane } from "./runtime.ts"
@@ -35,7 +34,7 @@ export { workerFor, unmappedWorkers, workerRowsFor } from "../../../modules/work
 export { decisionOf, decideCount, checkable } from "../../../modules/work-board/attention.ts"
 import { questionText, readBoardQuestions } from "../../../skills/orch/scripts/lib/board-queries/board-questions.ts"
 import {
-  prMovedAt,
+  isStuckPull,
   prNumbers,
   itemPrRepos,
   foreignPr,
@@ -1452,8 +1451,9 @@ async function loadGithub($) {
     // 새 커밋이나 새 PR 의 검증 판정을 다음 주기까지 모른 채 두지 않게, 목록과 함께 다시 읽어 한 번에 바꾼다
     const { queue, error } = await readQueue($, prs)
     if (selectedRoot !== rootDir) return
+    const refreshInquiries = prs.length || live.prs?.length
     live.prs = prs
-    if (prs.length) void inputs?.refresh(live.runId, true)
+    if (refreshInquiries) void inputs?.refresh(live.runId, true)
     live.queue = queue
     if (error) live.errors.queue = error
     else delete live.errors.queue
@@ -3240,10 +3240,7 @@ export function register(on) {
     // 지금 볼 것: 승인 대기, 직접 할 일. 실패와 막힘은 오래 손대지 못한 것만 한 줄로 올린다
     const lookView = () => {
       const repo = /^https:\/\/([^/]+\/[^/]+\/[^/]+)\/?$/.exec(repoUrl)?.[1] ?? null
-      const old = allPrs.filter((pr) => {
-        const at = prMovedAt(pr, live.clouds)
-        return groupOf(pr) === "fail" && at !== null && now - at >= STUCK_MS
-      })
+      const old = allPrs.filter((pr) => isStuckPull(pr, openPrs.get(pr.number), live.clouds, now))
       const blocked = blockedPulls(old, live.errors.prs ? null : repo, now)
       const rows = blockedLines.flatMap((text, i) => (text ? [Text({ key: ["look-stuck-prs", "look-stuck-clouds"][i], color: "yellow", bold: true, wrap: "wrap", children: ["● " + text] })] : []))
       if (blocked.length > 1) {

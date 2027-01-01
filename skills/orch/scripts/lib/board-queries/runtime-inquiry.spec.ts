@@ -3,10 +3,11 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test, type TestContext } from "node:test"
+import { isStuckPull, openPrStatus, parsePullRequests } from "../../../../../modules/work-board/pulls.ts"
 import { inquiryKey, inquiryWindow } from "../../../../../modules/work-board/view/inquiry.ts"
 import { inProcess } from "../../../tests/helpers/in-process.ts"
 import { repoGit } from "../../../tests/helpers/repo-git.ts"
-import { answerRequest, readRequestStrict } from "../coordinator/requests.ts"
+import { answerRequest, readRequestStrict, requestsDir } from "../coordinator/requests.ts"
 import { withOutside } from "../github/outside.ts"
 import { inquiryList, submitInquiry } from "./runtime-inquiry.ts"
 
@@ -168,7 +169,15 @@ test("늦은 응답이 같은 번호의 새 답을 덮지 않고 다른 항목�
 test("열린 PR과 같은 PR의 막힘은 각 항목에 따로 접수하고 원본이 사라지면 보내지 않는다", async (t) =>
   fixture(t, ({ read, click, sent }) => {
     const url = "https://github.com/example/first"
-    const pr = { url: url + "/pull/7", number: 7, title: "변경", state: "OPEN", mergeStateStatus: "DIRTY", commits: { nodes: [{ commit: { statusCheckRollup: null } }] } }
+    const pr = {
+      url: url + "/pull/7",
+      number: 7,
+      updatedAt: "2025-01-01T00:00:00Z",
+      title: "변경",
+      state: "OPEN",
+      mergeStateStatus: "DIRTY",
+      commits: { nodes: [{ commit: { statusCheckRollup: null } }] },
+    }
     const nodes = [pr]
     const refreshPage = () => ({ code: 0, stderr: "", timedOut: false, stdout: JSON.stringify({ data: { repository: { url, pullRequests: { pageInfo: { hasNextPage: false }, nodes } } } }) })
     withOutside({ refreshPage }, () => {
@@ -181,7 +190,13 @@ test("열린 PR과 같은 PR의 막힘은 각 항목에 따로 접수하고 원�
       assert.equal(click(warning), false)
       assert.equal(sent.length, 1)
       nodes.push(pr)
+      pr.updatedAt = new Date().toISOString()
+      assert.equal(read()[inquiryKey("warning", pr.url)], undefined)
+      assert.equal(click(warning), false)
+      pr.updatedAt = "2025-01-01T00:00:00Z"
       assert.equal(click(warning), true)
+      pr.updatedAt = new Date().toISOString()
+      assert.ok(Object.values(read()).some((r) => !r.token && r.text?.includes("R2 · 접수")))
       assert.equal(sent.length, 2)
     })
   }))
@@ -217,3 +232,37 @@ for (const remote of [false, true])
       assert.equal(sent.length, 1)
     }),
   )
+
+test("종료 시각이 있어도 끊긴 담당에는 문의하고 종료 시각이 없는 완료 담당은 제외한다", async (t) =>
+  fixture(t, ({ root, read, click, sent }) => {
+    const workers = [
+      { dispatch: "lost", worktree: "one", status: "lost", endedAt: "2026-01-02T00:00:00Z" },
+      { dispatch: "done", worktree: "two", status: "done" },
+    ]
+    writeFileSync(join(root, ".orch/board.json"), JSON.stringify({ items: [{ id: "task", title: "상품", status: "doing", workers, details: [] }] }))
+    const rows = read()
+    assert.equal(rows[inquiryKey("worker", "done")], undefined)
+    assert.equal(click(rows[inquiryKey("worker", "lost")].token!), true)
+    assert.equal(sent.length, 1)
+  }))
+
+test("앞선 저장소의 기록이 손상되어도 다른 저장소의 연결 PR에는 문의한다", async (t) =>
+  fixture(t, ({ root, other, read, click, sent }) => {
+    requestsDir(root).read((dir) => {
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, "R1.json"), "{")
+    })
+    const key = inquiryKey("linked", "task", "one", 7, other)
+    assert.equal(click(read()[key].token!), true)
+    assert.equal(sent.length, 1)
+    assert.ok(sent[0].includes("run:remote"))
+  }))
+
+test("GitHub의 충돌이 그대로여도 클라우드가 고치기 시작하면 막힘 문의를 거둔다", () => {
+  const at = "2025-01-01T00:00:00Z"
+  const [pr] = parsePullRequests(JSON.stringify([{ number: 7, updatedAt: at, mergeStateStatus: "DIRTY", statusCheckRollup: [] }]))
+  const fixing = { sessions: [{ pr: 7, problems: { conflict: { state: "sent", at } } }] }
+  const now = Date.parse("2026-01-01T00:00:00Z")
+  assert.ok(isStuckPull(pr, openPrStatus(pr, null, null), null, now))
+  assert.equal(isStuckPull(pr, openPrStatus(pr, null, fixing), fixing, now), false)
+})

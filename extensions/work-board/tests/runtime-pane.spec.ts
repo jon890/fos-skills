@@ -432,3 +432,29 @@ for (const status of ["doing", "wait"])
     assert.deepEqual(pane.state.filled, [])
     await pane.close()
   })
+
+test("마지막 열린 PR이 닫히면 같은 버전의 답을 사라진 PR 대신 문의 번호로 표시한다", async () => {
+  const url = "https://github.com/example/first/pull/7"
+  const prs = [{ url, number: 7, title: "상품", mergeStateStatus: "CLEAN", statusCheckRollup: [] }]
+  const live = liveRun({ prs })
+  const row = { text: "R1 · 답변 · 처리했습니다", receipt: { topic: "pr", number: 1, version: 3, state: "closed", previous: 0, toRun: "m" } }
+  const pane = await paneHarness({
+    visible: true,
+    files: { "/repo/board.json": '{"items":[]}' },
+    run: (args) => {
+      if (!args.some((a) => a.endsWith("/runtime.ts"))) return live(args)
+      const command = JSON.parse(args.at(-1)!)
+      const key = command.network && prs.length ? ["pr", url] : ["receipt", "pr", 1]
+      return { stdout: JSON.stringify({ ...snapshot(), selection: "window", inquiries: { [JSON.stringify(key)]: row } }) }
+    },
+  })
+  await pane.start()
+  await pane.open()
+  assert.match(textOf(await pane.render()), /처리했습니다/)
+  prs.pop()
+  pane.state.at += 300000
+  await pane.tick(5000)
+  await pane.tick(60000)
+  assert.match(textOf(await pane.render()), /처리했습니다/)
+  await pane.close()
+})

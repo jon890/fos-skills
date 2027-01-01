@@ -10,7 +10,9 @@ import { createHash } from "node:crypto"
 import { inquiryToken, inquiryKey, inquiryTopic, issueInquiryTicket, type Inquiries, type InquirySubject, type InquiryRow } from "../../../../../modules/work-board/view/inquiry.ts"
 import { promptParts } from "../../../../../modules/work-board/view/schedules.ts"
 import { cardData } from "../../../../../modules/work-board/view/index.ts"
-import { prNumbers } from "../../../../../modules/work-board/pulls.ts"
+import { readBoardMergeQueue } from "./board-merge-queue.ts"
+import { readBoardVerifications } from "./board-verifications.ts"
+import { isStuckPull, openPrStatus, prNumbers } from "../../../../../modules/work-board/pulls.ts"
 import { waitCauses, waitCauseGroups } from "../../../../../modules/work-board/wait-reasons.ts"
 import { workerRowsFor } from "../../../../../modules/work-board/workers.ts"
 import { prRowsOf } from "../../../../../modules/work-board/pr-rows.ts"
@@ -57,7 +59,7 @@ type Detail = Pick<ActiveTarget, "title" | "status" | "step" | "pr" | "reason">
 type Scope = { root: string; selection: string; workspaceId?: string | null; live?: Int32Array; localOnly?: boolean }
 type Source = ReturnType<typeof board>
 type Pulls = Pick<ReturnType<typeof pulls>, "open" | "repo">
-type Seed = { active?: ReturnType<typeof boardWorkers>; source: Source; prs: Pulls | null; cloud: ReturnType<typeof clouds>; schedules: BoardView["schedules"] }
+type Seed = { stuck: Set<number>; active?: ReturnType<typeof boardWorkers>; source: Source; prs: Pulls | null; cloud: ReturnType<typeof clouds>; schedules: BoardView["schedules"] }
 type Candidate = { key: string; root: string; now: ActiveTarget }
 const hash = (v: unknown) => createHash("sha256").update(JSON.stringify(v)).digest("hex")
 const labels = { sent: "접수", accepted: "확인 중", held: "보류", rejected: "거절", done: "답변", failed: "실패" }
@@ -149,7 +151,7 @@ function candidates(scope: Scope, inspect: typeof runtimeSource, seed?: Seed, on
       if (typeof item.createdAt === "string" && Number.isFinite(Date.parse(item.createdAt)))
         add(inquiryKey("item", item.id, item.createdAt, item.title), { kind: "item", id: item.id, created: item.createdAt }, detail, item)
       for (const w of workerRowsFor(item, [])) {
-        if (!w.dispatch || w.endedAt) continue
+        if (!w.dispatch || (w.status !== "lost" && (w.endedAt || w.status === "done"))) continue
         add(inquiryKey("worker", w.dispatch), { kind: "worker", dispatch: w.dispatch }, { ...detail, title: card.title + " · " + w.worktree, status: w.status, pr: w.pr ?? detail.pr }, [
           item.id,
           item.createdAt,
@@ -197,13 +199,25 @@ function candidates(scope: Scope, inspect: typeof runtimeSource, seed?: Seed, on
   if (wanted("pr") && !scope.localOnly) {
     try {
       const prs = seed ? seed.prs : pulls(local, [])
-      for (const p of prs?.open ?? []) {
+      const open = prs?.open ?? []
+      const stuck = seed?.stuck ?? new Set<number>()
+      if (!seed && open.length) {
+        try {
+          const cloud = clouds(root)
+          const status = { ...readBoardMergeQueue(root), verifications: readBoardVerifications(root, open) }
+          const now = Date.now()
+          for (const p of open) if (isStuckPull(p, openPrStatus(p, status, cloud), cloud, now)) stuck.add(p.number)
+        } catch {
+          /* 막힘 여부를 확인할 수 없어도 PR 자체는 조회한다. */
+        }
+      }
+      for (const p of open) {
         if (!p.url || p.url.toLowerCase() !== ("https://" + prs!.repo + "/pull/" + p.number).toLowerCase()) continue
         const reason = [p.merge, p.review, ...p.failed].filter(Boolean).join(" · ")
         const detail = { title: p.title, status: "열림", reason }
         const version = [p.url, p.head, p.title, p.updatedAt, reason]
         add(inquiryKey("pr", p.url), { kind: "pr", number: p.number }, detail, version)
-        add(inquiryKey("warning", p.url), { kind: "warning", source: "pr", cause: reason || "blocked", number: p.number }, detail, version)
+        if (stuck.has(p.number)) add(inquiryKey("warning", p.url), { kind: "warning", source: "pr", cause: reason || "blocked", number: p.number }, detail, version)
       }
     } catch {
       /* PR 조회가 실패해도 다른 출처는 유지한다. */
@@ -349,8 +363,13 @@ export function submitInquiry(scope: Scope, input: unknown, inspect = runtimeSou
   for (const candidate of entries) {
     const { root, key } = candidate
     if (entries.filter((r) => r.key === key).length !== 1) continue
-    if (!records.has(root)) records.set(root, deliveryRecords(root))
-    const bound = bind(scope, candidate, records.get(root)!, inspect)
+    let bound
+    try {
+      if (!records.has(root)) records.set(root, deliveryRecords(root))
+      bound = bind(scope, candidate, records.get(root)!, inspect)
+    } catch {
+      continue
+    }
     if (bound?.row.token === token) return !!bound.submit?.(input)
   }
   return false
