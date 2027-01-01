@@ -426,3 +426,24 @@ test("전체 건수와 다음 쪽 표시가 어긋나면 보호는 계속 찾고
     if (enabled) assert.equal(result.url, item.url)
   }
 })
+
+for (const state of ["CLOSED", "MERGED"])
+  test(`열린 PR이 라벨 조회 중 ${state}로 바뀌면 같은 브랜치에서 확인한 보호만 알리고 쓰기는 보류한다`, () => {
+    for (const [ref, enabled] of [
+      ["work/a", true],
+      ["work/a", false],
+      ["other", true],
+    ] as const) {
+      const item = row(1, { state, headRefName: ref, labels: page(enabled ? [label] : []) })
+      const memory = new MemoryGitHub({ protection: (_, q) => (q.kind === "source" ? source : q.kind === "branch" ? data({ pullRequests: page([row(1)]) }) : data({ p1: item })) })
+      const result = withGitHub(memory, () => lookupBranch(".", { ...target, number: 1 }))
+      if (enabled && ref === "work/a") {
+        assert.equal(result.branch.status, "켜짐")
+        assert.equal(result.branch.url, item.url)
+        assert.equal(result.pr?.status, "켜짐")
+      } else {
+        assert.equal(result.branch.status, "확인 불가")
+        assert.equal(result.pr?.status, "확인 불가")
+      }
+    }
+  })

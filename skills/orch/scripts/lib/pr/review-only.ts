@@ -173,7 +173,9 @@ function labels(cwd: string, repo: Repo, pr: Candidate, first: Row): string[] {
     (after) => {
       const node = after ? object(read(cwd, repo, { kind: "labels", numbers: [pr.number], after }, missing)[`p${pr.number}`]) : first
       const current = candidate(repo, node)
-      check(current.number === pr.number && sameBranch(current.head, pr.head) && current.oid === pr.oid && current.state === pr.state)
+      check(current.number === pr.number && sameBranch(current.head, pr.head) && current.oid === pr.oid)
+      // 상태 변경은 해제 근거를 무효로 하지만 같은 커밋의 보호는 유지한다.
+      if (current.state !== pr.state) missing(new LookupFailure("PR 상태가 바뀌었다. PR과 라벨을 다시 확인한다"))
       return node.labels
     },
     (row) => string(row.name).toLowerCase(),
@@ -356,7 +358,7 @@ function scanLabels(cwd: string, repo: Repo, head: Branch, matches: Candidate[],
       // 재조회가 성공해도 처음 실패한 조회를 해제 근거로 쓰지 않는다.
       try {
         const current = byNumber(cwd, repo, pr.number)
-        check(current.oid === pr.oid && sameBranch(current.head, head) && current.state === pr.state)
+        check(current.oid === pr.oid && sameBranch(current.head, head))
         if (current.labels?.some(reviewOnlyLabel)) pr.labels = current.labels
       } catch (error) {
         report(facts, pr.url + " 라벨 재조회")(error)
