@@ -110,7 +110,7 @@ export function runtimePane(call, invalidate, toast) {
     await refresh(run)
   }
 
-  function draw({ Text, Button, Input }, origin) {
+  function draw({ Text, Button, Input }, origin, blockedKeys: ReadonlySet<string> = new Set()) {
     const snapshot = data
     const epoch = generation
     const active = (event) =>
@@ -127,6 +127,11 @@ export function runtimePane(call, invalidate, toast) {
       ),
     )
     request.push(...detachedInquiries(snapshot.inquiries).flatMap(inquiry))
+    // GitHub를 다시 읽기 전에 클라우드가 막힘을 풀면 기존 답만 남긴다. 이전 버튼은 옮기지 않는다.
+    for (const [name, row] of Object.entries(snapshot.inquiries ?? {})) {
+      if (!name.startsWith('["warning",') || blockedKeys.has(name) || !row.receipt || !row.text) continue
+      request.push(line("receipt-" + name, row.text))
+    }
     request.push(line("request-target", label + " · 새 작업"))
     if (busy || awaitingNumbers) request.push(line("request-busy", "처리 중이에요"))
     else if (consent && pending) {

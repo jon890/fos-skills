@@ -472,3 +472,53 @@ for (const recover of [false, true])
     assert.match(textOf(await pane.render()), /처리했습니다/)
     await pane.close()
   })
+
+test("클라우드가 충돌 수정을 시작하면 다음 GitHub 조회 전후 모두 막힘 답을 문의 번호에 한 번만 남긴다", async () => {
+  const url = "https://example.invalid/o/r/pull/7"
+  const updatedAt = "2025-01-01T00:00:00Z"
+  const live = liveRun({ prs: [{ url, number: 7, title: "배송", updatedAt, mergeStateStatus: "DIRTY", statusCheckRollup: [] }] })
+  const row = { text: "R7 · 답변 · 원인 파악", receipt: { topic: "warning7", number: 7, version: 3, state: "closed", previous: 0, toRun: "m" } }
+  let fixing = false,
+    reads = 0
+  const pane = await paneHarness({
+    visible: true,
+    files: { "/repo/board.json": '{"items":[]}' },
+    run: (args) => {
+      if (args.some((a) => a.endsWith("/cloud-sessions.ts")))
+        return {
+          stdout: JSON.stringify({
+            sessions: fixing ? [{ id: "s", state: "pr-open", title: "충돌 수정", pr: 7, startedAt: updatedAt, problems: { conflict: { state: "sent", at: updatedAt } } }] : [],
+            waits: [],
+          }),
+        }
+      if (!args.some((a) => a.endsWith("/runtime.ts"))) return live(args)
+      const command = JSON.parse(args.at(-1)!)
+      if (command.network) reads++
+      const attached = command.network && !fixing
+      const key = attached ? ["warning", url] : ["receipt", "warning7", 7]
+      return { stdout: JSON.stringify({ ...snapshot(), selection: "window", inquiries: { [JSON.stringify(key)]: attached ? { ...row, action: "ask", token: "pr_" + "b".repeat(64) } : row } }) }
+    },
+  })
+  await pane.start()
+  await pane.open()
+  const before = textOf(await pane.render())
+  assert.match(before, /막힌 PR #7/)
+  assert.match(before, /확인 요청/)
+  assert.equal(before.split("원인 파악").length, 2)
+  const count = reads
+  fixing = true
+  pane.state.at += 45000
+  await pane.tick(45000)
+  assert.equal(reads, count)
+  const verify = async () => {
+    const text = textOf(await pane.render())
+    assert.doesNotMatch(text, /막힌 PR #7|확인 요청/)
+    assert.equal(text.split("R7 · 답변 · 원인 파악").length, 2)
+  }
+  await verify()
+  pane.state.at += 300000
+  await pane.tick(5000)
+  assert.ok(reads > count)
+  await verify()
+  await pane.close()
+})

@@ -2781,7 +2781,11 @@ export function register(on) {
     // 결정 필요: worker 질문 수와 수동 decide 항목의 남은 줄
     const decideRows = manualDecisions(items, approvals.open)
     const asked = decisionQuestions(live.questions, live.runId, approvals.open, now)
-    const runtime = approvalSelf.worker === false ? inputs?.draw({ Text, Button, Input }, () => approvalOrigin) : null
+    const pullRepo = /^https:\/\/([^/]+\/[^/]+\/[^/]+)\/?$/.exec(repoUrl)?.[1] ?? null
+    const stuckPulls = (live.prs ?? []).filter((pr) => isStuckPull(pr, openPrs.get(pr.number), live.clouds, now))
+    const blocked = blockedPulls(stuckPulls, live.errors.prs ? null : pullRepo, now)
+    const blockedKeys = new Set(blocked.map((row) => inquiryKey("warning", row.url)))
+    const runtime = approvalSelf.worker === false ? inputs?.draw({ Text, Button, Input }, () => approvalOrigin, blockedKeys) : null
     const reportButton = (key, open, title) =>
       Button({ key, plain: true, onPress: open, children: [Text({ color: title ? undefined : "cyan", bold: Boolean(title), wrap: "wrap", children: [title || "상세 보고서 보기"] })] })
     const questionView = (q) => {
@@ -3239,9 +3243,6 @@ export function register(on) {
     }
     // 지금 볼 것: 승인 대기, 직접 할 일. 실패와 막힘은 오래 손대지 못한 것만 한 줄로 올린다
     const lookView = () => {
-      const repo = /^https:\/\/([^/]+\/[^/]+\/[^/]+)\/?$/.exec(repoUrl)?.[1] ?? null
-      const old = allPrs.filter((pr) => isStuckPull(pr, openPrs.get(pr.number), live.clouds, now))
-      const blocked = blockedPulls(old, live.errors.prs ? null : repo, now)
       const rows = blockedLines.flatMap((text, i) => (text ? [Text({ key: ["look-stuck-prs", "look-stuck-clouds"][i], color: "yellow", bold: true, wrap: "wrap", children: ["● " + text] })] : []))
       if (blocked.length > 1) {
         shownFolds.add("blocked:rest")
