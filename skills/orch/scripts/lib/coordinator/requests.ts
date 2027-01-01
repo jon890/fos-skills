@@ -1,3 +1,4 @@
+import { checkInquiry, ensureRoots, isInquiry, planInquiry, type InquiryInput } from "./inquiry-delivery.ts"
 // 메인 사이 요청의 기록, 번호, 보드 항목, 메시지 한 벌이다. 판정은 core/main-coordinator.ts 가, 계약은
 // docs/features/orch/orch-main-coordinator/design.md 의 「요청 기록」, 「보드 항목」, 「메시지」 가 소유한다.
 //
@@ -165,7 +166,7 @@ function checked(repo: string, number: number, r: unknown): RequestRecord {
   return r
 }
 
-function deliveryRecords(repo: string): RequestRecord[] {
+export function deliveryRecords(repo: string): RequestRecord[] {
   const names = requestsDir(repo).read((dir) => (existsSync(dir) ? readdirSync(dir) : []))
   const found = names
     .filter((name) => /^R\d+\.json$/.test(name))
@@ -180,7 +181,7 @@ function deliveryRecords(repo: string): RequestRecord[] {
 }
 
 export function panelRequests(repo: string) {
-  return deliveryRecords(repo).filter((r) => r.panel_notice && r.repo === repo && r.from.repo === repo && r.from.run === null && r.delivery_id?.startsWith("panel-"))
+  return deliveryRecords(repo).filter((r) => r.panel_notice && !isInquiry(r) && r.repo === repo && r.from.repo === repo && r.from.run === null && r.delivery_id?.startsWith("panel-"))
 }
 
 type DeliveryKey = { repo: string; run: string | null; id: string }
@@ -325,6 +326,13 @@ function noteBlock(title: string, body: string): string[] {
 export function requestText(record: RequestRecord): string {
   const word = orchWord()
   const repo = shQuote(record.repo)
+  if (isInquiry(record))
+    return [
+      requestName(record),
+      record.body,
+      'JSON 예시 {"merged_prs":[],"deployment":"not_required","summary":"현재 상태와 다음 조치"}',
+      `답변: ${word} request done ${record.number} --repo ${repo} --run ${shQuote(record.to_run)} --scope-version 1 --result-file <JSON> --no-knowledge "상태 문의"`,
+    ].join("\n\n")
   // 지식 묶음 요청은 결과 요약이 후보별 회신 자리라 지식 점검을 하지 않는다
   const knowledge = isKnowledgeDelivery(record.delivery_id) ? "" : ' --knowledge <후보 id> 나 --no-knowledge "<이유>"'
   return [
@@ -451,6 +459,7 @@ function boardFileOf(repo: string): { path: string } | { error: string } {
 // 아직 만들지 못한 항목은 다음 답에서도 생성만 시도한다. 같은 id 의 다른 항목에 이력을 붙이지 않는다.
 // again 이면 일반 요청의 board.retry 에 적힌 쪽만 쓴다
 function syncBoards(record: RequestRecord, again = false): { record: RequestRecord; outcomes: BoardOutcome[] } {
+  if (isInquiry(record)) return { record, outcomes: [] }
   const closed = isClosed(record.state)
   const line = historyLine(record.history.at(-1)!)
   const pending = record.board.pending ?? []
@@ -608,7 +617,7 @@ type Closing = { ok: true; lines: string[] | null; warning?: string } | { ok: fa
 
 // 닫을 때 고정할 지식 후보 절(설계 「요청 닫기」). done, failed 로 가는 답이 아니거나 지식 묶음 요청이면 절이 없다(lines null)
 function closingKnowledge(record: RequestRecord, next: RequestState, knowledge: KnowledgeInput, now: string): Closing {
-  if ((next !== "done" && next !== "failed") || isKnowledgeDelivery(record.delivery_id)) return { ok: true, lines: null }
+  if (isInquiry(record) || (next !== "done" && next !== "failed") || isKnowledgeDelivery(record.delivery_id)) return { ok: true, lines: null }
   const worker = requestWorkerLines(record.repo, record.board.to, new Date(now))
   let chosen: HarvestLine[] = []
   if (knowledge.mode === "person") {
@@ -655,7 +664,7 @@ function answerDelivery(record: RequestRecord, next: RequestState, reason: strin
         history: [...record.history, event],
         pending_replies: record.from.run === null ? [] : [...(record.pending_replies ?? []), event],
         // 공개 지식 요청은 보드 카드를 두지 않는다
-        board: isPublicDelivery(record.delivery_id) ? { ...record.board, pending: [] } : { ...record.board, pending: record.board.from ? ["to", "from"] : ["to"] },
+        board: isInquiry(record) || isPublicDelivery(record.delivery_id) ? { ...record.board, pending: [] } : { ...record.board, pending: record.board.from ? ["to", "from"] : ["to"] },
         ...(result ? { result } : {}),
         ...(closing.lines ? { knowledge: { lines: closing.lines, at: now } } : {}),
         ...(isClosed(next) ? { scope_proposals: rejectPending(record.scope_proposals ?? [], "요청이 끝났다"), pending_scope_notices: [] } : {}),
@@ -670,6 +679,7 @@ function answerLocked(repo: string, number: number, action: RequestAction, reaso
   const loose = readRequest(repo, number)
   const stored = loose?.delivery_id !== undefined ? readRequestStrict(repo, number) : loose
   if (!stored) return { ok: false, code: 3, line: `REQUEST-UNKNOWN ${requestId(number)} ${repo}` }
+  if (isInquiry(stored) && by !== stored.to_run) return { ok: false, code: 3, line: "문의받은 메인만 답할 수 있습니다." }
   // 조회하는 사이 마무리가 기록한 근거가 있으면 그것을 쓴다
   const known = stored.pr_evidence ?? []
   const direct = (given.direct ?? []).filter((pr) => !known.some((row) => row.url === pr.url))
@@ -718,7 +728,7 @@ function answerLocked(repo: string, number: number, action: RequestAction, reaso
 export function requestOfItem(repo: string, item: string): RequestRecord | null {
   return (
     listRequests(repo).find((record) => {
-      if (record.board.to !== item) return false
+      if (isInquiry(record) || record.board.to !== item) return false
       if (!record.board.pending?.includes("to")) return true
       if (record.delivery_id === undefined) return false
       // 알림보다 먼저 만든 항목의 최신 이력 반영이 남아 있어도 이미 붙은 PR 의 마무리는 진행한다.
@@ -731,7 +741,7 @@ export function requestOfItem(repo: string, item: string): RequestRecord | null 
 export function deliveryRequestItems(repo: string): Set<string> {
   return new Set(
     listRequests(repo)
-      .filter((record) => record.repo === repo && record.delivery_id !== undefined)
+      .filter((record) => record.repo === repo && !isInquiry(record) && record.delivery_id !== undefined)
       .map((record) => record.board.to),
   )
 }
@@ -811,14 +821,32 @@ type DeliveryInput = Pick<RequestRecord, "repo" | "title" | "body" | "from"> & {
 
 // seq.json 잠금에서 식별자 조회부터 원본 기록까지 끝낸다. 외부 반영은 번호 잠금을 놓은 뒤 요청 잠금에서 한다.
 // lock 은 잠금 대기의 덮어쓰기다. 테스트가 기다리는 사이(pause)에 다른 전송을 넣는 자리다
-export function registerDelivery(input: DeliveryInput, mainRun: () => string, lock: LockOptions = {}): { kind: "existing" | "conflict" | "created"; record: RequestRecord } {
+export function registerDelivery(
+  source: DeliveryInput | { inquiry: InquiryInput },
+  mainRun: () => string,
+  lock: LockOptions = {},
+): { kind: "existing" | "conflict" | "created"; record: RequestRecord } {
+  const repo = "inquiry" in source ? source.inquiry.root : source.repo
+  if ("inquiry" in source) verifyInquiryAccess(source.inquiry)
+  else if (isInquiry({ delivery_id: source.deliveryId })) throw new Error("상태 문의는 전용 경로만 사용할 수 있습니다.")
   return withLongStateLock(
-    seqFile(input.repo),
+    seqFile(repo),
     () => {
-      const records = deliveryRecords(input.repo)
-      const existing = findDelivery(records, input.repo, { repo: input.from.repo, run: input.from.run, id: input.deliveryId })
-      if (existing) return { kind: existing.title === input.title && existing.body === input.body ? "existing" : "conflict", record: existing }
-      const toRun = mainRun()
+      if ("inquiry" in source) verifyInquiryAccess(source.inquiry)
+      const records = deliveryRecords(repo)
+      let input: DeliveryInput
+      let toRun: string
+      if ("inquiry" in source) {
+        const plan = planInquiry(source.inquiry, records)
+        if (plan.existing) return { kind: "existing", record: plan.existing }
+        input = plan.input
+        toRun = plan.toRun
+      } else {
+        input = source
+        const existing = findDelivery(records, input.repo, { repo: input.from.repo, run: input.from.run, id: input.deliveryId })
+        if (existing) return { kind: existing.title === input.title && existing.body === input.body ? "existing" : "conflict", record: existing }
+        toRun = mainRun()
+      }
       const last = records.reduce((max, r) => Math.max(max, r.number), 0)
       const number = allocateLocked(input.repo, last)
       const record: RequestRecord = {
@@ -829,6 +857,7 @@ export function registerDelivery(input: DeliveryInput, mainRun: () => string, lo
         response_version: 1,
         pending_replies: [],
       }
+      if ("inquiry" in source) record.board.pending = []
       writeRequest(record)
       return { kind: "created", record }
     },
@@ -852,7 +881,7 @@ function archivable(repo: string, record: RequestRecord, cutoff: number, itemDon
     Date.parse(record.updated_at) < cutoff &&
     !hasPendingDelivery(record) &&
     !record.pending_replies?.length &&
-    itemDone(record.board.to)
+    (isInquiry(record) || itemDone(record.board.to))
   )
 }
 
@@ -942,11 +971,63 @@ function deliverPanel(record: RequestRecord, main: string | null): DeliveryRetry
   return { record: updateResponse(started, { panel_notice: "ready" }), boards: [], error: sent.error }
 }
 
+function verifyInquiryAccess(q: InquiryInput) {
+  ensureRoots(q)
+  const now = q.resolve()
+  ensureRoots(q)
+  if (!now?.ownerAllowed || !now.sourceAllowed) throw new Error("문의 권한을 확인할 수 없습니다.")
+}
+
+// 첫 클릭은 새 번호만 발송한다. 기존 번호는 응답 유실 복원용이며 자동 재발송하지 않는다.
+export function registerInquiry(q: InquiryInput, lock: LockOptions = {}) {
+  return registerDelivery({ inquiry: q }, () => q.ticket.main, lock)
+}
+
+export function deliverInquiry(q: InquiryInput, number: number): DeliveryRetry {
+  verifyInquiryAccess(q)
+  return lockRequest(q.root, number, () => {
+    verifyInquiryAccess(q)
+    const record = readRequestStrict(q.root, number)
+    if (!record || !isInquiry(record)) return { record: null, boards: [] }
+    const verdict = checkInquiry(q, record)
+    if (verdict === "denied") throw new Error("대상 저장소를 읽을 수 없습니다.")
+    if (verdict === "skip") return { record, boards: [] }
+    if (verdict === "check") {
+      const received = receivedPanelRequest(record)
+      if (checkInquiry(q, record) !== "check") throw new Error("조회 중 대상이 바뀌었습니다.")
+      return received ? { record: updateResponse(record, { delivery_state: "delivered" }), boards: [] } : { record, boards: [], unconfirmed: true }
+    }
+    const fail = (source: RequestRecord) => {
+      const reason = "문의 대상이나 메인이 바뀌어 보내지 않았습니다. 최신 카드에서 다시 확인하세요."
+      const at = new Date().toISOString()
+      const ended = updateResponse(source, {
+        state: "failed",
+        reason,
+        updated_at: at,
+        delivery_state: "delivered",
+        history: [...record.history, { at, state: "failed", reason, run: null }],
+      })
+      return { record: ended, boards: [], error: reason }
+    }
+    if (verdict !== "send") return fail(record)
+    // 발송 전 기록에 실패하면 호출하지 않는다. 여기서 중단되면 이후 수신 이력만 조회한다.
+    const started = updateResponse(record, { panel_notice: "checking" })
+    const final = checkInquiry(q, record)
+    if (final === "denied") throw new Error("저장소 권한을 확인할 수 없습니다.")
+    if (final !== "send") return fail(started)
+    const sent = requestNotice(started.to_run, "REQUEST", started, requestText(started))
+    ensureRoots(q)
+    if (sent.ok) return { record: updateResponse(started, { delivery_state: "delivered" }), boards: [] }
+    if (sent.unconfirmed) return { record: started, boards: [], error: sent.error, unconfirmed: true }
+    return { record: updateResponse(started, { panel_notice: "ready" }), boards: [], error: sent.error }
+  })
+}
+
 export function retryDelivery(repo: string, number: number, main: string | null): DeliveryRetry {
   return lockRequest(repo, number, () => {
     const record = readRequestStrict(repo, number)
     if (record?.repo !== repo) return { record: null, boards: [] }
-    if (!hasPendingDelivery(record)) return { record, boards: [] }
+    if (isInquiry(record) || !hasPendingDelivery(record)) return { record, boards: [] }
     if (isPublicDelivery(record.delivery_id)) return publicDelivery(record, main)
     if (record.delivery_id === undefined) {
       if (isUnconfirmed(record)) return main ? confirmPlainDelivery(record, main) : { record, boards: [] }
@@ -1007,7 +1088,12 @@ export function changeRequestScope(repo: string, number: number, action: ScopeAc
   return lockRequest(repo, number, () => {
     const record = readRequestStrict(repo, number)
     const refused = (code: string, reason: string) => ({ ok: false as const, code, reason })
-    if (record?.repo !== repo || record.delivery_id === undefined || (action.kind === "propose" && (record.from.repo !== action.senderRepo || record.from.run !== action.senderRun))) {
+    if (
+      record?.repo !== repo ||
+      isInquiry(record) ||
+      record.delivery_id === undefined ||
+      (action.kind === "propose" && (record.from.repo !== action.senderRepo || record.from.run !== action.senderRun))
+    ) {
       return refused("REQUEST-UNKNOWN", "요청을 찾을 수 없다")
     }
     const proposals = record.scope_proposals ?? []
@@ -1245,7 +1331,7 @@ function directWorkProblem(record: RequestRecord): string | null {
     return `배포 뒤 할 일 기록을 읽지 못했다: ${(e as Error).message.replace(/\s+/g, " ")}`
   }
   // 공개 지식 요청은 보드 항목이 없다. 후보별 종결은 lib/records/knowledge-public-store.ts 가 본다
-  if (isPublicDelivery(record.delivery_id)) return null
+  if (isInquiry(record) || isPublicDelivery(record.delivery_id)) return null
   const file = realPath(boardPath(record.repo))
   let item
   try {
