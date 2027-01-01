@@ -634,6 +634,39 @@ test("단독 조사와 기본 조사는 같은 목록을 쓰고 교체품과 식
   assert.equal(withUnreadable(trash, () => survey(join(home, "failed"))).code, 1)
 })
 
+test("언어 설정과 관계없이 한글 경로를 묶어서 재고 일부 실패하면 빈 파일과 실패를 구분한다", () => {
+  const box = new Sandbox()
+  const trash = join(box.home, ".Trash")
+  const empty = write(join(trash, "빈 파일"))
+  const known = write(join(trash, "사진"))
+  const bad = write(join(trash, "실패"))
+  let fail = false
+  let calls = 0
+  box.builtin("du", ({ args, env }) => {
+    calls++
+    const paths = args.slice(1)
+    const locale = env.LC_ALL || env.LC_CTYPE || env.LANG || "C"
+    const stdout = paths.map((p) => `${p === empty ? 0 : p === known ? 4 : 8}\t${p}\n`).join("")
+    return { stdout: /utf-8/i.test(locale) ? stdout : stdout.replace(/[가-힣]/g, "?"), code: fail && paths.includes(bad) ? 1 : 0 }
+  })
+  for (const env of [
+    box.env({ LC_ALL: undefined }),
+    box.env({ LANG: undefined, LC_ALL: undefined }),
+    box.env({ LANG: "ko_KR.UTF-8", LC_ALL: undefined }),
+    box.env({ LANG: "ko_KR.UTF-8", LC_ALL: "C" }),
+  ]) {
+    calls = 0
+    const done = box.run("survey_system", ["--trash-only"], { env })
+    assert.match(done.stdout, /3개 +12K .*미확인 0개/)
+    assert.equal(calls, 1)
+  }
+  fail = true
+  const done = box.run("survey_system", ["--trash-only"])
+  assert.match(done.stdout, /3개 +4K .*미확인 1개/)
+  assert.ok(done.stdout.includes(`0K  ${empty}`))
+  assert.ok(done.stdout.includes(`미확인  ${bad}`))
+})
+
 test("묶음에서 누락되면 다시 재고 줄바꿈과 하드 링크는 처음부터 단독으로 잰다", () => {
   const box = new Sandbox()
   const trash = join(box.home, ".Trash")
