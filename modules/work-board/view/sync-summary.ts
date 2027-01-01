@@ -66,6 +66,20 @@ function describe(group: Group) {
   return [sources[source] + " " + what + " " + targets.size + "건 " + action, causes[cause]].filter(Boolean).join(" · ")
 }
 
+// 저장된 키 전체를 출력하지 않는다. 확인할 수 있는 저장소, 번호와 브랜치만 읽는다.
+function targetName(key: string, stage: Scope["stage"], index: number, hosts: Map<string, number>) {
+  const task = /^task:(?:[\w-]+:)?(?:([가-힣\w.-]+)\/)?(\d+)$/.exec(key)
+  if (task) return [task[1], "업무 #" + task[2]].filter(Boolean).join(" · ")
+  const scoped = /^(?:([\w.-]+)\/)?([\w-]+\/[\w.-]+)(?:#(\d+)(?:\/(?:pull|project))?|:([가-힣\w-]+(?:[./][가-힣\w-]+)*))$/.exec(key)
+  if (scoped) {
+    const [, host, repo, number, branch] = scoped
+    if (host && !hosts.has(host)) hosts.set(host, hosts.size + 1)
+    const home = host ? "호스트 " + hosts.get(host) + " · " : ""
+    return home + repo + " · " + stages[stage] + " " + (number ? "#" + number : branch)
+  }
+  return stages[stage] + " " + index
+}
+
 // target은 조회 쪽에서 검증한 표시명이다. 원래 키나 외부 URL을 그대로 내보내지 않는다.
 export function syncSummary(round: Round, target?: (key: string) => string | undefined) {
   const running = round.phase !== "finished" && round.phase !== "interrupted"
@@ -87,6 +101,7 @@ export function syncSummary(round: Round, target?: (key: string) => string | und
     if (text) seen.add(text)
   }
   if (round.phase === "interrupted") lines.push(phases.interrupted)
+  const hosts = new Map<string, number>()
   for (const group of groups.values()) {
     const line = describe(group)
     lines.push(line)
@@ -94,8 +109,7 @@ export function syncSummary(round: Round, target?: (key: string) => string | und
     let index = 0
     for (const { key, at } of group.targets.values()) {
       index++
-      const number = /#(\d+)\/(pull|project)$/.exec(key)?.[1] ?? /#(\d+)$/.exec(key)?.[1]
-      const name = target?.(key) || (number ? stages[group.stage] + " #" + number : stages[group.stage] + " " + index)
+      const name = target?.(key) || targetName(key, group.stage, index, hosts)
       const stamp = time(at)
       details.push([name, stamp && "마지막 확인 " + stamp].filter(Boolean).join(" · "))
     }

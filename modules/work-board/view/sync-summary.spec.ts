@@ -151,3 +151,11 @@ test("첫 조회가 일부만 성공해도 다음 실패의 상세에 확인한 
   read("a", ["pulls"], gaps, now, { pulls: ["#1 주문"] })
   assert.deepEqual(read("a", [], gaps, now + 5000, { pulls: [] })[0].details, ["이전 조회 · #1 주문"])
 })
+
+test("서로 다른 저장소의 같은 PR 번호와 브랜치, 업무를 상세에서 구별하고 경로나 원본 키를 감춘다", () => {
+  const keys = ["git.example/team/orders#1/pull", "git.example/team/items#1/pull", "team/orders:feature/cart", "task:example:123", "task:/private/secret"]
+  const result = syncSummary({ ...round, missed: keys.map((key) => ({ ...missed[0], key })) })
+  const text = result.details.join("\n")
+  for (const target of ["team/orders · PR #1", "team/items · PR #1", "브랜치 feature/cart", "업무 #123"]) assert.ok(text.includes(target))
+  assert.doesNotMatch(text, /git.example|private|secret|task:|#1\/pull/)
+})
