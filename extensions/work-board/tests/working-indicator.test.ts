@@ -206,15 +206,14 @@ test("작업 중 표시는 단계 본문과 터미널 이동 사이를 한 칸�
     () => ui.find({ type: "Box", key: "a-activity-1" }),
     (node) => visibleText(node).includes("작업 중"),
   )
-  // 표시 칸 다음 자식이 본문 줄이다. 본문과 활동은 안쪽 묶음에서만 한 칸을 띄운다
+  // 표시와 본문은 한 열씩 차지하고, 접힘 버튼은 다음 줄에 둔다.
   const line = steps.children[1]
-  expect(line.props.columnGap).toBeUndefined()
-  expect(line.children[0].props.columnGap).toBe(1)
-  expect(visibleText(line.children[0])).toContain("스펙● 작업 중")
-  // 단계 수가 붙는 지금 단계 줄도 같다. 수 앞의 두 칸은 글이 갖는다
+  expect(line.props.columnGap).toBe(1)
+  expect(visibleText(line)).toContain("스펙● 작업 중")
   const now = await ui.find({ type: "Box", key: "steps" })
   expect(now.children[1].props.columnGap).toBeUndefined()
-  expect(visibleText(now)).toContain("  남은\u00a0단계")
+  expect(visibleText(now)).not.toContain("남은")
+  expect(visibleText(await ui.find({ type: "Button", key: "fold-a-todo" }))).toContain("남은\u00a0단계")
   await ui.unmount()
 })
 
@@ -232,7 +231,7 @@ test("세션 시작 훅 없이 연 대화형 보드에서 작업 중 표시가 �
     frames[i]()
     expect(await waitFor(() => badge(mark), Boolean)).toBeTruthy()
     expect(frames).toHaveLength(i + 2)
-    expect(visibleText(await ui.find({ type: "Box", key: "a-activity-2" }))).toBe(" 3. 개발답 기다림")
+    expect(visibleText(await ui.find({ type: "Box", key: "a-activity-2" }))).toBe("·3. 개발답 기다림")
   }
   expect(calls).toHaveLength(callsBefore)
   await ui.unmount()

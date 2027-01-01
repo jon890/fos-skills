@@ -11,7 +11,7 @@ import type { RuntimeSource } from "./runtime-source.ts"
 
 const unavailable = { ok: false, kind: "unavailable" } as const
 type Target = { root: string; runs: string[]; owner: string }
-type Read = (target: Target, part: "board" | "results", signal: AbortSignal) => Promise<{ ok: true; data: BoardView | Results } | typeof unavailable | { ok: false; kind: "denied" }>
+type Read = (target: Target, part: "saved" | "board" | "results", signal: AbortSignal) => Promise<{ ok: true; data: BoardView | Results } | typeof unavailable | { ok: false; kind: "denied" }>
 
 function valid(value: unknown): value is Query {
   if (!value || typeof value !== "object" || Buffer.byteLength(JSON.stringify(value)) > 65536) return false
@@ -21,7 +21,7 @@ function valid(value: unknown): value is Query {
     (typeof row.cursor === "string" && /^[1-9]\d{0,14}$/.test(row.cursor) && typeof row.version === "string" && /^[a-f0-9]{64}$/.test(row.version))
   ))
     return false
-  return row.part === "list" ? Object.keys(row).length === 3 : (row.part === "board" || row.part === "results") && Object.keys(row).length === 4 && Object.hasOwn(row, "repo")
+  return row.part === "list" ? Object.keys(row).length === 3 : (row.part === "saved" || row.part === "board" || row.part === "results") && Object.keys(row).length === 4 && Object.hasOwn(row, "repo")
 }
 
 // JSON 문자열 자체를 나눈다. 한 줄이 응답 한도를 넘거나 객체가 많아도 완성한 뒤 한 번만 해석한다.
@@ -36,10 +36,10 @@ function chunk(input: Query, data: unknown): Answer {
 }
 
 export function panelReader(repos: ReturnType<typeof runtimeRepos>, read: Read) {
-  return async (input: unknown, signal: AbortSignal): Promise<Answer> => {
+  return async (input: unknown, signal: AbortSignal, root?: string | null): Promise<Answer> => {
     if (!valid(input) || signal.aborted) return unavailable
     if (input.part === "list") {
-      const list = await repos.list(signal)
+      const list = await repos.list(signal, root)
       return list.ok ? chunk(input, list.repos) : list
     }
     const { part } = input
@@ -49,7 +49,7 @@ export function panelReader(repos: ReturnType<typeof runtimeRepos>, read: Read) 
   }
 }
 
-export function installedPanel(notify: (panel: string) => void, post: (panel: string, proof: Proof) => void) {
+export function installedPanel(notify: (panel: string) => void, post: (panel: string, proof: Proof) => void, current: () => Promise<boolean> = async () => true) {
   const thread = new URL("./runtime-thread.mjs", import.meta.url)
   const repos = runtimeRepos(async (signal, hint) => (await runOffThread(thread, 15000, { env: environment(process.cwd()), signal, workerData: { registration: true, hint } })) as RuntimeSource)
   const read = panelReader(repos, async (target, part, signal) => {
@@ -60,12 +60,14 @@ export function installedPanel(notify: (panel: string) => void, post: (panel: st
   const act = panelActions(
     repos,
     async (target, action) => {
+      if (!(await current())) return "denied"
       const result = await runOffThread(thread, 180000, { env: environment(target.root), workerData: { target, action } })
       return typeof result === "string" ? (result as Outcome) : "uncertain"
     },
     notify,
   )
   const approvals = panelApprovals(repos, post, async (target, decision, at, first) => {
+    if (!(await current())) return { ok: false }
     const response = (await runOffThread(thread, 60000, { env: environment(target.root), workerData: { target, decision, at, first } })) as PressResult
     return response.ok || response.reason ? response : { ok: false, reason: "승인 결과를 다시 확인해 주세요" }
   })

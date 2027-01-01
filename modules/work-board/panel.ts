@@ -7,13 +7,15 @@ export type Line = {
   detail?: string
   card?: Question
   approval?: ApprovalView
+  url?: string
+  blocked?: boolean
   retry?: string
   item?: string
 }
 export type Results = { requests?: string[]; replies?: ReplyReceipt[]; sync?: { line: Line; running: boolean; failed: boolean }; history: Line[]; sources: Record<string, string | null> }
-export type BoardView = Results & { attention: Line[] }
+export type BoardView = Results & { attention: Line[]; cards?: import("./view/index.ts").CardData[]; fingerprint?: string; causes?: string[] }
 export type Ref = { key: string; version: string }
-export type Query = ({ part: "list" } | { part: "results" | "board"; repo: Ref }) & { cursor: string | null; version: string | null }
+export type Query = ({ part: "list" } | { part: "results" | "board" | "saved"; repo: Ref }) & { cursor: string | null; version: string | null }
 export type Action =
   | { verb: "send"; input: Submission }
   | { verb: "open"; input: Submission; agent?: "claude" | "codex" }

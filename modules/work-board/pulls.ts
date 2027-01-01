@@ -79,6 +79,8 @@ export function parsePullRequests(stdout) {
     const movedAt = lastMove(pr.updatedAt, checks, "")
     return {
       number: pr.number,
+      ...(pr.updatedAt ? { updatedAt: pr.updatedAt } : {}),
+      ...(pr.url ? { url: pr.url } : {}),
       author: (pr.author && pr.author.login) || "",
       title: pr.title || "",
       branch: pr.headRefName || "",

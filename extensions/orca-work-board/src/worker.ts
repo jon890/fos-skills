@@ -1,16 +1,59 @@
-import type { OrcaWorkerApi } from "orca/worker"
+import type { OrcaWorkerApi, PanelCaller } from "orca/worker"
 import { installedPanel } from "../../../skills/orch/scripts/lib/board-queries/runtime-panel.ts"
+import { workspaceMonitor } from "./workspace.ts"
+
+function allowed(panel: PanelCaller) {
+  return panel.surface === "panel" && panel.contributionId === "panel"
+}
 
 export default function activate(orca: OrcaWorkerApi) {
-  const { read, act, prepare, press } = installedPanel(
-    (panel) => orca.panels.post("board.changed", null, { panel }),
-    (panel, proof) => orca.panels.post("board.proof", proof, { panel }),
+  let runtime: ReturnType<typeof installedPanel> | undefined
+  const monitor = workspaceMonitor(
+    () => orca.host.call("workspace.readContext"),
+    () => orca.host.call("workspace.list"),
+    () => {
+      runtime = undefined
+      orca.panels.post("board.workspace", null)
+    },
   )
-  orca.panels.handle("board.prepare", (input, { panel }) => panel.surface === "panel" && panel.contributionId === "panel" && prepare(panel.id, input))
-  orca.panels.handle("board.press", (input, { panel }) => (panel.surface === "panel" && panel.contributionId === "panel" ? press(panel.id, input) : { ok: false }))
-  orca.panels.handle("board.action", (input, { panel }) => (panel.surface === "panel" && panel.contributionId === "panel" ? act(panel.id, input) : "denied"))
-  orca.panels.handle("board.read", (input, { panel, signal }) => {
-    if (panel.surface !== "panel" || panel.contributionId !== "panel") return { ok: false, kind: "denied" } as const
-    return read(input, signal)
+  orca.events.on("workspace.changed", ({ context }) => monitor.focus(context))
+
+  async function session(panel: PanelCaller, generation?: string | null, first = false) {
+    if (!allowed(panel)) return
+    const space = await monitor.inspect()
+    if (!space || !monitor.live(space) || (!first && generation !== space.generation)) return
+    const current = () => monitor.current(space)
+    runtime ??= installedPanel(
+      (panel) => orca.panels.post("board.changed", null, { panel }),
+      (panel, proof) => orca.panels.post("board.proof", proof, { panel }),
+      current,
+    )
+    return { space, current, runtime }
+  }
+
+  orca.panels.handle("board.prepare", async (input, { panel }) => {
+    const { generation, ...decision } = input ?? {}
+    const selected = await session(panel, generation)
+    return !!selected && selected.runtime.prepare(panel.id, decision)
+  })
+  orca.panels.handle("board.press", async (input, { panel }) => {
+    const { generation, ...proof } = input ?? {}
+    const selected = await session(panel, generation)
+    return selected ? selected.runtime.press(panel.id, proof) : { ok: false }
+  })
+  orca.panels.handle("board.action", async (input, { panel }) => {
+    const { generation, ...command } = input ?? {}
+    const selected = await session(panel, generation)
+    return selected ? selected.runtime.act(panel.id, command) : "denied"
+  })
+  orca.panels.handle("board.read", async (input, { panel, signal }) => {
+    const denied = { ok: false, kind: "denied" } as const
+    const { generation, ...query } = input ?? {}
+    const first = query.part === "list" && query.cursor === null && generation == null
+    const selected = await session(panel, generation, first)
+    if (!selected || signal.aborted) return denied
+    const result = await selected.runtime.read(query, signal, selected.space.root)
+    if (signal.aborted || !(await selected.current())) return denied
+    return result.ok ? { ...result, generation: selected.space.generation } : result
   })
 }

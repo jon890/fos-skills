@@ -155,7 +155,7 @@ async function openItem(ui, id: string) {
 type Node = { props: { key?: string }; children: (Node | string)[] }
 const visibleText = (node: Node | string | undefined): string => (typeof node === "string" ? node : node?.children?.map(visibleText).join("") || "")
 
-test("펼친 항목에서 머지된 PR 줄은 한 줄로 묶여 설계 단계 아래에 오고, 미머지 줄은 번호와 이름, 실제 PR, 진행, 기다림을 한 줄에 보인다", async ($, on) => {
+test("항목의 끝낸 단계를 열면 머지된 PR 줄은 한 줄로 묶여 설계 단계 아래에 오고, 미머지 줄은 번호와 이름, 실제 PR, 진행, 기다림을 한 줄에 보인다", async ($, on) => {
   await start($, on)
   const ui = await $.ui.mount(PANE)
   await openItem(ui, "a")
@@ -163,14 +163,16 @@ test("펼친 항목에서 머지된 PR 줄은 한 줄로 묶여 설계 단계 �
     () => ui.find({ type: "Box", key: "item-a" }),
     (node) => visibleText(node).includes("답 기다림"),
   )
-  const shown = visibleText(item)
+  expect(visibleText(item)).not.toContain("머지됨: PR1")
+  await ui.press({ key: "fold-a-done" })
+  const shown = visibleText(await ui.find({ type: "Box", key: "item-a" }))
   expect(shown).toContain("머지됨: PR1 #1060, PR2 #1100")
   expect(shown).toContain("PR3 화면 #41 · 머지 대기")
   expect(shown).toContain("PR4 알림 · 토큰 저장 구현 끝 · 기다림: 결정 답")
   expect(shown).toContain("PR5 검색 #41 · 차례 전 · 기다림: PR4 머지")
   // 구현 이후 자동 단계 줄은 보이지 않고, 남은 일반 단계는 PR 줄 아래에 그대로 보인다
   expect(shown).not.toContain("implementation")
-  expect(shown.indexOf("머지됨: PR1")).toBeLessThan(shown.indexOf("PR3 화면"))
+  expect(shown.indexOf("머지됨: PR1")).toBeGreaterThan(shown.indexOf("기능 technical-design"))
   expect(shown.indexOf("PR5 검색")).toBeLessThan(shown.indexOf("4. 배포 뒤 확인"))
   // 단계 셋 가운데 둘, PR 다섯 가운데 둘
   expect(shown).toContain("4/8")

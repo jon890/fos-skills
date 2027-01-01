@@ -306,3 +306,38 @@ test("반장 교체 뒤 새 카드에서만 같은 질문의 실패 번호를 �
   w.state().edit("새 답변", current)
   assert.equal(w.state().reply(current)?.id, "first")
 })
+
+test("작업 공간을 모르면 한 곳만 남아도 고르지 않고 권한과 메인이 있는 기본 후보만 연다", async () => {
+  const w = boardWindow<string>()
+  for (const choice of [a, { ...a, preferred: true, main: false }, { ...a, preferred: true, readable: false }]) {
+    await w.refresh(async () => ({ ok: true, generation: "one", repos: [choice] }))
+    assert.equal(w.state().selected, undefined)
+  }
+  await w.refresh(async () => ({ ok: true, generation: "one", repos: [b, { ...a, preferred: true }] }))
+  assert.equal(w.state().selected?.key, "a")
+})
+
+test("창별로 직접 고른 보드는 같은 공간에서만 유지하고 왕복하면 이전 클릭과 조회를 버린다", async () => {
+  const first = boardWindow<string>()
+  const second = boardWindow<string>()
+  const load = (generation: string) => async () => ({ ok: true as const, generation, repos: [{ ...a, preferred: true }, b] })
+  await first.refresh(load("one"))
+  first.select("b")
+  await first.refresh(load("one"))
+  await second.refresh(load("one"))
+  assert.equal(first.state().selected?.key, "b")
+  assert.equal(second.state().selected?.key, "a")
+  await first.read(async () => page("이전"), done)
+  const old = first.state()
+  assert.equal(old.confirm(card, 1), false)
+  const late = first.read(async () => page("늦은 응답"), done)
+  first.workspaceChanged()
+  assert.equal(old.current(), false)
+  assert.equal(old.confirm(card, 2), false)
+  await late
+  assert.deepEqual(first.state().rows, [])
+  await first.refresh(load("two"))
+  first.select("b")
+  await first.refresh(load("return"))
+  assert.equal(first.state().selected?.key, "a")
+})

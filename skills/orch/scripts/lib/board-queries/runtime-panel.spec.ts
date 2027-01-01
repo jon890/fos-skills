@@ -7,7 +7,8 @@ import { linkedWorktree, repoGit } from "../../../tests/helpers/repo-git.ts"
 import { withRun } from "../proc.ts"
 import { runtimeRepos } from "./runtime-repos.ts"
 import { panelReader } from "./runtime-panel.ts"
-import { panelView } from "./runtime-thread.ts"
+import { sortBoardItems } from "../../../../../modules/work-board/priority.ts"
+import { panelView, savedView } from "./runtime-thread.ts"
 
 async function fixture() {
   const identity = ["1", "2"]
@@ -161,14 +162,23 @@ test("기존 창처럼 승인과 겹치는 직접 단계는 한 번만 보이고
       }),
       () => panelView({ root, runs: [run] }, Date.parse("2026-01-04T00:00:00Z"), { enabled: true, running: true, prs: {}, activePrs: [8], error: null }),
     )
+  const saved = savedView({ root, runs: [run] })
+  assert.deepEqual(
+    saved.cards?.map((c) => c.title),
+    items.map((i) => i.title),
+  )
+  assert.ok(!JSON.stringify(saved).includes("ctx_a"))
   const view = await runView()
+  assert.equal(saved.fingerprint, view.fingerprint)
+  const cards = sortBoardItems(view.cards!)
+  const detail = (card) => [card.progress, ...card.parts.map((p) => p.text)].join("\n")
   assert.doesNotMatch(JSON.stringify(view), /다른 곳의 질문/)
   assert.deepEqual(
-    view.history.slice(0, 6).map((row) => row.title),
+    cards.map((row) => row.title + (row.working ? " · 작업 중" : "")),
     ["작업 · 작업 중", "합치기 · 작업 중", "나중", "조건 선택", "계정 연결", "끝"],
   )
   assert.deepEqual(
-    view.history.slice(6).map((row) => row.title),
+    view.history.map((row) => row.title),
     ["#7 검사", "#8 검사", "#9 검사"],
   )
   assert.deepEqual(
@@ -178,14 +188,14 @@ test("기존 창처럼 승인과 겹치는 직접 단계는 한 번만 보이고
   assert.equal(view.attention[0].approval?.preview.canApprove, false)
   assert.ok(view.attention[0].approval?.refusal)
   assert.ok(view.attention.slice(1).every((row) => !row.approval))
-  assert.match(view.history[0].detail, /공지 검토 작업 중/)
+  assert.match(detail(cards[0]), /공지 검토 작업 중/)
   waiting = true
-  assert.equal(view.history[4].detail.match(/로그인/g)?.length, 1)
-  assert.match(view.history[0].detail, /후속/)
-  assert.match(view.history[2].detail, /1\/3[\s\S]*기능 spec[\s\S]*PR1 조회 연결 · 계획 전 · 기다림: 확인[\s\S]*배포 확인/)
+  assert.equal(detail(cards[4]).match(/로그인/g)?.length, 1)
+  assert.match(detail(cards[0]), /후속/)
+  assert.match(detail(cards[2]), /1\/3[\s\S]*기능 spec[\s\S]*PR1 조회 연결 · 계획 전 · 기다림: 확인[\s\S]*배포 확인/)
   const changed = await runView()
-  assert.equal(changed.history[0].title, "작업")
-  assert.match(changed.history[0].detail, /답 기다림/)
+  assert.equal(changed.cards!.find((c) => c.id === "work")!.title, "작업")
+  assert.match(detail(changed.cards!.find((c) => c.id === "work")), /답 기다림/)
   assert.doesNotMatch(JSON.stringify(changed), /내부 전달 사항|ctx_a|term_a|run_a/)
   assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { items })
 
@@ -197,7 +207,9 @@ test("기존 창처럼 승인과 겹치는 직접 단계는 한 번만 보이고
     const row = { id: "r2", number: 2, name: "등록", status: "작업 중", prs: [], after: [], requirements: [], progress }
     const assigned = { id: "task", title: "신청", status: "doing", "pr-rows": [row], workers: [{ role: "impl", worktree: "담당", status: "working", "pr-row": "r2" }] }
     writeFileSync(file, JSON.stringify({ items: [assigned] }))
-    return (await runView()).history[0].detail.split("\n").find((line) => line.includes("PR2 등록"))
+    return detail((await runView()).cards![0])
+      .split("\n")
+      .find((line) => line.includes("PR2 등록"))
   }
   const note = { text: "테스트 작성", status: "작업 중" }
   assert.match(await prLine(), /PR2 등록 작업 중$/)
@@ -211,14 +223,14 @@ test("기존 창처럼 승인과 겹치는 직접 단계는 한 번만 보이고
   assert.match(await prLine(), /PR2 등록 · 배정$/)
   writeFileSync(file, JSON.stringify({ items }))
   const partial = await runView()
-  assert.ok(partial.history.some((row) => row.title === "작업" && !row.detail?.includes("작업 중")))
+  assert.ok(partial.cards?.some((row) => row.title === "작업" && !row.working))
   assert.ok(partial.history.some((row) => row.title === "#7 검사"))
   assert.match(partial.sources.승인 ?? "", /형식/)
   const progressItem = { ...items[0], details: ["1. 기능 implementation"], next: ["✓ 2. 배포 확인"] }
   writeFileSync(file, JSON.stringify({ items: [progressItem] }))
-  assert.match((await runView()).history[0].detail, /^1\/2\n/)
+  assert.match(detail((await runView()).cards![0]), /^1\/2\n/)
   writeFileSync(file, JSON.stringify({ items: [{ ...progressItem, details: ["✓ 2. 배포 확인"] }] }))
-  assert.match((await runView()).history[0].detail, /^1\/2\n/)
+  assert.match(detail((await runView()).cards![0]), /^1\/2\n/)
   writeFileSync(file, "{")
   const broken = await runView()
   assert.ok(broken.history.some((row) => row.title === "#7 검사"))
@@ -285,6 +297,6 @@ test("워커 소속 확인 중 오류가 나면 작업과 질문에 모두 부�
   assert.ok(checked)
   assert.ok(view.sources.작업)
   assert.ok(view.sources.질문)
-  assert.equal(view.history[0].title, "신청")
+  assert.equal(view.cards![0].title, "신청")
   assert.deepEqual(view.attention, [])
 })

@@ -108,6 +108,7 @@ test("창 맨 위에 전체 진행률을, 항목 제목 아래 줄에 막대나 
     expect((await ui.find({ type: "Text", text: /1\/3 \(33%\)/ }))?.text).toContain("█")
     expect(await ui.find({ type: "Text", text: /진행률 없는 항목 1/ })).toBeTruthy()
     expect(await ui.find({ type: "Text", text: /^진행률 없음$/ })).toBeTruthy()
+    if (await ui.find({ type: "Button", key: "wait-open" })) await pressDrawn(ui, "wait-open")
     expect(await ui.find({ type: "Text", text: /1\/2 \(50%\)/ })).toBeTruthy()
     await ui.unmount()
   }
@@ -136,6 +137,7 @@ test("다시 읽은 보드의 우선순위로 같은 상태의 항목 순서를 
       .map((child) => child.props.key)
 
   expect(await ids("doing")).toEqual(["item-c", "item-b", "item-a", "item-d"])
+  await pressDrawn(ui, "wait-open")
   expect(await ids("wait")).toEqual(["item-e"])
   items[0].priority = 1
   delete items[2].priority
@@ -226,11 +228,13 @@ test("펼친 항목은 제목 줄, 담당·PR 줄, 지금 단계 줄, worker 줄
   await start($, on)
   const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
   await openItems(ui, "a")
-  expect(await lines(ui, "a")).toBe(6)
+  expect(await lines(ui, "a")).toBe(8)
   const now = stepParts(await ui.find({ type: "Box", key: "steps" }))
   expect(now.markText).toBe("▶")
-  expect(now.bodyText).toBe("2. 리뷰  끝낸\u00a0단계\u00a01개  ·  남은\u00a0단계\u00a01개")
-  expect((now.body.children as Drawn[])[0].props.bold).toBe(true)
+  expect(now.bodyText).toBe("2. 리뷰")
+  expect(await ui.find({ type: "Button", text: /끝낸.단계.1개.펼치기/ })).toBeTruthy()
+  expect(await ui.find({ type: "Button", text: /남은.단계.1개.펼치기/ })).toBeTruthy()
+  expect(now.body.props.bold).toBe(true)
   expect(await ui.find({ type: "Text", text: /구현/ })).toBeUndefined()
   expect(await ui.find({ type: "Text", text: /참고: 머지 뒤 갱신/ })).toBeUndefined()
   expect(await ui.find({ type: "Text", text: /worker 없음 \(wt-a\)/ })).toBeTruthy()
@@ -247,13 +251,13 @@ test("끝낸 단계와 남은 단계는 누른 목록만 펼쳐 적힌 순서대
   expect((await keys(ui, "a")).includes("fn-3")).toBe(false)
   await pressDrawn(ui, "fold-a-done")
   await pressDrawn(ui, "fold-a-todo")
-  expect((await keys(ui, "a")).slice(0, 8)).toEqual(["head", "bar", "detail", "meta", "fd-0", "steps", "ft-0", "fn-3"])
+  expect((await keys(ui, "a")).slice(0, 10)).toEqual(["head", "bar", "detail", "meta", "steps", "fold-a-todo-indent", "ft-0", "fn-3", "fold-a-done-indent", "fd-0"])
   const done = stepParts(await ui.find({ type: "Box", key: "fd-0" }))
   const now = stepParts(await ui.find({ type: "Box", key: "steps" }))
   const todo = stepParts(await ui.find({ type: "Box", key: "ft-0" }))
   expect([done.markText, done.bodyText]).toEqual(["✓", "1. 구현"])
   expect([now.markText]).toEqual(["▶"])
-  expect([todo.markText, todo.bodyText]).toEqual([" ", "3. 머지"])
+  expect([todo.markText, todo.bodyText]).toEqual(["·", "3. 머지"])
   // 정렬: 모든 줄이 같은 왼쪽 여백과 같은 폭의 표시 칸을 갖는다
   for (const row of [done, now, todo]) {
     expect(row.row).toMatchObject({ flexDirection: "row", paddingLeft: 2 })
@@ -261,7 +265,7 @@ test("끝낸 단계와 남은 단계는 누른 목록만 펼쳐 적힌 순서대
     expect(row.body.type).toBe("Text")
   }
   expect(done.body.props).toMatchObject({ strikethrough: true, dimColor: true })
-  expect((now.body.children as Drawn[])[0].props.bold).toBe(true)
+  expect(now.body.props.bold).toBe(true)
   expect(todo.body.props ?? {}).toEqual({})
   const note = stepParts(await ui.find({ type: "Box", key: "fn-3" }))
   expect(note.bodyText).toBe("참고: 머지 뒤 갱신")
@@ -369,6 +373,7 @@ test("업무 주소가 있으면 제목의 업무 번호에, 저장소 주소를
   const repo = (argv) => (String(argv[2]).endsWith("/github.ts") && argv[3] === "url" ? { exitCode: 0, stdout: "https://github.com/o/r\n", stderr: "" } : { exitCode: 1, stdout: "", stderr: "없음" })
   await start($, on, repo, board)
   const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
+  await pressDrawn(ui, "wait-open")
   await openItems(ui, "t")
   // 저장소 주소는 실제 상태를 읽을 때 채워지므로 PR 링크가 그려질 때까지 기다린다
   let prLink
@@ -394,7 +399,7 @@ test("새로 읽기 버튼은 없고 오늘 시작, 정할 것 묻기, 오늘 �
   expect(await ui.find({ type: "Button", text: /오늘 시작/ })).toBeTruthy()
   expect(await ui.find({ type: "Button", text: /정할 것 묻기/ })).toBeTruthy()
   expect(await ui.find({ type: "Button", text: /오늘 마무리/ })).toBeTruthy()
-  expect(await ui.find({ type: "Button", text: /눌러서 펼치기/ })).toBeFalsy()
+  expect(await ui.find({ type: "Button", text: /이력.*펼치기/ })).toBeFalsy()
   expect(await ui.find({ type: "Button", key: "toggle-done" })).toBeFalsy()
   await ui.unmount()
 })
@@ -422,13 +427,13 @@ test("완료 칸은 기본으로 접혀 있고, 누르면 펴지고, 펴진 칸�
   )
   const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
   expect(await ui.find({ type: "Box", key: "item-d" })).toBeUndefined()
-  expect(await ui.find({ type: "Button", text: /눌러서 펼치기/ })).toBeTruthy()
+  expect(await ui.find({ type: "Button", text: /이력.*펼치기/ })).toBeTruthy()
   await pressDrawn(ui, "done-open")
   expect(await ui.find({ type: "Box", key: "item-d" })).toBeTruthy()
-  expect(await ui.find({ type: "Button", text: /눌러서 접기/ })).toBeTruthy()
+  expect(await ui.find({ type: "Button", text: /이력.*접기/ })).toBeTruthy()
   await pressDrawn(ui, "done-close")
   expect(await ui.find({ type: "Box", key: "item-d" })).toBeUndefined()
-  expect(await ui.find({ type: "Button", text: /눌러서 펼치기/ })).toBeTruthy()
+  expect(await ui.find({ type: "Button", text: /이력.*펼치기/ })).toBeTruthy()
   await ui.unmount()
 })
 
@@ -500,6 +505,7 @@ for (const hasQuestion of [false, true]) {
     }))
     const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
     if (hasQuestion) {
+      await pressDrawn(ui, "decide-open")
       expect(await ui.find({ type: "Text", text: /^결정 필요  1$/ })).toBeTruthy()
       expect(await ui.find({ type: "Text", text: /검사 범위를 정해 주세요/ })).toBeTruthy()
     } else {
@@ -585,11 +591,13 @@ async function mountWithQuestion($, on, body) {
 
 test("결정 형식의 질문은 제목을 굵게, 권장안을 그 아래 줄로 보인다", async ($, on) => {
   const ui = await mountWithQuestion($, on, "결정: 저장 형식을 바꿀까요\n배경: 마이그레이션이 필요해요\n선택지:\n- 바꾼다: 빠르다\n- 둔다: 안전하다\n권장: 둔다. 사용자 데이터가 있다")
+  await pressDrawn(ui, "decide-open")
   const box = await ui.find({ type: "Box", key: "q-q" })
-  const [, title, recommend, ...rest] = box.children as Drawn[]
-  expect(textOf(title)).toBe("  저장 형식을 바꿀까요")
-  expect(title.props.bold).toBe(true)
-  expect(textOf(recommend)).toBe("  권장: 둔다. 사용자 데이터가 있다")
+  const [, title, report, recommend, ...rest] = box.children as Drawn[]
+  expect(textOf(title)).toBe("저장 형식을 바꿀까요")
+  expect((title.children[0] as Drawn).props.bold).toBe(true)
+  expect(textOf(report)).toBe("상세 보고서 보기")
+  expect(textOf(recommend)).toBe("권장: 둔다. 사용자 데이터가 있다")
   expect(rest).toEqual([])
   expect(await ui.find({ type: "Text", text: /마이그레이션이 필요해요/ })).toBeUndefined()
   await ui.unmount()
@@ -642,6 +650,7 @@ for (const [name, boardAt, liveAt] of [
 test("진행 중·대기 항목이 있어도 단축키에 c 가 없다", async ($, on) => {
   await start($, on)
   const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
+  await pressDrawn(ui, "wait-open")
   expect(await ui.find({ type: "Button", key: "item-check" })).toBeFalsy()
   const hotkeys = (await ui.findAll({ type: "Button" })).map((button) => button.props.hotkey).filter(Boolean)
   expect(hotkeys).not.toContain("c")
@@ -680,6 +689,7 @@ test("진행 중·대기 항목의 제목 줄을 누르면 상태 확인 요청�
   // 완료와 결정 항목은 누를 대상이 아니다
   expect(await ui.find({ type: "Button", key: "check-d" })).toBeFalsy()
   expect(await ui.find({ type: "Button", key: "check-q" })).toBeFalsy()
+  await pressDrawn(ui, "wait-open")
 
   await ui.press({ key: "check-w" })
   expect(filled).toHaveLength(1)
@@ -731,6 +741,7 @@ test("대기 항목의 제목 줄은 9개를 넘어도 눌리고 재개 요청�
     }),
   )
   const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
+  await pressDrawn(ui, "wait-open")
   const head = await ui.find({ type: "Button", key: "check-w" })
   expect(textOf(head)).toBe("기획 답을 기다리는 항목")
 
@@ -804,6 +815,7 @@ test("요청 항목은 하는 일부터 보이고, 보낸 저장소와 요청 �
     }),
   )
   const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
+  await pressDrawn(ui, "wait-open")
   const titles = await Promise.all(
     ["req-fos-skills-46", "req-fos-skills-43", "plain", "req-other-7", "req-fos-skills-8"].map(async (id) => spaced(textOf((await ui.find({ type: "Button", key: "check-" + id })) as Drawn))),
   )
@@ -834,8 +846,11 @@ test("번호만 있는 흐린 칩, 주소만 있는 링크와 결정·완료 줄
   })
   await start($, on, (argv) => (String(argv[2]).endsWith("/task-tool.ts") ? { exitCode: 0, stdout: '{"name":"Jira","error":null}', stderr: "" } : { exitCode: 1, stdout: "", stderr: "" }), board)
   const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
+  await pressDrawn(ui, "wait-open")
   await openItems(ui, "ref", "url")
   await pressDrawn(ui, "done-open")
+  await pressDrawn(ui, "decide-open")
+  await openItems(ui, "done")
   const chip = await ui.find({ type: "Text", text: "[Jira PROJ-1]" })
   expect(chip?.props.dimColor).toBe(true)
   expect((await ui.find({ type: "Link", text: "[Jira]" }))?.props.href).toBe("https://example.dooray.com/task/1")
@@ -981,6 +996,7 @@ for (const [phase, state, pr] of [
     )
     const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
     await pressDrawn(ui, "fold-live-clouds-rows")
+    await pressDrawn(ui, "wait-open")
     await openItems(ui, "doing", "wait")
     if (state) await pressDrawn(ui, "fold-doing-cloud")
     expect(textOf((await ui.find({ type: "Box", key: "live-clouds" })) as Drawn)).toContain("연결 정보 없는 작업")
@@ -1037,6 +1053,7 @@ for (const [kind, view, expected] of [
     let updated
     for (let i = 0; i < 50 && !updated; i++) updated = await ui.find({ type: "Box", key: "live-workers" })
     expect(updated).toBeTruthy()
+    await pressDrawn(ui, "wait-open")
     for (const key of ["check-a", "check-c"]) await ui.press({ key })
     expect(filled).toHaveLength(2)
     for (const prompt of filled) expect(prompt).toContain("- worker: " + expected)
@@ -1107,6 +1124,7 @@ test("흡수한 항목과 같은 id 가 다시 생기면 클라우드 작업을 
     JSON.stringify({ items }),
   )
   const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
+  await pressDrawn(ui, "wait-open")
   await openItems(ui, "old", "combined")
   await pressDrawn(ui, "fold-old-cloud")
   expect(textOf((await ui.find({ type: "Box", key: "section-doing" })) as Drawn)).toContain("새 항목 작업")
@@ -1171,7 +1189,9 @@ test("펼친 항목은 작업 중 worker 를 한 줄씩, 끊김을 빨간 ⚠ �
   const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
   await openItems(ui, "a")
   const got = (await texts(ui, "a")).filter((line) => line.startsWith("w"))
-  expect(got).toEqual(["w-0:⚙ 구현 wa", "w-1:⚙ 리뷰 wr  PR #7  busy", "wl-0:⚠ 끊김 검증 wl", "wd:✓ 끝난 worker 2"])
+  expect(got).toEqual(["w-0:⚙ 구현 wa", "w-1:⚙ 리뷰 wr  PR #7  busy", "wl-0:⚠ 끊김 검증 wl"])
+  expect(await ui.find({ type: "Button", text: /종료한.담당.1개/ })).toBeTruthy()
+  expect(await ui.find({ type: "Button", text: /후속.이력.1개/ })).toBeTruthy()
   const lost = (await ui.find({ type: "Box", key: "item-a" })).children.find((child) => child.props.key === "wl-0") as Drawn
   expect((lost.children[0] as Drawn).props.color).toBe("red")
   expect(await ui.find({ type: "Text", text: /worker 없음/ })).toBeUndefined()
@@ -1203,7 +1223,7 @@ test("리뷰 줄만 작업 중인 항목에는 「worker 없음」 이 없고, �
   expect((await texts(ui, "r")).some((line) => /worker 없음/.test(line))).toBe(false)
   expect((await texts(ui, "r")).some((line) => /⚙ 리뷰 wr/.test(line))).toBe(true)
   expect((await texts(ui, "n")).some((line) => /worker 없음 \(wn\)/.test(line))).toBe(true)
-  expect((await texts(ui, "n")).some((line) => /끝난 worker 1/.test(line))).toBe(true)
+  expect((await texts(ui, "n")).some((line) => /종료한.담당.1개/.test(line))).toBe(true)
   await ui.unmount()
 })
 
@@ -1222,6 +1242,8 @@ test("완료 항목은 작업 중 줄만 그리고 끝난 줄과 끊김 줄은 �
   await start($, on, liveWorkers, WORKER_BOARD([done]))
   const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
   await pressDrawn(ui, "done-open")
+  expect((await texts(ui, "x")).some((line) => line.startsWith("w"))).toBe(false)
+  await openItems(ui, "x")
   const got = (await texts(ui, "x")).filter((line) => line.startsWith("w"))
   expect(got).toEqual(["w-0:⚙ 리뷰 wr  PR #7  busy"])
   await ui.unmount()
@@ -1371,25 +1393,31 @@ const foldTexts = async (ui, id) => (await texts(ui, id)).filter((line) => /^(f[
 test("요약 줄은 버튼이고 누른 항목의 그 목록만 펼쳐진다 (REQ1, REQ6, REQ7)", async ($, on) => {
   await start($, on, liveWorkers, FOLD_BOARD())
   const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
+  await pressDrawn(ui, "wait-open")
   await openItems(ui, "a", "b", "w")
-  expect((await folds(ui)).sort()).toEqual(["fold-a-done", "fold-a-todo", "fold-a-workers", "fold-b-done", "fold-b-todo", "fold-b-workers", "fold-w-done", "fold-w-todo"])
+  expect((await folds(ui)).sort()).toEqual([
+    "fold-a-done",
+    "fold-a-follow",
+    "fold-a-todo",
+    "fold-a-workers",
+    "fold-b-done",
+    "fold-b-follow",
+    "fold-b-todo",
+    "fold-b-workers",
+    "fold-w-done",
+    "fold-w-todo",
+  ])
   const closed = await foldTexts(ui, "a")
-  expect(closed).toEqual(["steps:▶3. 리뷰  끝낸\u00a0단계\u00a02개  ·  남은\u00a0단계\u00a02개", "wd:✓ 끝난 worker 2"])
-
-  // 남은 단계: 지금 단계 줄 아래에 번호 있는 줄만 적힌 순서대로 끼운다. 참고 줄은 없다. 끝낸 단계는 접힌 채다
+  expect(closed).toEqual(["steps:▶3. 리뷰"])
   await ui.press({ key: "fold-a-todo" })
-  expect(await foldTexts(ui, "a")).toEqual(["steps:▶3. 리뷰  끝낸\u00a0단계\u00a02개  ·  남은\u00a0단계\u00a02개\u00a0접기", "ft-0: 4. 머지", "ft-1: 5. 배포", "wd:✓ 끝난 worker 2"])
-  // 참고 줄은 목록을 펼친 항목에서만 보인다
+  expect(await foldTexts(ui, "a")).toEqual(["steps:▶3. 리뷰", "ft-0:·4. 머지", "ft-1:·5. 배포"])
   expect(await ui.find({ type: "Text", text: /참고: 메모/ })).toBeTruthy()
-  expect((await foldTexts(ui, "b")).some((line) => /참고/.test(line))).toBe(false)
-  // 다른 항목과 같은 항목의 다른 목록은 그대로다
+  expect((await texts(ui, "b")).some((line) => /참고/.test(line))).toBe(false)
   expect(await foldTexts(ui, "b")).toEqual(closed)
-  expect(await foldTexts(ui, "w")).toEqual(["steps:▶3. 리뷰  끝낸\u00a0단계\u00a02개  ·  남은\u00a0단계\u00a02개"])
-
-  // 끝낸 단계: 지금 단계 줄 위에 끼우고 취소선과 흐림을 쓴다
+  expect(await foldTexts(ui, "w")).toEqual(closed)
   await ui.press({ key: "fold-a-done" })
   const got = await foldTexts(ui, "a")
-  expect(got.map((line) => line.split(":")[0])).toEqual(["fd-0", "fd-1", "steps", "ft-0", "ft-1", "wd"])
+  expect(got.map((line) => line.split(":")[0])).toEqual(["steps", "ft-0", "ft-1", "fd-0", "fd-1"])
   const first = stepParts(await ui.find({ type: "Box", key: "fd-0" }))
   expect([first.markText, first.bodyText]).toEqual(["✓", "1. 구현"])
   expect(first.body.props).toMatchObject({ strikethrough: true, dimColor: true })
@@ -1401,12 +1429,12 @@ test("펼친 버튼을 다시 누르면 접히고, 펼친 글에 「접기」 �
   const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
   await openItems(ui, "a")
   const label = async (key) => textOf((await ui.find({ type: "Button", key })) as Drawn)
-  expect(await label("fold-a-done")).toBe("끝낸\u00a0단계\u00a02개")
+  expect(await label("fold-a-done")).toBe("끝낸\u00a0단계\u00a02개\u00a0펼치기")
   await ui.press({ key: "fold-a-done" })
   expect(await label("fold-a-done")).toBe("끝낸\u00a0단계\u00a02개\u00a0접기")
   await ui.press({ key: "fold-a-done" })
-  expect(await label("fold-a-done")).toBe("끝낸\u00a0단계\u00a02개")
-  expect((await foldTexts(ui, "a")).map((line) => line.split(":")[0])).toEqual(["steps", "wd"])
+  expect(await label("fold-a-done")).toBe("끝낸\u00a0단계\u00a02개\u00a0펼치기")
+  expect((await foldTexts(ui, "a")).map((line) => line.split(":")[0])).toEqual(["steps"])
   await ui.unmount()
 })
 
@@ -1416,9 +1444,13 @@ test("끝난 worker 를 펼치면 끝난 줄만 버튼 아래에 생기고 작�
   const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
   await openItems(ui, "a")
   const before = (await texts(ui, "a")).filter((line) => line.startsWith("w"))
-  expect(before).toEqual(["w-0:⚙ 구현 wa", "wl-0:⚠ 끊김 검증 wl", "wd:✓ 끝난 worker 2"])
+  expect(before).toEqual(["w-0:⚙ 구현 wa", "wl-0:⚠ 끊김 검증 wl"])
   await ui.press({ key: "fold-a-workers" })
-  expect((await texts(ui, "a")).filter((line) => line.startsWith("w"))).toEqual(["w-0:⚙ 구현 wa", "wl-0:⚠ 끊김 검증 wl", "wd:✓ 끝난 worker 2 접기", "wd-0:✓ 후속 wf", "wd-1:✓ 리뷰 wg  PR #7"])
+  expect((await texts(ui, "a")).filter((line) => line.startsWith("w"))).toEqual(before)
+  expect(await ui.find({ type: "Text", text: /리뷰.*wg.*#7/ })).toBeTruthy()
+  expect(await ui.find({ type: "Text", text: /후속.*wf/ })).toBeUndefined()
+  await ui.press({ key: "fold-a-follow" })
+  expect(await ui.find({ type: "Text", text: /후속.*wf/ })).toBeTruthy()
   await ui.press({ key: "fold-a-workers" })
   expect((await texts(ui, "a")).filter((line) => line.startsWith("w"))).toEqual(before)
   await ui.unmount()
@@ -1443,7 +1475,7 @@ test("줄이 없는 요약은 버튼이 아니고, 단계가 없는 항목에는
   await ui.unmount()
 })
 
-test("지금 단계가 없으면 끝낸 단계 수가 ✓ 를 붙이고 다른 줄의 표시와 같은 열에서 시작하며, 눌러 펼칠 수 있다", async ($, on) => {
+test("지금 단계가 없으면 끝낸 단계 수가 다른 줄의 표시와 같은 열에서 시작하며, 눌러 펼칠 수 있다", async ($, on) => {
   await start(
     $,
     on,
@@ -1462,11 +1494,11 @@ test("지금 단계가 없으면 끝낸 단계 수가 ✓ 를 붙이고 다른 �
   )
   const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
   await openItems(ui, "a")
-  const steps = await ui.find({ type: "Box", key: "steps" })
+  const steps = await ui.find({ type: "Box", key: "fold-a-done-indent" })
   expect(steps.props.paddingLeft).toBe(2)
-  expect(textOf(steps as Drawn)).toBe("✓\u00a0끝낸\u00a0단계\u00a02개")
+  expect(spaced(textOf(steps as Drawn))).toBe("끝낸 단계 2개 펼치기")
   await ui.press({ key: "fold-a-done" })
-  expect((await foldTexts(ui, "a")).map((line) => line.split(":")[0])).toEqual(["fd-0", "fd-1", "steps"])
+  expect((await foldTexts(ui, "a")).map((line) => line.split(":")[0])).toEqual(["fd-0", "fd-1"])
   // 펼친 줄의 ✓ 도 같은 여백에서 시작한다
   expect((await ui.find({ type: "Box", key: "fd-0" })).props.paddingLeft).toBe(2)
   await ui.unmount()
@@ -1484,13 +1516,16 @@ test("완료 항목과 결정 항목에는 요약 버튼이 없고, 완료 칸�
   )
   const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
   expect(await folds(ui)).toEqual([])
-  expect(await foldTexts(ui, "q")).toEqual(["steps:▶3. 리뷰  끝낸\u00a0단계\u00a02개  ·  남은\u00a0단계\u00a02개", "wd:✓ 끝난 worker 2"])
+  expect(await ui.find({ type: "Box", key: "item-q" })).toBeUndefined()
+  await pressDrawn(ui, "decide-open")
+  expect(textOf((await ui.find({ type: "Box", key: "item-q" })) as Drawn)).toContain("3. 리뷰")
+  expect(await folds(ui)).toEqual([])
   await pressDrawn(ui, "done-open")
   expect(await folds(ui)).toEqual([])
   await ui.unmount()
 })
 
-test("단계를 순서와 다르게 끝내도 펼친 줄은 적힌 자리대로 지금 단계 줄 위아래에 놓인다 (REQ6)", async ($, on) => {
+test("단계를 순서와 다르게 끝내도 현재 단계를 앞에 두고 목록 안에서는 원래 순서를 지킨다 (REQ6)", async ($, on) => {
   await start(
     $,
     on,
@@ -1514,11 +1549,11 @@ test("단계를 순서와 다르게 끝내도 펼친 줄은 적힌 자리대로 
   await ui.press({ key: "fold-a-done" })
   await ui.press({ key: "fold-a-todo" })
   const got = (await foldTexts(ui, "a")).map((line) => line.split(":")[0])
-  expect(got).toEqual(["fd-0", "steps", "fd-1", "ft-0"])
+  expect(got).toEqual(["steps", "ft-0", "fd-0", "fd-1"])
   const third = stepParts(await ui.find({ type: "Box", key: "fd-1" }))
   expect([third.markText, third.bodyText]).toEqual(["✓", "3. 머지"])
   const last = stepParts(await ui.find({ type: "Box", key: "ft-0" }))
-  expect([last.markText, last.bodyText]).toEqual([" ", "4. 배포"])
+  expect([last.markText, last.bodyText]).toEqual(["·", "4. 배포"])
   expect(last.body.props ?? {}).toEqual({})
   await ui.unmount()
 })
@@ -1550,12 +1585,12 @@ test("/board 를 새로 열면 펼쳐 둔 요약이 모두 접혀 있다 (REQ3)"
   await openItems(ui, "a", "b")
   await ui.press({ key: "fold-a-todo" })
   await ui.press({ key: "fold-b-workers" })
-  expect((await foldTexts(ui, "a")).length).toBe(4)
+  expect((await foldTexts(ui, "a")).length).toBe(3)
   await $.command.run({ command: "board" })
   expect((await ui.findAll({ type: "Box", key: "steps" })).length).toBe(0)
   await openItems(ui, "a", "b")
-  expect((await foldTexts(ui, "a")).map((line) => line.split(":")[0])).toEqual(["steps", "wd"])
-  expect((await foldTexts(ui, "b")).map((line) => line.split(":")[0])).toEqual(["steps", "wd"])
+  expect((await foldTexts(ui, "a")).map((line) => line.split(":")[0])).toEqual(["steps"])
+  expect((await foldTexts(ui, "b")).map((line) => line.split(":")[0])).toEqual(["steps"])
   await ui.unmount()
 })
 

@@ -197,13 +197,14 @@ test("상자 제목과 항목 표시, 진행 막대는 진행 중 노랑, 대기
     { id: "e", title: "끝난 일", status: "done", details },
   ]
   const pane = await board({ items, prs: [mergeable(42)], clouds: [{ id: "c" }] })
+  press(await pane.render(), "wait-open")
   press(await pane.render(), "done-open")
   press(await pane.render(), "fold-a-detail")
   const tree = await pane.render()
   const colorOf = (box: string, text: string) => elements(byKey(tree, box)).find((one) => one.type === "Text" && textOf(one) === text)?.props.color
   assert.deepEqual([colorOf("section-doing", "진행 중  1"), colorOf("item-a", "▶"), colorOf("item-a", "█████░░░░░ 1/2 (50%)")], ["yellow", "yellow", "yellow"])
   assert.deepEqual([colorOf("section-wait", "대기  1"), colorOf("item-w", "◇"), colorOf("item-w", "█████░░░░░ 1/2 (50%)")], ["cyan", "cyan", "cyan"])
-  assert.deepEqual([colorOf("section-done", "완료  1"), colorOf("item-e", "✓")], ["green", "green"])
+  assert.deepEqual([colorOf("section-done", "완료  1  이력"), colorOf("item-e", "✓")], ["green", "green"])
   assert.equal(colorOf("live-clouds", "클라우드 작업  도는 중 1"), "magenta")
   assert.equal(colorOf("live-prs", "열린 PR  1  ·  머지 가능 1"), "cyan")
   // 같은 PR 이 여러 자리에 나와도 자리마다 색이 있다
@@ -298,7 +299,9 @@ test("접힌 항목과 PR 줄의 긴 제목은 자르지 않고 다음 줄로 �
     { id: "b", title: "짧은 제목", status: "doing", details: steps(2) },
     { id: "c", title: long, status: "wait", details: [{ text: "1. [wait: PR #42 머지]", done: false }] },
   ]
-  const tree = await (await board({ items, prs: [{ ...mergeable(41), title: long }] })).render()
+  const pane = await board({ items, prs: [{ ...mergeable(41), title: long }] })
+  press(await pane.render(), "wait-open")
+  const tree = await pane.render()
   const texts = (box: string, key: string) => elements(byKey(byKey(tree, box), key)).filter((one) => one.type === "Text")
   for (const { id, title } of items) {
     const head = byKey(byKey(tree, "item-" + id), "head")

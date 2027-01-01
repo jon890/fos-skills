@@ -1,4 +1,4 @@
-// 새 디렉터리만 받는다. 패널에는 순수 모듈만 복사하고 Node 진입점은 각각 독립된 ES 모듈로 묶는다.
+// 새 디렉터리만 받는다. 패널은 브라우저용으로, Node 진입점은 각각 독립된 ES 모듈로 묶는다.
 import { createRequire, isBuiltin } from "node:module"
 import { execFileSync } from "node:child_process"
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
@@ -10,21 +10,40 @@ const queries = "skills/orch/scripts/lib/board-queries"
 mkdirSync(out)
 mkdirSync(join(out, "src"))
 copyFileSync(join(project, "orca-plugin.json"), join(out, "orca-plugin.json"))
-mkdirSync(join(out, "src/preview"))
-copyFileSync("modules/work-board/preview/compare.ts", join(out, "src/preview/compare.ts"))
-for (const file of ["panel.ts", "selection.ts"]) copyFileSync(join("modules/work-board", file), join(out, "src", file === "panel.ts" ? "model.ts" : file))
-for (const file of ["panel.tsx", "panel.check.ts", "protocol.ts", "panel.test.tsx", "worker.test.ts"]) {
-  const source = readFileSync(join(project, "src", file.replace(".test.", ".cases.")), "utf8")
-  writeFileSync(
-    join(out, "src", file),
-    source.replace("./worker.ts", "./worker.mjs").replaceAll("../../../modules/work-board/selection.ts", "./selection.ts").replaceAll("../../../modules/work-board/panel.ts", "./model.ts"),
-  )
-}
+const { version } = JSON.parse(readFileSync(join(project, "orca-plugin.json"), "utf8"))
+if (typeof version !== "string" || !version.trim()) throw new Error("작업보드 버전이 없습니다.")
+const workerTest = readFileSync(join(project, "src/worker.cases.ts"), "utf8")
+writeFileSync(join(out, "src/worker.test.ts"), workerTest.replace("./worker.ts", "./worker.mjs"))
 
 // 빌드 도구만 임시 npm 경로에서 찾는다. 설치 폴더에 npm이나 node_modules가 필요하지 않다.
 const binary = execFileSync("npx", ["-y", "--package=esbuild@0.25.12", "which", "esbuild"], { encoding: "utf8" }).trim()
 const builder = createRequire(binary)("esbuild")
 type Load = { onLoad(options: { filter: RegExp }, callback: (args: { path: string }) => { contents: string; loader: "ts" }): void }
+await builder.build({
+  entryPoints: [join(project, "src/panel.check.ts"), { in: join(project, "src/panel.cases.tsx"), out: "panel.test" }],
+  outdir: join(out, "src"),
+  outExtension: { ".js": ".ts" },
+  bundle: true,
+  platform: "browser",
+  format: "esm",
+  external: ["orca/testing", "./panel"],
+  jsx: "preserve",
+  define: { BOARD_VERSION: JSON.stringify(version) },
+})
+const panel = await builder.build({
+  entryPoints: [join(project, "src/panel.tsx")],
+  outfile: join(out, "src/panel.tsx"),
+  bundle: true,
+  platform: "browser",
+  format: "esm",
+  jsx: "preserve",
+  external: ["orca"],
+  define: { BOARD_VERSION: JSON.stringify(version) },
+  metafile: true,
+})
+for (const output of Object.values<{ imports: { path: string }[] }>(panel.metafile.outputs)) {
+  for (const entry of output.imports) if (entry.path !== "orca") throw new Error("패널 외부 의존성: " + entry.path)
+}
 const bundle = await builder.build({
   metafile: true,
   entryPoints: [join(project, "src/worker.ts"), join(queries, "runtime-thread.ts")],

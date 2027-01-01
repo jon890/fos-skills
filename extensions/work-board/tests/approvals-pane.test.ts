@@ -361,12 +361,13 @@ test("command 대기는 다른 터미널의 창에 명령 글만 보이고 버�
   await ui.unmount()
 })
 
-test("미리보기 열기는 open 으로 그 파일을 연다", async ($, on) => {
+test("상세 보고서는 원문을 다시 대조하고 파일을 직접 열거나 승인하지 않는다", async ($, on) => {
   const h = await start($, on)
   const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
   await ui.press({ key: "approval:post-1:3:open" })
-  const open = h.calls.find((c) => c.argv[0] === "sh")
-  expect(open?.argv.slice(-2)).toEqual(["sh", "/p/361.html"])
+  expect(h.calls.filter((c) => c.argv.includes("preview")).length).toBeGreaterThan(1)
+  expect(h.calls.some((c) => c.argv[0] === "sh")).toBe(false)
+  expect(presses(h.calls)).toEqual([])
   await ui.unmount()
 })
 

@@ -197,7 +197,7 @@ test("보던 승인 파일이 없어진 뒤 경로를 묻지 못하거나 파일
     assert.ok(before.includes("승인"))
     assert.deepEqual(
       buttons(tree),
-      before.filter((b) => b !== "승인"),
+      before.filter((b) => !["승인", "배포 허락", "상세 보고서 보기"].includes(b)),
       reason,
     )
     failed = false

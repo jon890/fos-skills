@@ -1,8 +1,11 @@
+import { items, title } from "../../work-board/tests/first-view-data.ts"
+import { cardData } from "../../../modules/work-board/view/index.ts"
+declare const BOARD_VERSION: string
 import { assert, mockHost, mount, test } from "orca/testing"
 import * as panel from "./panel"
 import type { Query, Command, Outcome, Results } from "../../../modules/work-board/panel.ts"
 
-test("목록에서 고른 저장소의 처리 결과를 먼저 읽고 지금 볼 것 뒤에 내역을 펼친다", async () => {
+test("목록에서 고른 저장소의 저장 본문부터 읽고 승인과 진행 항목을 보인다", async () => {
   const parts: string[] = []
   const host = mockHost({
     requests: {
@@ -16,7 +19,8 @@ test("목록에서 고른 저장소의 처리 결과를 먼저 읽고 지금 볼
               : {
                   sources: {},
                   attention: [{ label: "승인 필요", tone: "warning", title: "공지 검토" }],
-                  history: [{ label: "진행 중", tone: "warning", title: q.repo.key + " 작업 중", detail: "단계 · 답 기다림" }],
+                  history: [],
+                  cards: [{ id: "a", status: "doing", title: q.repo.key + " 작업 중", progress: "1/2", summary: "단계 · 답 기다림", parts: [] }],
                 }
         return { ok: true as const, text: JSON.stringify(rows), version: "a", next: null }
       },
@@ -25,7 +29,7 @@ test("목록에서 고른 저장소의 처리 결과를 먼저 읽고 지금 볼
   const view = await mount(panel, { host })
   assert.deepEqual(parts, ["list"])
   await view.select({ label: "저장소" }, "가")
-  assert.deepEqual(parts.slice(-3), ["list", "results", "board"])
+  assert.deepEqual(parts, ["list", "saved", "board", "results"])
   const body = JSON.stringify(view.tree())
   assert.ok(body.indexOf("공지 검토") >= 0 && body.indexOf("공지 검토") < body.indexOf("가 작업 중"))
   assert.ok(body.includes("단계 · 답 기다림"))
@@ -37,7 +41,7 @@ test("목록에서 고른 저장소의 처리 결과를 먼저 읽고 지금 볼
   await view.unmount()
 })
 
-test("도중에 바뀐 조각을 버리고 연결 복구 때 이력부터 다시 읽는다", async () => {
+test("도중에 바뀐 조각을 버리고 연결 복구 때 저장 본문과 이력을 다시 읽는다", async () => {
   let count = 0
   let connected = true
   const parts: string[] = []
@@ -57,7 +61,11 @@ test("도중에 바뀐 조각을 버리고 연결 복구 때 이력부터 다시
           version: "v",
           next: null,
           text: JSON.stringify(
-            query.part === "list" ? [{ key: "one", label: "하나", version: "v", main: true, readable: true, approvalScope: null }] : query.part === "results" ? { history: [], sources: {} } : full,
+            query.part === "list"
+              ? [{ key: "one", preferred: true, label: "하나", version: "v", main: true, readable: true, approvalScope: null }]
+              : query.part === "results"
+                ? { history: [], sources: {} }
+                : full,
           ),
         }
       },
@@ -65,6 +73,8 @@ test("도중에 바뀐 조각을 버리고 연결 복구 때 이력부터 다시
   })
   const view = await mount(panel, { host })
   assert.equal(count, 3)
+  assert.ok(!view.find({ text: "새 작업 내역" }))
+  await view.press({ text: "이력 보기" })
   assert.ok(view.find({ text: "새 작업 내역" }))
   await view.press({ text: "새로고침" })
   const warning = JSON.stringify(view.tree())
@@ -74,12 +84,12 @@ test("도중에 바뀐 조각을 버리고 연결 복구 때 이력부터 다시
   assert.ok(!view.find({ text: "새 작업 내역" }))
   connected = true
   await view.post("board.changed", null)
-  assert.deepEqual(parts.slice(-3), ["list", "results", "board"])
+  assert.deepEqual(parts.slice(-4), ["list", "saved", "board", "results"])
   assert.ok(view.find({ text: "새 작업 내역" }))
   await view.unmount()
 })
 
-test("열린 메인이 없으면 조회 실패와 구별하고 새로 열린 한 곳만 자동 선택한다", async () => {
+test("열린 메인이 없으면 조회 실패와 구별하고 현재 공간의 열린 메인만 자동 선택한다", async () => {
   let connected = true
   let open: string[] = []
   const reads: string[] = []
@@ -93,7 +103,7 @@ test("열린 메인이 없으면 조회 실패와 구별하고 새로 열린 한
         const approval = { id: "a", version: 1, preview: { canApprove: true, kind: "new", after: "게시 초안" } }
         const data =
           query.part === "list"
-            ? ["가", "나", "닫힌 곳"].map((key) => ({ key, label: key, main: open.includes(key), version: "v", readable: true, approvalScope: "home" }))
+            ? ["가", "나", "닫힌 곳"].map((key) => ({ key, label: key, preferred: key === "가", main: open.includes(key), version: "v", readable: true, approvalScope: "home" }))
             : query.part === "results"
               ? { sources: {}, history: [] }
               : { sources: {}, history: [], attention: [{ label: "승인 필요", title: query.repo.key + " 검토", tone: "warning", approval }] }
@@ -122,7 +132,7 @@ test("열린 메인이 없으면 조회 실패와 구별하고 새로 열린 한
   connected = true
   open = ["가"]
   await update()
-  assert.deepEqual(reads, ["가", "가"])
+  assert.deepEqual(reads, ["가", "가", "가"])
   assert.ok(view.find({ text: "가 검토" }))
   await view.type({ label: "가 · 새 작업" }, "이전 요청")
   await view.type({ label: "가 · 고칠 내용" }, "이전 수정")
@@ -164,6 +174,7 @@ test("목록과 작업을 기다릴 때는 빈 안내를 숨기고 전환 뒤 �
   const next = deferred<void>()
   let delayed = false
   let rendered = deferred<string>()
+  let switchingRepo = false
   let fail = false
   const host = mockHost({
     requests: {
@@ -184,7 +195,7 @@ test("목록과 작업을 기다릴 때는 빈 안내를 숨기고 전환 뒤 �
             ? ["가", "나"].map((key) => ({ key, label: key, main: true, version: "v", readable: true, approvalScope: null }))
             : query.part === "results"
               ? { sources: {}, history: [] }
-              : { sources: {}, history: [{ label: "완료", title: query.repo.key + " 내역", tone: "success" }], attention: [] }
+              : { sources: {}, history: [], cards: [{ id: "one", status: "doing", title: query.repo.key + " 내역", progress: "1/2", summary: "", parts: [] }], attention: [] }
         return { ok: true as const, text: JSON.stringify(data), version: "v", next: null }
       },
     },
@@ -197,7 +208,7 @@ test("목록과 작업을 기다릴 때는 빈 안내를 숨기고 전환 뒤 �
         const frame = panel.default()
         const text = JSON.stringify(frame)
         frames.push(text)
-        rendered.resolve(text)
+        if (!switchingRepo || text.includes("나 내역")) rendered.resolve(text)
         return frame
       },
     },
@@ -218,16 +229,17 @@ test("목록과 작업을 기다릴 때는 빈 안내를 숨기고 전환 뒤 �
     const refresh = view.post("board.changed", null)
     const [updating] = await Promise.race([Promise.all([rendered.promise, requested.promise]), timeout])
     rendered = deferred<string>()
+    switchingRepo = true
     const switchingToNext = select("나")
     const [switching] = await Promise.race([Promise.all([rendered.promise, nextRequested.promise]), timeout])
     next.resolve()
     previous.resolve()
     await Promise.all([switchingToNext, refresh])
     assert.ok(updating.includes("갱신 중") && updating.includes("가 내역") && updating.includes("가 초안"))
-    assert.ok(switching.includes("작업 불러오는 중"))
+    assert.ok(switching.includes("갱신 중") && switching.includes("나 내역") && !switching.includes("작업 요청"))
     assert.ok(!switching.includes("가 내역") && !switching.includes("가 초안"))
     assert.ok(!switching.includes("작업 내역이 없습니다."))
-    assert.ok(view.find({ text: "나 내역" }) && !view.find({ text: "가 내역" }))
+    assert.ok(JSON.stringify(view.tree()).includes("나 내역") && !JSON.stringify(view.tree()).includes("가 내역"))
     fail = true
     await view.post("board.changed", null)
     assert.ok(view.find({ text: "연결을 확인할 수 없습니다. 다시 시도합니다." }))
@@ -290,6 +302,7 @@ test("저장소와 질문 버전이 같은 초안만 복원하고 대상이 사�
   const select = (key: string) => view.select({ label: "저장소" }, key)
   await select("가")
   await view.type({ label: "가 · 새 작업" }, "어제 작업")
+  await view.press({ text: "결정 보기" })
   await view.type({ label: "가 · 답변" }, "첫 답")
   await select("나")
   assert.ok(!JSON.stringify(view.tree()).includes("어제 작업"))
@@ -354,6 +367,7 @@ test("열기 동의 응답을 대역으로 받으면 취소할 때 초안을 유
   fake.results.requests = [open.input.id]
   fake.results.history = [{ label: "접수", title: "접수 내역", tone: "success" }]
   await view.post("board.changed", null)
+  await view.press({ text: "이력 보기" })
   assert.ok(view.find({ text: "접수 내역" }))
   assert.ok(!JSON.stringify(view.tree()).includes("처음 입력"))
   assert.deepEqual(view.errors, [])
@@ -368,6 +382,7 @@ test("답변의 응답을 잃으면 이력을 확인하고 발송 전 실패가 
   })
   const view = await mount(panel, { host: fake.host })
   await view.select({ label: "저장소" }, "가")
+  await view.press({ text: "결정 보기" })
   await view.type({ label: "가 · 답변" }, "그대로 진행")
   await view.press({ text: "답변 보내기" })
   const first = fake.actions[0]
@@ -424,6 +439,7 @@ test("큰 글은 자르거나 전송하지 않고 접수 응답이 사라진 요
   await view.post("board.changed", null)
   assert.equal(fake.actions.filter((c) => c.verb === "send").length, 1)
   assert.ok(!JSON.stringify(view.tree()).includes("원래 글"))
+  await view.press({ text: "이력 보기" })
   assert.ok(view.find({ text: "작업을 마쳤습니다." }))
   assert.deepEqual(view.errors, [])
   await view.unmount()
@@ -439,6 +455,7 @@ for (const status of ["uncertain", "missing"] as const)
       })
       const view = await mount(panel, { host: fake.host })
       await view.select({ label: "저장소" }, "가")
+      if (verb === "reply") await view.press({ text: "결정 보기" })
       const label = verb === "send" ? "가 · 새 작업" : "가 · 답변"
       const text = verb === "send" ? "작업 요청" : "답변 보내기"
       await view.type({ label }, "원래 입력")
@@ -475,6 +492,7 @@ test("다른 창의 확정 실패가 늦게 도착하면 둘째 창의 초안을
   fake.on((c) => (c.verb === "reply" ? "failed" : "running"))
   const view = await mount(panel, { host: fake.host })
   await view.select({ label: "저장소" }, "가")
+  await view.press({ text: "결정 보기" })
   await view.type({ label: "가 · 답변" }, "같은 답")
   await view.press({ text: "답변 보내기" })
   assert.ok(!view.find({ text: "답변 보내기" }))
@@ -529,7 +547,7 @@ test("시안 원문은 글자로 비교하고 게시 거절과 수정 요청을 
         const approval = { id: "a", version, post: version === 1, preview, real: version === 2 ? { target: "운영", change: "전환", rollback: "복원" } : undefined }
         const data =
           query.part === "list"
-            ? [{ key: "a", label: "대상", main: true, readable: true, approvalScope: "home", version: "v" }]
+            ? [{ key: "a", preferred: true, label: "대상", main: true, readable: true, approvalScope: "home", version: "v" }]
             : query.part === "results"
               ? { history: [], sources: {} }
               : { history: [], sources: {}, attention: [{ label: "승인 필요", tone: "warning", title: "검토", approval }] }
@@ -552,8 +570,15 @@ test("시안 원문은 글자로 비교하고 게시 거절과 수정 요청을 
   deliver = (click) => {
     void view.post("board.proof", { click, token: "확인" })
   }
+  assert.ok(!view.find({ text: "기존 공지" }))
+  await view.press({ text: "상세 보고서 보기" })
   assert.ok(view.find({ text: "기존 공지" }) && view.find({ text: "<b>새 공지</b>" }))
+  await view.press({ text: "보드로 돌아가기" })
   assert.ok(view.find({ text: "보내지 않음" }))
+  await view.press({ text: "보내지 않음" })
+  assert.ok(view.find({ text: "보내지 않음 확인" }))
+  await view.type({ label: "보내지 않는 이유 (선택)" }, "게시 보류")
+  await view.press({ text: "취소" })
   await view.post("board.proof", { click: "임의", token: "확인" })
   assert.equal(decisions.length, 0)
   await view.type({ label: "대상 · 고칠 내용" }, "문장 수정")
@@ -571,4 +596,114 @@ test("시안 원문은 글자로 비교하고 게시 거절과 수정 요청을 
   assert.ok(view.find({ text: "원문 누락" }) && !view.find({ text: "승인" }))
   assert.deepEqual(view.errors, [])
   await view.unmount()
+})
+
+test("같은 합성 보드에서 진행만 먼저 보고 이력에서 긴 완료 제목과 단계, 후속을 따로 펼친다", async () => {
+  const host = mockHost({
+    requests: {
+      "board.read": (q: Query) => {
+        const data =
+          q.part === "list"
+            ? [{ key: "one", version: "v", label: "주문", main: true, readable: true, preferred: true, approvalScope: null }]
+            : q.part === "results"
+              ? { history: [], sources: {} }
+              : { cards: items.map((item) => cardData(item)), history: [], attention: [{ label: "결정 필요", title: "배송일 선택", tone: "danger" }], sources: {} }
+        return { ok: true as const, next: null, version: "a", text: JSON.stringify(data) }
+      },
+    },
+  })
+  const view = await mount(panel, { host })
+  const body = () => JSON.stringify(view.tree())
+  try {
+    assert.ok(view.find({ text: "작업보드 v" + BOARD_VERSION }))
+    assert.ok(body().includes("▶ 주문 검토") && !body().includes("배송일 선택") && !body().includes("배포 승인 대기") && !body().includes(title))
+    await view.press({ text: "이력 보기" })
+    assert.ok(body().includes(title) && body().includes("완료 1/1") && !body().includes("옛 기록"))
+    await view.press(view.findAll({ text: "자세히" })[1])
+    await view.press({ text: "끝낸 단계 1개 펼치기" })
+    assert.ok(body().includes("옛 기록") && !body().includes("previous"))
+    await view.press({ text: "후속 이력 2개 펼치기" })
+    assert.ok(body().includes("previous") && body().includes("last"))
+    assert.equal(body().split("#2").length, 2)
+    await view.press({ text: "이력 접기" })
+    assert.ok(!body().includes(title))
+    await view.press({ text: "대기 보기" })
+    assert.ok(body().includes("◇ 배포 승인 대기"))
+    await view.press({ text: "결정 보기" })
+    assert.ok(body().includes("배송일 선택"))
+    assert.deepEqual(view.errors, [])
+    assert.deepEqual(view.refusals, [])
+  } finally {
+    await view.unmount()
+  }
+})
+
+test("저장 본문과 외부 자료의 지문이 다르면 한 번만 다시 조회하고 승인과 전송을 보류한다", async () => {
+  let savedReads = 0
+  const host = mockHost({
+    requests: {
+      "board.read": (q: Query) => {
+        if (q.part === "saved") savedReads++
+        const data =
+          q.part === "list"
+            ? [{ key: "one", version: "v", label: "주문", main: true, readable: true, preferred: true, approvalScope: null }]
+            : q.part === "results"
+              ? { history: [], sources: {} }
+              : { cards: items.map((i) => cardData(i)), fingerprint: q.part, history: [], attention: [{ label: "승인 필요", title: "오래된 승인", tone: "warning" }], sources: {} }
+        return { ok: true as const, next: null, version: "a", text: JSON.stringify(data) }
+      },
+    },
+  })
+  const view = await mount(panel, { host })
+  try {
+    assert.equal(savedReads, 2)
+    assert.ok(!view.find({ text: "작업 요청" }) && !view.find({ text: "오래된 승인" }))
+    assert.ok(view.find({ text: "조회 중 내용이 바뀌었습니다. 다시 확인합니다." }))
+    assert.deepEqual(view.errors, [])
+  } finally {
+    await view.unmount()
+  }
+})
+
+test("전문을 열기 직전에 원문이 바뀌거나 작업 공간이 바뀌면 기존 링크를 거절한다", async () => {
+  let body = "이전 원문"
+  let visible = true
+  const calls: string[] = []
+  const host = mockHost({
+    requests: {
+      "board.read": (q: Query) => {
+        calls.push(q.part)
+        const data =
+          q.part === "list"
+            ? visible
+              ? [{ key: "one", version: "v", label: "주문", main: true, readable: true, preferred: true, approvalScope: "home" }]
+              : []
+            : q.part === "results"
+              ? { history: [], sources: {} }
+              : {
+                  cards: [],
+                  history: [],
+                  attention: [{ label: "승인 필요", title: "공지", tone: "warning", approval: { id: "post", version: 1, post: true, preview: { canApprove: true, kind: "new", after: body } } }],
+                  sources: {},
+                }
+        return { ok: true as const, next: null, version: "a", text: JSON.stringify(data) }
+      },
+    },
+  })
+  const view = await mount(panel, { host })
+  try {
+    body = "## 안내\n권장: 확인\n|주문|내용|\n|---|---|\n|예시|바뀐 원문|\n~~~\n  코드\n~~~"
+    await view.press({ text: "상세 보고서 보기" })
+    assert.ok(!view.find({ text: "보드로 돌아가기" }) && !JSON.stringify(view.tree()).includes("바뀐 원문"))
+    await view.press({ text: "상세 보고서 보기" })
+    assert.ok(view.find({ text: "내용 · 바뀐 원문" }) && !view.find({ text: "승인" }))
+    assert.ok(JSON.stringify(view.tree()).includes("  코드"))
+    visible = false
+    await view.post("board.workspace", null)
+    assert.ok(!JSON.stringify(view.tree()).includes("바뀐 원문"))
+    assert.deepEqual(view.refusals, [])
+    assert.deepEqual(view.errors, [])
+  } finally {
+    await view.unmount()
+  }
 })

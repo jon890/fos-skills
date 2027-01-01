@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto"
+import { cardData, sharedWaits, blockedPulls } from "../../../../../modules/work-board/view/index.ts"
+import { prMovedAt, longStuckText } from "../../../../../modules/work-board/pulls.ts"
 import { commandText, readPressSignal } from "../board/approvals.ts"
 import { approvalRefusal, belongsToRepo, runtimeApprovals, unsafeDetails } from "./approval/runtime.ts"
 import { readPreview } from "./preview/read.ts"
@@ -27,20 +30,21 @@ import { questions, runtimeReplies } from "./runtime-reply.ts"
 import type { Action, Outcome } from "../../../../../modules/work-board/panel.ts"
 import { runtimeRequests, retryPanel, requestHistory } from "./runtime-request.ts"
 
-const labels = {
-  doing: ["진행 중", "warning"],
-  decide: ["결정 필요", "danger"],
-  wait: ["대기", "accent"],
-  done: ["완료", "success"],
-} as const
-
-function activity(state?: string) {
-  return state === "working" ? "작업 중" : state === "answering" ? "답 기다림" : ""
+function fingerprint(source: ReturnType<typeof board>) {
+  return createHash("sha256").update(JSON.stringify(source)).digest("hex")
 }
 
-function role(value: string) {
-  const names: Record<string, string> = { impl: "구현", review: "리뷰", verify: "검증", follow: "후속" }
-  return names[value] ?? value
+export function savedView(target: Target): BoardView {
+  const source = board(target.root)
+  const show = display(target)
+  return {
+    cards: source.items.map((item) => cardData(item, show)),
+    fingerprint: fingerprint(source),
+    causes: sharedWaits(source.items, target.root).map(show),
+    attention: [],
+    history: [],
+    sources: { 작업: source.partial ? "일부 작업의 소속을 확인하지 못했습니다." : null },
+  }
 }
 
 function localTime(value?: string) {
@@ -224,19 +228,10 @@ export async function panelView(target: Target & { owner?: string }, now = Date.
     return null
   })
   if (!sources.작업 && view?.state === "partial") sources.작업 = view.message
-  for (const item of view?.data ?? []) {
-    const [label, tone] = labels[item.status as keyof typeof labels]
-    const detail = [
-      item.progress,
-      ...item.wait,
-      ...item.steps.map((s) => [s.state === "done" ? "✓" : s.state === "now" ? "▶" : "·", s.text, activity(s.activity)].filter(Boolean).join(" ")),
-      ...item.workers.map((w) =>
-        [role(w.role), w.name, w.status === "done" || w.endedAt ? "완료" : activity(w.activity) || "배정", w.pr ? "#" + w.pr : "", localTime(w.at), localTime(w.endedAt)].filter(Boolean).join(" · "),
-      ),
-      ...item.prs.map((n) => ["PR #" + n, activity(item.prActivity.find((row) => row.number === n)?.activity)].filter(Boolean).join(" · ")),
-    ]
-    history.push({ item: item.id, label, tone, title: item.title + (item.working ? " · 작업 중" : ""), detail: detail.filter(Boolean).join("\n") })
-  }
+  const show = display(target)
+  const liveById = new Map(view?.data.map((item) => [item.id, item]))
+  const projected = source.items.map((item) => cardData(item, show, liveById.get(show(item.id))))
+  let repository: string | null = null
   let open: ReturnType<typeof pulls>["open"] = []
   let states = new Map()
   try {
@@ -247,11 +242,13 @@ export async function panelView(target: Target & { owner?: string }, now = Date.
     const status = { ...queue, verifications: readBoardVerifications(root, result.open) }
     states = new Map(result.open.map((pr) => [pr.number, openPrStatus(pr, status, cloud)]))
     open = result.open
+    repository = result.repo
     const ranked = data.map((row) => ({ ...row, verdict: row.ci === "일부 검사 누락" ? undefined : states.get(row.number) }))
     for (const row of sortPullRequests(ranked, (r) => r.verdict ?? { rank: r.state === "OPEN" ? 1 : 5 })) {
       const verdict = row.verdict
       const color = verdict?.color
       history.push({
+        url: row.url,
         label: verdict?.label ?? row.merge,
         tone: color === "red" ? "danger" : color === "green" || row.state === "MERGED" ? "success" : color === "cyan" ? "accent" : "warning",
         title: "#" + row.number + " " + row.title,
@@ -262,11 +259,18 @@ export async function panelView(target: Target & { owner?: string }, now = Date.
     sources.PR = "저장소와 조회 권한을 확인하세요."
   }
   const blocked = blockedWork(open, cloud, (pr) => prGroup(pr, states.get(pr.number)), now)
-  for (const text of blocked.lines) if (text) attention.push({ label: "막힘", title: text, tone: "danger" })
-  return { attention, history, sources }
+  const stuck = open.filter((pr) => prGroup(pr, states.get(pr.number)) === "fail" && longStuckText("PR", [prMovedAt(pr, cloud)], now))
+  for (const row of blockedPulls(
+    stuck.map((pr) => ({ ...pr, title: show(pr.title), reason: show(states.get(pr.number)?.label) })),
+    repository,
+    now,
+  ))
+    attention.push({ label: "막힘", title: row.text, url: row.url, blocked: true, tone: "danger" })
+  if (blocked.lines[1]) attention.push({ label: "막힘", title: blocked.lines[1], tone: "danger" })
+  return { attention, history, sources, cards: projected, fingerprint: fingerprint(source), causes: sharedWaits(source.items, target.root).map(show) }
 }
 
-export async function collectPanel(target: Target, part: "results" | "board") {
+export async function collectPanel(target: Target, part: "results" | "board" | "saved") {
   const { root } = target
   return withRunCwd(root, () =>
     withRunDeadline(performance.now() + 22000, () =>
@@ -274,7 +278,11 @@ export async function collectPanel(target: Target, part: "results" | "board") {
         (args, opts) => git(opts.cwd ?? root, args),
         async () => {
           if (mainCheckout(root) !== root) throw new Denied()
-          return part === "results" ? results(target) : panelView(target)
+          if (part === "saved") return savedView(target)
+          if (part === "results") return results(target)
+          const full = await panelView(target)
+          if (full.fingerprint !== fingerprint(board(root))) throw new Error("조회 중 작업 변경")
+          return full
         },
       ),
     ),
