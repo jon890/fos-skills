@@ -1,4 +1,4 @@
-import { items, title, cycle, waitingStep } from "../../work-board/tests/first-view-data.ts"
+import { countItems, items, title, cycle, waitingStep } from "../../work-board/tests/first-view-data.ts"
 import { syncSummary, cardData } from "../../../modules/work-board/view/index.ts"
 declare const BOARD_VERSION: string
 import { assert, mockHost, mount, test } from "orca/testing"
@@ -252,7 +252,7 @@ test("목록과 작업을 기다릴 때는 빈 안내를 숨기고 전환 뒤 �
   }
 })
 
-function fakePanel() {
+function fakePanel(rows: typeof countItems = []) {
   const actions: Command[] = []
   const results: Results = { sources: {}, history: [], requests: [], replies: [] }
   let keys = ["가", "나"]
@@ -274,6 +274,7 @@ function fakePanel() {
               : {
                   sources: {},
                   history: [],
+                  cards: rows.map((item) => cardData(item)),
                   attention: [{ label: "결정 필요", title: "어떻게 할까요?", tone: "warning", card }],
                 }
         return { ok: true as const, text: JSON.stringify(data), version: "v", next: null }
@@ -1128,6 +1129,18 @@ test("일부만 읽은 열린 PR을 작성자로 걸러도 전체와 검사 실�
     assert.ok(view.find({ text: "열린 PR 2+ · 검사 실패 1+" }))
     await view.select({ label: "작성자" }, "a")
     assert.ok(view.find({ text: "열린 PR 1+ / 2+ · 검사 실패 0+" }))
+  } finally {
+    await view.unmount()
+  }
+})
+
+test("웹과 같은 자료로 대기를 열기 전후에 진행 중 두 건과 대기 한 건을 센다", async () => {
+  const view = await mount(panel, { host: fakePanel(countItems).host })
+  try {
+    await view.select({ label: "저장소" }, "가")
+    assert.ok(view.find({ text: "진행 중 2 · 대기 1" }))
+    await view.press({ text: "대기 보기" })
+    assert.ok(view.find({ text: "진행 중 2 · 대기 1" }))
   } finally {
     await view.unmount()
   }

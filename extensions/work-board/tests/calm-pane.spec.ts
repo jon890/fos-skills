@@ -1,3 +1,4 @@
+import { countItems } from "./first-view-data.ts"
 // 창이 사용자가 할 일만 맨 위에 모으고 나머지를 접는지(지금 볼 것의 내용은 look-now.spec.ts), 상자와 상태마다 정한 색을 쓰는지 본다. 고치는 중과 막힘은 상주 루프가 클라우드 작업에 남긴 기록(problems)으로 가린다.
 //
 // 실행: node --test extensions/work-board/tests/calm-pane.spec.ts
@@ -374,4 +375,16 @@ test("빈 보드도 상단과 각 구역에 진행 중과 대기 0건을 표시�
   assert.equal(said(byKey(tree, "section-wait")), "대기  0")
   assert.equal(byKey(tree, "section-wait")?.props.color, "cyan")
   assert.equal(byKey(tree, "wait-open"), undefined)
+})
+
+test("웹과 같은 자료로 대기를 열기 전후에 진행 중 두 건과 대기 한 건을 센다", async () => {
+  const pane = await board({ items: countItems })
+  try {
+    const first = await pane.render()
+    assert.match(said(byKey(first, "counts")), /^진행 중 2 · 대기 1 ·/)
+    press(first, "wait-open")
+    assert.match(said(byKey(await pane.render(), "counts")), /^진행 중 2 · 대기 1 ·/)
+  } finally {
+    await pane.close()
+  }
 })
