@@ -398,7 +398,10 @@ node scripts/docs/render-board-shots.ts
 
 두 `skills` 배열 가운데 하나라도 빠뜨리면 `node scripts/run-tests.ts scripts/repo-checks` 가 실패해요.
 
-팀에 내보내던 스킬을 없애거나 이름을 바꾸면 옛 이름을 `RETIRED_SKILLS` 로 옮겨요. 그래야 지난 내보내기 기록을 읽고 다음 내보내기가 팀의 옛 사본을 지워요. 지난 기록에는 직전 해시도 남으므로 그다음 내보내기까지 머지된 뒤에 `RETIRED_SKILLS`와 `upstream/team-skill-import.json`에서 옛 이름을 빼요.
+팀에 내보내던 스킬을 없애거나 이름을 바꾸면 옛 이름을 `RETIRED_SKILLS` 로 옮겨요. 그래야 지난 내보내기 기록을 읽고 다음 내보내기가 옛 사본의 공용 파일을 지워요.
+
+- 첫 내보내기 PR에서는 옛 폴더에 남은 `CHANGELOG.md`와 팀의 검사 목록, 문서에 남은 옛 이름을 직접 정리해요.
+- 지난 기록에는 직전 해시도 남으므로 그다음 내보내기까지 머지된 뒤에 `RETIRED_SKILLS`와 `upstream/team-skill-import.json`에서 옛 이름을 빼요.
 
 ## 코어와 오버레이
 
