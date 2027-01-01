@@ -120,7 +120,7 @@ test("오늘 시작은 남은 결정을 네 개씩 끝까지 묻고 답마다 �
     "이미 정했거나 사용자가 직접 할 일은 묻지 않고",
     "orch board mark <항목> <줄>",
     "orch board set <항목> wait",
-    "같은 주제끼리 묶어 AskUserQuestion 으로 네 개씩, 남은 것이 없을 때까지",
+    "orch question --help 에 따라 같은 주제끼리 묶어",
     '답을 받을 때마다 orch board answer <항목> [<줄>...] --text "<사용자의 답>"',
     "다음 날로 넘기지 말고 오늘 다시",
   ])
@@ -141,8 +141,31 @@ test("요청문과 절차는 보드를 고치려고 플러그인의 board.ts 경
 })
 
 test("정할 것 묻기 절차는 결정 모으기, 질문, 보드와 worker 반영을 담는다", () => {
-  has(DECIDE, ["결정 필요(decide)", "AskUserQuestion", "orch board answer <항목>", "orch worker send", "orch question --help"])
-  has(QUESTION_GUIDE, ["배경, 선택지, 권장안과 이유를 먼저", "4개씩", "(Recommended)"])
+  has(DECIDE, ["결정 필요(decide)", "orch board answer <항목>", "orch worker send", "orch question --help"])
+  for (const routine of [START, DECIDE, WORKER]) {
+    assert.match(routine, /orch question --help/)
+    assert.doesNotMatch(routine, /AskUserQuestion|request_user_input/)
+  }
+})
+
+test("결정 질문은 현재 세션의 도구를 확인하고 쓸 수 없을 때만 대화로 묻는다", () => {
+  assert.match(QUESTION_GUIDE, /Claude Code.*AskUserQuestion/)
+  assert.match(QUESTION_GUIDE, /Codex.*현재 세션.*예.*functions\.request_user_input_async/)
+  assert.match(QUESTION_GUIDE, /다른 환경.*기본 질문 도구/)
+  assert.match(QUESTION_GUIDE, /쓸 수 없을 때만.*대화/)
+})
+
+test("질문을 한 번만 보내고 사용자가 답한 뒤 보드와 원래 질문에 반영한다", () => {
+  assert.match(QUESTION_GUIDE, /비동기.*실제 답을 기다린다.*기본 선택을 답으로 기록하거나 다시 묻지 않는다/)
+  has(QUESTION_GUIDE, [
+    "배경, 선택지, 권장안과 이유를 먼저",
+    "4개씩",
+    "(Recommended)",
+    "답을 기다리는 결정은 다시 묻지 않는다",
+    "orch board answer",
+    "orch worker send --reply-to",
+    "orch board approval",
+  ])
 })
 
 test("정할 것 묻기 절차는 새로 고침, 후보 대조, 네 묶음 보고, 사용자가 정할 것만 묻기를 차례로 시킨다", () => {
@@ -152,7 +175,7 @@ test("정할 것 묻기 절차는 새로 고침, 후보 대조, 네 묶음 보�
   assert.match(lines[3], /^3\. .*후보로만 낸 것.*대조해 orch board 명령으로 고친다/)
   assert.match(lines[4], /^4\. 명령이 낸 사용자가 할 것, 막고 있는 것, 진행 중, 이번에 정리한 것.*표 하나로/)
   assert.match(lines[5], /^5\. .*사용자가 정할 것만.*이미 정했거나 외부 답을 기다리는 것은 빼고/)
-  assert.match(lines[6], /^6\. .*AskUserQuestion/)
+  assert.match(lines[6], /^6\. .*orch question --help/)
   has(DECIDE_PROMPT, ["내가 정할 것만", "이번에도 못 읽으면", "질문에서 빼", "표 하나로"])
 })
 

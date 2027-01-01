@@ -61,7 +61,7 @@ export const LAUNCH: HelpDoc = {
 export const SEND: HelpDoc = {
   command: "orch worker send",
   purpose:
-    "worker 에게 답이나 지시를 보내고 깨운다. 사용자가 정할 질문은 먼저 묻고, 답을 그대로 보낸다. 질문의 답은 --reply-to, 무관한 지시는 --no-reply. 끝난 worker 에게는 --spec 으로 새 일만 준다. 끝난 worker 의 막힘에는 답하지 않고 orca orchestration worker-release 로 닫는다.",
+    "worker 를 깨운다. 사용자 결정은 orch question --help 대로 묻고 답을 그대로 보낸다. 답은 --reply-to, 무관한 지시는 --no-reply. 끝난 worker 에게는 --spec 으로 새 일만 준다. 끝난 일의 막힘은 답하지 않고 orca orchestration worker-release 로 닫는다.",
   args: "--dispatch <id> (--body <글> | --body-file <파일> | --spec <지시서>) [옵션]",
   options: [
     ["--dispatch", "대상 dispatch 나 클라우드 작업 id"],

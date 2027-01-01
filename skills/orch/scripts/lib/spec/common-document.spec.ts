@@ -263,3 +263,9 @@ test("이유에 화살표나 꺾쇠가 든 표지도 규칙 이름으로 읽는�
 test("코드 블록 안의 잇단 빈 줄은 줄이지 않는다", () => {
   assert.match(build(`${ownMark()}\n- 예시다.\n  \`\`\`\n  a\n\n\n  b\n  \`\`\`\n\n\n\n- 다음이다.\n`).text, / {2}a\n\n\n {2}b\n {2}```\n\n- 다음이다/)
 })
+
+test("기능 루프가 없어도 worker는 사용자에게 직접 묻지 않고 코디네이터에게 결정을 요청한다", () => {
+  const { text } = build(null, VALUES, (name) => name === "worker-ask")
+  assert.match(text, /orch worker ask.*--decision/)
+  assert.match(text, /질문 도구.*대화.*사용자에게 직접 묻지 않는다/)
+})

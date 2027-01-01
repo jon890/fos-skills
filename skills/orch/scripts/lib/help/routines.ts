@@ -9,11 +9,11 @@ const WORKER = [
   "- 자동 알림 가운데 계정 한도에 걸렸거나 터미널이 종료된 worker 는 묻지 말고 같은 워크트리에서 다시 띄운다(방법은 orch worker --help). 멈춘 worker 는 상태를 확인해 필요하면 깨운다.",
   "- 처리한 막힘은 이어갈 일이 있는 worker 면 원래 질문의 스레드에 답해 깨운다. 일이 끝난 worker 는 답장 대신 orca orchestration worker-release 해제로 닫는다. 답장은 끝난 worker 를 다시 깨운다.",
   "- 질문과 막힘의 답은 orch worker send --dispatch <id> --reply-to <질문 id> 로 원래 질문의 스레드에 보낸다. 보드가 스레드에 보낸 답만 「답함」 으로 세기 때문이다.",
-  "- --reply-to 없는 send 는 질문이 없는 새 지시에만 쓴다. 답과 무관한 새 지시는 --no-reply 로 보낸다. 사용자가 정할 질문은 대신 답하지 말고 사용자에게 묻는다. 나머지 옵션은 orch worker send --help.",
+  "- --reply-to 없는 send 는 질문이 없는 새 지시에만 쓴다. 답과 무관한 새 지시는 --no-reply 로 보낸다. 사용자가 정할 질문은 대신 답하지 말고 orch question --help 에 따라 사용자에게 묻는다. 나머지 옵션은 orch worker send --help.",
 ].join("\n")
 
 // 결정을 묻는 절차가 함께 쓰는 문장이다
-const ASK = "같은 주제끼리 묶어 AskUserQuestion 으로 네 개씩, 남은 것이 없을 때까지 이어서 묻는다."
+const ASK = "orch question --help 에 따라 같은 주제끼리 묶어 남은 것이 없을 때까지 이어서 묻는다."
 const ANSWER = '답을 받을 때마다 orch board answer <항목> [<줄>...] --text "<사용자의 답>" 으로 바로 비운다. 여러 항목의 답이 같으면 항목을 이어 적는다.'
 
 // 일을 끝낼 때 확인 단계를 미루지 않는다(board-auto-advance 스펙 DECISION30)
@@ -45,7 +45,7 @@ const ROUTINES: Record<string, Routine> = {
       "명령이 고치지 않고 후보로만 낸 것은 실제 상태와 대조해 orch board 명령으로 고친다. 글에 나온 번호가 끝났다는 이유만으로 단계를 끝내지 않고, 읽지 못한 것은 고치지 않고 읽지 못했다고 적는다.",
       "명령이 낸 사용자가 할 것, 막고 있는 것, 진행 중, 이번에 정리한 것의 네 묶음을 표 하나로 짧게 보고한다. 막고 있는 것에는 원인마다 기다리는 항목을 적는다. 날짜를 기다리는 것은 모두 합쳐 한 줄로 줄이고, 사용자가 답할 것이 있는 것만 따로 적는다.",
       "남은 것 가운데 사용자가 정할 것만 모은다. 보드의 결정 필요(decide) 항목과 그 줄, 답하지 않은 worker 질문, `후보` 줄 가운데 사용자가 정할 것, 이번 대화에서 미룬 결정을 본다. 이미 정했거나 외부 답을 기다리는 것은 빼고 뺀 이유를 한 줄씩 적는다.",
-      `orch question --help 의 형식으로 ${ASK} ${ANSWER}`,
+      `${ASK} ${ANSWER}`,
       "답을 기다리는 worker 에게 답을 전한다. 지금 답을 받지 못한 새로 고침 후보는 결정 필요(decide) 항목에 `새로 고침:` 으로 시작하는 줄로 남긴다.",
     ],
   },

@@ -25,7 +25,7 @@
 
 import { isAbsolute } from "node:path"
 
-// 결정 질문 하나에 담는 블록의 상한. 사용자에게 묻는 AskUserQuestion 이 한 번에 4개까지다
+// worker 가 보내는 결정 질문 하나에 담는 블록의 상한. 사용자에게 묻는 도구의 한도는 더 작을 수 있다
 export const MAX_DECISION_BLOCKS = 4
 // Python 의 str.splitlines 와 같은 줄 경계다. 결정 질문 형식 판정이 옛 명령과 같게 한다
 export const LINE_BREAK = /\r\n|[\n\r\u000b\u000c\u001c-\u001e\u0085\u2028\u2029]/u
