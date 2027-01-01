@@ -2,6 +2,8 @@
 // git 과 GitHub 는 tests/helpers/batch-world.ts 의 메모리 모델이 답한다. 통과하지 못한 묶음은 batch-failure.spec.ts, 꺼진 뒤의 이어받기는 batch-after.spec.ts 가 본다.
 // 고르는 규칙의 갈래는 core/batch.spec.ts 와 queue/batch-check.spec.ts 가 본다.
 
+import { withReviewSource } from "../../lib/pr/fallback-review.ts"
+import { evidence, trust } from "../../../tests/fixtures/fallback-review.ts"
 import assert from "node:assert/strict"
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
@@ -58,6 +60,54 @@ function assertClean(w: World, text: string): void {
     text,
   )
 }
+
+test("묶음 머지 직전에 기준 브랜치에 필수 검사가 추가되면 결과가 없는 구성 PR을 막는다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2, 3], config: { queue: { batch: { enabled: true, risky_paths: ["src/auth/**"] } } } })
+  let changed = false
+  collect(w, "before-merge", () => {
+    changed = true
+    return 0
+  })
+  const r = await withReviewSource(
+    {
+      trust,
+      read: (_, n) => {
+        const e = evidence(n, String(w.pr(n).headRefOid), "feat/" + n)
+        e.requiredChecks.push({ name: "Tests", head: e.current.head, conclusion: "SUCCESS" })
+        if (n === 2 && changed) w.github.state.requiredChecks.main = ["Tests", "integration"]
+        if (n !== 2) e.requiredChecks.push({ name: "integration", head: e.current.head, conclusion: "SUCCESS" })
+        return e
+      },
+    },
+    () => w.run("--batch", "1", "2", "3"),
+  )
+  assert.equal(changed, true, r.text)
+  assert.equal(w.pr(2).state, "OPEN", r.text)
+  assert.match(r.stdout, /현재 PR의 필수 검사 결과가 빠졌다/, r.text)
+})
+
+test("묶음 머지 직전 한 구성 PR의 차단 지적이 다시 열리면 해당 PR을 뺀다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2, 3] })
+  let reopened = false
+  collect(w, "before-merge", () => {
+    reopened = true
+    return 0
+  })
+  const r = await withReviewSource(
+    {
+      trust,
+      read: (_, n) => {
+        const e = evidence(n, String(w.pr(n).headRefOid), "feat/" + n)
+        e.requiredChecks.push({ name: "Tests", head: e.current.head, conclusion: "SUCCESS" })
+        if (n === 2 && reopened) e.blockingFindings++
+        return e
+      },
+    },
+    () => w.run("--batch", "1", "2", "3"),
+  )
+  assert.deepEqual(states(w, 1, 2, 3), ["MERGED", "OPEN", "MERGED"], r.text)
+  assert.match(r.stdout, /차단 지적/, r.text)
+})
 
 test("겹치지 않는 PR 넷을 묶음 PR 하나의 CI 한 번으로 함께 머지하고 PR 마다 뒤처리를 한 번씩 한다", async (t) => {
   const w = batchWorld(t, { prs: [1, 2, 3, 4], facts: { 1: { labels: [{ name: "a" }], isDraft: true }, 2: { labels: [{ name: "a" }, { name: "b" }] } } })

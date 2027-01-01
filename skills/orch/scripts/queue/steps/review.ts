@@ -26,6 +26,8 @@ function reviewWaitState(state: StepState, reasons: readonly Reason[], bots: rea
   const ready = reasons.filter((r) => r.stage === "ready")
   if (!gate && reasons.some((r) => r.stage === "merge")) return { status: "stop" }
   if (ready.length === 0 || !ready.every((r) => r.kind === "review")) return { status: "stop" }
+  if (ready.some((r) => r.code === "review-blocked")) return { status: "stop" }
+  if (ready.some((r) => r.code === "fallback-pending")) return { status: "wait" }
   if (gate && ready.some((r) => r.code === "review-missing")) return { status: "wait" }
   const p = state.p
   const ids = state.o.declinedBot.filter((decision) => decision.pr === p.n).map((decision) => decision.finding)
@@ -60,11 +62,12 @@ export async function waitReview<T extends ReviewWaitResult & { reasons: Reason[
   const review = autoMergeConfig(loadConfig(state.repoDir)).review
   const bots = review?.trustedBots ?? []
   const maxRounds = review?.maxRounds ?? DEFAULT_REVIEW_MAX_ROUNDS
-  const canRequest = gate?.requestReview && bots.some((bot) => bot.requestComment)
+  const fallback = first.reasons.some((r) => "code" in r && r.code === "fallback-pending")
+  const canRequest = !fallback && gate?.requestReview && bots.some((bot) => bot.requestComment)
   const initialRequestAt = review?.gateRequestAfterSec ?? DEFAULT_GATE_REVIEW_REQUEST_AFTER_SEC
   const limit = Math.min(Number(state.o.reviewTimeout) * 60, gate ? Infinity : DEFAULT_MAX_WAIT)
   let readiness = first
-  if (bots.length === 0 || limit === 0) return readiness
+  if ((!fallback && bots.length === 0) || limit === 0) return readiness
   let waited = state.gateWait.review
   let attempt = 0
   let notes = Math.floor(waited / WAIT_NOTE_SEC)

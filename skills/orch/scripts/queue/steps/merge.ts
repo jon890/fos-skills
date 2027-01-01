@@ -1,5 +1,6 @@
 // 머지 전 조건 확인, 머지와 원격 브랜치 정리.
 
+import { reviewTrust } from "../../lib/pr/fallback-review.ts"
 import { onSend } from "../../lib/pr/guarded-port.ts"
 import { localPreflight, queueWrite, guardedGit, preflight, protectedRuntime } from "../../lib/pr/guarded-write.ts"
 import { WriteHeld } from "../../lib/queue/protection.ts"
@@ -753,6 +754,7 @@ async function readyOnce(stepContext: StepContext, state: StepState, prCommand: 
     // 읽은 체크에 HEAD 가 붙어 있어, 검사한 뒤 HEAD 가 바뀌었으면 이 물음이 HeadChanged 를 던진다
     // 공개 지식 검사는 head 가 그대로여도 base 가 움직이면 결과가 바뀐다. 머지 직전에 최신 base 로 다시 본다
     const only: ConditionKind[] = ["ci", "migration", "plan", "review", "public", "verification"]
+    if (reviewTrust()) only.push("threads")
     let latest = await askReadiness(stepContext, state, { only, fresh: true, requireQuotaConfirmation: true })
     if (latest.reasons.length > 0 && latest.reasons.every((reason) => reason.kind === "review")) {
       latest = await waitForReview(stepContext, state, () => askReadiness(stepContext, state, { fresh: true, requireQuotaConfirmation: true }))

@@ -6,6 +6,7 @@
 // gh 와 git 의 인자, cwd, 캐시 옵션은 옮기기 전 호출과 같다. 테스트의 가짜 실행기가 인자로 응답을 고른다.
 // 이유의 글 칸, 알림 줄, 리뷰 통과 근거는 돌려주기 직전에 비공개 낱말을 가린다(maskReason). snapshot 은 판정에 쓰는 원문이라 가리지 않는다.
 
+import { readReviewEvidence, reviewTrust } from "./fallback-review.ts"
 import { existsSync } from "node:fs"
 import { join } from "node:path"
 import { checkPublicMerge, mergeProblem } from "../records/knowledge-public-merge.ts"
@@ -132,6 +133,7 @@ export const READ_ORDER: readonly FactName[] = [
   "verification",
   "verificationCommit",
   "localWork",
+  "reviewEvidence",
 ]
 
 type PrFile = { filename: string; previous_filename: string | null; status: string | null }
@@ -568,6 +570,9 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
       await nap(read, read.retrySeconds ?? 10)
     }
   },
+  reviewEvidence(c) {
+    return readReviewEvidence(c.target.repo, c.target.number)
+  },
   async threads(c) {
     const threads = await github().pulls.unresolvedThreads(repoRef(c.target), { number: c.target.number, branch: c.target.branch }, c.read.threadsCmd ?? "")
     const count = threads.ok ? threads.value : ""
@@ -882,6 +887,7 @@ export function readinessPolicy(repo: string, read: ReadOptions): ReadinessPolic
     required: read.required ?? [],
     allowFail: read.allowFail ?? [],
     allowNoChecks: read.allowNoChecks === true,
+    reviewTrust: reviewTrust(),
     review: autoMerge.review,
     integrationRules: integrationRules(config),
     migrationDirs: config.migrations ? watchedDirs(autoMerge.dirs, autoMerge.watch) : {},
@@ -917,6 +923,7 @@ export async function readLabels(target: PrTarget, read: ReadOptions = {}): Prom
 }
 
 async function readFact(name: FactName, c: ReadContext): Promise<Fact<unknown>> {
+  if (name === "reviewEvidence") return READERS.reviewEvidence(c)
   const known = c.read.known?.[name] as Fact<unknown> | (() => Fact<unknown> | undefined | Promise<Fact<unknown> | undefined>) | undefined
   const given = typeof known === "function" ? await known() : known
   if (given !== undefined) return given
@@ -934,7 +941,8 @@ export function acceptedHeads(snapshot: ReadinessSnapshot | undefined): string[]
 // checkReadiness 의 review 조건과 같은 판단으로 acceptedHeads 만 구한다. 다른 값이 필요해지면 멈춘다. 여기서 읽는 값은 모두 바로 답한다(Promise 가 아니다)
 export function readAcceptedHeads(target: PrTarget): { ok: true; heads: string[] | undefined } | { ok: false; error: string } {
   const read: ReadOptions = {}
-  const policy = readinessPolicy(target.repo, read)
+  // 일반 봇에 요청할 커밋 범위만 구한다. 대체 완료는 머지와 준비됨에서 따로 확인한다.
+  const policy = { ...readinessPolicy(target.repo, read), reviewTrust: undefined }
   const ask: ReadinessAsk = { scope: "light", only: ["review"], stopAtFirst: true }
   const snapshot: ReadinessSnapshot = { pr: { ...target, repository: `${target.host}/${target.slug}`.toLowerCase() }, facts: {} }
   const c: ReadContext = { target, ask, read, policy, snapshot }

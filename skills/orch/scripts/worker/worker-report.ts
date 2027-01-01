@@ -36,6 +36,8 @@
 // 종료: 0 보냈다(`REPORTED <메시지 id>`), 1 수정 요청 Draft 처리나 독립 검증 선택의 저장 실패, 2 사용법 오류나 send 실패, 4 진행 메모로만 남았다(`PASSIVE`).
 // ORCA 환경 변수로 orca 실행 파일을 바꾼다.
 
+import { judgeFallbackReview } from "../core/fallback-review.ts"
+import { readReviewEvidence, reviewTrust } from "../lib/pr/fallback-review.ts"
 import { objectOr } from "../core/json.ts"
 import { verificationHold } from "../core/verification.ts"
 import { existsSync, readFileSync, realpathSync } from "node:fs"
@@ -420,6 +422,35 @@ export function main(argv: string[]): number {
     } catch (e) {
       err(`worker-report: 수정 요청 Draft 를 확인하지 못했다: ${(e as Error).message}`)
       return 1
+    }
+    const trust = reviewTrust()
+    if (trust) {
+      const number = Number(values.ready)
+      const evidence = readReviewEvidence(process.cwd(), number)
+      if (!evidence.ok) {
+        err(notSaved(evidence.error))
+        return 1
+      }
+      // 명시한 head와 로컬 대체값도 증거 조회 뒤에 GitHub 원본과 다시 맞춘다.
+      const got = github().pulls.viewJson(values.ready, "url,headRefOid,headRefName,baseRefName,isCrossRepository,state", { cache: false })
+      const latest = got.ok ? (got.value as PrRefs & { url?: string; isCrossRepository?: boolean; state?: string }) : null
+      if (
+        !latest ||
+        latest.state !== "OPEN" ||
+        latest.isCrossRepository !== false ||
+        latest.headRefOid !== readyHead ||
+        latest.headRefName !== branch ||
+        latest.baseRefName !== base ||
+        latest.url?.toLowerCase() !== `https://${trust.repository}/pull/${number}`
+      ) {
+        err(notSaved("현재 PR의 저장소와 브랜치, head를 확인하지 못했다"))
+        return 1
+      }
+      const decision = judgeFallbackReview({ number, head: readyHead, branch, base: base ?? "", repository: trust.repository }, trust, evidence.value)
+      if (decision.status !== "passed") {
+        err(notSaved(decision.text))
+        return 1
+      }
     }
     if (!saveChoice(Number(values.ready), branch, choice as Choice, ids.dispatch)) return 1
     body = [`준비됨 #${values.ready}, head ${readyHead}`, body].filter(Boolean).join("\n")

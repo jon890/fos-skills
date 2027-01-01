@@ -1,3 +1,4 @@
+import { reviewTrust } from "../pr/fallback-review.ts"
 import { localPreflight } from "../pr/guarded-write.ts"
 // 루프와 머지 전 검사가 같은 HEAD 를 동시에 보더라도 댓글 확인과 등록을 한 번씩 한다.
 import { createHash } from "node:crypto"
@@ -58,6 +59,12 @@ export function quotaPaused(at: string, reset: string | null, now: number): bool
   return quotaResetKnown(at, reset) ? quotaStillActive(reset as string, at, now) : now < stamp + QUOTA_DEFAULT_PAUSE_MS
 }
 
+// 수동 명령의 회차 계산도 자동 요청과 같은 봇만 보아야 한다.
+export function ordinaryReviewBots(bots: readonly TrustedReviewBot[]): readonly TrustedReviewBot[] {
+  if (!reviewTrust()) return bots
+  return bots.filter((candidate) => candidate.login.replace(/\[bot\]$/, "") !== "chatgpt-codex-connector" && !/^@codex\s+review\b/i.test(candidate.requestComment?.trim() ?? ""))
+}
+
 // options.now 는 판정에 쓸 시각(밀리초)이다. 없으면 지금이다.
 // options.heads 는 리뷰로 인정하는 커밋이다(core/merge-readiness.ts 의 ForeignCommits). 있으면 그 밖의 커밋을 확인한 영수증은 없는 것으로 보고 요청한다
 export function requestBotReview(
@@ -69,9 +76,14 @@ export function requestBotReview(
   maxRounds = DEFAULT_REVIEW_MAX_ROUNDS,
   options: { now?: number; heads?: readonly string[] } = {},
 ): RequestResult {
+  const linked = Boolean(reviewTrust())
+  bots = ordinaryReviewBots(bots)
   const bot = bots.find((candidate) => candidate.requestComment)
   if (!bot) return { kind: "skip", reason: "요청 댓글(request_comment)을 설정한 믿는 봇이 없다" }
-  const key = createHash("sha256").update(`${target.host}/${target.slug}/${target.number}`).digest("hex")
+  const suffix = linked ? "/" + bot.login + "/" + bot.requestComment : ""
+  const key = createHash("sha256")
+    .update(`${target.host}/${target.slug}/${target.number}` + suffix)
+    .digest("hex")
   // 줄의 모양은 bot-review-requests.schema.ts 가 정의한다
   const file = stateFile(repo, "bot-review-requests", key)
   try {
@@ -82,7 +94,10 @@ export function requestBotReview(
       if (!snapshot.open) return { kind: "skip", reason: "PR 이 열려 있지 않다" }
       const data = snapshot.data
       const marker = `<!-- orch-bot-review-request:${head} -->`
-      const requests = data.comments.filter((comment) => comment.body.split(/\r?\n/).includes(marker))
+      const requests = data.comments.filter((comment) => {
+        const lines = comment.body.split(/\r?\n/)
+        return (!linked || lines[0].trim() === bot.requestComment) && lines.includes(marker)
+      })
       const failure = failedBotReview(head, data, bot)
       const retryLine = `${REVIEW_RETRY_PREFIX}${failure?.fingerprint} -->`
       const baselineLine = `${REVIEW_BASELINE_PREFIX}${failure?.fingerprint} -->`

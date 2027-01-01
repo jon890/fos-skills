@@ -9,7 +9,9 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, test } from "node:test"
 import type { TestContext } from "node:test"
-import { declinedAnswer } from "../lib/pr/merge-readiness.ts"
+import { withReviewSource } from "../lib/pr/fallback-review.ts"
+import { evidence, trust } from "../../tests/fixtures/fallback-review.ts"
+import { declinedAnswer, readAcceptedHeads } from "../lib/pr/merge-readiness.ts"
 import { gateLines } from "./gate.ts"
 import { MemoryGitHub } from "../../tests/fixtures/github-memory-model.ts"
 import { FAKE_GIT } from "../../tests/fixtures/queue-fake-git.ts"
@@ -1317,6 +1319,24 @@ describe("orch queue gate", () => {
       assert.equal(q.code, 1, both(q))
       assert.match(q.stdout, /REVIEW-WAIT 1 /)
       assert.equal(posts(c), 0)
+    })
+
+    test("대체 리뷰를 연동해도 일반 봇은 사람이 추가한 커밋까지 확인해야 한다", async (t) => {
+      const c = setup(t)
+      c.writeState(mixedPr(t, c, { comments: [receipt(OLD)], commits: [OLD, HEAD] }))
+      const result = await callIn(
+        () =>
+          withFakeState("0", async () =>
+            withReviewSource({ trust, read: () => evidence() }, () => {
+              const got = readAcceptedHeads({ repo: c.tmp, host: "github.com", slug: "owner/repo", number: 1, head: HEAD, branch: "feat", base: "main", draft: false })
+              assert.deepEqual(got, { ok: true, heads: [HEAD] })
+              return 0
+            }),
+          ),
+        c.env,
+        c.bins,
+      )
+      assert.equal(result.code, 0, both(result))
     })
 
     test("orch queue review-request 도 앞 커밋의 깨끗한 영수증을 인정하지 않고 worker 커밋의 리뷰를 요청한다", async (t) => {

@@ -27,7 +27,7 @@ import { withNext } from "../lib/help/next.ts"
 import { REVIEW_REQUEST } from "../lib/help/queue.ts"
 import { coordinatorCapState, loadBotReviewSnapshot, repoWriter, reviewCapLine, reviewJudgment, reviewRounds } from "../lib/review/review-bot.ts"
 import type { ReviewRounds } from "../lib/review/review-bot.ts"
-import { autoReviewHint, requestBotReview } from "../lib/review/review-request.ts"
+import { autoReviewHint, ordinaryReviewBots, requestBotReview } from "../lib/review/review-request.ts"
 
 const USAGE = usageLine(REVIEW_REQUEST)
 
@@ -39,7 +39,7 @@ function judgmentLine(rounds: number, limit: number, needed: boolean): string | 
 
 function request(repo: string, pr: string): number {
   const review = autoMergeConfig(loadConfig(repo)).review
-  const bots = review?.trustedBots
+  const bots = ordinaryReviewBots(review?.trustedBots ?? [])
   const viewed = github().pulls.viewJson(pr, review?.skipAuthors?.length ? "headRefOid,url,headRefName,baseRefName,isDraft" : "headRefOid,url", { cwd: repo })
   if (!viewed.ok) {
     console.error(failureText(viewed.failure))
@@ -58,7 +58,11 @@ function request(repo: string, pr: string): number {
     return 1
   }
   const target = { ...located, number: pr }
-  if (!review || !bots || bots.length === 0) {
+  if (review?.trustedBots?.length && !bots.length) {
+    console.log("대체 리뷰는 게시 워크플로에서만 요청한다")
+    return 0
+  }
+  if (!review || bots.length === 0) {
     console.error("믿는 리뷰 봇이 없다: queue.auto_review.trusted_bots 가 비어 있어 요청할 봇을 모른다. 다음: 아래 안내대로 코디네이터가 설정한다")
     for (const line of autoReviewHint(repo, target, head)) console.error(line)
     return 2

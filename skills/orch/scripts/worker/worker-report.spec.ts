@@ -4,6 +4,8 @@
 // 계획 폴더 검사(plan 스킬의 plan_folders.ts)는 외부 명령으로 보고 planAnswers 에 워크트리마다 답을 정한다.
 // 검사 자체의 판단(기준 브랜치에 없는 폴더 찾기)은 skills/plan 의 plan_folders 테스트가 본다. 여기서는 어느 워크트리에서 부르는지와 답을 읽는 쪽을 본다.
 
+import { withReviewSource } from "../lib/pr/fallback-review.ts"
+import { evidence, skippedRetry, trust } from "../../tests/fixtures/fallback-review.ts"
 import assert from "node:assert/strict"
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -95,8 +97,8 @@ async function invoke(args: string[], out = SENT, rc = 0, cwd?: string, given: N
   const pr = args.includes("--ready") ? args[args.indexOf("--ready") + 1] : undefined
   const failure = { kind: "exit", code: Number(fails), stderr: "gh failed\n" } as const
   const memory = memoryOf({
-    state: { prs: facts && pr ? { [pr]: JSON.parse(facts) } : {} },
-    failures: fails ? { "pulls.viewJson": [failure, failure, failure] } : {},
+    state: { requiredChecks: { main: JSON.parse(given.BASE_CHECKS ?? "[]") }, prs: facts && pr ? { [pr]: JSON.parse(facts) } : {} },
+    failures: fails ? { "pulls.viewJson": [failure, failure, failure] } : given.RULES_FAIL ? { "repos.requiredChecks": [{ ...failure, code: 1 }] } : {},
   } as Parameters<typeof memoryOf>[0])
   const env: Record<string, string | undefined> = {
     ORCA,
@@ -722,4 +724,75 @@ describe("진입점", () => {
       [["worker/worker-report.ts", ["--ready", "42", "--head", SHA], "short"]],
     )
   })
+})
+
+test("준비됨 직전 명시한 head나 요청이 다르거나 조회가 실패하면 선택과 메일을 남기지 않는다", async () => {
+  const current = evidence(42, SHA, "feat/x")
+  const send = (read: () => typeof current, head = SHA) =>
+    withReviewSource({ trust, read }, () =>
+      report(["--ready", "42", "--head", head], SENT, 0, undefined, {
+        PR_FACTS: JSON.stringify({ baseRefName: "main", headRefOid: SHA, isDraft: true, url: "https://github.com/owner/repo/pull/42", isCrossRepository: false }),
+      }),
+    )
+  assert.equal((await send(() => current, "a".repeat(40))).status, 1)
+  assert.equal(
+    (
+      await send(() => {
+        throw new Error()
+      })
+    ).status,
+    1,
+  )
+  current.request!.changes[0].requestId++
+  assert.equal((await send(() => current)).status, 1)
+  assert.deepEqual([orcaLog, recordEvents(tmp, "feat/x")], [[], []])
+  current.request!.changes[0].requestId--
+  assert.equal((await send(() => current)).status, 0)
+  assert.match(orcaLog.join(" "), /merge_ready/)
+})
+
+test("같은 실행의 건너뛴 재시도로는 준비됨을 저장하거나 보내지 않는다", async () => {
+  const current = skippedRetry(evidence(42, SHA, "feat/x"))
+  const facts = { baseRefName: "main", headRefOid: SHA, url: "https://github.com/owner/repo/pull/42", isCrossRepository: false }
+  const r = await withReviewSource({ trust, read: () => current }, () => report(["--ready", "42", "--head", SHA], SENT, 0, undefined, { PR_FACTS: JSON.stringify(facts) }))
+  assert.equal(r.status, 1, r.stderr)
+  assert.match(r.stderr, /재시도/)
+  assert.deepEqual([orcaLog, recordEvents(tmp, "feat/x")], [[], []])
+})
+
+test("라벨과 변경 경로가 요구하는 검사 결과가 빠지면 준비됨을 보내지 않는다", async () => {
+  const current = evidence(42, SHA, "feat/x")
+  Object.assign(current, { labels: ["full"], files: ["src/a.ts"] })
+  writeFileSync(join(tmp, "config.json"), JSON.stringify({ queue: { required_rules: [{ when: { label: "full", paths: ["src/**"] }, require: "integration" }] } }))
+  const facts = { baseRefName: "main", headRefOid: SHA, url: "https://github.com/owner/repo/pull/42", isCrossRepository: false }
+  const send = () => withReviewSource({ trust, read: () => current }, () => report(["--ready", "42", "--head", SHA], SENT, 0, undefined, { PR_FACTS: JSON.stringify(facts) }))
+  const r = await send()
+  assert.equal(r.status, 1, r.stderr)
+  assert.match(r.stderr, /필수 검사/)
+  assert.deepEqual([orcaLog, recordEvents(tmp, "feat/x")], [[], []])
+  current.requiredChecks.push({ name: "integration", head: SHA, conclusion: "SUCCESS" })
+  assert.equal((await send()).status, 0)
+})
+
+test("기준 브랜치의 필수 검사 누락과 규칙 조회 실패를 막고 목록을 명시하면 규칙을 조회하지 않는다", async () => {
+  const current = evidence(42, SHA, "feat/x")
+  const facts = { baseRefName: "main", headRefOid: SHA, url: "https://github.com/owner/repo/pull/42", isCrossRepository: false }
+  const send = (rulesFail = false) =>
+    withReviewSource({ trust, read: () => current }, () =>
+      report(["--ready", "42", "--head", SHA], SENT, 0, undefined, { PR_FACTS: JSON.stringify(facts), BASE_CHECKS: JSON.stringify(["CI", "integration"]), RULES_FAIL: rulesFail ? "1" : undefined }),
+    )
+  const missing = await send()
+  assert.equal(missing.status, 1, missing.stderr)
+  assert.match(missing.stderr, /필수 검사/)
+  assert.equal((await send(true)).status, 1)
+  assert.deepEqual([orcaLog, recordEvents(tmp, "feat/x")], [[], []])
+  writeFileSync(join(tmp, "config.json"), JSON.stringify({ queue: { required: [] } }))
+  assert.equal((await send()).status, 1)
+  writeFileSync(join(tmp, "config.json"), JSON.stringify({ queue: { required: ["CI"] } }))
+  const explicit = await send(true)
+  assert.equal(explicit.status, 0, explicit.stderr)
+  assert.equal(
+    explicit.calls.some((c) => c.method === "repos.requiredChecks"),
+    false,
+  )
 })
