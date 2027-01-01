@@ -7,7 +7,7 @@ export const items = [
     id: "finished",
     status: "done",
     title,
-    details: ["✓ 1. 완료", "참고: 옛 기록"],
+    details: ["✓ 1. 완료", "참고: 옛 기록", "✓ 2. 결제 확인", "✓ 3. 배송 확인", "✓ 4. 반품 확인", "✓ 5. 할인 확인", "✓ 6. 금액 대조", "✓ 7. 내역 저장", "✓ 8. 합계 검토", "✓ 9. 정산 확정"],
     workers: [
       { role: "follow", worktree: "previous", status: "done", at: "2026-11-16T01:00:00Z", pr: 2 },
       { role: "follow", worktree: "last", status: "done", at: "2026-11-17T01:00:00Z", pr: 2 },

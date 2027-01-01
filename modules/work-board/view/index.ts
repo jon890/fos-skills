@@ -144,7 +144,10 @@ export function boardCards(items: CardData[], open: ReadonlySet<string>, causes:
         rows.push({ kind: "toggle", depth: 0, toggle: key, text: captions[name] + " " + (list.filter((p) => p.kind !== "note").length || list.length) + "개" + (open.has(key) ? " 접기" : " 펼치기") })
         if (open.has(key)) rows.push(...list)
       }
-      return { ...data, mark, color, label, tone, toggle, expanded, rows, hasDetails: parts.length > 0 }
+      const mutedTitle = status === "done"
+      const showBar = status !== "done"
+      const foldedProgress = !showBar && !expanded ? label + " " + data.progress : ""
+      return { ...data, mark, color, label, tone, toggle, expanded, rows, mutedTitle, showBar, foldedProgress, hasDetails: parts.length > 0 }
     })
   const section = (status: Status) => cards.filter((c) => c.status === status)
   const doing = section("doing"),

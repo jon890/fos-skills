@@ -678,10 +678,11 @@ function content(view: Rendered, selected: Choice) {
     return (
       <Card key={c.id}>
         <Stack gap="xs">
-          <Text tone={c.tone} weight="semibold">
+          <Text tone={c.tone} weight={c.mutedTitle ? "regular" : "semibold"} muted={c.mutedTitle}>
             {c.mark + " " + c.title}
           </Text>
-          <Text tone={c.tone}>{bar + c.label + " " + c.progress + (c.working ? " · 작업 중" : "")}</Text>
+          {c.showBar ? <Text tone={c.tone}>{bar + c.label + " " + c.progress + (c.working ? " · 작업 중" : "")}</Text> : null}
+          {c.foldedProgress ? <Text tone={c.tone}>{c.foldedProgress}</Text> : null}
           {c.summary ? <Text weight="semibold">{c.status === "decide" ? summary(c.summary) : c.summary}</Text> : null}
           {c.hasDetails && c.status !== "decide" ? button(c.toggle, c.expanded ? "접기" : "자세히") : null}
           {c.rows.map((r, i) =>

@@ -2520,7 +2520,7 @@ export function register(on) {
       const mark = Box({ key: "mark", flexShrink: 0, children: [Text({ color: section.color, children: [section.mark] })] })
       const titleView =
         done || (!checkable(item) && !cloudRows.has(item))
-          ? Text({ key: "title", color: section.color, dimColor: done, strikethrough: done, bold: !done, wrap: "wrap", children: title })
+          ? Text({ key: "title", color: section.color, dimColor: section.mutedTitle, strikethrough: section.mutedTitle, bold: !section.mutedTitle, wrap: "wrap", children: title })
           : Button({
               key: "check-" + item.id,
               plain: true,
@@ -2621,7 +2621,7 @@ export function register(on) {
         ? Button({ key: "fold-" + item.id + "-detail", plain: true, onPress: () => toggle(section.toggle), children: [dim("detail-label", section.expanded ? "자세히 접기" : "자세히")] })
         : null
       if (!section.expanded) {
-        if (done)
+        if (section.foldedProgress)
           return Box({
             key: "item-" + item.id,
             flexDirection: "column",
@@ -2633,7 +2633,7 @@ export function register(on) {
                 flexWrap: "wrap",
                 columnGap: 2,
                 paddingLeft: 2,
-                children: [Text({ key: "progress", color: section.color, children: ["완료 " + section.progress] }), ...(detail ? [detail] : [])],
+                children: [Text({ key: "progress", color: section.color, children: [section.foldedProgress] }), ...(detail ? [detail] : [])],
               }),
             ],
           })
@@ -2685,7 +2685,7 @@ export function register(on) {
         children: [
           itemHead(item, section, done, worker, !done && activity.active),
           ...firstCause(item, section),
-          ...(done ? [] : [indent("bar", 2, barView)]),
+          ...(section.showBar ? [indent("bar", 2, barView)] : []),
           ...(detail ? [indent("detail", 2, detail)] : []),
           ...(meta.length
             ? [
