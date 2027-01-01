@@ -14,3 +14,5 @@ export const items = [
     ],
   },
 ]
+
+export const cycle = ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢", "·"]

@@ -1,9 +1,8 @@
+import { activityPlaces } from "./activity-frame.ts"
 import { sortBoardItems } from "../priority.ts"
 import { itemProgress, stepRows, prRowsAfter, waitReasons, waitCauses, waitCauseGroups } from "../wait-reasons.ts"
 import { rowViews, liveRowText } from "../pr-rows.ts"
 import { prNumbers } from "../pulls.ts"
-
-export const workingLabel = "작업 중"
 
 // 「7/10」 을 진행 표시줄 한 줄로 바꾼다. 형식이 틀리면 null.
 export function progressBar(progress: string, width = 20) {
@@ -25,12 +24,15 @@ const styles = {
 type Status = keyof typeof styles
 type Item = Record<string, unknown>
 type Worker = { role: string; name: string; at?: string; endedAt?: string; status: string; activity?: string; pr?: unknown }
-type Live = { working?: boolean; steps: { text: string; state: string; activity?: string }[]; workers: Worker[] }
+type Live = { working?: boolean; steps: { text: string; state: string; activity?: string; answering?: boolean }[]; workers: Worker[] }
 export type Row = {
   kind: "step" | "note" | "meta" | "worker" | "pr" | "toggle"
   text: string
   depth: number
   bold?: boolean
+  working?: boolean
+  answering?: boolean
+  ended?: boolean
   stepIndex?: number
   prIndex?: number
   workerIndex?: number
@@ -40,9 +42,9 @@ export type Row = {
   field?: string
   url?: string
 }
-type Group = "now" | "todo" | "done" | "workers" | "follow"
+type Group = "now" | "todo" | "done" | "workers" | "follow" | "cloud"
 type Part = Row & { group: Group }
-const captions = { todo: "남은 단계", done: "끝낸 단계", workers: "종료한 담당", follow: "후속 이력" }
+const captions = { cloud: "클라우드", todo: "남은 단계", done: "끝낸 단계", workers: "종료한 담당", follow: "후속 이력" }
 const roles = { impl: "구현", review: "리뷰", verify: "검증", follow: "후속" }
 const activity = (value?: string) => (value === "working" ? "작업 중" : value === "answering" ? "답 기다림" : "")
 
@@ -89,35 +91,71 @@ export function cardData(item: Item, show: (value: unknown) => string = (v) => (
   let stepNumber = 0
   steps.forEach((step, stepIndex) => {
     const text = show(step.text)
-    const active = step.step ? live?.steps[stepNumber + (stepNumber >= insert ? planned.length : 0)]?.activity : undefined
+    const match = step.step && status !== "done" && step.state !== "done" ? live?.steps[stepNumber + (stepNumber >= insert ? planned.length : 0)] : undefined
+    const active = match?.activity
     if (step.step) stepNumber++
     if (step.step || step.state === "now") group = step.state === "done" ? "done" : step.state === "now" || active ? "now" : "todo"
     const bold = (group === "now" && step.state === "now") || !!active
     if (bold && !current) current = text
     const depth = step.step ? 1 : 2
     const mark = step.state === "done" ? "✓" : bold && active !== "answering" ? "▶" : step.step ? "·" : "↳"
-    const body = [text, activity(active)].filter(Boolean).join(" ")
-    parts.push({ mark, body, kind: step.step ? "step" : "note", stepIndex, group, depth, bold, text: mark + " " + body })
+    const body = text
+    parts.push({
+      mark,
+      body,
+      working: active === "working",
+      answering: !!match?.answering || active === "answering",
+      kind: step.step ? "step" : "note",
+      stepIndex,
+      group,
+      depth,
+      bold,
+      text: [mark, body, activity(active)].filter(Boolean).join(" "),
+    })
   })
   const start = parts.length - steps.length + prRowsAfter(steps) + 1
   planned.forEach((entry, prIndex) => {
     const ended = entry.kind === "merged-group" || entry.row.status === "머지됨"
     const raw = entry.kind === "row" ? liveRowText(entry.row) : entry.text
     const match = live?.steps[insert + prIndex]
-    const state = match?.activity
-    parts.splice(start + prIndex, 0, { kind: "pr", prIndex, group: ended ? "done" : "now", depth: 1, bold: !!state, text: [match?.text ?? show(raw), activity(state)].filter(Boolean).join(" ") })
+    const state = !ended && status !== "done" ? match?.activity : undefined
+    parts.splice(start + prIndex, 0, {
+      kind: "pr",
+      prIndex,
+      ended,
+      working: state === "working",
+      answering: !!match?.answering || state === "answering",
+      body: match?.text ?? show(raw),
+      group: ended ? "done" : "now",
+      depth: 1,
+      bold: !!state,
+      text: [match?.text ?? show(raw), activity(state)].filter(Boolean).join(" "),
+    })
   })
   const workers: Worker[] = live?.workers ?? (Array.isArray(item.workers) ? item.workers.map((w) => ({ ...w, name: w?.worktree })) : [])
   workers.forEach((w, workerIndex) => {
     if (!w?.name) return
     const ended = w.status !== "lost" && (!!w.endedAt || w.status === "done")
     const state = w.status === "lost" ? "끊김" : ended ? "완료" : activity(w.activity) || "배정"
-    const text = [roles[w.role] ?? show(w.role), show(w.name), state, distinct(w.pr), time(w.at), time(w.endedAt)].filter(Boolean).join(" · ")
-    parts.push({ kind: "worker", group: !ended ? "now" : w.role === "follow" ? "follow" : "workers", workerIndex, depth: 1, bold: !ended, text })
+    const distinctWorkerPr = distinct(w.pr)
+    const text = [roles[w.role] ?? show(w.role), show(w.name), state, distinctWorkerPr, time(w.at), time(w.endedAt)].filter(Boolean).join(" · ")
+    const body = [roles[w.role] ?? show(w.role), show(w.name), !ended && activity(w.activity) ? "" : state, distinctWorkerPr, time(w.at), time(w.endedAt)].filter(Boolean).join(" · ")
+    parts.push({
+      kind: "worker",
+      ended,
+      body,
+      working: w.activity === "working",
+      answering: w.activity === "answering",
+      group: !ended ? "now" : w.role === "follow" ? "follow" : "workers",
+      workerIndex,
+      depth: 1,
+      bold: !ended,
+      text,
+    })
   })
   const progress = itemProgress(item) || "진행률 미확인"
   const summary =
-    status === "done" ? "" : status === "wait" ? show(waitReasons(item)[0]) : current || parts.find((p) => p.kind === "pr" && p.group === "now")?.text || (numbers[0] ? "PR #" + numbers[0] : "")
+    status === "done" ? "" : status === "wait" ? show(waitReasons(item)[0]) : current || parts.find((p) => p.kind === "pr" && p.group === "now")?.body || (numbers[0] ? "PR #" + numbers[0] : "")
   return {
     id: show(item.id),
     title: show(item.title) || show(item.id),
@@ -162,8 +200,13 @@ export function boardCards(items: CardData[], open: ReadonlySet<string>, causes:
       const foldedProgress = !showBar && !expanded ? label + " " + data.progress : ""
       const bar = showBar ? progressBar(data.progress, 10) : null
       const currentLine = status === "doing" && !expanded && data.summary ? "▶ " + data.summary : ""
-      const workingText = data.working && showBar ? workingLabel : ""
-      return { ...data, mark, color, label, tone, toggle, expanded, rows, mutedTitle, showBar, bar, currentLine, workingText, foldedProgress, hasDetails: parts.length > 0 }
+      const places = activityPlaces({
+        status,
+        expanded,
+        active: data.working,
+        rows: rows.map((r) => ({ kind: r.kind === "worker" || r.kind === "pr" ? r.kind : "step", ended: !!r.ended, working: r.working, answering: r.answering })),
+      })
+      return { ...data, mark, color, label, tone, toggle, expanded, rows, mutedTitle, showBar, bar, currentLine, places, foldedProgress, hasDetails: parts.length > 0 }
     })
   const section = (status: Status) => cards.filter((c) => c.status === status)
   const doing = section("doing"),

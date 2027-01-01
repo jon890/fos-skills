@@ -1,4 +1,7 @@
-import { boardCards, cardData, blockedPulls, progressBar, workingLabel } from "../../../modules/work-board/view/index.ts"
+import { independentActivity } from "../../../modules/work-board/activity.ts"
+import { createMotion } from "../../../modules/work-board/view/activity-frame.ts"
+import { cardSections, pullSection, pullCounts, cloudCounts, progressTotals } from "../../../modules/work-board/view/sections.ts"
+import { boardCards, cardData, blockedPulls, progressBar } from "../../../modules/work-board/view/index.ts"
 import { approvalLines, comparisonText, reportRows, summary } from "../../../modules/work-board/view/report.ts"
 import { STUCK_MS } from "../../../skills/orch/scripts/core/stuck-prs.ts"
 import { confirmation } from "../../../modules/work-board/approval/confirmation.ts"
@@ -50,11 +53,9 @@ import {
   clockOf,
   mergeLine,
   openPrStatus,
-  HANDLED,
   PR_GROUPS,
   prGroup,
   spanText,
-  sortPullRequests,
 } from "../../../modules/work-board/pulls.ts"
 import { observedWorkers, workerFor, unmappedWorkers, workerRowsFor, boardItemStatus } from "../../../modules/work-board/workers.ts"
 import { manualDecisions, decisionQuestions, decideCount, checkable, directActions, blockedWork } from "../../../modules/work-board/attention.ts"
@@ -236,8 +237,6 @@ async function loadTaskTool($, force = false) {
 
 const FILE_MS = 5000
 const LIVE_MS = 45000
-const WORKING_FRAME_MS = 120
-const WORKING_FRAMES = ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"]
 const INTERACTIVE_PANE_SURFACES = ["terminal", "desktop", "vscode"]
 const COMMAND_TIMEOUT_MS = 20000
 // orch 의 저장소 잠금 대기(최대 65초) 뒤 gh 가 끝날 시간도 확보한다.
@@ -252,7 +251,6 @@ const VERSION_TIMEOUT_MS = 10000
 const UPDATE_TIMEOUT_MS = 180000
 // bin/github.ts 의 PR_LIMIT 와 같은 값. 그 파일은 node 모듈을 불러와 이 훅에서 import 하지 않는다
 export const PR_LIMIT = 100
-const PRS_SHOWN = 30 // 접힌 열린 PR 상자가 그리는 PR 수의 한도
 const SELF_LIVE_MS = 60000 // 승인 대기가 있을 때 worker 터미널인지 다시 읽는 주기
 const SELF_TIMEOUT_MS = 40000
 const SELF_RETRY_MS = 10000 // worker 여부를 모를 때(조회 실패나 Orca 지연) 한 번 더 확인하기까지의 간격
@@ -295,8 +293,7 @@ let live = { at: 0, runId: "", workers: null, questions: null, prs: null, marks:
 let liveBusy = false
 let liveRead = false // loadLive 가 한 번이라도 끝났는지. 그 전에는 지금 볼 것이 없다고 하지 않는다
 let motionEnabled = false
-let motionTimer
-let motionFrame = 0
+let motion
 const networkPoll = createNetworkPoll()
 let networkPaused = true
 let prsReadAt = ""
@@ -367,6 +364,9 @@ function startInputs($) {
 }
 
 function resetPane() {
+  motion?.stop()
+  motion = undefined
+  authorFilter = ""
   paneOpen = false
   inputs?.close()
   inputs = undefined
@@ -546,18 +546,7 @@ export function prRowLines(item, activities) {
 
 // 진행 중 항목들의 끝낸 단계 합과 전체 단계 합. missing 은 진행률이 없는 진행 중 항목 수다
 export function overallProgress(items, cloudRows = new Map()) {
-  let done = 0
-  let total = 0
-  let missing = 0
-  for (const item of items.filter((row) => boardItemStatus(row, cloudRows) === "doing")) {
-    const match = PROGRESS.exec(itemProgress(item) || "")
-    if (!match) missing += 1
-    else {
-      done += Number(match[1])
-      total += Number(match[2])
-    }
-  }
-  return { done, total, missing }
+  return progressTotals(items.filter((row) => boardItemStatus(row, cloudRows) === "doing").map(itemProgress))
 }
 
 export { progressBar }
@@ -1473,6 +1462,7 @@ async function pollNetwork($, force = false) {
       visible = (await $.ui.panes()).some((pane) => pane.id === PANE && pane.isPlaced && pane.isShown)
     } catch {}
   }
+  if (!force && !visible) motion?.stop()
   const paused = !networkPoll.active(at, visible)
   if (paused !== networkPaused) {
     networkPaused = paused
@@ -2189,9 +2179,6 @@ export function register(on) {
     await next(e)
     resetPane()
     motionEnabled = false
-    motionTimer?.cancel()
-    motionTimer = undefined
-    motionFrame = 0
   })
 
   // plugin 의 prompt.fill 과 정기 render 는 무조작 기한을 늘리지 않는다.
@@ -2210,7 +2197,7 @@ export function register(on) {
     if (e.requestId !== PANE) return next(e)
     const { Box, Text, Button, Link, Input } = $.ui.resolve(e)
     // 세션이 시작된 화면 대신 지금 보드를 그리는 화면을 확인한다.
-    const animate = motionEnabled && INTERACTIVE_PANE_SURFACES.includes(e.surface)
+    const animate = INTERACTIVE_PANE_SURFACES.includes(e.surface)
     const activityInput = {
       workers: observedWorkers(live.workers || [], !live.questionsLimited && !live.questionsUnverified),
       terminals: live.terminals || [],
@@ -2218,16 +2205,18 @@ export function register(on) {
       gateWaits: live.gateWaits ?? null,
       now,
     }
-    const workingBadge = (label = workingLabel) => {
-      // 여러 줄이 작업 중이어도 화면 전체가 다음 프레임 한 번을 공유한다.
-      if (animate && !motionTimer) {
-        motionTimer = $.clock.after(WORKING_FRAME_MS, () => {
-          motionTimer = undefined
-          motionFrame = (motionFrame + 1) % WORKING_FRAMES.length
-          $.ui.invalidate("ui.render")
-        })
-      }
-      return Text({ key: "working", color: "cyan", children: [(animate ? WORKING_FRAMES[motionFrame] : "●") + " " + label] })
+    motion ??= createMotion(
+      (ms, tick) => {
+        const timer = $.clock.after(ms, tick)
+        return () => timer.cancel()
+      },
+      () => $.ui.invalidate("ui.render"),
+    )
+    const clock = motion
+    let frame
+    const workingBadge = () => {
+      frame ??= clock.update({ visible: true, moving: true, interactive: animate, reducedMotion: !motionEnabled })
+      return Text({ key: "working", color: "cyan", children: [frame] })
     }
     const terminalButton = (key, terminal) =>
       Button({
@@ -2298,6 +2287,7 @@ export function register(on) {
       folded,
       groups.map((group) => causeGroupText(group, rootDir)),
     )
+    const sections = cardSections(cards, null, 0)
     const originals = new Map(items.map((item) => [item.id, item]))
     // 맡은 worker 가 없는 줄. 단계가 idle_min 넘게 worker 없이 남았으면 경과 시간을 붙이고 노란색으로 그린다
     // 판정 명령을 읽지 못했으면 orch 기본값(30분)으로 잰다
@@ -2645,7 +2635,7 @@ export function register(on) {
           Box({ key: "bar", width: BAR_CELL, flexShrink: 0, children: [barText(bar && bar.length > BAR_CELL ? bar.replace(/ \(\d+%\)$/, "") : bar)] }),
           ...(detail ? [detail] : []),
           ...(cause ? [Text({ key: "cause-line", bold: true, color: section.color, wrap: "wrap", children: [causeWaitText(cause, rootDir)] })] : []),
-          ...(section.workingText ? [workingBadge(section.workingText)] : []),
+          ...(section.places.item === "bar" ? [workingBadge()] : []),
           ...(lost ? [Text({ key: "lost", color: "red", bold: true, children: ["⚠ 끊긴 worker " + lost] })] : []),
           ...(noted ? [Text({ key: "noted", color: "red", bold: true, children: ["확인할 worker " + noted] })] : []),
           ...(stalled !== null ? [Text({ key: "stalled", color: "yellow", children: ["worker 없음 " + spanText(stalled)] })] : []),
@@ -2675,7 +2665,7 @@ export function register(on) {
         key: "item-" + item.id,
         flexDirection: "column",
         children: [
-          itemHead(item, section, done, worker, !done && activity.active),
+          itemHead(item, section, done, worker, section.places.item === "title"),
           ...firstCause(item, section),
           ...(section.showBar ? [indent("bar", 2, barView)] : []),
           ...(detail ? [indent("detail", 2, detail)] : []),
@@ -2984,8 +2974,7 @@ export function register(on) {
     // 이 worker 는 항목 아래에 나오지 않는다. 목록을 읽지 못한 오류는 그대로 보인다.
     const loose = unmappedWorkers(items, live.workers)
     const looseList = Array.isArray(loose) ? loose : []
-    const looseRows = looseList.map((worker) => ({ status: "working", dispatch: worker.id, worktree: worker.worktree }))
-    const looseActivity = boardActivity(looseRows, [], activityInput).workers
+    const looseActivity = independentActivity(looseList, activityInput)
     // 상자는 접혀 있고 제목 줄이 버튼이다. 멈췄거나 오류를 낸 worker 의 수는 접힌 제목에도 적는다
     const workerBox = () => {
       if (live.errors.workers) return box("live-workers", "yellow", "worker  -", [dim("we", "읽지 못했어요: " + live.errors.workers)])
@@ -2994,11 +2983,7 @@ export function register(on) {
       const title = "항목에 안 붙은 worker  " + looseList.length + (noted ? "  ·  확인할 worker " + noted : "")
       const rows = () =>
         looseList.map((worker, index) =>
-          workerActivityLine(
-            "w-" + worker.id,
-            Text({ key: "w-" + worker.id, wrap: "wrap", children: ["▶ " + workerLine(worker, live.prs), ...noteTexts(worker)] }),
-            looseActivity.get(looseRows[index]),
-          ),
+          workerActivityLine("w-" + worker.id, Text({ key: "w-" + worker.id, wrap: "wrap", children: ["▶ " + workerLine(worker, live.prs), ...noteTexts(worker)] }), looseActivity[index], true),
         )
       return box("live-workers", "yellow", foldButton({ id: "live-workers" }, "rows", title, "  ", { bold: true, color: "yellow" }), folded.has("live-workers:rows") ? rows() : [])
     }
@@ -3010,11 +2995,7 @@ export function register(on) {
       const foldable = clouds.sessions.length + clouds.waits.length > 0
       if (foldable) shownFolds.add("live-clouds:rows")
       const open = foldable && folded.has("live-clouds:rows")
-      const counts = [
-        ["도는 중", clouds.sessions.filter((row) => CLOUD_STATES[row.state]).length],
-        ["대기", clouds.waits.length],
-        [HANDLED, lookClouds.length],
-      ].flatMap(([label, count]) => (count > 0 ? [label + " " + count] : []))
+      const counts = cloudCounts(clouds, lookClouds.length)
       const title = "클라우드 작업" + (clouds.error ? "  -" : counts.length ? "  " + counts.join("  ·  ") : "")
       return box("live-clouds", "magenta", foldable ? foldButton({ id: "live-clouds" }, "rows", title, "  ", { bold: true, color: "magenta" }) : title, [
         ...(clouds.error ? [dim("ce", "읽지 못했어요: " + clouds.error)] : []),
@@ -3026,9 +3007,10 @@ export function register(on) {
     const cloudView = () => (!clouds || (clouds.sessions.length === 0 && clouds.waits.length === 0 && !clouds.error) ? [] : [cloudBox(clouds)])
 
     // 열린 PR. 작성자 거르기: 지금 열린 PR 에 없는 작성자로 걸러 있으면 전체로 본다
-    if (authorFilter && !prAuthors(live.prs).includes(authorFilter)) authorFilter = ""
-    const allPrs = sortPullRequests(live.prs || [], (pr) => openPrs.get(pr.number))
-    const sortedPrs = allPrs.filter((pr) => !authorFilter || pr.author === authorFilter)
+    const pulls = pullSection(live.prs || [], (pr) => openPrs.get(pr.number), authorFilter, folded.has("live-prs:rest"))
+    if (!live.errors.prs) authorFilter = pulls.author
+    const allPrs = pulls.all
+    const sortedPrs = pulls.filtered
     const groupOf = (pr) => prGroup(pr, openPrs.get(pr.number))
     const groupTexts = (list, groups) => Object.entries(groups).flatMap(([group, label]) => ((count) => (count > 0 ? [label + " " + count] : []))(list.filter((pr) => groupOf(pr) === group).length))
     const prAuthor = (pr) => (pr.author ? [Text({ dimColor: true, children: ["  @" + pr.author] })] : [])
@@ -3095,16 +3077,14 @@ export function register(on) {
     }
     // 접힌 상자는 머지할 수 있거나 머지 중인 것만 줄로 보이고, 나머지는 수를 적은 버튼 하나로 접는다. 실패와 충돌의 이유는 펼친 줄에 있다
     const prRows = () => {
-      const lines = sortedPrs.filter((pr) => ["merge", "merging"].includes(groupOf(pr))).slice(0, PRS_SHOWN)
-      const rest = sortedPrs.filter((pr) => !lines.includes(pr))
       shownFolds.add("live-prs:rest")
-      const counts = groupTexts(rest, PR_GROUPS)
+      const counts = pullCounts(pulls.rest)
       return [
         // 큐를 쓰는 저장소에서 루프 로그를 읽지 못했을 때만 한 번 알린다. PR 줄마다 「모름」 을 쓰지 않는다
         ...(live.queue && live.queue.enabled && live.errors.queue ? [dim("qe", "머지 대기 이유를 읽지 못했어요: " + live.errors.queue)] : []),
         ...(!live.queue && live.errors.queue ? [dim("qe", "머지 대기 이유와 독립 검증 기록을 읽지 못했어요: " + live.errors.queue)] : []),
-        ...(folded.has("live-prs:rest") ? sortedPrs.map(prFull) : lines.map((pr) => prShort(pr, "pr-" + pr.number))),
-        foldButton({ id: "live-prs" }, "rest", rest.length > 0 ? "나머지 PR " + rest.length + "개" + (counts.length ? " (" + counts.join(" · ") + ")" : "") : "자세히"),
+        ...(folded.has("live-prs:rest") ? pulls.rows.map(prFull) : pulls.rows.map((pr) => prShort(pr, "pr-" + pr.number))),
+        foldButton({ id: "live-prs" }, "rest", pulls.hidden > 0 ? "나머지 PR " + pulls.hidden + "개" + (counts.length ? " (" + counts.join(" · ") + ")" : "") : "자세히"),
       ]
     }
     // 코디네이터가 챙길 실패, 충돌, 막힘. 실패로 센 PR 의 클라우드 작업은 PR 로만 센다
@@ -3242,8 +3222,8 @@ export function register(on) {
       }
       const title = section.label + "  " + rows.length
       const head = id === "doing" ? title : sectionButton(id, title + (id === "done" ? "  이력" : ""), section.color)
-      const visible = id === "doing" || cards.visible[id]
-      return [box("section-" + id, section.color, head, visible ? [...causes, ...rows.map((card) => itemView(originals.get(card.id), card))] : [], 1)]
+      const visible = id === "doing" ? sections.doing : sections[id].rows
+      return [box("section-" + id, section.color, head, [...(sections.wait.causes.length ? causes : []), ...visible.map((card) => itemView(originals.get(card.id), card))], 1)]
     }
 
     // 접힌 보기에서 버튼이 사라진 목록(줄이 비었거나 항목이 사라짐)은 펼침 상태를 버린다. 다시 생기면 접힌 채 나온다
@@ -3255,7 +3235,7 @@ export function register(on) {
     const sectionViews = [...manualView(SECTIONS[1]), ...manualView(SECTIONS[2]), ...decideView(), ...manualView(SECTIONS[3])]
     // 예약은 다음 실행 순서이고 날짜마다 묶는다. 왼쪽 칸은 시각, 오른쪽은 무슨 일인지다. 한 시간 안에 도는 줄은 시각과 남은 시간이 노란색이다
     // 제목을 누르면 원래 식, 만료, 프롬프트 전문을 펼친다. 펼침 상태는 단계 요약 줄과 같은 folded 에 「schedule:<예약 id>:detail」 로 둔다
-    const scheduleNow = await $.clock.now()
+    const scheduleNow = schedules.length ? await $.clock.now() : now
     const activeSchedules = sortSchedules(visibleSchedules(schedules, scheduleNow))
     const scheduleRow = (row) => {
       const id = "schedule:" + row.id + ":detail"
@@ -3347,6 +3327,7 @@ export function register(on) {
 
     const syncLine = refreshLine(summaryView, refreshFailure, now)
     const nothing = fileRead && !board && liveRead && live.workers === null && live.prs === null
+    if (!frame || motion !== clock) clock.stop()
     const updatedAt = Math.max(live.at || 0, Date.parse(board?.updatedAt) || 0)
     const updated = updatedAt ? new Date(updatedAt) : null
     const updateLabel = updated ? String(updated.getHours()).padStart(2, "0") + ":" + String(updated.getMinutes()).padStart(2, "0") + " 업데이트" : "읽는 중"

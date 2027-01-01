@@ -1,4 +1,4 @@
-import { items, title } from "../../work-board/tests/first-view-data.ts"
+import { items, title, cycle } from "../../work-board/tests/first-view-data.ts"
 import { cardData } from "../../../modules/work-board/view/index.ts"
 declare const BOARD_VERSION: string
 import { assert, mockHost, mount, test } from "orca/testing"
@@ -653,6 +653,8 @@ test("같은 합성 보드에서 진행만 먼저 보고 이력에서 긴 완료
     assert.equal(heading?.props.weight, "semibold")
     assert.equal(current?.props.weight, "semibold")
     assert.equal(current?.props.tone, undefined)
+    assert.equal(view.find({ text: "· 작업 중" })?.props.tone, "accent")
+    await view.press({ text: "동작 줄이기" })
     assert.equal(view.find({ text: "● 작업 중" })?.props.tone, "accent")
     assert.ok(view.find({ text: "░░░░░░░░░░ 0/2 (0%)" }))
     const finished = view.find({ text: "✓ " + title })
@@ -773,6 +775,64 @@ test("전문을 열기 직전에 원문이 바뀌거나 작업 공간이 바뀌�
     await view.post("board.workspace", null)
     assert.ok(!JSON.stringify(view.tree()).includes("바뀐 원문"))
     assert.deepEqual(view.refusals, [])
+    assert.deepEqual(view.errors, [])
+  } finally {
+    await view.unmount()
+  }
+})
+
+test("여러 활동이 한 주기를 공유하고 숨기거나 답을 기다릴 때는 멈추며 화면을 그려도 다시 읽지 않는다", async () => {
+  let reads = 0
+  let answering = false
+  const host = mockHost({
+    requests: {
+      "board.read": (q: Query) => {
+        reads++
+        const data =
+          q.part === "list"
+            ? [{ key: "one", version: "v", label: "주문", main: true, readable: true, preferred: true, approvalScope: null }]
+            : q.part === "results"
+              ? { history: [], sources: {} }
+              : {
+                  history: [],
+                  attention: [],
+                  sources: {},
+                  cards: [cardData(items[0], undefined, { working: !answering, steps: [{ state: "now", text: "확인", activity: answering ? "answering" : "working" }], workers: [] })],
+                  loose: [{ name: "담당자", working: !answering, answering }],
+                  cloud: { counts: ["도는 중 1"], rows: [{ label: "실행", title: "주문 처리", tone: "accent" }] },
+                  pulls: [{ number: 7, label: "검증 대기", title: "#7 검사", author: "dev", tone: "warning", status: { rank: 1, color: "yellow", label: "검증 대기" } }],
+                  schedules: [{ id: "a", prompt: "정산 점검\n전문 확인", next: Date.now() + 30000, cron: "* * * * *", recurring: true, expires: null }],
+                }
+        return { ok: true as const, next: null, version: "a", text: JSON.stringify(data) }
+      },
+    },
+  })
+  const view = await mount(panel, { host })
+  try {
+    const before = reads
+    await view.press({ text: "자세히" })
+    await view.press({ text: "미연결 담당 1 펼치기" })
+    await view.press({ text: "클라우드 작업 펼치기" })
+    await view.press({ text: "나머지 PR 1개" })
+    await view.press({ text: "정산 점검" })
+    assert.ok(JSON.stringify(view.tree()).includes("cron * * * * *"))
+    assert.ok(view.find({ text: "#7 검사" }))
+    assert.ok(view.find({ text: "주문 처리" }))
+    await view.setVisible(false)
+    await view.setVisible(true)
+    for (const mark of cycle) {
+      const until = Date.now() + 600
+      while (!view.find({ text: mark + " 작업 중" }) && Date.now() < until) {
+        await new Promise((resolve) => setTimeout(resolve, 10))
+        await view.settled()
+      }
+      assert.equal(view.findAll({ type: "Text", text: mark + " 작업 중" }).length, 3, mark)
+    }
+    assert.equal(reads, before)
+    answering = true
+    await view.press({ text: "새로고침" })
+    assert.ok(view.find({ text: "답 기다림" }))
+    assert.ok(!view.find({ text: "동작 줄이기" }))
     assert.deepEqual(view.errors, [])
   } finally {
     await view.unmount()

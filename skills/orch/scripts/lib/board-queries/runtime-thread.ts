@@ -1,3 +1,5 @@
+import { cloudCounts } from "../../../../../modules/work-board/view/sections.ts"
+import { checkSummary, mergeLine, verificationOf, CLOUD_STATES, PROBLEMS, stuckProblems } from "../../../../../modules/work-board/pulls.ts"
 import { createHash } from "node:crypto"
 import { cardData, sharedWaits, blockedPulls } from "../../../../../modules/work-board/view/index.ts"
 import { prMovedAt, longStuckText } from "../../../../../modules/work-board/pulls.ts"
@@ -209,6 +211,9 @@ export async function panelView(target: Target & { owner?: string }, now = Date.
         const q = visible[index]
         // 일부 질문이 누락돼도 보이는 질문의 원문과 반장은 개별적으로 대조한다.
         if (!q) return
+        attention[attention.length - 1].decisionId = createHash("sha256")
+          .update(JSON.stringify([q.run, q.id]))
+          .digest("hex")
         if (!byRun.has(q.run)) byRun.set(q.run, read("답변 대상", () => questions(root, q.run)) ?? [])
         const match = byRun.get(q.run)?.find((r) => r.card.id === q.id && r.text === q.text)
         if (match) attention[attention.length - 1].card = match.card
@@ -222,7 +227,8 @@ export async function panelView(target: Target & { owner?: string }, now = Date.
   const cloud = read("클라우드", () => clouds(root)) ?? { sessions: [], waits: [], error: null }
   if (cloud.error) sources.클라우드 = "일부 실행 기록을 확인하지 못했습니다."
   const activePrs = sources.머지 ? [] : (queue.activePrs ?? [])
-  const view = await boardView(target, source, { activePrs, live: observed, cloud, now }).catch((error) => {
+  const loose: NonNullable<BoardView["loose"]> = []
+  const view = await boardView(target, source, { loose, activePrs, live: observed, cloud, now }).catch((error) => {
     failed(error)
     sources.작업 = "작업 형식을 확인하세요."
     return null
@@ -230,7 +236,11 @@ export async function panelView(target: Target & { owner?: string }, now = Date.
   if (!sources.작업 && view?.state === "partial") sources.작업 = view.message
   const show = display(target)
   const liveById = new Map(view?.data.map((item) => [item.id, item]))
-  const projected = source.items.map((item) => cardData(item, show, liveById.get(show(item.id))))
+  const projected = source.items.map((item) => {
+    const live = liveById.get(show(item.id))
+    return cardData(live?.status === "doing" ? { ...item, status: "doing" } : item, show, live)
+  })
+  const listed: NonNullable<BoardView["pulls"]> = []
   let repository: string | null = null
   let open: ReturnType<typeof pulls>["open"] = []
   let states = new Map()
@@ -243,16 +253,44 @@ export async function panelView(target: Target & { owner?: string }, now = Date.
     states = new Map(result.open.map((pr) => [pr.number, openPrStatus(pr, status, cloud)]))
     open = result.open
     repository = result.repo
+    const byNumber = new Map(open.map((pr) => [pr.number, pr]))
     const ranked = data.map((row) => ({ ...row, verdict: row.ci === "일부 검사 누락" ? undefined : states.get(row.number) }))
     for (const row of sortPullRequests(ranked, (r) => r.verdict ?? { rank: r.state === "OPEN" ? 1 : 5 })) {
       const verdict = row.verdict
       const color = verdict?.color
-      history.push({
+      const line: Line = {
         url: row.url,
         label: verdict?.label ?? row.merge,
         tone: color === "red" ? "danger" : color === "green" || row.state === "MERGED" ? "success" : color === "cyan" ? "accent" : "warning",
         title: "#" + row.number + " " + row.title,
-        detail: [row.ci, row.review, activePrs.includes(row.number) ? "작업 중" : ""].filter(Boolean).join(" · "),
+        detail: [row.ci, row.review].join(" · "),
+      }
+      const pr = byNumber.get(row.number)
+      if (!pr) {
+        history.push(line)
+        continue
+      }
+      const merge = mergeLine(status, row.number)
+      const verification = verificationOf(pr, status)
+      const displayStatus = verdict ?? { rank: 1, color: "yellow", label: "확인 필요" }
+      const detail = [
+        pr.draft ? "초안" : "Ready",
+        checkSummary(pr),
+        ...pr.failed.map(show),
+        row.ci,
+        row.review,
+        verification === "wait" ? "검증 대기" : verification ? "검증 확인 안 됨" : "독립 검증 확인",
+        merge && merge.text !== line.label && merge.text !== "머지 가능" ? show(merge.text) : "",
+      ]
+        .filter(Boolean)
+        .join(" · ")
+      listed.push({
+        ...line,
+        number: row.number,
+        author: show(pr.author),
+        pending: pr.pending,
+        status: { rank: displayStatus.rank, label: show(displayStatus.label), color: displayStatus.color, fix: displayStatus.fix, stopped: displayStatus.stopped },
+        detail,
       })
     }
   } catch {
@@ -267,7 +305,36 @@ export async function panelView(target: Target & { owner?: string }, now = Date.
   ))
     attention.push({ label: "막힘", title: row.text, url: row.url, blocked: true, tone: "danger" })
   if (blocked.lines[1]) attention.push({ label: "막힘", title: blocked.lines[1], tone: "danger" })
-  return { attention, history, sources, cards: projected, fingerprint: fingerprint(source), causes: sharedWaits(source.items, target.root).map(show) }
+  const cloudRows: Line[] = cloud.sessions.map((row) => {
+    const problems = stuckProblems(row, open).map((kind) => PROBLEMS[kind])
+    const current = row.pr ? states.get(row.pr) : undefined
+    const url = row.url && /^https:\/\/[\w.-]+\/[\w./-]+$/.test(row.url) ? row.url : undefined
+    return {
+      label: CLOUD_STATES[row.state] || "되돌리는 중",
+      title: show(row.title) || "클라우드 작업",
+      url,
+      tone: problems.length ? "danger" : "accent",
+      item: show(row.item),
+      detail: [show(row.item), localTime(row.startedAt), row.pr ? "PR #" + row.pr : "", show(current?.label), ...problems, !url ? "세션 주소 미확인" : ""].filter(Boolean).join(" · "),
+    }
+  })
+  for (const row of cloud.waits) cloudRows.push({ label: "시작 대기", title: show(row.title), detail: show(row.reason), tone: "warning" })
+  for (const card of projected) {
+    const sessions = cloudRows.filter((r) => r.item && r.item === card.id)
+    if (sessions.length && !card.summary) card.summary = "☁ 클라우드 " + sessions.length + "개"
+    for (const r of sessions) card.parts.push({ group: "cloud", kind: "meta", depth: 1, text: [r.title, r.detail].join(" · "), url: r.url })
+  }
+  return {
+    loose,
+    pulls: listed,
+    cloud: { counts: cloudCounts(cloud, blocked.lookClouds.length), rows: cloudRows },
+    attention,
+    history,
+    sources,
+    cards: projected,
+    fingerprint: fingerprint(source),
+    causes: sharedWaits(source.items, target.root).map(show),
+  }
 }
 
 class BoardChanged extends Error {}

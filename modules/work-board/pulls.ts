@@ -322,7 +322,7 @@ export function spanText(minutes) {
   return Math.floor(m / (24 * 60)) + "일"
 }
 
-export function sortPullRequests(prs, verdictOf = mergeVerdict) {
+export function sortPullRequests(prs, verdictOf: (pr: any) => { rank: number } = mergeVerdict) {
   return [...prs].sort((a, b) => verdictOf(a).rank - verdictOf(b).rank || a.number - b.number)
 }
 

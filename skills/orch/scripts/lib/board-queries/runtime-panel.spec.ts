@@ -178,13 +178,14 @@ test("기존 창처럼 승인과 겹치는 직접 단계는 한 번만 보이고
     ["작업 · 작업 중", "합치기 · 작업 중", "나중", "조건 선택", "계정 연결", "끝"],
   )
   assert.deepEqual(
-    view.history.map((row) => row.title),
+    view.pulls!.map((row) => row.title),
     ["#7 검사", "#8 검사", "#9 검사"],
   )
   assert.deepEqual(
     view.attention.map((row) => row.title.slice(0, 5)),
     ["공지 검토", "조건 선택", "계정 연결", "막힌 PR"],
   )
+  assert.deepEqual(view.history, [])
   assert.equal(view.attention[0].approval?.preview.canApprove, false)
   assert.ok(view.attention[0].approval?.refusal)
   assert.ok(view.attention.slice(1).every((row) => !row.approval))
@@ -224,7 +225,7 @@ test("기존 창처럼 승인과 겹치는 직접 단계는 한 번만 보이고
   writeFileSync(file, JSON.stringify({ items }))
   const partial = await runView()
   assert.ok(partial.cards?.some((row) => row.title === "작업" && !row.working))
-  assert.ok(partial.history.some((row) => row.title === "#7 검사"))
+  assert.ok(partial.pulls!.some((row) => row.title === "#7 검사"))
   assert.match(partial.sources.승인 ?? "", /형식/)
   const progressItem = { ...items[0], details: ["1. 기능 implementation"], next: ["✓ 2. 배포 확인"] }
   writeFileSync(file, JSON.stringify({ items: [progressItem] }))
@@ -233,7 +234,7 @@ test("기존 창처럼 승인과 겹치는 직접 단계는 한 번만 보이고
   assert.match(detail((await runView()).cards![0]), /^1\/2\n/)
   writeFileSync(file, "{")
   const broken = await runView()
-  assert.ok(broken.history.some((row) => row.title === "#7 검사"))
+  assert.ok(broken.pulls!.some((row) => row.title === "#7 검사"))
   assert.ok(broken.sources.작업)
 })
 
