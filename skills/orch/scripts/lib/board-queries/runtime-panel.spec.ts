@@ -75,6 +75,7 @@ test("기존 창처럼 승인과 겹치는 직접 단계는 한 번만 보이고
   const items = [
     {
       id: "later",
+      pr: 9,
       title: "나중",
       priority: 3,
       status: "doing",
@@ -243,8 +244,9 @@ test("기존 창처럼 승인과 겹치는 직접 단계는 한 번만 보이고
   )
   assert.deepEqual(
     view.attention.map((row) => row.title.slice(0, 5)),
-    ["공지 검토", "조건 선택", "계정 연결", "막힌 PR"],
+    ["공지 검토", "조건 선택", "계정 연결"],
   )
+  assert.equal(view.cards?.find((c) => c.id === "later")?.parts.find((p) => p.text === "PR #9 · 코드 충돌")?.url, url + "/pull/9")
   assert.deepEqual(view.history, [])
   assert.equal(view.attention[0].approval?.preview.canApprove, false)
   assert.ok(view.attention[0].approval?.refusal)

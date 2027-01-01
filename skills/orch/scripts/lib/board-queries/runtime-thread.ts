@@ -2,6 +2,7 @@ import { cloudCounts } from "../../../../../modules/work-board/view/sections.ts"
 import { checkSummary, mergeLine, verificationOf, CLOUD_STATES, PROBLEMS, stuckProblems } from "../../../../../modules/work-board/pulls.ts"
 import { createHash } from "node:crypto"
 import { pullFailure, failedCheck, syncSummary, cardData, sharedWaits, blockedPulls } from "../../../../../modules/work-board/view/index.ts"
+import { detailReason, pullDetails } from "../../../../../modules/work-board/view/pull-visibility.ts"
 import { prMovedAt, longStuckText } from "../../../../../modules/work-board/pulls.ts"
 import { commandText, readPressSignal } from "../board/approvals.ts"
 import { approvalRefusal, belongsToRepo, runtimeApprovals, unsafeDetails } from "./approval/runtime.ts"
@@ -325,8 +326,9 @@ export async function panelView(target: PanelTarget, now = Date.now(), provided?
     gaps.push(failure)
     sources.PR = "PR을 읽지 못했습니다."
   }
+  for (const [i, item] of source.items.entries()) projected[i].parts.push(...pullDetails(item, open, root, repository))
   const blocked = blockedWork(open, cloud, (pr) => prGroup(pr, states.get(pr.number)), now)
-  const stuck = open.filter((pr) => prGroup(pr, states.get(pr.number)) === "fail" && longStuckText("PR", [prMovedAt(pr, cloud)], now))
+  const stuck = open.filter((pr) => prGroup(pr, states.get(pr.number)) === "fail" && !detailReason(pr) && longStuckText("PR", [prMovedAt(pr, cloud)], now))
   for (const row of blockedPulls(
     stuck.map((pr) => ({ ...pr, title: show(pr.title), reason: show(states.get(pr.number)?.label) })),
     repository,

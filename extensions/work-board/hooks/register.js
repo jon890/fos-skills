@@ -2,6 +2,7 @@ import { independentActivity } from "../../../modules/work-board/activity.ts"
 import { createMotion } from "../../../modules/work-board/view/activity-frame.ts"
 import { cardSections, pullSection, pullCounts, cloudCounts, progressTotals } from "../../../modules/work-board/view/sections.ts"
 import { pullFailure, lookupWindow, visiblePullCounts, boardCards, cardData, blockedPulls, progressBar } from "../../../modules/work-board/view/index.ts"
+import { detailReason, pullDetails } from "../../../modules/work-board/view/pull-visibility.ts"
 import { approvalLines, comparisonText, reportRows, summary } from "../../../modules/work-board/view/report.ts"
 import { STUCK_MS } from "../../../skills/orch/scripts/core/stuck-prs.ts"
 import { confirmation } from "../../../modules/work-board/approval/confirmation.ts"
@@ -2328,6 +2329,7 @@ export function register(on) {
       )
       activityByItem.set(items[index], { rows, allRows, working, activity })
       const card = cardData(item)
+      if (!live.errors.prs) card.parts.push(...pullDetails(item, live.prs ?? [], rootDir, /^https:\/\/([^/]+\/[^/]+\/[^/]+)\/?$/.exec(repoUrl)?.[1] ?? null))
       card.working = !done && activity.active
       if (!done && [...activity.workers.values()].some((state) => state.answering)) card.answering = true
       // 작업 중이거나 답을 기다리는 단계는 접힌 나머지 단계의 수에 넣지 않는다.
@@ -2536,6 +2538,7 @@ export function register(on) {
         if (view.prIndex !== undefined) return [drawPrLine(view.prIndex)]
         if (view.workerIndex !== undefined && ["working", "lost"].includes(item.workers[view.workerIndex]?.status)) return []
         if (view.kind === "meta" && meta.length && (view.field === "담당" || view.field === "PR")) return []
+        if (view.url) return [indent("line-" + i, 2 * view.depth + 2, Link({ key: "pr-detail-" + i, href: view.url, children: [Text({ color: "cyan", underline: true, children: [view.text] })] }))]
         return [indent("line-" + i, 2 * view.depth + 2, Text({ bold: view.bold, dimColor: section.status === "done" || !view.bold, wrap: "wrap", children: [view.text] }))]
       }
       const summary = stepSummary(rows, item.progress)
@@ -3227,7 +3230,7 @@ export function register(on) {
       const repo = /^https:\/\/([^/]+\/[^/]+\/[^/]+)\/?$/.exec(repoUrl)?.[1] ?? null
       const old = allPrs.filter((pr) => {
         const at = prMovedAt(pr, live.clouds)
-        return groupOf(pr) === "fail" && at !== null && now - at >= STUCK_MS
+        return groupOf(pr) === "fail" && !detailReason(pr) && at !== null && now - at >= STUCK_MS
       })
       const blocked = blockedPulls(old, live.errors.prs ? null : repo, now)
       const rows = blockedLines.flatMap((text, i) => (text ? [Text({ key: ["look-stuck-prs", "look-stuck-clouds"][i], color: "yellow", bold: true, wrap: "wrap", children: ["● " + text] })] : []))

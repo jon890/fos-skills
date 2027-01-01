@@ -102,7 +102,7 @@ test("오래 막힌 PR은 마지막 변경 일수와 검증한 원본 링크를 
     url: "https://example.invalid/" + repo + "/pull/" + number,
     updatedAt: new Date(Date.parse("2026-11-20T01:00:00Z") - days * 86400000).toISOString(),
     mergeStateStatus: "DIRTY",
-    statusCheckRollup: [],
+    statusCheckRollup: [{ name: "unit", conclusion: "FAILURE" }],
   })
   const pane = await paneHarness({ files: { [file]: JSON.stringify({ items: [] }) }, run: liveRun({ prs: [pull(12, 3, "o/other"), pull(15, 19, "o/r")] }) })
   await pane.open()
@@ -128,4 +128,18 @@ test("진행 항목의 대기 조건은 읽을 수 있는 글로 보이고 실�
   const detail = item(await pane.render())
   assert.match(detail, /대기 조건 · 사용자 검토/)
   assert.doesNotMatch(detail, /\[wait:|\[auto\]/)
+})
+
+test("초안과 충돌만 있으면 지금 볼 것에 올리지 않고 작업 상세에서 링크와 이유를 확인한다", async () => {
+  const pr = { number: 15, title: "주문 확인", url: "https://example.invalid/o/r/pull/15", isDraft: true, mergeStateStatus: "DIRTY", statusCheckRollup: [], updatedAt: "2026-10-01T00:00:00Z" }
+  const pane = await paneHarness({ files: { [file]: JSON.stringify({ items: [{ id: "order", title: "주문", status: "doing", pr: 15 }] }) }, run: liveRun({ prs: [pr] }) })
+  await pane.open()
+  const first = await pane.render()
+  assert.equal(byKey(first, "blocked-0"), undefined)
+  assert.doesNotMatch(textOf(byKey(first, "look-now")), /막힌 PR/)
+  press(first, "fold-order-detail")
+  const detail = byKey(await pane.render(), "item-order")
+  const link = elements(detail).find((r) => r.type === "Link" && textOf(r) === "PR #15 · 초안 · 코드 충돌")
+  assert.equal(link?.props.href, pr.url)
+  await pane.close()
 })
