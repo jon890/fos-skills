@@ -976,6 +976,7 @@ function verifyInquiryAccess(q: InquiryInput) {
   ensureRoots(q)
   if (q.access) {
     if (!q.access()) throw new Error("문의 권한을 확인할 수 없습니다.")
+    ensureRoots(q)
     return
   }
   const now = q.resolve()
@@ -1018,11 +1019,17 @@ export function deliverInquiry(q: InquiryInput, number: number, expectedVersion?
     if (verdict !== "send") return fail(record)
     // 발송 전 기록에 실패하면 호출하지 않는다. 여기서 중단되면 이후 수신 이력만 조회한다.
     const started = updateResponse(record, { panel_notice: "checking" })
-    const final = checkInquiry(q, record)
+    // 복구 범위는 마지막 원본 조회까지다. 발송 호출부터는 예외가 나도 수신 여부만 확인한다.
+    let final: ReturnType<typeof checkInquiry>
+    try {
+      final = checkInquiry(q, record)
+    } catch {
+      final = "denied"
+    }
     if (final === "denied") {
       // 창이 바뀌어도 발송 호출 전임이 확실하다. 양쪽 저장소 접근을 다시 확인한 뒤 같은 번호를 복구한다.
       verifyInquiryAccess(q)
-      return { record: updateResponse(started, { panel_notice: "ready" }), boards: [], error: "발송 전에 대상이 바뀌었습니다. 다시 확인하세요." }
+      return { record: updateResponse(started, { panel_notice: "ready" }), boards: [], error: "발송 전에 대상을 확인하지 못했습니다. 다시 확인하세요." }
     }
     if (final !== "send") return fail(started)
     const sent = requestNotice(started.to_run, "REQUEST", started, requestText(started))

@@ -246,6 +246,15 @@ function bind(scope: Scope, candidate: Candidate, records: RequestRecord[], insp
   const token = category(key) + "_" + hash([now.selection, key, topic, now.version, now.mains, previous, action, saved?.number, saved?.version])
   const ticket = issueInquiryTicket(token, now, previous)
   if (!ticket) return { row: { ...row, text: [row.text, "담당 메인이 없거나 여러 개입니다."].filter(Boolean).join(" · ") } }
+  const access = () => {
+    const registry = inspect()
+    if (!registry.ok) return false
+    const registered = (dir: string) => {
+      const repos = registry.repos.filter((r) => r.root === dir)
+      return repos.length === 1 && !!repos[0].access
+    }
+    return registered(root) && registered(fromRoot) && accessible(root, true) && accessible(fromRoot, false)
+  }
   const resolve = () => {
     const matches = candidates(scope, inspect, undefined, category(key)).filter((r) => r.key === key && r.root === root)
     if (matches.length !== 1) return null
@@ -261,7 +270,7 @@ function bind(scope: Scope, candidate: Candidate, records: RequestRecord[], insp
   return {
     row: { ...row, action, token } as InquiryRow,
     submit(input: unknown) {
-      const q = { ticket, input, resolve, root, fromRoot, access: () => accessible(root, true) && accessible(fromRoot, false) }
+      const q = { ticket, input, resolve, root, fromRoot, access }
       if (saved && action !== "ask") return deliverInquiry(q, saved.number, saved.version).record
       const result = registerInquiry(q)
       return result.kind === "created" ? deliverInquiry(q, result.record.number).record : result.record

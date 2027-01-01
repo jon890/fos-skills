@@ -16,7 +16,7 @@ type Host = {
   target: Target
   issue: (previous?: number) => InquiryInput
   sent: string[][]
-  modes: { timeout: boolean; received: boolean; reject: boolean }
+  modes: { crash?: boolean; timeout: boolean; received: boolean; reject: boolean }
   exists: (name: string) => boolean
 }
 
@@ -31,7 +31,7 @@ async function world(work: (host: Host) => void) {
       writeFileSync(join(repo, ".orch/board.json"), '{"items":[]}')
     }
     const sent: string[][] = []
-    const modes = { timeout: false, received: false, reject: false }
+    const modes: Host["modes"] = { timeout: false, received: false, reject: false }
     const target: Target = {
       source: inquiryRoot(fromRoot),
       owner: inquiryRoot(root),
@@ -72,6 +72,7 @@ async function world(work: (host: Host) => void) {
           }
           if (!args.includes("send")) return refuse(args, opts)
           sent.push(args)
+          if (modes.crash) throw new Error("전송 중 연결 종료")
           if (modes.timeout) return { code: 1, stdout: "", stderr: "", timedOut: true }
           if (modes.reject) return { code: 1, stdout: JSON.stringify({ ok: false, error: { code: "x", message: "offline" } }), stderr: "", timedOut: false }
           return reply({ message: { id: "m" } })
@@ -270,5 +271,50 @@ test("한 창이 번호 잠금을 기다리는 동안 다른 창이 먼저 접�
     assert.equal(later.kind, "existing")
     assert.equal(later.record.number, 1)
     assert.equal(readRequestStrict(q.root, 2), null)
+    assert.equal(sent.length, 1)
+  }))
+
+for (const allowed of [true, false])
+  test(allowed ? "발송 전 마지막 예약 조회가 시간 초과되면 양쪽 권한을 확인하고 같은 번호로 한 번만 보낸다" : "발송 전 마지막 예약 조회 실패 후 권한을 잃으면 재시도 상태를 쓰지 않는다", () =>
+    world(({ q, sent, issue }) => {
+      registerInquiry(q)
+      let failed = false
+      const interrupted = {
+        ...q,
+        access: () => !failed || allowed,
+        resolve: () => {
+          if (readRequestStrict(q.root, 1)?.panel_notice === "checking") {
+            failed = true
+            throw new Error("예약 목록 시간 초과")
+          }
+          return q.resolve()
+        },
+      }
+      if (!allowed) {
+        assert.throws(() => deliverInquiry(interrupted, 1), /권한/)
+        assert.equal(readRequestStrict(q.root, 1)?.panel_notice, "checking")
+        assert.equal(sent.length, 0)
+        return
+      }
+      const first = deliverInquiry(interrupted, 1)
+      assert.equal(sent.length, 0)
+      assert.equal(first.record?.panel_notice, "ready")
+      const retry = issue()
+      assert.equal(deliverInquiry(retry, 1, first.record?.response_version).record?.delivery_state, "delivered")
+      deliverInquiry(retry, 1, first.record?.response_version)
+      assert.equal(sent.length, 1)
+    }),
+  )
+
+test("발송 호출 안에서 예외가 나면 재발송하지 않고 수신 이력만 조회한다", () =>
+  world(({ q, sent, modes }) => {
+    registerInquiry(q)
+    modes.crash = true
+    assert.throws(() => deliverInquiry(q, 1), /전송 중 연결 종료/)
+    assert.equal(readRequestStrict(q.root, 1)?.panel_notice, "checking")
+    modes.crash = false
+    assert.equal(deliverInquiry(q, 1).unconfirmed, true)
+    modes.received = true
+    assert.equal(deliverInquiry(q, 1).record?.delivery_state, "delivered")
     assert.equal(sent.length, 1)
   }))
