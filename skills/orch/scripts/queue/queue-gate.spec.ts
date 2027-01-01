@@ -442,13 +442,13 @@ describe("orch queue gate", () => {
       { name: "claude-review-run", status: "COMPLETED", conclusion: "SKIPPED" },
       { name: "claude-review-carry-over", status: "COMPLETED", conclusion: "SUCCESS" },
     ]
-    const quotaFixture = (rollup: Json[], comments: Json[] = [], reviewed = HEAD): Json => ({
+    const quotaFixture = (rollup: Json[], comments: Json[] = [], reviewed = HEAD, check = "claude-review"): Json => ({
       "1": pr({ statusCheckRollup: rollup, commits: [{ oid: previous }, { oid: intervening }, { oid: HEAD }], bot_review: { comments: [...comments, receipt(reviewed)] } }),
       _quota_api: {
         [`commits/${intervening}/status`]: { statuses: [] },
-        [`commits/${previous}/status`]: { statuses: [{ context: "claude-review", state: "error", target_url: reviewStatus.targetUrl, created_at: "2026-12-13T08:23:56Z" }] },
+        [`commits/${previous}/status`]: { statuses: [{ context: check, state: "error", target_url: reviewStatus.targetUrl, created_at: "2026-12-13T08:23:56Z" }] },
         "actions/runs/1701700/jobs?per_page=100": {
-          jobs: [{ id: 4888498, name: "claude-review-run", conclusion: "failure", html_url: "https://git.example.com/owner/repo/actions/runs/1701700/job/4888498" }],
+          jobs: [{ id: 4888498, name: `${check}-run`, conclusion: "failure", html_url: "https://git.example.com/owner/repo/actions/runs/1701700/job/4888498" }],
         },
         "actions/runs/1701690": { workflow_id: 91 },
         "actions/runs/1701700": { workflow_id: 91 },
@@ -514,6 +514,21 @@ describe("orch queue gate", () => {
       const expired = await runQuotaFixture(c, quotaFixture(nextRollup), "gate", [], "2026-12-17T08:00:00Z")
       assert.equal(expired.code, 1, both(expired))
       assert.match(gateReason(expired), /리뷰 체크\(claude-review\) 성공이 없다/)
+    })
+
+    test("접미사가 있는 Claude 체크의 앞 한도도 준비 단계 성공과 옛 영수증으로 넘기지 않는다", async (t) => {
+      const c = setup(t)
+      const check = "claude-review-backend"
+      const prepare = { name: "claude-review-prepare", status: "COMPLETED", conclusion: "SUCCESS" }
+      writeFileSync(join(c.tmp, ".orch", "config.json"), JSON.stringify({ queue: { auto_review: { review_checks: [check, prepare.name] } } }))
+      const skipped = { name: `${check}-run`, status: "COMPLETED", conclusion: "SKIPPED" }
+      for (const rows of [[skipped], [skipped, prepare]]) {
+        const stale = await runQuotaFixture(c, quotaFixture(rows, [], previous, check))
+        assert.equal(stale.code, 1, both(stale))
+        assert.match(gateReason(stale), /Codex/)
+        const current = await runQuotaFixture(c, quotaFixture(rows, [], HEAD, check))
+        assert.equal(current.code, 0, both(current))
+      }
     })
 
     test("머지 큐는 지금 커밋에 쓰기 권한을 가진 사람이 남긴 리뷰 확인이 있어야 주간 한도를 넘긴다", async (t) => {

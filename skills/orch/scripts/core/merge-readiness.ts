@@ -406,7 +406,7 @@ function reviewNeeds(ctx: Ctx): FactName[] {
   if (names.some((name) => ctx.facts[name] === undefined)) return names
   const passed = reviewPassed(ctx)
   const missing = missingReviewChecks(ctx.facts, ctx.policy)
-  if (missing.includes("claude-review") && claudeQuota(ctx).length === 0 && !ctx.facts.inheritedReviewQuota) return [...names, "inheritedReviewQuota"]
+  if (missing.some(isClaudeReview) && claudeQuota(ctx).length === 0 && !ctx.facts.inheritedReviewQuota) return [...names, "inheritedReviewQuota"]
   if (claudeQuota(ctx).length > 0) {
     names.push("quotaCodexReview")
     if (ctx.ask.requireQuotaConfirmation && value(ctx, "quotaCodexReview")) names.push("reviewQuotaConfirmed")
