@@ -106,6 +106,26 @@ function pr(over: Json = {}): Json {
   }
 }
 
+const publicationUrl = "https://git.example.com/owner/repo/actions/runs/12/job/33"
+
+function publication(output = "리뷰를 게시했다: https://git.example.com/owner/repo/pull/1#pullrequestreview-123") {
+  const name = "claude-review"
+  const job = { name, head_sha: HEAD, conclusion: "success", status: "completed", run_attempt: 1 }
+  return {
+    _runs: { "12": { ...job, path: ".github/workflows/claude-review.yml", head_sha: HEAD, event: "pull_request" } },
+    _jobs: { "33": { ...job, run_id: 12 } },
+    _check_runs: { "33": { ...job, details_url: publicationUrl, app: { slug: "github-actions" }, output: { summary: null } } },
+    _job_logs: {
+      "33": `##[group]Run node scripts/pr/claude-review.ts publish .claude-review/result
+  PR_NUMBER: 1
+  REVIEW_HEAD: ${HEAD}
+##[endgroup]
+${output}
+Post job cleanup.`,
+    },
+  }
+}
+
 const FAILED = [{ status: "COMPLETED", conclusion: "FAILURE" }]
 
 // 머지 전 검사를 메모리 모델로 돌린다. 가짜 gh 실행 파일은 한 번도 불리지 않아야 한다
@@ -372,9 +392,9 @@ describe("orch queue gate", () => {
     writeFileSync(join(c.tmp, ".orch", "config.json"), JSON.stringify({ queue: { auto_review: { review_checks: ["claude-review"] } } }))
     const rollup = (conclusion: string | null, status = "COMPLETED") => [
       { status: "COMPLETED", conclusion: "SUCCESS" },
-      { name: "claude-review", status, conclusion },
+      { name: "claude-review", status, conclusion, detailsUrl: publicationUrl },
     ]
-    const passed = await gate(c, { "1": pr({ statusCheckRollup: rollup("SUCCESS") }) }, 0)
+    const passed = await gate(c, { ...publication(), "1": pr({ statusCheckRollup: rollup("SUCCESS") }) }, 0)
     assert.equal(passed.code, 0, both(passed))
     for (const [conclusion, status] of [
       ["FAILURE", "COMPLETED"],
@@ -643,10 +663,27 @@ describe("orch queue gate", () => {
       const passed = { name: "claude-review", status: "COMPLETED", conclusion: "SUCCESS", detailsUrl: "https://git.example.com/owner/repo/actions/runs/12/job/33", workflowName: "other-review" }
       const rollup = [{ status: "COMPLETED", conclusion: "SUCCESS" }, { ...reviewRow(), workflowName: "review" }, passed]
       for (const wait of [[], ["--wait"]]) {
-        const r = await gate(c, { "1": pr({ statusCheckRollup: rollup, bot_review: { comments: [] } }), _job_logs: { [JOB]: QUOTA_LOG, "33": "review passed" } }, 0, wait)
+        const r = await gate(c, { ...publication(), "1": pr({ statusCheckRollup: rollup, bot_review: { comments: [] } }), _job_logs: { [JOB]: QUOTA_LOG, ...publication()._job_logs } }, 0, wait)
         assert.equal(r.code, 1, both(r))
         assert.match(gateReason(r), /Codex/)
       }
+    })
+
+    test("필수 검사와 게시 체크가 성공해도 소진 경고가 있으면 현재 커밋의 공식 Codex 검토가 필요하다", async (t) => {
+      const c = setup(t)
+      configure(c)
+      const warning = `orch-claude-review:v1 Claude 사용량 소진 · PR #1 · ${HEAD} · 대체 요청 미발송`
+      const rows = ["Tests", "claude-review-prepare", "claude-review"].map((name) => ({ name, status: "COMPLETED", conclusion: "SUCCESS", detailsUrl: publicationUrl }))
+      const check = (comments: Json[], threads = 0, output = warning) =>
+        gate(c, { ...publication(output), "1": pr({ statusCheckRollup: rows, bot_review: { comments } }) }, threads, ["--required", "Tests"])
+      for (const comments of [[], [receipt(previous)], [{ ...receipt(HEAD), author: { ...BOT, __typename: "User" } }]]) {
+        const result = await check(comments)
+        assert.equal(result.code, 1, both(result))
+        assert.match(gateReason(result), /Codex/)
+      }
+      assert.equal((await check([receipt(HEAD)])).code, 0)
+      assert.equal((await check([receipt(HEAD)], 1)).code, 1)
+      assert.equal((await check([receipt(HEAD)], 0, warning.replace("#1", "#2"))).code, 1)
     })
 
     test("준비 체크가 성공해도 Claude 한도는 지금 커밋의 신뢰한 Codex 검토로만 넘긴다", async (t) => {
@@ -709,10 +746,18 @@ describe("orch queue gate", () => {
     test("설정의 리뷰 체크가 아닌 체크는 한도 문구가 있어도 실패 그대로이고 로그를 읽지 않는다", async (t) => {
       const c = setup(t)
       configure(c)
-      const r = await gate(c, { "1": pr({ statusCheckRollup: [{ name: "claude-review", status: "COMPLETED", conclusion: "SUCCESS" }, reviewRow("Lint")] }), _job_logs: { [JOB]: QUOTA_LOG } }, 0)
+      const r = await gate(
+        c,
+        {
+          ...publication(),
+          "1": pr({ statusCheckRollup: [{ name: "claude-review", status: "COMPLETED", conclusion: "SUCCESS", detailsUrl: publicationUrl }, reviewRow("Lint")] }),
+          _job_logs: { [JOB]: QUOTA_LOG, ...publication()._job_logs },
+        },
+        0,
+      )
       assert.equal(r.code, 1, both(r))
       assert.equal(gateReason(r), "실패한 체크 1 개: Lint(FAILURE). 실패 로그는 orch ci log 1 로 본다")
-      assert.ok(!methods(c).some((m) => m === "checks.checkRun" || m === "checks.jobLog"), `체크 요약이나 로그를 읽었다: ${methods(c)}`)
+      assert.ok(!portCalls(c).some(({ method, args }) => ["checks.checkRun", "checks.jobLog"].includes(method) && String(args[1]) === String(JOB)), "Lint 요약이나 로그를 읽었다")
     })
 
     test("리뷰 체크 설정이 없어도 이름에 review 가 든 체크가 실제 한도 문구로 실패하면 통과로 보고 대신한다는 줄을 낸다", async (t) => {
@@ -905,9 +950,9 @@ describe("orch queue gate", () => {
     writeFileSync(join(c.tmp, ".orch", "config.json"), JSON.stringify({ queue: { auto_review: { trusted_bots: [BOT_SETTING], review_checks: ["claude-review"] } } }))
     const rollup = (conclusion: string) => [
       { status: "COMPLETED", conclusion: "SUCCESS" },
-      { name: "claude-review", status: "COMPLETED", conclusion },
+      { name: "claude-review", status: "COMPLETED", conclusion, detailsUrl: publicationUrl },
     ]
-    const passed = await gate(c, { "1": pr({ statusCheckRollup: rollup("SUCCESS"), bot_review: undefined }) }, 0)
+    const passed = await gate(c, { ...publication(), "1": pr({ statusCheckRollup: rollup("SUCCESS"), bot_review: undefined }) }, 0)
     assert.equal(passed.code, 0, both(passed))
     assert.ok(!methods(c).includes("pulls.reviews"), `봇 리뷰를 읽었다: ${methods(c)}`)
     const failed = await gate(c, { "1": pr({ statusCheckRollup: rollup("FAILURE"), bot_review: undefined }) }, 0)
@@ -927,7 +972,7 @@ describe("orch queue gate", () => {
       )
     const rollup = (conclusion: string) => [
       { status: "COMPLETED", conclusion: "SUCCESS" },
-      { name: "claude-review", status: "COMPLETED", conclusion },
+      { name: "claude-review", status: "COMPLETED", conclusion, detailsUrl: publicationUrl },
     ]
     const TITLE = "리뷰 대상 PR"
     const comment = { id: 7, status: "in_progress", event: "issue_comment", head_sha: "b".repeat(40), display_title: TITLE }
@@ -937,7 +982,11 @@ describe("orch queue gate", () => {
       configure(c)
       c.env.ORCH_OUTPUT = "short"
       const run = { id: 5, status: "queued", event: "pull_request", head_sha: HEAD, display_title: TITLE }
-      const r = await gate(c, { "1": pr({ title: TITLE, statusCheckRollup: rollup("SUCCESS") }), _workflow_runs: [run], _workflow_runs_left: 3 }, 0, ["--wait", "--poll-max-sec", "60"])
+      const r = await gate(c, { ...publication(), "1": pr({ title: TITLE, statusCheckRollup: rollup("SUCCESS") }), _workflow_runs: [run], _workflow_runs_left: 3 }, 0, [
+        "--wait",
+        "--poll-max-sec",
+        "60",
+      ])
       assert.equal(r.code, 0, both(r))
       assert.match(r.stdout, /^REVIEW-WAIT 1 1분째 리뷰 워크플로를 기다린다\(claude-review\.yml 실행 5 queued\)$/m)
       assert.match(r.stdout, /^GATE-OK 1$/m)

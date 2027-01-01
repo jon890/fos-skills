@@ -1340,3 +1340,57 @@ test("체크와 충돌 여부 조회는 정한 횟수만큼만 되풀이하고, 
   assert.deepEqual(await judge("conflict", (memory) => memory.onCall("pulls.view", 3, (state) => (state.prs["7"].mergeable = "MERGEABLE"))), [[], [20, 20]])
   assert.deepEqual(await judge("ci", (memory) => memory.failNext("checks.rollup", { kind: "exit", code: 1, stderr: "HTTP 502" })), [[], [5]])
 })
+
+test("성공한 Claude 게시 체크의 소진 경고는 같은 PR과 커밋의 Codex 검토가 있어야 통과한다", async (t) => {
+  const repo = skipRepo(t, ["release-bot"])
+  const name = "claude-review"
+  const detailsUrl = jobUrl(10, 20)
+  const warning = `Claude 사용량 소진 · PR #7 · ${HEAD} · 대체 요청 미발송`
+  const judge = async (summary: string | null, reviewed = false, change: object = {}, log = "", manual = false, attempt: number | null = 2, conclusion = "success") => {
+    const rows = ["Tests", "claude-review-prepare", name].map((name) => ({ name, status: "COMPLETED", conclusion: "SUCCESS", detailsUrl }))
+    const memory = github({ statusCheckRollup: rows })
+    const run = { id: 20, name, head_sha: HEAD, status: "completed", conclusion: "success", details_url: detailsUrl, app: { slug: "github-actions" }, output: { summary }, ...change }
+    memory.state.checkRuns["20"] = run
+    memory.state.jobs["20"] = { run_id: 10, run_attempt: attempt, name, head_sha: HEAD, conclusion: "success" }
+    memory.state.runs["10"] = { path: ".github/workflows/claude-review.yml", run_attempt: 2, status: "completed", conclusion, head_sha: HEAD, event: "pull_request" }
+    if (manual) {
+      const base = "b".repeat(40)
+      memory.state.runs["10"] = { path: ".github/workflows/claude-review.yml", run_attempt: 2, status: "completed", conclusion, head_sha: base, event: "workflow_dispatch" }
+      memory.state.jobs["20"] = { run_id: 10, run_attempt: attempt, name, head_sha: base, conclusion: "success" }
+      memory.state.rest[`repos/o/r/commits/${HEAD}/check-runs?check_name=claude-review&filter=all&per_page=100`] = { total_count: 1, check_runs: [{ ...run, id: 21 }] }
+    }
+    memory.state.jobLogs["20"] = `##[group]Run node scripts/pr/claude-review.ts publish .claude-review/result
+  PR_NUMBER: 7
+  REVIEW_HEAD: ${HEAD}
+##[endgroup]
+${log}
+Post job cleanup.`
+    const known: Known = { quotaCodexReview: { ok: true, value: reviewed, head: HEAD }, checks: { ok: true, value: rows, head: HEAD } }
+    const result = await readiness(memory, gitOnly(), () => checkReadiness(target(repo), { scope: "full", only: ["ci", "review", "threads"] }, { known }))
+    return result.reasons.map((r) => r.code)
+  }
+  assert.deepEqual(await judge(warning), ["review-blocked"])
+  assert.deepEqual(await judge(warning, true), [])
+  assert.deepEqual(await judge(warning.replace("미발송", "기존 기록 확인")), ["review-blocked"])
+  assert.deepEqual(await judge("Claude 리뷰를 마쳤다"), [])
+  assert.deepEqual(await judge(null, false, {}, "리뷰를 게시했다: https://github.com/o/r/pull/7#pullrequestreview-123"), [])
+  const posted = "리뷰를 게시했다: https://github.com/o/r/pull/7#pullrequestreview-123"
+  assert.deepEqual(await judge("실행 로그를 본다", false, {}, posted, true, 1, "failure"), ["lookup"], "재실행 준비 실패 뒤 이전 성공이 남았다")
+  assert.deepEqual(await judge("실행 로그를 본다", false, {}, posted, true, 1), ["lookup"], "다른 시도에서 게시했다")
+  assert.deepEqual(await judge("실행 로그를 본다", false, {}, posted, true, null), ["lookup"], "게시 시도를 모른다")
+  assert.deepEqual(await judge("실행 로그를 본다", false, {}, posted, true, 2), [], "최신 시도에서 정상 게시했다")
+  const marker = `orch-claude-review:v1 ${warning}`
+  assert.deepEqual(await judge("Claude 리뷰를 마쳤다", false, {}, marker), ["review-blocked"])
+  assert.deepEqual(await judge(null, true, {}, marker), [])
+  assert.deepEqual(await judge("실행 로그를 본다", false, {}, marker, true), ["review-blocked"])
+  assert.deepEqual(await judge(null, true, {}, marker + "\n인증 실패"), ["lookup"])
+  assert.deepEqual(await judge(null, false, {}, "이미 리뷰한 커밋 뒤로 새로 볼 변경이 없어 모델을 부르지 않는다. 머지를 막는 앞 지적도 없다."), [])
+  assert.deepEqual(await judge(null, true, {}, marker.replace("v1", "v2")), ["lookup"])
+  assert.deepEqual(await judge(null, true, {}, "Post job cleanup.\n" + marker), ["lookup"])
+  for (const bad of [null, "", "Claude 사용량 소진", warning.replace("#7", "#8"), warning.replace(HEAD, "b".repeat(40)), warning + "\n인증 실패", "알 수 없는 경고"]) {
+    assert.deepEqual(await judge(bad, true), ["lookup"], String(bad))
+  }
+  for (const change of [{ app: { slug: "other" } }, { head_sha: "b".repeat(40) }, { conclusion: "failure" }, { output: null }, { details_url: jobUrl(11, 20) }]) {
+    assert.deepEqual(await judge(warning, true, change), ["lookup"])
+  }
+})

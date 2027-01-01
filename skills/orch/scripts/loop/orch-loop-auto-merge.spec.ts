@@ -29,6 +29,25 @@ const RUN = "run_t"
 const HEAD_A = "a".repeat(40)
 const HEAD_B = "b".repeat(40)
 const THREADS = "test-threads"
+const detailsUrl = "https://github.com/o/r/actions/runs/12/job/33"
+const reviewCheck = (conclusion: string) => [{ __typename: "CheckRun", name: "claude-review", status: "COMPLETED", conclusion, detailsUrl }]
+
+function publishedReview(output = "리뷰를 게시했다: https://github.com/o/r/pull/1#pullrequestreview-123") {
+  const job = { name: "claude-review", head_sha: HEAD_A, conclusion: "success", status: "completed", run_attempt: 1 }
+  return {
+    runs: { "12": { ...job, path: ".github/workflows/claude-review.yml", event: "pull_request" } },
+    jobs: { "33": { ...job, run_id: 12 } },
+    checkRuns: { "33": { ...job, details_url: detailsUrl, app: { slug: "github-actions" }, output: { summary: null } } },
+    jobLogs: {
+      "33": `##[group]Run node scripts/pr/claude-review.ts publish .claude-review/result
+  PR_NUMBER: 1
+  REVIEW_HEAD: ${HEAD_A}
+##[endgroup]
+${output}
+Post job cleanup.`,
+    },
+  }
+}
 
 type Json = Record<string, unknown>
 type QueueCall = { pid: number; args: string[]; command: string; running: boolean }
@@ -491,7 +510,6 @@ describe("대상 고르기", () => {
 // 사용자 결정 2026-11-24: 리뷰 댓글 문구로 판정하지 않는다. 봇 영수증이나 리뷰 체크(review_checks)만 본다
 describe("리뷰", () => {
   const checks = { review_checks: ["claude-review"] }
-  const reviewCheck = (conclusion: string) => [{ __typename: "CheckRun", name: "claude-review", status: "COMPLETED", conclusion }]
   const phrases = { reviews: [{ body: "통과", submittedAt: "2026-01-01T00:00:00Z", commit: { oid: HEAD_A } }], comments: [{ body: "판정: 머지 가능", createdAt: "2026-01-01T00:00:00Z" }] }
 
   test("리뷰 댓글 문구만 있으면 걸지 않고 AUTO-MERGE-NO-REVIEW 를 그 HEAD 에 한 번만 쓴다", async () => {
@@ -508,12 +526,20 @@ describe("리뷰", () => {
     assert.deepEqual(queues, [])
   })
 
+  test("게시 체크가 성공이어도 현재 커밋에 사용량 소진 경고가 있으면 자동 머지를 걸지 않는다", async () => {
+    config({ queue: { auto_review: checks } })
+    const warning = `orch-claude-review:v1 Claude 사용량 소진 · PR #1 · ${HEAD_A} · 대체 요청 미발송`
+    github([pr(1)], { state: publishedReview(warning), views: { 1: { statusCheckRollup: reviewCheck("SUCCESS") } } })
+    await once()
+    assert.deepEqual(queues, [])
+  })
+
   test("리뷰 체크가 지금 HEAD 에서 success 면 걸고 근거를 AUTO-MERGE-BASIS 로 남긴다. 실패면 걸지 않는다", async () => {
     config({ queue: { auto_review: checks } })
     github([pr(1)], { views: { 1: { statusCheckRollup: reviewCheck("FAILURE") } } })
     assert.match(await once(), /AUTO-MERGE-WAIT #1 HEAD .* 리뷰 체크\(claude-review\) 성공이 없다/)
     assert.deepEqual(queues, [])
-    github([pr(1)], { views: { 1: { statusCheckRollup: reviewCheck("SUCCESS") } } })
+    github([pr(1)], { state: publishedReview(), views: { 1: { statusCheckRollup: reviewCheck("SUCCESS") } } })
     assert.match(await once(), /AUTO-MERGE-BASIS #1 HEAD aaaaaaaa 리뷰 체크 claude-review success/)
     assert.deepEqual(queued(), queueArgs("1"))
   })
@@ -587,7 +613,7 @@ describe("리뷰", () => {
     assert.match(await once(), UNREAD_WAIT)
     assert.deepEqual(queues, [])
 
-    github([pr(1)], { views: { 1: { author, statusCheckRollup: reviewCheck("SUCCESS") } } })
+    github([pr(1)], { state: publishedReview(), views: { 1: { author, statusCheckRollup: reviewCheck("SUCCESS") } } })
     assert.match(await once(), /AUTO-MERGE-BASIS #1 HEAD aaaaaaaa 리뷰 체크 claude-review success/)
     assert.deepEqual(queued(), queueArgs("1"))
   })
@@ -626,7 +652,7 @@ describe("리뷰", () => {
   test("미해결 스레드가 있으면 리뷰 체크가 통과해도 걸지 않는다", async () => {
     config({ queue: { auto_review: checks } })
     write(join(tmp, "threads-1"), "2\n")
-    github([pr(1)], { views: { 1: { statusCheckRollup: reviewCheck("SUCCESS") } } })
+    github([pr(1)], { state: publishedReview(), views: { 1: { statusCheckRollup: reviewCheck("SUCCESS") } } })
     assert.match(await once(), /AUTO-MERGE-WAIT #1 미해결 스레드 2/)
     assert.deepEqual(queues, [])
   })
@@ -1296,7 +1322,7 @@ describe("여러 Run", () => {
 test("기능 지시서의 PR 은 본문에 완료 근거 블록이 없어도 지금 HEAD 의 리뷰 체크로 자동 큐에 건다", async () => {
   config({ queue: { auto_review: { review_checks: ["claude-review"] } } })
   spec("specs", "spec-a.md", ["feat-1"], ["## 할 일", "루프를 쓴다(스펙: 새로 쓴다)"])
-  github([pr(1)], { views: { 1: { body: "", headRefOid: HEAD_A, statusCheckRollup: [{ __typename: "CheckRun", name: "claude-review", status: "COMPLETED", conclusion: "SUCCESS" }] } } })
+  github([pr(1)], { state: publishedReview(), views: { 1: { body: "", headRefOid: HEAD_A, statusCheckRollup: reviewCheck("SUCCESS") } } })
   const output = await once()
   assert.doesNotMatch(output, /기능 완료 근거/)
   queued(1)

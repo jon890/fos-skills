@@ -24,7 +24,18 @@ import { integrationRules } from "../../core/integration-evidence.ts"
 import { isObject } from "../../core/json.ts"
 import { verifiedCommit } from "../../core/verification.ts"
 import { batchOf, blockSkippedRequiredOf, requiredRulesOf, verificationCarryOverOf } from "../../core/queue-settings.ts"
-import { acceptedCandidates, botQuotaLogins, judgeReadiness, missingReviewChecks, prIssueOf, reviewQuotaCandidates, reviewQuotaHit, reviewQuotaReset } from "../../core/merge-readiness.ts"
+import {
+  acceptedCandidates,
+  botQuotaLogins,
+  claudePublications,
+  claudePublicationResult,
+  judgeReadiness,
+  missingReviewChecks,
+  prIssueOf,
+  reviewQuotaCandidates,
+  reviewQuotaHit,
+  reviewQuotaReset,
+} from "../../core/merge-readiness.ts"
 import type { DeclinedBotDecision, Fact, FactName, Facts, ForeignCommits, Reason, ReadinessAsk, ReadinessPolicy, ReadinessSnapshot } from "../../core/merge-readiness.ts"
 import { payloadOf, recipientOf, senderOf, threadOf } from "../../core/message-fields.ts"
 import { dispatchOf } from "../../core/questions.ts"
@@ -127,6 +138,7 @@ export const READ_ORDER: readonly FactName[] = [
   "author",
   "foreignCommits",
   "reviewQuota",
+  "claudeWarning",
   "inheritedReviewQuota",
   "quotaCodexReview",
   "reviewQuotaConfirmed",
@@ -582,6 +594,60 @@ function fetchPrRefs(c: ReadContext): string | null {
   return git(c, "cat-file", "-e", `${target.head}^{commit}`).code === 0 ? null : "HEAD 커밋을 찾지 못했다"
 }
 
+// 수동 실행은 기본 브랜치에서 돌아 별도 ID로 PR HEAD에 체크를 복사한다.
+function publishedCheck(target: PrTarget, cwd: string, job: number, url: string, manual: boolean): unknown {
+  const { host, slug, head } = target
+  if (!manual) {
+    const check = github().checks.checkRun({ host, slug }, job, { cwd, cache: false })
+    return check.ok ? check.value : null
+  }
+  const got = github().repos.rest(host, `repos/${slug}/commits/${head}/check-runs?check_name=claude-review&filter=all&per_page=100`, { cwd, cache: false }, false)
+  if (!got.ok || !isObject(got.value)) return null
+  const runs = got.value.check_runs
+  if (!Array.isArray(runs) || got.value.total_count !== runs.length) return null
+  const matches = runs.filter((run) => isObject(run) && run.details_url === url && run.name === "claude-review")
+  return matches.length === 1 ? matches[0] : null
+}
+
+function claudeWarning(c: ReadContext): Fact<boolean> {
+  const { target } = c
+  const { host, slug, head } = target
+  const cwd = c.read.ghRepo ?? target.repo
+  const unknown = fail("Claude 리뷰 게시 결과를 확인하지 못했다. 체크의 발행 앱과 커밋, 게시 단계 출력을 확인한다")
+  const rows = claudePublications(c.snapshot.facts)
+  let warning = false
+  for (const url of new Set(rows.map((row) => row.detailsUrl))) {
+    const ids = reviewActionsIds(host, slug, { detailsUrl: url })
+    if (!ids?.job || url !== `https://${host}/${slug}/actions/runs/${ids.run}/job/${ids.job}`) return unknown
+    const workflow = github().checks.run({ host, slug }, ids.run, { cwd, cache: false })
+    if (!workflow.ok || !isObject(workflow.value) || workflow.value.path !== ".github/workflows/claude-review.yml") return unknown
+    const attempt = workflow.value.run_attempt
+    if (workflow.value.status !== "completed" || workflow.value.conclusion !== "success" || typeof attempt !== "number" || !Number.isSafeInteger(attempt) || attempt < 1) return unknown
+    const manual = workflow.value.event === "workflow_dispatch"
+    if (!manual && (workflow.value.event !== "pull_request" || workflow.value.head_sha !== head)) return unknown
+    const job = github().checks.job({ host, slug }, ids.job, { cwd, cache: false })
+    if (
+      !job.ok ||
+      !isObject(job.value) ||
+      job.value.run_id !== ids.run ||
+      job.value.run_attempt !== attempt ||
+      job.value.name !== "claude-review" ||
+      job.value.conclusion !== "success" ||
+      job.value.head_sha !== workflow.value.head_sha
+    )
+      return unknown
+    const run = publishedCheck(target, cwd, ids.job, url, manual)
+    if (!isObject(run) || run.details_url !== url || run.name !== "claude-review" || run.head_sha !== head || run.status !== "completed" || run.conclusion !== "success") return unknown
+    if (!isObject(run.app) || run.app.slug !== "github-actions" || !isObject(run.output) || run.output.text || (run.output.title && run.output.title !== "Claude 리뷰")) return unknown
+    const log = readJobLog(cwd, host, slug, ids.job)
+    if (log.code !== 0) return unknown
+    const result = claudePublicationResult(cleanLog(log.stdout), run.output.summary, target, `${host}/${slug}`)
+    if (result === null) return unknown
+    warning ||= result === "quota"
+  }
+  return { ok: true, value: warning, head }
+}
+
 const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<Fact<Facts[K]>> } = {
   // 지금 HEAD 의 체크 롤업. HEAD 별 공유 캐시(checkSnapshot)를 쓰고 fresh 면 캐시를 건너뛴다
   async checks(c) {
@@ -674,6 +740,7 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
     const rows = reviewQuotaCandidates(c.snapshot.facts, c.policy)
     return { ok: true, value: readReviewQuota(c.read.ghRepo ?? c.target.repo, c.target.host, c.target.slug, rows) }
   },
+  claudeWarning,
   inheritedReviewQuota,
   quotaCodexReview(c) {
     const { target } = c
