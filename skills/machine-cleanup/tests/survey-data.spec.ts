@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
-import { renameSync, lstatSync, readdirSync, readFileSync, symlinkSync } from "node:fs"
+import { syncBuiltinESMExports } from "node:module"
+import fs, { renameSync, lstatSync, readdirSync, readFileSync, symlinkSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
 import { surveyData } from "../scripts/survey_data.ts"
@@ -106,4 +107,47 @@ test("폴더가 열거 직전이나 직후에 링크로 바뀌면 바깥 항목�
     assert.ok(!visited.includes(join(dir, "outside-only")))
     assert.ok(lines.some((line) => line.includes(dir) && line.includes("미확인")))
   }
+})
+
+test("상위 폴더가 링크로 교체되면 복귀한 위치를 확인하기 전에 자식 정보를 읽지 않는다", () => {
+  const box = new Sandbox()
+  const root = box.home
+  const parent = join(root, "parent")
+  const inner = join(parent, "inner")
+  const outside = join(box.root, "outside")
+  write(join(inner, "inside"))
+  write(join(outside, "inner", "other"))
+  const keep = write(join(root, "keep"))
+  const original = fs.lstatSync
+  const seen: string[] = []
+  const lines: string[] = []
+  const initial = process.cwd()
+  fs.lstatSync = ((name, ...args) => {
+    if (process.cwd() === outside && name !== ".") seen.push(String(name))
+    return Reflect.apply(original, fs, [name, ...args])
+  }) as typeof original
+  syncBuiltinESMExports()
+  try {
+    const { files, directories } = surveyData(root, (l) => lines.push(l), {
+      stat: (_, name) => stat(name),
+      names: (p, name) => {
+        if (p === inner) {
+          renameSync(parent, join(box.root, "old"))
+          symlinkSync(outside, parent)
+        }
+        return readdirSync(name)
+      },
+    })
+    assert.deepEqual(seen, [])
+    assert.deepEqual(
+      files.map((row) => row.path),
+      [keep],
+    )
+    assert.deepEqual(directories, [])
+    assert.ok(lines.some((l) => l.includes(parent) && l.includes("미확인")))
+  } finally {
+    fs.lstatSync = original
+    syncBuiltinESMExports()
+  }
+  assert.equal(process.cwd(), initial)
 })

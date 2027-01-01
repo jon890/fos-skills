@@ -38,7 +38,7 @@ export function surveyData(input: string, report: (line: string) => void, fs = d
   const volume = fs.stat(root, root)
   if (!volume.isDirectory()) throw new Error("Data 루트가 폴더가 아니다")
 
-  function visit(path: string, relative: string, stat: Info): number | null {
+  function visit(path: string, relative: string, stat: Info, parentInfo?: Info): number | null {
     if (stat.dev !== volume.dev) {
       report(`다른 볼륨 제외  ${JSON.stringify(path)}`)
       return 0
@@ -60,6 +60,8 @@ export function surveyData(input: string, report: (line: string) => void, fs = d
         size = scan(path, stat, bytes)
       } finally {
         process.chdir(parent)
+        // 복귀한 위치가 바뀌면 자식 이름으로 다시 조회하지 않는다.
+        if (parentInfo) checkDirectory(".", parentInfo)
       }
       checkDirectory(relative, stat)
       return size
@@ -79,15 +81,14 @@ export function surveyData(input: string, report: (line: string) => void, fs = d
       try {
         const info = fs.stat(child, name)
         directory = info.isDirectory()
-        const size = visit(child, name, info)
+        const size = visit(child, name, info, stat)
         if (size === null) complete = false
         else sum += size
       } catch (error) {
+        if (directory) checkDirectory(".", stat)
         complete = false
         report(`크기 미확인  ${JSON.stringify(child)}  ${(error as NodeJS.ErrnoException).code ?? "읽기 실패"}`)
       }
-      // 복귀 경로가 바뀌었으면 다음 형제를 읽기 전에 이 가지의 순위를 되돌린다.
-      if (directory) checkDirectory(".", stat)
     }
     if (!complete) {
       report(`크기 미확인  ${JSON.stringify(path)}  하위 항목 누락`)
