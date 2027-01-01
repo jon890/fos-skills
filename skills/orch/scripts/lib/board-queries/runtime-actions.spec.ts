@@ -187,7 +187,14 @@ test("예약 실행이 적은 회차에서 진행 단계와 실패한 대상의 
   )
   const failed = read()
   assert.equal(failed?.failed, true)
-  assert.match(failed?.line.detail ?? "", /example\/app#1 · 실패 · 권한 없음 · 마지막 확인 .*31.*1:40/)
+  assert.match(failed?.line.detail ?? "", /이슈 #1 · 마지막 확인 .*31.*1:40/)
+  const reason = "GitHub 응답을 확인하지 못했다"
+  const missed = Array.from({ length: 18 }, (_, i) => ({ key: "git.example/org/repo#" + (i + 1) + "/pull", status: "failed", at: round.start, reason: "PR 조회 실패: " + reason }))
+  writeFileSync(file, JSON.stringify({ ...round, phase: "finished", error: reason, missed }))
+  assert.equal(read()?.line.title, "GitHub PR 조회 18건 실패 · 응답 미확인")
+  assert.equal(read()?.line.detail?.split("\n").length, 18)
+  writeFileSync(file, JSON.stringify({ ...round, deadline: Date.now() - 1 }))
+  assert.equal(read()?.failed, true)
 })
 
 test("두 창이 같은 질문에 같은 답을 보내면 앞선 확정 실패를 돌려주고 원래 번호로만 재시도한다", async (t) => {

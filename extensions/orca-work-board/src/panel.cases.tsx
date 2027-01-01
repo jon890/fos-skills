@@ -1,5 +1,5 @@
 import { items, title } from "../../work-board/tests/first-view-data.ts"
-import { cardData } from "../../../modules/work-board/view/index.ts"
+import { syncSummary, cardData } from "../../../modules/work-board/view/index.ts"
 declare const BOARD_VERSION: string
 import { assert, mockHost, mount, test } from "orca/testing"
 import * as panel from "./panel"
@@ -429,7 +429,10 @@ test("동기화 진행과 실패한 대상의 마지막 확인 시각을 표시�
   assert.ok(view.find({ text: "업무 확인 중" }))
   fake.results.sync = { line: { label: "동기화", title: "실패", detail: "작업 A · 마지막 확인 오전 10시", tone: "danger" }, running: false, failed: true }
   await view.post("board.changed", null)
+  assert.ok(!view.find({ text: "작업 A · 마지막 확인 오전 10시" }))
+  await view.press({ text: "상세 보고서 보기" })
   assert.ok(view.find({ text: "작업 A · 마지막 확인 오전 10시" }))
+  await view.press({ text: "보드로 돌아가기" })
   await view.press({ text: "동기화 재시도" })
   assert.equal(fake.actions[0].verb, "sync")
   assert.deepEqual(view.errors, [])
@@ -774,6 +777,94 @@ test("전문을 열기 직전에 원문이 바뀌거나 작업 공간이 바뀌�
     assert.ok(!JSON.stringify(view.tree()).includes("바뀐 원문"))
     assert.deepEqual(view.refusals, [])
     assert.deepEqual(view.errors, [])
+  } finally {
+    await view.unmount()
+  }
+})
+
+test("같은 출처의 실패는 한 번만 표시하고 이전 시각과 대상은 상세에서만 보이며 전환하면 지운다", async () => {
+  let broken = false
+  const host = mockHost({
+    requests: {
+      "board.read": (q: Query) => {
+        const data =
+          q.part === "list"
+            ? ["가", "나"].map((key) => ({ key, label: key, main: true, version: "v", readable: true, approvalScope: null }))
+            : q.part === "results"
+              ? { sources: {}, history: [] }
+              : {
+                  sources: {},
+                  history: broken ? [] : [{ title: "이전 PR", label: "PR", tone: "neutral" }],
+                  attention: [],
+                  cards: [],
+                  gaps: broken
+                    ? [
+                        { run: "0", cause: "membership" },
+                        { run: "0", cause: "membership" },
+                        { run: "0", cause: "pulls", userAction: "login" },
+                      ]
+                    : [],
+                }
+        return { ok: true as const, text: JSON.stringify(data), version: "v", next: null }
+      },
+    },
+  })
+  const view = await mount(panel, { host })
+  try {
+    await view.select({ label: "저장소" }, "가")
+    broken = true
+    await view.press({ text: "새로고침" })
+    const tree = JSON.stringify(view.tree())
+    assert.equal(tree.split("작업자 소속을").length, 2)
+    assert.ok(tree.includes("가 · GitHub에 다시 로그인하세요") && !tree.includes("마지막 성공") && !tree.includes("이전 PR"))
+    await view.press({ text: "조회 상세 보기" })
+    assert.ok(JSON.stringify(view.tree()).includes("마지막 성공"))
+    await view.select({ label: "저장소" }, "나")
+    await view.press({ text: "조회 상세 보기" })
+    assert.ok(!JSON.stringify(view.tree()).includes("마지막 성공"))
+  } finally {
+    await view.unmount()
+  }
+})
+
+test("GitHub PR 18건의 같은 실패는 한 줄이며 전문에서만 각 대상과 마지막 확인 시각을 읽는다", async () => {
+  const fake = fakePanel()
+  const error = "GitHub 응답을 확인하지 못했다"
+  const missed = Array.from({ length: 18 }, (_, i) => ({
+    key: "git.example/org/repo#" + (i + 1) + "/pull",
+    status: "failed" as const,
+    at: Date.parse("2026-11-20T01:00:00Z"),
+    reason: "PR 조회 실패: " + error,
+  }))
+  const { lines, details, running, failed } = syncSummary({ id: "before", phase: "finished", error, missed })
+  fake.results.sync = { line: { title: lines.join("\n"), detail: details.join("\n"), tone: "danger", label: "동기화" }, running, failed }
+  const view = await mount(panel, { host: fake.host })
+  try {
+    await view.select({ label: "저장소" }, "가")
+    const body = JSON.stringify(view.tree())
+    assert.equal(body.split("GitHub PR 조회 18건 실패 · 응답 미확인").length, 2)
+    assert.ok(!body.includes("마지막 확인") && !body.includes("git.example"))
+    await view.press({ text: "상세 보고서 보기" })
+    assert.ok(JSON.stringify(view.tree()).includes("PR #18 · 마지막 확인"))
+    assert.equal(fake.actions.length, 0)
+  } finally {
+    await view.unmount()
+  }
+})
+
+test("작업 스레드 제한 뒤 이전 성공을 복원하지 않고 새 회차를 읽은 뒤에만 결과를 보인다", async () => {
+  const fake = fakePanel()
+  fake.results.sync = { startedAt: 1, running: false, failed: false, line: { label: "동기화", title: "지난 성공", tone: "success" } }
+  fake.on(() => "uncertain")
+  const view = await mount(panel, { host: fake.host })
+  try {
+    await view.select({ label: "저장소" }, "가")
+    await view.press({ text: "동기화" })
+    assert.ok(!view.find({ text: "지난 성공" }) && view.find({ text: "동기화 재시도" }))
+    fake.results.sync = { startedAt: 2, running: true, failed: false, line: { label: "동기화", title: "자료 조회 중", tone: "accent" } }
+    await view.press({ text: "새로고침" })
+    assert.ok(view.find({ text: "자료 조회 중" }))
+    assert.equal(fake.actions.filter((a) => a.verb === "sync").length, 1)
   } finally {
     await view.unmount()
   }

@@ -23,15 +23,21 @@ type Reply = { exitCode?: number; stdout?: string; stderr?: string; timedOut?: b
 const answer = (own: boolean, found: object | null, reason: string | null = null): Reply => ({ stdout: JSON.stringify({ own, summary: found, reason }) })
 
 // stored 는 창을 열 때의 요약 파일이다. null 이면 파일이 없다
-async function board({ stored = summary(), worker = false, reply = () => answer(true, summary()) }: { stored?: object | string | null; worker?: boolean; reply?: () => Reply | Promise<Reply> } = {}) {
+async function board({
+  stored = summary(),
+  round,
+  worker = false,
+  reply = () => answer(true, summary()),
+}: { stored?: object | string | null; round?: object; worker?: boolean; reply?: () => Reply | Promise<Reply> } = {}) {
   const files: Record<string, string> = { "/repo/board.json": JSON.stringify({ items: [] }) }
   const save = (value: object | string) => void (files[FILE] = typeof value === "string" ? value : JSON.stringify(value))
   if (stored !== null) save(stored)
+  if (round) files["/round.json"] = JSON.stringify(round)
   const pane = await paneHarness({
     files,
     run(argv) {
       const script = argv.find((arg) => arg.endsWith(".ts")) ?? ""
-      if (script.endsWith("/board-refresh-summary.ts")) return { stdout: FILE + "\n" }
+      if (script.endsWith("/board-refresh-summary.ts")) return { stdout: FILE + (round ? "\n/round.json" : "") + "\n" }
       if (script.endsWith("/bin/refresh.ts")) return reply()
       if (worker && argv.includes("self")) return { stdout: JSON.stringify({ terminal: "t", worker: true }) }
       return null
@@ -213,4 +219,48 @@ test("요약 파일이 없거나 깨졌거나 형식이 틀리면 성공이나 0
   for (const stored of ["{깨짐", "", summary({ closed: "3" }), summary({ at: "어제" })]) {
     assert.equal(await (await board({ stored })).line(), "상태 동기화 기록을 읽지 못했어요: 요약의 형식이 틀렸어요")
   }
+})
+
+test("예약 회차의 GitHub 실패 18건은 한 줄로 접고 펼칠 때만 대상과 시각을 보인다", async () => {
+  const error = "GitHub 응답을 확인하지 못했다"
+  const stored = summary({ error })
+  const missed = Array.from({ length: 18 }, (_, i) => ({ key: "git.example/org/repo#" + (i + 1) + "/pull", status: "failed", at: NOW, reason: "PR 조회 실패: " + error }))
+  const b = await board({ stored, round: { id: "before", start: NOW - 5000, deadline: NOW + 25000, phase: "finished", summary: stored, error, missed } })
+  assert.equal(await b.line(), "GitHub PR 조회 18건 실패 · 응답 미확인")
+  const tree = await b.pane.render()
+  assert.equal(byKey(tree, "refresh-line")!.props.wrap, "wrap")
+  assert.doesNotMatch(textOf(tree), /마지막 확인|git.example/)
+  byKey(tree, "sync-detail")!.props.onPress()
+  assert.match(textOf(await b.pane.render()), /PR #18 · 마지막 확인/)
+  assert.equal(b.calls().length, 0)
+})
+
+test("바깥 실행 제한을 넘기면 새 회차의 종료 기록을 먼저 읽고 실패 알림이나 실행을 되풀이하지 않는다", async () => {
+  const round = { id: "before", start: NOW - 60000, deadline: NOW - 30000, phase: "finished", missed: [], summary: summary() }
+  const b = await board({
+    round,
+    reply: () => {
+      const done = summary({ round: "next", at: ago(0), closed: 2 })
+      b.save(done)
+      b.pane.state.files["/round.json"] = JSON.stringify({ ...round, id: "next", start: NOW, summary: done })
+      return { timedOut: true, exitCode: 1 }
+    },
+  })
+  await b.press()
+  await b.tick()
+  assert.equal(await b.line(), "이슈 2건 닫음")
+  assert.equal(b.calls().length, 1)
+  assert.deepEqual(b.toasts, ["이슈 2건 닫음"])
+})
+test("회차가 진행 중이면 실행을 막고 시한이 지나면 중단을 알린 뒤 재시도할 수 있다", async () => {
+  const round = { id: "next", start: NOW, deadline: NOW + 30000, phase: "reading", missed: [] }
+  const b = await board({ round })
+  await b.press()
+  assert.equal(b.calls().length, 0)
+  b.pane.state.at += 30001
+  await b.tick()
+  assert.equal(await b.line(), "동기화 중단")
+  assert.equal(await b.label(), "동기화 재시도")
+  await b.press()
+  assert.equal(b.calls().length, 1)
 })

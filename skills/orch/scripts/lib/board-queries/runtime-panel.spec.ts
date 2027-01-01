@@ -1,3 +1,4 @@
+import { withOutside } from "../github/outside.ts"
 import assert from "node:assert/strict"
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -168,6 +169,8 @@ test("기존 창처럼 승인과 겹치는 직접 단계는 한 번만 보이고
     items.map((i) => i.title),
   )
   assert.ok(!JSON.stringify(saved).includes("ctx_a"))
+  const login = await withOutside({ refreshPage: () => ({ code: 1, stderr: "To get started with GitHub CLI, please run:  gh auth login", stdout: "", timedOut: false }) }, runView)
+  assert.equal(login.gaps?.find((g) => g.cause === "pulls")?.userAction, "login")
   const view = await runView()
   assert.equal(saved.fingerprint, view.fingerprint)
   const cards = sortBoardItems(view.cards!)
@@ -270,7 +273,7 @@ test("최근 메시지 한도에 닿아도 원문과 반장이 확인된 질문�
   }
 })
 
-test("워커 소속 확인 중 오류가 나면 작업과 질문에 모두 부분 실패를 남긴다", async (t) => {
+test("작업자 소속을 확인하지 못하면 작업과 질문을 모두 제한하고 누락 원인은 한 번만 남긴다", async (t) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "panel-worker-")))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const tree = join(root, "worker")
@@ -295,6 +298,10 @@ test("워커 소속 확인 중 오류가 나면 작업과 질문에 모두 부�
     () => panelView({ root, runs: ["run_a"] }, Date.now(), { enabled: false, running: false, prs: {}, error: null }),
   )
   assert.ok(checked)
+  assert.deepEqual(
+    view.gaps?.map((g) => g.cause),
+    ["membership", "pulls"],
+  )
   assert.ok(view.sources.작업)
   assert.ok(view.sources.질문)
   assert.equal(view.cards![0].title, "신청")

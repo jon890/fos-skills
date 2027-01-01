@@ -206,7 +206,7 @@ test("열린 PR 이 38개면 상태 줄에 38 이 그대로 보인다", (t) => {
 
 test("목록 길이가 한도와 같으면 PR 수와 CI 실패 수에 + 를 붙인다", (t) => {
   assert.equal(statusWith(t, PR_LIMIT, 3), `PR ${PR_LIMIT}+(CI 실패 3+)   /board`)
-  assert.equal(statusWith(t, PR_LIMIT + 30), `PR ${PR_LIMIT}+   /board`)
+  assert.equal(statusWith(t, PR_LIMIT + 30), `PR ${PR_LIMIT}+(CI 실패 0+)   /board`)
 })
 
 test("목록이 한도보다 하나라도 적으면 + 를 붙이지 않는다", (t) => {

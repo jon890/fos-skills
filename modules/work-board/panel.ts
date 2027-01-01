@@ -12,8 +12,21 @@ export type Line = {
   retry?: string
   item?: string
 }
-export type Results = { requests?: string[]; replies?: ReplyReceipt[]; sync?: { line: Line; running: boolean; failed: boolean }; history: Line[]; sources: Record<string, string | null> }
-export type BoardView = Results & { attention: Line[]; cards?: import("./view/index.ts").CardData[]; fingerprint?: string; causes?: string[] }
+export type Results = {
+  requests?: string[]
+  replies?: ReplyReceipt[]
+  sync?: { startedAt?: number; line: Line; running: boolean; failed: boolean }
+  history: Line[]
+  sources: Record<string, string | null>
+}
+export type BoardView = Results & {
+  gaps?: import("./view/index.ts").LookupGap[]
+  pullCounts?: { open: string; failed: string }
+  attention: Line[]
+  cards?: import("./view/index.ts").CardData[]
+  fingerprint?: string
+  causes?: string[]
+}
 export type Ref = { key: string; version: string }
 export type Query = ({ part: "list" } | { part: "results" | "board" | "saved"; repo: Ref }) & { cursor: string | null; version: string | null }
 export type Action =

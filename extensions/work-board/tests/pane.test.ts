@@ -333,9 +333,9 @@ async function mountPrs($, on, count) {
 
 test("열린 PR 이 한도만큼 오면 창의 수와 작성자로 거른 수에 + 를 붙인다", async ($, on) => {
   const { ui, head } = await mountPrs($, on, PR_LIMIT)
-  expect(await head()).toBe("열린 PR  " + PR_LIMIT + "+  ·  머지 가능 " + PR_LIMIT + "+")
+  expect(await head()).toBe("열린 PR  " + PR_LIMIT + "+  ·  머지 가능 " + PR_LIMIT + "+  ·  검사 실패 0+")
   await ui.press({ key: "pr-author" })
-  expect(await head()).toBe("열린 PR  2+  ·  머지 가능 2+  ·  작성자 @octocat")
+  expect(await head()).toBe("열린 PR  2+  ·  머지 가능 2+  ·  검사 실패 0+  ·  작성자 @octocat")
   await ui.unmount()
 })
 
@@ -479,8 +479,8 @@ for (const [key, hotkey, prompt] of [
 test("질문 조회 실패를 결정 필요 0 대신 확인 불가로 표시한다", async ($, on) => {
   await start($, on, (argv) => (argv.includes("run-current") ? { exitCode: 0, stdout: JSON.stringify({ result: { run: { id: "r" } } }), stderr: "" } : { exitCode: 1, stdout: "", stderr: "offline" }))
   const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
-  expect(await ui.find({ type: "Text", text: /결정 필요  확인 불가/ })).toBeTruthy()
-  expect(await ui.find({ type: "Text", text: /읽지 못했어요: offline/ })).toBeTruthy()
+  expect(await ui.find({ type: "Text", text: /결정 필요  0/ })).toBeUndefined()
+  expect(await ui.find({ type: "Text", text: /작업자 목록을 읽지 못해/ })).toBeTruthy()
   await ui.unmount()
 })
 
@@ -532,7 +532,7 @@ test("최근 질문 상한이면 답변이 모두 끝났어도 지금 볼 것이
     }),
   }))
   const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
-  expect(await ui.find({ type: "Text", text: /^읽지 못한 것: .*최근 100건보다 오래된 질문/ })).toBeTruthy()
+  expect(await ui.find({ type: "Text", text: /조회 한도보다 오래된 질문/ })).toBeTruthy()
   expect(await ui.find({ type: "Text", text: /지금 볼 것이 없어요/ })).toBeUndefined()
   await ui.unmount()
 })
@@ -1343,7 +1343,7 @@ test("worker 목록을 읽지 못하면 오류 칸을 그대로 보이고 빈 �
   )
   const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
   expect(await ui.find({ type: "Text", text: /^worker  -$/ })).toBeTruthy()
-  expect(await ui.find({ type: "Text", text: /읽지 못했어요: offline/ })).toBeTruthy()
+  expect(await ui.find({ type: "Text", text: /작업자 목록을 읽지 못해/ })).toBeTruthy()
   expect(await ui.find({ type: "Text", text: /일하는 worker 가 없어요|모든 worker 가 항목에 붙어 있어요/ })).toBeUndefined()
   await ui.unmount()
 })

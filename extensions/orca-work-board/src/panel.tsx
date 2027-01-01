@@ -2,7 +2,7 @@ import { atom, read, set, Stack, Row, Link, Code, Text, Heading, Button, Textare
 import { boardWindow, type Choice, type Question, type SelectionError } from "../../../modules/work-board/selection.ts"
 import type { ApprovalView, Decision, Proof, Action, Outcome, BoardView, Results, Line, Ref } from "../../../modules/work-board/panel.ts"
 
-import { boardCards } from "../../../modules/work-board/view/index.ts"
+import { boardCards, lookupWindow, type LookupRow } from "../../../modules/work-board/view/index.ts"
 import { approvalLines, comparisonText, reportRows, summary } from "../../../modules/work-board/view/report.ts"
 declare const BOARD_VERSION: string
 let workspace: string | null = null
@@ -14,7 +14,7 @@ const errors = {
   changed: "조회 중 내용이 바뀌었습니다. 다시 확인합니다.",
   unavailable: "연결을 확인할 수 없습니다. 다시 시도합니다.",
 }
-type Rendered = BoardView & { saved?: boolean; warnings: string[]; results: Results }
+type Rendered = BoardView & { saved?: boolean; warnings: string[]; missing?: LookupRow[]; results: Results }
 type Loading = "저장소 목록 불러오는 중" | "작업 불러오는 중" | "갱신 중"
 type State = { loading?: Loading; choices: Choice[]; selected?: Choice; error?: SelectionError; view?: Rendered }
 const state = atom<State>({ choices: [], loading: "저장소 목록 불러오는 중" })
@@ -34,7 +34,7 @@ const messages: Record<Outcome, string> = {
   consent: "메인을 열고 이 요청을 보낼까요?",
   agent: "메인을 열 에이전트를 선택하세요.",
 }
-type Job = { action: Action; status: Outcome }
+type Job = { action: Action; status: Outcome; previousRound?: number }
 let approvals: ReturnType<typeof approvalControls>
 let controls: ReturnType<typeof panelControls>
 
@@ -88,6 +88,10 @@ function panelControls(board: ReturnType<typeof boardWindow<BoardView>>, signal:
           board.state().release(card, attempt)
           jobs.delete(name)
         }
+      } else if (action.verb === "sync" && (status === "uncertain" || status === "missing")) {
+        // 바깥 실행이 끝나도 방금 확인한 회차만 결과로 인정한다. 이전 성공을 새 성공으로 보이지 않는다.
+        if (results.sync && results.sync.startedAt !== job.previousRound) jobs.delete(name)
+        else results.sync = undefined
       } else if (status === "saved") jobs.delete(name)
     }
   }
@@ -101,7 +105,7 @@ function panelControls(board: ReturnType<typeof boardWindow<BoardView>>, signal:
   }
   async function start(name: string, action: Action) {
     if (signal.aborted || jobs.get(name)?.status === "running") return
-    const job: Job = { action, status: "running" }
+    const job: Job = { action, status: "running", previousRound: read(state).view?.results.sync?.startedAt }
     jobs.set(name, job)
     redraw()
     try {
@@ -199,18 +203,19 @@ function panelControls(board: ReturnType<typeof boardWindow<BoardView>>, signal:
     const job = jobs.get(name)
     const snapshot = board.state()
     const running = job?.status === "running" || (!delivery && results.sync?.running)
+    const uncertain = !delivery && (job?.status === "uncertain" || job?.status === "missing")
     return (
       <Stack gap="xs">
-        {job ? <Text>{messages[job.status]}</Text> : null}
+        {job ? <Text>{uncertain ? "동기화 결과를 확인하지 못했습니다. 새로고침으로 회차를 확인하세요." : messages[job.status]}</Text> : null}
         <Button
-          disabled={running}
+          disabled={running || (!delivery && !!results.sources.동기화)}
           onPress={() => {
-            if (!snapshot.current() || running) return
+            if (!snapshot.current() || running || (!delivery && results.sources.동기화)) return
             const input = { key, version, id: crypto.randomUUID() }
             return start(name, delivery ? { verb: "retry", input: { ...input, delivery } } : { verb: "sync", input })
           }}
         >
-          {delivery ? "전달 재시도" : running ? "동기화 중" : results.sync?.failed ? "동기화 재시도" : "동기화"}
+          {delivery ? "전달 재시도" : running ? "동기화 중" : results.sync?.failed || uncertain ? "동기화 재시도" : "동기화"}
         </Button>
       </Stack>
     )
@@ -443,7 +448,13 @@ export function setup(ctx: PanelContext) {
   approvals = approvalControls(board, ctx.signal)
   ctx.subscriptions.push(plugin.on("board.proof", approvals.receive))
   controls = panelControls(board, ctx.signal)
+  let lookups = lookupWindow()
+  let version = ""
   const successes = new Map<string, string>()
+  const resetReadings = () => {
+    successes.clear()
+    lookups = lookupWindow()
+  }
   let timer: ReturnType<typeof setTimeout> | undefined
   let current: AbortController | undefined
   refresh = async (key, retry = true) => {
@@ -457,6 +468,7 @@ export function setup(ctx: PanelContext) {
     if (key && key !== previous.selected?.key) {
       report = undefined
       approvals.reset()
+      resetReadings()
       board.select(key)
     }
     let emptyList = false
@@ -516,15 +528,24 @@ export function setup(ctx: PanelContext) {
       const listed = board.state()
       if (!listed.ready) {
         approvals.reset()
-        if (!listed.selected || listed.error) return publish()
+        if (!listed.selected || listed.error) {
+          resetReadings()
+          return publish()
+        }
         publish(undefined, "작업 불러오는 중")
       }
       if (!listed.selected || listed.error) return publish()
       const { key: repoKey, version: repoVersion } = listed.selected
       const repo = { key: repoKey, version: repoVersion }
+      const targetVersion = JSON.stringify([workspace, repoKey, repoVersion])
+      if (version !== targetVersion) {
+        resetReadings()
+        version = targetVersion
+      }
       const saved = await load<BoardView>({ part: "saved", repo })
       if (signal.aborted) return
       if (!saved.ok) {
+        resetReadings()
         report = undefined
         board.reconnect()
         approvals.reset()
@@ -553,6 +574,7 @@ export function setup(ctx: PanelContext) {
       if (signal.aborted) return
       const snapshot = board.state()
       if (!snapshot.ready) {
+        if (snapshot.error === "denied" || snapshot.error === "missing") resetReadings()
         approvals.reset()
         if (snapshot.error === "changed" && retry) return await refresh(undefined, false)
         report = undefined
@@ -562,15 +584,28 @@ export function setup(ctx: PanelContext) {
       }
       const [data] = snapshot.rows
       const warnings: string[] = []
+      const gaps = data.gaps ?? []
+      const missing = lookups(
+        targetVersion,
+        [...(!data.sources.작업 ? ["workers" as const] : []), ...(!data.sources.질문 && !data.sources.승인 ? ["questions" as const] : []), "pulls"],
+        gaps.map((g) => ({ ...g, retry: g.retry ?? "scheduled" })),
+        Date.now(),
+        {
+          pulls: data.history.map((row) => row.title),
+          questions: data.attention.filter((row) => row.card).map((row) => row.title),
+          workers: data.cards?.flatMap((card) => card.parts.filter((p) => p.kind === "worker" && p.group === "now").map((p) => p.text)) ?? [],
+        },
+      )
       const now = new Date().toLocaleString("ko-KR", { timeZone: "Asia/Seoul" })
       for (const [name, reason] of Object.entries({ ...data.sources, ...results.sources })) {
         const id = JSON.stringify([snapshot.selected?.key, snapshot.selected?.version, name])
-        if (reason) warnings.push(name + " · " + reason + " 마지막 성공 " + (successes.get(id) ?? "기록 없음"))
+        if (reason === "활동 조회 누락" || (name === "PR" && gaps.some((g) => g.cause === "pulls"))) continue
+        if (reason) warnings.push(name + " · " + reason + (successes.has(id) ? " 마지막 성공 " + successes.get(id) : ""))
         else successes.set(id, now)
       }
       if (snapshot.selected) approvals.reconcile(snapshot.selected, data)
       if (snapshot.selected) controls.reconcile(snapshot.selected, results, data)
-      publish({ ...data, warnings, history: [...data.history, ...results.history], results })
+      publish({ ...data, warnings, missing, history: [...data.history, ...results.history], results })
     } catch {
       if (!signal.aborted) {
         approvals.reset()
@@ -578,12 +613,13 @@ export function setup(ctx: PanelContext) {
         publish()
       }
     } finally {
-      if (!signal.aborted) timer = setTimeout(() => void refresh(), controls.busy() || read(state).view?.results.sync?.running ? 2500 : 15000)
+      if (!signal.aborted && current === controller) timer = setTimeout(() => void refresh(), controls.busy() || read(state).view?.results.sync?.running ? 2500 : 15000)
     }
   }
   ctx.subscriptions.push(
     plugin.on("board.workspace", () => {
       workspace = null
+      resetReadings()
       board.workspaceChanged()
       approvals.reset()
       report = undefined
@@ -724,23 +760,59 @@ function content(view: Rendered, selected: Choice) {
   const blocked = view.attention.filter((r) => r.blocked)
   const count = cards.wait.length + cards.causes.length
   const history = view.history
+  const missing = (section: LookupRow["section"]) =>
+    view.missing
+      ?.filter((r) => r.section === section)
+      .map((row, i) => {
+        const key = "missing-" + section + i
+        return (
+          <Stack key={key} gap="xs">
+            <Text tone="warning">{row.text}</Text>
+            {row.details.length ? button(key, open.has(key) ? "조회 상세 접기" : "조회 상세 보기") : null}
+            {open.has(key)
+              ? row.details.map((text, j) => (
+                  <Text key={String(j)} muted>
+                    {text}
+                  </Text>
+                ))
+              : null}
+          </Stack>
+        )
+      })
+  const sync = view.results.sync?.line
   const decisionsCount = decisions.length || (!view.saved && !view.sources.승인 ? 0 : cards.decide.length)
   return (
     <Stack gap="sm">
-      {view.results.sync ? line(view.results.sync.line, -1) : null}
+      {sync ? (
+        <Stack gap="xs">
+          <Text tone={sync.tone}>{sync.title}</Text>
+          {sync.detail ? (
+            <Button variant="ghost" onPress={() => showReport(sync)}>
+              상세 보고서 보기
+            </Button>
+          ) : null}
+        </Stack>
+      ) : null}
       {!view.saved ? controls.sync(selected, view.results) : null}
       {view.warnings.map((text, i) => (
         <Text key={String(i)} tone="warning">
           {text}
         </Text>
       ))}
-      {attention.length || blocked.length ? <Heading>지금 볼 것</Heading> : null}
+      {view.saved ? <Text muted>저장한 작업 · 외부 자료 확인 전</Text> : null}
+      {attention.length || blocked.length || view.missing?.some((row) => row.action) ? <Heading>지금 볼 것</Heading> : null}
       {attention.map(line)}
+      {view.missing
+        ?.filter((row) => row.action)
+        .map((row) => (
+          <Text key={row.action!.kind}>{selected.label + " · " + row.action!.label}</Text>
+        ))}
       {blocked.slice(0, 1).map(line)}
       {blocked.length > 1 ? button("blocked", open.has("blocked") ? "나머지 막힘 접기" : "막힌 PR 더 보기") : null}
       {open.has("blocked") ? blocked.slice(1).map(line) : null}
       <Heading>진행 중</Heading>
       {cards.doing.length ? cards.doing.map(card) : !view.sources.작업 ? <Text muted>진행 중인 일이 없습니다.</Text> : null}
+      {missing("workers")}
       {count ? button("wait", cards.visible.wait ? "대기 접기" : "대기 보기") : null}
       {cards.visible.wait
         ? cards.causes.map((cause, i) => (
@@ -752,6 +824,9 @@ function content(view: Rendered, selected: Choice) {
       {cards.visible.wait ? cards.wait.map(card) : null}
       {decisionsCount ? button("decide", cards.visible.decide ? "결정 접기" : "결정 보기") : null}
       {decisionsCount && cards.visible.decide ? (decisions.length ? decisions.map(line) : cards.decide.map(card)) : null}
+      {missing("questions")}
+      {view.pullCounts ? <Text>{"열린 PR " + view.pullCounts.open + " · 검사 실패 " + view.pullCounts.failed}</Text> : null}
+      {missing("pulls")}
       {history.length || cards.done.length ? button("done", cards.visible.done ? "이력 접기" : "이력 보기") : null}
       {cards.visible.done ? cards.done.map(card) : null}
       {cards.visible.done ? history.map(line) : null}
@@ -795,10 +870,11 @@ export default function Panel() {
   return (
     <Stack gap="md">
       {title}
-      <Button variant="ghost" onPress={() => refresh()}>
+      <Button variant="ghost" disabled={!!loading} onPress={() => !read(state).loading && refresh()}>
         새로고침
       </Button>
       <Select label="저장소" placeholder="저장소 선택" value={selected?.key ?? ""} onChange={(key) => refresh(key)} options={choices.map((row) => ({ value: row.key, label: row.label }))} />
+      <Text muted>창 숨김과 유휴 상태를 알 수 없어 자동 조회가 계속됩니다. 새로고침으로 바로 확인할 수 있습니다.</Text>
       {loading ? (
         <Text>{loading}</Text>
       ) : error ? (

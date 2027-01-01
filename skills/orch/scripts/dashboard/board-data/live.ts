@@ -1,3 +1,4 @@
+import type { LookupGap } from "../../../../../modules/work-board/view/index.ts"
 import { existsSync } from "node:fs"
 import { isAbsolute } from "node:path"
 import { worktreeOf } from "../../core/movement.ts"
@@ -44,6 +45,7 @@ export function failed(error: unknown) {
 }
 
 export async function activity(target: Target, options: { questions: true } | { openApprovals: readonly { id: string; run: string }[] | null; includeQuestions?: boolean }) {
+  const gaps: LookupGap[] = []
   const active: Active[] = []
   const pending: Question[] = []
   const answering = new Set<string>()
@@ -66,18 +68,21 @@ export async function activity(target: Target, options: { questions: true } | { 
     return result.stdout
   }
   for (const id of new Set(target.runs)) {
+    let stage: LookupGap["cause"] = "workers"
     try {
       const workers: Active[] = await readBoardWorkers(
         id,
         readCommand,
         "includeQuestions" in options && options.includeQuestions
           ? (row) => {
+              stage = "membership"
               const dir = worktreeOf(row)
               return !!dir && isAbsolute(dir) && existsSync(dir) && ownWorktree(target.root, row)
             }
           : undefined,
       )
       success = true
+      stage = "questions"
       if ("questions" in options) {
         active.push(...workers)
         const read = await readBoardQuestions(readCommand, id, workers, failed)
@@ -93,23 +98,28 @@ export async function activity(target: Target, options: { questions: true } | { 
           if (options.includeQuestions) {
             pending.push(...read.questions.map((question) => ({ ...question, run: id })))
             limited ||= read.limited
+            if (read.limited) gaps.push({ run: id, cause: "history", diagnosis: "limit" })
+            if (read.unverified) gaps.push({ run: id, cause: "questions" })
           }
           for (const dispatch of answeringDispatches(id, read.questionDispatches, read.askingDispatches, options.openApprovals)) answering.add(dispatch)
           confirmed = !read.unverified && !read.limited
           partial ||= !confirmed
         } catch (error) {
           failed(error)
+          gaps.push({ run: id, cause: "questions" })
           partial = true
         }
       }
       active.push(...observedWorkers(workers, confirmed))
     } catch (error) {
       failed(error)
+      gaps.push({ run: id, cause: stage })
       partial = true
     }
   }
-  if (!success && partial) throw new Error()
+  if (!success && partial && !("includeQuestions" in options && options.includeQuestions)) throw new Error()
   return {
+    gaps,
     active,
     pending,
     answering,
