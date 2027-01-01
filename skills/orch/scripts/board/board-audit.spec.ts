@@ -492,7 +492,7 @@ describe("조사를 먼저 돌려도 동기화를 먼저 돌려도 마지막 보
   }
   // 되돌리기 기록과 바뀐 시각은 차례에 따라 다르다
   const left = (): Json => {
-    const { "auto-undo": _undo, stepAt: _at, ...rest } = byId("x")
+    const { "auto-undo": _undo, stepAt: _at, completedAt: _completedAt, ...rest } = byId("x")
     return rest
   }
   const settle = async (): Promise<Json> => {
