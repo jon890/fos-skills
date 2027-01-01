@@ -359,10 +359,19 @@ test("열린 PR 50개, 진행 중 20개, 클라우드 20개에서 고칠 것이 
   const tree = await (await board({ items, prs, clouds })).render()
   assert.deepEqual(redTexts(tree), [])
   assert.equal(textOf(byKey(tree, "look-now")), "지금 볼 것이 없어요")
-  assert.equal(textOf(byKey(tree, "counts")), "진행 중 20 · 열린 PR 50 (머지 가능 6 · 검사 중 32) · 클라우드 20")
+  assert.equal(textOf(byKey(tree, "counts")), "진행 중 20 · 대기 0 · 열린 PR 50 (머지 가능 6 · 검사 중 32) · 클라우드 20")
   // 상자마다의 줄: 제목 하나와, 항목마다 제목, 막대, 지금 단계 세 줄, 머지 가능한 PR 마다 한 줄, 나머지 PR 버튼 하나
   const lines = (key: string) => byKey(tree, key)!.props.children.flatMap((child: any) => (String(child.props.key).startsWith("item-") ? child.props.children : [child])).length
   assert.deepEqual([lines("section-doing"), lines("live-prs"), lines("live-clouds")], [61, 8, 1])
   // 단축키는 맨 아래 한 줄이다
   assert.equal((tree.props.children as any[]).at(-1).props.key, "shortcut-row")
+})
+
+test("빈 보드도 상단과 각 구역에 진행 중과 대기 0건을 표시하고 비어 있는 대기는 펼치지 않는다", async () => {
+  const tree = await (await board({ items: [] })).render()
+  assert.match(said(byKey(tree, "counts")), /^진행 중 0 · 대기 0 ·/)
+  assert.match(said(byKey(tree, "section-doing")), /^진행 중  0/)
+  assert.equal(said(byKey(tree, "section-wait")), "대기  0")
+  assert.equal(byKey(tree, "section-wait")?.props.color, "cyan")
+  assert.equal(byKey(tree, "wait-open"), undefined)
 })

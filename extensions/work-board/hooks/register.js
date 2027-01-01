@@ -3273,7 +3273,8 @@ export function register(on) {
     const countsView = () => {
       const groups = groupTexts(allPrs, { merge: "머지 가능", verify: PR_GROUPS.verify, running: PR_GROUPS.running, stopped: PR_GROUPS.stopped })
       const texts = [
-        "진행 중 " + (!fileRead ? "읽는 중" : board?.error ? "읽지 못함" : cards.doing.length),
+        "진행 중 " + (!fileRead ? "읽는 중" : board?.error ? "읽지 못함" : sections.counts.doing),
+        "대기 " + (!fileRead ? "읽는 중" : board?.error ? "읽지 못함" : sections.counts.wait),
         "열린 PR " + (live.errors.prs ? "읽지 못함" : live.prs ? prCount(live.prs.length, live.prs) + (groups.length ? " (" + groups.join(" · ") + ")" : "") : "-"),
         "클라우드 " + (live.errors.clouds ? "읽지 못함" : live.clouds ? live.clouds.sessions.length : "-"),
       ]
@@ -3284,11 +3285,12 @@ export function register(on) {
       const id = section.status
       const rows = cards[id]
       const causes = id === "wait" ? sharedCauses() : []
+      const title = section.label + "  " + sections.counts[id]
       if (!rows.length && !causes.length) {
-        if (id !== "doing" || board?.error) return []
-        return [dim("empty-doing", fileRead ? "진행 중인 일이 없어요" : "작업을 읽는 중이에요")]
+        if (board?.error) return []
+        if (!fileRead) return id === "doing" ? [dim("empty-doing", "작업을 읽는 중이에요")] : []
+        return [Text({ key: "section-" + id, bold: true, color: section.color, children: [title + (id === "doing" ? "  진행 중인 일이 없어요" : "")] })]
       }
-      const title = section.label + "  " + rows.length
       const head = id === "doing" ? title : sectionButton(id, title, section.color)
       const visible = id === "doing" ? sections.doing : sections[id].rows
       return [box("section-" + id, section.color, head, [...(sections.wait.causes.length ? causes : []), ...visible.map((card) => itemView(originals.get(card.id), card))], 1)]

@@ -824,6 +824,9 @@ function content(view: Rendered, selected: Choice) {
   const syncKey = "sync-" + view.results.sync?.startedAt
   for (const key of open) if (key.startsWith("sync-") && (!sync?.detail || key !== syncKey)) open.delete(key)
   const sections = cardSections(cards, view.saved || (view.sources.승인 && !decisions.length) ? null : decisions.map((row, i) => ({ id: row.decisionId ?? row.card?.id ?? String(i), row })))
+  const unknown = !view.cards?.length && view.sources.작업
+  const doing = "진행 중 " + (unknown ? "확인 불가" : sections.counts.doing)
+  const wait = "대기 " + (unknown ? "확인 불가" : sections.counts.wait)
   const totals = progressTotals(cards.doing.map((c) => c.progress))
   const loose = view.loose ?? []
   const cloud = view.cloud
@@ -900,19 +903,20 @@ function content(view: Rendered, selected: Choice) {
       {blocked.length > 1 ? button("blocked", open.has("blocked") ? "나머지 막힘 접기" : "막힌 PR 더 보기") : null}
       {open.has("blocked") ? blocked.slice(1).map(line) : null}
       <Text muted>
-        {[
-          "진행 중 " + cards.doing.length,
-          view.pulls && (!view.sources.PR || prs.all.length) ? "열린 PR " + prs.all.length + (incomplete ? "+" : "") : "",
-          cloud ? "클라우드 " + cloud.rows.length : "",
-        ]
+        {[doing, wait, view.pulls && (!view.sources.PR || prs.all.length) ? "열린 PR " + prs.all.length + (incomplete ? "+" : "") : "", cloud ? "클라우드 " + cloud.rows.length : ""]
           .filter(Boolean)
           .join(" · ")}
       </Text>
       <Text tone="warning">{"전체 진행률 " + (progressBar(totals.done + "/" + totals.total, 10) ?? "없음") + (totals.missing ? " · 진행률 없는 항목 " + totals.missing : "")}</Text>
-      <Heading>진행 중</Heading>
+      <Heading>{doing}</Heading>
       {cards.doing.length ? cards.doing.map(card) : !view.sources.작업 ? <Text muted>진행 중인 일이 없습니다.</Text> : null}
       {missing("workers")}
-      {sections.wait.count ? button("wait", cards.visible.wait ? "대기 접기" : "대기 보기") : null}
+      <Row gap="sm" wrap>
+        <Text tone="accent" weight="semibold">
+          {wait}
+        </Text>
+        {sections.wait.expandable ? button("wait", cards.visible.wait ? "대기 접기" : "대기 보기") : null}
+      </Row>
       {sections.wait.causes.map((cause, i) => (
         <Text key={String(i)} weight="semibold">
           {cause}

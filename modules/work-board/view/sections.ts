@@ -8,7 +8,9 @@ export function cardSections<T extends { id: string }>(cards: ReturnType<typeof 
   const originals = decisions && [...new Map(decisions.map((row) => [row.id, row])).values()]
   return {
     doing,
-    wait: { count: wait.length + causes.length, causes: visible.wait ? causes : [], rows: visible.wait ? wait : [] },
+    // 펼친 행이나 공통 대기 사유가 아니라 화면에 분류한 작업만 한 번씩 센다.
+    counts: { doing: doing.length, wait: wait.length },
+    wait: { expandable: !!(wait.length || causes.length), causes: visible.wait ? causes : [], rows: visible.wait ? wait : [] },
     decide: { count: originals?.length ?? decide.length, rows: visible.decide && !originals ? decide : [], originals: visible.decide ? (originals ?? []) : [] },
   }
 }

@@ -659,12 +659,29 @@ test("진행 중인 일과 대기 및 결정은 보이고 완료 제목과 이�
     assert.ok(view.find({ text: "░░░░░░░░░░ 0/2 (0%)" }))
     assert.ok(!view.find({ text: "완료 9/9" }))
     assert.ok(!body().includes(title))
+    assert.ok(view.find({ text: "진행 중 1 · 대기 1" }))
+    assert.equal(view.find({ text: "대기 1" })?.props.tone, "accent")
     await view.press({ text: "대기 보기" })
     assert.ok(body().includes("◇ 배포 승인 대기"))
+    assert.ok(view.find({ text: "진행 중 1 · 대기 1" }))
+    assert.equal(view.find({ text: "◇ 배포 승인 대기" })?.props.tone, "accent")
     await view.press({ text: "결정 보기" })
     assert.ok(body().includes("배송일 선택"))
     assert.deepEqual(view.errors, [])
     assert.deepEqual(view.refusals, [])
+  } finally {
+    await view.unmount()
+  }
+})
+
+test("빈 저장 목록에는 상단과 두 구역에 0건을 표시하고 대기 버튼을 숨긴다", async () => {
+  const view = await mount(panel, { host: fakePanel().host })
+  try {
+    await view.select({ label: "저장소" }, "가")
+    assert.ok(view.find({ text: "진행 중 0 · 대기 0" }))
+    assert.ok(view.find({ text: "진행 중 0" }))
+    assert.equal(view.find({ text: "대기 0" })?.props.tone, "accent")
+    assert.ok(!view.find({ text: "대기 보기" }))
   } finally {
     await view.unmount()
   }

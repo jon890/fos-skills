@@ -9,13 +9,26 @@ test("진행 중만 먼저 보이고 공통 대기와 결정은 열 수 있지�
   const render = (...keys: string[]) => cardSections(boardCards(cards, new Set(keys), ["공통 원인"]), [{ id: "d" }, { id: "d" }])
   const first = render()
   assert.equal(first.doing.length, 2)
-  assert.deepEqual(first.wait, { count: 1, causes: [], rows: [] })
+  assert.deepEqual(first.counts, { doing: 2, wait: 0 })
+  assert.deepEqual(first.wait, { expandable: true, causes: [], rows: [] })
   assert.deepEqual(first.decide, { count: 1, rows: [], originals: [] })
   assert.equal("done" in first, false)
   assert.deepEqual(render("wait").wait.causes, ["공통 원인"])
   assert.deepEqual(render("decide").decide, { count: 1, rows: [], originals: [{ id: "d" }] })
   assert.deepEqual(render("done", "2:detail"), first)
   assert.deepEqual(render(), first)
+})
+
+test("진행과 대기는 접힘과 공통 원인에 관계없이 작업만 세고 빈 목록도 두 수를 남긴다", () => {
+  const items = ["doing", "wait", "wait", "decide", "done"].map((status, i) => cardData({ id: String(i), status }))
+  for (const open of [new Set<string>(), new Set(["wait"])]) {
+    const sections = cardSections(boardCards(items, open, ["승인", "시간"]), null)
+    assert.deepEqual(sections.counts, { doing: 1, wait: 2 })
+    assert.equal(sections.wait.rows.length, open.has("wait") ? 2 : 0)
+  }
+  const empty = cardSections(boardCards([], new Set(), []), null)
+  assert.deepEqual(empty.counts, { doing: 0, wait: 0 })
+  assert.equal(empty.wait.expandable, false)
 })
 
 test("작성자를 거른 뒤 판정과 번호순으로 머지 가능과 머지 중만 30건 남기고 나머지는 상태별로 센다", () => {

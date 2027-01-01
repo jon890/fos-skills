@@ -90,6 +90,7 @@ test("대기 항목이 없어도 진행 중 항목이 함께 기다리는 원인
   const shared = await drawn([item("a", "doing", ["1. [wait: 2026-11-30 09:00]"]), item("b", "doing", ["1. [wait: 2026-11-30 09:00]"])])
   assert.match(textOf(byKey(shared.tree, "section-wait")), /^대기 {2}0  접기2026-11-30 09:00 을 기다리는 항목 2개$/)
   const alone = await drawn([item("a", "doing", ["1. [wait: 디자인]"])])
-  assert.equal(byKey(alone.tree, "section-wait"), undefined)
+  assert.equal(textOf(byKey(alone.tree, "section-wait")), "대기  0")
+  assert.equal(byKey(alone.tree, "wait-open"), undefined)
   assert.deepEqual(groupTexts((await drawn([item("a", "wait", ["1. [wait: 디자인]"])])).tree), [])
 })
