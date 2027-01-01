@@ -5,7 +5,6 @@ import { boardRootOf } from "../../../../../modules/work-board/path.ts"
 import { expireBoardHistory } from "../../../../../modules/work-board/store.ts"
 import { BOARD_ITEM_ID } from "../../core/test-times.ts"
 import { parseFile } from "../../core/approvals.schema.ts"
-import { loadConfig } from "../config.ts"
 import { registeredCheckouts } from "../coordinator/main-coordinator.ts"
 import { boardKey } from "../advance/step-ready.ts"
 import { cloudRecords } from "../cloud/records.ts"
@@ -108,7 +107,7 @@ export function expireLocalHistory(repo: string, now: number, owned: () => boole
     const keep = new Set<string>()
     for (const root of listed.repos) {
       if (orchDir(root) !== orchDir(root, "")) throw new Error("저장소의 작업 폴더를 확인하지 못했습니다.")
-      if (root !== repo && !loadConfig(root).finish?.board) continue
+      // 기본 파일도 다른 보드로 연결될 수 있다. 끊긴 링크는 realpathSync가 거절한다.
       const peer = boardPath(root)
       if (peer !== file && (!lstatSync(peer, { throwIfNoEntry: false }) || realpathSync(peer) !== file)) continue
       for (const id of protection(root, file)) keep.add(id)

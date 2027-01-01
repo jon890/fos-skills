@@ -50,11 +50,7 @@ function fixture(t: TestContext, folder = ".orch") {
   const backup = file + ".bak"
   const put = (items: Item[], target = file) => writeFileSync(target, JSON.stringify({ items, untouched: { label: "남김" } }))
   const ids = (target = file) => JSON.parse(readFileSync(target, "utf8")).items.map((item: Item) => item.id)
-  const expire = (at = due) =>
-    withGitTop(
-      () => repo,
-      () => expireLocalHistory(repo, at, () => true),
-    )
+  const expire = (at = due) => expireLocalHistory(repo, at, () => true)
   return { repo, file, backup, put, ids, expire }
 }
 
@@ -298,17 +294,19 @@ test("예전 번호로 접수한 미응답 요청은 보드에만 남은 완료 
   assert.deepEqual(ids(), ["옛 요청"])
 })
 
-test("공유 보드 소유자는 다른 참여 저장소의 옛 미응답 요청까지 보호한다", (t) => {
-  const owner = fixture(t)
-  const { repo } = fixture(t)
-  writeFileSync(join(repo, ".orch", "config.json"), JSON.stringify({ finish: { board: owner.file } }))
-  const record = newRecord({ repo, number: 1, title: "질문", body: "선택", from: { repo, run: null }, toRun: "R", now: stamp })
-  record.board.to = "legacy"
-  saveText(stateFile(repo, "requests", "R1.json"), JSON.stringify(record))
-  owner.put([card("legacy"), card("만료")])
-  owner.expire()
-  assert.deepEqual(owner.ids(), ["legacy"])
-})
+for (const shared of ["설정", "기본 경로 링크"])
+  test(shared + "로 보드를 공유하면 다른 참여 저장소의 옛 미응답 요청까지 보호한다", (t) => {
+    const owner = fixture(t)
+    const { repo } = fixture(t)
+    if (shared === "설정") writeFileSync(join(repo, ".orch", "config.json"), JSON.stringify({ finish: { board: owner.file } }))
+    else symlinkSync(owner.file, join(repo, ".orch", "board.json"))
+    const record = newRecord({ repo, number: 1, title: "질문", body: "선택", from: { repo, run: null }, toRun: "R", now: stamp })
+    record.board.to = "legacy"
+    saveText(stateFile(repo, "requests", "R1.json"), JSON.stringify(record))
+    owner.put([card("legacy"), card("만료")])
+    owner.expire()
+    assert.deepEqual(owner.ids(), ["legacy"])
+  })
 test("등록 저장소가 사라지면 공유 범위를 확인할 수 없어 정리를 멈춘다", (t) => {
   const { repo, put, ids, expire } = fixture(t)
   registered.get(t)!.push(join(repo, "없음"))
@@ -342,4 +340,13 @@ test("완료 뒤 설명을 고쳐도 원래 기한에 정리하고 시각이 모
   assert.equal(expire(due - 1), due)
   expire()
   assert.deepEqual(ids(), ["모순"])
+})
+
+test("다른 등록 저장소의 기본 보드 링크가 끊기면 공유 여부를 확인할 때까지 남긴다", (t) => {
+  const owner = fixture(t)
+  const peer = fixture(t)
+  symlinkSync(join(peer.repo, "사라진 보드"), peer.file)
+  owner.put([card("보호")])
+  assert.throws(() => owner.expire())
+  assert.deepEqual(owner.ids(), ["보호"])
 })
