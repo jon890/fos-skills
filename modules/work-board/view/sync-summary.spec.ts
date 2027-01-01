@@ -31,7 +31,8 @@ test("일부 성공과 다른 출처, 실패 단계, 원인, 보류 대상을 �
       { ...missed[0], key: "repo#22/pull", status: "deferred", reason: "실행 시한" },
     ],
   })
-  assert.deepEqual(result.lines, [
+  assert.equal(result.lines.length, 1)
+  for (const line of [
     "조건 2건 확인",
     "GitHub PR 조회 18건 실패 · 응답 미확인",
     "GitHub 프로젝트 조회 1건 실패 · 응답 미확인",
@@ -39,6 +40,7 @@ test("일부 성공과 다른 출처, 실패 단계, 원인, 보류 대상을 �
     "GitHub PR 조회 1건 실패 · 시간 초과",
     "GitHub PR 조회 1건 보류 · 시간 초과",
   ])
+    assert.ok(result.details.includes(line))
 })
 
 test("원인을 모르면 확인된 실패만 알리고 내부 명령과 경로를 어디에도 노출하지 않는다", () => {
@@ -126,7 +128,7 @@ test("같은 장애의 URL과 내부 로그가 달라도 확인한 출처와 단
 })
 test("다른 단계에서 발생한 회차 오류를 대상별 조회와 합치지 않는다", () => {
   const result = syncSummary({ ...round, error: "실행 시한" })
-  assert.deepEqual(result.lines, ["GitHub PR 조회 18건 실패 · 응답 미확인", "동기화 실패 · 시간 초과"])
+  assert.deepEqual(result.details.slice(0, 2), ["GitHub PR 조회 18건 실패 · 응답 미확인", "동기화 실패 · 시간 초과"])
 })
 
 test("부분 성공은 확인한 행을 먼저 교체하고 이전 글은 상세에만 남기며 정상 빈 목록과 전환은 기억을 지운다", () => {

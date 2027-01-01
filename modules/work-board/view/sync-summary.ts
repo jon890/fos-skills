@@ -59,6 +59,15 @@ function time(at?: string | number) {
   return Number.isFinite(date.getTime()) ? clock.format(date) : ""
 }
 
+// 한국 날짜의 자정 경계를 호스트 시간대와 무관하게 계산한다.
+function compactTime(at: string, now: number) {
+  const stamp = Date.parse(at)
+  if (!Number.isFinite(stamp)) return ""
+  const korea = (ms: number) => new Date(ms + 9 * 3600000).toISOString()
+  const date = korea(stamp)
+  return (date.slice(0, 10) === korea(now).slice(0, 10) ? "" : date.slice(5, 10).replace("-", "/") + " ") + date.slice(11, 16)
+}
+
 function describe(group: Group) {
   const { source, stage, cause, status, targets } = group
   const action = status === "deferred" ? "보류" : "실패"
@@ -81,7 +90,7 @@ function targetName(key: string, stage: Scope["stage"], index: number, hosts: Ma
 }
 
 // target은 조회 쪽에서 검증한 표시명이다. 원래 키나 외부 URL을 그대로 내보내지 않는다.
-export function syncSummary(round: Round, target?: (key: string) => string | undefined) {
+export function syncSummary(round: Round, target?: (key: string) => string | undefined, now = Date.now()) {
   const running = round.phase !== "finished" && round.phase !== "interrupted"
   const lines: string[] = []
   const details: string[] = []
@@ -130,11 +139,28 @@ export function syncSummary(round: Round, target?: (key: string) => string | und
       summary.comparing > 0 && "PR " + summary.comparing + "건 대조 중",
       summary.confirm > 0 && "확인 후보 " + summary.confirm + "건",
     ].filter(Boolean)
-    if (counts.length) lines.unshift(counts.join(" · "))
-    if (summary.success && (!failed || Date.parse(summary.success) < Date.parse(summary.at))) {
+    if (counts.length) details.unshift(counts.join(" · "))
+    if (!failed) {
+      const stamp = compactTime(summary.at, now)
+      lines.push([phases.finished, stamp].filter(Boolean).join(" · "))
+      if (stamp) details.unshift("완료 시각 " + time(summary.at))
+    }
+    if (summary.success && failed && Date.parse(summary.success) < Date.parse(summary.at)) {
       const success = time(summary.success)
       if (success) details.push("마지막 성공 " + success)
     }
+  }
+  if (lines.length > 1) {
+    details.unshift(...lines.filter((line) => !details.includes(line)))
+    lines.splice(
+      0,
+      lines.length,
+      round.phase === "interrupted"
+        ? phases.interrupted
+        : [...groups.values()].every((g) => g.status === "deferred") && !round.error && !summary?.error
+          ? "동기화 일부 보류"
+          : "동기화를 끝내지 못했습니다",
+    )
   }
   if (!lines.length) lines.push(phases.finished)
   return { running, failed, lines, details }

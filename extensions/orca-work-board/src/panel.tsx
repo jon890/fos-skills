@@ -648,9 +648,7 @@ function documentText(row: Line) {
 }
 
 function reportLines(view: Rendered) {
-  const rows = [...view.history, ...view.attention]
-  if (view.results.sync) rows.push(view.results.sync.line)
-  return rows
+  return [...view.history, ...view.attention]
 }
 
 function sameLine(a: Line, b: Line) {
@@ -780,17 +778,42 @@ function content(view: Rendered, selected: Choice) {
         )
       })
   const sync = view.results.sync?.line
+  const syncKey = "sync-" + view.results.sync?.startedAt
+  for (const key of open) if (key.startsWith("sync-") && (!sync?.detail || key !== syncKey)) open.delete(key)
   const decisionsCount = decisions.length || (!view.saved && !view.sources.승인 ? 0 : cards.decide.length)
   return (
     <Stack gap="sm">
       {sync ? (
         <Stack gap="xs">
-          <Text tone={sync.tone}>{sync.title}</Text>
           {sync.detail ? (
-            <Button variant="ghost" onPress={() => showReport(sync)}>
-              상세 보고서 보기
-            </Button>
-          ) : null}
+            <Link
+              onPress={() => {
+                const current = read(state)
+                if (
+                  current.selected?.key !== selected.key ||
+                  current.selected.version !== selected.version ||
+                  current.selected.approvalScope !== selected.approvalScope ||
+                  current.view?.results.sync?.startedAt !== view.results.sync?.startedAt ||
+                  !current.view?.results.sync ||
+                  !sameLine(current.view.results.sync.line, sync)
+                )
+                  return
+                if (!open.delete(syncKey)) open.add(syncKey)
+                set(state, { ...current })
+              }}
+            >
+              {sync.title}
+            </Link>
+          ) : (
+            <Text tone={sync.tone}>{sync.title}</Text>
+          )}
+          {sync.detail && open.has(syncKey)
+            ? sync.detail.split("\n").map((text, i) => (
+                <Text key={String(i)} muted>
+                  {text}
+                </Text>
+              ))
+            : null}
         </Stack>
       ) : null}
       {!view.saved ? controls.sync(selected, view.results) : null}

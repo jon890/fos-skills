@@ -409,13 +409,13 @@ test("여러 동기화 실패의 전문을 열고 같은 결과는 갱신 뒤에
   const view = await mount(panel, { host: fake.host })
   try {
     await view.select({ label: "저장소" }, "가")
-    await view.press({ text: "상세 보고서 보기" })
+    await view.press({ text: "실패" })
     assert.ok(view.find({ text: "작업 B 실패" }))
     await view.post("board.changed", null)
-    assert.ok(view.find({ text: "보드로 돌아가기" }))
+    assert.ok(view.find({ text: "실패" }))
     delete fake.results.sync
     await view.post("board.changed", null)
-    assert.ok(!view.find({ text: "보드로 돌아가기" }) && !view.find({ text: "작업 B 실패" }))
+    assert.ok(!view.find({ text: "작업 B 실패" }))
   } finally {
     await view.unmount()
   }
@@ -430,9 +430,9 @@ test("동기화 진행과 실패한 대상의 마지막 확인 시각을 표시�
   fake.results.sync = { line: { label: "동기화", title: "실패", detail: "작업 A · 마지막 확인 오전 10시", tone: "danger" }, running: false, failed: true }
   await view.post("board.changed", null)
   assert.ok(!view.find({ text: "작업 A · 마지막 확인 오전 10시" }))
-  await view.press({ text: "상세 보고서 보기" })
+  await view.press({ text: "실패" })
   assert.ok(view.find({ text: "작업 A · 마지막 확인 오전 10시" }))
-  await view.press({ text: "보드로 돌아가기" })
+  await view.press({ text: "실패" })
   await view.press({ text: "동기화 재시도" })
   assert.equal(fake.actions[0].verb, "sync")
   assert.deepEqual(view.errors, [])
@@ -844,7 +844,7 @@ test("GitHub PR 18건의 같은 실패는 한 줄이며 전문에서만 각 대�
     const body = JSON.stringify(view.tree())
     assert.equal(body.split("GitHub PR 조회 18건 실패 · 응답 미확인").length, 2)
     assert.ok(!body.includes("마지막 확인") && !body.includes("git.example"))
-    await view.press({ text: "상세 보고서 보기" })
+    await view.press({ text: "GitHub PR 조회 18건 실패 · 응답 미확인" })
     assert.ok(JSON.stringify(view.tree()).includes("PR #18 · 마지막 확인"))
     assert.equal(fake.actions.length, 0)
   } finally {
@@ -867,6 +867,29 @@ test("작업 스레드 제한 뒤 이전 성공을 복원하지 않고 새 회�
     await view.press({ text: "새로고침" })
     assert.ok(view.find({ text: "자료 조회 중" }))
     assert.equal(fake.actions.filter((a) => a.verb === "sync").length, 2)
+  } finally {
+    await view.unmount()
+  }
+})
+
+test("좁은 창의 지난 동기화 한 줄에서 성공 내역을 펼치고 다시 접는다", async () => {
+  const fake = fakePanel()
+  const at = "2026-11-19T01:00:00Z"
+  const { lines, details } = syncSummary(
+    { id: "one", phase: "finished", missed: [], summary: { round: "one", at, success: at, closed: 2, checked: 0, comparing: 0, confirm: 0 } },
+    undefined,
+    Date.parse("2026-11-20T01:00:00Z"),
+  )
+  fake.results.sync = { line: { label: "동기화", title: lines[0], detail: details.join("\n"), tone: "success" }, running: false, failed: false }
+  const view = await mount(panel, { host: fake.host })
+  try {
+    await view.select({ label: "저장소" }, "가")
+    const text = "동기화 완료 · 11/19 10:00"
+    assert.ok(view.find({ text }) && !view.find({ text: "이슈 2건 닫음" }))
+    await view.press({ text })
+    assert.ok(view.find({ text: "이슈 2건 닫음" }) && view.find({ text: "동기화" }))
+    await view.press({ text })
+    assert.ok(!view.find({ text: "이슈 2건 닫음" }))
   } finally {
     await view.unmount()
   }

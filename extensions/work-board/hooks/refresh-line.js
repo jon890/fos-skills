@@ -66,9 +66,18 @@ export function comparedHere(summary, rounds) {
   return summary.comparing === 0 || summary.closed > 0 || summary.checked > 0 || Boolean(summary.error)
 }
 
-export function roundResult(view, failure) {
+export function roundResult(view, failure, now) {
   const round = view?.round
-  if (!round) return
-  if (failure && (round.id === failure.previous || round.start < failure.started || round.id === failure.changed?.round)) return
-  return syncSummary(round)
+  const summary = view?.summary
+  if (!round || (failure && (round.id === failure.previous || round.start < failure.started || round.id === failure.changed?.round))) {
+    if (failure && !(summary && Date.parse(summary.at) > failure.at)) {
+      const details = failure.changed ? changedText(failure.changed) : []
+      const success = failure.success ?? summary?.success
+      if (success) details.push("마지막 성공 " + timeText(success, now))
+      return { running: false, failed: true, lines: ["동기화하지 못함: " + short(failure.reason)], details, local: true }
+    }
+    if (!summary) return
+    return syncSummary({ id: summary.round, phase: "finished", summary, missed: [] }, undefined, now)
+  }
+  return syncSummary(round, undefined, now)
 }

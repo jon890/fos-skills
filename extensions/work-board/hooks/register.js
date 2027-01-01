@@ -1887,7 +1887,7 @@ async function readSummaryOnce($) {
   const before = JSON.stringify(summaryView)
   const fresh = await readSummaryView()
   if (root !== rootDir) return
-  if (fresh.round?.id !== summaryView?.round?.id) folded.delete("sync")
+  if ((fresh.round?.id ?? fresh.summary?.round) !== (summaryView?.round?.id ?? summaryView?.summary?.round)) folded.delete("sync")
   summaryView = fresh
   if (comparedHere(summaryView.summary, pressedRounds)) {
     for (const round of summaryView.summary.answers) pressedRounds.delete(round)
@@ -1917,7 +1917,7 @@ async function runRefresh($) {
 
 // 「업무 상태 동기화」. 입력란과 모델을 거치지 않는다. 도는 동안 다시 누르면 무시한다
 async function refreshNow($) {
-  if (refreshing || roundResult(summaryView, refreshFailure)?.running) return
+  if (refreshing || roundResult(summaryView, refreshFailure, now)?.running) return
   refreshing = true
   $.ui.invalidate("ui.render")
   try {
@@ -1937,8 +1937,8 @@ async function refreshNow($) {
     if (readingSummary) await readingSummary
     refreshFailure = failure && { ...failure, started, previous, at: await $.clock.now() }
     await loadSummary($)
-    const result = roundResult(summaryView, refreshFailure)
-    if (result && (!completed || completed.round === summaryView.round.id)) $.ui.toast(result.lines.join(" · "))
+    const result = roundResult(summaryView, refreshFailure, now)
+    if (summaryView?.round && result && !result.local && (!completed || completed.round === summaryView.round.id)) $.ui.toast(result.lines.join(" · "))
     else if (failure) $.ui.toast(failedToast(failure.reason, failure.changed))
     else $.ui.toast(refreshToast(completed))
   } finally {
@@ -3374,7 +3374,7 @@ export function register(on) {
       // 클라우드 작업 때문에 진행 중으로 보이던 항목은 조회가 실패한 동안 결정이나 대기로 돌아가 「자세히」 도 없어진다
       for (const item of board?.items ?? []) for (const kind of ["cloud", "detail"]) shownFolds.add(item.id + ":" + kind)
     }
-    if (summaryView?.round) shownFolds.add("sync")
+    if (summaryView || refreshFailure) shownFolds.add("sync")
     if (live.errors.workers) shownFolds.add("live-workers:rows")
     if (board && !board.error) for (const id of folded) if (!shownFolds.has(id)) folded.delete(id)
     for (const id of ["live-clouds:rows", "live-workers:rows"]) if (!shownFolds.has(id)) folded.delete(id)
@@ -3393,7 +3393,7 @@ export function register(on) {
       ],
     })
 
-    const sync = roundResult(summaryView, refreshFailure)
+    const sync = roundResult(summaryView, refreshFailure, now)
     const syncLine = sync?.lines.join("\n") || refreshLine(summaryView, refreshFailure, now)
     const nothing = fileRead && !board && liveRead && live.workers === null && live.prs === null
     const updatedAt = Math.max(live.at || 0, Date.parse(board?.updatedAt) || 0)
@@ -3447,13 +3447,14 @@ export function register(on) {
             ]
           : []),
         ...(runtime?.request || []),
-        ...(syncLine ? [dim("refresh-line", syncLine)] : []),
         ...(sync?.details.length
           ? [
-              Button({ key: "sync-detail", plain: true, onPress: () => toggle("sync"), children: [dim("caption", folded.has("sync") ? "동기화 상세 접기" : "동기화 상세 보기")] }),
+              Button({ key: "sync-detail", plain: true, onPress: () => toggle("sync"), children: [dim("refresh-line", syncLine)] }),
               ...(folded.has("sync") ? sync.details.map((text, i) => dim("sync-" + i, text)) : []),
             ]
-          : []),
+          : syncLine
+            ? [dim("refresh-line", syncLine)]
+            : []),
         // 단축키는 맨 아래 한 줄이다. 버튼 폭의 합이 창보다 넓으면 다음 줄로 넘긴다. flexWrap 이 없으면 오른쪽 버튼이 잘린다(R4)
         Box({
           key: "shortcut-row",
@@ -3481,7 +3482,7 @@ export function register(on) {
             }),
             Button({
               key: "refresh-now",
-              label: refreshing || sync?.running ? "동기화 중" : sync?.failed ? "동기화 재시도" : "업무 상태 동기화",
+              label: refreshing || sync?.running ? "동기화 중" : sync?.failed && !sync.local ? "동기화 재시도" : "업무 상태 동기화",
               hotkey: "u",
               plain: true,
               onPress: () => {
