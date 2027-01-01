@@ -94,6 +94,8 @@ export function issueTemp(manager: TempManager, request: TempRequest): string {
         if (old.parent !== manager.parent || !jsonEqual(owner, old.owner)) throw new Error("등록된 소유 정보가 다르다")
         checkCopy(old)
         recheck()
+        // 실행 기록과 Git 목록을 다시 읽는 동안 .git 연결이 생길 수 있다.
+        checkCopy(old)
         return checkedUse(old)
       }
       const pending: TempIssue = { id: randomUUID(), status: "pending", owner, marker: randomUUID(), parent: manager.parent }

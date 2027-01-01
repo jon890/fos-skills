@@ -203,3 +203,16 @@ test("연결 파일이나 중첩 저장소가 생긴 복사본은 다시 발급�
     w.fail()
   }
 })
+
+test("실행을 재확인할 때 복사본이 연결 워크트리로 바뀌면 경로를 돌려주지 않는다", () => {
+  const w = fixture()
+  const use = w.issue()
+  const file = join(use, ".git")
+  let reads = 0
+  w.manager.active = () => {
+    if (++reads === 2) writeFileSync(file, "gitdir: other")
+    return owner
+  }
+  w.fail()
+  assert.equal(readFileSync(file, "utf8"), "gitdir: other")
+})
