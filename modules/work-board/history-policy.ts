@@ -2,9 +2,14 @@ import type { Item } from "./board.schema.ts"
 
 // 실제로 완료로 전환한 때만 기록한다. 이미 완료인 항목의 단계 수정은 기한을 늘리지 않는다.
 export function stampCompletion(item: Item, previouslyDone: boolean, stamp: string) {
-  if (item.status !== "done") delete item.completedAt
-  else if (!previouslyDone) item.completedAt = stamp
-  else if (item.completedAt === undefined && typeof item.stepAt === "string") item.completedAt = item.stepAt
+  if (item.status !== "done" || !previouslyDone) {
+    delete item.completionEstimated
+    if (item.status === "done") item.completedAt = stamp
+    else delete item.completedAt
+  } else if (item.completedAt === undefined && typeof item.stepAt === "string") {
+    item.completedAt = item.stepAt
+    item.completionEstimated = true
+  }
 }
 
 // 순수 판정만 한다. 호출자는 보드마다 같은 잠금 아래에서 본문과 복구 사본을 각각 대조한다.
