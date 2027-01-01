@@ -3,7 +3,7 @@
 // 한도를 기다린 뒤의 재판정, 머지 결과의 기록, 원격 브랜치 정리의 조건도 여기서 본다.
 // GitHub 는 메모리 모델, git 은 가짜가 답한다. 프로세스를 띄우지 않는다.
 import { withReviewSource } from "../../lib/pr/fallback-review.ts"
-import { evidence, trust } from "../../../tests/fixtures/fallback-review.ts"
+import { evidence, skippedRetry, trust } from "../../../tests/fixtures/fallback-review.ts"
 import assert from "node:assert/strict"
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
@@ -336,6 +336,16 @@ for (const gone of [false, true]) {
     assert.match(r.stdout, gone ? /원격 브랜치 feat-2 를 지우지 못했다/ : /원격 브랜치 삭제 feat-2/)
   })
 }
+
+test("같은 실행의 건너뛴 재시도에서 앞 시도 소진을 가져오면 머지 호출이 없다", async (t) => {
+  const w = stepsWorld(t)
+  w.env.FAKE_REMOTE_HEAD = HEAD
+  const current = skippedRetry(evidence())
+  current.check!.url = current.check!.url.replace("github.com", "git.example.com")
+  const r = await withReviewSource({ trust: { ...trust, repository: "git.example.com/owner/repo" }, read: () => current }, () => w.run({ 1: pr(1, { headRefOid: HEAD }) }, "1"))
+  assert.equal(w.count("pulls.merge"), 0, both(r))
+  assert.match(r.stdout, /재시도/, both(r))
+})
 
 test("머지 직전 같은 커밋의 리뷰 스레드가 다시 열리면 앞 판정을 버리고 머지를 요청하지 않는다", async (t) => {
   const w = stepsWorld(t)

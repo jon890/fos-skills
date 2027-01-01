@@ -5,7 +5,7 @@
 // 검사 자체의 판단(기준 브랜치에 없는 폴더 찾기)은 skills/plan 의 plan_folders 테스트가 본다. 여기서는 어느 워크트리에서 부르는지와 답을 읽는 쪽을 본다.
 
 import { withReviewSource } from "../lib/pr/fallback-review.ts"
-import { evidence, trust } from "../../tests/fixtures/fallback-review.ts"
+import { evidence, skippedRetry, trust } from "../../tests/fixtures/fallback-review.ts"
 import assert from "node:assert/strict"
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -749,4 +749,13 @@ test("준비됨 직전 명시한 head나 요청이 다르거나 조회가 실패
   current.request!.changes[0].requestId--
   assert.equal((await send(() => current)).status, 0)
   assert.match(orcaLog.join(" "), /merge_ready/)
+})
+
+test("같은 실행의 건너뛴 재시도로는 준비됨을 저장하거나 보내지 않는다", async () => {
+  const current = skippedRetry(evidence(42, SHA, "feat/x"))
+  const facts = { baseRefName: "main", headRefOid: SHA, url: "https://github.com/owner/repo/pull/42", isCrossRepository: false }
+  const r = await withReviewSource({ trust, read: () => current }, () => report(["--ready", "42", "--head", SHA], SENT, 0, undefined, { PR_FACTS: JSON.stringify(facts) }))
+  assert.equal(r.status, 1, r.stderr)
+  assert.match(r.stderr, /재시도/)
+  assert.deepEqual([orcaLog, recordEvents(tmp, "feat/x")], [[], []])
 })

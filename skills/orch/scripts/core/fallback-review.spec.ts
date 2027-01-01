@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { evidence, trust } from "../../tests/fixtures/fallback-review.ts"
+import { evidence, skippedRetry, trust } from "../../tests/fixtures/fallback-review.ts"
 import { judgeFallbackReview, type ReviewEvidence } from "./fallback-review.ts"
 import { judgeReadiness, type ReadinessPolicy } from "./merge-readiness.ts"
 
@@ -130,4 +130,10 @@ test("Draft 준비됨도 로그 한도, 앞 커밋 한도, 확인 댓글과 회�
       ["review-blocked", "ready"],
     ],
   )
+})
+
+test("같은 실행을 재시도해 건너뛰면 앞 시도의 소진으로 대체 완료를 인정하지 않는다", () => {
+  const e = evidence()
+  skippedRetry(e)
+  assert.equal(judge(e), "blocked")
 })

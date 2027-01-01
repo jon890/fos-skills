@@ -48,3 +48,16 @@ export function evidence(pr = 1, head = "a".repeat(40), branch = "feat-1"): Revi
     },
   }
 }
+
+export function skippedRetry(e: ReviewEvidence): ReviewEvidence {
+  const retry = structuredClone(e.attempts[0])
+  const previous = e.latest
+  e.latest = { run: previous.run, attempt: previous.attempt + 1 }
+  Object.assign(e.after, e.latest)
+  Object.assign(retry, e.latest)
+  Object.assign(retry.prepared, e.latest, { count: 0 })
+  retry.parts = []
+  retry.published = { ...e.latest, result: "skipped", previous }
+  e.attempts.unshift(retry)
+  return e
+}

@@ -177,6 +177,7 @@ function decide(pr: ReviewSubject, t: ReviewTrust, e: ReviewEvidence): Decision 
     !e.requiredChecks.every((row) => row.name.trim() && row.head === c.head && row.conclusion === "SUCCESS")
   )
     return block("필수 검사 통과를 확인할 수 없다")
+  let skippedRetry = false
   let expected = e.latest
   const seen = new Set<string>()
   for (const a of e.attempts) {
@@ -187,6 +188,8 @@ function decide(pr: ReviewSubject, t: ReviewTrust, e: ReviewEvidence): Decision 
     if (a.status !== "success" || !validAttempt(t, c, a)) return block("Claude 실행의 출처나 시도가 다르다")
     const pub = a.published
     if (pub.result === "skipped" && pub.previous && pub.checkId === undefined && pub.requestId === undefined && a.parts.length === 0 && a.prepared.count === 0) {
+      // 별개 실행의 건너뜀은 앞 완료를 이어 쓴다. 재시도는 그 시도에서 소진을 다시 입증해야 한다.
+      skippedRetry ||= a.attempt > 1 || a.run === pub.previous.run
       expected = pub.previous
       continue
     }
@@ -195,6 +198,7 @@ function decide(pr: ReviewSubject, t: ReviewTrust, e: ReviewEvidence): Decision 
       if (pub.checkId !== undefined || pub.requestId !== undefined) return block("정상 완료와 소진 게시 기록이 섞였다")
       return { status: "passed", text: "Claude 리뷰 완료" }
     }
+    if (skippedRetry) return block("재시도에서 사용량 소진을 다시 확인하지 못했다")
     const check = e.check
     if (
       pub.result !== "usage_exhausted" ||
