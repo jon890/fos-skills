@@ -58,6 +58,7 @@ let worktrees: Map<string, string>
 // rebase 로 멈춰 git 이 브랜치 없이 내는 워크트리의 브랜치
 let rebasing: Set<string>
 let remoteBranches: Set<string>
+let onRemote: (() => void) | undefined
 let github: HandoffGitHub
 let gitCalls: string[]
 
@@ -66,6 +67,7 @@ beforeEach(() => {
   repo = join(tmp, "repo")
   worktrees = new Map([["main", repo]])
   rebasing = new Set()
+  onRemote = undefined
   remoteBranches = new Set(["main"])
   orch = join(repo, ".orch")
   previews = join(repo, "previews")
@@ -127,7 +129,14 @@ function fakeGit(argv: string[], extra: NodeJS.ProcessEnv, cwd?: string): RunRes
   if (args[0] === "config" && args[1] === "--get") return result(1)
   if (args[0] === "for-each-ref") return result(0)
   if (args[0] === "rev-parse" && args[1] === "--verify") return result(0, "aaaaaaa\n")
-  if (args[0] === "ls-remote") return result(extra.FAKE_LS_REMOTE_CODE ? Number(extra.FAKE_LS_REMOTE_CODE) : remoteBranches.has(args[4]) ? 0 : 2)
+  if (args[0] === "ls-remote") {
+    onRemote?.()
+    if (extra.FAKE_LS_REMOTE_CODE) return result(Number(extra.FAKE_LS_REMOTE_CODE), extra.FAKE_LS_REMOTE_OUT ?? "")
+    if (extra.FAKE_LS_REMOTE_OUT !== undefined) return result(0, extra.FAKE_LS_REMOTE_OUT)
+    assert.deepEqual(args, ["ls-remote", "--exit-code", "--heads", "origin"])
+    const refs = [...remoteBranches].map((name) => `refs/heads/${name}`)
+    return result(refs.length ? 0 : 2, refs.map((ref) => `${"a".repeat(40)}\t${ref}\n`).join(""))
+  }
   throw new Error(`예상하지 않은 Git 호출: ${args.join(" ")}`)
 }
 
@@ -505,15 +514,55 @@ describe("handoff-cleanup", () => {
       assert.deepEqual([...kept, free].map(existsSync), [true, true, true, true, true, false])
     })
 
-  test("원격 브랜치 조회가 「없음」 말고 다른 이유로 실패하면 지시서를 남긴다", async () => {
-    const target = make(".orch/specs/spec-finished.md", spec("feat/finished", "item-done"))
-    const r = await withGitLog(["--apply"], { FAKE_LS_REMOTE_CODE: "128" })
-    assert.ok(
-      r.gitCalls.some((line) => line.startsWith("ls-remote --exit-code --heads origin feat/finished")),
-      r.gitCalls.join("\n"),
+  test("여러 지시서의 원격 브랜치를 한 번만 읽고 다음 실행에서는 새로 읽는다", async () => {
+    const files = Array.from({ length: 12 }, (_, i) => make(`.orch/specs/spec-${i}.md`, spec(`feat/${i}`, "item-done")))
+    await ok()
+    assert.equal(gitCalls.filter((line) => line.startsWith("ls-remote")).length, 1)
+    remoteBranches.add("nested/feat/1")
+    await ok(["--apply"])
+    assert.deepEqual(
+      files.filter((file) => existsSync(file)),
+      [files[1]],
     )
-    assert.equal(existsSync(target), true)
   })
+
+  test("워크트리나 열린 PR, 대기열이 지시서를 모두 보호하면 원격을 읽지 않는다", async () => {
+    const queued = make(".orch/specs/spec-queued.md", spec("queued", "item-done"))
+    make(".orch/queue/launch-wait.json", JSON.stringify([{ command: "launch", id: "queued", cwd: repo, spec: queued, args: [], registeredAt: 1 }]))
+    make(".orch/specs/spec-open.md", spec("open", "item-done"))
+    make(".orch/specs/spec-tree.md", spec("gone", "item-done") + spec("main", "item-done"))
+    await ok(["--apply"], {}, { open: ["open"] })
+    assert.ok(!gitCalls.some((line) => line.startsWith("ls-remote")))
+  })
+
+  test("원격 조회 도중 고치거나 대기열에 넣은 지시서는 남긴다", async () => {
+    const edited = make(".orch/specs/spec-changed.md", spec("old", "item-done"))
+    const queued = make(".orch/specs/spec-wait.md", spec("wait", "item-done"))
+    onRemote = () => {
+      writeFileSync(edited, spec("new", "item-doing"))
+      make(".orch/queue/launch-wait.json", JSON.stringify([{ command: "launch", id: "new", cwd: repo, spec: queued, args: [], registeredAt: 1 }]))
+    }
+    await ok(["--apply"])
+    assert.ok(existsSync(edited) && existsSync(queued))
+  })
+
+  const row = `${"a".repeat(40)}\trefs/heads/main\n`
+  for (const [name, env] of Object.entries({
+    "원격 브랜치 없음": { FAKE_LS_REMOTE_CODE: "2" },
+    "인증 실패": { FAKE_LS_REMOTE_CODE: "128" },
+    "출력 한도 초과": { FAKE_LS_REMOTE_CODE: "1", FAKE_LS_REMOTE_OUT: row },
+    "빈 응답": { FAKE_LS_REMOTE_OUT: "" },
+    "끝이 잘린 줄": { FAKE_LS_REMOTE_OUT: row.slice(0, -1) },
+    "잘못된 참조": { FAKE_LS_REMOTE_OUT: row + row.replace("main", "a..b") },
+    "깨진 줄": { FAKE_LS_REMOTE_OUT: row + "bad\n" },
+  })) {
+    test(`원격 조회에서 지시서를 모두 남긴다 (${name})`, async () => {
+      const files = ["a", "b"].map((name) => make(`.orch/specs/spec-${name}.md`, spec(name, "item-done")))
+      await ok(["--apply"], env)
+      assert.ok(files.every((file) => existsSync(file)))
+      assert.equal(gitCalls.filter((line) => line.startsWith("ls-remote")).length, 1)
+    })
+  }
 
   test("끝난 지시서는 휴지통에 orch 폴더 이름 아래로 옮기고 같은 이름이 있으면 .2 를 붙인다", async () => {
     make(".orch/specs/spec-x.md", spec("feat/x", "item-done") + "first\n")
@@ -658,6 +707,7 @@ describe("handoff-cleanup", () => {
     const target = make(".orch/specs/spec-finished.md", spec("feat/finished", "item-done"))
     const tasks = [{ id: "t1", status: "dispatched", spec: `지시서 ${target} 를 끝까지 읽고 수행한다.` }]
     const r = await ok(["--apply"], { FAKE_TASKS: JSON.stringify(tasks) })
+    assert.ok(!gitCalls.some((line) => line.startsWith("ls-remote")))
     assert.match(r.stderr, /지시서를 남긴다 .*spec-finished\.md: 살아 있는 dispatch 가 쓴다/)
     assert.equal(existsSync(target), true)
   })
