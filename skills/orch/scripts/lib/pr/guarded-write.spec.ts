@@ -581,3 +581,35 @@ test("저장소를 지정해도 로그인 호스트와 원격 주소를 확인�
     if (previous !== undefined) process.env.GH_HOST = previous
   }
 })
+
+for (const enabled of [true, false])
+  test(enabled ? "비공개 범위에서도 단건과 묶음은 보호 주소를 알리고 쓰지 않는다" : "비공개 범위를 확인할 수 없으면 단건과 묶음 모두 머지 요청을 보내지 않는다", async (t) => {
+    const { w, run, logs } = world(t)
+    const read = w.github.state.protection!
+    w.github.state.protection = (repo, q) => {
+      if (q.kind === "source") return { full_name: repo.slug, node_id: "root", fork: false, private: true, visibility: "private", forks_count: 0 }
+      const repository = { id: "root", nameWithOwner: repo.slug }
+      if (q.kind === "forks") return { data: { repository: { ...repository, forks: page([]) } } }
+      if (enabled && (q.kind === "branch" || (q.kind === "labels" && q.numbers.includes(9)))) {
+        const item = {
+          ...w.pr(1),
+          number: 9,
+          url: "https://github.com/owner/repo/pull/9",
+          headRefName: q.kind === "branch" ? q.name : branch,
+          headRepository: { nameWithOwner: repo.slug },
+          labels: page([label]),
+        }
+        branch = item.headRefName
+        return { data: { repository: { ...repository, pullRequests: page([item]), p9: item } } }
+      }
+      return read(repo, q)
+    }
+    let branch = "main"
+    const expected = enabled ? /pull\/9 보호 켜짐/ : /전체 포크/
+    assert.throws(() => run(() => callMerge("1", "merge", String(w.pr(1).headRefOid))), expected)
+    logs.length = 0
+    const result = await w.run("--batch", "1", "2")
+    assert.equal(w.calls("pulls.merge").length, 0, result.text)
+    assert.equal(w.opened.length, 0, result.text)
+    assert.match(logs.join(" ") + result.text, expected)
+  })
