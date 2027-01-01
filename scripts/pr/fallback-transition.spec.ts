@@ -13,7 +13,7 @@ function fixture(x = confirmed()) {
   const read = () => source
   const refresh = () => gate.finish(gate.begin(x.scope.head), read)!
   const check = refresh()
-  const member = { gate, read, check, snapshot: () => ({ s: source.s, history: source.history, draft: source.draft, rules: source.rules() }) }
+  const member = { gate, read, check, source }
   const calls: string[][] = []
   const run = (route: (typeof routes)[number]) => runIfReady(route, [member], (heads) => calls.push(heads))
   return { ...source, source, refresh, member, calls, run, e: x.s.input.evidence }
@@ -291,4 +291,17 @@ test("요청 번호 연결 전에도 저장소 장애나 기록 유실이면 대
     x.s.storage = storage
     assert.equal(fixture(x).member.check.status, "failure")
   }
+})
+
+test("마지막 필수 목록 조회가 앞 PR의 스레드를 열면 묶음 전체의 원본을 대조해 머지를 막는다", () => {
+  const a = fixture(),
+    b = fixture(confirmed(2))
+  let reads = 0
+  b.source.rules = () => {
+    if (++reads === 3) a.e.unresolvedThreads++
+    return proof
+  }
+  runIfReady("batch", [a.member, b.member], (heads) => a.calls.push(heads))
+  assert.equal(a.e.unresolvedThreads, 1)
+  assert.deepEqual(a.calls, [])
 })

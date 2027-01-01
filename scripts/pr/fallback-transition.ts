@@ -95,15 +95,21 @@ export class CompletionCheck {
   }
 }
 
-type Member = { gate: CompletionCheck; check: Check; read: Read; snapshot: () => unknown }
+type Member = { gate: CompletionCheck; check: Check; read: Read; source: Source }
+
+// 모든 조회가 끝난 뒤에는 콜백 없이 같은 시점의 메모리 원본 전체를 복사한다.
+function batchSnapshot(members: Member[]) {
+  const rules = members.map(({ source }) => source.rules())
+  return structuredClone({ rules, rows: members.map(({ source: { s, history, draft } }) => ({ s, history, draft })) })
+}
 
 export function runIfReady(route: Route, members: Member[], send: (heads: string[]) => void) {
   if (!members.length || (route !== "batch" && members.length !== 1)) return
   // 합성 원본을 동기적으로 대조한다. 알림 누락으로 검사 세대가 그대로여도 변경을 감지한다.
   try {
-    const before = route === "batch" ? members.map((m) => structuredClone(m.snapshot())) : null
+    const before = route === "batch" ? batchSnapshot(members) : null
     if (!members.every((m) => m.gate.allows(route, m.check, m.read))) return
-    if (before && !members.every((m, i) => isDeepStrictEqual(before[i], m.snapshot()))) return
+    if (before && !isDeepStrictEqual(before, batchSnapshot(members))) return
     if (!members.every((m) => m.gate.current(m.check))) return
   } catch {
     return
