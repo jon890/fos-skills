@@ -369,7 +369,7 @@ if (parentPort && workerData?.action) {
   }
 }
 
-if (parentPort && !workerData) parentPort.postMessage(runtimeSource())
+if (parentPort && (!workerData || workerData.registration)) parentPort.postMessage(runtimeSource(undefined, workerData?.hint))
 if (parentPort && workerData?.panel) {
   try {
     parentPort.postMessage({ ok: true, data: await withRun(panelRunner(runProcess), () => collectPanel(workerData.target, workerData.part)) })

@@ -1,3 +1,5 @@
+import { linkedWorktree, repoGit } from "../../../tests/helpers/repo-git.ts"
+import { withRun } from "../proc.ts"
 import assert from "node:assert/strict"
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -242,4 +244,64 @@ test("다른 저장소와 검사를 공유해도 각자 고른 자료와 부분 
   }
   const failure = { ok: false, kind: "unavailable" }
   assert.deepEqual(await Promise.all([api.query(first, fail), api.query(second, fail)]), [failure, failure])
+})
+
+test("직접 등록한 선택만 앞뒤로 검사하고 다른 선택과 별칭, 등록 변경은 새로 확인한다", async (t) => {
+  const { a, b } = fixture(t)
+  const alias = join(a, "alias")
+  linkedWorktree(a, alias)
+  let paths = [a, b]
+  const checked: string[] = []
+  const runner = repoGit((args) => {
+    const result = args.includes("repo") ? { repos: [{ kind: "folder", path: b }, ...paths.map((path) => ({ path }))] } : args.includes("run-list") ? { runs: [] } : { terminals: [] }
+    return { code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: "", timedOut: false }
+  })
+  const api = runtimeRepos(async (_, hint) =>
+    withRun(
+      (args, opts) => {
+        if (args.includes("--show-toplevel")) checked.push(args[2])
+        return runner(args, opts)
+      },
+      () => runtimeSource(undefined, hint),
+    ),
+  )
+  const [first, second] = (await choices(api)).map(({ key, version }) => ({ key, version }))
+  const read = async (target: { root: string }) => target.root
+  checked.length = 0
+  assert.deepEqual(await api.query(first, read), { ok: true, data: a })
+  assert.deepEqual(checked, [a, a])
+  assert.deepEqual(await api.query(second, read), { ok: true, data: b })
+  assert.deepEqual(checked, [a, a, b, b])
+  checked.length = 0
+  assert.deepEqual(await Promise.all([api.query(first, read), api.query(second, read)]), [
+    { ok: true, data: a },
+    { ok: true, data: b },
+  ])
+  assert.deepEqual(checked, [a, b, a, b])
+  const board = join(a, ".orch/board.json")
+  writeFileSync(board, '{"items":[]}')
+  assert.deepEqual(
+    await api.query(first, async () => {
+      symlinkSync(board, join(a, ".orch/state/approvals.json"))
+      return "권한이 사라진 정보"
+    }),
+    { ok: false, kind: "denied" },
+  )
+  rmSync(join(a, ".orch/state/approvals.json"))
+  assert.deepEqual(await api.query(first, async () => assert.fail()), { ok: false, kind: "changed" })
+  first.version = (await choices(api))[0].version
+  paths = [alias, b]
+  checked.length = 0
+  assert.deepEqual(await api.query(first, read), { ok: true, data: a })
+  assert.deepEqual(checked, [alias, b, alias, b])
+  paths = [a, b]
+  assert.deepEqual(
+    await api.query(first, async () => {
+      paths = [b]
+      return "이전 정보"
+    }),
+    { ok: false, kind: "missing" },
+  )
+  paths = [a, b]
+  assert.deepEqual(await api.query(first, async () => assert.fail()), { ok: false, kind: "missing" })
 })

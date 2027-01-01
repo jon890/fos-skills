@@ -257,3 +257,34 @@ test("최근 메시지 한도에 닿아도 원문과 반장이 확인된 질문�
     assert.equal(unknown.attention[0].card, undefined)
   }
 })
+
+test("워커 소속 확인 중 오류가 나면 작업과 질문에 모두 부분 실패를 남긴다", async (t) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "panel-worker-")))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const tree = join(root, "worker")
+  linkedWorktree(root, tree)
+  mkdirSync(join(root, ".orch/state"), { recursive: true })
+  writeFileSync(join(root, ".orch/board.json"), '{"items":[{"id":"work","title":"신청","status":"doing"}]}')
+  let checked = false
+  const runner = repoGit((args) => ({
+    code: 0,
+    stderr: "",
+    timedOut: false,
+    stdout: args.includes("worker-list") ? JSON.stringify({ workers: [{ dispatchStatus: "running", resource: { worktreeId: "repo::" + tree } }] }) : "",
+  }))
+  const view = await withRun(
+    (args, opts) => {
+      if (args[0] === "git" && args[2] === tree) {
+        checked = true
+        throw new Error("소속 조회 중단")
+      }
+      return runner(args, opts)
+    },
+    () => panelView({ root, runs: ["run_a"] }, Date.now(), { enabled: false, running: false, prs: {}, error: null }),
+  )
+  assert.ok(checked)
+  assert.ok(view.sources.작업)
+  assert.ok(view.sources.질문)
+  assert.equal(view.history[0].title, "신청")
+  assert.deepEqual(view.attention, [])
+})

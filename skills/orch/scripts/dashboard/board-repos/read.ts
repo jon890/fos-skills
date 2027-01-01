@@ -9,7 +9,7 @@ import { judgeMain } from "../../core/main-coordinator.ts"
 import type { TerminalFact } from "../../core/main-coordinator.ts"
 import { readRunEntries } from "../../lib/coordinator/loop.ts"
 import type { RunRead } from "../../lib/coordinator/loop.ts"
-import { registeredCheckoutRows, runCoordinators, terminalFacts } from "../../lib/coordinator/main-coordinator.ts"
+import { type CheckoutHint, registeredCheckoutRows, runCoordinators, terminalFacts } from "../../lib/coordinator/main-coordinator.ts"
 import { givenRoot } from "../../lib/paths.ts"
 
 const COMMAND_TIMEOUT_MS = 10_000
@@ -17,7 +17,7 @@ const COMMAND_TIMEOUT_MS = 10_000
 export type CheckoutLabel = { root: string; label: string }
 
 export type OpenMainDeps = {
-  checkouts(): { ok: true; repos: CheckoutLabel[] } | { ok: false }
+  checkouts(): { ok: true; repos: CheckoutLabel[]; selected?: true } | { ok: false }
   coordinators(): Map<string, string> | string
   terminals(): Map<string, TerminalFact> | string
   runs(root: string): RunRead
@@ -25,7 +25,7 @@ export type OpenMainDeps = {
 
 export type OpenMain = { root: string; label: string; runs: string[] }
 
-export type OpenMainRead = { ok: true; repos: OpenMain[] } | { ok: false }
+export type OpenMainRead = { ok: true; repos: OpenMain[]; selected?: true } | { ok: false }
 
 export function readOpenMains(deps: OpenMainDeps = liveDeps()): OpenMainRead {
   const read = readRegisteredMains(deps)
@@ -49,7 +49,7 @@ export function readRegisteredMains(deps: OpenMainDeps = liveDeps()): OpenMainRe
     const verdict = judgeMain(read.entries, coordinators, terminals)
     repos.push({ root: row.root, label: row.label, runs: verdict.kind === "main" ? [...verdict.alive] : [] })
   }
-  return { ok: true, repos }
+  return { ok: true, repos, ...(checkouts.selected ? { selected: true as const } : {}) }
 }
 
 // 프로세스의 ORCH_DIR 은 그 프로세스가 띄운 저장소의 설정이다.
@@ -68,11 +68,10 @@ export function openMainRuns(root: string): RunRead {
   return readRunEntries(root, ownRegistrationDir(root))
 }
 
-function liveDeps(): OpenMainDeps {
+export function liveDeps(hint?: CheckoutHint): OpenMainDeps {
   return {
     checkouts() {
-      const got = registeredCheckoutRows()
-      return got.ok ? { ok: true, repos: got.repos } : { ok: false }
+      return registeredCheckoutRows(hint)
     },
     coordinators: () => runCoordinators(COMMAND_TIMEOUT_MS),
     terminals: () => terminalFacts(COMMAND_TIMEOUT_MS),

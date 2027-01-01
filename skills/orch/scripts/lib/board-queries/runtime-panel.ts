@@ -51,7 +51,7 @@ export function panelReader(repos: ReturnType<typeof runtimeRepos>, read: Read) 
 
 export function installedPanel(notify: (panel: string) => void, post: (panel: string, proof: Proof) => void) {
   const thread = new URL("./runtime-thread.mjs", import.meta.url)
-  const repos = runtimeRepos(async (signal) => (await runOffThread(thread, 15000, { env: environment(process.cwd()), signal })) as RuntimeSource)
+  const repos = runtimeRepos(async (signal, hint) => (await runOffThread(thread, 15000, { env: environment(process.cwd()), signal, workerData: { registration: true, hint } })) as RuntimeSource)
   const read = panelReader(repos, async (target, part, signal) => {
     const reply = (await runOffThread(thread, 24000, { env: environment(target.root), signal, workerData: { panel: true, target, part } })) as Awaited<ReturnType<Read>>
     return reply.ok || reply.kind === "denied" ? reply : unavailable
