@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from "node:async_hooks"
+import { isDeepStrictEqual } from "node:util"
 import { isObject } from "../../core/json.ts"
 import { decideBranch, protectedPr, reviewOnlyLabel, sameBranch, sameRepo, unknownProtection } from "../../core/review-only.ts"
 import type { Branch, Candidate, Findings, Protection, Pull, Repository, Target } from "../../core/review-only.ts"
@@ -81,6 +83,14 @@ function failure(detail: string) {
 
 type Report = (error: unknown) => void
 
+// 쓰기 검사 안에서만 페이지별 조회 주체와 저장소의 관계를 대조한다.
+export type Scope = { viewer: unknown; id: unknown; permission: unknown; fork: unknown; parent: unknown }
+const observation = new AsyncLocalStorage<(repo: Repository, scope: Scope) => void>()
+
+export function observeScope(observe: (repo: Repository, scope: Scope) => void, work: () => void) {
+  observation.run(observe, work)
+}
+
 function read(cwd: string, repo: Repo, q: ProtectionQuery, partial?: Report): Row {
   check(valid(repo))
   const got = github().pulls.protection(repo, q, cwd)
@@ -100,7 +110,15 @@ function read(cwd: string, repo: Repo, q: ProtectionQuery, partial?: Report): Ro
     if (!partial) throw error
     partial(error)
   }
-  const result = object(object(raw.data).repository)
+  const data = object(raw.data)
+  const result = object(data.repository)
+  observation.getStore()?.(repo, {
+    viewer: isObject(data.viewer) ? data.viewer.id : undefined,
+    id: result.id,
+    permission: result.viewerPermission,
+    fork: result.isFork,
+    parent: isObject(result.parent) ? result.parent.id : result.parent,
+  })
   string(result.id)
   check(string(result.nameWithOwner).toLowerCase() === repo.slug.toLowerCase() && (!repo.id || result.id === repo.id))
   return result
@@ -156,11 +174,23 @@ function pull(repo: Repository, row: Row) {
   return { host: repo.host, slug: repo.slug, number: n, url: string(row.url), oid }
 }
 
-function candidate(repo: Repository, row: Row): Candidate {
+function candidate(repo: Repo, row: Row): Candidate {
   const state = string(row.state)
   const head = { host: repo.host, slug: string(object(row.headRepository).nameWithOwner), ref: "refs/heads/" + string(row.headRefName) }
   check(valid(head) && validBranch(string(row.headRefName)) && PR_STATES.has(state))
-  return { ...pull(repo, row), state, head, labels: null }
+  const headId = object(row.headRepository).id
+  const refs =
+    typeof headId === "string" &&
+    headId &&
+    repo.id &&
+    typeof row.baseRefName === "string" &&
+    validBranch(row.baseRefName) &&
+    typeof row.baseRefOid === "string" &&
+    /^[a-f0-9]{40}$/.test(row.baseRefOid) &&
+    typeof row.isDraft === "boolean"
+      ? { headId, baseId: repo.id, base: row.baseRefName, baseOid: row.baseRefOid, draft: row.isDraft }
+      : undefined
+  return { ...pull(repo, row), state, head, labels: null, refs }
 }
 
 function labels(cwd: string, repo: Repo, pr: Candidate, first: Row): string[] {
@@ -175,7 +205,7 @@ function labels(cwd: string, repo: Repo, pr: Candidate, first: Row): string[] {
       const current = candidate(repo, node)
       check(current.number === pr.number && sameBranch(current.head, pr.head) && current.oid === pr.oid)
       // 상태 변경은 해제 근거를 무효로 하지만 같은 커밋의 보호는 유지한다.
-      if (current.state !== pr.state) missing(new LookupFailure("PR 상태가 바뀌었다. PR과 라벨을 다시 확인한다"))
+      if (current.state !== pr.state || !isDeepStrictEqual(current.refs, pr.refs)) missing(new LookupFailure("PR 상태가 바뀌었다. PR과 라벨을 다시 확인한다"))
       return node.labels
     },
     (row) => string(row.name).toLowerCase(),
@@ -197,7 +227,7 @@ function byNumber(cwd: string, repo: Repo, number: number) {
       error = e
     })
     const row = object(result[`p${number}`])
-    const current = candidate(repo, row)
+    const current = candidate({ ...repo, id: string(result.id) }, row)
     check(current.number === number)
     current.labels = labels(cwd, { ...repo, id: string(result.id) }, current, row)
     if (error && !current.labels.some(reviewOnlyLabel)) throw error
@@ -207,9 +237,11 @@ function byNumber(cwd: string, repo: Repo, number: number) {
   }
 }
 
-export function lookupPr(cwd: string, pr: Pull, expected?: Branch, match?: { oid: string; openOnly?: boolean }): Protection {
+export function lookupPr(cwd: string, pr: Pull, expected?: Branch, match?: { oid: string; openOnly?: boolean }, observe?: (row: Candidate) => void): Protection {
   try {
     const current = byNumber(cwd, pr, pr.number)
+    observe?.(current)
+    if (observe && current.labels?.some(reviewOnlyLabel)) return protectedPr(current)
     check((!expected || sameBranch(current.head, expected)) && (!match || (current.oid === match.oid && (!match.openOnly || current.state === "OPEN"))))
     return protectedPr(current)
   } catch (error) {
@@ -367,11 +399,13 @@ function scanLabels(cwd: string, repo: Repo, head: Branch, matches: Candidate[],
   }
 }
 
-export function lookupBranch(cwd: string, target: Target) {
+export function lookupBranch(cwd: string, target: Target, observe?: (repos: Repo[], rows: Candidate[]) => void) {
   const facts: Findings = { rows: [] }
   try {
     check(valid(target.head) && /^refs\/heads\/.+/.test(target.head.ref) && validBranch(target.head.ref.slice(11)) && (target.number === undefined || (target.base && validNumber(target.number))))
-    for (const repo of network(cwd, target, facts)) scan(cwd, repo, target, facts)
+    const repos = network(cwd, target, facts)
+    for (const repo of repos) scan(cwd, repo, target, facts)
+    observe?.(repos, facts.rows)
   } catch (error) {
     report(facts, "브랜치와 PR 연결")(error)
   }

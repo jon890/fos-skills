@@ -1,7 +1,14 @@
 export type Repository = { host: string; slug: string }
 export type Branch = Repository & { ref: string }
 export type Pull = Repository & { number: number }
-export type Candidate = Pull & { url: string; state: string; head: Branch; oid: string; labels: string[] | null }
+export type Candidate = Pull & {
+  url: string
+  state: string
+  head: Branch
+  oid: string
+  labels: string[] | null
+  refs?: { headId: string; baseId: string; base: string; baseOid: string; draft: boolean }
+}
 export type Target = { head: Branch; base?: Repository; number?: number; linked?: boolean }
 export type Protection = { status: "켜짐" | "꺼짐" | "확인 불가"; url?: string; reason?: string }
 export type Findings = { rows: Candidate[]; incomplete?: string }

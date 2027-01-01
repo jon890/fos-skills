@@ -1,7 +1,7 @@
 import type { ProtectionQuery, RepoRef } from "./types.ts"
 
 const page = "totalCount pageInfo { hasNextPage endCursor }"
-const pr = "number url state headRefName headRefOid headRepository { nameWithOwner }"
+const pr = "number url state headRefName headRefOid headRepository { id nameWithOwner } baseRefName baseRefOid isDraft"
 
 function selection(query: Exclude<ProtectionQuery, { kind: "source" }>): string {
   const args = query.after ? `first:100, after:${JSON.stringify(query.after)}` : "first:100"
@@ -22,6 +22,6 @@ export function protectionArgs(ref: RepoRef, query: ProtectionQuery, cwd: string
   const args = ["api", "--hostname", ref.host]
   if (query.kind === "source") return { args: [...args, `repos/${ref.slug}`], opts }
   const [owner, name] = ref.slug.split("/")
-  const body = `query { repository(owner:${JSON.stringify(owner)}, name:${JSON.stringify(name)}) { id nameWithOwner ${selection(query)} } }`
+  const body = `query { viewer { id } repository(owner:${JSON.stringify(owner)}, name:${JSON.stringify(name)}) { id nameWithOwner viewerPermission isFork parent { id } ${selection(query)} } }`
   return { args: [...args, "graphql", "-f", `query=${body}`], opts }
 }

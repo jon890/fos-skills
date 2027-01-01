@@ -5,8 +5,8 @@
 
 import { onSend } from "../../lib/pr/guarded-port.ts"
 import { withBatchLock } from "../../lib/queue/batch-store.ts"
-import { localPreflight, protectedRuntime, settled } from "../../lib/pr/guarded-write.ts"
-import { checkGroup, requireKnown } from "../../lib/queue/protection.ts"
+import { localPreflight, protectedRuntime, preflight } from "../../lib/pr/guarded-write.ts"
+import { requireKnown } from "../../lib/queue/protection.ts"
 import type { Batch, BatchEvidence, BatchPull } from "../../core/batches.schema.ts"
 import { actionsIds, currentChecks, failedCheck, judgeChecks } from "../../core/checks.ts"
 import { baseContentTree, checkOutcome, mergedPartners, nextSplit, VERIFY_CHECK, type CheckView, type SplitAction, type SplitFacts } from "../../core/batch-split.ts"
@@ -82,8 +82,7 @@ export async function handleCiFailure(stepContext: StepContext, state: StepState
   } else {
     const batch = readRecord(run.repo, run.id)
     requireKnown(batch.current && batch.phase === "checking")
-    requireKnown(settled({ kind: "rerun", branch: batch.current.branch, number: batch.current.pr ?? undefined, oid: batch.current.head }), "앞 실행 결과를 확인 중이다")
-    checkGroup(run.repo, run.rules.ref, batch, batch.current)
+    preflight({ kind: "rerun", branch: batch.current.branch, number: batch.current.pr ?? undefined, oid: batch.current.head })
   }
   if (action.kind === "split") splitBatch(state, run, action.front, action.back)
   else dropOne(state, run, action)
