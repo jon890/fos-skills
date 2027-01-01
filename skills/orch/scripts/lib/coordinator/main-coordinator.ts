@@ -156,10 +156,12 @@ function listedRepos(): { ok: true; repos: ListedRepo[] } | { ok: false; error: 
 }
 
 // Orca 에 등록된 git 저장소의 주 checkout 실경로. 폴더가 사라졌거나 작업 트리 루트가 아닌 것은 뺀다
-export function registeredCheckouts(): { ok: true; repos: string[] } | { ok: false; error: string } {
+export function registeredCheckouts(strict = false): { ok: true; repos: string[] } | { ok: false; error: string } {
   const listed = listedRepos()
   if (!listed.ok) return listed
-  const paths = listed.repos.filter((row) => row?.kind === undefined || row.kind === "git").flatMap((row) => (typeof row?.path === "string" && row.path ? [repoRootCheckout(row.path)] : []))
+  const gitRepos = listed.repos.filter((row) => row?.kind === undefined || row.kind === "git")
+  const paths = gitRepos.map((row) => (typeof row?.path === "string" && row.path ? repoRootCheckout(row.path) : null))
+  if (strict && paths.includes(null)) return { ok: false, error: "등록 저장소의 경로를 모두 확인하지 못했습니다." }
   return { ok: true, repos: uniqueCheckouts(paths.filter((path) => path !== null)) }
 }
 

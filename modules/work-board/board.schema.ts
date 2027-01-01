@@ -211,6 +211,8 @@ export type Item = Record<string, unknown> & {
   stepAt?: unknown
   // 완료 전환 시각. 단계나 제목을 고쳐도 유지하고 재개할 때 지운다.
   completedAt?: unknown
+  // 완료 상태를 유지하며 설명을 바꾼 경우에만 해당 stepAt을 기록한다.
+  completedEditAt?: unknown
   // 마지막 단계 시각을 옮긴 옛 기록은 실제 만료 처리에 쓰지 않는다.
   completionEstimated?: unknown
   // 마지막 자동 반영 하나(AutoRecord). set 으로 쓰지 못하고 창에 그리지 않는다

@@ -1,10 +1,13 @@
 import assert from "node:assert/strict"
 import type { TestContext } from "node:test"
-import { test } from "../../../tests/helpers/repo-path-test.ts"
+import { test as repoTest } from "../../../tests/helpers/repo-path-test.ts"
 import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { tmpdir } from "node:os"
 import { expireBoardHistory, transact, type Item } from "../../../../../modules/work-board/store.ts"
+import { currentRunner, withRun } from "../proc.ts"
+import { boardKey } from "../advance/step-ready.ts"
+import { FOLDER_MARK } from "../work-folder.ts"
 import { withGitTop } from "../../../../../modules/work-board/path.ts"
 import { applyAdd, emptyFile } from "../../core/approvals.ts"
 import { newRecord } from "../coordinator/requests.ts"
@@ -16,12 +19,34 @@ const stamp = "2027-01-01T13:22:11.789+09:00"
 const due = Date.parse(stamp) + 86400000
 const card = (id: string, fields: Record<string, unknown> = {}): Item => ({ id, title: "완료 카드", status: "done", completedAt: stamp, ...fields })
 
-function fixture(t: TestContext) {
+const registered = new WeakMap<TestContext, string[]>()
+
+function test(name: string, body: (t: TestContext) => void) {
+  return repoTest(name, (t) => {
+    const fallback = currentRunner()
+    const roots: string[] = []
+    registered.set(t, roots)
+    return withRun(
+      (args, opts) =>
+        args[1] === "repo" && args[2] === "list"
+          ? { code: 0, stdout: JSON.stringify({ ok: true, result: { repos: roots.map((path) => ({ path, kind: "git" })) } }), stderr: "", timedOut: false }
+          : fallback(args, opts),
+      () => body(t),
+    )
+  })
+}
+
+function fixture(t: TestContext, folder = ".orch") {
   const repo = realpathSync(mkdtempSync(join(tmpdir(), "board-keep-")))
   t.after(() => rmSync(repo, { recursive: true, force: true }))
   mkdirSync(join(repo, ".git"))
-  mkdirSync(join(repo, ".orch"))
-  const file = join(repo, ".orch", "board.json")
+  registered.get(t)!.push(repo)
+  mkdirSync(join(repo, folder))
+  if (folder === ".foreman") {
+    mkdirSync(dirname(join(repo, folder, FOLDER_MARK)), { recursive: true })
+    writeFileSync(join(repo, folder, FOLDER_MARK), "{}")
+  }
+  const file = join(repo, folder, "board.json")
   const backup = file + ".bak"
   const put = (items: Item[], target = file) => writeFileSync(target, JSON.stringify({ items, untouched: { label: "남김" } }))
   const ids = (target = file) => JSON.parse(readFileSync(target, "utf8")).items.map((item: Item) => item.id)
@@ -271,4 +296,50 @@ test("예전 번호로 접수한 미응답 요청은 보드에만 남은 완료 
   put([card("옛 요청"), card("만료")])
   expire()
   assert.deepEqual(ids(), ["옛 요청"])
+})
+
+test("공유 보드 소유자는 다른 참여 저장소의 옛 미응답 요청까지 보호한다", (t) => {
+  const owner = fixture(t)
+  const { repo } = fixture(t)
+  writeFileSync(join(repo, ".orch", "config.json"), JSON.stringify({ finish: { board: owner.file } }))
+  const record = newRecord({ repo, number: 1, title: "질문", body: "선택", from: { repo, run: null }, toRun: "R", now: stamp })
+  record.board.to = "legacy"
+  saveText(stateFile(repo, "requests", "R1.json"), JSON.stringify(record))
+  owner.put([card("legacy"), card("만료")])
+  owner.expire()
+  assert.deepEqual(owner.ids(), ["legacy"])
+})
+test("등록 저장소가 사라지면 공유 범위를 확인할 수 없어 정리를 멈춘다", (t) => {
+  const { repo, put, ids, expire } = fixture(t)
+  registered.get(t)!.push(join(repo, "없음"))
+  put([card("보호")])
+  assert.throws(() => expire())
+  assert.deepEqual(ids(), ["보호"])
+})
+test("대상이 사라진 요청 폴더 링크는 빈 요청 목록으로 보지 않는다", (t) => {
+  const { repo, put, ids, expire } = fixture(t)
+  stateFile(repo, "requests").read((dir) => {
+    mkdirSync(dirname(dir), { recursive: true })
+    symlinkSync(join(repo, "없는 폴더"), dir)
+  })
+  put([card("보호")])
+  assert.throws(() => expire())
+  assert.deepEqual(ids(), ["보호"])
+})
+test("옮긴 작업 폴더의 단계 확인은 연결한 카드만 보호한다", (t) => {
+  const { repo, file, put, ids, expire } = fixture(t, ".foreman")
+  put([card("확인"), card("만료")])
+  saveText(stateFile(repo, "board-checks.json"), JSON.stringify({ checks: { [boardKey(file) + "#확인#" + stamp]: {} } }))
+  expire()
+  assert.deepEqual(ids(), ["확인"])
+})
+test("완료 뒤 설명을 고쳐도 원래 기한에 정리하고 시각이 모순된 옛 자료는 남긴다", (t) => {
+  const { file, put, ids, expire } = fixture(t)
+  const edited = new Date(Date.parse(stamp) + 3600000)
+  put([card("완료", { stepAt: stamp, details: [{ text: "1. 처리", done: true }] }), card("모순", { stepAt: edited.toISOString() })])
+  const result = transact(file, () => [{ kind: "detail-edit", id: "완료", number: 1, text: "1. 처리 설명" }], { now: () => edited })
+  assert.ok(result.ok && result.saved, JSON.stringify(result))
+  assert.equal(expire(due - 1), due)
+  expire()
+  assert.deepEqual(ids(), ["모순"])
 })

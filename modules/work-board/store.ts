@@ -153,7 +153,10 @@ function once(file: string, lock: Lock, plan: PurePlan, recompute: boolean, now:
   for (const item of board.items) {
     if (finished.has(item) && typeof finished.get(item) === "string") item.completedAt = finished.get(item)
     stampCompletion(item, finished.has(item), savedAt.toISOString())
-    if (before.get(item) !== stepKey(item)) item.stepAt = stamp
+    if (before.get(item) !== stepKey(item)) {
+      if (finished.has(item) && item.status === "done" && consistentStep(item)) item.completedEditAt = stamp
+      item.stepAt = stamp
+    }
   }
   const backup = outcomes.some((one) => backsUp(one.op, one.value))
   if (recompute && (hashOf(bytesOf(file)) !== hash || !lock.held())) return AGAIN
@@ -205,7 +208,7 @@ export function saveBoard(path: string, board: unknown, lock: { held(): boolean 
 type Keep = ReadonlySet<string>
 type RetentionGuard = () => Keep
 type RetentionResult = { removed: number; backup: number; next: number | null }
-const plainFields = new Set(["id", "title", "status", "createdAt", "stepAt", "completedAt", "details", "next", "priority", "progress"])
+const plainFields = new Set(["id", "title", "status", "createdAt", "stepAt", "completedAt", "completedEditAt", "details", "next", "priority", "progress"])
 
 function instant(value: unknown): number {
   if (typeof value !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?(?:Z|[+-]\d\d:\d\d)$/.test(value)) return NaN
@@ -214,12 +217,19 @@ function instant(value: unknown): number {
   return Number.isFinite(time) && new Date(day).toISOString().slice(0, 10) === day ? time : NaN
 }
 
+function consistentStep(row: Item) {
+  const end = instant(row.completedAt)
+  if (!Number.isFinite(end)) return false
+  if (row.completedEditAt !== undefined) return row.completedEditAt === row.stepAt && Number.isFinite(instant(row.stepAt))
+  return row.stepAt === undefined || instant(row.stepAt) <= end
+}
+
 function boardOnly(row: Item) {
   if (/^(?:req-|review-pr-|cloud-|followup-|dispatch-|worker-)/.test(row.id)) return false
   const end = instant(row.completedAt)
   if (!Number.isFinite(end) || typeof row.title !== "string" || !row.title.trim()) return false
   if (row.createdAt !== undefined && !(instant(row.createdAt) <= end)) return false
-  if (row.stepAt !== undefined && !(instant(row.stepAt) <= end)) return false
+  if (!consistentStep(row)) return false
   if (Object.keys(row).some((key) => !plainFields.has(key))) return false
   if (row.priority !== undefined && !Number.isSafeInteger(row.priority)) return false
   if (row.progress !== undefined && (typeof row.progress !== "string" || !/^([1-9]\d*)\/\1$/.test(row.progress))) return false

@@ -4,6 +4,7 @@ import type { Item } from "./board.schema.ts"
 export function stampCompletion(item: Item, previouslyDone: boolean, stamp: string) {
   if (item.status !== "done" || !previouslyDone) {
     delete item.completionEstimated
+    delete item.completedEditAt
     if (item.status === "done") item.completedAt = stamp
     else delete item.completedAt
   } else if (item.completedAt === undefined && typeof item.stepAt === "string") {

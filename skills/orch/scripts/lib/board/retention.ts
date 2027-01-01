@@ -1,9 +1,14 @@
 // 완료된 보드 사본만 만료한다. 기록에 의존하는 쪽을 하나라도 확인하지 못하면 다음 점검으로 미룬다.
-import { lstatSync, realpathSync } from "node:fs"
+import { lstatSync, realpathSync, readdirSync } from "node:fs"
+import { join, dirname } from "node:path"
 import { boardRootOf } from "../../../../../modules/work-board/path.ts"
 import { expireBoardHistory } from "../../../../../modules/work-board/store.ts"
 import { BOARD_ITEM_ID } from "../../core/test-times.ts"
 import { parseFile } from "../../core/approvals.schema.ts"
+import { loadConfig } from "../config.ts"
+import { registeredCheckouts } from "../coordinator/main-coordinator.ts"
+import { boardKey } from "../advance/step-ready.ts"
+import { cloudRecords } from "../cloud/records.ts"
 import { deliveryRecords } from "../coordinator/requests.ts"
 import { readRecords } from "../distribution/handoff-records.ts"
 import { savedText } from "../fs.ts"
@@ -46,6 +51,19 @@ function protection(repo: string, file: string) {
   for (const group of tidy.proposals) group.ids.forEach(add)
   for (const ids of tidy.declined) ids.forEach(add)
   Object.keys(tidy.reopened).forEach(add)
+  stateFile(repo, "requests").read((dir) => {
+    for (let current = dir; current !== repo; current = dirname(current)) {
+      const stat = lstatSync(current, { throwIfNoEntry: false })
+      if (dirname(current) === current || (stat && !stat.isDirectory())) throw new Error("요청 폴더를 확인하지 못했습니다.")
+    }
+    if (!lstatSync(dir, { throwIfNoEntry: false })) return
+    for (const name of readdirSync(dir)) {
+      if (!/^(R\d+|closed)\.json$/.test(name)) continue
+      const stat = lstatSync(join(dir, name))
+      if (!stat.isFile() || stat.nlink !== 1) throw new Error("요청 원본을 확인하지 못했습니다.")
+    }
+  })
+  for (const row of cloudRecords(repo)) if (row.item !== null) add(row.item)
   // 옛 요청은 지금의 req- 접두사가 없는 항목 번호를 쓸 수 있다.
   for (const { board } of deliveryRecords(repo)) {
     add(board.to)
@@ -68,11 +86,12 @@ function protection(repo: string, file: string) {
     for (const key of ["prs", "since"]) if (entries[key] !== undefined) Object.keys(object(entries[key])).forEach(add)
   }
   const checks = text("board-checks.json")
+  const prefix = boardKey(file) + "#"
   if (checks !== null)
     for (const key of Object.keys(object(object(JSON.parse(checks)).checks))) {
       const split = key.lastIndexOf("#")
-      if (!key.startsWith(file + "#") || split <= file.length + 1) throw new Error("단계 확인의 원본을 찾지 못했습니다.")
-      add(key.slice(file.length + 1, split))
+      if (!key.startsWith(prefix) || split <= prefix.length) throw new Error("단계 확인의 원본을 찾지 못했습니다.")
+      add(key.slice(prefix.length, split))
     }
   return keep
 }
@@ -84,7 +103,16 @@ export function expireLocalHistory(repo: string, now: number, owned: () => boole
   if (boardRootOf(file) !== repo || orchDir(repo) !== orchDir(repo, "") || !lstatSync(file, { throwIfNoEntry: false })) return null
   if (realpathSync(repo) !== repo || realpathSync(file) !== file) throw new Error("보드 경로를 확인하지 못했습니다.")
   return expireBoardHistory(file, now, () => {
-    const keep = protection(repo, file)
+    const listed = registeredCheckouts(true)
+    if (!listed.ok || !listed.repos.includes(repo)) throw new Error("보드를 공유하는 저장소를 확인하지 못했습니다.")
+    const keep = new Set<string>()
+    for (const root of listed.repos) {
+      if (orchDir(root) !== orchDir(root, "")) throw new Error("저장소의 작업 폴더를 확인하지 못했습니다.")
+      if (root !== repo && !loadConfig(root).finish?.board) continue
+      const peer = boardPath(root)
+      if (peer !== file && (!lstatSync(peer, { throwIfNoEntry: false }) || realpathSync(peer) !== file)) continue
+      for (const id of protection(root, file)) keep.add(id)
+    }
     if (!owned() || boardPath(repo) !== file) throw new Error("루프 담당이나 보드 위치가 바뀌었습니다.")
     return keep
   }).next
