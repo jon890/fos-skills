@@ -6,6 +6,23 @@
 
 Claude 리뷰가 실패하면 메인 작업반장이 [머지 큐의 리뷰 절차](../../merge/merge-readiness/flow.md#claude-리뷰가-실패했을-때)에 따라 Codex 리뷰를 직접 요청한다. 같은 PR의 최신 커밋에서 같은 범위를 이미 검토했다면 그 결과를 재사용한다. 사용량 소진이 명확할 때만 경고로 구분한다. 기존 필수 검사와 머지 보류 조건은 그대로 적용한다.
 
+### 사용량 소진 때 확인할 기록
+
+현재 커밋에서 Claude 리뷰가 한도에 걸리거나 앞 커밋의 한도가 이어지면 준비 단계나 다른 리뷰 체크의 성공만으로는 통과할 수 없다. 머지 전 검사는 다음 중 하나를 확인한다.
+
+- 공식 Codex 앱이 지금 HEAD에 제출한 리뷰 또는 해당 커밋을 표시한 지적 없는 검토 완료 영수증
+- 메인 작업반장이 직접 맡긴 Codex 검토의 제출 리뷰와 메인의 확인 기록
+
+직접 맡긴 경우 쓰기 권한이 있는 계정으로 현재 HEAD에 COMMENT 리뷰를 제출한다. [리뷰 지시서](../../../../skills/orch/templates/spec-review.md)의 등급표와 별도 줄 `Codex 독립 리뷰`를 넣는다. 메인은 실제 검토 범위와 결과를 확인하고 아래 명령으로 제출 건의 커밋과 로그인, 리뷰 ID를 조회해 해당 작업자에게 확인 기록을 보낸다.
+
+```bash
+gh api "repos/$repo/pulls/$pr/reviews" --paginate --jq ".[] | [.commit_id,.user.login,.node_id]"
+orca orchestration send --from "$main" --run "$run" --to "dispatch:$dispatch" --type status --subject "독립 검토 확인" \
+  --body "Codex 독립 리뷰 완료 https://github.com/$repo/pull/$pr $head $login $review_id"
+```
+
+현재 메인 Run의 최근 메시지에서 발신자와 본문이 일치하지 않거나 조회할 수 없으면 보류한다. 일반 댓글, PR 본문, 사용량 안내와 앞 커밋 리뷰는 인정하지 않는다. 자동 요청은 보내지 않는다. 머지할 때는 기존 확인 댓글, 필수 검사와 미해결 지적 조건도 충족해야 한다.
+
 ## 이전 자동화 명세 기록
 
 아래 목표부터 문서 끝까지는 [합성 검증에 쓴 설계](design.md)의 근거다. 별도 자동화 구축은 중단했다. 아래 전환 절차와 새 검사를 기존 PR에 요구하지 않는다.
