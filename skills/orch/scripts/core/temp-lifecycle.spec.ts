@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { authorize, requestKey, type TempRequest } from "./temp-lifecycle.ts"
+import { changeUsage, firstUsage, validUsage, usageHold, authorize, requestKey, type TempRequest } from "./temp-lifecycle.ts"
 
 const request: TempRequest = { task: "t", dispatch: "d", session: "s", purpose: "copy", request: "1" }
 const owner = { ...request, instance: "local", recipient: "review", until: "verify-end" }
@@ -16,4 +16,20 @@ test("요청 번호는 작업과 용도 안에서 구분하고 세션 변경으�
   const key = requestKey(request)
   assert.equal(requestKey({ ...request, session: "s2" }), key)
   for (const change of [{ task: "t2" }, { purpose: "home" as const }, { request: "2" }]) assert.notEqual(requestKey({ ...request, ...change }), key)
+})
+
+test("다른 세션의 반납과 끝난 번호의 재사용을 막고 늦은 중복 반납은 새 사용을 유지한다", () => {
+  const initial = firstUsage("one")
+  const release = { key: "first", session: "one", kind: "release" as const }
+  assert.throws(() => changeUsage(initial, { ...release, session: "two" }, true))
+  assert.equal(changeUsage(initial, release, false), initial)
+  const ended = changeUsage(initial, release, true)
+  assert.equal(usageHold(ended), null)
+  assert.throws(() => changeUsage(ended, { ...release, kind: "use" }, false))
+  const again = changeUsage(ended, { ...release, key: "next", kind: "use" }, false)
+  assert.equal(changeUsage(again, release, true), again)
+  assert.ok(usageHold(again))
+  assert.ok(validUsage(again, "one"))
+  assert.ok(!validUsage({ ...again, generation: 1 }, "one"))
+  assert.ok(!validUsage({ ...again, uses: [again.uses[0], again.uses[0]] }, "one"))
 })
