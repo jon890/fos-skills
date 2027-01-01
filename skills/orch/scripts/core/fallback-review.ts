@@ -140,7 +140,10 @@ function codexResult(r: Request, t: ReviewTrust, c: Scope): Decision {
   return { status: "passed", text: "Codex 대체 리뷰 완료" }
 }
 
-function decide(pr: ReviewSubject, t: ReviewTrust, e: ReviewEvidence, required: readonly string[]): Decision {
+type Proof = Decision | { status: "unlinked"; text: string }
+
+// 게시 직후에는 요청이 아직 없을 수 있다. 건너뜀으로 참조한 앞 실행은 완료 근거까지 필요하다.
+function proof(pr: ReviewSubject, t: ReviewTrust, e: ReviewEvidence): Proof {
   const c = e.current
   if (
     e.version !== 1 ||
@@ -173,12 +176,6 @@ function decide(pr: ReviewSubject, t: ReviewTrust, e: ReviewEvidence, required: 
   )
     return block("현재 PR과 검토 범위 또는 신뢰 설정을 확인할 수 없다")
   if (e.blockingFindings !== 0 || e.unresolvedThreads !== 0) return block("차단 지적 또는 미해결 리뷰 스레드가 있다")
-  if (
-    !t.required.length ||
-    ![...t.required, ...required].every((name) => name.trim() && e.requiredChecks.some((row) => row.name === name)) ||
-    !e.requiredChecks.every((row) => row.name.trim() && row.head === c.head && row.conclusion === "SUCCESS")
-  )
-    return block("필수 검사 통과를 확인할 수 없다")
   let skippedRetry = false
   let expected = e.latest
   const seen = new Set<string>()
@@ -215,15 +212,31 @@ function decide(pr: ReviewSubject, t: ReviewTrust, e: ReviewEvidence, required: 
       check.url !== "https://" + t.repository + "/actions/runs/" + a.run + "/attempts/" + a.attempt
     )
       return block("이번 시도의 사용량 소진 증거가 맞지 않는다")
+    if (a === e.attempts[0] && e.request === undefined && pub.requestId === undefined) return { status: "unlinked", text: "게시 기록에 연결된 대체 요청이 없다" }
     if (!e.request || pub.requestId !== e.request.id) return block("게시 기록에 연결된 대체 요청이 없다")
     return codexResult(e.request, t, c)
   }
   return block("참조한 리뷰의 완료 기록이 없다")
 }
 
+export function judgePublishProof(pr: ReviewSubject, trust: ReviewTrust, evidence: ReviewEvidence): Proof {
+  try {
+    return proof(pr, trust, evidence)
+  } catch {
+    return block("리뷰 증거 형식이 올바르지 않다")
+  }
+}
+
 export function judgeFallbackReview(pr: ReviewSubject, trust: ReviewTrust, evidence: ReviewEvidence, required: readonly string[] = []): Decision {
   try {
-    return decide(pr, trust, evidence, required)
+    if (
+      !trust.required.length ||
+      ![...trust.required, ...required].every((name) => name.trim() && evidence.requiredChecks.some((row) => row.name === name)) ||
+      !evidence.requiredChecks.every((row) => row.name.trim() && row.head === evidence.current.head && row.conclusion === "SUCCESS")
+    )
+      return block("필수 검사 통과를 확인할 수 없다")
+    const result = proof(pr, trust, evidence)
+    return result.status === "unlinked" ? block(result.text) : result
   } catch {
     return block("리뷰 증거 형식이 올바르지 않다")
   }

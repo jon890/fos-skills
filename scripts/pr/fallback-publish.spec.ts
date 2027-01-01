@@ -164,3 +164,24 @@ test("신뢰 목록의 앱이나 부분별 지적 배정이 빠졌으면 미발�
   Reflect.deleteProperty(x.plan[0], "threads")
   assert.equal(verifyPublish(x).status, "failed")
 })
+
+test("필수 CI가 진행 중이면 기존 요청 연결은 확인하되 머지는 막는다", () => {
+  const x = sample()
+  x.evidence = evidence()
+  x.evidence.requiredChecks[0].conclusion = "IN_PROGRESS"
+  assert.equal(verifyPublish(x).status, "warning")
+  assert.equal(judgeFallbackReview(x.pr, trust, x.evidence).status, "blocked")
+})
+
+test("건너뜀은 열린 P3를 허용하되 열린 차단 지적과 닫힌 뒤 확인하지 못한 지적은 막는다", () => {
+  const x = normal()
+  skippedRetry(x.evidence)
+  x.executions = []
+  x.plan = []
+  x.threads = [{ id: 7, url: "", path: "a", line: null, resolved: false, body: "🟡 **P3** 권고", replies: [] }]
+  assert.equal(verifyPublish(x).status, "skipped")
+  x.threads[0].body = "🟠 **P2** 오류"
+  assert.equal(verifyPublish(x).status, "failed")
+  x.threads[0].resolved = true
+  assert.equal(verifyPublish(x).status, "failed")
+})
