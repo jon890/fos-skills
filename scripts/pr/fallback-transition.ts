@@ -95,11 +95,20 @@ export class CompletionCheck {
   }
 }
 
-type Member = { gate: CompletionCheck; check: Check; read: Read }
+type Member = { gate: CompletionCheck; check: Check; read: Read; snapshot: () => unknown }
 
 export function runIfReady(route: Route, members: Member[], send: (heads: string[]) => void) {
   if (!members.length || (route !== "batch" && members.length !== 1)) return
-  if (members.every((m) => m.gate.allows(route, m.check, m.read)) && members.every((m) => m.gate.current(m.check))) send(members.map((m) => m.check.head))
+  // 합성 원본을 동기적으로 대조한다. 알림 누락으로 검사 세대가 그대로여도 변경을 감지한다.
+  try {
+    const before = route === "batch" ? members.map((m) => structuredClone(m.snapshot())) : null
+    if (!members.every((m) => m.gate.allows(route, m.check, m.read))) return
+    if (before && !members.every((m, i) => isDeepStrictEqual(before[i], m.snapshot()))) return
+    if (!members.every((m) => m.gate.current(m.check))) return
+  } catch {
+    return
+  }
+  send(members.map((m) => m.check.head))
 }
 
 type Stage = "claude" | "guards" | "dual" | "replacement" | "active" | "restored" | "silent"

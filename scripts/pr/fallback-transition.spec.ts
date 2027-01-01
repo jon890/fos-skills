@@ -13,7 +13,7 @@ function fixture(x = confirmed()) {
   const read = () => source
   const refresh = () => gate.finish(gate.begin(x.scope.head), read)!
   const check = refresh()
-  const member = { gate, read, check }
+  const member = { gate, read, check, snapshot: () => ({ s: source.s, history: source.history, draft: source.draft, rules: source.rules() }) }
   const calls: string[][] = []
   const run = (route: (typeof routes)[number]) => runIfReady(route, [member], (heads) => calls.push(heads))
   return { ...source, source, refresh, member, calls, run, e: x.s.input.evidence }
@@ -273,6 +273,16 @@ test("저장소가 추가한 필수 검사를 직전에 읽어 누락과 조회 
       routes.map(() => [x.scope.head]),
     )
   }
+})
+
+test("재개 알림이 없어 검사 세대가 같아도 뒤쪽 PR 조회 중 앞 스레드가 열리면 묶음을 막는다", () => {
+  const a = fixture(),
+    b = fixture(confirmed(2))
+  b.member.read = () => {
+    a.e.unresolvedThreads++
+    return b.source
+  }
+  runIfReady("batch", [a.member, b.member], () => assert.fail("머지 호출"))
 })
 
 test("요청 번호 연결 전에도 저장소 장애나 기록 유실이면 대기를 끝내고 실패한다", () => {
