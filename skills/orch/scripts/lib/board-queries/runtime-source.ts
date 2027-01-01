@@ -1,8 +1,9 @@
 import { accessSync, constants, realpathSync, statSync } from "node:fs"
 import { join, sep } from "node:path"
-import { parentPort } from "node:worker_threads"
+import { parentPort, workerData } from "node:worker_threads"
 import { checked, Denied } from "../../dashboard/board-data/plan.ts"
-import { readRegisteredMains, type OpenMainDeps } from "../../dashboard/board-repos/read.ts"
+import type { CheckoutHint } from "../coordinator/main-coordinator.ts"
+import { liveDeps, readRegisteredMains, type OpenMainDeps } from "../../dashboard/board-repos/read.ts"
 import { approvalsFile } from "../board/approvals.ts"
 import { approvalRoot, boardOwner, boardPath } from "../board/board-file.ts"
 import { loadConfig } from "../config.ts"
@@ -40,11 +41,12 @@ export function runtimeAccess(root: string) {
 }
 
 // 등록 목록은 남겨 두되 읽을 수 없는 대상에는 경로를 주지 않는다.
-export function runtimeSource(deps?: OpenMainDeps) {
-  const read = readRegisteredMains(deps)
+export function runtimeSource(deps?: OpenMainDeps, hint?: CheckoutHint) {
+  const read = readRegisteredMains(deps ?? liveDeps(hint))
   if (!read.ok) return read
   return {
     ok: true as const,
+    ...(read.selected ? { selected: true as const } : {}),
     repos: read.repos.map((row) => {
       try {
         return { ...row, access: runtimeAccess(row.root) }
@@ -57,4 +59,4 @@ export function runtimeSource(deps?: OpenMainDeps) {
 
 export type RuntimeSource = ReturnType<typeof runtimeSource>
 
-if (parentPort && process.argv[1] === import.meta.filename) parentPort.postMessage(runtimeSource())
+if (parentPort && process.argv[1] === import.meta.filename) parentPort.postMessage(runtimeSource(undefined, workerData?.hint))

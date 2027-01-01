@@ -51,7 +51,7 @@ export function createRepoIndex() {
     }
   }
 
-  function remember(repos: Incoming[]) {
+  function remember(repos: Incoming[], selected = false) {
     const seen = new Set<string>()
     const next = new Map<string, OpenRepo>()
     for (const repo of repos) {
@@ -65,12 +65,15 @@ export function createRepoIndex() {
       const version = previous && previous.key === key && previous.signature === signature ? previous.version : mint()
       next.set(repo.root, { identity, key, version, signature, root: repo.root, label: displayLabel(repo.label, repo.root), runs })
     }
-    for (const [root, row] of open) {
-      if (!next.has(root)) retired.add(row.key)
+    // 한 곳만 확인한 응답은 다른 키를 폐기하지 않는다. 반환값에는 이번에 읽은 행만 넣는다.
+    if (!selected) {
+      for (const [root, row] of open) {
+        if (!next.has(root)) retired.add(row.key)
+      }
+      open.clear()
     }
-    open.clear()
     for (const [root, row] of next) open.set(root, row)
-    const choices = labelAll(next)
+    const choices = selected ? [] : labelAll(next)
     const byKey = new Map<string, { version: string; root: string; runs: string[] }>()
     for (const row of next.values()) byKey.set(row.key, { version: row.version, root: row.root, runs: [...row.runs] })
     return { ok: true as const, choices, byKey }

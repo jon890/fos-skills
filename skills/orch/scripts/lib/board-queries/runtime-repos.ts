@@ -5,36 +5,40 @@ import { createRepoIndex } from "../../dashboard/board-repos/catalog.ts"
 import { runOffThread } from "../../dashboard/board-repos/thread.ts"
 import type { RuntimeSource } from "./runtime-source.ts"
 import type { Choice, SelectionError } from "../../../../../modules/work-board/selection.ts"
+import type { CheckoutHint } from "../coordinator/main-coordinator.ts"
 
-type Source = (signal?: AbortSignal) => Promise<RuntimeSource>
+type Source = (signal?: AbortSignal, hint?: CheckoutHint) => Promise<RuntimeSource>
 export type RuntimeTarget = { scope: string; root: string; runs: string[]; owner: string; board: string }
 type Failure = { ok: false; kind: SelectionError }
 
-async function fresh(signal?: AbortSignal) {
-  return (await runOffThread(new URL("./runtime-source.ts", import.meta.url), 15000, { env: environment(process.cwd()), signal })) as RuntimeSource
+async function fresh(signal?: AbortSignal, hint?: CheckoutHint) {
+  return (await runOffThread(new URL("./runtime-source.ts", import.meta.url), 15000, { env: environment(process.cwd()), signal, workerData: { hint } })) as RuntimeSource
 }
 
 // 한 프로세스에 하나를 둔다. 요청마다 새 스레드에서 등록과 권한을 확인하고 도착 순으로 키를 갱신한다.
 export function runtimeRepos(source: Source = fresh, fixedRoot?: string, binding?: { key: string; version: string; target: RuntimeTarget }) {
   const remember = createRepoIndex()
   const approvalScopes = new Map<string, string>()
+  let roots = new Map<string, string>()
   let tail = Promise.resolve()
 
   // 아직 시작하지 않은 조회끼리만 합친다. 자료 수집이 끝난 뒤에는 반드시 새 검사에 들어간다.
-  let pending: { signals: Set<AbortSignal | undefined>; result: ReturnType<typeof enqueue> } | undefined
+  let pending: { keys: Set<string>; signals: Set<AbortSignal | undefined>; result: ReturnType<typeof enqueue> } | undefined
 
-  function snapshot(signal?: AbortSignal, share = false) {
-    if (share && pending) {
+  function snapshot(signal?: AbortSignal, key?: string) {
+    if (key && pending) {
+      pending.keys.add(key)
       pending.signals.add(signal)
       return pending.result
     }
     const signals = new Set([signal])
-    const result = enqueue(signals)
-    pending = share ? { signals, result } : undefined
+    const keys = new Set(key ? [key] : [])
+    const result = enqueue(signals, keys)
+    pending = key ? { keys, signals, result } : undefined
     return result
   }
 
-  function enqueue(signals: Set<AbortSignal | undefined>) {
+  function enqueue(signals: Set<AbortSignal | undefined>, keys: Set<string>) {
     const next = tail
       .then(async () => {
         if (pending?.signals === signals) pending = undefined
@@ -47,7 +51,9 @@ export function runtimeRepos(source: Source = fresh, fixedRoot?: string, binding
         for (const signal of signals) signal?.addEventListener("abort", cancel)
         let read: RuntimeSource
         try {
-          read = await source(controller.signal)
+          // 경로는 목록에서 발급한 키로만 찾는다. 서로 다른 선택이 함께 기다리면 전체를 검사한다.
+          const root = keys.size === 1 ? roots.get([...keys][0]) : undefined
+          read = await source(controller.signal, root ? { root, roots: [...roots.values()] } : undefined)
         } finally {
           for (const signal of signals) signal?.removeEventListener("abort", cancel)
         }
@@ -63,7 +69,11 @@ export function runtimeRepos(source: Source = fresh, fixedRoot?: string, binding
           const version = same ? binding.version : hash([row.access, row.runs])
           return { choices: [{ key, version, label: row.label }], byKey: new Map([[key, { root: row.root, runs: row.runs, version }]]), access }
         }
-        const { choices, byKey } = remember(read.repos.map((row) => ({ ...row, identity: JSON.stringify(row.access?.identity), scope: JSON.stringify(row.access) })))
+        const { choices, byKey } = remember(
+          read.repos.map((row) => ({ ...row, identity: JSON.stringify(row.access?.identity), scope: JSON.stringify(row.access) })),
+          read.selected,
+        )
+        if (!read.selected) roots = new Map([...byKey].map(([key, row]) => [key, row.root]))
         return { choices, byKey, access }
       })
       .catch(() => null)
@@ -94,7 +104,7 @@ export function runtimeRepos(source: Source = fresh, fixedRoot?: string, binding
     opened?: { scope: string; run: string } | "receipt",
     share = false,
   ): Promise<{ ok: true; target: RuntimeTarget; sameVersion: boolean } | Failure> {
-    const result = await snapshot(signal, share)
+    const result = await snapshot(signal, share ? key : undefined)
     if (!result || signal?.aborted) return { ok: false, kind: "unavailable" }
     const row = result.byKey.get(key)
     if (!row) return { ok: false, kind: "missing" }

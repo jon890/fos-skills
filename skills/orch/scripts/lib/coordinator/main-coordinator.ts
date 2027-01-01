@@ -167,16 +167,28 @@ export function registeredCheckouts(): { ok: true; repos: string[] } | { ok: fal
 // 표시명이 없으면 폴더 이름이다. 조회 실패의 error 는 화면으로 내보내지 않는다.
 export type RegisteredCheckout = { root: string; label: string }
 
-export function registeredCheckoutRows(): { ok: true; repos: RegisteredCheckout[] } | { ok: false; error: string } {
+export type CheckoutHint = { root: string; roots: string[] }
+
+export function registeredCheckoutRows(hint?: CheckoutHint): { ok: true; repos: RegisteredCheckout[]; selected?: true } | { ok: false; error: string } {
   const listed = listedRepos()
   if (!listed.ok) return listed
+  const registrations = listed.repos.filter((row) => row?.kind === undefined || row.kind === "git")
+  let verified: { path: string; checkout: string | null } | undefined
+  // 이전 목록의 주 경로와 등록이 순서까지 같아야 한 곳만 확인한다. 별칭이나 워크트리 등록은 전체를 다시 푼다.
+  if (hint && registrations.length === hint.roots.length && registrations.every((row, i) => row?.path === hint.roots[i])) {
+    const row = registrations[hint.roots.indexOf(hint.root)]
+    if (row) verified = { path: hint.root, checkout: isDirectory(hint.root) ? registeredRoot(hint.root) : null }
+    if (verified?.checkout === hint.root) {
+      const label = typeof row.displayName === "string" ? row.displayName.trim() : ""
+      return { ok: true, selected: true, repos: [{ root: hint.root, label: label || basename(hint.root) }] }
+    }
+  }
   const repos: RegisteredCheckout[] = []
   const seen = new Set<string>()
-  for (const row of listed.repos) {
-    if (row?.kind !== undefined && row.kind !== "git") continue
+  for (const row of registrations) {
     if (typeof row?.path !== "string" || !row.path) continue
     if (!isDirectory(row.path)) continue
-    const checkout = registeredRoot(row.path)
+    const checkout = verified?.path === row.path ? verified.checkout : registeredRoot(row.path)
     if (!checkout) continue
     const root = real(checkout)
     if (seen.has(root)) continue
